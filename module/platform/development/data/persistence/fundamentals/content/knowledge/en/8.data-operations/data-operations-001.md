@@ -1,60 +1,60 @@
-# Thêm bản ghi và nhận kết quả định danh
+# Inserting Records and Retrieving Generated Identifiers
 
-## 1. Một lệnh thêm dữ liệu cần trả lời những gì?
+## 1. What must an insert command answer?
 
-Trong hệ thống lưu trữ bền vững, thao tác **thêm bản ghi** (*insert/create*) không chỉ là gửi dữ liệu từ Java xuống cơ sở dữ liệu. Một thao tác tạo có ích cần thiết lập được một tài nguyên mới, giữ các ràng buộc nghiệp vụ, nhận diện tài nguyên đó và báo kết quả rõ ràng cho người gọi.
+In a durable persistence system, **inserting a record** (*insert/create*) is not just sending data from Java down to the database. A useful create operation must establish a new resource, enforce business constraints, identify that resource, and report the outcome clearly to the caller.
 
-Ví dụ: người dùng tạo phiếu hỗ trợ có tiêu đề `"Không đăng nhập được"`. Sau khi ứng dụng xác nhận thành công, người dùng muốn mở lại phiếu bằng một địa chỉ ổn định như `/tickets/1245`. Hệ thống phải trả lời:
+For example, a user creates a support ticket titled `"Unable to log in"`. After the application confirms success, the user wants to reopen the ticket using a stable address such as `/tickets/1245`. The system must answer:
 
-1. Bản ghi có thật sự được **ghi bền vững** hay chỉ mới được gửi đến DB?
-2. **ID do ai tạo**: người dùng, Java, cơ sở dữ liệu hay một dịch vụ định danh?
-3. Làm sao lấy đúng ID của bản ghi vừa tạo khi nhiều yêu cầu cùng insert?
-4. Nếu DB từ chối một trường bắt buộc hoặc khóa duy nhất, kết quả là gì?
-5. Nếu kết nối mất ngay sau khi DB commit, retry có tạo hai phiếu không?
-6. Nếu việc tạo còn phải ghi lịch sử hoặc bản ghi con, chúng có cùng thành công hoặc rollback không?
+1. Was the record genuinely **durably persisted**, or was it only sent to the DB?
+2. **Who generates the ID**: the user, Java, the database, or an identifier service?
+3. How do we retrieve the exact ID of the newly created record when multiple requests insert concurrently?
+4. If the DB rejects a required field or unique key, what is the outcome?
+5. If the connection drops right after the DB commits, will a retry create two tickets?
+6. If creation also needs to record an audit entry or child records, do they succeed or roll back together?
 
-Bài thuộc chương **Thao tác dữ liệu** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Từ bài toán `INSERT`, người học sẽ thực hành lựa chọn mô hình dữ liệu và schema, truy vấn và chỉ mục, thiết kế ranh giới persistence trong Java, kiểm soát giao dịch và đồng thời, xử lý lỗi kết nối, tiến hóa schema, bảo mật, sao lưu và đánh giá hiệu năng.
+This lesson belongs to the **Data Operations** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. Starting from the `INSERT` problem, learners will practice choosing data models and schemas, queries and indexes, designing persistence boundaries in Java, controlling transactions and concurrency, handling connection errors, schema evolution, security, backups, and performance evaluation.
 
-### Sau bài này, cần làm được
+### After this lesson, you should be able to
 
-- Giải thích sự khác nhau giữa **thành công khi thực thi câu INSERT**, **nhận ID**, và **commit thành công**.
-- Viết `INSERT` có tham số; hiểu `DEFAULT`, `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY` và ảnh hưởng của chúng đối với thao tác tạo.
-- Nhận định danh vừa sinh bằng PostgreSQL `RETURNING` hoặc JDBC `getGeneratedKeys()`.
-- Đưa nhiều lệnh ghi liên quan vào cùng transaction; phân biệt lỗi dữ liệu và xung đột với lỗi hạ tầng.
-- Dùng khóa chống lặp yêu cầu để tránh tạo trùng khi client retry sau timeout.
-- Xây dựng tiêu chí kiểm thử để xác nhận không lộ dữ liệu, không mất bất biến và không trả ID của bản ghi chưa commit.
+- Explain the difference between **executing an INSERT statement successfully**, **receiving an ID**, and **committing successfully**.
+- Write parameterized `INSERT` statements; understand `DEFAULT`, `NOT NULL`, `CHECK`, `UNIQUE`, `FOREIGN KEY`, and their impact on create operations.
+- Retrieve a newly generated identifier using PostgreSQL `RETURNING` or JDBC `getGeneratedKeys()`.
+- Group multiple related write statements into the same transaction; distinguish data and conflict errors from infrastructure errors.
+- Use a deduplication request key to prevent duplicate creation when a client retries after a timeout.
+- Build test criteria to verify no data leaks, no broken invariants, and no returning IDs of uncommitted records.
 
-## 2. Định danh bản ghi là hợp đồng, không phải vị trí dòng
+## 2. A record identifier is a contract, not a row position
 
-Một bản ghi có thể có:
+A record can have:
 
-| Loại định danh | Vai trò | Có nên đổi không? |
+| Identifier type | Role | Should it change? |
 | --- | --- | --- |
-| Khóa chính `id` | Nhận diện hàng trong DB và tham chiếu từ bảng khác | Thường không thay đổi |
-| Mã nghiệp vụ `ticket_number` | Mã hiển thị cho người dùng, có thể theo quy tắc riêng | Phụ thuộc nghiệp vụ |
-| `request_id` | Nhận diện **một yêu cầu tạo logic** để chống lặp | Cố định cho cùng lần thao tác logic |
-| Khóa chủ sở hữu `owner_id` | Giới hạn phạm vi truy cập và phục vụ phân quyền | Thay đổi khi nghiệp vụ chuyển quyền sở hữu |
-| Chỉ số hàng trong danh sách | Vị trí hiển thị sau sắp xếp/lọc | **Không phải định danh** |
+| Primary key `id` | Identifies the row in the DB and is referenced by other tables | Usually immutable |
+| Business code `ticket_number` | User-facing code, possibly following custom formatting rules | Depends on business rules |
+| `request_id` | Identifies **one logical creation request** for deduplication | Fixed for the same logical operation |
+| Owner key `owner_id` | Restricts access scope and supports authorization | Changes when business rules transfer ownership |
+| Row index in a list | Display position after sorting/filtering | **Not an identifier** |
 
-Không dùng `SELECT COUNT(*) + 1`, vị trí trang, thứ tự trả về hoặc `MAX(id) + 1` làm khóa chính. Các giá trị đó không bảo vệ được tranh chấp giữa nhiều tiến trình. Cũng không dùng số ID để suy luận chắc chắn thứ tự commit: sequence/identity có thể sinh số có khoảng trống và các giao dịch có thể commit theo thứ tự khác thứ tự được cấp ID.
+Do not use `SELECT COUNT(*) + 1`, page position, return order, or `MAX(id) + 1` as a primary key. Those values do not protect against races between concurrent processes. Likewise, do not use numeric IDs to reliably infer commit order: sequences/identities can produce numbers with gaps, and transactions can commit in an order different from the order in which IDs were allocated.
 
-**ID là danh tính**, không phải lời hứa rằng “đã có đúng 1245 đơn hàng” hoặc “đơn hàng 1245 được tạo sau đơn hàng 1244”.
+**An ID is an identity**, not a promise that "exactly 1245 orders have existed" or that "order 1245 was created after order 1244."
 
-### 2.1. Các chiến lược cấp ID
+### 2.1. ID generation strategies
 
-| Cách cấp | Ưu điểm | Điều cần cân nhắc |
+| Generation approach | Advantages | Considerations |
 | --- | --- | --- |
-| DB identity/sequence dạng `BIGINT` | Dễ dùng với DB quan hệ; khóa gọn | Phụ thuộc cơ chế của DB; ID có thể nhảy số và lộ quy mô nếu công khai trực tiếp |
-| UUID sinh tại Java | Có thể cấp trước khi gọi DB, dễ hợp nhất dữ liệu từ nhiều nguồn | Kích thước khóa và index lớn hơn `BIGINT`; cần chọn chiến lược tạo hợp lý |
-| UUID sinh tại DB | Không cần client quyết định ID; có kiểu `UUID` riêng ở một số DB | Cú pháp/hàm phụ thuộc DB; phải hiểu tính sẵn có và phiên bản |
-| Khóa tự nhiên | Có sẵn ý nghĩa nghiệp vụ, có thể dùng làm khóa duy nhất | Có thể thay đổi, dài hoặc chứa thông tin nhạy cảm |
-| Bộ sinh ID phân tán có thứ tự tương đối | Hỗ trợ nhiều writer không chung một sequence | Cần quản lý clock, node, trùng lặp và vận hành |
+| DB identity/sequence as `BIGINT` | Easy to use with relational DBs; compact key | Depends on DB mechanism; IDs can have gaps and leak scale if exposed directly |
+| UUID generated in Java | Can be allocated before calling the DB; easy to merge data from multiple sources | Larger key and index size than `BIGINT`; need an appropriate generation strategy |
+| UUID generated in the DB | Client does not need to decide the ID; native `UUID` type in some DBs | Syntax/function depends on DB; must understand availability and version support |
+| Natural key | Carries built-in business meaning; can serve as a unique key | Can change, be long, or contain sensitive information |
+| Roughly ordered distributed ID generator | Supports multiple writers without sharing a single sequence | Requires managing clocks, nodes, collisions, and operations |
 
-Dù chọn cách nào, **DB vẫn phải có ràng buộc khóa chính/duy nhất**. Một bộ sinh ID “xác suất trùng rất thấp” không thay thế yêu cầu kiểm tra trùng hoặc quy tắc xử lý xung đột tại nguồn lưu trữ.
+Regardless of the approach chosen, **the DB must still have primary-key/unique constraints**. An ID generator with "very low collision probability" does not replace the need for duplicate checks or conflict-handling rules at the storage source.
 
-## 3. Ví dụ xuyên suốt: tạo phiếu hỗ trợ
+## 3. Running example: creating a support ticket
 
-Giả sử một người dùng đã đăng nhập gửi yêu cầu tạo phiếu. Ta thiết kế bảng PostgreSQL:
+Suppose an authenticated user sends a request to create a ticket. We design the PostgreSQL table:
 
 ```sql
 CREATE TABLE tickets (
@@ -79,82 +79,82 @@ CREATE TABLE tickets (
 );
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `id` là khóa chính **do DB sinh**. `GENERATED ALWAYS AS IDENTITY` thể hiện rõ DB chịu trách nhiệm cấp giá trị trong luồng thông thường.
-- `owner_id` là chủ sở hữu, lấy từ ngữ cảnh xác thực của request. Ví dụ chưa thêm bảng người dùng; trong hệ thống thực, nếu có bảng cha cùng DB thì cần xem xét khóa ngoại thích hợp.
-- `client_request_id` là UUID gắn với **một lần tạo logic**, do client hoặc tầng API cấp rồi giữ nguyên khi retry. Ràng buộc unique theo `(owner_id, client_request_id)` ngăn người dùng ấy tạo hai phiếu từ cùng một yêu cầu.
-- `title` bắt buộc, không được chỉ có khoảng trắng; `VARCHAR(200)` giới hạn độ dài theo quy tắc của PostgreSQL.
-- `status` được DB đặt mặc định `OPEN` khi không truyền; `version` bắt đầu từ 0 để dùng khi cập nhật về sau.
-- `created_at` là thời điểm do DB ghi nhận. `TIMESTAMPTZ` biểu diễn thời điểm theo cách PostgreSQL quy định, không giữ tên múi giờ gốc của người dùng.
+- `id` is a **DB-generated** primary key. `GENERATED ALWAYS AS IDENTITY` clearly expresses that the DB is responsible for assigning the value in the normal flow.
+- `owner_id` is the owner, taken from the request's authentication context. The example does not add a users table yet; in a real system, if a parent table exists in the same DB, an appropriate foreign key should be considered.
+- `client_request_id` is a UUID tied to **one logical creation**, assigned by the client or API layer and kept unchanged on retry. The unique constraint on `(owner_id, client_request_id)` prevents that user from creating two tickets from the same request.
+- `title` is required and cannot be whitespace-only; `VARCHAR(200)` limits length according to PostgreSQL's rules.
+- `status` is defaulted by the DB to `OPEN` when omitted; `version` starts at 0 for use in subsequent updates.
+- `created_at` is the timestamp recorded by the DB. `TIMESTAMPTZ` represents an instant in time according to PostgreSQL's semantics without preserving the user's original time zone name.
 
-Một trường hợp nghiệp vụ khác có thể đặt `request_id` độc nhất toàn hệ thống, hoặc có thêm `tenant_id` trong khóa unique. Phạm vi unique phải phản ánh chính xác phạm vi người dùng và an toàn đa tenant; không được dựa vào ID người dùng không được xác thực.
+Another business case might make `request_id` globally unique across the system, or include `tenant_id` in the unique key. The uniqueness scope must accurately reflect user boundaries and multi-tenant safety; it must not rely on an unauthenticated user ID.
 
-### 3.1. Tại sao cần ràng buộc ở DB?
+### 3.1. Why are constraints needed in the DB?
 
-Java có thể kiểm tra tiêu đề trước khi ghi để trả lỗi dễ hiểu. Tuy nhiên, batch, job nền, ứng dụng khác hoặc nhiều request đồng thời có thể đi đường khác. `NOT NULL`, `CHECK`, `PRIMARY KEY` và `UNIQUE` bảo vệ dữ liệu **ngay trong DB**, không phụ thuộc duy nhất vào controller.
+Java can validate the title before writing to return user-friendly errors. However, batches, background jobs, other applications, or concurrent requests can take different paths. `NOT NULL`, `CHECK`, `PRIMARY KEY`, and `UNIQUE` protect data **directly in the DB**, without relying solely on the controller.
 
-Không nên lưu tất cả dưới dạng `TEXT` chỉ để giảm công viết schema. Kiểu `UUID` cho request ID, `BIGINT` cho khóa, `VARCHAR` cho tiêu đề và `TIMESTAMPTZ` cho thời điểm tạo thể hiện ý nghĩa rõ hơn và hỗ trợ truy vấn/index hiệu quả theo workload phù hợp.
+Do not store everything as `TEXT` merely to save effort writing the schema. Using `UUID` for request IDs, `BIGINT` for keys, `VARCHAR` for titles, and `TIMESTAMPTZ` for creation timestamps expresses intent more clearly and supports efficient queries and indexing for the appropriate workload.
 
-## 4. Thực thi INSERT: trường nào gửi, trường nào để DB tạo?
+## 4. Executing INSERT: which fields to send and which to let the DB generate?
 
-Với bảng trên, client chỉ cần dữ liệu nghiệp vụ và mã request:
+With the table above, the client only needs to provide business data and the request key:
 
 ```sql
 INSERT INTO tickets (owner_id, client_request_id, title)
 VALUES (
     25,
     '2f96a144-e0e4-471e-a999-8b875b41f511',
-    'Không đăng nhập được'
+    'Unable to log in'
 );
 ```
 
-DB tự điền `id`, `status`, `version` và `created_at`. Nhưng câu lệnh như trên **không tự trả ID cho chương trình** theo một hợp đồng JDBC chung; muốn nhận ID, cần dùng cơ chế trả kết quả phù hợp với hệ quản trị và driver.
+The DB automatically populates `id`, `status`, `version`, and `created_at`. However, a statement like the one above **does not automatically return the ID to the program** under a universal JDBC contract; to receive the ID, you must use a result-returning mechanism suited to the DBMS and driver.
 
-### 4.1. DEFAULT không thay thế một NULL tường minh
+### 4.1. DEFAULT does not replace an explicit NULL
 
-Hai câu sau có thể khác kết quả:
+The following two statements can produce different outcomes:
 
 ```sql
--- Hợp lệ: bỏ qua status -> dùng DEFAULT 'OPEN'
+-- Valid: omit status -> uses DEFAULT 'OPEN'
 INSERT INTO tickets (owner_id, client_request_id, title)
-VALUES (25, '91cd6917-0a8c-46cf-8d87-5dd4f6eeb5b7', 'Cần hỗ trợ');
+VALUES (25, '91cd6917-0a8c-46cf-8d87-5dd4f6eeb5b7', 'Need support');
 
--- Không hợp lệ: gửi NULL tường minh -> vi phạm NOT NULL
+-- Invalid: send explicit NULL -> violates NOT NULL
 INSERT INTO tickets (owner_id, client_request_id, title, status)
-VALUES (25, '2ebfdb7a-1b42-4f94-a9cd-0e0ad9a6db3d', 'Cần hỗ trợ', NULL);
+VALUES (25, '2ebfdb7a-1b42-4f94-a9cd-0e0ad9a6db3d', 'Need support', NULL);
 ```
 
-`DEFAULT` được áp dụng khi cột bị bỏ qua hoặc được chỉ định dùng `DEFAULT`; nó không mặc nhiên thay `NULL` được gửi tường minh. Tương tự, bản ghi có ID do DB sinh không có nghĩa client nên tự gửi giá trị `id = 0`: đó là hai mô hình khác nhau, cần giữ nhất quán.
+`DEFAULT` is applied when a column is omitted or explicitly specified with `DEFAULT`; it does not implicitly replace an explicitly passed `NULL`. Similarly, a record with a DB-generated ID does not mean the client should send a placeholder `id = 0`: those are two different models, and consistency must be maintained.
 
-### 4.2. Không tạo ID bằng hai câu SQL không liên quan
+### 4.2. Do not retrieve the ID using two unrelated SQL statements
 
-Mẫu nguy hiểm:
+Dangerous pattern:
 
 ```sql
 INSERT INTO tickets (owner_id, client_request_id, title)
-VALUES (25, 'a8b1062e-b83a-4c73-a953-5daea3a70a88', 'Cần hỗ trợ');
+VALUES (25, 'a8b1062e-b83a-4c73-a953-5daea3a70a88', 'Need support');
 
-SELECT MAX(id) FROM tickets; -- SAI: có thể trả ID của giao dịch khác
+SELECT MAX(id) FROM tickets; -- WRONG: may return another transaction's ID
 ```
 
-Trong môi trường nhiều người dùng, yêu cầu khác có thể vừa thêm bản ghi. Ngay cả khi truy vấn chạy trong một transaction, `MAX(id)` cũng không phải hợp đồng lấy ID của **đúng hàng vừa insert**. Hãy dùng `RETURNING` hoặc API generated keys của driver.
+In a multi-user environment, another request may have just inserted a record. Even when queries run inside a transaction, `MAX(id)` is not a contract for retrieving the ID of **the exact row just inserted**. Use `RETURNING` or the driver's generated-keys API.
 
-## 5. PostgreSQL RETURNING: nhận lại ID và các giá trị do DB sinh
+## 5. PostgreSQL RETURNING: retrieving the ID and DB-generated values
 
-PostgreSQL hỗ trợ mệnh đề `RETURNING` trên `INSERT`:
+PostgreSQL supports the `RETURNING` clause on `INSERT`:
 
 ```sql
 INSERT INTO tickets (owner_id, client_request_id, title)
 VALUES (
     25,
     'f6d06eb6-8e39-4874-a2a4-8fb76e3994da',
-    'Không đăng nhập được'
+    'Unable to log in'
 )
 RETURNING id, status, version, created_at;
 ```
 
-Câu lệnh này có thể trả một hàng đại diện kết quả tạo:
+This statement can return a row representing the creation result:
 
 ```text
 id    | status | version | created_at
@@ -162,36 +162,36 @@ id    | status | version | created_at
 1245  | OPEN   | 0       | 2026-11-21 10:15:00+00
 ```
 
-Đây là **dữ liệu ví dụ**, không phải số ID hoặc thời điểm mà DB thực tế bắt buộc sinh. Tên bảng, dữ liệu và cấu hình thời gian có thể cho giá trị khác.
+This is **example data**, not an ID number or timestamp that a real DB is guaranteed to produce. Table state, data, and time configuration may yield different values.
 
-Ưu điểm của `RETURNING`:
+Advantages of `RETURNING`:
 
-- Nhận khóa chính đúng hàng vừa được ghi mà không phải đoán ID tiếp theo.
-- Nhận những giá trị DB quyết định như `DEFAULT` hoặc cột do cơ chế DB cấp.
-- Có thể nhận thêm trường cần thiết để xây response mà không gọi `SELECT` riêng.
-- Với một `INSERT` nhiều hàng, có thể nhận nhiều hàng kết quả tương ứng các hàng được tạo; **không dựa vào thứ tự trả về** nếu giao thức chưa quy định.
+- Retrieves the primary key of the exact row written without guessing the next ID.
+- Retrieves DB-decided values such as `DEFAULT` or DB-assigned columns.
+- Can retrieve additional fields needed to build the response without issuing a separate `SELECT`.
+- With a multi-row `INSERT`, it can return multiple result rows corresponding to the created rows; **do not rely on return order** if the protocol does not guarantee it.
 
-**Quan trọng:** `RETURNING` chạy như một phần của câu `INSERT`. Nếu ở trong transaction chưa commit, ID trả về là ID của hàng đang tồn tại trong **transaction đó**, chưa phải bằng chứng rằng thay đổi đã được xác nhận bền vững cho client. Nếu transaction rollback, bản ghi không tồn tại dù Java đã đọc được ID.
+**Important:** `RETURNING` executes as part of the `INSERT` statement. Inside an uncommitted transaction, the returned ID is the ID of the row existing within **that transaction**, not proof that the change has been durably confirmed for the client. If the transaction rolls back, the record does not exist even though Java has read the ID.
 
-### 5.1. INSERT nhiều hàng
+### 5.1. Multi-row INSERT
 
 ```sql
 INSERT INTO tickets (owner_id, client_request_id, title)
 VALUES
-    (25, '0ab0ebfd-196f-497b-9aae-9f6d6d915e95', 'Lỗi thanh toán'),
-    (25, 'b29a218b-f7f1-4111-ae96-d2ece8ee0a50', 'Cập nhật hồ sơ')
+    (25, '0ab0ebfd-196f-497b-9aae-9f6d6d915e95', 'Payment error'),
+    (25, 'b29a218b-f7f1-4111-ae96-d2ece8ee0a50', 'Update profile')
 RETURNING client_request_id, id, status;
 ```
 
-Khi cần ánh xạ mỗi ID với input tương ứng, **trả kèm khóa tương quan** như `client_request_id`. Không ghép hai danh sách dựa vào giả định DB/driver sẽ luôn trả hàng theo thứ tự trong câu `VALUES`.
+When you need to map each ID back to its corresponding input, **return a correlation key** such as `client_request_id`. Do not zip two lists together based on an assumption that the DB/driver will always return rows in the order listed in `VALUES`.
 
-### 5.2. Cú pháp giữa DB khác nhau
+### 5.2. Syntax differences across databases
 
-`RETURNING` ở ví dụ là lựa chọn của PostgreSQL. Các hệ quản trị khác có cơ chế tạo và trả khóa khác nhau, ví dụ API generated keys của JDBC hoặc cú pháp riêng của SQL Server, Oracle, SQLite... Không dùng câu `SELECT MAX(id)` như phương án dự phòng mang tính chung.
+`RETURNING` in the example is a PostgreSQL choice. Other DBMSs have different mechanisms for generating and returning keys, such as JDBC's generated-keys API or dialect-specific syntax in SQL Server, Oracle, SQLite, etc. Do not use `SELECT MAX(id)` as a generic fallback.
 
-## 6. Java/JDBC: INSERT và nhận ID qua RETURNING
+## 6. Java/JDBC: INSERT and retrieving the ID via RETURNING
 
-Đoạn Java 17 sau minh họa đường tạo một phiếu bằng PostgreSQL JDBC. Nó giả định tầng API đã xác thực người dùng và truyền `ownerId` tin cậy; ví dụ vẫn kiểm tra dữ liệu đầu vào ở service/repository.
+The following Java 17 snippet illustrates the path to create a ticket using PostgreSQL JDBC. It assumes the API layer has already authenticated the user and passed a trusted `ownerId`; the example still validates input at the service/repository level.
 
 ```java
 import java.sql.Connection;
@@ -221,11 +221,11 @@ public final class TicketRepository {
     public CreatedTicket insert(long ownerId, UUID requestId, String title)
             throws SQLException {
         if (ownerId <= 0) {
-            throw new IllegalArgumentException("ownerId không hợp lệ");
+            throw new IllegalArgumentException("Invalid ownerId");
         }
         Objects.requireNonNull(requestId, "requestId");
         if (title == null || title.isBlank()) {
-            throw new IllegalArgumentException("title không được rỗng");
+            throw new IllegalArgumentException("title must not be blank");
         }
 
         String cleanedTitle = title.strip();
@@ -244,7 +244,7 @@ public final class TicketRepository {
 
             try (ResultSet row = statement.executeQuery()) {
                 if (!row.next()) {
-                    throw new SQLException("INSERT không trả hàng kết quả");
+                    throw new SQLException("INSERT returned no result row");
                 }
 
                 CreatedTicket created = new CreatedTicket(
@@ -256,7 +256,7 @@ public final class TicketRepository {
                 );
 
                 if (row.next()) {
-                    throw new SQLException("INSERT trả nhiều hơn một hàng");
+                    throw new SQLException("INSERT returned more than one row");
                 }
                 return created;
             }
@@ -265,22 +265,22 @@ public final class TicketRepository {
 }
 ```
 
-**Cách đọc ví dụ:**
+**How to read this example:**
 
-1. `DataSource` cấp kết nối, thường thông qua pool có giới hạn.
-2. `PreparedStatement` đưa input thành **giá trị tham số**, không nối chuỗi input trực tiếp vào SQL. Điều này giúp chống SQL injection ở vị trí truyền giá trị.
-3. `setObject(2, requestId)` truyền UUID cho driver hỗ trợ ánh xạ UUID tới kiểu `UUID` PostgreSQL.
-4. `executeQuery()` dùng ở đây vì `INSERT ... RETURNING` trả về `ResultSet`. Nếu dùng `INSERT` không trả hàng và lấy generated keys theo JDBC, cách gọi sẽ khác.
-5. `row.getLong("id")` nhận ID vừa tạo; `OffsetDateTime` biểu diễn thời điểm từ `TIMESTAMPTZ` theo driver rồi chuyển sang `Instant`.
-6. `try-with-resources` đóng result set, statement và kết nối khi hoàn tất; với pool, thao tác đóng thường trả kết nối về pool.
-7. Ví dụ sử dụng **auto-commit mặc định của kết nối**, giả định pool cung cấp kết nối ở chế độ thích hợp. Cần quản lý cấu hình/pool rõ ràng; nếu kết nối đang ở chế độ `autoCommit=false` do transaction manager, ID chỉ được xác nhận sau `commit`.
-8. Logic kiểm tra độ dài `VARCHAR(200)` chưa được lặp trong Java; DB sẽ từ chối input vượt giới hạn, nhưng tầng API nên validate sớm để trả lỗi dễ hiểu.
+1. `DataSource` supplies connections, usually through a bounded pool.
+2. `PreparedStatement` passes inputs as **bound parameter values** instead of concatenating input strings directly into SQL. This prevents SQL injection at parameter positions.
+3. `setObject(2, requestId)` passes the UUID to a driver that supports mapping Java `UUID` to PostgreSQL's `UUID` type.
+4. `executeQuery()` is used here because `INSERT ... RETURNING` produces a `ResultSet`. If using an `INSERT` that returns no rows and retrieving generated keys via JDBC, the call pattern differs.
+5. `row.getLong("id")` retrieves the newly created ID; `OffsetDateTime` represents the instant from `TIMESTAMPTZ` per the driver and is converted to `Instant`.
+6. `try-with-resources` closes the result set, statement, and connection upon completion; with a pool, closing typically returns the connection to the pool.
+7. The example relies on **the connection's default auto-commit mode**, assuming the pool provides connections in an appropriate state. Pool/transaction configuration must be managed explicitly; if a connection has `autoCommit=false` under a transaction manager, the ID is only confirmed after `commit`.
+8. The `VARCHAR(200)` length check is not duplicated in Java; the DB will reject oversized input, though the API layer should validate early to return clear errors.
 
-Một repository có thể trả riêng `id`, nhưng trả một DTO gồm ID và các giá trị DB đã quyết định giúp caller tránh phỏng đoán `status`, `version` hoặc `createdAt`.
+A repository could return only `id`, but returning a DTO with the ID and DB-decided values prevents callers from guessing `status`, `version`, or `createdAt`.
 
-## 7. Cách thứ hai: JDBC getGeneratedKeys()
+## 7. Second approach: JDBC getGeneratedKeys()
 
-JDBC hỗ trợ API lấy khóa phát sinh từ thao tác insert, tùy driver và khả năng của DB. Cách này không yêu cầu ứng dụng viết cú pháp `RETURNING` trong SQL nếu driver hỗ trợ.
+JDBC provides an API to retrieve keys generated by an insert operation, depending on the driver and DB capabilities. This approach does not require the application to write `RETURNING` syntax in SQL if the driver supports it.
 
 ```java
 import java.sql.Connection;
@@ -316,16 +316,16 @@ public final class TicketIdWriter {
             int affectedRows = statement.executeUpdate();
             if (affectedRows != 1) {
                 throw new SQLException(
-                        "Kỳ vọng tạo đúng một bản ghi, thực tế: " + affectedRows);
+                        "Expected to create exactly one record, actual: " + affectedRows);
             }
 
             try (ResultSet keys = statement.getGeneratedKeys()) {
                 if (!keys.next()) {
-                    throw new SQLException("Driver không trả generated ID");
+                    throw new SQLException("Driver returned no generated ID");
                 }
                 long id = keys.getLong(1);
                 if (keys.next()) {
-                    throw new SQLException("Driver trả nhiều hơn một generated ID");
+                    throw new SQLException("Driver returned more than one generated ID");
                 }
                 return id;
             }
@@ -334,21 +334,21 @@ public final class TicketIdWriter {
 }
 ```
 
-Cơ chế đáng chú ý:
+Key mechanics to note:
 
-- `new String[]{"id"}` yêu cầu driver trả khóa từ cột `id`. Một số driver hỗ trợ `Statement.RETURN_GENERATED_KEYS` thay vì danh sách cột, nhưng số cột trả về và cách triển khai khác nhau.
-- `executeUpdate()` báo số hàng tác động; `getGeneratedKeys()` trả result set chứa giá trị khóa mà driver cung cấp.
-- **Không gọi `getGeneratedKeys()` như cách lấy hàng `RETURNING` sau `executeQuery()`** trong cùng một ví dụ; đó là hai đường API khác nhau.
-- Đối với bảng có khóa ghép hoặc ID tạo ở ứng dụng, mô hình trả kết quả khác; hãy thiết kế mapping đúng khóa đã chọn.
-- Driver/DB có thể có giới hạn khi insert nhiều hàng, batch insert hoặc có trigger. Cần chạy kiểm thử tích hợp trên **chính DB và phiên bản driver** đang triển khai.
+- `new String[]{"id"}` asks the driver to return the key from the `id` column. Some drivers support `Statement.RETURN_GENERATED_KEYS` instead of column names, though the number of returned columns and implementation behavior vary.
+- `executeUpdate()` reports the affected row count; `getGeneratedKeys()` returns a result set containing the key values supplied by the driver.
+- **Do not call `getGeneratedKeys()` as a way to fetch `RETURNING` rows after `executeQuery()`** in the same pattern; those are two separate API paths.
+- For tables with composite keys or application-generated IDs, the return model differs; design the mapping to match the chosen key.
+- Drivers/DBs may have limitations during multi-row inserts, batch inserts, or when triggers are present. Integration tests must be run against **the exact DB and driver version** deployed.
 
-Đoạn ngắn này không lặp validation của `TicketRepository` trước đó để tập trung vào API generated keys; trong mã sản xuất phải áp dụng cùng ràng buộc input, phân quyền và xử lý lỗi. Nếu muốn nhận `status` và `created_at`, `RETURNING` thường thuận tiện hơn ở PostgreSQL.
+This short snippet omits the validation from `TicketRepository` earlier to focus on the generated-keys API; production code must apply the same input constraints, authorization, and error handling. If you also want `status` and `created_at`, `RETURNING` is usually more convenient in PostgreSQL.
 
-## 8. Đã có ID chưa có nghĩa đã commit: ranh giới giao dịch
+## 8. Having an ID does not mean committed: transaction boundaries
 
-Ví dụ nghiệp vụ yêu cầu **tạo phiếu** và **ghi lịch sử “phiếu được tạo”**. Nếu insert phiếu thành công mà insert audit lỗi, hệ thống không được trả thành công rồi để lịch sử bắt buộc bị thiếu.
+Suppose business rules require **creating the ticket** and **recording an audit entry "ticket created"**. If inserting the ticket succeeds while inserting the audit fails, the system must not return success and leave the required audit missing.
 
-Thiết kế một bảng audit đơn giản:
+Design a simple audit table:
 
 ```sql
 CREATE TABLE ticket_audit (
@@ -361,7 +361,7 @@ CREATE TABLE ticket_audit (
 );
 ```
 
-Quy trình trên **cùng một transaction DB**:
+Workflow within **a single DB transaction**:
 
 ```sql
 BEGIN;
@@ -370,22 +370,22 @@ INSERT INTO tickets (owner_id, client_request_id, title)
 VALUES (
     25,
     '86e1b71b-7af5-4e94-87af-cdd86bd58e11',
-    'Cần trợ giúp'
+    'Need assistance'
 )
 RETURNING id;
 
--- Dùng ID vừa nhận (ví dụ 1246) để ghi audit trong CÙNG transaction.
+-- Use the newly received ID (e.g., 1246) to write the audit in the SAME transaction.
 INSERT INTO ticket_audit (ticket_id, action)
 VALUES (:new_ticket_id, 'TICKET_CREATED');
 
 COMMIT;
 ```
 
-`:new_ticket_id` là ký hiệu tham số mang tính minh họa. Với JDBC thuần, dùng `?` trong `PreparedStatement`, lấy ID ở bước đầu rồi đưa vào bước tiếp theo. Cả hai lệnh phải dùng **cùng connection** hoặc một transaction manager thực sự điều phối chúng.
+`:new_ticket_id` is illustrative parameter notation. In plain JDBC, use `?` in `PreparedStatement`, retrieve the ID in the first step, and pass it into the next step. Both statements must use **the same connection** or a transaction manager genuinely coordinating them.
 
-### 8.1. Java: commit trước khi trả kết quả thành công
+### 8.1. Java: commit before returning success
 
-Ví dụ service minh họa việc nhận ID giữa transaction rồi chỉ trả sau khi cả hai câu SQL được commit:
+This service example demonstrates obtaining the ID mid-transaction and returning only after both SQL statements commit:
 
 ```java
 import java.sql.Connection;
@@ -424,7 +424,7 @@ public final class TicketCreationService {
 
                     try (ResultSet rows = statement.executeQuery()) {
                         if (!rows.next()) {
-                            throw new SQLException("Không có ticket ID");
+                            throw new SQLException("No ticket ID returned");
                         }
                         ticketId = rows.getLong(1);
                     }
@@ -437,11 +437,11 @@ public final class TicketCreationService {
                             """)) {
                     statement.setLong(1, ticketId);
                     if (statement.executeUpdate() != 1) {
-                        throw new SQLException("Không thể ghi audit");
+                        throw new SQLException("Unable to write audit record");
                     }
                 }
 
-                connection.commit(); // Chỉ sau đây mới trả thành công.
+                connection.commit(); // Only return success after this point.
                 return ticketId;
 
             } catch (SQLException | RuntimeException failure) {
@@ -457,72 +457,72 @@ public final class TicketCreationService {
 }
 ```
 
-Các lưu ý triển khai:
+Implementation notes:
 
-- Giả định `DataSource` cấp một kết nối mới hoặc được pool đưa về trạng thái quản lý transaction phù hợp. Khi sử dụng framework transaction, hãy để framework kiểm soát commit/rollback và vòng đời kết nối.
-- Nếu insert audit thất bại **trước commit**, rollback bỏ cả phiếu và audit; dù Java đã tạm đọc `ticketId`, ID đó **không trỏ tới bản ghi đã được commit**.
-- Một sequence/identity có thể đã cấp số ID và không trả lại sau rollback; **khoảng trống ID là bình thường**, không phải bằng chứng mất bản ghi.
-- Nếu lỗi mạng xảy ra ngay lúc `connection.commit()`, việc gọi `rollback()` trong `catch` **không chứng minh** transaction đã thất bại; commit có thể đã thành công nhưng phản hồi bị mất. Cần đường đối chiếu theo `requestId`.
-- Khi cần gửi email, cập nhật search index hoặc gọi dịch vụ khác, không đặt lời gọi mạng đó vào DB transaction rồi tưởng có thể rollback cả hai. Dùng transactional outbox/workflow có trạng thái nếu cần độ tin cậy.
+- Assumes `DataSource` provides a fresh connection or one reset by the pool to a suitable transaction management state. When using a transaction framework, let the framework control commit/rollback and connection lifecycle.
+- If the audit insert fails **before commit**, rollback discards both the ticket and the audit; even though Java temporarily read `ticketId`, that ID **does not point to a committed record**.
+- A sequence/identity may have allocated an ID number and not returned it after rollback; **ID gaps are normal**, not proof of lost records.
+- If a network error occurs right at `connection.commit()`, calling `rollback()` in `catch` **does not prove** the transaction failed; the commit may have succeeded while the acknowledgment was lost. A reconciliation path by `requestId` is required.
+- When you also need to send an email, update a search index, or call another service, do not place that network call inside the DB transaction and assume both can roll back. Use a transactional outbox or stateful workflow when reliability is required.
 
-## 9. Khi đồng thời xảy ra: ID duy nhất khác request duy nhất
+## 9. When concurrency happens: unique ID differs from unique request
 
-Hai người tạo hai phiếu khác nhau cùng lúc là bình thường: DB cấp hai ID khác nhau. Nhưng một người nhấn nút hai lần hoặc HTTP client retry cùng một yêu cầu có thể tạo **hai bản ghi** dù cả hai ID hoàn toàn duy nhất.
+Two users creating two different tickets at the same time is normal: the DB assigns two different IDs. However, one user double-clicking a button or an HTTP client retrying the same request can create **two records** even though both IDs are completely unique.
 
-Phân biệt:
+Distinguish the problems:
 
-| Bài toán | Cơ chế bảo vệ |
+| Problem | Protection mechanism |
 | --- | --- |
-| Hai hàng không được có cùng ID | `PRIMARY KEY` và bộ cấp ID phù hợp |
-| Một yêu cầu tạo logic không sinh nhiều hàng | `client_request_id` ổn định + `UNIQUE(owner_id, client_request_id)` |
-| Mỗi chủ sở hữu chỉ có một tài nguyên theo một khóa nghiệp vụ | `UNIQUE` theo khóa nghiệp vụ đã định, có thể khác request ID |
-| Không ghi đè khi nhiều người cập nhật một hàng | Điều kiện `version`, lock/transaction |
-| Không vượt sức chứa khi tạo đăng ký | Cập nhật tài nguyên có điều kiện và tạo đăng ký **trong cùng transaction** |
+| Two rows must not share the same ID | `PRIMARY KEY` and an appropriate ID generator |
+| One logical create request must not spawn multiple rows | Stable `client_request_id` + `UNIQUE(owner_id, client_request_id)` |
+| Each owner can have only one resource per business key | `UNIQUE` on the defined business key, which may differ from request ID |
+| Prevent overwriting when multiple users update one row | `version` condition, locks/transactions |
+| Prevent exceeding capacity when creating registrations | Conditional resource update and registration creation **in the same transaction** |
 
-ID duy nhất giải quyết **danh tính hàng**, chứ không tự giải quyết **trùng ý định nghiệp vụ**.
+Unique IDs solve **row identity**, not **duplicate business intent**.
 
-### 9.1. Hai request giống nhau đến đồng thời
+### 9.1. Two identical requests arriving concurrently
 
-Giả sử hai request có cùng `owner_id = 25` và `client_request_id = R`:
+Suppose two requests carry the same `owner_id = 25` and `client_request_id = R`:
 
 ```text
 Request A ---- INSERT(owner=25, request=R) ---- COMMIT -> id=1247
 Request B -------- INSERT(owner=25, request=R)
                                   |
-                        UNIQUE conflict hoặc chờ kết quả A
+                        UNIQUE conflict or waits for A's outcome
                                   |
-                     Không được tạo thêm phiếu id=1248
+                     Must not create an extra ticket id=1248
 ```
 
-DB duy trì tính unique theo cơ chế của nó. Khi B nhận lỗi unique sau khi A đã commit, service có thể tra cứu phiếu gắn với `R` và trả kết quả cũ **nếu** đó thực sự là cùng request logic.
+The DB enforces uniqueness according to its concurrency rules. When B receives a unique conflict after A has committed, the service can look up the ticket associated with `R` and return the prior result **if** it is genuinely the same logical request.
 
-Tuy nhiên, nếu hai request có **cùng request ID nhưng khác tiêu đề**, không được lặng lẽ trả “tạo thành công” cho nội dung khác. Phải kiểm tra dữ liệu yêu cầu được gắn với ID (có thể lưu fingerprint/hash của payload chuẩn hóa cùng metadata), phạm vi chủ thể và quyền trước khi cho phép tái sử dụng kết quả.
+However, if two requests share **the same request ID but have different titles**, the service must not silently return "created successfully" for different content. It must verify the request data bound to that ID (e.g., storing a canonicalized payload fingerprint/hash and metadata), the principal scope, and permissions before reusing the result.
 
-### 9.2. Timeout ngay lúc commit: kết quả chưa xác định
+### 9.2. Timeout right at commit: unknown outcome
 
-Một tình huống quan trọng:
+An important scenario:
 
 ```text
 Client ---> Java ---> DB: INSERT ... ; COMMIT
                             |
-                      DB commit xong
+                      DB finishes commit
                             |
-                      Mạng ngắt trước ACK
+                      Network drops before ACK
                             |
-Client chỉ thấy timeout; DB có thể đã có phiếu.
+Client only sees a timeout; the DB may already have the ticket.
 ```
 
-Từ một timeout phía client không thể suy luận “chắc chắn chưa tạo”. Các bước đúng:
+From a client-side timeout, you cannot infer "definitely not created." The right steps:
 
-1. Giữ nguyên `client_request_id` khi thử lại cùng yêu cầu logic.
-2. Đọc theo `(owner_id, client_request_id)` từ nguồn có độ mới phù hợp (thường là DB có thẩm quyền), đồng thời kiểm tra quyền/chủ thể.
-3. Nếu có bản ghi với input tương đương, trả ID và kết quả đã commit, không insert lại.
-4. Nếu chưa thấy và nguồn có thể xác nhận trạng thái, có thể thử insert lại với cùng request ID theo chính sách. DB unique vẫn là lớp bảo vệ khi có tranh chấp.
-5. Nếu DB đang không sẵn sàng hoặc trạng thái chưa thể kết luận, trả trạng thái chưa xác định/tạm thất bại phù hợp; **không tự hứa thao tác chưa xảy ra**.
+1. Keep the same `client_request_id` when retrying the same logical request.
+2. Read by `(owner_id, client_request_id)` from a source with appropriate freshness (usually the authoritative DB), while checking permissions/principal.
+3. If a record exists with equivalent input, return the committed ID and result without inserting again.
+4. If not found and the source can confirm state, retry the insert with the same request ID according to policy. The DB unique constraint remains the safety net under contention.
+5. If the DB is unavailable or state cannot be determined, return an appropriate unknown/temporary failure status; **never promise that the operation did not occur**.
 
-Không áp dụng retry không giới hạn; cần timeout, backoff có giới hạn, đo lỗi và đối chiếu sau khi nguồn hồi phục.
+Do not retry without bounds; apply timeouts, bounded backoff, error metrics, and reconciliation once the source recovers.
 
-### 9.3. Mẫu tra cứu theo khóa chống lặp
+### 9.3. Lookup pattern using the deduplication key
 
 ```sql
 SELECT id, title, status, version, created_at
@@ -531,44 +531,44 @@ WHERE owner_id = :owner_id
   AND client_request_id = :request_id;
 ```
 
-Khi dùng JDBC thuần, thay tham số đặt tên bằng `?`. Bảng `tickets` ở ví dụ có unique trên hai cột, nên truy vấn có thể tra hiệu quả theo index tương ứng. Kết quả rỗng không tự chứng minh chưa từng commit nếu đang đọc từ read replica chậm; tuyến đọc phải đáp ứng yêu cầu về độ mới.
+In plain JDBC, replace named parameters with `?`. The `tickets` table in the example has a unique constraint on those two columns, so the query can look it up efficiently via the corresponding index. An empty result does not prove it never committed if reading from a lagging read replica; the read path must meet freshness requirements.
 
-## 10. INSERT bị từ chối: phân loại lỗi đúng
+## 10. Rejected INSERT: classifying errors properly
 
-Có ba nhóm kết quả cần phân biệt:
+Three outcome categories must be distinguished:
 
-1. **Không hợp lệ ngay từ input:** thiếu tiêu đề, ID chủ sở hữu không hợp lệ, kích thước vượt giới hạn API, request ID sai định dạng.
-2. **Vi phạm ràng buộc ở DB:** null, dữ liệu ngoài miền, unique, FK (nếu có), kiểu không chuyển đổi được.
-3. **Lỗi hạ tầng/giao dịch:** hết kết nối, timeout, deadlock, serialization failure, lỗi commit chưa xác định.
+1. **Invalid from input alone:** missing title, invalid owner ID, size exceeding API limits, malformed request ID.
+2. **DB constraint violation:** null, out-of-domain data, unique violation, FK violation (if any), unconvertible type.
+3. **Infrastructure/transaction error:** connection pool exhaustion, timeout, deadlock, serialization failure, unknown commit outcome.
 
-Với PostgreSQL, một số mã SQLSTATE thường gặp:
+In PostgreSQL, common SQLSTATE codes include:
 
-| SQLSTATE | Nghĩa | Cách phản ứng điển hình |
+| SQLSTATE | Meaning | Typical response |
 | --- | --- | --- |
-| `23502` | `not_null_violation` | Lỗi dữ liệu bắt buộc |
-| `23505` | `unique_violation` | Đối chiếu request ID hoặc báo xung đột khóa nghiệp vụ |
-| `23514` | `check_violation` | Lỗi miền giá trị |
-| `22001` | `string_data_right_truncation` | Tiêu đề vượt giới hạn |
-| `23503` | `foreign_key_violation` (nếu schema có FK) | ID tham chiếu không có |
-| `40001` | `serialization_failure` | Rollback, cân nhắc retry toàn transaction |
-| `40P01` | `deadlock_detected` | Rollback, retry có giới hạn nếu an toàn |
-| Nhóm `08` | Lỗi kết nối | Có thể phải đối chiếu trạng thái commit |
+| `23502` | `not_null_violation` | Missing required data error |
+| `23505` | `unique_violation` | Reconcile request ID or report business-key conflict |
+| `23514` | `check_violation` | Domain-value validation error |
+| `22001` | `string_data_right_truncation` | Title exceeds length limit |
+| `23503` | `foreign_key_violation` (if schema has FKs) | Referenced ID does not exist |
+| `40001` | `serialization_failure` | Roll back; consider retrying the entire transaction |
+| `40P01` | `deadlock_detected` | Roll back; bounded retry if safe |
+| Class `08` | Connection exception | May require reconciling commit status |
 
-SQLSTATE không phải cách thay thế cho hợp đồng nghiệp vụ. Để phân biệt unique do request trùng với unique theo khóa nghiệp vụ, kiểm tra **constraint name** hoặc đường logic được thiết kế thay vì coi mọi `23505` là “retry đã thành công”.
+SQLSTATE is not a substitute for business contracts. To distinguish a duplicate-request unique violation from a business-key unique violation, inspect the **constraint name** or designed logic path rather than treating every `23505` as "retry succeeded."
 
-Không lộ nguyên câu SQL, connection string, stack trace hoặc dữ liệu nhạy cảm từ driver cho người dùng. API nên trả lỗi có mã dễ hiểu; log nội bộ chứa correlation ID, nhóm lỗi và thông tin đủ để điều tra mà không làm lộ bí mật.
+Do not expose raw SQL statements, connection strings, stack traces, or sensitive driver data to users. The API should return errors with clear codes; internal logs should include correlation IDs, error categories, and sufficient context for investigation without leaking secrets.
 
-### 10.1. Một lỗi trong transaction ảnh hưởng các lệnh tiếp theo
+### 10.1. One error inside a transaction affects subsequent statements
 
-Ở PostgreSQL, khi câu SQL trong transaction không có savepoint vi phạm ràng buộc, transaction thường vào trạng thái lỗi; các câu sau sẽ không tiếp tục như bình thường cho tới khi rollback (hoặc xử lý bằng savepoint đã thiết kế). Vì vậy xử lý lỗi không phải “ghi thêm câu INSERT khác rồi vẫn commit”.
+In PostgreSQL, when an SQL statement inside a transaction without a savepoint violates a constraint, the transaction enters an aborted state; subsequent statements cannot proceed normally until a rollback (or handled via an explicitly designed savepoint). Error handling therefore cannot be "issue another INSERT and still commit."
 
-Với thao tác tạo có các bước phụ thuộc, rollback toàn bộ thường là lựa chọn đơn giản, an toàn; nếu cần xử lý từng hàng độc lập trong batch, nên định nghĩa rõ ranh giới transaction nhỏ hơn hoặc savepoint phù hợp.
+For multi-step dependent creation, rolling back the whole transaction is usually the simplest and safest choice; if independent rows in a batch need per-row handling, define smaller transaction boundaries or appropriate savepoints clearly.
 
-## 11. INSERT, UPSERT và “tạo hoặc lấy cái đã có”
+## 11. INSERT, UPSERT, and "create or get existing"
 
-Một số ứng dụng muốn đảm bảo “cùng khóa nghiệp vụ chỉ có một hàng” và xử lý cả trường hợp đã tồn tại. Trong PostgreSQL có `INSERT ... ON CONFLICT`.
+Some applications want to guarantee "only one row per business key" and handle the already-exists case. PostgreSQL provides `INSERT ... ON CONFLICT`.
 
-Ví dụ **bỏ qua yêu cầu trùng**:
+Example **ignoring duplicate requests**:
 
 ```sql
 INSERT INTO tickets (owner_id, client_request_id, title)
@@ -577,36 +577,36 @@ ON CONFLICT (owner_id, client_request_id) DO NOTHING
 RETURNING id;
 ```
 
-Nếu insert được hàng mới, `RETURNING` trả ID. Nếu conflict và `DO NOTHING`, câu lệnh **không trả hàng**. Lúc đó service cần đường tra cứu bản ghi cũ và kiểm tra payload/quyền trước khi xem là thành công.
+If a new row is inserted, `RETURNING` returns its ID. On conflict with `DO NOTHING`, the statement **returns no rows**. In that case, the service needs a lookup path for the existing record and must verify payload and permissions before treating it as a success.
 
-Không thay `DO NOTHING` bằng `DO UPDATE` chỉ để “buộc có RETURNING” mà không cân nhắc: một lệnh update không cần thiết có thể kích hoạt trigger, ghi WAL, thay timestamp/version hoặc tạo tác dụng phụ. Một chiến lược upsert có ý nghĩa nghiệp vụ phải định nghĩa **conflict nào được chấp nhận** và **trường nào được sửa**.
+Do not replace `DO NOTHING` with `DO UPDATE` just to "force `RETURNING` to emit a row" without thinking: an unnecessary update can fire triggers, generate WAL, alter timestamps/versions, or cause side effects. A meaningful upsert strategy must define **which conflicts are acceptable** and **which fields may be modified**.
 
-### 11.1. Tránh race condition kiểu “SELECT rồi INSERT”
+### 11.1. Avoid the "SELECT then INSERT" race condition
 
-Quy trình sau không đủ để chống trùng:
+The following flow is insufficient to prevent duplicates:
 
 ```text
-A: SELECT theo requestId -> không thấy
-B: SELECT theo requestId -> không thấy
-A: INSERT -> thành công
-B: INSERT -> có thể tạo trùng nếu DB không UNIQUE
+A: SELECT by requestId -> not found
+B: SELECT by requestId -> not found
+A: INSERT -> succeeds
+B: INSERT -> may create a duplicate if DB lacks UNIQUE
 ```
 
-Kiểm tra trước giúp trả lỗi sớm nhưng không thay ràng buộc unique. Với unique đúng, B bị từ chối; ứng dụng rollback và đọc lại kết quả. Không chạy một chuỗi “SELECT thì không có → chắc chắn insert được” mà bỏ qua cạnh tranh.
+Pre-checking helps return early errors but does not replace a unique constraint. With a proper unique constraint, B is rejected; the application rolls back and reads the existing result. Never execute a "SELECT found nothing → therefore insert will definitely succeed" flow that ignores concurrency.
 
-### 11.2. Khi nào nên dùng ON CONFLICT DO UPDATE?
+### 11.2. When should ON CONFLICT DO UPDATE be used?
 
-Ví dụ đồng bộ catalog sản phẩm từ hệ thống ngoài có `external_product_id` làm khóa nghiệp vụ: hệ thống có thể định nghĩa “nếu đã tồn tại thì cập nhật tên/giá”. Đây là **upsert** thật sự, khác với thao tác “tạo phiếu hỗ trợ một lần” vốn cần chống tạo trùng và không nên âm thầm sửa phiếu cũ. Không lạm dụng upsert để che việc client gửi lại yêu cầu với payload khác.
+For example, syncing a product catalog from an external system using `external_product_id` as the business key: the system can define "if it already exists, update name/price." That is a true **upsert**, unlike "create a support ticket once," which must prevent duplicate creation and should not silently mutate an old ticket. Do not misuse upsert to mask a client resending a request with a different payload.
 
-## 12. Khóa chính số, UUID và khóa ghép: chọn theo phạm vi sử dụng
+## 12. Numeric primary keys, UUIDs, and composite keys: choosing by usage scope
 
 ### 12.1. Identity/sequence
 
-`BIGINT GENERATED ALWAYS AS IDENTITY` phù hợp khi DB giao dịch là nơi sở hữu việc tạo hàng. Nó cho phép Java không phải giữ bộ đếm trong bộ nhớ, và tránh `MAX(id) + 1`. Đừng coi ID tăng liên tục không có lỗ hổng hoặc bảo đảm thứ tự commit. Sau rollback, DB có thể đã cấp một số không được tái sử dụng.
+`BIGINT GENERATED ALWAYS AS IDENTITY` fits when the transactional DB owns row creation. It relieves Java from keeping counters in memory and avoids `MAX(id) + 1`. Do not assume IDs increment contiguously without gaps or guarantee commit order. After a rollback, the DB may have allocated a number that is not reused.
 
 ### 12.2. UUID
 
-Nếu cần tạo ID trước khi gọi DB hoặc hợp nhất dữ liệu từ nhiều nguồn độc lập, có thể cấp UUID ở Java:
+If IDs must be generated before calling the DB or when merging data from multiple independent sources, UUIDs can be allocated in Java:
 
 ```java
 import java.util.UUID;
@@ -614,31 +614,31 @@ import java.util.UUID;
 UUID id = UUID.randomUUID();
 ```
 
-Sau đó lưu vào cột `UUID PRIMARY KEY` và trả lại chính ID đó. UUID do Java sinh không chứng minh đã ghi thành công; chỉ khi DB chấp nhận và commit thì tài nguyên được tạo. `UUID.randomUUID()` cho UUID ngẫu nhiên dạng version 4 trong Java; nếu chọn một cơ chế UUID khác có tính thứ tự phục vụ index, cần đánh giá tính đúng, tính riêng tư và hỗ trợ của thư viện.
+Then store it in a `UUID PRIMARY KEY` column and return that same ID. A Java-generated UUID does not prove the write succeeded; only when the DB accepts and commits it is the resource created. `UUID.randomUUID()` produces a random version-4 UUID in Java; if choosing another ordered UUID scheme for index locality, evaluate correctness, privacy, and library support.
 
-### 12.3. Khóa ghép
+### 12.3. Composite keys
 
-Một bảng quan hệ đôi khi dùng `PRIMARY KEY (tenant_id, external_id)` hoặc `PRIMARY KEY (order_id, line_number)` để định danh trong phạm vi nghiệp vụ. Khi đó “nhận ID” có thể là nhận **cả cặp khóa** chứ không phải một số do DB sinh. Repository và API phải biểu diễn khóa ghép rõ, không tự bịa một số `id` mới nếu không có yêu cầu.
+Relational tables sometimes use `PRIMARY KEY (tenant_id, external_id)` or `PRIMARY KEY (order_id, line_number)` to identify rows within a business scope. Here, "receiving the ID" can mean receiving **the full key pair** rather than a single DB-generated number. Repositories and APIs should represent composite keys explicitly rather than inventing a new surrogate `id` without a requirement.
 
-### 12.4. ID công khai và quyền truy cập
+### 12.4. Public IDs and access control
 
-ID khó đoán hơn không thay thế phân quyền. Một API nhận `GET /tickets/1245` phải kiểm tra người dùng có quyền xem phiếu 1245 hay không; một URL chứa UUID cũng phải kiểm tra tương tự. Nếu ID tăng dễ đoán và có nguy cơ tiết lộ quy mô hoặc bị quét, cân nhắc mã công khai riêng nhưng **bảo mật chính là kiểm soát truy cập ở server**, không chỉ cách tạo ID.
+Harder-to-guess IDs do not replace authorization. An API accepting `GET /tickets/1245` must verify whether the user is allowed to view ticket 1245; a URL containing a UUID must perform the exact same check. If sequential IDs expose business scale or invite enumeration, consider a separate public identifier, but **real security is server-side access control**, not just ID generation.
 
-## 13. Trả kết quả cho API sau khi tạo
+## 13. Returning results to an API after creation
 
-Một API REST có thể dùng:
+A REST API might use:
 
 ```text
 POST /tickets
 Content-Type: application/json
-Idempotency-Key: <UUID ổn định cho cùng yêu cầu>
+Idempotency-Key: <stable UUID for the same request>
 
 {
-  "title": "Không đăng nhập được"
+  "title": "Unable to log in"
 }
 ```
 
-Sau khi **commit thành công**, một phản hồi thường gặp:
+After **successful commit**, a common response is:
 
 ```text
 HTTP/1.1 201 Created
@@ -653,38 +653,38 @@ Content-Type: application/json
 }
 ```
 
-Các giá trị ID và thời gian là minh họa. Hợp đồng thật có thể thêm `requestId`, mã nghiệp vụ hoặc URL đầy đủ theo cấu trúc API.
+The ID and timestamp values are illustrative. Real contracts may add `requestId`, business codes, or full URLs depending on API conventions.
 
-Điểm cần tuân thủ:
+Rules to follow:
 
-- **Chỉ trả `201 Created` khi thao tác tạo đã được xác nhận commit** theo hợp đồng lưu trữ. Không trả thành công dựa trên việc đã đọc generated key trong transaction chưa commit.
-- `Location` phải trỏ tới tài nguyên mà người gọi được quyền truy cập. Không đưa đường dẫn nội bộ DB, connection string hay dữ liệu nhạy cảm vào response.
-- Nếu lặp lại cùng idempotency key, API có thể trả cùng kết quả đã tạo hoặc mã phản hồi được hợp đồng định nghĩa; không buộc mọi response retry đều phải giống byte-by-byte.
-- Nếu gặp unique conflict do khóa nghiệp vụ khác, có thể trả `409 Conflict`; nếu input sai, trả `400`/`422` theo hợp đồng; nếu commit chưa xác định, không tuyên bố tài nguyên chắc chắn không tồn tại.
-- Khi thao tác tạo chỉ được **nhận vào hàng đợi** và chưa thực hiện, `202 Accepted` có thể thích hợp hơn `201`; cần phân biệt “đã nhận yêu cầu” với “đã tạo và commit bản ghi”.
+- **Only return `201 Created` once creation has been confirmed committed** under the storage contract. Do not return success merely because a generated key was read inside an uncommitted transaction.
+- `Location` must point to a resource the caller is authorized to access. Do not include internal DB paths, connection strings, or sensitive data in the response.
+- If the same idempotency key is repeated, the API may return the previously created result or a contract-defined response code; not every retry response is required to be byte-for-byte identical.
+- On a unique conflict on another business key, `409 Conflict` may be appropriate; on invalid input, `400`/`422` per contract; when commit status is unknown, do not claim the resource definitely does not exist.
+- When a create request has only been **enqueued** and not yet executed, `202 Accepted` may be more appropriate than `201`; distinguish "request accepted" from "record created and committed."
 
-### 13.1. Trách nhiệm từng tầng trong Java
+### 13.1. Layer responsibilities in Java
 
 ```text
 Controller/API
-  - Xác thực chủ thể, parse request, gắn request/correlation ID
+  - Authenticate principal, parse request, attach request/correlation ID
           |
 Application Service
-  - Kiểm tra quyền và luật nghiệp vụ, quyết định transaction/idempotency
+  - Check permissions and business rules, govern transaction/idempotency
           |
 TicketRepository
-  - INSERT, tham số SQL, generated keys, ánh xạ kết quả, phân loại DB errors
+  - INSERT, SQL parameters, generated keys, result mapping, DB error classification
           |
 DataSource / Connection Pool
           |
 Database (constraints + transaction + storage durability)
 ```
 
-Repository không nên quyết định người dùng có quyền tạo phiếu cho `ownerId` nào nếu nó không có ngữ cảnh xác thực; service phải truyền phạm vi đã được xác nhận. Controller cũng không nên tự viết câu SQL tùy ý từ input người dùng. Tách ranh giới giúp kiểm thử logic và thay đổi công nghệ persistence mà vẫn giữ hợp đồng nghiệp vụ.
+A repository should not decide which `ownerId` a user is allowed to create tickets for if it lacks authentication context; the service must pass a verified scope. Controllers likewise should not construct arbitrary SQL from user input. Clear boundaries make it easier to test logic and change persistence technology while preserving business contracts.
 
-## 14. ORM/JPA: ID được quản lý thế nào?
+## 14. ORM/JPA: how are IDs managed?
 
-Khi dùng JPA/Hibernate, thao tác tạo thường được biểu diễn bằng `persist` hoặc `save` và một chiến lược sinh khóa, ví dụ:
+When using JPA/Hibernate, creation is typically expressed via `persist` or `save` together with a key-generation strategy, for example:
 
 ```java
 @Id
@@ -692,134 +692,134 @@ Khi dùng JPA/Hibernate, thao tác tạo thường được biểu diễn bằng
 private Long id;
 ```
 
-Đây là **đoạn mô tả mapping**, không phải toàn bộ một entity có thể biên dịch độc lập; cần import JPA, các thuộc tính/mapping còn lại và cấu hình provider. Những điểm phải hiểu:
+This is a **mapping snippet**, not a complete standalone compilable entity; it requires JPA imports, remaining properties/mappings, and provider configuration. Key points to understand:
 
-- `IDENTITY` thường để DB sinh khóa khi insert; thời điểm provider thực thi SQL và lấy khóa phụ thuộc chiến lược ID, flush, transaction và triển khai ORM.
-- `SEQUENCE` có thể cấp khóa từ sequence trước khi câu `INSERT` thực sự được ghi; **có ID trong entity không đồng nghĩa đã commit**.
-- `flush` đồng bộ các thao tác đang chờ với DB trong phạm vi transaction, nhưng **flush không đồng nghĩa commit**.
-- Vi phạm unique/FK/NOT NULL có thể được phát hiện khi flush hoặc commit, chứ không nhất thiết ngay lúc gọi `persist`.
-- Khi ghi một quan hệ cha–con, phải thiết kế cascade và transaction đúng; không coi việc entity đã có ID là đủ để gửi kết quả thành công cho client.
+- `IDENTITY` usually lets the DB generate the key on insert; when the provider executes the SQL and retrieves the key depends on the ID strategy, flushing, transactions, and ORM implementation.
+- `SEQUENCE` can allocate a key from a sequence before the `INSERT` statement is actually written; **having an ID populated on the entity does not mean it has committed**.
+- `flush` synchronizes pending operations to the DB within the transaction scope, but **flush does not mean commit**.
+- Unique/FK/NOT NULL violations may surface at flush or commit rather than immediately when calling `persist`.
+- When persisting a parent–child relationship, configure cascades and transactions properly; never treat an entity having an ID as sufficient to send success to the client.
 
-Nếu ứng dụng dùng ORM, vẫn cần đọc log SQL/trace phù hợp để biết số câu insert, thời điểm cấp ID và chi phí batch. Các khái niệm về khóa duy nhất, idempotency, transaction và quyền không biến mất khi đổi từ JDBC sang JPA.
+Even when using an ORM, inspect SQL logs/traces to understand insert counts, ID allocation timing, and batching costs. Uniqueness, idempotency, transactions, and authorization do not disappear when moving from JDBC to JPA.
 
-## 15. Insert theo lô và hiệu năng
+## 15. Batch inserts and performance
 
-Trong hệ thống nhập dữ liệu, một request có thể cần tạo hàng nghìn bản ghi. Gọi một round trip riêng cho mỗi dòng sẽ tăng độ trễ mạng; **batch insert** hoặc `INSERT ... VALUES (...), (...)` có thể giảm chi phí.
+In data ingestion systems, a single request may need to create thousands of records. Issuing a separate round trip per row increases network latency; **batch inserts** or `INSERT ... VALUES (...), (...)` can reduce overhead.
 
-Nhưng tốc độ không phải mục tiêu duy nhất. Cần lựa chọn:
+However, speed is not the only goal. You must decide:
 
-| Câu hỏi | Tác động |
+| Question | Impact |
 | --- | --- |
-| Cả lô phải thành công hoặc rollback cùng nhau? | Quyết định ranh giới transaction |
-| Mỗi input cần nhận ID riêng? | Cần khóa tương quan, generated-key mapping hoặc `RETURNING` |
-| Một hàng lỗi có được làm hỏng cả lô? | Chính sách fail-fast, tách lô hoặc savepoint |
-| Có unique/FK/CHECK/trigger/index nào? | Chi phí ghi và cách phân loại lỗi |
-| Lô quá lớn có giữ khóa/giao dịch lâu không? | Chia lô có checkpoint và giới hạn tải |
-| Chạy trên nhiều node có bị tạo trùng? | Idempotency/unique tại DB |
-| Sau lỗi, có cách retry một phần an toàn? | Request ID và kết quả từng hàng |
+| Must the entire batch succeed or roll back together? | Determines transaction boundaries |
+| Does each input need its own ID returned? | Requires correlation keys, generated-key mapping, or `RETURNING` |
+| Should one bad row fail the whole batch? | Determines fail-fast policy, batch splitting, or savepoints |
+| What unique/FK/CHECK/triggers/indexes exist? | Affects write cost and error classification |
+| Will a huge batch hold locks/transactions too long? | Requires chunking with checkpoints and load limits |
+| Could concurrent runs across nodes create duplicates? | Requires DB idempotency/unique constraints |
+| After a failure, is there a safe partial-retry path? | Requires request IDs and per-row outcomes |
 
-### 15.1. Lưu ý về generated keys trong batch
+### 15.1. Notes on generated keys in batches
 
-`addBatch()` / `executeBatch()` của JDBC và `getGeneratedKeys()` có hành vi phụ thuộc DB/driver và kiểu statement. Không nên mặc định tất cả driver trả đúng một ID theo thứ tự input trong mọi tình huống, nhất là khi có xung đột, rewrite batch hoặc trigger. Nếu ánh xạ ID theo từng input là bắt buộc, hãy thiết kế khóa tương quan, kiểm thử tích hợp và xét việc dùng `INSERT ... RETURNING` với một trường định danh input.
+JDBC `addBatch()` / `executeBatch()` and `getGeneratedKeys()` behave differently depending on DB, driver, and statement type. Do not assume every driver returns exactly one ID in input order under all conditions, especially with conflicts, batch rewriting, or triggers. If mapping IDs back to each input is mandatory, design correlation keys, write integration tests, and consider `INSERT ... RETURNING` with an input identifier column.
 
-### 15.2. Chỉ mục giúp đọc nhưng tốn chi phí ghi
+### 15.2. Indexes help reads but add write cost
 
-`PRIMARY KEY` và `UNIQUE(owner_id, client_request_id)` tạo các cấu trúc giúp tra cứu/kiểm tra trùng, nhưng cũng cần cập nhật mỗi lần insert. Một số chỉ mục bổ sung phục vụ danh sách có thể cải thiện truy vấn đọc và tăng chi phí ghi. Chỉ thêm index theo bộ lọc và thứ tự thực tế, đo latency insert, tốc độ hàng/giây, dung lượng index, lock wait và contention.
+`PRIMARY KEY` and `UNIQUE(owner_id, client_request_id)` create structures that speed up lookups and duplicate checks, but they must also be updated on every insert. Additional indexes for list queries can improve reads while increasing write cost. Add indexes only for real filters and sort orders, and measure insert latency, rows/second, index size, lock waits, and contention.
 
-### 15.3. Khi nào phải dùng transaction lớn?
+### 15.3. When is a large transaction required?
 
-Một transaction quá dài có thể giữ kết nối, khóa và tài nguyên DB lâu. Nếu nghiệp vụ yêu cầu tính nguyên tử trên toàn lô, chấp nhận và đo chi phí. Nếu mỗi hàng độc lập, chia thành lô nhỏ với checkpoint, retry có kiểm soát và cơ chế idempotency thường dễ vận hành hơn. Không tự tuyên bố “tạo hết” nếu chỉ một phần lô commit.
+An overly long transaction holds connections, locks, and DB resources for a long time. If business rules require atomicity across the whole batch, accept and measure that cost. If rows are independent, breaking work into smaller chunks with checkpoints, controlled retries, and idempotency is usually easier to operate. Never claim "all created" if only part of the batch committed.
 
-## 16. Tiến hóa schema, sao lưu và khả năng khôi phục
+## 16. Schema evolution, backups, and recoverability
 
-Một cột bắt buộc mới như `category` có thể khiến phiên bản ứng dụng cũ không insert được khi schema đã siết `NOT NULL`. Quy trình thường cần:
+A new required column such as `category` can break older application versions on insert once the schema enforces `NOT NULL`. A rollout usually requires:
 
-1. Thêm cột nullable hoặc có mặc định **đúng về nghiệp vụ**, theo khả năng và thời điểm triển khai.
-2. Triển khai đường ghi mới để cung cấp giá trị.
-3. Backfill dữ liệu cũ dựa trên nguồn hợp lệ; kiểm tra sự đầy đủ.
-4. Thêm/validate ràng buộc miền và siết `NOT NULL` sau khi mọi writer tương thích.
-5. Theo dõi lỗi insert và khả năng đọc dữ liệu cũ trong thời gian có nhiều phiên bản ứng dụng.
+1. Adding a nullable column or one with a **business-valid** default, depending on capabilities and deployment timing.
+2. Deploying new writers that populate the value.
+3. Backfilling historical data from valid sources and verifying completeness.
+4. Adding/validating domain constraints and tightening `NOT NULL` once all writers are compatible.
+5. Monitoring insert errors and legacy-data reads while multiple application versions coexist.
 
-Không gán bừa một giá trị giả chỉ để migration qua kiểm tra. Nếu giá trị cũ không thể xác định, phải định nghĩa rõ cách lưu trạng thái chưa biết hoặc thay đổi yêu cầu.
+Do not invent dummy values just to make a migration pass. If historical values cannot be determined, define how unknown state is stored or adjust requirements.
 
-Sao lưu giúp phục hồi dữ liệu đã commit khi xảy ra sự cố. Tuy nhiên, backup không thay thế giao dịch, và một generated ID không chứng minh có dữ liệu bền vững trên mọi bản sao. Cần xác định mục tiêu RPO/RTO, sao lưu schema và dữ liệu theo quy trình nhất quán, diễn tập khôi phục và kiểm tra khóa định danh/quan hệ sau phục hồi.
+Backups help recover committed data after incidents. However, backups do not replace transactions, and a generated ID does not prove data is durable across replicas. Define RPO/RTO targets, back up schemas and data consistently, practice restores, and verify identifiers and relationships after recovery.
 
-Nếu dữ liệu vừa insert được phục vụ qua read replica có độ trễ, API tra cứu ngay sau khi tạo có thể không nhìn thấy hàng. Cần thiết kế đường đọc **read-your-writes** hoặc đọc từ nguồn có mức độ mới phù hợp, thay vì suy luận rằng `INSERT` không thành công.
+If newly inserted data is served from a lagging read replica, a lookup API called right after creation may fail to see the row. Design a **read-your-writes** path or read from a source with sufficient freshness instead of concluding that the `INSERT` failed.
 
-## 17. Bảo mật và an toàn của thao tác tạo
+## 17. Security and safety of create operations
 
-- **Không tin `owner_id` đến từ JSON client.** Lấy chủ thể đã xác thực và kiểm tra quyền được phép tạo tài nguyên trong phạm vi đó.
-- **Dùng tham số hóa.** `PreparedStatement` ngăn input tiêu đề trở thành cú pháp SQL tại vị trí giá trị. Nếu câu SQL phải lựa chọn tên bảng/cột động, dùng danh sách cho phép thay vì ghép chuỗi không kiểm soát.
-- **Giới hạn tài nguyên.** Kiểm tra kích thước request, độ dài tiêu đề và tần suất tạo để ngăn spam/DoS; dùng connection pool, timeout và backpressure.
-- **Không tiết lộ kết quả của người khác khi xử lý idempotency.** Tra request ID phải gắn đúng chủ thể và kiểm tra payload.
-- **Không coi UUID khó đoán là biện pháp phân quyền.** Kiểm tra quyền ở mọi đường đọc và cập nhật sau tạo.
-- **Hạn chế log và response.** Không log mật khẩu, token, dữ liệu cá nhân không cần thiết hoặc nguyên SQL có tham số nhạy cảm.
-- **Giữ audit và dữ liệu liên quan nhất quán.** Khi nghiệp vụ yêu cầu lịch sử hoặc phát thông báo, ghi thông tin cần thiết trong cùng transaction hoặc qua outbox và quy trình đối soát phù hợp.
-- **Hiểu chính sách xóa và lưu giữ.** Một hàng được tạo có thể đi vào backup, replica, cache, search index; cần biết nơi nào có dữ liệu và cách xóa/giữ theo chính sách.
+- **Never trust `owner_id` from client JSON.** Derive the authenticated principal and check permissions to create resources in that scope.
+- **Use parameterization.** `PreparedStatement` prevents a title input from becoming SQL syntax at value positions. If SQL must choose table/column names dynamically, use an allowlist instead of unvalidated string concatenation.
+- **Limit resources.** Validate request size, title length, and creation rate to prevent spam/DoS; use connection pools, timeouts, and backpressure.
+- **Do not leak another user's results during idempotency handling.** Request ID lookups must be scoped to the principal and verify the payload.
+- **Do not treat hard-to-guess UUIDs as authorization.** Enforce access checks on all read and update paths after creation.
+- **Restrict logs and responses.** Never log passwords, tokens, unnecessary personal data, or raw SQL containing sensitive parameters.
+- **Keep audit records and related data consistent.** When business rules require history or notifications, write the required records in the same transaction or via an outbox and reconciliation flow.
+- **Understand deletion and retention policies.** A created row may flow into backups, replicas, caches, and search indexes; know where copies live and how retention/deletion applies.
 
-## 18. Bài thực hành tổng hợp
+## 18. Comprehensive hands-on exercise
 
-Dùng một DB PostgreSQL thử nghiệm, Java 17 và driver JDBC tương ứng. Thực hiện các thao tác dưới đây trên dữ liệu giả; không yêu cầu dùng một framework web cụ thể.
+Use a test PostgreSQL DB, Java 17, and the corresponding JDBC driver. Perform the following tasks on synthetic data; no specific web framework is required.
 
-### Phần A — Tạo và nhận ID
+### Part A — Create and retrieve ID
 
-1. Tạo bảng `tickets` theo DDL. Thêm ít nhất ba phiếu với `client_request_id` khác nhau.
-2. Chạy `INSERT ... RETURNING id, status, version, created_at`; xác nhận có đúng một hàng kết quả cho mỗi câu thêm một phiếu.
-3. Viết repository Java sử dụng `PreparedStatement` và `executeQuery()` để nhận ID.
-4. Viết đường thay thế dùng `executeUpdate()` + `getGeneratedKeys()`; xác minh với driver thật.
-5. So sánh khóa trả về với `SELECT` theo khóa `(owner_id, client_request_id)`.
-6. Thử tiêu đề rỗng/chỉ khoảng trắng/quá dài, `owner_id` âm và `status = NULL`; kiểm tra lỗi hợp lý.
+1. Create the `tickets` table per the DDL. Insert at least three tickets with distinct `client_request_id` values.
+2. Run `INSERT ... RETURNING id, status, version, created_at`; verify exactly one result row per single-ticket insert.
+3. Write a Java repository using `PreparedStatement` and `executeQuery()` to retrieve the ID.
+4. Write an alternative path using `executeUpdate()` + `getGeneratedKeys()`; verify against the real driver.
+5. Compare the returned key against a `SELECT` by `(owner_id, client_request_id)`.
+6. Test blank/whitespace-only/oversized titles, negative `owner_id`, and `status = NULL`; verify appropriate errors.
 
-### Phần B — Giao dịch và lỗi
+### Part B — Transactions and failures
 
-1. Tạo bảng `ticket_audit`. Thêm phiếu và audit trên cùng connection, `autoCommit=false`.
-2. Cố ý làm `INSERT ticket_audit` thất bại trước commit; xác nhận cả hai hàng đều rollback.
-3. Quan sát khoảng trống ID sau rollback; giải thích vì sao không dùng ID để đếm số phiếu.
-4. Giả lập mất phản hồi ngay sau khi gửi commit; không vội insert lại với request ID mới.
-5. Tra theo request ID để đối chiếu kết quả; định nghĩa trạng thái khi DB tạm không truy cập được.
-6. Chạy hai request đồng thời với cùng owner và request ID; DB chỉ cho một tài nguyên được tạo.
+1. Create the `ticket_audit` table. Insert a ticket and an audit record on the same connection with `autoCommit=false`.
+2. Intentionally cause `INSERT ticket_audit` to fail before commit; verify both rows roll back.
+3. Observe ID gaps after rollback; explain why IDs must not be used to count tickets.
+4. Simulate a lost response right after sending commit; do not immediately re-insert with a new request ID.
+5. Query by request ID to reconcile the outcome; define behavior when the DB is temporarily unreachable.
+6. Run two concurrent requests with the same owner and request ID; the DB must allow only one resource to be created.
 
-### Phần C — API và quyền truy cập
+### Part C — API and access control
 
-1. Thiết kế `POST /tickets` trả `201 Created` và `Location` khi đã commit.
-2. Thiết kế xử lý input sai, request trùng cùng payload, request trùng khác payload và lỗi DB tạm thời.
-3. Kiểm tra user A không thể tra cứu ID hoặc request ID của user B.
-4. Tạo ngay rồi đọc theo ID; nếu sử dụng replica/cache, thử mô phỏng trễ và đảm bảo đường đọc phù hợp.
+1. Design `POST /tickets` returning `201 Created` and `Location` once committed.
+2. Design handling for invalid input, duplicate request with matching payload, duplicate request with differing payload, and transient DB errors.
+3. Verify user A cannot look up user B's ticket ID or request ID.
+4. Create and immediately read by ID; if using replicas or caches, simulate lag and ensure an appropriate read path.
 
-### Phần D — Batch và migration
+### Part D — Batch and migration
 
-1. Tạo một lô 100 bản ghi với khóa request khác nhau, đối chiếu số hàng và ID.
-2. Thử một bản ghi lỗi trong lô, ghi rõ lựa chọn rollback toàn lô hay tách lô.
-3. Đo tổng thời gian insert từng hàng so với insert theo lô trên môi trường cùng tải.
-4. Thêm trường `category` theo quy trình expand/backfill/contract; chạy thử phiên bản Java cũ và mới.
-5. Phục hồi backup DB thử nghiệm và xác minh các ID, ràng buộc unique và quan hệ audit vẫn nhất quán.
+1. Create a batch of 100 records with distinct request keys and reconcile row counts and IDs.
+2. Introduce one invalid record in a batch; state clearly whether you roll back the entire batch or split chunks.
+3. Measure total time for row-by-row inserts versus batch inserts under matching load.
+4. Add a `category` field following expand/backfill/contract; test old and new Java versions side by side.
+5. Restore a backup of the test DB and verify IDs, unique constraints, and audit relationships remain consistent.
 
-### Checklist nghiệm thu
+### Acceptance checklist
 
-| Tiêu chí | Bằng chứng cần có |
+| Criterion | Required evidence |
 | --- | --- |
-| Mỗi yêu cầu tạo hợp lệ chỉ sinh tài nguyên tương ứng | Query theo `(owner_id, client_request_id)` |
-| Nhận đúng ID của hàng mới, không dùng `MAX(id)` | Kết quả `RETURNING`/`getGeneratedKeys` đối chiếu DB |
-| Không công bố thành công trước commit | Test rollback sau khi đã đọc ID |
-| Ràng buộc DB chặn giá trị sai | Test `NOT NULL`, `CHECK`, `UNIQUE` |
-| Retry không tạo trùng | Test hai request cùng idempotency key và lỗi commit mơ hồ |
-| Đúng quyền | Test hai chủ thể khác nhau |
-| Không mất audit bắt buộc | Test lỗi audit trong transaction |
-| Khôi phục được sau sự cố | Diễn tập backup/restore và kiểm tra khóa |
+| Each valid create request produces only its corresponding resource | Query by `(owner_id, client_request_id)` |
+| Retrieves exact ID of the new row without `MAX(id)` | `RETURNING`/`getGeneratedKeys` output verified against DB |
+| Never announces success before commit | Rollback test after reading the ID |
+| DB constraints reject invalid values | Tests for `NOT NULL`, `CHECK`, `UNIQUE` |
+| Retries do not create duplicates | Tests with duplicate idempotency key and ambiguous commit failure |
+| Proper authorization | Tests across two distinct principals |
+| Mandatory audit is never lost | Audit failure test inside transaction |
+| Recoverable after failure | Backup/restore drill and key verification |
 
-### Câu hỏi tự đánh giá
+### Self-assessment questions
 
-1. Vì sao `MAX(id)` và `COUNT(*) + 1` không thể thay cơ chế lấy generated ID?
-2. `INSERT ... RETURNING` và `getGeneratedKeys()` khác nhau ở đâu trong JDBC?
-3. Khi ID đã được trả trong transaction nhưng chưa commit, có nên trả HTTP `201` chưa?
-4. Vì sao dãy ID có thể có lỗ hổng sau rollback?
-5. Khóa chính duy nhất đã đủ để chống hai request retry tạo hai phiếu chưa?
-6. Khi `client_request_id` trùng nhưng payload khác, service nên làm gì?
-7. Tại sao một timeout sau commit không chứng minh thao tác chưa xảy ra?
-8. Vì sao thêm phiếu và ghi audit bắt buộc phải chung transaction?
-9. Khi nào cần `ON CONFLICT DO NOTHING`; kết quả `RETURNING` ra sao nếu conflict?
-10. Dữ liệu ở replica trễ ngay sau khi tạo có ý nghĩa gì với trải nghiệm người dùng?
-11. Batch insert phải bảo đảm điều gì nếu mỗi input cần một ID riêng?
-12. Vì sao `id` khó đoán hoặc UUID không thay thế kiểm tra quyền?
+1. Why can neither `MAX(id)` nor `COUNT(*) + 1` replace a generated-ID retrieval mechanism?
+2. How do `INSERT ... RETURNING` and `getGeneratedKeys()` differ in JDBC?
+3. Once an ID has been returned inside an uncommitted transaction, should HTTP `201` be returned yet?
+4. Why can an ID sequence have gaps after a rollback?
+5. Is a unique primary key alone sufficient to prevent two retried requests from creating two tickets?
+6. When `client_request_id` matches but the payload differs, what should the service do?
+7. Why does a timeout after commit not prove the operation did not occur?
+8. Why must inserting the ticket and writing the audit record share the same transaction?
+9. When is `ON CONFLICT DO NOTHING` appropriate, and what does `RETURNING` return on conflict?
+10. What impact does a lagging replica right after creation have on user experience?
+11. What must batch inserts guarantee if each input needs its own ID returned?
+12. Why do hard-to-guess IDs or UUIDs not replace authorization checks?
 
-Bài học hoàn thành khi bạn có thể thực hiện **tạo hàng → nhận đúng định danh → xác nhận commit → tra lại đúng bản ghi**, đồng thời chứng minh các trường hợp lỗi không tạo trùng hoặc phá bất biến. Đây là bước nền tảng để xây dựng các thao tác đọc, cập nhật, xóa và những luồng nghiệp vụ phức tạp hơn trong hệ thống persistence Java đáng tin cậy.
+The lesson is complete when you can execute **insert row → retrieve exact identifier → confirm commit → look up the exact record**, while proving that failure cases neither create duplicates nor break invariants. This is the foundation for building reads, updates, deletes, and more complex business flows in reliable Java persistence systems.

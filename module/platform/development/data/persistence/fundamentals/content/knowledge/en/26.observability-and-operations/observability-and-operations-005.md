@@ -1,63 +1,63 @@
-# Đo độ trễ nhân bản và tình trạng sao lưu
+# Measuring Replication Lag and Backup Health
 
-Một database PostgreSQL có thể đang trả lời truy vấn bình thường, các standby đều ở trạng thái **streaming**, nhưng hệ thống vẫn đối mặt với nguy cơ mất dữ liệu. Replica có thể nhận WAL chậm, chưa **replay** những transaction mới; bản sao lưu gần nhất có thể đã cũ, thiếu WAL để khôi phục tới mốc cần thiết, hoặc chưa từng được thử restore. Ngược lại, một standby tạm thời có độ trễ cao không đồng nghĩa bản backup đang hỏng.
+A PostgreSQL database may answer queries normally with all standbys showing **streaming**, yet the system can still face data loss risks. Replicas may receive WAL slowly or lag behind on **replaying** recent transactions; the latest backup may be stale, missing WAL segments needed to recover to a target timestamp, or never verified with a restore test. Conversely, a standby temporarily experiencing high lag does not automatically mean backups are broken.
 
-Trong tầng persistence Java, **quan sát và vận hành** cần tách hai câu hỏi:
+In the Java persistence layer, **observability and operations** must separate two distinct questions:
 
-1. **Replication lag:** dữ liệu đã được primary xác nhận đang đến các replica nhanh và đầy đủ đến mức nào? Có thể đọc từ replica với độ mới yêu cầu không? Khi failover, có rủi ro mất những transaction nào?
-2. **Backup health:** hiện có **điểm phục hồi độc lập và sử dụng được** hay không? Backup mới nhất được tạo khi nào, WAL archive có liên tục không, có kiểm tra tính toàn vẹn và **thử phục hồi** không?
+1. **Replication lag:** How quickly and completely is primary-confirmed data reaching replicas? Can replicas serve reads at required freshness? Which transactions could be lost during a failover?
+2. **Backup health:** Is there an **independent, usable recovery point** right now? When was the latest base backup created, is WAL archiving continuous, has integrity been checked, and has a **restore test** been executed?
 
-Bài học thuộc chương **Quan sát và vận hành** trong mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Trọng tâm là các phép đo, truy vấn PostgreSQL, chỉ báo cảnh báo, kiểm tra sao lưu và runbook sự cố phục vụ ứng dụng Java. Nội dung liên hệ với giao dịch, tính bền vững, ranh giới persistence, xử lý lỗi kết nối, bảo mật và hiệu năng. SQL minh họa theo PostgreSQL với **physical streaming replication**, trừ khi có ghi rõ trường hợp khác; tính năng và cột giám sát có thể khác theo phiên bản DBMS.
+This lesson belongs to the **Observability and Operations** chapter in the **DATA_PERSISTENCE_FUNDAMENTALS** module. It focuses on measurements, PostgreSQL diagnostic queries, alert indicators, backup checks, and incident runbooks supporting Java applications. Topics connect to transactions, durability, persistence boundaries, connection error handling, security, and performance. SQL examples target PostgreSQL with **physical streaming replication** unless explicitly noted; exact features and monitoring columns vary across DBMS versions.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After completing this lesson, you will be able to:
 
-1. Phân biệt **WAL generation**, **send**, **write**, **flush** và **replay** trên standby.
-2. Đo **độ trễ nhân bản theo byte/LSN**, khoảng thời gian báo cáo lag và độ mới dữ liệu trên standby.
-3. Giải thích vì sao **write_lag/flush_lag/replay_lag**, **last replay timestamp** hoặc **trạng thái streaming** không tự nói lên toàn bộ RPO.
-4. Kiểm tra primary và standby bằng **pg_stat_replication**, **pg_stat_wal_receiver**, **pg_replication_slots** và thông tin recovery.
-5. Phân biệt **backup job success**, **base backup**, **WAL archiving**, **PITR** và **restore verification**.
-6. Dùng **pg_stat_archiver**, lịch sử backup job, backup manifest, danh sách WAL và diễn tập restore để đánh giá khả năng phục hồi.
-7. Đặt dashboard, SLI/SLO, cảnh báo và runbook theo mức rủi ro dữ liệu thực, không dựa trên một ngưỡng tùy ý.
-8. Thiết kế phép đo từ Java/JDBC không tạo thêm tải nguy hiểm, rò credential hay làm chậm API nghiệp vụ.
-9. Giải thích mối quan hệ giữa replication lag, **RPO**, **RTO**, failover và hành vi read-your-writes.
+1. Distinguish **WAL generation**, **send**, **write**, **flush**, and **replay** on a standby.
+2. Measure **replication lag in bytes/LSN**, reported lag intervals, and data freshness on a standby.
+3. Explain why **`write_lag`/`flush_lag`/`replay_lag`**, **last replay timestamp**, or **streaming state** alone does not fully determine RPO.
+4. Inspect primary and standby nodes using **`pg_stat_replication`**, **`pg_stat_wal_receiver`**, **`pg_replication_slots`**, and recovery functions.
+5. Distinguish **backup job success**, **base backup**, **WAL archiving**, **PITR**, and **restore verification**.
+6. Use **`pg_stat_archiver`**, backup job history, backup manifests, WAL inventories, and restore drills to evaluate recoverability.
+7. Configure dashboards, SLIs/SLOs, alerts, and runbooks aligned with real data risk rather than arbitrary thresholds.
+8. Collect metrics from Java/JDBC without creating dangerous load, leaking credentials, or slowing business APIs.
+9. Explain how replication lag relates to **RPO**, **RTO**, failover, and read-your-writes semantics.
 
-## 2. Từ vựng và ranh giới cần phân biệt
+## 2. Terminology and Boundaries to Separate
 
-| Khái niệm | Ý nghĩa | Điều không được suy ra |
+| Concept | Meaning | What must not be inferred |
 |---|---|---|
-| **WAL (Write-Ahead Log)** | Nhật ký thay đổi phục vụ crash recovery và replication của PostgreSQL | Không phải bản sao lưu độc lập, không thay thế base backup |
-| **Primary** | Node nhận ghi theo kiến trúc replication đang dùng | Mọi replica đã nhận/applied toàn bộ COMMIT của primary |
-| **Standby/replica** | Node nhận và phát lại WAL để có bản sao dữ liệu | Mọi SELECT trên standby đều thấy dữ liệu mới nhất |
-| **LSN (Log Sequence Number)** | Vị trí trong luồng WAL, thường hiển thị dạng HEX/HEX | Timestamp hoặc số transaction trực tiếp |
-| **Receive lag** | Mức WAL còn chưa đến standby theo một mốc đo | Đồng nghĩa với replay lag |
-| **Write/flush/replay progress** | Mốc standby đã ghi, flush bền vững hoặc áp dụng WAL | Ba mốc có thể dùng thay thế cho nhau |
-| **Backup freshness** | Thời gian từ mốc backup được xác nhận tới hiện tại | Backup đó khôi phục được |
-| **Archive freshness/continuity** | WAL cần cho PITR có được lưu liên tục và truy xuất được | Một counter archive tăng là mọi WAL đều an toàn |
-| **RPO** | Mức mất dữ liệu tối đa có thể chấp nhận, đo theo thời gian hoặc lượng dữ liệu | Luôn bằng giá trị replay_lag đang thấy |
-| **RTO** | Thời gian tối đa chấp nhận để khôi phục dịch vụ | Bằng thời gian thực thi một lệnh restore lý thuyết |
+| **WAL (Write-Ahead Log)** | Change log supporting PostgreSQL crash recovery and replication | Not an independent backup; does not replace a base backup |
+| **Primary** | Node accepting writes under the active replication topology | Every replica has received/applied all primary commits |
+| **Standby / replica** | Node receiving and replaying WAL to maintain a copy of data | Every `SELECT` on a standby sees the newest committed data |
+| **LSN (Log Sequence Number)** | Position in the WAL stream, typically shown as `HEX/HEX` | Not directly a timestamp or transaction count |
+| **Receive lag** | WAL not yet arrived at standby from a reference point | Not synonymous with replay lag |
+| **Write/flush/replay progress** | Positions where standby has written, durably flushed, or applied WAL | These three milestones are not interchangeable |
+| **Backup freshness** | Time elapsed since the latest confirmed backup point | Does not prove that backup is restorable |
+| **Archive freshness/continuity** | Whether WAL required for PITR is stored continuously and retrievable | An increasing archive counter does not prove all WAL is intact |
+| **RPO** | Maximum acceptable data loss, measured in time or data scope | Not guaranteed to equal observed `replay_lag` |
+| **RTO** | Maximum acceptable time to restore service | Not equal to raw execution time of a single restore command |
 
-**Replication là cơ chế tạo bản sao và duy trì đồng bộ theo thiết kế; backup là khả năng phục hồi từ một bản lưu được quản lý riêng**. Replica thường xuyên phản ánh cả các thay đổi hợp lệ **lẫn thao tác xóa nhầm đã commit**; vì vậy replica không tự thay thế backup có retention và điểm phục hồi.
+**Replication maintains synchronized copies per topology design; backups provide recovery from separately managed archives.** Replicas faithfully mirror valid changes **as well as accidentally committed deletes**; therefore replicas cannot replace backups with proper retention and recovery points.
 
-### 2.1. Vì sao không gộp thành một đèn “DB healthy”?
+### 2.1. Why Not Combine Everything into One "DB Healthy" Light?
 
-Một hệ thống có thể đồng thời ở các trạng thái:
+A cluster can simultaneously be in all of these states:
 
-- API ghi trên primary vẫn ổn.
-- Standby A nhận WAL bình thường nhưng **replay chậm** vì tài nguyên hoặc xung đột với truy vấn đọc.
-- Standby B đã ngắt kết nối, không xuất hiện trong danh sách replica đang kết nối.
-- Base backup cuối cách đây 18 giờ, tuy nhiên một số WAL archive gần đây thất bại.
-- Backup job gần nhất báo **SUCCESS** nhưng chưa ai thử phục hồi trên môi trường độc lập.
+- Primary write APIs look healthy.
+- Standby A receives WAL normally but **replays slowly** due to resource limits or read-query conflicts.
+- Standby B disconnected completely and no longer appears in active replication views.
+- The last base backup ran 18 hours ago, and several recent WAL archives failed.
+- The latest backup job reported **SUCCESS**, yet no one has ever tested restoring it in an isolated environment.
 
-Đánh giá an toàn cần **nhiều bằng chứng tương quan**, không chỉ tình trạng một TCP connection hay một job thành công.
+Assessing safety requires **correlating multiple forms of evidence**, not relying on one TCP connection state or one job exit status.
 
-## 3. Dòng dữ liệu của physical streaming replication
+## 3. Physical Streaming Replication Data Flow
 
-Một transaction ghi vào PostgreSQL primary tạo các WAL records phù hợp. Standby có thể nhận WAL qua streaming hoặc khôi phục WAL từ archive theo cấu hình, sau đó **replay** WAL để phản ánh thay đổi ở bản sao.
+A write transaction on a PostgreSQL primary generates corresponding WAL records. A standby receives WAL via streaming or restores WAL from an archive per configuration, then **replays** WAL to update its copy.
 
-~~~text
-Ứng dụng Java / JDBC
+```text
+Java Application / JDBC
          |
          | INSERT/UPDATE/COMMIT
          v
@@ -78,42 +78,42 @@ Một transaction ghi vào PostgreSQL primary tạo các WAL records phù hợp.
                                               |
                                         WAL replayed
                                               |
-                                      SELECT trên standby
-~~~
+                                      SELECT on standby
+```
 
-Các mốc tiến độ có ý nghĩa khác nhau:
+Each milestone represents a different stage:
 
-1. **Primary current WAL position:** mốc WAL sinh ra tại primary theo hàm lấy mẫu.
-2. **sent_lsn:** primary đã gửi tới đâu cho standby theo tiến trình WAL sender.
-3. **write_lsn:** standby báo đã ghi WAL tới đâu trong hệ thống nhận.
-4. **flush_lsn:** standby báo đã flush WAL tới đâu.
-5. **replay_lsn:** standby báo đã phát lại WAL tới đâu, liên quan tới trạng thái mà các truy vấn trên standby có thể nhìn thấy.
+1. **Primary current WAL position:** WAL generated on primary as sampled.
+2. **`sent_lsn`:** how far the primary's WAL sender process has transmitted to the standby.
+3. **`write_lsn`:** how far the standby reports writing WAL to its OS/filesystem.
+4. **`flush_lsn`:** how far the standby reports flushing WAL to durable storage.
+5. **`replay_lsn`:** how far the standby reports replaying WAL, governing what queries on the standby can observe.
 
-Mốc **receive** và **replay** có thể cách nhau xa: mạng truyền nhanh không có nghĩa node đọc đã áp dụng thay đổi nhanh. Ngược lại, một replica apply WAL nhanh nhưng mạng đứt vẫn ngày càng lạc hậu so với primary.
+**Receive** and **replay** can diverge widely: fast network delivery does not guarantee the read node is applying changes quickly. Conversely, a replica that replays fast still falls steadily behind the primary if the network drops.
 
-### 3.1. Physical replica và logical replica không giống nhau
+### 3.1. Physical Replicas and Logical Replicas Differ
 
-Với physical streaming replication, các chỉ số như **sent_lsn**, **write_lsn**, **flush_lsn**, **replay_lsn** của WAL sender là cơ sở quan sát. Trong logical replication, **publication/subscription**, logical replication slots và apply workers có cơ chế, view và định nghĩa tiến độ riêng.
+In physical streaming replication, WAL sender metrics such as **`sent_lsn`**, **`write_lsn`**, **`flush_lsn`**, and **`replay_lsn`** form the observational baseline. In logical replication, **publications/subscriptions**, logical replication slots, and apply workers have distinct mechanisms, views, and progress semantics.
 
-Các công thức chênh lệch LSN trong bài có mục đích minh họa **physical standby**. Không được tự áp dụng chúng cho mọi hệ thống CDC, logical subscriber hoặc broker offset nếu không hiểu mô hình.
+LSN-difference formulas in this lesson illustrate **physical standbys**. Never apply them blindly to CDC pipelines, logical subscribers, or broker offsets without verifying the underlying model.
 
-### 3.2. Replica đã chạy không đồng nghĩa đã bắt kịp
+### 3.2. A Running Replica Is Not Necessarily Caught Up
 
-Một standby có thể trả lời:
+A standby can respond:
 
-~~~sql
+```sql
 SELECT pg_is_in_recovery();
-~~~
+```
 
-Giá trị **true** cho biết instance đang ở chế độ recovery/standby. Nó **không chứng minh** standby đang kết nối streaming, không xác nhận đã áp dụng transaction mới nhất và không nói gì về backup. Cần thêm quan sát tiến độ, kết nối và trạng thái cluster.
+Returning **true** shows the instance is in recovery/standby mode. It **does not prove** the standby is actively streaming, has applied the latest transactions, or says anything about backups. You still need progress, connectivity, and cluster membership checks.
 
-## 4. Đo replication lag từ phía primary
+## 4. Measuring Replication Lag from the Primary
 
-Trong PostgreSQL physical streaming replication, view **pg_stat_replication** trên primary mô tả những tiến trình WAL sender đang hoạt động cùng các mốc và báo cáo từ standby.
+In PostgreSQL physical streaming replication, **`pg_stat_replication`** on the primary reports active WAL sender processes along with standby progress and lag metrics.
 
-### 4.1. Truy vấn tổng quan
+### 4.1. Overview Query
 
-~~~sql
+```sql
 SELECT
     application_name,
     state,
@@ -127,21 +127,21 @@ SELECT
     replay_lag
 FROM pg_stat_replication
 ORDER BY application_name;
-~~~
+```
 
-- **application_name:** định danh kết nối/standby theo cấu hình; cần đặt tên rõ và không tiết lộ dữ liệu nhạy cảm.
-- **state:** trạng thái WAL sender, ví dụ streaming.
-- **sync_state:** vai trò đồng bộ theo cấu hình, có thể là async, sync, potential hoặc quorum trong ngữ cảnh phù hợp.
-- **LSN fields:** mốc đã gửi, ghi, flush, replay.
-- **write_lag/flush_lag/replay_lag:** khoảng thời gian được primary báo cho các công đoạn xác nhận; không phải đồng hồ đếm thời gian chắc chắn mọi dữ liệu đã chậm bấy nhiêu.
+- **`application_name`:** configured standby/connection identifier; name clearly without exposing sensitive data.
+- **`state`:** WAL sender state, e.g., `streaming`.
+- **`sync_state`:** configured synchronization role, such as `async`, `sync`, `potential`, or `quorum` where applicable.
+- **LSN fields:** positions sent, written, flushed, and replayed.
+- **`write_lag`/`flush_lag`/`replay_lag`:** intervals reported by the primary for recent WAL confirmations; not a guaranteed clock proving every uncommitted/recent row is delayed by exactly that amount.
 
-**View chỉ liệt kê các WAL sender đang tồn tại.** Nếu standby B bị mất kết nối hoàn toàn, B có thể **biến mất khỏi view**; truy vấn trả về một hàng “healthy” cho standby A không chứng minh toàn bộ các replica dự kiến đều khỏe. Dashboard cần biết **danh sách replica phải có** từ cấu hình điều phối/service discovery và cảnh báo khi thiếu.
+**This view lists only currently connected WAL senders.** If standby B disconnects completely, B **disappears from the view**; seeing one "healthy" row for standby A does not prove all expected replicas are healthy. Dashboards must compare against the **expected replica inventory** from orchestration/service discovery and alert on missing nodes.
 
-### 4.2. Đo chênh lệch LSN tính theo byte
+### 4.2. Measuring LSN Differences in Bytes
 
-Hàm **pg_wal_lsn_diff(lsn1, lsn2)** tính chênh lệch WAL giữa hai LSN. Ví dụ trên **primary**:
+**`pg_wal_lsn_diff(lsn1, lsn2)`** calculates WAL bytes between two LSNs. Example on **primary**:
 
-~~~sql
+```sql
 SELECT
     application_name,
     state,
@@ -157,37 +157,37 @@ SELECT
         AS total_replay_gap_bytes
 FROM pg_stat_replication
 ORDER BY application_name;
-~~~
+```
 
-**Lưu ý quan trọng về tính diễn giải:**
+**Crucial interpretation caveats:**
 
-- Chênh lệch LSN là **byte WAL**, không phải số byte dữ liệu chưa copy, số row hoặc số transaction.
-- **pg_current_wal_lsn()** và thông tin trong view không nhất thiết là một snapshot tiến độ nguyên tử. Nhiều tiến trình cập nhật số liệu đồng thời; chênh lệch nhỏ có thể dao động, thậm chí dấu âm tạm thời trong một số phép lấy mẫu. Không dùng một lần đọc để ra quyết định failover.
-- Nếu một LSN là **NULL**, phép tính tương ứng có thể NULL. **NULL là thiếu dữ liệu đo**, không phải zero lag.
-- WAL sinh ra có thể tăng rất nhanh; **100 MB lag** không mang cùng ý nghĩa trên hệ ghi 1 MB/s và hệ ghi 1 GB/s.
-- Một standby không còn WAL sender sẽ **không có dòng để đo**, nên phải có kiểm tra membership riêng.
+- LSN differences represent **WAL bytes**, not uncopied user data bytes, row counts, or transaction counts.
+- **`pg_current_wal_lsn()`** and view columns do not necessarily form an atomic snapshot across processes. Concurrent updates can make tiny differences fluctuate or even appear slightly negative briefly. Never trigger failover from a single sample.
+- If any LSN is **NULL**, derived differences return NULL. **NULL means missing measurement**, not zero lag.
+- WAL generation rates vary wildly; **100 MB of lag** means something very different at 1 MB/s write load vs. 1 GB/s write load.
+- A disconnected standby has **no row to measure**, requiring separate membership checks.
 
-Công thức phân rã giúp xác định nút thắt sơ bộ:
+Breakdown for preliminary bottleneck isolation:
 
-~~~text
+```text
 Primary current LSN
     |
-    +-- chưa gửi            [current - sent]
-    +-- gửi nhưng chưa ghi [sent - write]
-    +-- ghi chưa flush      [write - flush]
-    +-- flush chưa replay   [flush - replay]
+    +-- unsent               [current - sent]
+    +-- sent, not written    [sent - write]
+    +-- written, not flushed [write - flush]
+    +-- flushed, not replayed[flush - replay]
     |
     v
 Standby replay LSN
-~~~
+```
 
-Đây là mô hình chẩn đoán các mốc được báo cáo, **không xác định chắc nguyên nhân** chỉ từ một phép trừ. Network, disk, CPU, conflict/lock, tải truy vấn và cơ chế reporting đều ảnh hưởng.
+This model diagnoses reported progress stages; **it does not pinpoint root cause from subtraction alone**. Network, disk, CPU, lock conflicts, read workload, and reporting cadence all interact.
 
-### 4.3. Chỉ số lag theo thời gian không phải backlog có thể quy đổi chắc chắn
+### 4.3. Time-Based Lag Metrics Are Not Exact Backlog Conversions
 
-Ví dụ:
+Example:
 
-~~~sql
+```sql
 SELECT
     application_name,
     ROUND(
@@ -200,32 +200,32 @@ SELECT
         EXTRACT(EPOCH FROM replay_lag) * 1000
     ) AS replay_lag_ms
 FROM pg_stat_replication;
-~~~
+```
 
-Các cột lag dạng interval phản ánh **thời gian gần đây được ghi nhận cho WAL tới các mốc**, phục vụ quan sát chi phí xác nhận và health. Chúng **không phải** phép đo chính xác “replica đang chậm bao nhiêu giây so với dữ liệu hiện tại” trong mọi tình huống; khi ít ghi hoặc idle chúng có thể bằng NULL.
+Interval lag columns reflect **recently observed confirmation times for WAL passing those milestones**, aiding health and overhead tracking. They **are not** a universal measurement of "how many seconds behind live data the replica is" in every condition; during low writes or idle periods, they may be NULL.
 
-Đừng tính RPO chắc chắn bằng cách lấy **replay_lag_ms** tại một thời điểm rồi tuyên bố sẽ mất đúng số mili giây đó khi failover.
+Never compute guaranteed RPO by reading **`replay_lag_ms`** at one moment and claiming failover will lose exactly that many milliseconds of data.
 
-### 4.4. Synchronous replication và synchronous_commit
+### 4.4. Synchronous Replication and `synchronous_commit`
 
-PostgreSQL có những mức **synchronous_commit** như on, remote_write, remote_apply và các lựa chọn khác tùy cấu hình. Kết quả COMMIT có thể chờ local WAL flush, remote write/flush/apply theo cấu hình và replica đồng bộ sẵn có.
+PostgreSQL supports **`synchronous_commit`** levels such as `on`, `remote_write`, `remote_apply`, and others depending on configuration. `COMMIT` waits for local WAL flush and remote write/flush/apply per configuration and available synchronous standbys.
 
-- **Đồng bộ** có thể giảm một số cửa sổ mất dữ liệu cho transaction được xác nhận, nhưng tăng latency và có thể ảnh hưởng availability khi standby bắt buộc mất liên lạc.
-- **Bất đồng bộ** thường không chặn COMMIT chờ replica, nên nếu failover sang standby còn trễ, có thể thiếu transaction đã được primary xác nhận.
-- **Synchronous standby** không có nghĩa mọi replica đều mới nhất hoặc việc đọc qua bất kỳ replica nào cũng nhất quán tuyệt đối.
-- Cần xem **sync_state**, cấu hình synchronous_standby_names, failover procedure và mức commit thực tế.
+- **Synchronous** modes can shrink data-loss windows for acknowledged commits, at the cost of higher commit latency and potential write stalls if required standbys become unreachable.
+- **Asynchronous** modes generally do not block `COMMIT` on replicas, meaning failover to a lagging standby can lose primary-acknowledged transactions.
+- **Synchronous standby** does not imply every replica is current or that reads against arbitrary replicas are globally consistent.
+- Inspect **`sync_state`**, `synchronous_standby_names`, failover rules, and actual commit modes.
 
-Không đưa ra bảo đảm RPO = 0 cho toàn hệ thống chỉ từ nhãn “synchronous” khi chưa xác minh giao thức, topology, transaction mode, durability và lựa chọn node sau failover.
+Never promise RPO = 0 system-wide solely from a "synchronous" label without verifying protocol, topology, transaction modes, durability, and post-failover node selection.
 
-## 5. Đo trạng thái ngay trên standby
+## 5. Measuring State Directly on the Standby
 
-Việc quan sát trên primary giúp so sánh các LSN, còn trên standby giúp kiểm tra **WAL receiver** và **mốc đã replay cục bộ**, kể cả khi cần chẩn đoán một kết nối đang có vấn đề.
+Inspecting the primary compares LSNs across nodes, while inspecting the standby checks the **WAL receiver** and **locally replayed position**, especially when diagnosing connection issues.
 
-### 5.1. WAL receiver còn hoạt động không?
+### 5.1. Is the WAL Receiver Active?
 
-Trên standby:
+On the standby:
 
-~~~sql
+```sql
 SELECT
     status,
     receive_start_lsn,
@@ -235,15 +235,15 @@ SELECT
     latest_end_time,
     slot_name
 FROM pg_stat_wal_receiver;
-~~~
+```
 
-View **pg_stat_wal_receiver** cho thông tin WAL receiver hiện tại. Trong một số tình huống không có receiver đang chạy, view có thể không có dòng. Standby có thể vẫn ở recovery và replay WAL từ archive theo cấu hình, nên việc thiếu WAL receiver không tự động đồng nghĩa database đã mất khả năng phục hồi; cần xem **nguồn WAL đang dùng** và trạng thái cluster.
+**`pg_stat_wal_receiver`** reports the active WAL receiver. When no receiver is running, the view returns zero rows. A standby might still be in recovery replaying WAL from archives per configuration, so a missing WAL receiver does not automatically prove recovery failed; check the **active WAL source** and cluster status.
 
-Tránh truy vấn/log **conninfo** không cần thiết vào hệ giám sát rộng quyền vì có thể chứa thông tin kết nối cần bảo vệ.
+Avoid querying or logging **`conninfo`** into broad-access monitoring tools, as it can expose sensitive connection strings.
 
-### 5.2. Nhận và replay LSN trên standby
+### 5.2. Receive and Replay LSNs on the Standby
 
-~~~sql
+```sql
 SELECT
     pg_is_in_recovery() AS is_standby,
     pg_last_wal_receive_lsn() AS received_lsn,
@@ -253,79 +253,79 @@ SELECT
         pg_last_wal_replay_lsn()
     ) AS received_not_replayed_bytes,
     pg_last_xact_replay_timestamp() AS last_replayed_xact_at;
-~~~
+```
 
-Đây là truy vấn **trên standby**, không phải truy vấn để so sánh với mốc current LSN của primary trong cùng session.
+This runs **on the standby**, and is not directly compared against primary `pg_current_wal_lsn()` within the same session.
 
-- **pg_last_wal_receive_lsn()** trả mốc WAL cuối đã nhận qua streaming; trong trạng thái chỉ đọc archive hoặc chưa kết nối, cần diễn giải theo cơ chế nhận WAL thực tế.
-- **pg_last_wal_replay_lsn()** cho biết mốc WAL đã replay trên standby.
-- **Chênh lệch receive - replay** cho biết backlog áp dụng cục bộ theo các mốc đó; **không đo WAL primary chưa gửi tới**.
-- **pg_last_xact_replay_timestamp()** là timestamp của transaction commit/abort gần nhất được replay theo cơ chế PostgreSQL, không phải timestamp “standby đang khỏe” hoặc độ trễ mạng.
+- **`pg_last_wal_receive_lsn()`** returns the latest WAL position received via streaming; if reading archives or disconnected, interpret according to actual WAL ingestion mode.
+- **`pg_last_wal_replay_lsn()`** reports how far WAL has been replayed on this standby.
+- **`receive - replay` difference** shows local apply backlog; it **does not measure WAL the primary has not yet sent**.
+- **`pg_last_xact_replay_timestamp()`** is the timestamp of the last replayed commit/abort per PostgreSQL mechanics—not a "standby healthy" heartbeat or network delay gauge.
 
-### 5.3. Vì sao công thức now() - last replay timestamp dễ gây báo động giả?
+### 5.3. Why `now() - last replay timestamp` Triggers False Alarms
 
-Nhiều dashboard dùng:
+Many dashboards run:
 
-~~~sql
+```sql
 SELECT
     now() - pg_last_xact_replay_timestamp()
         AS time_since_last_replayed_transaction;
-~~~
+```
 
-Nếu primary **không có giao dịch mới trong 2 giờ**, standby có thể đã bắt kịp hoàn toàn nhưng timestamp transaction cuối vẫn từ 2 giờ trước. Giá trị trên vẫn lớn, **không phải chắc chắn replica đang trễ 2 giờ**.
+If the primary receives **no new transactions for 2 hours**, a completely caught-up standby still shows the last transaction timestamp from 2 hours ago. The query outputs 2 hours, **which does not mean the replica is 2 hours behind**.
 
-Ngược lại, khi hệ có nhiều transaction và một số đang ghi, chỉ số có thể cho một tín hiệu tham khảo về độ mới, nhưng còn phụ thuộc clock giữa các node, loại transaction và cách dữ liệu được phát lại.
+When write traffic is steady, the metric offers a rough freshness hint, though still subject to node clock skew, transaction types, and replay behavior.
 
-**Cách đọc đúng:** kết hợp timestamp này với primary WAL position, receive/replay LSN, tốc độ ghi WAL, replica membership và các phép đo chủ động nếu business cần giới hạn stale data bằng giây.
+**Proper interpretation:** combine this timestamp with primary WAL position, receive/replay LSNs, WAL write rates, replica membership, and active probes whenever business contracts bound stale data in seconds.
 
-### 5.4. Health probe có chủ đích cho read freshness
+### 5.4. Intentional Health Probes for Read Freshness
 
-Nếu một nghiệp vụ đòi **read-your-writes**, có thể tạo một **replication heartbeat row** được primary cập nhật định kỳ kèm số sequence/timestamp và đọc trên standby, hoặc dùng cơ chế token/LSN do nền tảng cung cấp.
+When a feature requires **read-your-writes**, maintain a **replication heartbeat row** updated periodically on the primary with a sequence/timestamp and read on standbys, or use platform-supported LSN/session consistency tokens.
 
-Ví dụ ý tưởng:
+Conceptual pattern:
 
-~~~text
+```text
 Monitor/primary:
-    ghi heartbeat(sequence = 1024, committed_at = T1)
+    write heartbeat(sequence = 1024, committed_at = T1)
 Standby:
-    đọc sequence đang nhìn thấy
+    read highest visible sequence
 Monitor:
-    đối chiếu với sequence mới nhất đã commit ở primary
-    báo trạng thái nếu quá mốc cho phép
-~~~
+    compare against latest committed primary sequence
+    alert if staleness exceeds allowed threshold
+```
 
-Một heartbeat thành công giúp đánh giá đường cập nhật → replay → đọc, nhưng cần phân biệt thời gian của đồng hồ khác nhau và lịch heartbeat. Đừng coi heartbeat trễ do chính job monitor bị dừng là bằng chứng database hỏng. Nó cũng không thay thế WAL lag metrics cho những hệ thống có nhiều shard/replica.
+A successful heartbeat verifies the write → replay → read path end-to-end, while accounting for clock differences and heartbeat schedules. Do not mistake a stopped monitor writer job for a broken database. Nor does a single heartbeat replace WAL lag metrics across multiple shards or replicas.
 
-## 6. “Backup thành công” có nghĩa chính xác là gì?
+## 6. What Does "Backup Successful" Actually Mean?
 
-**Backup** là một bản lưu được tạo theo quy trình có thể dùng làm điểm bắt đầu khôi phục. Nhưng phải phân biệt các mức kết luận:
+A **backup** is a stored copy produced under a controlled process suitable as a recovery starting point. Distinguish confidence levels:
 
-| Cấp độ | Bằng chứng | Chưa chứng minh được |
+| Level | Evidence | What remains unproven |
 |---|---|---|
-| **Job đã chạy** | Scheduler đã kích hoạt tiến trình | Đã tạo file hoặc backup đã đủ dữ liệu |
-| **Job báo thành công** | Exit code, manifest/result của công cụ | File không hỏng và có thể khôi phục |
-| **Artifact tồn tại** | Kho lưu chứa các đối tượng mong đợi | Artifact không bị thiếu một phần hoặc hỏng |
-| **Xác minh integrity** | Kiểm manifest, checksum, kích thước, WAL cần thiết | Database thực sự khởi động/khôi phục được |
-| **Restore test thành công** | Khởi động DB độc lập từ backup và WAL, kiểm tra truy vấn | Mọi tình huống production đều được phục hồi trong RTO |
-| **Restore drill đạt RPO/RTO** | Đo được mốc phục hồi và thời gian khôi phục end-to-end | Tương lai không thể xảy ra sự cố khác; vẫn cần giám sát liên tục |
+| **Job triggered** | Scheduler started the job | Whether files were written or complete |
+| **Job reported success** | Exit code, tool manifest/result | Whether files are uncorrupted and restorable |
+| **Artifact exists** | Storage contains expected objects | Whether objects are partial or damaged |
+| **Integrity verified** | Manifest, checksums, sizes, required WAL checked | Whether PostgreSQL actually boots and recovers |
+| **Restore test succeeded** | Independent DB booted from backup + WAL and queried | Whether production scale meets RTO |
+| **Restore drill met RPO/RTO** | Verified recovery point and end-to-end restore duration | Future incidents still need continuous monitoring |
 
-**Một job kết thúc với exit code 0 không phải bằng chứng đầy đủ về khả năng khôi phục.** Cần kiểm tra artifact, điều kiện WAL, và quan trọng nhất là thực hiện restore có kiểm soát trên hệ thống độc lập.
+**A job returning exit code 0 is insufficient proof of recoverability.** Verify artifacts, WAL continuity, and most importantly, perform controlled restores in an isolated environment.
 
-### 6.1. Các kiểu backup chính
+### 6.1. Main Backup Types
 
-| Loại | Nội dung/ứng dụng | Điểm cần chú ý |
+| Type | Contents / use case | Key considerations |
 |---|---|---|
-| **Physical base backup** | Bản sao nhất quán của database cluster PostgreSQL tại một giai đoạn, có yêu cầu WAL để khôi phục | Kết hợp WAL để phục hồi và PITR; phiên bản/kiến trúc lưu trữ có ràng buộc |
-| **Continuous WAL archiving** | Lưu các đoạn WAL cần thiết ngoài primary | Phải liên tục, đầy đủ và tồn tại từ mốc base backup tới target recovery |
-| **Logical backup (pg_dump)** | Dump một database, schema/objects/dữ liệu logic theo phạm vi lệnh | Không phải bản thay thế trực tiếp cho physical PITR; globals/roles cần xử lý riêng |
-| **Snapshot storage** | Snapshot volume/disk theo cơ chế nền tảng | Cần bảo đảm consistency trên các volume và WAL, có quy trình restore được hỗ trợ |
-| **Backup bằng công cụ chuyên biệt** | Quản lý full/incremental, retention, compression, encryption, repository | Hành vi verify/restore và tính nhất quán phụ thuộc công cụ/version |
+| **Physical base backup** | Consistent copy of the PostgreSQL cluster requiring WAL for recovery | Pairs with WAL for recovery and PITR; version/architecture constraints apply |
+| **Continuous WAL archiving** | Stores WAL segments externally off primary | Must be continuous, complete, and retained from base backup to target |
+| **Logical backup (`pg_dump`)** | Dumps a database's schemas, objects, and logical data | Not a direct substitute for physical PITR; globals/roles handled separately |
+| **Storage snapshots** | Platform volume/disk snapshots | Must ensure cross-volume and WAL consistency with a supported restore process |
+| **Dedicated backup tools** | Manages full/incremental backups, retention, compression, encryption, repositories | Verification/restore behavior and consistency depend on tool and version |
 
-**Replica không phải backup theo nghĩa đủ để phục hồi nhiều kiểu sự cố.** Lệnh DELETE nhầm được commit có thể được replay lên replica, và tham nhũng logic cũng có thể lan. Backup cần mốc thời gian, cách ly quyền và retention thích hợp.
+**A replica is not a backup for many failure classes.** An accidental committed `DELETE` replays immediately onto replicas, and logical corruption propagates too. Backups require historical points, isolated permissions, and proper retention.
 
-### 6.2. Base backup và WAL archive bổ sung nhau
+### 6.2. Base Backups and WAL Archives Complement Each Other
 
-~~~text
+```text
    Base backup B0
        |
        +-- WAL segment 1
@@ -334,26 +334,26 @@ Một heartbeat thành công giúp đánh giá đường cập nhật → replay
        +-- WAL segment 4 -> target recovery time
        |
        v
-  Restore B0 + replay đủ WAL tới target
-~~~
+  Restore B0 + replay full WAL chain to target
+```
 
-Để thực hiện **point-in-time recovery (PITR)**, phải có một base backup hợp lệ và chuỗi WAL cần thiết từ mốc backup đó tới mục tiêu khôi phục; nếu thiếu một đoạn bắt buộc, khả năng tới đúng target có thể bị mất.
+To perform **point-in-time recovery (PITR)**, you need a valid base backup plus the complete sequence of WAL segments from that backup to the recovery target; missing a single required segment can break recovery to that target.
 
-Một base backup được xác minh integrity **không chứng minh PITR tới hiện tại** khi WAL archive gần đây bị gián đoạn.
+An integrity-verified base backup **does not prove PITR up to now** if recent WAL archiving was interrupted.
 
-### 6.3. WAL lưu tại primary không phải archive độc lập
+### 6.3. WAL on the Primary Is Not an Independent Archive
 
-Nếu WAL chỉ tồn tại trong thư mục **pg_wal** của primary, khi mất toàn bộ máy/volume, các WAL cần cho PITR có thể mất theo. WAL archive nên được bảo vệ ở miền lỗi độc lập theo mục tiêu phục hồi của tổ chức, kèm kiểm soát quyền và mã hóa phù hợp.
+If WAL exists only in the primary's **`pg_wal`** directory, losing the host or volume destroys the WAL needed for PITR. WAL archives should reside in an independent failure domain per organizational recovery goals, with proper access controls and encryption.
 
-Một replication slot có thể khiến WAL được giữ lại ở primary cho standby/consumer, nhưng **slot không thay thế WAL archive hay backup repository**.
+A replication slot may retain WAL on the primary for a standby or consumer, but **slots do not replace WAL archives or backup repositories**.
 
-## 7. Quan sát WAL archiving bằng PostgreSQL
+## 7. Observing WAL Archiving in PostgreSQL
 
-### 7.1. Xác định cơ chế archiving đã bật
+### 7.1. Confirming Archiving Configuration
 
-Một số cấu hình cần kiểm tra theo hạ tầng được triển khai:
+Key settings to verify per deployment:
 
-~~~sql
+```sql
 SELECT name, setting
 FROM pg_settings
 WHERE name IN (
@@ -362,17 +362,17 @@ WHERE name IN (
     'archive_timeout'
 )
 ORDER BY name;
-~~~
+```
 
-**archive_mode = on** cho biết chế độ archive được bật theo cơ chế cấu hình PostgreSQL, nhưng không xác nhận từng segment đã được chuyển đến kho lưu độc lập thành công.
+**`archive_mode = on`** confirms archiving is enabled in PostgreSQL configuration, but does not prove individual segments successfully reached independent storage.
 
-Tránh đưa trực tiếp giá trị **archive_command** vào dashboard/log rộng quyền: tùy triển khai, câu lệnh hoặc script được cấu hình có thể bộc lộ thông tin endpoint hay secret. Hãy ghi nhận trạng thái từ công cụ archive, không xuất cấu hình nhạy cảm cho người xem không cần thiết.
+Avoid exposing **`archive_command`** directly in broad-access dashboards or logs: depending on setup, the command or script may reveal endpoints or secrets. Record archiving status via safe status metrics rather than leaking sensitive configuration.
 
-### 7.2. pg_stat_archiver
+### 7.2. `pg_stat_archiver`
 
-Trên PostgreSQL primary có sử dụng WAL archiving theo cơ chế này:
+On a PostgreSQL primary using this archiving mechanism:
 
-~~~sql
+```sql
 SELECT
     archived_count,
     last_archived_wal,
@@ -382,40 +382,40 @@ SELECT
     last_failed_time,
     stats_reset
 FROM pg_stat_archiver;
-~~~
+```
 
-**Cách diễn giải:**
+**Interpretation:**
 
-- **archived_count:** số segment được PostgreSQL ghi nhận archive thành công kể từ lần reset thống kê tương ứng.
-- **last_archived_wal/last_archived_time:** đoạn WAL và thời điểm được ghi nhận gần nhất.
-- **failed_count/last_failed_wal/last_failed_time:** số và thời điểm lỗi được ghi nhận theo logic của archiver; không được giả định mọi lỗi ngoài công cụ đều hiện lên ở đây.
-- **stats_reset:** mốc giúp phân biệt counter bắt đầu lại do reset thay vì thay đổi thật.
+- **`archived_count`:** segments PostgreSQL recorded as successfully archived since `stats_reset`.
+- **`last_archived_wal` / `last_archived_time`:** most recently recorded archived segment and timestamp.
+- **`failed_count` / `last_failed_wal` / `last_failed_time`:** counts and details recorded per archiver logic; do not assume every external tool failure surfaces here.
+- **`stats_reset`:** timestamp distinguishing counter resets from real activity changes.
 
-**Không đọc last_archived_time cũ như một dấu hiệu lỗi chắc chắn nếu database không sinh đủ WAL để có đoạn archive mới.** WAL segment thường được đưa đi archive theo cơ chế segment completion/switch và các cấu hình liên quan. Mức WAL không đổi hoặc rất ít ghi có thể khiến timestamp lâu không thay đổi mà khả năng archive vẫn bình thường.
+**Do not treat an old `last_archived_time` as a guaranteed failure if the database generated too little WAL to trigger a segment switch.** WAL segments typically archive on segment completion/switch and related timeouts. Idle or low-write periods can leave the timestamp unchanged while archiving remains healthy.
 
-Ngược lại, **archived_count tăng** cũng không tự chứng minh object đã được lưu đủ lâu, không bị xóa bởi retention lỗi, không bị hỏng hoặc có thể giải mã/restore.
+Conversely, an **increasing `archived_count`** does not prove objects remain retained, weren't pruned prematurely by misconfigured retention, are uncorrupted, or can be decrypted and restored.
 
-### 7.3. Tính tốc độ archiving phải dùng chênh lệch counter
+### 7.3. Archiving Rate Must Use Counter Deltas
 
-Nếu archived_count từ 10.000 tăng lên 10.120 trong 10 phút, có thể suy ra đã ghi nhận 120 segment archive thành công trong khoảng đó, **miễn counter không reset trong lúc đo**. Không được dùng giá trị archived_count tuyệt đối như “120 WAL/giây”.
+If `archived_count` rises from 10,000 to 10,120 over 10 minutes, you can infer 120 segments were recorded archived in that window, **provided the counter did not reset**. Never display raw `archived_count` as "120 WAL/s".
 
-Giả sử **failed_count** tăng, cần xem log archive job, đích object store, quyền, network, quota và trạng thái **archive_command/archive_library** theo deployment. Dữ liệu thống kê và log bổ sung cho nhau.
+When **`failed_count`** increases, inspect archive job logs, object store targets, permissions, network, quotas, and `archive_command`/`archive_library` status. Statistics and logs complement each other.
 
-### 7.4. Độ mới của WAL archive không hoàn toàn là độ mới của bản backup
+### 7.4. WAL Archive Freshness Is Not Base Backup Freshness
 
-Một hệ có base backup đã cũ nhưng WAL archive mới liên tục có thể vẫn hỗ trợ PITR từ base backup đó, nếu retention/đầy đủ WAL hợp lệ. Một hệ có base backup rất mới nhưng thiếu WAL cần thiết có thể **không khôi phục được** đến một số mốc.
+A cluster with an older base backup and continuous recent WAL archives can still support PITR if retention and the full WAL chain are intact. A cluster with a brand-new base backup but a missing WAL segment may **fail to recover** to certain targets.
 
-**Độ mới của base backup**, **tính liên tục của WAL** và **điểm restore đã thử thành công** phải là ba phần thông tin riêng.
+Track **base backup age**, **WAL chain continuity**, and **last verified restore point** as three separate facts.
 
-## 8. Replication slot và nguy cơ giữ WAL quá lâu
+## 8. Replication Slots and Runaway WAL Retention Risk
 
-Một physical replication slot có thể giữ WAL cần cho một standby chưa nhận kịp. Điều này tránh việc primary xóa WAL quá sớm trong phạm vi cấu hình, nhưng nếu standby ngừng lâu, lượng WAL giữ lại có thể tăng đáng kể.
+A physical replication slot prevents the primary from recycling WAL still needed by a lagging standby. While protecting replication within configured limits, if a standby stays offline for a long time, retained WAL can grow substantially.
 
-### 8.1. Kiểm tra slot
+### 8.1. Inspecting Slots
 
-Trên primary:
+On primary:
 
-~~~sql
+```sql
 SELECT
     slot_name,
     slot_type,
@@ -429,34 +429,34 @@ SELECT
     END AS retained_wal_bytes
 FROM pg_replication_slots
 ORDER BY slot_name;
-~~~
+```
 
-- **active = false:** slot hiện không có consumer sử dụng tại mốc quan sát; cần kiểm tra đây là downtime mong đợi hay consumer bị mất.
-- **restart_lsn:** vị trí WAL cũ nhất còn cần giữ theo slot.
-- **retained_wal_bytes:** ước lượng khoảng cách LSN, **không phải số byte vật lý chính xác đang nằm trong pg_wal**.
-- Với logical replication slots, còn có metadata như **confirmed_flush_lsn**; không dùng công thức của physical replay như thể chúng cùng semantics.
+- **`active = false`:** no consumer is currently attached to the slot at sample time; check whether maintenance is planned or the consumer crashed.
+- **`restart_lsn`:** oldest WAL position still required by the slot.
+- **`retained_wal_bytes`:** estimated LSN distance, **not exact physical bytes currently sitting inside `pg_wal`**.
+- Logical replication slots also expose metadata such as **`confirmed_flush_lsn`**; do not apply physical replay formulas as if they share identical semantics.
 
-Khi slot giữ nhiều WAL, primary có thể cạn disk. Một số phiên bản PostgreSQL có cấu hình và trạng thái như **max_slot_wal_keep_size**, **wal_status** và **safe_wal_size** để quan sát nguy cơ mất WAL cần thiết; hãy đọc theo phiên bản đang dùng.
+Excessive slot retention can fill primary disk. Depending on PostgreSQL version, settings and columns like **`max_slot_wal_keep_size`**, **`wal_status`**, and **`safe_wal_size`** help track retention limits and invalidation risk; consult docs for your version.
 
-**Không tự xóa replication slot đang có consumer** chỉ để giải phóng disk. Làm vậy có thể khiến standby/CDC consumer cần rebuild/reinitialize hoặc mất khả năng bắt kịp theo cơ chế hiện tại. Phải xác minh chủ sở hữu slot và phương án khôi phục.
+**Never drop an active consumer's replication slot** solely to reclaim disk space. Doing so can force standbys or CDC consumers to rebuild/reinitialize or lose their resume position. Confirm slot ownership and recovery impact first.
 
-### 8.2. Phân biệt hai tình huống
+### 8.2. Distinguishing Two Scenarios
 
-**Replica replay chậm nhưng đã nhận WAL:** receiver tiến lên, replay_lsn chậm, áp lực apply/recovery hoặc xung đột đọc có thể đáng nghi.
+**Replica replays slowly while receiving WAL:** receiver LSN advances while `replay_lsn` lags; suspect apply/recovery bottlenecks or standby query conflicts.
 
-**Replica ngắt kết nối, slot giữ WAL:** WAL không đến standby, restart_lsn cũ, retained WAL tăng; cần điều tra network, kết nối, standby health và dung lượng primary.
+**Replica disconnected while slot retains WAL:** WAL stops reaching the standby, `restart_lsn` stalls, and retained WAL grows; investigate network, connectivity, standby health, and primary disk space.
 
-Một dashboard chỉ hiển thị replay lag bytes không đủ cho nguy cơ **primary đầy disk vì replication slot**.
+A dashboard showing only `replay_lag` bytes misses the risk of **the primary running out of disk due to an inactive slot**.
 
-## 9. Đánh giá trạng thái base backup job
+## 9. Evaluating Base Backup Job Health
 
-PostgreSQL có view cho biết tiến độ của base backup **đang thực hiện**, nhưng không cung cấp sẵn một sổ lịch sử đầy đủ cho mọi backup job từ mọi công cụ.
+PostgreSQL exposes progress of **currently running** base backups, but does not maintain a built-in historical ledger across external backup tools.
 
-### 9.1. Base backup đang chạy
+### 9.1. In-Progress Base Backups
 
-Trên các phiên bản có view **pg_stat_progress_basebackup**:
+On versions supporting **`pg_stat_progress_basebackup`**:
 
-~~~sql
+```sql
 SELECT
     pid,
     phase,
@@ -465,63 +465,63 @@ SELECT
     tablespaces_total,
     tablespaces_streamed
 FROM pg_stat_progress_basebackup;
-~~~
+```
 
-View này cung cấp tiến độ cho những tiến trình base backup hiện tại. Nếu không có dòng, có thể **không có base backup đang chạy**; không có nghĩa backup định kỳ đã thất bại. Nếu có dòng, nó cũng không chứng minh backup sau đó sẽ hoàn tất hoặc restore được.
+This shows progress for active base backups. Zero rows typically means **no base backup is running right now**, not that scheduled backups failed. Seeing active rows likewise does not guarantee the backup will finish cleanly or restore later.
 
-### 9.2. Công cụ/job phải lưu metadata lịch sử
+### 9.2. Tools/Jobs Must Record Historical Metadata
 
-Nên duy trì một **backup inventory** ngoài DB cần được bảo vệ, với các thông tin:
+Maintain a **backup inventory** outside the protected DB capturing:
 
-| Thuộc tính | Ý nghĩa |
+| Attribute | Meaning |
 |---|---|
-| **backup_id** | ID duy nhất và có thể đối chiếu artifact |
-| **database_cluster_id** | Đúng cluster/instance nguồn |
-| **backup_type** | Physical full/incremental hoặc logical |
-| **started_at/completed_at** | Thời gian bắt đầu và kết thúc theo UTC |
-| **job_status** | Running, success, failed, cancelled |
-| **artifact_location** | Kho lưu đã được kiểm soát quyền |
-| **manifest/checksum status** | Đã xác minh byte/manifest chưa |
-| **WAL range/restore chain** | Những WAL nào cần để phục hồi từ backup |
-| **encryption/key status** | Có thể giải mã và ai có quyền truy cập |
-| **last_restore_test_at** | Khi nào đã thử khôi phục |
-| **last_restore_test_result** | Restore thành công và kiểm tra nghiệp vụ ra sao |
-| **actual_restore_point** | Mốc dữ liệu đã thực sự phục hồi được trong test |
-| **retention_expires_at** | Khi nào bản backup có thể bị xóa theo policy |
+| **`backup_id`** | Unique ID traceable to the stored artifact |
+| **`database_cluster_id`** | Exact source cluster/instance |
+| **`backup_type`** | Physical full/incremental or logical |
+| **`started_at` / `completed_at`** | Start and end timestamps in UTC |
+| **`job_status`** | Running, success, failed, cancelled |
+| **`artifact_location`** | Access-controlled storage location |
+| **`manifest/checksum status`** | Whether bytes/manifest were verified |
+| **`WAL range/restore chain`** | WAL segments required to recover from this backup |
+| **`encryption/key status`** | Decryptability and key access controls |
+| **`last_restore_test_at`** | When a restore drill last ran |
+| **`last_restore_test_result`** | Restore and business verification outcome |
+| **`actual_restore_point`** | Data timestamp/LSN actually verified in test |
+| **`retention_expires_at`** | When the backup becomes eligible for pruning per policy |
 
-Một bản ghi **SUCCESS** chỉ có ý nghĩa nếu được ghi sau khi công cụ xác nhận artifact đã đóng/đồng bộ tới đích theo hợp đồng của nó. Cần kiểm tra trường hợp backup job bị kill giữa chừng hoặc file chỉ upload một phần, kể cả khi dashboard trước đó đã ghi “started”.
+A **SUCCESS** record is meaningful only if written after the tool confirms the artifact closed and synced to durable storage per its contract. Guard against jobs killed mid-flight or partial uploads, even if an earlier status recorded "started".
 
-### 9.3. Mô hình kiểm tra ở ba tầng
+### 9.3. Three-Layer Verification Model
 
-~~~text
+```text
 Scheduler / Backup controller
        |
-       +--> Job có hoàn tất không?
+       +--> Did the job complete?
        |
        v
 Backup repository
        |
-       +--> Artifact và WAL cần thiết còn đủ không?
-       +--> Manifest/checksum có hợp lệ không?
+       +--> Are the artifact and required WAL intact?
+       +--> Are manifest and checksums valid?
        |
        v
 Isolated restore environment
        |
-       +--> PostgreSQL khởi động sau recovery không?
-       +--> Chạy được truy vấn kiểm tra/invariant không?
-       +--> Mất bao lâu, phục hồi tới mốc nào?
+       +--> Does PostgreSQL start cleanly after recovery?
+       +--> Do verification queries and invariants pass?
+       +--> How long did it take, and to what point did it recover?
        |
        v
-Kết luận backup có đáp ứng RPO/RTO mục tiêu?
-~~~
+Does the backup meet target RPO/RTO?
+```
 
-Cấp kiểm tra sau thường cho bằng chứng mạnh hơn cấp trước. Không được chỉ kiểm tra file tồn tại rồi đánh dấu “RESTORE_VERIFIED”.
+Each downstream layer provides stronger evidence than the one above. Never mark a backup `RESTORE_VERIFIED` merely because a file exists.
 
-## 10. pg_basebackup, pg_verifybackup và giới hạn của kiểm manifest
+## 10. `pg_basebackup`, `pg_verifybackup`, and Limits of Manifest Checks
 
-Một ví dụ minh họa cách tạo **physical base backup** trên môi trường thực hành do bạn sở hữu:
+Illustrative command to take a **physical base backup** in a lab environment you own:
 
-~~~text
+```text
 pg_basebackup \
   --host=<db-host> \
   --port=5432 \
@@ -530,127 +530,127 @@ pg_basebackup \
   --format=plain \
   --wal-method=stream \
   --progress
-~~~
+```
 
-Đây là **lệnh minh họa cú pháp**, không phải lệnh được thực thi trong bài. Các chỗ đặt trong dấu góc phải được thay bằng giá trị thật; trên Windows, ký tự nối dòng và cách quote shell khác POSIX. Thực tế cần role có quyền phù hợp, network/TLS, vùng đĩa trống và cơ chế quản lý secret an toàn.
+This is a **syntax illustration**, not a command executed in this lesson. Replace placeholders in angle brackets with real values; on Windows, line continuations and shell quoting differ from POSIX. Production usage requires an appropriately privileged role, network/TLS, sufficient disk space, and secure secret handling.
 
-**--wal-method=stream** giúp lấy WAL cần thiết trong thời gian tạo base backup theo cơ chế của pg_basebackup; nó **không tự bảo đảm PITR tới mọi thời điểm sau khi backup hoàn tất**. Muốn phục hồi về sau, cần lưu chuỗi WAL theo chiến lược continuous archiving được kiểm soát.
+**`--wal-method=stream`** captures WAL generated during the base backup itself per `pg_basebackup` behavior; it **does not provide PITR to arbitrary later points after the backup finishes**. Recovering to later times requires continuous WAL archiving.
 
-### 10.1. Xác minh bằng pg_verifybackup
+### 10.1. Verifying with `pg_verifybackup`
 
-Với base backup định dạng/phạm vi được công cụ hỗ trợ và có manifest:
+For supported base backups containing a manifest:
 
-~~~text
+```text
 pg_verifybackup <path-to-base-backup>
-~~~
+```
 
-**pg_verifybackup** kiểm tra nội dung dựa trên manifest và một số kiểm tra WAL phù hợp với công cụ. Kết quả kiểm tra tốt giúp phát hiện file bị thiếu, khác checksum hoặc lỗi khác trong phạm vi hỗ trợ.
+**`pg_verifybackup`** validates contents against the backup manifest and performs supported WAL checks. Passing helps catch missing files, checksum mismatches, and supported corruptions.
 
-Nhưng nó **không thay thế việc boot PostgreSQL từ backup và chạy truy vấn**, cũng không chứng minh đầy đủ retention WAL tới target PITR tương lai. Cần dùng phiên bản/công cụ tương thích và đọc lỗi verify thay vì chỉ nhìn exit status của một shell script trung gian.
+However, it **does not replace booting PostgreSQL from the backup and querying data**, nor does it guarantee future WAL archive retention up to an arbitrary PITR target. Ensure compatible tool versions and inspect verification errors directly rather than trusting only a wrapper script's exit code.
 
-### 10.2. Logical backup với pg_dump
+### 10.2. Logical Backups with `pg_dump`
 
-Một ví dụ logical backup:
+Illustrative logical backup:
 
-~~~text
+```text
 pg_dump \
   --dbname=<database-connection-string> \
   --format=custom \
   --file=<backup-archive.dump>
-~~~
+```
 
-Với định dạng custom, có thể dùng **pg_restore --list** để xem nội dung archive, nhưng **xem được mục lục không chứng minh mọi đối tượng/record có thể restore đúng**. Kiểm thử cần tạo database riêng, dùng pg_restore, kiểm tra schema, quyền, dữ liệu và tính nhất quán nghiệp vụ.
+With custom format, **`pg_restore --list`** inspects the archive table of contents, yet **listing contents does not prove every object or record restores cleanly**. Testing must restore into a separate database and validate schemas, privileges, data, and business consistency.
 
-**pg_dump không phải physical base backup cho PITR bằng WAL**, và dump một database không tự bao gồm toàn bộ các global objects như roles/tablespaces của toàn cluster. Nếu hệ thống yêu cầu, phải có kế hoạch backup/restore các thành phần cấu hình và global metadata tương ứng.
+**`pg_dump` is not a physical base backup for WAL-based PITR**, and dumping one database omits cluster-wide globals such as roles and tablespaces. Back up and restore global metadata and configuration separately when required.
 
-## 11. PITR và tính liên tục WAL
+## 11. PITR and WAL Continuity
 
-**Point-in-time recovery (PITR)** sử dụng base backup và WAL để tiến tới một mốc thời gian hoặc vị trí phục hồi được hỗ trợ. Một thiết kế PITR đáng tin phải trả lời:
+**Point-in-time recovery (PITR)** combines a base backup with WAL to recover to a supported timestamp or position. A reliable PITR design answers:
 
-1. Base backup nào là nguồn bắt đầu?
-2. Các WAL segment cần thiết từ backup tới target nằm ở đâu?
-3. Chúng có được lưu đủ, không bị lỗi tên, checksum, quyền hoặc retention không?
-4. Kho lưu và khóa giải mã có thể truy cập khi primary/database region hỏng không?
-5. Đã diễn tập khởi động database phục hồi từ chuỗi này chưa?
-6. Mốc phục hồi thực tế có đạt mục tiêu nghiệp vụ không?
+1. Which base backup serves as the starting point?
+2. Where are the WAL segments spanning from that backup to the target?
+3. Are all segments complete, properly named, checksum-valid, accessible, and retained?
+4. Are the archive store and decryption keys reachable if the primary/database region fails?
+5. Has booting a recovered database from this chain been rehearsed?
+6. Does the recovered point meet business consistency expectations?
 
-### 11.1. Ví dụ chuỗi WAL bị đứt
+### 11.1. Example of a Broken WAL Chain
 
-~~~text
+```text
 Base backup B0
        |
-       +-- WAL 001: có
-       +-- WAL 002: có
-       +-- WAL 003: MẤT
-       +-- WAL 004: có
-       +-- WAL 005: có
+       +-- WAL 001: present
+       +-- WAL 002: present
+       +-- WAL 003: MISSING
+       +-- WAL 004: present
+       +-- WAL 005: present
        |
-       +-- Muốn PITR tới WAL 005
-           nhưng chuỗi cần thiết bị đứt ở 003.
-~~~
+       +-- Target PITR at WAL 005
+           fails because chain breaks at 003.
+```
 
-Nếu đoạn WAL 003 cần cho đường replay nhưng không có bản thay thế hợp lệ, không thể kết luận “có WAL 005 nghĩa là khôi phục tới 005 được”. Kiểm tra continuity và restore test là bắt buộc.
+If WAL 003 lies along the required replay path with no valid copy, you cannot claim "having WAL 005 means we can recover to 005". Continuity verification and restore drills are mandatory.
 
-### 11.2. Backup mới không tự bù cho retention sai
+### 11.2. Newer Backups Do Not Fix Broken Retention Rules
 
-Một base backup B1 mới hơn có thể giảm lượng WAL cần dùng cho một số target sau B1, nhưng không khôi phục được mọi target **trước B1**. Quy tắc retention cần bảo vệ **tập các base backup và WAL chain** đáp ứng cửa sổ phục hồi đã cam kết, không xóa WAL chỉ dựa vào tuổi file một cách tùy tiện.
+A newer base backup B1 shortens WAL needed for targets after B1, but cannot recover targets **before B1**. Retention policies must protect **complete base-backup + WAL chains** covering the committed recovery window, rather than deleting WAL by naive file age.
 
-### 11.3. Đừng kết luận từ thống kê archiver đơn lẻ
+### 11.3. Never Judge Health from Archiver Stats Alone
 
-Ngay cả khi **failed_count = 0**, vẫn phải xem: archive thực tế được kiểm tra ở kho đích chưa, có WAL nào thiếu không, job backup đã kết thúc chưa và restore test đạt không. Số lỗi bằng 0 có thể chỉ nghĩa là không có lỗi được bộ đếm ấy ghi nhận trong thời gian thống kê.
+Even when **`failed_count = 0`**, verify: objects actually exist in the target repository, no WAL segments are missing, backup jobs completed, and restore drills passed. Zero failed count only means the archiver counter recorded no errors over its active window.
 
-## 12. RPO và RTO: từ mục tiêu đến bằng chứng
+## 12. RPO and RTO: From Targets to Evidence
 
-**RPO (Recovery Point Objective)** là lượng dữ liệu tối đa tổ chức chấp nhận mất khi phải phục hồi sau sự cố. **RTO (Recovery Time Objective)** là thời gian mục tiêu để phục hồi dịch vụ tới mức được yêu cầu.
+**RPO (Recovery Point Objective)** is the maximum acceptable data loss when recovering from an incident. **RTO (Recovery Time Objective)** is the target time to restore service to the required level.
 
-Ví dụ nghiệp vụ đặt:
+Suppose the business specifies:
 
-- **RPO mục tiêu: 5 phút.**
-- **RTO mục tiêu: 30 phút.**
+- **Target RPO: 5 minutes.**
+- **Target RTO: 30 minutes.**
 
-Điều đó không nghĩa cứ tạo backup mỗi 5 phút là đáp ứng đủ. Nếu backup chưa kiểm tra, WAL cần thiết không đủ hoặc restore mất 4 giờ, mục tiêu không đạt.
+Taking a backup every 5 minutes does not automatically satisfy either target. If backups are untested, WAL is incomplete, or restores take 4 hours, the objectives are missed.
 
-### 12.1. RPO thực tế có thể bị giới hạn bởi nhiều nguồn
+### 12.1. Real RPO Can Be Bounded by Multiple Factors
 
-Đối với một đường khôi phục từ backup:
+For a backup recovery path:
 
-~~~text
-Mốc cuối cùng có thể phục hồi được
+```text
+Latest recoverable point
       |
-      +-- Phụ thuộc base backup hợp lệ
-      +-- Phụ thuộc chuỗi WAL được bảo quản đầy đủ
-      +-- Phụ thuộc khả năng giải mã / restore
+      +-- Depends on valid base backup
+      +-- Depends on complete retained WAL chain
+      +-- Depends on decryption / restore capability
       |
       v
-So với thời điểm xảy ra sự cố -> dữ liệu có nguy cơ mất
-~~~
+Gap vs. time of failure -> data at risk
+```
 
-Đối với failover sang async replica, rủi ro lại phụ thuộc replica được chọn **đã nhận/flush/replay tới đâu**, cách failover xử lý WAL của primary cũ và bảo đảm commit của topology. Một **replay gap** đáng kể có thể ảnh hưởng read freshness trước failover, nhưng không được tự quy đổi thành số transaction đã mất.
+For failover to an async replica, risk depends on how far the chosen replica **received/flushed/replayed**, how failover handles the old primary's WAL, and topology commit guarantees. A large **replay gap** harms read freshness before failover, though it cannot be translated directly into an exact count of lost transactions.
 
-### 12.2. RTO phải đo end-to-end
+### 12.2. RTO Must Be Measured End-to-End
 
-RTO có thể bao gồm:
+RTO includes:
 
-1. Phát hiện sự cố và kích hoạt quy trình.
-2. Xác định/thu hồi quyền truy cập hạ tầng thay thế.
-3. Tải và giải mã backup.
-4. Restore base backup và replay WAL.
-5. Khởi động DB, kiểm tra dữ liệu và schema.
-6. Chuyển connection/router/DNS hoặc cấu hình ứng dụng Java.
-7. Xác minh request nghiệp vụ đọc/ghi an toàn.
-8. Xử lý backlog và dọn các trạng thái không nhất quán được biết.
+1. Incident detection and procedure activation.
+2. Provisioning/securing access to replacement infrastructure.
+3. Downloading and decrypting backups.
+4. Restoring the base backup and replaying WAL.
+5. Starting the DB and verifying data and schemas.
+6. Updating connections, routers, DNS, or Java application configuration.
+7. Verifying safe business reads and writes.
+8. Draining backlogs and reconciling known inconsistencies.
 
-**Không lấy riêng thời gian pg_restore hoặc pg_basebackup làm RTO của dịch vụ.** Cần đo trong diễn tập phục hồi có thao tác nghiệp vụ cuối.
+**Never quote raw `pg_restore` or `pg_basebackup` runtime as service RTO.** Measure end-to-end during recovery drills including final business verification.
 
-## 13. Thu thập chỉ số bằng Java/JDBC mà không làm chậm API
+## 13. Collecting Metrics from Java/JDBC Without Slowing APIs
 
-Ứng dụng Java có thể đọc thông tin replication qua JDBC, nhưng **không nên truy vấn các view giám sát trong mỗi HTTP request**. Nên có một monitoring worker riêng, lịch lấy mẫu hợp lý, timeout, giới hạn kết nối và quyền đọc tối thiểu.
+Java services can read replication status via JDBC, but **never execute diagnostic queries inside every HTTP request**. Use a dedicated monitoring worker with sensible polling intervals, timeouts, connection limits, and minimal read privileges.
 
-### 13.1. Mẫu Java theo dõi replica từ primary
+### 13.1. Java Pattern for Monitoring Replicas from Primary
 
-Ví dụ Java 17:
+Java 17 example:
 
-~~~java
+```java
 import java.math.BigDecimal;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -712,426 +712,426 @@ public final class PostgresReplicationMonitor {
         return List.copyOf(samples);
     }
 }
-~~~
+```
 
-**Giới hạn quan trọng:**
+**Important limitations:**
 
-- Mẫu đọc từ **primary**, lấy các WAL sender **đang hiện diện**, không tự biết danh sách tất cả replica dự kiến.
-- **BigDecimal có thể NULL** khi thiếu LSN hoặc interval; không ép NULL thành zero.
-- Danh sách rỗng không phải bằng chứng tất cả replica đã bắt kịp.
-- **reportedReplayLagMillis** là chỉ số thời gian PostgreSQL báo, không phải phép đo chắc chắn độ cũ của dữ liệu end-to-end.
-- **statement.setQueryTimeout(3)** giới hạn statement theo driver/DBMS; cần thêm deadline cho pool acquisition, network/socket và nhịp monitor.
-- Không tự quyết định promote hoặc failover dựa trên một giá trị replayGapBytes; điều phối HA phải theo cơ chế leader/quorum/fencing của nền tảng.
+- Samples from **primary** only reflect **currently connected** WAL senders, not the expected replica inventory.
+- **`BigDecimal` fields can be NULL** when LSNs or intervals are absent; never coerce NULL to zero.
+- An empty list does not prove all replicas are caught up.
+- **`reportedReplayLagMillis`** is PostgreSQL's reported interval, not a guarantee of end-to-end data freshness.
+- **`statement.setQueryTimeout(3)`** caps statement time per driver/DBMS; also enforce deadlines on pool acquisition, network/sockets, and monitor scheduling.
+- Never automate promotion or failover from a single `replayGapBytes` value; HA orchestration must follow platform leader/quorum/fencing mechanisms.
 
-Các quyền để xem đủ thông tin giám sát phụ thuộc role/PostgreSQL version. Cấu hình monitoring role riêng với quyền cần thiết, không để API dùng superuser và không ghi credential vào metric/log.
+Privileges required to read full stats depend on roles and PostgreSQL version. Configure a dedicated monitoring role with least privilege, never run APIs as superuser, and never log credentials in metrics or logs.
 
-### 13.2. So sánh với danh sách replica dự kiến
+### 13.2. Comparing Against Expected Replica Inventory
 
-Nếu topology yêu cầu standby A, B và C nhưng view chỉ thấy A/B, monitoring phải báo **C missing**. Không tính trung bình hai dòng còn lại rồi kết luận mọi replica đều khỏe.
+If topology expects standbys A, B, and C, yet the view returns only A and B, monitoring must alert **`C missing`**. Never average the remaining two rows and report all replicas healthy.
 
-Một tên application_name có thể không đủ duy nhất trong topology phức tạp; cần nguồn inventory đáng tin hoặc ID replica đã quy định, đặc biệt khi cluster đang reshard/reconfigure.
+`application_name` alone may not be unique in complex topologies; maintain a reliable inventory source or standardized replica IDs, especially during resharding or reconfiguration.
 
-### 13.3. Không chuyển thiếu metric thành zero
+### 13.3. Never Convert Missing Metrics into Zero
 
-~~~text
+```text
 replay_gap_bytes = 0
-    -> Đo được khoảng cách bằng 0 tại thời điểm lấy mẫu.
+    -> Measured gap of 0 at sample time.
 
 replay_gap_bytes = NULL / absent
-    -> Không có giá trị hợp lệ để kết luận.
+    -> No valid measurement to draw conclusions.
 
 expected_replica_missing = true
-    -> Replica theo topology không xuất hiện.
+    -> Expected topology replica absent.
 
 monitor_scrape_failed = true
-    -> Phép đo không thực hiện được, chưa rõ tình trạng cụm.
-~~~
+    -> Measurement failed; cluster state unknown.
+```
 
-Một exporter viết mọi lỗi thành giá trị 0 có thể biến **mất quan sát** thành **đèn xanh giả**. Theo dõi cả last successful scrape timestamp.
+An exporter emitting `0` on errors turns **loss of visibility** into a **false green indicator**. Track `last_successful_scrape_timestamp` as well.
 
-## 14. Dashboard: quan sát đồng thời replication và backup
+## 14. Dashboards: Observing Replication and Backups Together
 
-Một dashboard phục vụ vận hành cần ít nhất bốn lớp.
+An operational dashboard requires at least four layers.
 
-### 14.1. Lớp topology
+### 14.1. Topology Layer
 
-| Hiển thị | Mục đích |
+| Display | Purpose |
 |---|---|
-| Expected/observed replicas | Có thiếu node không |
-| Role primary/standby | Topology đang ở trạng thái nào |
-| WAL sender và receiver state | Đường streaming còn hoạt động không |
-| sync_state | Replica nào có vai trò trong cam kết đồng bộ |
-| Last successful scrape | Dữ liệu quan sát còn mới không |
-| Read routing policy | Replica nào đang phục vụ yêu cầu cần freshness |
+| Expected vs. observed replicas | Are any nodes missing? |
+| Primary/standby roles | Current topology state |
+| WAL sender and receiver states | Is streaming active? |
+| `sync_state` | Which replicas participate in synchronous commits? |
+| Last successful scrape | Is monitoring data fresh? |
+| Read routing policy | Which replicas serve freshness-sensitive traffic? |
 
-Trạng thái **streaming** phải được hiển thị cùng LSN gap và health, không được dùng độc lập làm toàn bộ kiểm tra.
+Always display **`streaming`** status alongside LSN gap and health—never as the sole check.
 
-### 14.2. Lớp tiến độ dữ liệu
+### 14.2. Data Progress Layer
 
-- Primary current WAL position và tốc độ sinh WAL.
-- **Unsent bytes**, **write gap**, **flush gap**, **replay gap** theo replica.
-- **write_lag/flush_lag/replay_lag** khi có giá trị, gắn nhãn rõ là chỉ số báo cáo theo thời gian chứ không phải freshness tuyệt đối.
-- Phép đo read freshness chủ động khi nghiệp vụ đặt hạn mức stale data.
-- Tốc độ gap tăng/giảm, thời gian đang backlog và thời gian bắt kịp.
-- CPU, disk I/O, network và số long-running queries gây conflict trên standby.
+- Primary current WAL position and WAL generation rate.
+- **Unsent bytes**, **write gap**, **flush gap**, and **replay gap** per replica.
+- **`write_lag`/`flush_lag`/`replay_lag`** when present, clearly labeled as reported timing intervals rather than absolute freshness.
+- Active read-freshness probes where business contracts bound stale reads.
+- Gap growth/drain rate, backlog duration, and catch-up ETA.
+- CPU, disk I/O, network, and long-running query conflicts on standbys.
 
-Gap WAL tăng khi primary có đợt ghi lớn khác với tình trạng replay LSN đứng yên nhiều phút. Cần nhìn cả **mức backlog và tốc độ tiến lên**.
+A WAL gap widening during a primary write burst differs from `replay_lsn` staying frozen for minutes. Watch **both backlog size and forward progress**.
 
-### 14.3. Lớp backup/WAL
+### 14.3. Backup / WAL Layer
 
-| Hiển thị | Cần trả lời |
+| Display | Question answered |
 |---|---|
-| Last successful base backup ID/time | Bản mới nhất được hoàn tất khi nào |
-| Last failed/cancelled backup | Có lỗi job theo lịch không |
-| Artifact verification status | Manifest và integrity đã được kiểm chưa |
-| WAL archive success/failure | Archiver hoạt động như thế nào |
-| WAL continuity/retention | Có đủ chuỗi cần cho PITR không |
-| Slot retained WAL bytes | WAL có đang chiếm đĩa primary quá nhiều không |
-| Backup repository free space | Kho đích có nguy cơ đầy không |
-| Key/credential health | Restore có khả năng truy xuất và giải mã không |
-| Last successful restore drill | Đã thử restore khi nào |
-| Restore duration/point | Đạt RTO/RPO theo bài diễn tập không |
+| Last successful base backup ID/time | When did the newest complete backup finish? |
+| Last failed/cancelled backup | Are scheduled jobs failing? |
+| Artifact verification status | Were manifests and integrity checked? |
+| WAL archive success/failure | How is the archiver performing? |
+| WAL continuity/retention | Is the full chain intact for PITR? |
+| Slot retained WAL bytes | Are slots threatening primary disk space? |
+| Backup repository free space | Is the destination storage filling up? |
+| Key/credential health | Can restores still access and decrypt backups? |
+| Last successful restore drill | When was recovery last tested? |
+| Restore duration/point | Did drills meet RTO/RPO? |
 
-### 14.4. Lớp ảnh hưởng nghiệp vụ
+### 14.4. Business Impact Layer
 
-Theo dõi tỷ lệ read từ replica không đạt freshness, latency API p95/p99, commit timeout và **unknown commit outcome**, tốc độ transaction, ảnh hưởng của backup tới I/O, và tính đúng của dữ liệu được kiểm tra sau restore.
+Track stale-read rate on replicas, API p95/p99 latency, commit timeouts and **unknown commit outcomes**, transaction rates, I/O impact of backups, and post-restore data correctness.
 
-Dashboard cần giúp người vận hành xác định **phạm vi ảnh hưởng**, không chỉ hiển thị nhiều biểu đồ kỹ thuật.
+Dashboards should help operators determine **blast radius**, not merely display disconnected technical graphs.
 
-## 15. SLI, SLO và thiết kế cảnh báo
+## 15. SLIs, SLOs, and Alert Design
 
-**SLI** là phép đo, **SLO** là mục tiêu của phép đo, **alert** là điều kiện cần phản ứng.
+**SLI** is the measurement, **SLO** is the objective, and **alert** is the actionable trigger.
 
-### 15.1. SLI phù hợp từng mục tiêu
+### 15.1. SLIs Aligned to Objectives
 
-| SLI | Ý nghĩa | Cần ngữ cảnh |
+| SLI | Meaning | Context required |
 |---|---|---|
-| Replicas available / expected | Đủ số replica dự kiến không | Maintenance/topology change |
-| Replay gap bytes | Backlog WAL mỗi replica | WAL generation rate |
-| Active replica freshness seconds | Read có đủ mới không | Nhịp heartbeat, clock và monitor |
-| Archive failure delta | Có lỗi archive mới không | Counter reset và log |
-| WAL archive continuity | Chuỗi WAL có đầy đủ không | Backup repository inventory |
-| Last successful backup age | Tuổi của bản backup hoàn tất | Chu kỳ backup cam kết |
-| Backup verification age | Bao lâu chưa verify | Từng backup class |
-| Last restore drill age | Bao lâu chưa thử restore | Chính sách phục hồi |
-| Restored point gap | Trong drill phục hồi đến đâu | Target timeline và dữ liệu đối chiếu |
+| Replicas available / expected | Are all expected replicas present? | Maintenance / topology changes |
+| Replay gap bytes | WAL backlog per replica | WAL generation rate |
+| Active replica freshness seconds | Are reads fresh enough? | Heartbeat schedule, clocks, monitor health |
+| Archive failure delta | Are new archive errors occurring? | Counter resets and logs |
+| WAL archive continuity | Is the WAL chain complete? | Backup repository inventory |
+| Last successful backup age | Age of newest complete backup | Committed backup cadence |
+| Backup verification age | Time since last verification | Per backup tier |
+| Last restore drill age | Time since last restore test | Recovery policy |
+| Restored point gap | How far back the drill recovered | Target timeline and reference data |
 
-Tên metric trong bảng là đề xuất, **không phải metric mặc định** của mọi exporter.
+Metric names in this table are suggestions, **not standard default names** across all exporters.
 
-### 15.2. Quy tắc cảnh báo minh họa
+### 15.2. Illustrative Alert Rules
 
-Giả sử nghiệp vụ cho phép read stale tối đa 30 giây, đồng thời yêu cầu base backup thành công mỗi 24 giờ. Ví dụ ban đầu để **hiệu chỉnh bằng dữ liệu thực**:
+Suppose the business tolerates up to 30 seconds of stale reads and requires a successful base backup every 24 hours. Initial examples to **calibrate against real data**:
 
-- **Warning** khi active replica có freshness vượt 15 giây liên tục 5 phút.
-- **Critical** khi active replica có freshness vượt 30 giây liên tục 2 phút trên luồng đọc cần dữ liệu mới.
-- **Critical** khi replica bắt buộc biến mất hoặc monitoring không có dữ liệu mới trong cửa sổ đã định.
-- **Warning** khi backup job theo lịch bị lỗi hoặc quá thời gian hoàn tất.
-- **Critical** khi tuổi bản backup đủ điều kiện vượt chu kỳ cộng biên độ được phê duyệt, hoặc WAL chain không còn đáp ứng RPO.
-- **Critical** khi restore drill gần nhất thất bại hay thời gian restore đo được vượt RTO.
-- **Critical** khi WAL do slot giữ có nguy cơ làm primary đầy đĩa trước thời gian phản ứng an toàn.
+- **Warning** when an active replica's freshness exceeds 15 seconds continuously for 5 minutes.
+- **Critical** when an active replica's freshness exceeds 30 seconds continuously for 2 minutes on freshness-sensitive read paths.
+- **Critical** when a required replica vanishes or monitoring loses fresh samples past the window.
+- **Warning** when a scheduled backup job fails or misses its completion window.
+- **Critical** when eligible backup age exceeds cadence plus approved margin, or the WAL chain fails RPO.
+- **Critical** when the latest restore drill fails or measured restore time exceeds RTO.
+- **Critical** when slot-retained WAL risks filling primary disk before safe intervention time.
 
-Các giá trị **15 giây, 30 giây, 24 giờ** hoàn toàn là giả định; không sao chép vào production khi chưa xác minh hợp đồng nghiệp vụ, tốc độ WAL và độ ổn định của monitor.
+Values like **15 seconds, 30 seconds, and 24 hours** are purely hypothetical; never copy them to production without validating business contracts, WAL rates, and monitor stability.
 
-### 15.3. Cảnh báo theo xu hướng và tác động
+### 15.3. Trend- and Impact-Based Alerting
 
-Nếu chỉ biết “lag > 1 GiB”, còn thiếu:
+Knowing only `"lag > 1 GiB"` misses key context:
 
-1. Lag có tăng liên tục không?
-2. Primary có phát sinh WAL đột biến do batch job dự kiến không?
-3. Standby replay_lsn có tiến lên không?
-4. Slot có làm primary gần hết dung lượng không?
-5. Replica đó có phục vụ API cần consistency mạnh không?
-6. Có maintenance window đã được thông báo không?
+1. Is the lag growing continuously?
+2. Is the primary experiencing a planned batch WAL burst?
+3. Is standby `replay_lsn` still advancing?
+4. Is a slot pushing primary disk toward exhaustion?
+5. Does that replica serve strong-consistency APIs?
+6. Is there an announced maintenance window?
 
-Nếu metric bị thiếu do exporter ngừng, cần báo **monitoring unknown/stale** riêng, không coi mất mẫu là đạt ngưỡng khỏe.
+If metrics disappear because an exporter died, raise a separate **monitoring unknown/stale** alert instead of treating missing samples as healthy.
 
-## 16. Runbook khi replication lag tăng
+## 16. Runbook When Replication Lag Rises
 
-### Bước 1 — Xác định tác động nghiệp vụ
+### Step 1 — Assess Business Impact
 
-- Standby nào đang nhận traffic đọc?
-- API nào yêu cầu read-your-writes hoặc freshness nghiêm ngặt?
-- Primary vẫn commit bình thường không?
-- Các replica khác có cùng vấn đề không?
-- Có migration, backup, ETL, batch hoặc maintenance vừa bắt đầu không?
+- Which standbys are serving read traffic?
+- Which APIs require read-your-writes or strict freshness?
+- Is the primary still committing normally?
+- Are other replicas experiencing the same lag?
+- Did a migration, backup, ETL, batch job, or maintenance start recently?
 
-### Bước 2 — Xác minh phép đo
+### Step 2 — Verify Measurements
 
-- Metric có mới và query trên đúng node không?
-- So sánh primary **pg_stat_replication** với standby **pg_stat_wal_receiver** và replay LSN.
-- Có replica dự kiến nào không xuất hiện trên primary không?
-- Primary WAL generation rate có tăng mạnh không?
+- Are metrics fresh and querying the right node?
+- Compare primary **`pg_stat_replication`** with standby **`pg_stat_wal_receiver`** and replay LSN.
+- Are any expected replicas missing on the primary?
+- Did primary WAL generation spike sharply?
 
-### Bước 3 — Khoanh vùng pipeline
+### Step 3 — Isolate the Pipeline Bottleneck
 
-| Quan sát | Hướng điều tra |
+| Observation | Investigation focus |
 |---|---|
-| Current LSN - sent_lsn tăng | WAL sender, bandwidth, tốc độ sinh WAL |
-| sent_lsn - write_lsn tăng | Network, receiver/write path, báo cáo tiến độ |
-| write_lsn - flush_lsn tăng | Standby disk flush/I/O |
-| flush_lsn - replay_lsn tăng | Replay/apply bottleneck, query conflict, CPU/disk |
-| WAL sender biến mất | Connection, server process, network, topology |
-| Slot active=false, restart_lsn cũ | Consumer ngừng, nguy cơ giữ WAL |
-| replay_lsn vẫn tiến nhưng gap tăng | Primary sinh WAL nhanh hơn tốc độ replay |
-| Last replay timestamp cũ, WAL gap gần 0 | Có thể primary idle, không phải replica trễ |
+| `current_lsn - sent_lsn` growing | WAL sender, bandwidth, WAL generation rate |
+| `sent_lsn - write_lsn` growing | Network, receiver/write path, progress reporting |
+| `write_lsn - flush_lsn` growing | Standby disk flush / I/O |
+| `flush_lsn - replay_lsn` growing | Replay/apply bottleneck, query conflicts, CPU/disk |
+| WAL sender vanished | Connectivity, server process, network, topology |
+| Slot `active=false`, old `restart_lsn` | Stopped consumer, WAL retention risk |
+| `replay_lsn` advancing yet gap widens | Primary generating WAL faster than standby can replay |
+| Old last replay timestamp, ~0 WAL gap | Primary likely idle, not a lagging replica |
 
-Đây là bảng **hướng khoanh vùng**, không xác định chắc nguyên nhân. Xem thêm logs, wait events, disk/network metrics và các thay đổi gần đây.
+This is a **triage localization table**, not proof of root cause. Inspect logs, wait events, disk/network stats, and recent changes.
 
-### Bước 4 — Bảo vệ tính đúng và khả năng sẵn sàng
+### Step 4 — Protect Correctness and Availability
 
-Nếu một replica quá stale so với yêu cầu, cân nhắc tạm **ngừng route những read cần dữ liệu mới** tới replica đó và chuyển có kiểm soát sang primary khi capacity cho phép. Không đưa toàn bộ traffic về primary đột ngột mà không tính tải.
+If a replica exceeds freshness requirements, temporarily **stop routing freshness-sensitive reads** to it and shift safely to the primary if capacity allows. Never dump all read traffic onto the primary abruptly without checking capacity.
 
-**Không promote standby chỉ vì lag tăng.** Với asynchronous replication, standby chưa bắt kịp có thể thiếu transaction đã được primary xác nhận; failover phải theo quy trình quorum/leader/fencing được phê duyệt.
+**Never promote a standby merely because lag increased.** Under asynchronous replication, a lagging standby may lack primary-confirmed transactions; failover must follow approved quorum/leader/fencing procedures.
 
-### Bước 5 — Xử lý và xác minh phục hồi
+### Step 5 — Remediate and Verify Recovery
 
-Kiểm tra network packet loss/bandwidth, disk space, I/O, WAL receiver, CPU/memory, long-running query trên standby, ETL ghi nhiều WAL, replication slot và khả năng phải reinitialize standby.
+Inspect network packet loss/bandwidth, disk space, I/O, WAL receiver, CPU/memory, long-running queries on the standby, heavy ETL WAL writes, replication slots, and whether standby reinitialization is needed.
 
-Sau thay đổi, xác minh **replay LSN tiến lên, gap giảm, read freshness đạt mục tiêu và không phát sinh nguy cơ disk/WAL mới**. Ghi nhận thời gian ảnh hưởng, phạm vi API và bằng chứng để hậu kiểm.
+After changes, confirm **`replay_lsn` advances, gap shrinks, read freshness meets target, and no new disk/WAL risks arose**. Document impact duration, affected APIs, and evidence for postmortem.
 
-## 17. Runbook khi backup hoặc WAL archive gặp vấn đề
+## 17. Runbook When Backups or WAL Archiving Fail
 
-### 17.1. Phân loại nguồn lỗi
+### 17.1. Classify Failure Sources
 
-1. **Scheduler:** job không chạy, bị vô hiệu hoặc quá lịch.
-2. **Nguồn:** DB không cho kết nối, replication privilege/TLS lỗi, I/O quá tải.
-3. **Đích:** repository/object store hết quota, mất network, lỗi credentials/keys.
-4. **Artifact:** file thiếu, manifest không hợp lệ hoặc chưa upload hoàn tất.
-5. **WAL chain:** mất một đoạn bắt buộc hoặc retention xóa sai.
-6. **Restore:** file có nhưng database khởi động/khôi phục không được.
-7. **Quan sát:** monitor hỏng khiến trạng thái thực chưa biết.
+1. **Scheduler:** job never ran, disabled, or missed window.
+2. **Source:** DB unreachable, replication privilege/TLS failure, overloaded I/O.
+3. **Destination:** repository/object store out of quota, network outage, bad credentials/keys.
+4. **Artifact:** missing file, invalid manifest, or incomplete upload.
+5. **WAL chain:** missing required segment or erroneous retention pruning.
+6. **Restore:** files exist, yet database cannot start or recover.
+7. **Observability:** monitoring broke, leaving actual state unknown.
 
-### 17.2. Không xóa WAL hoặc backup tùy tiện
+### 17.2. Never Delete WAL or Backups Carelessly
 
-Khi primary gần đầy vì WAL, **không xóa file WAL bằng tay** hoặc drop replication slot có consumer mà chưa hiểu hậu quả. Điều tra pg_replication_slots, archive status, network và retention, rồi thực hiện theo runbook đã được thử nghiệm.
+When primary disk fills due to WAL, **never delete WAL files manually** or drop an active consumer's replication slot without understanding the consequences. Inspect `pg_replication_slots`, archive status, network, and retention, then act under a tested runbook.
 
-**Không xóa backup cũ chỉ vì thấy backup mới xuất hiện**. Bản mới phải hoàn thành, được verify, cùng WAL chain cần thiết và nằm trong retention policy phù hợp.
+**Never delete old backups just because a newer backup appeared.** The newer backup must be complete, verified, backed by a valid WAL chain, and within retention policy.
 
-### 17.3. Chọn mức sự cố theo khả năng phục hồi
+### 17.3. Rate Incident Severity by Recoverability
 
-Một backup job thất bại nhưng vẫn còn base backup hợp lệ, đủ WAL chain và nằm trong RPO có thể chưa làm mất khả năng recovery ngay. Ngược lại, nếu **không còn chuỗi phục hồi đáp ứng mục tiêu**, phải nâng mức cảnh báo dù primary vẫn hoạt động.
+A single failed backup job while a valid recent base backup, complete WAL chain, and RPO margin remain may not immediately eliminate recoverability. Conversely, if **no recovery chain remains within RPO**, escalate severity even while the primary is up and serving traffic.
 
-Sau khắc phục, kiểm tra backup mới, archive continuity, manifest và thực hiện restore test theo mức rủi ro, không chỉ tắt cảnh báo trên dashboard.
+After remediation, verify a fresh backup, archive continuity, manifest checks, and an appropriate restore test before closing alerts.
 
-## 18. Diễn tập restore: bằng chứng quan trọng nhất về backup
+## 18. Restore Drills: The Strongest Evidence of Backup Health
 
-Một **restore drill** là phép thử có kế hoạch để khôi phục từ backup trong môi trường **độc lập với production**, sau đó xác minh database và ứng dụng có thể hoạt động tại mốc phục hồi mong muốn. Đây là phép đo thực tiễn nhất cho **RTO thực tế** và một phần quan trọng để đánh giá **RPO đạt được**.
+A **restore drill** is a planned test restoring from backups into an **isolated non-production environment**, verifying the database and application operate properly at the target point. It provides the most practical measure of **real RTO** and key evidence for **achievable RPO**.
 
-### 18.1. Quy trình diễn tập tối thiểu
+### 18.1. Minimum Drill Procedure
 
-1. **Chọn kịch bản:** mất toàn bộ primary, vô tình DELETE dữ liệu, mất region, backup repository có một file lỗi, hoặc phải phục hồi về thời điểm trước một migration sai.
-2. **Chọn backup cụ thể:** ghi backup_id, cluster nguồn, thời điểm, loại backup, manifest, WAL chain và nguồn lưu.
-3. **Chuẩn bị môi trường cô lập:** không sử dụng volume hay endpoint có thể ghi đè production. Tách DNS, credentials, network, storage và những consumer tự động của ứng dụng.
-4. **Xác minh đầu vào:** backup đã hoàn tất, manifest/checksum hợp lệ trong phạm vi công cụ, có khóa giải mã và đủ WAL cho mục tiêu được chọn.
-5. **Restore:** khôi phục physical base backup và replay WAL tới target, hoặc restore logical backup theo hợp đồng của loại backup.
-6. **Khởi động DB và kiểm tra trạng thái:** xác nhận instance ở trạng thái mong muốn, không có lỗi recovery nghiêm trọng.
-7. **Kiểm tra dữ liệu:** so sánh số lượng và khóa nghiệp vụ ở một số tập dữ liệu mẫu, kiểm tra ràng buộc, các transaction kỳ vọng ở/ngoài mốc.
-8. **Kiểm tra ứng dụng:** chạy smoke test của Java persistence trên database được restore; đảm bảo repository, migrations và quyền đọc/ghi vận hành.
-9. **Đo thời gian thực:** ghi thời gian phát hiện/kích hoạt, tải artifact, replay, khởi động, chuyển route thử nghiệm và khi API khả dụng.
-10. **Ghi báo cáo:** mốc phục hồi thật, lượng dữ liệu không có so với target, RTO đã đo, lỗi, thiếu quyền, backlog và hành động khắc phục.
+1. **Choose a scenario:** total primary loss, accidental `DELETE`, region loss, corrupted repository file, or rollback prior to a bad migration.
+2. **Select a concrete backup:** record `backup_id`, source cluster, timestamp, backup type, manifest, WAL chain, and storage location.
+3. **Provision an isolated environment:** never use volumes or endpoints that could overwrite production. Isolate DNS, credentials, network, storage, and automated app workers.
+4. **Verify inputs:** backup completed, manifest/checksums valid per tool scope, decryption keys accessible, and full WAL present to target.
+5. **Restore:** restore physical base backup and replay WAL to target, or restore logical backup per its contract.
+6. **Start DB and check state:** confirm expected mode without critical recovery errors.
+7. **Validate data:** compare counts and business keys across sample datasets, verify constraints, and check expected transactions inside/outside the target boundary.
+8. **Validate application:** run Java persistence smoke tests against the restored DB; confirm repositories, migrations, and read/write permissions function.
+9. **Measure elapsed times:** record time to detect/trigger, download artifacts, replay, boot, switch test routing, and restore API availability.
+10. **Write report:** actual recovered point, data missing vs. target, measured RTO, errors, missing permissions, backlog, and follow-up actions.
 
-### 18.2. Tại sao phải cô lập tuyệt đối môi trường restore?
+### 18.2. Why the Restore Environment Must Be Strictly Isolated
 
-Nếu restored PostgreSQL vô tình dùng cùng endpoint/message broker với production, một scheduled job hoặc outbox dispatcher có thể **gửi lại email, thanh toán hoặc sự kiện** dựa trên dữ liệu cũ. Diễn tập phục hồi phải được cấu hình không gây side effect ra hệ ngoài.
+If a restored PostgreSQL accidentally connects to production endpoints or message brokers, a scheduled job or outbox dispatcher can **re-send real emails, payments, or events** from old data. Recovery drills must guarantee zero external side effects.
 
-Các cuộc thử nghiệm còn có thể chứa dữ liệu nhạy cảm từ backup. Chỉ người được cấp quyền mới truy cập môi trường; dùng encryption, audit, retention và cleanup theo chính sách. Không đưa raw production backup vào laptop cá nhân hoặc hệ không kiểm soát.
+Drills may also contain sensitive backup data. Restrict access to authorized personnel with encryption, auditing, retention, and cleanup per policy. Never copy raw production backups onto personal laptops or unmanaged environments.
 
-### 18.3. Kiểm tra logic “đến đúng thời điểm” thay vì chỉ DB khởi động
+### 18.3. Verify Point-in-Time Logic, Not Just DB Startup
 
-Giả sử giao dịch hợp lệ A commit trước mốc PITR và một DELETE nhầm B commit sau mốc ấy. Phép thử cần xác minh:
+Suppose valid transaction A committed before the PITR target and accidental `DELETE` B committed afterward. The drill should confirm:
 
-- Các bản ghi A đã có sau restore.
-- Các thay đổi B không xuất hiện nếu target đã được chọn đúng và WAL replay dừng đúng mốc.
-- Những transaction từ lúc target đến thời điểm xảy ra sự cố có thể bị mất theo quyết định phục hồi và đã được nghiệp vụ chấp nhận hoặc có kế hoạch đối soát.
-- Các side effect bên ngoài như message, email hoặc thanh toán không tự đảo ngược khi restore DB về thời điểm cũ.
+- Records from A are present after restore.
+- Changes from B are absent when the target was selected and WAL replay stopped accurately.
+- Transactions between the target and failure time may be lost by recovery choice and are business-accepted or covered by reconciliation.
+- External side effects like messages, emails, or payments do not automatically revert when restoring the DB to an earlier point.
 
-Không chỉ đếm số row toàn hệ thống: count bằng nhau vẫn có thể có nội dung sai, thiếu khóa hoặc trạng thái nghiệp vụ mâu thuẫn.
+Never check only global `COUNT(*)` values: identical row counts can hide wrong contents, missing keys, or inconsistent business states.
 
-### 18.4. Kiểm tra restore là sự kiện có hạn sử dụng
+### 18.4. Restore Verification Expires Over Time
 
-Một lần restore thành công sáu tháng trước không chứng minh backup hôm nay còn restore được sau khi đổi PostgreSQL version, storage, khóa mã hóa, đường network, replication topology hoặc chính sách retention.
+A successful restore six months ago does not prove today's backups work after PostgreSQL upgrades, storage changes, key rotations, network edits, topology shifts, or retention updates.
 
-Nên đặt lịch restore drill định kỳ và sau những thay đổi lớn về backup tool, mã hóa, quyền, schema hoặc hạ tầng. Tần suất phụ thuộc mức nghiêm trọng/RPO/RTO được doanh nghiệp phê duyệt.
+Schedule restore drills periodically and after major changes to backup tooling, encryption, permissions, schemas, or infrastructure. Frequency depends on criticality and approved RPO/RTO.
 
-### 18.5. Báo cáo restore drill nên ghi gì?
+### 18.5. What Should a Restore Drill Report Capture?
 
-| Trường | Nội dung mẫu |
+| Field | Sample content |
 |---|---|
-| Drill ID | restore-test-2026-11 |
-| Nguồn backup | backup ID và cluster ID |
-| Target recovery | Mốc thời gian/LSN được yêu cầu |
-| Actual recovered point | Mốc dữ liệu xác minh được |
-| Start/end | Thời gian thực tế |
-| Measured RTO | Bao gồm những công đoạn nào |
-| Achieved RPO | Khoảng dữ liệu mất trong kịch bản |
+| Drill ID | `restore-test-2026-11` |
+| Backup source | Backup ID and cluster ID |
+| Target recovery | Requested timestamp/LSN |
+| Actual recovered point | Verified recovered data point |
+| Start/end | Actual timestamps |
+| Measured RTO | Which stages are included |
+| Achieved RPO | Data gap in the tested scenario |
 | Integrity checks | Manifest, WAL chain, application invariants |
-| Errors and workarounds | Lỗi quyền, khóa, timeout, mismatch |
-| Result | PASS / FAIL / PARTIAL và bằng chứng |
-| Owner/next review | Người duyệt và hành động tiếp theo |
+| Errors and workarounds | Permission, key, timeout, or mismatch issues |
+| Result | `PASS` / `FAIL` / `PARTIAL` with evidence |
+| Owner / next review | Approver and follow-up actions |
 
-Không khai “PASS” chỉ vì lệnh restore trả exit code 0 mà chưa chạy kiểm tra dữ liệu và API.
+Never mark `PASS` simply because the restore command exited 0 without verifying data and API behavior.
 
-## 19. Quy tắc quan sát cho Java persistence và an toàn vận hành
+## 19. Observability Rules for Java Persistence and Operational Safety
 
-### 19.1. Tránh gây thêm lỗi khi giám sát
+### 19.1. Avoid Causing Secondary Outages While Monitoring
 
-- Không thực thi các query chẩn đoán nặng trên **mỗi request**.
-- Dùng connection/monitor job với giới hạn tài nguyên riêng khi phù hợp.
-- Đặt timeout và giới hạn retry của exporter, tránh reconnect storm khi DB đang lỗi.
-- Theo dõi **monitor failure** và tuổi phép đo, không báo green khi thiếu dữ liệu.
-- Không làm readiness của toàn API phụ thuộc vào một backup repository đang chậm nếu ứng dụng vẫn có thể phục vụ an toàn theo hợp đồng. Thay vào đó phải hiển thị mức rủi ro recovery và điều kiện dừng ghi khi chính sách yêu cầu.
+- Never run heavy diagnostic queries on **every request**.
+- Isolate monitoring queries to dedicated connections/jobs with bounded resource limits.
+- Set exporter timeouts and retry caps to avoid reconnect storms when the DB struggles.
+- Track **monitor failures** and sample age—never show green on missing data.
+- Do not tie overall API readiness to a slow backup repository when the app can safely serve requests per contract. Instead surface recovery risk and enforce write-stop policies only when policy requires.
 
-### 19.2. Đọc từ standby và read-your-writes
+### 19.2. Reading from Standbys and Read-Your-Writes
 
-Nếu ứng dụng vừa commit một đơn trên primary rồi đọc ngay từ standby bất đồng bộ, nó có thể chưa thấy đơn ấy. Không được dựa vào **status = streaming** để mặc định read-your-writes được bảo đảm.
+If an application commits an order on the primary and immediately queries an async standby, the order may not appear yet. Never assume **`status = streaming`** guarantees read-your-writes.
 
-Các lựa chọn tùy kiến trúc:
+Architectural options:
 
-- Route những truy vấn cần trạng thái mới ngay về primary.
-- Dùng token/LSN/session consistency hoặc đợi standby bắt kịp nếu nền tảng và deadline hỗ trợ.
-- Đánh dấu endpoint chấp nhận stale reads rõ ràng.
-- Khi replica quá stale, dừng route một phần traffic có yêu cầu nghiêm ngặt.
-- Khi COMMIT có kết quả chưa rõ, dùng operation ID và đối soát trên nguồn có thẩm quyền thay vì đọc một replica trễ rồi kết luận transaction thất bại.
+- Route queries needing immediate freshness to the primary.
+- Use LSN/version tokens or session consistency to wait for standby catch-up where supported within deadlines.
+- Explicitly mark endpoints that tolerate stale reads.
+- Stop routing strict-consistency traffic to overly stale replicas.
+- When `COMMIT` outcome is unknown, reconcile via operation ID against the authoritative source rather than reading a lagging replica and assuming the transaction failed.
 
-### 19.3. Backup/monitoring là dữ liệu nhạy cảm
+### 19.3. Backups and Monitoring Data Are Sensitive
 
-Backup có thể chứa toàn bộ dữ liệu production. Cần:
+Backups can hold the entire production dataset. Enforce:
 
-- Mã hóa khi truyền và lưu, quản lý khóa và kiểm thử khả năng giải mã.
-- Tách quyền tạo backup, xem backup, restore và xóa backup theo nguyên tắc tối thiểu quyền.
-- Giới hạn thông tin host/port/conninfo, slot name và path trong log công khai.
-- Có audit trail cho việc tải, restore, thay retention hoặc xóa backup.
-- Bảo vệ danh sách artifact và credentials khỏi việc một tài khoản runtime bình thường có thể xóa cả nguồn lẫn backup.
-- Kiểm tra chính sách dữ liệu cá nhân và thời gian lưu bản backup, nhất là khi thực hiện restore drill.
+- Encryption in transit and at rest, key management, and periodic decryption tests.
+- Separation of duties across backup creation, viewing, restoring, and deletion under least privilege.
+- Restricted exposure of host/port/`conninfo`, slot names, and paths in broad-access logs.
+- Audit trails for downloads, restores, retention changes, and deletions.
+- Protection of artifact catalogs and credentials so a compromised runtime account cannot wipe both primary data and backups.
+- Compliance with privacy and retention policies, especially during restore drills.
 
-Không dùng backup chứa dữ liệu thật làm fixture test bình thường mà chưa áp dụng các biện pháp phê duyệt và bảo vệ cần thiết.
+Never use raw production backups as routine test fixtures without formal approval and sanitization controls.
 
-### 19.4. Một kế hoạch failover phải nối với khả năng backup
+### 19.4. Failover Plans Must Connect to Backup Capabilities
 
-Failover giúp dịch vụ tiếp tục chạy trên replica hợp lệ nhưng **không thay thế backup/restore**. Khi cả primary và replica cùng bị lỗi logic, DELETE nhầm hoặc ransomware ảnh hưởng nhiều node, cần nguồn dữ liệu độc lập để phục hồi. Ngược lại, backup có thể phục hồi dữ liệu nhưng không nhất thiết đáp ứng RTO khi cần chuyển dịch vụ trong vài giây.
+Failover restores service on a healthy replica, but **does not replace backup/restore**. When primary and replicas share logical errors, accidental deletes, or multi-node ransomware, only an independent backup restores history. Conversely, backups recover data but rarely meet multi-second RTO targets alone.
 
-**High availability và disaster recovery là hai mục tiêu bổ sung**, với phép đo và diễn tập khác nhau.
+**High availability and disaster recovery are complementary goals**, with distinct measurements and drills.
 
-## 20. Các kịch bản sự cố để phân tích
+## 20. Incident Scenarios to Analyze
 
-| Tình huống | Dấu hiệu | Kết luận nên tránh | Hành động phù hợp |
+| Situation | Symptom | Conclusion to avoid | Appropriate action |
 |---|---|---|---|
-| Primary ghi ít suốt 3 giờ | Last replay timestamp đã 3 giờ | “Replica trễ 3 giờ” | So LSN gap và heartbeat |
-| Standby B mất mạng | B biến mất khỏi pg_stat_replication | “Mọi replica đã bắt kịp” | So expected membership, kiểm tra receiver/node |
-| Replay gap tăng nhưng receive vẫn tiến | Receive LSN tiến, replay LSN chậm | “Chỉ lỗi network” | Kiểm tra apply/recovery, I/O, query conflict |
-| Backup job success nhưng restore lỗi | Artifact tồn tại, drill thất bại | “Backup vẫn healthy” | Đánh dấu restoreability không đạt, sửa chain/permission |
-| pg_stat_archiver failed_count = 0 | Không thấy lỗi counter | “WAL archive chắc đầy đủ” | Kiểm kho đích, continuity, restore |
-| Last archived time cũ, primary idle | Không có WAL segment mới đáng kể | “Archive chắc chắn chết” | Kiểm WAL activity và archive job |
-| Replication slot giữ nhiều WAL | restart_lsn cũ, disk gần đầy | “Xóa slot là xong” | Tìm consumer, retention policy và phương án rebuild |
-| Có base backup mới, WAL giữa bị thiếu | Backup age nhỏ | “PITR tới hiện tại được” | Verify WAL chain theo target |
-| Async standby bị lag khi primary hỏng | Replay lạc hậu | “Failover không mất dữ liệu” | Đánh giá WAL/LSN, chọn recovery path |
-| Backup restore trong 8 phút nhưng API cần 45 phút | Restore command nhanh | “RTO = 8 phút” | Đo hết quá trình dịch vụ khả dụng |
-| Metric exporter mất kết nối | Không có mẫu mới | “Lag = 0” | Báo monitoring stale/unknown |
-| Java COMMIT timeout | Client không nhận phản hồi | “Transaction chắc chưa commit” | Idempotency và đối soát |
+| Primary has sparse writes for 3 hours | Last replay timestamp is 3 hours old | "Replica is 3 hours behind" | Check LSN gap and heartbeat |
+| Standby B loses network | B disappears from `pg_stat_replication` | "All replicas are caught up" | Compare against expected membership; check receiver/node |
+| Replay gap grows while receive advances | Receive LSN advances, replay LSN lags | "Must be a network fault" | Check apply/recovery, I/O, query conflicts |
+| Backup job succeeds yet restore fails | Artifact exists, drill fails | "Backups are healthy" | Flag restorability broken; fix chain/permissions |
+| `pg_stat_archiver.failed_count = 0` | Zero error counter | "WAL archive is complete" | Verify destination store, continuity, restore |
+| Old `last_archived_time`, idle primary | Minimal new WAL generated | "Archiver is definitely dead" | Check WAL activity and archiver job |
+| Replication slot retains heavy WAL | Old `restart_lsn`, disk nearly full | "Just drop the slot" | Identify consumer, retention policy, and rebuild plan |
+| Fresh base backup, missing middle WAL | Small backup age | "PITR to now works" | Verify complete WAL chain to target |
+| Async standby lags when primary dies | Replay behind primary | "Zero-data-loss failover" | Assess WAL/LSN and choose recovery path |
+| Backup restores in 8 min, API takes 45 min | Fast restore command | "RTO = 8 minutes" | Measure until business service is fully available |
+| Metric exporter disconnects | No fresh samples | "Lag = 0" | Flag monitoring stale/unknown |
+| Java `COMMIT` times out | Client gets no ACK | "Transaction rolled back" | Use idempotency and reconcile |
 
-Bảng trên nhằm giúp **không nhầm triệu chứng với kết luận**. Sự cố thực cần kết hợp WAL, backup repository, logs, quyền và bằng chứng ứng dụng.
+This table prevents **confusing symptoms with conclusions**. Real incidents require correlating WAL, backup repositories, logs, permissions, and application evidence.
 
-## 21. Những hiểu nhầm phổ biến
+## 21. Common Misconceptions
 
-1. **“Streaming là đủ, replica chắc mới nhất.”** Streaming chỉ phản ánh kết nối/trạng thái truyền; còn phải so mốc replay và yêu cầu read freshness.
-2. **“write_lag = replay_lag.”** Các giai đoạn ghi, flush và áp dụng WAL khác nhau.
-3. **“replay_lag luôn bằng tuổi dữ liệu trên standby.”** Interval báo cáo không phải freshness bảo đảm trong mọi điều kiện, đặc biệt khi primary idle.
-4. **“now() - pg_last_xact_replay_timestamp() chính là replication lag.”** Chỉ số này có thể rất lớn khi không có transaction mới.
-5. **“LSN gap 10 MB nghĩa là mất 10 MB dữ liệu nghiệp vụ.”** Byte WAL không tương đương số byte dữ liệu hay số transaction.
-6. **“Không có dòng pg_stat_replication nghĩa là không có lag.”** Replica đã mất kết nối có thể không có WAL sender để hiển thị.
-7. **“Replica là backup.”** Xóa nhầm cũng được nhân bản và replica không cung cấp lịch sử PITR tự thân.
-8. **“archived_count tăng nghĩa là restore được.”** Còn cần artifact integrity, WAL continuity và restore test.
-9. **“failed_count = 0 nghĩa là không có bất kỳ lỗi archive nào.”** Đó chỉ là phạm vi bộ đếm trong một thời gian thống kê; không thay thế logs và kiểm tra kho.
-10. **“Base backup mới nhất luôn khôi phục tới thời điểm bất kỳ.”** PITR phụ thuộc WAL chain và target.
-11. **“pg_verifybackup PASS chứng minh RTO đạt.”** Cần thực hiện restore và đo thời gian dịch vụ sẵn sàng.
-12. **“RPO của backup chính là replay_lag của standby.”** Đây là hai recovery path với cơ chế và giới hạn khác nhau.
-13. **“Đồng bộ nghĩa mọi replica đều có dữ liệu mới.”** Phụ thuộc cấu hình quorum/sync_commit và replica được chọn.
-14. **“Slot giữ WAL giúp sao lưu an toàn.”** Slot phục vụ consumer replication; có thể gây áp lực disk và không thay thế archive.
-15. **“Số đo thiếu thì điền 0 để dashboard trông ổn.”** Thiếu dữ liệu phải là UNKNOWN/stale.
-16. **“Có backup nên không cần thử restore.”** Không kiểm tra được mốc, quyền và khả năng khởi động thực tế.
-17. **“Failover giải quyết mọi loại mất dữ liệu.”** Failover có thể mang lỗi logic sang node khác; cần backup độc lập.
-18. **“Monitoring role cần superuser.”** Cần phân quyền đủ để đọc các view cần thiết, không cấp rộng chỉ vì tiện.
-19. **“Restore thành công về mặt database là xong.”** Còn cần schema, app connectivity, dữ liệu, giao dịch ngoài DB và thời gian phục vụ.
-20. **“Chỉ cần một ngưỡng lag cho mọi dịch vụ.”** Ngưỡng phải gắn với workload, RPO, read consistency và cách đo.
+1. **"Streaming is active, so the replica is up to date."** Streaming only reflects transport state; compare replay positions and freshness requirements.
+2. **"`write_lag` equals `replay_lag`."** Writing, flushing, and replaying WAL are separate stages.
+3. **"`replay_lag` always equals standby data age."** Reported intervals do not guarantee freshness under all conditions, especially when primary is idle.
+4. **"`now() - pg_last_xact_replay_timestamp()` is replication lag."** It can grow large simply because no new transactions ran.
+5. **"A 10 MB LSN gap means 10 MB of lost business data."** WAL bytes do not equal logical data bytes or transaction counts.
+6. **"No rows in `pg_stat_replication` means zero lag."** Disconnected replicas have no WAL sender row to display.
+7. **"A replica is a backup."** Accidental deletes replicate immediately and replicas do not provide independent PITR history.
+8. **"Increasing `archived_count` guarantees restorability."** You still need artifact integrity, WAL continuity, and restore drills.
+9. **"`failed_count = 0` means archiving had zero errors."** It covers only what the DB archiver counter tracked; inspect tool logs and destination storage.
+10. **"The latest base backup always recovers to any timestamp."** PITR depends on an unbroken WAL chain to the target.
+11. **"`pg_verifybackup` PASS proves RTO is met."** You must execute a real restore and measure full service recovery time.
+12. **"Backup RPO equals standby `replay_lag`."** These are separate recovery paths with different mechanisms and bounds.
+13. **"Synchronous means every replica has the latest data."** Behavior depends on quorum/`synchronous_commit` configuration and chosen replicas.
+14. **"Slots holding WAL keep backups safe."** Slots serve replication consumers; they risk filling primary disk and do not replace archives.
+15. **"Replace missing metrics with 0 so dashboards look clean."** Missing data must show `UNKNOWN`/stale.
+16. **"We take backups, so restore drills aren't needed."** Untested backups miss broken recovery points, permissions, and startup failures.
+17. **"Failover solves every data-loss scenario."** Failover can replicate logical errors; independent backups are essential.
+18. **"Monitoring roles need superuser."** Grant least-privilege access to required views, not broad superuser out of convenience.
+19. **"DB restore succeeded means recovery is done."** Verify schemas, app connectivity, data, external side effects, and service readiness.
+20. **"One lag threshold fits all services."** Thresholds must match workload, RPO, read consistency contracts, and measurement semantics.
 
-## 22. Bài tập tự kiểm tra
+## 22. Self-Check Exercises
 
-### Bài 1 — Streaming nhưng chưa replay
+### Exercise 1 — Streaming Without Replaying
 
-Primary báo trạng thái **streaming**, trong khi sent_lsn và flush_lsn tiến nhanh nhưng replay_lsn gần như đứng yên. Có thể kết luận gì và cần kiểm tra gì?
+Primary reports **`streaming`**; `sent_lsn` and `flush_lsn` advance quickly while `replay_lsn` barely moves. What can you conclude and what should you inspect?
 
-*Gợi ý:* đường truyền và flush vẫn tiến, replay/apply là nơi cần điều tra: I/O, recovery conflict, query dài và tài nguyên standby. Không đồng nhất streaming với freshness.
+*Hint:* Transport and flush are progressing, so investigate replay/apply: I/O, recovery conflicts, long standby queries, and standby resources. Never equate streaming with freshness.
 
-### Bài 2 — Mất replica khỏi view
+### Exercise 2 — Missing Replica in View
 
-Hệ thống phải có ba standby, nhưng pg_stat_replication chỉ trả hai dòng đều có replay gap nhỏ. Dashboard có thể xanh toàn cụm không?
+The cluster should have three standbys, yet `pg_stat_replication` returns two rows with small replay gaps. Can the cluster dashboard show green?
 
-*Gợi ý:* không. Replica thứ ba có thể mất kết nối; phải so với expected membership.
+*Hint:* No. The third replica may be disconnected; compare against expected membership.
 
-### Bài 3 — Timestamp replay rất cũ
+### Exercise 3 — Very Old Replay Timestamp
 
-Primary không có transaction ghi mới trong 90 phút. Standby báo last transaction replay timestamp 90 phút trước, nhưng LSN gap là 0. Có thể nói replica trễ 90 phút không?
+Primary saw no write transactions for 90 minutes. Standby reports last replayed transaction 90 minutes ago, while LSN gap is 0. Is the replica 90 minutes behind?
 
-*Gợi ý:* không. Timestamp cũ có thể do không có transaction mới; dùng LSN/heartbeat và trạng thái cluster.
+*Hint:* No. The old timestamp reflects idle primary writes; inspect LSNs, heartbeats, and cluster state.
 
-### Bài 4 — WAL gap và RPO
+### Exercise 4 — WAL Gap and RPO
 
-Primary current LSN hơn standby replay_lsn 500 MiB. Có thể khẳng định sẽ mất chính xác 500 MiB dữ liệu nghiệp vụ nếu failover không?
+Primary current LSN leads standby `replay_lsn` by 500 MiB. Can we say failover will lose exactly 500 MiB of business data?
 
-*Gợi ý:* không. Đây là byte WAL, không phải byte dữ liệu đã commit hoặc sự mất mát chắc chắn. Phải xét WAL durability, replica được chọn và failover protocol.
+*Hint:* No. Those are WAL bytes, not committed business bytes or guaranteed loss. Consider WAL durability, chosen replica, and failover protocol.
 
-### Bài 5 — Base backup mới, archive thiếu
+### Exercise 5 — New Base Backup, Missing Archive
 
-Backup B0 hoàn tất sáng nay, nhưng kho WAL thiếu một segment cần thiết cho target PITR chiều nay. Kết luận nào đúng?
+Backup B0 finished this morning, yet the WAL store is missing a segment required for this afternoon's PITR target. What is the right conclusion?
 
-*Gợi ý:* bản backup mới không bảo đảm phục hồi tới target. Cần continuity và restore test.
+*Hint:* A fresh backup cannot guarantee recovery to that target. Require chain continuity and restore tests.
 
-### Bài 6 — Backup job thành công nhưng restore thất bại
+### Exercise 6 — Backup Job Succeeded, Restore Failed
 
-Scheduler và backup tool đều báo SUCCESS, kiểm tra khôi phục trên môi trường độc lập lại không mở database được. Tình trạng backup có được đánh dấu fully verified không?
+Both scheduler and backup tool report `SUCCESS`, yet an isolated restore drill fails to boot the database. Can backup health be marked fully verified?
 
-*Gợi ý:* không. Trạng thái job success khác restoreability. Cần đánh dấu restore drill FAILED và điều tra.
+*Hint:* No. Job success differs from restorability. Mark the restore drill `FAILED` and investigate.
 
-### Bài 7 — Retained WAL tăng
+### Exercise 7 — Growing Retained WAL
 
-Replica ngừng 24 giờ, slot active=false, retained WAL bytes tăng nhanh và primary còn ít dung lượng. Có nên lập tức xóa slot?
+A replica has been down 24 hours, slot `active=false`, retained WAL bytes climb rapidly, and primary disk is tight. Should you drop the slot right away?
 
-*Gợi ý:* không. Xác minh consumer, ảnh hưởng replication/CDC, phương án rebuild và quy trình xử lý disk/retention.
+*Hint:* No. Verify the consumer, replication/CDC impact, rebuild plan, and disk/retention runbook first.
 
-### Bài 8 — RPO/RTO
+### Exercise 8 — RPO/RTO
 
-Một ứng dụng đặt RPO 5 phút và RTO 30 phút. Drill phục hồi được dữ liệu ở mốc cách sự cố 2 phút nhưng mất 70 phút mới phục vụ lại HTTP. Đạt tiêu chí nào?
+An app sets RPO 5 minutes and RTO 30 minutes. A drill recovers data within 2 minutes of the fault, but HTTP traffic takes 70 minutes to resume. Which target passed?
 
-*Gợi ý:* đạt mục tiêu RPO trong kịch bản đã thử, không đạt RTO. Cần đo end-to-end.
+*Hint:* RPO passed in that scenario; RTO failed. Measure end-to-end.
 
-### Bài 9 — pg_stat_archiver không báo lỗi
+### Exercise 9 — `pg_stat_archiver` Reports No Errors
 
-failed_count không tăng, nhưng object store backup repository đang thiếu WAL segment. Có được coi archiving an toàn không?
+`failed_count` has not increased, yet the object-store repository is missing WAL segments. Is archiving healthy?
 
-*Gợi ý:* không. Counter DB chỉ một lớp quan sát; phải kiểm kho đích/continuity và khả năng restore.
+*Hint:* No. The DB counter is only one layer; verify destination storage, continuity, and restorability.
 
-### Bài 10 — Read-your-writes
+### Exercise 10 — Read-Your-Writes
 
-Ứng dụng Java ghi đơn lên primary, COMMIT thành công rồi đọc ngay trên async standby và thấy không có đơn. Có nên gửi lại INSERT bằng operation ID mới?
+A Java app writes an order to the primary, `COMMIT` succeeds, and an immediate read from an async standby returns not found. Should it re-send `INSERT` with a new operation ID?
 
-*Gợi ý:* không. Có thể replica stale; route đọc consistency phù hợp, giữ operation ID ổn định và đối soát.
+*Hint:* No. The replica may simply lag; route freshness-critical reads appropriately, keep operation IDs stable, and reconcile.
 
-### Bài 11 — Phép đo không lấy được
+### Exercise 11 — Failed Measurement
 
-Monitoring worker JDBC timeout khi truy vấn primary. Exporter dự định gán replay lag = 0 để tránh báo đỏ. Điều gì sai?
+The monitoring JDBC worker times out querying the primary. The exporter plans to emit `replay_lag = 0` to avoid red panels. What is wrong?
 
-*Gợi ý:* mất dữ liệu quan sát không tương đương replica khỏe. Đánh dấu scrape failed/stale, không giả zero.
+*Hint:* Losing observability does not mean replicas are healthy. Emit scrape failed/stale, never fake zero.
 
-### Bài 12 — Backup và quyền truy cập
+### Exercise 12 — Backups and Access Control
 
-Một restore drill yêu cầu dùng bản backup production có PII trên máy laptop cá nhân để “thử nhanh”. Có nên làm không?
+A restore drill proposes copying a production backup containing PII onto a personal laptop for a "quick test". Should that be allowed?
 
-*Gợi ý:* không nếu chưa có môi trường/biện pháp được phê duyệt. Cần test cô lập có mã hóa, quyền, audit và cleanup.
+*Hint:* No, unless under approved controls. Run isolated drills with encryption, access controls, auditing, and cleanup.
 
-## 23. Tóm tắt và áp dụng
+## 23. Summary and Application
 
-**Đo replication lag** là đo các mốc WAL từ primary qua **sent → write → flush → replay**, so sánh LSN theo byte và hiểu đúng ý nghĩa những chỉ số thời gian báo cáo. Luôn phân biệt **node không xuất hiện**, **metric bị thiếu**, **replica vẫn nhận nhưng replay chậm** và **primary không có giao dịch mới**. Đối với luồng Java cần read-your-writes, chỉ dùng replica khi chiến lược nhất quán đáp ứng được mức độ mới của dữ liệu.
+**Measuring replication lag** tracks WAL milestones from primary through **`sent → write → flush → replay`**, compares LSN positions in bytes, and interprets reported time intervals accurately. Always separate **missing nodes**, **missing metrics**, **replicas receiving yet replaying slowly**, and **idle primaries**. For Java flows requiring read-your-writes, query replicas only when consistency mechanisms guarantee required freshness.
 
-**Đo tình trạng sao lưu** không dừng ở lịch chạy hoặc exit code của job. Phải theo dõi base backup hoàn tất, manifest/checksum, **WAL archive liên tục**, quyền truy cập, retention và quan trọng nhất là **diễn tập restore độc lập**. Chỉ một backup có thể phục hồi dữ liệu đúng mốc, trong thời gian mục tiêu, mới tạo bằng chứng đáng tin cho RPO/RTO của hệ thống.
+**Measuring backup health** goes well beyond schedules and job exit codes. Track completed base backups, manifests/checksums, **continuous WAL archiving**, access controls, retention, and above all **isolated restore drills**. Only a backup proven able to recover data to the required point within the target window provides trustworthy evidence for your RPO and RTO.
 
-Trong vận hành persistence, kết hợp các lớp đo với dashboard, cảnh báo có ngưỡng theo nghiệp vụ, runbook và kiểm thử sự cố. **Replica không thay backup; backup không thay HA; số đo tốt không thay được một lần phục hồi đã kiểm chứng.** Hiểu các ranh giới này giúp ứng dụng Java duy trì dữ liệu bền vững, đọc nhất quán theo hợp đồng và phục hồi có kiểm soát trước sự cố thực tế.
+In persistence operations, combine multi-layer measurements with dashboards, business-aligned alert thresholds, runbooks, and chaos/recovery testing. **Replicas do not replace backups; backups do not replace HA; green metrics never replace a verified restore.** Understanding these boundaries keeps Java applications durable, consistent with their contracts, and reliably recoverable during real incidents.

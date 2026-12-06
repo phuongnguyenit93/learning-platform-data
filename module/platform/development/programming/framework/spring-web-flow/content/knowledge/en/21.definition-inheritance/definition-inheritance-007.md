@@ -1,103 +1,103 @@
-# Quy tắc hợp nhất phần tử thay vì suy diễn theo ghi đè Java
+# Element Merge Rules Instead of Java Override Assumptions
 
-## 1. Vì sao cần hiểu thuật toán merge?
+## 1. Why Understand the Merge Algorithm?
 
-Spring Web Flow cho phép một flow hoặc một state kế thừa cấu hình từ definition cha. Mục tiêu là tái sử dụng các phần tử như state, transition, hook và metadata mà không phải sao chép nguyên một flow.
+Spring Web Flow allows a flow or a state to inherit configuration from a parent definition. The goal is to reuse elements such as states, transitions, hooks, and metadata without copying an entire flow.
 
-Điểm dễ gây lỗi là nhiều người đọc thuộc tính **parent** rồi suy luận theo mô hình kế thừa Java: class con khai báo lại method hoặc field thì nội dung cha bị ghi đè. **Spring Web Flow không hoạt động theo quy tắc đó.** Khi dựng definition kế thừa, engine hợp nhất cấu hình cha và con theo quy tắc riêng của từng phần tử trong Flow Definition Language.
+A common source of errors is reading the **parent** attribute and reasoning in terms of Java's inheritance model: when a subclass redeclares a method or field, the parent's version is overridden. **Spring Web Flow does not work that way.** When building an inherited definition, the engine merges parent and child configurations according to rules specific to each element in the Flow Definition Language.
 
-Có hai nhóm phần tử:
+There are two groups of elements:
 
-- **Mergeable:** nếu phần tử cha và con cùng loại, cùng khóa nhận diện, nội dung của chúng được hợp nhất đệ quy. Nếu không có phần tử tương ứng ở con, phần tử cha được thêm vào kết quả.
-- **Non-mergeable:** phần tử được giữ nguyên trong kết quả; thuật toán không hợp nhất nội dung của cha và con thành một phần tử.
+- **Mergeable:** if parent and child elements have the same type and the same matching key, their contents are merged recursively. If there is no matching element in the child, the parent element is added to the result.
+- **Non-mergeable:** the element is preserved as-is in the result; the algorithm does not merge parent and child contents into a single element.
 
-Thứ tự phần tử cũng có quy tắc. Phần tử cha được thêm vào thường nằm sau phần tử con, nhưng các action như **evaluate**, **render** và **set** có ngoại lệ: action từ cha được đưa lên đầu để kết quả của action cha có thể được dùng bởi action con.
+Element ordering also follows rules. Parent elements added to the result normally appear after child elements, except actions such as **evaluate**, **render**, and **set**: actions from the parent are placed at the beginning so that results from parent actions can be used by child actions.
 
-> **Cách đọc đúng:** Hãy xem inheritance như quá trình dựng một definition mới từ nhiều mảnh cấu hình. Muốn biết một phần tử có được kết hợp, được thêm riêng hay giữ nguyên, hãy kiểm tra loại phần tử, khóa merge và quy tắc thứ tự của nó.
+> **Proper mental model:** View inheritance as building a new definition from multiple configuration pieces. To know whether an element gets combined, added separately, or preserved intact, inspect its element type, merge key, and ordering rule.
 
-Bài thuộc chương **Kế thừa định nghĩa** của module **SPRING_WEB_FLOW**. Module giúp mô hình hóa hành trình nhiều bước bằng state, event, transition và subflow, đồng thời thực hành form binding, validation, scope, phiên, tích hợp Spring MVC, kiểm thử và phục hồi lỗi. Bài này tập trung vào thuật toán hợp nhất để người học thiết kế parent/child definition có kết quả rõ ràng và dễ kiểm thử.
+This lesson belongs to the **Definition Inheritance** chapter of the **SPRING_WEB_FLOW** module. The module helps model multi-step journeys using states, events, transitions, and subflows while practicing form binding, validation, scopes, sessions, Spring MVC integration, testing, and error recovery. This lesson focuses on the merge algorithm so learners can design parent/child definitions with clear, testable results.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vì sao Web Flow inheritance không phải Java-style override.
-2. Mô tả các bước thuật toán merge khi dựng child flow.
-3. Nhận diện phần tử mergeable và non-mergeable.
-4. Tra cứu khóa merge của từng phần tử.
-5. Hiểu cách merge đệ quy, cách xử lý phần tử chỉ có ở parent và thứ tự action.
-6. Tránh xung đột khi cha và con cùng khai báo transition, variable hoặc exception handler.
-7. Hiểu thứ tự khi một flow kế thừa nhiều parent và giới hạn của state-level inheritance.
-8. Kiểm thử definition sau merge thay vì chỉ kiểm tra từng file XML riêng lẻ.
+1. Explain why Web Flow inheritance is not Java-style override.
+2. Describe the steps of the merge algorithm when building a child flow.
+3. Distinguish mergeable and non-mergeable elements.
+4. Look up the merge key for each element.
+5. Understand recursive merging, handling of parent-only elements, and action ordering.
+6. Avoid conflicts when both parent and child declare transitions, variables, or exception handlers.
+7. Understand ordering when a flow inherits from multiple parents and the limits of state-level inheritance.
+8. Test the post-merge definition rather than checking individual XML files in isolation.
 
-## 2. Mô hình tư duy: kết quả là một definition đã hợp nhất
+## 2. Mental Model: The Outcome Is One Merged Definition
 
-Giả sử flow cha cung cấp một state review chung. Flow con muốn thêm event confirm và một action chuẩn bị dữ liệu. Web Flow không chạy state cha rồi mới gọi state con. Nó tạo ra **một state trong child definition** có nội dung được hợp nhất từ hai phía.
+Suppose a parent flow provides a shared review state. The child flow wants to add a `confirm` event and a data-preparation action. Web Flow does not run the parent state and then call the child state. It creates **one state in the child definition** whose contents are merged from both sides.
 
 ```mermaid
 flowchart TD
-    P["Parent definition"] --> A["Đọc các phần tử cha"]
-    C["Child definition"] --> B["Đọc các phần tử con"]
-    A --> M["So sánh loại phần tử và khóa merge"]
+    P["Parent definition"] --> A["Read parent elements"]
+    C["Child definition"] --> B["Read child elements"]
+    A --> M["Compare element type and merge key"]
     B --> M
-    M --> D{"Có cùng loại và cùng khóa?"}
-    D -->|"Có, phần tử mergeable"| E["Merge nội dung đệ quy"]
-    D -->|"Không có phần tử tương ứng"| F["Thêm phần tử cha vào child"]
-    D -->|"Non-mergeable"| G["Giữ nguyên phần tử"]
+    M --> D{"Same type and same key?"}
+    D -->|"Yes, mergeable element"| E["Merge contents recursively"]
+    D -->|"No matching element"| F["Add parent element to child"]
+    D -->|"Non-mergeable"| G["Keep element intact"]
     E --> R["Merged flow definition"]
     F --> R
     G --> R
 ```
 
-Kết quả được dùng như flow definition của child. Khi một người dùng launch flow, engine tạo flow execution từ definition đó. Thuật toán merge thuộc giai đoạn xây dựng definition, không phải cơ chế chọn method động theo từng request.
+The result serves as the child's flow definition. When a user launches the flow, the engine creates a flow execution from that definition. The merge algorithm belongs to definition building, not dynamic method dispatch per request.
 
-### 2.1. Không có hai state chạy nối tiếp chỉ vì có inheritance
+### 2.1. Inheritance Does Not Run Two States Sequentially
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="review" parent="shared-flow#reviewTemplate" />
 ```
 
-State ID đang chạy trong child là **review**. Parent state **reviewTemplate** chỉ cung cấp cấu hình để merge. Người dùng không đi qua một state cha rồi mới tới một state con.
+The running state ID in the child is **review**. The parent state **reviewTemplate** only supplies configuration for merging. Users do not pass through a parent state and then enter a child state.
 
-### 2.2. Parent không tự động thắng child, child cũng không tự động thắng parent
+### 2.2. Neither Parent Nor Child Automatically Wins
 
-Câu hỏi “giá trị nào thắng?” thường xuất phát từ suy nghĩ override. Với Web Flow, câu hỏi đúng là:
+The question "which value wins?" usually stems from override thinking. In Web Flow, the right questions are:
 
-- Phần tử đó có thuộc nhóm mergeable không?
-- Khóa nhận diện là gì?
-- Cha và con có cùng loại, cùng khóa không?
-- Nếu có, nội dung con của chúng tiếp tục được merge ra sao?
-- Nếu không, phần tử cha được thêm riêng hay được giữ nguyên?
-- Có quy tắc thứ tự đặc biệt nào áp dụng không?
+- Does the element belong to the mergeable group?
+- What is its matching key?
+- Do parent and child share the same type and key?
+- If so, how do their child contents continue merging?
+- If not, is the parent element added separately or kept intact?
+- Do any special ordering rules apply?
 
-Không suy ra kết quả chỉ từ thứ tự xuất hiện trong hai file XML.
+Never deduce the outcome solely from declaration order in the two XML files.
 
-## 3. Phạm vi áp dụng của thuật toán
+## 3. Scope of the Algorithm
 
-Spring Web Flow có hai loại inheritance:
+Spring Web Flow has two forms of inheritance:
 
-| Loại | Nơi khai báo parent | Phạm vi |
+| Type | Where `parent` Is Declared | Scope |
 | --- | --- | --- |
-| Flow-level inheritance | Thuộc tính **parent** trên root **flow** | Hợp nhất cấu hình của cả flow |
-| State-level inheritance | Thuộc tính **parent** trên một state | Hợp nhất một state cha vào một state con |
+| Flow-level inheritance | **parent** attribute on root **flow** | Merges the configuration of the entire flow |
+| State-level inheritance | **parent** attribute on a state | Merges one parent state into one child state |
 
-Flow-level inheritance có thể dùng nhiều parent flow, được liệt kê theo thứ tự. State-level inheritance chỉ cho phép một parent state và tham chiếu bằng định danh **flowId#stateId**. Hai state phải cùng loại, ví dụ view-state với view-state.
+Flow-level inheritance can use multiple parent flows, listed in order. State-level inheritance permits only one parent state and references it via **flowId#stateId**. Both states must share the same type, such as `view-state` with `view-state`.
 
-Dù phạm vi khác nhau, khi các phần tử được hợp nhất, nguyên tắc phân loại mergeable/non-mergeable và khóa merge của Flow Definition Language vẫn là nền tảng để hiểu kết quả.
+Despite differing scopes, when elements are merged, the mergeable/non-mergeable classification and merge keys of the Flow Definition Language remain the foundation for understanding the outcome.
 
-### 3.1. Ví dụ flow-level
+### 3.1. Flow-Level Example
 
 ```xml
 <flow parent="common-security, common-navigation">
-    <!-- Cấu hình flow -->
+    <!-- Flow configuration -->
 </flow>
 ```
 
-Hai parent flow phải có thể được tìm thấy qua registry. Flow kết quả được tạo bằng cách merge lần lượt theo thứ tự khai báo.
+Both parent flows must be resolvable via the registry. The resulting flow is constructed by merging sequentially in the declared order.
 
-### 3.2. Ví dụ state-level
+### 3.2. State-Level Example
 
 ```xml
 <view-state id="checkoutReview"
@@ -106,25 +106,25 @@ Hai parent flow phải có thể được tìm thấy qua registry. Flow kết q
 </view-state>
 ```
 
-Child state **checkoutReview** nhận cấu hình từ state **reviewTemplate** của flow **shared-checkout**. Child state không thể kế thừa đồng thời hai parent state.
+The child state **checkoutReview** receives configuration from the **reviewTemplate** state of the **shared-checkout** flow. A child state cannot inherit from two parent states simultaneously.
 
-## 4. Thuật toán merge theo từng bước
+## 4. The Merge Algorithm Step by Step
 
-Có thể đọc thuật toán theo trình tự sau:
+You can read the algorithm in the following sequence:
 
-1. **Tìm parent definition.** Flow cha phải được đăng ký trong FlowDefinitionRegistry như một flow bình thường.
-2. **Đọc definition cha và con.** Builder lấy các phần tử trong hai definition theo cấu trúc XML.
-3. **Phân loại phần tử.** Xác định phần tử đang xét thuộc nhóm mergeable hay non-mergeable.
-4. **Nếu mergeable, tìm phần tử tương ứng.** So sánh loại phần tử và khóa nhận diện được quy định cho loại đó.
-5. **Nếu cùng loại và cùng khóa, merge đệ quy.** Nội dung của hai phần tử được hợp nhất; các phần tử con tiếp tục áp dụng quy tắc riêng.
-6. **Nếu không có phần tử tương ứng, thêm phần tử cha.** Phần tử cha trở thành một phần của child definition.
-7. **Nếu non-mergeable, giữ nguyên.** Thuật toán không hợp nhất nội dung của phần tử đó với một phần tử cùng tên ở phía còn lại.
-8. **Áp dụng quy tắc thứ tự.** Phần tử cha được thêm thường nằm sau phần tử con; action evaluate, render và set từ cha được thêm ở đầu.
-9. **Hoàn thành child definition.** Definition đã hợp nhất được kiểm tra và dùng để tạo execution.
+1. **Locate the parent definition.** The parent flow must be registered in `FlowDefinitionRegistry` like a normal flow.
+2. **Read parent and child definitions.** The builder reads elements from both definitions according to the XML structure.
+3. **Classify the element.** Determine whether the element belongs to the mergeable or non-mergeable group.
+4. **If mergeable, find a corresponding element.** Compare element type and the matching key defined for that type.
+5. **If same type and same key, merge recursively.** Contents of both elements are merged; nested child elements follow their own rules.
+6. **If no corresponding element exists, add the parent element.** The parent element becomes part of the child definition.
+7. **If non-mergeable, preserve intact.** The algorithm does not blend that element's content with a same-named element from the other side.
+8. **Apply ordering rules.** Added parent elements usually appear after child elements; `evaluate`, `render`, and `set` actions from the parent are placed at the start.
+9. **Finalize the child definition.** The merged definition is validated and used to create executions.
 
-### 4.1. Cùng loại và cùng khóa là điều kiện quan trọng
+### 4.1. Same Type and Same Key Are Critical
 
-Giả sử parent có:
+Suppose the parent has:
 
 ```xml
 <view-state id="review">
@@ -132,7 +132,7 @@ Giả sử parent có:
 </view-state>
 ```
 
-Child có:
+And the child has:
 
 ```xml
 <view-state id="review">
@@ -140,128 +140,128 @@ Child có:
 </view-state>
 ```
 
-Hai phần tử view-state có cùng khóa **id=review**, vì vậy chúng được merge. Các transition có khóa khác nhau nên có thể cùng tồn tại trong state kết quả.
+The two `view-state` elements share the key **id=review**, so they are merged. Their transitions have different keys, so both can coexist in the resulting state.
 
-Nếu child dùng **id=reviewOrder**, đó là một state khác. Parent state **review** không bị ghép vào state **reviewOrder** chỉ vì hai state có cùng loại.
+If the child uses **id=reviewOrder**, that is a different state. The parent's **review** state is not merged into **reviewOrder** merely because both states have the same type.
 
-### 4.2. Không có phần tử tương ứng thì thêm vào
+### 4.2. Without a Match, the Parent Element Is Added
 
-Nếu parent có một end-state mà child không khai báo, end-state đó được thêm vào child flow. Nếu parent có một transition event mà child state tương ứng không có, transition cha có thể trở thành transition của state kết quả.
+If the parent has an `end-state` that the child does not declare, that `end-state` is added to the child flow. If the parent has a transition event missing from the corresponding child state, the parent transition can become a transition of the resulting state.
 
-Đây là cơ chế tái sử dụng phần tử chung mà không cần child khai báo lại mọi thứ.
+This is how shared elements are reused without forcing the child to redeclare everything.
 
-## 5. Danh sách phần tử mergeable và khóa nhận diện
+## 5. List of Mergeable Elements and Matching Keys
 
-Một phần tử chỉ merge với phần tử tương ứng khi thỏa điều kiện về loại và khóa. Bảng dưới đây tóm tắt các khóa theo Spring Web Flow Reference Guide 3.0.2.
+An element merges with a counterpart only when both type and key match. The table below summarizes the keys per the Spring Web Flow Reference Guide 3.0.2.
 
-| Phần tử | Khóa merge | Ý nghĩa khi thiết kế |
+| Element | Merge Key | Design Meaning |
 | --- | --- | --- |
-| **action-state** | **id** | Hai action-state cùng ID được merge nội dung |
-| **attribute** | **name** | Attribute cùng tên được merge |
-| **decision-state** | **id** | Decision state cùng ID được merge |
-| **end-state** | **id** | End state cùng ID được merge |
-| **flow** | Luôn merge | Nội dung flow cha và con được hợp nhất |
-| **if** | **test** | Điều kiện có cùng biểu thức test là khóa tương ứng |
-| **on-end** | Luôn merge | Hook kết thúc flow được hợp nhất |
-| **on-entry** | Luôn merge | Hook vào state được hợp nhất |
-| **on-exit** | Luôn merge | Hook rời state được hợp nhất |
-| **on-render** | Luôn merge | Hook trước khi render được hợp nhất |
-| **on-start** | Luôn merge | Hook bắt đầu flow được hợp nhất |
-| **input** | **name** | Input cùng tên được merge |
-| **output** | **name** | Output cùng tên được merge |
-| **secured** | Các attributes | Phần tử secured có cùng tập thuộc tính nhận diện được merge |
-| **subflow-state** | **id** | Subflow-state cùng ID được merge |
-| **transition** | **on** và **on-exception** | Transition được nhận diện bằng event hoặc exception event |
-| **view-state** | **id** | View-state cùng ID được merge |
+| **action-state** | **id** | Two `action-state`s with the same ID merge contents |
+| **attribute** | **name** | Attributes with the same name merge |
+| **decision-state** | **id** | Decision states with the same ID merge |
+| **end-state** | **id** | End states with the same ID merge |
+| **flow** | Always merged | Parent and child flow contents are merged |
+| **if** | **test** | Conditions with the same `test` expression match as keys |
+| **on-end** | Always merged | Flow-end hooks are merged |
+| **on-entry** | Always merged | State-entry hooks are merged |
+| **on-exit** | Always merged | State-exit hooks are merged |
+| **on-render** | Always merged | Pre-render hooks are merged |
+| **on-start** | Always merged | Flow-start hooks are merged |
+| **input** | **name** | Inputs with the same name merge |
+| **output** | **name** | Outputs with the same name merge |
+| **secured** | Its attributes | `secured` elements with the same matching attributes merge |
+| **subflow-state** | **id** | Subflow states with the same ID merge |
+| **transition** | **on** and **on-exception** | Transitions are matched by event or exception event |
+| **view-state** | **id** | View states with the same ID merge |
 
-### 5.1. Khóa merge không phải mọi thuộc tính của phần tử
+### 5.1. Merge Keys Are Not All Attributes of an Element
 
-Ví dụ, khóa của view-state là **id**. Thuộc tính view, model hoặc các hook con không phải khóa để quyết định state nào tương ứng. Khi hai view-state có cùng ID, builder đi vào quá trình merge nội dung của chúng.
+For example, the key of a `view-state` is **id**. Attributes like `view`, `model`, or nested hooks are not keys deciding which states match. Whenever two `view-state`s share the same ID, the builder proceeds to merge their contents.
 
-Tương tự, transition được nhận diện bằng **on** và **on-exception**. Không được coi **to** là khóa merge chỉ vì nó quyết định state đích.
+Similarly, a `transition` is identified by **on** and **on-exception**. Do not treat **to** as a merge key just because it determines the target state.
 
-### 5.2. Các phần tử con không có khóa giống nhau sẽ không ghép thành một
+### 5.2. Elements Without Matching Keys Do Not Merge into One
 
-Nếu hai view-state có ID khác nhau, chúng là hai phần tử riêng. Nếu hai input có tên khác nhau, cả hai có thể cùng xuất hiện trong kết quả. Parent element không tìm được phần tử cùng loại và cùng khóa ở child sẽ được thêm như phần tử mới.
+If two `view-state`s have different IDs, they remain two separate elements. If two `input`s have different names, both can appear in the result. A parent element finding no element of the same type and key in the child is added as a new element.
 
-## 6. Phần tử non-mergeable được giữ nguyên
+## 6. Non-Mergeable Elements Are Preserved Intact
 
-Theo Reference Guide 3.0.2, các phần tử sau không được hợp nhất nội dung:
+Per Reference Guide 3.0.2, the following elements do not have their contents merged:
 
-| Phần tử | Vì sao cần chú ý |
+| Element | Why Pay Attention |
 | --- | --- |
-| **bean-import** | Không giả định child thay thế danh sách import của parent |
-| **evaluate** | Action evaluate riêng lẻ được giữ nguyên |
-| **exception-handler** | Không phải cơ chế override handler theo tên |
-| **persistence-context** | Cấu hình persistence context không được tự hợp nhất |
-| **render** | Action render riêng lẻ được giữ nguyên |
-| **set** | Action set riêng lẻ được giữ nguyên |
-| **var** | Flow variable không được merge theo tên như input/attribute |
+| **bean-import** | Do not assume the child replaces the parent's import list |
+| **evaluate** | Individual `evaluate` actions are kept intact |
+| **exception-handler** | Not a handler-override-by-name mechanism |
+| **persistence-context** | Persistence context configuration is not automatically merged |
+| **render** | Individual `render` actions are kept intact |
+| **set** | Individual `set` actions are kept intact |
+| **var** | Flow variables do not merge by name like `input`/`attribute` |
 
-**Non-mergeable không có nghĩa phần tử bị bỏ đi.** Phần tử ở parent hoặc child được giữ nguyên trong definition kết quả, không bị chỉnh sửa bởi phép merge của chính phần tử đó.
+**Non-mergeable does not mean discarded.** Elements from parent or child are kept intact in the resulting definition without being combined by an element-level merge.
 
-### 6.1. Không dùng var để ghi đè biến cha
+### 6.1. Do Not Use var to Override a Parent Variable
 
-Ví dụ parent có:
+For example, suppose the parent has:
 
 ```xml
 <var name="checkoutDraft"
      class="com.example.checkout.CheckoutDraft" />
 ```
 
-Child cũng khai báo:
+And the child also declares:
 
 ```xml
 <var name="checkoutDraft"
      class="com.example.checkout.CustomCheckoutDraft" />
 ```
 
-Không được hiểu rằng khai báo thứ hai thay thế khai báo thứ nhất. **var** thuộc nhóm non-mergeable, nên hai khai báo không được hợp nhất thành một biến duy nhất. Tùy cấu trúc definition và validation của builder, khai báo trùng có thể khiến flow không dựng được hoặc tạo cấu hình không đúng ý định.
+You must not assume the second declaration replaces the first. **var** is non-mergeable, so the two declarations are not merged into a single variable. Depending on definition structure and builder validation, duplicate declarations can fail to build the flow or yield unintended configuration.
 
-Hãy thiết kế một nơi sở hữu flow variable. Nếu child cần kiểu dữ liệu khác, có thể dùng tên biến riêng, factory/service chung hoặc một thiết kế inheritance khác đã được kiểm thử.
+Design a single owner for each flow variable. If a child needs a different type, use a distinct variable name, a shared factory/service, or another tested inheritance design.
 
-### 6.2. Exception handler không phải override theo tên
+### 6.2. Exception Handlers Do Not Override by Name
 
-Nếu parent và child cùng khai báo exception-handler, đừng giả định handler child sẽ thay handler cha. Phần tử này non-mergeable. Hãy kiểm tra toàn bộ exception handling sau khi definition được dựng; tránh khai báo trùng hoặc mâu thuẫn.
+If both parent and child declare `exception-handler`, do not assume the child handler replaces the parent handler. This element is non-mergeable. Inspect all exception handling after building the definition; avoid duplicate or conflicting declarations.
 
-### 6.3. Evaluate, render và set không tự ghép thành một action
+### 6.3. Evaluate, Render, and Set Do Not Combine into One Action
 
-Các action này là phần tử non-mergeable. Nếu parent và child đều khai báo action cùng vị trí hoặc cùng mục đích, chúng được giữ riêng theo quy tắc thứ tự, không được gộp thành một biểu thức duy nhất.
+These actions are non-mergeable elements. If both parent and child declare actions in the same spot or for the same purpose, they remain separate according to ordering rules rather than merging into a single expression.
 
-## 7. Merge đệ quy bên trong phần tử cha và con
+## 7. Recursive Merging Inside Parent and Child Elements
 
-Khi hai phần tử mergeable cùng loại và cùng khóa, thuật toán không chỉ chọn một phía. Nó tiếp tục xét các phần tử con.
+When two mergeable elements share the same type and key, the algorithm does not simply pick one side. It proceeds into nested child elements.
 
-Ví dụ, hai view-state có cùng ID có thể chứa:
+For example, two `view-state`s with the same ID can contain:
 
-- on-entry,
-- on-exit,
-- on-render,
-- transition,
-- binder hoặc cấu hình view-state khác.
+- `on-entry`,
+- `on-exit`,
+- `on-render`,
+- `transition`,
+- binders or other `view-state` configuration.
 
-Các phần tử con có quy tắc riêng. Chẳng hạn:
+Nested elements follow their own rules. For instance:
 
-- **on-entry** luôn merge.
-- **transition** merge theo **on** và **on-exception**.
-- Các action **evaluate** bên trong cấu trúc được giữ nguyên như action riêng, không bị nhập thành một expression duy nhất.
+- **on-entry** always merges.
+- **transition** merges by **on** and **on-exception**.
+- **evaluate** actions inside the structure remain separate actions rather than collapsing into a single expression.
 
 ```mermaid
 flowchart TD
-    A["view-state id=review ở parent"] --> C["Merge với view-state id=review ở child"]
-    B["view-state id=review ở child"] --> C
-    C --> D["Xét on-entry"]
-    C --> E["Xét transition"]
-    C --> F["Xét các thuộc tính state"]
-    D --> G["on-entry luôn merge"]
-    E --> H["So khóa on / on-exception"]
-    F --> I["Theo quy tắc phần tử tương ứng"]
-    G --> J["State kết quả"]
+    A["view-state id=review in parent"] --> C["Merge with view-state id=review in child"]
+    B["view-state id=review in child"] --> C
+    C --> D["Inspect on-entry"]
+    C --> E["Inspect transition"]
+    C --> F["Inspect state attributes"]
+    D --> G["on-entry always merges"]
+    E --> H["Match keys on / on-exception"]
+    F --> I["Follow corresponding element rules"]
+    G --> J["Resulting state"]
     H --> J
     I --> J
 ```
 
-### 7.1. Ví dụ hai state cùng ID
+### 7.1. Example of Two States with the Same ID
 
 Parent:
 
@@ -286,27 +286,27 @@ Child:
 </view-state>
 ```
 
-Vì hai view-state có cùng ID, cấu hình của chúng được hợp nhất. State kết quả có cấu hình view từ parent, hai nhóm hành vi on-entry và các transition có event khác nhau.
+Because both `view-state`s share the same ID, their configurations merge. The resulting state has the view configuration from the parent, both sets of `on-entry` behaviors, and transitions for different events.
 
-Các action evaluate vẫn là action riêng. Quy tắc thứ tự action của parent được giải thích ở mục tiếp theo.
+The `evaluate` actions remain separate actions. Parent action ordering rules are explained in the next section.
 
-### 7.2. Phần tử con cùng khóa tiếp tục merge
+### 7.2. Nested Elements with Matching Keys Continue Merging
 
-Nếu parent và child cùng có transition **on=cancel**, chúng là hai transition có cùng khóa. Thuật toán merge transition và tiếp tục xét nội dung con. Không nên đưa hai target khác nhau vào cùng event rồi mong child override target của parent.
+If both parent and child declare transition **on=cancel**, they are two transitions with the same key. The algorithm merges the transitions and inspects nested contents. Do not assign two different targets to the same event and expect the child to override the parent's target.
 
-Nếu hành vi cancel phải khác nhau giữa các child flow, hãy tách event hoặc thiết kế parent state phù hợp hơn để tránh xung đột.
+If cancel behavior must differ across child flows, separate the events or design a cleaner parent state to avoid conflicts.
 
-## 8. Thứ tự phần tử sau khi merge
+## 8. Element Order After Merging
 
-Quy tắc thứ tự là phần quan trọng của thuật toán, vì một số action có thể phụ thuộc kết quả action khác.
+Ordering rules are a vital part of the algorithm because some actions depend on the results of other actions.
 
-Theo tài liệu Web Flow:
+Per the Web Flow documentation:
 
-- Trong phần lớn trường hợp, phần tử cha được thêm vào sau các phần tử con.
-- Các action **evaluate**, **render** và **set** từ parent là ngoại lệ; chúng được thêm vào đầu.
-- Việc đưa action cha lên đầu giúp kết quả mà parent tạo ra có thể được dùng bởi action con.
+- In most cases, parent elements are appended after child elements.
+- **evaluate**, **render**, and **set** actions from the parent are an exception; they are prepended at the start.
+- Putting parent actions first enables results created by the parent to be consumed by child actions.
 
-### 8.1. Ví dụ thứ tự action
+### 8.1. Action Order Example
 
 Parent:
 
@@ -329,23 +329,23 @@ Child:
 </view-state>
 ```
 
-Vì action evaluate từ parent được đưa lên đầu, action chuẩn bị mặc định có thể chạy trước action của child. Đây là lý do parent có thể cung cấp dữ liệu chung cho phần mở rộng ở child.
+Because the `evaluate` action from the parent is prepended, the default-loading action can run before the child's action. That is how a parent supplies shared data for child extensions.
 
-### 8.2. Đừng dựa vào thứ tự file XML để đoán thứ tự chạy
+### 8.2. Do Not Guess Execution Order from XML File Order
 
-Thứ tự viết parent file và child file không phải quy tắc thực thi. Hãy dựa trên thuật toán merge và xác minh bằng flow test.
+The order in which parent and child files are written is not an execution rule. Rely on the merge algorithm and verify with flow tests.
 
-Nếu hai action phụ thuộc nhau, làm rõ thứ tự bằng cách đặt action ở hook thích hợp hoặc gom logic cần thứ tự chặt vào một service method có hợp đồng rõ ràng. Không dựa vào một thứ tự tình cờ từ cách sắp xếp file.
+If two actions depend on one another, make the order explicit by placing actions in appropriate hooks or consolidating tightly ordered logic into a service method with a clear contract. Never rely on accidental ordering from file layout.
 
-### 8.3. Side effect trong hook kế thừa
+### 8.3. Side Effects in Inherited Hooks
 
-Một on-entry được merge có thể làm cả parent action và child action chạy khi state được vào. Khi người dùng quay lại state, hook có thể chạy lại theo lifecycle bình thường.
+A merged `on-entry` can cause both the parent action and child action to run when the state is entered. When the user returns to that state, hooks can run again per the normal lifecycle.
 
-Không đặt hành động thanh toán, gửi email hoặc tạo đơn không idempotent trong hook dùng chung nếu mọi child flow không có cùng ngữ nghĩa. Ưu tiên action chỉ đọc/chuẩn bị dữ liệu, hoặc service có idempotency rõ.
+Do not place payments, emails, or non-idempotent order creation inside a shared hook unless all child flows share identical semantics. Prefer read/preparation actions or services with clear idempotency.
 
-## 9. Transition: khóa event và nguy cơ xung đột
+## 9. Transitions: Event Keys and Conflict Risks
 
-Transition là phần tử mergeable với khóa **on** và **on-exception**. Điều đó có nghĩa transition được ghép dựa trên event ID hoặc exception event mà nó xử lý.
+Transitions are mergeable elements keyed by **on** and **on-exception**. That means transitions are matched based on the event ID or exception event they handle.
 
 Parent:
 
@@ -355,7 +355,7 @@ Parent:
 </view-state>
 ```
 
-Child có thể thêm event riêng:
+The child can add its own event:
 
 ```xml
 <view-state id="review">
@@ -363,45 +363,45 @@ Child có thể thêm event riêng:
 </view-state>
 ```
 
-Hai transition có khóa khác nhau nên cả hai có thể tồn tại trong state đã merge.
+The two transitions have different keys, so both can exist in the merged state.
 
-### 9.1. Cùng event, khác target không phải override
+### 9.1. Same Event, Different Target Is Not Override
 
-Ví dụ parent khai báo:
+For example, the parent declares:
 
 ```xml
 <transition on="cancel" to="cancelled" />
 ```
 
-Child khai báo:
+The child declares:
 
 ```xml
 <transition on="cancel" to="returnToCart" />
 ```
 
-Không coi transition child là lệnh thay thế transition cha. Vì transition merge theo event key, đây là một điểm hợp nhất có khả năng xung đột. Tài liệu không định nghĩa nó như phép override target theo Java. Hãy tránh khai báo hai đích khác nhau cho cùng event nếu chưa xác minh kết quả builder và hành vi thực tế.
+Do not treat the child transition as an instruction replacing the parent transition. Because transitions merge by event key, this is a potentially conflicting merge point. The documentation does not define it as Java-style target overriding. Avoid declaring two different targets for the same event unless you have verified the builder output and actual runtime behavior.
 
-Cách thiết kế an toàn:
+Safe design:
 
-- Parent cung cấp event chung có cùng ý nghĩa trong mọi child.
-- Child thêm event riêng khi hành vi khác nhau.
-- Nếu cancel phải có target khác nhau, không đặt transition cancel đó ở parent dùng chung.
-- Chạy test cho child definition sau merge để xác nhận mỗi event chỉ dẫn tới hành vi mong muốn.
+- Parent provides shared events with the same meaning across all children.
+- Child adds distinct events where behavior differs.
+- If `cancel` must target different states, omit that `cancel` transition from the shared parent.
+- Run tests on the merged child definition to verify each event leads only to the intended behavior.
 
-### 9.2. Exception transition cũng có khóa
+### 9.2. Exception Transitions Also Have Keys
 
-Transition có thể được khai báo theo exception:
+Transitions can be declared by exception:
 
 ```xml
 <transition on-exception="com.example.PaymentException"
             to="paymentFailed" />
 ```
 
-Nếu parent và child cùng xử lý một exception type, chúng có cùng khóa on-exception. Không nên dựa vào việc child ghi đè handler exception cha. Hãy thiết kế một nơi sở hữu hành vi cho exception đó hoặc tách exception type/outcome theo trách nhiệm rõ ràng.
+If parent and child handle the same exception type, they share the same `on-exception` key. Do not rely on the child overriding the parent's exception handler. Design a single owner for that exception's behavior, or separate exception types/outcomes by clear responsibility.
 
-## 10. Các hook lifecycle luôn merge
+## 10. Lifecycle Hooks That Always Merge
 
-Những hook sau được ghi nhận là mergeable và luôn merge:
+The following hooks are documented as mergeable and always merge:
 
 - **on-start**
 - **on-entry**
@@ -409,61 +409,61 @@ Những hook sau được ghi nhận là mergeable và luôn merge:
 - **on-exit**
 - **on-end**
 
-Điều này hữu ích khi parent flow cần hành vi chung, còn child cần bổ sung hành vi riêng.
+This is helpful when a parent flow needs shared behavior and a child needs to add its own behavior.
 
-| Hook | Phạm vi | Câu hỏi khi thiết kế |
+| Hook | Scope | Design Question |
 | --- | --- | --- |
-| on-start | Khi flow bắt đầu | Parent chuẩn bị context gì cho mọi child? |
-| on-entry | Khi vào state | Action cha và con có thể chạy cùng nhau không? |
-| on-render | Trước khi render view | Có action nào sẽ chạy lặp khi render lại? |
-| on-exit | Khi rời state | Dọn dẹp ở cha có ảnh hưởng child không? |
-| on-end | Khi flow kết thúc | Có side effect nào phải idempotent không? |
+| `on-start` | When the flow starts | What context does the parent prepare for all children? |
+| `on-entry` | When entering a state | Can parent and child actions run together? |
+| `on-render` | Before rendering a view | Will any action rerun repeatedly on re-render? |
+| `on-exit` | When leaving a state | Does cleanup in the parent affect the child? |
+| `on-end` | When the flow ends | Must any side effect be idempotent? |
 
-### 10.1. on-render có thể chạy nhiều lần
+### 10.1. `on-render` Can Run Multiple Times
 
-Nếu parent thêm on-render dùng chung, mọi child kế thừa hook đó. Render lại view do validation failure, Ajax hoặc refresh có thể làm hook chạy lại. Vì vậy, hook chung nên ưu tiên tải dữ liệu hoặc chuẩn bị presentation state.
+If a parent adds a shared `on-render`, every child inherits that hook. Re-rendering a view due to validation failures, Ajax, or refreshes can rerun the hook. Thus, shared hooks should favor loading data or preparing presentation state.
 
-### 10.2. on-start trong flow-level inheritance
+### 10.2. `on-start` in Flow-Level Inheritance
 
-Khi parent và child có on-start, hai phần được merge. Nếu action child cần dữ liệu do parent chuẩn bị, đặt action cha trong phần phù hợp và kiểm tra thứ tự thực thi. Các action evaluate/render/set từ parent có quy tắc được đưa lên đầu trong quá trình merge.
+When both parent and child have `on-start`, the two parts merge. If a child action needs data prepared by the parent, place the parent action in the appropriate section and test execution order. `evaluate`/`render`/`set` actions from the parent follow the prepending rule during merging.
 
-### 10.3. Hook dùng chung cần có contract
+### 10.3. Shared Hooks Need a Contract
 
-Một hook parent nên có giả định tối thiểu:
+A parent hook should make minimal assumptions:
 
-- Không phụ thuộc vào biến chỉ tồn tại trong một child.
-- Không yêu cầu service riêng của một flow cụ thể.
-- Có thể chạy ở mọi child kế thừa.
-- Có hành vi an toàn khi state/flow được vào lại hoặc render lại.
-- Được kiểm thử trong ít nhất một child đại diện và những child có khác biệt đáng kể.
+- Does not depend on variables that exist in only one child.
+- Does not require services specific to a single flow.
+- Can run safely in every inheriting child.
+- Behaves safely when the state/flow is re-entered or re-rendered.
+- Is tested in at least one representative child plus children with notable differences.
 
-## 11. Phần tử non-mergeable và cách tránh khai báo trùng
+## 11. Non-Mergeable Elements and Avoiding Duplicate Declarations
 
-Vì non-mergeable được giữ nguyên, các phần tử này cần một quy ước sở hữu rõ ràng.
+Because non-mergeable elements are kept intact, they need a clear ownership convention.
 
-### 11.1. var
+### 11.1. `var`
 
-Đặt flow variable tại flow có trách nhiệm quản lý lifecycle của nó. Không dùng khai báo var ở child để thay thế một var cùng tên ở parent.
+Place a flow variable in the flow responsible for managing its lifecycle. Do not use a `var` declaration in the child to replace a same-named `var` in the parent.
 
-### 11.2. exception-handler
+### 11.2. `exception-handler`
 
-Không khai báo cùng một handler ở cả parent và child với kỳ vọng handler child thắng. Nếu có xử lý exception chung, hãy tổ chức trong service/action hoặc cấu trúc flow phù hợp và kiểm tra definition sau merge.
+Do not declare the same handler in both parent and child expecting the child handler to win. For shared exception handling, organize it in a service/action or appropriate flow structure and inspect the post-merge definition.
 
-### 11.3. persistence-context
+### 11.3. `persistence-context`
 
-Persistence context không được tự hợp nhất. Tránh khai báo context ở cả parent và child khi chưa hiểu lifecycle và cấu hình persistence mà flow sử dụng.
+Persistence contexts do not merge automatically. Avoid declaring contexts in both parent and child without understanding the lifecycle and persistence configuration used by the flow.
 
-### 11.4. bean-import
+### 11.4. `bean-import`
 
-Bean import là phần tử giữ nguyên. Không kỳ vọng import ở child làm thay đổi hoặc lọc import của parent. Kiểm tra resource được import và cách registry/build context nạp chúng.
+Bean imports are preserved intact. Do not expect an import in the child to alter or filter imports in the parent. Verify imported resources and how the registry/build context loads them.
 
-### 11.5. evaluate, render, set
+### 11.5. `evaluate`, `render`, `set`
 
-Những action này được giữ riêng. Nếu cả parent và child đều cần cùng một hành vi, cân nhắc đặt action ở đúng hook và xác định rõ thứ tự, thay vì sao chép action rồi mong thuật toán gộp chúng.
+These actions are kept separate. If both parent and child need the same behavior, place the action in the right hook and determine order explicitly rather than copying the action and hoping the algorithm deduplicates them.
 
-## 12. Flow kế thừa nhiều parent: thứ tự có ý nghĩa
+## 12. Flows Inheriting Multiple Parents: Order Matters
 
-Flow-level inheritance cho phép liệt kê nhiều parent:
+Flow-level inheritance lets you list multiple parents:
 
 ```xml
 <flow parent="common-a, common-b">
@@ -471,53 +471,53 @@ Flow-level inheritance cho phép liệt kê nhiều parent:
 </flow>
 ```
 
-Quy trình được thực hiện theo thứ tự:
+The process executes in order:
 
-1. Merge parent **common-a** với child.
-2. Lấy kết quả lần merge thứ nhất làm child cho lần tiếp theo.
-3. Merge kết quả đó với parent **common-b**.
-4. Tiếp tục theo danh sách parent.
+1. Merge parent **common-a** with the child.
+2. Treat the result of the first merge as the child for the next step.
+3. Merge that result with parent **common-b**.
+4. Continue along the parent list.
 
-Vì kết quả merge trước được dùng trong lần merge sau, thứ tự parent có thể ảnh hưởng cấu trúc cuối cùng, đặc biệt khi các parent có phần tử cùng loại và cùng khóa.
+Because each prior merge result becomes the input to the next merge, parent ordering can affect the final structure, particularly when parents share elements of the same type and key.
 
-### 12.1. Không coi nhiều parent là phép cộng không thứ tự
+### 12.1. Do Not Treat Multiple Parents as Commutative Addition
 
-Hai cấu hình:
+Two configurations:
 
 ```xml
 <flow parent="common-security, common-navigation">
-    <!-- Cấu hình flow -->
+    <!-- Flow configuration -->
 </flow>
 ```
 
-và
+and
 
 ```xml
 <flow parent="common-navigation, common-security">
-    <!-- Cấu hình flow -->
+    <!-- Flow configuration -->
 </flow>
 ```
 
-không nên được xem là tương đương mặc định. Hãy sắp xếp parent theo một thứ tự có chủ đích và kiểm thử các điểm giao nhau.
+must not be assumed equivalent by default. Order parents intentionally and test every intersection point.
 
-### 12.2. Tránh hai parent cùng định nghĩa một policy mâu thuẫn
+### 12.2. Avoid Two Parents Defining Conflicting Policies
 
-Nếu hai parent đều cung cấp transition **cancel** nhưng target khác nhau, hoặc cùng khai báo các action có side effect, child sẽ nhận một cấu hình khó hiểu. Hãy chia nhỏ trách nhiệm parent hoặc tạo một parent tổng hợp có contract duy nhất.
+If two parents both supply a **cancel** transition with different targets, or declare actions with side effects, the child receives a confusing configuration. Split parent responsibilities or create a composite parent with a single contract.
 
-### 12.3. State-level inheritance không có multiple parent
+### 12.3. State-Level Inheritance Has No Multiple Parents
 
-Một state chỉ tham chiếu một parent state:
+A state can reference only one parent state:
 
 ```xml
 <view-state id="shipping"
             parent="common-address#addressForm" />
 ```
 
-Không khai báo một danh sách flowId#stateId phân tách bằng dấu phẩy. Nếu cần nhiều nguồn cấu hình, hãy cân nhắc flow-level inheritance, composition bằng subflow hoặc tách phần dùng chung thành service/view fragment.
+Do not specify a comma-separated list of `flowId#stateId` values. If you need multiple configuration sources, consider flow-level inheritance, composition with subflows, or extracting shared parts into services/view fragments.
 
-## 13. Đường dẫn resource trong parent flow
+## 13. Resource Paths in Parent Flows
 
-Tài liệu Spring Web Flow lưu ý rằng **đường dẫn tương đối tới external resource trong parent flow có thể bị phân giải theo child flow sau khi merge**. Nếu parent và child nằm ở thư mục khác nhau, đường dẫn tương đối có thể trỏ sai.
+The Spring Web Flow documentation notes that **relative paths to external resources in a parent flow may be resolved relative to the child flow after merging**. If parent and child reside in different directories, relative paths can point to the wrong place.
 
 Parent:
 
@@ -526,32 +526,32 @@ Parent:
             view="review.jsp" />
 ```
 
-Giả sử parent flow nằm trong:
+Suppose the parent flow lives in:
 
 ```text
 /WEB-INF/flows/shared/
 ```
 
-Child flow nằm trong:
+And the child flow lives in:
 
 ```text
 /WEB-INF/flows/checkout/
 ```
 
-Sau merge, đường dẫn tương đối của parent có thể được hiểu theo thư mục child. Vì vậy, resource dùng chung nên được khai báo bằng đường dẫn tuyệt đối hoặc logical view ID ổn định:
+After merging, the parent's relative path may be interpreted relative to the child's directory. Therefore, shared resources should be declared using absolute paths or stable logical view IDs:
 
 ```xml
 <view-state id="review"
             view="/WEB-INF/views/shared/review.jsp" />
 ```
 
-Áp dụng nguyên tắc tương tự với resource ngoài như template, view và các file cấu hình được tham chiếu từ flow. Không dùng relative path nếu parent và child không nằm cùng thư mục mà chưa kiểm tra cách resolver xử lý.
+Apply the same principle to external resources like templates, views, and configuration files referenced from flows. Never use relative paths when parent and child sit in different directories without checking how your resolver handles them.
 
-## 14. Ví dụ hoàn chỉnh: parent cung cấp review state dùng chung
+## 14. Complete Example: Parent Providing a Shared Review State
 
-Giả sử nhiều flow checkout cần cùng màn hình review, cùng audit khi vào trang và cùng event cancel. Mỗi child bổ sung hành vi chuẩn bị dữ liệu và event confirm.
+Suppose multiple checkout flows need the same review screen, the same entry audit, and the same cancel event. Each child adds data-preparation behavior and a confirm event.
 
-### 14.1. Parent flow: shared-review.xml
+### 14.1. Parent Flow: `shared-review.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -573,9 +573,9 @@ Giả sử nhiều flow checkout cần cùng màn hình review, cùng audit khi 
 </flow>
 ```
 
-Parent cung cấp view review, audit hook và transition cancel. Parent flow phải được đăng ký trong FlowDefinitionRegistry với ID **shared-review**.
+The parent provides the `review` view, audit hook, and `cancel` transition. The parent flow must be registered in `FlowDefinitionRegistry` under ID **shared-review**.
 
-### 14.2. Child flow: checkout.xml
+### 14.2. Child Flow: `checkout.xml`
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -600,173 +600,173 @@ Parent cung cấp view review, audit hook và transition cancel. Parent flow ph�
 </flow>
 ```
 
-Child khai báo state review cùng ID với parent để merge. Nó bổ sung on-entry action và transition confirm. End-state cancelled từ parent được thêm vào child flow; end-state completed thuộc child.
+The child declares a `review` state with the same ID as the parent so they merge. It adds an `on-entry` action and a `confirm` transition. The `cancelled` end-state from the parent is added to the child flow; `completed` belongs to the child.
 
-### 14.3. Kết quả mong đợi sau merge
+### 14.3. Expected Post-Merge Result
 
-State **review** trong child definition có:
+The **review** state in the child definition has:
 
-- View /WEB-INF/views/shared/review.jsp từ parent.
-- on-entry hook của parent và child.
-- Transition **cancel → cancelled** từ parent.
-- Transition **confirm → completed** từ child.
+- View `/WEB-INF/views/shared/review.jsp` from the parent.
+- Both parent and child `on-entry` hooks.
+- Transition **cancel → cancelled** from the parent.
+- Transition **confirm → completed** from the child.
 
-Các action evaluate vẫn là các action riêng. Action evaluate từ parent được đưa lên đầu theo quy tắc thứ tự action, để parent action có thể chuẩn bị context cho child action nếu có quan hệ dữ liệu.
+The `evaluate` actions remain separate actions. The `evaluate` action from the parent is prepended according to action ordering rules so the parent action can prepare context for the child action if there is a data dependency.
 
-### 14.4. Những điều ví dụ không làm
+### 14.4. What This Example Does Not Do
 
-- Không tạo flow execution riêng cho parent.
-- Không chạy state parent rồi chuyển sang state child.
-- Không chia sẻ object order giữa mọi child flow.
-- Không làm transition cancel của parent bị ghi đè.
-- Không biến on-entry thành một action duy nhất.
+- Does not create a separate flow execution for the parent.
+- Does not run the parent state and then transition to a child state.
+- Does not share the `order` object across all child flows.
+- Does not allow the parent's `cancel` transition to be overridden.
+- Does not collapse `on-entry` into a single action.
 
-## 15. Thiết kế parent/child để tránh xung đột
+## 15. Designing Parent/Child to Avoid Conflicts
 
-Một parent tốt cung cấp cấu hình chung có contract ổn định. Child mở rộng bằng phần tử có khóa riêng hoặc bổ sung nội dung không xung đột.
+A well-designed parent provides shared configuration with a stable contract. Children extend it via elements with distinct keys or non-conflicting additions.
 
-### 15.1. Nên đặt ở parent
+### 15.1. What Belongs in the Parent
 
-- State dùng chung có cùng ý nghĩa ở mọi child.
-- Transition chung có cùng event và cùng outcome.
-- Hook đọc dữ liệu hoặc audit chung.
-- Attribute/input/output dùng chung có contract ổn định.
-- Các cấu hình bảo mật áp dụng thống nhất.
+- Shared states with identical meaning across all children.
+- Shared transitions with identical events and outcomes.
+- Shared data-reading or auditing hooks.
+- Shared attributes/inputs/outputs with stable contracts.
+- Uniformly applied security configurations.
 
-### 15.2. Nên để ở child
+### 15.2. What Belongs in the Child
 
-- State đích riêng của từng quy trình.
-- Transition có ý nghĩa khác nhau theo nghiệp vụ.
-- Flow variable riêng và model riêng.
-- Service action có phụ thuộc đặc thù.
-- View khác nhau nếu parent view không thể dùng chung.
+- Target states specific to each process.
+- Transitions whose meaning differs by business flow.
+- Flow-specific variables and models.
+- Service actions with specialized dependencies.
+- Distinct views when a parent view cannot be shared.
 
-### 15.3. Những xung đột cần tránh
+### 15.3. Conflicts to Avoid
 
-| Xung đột | Vì sao nguy hiểm | Cách thiết kế |
+| Conflict | Why Dangerous | Design Approach |
 | --- | --- | --- |
-| Cùng transition event nhưng target khác | Transition merge theo event key, không phải override | Dùng event riêng hoặc bỏ transition khỏi parent |
-| Cùng state ID nhưng view khác nhau | Hai state sẽ được merge | Để view chung ở parent hoặc dùng state ID riêng |
-| Cùng var name ở cha và con | var non-mergeable | Chỉ khai báo ở một nơi |
-| Cùng exception-handler ở hai phía | Không merge thành override | Tổ chức exception handling ở một nơi có contract |
-| Nhiều action side effect trong hook chung | Có thể chạy cả action cha và con | Tách service, idempotency và test thứ tự |
-| Relative resource path trong parent | Có thể phân giải theo child flow | Dùng absolute/logical resource ID |
-| Hai parent cùng cung cấp policy khác nhau | Thứ tự merge làm cấu trúc khó hiểu | Chia parent theo trách nhiệm, quy định thứ tự |
+| Same transition event, different target | Transitions merge by event key, not override | Use distinct events or remove transition from parent |
+| Same state ID, different views | Both states will merge | Keep shared view in parent or use distinct state IDs |
+| Same `var` name in parent and child | `var` is non-mergeable | Declare in only one place |
+| Same `exception-handler` on both sides | Does not merge into an override | Organize exception handling in one place with a clear contract |
+| Multiple side-effect actions in shared hook | Both parent and child actions may execute | Extract services, enforce idempotency, and test ordering |
+| Relative resource path in parent | May resolve relative to child flow | Use absolute or logical resource IDs |
+| Two parents providing differing policies | Merge order makes structure confusing | Split parents by responsibility, fix ordering |
 
-## 16. Kiểm thử kết quả merge
+## 16. Testing Merge Results
 
-Không chỉ kiểm tra parent XML và child XML riêng lẻ. Điều cần chứng minh là **child definition sau merge** có state, transition, action và resource đúng.
+Do not check only parent XML and child XML individually. What must be proven is that the **post-merge child definition** has the right states, transitions, actions, and resources.
 
-### 16.1. Kiểm tra registry và parent lookup
+### 16.1. Checking Registry and Parent Lookup
 
-- Parent flow đã được đăng ký với đúng ID.
-- Child tham chiếu đúng parent ID.
-- Với state-level inheritance, state ID sau dấu # tồn tại.
-- Parent và child state cùng loại.
-- Tất cả resource được tham chiếu có thể resolve.
+- The parent flow is registered with the right ID.
+- The child references the exact parent ID.
+- For state-level inheritance, the state ID after `#` exists.
+- Parent and child states share the same type.
+- All referenced resources resolve properly.
 
-### 16.2. Kiểm tra phần tử mergeable
+### 16.2. Checking Mergeable Elements
 
-| Ca kiểm thử | Điều cần xác minh |
+| Test Case | What to Verify |
 | --- | --- |
-| Parent và child có view-state cùng ID | Một state kết quả có cấu hình được merge |
-| Parent có transition cancel, child có confirm | Cả hai event có mặt |
-| Parent và child có on-entry | Cả hai hành vi có mặt và thứ tự đúng |
-| Parent có end-state child chưa khai báo | End-state cha được thêm vào child |
-| Parent và child có input cùng name | Input được merge theo khóa name |
-| Parent và child có transition cùng on | Nội dung transition được merge theo khóa; không giả định override |
-| Hai parent có phần tử cùng khóa | Kết quả theo thứ tự parent đã khai báo |
+| Parent and child have `view-state` with same ID | Single resulting state contains merged config |
+| Parent has `cancel` transition, child has `confirm` | Both events are present |
+| Parent and child both have `on-entry` | Both behaviors exist in the right order |
+| Parent has an `end-state` missing from child | Parent end-state is added to child |
+| Parent and child have `input` with same name | Input merges by `name` key |
+| Parent and child have transition with same `on` | Transition contents merge by key; do not assume override |
+| Two parents have elements with same key | Result follows declared parent order |
 
-### 16.3. Kiểm tra non-mergeable
+### 16.3. Checking Non-Mergeable Elements
 
-- Không dựa vào khai báo var child để thay var parent.
-- Không giả định exception-handler child thay exception-handler cha.
-- Không giả định evaluate/set/render bị gộp thành một action.
-- Xác nhận builder chấp nhận cấu hình và không có phần tử trùng gây lỗi.
+- Do not rely on a child `var` declaration to replace a parent `var`.
+- Do not assume a child `exception-handler` replaces a parent `exception-handler`.
+- Do not assume `evaluate`/`set`/`render` collapse into one action.
+- Confirm the builder accepts the configuration without duplicate elements causing errors.
 
-### 16.4. Kiểm tra thứ tự action
+### 16.4. Checking Action Ordering
 
-Tạo test ghi nhận thứ tự gọi của parent action và child action. Xác minh evaluate/render/set từ parent được đưa lên đầu theo quy tắc merge. Nếu một action phụ thuộc kết quả action khác, test cả trường hợp state được vào lại.
+Write tests recording the invocation order of parent and child actions. Verify that `evaluate`/`render`/`set` from the parent are prepended per merge rules. If one action depends on another's result, test state re-entry as well.
 
-### 16.5. Kiểm thử flow execution
+### 16.5. Testing Flow Execution
 
-Sau khi definition được dựng:
+Once the definition builds:
 
-1. Launch child flow.
-2. Xác nhận state đầu tiên đúng.
-3. Gửi event được kế thừa từ parent.
-4. Gửi event riêng của child.
-5. Xác nhận end-state và output.
-6. Kiểm tra hành vi khi event không hợp lệ.
-7. Kiểm tra các exception/side effect của action theo contract.
+1. Launch the child flow.
+2. Verify the initial state is correct.
+3. Fire events inherited from the parent.
+4. Fire events specific to the child.
+5. Verify the end-state and outputs.
+6. Test behavior on invalid events.
+7. Verify action exceptions/side effects per contract.
 
-Với XML flow test, có thể dùng test support của Spring Web Flow như `AbstractXmlFlowExecutionTests` và đăng ký parent resource trong fixture khi test child inheritance. Cách tổ chức resource phụ thuộc test harness và phiên bản framework; mục tiêu là test definition đã merge chứ không chỉ parse file child.
+For XML flow tests, use Spring Web Flow's test support such as `AbstractXmlFlowExecutionTests` and register parent resources in the test fixture when testing child inheritance. How resources are wired depends on the test harness and framework version; the goal is to test the merged definition rather than merely parsing the child file.
 
-## 17. Lỗi thường gặp và cách chẩn đoán
+## 17. Common Errors and Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Child không có state cha mong đợi | Parent chưa được đăng ký hoặc ID sai | FlowRegistry ID và parent reference |
-| State child thiếu transition | Khóa event không như dự kiến hoặc state ID khác | ID state, on/on-exception |
-| Child view không được dùng | Cùng state ID nên view được merge, không phải override | View ID và cấu trúc parent/child |
-| Transition đi tới target không mong muốn | Cùng event key có target xung đột | So sánh cả hai transition và test definition |
-| Variable bị trùng | var là non-mergeable | Khai báo flow variable ở một nơi |
-| Exception handler chạy ngoài dự kiến | Handler không được override bằng merge | Kiểm tra toàn bộ handler của parent và child |
-| Action chạy hai lần | Parent và child cùng có action/hook | Kiểm tra on-entry/on-render và thứ tự |
-| Action child không thấy dữ liệu cha | Sai thứ tự hoặc action parent không nằm trong hook phù hợp | Test thứ tự evaluate/render/set |
-| Resource view không resolve | Relative path của parent bị đổi ngữ cảnh | Dùng absolute/logical view ID |
-| Hai parent tạo cấu hình khó hiểu | Parent order hoặc cùng khóa xung đột | Thứ tự danh sách parent và merge keys |
-| Definition không dựng được | XML sai, parent không tồn tại hoặc cấu hình sau merge không hợp lệ | Builder exception và registry |
-| State-level inheritance thất bại | State khác loại hoặc parent state ID sai | Kiểm tra loại state và flowId#stateId |
+| Child lacks expected parent state | Parent unregistered or wrong ID | `FlowRegistry` IDs and `parent` reference |
+| Child state missing transition | Unexpected event key or different state ID | State ID, `on`/`on-exception` |
+| Child view not used | Same state ID caused merge, not override | View ID and parent/child structure |
+| Transition goes to unexpected target | Same event key has conflicting targets | Compare both transitions and test definition |
+| Duplicate variable | `var` is non-mergeable | Declare flow variable in one place |
+| Exception handler runs unexpectedly | Handler is not overridden by merge | Inspect all handlers in parent and child |
+| Action runs twice | Both parent and child define action/hook | Check `on-entry`/`on-render` and ordering |
+| Child action misses parent data | Wrong order or parent action in wrong hook | Test `evaluate`/`render`/`set` order |
+| View resource fails to resolve | Parent relative path shifted context | Use absolute or logical view ID |
+| Two parents yield confusing config | Parent order or key collision | Parent list order and merge keys |
+| Definition fails to build | Invalid XML, missing parent, or invalid merged config | Builder exception and registry |
+| State-level inheritance fails | Mismatched state types or bad parent state ID | Check state types and `flowId#stateId` |
 
-### 17.1. Trình tự debug
+### 17.1. Debugging Sequence
 
-1. Xác nhận đúng file child và parent.
-2. Xác nhận parent flow ID trong registry.
-3. Xác nhận parent state ID nếu dùng state-level inheritance.
-4. So sánh loại phần tử và khóa merge.
-5. Phân loại phần tử là mergeable hay non-mergeable.
-6. Kiểm tra phần tử con có cùng khóa và các phần tử cha được thêm riêng.
-7. Kiểm tra action order.
-8. Kiểm tra resource path.
-9. Chạy flow execution test để xác nhận event và outcome.
+1. Verify the exact child and parent files.
+2. Verify the parent flow ID in the registry.
+3. Verify the parent state ID if using state-level inheritance.
+4. Compare element types and merge keys.
+5. Classify elements as mergeable or non-mergeable.
+6. Check child elements sharing the same keys and parent elements added separately.
+7. Check action order.
+8. Check resource paths.
+9. Run flow execution tests to verify events and outcomes.
 
-Đọc lỗi builder trước khi sửa runtime executor. Phần lớn lỗi merge xuất hiện khi xây dựng flow definition, nên thay đổi execution repository hoặc HTTP adapter không giải quyết được nguyên nhân.
+Read builder errors before modifying the runtime executor. Most merge errors occur while building the flow definition, so changing the execution repository or HTTP adapter will not fix the root cause.
 
-## 18. Checklist và câu hỏi tự luyện
+## 18. Checklist and Self-Practice Questions
 
-### Checklist trước khi dùng inheritance
+### Pre-Inheritance Checklist
 
-1. Xác định đang dùng flow-level hay state-level inheritance.
-2. Đảm bảo parent flow được đăng ký trong registry.
-3. Nếu kế thừa state, chỉ rõ một parent state và cùng loại với child.
-4. Với mỗi phần tử cần chia sẻ, tra cứu khóa merge.
-5. Không dựa vào Java-style override cho thuộc tính hoặc transition.
-6. Tránh khai báo trùng var, exception-handler và persistence-context.
-7. Xác định thứ tự action evaluate/render/set từ parent.
-8. Dùng resource path tuyệt đối cho tài nguyên trong parent.
-9. Với nhiều parent, quy định thứ tự và tránh cùng khóa mâu thuẫn.
-10. Kiểm thử child definition sau merge và các event quan trọng.
+1. Decide whether you are using flow-level or state-level inheritance.
+2. Ensure the parent flow is registered in the registry.
+3. If inheriting a state, specify only one parent state of the same type as the child.
+4. For every element to be shared, look up its merge key.
+5. Never rely on Java-style override for attributes or transitions.
+6. Avoid duplicate `var`, `exception-handler`, and `persistence-context` declarations.
+7. Determine the order of `evaluate`/`render`/`set` actions from the parent.
+8. Use absolute resource paths for resources in the parent.
+9. With multiple parents, fix ordering and avoid conflicting shared keys.
+10. Test the post-merge child definition and key events.
 
-### Câu hỏi tự luyện
+### Self-Practice Questions
 
-1. Vì sao Web Flow inheritance không phải Java-style override?
-2. Hai điều kiện nào khiến hai phần tử mergeable được ghép với nhau?
-3. Nếu parent có một end-state mà child không khai báo, điều gì xảy ra?
-4. Khóa merge của view-state và action-state là gì?
-5. Transition được merge dựa trên thuộc tính nào?
-6. Những hook nào luôn merge?
-7. Vì sao var thuộc nhóm non-mergeable?
-8. Non-mergeable có nghĩa phần tử bị bỏ khỏi definition kết quả không?
-9. Vì sao evaluate/render/set từ parent có thứ tự đặc biệt?
-10. Nếu parent và child cùng khai báo transition cancel nhưng target khác nhau, tại sao không được mong child override?
-11. Nhiều parent flow được merge theo thứ tự nào?
-12. State-level inheritance có thể tham chiếu nhiều parent state không?
-13. Vì sao relative view path trong parent có thể bị sai sau merge?
-14. Cần kiểm thử những gì để chứng minh kết quả merge đúng?
-15. Vì sao test từng file XML riêng lẻ chưa đủ?
+1. Why is Web Flow inheritance not Java-style override?
+2. Which two conditions cause two mergeable elements to merge together?
+3. If a parent has an `end-state` not declared by the child, what happens?
+4. What is the merge key of `view-state` and `action-state`?
+5. Based on which attributes are `transition` elements merged?
+6. Which hooks always merge?
+7. Why does `var` belong to the non-mergeable group?
+8. Does non-mergeable mean the element is dropped from the resulting definition?
+9. Why do `evaluate`/`render`/`set` from a parent follow special ordering?
+10. If both parent and child declare a `cancel` transition with different targets, why should you not expect the child to override?
+11. In what order are multiple parent flows merged?
+12. Can state-level inheritance reference multiple parent states?
+13. Why can a relative view path in a parent fail after merging?
+14. What should you test to prove a merge result is valid?
+15. Why is testing each XML file separately insufficient?
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Web Flow 3.0.2 Reference Guide — Flow Inheritance](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_flow_inheritance)
 - [Spring Web Flow 3.0.2 Reference Guide — Inheritance Algorithm](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_inheritance_algorithm)
@@ -775,4 +775,4 @@ Với XML flow test, có thể dùng test support của Spring Web Flow như `Ab
 - [Spring Web Flow 3.0.2 Reference Guide — Flow Registry](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_flow_registry_options)
 - [Spring Web Flow 3.0.2 Reference Guide — Testing Flows](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#_testing_flows)
 
-Các ví dụ dùng XML Flow Definition Language của Spring Web Flow 3.0.x. Khi áp dụng vào dự án, hãy kiểm tra version đang dùng, schema XML, registry ID, cấu hình parent và kết quả flow builder. Merge là quy tắc dựng definition; nó không tự tạo transaction, chia sẻ flow execution hoặc bảo đảm nghiệp vụ idempotent.
+These examples use the XML Flow Definition Language of Spring Web Flow 3.0.x. When applying them in a project, verify your exact version, XML schemas, registry IDs, parent configurations, and flow builder output. Merging is a definition-building rule; it does not automatically create transactions, share flow executions, or guarantee idempotent business operations.

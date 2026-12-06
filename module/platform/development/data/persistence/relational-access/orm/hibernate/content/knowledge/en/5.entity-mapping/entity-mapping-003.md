@@ -1,14 +1,14 @@
-# Chiến lược truy cập qua trường hoặc thuộc tính trong ánh xạ thực thể Hibernate
+# Field or Property Access Strategy in Hibernate Entity Mapping
 
-Khi Hibernate ORM đọc một hàng từ cơ sở dữ liệu để tạo entity, nó phải đưa giá trị vào đối tượng Java. Khi cần `INSERT` hoặc `UPDATE`, nó phải lấy giá trị hiện tại của entity để chuyển thành tham số JDBC. Câu hỏi quan trọng là: **Hibernate đọc và ghi trực tiếp các trường (`field access`) hay thông qua các phương thức getter/setter (`property access`)?**
+When Hibernate ORM reads a row from the database to construct an entity, it must populate values into the Java object. When an `INSERT` or `UPDATE` is needed, it must extract the entity's current values to bind them as JDBC parameters. The key question is: **does Hibernate read and write fields directly (`field access`) or through getter/setter methods (`property access`)?**
 
-Quyết định này gọi là **access strategy**, hay *chiến lược truy cập trạng thái persistent*. Nó chi phối vị trí đặt annotation ánh xạ, cách Hibernate tiếp cận trạng thái, tương tác với quy tắc đóng gói của domain model và một số lỗi khó phát hiện khi refactor entity.
+This decision is called the **access strategy**, or *persistent state access strategy*. It governs where mapping annotations are placed, how Hibernate accesses state, how it interacts with domain model encapsulation rules, and several subtle bugs when refactoring entities.
 
-Bài học sử dụng Jakarta Persistence (`jakarta.persistence.*`) với Hibernate ORM 6.x. Phần lớn quy tắc là quy tắc JPA, còn một số tối ưu và khả năng mở rộng thuộc riêng Hibernate. Cần phân biệt **thuộc tính JavaBeans** với một trường Java: cả hai có thể mô tả cùng một giá trị nghiệp vụ nhưng là hai điểm truy cập khác nhau đối với ORM.
+This lesson uses Jakarta Persistence (`jakarta.persistence.*`) with Hibernate ORM 6.x. Most rules are JPA rules, while certain optimizations and extensions are Hibernate-specific. A **JavaBeans property** must be distinguished from a Java field: both may describe the same business value, yet they are two different access points for the ORM.
 
-## 1. Đặt access strategy vào luồng ORM
+## 1. Placing Access Strategy in the ORM Flow
 
-Một entity có thể có cả trường và getter:
+An entity can have both a field and a getter:
 
 ```java
 private String title;
@@ -22,43 +22,43 @@ public void setTitle(String title) {
 }
 ```
 
-Cả hai cách sau đều có thể biểu diễn giá trị `title`:
+Either of the following approaches can represent the `title` value:
 
-- **Field access:** Hibernate thao tác với trường `title` thông qua bộ truy cập thuộc tính nội bộ (có thể dựa trên reflection, bytecode accessors hoặc cơ chế tối ưu tương ứng). Hibernate không cần gọi `getTitle()`/`setTitle()` chỉ để đọc/ghi trạng thái persistent này.
-- **Property access:** Hibernate làm việc với thuộc tính JavaBeans `title` qua cặp `getTitle()`/`setTitle()`; annotation ánh xạ thường được đặt trên **getter**.
+- **Field access:** Hibernate operates on the `title` field through internal property accessors (which may rely on reflection, bytecode accessors, or corresponding optimization mechanisms). Hibernate does not need to call `getTitle()`/`setTitle()` merely to read or write this persistent state.
+- **Property access:** Hibernate works with the JavaBeans property `title` via the `getTitle()`/`setTitle()` pair; mapping annotations are typically placed on the **getter**.
 
 ```mermaid
 flowchart TD
-    A[Database row qua JDBC] --> B[Hibernate entity mapping]
+    A[Database row via JDBC] --> B[Hibernate entity mapping]
     B --> C{Access strategy}
-    C -->|FIELD| D[Đọc/ghi trường Java]
-    C -->|PROPERTY| E[Gọi getter / setter JavaBeans]
-    D --> F[Trạng thái entity được quản lý]
+    C -->|FIELD| D[Read/write Java fields]
+    C -->|PROPERTY| E[Invoke JavaBeans getter / setter]
+    D --> F[Managed entity state]
     E --> F
-    F --> G[Dirty checking và flush]
-    G --> H[SQL INSERT / UPDATE khi cần]
+    F --> G[Dirty checking and flush]
+    G --> H[SQL INSERT / UPDATE when needed]
 ```
 
-Chiến lược truy cập **không** quyết định DBMS, kiểu SQL của cột hoặc transaction scope. Nó cũng không phải `FetchType.LAZY`/`EAGER`: *access* nói về **cách truy cập giá trị trong đối tượng Java**, còn *fetch* nói về **khi nào dữ liệu được tải**.
+The access strategy does **not** determine the DBMS, SQL column type, or transaction scope. Nor is it `FetchType.LAZY`/`EAGER`: *access* specifies **how values are accessed on the Java object**, whereas *fetch* specifies **when data is loaded**.
 
-## 2. Hibernate/JPA xác định kiểu truy cập mặc định như thế nào?
+## 2. How Does Hibernate/JPA Determine the Default Access Type?
 
-Nếu không khai báo `@Access`, JPA suy ra kiểu truy cập mặc định từ **vị trí của các annotation ánh xạ** trong entity hierarchy. Quy ước thông dụng và dễ nhận biết nhất là vị trí đặt `@Id` hoặc `@EmbeddedId`:
+If `@Access` is not declared, JPA infers the default access type from **the placement of mapping annotations** in the entity hierarchy. The most common and recognizable convention is the placement of `@Id` or `@EmbeddedId`:
 
-| Khai báo | Kiểu truy cập thường được xác lập | Vị trí annotation persistent tiếp theo |
+| Declaration | Typically established access type | Placement of subsequent persistent annotations |
 | --- | --- | --- |
-| `@Id` trên trường `private Long id;` | `FIELD` | Trên các trường: `@Column`, `@ManyToOne`, `@Version`, v.v. |
-| `@Id` trên `public Long getId()` | `PROPERTY` | Trên các getter JavaBeans. |
-| `@Access(AccessType.FIELD)` trên lớp | `FIELD` một cách tường minh | Trên trường, trừ attribute được override có chủ đích. |
-| `@Access(AccessType.PROPERTY)` trên lớp | `PROPERTY` một cách tường minh | Trên getter, trừ attribute được override có chủ đích. |
+| `@Id` on field `private Long id;` | `FIELD` | On fields: `@Column`, `@ManyToOne`, `@Version`, etc. |
+| `@Id` on `public Long getId()` | `PROPERTY` | On JavaBeans getters. |
+| `@Access(AccessType.FIELD)` on class | Explicit `FIELD` | On fields, except attributes intentionally overridden. |
+| `@Access(AccessType.PROPERTY)` on class | Explicit `PROPERTY` | On getters, except attributes intentionally overridden. |
 
-**Điểm cần nhớ:** vị trí `@Id` là dấu hiệu thực hành rất hữu ích, nhưng quy tắc JPA xét toàn bộ các lớp entity và mapped superclass liên quan. Không được mặc định rằng Hibernate sẽ tự hiểu chính xác khi `@Id` nằm trên trường còn các annotation khác đặt tùy tiện trên getter. Nếu trộn vị trí khai báo mà không dùng `@Access` rõ ràng, hành vi ánh xạ có thể không được định nghĩa theo JPA hoặc bị Hibernate bỏ qua một số annotation.
+**Key point to remember:** `@Id` placement is a very useful practical indicator, but JPA rules consider the entire set of related entity classes and mapped superclasses. Never assume Hibernate will automatically understand your intent when `@Id` is placed on a field while other annotations are placed arbitrarily on getters. If annotation locations are mixed without explicit `@Access`, mapping behavior may be undefined under JPA or Hibernate may ignore some annotations.
 
-`@Access` đến từ `jakarta.persistence.Access` và nhận giá trị `AccessType.FIELD` hoặc `AccessType.PROPERTY`. Nó có thể khai báo ở cấp lớp hoặc trên một thuộc tính cần override. Khi phát triển một hệ thống lâu dài, **khai báo tường minh ở cấp lớp** thường làm chủ ý kiến trúc dễ nhận biết hơn là dựa hoàn toàn vào vị trí `@Id`.
+`@Access` comes from `jakarta.persistence.Access` and takes `AccessType.FIELD` or `AccessType.PROPERTY`. It can be declared at the class level or on a specific attribute needing an override. When developing a long-lived system, **declaring it explicitly at the class level** generally makes architectural intent clearer than relying entirely on `@Id` placement.
 
-## 3. Field access: Hibernate truy cập trường Java
+## 3. Field Access: Hibernate Accesses Java Fields
 
-### 3.1. Entity hoàn chỉnh dùng `FIELD`
+### 3.1. Complete Entity Using `FIELD`
 
 ```java
 import jakarta.persistence.Access;
@@ -86,7 +86,7 @@ public class Account {
     private String displayName;
 
     protected Account() {
-        // Constructor không tham số cho JPA.
+        // No-argument constructor for JPA.
     }
 
     public Account(String email, String displayName) {
@@ -122,32 +122,32 @@ public class Account {
 }
 ```
 
-Ở đây:
+Here:
 
-1. `@Access(AccessType.FIELD)` xác định strategy của entity; mọi annotation JPA ở ví dụ này nằm trên **trường**.
-2. Trường `id` không có public setter. Hibernate vẫn có thể gán ID được tạo vì nó truy cập trường theo mapping.
-3. `changeEmail()` và `rename()` là API nghiệp vụ của đối tượng, dùng để kiểm soát cách **mã ứng dụng** thay đổi trạng thái.
-4. Hibernate có thể gán lại `email` và `displayName` khi nạp entity mà **không gọi** các phương thức thay đổi nghiệp vụ đó.
-5. `private` không làm Hibernate không ánh xạ được trường; provider xử lý theo cơ chế access đã chọn. Entity vẫn cần constructor không tham số với visibility phù hợp JPA (`public` hoặc `protected` là cách an toàn cho tính di động).
+1. `@Access(AccessType.FIELD)` establishes the entity's strategy; all JPA annotations in this example are on **fields**.
+2. The `id` field has no public setter. Hibernate can still assign the generated ID because it accesses the field according to the mapping.
+3. `changeEmail()` and `rename()` are the object's business API, used to control how **application code** mutates state.
+4. Hibernate can assign `email` and `displayName` when loading the entity **without invoking** those business mutation methods.
+5. `private` does not prevent Hibernate from mapping the field; the provider operates according to the selected access mechanism. The entity still needs a no-argument constructor with JPA-compliant visibility (`public` or `protected` is the safe choice for portability).
 
-Nếu bỏ `@Access(AccessType.FIELD)` nhưng vẫn giữ `@Id` trên trường và mọi mapping nhất quán, ví dụ này vẫn thường dùng field access theo quy tắc mặc định.
+If `@Access(AccessType.FIELD)` were omitted while keeping `@Id` on the field and all mappings consistent, this example would still typically use field access by default rules.
 
-### 3.2. Ưu điểm chính của field access
+### 3.2. Main Advantages of Field Access
 
-- **Đóng gói domain:** không bắt buộc phải có getter/setter công khai cho mọi trường persistent. Một entity có thể cung cấp `activate()`, `changeEmail()` hoặc `rename()` thay cho API `setX()` tùy ý.
-- **Tách truy cập ORM khỏi hành vi accessor:** Hibernate không cần thực thi code trong getter/setter thông thường chỉ để hydrate hoặc đọc trạng thái, tránh một số side effect từ accessor.
-- **Dễ thấy nguồn dữ liệu được lưu:** annotation `@Column`, `@ManyToOne`, `@Version`, `@Embedded` đặt ngay cạnh khai báo trường.
-- **Phù hợp với domain model nhiều ràng buộc:** phương thức nghiệp vụ có thể thực hiện kiểm tra, thay đổi nhiều trường nhất quán, phát sinh domain event theo thiết kế.
+- **Domain encapsulation:** public getters/setters are not required for every persistent field. An entity can expose `activate()`, `changeEmail()`, or `rename()` instead of arbitrary `setX()` APIs.
+- **Separates ORM access from accessor behavior:** Hibernate does not need to execute code inside normal getters/setters merely to hydrate or read state, avoiding unintended accessor side effects.
+- **Easy to see persisted data sources:** annotations such as `@Column`, `@ManyToOne`, `@Version`, and `@Embedded` sit right next to field declarations.
+- **Fits constraint-heavy domain models:** business methods can perform validation, update multiple fields consistently, and emit domain events by design.
 
-Tuy vậy, field access **không tự thực thi invariant của entity**. Khi Hibernate hydrate từ database, nó có thể gán giá trị vào trường mà không đi qua `changeEmail()`. Vì vậy tính đúng đắn dữ liệu vẫn cần ràng buộc DB, validation ở đúng ranh giới ứng dụng và chính sách xử lý dữ liệu đã lưu.
+However, field access **does not automatically enforce entity invariants**. When Hibernate hydrates from the database, it can populate fields without going through `changeEmail()`. Thus data integrity still requires DB constraints, validation at appropriate application boundaries, and policies for handling persisted data.
 
-### 3.3. Field access không có nghĩa Hibernate luôn dùng Java reflection thuần
+### 3.3. Field Access Does Not Mean Hibernate Always Uses Plain Java Reflection
 
-`FIELD` diễn đạt **ngữ nghĩa truy cập**: đọc/ghi field thay vì dựa vào JavaBeans getter/setter. Hibernate có thể sử dụng accessor tối ưu hoặc bytecode enhancement tùy phiên bản và cấu hình. Không nên rút ra kết luận hiệu năng chỉ từ việc thấy `FIELD` và `PROPERTY`; sự khác biệt truy vấn, batching và số lần round trip tới database thường quan trọng hơn nhiều.
+`FIELD` expresses **access semantics**: reading/writing fields instead of relying on JavaBeans getters/setters. Hibernate may use optimized accessors or bytecode enhancement depending on version and configuration. Do not draw performance conclusions merely from seeing `FIELD` vs. `PROPERTY`; differences in queries, batching, and database round trips usually matter far more.
 
-## 4. Property access: Hibernate dùng getter/setter
+## 4. Property Access: Hibernate Uses Getters/Setters
 
-### 4.1. Entity hoàn chỉnh dùng `PROPERTY`
+### 4.1. Complete Entity Using `PROPERTY`
 
 ```java
 import jakarta.persistence.Access;
@@ -213,68 +213,68 @@ public class Book {
 }
 ```
 
-Đối với property access, Hibernate nhìn thấy thuộc tính JavaBeans `id`, `isbn` và `available` từ các getter `getId()`, `getIsbn()` và `isAvailable()`. Mapping annotation nằm trên **getter**, dù dữ liệu thật vẫn được lưu trong các trường `private`.
+With property access, Hibernate sees the JavaBeans properties `id`, `isbn`, and `available` from getters `getId()`, `getIsbn()`, and `isAvailable()`. Mapping annotations reside on **getters**, even though the actual data is still stored in `private` fields.
 
-Chú ý cặp tên `isAvailable()` / `setAvailable(boolean)`: JavaBeans cho phép getter dạng `isX()` với boolean. Cách đặt tên không đúng quy tắc (`getISBN()` đi cùng `setIsbn()`, getter chỉ nhận tham số, setter khác kiểu dữ liệu…) có thể khiến Hibernate/JPA không xác định được property như mong muốn.
+Notice the `isAvailable()` / `setAvailable(boolean)` pair: JavaBeans allows `isX()` getters for boolean. Non-standard naming (`getISBN()` paired with `setIsbn()`, getters taking parameters, setters with mismatched types, etc.) can prevent Hibernate/JPA from identifying the property as expected.
 
-**Tính di động JPA:** khi dùng property access, hãy cung cấp getter và setter tương ứng với visibility và kiểu trả về/tham số phù hợp chuẩn JavaBeans; `public` hoặc `protected` là lựa chọn an toàn. Hibernate có thể có các khả năng mở rộng cho accessor riêng, nhưng không nên dùng chúng nếu mục tiêu là chạy được với nhiều JPA provider.
+**JPA portability:** when using property access, provide matching getters and setters with visibility and return/parameter types compliant with JavaBeans; `public` or `protected` are safe choices. Hibernate may offer extensions for custom accessors, but avoid relying on them if the goal is portability across JPA providers.
 
-### 4.2. Vì sao property access hữu ích?
+### 4.2. Why Is Property Access Useful?
 
-Property access phù hợp khi:
+Property access fits when:
 
-- Mô hình đối tượng vốn đã theo **JavaBeans convention** và accessor là giao diện tự nhiên của trạng thái persistent.
-- Cần một giá trị persistent không được biểu diễn bằng một trường cùng tên, hoặc muốn kiểm soát đường truy cập thông qua getter/setter một cách rõ ràng.
-- Kế thừa một lớp đã áp dụng property access và cần duy trì nhất quán trong hierarchy.
-- Một phần API/framework đã được thiết kế dựa trên thuộc tính JavaBeans, đồng thời đội ngũ chủ động chấp nhận hệ quả Hibernate gọi accessor trong vòng đời ORM.
+- The object model already follows **JavaBeans conventions** and accessors are the natural interface for persistent state.
+- You need a persistent value not represented by a field of the same name, or want to control the access path explicitly through getters/setters.
+- Inheriting from a class that already uses property access and needing consistency across the hierarchy.
+- Parts of the API/framework are already designed around JavaBeans properties, and the team intentionally accepts the consequence of Hibernate invoking accessors during the ORM lifecycle.
 
-Nhưng nếu `getTotal()` tính bằng tổng collection, gọi REST API hoặc đọc dữ liệu từ file thì **không nên mặc nhiên ánh xạ nó thành một cột có setter**. Getter persistent có thể được Hibernate gọi trong những thời điểm không trùng với luồng gọi giao diện nghiệp vụ, chẳng hạn lúc flush hoặc snapshot trạng thái.
+However, if `getTotal()` sums a collection, calls a REST API, or reads a file, **do not inadvertently map it to a column with a setter**. A persistent getter can be invoked by Hibernate at times that do not match business API call flows, such as during flush or state snapshotting.
 
-### 4.3. Các tác dụng phụ cần tránh trong getter/setter
+### 4.3. Side Effects to Avoid in Getters/Setters
 
-Ví dụ một getter nhiều side effect:
+Example of a getter with side effects:
 
 ```java
 @Column(name = "visits")
 public int getVisits() {
-    visits++;          // KHÔNG NÊN: getter thay đổi chính trạng thái nó đọc.
+    visits++;          // AVOID: getter mutates the very state it reads.
     return visits;
 }
 ```
 
-Với property access, Hibernate có thể đọc thuộc tính nhiều lần trong vòng đời đối tượng. Mỗi lần gọi getter này đều thay đổi `visits`, tạo kết quả không ổn định, có thể dẫn đến cập nhật không mong muốn. Nếu setter gửi email hoặc ghi log nghiệp vụ, việc hydrate dữ liệu từ DB có thể kích hoạt hành vi ngoài dự tính.
+With property access, Hibernate may read a property multiple times during an object's lifecycle. Every call to this getter mutates `visits`, producing unstable results and potentially triggering unintended updates. If a setter sends an email or logs a business event, hydrating data from the DB can trigger unexpected behavior.
 
-Quy tắc thiết kế:
+Design rules:
 
-- Getter persistent nên **đơn giản, ổn định, không gây side effect**, và trả về trạng thái hiện tại của thuộc tính.
-- Setter persistent nên chủ yếu gán trạng thái với chuyển đổi được hiểu rõ; không tự mở transaction, gọi network hoặc cập nhật aggregate khác một cách bất ngờ.
-- Kiểm tra nghiệp vụ phức tạp nên nằm ở command/service/domain method phù hợp; không phụ thuộc hoàn toàn vào việc ORM có gọi setter hay không.
-- Nếu cần normalize dữ liệu, chọn một điểm xử lý nhất quán; nhớ rằng thay đổi cách setter xử lý có thể ảnh hưởng **cả đường nạp dữ liệu cũ** trong property access.
+- Persistent getters should be **simple, stable, free of side effects**, and return the property's current state.
+- Persistent setters should primarily assign state with well-understood conversions; do not open transactions, make network calls, or unexpectedly update other aggregates.
+- Complex business checks belong in appropriate command/service/domain methods; do not rely entirely on whether the ORM calls a setter.
+- If data normalization is needed, choose one consistent processing point; remember that changing setter behavior can affect **the historical data loading path as well** under property access.
 
-## 5. Đặt annotation đúng nơi: lỗi rất dễ bỏ sót
+## 5. Placing Annotations in the Right Spot: An Easily Missed Bug
 
-Một entity có property truy cập qua getter nhưng lại đặt `@Column` trên field có thể khiến Hibernate dùng tên mặc định, bỏ qua tùy chọn `nullable`, `length` hoặc rơi vào cấu hình không xác định. Ngược lại, với field access, `@Transient` đặt trên getter có thể không ngăn trường tương ứng được persist.
+An entity whose properties are accessed via getters but places `@Column` on a field may cause Hibernate to fall back to default names, ignore `nullable` or `length` options, or enter undefined behavior. Conversely, with field access, `@Transient` placed on a getter may fail to prevent the corresponding field from being persisted.
 
-| Ý định ánh xạ | Nếu `FIELD` | Nếu `PROPERTY` |
+| Mapping intent | If `FIELD` | If `PROPERTY` |
 | --- | --- | --- |
-| Khóa chính | `@Id` trên field | `@Id` trên getter |
-| Cột cơ bản | `@Column` trên field | `@Column` trên getter |
-| Khóa ngoại/entity association | `@ManyToOne`, `@JoinColumn` trên field | Các annotation đó trên getter |
-| Collection association | `@OneToMany`, `@JoinTable` trên field | Trên getter trả về collection |
-| Embedded value | `@Embedded`, `@AttributeOverride` trên field | Trên getter |
-| Optimistic locking | `@Version` trên field | `@Version` trên getter |
-| Enum/converter | `@Enumerated`, `@Convert` trên field | Trên getter |
-| Không persist giá trị | `@Transient` trên field | `@Transient` trên getter |
+| Primary key | `@Id` on field | `@Id` on getter |
+| Basic column | `@Column` on field | `@Column` on getter |
+| Foreign key / entity association | `@ManyToOne`, `@JoinColumn` on field | Those annotations on getter |
+| Collection association | `@OneToMany`, `@JoinTable` on field | On getter returning the collection |
+| Embedded value | `@Embedded`, `@AttributeOverride` on field | On getter |
+| Optimistic locking | `@Version` on field | `@Version` on getter |
+| Enum/converter | `@Enumerated`, `@Convert` on field | On getter |
+| Do not persist value | `@Transient` on field | `@Transient` on getter |
 
-Nếu chọn strategy ở cấp lớp, hãy **đặt nhất quán các annotation quản lý persistence theo strategy đó**. Annotation của thư viện khác như Jackson hoặc Bean Validation có cách nhận diện trường/getter riêng; vị trí chúng xuất hiện không tự đổi access type của JPA.
+Once you select a class-level strategy, **place persistence-management annotations consistently according to that strategy**. Annotations from other libraries such as Jackson or Bean Validation have their own field/getter discovery rules; where they appear does not automatically change JPA's access type.
 
-### 5.1. Ví dụ sai vị trí annotation
+### 5.1. Misplaced Annotation Example
 
 ```java
 @Entity
 public class Customer {
     @Id
-    private Long id;  // FIELD access mặc định
+    private Long id;  // Default FIELD access
 
     @Column(name = "contact_email", nullable = false)
     public String getEmail() {
@@ -285,11 +285,11 @@ public class Customer {
 }
 ```
 
-Ở đây `@Id` đặt trên trường, trong khi `@Column` lại ở getter. Không có `@Access` cho trường hợp ngoại lệ, nên **đừng tin rằng `contact_email` chắc chắn sẽ được dùng**. Sửa bằng một trong hai cách: chuyển `@Column` xuống trường `email`, hoặc chuyển cả cấu hình sang property access đồng bộ với `@Id` trên getter cùng các accessor hợp lệ.
+Here `@Id` is on the field, while `@Column` is on the getter. Without `@Access` for an exception, **do not assume `contact_email` will reliably be used**. Fix in one of two ways: move `@Column` down to the `email` field, or switch the whole configuration to property access consistently with `@Id` on the getter along with valid accessors.
 
-### 5.2. Dữ liệu tính toán không persist
+### 5.2. Non-Persisted Computed Data
 
-Trong field access, một phương thức được đặt tên `getFullName()` **không tự nhiên trở thành một cột** chỉ vì nó giống getter. Nó có thể đơn thuần là phương thức tính toán:
+Under field access, a method named `getFullName()` **does not automatically become a column** just because it looks like a getter. It can simply be a computed method:
 
 ```java
 @Entity
@@ -307,7 +307,7 @@ class Contact {
 }
 ```
 
-`getFullName()` trong ví dụ trên không được Hibernate map thành column theo field access. Trong **property access**, nếu Hibernate coi một getter JavaBeans là thuộc tính cần ánh xạ, muốn loại trừ thì đặt `@Transient` trên **getter**:
+`getFullName()` in the example above is not mapped to a column by Hibernate under field access. Under **property access**, since Hibernate treats a JavaBeans getter as an attribute to map, exclude it by placing `@Transient` on the **getter**:
 
 ```java
 @Transient
@@ -316,13 +316,13 @@ public String getFullName() {
 }
 ```
 
-Không nên nhầm `@Transient` của JPA với từ khóa Java `transient`, hoặc với quy tắc bỏ qua trường của framework serialize JSON. Mỗi cơ chế có mục đích khác nhau; đặt annotation sai vị trí có thể khiến mapping không như dự tính.
+Do not confuse JPA's `@Transient` with Java's `transient` keyword or with JSON serialization library ignore rules. Each mechanism has a distinct purpose; misplacing annotations can produce unintended mappings.
 
-## 6. Pha trộn hai chiến lược một cách có chủ đích bằng `@Access`
+## 6. Intentionally Mixing Both Strategies with `@Access`
 
-Không bắt buộc toàn bộ entity phải dùng cùng một cách truy cập nếu có lý do chính đáng. JPA hỗ trợ **explicit access override** cho từng thuộc tính. Tuy vậy đây là cơ chế nên sử dụng thận trọng vì một giá trị có thể vô tình được map hai lần nếu vừa có field vừa có getter cùng tên.
+An entire entity does not have to use the same access mode if there is a valid reason. JPA supports **explicit access overrides** per attribute. However, use this mechanism cautiously because a value can accidentally be mapped twice if both a field and a getter share the same name.
 
-### 6.1. Class dùng field access; một attribute dùng property access
+### 6.1. Class Uses Field Access; One Attribute Uses Property Access
 
 ```java
 import jakarta.persistence.Access;
@@ -342,7 +342,7 @@ public class Subscriber {
     @Column(name = "login_name")
     private String loginName;
 
-    // Không map trường này theo FIELD access mặc định.
+    // Do not map this field under default FIELD access.
     @Transient
     private String normalizedLogin;
 
@@ -361,24 +361,24 @@ public class Subscriber {
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-1. `id` và `loginName` được persist bằng **field access**.
-2. Trường lưu dữ liệu `normalizedLogin` được đánh dấu `@Transient` để tránh bị map như một trường persistent theo default field access.
-3. Getter `getNormalizedLogin()` có `@Access(PROPERTY)` và `@Column`: Hibernate coi **property** này là thuộc tính persistent và dùng accessor tương ứng.
-4. Getter và setter phải đại diện cho **một nguồn trạng thái nhất quán**. Không nên viết getter liên tục tính lại từ `loginName` trong khi setter ghi vào một biến khác mà Hibernate không dùng tới, vì có thể làm giá trị hydrate khác giá trị flush.
+1. `id` and `loginName` are persisted via **field access**.
+2. The backing field `normalizedLogin` is marked `@Transient` to avoid being mapped as a persistent field under default field access.
+3. Getter `getNormalizedLogin()` has `@Access(PROPERTY)` and `@Column`: Hibernate treats this **property** as persistent and uses its accessors.
+4. The getter and setter must represent **one consistent source of state**. Do not write a getter that continuously recomputes from `loginName` while the setter writes to another variable unused by Hibernate, as hydrated values may diverge from flushed values.
 
-`normalizedLogin` ở đây được lưu trong cột riêng để minh họa cách override kỹ thuật. Trong thiết kế nghiệp vụ thật, nếu giá trị luôn có thể tính lại từ `loginName`, cần cân nhắc **không persist dữ liệu dẫn xuất** để tránh mất nhất quán; nếu cần cột normalized để lập chỉ mục/tìm kiếm thì quy tắc duy trì hai cột phải rõ ràng.
+`normalizedLogin` is stored in a separate column here to illustrate the technical override. In real business designs, if a value can always be recomputed from `loginName`, consider **not persisting derived data** to avoid inconsistency; if a normalized column is needed for indexing/searching, the rule maintaining both columns must be explicit.
 
-### 6.2. Khi nào nên tránh mixed access?
+### 6.2. When Should Mixed Access Be Avoided?
 
-Tránh dùng mixed access chỉ vì muốn đặt annotation “cho tiện” hoặc do copy/paste từ một entity khác. Mỗi lần override sẽ làm tăng số quy tắc người đọc phải ghi nhớ khi xem mapping. Nếu phần lớn thuộc tính đều cần property access, có thể chọn property access cho cả lớp và chỉ override trường thật sự đặc biệt, hoặc ngược lại.
+Avoid mixed access merely for "convenience" in annotation placement or from copy-pasting from another entity. Every override adds another rule readers must keep in mind when inspecting the mapping. If most attributes require property access, consider choosing property access for the entire class and overriding only truly special fields, or vice versa.
 
-**Không gắn đồng thời `@Id`/`@Column` trên cả field và getter của cùng một persistent attribute** với hy vọng Hibernate tự hợp nhất chúng. Điều đó dễ gây trùng mapping, duplicate column hoặc lỗi boot. Muốn một attribute chuyển strategy, hãy thiết kế một đường ánh xạ duy nhất và khai báo `@Access` minh bạch.
+**Never place `@Id`/`@Column` simultaneously on both the field and the getter of the same persistent attribute** hoping Hibernate will merge them automatically. That easily leads to duplicate mapping, duplicate column errors, or boot failures. To switch an attribute's strategy, design a single mapping path and declare `@Access` transparently.
 
-## 7. Ánh xạ kế thừa: entity và `@MappedSuperclass`
+## 7. Inheritance Mapping: Entities and `@MappedSuperclass`
 
-Access strategy liên quan đến cả **hierarchy**, không chỉ riêng một file Java. Giả sử khóa chính được đặt trong mapped superclass:
+The access strategy applies across the **hierarchy**, not just a single Java file. Suppose the primary key is placed in a mapped superclass:
 
 ```java
 import jakarta.persistence.Access;
@@ -409,21 +409,21 @@ public class Invoice extends BaseEntity {
 }
 ```
 
-Ở đây các trường persistent được khai báo nhất quán theo field access. Annotation trên `BaseEntity.id` tham gia metadata của `Invoice` vì mapped superclass đóng góp mapping cho các entity con.
+Here persistent fields are declared consistently with field access. The annotation on `BaseEntity.id` participates in `Invoice`'s metadata because a mapped superclass contributes mappings to its child entities.
 
-Nếu refactor subclass để chuyển `@Column` lên `getInvoiceNo()` nhưng không khai báo `@Access(PROPERTY)` cho property đó, ta đã tạo ra cấu hình trộn không rõ ràng. Trong hierarchy lớn, nên chọn và ghi rõ một convention ngay ở lớp nền (và ở lớp con khi cần), nhất là khi nhiều nhóm cùng đóng góp entity.
+If you refactor the subclass to move `@Column` onto `getInvoiceNo()` without declaring `@Access(PROPERTY)` for that property, you create an ambiguous mixed configuration. In large hierarchies, choose and explicitly document a convention at the base class (and subclasses where needed), especially when multiple teams contribute entities.
 
-**Đừng di chuyển `@Id` từ trường sang getter chỉ để đổi style code.** Việc đó có thể đổi chiến lược truy cập suy ra của cả hierarchy và ảnh hưởng các mapping khác. Khi thay access strategy, cần kiểm tra toàn bộ entity liên quan, mapped superclass, embeddable và annotation kế thừa.
+**Do not move `@Id` from a field to a getter just to change coding style.** Doing so can change the inferred access strategy of the entire hierarchy and affect other mappings. When changing access strategy, audit all related entities, mapped superclasses, embeddables, and inherited annotations.
 
-### 7.1. Entity inheritance khác Java getter override
+### 7.1. Entity Inheritance Differs from Java Getter Overriding
 
-Một subclass có thể override getter nhằm sửa hành vi Java; điều đó không bảo đảm JPA tự hiểu ý định mapping như lập trình viên. Ví dụ getter bị override và có thêm annotation ở subclass có thể tạo xung đột với mapping có sẵn ở superclass. Nên dùng các annotation override theo mục đích (`@AttributeOverride`, `@AssociationOverride` trong phạm vi phù hợp) hoặc explicit access override, thay vì dựa vào việc override phương thức như một cơ chế cấu hình mapping ngầm.
+A subclass may override a getter to customize Java behavior; that does not guarantee JPA automatically interprets mapping intent the same way. For instance, an overridden getter with additional annotations in a subclass can conflict with existing mappings in the superclass. Use dedicated override annotations (`@AttributeOverride`, `@AssociationOverride` in the appropriate scope) or explicit access overrides instead of relying on method overriding as an implicit mapping configuration mechanism.
 
-## 8. `@Embeddable` và access type của lớp chứa
+## 8. `@Embeddable` and the Owning Class's Access Type
 
-Một embeddable thường dùng để đóng gói các thuộc tính của value object. Theo quy tắc mặc định của JPA, **access type của embeddable được xác định theo entity mà nó được nhúng vào**, trừ khi embeddable chỉ định `@Access` rõ ràng.
+An embeddable typically encapsulates the attributes of a value object. Under JPA default rules, **the access type of an embeddable is determined by the entity into which it is embedded**, unless the embeddable specifies `@Access` explicitly.
 
-Ví dụ value object có field access tường minh:
+Example of a value object with explicit field access:
 
 ```java
 import jakarta.persistence.Access;
@@ -481,79 +481,79 @@ public class Shipment {
 }
 ```
 
-Ở đây `Shipment` dùng property access để đọc/ghi **thuộc tính `address`**, còn `PostalAddress` tự chỉ định field access cho **các thành phần bên trong**. Chúng là hai phạm vi ánh xạ khác nhau. Việc nhúng embeddable không có nghĩa setter từng trường của embeddable sẽ được gọi khi entity chứa nó dùng property access.
+Here `Shipment` uses property access to read/write **the `address` attribute**, while `PostalAddress` explicitly specifies field access for **its internal components**. These are two separate mapping scopes. Embedding an embeddable does not mean setters on each field of the embeddable will be called when the owning entity uses property access.
 
-Nếu không đặt `@Access` trên `PostalAddress`, default access cần xét theo ngữ cảnh owner. Với một embeddable được tái sử dụng ở nhiều nơi có access strategy khác nhau, khai báo `@Access` tường minh trên embeddable giúp tránh kết quả phụ thuộc vị trí nhúng. Khi dùng `@AttributeOverride` để đổi tên cột, annotation override đặt đúng trên thuộc tính nhúng theo strategy của entity chứa.
+If `@Access` is omitted on `PostalAddress`, default access must be evaluated in the owner's context. For an embeddable reused across owners with different access strategies, declaring explicit `@Access` on the embeddable prevents behavior from depending on where it is embedded. When using `@AttributeOverride` to rename columns, place the override annotation on the embedded attribute according to the owning entity's strategy.
 
-## 9. Access strategy trong vòng đời entity
+## 9. Access Strategy in the Entity Lifecycle
 
-### 9.1. Nạp dữ liệu với `find()`
+### 9.1. Loading Data with `find()`
 
-Khi ứng dụng gọi:
+When the application calls:
 
 ```java
 Account account = entityManager.find(Account.class, 100L);
 ```
 
-Hibernate dựa trên entity mapping để biết phải lấy những cột nào. Khi dữ liệu đã có, nó khởi tạo đối tượng và gán trạng thái theo access strategy:
+Hibernate uses the entity mapping to know which columns to fetch. Once data arrives, it instantiates the object and populates state according to the access strategy:
 
-- Với `Account` field access: Hibernate đưa ID, email và display name vào **trường persistent**. `changeEmail()` và `rename()` không phải một phần bắt buộc của quá trình này.
-- Với `Book` property access: Hibernate có thể sử dụng các **setter JavaBeans** để đưa giá trị nạp được vào property; đây là lý do setter cần có semantics phù hợp với hydration.
+- With field-access `Account`: Hibernate populates ID, email, and display name into the **persistent fields**. `changeEmail()` and `rename()` are not a required part of this process.
+- With property-access `Book`: Hibernate may invoke **JavaBeans setters** to populate loaded values into properties; this is why setters need semantics suitable for hydration.
 
-Không nên dựa vào constructor nghiệp vụ có tham số để Hibernate tạo entity. JPA cần constructor không tham số phù hợp, và code chỉ chạy trong constructor nghiệp vụ không nhất thiết chạy khi ORM dựng lại entity từ database.
+Do not rely on parameterized business constructors for Hibernate entity instantiation. JPA requires a suitable no-argument constructor, and code that only runs in a business constructor will not necessarily run when the ORM reconstructs the entity from the database.
 
-### 9.2. Thay đổi và dirty checking
+### 9.2. Mutations and Dirty Checking
 
-Ví dụ `Account` dùng field access:
+Example of `Account` using field access:
 
 ```java
 Account account = entityManager.find(Account.class, 100L);
 account.changeEmail("new@example.com");
-// Trong transaction, Hibernate có thể phát hiện trạng thái đã đổi
-// và sinh UPDATE vào thời điểm flush/commit.
+// Within a transaction, Hibernate can detect the changed state
+// and emit an UPDATE at flush/commit time.
 ```
 
-Với property access, Hibernate có thể đọc trạng thái qua getter để phục vụ dirty checking. Khi bật các cơ chế **bytecode enhancement**, Hibernate có thể sử dụng chiến lược theo dõi thay đổi khác để tối ưu; điều đó không làm quy tắc mapping field/property biến mất. Cách Hibernate phát hiện thay đổi còn phụ thuộc basic type, mutability, collection tracking và runtime configuration.
+With property access, Hibernate may read state via getters for dirty checking. When **bytecode enhancement** mechanisms are enabled, Hibernate may use alternative change-tracking strategies for optimization; that does not erase the field/property mapping rules. How Hibernate detects changes also depends on basic types, mutability, collection tracking, and runtime configuration.
 
-**Setter không phải nút bấm gửi SQL.** Việc gọi `setIsbn()` không tự tạo `UPDATE` ngay tại thời điểm đó. Trong persistence context đang managed, Hibernate đồng bộ thay đổi khi flush theo chính sách áp dụng. Entity đã detached thì gọi setter đơn thuần không tự ghi database.
+**A setter is not a button that immediately fires SQL.** Calling `setIsbn()` does not issue an `UPDATE` at that exact moment. Inside a managed persistence context, Hibernate synchronizes changes at flush time according to the active policy. On a detached entity, merely calling a setter does not write to the database.
 
-### 9.3. Persist và giá trị do database sinh
+### 9.3. Persist and Database-Generated Values
 
-Với `@GeneratedValue`, Hibernate phải đưa ID được database hoặc generator tạo vào trạng thái entity theo strategy đã chọn. Vì vậy field access có thể hoạt động dù không có public setter cho `id`; property access thì cần một setter phù hợp để provider gán lại giá trị định danh.
+With `@GeneratedValue`, Hibernate must place the ID generated by the database or generator into entity state according to the selected strategy. Consequently, field access can work even without a public setter for `id`; property access requires a suitable setter so the provider can assign the identifier back.
 
-Chọn access strategy không thay đổi `GenerationType.IDENTITY` thành `SEQUENCE` hoặc làm DB tự hỗ trợ kiểu ID khác. Đó là những quyết định mapping/generator và dialect riêng.
+Choosing an access strategy does not turn `GenerationType.IDENTITY` into `SEQUENCE` or make the DB support a different ID style. Those are separate mapping/generator and dialect decisions.
 
-## 10. Lazy loading, proxy và bytecode enhancement
+## 10. Lazy Loading, Proxies, and Bytecode Enhancement
 
-Một số hiểu lầm xuất hiện vì cả access strategy lẫn lazy loading đều có thể liên quan tới getter hoặc bytecode:
+Some misconceptions arise because both access strategies and lazy loading can involve getters or bytecode:
 
-| Khái niệm | Câu hỏi cần trả lời | Không nên suy ra |
+| Concept | Question it answers | What should not be inferred |
 | --- | --- | --- |
-| `FIELD` / `PROPERTY` | Hibernate tiếp cận thuộc tính persistent theo trường hay getter/setter? | Field access không mặc định eager hoặc lazy. |
-| `FetchType.LAZY` / `EAGER` | Khi nào cần tải dữ liệu liên quan? | Property access không có nghĩa Hibernate luôn gọi DB trong getter. |
-| Proxy | Khi nào Hibernate cần khởi tạo đại diện của một entity? | Có getter không nghĩa mọi lời gọi getter đều khởi tạo mọi association. |
-| Bytecode enhancement | ORM bổ sung khả năng theo dõi/truy cập trạng thái vào bytecode ra sao? | Bật enhancement không làm việc chia sẻ entity/session đa luồng an toàn. |
-| Dirty checking | Thay đổi managed state nào phải ghi xuống DB? | Không phải mọi lần gọi setter đều phát SQL ngay. |
+| `FIELD` / `PROPERTY` | Does Hibernate access persistent attributes via fields or getters/setters? | Field access does not default to eager or lazy. |
+| `FetchType.LAZY` / `EAGER` | When should related data be loaded? | Property access does not mean Hibernate always queries the DB inside a getter. |
+| Proxy | When does Hibernate need to initialize a stand-in for an entity? | Having getters does not mean every getter call initializes every association. |
+| Bytecode enhancement | How does the ORM add state-tracking/access capabilities to bytecode? | Enabling enhancement does not make sharing entities/sessions across threads safe. |
+| Dirty checking | Which managed state changes must be written to the DB? | Not every setter call immediately issues SQL. |
 
-Ví dụ một quan hệ:
+Example of an association:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 @JoinColumn(name = "customer_id")
-private Customer customer; // Một field trong entity FIELD access.
+private Customer customer; // A field in a FIELD-access entity.
 ```
 
-Hibernate có thể giữ proxy hoặc cơ chế lazy loading phù hợp cho `customer`, dù mapping annotation nằm trên field. Khi mã ứng dụng gọi `order.getCustomer().getName()`, hành vi khởi tạo phụ thuộc trạng thái đã tải, loại association, proxy/enhancement và persistence context còn khả dụng. **Không nên chọn property access chỉ để “bật lazy loading”**, cũng không nên chọn field access để né `LazyInitializationException`.
+Hibernate can hold a proxy or appropriate lazy loading mechanism for `customer`, even though the mapping annotation is on the field. When application code calls `order.getCustomer().getName()`, initialization behavior depends on loaded state, association type, proxy/enhancement, and whether the persistence context is still available. **Do not choose property access just to "enable lazy loading"**, and do not choose field access to avoid `LazyInitializationException`.
 
-Basic attribute lazy loading (`@Basic(fetch = FetchType.LAZY)`) có những điều kiện hỗ trợ riêng; với Hibernate, việc lazy load những field cơ bản thường cần bytecode enhancement phù hợp. Lựa chọn `@Access(FIELD)` đơn thuần không bảo đảm một basic attribute sẽ được nạp trễ.
+Basic attribute lazy loading (`@Basic(fetch = FetchType.LAZY)`) has its own support prerequisites; in Hibernate, lazily loading basic fields usually requires appropriate bytecode enhancement. Simply choosing `@Access(FIELD)` does not guarantee a basic attribute will be lazily loaded.
 
-## 11. Invariant nghiệp vụ và tính đóng gói
+## 11. Business Invariants and Encapsulation
 
-Đây là tình huống thiết kế quan trọng nhất khi lựa chọn cách truy cập.
+This is the most important design consideration when selecting an access mode.
 
-### 11.1. Field access và hành vi domain
+### 11.1. Field Access and Domain Behavior
 
-Giả sử nghiệp vụ cấm chuyển đơn hàng đã hủy trở lại trạng thái thanh toán. Entity có thể không cho phép application gọi setter tự do:
+Suppose business rules forbid transitioning a cancelled order back to paid status. The entity can prevent application code from calling arbitrary setters:
 
 ```java
 @Entity
@@ -579,25 +579,25 @@ public class PurchaseOrder {
 enum OrderStatus { NEW, PAID, CANCELLED }
 ```
 
-Với field access, code nghiệp vụ đi qua `markPaid()` để kiểm soát chuyển trạng thái. Hibernate có thể nạp trạng thái `CANCELLED` từ database mà không cần gọi `markPaid()`, điều này là hợp lý vì **khôi phục trạng thái đã lưu** khác với **thực thi một command nghiệp vụ mới**.
+With field access, business code goes through `markPaid()` to control state transitions. Hibernate can load `CANCELLED` state from the database without calling `markPaid()`, which makes sense because **restoring persisted state** is different from **executing a new business command**.
 
-Tuy nhiên nếu database chứa dữ liệu sai, ORM vẫn có thể dựng entity từ những trường sai đó. Cần phối hợp database constraints, input validation, migration và cách bảo vệ truy cập trạng thái trong mã ứng dụng.
+However, if the database holds invalid data, the ORM can still construct an entity from those invalid fields. Database constraints, input validation, migrations, and application-level state access controls must work together.
 
-### 11.2. Property access và validation trong setter
+### 11.2. Property Access and Validation in Setters
 
-Với property access, một setter kiểm tra trạng thái rất chặt có thể bị Hibernate gọi khi hydrate. Ví dụ `setStatus(PAID)` chỉ cho phép khi trạng thái hiện tại là `NEW` có thể thất bại khi Hibernate nạp một bản ghi `PAID` mới, vì đối tượng ban đầu chưa có `NEW`. Do đó không nên biến setter JPA thành một state machine hoàn chỉnh nếu setter còn phải phục vụ persistence.
+With property access, a setter that strictly validates state transitions may be invoked by Hibernate during hydration. For example, `setStatus(PAID)` allowing execution only when the current status is `NEW` can fail when Hibernate loads an existing `PAID` record, because the fresh object does not yet have `NEW`. Therefore, do not turn a JPA setter into a full state machine if that setter also serves persistence.
 
-Cách làm phổ biến là giữ setter phù hợp với việc phục hồi state và đặt kiểm tra chuyển trạng thái vào phương thức nghiệp vụ có tên rõ ràng (`markPaid()`, `cancel()`). Nếu bất biến cần được bảo đảm ngay khi đọc dữ liệu, có thể áp dụng kiểm tra nhất quán trong một tầng phù hợp với lifecycle hoặc database constraints, đồng thời tính đến dữ liệu cũ.
+A common approach is to keep setters suitable for state restoration and place transition checks in clearly named business methods (`markPaid()`, `cancel()`). If an invariant must be verified upon reading data, consistency checks can be applied in a layer aligned with the lifecycle or database constraints, accounting for legacy data.
 
-### 11.3. Annotation Bean Validation ở đâu?
+### 11.3. Where Do Bean Validation Annotations Go?
 
-`@NotNull`, `@Size`, `@Email` của Jakarta Bean Validation có thể đặt trên field hoặc getter tùy chiến lược validation của ứng dụng. Vị trí những annotation này **không tự quyết định access strategy của JPA**. Nếu đặt cùng ràng buộc lên cả field và getter, hệ thống validation có thể đánh giá lặp lại. Điều quan trọng là thống nhất quy ước validate và xác định validation được gọi lúc nào, thay vì mặc định Hibernate setter tự thực hiện tất cả kiểm tra nghiệp vụ.
+Jakarta Bean Validation annotations like `@NotNull`, `@Size`, and `@Email` can be placed on fields or getters depending on the application's validation strategy. The placement of these annotations **does not automatically determine JPA's access strategy**. Placing the same constraint on both field and getter may cause the validation engine to evaluate it twice. What matters is standardizing the validation convention and knowing when validation runs, rather than assuming Hibernate setters enforce all business checks automatically.
 
-## 12. Sửa entity cũ: thay chiến lược có thể gây thay đổi hành vi
+## 12. Modifying Existing Entities: Switching Strategies Can Alter Behavior
 
-Một refactor trông như chỉ đổi vị trí annotation thực chất có thể ảnh hưởng cả quá trình đọc và ghi entity.
+A refactor that looks like merely moving annotations can actually affect both entity reads and writes.
 
-**Trước:** `@Id` và `@Column` nằm trên field; getter có logic định dạng dữ liệu cho UI.
+**Before:** `@Id` and `@Column` are on fields; the getter contains formatting logic for the UI.
 
 ```java
 @Column(name = "phone_number")
@@ -608,24 +608,24 @@ public String getPhone() {
 }
 ```
 
-Nếu chuyển sang property access và gắn `@Column` lên getter này, Hibernate có thể đọc **giá trị đã trim hoặc chuỗi rỗng** thay cho state gốc. Những giá trị `null`, khoảng trắng và dữ liệu cũ có thể được xử lý khác trước, kể cả khi tên cột `phone_number` không đổi.
+If you switch to property access and move `@Column` onto this getter, Hibernate may read the **trimmed value or empty string** instead of the original state. `null` values, whitespace, and legacy data may be handled differently than before, even if the `phone_number` column name does not change.
 
-**Trước:** property access dùng `setPrice()` để chuẩn hóa `BigDecimal`; **sau:** field access làm ORM bỏ qua setter khi hydrate. Một số quy tắc chuẩn hóa trước đây chỉ tồn tại trong setter có thể không còn tác dụng ở đường đọc.
+**Before:** property access uses `setPrice()` to normalize a `BigDecimal`; **after:** field access causes the ORM to bypass the setter during hydration. Normalization rules that previously existed only in the setter may no longer take effect on the read path.
 
-Khi đổi chiến lược ở entity đang dùng trong sản xuất, cần xem xét:
+When changing strategy on an entity already in production, review:
 
-1. **Metadata:** vị trí `@Id`, `@Column`, `@Version`, associations, converter và `@Transient` của từng thuộc tính.
-2. **Đường đọc/ghi:** getter có chuyển đổi dữ liệu không? Setter có side effect hoặc validation không? Hàm nào chỉ nên phục vụ application?
-3. **Kế thừa/embeddable:** các lớp nền và value object có nhận default access mới không?
-4. **SQL/schema:** tên cột, tính nullable, uniqueness hoặc converter có đổi do annotation bị di chuyển/sót hay không?
-5. **Dữ liệu hiện có:** có giá trị cũ nào trước đây được accessor sửa/chuẩn hóa khi tải mà giờ không còn không?
-6. **Serialization/framework khác:** Jackson, mapper, Bean Validation, Lombok vẫn có quy tắc riêng; việc đổi JPA access không đồng nhất chúng.
+1. **Metadata:** placement of `@Id`, `@Column`, `@Version`, associations, converters, and `@Transient` for each attribute.
+2. **Read/write paths:** do getters transform data? Do setters have side effects or validation? Which methods should serve only the application?
+3. **Inheritance/embeddables:** will base classes and value objects receive a new default access mode?
+4. **SQL/schema:** do column names, nullability, uniqueness, or converters change because annotations were moved or missed?
+5. **Existing data:** were any legacy values previously fixed/normalized by accessors during loading that no longer will be?
+6. **Serialization/other frameworks:** Jackson, mappers, Bean Validation, and Lombok still follow their own rules; changing JPA access does not unify them.
 
-Không phải cứ đổi `FIELD` sang `PROPERTY` là database phải migration. Nếu mapping và biểu diễn dữ liệu thực sự tương đương, schema có thể không đổi. Nhưng nếu annotation bị đặt sai nơi hoặc getter/setter đổi nghĩa, SQL hay dữ liệu có thể thay đổi âm thầm.
+Switching `FIELD` to `PROPERTY` does not automatically require a database migration. If the mapping and data representation remain truly equivalent, the schema can stay unchanged. However, if annotations are misplaced or getters/setters alter semantics, SQL or data can change silently.
 
-## 13. Lombok, generated accessor và các kiểu Java đặc biệt
+## 13. Lombok, Generated Accessors, and Special Java Types
 
-### 13.1. Lombok không quyết định access type
+### 13.1. Lombok Does Not Determine Access Type
 
 ```java
 @Getter
@@ -639,63 +639,63 @@ class WarehouseItem {
 }
 ```
 
-Trong ví dụ giả định có Lombok trên classpath, `@Getter` chỉ sinh getter lúc biên dịch; Hibernate vẫn map các **field** do `@Access(FIELD)`. Không bắt buộc thêm `@Setter` lên toàn bộ entity để Hibernate cập nhật dữ liệu.
+In this example assuming Lombok is on the classpath, `@Getter` only generates getters at compile time; Hibernate still maps **fields** due to `@Access(FIELD)`. Adding `@Setter` across the entire entity is not required for Hibernate to update data.
 
-Nếu lựa chọn property access và Lombok sinh getter/setter, cần chú ý **annotation thực tế xuất hiện trên getter ở bytecode**. Đặt `@Column` trên field vì dễ viết không tự đảm bảo nó sẽ xuất hiện trên getter. Lombok có thể cung cấp cách chỉ định annotation trên method được sinh; nên kiểm soát rõ ràng thay vì đoán.
+If property access is chosen and Lombok generates getters/setters, pay attention to **which annotations actually appear on the getters in bytecode**. Putting `@Column` on a field for convenience does not automatically guarantee it appears on the generated getter. Lombok may provide ways to copy annotations to generated methods; control this explicitly rather than guessing.
 
-`@Data` trên entity còn tạo `equals()`, `hashCode()` và `toString()` dựa trên nhiều trường. Điều này có thể khiến việc log/so sánh làm truy cập lazy association, gặp vòng lặp quan hệ hoặc thay đổi hash của entity có generated ID. Đây là vấn đề thiết kế entity khác với access strategy, nhưng thường xuất hiện đồng thời khi quá phụ thuộc vào generated getter/setter.
+`@Data` on an entity also generates `equals()`, `hashCode()`, and `toString()` using multiple fields. This can cause logging or comparisons to trigger lazy associations, encounter relationship cycles, or change the hash of an entity with a generated ID. That is a different entity design concern from access strategy, though it frequently appears alongside over-reliance on generated getters/setters.
 
-### 13.2. Entity kiểu record, field `final` và API bất biến
+### 13.2. Record Entities, `final` Fields, and Immutable APIs
 
-Java record có accessor dạng `id()`, `name()` khác với getter JavaBeans `getId()`, `getName()`. Record còn có thành phần `final` và không cung cấp constructor không tham số chuẩn cho JPA entity. Vì thế **không nên xem Java record là một JPA entity di động chỉ bằng việc chọn property access**. Record thường phù hợp hơn với DTO/projection; khả năng dùng record cho embeddable hoặc các ánh xạ khác phụ thuộc Hibernate version và cách mapping cụ thể.
+Java records have accessors like `id()` and `name()` rather than JavaBeans getters `getId()` and `getName()`. Records also have `final` components and lack a standard no-argument constructor for JPA entities. Therefore, **do not treat a Java record as a portable JPA entity simply by choosing property access**. Records generally fit DTOs/projections better; support for records as embeddables or other mappings depends on the Hibernate version and specific mapping.
 
-Tương tự, một entity với mọi trường persistent đều `final` hoặc chỉ có constructor chứa toàn bộ thuộc tính không mặc nhiên tương thích với các yêu cầu instantiate/hydrate/proxy của JPA/Hibernate. Nếu muốn bất biến ở mức API, có thể dùng field access với các phương thức nghiệp vụ hạn chế, nhưng phải duy trì yêu cầu constructor và mapping khả dụng.
+Similarly, an entity where every persistent field is `final` or that only has an all-arguments constructor is not automatically compatible with JPA/Hibernate instantiation, hydration, and proxying requirements. If API-level immutability is desired, field access with restricted business methods can be used while maintaining compliant constructors and mappings.
 
-### 13.3. Method mang dữ liệu nhưng không phải JavaBeans property
+### 13.3. Data-Returning Methods That Are Not JavaBeans Properties
 
-Trong property access, tên method và cặp getter/setter rất quan trọng. Ví dụ `email()` của record, `fetchEmail()` hay `readEmail()` **không mặc nhiên** là getter chuẩn `getEmail()`. Nếu mục tiêu là property access JPA di động, nên theo JavaBeans convention và đặt annotation trực tiếp trên getter tương ứng.
+Under property access, method names and getter/setter pairs matter greatly. For instance, a record's `email()`, `fetchEmail()`, or `readEmail()` are **not automatically** standard `getEmail()` getters. If portable JPA property access is the goal, follow JavaBeans conventions and place annotations directly on the matching getters.
 
-## 14. So sánh hai chiến lược để chọn cho dự án
+## 14. Comparing Both Strategies to Choose for Your Project
 
-| Tiêu chí | `FIELD` | `PROPERTY` |
+| Criterion | `FIELD` | `PROPERTY` |
 | --- | --- | --- |
-| Hibernate đọc/ghi giá trị persistent | Trường Java | Getter và setter JavaBeans |
-| Vị trí annotation mapping mặc định | Trường | Getter |
-| Có cần public setter cho mỗi thuộc tính? | Không | Cần setter phù hợp với chuẩn/khả năng provider; có thể `protected` |
-| Phù hợp entity có API nghiệp vụ chặt | Thường thuận tiện | Cần thiết kế setter cẩn thận |
-| Getter có tính toán/side effect | Thường không bị ORM gọi chỉ để map trường | Có thể ảnh hưởng persistence khi getter là property được map |
-| Constructor không tham số JPA | Vẫn cần | Vẫn cần |
-| Có quyết định lazy/eager? | Không | Không |
-| Có làm entity thread-safe? | Không | Không |
-| Có đổi SQL/schema khi cùng metadata? | Về nguyên tắc không | Về nguyên tắc không |
-| Khi nên chọn | Muốn giữ trạng thái đóng gói và domain method kiểm soát thay đổi | Mô hình chủ động dựa trên JavaBeans accessor hoặc có lý do rõ ràng để dùng accessor |
+| How Hibernate reads/writes persistent values | Java fields | JavaBeans getters and setters |
+| Default mapping annotation location | Field | Getter |
+| Need public setters for every attribute? | No | Need setters compliant with spec/provider capabilities; can be `protected` |
+| Suits entities with strict business APIs | Usually convenient | Requires careful setter design |
+| Getters with computation/side effects | Typically not called by ORM just to map fields | Can affect persistence if the getter is a mapped property |
+| JPA no-arg constructor | Still required | Still required |
+| Determines lazy/eager? | No | No |
+| Makes entities thread-safe? | No | No |
+| Changes SQL/schema given identical metadata? | In principle no | In principle no |
+| When to choose | Want encapsulated state and domain methods controlling mutations | Model intentionally built around JavaBeans accessors or clear reason to use accessors |
 
-**Gợi ý mặc định:** đối với entity mới theo hướng domain model, field access thường dễ duy trì tính đóng gói và tránh side effect khi ORM hydrate. Property access hoàn toàn hợp lệ nếu codebase có convention nhất quán và accessor được thiết kế thích hợp. Hai cách đều dùng được với Hibernate; lựa chọn tốt nhất là cách cả nhóm có thể **áp dụng nhất quán và hiểu rõ hệ quả**.
+**Default recommendation:** for new domain-oriented entities, field access usually makes it easier to preserve encapsulation and avoid side effects during ORM hydration. Property access is completely valid if the codebase has a consistent convention and accessors are properly designed. Both work with Hibernate; the best choice is the one the whole team can **apply consistently while understanding its implications**.
 
-### 14.1. Câu hỏi quyết định nhanh
+### 14.1. Quick Decision Questions
 
-1. Entity có cần che giấu setter để áp dụng business command thay vì `setX()` tùy ý? **Nghiêng về `FIELD`.**
-2. Model đã là JavaBeans với getter/setter đơn giản, đồng nhất và muốn ORM đi qua chúng? **Có thể chọn `PROPERTY`.**
-3. Annotation đang phân tán giữa field và getter? **Chọn lại một strategy cấp lớp và sắp xếp nhất quán**, hoặc chỉ rõ từng override bằng `@Access`.
-4. Mapped superclass, embeddable có mapping được tái sử dụng? **Xác định access strategy ở phạm vi phù hợp**, tránh phụ thuộc ngầm vào từng owner.
-5. Property có dữ liệu tính toán, gọi network hoặc side effect? **Đừng map getter đó một cách vô tình**; dùng `@Transient`, DTO hoặc mapping tường minh theo đúng mục đích.
-6. Muốn bật lazy, giải quyết `LazyInitializationException` hay tăng concurrency? **Đừng xem access strategy là công cụ chính**; những vấn đề đó thuộc fetch plan, persistence context, transaction và concurrency design.
+1. Does the entity need to hide setters to enforce business commands rather than arbitrary `setX()` calls? **Lean toward `FIELD`.**
+2. Is the model already JavaBeans with simple, uniform getters/setters and you want ORM traffic going through them? **`PROPERTY` can be chosen.**
+3. Are annotations scattered across fields and getters? **Pick one class-level strategy and align consistently**, or mark specific overrides with `@Access`.
+4. Are mapped superclasses or embeddables reused across mappings? **Specify the access strategy at the appropriate scope**, avoiding implicit dependence on each owner.
+5. Does a property hold computed data, make network calls, or have side effects? **Do not map that getter accidentally**; use `@Transient`, a DTO, or an explicit mapping matching the intent.
+6. Want to enable lazy loading, fix `LazyInitializationException`, or improve concurrency? **Do not treat access strategy as the primary tool**; those belong to fetch plans, persistence contexts, transactions, and concurrency design.
 
-## 15. Các lỗi thực tế và hướng tìm nguyên nhân
+## 15. Real-World Errors and Troubleshooting Paths
 
-| Biểu hiện | Nguyên nhân có thể xảy ra | Cách tiếp cận |
+| Symptom | Possible cause | Approach |
 | --- | --- | --- |
-| `@Column(name = "...")` có vẻ bị bỏ qua | Mapping dùng field access nhưng annotation ở getter, hoặc ngược lại | Xem `@Access`, vị trí `@Id`, vị trí annotation của thuộc tính đó. |
-| Hibernate báo duplicate mapping/duplicate column | Cả field và getter cùng bị ánh xạ như hai attribute | Bỏ mapping trùng; dùng một chiến lược hoặc explicit override kèm loại trừ backing field đúng cách. |
-| Getter bị gọi nhiều lần trong lúc flush | Entity dùng property access; Hibernate đọc trạng thái qua accessor | Loại side effect khỏi getter; tách property tính toán ra khỏi persistent property. |
-| Setter phát sinh exception khi load entity | Property access đi qua validation/state transition chỉ dành cho command nghiệp vụ | Tách setter phục hồi trạng thái và phương thức nghiệp vụ, xác định invariant đúng lớp. |
-| Getter tính toán bị persist không mong muốn | Getter JavaBeans thuộc property access nhưng chưa `@Transient` | Đặt `@Transient` trên getter hoặc chuyển thiết kế sang field access có chủ đích. |
-| Trường `private` không có setter nhưng vẫn được lưu | Đó là hành vi mong đợi của `FIELD` | Không cần thêm setter công khai chỉ để chiều Hibernate. |
-| Đổi vị trí `@Id` khiến mapping khác trước | Default access type bị suy ra lại trong hierarchy | Khai báo `@Access` tường minh và rà lại mapping của lớp nền/lớp con. |
-| Không thể nạp entity chỉ có constructor tham số | Entity không đáp ứng yêu cầu khởi tạo của JPA/Hibernate | Bổ sung constructor không tham số phù hợp và xem lại các field final/thiết kế immutable. |
-| `LazyInitializationException` khi gọi getter | Association chưa tải và persistence context không còn phù hợp | Chỉnh transaction boundary và fetch plan, không sửa access strategy theo cảm tính. |
+| `@Column(name = "...")` seems ignored | Mapping uses field access while annotation is on getter, or vice versa | Inspect `@Access`, `@Id` placement, and annotation placement for that attribute. |
+| Hibernate reports duplicate mapping/duplicate column | Both field and getter were mapped as two attributes | Remove duplicate mapping; use one strategy or explicit override while excluding the backing field properly. |
+| Getter invoked multiple times during flush | Entity uses property access; Hibernate reads state via accessor | Remove side effects from getter; separate computed properties from persistent properties. |
+| Setter throws exception when loading entity | Property access invokes validation/state transitions meant only for business commands | Separate state-restoration setters from business methods; enforce invariants at the right layer. |
+| Computed getter gets persisted unexpectedly | JavaBeans getter under property access lacks `@Transient` | Place `@Transient` on the getter or intentionally switch to field access. |
+| `private` field without setter still gets saved | Expected behavior of `FIELD` | No need to add public setters just to appease Hibernate. |
+| Moving `@Id` changes mapping behavior | Default access type was re-inferred in the hierarchy | Declare `@Access` explicitly and audit base/child class mappings. |
+| Cannot load entity having only parameterized constructor | Entity fails JPA/Hibernate instantiation requirements | Add an appropriate no-arg constructor and review final fields/immutable design. |
+| `LazyInitializationException` when calling getter | Association not yet loaded and persistence context is no longer available | Fix transaction boundaries and fetch plans; do not blindly change access strategy. |
 
-### 15.1. Một tình huống dễ nhầm: không có setter nhưng update được
+### 15.1. A Common Misconception: No Setter Yet Updates Work
 
 ```java
 @Entity
@@ -715,9 +715,9 @@ class Task {
 }
 ```
 
-Khi một `Task` đang managed, gọi `task.complete()` trong transaction và commit, Hibernate có thể phát hiện `completed` đã đổi và cập nhật database. Không có `setCompleted()` không phải lỗi vì persistence hoạt động trên field. Nếu sau đó thêm `getCompleted()` chỉ để serialize JSON, getter này cũng không tự chuyển entity sang property access khi đã có `@Access(FIELD)` tường minh.
+When a managed `Task` has `task.complete()` called inside a transaction and committed, Hibernate can detect that `completed` changed and update the database. Not having `setCompleted()` is not an error because persistence operates on the field. If `getCompleted()` is added later purely for JSON serialization, that getter does not switch the entity to property access when explicit `@Access(FIELD)` is present.
 
-### 15.2. Một tình huống ngược lại: setter chạy khi ORM đọc DB
+### 15.2. The Opposite Case: Setter Runs When ORM Reads DB
 
 ```java
 @Entity
@@ -742,12 +742,12 @@ class Counter {
 }
 ```
 
-Setter có nhiệm vụ gán trạng thái đơn giản; việc tăng biến đếm do nghiệp vụ phải nằm ở một phương thức khác, ví dụ `increment()`. Nếu `setCount()` tự tăng `count` thêm 1 hoặc gửi event mỗi lần gọi, khi Hibernate hydrate bản ghi nó có thể gây sai lệch dữ liệu và hành vi khó đoán.
+The setter's job is simple state assignment; business counter incrementing belongs in another method, such as `increment()`. If `setCount()` increments `count` by 1 or emits an event on every call, when Hibernate hydrates the record it can corrupt data and cause unpredictable behavior.
 
-## 16. Ghi nhớ ranh giới trách nhiệm
+## 16. Remembering Responsibility Boundaries
 
-Chiến lược truy cập là **quy tắc giao tiếp giữa Hibernate và trạng thái Java của entity**. Nó trả lời chính xác hai câu hỏi: **Hibernate lấy/đặt giá trị thông qua field hay JavaBeans property? Annotation ánh xạ phải nằm ở đâu?**
+Access strategy is the **communication rule between Hibernate and an entity's Java state**. It answers precisely two questions: **Does Hibernate get/set values via fields or JavaBeans properties? Where must mapping annotations reside?**
 
-Chọn **field access** khi muốn entity có API nghiệp vụ rõ ràng, trường được đóng gói và ORM độc lập với logic getter/setter. Chọn **property access** khi accessor là hợp đồng lưu trữ được thiết kế có chủ đích và ổn định. Khi kết hợp, dùng `@Access` rõ ràng cho lớp hoặc thuộc tính và tránh ánh xạ hai lần cùng một giá trị. Khi có kế thừa hoặc embeddable, xét cả hierarchy và owner thay vì chỉ một file.
+Choose **field access** when you want an entity with a clear business API, encapsulated fields, and ORM operations independent of getter/setter logic. Choose **property access** when accessors are an intentional, stable persistence contract. When combining them, use explicit `@Access` at the class or attribute level and avoid mapping the same value twice. When inheritance or embeddables are involved, examine the entire hierarchy and owner rather than a single file.
 
-Giữ riêng bốn tầng quyết định: **access strategy** xác định điểm truy cập trong object; **mapping metadata** xác định bảng, cột và quan hệ; **fetch strategy** xác định thời điểm tải dữ liệu; **transaction/persistence context** xác định phạm vi quản lý và đồng bộ. Phân biệt chúng giúp entity dễ refactor, tránh mất annotation khi đổi code style và làm hành vi Hibernate trở nên dễ dự đoán.
+Keep four decision layers distinct: **access strategy** determines the access point on the object; **mapping metadata** determines tables, columns, and associations; **fetch strategy** determines when data is loaded; **transaction/persistence context** determines management and synchronization scope. Keeping them separate makes entities easier to refactor, prevents lost annotations during code-style changes, and makes Hibernate behavior predictable.

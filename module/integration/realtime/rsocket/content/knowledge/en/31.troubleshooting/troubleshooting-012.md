@@ -1,79 +1,79 @@
-# Phân biệt lỗi ứng dụng, Reactor, RSocket và lớp truyền tải
+# Distinguishing Application, Reactor, RSocket, and Transport Errors
 
-Một request RSocket có thể thất bại ở nhiều tầng. Cùng một biểu hiện ở client như `onError`, timeout hoặc connection closed có thể bắt nguồn từ logic nghiệp vụ, pipeline Reactor, frame lỗi của RSocket hoặc TCP/WebSocket/TLS. Nếu chỉ nhìn exception ngoài cùng rồi retry, ta dễ che mất nguyên nhân, lặp side effect hoặc làm một sự cố cục bộ thành lỗi toàn hệ thống.
+An RSocket request can fail across multiple layers. Identical client symptoms such as `onError`, timeout, or connection closed can originate in business logic, the Reactor pipeline, an RSocket error frame, or TCP/WebSocket/TLS. Looking solely at the outermost exception and retrying risks hiding root causes, repeating side effects, or turning a localized issue into a system-wide outage.
 
-Hãy xác định **lỗi xuất hiện ở tầng nào, ảnh hưởng phạm vi nào và xảy ra ở thời điểm nào**. Bốn nhóm cần phân biệt:
+Identify **which layer failed, what scope it affected, and when it occurred**. Four groups must be distinguished:
 
-1. **Lỗi ứng dụng**: validation, quyền truy cập, trạng thái nghiệp vụ, database hoặc dịch vụ phụ thuộc.
-2. **Lỗi Reactor**: terminal signal, timeout/cancel, backpressure, scheduler, operator hoặc lỗi trong pipeline reactive.
-3. **Lỗi RSocket**: SETUP, protocol frame, route interaction, stream rejection, connection-level error hoặc lifecycle session.
-4. **Lỗi truyền tải**: DNS, TCP connect/reset, WebSocket handshake, TLS, proxy và network.
+1. **Application errors**: validation, authorization, business state, databases, or downstream dependencies.
+2. **Reactor errors**: terminal signals, timeouts/cancellations, backpressure, schedulers, operators, or reactive pipeline defects.
+3. **RSocket errors**: SETUP, protocol frames, route interactions, stream rejections, connection-level errors, or session lifecycles.
+4. **Transport errors**: DNS, TCP connect/reset, WebSocket handshakes, TLS, proxies, and networks.
 
-Các tầng này có thể nối tiếp nhau. Ví dụ database timeout là lỗi phụ thuộc ở tầng ứng dụng; handler phát exception; Reactor chuyển exception thành `onError`; RSocket gửi `APPLICATION_ERROR`; client nhận một remote error. Cần phân biệt nguyên nhân gốc với cách lỗi được truyền qua từng tầng.
+These layers can chain together. For instance, a database timeout is an application-layer dependency error; the handler emits an exception; Reactor turns it into `onError`; RSocket sends `APPLICATION_ERROR`; the client receives a remote error. Separate the original cause from how the error propagated across layers.
 
-## 1. Nhìn toàn bộ đường đi của một request
+## 1. End-to-End Path of a Request
 
-Với RSocket chạy trên TCP hoặc WebSocket, một request đi qua các lớp theo thứ tự:
+For RSocket running over TCP or WebSocket, a request passes through layers in sequence:
 
 ```text
 Client application
-      │ tạo Mono/Flux và subscribe
+      │ creates Mono/Flux and subscribes
       ▼
-Reactor pipeline phía client
-      │ tạo request payload / metadata
+Client-side Reactor pipeline
+      │ builds request payload / metadata
       ▼
-RSocket requester và protocol session
-      │ frame qua transport
+RSocket requester and protocol session
+      │ frame over transport
       ▼
-TCP hoặc WebSocket (+ TLS / proxy / network)
-      │ frame tới peer
+TCP or WebSocket (+ TLS / proxy / network)
+      │ frame arrives at peer
       ▼
-RSocket responder và route dispatch
-      │ giải mã payload / metadata
+RSocket responder and route dispatch
+      │ decodes payload / metadata
       ▼
-Spring @MessageMapping hoặc RSocket handler
-      │ gọi service / database / dependency
+Spring @MessageMapping or RSocket handler
+      │ calls service / database / dependency
       ▼
-Reactor pipeline phía server
-      │ response hoặc error signal
+Server-side Reactor pipeline
+      │ response or error signal
       ▼
 RSocket ERROR / PAYLOAD / CANCEL / COMPLETE frame
-      │ transport trả frame
+      │ transport returns frame
       ▼
-Reactor pipeline và application phía client
+Client-side Reactor pipeline and application
 ```
 
-Không phải mọi request đều đi qua Spring. Một ứng dụng có thể dùng RSocket Java trực tiếp, tự dispatch handler hoặc kết hợp framework khác. Nhưng ranh giới protocol và transport vẫn tồn tại.
+Not every request passes through Spring. Applications may use RSocket Java directly, dispatch handlers manually, or integrate another framework. Yet the protocol and transport boundaries still apply.
 
-Một cách khoanh vùng nhanh là kiểm tra ba câu hỏi:
+A fast way to narrow scope is asking three questions:
 
-- **Kết nối đã mở và SETUP thành công chưa?** Nếu chưa, chưa cần điều tra route hoặc logic nghiệp vụ.
-- **Một request/stream lỗi hay tất cả stream trên connection cùng lỗi?** Một stream thường gợi ý lỗi request-level; nhiều stream cùng rớt gợi ý connection/session/transport-level.
-- **Server đã vào handler chưa?** Nếu chưa, kiểm tra SETUP, route, codec, metadata, security và transport; nếu đã vào, kiểm tra handler, Reactor pipeline và dependency.
+- **Did the connection open and SETUP succeed?** If not, do not investigate routes or business logic yet.
+- **Did one request/stream fail or did every stream on the connection fail?** One stream points to request-level failure; many streams dropping together point to connection/session/transport failure.
+- **Did the server enter the handler?** If not, check SETUP, route, codec, metadata, security, and transport; if it did, check the handler, Reactor pipeline, and dependencies.
 
-## 2. Phân loại theo tầng
+## 2. Classification by Layer
 
-| Tầng | Dấu hiệu điển hình | Phạm vi thường gặp | Nơi điều tra đầu tiên |
+| Layer | Typical signs | Typical scope | First place to investigate |
 |---|---|---|---|
-| Ứng dụng | `ValidationException`, domain exception, database error, HTTP/dependency status | Một request hoặc một nghiệp vụ | Service, repository, validation, security và log nghiệp vụ |
-| Reactor | `TimeoutException`, `OverflowException`, scheduler rejection, cancel, `onErrorDropped` | Subscription/pipeline; có thể ảnh hưởng nhiều request nếu dùng chung scheduler | Operator chain, timeout, demand, scheduler và lifecycle subscription |
-| RSocket | SETUP rejected, remote `APPLICATION_ERROR`, `REJECTED`, `INVALID`, connection error | Một stream hoặc toàn session tùy frame/code | RSocket frame/error code, stream ID, setup và session lifecycle |
-| Transport | DNS, connect refused/timeout, TLS handshake, WebSocket HTTP status, socket reset | Thường là connection hoặc handshake; có thể ảnh hưởng mọi stream trên connection | DNS, port, TLS, proxy, Netty và network |
+| Application | `ValidationException`, domain exceptions, database errors, HTTP/dependency statuses | One request or one business operation | Service, repository, validation, security, and business logs |
+| Reactor | `TimeoutException`, `OverflowException`, scheduler rejection, cancel, `onErrorDropped` | Subscription/pipeline; can impact many requests if sharing a scheduler | Operator chain, timeouts, demand, schedulers, and subscription lifecycle |
+| RSocket | SETUP rejected, remote `APPLICATION_ERROR`, `REJECTED`, `INVALID`, connection error | One stream or whole session depending on frame/code | RSocket frame/error code, stream ID, setup, and session lifecycle |
+| Transport | DNS, connect refused/timeout, TLS handshake, WebSocket HTTP status, socket reset | Usually connection or handshake; can affect every stream on the connection | DNS, port, TLS, proxy, Netty, and network |
 
-Đây là cách phân loại theo **nguyên nhân**, không phải theo tên exception. Một `TimeoutException` có thể được tạo bởi Reactor `timeout()`, do client timeout của request, hoặc do dependency bên dưới. Cần tìm operator hoặc thành phần đã phát timeout.
+Classify by **root cause**, not merely by exception class name. A `TimeoutException` could be produced by Reactor `timeout()`, a client request timeout, or a downstream dependency. Locate which operator or component raised the timeout.
 
-## 3. Lỗi ứng dụng: request tới được handler nhưng nghiệp vụ thất bại
+## 3. Application Errors: Request Reached Handler Yet Business Logic Failed
 
-Lỗi ứng dụng xảy ra sau khi request đã được giải mã và dispatch tới code xử lý, hoặc trong bước xác thực/ủy quyền nghiệp vụ. Các ví dụ phổ biến:
+Application errors occur after the request has been decoded and dispatched to handler code, or during business authentication/authorization. Common examples:
 
-- Payload hợp lệ về cấu trúc nhưng vi phạm quy tắc nghiệp vụ.
-- Resource không tồn tại hoặc trạng thái không cho phép chuyển tiếp.
-- Người dùng không có quyền thao tác.
-- Database từ chối transaction, vi phạm constraint hoặc mất kết nối.
-- Dịch vụ thanh toán, inventory hoặc identity trả lỗi.
-- Serialization/encoding response thất bại khi handler tạo payload.
+- Structurally valid payload violates business rules.
+- Resource does not exist or state forbids transition.
+- Caller lacks permission for the operation.
+- Database rejects the transaction, violates a constraint, or drops connection.
+- Payment, inventory, or identity service returns an error.
+- Response serialization/encoding fails after the handler builds output.
 
-Ví dụ service trả domain error có chủ đích:
+Example of a service emitting an intentional domain error:
 
 ```java
 @Controller
@@ -92,46 +92,46 @@ class InventoryController {
 }
 ```
 
-Nếu `reserve(...)` phát `InsufficientStockException`, đây là lỗi nghiệp vụ. Nó không tự có nghĩa TCP bị đứt, Reactor bị hỏng hoặc RSocket session đã đóng. Thông thường chỉ request/stream đó thất bại; các request khác trên cùng session vẫn có thể chạy.
+If `reserve(...)` emits `InsufficientStockException`, that is a business error. It does not imply TCP broke, Reactor malfunctioned, or the RSocket session closed. Typically only that request/stream fails; other requests on the same session continue working.
 
-### Validation và lỗi không tìm thấy resource
+### Validation vs. Resource Not Found
 
-Phân biệt dữ liệu sai với trạng thái nghiệp vụ:
+Distinguish invalid input from business state:
 
-| Lỗi | Ví dụ | Hướng xử lý |
+| Error | Examples | Handling |
 |---|---|---|
-| Validation | Số lượng âm, mã đơn hàng rỗng | Trả lỗi input có thể sửa; không retry tự động |
-| Not found | Không có sản phẩm hoặc đơn hàng | Trả kết quả not-found theo contract; không retry cùng input |
-| Conflict | Đơn hàng đã hoàn tất, phiên bản không khớp | Client đọc trạng thái mới hoặc xử lý conflict |
-| Authorization | Người gọi không có quyền | Kiểm tra principal/metadata và policy; không retry |
-| Dependency unavailable | Database hoặc dịch vụ phụ thuộc tạm thời không truy cập được | Có thể retry có giới hạn nếu thao tác an toàn |
-| Internal defect | Null dereference, invariant bị phá vỡ | Sửa code và giữ trace; không retry mù |
+| Validation | Negative quantity, blank order code | Return actionable input error; never auto-retry |
+| Not found | Product or order does not exist | Return not-found result per contract; do not retry same input |
+| Conflict | Order already completed, version mismatch | Client reads latest state or resolves conflict |
+| Authorization | Caller lacks permission | Check principal/metadata and policy; do not retry |
+| Dependency unavailable | Database or downstream temporarily unreachable | May retry with caps if operation is safe |
+| Internal defect | Null dereference, broken invariant | Fix code and preserve traces; never retry blindly |
 
-### Exception thành payload hay thành remote error?
+### Exception as Payload vs. Remote Error
 
-Ứng dụng có thể xử lý exception và trả một DTO lỗi như `CommandResult(status="REJECTED")`. Khi đó protocol có thể xem đây là **response payload bình thường**; client phải đọc field `status` để hiểu nghiệp vụ. Nếu exception thoát khỏi handler và framework chuyển thành remote application error, client nhận error signal thay vì DTO.
+An application can catch exceptions and return an error DTO such as `CommandResult(status="REJECTED")`. In that design, the protocol treats it as a **normal response payload**; the client must inspect the `status` field to understand the business outcome. If the exception escapes the handler and the framework maps it to a remote application error, the client receives an error signal instead of a DTO.
 
-Hai contract đều có thể hợp lệ, nhưng cần chọn rõ. Đừng lúc trả payload `REJECTED`, lúc ném exception cho cùng một loại lỗi mà không tài liệu hóa. Đặc biệt, không biến mọi exception thành payload HTTP-like rồi để client tưởng request đã thành công.
+Either contract can be valid, yet pick explicitly. Never alternate between returning a `REJECTED` payload and throwing an exception for the same failure without documenting it. Especially avoid turning every exception into an HTTP-like payload where clients mistakenly assume requests succeeded.
 
-## 4. Lỗi Reactor: pipeline phát terminal signal hoặc không chạy đúng cách
+## 4. Reactor Errors: Pipeline Emits Terminal Signals or Misbehaves
 
-Reactor định nghĩa ba tín hiệu chính của một Publisher: `onNext`, `onError` và `onComplete`. `onError` là terminal signal: sau khi phát lỗi, subscription đó không phát thêm dữ liệu bình thường. `cancel` là hành động từ downstream yêu cầu dừng subscription; nó không phải một exception và không đồng nghĩa với lỗi nghiệp vụ.
+Reactor defines three core Publisher signals: `onNext`, `onError`, and `onComplete`. `onError` is a terminal signal: after emitting an error, that subscription emits no further normal items. `cancel` is a downstream action asking to stop a subscription; it is not an exception and does not equate to a business error.
 
-Một số lỗi thường gặp:
+Common failures:
 
-| Dấu hiệu | Nguyên nhân có thể | Điều tra |
+| Symptom | Possible cause | Investigation |
 |---|---|---|
-| `TimeoutException` | Operator `timeout`, request timeout hoặc dependency timeout | Xác định timeout được đặt ở lớp nào và thời gian bắt đầu tính |
-| `OverflowException` | Producer phát nhanh hơn demand hoặc buffer đầy | Kiểm tra backpressure, prefetch và chiến lược buffer/drop |
-| `RejectedExecutionException` | Scheduler/executor đã shutdown hoặc hết capacity | Kiểm tra lifecycle scheduler và queue/thread pool |
-| `IllegalStateException` khi gọi `block()` | Blocking trên non-blocking thread/event loop | Tìm `block`, `blockFirst`, `blockLast`, JDBC hoặc I/O blocking |
-| `onErrorDropped` | Error đến sau khi downstream đã cancel/terminate hoặc không còn subscriber nhận | Kiểm tra race giữa cancel và async callback, cleanup và hook |
-| Stream dừng không có error | `cancel`, `take`, timeout, dispose hoặc complete bình thường | Theo dõi terminal signal và operator tạo cancellation |
-| Dữ liệu không tới | Publisher chưa subscribe, demand chưa phát hoặc upstream không emit | Kiểm tra subscription, `request(n)` và nguồn dữ liệu |
+| `TimeoutException` | `timeout` operator, request timeout, or dependency timeout | Identify which layer set the timeout and when the timer started |
+| `OverflowException` | Producer emits faster than demand or buffer fills | Inspect backpressure, prefetch, and buffer/drop strategy |
+| `RejectedExecutionException` | Scheduler/executor shut down or out of capacity | Inspect scheduler lifecycle and queue/thread pool |
+| `IllegalStateException` on `block()` | Blocking on a non-blocking thread/event loop | Find `block`, `blockFirst`, `blockLast`, JDBC, or blocking I/O |
+| `onErrorDropped` | Error arrives after downstream cancelled/terminated or without subscriber | Inspect races between cancel and async callbacks, cleanup, and hooks |
+| Stream stops without error | `cancel`, `take`, timeout, dispose, or normal completion | Trace terminal signals and cancelling operators |
+| Data never arrives | Publisher unsubscribed, no demand issued, or upstream emits nothing | Check subscription, `request(n)`, and data source |
 
-### Timeout không tự nói nguyên nhân
+### Timeouts Do Not Explain Causes by Themselves
 
-Ví dụ:
+Example:
 
 ```java
 Mono<OrderView> result = requester
@@ -142,15 +142,15 @@ Mono<OrderView> result = requester
     .checkpoint("orders.find.client-timeout");
 ```
 
-Nếu timeout phát ra ở operator này, client đã chờ quá hai giây theo subscription đó. Nó chưa chứng minh server không nhận request. Server có thể đã commit nghiệp vụ nhưng response bị trễ hoặc mất. Với lệnh ghi, phải tra cứu trạng thái bằng operation/idempotency key trước khi gửi lại.
+If this operator emits a timeout, the client waited over two seconds on that subscription. It does not prove the server never received the request. The server may already have committed the business operation while the response arrived late or was lost. For write commands, query status via operation/idempotency keys before re-sending.
 
-Đặt timeout riêng cho từng boundary nếu cần: connect/SETUP, request-response, dependency call và toàn workflow. Dùng tên metric/log khác nhau để biết timeout nào đã kích hoạt.
+Set separate timeouts per boundary when needed: connect/SETUP, request-response, dependency call, and overall workflow. Use distinct metric/log names so you know which timeout fired.
 
-### Blocking trên event loop
+### Blocking on the Event Loop
 
-Không gọi JDBC đồng bộ, `Thread.sleep`, `block()` hoặc I/O blocking trực tiếp trong handler reactive chạy trên event loop. Một thao tác blocking có thể giữ thread xử lý nhiều connection, làm latency tăng hàng loạt và tạo timeout dây chuyền.
+Never call synchronous JDBC, `Thread.sleep`, `block()`, or blocking I/O directly inside reactive handlers running on the event loop. One blocking call can pin a thread serving many connections, spiking latency across unrelated requests and causing cascading timeouts.
 
-Nếu chưa có reactive driver, cô lập thao tác blocking trên scheduler phù hợp:
+If reactive drivers are unavailable, isolate blocking calls onto an appropriate scheduler:
 
 ```java
 Mono<Customer> customer = Mono.fromCallable(
@@ -159,127 +159,127 @@ Mono<Customer> customer = Mono.fromCallable(
     .subscribeOn(Schedulers.boundedElastic());
 ```
 
-Đây là biện pháp cô lập; nó không biến repository blocking thành non-blocking. Cần giới hạn concurrency, timeout và capacity của dependency để tránh dồn quá nhiều công việc vào bounded elastic.
+This is isolation; it does not turn a blocking repository into non-blocking I/O. Cap concurrency, timeouts, and dependency capacity so bounded elastic is not flooded.
 
-### Backpressure và overflow
+### Backpressure and Overflow
 
-`Flux` có thể phát nhiều phần tử hơn consumer xử lý kịp. RSocket hỗ trợ demand-based flow control cho stream/channel, nhưng ứng dụng vẫn có thể tạo buffer không giới hạn hoặc dùng operator làm mất backpressure. Kiểm tra `onBackpressureBuffer`, `publishOn` prefetch, queue size và tốc độ downstream. Nếu dùng drop/latest, xác nhận dữ liệu có được phép mất hay thay thế không.
+`Flux` can emit more items than consumers can process. RSocket supports demand-based flow control for streams and channels, yet applications can still create unbounded buffers or use operators that bypass backpressure. Audit `onBackpressureBuffer`, `publishOn` prefetch, queue sizes, and downstream speed. When using drop/latest, verify business rules allow losing or coalescing data.
 
-## 5. Lỗi RSocket: phân biệt SETUP, request error và connection error
+## 5. RSocket Errors: Distinguish SETUP, Request Errors, and Connection Errors
 
-RSocket protocol có frame và error code để phân biệt lỗi thiết lập session, lỗi một stream và lỗi kết nối. Không phải mọi remote error đều có nghĩa connection bị đóng.
+The RSocket protocol defines frames and error codes distinguishing session-setup errors, per-stream errors, and connection errors. Not every remote error means the connection closed.
 
-### Lỗi SETUP
+### SETUP Errors
 
-SETUP xảy ra khi peer bắt đầu một RSocket connection. Nếu SETUP bị từ chối, client chưa có session sử dụng được; route handler chưa được gọi. Các nguyên nhân có thể gồm:
+SETUP runs when a peer opens an RSocket connection. If SETUP is rejected, the client has no usable session; route handlers are never invoked. Causes include:
 
-- Protocol version hoặc cấu hình SETUP không được hỗ trợ.
-- Data MIME type hoặc metadata MIME type không hợp lệ/không được hỗ trợ.
-- Authentication hoặc connection-level metadata bị từ chối.
-- Server không chấp nhận connection theo chính sách hiện tại.
-- Resume được yêu cầu nhưng server không hỗ trợ hoặc không nhận dạng session.
+- Unsupported protocol version or SETUP settings.
+- Invalid or unsupported data MIME type or metadata MIME type.
+- Rejected authentication or connection-level metadata.
+- Server refusing connections under current policy.
+- Resume requested while server lacks support or does not recognize the session.
 
-Các mã lỗi ở phạm vi connection setup/resume gồm `INVALID_SETUP`, `UNSUPPORTED_SETUP`, `REJECTED_SETUP` và `REJECTED_RESUME` tùy trường hợp. Hãy đọc error code và log phía responder; không đổi route `@MessageMapping` khi SETUP chưa thành công.
+Connection setup/resume error codes include `INVALID_SETUP`, `UNSUPPORTED_SETUP`, `REJECTED_SETUP`, and `REJECTED_RESUME` depending on the case. Read the error code and responder logs; never change `@MessageMapping` routes while SETUP has not succeeded.
 
-### Lỗi ở một request/stream
+### Per-Request / Per-Stream Errors
 
-Các error code thường gặp ở stream gồm:
+Common stream-level error codes:
 
-| RSocket error code | Ý nghĩa khái quát | Cách diễn giải |
+| RSocket error code | General meaning | Interpretation |
 |---|---|---|
-| `APPLICATION_ERROR` | Handler hoặc ứng dụng báo lỗi cho stream | Tìm exception/domain error ở responder; session thường vẫn dùng được |
-| `REJECTED` | Peer từ chối stream/request | Kiểm tra admission, concurrency, lease hoặc overload policy |
-| `CANCELED` | Stream bị hủy theo semantics protocol | Kiểm tra phía nào cancel và lý do lifecycle |
-| `INVALID` | Request/frame không hợp lệ | Kiểm tra protocol, stream state, payload/metadata và phiên bản thư viện |
+| `APPLICATION_ERROR` | Handler or application reported an error on the stream | Find exception/domain error on responder; session usually stays usable |
+| `REJECTED` | Peer rejected the stream/request | Check admission, concurrency, lease, or overload policy |
+| `CANCELED` | Stream cancelled per protocol semantics | Check which side cancelled and lifecycle reason |
+| `INVALID` | Invalid request/frame | Check protocol, stream state, payload/metadata, and library versions |
 
-Tên và cách hiển thị exception cụ thể có thể phụ thuộc RSocket Java và Spring version. Khi chẩn đoán, giữ lại protocol error code nếu thư viện cung cấp; đừng chỉ ghi `RuntimeException` hoặc message đã bị wrap.
+Exact exception names and rendering depend on RSocket Java and Spring versions. When diagnosing, preserve the protocol error code when exposed by the library; do not log only `RuntimeException` or wrapped messages.
 
-### Lỗi cấp connection
+### Connection-Level Errors
 
-`CONNECTION_ERROR` là lỗi ở phạm vi connection/session. Nó có thể làm nhiều stream trên cùng connection cùng thất bại. Nếu nhiều request đang chạy đồng loạt nhận lỗi trong một thời điểm, kiểm tra connection error, server shutdown, transport reset và proxy trước khi điều tra từng route riêng lẻ.
+`CONNECTION_ERROR` is a connection/session-scoped error. It can fail multiple streams on the same connection simultaneously. If many in-flight requests fail at the same instant, check connection errors, server shutdowns, transport resets, and proxies before debugging individual routes.
 
-Một kết nối đóng có thể là đóng bình thường, server chủ động close, lỗi protocol hoặc transport bị mất. Phân biệt `CONNECTION_CLOSE` (đóng connection theo protocol) với `CONNECTION_ERROR` (lỗi connection), với `ERROR` frame ở stream và với socket exception ở local runtime. Nếu socket bị reset đột ngột, peer có thể không kịp gửi frame close/error.
+A closed connection may be a graceful close, active server close, protocol error, or lost transport. Distinguish `CONNECTION_CLOSE` (protocol-level connection closure) from `CONNECTION_ERROR` (connection failure), stream `ERROR` frames, and local runtime socket exceptions. If a socket resets abruptly, the peer may never get a chance to send a close or error frame.
 
-## 6. Request-level error khác connection-level error
+## 6. Request-Level Errors Differ from Connection-Level Errors
 
-Phạm vi ảnh hưởng là một tín hiệu chẩn đoán quan trọng:
+Blast radius is a major diagnostic signal:
 
-| Quan sát | Khả năng cao hơn | Bằng chứng cần lấy |
+| Observation | Higher likelihood | Evidence to collect |
 |---|---|---|
-| Một request-response thất bại, request tiếp theo vẫn thành công | Lỗi ứng dụng hoặc stream-level RSocket error | Route, stream ID, remote error code, handler exception |
-| Một request-stream kết thúc bằng error nhưng session vẫn sống | Lỗi nguồn dữ liệu/handler của stream | `onError`, stream lifecycle, source publisher |
-| Fire-and-forget không có response và client không biết server lỗi | Semantics của FNF | Server log/metric hoặc đổi contract sang request-response ACK |
-| Tất cả stream cùng lỗi trong một thời điểm | Connection/session/transport | Connection ID nội bộ trong log, close reason, Netty exception |
-| Không request nào chạy vì SETUP thất bại | Connection setup/auth/protocol | SETUP error code và server setup log |
-| Chỉ một instance/region lỗi | Endpoint, certificate, proxy hoặc instance-specific defect | Instance, DNS result, TLS chain và deploy version |
+| One request-response fails, next request succeeds | Application error or stream-level RSocket error | Route, stream ID, remote error code, handler exception |
+| One request-stream ends with error while session lives | Stream data source/handler failure | `onError`, stream lifecycle, source publisher |
+| Fire-and-forget returns no response and client misses server failure | FNF semantics | Server logs/metrics or switch contract to request-response ACK |
+| All streams fail simultaneously | Connection/session/transport | Internal connection ID in logs, close reason, Netty exception |
+| No requests run because SETUP fails | Connection setup/auth/protocol | SETUP error code and server setup logs |
+| Only one instance/region fails | Endpoint, certificate, proxy, or instance-specific defect | Instance, DNS result, TLS chain, and deploy version |
 
-RSocket multiplex nhiều stream trên một connection. Vì thế, đếm số request lỗi mà không đo connection lifecycle sẽ bỏ lỡ lỗi một connection kéo theo hàng trăm stream thất bại.
+RSocket multiplexes many streams over one connection. Counting failed requests without tracking connection lifecycles misses single connection drops that fail hundreds of streams at once.
 
-## 7. Error semantics theo interaction model
+## 7. Error Semantics by Interaction Model
 
-| Interaction | Lỗi có thể quan sát ở đâu? | Điều cần nhớ |
+| Interaction | Where errors are observable | Key reminder |
 |---|---|---|
-| Request-response | Client nhận response hoặc error cho stream đó | Remote application error không mặc định đóng session |
-| Fire-and-forget | Requester không nhận response nghiệp vụ | Lỗi handler phải quan sát ở responder; `send()` không phải ACK xử lý |
-| Request-stream | Client nhận một chuỗi payload rồi complete/error/cancel | Một stream lỗi có thể kết thúc riêng stream đó |
-| Request-channel | Hai bên gửi payload trên cùng stream; error/cancel ảnh hưởng channel | Theo dõi cả input và output, half-close và bên khởi tạo cancel |
+| Request-response | Client receives response or error for that stream | Remote application error does not close the session by default |
+| Fire-and-forget | Requester receives no business response | Handler errors must be observed on responder; `send()` is not a processing ACK |
+| Request-stream | Client receives payload sequence then complete/error/cancel | One stream error can terminate just that stream |
+| Request-channel | Both sides send payloads on the same stream; error/cancel affects the channel | Track both input and output, half-close, and cancelling side |
 
-Đối với fire-and-forget, nếu client cần biết server đã persist hay xử lý xong, dùng request-response ACK hoặc một cơ chế xác nhận bền vững khác. Đừng coi hoàn tất publisher gửi là thành công nghiệp vụ.
+For fire-and-forget, if the client must know the server persisted or finished processing, use request-response ACKs or another durable confirmation mechanism. Never mistake completion of the outbound send publisher for business success.
 
-Với request-channel, nếu client cancel subscription output, upstream input có thể bị cancel theo cách ứng dụng nối hai chiều. Cần kiểm tra cancellation propagation và giải phóng resource của cả hai phía.
+For request-channel, if the client cancels the output subscription, the upstream input may also cancel depending on how the application wired both directions. Verify cancellation propagation and resource cleanup on both sides.
 
-## 8. Lỗi truyền tải: TCP, WebSocket, TLS và proxy
+## 8. Transport Errors: TCP, WebSocket, TLS, and Proxies
 
-Lỗi transport xảy ra trước khi RSocket có thể trao đổi frame bình thường hoặc làm session đang hoạt động bị mất.
+Transport errors happen before RSocket exchanges frames normally or terminate an active session.
 
-| Lỗi | Dấu hiệu thường gặp | Điều tra |
+| Failure | Common symptoms | Investigation |
 |---|---|---|
-| DNS | `UnknownHostException`, hostname không resolve | Resolver, DNS record, service discovery |
+| DNS | `UnknownHostException`, hostname fails to resolve | Resolver, DNS records, service discovery |
 | TCP connect | `Connection refused`, `ConnectTimeoutException` | Port/listener, firewall, route, service targetPort |
 | TCP reset/close | `Connection reset`, `PrematureCloseException`, EOF | Server restart, proxy timeout, network reset |
-| WebSocket handshake | HTTP `404`, `401`, `403`, `502`, handshake exception | Mapping path, auth filter, Origin, Upgrade header và upstream |
+| WebSocket handshake | HTTP `404`, `401`, `403`, `502`, handshake exception | Mapping path, auth filter, Origin, Upgrade headers, and upstream |
 | TLS | `SSLHandshakeException`, PKIX, SAN mismatch, `NotSslRecordException` | CA, chain, hostname, SNI, expiry, TLS/plaintext mismatch |
-| Proxy/load balancer | Kết nối được nhưng đóng sau idle timeout hoặc chỉ lỗi qua public endpoint | Idle timeout, keepalive, sticky/session routing và upstream health |
+| Proxy/load balancer | Connects then closes after idle timeout, or fails only on public endpoint | Idle timeout, keepalive, sticky/session routing, and upstream health |
 
-Nếu TCP port mở, điều đó chỉ chứng minh TCP handshake. Nếu WebSocket trả `101`, điều đó chỉ chứng minh HTTP Upgrade. Cần RSocket SETUP thành công mới có session RSocket.
+An open TCP port proves only the TCP handshake. A WebSocket `101` proves only HTTP Upgrade. RSocket SETUP must succeed before an RSocket session exists.
 
-## 9. Codec và payload lỗi ở ranh giới framework
+## 9. Codec and Payload Errors at the Framework Boundary
 
-Một lỗi decode/encode có thể xảy ra trước khi handler được gọi hoặc sau khi handler đã tạo kết quả:
+A decode/encode failure can happen before the handler is invoked or after the handler produces output:
 
-- Client encode request thành payload thất bại.
-- Server không decode được payload do MIME type, schema hoặc codec mismatch.
-- Metadata decoder không đọc được composite metadata hoặc content type.
-- Handler trả kiểu dữ liệu không có encoder phù hợp.
-- Client không decode được response payload.
+- Client fails to encode request into payload.
+- Server fails to decode payload due to MIME type, schema, or codec mismatch.
+- Metadata decoder cannot parse composite metadata or content types.
+- Handler returns a type lacking a matching encoder.
+- Client fails to decode response payload.
 
-Đây là lỗi serialization/codec. Nó có thể được bọc thành remote application error hoặc lỗi decode ở local client tùy điểm xảy ra. Hãy xác định **bên nào encode/decode** và log có cho thấy handler đã được gọi hay chưa.
+These are serialization/codec failures. They may surface as remote application errors or local client decode errors depending on where they occur. Identify **which side failed encoding/decoding** and check logs to see whether the handler was even entered.
 
-| Vị trí | Bằng chứng | Hướng xử lý |
+| Location | Evidence | Handling |
 |---|---|---|
-| Client encode | Exception trước khi frame được gửi | Kiểm tra DTO, encoder và payload type |
-| Server decode request | Request tới transport nhưng handler không vào | Kiểm tra data MIME type, codec và payload schema |
-| Server encode response | Handler chạy xong nhưng client nhận remote error | Kiểm tra return type, encoder và response MIME type |
-| Client decode response | Server log cho thấy trả response nhưng client lỗi decode | Kiểm tra client codec/schema/version |
-| Metadata decode | Setup/handler dispatch/auth lỗi | Kiểm tra metadata MIME type và decoder theo từng entry |
+| Client encode | Exception before frame is sent | Check DTO, encoder, and payload type |
+| Server decode request | Request hits transport yet handler is not entered | Check data MIME type, codec, and payload schema |
+| Server encode response | Handler completes yet client gets remote error | Check return type, encoder, and response MIME type |
+| Client decode response | Server logs sending response yet client decode fails | Check client codec/schema/version |
+| Metadata decode | Setup/handler dispatch/auth fails | Check metadata MIME type and per-entry decoders |
 
-Không chữa lỗi codec bằng cách đổi route hoặc retry request. Retry cùng payload/schema không tương thích sẽ tiếp tục thất bại.
+Do not try to cure codec errors by changing routes or retrying requests. Retrying the same incompatible payload/schema will keep failing.
 
-## 10. Spring handler dispatch và exception mapping
+## 10. Spring Handler Dispatch and Exception Mapping
 
-Với Spring Messaging, cần phân biệt các bước:
+With Spring Messaging, separate these steps:
 
-1. Transport nhận byte/frame.
-2. RSocket xử lý SETUP và session.
-3. Request được giải mã payload/metadata.
-4. Route metadata được dispatch tới `@MessageMapping`.
-5. Spring resolve argument, principal và validation.
-6. Handler gọi service/repository.
-7. Return value được encode thành response; exception được chuyển thành error theo cơ chế framework.
+1. Transport receives bytes/frames.
+2. RSocket processes SETUP and session.
+3. Request payload/metadata are decoded.
+4. Route metadata dispatches to `@MessageMapping`.
+5. Spring resolves arguments, principal, and validation.
+6. Handler invokes services/repositories.
+7. Return value encodes into response; exceptions map to errors via framework mechanisms.
 
-Nếu log không có dấu vết vào handler, kiểm tra các bước 1–5. Nếu handler đã chạy, kiểm tra service và bước 6–7.
+If logs show no trace of entering the handler, inspect steps 1–5. Once the handler runs, inspect the service and steps 6–7.
 
-Ví dụ log ranh giới handler:
+Example logging at the handler boundary:
 
 ```java
 @Controller
@@ -302,13 +302,13 @@ class PaymentController {
 }
 ```
 
-`doOnError` chỉ quan sát lỗi, không chuyển lỗi thành response thành công. Nếu thêm `onErrorResume` để trả fallback, hãy log/đếm lỗi trước khi fallback và chỉ dùng khi fallback có semantics rõ ràng.
+`doOnError` only observes errors; it does not convert them into success responses. If adding `onErrorResume` to return a fallback, log/count the error before falling back and only do so when the fallback has clear semantics.
 
-Nếu dùng `@MessageExceptionHandler` để chuyển exception thành DTO, client có thể nhận payload bình thường thay vì error signal. Tài liệu hóa DTO lỗi và đảm bảo client kiểm tra trạng thái thay vì chỉ coi việc nhận payload là thành công.
+When using `@MessageExceptionHandler` to map exceptions into DTOs, clients can receive normal payloads instead of error signals. Document error DTOs and ensure clients inspect status fields rather than assuming any payload implies success.
 
-## 11. Theo dõi Reactor terminal signal
+## 11. Tracking Reactor Terminal Signals
 
-`doOnError` không ghi nhận cancellation. `doFinally` nhận cả `ON_COMPLETE`, `ON_ERROR` và `CANCEL`, nên hữu ích để đo lifecycle:
+`doOnError` does not capture cancellation. `doFinally` receives `ON_COMPLETE`, `ON_ERROR`, and `CANCEL`, making it useful for lifecycle telemetry:
 
 ```java
 Mono<OrderView> request = requester
@@ -320,9 +320,9 @@ Mono<OrderView> request = requester
     .checkpoint("rsocket.orders.find");
 ```
 
-Không log payload hoặc metadata nhạy cảm chỉ để debug. Gắn route template, interaction type, trace ID và error category có cardinality được kiểm soát.
+Never log sensitive payloads or metadata just to debug. Attach route templates, interaction types, trace IDs, and bounded-cardinality error categories.
 
-### Khi nào dùng `onErrorResume` và `onErrorMap`?
+### When to Use `onErrorResume` and `onErrorMap`
 
 ```java
 Mono<CustomerView> result = customerService.find(customerId)
@@ -330,7 +330,7 @@ Mono<CustomerView> result = customerService.find(customerId)
         error -> new CustomerStoreUnavailableException("Customer store unavailable", error));
 ```
 
-`onErrorMap` đổi loại exception nhưng giữ nguyên cause; dùng để chuyển lỗi tầng dưới sang lỗi có ý nghĩa ở boundary hiện tại.
+`onErrorMap` swaps the exception type while preserving the cause; use it to translate lower-layer errors into errors meaningful at the current boundary.
 
 ```java
 Mono<CustomerView> result = customerService.find(customerId)
@@ -338,25 +338,25 @@ Mono<CustomerView> result = customerService.find(customerId)
         error -> Mono.just(CustomerView.notFound(customerId)));
 ```
 
-`onErrorResume` chuyển sang publisher khác và có thể làm downstream thấy complete/success. Chỉ dùng khi fallback đúng contract. Không dùng `onErrorResume(error -> Mono.empty())` trên mọi exception vì sẽ biến lỗi thật thành dữ liệu vắng mặt.
+`onErrorResume` switches to an alternate publisher and can make downstream observe completion/success. Use it only when fallback aligns with the contract. Never use `onErrorResume(error -> Mono.empty())` across all exceptions, as it turns real failures into absent data.
 
-`onErrorContinue` không phải cơ chế phục hồi tổng quát; semantics phụ thuộc operator và có thể làm khó xác định phần tử nào đã bị bỏ qua. Tránh dùng nó để che lỗi của RSocket request.
+`onErrorContinue` is not a general recovery mechanism; its semantics depend on operators and can obscure which items were skipped. Avoid using it to mask RSocket request errors.
 
-## 12. Tìm nguyên nhân gốc trong exception chain
+## 12. Finding Root Causes in Exception Chains
 
-Các framework có thể wrap exception qua nhiều lớp. Ví dụ client nhận `RuntimeException`, cause bên trong mới là `SSLHandshakeException`; hoặc nhận Reactor wrapper trong khi root cause là `ConnectException`.
+Frameworks often wrap exceptions through multiple layers. For example, a client may catch `RuntimeException` whose inner cause is `SSLHandshakeException`, or catch a Reactor wrapper around `ConnectException`.
 
-Khi log:
+When logging:
 
-- Giữ stack trace đầy đủ ở log có quyền truy cập phù hợp.
-- Ghi class của exception ngoài cùng và root cause.
-- Giữ RSocket error code nếu có.
-- Ghi interaction, route template, stream/session correlation và endpoint alias.
-- Ghi stage: DNS, connect, TLS, WebSocket upgrade, SETUP, dispatch, handler, encode/decode hoặc downstream.
+- Preserve full stack traces in access-controlled logs.
+- Record both the outer exception class and the root cause.
+- Preserve the RSocket error code if present.
+- Record interaction, route template, stream/session correlation, and endpoint alias.
+- Record the stage: DNS, connect, TLS, WebSocket upgrade, SETUP, dispatch, handler, encode/decode, or downstream.
 
-Reactor cung cấp `Exceptions.unwrap(Throwable)` để bóc một số wrapper do Reactor tạo ra. Không giả định mọi wrapper của framework đều được bóc; vẫn cần duyệt `getCause()` và giữ toàn bộ chain.
+Reactor provides `Exceptions.unwrap(Throwable)` to strip some Reactor-created wrappers. Do not assume every framework wrapper is unwrapped; still walk `getCause()` and retain the full chain.
 
-Ví dụ helper đơn giản:
+Simple helper example:
 
 ```java
 static Throwable rootCause(Throwable error) {
@@ -368,11 +368,11 @@ static Throwable rootCause(Throwable error) {
 }
 ```
 
-Helper này chỉ phục vụ log/chẩn đoán; không dùng root cause đơn lẻ để quyết định retry mà bỏ qua context của operation.
+This helper is for logging/diagnostics only; never base retry decisions solely on the bare root cause while ignoring operation context.
 
-## 13. Thêm checkpoint và debug Reactor
+## 13. Adding Checkpoints and Reactor Debugging
 
-Khi stack trace không chỉ ra operator gây lỗi, thêm `checkpoint` tại ranh giới quan trọng:
+When stack traces fail to identify the failing operator, add `checkpoint` at key boundaries:
 
 ```java
 Mono<InvoiceView> invoice = requester
@@ -382,28 +382,28 @@ Mono<InvoiceView> invoice = requester
     .checkpoint("invoice-service -> rsocket invoices.find");
 ```
 
-`checkpoint(String)` thêm assembly marker để hỗ trợ định vị pipeline. Có thể bật `Hooks.onOperatorDebug()` trong môi trường phát triển để thu thập assembly trace rộng hơn, nhưng nó có chi phí và không nên bật toàn cục tùy tiện trên production.
+`checkpoint(String)` adds an assembly marker to help locate the pipeline. `Hooks.onOperatorDebug()` can be enabled in development environments to capture wider assembly traces, yet it incurs overhead and should not be turned on globally in production carelessly.
 
-Nếu lỗi xuất hiện ở callback chạy ngoài pipeline hoặc sau khi subscription đã cancel, tìm log `onErrorDropped` và xem race giữa callback, disposal và resource cleanup. Không biến hook dropped-error thành nơi bỏ qua exception không kiểm soát.
+If errors occur in callbacks outside the pipeline or after cancellation, check `onErrorDropped` logs and audit races between callbacks, disposal, and resource cleanup. Never turn dropped-error hooks into silent ignore sinks for uncontrolled exceptions.
 
-## 14. Quy tắc quyết định retry
+## 14. Retry Decision Rules
 
-Không retry chỉ vì client nhận `onError`. Phân loại theo nguyên nhân, semantics của interaction và trạng thái side effect:
+Never retry simply because the client saw `onError`. Classify by cause, interaction semantics, and side-effect status:
 
-| Loại lỗi | Retry? | Điều kiện |
+| Error category | Retry? | Conditions |
 |---|---|---|
-| Validation, not found, authorization | Không | Input hoặc quyền không đổi thì retry không giúp |
-| Conflict/business state | Thường không | Đọc trạng thái mới hoặc yêu cầu người dùng quyết định |
-| Dependency timeout trên thao tác đọc | Có thể | Giới hạn attempts, backoff, deadline và dependency budget |
-| Timeout của lệnh ghi | Chỉ khi có bảo vệ | Idempotency key/status lookup; kết quả có thể đã commit |
-| RSocket `APPLICATION_ERROR` | Không mặc định | Retry chỉ khi lỗi ứng dụng được phân loại tạm thời |
-| RSocket `REJECTED` | Có thể có backoff | Xác định admission/overload policy và thời gian chờ phù hợp |
-| RSocket `INVALID` hoặc SETUP invalid | Không | Sửa protocol, payload, MIME hoặc config |
-| Connection/transport reset | Có thể reconnect | Xác định operation đã được server xử lý chưa; dùng idempotency với lệnh ghi |
-| Reactor cancellation | Không tự retry | Xác định ai cancel và vì sao; cancellation có thể là hành vi bình thường |
-| Codec/schema mismatch | Không | Sửa schema, MIME type hoặc phiên bản codec |
+| Validation, not found, authorization | No | Input or permissions have not changed; retrying will not help |
+| Conflict/business state | Usually no | Read fresh state or ask user to decide |
+| Dependency timeout on read operation | Possible | Cap attempts, backoff, deadline, and dependency budget |
+| Timeout on write command | Only with safeguards | Idempotency key/status lookup; outcome may already be committed |
+| RSocket `APPLICATION_ERROR` | Not by default | Retry only if application error is explicitly classified transient |
+| RSocket `REJECTED` | Possible with backoff | Verify admission/overload policy and appropriate wait time |
+| RSocket `INVALID` or invalid SETUP | No | Fix protocol, payload, MIME, or config |
+| Connection/transport reset | Possible reconnect | Check whether server processed operation; use idempotency on writes |
+| Reactor cancellation | Never auto-retry | Determine who cancelled and why; cancellation may be normal |
+| Codec/schema mismatch | No | Fix schema, MIME type, or codec versions |
 
-Ví dụ retry có lọc cho một thao tác đọc:
+Filtered retry example for a read operation:
 
 ```java
 Mono<OrderView> findOrder(String orderId) {
@@ -418,13 +418,13 @@ Mono<OrderView> findOrder(String orderId) {
 }
 ```
 
-`isTransientReadFailure` phải được triển khai theo exception/code và dependency policy của ứng dụng. Không dùng predicate luôn trả `true`. `Mono.defer` tạo request mới cho mỗi lần subscribe/retry; vì vậy chỉ dùng mẫu này cho thao tác đọc hoặc operation có idempotency rõ ràng.
+`isTransientReadFailure` must be implemented according to the application's exception/code and dependency policies. Never use a predicate that always returns `true`. `Mono.defer` builds a fresh request per subscribe/retry; use this pattern only for reads or operations with explicit idempotency.
 
-Với lệnh ghi, giữ cùng idempotency key giữa các lần thử và lưu trạng thái đủ để client tra cứu kết quả sau timeout. Không sinh key mới cho mỗi lần retry.
+For write commands, reuse the exact same idempotency key across attempts and retain enough state for clients to look up outcomes after timeouts. Never generate a fresh key on each retry.
 
-## 15. Ví dụ phân loại lỗi tại client boundary
+## 15. Example Error Classification at the Client Boundary
 
-Một client boundary có thể log loại lỗi trước khi chuyển tiếp nguyên trạng:
+A client boundary can log the error classification before passing the error through unchanged:
 
 ```java
 Mono<PaymentView> createPayment(CreatePayment command) {
@@ -445,11 +445,11 @@ Mono<PaymentView> createPayment(CreatePayment command) {
 }
 ```
 
-Boundary này không thể luôn biết chính xác nguyên nhân chỉ từ client exception. Cần ghép log server và protocol code để phân biệt remote application error với connection failure. Tránh parse `error.getMessage()` để quyết định logic vì message có thể thay đổi theo phiên bản hoặc ngôn ngữ.
+This boundary cannot always know the exact root cause from the client exception alone. Combine server logs and protocol codes to separate remote application errors from connection failures. Avoid parsing `error.getMessage()` for control flow because messages change across versions and locales.
 
-## 16. Ví dụ kiểm thử phân biệt error và cancellation
+## 16. Testing Distinction Between Errors and Cancellation
 
-`StepVerifier` giúp xác minh contract của publisher:
+`StepVerifier` helps verify publisher contracts:
 
 ```java
 StepVerifier.create(Mono.error(new InsufficientStockException("SKU-1")))
@@ -457,7 +457,7 @@ StepVerifier.create(Mono.error(new InsufficientStockException("SKU-1")))
     .verify();
 ```
 
-Với cancellation, kiểm tra side effect cleanup:
+For cancellation, verify side-effect cleanup:
 
 ```java
 AtomicBoolean cancelled = new AtomicBoolean();
@@ -476,99 +476,99 @@ StepVerifier.create(source)
 assertThat(cancelled).isTrue();
 ```
 
-Trong integration test RSocket, xác minh thêm:
+In RSocket integration tests, also verify:
 
-- Lỗi handler trả về cho đúng request/stream.
-- Session vẫn sử dụng được sau một application error nếu protocol/implementation cho phép.
-- SETUP bị từ chối thì handler route không được gọi.
-- Connection bị đóng thì các stream đang hoạt động nhận terminal signal phù hợp.
-- Request-stream/channel cancel giải phóng resource ở server.
-- Fire-and-forget không được test như thể requester nhận ACK nghiệp vụ.
+- Handler errors return for the right request/stream.
+- Sessions remain usable after an application error where supported by protocol/implementation.
+- Rejected SETUP prevents route handlers from being invoked.
+- Closing connections delivers appropriate terminal signals to active streams.
+- Cancelling request-stream/channel frees resources on the server.
+- Fire-and-forget is never tested as though the requester receives a business ACK.
 
-## 17. Log, metric và trace theo ranh giới
+## 17. Logs, Metrics, and Traces by Boundary
 
-Để phân loại được lỗi khi production gặp sự cố, ghi nhận các mốc riêng:
+To classify production errors reliably, capture distinct milestones:
 
-| Ranh giới | Log/metric nên có | Mục đích |
+| Boundary | Recommended logs/metrics | Purpose |
 |---|---|---|
-| Transport connect | connect attempt, duration, endpoint alias, result | Tách DNS/TCP/TLS khỏi lỗi sau kết nối |
-| WebSocket handshake | status, path template, proxy upstream | Nhận biết lỗi HTTP upgrade |
-| RSocket SETUP | accepted/rejected, setup error code, auth outcome | Phân biệt setup với request route |
-| Request dispatch | route template, interaction, stream outcome | Biết request có tới handler không |
-| Handler | duration, domain error category, dependency name | Xác định lỗi nghiệp vụ/downstream |
-| Reactor lifecycle | complete/error/cancel, timeout stage, scheduler | Nhận diện cancellation, overflow và starvation |
-| Connection lifecycle | active connections, close reason, reconnect | Biết lỗi một stream hay cả session |
+| Transport connect | connect attempt, duration, endpoint alias, result | Separate DNS/TCP/TLS from post-connect errors |
+| WebSocket handshake | status, path template, proxy upstream | Spot HTTP upgrade failures |
+| RSocket SETUP | accepted/rejected, setup error code, auth outcome | Separate setup from request routes |
+| Request dispatch | route template, interaction, stream outcome | Know whether request reached a handler |
+| Handler | duration, domain error category, dependency name | Pinpoint business/downstream errors |
+| Reactor lifecycle | complete/error/cancel, timeout stage, scheduler | Identify cancellations, overflows, and starvation |
+| Connection lifecycle | active connections, close reason, reconnect | Know if one stream or the whole session failed |
 
-Sử dụng trace ID/correlation ID trong log và tracing context; nếu truyền ID qua metadata, xác thực và giới hạn kích thước. Không đưa user ID, token, payload nhạy cảm hoặc connection/stream ID không giới hạn vào metric label.
+Propagate trace IDs/correlation IDs in logs and tracing context; when passing IDs in metadata, validate and cap size. Never put user IDs, tokens, sensitive payloads, or unbounded connection/stream IDs into metric labels.
 
-### Nhìn lỗi theo thời gian
+### Viewing Errors Over Time
 
-Khi điều tra một incident, ghép timeline:
+When investigating an incident, assemble a timeline:
 
-1. Client bắt đầu request và subscribe.
-2. Connection đã tồn tại hay cần connect/SETUP mới?
-3. Server nhận frame và dispatch route lúc nào?
-4. Handler gọi dependency và dependency trả kết quả/lỗi lúc nào?
-5. Server phát response/error hoặc đóng stream lúc nào?
-6. Client nhận payload/error/cancel/timeout lúc nào?
+1. Client starts request and subscribes.
+2. Was a connection already open or did a new connect/SETUP happen?
+3. When did the server receive the frame and dispatch the route?
+4. When did the handler call dependencies and when did dependencies respond/fail?
+5. When did the server emit response/error or close the stream?
+6. When did the client receive payload/error/cancel/timeout?
 
-Nếu client timeout ở giây thứ hai nhưng server commit ở giây thứ ba, đây là kết quả không xác định từ góc nhìn client, không phải bằng chứng server chưa thực hiện. Đây là lý do idempotency và status lookup quan trọng với command.
+If the client times out at second two while the server commits at second three, the outcome is indeterminate from the client's perspective—not proof the server never acted. That is why idempotency and status lookup matter for commands.
 
-## 18. Cây quyết định phân tầng lỗi
+## 18. Layer Classification Decision Tree
 
 ```mermaid
 flowchart TD
-    A[Client nhận lỗi hoặc stream dừng] --> B{TCP/WebSocket đã mở?}
-    B -->|Không| C[Transport: DNS, port, TLS, proxy, network]
-    B -->|Có| D{RSocket SETUP thành công?}
-    D -->|Không| E[RSocket setup: auth, MIME, protocol, resume]
-    D -->|Có| F{Server dispatch tới handler?}
-    F -->|Không| G[Route, metadata, codec, security, argument resolution]
-    F -->|Có| H{Server handler phát lỗi?}
-    H -->|Có| I[Application/dependency error]
-    H -->|Không| J{Reactor terminal/cancel/timeout?}
-    J -->|Có| K[Reactor operator, scheduler, demand, cancellation]
-    J -->|Không| L{Nhiều stream cùng lỗi?}
-    L -->|Có| M[Connection/session/transport error]
-    L -->|Không| N[Kiểm tra codec, remote error code và client pipeline]
+    A[Client receives error or stream stops] --> B{TCP/WebSocket opened?}
+    B -->|No| C[Transport: DNS, port, TLS, proxy, network]
+    B -->|Yes| D{RSocket SETUP succeeded?}
+    D -->|No| E[RSocket setup: auth, MIME, protocol, resume]
+    D -->|Yes| F{Server dispatched to handler?}
+    F -->|No| G[Route, metadata, codec, security, argument resolution]
+    F -->|Yes| H{Server handler emitted error?}
+    H -->|Yes| I[Application/dependency error]
+    H -->|No| J{Reactor terminal/cancel/timeout?}
+    J -->|Yes| K[Reactor operator, scheduler, demand, cancellation]
+    J -->|No| L{Multiple streams failing together?}
+    L -->|Yes| M[Connection/session/transport error]
+    L -->|No| N[Check codec, remote error code, and client pipeline]
 ```
 
-Sơ đồ là thứ tự điều tra. Một lỗi có thể đi qua nhiều tầng; ghi lại cả root cause và nơi lỗi được chuyển thành terminal signal.
+This diagram shows diagnostic order. A single failure can traverse multiple layers; record both the root cause and where the error became a terminal signal.
 
-## 19. Các sai lầm chẩn đoán thường gặp
+## 19. Common Diagnostic Mistakes
 
-| Sai lầm | Vì sao sai | Cách làm đúng |
+| Mistake | Why wrong | Correct approach |
 |---|---|---|
-| Thấy `onError` và kết luận transport lỗi | `onError` chỉ là terminal signal của Publisher | Tìm root cause, RSocket error code và server log |
-| Thấy `TimeoutException` và retry ngay | Server có thể đã commit, response chỉ bị trễ/mất | Phân biệt timeout stage; dùng idempotency/status lookup |
-| Một route lỗi nên restart toàn server | Có thể chỉ là domain error của một request | Kiểm tra phạm vi stream/session trước |
-| Mọi remote error đều là `APPLICATION_ERROR` | Protocol còn có rejected/invalid/connection/setup errors | Giữ error code và loại lỗi gốc |
-| `cancel` được ghi như exception | Cancellation là lifecycle signal, không phải `onError` | Đo `doFinally(CANCEL)` và kiểm tra bên cancel |
-| `onErrorResume` trả empty cho mọi lỗi | Che lỗi thật thành kết quả rỗng | Fallback theo loại lỗi cụ thể, log trước khi chuyển |
-| Retry mọi `RSocketException` | Có thể retry protocol/config lỗi vĩnh viễn hoặc lệnh ghi không an toàn | Phân loại code, operation và idempotency |
-| TCP port mở nên RSocket hoạt động | Chưa chứng minh WebSocket, TLS hoặc SETUP thành công | Kiểm tra lần lượt handshake và SETUP |
-| Chỉ xem log client | Không biết handler đã chạy/commit chưa | Correlate log client, server và dependency |
-| Log payload đầy đủ để debug | Có thể lộ token, PII và dữ liệu nghiệp vụ | Log metadata an toàn, route template, error category và trace ID |
+| Seeing `onError` and blaming transport | `onError` is just a Publisher terminal signal | Find root cause, RSocket error code, and server logs |
+| Seeing `TimeoutException` and retrying immediately | Server may have committed while response was delayed/lost | Identify timeout stage; use idempotency/status lookup |
+| Restarting the whole server when one route fails | May be a single request's domain error | Check stream/session blast radius first |
+| Treating every remote error as `APPLICATION_ERROR` | Protocol also defines rejected/invalid/connection/setup errors | Preserve error codes and original error types |
+| Logging `cancel` as an exception | Cancellation is a lifecycle signal, not `onError` | Measure `doFinally(CANCEL)` and inspect cancelling side |
+| Returning empty in `onErrorResume` for all errors | Masks real failures as empty results | Fall back only for specific error types, log before converting |
+| Retrying every `RSocketException` | May retry permanent protocol/config errors or unsafe writes | Classify by code, operation, and idempotency |
+| Assuming open TCP port means RSocket works | Does not prove WebSocket, TLS, or SETUP succeeded | Verify handshake and SETUP sequentially |
+| Reading only client logs | Cannot tell whether handler ran/committed | Correlate client, server, and dependency logs |
+| Logging full payloads to debug | Risks leaking tokens, PII, and business data | Log safe metadata, route templates, error categories, and trace IDs |
 
-## 20. Checklist xử lý một lỗi RSocket trong production
+## 20. Production RSocket Error Checklist
 
-- [ ] Ghi route template, interaction model, thời điểm và trace/correlation ID.
-- [ ] Xác định lỗi xảy ra khi connect, SETUP, dispatch, handler, encode/decode hay nhận response.
-- [ ] Xác định một stream hay toàn connection/session bị ảnh hưởng.
-- [ ] Đọc exception chain và root cause; giữ RSocket protocol error code nếu có.
-- [ ] Phân biệt `onError`, `onComplete` và `cancel`.
-- [ ] Kiểm tra timeout operator, demand, buffer, scheduler và blocking call.
-- [ ] Kiểm tra handler, validation, authorization, database và dependency.
-- [ ] Kiểm tra codec, MIME type, route metadata và argument resolution.
-- [ ] Với transport error, kiểm tra DNS, TCP, WebSocket, TLS, proxy và server lifecycle.
-- [ ] Với command timeout, tra cứu trạng thái/idempotency trước khi gửi lại.
-- [ ] Chỉ retry lỗi tạm thời theo policy có giới hạn và backoff.
-- [ ] Kiểm tra cleanup của stream/channel khi cancel hoặc connection đóng.
-- [ ] Ghép timeline client/server/dependency trước khi kết luận nguyên nhân.
+- [ ] Record route template, interaction model, timestamp, and trace/correlation ID.
+- [ ] Identify whether failure occurred at connect, SETUP, dispatch, handler, encode/decode, or response receipt.
+- [ ] Determine whether one stream or the entire connection/session was affected.
+- [ ] Read exception chain and root cause; preserve RSocket protocol error code if present.
+- [ ] Distinguish `onError`, `onComplete`, and `cancel`.
+- [ ] Inspect timeout operators, demand, buffers, schedulers, and blocking calls.
+- [ ] Inspect handler, validation, authorization, database, and dependencies.
+- [ ] Inspect codecs, MIME types, route metadata, and argument resolution.
+- [ ] For transport errors, inspect DNS, TCP, WebSocket, TLS, proxies, and server lifecycle.
+- [ ] For command timeouts, check status/idempotency before resending.
+- [ ] Retry only transient errors under bounded policies with backoff.
+- [ ] Verify stream/channel cleanup on cancel or connection closure.
+- [ ] Correlate client/server/dependency timelines before concluding root cause.
 
-Phân biệt đúng tầng lỗi giúp xử lý nhanh và tránh phản ứng sai. Lỗi ứng dụng cần sửa contract hoặc nghiệp vụ; lỗi Reactor cần kiểm tra operator, demand và lifecycle; lỗi RSocket cần đọc SETUP, error code và phạm vi stream/session; lỗi truyền tải cần điều tra DNS, TCP, WebSocket, TLS và proxy. Một exception ở client chỉ là điểm cuối của đường đi này, vì vậy hãy lần theo timeline và bằng chứng ở cả hai peer trước khi retry hoặc thay đổi cấu hình.
+Separating error layers speeds up resolution and prevents counterproductive reactions. Application errors require fixing contracts or business logic; Reactor errors require inspecting operators, demand, and lifecycles; RSocket errors require reading SETUP, error codes, and stream/session scope; transport errors require investigating DNS, TCP, WebSocket, TLS, and proxies. A client-side exception is merely the endpoint of this path, so trace the timeline and evidence across both peers before retrying or tweaking configuration.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket Protocol — Error Frames and Interaction Models](https://rsocket.io/about/protocol/)
 - [RSocket — Protocol Overview](https://rsocket.io/)

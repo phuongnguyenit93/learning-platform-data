@@ -1,44 +1,44 @@
-# Khóa đơn, khóa ghép và phạm vi duy nhất
+# Single Keys, Composite Keys, and Uniqueness Scope
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **khóa chính (primary key)**, **khóa ứng viên (candidate key)**, **ràng buộc duy nhất (unique constraint)** và **khóa ngoại (foreign key)**.
-2. Giải thích khi nào chọn **khóa đơn** và khi nào chọn **khóa ghép**, kể cả trường hợp định danh một bản ghi bằng nhiều thuộc tính nghiệp vụ.
-3. Xác định rõ **phạm vi duy nhất** của dữ liệu: toàn bảng, theo tenant, theo thực thể cha, theo khoảng thời gian hoặc chỉ với bản ghi còn hiệu lực.
-4. Thiết kế quan hệ trong ứng dụng Java đa tenant sao cho database có thể ngăn bản ghi con tham chiếu nhầm thực thể thuộc tenant khác.
-5. Dự đoán tác động của thứ tự cột trong khóa ghép đến truy vấn, chỉ mục, kích thước khóa ngoại và tiến hóa schema.
-6. Xử lý xung đột khóa một cách đúng đắn khi hai yêu cầu tạo dữ liệu diễn ra đồng thời, bao gồm cơ chế kiểm tra ở database và xử lý lỗi tại Java.
+1. Distinguish **primary keys**, **candidate keys**, **unique constraints**, and **foreign keys**.
+2. Explain when to choose a **single-column key** versus a **composite key**, including identifying a record using multiple business attributes.
+3. Precisely define the **uniqueness scope** of data: table-wide, per tenant, per parent entity, per time period, or only for active records.
+4. Design relationships in a multi-tenant Java application so the database can prevent child records from mistakenly referencing entities in another tenant.
+5. Predict how column order in a composite key impacts queries, indexes, foreign key size, and schema evolution.
+6. Handle key conflicts properly when two creation requests occur concurrently, including database enforcement and Java error handling.
 
-Bài thuộc chương **Định danh và quan hệ** của module **DATA_PERSISTENCE_FUNDAMENTALS**: học cách thiết kế lưu trữ dữ liệu bền vững cho Java, từ mô hình dữ liệu, lược đồ, truy vấn và chỉ mục đến giao dịch, cô lập, kiểm soát đồng thời, bảo mật và tiến hóa schema. Ví dụ sử dụng **PostgreSQL** để có SQL chạy được trên một hệ quản trị cụ thể; nguyên tắc mô hình hóa có thể áp dụng rộng rãi, nhưng cú pháp và khả năng thực thi ràng buộc thay đổi theo từng hệ.
+This lesson belongs to the **Identity and Relationships** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module: learning how to design durable data persistence for Java, from data modeling, schemas, queries, and indexes to transactions, isolation, concurrency control, security, and schema evolution. Examples use **PostgreSQL** so the SQL can run on a concrete DBMS; modeling principles apply broadly, though syntax and constraint enforcement vary across systems.
 
-## 1. Một bản ghi có thể có nhiều cách nhận diện
+## 1. A Record Can Have Multiple Ways of Being Identified
 
-Ví dụ hệ thống bán hàng phục vụ nhiều cửa hàng (tenant):
+Consider a sales system serving multiple stores (tenants):
 
-| Thuộc tính | Giá trị minh họa | Quy tắc nghiệp vụ |
+| Attribute | Illustrative Value | Business Rule |
 | --- | --- | --- |
-| `id` | `92015` | Định danh nội bộ của một đơn, duy nhất trong bảng đơn hàng |
-| `tenant_id` | `a081…` | Cửa hàng sở hữu đơn hàng |
-| `order_number` | `SO-2026-0215` | Chỉ cần duy nhất **trong một cửa hàng** |
-| `customer_id` | `c4de…` | Khách hàng liên quan đến đơn |
-| `created_at` | `2026-11-21T09:20:00Z` | Thời điểm tạo, có thể trùng giữa các đơn |
+| `id` | `92015` | Internal identifier of an order, unique in the orders table |
+| `tenant_id` | `a081…` | Store owning the order |
+| `order_number` | `SO-2026-0215` | Only needs to be unique **within one store** |
+| `customer_id` | `c4de…` | Customer associated with the order |
+| `created_at` | `2026-11-21T09:20:00Z` | Creation time, may coincide across orders |
 
-Hai cửa hàng khác nhau đều có thể phát hành đơn hàng số `SO-2026-0215`. Điều này không trái quy tắc vì **phạm vi duy nhất** là cặp `(tenant_id, order_number)`. Trong khi đó, ứng dụng có thể dùng riêng `id` để tra cứu nội bộ.
+Two different stores can both issue order number `SO-2026-0215`. This does not violate the rule because the **uniqueness scope** is the pair `(tenant_id, order_number)`. Meanwhile, the application can use `id` alone for internal lookups.
 
-Cần tách bốn khái niệm:
+Separate four concepts:
 
-- **Khóa chính (PRIMARY KEY)**: một cột hoặc nhóm cột mà database dùng để định danh duy nhất từng hàng. Thành phần khóa chính phải khác `NULL`.
-- **Khóa ứng viên**: một tập thuộc tính tối thiểu có thể định danh duy nhất một hàng theo quy tắc dữ liệu. Trong thiết kế quan hệ, có thể có nhiều khóa ứng viên; một khóa được chọn làm khóa chính.
-- **Khóa duy nhất bổ sung (UNIQUE)**: bảo vệ quy tắc không trùng của một cột hoặc tổ hợp cột khác với khóa chính; cách xử lý `NULL` tùy hệ quản trị.
-- **Khóa ngoại (FOREIGN KEY)**: ràng buộc một giá trị hoặc bộ giá trị của bảng con phải tương ứng với khóa được tham chiếu ở bảng cha, theo chính sách `NULL` và hành động cập nhật/xóa đã khai báo.
+- **Primary Key (PRIMARY KEY)**: a column or group of columns the database uses to uniquely identify each row. Primary key components must be non-`NULL`.
+- **Candidate Key**: a minimal set of attributes capable of uniquely identifying a row under the data rules. In relational design, multiple candidate keys may exist; one is selected as the primary key.
+- **Additional Unique Key (UNIQUE)**: protects the non-duplication rule for a column or combination of columns other than the primary key; `NULL` handling varies by DBMS.
+- **Foreign Key (FOREIGN KEY)**: constrains a value or tuple in a child table to match a referenced key in a parent table, subject to declared `NULL` policy and update/delete actions.
 
-Một bảng chỉ có **một ràng buộc PRIMARY KEY**, nhưng có thể có nhiều ràng buộc `UNIQUE` và `FOREIGN KEY`. Khóa chính có thể gồm **nhiều cột**: tên gọi “primary key” không có nghĩa nó luôn là khóa đơn.
+A table can have only **one PRIMARY KEY constraint**, yet it can have many `UNIQUE` and `FOREIGN KEY` constraints. A primary key may consist of **multiple columns**: the term "primary key" does not imply it is always a single-column key.
 
-## 2. Khóa đơn: một cột làm định danh hàng
+## 2. Single-Column Keys: One Column as Row Identity
 
-Khóa đơn (*single-column key*) chỉ dùng một thuộc tính để định danh hàng:
+A single-column key (*single-column key*) uses just one attribute to identify a row:
 
 ```sql
 CREATE TABLE tenants (
@@ -47,7 +47,7 @@ CREATE TABLE tenants (
 );
 ```
 
-Từng tenant có một `id` duy nhất. Khóa đơn thường dễ truyền qua API, đặt trong đối tượng Java và tham chiếu từ bảng khác:
+Each tenant has one unique `id`. Single-column keys are often easy to pass through APIs, hold in Java objects, and reference from other tables:
 
 ```sql
 CREATE TABLE products (
@@ -58,33 +58,33 @@ CREATE TABLE products (
 );
 ```
 
-`products.id` là khóa chính đơn, nhưng chỉ khóa này **chưa thể hiện** quy tắc “SKU không được trùng trong cùng tenant”. Nếu nghiệp vụ yêu cầu quy tắc đó, ta phải bổ sung:
+`products.id` is a single-column primary key, yet this key alone **does not express** the rule "SKUs must not duplicate within the same tenant." If the business requires that rule, we must add:
 
 ```sql
 ALTER TABLE products
 ADD CONSTRAINT uq_products_tenant_sku UNIQUE (tenant_id, sku);
 ```
 
-Vậy một bản ghi `products` vừa được nhận diện bằng `id`, vừa có cặp `(tenant_id, sku)` duy nhất. Hai cơ chế phục vụ hai nhu cầu khác nhau: ID nội bộ ổn định cho quan hệ và SKU theo phạm vi kinh doanh.
+Thus, a `products` record is both identified by `id` and unique on `(tenant_id, sku)`. The two mechanisms serve two distinct needs: a stable internal ID for relationships, and a business-scoped SKU.
 
-### Khi khóa đơn phù hợp
+### When Single-Column Keys Fit Well
 
-Khóa đơn là lựa chọn thường gặp khi:
+Single-column keys are a common choice when:
 
-- Đối tượng có danh tính độc lập với thuộc tính nghiệp vụ có thể đổi: tên, mã nhập hàng, địa chỉ email.
-- Nhiều bảng khác cần tham chiếu đến nó, và muốn giữ khóa ngoại nhỏ, đơn giản.
-- Hệ quản trị hoặc ORM làm việc thuận lợi với ID một cột.
-- Có kế hoạch đổi cách đặt mã nghiệp vụ mà không muốn phải thay toàn bộ quan hệ.
+- The entity has an identity independent of mutable business attributes such as name, import code, or email address.
+- Many other tables need to reference it, and you want to keep foreign keys small and simple.
+- The DBMS or ORM works smoothly with single-column IDs.
+- You anticipate changing business coding schemes without wanting to rewrite every relationship.
 
-Tuy nhiên, **khóa đơn không đồng nghĩa với khóa số tăng dần**. Một cột đơn có thể mang `bigint`, `uuid`, chuỗi mã hoặc kiểu khác. Việc so sánh cơ chế sinh giá trị (sequence, UUID, Snowflake) là một quyết định khác với câu hỏi **một hay nhiều cột tạo thành khóa**.
+However, **a single-column key is not synonymous with an auto-incrementing number**. A single column can hold `bigint`, `uuid`, a code string, or another type. Comparing value-generation mechanisms (sequence, UUID, Snowflake) is a separate decision from **whether one or multiple columns form the key**.
 
-### Hạn chế
+### Limitations
 
-Nếu chọn một ID kỹ thuật rồi bỏ qua các quy tắc duy nhất khác, dữ liệu vẫn có thể sai nghiệp vụ: hai khách trong cùng tenant có cùng mã thành viên, hai dòng hóa đơn có cùng số thứ tự hoặc hai người dùng dùng cùng tên đăng nhập khi hệ thống yêu cầu duy nhất. Khóa chính **không tự bảo vệ** những quy tắc đó.
+If you pick a technical ID and omit other uniqueness rules, data can still become invalid at the business level: two customers in the same tenant with the same membership code, two invoice lines with the same sequence number, or two users sharing a username where uniqueness is required. The primary key **does not automatically protect** those rules.
 
-## 3. Khóa ghép: nhiều cột cùng xác định một hàng
+## 3. Composite Keys: Multiple Columns Identifying One Row
 
-Khóa ghép (*composite key*) sử dụng từ hai thuộc tính trở lên trong một ràng buộc khóa. Tình huống tự nhiên là mỗi dòng hàng thuộc một đơn và có số thứ tự chỉ duy nhất **bên trong đơn đó**.
+A composite key (*composite key*) uses two or more attributes in a single key constraint. A natural case is order lines belonging to an order whose line numbers are unique only **within that order**.
 
 ```sql
 CREATE TABLE order_lines (
@@ -97,9 +97,9 @@ CREATE TABLE order_lines (
 );
 ```
 
-Trong bảng trên, `line_no = 1` có thể xuất hiện trong rất nhiều đơn, nhưng **cặp** `(order_id, line_no)` không được lặp lại. Để ví dụ chạy như một schema hoàn chỉnh, phần sau sẽ tạo bảng `orders` và thêm khóa ngoại tương ứng.
+In the table above, `line_no = 1` can appear in many orders, but the **pair** `(order_id, line_no)` cannot repeat. To make the example a complete runnable schema, a later section creates the `orders` table and adds the corresponding foreign key.
 
-Dữ liệu hợp lệ:
+Valid data:
 
 ```text
 order_id | line_no | product_id
@@ -109,63 +109,63 @@ order_id | line_no | product_id
 92016    | 1       | 503
 ```
 
-Dữ liệu không hợp lệ:
+Invalid data:
 
 ```text
 order_id | line_no | product_id
 ---------+---------+-----------
 92015    | 1       | 501
-92015    | 1       | 504    <-- trùng khóa ghép (92015, 1)
+92015    | 1       | 504    <-- duplicates composite key (92015, 1)
 ```
 
-Một khóa ghép khác có thể xuất hiện trong bảng đo cảm biến: `(device_id, measured_at, sequence_no)`, nếu hệ thống xác định một thiết bị có thể ghi nhiều số đo cùng thời điểm và `sequence_no` đảm bảo phân biệt trong đúng thời điểm đó. Nhưng nếu thiết bị có thể gửi lại bản ghi hoặc sửa timestamp, phải xác định rõ sự ổn định của khóa trước khi dùng nó làm định danh lâu dài.
+Another composite key might appear in a sensor measurement table: `(device_id, measured_at, sequence_no)`, if the system establishes that one device can record multiple readings at the same timestamp and `sequence_no` distinguishes them within that timestamp. However, if devices can resend records or adjust timestamps, clarify key stability before using it as a long-term identifier.
 
-### Khóa ghép tự nhiên và khóa ghép kỹ thuật
+### Natural Composite Keys and Technical Composite Keys
 
-Khóa ghép có thể sử dụng dữ liệu nghiệp vụ, chẳng hạn `(country_code, tax_number)`, hoặc kết hợp khóa kỹ thuật với phạm vi, chẳng hạn `(tenant_id, customer_id)`. Khóa ghép không nhất thiết là “natural key”, và khóa đơn không nhất thiết là “surrogate key”.
+A composite key may use business data, such as `(country_code, tax_number)`, or combine a technical key with scope, such as `(tenant_id, customer_id)`. A composite key is not necessarily a "natural key," and a single-column key is not necessarily a "surrogate key."
 
-- **Natural key** đến từ ý nghĩa nghiệp vụ, ví dụ mã hàng đã được bảo đảm duy nhất trong một danh mục.
-- **Surrogate key** là định danh do hệ thống cấp để đại diện cho thực thể, ít phụ thuộc thay đổi nghiệp vụ.
+- A **natural key** comes from business meaning, such as a product code guaranteed unique within a catalog.
+- A **surrogate key** is a system-issued identifier representing the entity, largely insulated from business changes.
 
-Nếu một thành phần natural key dễ đổi hoặc dài, dùng nó làm phần PK kéo theo chi phí cập nhật khóa ngoại và các quan hệ. Có thể giữ một surrogate PK đơn và thêm `UNIQUE` trên khóa nghiệp vụ, thay vì bắt tất cả bảng con tham chiếu natural key.
+If a component of a natural key is mutable or long, using it as part of the PK incurs costs for updating foreign keys and relationships. You can keep a single surrogate PK and add `UNIQUE` on the business key instead of forcing every child table to reference the natural key.
 
-## 4. Phạm vi duy nhất: hỏi “duy nhất ở đâu?” trước khi viết SQL
+## 4. Uniqueness Scope: Ask "Unique Where?" Before Writing SQL
 
-Một yêu cầu mơ hồ như “mã sản phẩm không được trùng” chưa đủ để thiết kế ràng buộc. Cần làm rõ mã có duy nhất **toàn nền tảng**, **trong tenant**, **trong danh mục**, hay **chỉ với bản ghi đang hoạt động**.
+A vague requirement like "product codes must not duplicate" is not enough to design a constraint. Clarify whether the code is unique **across the whole platform**, **within a tenant**, **within a catalog**, or **only among active records**.
 
-| Quy tắc | Ràng buộc điển hình | Ví dụ |
+| Rule | Typical Constraint | Example |
 | --- | --- | --- |
-| Một mã dùng một lần trong toàn bảng | `UNIQUE (external_id)` | Mã đối soát bên ngoài có namespace toàn cục |
-| Một mã chỉ duy nhất trong một tenant | `UNIQUE (tenant_id, sku)` | Hai cửa hàng có thể cùng SKU |
-| Một số thứ tự duy nhất dưới thực thể cha | `PRIMARY KEY (order_id, line_no)` | Mỗi đơn có dòng 1, dòng 2… |
-| Một mã chỉ duy nhất với bản ghi còn hoạt động | Unique index có điều kiện | Cho phép tái sử dụng tên sau khi soft-delete |
-| Duy nhất trong một kỳ | `UNIQUE (tenant_id, accounting_period, invoice_number)` | Số chứng từ theo kỳ, nếu quy tắc nghiệp vụ cho phép |
+| Code used once across the whole table | `UNIQUE (external_id)` | External reconciliation code with a global namespace |
+| Code unique only within a tenant | `UNIQUE (tenant_id, sku)` | Two stores may share an SKU |
+| Sequence number unique under a parent entity | `PRIMARY KEY (order_id, line_no)` | Each order has line 1, line 2… |
+| Code unique only among active records | Filtered/partial unique index | Allows reusing a name after soft-delete |
+| Unique within a period | `UNIQUE (tenant_id, accounting_period, invoice_number)` | Document numbering by period, if permitted by business rules |
 
-Với khóa ghép, **từng cột không cần duy nhất**, nhưng toàn bộ bộ giá trị phải duy nhất. Ví dụ:
+With a composite key, **individual columns do not need to be unique**, but the entire tuple of values must be unique. For example:
 
 ```sql
 UNIQUE (tenant_id, sku)
 ```
 
-cho phép hai tenant cùng có SKU `ABC-01`, nhưng chặn hai dòng cùng `(tenant_id, sku)` trong một bảng.
+allows two tenants to both have SKU `ABC-01`, while blocking two rows with the same `(tenant_id, sku)` in the table.
 
-Đừng mặc định rằng `UNIQUE (tenant_id, sku)` cũng có nghĩa `tenant_id` hay `sku` tự nó là duy nhất. Đây là hai ràng buộc khác nhau.
+Do not assume that `UNIQUE (tenant_id, sku)` implies either `tenant_id` or `sku` is unique on its own. Those are different constraints.
 
-### Phân biệt “duy nhất toàn hệ thống” với “duy nhất trong database”
+### Distinguishing "System-Wide Unique" from "Unique Within One Database"
 
-Nếu ứng dụng ghi vào **hai database độc lập**, mỗi database đều có `UNIQUE (external_id)` thì việc kiểm tra tại từng database **không bảo đảm** cả hai nơi không cấp cùng ID. Cần một không gian định danh chung, cơ chế phối hợp cấp ID, hoặc quy tắc định danh gồm cả vùng/nguồn.
+If the application writes to **two independent databases**, having `UNIQUE (external_id)` in each database **does not guarantee** both will avoid issuing the same ID. You need a shared identifier space, a coordinated ID allocator, or an identification scheme that includes region/source.
 
-Ở hệ thống partition hoặc shard, ràng buộc duy nhất có thể chỉ được thực thi trong một partition/shard hoặc phải chứa khóa phân vùng. Ví dụ, trên bảng phân vùng PostgreSQL, một `UNIQUE`/`PRIMARY KEY` của bảng cha phân vùng phải bao gồm mọi cột partition key theo các giới hạn của PostgreSQL. Không thể tự suy từ cú pháp `UNIQUE` rằng bất cứ thiết kế phân tán nào cũng cung cấp kiểm tra duy nhất toàn cụm.
+In partitioned or sharded systems, unique constraints may only be enforced within a partition/shard or must include the partition key. For instance, on PostgreSQL partitioned tables, a `UNIQUE`/`PRIMARY KEY` on a partitioned parent table must include all partition key columns under PostgreSQL's rules. You cannot infer from `UNIQUE` syntax alone that any distributed design provides cluster-wide uniqueness checks.
 
-## 5. Thiết kế PostgreSQL hoàn chỉnh cho hệ thống đa tenant
+## 5. Complete PostgreSQL Design for a Multi-Tenant System
 
-Giả sử ứng dụng quản lý đơn có ba nhu cầu:
+Suppose an order management application has three requirements:
 
-1. Một khách hàng có ID nội bộ duy nhất; mã khách hàng chỉ duy nhất trong tenant.
-2. Số đơn chỉ duy nhất trong tenant; khách được gắn vào đơn phải **thuộc chính tenant đó**.
-3. Các dòng hàng có số thứ tự chỉ duy nhất trong một đơn.
+1. A customer has a unique internal ID; the customer code is unique only within a tenant.
+2. An order number is unique only within a tenant; the customer attached to an order must **belong to that exact tenant**.
+3. Order lines have sequence numbers unique only within one order.
 
-Để ngăn việc gán sai tenant bằng ràng buộc database, ta sử dụng **khóa ngoại ghép**, ngay cả khi bảng khách có khóa chính đơn.
+To prevent cross-tenant assignment via database constraints, we use a **composite foreign key**, even though the customer table has a single-column primary key.
 
 ```sql
 CREATE TABLE tenants (
@@ -182,7 +182,7 @@ CREATE TABLE customers (
     CONSTRAINT uq_customers_tenant_code
         UNIQUE (tenant_id, customer_code),
 
-    -- Cần cho khóa ngoại ghép từ orders.
+    -- Needed for the composite foreign key from orders.
     CONSTRAINT uq_customers_tenant_id
         UNIQUE (tenant_id, id)
 );
@@ -216,68 +216,68 @@ CREATE INDEX idx_orders_tenant_created
     ON orders (tenant_id, created_at DESC, id DESC);
 ```
 
-**Lưu ý:** đây là ví dụ độc lập về ràng buộc khóa. `order_lines.product_id` chưa khai báo foreign key vì ví dụ không tạo bảng `products`; hệ thống thực tế cần khai báo quan hệ này nếu dòng hàng bắt buộc tham chiếu danh mục sản phẩm.
+**Note:** this is a standalone example focusing on key constraints. `order_lines.product_id` does not declare a foreign key because the example omits a `products` table; real systems should declare that relationship if order lines must reference a product catalog.
 
-### Vì sao khóa ngoại ghép quan trọng?
+### Why Do Composite Foreign Keys Matter?
 
-Nếu chỉ viết:
+If you only write:
 
 ```sql
 FOREIGN KEY (customer_id) REFERENCES customers(id)
 ```
 
-database xác nhận `customer_id` tồn tại, nhưng chưa kiểm tra rằng `orders.tenant_id` khớp `customers.tenant_id`. Một lỗi Java có thể lưu đơn của tenant A trỏ đến khách thuộc tenant B. Với:
+the database verifies that `customer_id` exists, but does not verify that `orders.tenant_id` matches `customers.tenant_id`. A Java bug could save an order for tenant A pointing to a customer belonging to tenant B. With:
 
 ```sql
 FOREIGN KEY (tenant_id, customer_id)
 REFERENCES customers (tenant_id, id)
 ```
 
-bộ `(tenant_id, customer_id)` phải tồn tại trong bảng `customers`; phép tham chiếu chéo tenant sẽ bị database từ chối.
+the tuple `(tenant_id, customer_id)` must exist in `customers`; cross-tenant references are rejected by the database.
 
-Bảng `customers` có `PRIMARY KEY (id)`; tuy nhiên PostgreSQL cần một khóa unique hoặc primary key phù hợp với **các cột được khóa ngoại ghép tham chiếu**. Vì thế bảng đã khai báo `UNIQUE (tenant_id, id)`. Ràng buộc này có phần dư về mặt **duy nhất**, bởi `id` vốn đã duy nhất; mục đích của nó là hỗ trợ **ràng buộc quan hệ theo tenant**.
+The `customers` table has `PRIMARY KEY (id)`; however, PostgreSQL requires a unique or primary key matching **the columns referenced by a composite foreign key**. Therefore, the table declares `UNIQUE (tenant_id, id)`. This constraint is somewhat redundant in terms of **uniqueness** because `id` is already unique; its purpose is to support **the tenant-scoped relationship constraint**.
 
-Đây là lựa chọn có chi phí: một unique index bổ sung, thêm dữ liệu trong FK ghép, và cập nhật schema phức tạp hơn. Lợi ích là lỗi quan hệ sai tenant được ngăn ở tầng persistence, kể cả khi dữ liệu được ghi từ ứng dụng khác hoặc job nhập liệu.
+This choice has a cost: an extra unique index, additional data in the composite FK, and slightly more complex schema updates. The benefit is that cross-tenant relationship errors are blocked at the persistence layer, even if data is written by another application or ingestion job.
 
-**Giới hạn an toàn:** ràng buộc FK chỉ bảo vệ tính toàn vẹn quan hệ; nó **không thay thế xác thực và phân quyền**. API vẫn phải kiểm tra người dùng có quyền truy cập tenant và tài nguyên trước khi đọc/ghi. Có thể dùng thêm Row-Level Security khi phù hợp kiến trúc và yêu cầu kiểm soát truy cập.
+**Security boundary:** FK constraints protect relational integrity only; they **do not replace authentication and authorization**. APIs must still verify the user's permission to access the tenant and resource before reading or writing. Row-Level Security can be added where appropriate for the architecture and access control requirements.
 
-### Truy vấn theo yêu cầu sử dụng
+### Queries Matching Usage Requirements
 
 ```sql
--- Tra cứu một đơn bằng số đơn trong đúng tenant.
+-- Look up an order by order number within the right tenant.
 SELECT id, customer_id, created_at
 FROM orders
 WHERE tenant_id = :tenant_id
   AND order_number = :order_number;
 
--- Lấy 20 đơn mới nhất của một tenant, phân định hòa khi trùng timestamp.
+-- Fetch the 20 newest orders of a tenant, breaking timestamp ties.
 SELECT id, order_number, created_at
 FROM orders
 WHERE tenant_id = :tenant_id
 ORDER BY created_at DESC, id DESC
 LIMIT 20;
 
--- Lấy các dòng của một đơn theo số thứ tự.
+-- Fetch the lines of an order in sequence order.
 SELECT line_no, product_id, quantity, unit_price
 FROM order_lines
 WHERE order_id = :order_id
 ORDER BY line_no;
 ```
 
-`:tenant_id`, `:order_number` và `:order_id` là placeholder kiểu **named parameter** để dễ đọc; JDBC thuần sử dụng `?` thay thế, còn thư viện hỗ trợ named parameters có thể bind các tên này. Không nối trực tiếp tham số người dùng vào câu SQL.
+`:tenant_id`, `:order_number`, and `:order_id` are **named parameter** placeholders for readability; plain JDBC uses `?` instead, while libraries supporting named parameters bind these names. Never concatenate user parameters directly into SQL statements.
 
-Đường đọc đầu tiên tận dụng unique index `(tenant_id, order_number)`; đường đọc thứ hai có index riêng `(tenant_id, created_at DESC, id DESC)`. Chỉ mục unique của số đơn không tự tối ưu câu hỏi “20 đơn mới nhất”.
+The first read path leverages the unique index `(tenant_id, order_number)`; the second read path has its own index `(tenant_id, created_at DESC, id DESC)`. A unique index on order number does not automatically optimize "the 20 newest orders."
 
-## 6. Thứ tự cột trong khóa ghép ảnh hưởng thế nào?
+## 6. How Does Column Order in a Composite Key Affect Things?
 
-Trong các hệ dùng chỉ mục B-tree, thứ tự cột của khóa là một quyết định truy cập dữ liệu. Ví dụ:
+In systems using B-tree indexes, column order in a key is a data-access decision. For example:
 
 ```sql
 CREATE INDEX idx_orders_customer_time
     ON orders (customer_id, created_at DESC);
 ```
 
-Chỉ mục này thường hữu ích cho:
+This index is usually helpful for:
 
 ```sql
 SELECT id
@@ -287,7 +287,7 @@ ORDER BY created_at DESC
 LIMIT 10;
 ```
 
-Nhưng không thể mặc định nó tối ưu:
+Yet it cannot be assumed optimal for:
 
 ```sql
 SELECT id
@@ -296,22 +296,22 @@ WHERE created_at >= :from_time
 ORDER BY created_at;
 ```
 
-vì không có điều kiện trên cột đứng đầu `customer_id`. PostgreSQL đôi khi có kế hoạch quét chỉ mục hoặc tối ưu khác trong tình huống đặc biệt, nhưng chi phí tùy dữ liệu và bộ lập kế hoạch; cần xem `EXPLAIN (ANALYZE, BUFFERS)` trên môi trường thử nghiệm để biết kế hoạch thực tế.
+because there is no predicate on the leading column `customer_id`. PostgreSQL can occasionally choose index scans or other optimizations in special cases, but cost depends on the data and planner; inspect `EXPLAIN (ANALYZE, BUFFERS)` in a test environment to see actual plans.
 
-Nhớ phân biệt:
+Remember to distinguish:
 
-- **`PRIMARY KEY (a, b)` và `PRIMARY KEY (b, a)`** cùng biểu diễn tính duy nhất của một cặp giá trị, nhưng tạo thứ tự khóa/index khác nhau và ảnh hưởng cách truy vấn dùng index.
-- **`UNIQUE (tenant_id, sku)`** tạo một index phục vụ quy tắc duy nhất; không bảo đảm index đó cũng tối ưu mọi bộ lọc theo `sku`.
-- Trong PostgreSQL, khai báo primary key thông thường tạo unique B-tree index, nhưng không có nghĩa dữ liệu trong bảng vật lý luôn được duy trì theo thứ tự khóa chính.
-- Với hệ wide-column như Cassandra, partition key/clustering key quyết định cách định tuyến và sắp thứ tự dữ liệu theo mô hình khác. Không áp dụng máy móc quy tắc chỉ mục B-tree của PostgreSQL cho mọi hệ persistence.
+- **`PRIMARY KEY (a, b)` and `PRIMARY KEY (b, a)`** both express uniqueness of the value pair, but produce different key/index orderings and affect how queries use the index.
+- **`UNIQUE (tenant_id, sku)`** creates an index serving the uniqueness rule; it does not guarantee that index optimizes every filter on `sku` alone.
+- In PostgreSQL, declaring a primary key normally creates a unique B-tree index, yet it does not mean physical table rows are perpetually kept in primary key order.
+- In wide-column stores like Cassandra, partition keys and clustering keys govern routing and data ordering under a different model. Do not blindly apply PostgreSQL B-tree rules to every persistence engine.
 
-Nếu khóa ghép có quá nhiều cột hoặc cột dài, các index và foreign key chứa chúng có thể chiếm nhiều dung lượng và làm tăng chi phí ghi. Điều này là lý do cân nhắc một ID nội bộ đơn, kèm unique constraint cho quy tắc nghiệp vụ, thay vì dùng mọi trường nghiệp vụ làm primary key.
+If a composite key has too many columns or wide columns, indexes and foreign keys containing them consume more space and raise write costs. This is a reason to consider a single internal ID alongside unique constraints for business rules, rather than turning every business field into the primary key.
 
-## 7. Quy tắc duy nhất khi cột có NULL
+## 7. Uniqueness Rules When Columns Contain NULL
 
-`PRIMARY KEY` không chấp nhận `NULL` ở bất cứ thành phần nào. `UNIQUE` có hành vi khác: theo mặc định của PostgreSQL, hai hàng có `NULL` ở cột unique có thể cùng tồn tại vì các giá trị `NULL` được xem là không bằng nhau khi kiểm tra ràng buộc.
+`PRIMARY KEY` does not allow `NULL` in any component. `UNIQUE` behaves differently: by default in PostgreSQL, two rows with `NULL` in a unique column can coexist because `NULL` values are not treated as equal when checking the constraint.
 
-Ví dụ:
+Example:
 
 ```sql
 CREATE TABLE contacts (
@@ -320,24 +320,24 @@ CREATE TABLE contacts (
 );
 
 INSERT INTO contacts (email) VALUES (NULL);
-INSERT INTO contacts (email) VALUES (NULL); -- PostgreSQL mặc định: hợp lệ
+INSERT INTO contacts (email) VALUES (NULL); -- PostgreSQL default: valid
 ```
 
-Nếu nghiệp vụ yêu cầu “chỉ một hàng được thiếu email”, phải khai báo quy tắc khác. PostgreSQL 15+ hỗ trợ cú pháp `UNIQUE NULLS NOT DISTINCT` cho trường hợp muốn coi `NULL` là bằng nhau khi kiểm tra duy nhất. Với những database khác, cú pháp và hành vi `NULL` có thể khác, vì vậy không nên mang nguyên ràng buộc sang hệ khác mà không kiểm tra.
+If business rules require "at most one row may lack an email," you must declare a different rule. PostgreSQL 15+ supports `UNIQUE NULLS NOT DISTINCT` when you want `NULL` treated as equal for uniqueness checks. On other databases, syntax and `NULL` behavior may differ, so never port constraints across engines without checking.
 
-Với khóa ghép `UNIQUE (tenant_id, external_code)`, nếu `external_code` cho phép `NULL`, các hàng cùng tenant với `NULL` ở cột đó vẫn có thể tồn tại nhiều lần theo mặc định của PostgreSQL. Khi mã là bắt buộc, cách đơn giản nhất là khai báo `external_code NOT NULL`.
+With a composite key `UNIQUE (tenant_id, external_code)`, if `external_code` allows `NULL`, rows in the same tenant with `NULL` in that column can still appear multiple times under PostgreSQL's default behavior. When a code is mandatory, the simplest measure is declaring `external_code NOT NULL`.
 
-## 8. Phạm vi duy nhất khi soft-delete và chuẩn hóa chuỗi
+## 8. Uniqueness Scope with Soft-Delete and String Normalization
 
-### Chỉ bản ghi đang hoạt động được giữ tên duy nhất
+### Only Active Records Retain Unique Names
 
-Giả sử một tenant có thể xóa mềm tài khoản rồi dùng lại tên hiển thị. Việc đặt:
+Suppose a tenant can soft-delete an account and then reuse its display username. Setting:
 
 ```sql
 UNIQUE (tenant_id, username)
 ```
 
-cho **mọi** hàng sẽ giữ cả tên của bản ghi đã xóa, không đáp ứng yêu cầu tái sử dụng. PostgreSQL cho phép *partial unique index*:
+across **all** rows retains names of deleted records too, failing the reuse requirement. PostgreSQL supports a *partial unique index*:
 
 ```sql
 CREATE TABLE member_accounts (
@@ -352,35 +352,35 @@ CREATE UNIQUE INDEX uq_member_active_username
     WHERE deleted_at IS NULL;
 ```
 
-Index này bảo đảm trong cùng tenant chỉ có một tài khoản **chưa xóa mềm** với cùng tên sau khi chuyển về chữ thường bằng `lower`. Những hàng có `deleted_at IS NOT NULL` không nằm trong index, nên có thể giữ cùng tên với nhau hoặc với một tài khoản đang hoạt động.
+This index ensures that within the same tenant, only one **non-soft-deleted** account holds a given lowercase username via `lower`. Rows where `deleted_at IS NOT NULL` are excluded from the index, so they can share names with one another or with an active account.
 
-Có các đánh đổi cần dự tính:
+There are trade-offs to anticipate:
 
-- Khôi phục một tài khoản cũ có thể thất bại nếu tên đã được tài khoản mới dùng.
-- Quy tắc `lower` không giải quyết mọi biến thể Unicode, khoảng trắng, tên tương đương về mặt nghiệp vụ. Phải quy định quy tắc chuẩn hóa và collation phù hợp.
-- Partial unique index là tính năng cụ thể của PostgreSQL; ORM hoặc database khác có thể có cách khai báo khác.
-- Việc xóa mềm không đồng nghĩa dữ liệu đã được xóa vật lý; kế hoạch lưu giữ và xóa dữ liệu phải theo yêu cầu thực tế.
+- Restoring an old account may fail if a new account has claimed the name.
+- `lower` does not solve every Unicode variant, whitespace issue, or business-equivalent name. You must specify normalization rules and appropriate collations.
+- Partial unique indexes are a PostgreSQL-specific feature; ORMs or other databases may declare them differently.
+- Soft deletion does not mean data has been physically erased; retention and deletion plans must match real requirements.
 
-### Tách hiển thị và so khớp
+### Separating Display and Matching
 
-Tên người dùng mà người dùng nhìn thấy có thể giữ nguyên chữ hoa/chữ thường, trong khi một cột hoặc biểu thức chuẩn hóa được dùng để so khớp. Tuy nhiên, toàn bộ đường tạo và cập nhật phải dùng chung chính sách. Nếu Java chuẩn hóa một cách nhưng database so sánh cách khác, ràng buộc unique có thể không phản ánh đúng quy tắc sản phẩm.
+The username shown to users can preserve original casing, while a normalized column or expression is used for matching. However, all creation and update paths must share the same policy. If Java normalizes one way while the database compares another way, the unique constraint may fail to reflect product rules.
 
-## 9. Tránh lỗi cạnh tranh khi kiểm tra trùng
+## 9. Avoiding Race Conditions During Duplicate Checks
 
-Một lỗi phổ biến là kiểm tra trước bằng Java:
+A common mistake is pre-checking in Java:
 
 ```text
-Request A: SELECT ... WHERE tenant_id = T AND order_number = N  -> không thấy
-Request B: SELECT ... WHERE tenant_id = T AND order_number = N  -> không thấy
+Request A: SELECT ... WHERE tenant_id = T AND order_number = N  -> not found
+Request B: SELECT ... WHERE tenant_id = T AND order_number = N  -> not found
 Request A: INSERT (T, N)
 Request B: INSERT (T, N)
 ```
 
-Hai request cùng thấy “chưa có” trước khi ghi. Nếu chỉ dựa vào kiểm tra ở ứng dụng, cả hai có thể chèn trùng. **Ràng buộc UNIQUE trong database** là cơ chế quyết định để chặn trường hợp này khi các thao tác ghi cùng đi qua một database có hiệu lực ràng buộc chung.
+Both requests observe "not found" before writing. Relying solely on application checks allows both to insert duplicates. **A database UNIQUE constraint** is the decisive mechanism to stop this when writes go through a database enforcing shared constraints.
 
-### Cách viết an toàn bằng PostgreSQL
+### Safe Implementation with PostgreSQL
 
-Cơ sở dữ liệu đã có `uq_orders_tenant_number`. Có thể xử lý xung đột đúng trên khóa đó:
+The database already has `uq_orders_tenant_number`. You can handle conflicts directly on that key:
 
 ```sql
 INSERT INTO orders (tenant_id, customer_id, order_number)
@@ -389,9 +389,9 @@ ON CONFLICT (tenant_id, order_number) DO NOTHING
 RETURNING id;
 ```
 
-Nếu chèn thành công, câu lệnh trả ID mới. Nếu số đơn đã tồn tại trong tenant đó, câu lệnh không trả hàng. **Không tự kết luận** đơn đã tồn tại có cùng mọi dữ liệu hoặc thuộc về cùng một yêu cầu tạo đơn; cần hợp đồng nghiệp vụ rõ ràng nếu muốn trả lại bản ghi cũ.
+If the insert succeeds, the statement returns the new ID. If the order number already exists in that tenant, the statement returns no rows. **Do not assume** the existing order shares the exact same payload or originated from the same creation request; a clear business contract is needed before returning the existing record.
 
-Java JDBC minh họa cách xử lý kết quả; transaction và quyền truy cập do tầng gọi quản lý:
+Java JDBC illustrates handling the result; transactions and access control are managed by the caller:
 
 ```java
 import java.sql.Connection;
@@ -434,19 +434,19 @@ public final class OrderWriter {
 }
 ```
 
-Ví dụ sử dụng **Java 17+** và cú pháp PostgreSQL. Đây là phương án chặn **trùng số đơn**, không phải cơ chế idempotency hoàn chỉnh: nếu client gửi lại sau timeout, mã đơn có thể trùng nhưng dữ liệu của yêu cầu chưa chắc giống bản ghi đã tồn tại. Nếu yêu cầu nghiệp vụ cần đảm bảo “tạo đúng một lần”, hãy dùng `idempotency_key` ổn định với một unique constraint theo phạm vi phù hợp, lưu kết quả giao dịch và xử lý retry nhất quán.
+The example uses **Java 17+** and PostgreSQL syntax. This approach blocks **duplicate order numbers**, not full idempotency: if a client retries after a timeout, the order number may collide even though the request data might differ from the existing record. If business rules require "create at most once," use a stable `idempotency_key` with a properly scoped unique constraint, store the transaction outcome, and handle retries consistently.
 
-Nếu một thao tác cập nhật nhiều bảng, việc đặt unique constraint không thay thế transaction cho các thay đổi liên quan. Trong Java, cần để tầng service/quản lý transaction xác định điểm commit, rollback và xử lý lỗi; việc nhận được ID từ câu lệnh chưa chứng minh transaction đã commit.
+If an operation updates multiple tables, a unique constraint does not replace wrapping related changes in a transaction. In Java, let the service/transaction-management layer control commit, rollback, and error handling; receiving an ID from a statement does not prove the transaction has committed.
 
-### Lỗi và mức cô lập
+### Errors and Isolation Levels
 
-Khi ghi trực tiếp và trùng khóa, PostgreSQL thường báo SQLSTATE `23505` (*unique_violation*); khóa ngoại không hợp lệ thường là `23503` (*foreign_key_violation*). Có thể phân loại lỗi trong Java để trả phản hồi nghiệp vụ phù hợp, nhưng cần biết **ràng buộc nào** vi phạm: một SQLSTATE duy nhất không nói rõ lỗi là mã đơn, mã khách hay một unique index khác.
+On direct inserts with duplicate keys, PostgreSQL typically raises SQLSTATE `23505` (*unique_violation*); invalid foreign keys typically raise `23503` (*foreign_key_violation*). Java can classify errors to return appropriate business responses, but it needs to know **which constraint** failed: a single SQLSTATE does not tell whether the error was the order number, customer code, or another unique index.
 
-Đọc ở mức cô lập cao hơn có thể giúp giải quyết những quy tắc phức tạp, nhưng không nên thay thế ràng buộc khóa bằng cách “đọc rồi ghi” mà không phân tích race condition. Với quy tắc độc quyền đòi hỏi nhiều bản ghi, có thể cần transaction, khóa, exclusion constraint hoặc thuật toán điều phối phù hợp.
+Reading at higher isolation levels can help with complex rules, yet you should not replace key constraints with "read-then-write" without analyzing race conditions. For exclusivity rules spanning multiple records, transactions, locks, exclusion constraints, or appropriate coordination algorithms may be required.
 
-## 10. Khóa ghép và ranh giới persistence trong Java
+## 10. Composite Keys and Persistence Boundaries in Java
 
-Một khóa ghép thường xuất hiện ở tầng Java như một **value object**:
+A composite key often appears in the Java layer as a **value object**:
 
 ```java
 import java.util.UUID;
@@ -460,7 +460,7 @@ public record CustomerWithinTenantId(UUID tenantId, UUID customerId) {
 }
 ```
 
-Ứng dụng có thể truyền cả hai giá trị vào repository để lấy khách đúng tenant:
+The application can pass both values into the repository to fetch the customer in the right tenant:
 
 ```sql
 SELECT id, tenant_id, full_name
@@ -469,82 +469,82 @@ WHERE tenant_id = :tenant_id
   AND id = :customer_id;
 ```
 
-Giữ cả `tenantId` trong hợp đồng repository giúp thể hiện rõ phạm vi truy vấn, giảm nguy cơ vô tình thực hiện truy vấn không lọc tenant. Tuy nhiên, **việc truyền tenant ID từ client không đủ làm phân quyền**: tenant ID phải được xác định hoặc kiểm tra dựa trên danh tính đã xác thực và chính sách truy cập.
+Keeping `tenantId` in the repository contract makes query scope explicit and reduces the risk of accidentally issuing unscoped queries. However, **accepting a tenant ID from a client does not suffice for authorization**: the tenant ID must be determined or verified against the authenticated identity and access policy.
 
-Nếu sử dụng ORM như JPA/Hibernate, một khóa ghép có thể được biểu diễn bằng `@EmbeddedId` hoặc `@IdClass`, nhưng cần thiết kế cẩn thận ánh xạ `@ManyToOne`, `@JoinColumns`, tính bất biến, `equals/hashCode` và cách serialize ra API. Tránh chọn khóa ghép chỉ vì ngữ pháp ORM hỗ trợ; hãy chọn từ quy tắc dữ liệu và truy vấn thực tế.
+When using an ORM like JPA/Hibernate, a composite key can be represented with `@EmbeddedId` or `@IdClass`, yet `@ManyToOne`, `@JoinColumns`, immutability, `equals/hashCode`, and API serialization must be designed carefully. Avoid picking composite keys simply because ORM syntax supports them; choose based on data rules and real queries.
 
-## 11. Đánh đổi và quyết định thiết kế
+## 11. Trade-offs and Design Decisions
 
-| Phương án | Ưu điểm | Chi phí và rủi ro | Dùng khi |
+| Approach | Advantages | Costs and Risks | Use When |
 | --- | --- | --- | --- |
-| PK đơn bằng ID kỹ thuật | FK gọn, dễ thay thuộc tính nghiệp vụ | Cần bổ sung UNIQUE bảo vệ nghiệp vụ | Thực thể có danh tính ổn định, nhiều quan hệ |
-| PK ghép từ thuộc tính nghiệp vụ | Thể hiện phạm vi nhận diện ngay trong khóa | FK rộng; thay một thành phần ảnh hưởng các bảng con | Giá trị thành phần ổn định, quy tắc nhận diện tự nhiên rõ ràng |
-| PK đơn + UNIQUE ghép | Tách định danh kỹ thuật và tính duy nhất nghiệp vụ | Thêm index, thêm ràng buộc cần duy trì | Số đơn/SKU duy nhất theo tenant nhưng ID phải ổn định |
-| PK đơn + UNIQUE ghép + FK ghép | Vừa FK tiện dụng, vừa chặn liên kết sai phạm vi | Thêm unique index để FK ghép tham chiếu; schema dài hơn | Dữ liệu đa tenant cần bảo đảm quan hệ cùng tenant ở database |
+| Single PK with technical ID | Compact FKs, easy to change business attributes | Requires extra UNIQUE constraints to protect business rules | Entities have stable identity and many relationships |
+| Composite PK from business attributes | Expresses identification scope directly in the key | Wide FKs; changing one component affects child tables | Component values are stable and natural identification rules are clear |
+| Single PK + composite UNIQUE | Separates technical identity from business uniqueness | Extra index, extra constraint to maintain | Order numbers/SKUs are unique per tenant while IDs must remain stable |
+| Single PK + composite UNIQUE + composite FK | Convenient FKs while preventing cross-scope links | Extra unique index for composite FK target; longer schema | Multi-tenant data must enforce same-tenant relationships in the DB |
 
-Một quyết định tốt phải đi theo **đường truy vấn và đường ghi**. Ví dụ chỉ chọn `PRIMARY KEY (tenant_id, id)` vì “đã có tenant” chưa chắc là tối ưu: nếu `id` vốn duy nhất toàn bảng, nhóm khóa ghép có thể tăng bề rộng FK và khiến một số truy vấn theo `id` cần thêm index hoặc đường truy cập khác. Ngược lại, khóa ghép theo tenant có thể rất hữu ích cho phân vùng, định tuyến và ràng buộc quan hệ nếu chúng là yêu cầu chính của hệ thống.
+A sound decision follows **query paths and write paths**. For example, picking `PRIMARY KEY (tenant_id, id)` solely because "there is a tenant" is not always optimal: if `id` is already table-wide unique, a composite key can widen FKs and force queries filtering by `id` alone to add another index or access path. Conversely, tenant composite keys can be very helpful for partitioning, routing, and relationship enforcement when those are primary system drivers.
 
-Từ góc nhìn vận hành, hãy kiểm tra kích thước index, độ trễ ghi khi bổ sung nhiều unique index, khả năng bảo trì khóa ngoại, tác động khi xóa/cập nhật cha và tính tương thích với chiến lược shard/replication. Ràng buộc mạnh trong một database không tự bảo đảm hành vi như vậy giữa nhiều kho dữ liệu độc lập.
+From an operations standpoint, check index size, write latency when adding multiple unique indexes, foreign key maintainability, parent delete/update effects, and compatibility with sharding/replication strategies. Strong constraints inside one database do not automatically provide the same behavior across independent data stores.
 
-## 12. Thay đổi khóa và phạm vi duy nhất sau khi đã có dữ liệu
+## 12. Changing Keys and Uniqueness Scopes After Data Exists
 
-Đổi từ `UNIQUE (email)` sang `UNIQUE (tenant_id, email)`, hoặc từ PK đơn sang PK ghép, là một thay đổi **ngữ nghĩa nghiệp vụ**, không chỉ là sửa một dòng DDL.
+Switching from `UNIQUE (email)` to `UNIQUE (tenant_id, email)`, or from a single PK to a composite PK, is a **business-semantics change**, not merely editing one line of DDL.
 
-Quy trình triển khai nên xem xét:
+A rollout process should consider:
 
-1. **Chốt quy tắc mới**: định nghĩa rõ namespace, giá trị `NULL`, chữ hoa/thường, soft-delete và điều kiện hợp lệ.
-2. **Rà soát dữ liệu cũ**: tìm các giá trị trùng theo quy tắc mới và các quan hệ sai tenant; thống nhất cách sửa dữ liệu.
-3. **Lập kế hoạch phụ thuộc**: xác định FK, index, query, ORM mapping, API, cache, sự kiện và hệ thống bên ngoài đang dùng khóa cũ.
-4. **Tạo ràng buộc và index có kiểm soát**: cân nhắc cách triển khai ít gián đoạn trên bảng lớn, thời điểm validation và chi phí khóa/ghi của DDL.
-5. **Triển khai ứng dụng tương thích**: chuyển đường ghi/đọc theo từng giai đoạn; chỉ bỏ ràng buộc/khóa cũ sau khi tất cả consumer đã chuyển đổi.
-6. **Kiểm tra và phục hồi**: chạy truy vấn đối soát, kiểm thử dữ liệu thực, theo dõi lỗi trùng/FK, chuẩn bị sao lưu và phương án quay lui.
+1. **Finalize new rules**: specify namespace, `NULL` values, case sensitivity, soft-delete handling, and validity predicates.
+2. **Audit existing data**: find duplicate values under the new rule and cross-tenant relationship mismatches; agree on data cleanup steps.
+3. **Plan dependencies**: identify FKs, indexes, queries, ORM mappings, APIs, caches, events, and external systems using the old key.
+4. **Create constraints and indexes safely**: choose low-disruption approaches on large tables, validation timing, and DDL locking/write overhead.
+5. **Deploy compatible application code**: migrate write/read paths in phases; drop legacy constraints/keys only after all consumers have transitioned.
+6. **Verify and recover**: run reconciliation queries, test with realistic data, monitor duplicate/FK errors, and prepare backups and rollback plans.
 
-Cần đặc biệt thận trọng khi **mở rộng phạm vi duy nhất**: ví dụ bỏ `UNIQUE (email)` để cho phép cùng email ở các tenant khác nhau. Đây là thay đổi hợp lệ nếu nghiệp vụ mong muốn, nhưng mọi API từng tra cứu bằng `email` một mình giờ phải bổ sung `tenant_id` hoặc chấp nhận trả nhiều kết quả.
+Be especially careful when **widening uniqueness scope**: for example, dropping `UNIQUE (email)` to allow the same email across different tenants. That is valid if the business intends it, yet every API that previously looked up by `email` alone must now include `tenant_id` or handle multiple results.
 
-Ngược lại, **thu hẹp phạm vi** (từ trùng được trên nhiều tenant thành duy nhất toàn cục) có thể bị chặn ngay bởi dữ liệu hiện có. Phải giải quyết trùng lặp trước khi áp ràng buộc mới.
+Conversely, **narrowing scope** (from allowed across tenants to globally unique) can immediately be blocked by existing data. Duplicates must be resolved before enforcing the new constraint.
 
-## 13. Bài tập áp dụng
+## 13. Applied Exercises
 
-### Tình huống A — Nền tảng giáo dục nhiều cơ sở
+### Scenario A — Multi-Campus Education Platform
 
-Mỗi cơ sở có nhiều lớp học. Một học sinh có thể học nhiều lớp, nhưng không được ghi danh hai lần vào cùng lớp trong cùng học kỳ. Mã lớp `A1` có thể tồn tại ở hai cơ sở.
+Each campus has multiple classes. A student can take multiple classes, but cannot enroll twice in the same class during the same semester. Class code `A1` may exist at two campuses.
 
-Hãy đề xuất ràng buộc cho:
+Propose constraints for:
 
-1. Bảng `classes` có `id` riêng, `campus_id` và `class_code`.
-2. Bảng `enrollments` gồm `student_id`, `class_id`, `semester_id`.
-3. Nếu học sinh và lớp phải cùng cơ sở, cần thêm cột/ràng buộc gì để database ngăn ghi danh sai cơ sở?
-4. Nếu cho phép ghi danh lại sau khi xóa mềm bản ghi cũ, làm sao thay đổi phạm vi unique cho bản ghi đang có hiệu lực?
+1. Table `classes` with its own `id`, `campus_id`, and `class_code`.
+2. Table `enrollments` containing `student_id`, `class_id`, `semester_id`.
+3. If the student and class must belong to the same campus, what columns/constraints must be added so the database prevents cross-campus enrollment?
+4. If re-enrolling is allowed after soft-deleting an old record, how should the uniqueness scope change for active records?
 
-**Gợi ý:** bảng `classes` có thể dùng PK `id` và `UNIQUE (campus_id, class_code)`. Nếu mỗi học sinh chỉ được ghi danh một lần trong một lớp/học kỳ, dùng `UNIQUE (student_id, class_id, semester_id)` hoặc PK ghép đó khi thành phần ổn định và đáp ứng các yêu cầu quan hệ. Quy tắc cùng cơ sở có thể dùng cặp `(campus_id, class_id)` và `(campus_id, student_id)` làm FK ghép đến các bảng cha có unique tương ứng. Soft-delete thường cần partial unique index với điều kiện `deleted_at IS NULL` trên hệ có hỗ trợ, và phải xét tác động khi khôi phục.
+**Hints:** `classes` can use PK `id` and `UNIQUE (campus_id, class_code)`. If each student can enroll once per class/semester, use `UNIQUE (student_id, class_id, semester_id)` or that composite PK when components are stable and meet relationship needs. The same-campus rule can use `(campus_id, class_id)` and `(campus_id, student_id)` as composite FKs pointing to parent tables with matching unique keys. Soft-delete typically needs a partial unique index with `WHERE deleted_at IS NULL` on engines supporting it, and restoration conflicts must be evaluated.
 
-### Tình huống B — Đặt chỗ đồng thời
+### Scenario B — Concurrent Seat Booking
 
-Hai request cùng đặt ghế số 12 cho chuyến xe số 51. Hệ thống hiện kiểm tra bằng `SELECT` rồi mới gọi `INSERT` và đôi khi tạo hai vé.
+Two requests simultaneously book seat 12 on trip 51. The system currently checks with `SELECT` before calling `INSERT` and occasionally creates two tickets.
 
-1. Quy tắc duy nhất tối thiểu nên là gì nếu mỗi ghế chỉ bán một lần cho một chuyến?
-2. Nếu ghế có thể được “giữ tạm” rồi hết hạn, quy tắc khóa có cần thay đổi không?
-3. Vì sao việc tăng độ khó đoán của ID vé không giải quyết tranh chấp ghế?
+1. What is the minimal uniqueness rule if each seat can be sold only once per trip?
+2. If a seat can be "temporarily held" and then expire, does the key rule need to change?
+3. Why does making the ticket ID harder to guess not solve the seat contention?
 
-**Gợi ý:** với một bản ghi đại diện cho ghế đã được xác nhận trên chuyến, có thể dùng `UNIQUE (trip_id, seat_no)`. Nếu có nhiều trạng thái đặt chỗ (giữ tạm, hủy, hết hạn, bán) cần mô hình hóa đầy đủ vòng đời và các quy tắc “chỉ một vé còn hiệu lực” bằng transaction và ràng buộc phù hợp; không thể chỉ thêm điều kiện Java mà bảo đảm được khi có ghi đồng thời. ID của vé là định danh, không phải khóa nghiệp vụ ngăn hai người chiếm cùng ghế.
+**Hints:** for a record representing a confirmed seat on a trip, you can use `UNIQUE (trip_id, seat_no)`. If multiple booking states exist (held, cancelled, expired, sold), you must model the full lifecycle and enforce "only one active ticket" with appropriate transactions and constraints; Java conditions alone cannot guarantee this under concurrent writes. The ticket ID is an identity, not a business key preventing two people from claiming the same seat.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao `PRIMARY KEY (tenant_id, order_number)` cho phép hai tenant có cùng số đơn?
-- Nếu `customers.id` đã là PK, vì sao đôi khi vẫn khai báo `UNIQUE (tenant_id, id)`?
-- Vì sao `UNIQUE (email)` và `UNIQUE (tenant_id, email)` không thể dùng thay nhau?
-- Cột `external_code` nullable có thể tạo ngoại lệ gì với ràng buộc unique mặc định?
-- Vì sao `SELECT` kiểm tra trùng trước `INSERT` chưa đủ dưới tải đồng thời?
-- Khi di chuyển dữ liệu từ nhiều database về một, ràng buộc unique cục bộ có đủ để chứng minh ID không trùng toàn cục không?
+- Why does `PRIMARY KEY (tenant_id, order_number)` allow two tenants to share the same order number?
+- If `customers.id` is already the PK, why is `UNIQUE (tenant_id, id)` sometimes declared as well?
+- Why are `UNIQUE (email)` and `UNIQUE (tenant_id, email)` not interchangeable?
+- What exception can a nullable `external_code` column create under a default unique constraint?
+- Why is a duplicate-checking `SELECT` before `INSERT` insufficient under concurrent load?
+- When consolidating data from multiple databases into one, are local unique constraints enough to prove IDs do not collide globally?
 
-## 14. Checklist khi đưa thiết kế vào hệ thống
+## 14. Checklist Before Shipping a Design
 
-- Mỗi thực thể có một quy tắc định danh rõ: thành phần khóa không đổi tùy tiện và được bảo đảm ở tầng lưu trữ.
-- Mỗi trường “không được trùng” đã được xác định **phạm vi** chính xác: toàn bảng, theo tenant, theo cha, theo kỳ hoặc chỉ bản ghi hiệu lực.
-- Các quan hệ đa tenant được kiểm tra ở dịch vụ Java và, nếu cần bảo đảm bất kể nguồn ghi, được ràng buộc ở database bằng khóa ngoại phù hợp.
-- Thứ tự cột trong khóa/index ghép đã được đối chiếu với các câu `WHERE`/`ORDER BY` thường xuyên; đã đo bằng dữ liệu thực tế.
-- Các cột nullable, chuẩn hóa chuỗi và soft-delete có chính sách rõ ràng.
-- Race condition khi tạo đồng thời được giải quyết bằng ràng buộc dữ liệu và giao dịch; API có cơ chế phản hồi xung đột và idempotency khi cần.
-- Việc đổi khóa hoặc phạm vi duy nhất có kế hoạch migration, đối soát, backup/restore và tương thích với các API, consumer liên quan.
+- Every entity has a clear identification rule: key components do not mutate arbitrarily and are enforced at the storage layer.
+- Every "must not duplicate" field has an exact **scope**: table-wide, per tenant, per parent, per period, or active records only.
+- Multi-tenant relationships are checked in Java services and, where required regardless of write path, constrained in the database using appropriate foreign keys.
+- Column order in composite keys/indexes has been verified against frequent `WHERE`/`ORDER BY` clauses and measured on realistic data.
+- Nullable columns, string normalization, and soft-delete policies are explicitly defined.
+- Concurrent creation races are handled via data constraints and transactions; APIs return conflict responses and support idempotency where needed.
+- Changing keys or uniqueness scope has a migration plan, reconciliation checks, backup/restore testing, and compatibility with affected APIs and consumers.
 
-**Điểm cốt lõi:** khóa đơn hay khóa ghép chỉ là **hình dạng của định danh**. Quy tắc nghiệp vụ còn cần định nghĩa **duy nhất trong phạm vi nào**, và quan hệ phải bảo vệ **bản ghi nào được phép tham chiếu bản ghi nào**. Khi ba điều đó được thể hiện đúng trong lược đồ và đường ghi của Java, persistence mới có nền tảng để duy trì toàn vẹn dữ liệu qua lỗi ứng dụng, cập nhật đồng thời và thay đổi hệ thống.
+**Core takeaway:** single or composite keys are merely the **shape of the identifier**. Business rules must also define **within what scope it is unique**, and relationships must enforce **which records are allowed to reference which records**. When those three properties are faithfully represented in both the schema and Java write paths, persistence gains the foundation to preserve data integrity across application bugs, concurrent updates, and system evolution.

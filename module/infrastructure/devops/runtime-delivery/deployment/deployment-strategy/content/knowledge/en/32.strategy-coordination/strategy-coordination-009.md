@@ -1,227 +1,227 @@
-# Nhận diện thiết kế quá phức tạp so với nhu cầu và năng lực vận hành
+# Identifying Overengineered Designs Relative to Requirements and Operational Capability
 
-> **Chương: Phối hợp chiến lược.** Trong module DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu downtime, tài nguyên và mức rủi ro; thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud. Bài này giúp đánh giá một thiết kế deployment có phù hợp với mức độ quan trọng của dịch vụ, SLO, rủi ro thay đổi và năng lực vận hành thực tế hay đang tạo ra độ phức tạp vượt quá lợi ích.
+> **Chapter: Strategy Coordination.** Within the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level; practice shifting traffic, checking health, observing releases, ensuring data compatibility, and rolling back on Kubernetes or cloud. This lesson helps evaluate whether a deployment design aligns with service criticality, SLOs, change risk, and real operational capability—or introduces complexity exceeding its benefits.
 
-## 1. Vì sao cần nhận diện overengineering?
+## 1. Why identify overengineering?
 
-Một hệ thống có thể triển khai bằng nhiều lớp công cụ và chiến lược: Rolling Update, Blue-Green, Canary, traffic mirroring, feature flag, service mesh, GitOps, multi-region failover, progressive delivery controller và nhiều approval gate. Mỗi thành phần có thể giải quyết một vấn đề cụ thể. Nhưng khi ghép chúng mà không có nhu cầu tương ứng, nhóm vận hành phải quản lý thêm trạng thái, quyền, cấu hình, dependency, chi phí và failure mode.
+A system can be deployed using many layers of tooling and strategies: Rolling Update, Blue-Green, Canary, traffic mirroring, feature flags, service mesh, GitOps, multi-region failover, progressive delivery controllers, and multiple approval gates. Each component solves a specific problem. Yet stacking them without matching needs forces operations teams to manage extra state, permissions, configs, dependencies, costs, and failure modes.
 
-Thiết kế phức tạp không tự động là thiết kế tốt. Một Canary controller không giúp giảm rủi ro nếu nhóm không có metric đáng tin cậy để quyết định tăng traffic. Blue-Green không tạo rollback an toàn nếu database schema đã phá tương thích. Multi-region rollout không tăng khả năng phục hồi nếu dữ liệu không thể đồng bộ hoặc không có người trực vận hành từng vùng.
+A complex design is not automatically a good design. A Canary controller does not reduce risk if the team lacks reliable metrics to decide when to ramp traffic. Blue-Green does not deliver safe rollback if the database schema broke compatibility. Multi-region rollouts do not boost resilience if data cannot synchronize or no one is on call in each region.
 
-Ngược lại, chọn Recreate chỉ vì dễ cấu hình cũng có thể là thiếu thiết kế nếu dịch vụ cần hoạt động liên tục. Mục tiêu không phải giảm số công cụ bằng mọi giá. Mục tiêu là chọn cơ chế có đủ khả năng đáp ứng yêu cầu, trong phạm vi mà tổ chức có thể hiểu, kiểm thử, quan sát và phục hồi.
+Conversely, picking Recreate merely for easy configuration can be under-engineered if the service must run continuously. The goal is not minimizing tool counts at any cost. The goal is choosing mechanisms capable of meeting requirements within the scope the organization can understand, test, observe, and recover.
 
-Một chiến lược phù hợp cần trả lời được:
+A well-matched strategy must answer:
 
-- Dịch vụ cần downtime tối đa bao nhiêu?
-- Mức lỗi nào có thể chấp nhận và ảnh hưởng tới ai?
-- Có cần giới hạn số người dùng chịu ảnh hưởng khi release lỗi không?
-- Có đủ tài nguyên chạy song song các phiên bản không?
-- Dữ liệu, session, queue và downstream có tương thích trong thời gian chuyển đổi không?
-- Nhóm có thể vận hành và debug tất cả lớp routing/automation đã chọn không?
-- Lợi ích giảm rủi ro có lớn hơn chi phí, độ trễ release và gánh nặng vận hành không?
+- What is the maximum downtime the service can tolerate?
+- What error level is acceptable, and whom does it affect?
+- Do we need to limit how many users are impacted when a release fails?
+- Are resources sufficient to run coexisting versions in parallel?
+- Are data, sessions, queues, and downstream dependencies compatible during transitions?
+- Can the team operate and debug all chosen routing/automation layers?
+- Do the risk-reduction benefits outweigh the cost, release latency, and operational burden?
 
-## 2. Phân biệt độ phức tạp cần thiết và độ phức tạp không tạo giá trị
+## 2. Distinguishing necessary complexity from low-value complexity
 
-Một cơ chế là cần thiết khi nó giải quyết một yêu cầu có thể mô tả, đo lường và kiểm chứng. Một cơ chế có nguy cơ overengineering khi được thêm vào chỉ vì phổ biến, vì một hệ thống khác dùng nó hoặc vì có thể cấu hình được.
+Complexity is warranted when it solves a describable, measurable, and verifiable requirement. Complexity risks being overengineered when added merely because it is trendy, used by another system, or configurable.
 
-| Dấu hiệu | Độ phức tạp có lý do | Độ phức tạp ít giá trị |
+| Signal | Warranted complexity | Low-value complexity |
 | --- | --- | --- |
-| Mục tiêu | Gắn với SLO, RTO, RPO, risk hoặc yêu cầu compliance | Không có yêu cầu cụ thể cần đáp ứng |
-| Đo lường | Có metric/gate xác định hiệu quả | Không biết cơ chế có giúp giảm rủi ro không |
-| Vận hành | Có owner, runbook, alert và người có kỹ năng | Chỉ một người hiểu, không có người thay thế |
-| Failure mode | Đã liệt kê và diễn tập | Không rõ khi controller/proxy/policy lỗi thì điều gì xảy ra |
-| Chi phí | Có estimate và budget | Chi phí node, license, network hoặc observability không được tính |
-| Rollback | Có điều kiện và thao tác đã thử | Chỉ giả định đổi route hoặc image là đủ |
-| Phạm vi | Áp dụng cho service có nhu cầu tương ứng | Mọi service bị buộc dùng cùng một cấu hình nặng |
+| Objective | Tied to SLOs, RTO, RPO, risk, or compliance requirements | No concrete requirement to satisfy |
+| Measurement | Metrics/gates confirm effectiveness | Unknown whether the mechanism actually lowers risk |
+| Operations | Has owners, runbooks, alerts, and skilled staff | Understood by only one person with no backup |
+| Failure modes | Enumerated and rehearsed | Unclear what happens when controller/proxy/policy breaks |
+| Cost | Estimated and budgeted | Node, license, network, or observability costs uncalculated |
+| Rollback | Tested conditions and procedures | Merely assumes swapping routes or images suffices |
+| Scope | Applied to services with matching needs | Every service forced into the same heavy setup |
 
-Đừng đánh giá thiết kế chỉ theo số lượng công cụ. Một policy phức tạp có thể thay thế nhiều thao tác thủ công và giảm rủi ro; một pipeline ngắn có thể che giấu nhiều thao tác thủ công không được kiểm soát. Hãy đánh giá tổng số trạng thái, tương tác và trách nhiệm mà nhóm phải duy trì.
+Do not judge a design solely by tool count. A thorough policy might replace risky manual steps and reduce errors; a short pipeline might hide uncontrolled manual interventions. Evaluate the total set of states, interactions, and responsibilities the team must maintain.
 
-## 3. Bắt đầu từ nhu cầu dịch vụ
+## 3. Starting from service needs
 
-Trước khi chọn strategy, lập profile của service. Các câu hỏi dưới đây giúp xác định mức bảo vệ cần thiết.
+Before picking a strategy, profile the service. The questions below clarify what protection is required.
 
-### 3.1. Mức quan trọng và tác động sự cố
+### 3.1. Criticality and incident impact
 
-- Dịch vụ phục vụ nội bộ, khách hàng, thanh toán, xác thực hay luồng dữ liệu cốt lõi?
-- Một lần downtime ảnh hưởng bao nhiêu người dùng hoặc giao dịch?
-- Có yêu cầu hợp đồng, pháp lý hoặc compliance về availability không?
-- Lỗi có thể gây mất dữ liệu, ghi trùng, sai tiền hoặc vi phạm quyền riêng tư không?
-- Có service fallback hoặc quy trình thủ công khi service ngừng không?
+- Does the service handle internal tools, customers, payments, authentication, or core data flows?
+- How many users or transactions are affected by a single downtime event?
+- Are there contractual, legal, or compliance availability mandates?
+- Can failures cause data loss, duplicate writes, financial discrepancies, or privacy breaches?
+- Does a fallback service or manual workaround exist if the service stops?
 
-### 3.2. SLO và thời gian phục hồi
+### 3.2. SLOs and recovery times
 
-Ghi rõ:
+Document clearly:
 
-- Availability SLO và error budget.
-- Mức downtime tối đa cho một lần release.
-- RTO cho rollback hoặc recovery.
-- RPO nếu có khả năng mất dữ liệu.
-- Thời gian phát hiện regression.
-- Thời gian cần để chuyển traffic, drain connection và khởi động lại.
+- Availability SLO and error budget.
+- Maximum downtime per release.
+- RTO for rollback or recovery.
+- RPO if data loss is possible.
+- Time to detect regressions.
+- Time required to shift traffic, drain connections, and restart.
 
-Không dùng từ “zero downtime” như một yêu cầu chung nếu chưa định nghĩa request nào, connection nào và khoảng thời gian nào được đo. Một deployment có thể không ngắt request mới nhưng vẫn làm gián đoạn WebSocket, stream hoặc job đang chạy.
+Never use "zero downtime" as a blanket requirement without defining which requests, connections, and intervals are measured. A deployment might avoid dropping new requests while still severing WebSockets, streams, or running jobs.
 
-### 3.3. Hình thái workload và state
+### 3.3. Workload shape and state
 
-| Đặc điểm | Ảnh hưởng tới lựa chọn |
+| Characteristic | Impact on selection |
 | --- | --- |
-| Stateless HTTP service | Rolling Update, Blue-Green hoặc Canary thường dễ triển khai hơn |
-| Stateful service | Cần quan tâm schema, session, leader, quorum và data compatibility |
-| Long-running request/stream | Cần drain, connection age và graceful shutdown |
-| Queue consumer | Cần kiểm soát duplicate, checkpoint, ordering và consumer ownership |
-| Batch job | Cần lịch chạy, checkpoint và chống chạy trùng |
-| Serverless function | Cần tương thích event/config/trigger và semantics của invocation |
-| Multi-region service | Cần regional rollout, data replication và failure-domain plan |
+| Stateless HTTP service | Rolling Update, Blue-Green, or Canary are usually easier to implement |
+| Stateful service | Must address schemas, sessions, leaders, quorum, and data compatibility |
+| Long-running requests/streams | Needs draining, connection age handling, and graceful shutdown |
+| Queue consumer | Needs duplicate control, checkpoints, ordering, and consumer ownership |
+| Batch job | Needs schedules, checkpoints, and duplicate-run prevention |
+| Serverless function | Needs event/config/trigger compatibility and invocation semantics |
+| Multi-region service | Needs regional rollouts, data replication, and failure-domain plans |
 
-### 3.4. Năng lực vận hành hiện tại
+### 3.4. Current operational capability
 
-Đánh giá trung thực nhóm có thể:
+Honestly evaluate whether the team can:
 
-- Quản lý Kubernetes, cloud load balancer, Gateway hoặc service mesh ở mức nào?
-- Xây dashboard theo release/version và business outcome không?
-- Đặt health gate dựa trên dữ liệu đủ mẫu không?
-- Phân tích lỗi giữa application, routing, database và identity không?
-- Diễn tập rollback và data recovery không?
-- Trực on-call, xử lý incident và cập nhật runbook không?
-- Duy trì nhiều cluster/region và controller không?
+- Manage Kubernetes, cloud load balancers, Gateways, or service meshes at the required depth?
+- Build dashboards broken down by release/version and business outcomes?
+- Set health gates backed by statistically sufficient samples?
+- Debug failures across application, routing, database, and identity layers?
+- Rehearse rollbacks and data recovery?
+- Staff on-call rotations, handle incidents, and keep runbooks current?
+- Maintain multiple clusters/regions and controllers?
 
-Một chiến lược đòi hỏi kỹ năng mà nhóm chưa có không nhất thiết phải loại bỏ. Nhưng cần kế hoạch đào tạo, ownership và vận hành trước khi đưa vào production.
+A strategy requiring skills the team does not yet possess need not be permanently excluded. However, training, ownership, and operational readiness must come before production adoption.
 
-## 4. Đánh giá độ phức tạp trên toàn bộ vòng đời release
+## 4. Assessing complexity across the entire release lifecycle
 
-Không chỉ tính số bước triển khai. Hãy tính cả phần chuẩn bị, quan sát, xử lý lỗi và kết thúc release.
+Count more than deployment steps. Account for preparation, observation, failure handling, and release closure.
 
-### 4.1. Các chiều độ phức tạp
+### 4.1. Complexity dimensions
 
-| Chiều | Cần xem xét |
+| Dimension | What to examine |
 | --- | --- |
-| Runtime components | Số Deployment, Pod pool, controller, proxy, agent và external service |
-| Routing | Bao nhiêu lớp có thể chọn backend; selector, Gateway, mesh, LB, DNS |
-| State | Schema, cache, session, queue, checkpoint và shared storage |
-| Configuration | Bao nhiêu revision, flag, secret và policy cần phối hợp |
-| Automation | Số pipeline, controller, webhook và reconciliation loop |
-| Permissions | Số identity, role, trust policy và approval boundary |
-| Observability | Metric, log, trace, dashboard, sampling và alert |
-| Recovery | Số thao tác cần phối hợp để route-back hoặc forward-fix |
-| People | Số team/owner cần tham gia và mức phụ thuộc chuyên gia |
-| Cost | Compute overlap, network, storage, license và vận hành |
+| Runtime components | Number of Deployments, Pod pools, controllers, proxies, agents, and external services |
+| Routing | How many layers select backends: selectors, Gateway, mesh, LB, DNS |
+| State | Schemas, caches, sessions, queues, checkpoints, and shared storage |
+| Configuration | How many revisions, flags, secrets, and policies require coordination |
+| Automation | Number of pipelines, controllers, webhooks, and reconciliation loops |
+| Permissions | Number of identities, roles, trust policies, and approval boundaries |
+| Observability | Metrics, logs, traces, dashboards, sampling, and alerts |
+| Recovery | Number of steps requiring coordination to route back or forward-fix |
+| People | Number of teams/owners involved and reliance on specialists |
+| Cost | Overlap compute, networking, storage, licenses, and operational effort |
 
 ### 4.2. Complexity budget
 
-Một cách thực tế là lập danh sách những thành phần mới mà chiến lược yêu cầu và chỉ giữ chúng nếu có lý do:
+A practical technique is listing every new component a strategy demands and keeping each only if justified:
 
-- Thành phần nào trực tiếp đáp ứng một SLO hoặc risk control?
-- Thành phần nào chỉ được thêm vì công cụ có sẵn?
-- Có cơ chế hiện tại nào đã giải quyết cùng vấn đề?
-- Có thể dùng capability sẵn có của platform thay vì tự vận hành controller khác không?
-- Nếu thành phần này lỗi hoặc không có người trực, release có bị block không?
-- Có thể bỏ nó mà vẫn đáp ứng yêu cầu không?
+- Which component directly satisfies an SLO or risk control?
+- Which component was added simply because the tool happened to exist?
+- Does an existing mechanism already solve the same problem?
+- Can built-in platform capabilities replace self-hosted extra controllers?
+- If this component fails or lacks an on-call maintainer, is the release blocked?
+- Can it be removed while still meeting requirements?
 
-Complexity budget không phải giới hạn cứng về số công cụ. Nó là cách buộc nhóm giải thích chi phí vận hành của mỗi thành phần và xem xét tổng thể thay vì chỉ đánh giá lợi ích riêng lẻ.
+A complexity budget is not a rigid cap on tool counts. It forces the team to justify the operational cost of each component and assess the whole system rather than isolated benefits.
 
-## 5. So sánh bốn chiến lược theo nhu cầu và năng lực
+## 5. Comparing the four strategies by needs and capability
 
-| Tiêu chí | Recreate | Rolling Update | Blue-Green | Canary |
-| --- | --- | --- | --- | --- |
-| Downtime | Có thể có khoảng gián đoạn khi thay pool | Thường giảm downtime nếu còn đủ capacity và readiness đúng | Có thể cutover nhanh; vẫn có propagation/connection effects | Có thể giảm phạm vi ảnh hưởng; vẫn cần xử lý lỗi ở candidate |
-| Tài nguyên | Thấp hơn trong lúc không chạy hai pool | Tăng theo surge và overlap | Cao hơn do hai pool cùng tồn tại | Phụ thuộc candidate capacity, minimum replicas và routing |
-| Routing complexity | Thấp nếu thay tại một điểm | Thấp đến vừa | Vừa; cần backend selection rõ | Cao hơn; cần weight/cohort và promotion gates |
-| Observability | Health và post-deploy check | Health theo từng wave | So sánh Blue/Green | Metric đủ mẫu theo cohort/version |
-| Rollback | Redeploy version cũ; có thể mất thời gian | Rollout lại image cũ nếu state tương thích | Route-back nhanh nếu old pool còn tương thích | Giảm weight hoặc route-back nếu data/state cho phép |
-| Data compatibility | Vẫn cần tương thích với schema mới | Hai version cùng chạy trong overlap | Hai pool cùng truy cập state hoặc dependency | Stable và candidate có thể cùng ghi state |
-| Vận hành | Thấp nhất trong bốn mô hình cơ bản | Thấp đến vừa | Vừa đến cao | Cao |
-| Phù hợp | Dịch vụ có downtime window và recovery rõ | Dịch vụ stateless hoặc có backward-compatible state | Cần kiểm thử candidate riêng và có capacity | Rủi ro release cao, traffic có thể phân nhóm và có metric tin cậy |
+| Criterion | Recreate | Rolling Update | Blue-Green | Canary |
+|---|---|---|---|---|
+| Downtime | Potential interruption when swapping pools | Often reduced with sufficient capacity and accurate readiness | Fast cutover possible; propagation/connection effects remain | Can limit blast radius; candidate failures still need handling |
+| Resources | Lower when two pools do not run concurrently | Increases by surge and overlap | Higher due to two coexisting pools | Depends on candidate capacity, minimum replicas, and routing |
+| Routing complexity | Low if swapping at one point | Low to moderate | Moderate; requires clear backend selection | Higher; requires weights/cohorts and promotion gates |
+| Observability | Health and post-deploy checks | Per-wave health | Blue/Green comparison | Sufficient samples by cohort/version |
+| Rollback | Redeploy old version; may take time | Roll back to old image if state is compatible | Fast route-back if old pool remains compatible | Reduce weight or route back if data/state permits |
+| Data compatibility | Still needs compatibility with new schemas | Two versions run concurrently during overlap | Both pools access state or dependencies | Stable and candidate can write state concurrently |
+| Operations | Lowest among the four baseline models | Low to moderate | Moderate to high | High |
+| Best fit | Services with downtime windows and clear recovery | Stateless services or backward-compatible state | Need isolated candidate testing and spare capacity | High release risk, segmentable traffic, reliable metrics |
 
-Không có chiến lược nào luôn tốt nhất. Rolling Update thường là điểm bắt đầu hợp lý cho service stateless có readiness tốt; Recreate có thể hợp lý cho workload ít quan trọng có downtime được chấp nhận; Blue-Green phù hợp khi cần candidate riêng và đủ tài nguyên; Canary phù hợp khi có thể kiểm soát cohort và đánh giá kết quả đáng tin cậy.
+No single strategy is universally best. Rolling Update is often a sensible starting point for stateless services with solid readiness; Recreate can make sense for low-criticality workloads with acceptable downtime; Blue-Green fits when isolated candidates and ample resources exist; Canary fits when cohorts can be controlled and outcomes reliably evaluated.
 
-## 6. Khi nào thiết kế đã quá phức tạp?
+## 6. Signs a design has become overengineered
 
-Các dấu hiệu thường gặp:
+Common symptoms:
 
-### 6.1. Canary nhưng không có metric để quyết định
+### 6.1. Canary without metrics to decide
 
-Pipeline tăng traffic theo các bước 1%, 5%, 10%, 25%, 50%, 100%, nhưng nhóm không có:
+The pipeline ramps traffic through 1%, 5%, 10%, 25%, 50%, 100%, yet the team lacks:
 
-- Baseline theo cùng endpoint/region/cohort.
-- Error và latency theo version.
-- Business outcome đủ mẫu.
-- Hard guardrail và điều kiện pause.
-- Observation window phù hợp với traffic volume.
+- Baselines for the same endpoint/region/cohort.
+- Errors and latency segmented by version.
+- Business outcomes with sufficient samples.
+- Hard guardrails and pause conditions.
+- Observation windows sized to traffic volume.
 
-Khi đó Canary chỉ thêm bước và controller. Nó không tạo ra quyết định an toàn. Có thể bắt đầu với Rolling Update và health gate tốt hơn, hoặc xây telemetry trước khi dùng Canary.
+Here, Canary only adds steps and controllers without enabling safe decisions. Start with Rolling Update and stronger health gates, or build telemetry before adopting Canary.
 
-### 6.2. Blue-Green nhưng không có capacity cho hai pool
+### 6.2. Blue-Green without capacity for two pools
 
-Nhóm triển khai hai Deployment nhưng Green chỉ có một Pod nhỏ, không đủ tải production. Sau cutover, latency tăng và autoscaler chưa kịp mở rộng. Blue-Green tồn tại trên sơ đồ nhưng không có capacity để thực hiện mục tiêu chuyển đổi.
+The team runs two Deployments, yet Green has just one small Pod unable to handle production load. Post-cutover, latency spikes before autoscalers react. Blue-Green exists on architecture diagrams without the capacity to actually support traffic switching.
 
-Nếu không thể duy trì hai pool đủ tải, cân nhắc Rolling Update có surge được tính toán, Canary với candidate capacity tối thiểu đã kiểm chứng hoặc một maintenance window.
+If two full-load pools cannot be sustained, consider Rolling Update with calculated surge, Canary with verified minimum candidate capacity, or a maintenance window.
 
-### 6.3. Nhiều lớp routing cùng làm một việc
+### 6.3. Multiple routing layers doing the same job
 
-Một request có thể đi qua CDN rule, external LB, Ingress, Gateway API, service mesh và một proxy riêng; nhiều lớp cùng có thể rewrite backend hoặc weight.
+A request passes through CDN rules, external LB, Ingress, Gateway API, service mesh, and a custom proxy—where multiple layers rewrite backends or weights.
 
-Nếu không có owner và source of truth rõ, nhóm khó biết thay đổi nào đang có hiệu lực. Giữ một lớp làm traffic control chính; các lớp khác chỉ xử lý nhiệm vụ riêng như TLS termination, WAF hoặc regional ingress.
+Without a clear owner and source of truth, the team struggles to know which change is live. Designate one primary traffic-control layer; dedicate other layers strictly to separate roles such as TLS termination, WAF, or regional ingress.
 
-### 6.4. Quá nhiều feature flag cho một release
+### 6.4. Too many feature flags for a single release
 
-Một release cần 12 flag để bật từng phần nhỏ, nhưng không có owner, expiry hoặc dependency map. Các tổ hợp flag tăng theo cấp số nhân và khó kiểm thử.
+One release requires 12 flags to toggle small pieces, lacking owners, expiry dates, or dependency maps. Flag combinations grow exponentially and become untestable.
 
-Dùng flag khi cần tách deploy khỏi activation, giới hạn cohort hoặc có kill switch thật sự. Nếu một flag chỉ tồn tại vài giờ để điều khiển một bước pipeline và không cần runtime control, có thể dùng release orchestration thay vì thêm một flag lâu dài.
+Use flags when you need to decouple deployment from activation, constrain cohorts, or maintain a real kill switch. If a flag only exists for a few hours to sequence pipeline steps without needing runtime control, use release orchestration instead of adding a persistent flag.
 
-### 6.5. Automation nhiều hơn khả năng debug
+### 6.5. Automation exceeding debugging capability
 
-Controller tự patch Service, Gateway, Deployment, HPA, ConfigMap và feature flag nhưng không có log correlation hoặc dry-run. Khi một bước fail, operator không biết state nào đã thay đổi.
+Controllers patch Services, Gateways, Deployments, HPAs, ConfigMaps, and feature flags without log correlation or dry-run support. When a step fails, operators cannot tell which state mutated.
 
-Automation nên có state machine, idempotency, audit, precondition, timeout và recovery action. Nếu không thể quan sát hoặc can thiệp an toàn, giảm phạm vi automation trước khi tăng thêm.
+Automation needs state machines, idempotency, auditing, preconditions, timeouts, and recovery actions. If you cannot observe or safely intervene, shrink automation scope before adding more.
 
-### 6.6. Quy trình rollback có nhiều bước thủ công không diễn tập
+### 6.6. Unrehearsed manual rollback runbooks
 
-Runbook yêu cầu đổi route, sửa config, restore schema, rotate secret và replay queue nhưng chưa từng diễn tập. Số bước nhiều không đồng nghĩa recovery tốt. Đơn giản hóa bằng compatibility window, automation có kiểm soát và diễn tập định kỳ.
+Runbooks demand changing routes, editing configs, restoring schemas, rotating secrets, and replaying queues without ever being rehearsed. Having many steps does not equal reliable recovery. Simplify via compatibility windows, controlled automation, and regular drills.
 
-## 7. Anti-patterns khi chọn deployment strategy
+## 7. Anti-patterns when choosing a deployment strategy
 
-| Anti-pattern | Vì sao không phù hợp | Hướng điều chỉnh |
+| Anti-pattern | Why unsuitable | Adjustment |
 | --- | --- | --- |
-| Dùng Canary cho mọi service | Thêm routing/metric/approval ngay cả khi rủi ro rất thấp | Phân loại service theo impact và release risk |
-| Dùng Blue-Green nhưng thiếu capacity | Candidate không chịu được traffic thật | Tính full capacity hoặc chọn Rolling/maintenance |
-| Dùng Recreate cho dịch vụ có SLO nghiêm ngặt | Downtime không đáp ứng yêu cầu | Rolling hoặc progressive delivery |
-| Dùng service mesh chỉ để chia 5% traffic | Chi phí control plane và debug có thể vượt lợi ích | Dùng Gateway/LB hiện có nếu hỗ trợ |
-| Dùng traffic mirroring cho endpoint có side effect | Giao dịch, message hoặc notification có thể bị nhân đôi | Mock/disable side effect hoặc dùng dữ liệu cô lập |
-| Tạo feature flag thay cho authorization | Có thể mở đường truy cập không hợp lệ | Giữ authorization phía server độc lập |
-| Chạy nhiều controller cùng sửa một route | Reconcile conflict và khó xác định state | Chỉ định một owner cho traffic resource |
-| Dùng rollback image làm kế hoạch phục hồi duy nhất | Schema/config/secret có thể không tương thích | Expand-contract, recovery config và data plan |
-| Canary weight tăng tự động dù metric thiếu | Quyết định dựa trên thiếu dữ liệu | Pause khi telemetry không đủ |
-| Multi-region cho service không có nhu cầu | Tăng replication, routing và on-call burden | Chọn topology đáp ứng RTO/RPO thực tế |
+| Using Canary for every service | Adds routing/metrics/approvals even for very low-risk services | Tier services by impact and release risk |
+| Using Blue-Green without capacity | Candidate collapses under real traffic | Size for full capacity or choose Rolling/maintenance |
+| Using Recreate for strict-SLO services | Downtime violates requirements | Rolling or progressive delivery |
+| Deploying a service mesh solely to split 5% traffic | Control-plane and debugging overhead outweigh benefits | Use existing Gateway/LB if supported |
+| Using traffic mirroring on side-effecting endpoints | Transactions, messages, or notifications get duplicated | Mock/disable side effects or isolate data |
+| Using feature flags instead of authorization | Risks opening unauthorized access paths | Enforce server-side authorization independently |
+| Letting multiple controllers mutate the same route | Reconciliation conflicts and ambiguous state | Assign one owner per traffic resource |
+| Relying on image rollback as the sole recovery plan | Schemas/configs/secrets may be incompatible | Expand-contract, config recovery, and data plans |
+| Auto-increasing Canary weights despite missing metrics | Decisions made on missing evidence | Pause when telemetry is insufficient |
+| Multi-region for a service without the need | Multiplies replication, routing, and on-call burden | Pick topologies matching real RTO/RPO |
 
-## 8. Ma trận lựa chọn dựa trên service profile
+## 8. Selection matrix based on service profile
 
-Một cách chọn có hệ thống là chấm từng service theo các chiều:
+A systematic approach scores each service across dimensions:
 
-| Chiều | Thấp | Trung bình | Cao |
+| Dimension | Low | Medium | High |
 | --- | --- | --- | --- |
-| Impact khi lỗi | Nội bộ, có workaround | Một nhóm khách hàng | Giao dịch cốt lõi/an toàn/dữ liệu |
-| Downtime tolerance | Có maintenance window | Chỉ vài phút | Gần như không chấp nhận |
-| Data/state risk | Stateless | Có session/cache/queue | Schema, leader, quorum hoặc irreversible writes |
-| Traffic control | Một backend đơn giản | Có LB/Gateway | Cần cohort, region hoặc protocol-specific routing |
-| Observability | Health cơ bản đủ | Metric theo version | Business metric và sample analysis |
-| Ops maturity | Nhóm nhỏ, ít trực | Có on-call/runbook | SRE/platform, automation và incident practice |
-| Capacity headroom | Rất hạn chế | Có surge nhỏ | Có thể duy trì hai pool hoặc candidate riêng |
+| Failure impact | Internal, workaround exists | Subset of customers | Core transactions/safety/data |
+| Downtime tolerance | Maintenance window available | Only a few minutes | Virtually unacceptable |
+| Data/state risk | Stateless | Sessions/caches/queues | Schemas, leaders, quorum, or irreversible writes |
+| Traffic control | Single simple backend | LB/Gateway present | Needs cohort, region, or protocol-specific routing |
+| Observability | Basic health suffices | Versioned metrics | Business metrics and sample analysis |
+| Ops maturity | Small team, limited on-call | On-call/runbooks exist | SRE/platform, automation, and incident drills |
+| Capacity headroom | Very constrained | Small surge available | Can sustain two pools or separate candidates |
 
-Gợi ý định hướng:
+Directional guidance:
 
-- Impact thấp + downtime tolerance cao + ít state: Recreate có thể đủ.
-- Impact vừa + stateless + readiness tốt: Rolling Update thường cân bằng.
-- Impact cao + cần test candidate riêng + có capacity: Blue-Green.
-- Impact cao + có traffic segmentation + telemetry tốt + on-call sẵn sàng: Canary.
-- Stateful/quorum/data migration: quyết định theo compatibility và recovery design trước, sau đó mới chọn cơ chế rollout binary.
+- Low impact + high downtime tolerance + minimal state: Recreate may suffice.
+- Moderate impact + stateless + strong readiness: Rolling Update is typically balanced.
+- High impact + need isolated candidate testing + spare capacity: Blue-Green.
+- High impact + traffic segmentation + strong telemetry + ready on-call: Canary.
+- Stateful/quorum/data migrations: decide compatibility and recovery design first, then choose binary rollout mechanics.
 
-Đây là định hướng ban đầu. Nếu một service có yêu cầu đặc biệt về protocol, data consistency, legal controls hoặc regional availability, phải điều chỉnh theo thiết kế cụ thể.
+This is initial guidance. Special protocol, data consistency, legal, or regional availability requirements must tailor the specific design.
 
-## 9. Dùng scoring model nhưng không biến điểm số thành quyết định tự động
+## 9. Using scoring models without turning scores into blind automation
 
-Có thể dùng ma trận trọng số để so sánh phương án. Ví dụ thang 1–5, điểm cao nghĩa là phù hợp hơn với yêu cầu:
+Weighted matrices help compare options. For example, on a 1–5 scale where higher scores indicate better alignment:
 
-| Tiêu chí | Trọng số ví dụ | Recreate | Rolling | Blue-Green | Canary |
+| Criterion | Example weight | Recreate | Rolling | Blue-Green | Canary |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Downtime requirement | 25% | 1 | 4 | 5 | 5 |
 | Resource budget | 15% | 5 | 4 | 2 | 3 |
@@ -229,271 +229,271 @@ Có thể dùng ma trận trọng số để so sánh phương án. Ví dụ tha
 | Operational capability | 20% | 5 | 4 | 3 | 2 |
 | Data compatibility | 15% | 2 | 3 | 3 | 3 |
 
-Điểm trong bảng chỉ là ví dụ minh họa, không phải xếp hạng phổ quát. Nhóm phải tự đặt trọng số theo service profile. Một chiến lược không được chọn chỉ vì tổng điểm cao nếu nó vi phạm điều kiện bắt buộc như downtime tối đa, data safety hoặc capacity.
+Scores in the table are illustrative examples, not universal rankings. Teams must set weights per service profile. Never pick a strategy solely for having the highest total score if it violates mandatory constraints like maximum downtime, data safety, or capacity.
 
-### 9.1. Hard constraints trước weighted score
+### 9.1. Hard constraints before weighted scoring
 
-Trước khi cộng điểm, loại phương án không đáp ứng:
+Before summing scores, eliminate options that fail:
 
-- Downtime vượt giới hạn.
-- Không đủ tài nguyên tối thiểu.
-- Không có rollback/recovery khả thi.
-- Không tương thích dữ liệu trong thời gian mixed-version.
-- Không có khả năng quan sát gate bắt buộc.
-- Không có owner trực hoặc năng lực ứng cứu.
+- Downtime exceeds limits.
+- Minimum resources are unavailable.
+- No viable rollback/recovery exists.
+- Data is incompatible during mixed-version windows.
+- Mandatory gates cannot be observed.
+- On-call ownership or recovery skills are absent.
 
-Sau đó mới dùng scoring để so sánh các phương án còn lại. Điều này tránh việc một chiến lược có điểm cao ở chi phí nhưng vi phạm yêu cầu an toàn vẫn được chọn.
+Only then score remaining feasible options. This prevents a low-cost option from winning despite breaking safety requirements.
 
-## 10. Thiết kế theo năng lực vận hành
+## 10. Designing around operational capability
 
-Năng lực vận hành không chỉ là có người biết lệnh kubectl. Một chiến lược cần các năng lực xuyên suốt.
+Operational capability means more than knowing `kubectl` commands. A strategy needs end-to-end capabilities.
 
-### 10.1. Readiness và health
+### 10.1. Readiness and health
 
-Nhóm phải phân biệt:
+Teams must distinguish:
 
-- Process sống.
-- Ứng dụng sẵn sàng nhận request.
-- Dependency thiết yếu hoạt động.
-- Business flow thành công.
+- Process alive.
+- Application ready for requests.
+- Essential dependencies healthy.
+- Business flows succeeding.
 
-Nếu chỉ có liveness probe mà không có readiness hoặc business check, Rolling/Blue-Green/Canary có thể chuyển traffic tới Pod đang chạy nhưng chưa phục vụ được.
+Having only liveness probes without readiness or business checks lets Rolling/Blue-Green/Canary send traffic to running Pods unable to serve.
 
 ### 10.2. Observability
 
-Tối thiểu cần:
+At minimum, establish:
 
-- Release ID/version trong log/trace/metric.
-- Error rate và latency theo version.
-- Request volume và saturation.
+- Release ID/version in logs/traces/metrics.
+- Error rates and latency by version.
+- Request volume and saturation.
 - Dependency health.
-- Business outcome phù hợp với service.
-- Dashboard và alert có owner.
+- Service-appropriate business outcomes.
+- Dashboards and alerts with owners.
 
-Canary cần thêm baseline, cohort, sample size và observation window. Nếu nhóm chưa thể duy trì chúng, không nên giả định có thể vận hành Canary chỉ vì controller hỗ trợ.
+Canary additionally needs baselines, cohorts, sample sizes, and observation windows. If the team cannot maintain these, do not assume Canary is operable merely because a controller supports it.
 
 ### 10.3. Incident response
 
-Cần có:
+Establish:
 
-- Người quyết định pause/abort.
-- Runbook route-back hoặc forward-fix.
-- Cách giữ bằng chứng và release state.
-- Cơ chế liên lạc với database/network/security owner.
-- Diễn tập rollback và phục hồi dữ liệu.
+- Authority to pause/abort.
+- Runbooks for route-back or forward-fix.
+- Evidence and release-state preservation.
+- Escalation contacts for database/network/security owners.
+- Rehearsed rollbacks and data recovery.
 
-### 10.4. Ownership và support
+### 10.4. Ownership and support
 
-Mỗi controller, Gateway, feature flag service và release pipeline phải có owner. Nếu một platform team vận hành thành phần chung, phải có SLO/support path và quy định trách nhiệm giữa platform team và service team.
+Every controller, Gateway, feature flag service, and release pipeline needs an owner. When a platform team operates shared components, define SLOs/support paths and clear boundaries between platform and service teams.
 
-## 11. Chuẩn hóa nền tảng nhưng không ép mọi service cùng chiến lược
+## 11. Standardizing the platform without forcing one strategy on all services
 
-Một tổ chức có thể chuẩn hóa:
+An organization can standardize:
 
-- Artifact bất biến và release metadata.
-- Health/readiness contract.
+- Immutable artifacts and release metadata.
+- Health/readiness contracts.
 - Logging/metrics/tracing conventions.
-- Approval và audit.
-- Security baseline và least privilege.
-- Runbook format.
-- Rollback/recovery record.
+- Approvals and auditing.
+- Security baselines and least privilege.
+- Runbook formats.
+- Rollback/recovery records.
 
-Nhưng không nhất thiết chuẩn hóa mọi service vào cùng một strategy. Có thể cung cấp một số profile được hỗ trợ:
+Yet you do not need to force every service onto the same strategy. Offer a small set of supported profiles:
 
-| Profile | Dùng khi | Capability nền tảng |
+| Profile | Used when | Platform capability |
 | --- | --- | --- |
-| Basic | Service ít rủi ro, downtime chấp nhận được | Recreate hoặc Rolling đơn giản, health check |
-| Standard | Service production thông thường | Rolling Update, rollout status, rollback runbook |
-| Isolated candidate | Cần kiểm tra version mới trước cutover | Blue-Green, preview endpoint, capacity checks |
-| Progressive | Cần giảm blast radius theo cohort | Canary, traffic weight, automated/manual gates |
-| Stateful/quorum | Có leader, schema hoặc data migration | Compatibility workflow, ordered rollout, recovery plan |
+| Basic | Low-risk service, downtime accepted | Recreate or simple Rolling, health checks |
+| Standard | Typical production service | Rolling Update, rollout status, rollback runbook |
+| Isolated candidate | Need pre-cutover verification of new version | Blue-Green, preview endpoints, capacity checks |
+| Progressive | Need cohort-bounded blast radius | Canary, traffic weights, automated/manual gates |
+| Stateful/quorum | Leaders, schemas, or data migrations | Compatibility workflows, ordered rollouts, recovery plans |
 
-Profile là lựa chọn được hỗ trợ, không phải nhãn cố định cho cả vòng đời service. Một service có thể chuyển profile khi SLO, tải, dữ liệu hoặc năng lực vận hành thay đổi.
+Profiles are supported options, not permanent labels for a service's entire lifespan. A service can switch profiles as its SLOs, load, data, or team maturity evolve.
 
-## 12. Giảm độ phức tạp mà không làm mất kiểm soát
+## 12. Reducing complexity without losing control
 
-Một quy trình refactor strategy có thể gồm:
+A strategy-refactoring process can follow:
 
-1. Vẽ request path và release state hiện tại.
-2. Liệt kê mọi controller, route, flag, job và permission có thể thay đổi.
-3. Xác định source of truth cho desired state và traffic.
-4. Ghi rõ yêu cầu nào mỗi thành phần đang đáp ứng.
-5. Đo tần suất sử dụng và failure mode của thành phần.
-6. Loại bỏ trùng lặp hoặc thành phần không có owner.
-7. Giữ lại health, security, audit và recovery gate bắt buộc.
-8. Diễn tập trên staging/canary service trước khi thay đổi production workflow.
-9. Đo lead time, change failure rate, recovery time và toil trước/sau.
+1. Map the current request path and release states.
+2. List every controller, route, flag, job, and permission that mutates state.
+3. Identify the source of truth for desired state and traffic.
+4. Document which requirement each component satisfies.
+5. Measure component usage frequency and failure modes.
+6. Remove duplicates or unowned components.
+7. Retain mandatory health, security, audit, and recovery gates.
+8. Rehearse on staging/canary services before changing production workflows.
+9. Measure lead time, change failure rate, recovery time, and toil before/after.
 
-### 12.1. Không xóa guardrail chỉ để làm pipeline ngắn hơn
+### 12.1. Never strip guardrails just to shorten pipelines
 
-Một bước approval, policy check hoặc compatibility test có thể ngăn lỗi nghiêm trọng. Trước khi bỏ, xác định:
+An approval, policy check, or compatibility test may be preventing severe incidents. Before removing one, verify:
 
-- Nó đang bảo vệ rủi ro nào?
-- Có guardrail khác tương đương không?
-- Có bằng chứng cho thấy rủi ro không còn không?
-- Nếu bỏ, detection/recovery time thay đổi thế nào?
+- Which risk does it mitigate?
+- Does an equivalent guardrail exist?
+- Is there evidence the risk no longer exists?
+- If removed, how do detection/recovery times change?
 
-Mục tiêu là bỏ trùng lặp và giảm state không cần thiết, giữ những kiểm soát có giá trị.
+The aim is eliminating duplication and unnecessary state while keeping high-value controls.
 
-## 13. Ví dụ chọn strategy theo ba service
+## 13. Strategy selection examples across three services
 
 ### 13.1. Internal reporting API
 
-Đặc điểm:
+Characteristics:
 
-- Người dùng nội bộ.
-- Có thể bảo trì ngắn ngoài giờ.
-- Stateless, không có long-lived connection.
-- Có health endpoint và smoke test.
-- Nhóm nhỏ, chưa có Canary telemetry.
+- Internal users.
+- Short off-hours maintenance windows acceptable.
+- Stateless, no long-lived connections.
+- Health endpoints and smoke tests exist.
+- Small team lacking Canary telemetry.
 
-Rolling Update với readiness probe và rollout status có thể đủ. Nếu deployment rất nhỏ và downtime được chấp nhận, Recreate cũng có thể hợp lý. Canary nhiều bước hoặc service mesh chỉ để chia traffic có thể không mang lại lợi ích tương xứng.
+Rolling Update with readiness probes and `rollout status` can suffice. If deployment is tiny and downtime is accepted, Recreate can also make sense. Multi-step Canary or a service mesh just to split traffic may bring overhead disproportionate to benefit.
 
 ### 13.2. Payment authorization API
 
-Đặc điểm:
+Characteristics:
 
-- Ảnh hưởng trực tiếp tới giao dịch.
-- Downtime tolerance thấp.
-- Có side effect với payment provider.
-- Business outcome quan trọng hơn HTTP 200.
-- Cần data compatibility và idempotency.
+- Directly impacts transactions.
+- Low downtime tolerance.
+- Side effects against payment providers.
+- Business outcomes matter more than HTTP 200.
+- Requires data compatibility and idempotency.
 
-Có thể chọn Canary hoặc Blue-Green nếu có traffic control, business metric, đủ capacity và recovery plan. Shadow traffic chỉ được dùng nếu payment side effect bị chặn hoặc sandbox hóa. Cần approval cho promotion và đối soát giao dịch. Một pipeline đơn giản nhưng không có business gate là chưa đủ.
+Canary or Blue-Green fits if traffic controls, business metrics, sufficient capacity, and recovery plans are in place. Shadow traffic applies only if payment side effects are blocked or sandboxed. Promotions require approvals and transaction reconciliation. A simple pipeline lacking business gates is insufficient.
 
 ### 13.3. Stateful metadata cluster
 
-Đặc điểm:
+Characteristics:
 
-- Có leader/quorum.
-- Nhiều node tham gia consensus.
-- Binary mới có version-skew constraint.
-- Schema/log format có thể không downgrade được.
+- Uses leader/quorum consensus.
+- Multiple nodes participate in consensus.
+- New binaries carry version-skew constraints.
+- Schema/log formats may not allow downgrades.
 
-Chọn thứ tự nâng cấp member theo tài liệu sản phẩm, duy trì quorum và kiểm tra catch-up/leader transfer. Blue-Green hai cluster chỉ phù hợp khi có replication/cutover/fencing rõ. Canary một voter không tương đương Canary HTTP và không được thực hiện nếu consensus protocol không hỗ trợ mixed-version.
+Upgrade members in the order prescribed by product documentation, preserve quorum, and verify catch-up/leader transfer. Dual-cluster Blue-Green works only with explicit replication/cutover/fencing. Canarying a single voter is not equivalent to HTTP Canary and must never be attempted if the consensus protocol forbids mixed versions.
 
-## 14. Ghi lại quyết định kiến trúc
+## 14. Recording architectural decisions
 
-Một quyết định deployment strategy nên ghi:
+A deployment strategy decision record should document:
 
-- Service và owner.
-- Service profile và business impact.
-- SLO, downtime tolerance, RTO/RPO.
+- Service and owner.
+- Service profile and business impact.
+- SLOs, downtime tolerance, RTO/RPO.
 - State/data compatibility constraints.
-- Traffic path và source of truth.
-- Strategy được chọn và lý do.
-- Các phương án đã cân nhắc và vì sao không chọn.
-- Resource/cost estimate.
-- Operational skills và on-call owner.
+- Traffic path and source of truth.
+- Chosen strategy and rationale.
+- Alternatives considered and why rejected.
+- Resource/cost estimates.
+- Operational skills and on-call owner.
 - Health/business gates.
-- Rollback/forward-fix plan.
-- Failure modes và residual risk.
-- Ngày xem xét lại và trigger để đổi strategy.
+- Rollback/forward-fix plans.
+- Failure modes and residual risk.
+- Review date and triggers to revisit the strategy.
 
-### 14.1. Trigger xem xét lại
+### 14.1. Review triggers
 
-Đánh giá lại khi:
+Re-evaluate when:
 
-- SLO hoặc mức quan trọng dịch vụ thay đổi.
-- Traffic/peak load tăng đáng kể.
-- Có thêm region, tenant hoặc data residency requirement.
-- Service chuyển từ stateless sang stateful.
-- Có migration/schema mới.
-- Đội vận hành hoặc ownership thay đổi.
-- Chi phí/incident/toil của strategy hiện tại vượt budget.
+- SLOs or service criticality change.
+- Traffic/peak load grows significantly.
+- New regions, tenants, or data residency mandates are added.
+- A stateless service becomes stateful.
+- New migrations/schemas are introduced.
+- Operations teams or ownership change.
+- Costs/incidents/toil of the current strategy exceed budgets.
 
-Không cần họp lại cho mọi release. Review strategy theo thay đổi có ý nghĩa và theo chu kỳ phù hợp với mức rủi ro.
+You do not need a review meeting for every release. Review strategies on meaningful changes and at risk-appropriate intervals.
 
-## 15. Bài thực hành: chọn strategy cho một dịch vụ nội bộ
+## 15. Practice exercise: choosing a strategy for an internal service
 
-### Bối cảnh
+### Context
 
-Một API báo cáo nội bộ có 30 request/giây ở giờ cao điểm, có thể downtime tối đa 10 phút vào ban đêm. Dịch vụ stateless, một Deployment ba replica, có readiness probe nhưng chưa có metric business theo version. Nhóm có hai người trực vận hành, chưa dùng service mesh và ngân sách không cho phép chạy hai pool đầy đủ liên tục.
+An internal reporting API sees 30 requests/second at peak and can tolerate up to 10 minutes of downtime overnight. The service is stateless, runs a three-replica Deployment, has readiness probes, but lacks versioned business metrics. The team has two on-call operators, uses no service mesh, and the budget does not permit continuously running two full pools.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định các hard constraints.
-2. Chọn strategy phù hợp giữa bốn lựa chọn.
-3. Nêu những thành phần cần có để strategy hoạt động an toàn.
-4. Nêu thành phần nào hiện chưa có lý do để thêm.
-5. Xác định điều kiện khiến nhóm cần xem xét strategy khác.
+1. Identify hard constraints.
+2. Select an appropriate strategy among the four options.
+3. List components needed for the strategy to operate safely.
+4. List components with no current justification to add.
+5. Define conditions that would require revisiting another strategy.
 
-### Gợi ý lời giải
+### Suggested solution
 
-Downtime 10 phút được chấp nhận, workload stateless và nhóm chưa có telemetry theo version. Rolling Update với readiness probe, rollout status, smoke test và rollback runbook có thể đáp ứng mà không cần duy trì hai pool đầy đủ. Recreate có thể cân nhắc nếu muốn đơn giản hơn và maintenance window đủ, nhưng phải xác minh downtime thực tế. Blue-Green không phù hợp với budget nếu phải chạy hai pool đủ tải; Canary chưa có metric business và sample analysis để promotion có căn cứ.
+Ten minutes of downtime is acceptable, the workload is stateless, and the team lacks versioned telemetry. Rolling Update with readiness probes, `rollout status`, smoke tests, and a rollback runbook meets requirements without maintaining two full pools. Recreate is an option if greater simplicity is desired and the maintenance window suffices, though actual downtime must be verified. Blue-Green fails the budget if two full-load pools are required; Canary lacks business metrics and sample analysis for evidence-based promotion.
 
-Nếu dịch vụ trở thành dependency cốt lõi, downtime tolerance giảm hoặc có business impact lớn hơn, nhóm cần bổ sung observability và xem xét Blue-Green/Canary với capacity và on-call phù hợp.
+If the service becomes a core dependency, downtime tolerance drops, or business impact grows, the team should add observability and evaluate Blue-Green/Canary with matching capacity and on-call staffing.
 
-## 16. Bài thực hành: phát hiện một thiết kế overengineered
+## 16. Practice exercise: spotting an overengineered design
 
-### Bối cảnh
+### Context
 
-Một service CRUD nội bộ được triển khai qua:
+An internal CRUD service deploys via:
 
-- GitOps controller.
-- Hai Ingress controller.
-- Service mesh.
-- Blue-Green hai pool.
-- Shadow traffic 100%.
+- A GitOps controller.
+- Two Ingress controllers.
+- A service mesh.
+- Blue-Green dual pools.
+- 100% shadow traffic.
 - Canary 1%, 5%, 10%, 25%, 50%, 100%.
-- Sáu feature flag cho cùng một tính năng.
-- Hai pipeline cùng có quyền sửa route.
-- Một nhóm nhỏ chỉ có một người hiểu toàn bộ hệ thống.
+- Six feature flags for a single feature.
+- Two pipelines both authorized to edit routes.
+- A small team where only one person understands the entire setup.
 
-Service không có SLO riêng, không có business metric theo version và traffic thấp. Khi release lỗi, nhóm mất hai giờ để xác định controller nào đã đổi route.
+The service has no dedicated SLO, no versioned business metrics, and low traffic. When a release failed, the team spent two hours figuring out which controller altered the route.
 
-### Nhiệm vụ
+### Tasks
 
-1. Xác định các điểm trùng lặp và rủi ro vận hành.
-2. Phân biệt control nào có thể giữ, gộp hoặc bỏ.
-3. Đề xuất một kiến trúc release tối giản đáp ứng nhu cầu.
-4. Nêu các guardrail bắt buộc phải giữ.
-5. Đặt chỉ số để đánh giá sau khi đơn giản hóa.
+1. Identify duplication and operational risks.
+2. Distinguish which controls to keep, merge, or remove.
+3. Propose a minimal release architecture meeting real needs.
+4. State mandatory guardrails that must remain.
+5. Define metrics to evaluate post-simplification.
 
-### Gợi ý lời giải
+### Suggested solution
 
-Hai Ingress controller và service mesh cùng làm traffic selection có thể tạo nhiều source of truth. Hai pipeline cùng sửa route gây race và khó audit. Canary nhiều bước và shadow 100% không có metric theo version tạo tải nhưng không giúp quyết định. Sáu flag cho cùng một tính năng làm tăng tổ hợp trạng thái.
+Two Ingress controllers plus a service mesh performing traffic selection create conflicting sources of truth. Two pipelines editing routes cause races and audit confusion. Multi-step Canary and 100% shadow without versioned metrics generate load without aiding decisions. Six flags for one feature explode state combinations.
 
-Nhóm có thể thống nhất một traffic controller/source of truth, dùng Rolling Update hoặc một mô hình Blue-Green đơn giản nếu thực sự cần candidate isolation, giảm flag thành một flag có owner/expiry nếu cần tách deploy khỏi activation, và chỉ bật shadow sau khi có side-effect controls và metric so sánh. Giữ artifact digest, readiness, security policy, audit, smoke test và recovery runbook.
+The team can consolidate onto one traffic controller/source of truth, adopt Rolling Update (or simple Blue-Green if candidate isolation is genuinely required), reduce flags to one flag with owner/expiry if deployment must be decoupled from activation, and enable shadow only after adding side-effect controls and comparison metrics. Keep artifact digests, readiness, security policies, auditing, smoke tests, and recovery runbooks.
 
-Đánh giá thay đổi bằng thời gian release, số thao tác thủ công, số lỗi do route conflict, recovery time, compute cost và số controller cần on-call. Không bỏ guardrail chỉ để giảm số bước.
+Evaluate the simplification via release duration, manual step count, route-conflict incidents, recovery time, compute cost, and number of controllers requiring on-call support. Never strip guardrails just to reduce step counts.
 
-## 17. Checklist nhận diện thiết kế quá phức tạp
+## 17. Checklist for spotting overengineered designs
 
-### Nhu cầu
+### Requirements
 
-- [ ] Có SLO, downtime tolerance, RTO/RPO và impact profile.
-- [ ] Có lý do cụ thể cho từng strategy/control.
-- [ ] Đã phân loại stateless, stateful, queue, stream và long-lived connection.
-- [ ] Đã xác định data/schema compatibility.
+- [ ] SLOs, downtime tolerance, RTO/RPO, and impact profile are documented.
+- [ ] Concrete rationale exists for every strategy/control.
+- [ ] Stateless, stateful, queues, streams, and long-lived connections are classified.
+- [ ] Data/schema compatibility is defined.
 
-### Độ phức tạp
+### Complexity
 
-- [ ] Có inventory controller, route, proxy, flag, pipeline và permission.
-- [ ] Có source of truth rõ cho desired state và traffic.
-- [ ] Không có hai automation cùng sửa một resource.
-- [ ] Mỗi thành phần có owner, runbook và failure mode.
-- [ ] Có resource/cost estimate cho overlap, test và observability.
+- [ ] Controllers, routes, proxies, flags, pipelines, and permissions are inventoried.
+- [ ] Clear source of truth exists for desired state and traffic.
+- [ ] No two automations mutate the same resource concurrently.
+- [ ] Every component has an owner, runbook, and documented failure modes.
+- [ ] Resource/cost estimates cover overlap, testing, and observability.
 
-### Năng lực vận hành
+### Operational capability
 
-- [ ] Health và business gate có metric đủ tin cậy.
-- [ ] Nhóm có thể debug các lớp routing đã chọn.
-- [ ] Có người trực và escalation path.
-- [ ] Rollback/forward-fix đã được diễn tập.
-- [ ] Có audit, least privilege và approval phù hợp.
+- [ ] Health and business gates use trustworthy metrics.
+- [ ] Team can debug every chosen routing layer.
+- [ ] On-call coverage and escalation paths exist.
+- [ ] Rollback/forward-fix procedures have been rehearsed.
+- [ ] Auditing, least privilege, and appropriate approvals are enforced.
 
-### Giá trị và cải tiến
+### Value and improvement
 
-- [ ] Đã so sánh lợi ích với toil, cost và failure modes.
-- [ ] Không chọn Canary nếu thiếu sample/metric/owner.
-- [ ] Không chọn Blue-Green nếu không đủ capacity hoặc data compatibility.
-- [ ] Không chọn Recreate khi downtime vượt giới hạn.
-- [ ] Đã xem xét bỏ/gộp các lớp trùng lặp.
-- [ ] Có trigger và ngày review lại quyết định.
+- [ ] Benefits are weighed against toil, cost, and failure modes.
+- [ ] Canary is avoided if samples/metrics/owners are lacking.
+- [ ] Blue-Green is avoided if capacity or data compatibility is lacking.
+- [ ] Recreate is avoided when downtime exceeds limits.
+- [ ] Overlapping/duplicate layers have been reviewed for consolidation.
+- [ ] Review triggers and dates are scheduled.
 
-## Ghi nhớ
+## Takeaways
 
-Chiến lược deployment tốt là chiến lược đáp ứng được yêu cầu về downtime, blast radius, dữ liệu, tài nguyên và recovery trong khả năng vận hành của nhóm. Đừng chọn Canary, Blue-Green, service mesh hoặc multi-region chỉ vì công cụ hỗ trợ; mỗi lớp cần một mục tiêu đo được, owner, observability và runbook. Đồng thời, đừng chọn chiến lược đơn giản nếu nó vi phạm SLO hoặc làm tăng rủi ro dữ liệu.
+A good deployment strategy satisfies downtime, blast radius, data, resource, and recovery requirements within the team's operational capability. Never adopt Canary, Blue-Green, service mesh, or multi-region simply because tools support them; every layer needs a measurable goal, owner, observability, and runbook. Equally, never choose an overly simplistic strategy if it breaches SLOs or elevates data risk.
 
-Bắt đầu từ service profile và hard constraints, sau đó so sánh các phương án còn khả thi theo chi phí, độ phức tạp và năng lực vận hành. Chuẩn hóa artifact, health, security, audit và recovery contract; cho phép service chọn profile phù hợp. Review lại khi SLO, state, traffic, ownership hoặc năng lực vận hành thay đổi.
+Start from the service profile and hard constraints, then compare viable options by cost, complexity, and operational capability. Standardize artifacts, health, security, auditing, and recovery contracts while letting each service adopt an appropriate profile. Revisit choices whenever SLOs, state, traffic, ownership, or operational capabilities change.

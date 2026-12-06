@@ -1,99 +1,99 @@
-# Sử dụng get, describe, explain và api-resources để khám phá cụm
+# Using get, describe, explain, and api-resources to Explore the Cluster
 
-> **Chương:** kubectl và kubeconfig  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`
+> **Chapter:** kubectl and kubeconfig  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`
 >
-> Khi vận hành Kubernetes, điều quan trọng đầu tiên là biết **cluster đang có những tài nguyên nào, trạng thái của chúng ra sao, API cho phép khai báo những trường gì và vì sao trạng thái thực tế khác mong đợi**. Bài học tập trung vào bốn lệnh quan sát và khám phá: `kubectl get`, `kubectl describe`, `kubectl explain` và `kubectl api-resources`. Chúng giúp bạn chuẩn bị cho các chủ đề Pod, Deployment, Service, networking, storage, scheduling, RBAC, autoscaling, rollout và troubleshooting theo nguyên tắc **trạng thái mong muốn**.
+> When operating Kubernetes, the first priority is knowing **what resources exist in the cluster, what their current state is, which fields the API allows you to declare, and why actual state differs from expectations**. This lesson focuses on four observation and discovery commands: `kubectl get`, `kubectl describe`, `kubectl explain`, and `kubectl api-resources`. They prepare you for Pods, Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, rollouts, and troubleshooting based on the **desired-state** principle.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích sự khác nhau giữa **khám phá loại tài nguyên** (`api-resources`), **tra cấu trúc API** (`explain`), **đọc danh sách/chi tiết đối tượng** (`get`) và **phân tích đối tượng cùng sự kiện** (`describe`).
-2. Chọn đúng **context**, **namespace**, **resource type**, **tên đối tượng** và kiểu output trước khi chạy lệnh.
-3. Sử dụng `get` để liệt kê, lọc bằng label/field selector, sắp xếp, theo dõi thay đổi và lấy dữ liệu cấu trúc.
-4. Sử dụng `describe` để đọc điều kiện, sự kiện, container, lịch scheduling, volume và thông tin quan hệ giữa các đối tượng.
-5. Sử dụng `explain` để tra `spec`, `status` và các trường lồng nhau của manifest Kubernetes; nhận biết khác biệt giữa schema và trạng thái runtime.
-6. Sử dụng `api-resources` để biết cluster **thực sự phục vụ những resource type nào**, kể cả CRD, group/version và phạm vi namespace.
-7. Đi từ triệu chứng đến bằng chứng khi Pod Pending, ứng dụng không Ready hoặc Service không có backend, đồng thời tuân thủ phạm vi quyền RBAC và bảo vệ dữ liệu nhạy cảm.
+1. Explain the differences between **resource type discovery** (`api-resources`), **API schema lookup** (`explain`), **listing/reading objects** (`get`), and **inspecting objects alongside events** (`describe`).
+2. Choose the right **context**, **namespace**, **resource type**, **object name**, and output format before running a command.
+3. Use `get` to list, filter with label/field selectors, sort, watch changes, and extract structured data.
+4. Use `describe` to read conditions, events, containers, scheduling history, volumes, and relationships between objects.
+5. Use `explain` to inspect `spec`, `status`, and nested fields of Kubernetes manifests; recognize the difference between schema and runtime state.
+6. Use `api-resources` to see **which resource types the cluster actually serves**, including CRDs, API group/version, and namespace scope.
+7. Move from symptoms to evidence when a Pod is Pending, an application is not Ready, or a Service has no backends, while respecting RBAC boundaries and protecting sensitive data.
 
-## 1. Bức tranh tổng quan: bốn câu hỏi, bốn lệnh
+## 1. The big picture: four questions, four commands
 
-Một Kubernetes cluster vận hành qua API server. Trạng thái mong muốn của workload thường được khai báo trong trường `spec`; controller và kubelet cố gắng đưa các đối tượng thực tế đến trạng thái đó. Thông tin quan sát, điều kiện và dữ liệu runtime thường xuất hiện trong `status`, các đối tượng liên quan và Events.
+A Kubernetes cluster operates through its API server. A workload's desired state is typically declared in `spec`; controllers and kubelet work to bring actual objects toward that state. Observed info, conditions, and runtime data usually appear in `status`, related objects, and Events.
 
-Bạn không cần bắt đầu bằng việc thay đổi manifest hoặc restart Pod. Trước hết hãy trả lời:
+You do not need to start by editing manifests or restarting Pods. First, answer:
 
-| Câu hỏi | Lệnh phù hợp | Bạn sẽ nhận được gì? |
+| Question | Right command | What do you get? |
 | --- | --- | --- |
-| **Cluster này có thể quản lý loại tài nguyên nào?** | `kubectl api-resources` | Tên resource, nhóm/phiên bản API, phạm vi namespace, Kind, short name và các verb được hỗ trợ |
-| **Một tài nguyên có thể khai báo trường nào?** | `kubectl explain` | Tài liệu schema: kiểu dữ liệu, mô tả field và các field con |
-| **Hiện có đối tượng nào và giá trị hiện tại là gì?** | `kubectl get` | Danh sách, trạng thái tóm tắt hoặc JSON/YAML của đối tượng đang tồn tại |
-| **Tại sao một đối tượng chưa đạt trạng thái mong muốn?** | `kubectl describe` | Bản trình bày giàu ngữ cảnh: điều kiện, container, volume, lịch sử sự kiện và nguyên nhân |
+| **Which resource types can this cluster manage?** | `kubectl api-resources` | Resource names, API group/version, namespace scope, Kind, short names, and supported verbs |
+| **Which fields can a resource declare?** | `kubectl explain` | Schema documentation: data types, field descriptions, and child fields |
+| **Which objects exist right now and what are their current values?** | `kubectl get` | Lists, summary status, or JSON/YAML of existing objects |
+| **Why has an object not reached its desired state?** | `kubectl describe` | Context-rich presentation: conditions, containers, volumes, event history, and causes |
 
-Ví dụ, khi Pod `orders-api-abc` chưa chạy:
+For example, when Pod `orders-api-abc` is not running yet:
 
 ~~~text
-api-resources → Có loại "pods", "deployments", "events" không?
+api-resources → Are "pods", "deployments", "events" available?
       ↓
-explain       → Pod.spec.containers / resources.requests nghĩa là gì?
+explain       → What do Pod.spec.containers / resources.requests mean?
       ↓
-get           → Pod đang Pending? NODE đã được gán? ReplicaSet nào sở hữu?
+get           → Is the Pod Pending? Is NODE assigned? Which ReplicaSet owns it?
       ↓
-describe      → Events có "FailedScheduling", "FailedMount" hay "FailedPull"?
+describe      → Do Events show "FailedScheduling", "FailedMount", or "FailedPull"?
       ↓
-Điều tra đúng lớp: scheduling / image / storage / networking / ứng dụng
+Investigate the right layer: scheduling / image / storage / networking / application
 ~~~
 
-**Hai trục thông tin cần tách biệt:**
+**Two axes of information to separate:**
 
-- **Mô hình API:** `api-resources` và `explain` cho biết *loại tài nguyên và schema*, không cho biết cụ thể ứng dụng đang lỗi.
-- **Trạng thái đối tượng thực:** `get` và `describe` đọc *các đối tượng hiện có*. Chúng không thay thế metric, application logs hay packet tracing khi cần điều tra sâu.
+- **API model:** `api-resources` and `explain` show *resource types and schema*, not why a specific app is failing.
+- **Actual object state:** `get` and `describe` read *existing objects*. They do not replace metrics, application logs, or packet tracing when deep investigation is needed.
 
-### 1.1. Vì sao chọn đúng lệnh tiết kiệm thời gian?
+### 1.1. Why choosing the right command saves time
 
-Nếu không biết một trường YAML có hợp lệ không, xem log container sẽ không giúp bạn hiểu schema. Nếu Service không có endpoint Ready, xem mô tả `Service.spec` thôi vẫn chưa biết Pod nào đang NotReady. Nếu CRD chưa được cài, lệnh `kubectl get` theo tên Kind đó sẽ lỗi ngay, bất kể Pod có khỏe hay không. Chọn công cụ theo câu hỏi giúp tránh sửa nhầm lớp.
+If you do not know whether a YAML field is valid, reading container logs will not teach you the schema. If a Service has no Ready endpoints, reading `Service.spec` alone will not tell you which Pod is NotReady. If a CRD is not installed yet, `kubectl get` by that Kind will fail immediately regardless of Pod health. Picking the tool by the question avoids fixing the wrong layer.
 
-## 2. Trước khi khám phá: đảm bảo đang truy cập đúng cluster
+## 2. Before exploring: make sure you are accessing the right cluster
 
-`kubectl` là client gọi Kubernetes API server. Nó thường dùng **kubeconfig** để biết endpoint cluster, thông tin xác thực, context và namespace mặc định. Một máy phát triển có thể kết nối nhiều cluster: kind/minikube, development, staging và production. **Lệnh chỉ đọc chạy nhầm context vẫn có thể làm lộ dữ liệu nhạy cảm**, hoặc khiến bạn đưa ra chẩn đoán sai.
+`kubectl` is a client that calls the Kubernetes API server. It usually uses **kubeconfig** to determine the cluster endpoint, credentials, context, and default namespace. A workstation may connect to multiple clusters: kind/minikube, development, staging, and production. **Even a read-only command run against the wrong context can expose sensitive data**, or lead you to the wrong diagnosis.
 
-### 2.1. Context là gì?
+### 2.1. What is a context?
 
-Một context thường liên kết:
+A context typically links:
 
-- Một **cluster**: API server và thông tin chứng chỉ/kết nối.
-- Một **user/credential**: danh tính gửi yêu cầu đến API server.
-- Có thể có **namespace mặc định**: phạm vi của các lệnh namespaced khi không truyền `-n`.
+- A **cluster**: API server and certificate/connection details.
+- A **user/credential**: identity sending requests to the API server.
+- Optionally a **default namespace**: scope for namespaced commands when `-n` is omitted.
 
-**Context không phải cluster**: nhiều context có thể cùng trỏ một cluster nhưng dùng user hoặc namespace khác nhau.
+**A context is not a cluster**: multiple contexts can point to the same cluster using different users or namespaces.
 
 ~~~mermaid
 flowchart LR
-    C["kubectl + kubeconfig"] --> CTX["Context được chọn"]
+    C["kubectl + kubeconfig"] --> CTX["Selected context"]
     CTX --> CL["Cluster: API server"]
     CTX --> U["User / credentials"]
-    CTX --> NS["Namespace mặc định (nếu cấu hình)"]
-    CL --> API["API discovery và resource requests"]
+    CTX --> NS["Default namespace (if configured)"]
+    CL --> API["API discovery and resource requests"]
 ~~~
 
-### 2.2. Các bước kiểm tra chỉ đọc
+### 2.2. Read-only verification steps
 
 ~~~bash
-# Xem các context được cấu hình và context đang chọn.
+# View configured contexts and the active context.
 kubectl config get-contexts
 kubectl config current-context
 
-# Xem thông tin cluster ở context đã chọn.
+# View cluster info for the selected context.
 kubectl cluster-info
 
-# Liệt kê namespace và node để xác nhận môi trường thực.
+# List namespaces and nodes to confirm the real environment.
 kubectl get namespaces
 kubectl get nodes -o wide
 ~~~
 
-Kết quả `kubectl config current-context` là **giá trị local** trong kubeconfig; nó không chứng minh API server đang truy cập được. Lệnh `kubectl cluster-info` và `get nodes` mới thử kết nối và còn phụ thuộc quyền.
+The output of `kubectl config current-context` is a **local value** in kubeconfig; it does not prove the API server is reachable. Only `kubectl cluster-info` and `get nodes` attempt a connection and also depend on permissions.
 
-Trong ví dụ toàn bài, giả sử bạn có context **`lab-k8s`**, namespace **`demo`** và workload **`orders`**. Đây là **tên minh họa**, cần thay bằng giá trị thực tế của cluster bạn được phép quan sát. Để tránh phụ thuộc context mặc định:
+Throughout the examples in this lesson, assume you have context **`lab-k8s`**, namespace **`demo`**, and workload **`orders`**. These are **illustrative names**—replace them with actual values from a cluster you are authorized to inspect. To avoid relying on the default context:
 
 ~~~bash
 kubectl --context lab-k8s get namespaces
@@ -101,25 +101,25 @@ kubectl --context lab-k8s -n demo get pods
 kubectl --context lab-k8s -n demo get deployments
 ~~~
 
-Các ví dụ tiếp theo có thể bỏ `--context` để ngắn gọn khi context đã được xác minh. Trong công việc thật, nên nhất quán chỉ rõ context ở script hoặc terminal dành riêng cho cluster.
+Later examples may omit `--context` for brevity once the context is verified. In real work, consistently specify the context explicitly in scripts or cluster-dedicated terminals.
 
-### 2.3. Namespace, all-namespaces và cluster-scoped
+### 2.3. Namespace, all-namespaces, and cluster-scoped
 
-| Cách gọi | Phạm vi |
+| Invocation | Scope |
 | --- | --- |
-| `kubectl get pods` | Pod trong namespace mặc định của context |
-| `kubectl -n demo get pods` | Pod trong namespace `demo` |
-| `kubectl get pods -A` | Pod trong **tất cả namespace** mà danh tính được phép liệt kê |
-| `kubectl get nodes` | Node là tài nguyên **cluster-scoped**; không thuộc namespace |
-| `kubectl get namespaces` | Namespace là tài nguyên **cluster-scoped** |
+| `kubectl get pods` | Pods in the context's default namespace |
+| `kubectl -n demo get pods` | Pods in namespace `demo` |
+| `kubectl get pods -A` | Pods across **all namespaces** the identity is permitted to list |
+| `kubectl get nodes` | Nodes are **cluster-scoped**; they do not belong to a namespace |
+| `kubectl get namespaces` | Namespaces are **cluster-scoped** |
 
-`-A` hoặc `--all-namespaces` áp dụng cho loại tài nguyên có namespace. Với loại cluster-scoped, đừng suy luận rằng một namespace cụ thể sở hữu resource đó. Danh tính của bạn có thể được phép xem một namespace nhưng **không có quyền list toàn cluster**; việc `-A` bị từ chối là kết quả RBAC hợp lệ, không có nghĩa cluster trống.
+`-A` or `--all-namespaces` applies to namespaced resource types. For cluster-scoped types, do not assume a specific namespace owns that resource. Your identity might be allowed to view one namespace while **lacking permission to list cluster-wide**; `-A` being denied is a valid RBAC outcome, not proof that the cluster is empty.
 
-### 2.4. Giới hạn quyền và bảo mật
+### 2.4. Permission boundaries and security
 
-Bốn lệnh chính nhằm **đọc/khám phá**, nhưng dữ liệu trả về có thể chứa endpoint nội bộ, biến môi trường, image registry, nhãn hoặc chi tiết workload. Đặc biệt, `kubectl get secret -o yaml` có thể hiển thị trường `data` dạng base64, **không phải mã hóa bảo mật**.
+The four main commands are for **reading/exploring**, yet returned data can still include internal endpoints, environment variables, image registries, labels, or workload details. In particular, `kubectl get secret -o yaml` can show `data` fields in base64, **which is not encryption**.
 
-Không đưa credential, kubeconfig đầy đủ, Secret hay output nhạy cảm lên ticket công khai. Nếu cần kiểm tra quyền thay vì liên tục thử một lệnh thất bại:
+Do not post credentials, full kubeconfigs, Secrets, or sensitive output into public tickets. To check permissions instead of repeatedly retrying a failing command:
 
 ~~~bash
 kubectl auth can-i list pods --namespace demo
@@ -127,13 +127,13 @@ kubectl auth can-i get deployments.apps --namespace demo
 kubectl auth can-i list pods --all-namespaces
 ~~~
 
-`api-resources` cho biết API server **có loại tài nguyên đó**, không khẳng định user **được quyền đọc đối tượng đó**. `kubectl auth can-i` giúp kiểm tra quyền hiệu lực trong ngữ cảnh xác thực hiện tại.
+`api-resources` indicates that the API server **has that resource type**, not that the user **has permission to read those objects**. `kubectl auth can-i` checks effective permissions in the current authentication context.
 
-## 3. `kubectl get`: câu trả lời "đang có gì?"
+## 3. `kubectl get`: answering "what exists right now?"
 
-### 3.1. Cú pháp và cách nhận diện đối tượng
+### 3.1. Syntax and identifying objects
 
-Các mẫu cơ bản:
+Basic patterns:
 
 ~~~bash
 kubectl get pods
@@ -143,14 +143,14 @@ kubectl get services -n demo
 kubectl get nodes
 ~~~
 
-Trong `kubectl get pod orders-api-abc -n demo`:
+In `kubectl get pod orders-api-abc -n demo`:
 
-- `pod` là **loại tài nguyên** (resource type), có thể dùng `pods`.
-- `orders-api-abc` là **tên đối tượng hiện có**.
-- `-n demo` là namespace nơi đối tượng tồn tại.
-- Lệnh chỉ có ý nghĩa khi bạn có quyền đọc và đối tượng tồn tại trong đúng cluster/namespace.
+- `pod` is the **resource type** (`pods` also works).
+- `orders-api-abc` is the **existing object name**.
+- `-n demo` is the namespace where the object lives.
+- The command only succeeds if you have read access and the object exists in that cluster/namespace.
 
-Nhiều resource có **short names**:
+Many resources have **short names**:
 
 ~~~bash
 kubectl get po -n demo
@@ -160,11 +160,11 @@ kubectl get ns
 kubectl get no
 ~~~
 
-Tên viết tắt được cung cấp bởi API discovery. Khi chưa chắc tên nào hợp lệ, dùng `kubectl api-resources` thay vì đoán; với custom resources, short names có thể do người tạo CRD cấu hình.
+Short names come from API discovery. When unsure which names are valid, use `kubectl api-resources` instead of guessing; for custom resources, short names may be configured by the CRD author.
 
-### 3.2. Đọc bảng tóm tắt của Pod
+### 3.2. Reading the Pod summary table
 
-Ví dụ **đầu ra minh họa**, các giá trị sẽ khác trên cluster của bạn:
+Example **illustrative output**; values will differ on your cluster:
 
 ~~~text
 NAME                         READY   STATUS             RESTARTS   AGE
@@ -173,105 +173,105 @@ orders-api-6c9dfcf8c-nv8qk  0/1     CrashLoopBackOff   5          12m
 orders-api-6c9dfcf8c-wzr8d  0/1     Pending            0          1m
 ~~~
 
-| Cột | Đọc thế nào? |
+| Column | How to read it |
 | --- | --- |
-| `NAME` | Tên Pod; khi Deployment thay Pod, tên này thường đổi |
-| `READY` | Số container được đánh dấu Ready / số container được xét trong hiển thị thông thường |
-| `STATUS` | Trạng thái **trình bày bởi kubectl**; có thể hiện lý do chờ container như `CrashLoopBackOff` |
-| `RESTARTS` | Số lần container khởi động lại được thống kê; không có nghĩa Pod đã bị tạo lại |
-| `AGE` | Thời gian kể từ khi đối tượng được tạo, không phải thời gian ứng dụng xử lý request |
+| `NAME` | Pod name; when a Deployment replaces Pods, this name usually changes |
+| `READY` | Number of containers marked Ready / total containers considered in standard display |
+| `STATUS` | Status **presented by kubectl**; can show container waiting reasons like `CrashLoopBackOff` |
+| `RESTARTS` | Recorded container restart count; does not mean the Pod itself was recreated |
+| `AGE` | Time since the object was created, not how long the app has been serving requests |
 
-**Cảnh báo:** Cột `STATUS` không hoàn toàn đồng nhất với `status.phase` của Pod trong API. Ví dụ `CrashLoopBackOff` là một lý do hiển thị liên quan đến container, **không phải** Pod phase chính thức. Một Pod `Running` cũng **chưa chắc Ready** hoặc phục vụ request thành công.
+**Warning:** The `STATUS` column is not strictly identical to `status.phase` of a Pod in the API. For example, `CrashLoopBackOff` is a container-related display reason, **not** an official Pod phase. A `Running` Pod is also **not necessarily Ready** or serving requests successfully.
 
-Muốn biết node và Pod IP:
+To see the node and Pod IP:
 
 ~~~bash
 kubectl get pods -n demo -o wide
 ~~~
 
-`-o wide` bổ sung các cột hữu ích tùy resource type, thường có `IP`, `NODE` và thông tin khác. Đây vẫn là **bảng rút gọn**, không phải mọi trường trong API.
+`-o wide` adds useful columns depending on resource type, typically `IP`, `NODE`, and more. This is still a **summary table**, not every field in the API.
 
-### 3.3. Lấy nhiều loại resource cùng lúc
+### 3.3. Fetching multiple resource types at once
 
 ~~~bash
-# Xem các loại workload và Service thông dụng trong namespace.
+# View common workload types and Services in a namespace.
 kubectl -n demo get deployments,replicasets,pods,services
 
-# Có thể dùng viết tắt, nhưng toàn bộ đối tượng vẫn thuộc đúng namespace.
+# Short names work too; all objects still belong to that namespace.
 kubectl -n demo get deploy,rs,po,svc -o wide
 
-# Xem workload dạng StatefulSet, Job, CronJob nếu có.
+# View StatefulSet, Job, CronJob workloads if present.
 kubectl -n demo get statefulsets,jobs,cronjobs
 ~~~
 
-**Đừng coi `kubectl get all` là kiểm kê đầy đủ.** `all` chỉ bao gồm một nhóm resource phổ biến; có thể bỏ sót Secret, ConfigMap, PVC, NetworkPolicy, CRD và nhiều loại khác. Muốn kiểm kê theo mục tiêu, chọn cụ thể các loại cần đọc.
+**Do not treat `kubectl get all` as a complete inventory.** `all` only includes a curated group of common resources; it can omit Secrets, ConfigMaps, PVCs, NetworkPolicies, CRDs, and many other types. For a thorough inventory, request the specific resource types you need.
 
-### 3.4. Lọc bằng nhãn: `-l` / `--selector`
+### 3.4. Filtering by label: `-l` / `--selector`
 
-**Label** là metadata dạng key–value để nhóm tài nguyên. Ví dụ Pod có `app=orders` và `tier=backend`.
+A **label** is key–value metadata used to group resources. For example, a Pod might have `app=orders` and `tier=backend`.
 
 ~~~bash
-# Chỉ xem Pod mang label app=orders.
+# Show only Pods with label app=orders.
 kubectl -n demo get pods -l app=orders
 
-# Hai yêu cầu cùng lúc: app=orders AND tier=backend.
+# Two conditions together: app=orders AND tier=backend.
 kubectl -n demo get pods -l app=orders,tier=backend
 
-# Chọn nhiều giá trị.
+# Set-based selection.
 kubectl -n demo get pods -l 'environment in (dev,test)'
 
-# Quan sát label hiện có.
+# Inspect existing labels.
 kubectl -n demo get pods --show-labels
 ~~~
 
-Với selector set-based, cách đặt dấu nháy có thể phụ thuộc shell; dấu nháy đơn thường hoạt động trong Bash và PowerShell khi truyền trực tiếp cho `kubectl`. Dấu nháy không làm thay đổi logic selector.
+With set-based selectors, quoting can depend on the shell; single quotes usually work in Bash and PowerShell when passed directly to `kubectl`. Quoting does not change selector logic.
 
-**Phân biệt:** selector của **Service** hoặc **Deployment** được khai báo trong `spec` để controller chọn tài nguyên; selector trong lệnh `kubectl get -l` là **bộ lọc cho kết quả của chính lệnh đọc**. Cả hai sử dụng nhãn nhưng có vai trò khác nhau.
+**Distinction:** selectors in **Service** or **Deployment** are declared in `spec` for controllers to select resources; the selector in `kubectl get -l` is a **filter on the results of that read command**. Both use labels, but serve different roles.
 
-### 3.5. Lọc bằng field selector
+### 3.5. Filtering by field selector
 
-Khác label selector, **field selector** lọc theo một số trường API được server hỗ trợ; **không phải trường nào cũng lọc được**.
+Unlike label selectors, a **field selector** filters on specific server-supported API fields; **not every field is filterable**.
 
 ~~~bash
-# Pod đã có trạng thái phase Pending.
+# Pods with phase Pending.
 kubectl -n demo get pods --field-selector=status.phase=Pending
 
-# Pod trên một node xác định.
+# Pods on a specific node.
 kubectl -n demo get pods --field-selector=spec.nodeName=node-a
 
-# Tìm object theo tên chính xác qua field selector.
+# Match an object by exact name via field selector.
 kubectl -n demo get pods --field-selector=metadata.name=orders-api-abc
 ~~~
 
-Nếu field selector không được loại tài nguyên hỗ trợ, API server thường trả lỗi `field label not supported` hoặc thông báo tương đương. Với truy vấn phức tạp, bạn có thể lấy JSON rồi phân tích bằng công cụ riêng theo quy trình được phép, nhưng tránh tự tin rằng mọi trường trong YAML đều có thể dùng làm server-side field selector.
+If a field selector is unsupported for that resource type, the API server typically returns `field label not supported` or a similar error. For complex queries, you can fetch JSON and analyze it with an appropriate tool per allowed workflow, rather than assuming every YAML field works as a server-side field selector.
 
-### 3.6. Đọc dạng YAML/JSON: thông tin đầy đủ của đối tượng
+### 3.6. Reading YAML/JSON: full object details
 
 ~~~bash
-# Lấy YAML đầy đủ của một Deployment.
+# Get full YAML of a Deployment.
 kubectl -n demo get deployment orders -o yaml
 
-# Lấy JSON của cùng đối tượng.
+# Get JSON of the same object.
 kubectl -n demo get deployment orders -o json
 
-# Xem Service và nhãn Selector trong YAML.
+# Inspect Service and selector labels in YAML.
 kubectl -n demo get service orders -o yaml
 
-# Kiểm tra các thành phần Pod: spec, status, metadata.
+# Inspect Pod sections: spec, status, metadata.
 kubectl -n demo get pod orders-api-abc -o yaml
 ~~~
 
-Trong output thường có:
+Output typically includes:
 
-- **`apiVersion` / `kind`:** nhóm, phiên bản API và loại đối tượng.
-- **`metadata`:** tên, namespace, labels, annotations, UID, thời điểm tạo, `ownerReferences`.
-- **`spec`:** cấu hình khai báo mong muốn, ví dụ số replica, container image, resource requests, selector.
-- **`status`:** trạng thái hệ thống quan sát được, do controller/kubelet cập nhật.
+- **`apiVersion` / `kind`:** API group, version, and object type.
+- **`metadata`:** name, namespace, labels, annotations, UID, creation timestamp, `ownerReferences`.
+- **`spec`:** desired declarative configuration, such as replica count, container images, resource requests, selectors.
+- **`status`:** observed system state, updated by controllers/kubelet.
 
-Ví dụ ý nghĩa khi xem Deployment:
+Meaningful example when viewing a Deployment:
 
 ~~~yaml
-# Trích đoạn MINH HỌA từ một Deployment, không phải toàn bộ manifest.
+# ILLUSTRATIVE excerpt from a Deployment, not a complete manifest.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -285,19 +285,19 @@ status:
   availableReplicas: 2
 ~~~
 
-Ở đây `spec.replicas: 3` là **mong muốn**, `status.readyReplicas: 2` là **quan sát**. Chênh lệch không đồng nghĩa controller hỏng: có thể Pod chưa Ready, gặp lỗi image, không đủ tài nguyên hoặc đang rollout. Dùng `describe` và Pod/Events để tìm nguyên nhân.
+Here `spec.replicas: 3` is **desired**, and `status.readyReplicas: 2` is **observed**. A gap does not mean the controller is broken: a Pod might not be Ready yet, have an image error, lack resources, or be mid-rollout. Use `describe` and Pods/Events to find the cause.
 
-**Cẩn trọng với output:** YAML/JSON từ API có thể chứa dữ liệu nội bộ, một số `annotations` nhạy cảm hoặc trạng thái deployment. Chỉ trích xuất trường cần thiết khi chia sẻ chẩn đoán; không chia sẻ `kubectl get secret ... -o yaml` trên kênh không phù hợp.
+**Be careful with output:** YAML/JSON from the API may contain internal data, sensitive `annotations`, or deployment state. Extract only the fields needed when sharing diagnostics; never share `kubectl get secret ... -o yaml` in inappropriate channels.
 
-### 3.7. Tùy biến các cột để đối chiếu nhiều Pod
+### 3.7. Customizing columns to compare multiple Pods
 
-`-o custom-columns` hữu ích khi cần xem các trường cố định trong một bảng:
+`-o custom-columns` is useful for displaying fixed fields in a table:
 
 ~~~bash
 kubectl -n demo get pods -o custom-columns=NAME:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase,PODIP:.status.podIP
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 NAME                         NODE     PHASE     PODIP
@@ -305,32 +305,32 @@ orders-api-6c9dfcf8c-2cx7m  node-a   Running   10.244.1.15
 orders-api-6c9dfcf8c-wzr8d  <none>   Pending   <none>
 ~~~
 
-Giá trị `<none>` trong cột NODE có thể cho thấy Pod chưa được scheduler gán node. Khi đó ưu tiên `kubectl describe pod` để xem Events của scheduler thay vì kiểm tra network Service.
+`<none>` in the NODE column indicates the Pod has not been assigned a node by the scheduler yet. In that case, prioritize `kubectl describe pod` to read scheduler Events rather than checking Service networking.
 
-Nếu cần format cho script, `-o json` thường phù hợp hơn việc parse cột text vì cột người dùng có thể thay đổi theo phiên bản và loại resource. `-o jsonpath=...` cũng hữu ích, nhưng dấu nháy và escape có thể khác giữa Bash, PowerShell và các shell khác. Khi viết automation, hãy thử trực tiếp ở shell mục tiêu.
+If formatting for scripts, `-o json` is usually better than parsing text columns, which can vary across versions and resource types. `-o jsonpath=...` is also handy, though quoting and escaping differ between Bash, PowerShell, and other shells. For automation, test directly in the target shell.
 
-### 3.8. Sắp xếp, xem sự kiện và theo dõi thay đổi
+### 3.8. Sorting, viewing events, and watching changes
 
 ~~~bash
-# Sắp xếp Pod theo thời điểm tạo (thuộc tính API).
+# Sort Pods by creation timestamp (API field).
 kubectl -n demo get pods --sort-by=.metadata.creationTimestamp
 
-# Liệt kê Events, hỗ trợ điều tra gần thời điểm lỗi.
+# List Events to aid investigation near the time of failure.
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 
-# Theo dõi Pod khi rollout hoặc thay đổi readiness; Ctrl+C để dừng.
+# Watch Pods during rollout or readiness changes; Ctrl+C to stop.
 kubectl -n demo get pods -w
 ~~~
 
-`-w` hoặc `--watch` hiển thị diễn biến từ API watch, thích hợp để quan sát Pod mới được tạo, status thay đổi hoặc Pod bị xóa. Nó **không** thay thế hệ thống metrics/logs và có thể bị ngắt theo timeout, mạng hay phiên xác thực.
+`-w` or `--watch` streams updates from the API watch, suitable for observing new Pods being created, status changes, or deletions. It does **not** replace metrics/logging systems and can disconnect due to timeouts, network drops, or auth session expiration.
 
-Events có thời gian lưu giữ hữu hạn và có thể gộp nhiều lần lặp thành một record. Không thấy Events cũ **không** chứng minh chưa từng có lỗi; ở môi trường production còn cần logging/monitoring tập trung.
+Events have finite retention and repeated occurrences may be aggregated into one record. Absence of old Events does **not** prove no error ever occurred; production environments still require centralized logging and monitoring.
 
-## 4. `kubectl describe`: đọc triệu chứng và nguyên nhân theo ngữ cảnh
+## 4. `kubectl describe`: reading symptoms and causes in context
 
-Khi `get` cho thấy một đối tượng có vấn đề, `describe` hiển thị dạng **dễ đọc cho người**: trường quan trọng, điều kiện, mối liên hệ với tài nguyên khác và các Events gắn với đối tượng.
+When `get` reveals an object has an issue, `describe` displays a **human-readable** summary: key fields, conditions, relationships to other resources, and Events attached to the object.
 
-### 4.1. Cú pháp
+### 4.1. Syntax
 
 ~~~bash
 kubectl -n demo describe pod orders-api-abc
@@ -340,11 +340,11 @@ kubectl describe node node-a
 kubectl -n demo describe pvc orders-data
 ~~~
 
-Lệnh `describe` thường trình bày **đúng loại thông tin quan trọng của resource**. Nó không phải dump YAML nguyên vẹn và không bảo đảm cùng định dạng đầu ra giữa các phiên bản kubectl.
+`describe` typically highlights **resource-specific key information**. It is not a raw YAML dump and does not guarantee identical output formatting across `kubectl` versions.
 
-### 4.2. Đọc `describe pod` theo nhóm thông tin
+### 4.2. Reading `describe pod` by section
 
-Một Pod đang Pending hoặc container bị lỗi thường có những vùng sau (tên, giá trị minh họa):
+A Pending Pod or failing container typically shows sections like these (illustrative names and values):
 
 ~~~text
 Name:             orders-api-abc
@@ -366,26 +366,26 @@ Events:
                               2 Insufficient memory.
 ~~~
 
-**Đây là output minh họa, không phải kết quả thực thi trên cluster.** Cách đọc:
+**This is illustrative output, not actual execution on a cluster.** How to read it:
 
-- `Node: <none>` và `PodScheduled: False` cho thấy chưa được gán node.
-- `Requests` mô tả **tài nguyên scheduler xét khi xếp Pod**.
-- `FailedScheduling: Insufficient memory` chỉ ra nguyên nhân phù hợp ở lớp scheduling/capacity.
-- Chưa có bằng chứng để kết luận image lỗi hoặc Service routing lỗi, vì Pod chưa đến bước đó.
+- `Node: <none>` and `PodScheduled: False` show no node has been assigned.
+- `Requests` describes **the resources the scheduler considers when placing the Pod**.
+- `FailedScheduling: Insufficient memory` points to the scheduling/capacity layer.
+- There is no evidence yet to blame a broken image or Service routing, because the Pod has not reached that stage.
 
-Khi Pod đã được gán node nhưng không chạy, các Events khác có thể xuất hiện:
+Once a Pod is assigned to a node but still fails to run, other Events may appear:
 
-| Event/triệu chứng | Lớp cần kiểm tra |
+| Event/symptom | Layer to inspect |
 | --- | --- |
-| `FailedScheduling` | Requests CPU/RAM, taints/tolerations, nodeSelector, affinity, topology, quota |
-| `FailedMount` / `FailedAttachVolume` | PVC/PV, CSI, zone/topology của volume và quyền truy cập |
-| `FailedPull` / `ErrImagePull` / `ImagePullBackOff` | Registry, tên image, tag/digest, imagePullSecrets, đường mạng node |
-| `BackOff` / `CrashLoopBackOff` | Lệnh chạy, exit code, config/env, liveness/startup, thiếu tài nguyên |
-| `Unhealthy` từ probe | App không đáp ứng probe; xem port/path, thời gian startup, dependencies |
+| `FailedScheduling` | CPU/RAM requests, taints/tolerations, nodeSelector, affinity, topology, quota |
+| `FailedMount` / `FailedAttachVolume` | PVC/PV, CSI, volume zone/topology, and access permissions |
+| `FailedPull` / `ErrImagePull` / `ImagePullBackOff` | Registry, image name, tag/digest, imagePullSecrets, node network path |
+| `BackOff` / `CrashLoopBackOff` | Entrypoint/command, exit code, config/env, liveness/startup probes, resource limits |
+| `Unhealthy` from probe | App fails probe; check port/path, startup time, dependencies |
 
-Event reason và message cụ thể do thành phần phát ra, có thể khác theo version và plugin. Sử dụng message **như bằng chứng ban đầu**, sau đó đối chiếu thêm logs, trạng thái container hoặc node nếu cần.
+Exact Event reasons and messages are emitted by components and can vary by version and plugins. Use the message **as initial evidence**, then corroborate with logs, container status, or node status as needed.
 
-### 4.3. `describe deployment` giúp đọc vòng reconcile
+### 4.3. `describe deployment` helps trace the reconcile loop
 
 ~~~bash
 kubectl -n demo get deployment orders
@@ -394,19 +394,19 @@ kubectl -n demo get replicasets
 kubectl -n demo get pods -l app=orders
 ~~~
 
-Trong mô tả Deployment, chú ý:
+In Deployment description, check:
 
-- **Desired / updated / available replicas**: trạng thái mong muốn và số Pod đủ điều kiện.
-- **Strategy**: ví dụ RollingUpdate, các tham số surge/unavailable.
+- **Desired / updated / available replicas**: target state vs. qualifying Pods.
+- **Strategy**: e.g., RollingUpdate, surge/unavailable settings.
 - **Pod template**: image, env, probes, requests/limits.
-- **Conditions**: `Available`, `Progressing` và lý do khi rollout không đạt.
-- **Old/New ReplicaSets** và Events: tình hình rollout, tạo Pod và scale.
+- **Conditions**: `Available`, `Progressing`, and reasons if rollout stalled.
+- **Old/New ReplicaSets** and Events: rollout status, Pod creation, and scaling.
 
-Nếu Deployment nói `3 desired / 2 available`, cần tìm **Pod chưa Ready** và đọc `describe pod`. Deployment chỉ quản lý bản sao; lý do cuối cùng có thể nằm trong container, scheduler, volume hoặc ứng dụng.
+If a Deployment reports `3 desired / 2 available`, find the **Pod that is not Ready** and run `describe pod`. A Deployment only manages replicas; the root cause may lie in a container, scheduler, volume, or the application itself.
 
-### 4.4. `describe service` và `describe node`
+### 4.4. `describe service` and `describe node`
 
-Với Service:
+For a Service:
 
 ~~~bash
 kubectl -n demo get service orders -o wide
@@ -414,65 +414,65 @@ kubectl -n demo describe service orders
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=orders
 ~~~
 
-`describe service` giúp bạn đối chiếu selector, Service port/targetPort, ClusterIP và endpoints được hiển thị. Nếu Service không có backend, hãy so label/selector và xem Pod Ready/EndpointSlice; **không vội kết luận kube-proxy hỏng**.
+`describe service` helps verify the selector, Service port/targetPort, ClusterIP, and listed endpoints. If a Service has no backends, compare labels/selectors and check Pod Readiness/EndpointSlices; **do not immediately blame kube-proxy**.
 
-Với Node:
+For a Node:
 
 ~~~bash
 kubectl get nodes -o wide
 kubectl describe node node-a
 ~~~
 
-Các vùng đáng chú ý: **Conditions** (`Ready`, áp lực memory/disk/PID), **Capacity/Allocatable**, số lượng Pod và tài nguyên được phân bổ, taints, labels cùng Events. `Allocatable` là tài nguyên Kubernetes có thể phân bổ cho Pod theo mô hình scheduler, không phải số bộ nhớ ứng dụng luôn còn trống theo thời gian thực.
+Key sections: **Conditions** (`Ready`, memory/disk/PID pressure), **Capacity/Allocatable**, Pod count and allocated resources, taints, labels, and Events. `Allocatable` is the resource capacity Kubernetes can schedule to Pods under the scheduler model, not real-time free OS application memory.
 
-### 4.5. Hạn chế của `describe`
+### 4.5. Limitations of `describe`
 
-`describe` thuận tiện cho người đọc nhưng không nên dùng làm nguồn duy nhất cho báo cáo tự động:
+`describe` is convenient for humans but should not be the sole source for automated reporting:
 
-1. Định dạng text không phải API có cấu trúc ổn định.
-2. Events có thể bị loại bỏ sau thời gian lưu giữ hoặc gộp sự kiện lặp lại.
-3. Một số điều kiện lỗi chỉ nhìn rõ trong **container logs**, metric, logs controller hoặc hệ thống cloud.
-4. `describe` phản ánh **thời điểm truy vấn**, không bảo đảm giữ nguyên khi lệnh tiếp theo chạy.
+1. Text formatting is not a stable structured API.
+2. Events may expire after retention or be aggregated on repeats.
+3. Some failure modes are only visible in **container logs**, metrics, controller logs, or cloud systems.
+4. `describe` reflects **the moment of query**, with no guarantee it stays identical for the next command.
 
-Nếu cần lấy trường chính xác, dùng `kubectl get RESOURCE NAME -o json`. Nếu cần giải thích lý do lỗi, kết hợp `describe`, `get events` và công cụ quan sát chuyên sâu.
+When exact fields are needed, use `kubectl get RESOURCE NAME -o json`. To explain failure causes, combine `describe`, `get events`, and deeper observability tools.
 
-## 5. `kubectl explain`: tra schema trước khi đọc hoặc viết YAML
+## 5. `kubectl explain`: looking up the schema before reading or writing YAML
 
-`kubectl explain` giải thích **các trường được API resource hỗ trợ** dựa trên thông tin schema/OpenAPI mà kubectl lấy từ API server và khả năng discovery của client. Nó phù hợp khi bạn gặp trường lạ như `spec.selector`, `spec.template`, `resources.requests`, `readinessProbe` hoặc muốn biết cấu trúc của đối tượng.
+`kubectl explain` documents **the fields supported by an API resource** using OpenAPI/schema information retrieved by `kubectl` from the API server and client discovery. It helps when encountering unfamiliar fields like `spec.selector`, `spec.template`, `resources.requests`, `readinessProbe`, or exploring an object's structure.
 
-### 5.1. Từ Kind xuống trường cụ thể
+### 5.1. Drilling from Kind down to specific fields
 
 ~~~bash
-# Khái quát Deployment và các trường cấp cao.
+# Overview of Deployment and top-level fields.
 kubectl explain deployment
 
-# Mô tả phần spec.
+# Describe the spec section.
 kubectl explain deployment.spec
 
-# Tra trường replicas.
+# Look up the replicas field.
 kubectl explain deployment.spec.replicas
 
-# Tra đường dẫn tới container trong Pod template.
+# Look up containers inside the Pod template.
 kubectl explain deployment.spec.template.spec.containers
 
-# Tra trường resources của container.
+# Look up container resources field.
 kubectl explain deployment.spec.template.spec.containers.resources
 ~~~
 
-Đường dẫn có dạng `KIND.field.nestedField`. Với cấu trúc mảng như `containers[]`, lệnh `explain` mô tả **schema của phần tử**, không yêu cầu chỉ số container cụ thể như `containers[0]`. Khi cần xem toàn bộ nhánh:
+Paths follow `KIND.field.nestedField`. For array structures like `containers[]`, `explain` describes the **element schema**, without requiring an index like `containers[0]`. To view an entire subtree:
 
 ~~~bash
 kubectl explain deployment.spec.template.spec.containers --recursive
 ~~~
 
-`--recursive` có thể trả output rất dài. Trong học tập, nên bắt đầu từ field cụ thể rồi mở rộng khi cần.
+`--recursive` can produce very long output. When learning, start from a specific field and expand as needed.
 
-### 5.2. Từ một manifest Deployment đến cấu trúc API
+### 5.2. Mapping a Deployment manifest to API structure
 
-Xét YAML minh họa:
+Consider this illustrative YAML:
 
 ~~~yaml
-# Trích đoạn mẫu để đọc cấu trúc; không cần apply.
+# Sample snippet for reading structure; no need to apply.
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -498,19 +498,19 @@ spec:
               memory: 128Mi
 ~~~
 
-Bạn có thể tra từng lớp:
+You can look up each layer:
 
-| Trường trong YAML | Câu hỏi | Lệnh khám phá |
+| YAML field | Question | Discovery command |
 | --- | --- | --- |
-| `spec.replicas` | Muốn có bao nhiêu Pod? | `kubectl explain deployment.spec.replicas` |
-| `spec.selector` | Deployment nhận diện Pod nào? | `kubectl explain deployment.spec.selector` |
-| `spec.template` | Mẫu Pod nằm ở đâu? | `kubectl explain deployment.spec.template` |
-| `spec.template.spec.containers` | Khai báo image và container thế nào? | `kubectl explain deployment.spec.template.spec.containers` |
-| `spec.template.spec.containers.resources.requests` | Cấu hình CPU/RAM yêu cầu ra sao? | `kubectl explain deployment.spec.template.spec.containers.resources.requests` |
+| `spec.replicas` | How many Pods are desired? | `kubectl explain deployment.spec.replicas` |
+| `spec.selector` | How does the Deployment identify its Pods? | `kubectl explain deployment.spec.selector` |
+| `spec.template` | Where is the Pod template defined? | `kubectl explain deployment.spec.template` |
+| `spec.template.spec.containers` | How are images and containers declared? | `kubectl explain deployment.spec.template.spec.containers` |
+| `spec.template.spec.containers.resources.requests` | How are requested CPU/RAM configured? | `kubectl explain deployment.spec.template.spec.containers.resources.requests` |
 
-Ở đây, schema giải thích **trường nào tồn tại và ý nghĩa của nó**, còn `kubectl get deployment orders -o yaml` cho biết **giá trị hiện tại của đối tượng orders**. Hai lệnh bổ sung cho nhau.
+Here, the schema explains **which fields exist and what they mean**, while `kubectl get deployment orders -o yaml` shows **the current values of the `orders` object**. The two commands complement each other.
 
-### 5.3. Xem schema cho Service, Pod, PVC và RBAC
+### 5.3. Checking schemas for Service, Pod, PVC, and RBAC
 
 ~~~bash
 kubectl explain service.spec
@@ -522,11 +522,11 @@ kubectl explain persistentvolumeclaim.spec
 kubectl explain role.rules
 ~~~
 
-Ví dụ, nếu Service báo lỗi khi cấu hình `targetPort`, hãy xem `kubectl explain service.spec.ports` và đối chiếu manifest. Nếu Pod chưa xếp được node, xem `pod.spec.nodeSelector` và những trường liên quan scheduling. Nếu cần lưu trạng thái database, xem `persistentvolumeclaim.spec` trước khi tạo PVC.
+For example, if a Service errors on `targetPort`, run `kubectl explain service.spec.ports` and compare with your manifest. If a Pod is unscheduled, inspect `pod.spec.nodeSelector` and scheduling fields. For stateful database storage, inspect `persistentvolumeclaim.spec` before creating a PVC.
 
-### 5.4. API group/version và `--api-version`
+### 5.4. API group/version and `--api-version`
 
-Một Kind có thể xuất hiện ở group/version khác nhau. Deployment thông thường dùng `apps/v1`; Pod và Service thuộc core API `v1`. Để yêu cầu giải thích theo phiên bản cụ thể:
+A Kind can appear across different groups/versions. Deployments normally use `apps/v1`; Pods and Services belong to core API `v1`. To request schema documentation for a specific version:
 
 ~~~bash
 kubectl explain deployment --api-version=apps/v1
@@ -534,51 +534,51 @@ kubectl explain deployment.spec.template --api-version=apps/v1
 kubectl explain service.spec --api-version=v1
 ~~~
 
-Sự hỗ trợ cho schema và version phụ thuộc API server và phiên bản kubectl. Nếu một option/field không xuất hiện, kiểm tra phiên bản API thật sự bằng `api-resources` và tài liệu tương thích; **không tự đoán** rằng mọi cluster đều có cùng tập field.
+Schema and version support depend on the API server and `kubectl` version. If an option or field is missing, check actual API versions via `api-resources` and compatibility docs; **do not assume** every cluster exposes the exact same set of fields.
 
-### 5.5. `explain` không thể thay thế quan sát runtime
+### 5.5. `explain` cannot replace runtime observation
 
-| Điều `explain` trả lời | Điều `explain` không trả lời |
+| What `explain` answers | What `explain` does not answer |
 | --- | --- |
-| `spec.replicas` là field gì? | Deployment hiện tại có bao nhiêu Pod Ready? |
-| `readinessProbe` gồm những trường nào? | HTTP endpoint hiện có trả 200 hay không? |
-| `resources.requests` nhận giá trị ra sao? | Node hiện tại có đủ tài nguyên để schedule không? |
-| `service.spec.selector` dùng để làm gì? | Service hiện có endpoint Ready nào? |
-| CRD có schema được phục vụ cho explain không? | Custom controller đã reconcile thành công chưa? |
+| What is `spec.replicas`? | How many Ready Pods does the Deployment currently have? |
+| Which fields does `readinessProbe` have? | Does the HTTP endpoint currently return 200? |
+| What values does `resources.requests` accept? | Do Nodes currently have enough capacity to schedule? |
+| What is `service.spec.selector` used for? | Does the Service currently have any Ready endpoints? |
+| Does a CRD publish schema for explain? | Has the custom controller reconciled successfully? |
 
-Tài liệu schema còn có thể chưa phản ánh đầy đủ **quy tắc validation động**, admission policies, constraint do webhook, hành vi mặc định của controller hoặc cấu hình CNI/CSI. Vì vậy, "field hợp lệ" chưa có nghĩa workload sẽ chạy đúng.
+Schema docs may also omit **dynamic validation rules**, admission policies, webhook constraints, default controller behavior, or CNI/CSI configuration. Therefore, "valid field" does not mean the workload will run cleanly.
 
-## 6. `kubectl api-resources`: bản đồ loại tài nguyên của chính cluster
+## 6. `kubectl api-resources`: mapping the cluster's own resource types
 
-Kubernetes API có nhiều nhóm tài nguyên, không chỉ Pod/Deployment/Service. Cluster có thể cài thêm Gateway API, cert-manager, metrics API hoặc CustomResourceDefinition (CRD). `kubectl api-resources` dùng **discovery** để liệt kê resource type được API server công bố.
+The Kubernetes API spans many resource groups beyond Pod/Deployment/Service. A cluster may also install Gateway API, cert-manager, metrics API, or CustomResourceDefinitions (CRDs). `kubectl api-resources` uses **discovery** to list resource types advertised by the API server.
 
-### 6.1. Các cách gọi cơ bản
+### 6.1. Basic invocations
 
 ~~~bash
-# Liệt kê các resource API mà cluster công bố.
+# List API resources advertised by the cluster.
 kubectl api-resources
 
-# Hiển thị nhiều cột hơn, thường gồm verbs.
+# Show additional columns, usually including verbs.
 kubectl api-resources -o wide
 
-# Chỉ xem nhóm API apps (ví dụ Deployment, DaemonSet, StatefulSet).
+# Show only the apps API group (e.g., Deployment, DaemonSet, StatefulSet).
 kubectl api-resources --api-group=apps
 
-# Những loại có namespace.
+# Namespaced resource types.
 kubectl api-resources --namespaced=true
 
-# Những loại có phạm vi toàn cluster.
+# Cluster-scoped resource types.
 kubectl api-resources --namespaced=false
 
-# Những loại hỗ trợ các verb được chỉ định.
+# Types supporting the specified verbs.
 kubectl api-resources --verbs=get,list
 ~~~
 
-**Lưu ý:** danh sách được **API discovery** công bố; user chưa chắc có quyền dùng mọi verb đối với mọi object. Hỗ trợ API và quyền RBAC là hai lớp khác nhau.
+**Note:** the list is advertised by **API discovery**; a user may not have permission to use every verb on every object. API support and RBAC authorization are two separate layers.
 
-### 6.2. Cách đọc các cột
+### 6.2. Reading the columns
 
-Ví dụ **minh họa**:
+**Illustrative** example:
 
 ~~~text
 NAME          SHORTNAMES   APIVERSION   NAMESPACED   KIND
@@ -590,88 +590,88 @@ statefulsets  sts          apps/v1      true         StatefulSet
 namespaces    ns           v1           false        Namespace
 ~~~
 
-| Cột | Ý nghĩa và cách sử dụng |
+| Column | Meaning and usage |
 | --- | --- |
-| `NAME` | Tên resource dạng số nhiều dùng trong API và thường dùng với `kubectl get` |
-| `SHORTNAMES` | Bí danh CLI như `po`, `deploy`, `svc`; không phải loại tài nguyên mới |
-| `APIVERSION` | Core `v1` hoặc nhóm/phiên bản như `apps/v1`, `batch/v1` |
-| `NAMESPACED` | `true` là resource thuộc namespace; `false` là resource cấp cluster |
-| `KIND` | Tên Kind trong manifest như `Pod`, `Deployment` |
-| `VERBS` (với `-o wide`) | Các thao tác API mà resource hỗ trợ, **không phải** danh sách quyền RBAC của user |
+| `NAME` | Plural resource name used in the API and usually with `kubectl get` |
+| `SHORTNAMES` | CLI aliases like `po`, `deploy`, `svc`; not separate resource types |
+| `APIVERSION` | Core `v1` or group/version like `apps/v1`, `batch/v1` |
+| `NAMESPACED` | `true` for namespaced resources; `false` for cluster-scoped resources |
+| `KIND` | Kind name used in manifests such as `Pod`, `Deployment` |
+| `VERBS` (with `-o wide`) | API operations supported by the resource, **not** the user's RBAC permissions list |
 
-### 6.3. API group khác nhau và tên trùng
+### 6.3. Different API groups and colliding names
 
-Kubernetes có thể phục vụ tài nguyên cùng tên quen thuộc ở nhiều nhóm API, chẳng hạn `events` trong core API và `events.events.k8s.io` trong nhóm Events. Khi cần chỉ rõ:
+Kubernetes can serve resources with familiar names across multiple API groups, such as `events` in core API and `events.events.k8s.io` in the Events group. To be explicit:
 
 ~~~bash
-# Yêu cầu Deployment từ nhóm apps.
+# Request Deployments from the apps group.
 kubectl get deployments.apps -A
 
-# Yêu cầu Events từ nhóm events.k8s.io.
+# Request Events from the events.k8s.io group.
 kubectl -n demo get events.events.k8s.io
 ~~~
 
-Biểu thức `RESOURCE.GROUP` giúp giảm nhầm lẫn khi tên resource có nhiều group, nhất là khi cài thêm CRD. API `apiVersion` trong manifest là **nhóm/phiên bản**, ví dụ `apps/v1`; `deployments.apps` là cách tham chiếu **resource và API group** trong lệnh CLI.
+The `RESOURCE.GROUP` notation reduces ambiguity when resource names span multiple groups, especially with CRDs installed. `apiVersion` in a manifest is **group/version**, e.g., `apps/v1`; `deployments.apps` specifies **resource and API group** on the CLI.
 
-Để xem tất cả phiên bản API được công bố, có lệnh bổ trợ:
+To view all advertised API versions, use the companion command:
 
 ~~~bash
 kubectl api-versions
 ~~~
 
-`api-versions` trả về danh sách group/version, còn `api-resources` cho biết **resource types** thuộc các group/version đó.
+`api-versions` returns group/version pairs, whereas `api-resources` shows the **resource types** belonging to those groups/versions.
 
-### 6.4. Custom Resource và CRD
+### 6.4. Custom Resources and CRDs
 
-Cluster có thể cài CRD do một operator hay extension định nghĩa. Ví dụ minh họa một CRD `widgets.example.org` có thể tạo loại resource `widgets` với Kind `Widget`.
+A cluster may install CRDs defined by an operator or extension. For instance, an illustrative CRD `widgets.example.org` can register resource type `widgets` with Kind `Widget`.
 
-Quy trình khám phá:
+Discovery workflow:
 
-1. Chạy `kubectl api-resources` để xem loại resource có thực sự tồn tại.
-2. Kiểm tra **APIVERSION**, **KIND**, **NAMESPACED** và tên chính xác.
-3. Nếu có quyền, dùng `kubectl get RESOURCE -n NAMESPACE` hoặc `-A` theo phạm vi tương ứng.
-4. Dùng `kubectl explain RESOURCE` khi CRD công bố schema hỗ trợ cho OpenAPI/explain.
-5. Dùng `kubectl describe RESOURCE NAME` nếu kubectl hoặc extension hỗ trợ hiển thị ngữ cảnh; nếu không, `get -o yaml/json` là nguồn quan sát chắc chắn hơn.
+1. Run `kubectl api-resources` to see whether the resource type actually exists.
+2. Check **APIVERSION**, **KIND**, **NAMESPACED**, and the exact resource name.
+3. If permitted, run `kubectl get RESOURCE -n NAMESPACE` or `-A` matching its scope.
+4. Use `kubectl explain RESOURCE` when the CRD publishes OpenAPI/explain schema.
+5. Use `kubectl describe RESOURCE NAME` if `kubectl` or extensions provide contextual output; otherwise `get -o yaml/json` is a more reliable source.
 
-**Không coi tên `widgets.example.org` là loại resource sẵn có:** đó chỉ là ví dụ về cách đặt tên. CRD chỉ xuất hiện sau khi được cài trên đúng cluster và được API discovery công bố.
+**Do not assume `widgets.example.org` is a built-in resource type:** it is only a naming example. A CRD appears only after installation on the target cluster and publication via API discovery.
 
-### 6.5. Tại sao `api-resources` có ích khi gặp lỗi "unknown resource"?
+### 6.5. Why `api-resources` helps with "unknown resource" errors
 
-Nếu chạy một lệnh như `kubectl get gateways` và nhận báo lỗi loại tài nguyên không tồn tại, nguyên nhân có thể là:
+If running a command like `kubectl get gateways` returns an unknown resource error, possible causes include:
 
-- API group/CRD chưa cài hoặc không được phục vụ ở version tương ứng.
-- Resource thực có tên khác hoặc viết tắt khác.
-- API server/aggregated API chưa sẵn sàng nên discovery lỗi.
-- Kubeconfig/context đang trỏ nhầm cluster.
-- Dữ liệu discovery cache hoặc phiên bản client/server không phù hợp trong một số trường hợp.
+- The API group/CRD is not installed or not served at that version.
+- The actual resource has a different name or short name.
+- The API server or aggregated API is unavailable, breaking discovery.
+- Kubeconfig/context points to the wrong cluster.
+- Stale discovery cache or client/server version mismatch in some situations.
 
-`kubectl api-resources` giúp xác minh **API có công bố loại đó không** trước khi điều tra object cụ thể. Nếu resource đã tồn tại nhưng user bị `Forbidden`, đó thường là **vấn đề RBAC**, không phải "API không hỗ trợ".
+`kubectl api-resources` verifies **whether the API advertises that type** before investigating specific objects. If the resource exists yet the user gets `Forbidden`, that is normally an **RBAC issue**, not "unsupported API".
 
-## 7. Phối hợp bốn lệnh theo một quy trình khám phá
+## 7. Combining the four commands into a discovery workflow
 
-Hãy dùng chuỗi **loại tài nguyên → cấu trúc → đối tượng → nguyên nhân** để tránh chạy lệnh ngẫu nhiên.
+Follow the sequence **resource type → structure → object → cause** to avoid running commands at random.
 
 ~~~mermaid
 flowchart TD
-    A["Mục tiêu: hiểu hoặc chẩn đoán workload"] --> B{"Biết resource type/nhóm API chưa?"}
-    B -->|Chưa| C["kubectl api-resources"]
-    B -->|Rồi| D{"Biết field YAML/ý nghĩa chưa?"}
+    A["Goal: understand or diagnose workload"] --> B{"Know the resource type / API group?"}
+    B -->|No| C["kubectl api-resources"]
+    B -->|Yes| D{"Know YAML fields / meaning?"}
     C --> D
-    D -->|Chưa| E["kubectl explain KIND.field"]
-    D -->|Rồi| F["kubectl get loại/tên -n namespace"]
+    D -->|No| E["kubectl explain KIND.field"]
+    D -->|Yes| F["kubectl get type/name -n namespace"]
     E --> F
-    F --> G{"Đã rõ trạng thái và nguyên nhân?"}
-    G -->|Có| H["Ghi nhận bằng chứng và kết luận"]
-    G -->|Chưa| I["kubectl describe + Events"]
-    I --> J["Nếu cần: logs, metrics, CNI/CSI, controller"]
+    F --> G{"Are status and cause clear?"}
+    G -->|Yes| H["Record evidence and conclude"]
+    G -->|No| I["kubectl describe + Events"]
+    I --> J["If needed: logs, metrics, CNI/CSI, controller"]
     J --> H
 ~~~
 
-### Tình huống 1 — Deployment có ba replica nhưng chỉ hai Pod Ready
+### Scenario 1 — Deployment has three replicas, but only two Pods are Ready
 
-**Bối cảnh:** Ứng dụng `orders` trong namespace `demo` mới rollout. Client phản ánh lỗi gián đoạn, dashboard cho thấy tỷ lệ Ready thấp.
+**Context:** Application `orders` in namespace `demo` recently rolled out. Clients report intermittent errors, and dashboards show low Ready ratio.
 
-**Bước 1: xác định đúng context/namespace và tài nguyên.**
+**Step 1: confirm context/namespace and resources.**
 
 ~~~bash
 kubectl config current-context
@@ -679,9 +679,9 @@ kubectl -n demo get deployments.apps orders
 kubectl -n demo get pods -l app=orders -o wide
 ~~~
 
-Ở đây, `kubectl get deployment` cho biết tổng quan replicas và `kubectl get pods` giúp tìm Pod NotReady, Pending hoặc restart lặp.
+Here `kubectl get deployment` shows the replica overview and `kubectl get pods` identifies Pods that are NotReady, Pending, or restarting repeatedly.
 
-**Bước 2: xem cấu trúc/giá trị mong muốn.**
+**Step 2: inspect desired structure/values.**
 
 ~~~bash
 kubectl explain deployment.spec.replicas
@@ -689,38 +689,38 @@ kubectl -n demo get deployment orders -o yaml
 kubectl -n demo describe deployment orders
 ~~~
 
-Đối chiếu `spec.replicas` với `status.readyReplicas`, image, readiness probe và rollout strategy. Nếu Pod mới chưa lên:
+Compare `spec.replicas` with `status.readyReplicas`, image, readiness probe, and rollout strategy. If a new Pod is not up yet:
 
 ~~~bash
 kubectl -n demo get pods -l app=orders -o wide
-kubectl -n demo describe pod TEN_POD_CAN_KIEM_TRA
+kubectl -n demo describe pod POD_NAME_TO_INSPECT
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Tên `TEN_POD_CAN_KIEM_TRA` phải được thay bằng **tên Pod thật lấy từ `get pods`**. Ví dụ:
+`POD_NAME_TO_INSPECT` must be replaced with an **actual Pod name from `get pods`**. Examples:
 
-- `FailedScheduling`: xem node capacity, taints, requests.
-- `ImagePullBackOff`: xem registry/image tag/credential.
-- Probe `Unhealthy`: xem app startup, path, port và dependencies.
+- `FailedScheduling`: check node capacity, taints, requests.
+- `ImagePullBackOff`: check registry/image tag/credentials.
+- Probe `Unhealthy`: check app startup, path, port, and dependencies.
 
-Kết quả là bạn điều tra đúng lớp trước khi quyết định thay đổi `spec`. Bốn lệnh này chủ yếu **đọc trạng thái** và không tự sửa lỗi.
+As a result, you investigate the right layer before changing `spec`. These four commands primarily **read state** and do not fix errors themselves.
 
-### Tình huống 2 — Service tồn tại nhưng không có endpoint phục vụ
+### Scenario 2 — Service exists but has no serving endpoints
 
-**Bối cảnh:** Service `orders` được khai báo, DNS phân giải được, nhưng request từ client không thành công.
+**Context:** Service `orders` is defined and DNS resolves, yet client requests fail.
 
 ~~~bash
-# Xem Service và Pod backend.
+# Inspect Service and backend Pods.
 kubectl -n demo get svc orders -o wide
 kubectl -n demo describe svc orders
 kubectl -n demo get pods --show-labels
 
-# Xem các EndpointSlice thuộc Service orders.
+# Inspect EndpointSlices belonging to Service orders.
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=orders -o wide
 kubectl -n demo get endpointslices -l kubernetes.io/service-name=orders -o yaml
 ~~~
 
-So `spec.selector` của Service với **labels thực** trên Pod và đối chiếu readiness, targetPort. Bạn có thể tra trường liên quan:
+Compare the Service's `spec.selector` against **actual labels** on Pods, and verify readiness and `targetPort`. Look up related fields:
 
 ~~~bash
 kubectl explain service.spec.selector
@@ -728,20 +728,20 @@ kubectl explain service.spec.ports
 kubectl explain pod.spec.containers
 ~~~
 
-Nếu không biết cluster dùng EndpointSlice hay tài nguyên nào, dùng `kubectl api-resources` trước. Không có endpoint có thể do selector không khớp hoặc Pod chưa Ready, nên **không kết luận ngay kube-proxy/CNI lỗi**.
+If unsure whether the cluster uses EndpointSlice or another resource, run `kubectl api-resources` first. Missing endpoints may stem from a selector mismatch or unready Pods, so **do not jump to blaming kube-proxy/CNI**.
 
-### Tình huống 3 — Pod Pending do scheduling
+### Scenario 3 — Pod Pending due to scheduling
 
-**Bối cảnh:** Pod mới tạo không có node.
+**Context:** A newly created Pod has no node.
 
 ~~~bash
 kubectl -n demo get pods --field-selector=status.phase=Pending -o wide
-kubectl -n demo describe pod TEN_POD_PENDING
+kubectl -n demo describe pod PENDING_POD_NAME
 kubectl get nodes -o wide
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ~~~
 
-Thay các tên ví dụ bằng tên từ output thực. Nếu Pod chưa được gán bất kỳ node nào, chưa cần chạy `describe node TEN_NODE` cho một node cụ thể trừ khi scheduler/Events gợi ý; trước tiên xem tất cả node và lý do `FailedScheduling`. Sau đó có thể dùng:
+Replace placeholder names with names from actual output. If the Pod has not been assigned any node yet, you do not need `describe node NODE_NAME` for one specific node unless the scheduler/Events point to it; first inspect all nodes and `FailedScheduling` reasons. Then use:
 
 ~~~bash
 kubectl explain pod.spec.nodeSelector
@@ -750,11 +750,11 @@ kubectl explain pod.spec.tolerations
 kubectl explain pod.spec.containers.resources
 ~~~
 
-Kiểm tra requests/limits, node selector, affinity, taints/tolerations và quota. Nếu do hết CPU/RAM, việc xóa Service thường không giải quyết được.
+Check requests/limits, node selector, affinity, taints/tolerations, and quotas. If the cause is insufficient CPU/RAM, deleting the Service will not help.
 
-### Tình huống 4 — Cluster có CRD của một operator
+### Scenario 4 — Cluster has an operator CRD
 
-**Bối cảnh:** Người vận hành nói cần kiểm tra tài nguyên do operator tạo, nhưng bạn chưa biết Kind.
+**Context:** An operator tells you to inspect a resource created by an operator, but you do not know its Kind.
 
 ~~~bash
 kubectl api-resources -o wide
@@ -762,7 +762,7 @@ kubectl api-resources --namespaced=true
 kubectl api-resources --namespaced=false
 ~~~
 
-Tìm API group tương ứng theo tên/nhóm mà người vận hành cung cấp. Sau đó dùng đúng resource type và namespace; ví dụ cú pháp tổng quát:
+Locate the corresponding API group matching the name/group provided. Then use the exact resource type and namespace; general syntax pattern:
 
 ~~~text
 kubectl get RESOURCE.GROUP -n NAMESPACE
@@ -771,120 +771,120 @@ kubectl explain KIND_OR_RESOURCE
 kubectl describe RESOURCE.GROUP OBJECT_NAME -n NAMESPACE
 ~~~
 
-Đây là **mẫu cú pháp**, không phải tên tài nguyên được giả định đang tồn tại. Một số CRD có schema chưa đầy đủ hoặc phiên bản explain không tương thích; khi đó xem chính object YAML/JSON và tài liệu của operator.
+This is a **syntax template**, not an assumed existing resource name. Some CRDs have incomplete schemas or incompatible explain versions; in that case inspect the object's YAML/JSON directly along with the operator's documentation.
 
-## 8. Tập lệnh quan sát an toàn cho một cluster mới
+## 8. Safe observation command set for a new cluster
 
-Giả sử bạn vừa được cấp quyền **read-only** với cluster lab. Một chuỗi khám phá hợp lý:
+Suppose you were just granted **read-only** access to a lab cluster. A sensible discovery sequence:
 
 ~~~bash
-# 1. Xác định nơi kubectl đang trỏ tới.
+# 1. Confirm where kubectl is pointing.
 kubectl config get-contexts
 kubectl config current-context
 kubectl cluster-info
 
-# 2. Xem phạm vi cụm.
+# 2. View cluster scope.
 kubectl get namespaces
 kubectl get nodes -o wide
 
-# 3. Xem API server hỗ trợ tài nguyên nào.
+# 3. See which resources the API server supports.
 kubectl api-resources
 kubectl api-resources --api-group=apps
 
-# 4. Kiểm tra workload trong namespace được cấp quyền.
+# 4. Inspect workloads in the authorized namespace.
 kubectl -n demo get deployments,replicasets,pods,services -o wide
 kubectl -n demo get statefulsets,jobs,cronjobs
 kubectl -n demo get pvc
 
-# 5. Quan sát nguyên nhân nếu trạng thái không như mong đợi.
+# 5. Observe causes if state does not match expectations.
 kubectl -n demo get events --sort-by=.metadata.creationTimestamp
 
-# 6. Tra schema nếu không hiểu một trường trong cấu hình.
+# 6. Look up schema if a configuration field is unfamiliar.
 kubectl explain deployment.spec.template.spec
 kubectl explain service.spec
 ~~~
 
-Nếu có lỗi `Forbidden` tại bước nào, hãy dừng ở phạm vi được cấp và dùng `kubectl auth can-i` để xác minh quyền. Không cần tìm cách vượt RBAC để hoàn thành bài khám phá. Nếu chưa có namespace `demo`, thay bằng namespace được cung cấp; các lệnh `get` bên trên không tạo ra namespace hoặc tài nguyên mới.
+If `Forbidden` occurs at any step, stay within your granted scope and use `kubectl auth can-i` to verify permissions. Never try to bypass RBAC to finish an exploration exercise. If namespace `demo` does not exist, substitute an authorized namespace; the `get` commands above do not create new namespaces or resources.
 
-### 8.1. Một bản ghi quan sát hữu ích
+### 8.1. A useful observation record
 
-Để báo cáo sự cố rõ ràng, ghi theo cấu trúc:
+To report an incident clearly, structure the record:
 
-| Thông tin | Ví dụ minh họa |
+| Field | Illustrative example |
 | --- | --- |
-| Cluster/context | `lab-k8s`; xác nhận endpoint cluster |
+| Cluster/context | `lab-k8s`; confirm cluster endpoint |
 | Namespace | `demo` |
 | Workload | `deployment/orders` |
-| Mong muốn | `spec.replicas=3` |
-| Quan sát | `readyReplicas=2`, một Pod `Pending` |
-| Bằng chứng gần nhất | `FailedScheduling: Insufficient memory` trong Events |
-| Đã đối chiếu | Node allocatable, container requests và taints |
-| Hướng xử lý đề xuất | Điều chỉnh capacity hoặc yêu cầu tài nguyên sau khi phân tích tác động |
+| Desired | `spec.replicas=3` |
+| Observed | `readyReplicas=2`, one Pod `Pending` |
+| Latest evidence | `FailedScheduling: Insufficient memory` in Events |
+| Cross-checked | Node allocatable, container requests, and taints |
+| Proposed action | Adjust capacity or resource requests after impact analysis |
 
-Báo cáo như vậy tách **triệu chứng**, **bằng chứng** và **đề xuất**. Không cần dán toàn bộ YAML có credential hoặc thông tin hệ thống vào kênh chia sẻ.
+Such a report separates **symptoms**, **evidence**, and **proposals**. Do not paste full YAML containing credentials or system details into shared channels.
 
-## 9. So sánh bốn lệnh và các lỗi người mới thường gặp
+## 9. Comparing the four commands and common beginner mistakes
 
-### 9.1. Chọn lệnh theo mục tiêu
+### 9.1. Choosing commands by goal
 
-| Mục tiêu | Lệnh nhanh | Vì sao? |
+| Goal | Quick command | Why? |
 | --- | --- | --- |
-| Xem Pods trong namespace | `kubectl -n demo get pods` | Danh sách và trạng thái cơ bản |
-| Xem Pod chạy trên node nào | `kubectl -n demo get pods -o wide` | Cột IP/NODE |
-| Xem label để đối chiếu selector | `kubectl -n demo get pods --show-labels` | Nhãn thực trên Pod |
-| Xem field thực tế của Deployment | `kubectl -n demo get deploy orders -o yaml` | Spec/status và metadata |
-| Biết vì sao Pod không chạy | `kubectl -n demo describe pod POD_NAME` | Events, conditions, resources |
-| Xem lý do rollout có vấn đề | `kubectl -n demo describe deploy orders` | ReplicaSets, conditions, events |
-| Hiểu `targetPort` | `kubectl explain service.spec.ports` | Schema/ý nghĩa field |
-| Biết cluster có `statefulsets` không | `kubectl api-resources --api-group=apps` | API discovery |
-| Liệt kê loại resource toàn cluster | `kubectl api-resources --namespaced=false` | Phạm vi cluster-scoped |
-| Xác minh quyền đọc Pod | `kubectl auth can-i list pods -n demo` | Kiểm tra RBAC |
+| List Pods in a namespace | `kubectl -n demo get pods` | Basic list and status |
+| See which node each Pod runs on | `kubectl -n demo get pods -o wide` | IP/NODE columns |
+| View labels to match selectors | `kubectl -n demo get pods --show-labels` | Actual labels on Pods |
+| View actual Deployment fields | `kubectl -n demo get deploy orders -o yaml` | Spec/status and metadata |
+| Find out why a Pod is not running | `kubectl -n demo describe pod POD_NAME` | Events, conditions, resources |
+| See why a rollout has issues | `kubectl -n demo describe deploy orders` | ReplicaSets, conditions, events |
+| Understand `targetPort` | `kubectl explain service.spec.ports` | Field schema/meaning |
+| Check if cluster supports `statefulsets` | `kubectl api-resources --api-group=apps` | API discovery |
+| List cluster-scoped resource types | `kubectl api-resources --namespaced=false` | Cluster-scoped types |
+| Verify Pod read permission | `kubectl auth can-i list pods -n demo` | RBAC check |
 
-### 9.2. Mười ngộ nhận cần tránh
+### 9.2. Ten misconceptions to avoid
 
-**1. "`kubectl get all` trả về mọi tài nguyên trong cluster."** Sai. `all` là một nhóm chọn lọc, không bao gồm mọi API resource như PVC, Secret hay CRD. Dùng `api-resources` để khám phá và liệt kê loại cần thiết.
+**1. "`kubectl get all` returns every resource in the cluster."** False. `all` is a selective group and omits many API resources such as PVCs, Secrets, or CRDs. Use `api-resources` to discover and list the needed types.
 
-**2. "Không truyền `-n` nghĩa là nhìn tất cả namespace."** Sai. Thông thường bạn chỉ nhìn **namespace mặc định của context**. Dùng `-A` khi phù hợp và được cấp quyền.
+**2. "Omitting `-n` means looking across all namespaces."** False. Normally you only see **the context's default namespace**. Use `-A` when appropriate and authorized.
 
-**3. "`STATUS=Running` nghĩa là ứng dụng luôn phục vụ được."** Sai. Readiness và khả năng phục vụ thực tế có thể chưa đạt; kiểm tra `READY`, probes, Service endpoints và logs.
+**3. "`STATUS=Running` means the app is always serving traffic."** False. Readiness and actual serving health may still be failing; inspect `READY`, probes, Service endpoints, and logs.
 
-**4. "`CrashLoopBackOff` là Pod phase."** Sai. Đó thường là trạng thái chờ/retry liên quan đến container được kubectl trình bày; đọc thêm `containerStatuses` và Events.
+**4. "`CrashLoopBackOff` is a Pod phase."** False. It is usually a container waiting/retry status presented by `kubectl`; inspect `containerStatuses` and Events.
 
-**5. "`get -o wide` hiển thị toàn bộ nội dung API."** Sai. Muốn thông tin đầy đủ, dùng `-o yaml` hoặc `-o json`; nếu cần giải thích hãy dùng `describe`.
+**5. "`get -o wide` displays the full API object."** False. For complete contents, use `-o yaml` or `-o json`; for explanations, use `describe`.
 
-**6. "`describe` thay thế được JSON API cho automation."** Không nên. Đây là đầu ra hướng tới con người, không ổn định bằng JSON/YAML có cấu trúc.
+**6. "`describe` can replace JSON API output for automation."** Not recommended. It is human-oriented text and is not as stable as structured JSON/YAML.
 
-**7. "`explain` cho biết một Pod đang lỗi gì."** Sai. Nó giải thích **schema**, không trả lời trạng thái runtime của một object cụ thể.
+**7. "`explain` tells me why a Pod is failing."** False. It explains **schema**, not the runtime state of a specific object.
 
-**8. "`api-resources` liệt kê resource nào thì tôi có quyền đọc tất cả."** Sai. Hỗ trợ API và RBAC độc lập. Dùng `auth can-i` nếu bị `Forbidden`.
+**8. "`api-resources` lists a resource, so I have permission to read it."** False. API availability and RBAC are independent. Use `auth can-i` if you get `Forbidden`.
 
-**9. "Không có Events nghĩa là chưa từng có sự cố."** Sai. Events có thể hết hạn, bị gộp hoặc bị giới hạn; cần logs/metric/history nếu điều tra lịch sử.
+**9. "No Events means no error ever happened."** False. Events can expire, be aggregated, or be rate-limited; use logs/metrics/history for historical investigations.
 
-**10. "Tên context giống tên cluster nên chắc chắn đúng môi trường."** Sai. Context là cấu hình client, có thể trỏ endpoint khác hoặc cũ. Xác nhận API server, namespace, danh tính và phạm vi cloud khi cần.
+**10. "Context name matches cluster name, so it must be the right environment."** False. A context is client config and may point to a different or stale endpoint. Confirm the API server, namespace, identity, and cloud scope when needed.
 
-### 9.3. Những lỗi thường thấy trong CLI
+### 9.3. Common CLI errors
 
-| Thông báo hoặc biểu hiện | Nguyên nhân có thể | Bước kiểm tra |
+| Message or symptom | Possible cause | Verification step |
 | --- | --- | --- |
-| `The connection to the server ... was refused` | API endpoint sai, cluster chưa chạy, mạng/VPN không tới được | `kubectl config current-context`, `cluster-info`, kết nối |
-| `Unauthorized` / `You must be logged in` | Credential/token/chứng chỉ không hợp lệ hoặc hết hạn | Kiểm tra auth flow/kubeconfig theo quy trình cluster |
-| `Forbidden` | RBAC không cho thao tác đã yêu cầu | `kubectl auth can-i ...`, namespace và role |
-| `NotFound` | Object không tồn tại trong scope đã chọn, sai tên/namespace/group | `get` danh sách, context, namespace, `api-resources` |
-| `the server doesn't have a resource type ...` | Gõ sai resource, thiếu CRD, API discovery lỗi | `api-resources`, group/version, trạng thái API extension |
-| `No resources found` | Trong scope/selector đang hỏi không có đối tượng được trả về | Kiểm tra `-n`, `-A`, label selector, object name |
-| `field label not supported` | Field selector không được server hỗ trợ cho resource | Bỏ field selector đó; dùng truy vấn JSON phía client nếu phù hợp |
-| `explain` không thấy field kỳ vọng | Khác API version, schema/CRD thiếu field, phiên bản kubectl | `api-resources`, `--api-version`, schema tương ứng |
-| `describe` có Events nhưng đã hết | Lỗi cũ bị TTL/aggregation loại khỏi API | Logs/metrics/monitoring hoặc tái hiện an toàn |
+| `The connection to the server ... was refused` | Wrong API endpoint, cluster not running, network/VPN unreachable | `kubectl config current-context`, `cluster-info`, connectivity |
+| `Unauthorized` / `You must be logged in` | Invalid or expired credential/token/certificate | Check auth flow/kubeconfig per cluster procedure |
+| `Forbidden` | RBAC denies the requested operation | `kubectl auth can-i ...`, namespace, and role |
+| `NotFound` | Object does not exist in selected scope, wrong name/namespace/group | `get` list, context, namespace, `api-resources` |
+| `the server doesn't have a resource type ...` | Typo in resource, missing CRD, API discovery error | `api-resources`, group/version, API extension status |
+| `No resources found` | No objects returned in queried scope/selector | Check `-n`, `-A`, label selector, object name |
+| `field label not supported` | Field selector not supported by server for that resource | Drop that field selector; use client-side JSON querying if appropriate |
+| `explain` misses expected field | Different API version, CRD/schema lacks field, `kubectl` version | `api-resources`, `--api-version`, corresponding schema |
+| `describe` shows Events, or old ones are gone | Old errors aged out by TTL/aggregation | Logs/metrics/monitoring or safe reproduction |
 
-**Không tự ý tắt kiểm tra TLS, sửa kubeconfig từ nguồn không rõ hoặc nâng quyền RBAC** chỉ để một lệnh quan sát chạy được. Cần xác minh danh tính và môi trường đúng trước khi chẩn đoán tiếp.
+**Do not disable TLS checks, edit kubeconfig from unknown sources, or escalate RBAC** just to make an observation command run. Verify identity and target environment before continuing diagnosis.
 
-## 10. Bài tập thực hành và tự kiểm tra
+## 10. Practice exercises and self-check
 
-### Bài tập 1 — Không thấy Pod
+### Exercise 1 — Pods not visible
 
-Bạn chạy `kubectl get pods` và nhận `No resources found`, nhưng đồng nghiệp nói cluster có một workload `payments` trong namespace `staging`. Hãy chọn lệnh kiểm tra phù hợp.
+You run `kubectl get pods` and get `No resources found`, yet a colleague says the cluster has a `payments` workload in namespace `staging`. Choose the right inspection commands.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~bash
 kubectl config current-context
@@ -893,69 +893,69 @@ kubectl -n staging get pods
 kubectl -n staging get deployments
 ~~~
 
-Chưa thể kết luận cluster không có Pod vì lệnh đầu chỉ nhìn namespace mặc định. Nếu RBAC giới hạn quyền, `-A` có thể bị từ chối; truy cập đúng namespace đã được cấp.
+You cannot conclude the cluster has no Pods because the first command only queries the default namespace. If RBAC limits access, `-A` may be denied; query the authorized namespace directly.
 
-### Bài tập 2 — Đọc sự khác biệt giữa `spec` và `status`
+### Exercise 2 — Reading the gap between `spec` and `status`
 
-Deployment `orders` có `spec.replicas: 4` nhưng `status.readyReplicas: 2`. Bạn cần quan sát gì trước khi đề xuất tăng thêm replica?
+Deployment `orders` has `spec.replicas: 4` but `status.readyReplicas: 2`. What should you inspect before suggesting increasing replicas?
 
-**Gợi ý đáp án:** `kubectl get deployment orders -o yaml`, `kubectl describe deployment orders`, `kubectl get pods -l app=orders -o wide` và `kubectl describe pod` cho những Pod chưa Ready. Không nên tăng số replica khi lỗi thực chất là image pull, readiness, scheduling hoặc quota.
+**Suggested answer:** `kubectl get deployment orders -o yaml`, `kubectl describe deployment orders`, `kubectl get pods -l app=orders -o wide`, and `kubectl describe pod` for unready Pods. Do not increase replicas when the real issue is image pull, readiness, scheduling, or quota.
 
-### Bài tập 3 — Hai đường dẫn schema
+### Exercise 3 — Two schema paths
 
-Bạn muốn biết trường nào quy định số lượng replica và trường nào khai báo image container trong Deployment. Hãy tra cứu bằng `explain`.
+You want to know which field sets the replica count and which declares container images in a Deployment. Look them up with `explain`.
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~bash
 kubectl explain deployment.spec.replicas
 kubectl explain deployment.spec.template.spec.containers
 ~~~
 
-Đọc `spec.template` là **mẫu Pod** trong Deployment; image thuộc khai báo của từng container trong Pod template.
+`spec.template` is the **Pod template** in the Deployment; `image` is declared per container inside that Pod template.
 
-### Bài tập 4 — Phân biệt namespaced và cluster-scoped
+### Exercise 4 — Distinguishing namespaced and cluster-scoped
 
-Bạn không chắc `StorageClass` và `PersistentVolumeClaim` thuộc namespace hay toàn cluster. Dùng cách nào để tìm?
+You are unsure whether `StorageClass` and `PersistentVolumeClaim` belong to a namespace or the entire cluster. How do you find out?
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~bash
 kubectl api-resources --namespaced=true
 kubectl api-resources --namespaced=false
 ~~~
 
-Đối chiếu cột `NAMESPACED`: PVC là namespaced, còn StorageClass là cluster-scoped. Có thể dùng `kubectl get pvc -A` và `kubectl get storageclasses` để quan sát khi có quyền.
+Compare the `NAMESPACED` column: PVC is namespaced, while StorageClass is cluster-scoped. You can run `kubectl get pvc -A` and `kubectl get storageclasses` to inspect if authorized.
 
-### Bài tập 5 — Lọc Pod đang Pending
+### Exercise 5 — Filtering Pending Pods
 
-Bạn cần tìm tất cả Pod trong namespace `demo` có phase `Pending`. Sử dụng lệnh nào và điều gì cần làm tiếp?
+You need to find all Pods in namespace `demo` in phase `Pending`. Which command do you use and what should you do next?
 
-**Gợi ý đáp án:**
+**Suggested answer:**
 
 ~~~bash
 kubectl -n demo get pods --field-selector=status.phase=Pending -o wide
-kubectl -n demo describe pod TEN_POD_PENDING
+kubectl -n demo describe pod PENDING_POD_NAME
 ~~~
 
-Tra `PodScheduled` và Events. Nếu Pod đang chờ được gán node, xem scheduling/capacity trước; nếu đã gán node, kiểm tra sự kiện image/volume/khởi tạo container.
+Check `PodScheduled` and Events. If awaiting node assignment, inspect scheduling/capacity first; if assigned to a node, inspect image/volume/container startup events.
 
-### Bài tập 6 — API có nhưng không được xem
+### Exercise 6 — API exists but cannot be viewed
 
-`kubectl api-resources` hiển thị `deployments`, nhưng `kubectl get deployments -A` trả `Forbidden`. Có phải Kubernetes thiếu Deployment API?
+`kubectl api-resources` shows `deployments`, yet `kubectl get deployments -A` returns `Forbidden`. Is Kubernetes missing the Deployment API?
 
-**Gợi ý đáp án:** Không. API discovery chứng minh loại resource được phục vụ, còn `Forbidden` thể hiện khả năng RBAC từ chối thao tác list trên scope được hỏi. Kiểm tra quyền tại namespace đã cấp:
+**Suggested answer:** No. API discovery proves the resource type is served, whereas `Forbidden` shows RBAC denied the `list` operation at the requested scope. Check permissions in your granted namespace:
 
 ~~~bash
 kubectl auth can-i list deployments.apps --namespace demo
 kubectl -n demo get deployments.apps
 ~~~
 
-### Bài tập 7 — Service không có endpoint
+### Exercise 7 — Service has no endpoints
 
-Service `catalog` vẫn có ClusterIP nhưng `describe service` không cho thấy endpoint phù hợp. Bạn sẽ kiểm tra những gì?
+Service `catalog` has a ClusterIP, but `describe service` shows no matching endpoints. What should you inspect?
 
-**Gợi ý đáp án:** Đọc `spec.selector` và `ports`, xem labels các Pod, readiness và EndpointSlice:
+**Suggested answer:** Check `spec.selector` and `ports`, Pod labels, readiness, and EndpointSlices:
 
 ~~~bash
 kubectl -n demo get service catalog -o yaml
@@ -964,25 +964,25 @@ kubectl -n demo get endpointslices -l kubernetes.io/service-name=catalog -o yaml
 kubectl explain service.spec.selector
 ~~~
 
-Không vội restart kube-proxy: thiếu endpoint thường bắt đầu từ nhãn/selector hoặc Pod chưa Ready.
+Do not rush to restart kube-proxy: missing endpoints usually start with labels/selectors or unready Pods.
 
-### Bài tập 8 — Khám phá một CRD mới
+### Exercise 8 — Exploring a new CRD
 
-Bạn được thông báo đã cài operator có loại `DatabaseCluster`, nhưng chưa biết nó namespaced không và dùng group/version nào. Bạn cần làm gì?
+You are told an operator was installed with Kind `DatabaseCluster`, but do not know whether it is namespaced or which group/version it uses. What should you do?
 
-**Gợi ý đáp án:** Chạy `kubectl api-resources -o wide`, tìm Kind và group/version thực, đọc `NAMESPACED`, sau đó dùng tên resource đầy đủ với `kubectl get`. Nếu schema có hỗ trợ, dùng `kubectl explain`; nếu không, xem YAML/JSON của object được phép truy cập.
+**Suggested answer:** Run `kubectl api-resources -o wide`, find the actual Kind and group/version, check `NAMESPACED`, then use the full resource name with `kubectl get`. If schema is available, use `kubectl explain`; otherwise inspect YAML/JSON of an accessible object.
 
-## 11. Tóm tắt quy tắc sử dụng hiệu quả
+## 11. Summary of effective usage rules
 
-Khi mới vào một cluster, hãy **kiểm tra context và namespace trước**, sau đó dùng bốn lệnh theo đúng mục tiêu:
+When entering a cluster, **verify context and namespace first**, then match the four commands to their goals:
 
-| Lệnh | Câu nhớ nhanh | Cách vận dụng tốt |
+| Command | Quick mnemonic | Best usage |
 | --- | --- | --- |
-| **`api-resources`** | *Có loại gì?* | Xem resource type, Kind, API group/version, scope và tên viết tắt |
-| **`explain`** | *Trường này nghĩa là gì?* | Hiểu `spec`, field lồng nhau, schema và phiên bản API |
-| **`get`** | *Đối tượng đang thế nào?* | Liệt kê, lọc, quan sát spec/status bằng table/YAML/JSON |
-| **`describe`** | *Vì sao nó như vậy?* | Đọc conditions, sự kiện, scheduling, container, volume và các liên kết |
+| **`api-resources`** | *What types exist?* | View resource type, Kind, API group/version, scope, and short names |
+| **`explain`** | *What does this field mean?* | Understand `spec`, nested fields, schema, and API versions |
+| **`get`** | *How is the object right now?* | List, filter, inspect spec/status via table/YAML/JSON |
+| **`describe`** | *Why is it like that?* | Read conditions, events, scheduling, containers, volumes, and links |
 
-Một cách làm nhất quán là **`api-resources → explain → get → describe`**, nhưng không bắt buộc chạy đủ bốn lệnh mọi lúc. Nếu đã biết loại tài nguyên, có thể bắt đầu ngay với `get`; nếu đã thấy lỗi, chuyển sang `describe` và logs/metrics cần thiết. Kết luận kỹ thuật phải dựa trên **trạng thái thực, bằng chứng sự kiện và quyền truy cập đúng**.
+A consistent workflow is **`api-resources → explain → get → describe`**, though running all four every time is not mandatory. If you already know the resource type, start directly with `get`; if an error appears, move to `describe` and relevant logs/metrics. Technical conclusions must rest on **actual state, event evidence, and proper access rights**.
 
-Nắm vững bốn lệnh này giúp bạn khám phá cluster một cách có hệ thống trước khi triển khai hoặc thay đổi workload: biết API nào tồn tại, khai báo như thế nào, controller đang cố đạt trạng thái nào và nguyên nhân nào đang ngăn trạng thái thực tế hội tụ về trạng thái mong muốn. Đây là năng lực nền tảng để tiếp tục học Deployment, Service, mạng, storage, scheduling, RBAC, autoscaling và xử lý sự cố Kubernetes an toàn.
+Mastering these four commands helps you explore a cluster systematically before deploying or changing workloads: knowing which APIs exist, how to declare them, which state controllers are reconciling toward, and what prevents actual state from converging to desired state. This is the foundational skill for learning Deployments, Services, networking, storage, scheduling, RBAC, autoscaling, and safe Kubernetes troubleshooting.

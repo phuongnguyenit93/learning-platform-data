@@ -1,25 +1,25 @@
-# Mô hình hóa lệnh bằng tài nguyên yêu cầu hoặc lần thực hiện
+# Modeling Commands as Request or Execution Resources
 
-## 1. Từ một động tác nghiệp vụ đến một tài nguyên có vòng đời
+## 1. From a Business Action to a Lifecycle-Bearing Resource
 
-Trong chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**, bài này giải quyết tình huống một API cần làm nhiều hơn việc đọc, tạo hoặc sửa một bản ghi: yêu cầu hủy đơn hàng, chạy báo cáo, nhập dữ liệu hoặc đối soát thanh toán.
+In the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module, this lesson addresses situations where an API must do more than read, create, or edit a record: requesting order cancellation, running reports, importing data, or reconciling payments.
 
-Những công việc này thường có đầu vào riêng, người yêu cầu, thời điểm tiếp nhận, điều kiện được phép thực hiện và kết quả xuất hiện sau đó. Ta có thể mô hình hóa chính **yêu cầu nghiệp vụ** hoặc **lần thực hiện công việc** thành tài nguyên có định danh và URI.
+Such tasks typically carry their own inputs, requester, acceptance timestamp, execution conditions, and eventual results. We can model the **business request** or the **job execution** itself as a resource with an identifier and URI.
 
-Ví dụ, khách hàng muốn tạo báo cáo doanh thu tháng 10. Thay vì chỉ nhận một thông báo “đã gửi lệnh”, họ nhận được tài nguyên `ex-901`, có thể xem tiến độ, biết lỗi và lấy đường dẫn kết quả khi hoàn tất.
+For example, a customer wants to generate October's revenue report. Instead of receiving only a "command sent" message, they receive resource `ex-901`, allowing them to check progress, inspect errors, and fetch the result link upon completion.
 
-Mục tiêu sau bài học:
+Objectives after this lesson:
 
-- Chọn được khi nào cần tài nguyên yêu cầu và khi nào cần tài nguyên lần thực hiện.
-- Thiết kế URI, biểu diễn dữ liệu và chuyển trạng thái phù hợp với nghiệp vụ.
-- Xây dựng hợp đồng tạo, theo dõi, gửi lại và yêu cầu hủy công việc.
-- Liên hệ mô hình với Java/Spring, xử lý đồng thời, phân quyền và kiểm thử API.
+- Decide when a request resource is needed versus an execution resource.
+- Design URIs, data representations, and state transitions aligned with the domain.
+- Build contracts to create, track, retry, and request cancellation of jobs.
+- Connect the model to Java/Spring, concurrency handling, authorization, and API testing.
 
-Tài nguyên trong bài là mô hình công khai của API; nó không bắt buộc tương ứng một-một với bảng cơ sở dữ liệu, message trong hàng đợi hay lớp entity của Java.
+Resources in this lesson are public API models; they do not have to map one-to-one with database tables, queue messages, or Java entity classes.
 
-## 2. Khi nào một lệnh cần trở thành tài nguyên?
+## 2. When Does a Command Need to Become a Resource?
 
-Xét thao tác “chạy báo cáo”. Một endpoint như sau có thể kích hoạt công việc:
+Consider the "run report" action. An endpoint like this could trigger work:
 
 ```http
 POST /runReport
@@ -31,9 +31,9 @@ Content-Type: application/json
 }
 ```
 
-Tên endpoint chưa giải quyết các câu hỏi quan trọng: công việc nào vừa được tạo, nó còn đang chạy hay đã lỗi, gửi lại sau timeout có tạo thêm bản sao không, và kết quả thuộc người dùng nào?
+The endpoint name leaves critical questions unanswered: which job was just created, is it still running or failed, will retrying after timeout create duplicates, and which user owns the result?
 
-Mô hình lần thực hiện đặt các câu hỏi đó vào một đối tượng rõ ràng:
+An execution model captures those questions in an explicit object:
 
 ```http
 POST /reports/r-revenue/executions
@@ -47,25 +47,25 @@ Content-Type: application/json
 }
 ```
 
-`r-revenue` định danh báo cáo được cấu hình; mỗi execution định danh một lần chạy với bộ tham số cụ thể. Cùng một báo cáo có thể có nhiều lần chạy hợp lệ.
+`r-revenue` identifies the configured report; each execution identifies a run with a specific set of parameters. The same report can have multiple valid runs.
 
-Tài nguyên trung gian có ích khi công việc:
+Intermediate resources are useful when work:
 
-- Kéo dài vượt thời gian chờ thông thường của HTTP.
-- Cần phê duyệt, xếp hàng, điều phối nhiều bước hoặc gọi dịch vụ khác.
-- Cần lịch sử, tra cứu kết quả, truy vết trách nhiệm hoặc hỗ trợ khách hàng.
-- Có thể bị gửi lặp và cần nhận diện cùng một ý định.
-- Cần hủy, lên lịch hoặc thực hiện lại với quy tắc riêng.
+- Lasts beyond normal HTTP request timeouts.
+- Requires approval, queuing, multi-step orchestration, or calling other services.
+- Requires history, result lookup, audit trails, or customer support.
+- May be resent and requires recognizing the same intent.
+- Needs cancellation, scheduling, or rerunning under dedicated rules.
 
-Với thao tác ngắn, hoàn tất ngay và không cần vòng đời độc lập, sửa tài nguyên hiện có vẫn có thể đủ. Ví dụ, thay đổi tên hiển thị của một bản báo cáo không nhất thiết cần tạo thêm một “yêu cầu đổi tên”. Lựa chọn dựa trên nhu cầu hợp đồng, không dựa trên quy tắc máy móc rằng mọi động từ đều phải đổi thành danh từ.
+For short operations that finish immediately and need no independent lifecycle, updating an existing resource can suffice. For instance, changing a report's display name does not require creating a "rename request." Base the choice on contract needs, not a mechanical rule forcing every verb into a noun.
 
-## 3. Phân biệt tài nguyên yêu cầu và tài nguyên lần thực hiện
+## 3. Distinguishing Request Resources and Execution Resources
 
-### 3.1. Tài nguyên yêu cầu: ghi nhận mong muốn nghiệp vụ
+### 3.1. Request Resources: Recording Business Intent
 
-Một **request resource** ghi lại mong muốn mà hệ thống cần xem xét.
+A **request resource** records a wish or intent that the system needs to evaluate.
 
-Ví dụ:
+Example:
 
 ```http
 POST /orders/o-204/cancellation-requests
@@ -73,70 +73,70 @@ Content-Type: application/json
 
 {
   "reasonCode": "CUSTOMER_CHANGED_MIND",
-  "comment": "Khách đề nghị hủy trước khi giao hàng."
+  "comment": "Customer requested cancellation before delivery."
 }
 ```
 
-Tài nguyên được tạo có thể chứa `id`, `orderId`, lý do, người gửi, thời điểm gửi và trạng thái xét duyệt.
+The created resource may hold `id`, `orderId`, reason, requester, submission time, and review status.
 
-Tạo được yêu cầu hủy không đồng nghĩa đơn hàng đã bị hủy. Đơn có thể cần kiểm tra tình trạng giao hàng, duyệt ngoại lệ hoặc xử lý hoàn tiền. Vòng đời minh họa của yêu cầu là `SUBMITTED → APPROVED` hoặc `SUBMITTED → REJECTED`; trạng thái của đơn hàng là một vòng đời khác.
+Creating a cancellation request does not mean the order is already cancelled. The order may need delivery-status checks, exception approval, or refund handling. An illustrative lifecycle for the request is `SUBMITTED → APPROVED` or `SUBMITTED → REJECTED`; order status follows a separate lifecycle.
 
-Nếu có bước thực thi sau phê duyệt, API cần biểu diễn được sự khác biệt giữa “đã phê duyệt” và “đã hủy đơn thành công”. Không gộp hai ý nghĩa này vào một trường `success: true`.
+If an execution step follows approval, the API must express the difference between "approved" and "order cancelled successfully." Never collapse both meanings into a single `success: true` field.
 
-### 3.2. Tài nguyên lần thực hiện: ghi nhận một lần làm việc
+### 3.2. Execution Resources: Recording a Work Run
 
-Một **execution resource** ghi lại một lần chạy đã được định danh.
+An **execution resource** records an identified run of work.
 
-Ví dụ:
+Example:
 
 ```text
 Report r-revenue
-├── Execution ex-901: tháng 10, CSV, SUCCEEDED
-├── Execution ex-902: tháng 10, PDF, FAILED
-└── Execution ex-903: tháng 11, CSV, RUNNING
+├── Execution ex-901: October, CSV, SUCCEEDED
+├── Execution ex-902: October, PDF, FAILED
+└── Execution ex-903: November, CSV, RUNNING
 ```
 
-Đầu vào của một execution nên được chốt khi tiếp nhận. Nếu báo cáo hoặc quyền truy cập thay đổi sau đó, hệ thống vẫn giải thích được execution đã chạy với tham số và phiên bản cấu hình nào.
+An execution's inputs should be locked upon acceptance. Even if the report definition or permissions change later, the system can still explain which parameters and configuration version the execution ran under.
 
-Trong bài, `execution` là một lần chạy ở mức hợp đồng nghiệp vụ. Bên trong nó, worker có thể thử lại một bước nhiều lần. Những lần thử kỹ thuật đó được gọi là `attempt`; chúng không tự động trở thành execution mới.
+In this lesson, `execution` is a run at the business contract level. Internally, a worker may retry a step multiple times. Those technical retries are called `attempt`s; they do not automatically become new executions.
 
-### 3.3. Chọn theo ý nghĩa mà client cần biết
+### 3.3. Choosing Based on What Clients Need to Know
 
-| Câu hỏi thiết kế | Tài nguyên yêu cầu | Tài nguyên lần thực hiện |
+| Design question | Request resource | Execution resource |
 | --- | --- | --- |
-| Nó đại diện cho điều gì? | Mong muốn cần được tiếp nhận hoặc quyết định | Một lần chạy công việc |
-| Trạng thái điển hình | SUBMITTED, APPROVED, REJECTED | QUEUED, RUNNING, SUCCEEDED, FAILED |
-| Client quan tâm nhất điều gì? | Được chấp thuận chưa, vì sao bị từ chối | Đã chạy xong chưa, kết quả ở đâu |
-| Có thể tồn tại mà chưa chạy? | Có, đang chờ xét duyệt | Có, đang chờ worker nhận |
-| Quan hệ giữa hai mô hình | Có thể dẫn đến một hoặc nhiều lần thực hiện | Có thể tham chiếu yêu cầu nguồn |
-| Ví dụ | Yêu cầu hủy đơn, yêu cầu hoàn tiền | Lần xuất báo cáo, lần đồng bộ dữ liệu |
+| What does it represent? | Intent awaiting acceptance or decision | A single run of work |
+| Typical statuses | SUBMITTED, APPROVED, REJECTED | QUEUED, RUNNING, SUCCEEDED, FAILED |
+| What do clients care about most? | Was it approved, and why rejected? | Has it finished, and where is the result? |
+| Can it exist before running? | Yes, awaiting review | Yes, waiting for a worker to pick it up |
+| Relationship between the two | May trigger one or more executions | May reference the originating request |
+| Examples | Order cancellation request, refund request | Report export run, data sync run |
 
-Không cần luôn tạo cả hai loại. API xuất báo cáo đơn giản có thể chỉ công khai execution. Quy trình hoàn tiền cần phê duyệt có thể có `refund-request`, rồi liên kết đến các execution xử lý tiền.
+You do not always need both types. A simple report-export API may expose only executions. A refund workflow requiring approval may have a `refund-request` linking to payment-processing executions.
 
-## 4. Thiết kế tập tài nguyên và URI
+## 4. Designing the Resource Set and URIs
 
-Với bài toán báo cáo, ta chọn hợp đồng minh họa sau:
+For the reporting problem, we choose the following illustrative contract:
 
-| Phương thức và URI | Ý nghĩa |
+| Method and URI | Meaning |
 | --- | --- |
-| `POST /reports/{reportId}/executions` | Tiếp nhận một lần chạy báo cáo |
-| `GET /reports/{reportId}/executions` | Liệt kê các lần chạy mà người gọi được phép xem |
-| `GET /report-executions/{executionId}` | Đọc trạng thái một lần chạy |
-| `GET /report-executions/{executionId}/result` | Tải kết quả của lần chạy thành công |
-| `POST /report-executions/{executionId}/cancellation-requests` | Gửi yêu cầu dừng lần chạy |
-| `GET /execution-cancellation-requests/{requestId}` | Theo dõi việc xử lý yêu cầu dừng |
+| `POST /reports/{reportId}/executions` | Accept a report run |
+| `GET /reports/{reportId}/executions` | List runs the caller is permitted to view |
+| `GET /report-executions/{executionId}` | Read the status of a run |
+| `GET /report-executions/{executionId}/result` | Download the result of a succeeded run |
+| `POST /report-executions/{executionId}/cancellation-requests` | Submit a request to stop the run |
+| `GET /execution-cancellation-requests/{requestId}` | Track processing of the stop request |
 
-Collection tạo được đặt dưới report để thể hiện ngữ cảnh đầu vào. Mỗi execution có URI độc lập để client theo dõi bằng ID duy nhất. Đây là lựa chọn thiết kế của ví dụ; cũng có thể dùng URI lồng đầy đủ nếu có hợp đồng nhất quán.
+The creation collection sits under the report to show input context. Each execution gets an independent URI so clients can track it by unique ID. This is the example's design choice; full nested URIs can also be used with a consistent contract.
 
-Nên trả `self` và liên kết kết quả trong biểu diễn để client không phải tự ghép mọi URI. JSON có các liên kết này là một hợp đồng riêng của ví dụ, không ngụ ý rằng tên trường `links` là chuẩn bắt buộc.
+Return `self` and result links in representations so clients do not have to assemble every URI manually. JSON containing these links is a convention of this example, not an implication that the `links` field name is a mandatory standard.
 
-Tránh một collection chung như `/commands` chỉ có `type` và một object `payload` tùy ý nếu các lệnh có quyền hạn, dữ liệu và vòng đời rất khác nhau. Nó khiến việc tài liệu hóa schema, kiểm tra quyền và diễn giải lỗi trở nên khó hơn. Một collection chung chỉ có ích khi miền nghiệp vụ thực sự có một khái niệm công việc thống nhất.
+Avoid a generic collection like `/commands` holding only `type` and an arbitrary `payload` object when commands have vastly different permissions, schemas, and lifecycles. It makes documenting schemas, checking permissions, and interpreting errors harder. A generic collection helps only when the domain truly has a unified job concept.
 
-## 5. Hợp đồng dữ liệu và vòng đời execution
+## 5. Data Contract and Execution Lifecycle
 
-### 5.1. Tách dữ liệu được gửi lên khỏi dữ liệu server quản lý
+### 5.1. Separating Client Inputs from Server-Managed Data
 
-Client được gửi tham số nghiệp vụ:
+Clients may submit business parameters:
 
 ```json
 {
@@ -147,7 +147,7 @@ Client được gửi tham số nghiệp vụ:
 }
 ```
 
-Server quyết định ID, chủ sở hữu, thời điểm tiếp nhận và trạng thái:
+The server determines ID, owner, acceptance timestamp, and status:
 
 ```json
 {
@@ -169,49 +169,49 @@ Server quyết định ID, chủ sở hữu, thời điểm tiếp nhận và tr
 }
 ```
 
-`requestedBy` và tenant được lấy từ danh tính đã xác thực; không tin một `userId` hoặc `tenantId` tùy ý trong body. API có thể trả các trường này khi người đọc có quyền, nhưng không cho client tự nhận là người khác.
+`requestedBy` and tenant are derived from the authenticated identity; never trust an arbitrary `userId` or `tenantId` in the body. The API may return those fields when the reader is authorized, without letting clients impersonate others.
 
-Quy ước dữ liệu trong ví dụ:
+Data conventions in the example:
 
-| Trường | Quy tắc |
+| Field | Rule |
 | --- | --- |
-| `parameters` | Giữ nguyên bộ đầu vào đã tiếp nhận |
-| `status` | Do server thay đổi qua các chuyển trạng thái hợp lệ |
-| `startedAt` | Có giá trị khi execution thực sự bắt đầu |
-| `finishedAt` | Có giá trị khi execution kết thúc |
-| `result` | Có dữ liệu khi SUCCEEDED; mô tả tài nguyên kết quả |
-| `error` | Có mã lỗi và thông tin an toàn khi FAILED |
-| `progress`, nếu có | Chỉ là thông tin quan sát; không thay thế status |
+| `parameters` | Preserves the accepted input set |
+| `status` | Updated by the server via valid state transitions |
+| `startedAt` | Populated once execution actually begins |
+| `finishedAt` | Populated once execution ends |
+| `result` | Populated when SUCCEEDED; describes the result resource |
+| `error` | Holds error code and safe info when FAILED |
+| `progress`, if present | Informational only; does not replace status |
 
-Nếu không đo được tiến độ đáng tin cậy, nên bỏ `progress` hoặc cho phép `null`. Một giá trị 100% không nên được client dùng để suy ra thành công khi chưa có `SUCCEEDED`.
+If reliable progress cannot be measured, omit `progress` or allow `null`. A 100% value must not be interpreted by clients as success before `SUCCEEDED` appears.
 
-### 5.2. Định nghĩa chuyển trạng thái trước khi viết controller
+### 5.2. Define Transitions Before Writing Controllers
 
 ```mermaid
 stateDiagram-v2
     [*] --> QUEUED
-    QUEUED --> RUNNING: worker nhận việc
-    QUEUED --> FAILED: không thể bắt đầu
-    QUEUED --> CANCELLED: dừng trước khi chạy
-    RUNNING --> SUCCEEDED: hoàn tất kết quả
-    RUNNING --> FAILED: kết thúc với lỗi
-    RUNNING --> CANCELLED: dừng đã được xác nhận
+    QUEUED --> RUNNING: worker picks up job
+    QUEUED --> FAILED: unable to start
+    QUEUED --> CANCELLED: stopped before running
+    RUNNING --> SUCCEEDED: result completed
+    RUNNING --> FAILED: ended with error
+    RUNNING --> CANCELLED: stop confirmed
     SUCCEEDED --> [*]
     FAILED --> [*]
     CANCELLED --> [*]
 ```
 
-Trong hợp đồng này, `SUCCEEDED`, `FAILED` và `CANCELLED` là trạng thái kết thúc, không được chuyển ngược về `RUNNING`.
+In this contract, `SUCCEEDED`, `FAILED`, and `CANCELLED` are terminal states and cannot revert to `RUNNING`.
 
-Một lần chạy đã FAILED muốn được người dùng chạy lại sẽ tạo execution mới. Nếu cần truy vết, execution mới có thể lưu `retryOf: "ex-902"`. Các lần thử lại nội bộ trước khi kết thúc vẫn thuộc execution hiện tại.
+To rerun a `FAILED` execution, the user creates a new execution. For traceability, the new execution can store `retryOf: "ex-902"`. Internal retries prior to termination still belong to the current execution.
 
-Việc đặt cờ “đã yêu cầu hủy” chưa làm execution trở thành CANCELLED. Server chỉ công bố CANCELLED sau khi xác định công việc đã dừng theo cam kết nghiệp vụ. Với các bước đã gây tác động bên ngoài, cần giải thích liệu dừng có giữ lại tác động đó hay có bước bù trừ.
+Setting a "cancellation requested" flag does not make the execution `CANCELLED`. The server announces `CANCELLED` only after confirming work stopped per business commitments. For steps that caused external side effects, clarify whether stopping retains those effects or triggers compensation.
 
-## 6. Tạo và theo dõi một lần chạy qua HTTP
+## 6. Creating and Tracking a Run over HTTP
 
-### 6.1. Tiếp nhận công việc
+### 6.1. Accepting Work
 
-Trong API ví dụ, hợp đồng POST nhấn mạnh việc tiếp nhận chạy bất đồng bộ, vì vậy phản hồi đầu tiên là:
+In the example API, the POST contract emphasizes accepting asynchronous execution, so the initial response is:
 
 ```http
 POST /reports/r-revenue/executions HTTP/1.1
@@ -244,15 +244,15 @@ Cache-Control: no-store
 }
 ```
 
-`202 Accepted` cho biết đã tiếp nhận xử lý, chưa cam kết hoàn tất. `201 Created` cho biết đã tạo tài nguyên. Chọn mã theo điều POST cam kết; tạo request resource xong có thể dùng 201 dù quyết định nghiệp vụ còn chờ. [RFC 9110, mục 15.3.2–15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.2).
+`202 Accepted` indicates processing was accepted without promising completion. `201 Created` indicates a resource was created. Choose the code based on what POST promises; finishing creating a request resource can use 201 even if the business decision is pending. [RFC 9110, Sections 15.3.2–15.3.3](https://www.rfc-editor.org/rfc/rfc9110.html#section-15.3.2).
 
-Vì thế, không có quy tắc “có xử lý nền thì bắt buộc trả 202”. Nếu API cam kết tạo một execution như bản ghi độc lập, 201 là lựa chọn có thể phù hợp. Trong bài này, 202 và `Location` là hợp đồng được chọn cho việc tiếp nhận chạy; client dùng Location để theo dõi.
+Thus, there is no rule saying "background processing mandates 202." If the API commits to creating an execution as an independent record, 201 can be appropriate. In this lesson, 202 and `Location` are the chosen contract for accepting a run; clients use Location for tracking.
 
-Trước khi trả 202, ứng dụng ví dụ lưu execution bền vững và bảo đảm có đường đưa việc đến worker. Một message chỉ nằm trong bộ nhớ của tiến trình web chưa đủ cho cam kết này.
+Before returning 202, the example application durably persists the execution and guarantees delivery to a worker. An in-memory message inside a web process is insufficient for this commitment.
 
-Client có thể gửi `Prefer: respond-async` nếu API hỗ trợ lựa chọn cách phản hồi. Đây là sở thích của client; server có thể không áp dụng. Chỉ công bố `Preference-Applied: respond-async` khi thực sự áp dụng. [RFC 7240, mục 4.1](https://www.rfc-editor.org/rfc/rfc7240.html#section-4.1).
+Clients may send `Prefer: respond-async` if the API supports choosing response modes. This is a client preference; the server may decline it. Only emit `Preference-Applied: respond-async` when actually applied. [RFC 7240, Section 4.1](https://www.rfc-editor.org/rfc/rfc7240.html#section-4.1).
 
-### 6.2. Đọc trạng thái
+### 6.2. Reading Status
 
 ```http
 GET /report-executions/ex-901 HTTP/1.1
@@ -279,7 +279,7 @@ Cache-Control: no-store
 }
 ```
 
-Khi thành công, cùng URI trả:
+Upon success, the same URI returns:
 
 ```json
 {
@@ -300,63 +300,63 @@ Khi thành công, cùng URI trả:
 }
 ```
 
-Trường `result.href` chỉ được công bố sau khi dữ liệu đã sẵn sàng để tải. Metadata execution và file kết quả có thể có thời hạn lưu khác nhau.
+`result.href` is only published once data is ready to download. Execution metadata and the result file may have different retention periods.
 
-Nếu execution thất bại, GET của nó vẫn có thể trả 200 với `status: "FAILED"`: server đã đọc được tài nguyên; công việc mà tài nguyên mô tả đã lỗi. Hai kết quả này cần được client xử lý riêng.
+If the execution fails, GET on it can still return 200 with `status: "FAILED"`: the server successfully read the resource; the work the resource describes failed. Clients must handle these two outcomes separately.
 
-### 6.3. Polling và tải kết quả
+### 6.3. Polling and Downloading Results
 
-Client nên tăng khoảng cách polling theo hợp đồng, chẳng hạn 1, 2, 4 rồi tối đa 10 giây, cộng một độ lệch ngẫu nhiên nhỏ để tránh nhiều client đồng thời gọi lại. Dừng polling khi gặp trạng thái kết thúc hoặc khi vượt thời gian chờ của giao diện.
+Clients should increase polling intervals per contract—for example, 1, 2, 4, up to 10 seconds—plus slight random jitter to avoid thundering herds. Stop polling upon reaching a terminal state or exceeding the UI's wait timeout.
 
-Timeout phía giao diện không tự hủy execution trên server. Người dùng quay lại vẫn phải có cách tra cứu lần chạy đang tồn tại.
+A UI timeout does not automatically cancel the execution on the server. Users returning later must still be able to look up the existing run.
 
-Với `GET .../result`, ví dụ chọn các quy tắc sau:
+For `GET .../result`, the example adopts these rules:
 
-- SUCCEEDED và file còn được giữ: trả 200 với nội dung CSV.
-- QUEUED hoặc RUNNING: trả 409 với mã ứng dụng `RESULT_NOT_READY`.
-- FAILED hoặc CANCELLED: trả 409 với mã `RESULT_UNAVAILABLE`.
-- File đã hết hạn và hệ thống còn lưu thông tin này: trả 410 với mã `RESULT_EXPIRED`.
+- SUCCEEDED and file still retained: return 200 with CSV content.
+- QUEUED or RUNNING: return 409 with application code `RESULT_NOT_READY`.
+- FAILED or CANCELLED: return 409 with code `RESULT_UNAVAILABLE`.
+- File expired and the system still retains this record: return 410 with code `RESULT_EXPIRED`.
 
-Đây là các lựa chọn hợp đồng của API mẫu; tài liệu phải nói rõ để client không xem mọi lần tải không được là lỗi mạng cần retry vô hạn. Tải kết quả vẫn phải kiểm tra quyền truy cập như lúc đọc execution.
+These are contract choices of the sample API; documentation must clarify them so clients do not treat every failed download as a network error to retry infinitely. Downloading results must still enforce access checks just like reading execution status.
 
-## 7. Gửi lại sau timeout: nhận diện cùng một ý định
+## 7. Retrying After Timeout: Recognizing the Same Intent
 
-### 7.1. Có ID chưa đủ để chống tạo trùng
+### 7.1. Having an ID Is Not Enough to Prevent Duplicates
 
-Tình huống dễ gặp:
+A common scenario:
 
-1. Client gửi POST tạo execution.
-2. Server đã lưu `ex-901`.
-3. Kết nối đứt trước khi client nhận phản hồi.
-4. Client gửi lại cùng nội dung.
+1. Client sends POST to create an execution.
+2. Server persists `ex-901`.
+3. Connection drops before client receives the response.
+4. Client resends the exact same payload.
 
-Nếu mỗi POST luôn tạo ID mới, server có thể tạo `ex-902` và chạy cùng báo cáo lần nữa. Đổi endpoint sang danh từ chưa giải quyết vấn đề này.
+If every POST generates a new ID, the server might create `ex-902` and run the same report again. Turning the endpoint into a noun does not solve this problem by itself.
 
-POST không tự có bảo đảm idempotent. Idempotency nói về tác động dự kiến của việc lặp lại, không yêu cầu mọi phản hồi giống hệt. [RFC 9110, mục 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
+POST carries no built-in idempotency guarantee. Idempotency governs the intended effect of repetition, without requiring every response to be identical. [RFC 9110, Section 9.2.2](https://www.rfc-editor.org/rfc/rfc9110.html#section-9.2.2).
 
-### 7.2. Một hợp đồng khóa idempotency cụ thể
+### 7.2. A Concrete Idempotency Key Contract
 
-Trong ví dụ, `Idempotency-Key` là quy ước được API hỗ trợ, với các quy tắc:
+In the example, `Idempotency-Key` is an API-supported convention with these rules:
 
-| Tình huống | Xử lý được chọn |
+| Scenario | Chosen handling |
 | --- | --- |
-| Khóa mới, dữ liệu hợp lệ | Tạo một execution và ghi liên kết giữa khóa với execution |
-| Cùng khóa, cùng đầu vào và cùng phạm vi | Trả lại 202 và cùng Location đã lưu; không tạo execution khác |
-| Cùng khóa nhưng đầu vào khác | Trả 409 với mã `IDEMPOTENCY_KEY_REUSED` |
-| Hai request cùng khóa đến đồng thời | Chỉ một request thắng việc ghi mới; request còn lại dùng bản ghi đó |
-| Người dùng muốn chủ động chạy lại | Dùng khóa mới để tạo execution mới |
+| New key, valid data | Create one execution and store mapping between key and execution |
+| Same key, same input, same scope | Return 202 and the same stored Location; do not create another execution |
+| Same key with different input | Return 409 with code `IDEMPOTENCY_KEY_REUSED` |
+| Two concurrent requests with same key | Only one request wins creating the new record; the other uses that record |
+| User intentionally wants to rerun | Use a new key to create a new execution |
 
-Khóa cần được giới hạn theo phạm vi, chẳng hạn `tenantId + actorId + thao tác + reportId + key`. Dấu vân tay đầu vào được tính từ dữ liệu đã chuẩn hóa; không so sánh chuỗi JSON thô nếu thứ tự thuộc tính không có ý nghĩa.
+Keys must be scoped, such as `tenantId + actorId + operation + reportId + key`. Input fingerprints are computed from normalized data; never compare raw JSON strings when property order is insignificant.
 
-Trong ví dụ, server giữ ánh xạ khóa tối thiểu 48 giờ và lâu hơn nếu execution chưa kết thúc. Sau khi ánh xạ hết hạn, dùng lại khóa có thể tạo execution mới; client cần biết giới hạn này.
+In the example, the server retains key mappings for at least 48 hours and longer if the execution has not finished. Once the mapping expires, reusing the key may create a new execution; clients need to know this limit.
 
-Server có thể lưu lại phản hồi tiếp nhận ban đầu để replay. Nếu execution hiện đã SUCCEEDED, replay vẫn trả phản hồi tiếp nhận đã lưu và cùng URI; client dùng GET để lấy trạng thái hiện tại. Hợp đồng cũng có thể chọn trả trạng thái hiện tại, nhưng phải tài liệu hóa rõ lựa chọn.
+The server may store the initial acceptance response for replay. If the execution has already `SUCCEEDED`, replay still returns the stored acceptance response and same URI; the client uses GET to read current status. The contract could alternatively return current status, provided that choice is clearly documented.
 
-Lưu ý: hai khóa khác nhau vẫn có thể là hai ý định nghiệp vụ trùng nhau. Nếu một kỳ chỉ được quyết toán một lần, cần thêm ràng buộc miền trên kỳ quyết toán; khóa idempotency của HTTP không thay thế ràng buộc đó.
+Note: two different keys can still represent two duplicate business intents. If a period may only be settled once, add a domain constraint on the settlement period; HTTP idempotency keys do not replace domain constraints.
 
-### 7.3. Nếu client tự cấp định danh
+### 7.3. If Clients Supply Identifiers
 
-Một thiết kế khác cho phép client chọn URI:
+Another design lets clients pick the URI:
 
 ```http
 PUT /report-executions/client-run-2026-10-01
@@ -371,44 +371,44 @@ Content-Type: application/json
 }
 ```
 
-Muốn hỗ trợ cách này, server phải định nghĩa cùng URI và cùng đầu vào sẽ quy về cùng execution; việc thay đổi đầu vào của execution đã tạo bị từ chối. Không triển khai PUT thành “mỗi lần gọi lại chạy thêm một job”. Quyền cấp ID, xung đột nội dung và chính sách không cho sửa trạng thái đều cần được thiết kế trước.
+To support this, the server must define that the same URI and same input resolve to the same execution; changing inputs on an already-created execution is rejected. Never implement PUT as "launch another job on every call." ID assignment permissions, content conflicts, and status-immutability policies must all be designed upfront.
 
-Bài này tiếp tục dùng POST với khóa idempotency để giữ luồng ví dụ thống nhất.
+This lesson continues using POST with an idempotency key to keep the running flow consistent.
 
-## 8. Tài nguyên công khai cần được bảo vệ bởi cơ chế thực thi
+## 8. Public Resources Must Be Backed by Execution Guarantees
 
-### 8.1. Tiếp nhận và đưa việc đến worker
+### 8.1. Accepting and Dispatching Work to Workers
 
-Một luồng tiếp nhận thực tế có thể gồm:
+A practical intake flow might consist of:
 
-1. Xác thực người gọi và kiểm tra quyền chạy report trong tenant hiện tại.
-2. Kiểm tra tham số, giới hạn sử dụng và khóa idempotency.
-3. Trong một transaction, ghi execution QUEUED, ánh xạ khóa và một outbox event.
-4. Commit transaction rồi trả phản hồi tiếp nhận.
-5. Tiến trình chuyển outbox đưa event đến hàng đợi; worker nhận việc và cập nhật execution.
+1. Authenticate caller and check permission to run the report in the current tenant.
+2. Validate parameters, usage quotas, and idempotency key.
+3. Within one transaction, write the `QUEUED` execution, key mapping, and an outbox event.
+4. Commit the transaction, then return the acceptance response.
+5. An outbox relay publishes the event to a queue; a worker picks up the job and updates the execution.
 
-Outbox là bản ghi sự kiện được lưu cùng transaction với execution. Nó giúp tránh tình huống cơ sở dữ liệu đã có execution nhưng message bị mất giữa hai thao tác độc lập.
+An outbox is an event record saved in the same transaction as the execution. It avoids the situation where the database holds the execution yet the queue message is lost between two separate operations.
 
-Nếu không dùng hàng đợi, một worker đọc trực tiếp các execution QUEUED cũng là lựa chọn. Dù chọn cách nào, tài liệu công khai không cần lộ tên queue, số partition hay cấu trúc bảng nội bộ.
+Without a queue, a worker polling `QUEUED` executions directly is also an option. Either way, public documentation does not need to expose queue names, partition counts, or internal table structures.
 
-### 8.2. Khóa idempotency phải được ghi nguyên tử
+### 8.2. Idempotency Keys Must Be Persisted Atomically
 
-Mẫu “SELECT xem khóa tồn tại chưa, nếu chưa thì INSERT” có thể bị hai request đồng thời vượt qua. Cần ràng buộc duy nhất trong kho dữ liệu theo đúng phạm vi khóa, rồi xử lý xung đột để đọc execution đã được tạo.
+A "SELECT to check if key exists, if not then INSERT" pattern can be bypassed by two concurrent requests. Use a uniqueness constraint in the data store matching the key scope, then handle conflicts by reading the already-created execution.
 
-Bản ghi khóa và execution phải liên kết nhất quán. Không để khóa đã được giữ nhưng execution không tồn tại, hoặc execution đã được tạo mà khóa bị quên sau lỗi giữa chừng.
+Key records and executions must remain consistently linked. Never leave a reserved key with no execution, or create an execution with a forgotten key after a mid-way error.
 
-Chỉ lưu mã HTTP cũ cũng chưa đủ: replay vẫn phải gắn với quyền của người gọi, và không được trả Location thuộc tenant khác.
+Storing only an old HTTP status code is not enough: replay must still respect caller permissions and never return a `Location` belonging to another tenant.
 
-### 8.3. Worker cũng có thể nhận cùng công việc nhiều lần
+### 8.3. Workers Can Also Receive the Same Job Multiple Times
 
-Hàng đợi có thể giao lại message khi chưa nhận được xác nhận. Vì vậy, worker cần:
+Queues may redeliver messages when acknowledgments are missed. Thus, workers need to:
 
-- Nhận quyền xử lý execution bằng cập nhật có điều kiện hoặc cơ chế lease.
-- Không ghi đè một trạng thái kết thúc đã được quyết định.
-- Kiểm tra quyền sở hữu công việc khi cập nhật kết quả; worker đã mất lease không được hoàn tất thay worker mới.
-- Với tác động bên ngoài, dùng định danh thao tác ổn định, cơ chế chống lặp phía dịch vụ nhận hoặc bước đối soát.
+- Claim ownership of the execution via conditional update or a lease mechanism.
+- Never overwrite an already-decided terminal status.
+- Verify job ownership when updating results; a worker whose lease expired must not complete on behalf of a new worker.
+- For external side effects, use stable operation IDs, deduplication on the receiving service, or reconciliation steps.
 
-Một cập nhật có điều kiện ở mức cơ sở dữ liệu có thể mang ý tưởng sau:
+A database-level conditional update might follow this idea:
 
 ```sql
 UPDATE report_execution
@@ -419,23 +419,23 @@ WHERE id = :executionId
   AND version = :expectedVersion;
 ```
 
-Worker chỉ xử lý tiếp nếu đúng một hàng được cập nhật. Đây là minh họa cho bước nhận việc; lease, khôi phục worker chết và xử lý tác động bên ngoài cần cơ chế bổ sung.
+The worker proceeds only if exactly one row was updated. This illustrates claiming work; leases, dead-worker recovery, and external side-effect handling require additional mechanisms.
 
-Ví dụ khó: một dịch vụ thanh toán đã hoàn tiền nhưng worker chết trước khi ghi SUCCEEDED. Chỉ kiểm tra bảng execution không đủ để biết có nên hoàn tiền lần nữa. Cần khóa nghiệp vụ ổn định gửi sang dịch vụ thanh toán hoặc đối soát kết quả trước khi thử lại.
+Tricky case: a payment service refunded money, yet the worker crashed before writing `SUCCEEDED`. Checking only the execution table cannot tell whether to refund again. Send a stable business key to the payment service or reconcile outcomes before retrying.
 
-Mô hình tài nguyên giúp quan sát và điều phối công việc; nó không tự tạo bảo đảm “mỗi tác động xảy ra đúng một lần” trong hệ phân tán.
+Resource models help observe and coordinate work; they do not automatically guarantee "every side effect happens once" in a distributed system.
 
-## 9. Hủy công việc là một yêu cầu có thể bị từ chối
+## 9. Cancelling a Job Is a Request That Can Be Rejected
 
-### 9.1. Phân biệt ba việc thường bị gọi chung là “hủy”
+### 9.1. Distinguish Three Actions Often Loosely Called "Cancel"
 
-- **Hủy đơn hàng**: một hành vi nghiệp vụ đối với order.
-- **Dừng execution**: yêu cầu ngừng công việc đang chờ hoặc đang chạy.
-- **Xóa bản ghi execution**: thay đổi khả năng lưu giữ và tra cứu lịch sử.
+- **Cancel an order**: a business action on the order.
+- **Stop an execution**: a request to halt queued or running work.
+- **Delete an execution record**: changes history retention and lookup visibility.
 
-Ba việc này có thể có quyền hạn và hậu quả khác nhau. Trong API mẫu, không dùng DELETE execution để ngầm yêu cầu worker dừng, vì hợp đồng còn cần giữ lịch sử và báo cáo việc dừng đã thành công hay chưa.
+These three can have different permissions and consequences. In the sample API, DELETE on an execution is not used to implicitly ask a worker to stop, because the contract still needs to retain history and report whether stopping succeeded.
 
-### 9.2. Gửi yêu cầu dừng
+### 9.2. Submitting a Stop Request
 
 ```http
 POST /report-executions/ex-901/cancellation-requests HTTP/1.1
@@ -445,7 +445,7 @@ Content-Type: application/json
 Idempotency-Key: stop-ex-901-01
 
 {
-  "reason": "Người dùng không còn cần báo cáo."
+  "reason": "User no longer needs the report."
 }
 ```
 
@@ -459,7 +459,7 @@ Cache-Control: no-store
   "id": "cr-31",
   "executionId": "ex-901",
   "status": "REQUESTED",
-  "reason": "Người dùng không còn cần báo cáo.",
+  "reason": "User no longer needs the report.",
   "links": {
     "self": "/execution-cancellation-requests/cr-31",
     "execution": "/report-executions/ex-901"
@@ -467,32 +467,32 @@ Cache-Control: no-store
 }
 ```
 
-Ở đây POST cam kết tạo bản ghi yêu cầu dừng, nên ví dụ dùng 201. Việc worker đã dừng hay chưa được thể hiện qua hai tài nguyên:
+Here POST commits to creating a stop-request record, so the example uses 201. Whether the worker has stopped is reflected across both resources:
 
-| Yêu cầu dừng | Execution | Diễn giải |
+| Stop request | Execution | Interpretation |
 | --- | --- | --- |
-| REQUESTED | QUEUED hoặc RUNNING | Yêu cầu đã được ghi nhận, chưa xác nhận dừng |
-| APPLIED | CANCELLED | Đã dừng theo hợp đồng |
-| REJECTED | SUCCEEDED hoặc FAILED | Không còn áp dụng được yêu cầu dừng |
-| REJECTED | RUNNING | Công việc đã qua điểm cho phép hủy |
+| REQUESTED | QUEUED or RUNNING | Request recorded, stop not yet confirmed |
+| APPLIED | CANCELLED | Stopped per contract |
+| REJECTED | SUCCEEDED or FAILED | Stop request can no longer be applied |
+| REJECTED | RUNNING | Job passed the cancellable point |
 
-Các tên REQUESTED, APPLIED và REJECTED là trạng thái do API mẫu định nghĩa.
+`REQUESTED`, `APPLIED`, and `REJECTED` are statuses defined by the sample API.
 
-### 9.3. Xử lý cuộc đua giữa hoàn tất và dừng
+### 9.3. Handling the Race Between Completion and Stopping
 
-Nếu execution đã kết thúc trước lúc server xử lý POST, ví dụ trả 409 `EXECUTION_ALREADY_TERMINAL` và không tạo yêu cầu dừng mới.
+If the execution already terminated before the server processed the POST, return e.g. 409 `EXECUTION_ALREADY_TERMINAL` and create no new stop request.
 
-Nếu execution còn RUNNING khi yêu cầu được nhận nhưng kết thúc trước khi worker xử lý việc dừng, yêu cầu đã tạo có thể chuyển REJECTED. Đây là một kết quả nghiệp vụ hợp lệ, không phải lý do sửa execution từ SUCCEEDED sang CANCELLED.
+If the execution was still `RUNNING` when the request was accepted yet finished before the worker processed the stop, the created request can transition to `REJECTED`. That is a valid business outcome, not a reason to rewrite the execution from `SUCCEEDED` to `CANCELLED`.
 
-Cần quyết định bên nào thắng bằng chuyển trạng thái nguyên tử, khóa hoặc cơ chế tương đương. Khi trạng thái kết thúc đã được chốt, bên còn lại phải quan sát kết quả đó.
+Decide the winner via atomic state transitions, locks, or equivalent mechanisms. Once a terminal state is locked in, the losing side must observe that outcome.
 
-Với công việc gồm nhiều bước, server cần xác định điểm có thể hủy an toàn. Nếu có tác động không thể thu hồi, có thể từ chối hủy hoặc mở một quy trình bù trừ riêng. Không mô tả CANCELLED như thể mọi tác động trước đó chắc chắn đã được đảo ngược.
+For multi-step jobs, the server must define safe cancellation checkpoints. If irreversible side effects already occurred, reject cancellation or open a separate compensation flow. Never describe `CANCELLED` as guaranteeing every prior effect was undone.
 
-## 10. Minh họa lớp HTTP bằng Java/Spring
+## 10. Illustrating the HTTP Layer with Java/Spring
 
-Đoạn mã sau thể hiện DTO và controller cho hai endpoint chính. Nó giả định ứng dụng đã cấu hình xác thực trước khi gọi controller, có Bean Validation và có một `ExecutionService` do ứng dụng triển khai. Đây là phần minh họa hợp đồng, chưa phải ứng dụng hoàn chỉnh.
+The snippet below shows DTOs and a controller for the two main endpoints. It assumes the application configures authentication before reaching the controller, Bean Validation, and an application-implemented `ExecutionService`. This illustrates the contract, not a complete application.
 
-Các kiểu được đặt cùng package; chúng có thể tách thành các file Java trong một dự án thực hành. Không cần trả trực tiếp entity lưu trữ ra API.
+Types are placed in the same package; they can be split into separate Java files in a real project. Do not return persistence entities directly to the API.
 
 ```java
 import java.net.URI;
@@ -621,38 +621,38 @@ public class ReportExecutionController {
 }
 ```
 
-`ResponseEntity` cho phép controller lựa chọn status, header và body của phản hồi. [Tài liệu Spring Framework về ResponseEntity](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html).
+`ResponseEntity` lets controllers specify response status, headers, and body. [Spring Framework documentation on ResponseEntity](https://docs.spring.io/spring-framework/reference/web/webmvc/mvc-controller/ann-methods/responseentity.html).
 
-Những trách nhiệm quan trọng nằm trong service:
+Key responsibilities live in the service:
 
-- Phân giải tenant từ ngữ cảnh danh tính đáng tin cậy; kiểm tra quyền với report và execution.
-- Kiểm tra khóa không rỗng, giới hạn độ dài, kỳ báo cáo hợp lệ theo nghiệp vụ và giới hạn tài nguyên.
-- Tiếp nhận nguyên tử theo khóa; khi replay, trả lại snapshot phản hồi tiếp nhận theo hợp đồng đã chọn.
-- Lưu execution cùng outbox trước khi trả về; worker chạy sau đó.
-- Chỉ đọc execution thuộc phạm vi người gọi được phép xem.
-- Chuyển lỗi miền thành các mã HTTP và body lỗi được tài liệu hóa.
+- Resolve tenant from trusted identity context; verify permissions on the report and execution.
+- Validate non-blank keys, length limits, business-valid reporting periods, and resource quotas.
+- Accept atomically by key; on replay, return the acceptance snapshot per chosen contract.
+- Persist execution and outbox before returning; workers execute afterward.
+- Read only executions within the caller's permitted scope.
+- Translate domain errors into documented HTTP codes and error bodies.
 
-Regex tháng trong DTO chỉ kiểm tra hình thức năm-tháng. Việc cho phép dữ liệu tương lai, dữ liệu chưa chốt hoặc khoảng thời gian quá cũ là kiểm tra nghiệp vụ.
+The month regex in the DTO checks only year-month formatting. Whether future periods, unclosed periods, or overly old ranges are allowed is a business check.
 
-Controller không tự chạy báo cáo trong một thread vừa tạo rồi trả 202. Thread trong tiến trình web có thể mất khi triển khai lại; mô hình thực thi cần cơ chế lưu và khôi phục đã nêu.
+The controller must not spawn a thread to run the report itself and return 202. Threads inside a web process vanish on redeployment; the execution model requires the persistence and recovery mechanisms described above.
 
-Cũng không cho client PATCH trực tiếp `status` thành SUCCEEDED hoặc CANCELLED. Client gửi ý định; server xác nhận kết quả dựa trên việc thực thi.
+Also never let clients PATCH `status` directly to `SUCCEEDED` or `CANCELLED`. Clients submit intent; the server confirms outcomes based on actual execution.
 
-## 11. Phân quyền, lịch sử, cache và tài liệu hợp đồng
+## 11. Authorization, History, Caching, and Contract Documentation
 
-### 11.1. Quyền tạo và quyền đọc là hai phép kiểm tra
+### 11.1. Creation Permission and Read Permission Are Two Separate Checks
 
-Có quyền tạo execution không có nghĩa được xem mọi execution của report. API có thể phân quyền theo tenant, nhóm, chủ sở hữu và mức nhạy cảm của dữ liệu.
+Having permission to create an execution does not imply permission to view every execution of that report. The API may authorize by tenant, group, owner, and data sensitivity.
 
-Kiểm tra quyền cần xuất hiện ở endpoint tạo, đọc, liệt kê, hủy và tải kết quả. Một ID khó đoán không thay thế kiểm tra quyền. Khóa idempotency và URL kết quả cũng không phải thông tin xác thực.
+Authorization checks must appear on create, read, list, cancel, and result-download endpoints. An unpredictable ID does not replace authorization. Idempotency keys and result URLs are not authentication credentials either.
 
-Ví dụ này chọn trả 404 cho một execution không tồn tại hoặc không thuộc phạm vi người gọi được phép biết. Đây là chính sách che giấu sự tồn tại được áp dụng nhất quán; lỗi thiếu quyền khác có thể dùng 403 nếu hợp đồng cho phép công khai tài nguyên.
+This example chooses 404 for an execution that does not exist or falls outside the caller's permitted visibility. That is a consistently applied existence-hiding policy; other permission failures may use 403 if the contract permits disclosing resource existence.
 
-Tránh để `error.message`, log trả ra client hoặc comment của yêu cầu chứa stack trace, câu SQL, token hay dữ liệu cá nhân không cần thiết.
+Avoid putting stack traces, SQL statements, tokens, or unnecessary personal data in `error.message`, client-facing logs, or request comments.
 
-### 11.2. Liệt kê lịch sử có giới hạn
+### 11.2. Bounded History Listings
 
-Một collection lịch sử có thể hỗ trợ:
+A history collection can support:
 
 ```http
 GET /reports/r-revenue/executions?status=FAILED&limit=20
@@ -672,53 +672,53 @@ GET /reports/r-revenue/executions?status=FAILED&limit=20
 }
 ```
 
-DTO danh sách có thể là biểu diễn rút gọn. Cursor cần gắn với thứ tự ổn định, ví dụ `requestedAt` rồi `id`, và với bộ lọc được sử dụng. Server giới hạn `limit` và lọc quyền trước khi trả dữ liệu.
+List DTOs can be compact representations. Cursors must bind to a stable sort order, such as `requestedAt` then `id`, and to the applied filters. The server caps `limit` and filters by permission before returning data.
 
-Tài liệu cần nói rõ danh sách được cập nhật đến thời điểm nào. Không hứa một ảnh chụp nhất quán xuyên suốt nhiều trang nếu hệ thống chỉ cung cấp danh sách đang thay đổi.
+Documentation must clarify the currency of the list. Do not promise a consistent snapshot across multiple pages if the system only serves live changing lists.
 
-### 11.3. Chọn chính sách cache có chủ đích
+### 11.3. Intentional Caching Policies
 
-Các ví dụ dùng `Cache-Control: no-store` cho trạng thái công việc và phản hồi tiếp nhận để giữ hợp đồng ban đầu đơn giản.
+Examples use `Cache-Control: no-store` for job status and acceptance responses to keep the initial contract simple.
 
-Nếu số lần polling lớn, có thể thiết kế cơ chế đọc có điều kiện với ETag trong một chính sách cache phù hợp khác. ETag phải phản ánh phiên bản biểu diễn thực tế; không được giữ nguyên khi status, kết quả hoặc lỗi hiển thị đã đổi.
+If polling volume is high, conditional reads with ETags can be designed under a different caching policy. ETags must reflect actual representation versions; they must never stay unchanged when status, results, or displayed errors change.
 
-File kết quả có chính sách riêng. Nếu dùng URL ký sẵn có thời hạn, phải kiểm soát thời gian sống, khả năng chia sẻ và việc lộ URL qua log. Giới hạn của URL phải phù hợp với cam kết quyền truy cập của sản phẩm.
+Result files have their own policy. If using time-limited signed URLs, control lifetime, shareability, and log exposure. URL restrictions must align with product access guarantees.
 
-### 11.4. Ghi rõ trong OpenAPI
+### 11.4. Documenting Clearly in OpenAPI
 
-Hợp đồng tài liệu hóa nên có:
+API contract documentation should include:
 
-- Schema tạo execution tách khỏi schema phản hồi; ID, status và thời điểm là trường chỉ đọc.
-- Bộ giá trị trạng thái và ý nghĩa của từng trạng thái kết thúc.
-- Quy tắc `null` hoặc vắng mặt cho `result`, `error` và các thời điểm.
-- Phản hồi 202 của endpoint chạy và 201 của endpoint tạo yêu cầu dừng.
-- Header Location, yêu cầu xác thực và quy tắc khóa idempotency.
-- Các lỗi tiếp nhận, lỗi đọc kết quả và lỗi phát sinh sau khi đã tiếp nhận.
-- Chính sách polling, thời hạn lưu metadata, thời hạn lưu file và thời hạn giữ khóa.
+- Execution creation schema separated from response schema; ID, status, and timestamps are read-only fields.
+- Status enum values and meaning of each terminal state.
+- Rules for `null` or omission on `result`, `error`, and timestamps.
+- `202` response on run endpoint and `201` on stop-request endpoint.
+- Location header, authentication requirements, and idempotency key rules.
+- Intake errors, result-read errors, and post-acceptance execution errors.
+- Polling policy, metadata retention period, file retention period, and key retention period.
 
-Nếu có thời gian lưu hữu hạn, phải mô tả sau khi hết hạn client còn phân biệt được “đã hết hạn” với “chưa từng tồn tại” hay không. Server chỉ nên trả thông tin hết hạn khi còn dữ liệu đủ để xác định điều đó.
+If retention is finite, document whether clients can distinguish "expired" from "never existed" after expiration. The server should return expired info only while enough metadata remains to determine it accurately.
 
-## 12. Tách lỗi tiếp nhận khỏi lỗi thực thi
+## 12. Separating Intake Errors from Execution Errors
 
-### 12.1. Lỗi trước khi công việc được nhận
+### 12.1. Errors Before Work Is Accepted
 
-Với API mẫu, chưa tạo execution khi gặp những lỗi sau:
+In the sample API, no execution is created on these errors:
 
-| Tình huống | HTTP được chọn | Mã ứng dụng minh họa |
+| Scenario | Chosen HTTP | Illustrative app code |
 | --- | --- | --- |
-| JSON sai hoặc thiếu trường bắt buộc | 400 | INVALID_REQUEST |
-| Chưa xác thực | 401 | AUTHENTICATION_REQUIRED |
-| Không được phép chạy report | 403 hoặc 404 theo chính sách công khai | REPORT_ACCESS_DENIED |
-| Không tìm thấy report trong phạm vi được phép biết | 404 | REPORT_NOT_FOUND |
-| Cùng khóa nhưng đầu vào khác | 409 | IDEMPOTENCY_KEY_REUSED |
-| Đầu vào đúng hình thức nhưng kỳ báo cáo không được hỗ trợ | 422 | UNSUPPORTED_REPORT_PERIOD |
-| Vượt hạn mức được áp dụng cho người gọi | 429 | EXECUTION_QUOTA_EXCEEDED |
+| Invalid JSON or missing required field | 400 | INVALID_REQUEST |
+| Unauthenticated | 401 | AUTHENTICATION_REQUIRED |
+| Not permitted to run report | 403 or 404 per visibility policy | REPORT_ACCESS_DENIED |
+| Report not found within permitted scope | 404 | REPORT_NOT_FOUND |
+| Same key with different input | 409 | IDEMPOTENCY_KEY_REUSED |
+| Well-formed input but unsupported report period | 422 | UNSUPPORTED_REPORT_PERIOD |
+| Caller quota exceeded | 429 | EXECUTION_QUOTA_EXCEEDED |
 
-Các lựa chọn 400 và 422 cần thống nhất với chuẩn lỗi của ứng dụng; bảng này không thay thế một quy định chung cho mọi API.
+Choices between 400 and 422 must align with the application's error standards; this table does not replace a global API convention.
 
-### 12.2. Lỗi sau khi đã tiếp nhận
+### 12.2. Errors After Acceptance
 
-Ví dụ, nguồn dữ liệu báo cáo tạm thời không sẵn sàng. Nếu hệ thống đã kết thúc việc thử lại cho execution này, tài nguyên có thể trở thành:
+Suppose the report data source is temporarily unavailable. Once the system exhausts retries for this execution, the resource can become:
 
 ```http
 HTTP/1.1 200 OK
@@ -733,7 +733,7 @@ Cache-Control: no-store
   "result": null,
   "error": {
     "code": "REPORT_SOURCE_UNAVAILABLE",
-    "message": "Chưa thể lấy dữ liệu để tạo báo cáo.",
+    "message": "Unable to retrieve data to generate report.",
     "retryable": true
   },
   "links": {
@@ -742,29 +742,29 @@ Cache-Control: no-store
 }
 ```
 
-`retryable: true` trong ví dụ cho biết người gọi có thể cân nhắc tạo lần chạy mới; nó không khẳng định execution FAILED sẽ tự chuyển về RUNNING. Điều kiện quyền, hạn mức và trạng thái nguồn dữ liệu vẫn được kiểm tra khi nhận lần chạy mới.
+`retryable: true` in the example indicates callers may consider creating a new run; it does not assert that a `FAILED` execution will automatically revert to `RUNNING`. Permissions, quotas, and data-source readiness are still checked when accepting a new run.
 
-Nếu chính endpoint GET gặp lỗi đọc cơ sở dữ liệu, server có thể trả lỗi 5xx. Khi đó client chưa đọc được trạng thái execution; không được tự suy ra execution đã FAILED.
+If the GET endpoint itself hits a database read error, the server can return 5xx. In that case, the client failed to read execution status and must not assume the execution `FAILED`.
 
-## 13. Các tình huống cần xác nhận khi triển khai
+## 13. Scenarios to Verify During Implementation
 
-Việc kiểm thử nên dựa trên hành vi công khai và các ràng buộc quan trọng:
+Tests should target public behavior and critical constraints:
 
-| Tình huống | Kết quả cần quan sát |
+| Scenario | Outcome to observe |
 | --- | --- |
-| Tạo execution hợp lệ | Nhận Location; GET được cùng ID; đầu vào được giữ đúng |
-| Gửi lại cùng khóa sau mất phản hồi | Cùng execution; không có thêm một lần chạy nghiệp vụ |
-| Hai POST đồng thời cùng khóa | Chỉ một execution được tạo, các phản hồi quy về cùng URI |
-| Cùng khóa nhưng khác tháng hoặc định dạng | Xung đột; không thay đầu vào execution cũ |
-| Worker nhận lại cùng message | Không tạo tác động nghiệp vụ trùng ngoài cam kết |
-| Người khác tenant đọc, liệt kê hoặc tải file | Không nhận dữ liệu của tenant mục tiêu |
-| Gửi yêu cầu dừng rồi tác vụ hoàn tất trước | Execution giữ kết quả hợp lệ; yêu cầu dừng phản ánh bị từ chối |
-| Worker chết sau khi nhận việc | Có cơ chế phát hiện và khôi phục; không mắc RUNNING vô hạn |
-| Kết quả hết hạn | Đúng hành vi hết hạn đã tài liệu hóa |
-| GET thành công với execution FAILED | Client hiển thị lỗi công việc, không báo lỗi đọc API |
+| Create valid execution | Receive Location; GET returns same ID; inputs preserved accurately |
+| Retry same key after lost response | Same execution; no extra business run triggered |
+| Two concurrent POSTs with same key | Only one execution created; both responses resolve to same URI |
+| Same key with different month or format | Conflict; old execution inputs unaltered |
+| Worker redelivers same message | No duplicate business side effects beyond contract |
+| Another tenant reads, lists, or downloads file | Cannot receive target tenant's data |
+| Stop requested then job finishes first | Execution retains valid outcome; stop request reflects rejection |
+| Worker dies after claiming work | Detection and recovery mechanism exists; never stuck in RUNNING forever |
+| Result expired | Matches documented expiration behavior |
+| Successful GET on FAILED execution | Client shows job failure, not API read failure |
 
-Kiểm thử HTTP có thể dùng MockMvc hoặc công cụ tương đương để xác nhận status, header Location, body và phân quyền. Kiểm thử đồng thời, ràng buộc duy nhất, transaction và outbox cần môi trường tích hợp thích hợp; một mock service không chứng minh được các bảo đảm đó.
+HTTP tests can use MockMvc or equivalents to verify status, Location header, body, and authorization. Concurrency, uniqueness constraints, transactions, and outbox guarantees require a proper integration environment; mocked services cannot prove those guarantees.
 
-Đối với tác động bên ngoài như thanh toán hoặc gửi thông báo, cần kiểm tra cả thời điểm worker chết giữa việc thực hiện tác động và ghi kết quả. Đây là khoảng trống thường bị bỏ sót nếu chỉ kiểm tra luồng HTTP thành công.
+For external effects like payments or notifications, also test the window where a worker crashes between performing the external effect and recording the result. That gap is often missed when testing only successful HTTP paths.
 
-Một mô hình hoàn chỉnh cho phép người gọi trả lời rõ: **tôi đã gửi ý định nào, hệ thống đang xử lý lần nào, trạng thái đã được xác nhận là gì, và tôi phải làm gì tiếp theo**. Chính vòng đời và hợp đồng đó làm tài nguyên yêu cầu hoặc lần thực hiện có giá trị.
+A complete model lets callers clearly answer: **which intent did I submit, which run is the system processing, what confirmed state is it in, and what should I do next?** That lifecycle and contract are what make request or execution resources valuable.

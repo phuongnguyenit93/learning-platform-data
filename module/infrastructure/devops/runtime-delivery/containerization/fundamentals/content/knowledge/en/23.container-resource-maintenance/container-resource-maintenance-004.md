@@ -1,129 +1,129 @@
-# Dọn container đã dừng và image cũ sau khi xác minh nhu cầu khôi phục
+# Cleaning Up Stopped Containers and Old Images After Verifying Recovery Needs
 
-Trong chương **Bảo trì tài nguyên và giữ môi trường thực hành ổn định**, bài học này hướng dẫn cách thu hồi dung lượng từ container đã dừng và image cũ mà vẫn giữ được khả năng khôi phục ứng dụng. Container exited có thể chỉ là một lần chạy thử đã kết thúc, nhưng cũng có thể là instance vừa gặp sự cố và còn chứa log, cấu hình hoặc dữ liệu duy nhất trong writable layer. Image cũ có thể không còn được dùng, nhưng đôi khi là artifact cần thiết để rollback hoặc tái tạo môi trường. Vì vậy, dọn dẹp phải bắt đầu bằng kiểm kê và xác minh nhu cầu khôi phục.
+In the chapter **Resource Maintenance and Keeping the Practice Environment Stable**, this lesson explains how to reclaim disk space from stopped containers and old images while preserving application recovery capability. An exited container might simply be a finished test run, or it might be an instance that just failed and still holds logs, configuration, or unique data inside its writable layer. An old image might no longer be in use, or it might be a required artifact for rollback or environment reproduction. Therefore, cleanup must begin with inventorying and verifying recovery requirements.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bảo trì container và image là một phần của vận hành runtime: tài nguyên không còn cần thiết cần được thu hồi đúng lúc, trong khi dữ liệu, image digest và thông tin phục hồi phải được giữ theo chính sách.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications via images, layers, runtime, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. Maintaining containers and images is part of runtime operations: unneeded resources should be reclaimed in a timely manner, while data, image digests, and recovery information must be retained according to policy.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt container đã dừng, container đang chạy và image không còn được tham chiếu.
-- Giải thích dữ liệu nằm trong writable layer khác với dữ liệu nằm trong volume.
-- Kiểm tra container, image, volume, network và dung lượng đang sử dụng.
-- Xác định container đã dừng có còn cần cho điều tra, phục hồi hoặc rollback không.
-- Xác minh image cũ có thể được pull lại từ registry theo digest hay không.
-- Dùng lệnh prune có filter và phạm vi phù hợp.
-- Tránh xóa nhầm container, image, volume hoặc tài nguyên của project khác.
-- Hiểu tác động của Docker Compose down và các tùy chọn xóa image/volume.
-- Thực hiện cleanup theo từng bước, có log và có thể kiểm toán.
-- Áp dụng quy trình tương tự với Podman và môi trường rootless.
-- Thiết kế chính sách retention và nhãn quản lý tài nguyên cho CI/CD.
+- Distinguish stopped containers, running containers, and unreferenced images.
+- Explain how data in a writable layer differs from data in a volume.
+- Inspect containers, images, volumes, networks, and disk space currently in use.
+- Determine whether a stopped container is still needed for investigation, recovery, or rollback.
+- Verify whether an old image can be re-pulled from a registry by digest.
+- Use prune commands with appropriate filters and scopes.
+- Avoid accidentally deleting containers, images, volumes, or resources belonging to other projects.
+- Understand the impact of `docker compose down` and its options for deleting images/volumes.
+- Perform step-by-step cleanup that is logged and auditable.
+- Apply similar workflows with Podman and rootless environments.
+- Design retention policies and resource management labels for CI/CD.
 
-## 1. Vì sao cần dọn container và image?
+## 1. Why Clean Up Containers and Images?
 
-Mỗi container và image có thể chiếm dung lượng lưu trữ trên host. Trong quá trình phát triển và triển khai, host thường tích lũy:
+Every container and image can occupy storage space on the host. During development and deployment, hosts commonly accumulate:
 
-- Container thử nghiệm đã exited.
-- Container cũ sau khi thay phiên bản ứng dụng.
-- Image trung gian từ nhiều lần build.
-- Image tag candidate hoặc release đã hết thời hạn giữ.
-- Build cache không còn hữu ích.
-- Network và volume không còn được sử dụng.
-- Log hoặc dữ liệu tạm còn sót lại.
+- Exited experimental containers.
+- Old containers after application version updates.
+- Intermediate images from multiple builds.
+- Candidate or release image tags whose retention period has expired.
+- Build cache that is no longer useful.
+- Unused networks and volumes.
+- Leftover logs or temporary data.
 
-Dung lượng tăng có thể dẫn tới disk pressure, lỗi ghi log, không pull được image mới hoặc không thể tạo container. Trên CI runner, tài nguyên sót lại còn làm job sau chậm hơn và gây xung đột tên, port hoặc dữ liệu.
+Growing disk usage can cause disk pressure, logging failures, inability to pull new images, or inability to create containers. On CI runners, leftover resources also slow down subsequent jobs and cause name, port, or data conflicts.
 
-Tuy nhiên, xóa quá sớm có thể làm mất bằng chứng điều tra, writable layer chưa được sao lưu hoặc image cần để rollback. Một quy trình cleanup tốt cân bằng hai mục tiêu: thu hồi tài nguyên thực sự không còn cần và duy trì đường phục hồi đã được xác nhận.
+However, deleting too early can destroy investigative evidence, unbacked-up writable layers, or images needed for rollback. A good cleanup process balances two goals: reclaiming truly unneeded resources while maintaining verified recovery paths.
 
-## 2. Phân biệt container, image và volume
+## 2. Distinguishing Containers, Images, and Volumes
 
-Ba loại tài nguyên có vòng đời khác nhau:
+These three resource types have different lifecycles:
 
-| Tài nguyên | Chứa gì? | Xóa tài nguyên có thể làm mất gì? |
+| Resource | What Does It Contain? | What Can Deleting It Lose? |
 |---|---|---|
-| Container | Cấu hình runtime, metadata, writable layer và trạng thái process | Writable layer, log/container metadata và khả năng restart chính container |
-| Image | Các layer filesystem và image configuration dùng để tạo container | Khả năng tạo container từ image local nếu không còn bản sao khác |
-| Volume | Dữ liệu được lưu ngoài writable layer của container | Dữ liệu ứng dụng được giữ qua vòng đời container |
+| Container | Runtime configuration, metadata, writable layer, and process state | Writable layer, logs/container metadata, and ability to restart that container |
+| Image | Filesystem layers and image configuration used to create containers | Ability to create containers from the local image if no other copy exists |
+| Volume | Data stored outside the container's writable layer | Application data preserved across container lifecycles |
 
-Một container được tạo từ image có writable layer riêng. Khi ứng dụng ghi vào filesystem container mà không dùng mount, dữ liệu đó nằm trong writable layer. Xóa container sẽ xóa lớp ghi này.
+A container created from an image has its own writable layer. When an application writes to the container filesystem without using a mount, that data resides in the writable layer. Deleting the container deletes this writable layer.
 
-Volume và bind mount có vòng đời độc lập hơn. Xóa container thường không tự động xóa named volume; tùy lệnh, anonymous volume cũng có thể được giữ hoặc xóa. Không suy đoán trạng thái dữ liệu từ việc container đã bị xóa: hãy inspect mount và kiểm kê volume trước.
+Volumes and bind mounts have more independent lifecycles. Deleting a container does not normally delete named volumes automatically; depending on the command, anonymous volumes may also be retained or deleted. Do not guess data status from whether a container was deleted: inspect mounts and inventory volumes first.
 
-Image là mẫu filesystem bất biến theo layer. Xóa image không xóa dữ liệu trong volume, nhưng làm mất một nguồn artifact local để tạo container mới. Nếu image đã được push tới registry và digest còn được giữ, có thể pull lại; điều này phải được xác minh theo quyền truy cập và retention thực tế.
+An image is an immutable layered filesystem template. Deleting an image does not delete data in a volume, though it removes a local artifact source for creating new containers. If the image was pushed to a registry and the digest is still retained, it can be re-pulled; this must be verified against actual access permissions and retention.
 
 ~~~mermaid
 flowchart TD
-    I["Image: các layer dùng chung"] --> C["Container"]
-    C --> W["Writable layer riêng"]
+    I["Image: shared layers"] --> C["Container"]
+    C --> W["Dedicated writable layer"]
     C --> V["Volume / bind mount"]
-    W --> X["Bị xóa cùng container"]
-    V --> P["Có thể tồn tại sau khi xóa container"]
-    I --> R["Có thể pull lại nếu registry còn giữ digest"]
+    W --> X["Deleted with the container"]
+    V --> P["Can persist after container deletion"]
+    I --> R["Can be re-pulled if registry still retains digest"]
 ~~~
 
-## 3. Container đã dừng có thể vẫn cần được giữ
+## 3. Stopped Containers May Still Need to Be Kept
 
-Container exited không đồng nghĩa container vô dụng. Nó có thể chứa thông tin cần thiết để trả lời:
+An exited container does not mean a useless container. It may contain information needed to answer:
 
-- Vì sao process thoát?
-- Exit code là gì?
-- Ứng dụng đã nhận cấu hình nào?
-- Container được tạo từ image ID/digest nào?
-- Những mount nào đã được gắn?
-- Có file nào được ghi vào writable layer?
-- Container có phải instance cần restart sau khi dependency phục hồi không?
-- Có cần giữ trạng thái để so sánh với phiên bản mới không?
+- Why did the process exit?
+- What was the exit code?
+- Which configuration did the application receive?
+- Which image ID/digest was the container created from?
+- Which mounts were attached?
+- Were any files written to the writable layer?
+- Is the container an instance that needs to restart once a dependency recovers?
+- Is its state needed for comparison with a new version?
 
-Trước khi xóa, phân loại container:
+Before deleting, classify the container:
 
-| Nhóm container | Hành động đề xuất |
+| Container Group | Recommended Action |
 |---|---|
-| Job thử nghiệm đã pass, log đã lưu, không có dữ liệu cần giữ | Có thể đưa vào cleanup |
-| Container thất bại đang cần điều tra | Giữ lại đến khi thu thập log và metadata |
-| Instance cũ còn cần rollback hoặc đối chiếu | Giữ theo thời hạn rollback |
-| Container chứa dữ liệu duy nhất trong writable layer | Sao lưu/xuất dữ liệu trước khi xóa |
-| Container được Compose hoặc automation quản lý | Cleanup qua đúng project/workflow để tránh lệch trạng thái |
-| Container exited do sự cố vừa xảy ra | Điều tra nguyên nhân trước khi xóa |
+| Passed test job, logs saved, no data to retain | Eligible for cleanup |
+| Failed container under investigation | Retain until logs and metadata are collected |
+| Old instance still needed for rollback or comparison | Retain for the rollback period |
+| Container holding unique data in its writable layer | Back up/export data before deleting |
+| Container managed by Compose or automation | Clean up via the proper project/workflow to avoid state drift |
+| Container exited due to a recent incident | Investigate root cause before deleting |
 
-Nếu chưa xác định được container thuộc nhóm nào, chưa nên đưa nó vào lệnh prune rộng.
+If you have not determined which group a container belongs to, do not include it in a broad prune command.
 
-## 4. Kiểm kê container trước khi cleanup
+## 4. Inventorying Containers Before Cleanup
 
-Liệt kê mọi container, kể cả đã dừng:
+List all containers, including stopped ones:
 
 ~~~bash
 docker ps -a
 ~~~
 
-Chỉ xem container đang chạy:
+View only running containers:
 
 ~~~bash
 docker ps
 ~~~
 
-Lọc container đã exited:
+Filter exited containers:
 
 ~~~bash
 docker ps -a --filter status=exited
 ~~~
 
-Lọc container đã tạo nhưng chưa chạy:
+Filter containers created but not yet started:
 
 ~~~bash
 docker ps -a --filter status=created
 ~~~
 
-Lọc theo tên hoặc image:
+Filter by name or image:
 
 ~~~bash
 docker ps -a --filter name=orders
 docker ps -a --filter ancestor=registry.example.com/team/orders-api:1.4
 ~~~
 
-Lệnh ps chỉ là bước kiểm kê. Trước khi xóa một container cụ thể, ghi lại ID, tên, image, trạng thái, thời điểm tạo, thời điểm kết thúc và nhãn quản lý.
+`ps` is only an inventory step. Before deleting a specific container, record its ID, name, image, status, creation time, stop time, and management labels.
 
-Có thể xem thông tin cơ bản:
+You can inspect basic details:
 
 ~~~bash
 docker inspect \
@@ -131,7 +131,7 @@ docker inspect \
   old-orders-api
 ~~~
 
-Kiểm tra restart policy, labels và mount:
+Check restart policy, labels, and mounts:
 
 ~~~bash
 docker inspect \
@@ -139,11 +139,11 @@ docker inspect \
   old-orders-api
 ~~~
 
-Không chỉ dựa vào tên container. Tên có thể được tái sử dụng hoặc đặt thủ công. ID và metadata giúp xác định chính xác đối tượng.
+Do not rely solely on container names. Names can be reused or manually assigned. IDs and metadata precisely identify the object.
 
-## 5. Thu thập bằng chứng trước khi xóa container
+## 5. Collecting Evidence Before Deleting a Container
 
-Nếu container đã dừng do lỗi, lưu log trước:
+If a container stopped due to an error, save logs first:
 
 ~~~bash
 docker logs --timestamps --details old-orders-api
@@ -151,79 +151,79 @@ docker inspect old-orders-api
 docker diff old-orders-api
 ~~~
 
-Các lệnh có mục đích khác nhau:
+Each command serves a different purpose:
 
-- logs: đọc stdout/stderr còn được logging driver cung cấp.
-- inspect: lưu cấu hình, trạng thái, exit code, mount và metadata.
-- diff: liệt kê thay đổi trong filesystem container so với image ban đầu.
+- `logs`: reads stdout/stderr still available from the logging driver.
+- `inspect`: records configuration, state, exit code, mounts, and metadata.
+- `diff`: lists changes in the container filesystem relative to the initial image.
 
-docker diff giúp phát hiện đường dẫn đã được thay đổi trong writable layer. Nó không phải bản sao lưu đầy đủ và không cho biết dữ liệu trong volume đã được backup hay chưa.
+`docker diff` helps detect paths altered in the writable layer. It is not a full backup and does not indicate whether data in volumes has been backed up.
 
-Nếu cần lưu bằng chứng, ghi ra thư mục artifact của hệ thống vận hành với quyền truy cập phù hợp. Không ghi secret hoặc nội dung nhạy cảm vào report công khai. Với dữ liệu cần giữ, dùng quy trình backup ứng dụng hoặc sao chép file cụ thể từ container trước khi xóa.
+If evidence must be saved, write it to an operations artifact directory with proper access controls. Never put secrets or sensitive content into public reports. For data that must be kept, use the application backup procedure or copy specific files from the container before deleting it.
 
-Ví dụ sao chép một file từ container đã dừng:
+Example of copying a file from a stopped container:
 
 ~~~bash
 docker cp old-orders-api:/var/lib/app/export.db ./recovery/export.db
 ~~~
 
-docker cp có thể sao chép dữ liệu từ container đã dừng. Cần bảo vệ file nhận được và xác minh nội dung/consistency theo định dạng dữ liệu. Sao chép một file database đang ở trạng thái không nhất quán không thay thế backup đúng quy trình.
+`docker cp` can copy data from a stopped container. Protect the resulting file and verify content/consistency according to the data format. Copying a database file in an inconsistent state does not replace a proper backup.
 
-## 6. Kiểm tra writable layer và mount
+## 6. Inspecting Writable Layers and Mounts
 
-Một trong những rủi ro lớn nhất khi xóa container là mất dữ liệu nằm trong writable layer. Hãy xác định dữ liệu nào được ghi vào filesystem container và dữ liệu nào nằm trong mount.
+One of the biggest risks when deleting a container is losing data residing in the writable layer. Determine which data was written to the container filesystem and which data resides in mounts.
 
-Xem mount:
+View mounts:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' old-orders-api
 ~~~
 
-Xem thay đổi filesystem:
+View filesystem changes:
 
 ~~~bash
 docker diff old-orders-api
 ~~~
 
-Các trường hợp cần chú ý:
+Cases to watch for:
 
-- File được ghi vào /app/data nhưng không mount: có thể chỉ tồn tại trong writable layer.
-- Thư mục /var/lib/app được mount tới named volume: dữ liệu nằm ngoài writable layer.
-- Bind mount trỏ tới host path: dữ liệu thuộc filesystem host.
-- Anonymous volume được tạo tự động: có thể không dễ nhận diện bằng tên nghiệp vụ.
-- Tmpfs mount: dữ liệu nằm trong bộ nhớ và mất khi container dừng/xóa.
+- Files written to `/app/data` with no mount: may exist only in the writable layer.
+- `/var/lib/app` mounted to a named volume: data resides outside the writable layer.
+- Bind mount pointing to a host path: data belongs to the host filesystem.
+- Automatically created anonymous volume: may not be easily recognizable by business name.
+- Tmpfs mount: data resides in memory and is lost when the container stops/is deleted.
 
-Không giả định mọi dữ liệu ứng dụng đều nằm trong volume. Ngược lại, cũng không xóa volume chỉ vì container sử dụng nó. Xác minh volume có được dùng chung bởi container khác hoặc cần cho restore hay không.
+Do not assume all application data resides in volumes. Conversely, do not delete a volume simply because its container used it. Verify whether the volume is shared by other containers or needed for restoration.
 
-### Giới hạn của export và commit
+### Limitations of `export` and `commit`
 
-docker export tạo archive filesystem của container nhưng không bao gồm nội dung của mounted volumes. docker commit tạo image mới từ thay đổi filesystem của container nhưng không đóng gói dữ liệu volume. Hai lệnh này không thay thế backup ứng dụng có kiểm tra tính nhất quán.
+`docker export` creates an archive of the container filesystem but excludes contents of mounted volumes. `docker commit` creates a new image from the container's filesystem changes but does not package volume data. Neither command replaces an application backup with consistency verification.
 
-Nếu cần giữ dữ liệu, chọn phương pháp dựa trên loại dữ liệu: database backup native, volume snapshot, file-level copy khi ứng dụng đã dừng hoặc công cụ backup của nền tảng.
+To preserve data, choose a method based on data type: database-native backup, volume snapshot, file-level copy while the application is stopped, or platform backup tools.
 
-## 7. Xác minh nhu cầu khôi phục trước khi xóa image
+## 7. Verifying Recovery Needs Before Deleting an Image
 
-Image cũ có thể cần cho rollback, tái tạo container hoặc điều tra một phiên bản lỗi. Trước khi xóa image, trả lời:
+An old image may be needed for rollback, container recreation, or investigating a faulty version. Before deleting an image, answer:
 
-1. Có workload nào còn cần image này không?
-2. Có container đang chạy hoặc đã dừng tham chiếu image không?
-3. Image có phải artifact release cần giữ theo retention policy không?
-4. Registry có còn giữ đúng digest không?
-5. Tài khoản triển khai có quyền pull lại không?
-6. Registry có thể đang giới hạn region, project hoặc network không?
-7. Có signature, provenance hoặc SBOM cần đối chiếu không?
-8. Thời gian pull lại có phù hợp với mục tiêu RTO không?
-9. Có bản cache/mirror được quản lý và sẵn sàng không?
-10. Có quy trình rollback đã thử nghiệm cho image đó không?
+1. Does any workload still need this image?
+2. Do any running or stopped containers reference this image?
+3. Is the image a release artifact that must be retained per retention policy?
+4. Does the registry still retain the exact digest?
+5. Does the deployment account still have permission to re-pull it?
+6. Might the registry restrict regions, projects, or networks?
+7. Are there signatures, provenance, or SBOMs to cross-check?
+8. Does re-pull time meet RTO targets?
+9. Is a managed cache/mirror available and ready?
+10. Is there a tested rollback procedure for that image?
 
-Kiểm tra image local:
+Inspect local images:
 
 ~~~bash
 docker image ls --digests
 docker image inspect registry.example.com/team/orders-api:1.4
 ~~~
 
-Ghi lại RepoDigests nếu có:
+Record `RepoDigests` if present:
 
 ~~~bash
 docker image inspect \
@@ -231,202 +231,202 @@ docker image inspect \
   registry.example.com/team/orders-api:1.4
 ~~~
 
-Tag là tên tham chiếu có thể được di chuyển. Digest xác định nội dung manifest cụ thể và phù hợp hơn cho việc xác minh artifact cần rollback.
+A tag is a mutable reference name. A digest identifies specific manifest content and is better suited for verifying rollback artifacts.
 
-### Kiểm tra registry có giữ artifact không
+### Checking Whether the Registry Retains the Artifact
 
-Nếu image phải được pull lại, xác minh digest trên registry bằng quyền truy cập tương đương với môi trường triển khai. Ví dụ:
+If an image must be re-pulled, verify the digest in the registry using credentials equivalent to the deployment environment. For example:
 
 ~~~bash
 docker pull registry.example.com/team/orders-api@sha256:<digest>
 ~~~
 
-Lệnh này minh họa việc pull theo digest. Cần dùng digest thực tế đã ghi nhận và xác minh kết quả. Không coi việc registry UI còn hiển thị tag là bằng chứng chắc chắn digest vẫn có thể pull; retention, replication, permission hoặc garbage collection có thể ảnh hưởng artifact.
+This command illustrates pulling by digest. Use the actual recorded digest and verify the result. Do not treat the registry UI still showing a tag as definitive proof that the digest can still be pulled; retention, replication, permissions, or garbage collection can affect artifacts.
 
-Nếu chưa xác minh được nguồn khôi phục, giữ image local hoặc chuyển artifact tới kho lưu trữ được quản lý trước khi dọn.
+If a recovery source is unverified, keep the local image or copy the artifact to a managed archive before cleaning up.
 
-## 8. Xem dung lượng trước khi dọn
+## 8. Viewing Disk Space Before Cleanup
 
-Docker cung cấp lệnh xem mức sử dụng dung lượng:
+Docker provides commands to inspect space usage:
 
 ~~~bash
 docker system df
 docker system df -v
 ~~~
 
-Kết quả có thể phân loại dung lượng image, container, local volume và build cache. Chế độ verbose cung cấp chi tiết hơn theo từng đối tượng và mức reclaimable.
+The output categorizes space for images, containers, local volumes, and build cache. Verbose mode provides per-object details and reclaimable estimates.
 
-Cần hiểu:
+Understand that:
 
-- Image có thể dùng chung layer; xóa một tag không đồng nghĩa giải phóng toàn bộ kích thước hiển thị.
-- Container có thể dùng chung image layer nhưng có writable layer riêng.
-- Volume có thể chiếm nhiều dung lượng dù không còn container gắn vào.
-- Build cache là loại tài nguyên riêng, không phải image đang được triển khai.
-- Dung lượng có thể thay đổi khi job đang build, pull hoặc ghi dữ liệu.
+- Images may share layers; deleting one tag does not mean freeing the entire displayed size.
+- Containers may share image layers while each has its own writable layer.
+- Volumes may occupy substantial space even with no attached containers.
+- Build cache is a separate resource type, not a deployed image.
+- Space usage can change while jobs are building, pulling, or writing data.
 
-Dùng docker system df trước và sau cleanup để đo dung lượng thực tế thu hồi. Không chỉ cộng kích thước image trên danh sách vì layer sharing có thể khiến tổng số khác với dung lượng được giải phóng.
+Run `docker system df` before and after cleanup to measure actual space reclaimed. Do not merely sum image sizes in the listing because layer sharing causes that sum to differ from freed space.
 
-## 9. Xóa một container cụ thể đã được xác minh
+## 9. Deleting a Specific Verified Container
 
-Khi đã lưu bằng chứng và xác nhận không cần giữ container, có thể xóa theo tên hoặc ID:
+Once evidence is saved and you confirm the container does not need to be kept, delete it by name or ID:
 
 ~~~bash
 docker rm old-orders-api
 ~~~
 
-Nếu container vẫn đang chạy, lệnh thông thường từ chối xóa. Cần dừng có chủ đích trước:
+If the container is still running, the regular command refuses to delete it. Stop it deliberately first:
 
 ~~~bash
 docker stop old-orders-api
 docker rm old-orders-api
 ~~~
 
-Không dùng force như cách mặc định. docker rm -f có thể dừng process và xóa container ngay, khiến người vận hành bỏ qua bước drain, log capture hoặc kiểm tra trạng thái.
+Do not use force as the default approach. `docker rm -f` kills processes and deletes the container immediately, causing operators to skip draining, log capture, or status checks.
 
-Với container đã exited, docker rm xóa metadata container và writable layer. Volume được quản lý riêng; không mặc định rằng mọi dữ liệu mount sẽ bị xóa hoặc được giữ trong mọi lệnh. Kiểm tra tài liệu phiên bản và mount cụ thể trước khi thêm tùy chọn xóa volume.
+For exited containers, `docker rm` deletes container metadata and the writable layer. Volumes are managed separately; do not assume all mounted data is either deleted or kept across every command. Check version documentation and specific mounts before adding volume deletion flags.
 
-Xác minh sau khi xóa:
+Verify after deletion:
 
 ~~~bash
 docker ps -a --filter name=old-orders-api
 ~~~
 
-Lệnh không còn trả container tương ứng là một dấu hiệu xác nhận container đã bị loại khỏi danh sách. Ghi lại ID đã xóa và lý do trong maintenance log nếu môi trường yêu cầu audit.
+No matching container returned is a confirmation sign that the container has been removed from the list. Record the deleted ID and reason in the maintenance log if auditing is required.
 
-## 10. Dọn hàng loạt container đã dừng
+## 10. Bulk Cleaning Stopped Containers
 
-Docker hỗ trợ prune container:
+Docker supports container pruning:
 
 ~~~bash
 docker container prune
 ~~~
 
-Lệnh này xóa các container đã dừng trên daemon đang được CLI kết nối. Trước khi xác nhận, cần kiểm tra danh sách ứng viên bằng docker ps -a và bảo đảm mọi container đủ điều kiện đã được phân loại.
+This command deletes stopped containers on the daemon the CLI is connected to. Before confirming, review the candidate list with `docker ps -a` and ensure all eligible containers have been classified.
 
-Có thể giới hạn theo thời gian:
+You can restrict by time:
 
 ~~~bash
 docker container prune --filter "until=168h"
 ~~~
 
-Ví dụ này chỉ nhắm container đã dừng được tạo trước khoảng thời gian tương ứng theo quy tắc filter của Docker. Giá trị thời gian và cú pháp cần được kiểm tra theo phiên bản Engine.
+This example targets stopped containers created before the specified duration according to Docker's filter rules. Time values and syntax should be checked for your Engine version.
 
-Có thể dùng label filter nếu quy trình đã gắn nhãn cleanup ngay từ lúc tạo container:
+You can use a label filter if your workflow attaches cleanup labels when containers are created:
 
 ~~~bash
 docker container prune --filter "label=cleanup=eligible"
 ~~~
 
-Label filter giúp cleanup theo nhóm được cho phép. Nó chỉ an toàn khi label được quản lý đúng và không bị gắn nhầm cho container cần giữ.
+Label filters enable cleanup by authorized groups. It is safe only when labels are properly managed and cannot be mistakenly attached to containers that must be kept.
 
-### Không có dry-run mặc định cho prune
+### No Default Dry-Run for Prune
 
-Các lệnh prune không cung cấp chế độ preview đầy đủ tương đương dry-run cho mọi loại tài nguyên. Hãy tự liệt kê và inspect ứng viên trước khi chạy prune. Với host production, nên lưu danh sách ID và policy chọn tài nguyên vào maintenance record.
+Prune commands do not provide a full dry-run preview mode for every resource type. Manually list and inspect candidates before running prune. On production hosts, save the ID list and selection policy in the maintenance record.
 
-Nếu chưa thể chứng minh toàn bộ container dừng trong phạm vi filter đều có thể xóa, hãy xóa từng container cụ thể thay vì prune hàng loạt.
+If you cannot prove that all stopped containers matching a filter are safe to delete, delete specific containers individually rather than bulk pruning.
 
-## 11. Xóa image dangling và image không còn được dùng
+## 11. Deleting Dangling and Unused Images
 
-Image dangling thường là image không còn tag tham chiếu, hay xuất hiện sau build lại một tag. Xem image và digest:
+Dangling images are usually images without referencing tags, often appearing after rebuilding a tag. View images and digests:
 
 ~~~bash
 docker image ls --filter dangling=true
 ~~~
 
-Xóa dangling image:
+Delete dangling images:
 
 ~~~bash
 docker image prune
 ~~~
 
-Lệnh này mặc định nhắm các dangling image đủ điều kiện. Đây thường là bước ít rộng hơn so với xóa mọi image không được container tham chiếu, nhưng vẫn cần kiểm tra môi trường và chính sách lưu artifact.
+By default, this targets eligible dangling images. This is usually narrower than deleting all unreferenced images, though you still need to check the environment and artifact retention policy.
 
-Để xem các image không còn được dùng bởi container và muốn xóa rộng hơn:
+To review images no longer used by containers and perform a broader cleanup:
 
 ~~~bash
 docker image prune -a
 ~~~
 
-Tùy chọn -a mở rộng phạm vi tới các image không được bất kỳ container hiện có nào tham chiếu. Container đã dừng vẫn là container hiện có và có thể tiếp tục giữ image được tham chiếu. Vì vậy, image cũ có thể chỉ trở thành ứng viên sau khi container liên quan được xóa.
+The `-a` option extends scope to images not referenced by any existing container. Stopped containers are still existing containers and continue to keep images referenced. Therefore, an old image may only become a candidate after its associated containers are deleted.
 
-Có thể giới hạn theo tuổi:
+You can restrict by age:
 
 ~~~bash
 docker image prune -a --filter "until=720h"
 ~~~
 
-Ví dụ minh họa giữ lại image mới hơn khoảng 30 ngày theo cách diễn giải filter của Docker. Cần xác minh thời gian retention theo chính sách và phiên bản trước khi chạy.
+This illustrative example retains images newer than roughly 30 days as interpreted by Docker's filter. Verify retention periods against policy and version before running.
 
-### Không nhầm image không được dùng với image không cần thiết
+### Do Not Confuse Unused Images with Unneeded Images
 
-Một image không được container nào tham chiếu có thể vẫn cần để:
+An image with no referencing container may still be required to:
 
-- Rollback phiên bản gần nhất.
-- Tái tạo môi trường phục vụ điều tra.
-- Dùng cho job chạy định kỳ chưa tới thời điểm.
-- Hỗ trợ offline deployment khi registry không truy cập được.
-- Đáp ứng retention, audit hoặc quy định phát hành.
+- Roll back to the most recent release.
+- Reproduce an environment for investigation.
+- Run a periodic job whose schedule has not triggered yet.
+- Support offline deployment when the registry is unreachable.
+- Meet retention, audit, or release policies.
 
-Do đó, prune chỉ nên chạy sau khi đối chiếu image với danh sách release/rollback được giữ.
+Therefore, run prune only after cross-checking images against the retained release/rollback list.
 
-## 12. Dọn container và image theo trình tự
+## 12. Cleaning Up Containers and Images in Sequence
 
-Trình tự thường dùng trên host có nhiều tài nguyên:
+A common sequence on hosts with many resources:
 
-1. Kiểm kê container và image.
-2. Xác định container exited có còn cần log, writable layer hoặc rollback không.
-3. Sao lưu dữ liệu và lưu metadata cần thiết.
-4. Xóa container đã được duyệt.
-5. Kiểm tra image nào trở thành unused.
-6. Xác minh digest và nguồn khôi phục cho image cũ.
-7. Xóa dangling/unused image theo filter đã duyệt.
-8. Kiểm tra volume riêng biệt.
-9. Đo lại dung lượng và lưu maintenance record.
+1. Inventory containers and images.
+2. Determine whether exited containers still need logs, writable layers, or rollback.
+3. Back up data and save required metadata.
+4. Delete approved containers.
+5. Check which images became unused.
+6. Verify digests and recovery sources for old images.
+7. Delete dangling/unused images using approved filters.
+8. Inspect volumes separately.
+9. Re-measure space and save the maintenance record.
 
 ~~~mermaid
 flowchart TD
-    A["Kiểm kê container / image"] --> B["Container đã dừng?"]
-    B --> C["Kiểm tra log, metadata, writable layer và mount"]
-    C --> D{"Còn cần phục hồi hoặc điều tra?"}
-    D -->|Có| E["Giữ lại hoặc backup trước"]
-    D -->|Không| F["Duyệt xóa container"]
-    E --> G["Đánh giá image digest và retention"]
+    A["Inventory containers / images"] --> B["Stopped containers?"]
+    B --> C["Check logs, metadata, writable layer, and mounts"]
+    C --> D{"Still needed for recovery or investigation?"}
+    D -->|Yes| E["Retain or back up first"]
+    D -->|No| F["Approve container deletion"]
+    E --> G["Evaluate image digest and retention"]
     F --> G
-    G --> H{"Image có nguồn rollback đã xác minh?"}
-    H -->|Không| I["Giữ local hoặc lưu artifact"]
-    H -->|Có| J["Duyệt prune image theo filter"]
-    I --> K["Kiểm tra volume riêng"]
+    G --> H{"Verified rollback source for image?"}
+    H -->|No| I["Keep locally or archive artifact"]
+    H -->|Yes| J["Approve image prune with filters"]
+    I --> K["Inspect volumes separately"]
     J --> K
-    K --> L["Đo dung lượng và ghi audit"]
+    K --> L["Measure space and record audit"]
 ~~~
 
-Trình tự này giúp tránh xóa image khi container cũ vẫn cần, hoặc xóa container trước khi lưu dữ liệu duy nhất của nó.
+This sequence avoids deleting images while old containers still need them, or deleting containers before saving their unique data.
 
-## 13. docker system prune có phạm vi rộng hơn
+## 13. `docker system prune` Has a Broader Scope
 
-Docker cung cấp lệnh tổng hợp:
+Docker provides a combined command:
 
 ~~~bash
 docker system prune
 ~~~
 
-Lệnh này có thể xóa các nhóm tài nguyên không sử dụng như container đã dừng, network không được container sử dụng, dangling image và build cache theo phạm vi mặc định của phiên bản.
+This command can delete unused resource groups such as stopped containers, networks not used by containers, dangling images, and build cache within the version's default scope.
 
-Tùy chọn -a mở rộng việc xóa image tới các image không được container tham chiếu:
+The `-a` option expands image deletion to images not referenced by containers:
 
 ~~~bash
 docker system prune -a
 ~~~
 
-Tùy chọn volumes có thể mở rộng cleanup sang volume không được sử dụng theo semantics của phiên bản Docker:
+The `--volumes` option can extend cleanup to unused volumes according to Docker version semantics:
 
 ~~~bash
 docker system prune -a --volumes
 ~~~
 
-Đây là lệnh có phạm vi rộng. Trước khi chạy trên host có dữ liệu quan trọng, hãy đọc help của đúng phiên bản, kiểm tra từng nhóm tài nguyên và xác minh backup/retention. Không dùng lệnh tổng hợp như thao tác định kỳ mù quáng trên production.
+This is a broad command. Before running on hosts with important data, read help for the exact version, check each resource group, and verify backups/retention. Never use this combined command as a blind periodic operation in production.
 
-Một số phiên bản có thêm tùy chọn liên quan build cache hoặc filter. Hãy kiểm tra:
+Some versions include additional flags for build cache or filters. Check:
 
 ~~~bash
 docker system prune --help
@@ -434,78 +434,78 @@ docker image prune --help
 docker container prune --help
 ~~~
 
-Không giả định hành vi giống hệt nhau giữa mọi phiên bản Docker Engine.
+Do not assume identical behavior across all Docker Engine versions.
 
-## 14. Volume phải được xử lý riêng
+## 14. Volumes Must Be Handled Separately
 
-Volume thường chứa dữ liệu ứng dụng và có thể tồn tại sau khi container bị xóa. Kiểm kê volume:
+Volumes typically hold application data and can persist after containers are deleted. Inventory volumes:
 
 ~~~bash
 docker volume ls
 docker volume inspect app-data
 ~~~
 
-Tìm container đang tham chiếu volume bằng cách inspect các container liên quan:
+Find containers referencing a volume by inspecting relevant containers:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' orders-api
 ~~~
 
-Docker có lệnh prune volume:
+Docker has a volume prune command:
 
 ~~~bash
 docker volume prune
 ~~~
 
-Phạm vi mặc định và tùy chọn bao gồm named volume có thể khác theo phiên bản. Một số phiên bản cung cấp tùy chọn -a để mở rộng tới tất cả unused volume, bao gồm named volume. Hãy đọc docker volume prune --help và inspect volume cụ thể trước khi xóa.
+Default scope and options covering named volumes can vary by version. Some versions offer `-a` to extend to all unused volumes, including named volumes. Read `docker volume prune --help` and inspect specific volumes before deleting.
 
-Một volume không còn được gắn vào container có thể vẫn chứa dữ liệu cần khôi phục. Tình trạng unused chỉ phản ánh quan hệ tham chiếu hiện tại, không chứng minh dữ liệu bên trong không còn giá trị.
+A volume no longer attached to a container may still contain data needed for recovery. Unused status only reflects current reference relationships; it does not prove the data inside has no value.
 
-Trước khi xóa volume:
+Before deleting a volume:
 
-- Xác định chủ sở hữu và service từng sử dụng.
-- Kiểm tra thời điểm ghi gần nhất nếu có metadata.
-- Đối chiếu backup và khả năng restore.
-- Kiểm tra volume có được dùng ngoài container hiện tại không.
-- Xác nhận retention và phê duyệt xóa.
-- Thử restore khi dữ liệu có giá trị cao.
+- Identify the owner and service that used it.
+- Check the last write timestamp if metadata exists.
+- Verify backups and restore capability.
+- Check whether the volume is used outside current containers.
+- Confirm retention and deletion approval.
+- Test restoration when data value is high.
 
-Không đưa volume vào cleanup tự động chỉ vì container tương ứng đã exited.
+Do not include volumes in automated cleanup merely because their corresponding container has exited.
 
-## 15. Docker Compose: dọn đúng project
+## 15. Docker Compose: Cleaning Up the Right Project
 
-Compose tạo và quản lý container, network và volume theo project. Nên dùng đúng project name khi kiểm kê:
+Compose creates and manages containers, networks, and volumes by project. Always use the exact project name when inventorying:
 
 ~~~bash
 docker compose -p orders-test ps -a
 docker compose -p orders-test config
 ~~~
 
-Dừng và xóa container/network của project:
+Stop and remove the project's containers/networks:
 
 ~~~bash
 docker compose -p orders-test down
 ~~~
 
-Lệnh down mặc định xóa container và network do Compose quản lý cho project đó. Named volume và image không bị xóa theo mặc định.
+By default, `down` deletes containers and networks managed by Compose for that project. Named volumes and images are not deleted by default.
 
-Một số tùy chọn có tác động lớn hơn:
+Some flags have greater impact:
 
 ~~~bash
 docker compose -p orders-test down --rmi local
 docker compose -p orders-test down --volumes
 ~~~
 
-- --rmi local yêu cầu xóa image local được build hoặc pull theo điều kiện của Compose.
-- --volumes yêu cầu xóa named volume được khai báo trong Compose và anonymous volume gắn với container theo hành vi của lệnh.
+- `--rmi local` deletes local images built or pulled per Compose rules.
+- `--volumes` deletes named volumes declared in Compose and anonymous volumes attached to containers per command behavior.
 
-Không dùng cả hai tùy chọn nếu chưa xác minh nhu cầu rollback và dữ liệu. Project name dùng chung hoặc sai có thể khiến cleanup tác động tới môi trường không liên quan.
+Do not use either option without verifying rollback and data requirements. A shared or wrong project name can cause cleanup to affect an unrelated environment.
 
-Trước khi down, kiểm tra file Compose đã hợp nhất, project name và volume mapping. Nếu chỉ muốn dọn một container thử nghiệm, thao tác theo ID/container cụ thể có thể dễ kiểm soát hơn.
+Before running `down`, check the merged Compose config, project name, and volume mappings. If you only want to clean up a single test container, operating on that specific ID/container may be easier to control.
 
-## 16. Podman và môi trường rootless
+## 16. Podman and Rootless Environments
 
-Podman cung cấp các lệnh tương tự để liệt kê và dọn container/image:
+Podman provides similar commands to list and clean up containers/images:
 
 ~~~bash
 podman ps -a
@@ -516,36 +516,36 @@ podman system df
 podman system prune
 ~~~
 
-Podman có thể chạy rootless hoặc rootful. Storage, container và image của user thường tách biệt với store của root. Vì vậy:
+Podman can run rootless or rootful. A user's storage, containers, and images are normally separate from root's store. Therefore:
 
-- Chạy podman dưới user thường sẽ thao tác store rootless của user đó.
-- Chạy sudo podman sẽ thao tác store rootful.
-- Không dùng sudo để “dọn sạch hơn” nếu mục tiêu là tài nguyên rootless.
-- Kiểm tra đúng user, storage path và connection trước khi prune.
-- Xác minh volume và mount theo quyền của user sở hữu.
+- Running `podman` as a regular user operates on that user's rootless store.
+- Running `sudo podman` operates on the rootful store.
+- Do not use `sudo` to "clean more thoroughly" if the target is rootless resources.
+- Check the right user, storage path, and connection before pruning.
+- Verify volumes and mounts according to the owning user's permissions.
 
-Với môi trường nhiều user, cleanup cần chạy trong đúng account hoặc service account sở hữu tài nguyên. Một lệnh prune ở rootless store không dọn tài nguyên của user khác, và cũng không nên cố làm điều đó bằng cách đổi quyền tùy tiện.
+In multi-user environments, cleanup must run under the account or service account that owns the resources. A prune command in a rootless store does not clean up another user's resources, nor should you try to do so by arbitrarily altering permissions.
 
-## 17. Lập chính sách retention cho container và image
+## 17. Establishing a Retention Policy for Containers and Images
 
-Cleanup thủ công không đủ cho host có nhiều pipeline hoặc nhiều service. Nên định nghĩa retention theo loại tài nguyên:
+Manual cleanup is not enough for hosts with many pipelines or services. Define retention by resource type:
 
-| Loại tài nguyên | Chính sách có thể áp dụng | Điều kiện trước khi xóa |
+| Resource Type | Applicable Policy | Pre-Deletion Condition |
 |---|---|---|
-| Container smoke test đã pass | Xóa ngay sau khi lưu report | Test hoàn tất, log cần thiết đã lưu |
-| Container thất bại | Giữ ngắn hạn theo thời gian điều tra | Đã có log/metadata và ticket nếu cần |
-| Container release cũ | Giữ tới hết cửa sổ rollback | Phiên bản mới ổn định và rollback đã được xác minh |
-| Candidate image | Giữ theo số ngày hoặc số build | Không còn job đang tham chiếu |
-| Release image | Giữ theo chính sách phát hành | Digest có thể pull và retention đáp ứng RTO |
-| Dangling image | Dọn định kỳ | Không cần cho cache/debug và không bị build đang chạy dùng |
-| Volume test | Xóa sau job nếu sở hữu riêng | Không có dữ liệu cần giữ |
-| Volume production | Theo backup/retention riêng | Có restore point và phê duyệt |
+| Passed smoke test container | Delete immediately after saving report | Tests finished, needed logs saved |
+| Failed container | Keep short-term for investigation period | Logs/metadata collected and ticket filed if needed |
+| Old release container | Keep until end of rollback window | New version stable and rollback verified |
+| Candidate image | Keep by days or build count | No job still referencing it |
+| Release image | Keep per release policy | Digest pullable and retention satisfies RTO |
+| Dangling image | Clean up periodically | Not needed for cache/debugging and not used by running builds |
+| Test volume | Delete after job if dedicated | No data to retain |
+| Production volume | Per dedicated backup/retention | Restore point and approval exist |
 
-Các giá trị retention cụ thể phải theo mục tiêu vận hành, dung lượng, tần suất phát hành, chi phí registry và RTO/RPO. Không chọn số ngày chỉ dựa trên dung lượng hiện tại.
+Specific retention values must reflect operational targets, disk space, release frequency, registry costs, and RTO/RPO. Do not choose retention days based solely on current free space.
 
-### Gắn label để quản lý vòng đời
+### Applying Labels to Manage Lifecycles
 
-Khi tạo container, có thể gắn nhãn:
+When creating containers, apply labels:
 
 ~~~bash
 docker run -d \
@@ -556,55 +556,55 @@ docker run -d \
   nginx:alpine
 ~~~
 
-Labels hỗ trợ kiểm kê và filter. Chỉ tự động xóa tài nguyên có nhãn được quản lý bởi pipeline, và phải bảo đảm nhãn cleanup không thể được gắn nhầm vào workload cần giữ.
+Labels support inventorying and filtering. Automatically delete only resources carrying pipeline-managed labels, and ensure cleanup labels cannot be accidentally applied to workloads that must be preserved.
 
-Với image, có thể dùng tag convention và metadata build để phân biệt candidate, release và debug. Tag chỉ là nhãn tham chiếu; chính sách retention vẫn phải đối chiếu digest và release records.
+For images, use tag conventions and build metadata to distinguish candidates, releases, and debug images. Tags are just reference labels; retention policies must still cross-check digests and release records.
 
-## 18. Cleanup tự động trong CI/CD
+## 18. Automated Cleanup in CI/CD
 
-CI runner thường tạo container và image tạm. Một job có thể dọn tài nguyên của chính nó ở cuối pipeline:
+CI runners frequently create temporary containers and images. A job can clean up its own resources at the end of a pipeline:
 
 ~~~bash
 docker rm -f smoke-api-4821 2>/dev/null || true
 docker network rm smoke-net-4821 2>/dev/null || true
 ~~~
 
-Đây là ví dụ cleanup theo tên riêng của job. Nếu cần dọn image candidate, chỉ xóa tag hoặc image ID mà job vừa tạo sau khi report đã lưu và artifact không cần giữ local.
+This illustrates cleanup using job-specific names. If cleaning up candidate images, delete only tags or image IDs created by that job after reports are saved and local artifacts are no longer needed.
 
-Không nên để mỗi job chạy lệnh prune toàn host khi runner được chia sẻ. Một job có thể xóa container/image của job khác đang chạy hoặc xóa cache mà job khác cần.
+Do not let every job run host-wide prune commands on shared runners. One job could delete containers/images belonging to another running job or clear cache another job needs.
 
-Mô hình an toàn hơn:
+A safer model:
 
-1. Mỗi job dùng tên, label, network và project riêng.
-2. Job chỉ xóa tài nguyên do chính nó tạo.
-3. Tài nguyên lỗi được giữ trong thời gian điều tra có giới hạn.
-4. Một maintenance task riêng kiểm kê tài nguyên mồ côi.
-5. Maintenance task chỉ prune theo label/age đã được duyệt.
-6. Ghi log danh sách ID và dung lượng trước/sau.
+1. Each job uses its own name, labels, network, and project.
+2. Jobs delete only resources they created.
+3. Failed resources are kept for a bounded investigation window.
+4. A separate maintenance task inventories orphan resources.
+5. The maintenance task prunes only by approved labels/age.
+6. Log deleted IDs and before/after disk usage.
 
-Với runner dùng một daemon dùng chung, cleanup phải phối hợp với trạng thái job đang chạy và không được suy luận ownership chỉ từ tuổi tài nguyên.
+With runners sharing a single daemon, cleanup must coordinate with running job states and never infer ownership solely from resource age.
 
-## 19. Kịch bản cleanup có kiểm soát
+## 19. Controlled Cleanup Scenario
 
-Một quy trình mẫu cho host phát triển hoặc CI runner:
+A sample workflow for a development host or CI runner:
 
-### Bước 1: Xem dung lượng
+### Step 1: Check Space Usage
 
 ~~~bash
 docker system df -v
 ~~~
 
-Ghi lại dung lượng trước khi dọn.
+Record space usage before cleanup.
 
-### Bước 2: Liệt kê container dừng
+### Step 2: List Stopped Containers
 
 ~~~bash
 docker ps -a --filter status=exited
 ~~~
 
-Đối chiếu từng container với project, owner, log và nhu cầu khôi phục.
+Cross-reference each container with project, owner, logs, and recovery needs.
 
-### Bước 3: Lưu bằng chứng cần thiết
+### Step 3: Save Necessary Evidence
 
 ~~~bash
 docker logs --timestamps old-test-api
@@ -612,159 +612,158 @@ docker inspect old-test-api > old-test-api.inspect.json
 docker diff old-test-api
 ~~~
 
-Lưu file inspect ở nơi phù hợp, kiểm soát quyền truy cập và loại bỏ thông tin nhạy cảm nếu cần chia sẻ.
+Store inspect files in a secure location, control access permissions, and strip sensitive info if sharing.
 
-### Bước 4: Xóa container đã duyệt
+### Step 4: Delete Approved Containers
 
 ~~~bash
 docker rm old-test-api
 ~~~
 
-### Bước 5: Kiểm tra image sau khi container được xóa
+### Step 5: Check Images After Container Deletion
 
 ~~~bash
 docker image ls --digests
 docker image prune
 ~~~
 
-Chỉ mở rộng sang image prune -a sau khi đối chiếu retention và rollback.
+Expand to `image prune -a` only after checking retention and rollback.
 
-### Bước 6: Kiểm tra volume riêng
+### Step 6: Inspect Volumes Separately
 
 ~~~bash
 docker volume ls
 docker system df -v
 ~~~
 
-Không xóa volume nếu chưa xác minh backup/restore và chủ sở hữu.
+Do not delete volumes without verifying backup/restore and ownership.
 
-### Bước 7: Đo lại dung lượng và ghi nhận
+### Step 7: Re-Measure Space and Record
 
 ~~~bash
 docker system df -v
 ~~~
 
-Lưu thời điểm, host/context, lệnh đã chạy, ID tài nguyên bị xóa, dung lượng trước/sau và người hoặc job thực hiện.
+Save timestamp, host/context, commands executed, deleted resource IDs, before/after space, and the operator or job that executed them.
 
-## 20. Những điều kiện cần dừng cleanup
+## 20. Conditions to Halt Cleanup
 
-Không tiếp tục xóa nếu gặp một trong các tình huống:
+Do not proceed with deletion if you encounter any of these situations:
 
-- Không xác định được container thuộc project hoặc owner nào.
-- Container exited gần đây sau một incident chưa điều tra xong.
-- Writable layer có dữ liệu chưa được sao lưu.
-- Volume có dữ liệu không rõ chủ sở hữu.
-- Image là bản duy nhất có thể dùng cho rollback.
-- Registry chưa xác minh giữ digest hoặc môi trường không có quyền pull.
-- Deployment mới chưa ổn định hoặc rollback window chưa kết thúc.
-- Có job đang chạy tham chiếu tài nguyên sắp xóa.
-- Context đang trỏ tới daemon khác với host dự kiến.
-- Filter prune rộng hơn phạm vi đã được duyệt.
+- Cannot determine which project or owner a container belongs to.
+- Container recently exited after an incident still under investigation.
+- Writable layer holds unbacked-up data.
+- Volume contains data with an unknown owner.
+- Image is the sole copy available for rollback.
+- Registry digest retention or pull permissions have not been verified.
+- New deployment is not yet stable or the rollback window has not closed.
+- A running job references a resource slated for deletion.
+- Context points to a daemon other than the intended host.
+- Prune filter is broader than the approved scope.
 
-Khi có bất định, giữ tài nguyên và chuyển thông tin cho người sở hữu service hoặc quy trình release. Dung lượng có thể được thu hồi sau; dữ liệu hoặc artifact bị xóa không có bản sao có thể không phục hồi được.
+When uncertain, keep the resource and escalate to the service owner or release workflow. Disk space can always be reclaimed later; deleted data or artifacts with no copy may be unrecoverable.
 
-## 21. Bảng lỗi và hướng xử lý
+## 21. Troubleshooting Table
 
-| Biểu hiện | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| docker rm báo container đang chạy | Container chưa dừng | Kiểm tra owner và workload; dừng có kiểm soát |
-| Container exited nhưng không xóa được | Sai ID, quyền hoặc daemon context | Kiểm tra context, inspect và quyền |
-| Image prune không xóa image mong muốn | Image còn được container tham chiếu hoặc chưa dangling | Kiểm tra container references và phạm vi -a |
-| Disk không giảm nhiều sau prune | Layer dùng chung, volume hoặc build cache còn lớn | Xem docker system df -v |
-| Volume không hiện trong prune dự kiến | Volume còn được tham chiếu hoặc filter không phù hợp | Inspect mount và volume riêng |
-| Rollback thất bại sau cleanup | Digest/tag không còn trong registry hoặc thiếu quyền | Xác minh retention, pull theo digest và access |
-| Dọn nhầm tài nguyên project khác | Dùng context/project/filter quá rộng | Dừng cleanup, kiểm tra audit và restore |
-| Rootless Podman không thấy image | Đang dùng user/store khác | Kiểm tra user và Podman storage context |
-| Compose down xóa dữ liệu ngoài dự kiến | Dùng --volumes hoặc project name sai | Kiểm tra Compose config và volume mapping |
-| Tài nguyên thử nghiệm liên tục tái xuất hiện | Pipeline tạo tài nguyên nhưng cleanup không chạy | Kiểm tra job failure và orphan cleanup |
+| `docker rm` says container is running | Container not stopped | Check owner and workload; stop in a controlled manner |
+| Exited container cannot be deleted | Wrong ID, permissions, or daemon context | Check context, inspect, and permissions |
+| Image prune does not delete expected image | Image still referenced by container or not dangling | Check container references and `-a` scope |
+| Disk usage drops very little after prune | Shared layers, volumes, or build cache remain large | View `docker system df -v` |
+| Volume does not appear in expected prune | Volume still referenced or filter mismatch | Inspect mounts and volume separately |
+| Rollback fails after cleanup | Digest/tag gone from registry or missing permissions | Verify retention, pull by digest, and access |
+| Accidentally cleaned up another project's resources | Context/project/filter too broad | Stop cleanup, check audit logs, and restore |
+| Rootless Podman does not see images | Using different user/store | Check user and Podman storage context |
+| `compose down` deletes unexpected data | Used `--volumes` or wrong project name | Check Compose config and volume mappings |
+| Test resources keep reappearing | Pipelines create resources without running cleanup | Check job failures and orphan cleanup |
 
-## 22. Checklist trước khi xóa container đã dừng
+## 22. Checklist Before Deleting Stopped Containers
 
-- [ ] Xác định đúng Docker context/daemon host.
-- [ ] Ghi lại container ID, tên, image, owner và project.
-- [ ] Kiểm tra thời điểm dừng và exit code.
-- [ ] Đọc log nếu container kết thúc bất thường.
-- [ ] Inspect restart policy, labels, environment và mounts.
-- [ ] Kiểm tra writable layer bằng docker diff khi cần.
-- [ ] Xác minh không còn nhu cầu điều tra hoặc rollback từ container.
-- [ ] Backup/copy dữ liệu cần giữ trước khi xóa.
-- [ ] Kiểm tra volume có được dùng chung hoặc cần restore không.
-- [ ] Xóa theo ID cụ thể hoặc filter hẹp đã được duyệt.
-- [ ] Ghi nhận kết quả và xác minh container đã biến mất.
+- [ ] Confirmed the right Docker context/daemon host.
+- [ ] Recorded container ID, name, image, owner, and project.
+- [ ] Checked stop time and exit code.
+- [ ] Read logs if the container terminated abnormally.
+- [ ] Inspected restart policy, labels, environment, and mounts.
+- [ ] Inspected writable layer with `docker diff` when needed.
+- [ ] Verified there is no remaining investigation or rollback need from the container.
+- [ ] Backed up/copied data that must be kept before deleting.
+- [ ] Checked whether volumes are shared or needed for restoration.
+- [ ] Deleted by specific ID or approved narrow filter.
+- [ ] Recorded results and verified container disappearance.
 
-## 23. Checklist trước khi xóa image cũ
+## 23. Checklist Before Deleting Old Images
 
-- [ ] Xác định repository, tag, image ID và digest.
-- [ ] Kiểm tra container đang chạy hoặc đã dừng có tham chiếu image.
-- [ ] Xác định image có thuộc release/rollback window không.
-- [ ] Xác minh registry còn giữ đúng digest.
-- [ ] Kiểm tra tài khoản triển khai có quyền pull.
-- [ ] Xác minh signature/provenance nếu quy trình yêu cầu.
-- [ ] Đối chiếu retention và RTO của service.
-- [ ] Kiểm tra có job build/deploy đang sử dụng image không.
-- [ ] Bắt đầu bằng dangling image prune nếu phù hợp.
-- [ ] Chỉ dùng image prune -a khi đã duyệt phạm vi unused image.
-- [ ] Ghi lại digest và dung lượng trước/sau cleanup.
+- [ ] Identified repository, tag, image ID, and digest.
+- [ ] Checked whether running or stopped containers reference the image.
+- [ ] Determined whether the image falls within a release/rollback window.
+- [ ] Verified the registry still retains the exact digest.
+- [ ] Checked that the deployment account can pull it.
+- [ ] Verified signatures/provenance if required by workflow.
+- [ ] Cross-checked service retention and RTO.
+- [ ] Checked whether any build/deploy job is using the image.
+- [ ] Started with dangling image prune if appropriate.
+- [ ] Used `image prune -a` only after approving unused image scope.
+- [ ] Recorded digests and before/after cleanup disk usage.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Container exited có thể xóa ngay
+### Exited containers can be deleted immediately
 
-Container dừng có thể còn log, metadata hoặc dữ liệu trong writable layer. Cần xác minh nhu cầu điều tra và khôi phục trước.
+Stopped containers may still hold logs, metadata, or data in the writable layer. Verify investigative and recovery needs first.
 
-### Xóa container sẽ xóa toàn bộ volume
+### Deleting a container deletes all volumes
 
-Container writable layer và volume có vòng đời khác nhau. Volume thường tồn tại riêng, nhưng các tùy chọn xóa có thể thay đổi hành vi. Inspect mount trước khi thao tác.
+Container writable layers and volumes have different lifecycles. Volumes usually persist independently, though deletion options can change behavior. Inspect mounts before acting.
 
-### Image không có tag là image không cần thiết
+### Untagged images are unnecessary images
 
-Dangling image có thể còn giá trị cho điều tra hoặc cache. Kiểm tra retention và nhu cầu build trước khi prune.
+Dangling images may still be valuable for investigation or cache. Check retention and build needs before pruning.
 
-### Image không được container tham chiếu thì chắc chắn có thể xóa
+### Unreferenced images can definitely be deleted
 
-Image có thể là artifact duy nhất để rollback hoặc phục hồi offline. Xác minh digest và khả năng pull lại trước.
+An image may be the sole artifact for rollback or offline recovery. Verify digests and re-pull capability first.
 
-### docker image prune và docker image prune -a giống nhau
+### `docker image prune` and `docker image prune -a` are the same
 
-Lệnh mặc định chủ yếu nhắm dangling image; -a mở rộng tới image không được container tham chiếu. Phạm vi khác nhau đáng kể.
+The default command mainly targets dangling images; `-a` expands to unreferenced images. The scopes differ significantly.
 
-### docker system prune chỉ xóa image
+### `docker system prune` only deletes images
 
-Lệnh tổng hợp có thể xóa container dừng, network không dùng, dangling image và build cache; tùy chọn bổ sung mở rộng phạm vi. Đọc help và kiểm kê trước.
+The combined command can delete stopped containers, unused networks, dangling images, and build cache; extra flags widen scope further. Read help and inventory first.
 
-### docker system prune --volumes luôn an toàn
+### `docker system prune --volumes` is always safe
 
-Volume có thể chứa dữ liệu duy nhất. Chỉ xóa sau khi xác định chủ sở hữu và xác minh backup/restore.
+Volumes may hold unique data. Delete only after identifying the owner and verifying backup/restore.
 
-### Tag đủ để bảo đảm rollback
+### A tag is enough to guarantee rollback
 
-Tag có thể được di chuyển hoặc xóa. Lưu digest của artifact và kiểm tra registry retention.
+Tags can move or be deleted. Save artifact digests and verify registry retention.
 
-### Dùng prune toàn host trong mỗi CI job
+### Running host-wide prune in every CI job
 
-Runner chia sẻ daemon có thể chứa tài nguyên của job khác. Job nên dọn tài nguyên có ownership riêng; maintenance task mới xử lý orphan theo policy.
+Runners sharing a daemon may contain resources from other jobs. Jobs should clean up only resources they own; a separate maintenance task handles orphans per policy.
 
-### docker export là backup đầy đủ của container
+### `docker export` is a full container backup
 
-Export không bao gồm nội dung mounted volumes và không đảm bảo tính nhất quán của database. Dùng backup phù hợp với loại dữ liệu.
+Export excludes mounted volume contents and does not guarantee database consistency. Use backups suited to the data type.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Container, image và volume khác nhau như thế nào về vòng đời và dữ liệu?
-2. Vì sao container exited vẫn có thể cần giữ?
-3. Writable layer bị ảnh hưởng thế nào khi xóa container?
-4. Cần dùng inspect và diff để xác minh điều gì trước cleanup?
-5. Vì sao docker export không phải backup đầy đủ khi container dùng volume?
-6. Image ID, tag và digest khác nhau ra sao trong quy trình rollback?
-7. docker container prune xóa nhóm tài nguyên nào?
-8. docker image prune mặc định khác docker image prune -a ở điểm nào?
-9. Vì sao cần xem docker system df -v trước và sau cleanup?
-10. Những rủi ro nào xuất hiện khi dùng docker system prune --volumes?
-11. Làm thế nào dùng label và filter để giới hạn cleanup?
-12. Vì sao không nên chạy prune toàn host từ mọi CI job?
-13. Khi dùng Podman rootless, cần kiểm tra store và user nào?
-14. Trước khi xóa image cũ, cần xác minh điều gì ở registry?
-15. Hãy thiết kế quy trình cleanup container và image có bước backup, kiểm tra rollback, phê duyệt, thực thi và audit.
+1. How do containers, images, and volumes differ in lifecycle and data?
+2. Why might an exited container still need to be retained?
+3. How is the writable layer affected when a container is deleted?
+4. What should `inspect` and `diff` verify before cleanup?
+5. Why is `docker export` not a complete backup when a container uses volumes?
+6. How do image ID, tag, and digest differ in a rollback workflow?
+7. Which resource groups does `docker container prune` delete?
+8. How does default `docker image prune` differ from `docker image prune -a`?
+9. Why view `docker system df -v` before and after cleanup?
+10. What risks arise when using `docker system prune --volumes`?
+11. How can labels and filters constrain cleanup?
+12. Why should host-wide prune not run from every CI job?
+13. When using rootless Podman, which store and user must be checked?
+14. Before deleting an old image, what must be verified on the registry?
+15. Design a container and image cleanup workflow with backup, rollback verification, approval, execution, and audit steps.
 
-Khi kiểm kê đúng container, image và volume, xác minh nguồn khôi phục rồi mới dọn theo phạm vi hẹp, người vận hành có thể kiểm soát dung lượng host mà vẫn duy trì khả năng điều tra và rollback ứng dụng.
-
+By properly inventorying containers, images, and volumes, verifying recovery sources, and cleaning within a narrow scope, operators can control host disk usage while preserving application investigation and rollback capability.

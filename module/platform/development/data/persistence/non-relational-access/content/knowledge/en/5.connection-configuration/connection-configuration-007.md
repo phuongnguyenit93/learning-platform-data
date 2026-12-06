@@ -1,87 +1,87 @@
-# Mã hóa đường truyền, xác minh chứng chỉ và cấu hình TLS
+# Transport Encryption, Certificate Verification, and TLS Configuration
 
-## 1. Vì sao TLS thuộc thiết kế truy cập dữ liệu NoSQL?
+## 1. Why Does TLS Belong in NoSQL Data Access Design?
 
-Ứng dụng Java thường truyền dữ liệu và thông tin xác thực qua mạng khi làm việc với MongoDB, Redis, Cassandra hoặc Neo4j. Kể cả khi database chỉ nhận kết nối từ mạng nội bộ, đường truyền có thể đi qua nhiều máy, node, proxy, load balancer hoặc vùng triển khai. Nếu không bảo vệ kết nối, một bên có khả năng quan sát hoặc can thiệp vào đường truyền có thể đọc thông tin nhạy cảm, sửa lệnh hoặc giả danh máy chủ.
+Java applications routinely transmit data and credentials over the network when interacting with MongoDB, Redis, Cassandra, or Neo4j. Even when a database accepts connections only from an internal network, traffic can traverse multiple hosts, nodes, proxies, load balancers, or deployment zones. Without transport protection, a party able to observe or intercept the network path can read sensitive payloads, tamper with commands, or impersonate the server.
 
-**Transport Layer Security (TLS)** là cơ chế bảo vệ kênh truyền. Trong chương **Kết nối và cấu hình** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, TLS là một phần của thiết kế driver và vòng đời kết nối: cấu hình client đúng, tin cậy đúng chứng chỉ, phát hiện lỗi, vận hành an toàn khi chứng chỉ thay đổi. Cấu hình TLS phải phù hợp với yêu cầu truy cập và kiến trúc của từng kho **document (MongoDB), key–value (Redis), wide-column (Cassandra), graph (Neo4j)**, đồng thời bảo đảm các yêu cầu về độ trễ, nhất quán, giao dịch và khả năng chịu lỗi.
+**Transport Layer Security (TLS)** protects the communication channel. In the **Connection and Configuration** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, TLS is part of driver design and connection lifecycle: configuring clients properly, trusting the right certificates, detecting errors, and operating safely when certificates rotate. TLS configuration must align with the access requirements and architecture of each **document (MongoDB), key–value (Redis), wide-column (Cassandra), and graph (Neo4j)** store while meeting latency, consistency, transaction, and fault-tolerance requirements.
 
-Sau bài học, bạn cần giải thích được:
+After this lesson, you should be able to explain:
 
-- TLS bảo vệ điều gì và **không** thay thế được điều gì.
-- Vì sao bật mã hóa nhưng **bỏ qua xác minh chứng chỉ hoặc hostname** vẫn nguy hiểm.
-- Vai trò của **CA, certificate chain, SAN, truststore, keystore, SSLContext và mTLS** trong ứng dụng Java.
-- Cách cấu hình kết nối TLS cho bốn kho NoSQL và cách tránh làm lộ secret.
-- Cách kiểm tra trước khi triển khai, xoay vòng chứng chỉ và xử lý lỗi handshake khi ứng dụng đang chạy.
+- What TLS protects and what it **does not** replace.
+- Why enabling encryption while **skipping certificate or hostname verification** remains dangerous.
+- The roles of **CA, certificate chain, SAN, truststore, keystore, SSLContext, and mTLS** in Java applications.
+- How to configure TLS connections for the four NoSQL stores and avoid leaking secrets.
+- How to test prior to deployment, rotate certificates, and handle handshake errors while the application is running.
 
-## 2. Ba thuộc tính bảo vệ của TLS
+## 2. Three Security Properties of TLS
 
-| Thuộc tính | TLS cung cấp gì? | Ví dụ trong truy cập NoSQL |
+| Property | What TLS Provides | Example in NoSQL Access |
 |---|---|---|
-| **Bí mật (confidentiality)** | Mã hóa dữ liệu ứng dụng truyền qua phiên TLS | Giảm nguy cơ lộ payload truy vấn, tài khoản và kết quả đọc |
-| **Toàn vẹn (integrity)** | Phát hiện việc sửa đổi dữ liệu trong khi truyền | Giảm nguy cơ kẻ trung gian thay đổi lệnh cập nhật |
-| **Xác thực đầu bên kia (authentication)** | Client kiểm tra chứng chỉ của server, theo chính sách tin cậy và tên kết nối | Ngăn ứng dụng gửi truy vấn tới một máy chủ giả mạo |
+| **Confidentiality** | Encrypts application data sent across the TLS session | Reduces risk of exposing query payloads, accounts, and read results |
+| **Integrity** | Detects modification of data in transit | Reduces risk of an intermediary altering update commands |
+| **Peer authentication** | Client verifies the server's certificate against trust policy and target name | Prevents the application from sending queries to an impostor server |
 
-**TLS không thay thế** xác thực tài khoản database, phân quyền collection/key/table/graph, mã hóa dữ liệu khi lưu trên đĩa, bảo vệ dữ liệu trong log hoặc kiểm tra đầu vào. Một kết nối TLS tới **đúng server** vẫn có thể thực hiện lệnh không được phép nếu thông tin xác thực hoặc phân quyền bị cấu hình sai.
+**TLS does not replace** database account authentication, authorization on collections/keys/tables/graphs, encryption at rest on disk, log redaction, or input validation. A TLS connection to the **right server** can still execute unauthorized commands if credentials or permissions are misconfigured.
 
-**TLS một chiều** thường nghĩa là server trình chứng chỉ, client xác minh server. **Mutual TLS (mTLS)** yêu cầu thêm client trình chứng chỉ để server xác minh danh tính client. mTLS và mật khẩu/token/role có thể cùng tồn tại; không mặc định rằng bật mTLS đã cấp quyền đọc/ghi dữ liệu.
+**One-way TLS** typically means the server presents a certificate and the client verifies the server. **Mutual TLS (mTLS)** additionally requires the client to present a certificate so the server verifies the client's identity. mTLS and passwords/tokens/roles can coexist; never assume enabling mTLS alone grants data read/write permissions.
 
-### 2.1. TLS bảo vệ từng đoạn đường truyền
+### 2.1. TLS Protects Each Network Segment Individually
 
 ~~~mermaid
 flowchart LR
-    A["Java Application"] -- "TLS đoạn 1" --> B["Proxy / Load Balancer"]
-    B -- "TLS đoạn 2 hoặc kết nối riêng" --> C["NoSQL Database"]
-    C -- "Replication / cluster traffic" --> D["Database node khác"]
+    A["Java Application"] -- "TLS segment 1" --> B["Proxy / Load Balancer"]
+    B -- "TLS segment 2 or private connection" --> C["NoSQL Database"]
+    C -- "Replication / cluster traffic" --> D["Another database node"]
 ~~~
 
-Nếu proxy **kết thúc TLS** rồi kết nối plaintext tới database, đoạn từ proxy tới database không được TLS của đoạn đầu bảo vệ. Nếu database giao tiếp giữa các node bằng một kênh riêng, cần xem **cấu hình mã hóa giữa node**, không suy ra từ TLS giữa Java và database.
+If a proxy **terminates TLS** and then connects in plaintext to the database, the hop from proxy to database is not protected by the first segment's TLS. If database nodes communicate over a separate channel, inspect **inter-node encryption settings** rather than inferring them from TLS between Java and the database.
 
-Một thiết kế có thể mã hóa từng đoạn qua proxy; phải xác định ai nắm private key, nơi kết thúc TLS và cách xác thực đúng endpoint ở mỗi đoạn. Tránh dùng cách diễn đạt “toàn bộ dữ liệu được mã hóa trên mạng” khi chỉ một đoạn được mã hóa.
+A design may encrypt each segment through a proxy; identify who holds private keys, where TLS terminates, and how each segment verifies the right endpoint. Avoid phrasing like "all data is encrypted on the network" when only one segment is encrypted.
 
-## 3. TLS handshake và chuỗi tin cậy
+## 3. TLS Handshake and Chain of Trust
 
-Ở mức khái niệm, kết nối TLS một chiều gồm các bước:
+Conceptually, a one-way TLS connection follows these steps:
 
 ~~~mermaid
 sequenceDiagram
     participant App as Java Driver
     participant DB as Database / TLS Endpoint
-    App->>DB: ClientHello: phiên bản TLS và thuật toán hỗ trợ, SNI
-    DB-->>App: ServerHello + certificate chain + dữ liệu bắt tay
-    Note over App: Kiểm tra chain, CA, hiệu lực và hostname
-    App->>DB: Hoàn tất xác thực/bắt tay mật mã
-    DB-->>App: Hoàn tất phiên TLS
-    App->>DB: Lệnh database được bảo vệ bởi TLS
-    DB-->>App: Kết quả được bảo vệ bởi TLS
+    App->>DB: ClientHello: TLS version, supported ciphers, SNI
+    DB-->>App: ServerHello + certificate chain + handshake data
+    Note over App: Verify chain, CA, validity, and hostname
+    App->>DB: Complete cryptographic verification/handshake
+    DB-->>App: Complete TLS session
+    App->>DB: Database commands protected by TLS
+    DB-->>App: Results protected by TLS
 ~~~
 
-Sơ đồ đơn giản hóa trình tự TLS 1.2/1.3. Với **mTLS**, server còn yêu cầu chứng chỉ client trong quá trình bắt tay và xác minh chúng. Các bước mã hóa và xác thực cụ thể phụ thuộc phiên bản TLS và cipher suite được thương lượng.
+This diagram simplifies the TLS 1.2/1.3 sequence. With **mTLS**, the server also requests a client certificate during the handshake and verifies it. Exact cryptographic and verification steps depend on the negotiated TLS version and cipher suite.
 
-Để client tin đúng server, hai nhóm điều kiện cần được đáp ứng:
+For the client to trust the right server, two conditions must be met:
 
-1. **Tin cậy chứng chỉ:** certificate chain hợp lệ dẫn đến một CA được client tin cậy (hoặc một cơ chế trust policy tương đương), chữ ký hợp lệ, chứng chỉ còn hiệu lực và phù hợp mục đích sử dụng.
-2. **Tên đích khớp chứng chỉ:** địa chỉ hostname mà client định kết nối phù hợp với danh tính khai báo trong **Subject Alternative Name (SAN)** của chứng chỉ. Kiểm tra này phải được thực hiện bởi TLS stack/driver hoặc cấu hình tương ứng.
+1. **Certificate trust:** a valid certificate chain leading to a client-trusted CA (or equivalent trust policy), valid signatures, within validity period, and valid for the intended key usage.
+2. **Target name matches certificate:** the hostname the client connects to matches an identity declared in the certificate's **Subject Alternative Name (SAN)**. This check must be performed by the TLS stack/driver or its corresponding configuration.
 
-Chỉ có điều kiện 1 chưa đủ. Một chứng chỉ được cấp hợp lệ cho `db-other.example.internal` không nên được dùng để chứng minh danh tính `orders-db.example.internal`.
+Condition 1 alone is insufficient. A valid certificate issued to `db-other.example.internal` must not be accepted as proof of identity for `orders-db.example.internal`.
 
-### 3.1. Phân biệt CA, server certificate và private key
+### 3.1. Distinguishing CA, Server Certificate, and Private Key
 
-| Thành phần | Chức năng | Nơi đặt thông thường |
+| Component | Function | Typical Location |
 |---|---|---|
-| **Root CA certificate** | Điểm bắt đầu chuỗi tin cậy của client | Truststore của ứng dụng hoặc kho CA hệ điều hành/JVM |
-| **Intermediate CA certificate** | Ký chứng chỉ ở tầng dưới | Được server cung cấp trong chain hoặc có sẵn trong trust configuration |
-| **Server certificate** | Khai báo danh tính TLS endpoint, có SAN | Server/proxy phía database |
-| **Server private key** | Chứng minh quyền sở hữu khóa tương ứng với server certificate | Lưu bảo mật tại server/proxy, không sao chép vào Java client |
-| **Client certificate + private key** | Danh tính mà client trình khi server yêu cầu mTLS | Keystore/secret volume của ứng dụng Java |
+| **Root CA certificate** | Trust anchor starting the client's chain of trust | Application truststore or OS/JVM CA store |
+| **Intermediate CA certificate** | Signs lower-tier certificates | Provided by the server in the chain or present in trust configuration |
+| **Server certificate** | Declares the TLS endpoint's identity, including SANs | Database server/proxy |
+| **Server private key** | Proves possession of the key matching the server certificate | Stored securely on server/proxy, never copied to the Java client |
+| **Client certificate + private key** | Identity presented by the client when server requires mTLS | Java application's keystore/secret volume |
 
-**Truststore** trả lời “Java tin các chứng chỉ được ký bởi ai?”. **Keystore** chứa khóa/chứng chỉ mà phía Java có thể dùng để **trình danh tính của chính mình**, nếu có mTLS. Cả hai có thể lưu dưới định dạng **PKCS#12** (ví dụ `.p12`, `.pfx`), nhưng có nhiệm vụ khác nhau.
+A **truststore** answers "who does Java trust to sign certificates?". A **keystore** holds keys/certificates Java uses to **present its own identity** when mTLS is used. Both can be stored in **PKCS#12** format (e.g., `.p12`, `.pfx`), yet serve different purposes.
 
-Một truststore có mật khẩu bảo vệ file **không giống** bí mật khóa riêng. Chứng chỉ CA công khai có thể chia sẻ, còn **private key** và mật khẩu keystore cần bảo vệ nghiêm ngặt.
+A password protecting a truststore file is **not the same** as a private key secret. Public CA certificates can be distributed, whereas **private keys** and keystore passwords must be strictly protected.
 
-### 3.2. Tên kết nối, SAN và SNI
+### 3.2. Connection Names, SAN, and SNI
 
-Ví dụ chứng chỉ database có:
+Suppose a database certificate contains:
 
 ~~~text
 DNS SAN:
@@ -90,45 +90,45 @@ DNS SAN:
   mongo-router.db.example.internal
 ~~~
 
-Nếu Java gọi `mongodb://mongo-router.db.example.internal:27017/?tls=true`, server TLS ở endpoint tương ứng phải trình một chứng chỉ hợp lệ cho tên đó. Khi driver chuyển sang một node khác hoặc nhận danh sách các node từ cluster, mỗi endpoint mà driver kết nối cũng cần được xác minh theo tên **thực tế được sử dụng**.
+If Java connects to `mongodb://mongo-router.db.example.internal:27017/?tls=true`, the TLS endpoint must present a certificate valid for that name. When the driver connects to another node or receives a node list from the cluster, every endpoint the driver connects to must also verify against the **actual name used**.
 
-**SNI (Server Name Indication)** cho server/proxy biết tên mà client muốn kết nối để chọn chứng chỉ thích hợp. SNI không thay thế hostname verification. Kết nối trực tiếp bằng địa chỉ IP thường yêu cầu chứng chỉ chứa **IP SAN** thích hợp; nếu chứng chỉ chỉ có DNS SAN thì đổi IP sang DNS đúng tên là hướng xử lý thường gặp.
+**SNI (Server Name Indication)** tells the server/proxy which hostname the client intends to reach so it can select the right certificate. SNI does not replace hostname verification. Connecting directly by IP address typically requires an **IP SAN** in the certificate; if the certificate only carries DNS SANs, switching from IP to the matching DNS hostname is the standard fix.
 
-**Không tắt kiểm tra hostname để chữa lỗi SAN.** Cách đúng là sửa tên kết nối, tên được cấp phát hoặc chứng chỉ của endpoint.
+**Never disable hostname verification to work around SAN errors.** The right fix is correcting the connection name, provisioned DNS name, or endpoint certificate.
 
-### 3.3. Hiệu lực, mục đích và thu hồi
+### 3.3. Validity, Usage, and Revocation
 
-Ngoài CA và SAN, xác minh chứng chỉ còn liên quan đến:
+Beyond CA and SAN, certificate verification also involves:
 
-- Khoảng thời gian hiệu lực `notBefore`/`notAfter`.
-- Chữ ký, thuật toán và độ mạnh khóa được chính sách Java/TLS cho phép.
-- `Extended Key Usage` và các ràng buộc về vai trò server/client khi áp dụng.
-- Chính sách **CRL/OCSP** hoặc cơ chế thu hồi khác, nếu tổ chức yêu cầu.
+- Validity window `notBefore`/`notAfter`.
+- Signatures, algorithms, and key strengths permitted by Java/TLS policy.
+- `Extended Key Usage` and server/client role constraints where applicable.
+- **CRL/OCSP** policies or other revocation checks if required by the organization.
 
-Không giả định mọi Java driver đều **tự kiểm tra tình trạng thu hồi trực tuyến** theo một cách giống nhau. Nếu hệ thống yêu cầu CRL/OCSP, phải xác nhận cấu hình thực của JVM, trust manager, nhà cung cấp TLS và đường mạng cần thiết. Đồng hồ hệ thống sai cũng có thể khiến chứng chỉ hợp lệ bị báo chưa có hiệu lực hoặc hết hạn.
+Do not assume every Java driver **automatically performs online revocation checks** identically. If CRL/OCSP is required, verify the actual JVM, trust manager, TLS provider, and network path configuration. Skewed system clocks can also cause valid certificates to appear not-yet-valid or expired.
 
-## 4. JVM xác minh chứng chỉ như thế nào?
+## 4. How Does the JVM Verify Certificates?
 
-Trong Java, TLS thường đi qua **JSSE**: `SSLContext`, `TrustManager`, `KeyManager` và các lớp liên quan.
+In Java, TLS typically runs through **JSSE**: `SSLContext`, `TrustManager`, `KeyManager`, and related classes.
 
-- **TrustManager** quyết định chuỗi chứng chỉ có đáng tin hay không.
-- **KeyManager** chọn chứng chỉ/khóa riêng của ứng dụng khi cần mTLS.
-- **SSLContext** chứa cấu hình bảo mật dùng cho một kết nối hoặc client.
-- **Driver** phải dùng `SSLContext` đó và bật **hostname verification** phù hợp với endpoint.
+- **TrustManager** decides whether a certificate chain is trusted.
+- **KeyManager** selects the application's certificate/private key when mTLS is needed.
+- **SSLContext** encapsulates security settings for a connection or client.
+- **Driver** must use that `SSLContext` and keep **hostname verification** enabled for the endpoint.
 
-Một **SSLContext có TrustManager đúng không tự chứng minh hostname verification đã bật**. Với những client dựa trên `SSLSocket`/`SSLEngine`, driver còn phải đặt thuật toán kiểm tra endpoint hoặc thực hiện kiểm tra tên tương đương. Vì thế đừng kết luận “có truststore là an toàn” trước khi kiểm tra hành vi thực tế của driver.
+An **`SSLContext` with a valid TrustManager does not by itself prove hostname verification is enabled**. For clients built on `SSLSocket`/`SSLEngine`, the driver must also set the endpoint identification algorithm or perform equivalent name checking. Never conclude "having a truststore makes it secure" without verifying the driver's actual behavior.
 
-### 4.1. Dùng truststore mặc định hay truststore riêng?
+### 4.1. Default Truststore vs. Custom Truststore
 
-**Truststore mặc định:** tiện cho chứng chỉ được ký bởi CA công khai mà runtime tin cậy. Cần biết bản build JDK/container đang dùng truststore nào; môi trường container tối giản có thể thiếu CA mong đợi.
+**Default truststore:** convenient for certificates signed by public CAs trusted by the runtime. Check which truststore the JDK/container build uses; minimal container images may lack expected CAs.
 
-**Truststore riêng:** phù hợp với CA nội bộ hoặc khi tổ chức muốn giới hạn rõ những CA được chấp nhận. Chú ý: khi tạo một truststore riêng chỉ chứa CA của database, các kết nối TLS khác dùng chung `SSLContext` đó có thể không tin các CA công khai nữa. Nên cấu hình **theo từng client/driver** thay vì đổi một cấu hình toàn JVM nếu ứng dụng còn gọi các hệ thống khác.
+**Custom truststore:** suitable for internal CAs or when the organization wants to restrict accepted CAs explicitly. Note: creating a custom truststore containing only the database CA means other TLS connections sharing that `SSLContext` will no longer trust public CAs. Configure **per client/driver** rather than overriding a JVM-wide setting if the application also calls other systems.
 
-Đừng đưa private key của CA vào ứng dụng. Chỉ đưa **chứng chỉ công khai của CA được phép tin** vào truststore.
+Never place a CA private key inside the application. Include only the **public certificates of trusted CAs** in the truststore.
 
-## 5. Ví dụ Java: tạo SSLContext từ PKCS#12 truststore
+## 5. Java Example: Building an SSLContext from a PKCS#12 Truststore
 
-Ví dụ sử dụng Java tiêu chuẩn, không phụ thuộc database cụ thể. Truststore chứa chứng chỉ CA dùng để xác minh server. Mật khẩu được lấy từ secret/configuration của ứng dụng khi khởi tạo; mã không đặt cứng mật khẩu.
+This example uses standard Java with no database-specific dependency. The truststore holds CA certificates to verify servers. The password comes from application secret/configuration at startup; it is not hardcoded.
 
 ~~~java
 import java.io.InputStream;
@@ -159,7 +159,7 @@ final class DatabaseTls {
 
         SSLContext context = SSLContext.getInstance("TLS");
         context.init(
-            null, // chưa cấu hình client certificate
+            null, // client certificate not yet configured
             trustFactory.getTrustManagers(),
             new SecureRandom()
         );
@@ -168,13 +168,13 @@ final class DatabaseTls {
 }
 ~~~
 
-**Cách hiểu đúng:** `TrustManagerFactory` kiểm tra chain dựa trên CA trong truststore; phiên bản TLS được thương lượng theo cấu hình JVM/endpoint/driver. `SSLContext.getInstance("TLS")` không tự ép mọi kết nối chạy TLS 1.3. Nếu chính sách yêu cầu **TLS 1.2 trở lên** hoặc chỉ TLS 1.3, hãy cấu hình bộ giao thức được phép ở lớp driver/JSSE và kiểm tra tính tương thích thực, thay vì suy ra từ tên `SSLContext`.
+**Accurate understanding:** `TrustManagerFactory` checks the chain against CAs in the truststore; the TLS protocol version is negotiated per JVM/endpoint/driver settings. `SSLContext.getInstance("TLS")` does not force every connection onto TLS 1.3. If policy requires **TLS 1.2 or higher** or TLS 1.3 only, configure allowed protocols at the driver/JSSE layer and test compatibility rather than inferring it from the `SSLContext` name.
 
-Mã tạo `SSLContext` chưa thực hiện kết nối, chưa kiểm tra SAN; ứng dụng phải **truyền context vào driver và giữ hostname verification hoạt động**. Khi dùng nhiều kho NoSQL có các CA khác nhau, có thể tạo những SSLContext riêng tương ứng.
+Code creating `SSLContext` does not establish a connection or check SANs; the application must **pass the context to the driver and keep hostname verification enabled**. When multiple NoSQL stores use different CAs, create separate corresponding SSLContexts.
 
-### 5.1. Bổ sung chứng chỉ client cho mTLS
+### 5.1. Adding a Client Certificate for mTLS
 
-Nếu server yêu cầu xác thực client bằng chứng chỉ, cần thêm keystore chứa **private key + certificate chain** của ứng dụng:
+If the server requires client certificate authentication, add a keystore containing the application's **private key + certificate chain**:
 
 ~~~java
 import java.io.InputStream;
@@ -220,20 +220,20 @@ static SSLContext mutualTlsContext(
 }
 ~~~
 
-Đây là phần thân **phương thức** để đặt trong một lớp tiện ích; ví dụ dùng chung mật khẩu để mở keystore và mở private key. Trong hệ thống thật, hai mật khẩu có thể khác nhau, và secret cần được truyền qua cơ chế quản lý bí mật phù hợp.
+This is a **method body** intended for a utility class; the example uses the same password to unlock the keystore and the private key. In real systems, the two passwords may differ, and secrets must be supplied via an appropriate secret management mechanism.
 
-Với mTLS, **hai phía phải xác minh nhau**: Java xác minh server; server xác minh client theo CA và chính sách của server. Lỗi mTLS có thể xuất hiện dù client đã tin đúng CA của server nếu server không tin chứng chỉ client, thiếu client key hoặc chứng chỉ không phù hợp mục đích `clientAuth`.
+With mTLS, **both sides verify each other**: Java verifies the server, and the server verifies the client against its trusted CA and policy. mTLS errors can occur even when the client trusts the server's CA if the server does not trust the client certificate, the client key is missing, or the certificate lacks the `clientAuth` extended key usage.
 
-## 6. MongoDB: bật TLS và xác minh endpoint
+## 6. MongoDB: Enabling TLS and Verifying Endpoints
 
-Kết nối MongoDB có thể dùng `mongodb://` với tham số `tls=true`. Với `mongodb+srv://`, TLS thường được bật mặc định theo quy tắc connection string, trừ khi bị cấu hình tắt rõ ràng; cần kiểm tra cấu hình thực tế của driver và cluster.
+MongoDB connections can use `mongodb://` with `tls=true`. With `mongodb+srv://`, TLS is typically enabled by default per connection string rules unless explicitly disabled; check the actual driver and cluster configuration.
 
 ~~~text
 mongodb://mongo-01.db.example.internal:27017/?tls=true
 mongodb+srv://mongo-cluster.example.internal/
 ~~~
 
-Trong Java Sync Driver, có thể truyền `SSLContext` đã cấu hình truststore:
+In the Java Sync Driver, you can pass the truststore-configured `SSLContext`:
 
 ~~~java
 import com.mongodb.ConnectionString;
@@ -242,7 +242,7 @@ import com.mongodb.client.MongoClient;
 import com.mongodb.client.MongoClients;
 import org.bson.Document;
 
-// tlsContext được tạo từ DatabaseTls.fromTrustStore(...).
+// tlsContext is created from DatabaseTls.fromTrustStore(...).
 ConnectionString uri = new ConnectionString(
     "mongodb://mongo-01.db.example.internal:27017/?tls=true"
 );
@@ -259,33 +259,33 @@ try (MongoClient mongo = MongoClients.create(settings)) {
     Document answer = mongo
         .getDatabase("app")
         .runCommand(new Document("ping", 1));
-    // Chỉ dùng thông tin tình trạng thành công/lỗi khi ghi log.
+    // Log only success/failure status, never secrets.
 }
 ~~~
 
-Ví dụ là đoạn cấu hình **đặt trong phương thức khởi tạo hoặc bài kiểm tra kết nối**, chưa bao gồm tài khoản database, cấu hình pool, retry và wiring dependency injection. Trong ứng dụng server, thường tạo `MongoClient` dùng chung và đóng khi ứng dụng dừng, **không** tạo mới cho từng HTTP request.
+This snippet is a configuration fragment **placed in an initialization method or connectivity test**; it omits database credentials, pool settings, retries, and dependency injection wiring. In server applications, create a shared `MongoClient` and close it at shutdown, **never** per HTTP request.
 
-Điểm quan trọng:
+Key points:
 
-1. `enabled(true)` bắt buộc giao thức TLS cho các kết nối mà client này mở.
-2. `context(tlsContext)` sử dụng CA do ứng dụng chỉ định.
-3. `invalidHostNameAllowed(false)` giữ kiểm tra hostname; không dùng `true` để bỏ lỗi chứng chỉ.
-4. Với replica set/sharded cluster, driver có thể kết nối đến **nhiều node được discover**. Chứng chỉ của từng node phải khớp với hostname mà driver sử dụng.
-5. TLS vận chuyển không quyết định `readConcern`, `writeConcern`, giao dịch hoặc quyền truy cập collection.
+1. `enabled(true)` enforces TLS for connections opened by this client.
+2. `context(tlsContext)` uses the application-specified CAs.
+3. `invalidHostNameAllowed(false)` preserves hostname verification; never set `true` to suppress certificate errors.
+4. For replica sets/sharded clusters, the driver can connect to **multiple discovered nodes**. Each node's certificate must match the hostname used by the driver.
+5. Transport TLS does not govern `readConcern`, `writeConcern`, transactions, or collection permissions.
 
-Nếu chuyển qua proxy hay hostname của cluster, kiểm tra cả tên ban đầu và tên các endpoint sau discovery. Lỗi hostname ở node phụ thường chỉ xuất hiện khi failover hoặc driver mở kết nối mới, nên thử cả đường chuyển đổi node.
+When connecting through a proxy or cluster hostname, verify both the initial name and discovered endpoint names. Hostname mismatches on secondary nodes often appear only during failover or when opening new connections, so test node-failover paths too.
 
-## 7. Redis: dùng TLS endpoint và xác minh peer
+## 7. Redis: Using TLS Endpoints and Peer Verification
 
-Redis có thể được triển khai hỗ trợ TLS hoặc plaintext tùy cấu hình server/dịch vụ managed. Trong URI, `rediss://` thường biểu thị kết nối Redis qua TLS, còn `redis://` thường là kết nối không TLS.
+Redis deployments may support TLS or plaintext depending on server/managed-service configuration. In URIs, `rediss://` typically denotes Redis over TLS, whereas `redis://` denotes non-TLS connections.
 
 ~~~text
 rediss://cache.db.example.internal:6380
 ~~~
 
-**Đừng đoán rằng mọi Redis TLS đều dùng cổng 6380.** Cổng và chính sách xác thực phụ thuộc hạ tầng. Chỉ sử dụng endpoint và port do cấu hình triển khai thực cung cấp.
+**Do not guess that every TLS Redis deployment uses port 6380.** Ports and auth policies depend on infrastructure. Only use the endpoint and port provided by the real deployment configuration.
 
-Ví dụ khởi tạo RedisURI với Lettuce:
+Example initializing `RedisURI` with Lettuce:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -307,17 +307,17 @@ try (StatefulRedisConnection<String, String> connection =
 }
 ~~~
 
-Code tập trung vào TLS nên bỏ qua cách cung cấp **Redis ACL username/password**. Trong triển khai thật, phải lấy thông tin đăng nhập từ secret manager hoặc cấu hình bảo mật và truyền bằng API hỗ trợ, tránh nối password vào URI rồi log ra. Nếu Redis dùng CA nội bộ, cần cấu hình trust manager / SSL options của Lettuce theo phiên bản driver đang sử dụng; cấu hình ở `RedisURI` một mình không khiến JVM tự tin CA nội bộ.
+This snippet focuses on TLS and omits **Redis ACL username/password** setup. In real deployments, retrieve credentials from a secret manager or secure config and pass them via the supported API, avoiding concatenating passwords into URIs and logging them. If Redis uses an internal CA, configure Lettuce's trust manager / SSL options per the driver version in use; `RedisURI` settings alone do not make the JVM trust an internal CA.
 
-Lettuce cung cấp các API sync, async và reactive; bất kể API nào, vẫn phải dùng TLS đúng cho kết nối thực. **Việc đổi sang reactive không làm chứng chỉ đáng tin hơn.**
+Lettuce provides sync, async, and reactive APIs; regardless of API style, apply proper TLS for real connections. **Switching to reactive does not make a certificate more trustworthy.**
 
-Nếu Redis chỉ làm cache, tính an toàn TLS vẫn quan trọng: cache có thể chứa token phiên, thông tin hồ sơ và kết quả nhạy cảm. Ngược lại, TLS không biến dữ liệu cache thành dữ liệu bền vững; hãy xem thêm persistence, replication, TTL, eviction và phân quyền.
+Even when Redis serves only as a cache, TLS remains important: caches can hold session tokens, profile info, and sensitive results. Conversely, TLS does not make cached data durable; also account for persistence, replication, TTL, eviction, and permissions.
 
-## 8. Cassandra: client-to-node TLS, node-to-node là một phần khác
+## 8. Cassandra: Client-to-Node TLS vs. Node-to-Node Encryption
 
-Trong Cassandra, cần phân biệt **mã hóa kết nối client tới node** và **mã hóa giao tiếp giữa các node**. Mã hóa cổng client/native protocol phải được bật và cấu hình đúng phía Cassandra, rồi Java driver sử dụng TLS khi kết nối. Chỉ bật TLS ở client mà server vẫn chạy plaintext sẽ dẫn đến lỗi handshake thay vì một kết nối an toàn.
+In Cassandra, distinguish **client-to-node encryption** from **node-to-node communication encryption**. Client/native protocol port encryption must be enabled and properly configured on the Cassandra side before the Java driver connects with TLS. Enabling TLS solely on the client while the server speaks plaintext causes handshake failures rather than a secure connection.
 
-Một hướng khởi tạo Java Driver 4.x:
+One initialization approach with Java Driver 4.x:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -339,26 +339,26 @@ try (CqlSession session = CqlSession.builder()
 }
 ~~~
 
-Ở đây `trustStorePath` và `trustStorePassword` đến từ cấu hình/secret thực; `dc1`, host và port chỉ là ví dụ. Cần kiểm tra đúng datacenter, topology, authentication provider và cổng TLS trong triển khai.
+Here `trustStorePath` and `trustStorePassword` come from real config/secrets; `dc1`, host, and port are illustrative. Verify the real datacenter, topology, authentication provider, and TLS port in the deployment.
 
-**Điểm bắt buộc phải kiểm chứng ở Cassandra driver:** cách cấu hình **endpoint identity / hostname verification** của **phiên bản driver và SSL engine factory** đang dùng. Chỉ gọi `withSslContext(context)` có thể không đủ để khẳng định driver sẽ so SAN với DNS hostname trong mọi phiên bản/cách cấu hình. Hãy bật và xác nhận cơ chế này theo API/tài liệu đúng phiên bản; nếu driver hoặc cấu hình không hỗ trợ, cần thay đổi cách kết nối/triển khai để có xác minh danh tính đúng, không bỏ qua yêu cầu.
+**Mandatory check for the Cassandra driver:** verify how **endpoint identity / hostname verification** is configured for the exact **driver version and SSL engine factory** in use. Calling `withSslContext(context)` alone may not guarantee the driver matches SANs against DNS hostnames across all versions/configurations. Enable and confirm this mechanism per the exact version's API/docs; if the driver or config does not support it, adjust connection/deployment setup to ensure proper identity verification rather than skipping the requirement.
 
-Trong cluster, driver tiếp tục mở kết nối tới các node được discover. Chứng chỉ phải bao phủ danh tính mà driver dùng cho từng node. Việc cùng cluster có chứng chỉ từ một CA chưa đủ nếu các node quảng bá địa chỉ IP mà chứng chỉ chỉ có DNS SAN.
+In a cluster, the driver opens connections to discovered nodes. Certificates must cover the identities the driver uses for every node. Sharing one CA across the cluster is insufficient if nodes advertise IP addresses while certificates only carry DNS SANs.
 
-Mã hóa node-to-node, consistency level, replica count và các bảo đảm ghi/đọc là những cấu hình độc lập. TLS bảo vệ đường truyền, không tự làm một truy vấn Cassandra đạt `QUORUM` hay giao dịch ACID theo nghĩa quan hệ.
+Node-to-node encryption, consistency levels, replica counts, and read/write guarantees are independent settings. TLS secures transport; it does not make a Cassandra query achieve `QUORUM` or relational ACID transactions.
 
-## 9. Neo4j: URI scheme nói lên chính sách mã hóa
+## 9. Neo4j: URI Schemes Convey Encryption Policy
 
-Neo4j Java Driver hỗ trợ các URI scheme với ngữ nghĩa bảo mật riêng. Các dạng thường gặp:
+The Neo4j Java Driver supports URI schemes with specific security semantics. Common forms:
 
-| Scheme | Ý nghĩa hướng cấu hình |
+| Scheme | Configuration Semantics |
 |---|---|
-| `neo4j+s://` | Routing qua Neo4j, TLS với chứng chỉ được xác minh theo cơ chế tin cậy |
-| `bolt+s://` | Kết nối Bolt trực tiếp, TLS với xác minh chứng chỉ |
-| `neo4j+ssc://` / `bolt+ssc://` | Chấp nhận chứng chỉ tự ký theo chính sách tương ứng; **không chọn cho production chỉ để bỏ lỗi chứng chỉ** |
-| `neo4j://` / `bolt://` | Không thể suy ra có xác minh TLS từ tên scheme này; phải kiểm tra cấu hình thực |
+| `neo4j+s://` | Neo4j routing, TLS with certificate verified against trust mechanism |
+| `bolt+s://` | Direct Bolt connection, TLS with certificate verification |
+| `neo4j+ssc://` / `bolt+ssc://` | Accepts self-signed certificates per corresponding mode; **never choose for production merely to bypass certificate errors** |
+| `neo4j://` / `bolt://` | Cannot infer verified TLS from scheme name alone; inspect actual configuration |
 
-Nên ưu tiên `+s` với chuỗi chứng chỉ CA đáng tin trong môi trường cần xác minh danh tính server. Với chứng chỉ do CA nội bộ cấp, cấu hình trust phù hợp bằng cơ chế mà Neo4j driver phiên bản sử dụng hỗ trợ; không tự đổi sang `+ssc` như một giải pháp cho thiếu CA.
+Prefer `+s` with a trusted CA chain whenever server identity verification is required. For internal-CA certificates, configure appropriate trust using the mechanism supported by your Neo4j driver version; never switch to `+ssc` as a workaround for a missing CA.
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -366,8 +366,8 @@ import org.neo4j.driver.Driver;
 import org.neo4j.driver.GraphDatabase;
 
 String url = "neo4j+s://graph.db.example.internal:7687";
-String username = neo4jUsername; // lấy từ cấu hình
-String password = neo4jPassword; // lấy từ secret manager
+String username = neo4jUsername; // loaded from configuration
+String password = neo4jPassword; // loaded from secret manager
 
 try (Driver driver = GraphDatabase.driver(
          url,
@@ -377,65 +377,65 @@ try (Driver driver = GraphDatabase.driver(
 }
 ~~~
 
-Trong ví dụ, credential không được hardcode; URI và cách xác minh CA phụ thuộc driver/triển khai. `verifyConnectivity()` là phép kiểm tra kết nối ở mức driver; trong vận hành, cần kiểm tra thêm **đường routing và các node mà driver tiếp cận sau failover**. Với môi trường managed, tuân theo endpoint/scheme và chính sách CA do dịch vụ cung cấp.
+In the example, credentials are not hardcoded; the URI and CA verification method depend on driver/deployment. `verifyConnectivity()` checks connectivity at the driver level; in operations, also test **routing paths and nodes reached after failover**. In managed environments, follow the endpoints/schemes and CA policies provided by the service.
 
-TLS không thay thế role/privilege của Neo4j. Hãy dùng tài khoản có quyền tối thiểu cho truy vấn đồ thị và quản lý mật khẩu/secret tách khỏi mã nguồn.
+TLS does not replace Neo4j roles/privileges. Use least-privilege accounts for graph queries and manage passwords/secrets outside source code.
 
-## 10. Kiểm thử xác minh chứng chỉ bằng các trường hợp âm
+## 10. Testing Certificate Verification with Negative Cases
 
-Một kết nối “thành công” chứng minh ít hơn bạn tưởng. Nếu cấu hình vô tình tin mọi chứng chỉ hoặc bỏ qua hostname verification, kết nối vẫn thành công khi gặp server giả mạo. Vì vậy phải kiểm thử **lỗi dự kiến**.
+A "successful" connection proves less than you might assume. If configuration accidentally trusts every certificate or skips hostname verification, connections still succeed against an impostor server. Therefore, test **expected failures**.
 
-| Kịch bản | Kết quả cần mong đợi |
+| Scenario | Expected Outcome |
 |---|---|
-| Chứng chỉ server hợp lệ, chain tin cậy, SAN đúng | Kết nối TLS thành công |
-| Chứng chỉ được ký bởi CA khác, chưa được tin | Bắt tay TLS **thất bại** |
-| CA được tin nhưng SAN **không khớp hostname** | Kết nối **thất bại** |
-| Chứng chỉ hết hạn hoặc chưa có hiệu lực | Bắt tay/xác minh **thất bại** |
-| Client mTLS không có chứng chỉ khi server yêu cầu | Xác thực/bắt tay **thất bại** |
-| Client dùng TLS nhưng server endpoint chỉ nhận plaintext | Kết nối **thất bại**; không tự fallback sang plaintext |
-| Node mới trong cluster có SAN/CA sai | Kết nối tới node đó **thất bại**, phải có cảnh báo |
+| Valid server certificate, trusted chain, matching SAN | TLS connection succeeds |
+| Certificate signed by another, untrusted CA | TLS handshake **fails** |
+| Trusted CA, yet SAN **does not match hostname** | Connection **fails** |
+| Expired or not-yet-valid certificate | Handshake/verification **fails** |
+| mTLS client missing certificate when server requires it | Authentication/handshake **fails** |
+| Client uses TLS while server endpoint accepts plaintext only | Connection **fails**; never silently falls back to plaintext |
+| New cluster node has wrong SAN/CA | Connection to that node **fails**, with alerting |
 
-**Không cần tấn công mạng thật để kiểm thử:** triển khai server test hoặc TLS proxy có chứng chỉ kiểm soát trong môi trường thử nghiệm, rồi kiểm tra hành vi Java driver. Bài kiểm tra “sai SAN phải thất bại” là cách phát hiện sớm cấu hình bỏ qua hostname verification.
+**No real network attack is needed to test:** run a test server or TLS proxy with controlled certificates in a test environment and verify Java driver behavior. A "wrong SAN must fail" test quickly catches configurations that skip hostname verification.
 
-### 10.1. Kiểm tra chứng chỉ và đường TLS từ môi trường triển khai
+### 10.1. Inspecting Certificates and TLS Paths from the Deployment Environment
 
-Có thể dùng công cụ quản trị TLS trong môi trường được phép, ví dụ:
+You can use TLS admin tools in permitted environments, for example:
 
 ~~~bash
-# Chạy từ host có thể truy cập endpoint; ví dụ TLS trực tiếp.
+# Run from a host that can reach the endpoint; direct TLS example.
 openssl s_client \
   -connect mongo-01.db.example.internal:27017 \
   -servername mongo-01.db.example.internal \
   -showcerts
 ~~~
 
-Kết quả giúp quan sát chứng chỉ và phiên TLS khi endpoint hỗ trợ TLS trực tiếp, nhưng **không thay thế kiểm thử xác minh chain + hostname của Java driver**. Một số giao thức cần cơ chế bắt tay riêng hoặc được proxy quản lý; phải dùng lệnh/công cụ tương thích endpoint. Không dán output có thông tin nội bộ hay secret lên hệ thống công khai.
+The output helps inspect the certificate and TLS version when an endpoint speaks TLS directly, yet **does not replace testing chain + hostname verification in the Java driver**. Some protocols require custom handshake steps or sit behind proxies; use tools compatible with the endpoint. Never paste output containing internal details or secrets onto public systems.
 
-Kiểm tra bổ sung từ runtime Java:
+Additional checks from the Java runtime:
 
-1. Ứng dụng có đúng truststore/CA và certificate chain hay không?
-2. Tên DNS đang dùng có nằm trong SAN không?
-3. Tất cả endpoint cluster/proxy đều dùng chứng chỉ hợp lệ?
-4. Driver có tắt `invalidHostNameAllowed`, `verifyPeer` hay các lựa chọn tương tự không?
-5. Kết nối failover/rotation có tái xác minh đúng endpoint không?
+1. Does the application have the right truststore/CA and certificate chain?
+2. Is the DNS name being dialed listed in SAN?
+3. Do all cluster/proxy endpoints present valid certificates?
+4. Has the driver disabled `invalidHostNameAllowed`, `verifyPeer`, or similar flags?
+5. Do failover/rotation reconnects re-verify endpoints properly?
 
-## 11. Những lỗi TLS thường gặp và cách khoanh vùng
+## 11. Common TLS Errors and Isolation
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible Cause | What to Check |
 |---|---|---|
-| `PKIX path building failed` | JVM không xây được chain đến CA đáng tin, thiếu intermediate hoặc CA sai | Truststore đang dùng, chain do server gửi, chứng chỉ CA |
-| `No subject alternative names matching` / hostname mismatch | DNS/IP gọi tới khác SAN của certificate | Tên endpoint, SAN, địa chỉ do driver cluster discovery trả về |
-| `CertificateExpiredException` / `CertificateNotYetValidException` | Chứng chỉ quá hạn, chưa tới hiệu lực hoặc clock sai | `notBefore`, `notAfter`, thời gian trên host |
-| `handshake_failure` | Không thống nhất giao thức/cipher, thiếu client certificate, cấu hình server | TLS version, chính sách mTLS, lỗi phía server, cấu hình JSSE |
-| `Unrecognized SSL message, plaintext connection?` | Client TLS nói chuyện với endpoint plaintext hoặc sai cổng/proxy | Scheme/port, cấu hình TLS server, routing |
-| Kết nối cũ còn hoạt động, kết nối mới lỗi | Chứng chỉ mới sai, CA rotation chưa đủ, endpoint failover khác | Cấu hình trên từng node, truststore được reload hay chưa |
-| Chỉ một phần cluster lỗi | Một node quảng bá địa chỉ không có SAN phù hợp, cấu hình không đồng nhất | Danh sách node/advertised address, certificate per node |
+| `PKIX path building failed` | JVM cannot build chain to a trusted CA, missing intermediate or wrong CA | Active truststore, chain sent by server, CA certificate |
+| `No subject alternative names matching` / hostname mismatch | Dialed DNS/IP differs from certificate SAN | Endpoint name, SANs, addresses returned by cluster discovery |
+| `CertificateExpiredException` / `CertificateNotYetValidException` | Certificate expired, not yet valid, or clock skewed | `notBefore`, `notAfter`, host clock |
+| `handshake_failure` | Protocol/cipher mismatch, missing client certificate, server config | TLS version, mTLS policy, server logs, JSSE config |
+| `Unrecognized SSL message, plaintext connection?` | TLS client talking to plaintext endpoint or wrong port/proxy | Scheme/port, server TLS config, routing |
+| Existing connections work while new ones fail | New cert invalid, incomplete CA rotation, different failover endpoint | Per-node config, whether truststore was reloaded |
+| Only part of the cluster fails | One node advertises an address lacking a matching SAN, inconsistent config | Node list/advertised addresses, per-node certificates |
 
-Thông điệp cụ thể thay đổi theo JDK và driver. **Không sửa lỗi bằng cách đặt TrustManager tin mọi chứng chỉ** hoặc tắt kiểm tra hostname; phải tìm nguyên nhân gốc.
+Exact messages vary by JDK and driver. **Never fix errors by installing a TrustManager that trusts all certificates** or disabling hostname checks; find the root cause.
 
-### 11.1. Phân biệt lỗi TLS và lỗi xác thực database
+### 11.1. Distinguishing TLS Errors from Database Authentication Errors
 
-Một kết nối TLS hợp lệ có thể vẫn bị từ chối vì username/password, ACL hoặc role. Ngược lại, nếu TLS handshake lỗi, quá trình xác thực tài khoản database có thể chưa bắt đầu. Cách điều tra:
+A valid TLS connection can still be rejected due to username/password, ACLs, or roles. Conversely, if the TLS handshake fails, database account authentication may not have even started. Diagnostic chain:
 
 ~~~text
 DNS/Network -> TCP -> TLS handshake/verification
@@ -443,66 +443,66 @@ DNS/Network -> TCP -> TLS handshake/verification
             -> Query execution -> Application mapping
 ~~~
 
-Đo từng giai đoạn giúp phân biệt lỗi kết nối với lệnh nghiệp vụ. Retry một cách mù quáng không giải quyết thiếu CA, sai SAN hoặc tài khoản sai, mà có thể tăng tải lên hệ thống.
+Instrumenting each stage distinguishes connectivity failures from business commands. Blind retries will not resolve missing CAs, mismatched SANs, or bad credentials, and can add load to the system.
 
-## 12. Xoay vòng chứng chỉ và thay đổi CA không gián đoạn
+## 12. Zero-Downtime Certificate Rotation and CA Changes
 
-Chứng chỉ có ngày hết hạn. Kết nối đang mở có thể tiếp tục hoạt động theo phiên đã thiết lập, nhưng kết nối mới sau khi pool mở thêm, kết nối lại hoặc chuyển node có thể thất bại. Vì vậy phải chuẩn bị cho việc **rotation**.
+Certificates expire. Existing open connections may keep running under established sessions, yet new connections during pool expansion, reconnects, or node switches can fail. Prepare for **rotation** accordingly.
 
-### 12.1. Quy trình CA rotation có giai đoạn chồng lấp
+### 12.1. CA Rotation with an Overlap Window
 
-Một quy trình phổ biến:
+A common procedure:
 
-1. **Kiểm kê:** định vị endpoint, CA hiện tại, SAN, hạn chứng chỉ, driver, truststore, mTLS client keys và các ứng dụng phụ thuộc.
-2. **Chuẩn bị CA mới:** phát hành/chấp nhận CA mới theo quy trình an toàn; cập nhật truststore ứng dụng để tạm tin **cả CA cũ và CA mới** trong giai đoạn chuyển đổi nếu chính sách cho phép.
-3. **Phát hành và triển khai cert server mới:** chứng chỉ mới có SAN đúng và chain được server gửi đầy đủ; thay đổi từng node/proxy theo khả năng vận hành.
-4. **Kiểm thử kết nối mới và failover:** chủ động mở kết nối mới từ Java, kiểm tra tất cả node và endpoint có thể được discover.
-5. **Theo dõi handshake errors và thời gian còn hạn:** bảo đảm không còn ứng dụng chỉ tin CA cũ.
-6. **Thu hồi CA cũ khỏi truststore:** chỉ sau khi mọi endpoint và client liên quan đã chuyển; thay đổi theo quy trình phê duyệt của tổ chức.
+1. **Inventory:** locate endpoints, current CAs, SANs, expiration dates, drivers, truststores, mTLS client keys, and dependent apps.
+2. **Stage the new CA:** issue/approve the new CA securely; update application truststores to temporarily trust **both old and new CAs** during transition if policy permits.
+3. **Issue and roll out new server certs:** new certs have valid SANs and servers send full chains; roll out node by node / proxy by proxy per operational capacity.
+4. **Test new connections and failovers:** actively open fresh connections from Java, checking all discoverable nodes and endpoints.
+5. **Monitor handshake errors and remaining validity:** confirm no client still trusts only the old CA.
+6. **Remove the old CA from truststores:** only after all related endpoints and clients have migrated, following organizational change-approval processes.
 
-Nếu chỉ thay **leaf certificate** mà giữ cùng CA, client có thể không cần cập nhật truststore; vẫn phải xác minh SAN, thời hạn và hành vi reload ở proxy/server.
+If rotating only a **leaf certificate** under the same CA, clients might not need truststore updates; still verify SANs, validity dates, and server/proxy reload behavior.
 
-### 12.2. JVM/driver có tự đọc lại truststore không?
+### 12.2. Do JVMs/Drivers Automatically Reload Truststores?
 
-**Đừng mặc định có.** Nhiều ứng dụng nạp truststore thành `SSLContext` khi khởi tạo, rồi giữ client/pool lâu dài. Thay file trên disk chưa chắc cập nhật trust manager đã tạo. Cần một trong các chiến lược được hỗ trợ:
+**Never assume yes.** Many applications load the truststore into an `SSLContext` at startup and hold long-lived clients/pools. Replacing the file on disk does not necessarily update an already-created trust manager. Use a supported strategy:
 
-- Rolling restart ứng dụng và kiểm tra kết nối mới.
-- Thay/recreate driver client hoặc SSLContext bằng cơ chế reload an toàn nếu thư viện hỗ trợ.
-- Giải pháp quản lý chứng chỉ chuyên dụng có cơ chế phân phối/reload đã được kiểm chứng.
+- Rolling restart of applications and verify new connections.
+- Replace/recreate driver clients or SSLContext via a safe reload mechanism if the library supports it.
+- Dedicated certificate-management solutions with verified distribution/reload mechanics.
 
-Khi rotate chứng chỉ **client mTLS**, server phải tin chain mới trước khi ứng dụng chuyển sang key mới, và phải xác định việc thu hồi/chặn chứng chỉ cũ.
+When rotating **client mTLS** certificates, the server must trust the new chain before applications switch to the new key, and old-cert revocation/blocking must be planned.
 
-### 12.3. Cảnh báo trước hạn
+### 12.3. Expiry Alerting
 
-Theo dõi ngày hết hạn certificate ở **tất cả endpoint**, không chỉ hostname public đầu vào. Đặt ngưỡng cảnh báo phù hợp với thời gian cấp và triển khai cert. Ngoài expiry, theo dõi:
+Track certificate expiration across **all endpoints**, not just public entry hostnames. Set alert thresholds with enough lead time for issuance and rollout. Beyond expiry, monitor:
 
-- Tỷ lệ TLS handshake failure theo driver và endpoint.
-- Số connection mới thành công/thất bại, lỗi pool acquisition.
-- Certificate rotation deployment status, node nào còn cert cũ.
-- Thay đổi số lượng node và danh sách advertised hostname.
+- TLS handshake failure rates by driver and endpoint.
+- New connection success/failure counts and pool acquisition errors.
+- Certificate rotation rollout status and nodes still serving old certs.
+- Node count changes and advertised hostname lists.
 
-Không ghi certificate private key, mật khẩu, URI chứa credential hoặc toàn bộ truststore vào log/metrics.
+Never log or emit certificate private keys, passwords, URIs containing credentials, or full truststores into logs/metrics.
 
-## 13. Cấu hình an toàn cho môi trường triển khai
+## 13. Secure Configuration for Deployment Environments
 
-### 13.1. Nguyên tắc cấu hình tối thiểu
+### 13.1. Minimum Configuration Principles
 
-| Nội dung | Cách làm |
+| Item | Practice |
 |---|---|
-| **Bật TLS** | Chỉ kết nối đến endpoint TLS; kiểm tra scheme/port và cấu hình server thực tế |
-| **Tin đúng CA** | Chọn CA công khai được chấp nhận hoặc truststore riêng với CA nội bộ |
-| **Kiểm tra hostname** | Bảo đảm SAN khớp DNS/IP; không dùng tùy chọn bỏ qua validation |
-| **Giao thức** | Ưu tiên TLS 1.3 khi tương thích; yêu cầu tối thiểu TLS 1.2 theo chính sách và kiểm thử |
-| **Credential** | Tách account/password/token khỏi certificate/keystore; dùng secret manager |
-| **mTLS nếu yêu cầu** | Client key trong keystore được bảo vệ, server tin CA cấp client cert |
-| **Connection lifecycle** | Tạo pool/client hợp lý, giới hạn timeout và quan sát reconnect/failover |
-| **Network control** | Firewall/private network/allowlist theo nhu cầu; TLS vẫn được dùng |
-| **Rotation** | Có quy trình chồng lấp CA và thử mở kết nối mới sau thay đổi |
-| **Audit** | Ghi danh tính dịch vụ, thao tác quản trị và lỗi phù hợp, hạn chế lộ dữ liệu |
+| **Enable TLS** | Connect only to TLS endpoints; verify actual scheme/port and server config |
+| **Trust the right CAs** | Use accepted public CAs or a dedicated truststore for internal CAs |
+| **Verify hostnames** | Ensure SANs match dialed DNS/IP; never use flags that skip validation |
+| **Protocols** | Prefer TLS 1.3 where compatible; require at least TLS 1.2 per policy and testing |
+| **Credentials** | Separate account/password/token from certificates/keystores; use a secret manager |
+| **mTLS if required** | Client keys in protected keystores, server trusts client-cert CA |
+| **Connection lifecycle** | Size pools/clients sensibly, bound timeouts, monitor reconnect/failover |
+| **Network controls** | Firewalls/private networks/allowlists as needed; still enforce TLS |
+| **Rotation** | Maintain CA overlap workflows and test opening new connections after changes |
+| **Audit** | Log service identity, admin actions, and errors appropriately while avoiding data leaks |
 
-**Không lưu password trong mã nguồn, file mẫu commit Git hoặc URL được log.** Có thể đưa đường dẫn secret và các giá trị không nhạy cảm vào cấu hình môi trường; secret nên do cơ chế quản lý bí mật cấp trong lúc chạy. Tránh đặt mật khẩu truststore/keystore trong command-line nếu môi trường có thể hiển thị tham số tiến trình.
+**Never store real passwords in source code, Git-committed templates, or logged URLs.** Secret paths and non-sensitive values can live in environment configuration; secrets should be injected at runtime by secret management. Avoid passing truststore/keystore passwords on command lines where process arguments may be visible.
 
-### 13.2. Mẫu cấu hình ứng dụng (minh họa)
+### 13.2. Example Application Configuration (Illustrative)
 
 ~~~yaml
 database:
@@ -521,69 +521,69 @@ database:
     uri: "neo4j+s://graph.db.example.internal:7687"
   tls:
     trust-store-path: "/run/secrets/db-truststore.p12"
-    # Password do secret manager cung cấp, không lưu trong YAML.
+    # Password provided by secret manager, not stored in YAML.
 ~~~
 
-Đây là **cấu hình ứng dụng tự định nghĩa**, không phải bộ key có sẵn được Spring Boot hoặc tất cả driver tự động hiểu. Cần viết mã binding và truyền giá trị vào MongoDB, Lettuce, Cassandra, Neo4j theo API phiên bản thực; các database có thể cần truststore riêng. Nếu có password, dùng nguồn secret phù hợp.
+This is a **custom application configuration**, not a built-in set of keys automatically understood by Spring Boot or all drivers. You must write binding code passing values to MongoDB, Lettuce, Cassandra, and Neo4j per the actual driver version APIs; databases may need separate truststores. When passwords exist, supply them from an appropriate secret source.
 
-### 13.3. TLS và độ trễ, thông lượng
+### 13.3. TLS, Latency, and Throughput
 
-TLS có chi phí handshake, xác minh chứng chỉ và mã hóa. Để hạn chế chi phí không cần thiết:
+TLS adds handshake, certificate verification, and encryption overhead. To avoid unnecessary cost:
 
-- Tái sử dụng client và connection pool phù hợp; tránh mở TLS handshake mỗi request.
-- Đo p50/p95/p99 của **connection acquisition**, handshake (nếu có metrics), round trip database và API end-to-end.
-- Tính cả tình huống mở lại kết nối hàng loạt sau failover hoặc khi chứng chỉ rotate.
-- Tránh bật quá nhiều kết nối đồng thời vì pool hoặc database chưa chắc chịu được.
+- Reuse clients and connection pools appropriately; avoid a fresh TLS handshake on every request.
+- Measure p50/p95/p99 of **connection acquisition**, handshakes (if instrumented), database round trips, and end-to-end API latency.
+- Account for mass reconnection storms after failovers or certificate rotations.
+- Avoid opening excessive concurrent connections that neither the pool nor database can sustain.
 
-Không đánh đổi **xác minh chứng chỉ** để cải thiện vài mili giây. Nếu TLS khiến hệ thống chậm đáng kể, phải đo nguồn chi phí và sửa topology/pool/cipher suite phù hợp trong giới hạn chính sách bảo mật.
+Never trade away **certificate verification** to shave off a few milliseconds. If TLS materially slows the system, measure the source of overhead and tune topology/pooling/cipher suites within security policy bounds.
 
-## 14. Bài tập tình huống
+## 14. Case-Study Exercises
 
-**Bối cảnh:** một ứng dụng Java truy cập MongoDB lưu đơn hàng, Redis lưu cache, Cassandra lưu sự kiện và Neo4j phục vụ truy vấn quan hệ. Hạ tầng dùng CA nội bộ, mỗi database có hostname riêng. MongoDB replica set gồm ba node, Neo4j có cluster routing, Redis đi qua proxy và Cassandra quảng bá địa chỉ node nội bộ.
+**Context:** a Java application accesses MongoDB for orders, Redis for caching, Cassandra for events, and Neo4j for relationship queries. Infrastructure uses an internal CA, with each database having its own hostname. The MongoDB replica set has three nodes, Neo4j uses cluster routing, Redis sits behind a proxy, and Cassandra advertises internal node addresses.
 
-Nhóm triển khai gặp các vấn đề:
+The deployment team encounters these issues:
 
-1. MongoDB kết nối thành công với node đầu, nhưng khi failover sang node thứ hai thì driver báo hostname mismatch.
-2. Redis client báo `PKIX path building failed` dù cache TLS endpoint hoạt động bình thường từ một ứng dụng khác.
-3. Cassandra client được truyền `SSLContext` nhưng chưa chứng minh được hostname verification đã bật.
-4. Neo4j có người đề xuất đổi `neo4j+s://` thành `neo4j+ssc://` để “kết nối cho nhanh”.
-5. Sau khi thay file truststore tại runtime, ứng dụng Java vẫn không tin CA vừa được thêm.
+1. MongoDB connects fine to the first node, yet on failover to the second node the driver reports a hostname mismatch.
+2. The Redis client reports `PKIX path building failed` even though the cache TLS endpoint works fine from another application.
+3. The Cassandra client receives an `SSLContext`, yet no one has proven hostname verification is enabled.
+4. For Neo4j, someone proposes switching `neo4j+s://` to `neo4j+ssc://` to "get connected quickly."
+5. After replacing the truststore file at runtime, the Java application still does not trust the newly added CA.
 
-**Yêu cầu:**
+**Tasks:**
 
-- Chỉ ra cơ chế TLS hoặc chứng chỉ cần kiểm tra cho **từng sự cố**.
-- Thiết kế danh sách test dương tính và âm tính để chứng minh ứng dụng xác minh server.
-- Đề xuất quy trình xoay vòng CA có thể thực hiện mà không khiến client cũ bị từ chối.
-- Giải thích vì sao có thể kết nối database thành công mà vẫn không đạt yêu cầu bảo mật.
-- Phác thảo metric/cảnh báo hỗ trợ phát hiện lỗi cert trước khi dịch vụ gián đoạn.
+- Identify which TLS or certificate mechanism to inspect for **each issue**.
+- Design a list of positive and negative tests proving the application verifies servers.
+- Propose a CA rotation procedure that avoids rejecting existing clients.
+- Explain why a database connection can succeed while still failing security requirements.
+- Outline metrics/alerts to catch certificate issues before service disruption.
 
-**Hướng giải:**
+**Solution guidance:**
 
-- **MongoDB:** kiểm tra SAN trên cert node thứ hai và hostname mà replica set quảng bá. Cập nhật tên hoặc chứng chỉ đúng; không bật `invalidHostNameAllowed(true)`.
-- **Redis:** xác định truststore thật mà JVM/Lettuce dùng, chain do proxy trình, CA nội bộ có nằm trong truststore hay không; đối chiếu hostname và TLS peer verification.
-- **Cassandra:** xác định SSL engine factory và API driver phiên bản đang dùng; bật hoặc triển khai cơ chế xác minh endpoint identity phù hợp rồi **test chứng chỉ đúng CA nhưng sai SAN phải bị từ chối**.
-- **Neo4j:** giữ scheme xác minh `+s`, cài CA/trust configuration hợp lệ; `+ssc` không phải một bản sửa lỗi chứng chỉ đúng chuẩn production.
-- **Truststore rotation:** `SSLContext` cũ có thể đã được tạo và giữ trong pool. Cần reload được hỗ trợ hoặc rolling restart/recreate driver client, rồi thử mở connection mới.
+- **MongoDB:** inspect SANs on the second node's cert and the hostnames advertised by the replica set. Fix names or certificates; never set `invalidHostNameAllowed(true)`.
+- **Redis:** verify the actual truststore used by JVM/Lettuce, the chain presented by the proxy, and whether the internal CA is in that truststore; verify hostname and TLS peer verification.
+- **Cassandra:** inspect the SSL engine factory and driver version API; enable or implement endpoint identity verification and **test that a valid-CA cert with a wrong SAN is rejected**.
+- **Neo4j:** keep the verified `+s` scheme and install valid CA/trust settings; `+ssc` is not a production-grade certificate fix.
+- **Truststore rotation:** the old `SSLContext` may already be cached in the pool. Use supported reload mechanics or rolling restart / recreate driver clients, then test opening fresh connections.
 
-Điều kiện test tối thiểu: chứng chỉ hợp lệ phải kết nối được; **CA không đáng tin, hostname sai và chứng chỉ hết hạn** phải bị từ chối; với mTLS, client không có cert phải thất bại nếu server bắt buộc mTLS.
+Minimum test criteria: valid certificates must connect; **untrusted CAs, mismatched hostnames, and expired certificates** must be rejected; for mTLS, clients lacking a cert must fail when the server mandates mTLS.
 
-## 15. Checklist trước khi đưa lên production
+## 15. Pre-Production Checklist
 
-Trước khi cho phép một adapter Java truy cập kho dữ liệu NoSQL, kiểm tra:
+Before allowing a Java adapter to access a NoSQL data store, verify:
 
-1. **Đúng endpoint:** DNS, port, proxy và cluster discovery đã được kiểm kê đầy đủ.
-2. **Đúng TLS:** mọi đoạn đường cần bảo vệ có TLS, không có fallback tự động về plaintext.
-3. **Đúng chain:** CA/root/intermediate được nạp qua cơ chế tin cậy đã kiểm chứng.
-4. **Đúng danh tính:** SAN khớp hostname/IP mà driver kết nối, kể cả node sau failover.
-5. **Đúng chính sách:** protocol/cipher được cho phép và mTLS bật khi yêu cầu.
-6. **Đúng quyền:** database account có quyền tối thiểu; TLS không thay authentication/authorization.
-7. **Đúng vòng đời:** connection pool, timeout, reload/restart và certificate rotation có phương án.
-8. **Đúng kiểm chứng:** test cả kết nối hợp lệ **và** các trường hợp cert sai bị từ chối.
-9. **Đúng vận hành:** cảnh báo certificate expiry, handshake failure, reconnect và lỗi node.
-10. **Đúng xử lý lỗi:** không bỏ qua verification, không retry vô hạn lỗi cấu hình và không log secret.
+1. **Right endpoints:** DNS, ports, proxies, and cluster discovery are fully inventoried.
+2. **Right TLS:** every segment needing protection uses TLS, with no automatic plaintext fallback.
+3. **Right chain:** root/intermediate CAs are loaded through a verified trust mechanism.
+4. **Right identity:** SANs match hostnames/IPs the driver connects to, including failover nodes.
+5. **Right policy:** allowed protocols/ciphers are enforced and mTLS is enabled where required.
+6. **Right permissions:** database accounts follow least privilege; TLS does not replace auth/authz.
+7. **Right lifecycle:** connection pools, timeouts, reload/restart, and certificate rotation are planned.
+8. **Right verification:** both valid connections **and** invalid-cert rejections are tested.
+9. **Right operations:** alerts cover certificate expiry, handshake failures, reconnects, and node errors.
+10. **Right error handling:** never bypass verification, never retry config errors unboundedly, and never log secrets.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Bật TLS** mới bảo vệ dữ liệu trên đường truyền; **xác minh chuỗi chứng chỉ và hostname** mới giúp Java biết nó đang nói chuyện với đúng database. Khi cần **mTLS**, ứng dụng còn phải trình chứng chỉ client và bảo vệ private key. Truststore, keystore và SSLContext là các công cụ để thực thi chính sách đó trong Java, nhưng vẫn cần kiểm tra từng driver thực sự dùng chúng như thế nào.
+**Enabling TLS** protects data in transit; **verifying the certificate chain and hostname** is what lets Java know it is talking to the intended database. When **mTLS** is required, the application must also present a client certificate and protect its private key. Truststores, keystores, and SSLContext are the tools to enforce that policy in Java, yet you must still verify how each driver actually uses them.
 
-Với MongoDB, Redis, Cassandra và Neo4j, hãy lựa chọn endpoint TLS phù hợp, kiểm chứng SAN ở mọi node/proxy, quản lý secret và vòng đời certificate, rồi thử cả tình huống chứng chỉ sai phải bị từ chối. Một cấu hình bảo mật đáng tin là cấu hình **được chứng minh bằng kết quả kết nối, test âm tính, quan sát lỗi và quy trình rotation**, không chỉ là một cờ `tls=true` trong file cấu hình.
+Across MongoDB, Redis, Cassandra, and Neo4j, choose appropriate TLS endpoints, validate SANs on every node/proxy, manage secrets and certificate lifecycles, and test that invalid certificates are rejected. A trustworthy security configuration is one **proven by connectivity tests, negative tests, error telemetry, and rotation procedures**, not merely a `tls=true` flag in a config file.

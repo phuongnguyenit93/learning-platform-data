@@ -1,24 +1,24 @@
-# Nhận diện OrientDB và kiến trúc cũ khi tiếp quản hệ thống
+# Identifying OrientDB and Legacy Architecture When Taking Over a System
 
-> **Chương:** Nâng cấp và di chuyển  
-> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — học vận hành Sonatype Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build/phát hành; gồm hosted/proxy/group repository, Maven, npm, Docker registry, retention, quyền truy cập, CI/CD, sao lưu và xử lý sự cố.
+> **Chapter:** Upgrades and Migration  
+> **Module:** DEVOPS_DELIVERY_AUTOMATION_ARTIFACT_MANAGEMENT_NEXUS — operating Sonatype Nexus Repository to manage, distribute, and control artifacts in build/release pipelines; covering hosted/proxy/group repositories, Maven, npm, Docker registry, retention, access control, CI/CD, backup, and troubleshooting.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
-1. Nhận diện Nexus Repository 3 đang dùng embedded OrientDB hay datastore mới.
-2. Nhận biết dấu hiệu của kiến trúc cũ: dòng 3.70.x, Java 8/11, data directory và cấu hình database.
-3. Đánh giá rủi ro vận hành, bảo mật và tương thích khi tiếp quản instance OrientDB.
-4. Lập inventory repository, blob store, security realm, plugin, task và client integration trước migration.
-5. Phân biệt Database Migrator và Instance Migrator, chọn đường chuyển phù hợp với đích triển khai.
-6. Hiểu các ràng buộc Java, phiên bản Nexus, edition và database khi rời OrientDB.
-7. Chuẩn bị backup, rehearsal, validation và post-migration tasks mà không làm mất khả năng rollback.
+After this lesson, you will be able to:
+1. Identify whether Nexus Repository 3 is using embedded OrientDB or the newer datastore.
+2. Recognize signs of the legacy architecture: 3.70.x line, Java 8/11, data directory, and database configuration.
+3. Assess operational, security, and compatibility risks when taking over an OrientDB instance.
+4. Inventory repositories, blob stores, security realms, plugins, tasks, and client integrations prior to migration.
+5. Distinguish Database Migrator from Instance Migrator and select the path suited to the target deployment.
+6. Understand Java, Nexus version, edition, and database constraints when leaving OrientDB.
+7. Prepare backups, rehearsals, validation, and post-migration tasks without losing rollback capability.
 
-## 1. OrientDB trong Nexus Repository là gì?
+## 1. What Is OrientDB in Nexus Repository?
 
-Trong các phiên bản Nexus Repository 3 cũ, OrientDB là cơ sở dữ liệu nhúng dùng để lưu metadata và cấu hình của repository. Artifact bytes thường nằm trong blob store; database lưu thông tin component, asset, repository configuration, security và các quan hệ liên quan.
+In older Nexus Repository 3 releases, OrientDB was the embedded database used to store repository metadata and configuration. Artifact bytes typically reside in blob stores; the database stores component, asset, repository configuration, security, and related relational metadata.
 
-Kiến trúc legacy vì vậy có ít nhất hai phần dữ liệu phải xem cùng nhau:
+The legacy architecture therefore has at least two data components that must be considered together:
 
 ~~~text
 Nexus Repository (legacy)
@@ -31,168 +31,168 @@ Nexus Repository (legacy)
   └── Blob stores               # artifact binary content
 ~~~
 
-Đường dẫn thực tế phụ thuộc deployment, `data-dir`, container mount và storage backend. Sơ đồ chỉ mô tả quan hệ logic; không tự suy ra rằng tất cả blob store nằm bên trong `data-dir`.
+Actual paths depend on deployment, `data-dir`, container mounts, and storage backends. The diagram illustrates logical relationships; do not assume all blob stores reside inside `data-dir`.
 
-Database và blob store có liên hệ chặt chẽ: database có thể trỏ tới asset bytes trong blob store. Chỉ sao lưu `db/` không đủ để phục hồi đầy đủ repository; chỉ sao lưu blob store cũng không tái tạo được metadata, component/version, cấu hình và security.
+The database and blob stores are tightly coupled: the database points to asset bytes in the blob store. Backing up only `db/` is insufficient to fully recover repositories; backing up only blob stores likewise cannot reconstruct metadata, components/versions, configurations, or security.
 
-## 2. Vì sao OrientDB được xem là kiến trúc legacy?
+## 2. Why Is OrientDB Considered a Legacy Architecture?
 
-Sonatype xác định Nexus Repository 3.70.x là dòng cuối cùng hỗ trợ embedded OrientDB. Từ Nexus Repository 3.71.0 trở đi, OrientDB không còn được hỗ trợ. Sonatype đánh dấu OrientDB đã chính thức sunset ngày 9 tháng 1 năm 2026; deployment còn dùng OrientDB cần migration sang database được hỗ trợ để tiếp tục nâng cấp.
+Sonatype designates Nexus Repository 3.70.x as the final release line supporting embedded OrientDB. From Nexus Repository 3.71.0 onward, OrientDB is no longer supported. Sonatype marked OrientDB as officially sunset on January 9, 2026; deployments still running OrientDB must migrate to a supported database in order to continue upgrading.
 
-Điều đó có nghĩa một instance OrientDB khi tiếp quản cần được xem là hạng mục migration có ưu tiên cao, không phải nền tảng có thể nâng cấp trực tiếp lên release hiện đại.
+This means an inherited OrientDB instance should be treated as a high-priority migration item rather than a platform that can be directly upgraded to modern releases.
 
-| Mốc | Ý nghĩa vận hành |
+| Milestone | Operational Meaning |
 | --- | --- |
-| Nexus 3.70.x | Dòng cuối còn hỗ trợ OrientDB; 3.70.5 là mốc được hướng dẫn cho migration hiện hành |
-| Nexus 3.71.0+ | Không hỗ trợ OrientDB; phải chuyển sang H2 hoặc PostgreSQL trước khi nâng cấp |
-| 9/1/2026 | OrientDB được Sonatype đánh dấu chính thức sunset |
-| Nexus 3.90.2+ đích self-hosted | Có thể dùng Instance Migrator theo hướng dẫn hiện hành khi nguồn là OrientDB |
+| Nexus 3.70.x | Last line supporting OrientDB; 3.70.5 is the milestone guided for current migrations |
+| Nexus 3.71.0+ | OrientDB not supported; must migrate to H2 or PostgreSQL before upgrading |
+| Jan 9, 2026 | OrientDB officially marked sunset by Sonatype |
+| Nexus 3.90.2+ self-hosted target | Eligible to use Instance Migrator per current guidance when source is OrientDB |
 
-Không dùng 3.71.0+ với data directory vẫn đang chạy OrientDB. Cũng không coi việc binary mới khởi động được trên máy thử là bằng chứng database migration đã hoàn tất.
+Do not run 3.71.0+ against a data directory still running OrientDB. Nor should a new binary starting up on a test machine be mistaken as proof that database migration is complete.
 
-## 3. Dấu hiệu nhận diện instance OrientDB
+## 3. Signs of an OrientDB Instance
 
-Khi tiếp quản, hãy xác minh nhiều nguồn thay vì chỉ nhìn số phiên bản:
+When taking over an instance, verify multiple sources rather than just checking the version number:
 
-1. **Nexus version/build:** kiểm tra UI/System Information, startup log hoặc thông tin runtime đã được quản trị ghi nhận.
-2. **Database implementation:** kiểm tra thông tin database trong trang quản trị/hệ thống và log khởi động theo hướng dẫn của phiên bản.
-3. **Data directory:** xem cấu trúc `db/` và các file database; chỉ xem đây là bằng chứng bổ trợ, không kết luận từ tên file đơn lẻ.
-4. **Configuration:** kiểm tra `$data-dir/etc/nexus.properties`, `$data-dir/etc/nexus-store.properties` nếu có và cấu hình service/container mount.
-5. **Runtime:** xác định Java vendor/version thực sự mà tiến trình Nexus đang dùng.
-6. **Deployment history:** đối chiếu release notes, backup format và tài liệu bàn giao.
+1. **Nexus version/build:** check UI/System Information, startup logs, or administrator-recorded runtime info.
+2. **Database implementation:** check database information in the administration/system page and startup logs per version guidance.
+3. **Data directory:** inspect the `db/` structure and database files; treat this only as supporting evidence rather than concluding from a single filename.
+4. **Configuration:** inspect `$data-dir/etc/nexus.properties`, `$data-dir/etc/nexus-store.properties` if present, and service/container mount configurations.
+5. **Runtime:** determine the exact Java vendor/version the Nexus process is using.
+6. **Deployment history:** cross-check release notes, backup formats, and handover documentation.
 
-Ví dụ lệnh chỉ đọc trên Linux:
+Example read-only commands on Linux:
 
 ~~~bash
-# Xác định process/runtime; điều chỉnh theo systemd/container deployment
+# Identify process/runtime; adjust for systemd/container deployments
 ps -ef | grep '[n]exus'
 java -version
 
-# Xem cấu hình datastore mà không xuất secret ra terminal/log chia sẻ
+# Inspect datastore config without leaking secrets to shared terminals/logs
 grep -E '^(nexus\.datastore\.enabled|nexus\.datastore\.path)=' \
   "$NEXUS_DATA/etc/nexus.properties"
 
-# Liệt kê tên file để nhận diện layout; không sửa hoặc xóa
+# List filenames to inspect layout; do not modify or delete
 find "$NEXUS_DATA/db" -maxdepth 2 -type f -printf '%P\n' | head -100
 ~~~
 
-Đừng `cat` toàn bộ file cấu hình lên ticket hoặc chat nếu trong đó có credential, token, JDBC URL hay secret. Với container, kiểm tra mount và environment của đúng container/pod; host Java có thể không phải runtime được Nexus sử dụng.
+Do not `cat` entire configuration files into tickets or chats if they contain credentials, tokens, JDBC URLs, or secrets. For containers, inspect mounts and environment variables of the specific container/pod; host Java may not be the runtime used by Nexus.
 
-### 3.1. Dấu hiệu OrientDB và datastore mới
+### 3.1. Signs of OrientDB vs. the New Datastore
 
-Trong các deployment dùng datastore mới, cấu hình `nexus.datastore.enabled=true` thường xuất hiện cùng H2/PostgreSQL mode theo workflow migration. Tuy nhiên, không nên chỉ dùng một property làm bằng chứng: cấu hình có thể không đầy đủ, bị override hoặc khác theo phiên bản. Đối chiếu database information, runtime log và file store configuration.
+In deployments using the new datastore, `nexus.datastore.enabled=true` typically appears alongside H2/PostgreSQL mode per migration workflows. However, never rely on a single property as proof: configuration can be incomplete, overridden, or vary by version. Cross-check database info, runtime logs, and store configuration files.
 
-Không thay đổi `nexus.datastore.enabled`, `nexus-store.properties` hoặc database files trong giai đoạn inventory. Đây là cấu hình ảnh hưởng trực tiếp database mà Nexus sẽ mở khi start.
+Do not modify `nexus.datastore.enabled`, `nexus-store.properties`, or database files during inventory. These configurations directly govern which database Nexus opens on startup.
 
-## 4. Java runtime là một phần của kiến trúc legacy
+## 4. Java Runtime Is Part of the Legacy Architecture
 
-OrientDB trong Nexus 3.70.x không hỗ trợ Java 17. Sonatype hướng dẫn giữ Java 8 hoặc Java 11 cho tới khi hoàn tất chuyển khỏi OrientDB. Không nâng Java độc lập trước database migration nếu điều đó làm instance legacy không thể khởi động.
+OrientDB in Nexus 3.70.x does not support Java 17. Sonatype instructs keeping Java 8 or Java 11 until the transition off OrientDB is complete. Do not upgrade Java independently ahead of database migration if doing so prevents the legacy instance from starting.
 
-Database Migrator dùng OpenJDK và hướng dẫn migration từ OrientDB yêu cầu Java 8 hoặc 11. Với các deployment Java 11, lệnh migration PostgreSQL có thể cần JVM export option theo hướng dẫn chính thức; không tự thêm flags từ một deployment khác khi chưa xác định runtime và migrator package.
+Database Migrator uses OpenJDK, and OrientDB migration guidance requires Java 8 or 11. For Java 11 deployments, PostgreSQL migration commands may require JVM export options per official guidance; do not copy flags from another deployment without verifying your exact runtime and migrator package.
 
-Sau khi database đã được chuyển:
+Once the database has been migrated:
 
-- Nexus 3.71.0 trở lên không hỗ trợ Java 8/11.
-- Upgrade path lịch sử yêu cầu Java 17 cho các phiên bản tương ứng.
-- Từ Nexus 3.87.0, installer và image chính thức của Sonatype bao gồm Java 21 runtime; thường không cần nâng system Java nếu Nexus dùng bundled runtime.
-- Nếu cấu hình ép dùng external JVM qua biến như `APP_JAVA_HOME` hoặc `INSTALL4J_JAVA_HOME_OVERRIDE`, phải đánh giá riêng trước nâng cấp.
+- Nexus 3.71.0 and later do not support Java 8/11.
+- Historical upgrade paths require Java 17 for corresponding releases.
+- From Nexus 3.87.0 onward, official Sonatype installers and images include a Java 21 runtime; upgrading system Java is usually unnecessary if Nexus uses the bundled runtime.
+- If configurations force an external JVM via variables like `APP_JAVA_HOME` or `INSTALL4J_JAVA_HOME_OVERRIDE`, assess them separately before upgrading.
 
-Vì vậy, ghi nhận riêng **Java của nguồn OrientDB**, **Java dùng cho migrator** và **Java của đích Nexus**. Chúng có thể không cùng version.
+Therefore, record **OrientDB source Java**, **migrator Java**, and **target Nexus Java** separately. They may not be the same version.
 
-## 5. Rủi ro bảo mật và vận hành cần ghi nhận
+## 5. Security and Operational Risks to Record
 
-OrientDB không chỉ là vấn đề tương thích. Sonatype công bố các lỗ hổng bảo mật ảnh hưởng tới phiên bản OrientDB được dùng trong các deployment legacy, trong đó có lỗ hổng mức nghiêm trọng cao. Instance còn chạy database này cần được lập kế hoạch migration và kiểm soát rủi ro trong thời gian chờ.
+OrientDB is not solely a compatibility issue. Sonatype has published security vulnerabilities affecting the OrientDB version used in legacy deployments, including high-severity flaws. Instances still running this database need a migration plan and risk controls in the interim.
 
-Rủi ro thường gặp khi tiếp quản:
+Common risks upon handover:
 
-| Nhóm | Dấu hiệu/rủi ro | Việc cần xác minh |
+| Area | Sign / Risk | What to Verify |
 | --- | --- | --- |
-| Security | Database/runtime cũ, bản vá không còn được đưa vào dòng hiện đại | Version, security advisory, network exposure, admin access |
-| Upgrade | Không thể nâng thẳng lên 3.71.0+ | Lộ trình qua 3.70.5 và migrator được hỗ trợ |
-| Java | Phụ thuộc Java 8/11 | JVM thật, custom flags, truststore và plugin runtime |
-| Storage | Database và blob store có thể lệch thời điểm backup | Snapshot/backup timestamp, filesystem/object storage và restore test |
-| Plugin | Plugin cũ truy cập database hoặc repository internals | Tên, version, vendor support, database compatibility |
-| HA | Legacy HA-C không tương đương resilient/HA kiến trúc mới | Topology và feature migration target |
-| Formats | Một số format/feature không có trong PostgreSQL | Format usage và alternative target |
-| Operations | Task/script vận hành dựa trên file OrientDB | Cron, backup, monitoring, repair và automation |
+| Security | Outdated database/runtime; patches no longer delivered to modern lines | Version, security advisories, network exposure, admin access |
+| Upgrade | Cannot upgrade directly to 3.71.0+ | Path through 3.70.5 and supported migrator |
+| Java | Dependency on Java 8/11 | Actual JVM, custom flags, truststore, and plugin runtime |
+| Storage | Database and blob store backups may skew in timestamp | Snapshot/backup timestamps, filesystem/object storage, and restore tests |
+| Plugin | Legacy plugins accessing database or repository internals | Name, version, vendor support, database compatibility |
+| HA | Legacy HA-C is not equivalent to the new resilient/HA architecture | Topology and feature migration target |
+| Formats | Certain formats/features are unavailable in PostgreSQL | Format usage and alternative target |
+| Operations | Operational tasks/scripts relying on OrientDB files | Cron, backup, monitoring, repair, and automation |
 
-### 5.1. Tương thích sau khi chuyển sang PostgreSQL
+### 5.1. Compatibility After Moving to PostgreSQL
 
-Sonatype nêu một số khác biệt quan trọng khi chuyển từ OrientDB sang PostgreSQL:
+Sonatype highlights several important differences when moving from OrientDB to PostgreSQL:
 
-- Legacy high availability clustering (HA-C) không được hỗ trợ với PostgreSQL theo mô hình cũ.
-- Community formats không được hỗ trợ trên PostgreSQL.
-- Bower format đã bị loại bỏ.
-- External plugin bổ sung repository type, tương tác repository content hoặc truy cập database trực tiếp phải được cập nhật để tương thích PostgreSQL; plugin không tương thích có thể không hoạt động.
-- Backup OrientDB hiện có không tương thích trực tiếp với PostgreSQL.
+- Legacy high availability clustering (HA-C) is not supported with PostgreSQL under the legacy model.
+- Community formats are not supported on PostgreSQL.
+- The Bower format has been removed.
+- External plugins that add repository types, interact with repository content, or access the database directly must be updated for PostgreSQL compatibility; incompatible plugins may fail to work.
+- Existing OrientDB backups are not directly compatible with PostgreSQL.
 
-Vì vậy, migration không chỉ là chuyển database files. Cần inventory chức năng đang sử dụng và thiết kế lại phần không còn tương thích trước cutover.
+Migration is therefore not just moving database files. You must inventory features in use and redesign incompatible parts before cutover.
 
-## 6. Inventory trước khi chọn đường migration
+## 6. Inventory Before Choosing a Migration Path
 
-Không bắt đầu migration chỉ vì xác nhận database là OrientDB. Hãy lập inventory toàn bộ instance:
+Do not start migrating merely because you confirmed the database is OrientDB. Inventory the entire instance:
 
-| Hạng mục | Dữ liệu cần ghi |
+| Item | Data to Record |
 | --- | --- |
 | Nexus | Version, build, edition/license, installation type |
 | Database | OrientDB version, data path, approximate size, health/corruption evidence |
 | Java | Vendor/version, launch options, custom runtime path |
 | Repository | Hosted/proxy/group, format, online state, member order |
-| Blob store | Tên, loại storage, path/bucket, size, permissions, shared usage |
+| Blob store | Name, storage type, path/bucket, size, permissions, shared usage |
 | Security | Local users, LDAP/SSO, realms, roles, anonymous access, tokens |
-| Plugins | Plugin name/version, vendor, code path and DB dependency |
-| Tasks | Cleanup, backup, repair, scheduled jobs and scripts |
+| Plugins | Plugin name/version, vendor, code path, and DB dependency |
+| Tasks | Cleanup, backup, repair, scheduled jobs, and scripts |
 | Network | DNS, TLS, reverse proxy, connectors, outbound proxy, firewall |
 | Clients | Maven/npm/Docker/NuGet/PyPI/Go configs, CI secrets, automation |
 | HA/DR | Node topology, load balancer, shared storage, recovery procedure |
-| Integrations | Firewall/IQ, monitoring, logging, backup and alerting |
+| Integrations | Firewall/IQ, monitoring, logging, backup, and alerting |
 
-Đặc biệt kiểm tra package formats và tính năng đang dùng có được hỗ trợ trong database đích. Không chọn PostgreSQL chỉ dựa trên khuyến nghị chung mà bỏ qua format/plugin/HA compatibility.
+Specifically check whether active package formats and features are supported on the target database. Do not pick PostgreSQL solely on general recommendations while overlooking format/plugin/HA compatibility.
 
-## 7. Chọn migrator phù hợp
+## 7. Selecting the Right Migrator
 
-Sonatype hiện hướng dẫn hai công cụ có mục đích khác nhau:
+Sonatype currently provides guidance for two tools with distinct purposes:
 
-| Công cụ | Dùng khi nào | Phạm vi |
+| Tool | When to Use | Scope |
 | --- | --- | --- |
-| Database Migrator | Thay database của self-hosted instance | Chuyển database/config/content metadata theo workflow nguồn và đích được hỗ trợ |
-| Instance Migrator | Di chuyển toàn instance OrientDB sang self-hosted đích 3.90.2+ hoặc Sonatype Cloud | Hướng migration cấp instance; theo workflow và yêu cầu phiên bản riêng |
+| Database Migrator | Changing the database of a self-hosted instance | Migrates database/config/content metadata per supported source and target workflows |
+| Instance Migrator | Moving a full OrientDB instance to self-hosted target 3.90.2+ or Sonatype Cloud | Instance-level migration; subject to its own workflows and version requirements |
 
-Quy tắc chọn ở mức tổng quan:
+High-level selection rules:
 
-- Nguồn OrientDB muốn self-hosted target 3.90.2 trở lên: xem Instance Migrator theo tài liệu hiện hành.
-- Nguồn OrientDB muốn Sonatype Cloud: xem Instance Migrator.
-- Thay database trong self-hosted deployment đích khác: xem Database Migrator và ma trận version hỗ trợ.
+- OrientDB source targeting self-hosted 3.90.2 or later: evaluate Instance Migrator per current documentation.
+- OrientDB source targeting Sonatype Cloud: evaluate Instance Migrator.
+- Changing database within another self-hosted deployment target: evaluate Database Migrator and the supported version matrix.
 
-Không trộn command, parameter hoặc assumptions của hai migrator. Đọc trang “What to Choose — Instance Migrator or Database Migrator” và release package đi cùng version nguồn/đích trước khi chạy.
+Do not mix commands, parameters, or assumptions between the two migrators. Read the "What to Choose — Instance Migrator or Database Migrator" page and the release package notes accompanying your source/target versions before running.
 
-### 7.1. Hướng Database Migrator: Pro và Community
+### 7.1. Database Migrator Path: Pro and Community
 
-Với đường Database Migrator trên Nexus 3.70.x:
+For the Database Migrator path on Nexus 3.70.x:
 
-- Nexus Repository Pro có thể migrate trực tiếp từ OrientDB sang PostgreSQL theo quy trình được hỗ trợ.
-- Community Edition cần chuyển OrientDB sang H2 trước; hỗ trợ migrate Community từ H2 sang PostgreSQL có từ các release sau 3.77.0.
-- Sonatype khuyến nghị PostgreSQL cho production deployments.
+- Nexus Repository Pro can migrate directly from OrientDB to PostgreSQL following the supported procedure.
+- Community Edition must convert OrientDB to H2 first; Community migration from H2 to PostgreSQL is supported starting from releases after 3.77.0.
+- Sonatype recommends PostgreSQL for production deployments.
 
-Điều kiện edition/version này áp dụng cho đường migration được tài liệu chỉ định; không suy rộng sang mọi đường Instance Migrator hoặc mọi target plan. Xác nhận license và support entitlement trước khi chọn.
+These edition/version conditions apply to the documented database migration path; do not generalize them to all Instance Migrator paths or every target plan. Confirm licenses and support entitlements before choosing.
 
-## 8. Lộ trình chuẩn bị trước migration
+## 8. Pre-Migration Preparation Path
 
-Đối với đường Database Migrator legacy, các bước tổng quan thường bắt đầu ở phiên bản cuối hỗ trợ OrientDB:
+For the legacy Database Migrator path, overall steps generally begin at the last OrientDB-supported release:
 
-1. Xác nhận instance hiện chạy ổn định và backup có thể đọc/khôi phục.
-2. Upgrade trong nhánh OrientDB lên Nexus 3.70.5 theo upgrade instructions.
-3. Khởi động 3.70.5 và kiểm tra repository, login, download và publish trước migration.
-4. Giữ Java 8/11 trong bước này; không chuyển sang Java 17 trước khi OrientDB được loại bỏ.
-5. Tạo backup và sao chép bộ backup sang filesystem/location độc lập.
-6. Chọn Database Migrator hoặc Instance Migrator theo target và support matrix.
-7. Rehearse với bản copy của data directory/blob store trong môi trường cô lập.
+1. Confirm the current instance runs stably and backups can be read/restored.
+2. Upgrade within the OrientDB line to Nexus 3.70.5 per upgrade instructions.
+3. Start 3.70.5 and verify repositories, login, downloads, and publishing before migration.
+4. Keep Java 8/11 for this step; do not switch to Java 17 before OrientDB is removed.
+5. Create backups and copy the backup set to an independent filesystem/location.
+6. Select Database Migrator or Instance Migrator per target and support matrix.
+7. Rehearse with copies of the data directory and blob stores in an isolated environment.
 
-Sonatype khuyến nghị nâng source OrientDB lên 3.70.5 trước khi chạy migrator hiện hành. Đừng chạy migrator mới trên một phiên bản OrientDB cũ hơn mà không có chỉ dẫn hỗ trợ cụ thể.
+Sonatype recommends upgrading the OrientDB source to 3.70.5 before running current migrators. Do not run a newer migrator against an older OrientDB version without explicit support guidance.
 
-### 8.1. Backup database OrientDB cho Database Migrator
+### 8.1. Backing Up the OrientDB Database for Database Migrator
 
-Trong workflow Database Migrator, task `Admin - Export Database for backup` tạo các file mà migrator sử dụng, ví dụ:
+In the Database Migrator workflow, the `Admin - Export Database for backup` task generates the files used by the migrator, for example:
 
 ~~~text
 component-<timestamp>.bak
@@ -200,34 +200,34 @@ config-<timestamp>.bak
 security-<timestamp>.bak
 ~~~
 
-Sao chép backup sang vị trí làm việc độc lập. Đồng thời backup blob stores, configuration, secrets/certificates theo quy trình backup được hỗ trợ; bộ backup database metadata không thay thế backup blob content.
+Copy backups to an independent working location. Simultaneously back up blob stores, configurations, and secrets/certificates per supported backup procedures; database metadata backups do not replace blob content backups.
 
-Kiểm tra dung lượng đủ cho file backup, extraction, database đích và log migrator. Ước lượng heap/memory/disk theo kích thước thật; ví dụ heap trong tài liệu Sonatype không phải cấu hình phù hợp cho mọi instance.
+Verify sufficient capacity for backup files, extraction, the target database, and migrator logs. Size heap/memory/disk according to actual volume; heap examples in Sonatype documentation are not universal configurations for every instance.
 
-### 8.2. Health check OrientDB
+### 8.2. OrientDB Health Check
 
-Database Migrator có tham số `--healthcheck` để kiểm tra một số dạng corruption trong component và asset classes. Đây là kiểm tra riêng; khi dùng tham số này, migration không diễn ra.
+Database Migrator includes a `--healthcheck` parameter to check for certain types of corruption in component and asset classes. This is a standalone check; when this parameter is used, migration does not execute.
 
-Sonatype lưu ý tùy chọn này từng gây lỗi khi chạy trên các file OrientDB `*.bak`; không dùng `--healthcheck` trực tiếp trên các file backup theo cảnh báo tài liệu. Làm theo hướng dẫn đúng input/source và lưu output để đội migration đánh giá.
+Sonatype notes that this option has caused errors when run on OrientDB `*.bak` files; per documentation warnings, do not run `--healthcheck` directly on backup files. Follow guidance for the exact input/source and save output for the migration team to evaluate.
 
-## 9. OrientDB sang H2: luồng Database Migrator
+## 9. OrientDB to H2: Database Migrator Flow
 
-Đây là luồng legacy/self-hosted được mô tả ở mức khái quát; version của migrator và source phải khớp tài liệu Sonatype:
+This is a high-level view of the legacy/self-hosted flow; migrator and source versions must match Sonatype documentation:
 
 ~~~mermaid
 flowchart TD
-    A["OrientDB source trên 3.70.5"] --> B["Export backup + backup blob stores"]
+    A["OrientDB source on 3.70.5"] --> B["Export backup + backup blob stores"]
     B --> C["Stop Nexus"]
     C --> D["Run Database Migrator --migration_type=h2"]
     D --> E["Place generated nexus.mv.db in data-dir/db"]
     E --> F["Enable nexus.datastore.enabled=true"]
-    F --> G["Start cùng Nexus version source"]
+    F --> G["Start same Nexus source version"]
     G --> H["Complete post-migration tasks"]
     H --> I["Validate repositories, auth, download and publish"]
     I --> J["Only then upgrade to supported release"]
 ~~~
 
-Command shape minh họa theo tài liệu; phải dùng package migrator đúng version, OpenJDK và tham số bộ nhớ đã được sizing cho instance:
+Illustrative command shape per documentation; you must use the exact version of the migrator package, OpenJDK, and memory parameters sized for your instance:
 
 ~~~bash
 java -Xmx16G -Xms16G -XX:+UseG1GC \
@@ -236,26 +236,26 @@ java -Xmx16G -Xms16G -XX:+UseG1GC \
   --migration_type=h2
 ~~~
 
-File output `nexus.mv.db` được đặt trong `$data-dir/db` theo quy trình. Cấu hình `$data-dir/etc/nexus.properties` được bổ sung:
+The output file `nexus.mv.db` is placed in `$data-dir/db` per the procedure. `$data-dir/etc/nexus.properties` is updated with:
 
 ~~~properties
 nexus.datastore.enabled=true
 ~~~
 
-Đây là minh họa cho luồng OrientDB-to-H2; không chạy nguyên văn nếu chưa xác minh file backup, migrator version, Java runtime, working directory và data directory. Dừng Nexus theo hướng dẫn trước khi thay database file.
+This illustrates the OrientDB-to-H2 flow; do not run verbatim without verifying backup files, migrator version, Java runtime, working directory, and data directory. Stop Nexus per documentation before swapping database files.
 
-## 10. OrientDB sang PostgreSQL: điều kiện và lưu ý
+## 10. OrientDB to PostgreSQL: Conditions and Notes
 
-PostgreSQL target cần được provision trước:
+The PostgreSQL target must be provisioned beforehand:
 
-- Database với encoding UTF8.
-- User database có quyền ownership cần thiết theo yêu cầu Nexus.
-- Schema và grants nếu DBA tạo database không kèm schema.
-- PostgreSQL connectivity, firewall, TLS và backup/PITR policy.
-- `pg_trgm` extension/module theo system requirements của Nexus version đích.
-- Connection pool sizing theo tải và tài liệu support.
+- Database with UTF8 encoding.
+- Database user with required ownership privileges per Nexus requirements.
+- Schema and grants if the DBA creates a database without a default schema.
+- PostgreSQL connectivity, firewall, TLS, and backup/PITR policies.
+- `pg_trgm` extension/module per system requirements of the target Nexus version.
+- Connection pool sizing based on workload and support documentation.
 
-Ví dụ PostgreSQL property file minh họa (không chứa credential thật):
+Illustrative PostgreSQL property file example (containing no real credentials):
 
 ~~~properties
 username=<postgres_user>
@@ -263,7 +263,7 @@ password=<secret_from_vault>
 jdbcUrl=jdbc:postgresql://<database-host>:<port>/nexus
 ~~~
 
-Với Database Migrator OrientDB-to-PostgreSQL, Sonatype mô tả cấu hình `nexus-store.properties` dưới `$data-dir/etc/fabric/` và lệnh migration với `--migration_type=postgres` cùng `--db_url`. Cần dùng đúng cú pháp/escaping và bảo vệ password; không để JDBC URL có secret trong shell history, process listing hoặc log chia sẻ.
+For Database Migrator OrientDB-to-PostgreSQL, Sonatype describes configuring `nexus-store.properties` under `$data-dir/etc/fabric/` and running migration with `--migration_type=postgres` and `--db_url`. Use proper syntax/escaping and protect passwords; never leave JDBC URLs containing secrets in shell history, process listings, or shared logs.
 
 ~~~bash
 java -Xmx16G -Xms16G -XX:+UseG1GC \
@@ -273,40 +273,40 @@ java -Xmx16G -Xms16G -XX:+UseG1GC \
   --db_url="jdbc:postgresql://<db-host>:5432/nexus?user=<db-user>&password=<secret>"
 ~~~
 
-Đây là shape tham khảo từ hướng dẫn của Sonatype, không phải lệnh production copy/paste. Dùng secret handling phù hợp và xác nhận có cần JVM export option cho Java 11 legacy hay không. Sau migration phải khởi động Nexus ở cùng version trước migration để hoàn tất post-migration tasks; chỉ upgrade sau khi các tác vụ đó đã hoàn thành.
+This is a reference shape from Sonatype's guide, not a copy-paste production command. Use proper secret handling and verify whether legacy Java 11 requires JVM export options. After migration, start Nexus at the same pre-migration version to complete post-migration tasks; upgrade only after those tasks finish.
 
-## 11. Instance Migrator: migration ở cấp instance
+## 11. Instance Migrator: Instance-Level Migration
 
-Instance Migrator là đường lựa chọn khác Database Migrator khi cần di chuyển toàn instance OrientDB tới:
+Instance Migrator is an alternative to Database Migrator when migrating a full OrientDB instance to:
 
-- Self-hosted Nexus Repository target 3.90.2+ theo trang upgrade path.
+- Self-hosted Nexus Repository target 3.90.2+ per the upgrade paths page.
 - Sonatype Cloud.
 
-Release notes 3.70.5 giới thiệu Instance Migrator hỗ trợ chuyển từ OrientDB 3.70.5 sang các nền tảng đích này mà không cần service interruption theo phạm vi và điều kiện công bố. Không suy ra downtime bằng không cho mọi topology, plugin, external integration hoặc cách cutover; cần đọc operational behavior, prerequisites, network/credential requirements và validation plan của tool.
+The 3.70.5 release notes introduce Instance Migrator supporting migration from OrientDB 3.70.5 to these target platforms without service interruption within published scope and conditions. Do not assume zero downtime for every topology, plugin, external integration, or cutover method; read the tool's operational behavior, prerequisites, network/credential requirements, and validation plan.
 
-Trước khi chọn Instance Migrator:
+Before choosing Instance Migrator:
 
-1. Xác định source 3.70.5 và điều kiện license/support.
-2. Xác nhận target version/Cloud destination thuộc ma trận hỗ trợ.
-3. Inventory toàn bộ repository, blob stores, identities, realms và plugins.
-4. Đọc quy trình configure/run/operational behavior của migrator.
-5. Test với dữ liệu tương đương production và đo thời gian/ảnh hưởng thật.
-6. Chuẩn bị cutover, DNS/client endpoint, rollback và acceptance matrix.
+1. Confirm the 3.70.5 source and license/support conditions.
+2. Confirm the target version/Cloud destination is in the support matrix.
+3. Inventory all repositories, blob stores, identities, realms, and plugins.
+4. Read the migrator's configure/run/operational behavior procedure.
+5. Test with production-equivalent data and measure actual duration and impact.
+6. Prepare cutover, DNS/client endpoints, rollback, and acceptance matrix.
 
-Không dùng Database Migrator command trong workflow Instance Migrator. Đây là hai công cụ khác phạm vi, packaging và operational behavior.
+Do not use Database Migrator commands in an Instance Migrator workflow. They are two distinct tools with different scopes, packaging, and operational behavior.
 
-## 12. Post-migration tasks là một phần bắt buộc
+## 12. Post-Migration Tasks Are Mandatory
 
-Ngay cả khi Nexus đã khởi động, migration chưa được coi là xong cho tới khi post-migration tasks hoàn thành.
+Even after Nexus starts, migration is not considered complete until post-migration tasks finish.
 
-Sonatype mô tả các tác vụ như:
+Sonatype describes tasks such as:
 
-- Rebuild repository browse.
-- Rebuild repository search.
-- Rebuild Helm metadata khi sử dụng format này.
-- Một số bước normalize component/version và chuyển blob-store metrics sang datastore mới.
+- Rebuilding repository browse.
+- Rebuilding repository search.
+- Rebuilding Helm metadata when using that format.
+- Steps normalizing components/versions and migrating blob-store metrics to the new datastore.
 
-Các state có thể xuất hiện trong task log gồm:
+States that may appear in task logs include:
 
 ~~~text
 repository.rebuild-index
@@ -317,127 +317,127 @@ repository.metrics.blob.size.copy
 file.blobstore.metrics.datastore.migration
 ~~~
 
-**Không restart instance khi browse/search rebuild và các post-migration tasks còn chạy.** Restart ở thời điểm này có thể làm hỏng browse/search index hoặc kéo dài thời gian recovery.
+**Do not restart the instance while browse/search rebuilds and post-migration tasks are running.** Restarting at this point can corrupt browse/search indexes or prolong recovery.
 
-Giữ Nexus ở trạng thái bảo trì có kiểm soát; không mở toàn bộ consumer/publisher traffic chỉ vì login UI đã thành công.
+Keep Nexus in controlled maintenance mode; do not open full consumer/publisher traffic simply because UI login succeeds.
 
-## 13. Các thay đổi kiến trúc và feature cần đánh giá
+## 13. Architectural and Feature Changes to Evaluate
 
-Migration database có thể làm thay đổi hành vi hoặc feature availability:
+Database migration can alter behavior or feature availability:
 
-| Hạng mục | Điều cần xem xét |
+| Item | What to Consider |
 | --- | --- |
-| Legacy HA-C | Không được hỗ trợ với PostgreSQL; đánh giá target resilient/HA architecture |
-| Community formats | Không được hỗ trợ trên PostgreSQL theo tài liệu hiện hành; xác định thay thế/migration plan |
-| Bower | Format đã bị loại bỏ |
-| External plugins | Plugin truy cập database hoặc repository internals cần bản tương thích PostgreSQL |
-| Backup/restore | OrientDB backups không tương thích PostgreSQL; phải xây quy trình backup mới |
-| Custom scripts | Script đọc OrientDB files/API nội bộ có thể hỏng |
-| Search/browse | Cần đợi rebuild hoàn tất và test lại API/UI/client |
-| Metrics/identity | Bảo đảm node ID, metrics và integrations được chuyển theo hướng dẫn |
+| Legacy HA-C | Not supported with PostgreSQL; evaluate target resilient/HA architecture |
+| Community formats | Not supported on PostgreSQL per current documentation; define replacement/migration plan |
+| Bower | Format has been removed |
+| External plugins | Plugins accessing database or repository internals need PostgreSQL-compatible versions |
+| Backup/restore | OrientDB backups are incompatible with PostgreSQL; build new backup procedures |
+| Custom scripts | Scripts reading OrientDB files/internal APIs may break |
+| Search/browse | Must wait for rebuilds to finish and re-test API/UI/clients |
+| Metrics/identity | Ensure node ID, metrics, and integrations are carried over per guidance |
 
-Không chỉ kiểm tra package tải được. Kiểm tra cả repository type, plugin function, task schedule, authentication realm, permissions, search/browse API, backup jobs, monitoring và HA behavior.
+Do not check only whether packages can be downloaded. Verify repository types, plugin functions, task schedules, authentication realms, permissions, search/browse APIs, backup jobs, monitoring, and HA behavior.
 
-## 14. Rollback và giới hạn của việc quay lại OrientDB
+## 14. Rollback and Limits of Reverting to OrientDB
 
-Database migration được Sonatype mô tả là một chiều và không phá hủy database OrientDB gốc trong bước migrator; source database còn lại có thể là recovery point. Tuy nhiên, sau khi Nexus mới được start, database và blob store bắt đầu diverge khi có upload/delete/metadata change.
+Sonatype describes database migration as one-way and non-destructive to the original OrientDB database during the migrator step; the remaining source database can serve as a recovery point. However, once the new Nexus starts, the database and blob stores begin to diverge as uploads/deletes/metadata changes occur.
 
-Do đó:
+Therefore:
 
-- Không xem việc còn thư mục OrientDB cũ là rollback hoàn chỉnh.
-- Nếu muốn quay lại, cần dừng Nexus và khôi phục blob stores từ backup tương ứng với OrientDB recovery point theo hướng dẫn Sonatype.
-- Các artifact đã upload/delete sau cutover có thể không tồn tại ở recovery point cũ.
-- Không merge database mới với blob store cũ bằng thao tác filesystem tự phát.
-- Cần định nghĩa RPO, thời gian rollback window, và cách xử lý write traffic trong lúc cutover.
+- Do not treat the remaining old OrientDB directory as a complete rollback.
+- To revert, stop Nexus and restore blob stores from the backup matching the OrientDB recovery point per Sonatype guidance.
+- Artifacts uploaded/deleted after cutover may not exist at the old recovery point.
+- Do not merge a new database with an old blob store through ad-hoc filesystem operations.
+- Define RPO, rollback window duration, and how write traffic is handled during cutover.
 
 ~~~mermaid
 flowchart TD
-    A["Pre-migration backup: OrientDB + blob stores"] --> B["Migrator tạo target DB"]
+    A["Pre-migration backup: OrientDB + blob stores"] --> B["Migrator creates target DB"]
     B --> C["Start target Nexus"]
-    C --> D{"Có ghi/xóa sau cutover?"}
-    D -->|Chưa| E["Rollback có thể dùng recovery point cũ theo runbook"]
-    D -->|Rồi| F["DB và blob store đã diverge"]
-    F --> G["Stop target + restore blob stores phù hợp với OrientDB backup"]
-    G --> H["Revert config/start legacy version và reconcile theo hướng dẫn"]
+    C --> D{"Any writes/deletes after cutover?"}
+    D -->|No| E["Rollback can use old recovery point per runbook"]
+    D -->|Yes| F["DB and blob store have diverged"]
+    F --> G["Stop target + restore blob stores matching OrientDB backup"]
+    G --> H["Revert config/start legacy version and reconcile per guidance"]
 ~~~
 
-Rollback phải được rehearsal trước production và có quyết định rõ ràng về traffic freeze/write handling. Khi database target đã nhận giao dịch thật, quay lại OrientDB đòi hỏi phục hồi đồng bộ từ backup, không đơn thuần xóa một property và restart.
+Rollback must be rehearsed before production with clear decisions on traffic freeze/write handling. Once the target database accepts live transactions, reverting to OrientDB requires synchronized restoration from backups, not merely deleting a property and restarting.
 
-## 15. Quy trình tiếp quản và migration an toàn
+## 15. Safe Handover and Migration Procedure
 
-Runbook đề xuất cho đội nhận bàn giao:
+Recommended runbook for a team taking over the system:
 
-1. **Discover:** xác định Nexus/OrientDB/Java version, data directory, database và blob stores.
-2. **Contain risk:** hạn chế exposure, admin access và thay đổi không cần thiết trong thời gian đánh giá.
-3. **Inventory:** repository/format, plugins, realms, tasks, clients, HA và integrations.
-4. **Assess:** kiểm tra corruption, backup validity, dung lượng, feature compatibility và edition constraints.
-5. **Choose path:** Database Migrator hay Instance Migrator, H2 hay PostgreSQL/Cloud.
-6. **Rehearse:** chạy trên bản sao dữ liệu tương đương production; đo duration, failure mode và resource usage.
-7. **Freeze/change window:** dừng hoặc hạn chế write traffic theo runbook của migrator.
-8. **Backup:** lưu OrientDB export, blob stores, configuration, secrets và recovery evidence ở location độc lập.
-9. **Migrate:** chạy đúng migrator/package/version/Java theo tài liệu Sonatype.
-10. **Post tasks:** đợi browse/search/metadata/index/metrics migrations hoàn tất; không restart giữa chừng.
-11. **Validate:** login, auth, permissions, repository Online, download, publish canary, checksum và client workflows.
-12. **Upgrade:** chỉ sau khi migration và validation tasks đạt; tuân theo Java/version compatibility matrix.
-13. **Cutover:** mở traffic theo giai đoạn, theo dõi logs/metrics và giữ rollback window.
-14. **Retire legacy:** chỉ archive/xóa OrientDB backup và file legacy theo retention/security policy sau khi recovery được phê duyệt.
+1. **Discover:** identify Nexus/OrientDB/Java versions, data directory, database, and blob stores.
+2. **Contain risk:** restrict exposure, admin access, and unnecessary changes during assessment.
+3. **Inventory:** repositories/formats, plugins, realms, tasks, clients, HA, and integrations.
+4. **Assess:** check corruption, backup validity, capacity, feature compatibility, and edition constraints.
+5. **Choose path:** Database Migrator vs. Instance Migrator, H2 vs. PostgreSQL/Cloud.
+6. **Rehearse:** run on a production-equivalent data copy; measure duration, failure modes, and resource usage.
+7. **Freeze/change window:** stop or restrict write traffic per migrator runbook.
+8. **Backup:** save OrientDB exports, blob stores, configuration, secrets, and recovery evidence in an independent location.
+9. **Migrate:** run the right migrator/package/version/Java per Sonatype documentation.
+10. **Post tasks:** wait for browse/search/metadata/index/metrics migrations to finish; do not restart mid-process.
+11. **Validate:** login, auth, permissions, Online repositories, downloads, publish canary, checksums, and client workflows.
+12. **Upgrade:** only after migration and validation tasks pass; follow Java/version compatibility matrix.
+13. **Cutover:** open traffic in phases, monitor logs/metrics, and maintain the rollback window.
+14. **Retire legacy:** archive/delete OrientDB backups and legacy files per retention/security policy only after recovery approval.
 
-## 16. Checklist khi tiếp quản một instance OrientDB
+## 16. Checklist When Inheriting an OrientDB Instance
 
-| Trạng thái | Kiểm tra | Bằng chứng |
+| Status | Check | Evidence |
 | --- | --- | --- |
-| ☐ | Xác nhận version 3.70.x và build cụ thể | UI/system info/startup log |
-| ☐ | Xác nhận database thực sự là OrientDB | Database info/config/log |
-| ☐ | Ghi Java vendor/version và launch options | Process/service/container config |
-| ☐ | Xác định data directory và blob stores | Mount/path/bucket inventory |
-| ☐ | Kiểm tra backup database + blob store | Backup timestamp/restore test |
-| ☐ | Kiểm tra OrientDB health/corruption | Migrator healthcheck theo đúng input |
-| ☐ | Inventory repository/format/group members | Repository export/list |
-| ☐ | Inventory user/role/realm/anonymous | Security configuration |
-| ☐ | Inventory plugins và database dependencies | Plugin matrix/vendor confirmation |
-| ☐ | Kiểm tra HA-C và external integrations | Architecture diagram/runbook |
-| ☐ | Chọn Database Migrator/Instance Migrator | Target/version/edition support matrix |
-| ☐ | Rehearse migration trên clone | Test report/log/resource profile |
-| ☐ | Chuẩn bị rollback và traffic freeze | Approved change/recovery plan |
-| ☐ | Chọn owner và maintenance window | Change record |
+| ☐ | Confirm 3.70.x version and exact build | UI/system info/startup log |
+| ☐ | Confirm database is truly OrientDB | Database info/config/log |
+| ☐ | Record Java vendor/version and launch options | Process/service/container config |
+| ☐ | Identify data directory and blob stores | Mount/path/bucket inventory |
+| ☐ | Verify database + blob store backups | Backup timestamp/restore test |
+| ☐ | Check OrientDB health/corruption | Migrator healthcheck with proper input |
+| ☐ | Inventory repositories/formats/group members | Repository export/list |
+| ☐ | Inventory users/roles/realms/anonymous | Security configuration |
+| ☐ | Inventory plugins and database dependencies | Plugin matrix/vendor confirmation |
+| ☐ | Inspect HA-C and external integrations | Architecture diagram/runbook |
+| ☐ | Select Database Migrator/Instance Migrator | Target/version/edition support matrix |
+| ☐ | Rehearse migration on a clone | Test report/log/resource profile |
+| ☐ | Prepare rollback and traffic freeze | Approved change/recovery plan |
+| ☐ | Assign owner and maintenance window | Change record |
 
-## 17. Bài thực hành: đánh giá một Nexus legacy trước migration
+## 17. Hands-On Exercise: Assessing a Legacy Nexus Before Migration
 
-**Bối cảnh:** Một đội Platform nhận bàn giao Nexus Repository 3.70.x chạy Java 11, dùng OrientDB, có Maven hosted/proxy/group, Docker hosted, LDAP và một external plugin cũ. Team muốn nâng lên một self-hosted release hiện đại.
+**Context:** A Platform team takes over Nexus Repository 3.70.x running Java 11 with OrientDB, Maven hosted/proxy/group repositories, Docker hosted, LDAP, and an older external plugin. The team wants to move to a modern self-hosted release.
 
-### Nhiệm vụ A — nhận diện kiến trúc
-1. Ghi version/build, edition và Java runtime đang chạy.
-2. Xác nhận database engine qua thông tin runtime/cấu hình/log.
-3. Xác định data directory, OrientDB files và các blob store riêng.
-4. Ghi `nexus.properties`, `nexus-store.properties` nếu tồn tại nhưng che secret.
-5. Vẽ sơ đồ application, database, blob store, reverse proxy và external services.
+### Task A — Identify Architecture
+1. Record running version/build, edition, and Java runtime.
+2. Confirm the database engine via runtime info/configuration/logs.
+3. Identify the data directory, OrientDB files, and separate blob stores.
+4. Record `nexus.properties` and `nexus-store.properties` if present, masking secrets.
+5. Diagram the application, database, blob stores, reverse proxy, and external services.
 
-### Nhiệm vụ B — đánh giá tính tương thích
-1. Inventory repository formats và group membership.
-2. Xác định có format không hỗ trợ ở PostgreSQL target hay không.
-3. Kiểm tra external plugin có truy cập database/internal content không.
-4. Đánh giá HA-C, LDAP/SSO, service accounts và custom tasks.
-5. Chọn target database và target Nexus version theo edition/license.
+### Task B — Assess Compatibility
+1. Inventory repository formats and group membership.
+2. Identify whether any formats are unsupported on a PostgreSQL target.
+3. Check whether the external plugin accesses the database/internal content.
+4. Assess HA-C, LDAP/SSO, service accounts, and custom tasks.
+5. Select target database and target Nexus version based on edition/license.
 
-### Nhiệm vụ C — lập migration plan
-1. Nâng source OrientDB tới 3.70.5 theo quy trình hỗ trợ.
-2. Chọn Database Migrator hoặc Instance Migrator dựa trên target.
-3. Xác nhận Java 8/11 trong giai đoạn OrientDB và runtime đích sau migration.
-4. Lập backup/checksum inventory và clone rehearsal.
-5. Ghi post-migration tasks, cutover và rollback gates.
+### Task C — Build Migration Plan
+1. Upgrade source OrientDB to 3.70.5 per supported procedure.
+2. Choose Database Migrator or Instance Migrator based on target.
+3. Confirm Java 8/11 for the OrientDB phase and target runtime post-migration.
+4. Build backup/checksum inventory and clone rehearsal.
+5. Document post-migration tasks, cutover, and rollback gates.
 
-### Nhiệm vụ D — nghiệm thu trên môi trường lab
-1. Chạy migration theo runbook đã chọn.
-2. Theo dõi migrator logs và post-migration tasks.
-3. Xác nhận không restart khi browse/search rebuild đang chạy.
-4. Kiểm tra login admin, LDAP, CI reader và publisher.
-5. Download Maven/Docker artifact và so checksum/digest.
-6. Publish canary vào hosted test và readback.
-7. Test plugin replacement, search/browse, task, backup/restore và monitoring.
+### Task D — Lab Acceptance Testing
+1. Execute migration per the chosen runbook.
+2. Monitor migrator logs and post-migration tasks.
+3. Confirm no restarts occur while browse/search rebuilds run.
+4. Test admin login, LDAP, CI reader, and publisher.
+5. Download Maven/Docker artifacts and compare checksums/digests.
+6. Publish canary to a test hosted repo and read back.
+7. Test plugin replacement, search/browse, tasks, backup/restore, and monitoring.
 
-### Biên bản nghiệm thu
+### Acceptance Record
 
-| Trường | Dữ liệu cần ghi |
+| Field | Data to Record |
 | --- | --- |
 | Source | Nexus version/build, edition, OrientDB version |
 | Runtime | Java vendor/version, JVM options |
@@ -452,34 +452,34 @@ Runbook đề xuất cho đội nhận bàn giao:
 | Rollback | Recovery point, blob restore plan, RPO/RTO |
 | Approval | Service owner, platform owner, security owner, sign-off |
 
-### Câu hỏi tự đánh giá
-1. OrientDB giữ loại dữ liệu nào trong kiến trúc Nexus legacy?
-2. Vì sao database backup riêng lẻ không đủ phục hồi Nexus?
-3. Nexus version nào là dòng cuối hỗ trợ OrientDB?
-4. Vì sao không nâng Java 17 trước khi migrate khỏi OrientDB?
-5. Làm thế nào xác nhận runtime đang dùng OrientDB mà không chỉ dựa tên file?
-6. Database Migrator và Instance Migrator khác nhau ở phạm vi nào?
-7. Khi nào cần Instance Migrator cho self-hosted hoặc Cloud target?
-8. Những giới hạn feature/plugin nào cần kiểm tra khi chuyển sang PostgreSQL?
-9. Vì sao Community Edition có lộ trình PostgreSQL khác Pro ở Database Migrator legacy?
-10. `--healthcheck` có tác dụng gì và có giới hạn input nào?
-11. Những post-migration tasks nào phải hoàn thành trước khi upgrade tiếp?
-12. Vì sao việc giữ OrientDB directory cũ không đảm bảo rollback sau khi target đã nhận write traffic?
+### Self-Assessment Questions
+1. What types of data does OrientDB hold in the legacy Nexus architecture?
+2. Why is a database backup alone insufficient to recover Nexus?
+3. Which Nexus version line is the last to support OrientDB?
+4. Why shouldn't you upgrade to Java 17 before migrating off OrientDB?
+5. How do you confirm the runtime uses OrientDB without relying solely on filenames?
+6. How do Database Migrator and Instance Migrator differ in scope?
+7. When is Instance Migrator appropriate for self-hosted or Cloud targets?
+8. What feature/plugin limitations must be checked when moving to PostgreSQL?
+9. Why does Community Edition have a different PostgreSQL path than Pro in legacy Database Migrator?
+10. What does `--healthcheck` do and what input limitation does it have?
+11. Which post-migration tasks must finish before continuing upgrades?
+12. Why does keeping the old OrientDB directory not guarantee rollback once the target has received write traffic?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- **OrientDB là kiến trúc legacy của Nexus Repository 3.** Dòng 3.70.x là dòng cuối hỗ trợ; 3.71.0+ không hỗ trợ OrientDB.
-- Sonatype đánh dấu OrientDB chính thức sunset ngày 9/1/2026; cần lập kế hoạch chuyển sang H2/PostgreSQL hoặc target được hỗ trợ.
-- Xác minh database engine bằng runtime/config/log và deployment inventory; không thay đổi database properties trong giai đoạn nhận diện.
-- Giữ Java 8/11 trong lúc nguồn còn OrientDB; Database Migrator yêu cầu OpenJDK. Chuyển Java theo target sau migration.
-- Nâng nguồn tới 3.70.5 trước khi dùng migration path OrientDB hiện hành.
-- Database Migrator dùng cho chuyển database của self-hosted instance; Instance Migrator phù hợp target self-hosted 3.90.2+ hoặc Sonatype Cloud theo tài liệu hiện hành.
-- Pro có thể migrate trực tiếp PostgreSQL qua Database Migrator legacy; Community cần H2 trước và chỉ có đường PostgreSQL trong các release sau 3.77.0.
-- Backup DB và blob store phải cùng recovery point; inventory plugin, format, HA-C, realms và scripts trước cutover.
-- Post-migration browse/search/metadata/metrics tasks phải hoàn tất; không restart giữa chừng và chỉ upgrade sau đó.
-- Rollback sau khi có write traffic cần khôi phục blob store tương ứng OrientDB recovery point; database cũ còn lại không tự tạo thành rollback hoàn chỉnh.
+- **OrientDB is the legacy architecture of Nexus Repository 3.** The 3.70.x line is the last supporting it; 3.71.0+ does not support OrientDB.
+- Sonatype marked OrientDB officially sunset on January 9, 2026; plan migration to H2/PostgreSQL or a supported target.
+- Verify the database engine via runtime/config/logs and deployment inventory; do not change database properties during discovery.
+- Keep Java 8/11 while the source remains on OrientDB; Database Migrator requires OpenJDK. Switch Java to the target's version after migration.
+- Upgrade the source to 3.70.5 before using current OrientDB migration paths.
+- Database Migrator is for changing the database of a self-hosted instance; Instance Migrator suits self-hosted targets 3.90.2+ or Sonatype Cloud per current documentation.
+- Pro can migrate directly to PostgreSQL via legacy Database Migrator; Community requires H2 first and only gets a PostgreSQL path in releases after 3.77.0.
+- DB and blob store backups must share the same recovery point; inventory plugins, formats, HA-C, realms, and scripts before cutover.
+- Post-migration browse/search/metadata/metrics tasks must complete; do not restart mid-process, and upgrade only afterward.
+- Rollback after write traffic requires restoring blob stores matching the OrientDB recovery point; the remaining old database alone does not constitute a complete rollback.
 
-## Tài liệu tham khảo
+## References
 
 - [Sonatype — Nexus Repository Database Options](https://help.sonatype.com/en/database-options.html)
 - [Sonatype — Upgrading to Nexus Repository 3.71.0 and Beyond](https://help.sonatype.com/en/upgrading-to-nexus-repository-3-71-0-and-beyond.html)

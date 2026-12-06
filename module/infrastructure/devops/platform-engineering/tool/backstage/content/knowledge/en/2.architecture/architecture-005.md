@@ -1,34 +1,34 @@
-# Vai trò của extension points và dependency injection
+# The Role of Extension Points and Dependency Injection
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong module **DEVOPS_BACKSTAGE**, Backstage được dùng để xây dựng cổng thông tin lập trình viên kết nối **Software Catalog**, metadata sở hữu, **Software Templates** và **TechDocs** thành trải nghiệm tự phục vụ. Khi muốn tích hợp CI/CD, Kubernetes, công cụ bảo mật hoặc quy trình nội bộ, đội platform thường cần thêm chức năng vào plugin hiện có và tái sử dụng những dịch vụ nền tảng như cấu hình, logging, database, HTTP router. Hai cơ chế kiến trúc giúp giải quyết nhu cầu này là **extension points** và **dependency injection (DI)**.
+In the **DEVOPS_BACKSTAGE** module, Backstage is used to build a developer portal connecting the **Software Catalog**, ownership metadata, **Software Templates**, and **TechDocs** into a self-service experience. When integrating CI/CD, Kubernetes, security tools, or internal workflows, platform teams often need to extend existing plugins and reuse foundational services such as configuration, logging, database, and the HTTP router. Two architectural mechanisms address these needs: **extension points** and **dependency injection (DI)**.
 
-Bài học thuộc chương **Kiến trúc**, tập trung vào **backend system** của Backstage. Trong Backstage còn có hệ thống mở rộng ở frontend với các khái niệm tương tự nhưng API và vòng đời khác; không nên đồng nhất hai hệ thống chỉ vì cùng sử dụng từ *extension* hoặc *dependency*.
+This lesson belongs to the **Architecture** chapter and focuses on Backstage's **backend system**. Backstage also has a frontend extension system with similar terminology, but its APIs and lifecycle differ; do not conflate the two systems merely because both use the words *extension* or *dependency*.
 
-Sau bài học, người đọc có thể:
+After this lesson, readers will be able to:
 
-- Giải thích vai trò của backend plugin, backend module, service, service reference, service factory và extension point.
-- Phân biệt **tiêm một năng lực dùng chung** với **mở rộng hành vi của một plugin cụ thể**.
-- Mô tả cách Backstage khởi tạo các module trước plugin chủ quản và đưa dependency vào hàm `init`.
-- Viết ví dụ TypeScript khai báo service dependency, công bố extension point và dùng module để đăng ký phần mở rộng.
-- Nhận diện lỗi thiết kế như phụ thuộc vòng, khai báo sai plugin đích, đăng ký trùng extension và dùng quyền quá rộng.
+- Explain the roles of a backend plugin, backend module, service, service reference, service factory, and extension point.
+- Distinguish between **injecting a shared capability** and **extending the behavior of a specific plugin**.
+- Describe how Backstage initializes modules before their host plugin and passes dependencies into `init`.
+- Write TypeScript examples declaring service dependencies, exposing extension points, and using a module to register extensions.
+- Identify design pitfalls such as circular dependencies, specifying the wrong target plugin, duplicate extension registrations, and overly broad permissions.
 
-## 2. Bức tranh kiến trúc: plugin, module và service
+## 2. Architectural Overview: Plugins, Modules, and Services
 
-Backstage backend là tập hợp các *backend features* được lắp vào một **backend instance**. Instance này được tạo qua `createBackend()`, nạp các plugin, module, service factory và điều phối quá trình khởi tạo.
+The Backstage backend is a collection of *backend features* wired into a **backend instance**. This instance is created via `createBackend()`, loads plugins, modules, and service factories, and orchestrates initialization.
 
-| Thành phần | Chức năng | Ví dụ |
+| Component | Function | Example |
 | --- | --- | --- |
-| **Backend instance** | Lắp ghép tính năng và quản lý vòng đời/DI container | Backend ứng dụng nội bộ do `createBackend()` tạo |
-| **Backend plugin** | Cung cấp năng lực nghiệp vụ hoặc HTTP API riêng | Catalog, Scaffolder, TechDocs, plugin tích hợp nội bộ |
-| **Backend module** | Bổ sung hoặc tùy biến hành vi của một plugin đích | Thêm entity processor vào Catalog, thêm action vào Scaffolder |
-| **Service** | Cung cấp năng lực kỹ thuật dùng qua interface | Logger, configuration, database, HTTP router, scheduler |
-| **Service reference** | Định danh có kiểu để yêu cầu một service | `coreServices.logger` |
-| **Service factory** | Tạo implementation cho service và khai báo dependency của nó | Factory tạo logger gắn ngữ cảnh plugin |
-| **Extension point** | Hợp đồng cho module đóng góp vào plugin đang được mở rộng | `catalogProcessingExtensionPoint` |
+| **Backend instance** | Assembles features and manages the lifecycle/DI container | Internal application backend created by `createBackend()` |
+| **Backend plugin** | Provides standalone business capabilities or HTTP APIs | Catalog, Scaffolder, TechDocs, internal integration plugin |
+| **Backend module** | Adds or customizes behavior of a target plugin | Adding an entity processor to Catalog, adding an action to Scaffolder |
+| **Service** | Provides technical capabilities consumed via an interface | Logger, configuration, database, HTTP router, scheduler |
+| **Service reference** | Typed identifier used to request a service | `coreServices.logger` |
+| **Service factory** | Creates a service implementation and declares its dependencies | Factory creating a plugin-scoped logger |
+| **Extension point** | Contract allowing modules to contribute to the plugin being extended | `catalogProcessingExtensionPoint` |
 
-Một plugin có thể yêu cầu service để làm việc, đồng thời công bố extension point để các module bên ngoài thêm chức năng:
+A plugin can request services to do its work while simultaneously exposing an extension point for external modules to add functionality:
 
 ~~~mermaid
 flowchart TB
@@ -37,7 +37,7 @@ flowchart TB
     APP --> MOD["Catalog backend module"]
     APP --> SF["Service factories / DI container"]
     MOD -- "deps: extension point ref" --> EP["Catalog processing extension point"]
-    EP -- "implementation đăng ký bởi plugin" --> CAT
+    EP -- "implementation registered by plugin" --> CAT
     MOD -- "deps: service refs" --> SF
     CAT -- "deps: service refs" --> SF
     SF --> LOGGER["Logger"]
@@ -45,25 +45,25 @@ flowchart TB
     SF --> DB["Database"]
 ~~~
 
-Trong sơ đồ, mũi tên từ module tới extension point biểu diễn yêu cầu một giao diện để **đăng ký phần mở rộng**, không phải giao tiếp mạng hay gọi trực tiếp vào implementation của Catalog. Backend instance chịu trách nhiệm đưa dependency thích hợp tới mỗi `init`.
+In the diagram, the arrow from the module to the extension point represents requesting an interface to **register extensions**, not network communication or calling directly into Catalog's internal implementation. The backend instance is responsible for delivering the appropriate dependencies to each `init`.
 
-## 3. Dependency injection giải quyết vấn đề gì?
+## 3. What Problem Does Dependency Injection Solve?
 
-**Dependency injection** là kỹ thuật cung cấp đối tượng phụ thuộc từ bên ngoài, thay vì để thành phần tự tìm hoặc tự tạo tất cả dependency. Backstage dùng service reference làm khóa tra cứu có kiểu và service factory để khởi tạo implementation.
+**Dependency injection** is a technique where dependencies are provided externally rather than having a component locate or instantiate all its dependencies itself. Backstage uses service references as typed lookup keys and service factories to construct implementations.
 
-Nếu một plugin tạo trực tiếp logger, database client và HTTP router:
+If a plugin directly instantiates its own logger, database client, and HTTP router:
 
 ~~~ts
-// Minh họa cách ghép phụ thuộc chặt, không phải API Backstage khuyến nghị.
+// Illustrates tight coupling; not the recommended Backstage API.
 class DeploymentPlugin {
   private readonly logger = new SomeLogger();
   private readonly database = new SomeDatabaseClient();
 }
 ~~~
 
-Plugin sẽ phụ thuộc vào các lớp cụ thể, khó thay thế cấu hình giữa môi trường phát triển và production, và khó giả lập khi kiểm thử. Với DI, plugin chỉ khai báo **mình cần năng lực gì**; backend cung cấp đối tượng đáp ứng interface đó.
+The plugin becomes coupled to concrete classes, making it hard to swap configurations between development and production and hard to mock during testing. With DI, the plugin merely declares **what capabilities it needs**; the backend provides objects satisfying those interfaces.
 
-### 3.1. Ví dụ: nhận các core services qua `deps`
+### 3.1. Example: Receiving Core Services via `deps`
 
 ~~~ts
 // plugins/platform-status-backend/src/plugin.ts
@@ -99,19 +99,19 @@ export const platformStatusPlugin = createBackendPlugin({
 });
 ~~~
 
-Ý nghĩa của các dòng quan trọng:
+Meaning of key lines:
 
-1. `createBackendPlugin` khai báo plugin có `pluginId` cụ thể.
-2. Trong `register`, plugin khai báo callback khởi tạo qua `env.registerInit`.
-3. `deps` ánh xạ tên tham số cục bộ tới các **service references**: logger, HTTP router, root config.
-4. Backstage phân giải các reference và truyền implementation vào tham số `init({ logger, httpRouter, config })`.
-5. Plugin dùng các instance đã được cung cấp, không gọi `new` cho hệ thống logging hay router.
+1. `createBackendPlugin` declares a plugin with a specific `pluginId`.
+2. Inside `register`, the plugin declares an initialization callback via `env.registerInit`.
+3. `deps` maps local parameter names to **service references**: logger, HTTP router, root config.
+4. Backstage resolves the references and passes implementations into `init({ logger, httpRouter, config })`.
+5. The plugin uses the supplied instances without calling `new` for logging or routing systems.
 
-Đây là ví dụ cấu trúc backend plugin, giả định đã có package backend phù hợp. Trong ứng dụng thực, endpoint cần được áp dụng chính sách xác thực/phân quyền theo phiên bản Backstage đang sử dụng; một phản hồi `ready` của plugin cũng không thay thế health check của toàn bộ hạ tầng.
+This is a structural backend plugin example assuming an appropriate backend package exists. In a real application, the endpoint must apply authentication/authorization policies appropriate to the Backstage version in use; a plugin's `ready` response also does not replace infrastructure-wide health checks.
 
-### 3.2. Service reference, interface và service factory
+### 3.2. Service References, Interfaces, and Service Factories
 
-Khi core services chưa đáp ứng nhu cầu, đội platform có thể định nghĩa service riêng, chẳng hạn định dạng nhãn hiển thị của portal:
+When core services do not cover a need, the platform team can define a custom service, such as formatting portal display labels:
 
 ~~~ts
 // plugins/portal-labels-node/src/service.ts
@@ -129,7 +129,7 @@ export const portalLabelServiceRef =
   });
 ~~~
 
-Reference vừa định danh service (ID cần duy nhất), vừa gắn kiểu `PortalLabelService`. Nó **không tạo implementation**. Một factory có thể cung cấp implementation cho interface đó:
+The reference both identifies the service (its ID must be unique) and binds the `PortalLabelService` type. It **does not create an implementation**. A factory can supply an implementation for that interface:
 
 ~~~ts
 // plugins/portal-labels-backend/src/serviceFactory.ts
@@ -157,50 +157,50 @@ export const portalLabelServiceFactory = createServiceFactory({
 });
 ~~~
 
-Package `@internal/plugin-portal-labels-node` trong ví dụ là **tên minh họa** cho thư viện nội bộ cần tạo và cấu hình trong workspace. Nơi tiêu thụ service khai báo `deps: { labels: portalLabelServiceRef }` và dùng `labels.format(...)` trong `init`. Đội tích hợp cài factory vào backend instance, ví dụ `backend.add(portalLabelServiceFactory)`. Nếu một service không có default factory và ứng dụng chưa cài factory phù hợp, quá trình khởi tạo sẽ thất bại khi không thể giải quyết dependency.
+The package `@internal/plugin-portal-labels-node` in this example is an **illustrative name** for an internal library to be created and configured in the workspace. Consumers of the service declare `deps: { labels: portalLabelServiceRef }` and call `labels.format(...)` inside `init`. Integrators register the factory into the backend instance, e.g., `backend.add(portalLabelServiceFactory)`. If a service has no default factory and the app does not install an appropriate factory, startup fails because the dependency cannot be resolved.
 
-Một service factory có thể phụ thuộc vào service khác. Backend sẽ xây dựng đồ thị phụ thuộc, giải quyết từng reference và kiểm tra trường hợp thiếu implementation hoặc **circular dependency**. Bằng cách đổi factory trong ứng dụng, có thể thay cách triển khai service mà giữ nguyên interface được plugin sử dụng.
+A service factory can depend on other services. The backend builds the dependency graph, resolves each reference, and checks for missing implementations or **circular dependencies**. By swapping the factory in the app, you can change how the service is implemented while keeping the interface used by plugins unchanged.
 
-### 3.3. Phạm vi của service: `plugin` và `root`
+### 3.3. Service Scopes: `plugin` and `root`
 
-Backstage hỗ trợ hai scope chính:
+Backstage supports two main scopes:
 
-| Scope | Vòng đời/đối tượng phục vụ | Khi dùng |
+| Scope | Lifecycle / served target | When to use |
 | --- | --- | --- |
-| `plugin` (mặc định) | Mỗi plugin nhận instance riêng theo ngữ cảnh plugin; module mở rộng plugin dùng cùng ngữ cảnh plugin đích | Logger gắn tên plugin, HTTP router, database service có ngữ cảnh |
-| `root` | Một implementation dùng chung trong backend instance; được khởi tạo ở cấp backend | Root config, root logger, năng lực nền tảng toàn cục |
+| `plugin` (default) | Each plugin receives its own instance scoped to that plugin; modules extending a plugin share the target plugin's scope | Plugin-tagged loggers, HTTP routers, plugin-scoped database services |
+| `root` | A single implementation shared across the backend instance; initialized at the backend level | Root config, root logger, global foundational capabilities |
 
-Factory của service `root` chỉ được phụ thuộc vào các service `root`; factory của service `plugin` có thể phụ thuộc vào cả hai loại. Ví dụ `coreServices.logger` là logger theo plugin, còn `coreServices.rootLogger` phục vụ cấp root. Không nên chọn root scope chỉ để chia sẻ trạng thái nghiệp vụ giữa các plugin: các plugin cần giữ tính độc lập, và triển khai nhiều instance backend sẽ khiến trạng thái bộ nhớ không đáng tin cậy.
+A `root` service factory may only depend on other `root` services; a `plugin` service factory may depend on both. For instance, `coreServices.logger` is a plugin-scoped logger, whereas `coreServices.rootLogger` operates at the root level. Avoid choosing `root` scope just to share business state between plugins: plugins must stay independent, and running multiple backend instances makes in-memory state unreliable.
 
-**Kết luận về DI:** service là hợp đồng năng lực dùng chung; service reference là chìa khóa yêu cầu năng lực; service factory tạo implementation; backend instance đóng vai trò *DI container*. Đây là cơ chế để các plugin và module **tiêu thụ khả năng kỹ thuật**, chưa phải cơ chế để module đóng góp hành vi mới vào plugin.
+**DI takeaway:** a service is a shared capability contract; a service reference is the key to request that capability; a service factory creates the implementation; and the backend instance acts as the *DI container*. This mechanism lets plugins and modules **consume technical capabilities**, rather than allowing modules to contribute new behavior into a plugin.
 
-## 4. Extension point giải quyết vấn đề gì?
+## 4. What Problem Do Extension Points Solve?
 
-Giả sử Catalog cần nhận thêm một bộ xử lý metadata đặc thù của công ty, hoặc Scaffolder cần action tạo repository theo quy ước nội bộ. Nếu sửa thẳng mã nguồn plugin có sẵn, việc cập nhật Backstage sẽ trở nên khó bảo trì. **Extension point** cho plugin công bố một hợp đồng mở rộng rõ ràng để module bổ sung chức năng tại các vị trí plugin cho phép.
+Suppose Catalog needs an extra company-specific metadata processor, or Scaffolder needs an action to create repositories following internal conventions. Modifying the source code of an existing plugin directly makes future Backstage upgrades hard to maintain. **Extension points** let a plugin publish an explicit extension contract so modules can plug in functionality where the plugin allows.
 
-Điểm khác biệt then chốt:
+Key distinctions:
 
-- **Extension point do plugin (hoặc module chủ quản trong các trường hợp mở rộng nâng cao) đăng ký implementation**, không được tạo bằng service factory.
-- **Module chỉ sử dụng extension point thuộc plugin mà nó mở rộng**. Module phải chạy trong cùng backend instance với plugin đích.
-- Plugin định nghĩa bề mặt mở rộng, ví dụ `addProcessor`, `addEntityProvider` hoặc `addAction`; module gọi các phương thức đó để đóng góp năng lực.
-- Một plugin có thể công bố nhiều extension points, giúp từng hợp đồng nhỏ và dễ quản lý phiên bản.
-- Việc đăng ký phần mở rộng diễn ra trong **quá trình khởi tạo**. Sau khi `init` của module đã hoàn tất, module không tiếp tục tương tác với extension point như API thay đổi cấu hình động tùy ý.
+- **Extension points have their implementation registered by the owning plugin (or owning module in advanced extension cases)**—they are not created by service factories.
+- **A module may only use extension points belonging to the plugin it extends.** The module must run inside the same backend instance as the target plugin.
+- The plugin defines the extension surface, such as `addProcessor`, `addEntityProvider`, or `addAction`; modules invoke those methods to contribute capabilities.
+- A plugin can expose multiple extension points, keeping each contract small and easier to version.
+- Extension registration happens during **initialization**. Once a module's `init` finishes, the module does not continue interacting with the extension point as an arbitrary runtime configuration API.
 
-Ví dụ thực tế trong Backstage:
+Real-world examples in Backstage:
 
-| Plugin được mở rộng | Extension point ví dụ | Module có thể đóng góp |
+| Extended plugin | Example extension point | What a module can contribute |
 | --- | --- | --- |
-| Software Catalog | `catalogProcessingExtensionPoint` | Entity processor, entity provider và các tùy biến xử lý Catalog tùy API cụ thể |
-| Scaffolder | `scaffolderActionsExtensionPoint` | Action tùy chỉnh cho Software Templates |
-| Plugin nội bộ | `portalLinksExtensionPoint` tự định nghĩa | Liên kết tới dashboard CI, công cụ DevOps hoặc tài liệu theo chính sách tổ chức |
+| Software Catalog | `catalogProcessingExtensionPoint` | Entity processors, entity providers, and Catalog processing customizations per specific APIs |
+| Scaffolder | `scaffolderActionsExtensionPoint` | Custom actions for Software Templates |
+| Internal plugin | Custom `portalLinksExtensionPoint` | Links to CI dashboards, DevOps tools, or documentation per organizational policy |
 
-Với Catalog hay Scaffolder, tên API và package phải được đối chiếu với phiên bản đang cài. Phần sau dùng một plugin nội bộ đơn giản để diễn giải quan hệ giữa extension point và DI một cách tường minh.
+For Catalog or Scaffolder, verify exact API names and packages against your installed version. The next section uses a simple internal plugin to make the relationship between extension points and DI explicit.
 
-## 5. Ví dụ xuyên suốt: plugin liên kết công cụ DevOps
+## 5. End-to-End Example: DevOps Tool Links Plugin
 
-Đội platform muốn một plugin backend `platform-links` công bố danh sách công cụ DevOps dùng trên portal. Những nhóm khác có thể đóng góp liên kết mới mà không sửa trực tiếp plugin. Ví dụ chia làm ba phần: khai báo **extension point contract**, triển khai **plugin cung cấp extension point**, rồi viết **module sử dụng extension point**.
+The platform team wants a `platform-links` backend plugin that exposes a list of DevOps tools used in the portal. Other teams can contribute new links without modifying the plugin directly. The example has three parts: declaring the **extension point contract**, implementing the **plugin providing the extension point**, and writing a **module consuming the extension point**.
 
-### 5.1. Định nghĩa extension point tại thư viện `-node`
+### 5.1. Defining the Extension Point in a `-node` Library
 
 ~~~ts
 // plugins/platform-links-node/src/extensionPoints.ts
@@ -222,9 +222,9 @@ export const portalLinksExtensionPoint =
   });
 ~~~
 
-`createExtensionPoint<T>` định nghĩa **extension point reference có kiểu**, với `id` duy nhất. Khác `createServiceRef<T>`, hàm này không đi kèm factory. Thư viện `-node` tách hợp đồng khỏi package triển khai plugin để module có thể import interface/reference mà không buộc phải phụ thuộc trực tiếp vào backend plugin.
+`createExtensionPoint<T>` defines a **typed extension point reference** with a unique `id`. Unlike `createServiceRef<T>`, this function has no associated factory. The `-node` library separates the contract from the plugin implementation package so modules can import the interface/reference without directly depending on the backend plugin.
 
-### 5.2. Plugin đăng ký implementation của extension point
+### 5.2. Plugin Registering the Extension Point Implementation
 
 ~~~ts
 // plugins/platform-links-backend/src/plugin.ts
@@ -270,11 +270,11 @@ export const platformLinksPlugin = createBackendPlugin({
 });
 ~~~
 
-Ở ví dụ này, **plugin sở hữu dữ liệu `links` và logic kiểm tra trùng ID**. `env.registerExtensionPoint` cho các module quyền gọi `addLink`; `env.registerInit` lại dùng DI để nhận logger và HTTP router. Plugin không cần import trực tiếp module nào sẽ đóng góp liên kết. Danh sách link chỉ là dữ liệu cấu hình, phù hợp để thu thập khi khởi tạo; nếu cần quản lý dữ liệu động hoặc chạy trên nhiều replica, phải thiết kế nguồn dữ liệu bền vững phù hợp thay vì coi `Map` trong bộ nhớ là kho lưu trữ chung.
+In this example, **the plugin owns the `links` data and duplicate-ID validation logic**. `env.registerExtensionPoint` grants modules permission to call `addLink`; `env.registerInit` uses DI to obtain the logger and HTTP router. The plugin does not need to import any of the modules contributing links. A link list is static configuration-like data suitable for startup collection; if dynamic data management or multi-replica consistency is needed, design a durable data store instead of treating an in-memory `Map` as shared storage.
 
-Endpoint `GET /links` là ví dụ học thuật. Khi triển khai thực, cần xem xét định dạng URL hợp lệ, dữ liệu trả về, chính sách đăng nhập/phân quyền và cách Backstage áp dụng authentication tại HTTP router ở phiên bản tương ứng.
+The `GET /links` endpoint is an academic example. In real deployments, validate URL formats, returned data, sign-in/authorization policies, and how Backstage enforces HTTP router authentication in that version.
 
-### 5.3. Module sử dụng extension point và service cùng lúc
+### 5.3. Module Using an Extension Point and a Service Together
 
 ~~~ts
 // plugins/platform-links-backend-module-devops/src/module.ts
@@ -312,20 +312,20 @@ export const platformLinksModuleDevops = createBackendModule({
 });
 ~~~
 
-Điểm cần quan sát:
+Points to observe:
 
-- `pluginId: 'platform-links'` xác định module mở rộng plugin nào. `moduleId: 'devops'` phân biệt module với những module khác của cùng plugin.
-- `links: portalLinksExtensionPoint` là **extension point dependency**, dùng để **đăng ký đóng góp** qua `addLink`.
-- `logger: coreServices.logger` là **service dependency**, dùng để **tiêu thụ tiện ích chung** qua `logger.info`.
-- Cả hai được khai báo trong `deps` và được Backstage đưa vào hàm `init`, nhưng chúng có nguồn cung cấp và mục đích khác nhau.
-- Module không cần khởi tạo `platformLinksPlugin` bằng tay, không truy cập `Map` nội bộ và không quyết định cách plugin hiển thị liên kết.
+- `pluginId: 'platform-links'` specifies which plugin the module extends. `moduleId: 'devops'` distinguishes this module from other modules for the same plugin.
+- `links: portalLinksExtensionPoint` is an **extension point dependency**, used to **register contributions** via `addLink`.
+- `logger: coreServices.logger` is a **service dependency**, used to **consume a shared utility** via `logger.info`.
+- Both are declared in `deps` and injected by Backstage into `init`, yet they come from different providers and serve different purposes.
+- The module does not instantiate `platformLinksPlugin` manually, never touches the internal `Map`, and does not dictate how the plugin serves the links.
 
-Các package `@internal/...` và URL ví dụ ở trên chỉ phục vụ minh họa. Khi làm thật, phải tạo package tương ứng, xuất `index.ts`, khai báo dependency trong workspace và sử dụng domain nội bộ thích hợp. Ví dụ được giới hạn vào backend; việc render liên kết trên trang web cần frontend/plugin tương ứng gọi API hoặc sử dụng một cơ chế đưa dữ liệu ra giao diện phù hợp.
+The `@internal/...` packages and example URLs above are illustrative only. In production, create the corresponding packages, export `index.ts`, declare workspace dependencies, and use internal domains. The example focuses on the backend; rendering links on a web page requires a corresponding frontend/plugin calling the API or another UI delivery mechanism.
 
-### 5.4. Cài plugin và module vào backend instance
+### 5.4. Installing the Plugin and Module into the Backend Instance
 
 ~~~ts
-// packages/backend/src/index.ts (minh họa phần lắp ghép)
+// packages/backend/src/index.ts (assembly illustration)
 import { createBackend } from '@backstage/backend-defaults';
 import platformLinksPlugin from '@internal/plugin-platform-links-backend';
 import platformLinksModuleDevops from
@@ -337,11 +337,11 @@ backend.add(platformLinksModuleDevops);
 backend.start();
 ~~~
 
-Ví dụ giả định các package có default export tương ứng, chẳng hạn `export { platformLinksPlugin as default } from './plugin'`. Một backend có thể dùng `backend.add(import('package-name'))` khi package xuất default theo quy ước. Việc thêm module **không tự cài** plugin đích; plugin và module phải cùng tồn tại trong backend instance.
+The example assumes the packages provide matching default exports, such as `export { platformLinksPlugin as default } from './plugin'`. A backend can also use `backend.add(import('package-name'))` when packages follow the default-export convention. Adding a module **does not automatically install** the target plugin; both plugin and module must exist in the same backend instance.
 
-## 6. Thứ tự khởi tạo quyết định vì sao extension point hoạt động
+## 6. Initialization Order Determines Why Extension Points Work
 
-Backstage phân biệt hai giai đoạn đáng chú ý: **register** (đăng ký các tính năng, extension point và callback khởi tạo) và **init** (giải dependency, thực hiện công việc khởi tạo). Giai đoạn register chuẩn bị hợp đồng; giai đoạn init mới thực hiện đóng góp.
+Backstage distinguishes two notable phases: **register** (registering features, extension points, and init callbacks) and **init** (resolving dependencies and running initialization logic). The register phase prepares contracts; the init phase performs contributions.
 
 ~~~mermaid
 sequenceDiagram
@@ -353,51 +353,51 @@ sequenceDiagram
     P->>B: registerExtensionPoint + registerInit
     B->>M: register(env)
     M->>B: registerInit
-    Note over B,M: Sơ đồ mô tả phụ thuộc, không khẳng định thứ tự register giữa mọi feature
-    B->>D: Resolve service refs và extension point refs
+    Note over B,M: Diagram shows dependency ordering, not a guaranteed register order across all features
+    B->>D: Resolve service refs and extension point refs
     D-->>M: links extension point + logger
     B->>M: init()
     M->>P: addLink(ci), addLink(observability)
-    M-->>B: Module init hoàn tất
+    M-->>B: Module init complete
     D-->>P: logger + httpRouter
     B->>P: init()
-    P->>P: Đọc links đã được đăng ký
-    P-->>B: Plugin init hoàn tất
+    P->>P: Read registered links
+    P-->>B: Plugin init complete
 ~~~
 
-**Bảo đảm quan trọng:** mọi module mở rộng một plugin được khởi tạo xong (gồm cả Promise từ `init`) **trước** `init` của plugin đích. Vì thế plugin có thể đọc toàn bộ các action, processor hoặc liên kết mà module đã đăng ký tại thời điểm plugin bắt đầu khởi tạo. Không nên suy ra có một thứ tự cố định giữa nhiều module ngang hàng nếu không có ràng buộc phụ thuộc được hệ thống hỗ trợ.
+**Critical guarantee:** every module extending a plugin finishes initialization (including Promises returned by `init`) **before** the target plugin's `init` runs. Thus, the plugin can read all actions, processors, or links registered by modules by the time the plugin starts initializing. Do not assume a fixed initialization order among peer modules unless an explicit system-supported dependency dictates it.
 
-Nếu module cố gọi `links.addLink` từ timer hoặc request xảy ra **sau** khi `init` đã hoàn tất, hành vi đó không phù hợp với hợp đồng extension point của backend system. Nhu cầu cập nhật động nên chuyển sang API/service hoặc một kho dữ liệu và workflow runtime được thiết kế riêng.
+If a module attempts to call `links.addLink` from a timer or request **after** `init` has completed, that behavior violates the backend system's extension point contract. Dynamic updates should instead use an API/service or a dedicated datastore and runtime workflow.
 
-## 7. Extension point khác gì service và DI?
+## 7. How Do Extension Points Differ from Services and DI?
 
-Vì extension point cũng được đặt trong `deps`, người mới dễ tưởng đây chỉ là một service với tên khác. Bảng sau tách hai hợp đồng theo góc nhìn kiến trúc:
+Because extension points also appear in `deps`, newcomers often mistake them for services under another name. The table separates the two contracts from an architectural standpoint:
 
-| Tiêu chí | Service + dependency injection | Extension point |
+| Criterion | Service + dependency injection | Extension point |
 | --- | --- | --- |
-| Mục đích | Cho thành phần **sử dụng một năng lực** | Cho module **đóng góp/tùy biến hành vi** của plugin |
+| Purpose | Lets a component **consume a capability** | Lets a module **contribute to/customize** a plugin's behavior |
 | Reference | `createServiceRef<T>()` | `createExtensionPoint<T>()` |
-| Nguồn implementation | Service factory, có thể có default factory | Plugin/module chủ quản đăng ký qua `registerExtensionPoint` |
-| Cơ chế cấp phát | DI container phân giải reference và tạo service instance theo scope | Backstage cấp implementation extension point đã được chủ quản đăng ký cho module liên quan |
-| Phạm vi | `plugin` hoặc `root`; các plugin/module phù hợp có thể sử dụng | Module mở rộng đúng plugin đích trong cùng backend instance |
-| Thời điểm sử dụng | Trong hoạt động của plugin/module theo lifecycle của service | Đăng ký phần mở rộng trong `init`, trước `init` của plugin đích |
-| Ví dụ | `coreServices.logger`, `coreServices.database` | `catalogProcessingExtensionPoint`, `scaffolderActionsExtensionPoint` |
-| Thay implementation | Đăng ký hoặc tùy biến service factory phù hợp | Chủ quản thay/tiến hóa implementation và hợp đồng extension point; module đóng góp qua API đó |
+| Implementation source | Service factory, possibly with a default factory | Owning plugin/module registers via `registerExtensionPoint` |
+| Provisioning mechanism | DI container resolves the reference and creates a scoped service instance | Backstage passes the owner-registered extension point implementation to relevant modules |
+| Scope | `plugin` or `root`; eligible plugins/modules can consume | Module extends a single target plugin within the same backend instance |
+| Timing of use | Throughout plugin/module execution per service lifecycle | Register extensions during `init`, before the target plugin's `init` |
+| Examples | `coreServices.logger`, `coreServices.database` | `catalogProcessingExtensionPoint`, `scaffolderActionsExtensionPoint` |
+| Swapping implementation | Register or override the corresponding service factory | Owner evolves the implementation and extension point contract; modules contribute via that API |
 
-**Hai khái niệm phối hợp, không loại trừ nhau:** module thường cần DI để có logger/config và cần extension point để đăng ký processor/action. Plugin chủ quản cũng dùng DI để lấy router/database khi vận hành danh sách đóng góp từ các module.
+**The two concepts complement rather than exclude each other:** a module often uses DI for logger/config and an extension point to register a processor/action. The owning plugin also uses DI to obtain a router/database when processing contributions from modules.
 
-### Một quy tắc lựa chọn thực dụng
+### A Pragmatic Selection Rule
 
-- Nếu nhiều tính năng cần **gọi một thao tác kỹ thuật dùng chung** như định dạng metadata, đọc config hoặc gửi sự kiện, hãy cân nhắc **service interface + service factory**.
-- Nếu muốn một plugin **cho phép nhóm khác thêm handler/action/provider/processor** vào điểm hook được kiểm soát, hãy thiết kế **extension point** và **module**.
-- Nếu chỉ cần giá trị tĩnh, có thể dùng **configuration** thay vì tạo API mở rộng mới.
-- Nếu hai plugin độc lập cần tương tác ở runtime, hãy cân nhắc **HTTP/API client, sự kiện hoặc cơ chế liên lạc được hỗ trợ**, không giả định extension point cho phép gọi xuyên plugin.
+- If multiple features need to **invoke a shared technical operation** such as formatting metadata, reading config, or emitting events, consider a **service interface + service factory**.
+- If you want a plugin to **allow other teams to add handlers/actions/providers/processors** at controlled hook points, design an **extension point** and **module**.
+- If only static values are needed, use **configuration** instead of inventing a new extension API.
+- If two independent plugins need runtime interaction, consider **HTTP/API clients, events, or supported communication mechanisms**—never assume extension points enable cross-plugin runtime calls.
 
-## 8. Ứng dụng vào Catalog, Scaffolder, TechDocs và tích hợp DevOps
+## 8. Applying These Patterns to Catalog, Scaffolder, TechDocs, and DevOps Integrations
 
-### 8.1. Catalog: bổ sung cách xử lý thực thể
+### 8.1. Catalog: Adding Entity Processing
 
-Ví dụ ngắn dưới đây dùng `catalogProcessingExtensionPoint` thực tế của Backstage:
+This short example uses Backstage's actual `catalogProcessingExtensionPoint`:
 
 ~~~ts
 import {
@@ -425,78 +425,78 @@ export const catalogModuleCompany = createBackendModule({
 });
 ~~~
 
-Ở đây `CompanyEntityProcessor` là lớp minh họa **phải được tự triển khai theo hợp đồng EntityProcessor** của Catalog. Khi module được cài vào backend cùng Catalog plugin, nó đăng ký processor với Catalog trước lúc Catalog hoàn tất khởi tạo. Module có thể đưa quy tắc metadata nội bộ vào pipeline xử lý entity, nhưng bản thân processor phải được xây dựng và kiểm thử để không làm mất thông tin sở hữu hoặc tạo quan hệ sai.
+Here `CompanyEntityProcessor` is an illustrative class **that must implement Catalog's `EntityProcessor` contract**. When the module is installed in the backend alongside the Catalog plugin, it registers the processor with Catalog before Catalog completes initialization. The module can inject internal metadata rules into the entity processing pipeline, while the processor itself must be built and tested to avoid dropping ownership info or generating invalid relations.
 
-### 8.2. Scaffolder: thêm action cho Software Templates
+### 8.2. Scaffolder: Adding Actions for Software Templates
 
-Một module Scaffolder có thể dùng `scaffolderActionsExtensionPoint` để thêm action như `company:ci:createPipeline`. Software Template sau đó tham chiếu ID action trong `steps[].action`. Bên trong action có thể sử dụng service được DI, chẳng hạn logger, config, URL reader hoặc các API client được đăng ký phù hợp.
+A Scaffolder module can use `scaffolderActionsExtensionPoint` to add an action such as `company:ci:createPipeline`. Software Templates then reference the action ID in `steps[].action`. Inside the action, you can use DI-injected services such as logger, config, URL reader, or registered API clients.
 
-Điểm phân biệt là **extension point đăng ký action**; khi người dùng chạy template, **Scaffolder thực thi action** theo logic workflow và quyền được cấp. Không nên nhầm lifecycle đăng ký action khi khởi động với lifecycle chạy action nhiều lần theo yêu cầu người dùng.
+The distinction is that the **extension point registers the action**; when a user runs a template, **Scaffolder executes the action** according to workflow logic and granted permissions. Do not confuse startup action registration with repeated runtime action execution per user request.
 
-### 8.3. TechDocs, plugin nội bộ và identity
+### 8.3. TechDocs, Internal Plugins, and Identity
 
-Các plugin liên quan TechDocs, quản lý danh tính hoặc công cụ DevOps có thể có API mở rộng và dịch vụ riêng tùy phiên bản và thiết kế. Đội platform nên ưu tiên điểm mở rộng chính thức được tài liệu hóa thay vì dựa vào chi tiết nội bộ của package. Với nhu cầu như xác thực danh tính, tùy biến authorization hoặc tích hợp công cụ observability, cần tách:
+Plugins related to TechDocs, identity management, or DevOps tools may offer their own extension APIs and services depending on version and design. Platform teams should favor officially documented extension points over relying on internal package details. For needs like authentication, custom authorization, or observability integration, separate:
 
-1. **Quy tắc đăng ký tích hợp** tại startup, thường là module/extension point.
-2. **Cơ chế lấy secret và cấu hình**, thường qua service hoặc hệ thống quản lý bí mật.
-3. **Kiểm tra quyền lúc yêu cầu được thực thi**, tại plugin, API và cả hệ thống đích.
+1. **Integration registration rules** at startup, typically via modules/extension points.
+2. **Secret and configuration retrieval mechanisms**, typically via services or secret management systems.
+3. **Request-time permission checks**, enforced in the plugin, API, and target system.
 
-Việc module đăng ký thành công một tích hợp không có nghĩa người dùng của portal tự động có quyền truy cập Jenkins, Kubernetes, cloud hoặc dữ liệu riêng tư.
+A module successfully registering an integration does not mean portal users automatically gain access to Jenkins, Kubernetes, cloud accounts, or private data.
 
-## 9. Thiết kế API mở rộng dễ bảo trì và an toàn
+## 9. Designing Maintainable and Secure Extension APIs
 
-### 9.1. Giữ extension point nhỏ, nêu rõ quy tắc xung đột
+### 9.1. Keep Extension Points Small and Document Conflict Rules
 
-Nên ưu tiên interface tập trung, ví dụ `addProcessor` hay `addAction`, thay vì một extension point gom hàng chục thao tác không liên quan. Plugin chủ quản cần xác định hành vi khi nhiều module đăng ký cùng ID: từ chối trùng, ưu tiên một nguồn, hay cho phép nhiều handler theo thứ tự có kiểm soát. Trong ví dụ `platform-links`, việc trùng `link.id` được chặn ngay tại `addLink`.
+Favor focused interfaces such as `addProcessor` or `addAction` over a single extension point bundling dozens of unrelated operations. The owning plugin must define behavior when multiple modules register the same ID: reject duplicates, prioritize one source, or allow multiple handlers in controlled order. In the `platform-links` example, duplicate `link.id` values are rejected immediately in `addLink`.
 
-Nếu chỉ cho phép **một implementation duy nhất** (ví dụ task runner), API có thể là `setTaskRunner` và báo lỗi khi module thứ hai cố ghi đè. Việc thay đổi hợp đồng extension point là thay đổi API cho các module; nếu không tương thích ngược, cân nhắc công bố phiên bản mới và chuyển đổi từng module.
+If only **a single implementation** is allowed (e.g., a task runner), the API can be `setTaskRunner` and throw if a second module attempts to overwrite it. Changing an extension point contract is a breaking API change for modules; if non-backward-compatible, consider publishing a new version and migrating modules incrementally.
 
-### 9.2. Giữ dependency rõ ràng
+### 9.2. Keep Dependencies Explicit
 
-Mỗi dependency trong `deps` nên có lý do sử dụng. Nếu module cần database để lưu cấu hình, hãy dùng service phù hợp qua DI; nếu chỉ cần đóng góp bộ xử lý, tránh tạo database client hay HTTP client ở cấp module khi chưa cần. Hạn chế dùng service `root` cho state nghiệp vụ, nhất là trong môi trường nhiều replica.
+Every dependency in `deps` should have a clear purpose. If a module needs a database to persist config, request the appropriate service via DI; if it only contributes a processor, avoid creating database or HTTP clients at the module level unnecessarily. Avoid using `root` services for domain state, especially in multi-replica deployments.
 
-### 9.3. Xác thực, phân quyền và bí mật
+### 9.3. Authentication, Authorization, and Secrets
 
-Extension point có thể cho phép module đăng ký logic chạy với quyền backend. Vì vậy, **code module là code tin cậy của backend deployment** và cần được review, version/pin dependency, kiểm tra nguồn package và kiểm soát quyền mạng/secret. Đồng thời:
+Extension points allow modules to register logic that runs with backend privileges. Therefore, **module code is trusted code in the backend deployment** and must undergo code review, dependency version pinning, package source verification, and network/secret access controls. Additionally:
 
-- Không cho phép người dùng trực tiếp gửi URL hay tham số tùy ý để backend gọi ra ngoài nếu chưa có validation, chính sách truy cập và chống SSRF phù hợp.
-- Không lưu token/credential trong metadata Catalog, Software Template hoặc log; lấy credential từ cơ chế bí mật và cấu hình được quản trị.
-- Đảm bảo action nhạy cảm có authorization tại điểm thực thi và quyền tối thiểu ở hệ thống đích, ngay cả khi biểu mẫu frontend đã ẩn thao tác.
-- Ghi nhận kết quả và lỗi đăng ký module/action theo cách không lộ thông tin nhạy cảm.
+- Never allow users to pass arbitrary URLs or parameters for the backend to call externally without proper validation, access policies, and SSRF protection.
+- Never store tokens/credentials in Catalog metadata, Software Templates, or logs; retrieve credentials from managed secret stores and configuration.
+- Ensure sensitive actions enforce authorization at execution time and least privilege on the target system, even if frontend forms hide the action.
+- Log module/action registration results and failures without leaking sensitive data.
 
-### 9.4. Vòng đời và khả năng chạy nhiều replica
+### 9.4. Lifecycle and Multi-Replica Support
 
-Extension point thích hợp để lắp ghép **cấu hình/chức năng ở startup**. Một lần đăng ký action hay provider không phải hàng đợi sự kiện runtime. Với state cần tồn tại qua restart và chia sẻ giữa các replica, nên chọn storage/database hoặc dịch vụ phù hợp. Cân nhắc kiểm thử độc lập plugin/module với `@backstage/backend-test-utils` và dùng mocks cho các service dependency khi cần.
+Extension points are meant for assembling **configuration/capabilities at startup**. Registering an action or provider once is not a runtime event queue. For state that must survive restarts and be shared across replicas, choose a proper storage/database or external service. Consider unit/integration testing plugins and modules independently with `@backstage/backend-test-utils`, mocking service dependencies as needed.
 
-## 10. Phân tích lỗi thường gặp
+## 10. Common Failure Analysis
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách kiểm tra/xử lý |
+| Symptom | Common cause | How to inspect / fix |
 | --- | --- | --- |
-| Backend không khởi động vì service chưa được cung cấp | Service ref được yêu cầu nhưng thiếu factory/default factory | Kiểm tra `deps`, factory đã được cài vào backend và trùng ID/type theo package |
-| Báo vòng phụ thuộc khi bootstrap | Hai hoặc nhiều service factory yêu cầu lẫn nhau | Xem đồ thị `deps`, tách interface/cấu trúc để bỏ chu trình |
-| Module không có extension point mong đợi | Sai `pluginId`, sai package/node reference, plugin đích không được cài hoặc plugin không công bố point đó | Đối chiếu plugin đích và module cùng backend instance, kiểm tra extension point export |
-| Hai module gây lỗi đăng ký | Trùng ID action, processor hoặc cấu hình singleton theo quy tắc plugin | Xác định module nào đăng ký, chuẩn hóa ID hoặc thay quy tắc xung đột |
-| Plugin không thấy đóng góp | Đăng ký sau `init`, module không được cài, hoặc dùng sai hook | Đăng ký trực tiếp trong `init` của module và xác nhận startup thành công |
-| Logger hay database có ngữ cảnh ngoài dự kiến | Hiểu nhầm `root` và `plugin` scope | Kiểm tra `createServiceRef` và scope; module dùng scope của plugin mà nó mở rộng |
-| Template gọi action nhưng thiếu quyền | Chỉ đăng ký action, chưa thiết lập authorization cho request thực tế | Kiểm tra policy của Backstage, credential backend và quyền công cụ đích |
-| Plugin hoạt động local nhưng sai khi chạy nhiều replica | Lưu trạng thái nghiệp vụ trong bộ nhớ của một process | Chuyển state sang cơ chế bền vững/dùng chung và thiết kế xử lý đồng thời |
+| Backend fails to start because a service is missing | A service ref is requested without a factory/default factory | Check `deps`, whether the factory is added to the backend, and matching package IDs/types |
+| Circular dependency reported on bootstrap | Two or more service factories depend on each other | Inspect the `deps` graph and split interfaces/structures to break the cycle |
+| Module lacks expected extension point | Wrong `pluginId`, wrong package/node ref, target plugin not installed, or plugin does not expose that point | Verify target plugin and module are in the same backend instance and check extension point exports |
+| Two modules cause a registration error | Duplicate action/processor ID or singleton conflict per plugin rules | Identify which modules register it, standardize IDs, or adjust conflict rules |
+| Plugin does not see contributions | Registered after `init`, module not installed, or wrong hook used | Register directly inside the module's `init` and confirm startup succeeds |
+| Logger or database has an unexpected context | Confusion between `root` and `plugin` scope | Inspect `createServiceRef` and scope; modules inherit the scope of the plugin they extend |
+| Template invokes action but fails with permission denied | Action registered without runtime authorization checks | Check Backstage permission policy, backend credentials, and target tool permissions |
+| Plugin works locally but fails with multiple replicas | Business state kept in single-process memory | Move state to shared/persistent storage and design for concurrency |
 
-Khi điều tra startup, nên đọc **thông báo lỗi đầu tiên** về service/extension point chưa giải quyết, plugin ID hoặc registration conflict. Những lỗi xuất hiện sau có thể chỉ là hậu quả của một dependency chưa được khởi tạo.
+When investigating startup failures, read the **first error message** regarding unresolved services/extension points, plugin IDs, or registration conflicts. Subsequent errors are often merely downstream consequences of an uninitialized dependency.
 
-## 11. Bài thực hành định hướng
+## 11. Guided Practice Exercise
 
-Hãy thiết kế một **backend module cho DEVOPS_BACKSTAGE** để bổ sung một action Scaffolder tạo CI pipeline theo chuẩn đội platform, đồng thời dùng logger và configuration service:
+Design a **backend module for DEVOPS_BACKSTAGE** that adds a Scaffolder action to create a standardized CI pipeline for the platform team while using logger and configuration services:
 
-1. Xác định plugin đích (`scaffolder`), module ID và extension point phù hợp.
-2. Vẽ luồng từ `backend.add(module)` đến khi module đăng ký action, sau đó Scaffolder khởi động.
-3. Viết skeleton `createBackendModule` có `deps` gồm extension point và `coreServices.logger`; mô tả các dependency khác mà action cần để gọi CI API.
-4. Phân biệt bước **đăng ký action khi startup** với bước **thực thi action khi người dùng chạy Software Template**.
-5. Chỉ rõ nơi xử lý input validation, quản lý token, kiểm tra quyền, retry và audit khi CI API lỗi.
-6. Mô tả cách kiểm thử: module đăng ký action đúng một lần, conflict ID được xử lý rõ ràng, và action không lộ token trong log/response.
+1. Identify the target plugin (`scaffolder`), module ID, and appropriate extension point.
+2. Diagram the flow from `backend.add(module)` through module action registration to Scaffolder startup.
+3. Write a `createBackendModule` skeleton whose `deps` include the extension point and `coreServices.logger`; describe additional dependencies the action needs to call the CI API.
+4. Distinguish the **startup action registration** step from the **action execution** step when a user runs a Software Template.
+5. Specify where input validation, token management, permission checks, retries, and auditing occur when the CI API fails.
+6. Describe how to test that the module registers the action exactly once, ID conflicts are handled explicitly, and the action never leaks tokens in logs or responses.
 
-**Kết quả cần đạt:** có thể trả lời “Tại sao module dùng extension point, tại sao vẫn cần DI, ai cung cấp implementation và tại thời điểm nào mỗi dependency được sử dụng?”, đồng thời áp dụng sự phân biệt đó để mở rộng Catalog, Software Templates và các tích hợp DevOps một cách bảo trì được.
+**Target outcome:** be able to answer "Why does a module use an extension point, why does it still need DI, who provides the implementation, and when is each dependency used?", and apply that distinction to extend Catalog, Software Templates, and DevOps integrations maintainably.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage – Backend System](https://backstage.io/docs/backend-system/)
 - [Backstage – Backend System Architecture](https://backstage.io/docs/backend-system/architecture/)

@@ -1,20 +1,20 @@
-# Lựa chọn vị trí lưu thông tin kiểu trong JSON
+# Choosing Where Type Information Is Stored in JSON
 
-Trong mô hình đa hình, một thuộc tính Java có thể tham chiếu đến nhiều lớp con. Ví dụ, một đơn hàng có thể chứa phương thức thanh toán bằng thẻ hoặc tiền mặt; một thông báo có thể mang payload email hoặc SMS. Khi tuần tự hóa, Jackson cần một cách để ghi lại lớp con thực tế. Khi giải tuần tự hóa, nó cần đủ thông tin để chọn đúng lớp Java và tạo đối tượng tương ứng.
+In a polymorphic model, a Java property can reference multiple subclasses. For example, an order may hold a card or cash payment method; a notification may carry an email or SMS payload. During serialization, Jackson needs a way to record the actual subclass. During deserialization, it needs enough information to select the right Java class and instantiate the corresponding object.
 
-Thông tin dùng để nhận diện lớp con thường được gọi là type id, type discriminator hoặc metadata kiểu. Jackson cho phép lựa chọn vị trí đặt thông tin này trong JSON bằng thuộc tính include của annotation JsonTypeInfo. Cùng một tập lớp con có thể được biểu diễn theo nhiều hình dạng JSON: type id nằm trong object, bao object bằng một wrapper, đứng cạnh object dưới dạng thuộc tính bên ngoài, hoặc được suy luận từ tên các thuộc tính.
+The information used to identify the subclass is commonly called a type id, type discriminator, or type metadata. Jackson lets you choose where this information is placed in JSON using the `include` attribute of the `JsonTypeInfo` annotation. The same set of subclasses can be represented in several JSON shapes: the type id inside the object, wrapping the object in a wrapper, sitting next to the object as an external property, or deduced from property names.
 
-Việc chọn vị trí lưu type id ảnh hưởng trực tiếp đến hợp đồng JSON, khả năng tương thích với hệ thống khác, cách xử lý object lồng nhau và mức độ an toàn khi đọc dữ liệu. Bài này tập trung vào các chiến lược đặt type metadata và cách chọn chiến lược phù hợp.
+Choosing where to store the type id directly impacts the JSON contract, compatibility with other systems, handling of nested objects, and safety when reading data. This article focuses on strategies for placing type metadata and how to choose the right one.
 
-## 1. Vì sao JSON cần thông tin kiểu cho đa hình?
+## 1. Why Does JSON Need Type Information for Polymorphism?
 
-Java có thể khai báo biến bằng một kiểu cha hoặc interface, trong khi đối tượng thực tế là một lớp con:
+Java can declare a variable with a parent class or interface while the actual object is a subclass:
 
 ~~~java
 Payment payment = new CardPayment();
 ~~~
 
-Nếu chỉ ghi các thuộc tính của đối tượng, JSON có thể trông như sau:
+If only the object's properties are written, JSON might look like this:
 
 ~~~json
 {
@@ -23,9 +23,9 @@ Nếu chỉ ghi các thuộc tính của đối tượng, JSON có thể trông 
 }
 ~~~
 
-JSON trên không cho biết rõ đây là CardPayment. Khi đọc vào kiểu Payment, Jackson không thể tự suy ra một lớp con cụ thể chỉ từ khai báo biến Java nếu không có quy tắc subtype hoặc metadata phù hợp.
+The JSON above does not clearly indicate that this is a `CardPayment`. When reading into type `Payment`, Jackson cannot automatically infer a concrete subclass from the Java variable declaration alone without an appropriate subtype rule or metadata.
 
-Thông tin kiểu có thể được ghi trực tiếp trong JSON:
+Type information can be written directly inside JSON:
 
 ~~~json
 {
@@ -35,7 +35,7 @@ Thông tin kiểu có thể được ghi trực tiếp trong JSON:
 }
 ~~~
 
-Hoặc bao object bằng một cấu trúc bên ngoài:
+Or by wrapping the object in an outer structure:
 
 ~~~json
 {
@@ -46,11 +46,11 @@ Hoặc bao object bằng một cấu trúc bên ngoài:
 }
 ~~~
 
-Hai cách biểu diễn đều có thể chỉ ra CardPayment, nhưng vị trí của type id khác nhau. Đây chính là điều khiển bởi JsonTypeInfo.As.
+Both representations can indicate `CardPayment`, but the placement of the type id differs. This is controlled by `JsonTypeInfo.As`.
 
-## 2. Khai báo các subtype và tên kiểu logic
+## 2. Declaring Subtypes and Logical Type Names
 
-Trước khi chọn vị trí type id, cần khai báo các lớp con Jackson được phép nhận diện. Một cách phổ biến là dùng JsonTypeInfo kết hợp JsonSubTypes và JsonTypeName.
+Before choosing the type id placement, declare the subclasses Jackson is allowed to recognize. A common approach is combining `JsonTypeInfo` with `JsonSubTypes` and `JsonTypeName`.
 
 ~~~java
 public abstract class Payment {
@@ -96,9 +96,9 @@ public class CashPayment extends Payment {
 }
 ~~~
 
-Tên card và cash là tên kiểu logic được dùng trong hợp đồng JSON. Chúng không buộc client phải biết package hoặc tên lớp Java.
+The names `card` and `cash` are logical type names used in the JSON contract. They do not force clients to know Java packages or class names.
 
-Có thể khai báo các subtype ngay trên kiểu cha:
+Subtypes can be declared directly on the parent type:
 
 ~~~java
 @JsonSubTypes({
@@ -107,9 +107,9 @@ Có thể khai báo các subtype ngay trên kiểu cha:
 })
 ~~~
 
-Khi đã khai báo tên trong JsonSubTypes.Type, JsonTypeName trên lớp con có thể không cần thiết cho chính cấu hình đó. Có thể chọn một cách khai báo tập trung hoặc phân tán, miễn tên subtype nhất quán.
+Once names are declared in `JsonSubTypes.Type`, `JsonTypeName` on the subclass may be unnecessary for that configuration. You can choose centralized or distributed declaration, as long as subtype names stay consistent.
 
-Một cách khác là đăng ký tên subtype trong ObjectMapper:
+Another approach is registering subtype names on `ObjectMapper`:
 
 ~~~java
 mapper.registerSubtypes(
@@ -118,32 +118,32 @@ mapper.registerSubtypes(
 );
 ~~~
 
-Đăng ký bằng code hữu ích khi subtype đến từ module riêng hoặc khi không muốn gắn annotation vào lớp domain. Dù dùng cách nào, Jackson cần một bảng ánh xạ giữa type id và lớp Java được phép tạo.
+Programmatic registration is useful when subtypes come from separate modules or when you prefer not to attach annotations to domain classes. Regardless of the approach, Jackson needs a mapping table between type ids and Java classes allowed to be instantiated.
 
-## 3. JsonTypeInfo.As là gì?
+## 3. What Is JsonTypeInfo.As?
 
-Annotation JsonTypeInfo có thuộc tính include, nhận một giá trị trong enum JsonTypeInfo.As. Thuộc tính này xác định type id được đặt ở đâu so với dữ liệu object.
+The `JsonTypeInfo` annotation has an `include` attribute that accepts a value from the `JsonTypeInfo.As` enum. This attribute determines where the type id is placed relative to the object's data.
 
-Các chiến lược thường dùng:
+Common strategies:
 
-| Include mode | Vị trí type id | Hình dạng tổng quát |
+| Include mode | Type Id Location | General Shape |
 |---|---|---|
-| PROPERTY | Một thuộc tính trong object | {"kind":"card", ...} |
-| EXISTING_PROPERTY | Một thuộc tính thông thường đã có trong object | {"kind":"card", ...} |
-| WRAPPER_OBJECT | Tên thuộc tính của một object wrapper bao quanh payload | {"card": {...}} |
-| WRAPPER_ARRAY | Phần tử đầu của array wrapper | ["card", {...}] |
-| EXTERNAL_PROPERTY | Thuộc tính nằm bên cạnh property chứa payload | {"payloadType":"card","payload":{...}} |
-| DEDUCTION | Không ghi type id; suy luận từ tên các field | {"lastFourDigits":"1234", ...} |
+| `PROPERTY` | A property inside the object | `{"kind":"card", ...}` |
+| `EXISTING_PROPERTY` | A regular property already present in the object | `{"kind":"card", ...}` |
+| `WRAPPER_OBJECT` | Property name of a wrapper object enclosing the payload | `{"card": {...}}` |
+| `WRAPPER_ARRAY` | First element of a wrapper array | `["card", {...}]` |
+| `EXTERNAL_PROPERTY` | Property sitting next to the property holding the payload | `{"payloadType":"card","payload":{...}}` |
+| `DEDUCTION` | No type id written; deduced from field names | `{"lastFourDigits":"1234", ...}` |
 
-PROPERTY, EXISTING_PROPERTY, WRAPPER_OBJECT, WRAPPER_ARRAY và EXTERNAL_PROPERTY đều có thể mang type id tường minh. DEDUCTION là cách suy luận từ cấu trúc, không thêm discriminator vào JSON.
+`PROPERTY`, `EXISTING_PROPERTY`, `WRAPPER_OBJECT`, `WRAPPER_ARRAY`, and `EXTERNAL_PROPERTY` can all carry an explicit type id. `DEDUCTION` infers from structure and adds no discriminator to JSON.
 
-Lựa chọn include mode không thay thế việc chọn cơ chế tạo type id. Thuộc tính use của JsonTypeInfo quyết định type id lấy từ đâu, còn include quyết định nó nằm ở đâu.
+Choosing an include mode does not replace choosing how the type id is generated. The `use` attribute of `JsonTypeInfo` decides where the type id value comes from, while `include` decides where it is placed.
 
-## 4. PROPERTY: đặt type id thành thuộc tính trong object
+## 4. PROPERTY: Placing the Type Id as a Property Inside the Object
 
-As.PROPERTY là chiến lược thường gặp. Jackson thêm một thuộc tính vào JSON object của subtype. Tên thuộc tính được chỉ định bằng property; nếu bỏ qua, Jackson sử dụng tên mặc định theo cấu hình annotation.
+`As.PROPERTY` is a common strategy. Jackson adds a property into the subtype's JSON object. The property name is specified via `property`; if omitted, Jackson uses the annotation's default name.
 
-Khai báo trên kiểu cha:
+Declaration on the parent type:
 
 ~~~java
 @JsonTypeInfo(
@@ -156,11 +156,11 @@ Khai báo trên kiểu cha:
     @JsonSubTypes.Type(value = CashPayment.class, name = "cash")
 })
 public abstract class Payment {
-    // Các thuộc tính chung
+    // Shared properties
 }
 ~~~
 
-Khi ghi CardPayment qua kiểu Payment, JSON có hình dạng:
+When writing `CardPayment` via type `Payment`, the JSON takes the shape:
 
 ~~~json
 {
@@ -170,7 +170,7 @@ Khi ghi CardPayment qua kiểu Payment, JSON có hình dạng:
 }
 ~~~
 
-Với CashPayment:
+With `CashPayment`:
 
 ~~~json
 {
@@ -180,19 +180,19 @@ Với CashPayment:
 }
 ~~~
 
-Khi đọc, Jackson xem giá trị kind, tìm subtype đã đăng ký tương ứng rồi ánh xạ các field còn lại vào lớp con.
+When reading, Jackson inspects `kind`, looks up the matching registered subtype, and maps the remaining fields into the subclass.
 
 ~~~java
 Payment payment = mapper.readValue(json, Payment.class);
 ~~~
 
-Nếu kind là card, kết quả có thể là CardPayment; nếu là cash, kết quả có thể là CashPayment. Caller vẫn khai báo kiểu Payment nhưng có thể kiểm tra kiểu runtime hoặc dùng logic đa hình.
+If `kind` is `card`, the result can be `CardPayment`; if `cash`, the result can be `CashPayment`. The caller still declares type `Payment`, yet can check the runtime type or use polymorphic logic.
 
-PROPERTY thường phù hợp với REST API vì JSON vẫn là object thông thường, dễ đọc bằng mắt, dễ xử lý bằng JSONPath và tương thích với nhiều công cụ.
+`PROPERTY` generally fits REST APIs well because JSON remains a standard object, easy for humans to read, easy to query with JSONPath, and compatible with many tools.
 
-## 5. WRAPPER_OBJECT: dùng tên object wrapper làm type id
+## 5. WRAPPER_OBJECT: Using a Wrapper Object Name as the Type Id
 
-Với As.WRAPPER_OBJECT, Jackson tạo một object bên ngoài. Tên property của wrapper chính là type id; giá trị của property đó là object dữ liệu subtype.
+With `As.WRAPPER_OBJECT`, Jackson creates an outer object. The wrapper property's name is the type id itself; the value of that property is the subtype's data object.
 
 ~~~java
 @JsonTypeInfo(
@@ -207,7 +207,7 @@ public abstract class Payment {
 }
 ~~~
 
-JSON đầu ra:
+Output JSON:
 
 ~~~json
 {
@@ -218,7 +218,7 @@ JSON đầu ra:
 }
 ~~~
 
-Với tiền mặt:
+For cash:
 
 ~~~json
 {
@@ -229,24 +229,24 @@ Với tiền mặt:
 }
 ~~~
 
-Khi đọc, Jackson lấy tên key wrapper làm type id và ánh xạ object con vào subtype tương ứng:
+When reading, Jackson takes the wrapper key name as the type id and maps the inner object to the corresponding subtype:
 
 ~~~java
 Payment payment = mapper.readValue(json, Payment.class);
 ~~~
 
-Wrapper object giúp phân biệt loại payload ngay ở cấp ngoài, không cần dành một field trong object nghiệp vụ cho discriminator. Nó cũng làm thay đổi hình dạng root: dữ liệu không còn là object payment trực tiếp mà là object chỉ có một nhánh wrapper.
+A wrapper object differentiates the payload kind at the outer level without reserving a field inside the business object for a discriminator. It also alters the root shape: the data is no longer a direct payment object, but an object with a single named wrapper branch.
 
-Chọn chiến lược này khi hợp đồng muốn biểu diễn mỗi biến thể như một nhánh có tên, hoặc khi payload cần giữ nguyên schema riêng của subtype.
+Choose this strategy when the contract wants to express each variant as a named branch, or when the payload needs to keep the subtype's own schema untouched.
 
-## 6. WRAPPER_ARRAY: type id là phần tử đầu của array
+## 6. WRAPPER_ARRAY: Type Id as the First Array Element
 
-As.WRAPPER_ARRAY biểu diễn subtype bằng một JSON array gồm hai phần tử chính:
+`As.WRAPPER_ARRAY` represents a subtype using a JSON array of two main elements:
 
 1. Type id.
-2. Payload của subtype.
+2. Subtype payload.
 
-Khai báo:
+Declaration:
 
 ~~~java
 @JsonTypeInfo(
@@ -273,7 +273,7 @@ JSON:
 ]
 ~~~
 
-Hoặc:
+Or:
 
 ~~~json
 [
@@ -285,23 +285,23 @@ Hoặc:
 ]
 ~~~
 
-Đọc dữ liệu:
+Reading data:
 
 ~~~java
 Payment payment = mapper.readValue(json, Payment.class);
 ~~~
 
-WRAPPER_ARRAY ngắn gọn và type id có vị trí cố định, nhưng người đọc JSON phải biết phần tử đầu không phải dữ liệu nghiệp vụ mà là metadata kiểu. Một số công cụ hoặc schema đơn giản cũng khó diễn đạt hợp đồng này hơn object có discriminator.
+`WRAPPER_ARRAY` is compact and places the type id at a fixed position, but JSON readers must know the first element is not business data, rather type metadata. Some tools or simple schemas also find this contract harder to express than an object with a discriminator.
 
-Nên dùng khi giao thức đã quy định dạng tuple hoặc khi tính gọn của wrapper array là yêu cầu rõ ràng. Với API hướng đến con người hoặc cần khả năng mở rộng field, PROPERTY thường dễ hiểu hơn.
+Use it when a protocol already specifies a tuple format or when wrapper-array compactness is an explicit requirement. For human-facing APIs or extensible fields, `PROPERTY` is usually easier to understand.
 
-## 7. EXISTING_PROPERTY: dùng thuộc tính discriminator vốn có
+## 7. EXISTING_PROPERTY: Using an Existing Discriminator Property
 
-Trong một số mô hình, discriminator đã là thuộc tính nghiệp vụ của object. Ví dụ, mỗi payment có field kind và lớp con cũng cần giữ field đó như một phần dữ liệu thông thường.
+In some models, the discriminator is already a business property of the object. For instance, each payment has a `kind` field and the subclass also needs to retain that field as part of its normal data.
 
-As.EXISTING_PROPERTY yêu cầu Jackson dùng một property đã có trong object làm type id. Jackson không cần chèn thêm một bản type property độc lập theo cơ chế PROPERTY; property đó được ghi như một thuộc tính thông thường của bean.
+`As.EXISTING_PROPERTY` tells Jackson to use a property already present in the object as the type id. Jackson does not need to insert a separate standalone type property under the `PROPERTY` mechanism; that property is written as a normal bean property.
 
-Ví dụ:
+For example:
 
 ~~~java
 @JsonTypeInfo(
@@ -318,7 +318,7 @@ public abstract class Payment {
 }
 ~~~
 
-Lớp con cung cấp giá trị discriminator:
+The subclass supplies the discriminator value:
 
 ~~~java
 public class CardPayment extends Payment {
@@ -348,7 +348,7 @@ public class CardPayment extends Payment {
 }
 ~~~
 
-JSON có dạng:
+The JSON looks like:
 
 ~~~json
 {
@@ -358,20 +358,20 @@ JSON có dạng:
 }
 ~~~
 
-Khác biệt giữa PROPERTY và EXISTING_PROPERTY nằm ở việc ai sở hữu việc ghi property discriminator. Với PROPERTY, cơ chế type serializer ghi type id. Với EXISTING_PROPERTY, field kind phải được bean cung cấp như một property bình thường; nếu getter không trả đúng type id hoặc property không được serialize, metadata có thể thiếu hoặc sai.
+The difference between `PROPERTY` and `EXISTING_PROPERTY` lies in who owns writing the discriminator property. With `PROPERTY`, the type serializer writes the type id. With `EXISTING_PROPERTY`, the `kind` field must be provided by the bean as a normal property; if the getter does not return the right type id or the property is not serialized, metadata may be missing or wrong.
 
-EXISTING_PROPERTY hữu ích khi discriminator là một phần thực sự của schema nghiệp vụ, được dùng ở nhiều hệ thống hoặc cần xuất hiện như field bình thường trong DTO.
+`EXISTING_PROPERTY` is useful when the discriminator is a genuine part of the business schema, shared across systems, or needed as a normal field in the DTO.
 
-## 8. visible: có đưa type id vào quá trình gán thuộc tính không?
+## 8. visible: Should the Type Id Be Passed into Property Assignment?
 
-Mặc định, type id được dùng để chọn subtype rồi bị tiêu thụ bởi cơ chế xử lý đa hình. Nó không nhất thiết được chuyển tiếp cho deserializer như một thuộc tính dữ liệu thông thường.
+By default, the type id is used to select the subtype and then consumed by polymorphic handling. It is not necessarily forwarded to the deserializer as a regular data property.
 
-Thuộc tính visible của JsonTypeInfo điều khiển hành vi này khi đọc:
+The `visible` attribute of `JsonTypeInfo` controls this behavior when reading:
 
-- visible = false (mặc định): type id được dùng để chọn subtype và không được chuyển tiếp như token field thông thường cho bean deserializer.
-- visible = true: type id vẫn được dùng để chọn subtype, đồng thời được chuyển tiếp để property tương ứng trong lớp con có thể nhận giá trị.
+- `visible = false` (default): the type id is used to select the subtype and is not forwarded as a regular field token to the bean deserializer.
+- `visible = true`: the type id is still used to select the subtype, and is also forwarded so a matching property in the subclass can receive its value.
 
-Ví dụ:
+For example:
 
 ~~~java
 @JsonTypeInfo(
@@ -382,7 +382,7 @@ Ví dụ:
 )
 ~~~
 
-Nếu lớp con có field kind và setter phù hợp, nó có thể nhận giá trị card từ JSON:
+If the subclass has a `kind` field and matching setter, it can receive the value `card` from JSON:
 
 ~~~java
 public class CardPayment extends Payment {
@@ -398,13 +398,13 @@ public class CardPayment extends Payment {
 }
 ~~~
 
-Chỉ bật visible khi ứng dụng cần giữ discriminator như dữ liệu của object. Nếu không, để mặc định giúp tránh lặp metadata trong mô hình Java.
+Only enable `visible` when the application needs to keep the discriminator as object data. Otherwise, leaving the default avoids duplicating metadata in the Java model.
 
-visible không thay đổi vị trí type id trong JSON. Nó chỉ ảnh hưởng việc type id có tiếp tục được chuyển đến deserializer của subtype hay không.
+`visible` does not alter where the type id appears in JSON. It only affects whether the type id continues to be forwarded to the subtype's deserializer.
 
-## 9. EXTERNAL_PROPERTY: đặt type id bên cạnh payload
+## 9. EXTERNAL_PROPERTY: Placing the Type Id Alongside the Payload
 
-As.EXTERNAL_PROPERTY đặt type id thành một thuộc tính ngang hàng với property chứa object đa hình. Thay vì nhét discriminator bên trong payload, JSON có hai field cùng cấp:
+`As.EXTERNAL_PROPERTY` places the type id as a sibling property next to the property holding the polymorphic object. Instead of embedding the discriminator inside the payload, the JSON has two fields at the same level:
 
 ~~~json
 {
@@ -417,9 +417,9 @@ As.EXTERNAL_PROPERTY đặt type id thành một thuộc tính ngang hàng với
 }
 ~~~
 
-Ở đây payloadType mô tả kiểu của payload. Đây là khác biệt chính so với PROPERTY, nơi type id nằm bên trong object payload.
+Here `payloadType` describes the type of `payload`. This is the key difference from `PROPERTY`, where the type id resides inside the `payload` object.
 
-Có thể cấu hình ở property:
+It can be configured on the property:
 
 ~~~java
 public class Event {
@@ -454,7 +454,7 @@ public class Event {
 }
 ~~~
 
-Kiểu cha và các subtype:
+Parent type and subtypes:
 
 ~~~java
 public abstract class NotificationPayload {
@@ -464,18 +464,18 @@ public class EmailPayload extends NotificationPayload {
     private String recipient;
     private String subject;
 
-    // Getter và setter
+    // Getters and setters
 }
 
 public class SmsPayload extends NotificationPayload {
     private String phoneNumber;
     private String message;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Khi serialize Event có EmailPayload, Jackson có thể tạo JSON dạng:
+When serializing an `Event` containing an `EmailPayload`, Jackson can produce JSON like:
 
 ~~~json
 {
@@ -488,23 +488,23 @@ Khi serialize Event có EmailPayload, Jackson có thể tạo JSON dạng:
 }
 ~~~
 
-Khi đọc, Jackson dùng payloadType để chọn EmailPayload hoặc SmsPayload cho thuộc tính payload.
+When reading, Jackson uses `payloadType` to select `EmailPayload` or `SmsPayload` for the `payload` property.
 
-EXTERNAL_PROPERTY thường phù hợp với envelope hoặc event schema, nơi metadata mô tả payload được đặt ở cấp bao quanh. Nó giúp object con giữ schema riêng mà không cần thêm discriminator vào chính object con.
+`EXTERNAL_PROPERTY` typically suits envelope or event schemas where metadata describing the payload lives at the enclosing level. It lets child objects keep their own schema without adding a discriminator inside the child object itself.
 
-### Giới hạn của EXTERNAL_PROPERTY
+### Limitations of EXTERNAL_PROPERTY
 
-EXTERNAL_PROPERTY phụ thuộc vào một property cha có thể chứa type id bên cạnh payload. Vì vậy, đây là lựa chọn dành cho metadata của property trong một object bao quanh. Nó không phải cách tổng quát để đặt type id bên ngoài một root value độc lập, vì root không có object cha để chứa sibling property.
+`EXTERNAL_PROPERTY` relies on a parent property capable of holding the type id alongside the payload. Therefore, it is an option meant for property metadata inside an enclosing object. It is not a general-purpose way to place a type id outside a standalone root value, since a root has no parent object to hold a sibling property.
 
-Không nên đặt EXTERNAL_PROPERTY trên kiểu cha với kỳ vọng nó hoạt động giống PROPERTY ở mọi ngữ cảnh. Hãy khai báo trên property cần đa hình và kiểm tra hình dạng JSON thực tế.
+Do not place `EXTERNAL_PROPERTY` on a parent type expecting it to behave like `PROPERTY` in every context. Declare it on the property needing polymorphism and inspect the actual JSON shape.
 
-Với property có giá trị null, việc xuất type id phụ thuộc trạng thái payload và cách serializer xử lý null; không nên giả định luôn có đủ cả hai field. Nếu schema yêu cầu type id ngay cả khi payload null, cần thiết kế biểu diễn riêng và kiểm thử.
+For properties with `null` values, whether the type id is emitted depends on payload state and how the serializer handles nulls; do not assume both fields are always present. If the schema requires a type id even when `payload` is `null`, design an explicit representation and test it.
 
-## 10. PROPERTY và EXTERNAL_PROPERTY khác nhau ra sao?
+## 10. How Do PROPERTY and EXTERNAL_PROPERTY Differ?
 
-Hai chiến lược có thể dùng cùng một type id nhưng tạo ra hai vị trí khác nhau:
+Both strategies can use the exact same type id while producing two different placements:
 
-PROPERTY:
+`PROPERTY`:
 
 ~~~json
 {
@@ -517,7 +517,7 @@ PROPERTY:
 }
 ~~~
 
-EXTERNAL_PROPERTY:
+`EXTERNAL_PROPERTY`:
 
 ~~~json
 {
@@ -530,19 +530,19 @@ EXTERNAL_PROPERTY:
 }
 ~~~
 
-| Tiêu chí | PROPERTY | EXTERNAL_PROPERTY |
+| Criterion | PROPERTY | EXTERNAL_PROPERTY |
 |---|---|---|
-| Vị trí type id | Bên trong object payload | Cùng cấp với property payload |
-| Payload độc lập | Có discriminator riêng | Payload không chứa discriminator |
-| Ngữ cảnh sử dụng | Kiểu cha hoặc property | Chủ yếu ở property của bean bao quanh |
-| Tính dễ xử lý độc lập | Cao, payload tự mô tả subtype | Cần cả envelope hoặc sibling metadata |
-| Phù hợp | API trả object subtype trực tiếp | Event/envelope có metadata bên ngoài payload |
+| Type id location | Inside the payload object | At the same level as the payload property |
+| Standalone payload | Carries its own discriminator | Payload contains no discriminator |
+| Usage context | Parent type or property | Primarily on a property of an enclosing bean |
+| Ease of standalone processing | High, payload is self-describing | Requires both envelope or sibling metadata |
+| Best suited for | APIs returning subtype objects directly | Events/envelopes with metadata outside payload |
 
-Nếu payload có thể được lưu, truyền hoặc xử lý độc lập khỏi envelope, PROPERTY thường thuận tiện hơn vì object tự mô tả kiểu. Nếu type metadata thuộc về envelope và payload cần giữ schema thuần nghiệp vụ, EXTERNAL_PROPERTY có thể phù hợp.
+If the payload can be stored, transmitted, or processed independently of the envelope, `PROPERTY` is usually more convenient because the object describes its own type. If type metadata belongs to the envelope and the payload must keep a purely business schema, `EXTERNAL_PROPERTY` can fit well.
 
-## 11. DEDUCTION: suy luận subtype từ tên field
+## 11. DEDUCTION: Inferring Subtypes from Field Names
 
-JsonTypeInfo.Id.DEDUCTION cho phép Jackson chọn subtype bằng cách nhìn các tên field xuất hiện trong object. Không có type id được ghi vào JSON.
+`JsonTypeInfo.Id.DEDUCTION` lets Jackson select a subtype by inspecting which field names appear in the object. No type id is written into the JSON.
 
 ~~~java
 @JsonTypeInfo(use = JsonTypeInfo.Id.DEDUCTION)
@@ -554,7 +554,7 @@ public abstract class Payment {
 }
 ~~~
 
-Nếu CardPayment có field lastFourDigits còn CashPayment có field cashDeskCode, các JSON sau có thể được phân biệt:
+If `CardPayment` has field `lastFourDigits` and `CashPayment` has field `cashDeskCode`, the following JSON payloads can be distinguished:
 
 ~~~json
 {
@@ -570,22 +570,22 @@ Nếu CardPayment có field lastFourDigits còn CashPayment có field cashDeskCo
 }
 ~~~
 
-Jackson xây dựng dấu hiệu nhận dạng từ tên property của các subtype đã biết. Khi các tên field đủ khác nhau để xác định một subtype, nó chọn lớp tương ứng.
+Jackson builds signatures from the property names of known subtypes. When field names are distinct enough to identify one subtype, it picks the corresponding class.
 
-### Khi nào DEDUCTION hoạt động tốt?
+### When Does DEDUCTION Work Well?
 
-DEDUCTION phù hợp khi:
+`DEDUCTION` works well when:
 
-- JSON schema không cho phép thêm discriminator.
-- Các subtype có tập tên field phân biệt rõ ràng.
-- Các tên field có ý nghĩa ổn định và được kiểm soát.
-- Ứng dụng chấp nhận việc subtype được suy luận thay vì khai báo trực tiếp.
+- The JSON schema does not permit adding a discriminator.
+- Subtypes have clearly distinct sets of field names.
+- Field names have stable semantics and are well controlled.
+- The application accepts subtype deduction instead of explicit declaration.
 
-### Khi nào DEDUCTION thất bại hoặc mơ hồ?
+### When Does DEDUCTION Fail or Become Ambiguous?
 
-Nếu hai subtype có cùng các tên field hoặc payload chỉ chứa các field chung, Jackson có thể không xác định duy nhất subtype.
+If two subtypes share the same field names or a payload contains only common fields, Jackson may fail to identify a unique subtype.
 
-Ví dụ:
+For example:
 
 ~~~json
 {
@@ -593,34 +593,34 @@ Ví dụ:
 }
 ~~~
 
-Nếu amount là field chung của cả CardPayment và CashPayment, dữ liệu này không đủ dấu hiệu để chọn một lớp con. Jackson có thể báo lỗi vì không thể suy luận subtype duy nhất.
+If `amount` is a shared field on both `CardPayment` and `CashPayment`, this data lacks sufficient signal to pick one subclass. Jackson can report an error because it cannot deduce a unique subtype.
 
-DEDUCTION dựa trên tên field, không dựa trên kiểu giá trị hoặc việc field có giá trị khác null. Việc đổi tên field, thêm field chung hoặc thay đổi schema subtype có thể ảnh hưởng khả năng suy luận. Do đó, cần kiểm thử các payload tối thiểu và các trường hợp chỉ có field giao nhau.
+`DEDUCTION` relies on field names, not value types or whether fields have non-null values. Renaming fields, adding shared fields, or changing subtype schemas can break deduction. Therefore, test minimal payloads and cases containing only overlapping fields.
 
-DEDUCTION được hỗ trợ từ Jackson 2.12. Đây là một cơ chế hữu ích khi không thể thay đổi JSON schema, nhưng type id tường minh thường dễ quản lý và ít mơ hồ hơn trong API lâu dài.
+`DEDUCTION` is supported starting in Jackson 2.12. It is a helpful mechanism when the JSON schema cannot be modified, though an explicit type id is generally easier to manage and less ambiguous in long-lived APIs.
 
-## 12. Chọn cách tạo type id bằng JsonTypeInfo.Id
+## 12. Choosing How Type Ids Are Generated with JsonTypeInfo.Id
 
-Vị trí type id (include) và nguồn tạo type id (use) là hai quyết định độc lập.
+Where the type id sits (`include`) and how the type id is generated (`use`) are two independent decisions.
 
-Một số giá trị JsonTypeInfo.Id thường gặp:
+Common `JsonTypeInfo.Id` values:
 
-| Id mode | Type id lấy từ đâu | Ví dụ |
+| Id mode | Where Type Id Comes From | Example |
 |---|---|---|
-| NAME | Tên logic đăng ký cho subtype | card, cash |
-| CLASS | Tên lớp Java đầy đủ | com.example.CardPayment |
-| MINIMAL_CLASS | Tên lớp rút gọn tương đối theo package cơ sở | .CardPayment |
-| DEDUCTION | Suy luận từ tên field | Không có type id trong JSON |
-| CUSTOM | Resolver tùy chỉnh | Mã do ứng dụng định nghĩa |
-| NONE | Không dùng type id | Không có discriminator |
+| `NAME` | Registered logical name for the subtype | `card`, `cash` |
+| `CLASS` | Fully qualified Java class name | `com.example.CardPayment` |
+| `MINIMAL_CLASS` | Shortened class name relative to base package | `.CardPayment` |
+| `DEDUCTION` | Deduced from field names | No type id in JSON |
+| `CUSTOM` | Custom resolver | Application-defined code |
+| `NONE` | No type id used | No discriminator |
 
-Với API công khai, Id.NAME thường là lựa chọn dễ kiểm soát vì type id ổn định và không làm lộ package Java. Id.CLASS và Id.MINIMAL_CLASS gắn JSON với tên lớp và cấu trúc package của ứng dụng; thay đổi package có thể ảnh hưởng hợp đồng dữ liệu.
+For public APIs, `Id.NAME` is usually the easiest choice to control because type ids are stable and do not expose Java packages. `Id.CLASS` and `Id.MINIMAL_CLASS` tie JSON to class names and application package layout; package changes can affect the data contract.
 
-Không nên mặc định rằng tên lớp Java là một type id an toàn để nhận từ dữ liệu không tin cậy. Đọc tên lớp từ JSON có thể tạo rủi ro nếu hệ thống cho phép các lớp không mong muốn được khởi tạo.
+Do not assume Java class names are safe type ids to accept from untrusted data. Reading class names from JSON introduces risks if the system allows unintended classes to be instantiated.
 
-## 13. Dùng Id.NAME với JsonTypeName và JsonSubTypes
+## 13. Using Id.NAME with JsonTypeName and JsonSubTypes
 
-Đây là mẫu được khuyến nghị cho phần lớn mô hình đa hình có danh sách subtype biết trước:
+This is the recommended pattern for most polymorphic models with a pre-known list of subtypes:
 
 ~~~java
 @JsonTypeInfo(
@@ -636,9 +636,9 @@ public abstract class Payment {
 }
 ~~~
 
-Các tên card và cash là hợp đồng giữa producer và consumer. Nếu lớp CardPayment được chuyển package hoặc đổi tên, JSON vẫn giữ type id card miễn cấu hình tên không đổi.
+The names `card` and `cash` form the contract between producer and consumer. If the `CardPayment` class moves to another package or is renamed, JSON retains type id `card` as long as the name configuration stays unchanged.
 
-Có thể khai báo tên trên lớp con:
+You can declare the name on the subclass:
 
 ~~~java
 @JsonTypeName("card")
@@ -646,11 +646,11 @@ public class CardPayment extends Payment {
 }
 ~~~
 
-Tên này được dùng khi Jackson cần định danh subtype theo Id.NAME, nếu subtype được nhận diện/đăng ký trong cấu hình tương ứng.
+This name is used when Jackson needs to identify the subtype under `Id.NAME`, provided the subtype is discovered/registered in the corresponding configuration.
 
-## 14. Đăng ký subtype bằng ObjectMapper
+## 14. Registering Subtypes via ObjectMapper
 
-Trong một số hệ thống, subtype đến từ plugin hoặc module khác và không tiện khai báo tất cả bằng annotation. Có thể đăng ký:
+In some systems, subtypes arrive from plugins or other modules and declaring all of them via annotations is inconvenient. You can register them:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -661,7 +661,7 @@ mapper.registerSubtypes(
 );
 ~~~
 
-Nếu kiểu cha đã có JsonTypeInfo(use = Id.NAME, ...), registry cung cấp ánh xạ tên subtype. Có thể gom đăng ký vào một module:
+If the parent type already has `JsonTypeInfo(use = Id.NAME, ...)`, the registry provides the subtype name mapping. Registration can be grouped into a module:
 
 ~~~java
 SimpleModule paymentModule = new SimpleModule();
@@ -675,18 +675,18 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-API đăng ký subtype có thể được gọi trực tiếp trên mapper hoặc thông qua module tùy cách tổ chức ứng dụng và phiên bản Jackson. Điều quan trọng là hoàn tất đăng ký trước khi mapper được chia sẻ và sử dụng.
+The subtype registration API can be invoked directly on the mapper or through a module depending on application structure and Jackson version. The key is finishing registration before the mapper is shared and used.
 
-## 15. Dùng Id.CUSTOM với TypeIdResolver
+## 15. Using Id.CUSTOM with TypeIdResolver
 
-Nếu type id phải tuân theo một hệ mã riêng, có thể triển khai TypeIdResolver. Ví dụ hệ thống bên ngoài dùng mã P01 cho thẻ và P02 cho tiền mặt thay vì tên logic dễ đọc.
+If type ids must follow a proprietary code scheme, you can implement `TypeIdResolver`. For instance, an external system uses code `P01` for card and `P02` for cash instead of readable logical names.
 
-Resolver tùy chỉnh cung cấp hai chiều:
+A custom resolver provides bidirectional mapping:
 
-- Từ lớp Java sang type id khi serialize.
-- Từ type id sang JavaType khi deserialize.
+- From Java class to type id during serialization.
+- From type id to `JavaType` during deserialization.
 
-Khung triển khai:
+Implementation skeleton:
 
 ~~~java
 public class PaymentTypeIdResolver extends TypeIdResolverBase {
@@ -737,7 +737,7 @@ public class PaymentTypeIdResolver extends TypeIdResolverBase {
 }
 ~~~
 
-Gắn resolver:
+Attaching the resolver:
 
 ~~~java
 @JsonTypeInfo(
@@ -750,7 +750,7 @@ public abstract class Payment {
 }
 ~~~
 
-Ví dụ JSON:
+Example JSON:
 
 ~~~json
 {
@@ -760,15 +760,15 @@ Ví dụ JSON:
 }
 ~~~
 
-Resolver tùy chỉnh cần xử lý đầy đủ các subtype được phép và từ chối type id không biết. Không nên tạo lớp bằng cách ghép chuỗi package với tên lớp do client gửi.
+A custom resolver must handle all allowed subtypes cleanly and reject unknown type ids. Never construct classes by concatenating a package string with a client-sent class name.
 
-Chữ ký phương thức của TypeIdResolver và cách khởi tạo resolver có thể thay đổi theo phiên bản Jackson; hãy triển khai đúng interface trong phiên bản dependency của dự án.
+Method signatures of `TypeIdResolver` and how resolvers are instantiated may vary across Jackson versions; implement the exact interface from your project's dependency version.
 
-## 16. Vị trí type metadata ở root, property và collection
+## 16. Type Metadata Placement at Root, Property, and Collection
 
-Vị trí annotation quyết định phạm vi đa hình. Có thể khai báo type info trên kiểu cha để mọi lần sử dụng kiểu cha đều mang metadata, hoặc trên một property nếu chỉ vị trí đó cần đa hình.
+Annotation placement determines the scope of polymorphism. You can declare type info on the parent type so every usage of that parent type carries metadata, or on a single property if only that spot needs polymorphism.
 
-### Trên kiểu cha
+### On the Parent Type
 
 ~~~java
 @JsonTypeInfo(
@@ -784,16 +784,16 @@ public abstract class Payment {
 }
 ~~~
 
-Khi serialize một biến root có khai báo kiểu Payment, type info có thể được dùng:
+When serializing a root variable whose declared type is `Payment`, the type info can be applied:
 
 ~~~java
 Payment payment = new CardPayment();
 String json = mapper.writeValueAsString(payment);
 ~~~
 
-### Trên property
+### On a Property
 
-Nếu chỉ một property cần đa hình, có thể đặt annotation trực tiếp trên property:
+If only one property needs polymorphism, you can place the annotation directly on the property:
 
 ~~~java
 public class Order {
@@ -810,11 +810,11 @@ public class Order {
 }
 ~~~
 
-Annotation ở property cho phép cùng một lớp Java được dùng theo nhiều hợp đồng khác nhau ở các vị trí khác nhau, nếu mô hình và cấu hình được thiết kế phù hợp.
+Property-level annotations let the same Java class follow different contracts in different locations, provided the model and configuration are designed appropriately.
 
-### Trong collection hoặc Map
+### Inside a Collection or Map
 
-Khi kiểu phần tử là kiểu cha đa hình, metadata được áp dụng cho từng phần tử:
+When the element type is a polymorphic parent type, metadata is applied to each element:
 
 ~~~java
 public class PaymentBatch {
@@ -823,26 +823,26 @@ public class PaymentBatch {
 }
 ~~~
 
-Nếu Payment có JsonTypeInfo, mỗi value Payment trong List hoặc Map được serialize với type id của subtype tương ứng.
+If `Payment` has `JsonTypeInfo`, each `Payment` value in the `List` or `Map` is serialized with its corresponding subtype's type id.
 
-Khi đặt JsonTypeInfo trên một property có kiểu container, Jackson áp dụng metadata cho các giá trị nội dung của container (phần tử collection hoặc value của Map), không có nghĩa là type id mô tả chính lớp List hoặc Map. Nếu cần đa hình cho chính kiểu container, cần một mô hình hoặc wrapper phù hợp.
+When placing `JsonTypeInfo` on a container-typed property, Jackson applies the metadata to the container's content values (collection elements or `Map` values), rather than using the type id to describe the `List` or `Map` class itself. If polymorphism is needed for the container type itself, use an appropriate model or wrapper.
 
-## 17. Type id và tên property bị trùng
+## 17. Collisions Between Type Id and Property Names
 
-Với PROPERTY, tên discriminator có thể trùng với một property dữ liệu của subtype. Ví dụ, subtype đã có field kind nhưng annotation cũng yêu cầu property="kind".
+With `PROPERTY`, the discriminator name can collide with a data property on the subtype. For example, the subtype already has a `kind` field while the annotation also requests `property="kind"`.
 
-Trong trường hợp này, cần xác định rõ ai chịu trách nhiệm ghi field đó:
+In this case, clarify who is responsible for writing that field:
 
-- PROPERTY để Jackson ghi type id như metadata.
-- EXISTING_PROPERTY để property bean hiện có cung cấp giá trị type id.
+- `PROPERTY` lets Jackson write the type id as metadata.
+- `EXISTING_PROPERTY` lets the existing bean property supply the type id value.
 
-Không nên tạo hai nguồn ghi cùng tên field với kỳ vọng Jackson luôn tự hợp nhất đúng. Hãy chọn một cơ chế và viết kiểm tra để xác nhận JSON chỉ có một discriminator với giá trị đúng.
+Do not create two sources writing the same field name expecting Jackson to always merge them cleanly. Pick one mechanism and write tests confirming JSON contains only a single discriminator with the right value.
 
-Nếu cần giữ giá trị type id trong thuộc tính Java sau khi đọc, xem xét visible = true và bảo đảm subtype có property nhận giá trị tương ứng.
+If you need to keep the type id value in a Java property after reading, consider `visible = true` and ensure the subtype has a property to receive that value.
 
-## 18. defaultImpl khi thiếu hoặc không nhận diện được type id
+## 18. defaultImpl When the Type Id Is Missing or Unrecognized
 
-JsonTypeInfo có thuộc tính defaultImpl để chỉ định lớp mặc định trong một số trường hợp type id bị thiếu hoặc không giải quyết được theo cấu hình. Ví dụ:
+`JsonTypeInfo` has a `defaultImpl` attribute to specify a default class in certain cases where the type id is missing or cannot be resolved per configuration. For example:
 
 ~~~java
 @JsonTypeInfo(
@@ -853,31 +853,31 @@ JsonTypeInfo có thuộc tính defaultImpl để chỉ định lớp mặc đị
 )
 ~~~
 
-Đây có thể là cách hỗ trợ dữ liệu cũ chưa có discriminator hoặc một schema tương thích ngược đã quy định lớp fallback.
+This can be a way to support legacy data lacking a discriminator or a backward-compatible schema that mandates a fallback class.
 
-Tuy nhiên, defaultImpl không nên được dùng để âm thầm biến mọi type id sai thành một lớp nghiệp vụ tùy ý. Cần phân biệt:
+However, `defaultImpl` should not be used to silently turn any invalid type id into an arbitrary business class. Distinguish between:
 
-- Type id bị thiếu vì payload đến từ phiên bản cũ.
-- Type id không biết vì producer gửi một subtype mới.
-- Type id sai hoặc bị giả mạo.
+- Type id missing because the payload comes from an older version.
+- Type id unknown because a producer sent a new subtype.
+- Type id invalid or forged.
 
-Nếu fallback che giấu dữ liệu không hợp lệ, lỗi tích hợp có thể bị bỏ qua và payload bị diễn giải sai. Hãy xác định rõ chính sách cho từng trường hợp và kiểm thử.
+If a fallback masks invalid data, integration bugs may go unnoticed and payloads can be misinterpreted. Define clear policies for each case and test them.
 
-## 19. Không dùng tên lớp tùy ý từ JSON như một cơ chế đăng ký subtype
+## 19. Do Not Use Arbitrary Class Names from JSON as a Subtype Mechanism
 
-Các chiến lược Id.CLASS và Id.MINIMAL_CLASS có thể đưa tên lớp Java vào JSON. Khi đọc, Jackson cần phân giải tên lớp thành kiểu Java. Điều này tạo liên kết chặt giữa hợp đồng JSON và cấu trúc package/class.
+The `Id.CLASS` and `Id.MINIMAL_CLASS` strategies can place Java class names into JSON. When reading, Jackson must resolve the class name to a Java type. This creates tight coupling between the JSON contract and package/class layout.
 
-Rủi ro lớn hơn xuất hiện khi ứng dụng bật cơ chế polymorphic default typing quá rộng hoặc cho phép type id do dữ liệu không tin cậy điều khiển lớp được khởi tạo. Các lớp ngoài dự kiến có thể bị chọn, gây nguy cơ thực thi logic khởi tạo hoặc deserializer nguy hiểm.
+A bigger risk arises when an application enables overly broad polymorphic default typing or lets type ids from untrusted data control which classes get instantiated. Unexpected classes may be selected, risking dangerous initialization logic or deserializer execution.
 
-Đối với JSON đến từ client, message broker hoặc nguồn ngoài:
+For JSON from clients, message brokers, or external sources:
 
-- Ưu tiên Id.NAME với danh sách subtype cho phép rõ ràng.
-- Không chấp nhận tên lớp bất kỳ chỉ vì class có thể load được.
-- Không bật default typing rộng cho dữ liệu không tin cậy.
-- Nếu buộc phải dùng default typing, cấu hình PolymorphicTypeValidator giới hạn package hoặc subtype được phép.
-- Từ chối type id lạ thay vì tự động nạp lớp.
+- Prefer `Id.NAME` with an explicit list of allowed subtypes.
+- Never accept arbitrary class names simply because the class is loadable.
+- Never enable broad default typing for untrusted data.
+- If default typing is unavoidable, configure a `PolymorphicTypeValidator` restricting allowed packages or subtypes.
+- Reject unknown type ids instead of dynamically loading classes.
 
-Ví dụ cấu hình validator cho default typing cần được thiết kế theo đúng miền lớp hợp lệ:
+Example validator configuration for default typing tailored to a valid class domain:
 
 ~~~java
 PolymorphicTypeValidator validator = BasicPolymorphicTypeValidator.builder()
@@ -893,28 +893,28 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Đoạn mã chỉ minh họa cách giới hạn subtype theo package. Không nên sao chép chính sách package rộng mà không kiểm tra các lớp trong package đó. Với một hierarchy nhỏ, đăng ký Id.NAME tường minh thường dễ kiểm soát hơn.
+This snippet only illustrates restricting subtypes by package. Do not copy a broad package policy without inspecting every class in that package. For a small hierarchy, explicit `Id.NAME` registration is usually easier to govern.
 
-## 20. Type id có thể được đọc nhưng không ghi hay không?
+## 20. Can a Type Id Be Read Without Being Written?
 
-Một số hợp đồng chỉ cần metadata ở chiều đọc hoặc có quy tắc ghi riêng. Jackson cung cấp nhiều cơ chế để tùy biến serializer/deserializer và type resolver, nhưng không nên giả định mọi include mode có thể chuyển đổi qua lại mà không ảnh hưởng schema.
+Some contracts only need metadata on read or have custom write rules. Jackson offers several ways to customize serializers/deserializers and type resolvers, but do not assume every include mode can be swapped back and forth without affecting the schema.
 
-Ví dụ, EXISTING_PROPERTY dựa trên một getter cung cấp discriminator khi serialize, còn PROPERTY để type serializer tạo discriminator. Nếu chỉ đọc JSON từ bên ngoài mà không muốn phát lại type id theo cùng cách, có thể cân nhắc DTO trung gian hoặc custom serializer cho output.
+For instance, `EXISTING_PROPERTY` relies on a getter supplying the discriminator during serialization, whereas `PROPERTY` lets the type serializer emit the discriminator. If you only read external JSON without re-emitting the type id the same way, consider an intermediate DTO or a custom serializer for output.
 
-Khi cần ghi và đọc với hai hợp đồng khác nhau, hãy kiểm tra cả hai chiều:
+When reading and writing follow two different contracts, verify both directions:
 
-1. JSON output có đúng vị trí type id không?
-2. JSON input có chọn đúng subtype không?
-3. Type id có được giữ trong thuộc tính Java khi cần không?
-4. Unknown/missing type id có hành vi rõ ràng không?
+1. Does JSON output place the type id in the right spot?
+2. Does JSON input pick the right subtype?
+3. Is the type id preserved in a Java property when required?
+4. Do unknown/missing type ids have clear behavior?
 
-Không nên chỉ kiểm tra một chiều rồi giả định chiều còn lại hoạt động giống hệt.
+Do not test only one direction and assume the other behaves identically.
 
-## 21. Tương thích ngược khi thay đổi vị trí type id
+## 21. Backward Compatibility When Changing Type Id Placement
 
-Thay đổi từ PROPERTY sang WRAPPER_OBJECT hoặc EXTERNAL_PROPERTY là thay đổi schema JSON. Producer và consumer phải thống nhất trước khi triển khai.
+Changing from `PROPERTY` to `WRAPPER_OBJECT` or `EXTERNAL_PROPERTY` is a JSON schema change. Producers and consumers must align before rollout.
 
-Ví dụ cũ:
+Old example:
 
 ~~~json
 {
@@ -923,7 +923,7 @@ Ví dụ cũ:
 }
 ~~~
 
-Schema mới:
+New schema:
 
 ~~~json
 {
@@ -933,40 +933,40 @@ Schema mới:
 }
 ~~~
 
-Consumer đang chờ field kind sẽ không đọc được schema wrapper nếu không được cập nhật. Tương tự, consumer đang chờ type id bên trong payload không thể tự tìm type id ở sibling property nếu cấu hình không thay đổi.
+Consumers expecting a `kind` field will fail to read the wrapper schema unless updated. Similarly, a consumer expecting the type id inside the payload cannot automatically look for it on a sibling property unless reconfigured.
 
-Khi cần chuyển đổi:
+When migration is needed:
 
-- Có thể version endpoint hoặc event schema.
-- Có thể dùng adapter ở ranh giới tích hợp để chuyển đổi hình dạng cũ sang mới.
-- Có thể hỗ trợ hai phiên bản trong giai đoạn chuyển tiếp bằng DTO hoặc custom deserializer.
-- Chỉ bỏ schema cũ sau khi producer và consumer đã được nâng cấp.
+- You can version the endpoint or event schema.
+- You can place an adapter at the integration boundary to convert old shapes to new ones.
+- You can support both versions during a transition window via DTOs or a custom deserializer.
+- Retire the old schema only after producers and consumers have upgraded.
 
-Không nên thay đổi include mode âm thầm trong một API đã công bố.
+Never change the include mode silently in a published API.
 
-## 22. Lựa chọn vị trí theo đặc điểm hợp đồng
+## 22. Choosing Placement Based on Contract Characteristics
 
-| Nhu cầu | Chiến lược nên xem xét | Lý do |
+| Requirement | Strategy to Consider | Reason |
 |---|---|---|
-| Object tự mô tả subtype | PROPERTY | Discriminator nằm ngay trong payload |
-| Không muốn thêm field vào schema subtype | WRAPPER_OBJECT | Type id nằm ở key wrapper |
-| Giao thức biểu diễn dữ liệu dạng tuple | WRAPPER_ARRAY | Type id là phần tử đầu |
-| Discriminator đã là field nghiệp vụ | EXISTING_PROPERTY | Dùng lại property hiện có |
-| Metadata thuộc envelope bao quanh payload | EXTERNAL_PROPERTY | Type id là sibling của payload |
-| Không thể thêm discriminator, subtype có field riêng biệt | DEDUCTION | Suy luận từ tên property |
-| Type id theo mã riêng của hệ thống | CUSTOM | Resolver ánh xạ mã và subtype |
+| Object self-describes its subtype | `PROPERTY` | Discriminator sits right inside the payload |
+| Avoid adding fields to the subtype schema | `WRAPPER_OBJECT` | Type id resides in the wrapper key |
+| Protocol represents data as a tuple | `WRAPPER_ARRAY` | Type id is the first element |
+| Discriminator is already a business field | `EXISTING_PROPERTY` | Reuses existing property |
+| Metadata belongs to the envelope wrapping the payload | `EXTERNAL_PROPERTY` | Type id is a sibling of the payload |
+| Cannot add discriminator, subtypes have distinct fields | `DEDUCTION` | Infers from property names |
+| Type id uses proprietary system codes | `CUSTOM` | Resolver maps codes and subtypes |
 
-Một số nguyên tắc lựa chọn:
+Selection guidelines:
 
-- Nếu JSON cần dễ đọc và dễ xử lý bằng công cụ phổ biến, PROPERTY thường là mặc định hợp lý.
-- Nếu object con phải giữ schema độc lập, xem xét EXTERNAL_PROPERTY hoặc wrapper.
-- Nếu discriminator là field nghiệp vụ, EXISTING_PROPERTY giúp tránh hai nguồn ghi metadata.
-- Nếu không thể thay đổi schema đầu vào, DEDUCTION có thể hữu ích nhưng cần bảo đảm các subtype phân biệt được.
-- Nếu tên subtype phải ổn định qua các lần đổi package, dùng Id.NAME thay cho tên lớp.
+- If JSON needs to be readable and easy to process with common tools, `PROPERTY` is usually a sensible default.
+- If the child object must preserve an independent schema, consider `EXTERNAL_PROPERTY` or a wrapper.
+- If the discriminator is a business field, `EXISTING_PROPERTY` avoids two metadata writers.
+- If the input schema cannot be altered, `DEDUCTION` can help, provided subtypes are distinguishable.
+- If subtype names must survive package renames, use `Id.NAME` instead of class names.
 
-## 23. Kiểm tra hình dạng JSON của từng include mode
+## 23. Verifying JSON Shapes for Each Include Mode
 
-Nên viết ví dụ kiểm tra cụ thể thay vì chỉ kiểm tra rằng deserialize không ném lỗi. Ví dụ với PROPERTY:
+Write specific assertions rather than merely checking that deserialization does not throw. Example with `PROPERTY`:
 
 ~~~java
 String json = mapper.writeValueAsString(payment);
@@ -976,7 +976,7 @@ assertEquals("card", root.get("kind").asText());
 assertTrue(root.has("amount"));
 ~~~
 
-Với WRAPPER_OBJECT:
+With `WRAPPER_OBJECT`:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -985,7 +985,7 @@ assertTrue(root.has("card"));
 assertTrue(root.get("card").has("amount"));
 ~~~
 
-Với WRAPPER_ARRAY:
+With `WRAPPER_ARRAY`:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -995,7 +995,7 @@ assertEquals("card", root.get(0).asText());
 assertTrue(root.get(1).isObject());
 ~~~
 
-Với EXTERNAL_PROPERTY, kiểm tra type id nằm cạnh payload:
+With `EXTERNAL_PROPERTY`, check that the type id sits next to the payload:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -1005,18 +1005,18 @@ assertTrue(root.get("payload").has("recipient"));
 assertFalse(root.get("payload").has("payloadType"));
 ~~~
 
-Với DEDUCTION, kiểm tra đúng subtype runtime sau khi đọc:
+With `DEDUCTION`, verify the runtime subtype after reading:
 
 ~~~java
 Payment restored = mapper.readValue(json, Payment.class);
 assertInstanceOf(CardPayment.class, restored);
 ~~~
 
-Các assertion cần điều chỉnh theo schema thực tế và phiên bản JUnit đang dùng. Mục tiêu là xác nhận vị trí type metadata đúng như hợp đồng, không chỉ xác nhận object tạo được.
+Adjust assertions to match your actual schema and JUnit version. The goal is confirming type metadata sits in the exact position specified by the contract, not just confirming an object was created.
 
-## 24. Kiểm thử subtype không xác định và type id sai
+## 24. Testing Unknown Subtypes and Invalid Type Ids
 
-Với Id.NAME, cần kiểm tra trường hợp type id không nằm trong registry:
+With `Id.NAME`, test type ids missing from the registry:
 
 ~~~json
 {
@@ -1025,9 +1025,9 @@ Với Id.NAME, cần kiểm tra trường hợp type id không nằm trong regis
 }
 ~~~
 
-Nếu crypto không phải subtype được đăng ký, Jackson thường báo lỗi subtype không hợp lệ khi feature FAIL_ON_INVALID_SUBTYPE đang bật. Không nên biến lỗi này thành việc tự tạo lớp bất kỳ.
+If `crypto` is not a registered subtype, Jackson normally throws an invalid subtype error when `FAIL_ON_INVALID_SUBTYPE` is enabled. Do not turn this error into arbitrary class instantiation.
 
-Cũng cần kiểm tra JSON thiếu discriminator:
+Also test JSON missing the discriminator:
 
 ~~~json
 {
@@ -1035,21 +1035,21 @@ Cũng cần kiểm tra JSON thiếu discriminator:
 }
 ~~~
 
-Hành vi phụ thuộc include mode, defaultImpl, cấu hình mapper và subtype resolver. Nếu schema yêu cầu type id, hãy để thiếu type id trở thành lỗi có thể quan sát được thay vì tự đoán một subtype.
+Behavior depends on include mode, `defaultImpl`, mapper configuration, and subtype resolver. If the schema requires a type id, make missing type ids an observable error instead of guessing a subtype.
 
-Với DEDUCTION, cần kiểm tra:
+With `DEDUCTION`, test:
 
-- Object có field chỉ thuộc subtype A.
-- Object có field chỉ thuộc subtype B.
-- Object chỉ có các field chung.
-- Object chứa field không biết.
-- Object chứa field giao nhau của nhiều subtype.
+- Object with fields exclusive to subtype A.
+- Object with fields exclusive to subtype B.
+- Object with only common fields.
+- Object containing unknown fields.
+- Object containing overlapping fields from multiple subtypes.
 
-Những trường hợp mơ hồ cần được phát hiện và xử lý rõ ràng.
+Ambiguous cases must be caught and handled explicitly.
 
-## 25. Ví dụ tổng hợp: envelope chứa nhiều loại notification
+## 25. Comprehensive Example: Envelope Holding Multiple Notification Types
 
-Một event có thể chứa payload thuộc nhiều lớp con:
+An event may hold payloads belonging to several subclasses:
 
 ~~~java
 public abstract class NotificationPayload {
@@ -1059,18 +1059,18 @@ public class EmailPayload extends NotificationPayload {
     private String recipient;
     private String subject;
 
-    // Getter và setter
+    // Getters and setters
 }
 
 public class SmsPayload extends NotificationPayload {
     private String phoneNumber;
     private String message;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Chọn type id ở bên ngoài payload:
+Placing the type id outside the payload:
 
 ~~~java
 public class NotificationEvent {
@@ -1088,11 +1088,11 @@ public class NotificationEvent {
     })
     private NotificationPayload payload;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-Đầu ra cho email:
+Output for email:
 
 ~~~json
 {
@@ -1106,7 +1106,7 @@ public class NotificationEvent {
 }
 ~~~
 
-Đầu ra cho SMS:
+Output for SMS:
 
 ~~~json
 {
@@ -1120,7 +1120,7 @@ public class NotificationEvent {
 }
 ~~~
 
-Đọc lại:
+Reading back:
 
 ~~~java
 NotificationEvent event = mapper.readValue(
@@ -1137,11 +1137,11 @@ if (payload instanceof EmailPayload email) {
 }
 ~~~
 
-Trong ví dụ này, payload giữ cấu trúc riêng của từng loại notification, còn payloadType thuộc envelope. Đây là lý do EXTERNAL_PROPERTY phù hợp với event wrapper.
+In this example, `payload` retains each notification type's own structure, while `payloadType` belongs to the envelope. This is why `EXTERNAL_PROPERTY` fits event wrappers well.
 
-## 26. Ví dụ cùng một hierarchy với PROPERTY
+## 26. Same Hierarchy Example with PROPERTY
 
-Nếu payload cần tự mô tả subtype khi được tách khỏi event, có thể đặt discriminator bên trong lớp cha:
+If the payload must describe its own subtype when detached from the event, place the discriminator on the parent class:
 
 ~~~java
 @JsonTypeInfo(
@@ -1157,7 +1157,7 @@ public abstract class NotificationPayload {
 }
 ~~~
 
-Khi đó JSON:
+Then the JSON is:
 
 ~~~json
 {
@@ -1170,39 +1170,39 @@ Khi đó JSON:
 }
 ~~~
 
-Nếu chỉ truyền riêng payload, receiver vẫn biết nó là EmailPayload mà không cần envelope. Đổi lại, type id là một phần của schema payload.
+If the payload alone is transmitted, the receiver still knows it is `EmailPayload` without needing the envelope. In return, the type id becomes part of the payload schema.
 
-## 27. Cấu hình root type và wrapper
+## 27. Configuring Root Types and Wrappers
 
-Với một root value có kiểu cha Payment, các include mode như PROPERTY, WRAPPER_OBJECT hoặc WRAPPER_ARRAY có thể biểu diễn metadata cùng root value. Ví dụ:
+For a root value with parent type `Payment`, include modes such as `PROPERTY`, `WRAPPER_OBJECT`, or `WRAPPER_ARRAY` can represent metadata alongside the root value. For example:
 
 ~~~java
 Payment payment = new CardPayment();
 String json = mapper.writeValueAsString(payment);
 ~~~
 
-Hình dạng output phụ thuộc annotation trên kiểu cha và include mode đã chọn. Khi đọc, cần truyền kiểu cha làm kiểu đích:
+The output shape depends on annotations on the parent type and the chosen include mode. When reading, pass the parent type as the target type:
 
 ~~~java
 Payment restored = mapper.readValue(json, Payment.class);
 ~~~
 
-Nếu đọc root vào Object mà không có metadata hoặc cấu hình đa hình phù hợp, Jackson không nhất thiết tự chọn subtype mong muốn. Kiểu đích truyền vào và type metadata phải nhất quán.
+If reading the root into `Object` without appropriate metadata or polymorphic configuration, Jackson will not necessarily select the desired subtype. The target type passed in and the type metadata must align.
 
-EXTERNAL_PROPERTY là trường hợp đặc biệt vì nó cần một property bao quanh để chứa type id. Đối với root độc lập, không có sibling property ở cấp cha, do đó nên chọn PROPERTY hoặc wrapper nếu muốn root tự mang metadata.
+`EXTERNAL_PROPERTY` is a special case because it requires an enclosing property to hold the type id. For a standalone root, there is no sibling property at a parent level, so choose `PROPERTY` or a wrapper if the root must carry its own metadata.
 
-## 28. Chú ý khi dùng polymorphism với Map và Collection
+## 28. Notes on Using Polymorphism with Map and Collection
 
-Giả sử một API trả danh sách Payment:
+Suppose an API returns a list of `Payment`:
 
 ~~~java
 List<Payment> payments = List.of(cardPayment, cashPayment);
 String json = mapper.writeValueAsString(payments);
 ~~~
 
-Nếu Payment có JsonTypeInfo, mỗi phần tử có thể mang type id theo include mode. Với PROPERTY, mỗi object trong array có field kind. Với WRAPPER_OBJECT, mỗi phần tử là object wrapper. Với WRAPPER_ARRAY, mỗi phần tử là array chứa type id và payload.
+If `Payment` has `JsonTypeInfo`, each element can carry its type id according to the include mode. With `PROPERTY`, each object in the array has a `kind` field. With `WRAPPER_OBJECT`, each element is a wrapper object. With `WRAPPER_ARRAY`, each element is an array containing type id and payload.
 
-Khi đọc:
+When reading:
 
 ~~~java
 List<Payment> restored = mapper.readValue(
@@ -1211,9 +1211,9 @@ List<Payment> restored = mapper.readValue(
 );
 ~~~
 
-Generic type đầy đủ cho biết phần tử cần là Payment; type metadata xác định lớp con của từng phần tử.
+The full generic type tells Jackson elements must be `Payment`; type metadata determines each element's subclass.
 
-Đối với Map:
+For `Map`:
 
 ~~~java
 Map<String, Payment> byReference = mapper.readValue(
@@ -1222,13 +1222,13 @@ Map<String, Payment> byReference = mapper.readValue(
 );
 ~~~
 
-Mỗi value Payment có thể được giải quyết subtype riêng. Key của Map vẫn là key của cấu trúc JSON object; type id của value không phải metadata cho key.
+Each `Payment` value can resolve its own subtype. `Map` keys remain JSON object keys; a value's type id is not metadata for the key.
 
-## 29. Chọn property name cho discriminator
+## 29. Choosing the Property Name for the Discriminator
 
-Tên discriminator nên ổn định, ngắn gọn và không xung đột với thuộc tính nghiệp vụ. Một số tên thường dùng là kind, type, eventType hoặc payloadType.
+The discriminator name should be stable, concise, and avoid colliding with business properties. Common names include `kind`, `type`, `eventType`, or `payloadType`.
 
-Ví dụ:
+For example:
 
 ~~~java
 @JsonTypeInfo(
@@ -1238,60 +1238,60 @@ Ví dụ:
 )
 ~~~
 
-Khi chọn tên:
+When choosing a name:
 
-- Tránh dùng tên field nghiệp vụ đã có nếu không chủ định dùng EXISTING_PROPERTY.
-- Giữ cùng một cách viết giữa các producer và consumer.
-- Không đổi tên tùy tiện vì đây là một phần schema JSON.
-- Nếu nhiều payload lồng nhau có các hierarchy khác nhau, chọn tên discriminator đủ rõ ngữ cảnh.
+- Avoid using an existing business field name unless deliberately using `EXISTING_PROPERTY`.
+- Maintain consistent spelling across producers and consumers.
+- Do not rename arbitrarily since it is part of the JSON schema.
+- If multiple nested payloads have distinct hierarchies, pick discriminator names clear enough in context.
 
-Tên property của type id không nhất thiết phải trùng tên interface hoặc lớp Java. Nó thuộc hợp đồng JSON.
+The type id property name does not have to match the Java interface or class name. It belongs to the JSON contract.
 
-## 30. Xử lý subtype mới trong hệ thống phân tán
+## 30. Handling New Subtypes in Distributed Systems
 
-Trong hệ thống có nhiều producer và consumer, một producer có thể gửi type id mới trước khi consumer được cập nhật. Đây là bài toán tương thích schema.
+In systems with multiple producers and consumers, a producer may emit a new type id before consumers are updated. This is a schema compatibility problem.
 
-Ví dụ consumer biết card và cash, nhưng producer mới gửi bankTransfer. Nếu consumer không nhận ra bankTransfer, hành vi mặc định thường là lỗi khi giải quyết subtype.
+For example, a consumer knows `card` and `cash`, while a newer producer sends `bankTransfer`. If the consumer does not recognize `bankTransfer`, default behavior is typically an error when resolving the subtype.
 
-Các lựa chọn:
+Options:
 
-- Nâng cấp consumer để đăng ký subtype mới trước khi producer phát dữ liệu mới.
-- Version event hoặc API để consumer cũ không nhận schema mới.
-- Dùng defaultImpl chỉ khi có một fallback có ý nghĩa nghiệp vụ và an toàn.
-- Đọc payload thành JsonNode hoặc một envelope tổng quát ở tầng biên để giữ dữ liệu subtype chưa biết, rồi xử lý sau khi hỗ trợ được bổ sung.
+- Upgrade consumers to register the new subtype before producers emit the new data.
+- Version the event or API so old consumers do not receive the new schema.
+- Use `defaultImpl` only when a safe, business-meaningful fallback exists.
+- Read the payload into `JsonNode` or a generic envelope at the boundary to preserve unknown subtype data, then process once support is added.
 
-Không nên ánh xạ subtype chưa biết sang một lớp con đã biết chỉ để tránh lỗi nếu hai schema có ý nghĩa khác nhau. Việc diễn giải sai dữ liệu có thể nguy hiểm hơn việc từ chối payload.
+Never map an unknown subtype to a known subclass just to avoid errors if the two schemas have different meanings. Misinterpreting data can be more dangerous than rejecting the payload.
 
-## 31. Những lỗi thường gặp
+## 31. Common Errors
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| Jackson không tạo được kiểu cha abstract | Thiếu type info hoặc không có subtype mặc định | Khai báo JsonTypeInfo và subtype hợp lệ |
-| Không tìm thấy subtype cho type id | Tên trong JSON không nằm trong registry | Đồng bộ Id.NAME, JsonSubTypes, JsonTypeName hoặc registry |
-| JSON có discriminator nhưng field Java không nhận giá trị | visible mặc định là false | Bật visible nếu cần giữ type id trong property |
-| Discriminator xuất hiện hai lần | PROPERTY và property bean cùng ghi một tên | Chọn EXISTING_PROPERTY hoặc một nguồn ghi duy nhất |
-| Consumer không đọc được wrapper | Include mode hai phía không giống nhau | Đồng bộ As mode và schema |
-| EXTERNAL_PROPERTY không hoạt động ở root | Không có object cha để chứa sibling type id | Dùng PROPERTY hoặc wrapper cho root |
-| DEDUCTION không chọn được subtype | Các subtype có field chung hoặc payload thiếu dấu hiệu | Dùng type id tường minh hoặc làm schema phân biệt |
-| Đổi package làm dữ liệu cũ hỏng | Dùng Id.CLASS/MINIMAL_CLASS | Dùng Id.NAME ổn định |
-| Type id lạ gây lỗi | Subtype chưa đăng ký | Version schema hoặc hỗ trợ subtype có kiểm soát |
-| Deserialize từ dữ liệu không tin cậy tạo kiểu không mong muốn | Cho phép class name/default typing quá rộng | Dùng Id.NAME allowlist và validator phù hợp |
+| Jackson cannot instantiate abstract parent type | Missing type info or no default subtype | Declare `JsonTypeInfo` and valid subtypes |
+| Could not find subtype for type id | Name in JSON is not in registry | Align `Id.NAME`, `JsonSubTypes`, `JsonTypeName`, or registry |
+| JSON has discriminator, but Java field stays unset | `visible` defaults to `false` | Enable `visible` if the type id must be kept in a property |
+| Discriminator appears twice | `PROPERTY` and bean property both write the same name | Choose `EXISTING_PROPERTY` or a single writer source |
+| Consumer fails to read wrapper | Both sides disagree on include mode | Synchronize `As` mode and schema |
+| `EXTERNAL_PROPERTY` fails at root | No parent object exists to hold sibling type id | Use `PROPERTY` or wrapper for root |
+| `DEDUCTION` fails to select subtype | Subtypes share fields or payload lacks distinguishing fields | Use explicit type id or make schemas distinct |
+| Package change breaks old data | Using `Id.CLASS`/`MINIMAL_CLASS` | Use stable `Id.NAME` |
+| Unknown type id triggers error | Subtype not yet registered | Version schema or add controlled subtype support |
+| Deserializing untrusted data instantiates unwanted types | Class names/default typing permitted too broadly | Use `Id.NAME` allowlist and an appropriate validator |
 
-## 32. Kiểm thử đầy đủ vị trí type id
+## 32. Thoroughly Testing Type Id Placement
 
-Với mỗi hierarchy đa hình, nên kiểm tra tối thiểu:
+For every polymorphic hierarchy, verify at least:
 
-1. Serialize từng subtype và xác nhận type id ở đúng vị trí.
-2. Deserialize từng subtype và xác nhận lớp runtime.
-3. Đọc JSON thiếu type id.
-4. Đọc JSON có type id không biết.
-5. Đọc subtype lồng nhau trong object.
-6. Đọc subtype trong List và Map.
-7. Kiểm tra null payload.
-8. Kiểm tra field trùng với tên discriminator nếu mô hình có property tương ứng.
-9. Kiểm tra dữ liệu cũ khi thay đổi include mode.
+1. Serialize each subtype and confirm the type id is in the right location.
+2. Deserialize each subtype and confirm its runtime class.
+3. Read JSON missing the type id.
+4. Read JSON with an unknown type id.
+5. Read nested subtypes inside objects.
+6. Read subtypes inside `List` and `Map`.
+7. Check `null` payloads.
+8. Check fields sharing the discriminator name if the model has a corresponding property.
+9. Test old data when changing include modes.
 
-Ví dụ kiểm tra vòng đi-về:
+Round-trip verification example:
 
 ~~~java
 Payment original = new CardPayment();
@@ -1302,21 +1302,21 @@ Payment restored = mapper.readValue(json, Payment.class);
 assertInstanceOf(CardPayment.class, restored);
 ~~~
 
-Kiểm tra lớp runtime là quan trọng; chỉ so sánh JSON string có thể phụ thuộc thứ tự field hoặc format. Với vị trí type id, đọc output thành JsonNode rồi xác nhận cấu trúc thường bền vững hơn.
+Checking the runtime class is essential; comparing raw JSON strings alone can depend on field order or formatting. For type id placement, reading the output into a `JsonNode` and asserting the structure is usually more resilient.
 
-## 33. Nguyên tắc thực hành
+## 33. Practical Guidelines
 
-- Tách riêng quyết định nguồn type id (use) và vị trí type id (include).
-- Ưu tiên Id.NAME với các tên subtype ổn định cho hợp đồng JSON bên ngoài.
-- Dùng PROPERTY khi payload nên tự mô tả subtype.
-- Dùng WRAPPER_OBJECT hoặc WRAPPER_ARRAY khi schema muốn type id nằm ngoài payload.
-- Dùng EXISTING_PROPERTY khi discriminator vốn là thuộc tính của mô hình.
-- Dùng EXTERNAL_PROPERTY khi type metadata thuộc envelope bao quanh payload.
-- Chỉ dùng DEDUCTION khi các subtype có tập tên field đủ khác biệt.
-- Bật visible khi cần gán type id vào property của subtype.
-- Chỉ dùng defaultImpl khi fallback có ý nghĩa nghiệp vụ rõ ràng.
-- Không cho dữ liệu không tin cậy quyết định lớp Java tùy ý.
-- Kiểm tra cả serialization, deserialization, subtype lạ và cấu trúc lồng nhau.
-- Coi việc đổi include mode là thay đổi schema cần phối hợp producer/consumer.
+- Separate the decision on type id source (`use`) from type id placement (`include`).
+- Prefer `Id.NAME` with stable subtype names for external JSON contracts.
+- Use `PROPERTY` when the payload should self-describe its subtype.
+- Use `WRAPPER_OBJECT` or `WRAPPER_ARRAY` when the schema requires the type id outside the payload.
+- Use `EXISTING_PROPERTY` when the discriminator is inherently a property of the model.
+- Use `EXTERNAL_PROPERTY` when type metadata belongs to the envelope enclosing the payload.
+- Only use `DEDUCTION` when subtypes have sufficiently distinct field name sets.
+- Enable `visible` when you need to bind the type id into a subtype property.
+- Only use `defaultImpl` when the fallback has clear business semantics.
+- Never let untrusted data pick arbitrary Java classes.
+- Test serialization, deserialization, unknown subtypes, and nested structures.
+- Treat changing the include mode as a schema change requiring producer/consumer coordination.
 
-Vị trí lưu thông tin kiểu quyết định JSON đa hình tự mô tả đến mức nào và metadata gắn với payload hay với envelope. PROPERTY là lựa chọn dễ dùng cho object tự mô tả; wrapper phù hợp khi muốn bao payload; EXISTING_PROPERTY tận dụng discriminator nghiệp vụ; EXTERNAL_PROPERTY đặt metadata cạnh payload; DEDUCTION suy luận khi không thể thêm type id. Chọn đúng vị trí, dùng tên subtype ổn định và giới hạn tập lớp được phép tạo giúp hợp đồng JSON dễ hiểu, tương thích và an toàn hơn.
+Where type information is stored determines how self-describing polymorphic JSON is and whether metadata belongs to the payload or the envelope. `PROPERTY` is straightforward for self-describing objects; wrappers fit when enclosing payloads; `EXISTING_PROPERTY` leverages business discriminators; `EXTERNAL_PROPERTY` places metadata alongside payloads; `DEDUCTION` infers when a type id cannot be added. Choosing the right placement, using stable subtype names, and restricting allowed classes makes JSON contracts clearer, more compatible, and safer.

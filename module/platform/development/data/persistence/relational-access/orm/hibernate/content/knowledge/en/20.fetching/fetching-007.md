@@ -1,19 +1,19 @@
-# `@BatchSize` và cấu hình kích thước tải nhóm
+# `@BatchSize` and Configuring Batch Fetch Size
 
-Trong Hibernate ORM, `@BatchSize` là cơ chế **batch fetching** giúp giảm số lần truy vấn khi ứng dụng truy cập nhiều entity proxy hoặc collection lazy trong cùng một `Session`/`EntityManager`. Thay vì mỗi lần khởi tạo một proxy hay collection lại gửi một câu `SELECT` riêng, Hibernate có thể gom nhiều định danh đang chờ tải vào một truy vấn, thường sử dụng điều kiện `IN`.
+In Hibernate ORM, `@BatchSize` is a **batch fetching** mechanism that reduces query counts when an application accesses multiple lazy entity proxies or collections within the same `Session`/`EntityManager`. Instead of sending a separate `SELECT` each time a proxy or collection is initialized, Hibernate can group multiple pending identifiers into a single query, typically using an `IN` predicate.
 
-Cơ chế này đặc biệt hữu ích khi ứng dụng đọc danh sách entity rồi lần lượt truy cập quan hệ lazy, dẫn tới vấn đề **N+1 SELECT**. Ví dụ, tải 100 `Department` rồi đọc `department.getEmployees()` có thể tạo một truy vấn lấy phòng ban và thêm 100 truy vấn lấy nhân viên. Nếu collection được cấu hình batch size 16, Hibernate có thể tải collection của nhiều phòng ban trong một lần SELECT, giảm số round trip đáng kể.
+This mechanism is especially useful when an application reads a list of entities and sequentially accesses lazy relationships, leading to the **N+1 SELECT** problem. For instance, loading 100 `Department`s and then reading `department.getEmployees()` can trigger one query for departments plus 100 queries for employees. If the collection is configured with a batch size of 16, Hibernate can load collections for multiple departments in a single `SELECT`, significantly cutting round-trips.
 
-`@BatchSize` có thể được khai báo ở hai phạm vi:
+`@BatchSize` can be declared at two scopes:
 
-- **Trên entity class:** gom các entity proxy cùng loại đang chờ khởi tạo, ví dụ nhiều `Department` được tham chiếu bởi các `Employee`.
-- **Trên collection-valued association:** gom nhiều collection cùng role đang chờ khởi tạo, ví dụ collection `Department.employees` của nhiều phòng ban.
+- **On an entity class:** groups pending entity proxies of the same type awaiting initialization, such as multiple `Department`s referenced by `Employee`s.
+- **On a collection-valued association:** groups multiple pending collections of the same role awaiting initialization, such as `Department.employees` across multiple departments.
 
-Ngoài annotation, có thể cấu hình kích thước mặc định toàn cục bằng `hibernate.default_batch_fetch_size`. Cần phân biệt batch fetching khi **đọc** với JDBC batching khi **ghi**; hai cơ chế giải quyết hai vấn đề khác nhau.
+In addition to the annotation, a global default size can be configured via `hibernate.default_batch_fetch_size`. Distinguish batch fetching on **reads** from JDBC batching on **writes**; these two mechanisms solve completely different problems.
 
-## 1. N+1 SELECT: vấn đề mà batch fetching nhắm tới
+## 1. N+1 SELECT: the problem batch fetching targets
 
-Giả sử có 100 phòng ban, mỗi phòng ban có nhiều nhân viên. Ứng dụng tải danh sách phòng ban:
+Suppose there are 100 departments, each with many employees. The application loads the department list:
 
 ```java
 List<Department> departments = em.createQuery(
@@ -22,7 +22,7 @@ List<Department> departments = em.createQuery(
 ).getResultList();
 ```
 
-Sau đó truy cập collection lazy:
+Then it accesses the lazy collection:
 
 ```java
 for (Department department : departments) {
@@ -32,15 +32,15 @@ for (Department department : departments) {
 }
 ```
 
-Nếu `employees` được fetch theo kiểu `SELECT` và chưa được khởi tạo, một lịch truy vấn thường gặp là:
+If `employees` uses `SELECT` fetching and is not yet initialized, a typical query sequence looks like:
 
 ```sql
--- Truy vấn đầu tiên: lấy danh sách department
+-- First query: fetch the department list
 SELECT d.id, d.name
 FROM departments d
 ORDER BY d.name;
 
--- Mỗi lần truy cập một collection có thể tạo một SELECT riêng
+-- Each access to a collection can trigger a separate SELECT
 SELECT e.id, e.department_id, e.full_name
 FROM employees e
 WHERE e.department_id = 1;
@@ -53,21 +53,21 @@ SELECT e.id, e.department_id, e.full_name
 FROM employees e
 WHERE e.department_id = 3;
 
--- ... tiếp tục cho các department còn lại
+-- ... continuing for the remaining departments
 ```
 
-Nếu có 100 phòng ban, tổng số truy vấn có thể gần 101: một truy vấn lấy department và 100 truy vấn lấy collection.
+With 100 departments, the total query count can approach 101: one query for departments and 100 queries for collections.
 
-Đây là vấn đề **N+1**:
+This is the **N+1** problem:
 
-- 1 truy vấn tải danh sách entity gốc.
-- N truy vấn tải dữ liệu liên quan theo từng entity.
+- 1 query loading the root entity list.
+- N queries loading related data per entity.
 
-Số lượng entity không phải lúc nào cũng bằng số truy vấn: collection có thể đã được load, cache có thể đáp ứng, hoặc một số owner không có phần tử. Nhưng mô hình trên là dấu hiệu điển hình của N+1.
+The entity count does not always equal the query count: collections might already be loaded, caches might serve them, or some owners might have no elements. Yet the pattern above is the classic sign of N+1.
 
-### 1.1. N+1 không chỉ xuất hiện ở collection
+### 1.1. N+1 does not appear only on collections
 
-Ví dụ `Employee` tham chiếu `Department` bằng quan hệ to-one lazy:
+Suppose `Employee` references `Department` via a lazy to-one relationship:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -75,7 +75,7 @@ Ví dụ `Employee` tham chiếu `Department` bằng quan hệ to-one lazy:
 private Department department;
 ```
 
-Ứng dụng tải nhiều employee, sau đó đọc tên department:
+The application loads many employees and then reads each department name:
 
 ```java
 List<Employee> employees = em.createQuery(
@@ -88,25 +88,25 @@ for (Employee employee : employees) {
 }
 ```
 
-Nếu mỗi `Department` là một proxy chưa khởi tạo, Hibernate có thể phải tải từng proxy riêng. Đây là trường hợp **entity batch fetching** mà `@BatchSize` trên class `Department` có thể giúp giảm số SELECT.
+If each `Department` is an uninitialized proxy, Hibernate may have to load each proxy individually. This is the **entity batch fetching** scenario where `@BatchSize` on the `Department` class helps reduce `SELECT`s.
 
-### 1.2. Vì sao N+1 ảnh hưởng hiệu năng?
+### 1.2. Why does N+1 hurt performance?
 
-Một SELECT nhỏ có thể chạy nhanh, nhưng hàng chục hoặc hàng trăm round trip cộng lại tạo ra độ trễ đáng kể:
+One small `SELECT` may run quickly, yet dozens or hundreds of round-trips add up to substantial latency:
 
-- Mỗi truy vấn có chi phí gửi/nhận qua mạng và xử lý ở database.
-- Connection có thể phải chờ thực thi nhiều statement tuần tự.
-- Database phải parse/execute nhiều câu tương tự.
-- Transaction có thể kéo dài hơn, giữ connection và snapshot lâu hơn.
-- Khi tải cao, số query tăng làm tăng contention và chi phí monitoring.
+- Every query incurs network send/receive and database processing overhead.
+- A connection may sit waiting through many sequential statements.
+- The database must parse/execute many similar statements.
+- Transactions can stretch longer, holding connections and snapshots longer.
+- Under high load, elevated query counts increase contention and monitoring overhead.
 
-Batch fetching giảm **số lần tải theo nhóm**, nhưng không nhất thiết giảm tổng số hàng dữ liệu phải đọc. Nếu ứng dụng thật sự cần toàn bộ 100 collection, database vẫn phải trả các employee tương ứng.
+Batch fetching reduces **the number of fetch round-trips**, though it does not necessarily reduce the total number of data rows read. If the application truly needs all 100 collections, the database still has to return the corresponding employees.
 
-## 2. Batch fetching hoạt động như thế nào?
+## 2. How does batch fetching work?
 
-Hibernate duy trì thông tin về các proxy entity và persistent collection chưa được khởi tạo trong persistence context. Khi ứng dụng truy cập một proxy hoặc collection, Hibernate có thể chọn thêm các đối tượng cùng loại/role đang chờ tải và lấy chúng cùng một lần.
+Hibernate tracks uninitialized entity proxies and persistent collections within the persistence context. When the application accesses one proxy or collection, Hibernate can pick additional pending objects of the same type/role and fetch them together.
 
-Hình dung:
+Conceptual view:
 
 ```text
 Persistence Context
@@ -116,7 +116,7 @@ Persistence Context
   ├─ Department#4.employees  (uninitialized)
   └─ Department#5.employees  (uninitialized)
                   |
-                  | truy cập collection đầu tiên
+                  | first collection accessed
                   v
         Batch fetch, size = 5
                   |
@@ -125,27 +125,27 @@ SELECT ... FROM employees
 WHERE department_id IN (1, 2, 3, 4, 5)
                   |
                   v
-Hibernate phân nhóm các hàng trả về
-vào từng Department.employees collection
+Hibernate groups returned rows
+into each Department.employees collection
 ```
 
-Với batch size 16, Hibernate có thể tải **tối đa một nhóm gồm 16 định danh đủ điều kiện** trong một lần truy vấn. Khi truy cập các đối tượng còn lại, các batch tiếp theo có thể được thực hiện.
+With a batch size of 16, Hibernate can load **at most a group of 16 eligible identifiers** in one query. When remaining objects are accessed, subsequent batches can run.
 
-Điều cần nhớ:
+Key points to remember:
 
-- Batch fetching là tối ưu của **lazy loading**.
-- Nó không tự động biến quan hệ thành `EAGER`.
-- Nó không nhất thiết tải hết mọi entity/collection ngay khi query gốc chạy.
-- Nó gom các đối tượng lazy đang có trong persistence context và đủ điều kiện tải.
-- Số định danh thực tế trong một câu SQL có thể ít hơn kích thước cấu hình.
+- Batch fetching is an optimization of **lazy loading**.
+- It does not automatically turn a relationship into `EAGER`.
+- It does not necessarily load every entity/collection immediately when the root query runs.
+- It groups lazy objects already present in the persistence context that are eligible for loading.
+- The actual number of identifiers in a single SQL statement may be smaller than the configured size.
 
-Batch fetching thường được thực hiện bằng một hoặc một số SELECT có điều kiện theo nhiều khóa, ví dụ `IN (?, ?, ...)`. Hình dạng SQL chính xác phụ thuộc mapping, identifier type, database dialect và phiên bản Hibernate.
+Batch fetching is typically executed using one or more `SELECT`s filtering by multiple keys, such as `IN (?, ?, ...)`. The exact SQL shape depends on mapping, identifier type, database dialect, and Hibernate version.
 
-## 3. `@BatchSize` trên entity class
+## 3. `@BatchSize` on an entity class
 
-Dùng khi Hibernate có nhiều **entity proxy cùng loại** đang chờ khởi tạo.
+Used when Hibernate has multiple **entity proxies of the same type** awaiting initialization.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -181,7 +181,7 @@ public class Department {
 }
 ```
 
-Và entity `Employee`:
+And the `Employee` entity:
 
 ```java
 @Entity
@@ -210,7 +210,7 @@ public class Employee {
 }
 ```
 
-Khi tải nhiều employee:
+When loading many employees:
 
 ```java
 List<Employee> employees = em.createQuery(
@@ -224,7 +224,7 @@ for (Employee employee : employees) {
 }
 ```
 
-Giả sử Hibernate có 16 proxy `Department` chưa khởi tạo trong cùng persistence context. Khi ứng dụng truy cập một proxy, Hibernate có thể tải một nhóm bằng SQL tương đương:
+Suppose Hibernate has 16 uninitialized `Department` proxies in the same persistence context. When the application accesses one proxy, Hibernate can load a group using SQL equivalent to:
 
 ```sql
 SELECT d.id, d.name
@@ -232,37 +232,37 @@ FROM departments d
 WHERE d.id IN (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 ```
 
-Thay vì 16 SELECT theo từng ID, một SELECT có thể khởi tạo nhiều proxy cùng lúc.
+Instead of 16 individual `SELECT`s by ID, one `SELECT` initializes multiple proxies simultaneously.
 
-### 3.1. Annotation nằm trên entity đích
+### 3.1. The annotation lives on the target entity
 
-Trong ví dụ trên, `@BatchSize` đặt trên class `Department`, vì đây là **loại entity mà Hibernate cần gom proxy để tải**.
+In the example above, `@BatchSize` is placed on the `Department` class, because that is **the entity type whose proxies Hibernate needs to batch-load**.
 
-Không nên nhầm rằng annotation phải đặt trên field `Employee.department` để batch các department proxy. Với entity batch fetching, cấu hình trên entity type là cách diễn đạt rõ ràng.
+Do not mistakenly think the annotation belongs on the `Employee.department` field to batch department proxies. For entity batch fetching, configuring it on the entity type clearly expresses the target.
 
-### 3.2. Chỉ những proxy đủ điều kiện mới được gom
+### 3.2. Only eligible proxies are batched
 
-Hibernate không thể gom tùy ý mọi entity trong database. Những proxy cần tải phải:
+Hibernate cannot arbitrarily batch every entity in the database. Proxies to be loaded must:
 
-- Thuộc cùng entity type/role phù hợp.
-- Đang tồn tại trong persistence context/session liên quan.
-- Chưa được khởi tạo hoặc chưa có state cần thiết.
-- Không được đáp ứng sẵn bởi trạng thái managed/cache hiện tại.
-- Có identifier hợp lệ để tạo truy vấn tải nhóm.
+- Belong to the same eligible entity type/role.
+- Exist in the associated persistence context/session.
+- Be uninitialized or still lack needed state.
+- Not already be satisfied by current managed/cached state.
+- Have a valid identifier to build a batch-load query.
 
-Nếu mỗi employee tham chiếu một department khác nhau và các proxy đã được tạo khi materialize query gốc, batch fetching có cơ hội gom chúng. Nếu ứng dụng chỉ tạo một proxy rồi đóng session ngay, không có nhóm nào để tải cùng.
+If each employee references a distinct department and proxies are created when materializing the root query, batch fetching has an opportunity to group them. If the application loads just one proxy and closes the session immediately, there is no group to batch together.
 
-### 3.3. Không phải mọi association to-one đều chắc chắn tạo proxy
+### 3.3. Not every to-one association is guaranteed to create a proxy
 
-Batch fetching entity chỉ hữu ích khi Hibernate có lazy reference/proxy hoặc representation phù hợp để trì hoãn tải. Một quan hệ được fetch eager, đã join fetch, đã initialized hoặc được provider xử lý theo cách khác có thể không tạo ra các proxy chờ tải.
+Entity batch fetching helps only when Hibernate has lazy references/proxies or a suitable representation to defer loading. A relationship that is eagerly fetched, already join-fetched, already initialized, or handled differently by the provider may not create pending proxies.
 
-Đặc biệt, hành vi lazy của một số mapping `@OneToOne` phụ thuộc optionality, ownership và bytecode enhancement. Không nên thêm `@BatchSize` rồi giả định mọi to-one đều trở thành proxy lazy.
+In particular, lazy behavior for some `@OneToOne` mappings depends on optionality, ownership, and bytecode enhancement. Do not add `@BatchSize` and assume every to-one becomes a lazy proxy.
 
-## 4. `@BatchSize` trên collection-valued association
+## 4. `@BatchSize` on a collection-valued association
 
-Khi vấn đề là nhiều collection lazy của cùng một association role, đặt annotation trên field/property collection.
+When the issue is multiple lazy collections of the same association role, place the annotation on the collection field/property.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -308,13 +308,13 @@ public class Department {
 }
 ```
 
-Giả sử query tải 50 phòng ban. Khi truy cập:
+Suppose a query loads 50 departments. When accessing:
 
 ```java
 departments.get(0).getEmployees().size();
 ```
 
-Hibernate có thể khởi tạo collection của một nhóm các department chưa được tải, tối đa theo batch size. SQL khái niệm:
+Hibernate can initialize collections for a group of unloaded departments, up to the batch size. Conceptual SQL:
 
 ```sql
 SELECT e.id, e.department_id, e.full_name
@@ -322,15 +322,15 @@ FROM employees e
 WHERE e.department_id IN (?, ?, ?, ..., ?);
 ```
 
-Hibernate nhận các hàng và phân chúng vào collection tương ứng dựa trên `department_id`.
+Hibernate receives the rows and distributes them into the corresponding collections based on `department_id`.
 
-Sau đó, khi code truy cập collection của một department khác đã được tải trong cùng batch, Hibernate có thể không cần SELECT mới.
+Afterwards, when code accesses the collection of another department already loaded in that same batch, Hibernate may not need a new `SELECT`.
 
-### 4.1. Collection batch size là batch của owner keys
+### 4.1. Collection batch size batches owner keys
 
-Nếu annotation nằm trên `Department.employees`, các định danh được gom là **ID của các Department sở hữu collection**, không phải ID của từng Employee.
+If the annotation is on `Department.employees`, the batched identifiers are **the IDs of the `Department`s owning the collections**, not the IDs of individual `Employee`s.
 
-Ví dụ:
+Example:
 
 ```text
 Department#10.employees
@@ -338,38 +338,38 @@ Department#11.employees
 Department#12.employees
 ```
 
-Một truy vấn collection batch tải employee cho nhiều `department_id` cùng lúc.
+One collection batch query loads employees for multiple `department_id` values at once.
 
-Đây là điểm khác với entity batch fetching:
+This differs from entity batch fetching:
 
-| Cấu hình | Đối tượng được gom | Khóa thường xuất hiện trong điều kiện SQL |
+| Configuration | Batched targets | Key typically appearing in SQL predicate |
 | --- | --- | --- |
-| `@BatchSize` trên entity class | Entity proxy cùng loại | Primary key của entity |
-| `@BatchSize` trên collection field/property | Collection cùng role của nhiều owner | Foreign key/owner key của collection |
+| `@BatchSize` on entity class | Entity proxies of the same type | Primary key of the entity |
+| `@BatchSize` on collection field/property | Collections of the same role across multiple owners | Foreign key / owner key of the collection |
 
-### 4.2. Collection role phải tương ứng
+### 4.2. Collection roles must match
 
-Hibernate gom các collection cùng mapping role. Hai collection có tên field giống nhau nhưng thuộc những association role khác nhau không mặc nhiên được gom chung một truy vấn.
+Hibernate batches collections belonging to the same mapping role. Two collections with identical field names belonging to different association roles are not automatically batched into a single query.
 
-Ví dụ `Department.employees` và `Project.tasks` là hai collection role riêng. Cấu hình batch size trên `Department.employees` không tự áp dụng cho `Project.tasks`.
+For example, `Department.employees` and `Project.tasks` are two separate collection roles. Configuring a batch size on `Department.employees` does not automatically apply to `Project.tasks`.
 
-## 5. Cấu hình mặc định toàn cục bằng `hibernate.default_batch_fetch_size`
+## 5. Global default configuration with `hibernate.default_batch_fetch_size`
 
-Thay vì gắn annotation lên từng entity/collection, có thể thiết lập kích thước mặc định:
+Instead of annotating every entity/collection, you can configure a global default size:
 
 ```properties
 hibernate.default_batch_fetch_size=16
 ```
 
-Setting này cung cấp batch fetch size mặc định cho những entity/collection không có cấu hình riêng. Giá trị `1` hoặc không cấu hình batch size thường có nghĩa batch fetching không được kích hoạt theo mặc định.
+This setting provides a default batch fetch size for entities/collections without an explicit configuration. A value of `1` or leaving batch size unconfigured generally means batch fetching is disabled by default.
 
-Ví dụ với Spring Boot:
+Spring Boot example:
 
 ```properties
 spring.jpa.properties.hibernate.default_batch_fetch_size=16
 ```
 
-Hoặc cấu hình trong `persistence.xml`:
+Or in `persistence.xml`:
 
 ```xml
 <properties>
@@ -377,11 +377,11 @@ Hoặc cấu hình trong `persistence.xml`:
 </properties>
 ```
 
-Tên property Hibernate vẫn là `hibernate.default_batch_fetch_size`; Spring Boot dùng tiền tố `spring.jpa.properties.` để chuyển property xuống provider.
+The Hibernate property name remains `hibernate.default_batch_fetch_size`; Spring Boot uses the `spring.jpa.properties.` prefix to pass properties down to the provider.
 
-### 5.1. Annotation cụ thể và global default
+### 5.1. Specific annotations and global defaults
 
-Có thể dùng kết hợp:
+They can be combined:
 
 ```java
 @Entity
@@ -391,43 +391,43 @@ public class Department {
 }
 ```
 
-và:
+and:
 
 ```properties
 hibernate.default_batch_fetch_size=16
 ```
 
-Mục tiêu là đặt một mức mặc định chung, rồi chọn batch size riêng cho một entity/collection có workload đặc biệt. Cấu hình cụ thể trên mapping có thể ghi đè default tương ứng.
+The goal is to set a sensible baseline default, while picking a custom batch size for entities/collections with special workloads. A specific mapping-level configuration can override the corresponding default.
 
-Không nên đặt một annotation cho mọi entity theo cùng một giá trị chỉ vì một truy vấn đang gặp N+1. Hãy xác định loại proxy/collection nào được tải nhiều và đo số query trước khi mở rộng phạm vi.
+Do not slap an annotation onto every entity with the same value just because one query hit N+1. Identify which proxy/collection types are loaded heavily and measure query counts before widening scope.
 
-### 5.2. Khi nào nên dùng annotation, khi nào dùng global setting?
+### 5.2. When to use annotations vs. global settings?
 
-| Cách cấu hình | Phù hợp khi | Ưu điểm | Điểm cần cân nhắc |
+| Configuration method | Suitable when | Pros | Considerations |
 | --- | --- | --- | --- |
-| `@BatchSize` trên entity | Một entity type thường được tham chiếu lazy từ nhiều hàng | Tập trung ngay tại mapping | Hibernate-specific annotation trong model |
-| `@BatchSize` trên collection | Một collection role thường được truy cập theo từng owner | Điều chỉnh riêng từng quan hệ | Cần gắn đúng field/property |
-| `hibernate.default_batch_fetch_size` | Muốn có default cho nhiều mapping lazy | Dễ cấu hình ở deployment | Có thể ảnh hưởng rộng và tải dữ liệu không cần thiết |
-| Kết hợp default + annotation | Hệ thống có pattern chung nhưng vài role cần mức riêng | Linh hoạt | Phải ghi rõ lý do để tránh cấu hình khó hiểu |
+| `@BatchSize` on entity | One entity type is often lazily referenced across many rows | Co-located right on the mapping | Hibernate-specific annotation in model |
+| `@BatchSize` on collection | One collection role is often accessed per owner | Tuned per individual relationship | Must be placed on the exact field/property |
+| `hibernate.default_batch_fetch_size` | Want a default across many lazy mappings | Easy deployment-level config | Broad impact; could fetch unneeded data |
+| Combined default + annotation | System shares a common pattern yet a few roles need custom tuning | Flexible | Document rationale so configs stay understandable |
 
-### 5.3. Không có một batch size tối ưu cho mọi ứng dụng
+### 5.3. There is no single optimal batch size for all applications
 
-Giá trị 16, 32 hoặc 64 chỉ là điểm bắt đầu để thử nghiệm. Batch size hợp lý phụ thuộc:
+Values like 16, 32, or 64 are merely starting points for experimentation. A sensible batch size depends on:
 
-- Số proxy/collection thường xuất hiện cùng lúc trong một persistence context.
-- Số lượng owner/association thực tế được truy cập.
-- Kích thước row và số cột cần hydrate.
-- Độ trễ mạng tới database.
-- Giới hạn số bind parameters/IN expressions của DBMS và JDBC driver.
-- Chi phí parse/plan query và hiệu quả cache của database.
-- Bộ nhớ heap và thời gian giữ persistence context.
-- Mức độ truy cập trùng ID, L2 cache hit và cardinality của quan hệ.
+- How many proxies/collections typically coexist in one persistence context.
+- How many owners/associations are actually accessed.
+- Row size and number of hydrated columns.
+- Network latency to the database.
+- DBMS and JDBC driver limits on bind parameters / `IN` expressions.
+- Query parse/plan overhead and database cache efficiency.
+- Heap memory and persistence context lifetime.
+- Duplicate ID access frequency, L2 cache hit rate, and relationship cardinality.
 
-Một batch size quá nhỏ vẫn tạo nhiều round trip. Một batch size quá lớn có thể tải nhiều dữ liệu không cần, tạo IN list lớn, tăng số bind parameters, tăng memory footprint hoặc làm query plan kém hiệu quả.
+Too small a batch size leaves many round-trips. Too large a batch size can load unneeded data, produce huge `IN` lists, spike bind parameter counts, increase memory footprint, or hurt query plans.
 
-## 6. Ví dụ đầy đủ: giảm N+1 cho collection `Department.employees`
+## 6. Complete example: reducing N+1 for the `Department.employees` collection
 
-Giả sử có 100 phòng ban. Dùng mapping:
+Suppose there are 100 departments. Using the mapping:
 
 ```java
 @Entity
@@ -443,7 +443,7 @@ public class Department {
     @BatchSize(size = 16)
     private List<Employee> employees = new ArrayList<>();
 
-    // constructor/getters...
+    // constructors/getters...
 }
 ```
 
@@ -461,31 +461,31 @@ for (Department department : departments) {
 }
 ```
 
-Với collection select fetching thông thường không có batch size:
+With standard collection select fetching and no batch size:
 
 ```text
-1 SELECT lấy 100 Department
-100 SELECT lấy 100 collection employees
+1 SELECT fetching 100 Departments
+100 SELECTs fetching 100 employees collections
 
-Tổng minh họa: 101 SELECT
+Illustrative total: 101 SELECTs
 ```
 
-Với batch size 16:
+With batch size 16:
 
 ```text
-1 SELECT lấy 100 Department
-1 SELECT lấy employees cho một nhóm department
-1 SELECT lấy employees cho nhóm tiếp theo
+1 SELECT fetching 100 Departments
+1 SELECT fetching employees for one group of departments
+1 SELECT fetching employees for the next group
 ...
-các nhóm còn lại cho tới khi collection cần thiết được khởi tạo
+remaining groups until needed collections are initialized
 
-Số truy vấn collection có thể gần ceil(100 / 16) = 7
-Tổng minh họa: khoảng 8 SELECT
+Collection queries may be near ceil(100 / 16) = 7
+Illustrative total: roughly 8 SELECTs
 ```
 
-Đây là **ước lượng để giải thích**, không phải cam kết chính xác. Số SELECT có thể khác do collection đã initialized, owner không có child, cache, thứ tự truy cập, dialect, cách Hibernate chọn batch và các association khác được fetch.
+This is an **explanatory estimate**, not an exact guarantee. Actual `SELECT` counts can differ due to already-initialized collections, owners without children, caches, access order, dialect, Hibernate's batch selection, and other fetched associations.
 
-SQL minh họa cho một nhóm:
+Illustrative SQL for one batch:
 
 ```sql
 SELECT e.id, e.department_id, e.full_name
@@ -494,24 +494,24 @@ WHERE e.department_id IN (10, 11, 12, 13, 14, 15, 16, 17,
                           18, 19, 20, 21, 22, 23, 24, 25);
 ```
 
-Một truy vấn có thể trả nhiều hàng cho mỗi department. Hibernate phân chúng vào từng collection; không phải tất cả nhân viên được gộp vào một collection duy nhất.
+One query can return multiple rows per department. Hibernate distributes them into each corresponding collection; employees are not lumped into a single collection.
 
-### 6.1. Vì sao batch size 16 không đảm bảo đúng 7 query?
+### 6.1. Why doesn't batch size 16 guarantee exactly 7 queries?
 
-Một số phòng ban có thể không có nhân viên; một số collection có thể đã được khởi tạo trước; một số owner có thể bị bỏ qua; L2 cache có thể đáp ứng một phần dữ liệu; và batch cuối thường không đủ 16 ID.
+Some departments may have no employees; some collections may already be initialized; some owners may be skipped; L2 cache may satisfy part of the data; and the final batch rarely fills all 16 IDs.
 
-Vì vậy công thức:
+Therefore, the formula:
 
 \[
-\text{Số SELECT collection} \approx
-\left\lceil \frac{\text{Số collection cần khởi tạo}}{\text{Batch size}} \right\rceil
+\text{Collection SELECT count} \approx
+\left\lceil \frac{\text{Collections to initialize}}{\text{Batch size}} \right\rceil
 \]
 
-chỉ là mô hình ước lượng. Đừng dùng nó làm assertion tuyệt đối cho mọi phiên bản/provider.
+is only an estimation model. Do not use it as a rigid assertion across all versions/providers.
 
-## 7. Ví dụ đầy đủ: batch fetching entity proxy
+## 7. Complete example: batch fetching entity proxies
 
-Xét `Employee.department` là lazy to-one:
+Consider `Employee.department` as a lazy to-one:
 
 ```java
 @Entity
@@ -560,7 +560,7 @@ public class Employee {
 }
 ```
 
-Ứng dụng tải employee:
+The application loads employees:
 
 ```java
 List<Employee> employees = em.createQuery(
@@ -576,7 +576,7 @@ for (Employee employee : employees) {
 }
 ```
 
-Khi hydrate các employee, Hibernate có thể tạo proxy cho các department tham chiếu. Nếu nhiều proxy `Department` đang chờ khởi tạo trong cùng session, batch fetching có thể phát:
+When hydrating employees, Hibernate can create proxies for referenced departments. If multiple `Department` proxies await initialization in the same session, batch fetching may emit:
 
 ```sql
 SELECT d.id, d.name
@@ -584,32 +584,32 @@ FROM departments d
 WHERE d.id IN (?, ?, ?, ?, ?, ?, ?, ?);
 ```
 
-Nếu 100 employee cùng tham chiếu 5 department, số proxy **unique** cần tải chỉ là 5, không phải 100. Hibernate persistence context giữ một managed representation theo persistent identity, nên những employee cùng department có thể dùng chung proxy/instance.
+If 100 employees reference only 5 departments, the number of **unique** proxies needing loading is only 5, not 100. The Hibernate persistence context keeps one managed representation per persistent identity, so employees sharing a department can share the same proxy/instance.
 
-### 7.1. Batch size áp dụng theo entity type, không theo số employee
+### 7.1. Batch size applies per entity type, not employee count
 
-Trong ví dụ, `@BatchSize` trên `Department` gom các proxy `Department`. Nếu `Employee` cũng có các association lazy tới `Manager`, đó là entity type/association khác với candidate queue riêng.
+In the example, `@BatchSize` on `Department` batches `Department` proxies. If `Employee` also has a lazy association to `Manager`, that is a different entity type/association with its own candidate queue.
 
-Không hiểu batch size 16 là “mỗi lần xử lý 16 Employee”. Nó là giới hạn nhóm **entity/collection lazy instances** phù hợp đang chờ tải.
+Do not interpret batch size 16 as "process 16 `Employee`s at a time". It is a cap on the group of eligible **lazy entity/collection instances** awaiting loading.
 
-## 8. Batch fetching vẫn là lazy SELECT, không phải JOIN FETCH
+## 8. Batch fetching is still a lazy SELECT, not a JOIN FETCH
 
-Khi dùng `@BatchSize`, Hibernate thường phát các SELECT bổ sung với nhiều ID/owner keys. Nó không biến truy vấn ban đầu thành một JOIN duy nhất.
+When using `@BatchSize`, Hibernate typically issues secondary `SELECT`s with multiple IDs/owner keys. It does not turn the initial query into a single `JOIN`.
 
-So sánh:
+Comparison:
 
-| Cơ chế | Cách tải | Điểm mạnh | Điểm cần cân nhắc |
+| Mechanism | How it loads | Strengths | Points to weigh |
 | --- | --- | --- | --- |
-| Lazy SELECT mặc định | Mỗi proxy/collection tải riêng khi truy cập | Đơn giản, chỉ tải khi cần | Có thể tạo N+1 |
-| `@BatchSize` | Gom nhiều lazy instances vào SELECT theo nhóm | Giảm round trip, ít thay đổi query gốc | Vẫn có các query bổ sung |
-| `JOIN FETCH` | Join association trong query gốc | Lấy dữ liệu cần trong một query | Có thể nhân số hàng, ảnh hưởng pagination |
-| Entity Graph | Chỉ định fetch plan theo use case | Có thể tái sử dụng mapping và query | Provider quyết định SQL; cần kiểm tra |
-| `@Fetch(FetchMode.SUBSELECT)` | Có thể tải collections cùng role của nhóm owner bằng subselect | Hữu ích cho collection của tập owner được query trước | Có thể tải nhiều collection hơn cần thiết |
-| DTO projection | Chọn trực tiếp dữ liệu cần trả | Tránh hydrate graph entity không cần | Phải thiết kế projection/query |
+| Default lazy `SELECT` | Each proxy/collection loads individually on access | Simple, loads only when needed | Can cause N+1 |
+| `@BatchSize` | Groups multiple lazy instances into batched `SELECT`s | Cuts round-trips, minimal change to root query | Still runs secondary queries |
+| `JOIN FETCH` | Joins association into root query | Retrieves needed data in one query | Can multiply rows, impact pagination |
+| Entity Graph | Specifies fetch plan per use case | Reusable across mappings and queries | Provider chooses SQL; must inspect |
+| `@Fetch(FetchMode.SUBSELECT)` | Can load collections of the same role for an owner group via subselect | Useful for collections of a previously queried owner set | Can load more collections than needed |
+| DTO projection | Directly selects needed return data | Avoids hydrating unnecessary entity graphs | Must design projection/query |
 
-Batch fetching là một lựa chọn khi ứng dụng muốn giữ lazy loading và vẫn truy cập nhiều association theo từng object.
+Batch fetching is a strong option when an application wants to retain lazy loading while still accessing many associations object by object.
 
-### 8.1. Dùng `JOIN FETCH` khi biết rõ dữ liệu cần
+### 8.1. Use `JOIN FETCH` when required data is known upfront
 
 ```java
 List<Department> departments = em.createQuery(
@@ -620,25 +620,25 @@ List<Department> departments = em.createQuery(
 ).getResultList();
 ```
 
-Query này yêu cầu tải department cùng employees trong query. Với một trang nhỏ và collection phù hợp, JOIN FETCH có thể tốt hơn batch fetching vì chỉ cần một lần round trip.
+This query requests loading departments alongside employees in the query. For a small page and suitable collection sizes, `JOIN FETCH` can outperform batch fetching because it takes a single round-trip.
 
-Nhưng join collection có thể làm một department xuất hiện trên nhiều SQL rows, mỗi employee một row. `distinct` trong JPQL giúp xử lý duplicate root entities theo semantics query/provider; nó không loại bỏ chi phí truyền dữ liệu lặp của các cột department ở SQL result.
+However, joining a collection can make a department appear on multiple SQL rows, one per employee. `distinct` in JPQL handles duplicate root entities per query/provider semantics; it does not eliminate the transmission overhead of repeated department columns in the SQL result.
 
-### 8.2. Pagination và fetch join collection
+### 8.2. Pagination and collection fetch joins
 
-Không nên mặc định kết hợp pagination với `JOIN FETCH` collection lớn. Việc giới hạn row SQL có thể cắt mất child rows hoặc khiến provider phải xử lý phân trang ở bộ nhớ/cảnh báo. Hãy kiểm tra SQL và log của phiên bản Hibernate đang dùng.
+Do not combine pagination with a large collection `JOIN FETCH` by default. Limiting SQL rows can truncate child rows or force the provider to handle pagination in memory / log warnings. Check the SQL and logs of your Hibernate version.
 
-Một cách thường dùng là:
+A common approach is:
 
-1. Query trang các ID/root entity.
-2. Query dữ liệu association cho nhóm ID đó bằng batch fetch hoặc truy vấn thứ hai.
-3. Dùng DTO projection nếu endpoint chỉ cần một tập field cụ thể.
+1. Query a page of IDs/root entities.
+2. Load association data for that ID group via batch fetching or a second query.
+3. Use a DTO projection if the endpoint only needs a specific set of fields.
 
-Batch fetching có thể phù hợp khi tải từng page entity rồi truy cập collection lazy của những entity trong page.
+Batch fetching can fit well when loading a page of entities and then accessing lazy collections on the entities in that page.
 
-## 9. So sánh với `@Fetch(FetchMode.SUBSELECT)`
+## 9. Comparison with `@Fetch(FetchMode.SUBSELECT)`
 
-Hibernate có `@Fetch(FetchMode.SUBSELECT)` cho một số collection mapping:
+Hibernate provides `@Fetch(FetchMode.SUBSELECT)` for certain collection mappings:
 
 ```java
 @OneToMany(mappedBy = "department", fetch = FetchType.LAZY)
@@ -648,9 +648,9 @@ Hibernate có `@Fetch(FetchMode.SUBSELECT)` cho một số collection mapping:
 private List<Employee> employees = new ArrayList<>();
 ```
 
-Khi một collection của role đó được khởi tạo, Hibernate có thể dùng một truy vấn subselect để tải collections cho những owner được lấy bởi query trước đó.
+When one collection of that role is initialized, Hibernate can use a subselect query to load collections for the owners fetched by the preceding query.
 
-SQL minh họa có thể giống:
+Illustrative SQL may resemble:
 
 ```sql
 SELECT e.id, e.department_id, e.full_name
@@ -662,116 +662,116 @@ WHERE e.department_id IN (
 );
 ```
 
-Hình dạng thực tế phụ thuộc query gốc, mapping và dialect.
+Actual shape depends on the original query, mapping, and dialect.
 
-Phân biệt:
+Distinction:
 
-- `@BatchSize(size=16)` gom một **nhóm hữu hạn owner keys** vào mỗi batch.
-- `FetchMode.SUBSELECT` có thể tải collection cùng role cho tập owner gắn với truy vấn trước đó bằng một subselect.
+- `@BatchSize(size=16)` groups a **bounded batch of owner keys** per batch.
+- `FetchMode.SUBSELECT` can load collections of the same role for the owner set tied to the preceding query via one subselect.
 
-Subselect có thể rất hữu ích khi chắc chắn cần collection cho phần lớn owner trong một kết quả. Nếu chỉ truy cập một vài collection, nó có thể tải thừa. Batch fetching thường linh hoạt hơn khi ứng dụng truy cập một phần danh sách.
+Subselect can be very helpful when you are certain collections are needed for most owners in a result. If only a few collections are accessed, it can over-fetch. Batch fetching is usually more flexible when the application accesses only part of a list.
 
-Không nên gắn cả hai annotation trên cùng một collection rồi giả định chúng cộng dồn. Chọn một chiến lược rõ ràng và quan sát SQL.
+Do not attach both annotations to the same collection assuming their effects stack. Pick one clear strategy and inspect the SQL.
 
-## 10. Batch fetching và second-level cache
+## 10. Batch fetching and second-level cache
 
-L1 cache là persistence context của một session. L2 cache có thể lưu entity/collection giữa các session nếu được cấu hình.
+L1 cache is the persistence context of a single session. L2 cache can store entities/collections across sessions if configured.
 
-Khi batch fetching diễn ra:
+When batch fetching occurs:
 
-- Entity/collection đã có trong L1 không cần tải lại.
-- L2 cache có thể đáp ứng một số candidate nếu mapping/cache strategy hỗ trợ.
-- Những candidate còn thiếu có thể được tải qua SQL batch.
-- Số ID thực tế trong SQL có thể nhỏ hơn batch size.
-- Cache hit/miss và invalidation ảnh hưởng kết quả đo.
+- Entities/collections already in L1 do not need reloading.
+- L2 cache may satisfy some candidates if mapping/cache strategy supports it.
+- Remaining missing candidates can be loaded via an SQL batch.
+- The actual number of IDs in SQL may be less than the batch size.
+- Cache hits/misses and invalidation affect benchmark numbers.
 
-Không nên kết luận `@BatchSize` luôn tạo một câu SELECT có đủ N tham số. Hibernate có thể bỏ qua các entity/collection đã được initialized hoặc có sẵn dữ liệu từ cache.
+Do not conclude `@BatchSize` always emits a `SELECT` with all N parameters. Hibernate can skip entities/collections already initialized or available from cache.
 
-### 10.1. L2 cache không thay thế fetch plan
+### 10.1. L2 cache does not replace fetch plans
 
-L2 cache có thể giảm số lần database đọc dữ liệu, nhưng nó không tự giải quyết mọi vấn đề về:
+L2 cache can reduce database reads, yet it does not automatically solve problems around:
 
-- Truy vấn cần lấy danh sách ID theo điều kiện.
-- N+1 cho những association không cacheable.
-- Fetch quá nhiều cột/hàng.
-- Lazy loading ngoài session.
-- Kích thước object graph và memory.
+- Queries needing lists of IDs by predicate.
+- N+1 on non-cacheable associations.
+- Fetching too many columns/rows.
+- Lazy loading outside a session.
+- Object graph size and memory usage.
 
-Batch fetching và L2 cache có thể bổ sung nhau, nhưng phải đo trong môi trường cache có trạng thái gần production.
+Batch fetching and L2 cache can complement each other, though you must measure under cache states resembling production.
 
-## 11. Kích thước batch ảnh hưởng gì?
+## 11. What does batch size affect?
 
-Batch size là **giới hạn số identifier/collection keys được Hibernate cố gắng tải cùng lúc**, không phải số entity chắc chắn sẽ được trả về.
+Batch size is **a cap on the number of identifiers/collection keys Hibernate tries to load together**, not a guarantee of how many entities will be returned.
 
-Ví dụ với 50 collection cần tải:
+Example with 50 collections to load:
 
-| Batch size | Số nhóm lý thuyết | Ý nghĩa |
+| Batch size | Theoretical batch count | Meaning |
 | ---: | ---: | --- |
-| 1 | 50 | Gần như không có batch fetching |
-| 8 | 7 | Nhiều query nhỏ hơn |
-| 16 | 4 | Cân bằng để bắt đầu thử |
-| 32 | 2 | Ít round trip hơn, nhóm lớn hơn |
-| 64 | 1 | Có thể tải toàn bộ 50 trong một batch nếu đủ điều kiện |
+| 1 | 50 | Effectively no batch fetching |
+| 8 | 7 | More smaller queries |
+| 16 | 4 | Balanced starting point to test |
+| 32 | 2 | Fewer round-trips, larger batches |
+| 64 | 1 | Can load all 50 in one batch if eligible |
 
-Bảng chỉ là phép chia lý thuyết; số query thật có thể khác.
+This table shows theoretical division; real query counts can vary.
 
-### 11.1. Batch nhỏ
+### 11.1. Small batches
 
-Ưu điểm:
+Pros:
 
-- Ít bind parameters mỗi query.
-- Không tải quá nhiều collection/entity cùng lúc.
-- Có thể phù hợp DB có giới hạn hoặc association rất lớn.
+- Fewer bind parameters per query.
+- Avoids loading too many collections/entities at once.
+- Can suit constrained DBs or very large associations.
 
-Nhược điểm:
+Cons:
 
-- Nhiều round trip hơn.
-- N+1 được giảm nhưng chưa tối ưu trong workload có nhiều candidate.
-- Tăng số lần parse/execute statement.
+- More round-trips.
+- N+1 is reduced yet suboptimal for workloads with many candidates.
+- Higher statement parse/execute count.
 
-### 11.2. Batch lớn
+### 11.2. Large batches
 
-Ưu điểm:
+Pros:
 
-- Giảm số lần query khi có nhiều proxy/collection cùng chờ.
-- Có thể tận dụng độ trễ mạng tốt hơn.
-- Giảm overhead statement ở workload phù hợp.
+- Fewer queries when many proxies/collections are pending.
+- Leverages network latency better.
+- Reduces statement overhead on suitable workloads.
 
-Nhược điểm:
+Cons:
 
-- IN list và số bind parameters lớn.
-- Có thể tải những collection không thực sự cần.
-- Collection lớn có thể làm heap tăng mạnh.
-- Query plan/statement cache của database có thể chịu tác động.
-- Một số dialect có giới hạn số phần tử trong IN expression hoặc số bind parameters.
+- Large `IN` lists and many bind parameters.
+- Can load collections that are not actually needed.
+- Large collections can sharply spike heap usage.
+- Database query plan/statement caches can be affected.
+- Some dialects limit the number of elements in an `IN` expression or bind parameter count.
 
-### 11.3. Chọn kích thước bằng benchmark
+### 11.3. Choosing batch size via benchmarks
 
-Một quy trình hợp lý:
+A sound workflow:
 
-1. Đo baseline SQL count và latency với batch fetching tắt.
-2. Chọn giá trị ban đầu vừa phải, ví dụ 16.
-3. Đo lại số statement, tổng rows, thời gian query và heap.
-4. Thử mức thấp hơn/cao hơn như 8, 16, 32.
-5. Chạy với phân bố dữ liệu thực tế: owner có collection rỗng, nhỏ và rất lớn.
-6. Kiểm tra trên đúng DBMS/driver production.
-7. Chọn giá trị cân bằng, không chỉ chọn phương án có ít SELECT nhất.
+1. Measure baseline SQL count and latency with batch fetching disabled.
+2. Choose a moderate starting value, e.g., 16.
+3. Re-measure statement counts, total rows, query time, and heap.
+4. Test lower/higher levels such as 8, 16, 32.
+5. Run with realistic data distributions: owners with empty, small, and very large collections.
+6. Verify on the exact production DBMS/driver.
+7. Choose a balanced value, not simply whichever yields the fewest `SELECT`s.
 
-Một query lớn trả hàng trăm nghìn rows không tự nhiên tốt hơn nhiều query nhỏ nếu endpoint chỉ cần một phần dữ liệu.
+A single large query returning hundreds of thousands of rows is not automatically better than multiple smaller queries if an endpoint needs only a slice of data.
 
-## 12. Giới hạn của SQL `IN` và identifier phức hợp
+## 12. Limits of SQL `IN` and composite identifiers
 
-Batch fetching thường dùng nhiều ID trong điều kiện SQL:
+Batch fetching typically places multiple IDs in an SQL condition:
 
 ```sql
 WHERE id IN (?, ?, ?, ...)
 ```
 
-Với database/driver có giới hạn số bind parameters hoặc số biểu thức trong `IN`, batch quá lớn có thể bị chia nhỏ hoặc chịu giới hạn theo dialect. Hibernate có thông tin dialect để tạo SQL phù hợp, nhưng không nên giả định mọi DBMS có giới hạn giống nhau.
+For databases/drivers with limits on bind parameters or expressions in `IN`, overly large batches may be split or capped by dialect. Hibernate uses dialect metadata to generate compatible SQL, though you should never assume all DBMSs share the same limits.
 
 ### 12.1. Composite identifiers
 
-Entity dùng `@EmbeddedId`/composite key có nhiều thành phần. SQL batch có thể cần tuple comparison hoặc biểu thức tương đương, tùy dialect hỗ trợ:
+Entities using `@EmbeddedId`/composite keys have multiple components. Batch SQL may require tuple comparisons or equivalent expressions depending on dialect support:
 
 ```sql
 WHERE (tenant_id, document_no) IN (
@@ -781,19 +781,19 @@ WHERE (tenant_id, document_no) IN (
 )
 ```
 
-Không phải mọi DBMS đều hỗ trợ cú pháp tuple `IN` như nhau. Hibernate có thể phải dùng một dạng SQL khác hoặc chia batch theo khả năng dialect.
+Not all DBMSs support tuple `IN` syntax identically. Hibernate may have to fall back to another SQL shape or split batches based on dialect capabilities.
 
-Nếu hệ thống dùng composite key, test batch fetching trên **đúng database** thay vì chỉ kiểm tra H2.
+If your system uses composite keys, test batch fetching against **the real target database** rather than checking only on H2.
 
-### 12.2. Không chọn batch size bằng giới hạn lý thuyết
+### 12.2. Do not set batch size to the theoretical limit
 
-Nếu mỗi ID gồm nhiều bind parameters, batch size 64 có thể tiêu thụ nhiều tham số hơn dự kiến. Ngoài ra query còn có các parameter khác, tenant filter hoặc soft-delete condition. Hãy xem SQL thực tế và giới hạn DBMS/driver.
+If each ID comprises multiple bind parameters, a batch size of 64 can consume more parameters than expected. Moreover, queries also include other parameters, tenant filters, or soft-delete conditions. Inspect real SQL and DBMS/driver limits.
 
-## 13. Tương tác với filter, tenant và soft delete
+## 13. Interaction with filters, multi-tenancy, and soft deletes
 
-Trong hệ thống đa tenant hoặc dùng Hibernate filters, truy vấn batch phải giữ đúng điều kiện bảo vệ dữ liệu.
+In multi-tenant systems or applications using Hibernate filters, batch queries must preserve data-protection predicates.
 
-Ví dụ SQL có thể chứa thêm điều kiện:
+For example, SQL may include additional conditions:
 
 ```sql
 SELECT d.id, d.name
@@ -802,15 +802,15 @@ WHERE d.id IN (?, ?, ?, ...)
   AND d.tenant_id = ?;
 ```
 
-Batch fetching chỉ là cách gom truy vấn; nó không được dùng để bỏ qua tenant isolation, soft-delete restriction hoặc filter nghiệp vụ đã được mapping cấu hình.
+Batch fetching is only a way of grouping queries; it must not bypass tenant isolation, soft-delete restrictions, or business filters configured on mappings.
 
-Những filter/parameter bổ sung có thể ảnh hưởng số bind parameters và SQL plan. Test multi-tenant nên xác nhận batch không trả entity từ tenant khác.
+Additional filters/parameters can affect bind parameter counts and SQL plans. Multi-tenant tests should verify that batches never return entities from another tenant.
 
-## 14. Lazy collection phải được truy cập khi persistence context còn mở
+## 14. Lazy collections must be accessed while the persistence context is open
 
-Batch fetching không loại bỏ yêu cầu lifecycle của lazy loading.
+Batch fetching does not remove the lifecycle requirement of lazy loading.
 
-Ví dụ:
+Example:
 
 ```java
 List<Department> departments;
@@ -822,28 +822,28 @@ try (EntityManager em = emf.createEntityManager()) {
     ).getResultList();
 }
 
-// Persistence context đã đóng.
+// Persistence context is closed.
 for (Department department : departments) {
     System.out.println(department.getEmployees().size());
 }
 ```
 
-Nếu collection chưa được khởi tạo trước khi đóng `EntityManager`, truy cập nó có thể gây `LazyInitializationException`.
+If collections are uninitialized before closing `EntityManager`, accessing them can throw `LazyInitializationException`.
 
-`@BatchSize` không mở lại session và không tự tải dữ liệu trước khi entity rời context. Cần:
+`@BatchSize` does not reopen a session and does not automatically load data before entities leave the context. You need to:
 
-- Fetch dữ liệu cần thiết trong transaction/service.
-- Dùng DTO để trả dữ liệu ra ngoài.
-- Dùng JOIN FETCH/entity graph khi endpoint biết rõ dữ liệu cần.
-- Hoặc chủ động khởi tạo collection trong persistence context nếu đó là yêu cầu use case.
+- Fetch required data within the transaction/service.
+- Use DTOs to return data outside.
+- Use `JOIN FETCH`/entity graphs when an endpoint knows the required data upfront.
+- Or explicitly initialize collections within the persistence context if required by the use case.
 
-Không dựa vào Open Session In View chỉ để che việc fetch plan chưa rõ ràng.
+Do not rely on Open Session In View merely to cover up an unclear fetch plan.
 
-## 15. Batch fetching không đồng nghĩa batch insert/update
+## 15. Batch fetching does not mean batch insert/update
 
-Tên gọi “batch” xuất hiện ở hai cơ chế Hibernate khác nhau.
+The word "batch" appears in two different Hibernate mechanisms.
 
-### 15.1. Batch fetching — đọc theo nhóm
+### 15.1. Batch fetching — grouped reads
 
 ```java
 @BatchSize(size = 16)
@@ -851,15 +851,15 @@ Tên gọi “batch” xuất hiện ở hai cơ chế Hibernate khác nhau.
 private List<Employee> employees;
 ```
 
-Mục tiêu: giảm số SELECT khi khởi tạo nhiều proxy/collection lazy.
+Goal: reduce `SELECT` counts when initializing multiple lazy proxies/collections.
 
-Cấu hình:
+Configuration:
 
 ```properties
 hibernate.default_batch_fetch_size=16
 ```
 
-SQL thường có dạng:
+Typical SQL looks like:
 
 ```sql
 SELECT ...
@@ -867,7 +867,7 @@ FROM employees
 WHERE department_id IN (?, ?, ...);
 ```
 
-### 15.2. JDBC batching — ghi theo nhóm
+### 15.2. JDBC batching — grouped writes
 
 ```properties
 hibernate.jdbc.batch_size=30
@@ -875,9 +875,9 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Mục tiêu: gom các INSERT/UPDATE/DELETE tương thích vào JDBC batch để giảm round trip khi ghi.
+Goal: group compatible `INSERT`/`UPDATE`/`DELETE` statements into JDBC batches to cut write round-trips.
 
-Ví dụ nhiều câu:
+For example, multiple statements:
 
 ```sql
 INSERT INTO employees (...);
@@ -885,25 +885,25 @@ INSERT INTO employees (...);
 INSERT INTO employees (...);
 ```
 
-có thể được gửi theo JDBC batch khi mapping, driver và ID generator hỗ trợ.
+can be sent as a JDBC batch when mappings, drivers, and ID generators support it.
 
-### 15.3. So sánh nhanh
+### 15.3. Quick comparison
 
-| Tiêu chí | Batch fetching | JDBC batching |
+| Criterion | Batch fetching | JDBC batching |
 | --- | --- | --- |
-| Công việc | Đọc lazy entities/collections | Ghi DML |
-| Annotation thường dùng | `@BatchSize` | Không dùng `@BatchSize` |
-| Cấu hình | `hibernate.default_batch_fetch_size` | `hibernate.jdbc.batch_size` |
-| SQL điển hình | SELECT với nhiều ID/owner keys | Nhiều INSERT/UPDATE/DELETE cùng batch |
-| Vấn đề thường giải quyết | N+1 SELECT | Chi phí round trip khi ghi nhiều rows |
-| Thời điểm | Khi lazy proxy/collection được initialize | Khi Hibernate flush DML |
-| Có thay đổi fetch type? | Không, vẫn là lazy fetching | Không liên quan fetch type |
+| Task | Reading lazy entities/collections | Writing DML |
+| Common annotation | `@BatchSize` | Does not use `@BatchSize` |
+| Configuration | `hibernate.default_batch_fetch_size` | `hibernate.jdbc.batch_size` |
+| Typical SQL | `SELECT` with multiple IDs/owner keys | Multiple `INSERT`/`UPDATE`/`DELETE` in one batch |
+| Problem solved | N+1 `SELECT`s | Round-trip cost when writing many rows |
+| Timing | When lazy proxy/collection initializes | When Hibernate flushes DML |
+| Changes fetch type? | No, still lazy fetching | Unrelated to fetch type |
 
-Đừng đổi `hibernate.jdbc.batch_size` để mong N+1 SELECT biến mất; cũng đừng dùng `@BatchSize` để mong insert hàng loạt nhanh hơn.
+Do not change `hibernate.jdbc.batch_size` expecting N+1 `SELECT`s to disappear; nor use `@BatchSize` expecting bulk inserts to get faster.
 
-## 16. Batch fetching không tự thay đổi fetch type
+## 16. Batch fetching does not alter fetch type
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(fetch = FetchType.LAZY)
@@ -911,22 +911,22 @@ Ví dụ:
 private List<Employee> employees;
 ```
 
-Association vẫn là `LAZY`. Annotation chỉ tối ưu **cách Hibernate tải khi collection được yêu cầu**.
+The association remains `LAZY`. The annotation only optimizes **how Hibernate loads when the collection is requested**.
 
-Tương tự:
+Similarly:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Department department;
 ```
 
-Nếu entity type `Department` có batch size, proxy có thể được tải theo nhóm khi ứng dụng cần state.
+If the `Department` entity type has a batch size, proxies can be batch-loaded when the application needs state.
 
-Không nên đổi `LAZY` thành `EAGER` chỉ để hết N+1. EAGER có thể tải dữ liệu ngoài nhu cầu và tạo query phụ không dễ kiểm soát. Batch fetching giữ quyền trì hoãn tải nhưng giảm số truy vấn khi thật sự cần nhiều association.
+Do not change `LAZY` to `EAGER` solely to eliminate N+1. `EAGER` can load unneeded data and spawn hard-to-control secondary queries. Batch fetching preserves deferred loading while cutting query counts when multiple associations are genuinely needed.
 
-## 17. Batch fetching và truy vấn phân trang
+## 17. Batch fetching and paginated queries
 
-Một use case phổ biến là tải một trang department rồi đọc số nhân viên của mỗi department:
+A common use case is loading a page of departments and reading each department's employee count:
 
 ```java
 List<Department> page = em.createQuery(
@@ -942,82 +942,82 @@ for (Department department : page) {
 }
 ```
 
-Nếu `employees` có `@BatchSize(size=16)`, Hibernate có thể tải collection cho các owner trong page theo nhóm. Đây là một cách tránh JOIN FETCH collection trực tiếp trên query phân trang.
+If `employees` has `@BatchSize(size=16)`, Hibernate can load collections for owners in the page in batches. This is one way to avoid a collection `JOIN FETCH` directly on a paginated query.
 
-Nhưng lưu ý:
+However, note:
 
-- Mỗi page có persistence context riêng hay dùng chung ảnh hưởng số candidate.
-- Nếu collection quá lớn, batch fetch vẫn có thể tải rất nhiều rows.
-- Nếu chỉ cần count, có thể dùng DTO/projection query `count` theo nhóm thay vì hydrate toàn bộ Employee entities.
-- Nếu endpoint chỉ cần vài field, DTO projection thường tiết kiệm hơn entity graph.
-- Không mặc định batch fetching giải quyết pagination cho mọi association hoặc mọi query shape.
+- Whether each page has its own persistence context or shares one affects candidate counts.
+- If collections are huge, batch fetching still loads many rows.
+- If only counts are needed, use a grouped `count` DTO/projection query instead of hydrating full `Employee` entities.
+- If the endpoint needs only a few fields, a DTO projection is usually leaner than an entity graph.
+- Do not assume batch fetching solves pagination for every association or every query shape.
 
-## 18. Batch fetching khi một số owner không có phần tử
+## 18. Batch fetching when some owners have zero elements
 
-Giả sử 16 department được gom trong một batch, nhưng chỉ 5 department có employees.
+Suppose 16 departments are grouped into a batch, yet only 5 departments have employees.
 
-Một query có thể trả các hàng của 5 department đó; 11 collection còn lại được khởi tạo như collection rỗng theo kết quả truy vấn. Hibernate không cần phát thêm một SELECT riêng chỉ để xác nhận từng collection rỗng nếu query batch đã bao phủ các owner keys đó.
+One query can return the rows for those 5 departments; the remaining 11 collections are initialized as empty collections from the query result. Hibernate does not need to emit a separate `SELECT` to verify each empty collection if the batch query already covered those owner keys.
 
-Điều này giúp batch fetching vẫn hữu ích khi dữ liệu phân bố không đồng đều. Tuy nhiên, số rows trả về phụ thuộc cardinality; 5 collection có thể chứa 500.000 employees và vẫn tạo kết quả rất lớn.
+This keeps batch fetching helpful even when data distribution is uneven. Still, returned row count depends on cardinality; 5 collections might hold 500,000 employees and still produce a huge result.
 
-## 19. Cẩn trọng với collection rất lớn
+## 19. Watch out for very large collections
 
-Nếu một `Department` có hàng triệu employees, batch size 16 không có nghĩa Hibernate chỉ tải 16 employees. Nó có nghĩa tải collection của tối đa 16 owner trong một batch; mỗi collection vẫn có thể chứa rất nhiều phần tử.
+If a single `Department` has millions of employees, batch size 16 does not mean Hibernate loads only 16 employees. It means loading collections for up to 16 owners in one batch; each collection can still contain huge numbers of elements.
 
-Ví dụ:
+For example:
 
 ```java
 department.getEmployees().size();
 ```
 
-có thể cần khởi tạo toàn bộ collection theo mapping. Với collection cực lớn, nên cân nhắc:
+may require initializing the full collection per mapping. For extremely large collections, consider:
 
-- Query phân trang trực tiếp `Employee` theo `departmentId`.
-- DTO projection chỉ lấy các cột cần.
-- Query `COUNT(*)` nếu chỉ cần số lượng.
-- Keyset pagination hoặc streaming phù hợp.
-- Không trả collection entity khổng lồ qua API.
+- Querying `Employee` with direct pagination by `departmentId`.
+- DTO projections fetching only needed columns.
+- A `COUNT(*)` query if only the count is needed.
+- Appropriate keyset pagination or streaming.
+- Never returning giant entity collections via APIs.
 
-`@BatchSize` giảm round trips, **không biến một collection lớn thành dữ liệu nhỏ**.
+`@BatchSize` reduces round-trips; **it does not shrink a large collection into small data**.
 
-## 20. Tác động của persistence context và thứ tự truy cập
+## 20. Impact of persistence context and access order
 
-Batch fetching tận dụng các proxy/collection đang chờ trong cùng persistence context. Vì vậy hành vi phụ thuộc việc các candidate được tạo ra như thế nào và ứng dụng truy cập chúng ra sao.
+Batch fetching leverages pending proxies/collections within the same persistence context. Therefore, behavior depends on how candidates are created and how the application accesses them.
 
-Ví dụ:
+Example:
 
 ```java
 List<Department> departments = ...;
 
-// Chỉ truy cập 3 collection đầu.
+// Access only the first 3 collections.
 for (int i = 0; i < 3; i++) {
     departments.get(i).getEmployees().size();
 }
 ```
 
-Hibernate có thể tải collection của các owner khác cùng batch dù code chưa gọi trực tiếp `getEmployees()` cho từng owner. Điều này là chủ ý: một query lấy cả nhóm để giảm round trip.
+Hibernate can load collections of other owners in the same batch even though code never directly called `getEmployees()` on every owner. This is intentional: one query fetches the batch to save round-trips.
 
-Nếu ứng dụng chỉ cần một collection nhưng batch size lớn, một số collection khác có thể được tải sớm hơn dự kiến. Vì vậy batch fetching có trade-off giữa **số lần query** và **dữ liệu tải thừa**.
+If the application needs only one collection while the batch size is large, other collections may be loaded earlier than expected. Thus, batch fetching trades off **query count** against **over-fetched data**.
 
-### 20.1. Persistence context quá ngắn
+### 20.1. Persistence context too short
 
-Nếu mỗi department được tải trong một `EntityManager` riêng rồi truy cập collection, các session không có candidate chung để gom. Batch size 32 không thể gom 32 collection thuộc 32 persistence contexts độc lập thành một query.
+If each department is loaded in a separate `EntityManager` before accessing its collection, sessions share no candidates to group. A batch size of 32 cannot batch 32 collections across 32 independent persistence contexts into a single query.
 
-### 20.2. Persistence context quá dài
+### 20.2. Persistence context too long
 
-Giữ một session quá lâu có thể làm số managed entity/proxy và collection tăng lớn, khiến batch candidate queue và memory footprint phình ra. Không giữ session lâu chỉ để tạo batch lớn; giới hạn persistence context theo unit of work phù hợp.
+Keeping a session open too long can accumulate many managed entities/proxies and collections, bloating the batch candidate queue and memory footprint. Do not hold sessions open merely to form larger batches; scope persistence contexts to proper units of work.
 
-## 21. Đo hiệu quả batch fetching
+## 21. Measuring batch fetching effectiveness
 
-Đừng chỉ nhìn annotation và cho rằng N+1 đã được giải quyết. Cần đo SQL trong use case thật.
+Do not just look at annotations and assume N+1 is solved. Measure SQL in real use cases.
 
-### 21.1. Bật Hibernate Statistics trong test
+### 21.1. Enable Hibernate Statistics in tests
 
 ```properties
 hibernate.generate_statistics=true
 ```
 
-Lấy `Statistics` từ `SessionFactory`:
+Retrieve `Statistics` from `SessionFactory`:
 
 ```java
 import org.hibernate.SessionFactory;
@@ -1051,46 +1051,46 @@ System.out.println(
 );
 ```
 
-Các counter thuộc phạm vi `SessionFactory` và có thể bị ảnh hưởng bởi test khác chạy song song, startup SQL, cache hoặc association fetch ngoài mục tiêu. Nên cô lập test và reset statistics có kiểm soát.
+Counters are scoped to `SessionFactory` and can be skewed by concurrent tests, startup SQL, caching, or unrelated association fetches. Isolate tests and reset statistics carefully.
 
-`getPrepareStatementCount()` đếm prepared statements được Hibernate chuẩn bị; nó không chỉ đếm SELECT collection. Nếu cần phân biệt câu SQL, có thể dùng logger `org.hibernate.SQL`, `StatementInspector`, datasource proxy hoặc công cụ tracing JDBC.
+`getPrepareStatementCount()` counts prepared statements prepared by Hibernate; it does not count only collection `SELECT`s. To inspect individual SQL statements, use the `org.hibernate.SQL` logger, `StatementInspector`, datasource proxies, or JDBC tracing tools.
 
-### 21.2. Bật SQL logging
+### 21.2. Enable SQL logging
 
-Ví dụ cấu hình:
+Example configuration:
 
 ```properties
 hibernate.show_sql=true
 hibernate.format_sql=true
 ```
 
-Hoặc trong Spring Boot:
+Or in Spring Boot:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 ```
 
-Chỉ bật trong development/test nếu phù hợp. Bind parameter logging có thể để lộ email, thông tin cá nhân, token hoặc dữ liệu nhạy cảm; không bật tùy tiện ở production.
+Enable only in development/test where appropriate. Bind parameter logging can expose emails, personal info, tokens, or sensitive data; never enable it indiscriminately in production.
 
-### 21.3. Đo nhiều chỉ số
+### 21.3. Measure multiple metrics
 
-Một benchmark tốt nên ghi:
+A good benchmark should record:
 
-| Chỉ số | Vì sao cần |
+| Metric | Why it matters |
 | --- | --- |
-| Số SELECT | Cho biết số round trips có giảm không |
-| Tổng rows trả về | Phát hiện tải thừa |
-| Thời gian query và tổng request | Đo lợi ích thực |
-| Heap/GC | Batch lớn có thể hydrate nhiều object hơn |
-| Lock/transaction duration | Fetch plan có thể kéo dài unit of work |
-| Cache hit/miss | Phân biệt lợi ích L1/L2 với batch fetching |
-| DB CPU và query plan | IN list lớn có thể đổi chi phí DB |
+| `SELECT` count | Shows whether round-trips decreased |
+| Total rows returned | Detects over-fetching |
+| Query time and total request time | Measures actual benefit |
+| Heap / GC | Large batches may hydrate more objects |
+| Lock / transaction duration | Fetch plans can extend unit-of-work time |
+| Cache hits / misses | Separates L1/L2 benefit from batch fetching |
+| DB CPU and query plan | Large `IN` lists can shift DB cost |
 
-Ít SELECT hơn không luôn đồng nghĩa endpoint nhanh hơn nếu batch quá lớn và tải nhiều dữ liệu không dùng tới.
+Fewer `SELECT`s does not always mean a faster endpoint if batches are oversized and pull unused data.
 
-## 22. Integration test cho collection batch fetching
+## 22. Integration test for collection batch fetching
 
-Một test cần database và mapping Hibernate thực tế. Giả sử fixture đã seed 20 departments và mỗi department có ít nhất một employee.
+A test needs a real database and Hibernate mapping. Suppose the fixture seeds 20 departments, each with at least one employee.
 
 ```java
 @Test
@@ -1114,176 +1114,176 @@ void batchSizeReducesCollectionFetchStatements() {
 
     long statements = statistics.getPrepareStatementCount();
 
-    // Không hardcode một số query tuyệt đối cho mọi provider/version.
+    // Do not hardcode an exact query number across all providers/versions.
     assertTrue(statements < 21);
 }
 ```
 
-Đây là **test body minh họa**, cần fixture JUnit tạo `EntityManagerFactory`, seed data và cô lập Statistics. Nếu database có SQL bootstrap hoặc association khác được fetch, assertion cần điều chỉnh. Trong dự án thực, nên đo SELECT cụ thể bằng SQL inspector và so sánh baseline với batch fetching tắt.
+This is an **illustrative test body**, requiring a JUnit fixture creating `EntityManagerFactory`, seeding data, and isolating `Statistics`. If the database has bootstrap SQL or other fetched associations, adjust assertions accordingly. In real projects, measure specific `SELECT`s using an SQL inspector and compare against a baseline with batch fetching off.
 
-### 22.1. Test entity proxy batching
+### 22.1. Testing entity proxy batching
 
-Tạo nhiều employee tham chiếu department, tải employees trong một context, rồi truy cập `getDepartment().getName()`. Đo số entity fetch statements với `@BatchSize` trên `Department`.
+Create many employees referencing departments, load employees in one context, then access `getDepartment().getName()`. Measure entity fetch statement counts with `@BatchSize` on `Department`.
 
-Không chỉ assert `employees.size()` vì điều đó không initialize các department proxy. Phải truy cập một thuộc tính cần proxy initialize.
+Do not assert only `employees.size()`, because that does not initialize department proxies. You must access an attribute requiring proxy initialization.
 
-### 22.2. Kiểm thử nhiều collection role
+### 22.2. Testing multiple collection roles
 
-Nếu có cả `Department.employees` và `Project.tasks`, kiểm tra riêng từng role. Batch size trên một role không chứng minh role còn lại được tối ưu.
+If you have both `Department.employees` and `Project.tasks`, test each role separately. A batch size on one role does not prove the other is optimized.
 
-## 23. Cấu hình đề xuất theo tình huống
+## 23. Recommended configuration by scenario
 
-| Tình huống | Hướng cân nhắc |
+| Scenario | Approach to consider |
 | --- | --- |
-| Danh sách entity rồi đọc một to-one lazy cùng loại | `@BatchSize` trên entity đích |
-| Danh sách owner rồi truy cập nhiều collection cùng role | `@BatchSize` trên collection |
-| Nhiều mapping lazy có pattern tương tự | `hibernate.default_batch_fetch_size` làm baseline |
-| Endpoint luôn cần một association nhỏ | `JOIN FETCH` hoặc Entity Graph |
-| Endpoint phân trang parent và cần collection của page | Batch fetching hoặc query thứ hai theo IDs |
-| Cần tất cả collection của tập owner lấy từ một query | Đánh giá `FetchMode.SUBSELECT` |
-| Chỉ cần count/summary | DTO hoặc aggregate query |
-| Collection cực lớn | Query child riêng có pagination |
-| Chỉ ghi nhiều entity | JDBC batching, không phải `@BatchSize` |
+| Entity list then reading one lazy to-one of the same type | `@BatchSize` on target entity |
+| Owner list then accessing many collections of the same role | `@BatchSize` on collection |
+| Many lazy mappings sharing a similar pattern | `hibernate.default_batch_fetch_size` as baseline |
+| Endpoint always needs one small association | `JOIN FETCH` or Entity Graph |
+| Endpoint paginates parents and needs page collections | Batch fetching or second query by IDs |
+| Need all collections for an owner set loaded from one query | Evaluate `FetchMode.SUBSELECT` |
+| Only need counts/summaries | DTO or aggregate query |
+| Extremely large collection | Separate paginated child query |
+| Only writing many entities | JDBC batching, not `@BatchSize` |
 
-Không có chiến lược fetch duy nhất tốt cho mọi use case. Một ứng dụng có thể dùng global default vừa phải, `@BatchSize` cho vài role hay gây N+1, và query-specific fetch join/DTO cho endpoint cần dữ liệu cố định.
+No single fetch strategy fits all use cases. An application might use a moderate global default, `@BatchSize` on a few N+1-prone roles, and query-specific fetch joins/DTOs for endpoints needing fixed data shapes.
 
-## 24. Những hiểu lầm thường gặp
+## 24. Common misconceptions
 
-### “`@BatchSize` làm association thành EAGER”
+### "`@BatchSize` makes the association EAGER"
 
-Sai. Nó tối ưu việc tải những proxy/collection lazy khi chúng được truy cập; association vẫn có thể là LAZY.
+False. It optimizes loading lazy proxies/collections when accessed; the association can remain `LAZY`.
 
-### “Batch size 16 có nghĩa Hibernate luôn tải đúng 16 entity”
+### "Batch size 16 means Hibernate always loads exactly 16 entities"
 
-Sai. Đây là giới hạn nhóm tối đa theo mapping/điều kiện tải. Số candidate thực tế có thể ít hơn do cache, proxy đã khởi tạo hoặc batch cuối.
+False. It is a maximum batch cap per mapping/load conditions. Actual candidate count may be smaller due to caches, already-initialized proxies, or the final batch.
 
-### “`@BatchSize` trên Department sẽ gom collection employees”
+### "`@BatchSize` on Department will batch the employees collection"
 
-Không tự động. Annotation trên entity class cấu hình batch fetching entity proxy `Department`; muốn gom collection `Department.employees`, đặt annotation trên collection role hoặc dùng default global phù hợp.
+Not automatically. Placing the annotation on an entity class configures batch fetching for `Department` entity proxies; to batch `Department.employees` collections, annotate the collection role or configure an appropriate global default.
 
-### “Một batch là một JOIN FETCH”
+### "A batch is a JOIN FETCH"
 
-Sai. Batch fetching thường phát SELECT bổ sung với nhiều ID/owner keys; JOIN FETCH đưa association vào query gốc.
+False. Batch fetching typically emits secondary `SELECT`s with multiple IDs/owner keys; `JOIN FETCH` folds the association into the root query.
 
-### “`hibernate.jdbc.batch_size` giảm N+1 SELECT”
+### "`hibernate.jdbc.batch_size` reduces N+1 SELECTs"
 
-Sai. Đó là cấu hình JDBC batching cho DML ghi. Batch fetching dùng `@BatchSize` hoặc `hibernate.default_batch_fetch_size`.
+False. That configures JDBC batching for DML writes. Batch fetching uses `@BatchSize` or `hibernate.default_batch_fetch_size`.
 
-### “Chỉ cần bật L2 cache là không còn N+1”
+### "Simply turning on L2 cache eliminates N+1"
 
-Không. L2 cache có thể giảm database hits cho entity/collection cacheable, nhưng không tự giải quyết mọi query và fetch plan.
+No. L2 cache can reduce database hits for cacheable entities/collections, yet it does not solve all queries and fetch plans.
 
-### “Giữ session mở càng lâu thì batch fetching càng hiệu quả”
+### "Keeping sessions open longer makes batch fetching more effective"
 
-Không. Persistence context quá dài có thể tích lũy object và dữ liệu stale. Cần scope hợp lý.
+No. Overly long persistence contexts accumulate objects and stale data. Scope them appropriately.
 
-### “Batch size càng lớn càng nhanh”
+### "Bigger batch size is always faster"
 
-Không. Có thể tải thừa, tăng bind parameters, heap và thời gian xử lý kết quả.
+No. It can over-fetch, inflate bind parameters, heap, and result-processing time.
 
-### “Batch fetching giảm số rows database phải trả”
+### "Batch fetching reduces how many rows the database must return"
 
-Không nhất thiết. Nó chủ yếu giảm số truy vấn/round trips; tổng rows phụ thuộc dữ liệu ứng dụng cần tải.
+Not necessarily. It mainly cuts query/round-trip count; total rows depend on the data the application needs to load.
 
-### “Một collection rất lớn sẽ được chia thành nhiều page nhờ batch size”
+### "A huge collection is split into pages by batch size"
 
-Không. Batch size là số collection owner keys trong nhóm, không phải số phần tử bên trong từng collection.
+No. Batch size is the number of collection owner keys in a group, not the number of elements inside each collection.
 
-### “Không thấy N+1 trong unit test thì production không có”
+### "If N+1 isn't seen in unit tests, production won't have it"
 
-Không. Dữ liệu production có cardinality, cache, session scope và truy cập association khác. Cần đo trên workload đại diện.
+No. Production data differs in cardinality, caching, session scope, and association access. Measure on representative workloads.
 
-## 25. Quy trình chọn và triển khai batch size
+## 25. Process for choosing and rolling out batch size
 
-Một quy trình thực tế:
+A practical process:
 
-1. **Xác định N+1:** log SQL cho thấy một query gốc và nhiều SELECT cùng dạng theo từng ID/owner key.
-2. **Xác định loại candidate:** entity proxy hay collection role.
-3. **Chọn scope cấu hình:** annotation trên entity/collection hay global default.
-4. **Giữ lazy loading:** không đổi association thành EAGER chỉ để giảm query count.
-5. **Chọn batch size ban đầu:** dùng giá trị vừa phải, ví dụ 16.
-6. **Chạy với dữ liệu đại diện:** gồm nhiều owner, collection rỗng, collection nhỏ và lớn.
-7. **Đo SQL và rows:** so baseline, query count, latency, heap và DB load.
-8. **Điều chỉnh:** thử 8/16/32 hoặc giá trị phù hợp với giới hạn DB.
-9. **Kiểm tra mọi fetch path:** L2 cache, entity graph, fetch join, filter, tenant và pagination.
-10. **Ghi lại lý do:** annotation/global setting cần có rationale để tránh tăng batch size không kiểm soát trong tương lai.
+1. **Identify N+1:** SQL logs show one root query followed by many `SELECT`s of the same shape per ID/owner key.
+2. **Identify candidate kind:** entity proxy or collection role.
+3. **Choose config scope:** annotation on entity/collection or global default.
+4. **Preserve lazy loading:** do not flip associations to `EAGER` merely to cut query count.
+5. **Pick an initial batch size:** use a moderate value like 16.
+6. **Run with representative data:** include many owners, empty collections, small collections, and large ones.
+7. **Measure SQL and rows:** compare baseline, query counts, latency, heap, and DB load.
+8. **Tune:** try 8/16/32 or a value fitting DB limits.
+9. **Check all fetch paths:** L2 cache, entity graphs, fetch joins, filters, tenants, and pagination.
+10. **Document the rationale:** annotations/global settings need documented reasoning to prevent uncontrolled batch-size inflation later.
 
-## 26. Bài tập tình huống
+## 26. Scenario exercises
 
-### Bài 1 — N+1 collection
+### Exercise 1 — Collection N+1
 
-Có 40 department. Tải danh sách một lần rồi gọi `getEmployees().size()` trên mỗi department. Nếu không batch fetching, số SELECT có thể là bao nhiêu?
+There are 40 departments. Load the list once and call `getEmployees().size()` on each department. Without batch fetching, how many `SELECT`s can occur?
 
-**Đáp án:** Có thể là 41: một SELECT department và 40 SELECT collection, nếu tất cả collection ban đầu chưa initialized và không có cache/fetch optimization.
+**Answer:** Potentially 41: one department `SELECT` and 40 collection `SELECT`s, if all collections start uninitialized and there is no caching/fetch optimization.
 
-### Bài 2 — Đặt annotation ở đâu?
+### Exercise 2 — Where to place the annotation?
 
-Muốn batch các proxy `Department` được tham chiếu bởi nhiều `Employee`. Đặt `@BatchSize` ở đâu?
+You want to batch `Department` proxies referenced by many `Employee`s. Where do you place `@BatchSize`?
 
-**Đáp án:** Trên entity class `Department`, vì đây là entity type cần gom proxy.
+**Answer:** On the `Department` entity class, because that is the entity type whose proxies need batching.
 
-### Bài 3 — Batch collection
+### Exercise 3 — Batching collections
 
-Muốn gom collection `Department.employees` của nhiều department. Đặt annotation ở đâu?
+You want to batch `Department.employees` collections across multiple departments. Where do you place the annotation?
 
-**Đáp án:** Trên field/property collection `employees` hoặc cấu hình global `hibernate.default_batch_fetch_size`.
+**Answer:** On the `employees` collection field/property or configure the global `hibernate.default_batch_fetch_size`.
 
-### Bài 4 — Batch size 32
+### Exercise 4 — Batch size 32
 
-Có 10 collection đủ điều kiện và cấu hình size 32. Hibernate có bắt buộc tải 32 không?
+There are 10 eligible collections and size is configured to 32. Must Hibernate load 32?
 
-**Đáp án:** Không. Nó chỉ có tối đa 10 candidate đủ điều kiện; batch size là giới hạn, không phải số phần tử bắt buộc.
+**Answer:** No. There are at most 10 eligible candidates; batch size is a cap, not a mandatory count.
 
-### Bài 5 — JDBC batch
+### Exercise 5 — JDBC batch
 
-Ứng dụng insert 1.000 employee và muốn gom INSERT. Có nên dùng `@BatchSize`?
+An application inserts 1,000 employees and wants to batch `INSERT`s. Should it use `@BatchSize`?
 
-**Đáp án:** Không. Dùng JDBC batching qua `hibernate.jdbc.batch_size` và đánh giá ID generator/driver. `@BatchSize` phục vụ lazy read fetching.
+**Answer:** No. Use JDBC batching via `hibernate.jdbc.batch_size` and evaluate ID generators/drivers. `@BatchSize` is for lazy read fetching.
 
-### Bài 6 — Collection rất lớn
+### Exercise 6 — Huge collection
 
-Một department có 500.000 employees. `@BatchSize(size=16)` có làm mỗi lần tải chỉ lấy 16 employee không?
+One department has 500,000 employees. Does `@BatchSize(size=16)` cause each load to fetch only 16 employees?
 
-**Đáp án:** Không. Nó có thể tải collection của tối đa 16 department owner; mỗi collection vẫn có thể chứa hàng trăm nghìn employee. Dùng query phân trang/count/projection nếu cần.
+**Answer:** No. It loads collections for up to 16 department owners; each collection can still hold hundreds of thousands of employees. Use paginated/count/projection queries if needed.
 
-### Bài 7 — EntityManager đóng
+### Exercise 7 — Closed EntityManager
 
-Đã query department, đóng EntityManager rồi mới truy cập employees. Batch size có khởi tạo collection được không?
+Departments were queried, `EntityManager` was closed, and only then was `employees` accessed. Can batch size initialize the collection?
 
-**Đáp án:** Không. Lazy collection cần persistence context phù hợp; sau khi context đóng, truy cập chưa initialized thường gây `LazyInitializationException`.
+**Answer:** No. Lazy collections need an active persistence context; accessing an uninitialized one after context close typically throws `LazyInitializationException`.
 
-### Bài 8 — JOIN FETCH và batch size
+### Exercise 8 — JOIN FETCH vs. batch size
 
-Một endpoint luôn cần employees của 5 department. Có nên luôn dùng batch size thay JOIN FETCH?
+An endpoint always needs employees of 5 departments. Should batch size always be used instead of `JOIN FETCH`?
 
-**Đáp án:** Không có đáp án chung. JOIN FETCH có thể chỉ cần một query cho tập nhỏ; batch fetching giữ lazy loading và có ích khi truy cập một phần/nhiều owner. Đo SQL và xét pagination/cardinality.
+**Answer:** No universal answer. `JOIN FETCH` may take one query for a small set; batch fetching preserves lazy loading and helps with partial access / many owners. Measure SQL and consider pagination/cardinality.
 
-### Bài 9 — Global default
+### Exercise 9 — Global default
 
-Đặt `hibernate.default_batch_fetch_size=32`. Điều này có nghĩa mọi association được tải ngay khi query entity gốc không?
+Setting `hibernate.default_batch_fetch_size=32`. Does this mean every association loads immediately when querying root entities?
 
-**Đáp án:** Không. Đây là default cho batch fetching lazy; proxy/collection vẫn được khởi tạo khi ứng dụng cần, theo nhóm đủ điều kiện.
+**Answer:** No. It is a default for lazy batch fetching; proxies/collections still initialize only when the application needs them, in eligible groups.
 
-### Bài 10 — Vì sao query count không đúng công thức?
+### Exercise 10 — Why didn't query count match the formula?
 
-Có 100 collection, batch size 16 nhưng chỉ thấy 4 SELECT thay vì 7. Có thể vì sao?
+There are 100 collections with batch size 16, yet only 4 `SELECT`s appear instead of 7. Why might that happen?
 
-**Đáp án:** Một số collection có thể đã initialized, cache đáp ứng dữ liệu, số owner thực tế cần tải ít hơn 100 hoặc một số collection không được truy cập. Công thức ceil chỉ là ước lượng.
+**Answer:** Some collections might already be initialized, caches might satisfy data, fewer than 100 owners actually needed loading, or some collections were never accessed. The `ceil` formula is only an estimate.
 
-## 27. Tài liệu tham khảo chính thức
+## 27. Official references
 
-- [Hibernate ORM User Guide — Batch fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching-batch): `@BatchSize`, batch fetching entity/collection và cơ chế gom lazy fetch.
-- [Hibernate ORM Javadoc — `@BatchSize`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/annotations/BatchSize.html): vị trí annotation, thuộc tính `size` và phạm vi batch.
-- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching): lazy/eager fetching, SELECT, JOIN, subselect và N+1.
-- [Hibernate ORM User Guide — Batch processing](https://docs.hibernate.org/stable/orm/userguide/html_single/#batch): JDBC batching và các cấu hình ghi theo nhóm; phân biệt với batch fetching.
-- [Hibernate ORM Javadoc — `FetchSettings`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/cfg/FetchSettings.html): các setting liên quan fetch, gồm default batch fetch size.
-- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): fetch type, entity graph, query và persistence context ở cấp chuẩn.
-- [Jakarta Persistence 3.2 — `FetchType`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/FetchType.html): ý nghĩa LAZY và EAGER trong mapping chuẩn.
+- [Hibernate ORM User Guide — Batch fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching-batch): `@BatchSize`, entity/collection batch fetching, and lazy batch mechanisms.
+- [Hibernate ORM Javadoc — `@BatchSize`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/annotations/BatchSize.html): annotation placement, `size` attribute, and batch scope.
+- [Hibernate ORM User Guide — Fetching](https://docs.hibernate.org/stable/orm/userguide/html_single/#fetching): lazy/eager fetching, `SELECT`, `JOIN`, subselect, and N+1.
+- [Hibernate ORM User Guide — Batch processing](https://docs.hibernate.org/stable/orm/userguide/html_single/#batch): JDBC batching and write batch configurations; contrast with batch fetching.
+- [Hibernate ORM Javadoc — `FetchSettings`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/cfg/FetchSettings.html): fetch-related settings including default batch fetch size.
+- [Jakarta Persistence 3.2 Specification](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): fetch type, entity graphs, queries, and persistence contexts at the standard level.
+- [Jakarta Persistence 3.2 — `FetchType`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/FetchType.html): meaning of `LAZY` and `EAGER` in standard mappings.
 
-`@BatchSize` và `hibernate.default_batch_fetch_size` là tính năng/cấu hình Hibernate, không phải annotation chuẩn Jakarta Persistence. Hãy dùng User Guide/Javadoc của đúng Hibernate version đang triển khai và kiểm tra SQL trên DBMS/driver thực tế.
+`@BatchSize` and `hibernate.default_batch_fetch_size` are Hibernate features/settings, not standard Jakarta Persistence annotations. Consult the User Guide/Javadoc for your exact deployed Hibernate version and verify SQL on your real DBMS/driver.
 
-## Kết luận
+## Conclusion
 
-`@BatchSize` giúp Hibernate **gom nhiều lazy entity proxy hoặc collection cùng loại/role vào một lần tải**, thường bằng SELECT với nhiều khóa trong điều kiện `IN`. Đặt annotation trên entity class để batch proxy của entity đó; đặt trên collection để batch collection role tương ứng. Có thể dùng `hibernate.default_batch_fetch_size` làm giá trị mặc định toàn cục, rồi tinh chỉnh riêng các mapping có workload khác biệt.
+`@BatchSize` lets Hibernate **group multiple lazy entity proxies or collections of the same type/role into a single fetch**, typically using a `SELECT` with multiple keys in an `IN` predicate. Place the annotation on an entity class to batch proxies of that entity; place it on a collection to batch that collection role. You can use `hibernate.default_batch_fetch_size` as a global default, then fine-tune individual mappings with distinct workloads.
 
-Batch fetching giảm round trips và thường giảm đáng kể N+1 SELECT, nhưng không biến association thành EAGER, không tự thay JOIN FETCH, không giới hạn số phần tử bên trong collection và không phải JDBC batching cho INSERT/UPDATE/DELETE. Kích thước phù hợp phụ thuộc số candidate lazy, cardinality, bind parameter limits, cache, bộ nhớ và DBMS. Hãy bắt đầu với một giá trị vừa phải, đo SQL/rows/latency trên use case thật rồi điều chỉnh.
+Batch fetching cuts round-trips and often drastically reduces N+1 `SELECT`s, yet it does not make associations `EAGER`, does not automatically replace `JOIN FETCH`, does not limit element counts inside a collection, and is not JDBC batching for `INSERT`/`UPDATE`/`DELETE`. The right size depends on lazy candidate counts, cardinality, bind parameter limits, caches, memory, and your DBMS. Start with a moderate value, measure SQL/rows/latency on real use cases, and tune accordingly.

@@ -1,8 +1,8 @@
-# Tạo Query và TypedQuery qua EntityManager trong JPQL cơ bản
+# Creating Query and TypedQuery via EntityManager in Basic JPQL
 
-Trong Jakarta Persistence (JPA), khi cần tìm kiếm, lọc, sắp xếp hoặc tổng hợp dữ liệu, ta thường viết **JPQL** (*Jakarta Persistence Query Language*) và tạo đối tượng truy vấn thông qua `EntityManager`. Hai API quan trọng là `Query` và `TypedQuery<T>`. Chúng giúp tách **câu truy vấn**, **tham số**, **cách thực thi** và **kiểu kết quả Java**, thay vì phải tự xử lý mọi hàng của `ResultSet` như JDBC thuần.
+In Jakarta Persistence (JPA), when you need to search, filter, sort, or aggregate data, you typically write **JPQL** (*Jakarta Persistence Query Language*) and create a query object via `EntityManager`. Two key APIs are `Query` and `TypedQuery<T>`. They help separate the **query string**, **parameters**, **execution mechanism**, and **Java result type**, instead of manually processing every row of a `ResultSet` as in plain JDBC.
 
-Ví dụ tìm các sản phẩm đang bán và có giá từ một mức tối thiểu:
+Example of finding active products priced at or above a minimum threshold:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -18,16 +18,16 @@ query.setParameter("minPrice", new BigDecimal("100000.00"));
 List<Product> products = query.getResultList();
 ~~~
 
-Ở đây, `Product` là **entity Java**, còn `p.status` và `p.price` là **thuộc tính đã được JPA ánh xạ**. JPQL không viết trực tiếp bằng tên bảng `products` hay cột `price_amount` như SQL. JPA provider dịch truy vấn object thành SQL phù hợp với mapping và dialect của database.
+Here, `Product` is a **Java entity**, while `p.status` and `p.price` are **JPA-mapped attributes**. JPQL does not write raw table names like `products` or column names like `price_amount` as SQL does. The JPA provider translates the object query into SQL matching the mapping and database dialect.
 
-Bài học tập trung vào **cách tạo Query và TypedQuery qua EntityManager**, từ các thao tác cơ bản đến tham số hóa an toàn, kiểu dữ liệu trả về, truy vấn một/nhiều kết quả, phân trang, cấu hình truy vấn, xử lý lỗi, lifecycle và những điểm dễ nhầm với native SQL.
+This lesson focuses on **how to create Query and TypedQuery via EntityManager**, from basic operations to safe parameterization, return types, single/multiple result queries, pagination, query configuration, error handling, lifecycle, and common points of confusion with native SQL.
 
-## 1. Phân biệt JPQL, EntityManager, Query và TypedQuery
+## 1. Distinguishing JPQL, EntityManager, Query, and TypedQuery
 
-Sơ đồ tổng quan:
+Overview diagram:
 
 ~~~text
-Ứng dụng Java
+Java Application
      |
      | JPQL: SELECT p FROM Product p WHERE p.price >= :minPrice
      v
@@ -39,38 +39,38 @@ EntityManager
      |
      v
 Query object:
-     - Gắn tham số
-     - Giới hạn số kết quả
-     - Đặt flush mode, lock mode, hint
-     - Gọi getResultList()/getSingleResult()/executeUpdate()
+     - Bind parameters
+     - Limit result count
+     - Set flush mode, lock mode, hints
+     - Call getResultList()/getSingleResult()/executeUpdate()
      |
      v
 JPA Provider
      |
-     | SQL tương ứng với mapping và database dialect
+     | SQL matching mapping and database dialect
      v
-Cơ sở dữ liệu
+Database
      |
      v
-Entity, scalar, DTO hoặc số hàng được cập nhật
+Entities, scalars, DTOs, or updated row count
 ~~~
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `EntityManager` | Điểm vào quản lý persistence context và tạo truy vấn |
-| **JPQL string** | Diễn đạt truy vấn dựa trên entity và thuộc tính Java |
-| `Query` | Interface truy vấn không khai báo kiểu kết quả cụ thể ở mức generic |
-| `TypedQuery<T>` | Interface truy vấn có kiểu kết quả `T` rõ ràng |
-| `setParameter()` | Gắn giá trị vào tham số JPQL |
-| `getResultList()` | Thực thi truy vấn SELECT và nhận danh sách |
-| `getSingleResult()` | Thực thi SELECT kỳ vọng đúng một kết quả |
-| `executeUpdate()` | Thực thi bulk JPQL UPDATE/DELETE |
+| `EntityManager` | Entry point managing the persistence context and creating queries |
+| **JPQL string** | Expresses a query based on Java entities and attributes |
+| `Query` | Query interface without a specific generic result type declaration |
+| `TypedQuery<T>` | Query interface with an explicit result type `T` |
+| `setParameter()` | Binds values to JPQL parameters |
+| `getResultList()` | Executes a SELECT query and receives a list |
+| `getSingleResult()` | Executes a SELECT expecting exactly one result |
+| `executeUpdate()` | Executes bulk JPQL UPDATE/DELETE |
 
-**Ý chính:** `EntityManager.createQuery(...)` tạo một đối tượng truy vấn; việc tạo đối tượng đó **không đồng nghĩa SQL SELECT đã được gửi ngay**. Thông thường query được thực thi tại `getResultList()`, `getSingleResult()` hoặc `executeUpdate()`. Provider có thể parse/validate JPQL sớm hơn, nhưng không nên lấy thời điểm tạo Query để kết luận database đã được truy vấn.
+**Key point:** `EntityManager.createQuery(...)` creates a query object; creating that object **does not mean the SQL SELECT has already been sent**. Typically, the query is executed at `getResultList()`, `getSingleResult()`, or `executeUpdate()`. The provider may parse/validate JPQL earlier, but you should not treat Query creation time as the time the database was queried.
 
-## 2. Dữ liệu ví dụ: Product và Category
+## 2. Sample Data: Product and Category
 
-Để các ví dụ thống nhất, giả sử ứng dụng bán hàng có hai entity:
+For consistent examples, suppose a retail application has two entities:
 
 ~~~text
 Category (1) -------------------- (N) Product
@@ -85,9 +85,9 @@ Category (1) -------------------- (N) Product
                                        version
 ~~~
 
-Một sản phẩm thuộc một danh mục. Danh mục có thể chứa nhiều sản phẩm.
+A product belongs to one category. A category can contain multiple products.
 
-### 2.1. Enum trạng thái
+### 2.1. Status Enum
 
 ~~~java
 package com.example.catalog;
@@ -255,11 +255,11 @@ public class Product {
 }
 ~~~
 
-Các field được JPA ánh xạ bằng **field access** vì `@Id` nằm trên field. Ta sẽ dùng tên Java `stockQuantity` và `createdAt` trong JPQL, mặc dù tên cột SQL là `stock_quantity` và `created_at`.
+Fields are mapped by JPA using **field access** because `@Id` is on the field. We will use the Java names `stockQuantity` and `createdAt` in JPQL, even though the SQL column names are `stock_quantity` and `created_at`.
 
-### 2.4. Schema SQL tương ứng
+### 2.4. Corresponding SQL Schema
 
-DDL PostgreSQL minh họa:
+Illustrative PostgreSQL DDL:
 
 ~~~sql
 CREATE TABLE categories (
@@ -283,11 +283,11 @@ CREATE TABLE products (
 );
 ~~~
 
-Tên cột và kiểu SQL cụ thể có thể khác theo DBMS và provider. DDL được đưa ra để người học hình dung mapping; các ví dụ JPQL vẫn sử dụng **entity name** và **persistent attribute names**, không viết trực tiếp tên bảng SQL.
+Exact column names and SQL types may differ by DBMS and provider. The DDL is shown so learners can visualize the mapping; JPQL examples still use the **entity name** and **persistent attribute names**, not raw SQL table names.
 
-## 3. Tạo Query bằng `EntityManager.createQuery(String)`
+## 3. Creating a Query with `EntityManager.createQuery(String)`
 
-Đây là dạng không khai báo kiểu kết quả:
+This is the untyped result form:
 
 ~~~java
 import jakarta.persistence.EntityManager;
@@ -304,28 +304,28 @@ query.setParameter("status", ProductStatus.ACTIVE);
 List<?> results = query.getResultList();
 ~~~
 
-`Query` là một interface chung. Nó có thể được dùng cho JPQL SELECT hoặc bulk UPDATE/DELETE, cũng như một số loại query khác do EntityManager tạo.
+`Query` is a general interface. It can be used for JPQL SELECT or bulk UPDATE/DELETE, as well as several other query types created by `EntityManager`.
 
-**Điểm hạn chế:** ở mức Java generic, `Query.getResultList()` không cho compiler biết chắc từng phần tử là `Product`. Nếu muốn:
+**Limitation:** at the Java generic level, `Query.getResultList()` does not let the compiler know for certain that each element is a `Product`. If you write:
 
 ~~~java
 List<Product> products = (List<Product>) query.getResultList();
 ~~~
 
-thì ép kiểu như trên có thể dẫn tới cảnh báo unchecked cast và nguy cơ lỗi khi câu SELECT không thực sự trả về Product. Nên ưu tiên `TypedQuery<Product>` cho các câu SELECT có kiểu kết quả biết trước.
+casting like that can trigger unchecked cast warnings and risk errors when the SELECT query does not actually return `Product`. Prefer `TypedQuery<Product>` for SELECT queries with a known result type.
 
-### Khi nào Query vẫn hữu ích?
+### When Is `Query` Still Useful?
 
-- Viết **bulk UPDATE/DELETE** thông qua `executeUpdate()`.
-- Tương tác với một API cũ chỉ trả về interface `Query`.
-- Làm việc với native SQL qua `createNativeQuery(...)`.
-- Kịch bản kết quả động hoặc projection mà tầng gọi đã chủ động xử lý kiểu.
+- Writing **bulk UPDATE/DELETE** via `executeUpdate()`.
+- Interacting with legacy APIs that only return the `Query` interface.
+- Working with native SQL via `createNativeQuery(...)`.
+- Dynamic result scenarios or projections where the caller handles types explicitly.
 
-Không phải cứ muốn “mạnh hơn” mới dùng Query; đó đơn giản là API **ít thông tin kiểu hơn** so với TypedQuery.
+You do not use `Query` because it is "more powerful"; it is simply an API with **less type information** than `TypedQuery`.
 
-## 4. Tạo TypedQuery bằng `createQuery(String, Class<T>)`
+## 4. Creating a TypedQuery with `createQuery(String, Class<T>)`
 
-Đây là cách nên dùng khi SELECT trả về một loại kết quả đã biết:
+This is the preferred approach when a SELECT returns a known result type:
 
 ~~~java
 import jakarta.persistence.TypedQuery;
@@ -340,9 +340,9 @@ query.setParameter("status", ProductStatus.ACTIVE);
 List<Product> products = query.getResultList();
 ~~~
 
-Tham số thứ hai `Product.class` khai báo **kiểu kết quả mong muốn**, và compiler biết `getResultList()` trả về `List<Product>`.
+The second parameter `Product.class` declares the **expected result type**, and the compiler knows `getResultList()` returns `List<Product>`.
 
-### Khác biệt về chữ ký API
+### API Signature Difference
 
 ~~~java
 Query createQuery(String qlString);
@@ -352,23 +352,23 @@ Query createQuery(String qlString);
         Class<T> resultClass);
 ~~~
 
-Nếu JPQL thực tế chọn scalar hoặc nhiều biểu thức mà không tương thích với `resultClass`, quá trình tạo/thực thi truy vấn có thể báo lỗi. **TypedQuery không có phép màu tự chuyển mọi SELECT thành Product**: kết quả JPQL vẫn phải phù hợp với loại Java đã khai báo.
+If the JPQL actually selects a scalar or multiple expressions incompatible with `resultClass`, query creation or execution may throw an error. **`TypedQuery` does not magically convert any SELECT into `Product`**: the JPQL result must still match the declared Java type.
 
-### So sánh
+### Comparison
 
-| Tiêu chí | `Query` | `TypedQuery<Product>` |
+| Criterion | `Query` | `TypedQuery<Product>` |
 | --- | --- | --- |
-| Cách tạo | `em.createQuery(jpql)` | `em.createQuery(jpql, Product.class)` |
-| Thông tin kiểu ở compile time | Không cụ thể | Cụ thể là Product |
-| SELECT một entity Product | Dùng được | Nên ưu tiên |
-| SELECT số lượng COUNT | Cần kiểm tra kiểu kết quả | `TypedQuery<Long>` phù hợp |
-| SELECT DTO | Dùng được nhưng mất thông tin generic | `TypedQuery<ProductSummary>` |
-| JPQL UPDATE/DELETE | `executeUpdate()` | Thường dùng `Query` |
-| Lọc, phân trang, gắn tham số | Có | Có |
+| Creation | `em.createQuery(jpql)` | `em.createQuery(jpql, Product.class)` |
+| Compile-time type info | Untyped | Specific (`Product`) |
+| SELECT single `Product` entity | Usable | Preferred |
+| SELECT `COUNT` | Requires type checking | `TypedQuery<Long>` is appropriate |
+| SELECT DTO | Usable, loses generic info | `TypedQuery<ProductSummary>` |
+| JPQL UPDATE/DELETE | `executeUpdate()` | Typically uses `Query` |
+| Filtering, pagination, parameter binding | Yes | Yes |
 
-## 5. Cấu trúc một câu SELECT JPQL
+## 5. Structure of a JPQL SELECT Query
 
-Ví dụ:
+Example:
 
 ~~~java
 String jpql =
@@ -378,33 +378,33 @@ String jpql =
         "ORDER BY p.price ASC, p.id ASC";
 ~~~
 
-Giải thích:
+Explanation:
 
-| Thành phần | Ý nghĩa |
+| Component | Meaning |
 | --- | --- |
-| `SELECT p` | Chọn entity instance được đại diện bởi alias p |
-| `FROM Product p` | Tập entity Product, đặt identification variable p |
-| `WHERE p.price >= :minPrice` | Lọc theo thuộc tính price và tham số minPrice |
-| `ORDER BY p.price ASC` | Sắp xếp tăng dần theo price |
-| `p.id ASC` | Sắp xếp phụ theo id để ổn định kết quả |
+| `SELECT p` | Selects the entity instance represented by alias `p` |
+| `FROM Product p` | The `Product` entity set, declaring identification variable `p` |
+| `WHERE p.price >= :minPrice` | Filters by the `price` attribute and parameter `minPrice` |
+| `ORDER BY p.price ASC` | Sorts ascending by `price` |
+| `p.id ASC` | Secondary sort by `id` for stable ordering |
 
-JPQL là ngôn ngữ **định hướng entity**, không phải chuỗi SQL tùy ý.
+JPQL is an **entity-oriented language**, not an arbitrary SQL string.
 
-### 5.1. Sử dụng tên entity thay vì bảng
+### 5.1. Using Entity Name Instead of Table Name
 
-Đúng:
+Correct:
 
 ~~~jpql
 SELECT p FROM Product p
 ~~~
 
-Sai nếu `products` chỉ là tên bảng SQL và không có entity name như vậy:
+Incorrect if `products` is only an SQL table name and there is no such entity name:
 
 ~~~jpql
 SELECT p FROM products p
 ~~~
 
-`@Table(name = "products")` chỉ quyết định bảng vật lý. Tên entity mặc định là tên class không kèm package, trừ khi khai báo tường minh:
+`@Table(name = "products")` only determines the physical table. The default entity name is the unqualified class name, unless explicitly declared:
 
 ~~~java
 @Entity(name = "CatalogProduct")
@@ -414,33 +414,33 @@ public class Product {
 }
 ~~~
 
-Khi đó JPQL phải dùng:
+In that case, JPQL must use:
 
 ~~~jpql
 SELECT p FROM CatalogProduct p
 ~~~
 
-Không dùng tên bảng `products` hay tên class `Product` nếu entity đã được đổi tên JPA thành `CatalogProduct`.
+Do not use the table name `products` or class name `Product` if the JPA entity has been renamed to `CatalogProduct`.
 
-### 5.2. Sử dụng tên thuộc tính Java thay vì tên cột SQL
+### 5.2. Using Java Attribute Names Instead of SQL Column Names
 
-Đúng:
+Correct:
 
 ~~~jpql
 SELECT p FROM Product p WHERE p.stockQuantity > :minStock
 ~~~
 
-Sai:
+Incorrect:
 
 ~~~jpql
 SELECT p FROM Product p WHERE p.stock_quantity > :minStock
 ~~~
 
-trừ khi entity thực sự có persistent property tên `stock_quantity` (không có trong ví dụ). Tên `stock_quantity` ở DDL được ánh xạ bởi `@Column(name = "stock_quantity")`; JPQL sử dụng `stockQuantity`.
+unless the entity genuinely has a persistent property named `stock_quantity` (which it does not in the example). The name `stock_quantity` in the DDL is mapped by `@Column(name = "stock_quantity")`; JPQL uses `stockQuantity`.
 
-## 6. Named parameter: `:name` và `setParameter(String, Object)`
+## 6. Named Parameters: `:name` and `setParameter(String, Object)`
 
-**Named parameter** thường dễ đọc nhất:
+**Named parameters** are usually the most readable:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -457,17 +457,17 @@ query.setParameter("high", new BigDecimal("500000.00"));
 List<Product> products = query.getResultList();
 ~~~
 
-Những quy tắc quan trọng:
+Important rules:
 
-- Trong JPQL, khai báo parameter có dấu `:`, ví dụ `:low`.
-- Trong `setParameter`, truyền **tên không có dấu hai chấm**, ví dụ `"low"`.
-- Không đặt named parameter trong dấu nháy như một literal: `':low'` chỉ là chuỗi văn bản trong JPQL.
-- Cần gắn giá trị cho các tham số query yêu cầu trước khi thực thi.
-- Kiểu Java phải phù hợp với kiểu thuộc tính và biểu thức JPQL.
+- In JPQL, declare parameters with a colon `:`, e.g., `:low`.
+- In `setParameter`, pass **the name without the colon**, e.g., `"low"`.
+- Do not place a named parameter inside quotes as a literal: `':low'` is merely a text string in JPQL.
+- Bind values for all required query parameters before execution.
+- Java types must match the attribute types and JPQL expressions.
 
-### Vì sao không nối giá trị trực tiếp vào JPQL?
+### Why Not Concatenate Values Directly into JPQL?
 
-Không nên:
+Avoid:
 
 ~~~java
 String jpql =
@@ -475,9 +475,9 @@ String jpql =
         userInput + "'";
 ~~~
 
-Cách nối chuỗi này dễ gây lỗi cú pháp với dấu nháy, tăng nguy cơ **query injection**, khiến truy vấn khó tái sử dụng và làm log/diagnostics khó hiểu.
+This string concatenation easily causes quote syntax errors, increases the risk of **query injection**, makes queries harder to reuse, and complicates logs/diagnostics.
 
-Nên dùng:
+Use instead:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -487,11 +487,11 @@ TypedQuery<Product> query = em.createQuery(
 query.setParameter("name", userInput);
 ~~~
 
-Provider xử lý tham số như **giá trị**, không như một phần mã truy vấn. Đây là thực hành quan trọng cho truy vấn an toàn.
+The provider treats the parameter as a **value**, not as part of the query code. This is a critical practice for safe querying.
 
-## 7. Positional parameter: `?1`, `?2`
+## 7. Positional Parameters: `?1`, `?2`
 
-JPQL cũng hỗ trợ tham số vị trí:
+JPQL also supports positional parameters:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -504,7 +504,7 @@ query.setParameter(1, new BigDecimal("100000.00"));
 query.setParameter(2, ProductStatus.ACTIVE);
 ~~~
 
-Vị trí bắt đầu từ **1**, không phải 0.
+Positions start at **1**, not 0.
 
 | JPQL | Java |
 | --- | --- |
@@ -512,15 +512,15 @@ Vị trí bắt đầu từ **1**, không phải 0.
 | `?2` | `setParameter(2, value)` |
 | `:status` | `setParameter("status", value)` |
 
-Nên chọn một cách đặt tham số nhất quán trong cùng query. Named parameters thường ít lỗi hơn khi một câu truy vấn dài có nhiều điều kiện và sau này cần thêm/bớt điều kiện.
+Choose one parameter style consistently within the same query. Named parameters are generally less error-prone when a long query has many conditions and later needs conditions added or removed.
 
-### Không nhầm với dấu `?` của JDBC
+### Do Not Confuse with JDBC's `?` Placeholder
 
-PreparedStatement JDBC phổ biến dùng placeholder `?` không đánh số trong chuỗi SQL. Trong JPQL portable, positional parameters được viết theo dạng `?1`, `?2`. Một cú pháp chấp nhận bởi HQL hay SQL dialect của provider không nhất thiết là cú pháp JPQL portable.
+JDBC `PreparedStatement` commonly uses unnumbered `?` placeholders in SQL strings. In portable JPQL, positional parameters are written as `?1`, `?2`. Syntax accepted by HQL or a provider's SQL dialect is not necessarily portable JPQL syntax.
 
-## 8. Gắn tham số đúng kiểu: Enum, BigDecimal, Instant
+## 8. Binding Parameters with the Right Types: Enum, BigDecimal, Instant
 
-Trong entity Product, `status` là `ProductStatus` và dùng `@Enumerated(EnumType.STRING)`. Ta nên truyền **enum Java**, không truyền tên trạng thái dưới dạng string:
+In the `Product` entity, `status` is `ProductStatus` and uses `@Enumerated(EnumType.STRING)`. You should pass the **Java enum**, not the status name as a string:
 
 ~~~java
 TypedQuery<Product> q = em.createQuery(
@@ -530,7 +530,7 @@ TypedQuery<Product> q = em.createQuery(
 q.setParameter("status", ProductStatus.ACTIVE);
 ~~~
 
-Provider sẽ dùng mapping để biểu diễn enum ở DB.
+The provider uses the mapping to represent the enum in the DB.
 
 ### BigDecimal
 
@@ -538,7 +538,7 @@ Provider sẽ dùng mapping để biểu diễn enum ở DB.
 q.setParameter("minPrice", new BigDecimal("199000.00"));
 ~~~
 
-Giữ kiểu số tiền tương thích với field `BigDecimal` và precision/scale ở SQL. Không dùng `double` tùy tiện cho nghiệp vụ cần số thập phân chính xác.
+Keep monetary types compatible with the `BigDecimal` field and SQL precision/scale. Do not arbitrarily use `double` for business logic requiring exact decimals.
 
 ### Instant
 
@@ -554,20 +554,20 @@ recent.setParameter(
 );
 ~~~
 
-Trong các phiên bản Jakarta Persistence hiện đại, `java.time` được hỗ trợ cho nhiều kiểu ngày giờ; mapping thực tế phải phù hợp DBMS và version đang sử dụng.
+In modern Jakarta Persistence versions, `java.time` is supported for many date/time types; actual mapping must match the DBMS and version in use.
 
-### Tránh lỗi thời gian và timezone
+### Avoiding Time and Timezone Bugs
 
-- Dùng `Instant` khi dữ liệu biểu diễn một thời điểm tuyệt đối.
-- Dùng `LocalDate` cho ngày lịch không có timezone.
-- Xác định quy tắc chuyển đổi timezone ở biên API/database.
-- Không so sánh thời điểm bằng cách format thành string rồi so sánh chữ nếu không thật sự cần.
+- Use `Instant` when data represents an absolute point in time.
+- Use `LocalDate` for calendar dates without a timezone.
+- Define timezone conversion rules at the API/database boundary.
+- Do not compare timestamps by formatting them as strings unless truly necessary.
 
-Với API cũ dùng `java.util.Date` hoặc `Calendar`, JPA có các overload `setParameter(..., TemporalType)` phù hợp; cần xác định ý nghĩa DATE/TIME/TIMESTAMP của query, không suy luận từ tên biến.
+For legacy APIs using `java.util.Date` or `Calendar`, JPA has appropriate `setParameter(..., TemporalType)` overloads; determine the query's DATE/TIME/TIMESTAMP semantics explicitly rather than inferring them from variable names.
 
-## 9. Điều kiện `IN` và tham số dạng collection
+## 9. `IN` Conditions and Collection Parameters
 
-Muốn tìm một nhóm ID:
+To find a group of IDs:
 
 ~~~java
 List<Long> ids = List.of(101L, 102L, 103L);
@@ -581,17 +581,17 @@ q.setParameter("ids", ids);
 List<Product> result = q.getResultList();
 ~~~
 
-Đây là truy vấn SELECT sử dụng tham số có nhiều giá trị cho toán tử `IN`. Provider diễn dịch thành cách binding phù hợp với DBMS.
+This is a SELECT query using a multi-valued parameter for the `IN` operator. The provider translates it into a binding strategy supported by the DBMS.
 
-### Danh sách rỗng là trường hợp cần xử lý riêng
+### An Empty List Is a Special Case to Handle Separately
 
-Không nên mặc định:
+Do not assume:
 
 ~~~java
 q.setParameter("ids", List.of());
 ~~~
 
-sẽ tạo một câu SQL hợp lệ trên mọi provider. Nhiều dialect không chấp nhận `IN ()`, và hành vi biến đổi tập rỗng có thể khác nhau. Một quy tắc dễ hiểu:
+will produce valid SQL across all providers. Many dialects reject `IN ()`, and empty-set rewrite behavior can vary. A clear rule:
 
 ~~~java
 public List<Product> findProductsByIds(
@@ -609,16 +609,16 @@ public List<Product> findProductsByIds(
 }
 ~~~
 
-Với list rất lớn, một câu `IN` có thể gặp giới hạn tham số, SQL quá dài hoặc hiệu năng kém. Có thể cần chia batch, temporary table, table-valued parameter hoặc cách query khác tùy DBMS.
+With very large lists, a single `IN` clause may hit parameter limits, excessive SQL length, or poor performance. You may need batching, temporary tables, table-valued parameters, or a different query approach depending on the DBMS.
 
-## 10. Lọc `LIKE` và ký tự đại diện
+## 10. `LIKE` Filtering and Wildcards
 
-`LIKE` sử dụng các ký tự:
+`LIKE` uses wildcard characters:
 
-- `%`: khớp một chuỗi ký tự có độ dài bất kỳ.
-- `_`: khớp đúng một ký tự.
+- `%`: matches a character sequence of any length.
+- `_`: matches exactly one character.
 
-Ví dụ:
+Example:
 
 ~~~java
 TypedQuery<Product> q = em.createQuery(
@@ -630,11 +630,11 @@ TypedQuery<Product> q = em.createQuery(
 q.setParameter("pattern", "%java%");
 ~~~
 
-### Phân biệt tham số an toàn với escaping wildcard
+### Distinguishing Parameter Safety from Wildcard Escaping
 
-Tham số hóa tránh việc nhập giá trị bị diễn dịch như mã JPQL, nhưng **không tự biến ký tự `%` và `_` thành ký tự thường của LIKE**. Nếu người dùng nhập “50%”, ứng dụng có thể muốn tìm dấu phần trăm thật, không phải wildcard.
+Parameterization prevents user input from being interpreted as JPQL code, but **does not automatically turn `%` and `_` into literal `LIKE` characters**. If a user enters "50%", the application may intend to search for an actual percent sign, not a wildcard.
 
-Một cách portable theo JPQL `ESCAPE`:
+A portable approach using JPQL `ESCAPE`:
 
 ~~~java
 String escaped = userText
@@ -654,41 +654,41 @@ q.setParameter(
 );
 ~~~
 
-Đoạn minh họa dùng `java.util.Locale`. Khả năng so sánh hoa/thường, collation, Unicode và index phụ thuộc database. `LOWER(p.name)` có thể khiến index B-tree thông thường trên cột `name` không được dùng theo cách tối ưu; khi cần tìm kiếm văn bản lớn, cân nhắc index hàm, collation, full-text search hoặc công cụ chuyên dụng.
+The snippet uses `java.util.Locale`. Case sensitivity, collation, Unicode, and index usage depend on the database. `LOWER(p.name)` may prevent a standard B-tree index on `name` from being used optimally; for large text searches, consider functional indexes, collations, full-text search, or dedicated search engines.
 
-## 11. Xử lý `NULL` trong JPQL
+## 11. Handling `NULL` in JPQL
 
-Với một field nullable, cú pháp so sánh SQL/JPQL cần phân biệt null:
+For a nullable field, SQL/JPQL comparison syntax must distinguish null:
 
 ~~~jpql
 SELECT p FROM Product p WHERE p.category IS NULL
 ~~~
 
-Trường hợp này chỉ có ý nghĩa nếu mapping `category` thực sự cho phép null; entity ví dụ đang khai báo `optional=false` và `nullable=false`.
+This case only makes sense if the `category` mapping actually allows null; the sample entity declares `optional=false` and `nullable=false`.
 
-Không viết:
+Do not write:
 
 ~~~jpql
 WHERE p.category = NULL
 ~~~
 
-vì so sánh bằng toán tử `=` với NULL không có ngữ nghĩa bằng nhau thông thường của SQL ba giá trị.
+because comparing with `=` against NULL does not have ordinary equality semantics in SQL three-valued logic.
 
-### Tham số optional filter
+### Optional Filter Parameters
 
-Một cách thường thấy:
+A common pattern:
 
 ~~~jpql
 WHERE (:status IS NULL OR p.status = :status)
 ~~~
 
-có thể tiện nhưng không luôn tối ưu cho query plan, và một số provider/DBMS có khó khăn suy luận kiểu khi bind null. Nếu bộ lọc thật sự tùy chọn, cách rõ hơn là **chỉ thêm predicate khi có filter** (sử dụng Criteria API hoặc xây dựng JPQL có whitelist các mảnh cố định) rồi bind tham số có giá trị.
+can be convenient, but is not always optimal for query plans, and some providers/DBMSs struggle with type inference when binding null. If a filter is truly optional, a cleaner approach is to **add the predicate only when the filter is present** (using the Criteria API or building JPQL from whitelisted fixed fragments) and then bind the non-null parameter.
 
-**Không nối nguyên chuỗi điều kiện do user cung cấp vào JPQL.** Chỉ giá trị được lấy từ input; tên field, toán tử và cấu trúc query phải được ứng dụng kiểm soát.
+**Do not concatenate raw condition strings supplied by the user into JPQL.** Only values are taken from input; field names, operators, and query structure must be controlled by the application.
 
-## 12. Truy vấn trả nhiều kết quả: `getResultList()`
+## 12. Multi-Result Queries: `getResultList()`
 
-Đây là cách phổ biến nhất:
+This is the most common approach:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -700,33 +700,33 @@ List<Product> products = em.createQuery(
     .getResultList();
 ~~~
 
-`getResultList()` trả danh sách. Nếu không có bản ghi phù hợp, kết quả là **list rỗng**, không phải lỗi “không tìm thấy”.
+`getResultList()` returns a list. If no matching records exist, the result is an **empty list**, not a "not found" error.
 
 ~~~java
 if (products.isEmpty()) {
-    // Không có sản phẩm phù hợp.
+    // No matching products.
 }
 ~~~
 
-### Không nên ép một list thành một entity
+### Do Not Cast a List to a Single Entity
 
-Sai:
+Incorrect:
 
 ~~~java
 Product product = (Product) query.getResultList();
 ~~~
 
-`getResultList()` trả collection, không trả một instance Product đơn lẻ. Khi chỉ cần một kết quả, phải chọn đúng API hoặc giới hạn kết quả có chủ đích.
+`getResultList()` returns a collection, not a single `Product` instance. When you only need one result, choose the right API or intentionally limit the results.
 
-### Kết quả entity thường là managed
+### Entity Results Are Typically Managed
 
-Khi JPQL SELECT trả entity instances từ một persistence context đang hoạt động, các entity được nạp thường ở trạng thái **managed** trong context đó. Sửa field persistent của chúng trong transaction có thể kích hoạt dirty checking.
+When a JPQL SELECT returns entity instances from an active persistence context, loaded entities are typically **managed** in that context. Modifying their persistent fields inside a transaction can trigger dirty checking.
 
-Ngược lại, nếu SELECT trả một giá trị scalar hoặc DTO projection, kết quả **không tự trở thành managed entity**.
+Conversely, if a SELECT returns a scalar value or DTO projection, the results **do not automatically become managed entities**.
 
-## 13. Truy vấn kỳ vọng một kết quả: `getSingleResult()`
+## 13. Single-Result Queries: `getSingleResult()`
 
-Ví dụ tìm theo SKU được database bảo đảm duy nhất:
+For example, searching by an SKU guaranteed unique by the database:
 
 ~~~java
 TypedQuery<Product> q = em.createQuery(
@@ -738,15 +738,15 @@ q.setParameter("sku", sku);
 Product product = q.getSingleResult();
 ~~~
 
-API này có các trường hợp quan trọng:
+This API has important cases:
 
-| Tình huống | Kết quả |
+| Situation | Outcome |
 | --- | --- |
-| Có đúng một kết quả | Trả entity/giá trị đó |
-| Không có kết quả | `NoResultException` |
-| Có nhiều hơn một kết quả | `NonUniqueResultException` |
+| Exactly one result | Returns that entity/value |
+| No result | `NoResultException` |
+| More than one result | `NonUniqueResultException` |
 
-Ví dụ xử lý trường hợp không tồn tại:
+Example handling the non-existent case:
 
 ~~~java
 import jakarta.persistence.NoResultException;
@@ -768,11 +768,11 @@ public Optional<Product> findBySku(
 }
 ~~~
 
-**Không bắt mọi `PersistenceException` rồi trả empty:** làm vậy có thể nuốt lỗi kết nối, query sai, timeout hoặc database exception. Chỉ xử lý trường hợp “không có kết quả” khi đó đúng là một kết quả nghiệp vụ bình thường.
+**Do not catch every `PersistenceException` and return empty:** doing so can swallow connection errors, malformed queries, timeouts, or database exceptions. Only handle "no result" when that is genuinely a normal business outcome.
 
-### Khi nào dùng `setMaxResults(1)`?
+### When to Use `setMaxResults(1)`?
 
-Nếu nghiệp vụ chỉ cần **một bản ghi đầu tiên theo thứ tự**, không yêu cầu kết quả duy nhất:
+If business logic only needs **the first record in order**, without requiring uniqueness:
 
 ~~~java
 List<Product> cheapest = em.createQuery(
@@ -785,11 +785,11 @@ List<Product> cheapest = em.createQuery(
     .getResultList();
 ~~~
 
-Rồi lấy `cheapest.get(0)` nếu list không rỗng. Cách này **không phát hiện trùng**, còn `getSingleResult()` sẽ phát hiện query trả nhiều hơn một kết quả.
+Then take `cheapest.get(0)` if the list is non-empty. This approach **does not detect duplicates**, whereas `getSingleResult()` detects when a query returns more than one result.
 
-## 14. Truy vấn COUNT bằng `TypedQuery<Long>`
+## 14. COUNT Queries with `TypedQuery<Long>`
 
-Để đếm số sản phẩm đang bán:
+To count active products:
 
 ~~~java
 TypedQuery<Long> q = em.createQuery(
@@ -803,11 +803,11 @@ long count = q
     .getSingleResult();
 ~~~
 
-Theo ngữ nghĩa JPQL thông thường, `COUNT` trả `Long`, kể cả khi số lượng bằng 0. Không khai báo `TypedQuery<Integer>` chỉ vì số lượng bản ghi hiện tại còn nhỏ.
+Under standard JPQL semantics, `COUNT` returns `Long`, even when the count is 0. Do not declare `TypedQuery<Integer>` just because the current record count is small.
 
-### COUNT khác với tải entity rồi đếm
+### COUNT vs. Loading Entities to Count Them
 
-Không nên làm:
+Avoid doing:
 
 ~~~java
 int count = em.createQuery(
@@ -817,23 +817,23 @@ int count = em.createQuery(
     .size();
 ~~~
 
-khi chỉ cần số lượng. Đoạn này có thể nạp toàn bộ entity vào memory trước khi đếm. `SELECT COUNT(p)` để database thực hiện phép đếm và chỉ trả về một giá trị.
+when you only need the count. That code can load every entity into memory before counting. `SELECT COUNT(p)` lets the database perform the count and return a single value.
 
-### COUNT và JOIN
+### COUNT and JOIN
 
-Nếu query JOIN một quan hệ một–nhiều, một entity có thể xuất hiện ở nhiều hàng join. Khi cần đếm **số Product khác nhau**, cân nhắc:
+If a query joins a one-to-many relationship, an entity may appear in multiple joined rows. When you need to count **distinct Products**, consider:
 
 ~~~jpql
 SELECT COUNT(DISTINCT p.id) FROM Product p JOIN p.someCollection c
 ~~~
 
-`someCollection` chỉ là ví dụ cho một collection relationship nếu entity thực tế có thuộc tính đó. Cần chọn `COUNT`, `COUNT(DISTINCT ...)` và điều kiện join theo chính đối tượng nghiệp vụ muốn đếm.
+`someCollection` is merely an example of a collection relationship if the actual entity has such an attribute. Choose `COUNT`, `COUNT(DISTINCT ...)`, and join conditions based on the exact business object you intend to count.
 
-## 15. Truy vấn scalar và `Object[]`
+## 15. Scalar Queries and `Object[]`
 
-Không phải lúc nào ta cũng cần toàn bộ Product entity.
+You do not always need the full `Product` entity.
 
-Ví dụ chỉ lấy ID và tên:
+For example, fetching only ID and name:
 
 ~~~java
 Query query = em.createQuery(
@@ -852,13 +852,13 @@ for (Object row : rows) {
 }
 ~~~
 
-Với nhiều select expressions, mỗi dòng thường được biểu diễn thành một `Object[]` khi sử dụng dạng này.
+With multiple select expressions, each row is typically represented as an `Object[]` when using this form.
 
-**Rủi ro:** thứ tự phần tử là thứ tự trong `SELECT`. Đổi câu query từ `p.id, p.name` thành `p.name, p.id` sẽ khiến code cast sai nếu không sửa theo.
+**Risk:** element order matches the order in `SELECT`. Changing the query from `p.id, p.name` to `p.name, p.id` will cause casting errors if the Java code is not updated accordingly.
 
-### Dùng TypedQuery với Object[]
+### Using TypedQuery with `Object[]`
 
-Có thể diễn đạt kiểu rõ hơn:
+You can express the type more clearly:
 
 ~~~java
 TypedQuery<Object[]> query = em.createQuery(
@@ -869,11 +869,11 @@ TypedQuery<Object[]> query = em.createQuery(
 List<Object[]> rows = query.getResultList();
 ~~~
 
-Dù loại collection đã được khai báo, từng vị trí bên trong mảng vẫn cần cast đúng kiểu. Khi có nhiều projection fields và code được sử dụng lâu dài, **constructor expression trả DTO** thường dễ bảo trì hơn.
+Even though the collection type is declared, each index inside the array still requires casting to the proper type. When there are multiple projected fields and the code is maintained long-term, a **constructor expression returning a DTO** is generally easier to maintain.
 
-## 16. TypedQuery trả DTO bằng constructor expression
+## 16. TypedQuery Returning a DTO via Constructor Expression
 
-Giả sử API chỉ cần ID, tên và giá; ta định nghĩa DTO:
+Suppose an API only needs ID, name, and price; define a DTO:
 
 ~~~java
 package com.example.catalog.dto;
@@ -923,26 +923,26 @@ List<ProductSummary> products = query
     .getResultList();
 ~~~
 
-### Điều kiện của constructor expression
+### Constructor Expression Requirements
 
-- Sử dụng tên class đầy đủ gồm package trong JPQL.
-- Class phải có constructor phù hợp về **số lượng, thứ tự và kiểu tham số**.
-- Constructor cần có mức truy cập phù hợp để provider tạo instance.
-- Kết quả là các **DTO object**, không phải managed Product entity.
-- Sửa field trong DTO không khiến JPA dirty checking cập nhật Product.
+- Use the fully qualified class name including package in JPQL.
+- The class must have a constructor matching the **count, order, and types of parameters**.
+- The constructor must have appropriate visibility so the provider can instantiate it.
+- Results are **DTO objects**, not managed `Product` entities.
+- Modifying fields in the DTO does not cause JPA dirty checking to update `Product`.
 
-Đây là lựa chọn tốt khi API chỉ đọc một số field, tránh nạp entity graph không cần thiết và giúp giảm nguy cơ lazy loading/N+1 ở tầng serialization.
+This is a good option when an API only reads a subset of fields, avoiding unnecessary entity graph loading and reducing the risk of lazy loading/N+1 issues at the serialization layer.
 
-## 17. Truy vấn với JOIN quan hệ entity
+## 17. Querying with Entity Relationship JOINs
 
-`Product` có thuộc tính:
+`Product` has the attribute:
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
 private Category category;
 ~~~
 
-Nếu cần các sản phẩm thuộc một category có code `BOOK`:
+If you need products belonging to a category with code `BOOK`:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -957,26 +957,26 @@ List<Product> books = query
     .getResultList();
 ~~~
 
-`p.category` là **đường dẫn quan hệ trong Java**, không phải tên FK `category_id`.
+`p.category` is the **Java relationship path**, not the FK name `category_id`.
 
-### Navigation và JOIN
+### Navigation and JOIN
 
-| Cách viết | Ý nghĩa |
+| Syntax | Meaning |
 | --- | --- |
-| `p.category` | Thuộc tính quan hệ Product → Category |
-| `JOIN p.category c` | Join qua quan hệ và đặt alias c |
-| `c.code` | Thuộc tính Java của Category |
-| `p.category.id` | Điều hướng tới identity của Category, khi phù hợp |
+| `p.category` | Relationship attribute `Product` -> `Category` |
+| `JOIN p.category c` | Joins across the relationship and sets alias `c` |
+| `c.code` | Java attribute of `Category` |
+| `p.category.id` | Navigates to the identity of `Category`, when appropriate |
 
-### Phân biệt `JOIN` và `JOIN FETCH`
+### Distinguishing `JOIN` and `JOIN FETCH`
 
-Query thường:
+A regular query:
 
 ~~~jpql
 SELECT p FROM Product p JOIN p.category c
 ~~~
 
-không nhất thiết nạp sẵn category như một entity đã initialized trong mọi tình huống.
+does not necessarily preload `category` as an initialized entity in every situation.
 
 Fetch join:
 
@@ -990,41 +990,41 @@ List<Product> products = em.createQuery(
     .getResultList();
 ~~~
 
-`JOIN FETCH` hướng provider nạp association cùng lúc như một phần fetch plan, giúp tránh N+1 trong những tình huống phù hợp.
+`JOIN FETCH` instructs the provider to load the association together as part of the fetch plan, helping avoid N+1 in suitable scenarios.
 
-**Lưu ý:** việc JOIN FETCH collection-valued cùng pagination có thể tạo kết quả không như mong muốn hoặc khiến provider phân trang trong bộ nhớ; số row SQL có thể lớn hơn số root entities. Với to-one như `Product.category`, tính toán thường đơn giản hơn, nhưng vẫn phải xem query plan thực tế.
+**Note:** combining `JOIN FETCH` on a collection-valued association with pagination can produce unexpected results or force the provider to paginate in memory; the SQL row count can exceed the number of root entities. With to-one associations like `Product.category`, calculations are usually simpler, though you should still inspect the actual query plan.
 
-## 18. `DISTINCT` và kết quả entity bị lặp do JOIN
+## 18. `DISTINCT` and Duplicate Entity Results from JOINs
 
-Với quan hệ một–nhiều hoặc nhiều–nhiều, JOIN có thể tạo nhiều hàng SQL tương ứng một entity root. Ví dụ giả sử Product có collection `tags`:
+With one-to-many or many-to-many relationships, a `JOIN` can produce multiple SQL rows for a single root entity. For example, suppose `Product` has a `tags` collection:
 
 ~~~jpql
 SELECT p FROM Product p JOIN p.tags t
 WHERE t.name = :tag
 ~~~
 
-Nếu một truy vấn join qua nhiều collection, kết quả có thể chứa nhiều hàng SQL cùng đại diện một Product. Khi cần tập entity không trùng, có thể dùng:
+If a query joins across collections, the results may contain multiple SQL rows representing the same `Product`. When you need a deduplicated set of entities, you can use:
 
 ~~~jpql
 SELECT DISTINCT p FROM Product p JOIN p.tags t
 WHERE t.name = :tag
 ~~~
 
-`DISTINCT` là ngữ nghĩa JPQL cho kết quả; cách provider đẩy DISTINCT xuống SQL hoặc khử trùng tại tầng ORM có thể khác theo phiên bản/cấu hình. Không dùng DISTINCT chỉ để che một JOIN sai mô hình hoặc để sửa một query count không có tiêu chí đếm rõ.
+`DISTINCT` defines JPQL semantics for the result; how the provider pushes `DISTINCT` down to SQL or deduplicates at the ORM layer may vary by version and configuration. Do not use `DISTINCT` merely to mask a mis-modeled `JOIN` or to patch a count query lacking clear counting criteria.
 
-### Vấn đề với pagination
+### Pagination Issue
 
-Khi root entity được nhân bản bởi JOIN collection, phân trang bằng `setFirstResult`/`setMaxResults` có thể gây thiếu/khó đoán số entity trên trang, đặc biệt với fetch join. Một mẫu phổ biến là:
+When root entities are duplicated by a collection `JOIN`, pagination via `setFirstResult`/`setMaxResults` can yield missing or unpredictable entities per page, especially with fetch joins. A common pattern is:
 
-1. Truy vấn page **ID của root** theo điều kiện và thứ tự ổn định.
-2. Truy vấn nạp root entities cho danh sách ID đó bằng fetch plan thích hợp.
-3. Sắp xếp kết quả theo thứ tự ID đã lấy ở bước đầu nếu query thứ hai không bảo đảm thứ tự tương đương.
+1. Query a page of **root IDs** using the filter conditions and stable ordering.
+2. Query to load root entities for that list of IDs using the appropriate fetch plan.
+3. Re-sort results according to the ID order obtained in the first step if the second query does not guarantee the same order.
 
-Đây là một quyết định thiết kế truy vấn quan trọng, không phải lỗi của `TypedQuery`.
+This is a query design decision, not a bug in `TypedQuery`.
 
-## 19. Sắp xếp kết quả bằng `ORDER BY`
+## 19. Sorting Results with `ORDER BY`
 
-Ví dụ:
+Example:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1034,25 +1034,25 @@ TypedQuery<Product> query = em.createQuery(
 );
 ~~~
 
-Không có `ORDER BY`, database **không bảo đảm thứ tự hàng**. Ngay cả khi lần chạy đầu cho ID tăng dần, dữ liệu lớn, index, query plan hoặc concurrency có thể khiến thứ tự thay đổi.
+Without `ORDER BY`, the database **does not guarantee row order**. Even if the first run returns ascending IDs, larger datasets, indexes, query plans, or concurrency can change the order.
 
-### Dynamic sort phải dùng whitelist
+### Dynamic Sorting Must Use a Whitelist
 
-Không thể binding tên cột:
+You cannot bind a column name:
 
 ~~~jpql
 ORDER BY p.:sortField
 ~~~
 
-vì parameter dùng cho **giá trị**, không phải identifier hoặc cấu trúc query.
+because parameters are for **values**, not identifiers or query structure.
 
-Không nên:
+Avoid:
 
 ~~~java
 String jpql = "SELECT p FROM Product p ORDER BY p." + userInput;
 ~~~
 
-Cách tốt hơn:
+A better approach:
 
 ~~~java
 String orderExpression = switch (sortBy) {
@@ -1070,14 +1070,14 @@ TypedQuery<Product> query =
         em.createQuery(jpql, Product.class);
 ~~~
 
-Đoạn trên dùng switch expression của Java hiện đại; có thể viết tương đương bằng `if/else` nếu dự án dùng Java cũ. Quan trọng nhất là **chỉ ghép các mảnh JPQL do ứng dụng định nghĩa sẵn**, không ghép chuỗi tùy ý do người dùng cung cấp.
+The snippet uses a modern Java switch expression; you can write an equivalent `if/else` if your project uses an older Java version. Most importantly, **only concatenate JPQL fragments predefined by the application**, never arbitrary strings provided by users.
 
-## 20. Phân trang với `setFirstResult()` và `setMaxResults()`
+## 20. Pagination with `setFirstResult()` and `setMaxResults()`
 
-`TypedQuery` thừa hưởng các phương thức cấu hình pagination của Query:
+`TypedQuery` inherits pagination configuration methods from `Query`:
 
 ~~~java
-int page = 2;   // Trang 2 nếu đếm từ 0.
+int page = 2;   // Page 2 if 0-based.
 int size = 20;
 
 List<Product> results = em.createQuery(
@@ -1091,17 +1091,17 @@ List<Product> results = em.createQuery(
     .getResultList();
 ~~~
 
-| API | Ý nghĩa |
+| API | Meaning |
 | --- | --- |
-| `setFirstResult(0)` | Bắt đầu từ kết quả đầu tiên |
-| `setFirstResult(40)` | Bỏ qua 40 kết quả trước đó |
-| `setMaxResults(20)` | Lấy tối đa 20 kết quả |
+| `setFirstResult(0)` | Starts from the first result |
+| `setFirstResult(40)` | Skips the first 40 results |
+| `setMaxResults(20)` | Retrieves at most 20 results |
 
-Phần lớn provider/DBMS biểu diễn pagination bằng `LIMIT/OFFSET` hoặc cú pháp tương đương. Cú pháp SQL thật phụ thuộc dialect.
+Most providers/DBMSs translate pagination into `LIMIT/OFFSET` or equivalent syntax. Exact SQL syntax depends on the dialect.
 
-### Tránh lỗi overflow và tham số âm
+### Avoiding Overflow and Negative Parameters
 
-Với API nhận `page` và `size`, nên kiểm tra:
+For APIs accepting `page` and `size`, validate them:
 
 ~~~java
 if (page < 0 || size <= 0 || size > 200) {
@@ -1117,17 +1117,17 @@ query.setFirstResult((int) offset);
 query.setMaxResults(size);
 ~~~
 
-`setFirstResult` và `setMaxResults` dùng `int`; đừng nhân hai số `int` quá lớn rồi để overflow.
+`setFirstResult` and `setMaxResults` take `int`; do not multiply two large `int` values and let them overflow.
 
-### Pagination cần thứ tự ổn định
+### Pagination Requires Stable Ordering
 
-Nếu chỉ `ORDER BY p.createdAt DESC` và có nhiều sản phẩm cùng `createdAt`, các trang có thể trùng hoặc bỏ sót khi DB chọn thứ tự khác giữa những lần chạy. Thêm tie-breaker duy nhất, ví dụ `p.id DESC`.
+If you only write `ORDER BY p.createdAt DESC` and multiple products share the same `createdAt`, pages may overlap or skip items when the DB chooses a different order across runs. Add a unique tie-breaker, such as `p.id DESC`.
 
-Ngay cả khi order ổn định, **offset pagination không cho một snapshot nhất quán qua nhiều request** khi dữ liệu mới được INSERT/DELETE giữa các lần tải trang. Nếu cần hành vi tốt cho danh sách biến động nhanh, cân nhắc keyset pagination và một chính sách nhất quán phù hợp.
+Even with stable ordering, **offset pagination does not provide a consistent snapshot across multiple requests** when new data is inserted or deleted between page loads. If you need strong behavior for rapidly changing lists, consider keyset pagination and an appropriate consistency policy.
 
-## 21. Keyset pagination: khi OFFSET lớn trở nên tốn kém
+## 21. Keyset Pagination: When Large OFFSET Becomes Costly
 
-Với danh sách sắp xếp theo ID tăng:
+For a list sorted by ascending ID:
 
 ~~~jpql
 SELECT p FROM Product p
@@ -1135,7 +1135,7 @@ WHERE p.id > :lastSeenId
 ORDER BY p.id ASC
 ~~~
 
-Và:
+And:
 
 ~~~java
 List<Product> nextPage = em.createQuery(
@@ -1147,15 +1147,15 @@ List<Product> nextPage = em.createQuery(
     .getResultList();
 ~~~
 
-Thay vì bỏ qua hàng triệu row bằng OFFSET, ứng dụng dùng key của item cuối trang trước để tìm trang kế tiếp. Điều này thường hiệu quả hơn khi có index phù hợp.
+Instead of skipping millions of rows with `OFFSET`, the application uses the key of the last item from the previous page to locate the next page. This is often more efficient when backed by a suitable index.
 
-Nếu sắp xếp theo nhiều field:
+When sorting by multiple fields:
 
 ~~~jpql
 ORDER BY p.price ASC, p.id ASC
 ~~~
 
-thì cursor cần đủ cả hai thành phần:
+the cursor must include both components:
 
 ~~~jpql
 WHERE (p.price > :lastPrice)
@@ -1163,11 +1163,11 @@ WHERE (p.price > :lastPrice)
 ORDER BY p.price ASC, p.id ASC
 ~~~
 
-Cần xử lý giá trị null, sự thay đổi giá giữa trang, filter và quyền truy cập theo yêu cầu. `TypedQuery` vẫn là công cụ tạo và thực thi câu JPQL ấy; kỹ thuật pagination là một thiết kế **ở cấp query/ứng dụng**.
+You must handle null values, price changes between pages, filters, and access control as required. `TypedQuery` remains the tool for creating and executing that JPQL; the pagination technique is a design at the **query/application level**.
 
-## 22. Named query: khai báo JPQL có tên trên entity
+## 22. Named Queries: Declaring Named JPQL on an Entity
 
-Khi câu JPQL được tái sử dụng nhiều nơi, có thể đặt nó dưới dạng **named query**:
+When a JPQL query is reused in multiple places, you can declare it as a **named query**:
 
 ~~~java
 @Entity
@@ -1181,9 +1181,9 @@ public class Product {
 }
 ~~~
 
-Ở đây, cần import `jakarta.persistence.NamedQuery` và các annotation khác của entity.
+Here, you need to import `jakarta.persistence.NamedQuery` and the entity's other annotations.
 
-Tạo query bằng tên:
+Create the query by name:
 
 ~~~java
 TypedQuery<Product> query = em.createNamedQuery(
@@ -1196,24 +1196,24 @@ List<Product> products = query
     .getResultList();
 ~~~
 
-**Phân biệt:**
+**Distinction:**
 
-- `createQuery(jpql, Product.class)` nhận **chuỗi JPQL**.
-- `createNamedQuery("Product.findActive", Product.class)` nhận **tên của truy vấn đã khai báo**.
+- `createQuery(jpql, Product.class)` accepts a **JPQL string**.
+- `createNamedQuery("Product.findActive", Product.class)` accepts the **name of a declared query**.
 
-Không truyền cả chuỗi `SELECT ...` vào `createNamedQuery`, trừ khi một named query được đặt tên nguyên văn kỳ lạ như vậy (không phải thực hành tốt).
+Do not pass an entire `SELECT ...` string into `createNamedQuery`, unless a named query were strangely given that literal name (which is not good practice).
 
-### Lợi ích của named query
+### Benefits of Named Queries
 
-- Tập trung các truy vấn được tái sử dụng.
-- Có thể được provider parse/validate sớm trong lifecycle.
-- Dễ gắn với tên nghiệp vụ và truy tìm nơi sử dụng.
+- Centralizes reused queries.
+- Can be parsed/validated earlier in the lifecycle by the provider.
+- Easy to associate with business names and trace usages.
 
-Tuy nhiên, named query không tự làm query nhanh hơn mọi dynamic JPQL và không thay thế index, query plan hay kiểm thử.
+However, named queries do not automatically run faster than every dynamic JPQL query, nor do they replace indexes, query plans, or testing.
 
-## 23. Query parameters và metadata
+## 23. Query Parameters and Metadata
 
-JPA cung cấp interface `Parameter<T>` để mô tả tham số của query. Có thể kiểm tra danh sách parameter:
+JPA provides the `Parameter<T>` interface to describe query parameters. You can inspect the parameter list:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1226,22 +1226,22 @@ for (Parameter<?> parameter : query.getParameters()) {
 }
 ~~~
 
-Đoạn minh họa dùng `jakarta.persistence.Parameter`. Các API như `getParameter(...)`, `isBound(...)` và `getParameterValue(...)` có thể hữu ích khi xây dựng tầng tiện ích/truy vấn động và khi debug binding.
+The snippet uses `jakarta.persistence.Parameter`. APIs like `getParameter(...)`, `isBound(...)`, and `getParameterValue(...)` can be helpful when building dynamic query utilities and debugging parameter binding.
 
-### Không lạm dụng introspection để thay kiểm soát input
+### Do Not Abuse Introspection to Replace Input Validation
 
-Biết query có parameter nào không có nghĩa mọi giá trị user input đều an toàn về mặt nghiệp vụ. Vẫn phải:
+Knowing which parameters a query has does not mean every user input value is safe from a business perspective. You must still:
 
-- Validate giá, số lượng, ID và phạm vi quyền truy cập.
-- Giới hạn danh sách IN và pagination.
-- Chỉ dùng tên field/ORDER BY từ whitelist.
-- Tránh log dữ liệu nhạy cảm khi debug bind values.
+- Validate prices, quantities, IDs, and access scopes.
+- Limit `IN` lists and pagination sizes.
+- Only use field/ORDER BY names from a whitelist.
+- Avoid logging sensitive data when debugging bound values.
 
-Tham số hóa giải quyết **cách truyền giá trị**, không tự giải quyết authorization, multi-tenancy hay data leakage.
+Parameterization solves **how values are passed**, not authorization, multi-tenancy, or data leakage.
 
-## 24. Cấu hình timeout và query hints
+## 24. Configuring Timeouts and Query Hints
 
-`Query` và `TypedQuery` có thể dùng `setHint()`:
+`Query` and `TypedQuery` can use `setHint()`:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1253,9 +1253,9 @@ query.setParameter("status", ProductStatus.ACTIVE);
 query.setHint("jakarta.persistence.query.timeout", 3000);
 ~~~
 
-Giá trị timeout hint ở đây được biểu diễn theo **milli giây** theo quy ước Jakarta Persistence. Tuy nhiên, **không được cam kết mọi DBMS/provider thực hiện ngắt truy vấn chính xác sau 3 giây**: driver, locking, network, DB statement timeout và transaction manager cũng ảnh hưởng.
+The timeout hint value here is expressed in **milliseconds** per Jakarta Persistence convention. However, **not every DBMS/provider guarantees interrupting the query after exactly 3 seconds**: drivers, locking, network, DB statement timeouts, and the transaction manager also affect behavior.
 
-Ngoài hint chuẩn, provider có thể có các hint riêng về:
+Beyond standard hints, providers may have vendor-specific hints for:
 
 - Fetch size.
 - Read-only behavior.
@@ -1263,15 +1263,15 @@ Ngoài hint chuẩn, provider có thể có các hint riêng về:
 - Execution plan.
 - Timeout/lock timeout.
 
-Với Hibernate hoặc EclipseLink, tên hint và ý nghĩa có thể khác. Nếu mã cần portable giữa các provider, chỉ nên phụ thuộc vào khả năng được đặc tả bảo đảm và có phương án xử lý khi hint bị bỏ qua.
+Between Hibernate and EclipseLink, hint names and semantics may differ. If code needs to be portable across providers, rely only on specification-guaranteed behavior and have a fallback if a hint is ignored.
 
-### Hints không thay được index
+### Hints Cannot Replace Indexes
 
-Đặt timeout dài hơn không làm một full table scan trở nên hiệu quả. Nếu truy vấn chậm, xem execution plan, index, số hàng, JOIN, phân trang và lượng dữ liệu đang trả về trước.
+Setting a longer timeout will not make a full table scan efficient. If a query is slow, check the execution plan, indexes, row counts, JOINs, pagination, and returned data volume first.
 
-## 25. Flush mode ở cấp EntityManager và Query
+## 25. Flush Mode at EntityManager and Query Levels
 
-JPQL SELECT có thể được thực hiện khi persistence context đang chứa những entity đã sửa nhưng chưa flush.
+A JPQL SELECT may execute while the persistence context holds modified entities that have not yet been flushed.
 
 ~~~java
 Product product = em.find(Product.class, 101L);
@@ -1286,19 +1286,19 @@ List<Product> expensive = em.createQuery(
 
 ### `FlushModeType.AUTO`
 
-Với `AUTO`, provider phải bảo đảm những thay đổi pending có thể ảnh hưởng kết quả query được **phản ánh trong kết quả** theo quy tắc của đặc tả. Provider thường flush trước query có liên quan hoặc có cơ chế khác tương đương.
+With `AUTO`, the provider must ensure pending changes that could affect the query result are **reflected in the result** according to specification rules. Providers typically flush before relevant queries or use an equivalent mechanism.
 
 ### `FlushModeType.COMMIT`
 
-Với `COMMIT`, việc đồng bộ có thể được trì hoãn tới commit; tác động của những thay đổi pending đến kết quả query trước commit không được định nghĩa giống AUTO.
+With `COMMIT`, synchronization may be deferred until commit; the effect of pending changes on query results prior to commit is not defined the same way as `AUTO`.
 
-Có thể cấu hình:
+It can be configured:
 
 ~~~java
 em.setFlushMode(FlushModeType.AUTO);
 ~~~
 
-hoặc trên một query:
+or on a single query:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1308,15 +1308,15 @@ TypedQuery<Product> query = em.createQuery(
 query.setFlushMode(FlushModeType.COMMIT);
 ~~~
 
-**Flush mode không phải transaction isolation.** `AUTO/COMMIT` mô tả tương tác giữa persistence context và query của chính ứng dụng; khả năng một transaction khác nhìn được write chưa commit là do database isolation.
+**Flush mode is not transaction isolation.** `AUTO/COMMIT` describes the interaction between the persistence context and the application's own queries; whether another transaction can see uncommitted writes depends on database isolation.
 
-### Đừng dùng query chỉ để “ép flush” không rõ lý do
+### Do Not Use a Query Just to "Force a Flush" Unnecessarily
 
-Nếu nghiệp vụ thực sự cần xác định ràng buộc DB đã được kiểm tra hoặc thứ tự SQL đã hoàn thành trong transaction, nên gọi `em.flush()` rõ ràng ở điểm phù hợp thay vì dựa vào một SELECT vô tình kích hoạt flush. Nhưng flush **không phải commit**, và một số constraint có thể còn được kiểm tra khi transaction kết thúc.
+If business logic genuinely needs to verify that DB constraints have been checked or SQL ordering has completed within a transaction, call `em.flush()` explicitly at the appropriate point rather than relying on a SELECT accidentally triggering a flush. Remember that flush **is not commit**, and some constraints may still be checked at transaction end.
 
-## 26. Query lock mode: đọc để cập nhật
+## 26. Query Lock Mode: Reading for Update
 
-Một truy vấn trả về entity có thể yêu cầu lock:
+A query returning entities can request a lock:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1330,26 +1330,26 @@ query.setLockMode(LockModeType.PESSIMISTIC_WRITE);
 Product product = query.getSingleResult();
 ~~~
 
-Đoạn dùng `jakarta.persistence.LockModeType` và cần transaction phù hợp. Provider ánh xạ khóa theo DBMS, có thể sử dụng cú pháp tương tự `SELECT ... FOR UPDATE` khi được hỗ trợ.
+This snippet uses `jakarta.persistence.LockModeType` and requires an active transaction. The provider maps the lock to the DBMS, possibly using syntax similar to `SELECT ... FOR UPDATE` where supported.
 
-### Khi nào cần lock?
+### When Is Locking Needed?
 
-- Một transaction cần đọc rồi sửa một entity trong điều kiện có cạnh tranh cao.
-- Muốn ngăn/xử lý những cập nhật đồng thời theo giao thức khóa nhất quán.
-- Nghiệp vụ có invariant mà optimistic locking đơn thuần chưa đáp ứng.
+- A transaction needs to read and then update an entity under high contention.
+- You want to prevent/handle concurrent updates using a consistent locking protocol.
+- Business logic has invariants that optimistic locking alone does not satisfy.
 
-### Cần phân biệt
+### Distinctions to Keep in Mind
 
-- `PESSIMISTIC_WRITE` có thể gây chờ lock, timeout và deadlock.
-- `OPTIMISTIC` có thể kiểm tra version ở thời điểm thích hợp; không giữ row lock dài theo cùng cách.
-- Lock mode áp dụng chủ yếu cho truy vấn **entity**; không thể coi `SELECT COUNT(...)` hay DTO constructor query là một cách portable để khóa tất cả hàng trong tập kết quả.
-- Khóa một hàng không tự khóa mọi row có thể xuất hiện mới do transaction khác.
+- `PESSIMISTIC_WRITE` can cause lock waits, timeouts, and deadlocks.
+- `OPTIMISTIC` checks versions at the appropriate point; it does not hold long row locks in the same way.
+- Lock modes apply primarily to **entity** queries; you cannot treat `SELECT COUNT(...)` or DTO constructor queries as a portable way to lock all rows in a result set.
+- Locking existing rows does not automatically lock new rows that another transaction might insert.
 
-Không dùng pessimistic lock trên mọi truy vấn chỉ vì muốn “đọc dữ liệu chắc chắn mới nhất”; freshness của dữ liệu còn liên quan isolation/snapshot và cache.
+Do not apply pessimistic locking to every query just to "make sure you read the latest data"; data freshness also relates to isolation/snapshots and caching.
 
-## 27. Cách dùng Query cho JPQL UPDATE
+## 27. Using `Query` for JPQL UPDATE
 
-JPA cho phép bulk update bằng JPQL:
+JPA allows bulk updates using JPQL:
 
 ~~~java
 int affected = em.createQuery(
@@ -1361,24 +1361,24 @@ int affected = em.createQuery(
     .executeUpdate();
 ~~~
 
-Kết quả `affected` là số entity/hàng được báo cáo chịu tác động theo ngữ nghĩa query/provider. **Không có entity Product managed được trả về** như trong SELECT.
+The result `affected` is the number of entities/rows reported as affected per query/provider semantics. **No managed `Product` entities are returned** as in a SELECT.
 
-Những điểm cần ghi nhớ:
+Points to remember:
 
-1. Bulk UPDATE phải được thực hiện trong **transaction** phù hợp.
-2. Nó trực tiếp tác động dữ liệu ở DB, **không chạy dirty checking từng entity managed**.
-3. Các managed Product đã nạp trước đó có thể bị stale sau bulk update.
-4. Bulk UPDATE thông thường **không tự làm version check/increment cho từng entity** như khi sửa entity managed có `@Version`.
-5. Lifecycle callbacks như `@PreUpdate` không được gọi trên từng hàng theo cùng cách entity-state update.
-6. Những quan hệ và cascade có ngữ nghĩa riêng; không suy luận từ bulk query rằng provider sẽ xử lý toàn bộ object graph như gọi `em.remove(entity)` từng cái.
+1. Bulk UPDATE must run inside an appropriate **transaction**.
+2. It directly modifies data in the DB, **without running dirty checking on individual managed entities**.
+3. Previously loaded managed `Product` instances may become stale after a bulk update.
+4. Standard bulk UPDATE **does not automatically perform per-entity version checking/incrementing** like modifying a managed entity with `@Version`.
+5. Lifecycle callbacks such as `@PreUpdate` are not invoked per row in the same way as entity-state updates.
+6. Relationships and cascades have their own semantics; do not infer from a bulk query that the provider will process the entire object graph as if calling `em.remove(entity)` one by one.
 
-### Khi nào dùng bulk UPDATE?
+### When to Use Bulk UPDATE?
 
-Khi cần cập nhật số lượng lớn hàng theo một điều kiện rõ ràng, và ứng dụng chấp nhận tự quản lý vấn đề context stale, version, audit và business events. Nếu chỉ cần sửa một Product managed, phương thức nghiệp vụ và dirty checking thường dễ hiểu, an toàn hơn.
+When you need to update a large number of rows matching a clear condition, and the application accepts managing stale context, versioning, auditing, and business events itself. If you only need to update a single managed `Product`, domain methods and dirty checking are usually clearer and safer.
 
-## 28. Query cho JPQL DELETE
+## 28. Query for JPQL DELETE
 
-Ví dụ xóa các sản phẩm ở trạng thái DRAFT đã tạo trước mốc thời gian:
+Example deleting `DRAFT` products created before a cutoff time:
 
 ~~~java
 int deleted = em.createQuery(
@@ -1392,18 +1392,18 @@ int deleted = em.createQuery(
     .executeUpdate();
 ~~~
 
-**Cần đặc biệt cẩn thận với FK:** bulk DELETE không tương đương việc xóa từng entity thông qua cascade remove/orphan removal do JPA quản lý. Nếu bảng khác tham chiếu Product và DB không có chính sách xóa phù hợp, SQL sẽ bị chặn.
+**Be especially careful with FKs:** bulk DELETE is not equivalent to deleting individual entities through JPA-managed cascade remove/orphan removal. If another table references `Product` and the DB lacks an appropriate delete policy, the SQL will be rejected.
 
-### Không dùng `getResultList()` cho UPDATE/DELETE
+### Do Not Use `getResultList()` for UPDATE/DELETE
 
-Sai:
+Incorrect:
 
 ~~~java
 em.createQuery("UPDATE Product p SET p.status = :status")
     .getResultList();
 ~~~
 
-Đúng về loại operation:
+Correct for operation type:
 
 ~~~java
 int count = em.createQuery(
@@ -1412,11 +1412,11 @@ int count = em.createQuery(
     .executeUpdate();
 ~~~
 
-`executeUpdate()` yêu cầu transaction thích hợp; gọi ngoài transaction có thể gặp `TransactionRequiredException`. Không nhầm `executeUpdate()` với cách lấy danh sách entity.
+`executeUpdate()` requires an appropriate transaction; calling it outside a transaction may throw `TransactionRequiredException`. Do not confuse `executeUpdate()` with fetching a list of entities.
 
-## 29. Bulk query và persistence context stale
+## 29. Bulk Queries and Stale Persistence Contexts
 
-Giả sử:
+Suppose:
 
 ~~~java
 Product product = em.find(Product.class, 101L);
@@ -1430,12 +1430,12 @@ em.createQuery(
     .executeUpdate();
 ~~~
 
-Sau khi bulk SQL đã chạy, `product.getStatus()` **có thể vẫn bằng `oldStatus`**. Điều này không có nghĩa database chưa cập nhật; managed object đang giữ state trước bulk.
+After the bulk SQL runs, `product.getStatus()` **may still equal `oldStatus`**. This does not mean the database was not updated; the managed object still holds the pre-bulk state.
 
-Một quy trình có chủ đích:
+An intentional workflow:
 
 ~~~java
-em.flush(); // Đồng bộ pending managed changes trước bulk.
+em.flush(); // Synchronize pending managed changes before bulk.
 
 int count = em.createQuery(
         "UPDATE Product p SET p.status = :newStatus " +
@@ -1444,14 +1444,14 @@ int count = em.createQuery(
     .setParameter("oldStatus", ProductStatus.DRAFT)
     .executeUpdate();
 
-em.clear(); // Detach các managed entities có thể stale.
+em.clear(); // Detach potentially stale managed entities.
 ~~~
 
-**Không áp dụng mẫu này máy móc:** `clear()` detach mọi entity đang managed, nên code còn giữ reference cũ không thể tiếp tục sửa và mong dirty checking hoạt động. Nếu chỉ một entity cần cập nhật lại state, `em.refresh(entity)` có thể phù hợp hơn, nhưng sẽ chịu isolation/snapshot và có thể ghi đè pending changes.
+**Do not apply this pattern mechanically:** `clear()` detaches all managed entities, so code holding old references cannot continue editing them and expect dirty checking to work. If only one entity needs its state reloaded, `em.refresh(entity)` may be more suitable, though it is subject to isolation/snapshots and can overwrite pending changes.
 
-## 30. Query SELECT trong transaction và ngoài transaction
+## 30. SELECT Queries Inside and Outside Transactions
 
-Truy vấn SELECT cơ bản thường có thể thực thi mà không cần transaction ghi đang hoạt động, tùy môi trường và cách EntityManager được quản lý:
+Basic SELECT queries can often run without an active write transaction, depending on the environment and how `EntityManager` is managed:
 
 ~~~java
 List<Product> products = em.createQuery(
@@ -1460,15 +1460,15 @@ List<Product> products = em.createQuery(
     .getResultList();
 ~~~
 
-Nhưng:
+However:
 
-- Bulk UPDATE/DELETE cần transaction thích hợp.
-- Pessimistic locking yêu cầu transaction theo ngữ nghĩa JPA.
-- Lazy associations có thể cần persistence context còn mở.
-- Nhiều SELECT trong transaction muốn có snapshot nhất quán phải dựa vào isolation thực tế của DBMS.
-- Việc sửa entity trong một context mở ngoài transaction không đồng nghĩa SQL ghi sẽ tự commit.
+- Bulk UPDATE/DELETE requires an appropriate transaction.
+- Pessimistic locking requires a transaction under JPA semantics.
+- Lazy associations may require an open persistence context.
+- Multiple SELECTs within a transaction wanting a consistent snapshot must rely on the actual isolation level of the DBMS.
+- Modifying an entity in an open context outside a transaction does not mean write SQL will auto-commit.
 
-### Mẫu RESOURCE_LOCAL đầy đủ
+### Complete RESOURCE_LOCAL Example
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1484,7 +1484,7 @@ try {
         .setParameter("status", ProductStatus.ACTIVE)
         .getResultList();
 
-    // Xử lý trong cùng đơn vị công việc.
+    // Process within the same unit of work.
 
     tx.commit();
 } catch (RuntimeException ex) {
@@ -1497,11 +1497,11 @@ try {
 }
 ~~~
 
-Trong ứng dụng Spring hoặc Jakarta EE dùng JTA, transaction thường được framework/container quản lý. Không tự gọi `em.getTransaction()` trên JTA-managed EntityManager.
+In Spring or Jakarta EE applications using JTA, transactions are usually managed by the framework/container. Do not manually call `em.getTransaction()` on a JTA-managed `EntityManager`.
 
-## 31. Vòng đời Query và EntityManager
+## 31. Lifecycle of Query and EntityManager
 
-Một `Query` được tạo từ `EntityManager`, liên hệ tới mapping và persistence context mà EntityManager quản lý.
+A `Query` is created from an `EntityManager`, tied to the mapping and persistence context that `EntityManager` manages.
 
 ~~~java
 EntityManager em = emf.createEntityManager();
@@ -1516,17 +1516,17 @@ try {
 }
 ~~~
 
-Không lưu trữ một `TypedQuery` trong singleton service rồi dùng chung đồng thời cho nhiều request:
+Do not store a `TypedQuery` in a singleton service and share it concurrently across multiple requests:
 
-- `Query` có các trạng thái mutable như parameters, pagination và hints.
-- `EntityManager` không được thiết kế để chia sẻ concurrent giữa các thread.
-- Query được tạo từ một EntityManager cụ thể; sau khi context/manager đóng, không nên giả định query vẫn thực thi an toàn.
+- `Query` holds mutable state such as parameters, pagination, and hints.
+- `EntityManager` is not designed to be shared concurrently across threads.
+- A query is bound to a specific `EntityManager`; after that context/manager closes, do not assume the query can still execute safely.
 
-**Tái sử dụng chuỗi JPQL/named query là bình thường; tái sử dụng cùng một instance Query mutable giữa nhiều transaction/thread là thiết kế không phù hợp.**
+**Reusing JPQL strings/named queries is normal; reusing the same mutable `Query` instance across multiple transactions/threads is an improper design.**
 
-### Một EntityManager, nhiều Query
+### One EntityManager, Multiple Queries
 
-Trong cùng transaction:
+Within the same transaction:
 
 ~~~java
 TypedQuery<Long> countQuery = em.createQuery(
@@ -1540,11 +1540,11 @@ TypedQuery<Product> pageQuery = em.createQuery(
 );
 ~~~
 
-Hai query có state tham số/pagination riêng nhưng sử dụng cùng persistence context, nên flush mode, managed entities và transaction của EntityManager vẫn có thể ảnh hưởng cả hai.
+The two queries have separate parameter/pagination states but share the same persistence context, so flush mode, managed entities, and the `EntityManager`'s transaction can still affect both.
 
-## 32. First-level cache và query results
+## 32. First-Level Cache and Query Results
 
-Khi `TypedQuery<Product>` trả về Product#101, JPA quản lý identity của entity trong persistence context:
+When `TypedQuery<Product>` returns `Product#101`, JPA manages entity identity within the persistence context:
 
 ~~~java
 Product a = em.find(Product.class, 101L);
@@ -1555,34 +1555,34 @@ Product b = em.createQuery(
     .setParameter("id", 101L)
     .getSingleResult();
 
-System.out.println(a == b); // true trong cùng persistence context
+System.out.println(a == b); // true within the same persistence context
 ~~~
 
-Tuy nhiên, JPQL SELECT thường vẫn phải thực thi truy vấn để tìm **tập kết quả thỏa điều kiện**, dù entity tương ứng đã managed. Có thể database đã thay đổi bởi transaction khác nhưng managed entity trong context vẫn giữ state cũ.
+However, a JPQL SELECT typically still executes the query to find **the result set matching the condition**, even if the corresponding entity is already managed. The database may have been modified by another transaction while the managed entity in the context retains its old state.
 
-### Phân biệt ba khái niệm
+### Distinguishing Three Concepts
 
-1. **Query result membership:** những ID/hàng nào được database/query lọc ra.
-2. **Entity identity:** với cùng ID trong context, provider trả managed instance tương ứng.
-3. **Entity field freshness:** giá trị field của managed instance có thể chưa được refresh từ DB.
+1. **Query result membership:** which IDs/rows are filtered by the database/query.
+2. **Entity identity:** for the same ID in the context, the provider returns the same managed instance.
+3. **Entity field freshness:** field values of the managed instance may not have been refreshed from the DB.
 
-Vì thế việc gọi lại JPQL query **không phải bảo đảm mọi entity đang managed được làm mới**. Nếu cần đọc lại một entity, cân nhắc `refresh()` hoặc context mới và isolation phù hợp.
+Therefore, re-running a JPQL query **does not guarantee that every managed entity is refreshed**. If you need to reload an entity, consider `refresh()` or a new context with appropriate isolation.
 
-## 33. Query cache khác first-level cache
+## 33. Query Cache vs. First-Level Cache
 
-Một số provider hỗ trợ query cache hoặc second-level cache để giảm truy cập DB. Đây là các cơ chế tùy provider/configuration.
+Some providers support a query cache or second-level cache to reduce DB hits. These are provider/configuration-dependent mechanisms.
 
-| Loại cache | Ý nghĩa |
+| Cache Type | Meaning |
 | --- | --- |
-| First-level cache | Identity map trong persistence context, là phần cốt lõi của JPA |
-| Second-level cache | Cache entity data giữa nhiều persistence context tùy provider và cấu hình |
-| Query cache | Cache thông tin/kết quả truy vấn tùy provider, không phải hành vi mặc định portable |
+| First-level cache | Identity map within the persistence context; a core part of JPA |
+| Second-level cache | Caches entity data across multiple persistence contexts depending on provider and config |
+| Query cache | Caches query metadata/results depending on provider; not default portable behavior |
 
-Đừng bật query cache chỉ vì có câu JPQL được gọi thường xuyên; phải xem tỷ lệ thay đổi dữ liệu, invalidation, độ mới cần thiết và hiệu năng thật. Khi điều tra “JPQL trả dữ liệu cũ”, cần phân biệt cache với transaction snapshot hoặc entity managed đã stale.
+Do not enable the query cache just because a JPQL query is called frequently; evaluate data change frequency, invalidation, required freshness, and real performance. When investigating "JPQL returning stale data," distinguish caching from transaction snapshots or stale managed entities.
 
-## 34. JPQL khác native SQL qua EntityManager
+## 34. JPQL vs. Native SQL via EntityManager
 
-JPA hỗ trợ truy vấn SQL thuần:
+JPA supports raw SQL queries:
 
 ~~~java
 Query query = em.createNativeQuery(
@@ -1594,9 +1594,9 @@ query.setParameter(1, "ACTIVE");
 List<?> rows = query.getResultList();
 ~~~
 
-Đây là **native query**, nên dùng tên bảng `products` và cột `status`. Ví dụ mapping enum `STRING` khiến giá trị DB lưu chữ `ACTIVE`.
+This is a **native query**, so it uses table name `products` and column `status`. Here, `STRING` enum mapping causes the DB value to be stored as the string `ACTIVE`.
 
-Ngược lại, JPQL:
+Conversely, JPQL:
 
 ~~~java
 TypedQuery<Product> query = em.createQuery(
@@ -1606,21 +1606,21 @@ TypedQuery<Product> query = em.createQuery(
 query.setParameter("status", ProductStatus.ACTIVE);
 ~~~
 
-dùng entity Product và enum Java.
+uses the `Product` entity and Java enum.
 
-### Khi nào dùng native SQL?
+### When to Use Native SQL?
 
-- Cần tính năng SQL đặc thù DBMS mà JPQL không hỗ trợ phù hợp.
-- Cần truy vấn tối ưu đặc biệt, CTE, window function hoặc database-specific operations.
-- Cần dùng table/view/function theo đặc tính hệ thống, với mapping kết quả rõ.
+- Need DBMS-specific SQL features that JPQL does not adequately support.
+- Need specially optimized queries, CTEs, window functions, or database-specific operations.
+- Need to use tables/views/functions tailored to system characteristics, with clear result mapping.
 
-Nhưng native SQL làm giảm tính portable. Bulk native SQL cũng có thể khiến persistence context stale, giống vấn đề bulk JPQL. Không nên chọn native SQL chỉ vì chưa quen cú pháp `JOIN p.category` của JPQL.
+However, native SQL reduces portability. Bulk native SQL can also leave the persistence context stale, just like bulk JPQL. Do not choose native SQL merely because you are unfamiliar with JPQL's `JOIN p.category` syntax.
 
-## 35. Criteria API so với JPQL string
+## 35. Criteria API vs. JPQL Strings
 
-Khi query có nhiều điều kiện tùy chọn, ngoài cách tạo JPQL string bằng những mảnh cố định, JPA cung cấp Criteria API.
+When a query has many optional conditions, besides assembling JPQL strings from fixed fragments, JPA provides the Criteria API.
 
-Ví dụ:
+Example:
 
 ~~~java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1637,52 +1637,52 @@ TypedQuery<Product> query = em.createQuery(cq);
 List<Product> result = query.getResultList();
 ~~~
 
-Cần import `jakarta.persistence.criteria.CriteriaBuilder`, `CriteriaQuery` và `Root`.
+You need to import `jakarta.persistence.criteria.CriteriaBuilder`, `CriteriaQuery`, and `Root`.
 
-Vẫn là `EntityManager.createQuery(...)`, nhưng overload nhận **CriteriaQuery** thay vì String.
+It is still `EntityManager.createQuery(...)`, but the overload accepts a **CriteriaQuery** instead of a `String`.
 
-### Chọn công cụ
+### Choosing the Tool
 
-| Tình huống | Lựa chọn thường hợp lý |
+| Scenario | Typically Appropriate Choice |
 | --- | --- |
-| SELECT đơn giản, ít điều kiện | JPQL string + TypedQuery |
-| Query đã biết trước và tái sử dụng | `@NamedQuery` + createNamedQuery |
-| Bộ lọc động nhiều điều kiện | Criteria API hoặc query builder có kiểm soát |
-| Truy vấn SQL đặc thù DBMS | NativeQuery |
-| Khối lượng lớn update/delete | JPQL bulk DML hoặc native SQL với xử lý context |
+| Simple SELECT, few conditions | JPQL string + `TypedQuery` |
+| Known and reused query | `@NamedQuery` + `createNamedQuery` |
+| Dynamic filter with many conditions | Criteria API or controlled query builder |
+| DBMS-specific SQL query | `NativeQuery` |
+| High-volume updates/deletes | JPQL bulk DML or native SQL with context handling |
 
-Không nên coi Criteria API luôn nhanh hơn JPQL. Cả hai được provider chuyển thành SQL; hiệu năng phụ thuộc SQL cuối cùng, index, parameters và execution plan.
+Do not assume the Criteria API is always faster than JPQL. Both are translated to SQL by the provider; performance depends on the resulting SQL, indexes, parameters, and execution plan.
 
-## 36. Lỗi thường gặp khi tạo Query và TypedQuery
+## 36. Common Mistakes When Creating Query and TypedQuery
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Query báo entity không tồn tại | Viết tên bảng SQL thay cho entity name | Dùng `Product` hoặc tên `@Entity(name=...)` |
-| Query báo không có thuộc tính `stock_quantity` | Dùng tên cột thay cho field Java | Dùng `p.stockQuantity` |
-| Không bind được parameter | `:status` trong JPQL nhưng dùng `setParameter(":status", ...)` | Bỏ dấu `:` trong tên khi set |
-| Positional parameter không đúng | `?1` nhưng gọi `setParameter(0, ...)` | Đếm từ 1 |
-| Lọc Enum sai kiểu | Bind `"ACTIVE"` thay vì enum | Bind `ProductStatus.ACTIVE` |
-| `getSingleResult()` ném NoResultException | Không có bản ghi phù hợp | Xử lý empty nếu hợp nghiệp vụ |
-| `getSingleResult()` ném NonUniqueResultException | Query trả nhiều kết quả | Xem uniqueness của điều kiện hoặc dùng list |
-| `ClassCastException` khi cast kết quả | SELECT scalar nhưng cast Product | Dùng typed query đúng result class |
-| `List<Object[]>` có sai thứ tự field | Thay đổi thứ tự SELECT | Dùng DTO constructor expression |
-| `IN :ids` với list rỗng lỗi SQL | Dialect/provider không hỗ trợ empty IN | Trả list rỗng ở ứng dụng hoặc thay predicate |
-| Tên sort gây query injection | Nối input trực tiếp vào ORDER BY | Dùng whitelist expression |
-| Trang kết quả trùng/thiếu | ORDER BY thiếu tie-breaker hoặc dữ liệu đổi | Sắp xếp ổn định; cân nhắc keyset |
-| Query nhanh ở dev, chậm ở prod | Index/data volume/query plan khác | Đo execution plan, tối ưu fetch/index |
-| JPQL JOIN fetch collection bị phân trang sai | Root bị nhân bản bởi collection rows | Page root IDs trước, fetch sau |
-| UPDATE JPQL nhưng entity managed vẫn cũ | Bulk update bypass managed state | Flush trước, clear/refresh sau nếu phù hợp |
-| SELECT gọi executeUpdate | Sai API theo loại query | SELECT dùng getResultList/getSingleResult |
-| UPDATE gọi getResultList | Sai API | UPDATE/DELETE dùng executeUpdate trong transaction |
-| Pessimistic query không có transaction | Lock mode cần TX | Tạo boundary transaction đúng |
-| Query dùng sau khi EntityManager đóng | Gắn query vào context đã kết thúc | Tạo trong lifetime manager hiện hành |
-| Chia sẻ Query giữa threads | Query và EntityManager không thread-safe | Tạo query theo unit of work |
-| Read-only DTO bị kỳ vọng dirty check | DTO không phải managed entity | Muốn cập nhật phải nạp managed entity |
-| JPQL nhìn state bất ngờ sau setter | Flush mode/cache/isolation | Phân biệt pending state, flush và transaction |
+| Query reports entity does not exist | Wrote SQL table name instead of entity name | Use `Product` or `@Entity(name=...)` |
+| Query reports no attribute `stock_quantity` | Used column name instead of Java field | Use `p.stockQuantity` |
+| Cannot bind parameter | `:status` in JPQL but called `setParameter(":status", ...)` | Omit the `:` when setting |
+| Wrong positional parameter | `?1` but called `setParameter(0, ...)` | 1-based indexing |
+| Enum filter type mismatch | Bound `"ACTIVE"` instead of enum | Bind `ProductStatus.ACTIVE` |
+| `getSingleResult()` throws `NoResultException` | No matching record | Handle empty case if business-valid |
+| `getSingleResult()` throws `NonUniqueResultException` | Query returned multiple results | Check condition uniqueness or use list |
+| `ClassCastException` when casting result | SELECT scalar but cast to `Product` | Use `TypedQuery` with matching result class |
+| `List<Object[]>` has wrong field order | Changed SELECT column order | Use a DTO constructor expression |
+| `IN :ids` with empty list causes SQL error | Dialect/provider does not support empty IN | Return empty list in service or alter predicate |
+| Sort name causes query injection | Concatenated raw user input into ORDER BY | Whitelist expressions |
+| Duplicate/missing items across pages | ORDER BY lacks tie-breaker or data changed | Use stable ordering; consider keyset |
+| Fast in dev, slow in prod | Different indexes/data volume/query plan | Measure execution plan, optimize fetch/indexes |
+| JPQL collection JOIN fetch paginates wrongly | Root duplicated by collection rows | Page root IDs first, fetch afterwards |
+| JPQL UPDATE ran but managed entity is stale | Bulk update bypasses managed state | Flush before, clear/refresh after if appropriate |
+| SELECT called `executeUpdate` | Wrong API for query type | SELECT uses `getResultList`/`getSingleResult` |
+| UPDATE called `getResultList` | Wrong API | UPDATE/DELETE uses `executeUpdate` inside a transaction |
+| Pessimistic query without transaction | Lock mode requires TX | Establish proper transaction boundary |
+| Query used after EntityManager closes | Query bound to closed context | Create within active manager lifetime |
+| Query shared across threads | Query and EntityManager are not thread-safe | Create query per unit of work |
+| Read-only DTO expected to dirty-check | DTO is not a managed entity | Load managed entity when updates are needed |
+| JPQL sees unexpected state after setter | Flush mode/cache/isolation | Distinguish pending state, flush, and transaction |
 
-## 37. Ví dụ service truy vấn có tham số, phân trang và DTO
+## 37. Example Query Service with Parameters, Pagination, and DTO
 
-Sau khi hiểu từng API, ta kết hợp chúng thành một service trả page summary. Ví dụ này giả sử input được validate và transaction/persistence context do caller quản lý.
+After understanding each API, we combine them into a service returning a page of summaries. This example assumes inputs are validated and the transaction/persistence context is managed by the caller.
 
 ~~~java
 package com.example.catalog;
@@ -1738,18 +1738,18 @@ public class ProductSearchService {
 }
 ~~~
 
-### Những gì service này làm rõ
+### What This Service Demonstrates
 
-1. `createQuery(jpql, ProductSummary.class)` tạo **TypedQuery của DTO**, không phải entity.
-2. Status và giá là **tham số**, không ghép giá trị người dùng vào JPQL.
-3. Pagination được kiểm tra tránh giá trị âm hoặc overflow.
-4. `ORDER BY p.price ASC, p.id ASC` tạo thứ tự rõ và có tie-breaker.
-5. DTO chỉ lấy các field cần cho API, tránh nạp toàn bộ Product.
-6. Query không tự bảo vệ quyền truy cập hoặc tenant isolation; nếu hệ thống đa tenant, phải bổ sung predicate/authorization phù hợp.
+1. `createQuery(jpql, ProductSummary.class)` creates a **TypedQuery of DTO**, not an entity.
+2. Status and price are **parameters**, without concatenating user values into JPQL.
+3. Pagination is validated against negative values or overflow.
+4. `ORDER BY p.price ASC, p.id ASC` establishes clear order with a tie-breaker.
+5. The DTO only fetches fields needed by the API, avoiding loading the full `Product`.
+6. The query does not automatically enforce access rights or tenant isolation; in a multi-tenant system, appropriate predicates/authorization must be added.
 
-### Nếu API cần tổng số trang
+### If the API Needs Total Page Count
 
-Chạy query COUNT riêng nhưng **cùng điều kiện lọc**:
+Run a separate COUNT query with the **same filter conditions**:
 
 ~~~java
 long total = em.createQuery(
@@ -1762,28 +1762,28 @@ long total = em.createQuery(
     .getSingleResult();
 ~~~
 
-Sau đó có thể tính tổng trang:
+Then calculate total pages:
 
 ~~~java
 long totalPages = (total + size - 1L) / size;
 ~~~
 
-**Lưu ý:** nếu page query và count query diễn ra ở các transaction/snapshot khác nhau hoặc dữ liệu bị thay đổi giữa hai câu truy vấn, số đếm và nội dung trang có thể không hoàn toàn khớp. Đây là vấn đề isolation/consistency của DBMS, không phải một lỗi của `TypedQuery`.
+**Note:** if the page query and count query execute in different transactions/snapshots or data changes between the two queries, the count and page contents may not match completely. This is a DBMS isolation/consistency matter, not a bug in `TypedQuery`.
 
-## 38. Cách xử lý lỗi và transaction
+## 38. Error Handling and Transactions
 
-Trong mã thực tế, exception có thể phát sinh khi **tạo query**, **gắn parameter** hoặc **thực thi**:
+In real code, exceptions can arise during **query creation**, **parameter binding**, or **execution**:
 
-| Mốc | Loại vấn đề điển hình |
+| Stage | Typical Issue |
 | --- | --- |
-| `em.createQuery(...)` | JPQL sai cú pháp, entity/attribute không hợp lệ hoặc result class không phù hợp |
-| `query.setParameter(...)` | Tham số không tồn tại, kiểu hoặc giá trị binding không hợp lệ |
+| `em.createQuery(...)` | JPQL syntax error, invalid entity/attribute, or incompatible result class |
+| `query.setParameter(...)` | Non-existent parameter, invalid binding type or value |
 | `query.getResultList()` | SQL/DB error, timeout, lock conflict, flush failure |
-| `query.getSingleResult()` | NoResultException, NonUniqueResultException hoặc lỗi thực thi |
-| `query.executeUpdate()` | Thiếu transaction, vi phạm constraint, SQL/DB error |
-| `tx.commit()` | Flush pending, optimistic lock conflict, deferred constraint, transaction failure |
+| `query.getSingleResult()` | `NoResultException`, `NonUniqueResultException`, or execution error |
+| `query.executeUpdate()` | Missing transaction, constraint violation, SQL/DB error |
+| `tx.commit()` | Pending flush, optimistic lock conflict, deferred constraint, transaction failure |
 
-Một catch tổng quát:
+A general catch block:
 
 ~~~java
 catch (RuntimeException ex) {
@@ -1794,25 +1794,25 @@ catch (RuntimeException ex) {
 }
 ~~~
 
-phù hợp với ví dụ RESOURCE_LOCAL để rollback và không nuốt lỗi. Nhưng trong Spring/JTA, rollback thường do transaction manager xử lý dựa trên exception và annotation/cấu hình, không tự gọi `tx.rollback()` trên JTA-managed EntityManager.
+is suitable for `RESOURCE_LOCAL` examples to roll back without swallowing errors. However, in Spring/JTA, rollback is usually handled by the transaction manager based on exceptions and annotations/configuration, rather than calling `tx.rollback()` manually on a JTA-managed `EntityManager`.
 
-### Không tiếp tục transaction đã lỗi SQL
+### Do Not Continue a Transaction After an SQL Error
 
-Nếu database báo constraint violation ở flush hoặc query execution, transaction có thể đã bị đánh dấu rollback-only hoặc connection yêu cầu rollback. Không bắt lỗi rồi thực hiện tiếp các update trong cùng transaction như thể nó vẫn sạch.
+If the database reports a constraint violation during flush or query execution, the transaction may already be marked rollback-only or the connection may require a rollback. Do not catch the exception and continue performing updates within the same transaction as if it were still clean.
 
-### NoResultException có nghĩa gì?
+### What Does `NoResultException` Mean?
 
-`NoResultException` từ `getSingleResult()` thường biểu diễn không tìm thấy dữ liệu. Nó khác một lỗi SQL hoặc timeout; có thể được chuyển thành `Optional.empty()` hay HTTP 404 theo nghiệp vụ. Không dùng cách xử lý ấy cho mọi `PersistenceException`.
+`NoResultException` from `getSingleResult()` normally represents no data found. It differs from an SQL error or timeout; it can be translated into `Optional.empty()` or HTTP 404 depending on business logic. Do not apply that handling to every `PersistenceException`.
 
-## 39. JPQL, multitenancy và authorization
+## 39. JPQL, Multitenancy, and Authorization
 
-Giả sử ứng dụng có nhiều tenant. Một câu truy vấn:
+Suppose an application has multiple tenants. A query:
 
 ~~~jpql
 SELECT p FROM Product p WHERE p.id = :id
 ~~~
 
-chỉ tìm theo ID, không tự kiểm tra user hiện tại có quyền xem sản phẩm không. Nếu mô hình có thuộc tính tenant hoặc quan hệ owner, query cần thêm điều kiện tương ứng:
+only searches by ID; it does not automatically check whether the current user is permitted to view the product. If the model has a tenant attribute or owner association, the query needs the corresponding condition:
 
 ~~~jpql
 SELECT p FROM Product p
@@ -1820,47 +1820,47 @@ WHERE p.id = :id
 AND p.tenantId = :tenantId
 ~~~
 
-Đoạn trên chỉ hợp lệ khi entity thực tế có persistent attribute `tenantId`; entity Product ví dụ chưa khai báo nó.
+This snippet is only valid if the entity actually has a persistent attribute `tenantId`; the sample `Product` entity does not declare it yet.
 
-### Không coi ID có vẻ ngẫu nhiên là kiểm soát quyền
+### Do Not Treat Seemingly Random IDs as Access Control
 
-Một UUID hay ID dài chỉ là định danh, không tự bảo đảm phân quyền. Mỗi query cần thực thi tenant scoping, ownership checks hoặc policy bằng cơ chế phù hợp với kiến trúc.
+A UUID or long ID is only an identifier; it does not enforce authorization. Every query must enforce tenant scoping, ownership checks, or policies via a mechanism suited to the architecture.
 
-Nếu provider có tenant filters hoặc row-level security của database, cần hiểu chúng hoạt động ra sao với JPQL, native query, bulk DML và background jobs. **TypedQuery cung cấp kiểu kết quả, không cung cấp authorization tự động.**
+If the provider has tenant filters or database row-level security, understand how they behave with JPQL, native queries, bulk DML, and background jobs. **`TypedQuery` provides result typing, not automatic authorization.**
 
-## 40. Nguyên tắc tối ưu khi dùng Query/TypedQuery
+## 40. Best Practices When Using Query and TypedQuery
 
-Một số thói quen đáng áp dụng:
+Habits worth applying:
 
-1. **Chọn đúng projection:** chỉ cần hiển thị vài field thì ưu tiên DTO; cần chỉnh sửa entity thì chọn entity managed.
-2. **Dùng named/positional parameters:** không ghép giá trị người dùng trực tiếp vào JPQL.
-3. **Đặt ORDER BY khi phân trang:** bổ sung tie-breaker duy nhất.
-4. **Giới hạn số kết quả:** API search không nên cho phép tải không giới hạn toàn bộ dữ liệu.
-5. **Tránh N+1:** hiểu lazy associations, fetch join/entity graph và DTO projection.
-6. **Kiểm tra query plan:** JOIN, index và predicate quyết định chi phí ở database.
-7. **Không lạm dụng DISTINCT:** xử lý root duplication với đúng ngữ nghĩa, không che query sai.
-8. **Thận trọng với bulk DML:** state context stale, version, cascade, lifecycle callbacks.
-9. **Tách query khỏi transaction semantics:** flush mode khác isolation level.
-10. **Không dùng một EntityManager/Query chung giữa threads:** tạo theo unit of work.
-11. **Test trên DBMS thật:** những khác biệt dialect và mapping có thể không hiện trong unit test mock.
-12. **Quan sát SQL có kiểm soát:** log SQL/bind parameter ở môi trường an toàn, tránh để lộ thông tin nhạy cảm.
+1. **Choose the right projection:** prefer DTOs when only displaying a few fields; select managed entities when modifications are needed.
+2. **Use named/positional parameters:** never concatenate user values directly into JPQL.
+3. **Add ORDER BY when paginating:** include a unique tie-breaker.
+4. **Limit result counts:** search APIs should not allow unbounded full-table loads.
+5. **Avoid N+1:** understand lazy associations, fetch joins/entity graphs, and DTO projections.
+6. **Inspect query plans:** JOINs, indexes, and predicates determine database cost.
+7. **Do not abuse DISTINCT:** resolve root duplication semantically rather than masking broken queries.
+8. **Be careful with bulk DML:** stale context state, versioning, cascades, and lifecycle callbacks.
+9. **Separate queries from transaction semantics:** flush mode differs from isolation level.
+10. **Do not share an EntityManager/Query across threads:** create them per unit of work.
+11. **Test on a real DBMS:** dialect and mapping differences may not show up in mocked unit tests.
+12. **Observe SQL safely:** log SQL/bind parameters in secure environments, avoiding exposure of sensitive data.
 
-### Query nào nên trả entity, query nào nên trả DTO?
+### Which Queries Should Return Entities vs. DTOs?
 
-| Nhu cầu | Dạng SELECT gợi ý | Kiểu |
+| Need | Suggested SELECT Form | Type |
 | --- | --- | --- |
-| Lấy Product để sửa giá trong transaction | `SELECT p FROM Product p ...` | `TypedQuery<Product>` |
-| Danh sách catalog công khai | `SELECT NEW ...ProductSummary(...) ...` | `TypedQuery<ProductSummary>` |
-| Đếm số sản phẩm ACTIVE | `SELECT COUNT(p) ...` | `TypedQuery<Long>` |
-| Báo cáo nhóm theo category | `SELECT c.code, COUNT(p) ... GROUP BY c.code` | `TypedQuery<Object[]>` hoặc DTO |
-| Update trạng thái hàng loạt | `UPDATE Product p SET ...` | `Query.executeUpdate()` |
-| Xóa bản ghi theo điều kiện | `DELETE FROM Product p WHERE ...` | `Query.executeUpdate()` |
+| Fetch `Product` to update price in transaction | `SELECT p FROM Product p ...` | `TypedQuery<Product>` |
+| Public catalog listing | `SELECT NEW ...ProductSummary(...) ...` | `TypedQuery<ProductSummary>` |
+| Count `ACTIVE` products | `SELECT COUNT(p) ...` | `TypedQuery<Long>` |
+| Grouped report by category | `SELECT c.code, COUNT(p) ... GROUP BY c.code` | `TypedQuery<Object[]>` or DTO |
+| Bulk status update | `UPDATE Product p SET ...` | `Query.executeUpdate()` |
+| Conditional record deletion | `DELETE FROM Product p WHERE ...` | `Query.executeUpdate()` |
 
-Điểm chính là **result type phải phản ánh SELECT expression**, thay vì chọn `Product.class` cho mọi truy vấn chỉ vì bảng chính là Product.
+The key point is that **the result type must reflect the SELECT expression**, rather than choosing `Product.class` for every query simply because the main table is `Product`.
 
-## 41. Ví dụ báo cáo GROUP BY và HAVING
+## 41. Example GROUP BY and HAVING Report
 
-Một nhu cầu thường gặp là đếm số sản phẩm của từng danh mục:
+A common need is counting products per category:
 
 ~~~java
 TypedQuery<Object[]> report = em.createQuery(
@@ -1885,143 +1885,143 @@ for (Object[] row : rows) {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- `JOIN p.category c` đi qua quan hệ entity.
-- `GROUP BY c.code` nhóm theo mã danh mục.
-- `HAVING COUNT(p) >= :minCount` lọc sau khi nhóm.
-- `COUNT(p)` trả Long.
-- Mỗi kết quả có hai phần tử trong `Object[]`.
+- `JOIN p.category c` traverses the entity relationship.
+- `GROUP BY c.code` groups by category code.
+- `HAVING COUNT(p) >= :minCount` filters after grouping.
+- `COUNT(p)` returns `Long`.
+- Each result has two elements in `Object[]`.
 
-Nếu API dùng báo cáo thường xuyên, DTO projection có constructor `(String categoryCode, Long count)` sẽ giúp tránh cast theo index.
+If an API uses this report frequently, a DTO projection with constructor `(String categoryCode, Long count)` avoids index-based casting.
 
-### Phân biệt WHERE và HAVING
+### Distinguishing WHERE and HAVING
 
-`WHERE` lọc từng Product trước khi nhóm. `HAVING` lọc **nhóm kết quả** dựa trên aggregate. Không thể thay `HAVING COUNT(p) >= :minCount` bằng `WHERE COUNT(p) >= :minCount` trong một JPQL grouping query chuẩn.
+`WHERE` filters individual `Product` rows before grouping. `HAVING` filters **result groups** based on aggregates. You cannot replace `HAVING COUNT(p) >= :minCount` with `WHERE COUNT(p) >= :minCount` in a standard JPQL grouping query.
 
-## 42. Bài tập vận dụng
+## 42. Practice Exercises
 
-### Bài 1 — Query hay TypedQuery?
+### Exercise 1 — Query or TypedQuery?
 
-Tìm toàn bộ Product ACTIVE. Chọn API nào để nhận trực tiếp `List<Product>` mà không cần unchecked cast?
+Find all `ACTIVE` products. Which API should you choose to receive `List<Product>` directly without an unchecked cast?
 
-**Gợi ý:** `TypedQuery<Product> query = em.createQuery("SELECT p FROM Product p WHERE p.status = :status", Product.class)`.
+**Hint:** `TypedQuery<Product> query = em.createQuery("SELECT p FROM Product p WHERE p.status = :status", Product.class)`.
 
-### Bài 2 — Entity name và tên bảng
+### Exercise 2 — Entity Name and Table Name
 
-Class `Product` có `@Table(name="products")`. Trong JPQL, nên viết `FROM Product p` hay `FROM products p`?
+Class `Product` has `@Table(name="products")`. In JPQL, should you write `FROM Product p` or `FROM products p`?
 
-**Gợi ý:** dùng entity name `Product`, trừ khi `@Entity(name=...)` đã đổi tên entity.
+**Hint:** use the entity name `Product`, unless `@Entity(name=...)` has renamed the entity.
 
-### Bài 3 — Tên attribute
+### Exercise 3 — Attribute Name
 
-Field Java `stockQuantity` ánh xạ cột SQL `stock_quantity`. Điều kiện JPQL đúng là gì?
+Java field `stockQuantity` maps to SQL column `stock_quantity`. What is the correct JPQL condition?
 
-**Gợi ý:** `p.stockQuantity > :minStock`.
+**Hint:** `p.stockQuantity > :minStock`.
 
-### Bài 4 — Named parameter
+### Exercise 4 — Named Parameter
 
-JPQL chứa `:minPrice`. Khi binding, gọi `setParameter(":minPrice", amount)` có đúng không?
+JPQL contains `:minPrice`. When binding, is calling `setParameter(":minPrice", amount)` correct?
 
-**Gợi ý:** không. Truyền `setParameter("minPrice", amount)`.
+**Hint:** no. Pass `setParameter("minPrice", amount)`.
 
-### Bài 5 — Enum
+### Exercise 5 — Enum
 
-`status` là `ProductStatus` và được ánh xạ `@Enumerated(EnumType.STRING)`. Có nên bind `"ACTIVE"` vào `:status` không?
+`status` is `ProductStatus` mapped with `@Enumerated(EnumType.STRING)`. Should you bind `"ACTIVE"` to `:status`?
 
-**Gợi ý:** nên bind `ProductStatus.ACTIVE`; provider xử lý mapping Enum.
+**Hint:** bind `ProductStatus.ACTIVE`; the provider handles Enum mapping.
 
-### Bài 6 — getSingleResult
+### Exercise 6 — getSingleResult
 
-Query tìm theo SKU trả về 0 hàng. `getSingleResult()` trả null hay ném exception?
+A lookup by SKU returns 0 rows. Does `getSingleResult()` return null or throw an exception?
 
-**Gợi ý:** `NoResultException` trong API JPA truyền thống.
+**Hint:** `NoResultException` in the traditional JPA API.
 
-### Bài 7 — COUNT
+### Exercise 7 — COUNT
 
-Hãy viết query đếm Product có giá từ 100000 và khai báo kiểu kết quả.
+Write a query counting products priced from 100000 and declare the result type.
 
-**Gợi ý:** `TypedQuery<Long>` với `SELECT COUNT(p) FROM Product p WHERE p.price >= :minPrice`.
+**Hint:** `TypedQuery<Long>` with `SELECT COUNT(p) FROM Product p WHERE p.price >= :minPrice`.
 
-### Bài 8 — Phân trang
+### Exercise 8 — Pagination
 
-API yêu cầu page 3, size 20 (page đánh số từ 0). `setFirstResult()` và `setMaxResults()` nhận gì?
+An API requests page 3, size 20 (0-based page numbers). What do `setFirstResult()` and `setMaxResults()` receive?
 
-**Gợi ý:** offset 60 và max 20; cần ORDER BY ổn định.
+**Hint:** offset 60 and max 20; stable `ORDER BY` is required.
 
-### Bài 9 — Dynamic sort
+### Exercise 9 — Dynamic Sort
 
-User nhập `sortBy=name`. Có nên nối trực tiếp chuỗi user vào `ORDER BY p.` không?
+The user passes `sortBy=name`. Should you concatenate the user string directly onto `ORDER BY p.`?
 
-**Gợi ý:** không. Dùng whitelist các thuộc tính được cho phép.
+**Hint:** no. Whitelist allowed attributes.
 
-### Bài 10 — DTO projection
+### Exercise 10 — DTO Projection
 
-Query chỉ cần `p.id`, `p.name` và `p.price`. Muốn nhận `List<ProductSummary>`, nên dùng cú pháp nào?
+A query only needs `p.id`, `p.name`, and `p.price`. To receive `List<ProductSummary>`, which syntax should you use?
 
-**Gợi ý:** `SELECT NEW com.example.catalog.dto.ProductSummary(p.id, p.name, p.price)` và `ProductSummary.class`.
+**Hint:** `SELECT NEW com.example.catalog.dto.ProductSummary(p.id, p.name, p.price)` and `ProductSummary.class`.
 
-### Bài 11 — IN rỗng
+### Exercise 11 — Empty IN
 
-Một tìm kiếm nhận danh sách ID rỗng. Vì sao không nên tự động gửi `IN :ids` với collection rỗng?
+A search receives an empty list of IDs. Why should you not blindly send `IN :ids` with an empty collection?
 
-**Gợi ý:** cú pháp/behavior empty IN phụ thuộc provider/DBMS; trả list rỗng ở service khi semantics là không có ID nào.
+**Hint:** empty `IN` syntax/behavior depends on provider/DBMS; return an empty list in the service when semantics mean no IDs.
 
-### Bài 12 — JOIN và FK
+### Exercise 12 — JOIN and FK
 
-Muốn tìm Product theo `Category.code`. Nên dùng `JOIN p.category c` hay ghép trực tiếp tên cột `category_id` vào JPQL?
+You want to find `Product` by `Category.code`. Should you use `JOIN p.category c` or put the column name `category_id` directly in JPQL?
 
-**Gợi ý:** đi qua association persistent `p.category`, sau đó lọc `c.code`.
+**Hint:** traverse the persistent association `p.category`, then filter `c.code`.
 
-### Bài 13 — Bulk update
+### Exercise 13 — Bulk Update
 
-Code gọi `executeUpdate()` đổi trạng thái 100 Product. Tại sao 100 managed Product đã nạp trước đó có thể vẫn giữ state cũ?
+Code calls `executeUpdate()` to change the status of 100 `Product` entities. Why might 100 previously loaded managed `Product` entities still retain their old state?
 
-**Gợi ý:** bulk DML bypass cập nhật field per-managed-entity; cần chiến lược flush/refresh/clear phù hợp.
+**Hint:** bulk DML bypasses per-managed-entity field updates; an appropriate flush/refresh/clear strategy is needed.
 
-### Bài 14 — Query lock
+### Exercise 14 — Query Lock
 
-Một câu `TypedQuery<Product>` dùng `setLockMode(PESSIMISTIC_WRITE)`. Điều gì cần được chuẩn bị?
+A `TypedQuery<Product>` uses `setLockMode(PESSIMISTIC_WRITE)`. What must be prepared?
 
-**Gợi ý:** transaction đang hoạt động, cơ chế DB locking hỗ trợ, timeout/deadlock handling; không dùng lock mode như một cách phân trang hay chuyển scalar thành entity.
+**Hint:** an active transaction, supported DB locking, and timeout/deadlock handling; do not use lock mode as a pagination tool or to turn scalars into entities.
 
-### Bài 15 — First-level cache
+### Exercise 15 — First-Level Cache
 
-Một query JPQL SELECT trả Product#101 vốn đã managed và cũ trong context. Có thể khẳng định query tự refresh toàn bộ field từ database không?
+A JPQL SELECT returns `Product#101`, which is already managed and stale in the context. Can you assume the query automatically refreshes all fields from the database?
 
-**Gợi ý:** không. JPA duy trì identity managed instance; muốn reload phải xem `refresh()`, context và isolation.
+**Hint:** no. JPA preserves the identity of the managed instance; to reload, consider `refresh()`, context boundaries, and isolation.
 
-### Bài 16 — Named query
+### Exercise 16 — Named Query
 
-Khác biệt giữa `createQuery("Product.findActive", Product.class)` và `createNamedQuery("Product.findActive", Product.class)` là gì?
+What is the difference between `createQuery("Product.findActive", Product.class)` and `createNamedQuery("Product.findActive", Product.class)`?
 
-**Gợi ý:** phương thức đầu cố diễn giải chuỗi như JPQL; phương thức sau tra cứu named query đã được khai báo.
+**Hint:** the first tries to parse the string as JPQL; the second looks up a declared named query.
 
-## 43. Quy trình lựa chọn Query trong code hằng ngày
+## 43. Daily Query-Selection Workflow
 
-Khi viết một yêu cầu truy vấn mới, có thể làm theo thứ tự:
+When writing a new query requirement, you can follow this order:
 
-1. **Xác định kiểu kết quả:** entity, scalar, mảng nhiều cột hay DTO.
-2. **Xác định entity và thuộc tính:** chỉ dùng JPA entity names/attribute paths trong JPQL.
-3. **Chọn TypedQuery cho SELECT:** `Product.class`, `Long.class`, `ProductSummary.class` hoặc `Object[].class` phù hợp.
-4. **Đặt điều kiện có parameter:** các giá trị request qua `setParameter()`, không nối vào query.
-5. **Xử lý trường hợp rỗng/null:** empty IN, optional filter, không có kết quả.
-6. **Chọn số lượng kết quả:** `getResultList()` hay `getSingleResult()` theo nghiệp vụ.
-7. **Giới hạn tải:** pagination, DTO projection và fetch plan.
-8. **Sắp xếp rõ:** dùng ORDER BY ổn định, whitelist dynamic sort.
-9. **Xem transaction:** SELECT, bulk DML, locking và flush có yêu cầu khác nhau.
-10. **Dùng công cụ phù hợp cho update:** managed entity + dirty checking khi sửa một entity; bulk Query khi phù hợp.
-11. **Quan sát SQL và execution plan:** không chỉ nhìn chuỗi JPQL mà đánh giá SQL thực thi.
-12. **Kiểm thử ngữ nghĩa dữ liệu:** gồm kết quả rỗng, trùng, concurrency, authorization và phân trang.
+1. **Determine the result type:** entity, scalar, multi-column array, or DTO.
+2. **Identify entities and attributes:** only use JPA entity names/attribute paths in JPQL.
+3. **Choose TypedQuery for SELECT:** `Product.class`, `Long.class`, `ProductSummary.class`, or `Object[].class` as appropriate.
+4. **Add parameterized conditions:** pass request values via `setParameter()`, never concatenate into the query.
+5. **Handle empty/null cases:** empty IN, optional filters, no results.
+6. **Choose result cardinality:** `getResultList()` or `getSingleResult()` per business rules.
+7. **Limit payload:** pagination, DTO projections, and fetch plans.
+8. **Sort explicitly:** use stable `ORDER BY`, whitelist dynamic sorts.
+9. **Check transactions:** SELECT, bulk DML, locking, and flushing have distinct requirements.
+10. **Use the right update tool:** managed entity + dirty checking for editing single entities; bulk `Query` when appropriate.
+11. **Inspect SQL and execution plans:** do not evaluate performance from the JPQL string alone.
+12. **Test data semantics:** including empty results, duplicates, concurrency, authorization, and pagination.
 
-### Kết luận thiết kế
+### Design Takeaway
 
-`Query` và `TypedQuery` không chỉ là hai tên khác nhau cho cùng một lời gọi. Khác biệt quan trọng là **kiểu kết quả được biểu đạt tường minh** và **mục đích sử dụng của query**. Với SELECT thông thường, `TypedQuery<T>` giúp code rõ ràng, an toàn kiểu hơn và dễ refactor. Với bulk UPDATE/DELETE, `Query.executeUpdate()` diễn đạt đúng thao tác và trả số lượng tác động.
+`Query` and `TypedQuery` are not merely two different names for the same call. The key difference is **an explicitly declared result type** and **the intended use of the query**. For typical SELECTs, `TypedQuery<T>` makes code clearer, more type-safe, and easier to refactor. For bulk UPDATE/DELETE, `Query.executeUpdate()` expresses the operation properly and returns the affected count.
 
-## Kết luận
+## Conclusion
 
-**Tạo Query và TypedQuery qua EntityManager** là thao tác nền tảng của JPQL. `em.createQuery(jpql)` trả `Query` không có result type generic cụ thể; `em.createQuery(jpql, ResultClass.class)` trả `TypedQuery<ResultClass>`, thích hợp cho SELECT entity, COUNT, scalar, DTO và nhiều kết quả có kiểu xác định. Ta gắn dữ liệu bằng `setParameter()`, thực thi SELECT qua `getResultList()` hoặc `getSingleResult()`, và thực thi bulk UPDATE/DELETE qua `executeUpdate()`.
+**Creating `Query` and `TypedQuery` via `EntityManager`** is the foundational operation of JPQL. `em.createQuery(jpql)` returns a `Query` without a specific generic result type; `em.createQuery(jpql, ResultClass.class)` returns a `TypedQuery<ResultClass>`, suited for selecting entities, `COUNT`, scalars, DTOs, and typed multi-column results. You bind data with `setParameter()`, execute SELECT via `getResultList()` or `getSingleResult()`, and execute bulk UPDATE/DELETE via `executeUpdate()`.
 
-Để dùng đúng, hãy luôn phân biệt **tên entity/attribute trong JPQL** với **tên bảng/cột trong SQL**, dùng parameters thay vì nối giá trị vào chuỗi query, khai báo result class khớp SELECT expression và xử lý rõ các tình huống rỗng, nhiều kết quả, list parameter hoặc pagination. Query trả entity còn tương tác với persistence context, flush mode và lifecycle; bulk DML lại có thể khiến managed state stale và cần transaction phù hợp.
+To use them properly, always distinguish **entity/attribute names in JPQL** from **table/column names in SQL**, use parameters instead of concatenating values into query strings, declare a result class matching the SELECT expression, and explicitly handle empty results, multiple results, list parameters, and pagination. Entity-returning queries also interact with the persistence context, flush mode, and lifecycle; bulk DML can leave managed state stale and requires proper transactions.
 
-Khi chọn đúng kiểu query, quản lý transaction/locking nhất quán và kiểm tra SQL thực tế, ứng dụng JPA có thể truy vấn dữ liệu quan hệ một cách rõ ràng, type-safe hơn và phù hợp với quy tắc nghiệp vụ mà không phải trộn logic đối tượng với cú pháp SQL đặc thù của từng DBMS.
+When you select the right query type, manage transactions/locking consistently, and inspect the actual SQL, a JPA application can query relational data clearly and type-safely in alignment with business rules without mixing object logic with DBMS-specific SQL syntax.

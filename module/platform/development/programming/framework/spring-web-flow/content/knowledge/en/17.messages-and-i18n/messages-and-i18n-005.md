@@ -1,22 +1,22 @@
-# Resource bundle dùng riêng cho một flow
+# Flow-Specific Resource Bundles
 
-> **Chương:** Thông báo và ngôn ngữ  
-> **Mục tiêu:** Tổ chức các chuỗi giao diện, thông báo validation và phản hồi nghiệp vụ trong resource bundle riêng của một Spring Web Flow; hiểu cách đặt tên, phân giải locale, phối hợp với message source dùng chung, truyền tham số, kiểm thử và triển khai bản dịch mà không làm lẫn nội dung giữa các flow.
+> **Chapter:** Messages and Internationalization  
+> **Goal:** Organize UI strings, validation messages, and business feedback in a resource bundle dedicated to a single Spring Web Flow; understand naming, locale resolution, coordination with shared message sources, passing arguments, testing, and deploying translations without leaking content across flows.
 
-## 1. Vì sao một flow cần resource bundle riêng?
+## 1. Why Does a Flow Need Its Own Resource Bundle?
 
-Một ứng dụng có thể có nhiều hành trình:
+An application can have multiple journeys:
 
-- `booking`: đặt lịch tư vấn.
-- `checkout`: thanh toán đơn hàng.
-- `profile`: cập nhật thông tin cá nhân.
-- `support`: nhân viên hỗ trợ tra cứu và xử lý yêu cầu.
+- `booking`: consultation scheduling.
+- `checkout`: order payment.
+- `profile`: personal information updates.
+- `support`: support agents looking up and handling requests.
 
-Mỗi flow có những thuật ngữ và thông báo đặc thù. Ví dụ, từ “slot” trong booking là khung giờ, còn từ “delivery slot” trong checkout có thể là khung giờ giao hàng. Nếu tất cả chuỗi đều đặt trong một file toàn ứng dụng, các nhóm phát triển dễ vô tình dùng chung key sai ngữ cảnh hoặc sửa một bản dịch làm ảnh hưởng nhiều màn hình.
+Each flow has distinct terminology and messages. For example, "slot" in `booking` means an appointment time slot, whereas "delivery slot" in `checkout` can mean a shipping window. If all strings live in one application-wide file, teams can accidentally reuse a key in the wrong context or edit one translation and break multiple screens.
 
-**Resource bundle riêng cho một flow** gom những message chỉ có ý nghĩa trong một hành trình vào một bộ tài nguyên gắn với flow đó. Spring Web Flow có cơ chế hỗ trợ message resource theo flow; trong cấu hình thông dụng, bundle được đặt cùng khu vực tài nguyên của flow definition và được đặt tên theo **flow ID**.
+A **flow-specific resource bundle** groups messages meaningful only within one journey into a resource set attached to that flow. Spring Web Flow supports per-flow message resources; in the standard configuration, the bundle is placed in the flow definition's resource directory and named after the **flow ID**.
 
-Ví dụ:
+Example:
 
 ~~~text
 flows/
@@ -35,64 +35,64 @@ flows/
     checkout_en.properties
 ~~~
 
-Ở ví dụ này, `booking.properties` thuộc flow `booking`; `checkout.properties` thuộc flow `checkout`. Các file bản địa hóa theo locale cung cấp nội dung tương ứng.
+In this example, `booking.properties` belongs to the `booking` flow; `checkout.properties` belongs to the `checkout` flow. Locale-specific files supply the corresponding translations.
 
-**Lợi ích chính:** phạm vi message rõ ràng, key có ngữ cảnh, bản dịch được quản lý cùng flow và ít va chạm với message của quy trình khác.
+**Primary benefits:** clear message scoping, contextual keys, translations managed alongside the flow, and fewer collisions with messages from other workflows.
 
-## 2. Resource bundle là gì?
+## 2. What Is a Resource Bundle?
 
-Resource bundle là tập tài nguyên dạng key/value để tách nội dung hiển thị khỏi code và flow definition. Trong Java/Spring, dạng thường gặp là file `.properties`:
+A resource bundle is a key/value resource set that separates display text from code and flow definitions. In Java/Spring, the common format is `.properties` files:
 
 ~~~properties
-booking.title=Đặt lịch tư vấn
-booking.slot.required=Vui lòng chọn khung giờ.
-booking.slot.unavailable=Khung giờ vừa chọn không còn trống.
-booking.review.heading=Kiểm tra thông tin đặt lịch
-booking.confirm=Xác nhận đặt lịch
+booking.title=Book a consultation
+booking.slot.required=Please choose a time slot.
+booking.slot.unavailable=The selected time slot is no longer available.
+booking.review.heading=Review booking details
+booking.confirm=Confirm booking
 ~~~
 
-Code và XML tham chiếu **key**:
+Code and XML reference **keys**:
 
 ~~~java
 new MessageBuilder()
         .error()
         .source("slotId")
         .code("booking.slot.unavailable")
-        .defaultText("Khung giờ không còn trống.")
+        .defaultText("Time slot is no longer available.")
         .build();
 ~~~
 
-View có thể dùng key cho tiêu đề, nhãn, nút hoặc hướng dẫn. Khi locale thay đổi, message source tìm giá trị tương ứng mà không cần sửa logic điều hướng.
+Views can use keys for headings, labels, buttons, or guidance. When the locale changes, the message source finds the matching value without changing navigation logic.
 
-### 2.1. Tách ý nghĩa khỏi câu chữ
+### 2.1. Separating Meaning from Wording
 
-Không nên viết:
+Do not write:
 
 ~~~java
 messages.addMessage(new MessageBuilder()
         .error()
-        .defaultText("Khung giờ vừa chọn không còn trống.")
+        .defaultText("The selected time slot is no longer available.")
         .build());
 ~~~
 
-nếu ứng dụng cần hỗ trợ nhiều ngôn ngữ và quản lý bản dịch tập trung. Nên gắn code ổn định:
+if the application needs multi-language support and centralized translation management. Attach a stable code:
 
 ~~~java
 messages.addMessage(new MessageBuilder()
         .error()
         .source("slotId")
         .code("booking.slot.unavailable")
-        .defaultText("Khung giờ vừa chọn không còn trống.")
+        .defaultText("The selected time slot is no longer available.")
         .build());
 ~~~
 
-`code` là định danh nội dung; `defaultText` là dự phòng khi không phân giải được code theo cơ chế được cấu hình. Không nên dùng câu tiếng Việt làm key vì khi sửa câu chữ sẽ buộc sửa cả code Java, XML hoặc template.
+`code` identifies the content; `defaultText` is the fallback when the code cannot be resolved by the configured mechanism. Do not use a full UI sentence as the key, because editing wording would force changes across Java code, XML, or templates.
 
-## 3. Cách đặt tên bundle theo flow ID
+## 3. Naming Bundles by Flow ID
 
-Trong cách tổ chức flow resource thông dụng của Spring Web Flow, **flow-specific message bundle được đặt tên theo flow ID** và nằm cạnh flow definition/resource của flow.
+In Spring Web Flow's standard flow resource layout, **the flow-specific message bundle is named after the flow ID** and sits next to the flow definition/resources.
 
-Ví dụ flow ID là `booking`:
+Example when the flow ID is `booking`:
 
 ~~~text
 booking/
@@ -102,11 +102,11 @@ booking/
   booking_en.properties
 ~~~
 
-Flow ID là tên logic được đăng ký trong `FlowRegistry`, còn tên file XML là một phần cấu trúc resource. Trong ví dụ trên, cả hai cùng gợi tên `booking` để dễ nhận diện.
+The Flow ID is the logical name registered in `FlowRegistry`, while the XML filename is part of the resource structure. In the example above, both use `booking` for easy recognition.
 
-### 3.1. Đường dẫn phải khớp vị trí flow resource
+### 3.1. Paths Must Match Flow Resource Locations
 
-Một cấu trúc khác:
+Another layout:
 
 ~~~text
 src/main/resources/
@@ -121,13 +121,13 @@ src/main/resources/
       account_vi.properties
 ~~~
 
-Nếu `appointment` và `account` là hai flow ID riêng, mỗi flow có bộ message độc lập. Không đặt tất cả file vào một thư mục không liên quan rồi giả định Web Flow tự tìm được.
+If `appointment` and `account` are two distinct flow IDs, each flow has an independent message set. Do not drop all files into an unrelated directory and assume Web Flow will automatically find them.
 
-**Lưu ý theo phiên bản/cấu hình:** cách Web Flow phát hiện resource bundle phụ thuộc cơ chế resource loader, flow location và cấu hình message source của ứng dụng. Khi flow definition không nằm cạnh bundle theo quy ước thông dụng, cần đối chiếu tài liệu phiên bản đang dùng hoặc cấu hình message source tường minh. Đừng chỉ đổi tên file rồi cho rằng mọi classpath layout đều được tự động quét.
+**Version/configuration note:** how Web Flow discovers resource bundles depends on the resource loader, flow location, and application message source configuration. When a flow definition does not sit next to its bundle under the standard convention, consult your version's documentation or configure the message source explicitly. Do not simply rename a file and assume every classpath layout is scanned automatically.
 
-### 3.2. Không nhầm flow ID với tên view-state
+### 3.2. Do Not Confuse Flow ID with View-State Names
 
-Giả sử:
+Suppose:
 
 ~~~xml
 <flow id="booking">
@@ -136,89 +136,89 @@ Giả sử:
 </flow>
 ~~~
 
-`booking` là phạm vi flow; `chooseSlot` và `review` là state ID. Bundle theo flow thường là `booking.properties`, không phải bắt buộc tạo `chooseSlot.properties` và `review.properties`.
+`booking` is the flow scope; `chooseSlot` and `review` are state IDs. The flow bundle is normally `booking.properties`, without requiring `chooseSlot.properties` and `review.properties`.
 
-Nếu một state có rất nhiều thuật ngữ đặc thù, có thể tổ chức key theo prefix:
+If a state has lots of specialized terminology, organize keys by prefix:
 
 ~~~properties
-booking.chooseSlot.title=Chọn khung giờ
-booking.chooseSlot.help=Chọn thời gian phù hợp với bạn.
-booking.review.title=Kiểm tra lịch hẹn
-booking.review.confirm=Đặt lịch
+booking.chooseSlot.title=Choose a time slot
+booking.chooseSlot.help=Select a time that fits your schedule.
+booking.review.title=Review appointment
+booking.review.confirm=Book appointment
 ~~~
 
-Prefix giúp nhóm message theo state mà vẫn giữ **một bundle riêng cho flow**.
+Prefixes group messages by state while keeping **one dedicated bundle per flow**.
 
-## 4. Bundle riêng và message source dùng chung
+## 4. Flow-Specific Bundles vs. Shared Message Sources
 
-Không phải mọi message đều nên nhân bản vào từng flow. Một ứng dụng thường có hai nhóm:
+Not every message belongs duplicated across every flow. An application typically has two groups:
 
-| Phạm vi | Ví dụ | Nơi phù hợp |
+| Scope | Example | Appropriate home |
 | --- | --- | --- |
-| Dùng chung toàn ứng dụng | “Lưu”, “Hủy”, “Trường bắt buộc”, lỗi hệ thống chung | Application-wide MessageSource |
-| Chỉ thuộc một flow | “Khung giờ đặt lịch đã hết”, “Mã xác nhận booking không hợp lệ” | Flow-specific resource bundle |
+| Application-wide | "Save", "Cancel", "Required field", generic system errors | Application-wide MessageSource |
+| Single-flow only | "Consultation slot sold out", "Invalid booking confirmation code" | Flow-specific resource bundle |
 
-Ví dụ global:
+Global example:
 
 ~~~properties
 # messages.properties
-common.save=Lưu
-common.cancel=Hủy
-common.back=Quay lại
-common.next=Tiếp tục
-common.required=Trường này là bắt buộc.
-common.unexpected=Đã xảy ra lỗi. Vui lòng thử lại sau.
+common.save=Save
+common.cancel=Cancel
+common.back=Back
+common.next=Continue
+common.required=This field is required.
+common.unexpected=An error occurred. Please try again later.
 ~~~
 
-Ví dụ riêng cho booking:
+Booking-specific example:
 
 ~~~properties
 # booking.properties
-booking.title=Đặt lịch tư vấn
-booking.slot.required=Vui lòng chọn khung giờ.
-booking.slot.unavailable=Khung giờ vừa chọn không còn trống.
-booking.confirmation.pending=Đang kiểm tra kết quả đặt lịch.
+booking.title=Book a consultation
+booking.slot.required=Please choose a time slot.
+booking.slot.unavailable=The selected time slot is no longer available.
+booking.confirmation.pending=Checking booking status.
 ~~~
 
-### 4.1. Tìm message theo phạm vi
+### 4.1. Resolving Messages by Scope
 
-Trong một cấu hình điển hình, Web Flow có thể phân giải message trong tài nguyên gắn với flow và phối hợp với message source cha/toàn ứng dụng. Mục đích là:
+In a typical configuration, Web Flow can resolve messages within flow-bound resources while coordinating with a parent/application-wide message source. The goals are:
 
-1. Flow tìm được nội dung đặc thù của chính nó.
-2. Nội dung dùng chung có thể được tái sử dụng từ application message source.
-3. Nếu không tìm thấy key, ứng dụng có fallback có chủ đích thay vì hiện chuỗi rỗng.
+1. A flow finds its own domain-specific content.
+2. Shared content can be reused from the application message source.
+3. If a key is missing, the application has an intentional fallback instead of rendering a blank string.
 
-**Thứ tự ưu tiên và fallback chính xác phụ thuộc phiên bản và cấu hình message source.** Không nên khẳng định flow bundle luôn ghi đè global bundle trong mọi setup, hoặc ngược lại. Nếu cùng một key tồn tại ở cả hai nơi, hãy viết integration test để xác nhận nguồn nào được chọn trong cấu hình thực tế.
+**Exact precedence and fallback order depend on version and message source configuration.** Never assert that a flow bundle always overrides the global bundle in every setup, or vice versa. If the same key exists in both places, write an integration test to confirm which source wins in your actual configuration.
 
-### 4.2. Quy tắc chọn nơi đặt key
+### 4.2. Rules for Deciding Where a Key Belongs
 
-- Nếu message chỉ có ý nghĩa trong booking, dùng prefix `booking.` và bundle booking.
-- Nếu nhiều flow thực sự dùng cùng ý nghĩa/cùng nội dung, dùng global key `common.`.
-- Nếu hai flow dùng câu giống nhau nhưng ý nghĩa nghiệp vụ khác nhau, giữ key riêng để dịch độc lập.
-- Tránh copy toàn bộ global bundle vào từng flow; điều đó tạo bản dịch trùng lặp và dễ lệch.
+- If a message only has meaning in `booking`, use the `booking.` prefix and the booking bundle.
+- If multiple flows genuinely share the same meaning and wording, use a global `common.` key.
+- If two flows use similar wording with different business meanings, keep separate keys so they can be translated independently.
+- Avoid copying the entire global bundle into every flow; that creates duplicate translations that quickly drift out of sync.
 
-## 5. Bản địa hóa theo locale
+## 5. Localization by Locale
 
-Java resource bundle hỗ trợ tên file theo quy tắc locale. Ví dụ:
+Java resource bundles support locale-based filenames. Example:
 
 ~~~text
-booking.properties       # Bản mặc định
-booking_vi.properties    # Tiếng Việt
-booking_en.properties    # Tiếng Anh
-booking_vi_VN.properties # Tiếng Việt, Việt Nam
-booking_en_US.properties # Tiếng Anh, Hoa Kỳ
+booking.properties       # Default bundle
+booking_vi.properties    # Vietnamese
+booking_en.properties    # English
+booking_vi_VN.properties # Vietnamese, Vietnam
+booking_en_US.properties # English, United States
 ~~~
 
-Locale thực tế có thể đến từ:
+The active locale can come from:
 
-- Locale của request do Spring MVC xác định.
-- Cookie/session hoặc profile người dùng theo chính sách ứng dụng.
-- Header `Accept-Language` của trình duyệt.
-- Một lựa chọn ngôn ngữ rõ ràng trên giao diện.
+- Request locale resolved by Spring MVC.
+- Cookie/session or user profile per application policy.
+- Browser `Accept-Language` header.
+- An explicit language switcher in the UI.
 
-Resource bundle chỉ cung cấp bản dịch. **Nó không tự quyết định người dùng đang dùng locale nào**; ứng dụng phải có cơ chế xác định và truyền locale vào message resolution.
+Resource bundles only supply translations. **They do not decide which locale a user is using**; the application must determine and pass the locale into message resolution.
 
-### 5.1. Ví dụ hai ngôn ngữ
+### 5.1. Bilingual Example
 
 **booking_vi.properties**
 
@@ -246,56 +246,56 @@ booking.success=Your booking has been confirmed.
 booking.pending=We are checking the status of your booking.
 ~~~
 
-Cùng một key biểu thị cùng một ý nghĩa. Khi locale là `vi`, nội dung tiếng Việt được chọn; khi locale là `en`, nội dung tiếng Anh được chọn theo quy tắc phân giải locale.
+The same key expresses the same meaning. When the locale is `vi`, Vietnamese text is chosen; when the locale is `en`, English text is chosen per locale resolution rules.
 
-### 5.2. Fallback khi thiếu bản dịch
+### 5.2. Fallback When a Translation Is Missing
 
-Giả sử bundle `booking_vi.properties` không có `booking.pending`. Java/Spring có thể tiếp tục tìm resource ít cụ thể hơn như `booking.properties` hoặc message source cha, tùy cách cấu hình.
+Suppose `booking_vi.properties` lacks `booking.pending`. Java/Spring may fall back to a less specific resource such as `booking.properties` or a parent message source, depending on configuration.
 
-Một chiến lược an toàn:
+A safe strategy:
 
-1. Duy trì bundle mặc định có đủ các key bắt buộc.
-2. Bổ sung bản dịch cho từng locale được hỗ trợ.
-3. Cho phép fallback có chủ đích khi thiếu bản dịch.
-4. Có test phát hiện key thiếu trước khi phát hành.
-5. Không để người dùng nhìn thấy key nội bộ như `booking.pending`.
+1. Maintain a default bundle containing all required keys.
+2. Add translations for every supported locale.
+3. Allow intentional fallbacks when a translation is missing.
+4. Add tests to catch missing keys before release.
+5. Never expose internal keys such as `booking.pending` to end users.
 
-Không dùng default text ở ngôn ngữ sai làm cách che việc thiếu bản dịch. Một fallback kỹ thuật có thể giúp tránh trang trống, nhưng chất lượng ngôn ngữ vẫn cần được kiểm soát.
+Do not use default text in the wrong language to hide missing translations. A technical fallback avoids blank screens, but language quality still needs oversight.
 
-## 6. Locale có thể thay đổi giữa các request của một flow
+## 6. Locale Can Change Between Requests in One Flow
 
-Flow nhiều bước thường tồn tại qua nhiều request HTTP. Người dùng có thể đổi ngôn ngữ khi đang ở `review` rồi quay lại `chooseSlot`.
+Multi-step flows span multiple HTTP requests. A user may switch languages while on `review` and then return to `chooseSlot`.
 
-Một cách tổ chức hợp lý:
+A sound structure:
 
 ~~~text
 FlowExecution:
-  flowScope.booking = dữ liệu nghiệp vụ đã bind
+  flowScope.booking = bound business data
   current state = review
 
 Request 1:
   locale = vi
   render booking_vi.properties
 
-Người dùng đổi locale
+User changes locale
 
 Request 2:
   locale = en
   render booking_en.properties
-  flowScope.booking vẫn giữ giá trị nghiệp vụ
+  flowScope.booking retains business values
 ~~~
 
-**Không lưu câu đã dịch làm dữ liệu nghiệp vụ trong flowScope.** Hãy lưu mã dịch vụ, số lượng, ngày giờ hoặc ID; view resolve lại message theo locale hiện tại.
+**Do not store translated sentences as business data in `flowScope`.** Store service codes, quantities, dates/times, or IDs; let the view re-resolve messages for the current locale.
 
-### 6.1. Locale của message và format dữ liệu là hai việc liên quan
+### 6.1. Message Locale and Data Formatting Are Related Concerns
 
-Một trang tiếng Việt có thể hiển thị `1.234,50`, trong khi tiếng Anh hiển thị `1,234.50`. Message bundle dịch nhãn và câu chữ; formatter/converter chịu trách nhiệm định dạng số, ngày và tiền theo locale.
+A Vietnamese page may display `1.234,50`, while English displays `1,234.50`. Message bundles translate labels and sentences; formatters/converters handle locale-specific formatting of numbers, dates, and currencies.
 
-Không đặt sẵn mọi chuỗi định dạng số trong resource bundle nếu có thể dùng formatter phù hợp. Cũng không lấy locale của một message rồi tự suy ra rằng mọi dữ liệu form đã được parse theo cùng locale; conversion/binding phải được cấu hình riêng.
+Do not hardcode pre-formatted number strings in resource bundles when an appropriate formatter can be used. Likewise, do not infer from a message's locale that all form inputs were parsed using that same locale; conversion/binding must be configured separately.
 
-## 7. Resource bundle dùng cho validation
+## 7. Resource Bundles for Validation
 
-Spring Web Flow hỗ trợ validation thông qua cơ chế binding/message. Validator có thể thêm message theo code:
+Spring Web Flow supports validation through its binding/message mechanism. Validators can add messages by code:
 
 ~~~java
 import org.springframework.binding.message.MessageBuilder;
@@ -312,14 +312,14 @@ public class BookingValidator {
                             .error()
                             .source("slotId")
                             .code("booking.chooseSlot.required")
-                            .defaultText("Vui lòng chọn khung giờ.")
+                            .defaultText("Please choose a time slot.")
                             .build());
         }
     }
 }
 ~~~
 
-Bundle:
+Bundles:
 
 ~~~properties
 # booking_vi.properties
@@ -333,45 +333,45 @@ booking.chooseSlot.required=Please choose a time slot.
 booking.attendees.range=Attendees must be between {0} and {1}.
 ~~~
 
-Trong ví dụ, `source("slotId")` xác định field liên quan; `code(...)` là key để tìm bản dịch. View phải hiển thị message gắn field đúng vị trí. Việc tạo code và resolve code thực tế còn phụ thuộc validator, binding và message source đã được cấu hình.
+In this example, `source("slotId")` identifies the related field; `code(...)` is the key for looking up the translation. The view must render field-attached messages in the right place. Actual code generation and resolution also depend on the configured validator, binding, and message source.
 
-### 7.1. Lỗi conversion có thể có code khác
+### 7.1. Conversion Errors Can Have Different Codes
 
-Nếu request gửi `attendees=abc` trong khi property đích là `Integer`, lỗi xảy ra ở conversion/binding trước khi validator có một số nguyên hợp lệ để kiểm tra range.
+If a request sends `attendees=abc` when the target property is `Integer`, the error happens during conversion/binding before the validator ever sees an integer to check range.
 
-Đừng giả định code tự sinh của lỗi conversion luôn là `booking.attendees.range`. Hãy kiểm tra code được Web Flow/Spring Binding tạo ra trong phiên bản đang dùng và cung cấp mapping tương ứng nếu muốn bản địa hóa chính xác.
+Do not assume the auto-generated conversion error code is `booking.attendees.range`. Inspect the codes produced by Web Flow/Spring Binding in your active version and provide matching mappings if you want exact localization.
 
-### 7.2. Tránh phát hai message cho một lỗi
+### 7.2. Avoid Emitting Two Messages for One Failure
 
-Nếu binder đã báo lỗi chuyển đổi, validator không nên thêm thêm một lỗi “số người phải từ 1 đến 8” khi giá trị hiện tại chưa có kiểu số. Hãy phân biệt:
+If the binder already reported a conversion error, the validator should not add a second error saying "attendees must be between 1 and 8" when no numeric value exists yet. Distinguish:
 
-- **Conversion error:** không thể tạo giá trị Java.
-- **Validation error:** đã có giá trị Java nhưng vi phạm ràng buộc.
-- **Business outcome:** giá trị hợp lệ nhưng tài nguyên không còn khả dụng.
+- **Conversion error:** cannot construct a Java value.
+- **Validation error:** Java value exists, but violates a constraint.
+- **Business outcome:** value is valid, but the resource is no longer available.
 
-Resource bundle có thể chứa key cho cả ba, nhưng tầng phát message phải đúng trách nhiệm.
+The resource bundle can hold keys for all three, while each message-emitting layer stays within its responsibility.
 
-## 8. Resource bundle cho nhãn, hướng dẫn và nút trong view
+## 8. Resource Bundles for View Labels, Guidance, and Buttons
 
-Ngoài lỗi, flow bundle có thể chứa các chuỗi phục vụ giao diện:
+Beyond errors, a flow bundle can hold UI copy:
 
 ~~~properties
-booking.chooseSlot.title=Chọn khung giờ
-booking.chooseSlot.description=Chọn thời gian phù hợp với lịch của bạn.
-booking.chooseSlot.slotLabel=Khung giờ
-booking.chooseSlot.attendeesLabel=Số người tham gia
-booking.actions.back=Quay lại
-booking.actions.next=Tiếp tục
-booking.actions.cancel=Hủy
-booking.review.title=Kiểm tra thông tin đặt lịch
-booking.review.confirm=Đặt lịch
+booking.chooseSlot.title=Choose a time slot
+booking.chooseSlot.description=Select a time that fits your schedule.
+booking.chooseSlot.slotLabel=Time slot
+booking.chooseSlot.attendeesLabel=Number of attendees
+booking.actions.back=Back
+booking.actions.next=Continue
+booking.actions.cancel=Cancel
+booking.review.title=Review booking details
+booking.review.confirm=Book appointment
 ~~~
 
-Nhóm key theo state và vai trò giúp translator hiểu ngữ cảnh. Một key `booking.actions.back` có thể được dùng ở nhiều state trong cùng flow, trong khi `booking.chooseSlot.slotLabel` chỉ dành cho màn hình chọn giờ.
+Grouping keys by state and role helps translators understand context. A key like `booking.actions.back` can be shared across states in the same flow, while `booking.chooseSlot.slotLabel` is dedicated to the slot-selection screen.
 
-### 8.1. View template chỉ tham chiếu key
+### 8.1. View Templates Only Reference Keys
 
-Ví dụ pseudocode template:
+Template pseudocode example:
 
 ~~~html
 <h1>#{booking.chooseSlot.title}</h1>
@@ -382,13 +382,13 @@ Ví dụ pseudocode template:
 </button>
 ~~~
 
-Đây là **minh họa ý tưởng**, cú pháp thực tế khác nhau giữa JSP, Thymeleaf hoặc view technology mà ứng dụng dùng. Không mặc định `#{...}` là cú pháp dùng được ở mọi template engine.
+This is **conceptual illustration**; exact syntax differs across JSP, Thymeleaf, or whichever view technology your app uses. Do not assume `#{...}` works in every template engine.
 
-Nếu view được render bởi một engine tích hợp Spring MessageSource, hãy cấu hình view resolver/message expression theo engine đó và kiểm thử locale thực tế.
+If views are rendered by an engine integrated with Spring `MessageSource`, configure view resolvers/message expressions per that engine and test with real locales.
 
-## 9. Message trong action: kết quả nghiệp vụ theo ngôn ngữ
+## 9. Messages in Actions: Localized Business Outcomes
 
-Giả sử người dùng đã chọn `slotId` hợp lệ về kiểu nhưng người khác vừa đặt khung giờ đó. Service trả outcome `SLOT_UNAVAILABLE`; action phát message:
+Suppose the user picked a type-valid `slotId`, but someone else just booked that slot. The service returns `SLOT_UNAVAILABLE`; the action emits a message:
 
 ~~~java
 context.getMessageContext().addMessage(
@@ -396,7 +396,7 @@ context.getMessageContext().addMessage(
                 .error()
                 .source("slotId")
                 .code("booking.slot.unavailable")
-                .defaultText("Khung giờ vừa chọn không còn trống.")
+                .defaultText("The selected time slot is no longer available.")
                 .build());
 
 return new Event(this, "slotUnavailable");
@@ -412,7 +412,7 @@ Flow:
 </action-state>
 ~~~
 
-Bundle:
+Bundles:
 
 ~~~properties
 # booking_vi.properties
@@ -424,21 +424,21 @@ booking.slot.unavailable=Khung giờ vừa chọn không còn trống. Vui lòng
 booking.slot.unavailable=The selected time slot is no longer available. Please choose another.
 ~~~
 
-**Message và event có vai trò khác nhau:** message giải thích cho người dùng; event `slotUnavailable` chọn transition. Resource bundle không điều khiển flow.
+**Messages and events have distinct roles:** the message explains to the user; the `slotUnavailable` event selects the transition. Resource bundles do not control flow execution.
 
-### 9.1. Vòng đời message khi chuyển state
+### 9.1. Message Lifecycle Across State Transitions
 
-Message được thêm ở action-state có thể cần hiển thị tại view-state kế tiếp. Cần kiểm tra cơ chế lưu/hiển thị message của Web Flow và view engine đang dùng, nhất là khi có redirect hoặc flow execution tạm dừng.
+A message added in an `action-state` may need to appear on the subsequent `view-state`. Verify how Web Flow and your view engine preserve and display messages, especially across redirects or paused executions.
 
-Nếu thông báo phải tồn tại lâu hơn vòng đời MessageContext, có thể giữ **mã outcome** trong scope phù hợp rồi resolve lại ở view đích. Tránh lưu câu đã dịch vào session chung vì:
+If a message must outlive the `MessageContext` lifecycle, keep an **outcome code** in an appropriate scope and resolve it again on the target view. Avoid storing translated sentences in the general HTTP session because:
 
-- Người dùng có thể đổi locale.
-- Nhiều tab có thể hiển thị nhầm thông báo.
-- Message cũ có thể tồn tại sau khi người dùng đã sửa xong.
+- Users may switch locales.
+- Multiple tabs may display the wrong message.
+- Stale messages may linger after the user already corrected the issue.
 
-## 10. Message có tham số và định dạng
+## 10. Parameterized Messages and Formatting
 
-Một key có thể chứa tham số:
+A key can include parameters:
 
 ~~~properties
 # booking_vi.properties
@@ -454,7 +454,7 @@ booking.slot.remaining=This time slot has {0} places remaining.
 booking.fee=Consultation fee: {0}
 ~~~
 
-Code có thể truyền arguments cho MessageBuilder:
+Code can pass arguments to `MessageBuilder`:
 
 ~~~java
 context.getMessageContext().addMessage(
@@ -462,37 +462,37 @@ context.getMessageContext().addMessage(
                 .warning()
                 .code("booking.slot.remaining")
                 .args(2)
-                .defaultText("Khung giờ này còn ít chỗ.")
+                .defaultText("Few places remain in this time slot.")
                 .build());
 ~~~
 
-Việc định dạng argument phụ thuộc message source/MessageFormat và locale. Với tiền tệ, ngày giờ hoặc số nhiều, nên dùng kiểu dữ liệu có ý nghĩa và formatter phù hợp thay vì nối chuỗi thủ công.
+Argument formatting depends on the message source/`MessageFormat` and locale. For currencies, dates/times, or plurals, use meaningful data types and proper formatters instead of manual string concatenation.
 
-### 10.1. Dấu nháy và dấu ngoặc nhọn trong properties
+### 10.1. Quotes and Braces in Properties Files
 
-Resource bundle kiểu Java dùng quy tắc escape và định dạng của `MessageFormat` khi message có tham số. Dấu nháy đơn, dấu ngoặc nhọn hoặc dấu gạch chéo ngược có thể cần escape tùy nội dung.
+Java-style resource bundles use `MessageFormat` escaping and formatting rules when a message has arguments. Single quotes, curly braces, or backslashes may require escaping depending on the text.
 
-Ví dụ:
+Example:
 
 ~~~properties
-booking.welcome=Chào {0}, bạn đã chọn gói {1}.
+booking.welcome=Hello {0}, you selected package {1}.
 ~~~
 
-Nếu nội dung chứa literal `'` hoặc `{`, hãy test message sau khi resolve thay vì chỉ đọc file. Một file properties hợp cú pháp không đảm bảo chuỗi định dạng sẽ render đúng với mọi argument.
+If content includes literal `'` or `{`, test the message after resolution rather than merely reading the properties file. A syntactically valid properties file does not guarantee the formatted string renders properly for all arguments.
 
-### 10.2. Số nhiều và khác biệt ngôn ngữ
+### 10.2. Plurals and Language Differences
 
-Không phải ngôn ngữ nào cũng dùng quy tắc số nhiều như tiếng Anh. Một mẫu đơn giản:
+Not every language follows English pluralization rules. A simple template:
 
 ~~~properties
 booking.slot.count=You have {0} slots.
 ~~~
 
-có thể không đủ cho ngôn ngữ cần nhiều dạng số nhiều. Khi nội dung yêu cầu quy tắc phức tạp, sử dụng cơ chế pluralization/i18n phù hợp của ứng dụng hoặc tách message theo outcome rõ ràng; không ghép hậu tố `s` trong Java.
+may be insufficient for languages needing multiple plural forms. When copy requires complex plural rules, use your application's pluralization/i18n mechanism or split messages by explicit outcomes; never append `"s"` in Java.
 
-## 11. Resource bundle cho flow con (subflow)
+## 11. Resource Bundles for Subflows
 
-Một flow cha `booking` có thể gọi subflow `verifyContact`. Flow con có nội dung riêng:
+A parent flow `booking` can call a subflow `verifyContact`. The subflow owns its own copy:
 
 ~~~text
 flows/
@@ -505,30 +505,30 @@ flows/
       verifyContact_vi.properties
 ~~~
 
-Ví dụ:
+Example:
 
 **booking.properties**
 
 ~~~properties
-booking.title=Đặt lịch tư vấn
-booking.confirm=Đặt lịch
-booking.contact.verified=Thông tin liên hệ đã được xác minh.
+booking.title=Book a consultation
+booking.confirm=Book appointment
+booking.contact.verified=Contact information has been verified.
 ~~~
 
 **verifyContact.properties**
 
 ~~~properties
-verifyContact.title=Xác minh thông tin liên hệ
-verifyContact.code.required=Vui lòng nhập mã xác minh.
-verifyContact.code.invalid=Mã xác minh không đúng.
-verifyContact.code.expired=Mã xác minh đã hết hạn.
+verifyContact.title=Verify contact information
+verifyContact.code.required=Please enter the verification code.
+verifyContact.code.invalid=Incorrect verification code.
+verifyContact.code.expired=Verification code has expired.
 ~~~
 
-Flow con sở hữu các màn hình và message riêng của quá trình xác minh. Flow cha sở hữu message của quy trình đặt lịch.
+The subflow owns screens and messages specific to verification. The parent flow owns messages for the booking journey.
 
-### 11.1. Flow cha không nên phụ thuộc key nội bộ của flow con
+### 11.1. The Parent Flow Should Not Depend on Subflow Internal Keys
 
-Nếu flow cha muốn hiển thị kết quả xác minh, hãy nhận **outcome hoặc dữ liệu có cấu trúc** từ subflow và tạo message thuộc flow cha khi cần.
+If the parent flow wants to show verification results, receive an **outcome or structured data** from the subflow and create a parent-flow message when needed.
 
 ~~~xml
 <subflow-state id="verifyContact" subflow="verifyContact">
@@ -538,41 +538,41 @@ Nếu flow cha muốn hiển thị kết quả xác minh, hãy nhận **outcome 
 </subflow-state>
 ~~~
 
-Flow con có thể kết thúc bằng `verified`; flow cha quyết định message `booking.contact.verified` nếu người dùng cần được thông báo ở màn hình review.
+The subflow can end with `verified`; the parent flow decides to emit `booking.contact.verified` if the user needs confirmation on the review screen.
 
-Không giả định MessageContext của subflow sẽ luôn được render trong flow cha hoặc bundle của flow con sẽ tự động được dùng để phân giải mọi key ở view cha.
+Never assume a subflow's `MessageContext` will always render inside the parent flow, or that the subflow's bundle will automatically resolve keys in parent views.
 
-## 12. Dùng lại key và tránh xung đột
+## 12. Reusing Keys and Avoiding Collisions
 
-Hai flow có thể vô tình cùng đặt key `title` nhưng ý nghĩa khác nhau. Khi tài nguyên được phân giải qua nhiều message source, key chung chung làm khó truy vết.
+Two flows might accidentally both define a `title` key with different meanings. When resources resolve across multiple message sources, generic keys make tracing difficult.
 
-Nên dùng key có namespace:
+Use namespaced keys:
 
 ~~~properties
-booking.title=Đặt lịch tư vấn
-checkout.title=Thanh toán đơn hàng
-profile.title=Thông tin cá nhân
-support.title=Hỗ trợ khách hàng
+booking.title=Book a consultation
+checkout.title=Order checkout
+profile.title=Personal profile
+support.title=Customer support
 ~~~
 
-Trong flow-specific bundle, prefix flow ID vẫn có ích dù bundle đã có phạm vi riêng:
+Even inside a flow-specific bundle, prefixing with the flow ID remains helpful even though the bundle is already scoped:
 
-- Dễ chuyển key sang global bundle nếu sau này cần.
-- Dễ grep, review và tìm nơi sử dụng.
-- Giảm xung đột nếu có nhiều message source được kết hợp.
-- Giúp translator hiểu ngữ cảnh khi key được export ra công cụ dịch.
+- Easier to promote a key to the global bundle later if needed.
+- Easier to grep, review, and locate usages.
+- Reduces collisions if multiple message sources are combined.
+- Helps translators understand context when keys are exported to translation tools.
 
-### 12.1. Khi nào đưa key từ flow lên global?
+### 12.1. When to Promote a Key from a Flow to Global
 
-Chỉ chuyển khi các flow thực sự chia sẻ **cùng ý nghĩa và cùng yêu cầu bản dịch**. Ví dụ `common.cancel` có thể dùng chung. Còn “Hủy đặt lịch” và “Hủy giao dịch thanh toán” có thể có chính sách khác nhau, nên giữ key riêng.
+Move a key only when flows truly share **the exact same meaning and translation requirements**. For example, `common.cancel` can be shared. By contrast, "Cancel booking" and "Cancel payment transaction" may carry different policies, so keep separate keys.
 
-Đừng chuyển key lên global chỉ để giảm số file; phạm vi sở hữu nội dung quan trọng hơn số lượng file.
+Do not move keys to global merely to reduce file count; content ownership boundaries matter more than file count.
 
-## 13. Cấu hình message source và tích hợp Spring
+## 13. Message Source Configuration and Spring Integration
 
-Spring Framework cung cấp abstraction `MessageSource` để phân giải message theo code, arguments và locale. Một ứng dụng có thể cấu hình application-wide source bằng `ResourceBundleMessageSource` hoặc `ReloadableResourceBundleMessageSource` tùy môi trường.
+Spring Framework provides the `MessageSource` abstraction to resolve messages by code, arguments, and locale. An application can configure an application-wide source using `ResourceBundleMessageSource` or `ReloadableResourceBundleMessageSource` depending on the environment.
 
-Ví dụ cấu hình Spring XML cho bundle dùng chung:
+Example Spring XML configuration for shared bundles:
 
 ~~~xml
 <bean id="messageSource"
@@ -587,11 +587,11 @@ Ví dụ cấu hình Spring XML cho bundle dùng chung:
 </bean>
 ~~~
 
-Đây là cấu hình **application-wide** minh họa. Nó không tự chứng minh Web Flow đã phát hiện tất cả flow-specific bundles. Cơ chế flow resource bundle và message source cha cần được cấu hình/tích hợp đúng phiên bản.
+This is an illustrative **application-wide** configuration. It does not prove Web Flow has discovered all flow-specific bundles. Flow resource bundles and parent message sources must be configured and wired according to your version.
 
-### 13.1. Flow-specific resource không phải lúc nào cũng là basename global
+### 13.1. Flow-Specific Resources Are Not Always Global Basenames
 
-Một lựa chọn là cấu hình mọi flow bundle vào global basename list:
+One option is adding every flow bundle to the global basename list:
 
 ~~~xml
 <property name="basenames">
@@ -603,70 +603,70 @@ Một lựa chọn là cấu hình mọi flow bundle vào global basename list:
 </property>
 ~~~
 
-Cách này **biến các bundle flow thành tài nguyên của message source toàn ứng dụng** và có thể gây xung đột key hoặc không giữ đúng phạm vi riêng. Chỉ dùng nếu kiến trúc chủ động muốn một message source chung và hiểu rõ thứ tự basename/precedence.
+That approach **turns flow bundles into application-wide message source resources** and can cause key collisions or break isolation. Use it only if the architecture deliberately wants one shared message source and you clearly understand basename precedence.
 
-Nếu muốn dùng cơ chế flow-specific của Web Flow, hãy giữ cấu trúc resource theo flow và cấu hình FlowBuilderServices/message source đúng với phiên bản. Đừng đồng thời cấu hình cùng bundle ở nhiều nơi mà không có test về ưu tiên.
+If you want Web Flow's flow-specific mechanism, keep the per-flow resource layout and configure `FlowBuilderServices`/message sources per your version. Do not simultaneously register the same bundle in multiple places without testing precedence.
 
-### 13.2. Đừng tự đoán API cấu hình từ phiên bản khác
+### 13.2. Do Not Guess Configuration APIs from Another Version
 
-Các dự án có thể dùng:
+Projects may use:
 
-- Spring Web Flow 2.x với XML namespace.
-- Spring Web Flow được cấu hình qua Java configuration.
-- Spring MVC và MessageSource riêng.
-- View engine JSP/Thymeleaf hoặc một giải pháp khác.
+- Spring Web Flow 2.x with XML namespaces.
+- Spring Web Flow configured via Java configuration.
+- Separate Spring MVC and `MessageSource` setups.
+- JSP/Thymeleaf view engines or another rendering stack.
 
-Tên class, điểm nối, cách tạo flow-specific message source và cú pháp cấu hình có thể khác theo phiên bản. Trước khi áp dụng, kiểm tra dependency thực tế và API tương ứng. Bài này tập trung vào **mô hình tổ chức resource và nguyên tắc phân giải**, không cam kết một đoạn XML duy nhất chạy nguyên văn trên mọi tổ hợp phiên bản.
+Class names, extension points, how flow-specific message sources are created, and configuration syntax can vary across versions. Before applying, verify your actual dependencies and corresponding APIs. This lesson focuses on **resource organization models and resolution principles**, rather than guaranteeing a single XML snippet runs verbatim across every version combination.
 
-## 14. Encoding và quy tắc file properties
+## 14. Encoding and Properties File Rules
 
-Các file resource bundle chứa tiếng Việt cần được lưu đúng encoding. Với Spring MessageSource, cấu hình encoding UTF-8 phù hợp giúp tránh lỗi hiển thị dấu.
+Resource bundle files containing Vietnamese characters must be saved with the right encoding. With Spring `MessageSource`, configuring UTF-8 encoding prevents garbled diacritics.
 
-Ví dụ nội dung:
+Example content:
 
 ~~~properties
 booking.title=Đặt lịch tư vấn
 booking.error=Không thể hoàn tất yêu cầu.
 ~~~
 
-### 14.1. Kiểm tra encoding trong build và runtime
+### 14.1. Checking Encoding at Build and Runtime
 
-- Lưu file bằng UTF-8 theo convention của dự án.
-- Cấu hình message source với encoding tương ứng nếu API hỗ trợ.
-- Kiểm tra cách runtime Java đọc resource bundle theo JDK/version đang dùng.
-- Không giả định file hiển thị đúng trong editor thì runtime cũng đọc đúng.
-- Có integration test lấy message tiếng Việt và so sánh đúng dấu.
+- Save files in UTF-8 according to project conventions.
+- Configure the message source with the matching encoding if the API supports it.
+- Verify how the Java runtime reads resource bundles for your JDK/version.
+- Do not assume a file looking right in your editor means runtime reads it properly.
+- Add an integration test retrieving a Vietnamese message and asserting exact diacritics.
 
-Các phiên bản JDK khác nhau có lịch sử khác nhau về encoding mặc định của resource bundle. Vì vậy, **khai báo encoding rõ ràng và kiểm thử runtime** là cách ít phụ thuộc môi trường hơn.
+Different JDK versions have different histories regarding default resource bundle encoding. Therefore, **explicitly declaring encoding and testing at runtime** is less environment-fragile.
 
-### 14.2. Ký tự đặc biệt
+### 14.2. Special Characters
 
-Trong file properties, dấu `=`, `:`, khoảng trắng đầu dòng, dấu gạch chéo ngược và ký tự xuống dòng có quy tắc escape riêng. Nếu câu dịch có ký tự đặc biệt, hãy kiểm tra parser properties và kết quả message sau khi tải.
+In `.properties` files, `=`, `:`, leading whitespace, backslashes, and newlines have specific escaping rules. If translated sentences include special characters, test properties parsing and resolved messages after loading.
 
-Không tự chèn newline vào câu thông báo chỉ để định dạng file. Nếu cần xuống dòng trên UI, view nên điều khiển layout hoặc dùng key riêng cho từng đoạn.
+Never insert manual newlines into message values purely for file formatting. If line breaks are needed in the UI, let the view control layout or use separate keys per paragraph.
 
-## 15. Kiểm thử flow-specific bundle
+## 15. Testing Flow-Specific Bundles
 
-Kiểm thử cần chứng minh **đúng bundle được chọn**, đúng locale và đúng fallback. Chỉ kiểm tra file tồn tại là chưa đủ.
+Tests must prove **the right bundle is selected**, with the right locale and fallback. Checking file existence alone is not enough.
 
-| Cấp kiểm thử | Kịch bản | Kết quả mong đợi |
+| Test level | Scenario | Expected outcome |
 | --- | --- | --- |
-| Resource test | Flow booking với locale vi | Resolve key booking tiếng Việt |
-| Resource test | Flow booking với locale en | Resolve cùng key bằng tiếng Anh |
-| Isolation test | Flow checkout resolve key riêng | Không lấy nhầm nội dung booking |
-| Fallback test | Thiếu key trong bundle locale cụ thể | Dùng fallback được cấu hình |
-| Validation test | slotId rỗng | Message code booking.chooseSlot.required |
-| Action test | Slot đã bị đặt | Message booking.slot.unavailable và event slotUnavailable |
-| View integration | Render chooseSlot tiếng Việt | Tiêu đề, label, nút và lỗi đúng ngôn ngữ |
-| View integration | Render chooseSlot tiếng Anh | Nội dung tiếng Anh, không hiện key |
-| Subflow test | Flow con verifyContact | Message xác minh thuộc bundle flow con |
-| Parent flow test | Nhận outcome verified | Flow cha hiển thị message riêng nếu cần |
-| Encoding test | Đọc chuỗi có dấu tiếng Việt | Không lỗi mojibake |
-| Missing-key test | Dùng key chưa được dịch | Test phát hiện thiếu key theo locale |
+| Resource test | `booking` flow with `vi` locale | Resolves `booking` keys in Vietnamese |
+| Resource test | `booking` flow with `en` locale | Resolves the same keys in English |
+| Isolation test | `checkout` flow resolves its own key | Does not accidentally pull `booking` text |
+| Fallback test | Key missing in locale-specific bundle | Uses configured fallback |
+| Validation test | Empty `slotId` | Message code `booking.chooseSlot.required` |
+| Action test | Slot already taken | Message `booking.slot.unavailable` and event `slotUnavailable` |
+| View integration | Render `chooseSlot` in Vietnamese | Title, labels, buttons, and errors in Vietnamese |
+| View integration | Render `chooseSlot` in English | English text, no raw keys |
+| Subflow test | `verifyContact` subflow | Verification messages come from subflow bundle |
+| Parent flow test | Receives `verified` outcome | Parent flow renders its own message if needed |
+| Encoding test | Read Vietnamese accented strings | No mojibake corruption |
+| Missing-key test | Use untranslated key | Test catches missing key per locale |
 
-### 15.1. Test isolation giữa hai flow
+### 15.1. Testing Isolation Between Two Flows
 
-Giả sử cả hai bundle có key `title`:
+Suppose both bundles define a `title` key:
 
 ~~~properties
 # booking.properties
@@ -678,105 +678,105 @@ title=Đặt lịch tư vấn
 title=Thanh toán đơn hàng
 ~~~
 
-Hãy test trong đúng ngữ cảnh từng flow:
+Test within each flow's context:
 
 ~~~text
 resolve(flow="booking", key="title")  -> "Đặt lịch tư vấn"
 resolve(flow="checkout", key="title") -> "Thanh toán đơn hàng"
 ~~~
 
-Đây là pseudocode. Nếu hệ thống chỉ dùng global MessageSource và không có flow-specific resolution, test sẽ cho thấy hai key trùng tên không còn được cách ly. Khi đó cần đổi key thành namespace rõ ràng hoặc cấu hình lại nguồn message.
+This is pseudocode. If the system only uses a global `MessageSource` without flow-specific resolution, the test will reveal that the two colliding keys are no longer isolated. In that case, switch to namespaced keys or reconfigure message sources.
 
-### 15.2. Test thứ tự ưu tiên và fallback
+### 15.2. Testing Precedence and Fallback Order
 
-Tạo một key có mặt ở cả flow bundle và global bundle:
+Place a key in both the flow bundle and the global bundle:
 
 ~~~properties
 # booking.properties
-common.cancel=Hủy đặt lịch
+common.cancel=Cancel booking
 ~~~
 
 ~~~properties
 # messages.properties
-common.cancel=Hủy
+common.cancel=Cancel
 ~~~
 
-Trong cấu hình thực tế, kiểm tra nguồn nào được ưu tiên. Sau đó xóa key khỏi flow bundle và kiểm tra fallback. **Đừng biến giả định về precedence thành hợp đồng nếu chưa có test theo phiên bản.**
+In your actual setup, check which source takes precedence. Then remove the key from the flow bundle and verify fallback. **Do not treat assumptions about precedence as a contract without version-specific tests.**
 
-### 15.3. Test locale thay đổi qua request
+### 15.3. Testing Locale Changes Across Requests
 
-Một kịch bản browser/MockMvc:
+A browser/MockMvc scenario:
 
-1. Mở flow booking ở locale `vi`.
-2. Chọn slot, đi đến review.
-3. Thay locale sang `en` theo cơ chế ứng dụng.
-4. Tiếp tục render view-state kế tiếp.
-5. Xác minh dữ liệu draft không thay đổi nhưng câu chữ được resolve theo locale mới.
+1. Open the `booking` flow in locale `vi`.
+2. Choose a slot and proceed to `review`.
+3. Change locale to `en` using the application's mechanism.
+4. Continue rendering the next `view-state`.
+5. Verify draft data did not change while copy resolves in the new locale.
 
-Nếu ứng dụng cố định locale cho cả conversation, kết quả có thể khác. Điều quan trọng là **chính sách locale phải rõ ràng và có test**.
+If the application locks a locale for the entire conversation, results may differ. What matters is **a clear locale policy backed by tests**.
 
-## 16. Quản lý bản dịch khi flow phát triển
+## 16. Managing Translations as Flows Evolve
 
-Khi đổi flow definition hoặc validator, key có thể được thêm, đổi tên hoặc xóa. Cần quản lý resource bundle như một phần của hợp đồng giao diện:
+When changing a flow definition or validator, keys get added, renamed, or deleted. Manage resource bundles as part of the UI contract:
 
-- Mọi key được dùng trong flow/view/validator phải có bản mặc định.
-- Các locale được hỗ trợ cần được cập nhật đồng bộ.
-- Key đã bỏ phải được tìm và dọn theo quy trình review.
-- Không đổi nghĩa một key đang dùng ở nhiều nơi mà không rà soát.
-- Translator cần ngữ cảnh và placeholder, không chỉ danh sách chuỗi.
+- Every key referenced in flows/views/validators must have a default entry.
+- All supported locales must be updated together.
+- Obsolete keys must be found and removed during review.
+- Do not change the meaning of a key shared in multiple places without auditing usages.
+- Translators need context and placeholder explanations, not just raw key/value lists.
 
-### 16.1. Bảng theo dõi key
+### 16.1. Key Tracking Table
 
-| Key | Vị trí sử dụng | VI | EN | Trạng thái |
+| Key | Where used | VI | EN | Status |
 | --- | --- | --- | --- | --- |
-| booking.chooseSlot.title | View chooseSlot | Có | Có | Đủ |
-| booking.chooseSlot.required | Validator | Có | Có | Đủ |
-| booking.slot.unavailable | Action reserve | Có | Có | Đủ |
-| booking.status.unknown | View pending | Có | Thiếu | Cần dịch |
+| booking.chooseSlot.title | `chooseSlot` view | Yes | Yes | Complete |
+| booking.chooseSlot.required | Validator | Yes | Yes | Complete |
+| booking.slot.unavailable | `reserve` action | Yes | Yes | Complete |
+| booking.status.unknown | `pending` view | Yes | Missing | Needs translation |
 
-Đây là bảng minh họa cho quá trình review, không phải file metadata mà Web Flow tự sinh.
+This table illustrates a review workflow, not a metadata file generated by Web Flow.
 
-### 16.2. Tránh đổi key tùy tiện
+### 16.2. Avoid Arbitrary Key Renames
 
-Một key có thể được tham chiếu từ:
+A key may be referenced from:
 
 - Java `MessageBuilder.code(...)`.
-- Validator.
-- JSP/Thymeleaf template.
-- XML expression hoặc action.
-- Test tự động.
+- Validators.
+- JSP/Thymeleaf templates.
+- XML expressions or actions.
+- Automated tests.
 
-Khi đổi `booking.slot.unavailable` thành `booking.slot.taken`, cần cập nhật tất cả điểm sử dụng và bản dịch. Tìm kiếm key trong repository và chạy test missing-key giúp tránh message bị rơi về default text ngoài ý muốn.
+When renaming `booking.slot.unavailable` to `booking.slot.taken`, update every reference and translation bundle. Searching the repository for keys and running missing-key tests prevents messages from silently falling back to default text.
 
-## 17. Thông báo không được biến thành dữ liệu nghiệp vụ
+## 17. Messages Must Never Become Business Truth
 
-Resource bundle chỉ chứa **nội dung hiển thị**, không phải trạng thái thật của booking.
+Resource bundles hold only **display text**, never the true state of a booking.
 
-Ví dụ `booking.success=Bạn đã đặt lịch thành công` chỉ được hiển thị khi service xác nhận transaction đã commit. Nếu service timeout sau khi gửi lệnh ghi và chưa biết kết quả, phải dùng message như `booking.pending` và cho đối soát bằng request ID.
+For example, `booking.success=Your booking has been confirmed` must only be shown after the service confirms the transaction committed. If the service times out after sending a write command and the outcome is unknown, use a message like `booking.pending` and allow reconciliation by request ID.
 
 ~~~mermaid
 flowchart TD
-    A["BookingService.reserveOnce(requestId)"] --> B{"Kết quả đã biết?"}
+    A["BookingService.reserveOnce(requestId)"] --> B{"Outcome known?"}
     B -->|"Confirmed"| C["Event booked"]
-    C --> D["Resolve booking.success theo locale"]
+    C --> D["Resolve booking.success by locale"]
     B -->|"Slot unavailable"| E["Event slotUnavailable"]
     E --> F["Resolve booking.slot.unavailable"]
-    B -->|"Commit chưa rõ"| G["Event statusUnknown"]
+    B -->|"Commit uncertain"| G["Event statusUnknown"]
     G --> H["Resolve booking.pending"]
-    H --> I["Tra cứu theo requestId"]
+    H --> I["Look up by requestId"]
 ~~~
 
-### 17.1. Không dùng nội dung bản dịch để quyết định flow
+### 17.1. Never Drive Flow Logic from Translated Text
 
-Sai:
+Wrong:
 
 ~~~java
-if (messageText.equals("Đặt lịch thành công")) {
+if (messageText.equals("Booking confirmed")) {
     // ...
 }
 ~~~
 
-Đúng: dùng enum/outcome/event typed từ service, còn message code chỉ dùng để hiển thị:
+Right: use typed enums/outcomes/events from the service, and use message codes solely for display:
 
 ~~~java
 if (outcome.isBooked()) {
@@ -784,67 +784,67 @@ if (outcome.isBooked()) {
 }
 ~~~
 
-Nội dung bản dịch có thể thay đổi theo locale, cách diễn đạt hoặc yêu cầu sản phẩm; logic điều khiển phải độc lập với câu chữ.
+Translated text can vary by locale, phrasing tweaks, or product copy; control logic must stay independent of display strings.
 
-### 17.2. Không đưa dữ liệu nhạy cảm vào properties
+### 17.2. Never Put Sensitive Data into Properties Files
 
-Bundle là tài nguyên tĩnh, có thể được đóng gói trong artifact và đọc bởi nhiều người có quyền truy cập repository. Không đặt token, mật khẩu, dữ liệu khách hàng hoặc thông tin cấu hình bí mật trong resource bundle.
+Bundles are static resources packaged into artifacts and readable by anyone with repository access. Never put tokens, passwords, customer data, or secret configuration in resource bundles.
 
-Arguments truyền vào message cũng cần escape an toàn khi render HTML. Một bản dịch không mặc nhiên là HTML đáng tin.
+Arguments passed to messages must also be safely escaped when rendering HTML. A translation is not implicitly trusted HTML.
 
-## 18. Những lỗi thường gặp
+## 18. Common Mistakes
 
-**Đặt bundle sai vị trí.** Flow không tìm thấy message riêng vì file không nằm trong resource layout mà loader mong đợi. Xác minh flow ID, location và resource resolver.
+**Placing bundles in the wrong location.** The flow cannot find its private messages because the files sit outside the resource layout expected by the loader. Verify flow ID, location, and resource resolver.
 
-**Dùng tên file theo state thay vì flow ID.** Không theo quy ước flow-specific thông dụng, dẫn đến bundle không được phát hiện. Xác định rõ flow ID và basename.
+**Naming files after state IDs instead of the flow ID.** Violates the standard flow-specific convention, so the bundle is not discovered. Identify the flow ID and basename clearly.
 
-**Đưa mọi key vào global bundle.** Các flow dễ dùng nhầm thuật ngữ, key trùng và sửa bản dịch gây ảnh hưởng ngoài ý muốn. Tách key đặc thù về bundle riêng.
+**Putting every key into the global bundle.** Flows easily misuse terminology, collide on keys, and break each other on edits. Move flow-specific keys to their own bundles.
 
-**Copy toàn bộ global bundle sang mỗi flow.** Tạo bản dịch trùng lặp, khó đồng bộ. Chỉ giữ key riêng của flow.
+**Copying the entire global bundle into every flow.** Creates duplicate translations that drift apart. Keep only flow-specific keys in flow bundles.
 
-**Giả định thứ tự ưu tiên.** Cùng key có ở flow và global nhưng chưa test nguồn được chọn. Kiểm thử precedence/fallback theo cấu hình thực tế.
+**Assuming precedence order.** The same key exists in both flow and global bundles without testing which source wins. Test precedence/fallback against your real configuration.
 
-**Locale không được truyền đúng.** File `booking_vi.properties` tồn tại nhưng request vẫn resolve locale mặc định. Kiểm tra LocaleResolver/LocaleContext và cách flow tiếp tục request.
+**Locale not propagated properly.** `booking_vi.properties` exists, yet requests still resolve the default locale. Check `LocaleResolver`/`LocaleContext` and how the flow resumes requests.
 
-**Dùng câu dịch làm key.** Sửa câu chữ làm hỏng code reference. Dùng key ổn định theo ý nghĩa.
+**Using translated sentences as keys.** Copy edits break code references. Use stable semantic keys.
 
-**Thiếu bản dịch nhưng không phát hiện.** Một số màn hình hiện key thô hoặc default text sai ngôn ngữ. Thêm test missing-key cho từng locale.
+**Missing translations going unnoticed.** Some screens show raw keys or wrong-language default text. Add missing-key tests for every locale.
 
-**Dùng MessageContext như kho thông báo dài hạn.** Message có vòng đời theo quá trình xử lý; nếu cần mang qua state, hãy truyền mã outcome hoặc dữ liệu phù hợp.
+**Using `MessageContext` as a long-term message store.** Messages follow the processing lifecycle; to carry feedback across broader transitions, pass outcome codes or structured data.
 
-**Định dạng số/ngày trong properties.** Message bundle không thay thế converter/formatter. Dùng formatter theo locale cho dữ liệu động.
+**Formatting numbers/dates inside properties.** Message bundles do not replace converters/formatters. Use locale-aware formatters for dynamic data.
 
-**Hiển thị thông báo thành công quá sớm.** Message không xác nhận transaction. Chỉ hiển thị success sau khi service biết kết quả bền vững.
+**Displaying success messages too early.** A message does not commit a transaction. Show success only after the service confirms a durable outcome.
 
-## 19. Bài thực hành: tách message cho booking và checkout
+## 19. Practice Exercise: Splitting Messages for Booking and Checkout
 
-Một ứng dụng hiện có một file `messages.properties` chứa toàn bộ nội dung của flow đặt lịch và thanh toán. Một số key:
+An application currently has one `messages.properties` containing all copy for both the booking and checkout flows. Sample keys:
 
 ~~~properties
-title=Đặt lịch
-confirm=Xác nhận
-unavailable=Không còn chỗ
-pending=Đang xử lý
+title=Book appointment
+confirm=Confirm
+unavailable=No longer available
+pending=Processing
 ~~~
 
-Nhóm phát triển muốn tách nội dung theo flow và hỗ trợ tiếng Việt/tiếng Anh.
+The team wants to split copy by flow and support Vietnamese/English.
 
-**Yêu cầu:**
+**Requirements:**
 
-1. Tạo cấu trúc tài nguyên cho flow `booking` và `checkout`; đặt bundle theo flow ID và đặt các locale cần hỗ trợ.
-2. Di chuyển các key đặc thù như `booking.slot.unavailable` và `checkout.stock.unavailable` về bundle tương ứng.
-3. Giữ key chung như `common.cancel` ở application-wide bundle nếu hai flow thật sự cùng nghĩa.
-4. Viết các bản dịch VI/EN có cùng key và cùng ý nghĩa.
-5. Cập nhật validator booking để dùng `booking.chooseSlot.required`.
-6. Cập nhật action booking để phát message `booking.slot.unavailable` khi service trả outcome hết chỗ.
-7. Đảm bảo view booking chỉ tham chiếu key, không hardcode câu tiếng Việt.
-8. Tạo test chứng minh cùng key `title` được phân giải đúng trong từng flow nếu cơ chế flow-specific hỗ trợ.
-9. Tạo test precedence khi key cùng tồn tại ở flow bundle và global bundle.
-10. Thay locale giữa hai request của flow và xác minh draft không đổi nhưng câu chữ đổi.
-11. Tạo test thiếu key để phát hiện bản dịch EN còn thiếu.
-12. Xác minh message “đã đặt thành công” chỉ được hiển thị sau khi service xác nhận commit.
+1. Create resource layouts for `booking` and `checkout`; name bundles by flow ID and create files for supported locales.
+2. Move flow-specific keys such as `booking.slot.unavailable` and `checkout.stock.unavailable` into their respective bundles.
+3. Keep shared keys like `common.cancel` in the application-wide bundle if both flows truly share the same meaning.
+4. Write VI/EN translations with matching keys and meanings.
+5. Update the booking validator to use `booking.chooseSlot.required`.
+6. Update the booking action to emit `booking.slot.unavailable` when the service returns a sold-out outcome.
+7. Ensure booking views reference keys only, without hardcoding Vietnamese or English copy.
+8. Add tests proving the same `title` key resolves appropriately per flow if flow-specific resolution is enabled.
+9. Add precedence tests when a key exists in both a flow bundle and the global bundle.
+10. Switch locales between two requests of the flow and verify the draft stays intact while copy changes.
+11. Add missing-key tests to catch untranslated EN keys.
+12. Verify the "booked successfully" message appears only after the service confirms commit.
 
-**Cấu trúc gợi ý:**
+**Suggested structure:**
 
 ~~~text
 flows/
@@ -863,25 +863,25 @@ messages_vi.properties
 messages_en.properties
 ~~~
 
-Đây là cấu trúc minh họa. Điều chỉnh theo flow location và resource loader thực tế của dự án.
+This is an illustrative layout. Adjust it to match your project's actual flow locations and resource loaders.
 
-**Tiêu chí đạt:** message đặc thù không lẫn giữa các flow; message dùng chung không bị nhân bản; locale được xác định nhất quán; mọi key có fallback rõ; view, validator và action dùng cùng hợp đồng key; trạng thái nghiệp vụ không phụ thuộc câu dịch.
+**Acceptance criteria:** flow-specific messages do not leak across flows; shared messages are not duplicated; locale is resolved consistently; every key has clear fallback; views, validators, and actions share the same key contract; business state never depends on translated text.
 
-## 20. Tổng kết và câu hỏi tự kiểm tra
+## 20. Summary and Self-Check Questions
 
-Resource bundle riêng cho flow giúp quản lý **ngôn ngữ và nội dung giao diện theo ranh giới của một hành trình**. Trong cấu trúc thông dụng của Spring Web Flow, bundle mang tên flow ID và được đặt cùng khu vực resource của flow definition; các file locale cung cấp bản dịch tương ứng. Message source dùng chung vẫn phù hợp cho nội dung thực sự dùng chung.
+Flow-specific resource bundles help manage **language and UI copy along the boundaries of a single journey**. In Spring Web Flow's standard structure, the bundle shares the flow ID name and sits alongside the flow definition's resources; locale files provide translations. Shared message sources remain the right place for genuinely cross-cutting copy.
 
-Flow-specific bundle có thể cung cấp nội dung cho tiêu đề, label, hướng dẫn, lỗi validation và phản hồi nghiệp vụ. **Message code** phải ổn định, còn locale và message source quyết định câu chữ được phân giải. Thứ tự ưu tiên giữa flow bundle và global source, cách phát hiện resource, encoding và cú pháp view cần được xác minh theo phiên bản/cấu hình thực tế.
+Flow-specific bundles can supply headings, labels, instructions, validation errors, and business feedback. **Message codes** must remain stable, while locale and message sources determine the resolved wording. Precedence between flow bundles and global sources, resource discovery, encoding, and view syntax must all be verified against your actual version and configuration.
 
-**Câu hỏi tự kiểm tra:**
+**Self-check questions:**
 
-1. Vì sao flow `booking` có thể cần `booking.properties` riêng thay vì đưa mọi key vào `messages.properties`?
-2. Flow ID khác state ID như thế nào khi đặt tên bundle?
-3. Khi cùng key xuất hiện ở flow-specific bundle và global bundle, vì sao cần test precedence?
-4. Resource bundle có tự chọn locale cho request không?
-5. Nếu locale thay đổi giữa hai request, vì sao nên giữ dữ liệu typed trong flowScope thay vì câu đã dịch?
-6. `MessageBuilder.code(...)` khác `defaultText(...)` ở vai trò nào?
-7. Lỗi conversion và lỗi validation có nhất thiết dùng cùng message code không?
-8. Vì sao message của subflow không nên được flow cha xem như tài nguyên nội bộ có thể truy cập mặc định?
-9. Resource bundle có thay thế formatter cho tiền và ngày tháng không?
-10. Vì sao thông báo success phải phụ thuộc kết quả service/transaction chứ không phụ thuộc việc flow đã tới một view có tên completed?
+1. Why might the `booking` flow need its own `booking.properties` instead of placing every key in `messages.properties`?
+2. How does a flow ID differ from a state ID when naming bundles?
+3. When the same key exists in both a flow-specific bundle and a global bundle, why must you test precedence?
+4. Do resource bundles automatically choose the locale for a request?
+5. If locale changes between two requests, why should you keep typed data in `flowScope` instead of translated sentences?
+6. How do the roles of `MessageBuilder.code(...)` and `defaultText(...)` differ?
+7. Do conversion errors and validation errors necessarily use the same message code?
+8. Why should a subflow's messages not be treated by the parent flow as internal resources accessible by default?
+9. Do resource bundles replace formatters for currency and dates?
+10. Why must a success message depend on the service/transaction outcome rather than merely reaching a view named `completed`?

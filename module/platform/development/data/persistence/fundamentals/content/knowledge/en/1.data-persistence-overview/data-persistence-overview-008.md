@@ -1,62 +1,62 @@
-# Quan hệ giữa tính đúng đắn, độ bền, hiệu năng và tính sẵn sàng
+# Relationships Between Correctness, Durability, Performance, and Availability
 
-## 1. Vì sao phải xét bốn mục tiêu cùng lúc?
+## 1. Why Must All Four Goals Be Evaluated Together?
 
-Một hệ thống lưu trữ dữ liệu bền vững (data persistence) không chỉ cần **ghi được dữ liệu xuống cơ sở dữ liệu**. Hệ thống còn phải bảo đảm dữ liệu có ý nghĩa đúng, sống sót qua các sự cố đã cam kết hỗ trợ, phục vụ yêu cầu trong thời gian chấp nhận được và tiếp tục hoạt động khi một số thành phần gặp lỗi.
+A data persistence system needs to do more than **write data to a database**. It must also ensure data has valid meaning, survives promised failures, serves requests within acceptable time limits, and stays operational when parts fail.
 
-Xét dịch vụ Java đặt giữ hàng trong kho:
+Consider a Java inventory-reservation service:
 
-1. Khách gửi yêu cầu giữ 2 sản phẩm với mã yêu cầu duy nhất.
-2. Hệ thống kiểm tra tồn kho, trừ số lượng và tạo bản ghi đặt giữ hàng.
-3. Sau khi giao dịch thành công, hệ thống phản hồi mã đặt giữ hàng.
-4. Một tiến trình khác đọc sự kiện và gửi thông báo xác nhận.
+1. A customer submits a request to reserve 2 items with a unique request ID.
+2. The system checks stock, deducts the quantity, and creates a reservation record.
+3. After the transaction succeeds, the system returns the reservation ID.
+4. A separate process reads the event and sends a confirmation notification.
 
-Nếu chỉ nhìn vào việc câu lệnh SQL chạy thành công, ta sẽ bỏ sót các câu hỏi quan trọng:
+Looking solely at whether SQL statements run without errors misses essential questions:
 
-- **Tính đúng đắn:** Hai khách cùng đặt món hàng cuối cùng có làm tồn kho âm không? Gửi lại yêu cầu có tạo hai đơn không?
-- **Độ bền:** Sau khi API báo thành công mà máy chủ cơ sở dữ liệu mất điện, giao dịch có còn không?
-- **Hiệu năng:** Bao nhiêu yêu cầu có thể xử lý mỗi giây? Phân vị độ trễ p95/p99 tăng thế nào khi tải cao?
-- **Tính sẵn sàng:** Nếu nút cơ sở dữ liệu chính hỏng hoặc mạng bị chia cắt, người dùng còn đọc hay ghi được gì?
+- **Correctness:** Will two customers buying the last item concurrently drive stock negative? Will retrying a request create two orders?
+- **Durability:** If the database server loses power right after the API returns success, does the transaction survive?
+- **Performance:** How many requests per second can be handled? How do p95/p99 latencies shift under heavy load?
+- **Availability:** If the primary database node fails or the network partitions, what can users still read or write?
 
-Bốn mục tiêu có quan hệ chặt chẽ. Cải thiện một mục tiêu có thể tăng chi phí của mục tiêu khác, nhưng cũng có những giải pháp cải thiện nhiều mục tiêu cùng lúc. Cần định nghĩa rõ điều hệ thống **cam kết** trước khi chọn kiến trúc.
+These four goals are tightly coupled. Improving one can raise the cost of another, though some designs advance multiple goals at once. Define clearly what the system **commits to** before selecting an architecture.
 
-## 2. Hiểu đúng từng mục tiêu
+## 2. Understanding Each Goal Properly
 
-| Mục tiêu | Câu hỏi cốt lõi | Ví dụ tiêu chí đánh giá | Cơ chế thường dùng |
+| Goal | Core question | Example evaluation metrics | Common mechanisms |
 |---|---|---|---|
-| **Tính đúng đắn (correctness)** | Kết quả có thỏa quy tắc nghiệp vụ và quy tắc dữ liệu ở mọi tình huống cần hỗ trợ? | Không bán vượt tồn kho; mỗi `request_id` chỉ có một kết quả hợp lệ; không lộ dữ liệu sai quyền | Ràng buộc SQL, transaction, isolation, khóa, kiểm soát phiên bản, kiểm tra phân quyền, idempotency |
-| **Độ bền (durability)** | Dữ liệu đã được cam kết có tồn tại sau các dạng lỗi trong mô hình sự cố đã chọn? | Giao dịch đã xác nhận vẫn tồn tại sau khi tiến trình hoặc máy chủ khởi động lại; đạt RPO đã cam kết | Transaction log/WAL, flush xuống lưu trữ bền vững, replication, backup và diễn tập khôi phục |
-| **Hiệu năng (performance)** | Hệ thống đáp ứng nhanh và xử lý được bao nhiêu công việc với tài nguyên hiện có? | p95 độ trễ ghi dưới ngưỡng mục tiêu, throughput ổn định, không quá tải kết nối | Chỉ mục, thiết kế truy vấn, batching, pool kết nối, cache, phân tải, tối ưu thời gian giữ khóa |
-| **Tính sẵn sàng (availability)** | Trong khoảng thời gian quan sát, hệ thống có thể thực hiện các thao tác đã cam kết hay không? | Tỷ lệ yêu cầu thành công, thời gian gián đoạn, RTO phục hồi | Redundancy, giám sát, failover, timeout, giới hạn tải, phân vùng chức năng, diễn tập vận hành |
+| **Correctness** | Do outcomes satisfy business and data rules across all supported scenarios? | No overselling; each `request_id` yields one valid result; no unauthorized data exposure | SQL constraints, transactions, isolation, locks, version checks, authorization checks, idempotency |
+| **Durability** | Does committed data survive the failure classes in the chosen failure model? | Confirmed transactions remain after process or server restarts; meets committed RPO | Transaction log/WAL, flush to durable storage, replication, backups, and recovery drills |
+| **Performance** | How fast does the system respond, and how much work can it do with given resources? | Write p95 latency under target threshold, steady throughput, no connection exhaustion | Indexes, query design, batching, connection pools, caching, load distribution, minimizing lock hold time |
+| **Availability** | Over an observation window, can the system execute its promised operations? | Request success rate, downtime duration, recovery RTO | Redundancy, monitoring, failover, timeouts, load shedding, functional isolation, operational drills |
 
-**Tính đúng đắn** bao gồm hai lớp cần phân biệt:
+**Correctness** comprises two layers to distinguish:
 
-- **Đúng quy tắc nghiệp vụ:** Ví dụ tồn kho không âm, số tiền ghi nợ và ghi có cân bằng, chủ tài khoản mới xem được dữ liệu của mình.
-- **Đúng theo ngữ nghĩa nhất quán đã công bố:** Ví dụ một yêu cầu đọc sau ghi có thấy dữ liệu mới ngay không, thứ tự giao dịch đồng thời được xử lý ra sao.
+- **Business-rule correctness:** for instance, non-negative stock, balanced debits and credits, only account owners viewing their records.
+- **Published consistency semantics:** for instance, whether a read immediately after a write sees the new data, and how concurrent transaction ordering behaves.
 
-**Độ bền** là thuộc tính gắn với **mốc cam kết** và **mô hình sự cố**. “Đã ghi trong bộ nhớ ứng dụng”, “đã gửi SQL”, “database trả COMMIT thành công” và “đã được nhiều nút lưu trữ xác nhận” không mặc nhiên có cùng bảo đảm. Một cơ sở dữ liệu hỗ trợ ACID vẫn cần cấu hình ghi log, lưu trữ, replication và cơ chế khôi phục phù hợp.
+**Durability** is tied to a **commitment milestone** and **failure model**. “Written in application memory”, “SQL sent”, “database returned COMMIT success”, and “acknowledged by multiple storage nodes” do not automatically carry equal guarantees. Even an ACID-compliant database needs proper logging, storage, replication, and recovery configuration.
 
-**Hiệu năng** phải được đo bằng phân phối, không chỉ lấy thời gian trung bình. Một API có độ trễ trung bình 30 ms nhưng p99 là 5 giây có thể gây timeout, retry và làm cả hệ thống quá tải.
+**Performance** must be measured via distributions, not averages alone. An API averaging 30 ms while having a 5-second p99 can trigger timeouts, retries, and cascading system overload.
 
-**Tính sẵn sàng** không có nghĩa mọi thao tác đều phải hoạt động trong mọi sự cố. Dịch vụ có thể còn cho phép đọc lịch sử nhưng tạm ngừng tạo giao dịch mới để bảo vệ tính đúng đắn. Cần đo availability theo từng loại thao tác đã hứa với người dùng.
+**Availability** does not mean every operation must succeed during every outage. A service may keep serving historical reads while pausing new writes to protect correctness. Measure availability per promised operation category.
 
-### Các chỉ số không thay thế cho nhau
+### Metrics Do Not Substitute for One Another
 
-- **Latency:** Thời gian từ lúc nhận yêu cầu đến khi có phản hồi, nên đo p50, p95, p99 theo từng API.
-- **Throughput:** Số giao dịch/yêu cầu hoàn tất trong một đơn vị thời gian; phải đi kèm tỷ lệ lỗi và độ trễ.
-- **Availability:** Tỷ lệ thao tác đủ điều kiện hoàn tất đúng hợp đồng dịch vụ trong cửa sổ đo.
-- **RPO (Recovery Point Objective):** Lượng dữ liệu tối đa được chấp nhận mất khi khôi phục, thường diễn đạt theo thời gian.
-- **RTO (Recovery Time Objective):** Khoảng thời gian mục tiêu để khôi phục dịch vụ sau sự cố.
+- **Latency:** time from receiving a request to sending a response; track p50, p95, and p99 per API.
+- **Throughput:** transactions/requests completed per unit time; always evaluate alongside error rate and latency.
+- **Availability:** fraction of eligible operations completing per the service contract within a measurement window.
+- **RPO (Recovery Point Objective):** maximum acceptable data loss on recovery, usually expressed as a time span.
+- **RTO (Recovery Time Objective):** target duration to restore service after an incident.
 
-RPO và RTO là **mục tiêu**, không phải kết quả được bảo đảm chỉ vì đã có backup hay replica. Cần kiểm chứng bằng diễn tập sự cố.
+RPO and RTO are **targets**, not guaranteed results simply because backups or replicas exist. Validate them through failure drills.
 
-## 3. Quan hệ và đánh đổi giữa bốn mục tiêu
+## 3. Relationships and Tradeoffs Among the Four Goals
 
-### 3.1. Tính đúng đắn và hiệu năng
+### 3.1. Correctness and Performance
 
-Để tránh bán vượt tồn kho, ứng dụng cần cập nhật dữ liệu dưới cơ chế đồng thời an toàn. Khóa hàng, kiểm tra ràng buộc, phát hiện xung đột hoặc isolation chặt hơn có thể làm giao dịch phải chờ, bị hủy và retry. Độ trễ vì vậy có thể tăng.
+To prevent overselling inventory, updates must run under safe concurrency controls. Row locks, constraint checks, conflict detection, or stricter isolation can cause transactions to wait, abort, and retry—increasing latency.
 
-Tuy nhiên, bỏ khóa hoặc bỏ ràng buộc để cải thiện tốc độ thường chỉ chuyển chi phí sang sửa dữ liệu sai. Thiết kế tốt có thể **vừa đúng vừa nhanh hơn**, chẳng hạn dùng một câu lệnh cập nhật có điều kiện ngay trong cơ sở dữ liệu:
+However, dropping locks or constraints for speed usually just shifts the cost into cleaning up corrupted data. Good design can be **both correct and faster**, such as a single conditional update directly in the database:
 
 ```sql
 UPDATE stock
@@ -64,81 +64,81 @@ SET available = available - 2
 WHERE sku = 'BOOK-01' AND available >= 2;
 ```
 
-Chỉ xem đặt hàng là thành công nếu câu lệnh ảnh hưởng đúng **1 hàng**. Cơ sở dữ liệu quan hệ sẽ phối hợp các cập nhật đồng thời trên cùng hàng; khi lượng còn lại không đủ, điều kiện sẽ không còn thỏa sau khi giao dịch trước hoàn tất. Câu lệnh này bảo vệ một quy tắc trên **một hàng**; quy tắc trải qua nhiều hàng hoặc nhiều hệ thống có thể cần transaction, khóa hoặc isolation mạnh hơn.
+Count the reservation as successful only if the statement affects exactly **1 row**. The relational database serializes concurrent updates to the same row; once remaining stock is insufficient, the predicate fails after the prior transaction finishes. This protects a rule on **one row**; rules spanning multiple rows or systems may require transactions, locks, or stronger isolation.
 
-### 3.2. Độ bền và hiệu năng
+### 3.2. Durability and Performance
 
-Để bảo đảm COMMIT có thể khôi phục sau lỗi, cơ sở dữ liệu thường ghi transaction log (ví dụ WAL), và tùy cấu hình phải bảo đảm log được đưa xuống phương tiện lưu trữ bền vững trước khi xác nhận. Ghi đồng bộ ra đĩa và đợi replica xác nhận làm tăng độ trễ so với chỉ giữ dữ liệu trong bộ nhớ.
+To ensure `COMMIT` survives crashes, databases typically write a transaction log (such as WAL) and, depending on configuration, flush it to durable storage before acknowledging. Synchronous disk flushes and waiting for replica acknowledgments add latency compared to keeping data only in RAM.
 
-Các kỹ thuật như group commit, batch và thiết bị lưu trữ tốt có thể giảm chi phí mà vẫn giữ cam kết. Ngược lại, tắt cơ chế đồng bộ ghi để lấy độ trễ đẹp hơn là **thay đổi mức bảo đảm độ bền**, cần đánh giá theo nguy cơ mất điện hoặc crash cụ thể.
+Techniques like group commit, batching, and faster storage hardware reduce overhead while preserving guarantees. Conversely, disabling sync mechanisms for prettier latency numbers **alters durability guarantees** and must be weighed against power-loss or crash risks.
 
-### 3.3. Tính sẵn sàng và tính đúng đắn khi có lỗi mạng
+### 3.3. Availability and Correctness Under Network Faults
 
-Khi các nút không liên lạc được với nhau, một hệ phân tán phải quyết định có tiếp tục cho ghi hay không. Nếu nhiều nút cùng được phép ghi một dữ liệu có quy tắc mạnh (ví dụ tổng tồn kho không được vượt giới hạn) mà không phối hợp, kết quả có thể xung đột.
+When nodes cannot communicate, a distributed system must decide whether to continue accepting writes. If multiple nodes independently write data governed by a strict invariant (such as total stock not exceeding a cap) without coordination, outcomes can conflict.
 
-Định lý CAP bàn đến **consistency theo nghĩa hành vi đọc/ghi như một bản sao duy nhất (linearizability)** và availability khi xảy ra **network partition**. Nó không đồng nghĩa với chữ “Consistency” trong ACID, cũng không nói rằng mọi hệ thống luôn phải chọn vĩnh viễn hai trong ba thuộc tính. Trong một partition, hệ yêu cầu ghi mạnh có thể từ chối một phía để tránh hai chủ ghi; hệ ưu tiên phản hồi trên nhiều phía phải chấp nhận một ngữ nghĩa nhất quán yếu hơn và có quy tắc hòa giải rõ ràng.
+The CAP theorem addresses **consistency in the sense of single-copy read/write behavior (linearizability)** and availability during a **network partition**. It is not identical to the “C” in ACID, nor does it claim every system permanently picks two of three traits. During a partition, a system needing strong consistency may reject writes on one side to avoid dual writers; a system prioritizing responses on multiple sides must adopt weaker consistency semantics paired with explicit reconciliation rules.
 
-Ví dụ với tồn kho, không thể chỉ cho hai vùng độc lập cùng bán toàn bộ lượng còn lại rồi hy vọng đồng bộ sau. Nếu muốn ghi offline/multi-region, cần phân bổ trước quota cho mỗi vùng, dùng cơ chế hợp nhất bảo toàn invariant hoặc chọn từ chối ghi khi không thể quyết định an toàn.
+For stock, two isolated regions cannot both sell the entire remaining inventory and hope to merge later. Offline/multi-region writes require pre-allocating regional quotas, invariant-preserving merge mechanisms, or rejecting writes when safety cannot be guaranteed.
 
-### 3.4. Độ bền và tính sẵn sàng
+### 3.4. Durability and Availability
 
-Một primary có replica **bất đồng bộ** thường trả lời ghi nhanh và vẫn có thể phục vụ đọc khi primary hỏng. Nhưng nếu primary xác nhận giao dịch trước khi replica nhận đủ log, failover sang replica còn chậm có thể làm **mất giao dịch đã được phản hồi thành công**.
+A primary with an **asynchronous** replica responds quickly to writes and can still serve reads if the primary fails. Yet if the primary acknowledges commits before the replica receives the logs, failing over to a lagging replica can **lose transactions already reported as successful**.
 
-Replication **đồng bộ** đến số nút yêu cầu có thể giảm rủi ro mất giao dịch đã xác nhận khi mất một nút, đổi lại phải chờ nhiều nút và có thể không nhận ghi khi thiếu quorum. Cần phân biệt:
+**Synchronous** replication to a required quorum reduces the risk of losing acknowledged writes when one node fails, at the cost of waiting on peers and rejecting writes if quorum is unavailable. Distinguish:
 
-- **Replication** hỗ trợ tiếp tục phục vụ khi hỏng nút; không thay thế backup.
-- **Backup** hỗ trợ phục hồi sau xóa nhầm, mã độc, lỗi logic lan sang replica hoặc sự cố diện rộng; không tự động tạo failover tức thời.
-- **Khôi phục thực tế** phụ thuộc phạm vi lỗi, cấu hình flush/ack, số bản sao còn sống và kết quả diễn tập.
+- **Replication** helps maintain service when a node fails; it does not replace backups.
+- **Backups** support recovery from accidental deletes, ransomware, logic bugs replicated to all nodes, or wide-scale disasters; they do not provide instant failover.
+- **Actual recovery** depends on failure scope, flush/ack settings, surviving copies, and drill results.
 
-### 3.5. Hiệu năng và tính sẵn sàng
+### 3.5. Performance and Availability
 
-Cache, read replica, pool kết nối và phân tải có thể tăng năng lực phục vụ. Nhưng một cache cho đọc nhanh có thể trả dữ liệu cũ; retry không giới hạn có thể khiến hệ thống cơ sở dữ liệu đang chậm bị quá tải nặng hơn.
+Caches, read replicas, connection pools, and load balancing increase capacity. Yet caches can serve stale data, and unbounded retries can drive an already slow database into complete overload.
 
-Khi tải vượt năng lực, hàng đợi, thời gian giữ khóa và timeout tăng, cuối cùng làm giảm cả throughput hữu ích lẫn availability. Giới hạn concurrency, timeout có ngân sách, backpressure và tạm dừng chức năng ít quan trọng thường bảo vệ hệ thống tốt hơn việc cho mọi yêu cầu chen vào.
+When load exceeds capacity, queues, lock hold times, and timeouts climb—ultimately degrading both useful throughput and availability. Concurrency limits, budgeted timeouts, backpressure, and shedding non-critical features protect availability far better than letting every request pile in.
 
-### Sơ đồ các quan hệ chủ yếu
+### Diagram of Core Relationships
 
 ```mermaid
 flowchart TD
-    A["Quy tắc nghiệp vụ<br/>và ngữ nghĩa nhất quán"]
-    B["Transaction, constraint,<br/>isolation, idempotency"]
-    C["Ghi log bền vững,<br/>replication, backup"]
-    D["Chỉ mục, batch, cache,<br/>pool và tối ưu truy vấn"]
-    E["Failover, giới hạn tải,<br/>phục hồi sự cố"]
+    A["Business rules<br/>and consistency semantics"]
+    B["Transactions, constraints,<br/>isolation, idempotency"]
+    C["Durable logging,<br/>replication, backups"]
+    D["Indexes, batching, caching,<br/>pooling, and query tuning"]
+    E["Failover, load shedding,<br/>incident recovery"]
 
     A --> B
-    B -->|Bảo vệ invariant; có thể tăng chờ khóa| D
-    B -->|COMMIT xác nhận điều gì?| C
-    C -->|Đồng bộ nhiều bản sao có thể tăng latency| D
-    C -->|RPO và cơ hội phục hồi| E
-    D -->|Quá tải làm tăng lỗi/timeout| E
-    E -->|Chế độ suy giảm phải giữ đúng hợp đồng| A
+    B -->|Protects invariants; may increase lock waits| D
+    B -->|What does COMMIT guarantee?| C
+    C -->|Syncing multiple copies can add latency| D
+    C -->|RPO and recovery capability| E
+    D -->|Overload increases errors/timeouts| E
+    E -->|Degraded modes must still honor contracts| A
 ```
 
-Không có một thứ tự ưu tiên tuyệt đối cho mọi hệ thống. Cần cố định **invariant không được vi phạm** và **hợp đồng phản hồi** trước, rồi chọn phương án chi phí hợp lý cho hiệu năng, độ bền và sẵn sàng.
+There is no universal fixed priority order for all systems. Lock down **invariants that must never break** and **response contracts** first, then pick cost-effective tradeoffs for performance, durability, and availability.
 
-## 4. ACID giúp gì, và không giúp gì?
+## 4. What ACID Helps With—and What It Doesn't
 
-Một transaction trong cơ sở dữ liệu quan hệ thường được giải thích bằng ACID:
+A relational database transaction is commonly summarized by ACID:
 
-| Chữ | Ý nghĩa | Liên hệ thực tế |
+| Letter | Meaning | Practical connection |
 |---|---|---|
-| **Atomicity** | Nhóm thay đổi cùng thành công hoặc cùng rollback | Trừ tồn kho và tạo đặt giữ hàng phải đồng thời thành công |
-| **Consistency** | Transaction chuyển trạng thái hợp lệ thành trạng thái hợp lệ theo các quy tắc đã khai báo/duy trì | `CHECK`, `UNIQUE`, khóa ngoại và logic nghiệp vụ ngăn trạng thái bất hợp lệ |
-| **Isolation** | Kiểm soát việc các giao dịch đồng thời quan sát và ảnh hưởng lẫn nhau | Tránh các bất thường như lost update, non-repeatable read, write skew tùy mức isolation |
-| **Durability** | Dữ liệu đã COMMIT được bảo toàn qua các lỗi thuộc bảo đảm của hệ lưu trữ | Phụ thuộc transaction log, flush, cấu hình và phạm vi lỗi |
+| **Atomicity** | Group of changes succeeds together or rolls back together | Deducting stock and creating the reservation must succeed together |
+| **Consistency** | Transaction transitions valid state to valid state per declared/enforced rules | `CHECK`, `UNIQUE`, foreign keys, and business logic prevent invalid states |
+| **Isolation** | Controls how concurrent transactions observe and affect one another | Prevents anomalies like lost update, non-repeatable read, or write skew per isolation level |
+| **Durability** | Committed data survives failures covered by storage guarantees | Depends on transaction logs, flushes, configuration, and failure scope |
 
-Ba điểm dễ nhầm:
+Three common misconceptions:
 
-1. **ACID không tự xác minh mọi nghiệp vụ.** Cơ sở dữ liệu không thể biết “một khách chỉ được đặt tối đa 3 vé” nếu ứng dụng không mã hóa quy tắc này bằng ràng buộc, thao tác nguyên tử hoặc giao dịch thích hợp.
-2. **Isolation không phải chỉ có bật/tắt.** `READ COMMITTED`, `REPEATABLE READ` và `SERIALIZABLE` có ngữ nghĩa khác nhau giữa các hệ quản trị. Ví dụ, hai giao dịch đọc hai hàng khác nhau rồi cùng cập nhật có thể gặp **write skew** nếu không có cơ chế phù hợp. Dựa trên tài liệu của DBMS cụ thể khi chọn mức isolation.
-3. **Một transaction cục bộ không tự bao phủ HTTP, broker hoặc dịch vụ thanh toán.** Gọi API bên ngoài giữa transaction rồi COMMIT có thể tạo kết quả không nhất quán nếu một bên thành công, bên kia thất bại. Cần các mẫu như transactional outbox, idempotency, saga hoặc quy trình đối soát theo yêu cầu nghiệp vụ.
+1. **ACID does not infer arbitrary business rules.** The database cannot know “a customer may reserve at most 3 tickets” unless the app encodes that rule using constraints, atomic operations, or proper transactions.
+2. **Isolation is not a binary on/off switch.** `READ COMMITTED`, `REPEATABLE READ`, and `SERIALIZABLE` differ across DBMSs. For instance, two transactions reading different rows and writing cross-dependent updates can experience **write skew** unless guarded properly. Consult your specific DBMS documentation when selecting isolation levels.
+3. **A local transaction does not automatically cover HTTP, brokers, or payment gateways.** Calling an external API mid-transaction before `COMMIT` can leave split state if one side succeeds and the other fails. Use patterns like transactional outbox, idempotency, sagas, or reconciliation per business requirements.
 
-## 5. Ví dụ Java/PostgreSQL: đúng dữ liệu và ghi sự kiện bền vững
+## 5. Java/PostgreSQL Example: Data Integrity and Durable Event Recording
 
-Mục tiêu: mỗi yêu cầu giữ hàng có một `request_id` duy nhất; không giữ quá tồn kho; bản ghi giữ hàng và sự kiện chờ phát phải nằm trong **cùng transaction**. Ví dụ dùng PostgreSQL với mức isolation `READ COMMITTED`.
+Goal: each reservation request has a unique `request_id`; stock never goes negative; the reservation record and outbound event live in the **same transaction**. This example uses PostgreSQL at `READ COMMITTED` isolation.
 
-### 5.1. Lược đồ và invariant
+### 5.1. Schema and Invariants
 
 ```sql
 CREATE TABLE stock (
@@ -164,14 +164,14 @@ CREATE TABLE outbox (
 );
 ```
 
-Ở đây:
+Here:
 
-- `CHECK (available >= 0)` ngăn lưu tồn kho âm ngay cả khi có một đường ghi khác bỏ qua kiểm tra của Java.
-- `UNIQUE (request_id)` chặn hai kết quả thành công cho một khóa yêu cầu.
-- Transaction bảo đảm dữ liệu giữ hàng và sự kiện outbox được COMMIT hoặc rollback cùng nhau.
-- Chỉ mục khóa chính và UNIQUE giúp tra cứu khóa tương ứng; không cần thêm chỉ mục trùng lặp chỉ để đáp ứng các truy vấn đó.
+- `CHECK (available >= 0)` stops negative stock even if another write path bypasses Java validation.
+- `UNIQUE (request_id)` prevents two successful outcomes for a single request key.
+- The transaction ensures reservation data and outbox events commit or roll back together.
+- Primary key and `UNIQUE` indexes accelerate lookups on those keys; avoid creating redundant duplicate indexes solely for those queries.
 
-### 5.2. Đường ghi trong một transaction
+### 5.2. Write Path Inside One Transaction
 
 ```java
 import javax.sql.DataSource;
@@ -188,7 +188,7 @@ public final class ReservationService {
     public UUID reserve(UUID requestId, String sku, int quantity)
             throws SQLException {
         if (requestId == null || sku == null || sku.isBlank() || quantity <= 0) {
-            throw new IllegalArgumentException("Yeu cau khong hop le");
+            throw new IllegalArgumentException("Invalid request");
         }
 
         try (Connection c = dataSource.getConnection()) {
@@ -212,7 +212,7 @@ public final class ReservationService {
                 }
 
                 if (inserted == 0) {
-                    // Retry cua cung mot yeu cau: tra ve ket qua da commit.
+                    // Retry of the same request: return the committed outcome.
                     try (PreparedStatement p = c.prepareStatement("""
                         SELECT id, sku, quantity
                         FROM reservations
@@ -221,12 +221,12 @@ public final class ReservationService {
                         p.setObject(1, requestId);
                         try (ResultSet rs = p.executeQuery()) {
                             if (!rs.next()) {
-                                throw new SQLException("Khong tim thay request_id");
+                                throw new SQLException("request_id not found");
                             }
                             if (!sku.equals(rs.getString("sku"))
                                     || quantity != rs.getInt("quantity")) {
                                 throw new IllegalArgumentException(
-                                    "request_id duoc su dung voi noi dung khac");
+                                    "request_id reused with different payload");
                             }
                             UUID existing = (UUID) rs.getObject("id");
                             c.rollback();
@@ -247,7 +247,7 @@ public final class ReservationService {
                     updated = p.executeUpdate();
                 }
                 if (updated != 1) {
-                    throw new IllegalStateException("Khong du ton kho");
+                    throw new IllegalStateException("Insufficient stock");
                 }
 
                 try (PreparedStatement p = c.prepareStatement("""
@@ -280,17 +280,17 @@ public final class ReservationService {
 }
 ```
 
-Ví dụ có chủ ý dùng cú pháp PostgreSQL (`ON CONFLICT`, `jsonb_build_object`). Khi `request_id` trùng, câu lệnh chờ kết quả giao dịch cạnh tranh theo cơ chế UNIQUE của PostgreSQL; tại `READ COMMITTED`, truy vấn tiếp theo có thể đọc bản ghi vừa được COMMIT. Việc kiểm tra lại `sku` và `quantity` ngăn dùng cùng khóa cho hai yêu cầu khác nhau.
+This intentionally uses PostgreSQL syntax (`ON CONFLICT`, `jsonb_build_object`). When `request_id` collides, PostgreSQL's `UNIQUE` enforcement waits for the competing transaction's outcome; under `READ COMMITTED`, the subsequent `SELECT` sees the newly committed row. Checking `sku` and `quantity` blocks reusing the same key for two different requests.
 
-Đường ghi này **không** gọi broker hoặc API bên ngoài khi đang giữ transaction. Một worker riêng đọc outbox, phát sự kiện rồi đánh dấu đã phát; worker hoặc consumer có thể gặp sự kiện lặp sau crash, nên consumer vẫn phải xử lý idempotent (chẳng hạn lưu `event_id` đã xử lý).
+This write path does **not** call a broker or external API while holding the transaction open. A separate worker polls the outbox, publishes events, and marks them published; either worker or consumer can encounter duplicates after a crash, so consumers must remain idempotent (for example, tracking processed `event_id` values).
 
-Nếu `commit()` bị timeout hoặc mất kết nối, phía Java có thể **không biết** transaction đã được COMMIT hay chưa. Không được mặc định coi đó là thất bại rồi tạo khóa yêu cầu mới. Khách gửi lại **cùng `request_id`**, tra cứu kết quả đã có và chỉ tạo mới nếu giao dịch trước thực sự không tồn tại. Với thao tác có tác động ngoài cơ sở dữ liệu, cần thêm cơ chế đối soát.
+If `commit()` times out or drops the connection, the Java side may **not know** whether the transaction committed. Never assume failure and generate a new request key. The client resends the **same `request_id`**, queries the existing outcome, and creates a new reservation only if the prior one truly never happened. Operations with external side effects require additional reconciliation.
 
-**Giới hạn của ví dụ:** Cập nhật có điều kiện bảo vệ tồn kho theo một hàng. Nếu nghiệp vụ có giới hạn chéo nhiều SKU, quota toàn hệ thống, chính sách phụ thuộc các hàng khác hoặc ghi ở nhiều DB, phải phân tích bất thường đồng thời và thiết kế khóa/isolation phù hợp. Cũng cần cấu hình connection pool, timeout, quyền DB và lịch dọn dữ liệu phù hợp vận hành thật.
+**Limitations of this example:** The conditional update protects single-row stock. If business rules impose limits across multiple SKUs, global quotas, cross-row policies, or multi-DB writes, analyze concurrency anomalies and design appropriate locking/isolation. Production systems also need tuned connection pools, timeouts, DB privileges, and data cleanup schedules.
 
-## 6. Phân tích hành vi theo dòng thời gian lỗi
+## 6. Analyzing Behavior Along a Failure Timeline
 
-Giả sử HTTP client gửi cùng khóa `R-42`.
+Suppose an HTTP client sends the key `R-42`.
 
 ```mermaid
 sequenceDiagram
@@ -303,128 +303,128 @@ sequenceDiagram
     A->>DB: BEGIN; INSERT reservation
     A->>DB: UPDATE stock; INSERT outbox
     A->>DB: COMMIT
-    DB-->>A: COMMIT thành công
-    Note over A,C: Có thể mất phản hồi HTTP tại đây
-    C-->>A: Retry cùng request_id=R-42
-    A->>DB: Kiểm tra khóa đã tồn tại
-    DB-->>A: Trả về reservation cũ
-    A-->>C: Cùng một mã reservation
-    W->>DB: Đọc outbox chưa phát
-    W-->>C: Thông báo qua kênh riêng
+    DB-->>A: COMMIT succeeded
+    Note over A,C: HTTP response may be lost here
+    C-->>A: Retry with same request_id=R-42
+    A->>DB: Check existing key
+    DB-->>A: Return existing reservation
+    A-->>C: Same reservation ID
+    W->>DB: Poll unpublished outbox
+    W-->>C: Notify via separate channel
 ```
 
-Một số tình huống cần được giải thích riêng:
+Specific scenarios worth examining:
 
-| Sự cố | Nguy cơ | Cách bảo vệ và chi phí |
+| Incident | Risk | Safeguards and costs |
 |---|---|---|
-| Ứng dụng chết trước COMMIT | Có thể còn thay đổi dang dở | DB rollback transaction chưa hoàn tất; client retry cùng khóa |
-| Mất phản hồi sau COMMIT | Client không biết đã thành công, dễ tạo bản ghi trùng | Khóa idempotency và tra cứu kết quả; lưu ý tình huống “commit outcome unknown” |
-| Hai request tranh cùng lượng hàng cuối | Oversell, lost update | Cập nhật có điều kiện trên hàng và kiểm tra số hàng được sửa; chờ khóa có thể tăng |
-| Primary chết trước khi replica bất đồng bộ nhận log | Có thể mất giao dịch đã xác nhận nếu chuyển sang replica chậm | Cân nhắc đồng bộ/quorum theo RPO; đánh đổi latency và khả năng chấp nhận ghi |
-| Partition giữa các nút | Hai phía cùng chấp nhận ghi xung đột | Quy tắc leader/quorum, quota chia trước hoặc từ chối ghi khi thiếu thông tin |
-| DB vẫn sống nhưng connection pool cạn | Timeout hàng loạt, giảm availability | Giới hạn tải, pool đúng cỡ, truy vấn ngắn, timeout và backpressure |
-| Cache chưa được làm mới | Người dùng thấy tồn kho cũ | Xác định chính sách stale-read, invalidate/versioning; quyết định cuối vẫn dựa vào DB |
-| Xóa nhầm dữ liệu được replicate | Bản sao cũng bị xóa | Backup độc lập, point-in-time recovery và thử restore thực tế |
+| App dies before `COMMIT` | Partial changes might linger | DB rolls back incomplete transactions; client retries with same key |
+| Response lost after `COMMIT` | Client unsure of success; risks duplicate records | Idempotency key and result lookup; account for “commit outcome unknown” |
+| Two requests compete for last stock | Oversell, lost update | Row-level conditional update and row-count check; lock wait may rise |
+| Primary dies before async replica receives log | May lose acknowledged transactions if failing over to lagging replica | Consider sync/quorum per RPO; trades off latency and write availability |
+| Network partition between nodes | Both sides accept conflicting writes | Leader/quorum rules, pre-split quotas, or reject writes when uncertain |
+| DB alive yet connection pool exhausted | Cascading timeouts, degraded availability | Load limits, properly sized pool, short queries, timeouts, and backpressure |
+| Stale cache | Users see outdated stock | Define stale-read policy, invalidation/versioning; final decision stays in DB |
+| Accidental delete replicated | Replicas also delete data | Independent backups, point-in-time recovery, and actual restore drills |
 
-Bài học từ bảng này: **không thể suy ra độ bền từ việc có replica**, cũng không thể suy ra tính đúng đắn từ việc request trả HTTP 200.
+Takeaway from this table: **you cannot infer durability from having replicas**, nor can you infer correctness from returning HTTP 200.
 
-## 7. Chọn ranh giới persistence theo mức cam kết
+## 7. Choosing Persistence Boundaries by Commitment Level
 
-Ranh giới persistence của ứng dụng Java nên trả lời ba câu hỏi: **ai sở hữu dữ liệu**, **thao tác nào phải nguyên tử**, và **lúc nào được nói “thành công” với client**.
+A Java application's persistence boundary should answer three questions: **who owns the data**, **which operations must be atomic**, and **when is “success” reported to the client**.
 
-Một phân tách thường gặp:
+A common separation:
 
-- **Domain/service layer:** Nắm invariant nghiệp vụ, xác thực ý định, quyết định khi nào cần transaction.
-- **Repository/data-access layer:** Thực hiện SQL có tham số, ánh xạ dữ liệu, xử lý optimistic locking/row count và lỗi DB một cách rõ nghĩa.
-- **Transaction boundary:** Bao trọn các cập nhật cần cùng thành công; giữ ngắn, tránh chờ dịch vụ ngoài.
-- **Outbox/event publisher:** Đưa thay đổi đã lưu ra hệ thống khác theo cơ chế ít nhất một lần (at-least-once); người nhận xử lý lặp an toàn.
-- **Operations/recovery:** Quản lý cấu hình ghi bền, bản sao, backup, quyền truy cập, giám sát và kịch bản khôi phục.
+- **Domain/service layer:** owns business invariants, validates intent, decides transaction scopes.
+- **Repository/data-access layer:** runs parameterized SQL, maps data, handles optimistic locking/row counts, and translates DB errors cleanly.
+- **Transaction boundary:** encloses updates that must succeed together; stays short, avoiding external service waits.
+- **Outbox/event publisher:** delivers committed changes externally at least once; consumers handle duplicates safely.
+- **Operations/recovery:** manages durable write configuration, replicas, backups, permissions, monitoring, and recovery runbooks.
 
-Một lựa chọn tốt là đưa những quy tắc có thể biểu diễn bằng `UNIQUE`, `CHECK`, khóa ngoại và cập nhật nguyên tử xuống chính DB. Kiểm tra trong Java vẫn cần cho thông báo lỗi hữu ích và quyền truy cập, nhưng **check trước rồi write sau** mà không có bảo vệ đồng thời không đủ để giữ invariant.
+Pushing rules expressible via `UNIQUE`, `CHECK`, foreign keys, and atomic updates down into the DB is a strong practice. Java-side checks are still needed for clear errors and authorization, yet **check-then-write** without concurrency controls cannot uphold invariants.
 
-### Khi nào dùng cách nào?
+### Which Approach Fits When?
 
-| Nhu cầu | Hướng triển khai | Điều phải kiểm chứng |
+| Need | Implementation approach | What to verify |
 |---|---|---|
-| Chỉ một dòng cần cập nhật theo điều kiện | `UPDATE ... WHERE ...` + kiểm tra row count | Cạnh tranh ghi cao, không có đường ghi bỏ qua invariant |
-| Nhiều bảng trong cùng DB phải đổi cùng nhau | Transaction + constraint; isolation theo bất thường có thể xảy ra | Rollback, deadlock, timeout, retry có giới hạn |
-| Chống ghi đè dữ liệu người dùng khi chỉnh sửa đồng thời | Optimistic locking bằng cột `version` hoặc ETag | Phát hiện conflict và thông báo/merge đúng |
-| Cần đồng bộ thông tin sang broker | Transactional outbox | Publisher retry, duplicate event, backlog và idempotent consumer |
-| Ghi liên vùng với yêu cầu nhất quán mạnh | Leader/quorum hoặc dịch vụ đồng thuận phù hợp | Availability khi partition và độ trễ xuyên vùng |
-| Truy vấn đọc rất nhiều | Chỉ mục, cache, read replica | Độ mới dữ liệu và các luồng yêu cầu read-your-writes |
+| Conditional update on a single row | `UPDATE ... WHERE ...` + row-count check | High write contention, no write path bypassing the invariant |
+| Multi-table changes in one DB together | Transaction + constraints; isolation matched to potential anomalies | Rollbacks, deadlocks, timeouts, bounded retries |
+| Prevent overwriting concurrent user edits | Optimistic locking via `version` column or ETag | Conflict detection and clear notification/merge |
+| Syncing changes to a broker | Transactional outbox | Publisher retries, duplicate events, backlog, idempotent consumers |
+| Multi-region writes needing strong consistency | Leader/quorum or consensus service | Availability during partitions and cross-region latency |
+| Very high read volume | Indexes, caching, read replicas | Data freshness and flows needing read-your-writes |
 
-Không dùng cache làm nguồn quyết định cuối cho tồn kho hoặc số dư khi cache không có cơ chế nhất quán đáp ứng invariant. Không kéo dài transaction để chờ gửi email, thanh toán qua HTTP hoặc thao tác có thời gian không dự đoán được.
+Never use a cache as the final decision source for stock or balances unless it guarantees invariant-preserving consistency. Never stretch a transaction across sending emails, HTTP payment calls, or unpredictable waits.
 
-## 8. Mục tiêu dịch vụ và quyết định theo nghiệp vụ
+## 8. Service Objectives and Business-Driven Decisions
 
-Một phương án kiến trúc chỉ có ý nghĩa khi gắn với mục tiêu có thể đo. Ví dụ minh họa cho dịch vụ đặt giữ hàng (các con số dưới đây là **giả định để thảo luận**, không phải chuẩn ngành):
+An architecture choice only makes sense against measurable objectives. Illustrative example for the reservation service (numbers below are **hypothetical for discussion**, not industry standards):
 
-| Phạm vi | Mục tiêu giả định | Quyết định cần xem xét |
+| Dimension | Hypothetical target | Decisions to examine |
 |---|---|---|
-| Đúng đắn | 0 trường hợp tồn kho âm hoặc một `request_id` tạo hai reservation thành công | Constraint, transaction, idempotency, kiểm thử đồng thời |
-| Độ bền | Không mất đặt giữ hàng đã xác nhận sau lỗi một nút DB | Cấu hình commit/replication và mô hình lỗi; đo RPO thực tế |
-| Hiệu năng | p95 ghi dưới 200 ms tại 300 request/giây, tỷ lệ lỗi trong ngưỡng | Đo tải, chỉ mục, thời gian chờ khóa, pool và capacity planning |
-| Sẵn sàng | 99,9% yêu cầu ghi hợp lệ hoàn tất trong cửa sổ đo; RTO mục tiêu 15 phút | Failover, cảnh báo, runbook, định nghĩa lỗi và diễn tập |
+| Correctness | 0 negative stock cases or single `request_id` creating two reservations | Constraints, transactions, idempotency, concurrency testing |
+| Durability | Zero loss of confirmed reservations on single DB node failure | Commit/replication config and failure model; measure actual RPO |
+| Performance | Write p95 under 200 ms at 300 req/s, error rate within threshold | Load testing, indexes, lock wait times, pools, capacity planning |
+| Availability | 99.9% of valid writes succeed in window; target RTO 15 minutes | Failover, alerts, runbooks, error definitions, and drills |
 
-Mục tiêu “không mất dữ liệu sau lỗi một nút” **chưa đủ** để hứa không mất dữ liệu khi cả cụm mất điện, khi có lỗi logic, hoặc khi xóa nhầm. Mọi cam kết phải nêu **phạm vi sự cố được hỗ trợ**.
+“No data loss on single-node failure” **is not enough** to promise zero loss on datacenter power loss, logic bugs, or accidental deletion. Every guarantee must state its **supported failure scope**.
 
-Tùy nghiệp vụ, thứ tự ưu tiên thay đổi:
+Priorities shift by business domain:
 
-- **Chuyển tiền:** Không được hạch toán lệch hoặc lặp; khi không xác định được kết quả, chấp nhận trả trạng thái “đang xử lý/đối soát” thay vì phản hồi thành công sai.
-- **Đặt giữ hàng:** Không oversell; khi DB ghi không an toàn, có thể chỉ cho xem catalog và tạm dừng đặt giữ hàng.
-- **News feed:** Có thể ưu tiên độ trễ đọc và khả năng hoạt động, chấp nhận nội dung hiển thị chậm cập nhật trong giới hạn đã công bố; quyền truy cập dữ liệu vẫn phải đúng.
-- **Báo cáo phân tích:** Có thể tính lại dữ liệu dẫn xuất từ nguồn bền vững, tăng tốc bằng batch và snapshot; phải ghi rõ mốc dữ liệu đã tổng hợp.
+- **Money transfers:** never misaccount or double-charge; when outcome is uncertain, return “processing/reconciling” instead of a false success.
+- **Inventory reservation:** never oversell; when DB writes are unsafe, allow catalog browsing while pausing new reservations.
+- **News feed:** prioritize read latency and availability, accepting slightly delayed updates within published bounds; data access permissions must still remain exact.
+- **Analytics reporting:** recompute derived data from durable sources, speed up via batches and snapshots; explicitly label data cutoff timestamps.
 
-## 9. Đo lường và kiểm chứng bằng sự cố thật
+## 9. Measuring and Verifying with Real Faults
 
-Để biết một giải pháp cải thiện hay làm xấu đi mục tiêu nào, cần theo dõi cả **đầu ra nghiệp vụ** lẫn **hạ tầng**:
+To tell which goal a change improves or harms, monitor both **business outcomes** and **infrastructure**:
 
-- **Đúng đắn:** Số vi phạm invariant, trùng `request_id`, số lần phát hiện conflict, số tác vụ đối soát thất bại.
-- **Độ bền:** Kết quả diễn tập phục hồi, độ trễ replica, điểm khôi phục gần nhất, kiểm tra khả năng restore của backup, chênh lệch RPO thực tế.
-- **Hiệu năng:** p50/p95/p99 theo loại thao tác, throughput **thành công**, thời gian chờ lock, slow queries, bão hòa pool/CPU/IO.
-- **Sẵn sàng:** Tỷ lệ lỗi theo endpoint, timeout, thời gian phát hiện và phục hồi, số lần failover, RTO thực tế.
+- **Correctness:** invariant violations, duplicate `request_id` entries, detected conflicts, failed reconciliation jobs.
+- **Durability:** recovery drill results, replica lag, latest recovery point, backup restore checks, actual RPO delta.
+- **Performance:** p50/p95/p99 per operation type, **successful** throughput, lock waits, slow queries, pool/CPU/IO saturation.
+- **Availability:** error rates per endpoint, timeouts, detection and recovery times, failover counts, actual RTO.
 
-Các bài thử có giá trị:
+Valuable tests:
 
-1. **Cạnh tranh:** Bắt đầu với 5 sản phẩm, cho 100 yêu cầu khác nhau cùng giữ mỗi yêu cầu 1 sản phẩm. Không quá 5 yêu cầu được xác nhận, tồn kho không âm.
-2. **Gửi lại:** Cho nhiều lần gọi đồng thời với cùng `request_id` và cùng payload. Kết quả thành công phải tham chiếu cùng một reservation; outbox không sinh nhiều sự kiện cho cùng thao tác.
-3. **Mất kết nối ở ranh giới COMMIT:** Chủ động gây timeout sau khi DB có thể đã commit; client retry cùng khóa, không bị trừ tồn kho hai lần.
-4. **Thất bại thành phần:** Hạ ứng dụng, một nút DB hoặc cắt kết nối mạng trong môi trường thử; ghi lại lỗi được trả về, dữ liệu còn lại và thời gian hồi phục.
-5. **Khôi phục:** Phục hồi từ backup và log đến mốc chọn trước; so sánh RPO/RTO đạt được với mục tiêu.
-6. **Quá tải:** Tăng traffic có kiểm soát; xác định lúc p99, lock wait, queue và timeout tăng, sau đó kiểm tra giới hạn tải và backpressure.
+1. **Contention:** start with 5 items, send 100 distinct requests each reserving 1 item. At most 5 confirm; stock never goes negative.
+2. **Duplicates:** send multiple concurrent calls with the same `request_id` and payload. Successful responses reference one reservation; outbox emits only one event.
+3. **Disconnect at `COMMIT` boundary:** inject a timeout after DB may have committed; client retries with the same key without double-deducting stock.
+4. **Component failure:** kill the app, a DB node, or sever network links in a test environment; record returned errors, surviving data, and recovery duration.
+5. **Restore:** restore from backups and logs to a chosen timestamp; compare achieved RPO/RTO against targets.
+6. **Overload:** ramp traffic safely; note when p99, lock waits, queues, and timeouts spike, then verify load limits and backpressure.
 
-Một hệ thống có khả năng phục hồi tốt cần **cảnh báo dựa trên kết quả người dùng**, không chỉ dựa trên trạng thái “DB process đang chạy”. Database còn sống nhưng request ghi timeout hàng loạt vẫn là sự cố availability.
+A resilient system **alerts on user-facing outcomes**, not solely on “DB process is running”. A live database whose write requests time out en masse is still an availability outage.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-- **“Đã có transaction là không thể sai dữ liệu.”** Transaction cần invariant phù hợp và isolation thích hợp; logic nghiệp vụ sai vẫn có thể commit.
-- **“Đã có hai replica là không thể mất dữ liệu.”** Replica bất đồng bộ có thể chậm, và lỗi logic có thể nhân bản sang mọi node.
-- **“COMMIT thành công nghĩa là không thể mất dữ liệu trong bất kỳ sự cố nào.”** Bảo đảm tùy DBMS, cấu hình, thiết bị và mô hình lỗi; backup, kiểm tra phục hồi vẫn cần thiết.
-- **“Thêm cache luôn tăng chất lượng.”** Cache cải thiện latency nhưng có thể làm dữ liệu cũ hơn và tăng độ phức tạp invalidation.
-- **“Retry càng nhiều càng tốt.”** Retry không có idempotency, deadline và backoff có thể tạo trùng dữ liệu hoặc khuếch đại tải.
-- **“Availability cao nghĩa là luôn được phép ghi.”** Đôi khi từ chối ghi có kiểm soát là lựa chọn đúng để tránh phá vỡ quy tắc nghiệp vụ.
+- **“Using transactions means data can never be wrong.”** Transactions need proper invariants and isolation; buggy business logic can still commit.
+- **“Having two replicas prevents data loss.”** Async replicas can lag, and bad writes replicate to every node.
+- **“A successful `COMMIT` prevents loss under any failure.”** Guarantees depend on DBMS, settings, hardware, and failure model; backups and restore testing remain essential.
+- **“Adding a cache always improves quality.”** Caches lower latency yet introduce staleness and invalidation complexity.
+- **“More retries are always better.”** Retries without idempotency, deadlines, and backoff duplicate data or amplify overload.
+- **“High availability means writes are always allowed.”** Controlled write rejection can be the right choice to preserve business invariants.
 
-## 11. Checklist thiết kế cho một chức năng persistence mới
+## 11. Design Checklist for a New Persistence Feature
 
-Trước khi triển khai, trả lời được:
+Before implementation, answer:
 
-1. **Invariant:** Dữ liệu nào tuyệt đối không được sai? Ràng buộc có thể biểu diễn trực tiếp trong schema không?
-2. **Đồng thời:** Những thao tác nào có thể race? Isolation, lock, version hay cập nhật nguyên tử nào thực sự chặn race đó?
-3. **Cam kết:** Chỉ trả “thành công” sau mốc nào? Xử lý thế nào nếu kết quả COMMIT không xác định?
-4. **Idempotency:** Client retry với khóa nào, trong bao lâu, và điều gì xảy ra nếu cùng khóa nhưng payload khác?
-5. **Phạm vi lỗi:** Chịu được crash ứng dụng, lỗi nút DB, partition, lỗi vùng, mất dữ liệu logic đến mức nào? Mục tiêu RPO/RTO là gì?
-6. **Tải:** p95/p99, throughput thành công, lock wait và độ bão hòa được đo dưới tải thật ra sao?
-7. **Suy giảm:** Khi thiếu quorum hoặc DB quá tải, endpoint nào được phép đọc, endpoint nào phải dừng ghi, client nhận trạng thái gì?
-8. **Khôi phục và an toàn:** Backup/restore đã được thử chưa? Quyền DB tối thiểu, mã hóa, quản lý secret và migration schema có được kiểm soát không?
+1. **Invariants:** what must never be invalid? Which constraints belong directly in the schema?
+2. **Concurrency:** which operations can race? What isolation, lock, version, or atomic update truly blocks the race?
+3. **Commit:** after which milestone is “success” returned? How are unknown `COMMIT` outcomes handled?
+4. **Idempotency:** which key do clients retry with, for how long, and what happens if the same key arrives with a different payload?
+5. **Failure scope:** how far are app crashes, DB node loss, partitions, zone loss, and logic data loss tolerated? What are RPO/RTO targets?
+6. **Load:** how are p95/p99, successful throughput, lock wait, and saturation measured under realistic traffic?
+7. **Degradation:** when quorum is lost or DB is overloaded, which endpoints stay readable, which stop writes, and what status do clients receive?
+8. **Recovery and security:** have backups/restores been tested? Are least-privilege DB roles, encryption, secret management, and schema migrations controlled?
 
-### Tự kiểm tra
+### Self-Check
 
-**Tình huống A:** API đã COMMIT đặt hàng nhưng mất mạng trước khi trả HTTP 200. Client nên gửi lại với khóa mới hay cũ? Vì sao?
+**Scenario A:** The API committed an order yet lost the network before returning HTTP 200. Should the client resend with a new key or the old key? Why?
 
-**Tình huống B:** Primary có một replica bất đồng bộ, bình thường độ trễ ghi rất thấp. Primary hỏng ngay sau một COMMIT thành công. Có thể khẳng định RPO bằng 0 không? Cần thêm điều kiện nào?
+**Scenario B:** A primary has one async replica, normally with very low write lag. The primary fails right after a successful `COMMIT`. Can we claim RPO is 0? What else is required?
 
-**Tình huống C:** Một cache giúp p95 đọc giảm từ 100 ms xuống 10 ms nhưng thỉnh thoảng trả tồn kho cũ. Có thể dùng giá trị đó để ra quyết định bán món cuối cùng không? Đâu là nguồn dữ liệu phải bảo vệ invariant?
+**Scenario C:** A cache lowers read p95 from 100 ms to 10 ms but occasionally serves stale stock. Can that cached value be used to decide selling the last item? Where must the invariant be protected?
 
-**Gợi ý trả lời:** A dùng lại khóa cũ và tra cứu kết quả vì trạng thái COMMIT có thể không xác định; B không, vì replica có thể chưa nhận log và phải xem cơ chế xác nhận đồng bộ, failover, mô hình lỗi; C cache có thể phục vụ hiển thị theo chính sách độ mới, nhưng quyết định giữ hàng phải dựa trên cơ chế ghi nguyên tử/transaction bảo vệ tồn kho ở nguồn dữ liệu có thẩm quyền.
+**Suggested answers:** (A) Reuse the old key and check the stored outcome because the `COMMIT` status may be unknown; (B) No, because the replica may lack the log and we must inspect sync acknowledgment, failover, and failure scope; (C) The cache can serve display needs per freshness policy, yet reservation decisions must rely on atomic writes/transactions protecting stock at the authoritative source.
 
-Một thiết kế persistence tốt không cố tối đa hóa một chỉ số đơn lẻ. Nó làm rõ **điều không được phép sai**, **mốc dữ liệu được coi là bền**, **mức tải cần phục vụ** và **những thao tác còn an toàn khi có sự cố**, sau đó đo và kiểm chứng những cam kết đó trong thực tế.
+Good persistence design does not maximize a single metric in isolation. It specifies **what must never break**, **when data counts as durable**, **what load must be served**, and **which operations stay safe under failure**, then measures and verifies those commitments in practice.

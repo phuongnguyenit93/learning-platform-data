@@ -1,116 +1,116 @@
-# Dùng cấu trúc ưu tiên để chọn top K
+# Using Priority Structures to Select Top K
 
-Một hệ thống xử lý dữ liệu thanh toán cần hiển thị **3 giao dịch PAID có số tiền lớn nhất** trong một kỳ, đồng thời tìm **3 giao dịch lớn nhất của từng tenant theo ngày nghiệp vụ**. Nguồn có thể gồm hàng triệu bản ghi, chứa sự kiện gửi lại, bản sai hợp đồng, giao dịch CANCELLED và dữ liệu đến không theo thứ tự tiền. Nếu chỉ gọi `stream().sorted(...).limit(3)`, chương trình có thể phải giữ và sắp xếp **toàn bộ dữ liệu**, trong khi mục tiêu chỉ cần vài phần tử đứng đầu.
+A payment processing system needs to display the **3 largest PAID transactions** in a period, as well as the **3 largest transactions per tenant by business date**. The source may contain millions of records, including redeliveries, contract violations, CANCELLED transactions, and amounts arriving out of order. Calling `stream().sorted(...).limit(3)` can force the program to hold and sort **the entire dataset**, even though only the top few entries are needed.
 
-Java cung cấp `PriorityQueue<E>` để duy trì một **heap có thứ tự ưu tiên**. Với top K lớn nhất, ta giữ **một min-heap kích thước tối đa K theo thứ hạng mong muốn**: phần tử **kém nhất trong K ứng viên đang giữ** nằm ở đầu heap. Một ứng viên mới chỉ được giữ khi nó **tốt hơn phần tử kém nhất**. Nhờ đó, với N bản ghi hợp lệ, chi phí cập nhật là khoảng **O(N log K)**, thay vì sắp xếp toàn bộ N ứng viên trong **O(N log N)**.
+Java provides `PriorityQueue<E>` to maintain a **priority-ordered heap**. For the largest top K, we maintain a **min-heap of maximum size K ordered by desired rank**: the **worst element among the K retained candidates** sits at the head of the heap. An incoming candidate is retained only when it **beats that worst element**. Thus, across N valid records, update cost is roughly **O(N log K)** instead of sorting all N candidates in **O(N log N)**.
 
-Chủ đề nằm trong chương **Collections trong Java** của module **DATA_PROCESSING**. Bài liên hệ với pipeline **chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp** bằng Java 17, Java Collections và Stream API; đồng thời xem xét **batch, streaming và xử lý phân tán**, cùng trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+This topic belongs to the **Collections in Java** chapter of the **DATA_PROCESSING** module. It connects to pipelines covering **normalization, filtering, transformation, grouping, joining, and aggregation** using Java 17, Java Collections, and the Stream API, while examining **batch, streaming, and distributed processing** alongside state, time windows, backpressure, errors, and result verification.
 
-**Điểm cần nhớ trước tiên:** `PriorityQueue` không phải danh sách kết quả đã sắp thứ hạng. Nó là cấu trúc giúp **lấy ra phần tử có độ ưu tiên cao nhất theo comparator của heap**. Với top K lớn nhất, ta cố tình đặt ứng viên **tệ nhất trong top K ở `peek()`** để có thể loại nó nhanh chóng.
+**First point to remember:** `PriorityQueue` is not a rank-sorted result list. It is a structure optimized for **extracting the highest-priority element per the heap's comparator**. For the largest top K, we deliberately place the **worst candidate inside top K at `peek()`** so it can be evicted quickly.
 
-## 1. Bài toán top K là gì?
+## 1. What Is the Top K Problem?
 
-Cho N ứng viên, một quy tắc xếp hạng đầy đủ và số nguyên `K ≥ 1`, mục tiêu là lấy tối đa K ứng viên **tốt nhất**, không trùng logical identity, theo thứ tự tốt nhất trước.
+Given N candidates, a total ranking rule, and an integer `K ≥ 1`, the goal is to select up to K **best** candidates, without duplicate logical identities, ordered best-first.
 
 ```text
-Input (số tiền VND): 100, 250, 320, 180, 600, 500, 75
+Input (amount VND): 100, 250, 320, 180, 600, 500, 75
 K = 3
-Top 3 mong muốn: 600, 500, 320
+Desired top 3: 600, 500, 320
 ```
 
-Các khái niệm cần phân biệt:
+Distinctions to keep clear:
 
-- **Top K bản ghi:** chọn K sự kiện/giao dịch có điểm cao nhất, ví dụ amount.
-- **Top K nhóm:** trước tiên `groupBy(customer)` và tính tổng doanh thu của **mỗi nhóm**, rồi chọn K nhóm có tổng cao nhất.
-- **Top K trong từng nhóm:** mỗi tenant/ngày lấy K sự kiện cao nhất, cần một heap riêng cho từng `GroupKey`.
-- **Top K có ties:** yêu cầu phải nói rõ có lấy **đúng K bản ghi** hay lấy **tất cả những bản ghi đồng điểm ở ranh giới K**. Hai bài toán khác nhau.
-- **Top K hiện thời:** với streaming có revision/retraction, top K có thể thay đổi khi sự kiện bị hủy hoặc sửa.
+- **Top K records:** select the K highest-scoring events/transactions, e.g., by amount.
+- **Top K groups:** first `groupBy(customer)` and sum revenue for **each group**, then pick the K highest-total groups.
+- **Top K within each group:** keep the K largest events per tenant/day, requiring a separate heap per `GroupKey`.
+- **Top K with ties:** requirements must state whether to take **exactly K records** or **all records tied at the Kth boundary**. Those are two different problems.
+- **Current top K:** in streaming with revisions/retractions, top K can change when an event is cancelled or amended.
 
-### 1.1. Ví dụ top K giao dịch khác top K tổng nhóm
+### 1.1. Example: Top K Transactions Differs from Top K Group Totals
 
 ```text
-Tenant A: 100, 100, 100 -> tổng 300
-Tenant B: 280           -> tổng 280
-Tenant C: 150, 140      -> tổng 290
+Tenant A: 100, 100, 100 -> total 300
+Tenant B: 280           -> total 280
+Tenant C: 150, 140      -> total 290
 ```
 
-Top 2 **giao dịch**: `B/280` và `C/150`. Top 2 **tenant theo tổng**: `A/300` và `C/290`. Một heap chứa giao dịch không tự trả top tenant theo tổng; phải **aggregate đúng đơn vị** trước khi xếp hạng.
+Top 2 **transactions**: `B/280` and `C/150`. Top 2 **tenants by total**: `A/300` and `C/290`. A heap of individual transactions cannot return top tenants by sum; you must **aggregate at the right unit** before ranking.
 
-### 1.2. Cần chốt hợp đồng chọn top K
+### 1.2. Locking Down the Top K Contract
 
-Một hợp đồng đơn giản:
+A clear contract:
 
 ```text
 eligible = status == PAID
 logicalId = (tenantId, eventId)
-score = amountVnd (nguyên không âm)
+score = amountVnd (non-negative integer)
 groupKey = (businessDay, tenantId)
 K = 3
 
-Thứ hạng:
-  1. amountVnd giảm dần
-  2. tenantId tăng dần khi bằng amount
-  3. eventId tăng dần khi cùng amount và tenant
+Ranking:
+  1. amountVnd descending
+  2. tenantId ascending on equal amount
+  3. eventId ascending on equal amount and tenant
 
-Kết quả:
-  lấy tối đa đúng K ứng viên theo thứ hạng trên
+Result:
+  at most K candidates ordered by the ranking above
 ```
 
-**Không để tie-break phụ thuộc thứ tự chạy thread, thứ tự duyệt `HashMap` hoặc vị trí record trong batch**, nếu output phải đối soát được giữa hai lần chạy. Một thay đổi `K` hoặc comparator là thay đổi **quy tắc kết quả**, cần được version khi công bố.
+**Never let tie-breaking depend on thread execution order, `HashMap` iteration order, or batch position**, if outputs must reconcile across runs. Any change to `K` or the comparator changes **result semantics** and must be versioned upon publication.
 
-## 2. PriorityQueue trong Java 17 hoạt động thế nào?
+## 2. How Does PriorityQueue Work in Java 17?
 
-`PriorityQueue<E>` thuộc `java.util`, sử dụng một **binary heap** dựa trên natural ordering hoặc một `Comparator`. Theo comparator, `peek()` trả về **phần tử nhỏ nhất**; `poll()` xóa và trả về phần tử nhỏ nhất.
+`PriorityQueue<E>` in `java.util` uses a **binary heap** ordered by natural ordering or a `Comparator`. Under that comparator, `peek()` returns the **least element**, and `poll()` removes and returns the least element.
 
-| Phép toán | Tác dụng | Độ phức tạp điển hình trong `PriorityQueue` |
+| Operation | Effect | Typical Complexity in `PriorityQueue` |
 | --- | --- | --- |
-| `offer(e)` | Thêm phần tử vào heap | O(log M) với M là kích thước heap |
-| `peek()` | Xem phần tử đầu, không xóa | O(1) |
-| `poll()` | Lấy và xóa phần tử đầu | O(log M) |
-| `size()` | Kích thước heap | O(1) |
-| `contains(o)` | Tìm phần tử bất kỳ | O(M) |
-| `remove(o)` | Xóa phần tử bất kỳ theo equality | O(M) để tìm, không phải O(log M) tổng quát |
-| `iterator()` / `stream()` | Duyệt tất cả phần tử | **Không bảo đảm theo thứ hạng** |
-| `toArray()` | Sao chép phần tử | O(M), thứ tự không phải ranking |
+| `offer(e)` | Inserts element into heap | O(log M) where M is heap size |
+| `peek()` | Inspects head without removing | O(1) |
+| `poll()` | Removes and returns head | O(log M) |
+| `size()` | Current heap size | O(1) |
+| `contains(o)` | Finds an arbitrary element | O(M) |
+| `remove(o)` | Removes an arbitrary element by equality | O(M) to locate, not O(log M) in general |
+| `iterator()` / `stream()` | Traverses all elements | **Not guaranteed to follow ranking order** |
+| `toArray()` | Copies elements | O(M), order is not ranking order |
 
 `PriorityQueue`:
 
-- **Không có capacity tự động bằng K**: `new PriorityQueue<>(3)` đặt **initial capacity**, không phải giới hạn tối đa. Logic ứng dụng phải chủ động giữ `size() ≤ K`.
-- **Không cho phép null**: thêm `null` không hợp lệ.
-- **Không thread-safe**: nhiều thread ghi chung cần cơ chế đồng bộ hoặc chia state theo owner.
-- **Không ổn định khi comparator trả bằng 0**: thứ tự giữa hai ứng viên có cùng độ ưu tiên không được cam kết.
-- Thích hợp khi cần **duy trì phần tử kém nhất trong top K**; không thích hợp để cập nhật/xóa tùy ý một event cũ liên tục mà không có thiết kế thêm.
+- **Does not automatically cap capacity at K**: `new PriorityQueue<>(3)` sets **initial capacity**, not a hard bound. Application logic must actively enforce `size() ≤ K`.
+- **Disallows null**: inserting `null` is invalid.
+- **Is not thread-safe**: concurrent writes from multiple threads require synchronization or per-owner state.
+- **Is not stable when comparator returns 0**: ordering among tied candidates is unguaranteed.
+- Fits **maintaining the worst element in top K**; poorly suited to repeatedly updating/deleting arbitrary older events without auxiliary indexing.
 
-### 2.1. Min-heap nhưng kết quả là top K lớn nhất
+### 2.1. Min-Heap Producing the Largest Top K
 
-Ta dùng comparator `WORST_FIRST` cho heap:
+We give the heap the `WORST_FIRST` comparator:
 
 ```text
-Heap đang giữ 3 số tốt nhất của một đoạn nguồn:
+Heap holding the 3 best numbers seen so far:
   {250, 320, 600}
 
-peek() = 250  (ứng viên tệ nhất trong 3)
+peek() = 250  (worst candidate among the 3)
 
-Đến 500:
+500 arrives:
   500 > 250 -> poll(250), offer(500)
-  heap giữ {320, 500, 600}
+  heap holds {320, 500, 600}
   peek() = 320
 
-Đến 75:
-  75 <= 320 -> bỏ qua ứng viên mới
+75 arrives:
+  75 <= 320 -> skip incoming candidate
 ```
 
-Heap không cần sắp xếp hoàn toàn `{320,500,600}` thành một danh sách sau mỗi bước. Đến lúc xuất kết quả, sắp xếp **chỉ K phần tử** bằng comparator `BEST_FIRST`.
+The heap does not need to keep `{320,500,600}` fully sorted after each step. When emitting output, sort **only those K elements** using the `BEST_FIRST` comparator.
 
-### 2.2. Vì sao không tạo max-heap?
+### 2.2. Why Not Use a Max-Heap?
 
-Nếu tạo max-heap với số tiền lớn nhất ở đầu, `peek()` sẽ trả **ứng viên tốt nhất**, trong khi muốn loại **ứng viên tệ nhất** khi gặp bản mới tốt hơn. Để quyết định một bản mới có nên vào top K, bạn cần biết **ngưỡng xếp hạng thấp nhất của nhóm K ứng viên đang giữ**, nên cấu trúc hữu ích là **min-heap theo chất lượng**, tức worst-first.
+If you build a max-heap with the largest amount at the head, `peek()` returns the **best candidate**, whereas you need to evict the **worst candidate** when a better one arrives. To decide whether an incoming item enters top K, you need the **lowest qualifying rank threshold among the retained K**, so the useful structure is a **quality min-heap**, i.e., worst-first.
 
-Max-heap vẫn hữu ích cho bài toán khác: lấy lần lượt phần tử lớn nhất của một tập đã chứa mọi ứng viên. Nhưng nếu mục tiêu chỉ top K từ nguồn dài và hạn chế RAM, giữ N phần tử trong max-heap không tiết kiệm bộ nhớ so với bounded min-heap.
+Max-heaps remain useful for a different problem: repeatedly extracting the largest item from an already-materialized collection of all candidates. Yet for top K over a long stream under tight RAM, retaining all N elements in a max-heap saves no memory compared to a bounded min-heap.
 
-### 2.3. Quy tắc quyết định phải rõ cả tie
+### 2.3. Decision Rules Must Resolve Ties Explicitly
 
-Chọn `BEST_FIRST` là comparator sắp **ứng viên tốt hơn trước**:
+Define `BEST_FIRST` sorting **better candidates earlier**:
 
 ```java
 Comparator<Candidate> BEST_FIRST =
@@ -121,16 +121,16 @@ Comparator<Candidate> BEST_FIRST =
 Comparator<Candidate> WORST_FIRST = BEST_FIRST.reversed();
 ```
 
-Với comparator này:
+Under this comparator:
 
-- Amount lớn hơn **tốt hơn**.
-- Cùng amount, tenant ID đứng sớm hơn trong từ điển **tốt hơn**.
-- Cùng tenant và amount, event ID đứng sớm hơn **tốt hơn**.
-- Nếu logical key duy nhất, hai ứng viên khác nhau không bị comparator coi là đồng hạng không phân biệt được.
+- Higher amount is **better**.
+- On equal amount, lexicographically earlier tenant ID is **better**.
+- On equal tenant and amount, earlier event ID is **better**.
+- When logical keys are unique, two distinct candidates can never tie indistinguishably.
 
-Khi heap dùng `WORST_FIRST`, ứng viên kém nhất ở `peek()`. Nếu `BEST_FIRST.compare(incoming, heap.peek()) < 0` thì incoming **tốt hơn ngưỡng hiện tại** và cần thay.
+When the heap uses `WORST_FIRST`, the worst candidate sits at `peek()`. If `BEST_FIRST.compare(incoming, heap.peek()) < 0`, incoming **beats the current threshold** and must replace it.
 
-## 3. Thuật toán heap giới hạn K
+## 3. Bounded-K Heap Algorithm
 
 ### 3.1. Pseudocode
 
@@ -146,56 +146,56 @@ topK(stream, K):
             heap.poll()
             heap.offer(candidate)
         else:
-            bỏ qua candidate
+            skip candidate
 
     return sort(heap.elements, BEST_FIRST)
 ```
 
-**Điểm phải xử lý ở trước vòng lặp:** event có đủ điều kiện hay không, có trùng business key không, join/reference có đúng không, amount có hợp đồng chính xác không. Nếu đưa bản trùng hoặc bản REJECTED vào heap rồi mới lọc, kết quả top K và số lượng ứng viên có thể bị sai.
+**Checks required before the loop:** eligibility, duplicate business keys, join/reference validity, and exact monetary contracts. Feeding duplicates or REJECTED rows into the heap before filtering corrupts both top K and candidate counts.
 
-### 3.2. Bất biến chứng minh đúng
+### 3.2. Correctness Invariants
 
-Sau khi xử lý i ứng viên hợp lệ và duy nhất:
+After processing i valid, unique candidates:
 
 1. `heap.size() ≤ K`.
-2. Mọi phần tử trong heap thuộc i ứng viên đã thấy.
-3. Heap chứa đúng `min(i,K)` ứng viên **tốt nhất** theo thứ hạng đầy đủ.
-4. Nếu heap đầy, `heap.peek()` là **ứng viên tệ nhất** trong top K của prefix nguồn.
+2. Every element in the heap comes from the i seen candidates.
+3. The heap holds the exact `min(i,K)` **best** candidates by total ranking order.
+4. When the heap is full, `heap.peek()` is the **worst candidate** in the top K of the processed prefix.
 
-Chứng minh quy nạp:
+Inductive proof:
 
-- Khi heap chưa đầy, thêm ứng viên mới nên vẫn chứa mọi ứng viên đã thấy.
-- Khi heap đầy, incoming **không tốt hơn ngưỡng** thì nó không thể thuộc top K của prefix mới.
-- Nếu incoming **tốt hơn ngưỡng**, thay ứng viên đang kém nhất bằng incoming sẽ giữ lại đúng K ứng viên tốt nhất.
+- While the heap is below capacity, adding the new candidate retains all seen candidates.
+- Once full, if incoming **does not beat the threshold**, it cannot belong to the new prefix's top K.
+- If incoming **beats the threshold**, replacing the worst element with incoming preserves the exact K best candidates.
 
-Comparator phải có **quy tắc ổn định, nhất quán trong suốt quá trình**, và event không bị mutate theo cách thay đổi thứ hạng trong khi đã nằm trong heap. Nếu amount của object trong heap bị sửa sau `offer`, heap không tự cập nhật cấu trúc.
+The comparator must stay **stable and consistent throughout**, and events must never mutate rank-affecting fields while sitting in the heap. Modifying an object's amount after `offer` does not re-heapify it.
 
-### 3.3. Độ phức tạp
+### 3.3. Complexity
 
-Với `N` ứng viên sau khi đã lọc, `K` nhỏ hơn hoặc bằng N:
+For `N` post-filter candidates and `K ≤ N`:
 
-| Cách làm | Thời gian | Bộ nhớ thêm cho tuyển chọn | Khi nên dùng |
+| Approach | Time | Extra Selection Memory | When to Use |
 | --- | --- | --- | --- |
-| `sorted(BEST_FIRST).limit(K)` trên tập hữu hạn | O(N log N) tổng quát | Có thể cần O(N) cho sort | N nhỏ, dữ liệu đã in RAM |
-| Tạo full `PriorityQueue` N phần tử rồi poll K lần | O(N log N) theo chèn tuần tự | O(N) | Cần tiếp tục lấy phần lớn thứ hạng |
-| Bounded heap giữ K phần tử | **O(N log K + K log K)** | **O(K)** | N lớn, K nhỏ |
-| Top K mỗi group với G group keys | O(N log K + tổng sort các heap) | **O(GK)** cho các heap | Group cardinality được kiểm soát |
-| Quickselect/selection trên array mutable | Trung bình O(N), tùy thuật toán | Tùy triển khai, cần giữ dữ liệu | Batch random-access, không phải stream vô hạn |
-| Distributed local top K + merge | Mỗi worker O(nᵢ log K), merge local ≤WK | O(K)/worker + merge | Score và comparator mang nghĩa toàn cục |
+| `sorted(BEST_FIRST).limit(K)` on finite set | O(N log N) overall | May require O(N) for sorting | Small N, data already in RAM |
+| Full `PriorityQueue` of N items, then poll K times | O(N log N) sequential inserts | O(N) | Need subsequent ranked items beyond K |
+| Bounded heap retaining K elements | **O(N log K + K log K)** | **O(K)** | Large N, small K |
+| Top K per group across G group keys | O(N log K + sum of heap sorts) | **O(GK)** for heaps | Controlled group cardinality |
+| Quickselect/selection on mutable array | Average O(N), implementation-dependent | Requires retaining data | Random-access batch, not unbounded streams |
+| Distributed local top K + merge | Per worker O(nᵢ log K), merge ≤WK | O(K)/worker + merge | Score and comparator have global meaning |
 
-**O(K) là bộ nhớ của riêng cấu trúc chọn top K**, không phải của toàn pipeline: dedup map, audit, pending join, group state, Kafka buffers hoặc nguồn dữ liệu có thể vẫn tăng lớn. Cũng không có bảo đảm O(log K) khi bạn gọi `PriorityQueue.remove(object)` để sửa một bản cũ.
+**O(K) is only the selection structure's memory**, not the whole pipeline's: dedup maps, audits, pending joins, group state, Kafka buffers, or sources can still grow large. Calling `PriorityQueue.remove(object)` to amend an old entry also lacks any O(log K) guarantee.
 
-### 3.4. Bẫy khi K=0, K>N và K rất lớn
+### 3.4. Pitfalls for K=0, K>N, and Very Large K
 
-- Nếu giao thức yêu cầu `K=0` nghĩa là lấy rỗng, phải **định nghĩa rõ**. Trong mã mẫu, `K≤0` được coi là **sai cấu hình**, tránh tạo heap capacity không hợp lệ hoặc logic không nhất quán.
-- Nếu `K>N`, trả về đúng N ứng viên hợp lệ, không tự thêm placeholder.
-- Nếu `K=1`, heap chỉ có một phần tử, việc so comparator vẫn phải xử lý tie.
-- Nếu K gần N, heap có thể không tiết kiệm đáng kể so với full sort; cân nhắc benchmark hoặc thuật toán khác.
-- K cực lớn có thể gây OOM. Có thể áp một `maxK` theo cấu hình nghiệp vụ và hạn mức bytes, không chỉ tin giá trị query client gửi.
+- If a protocol treats `K=0` as empty output, **specify it explicitly**. In the sample code, `K≤0` is rejected as **invalid configuration** to prevent invalid heap capacities or inconsistent logic.
+- If `K>N`, return all N valid candidates without padding placeholders.
+- If `K=1`, the heap holds a single item, yet comparator logic must still resolve ties.
+- When K approaches N, a heap may save little over a full sort; benchmark or pick another algorithm.
+- Huge K can OOM. Enforce a business-configured `maxK` and byte budget rather than blindly trusting client query parameters.
 
-## 4. Top K và Stream API: đúng chỗ mạnh, đúng chỗ giới hạn
+## 4. Top K and Stream API: Strengths and Limits
 
-### 4.1. Cách dễ hiểu trên dữ liệu hữu hạn
+### 4.1. Readable Baseline on Finite Data
 
 ```java
 List<Candidate> top = finiteCandidates.stream()
@@ -204,9 +204,9 @@ List<Candidate> top = finiteCandidates.stream()
     .toList();
 ```
 
-Điểm cộng: rất rõ ràng, phù hợp làm **baseline test** khi nguồn hữu hạn và số lượng nhỏ. Điểm trừ: với stream không có thứ tự sẵn, `sorted` là **stateful operation** có thể phải giữ rất nhiều dữ liệu. Việc viết `limit(3)` sau `sorted` không tự chứng minh chỉ có 3 phần tử trong RAM.
+Strength: very clear, ideal as a **baseline test** on finite, small datasets. Weakness: on unordered streams, `sorted` is a **stateful operation** that can buffer huge amounts of data. Writing `limit(3)` after `sorted` does not prove only 3 elements sit in RAM.
 
-### 4.2. Giữ top K bằng PriorityQueue
+### 4.2. Maintaining Top K with PriorityQueue
 
 ```java
 PriorityQueue<Candidate> heap =
@@ -226,96 +226,96 @@ List<Candidate> top = heap.stream()
     .sorted(BEST_FIRST).toList();
 ```
 
-Chỉ sort cuối trên **tối đa 3 phần tử**. `heap.stream()` không tự có thứ tự ưu tiên; không được thay bằng `heap.stream().limit(3)` rồi cho rằng kết quả đã được xếp hạng.
+Only the final sort runs on **at most 3 elements**. `heap.stream()` has no ranking order; never replace it with `heap.stream().limit(3)` assuming sorted results.
 
-### 4.3. Khi nào không dùng `parallelStream()` ghi vào một heap chung?
+### 4.3. Never Write from `parallelStream()` into a Shared Heap
 
-Sai về concurrency:
+Concurrency bug:
 
 ```java
-// KHÔNG an toàn: PriorityQueue không thread-safe.
+// UNSAFE: PriorityQueue is not thread-safe.
 finiteCandidates.parallelStream().forEach(candidate ->
     heap.offer(candidate)
 );
 ```
 
-Kể cả dùng `PriorityBlockingQueue`, nếu chỉ đổi loại queue mà không kiểm soát `size ≤ K` **nguyên tử**, nhiều worker có thể kiểm size cùng lúc rồi cùng offer, vượt K. Nhiều lần `peek/poll/offer` phải được phối hợp để bảo vệ bất biến; đơn giản và dễ kiểm thử hơn là **local top K theo task**, sau đó merge các tập ứng viên.
+Even with `PriorityBlockingQueue`, swapping the queue type without guarding `size ≤ K` **atomically** lets multiple workers check size together and all offer, exceeding K. Multiple `peek/poll/offer` steps must be coordinated to preserve the invariant; it is simpler and far more testable to compute **per-task local top K**, then merge candidate lists.
 
-### 4.4. PriorityQueue không phải cây có thứ tự
+### 4.4. PriorityQueue Is Not a Sorted Tree
 
-`TreeSet` có thể giữ các phần tử theo comparator và hỗ trợ tìm đầu/cuối, nhưng khác `PriorityQueue`:
+`TreeSet` maintains elements in comparator order and supports first/last access, yet differs from `PriorityQueue`:
 
-- `TreeSet` không giữ hai phần tử nếu comparator coi chúng là bằng nhau; có nguy cơ **mất record** nếu chỉ so theo amount mà không có tie-break.
-- `PriorityQueue` cho phép nhiều phần tử có thứ hạng bằng nhau; điều đó **không** thay thế dedup nghiệp vụ.
-- `TreeMap` hữu ích để xuất nhóm theo thứ tự key, không phải mặc nhiên cần dùng để tìm top K.
-- `ArrayList` với full sort vẫn đơn giản nếu N nhỏ hoặc cần **toàn bộ thứ hạng**.
+- `TreeSet` drops duplicate elements whenever the comparator considers them equal; risking **lost records** if comparing only amount without tie-breakers.
+- `PriorityQueue` allows multiple candidates of equal rank; that **does not** replace business deduplication.
+- `TreeMap` helps emit groups in key order, not necessarily to find top K.
+- `ArrayList` with a full sort remains simpler when N is small or **full ranking** is needed.
 
-Chọn collection theo **mục tiêu truy cập**: top K bounded heap, output sorted list, keyed dedup map, group aggregates map; đừng cố bắt một collection giải quyết tất cả.
+Choose the collection by **access goal**: bounded top-K heap, sorted output list, keyed dedup map, or group-aggregate map; never force one collection to do everything.
 
-## 5. Thiết kế tie-breaker và so sánh số tiền
+## 5. Designing Tie-Breakers and Score Comparisons
 
-### 5.1. Không dùng phép trừ để so điểm lớn
+### 5.1. Never Use Subtraction to Compare Large Scores
 
-Sai:
+Wrong:
 
 ```java
 Comparator<MyRecord> byMoney =
     (a, b) -> (int) (b.amountLong() - a.amountLong());
 ```
 
-Phép trừ có thể **overflow** kiểu nguyên; cast từ `long` xuống `int` cũng có thể làm mất thứ tự. Đúng hơn dùng `Long.compare(b.amountLong(), a.amountLong())`, hoặc `BigDecimal.compareTo` khi dữ liệu là tiền.
+Subtraction can **overflow** integer types; casting `long` to `int` also corrupts ordering. Use `Long.compare(b.amountLong(), a.amountLong())` or `BigDecimal.compareTo` for monetary data.
 
-### 5.2. `BigDecimal` và tính bằng nhau của score
+### 5.2. `BigDecimal` and Score Equality
 
-`BigDecimal.compareTo` so **giá trị số học**: `2.0` và `2.00` có cùng thứ hạng. `BigDecimal.equals` lại xét cả scale. Cần thống nhất:
+`BigDecimal.compareTo` compares **numeric value**: `2.0` and `2.00` rank equally. `BigDecimal.equals` checks scale as well. Standardize consistently:
 
-- Tài liệu này dùng VND **chuỗi số nguyên không âm**, do đó amount không có scale khác nhau.
-- Nếu dữ liệu có phần thập phân, chuẩn hóa precision/scale/rounding ở giai đoạn đầu, và dùng `compareTo` cho ranking.
-- Nếu cần dedup theo payload sau chuẩn hóa, không dùng raw text khác định dạng làm bằng chứng hai logical event khác nhau.
-- Không dùng `double` để tính tổng tiền và so equality; dùng `BigDecimal` hoặc số nguyên ở đơn vị tiền nhỏ nhất phù hợp hợp đồng.
+- This lesson uses VND **non-negative integer strings**, so amounts have no differing scales.
+- For decimal currencies, normalize precision/scale/rounding early and use `compareTo` for ranking.
+- For payload dedup after normalization, never treat differing raw text formatting as evidence of two distinct logical events.
+- Never use `double` for summing money or checking equality; use `BigDecimal` or integer minor units per contract.
 
-### 5.3. Khi muốn “giữ tất cả ties ở vị trí K”
+### 5.3. When Requirements Ask to “Keep All Ties at Rank K”
 
-Ví dụ K=2, score: 900, 700, 700, 700. Quy tắc **đúng 2 bản** cần tie-break để chọn 900 và một bản 700. Quy tắc **kèm tất cả ties** phải trả **4 bản**, vượt K.
+Example: K=2, scores: 900, 700, 700, 700. **Exactly 2 rows** requires tie-breaking to return 900 and one 700. **With all ties** must return **4 rows**, exceeding K.
 
-Bounded heap kích thước K chỉ trực tiếp giải bài toán **đúng tối đa K với tie-breaker**. Nếu muốn `WITH TIES`, phải có thiết kế lưu thêm các ứng viên bằng ngưỡng, hoặc chạy hai lượt (tìm score ngưỡng rồi lọc), có thể tốn O(N) bộ nhớ trong trường hợp **mọi bản đều cùng điểm**. Đây là thay đổi hợp đồng và ngân sách bộ nhớ, không phải lỗi của `PriorityQueue`.
+A K-bounded heap directly solves only **at most K with tie-breaking**. `WITH TIES` requires storing extra candidates matching the threshold or running two passes (find threshold score, then filter), which can take O(N) memory when **every record ties**. That is a contract and memory-budget change, not a `PriorityQueue` flaw.
 
-## 6. Bộ dữ liệu mẫu: top 3 toàn cục và top 3 theo ngày/tenant
+## 6. Sample Dataset: Global Top 3 and Per-Day/Tenant Top 3
 
-Ta cố định **18 lượt nhận** của hai tenant, bao gồm `PAID`, `CANCELLED`, duplicate, conflict và invalid input. Mỗi lượt có `sourceRef` riêng; business key là `(tenantId,eventId)`. Cùng business key và payload chuẩn hóa giống nhau là **DUPLICATE**; cùng key nhưng payload khác là **REJECTED/CONFLICT**. Chỉ sự kiện `PAID` hợp lệ và duy nhất đi vào heap.
+We fix **18 delivery attempts** across two tenants, including `PAID`, `CANCELLED`, duplicates, conflicts, and invalid inputs. Each delivery carries its own `sourceRef`; business key is `(tenantId,eventId)`. Matching business key and normalized payload is a **DUPLICATE**; matching key with differing payload is **REJECTED/CONFLICT**. Only valid, unique `PAID` events enter heaps.
 
-Định nghĩa:
+Definitions:
 
 ```text
 K = 3
 businessZone = Asia/Ho_Chi_Minh
 groupKey = (businessDay, tenantId)
-rank = amount giảm dần, tenant tăng dần, eventId tăng dần
-eventTime được parse thành Instant trước khi xét duplicate
+rank = amount descending, tenant ascending, eventId ascending
+eventTime parsed to Instant before duplicate check
 ```
 
-| SourceRef | Business key | Status | Amount VND | Ngày nghiệp vụ | Ý nghĩa |
+| SourceRef | Business key | Status | Amount VND | Business Day | Meaning |
 | --- | --- | --- | ---: | --- | --- |
-| source#1 | T1/E1 | PAID | 100 | 29/11 | Hợp lệ |
-| source#2 | T1/E2 | PAID | 250 | 29/11 | Hợp lệ |
-| source#3 | T1/E3 | PAID | 250 | 29/11 | Đồng điểm với E2 |
-| source#4 | T1/E4 | PAID | 320 | 29/11 | Hợp lệ |
-| source#5 | T1/E5 | PAID | 180 | 29/11 | Hợp lệ |
-| source#6 | T2/E6 | PAID | 600 | 29/11 | Hợp lệ |
-| source#7 | T2/E7 | PAID | 250 | 29/11 | Hợp lệ |
-| source#8 | T2/E8 | PAID | 500 | 29/11 | Hợp lệ |
-| source#9 | T2/E9 | PAID | 500 | 29/11 | Đồng điểm với E8 |
-| source#10 | T1/E10 | PAID | 900 | **28/11** | Lớn nhất toàn cục |
-| source#11 | T1/E11 | PAID | 700 | **28/11** | Hợp lệ |
-| source#12 | T2/E12 | PAID | 800 | **28/11** | Hợp lệ |
-| source#13 | T1/E13 | CANCELLED | 990 | 29/11 | Hợp lệ nhưng EXCLUDED |
-| source#14 | T1/E2 | ` paid ` | 250 | 29/11 | DUPLICATE nguồn khác, cùng Instant |
-| source#15 | T2/E7 | PAID | 251 | 29/11 | CONFLICT: cùng key, amount khác |
+| source#1 | T1/E1 | PAID | 100 | 29/11 | Valid |
+| source#2 | T1/E2 | PAID | 250 | 29/11 | Valid |
+| source#3 | T1/E3 | PAID | 250 | 29/11 | Tied with E2 |
+| source#4 | T1/E4 | PAID | 320 | 29/11 | Valid |
+| source#5 | T1/E5 | PAID | 180 | 29/11 | Valid |
+| source#6 | T2/E6 | PAID | 600 | 29/11 | Valid |
+| source#7 | T2/E7 | PAID | 250 | 29/11 | Valid |
+| source#8 | T2/E8 | PAID | 500 | 29/11 | Valid |
+| source#9 | T2/E9 | PAID | 500 | 29/11 | Tied with E8 |
+| source#10 | T1/E10 | PAID | 900 | **28/11** | Globally largest |
+| source#11 | T1/E11 | PAID | 700 | **28/11** | Valid |
+| source#12 | T2/E12 | PAID | 800 | **28/11** | Valid |
+| source#13 | T1/E13 | CANCELLED | 990 | 29/11 | Valid yet EXCLUDED |
+| source#14 | T1/E2 | ` paid ` | 250 | 29/11 | DUPLICATE from other source, same Instant |
+| source#15 | T2/E7 | PAID | 251 | 29/11 | CONFLICT: same key, different amount |
 | source#16 | T1/E14 | PAID | -5 | 29/11 | REJECTED/INVALID_AMOUNT |
-| source#17 | T2/E15 | PAID | 50 | Timestamp lỗi | REJECTED/INVALID_EVENT_TIME |
-| source#18 | T1/E16 | PAID | 200 | 29/11 | Hợp lệ |
+| source#17 | T2/E15 | PAID | 50 | Bad timestamp | REJECTED/INVALID_EVENT_TIME |
+| source#18 | T1/E16 | PAID | 200 | 29/11 | Valid |
 
-Như vậy:
+Summary counts:
 
 ```text
 sourceDeliveries = 18
@@ -329,40 +329,40 @@ rejected = 3
 14 = 13 + 1
 ```
 
-**Top 3 toàn cục:** `T1/E10:900`, `T2/E12:800`, `T1/E11:700`. Một bản `CANCELLED 990` có amount cao hơn **không được vào top** vì không thuộc metric PAID. Duplicate E2 không được chiếm hai vị trí của danh sách.
+**Global Top 3:** `T1/E10:900`, `T2/E12:800`, `T1/E11:700`. A `CANCELLED 990` with a larger amount **never enters top K** because it is excluded from the PAID metric. Duplicate E2 does not occupy two slots.
 
-### 6.1. Kết quả tổng nhóm và top 3 trong mỗi nhóm
+### 6.1. Group Totals and Per-Group Top 3
 
-| GroupKey | Số PAID duy nhất | Tổng PAID (VND) | Top 3 giao dịch trong nhóm |
+| GroupKey | Unique PAID Count | Total PAID (VND) | Top 3 in Group |
 | --- | ---: | ---: | --- |
-| 2026-11-28 / T1 | 2 | 1.600 | E10:900, E11:700 |
+| 2026-11-28 / T1 | 2 | 1,600 | E10:900, E11:700 |
 | 2026-11-28 / T2 | 1 | 800 | E12:800 |
-| 2026-11-29 / T1 | 6 | 1.300 | E4:320, E2:250, E3:250 |
-| 2026-11-29 / T2 | 4 | 1.850 | E6:600, E8:500, E9:500 |
-| **Tổng tất cả nhóm** | **13** | **5.550** | 9 phần tử được giữ trên bốn heap nhóm |
+| 2026-11-29 / T1 | 6 | 1,300 | E4:320, E2:250, E3:250 |
+| 2026-11-29 / T2 | 4 | 1,850 | E6:600, E8:500, E9:500 |
+| **All Groups Total** | **13** | **5,550** | 9 items held across four group heaps |
 
-Số phần tử trong các danh sách top 3 là **2+1+3+3=9**, không bằng 13: một số nhóm có ít hơn K sự kiện, và một số nhóm có nhiều hơn K nên loại bớt phần tử ở dưới ngưỡng. Tổng **5.550 VND** tính từ **tất cả PAID hợp lệ**, **không phải** tổng riêng các phần tử top K.
+The total elements across the top-3 lists is **2+1+3+3=9**, not 13: some groups have fewer than K events, while others exceed K and evict lower-ranked entries. The **5,550 VND** total sums **all valid PAID events**, **not** merely the top K elements.
 
-### 6.2. Vì sao cần ngày nghiệp vụ chính xác?
+### 6.2. Why Accurate Business Dates Matter
 
-Raw của E10 có timestamp `2026-11-28T23:59:00+07:00`, nên thuộc ngày **28/11** ở Việt Nam. Nếu đổi timestamp sang UTC, nó sẽ là `2026-11-28T16:59:00Z` nhưng vẫn là **cùng Instant**; group key phải lấy từ `instant.atZone(Asia/Ho_Chi_Minh).toLocalDate()`, không dựa trên ngày trong chuỗi thô.
+E10's raw timestamp is `2026-11-28T23:59:00+07:00`, belonging to **28/11** in Vietnam. Converted to UTC it reads `2026-11-28T16:59:00Z`, which is the **same Instant**; group keys must derive from `instant.atZone(Asia/Ho_Chi_Minh).toLocalDate()` rather than slicing the raw string's date.
 
-Nếu dùng `LocalDate.now()` khi consumer xử lý backlog, một giao dịch ngày 28 đến muộn ngày 29 sẽ bị đẩy sang nhóm sai. Heap hoàn toàn có thể chọn “top K” đúng trong **một nhóm đã bị gán sai**; vì thế chuẩn hóa thời gian là tiền đề của top K theo nhóm.
+Using `LocalDate.now()` when a consumer drains backlog pushes a late 28th transaction into the 29th. A heap can happily compute an accurate “top K” inside **the wrong group**; time normalization is therefore a prerequisite for grouped top K.
 
-## 7. Java 17: PriorityQueue có giới hạn, đối soát bằng Stream API
+## 7. Java 17: Bounded PriorityQueue Reconciled Against Stream API
 
-Chương trình `BoundedTopKDemo` thực hiện:
+`BoundedTopKDemo` performs:
 
-1. Chuẩn hóa `status`, `amountVnd` và `eventTime`, phân loại input sai trước heap.
-2. Chống trùng theo `EventKey`, phân biệt duplicate đồng nội dung với conflict.
-3. Duy trì **một heap toàn cục kích thước ≤K** và **một heap cho mỗi GroupKey**.
-4. Duy trì **count/sum tất cả PAID hợp lệ** riêng với top K để báo cáo đầy đủ.
-5. Xuất top K theo `BEST_FIRST`, không dựa vào iteration order của heap.
-6. Tính **baseline bằng full sort trên List hữu hạn** chỉ để kiểm thử tính đúng của heap, cộng thêm các golden assertions cho count/sum và thứ tự đồng điểm.
+1. Normalizing `status`, `amountVnd`, and `eventTime`, isolating invalid inputs before heaps.
+2. Deduplicating by `EventKey`, distinguishing identical duplicates from conflicts.
+3. Maintaining **one global heap of size ≤K** and **one heap per GroupKey**.
+4. Maintaining **count/sum across all valid PAID events** separately from top K for complete reporting.
+5. Emitting top K ordered by `BEST_FIRST`, never relying on heap iteration order.
+6. Computing a **full-sort baseline over the finite List** purely to verify heap correctness, alongside golden assertions for counts/sums and tie ordering.
 
-### 7.1. Mã nguồn độc lập
+### 7.1. Standalone Source Code
 
-Lưu thành `BoundedTopKDemo.java` khi thực hành Java 17:
+Save as `BoundedTopKDemo.java` for Java 17 practice:
 
 ```java
 import java.math.BigDecimal;
@@ -429,15 +429,15 @@ public class BoundedTopKDemo {
         }
     }
 
-    // Rank 1: amount lớn hơn là tốt hơn.
-    // Rank 2,3: tenant, eventId tăng dần để phá tie.
+    // Rank 1: higher amount is better.
+    // Rank 2,3: tenant, eventId ascending to break ties.
     static final Comparator<Candidate> BEST_FIRST =
         Comparator.<Candidate, BigDecimal>comparing(
                 Candidate::amountVnd, Comparator.reverseOrder())
             .thenComparing(c -> c.key().tenantId())
             .thenComparing(c -> c.key().eventId());
 
-    // Heap root luôn là ứng viên tệ nhất trong top K.
+    // Heap root is always the worst candidate inside top K.
     static final Comparator<Candidate> WORST_FIRST =
         BEST_FIRST.reversed();
 
@@ -487,8 +487,8 @@ public class BoundedTopKDemo {
         return new GroupKey(day, event.key().tenantId());
     }
 
-    // Ưu tiên tốt hơn nằm trước trong BEST_FIRST,
-    // còn phần tử kém nhất nằm ở peek() của WORST_FIRST.
+    // Better priority comes earlier in BEST_FIRST,
+    // while worst element sits at peek() of WORST_FIRST.
     static void admitTopK(
             PriorityQueue<Candidate> heap,
             Candidate incoming, int k) {
@@ -507,7 +507,7 @@ public class BoundedTopKDemo {
 
     static List<Candidate> ranked(
             PriorityQueue<Candidate> heap) {
-        // Stream/iterator của heap không tự theo thứ hạng.
+        // Heap stream/iterator does not follow rank order.
         return heap.stream().sorted(BEST_FIRST).toList();
     }
 
@@ -529,8 +529,8 @@ public class BoundedTopKDemo {
         final PriorityQueue<Candidate> topGlobal;
         final List<Decision> audit = new ArrayList<>();
 
-        // Chỉ phục vụ đối soát bằng full sort trên mẫu hữu hạn.
-        // Không giữ danh sách này trong pipeline top K production.
+        // Used only for full-sort verification on finite sample.
+        // Do not retain this list in production top-K pipelines.
         final List<Candidate> baselineCandidates =
             new ArrayList<>();
 
@@ -593,9 +593,9 @@ public class BoundedTopKDemo {
             Candidate candidate =
                 new Candidate(event.key(), group, event.amountVnd());
 
-            // Hai mục tiêu khác nhau:
-            // group stats giữ tổng TẤT CẢ PAID hợp lệ;
-            // heaps chỉ giữ tối đa K ứng viên mạnh nhất.
+            // Two separate objectives:
+            // group stats keep totals of ALL valid PAID events;
+            // heaps keep at most the K strongest candidates.
             allGroupStats.merge(
                 group, new Stats(1, event.amountVnd()),
                 Stats::plus);
@@ -606,7 +606,7 @@ public class BoundedTopKDemo {
                         new PriorityQueue<>(k, WORST_FIRST));
             admitTopK(groupHeap, candidate, k);
 
-            // Chỉ dùng trong bài kiểm tra tính đúng trên 18 input.
+            // Used only in correctness test over the 18 inputs.
             baselineCandidates.add(candidate);
             audit.add(new Decision(
                 raw.sourceRef(), "INCLUDED",
@@ -629,8 +629,8 @@ public class BoundedTopKDemo {
         }
     }
 
-    // Golden baseline dùng toàn bộ danh sách hữu hạn để test.
-    // Production chỉ cần các heap bounded; reference này O(N).
+    // Golden baseline using full finite list for testing.
+    // Production needs only bounded heaps; this reference is O(N).
     static void verifyAgainstFullSort(Processor processor) {
         List<Candidate> expectedGlobal =
             processor.baselineCandidates.stream()
@@ -726,10 +726,10 @@ public class BoundedTopKDemo {
                 "2026-11-28T23:57:00+07:00"),
             raw(13, "T1", "E13", "CANCELLED", "990",
                 "2026-11-29T00:13:00+07:00"),
-            // Duplicate E2: cùng Instant và payload sau normalize.
+            // Duplicate E2: same Instant and payload after normalize.
             raw(14, "T1", "E2", " paid ", "250",
                 "2026-11-28T17:02:00Z"),
-            // Cùng EventKey E7, amount khác 250 -> CONFLICT.
+            // Same EventKey E7, amount differs from 250 -> CONFLICT.
             raw(15, "T2", "E7", "PAID", "251",
                 "2026-11-29T00:07:00+07:00"),
             raw(16, "T1", "E14", "PAID", "-5",
@@ -845,9 +845,9 @@ public class BoundedTopKDemo {
 }
 ```
 
-### 7.2. Biên dịch và kết quả dự kiến
+### 7.2. Compiling and Expected Output
 
-Trên máy có Java 17:
+On a machine with Java 17:
 
 ```text
 javac BoundedTopKDemo.java
@@ -865,20 +865,20 @@ K_EDGE_CASES=PASS
 FULL_SORT_RECONCILIATION=PASS
 ```
 
-### 7.3. Giải thích chi tiết một vài sự kiện
+### 7.3. Detailed Notes on Select Events
 
-- `source#2` và `source#3` cùng amount **250** nhưng khác eventId. `E2` đứng trước `E3` nhờ tie-breaker tăng dần, **không phải** vì nó tới trước trong nguồn.
-- `source#8` và `source#9` cùng amount **500**; `E8` đứng trước `E9` trong top nhóm T2 ngày 29.
-- `source#13` là `CANCELLED 990`, cao hơn cả event PAID 900 nhưng bị **EXCLUDED** trước heap; không thể xuất hiện trong danh sách doanh thu PAID.
-- `source#14` là duplicate **T1/E2** với cách viết timestamp UTC khác nhưng **cùng Instant** và amount; bị loại trước khi đưa vào bất kỳ heap nào.
-- `source#15` cũng trùng EventKey `T2/E7` nhưng amount **251** thay vì 250; đây là **conflict**, không phải update hợp lệ nếu hợp đồng không có revision.
-- `source#16` có tiền âm và `source#17` có thời gian sai; đều **REJECTED** mà không được coi là ứng viên top K.
-- `source#10` thuộc ngày 28/11 mặc dù đến sau nhiều bản ngày 29/11. **Event time** xác định nhóm, không phải vị trí xử lý.
-- `source#18` amount 200 vẫn tính vào **tổng doanh thu T1 ngày 29 (1.300)**, nhưng không thuộc **top 3** của nhóm vì còn E4, E2, E3 tốt hơn.
+- `source#2` and `source#3` share amount **250** with different eventIds. `E2` precedes `E3` due to the ascending tie-breaker, **not** because it arrived earlier in the source.
+- `source#8` and `source#9` share amount **500**; `E8` precedes `E9` in T2's top list for the 29th.
+- `source#13` is `CANCELLED 990`, higher than even the PAID 900 event, yet is **EXCLUDED** before heaps; it can never appear in the PAID revenue list.
+- `source#14` is duplicate **T1/E2** with a different UTC timestamp syntax yet the **same Instant** and amount; dropped before entering any heap.
+- `source#15` also repeats EventKey `T2/E7` with amount **251** instead of 250; this is a **conflict**, not a valid update when the contract has no revisions.
+- `source#16` has negative amount and `source#17` has an invalid timestamp; both are **REJECTED** without becoming top-K candidates.
+- `source#10` belongs to 28/11 even though it arrives after many 29/11 entries. **Event time** determines grouping, not processing position.
+- `source#18` amount 200 still contributes to **T1's 29/11 total revenue (1,300)**, yet misses **top 3** for that group because E4, E2, and E3 outrank it.
 
-### 7.4. Bộ kiểm tra đảm bảo những điều gì?
+### 7.4. What Do the Checks Guarantee?
 
-Chương trình kiểm:
+The program checks:
 
 ```text
 source = acceptedUnique + duplicate + rejected
@@ -888,35 +888,35 @@ acceptedUnique = includedPaid + excludedCancelled
 14             = 13 + 1
 
 sum(group.count) = includedPaid = 13
-sum(group.sum)   = 5.550 VND
+sum(group.sum)   = 5,550 VND
 
 globalTopHeap == fullSortedCandidates.take(3)
 for every GroupKey:
     ranked(groupHeap) == fullSortedGroup.take(3)
 ```
 
-Phép full sort dùng **chính bộ input chuẩn hóa** và cùng comparator, nên có thể phát hiện lỗi **logic heap/merge**; nhưng hai nhánh vẫn có thể cùng sai nếu **quy tắc chuẩn hóa hoặc định nghĩa nhóm** sai. Vì thế bài bổ sung **golden count/sum và danh sách top kỳ vọng** theo từng nhóm, đồng thời kiểm các biên `K=1`, `K>N` và `K=0`.
+The full sort uses **the same normalized input** and same comparator, so it catches **heap/merge logic bugs**; yet both paths could agree on a bug if **normalization rules or group definitions** are wrong. Therefore the lesson adds **golden counts/sums and expected top lists** per group, while also testing edge cases `K=1`, `K>N`, and `K=0`.
 
-### 7.5. Giới hạn chủ ý của mã
+### 7.5. Intentional Code Limitations
 
-1. **Chỉ chạy đơn luồng**. `PriorityQueue`, `HashMap` và `ArrayList` không được chia sẻ cho nhiều worker ghi đồng thời.
-2. `source()` và `baselineCandidates` giữ toàn bộ dữ liệu mẫu trong RAM. Thuật toán tuyển chọn heap có **O(K)** bộ nhớ toàn cục và **O(GK)** cho các heap nhóm, nhưng demo đầy đủ **không phải streaming memory-bounded toàn hệ**.
-3. `seen` là map dedup có thể tăng theo số event IDs; production cần state backend/TTL/checkpoint theo thời hạn phát lại, không xóa bừa khi duplicate còn có thể đến.
-4. `audit` là `ArrayList` trong RAM; thực tế cần durable audit/quarantine và nguồn có thể replay trước khi chốt offset.
-5. Không có join dimension, revision/correction, window trigger, broker, sink transaction hoặc checkpoint. Chúng được bàn ở phần sau và cần hợp đồng riêng nếu dùng với top K.
-6. Không kiểm giới hạn kích thước payload/bytes; capacity K chỉ giới hạn **số candidate trong heap**, không giới hạn độ dài chuỗi hoặc kích thước các object đi kèm.
-7. Bản ghi đầu vào giả định có `tenantId` và `eventId` hợp lệ sau normalize. Nếu một bước dùng ID raw để route trước validate, cần xử lý malformed routing key độc lập.
-8. `seen.putIfAbsent` được gọi trước khi ghi output vào một sink bền vì ví dụ chỉ tính trong RAM và không mô phỏng lỗi giữa hai thao tác. Trong production, **đánh dấu event đã xử lý và commit hiệu ứng** phải có transaction/checkpoint hoặc giao thức replay/idempotency phù hợp; nếu crash sau ghi dedup nhưng trước khi ghi kết quả, lần phát lại có thể bị coi là DUPLICATE và mất hiệu ứng.
+1. **Single-threaded only.** `PriorityQueue`, `HashMap`, and `ArrayList` must not be shared for concurrent writes across workers.
+2. `source()` and `baselineCandidates` keep the whole sample dataset in RAM. Heap selection takes **O(K)** global memory and **O(GK)** for group heaps, yet the full demo **is not end-to-end memory-bounded streaming**.
+3. `seen` is a dedup map growing with event IDs; production needs a state backend/TTL/checkpoint matching replay windows, never evicting prematurely while duplicates can still arrive.
+4. `audit` is an in-RAM `ArrayList`; production requires durable audit/quarantine and replayable sources before advancing offsets.
+5. No dimension joins, revisions/corrections, window triggers, brokers, sink transactions, or checkpoints. Those are covered later and require explicit contracts alongside top K.
+6. No payload/byte-size limits; capacity K bounds only **candidate count in the heap**, not string lengths or attached object sizes.
+7. Input records assume valid `tenantId` and `eventId` after normalization. If an upstream stage routes by raw ID before validation, malformed routing keys must be handled independently.
+8. `seen.putIfAbsent` runs prior to any durable sink write because the example computes purely in RAM with no crash simulated between steps. In production, **marking an event processed and committing its effect** require transactions/checkpoints or suitable replay/idempotency protocols; crashing after recording dedup yet before writing results causes replays to be misclassified as DUPLICATE and lose effects.
 
-## 8. Top K trong từng nhóm: một heap cho mỗi GroupKey
+## 8. Top K Per Group: One Heap per GroupKey
 
-Với `groupKey=(businessDay,tenantId)`, thay vì một heap duy nhất, ta lưu:
+With `groupKey=(businessDay,tenantId)`, instead of a single heap, store:
 
 ```text
 Map<GroupKey, PriorityQueue<Candidate>> topPerGroup
 ```
 
-Mỗi bản ghi hợp lệ được route tới heap của nhóm mình:
+Each valid record routes to its group's heap:
 
 ```java
 PriorityQueue<Candidate> groupHeap =
@@ -927,37 +927,37 @@ PriorityQueue<Candidate> groupHeap =
 admitTopK(groupHeap, candidate, K);
 ```
 
-Một sự kiện của `T1` không thể chiếm vị trí trong top K của `T2`. Nếu cùng ngày có nhiều tenant, số group heaps tăng theo số tenant hiện diện.
+A `T1` event can never take a slot in `T2`'s top K. If many tenants share a day, group heap count grows with active tenants.
 
-### 8.1. Ước lượng bộ nhớ cho top K nhóm
+### 8.1. Estimating Memory for Per-Group Top K
 
-Giả sử:
+Suppose:
 
 ```text
-G = 20.000 GroupKey đang hoạt động
+G = 20,000 active GroupKeys
 K = 5
-retainedCandidates <= G × K = 100.000
+retainedCandidates <= G × K = 100,000
 
-ước lượng 160 byte/candidate:
-payload tương đương ~16 MB (đơn vị thập phân)
+estimated 160 bytes/candidate:
+payload roughly ~16 MB (decimal units)
 ```
 
-**16 MB chỉ là ước lượng cho candidate payload**, chưa gồm object headers, các `PriorityQueue` riêng, `GroupKey`, `HashMap/TreeMap` nodes, reference, String, `BigDecimal`, GC overhead và checkpoint. Nếu G tăng thành hàng triệu vì high cardinality hoặc cửa sổ chồng lấn, ngay cả K=5 cũng có thể quá lớn.
+**16 MB estimates candidate payloads only**, excluding object headers, individual `PriorityQueue`s, `GroupKey`s, `HashMap/TreeMap` nodes, references, Strings, `BigDecimal`, GC overhead, and checkpoints. If G climbs into millions due to high cardinality or overlapping windows, even K=5 becomes too large.
 
-Để kiểm soát:
+To keep it bounded:
 
-- Đo `activeGroupKeys`, `topKHeapEntries` và **bytes**, không chỉ số heap.
-- Đặt retention rõ cho `GroupKey` khi window đã chốt hoặc snapshot đã công bố.
-- Dùng state store có checkpoint/spill thay vì giữ mọi group state trong một JVM.
-- Không xóa state trước khi chính sách late-event/replay/correction cho phép.
-- Nếu top K cần dữ liệu từ nhiều nguồn, giữ khóa phân vùng và version đủ để tái tính khi dữ liệu đến muộn.
+- Measure `activeGroupKeys`, `topKHeapEntries`, and **bytes**, not just heap count.
+- Set explicit retention for `GroupKey` once windows close or snapshots publish.
+- Use a state store supporting checkpoints/spilling rather than keeping all group state in one JVM.
+- Never evict state before late-event/replay/correction policies permit.
+- When top K combines multiple sources, preserve partition keys and versions sufficient for late-arrival recomputation.
 
-### 8.2. Không thể dùng tổng top K để thay tổng cả nhóm
+### 8.2. Top K Sum Cannot Substitute for Whole-Group Sum
 
-Trong nhóm T1 ngày 29:
+In group T1 on the 29th:
 
 ```text
-Tất cả PAID:
+All PAID:
   100, 250, 250, 320, 180, 200
 
 sum(ALL) = 1300
@@ -965,13 +965,13 @@ top3 = 320, 250, 250
 sum(top3) = 820
 ```
 
-**1.300** là doanh thu cả nhóm; **820** là tổng chỉ của ba ứng viên lớn nhất. Nếu API công bố `totalRevenue` mà thực hiện phép `reduce` chỉ trên heap top K, đó là lỗi logic. Giữ **`Stats(count,sum)` của toàn bộ eligible input** riêng với `PriorityQueue` tuyển chọn.
+**1,300** is the group's revenue; **820** sums only the top three candidates. If an API exposes `totalRevenue` by reducing only the top-K heap, that is a logic bug. Keep **`Stats(count,sum)` over all eligible inputs** separate from the selection `PriorityQueue`.
 
-### 8.3. Top K nhóm theo tổng: phải aggregate trước
+### 8.3. Top K Groups by Total: Must Aggregate First
 
-Một bài toán khác: “Top 3 tenant theo **tổng doanh thu**”. Nếu tính top K giao dịch trước, bạn có thể **loại mất các giao dịch nhỏ** của tenant có doanh thu tổng lớn và khiến ranking tenant sai.
+A different problem: “Top 3 tenants by **total revenue**.” Picking top K transactions first can **drop smaller transactions** of a high-total tenant and skew tenant rankings.
 
-Pipeline đúng:
+Correct pipeline:
 
 ```mermaid
 flowchart LR
@@ -983,29 +983,29 @@ flowchart LR
     F --> G["Sort final K / publish"]
 ```
 
-Phải phân biệt khóa và độ đo:
+Distinguish keys and measures clearly:
 
-| Mục tiêu | Candidate | `score` | Bước trước heap |
+| Objective | Candidate | `score` | Step Before Heap |
 | --- | --- | --- | --- |
-| Top K **giao dịch** | Logical PAID event | Amount của event | Normalize, dedup, filter |
-| Top K **giao dịch mỗi tenant/ngày** | Event trong `GroupKey` | Amount của event | Normalize, dedup, filter, group routing |
-| Top K **tenant theo doanh thu** | Tenant aggregate | Tổng PAID của tenant | Aggregate toàn bộ event theo tenant |
-| Top K **khách theo số lượt** | Customer aggregate | Count của customer | Dedup + group/count |
-| Top K **sản phẩm tăng trưởng** | Product aggregate | Tăng trưởng hai giai đoạn | Join hai kỳ, định nghĩa baseline và chia zero |
+| Top K **transactions** | Logical PAID event | Event amount | Normalize, dedup, filter |
+| Top K **transactions per tenant/day** | Event inside `GroupKey` | Event amount | Normalize, dedup, filter, group routing |
+| Top K **tenants by revenue** | Tenant aggregate | Tenant PAID total | Aggregate all events per tenant |
+| Top K **customers by count** | Customer aggregate | Customer count | Dedup + group/count |
+| Top K **fastest-growing products** | Product aggregate | Two-period growth | Join two periods, define baseline and divide-by-zero |
 
-### 8.4. Biên K nếu nhóm nhỏ hoặc trống
+### 8.4. Edge Cases for K When Groups Are Small or Empty
 
-Nếu nhóm có 2 event và K=3, kết quả là **2 event**, không thêm một “ứng viên giả” có amount=0. Nếu một group không có PAID eligible, nó thường **không xuất hiện trong map top K**, trừ khi reporting contract yêu cầu hiển thị nhóm 0 bằng cách kết hợp với danh sách nhóm tham chiếu.
+If a group has 2 events and K=3, return **2 events** without adding a “dummy candidate” of amount=0. If a group has zero eligible PAID events, it usually **does not appear in the top-K map**, unless reporting contracts require showing zero-activity groups by joining with a reference group list.
 
-Nhóm chỉ có CANCELLED hoặc REJECTED có thể có audit nhưng không có heap PAID. Cần tách “không có giao dịch đủ điều kiện” khỏi “pipeline bỏ sót input” bằng **coverage và decision counters**.
+Groups containing only CANCELLED or REJECTED rows may appear in audits without having a PAID heap. Separate “zero qualifying transactions” from “pipeline dropped input” using **coverage and decision counters**.
 
-## 9. Batch hữu hạn: chọn giữa full sort và heap
+## 9. Finite Batch: Choosing Between Full Sort and Heap
 
-Trong batch, input có điểm cuối rõ và có thể là một file hoặc một snapshot:
+In batch mode, inputs have a clear end and may be a file or snapshot:
 
 ```text
 Source snapshot S
-  -> parse records theo chunk
+  -> parse records in chunks
   -> validate/normalize/dedup
   -> filter eligible
   -> bounded heap top K
@@ -1014,61 +1014,61 @@ Source snapshot S
   -> stage/publish outputVersion
 ```
 
-### 9.1. Khi full sort hợp lý
+### 9.1. When Full Sort Makes Sense
 
-`stream().sorted(BEST_FIRST).limit(K)` hợp lý khi:
+`stream().sorted(BEST_FIRST).limit(K)` fits when:
 
-- Source đã ở trong RAM và N tương đối nhỏ;
-- Cần **nhiều truy vấn thứ hạng khác nhau**, không chỉ K;
-- N gần K hoặc cần báo cáo thứ tự toàn bộ;
-- Ưu tiên readability hơn hiệu năng nhưng có benchmark đáp ứng SLO.
+- The source already sits in RAM and N is relatively small;
+- **Multiple different ranking queries** are needed, not just K;
+- N is close to K or a fully ordered report is required;
+- Readability outweighs performance and benchmarks still meet SLOs.
 
-Không nên tối ưu phức tạp nếu N chỉ vài trăm record. Bài học không phải “PriorityQueue luôn nhanh hơn”, mà là **chọn cấu trúc theo N, K, yêu cầu streaming và bộ nhớ**.
+Do not over-optimize when N is only a few hundred records. The lesson is not “PriorityQueue is always faster,” but **choosing the structure to fit N, K, streaming requirements, and memory**.
 
-### 9.2. Khi bounded heap phù hợp
+### 9.2. When a Bounded Heap Fits
 
-Nếu đọc một tỷ record từ file lớn nhưng K chỉ 100, full sort toàn bộ có thể đòi disk spill và network shuffle lớn. Bounded heap giữ tối đa 100 ứng viên **cho tuyển chọn cuối** và có thể cập nhật khi đọc file theo từng dòng/chunk.
+When scanning a billion-row file where K is only 100, sorting everything requires heavy disk spilling and network shuffling. A bounded heap retains at most 100 candidates **for final selection** and updates as lines/chunks stream past.
 
-Tuy nhiên:
+However:
 
-- Nếu cần dedup **toàn bộ nguồn**, state dedup vẫn có thể lớn; xử lý theo source event log đã đảm bảo identity hoặc state store riêng.
-- Nếu cần join dữ liệu tham chiếu, phải bảo đảm đúng version/uniqueness và xử lý bản pending trước khi kết luận final top K.
-- Nếu cần top K **theo từng group**, số group có thể nhiều; O(GK) không nhỏ như O(K).
-- Nếu nguồn phát correction hoặc revision, một heap chỉ thấy sự kiện mới **không đủ để rút đóng góp cũ**.
-- Khi cần quyết định K động sau khi đã bỏ ứng viên, đổi từ K=3 lên K=100 **không thể phục hồi** những ứng viên thứ 4..100 chỉ từ heap cũ.
+- If **whole-source deduplication** is needed, dedup state can still be huge; rely on source logs with guaranteed identity or a dedicated state store.
+- If dimension joins are required, ensure proper versioning/uniqueness and resolve pending lookups before finalizing top K.
+- If top K is **per group**, group count may be huge; O(GK) is no longer as tiny as O(K).
+- If the source emits corrections or revisions, a heap seeing only new events **cannot retract old contributions**.
+- If K must grow dynamically after discarding candidates, shifting from K=3 to K=100 **cannot recover** candidates 4..100 from the old heap alone.
 
-### 9.3. External sort nếu cần toàn bộ thứ tự
+### 9.3. External Sort When Full Ordering Is Required
 
-Nếu yêu cầu không chỉ top K mà là:
+If the requirement is not merely top K, but:
 
 ```text
-Xuất danh sách tất cả giao dịch,
-sắp theo amount giảm dần rồi theo eventId.
+Export the list of all transactions,
+sorted by amount descending then eventId.
 ```
 
-Thì bounded heap K nhỏ không thể xuất phần còn lại. Khi N vượt RAM, cần **external merge sort**: tạo sorted runs trên disk, merge với queue ưu tiên theo phần tử đầu mỗi run và output theo comparator. Đó là cách dùng heap **khác** với giữ top K. Không đánh đồng:
+Then a small K-bounded heap cannot produce the remaining tail. When N exceeds RAM, use **external merge sort**: write sorted runs to disk, merge them using a priority queue holding the head of each run, and emit in comparator order. That is a **different** use of heaps from keeping top K. Never equate:
 
-- **Top K heap:** kích thước K, giữ K ứng viên tốt nhất.
-- **K-way merge heap:** kích thước số sorted runs, chọn bản kế tiếp để merge toàn bộ dữ liệu.
+- **Top K heap:** size K, retains the K best candidates.
+- **K-way merge heap:** size equals number of sorted runs, picks the next record to merge the full dataset.
 
-## 10. Streaming: top K biến đổi khi bản ghi đến, sửa hoặc bị rút
+## 10. Streaming: Top K Shifts as Records Arrive, Update, or Retract
 
-Một bounded heap hoạt động rất tốt với **dòng append-only có score/identity bất biến**: mỗi ứng viên mới có thể được xét, những ứng viên bị loại sẽ không trở nên tốt hơn nếu ranking và điều kiện đủ tư cách không đổi.
+A bounded heap works smoothly on **append-only streams with immutable scores and identities**: each new candidate is evaluated, and evicted candidates never improve if ranking and eligibility stay constant.
 
-Với streaming thực, thường có thêm:
+Real streaming commonly adds:
 
-- Một sự kiện được gửi lặp sau retry;
-- Một order được sửa tiền hoặc thay trạng thái;
-- Một window trượt và event hết hạn;
-- Một record đến muộn nhưng thuộc window đã phát;
-- Một reference dimension thay đổi segment của customer;
-- Một record bị invalidated sau khi đã xuất dashboard.
+- Duplicate event redeliveries on retry;
+- Orders amending amounts or changing statuses;
+- Sliding windows expiring older events;
+- Late-arriving records belonging to already-emitted windows;
+- Reference dimensions changing a customer's segment;
+- Records invalidated after dashboard publication.
 
-Khi đó chỉ giữ **K ứng viên hiện hành** có thể **không đủ thông tin để duy trì top K chính xác sau khi xóa/sửa**.
+In those cases, holding **only the current K candidates** **lacks enough information to maintain exact top K after deletions or edits**.
 
-### 10.1. Phản ví dụ: xóa ứng viên đang ở top 3
+### 10.1. Counterexample: Deleting a Candidate Currently in Top 3
 
-Một nhóm có PAID theo thứ tự giá trị:
+A group has PAID events ordered by value:
 
 ```text
 E4:320
@@ -1078,45 +1078,45 @@ E16:200
 E5:180
 E1:100
 
-Heap K=3 giữ: E4, E2, E3
-E16:200 bị bỏ vì không vào top 3.
+Heap K=3 holds: E4, E2, E3
+E16:200 was dropped as outside top 3.
 ```
 
-Sau đó có correction:
+Then a correction arrives:
 
 ```text
-E4 đổi sang CANCELLED.
+E4 changes to CANCELLED.
 
-Top 3 mới đúng:
+New correct top 3:
   E2:250, E3:250, E16:200
 ```
 
-Nếu state chỉ chứa `E4,E2,E3` và đã quên `E16`, xóa E4 khỏi heap **không thể biết ai nên lên vị trí thứ 3**. `PriorityQueue.remove(E4)` còn có chi phí O(K) tổng quát và không tự phục hồi phần tử bị loại.
+If state holds only `E4,E2,E3` and forgot `E16`, deleting E4 from the heap **cannot know who rises into third place**. `PriorityQueue.remove(E4)` also takes O(K) in general and cannot recover dropped items.
 
-**Bất biến top K từ nguồn append-only không đủ cho retraction.** Cần một trong các thiết kế:
+**Append-only top-K invariants are insufficient for retractions.** Pick one of these designs:
 
-1. Giữ **tập eligible đầy đủ** trong state store hỗ trợ ranking, sau đó rebuild heap khi correction.
-2. Dùng **ordered index** theo score+business key và tra ứng viên kế tiếp sau khi xóa, đồng thời giữ mapping từ logical event ID tới score cũ.
-3. Duy trì hai tầng winner/runner-up có bound rõ ràng **và chấp nhận rằng muốn hỗ trợ số lần xóa bất kỳ thì runner-up hữu hạn không luôn đủ**.
-4. Chạy **full recompute/backfill** từ nguồn bền vững tại snapshot/cutoff đã chốt.
-5. Nếu nghiệp vụ chỉ cần top K *approximate* hoặc snapshot cuối mỗi giờ, công bố sai số/độ mới thay vì gọi là kết quả exact real-time.
+1. Retain the **full eligible set** in a ranking-capable state store, rebuilding the heap on corrections.
+2. Maintain an **ordered index** by score+business key to fetch the replacement candidate after deletion, plus a map from logical event ID to prior score.
+3. Maintain two bounded tiers (winners/runner-ups) **while accepting that arbitrary deletion counts can exhaust any finite runner-up buffer**.
+4. Run **full recompute/backfill** from durable source storage at locked snapshots/cutoffs.
+5. If business rules accept *approximate* or hourly-snapshot top K, publish error margins/freshness rather than claiming exact real-time results.
 
-### 10.2. Event-time window top K
+### 10.2. Event-Time Window Top K
 
-Với window dài 10 phút trượt mỗi 5 phút, event lúc 10:07 có thể thuộc:
+With a 10-minute window sliding every 5 minutes, an event at 10:07 belongs to:
 
 ```text
 [10:00,10:10)
 [10:05,10:15)
 ```
 
-Nếu top K **mỗi window**, event này có **hai memberships** và có thể tham gia **hai heaps**. Không phải duplicate nghiệp vụ: một logical event hợp lệ được đóng góp đúng một lần **trong mỗi window mà nó thuộc**.
+For top K **per window**, this event holds **two memberships** and enters **two heaps**. This is not a business duplicate: one valid logical event contributes exactly once **to each window it falls into**.
 
-Nếu event đến lúc processing time 10:20 vì backlog, nó vẫn thuộc những cửa sổ theo **event time**. Quy tắc watermark/allowed lateness quyết định có nhận cập nhật window hay phải đưa sang late-event/backfill. Nếu window đã cleanup, không thể chỉ gọi `heap.offer(event)` trên một heap không còn tồn tại và giả định kết quả đã được công bố tự sửa.
+If backlog causes the event to arrive at 10:20 processing time, it still belongs to windows by **event time**. Watermark/allowed-lateness policies decide whether windows accept the update or route to late-event/backfill paths. Once a window is cleaned up, you cannot just call `heap.offer(event)` on a deleted heap assuming already-published outputs fix themselves.
 
-### 10.3. Duy trì trạng thái top K khi cần correction
+### 10.3. Maintaining Top K State Under Corrections
 
-Một mô hình logical state:
+A logical state model:
 
 ```text
 entityStateByBusinessKey:
@@ -1132,31 +1132,31 @@ sourceProgress:
     source partition offsets / checkpoint
 ```
 
-Khi correction thay `(group=A,amount=100)` thành `(group=B,amount=150)`:
+When a correction changes `(group=A,amount=100)` to `(group=B,amount=150)`:
 
-1. Xác định đóng góp cũ từ entity state.
-2. Xóa hoặc retract đúng ứng viên cũ khỏi index của A.
-3. Chèn ứng viên mới vào index của B.
-4. Tính top K mới của **cả A và B**, không chỉ chèn vào B.
-5. Phát **versioned upsert/retraction** theo output key và rule version.
-6. Chốt source/state/sink progress nhất quán để replay không gây trùng.
+1. Look up the prior contribution from entity state.
+2. Remove or retract the old candidate from A's index.
+3. Insert the new candidate into B's index.
+4. Recompute top K for **both A and B**, not merely inserting into B.
+5. Emit **versioned upserts/retractions** keyed by output key and rule version.
+6. Commit source/state/sink progress consistently so replays do not double-count.
 
-Chi phí cho exact top K có correction có thể cao hơn O(K) về bộ nhớ. Đây là **giới hạn thông tin của bài toán**, không chỉ là hạn chế cài đặt trong Java.
+Exact top K supporting corrections can require more than O(K) memory. That is an **information-theoretic limit of the problem**, not just a Java implementation limitation.
 
-### 10.4. TTL không phải cách xóa tùy tiện
+### 10.4. TTL Is Not Arbitrary Eviction
 
-Với event time windows, chỉ dọn state sau khi policy watermark/allowed lateness cho phép, và có đường xử lý late corrections nếu hợp đồng yêu cầu. Với dedup TTL, phải giữ identity đủ lâu so với khả năng source redelivery; nếu xóa sớm, một event gửi lại có thể trở thành candidate mới.
+For event-time windows, clean up state only after watermarks/allowed lateness permit, and provide a path for late corrections if contracted. For dedup TTL, retain identities longer than source redelivery horizons; evicting early turns redeliveries into brand-new candidates.
 
-Đặc biệt, **top K theo “24 giờ gần nhất”** không phải heap append-only đơn giản: khi thời gian trôi, cả ứng viên trong heap lẫn ngoài heap đều có thể hết hạn. Muốn chính xác cần cấu trúc hỗ trợ **expiry và phục hồi ứng viên kế tiếp**, hoặc micro-batch/recompute từ nguồn nằm trong cửa sổ hợp lệ.
+Specifically, **top K over “the last 24 hours”** is not a simple append-only heap: as time advances, candidates both inside and outside the heap expire. Exactness requires structures supporting **expiry and next-best recovery**, or micro-batch/recompute from valid-window sources.
 
-## 11. Xử lý phân tán: local top K và global top K
+## 11. Distributed Processing: Local Top K and Global Top K
 
-Một cluster có bốn worker, mỗi worker xử lý một subset bản ghi. Với **top K của các bản ghi có score cố định và được so sánh theo một quy tắc toàn cục**, ta có thể:
+A cluster has four workers, each handling a subset of records. For **top K of individual records with fixed scores compared under one global rule**, you can:
 
-1. Normalize, filter, dedup theo identity đúng trước khi tạo các candidate logic.
-2. Mỗi worker giữ **local top K** trên tập bản ghi mà nó sở hữu.
-3. Gửi tối đa K candidate/worker về bước merge.
-4. Dùng cùng `BEST_FIRST` và `WORST_FIRST` để chọn **global top K** từ hợp các local top K.
+1. Normalize, filter, and deduplicate by proper identity before producing logical candidates.
+2. Have each worker keep a **local top K** over its owned records.
+3. Send at most K candidates per worker to the merge step.
+4. Apply the same `BEST_FIRST` and `WORST_FIRST` to select the **global top K** from the union of local top Ks.
 
 ```mermaid
 flowchart LR
@@ -1176,11 +1176,11 @@ flowchart LR
     M --> O["Global top K / sorted / publish"]
 ```
 
-### 11.1. Vì sao merge local top K đúng cho top K bản ghi?
+### 11.1. Why Merging Local Top K Is Exact for Record-Level Top K
 
-Xét một candidate X **không nằm trong local top K** của worker W. Khi có **thứ hạng đầy đủ và không còn duplicate logical identity**, local W có ít nhất K candidate **tốt hơn X**. Những K candidate đó cũng thuộc tập dữ liệu toàn cục. Vì vậy X **không thể nằm trong global top K**.
+Consider a candidate X **excluded from worker W's local top K**. Under a **total ordering and zero duplicate logical identities**, W locally holds at least K candidates **strictly better than X**. All K of those candidates belong to the global dataset as well. Hence X **cannot appear in the global top K**.
 
-Suy ra:
+Therefore:
 
 ```text
 topK(allCandidates)
@@ -1194,19 +1194,19 @@ topK(allCandidates)
       )
 ```
 
-Điều kiện quan trọng:
+Key preconditions:
 
-- Mỗi candidate có **đúng một logical identity/owner**, hoặc dedup toàn cục đã xử lý đủ.
-- **Comparator giống nhau** trên mọi worker, bao gồm thứ tự tie-break và cách chuẩn hóa score.
-- Score **không phụ thuộc vào các bản ghi ở worker khác** (ví dụ amount của từng event, không phải tổng doanh thu của một group chia rải rác).
-- Candidate không bị thay đổi/thu hồi sau khi local top K đã công bố, trừ khi có giao thức rebuild/correction.
-- Mọi local partial thuộc **cùng snapshot/cutoff, ruleVersion và source scope**, không trộn hai lần chạy.
+- Each candidate has **exactly one logical identity/owner**, or global deduplication has already resolved duplicates.
+- **Identical comparator** across every worker, including tie-break order and score normalization.
+- Scores **do not depend on records held by other workers** (e.g., individual event amounts, not group totals split across workers).
+- Candidates are neither mutated nor retracted after local top K emits, unless a rebuild/correction protocol exists.
+- All local partials share the **same snapshot/cutoff, ruleVersion, and source scope**, never mixing across runs.
 
-Nếu một source delivery của cùng business event có thể rơi vào hai partition khác nhau, mỗi worker có thể tính nó như hai candidate. **Merge heap không thay thế global dedup.** Cần route cùng business key, phân phối state dedup đúng hoặc có bước reconcile candidate identities trước khi chọn kết quả cuối.
+If two deliveries of the same business event can land on two different partitions, each worker could emit it as a separate candidate. **Heap merging does not replace global deduplication.** Route by business key, distribute dedup state properly, or reconcile candidate identities before final selection.
 
-### 11.2. Java: merge local lists bằng cùng thuật toán
+### 11.2. Java: Merging Local Lists with the Same Algorithm
 
-Nếu các worker đã gửi các danh sách `List<Candidate>` top K được tính đúng, coordinator có thể dùng:
+Once workers emit validated `List<Candidate>` top-K lists, the coordinator can run:
 
 ```java
 static List<Candidate> mergeLocalTopK(
@@ -1225,11 +1225,11 @@ static List<Candidate> mergeLocalTopK(
 }
 ```
 
-Đoạn này dùng lại `Candidate`, `BEST_FIRST`, `WORST_FIRST` và `admitTopK` của mã Java 17 ở trên; không phải chương trình độc lập thứ hai. **Danh sách localResults là đầu vào đã xác minh**, không phải nơi tự giải quyết duplicate. Nếu chỉ muốn gộp nhiều kết quả cho cùng `GroupKey`, cần thực hiện phép này **riêng theo GroupKey** sau khi đã định nghĩa ownership.
+This snippet reuses `Candidate`, `BEST_FIRST`, `WORST_FIRST`, and `admitTopK` from the Java 17 code above; it is not a second standalone program. **`localResults` are already-validated inputs**, not a place to resolve duplicates on the fly. When merging results per `GroupKey`, execute this **separately per GroupKey** after establishing ownership.
 
-### 11.3. Phản ví dụ: local top nhóm theo tổng có thể sai
+### 11.3. Counterexample: Local Top Groups by Sum Can Fail
 
-Nếu mục tiêu là **top 1 group theo tổng doanh thu toàn cluster**, không thể tính **top 1 group theo tổng của từng worker** rồi lấy top 1 từ hợp các group đó:
+When the goal is **top 1 group by cluster-wide total revenue**, you cannot compute **local top 1 group by worker sum** and take the top 1 of those winners:
 
 ```text
 Partition p0:
@@ -1247,11 +1247,11 @@ Global:
   group A = 120
   group B = 120
 
-Top1 group đúng = X:200
-Nhưng X đã bị cả hai local top1 loại mất.
+Correct top1 group = X:200
+Yet X was evicted by both local top1s.
 ```
 
-**Cách đúng:** giữ **partial aggregate của tất cả `GroupKey` cần thiết**, merge theo key để biết **tổng toàn cục của mỗi group**, rồi mới chọn top K group bằng bounded heap.
+**Correct approach:** retain **partial aggregates for all required `GroupKey`s**, merge by key to obtain **global totals per group**, and only then select top K groups with a bounded heap.
 
 ```mermaid
 flowchart LR
@@ -1261,54 +1261,54 @@ flowchart LR
     D --> E["Publish"]
 ```
 
-Tóm lại, phép top K **có thể push xuống worker** với **candidate score độc lập**; không thể tùy tiện push xuống khi score là **tổng/hàm phụ thuộc dữ liệu toàn cục**.
+In summary, top K **pushes down to workers** for **independent record scores**; never push it down blindly when scores are **sums/functions spanning global data**.
 
-### 11.4. Top K theo nhóm trên nhiều worker
+### 11.4. Per-Group Top K Across Multiple Workers
 
-Với top K **giao dịch trong từng GroupKey**, một worker giữ local top K **mỗi group**. Sau đó coordinator gom local results theo `GroupKey` và chọn lại top K. Đây là một tối ưu chính xác vì trong mỗi group, candidate ngoài local top K không thể tốt hơn K candidate khác từ **cùng group và worker**.
+For top K **transactions per GroupKey**, each worker keeps local top K **per group**. The coordinator then gathers local lists by `GroupKey` and re-selects top K. This optimization is exact because within any group, any candidate omitted from local top K has at least K better candidates from **that exact group and worker**.
 
-Nhưng chi phí truyền có thể lên đến:
+However, network transfers can scale up to:
 
 ```text
 candidateTransfers <= workerCount × activeGroupsPerWorker × K
 ```
 
-Nếu có một triệu nhóm, phần metadata và shuffle của các heaps nhỏ vẫn có thể rất lớn. Có thể route theo `GroupKey` trước khi duy trì state để tránh merge quá nhiều nhóm phân tán, hoặc partial combine trước shuffle. Đổi routing key phải xét cả **dedup/revision ownership** ở bước trước.
+With one million groups, shipping all small heaps' metadata and entries still grows huge. Route by `GroupKey` before maintaining state to avoid splitting groups across workers, or pre-combine before shuffling. Changing routing keys must also account for upstream **dedup/revision ownership**.
 
-### 11.5. Distributed retries và double counting
+### 11.5. Distributed Retries and Double Counting
 
-Giả sử worker p2 tạo local top K và đồng thời ghi partial count/sum, sau đó crash trước khi commit source offset. Worker mới đọc lại cùng snapshot và tạo partial lần nữa. Nếu coordinator merge cả **attempt cũ và attempt mới**, ranking có thể chứa duplicate và tổng nhóm có thể **nhân đôi**.
+Suppose worker p2 computes local top K alongside partial count/sum, then crashes before committing source offsets. A replacement worker re-reads the same snapshot and emits partials again. If the coordinator merges both **old and new attempts**, rankings may duplicate entries and group totals **double**.
 
-Mỗi local result cần ít nhất:
+Each local result needs at least:
 
 ```text
 sourceSnapshot / sourcePartition / offsetRange
-groupKey hoặc globalScope
+groupKey or globalScope
 K / rankingRuleVersion / filterRuleVersion
 attemptId / logicalPartialId
 checkpointId / commitStatus
 candidate business IDs, score, tieKey
 ```
 
-Chỉ merge **winning committed attempt** của cùng logical partial; side effects/sink upserts cần khóa idempotency và version. Nếu có rebalance, dùng **fencing/owner epoch** để worker cũ không ghi sau khi quyền sở hữu đã chuyển.
+Merge only the **winning committed attempt** per logical partial; sink side effects/upserts require idempotency keys and versioning. On rebalances, enforce **fencing/owner epochs** so stale workers cannot write after ownership transfers.
 
-### 11.6. Nhiều threads trong cùng JVM
+### 11.6. Multiple Threads Within One JVM
 
-Tăng số threads không đồng nghĩa có nhiều data partitions. Nếu dùng `ExecutorService` để xử lý nhiều chunk độc lập:
+More threads do not equate to independent data partitions. When using `ExecutorService` across independent chunks:
 
-- Mỗi task tạo **một heap riêng**, không có shared mutable heap.
-- Coordinator đợi các `Future` thành công và kiểm đủ chunk/offset.
-- Chỉ sau đó merge top K và đóng góp số liệu.
-- Executor queue phải có giới hạn; `newFixedThreadPool` giới hạn worker threads nhưng **không giới hạn số tasks chờ**.
-- Nếu có state theo business key, phải giữ thứ tự/ownership hoặc transaction phù hợp.
+- Each task creates **its own local heap**, never sharing a mutable heap.
+- The coordinator awaits all `Future`s and verifies chunk/offset completeness.
+- Only then merge top K and numbers.
+- Bound the executor queue; `newFixedThreadPool` bounds worker threads yet leaves **waiting task queues unbounded**.
+- For business-keyed state, enforce ordering/ownership or transactions accordingly.
 
-`parallelStream()` có thể phân chia dữ liệu hữu hạn thành task, nhưng **không tạo broker partition, durable checkpoint hoặc global dedup**. Để làm top K song song đúng, cần collector kết hợp local containers có combiner được thiết kế cẩn thận; không cho các task cùng gọi `heap.offer()` trên một `PriorityQueue` thường.
+`parallelStream()` splits finite collections into tasks, yet **provides no broker partitions, durable checkpoints, or global dedup**. To compute parallel top K properly, use collectors combining local containers with carefully written combiners—never let tasks call `heap.offer()` concurrently on an ordinary `PriorityQueue`.
 
-## 12. Kết hợp top K với chuẩn hóa, join, group và aggregate
+## 12. Combining Top K with Normalization, Joining, Grouping, and Aggregation
 
-### 12.1. Đặt lọc và dedup trước heap
+### 12.1. Place Filtering and Dedup Before Heaps
 
-Một pipeline tiền tệ điển hình:
+A typical monetary pipeline:
 
 ```mermaid
 flowchart TD
@@ -1328,22 +1328,22 @@ flowchart TD
     J --> K["Stage / publish when complete"]
 ```
 
-Trong ví dụ Java, không có join dimension, nên bước `F` được lược bỏ. Trong ứng dụng thực, nếu “top K giao dịch theo phân khúc”, `segment` đến từ join:
+In the Java example there is no dimension join, so step `F` is omitted. In real applications computing “top K transactions per segment,” `segment` comes from joining:
 
-- Nếu reference chưa có vì source chậm hoặc service 503, record có thể **PENDING**, không tự đẩy vào nhóm `UNKNOWN` rồi publish.
-- Nếu dimension có **3 row cho một customer** ngoài hợp đồng, một event có thể biến thành 3 candidate; cần kiểm uniqueness/as-of join.
-- Nếu dimension đổi segment theo thời gian, dùng **reference snapshot/as-of eventTime** và xác định chính sách correction.
-- Nếu join tạo **nhiều output hợp lệ**, rank theo đơn vị nào phải được định nghĩa (mỗi cặp join hay mỗi logical event).
+- If a reference is absent due to source lag or 503 errors, keep records **PENDING** rather than dumping into `UNKNOWN` and publishing.
+- If a dimension unexpectedly holds **3 rows for one customer**, one event multiplies into 3 candidates; enforce uniqueness/as-of joins.
+- If dimensions change segments over time, use a **pinned reference snapshot / as-of eventTime** and define correction policies.
+- When joins legitimately emit **multiple rows**, specify the ranking unit (per joined pair vs. per logical event).
 
-### 12.2. Không bỏ qua bản lỗi có amount rất lớn
+### 12.2. Do Not Ignore Malformed Rows with Huge Amounts
 
-Một record có `amountVnd=-5` sai hợp đồng không thuộc top, nhưng vẫn phải có **reasonCode và sourceRef**. Một record với amount chuỗi sai như `"9O0"` (chữ O thay số 0) cũng phải bị từ chối, không tự đổi thành 900 bằng parse không có quy tắc.
+A record with `amountVnd=-5` violates the contract and never enters top K, yet still needs a **reasonCode and sourceRef**. A record with malformed amount `"9O0"` (letter O instead of zero) must also be rejected rather than silently parsed into 900.
 
-Nếu bản lỗi có thực chất amount 9.000 nhưng chưa thể sửa vì parser mới chưa hỗ trợ schema, loại nó có thể khiến top K hiện hành **đúng đối với subset đã nhận** nhưng **không đúng đối với toàn bộ nguồn nghiệp vụ**. Cần công bố completeness (preliminary vs final) và giữ dữ liệu để replay/đối soát.
+If a rejected record genuinely represented 9,000 yet failed because a new schema version isn't supported yet, excluding it leaves current top K **right for the accepted subset** yet **wrong for the true business source**. Publish completeness flags (preliminary vs. final) and retain data for replay/reconciliation.
 
-### 12.3. Tie-break phải ổn định qua lần phát lại
+### 12.3. Tie-Breakers Must Be Stable Across Replays
 
-Sai:
+Wrong:
 
 ```java
 Comparator<Candidate> unstable =
@@ -1352,13 +1352,13 @@ Comparator<Candidate> unstable =
         .thenComparing(c -> System.nanoTime());
 ```
 
-Thời gian chạy task không phải identity ổn định và comparator có thể **bất nhất theo lần gọi**, phá heap/sort. Tương tự, thứ tự nhận do thread scheduling không phải tie-break phù hợp khi cần kết quả xác định.
+Task execution timing is not a stable identity, and such a comparator can **vary across calls**, breaking heaps/sorts. Similarly, thread-scheduling arrival order is unsuitable when deterministic outputs are required.
 
-Tốt hơn là dùng event ID canonical, tenant ID, rule-defined revision và một khóa duy nhất. Nếu hai records khác nhau có **cùng mọi trường comparator**, xác định thêm thứ tự nguồn có tính ổn định (ví dụ partition/offset) **chỉ nếu nghiệp vụ cho phép**; không dùng nguồn offset làm business key thay cho event ID.
+Prefer canonical event IDs, tenant IDs, rule-defined revisions, and a unique key. If two distinct records tie across **every comparator field**, break ties by a deterministic source sequence (e.g., partition/offset) **only when business rules allow**; never replace business event IDs with source offsets.
 
-### 12.4. Comparator và identity là hai quan hệ khác nhau
+### 12.4. Comparator and Identity Are Two Different Relations
 
-`EventKey` quyết định hai delivery có cùng logical event hay không. `Comparator` quyết định một ứng viên có tốt hơn ứng viên khác cho metric này hay không. Hai ý nghĩa khác nhau:
+`EventKey` determines whether two deliveries share the same logical event. `Comparator` determines whether one candidate outranks another for this metric. Two distinct meanings:
 
 ```text
 E2/T1 = (amount 250)
@@ -1370,31 +1370,31 @@ Tied in primary score? YES
 Tie resolved by event ID: E2 before E3
 ```
 
-Không được dùng `amount` làm khóa dedup hoặc biến comparator thành tiêu chí định danh sự kiện. Nếu dùng `TreeSet` và comparator chỉ so amount, E2/E3 có thể bị coi là một phần tử; đây là lý do bài dùng `PriorityQueue` + `Map<EventKey,Event>` tách biệt.
+Never use `amount` as a dedup key or turn a comparator into event identity. Using `TreeSet` with an amount-only comparator drops either E2 or E3; that is why this lesson separates `PriorityQueue` from `Map<EventKey,Event>`.
 
-## 13. Bộ nhớ, backpressure và giới hạn độ trễ
+## 13. Memory, Backpressure, and Latency Bounds
 
-Top K bounded heap giải quyết **một chiều** của vấn đề tài nguyên: giới hạn số **candidate được giữ cho ranking**. Trong pipeline thật, các nguồn tiêu thụ tài nguyên khác có thể vẫn không giới hạn.
+A top-K bounded heap solves **one dimension** of resource usage: capping how many **candidates stay retained for ranking**. In real pipelines, other consumers of resources can remain unbounded.
 
-### 13.1. Bản đồ tài nguyên
+### 13.1. Resource Map
 
-| Cấu trúc hoặc công việc | Giữ gì? | Rủi ro khi tăng tải |
+| Structure or Work | What It Holds | Risk Under Load |
 | --- | --- | --- |
-| `PriorityQueue<Candidate>` toàn cục | Tối đa K ứng viên | K lớn, candidate chứa payload lớn |
-| `Map<GroupKey,PriorityQueue>` | Tối đa K ứng viên **mỗi group** | G quá lớn, mỗi heap có overhead |
-| `Map<EventKey,Event>` dedup | Identity/payload đã thấy | Unbounded unique keys |
-| `Map<GroupKey,Stats>` | Count/sum toàn nhóm | High cardinality, hot key |
-| Input/output queues | Events và decisions chờ worker/sink | Producer nhanh hơn consumer |
-| Pending join/window state | Event đang đợi reference/cửa sổ | Reference chậm, watermark chậm |
-| Audit/rejected/DLQ | Lý do và bản gốc | Bộ nhớ/đĩa/retention tăng |
-| Staging/output history | Partial, manifest và versions | Nhiều attempts hoặc publish bị chặn |
-| Full-sort baseline list | Toàn bộ eligible candidates | O(N), chỉ dùng trong demo/QA nhỏ |
+| Global `PriorityQueue<Candidate>` | Up to K candidates | Huge K, candidates carrying bloated payloads |
+| `Map<GroupKey,PriorityQueue>` | Up to K candidates **per group** | Huge G, per-heap overhead |
+| Dedup `Map<EventKey,Event>` | Seen identities/payloads | Unbounded unique keys |
+| `Map<GroupKey,Stats>` | Whole-group count/sum | High cardinality, hot keys |
+| Input/output queues | Events and decisions awaiting workers/sinks | Producer outruns consumer |
+| Pending join/window state | Events awaiting references/windows | Slow references, lagging watermarks |
+| Audit/rejected/DLQ | Reasons and raw records | Memory/disk/retention growth |
+| Staging/output history | Partials, manifests, and versions | Many attempts or blocked publication |
+| Full-sort baseline list | All eligible candidates | O(N), for small demos/QA only |
 
-Nếu người học chỉ nhìn `heap.size()==3` rồi kết luận **toàn pipeline dùng O(3) bộ nhớ** là sai. Bài ví dụ giữ `seen`, `audit` và `baselineCandidates` để minh họa/đối soát nên **bộ nhớ tổng tăng theo N**. Trong sản xuất cần thiết kế **mọi boundary**.
+Looking at `heap.size()==3` and concluding **the whole pipeline uses O(3) memory** is wrong. The demo holds `seen`, `audit`, and `baselineCandidates` for illustration/reconciliation, so **total memory scales with N**. Production must bound **every boundary**.
 
-### 13.2. Queue hữu hạn không phải PriorityQueue top K
+### 13.2. Bounded Work Queues Are Not Top-K PriorityQueues
 
-`PriorityQueue` tuyển chọn ứng viên **không** phải queue công việc có backpressure:
+A `PriorityQueue` selecting candidates **is not** a backpressured work queue:
 
 ```text
 Source -> bounded work queue -> normalize/dedup -> top K state
@@ -1402,33 +1402,33 @@ Source -> bounded work queue -> normalize/dedup -> top K state
                                              +-> sink / checkpoint
 ```
 
-Một `ArrayBlockingQueue<Raw>` có capacity rõ và API `offer`/`put` cho producer–consumer là lựa chọn khác **vai trò** với `PriorityQueue<Candidate>`. Đặt K=3 cho top ranking **không** tự làm nguồn giảm tốc hay giới hạn số task đang chờ trong executor.
+An `ArrayBlockingQueue<Raw>` with explicit capacity and `offer`/`put` APIs for producer–consumer plays a different **role** from `PriorityQueue<Candidate>`. Capping top ranking at K=3 **never** throttles the source or limits queued executor tasks.
 
-Khi queue công việc đầy:
+When the work queue fills up:
 
-- Với nguồn pull, giảm poll/prefetch hoặc tạm dừng partition, để nguồn bền giữ backlog.
-- Với nguồn push, dùng admission control và phản hồi retry theo hợp đồng; không ACK thành công nếu event chưa được nhận bền vững khi nghiệp vụ yêu cầu.
-- Nếu có pending lookup, đặt deadline/retry budget, không vô hạn `CompletableFuture` đang chờ.
-- Nếu sink chậm, giảm concurrency hoặc batch/write có kiểm soát; đừng mở thêm thread chỉ vì top K heap còn nhỏ.
-- Nếu dữ liệu best-effort được phép drop, phải ghi **loss policy, dropped count và ảnh hưởng tới ranking**.
+- On pull sources, slow down polling/prefetching or pause partitions so durable sources hold backlog.
+- On push sources, enforce admission control and contract-compliant retry responses; never ACK success before durable persistence if required.
+- For pending lookups, enforce deadlines/retry budgets instead of unbounded pending `CompletableFuture`s.
+- When sinks lag, throttle concurrency or controlled batch writes—never spin up extra threads simply because the top-K heap is small.
+- If best-effort dropping is allowed, record **loss policies, dropped counts, and ranking impact**.
 
-### 13.3. Nếu mất một bản có score lớn, top K bị sai
+### 13.3. Dropping a High-Score Record Breaks Top K
 
-Giả sử pipeline được giao 18 source deliveries của ví dụ nhưng sự kiện `T1/E10:900` bị mất **trước khi vào handler**. Heap vẫn chạy đúng thuật toán và trả:
+Suppose the pipeline receives the 18 sample deliveries yet loses `T1/E10:900` **before entering the handler**. The heap executes accurately and emits:
 
 ```text
 T2/E12:800, T1/E11:700, T2/E6:600
 ```
 
-Đây là top 3 **của subset đã xử lý**, không phải top 3 của toàn snapshot. Vì vậy khi xuất báo cáo top K chính thức, ngoài kiểm heap phải kiểm **source coverage, dedup quyết định, pending và checkpoint/source cutoff**.
+That is top 3 **of the processed subset**, not top 3 of the full snapshot. Therefore official top-K reports must check **source coverage, dedup decisions, pending counts, and checkpoint/source cutoffs** beyond the heap itself.
 
-Một checksum của danh sách top K subset vẫn có thể hợp lệ, nhưng không chứng minh **top K nguồn đầy đủ**.
+A valid checksum over the subset's top-K list never proves **full-source top-K completeness**.
 
-### 13.4. Kích thước payload và TTL
+### 13.4. Payload Size and TTL
 
-Một candidate nên chỉ giữ các trường **cần cho thứ hạng và truy xuất lại chi tiết**: stable event key, score, group key, output version; không nhất thiết lưu toàn bộ JSON 100 KB trong heap.
+A candidate should retain only fields **needed for ranking and retrieving details**: stable event key, score, group key, output version—never entire 100 KB JSON blobs inside heaps.
 
-Với top K per-window, giới hạn `activeWindows×activeGroupKeys×K`; nhưng không xóa state đang cần cho allowed lateness hoặc replay. TTL quá ngắn làm dữ liệu mới đến nhưng thuộc window cũ bị mất; TTL quá dài làm state store tăng vô hạn. Cần đo:
+For per-window top K, bound `activeWindows×activeGroupKeys×K`, while never evicting state still needed for allowed lateness or replays. Too-short TTL loses late valid updates for older windows; too-long TTL bloats state stores. Measure:
 
 ```text
 activeGroupKeys
@@ -1441,25 +1441,25 @@ checkpointDuration
 sourceRetentionRemaining
 ```
 
-## 14. Bảo đảm kết quả và công bố top K
+## 14. Result Guarantees and Publishing Top K
 
-Một danh sách top K có thể được cập nhật liên tục trong RAM, nhưng người dùng hoặc hệ downstream chỉ nên nhìn thấy phiên bản có **phạm vi và độ hoàn chỉnh được định nghĩa**.
+Top-K lists can mutate continuously in RAM, yet users and downstream systems should observe only versions with **defined scope and completeness**.
 
-### 14.1. Batch snapshot
+### 14.1. Batch Snapshot
 
-Một quy trình:
+Workflow:
 
 ```text
 1. Pin sourceSnapshot + offset/file manifest.
 2. Pin schema, filterRule, scoreRule, K, tieBreakRule, timezone.
-3. Pin dimension/reference snapshot nếu có join.
-4. Normalize, dedup, filter; tính top K và group stats.
-5. Verify coverage, count/sum và top K baseline/golden tests.
-6. Stage immutable result, manifest/checksums.
-7. Publish outputVersion bằng transaction/CAS nếu đủ.
+3. Pin dimension/reference snapshot if joining.
+4. Normalize, dedup, filter; compute top K and group stats.
+5. Verify coverage, count/sum, and top-K baseline/golden tests.
+6. Stage immutable result and manifest/checksums.
+7. Publish outputVersion via transaction/CAS if checks pass.
 ```
 
-Manifest nên ghi:
+Manifest should record:
 
 ```text
 outputVersion
@@ -1473,11 +1473,11 @@ topKCandidateIDs + scores + groupKeys
 outputChecksum / commitStatus
 ```
 
-Nếu còn `PENDING` do một lookup chưa phục hồi, không gọi top K **FINAL** khi một ứng viên chưa được xét có thể có score đủ cao để đảo thứ hạng. Có thể phát bản **PRELIMINARY** với mốc/dữ liệu thiếu rõ ràng, hoặc chờ tới khi đủ điều kiện công bố.
+If `PENDING` items remain due to an unrecovered lookup, never label top K **FINAL** while an unevaluated candidate might hold a score high enough to shift ranks. Either emit **PRELIMINARY** clearly flagging missing scope or wait until publication gates pass.
 
-### 14.2. Streaming materialized top K
+### 14.2. Materialized Streaming Top K
 
-Khi top K thay đổi trong stream:
+When top K updates in a stream:
 
 ```text
 Version 11:
@@ -1487,20 +1487,20 @@ Version 12 (E4 CANCELLED):
   group G top3 = [E2:250,E3:250,E16:200]
 ```
 
-Downstream cần biết đây là **thay thế snapshot ranking**, không phải “thêm ba giao dịch mới”. Có thể dùng:
+Downstream must know this **replaces the ranking snapshot**, not “adds three new transactions.” Options:
 
-- Versioned upsert cho `(windowKey,groupKey)`, payload là danh sách top K cuối tại version;
-- Changelog có old/new membership hoặc retraction, cùng effect ID ổn định;
-- Immutable snapshots với con trỏ current/version và reader pin snapshot;
-- Final-only output khi watermark/allowed lateness cho phép.
+- Versioned upserts for `(windowKey,groupKey)`, carrying the full current top-K list at that version;
+- Changelogs with old/new membership or retractions plus stable effect IDs;
+- Immutable snapshots with a current/version pointer and pinned readers;
+- Final-only emission once watermarks/allowed lateness close.
 
-**Không dùng `System.currentTimeMillis()` làm tie-break hoặc nguồn sự thật của event time.** Khi có replay, cùng dữ liệu cần ra cùng thứ hạng, trừ khi **rule/input version thực sự đổi**.
+**Never use `System.currentTimeMillis()` for tie-breaking or as event-time truth.** On replays, identical data must yield identical rankings unless **rules or inputs genuinely changed**.
 
-### 14.3. Exactly-once effect không phải có đúng một delivery
+### 14.3. Exactly-Once Effect Is Not Single Delivery
 
-Một producer có thể gửi lại E2 sau timeout, source ghi thêm một offset mới, consumer xử lý hai delivery nhưng dedup business key chỉ cho **một contribution**. Nếu sink retry ghi danh sách top K sau khi đã commit mà không có version/idempotency, nó có thể ghi đè không đúng thứ tự hoặc tạo hai bản history không hợp lệ.
+A producer retries E2 after a timeout, the source assigns a new offset, the consumer sees two deliveries, yet business-key dedup yields **one contribution**. If a sink retries writing the top-K list after already committing without versioning/idempotency, it may overwrite out of order or create invalid duplicate history.
 
-Nên dùng output identity:
+Use explicit output identities:
 
 ```text
 reportKey = (reportType, businessDay, groupKey)
@@ -1508,46 +1508,46 @@ outputVersion = (sourceCutoff, scoreRuleVersion, correctionVersion)
 publishAttemptId != logicalOutputVersion
 ```
 
-Với streaming phân tán, checkpoint state, source progress và công bố output phải phù hợp guarantee thực tế. **PriorityQueue tự nó không biết retry, durability hoặc ACK**.
+In distributed streaming, checkpointed state, source progress, and output publication must match actual guarantees. **`PriorityQueue` itself knows nothing about retries, durability, or ACKs**.
 
-### 14.4. Các nhóm bị thiếu không đồng nghĩa top K hợp lệ
+### 14.4. Missing Groups Do Not Mean Valid Top K
 
-Nếu job chỉ có 3 nhóm trong output vì một partition nguồn chưa xong, `groups.size()==3` và top K toàn cục có thể trông hợp lý. Không thể chứng minh toàn bộ nguồn được xét bằng kết quả ranking: cần nguồn đối chiếu độc lập, vector offset/chunk manifest và quyết định cho mỗi record trong scope.
+If a job outputs only 3 groups because one source partition never finished, `groups.size()==3` and global top K may appear reasonable. Ranking output alone never proves full source coverage: you need an independent reference count, offset/chunk manifest vectors, and per-record decisions across the whole scope.
 
-## 15. Kiểm thử top K: tính đúng trước khi benchmark tốc độ
+## 15. Testing Top K: Correctness Before Speed Benchmarks
 
-### 15.1. Ma trận trường hợp biên
+### 15.1. Edge-Case Matrix
 
-| Kịch bản | Kỳ vọng |
+| Scenario | Expected |
 | --- | --- |
-| `K=1` | Trả phần tử tốt nhất theo comparator đầy đủ |
-| `K=N` hoặc `K>N` | Trả mọi eligible candidate (không placeholder) |
-| `K≤0` theo hợp đồng demo | Từ chối cấu hình bằng `IllegalArgumentException` |
-| Nguồn rỗng | Top rỗng, count/sum = 0, không phát sinh candidate |
-| Tất cả nguồn CANCELLED/REJECTED | Top rỗng, audit vẫn đầy đủ |
-| Nhiều amount bằng nhau | Tie-break quyết định thứ tự ổn định |
-| Event gửi lại cùng identity/payload | Một candidate, duplicate counter tăng |
-| Cùng identity nhưng amount khác | Conflict, không tự chọn bản cao hơn |
-| Amount âm | REJECTED trước heap |
-| Timestamp sai hoặc không có offset | REJECTED/INVALID_EVENT_TIME |
-| Event ở biên 23:59 và 00:00 | Group theo business timezone |
-| Nguồn đảo thứ tự các **event độc lập** | Top K vẫn như nhau |
-| Group có ít hơn K sự kiện | Trả đúng số có, không thêm placeholder |
-| Một group nóng chiếm 90% event | Đúng top nhưng theo dõi skew/partition lag |
-| K tăng sau khi đã xử lý stream append-only | Cần replay/recompute, heap cũ không đủ |
-| Correction hủy một winner | Phục hồi candidate thứ K+1 từ state/index/rebuild |
-| Event thuộc hai sliding windows | Hai window memberships, không trùng business event |
-| Duplicate xuyên worker partitions | Dedup global/ownership trước merge |
-| Retry partial sau crash | Chỉ một committed attempt được merge |
-| Merge local top K bản ghi | Bằng full sort toàn cục với comparator thống nhất |
-| Merge local top K nhóm **theo tổng** không giữ mọi group | Phải phát hiện/không coi là chính xác |
-| `PriorityQueue.iterator()` | Không được giả định sắp xếp theo rank |
-| Concurrency trên heap chung | Không có race; dùng local heap/merge hoặc synchronization đủ |
-| Source còn PENDING khi publish FINAL | Gate chặn hoặc contract PRELIMINARY rõ |
+| `K=1` | Returns single best element under full comparator |
+| `K=N` or `K>N` | Returns all eligible candidates (no placeholders) |
+| `K≤0` per demo contract | Rejects configuration with `IllegalArgumentException` |
+| Empty source | Empty top list, count/sum = 0, no synthetic candidates |
+| All rows CANCELLED/REJECTED | Empty top list, full audit preserved |
+| Tied amounts | Tie-breaker yields deterministic order |
+| Redelivered event with same identity/payload | Single candidate, duplicate counter increments |
+| Same identity, different amount | Conflict; never arbitrarily pick higher amount |
+| Negative amount | REJECTED before heap |
+| Invalid or offsetless timestamp | REJECTED/INVALID_EVENT_TIME |
+| Events near 23:59 and 00:00 boundary | Grouped under business timezone |
+| Reordered **independent events** | Top K remains identical |
+| Group with fewer than K events | Returns exact available count, no placeholders |
+| Hot group with 90% of events | Right top list, monitor skew/partition lag |
+| K raised after append-only pass | Requires replay/recompute; old heap lacks 4..100 |
+| Correction cancels a winner | Recovers (K+1)th candidate from state/index/rebuild |
+| Event in two sliding windows | Two window memberships, not a business duplicate |
+| Cross-partition duplicates | Global dedup/ownership before merging |
+| Retried partial after crash | Only one committed attempt merged |
+| Merged local record-level top K | Matches global full sort with same comparator |
+| Local top K **groups by total** before summing | Detected and rejected as wrong |
+| `PriorityQueue.iterator()` | Never assumed sorted by rank |
+| Shared heap under concurrency | No races; use local heaps + merge or proper synchronization |
+| Source has PENDING at FINAL publish | Gate blocks or enforces explicit PRELIMINARY |
 
-### 15.2. Đối soát với full sort
+### 15.2. Reconciling Against Full Sort
 
-Trên tập hữu hạn, cách đáng tin để thử thuật toán heap:
+On finite test sets, the reliable way to verify heap algorithms is:
 
 ```java
 List<Candidate> expected = eligibleUniqueCandidates.stream()
@@ -1563,178 +1563,178 @@ if (!actual.equals(expected)) {
 }
 ```
 
-Đây là kiểm thử trên dữ liệu nhỏ/được nạp đầy đủ, **không phải bản cài đặt production** cho N khổng lồ. Với top K theo nhóm, so tập `GroupKey` và danh sách rank của từng nhóm. Với score BigDecimal, nên so `compareTo` theo hợp đồng; mã mẫu dùng VND integer nên `equals` của record sau normalize an toàn.
+This tests small/materialized datasets, **never a production replacement** for massive N. For per-group top K, verify both the `GroupKey` set and each group's ranked list. For BigDecimal scores, compare via `compareTo` per contract; the sample uses VND integers so normalized record `equals` is safe.
 
-### 15.3. Property-based testing
+### 15.3. Property-Based Testing
 
-Sinh nhiều input nhỏ ngẫu nhiên có thể thử:
+Generate many small random inputs and assert:
 
-1. `topK(heap, input) == sorted(input).take(K)` sau khi đã chuẩn hóa danh sách candidate.
-2. Hoán đổi thứ tự input của **các candidate độc lập** không đổi kết quả, khi comparator có total order.
-3. `heap.size() ≤ K` sau **mỗi offer**.
-4. Mọi candidate trong heap là phần tử đã thấy và đủ điều kiện.
-5. `ranked(heap)` được sắp thứ tự đúng theo `BEST_FIRST`.
-6. `topK(union(partitions)) == topK(union(localTopK(partitions)))` với dữ liệu bất biến, identity duy nhất và cùng comparator.
-7. Với mọi group, `sum(group.count)==eligibleUniqueCount` trong mô hình không có window overlap.
-8. Khi event score bằng nhau, thay đổi thứ tự nhận không làm đảo kết quả.
+1. `topK(heap, input) == sorted(input).take(K)` after candidate normalization.
+2. Permuting **independent candidates** leaves results unchanged when the comparator defines a total order.
+3. `heap.size() ≤ K` after **every offer**.
+4. Every candidate in the heap came from seen, eligible inputs.
+5. `ranked(heap)` is properly sorted under `BEST_FIRST`.
+6. `topK(union(partitions)) == topK(union(localTopK(partitions)))` for immutable data, unique identities, and matching comparators.
+7. Across all groups, `sum(group.count)==eligibleUniqueCount` in non-overlapping window models.
+8. On equal scores, varying arrival order never flips output order.
 
-Đặc biệt kiểm **giá trị rất lớn gần giới hạn `long`**, âm, null, String Unicode trong key và các tổ hợp cùng amount. Comparator dựa trên phép trừ hoặc key chưa canonical có thể hoạt động đúng trên dữ liệu nhỏ nhưng lỗi ở biên.
+Explicitly test **values near `long` bounds**, negatives, nulls, Unicode key strings, and tied amounts. Subtraction-based comparators or uncanonicalized keys pass small tests yet break at boundaries.
 
-### 15.4. Benchmark sau khi kết quả đúng
+### 15.4. Benchmark After Correctness Is Proven
 
-Thử các tổ hợp:
+Test across combinations:
 
 ```text
 N = 10^3, 10^5, 10^7
 K = 1, 10, 100, 10000
 G = 1, 100, 100000
-Phân bố: uniform, hot key, nhiều ties
-Workload: append-only, duplicate-heavy, high-cardinality
+Distributions: uniform, hot key, heavy ties
+Workloads: append-only, duplicate-heavy, high-cardinality
 ```
 
-Đo:
+Measure:
 
-- Throughput **eligible events/s**, không chỉ số record đọc thô;
-- p50/p95/p99 thời gian xét candidate, số heap operations;
-- Heap/GC pressure, retained bytes, số `GroupKey` và state bytes;
-- Source lag, retry/pending, DB/reference lookup latency;
-- Mức giảm shuffle bytes khi local top K;
-- Độ trễ publish và completeness tại cùng cutoff.
+- **Eligible events/s** throughput, not merely raw rows read;
+- p50/p95/p99 candidate evaluation time and heap operation counts;
+- Heap/GC pressure, retained bytes, `GroupKey` counts, and state bytes;
+- Source lag, retry/pending counts, and DB/reference lookup latency;
+- Shuffle byte reduction from local top K;
+- Publication latency and completeness at the same cutoff.
 
-Không thể tuyên bố “heap nhanh hơn X lần” nếu chưa đo trên **cùng input, cùng comparator, cùng xử lý dedup/join và cùng chất lượng kết quả**. Chỉ so thời gian `offer` mà bỏ qua normalize/dedup/IO không phản ánh tốc độ end-to-end.
+Never claim “heap is X times faster” without measuring on **identical input, comparator, dedup/join work, and output quality**. Timing `offer` alone while skipping normalization/dedup/IO misrepresents end-to-end speed.
 
-## 16. Sai lầm thường gặp và cách sửa
+## 16. Common Mistakes and How to Fix Them
 
-| Sai lầm | Vì sao nguy hiểm? | Cách làm đúng |
+| Mistake | Why Dangerous? | Correct Approach |
 | --- | --- | --- |
-| Dùng `PriorityQueue` natural order để lấy top K lớn nhất nhưng không đảo comparator | `peek` là phần tử nhỏ nhất theo comparator, kết quả dễ ngược | Định nghĩa rõ `BEST_FIRST`/`WORST_FIRST`, test với dãy nhỏ |
-| Dùng `new PriorityQueue<>(K)` và nghĩ heap không thể vượt K | Tham số là **initial capacity**, không phải bound | Tự kiểm `size<K` và thay ngưỡng |
-| Dùng max-heap rồi `peek` làm ngưỡng thay thế | `peek` lại là tốt nhất, không phải tệ nhất trong K | Min-heap theo chất lượng |
-| Gọi `heap.iterator()` để lấy kết quả đã sort | Iterator không bảo đảm ranking | `heap.stream().sorted(BEST_FIRST)` cuối |
-| Chỉ so score, không có tie-break | Kết quả đồng điểm thiếu xác định | Score + business key ổn định |
-| Tie-break theo thời điểm thread hoàn tất | Retry/concurrency đổi thứ tự | Canonical ID và version |
-| Comparator dùng phép trừ số nguyên | Overflow dẫn đến comparator sai | `Long.compare`, `BigDecimal.compareTo` |
-| Dùng `TreeSet` so duy nhất amount | Hai event đồng amount bị mất một | Comparator đầy đủ và business dedup riêng |
-| Chọn top K từ raw trước validate/dedup | CANCELLED, bad rows, duplicate chiếm vị trí | Validate + filter + dedup trước |
-| Đồng nhất score với logical identity | Event cùng amount bị nhầm trùng | `EventKey` riêng, comparator riêng |
-| Xếp PAID và CANCELLED chung rồi mới lọc sau | Top K có thể thiếu ứng viên tốt thực sự | Lọc eligible trước heap |
-| Dùng `stream().sorted().limit(K)` và cho rằng RAM O(K) | Stateful sort có thể giữ N | Bounded heap khi N rất lớn/K nhỏ |
-| Dùng `parallelStream().forEach(heap::offer)` | Race và heap corruption | Local heaps + merge, hoặc đồng bộ đúng |
-| Cho nhiều thread kiểm size+offer không atomic | Heap có thể vượt K | Cơ chế cập nhật bound nguyên tử/owner |
-| Dùng `PriorityBlockingQueue` như bounded queue mặc định | Blocking queue này không tự có bound K | Admission/backpressure riêng |
-| Cộng số tiền chỉ của top K thành doanh thu toàn nhóm | Bỏ các event dưới ngưỡng | `Stats` riêng cho tất cả eligible |
-| Chọn local top K **nhóm theo tổng** trước khi merge tổng | Nhóm thắng toàn cục có thể bị loại trên mọi shard | Merge mọi group partial rồi rank |
-| Merge hai attempt cùng partition | Double counting và duplicate candidates | Winning logical partial theo snapshot |
-| Đổi K từ 3 thành 100 trên heap chỉ giữ 3 | Đã mất các ứng viên thứ 4..100 | Replay/recompute hoặc giữ nguồn/index |
-| Xóa winner rồi không bổ sung ứng viên kế tiếp | Top K sau correction thiếu | State/index đầy đủ hoặc rebuild |
-| Cho sự kiện đến muộn vào window processing time | Sai event-time membership | Event time, watermark/lateness |
-| Cho rằng `O(GK)` nhỏ với mọi workload | G có thể rất lớn | Cardinality budget và state backend |
-| Heap chỉ 3 phần tử nên coi cả hệ dùng O(3) RAM | Dedup, audit, queue, state vẫn có thể lớn | Budget end-to-end |
-| Công bố top K khi còn pending lookup | Ứng viên chưa xét có thể thay rank | Publication gate hoặc PRELIMINARY |
-| Sum tổng toàn cục khớp là đủ | Các group có thể lệch bù nhau | So mọi GroupKey, count/sum/top list |
-| Chỉ đo runtime, không đối soát | Thuật toán nhanh có thể chọn sai khi tie/retry | Golden baseline + failure injection |
+| Using `PriorityQueue` natural order for largest top K without reversing | `peek` holds least element, producing inverted results | Explicitly define `BEST_FIRST`/`WORST_FIRST`, test on small inputs |
+| Using `new PriorityQueue<>(K)` assuming heap caps at K | Argument is **initial capacity**, not a cap | Explicitly enforce `size<K` and threshold replacement |
+| Using a max-heap and `peek` as eviction threshold | `peek` gives best, not worst among K | Quality min-heap |
+| Calling `heap.iterator()` expecting sorted results | Iterator guarantees no rank order | `heap.stream().sorted(BEST_FIRST)` at output |
+| Comparing score without tie-breakers | Non-deterministic rank order on ties | Score + stable business key |
+| Breaking ties by thread completion time | Retries/concurrency flip order | Canonical ID and version |
+| Subtracting integers in comparator | Overflow breaks ordering | `Long.compare`, `BigDecimal.compareTo` |
+| Using `TreeSet` on amount uniqueness | Drops distinct events sharing an amount | Full comparator and separate business dedup |
+| Selecting top K from raw data before validation/dedup | CANCELLED, bad rows, and duplicates steal slots | Validate + filter + dedup first |
+| Equating score with logical identity | Equal-amount events mistaken for duplicates | Separate `EventKey` and comparator |
+| Ranking PAID and CANCELLED together before filtering | True top candidates get pushed out | Filter eligible before heap |
+| Using `stream().sorted().limit(K)` assuming O(K) RAM | Stateful sort may retain N | Bounded heap when N is huge and K is small |
+| Calling `parallelStream().forEach(heap::offer)` | Races and heap corruption | Local heaps + merge, or proper synchronization |
+| Multiple threads checking size+offer non-atomically | Heap exceeds K | Atomic bounded update / single owner |
+| Treating `PriorityBlockingQueue` as bounded by K | Blocking queue does not cap at K | Separate admission/backpressure |
+| Summing only top K as group revenue | Omits lower-ranked events | Separate `Stats` across all eligible events |
+| Picking local top K **groups by sum** before merging sums | Global winner evicted locally on every shard | Merge all group partials before ranking |
+| Merging two attempts of the same partition | Double-counting and duplicate candidates | Winning logical partial per snapshot |
+| Increasing K from 3 to 100 on a size-3 heap | Candidates 4..100 were already discarded | Replay/recompute or retain source/index |
+| Deleting cancelled winner without backfilling next best | Corrupted post-correction top K | Full state/index or rebuild |
+| Bucketing late events by processing time | Wrong event-time window membership | Event time, watermarks/lateness |
+| Assuming `O(GK)` is always small | G can grow massive | Cardinality budget and state backend |
+| Assuming size-3 heap means O(3) total system RAM | Dedup, audits, queues, and state still scale | End-to-end resource budgeting |
+| Publishing FINAL top K with pending lookups | Pending items could reorder ranks | Publication gate or explicit PRELIMINARY |
+| Treating matching grand total as sufficient | Groups can cancel errors out | Check every GroupKey, count/sum/top list |
+| Benchmarking speed without reconciliation | Fast code may pick wrong records on ties/retries | Golden baselines + failure injection |
 
-## 17. Bài tập thực hành và suy luận
+## 17. Hands-On and Reasoning Exercises
 
-**Bài 1 — Cơ chế heap.** Với stream `100,250,320,180,600,500,75` và K=3, mô tả nội dung logic của bounded heap sau từng lần cập nhật. `peek()` sau khi xử lý tất cả là bao nhiêu, và kết quả sau khi sort cuối là gì?
+**Exercise 1 — Heap mechanics.** On stream `100,250,320,180,600,500,75` with K=3, trace the bounded heap's logical contents after each step. What is `peek()` at the end, and what is the final sorted output?
 
-**Bài 2 — Max-heap hay min-heap?** Vì sao để tìm **top K lớn nhất** lại cần heap có phần tử **kém nhất trong tập đang giữ** ở gốc? Nêu thao tác với incoming=500 và heap hiện giữ 250,320,600.
+**Exercise 2 — Max-heap or min-heap?** Why does finding the **largest top K** require keeping the **worst element of the retained set** at the root? Show what happens when incoming=500 hits a heap holding 250, 320, 600.
 
-**Bài 3 — Tie breaker.** Ba event cùng tenant T1 có E2:250, E3:250, E4:320. K=2, amount giảm dần rồi eventId tăng dần. Danh sách kết quả là gì? Nếu chọn `WITH TIES` theo amount ở vị trí thứ 2, có khác không?
+**Exercise 3 — Tie-breaker.** Three events on tenant T1 are E2:250, E3:250, E4:320. K=2, amount descending then eventId ascending. What is the result list? Does `WITH TIES` on amount at rank 2 differ?
 
-**Bài 4 — Input đầy lỗi.** Trong dữ liệu 18 lượt nhận của bài, hãy tính `acceptedUnique`, `includedPaid`, `excludedCancelled`, `duplicate` và `rejected`. Vì sao CANCELLED 990 không thể đứng đầu top 3 PAID?
+**Exercise 4 — Messy inputs.** Across the 18 deliveries in the lesson, compute `acceptedUnique`, `includedPaid`, `excludedCancelled`, `duplicate`, and `rejected`. Why can't CANCELLED 990 top the PAID top-3 list?
 
-**Bài 5 — Top 3 toàn cục.** Từ 18 bản dữ liệu, hãy liệt kê top 3 giao dịch PAID hợp lệ duy nhất theo `(amount DESC,tenant ASC,eventId ASC)`. Event nào đứng thứ tư?
+**Exercise 5 — Global top 3.** From the 18 records, list the global top 3 unique valid PAID transactions by `(amount DESC,tenant ASC,eventId ASC)`. Which event ranks fourth?
 
-**Bài 6 — Top theo ngày/tenant.** Ngày 29/11 nhóm T1 có sáu giao dịch PAID với amounts 100,250,250,320,180,200. Hãy tính count, sum, top 3 và sum riêng top 3. Vì sao hai tổng không bằng nhau?
+**Exercise 6 — Per-day/tenant top.** On 29/11, T1 has six PAID events: 100, 250, 250, 320, 180, 200. Compute count, sum, top 3, and top-3 sum. Why don't the two sums match?
 
-**Bài 7 — K biên.** Cho dữ liệu PAID duy nhất có 13 ứng viên. Với K=1, K=13, K=50 và K=0 (theo hợp đồng demo), số candidate phải trả là bao nhiêu? Có nên tạo placeholder bằng null không?
+**Exercise 7 — Boundary K.** Given 13 unique PAID candidates, how many candidates must be returned for K=1, K=13, K=50, and K=0 (per demo contract)? Should null placeholders ever be added?
 
-**Bài 8 — Comparator overflow.** Một comparator trừ hai `long` rồi cast sang `int` để xếp tiền. Vì sao nguy hiểm khi score lớn? Viết lại comparator cho long và BigDecimal.
+**Exercise 8 — Comparator overflow.** A comparator subtracts two `long`s and casts to `int` to rank money. Why is this dangerous for large scores? Rewrite it for long and BigDecimal.
 
-**Bài 9 — PriorityQueue iteration.** Vì sao có thể quan sát `heap.peek()==320` nhưng iterator in ra `320,600,500` hoặc một thứ tự khác không xếp hạng? Làm thế nào để xuất `600,500,320`?
+**Exercise 9 — PriorityQueue iteration.** Why might `heap.peek()==320` while the iterator prints `320,600,500` or another unranked order? How do you output `600,500,320`?
 
-**Bài 10 — Trùng điểm không phải trùng bản ghi.** E2 và E3 cùng amount 250 nhưng có event IDs khác nhau; E2 lại được gửi thêm một delivery cùng Instant. Có bao nhiêu logical candidates và vì sao không dùng amount làm khóa dedup?
+**Exercise 10 — Tied scores are not duplicate records.** E2 and E3 both have amount 250 with different event IDs; E2 also has a redelivery with the same Instant. How many logical candidates exist, and why not use amount as the dedup key?
 
-**Bài 11 — Phân tán bản ghi.** Partition A có amounts `900,250,50`; partition B có `800,700,600`. K=2. Tính local top 2 và global top 2 khi merge local lists. Giải thích vì sao không cần các số bị local loại, với điều kiện comparator và identity đúng.
+**Exercise 11 — Record-level distribution.** Partition A has `900,250,50`; partition B has `800,700,600`. K=2. Compute local top 2s and merged global top 2. Explain why discarded local values are not needed under valid comparators and unique identities.
 
-**Bài 12 — Phản ví dụ aggregate group.** Partition p0 có X:100, A:120; p1 có X:100, B:120. Vì sao chọn local top 1 **group theo tổng** rồi merge không tìm được top 1 toàn cục? Hãy nêu pipeline đúng.
+**Exercise 12 — Group-aggregate counterexample.** Partition p0 has X:100, A:120; p1 has X:100, B:120. Why does merging local top-1 **groups by sum** miss the true global top-1? Design the correct pipeline.
 
-**Bài 13 — Correction.** Heap top 3 của T1 ngày 29 là E4:320,E2:250,E3:250; ngoài heap còn E16:200. Nếu E4 CANCELLED, top 3 mới phải thế nào? Vì sao một heap chỉ giữ 3 winner không giải được nếu đã bỏ E16?
+**Exercise 13 — Corrections.** T1 29/11 top 3 is E4:320, E2:250, E3:250; outside the heap was E16:200. If E4 becomes CANCELLED, what is the new top 3? Why can't a 3-element winner heap solve this once E16 was discarded?
 
-**Bài 14 — Sliding windows.** Event lúc 10:07 thuộc những cửa sổ nào nếu độ dài 10 phút, bước trượt 5 phút? Nếu record được xử lý lúc 10:20 do retry, có thay đổi membership không? Khi một window đã cleanup, phải làm gì để correction chính xác?
+**Exercise 14 — Sliding windows.** Which 10-minute windows sliding every 5 minutes contain an event at 10:07? If retried at 10:20 processing time, does membership change? What is needed for accurate corrections once a window was cleaned up?
 
-**Bài 15 — Bộ nhớ.** Hệ có 20.000 GroupKeys, K=5 và ước lượng 160 byte cho mỗi candidate. Heap candidates giữ tối đa bao nhiêu entries và payload tương đương bao nhiêu MB thập phân? Vì sao đây chưa phải toàn bộ bộ nhớ pipeline?
+**Exercise 15 — Memory.** A system has 20,000 GroupKeys, K=5, and an estimated 160 bytes per candidate. At most how many heap candidate entries and roughly how many decimal MB of payload are retained? Why is that not total pipeline memory?
 
-**Bài 16 — Backpressure.** Nguồn phát 12.000 event/s trong khi sink chỉ hoàn tất 8.000 event/s. Sau một phút backlog tăng xấp xỉ bao nhiêu event nếu nguồn không giảm? Vì sao heap K=3 không ngăn backlog hoặc OOM ở queue khác?
+**Exercise 16 — Backpressure.** A source emits 12,000 events/s while the sink finishes 8,000 events/s. After one minute, roughly how much backlog builds if the source does not throttle? Why doesn't a K=3 heap prevent backlog or OOM elsewhere?
 
-**Bài 17 — Bảng tổng hợp hay danh sách top?** Hai tenant A có giao dịch 100,100,100 và B có 280. Top 1 **giao dịch** và top 1 **tenant theo tổng** lần lượt là gì? Muốn top tenant theo tổng, bước nào phải đứng trước heap?
+**Exercise 17 — Group table or top list?** Tenant A has transactions 100, 100, 100 and B has 280. What are the top 1 **transaction** and top 1 **tenant by sum**? For top tenant by sum, what step must precede the heap?
 
-**Bài 18 — Chống trùng xuyên partition.** Hai worker cùng nhìn thấy logical E2 với hai source offsets khác nhau. Mỗi worker giữ local top K rồi coordinator merge. Điều gì có thể sai nếu không có global dedup? Đề xuất cách định tuyến theo `EventKey` hoặc xử lý identity trước merge.
+**Exercise 18 — Cross-partition duplicates.** Two workers both observe logical E2 at different source offsets. Each keeps a local top K and the coordinator merges. What breaks without global deduplication? Propose routing by `EventKey` or handling identity prior to merge.
 
-**Bài 19 — Publish khi còn PENDING.** Có 10 triệu event đã xử lý, nhưng một event PAID đang chờ lookup và có amount rất lớn, chưa biết group. Vì sao top 3 hiện có không thể gọi FINAL theo đầy đủ nguồn? Cần metadata và cơ chế nào để xuất bản có trách nhiệm?
+**Exercise 19 — Publishing with PENDING rows.** Ten million events are processed, yet one PAID event awaits a lookup with a huge amount and unknown group. Why can't current top 3 be labeled FINAL for the full source? What metadata and gates are needed for responsible publication?
 
-**Bài 20 — Kiểm thử tính đúng.** Hãy đề xuất các invariants và test tự động để so bounded heap với full sort trên dữ liệu nhỏ. Nêu cách thử tie, duplicate, reorder, K>N, high cardinality và correction.
+**Exercise 20 — Correctness testing.** Propose invariants and automated tests comparing a bounded heap against full sorting on small data. Cover ties, duplicates, reordering, K>N, high cardinality, and corrections.
 
-**Bài 21 — Tối ưu mạng.** Có 12 workers, mỗi worker xử lý một triệu event độc lập và trả local top 100. Trước merge, tối đa có bao nhiêu candidates được truyền nếu mỗi worker thực sự có ≥100 eligible records? Tại sao số này chưa chắc tương đương 1.200 business events duy nhất nếu dedup xuyên workers sai?
+**Exercise 21 — Network optimization.** Twelve workers each process one million independent events and emit local top 100. Before merging, at most how many candidates cross the network if every worker has ≥100 eligible events? Why might that still represent fewer than 1,200 unique business events if cross-worker dedup is flawed?
 
-**Bài 22 — Kiểm soát nguyên tử.** Một worker đọc một event mới, đồng thời hai thread đều thấy `heap.size()==K-1` và cùng gọi `offer`. Điều gì có thể xảy ra? Vì sao đổi thành `PriorityBlockingQueue` mà không bảo vệ toàn bộ kiểm size+admit vẫn chưa giải quyết bất biến top K?
+**Exercise 22 — Atomic bounding.** A worker reads a new event while two threads concurrently see `heap.size()==K-1` and both call `offer`. What can go wrong? Why does switching to `PriorityBlockingQueue` without guarding the compound size+admit check still break the top-K invariant?
 
-### 17.1. Gợi ý tự đối chiếu
+### 17.1. Self-Check Hints
 
-1. Sau bảy giá trị, ba ứng viên giữ lại là `320,500,600`, `peek=320` và kết quả sort `600,500,320`. Có thể mô tả từng prefix bằng **tập phần tử** thay vì giả định thứ tự mảng heap.
-2. Vì cần kiểm ngưỡng **thấp nhất trong top K**; incoming 500 tốt hơn 250 nên thay nó, không thay 600.
-3. K=2: `E4:320, E2:250`. Nếu `WITH TIES` theo amount ở ranh giới, cả E3:250 cũng phải được trả về (3 bản).
-4. `18=14+1+3`, `14=13+1`; CANCELLED bị loại trước ranking dù score lớn.
-5. `T1/E10:900, T2/E12:800, T1/E11:700`; thứ tư `T2/E6:600`.
-6. Count=6, sum=**1.300**, top3 `320,250,250`, sum top3=**820**; heap top K không thay thế aggregate toàn nhóm.
-7. K=1 → 1; K=13 → 13; K=50 → 13; K=0 → exception theo demo; không thêm null.
-8. Trừ/cast có thể overflow, dùng `Long.compare(b.amount,a.amount)` hoặc `a.amount.compareTo(b.amount)` tùy chiều.
-9. Iterator không đảm bảo thứ tự ranking; dùng `heap.stream().sorted(BEST_FIRST).toList()`.
-10. **2 logical candidates** E2 và E3; delivery E2 lặp phải dedup theo `(tenantId,eventId)` và payload canonical.
-11. A top2 `900,250`, B top2 `800,700`, global top2 `900,800`. Ứng viên ngoài local top K đã có ít nhất K bản tốt hơn trong cùng partition.
-12. X tổng 200 > A/B mỗi 120, nhưng bị loại ở cả local top1. Phải merge partial của **mọi group** trước khi chọn top K theo tổng.
-13. Top3 mới `E2:250,E3:250,E16:200`; E16 đã bị bỏ nên cần index đầy đủ hoặc recompute.
-14. `[10:00,10:10)` và `[10:05,10:15)`; dùng event time, late policy và versioned update/backfill.
-15. **100.000 candidates**, payload khoảng **16 MB** thập phân; chưa tính heap/map overhead, dedup, audit, state, queue, checkpoint.
-16. Backlog ≈ `(12.000-8.000)×60=240.000` event; heap bound chỉ giới hạn ranking entries.
-17. Top giao dịch `B:280`; top tenant tổng `A:300`. Cần aggregate theo tenant trước heap.
-18. Có thể có E2 hai lần trong danh sách/top K hoặc ghi hai hiệu ứng; route/dedup theo stable logical identity, merge winning attempts.
-19. Một pending event có thể đổi ranking/group. Phải ghi scope/offset, pending, rule/ref/window version và chỉ FINAL khi publication gate đạt, hoặc gắn PRELIMINARY rõ.
-20. So heap với `sorted.limit(K)`, kiểm `size≤K`, golden IDs, count/sum theo group, random reorder, tie và correction sau remove.
-21. Tối đa `12×100=1.200 candidates`, nhưng duplicate xuyên workers có thể làm số identity duy nhất ít hơn; cần dedup và scope.
-22. Hai thread có thể vượt K, phá heap hoặc ghi mất cập nhật; phải có owner/local heap + merge hoặc atomic compound update, không chỉ thread-safe từng thao tác đơn.
+1. After seven values, the retained three are `320,500,600`, `peek=320`, and sorted output `600,500,320`. Trace each prefix as an **element set** instead of assuming heap array order.
+2. You need to test the **lowest threshold inside top K**; incoming 500 beats 250 so it replaces 250, not 600.
+3. K=2: `E4:320, E2:250`. Under `WITH TIES` on boundary amount, E3:250 must also be returned (3 rows).
+4. `18=14+1+3`, `14=13+1`; CANCELLED is excluded prior to ranking regardless of score.
+5. `T1/E10:900, T2/E12:800, T1/E11:700`; fourth is `T2/E6:600`.
+6. Count=6, sum=**1,300**, top3 `320,250,250`, top3 sum=**820**; a top-K heap never replaces full-group aggregation.
+7. K=1 → 1; K=13 → 13; K=50 → 13; K=0 → exception per demo; never pad with nulls.
+8. Subtraction/casting can overflow; use `Long.compare(b.amount,a.amount)` or `a.amount.compareTo(b.amount)` per direction.
+9. Iterator guarantees no rank ordering; use `heap.stream().sorted(BEST_FIRST).toList()`.
+10. **2 logical candidates** E2 and E3; redelivered E2 must dedup by `(tenantId,eventId)` and canonical payload.
+11. A top2 `900,250`, B top2 `800,700`, global top2 `900,800`. Any item omitted from local top K already lost to at least K better items in the same partition.
+12. X totals 200 > A/B at 120 each, yet lost both local top-1s. Merge partials of **every group** before choosing top K by total.
+13. New top3 `E2:250,E3:250,E16:200`; E16 was discarded, requiring a full index or recomputation.
+14. `[10:00,10:10)` and `[10:05,10:15)`; use event time, lateness policies, and versioned updates/backfills.
+15. **100,000 candidates**, payload roughly **16 MB** decimal; excludes heap/map overhead, dedup, audit, state, queues, and checkpoints.
+16. Backlog ≈ `(12,000-8,000)×60=240,000` events; a bounded ranking heap caps only ranking entries.
+17. Top transaction `B:280`; top tenant by total `A:300`. Aggregate per tenant before applying the heap.
+18. E2 could appear twice in top K or produce two side effects; route/dedup by stable logical identity and merge winning attempts.
+19. A pending event can alter ranks/groups. Track scope/offsets, pending counts, rule/ref/window versions, and emit FINAL only past publication gates—or explicitly tag PRELIMINARY.
+20. Compare heap to `sorted.limit(K)`, check `size≤K`, golden IDs, per-group count/sum, random permutations, ties, and post-delete corrections.
+21. At most `12×100=1,200 candidates`, yet cross-worker duplicates can reduce unique business events; dedup and scope properly.
+22. Two threads can exceed K, corrupt heap invariants, or lose updates; use exclusive owners/local heaps + merge or atomic compound updates rather than per-op thread safety alone.
 
-## 18. Checklist ứng dụng thực tế
+## 18. Practical Application Checklist
 
-| Câu hỏi | Điều phải chốt |
+| Question | What Must Be Locked Down |
 | --- | --- |
-| **Rank cái gì?** | Event, entity, group total hay window membership? |
-| **K bao nhiêu?** | K≥1 hay K=0 hợp lệ? K có bị giới hạn theo resource budget không? |
-| **Score** | Amount/metric sau normalize, chính xác kiểu số, hướng tăng/giảm |
-| **Tie-break** | Deterministic total order, ổn định qua replay và phân tán |
-| **Eligibility** | Filter status, validation, rejected/excluded rõ |
-| **Logical identity** | Dedup key, conflict/revision policy, không đồng nhất amount với identity |
-| **GroupKey** | Timezone, tenant, segment/window và khóa join hợp lệ |
-| **Collection** | PriorityQueue worst-first, bounded K, output sorted |
-| **Aggregates** | Count/sum tất cả eligible tách khỏi top K |
-| **Concurrency** | Không dùng chung PriorityQueue không đồng bộ; local heaps + merge |
-| **Distributed merge** | Local top K bản ghi có score độc lập; group sums merge trước ranking |
-| **Streaming corrections** | Winner bị hủy thì lấy replacement từ index/rebuild |
-| **Window state** | Watermark, allowed lateness, expiry/retention và output correction |
-| **Source completeness** | Coverage theo partition/offset; pending không bị bỏ im lặng |
+| **Rank what?** | Event, entity, group total, or window membership? |
+| **What is K?** | `K≥1` or is `K=0` valid? Is K capped by resource budgets? |
+| **Score** | Post-normalization amount/metric, exact numeric type, ascending/descending |
+| **Tie-break** | Deterministic total order, stable across replays and distribution |
+| **Eligibility** | Status filters, validation, explicit rejected/excluded tracking |
+| **Logical identity** | Dedup key, conflict/revision policy, never equate amount with identity |
+| **GroupKey** | Timezone, tenant, segment/window, and valid join keys |
+| **Collection** | Worst-first PriorityQueue, bounded K, sorted output |
+| **Aggregates** | Count/sum over all eligible kept separate from top K |
+| **Concurrency** | Never share unsynchronized PriorityQueue; local heaps + merge |
+| **Distributed merge** | Local top K valid for independent-score records; group sums merge before ranking |
+| **Streaming corrections** | Cancelled winners pull replacements from index/rebuild |
+| **Window state** | Watermarks, allowed lateness, expiry/retention, and output corrections |
+| **Source completeness** | Partition/offset coverage; pending items never silently dropped |
 | **Checkpoint/retry** | Logical IDs, attempt/partial IDs, sink idempotency |
-| **Memory** | O(K) global, O(GK) theo nhóm, giới hạn bytes và các state khác |
-| **Backpressure** | Bounded input/output work queues, nguồn có khả năng replay |
-| **Publication** | Versioned snapshot, stage/check, checksum, PRELIMINARY/FINAL/CORRECTED |
-| **Testing** | Full-sort oracle, golden ties/group sums, random permutations, failures |
-| **Observability** | active groups, topK heap entries, source lag, reconciliation diff |
+| **Memory** | O(K) global, O(GK) per group, byte limits, and auxiliary state budgets |
+| **Backpressure** | Bounded input/output work queues, replayable sources |
+| **Publication** | Versioned snapshots, stage/check, checksums, PRELIMINARY/FINAL/CORRECTED |
+| **Testing** | Full-sort oracle, golden ties/group sums, random permutations, fault injection |
+| **Observability** | Active groups, topK heap entries, source lag, reconciliation diffs |
 
-### Ghi nhớ
+### Key Takeaways
 
-- **Dùng min-heap theo chất lượng để tìm top K lớn nhất**: `peek()` là ứng viên **kém nhất** trong K phần tử đang giữ; thay nó nếu incoming tốt hơn. Bộ nhớ tuyển chọn **O(K)**, thời gian cập nhật **O(N log K)** cho N ứng viên.
-- **Định nghĩa comparator đầy đủ và ổn định**: score chính xác, thứ tự tie-break bằng business ID, không dùng phép trừ có thể overflow, không dựa vào iteration order của `PriorityQueue`. Khi xuất báo cáo, **sort chỉ các phần tử heap còn lại**.
-- **Chọn đúng đối tượng xếp hạng**: top K giao dịch khác top K nhóm theo tổng. Chọn top K event sau normalize/dedup/filter; nếu rank group theo sum/count thì **aggregate toàn bộ group trước khi chọn top K**.
-- **Kết quả top K không thay thế số liệu tổng**: giữ count/sum tất cả eligible riêng. Với nhiều group cần tối đa K ứng viên **mỗi nhóm**, do đó state ranking có thể lên tới O(GK), chưa tính dedup/queue/window.
-- **Streaming có xóa, revision hoặc event hết hạn khó hơn append-only**: chỉ giữ K winner sẽ không biết phần tử thứ K+1 sau khi một winner bị rút. Cần ordered state/index hoặc full recompute/backfill để bảo đảm top K chính xác.
-- Trong **batch, streaming và phân tán**, merge local top K của **bản ghi có score độc lập** có thể chính xác nếu dedup và comparator thống nhất; còn **top K nhóm theo tổng** phải merge aggregate trước. Checkpoint, retry, source coverage và publication gate là phần không thể bỏ qua để top K phản ánh **đủ và đúng dữ liệu nguồn**.
+- **Use a quality min-heap for largest top K**: `peek()` holds the **worst** among the K retained items; replace it only when an incoming item is better. Selection memory is **O(K)**, update time **O(N log K)** across N candidates.
+- **Define a complete, stable comparator**: exact score, business-ID tie-breakers, no overflow-prone subtraction, and never rely on `PriorityQueue` iteration order. When emitting reports, **sort the remaining heap elements**.
+- **Rank the right unit**: top K transactions differ from top K groups by sum. Rank events after normalize/dedup/filter; to rank groups by sum/count, **aggregate full groups before picking top K**.
+- **Top K never replaces aggregate totals**: track count/sum of all eligible inputs separately. Per-group top K retains up to K entries **per group**, scaling ranking state to O(GK) before dedup/queues/windows.
+- **Streaming with deletions, revisions, or expirations is harder than append-only**: holding only K winners cannot recover the (K+1)th item once a winner is retracted. You need ordered state/indexes or full recomputes/backfills for exact top K.
+- Across **batch, streaming, and distributed execution**, merging local top K of **independent-score records** is exact when dedup and comparators match; **top K groups by total** must merge aggregates first. Checkpoints, retries, source coverage, and publication gates are indispensable so top K reflects **complete, accurate source data**.

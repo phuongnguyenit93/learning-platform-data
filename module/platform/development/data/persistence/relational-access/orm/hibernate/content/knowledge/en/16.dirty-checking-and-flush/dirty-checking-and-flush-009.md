@@ -1,54 +1,54 @@
-# @DynamicInsert, @DynamicUpdate và đánh đổi với khả năng tái sử dụng câu lệnh trong Hibernate
+# `@DynamicInsert`, `@DynamicUpdate`, and the Trade-off with Statement Reuse in Hibernate
 
-Trong Hibernate ORM, **dirty checking** quyết định một entity managed có thay đổi cần ghi xuống database hay không, còn **flush** quyết định thời điểm Hibernate đồng bộ những thay đổi đó bằng SQL. Tuy nhiên, việc nhận ra entity “đã thay đổi” chưa nói hết **câu INSERT hoặc UPDATE sẽ chứa những cột nào**.
+In Hibernate ORM, **dirty checking** determines whether a managed entity has changes that need to be written to the database, while **flush** determines when Hibernate synchronizes those changes using SQL. However, knowing that an entity "changed" does not fully determine **which columns the INSERT or UPDATE statement will include**.
 
-Mặc định, Hibernate thường ưu tiên các **mẫu SQL ổn định** (*static SQL statements*) cho từng entity/table: cùng một kiểu INSERT hoặc UPDATE có danh sách cột tương đối cố định. Cách này thuận tiện cho việc tái sử dụng prepared statement, cache kế hoạch thực thi và gom nhiều câu lệnh thành JDBC batch.
+By default, Hibernate generally prefers **stable SQL templates** (*static SQL statements*) per entity/table: the same INSERT or UPDATE pattern has a relatively fixed column list. This is convenient for prepared statement reuse, execution plan caching, and grouping statements into JDBC batches.
 
-Hai annotation thuộc Hibernate:
+Two Hibernate annotations:
 
-- `@DynamicInsert`: xây dựng câu **INSERT** theo những thuộc tính được ánh xạ có giá trị phù hợp để đưa vào câu lệnh, đặc biệt là **bỏ những cột có giá trị Java `null`** thay vì truyền `NULL` tường minh.
-- `@DynamicUpdate`: xây dựng câu **UPDATE** dựa trên những thuộc tính Hibernate nhận thấy **đã thay đổi** (*dirty properties*) thay vì luôn đưa tất cả cột có thể cập nhật vào mệnh đề `SET`.
+- `@DynamicInsert`: constructs the **INSERT** statement from mapped attributes that have values suitable to include, notably **omitting columns with Java `null` values** instead of explicitly passing `NULL`.
+- `@DynamicUpdate`: constructs the **UPDATE** statement based on attributes Hibernate identifies as **modified** (*dirty properties*) rather than always including every updatable column in the `SET` clause.
 
-Từ đó hình thành một đánh đổi quan trọng:
+This creates an important trade-off:
 
-> **SQL động có thể ghi ít cột hơn, nhưng làm tăng số hình dạng câu SQL khác nhau; càng nhiều hình dạng, cơ hội tái sử dụng prepared statement và batching càng có thể giảm.**
+> **Dynamic SQL can write fewer columns, but increases the number of distinct SQL shapes; the more shapes there are, the more prepared statement reuse and batching opportunities may shrink.**
 
-Bài học giải thích chính xác phạm vi của hai annotation, cách chúng tương tác với dirty checking, flush, default của database, optimistic locking, JDBC batching và những rủi ro nghiệp vụ. Các ví dụ SQL dưới đây mang tính minh họa; SQL thực có thể khác tùy Hibernate version, JDBC driver, identifier generator và database dialect.
+This lesson explains the exact scope of both annotations, how they interact with dirty checking, flush, database defaults, optimistic locking, JDBC batching, and business risks. The SQL examples below are illustrative; actual SQL may differ by Hibernate version, JDBC driver, identifier generator, and database dialect.
 
-## 1. Từ entity thay đổi tới câu SQL
+## 1. From entity change to SQL statement
 
-Giả sử ứng dụng có entity `Customer` gồm các cột `name`, `email`, `phone`, `address` và `status`. Trong transaction, code sửa duy nhất `phone`:
+Suppose an application has a `Customer` entity with columns `name`, `email`, `phone`, `address`, and `status`. Inside a transaction, code modifies only `phone`:
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
 customer.setPhone("0901234567");
 ```
 
-Có **hai quyết định tách biệt**:
+There are **two separate decisions**:
 
-1. **Có cần UPDATE không?** Hibernate so sánh trạng thái managed entity với snapshot hoặc sử dụng cơ chế dirty tracking phù hợp. Nếu `phone` thay đổi, entity có thể bị coi là dirty.
-2. **Nếu cần UPDATE thì SET những cột nào?** Mặc định Hibernate thường sử dụng SQL có một tập cột updateable ổn định. Với `@DynamicUpdate`, Hibernate có thể thu hẹp `SET` về những cột thực sự dirty.
+1. **Is an UPDATE needed?** Hibernate compares the managed entity's state with its snapshot or uses an appropriate dirty tracking mechanism. If `phone` changed, the entity may be considered dirty.
+2. **If an UPDATE is needed, which columns should be in SET?** By default Hibernate usually uses SQL with a stable set of updatable columns. With `@DynamicUpdate`, Hibernate can narrow `SET` to the actually dirty columns.
 
 ```mermaid
 flowchart TD
-    A["Entity managed được sửa"] --> B["Flush / dirty checking"]
-    B --> C{"Có dirty persistent attributes?"}
-    C -->|Không| N["Thường không phát UPDATE"]
-    C -->|Có| D{"Entity có @DynamicUpdate?"}
-    D -->|Không| E["Mẫu UPDATE tĩnh\nSET nhiều cột updateable"]
-    D -->|Có| F["Mẫu UPDATE động\nSET các cột dirty cần thiết"]
+    A["Managed entity is modified"] --> B["Flush / dirty checking"]
+    B --> C{"Any dirty persistent attributes?"}
+    C -->|No| N["Usually no UPDATE issued"]
+    C -->|Yes| D{"Entity has @DynamicUpdate?"}
+    D -->|No| E["Static UPDATE template\nSET many updatable columns"]
+    D -->|Yes| F["Dynamic UPDATE template\nSET required dirty columns"]
     E --> G["JDBC PreparedStatement"]
     F --> G
     G --> H[("Database transaction")]
 ```
 
-**`@DynamicUpdate` không phải cơ chế bật dirty checking.** Hibernate vốn đã thực hiện dirty checking cho entity managed. Annotation chủ yếu thay đổi **hình dạng câu UPDATE** khi cần cập nhật.
+**`@DynamicUpdate` is not what enables dirty checking.** Hibernate already performs dirty checking for managed entities. The annotation primarily changes the **UPDATE statement shape** when an update is needed.
 
-Tương tự, `@DynamicInsert` không tự khiến entity được persist. Nó chỉ ảnh hưởng danh sách cột trong INSERT do Hibernate phát sinh khi lifecycle yêu cầu tạo hàng mới.
+Likewise, `@DynamicInsert` does not by itself persist an entity. It only affects the column list in INSERTs generated by Hibernate when the lifecycle requires inserting a new row.
 
-## 2. Mặc định: SQL tĩnh thường có hình dạng cố định
+## 2. Default: static SQL usually has a fixed shape
 
-Xét mapping rút gọn:
+Consider a simplified mapping:
 
 ```java
 import jakarta.persistence.*;
@@ -86,7 +86,7 @@ public class Customer {
 }
 ```
 
-Với kiểu cập nhật tĩnh thông thường, khi `phone` thay đổi, SQL có thể có hình dạng tương tự:
+With typical static updating, when `phone` changes, SQL may look similar to:
 
 ```sql
 update customers
@@ -101,22 +101,22 @@ where id = ?
   and version = ?;
 ```
 
-Ở lần khác chỉ sửa `address`, Hibernate vẫn có thể dùng chính mẫu UPDATE đó. Các placeholder nhận giá trị khác nhau, nhưng **SQL text giữ nguyên**.
+Next time, if only `address` is modified, Hibernate can still use that exact same UPDATE template. The placeholders receive different values, yet the **SQL text remains identical**.
 
-Điều này dễ gây câu hỏi: “Nếu chỉ sửa phone, tại sao lại SET cả name và email?”
+This often prompts the question: "If only phone changed, why SET name and email too?"
 
-Câu trả lời nằm ở đánh đổi:
+The answer lies in the trade-off:
 
-- Một mẫu SQL cố định giúp Hibernate/JDBC/DBMS có cơ hội tái sử dụng câu lệnh đã chuẩn bị.
-- Nhiều entity cùng loại có thể được gom batch nếu SQL và cấu hình tương thích.
-- ORM không phải xây mới một hình dạng SQL theo từng tổ hợp cột dirty.
-- Tuy nhiên, database nhận UPDATE đề cập tới nhiều cột hơn mức ứng dụng đã thực sự sửa.
+- A fixed SQL template gives Hibernate/JDBC/DBMS an opportunity to reuse prepared statements.
+- Multiple entities of the same type can be batched if SQL and configuration are compatible.
+- The ORM does not have to construct a new SQL shape for every combination of dirty columns.
+- However, the database receives an UPDATE referencing more columns than the application actually edited.
 
-**Không nên suy luận rằng mặc định Hibernate luôn cập nhật mọi cột có trong bảng.** Những cột có `updatable = false`, cột sinh bởi database, cột thuộc mapping đặc biệt hoặc các ràng buộc của phiên bản/dialect có thể được xử lý khác. Cách nói đúng là: **mặc định Hibernate thường dùng một SQL UPDATE tĩnh với tập cột mà mapping cho phép cập nhật**.
+**Do not assume Hibernate by default always updates every column in the table.** Columns with `updatable = false`, database-generated columns, specially mapped columns, or version/dialect constraints may be treated differently. The accurate statement is: **by default Hibernate usually uses a static SQL UPDATE containing the set of columns the mapping allows updating**.
 
-## 3. `@DynamicUpdate`: chỉ đưa dirty properties vào SET
+## 3. `@DynamicUpdate`: put only dirty properties in SET
 
-Khai báo annotation ở **cấp entity class**:
+Declare the annotation at the **entity class level**:
 
 ```java
 import jakarta.persistence.*;
@@ -147,7 +147,7 @@ public class Customer {
 }
 ```
 
-Nếu chỉ `phone` dirty, SQL có thể là:
+If only `phone` is dirty, SQL may be:
 
 ```sql
 update customers
@@ -156,7 +156,7 @@ where id = ?
   and version = ?;
 ```
 
-Nếu chỉ `email` dirty:
+If only `email` is dirty:
 
 ```sql
 update customers
@@ -165,7 +165,7 @@ where id = ?
   and version = ?;
 ```
 
-Nếu cả `email` và `phone` dirty:
+If both `email` and `phone` are dirty:
 
 ```sql
 update customers
@@ -174,45 +174,45 @@ where id = ?
   and version = ?;
 ```
 
-Ba lần cập nhật có **ba hình dạng SQL khác nhau**. Bản chất của `@DynamicUpdate` là đánh đổi một câu UPDATE “rộng nhưng ổn định” lấy các câu UPDATE “hẹp nhưng biến thiên theo tập thuộc tính dirty”.
+Three updates produce **three distinct SQL shapes**. The essence of `@DynamicUpdate` is trading one "wide but stable" UPDATE statement for "narrow but varying" UPDATE statements tailored to the dirty attribute set.
 
-### `@DynamicUpdate` không có nghĩa UPDATE luôn xảy ra
+### `@DynamicUpdate` does not mean UPDATE always happens
 
 ```java
 Customer customer = session.find(Customer.class, 42L);
 session.flush();
 ```
 
-Nếu không có dirty persistent state, Hibernate thường không cần gửi UPDATE chỉ vì entity gắn `@DynamicUpdate`.
+If there is no dirty persistent state, Hibernate usually does not send an UPDATE merely because the entity carries `@DynamicUpdate`.
 
-Tương tự:
+Similarly:
 
 ```java
 customer.setPhone(customer.getPhone());
 session.flush();
 ```
 
-Nếu giá trị thực chất không đổi theo cơ chế so sánh state của Hibernate, không nhất thiết có UPDATE. Việc setter được gọi **không tự đồng nghĩa với một SQL UPDATE**.
+If the value has not actually changed according to Hibernate's state comparison mechanism, an UPDATE is not necessarily emitted. Calling a setter **does not automatically mean a SQL UPDATE**.
 
-### Những gì vẫn có thể xuất hiện dù không phải “field người dùng vừa sửa”
+### What else may still appear beyond "the field the user just edited"
 
-Mệnh đề UPDATE thực tế còn phụ thuộc:
+The actual UPDATE clause also depends on:
 
-- Cột `@Version` cần tăng để hỗ trợ optimistic locking.
-- Cột được Hibernate quản lý theo timestamp/generation mapping.
-- Các cột version hoặc discriminator/optimistic-lock restriction trong `WHERE`.
-- Component/embedded attribute, converter hoặc custom type được xem là dirty.
-- Cột FK tham gia association thay đổi.
-- Entity mapping trải nhiều bảng hoặc inheritance strategy.
-- SQL expression/custom update mapping và khả năng của dialect.
+- The `@Version` column needing to be incremented for optimistic locking.
+- Columns managed by Hibernate via timestamp/generation mappings.
+- Version or discriminator/optimistic-lock restrictions in `WHERE`.
+- Component/embedded attributes, converters, or custom types considered dirty.
+- FK columns belonging to modified associations.
+- Entities mapped across multiple tables or inheritance strategies.
+- SQL expressions/custom update mappings and dialect capabilities.
 
-Vì vậy, “chỉ cập nhật dirty fields” là **nguyên tắc chính**, không phải lời hứa rằng mọi UPDATE sẽ chứa đúng một cột duy nhất nếu người dùng sửa một property.
+Therefore, "only update dirty fields" is the **guiding principle**, not a promise that every UPDATE will contain strictly one column whenever a user edits one property.
 
-## 4. `@DynamicInsert`: bỏ cột null khỏi INSERT
+## 4. `@DynamicInsert`: omit null columns from INSERT
 
-Mặc định, một INSERT của entity thường dùng tập cột insertable đã xác định ở mapping.
+By default, an entity INSERT usually uses the insertable column set determined from the mapping.
 
-Giả sử database có bảng:
+Suppose the database has the table:
 
 ```sql
 create table support_tickets (
@@ -224,7 +224,7 @@ create table support_tickets (
 );
 ```
 
-Một entity không có `@DynamicInsert` có thể phát sinh INSERT như:
+An entity without `@DynamicInsert` can emit an INSERT such as:
 
 ```sql
 insert into support_tickets
@@ -233,9 +233,9 @@ values
     (?, ?, ?, ?, ?);
 ```
 
-Nếu Java object chưa gán `priority`, `source` và `notes`, Hibernate thường bind `NULL` cho chúng. **Database default không được dùng khi một cột được chỉ định rõ với giá trị SQL NULL**, trừ các cơ chế đặc thù DBMS hoặc trigger có semantics riêng.
+If the Java object has not assigned `priority`, `source`, and `notes`, Hibernate normally binds `NULL` for them. **Database defaults are not used when a column is explicitly supplied with a SQL NULL value**, except under DBMS-specific features or triggers with custom semantics.
 
-Ví dụ:
+Example:
 
 ```sql
 insert into support_tickets
@@ -244,9 +244,9 @@ values
     (101, 'Không đăng nhập được', null, null, null);
 ```
 
-Dù bảng định nghĩa `priority default 'NORMAL'` và `source default 'WEB'`, câu INSERT trên yêu cầu lưu `NULL`, không yêu cầu dùng default.
+Even though the table defines `priority default 'NORMAL'` and `source default 'WEB'`, the INSERT above asks to store `NULL`, not to use defaults.
 
-### Mapping có `@DynamicInsert`
+### Mapping with `@DynamicInsert`
 
 ```java
 import jakarta.persistence.*;
@@ -285,7 +285,7 @@ public class SupportTicket {
 }
 ```
 
-Tạo ticket:
+Creating a ticket:
 
 ```java
 SupportTicket ticket =
@@ -294,28 +294,28 @@ SupportTicket ticket =
 session.persist(ticket);
 ```
 
-Với `@DynamicInsert`, SQL có thể được rút gọn:
+With `@DynamicInsert`, the SQL can be narrowed to:
 
 ```sql
 insert into support_tickets (id, title)
 values (?, ?);
 ```
 
-Hai cột `priority` và `source` **bị bỏ khỏi danh sách INSERT**, nên database có cơ hội áp dụng default `NORMAL` và `WEB`. Cột `notes` cũng bị bỏ; nếu không có default, giá trị lưu thường là `NULL` nếu schema cho phép.
+Both `priority` and `source` **are omitted from the INSERT column list**, giving the database a chance to apply defaults `NORMAL` and `WEB`. The `notes` column is also omitted; without a default, the stored value is normally `NULL` if the schema allows.
 
-### Quy tắc cần nhớ
+### Rules to remember
 
-- `@DynamicInsert` chủ yếu xét **giá trị `null`** của các thuộc tính phù hợp tại thời điểm INSERT.
-- Nó **không tự phân biệt** “người dùng chưa nhập” và “người dùng cố tình nhập null” nếu cả hai đều biểu diễn bằng Java `null`.
-- Nó **không tự bỏ giá trị `0`, `false` hoặc chuỗi rỗng `""`**. Các giá trị đó không phải `null`.
-- Nó **không tự tạo DEFAULT trong database**: default phải có trong DDL/migration hoặc do cơ chế DB khác quản lý.
-- Nó **không tự đồng bộ lại** giá trị database-generated vào field Java sau INSERT trong mọi mapping.
+- `@DynamicInsert` primarily checks **`null` values** of eligible attributes at INSERT time.
+- It **cannot automatically distinguish** "the user did not provide a value" from "the user intentionally provided null" if both are represented by Java `null`.
+- It **does not automatically omit `0`, `false`, or empty string `""`**. Those values are not `null`.
+- It **does not create DEFAULTs in the database**: defaults must exist in DDL/migrations or be managed by another DB mechanism.
+- It **does not automatically sync back** database-generated values into Java fields after INSERT across all mappings.
 
-## 5. Khác biệt giữa “bỏ cột” và “ghi NULL”
+## 5. Difference between "omitting a column" and "writing NULL"
 
-Đây là kiến thức SQL nền tảng cần hiểu trước khi chọn `@DynamicInsert`.
+This is foundational SQL knowledge required before choosing `@DynamicInsert`.
 
-Giả sử:
+Suppose:
 
 ```sql
 create table notifications (
@@ -325,62 +325,62 @@ create table notifications (
 );
 ```
 
-Ba câu SQL có semantics khác nhau:
+Three SQL statements have different semantics:
 
-**A — Bỏ cột khỏi INSERT:**
+**A — Omit columns from INSERT:**
 
 ```sql
 insert into notifications (id)
 values (1);
 ```
 
-Database dùng defaults cho các cột được bỏ, theo quy tắc DBMS/schema.
+The database uses defaults for omitted columns, per DBMS/schema rules.
 
-**B — Truyền NULL rõ ràng:**
+**B — Explicitly pass NULL:**
 
 ```sql
 insert into notifications (id, enabled, channel)
 values (2, null, null);
 ```
 
-Cột nhận SQL NULL nếu schema cho phép; default thông thường không thay thế giá trị NULL tường minh.
+Columns receive SQL NULL if the schema permits; defaults normally do not replace explicit NULL values.
 
-**C — Truyền giá trị rõ ràng:**
+**C — Explicitly pass values:**
 
 ```sql
 insert into notifications (id, enabled, channel)
 values (3, false, 'SMS');
 ```
 
-Database lưu `false` và `SMS` theo yêu cầu, không dùng default.
+The database stores `false` and `SMS` as requested, not using defaults.
 
-`@DynamicInsert` thường giúp ORM đi từ trường hợp B sang A đối với **những property Java null**. Nó không quyết định default nào hợp lý cho nghiệp vụ; đó là trách nhiệm schema và domain model.
+`@DynamicInsert` typically helps the ORM move from case B to case A for **null Java properties**. It does not decide which defaults make business sense; that belongs to the schema and domain model.
 
-### Dùng Java primitive không cho phép “chưa có giá trị”
+### Java primitives do not allow "not yet specified"
 
 ```java
 private boolean enabled;
 ```
 
-Ngay sau khi tạo object, Java khởi tạo `enabled = false`. Hibernate nhìn thấy một giá trị non-null theo kiểu primitive. Vì vậy `@DynamicInsert` **không tự bỏ cột boolean này** để database áp dụng default `true`.
+Immediately upon object creation, Java initializes `enabled = false`. Hibernate sees a non-null primitive value. Therefore `@DynamicInsert` **does not omit this boolean column** for the database to apply default `true`.
 
-Nếu thực sự cần trạng thái “chưa chỉ định”, dùng wrapper:
+If you genuinely need an "unspecified" state, use a wrapper:
 
 ```java
-private Boolean enabled; // Có thể null.
+private Boolean enabled; // Can be null.
 ```
 
-Nhưng wrapper nullable cũng mang ý nghĩa nghiệp vụ và kiểm soát null khác primitive. Nếu giá trị luôn phải có, thiết kế domain có thể đơn giản hơn khi gán default trong Java:
+Yet nullable wrappers carry different business semantics and null handling than primitives. If a value must always exist, domain design can be simpler by assigning the default in Java:
 
 ```java
 private boolean enabled = true;
 ```
 
-Thay vì phụ thuộc vào default DB và cơ chế đọc lại.
+rather than relying on DB defaults and read-back mechanisms.
 
-## 6. `@ColumnDefault` liên quan gì tới `@DynamicInsert`?
+## 6. How does `@ColumnDefault` relate to `@DynamicInsert`?
 
-Hibernate cung cấp annotation `@ColumnDefault` để diễn đạt **SQL default expression trong metadata DDL**.
+Hibernate provides the `@ColumnDefault` annotation to express a **SQL default expression in DDL metadata**.
 
 ```java
 import org.hibernate.annotations.ColumnDefault;
@@ -403,23 +403,23 @@ public class SupportTicket {
 }
 ```
 
-Vai trò khác nhau:
+Distinct roles:
 
-| Cơ chế | Giải quyết điều gì? |
+| Mechanism | What does it solve? |
 |---|---|
-| `@ColumnDefault("'NORMAL'")` | Mô tả default khi Hibernate tạo DDL phù hợp |
-| `@DynamicInsert` | Có thể bỏ cột null khỏi INSERT để DB áp dụng default |
-| Java field initializer/constructor | Đặt giá trị ngay trong object Java |
-| `@Generated` / refresh | Cho ORM biết hoặc yêu cầu đọc lại giá trị DB đã tạo |
-| Migration Flyway/Liquibase | Tạo/duy trì default thực trên DB production |
+| `@ColumnDefault("'NORMAL'")` | Describes the default when Hibernate generates DDL |
+| `@DynamicInsert` | Can omit null columns from INSERT so DB applies default |
+| Java field initializer/constructor | Sets the value immediately in the Java object |
+| `@Generated` / refresh | Tells ORM or requests reading back DB-generated value |
+| Flyway/Liquibase migration | Creates/maintains real defaults on the production DB |
 
-**`@ColumnDefault` không tự gán `priority = "NORMAL"` trong Java.** Nó cũng không tự khiến Hibernate bỏ cột null khỏi mọi INSERT.
+**`@ColumnDefault` does not automatically assign `priority = "NORMAL"` in Java.** Nor does it automatically force Hibernate to omit null columns from every INSERT.
 
-Nếu ứng dụng dùng migrations và tắt Hibernate schema generation, phải có DDL tương đương trong migration thật. Annotation đơn lẻ không sửa một database production đã triển khai.
+If the application uses migrations and disables Hibernate schema generation, equivalent DDL must exist in real migrations. An annotation alone does not alter an already-deployed production database.
 
-### Giá trị Java sau INSERT có thể vẫn null
+### Java values after INSERT may still be null
 
-Giả sử:
+Suppose:
 
 ```java
 SupportTicket ticket =
@@ -431,74 +431,74 @@ session.flush();
 System.out.println(ticket.getPriority());
 ```
 
-Ngay cả khi DB đã lưu `priority = 'NORMAL'`, object `ticket` có thể **vẫn giữ null** nếu mapping không khai báo và thực hiện cơ chế đọc lại generated value. Hibernate không nhất thiết tự biết DB đã điền gì cho cột mà nó bỏ khỏi INSERT.
+Even when the DB saved `priority = 'NORMAL'`, the `ticket` object may **still hold null** if the mapping does not declare and execute a generated-value readback mechanism. Hibernate does not necessarily know what the DB filled in for a column it omitted from INSERT.
 
-Để nhận giá trị chính xác từ database:
+To retrieve the exact value from the database:
 
 ```java
 session.refresh(ticket);
-System.out.println(ticket.getPriority()); // Có thể nhận "NORMAL".
+System.out.println(ticket.getPriority()); // May receive "NORMAL".
 ```
 
-`refresh` yêu cầu nạp lại state từ DB, với điều kiện entity đang managed và transaction/flush/isolation phù hợp.
+`refresh` requests reloading state from the DB, provided the entity is managed and transaction/flush/isolation align.
 
-Trong Hibernate hiện đại có những mapping để thông báo field được database sinh (ví dụ `@Generated(event = EventType.INSERT)` khi đúng contract và version). Nếu cấu hình đúng, Hibernate có thể đọc generated value qua SQL RETURNING hoặc SELECT bổ sung tùy dialect. Nhưng đây là tính năng **riêng** với `@DynamicInsert` và cần kiểm thử trên version/DBMS mục tiêu.
+Modern Hibernate offers mappings to declare that a field is database-generated (e.g., `@Generated(event = EventType.INSERT)` when matching the contract and version). When configured properly, Hibernate can read generated values via SQL RETURNING or an extra SELECT depending on dialect. However, that is a **separate** feature from `@DynamicInsert` and must be tested on the target version/DBMS.
 
-## 7. `nullable = false` và database default: đừng nhầm hợp đồng
+## 7. `nullable = false` and database defaults: do not confuse the contract
 
-Một tình huống thường gây bất ngờ:
+A common surprise:
 
-- Cột DB có `NOT NULL DEFAULT 'NORMAL'`.
-- Java field `priority` là null.
-- Mapping lại khai báo `@Column(nullable = false)`.
-- Ứng dụng dự định dựa vào `@DynamicInsert` để bỏ cột và kích hoạt DB default.
+- The DB column has `NOT NULL DEFAULT 'NORMAL'`.
+- The Java field `priority` is null.
+- The mapping declares `@Column(nullable = false)`.
+- The application expects `@DynamicInsert` to omit the column and trigger the DB default.
 
-Tùy Hibernate mapping/validation và đường thực thi, **kiểm tra nullability phía ORM có thể từ chối giá trị Java null trước khi SQL được gửi**, dù database có default hợp lệ nếu cột bị bỏ.
+Depending on Hibernate mapping/validation and execution path, **ORM-side nullability checking may reject the Java null before SQL is ever sent**, even though the database has a valid default if the column were omitted.
 
-Vì thế không nên khẳng định “chỉ cần thêm `@DynamicInsert` là mọi field `nullable=false` với DB default sẽ được lưu thành công”. Cần thiết kế nhất quán:
+Therefore do not state "just add `@DynamicInsert` and every `nullable=false` field with a DB default will save fine". Design consistently:
 
-1. Xác định default do **Java domain model** hay **database** sở hữu.
-2. Nếu Java sở hữu, gán giá trị trong constructor/field initializer và giữ mapping non-null rõ ràng.
-3. Nếu database sở hữu, dùng mapping generated/default phù hợp với ORM version và kiểm thử đường INSERT với giá trị chưa chỉ định.
-4. Đảm bảo database thực có `DEFAULT` và các constraint đúng.
-5. Kiểm tra giá trị object sau flush, sau refresh và sau reload bằng Session mới.
+1. Decide whether the **Java domain model** or the **database** owns the default.
+2. If Java owns it, assign it in the constructor/field initializer and keep non-null mapping clear.
+3. If the database owns it, use generated/default mapping compatible with your ORM version and test the INSERT path with unspecified values.
+4. Ensure the real database has the `DEFAULT` and proper constraints.
+5. Verify the object's value after flush, after refresh, and after reloading in a fresh Session.
 
-**NULL và OMITTED là hai trạng thái SQL khác nhau.** Thiết kế mapping phải chủ động thể hiện sự khác biệt ấy.
+**NULL and OMITTED are two distinct SQL states.** Mapping design must deliberately reflect that difference.
 
-## 8. `@DynamicInsert` không thay thế `insertable = false`
+## 8. `@DynamicInsert` does not replace `insertable = false`
 
-Nếu một cột **luôn** được database quản lý, có thể đặt:
+If a column is **always** managed by the database, you can configure:
 
 ```java
 @Column(name = "created_at", insertable = false, updatable = false)
 private Instant createdAt;
 ```
 
-Điều này bảo Hibernate không đưa cột vào INSERT hoặc UPDATE theo mapping đó, bất kể giá trị Java. Trong khi `@DynamicInsert` chỉ thay đổi theo giá trị tại runtime đối với các thuộc tính insertable phù hợp.
+This tells Hibernate never to include the column in normal INSERT or UPDATE statements under that mapping, regardless of the Java value. By contrast, `@DynamicInsert` varies at runtime according to values of eligible insertable attributes.
 
-So sánh:
+Comparison:
 
-| Tình huống | `@DynamicInsert` | `insertable = false` |
+| Scenario | `@DynamicInsert` | `insertable = false` |
 |---|---|---|
-| Property null | Có thể bỏ khỏi INSERT | Luôn bỏ khỏi INSERT |
-| Property non-null | Có thể đưa vào INSERT | Vẫn bỏ khỏi INSERT |
-| Cột DB tự sinh | Có thể phù hợp nếu dùng thêm generated mapping | Thường phù hợp với DB-owned field |
-| SQL shape ổn định? | Phụ thuộc tổ hợp null | Ổn định hơn vì cột luôn bị loại |
-| Có tự đọc DB default về Java? | Không | Không, cần cơ chế đọc lại nếu cần |
+| Null property | Can be omitted from INSERT | Always omitted from INSERT |
+| Non-null property | Can be included in INSERT | Still omitted from INSERT |
+| DB-generated column | Can work if paired with generated mapping | Usually fits DB-owned fields |
+| Stable SQL shape? | Depends on null combinations | More stable because column is always excluded |
+| Auto-reads DB default back to Java? | No | No; needs read-back mechanism if required |
 
-Nếu một cột **không bao giờ** do Java ghi, `insertable=false, updatable=false` thường diễn đạt đúng contract hơn. Nếu đôi khi Java cho giá trị explicit và đôi khi muốn DB default, `@DynamicInsert` có thể phù hợp nhưng số hình dạng SQL sẽ tăng.
+If a column is **never** written by Java, `insertable=false, updatable=false` usually states the contract more accurately. If Java sometimes supplies an explicit value and sometimes wants the DB default, `@DynamicInsert` can fit, though SQL shape count increases.
 
-## 9. `@DynamicUpdate` và dirty checking: mối liên hệ chính xác
+## 9. `@DynamicUpdate` and dirty checking: the exact relationship
 
-Hibernate dùng persistence context để biết trạng thái entity đã load và có thể so sánh với state tại flush:
+Hibernate uses the persistence context to know the loaded entity state and can compare it with state at flush:
 
 ```text
-Snapshot khi load:
+Snapshot at load:
   name = "An"
   email = "an@example.com"
   phone = "0900"
 
-Object hiện tại:
+Current object:
   name = "An"
   email = "an@example.com"
   phone = "0911"
@@ -507,7 +507,7 @@ Dirty set:
   {phone}
 ```
 
-Với `@DynamicUpdate`, Hibernate có thể tạo:
+With `@DynamicUpdate`, Hibernate can generate:
 
 ```sql
 update customers
@@ -515,45 +515,45 @@ set phone = ?, version = ?
 where id = ? and version = ?;
 ```
 
-Không có `@DynamicUpdate`, Hibernate có thể dùng SQL tĩnh chứa nhiều cột updateable.
+Without `@DynamicUpdate`, Hibernate may use static SQL containing many updatable columns.
 
-### Một setter được gọi không đồng nghĩa field dirty
+### Calling a setter does not mean the field is dirty
 
 ```java
 customer.setPhone("0900");
 ```
 
-Nếu snapshot cũng chứa `0900`, Hibernate có thể xác định không có thay đổi thực chất. Cơ chế so sánh phụ thuộc Java type, custom type mutability, attribute converter và bytecode enhancement.
+If the snapshot also holds `0900`, Hibernate can determine no real change occurred. Comparison mechanics depend on Java type, custom type mutability, attribute converters, and bytecode enhancement.
 
-### Mutable value object cần chú ý
+### Mutable value objects require attention
 
-Với mutable properties như collections, mutable embeddables hoặc custom user types, dirty checking có thể dựa trên snapshot/deep copy và cách type khai báo equality/mutability. Nếu Hibernate không nhận diện đúng thay đổi, `@DynamicUpdate` **không thể tự khôi phục thông tin dirty bị thiếu**.
+For mutable properties such as collections, mutable embeddables, or custom user types, dirty checking may rely on snapshots/deep copies and how the type declares equality/mutability. If Hibernate fails to detect changes accurately, `@DynamicUpdate` **cannot recover missing dirty information**.
 
-Ngược lại, nếu custom type luôn bị xem là dirty do implementation không đúng, dynamic update có thể phát sinh UPDATE không cần thiết. Do đó, muốn tối ưu `@DynamicUpdate`, điều kiện đầu tiên là dirty checking chính xác.
+Conversely, if a custom type is always treated as dirty due to a flawed implementation, dynamic updates may emit unnecessary UPDATEs. Thus, accurate dirty checking is the prerequisite for benefiting from `@DynamicUpdate`.
 
-### Bytecode enhancement có thể hỗ trợ, nhưng không thay thế kiến trúc
+### Bytecode enhancement can assist, not replace architecture
 
-Hibernate có bytecode enhancement cho một số cơ chế tracking và lazy attribute handling. Enhancement có thể thay đổi cách nhận biết dirty fields và chi phí kiểm tra, nhưng không biến `@DynamicUpdate` thành SQL chuẩn toàn DBMS hoặc bảo đảm hiệu năng tăng. Cần kiểm thử trên Hibernate/build configuration thật của ứng dụng.
+Hibernate provides bytecode enhancement for certain tracking and lazy attribute handling mechanisms. Enhancement can change how dirty fields are detected and checking cost, yet it does not turn `@DynamicUpdate` into portable standard SQL across all DBMSs or guarantee faster performance. Test on your application's actual Hibernate/build configuration.
 
-## 10. So sánh hai annotation theo vòng đời
+## 10. Comparing the two annotations across the lifecycle
 
-| Khía cạnh | `@DynamicInsert` | `@DynamicUpdate` |
+| Aspect | `@DynamicInsert` | `@DynamicUpdate` |
 |---|---|---|
-| Áp dụng khi nào? | Entity cần INSERT | Managed entity cần UPDATE |
-| Tiêu chí chọn cột chủ yếu | Thuộc tính insertable có giá trị non-null phù hợp | Thuộc tính được xác định dirty và có thể cập nhật |
-| Hữu ích cho DB default? | Có, bằng cách bỏ cột null | Không, UPDATE thường không kích hoạt INSERT default |
-| Có thay thế dirty checking? | Không liên quan quyết định dirty update | Không; dựa trên dirty tracking |
-| Câu SQL thay đổi theo | Tổ hợp giá trị null/non-null lúc insert | Tổ hợp dirty properties lúc flush |
-| Rủi ro chính | Nhiều mẫu INSERT; Java state không nhận default DB | Nhiều mẫu UPDATE; batch/plan reuse kém; trigger semantics |
-| Có đảm bảo ít round trip hơn? | Không | Không |
-| Có tự tạo constraint/default DB? | Không | Không |
-| Có tự xử lý lost update? | Không | Không; cần concurrency control |
+| When does it apply? | Entity needs INSERT | Managed entity needs UPDATE |
+| Primary column selection criterion | Insertable attributes with eligible non-null values | Updatable attributes identified as dirty |
+| Useful for DB defaults? | Yes, by omitting null columns | No; UPDATEs usually do not trigger INSERT defaults |
+| Replaces dirty checking? | Unrelated to dirty-update decisions | No; depends on dirty tracking |
+| SQL varies by | Combination of null/non-null values at insert | Combination of dirty properties at flush |
+| Primary risks | Many INSERT templates; Java state lacks DB default | Many UPDATE templates; worse batch/plan reuse; trigger semantics |
+| Guarantees fewer round trips? | No | No |
+| Creates DB constraints/defaults? | No | No |
+| Handles lost updates? | No | No; needs concurrency control |
 
-Cả hai annotation đều là **Hibernate-specific extensions**. Nếu chuyển sang JPA provider khác, cần kiểm tra lại semantics vì Jakarta Persistence không chuẩn hóa hai annotation này.
+Both annotations are **Hibernate-specific extensions**. If switching to another JPA provider, verify semantics because Jakarta Persistence does not standardize either annotation.
 
-## 11. “Hình dạng câu SQL” là gì?
+## 11. What is a "SQL statement shape"?
 
-Hai câu SQL có giá trị bind khác nhau nhưng cùng danh sách cột và cùng cấu trúc thường được xem là một hình dạng:
+Two SQL statements with different bound values but the exact same column list and structure are generally considered one shape:
 
 ```sql
 update customers
@@ -561,21 +561,21 @@ set phone = ?
 where id = ?;
 ```
 
-Lần chạy A:
+Execution A:
 
 ```text
 phone = "0901", id = 42
 ```
 
-Lần chạy B:
+Execution B:
 
 ```text
 phone = "0912", id = 43
 ```
 
-Chúng có thể dùng cùng SQL text với các bind parameters khác nhau.
+They can share the same SQL text with different bind parameters.
 
-Nhưng câu:
+However, the statement:
 
 ```sql
 update customers
@@ -583,43 +583,43 @@ set email = ?
 where id = ?;
 ```
 
-là **SQL text khác**, dù vẫn là UPDATE cùng bảng. Một cache đánh dấu câu lệnh theo SQL text thường xem đây là một entry khác.
+is **different SQL text**, even though it still updates the same table. A cache keying statements by SQL text normally treats this as a separate entry.
 
-Tương tự:
+Similarly:
 
 ```sql
 insert into support_tickets (id, title)
 values (?, ?);
 ```
 
-và:
+and:
 
 ```sql
 insert into support_tickets (id, title, priority)
 values (?, ?, ?);
 ```
 
-là hai hình dạng INSERT khác nhau.
+are two different INSERT shapes.
 
-### SQL tĩnh và khả năng tái sử dụng
+### Static SQL and reuse opportunities
 
-Một mẫu SQL có hình dạng ổn định có thể được tận dụng ở nhiều tầng:
+A stable SQL shape can be leveraged across multiple layers:
 
-- Hibernate có thể tái sử dụng metadata và kế hoạch mutation phù hợp mapping.
-- JDBC driver hoặc connection pool có thể cache prepared statements theo SQL text/connection.
-- Database server có thể cache parsed statement hoặc execution plan theo cơ chế riêng.
-- Hibernate JDBC batching có thể gom các câu cùng SQL shape nếu các điều kiện khác cũng phù hợp.
-- Monitoring dễ nhóm các query theo một fingerprint ít biến thể.
+- Hibernate can reuse mapping metadata and mutation plans.
+- JDBC drivers or connection pools can cache prepared statements per SQL text/connection.
+- Database servers can cache parsed statements or execution plans per their own mechanisms.
+- Hibernate JDBC batching can group statements sharing a SQL shape when other conditions align.
+- Monitoring easily groups queries into a small number of fingerprints.
 
-**Không có một “cache SQL duy nhất” áp dụng giống nhau trên mọi DBMS.** PostgreSQL, Oracle, SQL Server, MySQL và từng JDBC driver/connection pool có cơ chế chuẩn bị/cache/plan khác nhau. Cách diễn đạt đúng là **SQL ít biến thể làm tăng cơ hội tái sử dụng**, không phải bảo đảm mọi câu UPDATE tĩnh luôn chỉ parse một lần trong toàn hệ thống.
+**There is no single "SQL cache" working identically across all DBMSs.** PostgreSQL, Oracle, SQL Server, MySQL, and individual JDBC drivers/connection pools each have different preparation/caching/plan mechanics. The accurate phrasing is that **fewer SQL variants increase reuse opportunities**, not a guarantee that every static UPDATE is parsed only once system-wide.
 
-## 12. Vì sao SQL động có thể làm giảm khả năng tái sử dụng?
+## 12. Why can dynamic SQL reduce reuse?
 
-Giả sử entity có ba field tùy chọn: `email`, `phone`, `address`.
+Suppose an entity has three optional fields: `email`, `phone`, `address`.
 
-Với `@DynamicUpdate`, tổ hợp field dirty có thể là:
+With `@DynamicUpdate`, dirty field combinations can be:
 
-| Dirty fields | Mẫu SET |
+| Dirty fields | SET template |
 |---|---|
 | email | `email = ?` |
 | phone | `phone = ?` |
@@ -629,85 +629,85 @@ Với `@DynamicUpdate`, tổ hợp field dirty có thể là:
 | phone + address | `phone = ?, address = ?` |
 | email + phone + address | `email = ?, phone = ?, address = ?` |
 
-Đã có tối đa **7 mẫu UPDATE** chỉ từ ba field; thêm `@Version` không làm các tập dirty biến mất, mà thường thêm một cột version/predicate chung cho mỗi mẫu.
+That is already up to **7 UPDATE templates** from just three fields; adding `@Version` does not eliminate the dirty combinations, instead appending a shared version column/predicate to each template.
 
-Với `n` field cập nhật độc lập, số tập con dirty khác rỗng có giới hạn lý thuyết:
+With `n` independently updatable fields, the theoretical upper bound on non-empty dirty subsets is:
 
 \[
 2^n - 1
 \]
 
-Ví dụ:
+Example:
 
-| Số field độc lập `n` | Số tập dirty khác rỗng tối đa |
+| Independent fields `n` | Max non-empty dirty subsets |
 |---:|---:|
 | 3 | 7 |
 | 5 | 31 |
 | 8 | 255 |
-| 10 | 1.023 |
-| 15 | 32.767 |
+| 10 | 1,023 |
+| 15 | 32,767 |
 
-**Đây là giới hạn tổ hợp, không phải dự đoán số SQL thực Hibernate sẽ phát ra.** Trong thực tế, nhiều field luôn đi cùng nhau, một số field `updatable=false`, một số field không được sửa, và mapping có thể gộp attributes vào cùng một cột hoặc có restrictions. Nhưng bảng cho thấy vì sao một entity “rất rộng” với nhiều field độc lập có thể tạo nhiều SQL shapes.
+**This is a combinatorial upper bound, not a prediction of actual SQL Hibernate will emit.** In practice, many fields change together, some are `updatable=false`, some are rarely modified, and mappings may group attributes or impose restrictions. Still, the table shows why a "very wide" entity with many independent fields can generate numerous SQL shapes.
 
-### Tương tự cho DynamicInsert
+### The same applies to DynamicInsert
 
-Với `n` cột tùy chọn có thể là `null` hoặc non-null, lý thuyết có tối đa:
+With `n` optional columns that may be `null` or non-null, theoretically there are up to:
 
 \[
 2^n
 \]
 
-tổ hợp có/không trong INSERT, trước khi xét các cột bắt buộc luôn có và mapping restrictions.
+inclusion/omission combinations in INSERT, before accounting for always-present required columns and mapping restrictions.
 
-Nếu 8 trường tùy chọn có thể được điền độc lập, tối đa 256 hình dạng INSERT tương ứng các tổ hợp null/non-null. Khi phần lớn object được tạo với cùng subset field, số mẫu thực có thể thấp; khi API cho phép patch-like create với nhiều biến thể, số mẫu có thể lớn hơn nhiều.
+If 8 optional fields can be populated independently, up to 256 INSERT shapes correspond to null/non-null combinations. When most objects are created with the same subset of fields, actual shapes remain low; when an API allows patch-like creates with varied payloads, shapes can multiply rapidly.
 
-### Vì sao nhiều mẫu SQL có thể tốn chi phí?
+### Why can many SQL shapes be costly?
 
-- Driver/connection pool phải quản lý nhiều prepared statement keys.
-- Plan cache database có thể chứa nhiều execution plans giống mục tiêu nhưng khác SQL text.
-- Các statements cùng bảng nhưng khác danh sách cột **không nhất thiết được gom cùng JDBC batch**.
-- Query logs/monitoring có nhiều fingerprints hơn.
-- Việc chuẩn bị SQL tại runtime có thêm chi phí tạo statement/binding metadata.
-- Cache capacity hữu hạn có thể làm những statement ít dùng bị evict.
+- Drivers/connection pools must manage more prepared statement keys.
+- Database plan caches may store many execution plans serving similar goals with different SQL text.
+- Statements targeting the same table with different column lists **cannot necessarily share a single JDBC batch**.
+- Query logs/monitoring have more distinct fingerprints.
+- Runtime SQL construction adds statement/binding metadata overhead.
+- Finite cache capacity can cause infrequently used statements to be evicted.
 
-Không nên từ đó kết luận dynamic SQL “luôn chậm”. Nếu số mẫu thực tế ít và lợi ích ghi ít cột lớn, dynamic SQL có thể rất phù hợp.
+Do not conclude from this that dynamic SQL is "always slow". If actual shapes are few and avoiding writing large/expensive columns yields major gains, dynamic SQL can be well suited.
 
-## 13. PreparedStatement reuse: hiểu đúng từng tầng
+## 13. PreparedStatement reuse: understanding each layer
 
-### 13.1. Tầng Hibernate
+### 13.1. Hibernate layer
 
-Hibernate phải tạo và thực thi SQL phù hợp với entity mapping. Với SQL tĩnh, kế hoạch mutation theo entity thường dễ ổn định hơn. Với dynamic SQL, Hibernate cần chọn cột theo state runtime.
+Hibernate must construct and execute SQL matching the entity mapping. With static SQL, per-entity mutation plans are easier to keep stable. With dynamic SQL, Hibernate must select columns based on runtime state.
 
-Tùy version và configuration, Hibernate có các cơ chế tái sử dụng metadata/statement khác nhau. Không nên giả định mọi phiên bản lưu chính xác một cache SQL theo cùng chiến lược.
+Depending on version and configuration, Hibernate uses different metadata/statement reuse strategies. Do not assume every version caches SQL under the exact same strategy.
 
-### 13.2. Tầng JDBC và connection pool
+### 13.2. JDBC and connection pool layer
 
-Driver có thể cache prepared statements trên từng physical connection. Nếu 100 UPDATE có cùng SQL text, connection có thể hưởng lợi từ việc tái sử dụng.
+Drivers can cache prepared statements per physical connection. If 100 UPDATEs share identical SQL text, the connection can benefit from reuse.
 
-Nếu 100 UPDATE được chia thành 25 hình dạng SQL, cache sẽ có nhiều keys hơn. Tuy nhiên, mức độ ảnh hưởng phụ thuộc:
+If 100 UPDATEs split across 25 SQL shapes, the cache holds more keys. However, actual impact depends on:
 
-- Driver hỗ trợ và cấu hình prepare/cache.
-- Connection pool có cache hay không.
-- Số connections trong pool.
-- Thời gian sống và tần suất sử dụng từng câu SQL.
-- Database có server-side prepare hay client-side emulation.
-- Chính sách eviction và độ lớn cache.
+- Driver support and prepare/cache settings.
+- Whether the connection pool enables statement caching.
+- Number of connections in the pool.
+- Lifetime and frequency of each SQL statement.
+- Whether the database uses server-side prepares or client-side emulation.
+- Eviction policies and cache capacity.
 
-Do đó, **đếm SQL shapes** là một chỉ báo hữu ích nhưng không thay thế đo CPU, parse time và latency thực.
+Thus, **counting SQL shapes** is a useful indicator, not a substitute for measuring CPU, parse time, and actual latency.
 
-### 13.3. Tầng database plan cache
+### 13.3. Database plan cache layer
 
-Một số hệ quản trị có cơ chế reuse kế hoạch theo normalized SQL, bind types, session settings và nhiều yếu tố khác. Hai câu cùng SQL text thường có cơ hội chia sẻ kế hoạch tốt hơn hai câu khác cột SET, nhưng caching behavior không đồng nhất giữa DBMS.
+Some DBMSs reuse plans based on normalized SQL, bind types, session settings, and other factors. Two statements with identical SQL text usually stand a better chance of sharing a plan than two differing in SET columns, yet caching behavior is not uniform across DBMSs.
 
-Ngoài ra, một query plan bị cache không có nghĩa kế hoạch luôn tối ưu với mọi phân phối dữ liệu. Các hiện tượng parameter sensitivity/plan instability còn phụ thuộc DBMS và truy vấn. Tối ưu phải dựa trên workload của chính ứng dụng.
+Furthermore, a cached query plan does not guarantee the plan is optimal for every data distribution. Parameter sensitivity/plan instability phenomena depend on the DBMS and query. Tune based on your application's own workload.
 
-## 14. Tác động lên JDBC batching
+## 14. Impact on JDBC batching
 
-**JDBC batching** giúp Hibernate gom nhiều mutation SQL trước khi gửi xuống database, giảm network round trips và chi phí chuẩn bị câu lệnh.
+**JDBC batching** lets Hibernate group multiple SQL mutations before sending them to the database, reducing network round trips and statement preparation overhead.
 
-Giả sử có 100 Customer được cập nhật, tất cả chỉ đổi `phone`.
+Suppose 100 Customers are updated, all changing only `phone`.
 
-Với `@DynamicUpdate`, cả 100 có thể dùng cùng mẫu:
+With `@DynamicUpdate`, all 100 can use the same template:
 
 ```sql
 update customers
@@ -715,25 +715,25 @@ set phone = ?, version = ?
 where id = ? and version = ?;
 ```
 
-Nếu cấu hình batching phù hợp, đây vẫn là nhóm câu lệnh có cơ hội batch tốt. **`@DynamicUpdate` không tự tắt batching.**
+With appropriate batching configuration, this remains a good batching candidate. **`@DynamicUpdate` does not automatically disable batching.**
 
-Nhưng nếu 100 Customer được cập nhật theo các nhóm:
+However, if 100 Customers are updated in mixed groups:
 
 ```text
-40 entities: chỉ phone
-20 entities: chỉ email
-20 entities: chỉ address
+40 entities: phone only
+20 entities: email only
+20 entities: address only
 10 entities: phone + email
 10 entities: phone + address
 ```
 
-sẽ có ít nhất năm mẫu SQL UPDATE. Hibernate không thể gộp tất cả chúng vào **một batch duy nhất dựa trên một PreparedStatement có cùng SQL text**. Mỗi mẫu cần xử lý riêng; thứ tự flush và ordering configuration cũng ảnh hưởng việc gom nhóm thực tế.
+there will be at least five UPDATE SQL templates. Hibernate cannot merge all of them into **a single batch backed by one PreparedStatement with the same SQL text**. Each template must be handled separately; flush ordering and ordering settings also affect actual grouping.
 
-### Minh họa số nhóm
+### Illustrating group count
 
 ```mermaid
 flowchart LR
-    U["100 Customer dirty"] --> A["40 x SET phone"]
+    U["100 dirty Customers"] --> A["40 x SET phone"]
     U --> B["20 x SET email"]
     U --> C["20 x SET address"]
     U --> D["10 x SET phone,email"]
@@ -745,9 +745,9 @@ flowchart LR
     E --> BE["Batch shape E"]
 ```
 
-Với SQL tĩnh, cùng 100 entity có thể phát một mẫu SET chứa nhiều cột updateable; khả năng nhóm batch đơn giản hơn (vẫn phụ thuộc thứ tự action, entity/table, versioning, khóa, driver và dialect).
+With static SQL, the same 100 entities can emit a single SET template covering updatable columns; batch grouping is simpler (still subject to action order, entity/table, versioning, keys, driver, and dialect).
 
-### Cấu hình Hibernate thường liên quan
+### Relevant Hibernate settings
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -755,13 +755,13 @@ hibernate.order_updates=true
 hibernate.order_inserts=true
 ```
 
-Các tùy chọn này có thể giúp sắp xếp và gom mutations, nhưng **không thể hợp nhất những PreparedStatements có SQL text khác nhau thành một statement duy nhất**.
+These options help sort and group mutations, yet **cannot merge PreparedStatements with different SQL text into one statement**.
 
-Một số trường hợp như identifier generation bằng `IDENTITY` có thể hạn chế batching INSERT. Với optimistic locking, tùy dialect/driver và Hibernate version, khả năng batch versioned data hoặc đánh giá row count cũng cần xác minh. Không coi việc bật ba property trên là bằng chứng batching đã xảy ra.
+Certain cases like `IDENTITY` identifier generation can restrict INSERT batching. With optimistic locking, depending on dialect/driver and Hibernate version, batching versioned data or evaluating row counts must also be verified. Do not treat enabling those three properties as proof batching actually occurred.
 
-## 15. Ví dụ đầy đủ cho DynamicUpdate và JDBC batching
+## 15. Full example for DynamicUpdate and JDBC batching
 
-Giả sử entity:
+Suppose the entity:
 
 ```java
 @Entity
@@ -793,7 +793,7 @@ public class Customer {
 }
 ```
 
-Đoạn service:
+Service snippet:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -827,7 +827,7 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Với dynamic update, có thể quan sát hai shapes:
+With dynamic update, two shapes may be observed:
 
 ```sql
 update customers
@@ -839,33 +839,33 @@ set address = ?, version = ?
 where id = ? and version = ?;
 ```
 
-Nếu Hibernate phát các câu xen kẽ, cấu hình `order_updates` có thể giúp ở một số trường hợp nhưng không nên giả định mọi câu sẽ được gom tối ưu theo dirty-set. Việc batching có thể khác theo phiên bản và mutation executor. Cách duy nhất để biết kết quả là **đo SQL/driver batching thực tế**.
+If Hibernate emits statements interleaved, `order_updates` may help in some cases, yet do not assume every statement is grouped optimally by dirty-set. Batching can differ by version and mutation executor. The only way to know the result is to **measure actual SQL/driver batching**.
 
-### Thử nghiệm đối chứng
+### Controlled comparison experiment
 
-Chạy cùng workload với ba cấu hình:
+Run the same workload across three setups:
 
-1. Không `@DynamicUpdate`, cùng mapping và dữ liệu.
-2. Có `@DynamicUpdate`, mỗi entity sửa một field giống nhau.
-3. Có `@DynamicUpdate`, mỗi entity sửa tập fields khác nhau.
+1. Without `@DynamicUpdate`, same mapping and data.
+2. With `@DynamicUpdate`, each entity modifies the exact same single field.
+3. With `@DynamicUpdate`, entities modify varying subsets of fields.
 
-Đo:
+Measure:
 
-- Số UPDATE statements.
-- Số SQL shapes khác nhau.
-- Số batches/round trips (nếu có metric phù hợp).
-- Độ trễ flush và toàn transaction.
-- CPU/parse/plan cache của DB nếu quan sát được.
+- Number of UPDATE statements.
+- Number of distinct SQL shapes.
+- Number of batches/round trips (if metrics are available).
+- Flush and total transaction latency.
+- DB CPU/parse/plan cache if observable.
 - DB write load, index maintenance, trigger behavior.
-- Correctness và optimistic locking failures.
+- Correctness and optimistic locking failures.
 
-**Không chỉ đo số cột trong SET** và suy ra nhanh/chậm.
+**Do not count only SET columns** and guess faster/slower.
 
-## 16. UPDATE ít cột hơn có luôn ghi ít dữ liệu vật lý hơn không?
+## 16. Does updating fewer columns always write less physical data?
 
-Không nhất thiết.
+Not necessarily.
 
-Một câu:
+A statement:
 
 ```sql
 update customers
@@ -873,7 +873,7 @@ set phone = ?
 where id = ?;
 ```
 
-có ít cột trong SQL hơn:
+has fewer SQL columns than:
 
 ```sql
 update customers
@@ -881,43 +881,43 @@ set name=?, email=?, phone=?, address=?
 where id = ?;
 ```
 
-Nhưng database có thể:
+Yet the database may still:
 
-- Ghi phiên bản row mới theo MVCC.
-- Cập nhật index và write-ahead log theo engine/kiểu row/column thực tế.
-- Khóa hàng cần update bất kể số cột SET.
-- Thực thi triggers cho UPDATE.
-- Kiểm tra constraints trên dữ liệu liên quan.
-- Ghi log hoặc audit theo cách không tỷ lệ tuyến tính với số cột SET.
+- Write a new row version under MVCC.
+- Update indexes and write-ahead logs per engine/row/column layout.
+- Lock the target row regardless of how many columns are in SET.
+- Fire UPDATE triggers.
+- Check constraints on related data.
+- Write logs or audits in ways not linearly proportional to SET column count.
 
-Vì vậy, câu “DynamicUpdate giảm kích thước SET” **không đồng nghĩa** “giảm byte ghi đĩa tương ứng” hoặc “giảm row lock”.
+Therefore, "DynamicUpdate reduces SET size" **does not mean** "reduces disk bytes written proportionally" or "reduces row locks".
 
-### Khi cột SET vẫn có ý nghĩa
+### When SET column count does matter
 
-Có những tình huống ghi ít cột mang lại lợi ích rõ:
+There are scenarios where writing fewer columns brings clear benefits:
 
-- Cột lớn như JSON/text/blob không cần được bind lại nếu không đổi.
-- Một số database triggers được khai báo cho UPDATE của các cột cụ thể.
-- Mỗi cột có logic mã hóa/transform hoặc write side effect.
-- Một số cơ chế index/storage có thể tránh công việc khi các cột được đánh giá không đổi.
-- Thao tác concurrency trên các cột độc lập có thể giảm dạng overwrite không mong muốn khi không có versioning.
+- Large columns like JSON/text/blobs do not need to be re-bound when unchanged.
+- Database triggers declared for UPDATE of specific columns.
+- Per-column encryption/transformation logic or write side effects.
+- Certain index/storage engines avoiding work when columns are unchanged.
+- Concurrent updates on independent columns reducing unintended overwrites when versioning is absent.
 
-Dù vậy, mức tiết kiệm phụ thuộc DBMS và dữ liệu. Phải kiểm tra execution plan, transaction logs, triggers và hiệu năng thực, không chỉ đọc SQL text.
+Still, actual savings depend on DBMS and data. Inspect execution plans, transaction logs, triggers, and real performance, not just SQL text.
 
-## 17. Triggers là lý do cần xem kỹ sự khác nhau giữa static và dynamic UPDATE
+## 17. Triggers are a key reason to watch static vs. dynamic UPDATEs
 
-Giả sử database có trigger kiểu:
+Suppose the database has a trigger like:
 
 ```sql
--- Pseudocode phụ thuộc DBMS:
+-- DBMS-dependent pseudocode:
 CREATE TRIGGER audit_email_change
 AFTER UPDATE OF email ON customers
 ...
 ```
 
-Một trigger “UPDATE OF email” có thể được kích hoạt dựa trên **cột có xuất hiện trong mệnh đề SET**, tùy semantics DBMS; không nhất thiết chỉ dựa trên việc giá trị cuối có khác nhau.
+An "UPDATE OF email" trigger can be fired based on **whether the column appears in the SET clause**, depending on DBMS semantics, rather than purely whether the final value differed.
 
-Với UPDATE tĩnh:
+With static UPDATE:
 
 ```sql
 update customers
@@ -925,9 +925,9 @@ set email = ?, phone = ?, address = ?
 where id = ?;
 ```
 
-Trigger liên quan `email` có thể được xét ngay cả khi ứng dụng chỉ thật sự sửa `phone`.
+The `email` trigger may be evaluated even when the application only genuinely modified `phone`.
 
-Với `@DynamicUpdate`:
+With `@DynamicUpdate`:
 
 ```sql
 update customers
@@ -935,50 +935,50 @@ set phone = ?
 where id = ?;
 ```
 
-Cột `email` không nằm trong SET, có thể tránh side effect của các trigger khai báo theo cột.
+The `email` column is absent from SET, avoiding side effects of column-scoped triggers.
 
-**Lưu ý:** SQL trigger behavior khác nhau giữa PostgreSQL, SQL Server, Oracle và DBMS khác. Triggers dạng AFTER UPDATE chung vẫn có thể chạy ở cả hai trường hợp. Nếu ứng dụng phụ thuộc hành vi của trigger, hãy kiểm thử trên database thật với data/trigger thực, không dựa trên suy đoán từ annotation.
+**Note:** SQL trigger behavior differs across PostgreSQL, SQL Server, Oracle, and other DBMSs. General `AFTER UPDATE` triggers still run in both cases. If the application relies on trigger behavior, test on the real database with real data/triggers rather than guessing from annotations.
 
-### Audit timestamp
+### Audit timestamps
 
-Nếu DB có trigger cập nhật `updated_at` khi bất kỳ UPDATE nào xảy ra, dynamic update **không tự ngăn trigger đó** nếu entity có ít nhất một dirty field. Ngược lại, nếu không có UPDATE vì entity không dirty, trigger sẽ không chạy. Phải tách:
+If the DB has a trigger updating `updated_at` on any UPDATE, dynamic update **does not prevent that trigger** if the entity has at least one dirty field. Conversely, if there is no UPDATE because the entity is not dirty, the trigger will not run. Separate:
 
-- Có SQL UPDATE hay không?
-- Những cột nào nằm trong `SET`?
-- Trigger được định nghĩa theo statement/table/column thế nào?
+- Is there a SQL UPDATE at all?
+- Which columns are in `SET`?
+- Is the trigger defined per statement, table, or column?
 
-## 18. DynamicUpdate và lost update: lợi ích có giới hạn
+## 18. DynamicUpdate and lost updates: limited benefit
 
-Xét hai transaction đọc cùng customer:
+Consider two transactions reading the same customer:
 
 ```text
-Ban đầu:
+Initial:
 name = "An"
 phone = "0900"
 
-Transaction A: muốn đổi name = "Nguyễn An"
-Transaction B: muốn đổi phone = "0911"
+Transaction A: wants to change name = "Nguyễn An"
+Transaction B: wants to change phone = "0911"
 ```
 
-Nếu mỗi transaction có snapshot ban đầu và ORM dùng UPDATE tĩnh chứa cả `name` lẫn `phone`, một transaction ghi sau có thể ghi lại **giá trị cũ của cột mà transaction kia vừa thay đổi** nếu không có concurrency control phù hợp.
+If each transaction holds the initial snapshot and the ORM uses a static UPDATE containing both `name` and `phone`, the later-writing transaction can overwrite **the old value of the column the other transaction just modified** if proper concurrency control is absent.
 
-Mô phỏng ý tưởng:
+Conceptual illustration:
 
 ```sql
--- A ghi trước:
+-- A writes first:
 update customers
 set name='Nguyễn An', phone='0900'
 where id=42;
 
--- B ghi sau, mang snapshot name cũ:
+-- B writes second, carrying old name snapshot:
 update customers
 set name='An', phone='0911'
 where id=42;
 ```
 
-Kết quả `name` có thể bị mất cập nhật từ A.
+As a result, `name` can lose A's update.
 
-Với `@DynamicUpdate`, nếu A chỉ sửa `name` và B chỉ sửa `phone`:
+With `@DynamicUpdate`, if A only edits `name` and B only edits `phone`:
 
 ```sql
 update customers
@@ -990,21 +990,21 @@ set phone='0911'
 where id=42;
 ```
 
-Hai câu không ghi đè cột độc lập của nhau. Đây là **một lợi ích tiềm năng** khi update động dùng đúng tập dirty fields.
+The two statements do not overwrite each other's independent columns. This is a **potential benefit** when dynamic update uses the exact dirty field set.
 
-### Nhưng DynamicUpdate không phải optimistic locking
+### Yet DynamicUpdate is not optimistic locking
 
-Nếu cả A và B cùng sửa `phone`, transaction ghi sau vẫn có thể ghi đè transaction ghi trước. Nếu có bất biến nghiệp vụ liên quan **nhiều cột** (ví dụ `balance + reserved <= limit`), cập nhật các cột độc lập không đảm bảo invariant được bảo vệ trước race condition.
+If both A and B modify `phone`, the later transaction can still overwrite the earlier one. If a business invariant spans **multiple columns** (e.g., `balance + reserved <= limit`), updating independent columns does not protect the invariant against race conditions.
 
-Vì thế:
+Therefore:
 
-> **`@DynamicUpdate` có thể giảm dạng ghi đè cột không thay đổi, nhưng không giải quyết bài toán kiểm soát đồng thời nói chung.**
+> **`@DynamicUpdate` can reduce overwriting unmodified columns in certain scenarios, but does not solve concurrency control in general.**
 
-Khi ứng dụng cần phát hiện cạnh tranh ghi, sử dụng `@Version`, khóa pessimistic, isolation hoặc cơ chế concurrency phù hợp.
+When an application must detect concurrent writes, use `@Version`, pessimistic locking, isolation, or an appropriate concurrency mechanism.
 
-## 19. `@Version` và DynamicUpdate
+## 19. `@Version` and DynamicUpdate
 
-Với entity:
+With entity:
 
 ```java
 @Entity
@@ -1022,7 +1022,7 @@ class Customer {
 }
 ```
 
-Khi sửa `phone`, SQL có thể tương tự:
+When modifying `phone`, SQL may resemble:
 
 ```sql
 update customers
@@ -1031,53 +1031,53 @@ where id = ?
   and version = ?;
 ```
 
-Giả sử hai transaction cùng đọc version 3. A cập nhật và commit thành version 4. B thử UPDATE với `where version = 3`; khi row count không như mong đợi, Hibernate có thể phát hiện stale object và báo optimistic locking failure.
+Suppose two transactions both read version 3. A updates and commits version 4. B attempts UPDATE with `where version = 3`; when row count is not as expected, Hibernate detects the stale object and reports an optimistic locking failure.
 
-Điểm quan trọng:
+Key points:
 
-- `@Version` là cơ chế phát hiện concurrent mutation theo version.
-- `@DynamicUpdate` thay đổi tập cột trong SET.
-- Hai cơ chế **bổ sung cho nhau**, không phải phiên bản thay thế của nhau.
-- Với `@Version`, ngay cả thay đổi ở hai cột độc lập vẫn có thể dẫn đến optimistic locking conflict; đó thường là chủ ý để bảo vệ consistency của entity.
-- `@DynamicUpdate` không khiến câu UPDATE bỏ `version` nếu versioning cần cập nhật.
+- `@Version` detects concurrent mutations by version.
+- `@DynamicUpdate` alters the SET column list.
+- The two mechanisms **complement each other**, not replace each other.
+- With `@Version`, even edits to two independent columns can still trigger an optimistic locking conflict; that is usually intentional to protect entity consistency.
+- `@DynamicUpdate` does not cause UPDATE to drop `version` when versioning must increment.
 
-### Tránh “tối ưu” bằng cách xóa @Version tùy tiện
+### Avoid "optimizing" by deleting `@Version` arbitrarily
 
-Nếu chỉ vì thấy nhiều optimistic locking exceptions mà bỏ version để dynamic update “cho phép” hai cập nhật độc lập, bạn có thể đưa vào hệ thống nguy cơ lost update và vi phạm business invariant. Nếu domain thật sự cần đồng thời chỉnh các phần độc lập, hãy thiết kế transaction và object boundary thích hợp, ví dụ tách aggregate hoặc column-level concurrency rule có chủ đích.
+If you remove version solely because optimistic locking exceptions are frequent so dynamic update "allows" two independent updates, you can introduce lost updates and violate business invariants. If the domain truly needs concurrent updates to independent parts, design appropriate transaction and object boundaries, such as splitting aggregates or deliberate column-level concurrency rules.
 
-## 20. `@OptimisticLocking(type = DIRTY)` và DynamicUpdate
+## 20. `@OptimisticLocking(type = DIRTY)` and DynamicUpdate
 
-Hibernate còn có những chiến lược optimistic locking đặc thù không nhất thiết dùng cột `@Version`, ví dụ so sánh state cũ của các thuộc tính dirty trong `WHERE`.
+Hibernate also has specialized optimistic locking strategies that do not strictly require a `@Version` column, such as comparing old values of dirty attributes in `WHERE`.
 
-Ý tưởng SQL:
+SQL idea:
 
 ```sql
 update customers
 set phone = ?
 where id = ?
-  and phone = ?; -- Giá trị cũ tại thời điểm load.
+  and phone = ?; -- Old value at load time.
 ```
 
-Nhờ điều kiện trên cột dirty, database chỉ chấp nhận update nếu giá trị phone chưa thay đổi so với snapshot theo semantics của mapping.
+By constraining on the dirty column, the database only accepts the update if `phone` has not changed relative to the snapshot per mapping semantics.
 
-Hibernate có extension `@OptimisticLocking` với các kiểu như `DIRTY` và `ALL`. Với một số mapping dùng `DIRTY`, tài liệu Hibernate yêu cầu hoặc khuyến nghị kết hợp `@DynamicUpdate`; nếu reattach detached entity bằng native API cụ thể có thể cần `@SelectBeforeUpdate` để xác định dirty state.
+Hibernate provides `@OptimisticLocking` with types such as `DIRTY` and `ALL`. For mappings using `DIRTY`, Hibernate documentation requires or recommends pairing with `@DynamicUpdate`; if reattaching detached entities via specific native APIs, `@SelectBeforeUpdate` may be needed to determine dirty state.
 
-**Đây là tính năng nâng cao, phụ thuộc version và mapping**, không nên sao chép một annotation mà bỏ qua điều kiện:
+**This is an advanced feature depending on version and mapping**; do not copy an annotation while ignoring prerequisites:
 
-- Entity có hay không `@Version`.
-- Snapshot state có đầy đủ không?
-- Null-safe comparison được tạo thế nào?
-- Loại property và custom type có thể được dùng trong optimistic predicate không?
-- HQL bulk update/native SQL có tuân thủ quy tắc này không?
-- Database isolation và concurrency requirements là gì?
+- Does the entity have `@Version` or not?
+- Is snapshot state complete?
+- How are null-safe comparisons generated?
+- Can the property types and custom types be used in the optimistic predicate?
+- Do HQL bulk updates/native SQL follow this rule?
+- What are the database isolation and concurrency requirements?
 
-Nếu use case không cần tối ưu xung đột ở mức thuộc tính, `@Version` thường là mô hình dễ hiểu và dễ kiểm chứng hơn.
+If the use case does not require attribute-level conflict granularity, `@Version` is usually easier to understand and verify.
 
-## 21. Detached entity, `merge()` và giới hạn dirty tracking
+## 21. Detached entities, `merge()`, and dirty tracking limits
 
-`@DynamicUpdate` hoạt động rõ ràng nhất khi entity **đang managed trong một persistence context có snapshot/state theo dõi**.
+`@DynamicUpdate` works most clearly when the entity **is managed inside a persistence context holding a snapshot/tracking state**.
 
-Ví dụ chuẩn:
+Standard example:
 
 ```java
 try (Session session = sessionFactory.openSession()) {
@@ -1095,9 +1095,9 @@ try (Session session = sessionFactory.openSession()) {
 }
 ```
 
-Hibernate biết snapshot trước thay đổi và có thể xác định `phone` dirty.
+Hibernate knows the pre-edit snapshot and can identify `phone` as dirty.
 
-### Detached entity không có cùng ngữ cảnh dirty tracking
+### Detached entities lack the same dirty-tracking context
 
 ```java
 Customer detached;
@@ -1109,9 +1109,9 @@ try (Session first = sessionFactory.openSession()) {
 detached.setPhone("0911");
 ```
 
-Object đã detached không được Session cũ tự flush nữa.
+The detached object is no longer automatically flushed by the old Session.
 
-Trong Session khác:
+In another Session:
 
 ```java
 try (Session second = sessionFactory.openSession()) {
@@ -1127,11 +1127,11 @@ try (Session second = sessionFactory.openSession()) {
 }
 ```
 
-`merge` sao chép state vào một managed instance và trả về instance đó; input detached không tự trở thành managed. Hibernate có thể xác định dirty state của managed copy từ việc tải/so sánh state, nhưng **không nên suy luận rằng DynamicUpdate chỉ ghi đúng những setter đã được gọi khi object detached**. Merge có thể copy nhiều thuộc tính, bao gồm những giá trị cũ, nếu graph không được quản lý chặt.
+`merge` copies state into a managed instance and returns that instance; the detached input does not itself become managed. Hibernate can determine dirty state of the managed copy by loading/comparing state, yet **do not infer that DynamicUpdate only writes the exact setters called while detached**. Merge can copy many attributes, including old or null values, if the graph is not tightly controlled.
 
-### Rủi ro với DTO → entity mới → merge
+### Risk with DTO → new entity → merge
 
-Ví dụ client chỉ gửi:
+Suppose a client sends only:
 
 ```json
 {
@@ -1140,7 +1140,7 @@ Ví dụ client chỉ gửi:
 }
 ```
 
-Nếu code tạo một entity mới có `id=42`, `phone="0911"`, các trường khác null rồi `merge`:
+If code creates a new entity with `id=42`, `phone="0911"`, and remaining fields null, then calls `merge`:
 
 ```java
 Customer partial = new Customer();
@@ -1149,44 +1149,44 @@ partial.setPhone("0911");
 session.merge(partial);
 ```
 
-thì null của các property còn lại có thể bị hiểu là state cần sao chép. `@DynamicUpdate` không tự phân biệt “field chưa được gửi trong request” với “field muốn đặt thành null”.
+the nulls in the remaining properties can be interpreted as state to copy. `@DynamicUpdate` does not distinguish "field omitted from request" from "field intended to be set to null".
 
-**Đối với PATCH API**, nên tải managed entity trong transaction rồi áp dụng đúng các field được phép sửa. Đừng dùng dynamic update như một cơ chế vá thiếu field ở tầng HTTP/DTO.
+**For PATCH APIs**, load the managed entity in the transaction and apply only the allowed modified fields. Do not use dynamic update as a workaround for partial fields at the HTTP/DTO layer.
 
-## 22. `@DynamicUpdate` và `@SelectBeforeUpdate`: khi nào cần?
+## 22. `@DynamicUpdate` and `@SelectBeforeUpdate`: when is it needed?
 
-`@SelectBeforeUpdate` là extension Hibernate yêu cầu ORM SELECT snapshot trước khi UPDATE trong những đường xử lý nhất định. Trong các tài liệu/ví dụ Hibernate về reattachment detached entities bằng API `Session.update`, việc kết hợp `@DynamicUpdate` với `@SelectBeforeUpdate` từng được nhắc tới để Hibernate biết chính xác field nào dirty.
+`@SelectBeforeUpdate` is a Hibernate extension instructing the ORM to SELECT a snapshot before UPDATE on certain paths. In Hibernate docs/examples about reattaching detached entities via `Session.update`, pairing `@DynamicUpdate` with `@SelectBeforeUpdate` has been mentioned so Hibernate can know accurately which fields are dirty.
 
-Điểm chính cần hiểu:
+Key points to understand:
 
-- **Managed entity** thông thường đã có state từ persistence context để dirty check.
-- **Detached entity** đã rời context; Hibernate không tự có snapshot cũ của instance đó trong Session mới.
-- Một API reattachment có thể cần SELECT hoặc chiến lược khác để xác định dirty state nếu muốn UPDATE theo subset.
-- `merge`, native `update` và các API lifecycle không có semantics y hệt nhau.
-- Một số API native cũ thay đổi availability hoặc bị deprecate ở các Hibernate versions mới.
+- **Managed entities** normally already have persistence-context state for dirty checking.
+- **Detached entities** have left the context; Hibernate lacks that instance's old snapshot in a new Session.
+- A reattachment API may need a SELECT or another strategy to identify dirty state if updating a subset of columns.
+- `merge`, native `update`, and lifecycle APIs do not have identical semantics.
+- Some legacy native APIs change availability or become deprecated in newer Hibernate versions.
 
-Do đó, với Hibernate hiện tại, cần đọc đúng tài liệu phiên bản nếu định sử dụng `@SelectBeforeUpdate` và reattach detached instance. Không nên suy luận:
+Therefore, with current Hibernate, read the exact version documentation before using `@SelectBeforeUpdate` and reattaching detached instances. Do not infer:
 
 ```text
 @DynamicUpdate
-    => mọi detached update luôn biết field nào đã đổi
+    => every detached update always knows which fields changed
 ```
 
-Nhiều ứng dụng có thể tránh bài toán này bằng cách **load managed entity rồi chỉnh sửa trong transaction**, đồng thời sử dụng DTO cho dữ liệu từ bên ngoài.
+Many applications avoid this entire problem by **loading the managed entity and modifying it inside the transaction**, while using DTOs for external data.
 
-## 23. UPDATE tĩnh không có nghĩa Hibernate bỏ qua dirty checking
+## 23. Static UPDATE does not mean Hibernate skips dirty checking
 
-Một nhầm lẫn phổ biến:
+A common misconception:
 
-> “Không dùng `@DynamicUpdate` thì Hibernate sẽ UPDATE mọi entity vào mỗi lần commit.”
+> "Without `@DynamicUpdate`, Hibernate UPDATEs every entity on every commit."
 
-Sai.
+False.
 
-Dù không có `@DynamicUpdate`, Hibernate vẫn thường dirty-check entity managed. Nếu không có dirty changes, nó không cần phát UPDATE chỉ để “ghi lại” các giá trị cũ.
+Even without `@DynamicUpdate`, Hibernate still dirty-checks managed entities. If there are no dirty changes, it does not need to issue an UPDATE just to "rewrite" old values.
 
-Điểm khác biệt là **khi Hibernate đã quyết định phải UPDATE**, mặc định nó thường sử dụng static SQL có nhiều cột updateable.
+The difference is that **once Hibernate decides an UPDATE is required**, by default it usually uses static SQL covering updatable columns.
 
-Ví dụ:
+Example:
 
 ```java
 Customer a = session.find(Customer.class, 42L);
@@ -1196,19 +1196,19 @@ a.setPhone("0911");
 session.flush();
 ```
 
-Nếu chỉ a dirty:
+If only `a` is dirty:
 
-- Hibernate phát UPDATE cho a (nếu flush thành công và mapping yêu cầu).
-- Không nhất thiết phát UPDATE cho b.
-- SQL của a có thể chứa nhiều cột SET nếu entity không có dynamic update.
+- Hibernate emits an UPDATE for `a` (if flush succeeds and mapping requires it).
+- Does not emit an UPDATE for `b`.
+- `a`'s SQL may contain multiple SET columns if the entity lacks dynamic update.
 
-Tương tự, `@DynamicInsert` không làm Hibernate tạo INSERT cho entity không được persist/cascade persist.
+Likewise, `@DynamicInsert` does not make Hibernate create an INSERT for an entity that was never persisted/cascade-persisted.
 
-## 24. `@DynamicInsert` và DB default trong nghiệp vụ thực
+## 24. `@DynamicInsert` and DB defaults in real business logic
 
-Có ba cách phổ biến để quản lý default một field.
+There are three common ways to manage a field's default.
 
-### Cách A — Default trong Java domain
+### Option A — Default in Java domain
 
 ```java
 @Entity
@@ -1222,81 +1222,81 @@ class Ticket {
 }
 ```
 
-Lợi ích:
+Benefits:
 
-- Object Java biết priority ngay khi tạo.
-- Không cần refresh chỉ để đọc default.
-- Entity validation và domain behavior nhìn cùng giá trị.
-- SQL INSERT có thể ổn định, dễ batch.
+- The Java object knows `priority` immediately upon creation.
+- No refresh needed just to read the default.
+- Entity validation and domain behavior observe the same value.
+- SQL INSERT stays stable and easy to batch.
 
-Giới hạn:
+Limitations:
 
-- Những đường ghi trực tiếp bằng JDBC/ETL không tự dùng default Java.
-- Phải bảo vệ default ở DB nếu đây là invariant quan trọng.
+- Direct JDBC/ETL write paths do not automatically use Java defaults.
+- Must still protect defaults at the DB if it is a critical invariant.
 
-### Cách B — Default trong database
+### Option B — Default in the database
 
 ```sql
 priority varchar(20) default 'NORMAL'
 ```
 
-Lợi ích:
+Benefits:
 
-- Nhiều clients cùng hưởng default khi bỏ cột INSERT.
-- Database là nguồn quyết định giá trị mặc định.
+- Multiple clients share the default when omitting the column on INSERT.
+- The database is the single source deciding the default value.
 
-Giới hạn:
+Limitations:
 
-- Hibernate có thể gửi NULL tường minh nếu không dùng cấu hình omission.
-- Object Java có thể giữ null cho tới khi được reload hoặc generated state được đồng bộ.
-- SQL shape thay đổi nếu có object điền priority, object khác bỏ trống.
+- Hibernate may send explicit NULL without column-omission configuration.
+- Java objects may hold null until reloaded or generated state is synchronized.
+- SQL shape varies if some objects populate `priority` and others leave it blank.
 
-### Cách C — Default ở cả Java và database
+### Option C — Default in both Java and the database
 
 ```java
 private String priority = "NORMAL";
 ```
 
-và:
+and:
 
 ```sql
 priority varchar(20) not null default 'NORMAL'
 ```
 
-Lợi ích:
+Benefits:
 
-- Java object nhất quán ngay khi tạo.
-- DB có fallback cho clients không ghi cột.
+- Java objects are consistent immediately on creation.
+- DB provides a fallback for clients omitting the column.
 
-Giới hạn:
+Limitations:
 
-- **Hai nơi định nghĩa phải đồng bộ**. Khi đổi default từ NORMAL sang HIGH, migration và Java code phải đổi có kiểm soát.
-- Không dùng `@DynamicInsert` chỉ vì tồn tại DB default nếu thực tế mọi insert Java đều đã có giá trị và một SQL ổn định là tốt hơn.
+- **Both definitions must stay synchronized.** When changing default from NORMAL to HIGH, migrations and Java code must change in coordination.
+- Do not use `@DynamicInsert` solely because a DB default exists if every Java insert already populates the value and stable SQL is preferable.
 
-Không có lựa chọn mặc định luôn tốt nhất; phải nhìn vào ownership của rule và các đường ghi dữ liệu.
+No single choice is universally best; look at rule ownership and all write paths.
 
-## 25. DynamicInsert và việc dùng giá trị null có chủ ý
+## 25. DynamicInsert and intentional null values
 
-Một use case phức tạp hơn: ứng dụng phân biệt:
+A subtler use case: the application distinguishes:
 
-1. Field **không được cung cấp** → dùng DB default.
-2. Field được cung cấp **null có chủ ý** → lưu SQL NULL.
-3. Field được cung cấp giá trị → lưu giá trị đó.
+1. Field **not provided** → use DB default.
+2. Field **intentionally provided as null** → store SQL NULL.
+3. Field provided with a value → store that value.
 
-Một Java entity field đơn thuần kiểu `String` chỉ có hai trạng thái biểu diễn trực tiếp: `null` và non-null. `@DynamicInsert` thường xử lý `null` như “bỏ cột”, nên **không thể biểu đạt khác nhau giữa trạng thái 1 và 2 chỉ bằng field null**.
+A plain Java entity field of type `String` only directly represents two states: `null` and non-null. `@DynamicInsert` usually treats `null` as "omit column", so **it cannot distinguish state 1 from state 2 using a null field alone**.
 
-Nếu yêu cầu nghiệp vụ thật sự cần ba trạng thái, cần thiết kế ở tầng API/domain:
+If business requirements genuinely need three states, design at the API/domain layer:
 
-- DTO có presence marker (field có được gửi hay không).
-- Command object với cờ “specified”.
-- SQL INSERT riêng hoặc quy tắc lưu rõ cho từng tình huống.
-- Domain model phân biệt “chưa chỉ định” với “chỉ định null” khi có ý nghĩa.
+- DTOs with presence markers (whether the field was sent).
+- Command objects with "specified" flags.
+- Separate SQL INSERTs or explicit save rules per case.
+- Domain models distinguishing "unspecified" from "explicitly null" where meaningful.
 
-`@DynamicInsert` là công cụ hình thành SQL theo state, **không phải cơ chế PATCH semantics tổng quát**.
+`@DynamicInsert` is a state-based SQL shaping tool, **not a general PATCH-semantics mechanism**.
 
-## 26. DynamicUpdate với embeddable và association
+## 26. DynamicUpdate with embeddables and associations
 
-Một entity có thể chứa các thuộc tính phức tạp:
+An entity can hold complex attributes:
 
 ```java
 @Embeddable
@@ -1322,25 +1322,25 @@ class Customer {
 }
 ```
 
-Khi đổi `address.city`, Hibernate cần xác định component/attribute dirty theo mapping và có thể tạo UPDATE cho những cột tương ứng. Với embeddable, một thay đổi trong component có thể ảnh hưởng việc Hibernate xem các subproperties cùng nhóm cần ghi thế nào tùy enhancement và mapping.
+When changing `address.city`, Hibernate identifies dirty component/attribute state per mapping and can generate an UPDATE for the corresponding columns. With embeddables, modifying a component can affect how Hibernate determines which subproperties in the group need writing depending on enhancement and mapping.
 
-Khi đổi `region`, FK column `region_id` là persistent state cần đồng bộ. Tuy nhiên, thay đổi **thuộc tính của Region entity** không đồng nghĩa Customer entity dirty:
+When changing `region`, the FK column `region_id` is persistent state needing synchronization. However, changing an **attribute of the `Region` entity** does not make the `Customer` entity dirty:
 
 ```java
 customer.getRegion().setName("Miền Nam");
 ```
 
-Ở đây entity `Region` có thể dirty, nhưng `Customer.region_id` không đổi. Hibernate cập nhật entity nào phụ thuộc dirty checking của **entity sở hữu thuộc tính thực sự bị sửa**, không phải do gọi method qua object graph.
+Here the `Region` entity can be dirty, while `Customer.region_id` has not changed. Which entity Hibernate updates depends on dirty checking of the **entity owning the actually modified attribute**, not merely traversing an object graph to invoke a method.
 
-### Với entity trải nhiều bảng
+### Multi-table entities
 
-`@SecondaryTable`, inheritance `JOINED` và mapping nhiều bảng có thể tạo hơn một SQL statement cho cùng một entity. `@DynamicUpdate` có thể làm tập cột cập nhật thay đổi trên từng bảng liên quan. Do đó không nhất thiết có **một** SQL UPDATE cho toàn entity, dù người dùng sửa một property.
+`@SecondaryTable`, `JOINED` inheritance, and multi-table mappings can produce more than one SQL statement for the same entity. `@DynamicUpdate` can vary the updated column set per involved table. Thus there is not necessarily **one** SQL UPDATE for the whole entity even when editing a single property.
 
-Khi đánh giá reuse/batching, nhóm câu lệnh theo **bảng, SQL shape và action type** thay vì chỉ đếm “mỗi entity một UPDATE”.
+When evaluating reuse/batching, group statements by **table, SQL shape, and action type** rather than counting "one UPDATE per entity".
 
-## 27. Custom types, converters và dirty properties
+## 27. Custom types, converters, and dirty properties
 
-Ví dụ entity lưu JSON:
+Example entity storing JSON:
 
 ```java
 @Entity
@@ -1355,7 +1355,7 @@ class UserSettings {
 }
 ```
 
-Nếu code sửa `preferences.put("theme", "dark")`, Hibernate phải nhận diện sự thay đổi trên mutable map theo mapping và mutability plan. Với JSON value được lưu trong **một cột SQL**, ngay cả khi chỉ một key bên trong JSON thay đổi, SQL thường vẫn cập nhật **toàn bộ cột JSON**:
+If code runs `preferences.put("theme", "dark")`, Hibernate must detect the change on the mutable map according to the mapping and mutability plan. With a JSON value stored in a **single SQL column**, even when only one key inside the JSON changes, SQL usually still updates the **entire JSON column**:
 
 ```sql
 update user_settings
@@ -1363,15 +1363,15 @@ set preferences = ?
 where id = ?;
 ```
 
-`@DynamicUpdate` không tự tạo JSON patch expression cho từng key. Nó chọn **cột persistent dirty**, không tự biết nên sử dụng `jsonb_set`, `JSON_SET` hoặc một operator riêng DBMS để cập nhật một phần document.
+`@DynamicUpdate` does not automatically generate a per-key JSON patch expression. It selects **dirty persistent columns**, without knowing how to invoke `jsonb_set`, `JSON_SET`, or a DBMS-specific partial-document operator.
 
-Nếu custom type khai báo equality/mutability không chính xác, Hibernate có thể bỏ sót thay đổi hoặc liên tục đánh dấu dirty. Cần kiểm thử round-trip, dirty tracking và SQL thực trước khi tối ưu annotation.
+If a custom type declares equality/mutability inaccurately, Hibernate can miss updates or constantly mark it dirty. Test round-trips, dirty tracking, and real SQL before tuning annotations.
 
-`AttributeConverter` của JPA cũng không tự thay đổi sự thật này. Converter xử lý representation giữa Java và JDBC column; cách Hibernate nhận diện dirty state vẫn phụ thuộc value semantics và type system.
+JPA's `AttributeConverter` does not alter this fact either. Converters handle representation between Java and the JDBC column; how Hibernate detects dirty state still depends on value semantics and the type system.
 
-## 28. DynamicUpdate có thể giảm chi phí bind cột lớn nhưng không bảo đảm IO giảm tương ứng
+## 28. DynamicUpdate can reduce binding cost for large columns, without guaranteeing proportional IO savings
 
-Một entity có trường lớn:
+An entity with large fields:
 
 ```java
 @Lob
@@ -1383,25 +1383,25 @@ private String description;
 private String termsDocument;
 ```
 
-Nếu UPDATE tĩnh luôn bind lại các trường lớn dù chỉ sửa `status`, chi phí chuyển dữ liệu qua JDBC có thể tăng. `@DynamicUpdate` có thể giúp SQL chỉ SET `status`, tránh gửi lại payload lớn qua network khi ORM không cần ghi các cột ấy.
+If static UPDATEs always re-bind large fields even when only `status` changed, JDBC data transfer overhead can rise. `@DynamicUpdate` can let SQL SET only `status`, avoiding resending large payloads over the network when the ORM does not need to write those columns.
 
-Tuy nhiên:
+However:
 
-- DB có thể vẫn tạo row version mới theo MVCC.
-- Các trigger/audit có thể chạy.
-- Nếu payload là LOB được lưu ngoài hàng, hành vi viết lại phụ thuộc engine và statement.
-- Prepared statement/batching reuse có thể giảm nếu field dirty đa dạng.
-- Một số driver xử lý LOB binding đặc biệt.
+- The DB may still create a new row version under MVCC.
+- Triggers/audits may still run.
+- If payloads are out-of-row LOBs, rewrite behavior depends on the engine and statement.
+- Prepared statement/batching reuse may drop if dirty fields vary widely.
+- Some drivers handle LOB binding specially.
 
-Vì vậy, nếu entity có nhiều cột LOB/JSON lớn và thường chỉ sửa trạng thái nhỏ, `@DynamicUpdate` có thể là ứng viên tốt **sau khi đo workload thật**.
+Therefore, if an entity has multiple large LOB/JSON columns and normally updates only small status fields, `@DynamicUpdate` can be a good candidate **after measuring the real workload**.
 
-Một lựa chọn thiết kế khác là tách phần dữ liệu lớn thành entity/bảng phụ với lifecycle khác để tránh lặp tải/ghi không cần thiết. Đó là quyết định data model có thể mang lợi ích rõ hơn việc thêm annotation.
+Another design alternative is splitting large data into a secondary entity/table with a separate lifecycle to avoid repeatedly loading/writing it unnecessarily. That data-model decision can deliver clearer gains than adding an annotation.
 
-## 29. Phân biệt dynamic entity SQL với HQL bulk UPDATE
+## 29. Distinguishing dynamic entity SQL from HQL bulk UPDATE
 
-`@DynamicUpdate` tác động đến **entity state synchronization** khi Hibernate flush managed entities. Nó không được hiểu là một bộ lọc tự động viết lại mọi SQL UPDATE của ứng dụng.
+`@DynamicUpdate` affects **entity state synchronization** when Hibernate flushes managed entities. It should not be mistaken for a filter that automatically rewrites all SQL UPDATEs in the application.
 
-Ví dụ bulk HQL:
+Bulk HQL example:
 
 ```java
 int count = session.createMutationQuery("""
@@ -1414,9 +1414,9 @@ int count = session.createMutationQuery("""
     .executeUpdate();
 ```
 
-HQL bulk mutation đã nêu rõ field SET là `status`. Hibernate dịch query đó theo ngữ nghĩa bulk DML, không cần nhìn vào dirty property set của từng managed Customer.
+Bulk HQL mutations explicitly specify the SET field as `status`. Hibernate translates that query under bulk DML semantics without inspecting any managed Customer's dirty property set.
 
-Tương tự:
+Likewise:
 
 ```sql
 update customers
@@ -1424,29 +1424,29 @@ set status = 'ACTIVE'
 where id in (1, 2, 3);
 ```
 
-chạy qua JDBC/native SQL không được Hibernate `@DynamicUpdate` biến đổi.
+executed via JDBC/native SQL is not transformed by Hibernate's `@DynamicUpdate`.
 
-### Bulk DML có những khác biệt khác
+### Other differences of bulk DML
 
-- Không tự duyệt từng entity như setter + dirty checking.
-- Có thể làm managed objects đang tồn tại trong persistence context bị stale.
-- Cần hiểu optimistic locking/version behavior riêng của bulk mutation.
-- Entity listeners/callbacks không nhất thiết chạy như từng entity UPDATE.
-- Transaction và cache invalidation phải được thiết kế phù hợp.
+- Does not traverse individual entities like setters + dirty checking.
+- Can leave managed objects already in the persistence context stale.
+- Has separate optimistic locking/version behavior specific to bulk mutations.
+- Entity listeners/callbacks do not necessarily run like per-entity UPDATEs.
+- Transactions and cache invalidation must be designed appropriately.
 
-Nếu ứng dụng đã dùng bulk HQL để cập nhật một cột cho hàng nghìn rows, thêm `@DynamicUpdate` vào entity **không phải nguyên nhân chính khiến bulk SQL hẹp hơn**.
+If the application already uses bulk HQL to update one column across thousands of rows, adding `@DynamicUpdate` to the entity **is not what makes bulk SQL narrower**.
 
-## 30. Tác động của `@DynamicInsert` tới identifier generation
+## 30. Impact of `@DynamicInsert` on identifier generation
 
-Cách tạo identifier quyết định nhiều thứ trong INSERT:
+The identifier generation strategy governs many aspects of INSERT:
 
-- Với `@GeneratedValue(strategy = IDENTITY)`, DB thường sinh khóa khi INSERT; Hibernate có thể cần nhận generated key ngay, ảnh hưởng khả năng JDBC insert batching.
-- Với `SEQUENCE`, Hibernate có thể lấy ID trước và đưa nó vào INSERT, tùy generator/optimizer.
-- Với application-assigned ID, ứng dụng cung cấp giá trị ID trước khi persist.
+- With `@GeneratedValue(strategy = IDENTITY)`, the DB normally assigns the key at INSERT; Hibernate may need the generated key immediately, affecting JDBC insert batching.
+- With `SEQUENCE`, Hibernate can fetch IDs beforehand and include them in INSERT, depending on generator/optimizer.
+- With application-assigned IDs, the application provides the ID before persisting.
 
-`@DynamicInsert` **không thay đổi cơ chế sinh identifier**. Nó có thể thay đổi danh sách các cột insertable khác, còn cột ID được xử lý theo identifier strategy.
+`@DynamicInsert` **does not alter the identifier generation mechanism**. It can change the list of other insertable columns, while the ID column follows the identifier strategy.
 
-Ví dụ:
+Example:
 
 ```java
 @Id
@@ -1454,60 +1454,60 @@ Ví dụ:
 private Long id;
 ```
 
-SQL có thể cần phương thức lấy generated ID phù hợp dialect. Bỏ các cột null nhờ `@DynamicInsert` không làm hạn chế do IDENTITY đối với batching biến mất.
+SQL may need a dialect-appropriate method to retrieve the generated ID. Omitting null columns via `@DynamicInsert` does not remove `IDENTITY`'s batching restrictions.
 
-Khi đo dynamic insert và batching, phải giữ identifier strategy giống nhau giữa các lần benchmark, nếu không rất dễ quy sai kết quả cho annotation.
+When benchmarking dynamic insert and batching, keep the identifier strategy identical across runs, otherwise results are easily misattributed to the annotation.
 
-## 31. Annotation này có tác động tới DELETE không?
+## 31. Do these annotations affect DELETE?
 
-Không trực tiếp.
+Not directly.
 
-- `@DynamicInsert` ảnh hưởng INSERT.
-- `@DynamicUpdate` ảnh hưởng UPDATE của entity state synchronization.
-- `DELETE` được tạo theo lifecycle remove và mapping riêng.
+- `@DynamicInsert` affects INSERT.
+- `@DynamicUpdate` affects UPDATE during entity state synchronization.
+- `DELETE` is generated per removal lifecycle and separate mappings.
 
-Nếu nghiệp vụ dùng soft delete thông qua cột `deleted`, một số phiên bản Hibernate hỗ trợ `@SoftDelete` hoặc custom SQL delete mapping. Những cơ chế này có semantics riêng; không suy luận rằng `@DynamicUpdate` tự chuyển DELETE thành UPDATE, hoặc tự làm soft-delete SQL chỉ có một cột.
+If business logic uses soft deletes via a `deleted` column, some Hibernate versions support `@SoftDelete` or custom SQL delete mappings. Those mechanisms have their own semantics; do not infer that `@DynamicUpdate` automatically converts DELETE into UPDATE or makes soft-delete SQL touch only one column.
 
-Nếu soft delete được triển khai bằng **sửa field**:
+If soft delete is implemented by **editing a field**:
 
 ```java
 customer.setDeleted(true);
 ```
 
-thì đó là managed entity UPDATE thông thường, và `@DynamicUpdate` có thể ảnh hưởng hình dạng SET. Nếu soft delete dùng custom DELETE SQL/ORM extension, cần xem contract riêng.
+that is a regular managed entity UPDATE, so `@DynamicUpdate` can influence the SET shape. If soft delete uses custom DELETE SQL/ORM extensions, check their specific contracts.
 
-## 32. Hibernate SQL logging để xem danh sách cột thực tế
+## 32. Hibernate SQL logging to inspect the actual column list
 
-Muốn biết annotation có ảnh hưởng gì trên ứng dụng, hãy quan sát SQL thật.
+To see what impact the annotations have in your application, observe actual SQL.
 
-Với Hibernate ORM 6+ trong ứng dụng Spring Boot, có thể bật:
+With Hibernate ORM 6+ in Spring Boot, you can enable:
 
 ```properties
 logging.level.org.hibernate.SQL=DEBUG
 logging.level.org.hibernate.orm.jdbc.bind=TRACE
 ```
 
-Logger bind có thể khác trên Hibernate version cũ. Không bật TRACE bừa bãi ở production vì bind parameters có thể chứa email, token, tài liệu hoặc PII.
+The bind logger may differ on older Hibernate versions. Do not enable TRACE indiscriminately in production because bind parameters can contain emails, tokens, documents, or PII.
 
-Một số thông tin cần ghi nhận:
+Key observations to capture:
 
-- Có bao nhiêu câu INSERT/UPDATE?
-- Mỗi câu chứa những cột nào?
-- Có SQL UPDATE khi object không dirty không?
-- Giá trị null được bind hay cột bị omitted?
-- SQL text có bao nhiêu mẫu khác nhau?
-- Có version predicate và version increment đúng không?
-- Batch execution có thực sự xảy ra không?
+- How many INSERT/UPDATE statements ran?
+- Which columns does each statement contain?
+- Is there a SQL UPDATE when the object is not dirty?
+- Are null values bound or are columns omitted?
+- How many distinct SQL text templates appear?
+- Are version predicates and increments right?
+- Does batch execution actually occur?
 
-### SQL count không đủ
+### SQL count is not enough
 
-Nếu hai phương án đều phát 100 câu UPDATE, điều đó chưa chứng minh cùng chi phí. Một phương án có thể gom được 2 JDBC batches, phương án khác phải xử lý 20 nhóm SQL khác nhau. Ngược lại, phương án dynamic có thể truyền ít LOB data hơn nhiều.
+If two approaches both emit 100 UPDATE statements, that does not prove equal cost. One approach might pack them into 2 JDBC batches, while the other must process 20 distinct SQL groups. Conversely, the dynamic approach might transfer far less LOB data.
 
-Cần đọc cả **shape, batching, bind payload, latency và database metrics**.
+Examine **shape, batching, bind payload, latency, and database metrics** together.
 
-## 33. Capture SQL với `StatementInspector`
+## 33. Capturing SQL with `StatementInspector`
 
-Hibernate có interface `StatementInspector` để quan sát SQL text trước khi gửi tới JDBC:
+Hibernate provides the `StatementInspector` interface to observe SQL text before it is sent to JDBC:
 
 ```java
 import org.hibernate.resource.jdbc.spi.StatementInspector;
@@ -1521,7 +1521,7 @@ public final class SqlCapture implements StatementInspector {
     @Override
     public String inspect(String sql) {
         sqls.add(sql);
-        return null; // Không sửa SQL.
+        return null; // Do not alter SQL.
     }
 
     public List<String> statements() {
@@ -1530,7 +1530,7 @@ public final class SqlCapture implements StatementInspector {
 }
 ```
 
-Trong một test sử dụng một Session tuần tự:
+In a test using a sequential Session:
 
 ```java
 SqlCapture capture = new SqlCapture();
@@ -1554,19 +1554,19 @@ for (String sql : capture.statements()) {
 }
 ```
 
-`StatementInspector` cho SQL text, **không tự cung cấp bind values, JDBC batch execution count hay server execution plan**. Nếu inspector được đăng ký cấp SessionFactory và gọi đồng thời từ nhiều threads, ví dụ `ArrayList` trên không thread-safe; nên thiết kế collector theo test/session hoặc concurrent collection phù hợp.
+`StatementInspector` provides SQL text, **not bind values, JDBC batch execution counts, or server execution plans**. If an inspector is registered at `SessionFactory` scope and invoked concurrently from multiple threads, the `ArrayList` above is not thread-safe; design a per-test/session collector or use a suitable concurrent collection.
 
-### Đếm hình dạng SQL
+### Counting SQL shapes
 
-Trong một bài đo thực tế, có thể normalize các SQL UPDATE cùng bảng thành nhóm theo text; SQL do Hibernate tạo thường có placeholders nên hai câu với bind values khác nhau có cơ hội cùng string.
+In a measurement run, you can normalize SQL UPDATEs on the same table into groups by text; Hibernate-generated SQL normally uses placeholders so two statements with different bind values have a chance to share the same string.
 
-Tuy nhiên, SQL text có thể khác do whitespace, aliases, comments, clause ordering hoặc dialect. Khi làm test ổn định, nên chuẩn hóa chi tiết không quan trọng và tập trung vào **tập cột SET** hoặc một fingerprint hợp lý, thay vì so sánh byte-for-byte mọi câu SQL từ một Hibernate version cố định.
+However, SQL text can vary by whitespace, aliases, comments, clause ordering, or dialect. For stable tests, normalize unimportant formatting details and inspect the **SET column set** or a sensible fingerprint rather than comparing byte-for-byte against one fixed Hibernate version.
 
-## 34. Kiểm thử DynamicInsert: default thật được dùng?
+## 34. Testing DynamicInsert: are real defaults actually used?
 
-Một integration test tốt cần chạy database thật hoặc môi trường đủ tương thích, áp dụng migrations và mở persistence context mới khi kiểm tra DB value.
+A solid integration test should run against a real database or sufficiently compatible environment, apply migrations, and open a new persistence context when verifying DB values.
 
-Ví dụ khung JUnit:
+JUnit skeleton example:
 
 ```java
 @Test
@@ -1594,41 +1594,41 @@ void dynamicInsertShouldAllowDatabaseDefault() {
 }
 ```
 
-Khung test giả định entity có getter tương ứng, database migration đúng và mỗi test có dữ liệu cô lập. Nếu dùng assigned ID, phải tránh trùng với dữ liệu khác.
+This test skeleton assumes the entity has matching getters, database migrations are correct, and each test uses isolated data. With assigned IDs, avoid colliding with other test data.
 
-**Tại sao mở Session mới?** Nếu đọc ngay entity vừa persist trong cùng Session, có thể chỉ nhận field Java còn null, không biết database đã áp dụng default gì. Test round-trip thật giúp phân biệt DB state với managed state chưa refresh.
+**Why open a new Session?** Reading the newly persisted entity immediately in the same Session might just return the still-null Java field without revealing what default the database applied. A real round-trip test separates DB state from unrefreshed managed state.
 
-### Test tình huống explicit value
+### Testing explicit values
 
 ```java
 ticket.setPriority("HIGH");
 session.persist(ticket);
 ```
 
-Kỳ vọng SQL INSERT bao gồm cột `priority` và DB lưu HIGH.
+Expected: SQL INSERT includes the `priority` column and the DB stores HIGH.
 
-### Test explicit NULL nếu nghiệp vụ cần
+### Testing explicit NULL if business logic requires it
 
-Nếu người dùng **cố tình muốn lưu SQL NULL** trong khi cột có DEFAULT, `@DynamicInsert` với Java null có thể không đáp ứng đúng yêu cầu vì sẽ omit column. Khi đó phải thiết kế API/SQL contract khác; không coi test này thất bại của Hibernate.
+If a user **intentionally wants to store SQL NULL** while the column has a DEFAULT, `@DynamicInsert` with Java null may fail that requirement because it omits the column. In that case design a different API/SQL contract; do not treat this as a Hibernate failure.
 
-### Test constraint
+### Testing constraints
 
-Nếu DB column `priority` là NOT NULL, kiểm tra khi không cung cấp giá trị Hibernate có thực sự gửi SQL cho phép default không, và liệu ORM nullability validation có can thiệp trước. Không chỉ dựa vào DDL đã đọc mà phải chạy đúng đường entity persist.
+If DB column `priority` is NOT NULL, test whether leaving the value unset actually causes Hibernate to send SQL allowing the default, and whether ORM nullability validation intervenes beforehand. Do not just read DDL; execute the real entity persist path.
 
-## 35. Kiểm thử DynamicUpdate: cột nào xuất hiện trong SET?
+## 35. Testing DynamicUpdate: which columns appear in SET?
 
-Một test có thể:
+A test can:
 
-1. Setup Customer#42 với các cột có giá trị ổn định.
-2. Mở Session mới, load entity managed.
-3. Chỉ sửa `phone`.
+1. Set up Customer#42 with stable values across all columns.
+2. Open a new Session and load the managed entity.
+3. Modify only `phone`.
 4. Flush.
-5. Capture SQL UPDATE của bảng `customers`.
-6. Kiểm tra `phone` xuất hiện trong SET; `email`, `address` không bị SET ngoài ý muốn.
-7. Mở Session mới để xác nhận phone đã đổi và field khác giữ nguyên.
-8. Khi có `@Version`, xác minh version tăng và concurrent update đúng contract.
+5. Capture the SQL UPDATE on `customers`.
+6. Verify `phone` appears in SET, and `email` / `address` are not unintentionally set.
+7. Open a new Session to verify `phone` changed and other fields stayed intact.
+8. When `@Version` is present, verify version incremented and concurrent updates honor the contract.
 
-Pseudo-assert:
+Pseudo-assertion:
 
 ```java
 @Test
@@ -1649,122 +1649,122 @@ void dynamicUpdateShouldLimitSetColumns() {
         tx.commit();
     }
 
-    // Chọn statement UPDATE customers từ capture.
-    // Phân tích riêng phần SET, không chỉ tìm token
-    // "email" trong cả câu SQL (nó có thể có ở WHERE
-    // đối với một số optimistic-lock strategy).
+    // Select the UPDATE customers statement from capture.
+    // Parse the SET clause specifically, rather than searching for token
+    // "email" anywhere in the SQL (it can appear in WHERE
+    // under certain optimistic-lock strategies).
     //
-    // Assert phone thuộc SET.
-    // Assert email/address không thuộc SET.
+    // Assert phone is in SET.
+    // Assert email/address are not in SET.
 }
 ```
 
-**Không kiểm tra SQL bằng snapshot alias tuyệt đối** như `c1_0` hoặc thứ tự cột quá chặt nếu mục tiêu chỉ là xác minh dynamic SET. Hibernate upgrade có thể thay alias/format mà semantics vẫn đúng.
+**Do not assert SQL using brittle alias snapshots** like `c1_0` or strict column ordering if the goal is merely verifying dynamic SET. A Hibernate upgrade may alter aliases/formatting while semantics remain correct.
 
-Với entity có secondary table, nên xác định statement mục tiêu theo từng table.
+For entities with secondary tables, target statements per individual table.
 
-## 36. Đo statement reuse và batching bằng benchmark có kiểm soát
+## 36. Measuring statement reuse and batching with controlled benchmarks
 
-Một benchmark hữu ích phải phân biệt **dữ liệu input**, **SQL shape**, **transaction/flush behavior** và **database configuration**.
+A useful benchmark must separate **input data**, **SQL shapes**, **transaction/flush behavior**, and **database configuration**.
 
-### Thiết kế các kịch bản
+### Designing scenarios
 
-| Scenario | Annotation | Kiểu thay đổi | Điều muốn đo |
+| Scenario | Annotation | Edit pattern | What to measure |
 |---|---|---|---|
-| A | Không dynamic | Mọi entity chỉ đổi `phone` | Baseline SQL tĩnh |
-| B | `@DynamicUpdate` | Mọi entity chỉ đổi `phone` | Lợi ích SET hẹp khi một shape |
-| C | `@DynamicUpdate` | Các entity đổi nhiều subset fields | Chi phí nhiều shapes/batches |
-| D | Không dynamic insert | INSERT nhiều field null | Default DB không được dùng nếu gửi NULL |
-| E | `@DynamicInsert` | Cùng null pattern | Lợi ích omission mà shape ổn định |
-| F | `@DynamicInsert` | Nhiều null patterns | Chi phí nhiều INSERT shapes |
+| A | No dynamic | Every entity edits only `phone` | Static SQL baseline |
+| B | `@DynamicUpdate` | Every entity edits only `phone` | Benefit of narrow SET with single shape |
+| C | `@DynamicUpdate` | Entities edit varied field subsets | Cost of many shapes/batches |
+| D | No dynamic insert | INSERT with many null fields | DB defaults unused if NULL sent |
+| E | `@DynamicInsert` | Same null pattern | Benefit of omission with stable shape |
+| F | `@DynamicInsert` | Varied null patterns | Cost of many INSERT shapes |
 
-Giữ giống nhau:
+Keep constant:
 
-- Hibernate version và dialect.
-- JDBC driver, connection pool, statement cache configuration.
-- Database engine/version và schema/indexes.
+- Hibernate version and dialect.
+- JDBC driver, connection pool, statement cache settings.
+- Database engine/version and schema/indexes.
 - Identifier strategy.
-- Transaction size và flush mode.
+- Transaction size and flush mode.
 - JDBC batch size.
-- Số lượng rows, phân phối cột và kích thước payload.
-- Cache warming và cách reset test data.
-- Số client threads và độ đồng thời.
+- Row count, column distribution, and payload size.
+- Cache warming and test data reset procedure.
+- Client thread count and concurrency level.
 
-### Các metric cần thu
+### Metrics to collect
 
-- Tổng thời gian transaction/flush.
-- P50/P95/P99 nếu có workload phân phối thời gian.
-- Số JDBC statements và SQL shapes.
-- Số batch executions/round trips, nếu driver/tool hỗ trợ.
-- Số lần statement prepare/cache hit/miss.
-- Database parse/plan CPU nếu có metric.
-- Bytes truyền qua JDBC/network.
-- Database lock/wait và log write.
-- Correctness: row count, unique constraints, optimistic lock exceptions.
+- Total transaction/flush time.
+- P50/P95/P99 if measuring latency distribution.
+- Number of JDBC statements and SQL shapes.
+- Number of batch executions/round trips, if driver/tooling reports them.
+- Statement prepare count and cache hit/miss rates.
+- Database parse/plan CPU if observable.
+- Bytes transferred over JDBC/network.
+- Database locks/waits and WAL/log writes.
+- Correctness: row counts, unique constraints, optimistic lock exceptions.
 
-### Những sai lệch benchmark thường gặp
+### Common benchmark biases
 
-- Dùng H2 trong test nhưng production là PostgreSQL.
-- Warm cache ở phương án A nhưng cold cache ở B.
-- Thay đổi batch size đồng thời với annotation.
-- Dùng `IDENTITY` ở một test và `SEQUENCE` ở test khác.
-- Chạy test “dynamic” khi hầu hết entity thực tế có cùng dirty-set, rồi tổng quát hóa cho workload khác.
-- Chỉ đo Java execution time mà không đo DB load.
-- Không commit/rollback đúng, khiến kết quả không có ý nghĩa.
+- Using H2 in tests when production is PostgreSQL.
+- Warm cache in option A vs. cold cache in option B.
+- Changing batch size at the same time as the annotation.
+- Using `IDENTITY` in one test and `SEQUENCE` in another.
+- Running a "dynamic" test where nearly all entities actually share the exact same dirty-set, then generalizing to mixed workloads.
+- Measuring only Java execution time without measuring DB load.
+- Failing to commit/rollback properly, invalidating measurements.
 
-Kết luận hiệu năng nên là một phát biểu có điều kiện như: “Với workload 90% chỉ đổi status, DBMS X và Hibernate Y, DynamicUpdate giảm bind payload và cải thiện P95, trong khi batching gần như giữ nguyên”, thay vì “DynamicUpdate luôn nhanh hơn”.
+Performance conclusions should be conditional statements such as: "For a workload where 90% of updates modify only status, on DBMS X and Hibernate Y, DynamicUpdate reduces bind payload and improves P95, while batching remains roughly unchanged," rather than "DynamicUpdate is always faster".
 
-## 37. Khi nào nên chọn `@DynamicInsert`?
+## 37. When should `@DynamicInsert` be chosen?
 
-`@DynamicInsert` đáng cân nhắc nếu:
+`@DynamicInsert` is worth considering if:
 
-- Có những cột nullable ở Java nhưng **database default** là nguồn giá trị có chủ đích.
-- Có nhiều field tùy chọn, phần lớn khi insert bị bỏ trống.
-- Cột lớn không cần gửi SQL NULL tường minh.
-- Mapping generated/default và Java state refresh được thiết kế rõ.
-- Số null patterns trong workload không quá đa dạng hoặc overhead vẫn chấp nhận được.
-- Các đường ghi khác cũng tuân thủ schema default.
+- Columns are nullable in Java yet **database defaults** are the intentional source of values.
+- There are many optional fields, mostly left unset on insert.
+- Large columns should not have explicit SQL NULL sent unnecessarily.
+- Generated/default mapping and Java state refresh are clearly designed.
+- The number of null patterns in the workload is not overly fragmented, or overhead is acceptable.
+- Other write paths also adhere to schema defaults.
 
-Nên thận trọng nếu:
+Be cautious if:
 
-- Hầu hết field luôn có giá trị từ Java.
-- Cần một INSERT shape ổn định để batch hàng loạt.
-- API cần phân biệt explicit NULL với “không gửi”.
-- Field `NOT NULL` có validation/mapping không phù hợp khi Java value null.
-- DB default không tồn tại trong migration thực.
-- Object Java phải biết generated value ngay, nhưng mapping không hỗ trợ read-back.
+- Most fields always receive values from Java.
+- A stable INSERT shape is needed for high-volume batching.
+- APIs must distinguish explicit NULL from "not provided".
+- `NOT NULL` fields have validation/mapping incompatible with null Java values.
+- DB defaults do not actually exist in real migrations.
+- Java objects must immediately know generated values, yet the mapping lacks read-back support.
 
-**Nếu chỉ muốn một default không đổi trong domain**, việc đặt mặc định ngay ở constructor có thể đơn giản và dễ kiểm thử hơn dùng dynamic insert.
+**If you only want a constant domain default**, setting the default directly in the constructor can be simpler and easier to test than using dynamic insert.
 
-## 38. Khi nào nên chọn `@DynamicUpdate`?
+## 38. When should `@DynamicUpdate` be chosen?
 
-`@DynamicUpdate` có thể phù hợp khi:
+`@DynamicUpdate` can fit well when:
 
-- Entity rất rộng nhưng mỗi thao tác chỉ sửa một hoặc vài field.
-- Có cột text/LOB/JSON lớn, tránh bind lại nếu không đổi là lợi ích đáng kể.
-- DB có trigger/audit phụ thuộc vào những cột xuất hiện trong UPDATE.
-- Các field thay đổi tương đối theo nhóm ổn định, giúp không có quá nhiều SQL shapes.
-- Cần hạn chế ghi đè những cột khác không được sửa, nhưng vẫn có concurrency control đúng.
-- Benchmark trên DBMS thật cho thấy lợi ích vượt overhead.
+- An entity is very wide, yet each operation edits only one or a few fields.
+- Large text/LOB/JSON columns exist where avoiding rebinding unchanged columns gives substantial benefit.
+- The DB has triggers/audits sensitive to which columns appear in UPDATE.
+- Fields change in relatively stable groups, avoiding an explosion of SQL shapes.
+- Limiting overwrites of untouched columns is desirable, paired with proper concurrency control.
+- Benchmarks on the real DBMS show benefits outweighing overhead.
 
-Nên thận trọng nếu:
+Be cautious if:
 
-- Entity nhỏ và thường thay đổi gần như tất cả fields.
-- Có nhiều tổ hợp dirty-set ngẫu nhiên, dẫn tới nhiều SQL shapes.
-- JDBC batching/statement cache reuse là yếu tố quyết định throughput.
-- Hệ thống đã được tối ưu quanh static prepared statements.
-- Cần update high-frequency mà mỗi transaction thay nhiều field khác nhau.
-- Đang cố dùng annotation để chữa lỗi về detached merge, lost update hoặc transaction boundaries.
+- Entities are small and usually change almost all fields.
+- Many random dirty-set combinations occur, producing numerous SQL shapes.
+- JDBC batching/prepared statement cache reuse is critical for throughput.
+- The system is already tuned around static prepared statements.
+- High-frequency updates touch varied combinations of fields per transaction.
+- You are trying to use the annotation to fix detached merges, lost updates, or transaction boundary bugs.
 
-Không có quy tắc “entity hơn 10 cột thì luôn dùng DynamicUpdate”. Số cột chỉ là một yếu tố; **tần suất và mẫu thay đổi thực tế** mới quyết định lợi ích.
+There is no rule like "entities with over 10 columns should always use DynamicUpdate". Column count is only one factor; **actual change frequency and patterns** determine benefit.
 
-## 39. Phương án thiết kế khác trước khi bật dynamic SQL
+## 39. Design alternatives before enabling dynamic SQL
 
-Hai annotation hữu ích, nhưng không phải giải pháp duy nhất.
+Both annotations are useful, yet not the only options.
 
-### 39.1. Chia entity theo vòng đời cập nhật
+### 39.1. Split entities by update lifecycle
 
-Nếu một entity có 80 columns, trong đó 60 cột mô tả dữ liệu ít đổi còn 20 cột trạng thái cập nhật liên tục, có thể cân nhắc tách thành hai entity/bảng phù hợp:
+If an entity has 80 columns, where 60 hold rarely changing reference data and 20 hold frequently updated operational state, consider splitting into two appropriate entities/tables:
 
 ```text
 CustomerCore
@@ -1779,18 +1779,18 @@ CustomerRuntimeState
 - operational fields
 ```
 
-Khi đó UPDATE lên `CustomerRuntimeState` vốn đã hẹp và có shape ổn định. Nhưng phân tách bảng làm tăng JOIN, transaction và mapping complexity; không nên tách chỉ vì mục tiêu giảm SQL SET mà chưa xét domain.
+Then UPDATEs on `CustomerRuntimeState` are naturally narrow and keep a stable shape. However, splitting tables adds JOINs, transaction, and mapping complexity; do not split purely to shrink SQL SET clauses without considering the domain.
 
-### 39.2. Sử dụng `updatable = false` cho field bất biến
+### 39.2. Use `updatable = false` for immutable fields
 
 ```java
 @Column(name = "created_at", updatable = false)
 private Instant createdAt;
 ```
 
-Nếu field thật sự không bao giờ cần cập nhật, loại nó khỏi static UPDATE luôn, không cần dynamic update cho field ấy.
+If a field genuinely never needs updating, exclude it from static UPDATEs altogether, without needing dynamic update for that field.
 
-### 39.3. Dùng bulk HQL cho tác vụ hàng loạt một cột
+### 39.3. Use bulk HQL for single-column mass updates
 
 ```hql
 update Customer c
@@ -1798,110 +1798,110 @@ set c.status = :status
 where c.lastLoginAt < :cutoff
 ```
 
-Đây có thể là phương án hiệu quả hơn khi cần cập nhật nhiều rows cùng rule. Nhưng phải quản lý persistence context stale state, lifecycle callbacks và versioning semantics.
+This can be far more efficient when updating many rows under a uniform rule. Just manage stale persistence context state, lifecycle callbacks, and versioning semantics.
 
-### 39.4. Dùng DTO commands và managed entity
+### 39.4. Use DTO commands and managed entities
 
-Đối với HTTP PATCH, tải managed entity trong transaction rồi sửa đúng properties được phép; đừng dùng `merge` một entity bán phần. Cách này giúp dirty checking chính xác, dù có hay không `@DynamicUpdate`.
+For HTTP PATCH, load the managed entity in the transaction and modify only permitted properties; avoid `merge` on a partial entity. This keeps dirty checking accurate whether or not `@DynamicUpdate` is used.
 
-### 39.5. Dùng DB-generated values có contract rõ
+### 39.5. Use DB-generated values with explicit contracts
 
-Nếu muốn DB quản lý timestamps/defaults, dùng DDL/migrations và mapping read-back phù hợp, thay vì phụ thuộc tình cờ vào Java null. Cột không do Java ghi có thể đặt `insertable=false`/`updatable=false`.
+If the DB should manage timestamps/defaults, use DDL/migrations and proper read-back mapping rather than relying accidentally on Java nulls. Columns never written by Java can use `insertable=false`/`updatable=false`.
 
-### 39.6. Tối ưu JDBC driver/statement cache
+### 39.6. Tune JDBC driver/statement caches
 
-Nếu các measurements cho thấy bottleneck là parse/prepare, cần xem driver, pool, plan cache và SQL shapes chứ không chỉ đổi annotation. Một entity tối ưu mệnh đề SET nhưng làm cache miss tăng mạnh có thể không giúp throughput.
+If measurements show the bottleneck is parsing/preparing, examine the driver, pool, plan cache, and SQL shapes rather than only changing annotations. An entity optimizing its SET clause at the cost of heavy cache misses may hurt throughput.
 
-## 40. Các hiểu lầm phổ biến
+## 40. Common misconceptions
 
-| Nhận định | Cách hiểu đúng |
+| Claim | Accurate understanding |
 |---|---|
-| “Không có DynamicUpdate thì Hibernate UPDATE mọi entity mỗi commit.” | Hibernate vẫn dirty-check; thường chỉ UPDATE entity có thay đổi cần đồng bộ. |
-| “DynamicUpdate bật dirty checking.” | Dirty checking vốn đã tồn tại; annotation đổi hình dạng SET. |
-| “DynamicUpdate chắc chắn chỉ SET đúng field có setter vừa gọi.” | Hibernate quyết định dirty attributes theo persistent state, mapping/type và flush. |
-| “DynamicUpdate luôn nhanh hơn vì SET ít cột.” | Nhiều SQL shapes có thể giảm reuse/batching; DB vẫn có chi phí row-level. |
-| “DynamicUpdate tự giải quyết lost update.” | Có thể tránh ghi đè cột không đổi ở một số tình huống, nhưng không thay thế version/locking. |
-| “DynamicUpdate loại bỏ row locks.” | UPDATE vẫn thường phải khóa/ghi row theo DBMS; số cột SET không quyết định hoàn toàn. |
-| “DynamicInsert bỏ mọi giá trị mặc định Java.” | Chủ yếu xét null; `0`, `false`, `""` không phải null. |
-| “DynamicInsert tự tạo DB DEFAULT.” | Không; default phải tồn tại ở schema/DB hoặc cơ chế generation khác. |
-| “NULL và OMIT column giống nhau.” | DB default thường chỉ áp dụng khi cột bị omit hoặc dùng DEFAULT expression, không phải khi truyền SQL NULL. |
-| “ColumnDefault tự gán field Java.” | Nó chủ yếu mô tả DDL default; object có thể vẫn null sau insert. |
-| “Có DynamicInsert thì nullable=false với Java null luôn ổn.” | ORM nullability checks có thể thất bại trước SQL; cần mapping và test phù hợp. |
-| “DynamicInsert tự xử lý explicit NULL khác giá trị thiếu.” | Cùng Java null có thể bị hiểu là omit; cần presence semantics ở tầng API/domain. |
-| “DynamicUpdate tự sửa entity detached khi commit.” | Detached không được dirty-check; cần managed state hoặc merge có kiểm soát. |
-| “Merge entity PATCH bán phần được cứu bởi DynamicUpdate.” | Merge có thể copy null/old values; annotation không biết field nào client không gửi. |
-| “Dynamic SQL luôn phá JDBC batching.” | Các mutations có **cùng** SQL shape vẫn có thể batch; vấn đề là biến thể nhiều. |
-| “Statement reuse chỉ phụ thuộc Hibernate.” | Còn có JDBC driver, pool và DBMS plan cache; mỗi tầng khác nhau. |
-| “JDBC batch_size=50 bảo đảm 50 updates một batch.” | SQL shape, ordering, driver/dialect, versioning và generator ảnh hưởng batching thực. |
-| “HQL bulk update dùng DynamicUpdate để chọn SET columns.” | Bulk HQL tự chỉ định SET, không dựa dirty-set từng managed entity. |
-| “@DynamicUpdate tự tạo JSON patch khi đổi một key.” | Một JSON property thường là một cột; update có thể ghi cả document. |
-| “Chỉ xem SQL log là đủ kết luận performance.” | Cần query count, batch metrics, DB plan, latency và correctness. |
+| "Without DynamicUpdate, Hibernate UPDATEs every entity on every commit." | Hibernate still dirty-checks; usually only UPDATEs entities with changes needing sync. |
+| "DynamicUpdate enables dirty checking." | Dirty checking already exists; the annotation alters SET shape. |
+| "DynamicUpdate definitely SETs only the field whose setter was just called." | Hibernate determines dirty attributes by persistent state, mapping/type, and flush. |
+| "DynamicUpdate is always faster because it SETs fewer columns." | Multiple SQL shapes can hurt reuse/batching; DB still incurs row-level work. |
+| "DynamicUpdate solves lost updates by itself." | It can avoid overwriting unchanged columns in some cases, yet does not replace versioning/locking. |
+| "DynamicUpdate eliminates row locks." | UPDATEs still usually lock/write rows per DBMS; SET column count does not eliminate row locking. |
+| "DynamicInsert omits all Java default values." | It mainly checks null; `0`, `false`, and `""` are not null. |
+| "DynamicInsert creates DB DEFAULTs." | No; defaults must exist in the schema/DB or another generation mechanism. |
+| "NULL and OMIT column are the same." | DB defaults usually apply only when a column is omitted or DEFAULT expression is used, not when SQL NULL is passed. |
+| "ColumnDefault automatically populates the Java field." | It mainly describes DDL defaults; the object may still be null after insert. |
+| "With DynamicInsert, nullable=false with Java null always works." | ORM nullability checks can fail before SQL; verify mapping and tests. |
+| "DynamicInsert separates explicit NULL from missing values." | Both Java nulls may be treated as omit; API/domain presence semantics are needed. |
+| "DynamicUpdate fixes detached entity updates at commit." | Detached entities are not dirty-checked; managed state or controlled merge is needed. |
+| "Merging a partial PATCH entity is rescued by DynamicUpdate." | Merge can copy null/old values; the annotation does not know which fields the client omitted. |
+| "Dynamic SQL always breaks JDBC batching." | Mutations sharing the **same** SQL shape can still batch; the problem is high shape variety. |
+| "Statement reuse depends only on Hibernate." | JDBC driver, pool, and DBMS plan cache all matter; each layer differs. |
+| "JDBC batch_size=50 guarantees 50 updates per batch." | SQL shape, ordering, driver/dialect, versioning, and generators affect actual batching. |
+| "Bulk HQL updates use DynamicUpdate to pick SET columns." | Bulk HQL specifies SET explicitly, not per-managed-entity dirty sets. |
+| "`@DynamicUpdate` generates a JSON patch when one key changes." | A JSON property is usually one column; update may rewrite the whole document. |
+| "Reading SQL logs alone is enough to judge performance." | Query counts, batch metrics, DB plans, latency, and correctness are all needed. |
 
-## 41. Checklist quyết định trong dự án
+## 41. Project decision checklist
 
-Trước khi thêm một trong hai annotation, tự trả lời những câu hỏi sau:
+Before adding either annotation, answer these questions:
 
-**Đối với `@DynamicInsert`:**
+**For `@DynamicInsert`:**
 
-1. Field nào thường null khi tạo entity?
-2. Null có nghĩa “không cung cấp” hay “muốn lưu SQL NULL”?
-3. Default tương ứng đã được tạo trong DB production bằng migration chưa?
-4. Có field primitive khiến giá trị luôn là `false`/`0` nên không được omit?
-5. Có field `nullable=false` làm ORM chặn giá trị null trước INSERT?
-6. Java object có cần biết DB default ngay sau persist?
-7. Có cần `@Generated`/refresh để đồng bộ giá trị từ DB?
-8. Số null patterns thực tế có làm INSERT shapes quá đa dạng không?
-9. Identifier generator và JDBC batching có phù hợp workload?
-10. Test round-trip trên DBMS thật đã chứng minh default áp dụng đúng chưa?
+1. Which fields are typically null when creating the entity?
+2. Does null mean "not provided" or "store SQL NULL"?
+3. Have corresponding defaults been created in production DB via migrations?
+4. Are there primitive fields whose value is always `false`/`0` and thus never omitted?
+5. Are there `nullable=false` fields where the ORM blocks null values before INSERT?
+6. Must the Java object know the DB default right after persist?
+7. Are `@Generated`/refresh needed to sync values back from DB?
+8. Will real-world null patterns fragment INSERT shapes excessively?
+9. Do identifier generator and JDBC batching align with the workload?
+10. Have round-trip tests on the real DBMS proven defaults apply as intended?
 
-**Đối với `@DynamicUpdate`:**
+**For `@DynamicUpdate`:**
 
-1. Entity thường bị sửa những field nào và theo những tổ hợp nào?
-2. Có cột lớn/đắt khiến update tĩnh truyền dữ liệu thừa?
-3. SQL UPDATE tĩnh có tạo side effects ở triggers hay audit không?
-4. Có `@Version` hoặc concurrency strategy phù hợp chưa?
-5. Dirty tracking của custom/embedded types có chính xác không?
-6. Số distinct UPDATE SQL shapes là bao nhiêu trên workload đại diện?
-7. JDBC batch size và prepared statement cache có được dùng thực tế không?
-8. Benchmark cho thấy latency/throughput cải thiện không?
-9. Code có dùng detached merge, bulk HQL hoặc native SQL không?
-10. Có phương án mapping/thiết kế data model đơn giản hơn không?
+1. Which fields are typically modified on the entity, and in what combinations?
+2. Are there large/expensive columns causing static updates to send excess data?
+3. Do static SQL UPDATEs cause unintended side effects in triggers or audits?
+4. Are `@Version` or appropriate concurrency strategies in place?
+5. Is dirty tracking for custom/embedded types accurate?
+6. How many distinct UPDATE SQL shapes appear on a representative workload?
+7. Are JDBC batch size and prepared statement caches actually utilized?
+8. Do benchmarks show improved latency/throughput?
+9. Does code use detached merges, bulk HQL, or native SQL?
+10. Is there a simpler mapping/data-model design?
 
-## 42. Quy trình đo và chọn phương án
+## 42. Measurement and selection workflow
 
 ```mermaid
 flowchart TD
-    A["Quan sát workload hiện tại"] --> B["Thu SQL + cột SET/INSERT + tần suất"]
-    B --> C{"Vấn đề chủ yếu?"}
-    C -->|Cần DB default khi insert| D["Đánh giá @DynamicInsert"]
-    C -->|Ghi quá nhiều cột khi update| E["Đánh giá @DynamicUpdate"]
-    C -->|Không có bằng chứng bottleneck| F["Giữ SQL tĩnh mặc định"]
+    A["Observe current workload"] --> B["Collect SQL + SET/INSERT columns + frequencies"]
+    B --> C{"Primary issue?"}
+    C -->|Need DB defaults on insert| D["Evaluate @DynamicInsert"]
+    C -->|Writing too many columns on update| E["Evaluate @DynamicUpdate"]
+    C -->|No bottleneck evidence| F["Keep default static SQL"]
     D --> G["Test null/default + generated state + schema"]
     E --> H["Test dirty-set + version + triggers"]
     G --> I["Benchmark SQL shapes + batching + latency"]
     H --> I
-    I --> J{"Lợi ích thực > chi phí reuse?"}
-    J -->|Có| K["Dùng extension, ghi ADR/test regression"]
-    J -->|Không| F
+    I --> J{"Real benefit > reuse cost?"}
+    J -->|Yes| K["Use extension, record ADR/regression tests"]
+    J -->|No| F
 ```
 
-Quy trình gợi ý:
+Suggested process:
 
-1. **Chụp baseline.** Không thay annotation đồng thời với batch size hoặc data model.
-2. **Nêu mục tiêu.** Giảm bytes bind, tận dụng DB defaults, tránh trigger side effect hay cải thiện throughput?
-3. **Bật annotation có chủ đích** trên entity mục tiêu.
-4. **Kiểm thử semantics**: INSERT/UPDATE/defaults/optimistic locking.
-5. **Capture SQL thực**, nhóm theo shape và bảng.
-6. **Đo reuse/batching** với JDBC/DB metrics có sẵn.
-7. **So sánh hiệu năng** trên database và dữ liệu đại diện.
-8. **Giữ hoặc gỡ annotation** dựa trên bằng chứng, không dựa theo số cột trong SQL.
-9. **Đặt regression tests** cho những hành vi quan trọng và xem lại sau nâng Hibernate/DB driver.
+1. **Capture a baseline.** Do not change annotations simultaneously with batch size or data model.
+2. **State the goal.** Reduce bound bytes, leverage DB defaults, avoid trigger side effects, or improve throughput?
+3. **Enable the annotation intentionally** on the target entity.
+4. **Test semantics:** INSERT/UPDATE/defaults/optimistic locking.
+5. **Capture actual SQL**, grouped by shape and table.
+6. **Measure reuse/batching** with available JDBC/DB metrics.
+7. **Compare performance** on representative database and data.
+8. **Keep or remove the annotation** based on evidence, not column count in SQL.
+9. **Add regression tests** for critical behaviors and review after Hibernate/DB driver upgrades.
 
-## 43. Tổng kết bằng hai ví dụ ngắn
+## 43. Summary through two short examples
 
-### Với `@DynamicInsert`
+### With `@DynamicInsert`
 
-**Không dynamic:**
+**Without dynamic:**
 
 ```sql
 insert into support_tickets
@@ -1910,18 +1910,18 @@ values
     (?, ?, null, null, null);
 ```
 
-**Có dynamic, các property tùy chọn null:**
+**With dynamic, optional properties null:**
 
 ```sql
 insert into support_tickets (id, title)
 values (?, ?);
 ```
 
-Hệ quả: database defaults có cơ hội được áp dụng, nhưng SQL shape khác tùy các field null/non-null, và Java field có thể chưa nhận giá trị DB default nếu không refresh/generated handling.
+Consequence: database defaults have a chance to apply, yet SQL shape varies with null/non-null fields, and Java fields may still lack DB defaults without refresh/generated handling.
 
-### Với `@DynamicUpdate`
+### With `@DynamicUpdate`
 
-**Không dynamic, entity có phone dirty:**
+**Without dynamic, entity has dirty `phone`:**
 
 ```sql
 update customers
@@ -1929,7 +1929,7 @@ set name=?, email=?, phone=?, address=?, version=?
 where id=? and version=?;
 ```
 
-**Có dynamic, chỉ phone dirty:**
+**With dynamic, only `phone` dirty:**
 
 ```sql
 update customers
@@ -1937,15 +1937,15 @@ set phone=?, version=?
 where id=? and version=?;
 ```
 
-Hệ quả: ít cột trong SET, nhưng nếu lần sau dirty `email` hay `address` thì Hibernate phải dùng SQL shape khác; khả năng reuse PreparedStatement và batching có thể giảm.
+Consequence: fewer columns in SET, yet if `email` or `address` becomes dirty next time, Hibernate must use another SQL shape; PreparedStatement reuse and batching can decrease.
 
-**Nguyên tắc cuối cùng:**
+**Final principles:**
 
-- **Dirty checking** trả lời *entity có thay đổi cần ghi không?*
-- **`@DynamicInsert`** trả lời *cột nào cần xuất hiện trong INSERT của instance này?*
-- **`@DynamicUpdate`** trả lời *cột nào cần xuất hiện trong UPDATE theo dirty state?*
-- **Flush** quyết định thời điểm Hibernate gửi các SQL đã được lên kế hoạch.
-- **Prepared statement reuse/JDBC batching** hưởng lợi khi câu SQL có hình dạng ổn định.
-- **Database defaults, triggers và optimistic locking** phải được hiểu và kiểm thử như những hợp đồng độc lập.
+- **Dirty checking** answers *does this entity have changes needing writes?*
+- **`@DynamicInsert`** answers *which columns belong in this instance's INSERT?*
+- **`@DynamicUpdate`** answers *which columns belong in UPDATE per dirty state?*
+- **Flush** decides when Hibernate sends planned SQL.
+- **Prepared statement reuse/JDBC batching** benefit from stable SQL shapes.
+- **Database defaults, triggers, and optimistic locking** must be understood and tested as independent contracts.
 
-Hai annotation không nên được bật theo phản xạ. Với một số workload, **ghi ít cột** là lợi thế thật; với workload khác, **giữ SQL ổn định để tái sử dụng câu lệnh và gom batch** mới là yếu tố quyết định. Chỉ khi đo cả semantics và hiệu năng trên môi trường đại diện, ứng dụng mới có thể chọn đúng giữa SQL động và SQL tĩnh trong Hibernate.
+Neither annotation should be enabled reflexively. For some workloads, **writing fewer columns** is a real advantage; for others, **keeping SQL stable for statement reuse and batching** is the decisive factor. Only by measuring both semantics and performance in a representative environment can an application choose properly between dynamic and static SQL in Hibernate.

@@ -1,36 +1,36 @@
-# SecurityFilterChain ở tầng HTTP và interceptor ở tầng SOAP
+# SecurityFilterChain at the HTTP Layer and Interceptor at the SOAP Layer
 
-## 1. Vì sao một dịch vụ SOAP có thể cần hai lớp bảo mật?
+## 1. Why Might a SOAP Service Need Two Security Layers?
 
-Trong module **SPRING_WEB_SERVICES**, chúng ta xây dịch vụ SOAP theo hướng **contract-first**: XSD/WSDL xác định hợp đồng, JAXB/OXM ánh xạ XML, Spring-WS dùng `MessageDispatcherServlet` và `@Endpoint` để xử lý nghiệp vụ; các tích hợp doanh nghiệp còn cần SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích. Khi đưa dịch vụ lên HTTPS, câu hỏi xuất hiện:
+In the **SPRING_WEB_SERVICES** module, we build SOAP services using a **contract-first** approach: XSD/WSDL defines the contract, JAXB/OXM maps XML, and Spring-WS uses `MessageDispatcherServlet` and `@Endpoint` to handle business logic; enterprise integrations also require SOAP Faults, interceptors, XML security, WS-Security, certificates, and interoperability testing. When putting the service onto HTTPS, a question arises:
 
-> Đã cấu hình Spring Security `SecurityFilterChain` để yêu cầu HTTP authentication thì có còn cần `Wss4jSecurityInterceptor` không? Ngược lại, SOAP đã có UsernameToken thì có thể bỏ qua HTTP security filters không?
+> Once Spring Security `SecurityFilterChain` is configured to require HTTP authentication, is `Wss4jSecurityInterceptor` still needed? Conversely, if SOAP already has UsernameToken, can HTTP security filters be skipped?
 
-**Không có câu trả lời “luôn cần cả hai” hoặc “một lớp thay thế hoàn toàn lớp kia”.** Hai thành phần bảo vệ **hai ranh giới khác nhau**:
+**There is no universal "always need both" or "one layer completely replaces the other" answer.** The two components protect **two different boundaries**:
 
-- **Spring Security `SecurityFilterChain` ở tầng HTTP/Servlet:** chọn URL, HTTP method, authentication như HTTP Basic/Bearer, TLS/channel policy, CSRF, request/session security, response security headers và quyết định request có được đi tiếp tới servlet hay không.
-- **Spring-WS `EndpointInterceptor` ở tầng SOAP:** truy cập `MessageContext`, xử lý SOAP Header/Body trong luồng dispatcher; `Wss4jSecurityInterceptor` có thể kiểm tra WS-Security UsernameToken, chữ ký, mã hóa, timestamp, nonce/replay và những yêu cầu của SOAP security policy.
+- **Spring Security `SecurityFilterChain` at the HTTP/Servlet layer:** selects URLs, HTTP methods, authentication such as HTTP Basic/Bearer, TLS/channel policy, CSRF, request/session security, response security headers, and decides whether the request is allowed to proceed to the servlet.
+- **Spring-WS `EndpointInterceptor` at the SOAP layer:** accesses `MessageContext`, processes the SOAP Header/Body in the dispatcher flow; `Wss4jSecurityInterceptor` can inspect WS-Security UsernameToken, signature, encryption, timestamp, nonce/replay, and SOAP security policy requirements.
 
-Một request có thể **vượt qua HTTP Basic** nhưng **bị WS-Security từ chối** vì thiếu chữ ký. Hoặc request có **SOAP UsernameToken hợp lệ** nhưng bị **Spring Security trả 401** trước khi SOAP parser nhìn thấy byte nào. Hai lớp này không tự chia sẻ danh tính hoặc chính sách cấp quyền nếu chưa thiết kế rõ.
+A request can **pass HTTP Basic** yet **be rejected by WS-Security** because a signature is missing. Or a request can have a **valid SOAP UsernameToken** yet receive a **401 from Spring Security** before the SOAP parser sees a single byte. These two layers do not automatically share identity or authorization policy unless explicitly designed to do so.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài thuộc chương **Tích hợp Spring Security**, bạn có thể:
+After this lesson in the **Spring Security Integration** chapter, you will be able to:
 
-1. Giải thích đường đi `HTTP request → DelegatingFilterProxy/FilterChainProxy → SecurityFilterChain → MessageDispatcherServlet → EndpointMapping → EndpointInterceptor → @Endpoint`.
-2. Phân biệt `Filter`, Spring Security filter, Spring MVC `HandlerInterceptor`, Spring-WS `EndpointInterceptor` và `Wss4jSecurityInterceptor`.
-3. Cấu hình `SecurityFilterChain` **giới hạn cho `/ws/**`**, xử lý WSDL GET, SOAP POST, authentication và CSRF có cân nhắc.
-4. Đăng ký `Wss4jSecurityInterceptor` trong Spring-WS; hiểu rõ callback xác thực, WS-Security Header, signature, timestamp và replay.
-5. Quyết định khi nào dùng **HTTP authentication**, **WS-Security**, hoặc **cả hai** mà không vô tình bỏ lọt request.
-6. Thiết kế cách chuyển `Authentication`/principal giữa HTTP và SOAP layers, phân quyền operation/tài nguyên và tránh nhầm identity của hai nguồn.
-7. Phân loại HTTP 401/403, SOAP Security Fault, SOAP business Fault, lỗi parser/gateway/TLS theo **đúng tầng**.
-8. Viết unit/integration/wire tests để chứng minh HTTP chain và SOAP interceptor đều chạy trong triển khai thực.
+1. Explain the flow `HTTP request → DelegatingFilterProxy/FilterChainProxy → SecurityFilterChain → MessageDispatcherServlet → EndpointMapping → EndpointInterceptor → @Endpoint`.
+2. Distinguish between `Filter`, Spring Security filters, Spring MVC `HandlerInterceptor`, Spring-WS `EndpointInterceptor`, and `Wss4jSecurityInterceptor`.
+3. Configure a `SecurityFilterChain` **scoped to `/ws/**`**, handling WSDL GET, SOAP POST, authentication, and CSRF thoughtfully.
+4. Register `Wss4jSecurityInterceptor` in Spring-WS; understand verification callbacks, WS-Security Header, signature, timestamp, and replay.
+5. Decide when to use **HTTP authentication**, **WS-Security**, or **both** without accidentally letting requests slip through.
+6. Design how to propagate `Authentication`/principal between HTTP and SOAP layers, authorize operations/resources, and avoid confusing identities from the two sources.
+7. Classify HTTP 401/403, SOAP Security Fault, SOAP business Fault, and parser/gateway/TLS errors at the **correct layer**.
+8. Write unit/integration/wire tests to prove that both the HTTP chain and SOAP interceptor execute in actual deployments.
 
-**Nguyên tắc trung tâm:** `authenticated()` ở HTTP chỉ xác nhận điều kiện của **HTTP chain**. Một `UsernameToken` hợp lệ ở SOAP chỉ chứng minh điều kiện của **WS-Security policy**. Cả hai **không tự chứng minh** quyền truy cập một đơn hàng cụ thể, và cũng không thay thế XSD validation.
+**Core principle:** `authenticated()` at HTTP only confirms the **HTTP chain** condition. A valid `UsernameToken` in SOAP only proves the **WS-Security policy** condition. Neither **automatically proves** permission to access a specific order, nor do they replace XSD validation.
 
-## 2. Đường đi của một SOAP request qua Spring Security và Spring-WS
+## 2. Path of a SOAP Request Through Spring Security and Spring-WS
 
-### 2.1. Sơ đồ ranh giới
+### 2.1. Boundary Diagram
 
 ```mermaid
 flowchart TD
@@ -38,45 +38,45 @@ flowchart TD
     B --> C["Servlet container Filter chain"]
     C --> D["DelegatingFilterProxy"]
     D --> E["Spring Security FilterChainProxy"]
-    E --> F{"SecurityFilterChain có matcher đầu tiên phù hợp?"}
-    F -->|Khớp nhưng bị chặn| G["HTTP security outcome / 401 / 403 / deny"]
-    F -->|Không chain nào khớp| X["Rủi ro: request bỏ qua Spring Security"]
+    E --> F{"Does a SecurityFilterChain first matcher match?"}
+    F -->|Matches but blocked| G["HTTP security outcome / 401 / 403 / deny"]
+    F -->|No chain matches| X["Risk: request bypasses Spring Security"]
     X --> H["MessageDispatcherServlet"]
-    F -->|Khớp và cho qua| H
+    F -->|Matches and allowed| H
     H --> I["WebServiceMessageFactory: SOAP Envelope, MIME"]
     I --> J["EndpointMapping: QName/SOAPAction"]
     J --> K["Spring-WS EndpointInterceptor chain"]
-    K --> L{"WS-Security validation đúng?"}
-    L -->|Không| M["SOAP Security Fault hoặc processing error"]
-    L -->|Đúng| N["@Endpoint + JAXB/XSD"]
-    N --> O["Application authorization theo principal & resource"]
-    O --> P["SOAP success hoặc business Fault"]
-    M --> Q["HTTP response + SOAP Envelope nếu tạo được"]
+    K --> L{"Is WS-Security validation valid?"}
+    L -->|No| M["SOAP Security Fault or processing error"]
+    L -->|Yes| N["@Endpoint + JAXB/XSD"]
+    N --> O["Application authorization by principal & resource"]
+    O --> P["SOAP success or business Fault"]
+    M --> Q["HTTP response + SOAP Envelope if constructible"]
     P --> Q
 ```
 
-Sơ đồ mô tả **luồng logic**. `EndpointMapping` thường xảy ra trước việc gọi `EndpointInterceptor.handleRequest(...)`; một mapping theo `@PayloadRoot` có thể cần xem phần đầu của Body để tìm QName. Vì vậy **không khẳng định rằng WSS4J luôn xác thực trước mọi thao tác parse hoặc đọc XML**. Giới hạn kích thước, bảo vệ XML parser và các kiểm soát HTTP tại edge cần hoạt động **trước** hoặc độc lập với SOAP-level validation.
+The diagram depicts the **logical flow**. `EndpointMapping` often occurs before `EndpointInterceptor.handleRequest(...)` is invoked; a mapping by `@PayloadRoot` may need to inspect the start of the Body to find the QName. Therefore, **do not claim that WSS4J always validates before any XML parsing or reading occurs**. Size limits, XML parser protection, and HTTP controls at the edge must operate **before** or independently of SOAP-level validation.
 
-### 2.2. Ai gọi ai?
+### 2.2. Who Calls Whom?
 
-| Thành phần | Được gọi ở đâu? | Làm việc với dữ liệu nào? |
+| Component | Where Is It Invoked? | What Data Does It Work With? |
 | --- | --- | --- |
-| **Servlet Filter** | Trước/sau servlet theo filter chain của container. | HTTP request/response; URL, method, headers, transport metadata. |
-| **DelegatingFilterProxy** | Cầu nối filter container sang bean Spring Security. | Giao request cho `springSecurityFilterChain` bean. |
-| **FilterChainProxy** | Bộ chọn danh sách filters của Spring Security. | Chọn **SecurityFilterChain đầu tiên khớp** và chạy các security filters. |
-| **SecurityFilterChain** | Một chuỗi bảo vệ HTTP được cấu hình bằng `HttpSecurity`. | HTTP authentication, authorization, CSRF, session, HTTP error handling. |
-| **MessageDispatcherServlet** | Servlet nhận SOAP request ở `/ws/*` hoặc path tương đương. | Chuyển HTTP entity thành SOAP message và dispatch tới endpoint. |
-| **WebServiceMessageFactory** | Bên trong Spring-WS transport. | SOAP 1.1/1.2, Envelope và có thể MIME attachments. |
-| **EndpointMapping** | Trước endpoint invocation. | QName `@PayloadRoot`, `@SoapAction` hoặc strategy đã cấu hình. |
-| **EndpointInterceptor** | Trong chuỗi xử lý endpoint của Spring-WS. | `MessageContext`/SOAP Header, Body, Fault; có thể chặn endpoint invocation. |
-| **Wss4jSecurityInterceptor** | Một implementation của Spring-WS interceptor. | WS-Security elements: UsernameToken, Timestamp, XML Signature/Encryption. |
-| **@Endpoint + service** | Sau các bước thích hợp ở dispatcher/adapter. | JAXB payload, authenticated principal và business authorization. |
+| **Servlet Filter** | Before/after the servlet according to the container's filter chain. | HTTP request/response; URL, method, headers, transport metadata. |
+| **DelegatingFilterProxy** | Bridge from the container filter to the Spring Security bean. | Delegates the request to the `springSecurityFilterChain` bean. |
+| **FilterChainProxy** | Selector for Spring Security's list of filters. | Selects the **first matching SecurityFilterChain** and runs its security filters. |
+| **SecurityFilterChain** | An HTTP protection chain configured with `HttpSecurity`. | HTTP authentication, authorization, CSRF, session, HTTP error handling. |
+| **MessageDispatcherServlet** | Servlet receiving SOAP requests at `/ws/*` or an equivalent path. | Converts the HTTP entity into a SOAP message and dispatches it to an endpoint. |
+| **WebServiceMessageFactory** | Inside the Spring-WS transport. | SOAP 1.1/1.2, Envelope, and possibly MIME attachments. |
+| **EndpointMapping** | Before endpoint invocation. | QName `@PayloadRoot`, `@SoapAction`, or configured strategy. |
+| **EndpointInterceptor** | In Spring-WS's endpoint processing chain. | `MessageContext`/SOAP Header, Body, Fault; can halt endpoint invocation. |
+| **Wss4jSecurityInterceptor** | An implementation of a Spring-WS interceptor. | WS-Security elements: UsernameToken, Timestamp, XML Signature/Encryption. |
+| **@Endpoint + service** | After the appropriate steps in the dispatcher/adapter. | JAXB payload, authenticated principal, and business authorization. |
 
-**Điểm dễ nhầm:** `Spring MVC HandlerInterceptor` của `DispatcherServlet` xử lý MVC controllers, **không phải mặc định** interceptor của `MessageDispatcherServlet`. Khi ứng dụng có cả REST/MVC và SOAP, phải cấu hình đúng từng hệ dispatcher.
+**Common point of confusion:** `Spring MVC HandlerInterceptor` on `DispatcherServlet` handles MVC controllers, **not by default** `MessageDispatcherServlet` interceptors. When an application has both REST/MVC and SOAP, each dispatcher system must be configured properly.
 
-### 2.3. HTTP Header khác SOAP Header
+### 2.3. HTTP Header vs. SOAP Header
 
-Một request SOAP 1.1 có thể có:
+A SOAP 1.1 request might look like:
 
 ```http
 POST /ws HTTP/1.1
@@ -86,7 +86,7 @@ SOAPAction: "https://example.com/orders/GetOrder"
 Authorization: Basic <base64-of-test-credentials>
 ```
 
-Trong HTTP entity body:
+Inside the HTTP entity body:
 
 ```xml
 <soap:Envelope
@@ -111,32 +111,32 @@ Trong HTTP entity body:
 </soap:Envelope>
 ```
 
-**Chỉ là ví dụ cấu trúc:** `Authorization` hiển thị placeholder, mật khẩu SOAP là dữ liệu giả, không được dùng trong production. Request có thể thất bại trước endpoint nếu một trong hai lớp yêu cầu credentials hợp lệ. Trong thực tế cần **Nonce/Created/replay policy** và TLS phù hợp; ví dụ cố ý không trình bày một UsernameToken có thể dùng làm chứng từ xác thực thật.
+**Structural example only:** `Authorization` shows a placeholder, and the SOAP password is dummy data, never to be used in production. The request may fail before the endpoint if either layer requires valid credentials. In practice, a **Nonce/Created/replay policy** and proper TLS are required; the example intentionally omits a UsernameToken usable as real authentication credentials.
 
-| Dữ liệu | Được kiểm tra chủ yếu ở đâu? | Đừng kết luận sai |
+| Data | Where Is It Primarily Checked? | Do Not Draw the Wrong Conclusion |
 | --- | --- | --- |
-| `Authorization: Basic ...` | Spring Security/HTTP security. | Không phải `wsse:Password`. |
-| `Content-Type` và `SOAPAction` HTTP | HTTP/SOAP binding, sender/message factory/gateway. | Không phải bằng chứng người dùng có quyền. |
-| `wsse:UsernameToken` | WSS4J/WS-Security interceptor. | Không tự tạo `Authentication` trong mọi Spring Security context. |
-| `ds:Signature` trên Body/Headers | WSS4J XML Signature validation. | Không xác minh được chỉ vì có một element `Signature`. |
-| `ord:orderId` | JAXB/XSD, application authorization. | Không được tin chỉ vì token hoặc HTTP Basic đúng. |
+| `Authorization: Basic ...` | Spring Security/HTTP security. | Not `wsse:Password`. |
+| `Content-Type` and HTTP `SOAPAction` | HTTP/SOAP binding, sender/message factory/gateway. | Not proof that the user is authorized. |
+| `wsse:UsernameToken` | WSS4J/WS-Security interceptor. | Does not automatically create an `Authentication` in every Spring Security context. |
+| `ds:Signature` on Body/Headers | WSS4J XML Signature validation. | Not verified merely because a `Signature` element is present. |
+| `ord:orderId` | JAXB/XSD, application authorization. | Must not be trusted solely because the token or HTTP Basic is valid. |
 
-## 3. Hai bộ lọc khác nhau, không đăng ký nhầm
+## 3. Two Different Filters—Do Not Register Them in the Wrong Place
 
-### 3.1. SecurityFilterChain không phải EndpointInterceptor
+### 3.1. SecurityFilterChain Is Not an EndpointInterceptor
 
-Spring Security `SecurityFilterChain` được tạo từ `HttpSecurity`:
+A Spring Security `SecurityFilterChain` is built from `HttpSecurity`:
 
 ```java
 @Bean
 SecurityFilterChain soapHttpChain(HttpSecurity http) throws Exception {
-    // Chọn HTTP paths, methods và authentication policy.
-    // Không trực tiếp đọc SOAP WS-Security XML.
+    // Selects HTTP paths, methods, and authentication policy.
+    // Does not directly read SOAP WS-Security XML.
     return http.build();
 }
 ```
 
-Spring-WS `EndpointInterceptor` có dạng khái niệm:
+A Spring-WS `EndpointInterceptor` has the conceptual form:
 
 ```java
 public interface EndpointInterceptor {
@@ -151,36 +151,36 @@ public interface EndpointInterceptor {
 }
 ```
 
-Đoạn thứ hai là **hình thức API rút gọn để học vai trò**, không phải yêu cầu tự tạo lại interface này trong source code; ứng dụng dùng `org.springframework.ws.server.EndpointInterceptor` hoặc các implementation/adapters sẵn có.
+The second snippet is a **condensed API form for learning the role**, not an instruction to recreate this interface in source code; applications use `org.springframework.ws.server.EndpointInterceptor` or built-in implementations/adapters.
 
-### 3.2. Vì sao không thể chỉ dùng Servlet Filter để kiểm tra WS-Security XML?
+### 3.2. Why Can't You Use Only a Servlet Filter to Validate WS-Security XML?
 
-`HttpServletRequest` cho bạn quyền đọc HTTP headers/body stream, nhưng đọc SOAP Body ở filter có thể:
+`HttpServletRequest` gives you access to read HTTP headers/body stream, but reading the SOAP Body in a filter can:
 
-- Tiêu thụ `ServletInputStream` khiến Spring-WS không còn byte để parse.
-- Buộc tự xây XML parser/namespace handling dễ sai, đặc biệt MTOM/attachments.
-- Gây **XML Signature wrapping** nếu tự lấy một UsernameToken/Signature khác với node WSS4J sẽ kiểm tra.
-- Bỏ qua SOAP role/actor, `mustUnderstand`, signed references và WS-SecurityPolicy.
-- Ghi nhầm raw token vào log hoặc error response.
+- Consume `ServletInputStream`, leaving Spring-WS with no bytes to parse.
+- Force you to build error-prone custom XML parsing/namespace handling, especially for MTOM/attachments.
+- Cause **XML Signature wrapping** if you extract a different UsernameToken/Signature node than the one WSS4J validates.
+- Bypass SOAP role/actor, `mustUnderstand`, signed references, and WS-SecurityPolicy.
+- Accidentally write raw tokens into logs or error responses.
 
-**Cho HTTP Filter xử lý HTTP security; cho Spring-WS/WSS4J xử lý WS-Security.** Nếu cần custom SOAP token validation, sử dụng extension points đúng của WSS4J/interceptor và không tự dựng cryptographic verification bằng string matching.
+**Let the HTTP Filter handle HTTP security; let Spring-WS/WSS4J handle WS-Security.** If custom SOAP token validation is needed, use the proper WSS4J/interceptor extension points and do not build cryptographic verification via string matching.
 
-### 3.3. Vì sao không thể chỉ dùng EndpointInterceptor cho mọi bảo vệ HTTP?
+### 3.3. Why Can't You Use Only EndpointInterceptor for All HTTP Protection?
 
-Một request sai TLS/client certificate, HTTP URL, body size hoặc `Authorization` có thể bị chặn **trước khi** Spring-WS tạo SOAP message. EndpointInterceptor không xử lý mọi HTTP call tới servlet, nhất là request malformed, WSDL GET hoặc không tìm thấy endpoint mapping.
+A request with an invalid TLS/client certificate, HTTP URL, body size, or `Authorization` can be blocked **before** Spring-WS creates a SOAP message. `EndpointInterceptor` does not process every HTTP call hitting the servlet, especially malformed requests, WSDL GETs, or requests where no endpoint mapping is found.
 
-Do đó thường cần:
+Therefore, you typically need:
 
-- **HTTPS/mTLS, network segmentation, proxy limits** ở transport/edge.
-- **SecurityFilterChain** cho HTTP auth, URL/method policy và CSRF khi phù hợp.
-- **Wss4jSecurityInterceptor** khi contract yêu cầu WS-Security Header.
-- **XSD validation + application authorization** cho dữ liệu nghiệp vụ.
+- **HTTPS/mTLS, network segmentation, proxy limits** at transport/edge.
+- **SecurityFilterChain** for HTTP auth, URL/method policy, and CSRF when appropriate.
+- **Wss4jSecurityInterceptor** when the contract requires a WS-Security Header.
+- **XSD validation + application authorization** for business data.
 
-### 3.4. FilterChainProxy chọn chuỗi đầu tiên khớp
+### 3.4. FilterChainProxy Selects the First Matching Chain
 
-Nếu Spring Security có nhiều `SecurityFilterChain`, `FilterChainProxy` **không ghép tất cả chains lại**. Nó chọn **chain đầu tiên có `RequestMatcher` khớp** theo `@Order`/thứ tự đã xác lập, rồi chạy những filters của chain đó.
+If Spring Security has multiple `SecurityFilterChain` beans, `FilterChainProxy` **does not merge all chains together**. It selects the **first chain whose `RequestMatcher` matches** according to `@Order`/established order, and runs the filters of that chain.
 
-Ví dụ:
+For example:
 
 ```text
 @Order(1): /ws/**    → SOAP HTTP policy
@@ -188,57 +188,57 @@ Ví dụ:
 @Order(3): catch-all → application policy / deny by default
 ```
 
-Nếu một catch-all chain `/**` có thứ tự cao hơn `/ws/**`, SOAP request có thể không bao giờ đi qua policy dự kiến. Nếu không có chain nào khớp, request có thể **không được Spring Security bảo vệ**; không coi đó là lỗi HTTP 403 được sinh tự động.
+If a catch-all chain `/**` has higher precedence than `/ws/**`, SOAP requests may never pass through the intended policy. If no chain matches, the request can **go unprotected by Spring Security**; do not assume that an automatic HTTP 403 error is generated.
 
-**Luôn có fallback policy rõ ràng** và integration test HTTP thực cho từng URL/HTTP method.
+**Always define an explicit fallback policy** and run real HTTP integration tests for every URL/HTTP method.
 
-## 4. Thiết kế HTTP policy trước khi viết cấu hình
+## 4. Design the HTTP Policy Before Writing Configuration
 
-Ví dụ một dự án dùng các đường dẫn:
+Suppose a project uses these paths:
 
 ```text
-GET  /ws/orders.wsdl   → WSDL cho đối tác
-GET  /ws/orders.xsd    → XSD import/include nếu được công bố
+GET  /ws/orders.wsdl   → WSDL for partners
+GET  /ws/orders.xsd    → XSD import/include if published
 POST /ws               → SOAP operation
-POST /ws/              → Có thể tới cùng servlet tùy mapping/container
-POST /ws/anything      → Tùy quy tắc URL của servlet/proxy
-GET  /api/orders/...   → REST nếu ứng dụng còn MVC controllers
-GET  /actuator/health  → Monitoring có policy riêng
+POST /ws/              → May hit the same servlet depending on mapping/container
+POST /ws/anything      → Depends on servlet/proxy URL rules
+GET  /api/orders/...   → REST if the app also has MVC controllers
+GET  /actuator/health  → Monitoring with a separate policy
 ```
 
-Chọn policy một cách tường minh:
+Choose the policy explicitly:
 
-| Đường dẫn/method | Ví dụ lựa chọn | Vì sao phải quyết định? |
+| Path/Method | Example Choice | Why Must It Be Decided? |
 | --- | --- | --- |
-| `GET /ws/orders.wsdl` | Public **hoặc** protected theo hợp đồng. | Codegen client cần tải WSDL và XSD imports; có thể lộ endpoint metadata. |
-| `GET /ws/*.xsd` | Public/protected đồng nhất với WSDL. | Đối tác có thể tải XSD riêng để validate/generated code. |
-| `POST /ws` và các SOAP URL thực sự | Yêu cầu HTTP auth, **hoặc** cho qua HTTP nếu WS-Security được thiết kế làm auth bắt buộc. | Không vô ý tạo đường bypass vào endpoint. |
-| `GET /ws/*` không phải WSDL/XSD | Deny nếu không được công bố. | Tránh service discovery/debug endpoint không cần thiết. |
-| `OPTIONS /ws` | Từ chối hoặc policy CORS cụ thể. | SOAP M2M thường không cần CORS; browser clients là trường hợp khác. |
-| `/api/**` | REST policy độc lập. | Không áp dụng cấu hình SOAP CSRF/auth toàn ứng dụng. |
-| `/actuator/**` | Monitoring/admin policy riêng. | Không vô tình lộ diagnostics hoặc credential data. |
+| `GET /ws/orders.wsdl` | Public **or** protected per contract. | Client codegen needs to download WSDL and XSD imports; may expose endpoint metadata. |
+| `GET /ws/*.xsd` | Public/protected consistently with WSDL. | Partners may fetch standalone XSDs to validate/generate code. |
+| `POST /ws` and actual SOAP URLs | Require HTTP auth, **or** pass through HTTP if WS-Security is designed as mandatory auth. | Avoid inadvertently creating a bypass path to the endpoint. |
+| `GET /ws/*` other than WSDL/XSD | Deny if not published. | Avoid unnecessary service discovery/debug endpoints. |
+| `OPTIONS /ws` | Reject or apply a specific CORS policy. | M2M SOAP usually does not need CORS; browser clients are a different case. |
+| `/api/**` | Independent REST policy. | Do not apply SOAP CSRF/auth settings application-wide. |
+| `/actuator/**` | Separate monitoring/admin policy. | Do not accidentally expose diagnostics or credential data. |
 
-**Điểm cấu hình dễ sai:** `MessageDispatcherServlet` thường đăng ký với servlet mapping `"/ws/*"`. Đây là **quy tắc Servlet**, trong khi `securityMatcher("/ws/**")` là request matcher của Spring Security, có quy tắc context path, servlet path và pattern cụ thể theo phiên bản. **Phải test `/ws`, `/ws/`, `/ws/orders.wsdl` và mọi URL mà proxy thực sự forward.** Không kết luận chúng đồng nhất chỉ từ chuỗi pattern.
+**Common configuration pitfall:** `MessageDispatcherServlet` is typically registered with servlet mapping `"/ws/*"`. That is a **Servlet rule**, whereas `securityMatcher("/ws/**")` is a Spring Security request matcher, which has version-specific context path, servlet path, and pattern rules. **You must test `/ws`, `/ws/`, `/ws/orders.wsdl`, and every URL that the proxy actually forwards.** Do not conclude they behave identically from the pattern string alone.
 
-### 4.1. WSDL có thể được bảo vệ như một resource riêng
+### 4.1. WSDL Can Be Protected as a Separate Resource
 
-Với WSDL công khai, client đối tác dễ generate code và liên kết XSD; với WSDL private, phải chuẩn bị HTTP authentication/credential provisioning cho **GET WSDL và XSD**. Không để WSDL public nhưng XSD import bắt buộc trả `401` mà client không biết cách lấy.
+With a public WSDL, partner clients can easily generate code and resolve XSD links; with a private WSDL, you must prepare HTTP authentication/credential provisioning for **GET WSDL and XSD**. Do not make the WSDL public while a required XSD import returns `401` and clients have no way to retrieve it.
 
-Một số dịch vụ dùng **static WSDL** đã version hóa, một số dùng `DefaultWsdl11Definition` và location transformation. Nếu reverse proxy terminate TLS, cần kiểm tra public `soap:address` và trusted forwarded headers để không phát hành địa chỉ `http://internal-host:8080/ws`.
+Some services use a **versioned static WSDL**, while others use `DefaultWsdl11Definition` and location transformation. If a reverse proxy terminates TLS, check the public `soap:address` and trusted forwarded headers so it does not advertise `http://internal-host:8080/ws`.
 
-Không xem WSDL public là lỗ hổng mặc định cũng không xem nó không nhạy cảm trong mọi hệ thống: chính sách công bố API metadata do doanh nghiệp/thỏa thuận đối tác quyết định.
+Neither treat a public WSDL as an automatic vulnerability nor treat it as non-sensitive in every system: API metadata publication policy is determined by business/partner agreements.
 
-## 5. Ví dụ SecurityFilterChain cho SOAP HTTP endpoints
+## 5. Example SecurityFilterChain for SOAP HTTP Endpoints
 
-### 5.1. HTTP Basic cho đối tác machine-to-machine qua TLS
+### 5.1. HTTP Basic for Machine-to-Machine Partners Over TLS
 
-Ví dụ sau dành cho ứng dụng **Spring Boot 3 / Spring Security 6 kiểu API lambda** với servlet HTTP stack, có giả định rõ:
+The following example targets a **Spring Boot 3 / Spring Security 6 lambda-style API** application on the servlet HTTP stack, with clear assumptions:
 
-- SOAP endpoint `/ws` chỉ được gọi bởi **clients machine-to-machine** được kiểm soát.
-- HTTP Basic credential được cung cấp qua identity provider hoặc `UserDetailsService`/password store bên ngoài đoạn cấu hình; **không hard-code mật khẩu**.
-- TLS được cấu hình ở server/ingress và các hop theo policy.
-- WSDL/XSD được phép tải công khai để đơn giản hóa ví dụ; production có thể chọn authenticated GET.
-- CSRF được miễn **chỉ cho scope SOAP** sau khi đánh giá không dùng cookie/session/browser ambient credentials cho thao tác nhạy cảm.
+- The `/ws` SOAP endpoint is called only by controlled **machine-to-machine clients**.
+- HTTP Basic credentials are supplied via an identity provider or `UserDetailsService`/password store outside this snippet; **never hard-code passwords**.
+- TLS is configured at the server/ingress and hops per policy.
+- WSDL/XSD downloads are permitted publicly to simplify the example; production may opt for authenticated GET.
+- CSRF is exempted **only for the SOAP scope** after verifying that no cookies/sessions/browser ambient credentials are used for sensitive operations.
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -296,50 +296,50 @@ public class SoapHttpSecurityConfiguration {
 }
 ```
 
-**Đây là hai beans trong cùng một cấu hình**, không phải toàn bộ dự án. Để thử thật còn cần `MessageDispatcherServlet`, `@EnableWs`, SOAP factory, JAXB endpoint, account/password verification provider và HTTPS.
+**These are two beans in one configuration**, not a complete project. To test it for real, you still need `MessageDispatcherServlet`, `@EnableWs`, a SOAP factory, a JAXB endpoint, an account/password verification provider, and HTTPS.
 
-**Giải thích từng điểm:**
+**Point-by-point explanation:**
 
-1. `@Order(1)` đặt chuỗi SOAP trước fallback. `securityMatcher("/ws/**")` giới hạn **toàn bộ chain**; các `requestMatchers(...)` phía trong chỉ chọn quy tắc authorization cho request **đã khớp chain**.
-2. `GET /ws/orders.wsdl` và `GET /ws/orders.xsd` được phép tải **không có nghĩa SOAP POST được phép ẩn danh**.
-3. `POST /ws/**` cần authenticated HTTP principal. Nếu matchers không khớp servlet path thực tế, `anyRequest().denyAll()` phải chặn; test cần phát hiện sớm mọi route khác.
-4. `.httpBasic(...)` chỉ kích hoạt HTTP Basic processing; không tự cấp username/password. Dùng password encoder và credential store được quản trị an toàn, không `withDefaultPasswordEncoder()` trong production.
-5. `SessionCreationPolicy.STATELESS` là lựa chọn cho M2M HTTP auth không cần session; nó không có nghĩa ứng dụng/ngăn khác **tuyệt đối không tạo session** nếu có code riêng.
-6. `.csrf(...ignoringRequestMatchers("/ws/**"))` là **ngoại lệ có phạm vi**, không phải một yêu cầu mặc định cho mọi SOAP service. Xem cảnh báo mục 6.
-7. Fallback `denyAll()` là nguyên tắc **không để một request ngoài `/ws/**` đi vào ứng dụng không được bảo vệ**. Nếu project có REST/UI/Actuator, thay fallback bằng chain chính sách phù hợp trước khi triển khai.
+1. `@Order(1)` places the SOAP chain before the fallback. `securityMatcher("/ws/**")` scopes the **entire chain**; the inner `requestMatchers(...)` only select authorization rules for requests **already matched by the chain**.
+2. Allowing `GET /ws/orders.wsdl` and `GET /ws/orders.xsd` **does not mean SOAP POST is allowed anonymously**.
+3. `POST /ws/**` requires an authenticated HTTP principal. If the matchers miss the actual servlet path, `anyRequest().denyAll()` should block; tests should catch any alternate route early.
+4. `.httpBasic(...)` only enables HTTP Basic processing; it does not provision usernames/passwords. Use a password encoder and a securely managed credential store, not `withDefaultPasswordEncoder()` in production.
+5. `SessionCreationPolicy.STATELESS` is a choice for M2M HTTP auth that needs no session; it does not mean the app or another layer **can never create a session** if custom code does so.
+6. `.csrf(...ignoringRequestMatchers("/ws/**"))` is a **scoped exemption**, not a default requirement for every SOAP service. See the warnings in section 6.
+7. The `denyAll()` fallback enforces the principle of **not letting requests outside `/ws/**` enter the application unprotected**. If the project has REST/UI/Actuator, replace the fallback with chains matching their policies before deployment.
 
-**Cảnh báo về matcher:** Trong các phiên bản Spring Security và cấu hình có **nhiều servlet** (Spring MVC và Spring-WS), overload sử dụng string matcher có thể cần thông tin servlet mapping cụ thể hoặc matcher tường minh. Không khẳng định `"/ws/**"` luôn khớp mọi container và context path; hãy kiểm tra phiên bản matcher, servlet path, forward/proxy rules và chạy integration tests trên đường URL thật. Với ứng dụng có nhiều servlet, lựa chọn `RequestMatcher` phù hợp với Servlet path thay vì chỉ sao chép pattern từ controller.
+**Matcher warning:** Across Spring Security versions and configurations with **multiple servlets** (Spring MVC and Spring-WS), string-matcher overloads may require specific servlet mapping information or an explicit matcher. Do not assume `"/ws/**"` always matches every container and context path; verify the matcher version, servlet path, and forward/proxy rules, and run integration tests against the real URLs. In multi-servlet apps, pick a `RequestMatcher` appropriate for the Servlet path rather than blindly copying controller patterns.
 
-### 5.2. Nếu có REST, đừng biến fallback thành public
+### 5.2. If You Have REST, Do Not Make the Fallback Public
 
-Một ứng dụng thực tế có thể cần:
+A real-world application might need:
 
 ```text
-@Order(1) SOAP: /ws/**   → HTTP Basic hoặc Bearer
+@Order(1) SOAP: /ws/**   → HTTP Basic or Bearer
 @Order(2) REST: /api/**  → OAuth2 Resource Server/JWT
 @Order(3) Web UI: /**    → form login + CSRF
 ```
 
-Mỗi chain có authentication mechanism, matcher, session/CSRF/error handling khác nhau. Không dùng một `http.csrf(csrf -> csrf.disable())` toàn ứng dụng để chữa một SOAP client không gửi CSRF token, vì nó có thể phá bảo vệ của **web UI dùng cookies/session**.
+Each chain has its own authentication mechanism, matcher, and session/CSRF/error handling. Do not use a global `http.csrf(csrf -> csrf.disable())` just to fix a SOAP client not sending a CSRF token, because that can break protection for a **web UI using cookies/sessions**.
 
-### 5.3. Nếu dùng Bearer/JWT thay HTTP Basic
+### 5.3. If Using Bearer/JWT Instead of HTTP Basic
 
-Với đối tác có OAuth2 access token, HTTP chain có thể dùng:
+For partners with OAuth2 access tokens, the HTTP chain can use:
 
 ```java
-// Chỉ là fragment thay thế .httpBasic(...), không đặt
-// song song nếu không có ý đồ đa cơ chế.
+// Fragment replacing .httpBasic(...) only; do not place
+// side-by-side unless multiple mechanisms are intentional.
 http.oauth2ResourceServer(oauth2 -> oauth2
     .jwt(Customizer.withDefaults()));
 ```
 
-Điều này yêu cầu dependency **Spring Security OAuth2 Resource Server/JWT** và cấu hình issuer/JWK/trust, audience, expiry, signing algorithms, scopes và principal mapping. `.authenticated()` đơn thuần chỉ yêu cầu token đã được Spring Security chấp nhận; nếu operation cần `SCOPE_order.read` hoặc authority riêng, thiết kế **authorization rules có ý nghĩa nghiệp vụ** và kiểm tra tại service.
+This requires the **Spring Security OAuth2 Resource Server/JWT** dependency and configuration of issuer/JWK/trust, audience, expiry, signing algorithms, scopes, and principal mapping. `.authenticated()` alone only requires a token accepted by Spring Security; if an operation requires `SCOPE_order.read` or a dedicated authority, design **meaningful business authorization rules** and enforce them in the service.
 
-HTTP Bearer/JWT không tự cung cấp **WS-Security Signature** trên SOAP Body. Nếu hợp đồng yêu cầu cả Bearer và signed SOAP Body, cần cấu hình hai lớp một cách tường minh.
+HTTP Bearer/JWT does not automatically provide **WS-Security Signature** on the SOAP Body. If the contract requires both Bearer and a signed SOAP Body, both layers must be configured explicitly.
 
-### 5.4. Đăng ký MessageDispatcherServlet
+### 5.4. Registering MessageDispatcherServlet
 
-Ví dụ servlet Spring Boot:
+Spring Boot servlet example:
 
 ```java
 import org.springframework.boot.web.servlet.ServletRegistrationBean;
@@ -366,78 +366,78 @@ public class OrderSoapServletConfiguration {
 }
 ```
 
-Đây là **mã riêng cho servlet registration**, không tự sinh WSDL/XSD hoặc authentication provider. `@EnableWs` kích hoạt Spring-WS infrastructure; không tự tạo HTTP `SecurityFilterChain`, không tự cấu hình TLS và không mặc nhiên bật WSS4J.
+This is **code solely for servlet registration**; it does not generate WSDL/XSD or an authentication provider. `@EnableWs` enables Spring-WS infrastructure; it does not automatically create an HTTP `SecurityFilterChain`, configure TLS, or enable WSS4J by default.
 
-Ở dự án dùng auto-configuration để đăng ký SOAP servlet, **không đăng ký thêm một servlet trùng URL**. Điều quan trọng là biết request thực đi tới servlet nào, và security matcher có bảo vệ đường đi đó không.
+In projects using auto-configuration to register the SOAP servlet, **do not register a second servlet on a duplicate URL**. What matters is knowing which servlet a real request reaches, and whether the security matcher covers that path.
 
-## 6. CSRF của Spring Security trong SOAP HTTP POST
+## 6. Spring Security CSRF in SOAP HTTP POST
 
-### 6.1. CSRF là vấn đề của browser credentials, không phải riêng REST
+### 6.1. CSRF Is a Browser Credentials Issue, Not REST-Specific
 
-**Cross-Site Request Forgery (CSRF)** xảy ra khi trình duyệt của nạn nhân tự đính kèm credential được lưu theo origin/cookie/chế độ browser vào một request ngoài ý muốn. SOAP qua HTTP POST **không tự miễn nhiễm** chỉ vì gửi XML thay vì HTML form.
+**Cross-Site Request Forgery (CSRF)** occurs when a victim's browser automatically attaches credentials stored per origin/cookie/browser state to an unintended request. SOAP over HTTP POST **is not automatically immune** just because it sends XML instead of an HTML form.
 
-Hai trường hợp khác nhau:
+Two cases differ:
 
-| Mô hình gọi SOAP | Đánh giá CSRF |
+| SOAP Call Model | CSRF Assessment |
 | --- | --- |
-| **M2M**: backend đối tác gọi bằng mTLS/Bearer riêng, không có browser, không dựa vào cookie/ambient browser credentials | Có thể cân nhắc **CSRF exemption đúng scope** khi các cơ chế xác thực/authorization, TLS, quota và kiểm soát nguồn phù hợp. |
-| **Trình duyệt** gọi SOAP với cookie session hoặc HTTP Basic credentials được trình duyệt tự gửi | **Có thể bị CSRF**; không tắt kiểm tra chỉ vì URL có `/ws`. Cần thiết kế CSRF token/origin/same-site policy phù hợp. |
-| Browser gọi qua proxy JavaScript và Bearer token gắn có chủ đích | Đánh giá chi tiết token storage/CORS/cookie; không khẳng định an toàn chỉ vì dùng Bearer. |
-| SOAP service nhận cả browser UI lẫn M2M trên cùng URL | Nên cân nhắc **tách endpoint/host/policy**, tránh một exemption lớn áp dụng cho cả hai. |
+| **M2M**: partner backend calls with dedicated mTLS/Bearer, no browser, not relying on cookies/ambient browser credentials | A **properly scoped CSRF exemption** may be considered when authentication/authorization, TLS, quotas, and source controls are in place. |
+| **Browser** calls SOAP with a session cookie or HTTP Basic credentials auto-sent by the browser | **Vulnerable to CSRF**; do not disable checks just because the URL contains `/ws`. Design proper CSRF token/origin/same-site policies. |
+| Browser calls via a JavaScript proxy with an explicitly attached Bearer token | Carefully evaluate token storage/CORS/cookies; do not claim safety merely because Bearer is used. |
+| SOAP service accepts both browser UI and M2M on the same URL | Consider **separating endpoints/hosts/policies** rather than applying one broad exemption to both. |
 
-**HTTP Basic trong browser có thể là ambient credential** sau khi trình duyệt đã xác thực. Vì vậy `SessionCreationPolicy.STATELESS` **không tự loại bỏ CSRF risk**. Nếu client là M2M thuần túy, cấu hình trong mục 5 phải đi cùng một ranh giới triển khai chứng minh không có browser flows/cookie auth đang lợi dụng cùng endpoint.
+**HTTP Basic in a browser can act as an ambient credential** after the browser has authenticated. Therefore `SessionCreationPolicy.STATELESS` **does not automatically eliminate CSRF risk**. If clients are purely M2M, the configuration in section 5 must be accompanied by a deployment boundary proving no browser flows/cookie auth are abusing the same endpoint.
 
-### 6.2. Vì sao không gọi csrf.disable() toàn hệ thống?
+### 6.2. Why Not Call csrf.disable() System-Wide?
 
-Ví dụ phản diện:
+Anti-pattern:
 
 ```java
-// PHẢN DIỆN nếu cùng ứng dụng có MVC/UI dùng cookie:
+// ANTI-PATTERN if the same app has MVC/UI using cookies:
 http.csrf(csrf -> csrf.disable());
 ```
 
-Một ứng dụng Spring Boot có thể phục vụ đồng thời:
+A Spring Boot application may simultaneously serve:
 
 ```text
 /ws/**          SOAP machine-to-machine
-/api/**         REST với bearer hoặc cookie
-/admin/**       Web UI với session cookie
+/api/**         REST with bearer or cookie
+/admin/**       Web UI with session cookie
 ```
 
-Tắt CSRF trên chain bao phủ toàn ứng dụng có thể khiến `/admin/**` dễ bị request giả mạo. **Cách tốt hơn** là dùng các `SecurityFilterChain` giới hạn scope hoặc `CsrfConfigurer.ignoringRequestMatchers(...)` cho đúng traffic M2M đã được đánh giá. Không thay HTTP authentication bằng CSRF token: hai biện pháp giải quyết hai rủi ro khác nhau.
+Disabling CSRF on a chain covering the whole app can leave `/admin/**` exposed to forged requests. **A better approach** is to use scoped `SecurityFilterChain` beans or `CsrfConfigurer.ignoringRequestMatchers(...)` strictly for evaluated M2M traffic. Never substitute a CSRF token for HTTP authentication: the two controls address different risks.
 
-### 6.3. CORS không phải “bảo vệ CSRF đã đủ”
+### 6.3. CORS Is Not "Sufficient CSRF Protection"
 
-**CORS** quyết định trình duyệt có cho JavaScript của origin khác đọc response hoặc gửi một số cross-origin requests hay không. Nó **không phải** cơ chế xác thực danh tính và không thay thế CSRF controls trong mọi trường hợp. Một số request có thể gây side effect dù browser không được đọc response.
+**CORS** governs whether a browser allows JavaScript from another origin to read responses or send certain cross-origin requests. It is **not** an identity authentication mechanism and does not replace CSRF controls in all cases. Certain requests can cause side effects even if the browser cannot read the response.
 
-SOAP M2M thường không cần mở CORS, nhất là với credentials. Nếu có browser SOAP client thật, cấu hình **allowlist origins, methods, headers, credentials policy** cùng CSRF và token storage đúng thay vì `allowedOrigins("*")` rồi dùng credentials.
+M2M SOAP normally does not need CORS enabled, especially with credentials. If a genuine browser SOAP client exists, configure **allowlisted origins, methods, headers, and credentials policy** alongside proper CSRF and token storage instead of `allowedOrigins("*")` with credentials.
 
-### 6.4. `permitAll` khác `web.ignoring`
+### 6.4. `permitAll` vs. `web.ignoring`
 
-Đối với WSDL GET công khai:
+For public WSDL GET:
 
 ```java
 .requestMatchers(HttpMethod.GET, "/ws/orders.wsdl").permitAll()
 ```
 
-vẫn để request đi qua **Spring Security filter chain** phù hợp (ví dụ security headers, firewall, correlation xử lý ở chain). Ngược lại, cấu hình `WebSecurityCustomizer` dùng `web.ignoring()` có thể bỏ qua Spring Security filters cho URL đó. **Không dùng `ignoring` chỉ để công bố WSDL**, trừ khi có lý do đặc biệt và đã xét các security protections bị bỏ qua.
+still sends the request through the appropriate **Spring Security filter chain** (e.g., security headers, firewall, correlation handling in the chain). Conversely, a `WebSecurityCustomizer` using `web.ignoring()` can bypass Spring Security filters for that URL. **Do not use `ignoring` just to publish a WSDL**, unless there is a specific reason and the bypassed security protections have been accounted for.
 
-## 7. Spring-WS EndpointInterceptor xử lý lớp SOAP
+## 7. Spring-WS EndpointInterceptor Handles the SOAP Layer
 
-### 7.1. Interceptor trước/sau endpoint
+### 7.1. Pre/Post-Endpoint Interceptor
 
-Một Spring-WS `EndpointInterceptor` có thể:
+A Spring-WS `EndpointInterceptor` can:
 
-- Kiểm tra SOAP Header cần được hiểu, correlation ID, WS-Addressing/WS-Security theo API.
-- Validate một số điều kiện xử lý message trước `@Endpoint`.
-- Xem SOAP response hoặc Fault để áp dụng policy thích hợp.
-- Bổ sung metrics/tracing an toàn, không ghi payload/secret tùy tiện.
+- Check SOAP Headers that must be understood, correlation IDs, and WS-Addressing/WS-Security per the API.
+- Validate message-processing preconditions before `@Endpoint`.
+- Inspect the SOAP response or Fault to apply appropriate policy.
+- Add safe metrics/tracing without arbitrarily logging payloads/secrets.
 
-`handleRequest(...)` trả `true` để tiếp tục hoặc `false` khi interceptor đã xử lý request và dừng chain. `handleResponse(...)`/`handleFault(...)` được gọi trong luồng response/Fault; nếu trả `false`, response có thể không được tiếp tục gửi theo quy tắc dispatcher. **Đừng trả false để “giả vờ thành công” sau một lỗi xác thực** — cần xử lý Fault/HTTP outcome rõ.
+`handleRequest(...)` returns `true` to continue or `false` when the interceptor has handled the request and stopped the chain. `handleResponse(...)`/`handleFault(...)` are called during the response/Fault flow; if they return `false`, the response might not continue being sent per dispatcher rules. **Do not return `false` to "pretend success" after an authentication failure**—handle the Fault/HTTP outcome explicitly.
 
-### 7.2. Wss4jSecurityInterceptor cho UsernameToken
+### 7.2. Wss4jSecurityInterceptor for UsernameToken
 
-Một service theo hợp đồng yêu cầu **UsernameToken PasswordDigest** có thể dùng:
+A service whose contract requires **UsernameToken PasswordDigest** can use:
 
 ```java
 import javax.security.auth.callback.CallbackHandler;
@@ -467,19 +467,19 @@ public class SoapMessageSecurityConfiguration {
 }
 ```
 
-Giải thích:
+Explanation:
 
-- `validationActions("UsernameToken")` yêu cầu WSS4J xử lý một UsernameToken action, **không tự yêu cầu Signature/Encryption**.
-- `partnerSecretCallback` phải là **bean thực** trả credential hoặc tiến hành verification đúng cơ chế WSS4J/credential provider; không lấy password từ file source cứng.
-- `setValidateRequest(true)` kích hoạt validation cho inbound request.
-- `setSkipValidationIfNoHeaderPresent(false)` giúp tránh việc bỏ qua validation vì thiếu Security Header, **nhưng phải test hành vi thực tế của cả chain và endpoint mapping**.
-- `setBspCompliant(true)` giữ yêu cầu WS-I Basic Security Profile; không nới lỏng profile chỉ để nhận một client không tuân thủ.
+- `validationActions("UsernameToken")` instructs WSS4J to process a UsernameToken action; it **does not automatically require Signature/Encryption**.
+- `partnerSecretCallback` must be a **real bean** that supplies credentials or performs verification via the proper WSS4J/credential provider mechanism; never load passwords from hard-coded source files.
+- `setValidateRequest(true)` enables validation for inbound requests.
+- `setSkipValidationIfNoHeaderPresent(false)` prevents skipping validation when the Security Header is missing, **though you must test the actual behavior of both the chain and endpoint mapping**.
+- `setBspCompliant(true)` enforces WS-I Basic Security Profile requirements; do not relax the profile just to accept a non-compliant client.
 
-**Quan trọng:** chỉ khai báo bean `Wss4jSecurityInterceptor` **chưa đủ**. Phải gắn nó vào Spring-WS endpoint interceptor chain, phải có SOAP message factory phù hợp và phải kiểm thử request thật.
+**Important:** merely declaring a `Wss4jSecurityInterceptor` bean **is not enough**. You must attach it to the Spring-WS endpoint interceptor chain, have a suitable SOAP message factory, and test real requests.
 
-### 7.3. Callback handler không phải PasswordEncoder đơn giản
+### 7.3. A Callback Handler Is Not a Simple PasswordEncoder
 
-Ví dụ một `CallbackHandler` có thể cấp shared secret cho WSS4J:
+Example `CallbackHandler` supplying a shared secret to WSS4J:
 
 ```java
 import java.io.IOException;
@@ -516,35 +516,35 @@ public final class PartnerSecretCallback implements CallbackHandler {
 }
 ```
 
-`PartnerSecretStore` là **abstraction do ứng dụng định nghĩa**, không phải Spring interface có sẵn. Trong source thực, nó phải có implementation dùng secret manager/credential store, phân biệt realm/tenant và quản trị rotation, expiry, rate limits. Callback không dùng trực tiếp `wsse:Username` làm bằng chứng authorization; WSS4J cần kiểm tra **password/digest** và các quy tắc nonce, timestamp, replay.
+`PartnerSecretStore` is an **application-defined abstraction**, not a built-in Spring interface. In real source code, it needs an implementation backed by a secret manager/credential store, distinguishing realms/tenants and managing rotation, expiry, and rate limits. The callback must not treat `wsse:Username` directly as proof of authorization; WSS4J must verify the **password/digest** and nonce, timestamp, and replay rules.
 
-**Đánh đổi thiết kế:** UsernameToken `PasswordDigest` theo profile OASIS dùng shared secret để verify; một backend chỉ giữ BCrypt/Argon2id salted hash **không thể trực tiếp tái tính digest** từ password gốc. Không “chữa” bằng cách cấp password hash đã lưu cho client dùng như shared secret. Chọn PasswordText qua TLS với verifier phù hợp, credential tương đương được bảo vệ, hoặc X.509/mTLS/signature theo threat model và hợp đồng.
+**Design trade-off:** OASIS UsernameToken `PasswordDigest` uses a shared secret for verification; a backend storing only salted BCrypt/Argon2id hashes **cannot directly recompute the digest** from the original password. Do not "fix" this by giving the stored password hash to the client to use as a shared secret. Choose PasswordText over TLS with an appropriate verifier, an equivalent protected credential, or X.509/mTLS/signature based on the threat model and contract.
 
-### 7.4. Replay cache và thời gian
+### 7.4. Replay Cache and Time
 
-Nếu policy yêu cầu UsernameToken Nonce/Created:
+If the policy requires UsernameToken Nonce/Created:
 
-- Nonce do client sinh mới, có entropy cao;
-- Created phải nằm trong freshness/future-skew window;
-- Server không được chấp nhận lại nonce trong window;
-- **Multi-node** phải dùng cache phù hợp dùng chung và xử lý race/failure; local map ở node A không biết nonce node B đã chấp nhận;
-- Khi cache unavailable, tránh **fail-open** làm request bypass replay detection;
-- Application vẫn cần **idempotency** với operation có side effect như `CancelOrder` hoặc `ChargePayment`.
+- Nonce must be freshly generated by the client with high entropy;
+- Created must fall within the freshness/future-skew window;
+- The server must not accept the same nonce again within the window;
+- **Multi-node** deployments must use an appropriate shared cache and handle races/failures; a local map on node A does not know nonces already accepted by node B;
+- When the cache is unavailable, avoid **fail-open** behavior that lets requests bypass replay detection;
+- The application still needs **idempotency** for operations with side effects such as `CancelOrder` or `ChargePayment`.
 
-Spring-WS các phiên bản có API `setValidationReplayCache(ReplayCache)` có thể cấu hình:
+Spring-WS versions that expose `setValidationReplayCache(ReplayCache)` can be configured as:
 
 ```java
 import org.apache.wss4j.common.cache.ReplayCache;
 
-// Trong bean soapInboundSecurity, nếu version hỗ trợ:
+// Inside the soapInboundSecurity bean, if supported by the version:
 security.setValidationReplayCache(distributedReplayCache);
 ```
 
-`distributedReplayCache` là bean WSS4J `ReplayCache` đã được kiểm thử với backend/configuration thực của deployment; **không có adapter nào biến cache local thành cache phân tán chỉ bằng tên bean**. `setValidationReplayCache` có trong Spring-WS **4.1.4** và cần đối chiếu version hiện hữu trước khi copy cấu hình.
+`distributedReplayCache` is a WSS4J `ReplayCache` bean tested with the deployment's real backend/configuration; **no adapter turns a local cache into a distributed one just by bean name**. `setValidationReplayCache` exists in Spring-WS **4.1.4** and should be checked against your current version before copying configuration.
 
-**Không nhầm `wsu:Created` trong UsernameToken với một `wsu:Timestamp` action riêng.** Nếu yêu cầu cả `UsernameToken` và `Timestamp`, validation policy phải cấu hình/kiểm tra **cả hai** theo WSDL/WS-SecurityPolicy; một action không thay thế việc validate action kia.
+**Do not confuse `wsu:Created` inside UsernameToken with a separate `wsu:Timestamp` action.** If both `UsernameToken` and `Timestamp` are required, the validation policy must configure/check **both** per WSDL/WS-SecurityPolicy; one action does not substitute for validating the other.
 
-### 7.5. Đăng ký interceptor đúng vào Spring-WS
+### 7.5. Registering the Interceptor Properly in Spring-WS
 
 ```java
 import java.util.List;
@@ -572,54 +572,54 @@ public class SoapInterceptorsConfiguration implements WsConfigurer {
 }
 ```
 
-Ứng dụng cần **một `@EnableWs` cấu hình Spring-WS** (ví dụ mục 5.4) để `WsConfigurer` được sử dụng. Không nhầm `addInterceptors(...)` ở đây với `HttpSecurity.addFilterBefore(...)`; đó là hai extension points của **hai hệ thống khác nhau**.
+The application needs **one `@EnableWs` Spring-WS configuration** (e.g., section 5.4) for `WsConfigurer` to be used. Do not confuse `addInterceptors(...)` here with `HttpSecurity.addFilterBefore(...)`; those are two extension points of **two different systems**.
 
-Nếu có interceptor xác thực, XSD validation, logging, tracing, hãy thiết kế **thứ tự xử lý** để không ghi payload nhạy cảm trước kiểm tra; bảo vệ parser và quotas ở HTTP/mime parser phải ở lớp sớm hơn. Khi nhiều `WsConfigurer` đóng góp interceptors, cần kiểm tra order thực tế. Chỉ dựa vào `interceptors.add(security)` không chứng minh một validator khác không chạy trước nó.
+When combining authentication, XSD validation, logging, and tracing interceptors, design the **processing order** so sensitive payloads are not logged before checks; parser protection and quotas at the HTTP/MIME parser belong at an earlier layer. When multiple `WsConfigurer` beans contribute interceptors, check the actual order. Simply relying on `interceptors.add(security)` does not prove another validator won't run before it.
 
-### 7.6. Signature, encryption và attachment security
+### 7.6. Signature, Encryption, and Attachment Security
 
-Nếu contract yêu cầu chữ ký SOAP Body, `validationActions` có thể cần `Signature` và một truststore/`Crypto` được cấu hình:
+If the contract requires a signed SOAP Body, `validationActions` may need `Signature` and a configured truststore/`Crypto`:
 
 ```java
-// Minh họa policy thay thế/đầy đủ hơn;
-// chưa có validationSignatureCrypto/WS-SecurityPolicy nên
-// KHÔNG phải cấu hình production hoàn chỉnh.
+// Illustrates a more complete/alternative policy;
+// lacks validationSignatureCrypto/WS-SecurityPolicy, so this is
+// NOT a complete production configuration.
 security.setValidationActions("UsernameToken Timestamp Signature");
 ```
 
-Đây **không phải** chỉ việc thêm ba từ cho đẹp: cần certificate trust, signed-parts policy, replay/timestamp, KeyInfo/reference checks, XML canonicalization và đúng WSS4J configuration.
+This is **not** just adding three nice words: it requires certificate trust, a signed-parts policy, replay/timestamp checks, KeyInfo/reference checks, XML canonicalization, and proper WSS4J configuration.
 
-**UsernameToken PasswordDigest không ký Body.** TLS bảo vệ dữ liệu trên **mỗi TLS hop**, nhưng nếu có SOAP intermediaries chấm dứt TLS rồi sửa XML, cần XML Signature kiểm tra **đúng node được sử dụng**; đối với MTOM/SwA attachments còn phải xác định **bytes tệp có được bao phủ bởi chữ ký hay không**. Không mặc định một `ds:Signature` bất kỳ đã bảo vệ toàn bộ message.
+**UsernameToken PasswordDigest does not sign the Body.** TLS protects data on **each TLS hop**, but if SOAP intermediaries terminate TLS and can alter XML, you need XML Signature verifying the **exact nodes used**; for MTOM/SwA attachments, you must also determine **whether the file bytes are covered by the signature**. Never assume any arbitrary `ds:Signature` protects the entire message.
 
-## 8. Ba mô hình bảo vệ SOAP cần phân biệt
+## 8. Three SOAP Protection Models to Distinguish
 
-Một dịch vụ có thể chọn **HTTP-only authentication**, **WS-Security-only authentication qua HTTPS**, hoặc **kết hợp**. Quyết định phải được thỏa thuận trong hợp đồng/policy và kiểm thử end-to-end.
+A service may choose **HTTP-only authentication**, **WS-Security-only authentication over HTTPS**, or **a combination**. The decision must be agreed upon in the contract/policy and tested end-to-end.
 
-### 8.1. Mô hình A — xác thực HTTP, không bắt UsernameToken
+### 8.1. Model A — HTTP Authentication Without Requiring UsernameToken
 
 ```text
-HTTPS / mTLS tùy policy
+HTTPS / mTLS per policy
     ↓
 SecurityFilterChain /ws/**:
-    HTTP Basic hoặc OAuth2 Bearer token → authenticated
+    HTTP Basic or OAuth2 Bearer token → authenticated
     ↓
 MessageDispatcherServlet / EndpointInterceptor
-    (logging an toàn, validation, SOAPAction policy ...)
+    (safe logging, validation, SOAPAction policy ...)
     ↓
 @Endpoint / application authorization
 ```
 
-Mô hình này hợp lý khi hai phía thống nhất **HTTPS + HTTP authentication** và không có yêu cầu WS-Security Message Security trong contract. **Không cần thêm UsernameToken chỉ để “có hai lớp”**, vì có thể làm phức tạp credential lifecycle mà không giải quyết một rủi ro cụ thể.
+This model makes sense when both parties agree on **HTTPS + HTTP authentication** and there is no WS-Security Message Security requirement in the contract. **Do not add UsernameToken just to "have two layers"**, as it can complicate credential lifecycles without mitigating a concrete risk.
 
-**Nhưng HTTP authentication không ký SOAP Body end-to-end** khi request đi qua intermediary có thể thay đổi XML ngoài TLS hop. Nếu cần tính toàn vẹn thông điệp xuyên nhiều hop, phải thêm chữ ký/chính sách phù hợp hoặc thay kiến trúc trust boundary.
+**However, HTTP authentication does not sign the SOAP Body end-to-end** when requests traverse an intermediary capable of modifying XML outside a TLS hop. If multi-hop message integrity is required, add appropriate signatures/policies or change the trust boundary architecture.
 
-### 8.2. Mô hình B — HTTP permitAll cho POST nhưng WS-Security bắt buộc
+### 8.2. Model B — HTTP permitAll for POST With Mandatory WS-Security
 
-Một hệ thống legacy có thể quy định partner chỉ gửi `wsse:UsernameToken` hoặc SOAP Signature, không gửi HTTP Basic/Bearer. Khi đó HTTP layer **không yêu cầu một HTTP principal**, nhưng vẫn có thể giữ Spring Security filters cho protection headers/firewall, scope/method restrictions. Thực hiện authentication ở WSS4J:
+A legacy system may stipulate that partners only send `wsse:UsernameToken` or a SOAP Signature, without HTTP Basic/Bearer. In that case, the HTTP layer **does not require an HTTP principal**, though it can still retain Spring Security filters for protection headers/firewall and scope/method restrictions. Perform authentication in WSS4J:
 
 ```java
-// PHƯƠNG ÁN THAY THẾ cấu hình HTTP Basic ở mục 5.
-// Không đăng ký đồng thời hai @Order(1) chains cho /ws/**.
+// ALTERNATIVE to the HTTP Basic configuration in section 5.
+// Do not register two @Order(1) chains for /ws/** simultaneously.
 @Bean
 @Order(1)
 SecurityFilterChain soapWsSecurityOnlyHttpChain(HttpSecurity http)
@@ -629,7 +629,7 @@ SecurityFilterChain soapWsSecurityOnlyHttpChain(HttpSecurity http)
             .requestMatchers(HttpMethod.GET, "/ws/orders.wsdl")
                 .permitAll()
             .requestMatchers(HttpMethod.POST, "/ws/**")
-                .permitAll() // Chỉ là HTTP entry; SOAP auth vẫn bắt buộc.
+                .permitAll() // HTTP entry only; SOAP auth remains mandatory.
             .anyRequest().denyAll())
         .sessionManagement(session -> session
             .sessionCreationPolicy(SessionCreationPolicy.STATELESS))
@@ -638,65 +638,65 @@ SecurityFilterChain soapWsSecurityOnlyHttpChain(HttpSecurity http)
 }
 ```
 
-Đây là **một snippet cấu hình thay thế**, sử dụng import/annotations của mục 5, không phải bean thêm vào cùng ứng dụng. SecurityFilterChain ở HTTP cho SOAP POST đi tiếp **không có nghĩa endpoint công khai** nếu **WSS4J interceptor được áp dụng bắt buộc cho mọi protected operation**.
+This is an **alternative configuration snippet**, using the imports/annotations from section 5, not an additional bean in the same app. Allowing SOAP POST through the HTTP `SecurityFilterChain` **does not make the endpoint public** as long as the **WSS4J interceptor is mandatorily applied to every protected operation**.
 
-Rủi ro lớn nhất của mô hình này là:
+The biggest risks of this model are:
 
-- Bỏ quên một `@Endpoint`/operation không được gắn interceptor;
-- `skipValidationIfNoHeaderPresent=true` hoặc header không hợp lệ nhưng vẫn xử lý;
-- Có đường URL/servlet khác đi tới cùng business service mà bỏ qua WS-Security;
-- Một endpoint không được mapping hoặc XML malformed xảy ra trước SOAP security, gây tiêu thụ tài nguyên;
-- Principal của WSS4J không được đưa vào application authorization đúng cách;
-- Replay cache/clock policy không hoạt động qua nhiều node.
+- Forgetting an `@Endpoint`/operation that lacks the interceptor;
+- `skipValidationIfNoHeaderPresent=true` or invalid headers still being processed;
+- Another URL/servlet path reaching the same business service while bypassing WS-Security;
+- An unmapped endpoint or malformed XML occurring before SOAP security, consuming resources;
+- The WSS4J principal not being propagated properly into application authorization;
+- Replay cache/clock policy failing to operate across multiple nodes.
 
-**Nên tách các SOAP endpoints public và protected thành servlet/binding riêng hoặc cấu hình mapping/interceptor có kiểm chứng.** Không dùng `permitAll` vì tiện rồi để application service tự “tin” `wsse:Username`.
+**Separate public and protected SOAP endpoints into distinct servlets/bindings or use verified interceptor mappings.** Never use `permitAll` for convenience and then let the application service blindly "trust" `wsse:Username`.
 
-### 8.3. Mô hình C — yêu cầu cả HTTP và WS-Security
+### 8.3. Model C — Requiring Both HTTP and WS-Security
 
 ```text
 HTTPS / mTLS
     ↓
-HTTP Basic hoặc Bearer
+HTTP Basic or Bearer
   → HTTP principal = partner-gateway-A
     ↓
 WSS4J UsernameToken/Signature
   → SOAP security identity = partner-business-A
     ↓
 Identity binding policy:
-  HTTP partner A ↔ SOAP partner A được phép kết hợp?
+  Are HTTP partner A ↔ SOAP partner A allowed together?
     ↓
 Application authorization
     ↓
 SOAP response / Fault
 ```
 
-Mô hình này có thể phù hợp khi:
+This model may fit when:
 
-- Gateway đòi OAuth2/Bearer/mTLS để cho vào private API;
-- SOAP contract của đối tác **vẫn bắt WS-Security UsernameToken/Signature**;
-- Có nhu cầu xác thực **transport client** và **business sender** tách biệt;
-- Cần integrity end-to-end qua intermediaries.
+- The gateway requires OAuth2/Bearer/mTLS for access to the private API;
+- The partner's SOAP contract **still mandates WS-Security UsernameToken/Signature**;
+- There is a need to authenticate the **transport client** and **business sender** separately;
+- End-to-end integrity across intermediaries is required.
 
-Nhưng **hai credential không tự tạo “bảo mật gấp đôi”** nếu chúng dùng chung secret, bị log cùng chỗ, có cùng đường bypass hoặc principal không được đối chiếu. Nếu HTTP principal là partner A nhưng SOAP Header khai partner B, hệ thống cần **identity binding policy rõ** (cho phép, map, hoặc từ chối), thay vì âm thầm lấy token nào xử lý sau cùng.
+However, **two credentials do not automatically produce "double security"** if they share the same secret, are logged together, share a bypass path, or their principals are never reconciled. If the HTTP principal is partner A while the SOAP Header claims partner B, the system needs an **explicit identity binding policy** (allow, map, or reject), rather than silently taking whichever token is processed last.
 
-### 8.4. Ma trận chọn kiến trúc
+### 8.4. Architecture Selection Matrix
 
-| Nhu cầu | Mô hình cân nhắc | Bảo vệ còn phải bổ sung |
+| Requirement | Model to Consider | Additional Protections Needed |
 | --- | --- | --- |
-| M2M internal, client có OAuth2 access token, chỉ cần TLS từng hop | HTTP-only có thể đủ. | Rate limit, authorization, XSD, trust proxy, TLS, observability. |
-| Đối tác legacy quy định UsernameToken và không hỗ trợ HTTP credentials | WS-Security-only ở SOAP + HTTPS. | SOAP interceptor bắt buộc, replay cache, XML parser/quota, principal mapping. |
-| Gateway yêu cầu mTLS/Bearer, hợp đồng SOAP yêu cầu Signature | Kết hợp HTTP/transport + WS-Security. | Truststore, signature signed-part checks, identity binding, authorization. |
-| Nhiều node nhận UsernameToken PasswordDigest | Mô hình có WS-Security + distributed replay cache. | Created/future-skew validation, cache failure mode, idempotency. |
-| Web UI dùng cookie gọi SOAP | Không miễn CSRF chỉ vì SOAP; có thể tách API. | CSRF token, browser cookie/session/CORS policy, origin testing. |
-| Data nhạy cảm qua SOAP intermediaries | WS-Security Signature/Encryption phù hợp, có thể cùng HTTPS. | Node trust, key/certificate lifecycle, signed-attachment coverage. |
+| Internal M2M, client has OAuth2 access token, hop-by-hop TLS suffices | HTTP-only may suffice. | Rate limit, authorization, XSD, proxy trust, TLS, observability. |
+| Legacy partner mandates UsernameToken and cannot send HTTP credentials | WS-Security-only at SOAP + HTTPS. | Mandatory SOAP interceptor, replay cache, XML parser/quotas, principal mapping. |
+| Gateway requires mTLS/Bearer, SOAP contract requires Signature | Combined HTTP/transport + WS-Security. | Truststore, signature signed-part checks, identity binding, authorization. |
+| Multiple nodes accepting UsernameToken PasswordDigest | Model with WS-Security + distributed replay cache. | Created/future-skew validation, cache failure mode, idempotency. |
+| Web UI using cookies calls SOAP | Do not exempt CSRF just because it is SOAP; consider separating APIs. | CSRF token, browser cookie/session/CORS policy, origin testing. |
+| Sensitive data traversing SOAP intermediaries | Appropriate WS-Security Signature/Encryption, potentially with HTTPS. | Node trust, key/certificate lifecycle, signed-attachment coverage. |
 
-**Không áp một mô hình bảo vệ cho mọi dịch vụ chỉ vì stack hỗ trợ nó.** Chọn theo network trust model, đối tác, WSDL/WS-SecurityPolicy, loại dữ liệu, hậu quả side effect và khả năng vận hành.
+**Do not force one protection model onto every service simply because the stack supports it.** Choose based on the network trust model, partners, WSDL/WS-SecurityPolicy, data sensitivity, side-effect impact, and operational capability.
 
-## 9. Ai là principal? Không trộn HTTP Authentication và SOAP UsernameToken
+## 9. Who Is the Principal? Do Not Mix HTTP Authentication and SOAP UsernameToken
 
-### 9.1. Spring SecurityContextHolder phản ánh authentication mà HTTP chain thiết lập
+### 9.1. Spring SecurityContextHolder Reflects the Authentication Set by the HTTP Chain
 
-Khi HTTP Basic/Bearer validation thành công, Spring Security có thể lưu `Authentication` đã xác minh trong `SecurityContext` của request. Application service thường có thể đọc qua:
+When HTTP Basic/Bearer validation succeeds, Spring Security can store the verified `Authentication` in the request's `SecurityContext`. Application services can typically read it via:
 
 ```java
 import org.springframework.security.core.Authentication;
@@ -706,28 +706,28 @@ Authentication authentication =
     SecurityContextHolder.getContext().getAuthentication();
 
 if (authentication == null || !authentication.isAuthenticated()) {
-    throw new SecurityException("HTTP principal chưa xác thực");
+    throw new SecurityException("HTTP principal is not authenticated");
 }
 ```
 
-Đây chỉ là **fragment về API**, không phải authorization đầy đủ. Một số context có thể chứa `AnonymousAuthenticationToken` mà `isAuthenticated()` có thể trả true; để yêu cầu identity thực, phải dùng Spring Security authorization rules hoặc check loại/principal/authorities phù hợp, **không dựa vào boolean đơn độc**.
+This is only an **API fragment**, not complete authorization. Some contexts may hold an `AnonymousAuthenticationToken` where `isAuthenticated()` can return true; to require a real identity, use Spring Security authorization rules or check the type/principal/authorities properly, **never relying on a lone boolean**.
 
-**Cảnh báo quan trọng:** Nếu HTTP chain cấu hình `permitAll` và server **chỉ** xác thực bằng WSS4J callback đơn giản, `SecurityContextHolder` **không tự động** chứa principal từ SOAP UsernameToken. Một callback chỉ cung cấp password cho WSS4J có thể xác minh token mà không tạo `Authentication` cho Spring Security.
+**Critical warning:** If the HTTP chain is configured with `permitAll` and the server **only** authenticates via a simple WSS4J callback, `SecurityContextHolder` **does not automatically** contain the principal from SOAP UsernameToken. A callback that merely supplies a password to WSS4J can verify the token without creating a Spring Security `Authentication`.
 
-### 9.2. Khi dùng Spring Security integration cho WSS4J
+### 9.2. When Using Spring Security Integration for WSS4J
 
-Spring-WS cung cấp `SpringSecurityPasswordValidationCallbackHandler` (theo phiên bản tương ứng), giúp tích hợp credential validation với Spring Security `UserDetailsService` và thông tin principal. Nhưng:
+Spring-WS provides `SpringSecurityPasswordValidationCallbackHandler` (depending on version), helping integrate credential validation with Spring Security `UserDetailsService` and principal details. However:
 
-- Phải đối chiếu **hành vi xác thực thực tế** và cấu hình `PasswordEncoder`/`UserDetailsService`.
-- PasswordDigest có yêu cầu shared secret/equivalent khác với salted password hash một chiều; không giả định mọi user store đều xác minh được Digest.
-- Phải kiểm tra **roles/authorities/tenant context** và lifecycle security context xuyên các callbacks.
-- Nếu application có **hai authentication sources**, cần quy định identity priority/binding, không để SOAP callback vô tình thay thế HTTP principal của người gọi khác mà thiếu đối chiếu.
+- Verify the **actual authentication behavior** and `PasswordEncoder`/`UserDetailsService` setup.
+- PasswordDigest has different shared-secret/equivalent requirements from a one-way salted password hash; do not assume every user store can verify Digests.
+- Check **roles/authorities/tenant context** and security context lifecycle across callbacks.
+- If the application has **two authentication sources**, define identity priority/binding so a SOAP callback does not inadvertently overwrite the HTTP principal of a different caller without reconciliation.
 
-Một số kiến trúc có thể **giữ hai identities riêng** và tạo một `EffectivePartnerIdentity` đã được kiểm chứng bằng policy trước khi vào domain service, thay vì ghi đè `SecurityContextHolder` giữa chừng.
+Some architectures **keep the two identities separate** and construct a policy-verified `EffectivePartnerIdentity` before entering the domain service, rather than overwriting `SecurityContextHolder` mid-flight.
 
-### 9.3. Mẫu identity binding khi có hai nguồn
+### 9.3. Identity Binding Pattern With Two Sources
 
-Giả sử:
+Suppose:
 
 ```text
 HTTP JWT principal = gateway-client-17
@@ -737,10 +737,10 @@ Allowed binding table:
   gateway-client-18  → supplier-B
 ```
 
-Ứng dụng cần chứng minh **cả hai identities đều được xác minh bởi nguồn có thẩm quyền**, rồi kiểm tra `(httpPrincipal, soapPrincipal)` trong allowlist mapping. Chỉ khớp tên chuỗi từ request chưa đủ:
+The application must prove **both identities were verified by authoritative sources**, then check `(httpPrincipal, soapPrincipal)` against the allowlist mapping. Matching raw string names from the request is insufficient:
 
 ```java
-// Pseudocode có typed abstractions của ứng dụng:
+// Pseudocode with application-specific typed abstractions:
 public EffectivePartnerIdentity resolve(
         VerifiedHttpIdentity httpIdentity,
         VerifiedSoapIdentity soapIdentity) {
@@ -754,13 +754,13 @@ public EffectivePartnerIdentity resolve(
 }
 ```
 
-`VerifiedHttpIdentity`/`VerifiedSoapIdentity`/`bindingPolicy` là các kiểu **do hệ thống định nghĩa**, không phải Spring beans dựng sẵn. Đầu vào phải đến từ **kết quả validation**, không parse raw `Authorization` hoặc `wsse:Username` rồi tự gắn nhãn “Verified”.
+`VerifiedHttpIdentity`/`VerifiedSoapIdentity`/`bindingPolicy` are **application-defined types**, not pre-built Spring beans. Inputs must originate from **validation results**, not by parsing raw `Authorization` or `wsse:Username` and labeling them "Verified".
 
-Khi không có WS-Security authentication trong contract, không tạo một `VerifiedSoapIdentity` giả chỉ để dùng logic này. Chỉ áp binding giữa các nguồn thực sự có và đã được kiểm chứng.
+When WS-Security authentication is not in the contract, do not fabricate a dummy `VerifiedSoapIdentity` just to reuse this logic. Only enforce binding between sources that genuinely exist and have been verified.
 
-### 9.4. Authorization theo operation và tài nguyên
+### 9.4. Operation-Level and Resource-Level Authorization
 
-Giả sử partner A có quyền `ORDER_READ` nhưng chỉ được xem đơn của chính họ. Có thể dùng Spring Method Security ở **application service layer**:
+Suppose partner A holds `ORDER_READ` permission but may only view their own orders. Spring Method Security can be used at the **application service layer**:
 
 ```java
 import org.springframework.security.access.prepost.PreAuthorize;
@@ -789,26 +789,26 @@ public class OrderApplicationService {
 }
 ```
 
-Đây là **ví dụ minh họa tách thành các lớp Java riêng**; `OrderRepository`, `PartnerAuthorizationPolicy`, `AuthenticatedPartner`, `OrderSummary` và `AccessDeniedOrderException` là các abstraction ứng dụng. Muốn `@PreAuthorize` hoạt động cần **`@EnableMethodSecurity`** và gọi qua Spring-managed proxy phù hợp; không tự kết luận annotation có tác dụng nếu gọi `this.method(...)` nội bộ/self-invocation.
+This is an **illustrative example separated into distinct Java classes**; `OrderRepository`, `PartnerAuthorizationPolicy`, `AuthenticatedPartner`, `OrderSummary`, and `AccessDeniedOrderException` are application abstractions. For `@PreAuthorize` to take effect, **`@EnableMethodSecurity`** must be enabled and calls must go through the proper Spring-managed proxy; do not assume the annotation works on internal `this.method(...)` self-invocations.
 
-Mẫu trên có **hai ràng buộc độc lập**:
+This pattern enforces **two independent constraints**:
 
-1. Quyền tổng quát `ORDER_READ` từ security context đã được xác thực.
-2. Quyền **ở cấp resource** dựa trên partner đã được map hợp lệ.
+1. Broad `ORDER_READ` authority from the authenticated security context.
+2. **Resource-level** permission based on the validly mapped partner.
 
-Ở mô hình **WS-Security-only**, nếu chưa bridge principal/authorities vào Spring Method Security, `@PreAuthorize` có thể thấy anonymous/không có authority. Khi đó phải thiết kế integration chính xác hoặc thực hiện authorization ở application service bằng `AuthenticatedPartner` đã được xác minh, không tự tắt method security cho request SOAP.
+In a **WS-Security-only** model, if the principal/authorities are not bridged into Spring Method Security, `@PreAuthorize` may see an anonymous user or no authorities. In that case, implement the integration accurately or enforce authorization in the application service using the verified `AuthenticatedPartner`—never turn off method security for SOAP requests.
 
-### 9.5. Principal context và async execution
+### 9.5. Principal Context and Async Execution
 
-`SecurityContextHolder` dùng strategy quản lý context theo thread trong nhiều cấu hình Servlet. Khi endpoint chuyển sang `@Async`, executor, reactive pipeline hoặc background job, **không được giả định context tự đi theo**. Có thể dùng cơ chế ủy quyền context được Spring Security hỗ trợ hoặc truyền **partner identity đã rút gọn/được xác thực** dưới dạng tham số business; cần dọn context và tránh rò principal giữa requests.
+`SecurityContextHolder` uses a thread-bound context strategy in many Servlet configurations. When an endpoint delegates to `@Async`, an executor, a reactive pipeline, or a background job, **never assume the context automatically propagates**. Use Spring Security-supported context delegation mechanisms or pass a **compact/verified partner identity** as a business parameter; ensure context cleanup and avoid leaking principals between requests.
 
-**Không dùng một field singleton `currentPartner`** bên trong interceptor để chứa danh tính mỗi request. Server xử lý song song sẽ gây race và lộ dữ liệu chéo tenant.
+**Never store per-request identity in a singleton field `currentPartner`** inside an interceptor. Concurrent requests on the server will cause race conditions and cross-tenant data leaks.
 
-## 10. Một HTTP security rule không thay SOAP security policy
+## 10. An HTTP Security Rule Does Not Replace a SOAP Security Policy
 
-### 10.1. HTTP path/method chưa đủ để phân quyền operation
+### 10.1. HTTP Path/Method Alone Is Not Enough for Operation Authorization
 
-Nhiều SOAP services dùng **cùng một `POST /ws`** cho hàng chục operations:
+Many SOAP services share **a single `POST /ws`** across dozens of operations:
 
 ```text
 POST /ws: GetOrder
@@ -817,48 +817,48 @@ POST /ws: ChargePayment
 POST /ws: UploadDocument
 ```
 
-Vì URL giống nhau, `requestMatchers(HttpMethod.POST, "/ws/**").authenticated()` chỉ biết user **có HTTP identity**, không biết họ được thực hiện operation nào. Không cố tạo bốn URL patterns giả định chỉ vì có bốn Java methods. Phân quyền operation ở **application/endpoint layer**, dựa trên QName/WSDL operation và identity đã xác thực, sau đó kiểm tra quyền dữ liệu.
+Because the URL is identical, `requestMatchers(HttpMethod.POST, "/ws/**").authenticated()` only knows the user **has an HTTP identity**, not which operations they may invoke. Do not try to invent four artificial URL patterns just because there are four Java methods. Authorize operations at the **application/endpoint layer**, based on the QName/WSDL operation and verified identity, then verify data-level access.
 
-### 10.2. SOAPAction không phải authorization
+### 10.2. SOAPAction Is Not Authorization
 
-`SOAPAction` là metadata của SOAP 1.1 HTTP binding; SOAP 1.2 thường sử dụng `action` parameter của `Content-Type`. Các giá trị này có thể bị client đặt tùy ý và không chứng minh một operation đã được phép.
+`SOAPAction` is metadata of the SOAP 1.1 HTTP binding; SOAP 1.2 typically uses the `action` parameter of `Content-Type`. Clients can set these values arbitrarily, and they do not prove an operation is authorized.
 
-Nếu hệ thống định tuyến bằng `@SoapAction` hoặc gateway chặn theo action, cần kiểm tra action/Body QName/WS-Addressing action **nhất quán theo contract** và vẫn bắt buộc authorization. **Không cho rằng SOAPAction đúng đồng nghĩa payload đã được ký/xác thực.**
+If the system routes via `@SoapAction` or a gateway filters by action, verify that the action/Body QName/WS-Addressing action are **consistent with the contract**, and still enforce authorization. **Do not assume a valid SOAPAction means the payload was signed or authenticated.**
 
-### 10.3. XSD validation vẫn là bước độc lập
+### 10.3. XSD Validation Remains an Independent Step
 
-Một request có cả HTTP Bearer hợp lệ và UsernameToken hợp lệ vẫn có thể thiếu field bắt buộc, sai QName, vi phạm `xs:sequence` hoặc chứa XML quá lớn. `PayloadValidatingInterceptor` hoặc validation layer phải kiểm tra dữ liệu theo XSD, còn application service kiểm tra domain invariants.
+A request carrying both a valid HTTP Bearer token and a valid UsernameToken can still omit required fields, have the wrong QName, violate `xs:sequence`, or contain oversized XML. `PayloadValidatingInterceptor` or the validation layer must check data against the XSD, while the application service enforces domain invariants.
 
-**Không suy rằng WSS4J validation thành công cũng validate XSD payload.** Ngược lại, XSD hợp lệ không chứng minh caller đã được xác thực.
+**Do not infer that passing WSS4J validation also validates the XSD payload.** Conversely, valid XSD does not prove the caller is authenticated.
 
-### 10.4. Vì sao phạm vi một SOAP interceptor cần được kiểm tra?
+### 10.4. Why Must the Scope of a SOAP Interceptor Be Checked?
 
-`WsConfigurer.addInterceptors(...)` thường bổ sung interceptors vào những endpoint mappings do `@EnableWs` quản lý. Nếu dự án có:
+`WsConfigurer.addInterceptors(...)` typically adds interceptors to endpoint mappings managed by `@EnableWs`. If a project has:
 
-- SOAP operations công khai và SOAP operations bảo vệ;
-- Nhiều servlet/context có policies khác nhau;
-- Custom endpoint mappings hoặc raw `WebServiceMessageReceiver`;
-- SOAP message đi qua proxy trước dispatcher;
+- Both public and protected SOAP operations;
+- Multiple servlets/contexts with different policies;
+- Custom endpoint mappings or a raw `WebServiceMessageReceiver`;
+- SOAP messages passing through a proxy before the dispatcher;
 
-thì không được giả định một bean WSS4J sẽ tự bảo vệ **mọi đường gọi tới business code**. Tốt nhất **tách protected endpoint group/servlet** hoặc thiết kế endpoint-specific mapping của interceptor với test bao phủ; tránh đặt `setSkipValidationIfNoHeaderPresent(true)` toàn cục rồi hy vọng operation nào nhạy cảm sẽ tự từ chối.
+then you must not assume one WSS4J bean automatically protects **every path into business code**. It is best to **separate protected endpoint groups/servlets** or configure tested endpoint-specific interceptor mappings; avoid setting `setSkipValidationIfNoHeaderPresent(true)` globally and hoping sensitive operations will reject missing headers on their own.
 
-### 10.5. Không đăng ký cùng một lớp bảo mật ở hai nơi vì tên giống nhau
+### 10.5. Do Not Register the Same Security Layer in Two Places Because Names Sound Similar
 
-`EndpointInterceptor` không phải `jakarta.servlet.Filter`. Cố gọi:
+`EndpointInterceptor` is not `jakarta.servlet.Filter`. Attempting to call:
 
 ```java
-// Sai về kiến trúc/type: Wss4jSecurityInterceptor
-// không được đưa thẳng vào Servlet FilterChainProxy.
+// Architecturally/type-wise wrong: Wss4jSecurityInterceptor
+// cannot be placed directly into Servlet FilterChainProxy.
 http.addFilterBefore(wss4jSecurityInterceptor, SomeServletFilter.class);
 ```
 
-sẽ không tạo một WS-Security pipeline đúng. Dùng `WsConfigurer.addInterceptors` hoặc cấu hình endpoint mapping của **Spring-WS** cho WSS4J; dùng Spring Security filters cho HTTP.
+will not create a working WS-Security pipeline. Use `WsConfigurer.addInterceptors` or **Spring-WS** endpoint mapping configuration for WSS4J; use Spring Security filters for HTTP.
 
-## 11. HTTP 401/403 khác SOAP Security Fault và business SOAP Fault
+## 11. HTTP 401/403 vs. SOAP Security Fault vs. Business SOAP Fault
 
-### 11.1. HTTP layer có thể chặn trước khi có SOAP Envelope
+### 11.1. The HTTP Layer Can Block Before Any SOAP Envelope Exists
 
-Khi request thiếu HTTP Basic credentials và chain yêu cầu `authenticated()`, Spring Security có thể trả:
+When a request lacks HTTP Basic credentials and the chain requires `authenticated()`, Spring Security can return:
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -866,13 +866,13 @@ WWW-Authenticate: Basic realm="..."
 Content-Length: 0
 ```
 
-**Đây là response minh họa**, không bảo đảm mọi Spring Security entry point trả `Content-Length: 0`; có deployment trả HTML/JSON error body hoặc headers khác. Điểm quan trọng: **HTTP 401 không bắt buộc có SOAP Envelope**. Client không được cố parse `401` không có SOAP như `GetOrderResponse` hoặc SOAP Fault.
+**This is an illustrative response**, not a guarantee that every Spring Security entry point returns `Content-Length: 0`; some deployments return HTML/JSON error bodies or other headers. The key takeaway: **HTTP 401 does not have to contain a SOAP Envelope**. Clients must not attempt to parse a non-SOAP `401` as a `GetOrderResponse` or a SOAP Fault.
 
-Trường hợp HTTP principal đã xác thực nhưng không đủ quyền theo HTTP rule, hoặc bị CSRF filter từ chối, response có thể là **HTTP 403 Forbidden**, cũng không nhất thiết là SOAP.
+If the HTTP principal is authenticated but lacks sufficient authority under the HTTP rule, or is rejected by the CSRF filter, the response may be **HTTP 403 Forbidden**, also not necessarily SOAP.
 
-### 11.2. Lỗi WS-Security xảy ra khi đã có SOAP message
+### 11.2. WS-Security Errors Occur Once a SOAP Message Exists
 
-Nếu HTTP chain cho request đi tiếp nhưng `Wss4jSecurityInterceptor` phát hiện missing/invalid UsernameToken hoặc Signature, Spring-WS có thể tạo **SOAP Security Fault** phù hợp:
+If the HTTP chain lets the request through, but `Wss4jSecurityInterceptor` detects a missing/invalid UsernameToken or Signature, Spring-WS can generate an appropriate **SOAP Security Fault**:
 
 ```xml
 <soap:Envelope
@@ -886,150 +886,150 @@ Nếu HTTP chain cho request đi tiếp nhưng `Wss4jSecurityInterceptor` phát 
 </soap:Envelope>
 ```
 
-Đây là **hình thức an toàn mang tính minh họa**, không phải mẫu XML cố định do mọi WSS4J version sinh ra. Fault code có thể là QName WS-Security cụ thể (ví dụ `FailedAuthentication`/`InvalidSecurity`), và SOAP 1.2 dùng `Code`/`Reason`/`Detail` thay cấu trúc SOAP 1.1. HTTP status cho SOAP Fault cũng phụ thuộc SOAP version/binding/message receiver và lỗi cụ thể; **không ép mọi WSS4J fault trả 401**.
+This is a **safe illustrative form**, not a fixed XML template emitted by every WSS4J version. The fault code may be a specific WS-Security QName (such as `FailedAuthentication`/`InvalidSecurity`), and SOAP 1.2 uses `Code`/`Reason`/`Detail` instead of the SOAP 1.1 structure. The HTTP status for a SOAP Fault also depends on the SOAP version/binding/message receiver and the specific error; **do not force every WSS4J fault to return HTTP 401**.
 
-Client cần phân biệt:
+Clients must distinguish:
 
-- Không thể kết nối/TLS certificate failure → **transport error**.
-- HTTP 401/403/413/415 do filter/ingress → **HTTP boundary error**, có thể không có SOAP.
-- SOAP Header/Signature/UsernameToken sai → **WS-Security SOAP Fault** nếu hạ tầng đã tạo được SOAP message.
-- XSD hoặc business policy sai → **SOAP validation/business Fault** theo hợp đồng.
-- SOAP response thành công → xử lý JAXB/XSD payload như bình thường.
+- Unable to connect / TLS certificate failure → **transport error**.
+- HTTP 401/403/413/415 from filter/ingress → **HTTP boundary error**, possibly without SOAP.
+- Invalid SOAP Header/Signature/UsernameToken → **WS-Security SOAP Fault** if infrastructure could construct a SOAP message.
+- XSD or business policy violation → **SOAP validation/business Fault** per contract.
+- Successful SOAP response → process JAXB/XSD payload normally.
 
-### 11.3. ExceptionTranslationFilter không tự hiểu business SOAP Fault contract
+### 11.3. ExceptionTranslationFilter Does Not Automatically Understand the Business SOAP Fault Contract
 
-Spring Security `ExceptionTranslationFilter` xử lý các `AuthenticationException`/`AccessDeniedException` đi qua HTTP security filter chain để tạo HTTP authentication/authorization response. Nó **không** phải `SoapFaultMappingExceptionResolver` và không tự tạo XML `OrderFaultDetail` trong SOAP Body.
+Spring Security's `ExceptionTranslationFilter` handles `AuthenticationException`/`AccessDeniedException` passing through the HTTP security filter chain to produce HTTP authentication/authorization responses. It is **not** `SoapFaultMappingExceptionResolver` and will not automatically generate an XML `OrderFaultDetail` inside the SOAP Body.
 
-Với SOAP application service dùng `@PreAuthorize` hoặc ném `AccessDeniedException`, kết quả phụ thuộc:
+For a SOAP application service using `@PreAuthorize` or throwing `AccessDeniedException`, the outcome depends on:
 
-1. Exception có được một Spring-WS exception resolver phù hợp **chuyển thành SOAP Fault** không?
-2. Hay nó thoát ra khỏi Spring-WS và được HTTP/Spring Security error handling xử lý?
-3. Message đã commit header/Body chưa?
+1. Does an appropriate Spring-WS exception resolver **translate the exception into a SOAP Fault**?
+2. Or does it escape Spring-WS and get handled by HTTP/Spring Security error handling?
+3. Have the message headers/Body already been committed?
 
-**Không hứa rằng mọi `@PreAuthorize` deny trong SOAP endpoint đều tự trở thành SOAP Fault với mã đã công bố.** Nếu contract yêu cầu typed `AccessDeniedFault` hoặc `OrderFaultDetail`, cần cấu hình và test exception mapping ở Spring-WS; đồng thời không để raw exception message, role list, account existence hoặc stack trace lộ ra ngoài.
+**Never promise that every `@PreAuthorize` denial in a SOAP endpoint automatically becomes a SOAP Fault with the published code.** If the contract specifies a typed `AccessDeniedFault` or `OrderFaultDetail`, configure and test exception mapping in Spring-WS while ensuring raw exception messages, role lists, account existence, or stack traces are not leaked.
 
-### 11.4. Ma trận lỗi theo từng tầng
+### 11.4. Layer-by-Layer Error Matrix
 
-| Tình huống | Tầng thường xử lý | Output có thể có | Business endpoint chạy? |
+| Scenario | Layer Usually Handling It | Possible Output | Does Business Endpoint Run? |
 | --- | --- | --- | --- |
-| Thiếu HTTP Basic header | SecurityFilterChain | HTTP `401` + challenge, không SOAP. | Không. |
-| HTTP bearer token sai/hết hạn | HTTP authentication | HTTP `401`/token error theo resource server. | Không. |
-| HTTP principal thiếu authority cho URL | HTTP authorization | HTTP `403`. | Không. |
-| CSRF token thiếu ở browser endpoint cần CSRF | `CsrfFilter` | HTTP `403`. | Không. |
-| TLS/mTLS certificate không hợp lệ | TLS/ingress | Kết nối bị từ chối, chưa có HTTP/SOAP. | Không. |
-| HTTP qua được nhưng thiếu `wsse:Security` bắt buộc | WSS4J interceptor | SOAP Security Fault nếu message parse/map được. | Không. |
-| Sai UsernameToken password/digest | WSS4J interceptor | SOAP Security Fault. | Không. |
-| Replay nonce/Created quá cũ | WSS4J/policy | SOAP Security Fault. | Không. |
-| SOAP XML malformed hoặc XML entity nguy hiểm | XML parser/message factory | HTTP/protocol error hoặc Fault tùy tầng. | Không. |
-| SOAP Body sai XSD | `PayloadValidatingInterceptor` hoặc validation layer | SOAP validation Fault. | Không nên. |
-| Token đúng nhưng request truy cập order không thuộc quyền | Application authorization | Business/security Fault theo contract, hoặc HTTP error nếu exception mapping khác. | Có thể vào service nhưng phải **không thực hiện side effect trái quyền**. |
-| Lỗi JDBC bất ngờ | Application/exception resolver | Server/Receiver Fault với message công khai chung. | Có thể đã vào service; cần rollback. |
-| SOAPAction đúng nhưng Body QName sai | EndpointMapping | No endpoint mapping/protocol error; không tự được phân quyền. | Không đúng operation. |
-| Gateway `413/415/502/504` | Proxy/transport | HTTP status, HTML/JSON/empty body có thể có. | Có thể chưa tới server; timeout có thể xảy ra sau khi server đã xử lý. |
+| Missing HTTP Basic header | SecurityFilterChain | HTTP `401` + challenge, no SOAP. | No. |
+| Invalid/expired HTTP bearer token | HTTP authentication | HTTP `401`/token error per resource server. | No. |
+| HTTP principal lacks URL authority | HTTP authorization | HTTP `403`. | No. |
+| Missing CSRF token on browser endpoint requiring CSRF | `CsrfFilter` | HTTP `403`. | No. |
+| Invalid TLS/mTLS certificate | TLS/ingress | Connection rejected; no HTTP/SOAP yet. | No. |
+| Passes HTTP but missing required `wsse:Security` | WSS4J interceptor | SOAP Security Fault if message can be parsed/mapped. | No. |
+| Wrong UsernameToken password/digest | WSS4J interceptor | SOAP Security Fault. | No. |
+| Replayed nonce or stale Created | WSS4J/policy | SOAP Security Fault. | No. |
+| Malformed SOAP XML or dangerous XML entities | XML parser/message factory | HTTP/protocol error or Fault depending on layer. | No. |
+| SOAP Body violates XSD | `PayloadValidatingInterceptor` or validation layer | SOAP validation Fault. | Should not. |
+| Valid token, but requests unauthorized order | Application authorization | Business/security Fault per contract, or HTTP error if exception mapping differs. | May enter service, but must **cause zero unauthorized side effects**. |
+| Unexpected JDBC error | Application/exception resolver | Server/Receiver Fault with generic public message. | May have entered service; rollback required. |
+| Valid SOAPAction, wrong Body QName | EndpointMapping | No endpoint mapping/protocol error; not automatically authorized. | Wrong/no operation. |
+| Gateway `413/415/502/504` | Proxy/transport | HTTP status, possibly HTML/JSON/empty body. | Might not reach server; timeout can occur after server processed it. |
 
-### 11.5. Chặn request không nên lộ trạng thái tài nguyên
+### 11.5. Blocking Requests Should Not Leak Resource State
 
-Ví dụ partner A cố truy vấn `orderId` thuộc partner B. Một SOAP Fault:
+Suppose partner A attempts to query an `orderId` belonging to partner B. A SOAP Fault such as:
 
 ```xml
 <err:code>ORDER_OWNED_BY_ANOTHER_PARTNER</err:code>
 ```
 
-có thể tiết lộ rằng tài nguyên **tồn tại và thuộc người khác**. Với những nghiệp vụ nhạy cảm, hợp đồng có thể dùng lỗi không tiết lộ sự tồn tại như `ORDER_NOT_FOUND` hoặc một generic access error. Lựa chọn phụ thuộc threat model/product policy; **không tự trả internal ID, SQL, role names hoặc raw UsernameToken** chỉ để client dễ debug.
+can reveal that the resource **exists and belongs to someone else**. For sensitive workflows, the contract may return an existence-hiding error like `ORDER_NOT_FOUND` or a generic access error. The choice depends on the threat model/product policy; **never return internal IDs, SQL, role names, or raw UsernameTokens** just to make debugging easier for the client.
 
-## 12. Kết hợp đúng với TLS, proxy, chứng chỉ và XML security
+## 12. Combining Properly With TLS, Proxies, Certificates, and XML Security
 
-### 12.1. TLS và channel requirements
+### 12.1. TLS and Channel Requirements
 
-Spring Security có thể áp chính sách HTTPS ở HTTP layer, ví dụ `requiresChannel(...requiresSecure())` theo API tương ứng. Tuy nhiên, nếu proxy **terminate TLS**, backend Servlet có thể nhìn thấy kết nối HTTP nội bộ; cấu hình yêu cầu secure ở backend thiếu trusted-forwarded-header handling có thể gây **redirect loop** hoặc chặn request hợp lệ.
+Spring Security can enforce HTTPS policies at the HTTP layer, such as `requiresChannel(...requiresSecure())` per the corresponding API. However, if a proxy **terminates TLS**, the backend Servlet may see an internal HTTP connection; requiring a secure channel on the backend without trusted-forwarded-header handling can cause a **redirect loop** or reject valid requests.
 
-Chọn một thiết kế rõ:
+Choose a clear design:
 
-- TLS/mTLS tại gateway/ingress và bảo vệ backend hops theo network policy, hoặc
-- TLS trực tiếp ở container, hoặc
-- Cả hai theo chuẩn an toàn của tổ chức.
+- TLS/mTLS at the gateway/ingress and protect backend hops by network policy, or
+- TLS directly at the container, or
+- Both according to organizational security standards.
 
-Nếu dùng `Forwarded`/`X-Forwarded-Proto`, chỉ tin headers từ **proxy được chỉ định**, không nhận chúng như chứng cứ secure channel do client bên ngoài tự cung cấp. Kiểm tra `Host`, SNI, certificate hostname và WSDL `soap:address` từ public URL.
+If using `Forwarded`/`X-Forwarded-Proto`, trust headers only from **designated proxies**—never accept them as proof of a secure channel supplied by external clients. Verify `Host`, SNI, certificate hostname, and the WSDL `soap:address` from the public URL.
 
-### 12.2. mTLS không tự tạo authenticated Spring Security principal
+### 12.2. mTLS Does Not Automatically Create an Authenticated Spring Security Principal
 
-Một gateway xác minh client certificate có thể biết một client là “partner A”. Nhưng Spring Security trên backend **không mặc định** nhận cùng certificate chain hoặc một `Authentication` đã xác minh. Muốn dùng X.509 authentication ở Servlet layer, phải cấu hình HTTP X.509/mTLS mapping đúng với transport. Nếu identity được truyền qua header do proxy bổ sung, **backend chỉ được tin khi kết nối đến từ proxy tin cậy và header client tự gửi đã bị loại bỏ/ghi đè**.
+A gateway verifying client certificates knows that a caller is "partner A." However, Spring Security on the backend **does not by default** receive the same certificate chain or a verified `Authentication`. To use X.509 authentication at the Servlet layer, configure HTTP X.509/mTLS mapping matching the transport. If identity is passed via a proxy-added header, **the backend must trust it only when the connection arrives from a trusted proxy and any client-supplied header was stripped/overwritten**.
 
-**Không dùng `X-Client-Cert` hoặc `X-Forwarded-User` công khai như credential**. Một header tùy ý không có trust boundary rõ ràng có thể bị giả mạo.
+**Never treat a public `X-Client-Cert` or `X-Forwarded-User` header as credentials.** An arbitrary header without a clear trust boundary can be spoofed.
 
-### 12.3. XML parser phải được bảo vệ trước/độc lập WSS4J
+### 12.3. The XML Parser Must Be Hardened Before/Independently of WSS4J
 
-Trước khi WSS4J xác minh chữ ký/token, SOAP factory có thể phải parse Envelope và endpoint mapping có thể xem Body QName. Do đó cần:
+Before WSS4J verifies a signature or token, the SOAP factory may need to parse the Envelope and endpoint mapping may inspect the Body QName. Therefore, you must:
 
-- Giới hạn HTTP body/header bytes, tốc độ nhận, timeout, concurrency và XML depth/nodes.
-- Tắt hoặc giới hạn DTD/external entity resolution, `SchemaFactory`/`TransformerFactory` access to external resources.
-- Kiểm soát entity expansion, oversize Base64, `Nonce`/`Username` quá dài và namespace abuse.
-- Giới hạn MIME parts/MTOM attachment bytes và decompression ratio.
-- Kiểm soát `wsu:Id` duplicate, signed references, XML Signature wrapping và canonicalization.
-- Không sửa SOAP XML sau signature validation theo cách ứng dụng dùng một node khác chưa được xác minh.
+- Cap HTTP body/header bytes, receive rate, timeouts, concurrency, and XML depth/nodes.
+- Disable or restrict DTD/external entity resolution and `SchemaFactory`/`TransformerFactory` access to external resources.
+- Guard against entity expansion, oversized Base64, overly long `Nonce`/`Username`, and namespace abuse.
+- Limit MIME parts/MTOM attachment bytes and decompression ratios.
+- Check for duplicate `wsu:Id`, signed references, XML Signature wrapping, and canonicalization issues.
+- Never mutate SOAP XML after signature validation in a way that causes the application to consume a different unverified node.
 
-Một filter **không nên tự đọc toàn bộ SOAP Body để ghi log**, vì điều đó có thể tiêu thụ `ServletInputStream`, giữ secrets/PII trong heap và gây lỗi khi `MessageDispatcherServlet` parse tiếp.
+A filter **should not read the entire SOAP Body just for logging**, because that can consume `ServletInputStream`, retain secrets/PII on the heap, and break subsequent parsing in `MessageDispatcherServlet`.
 
-### 12.4. SOAP WS-SecurityPolicy và HTTP contract độc lập
+### 12.4. Independent SOAP WS-SecurityPolicy and HTTP Contracts
 
-| Hợp đồng HTTP/transport | Hợp đồng SOAP/message |
+| HTTP/Transport Contract | SOAP/Message Contract |
 | --- | --- |
 | HTTPS, mTLS, HTTP Basic/Bearer | UsernameToken, Timestamp, XML Signature/Encryption |
 | URL/method, `Content-Type`, `SOAPAction` | SOAP Header role, `mustUnderstand`, signed parts |
 | Proxy, ingress auth, HTTP 401/403/413/415 | SOAP Fault, QName, typed detail |
 | Request size/rate-limit, TLS certificate trust | XSD/WSDL, JAXB, token replay, signature trust |
 
-**Không giả định `DefaultWsdl11Definition` tự công bố hết SecurityFilterChain HTTP policy hoặc WS-SecurityPolicy.** Cần tài liệu contract/WS-Policy và môi trường đối tác kiểm thử rõ: WSDL mô tả SOAP binding, nhưng HTTP gateway security và WS-Security assertions cần được quản trị riêng.
+**Do not assume `DefaultWsdl11Definition` automatically publishes the full HTTP SecurityFilterChain policy or WS-SecurityPolicy.** Document the contract/WS-Policy and provide a clear partner test environment: WSDL describes the SOAP binding, while HTTP gateway security and WS-Security assertions must be managed explicitly.
 
-### 12.5. Credential lifecycle và hardening HTTP/SOAP
+### 12.5. Credential Lifecycle and HTTP/SOAP Hardening
 
-Trong production:
+In production:
 
-- HTTP Basic secrets, JWT issuer/JWK config, WS-Security shared secrets và private keys có **vòng đời/rotation khác nhau**.
-- Không đặt password/key vào literal Java code, Git, Markdown fixture hoặc logs.
-- Không dùng cùng một shared secret cho nhiều partners nếu có thể tránh.
-- Bật monitoring authentication failure, replay detection, certificate expiry, authz denied, cache unavailable và rate-limit.
-- Không tự cho phép authentication thành công khi secret manager hoặc replay cache lỗi.
-- Phân biệt `WWW-Authenticate` HTTP header với SOAP Fault detail chứa thông tin hỗ trợ chẩn đoán.
-- Giữ audit theo correlation ID đã chuẩn hóa; tránh username/token/`SOAPAction` tùy ý thành metric label có cardinality cao.
+- HTTP Basic secrets, JWT issuer/JWK config, WS-Security shared secrets, and private keys have **different lifecycles and rotation schedules**.
+- Never put passwords/keys into Java literals, Git, Markdown fixtures, or logs.
+- Avoid sharing the same shared secret across multiple partners whenever possible.
+- Enable monitoring for authentication failures, replay detections, certificate expiry, authorization denials, unavailable caches, and rate limits.
+- Never allow authentication to succeed when the secret manager or replay cache fails.
+- Distinguish the HTTP `WWW-Authenticate` header from SOAP Fault details containing diagnostic support codes.
+- Audit using normalized correlation IDs; avoid turning arbitrary usernames, tokens, or `SOAPAction` values into high-cardinality metric labels.
 
-## 13. Kiểm thử từng lớp: tránh cảm giác an toàn giả
+## 13. Layer-by-Layer Testing: Avoid a False Sense of Security
 
-### 13.1. Test pyramid theo ranh giới
+### 13.1. Boundary-Based Test Pyramid
 
-| Kiểu test | Xác minh được | Chưa xác minh được |
+| Test Type | What It Verifies | What It Does Not Verify |
 | --- | --- | --- |
-| **Spring Security filter tests** | HTTP chain matcher, 401/403, auth provider/CSRF, role rules. | WSS4J token, XML Signature, endpoint JAXB. |
-| **MockWebServiceClient** | Spring-WS endpoint mapping, `EndpointInterceptor`, SOAP Header/Fault, JAXB. | Servlet `SecurityFilterChain` và HTTP TLS/proxy thực. |
-| **MockWebServiceServer** | `WebServiceTemplate` SOAP request, callback/interceptor client, SOAP Header. | HTTP wire headers, certificate trust và gateway routing. |
-| **Servlet HTTP integration test** | Request đi qua filter chain + servlet + SOAP stack, status, MIME, SOAP response. | Có thể chưa kiểm tra TLS/mTLS nếu chạy localhost HTTP. |
-| **Full HTTPS/proxy/mTLS integration** | Certificate/hostname, real routes, forwarded headers, WS-Security và SOAP outcome. | Security/load của file lớn nếu chỉ dùng fixture nhỏ. |
-| **Security/load test** | Replay cache cluster, XML abuse quotas, identity mismatch, resource pressure. | Không tự chứng minh client WSDL/XSD legacy tương thích. |
+| **Spring Security filter tests** | HTTP chain matcher, 401/403, auth provider/CSRF, role rules. | WSS4J tokens, XML Signature, JAXB endpoint. |
+| **MockWebServiceClient** | Spring-WS endpoint mapping, `EndpointInterceptor`, SOAP Header/Fault, JAXB. | Servlet `SecurityFilterChain` and real HTTP TLS/proxy. |
+| **MockWebServiceServer** | `WebServiceTemplate` SOAP request, client callbacks/interceptors, SOAP Header. | Wire HTTP headers, certificate trust, and gateway routing. |
+| **Servlet HTTP integration test** | Request traversing filter chain + servlet + SOAP stack, status, MIME, SOAP response. | May not test TLS/mTLS if running on localhost HTTP. |
+| **Full HTTPS/proxy/mTLS integration** | Certificates/hostnames, real routes, forwarded headers, WS-Security, and SOAP outcomes. | Security/load of large files if using only small fixtures. |
+| **Security/load test** | Clustered replay cache, XML abuse quotas, identity mismatch, resource pressure. | Does not automatically prove legacy WSDL/XSD client compatibility. |
 
-**Không dùng `MockMvc` trên Spring MVC `DispatcherServlet` rồi kết luận nó đã exercise `MessageDispatcherServlet`**. Nếu cần kiểm tra Servlet HTTP + SOAP thực, dùng ứng dụng chạy trên random port/embedded container hoặc test harness đủ đại diện cho SOAP servlet registration.
+**Do not run `MockMvc` against Spring MVC `DispatcherServlet` and conclude it exercised `MessageDispatcherServlet`.** To test Servlet HTTP + real SOAP together, run the app on a random port/embedded container or use a test harness that accurately represents the SOAP servlet registration.
 
-### 13.2. Ma trận HTTP × SOAP
+### 13.2. HTTP × SOAP Matrix
 
-| HTTP credentials | SOAP Security | Body/authorization | Kết quả mong muốn |
+| HTTP Credentials | SOAP Security | Body/Authorization | Expected Outcome |
 | --- | --- | --- | --- |
-| Thiếu | Bất kỳ | Hợp lệ hay không | HTTP chain **không cho vào SOAP servlet** trong mô hình yêu cầu HTTP auth. |
-| Sai HTTP Basic | SOAP token hợp lệ | Hợp lệ | HTTP 401; không chấp nhận SOAP token để bỏ qua HTTP policy. |
-| Đúng HTTP Basic | Thiếu WSSE Header | Hợp lệ | SOAP security reject nếu WSS4J bắt buộc. |
-| Đúng HTTP Basic | Digest sai | Hợp lệ | SOAP security reject, không gọi nghiệp vụ. |
-| Đúng HTTP Basic | Nonce trùng | Hợp lệ | SOAP security reject replay. |
-| Đúng HTTP Basic | WSSE hợp lệ | Body QName sai | Không dispatch nhầm operation. |
-| Đúng HTTP Basic | WSSE hợp lệ | XSD sai | Schema/business validation reject. |
-| Đúng HTTP Basic | WSSE hợp lệ | Không có quyền order | Application authorization reject. |
-| Đúng HTTP Basic | WSSE hợp lệ | HTTP A/WSSE B không khớp binding policy | Identity mismatch reject. |
-| Đúng HTTP Basic | WSSE hợp lệ | Có quyền, XSD đúng | Response success theo WSDL. |
-| Không HTTP auth (mô hình SOAP-only) | WSSE hợp lệ | Có quyền | Success sau WSS4J + app authorization. |
-| Không HTTP auth (mô hình SOAP-only) | Thiếu WSSE | Bất kỳ | Reject trước business, dù HTTP `permitAll`. |
+| Missing | Any | Valid or not | HTTP chain **must block entry to the SOAP servlet** in models requiring HTTP auth. |
+| Wrong HTTP Basic | Valid SOAP token | Valid | HTTP 401; do not accept the SOAP token to bypass HTTP policy. |
+| Valid HTTP Basic | Missing WSSE Header | Valid | SOAP security rejects if WSS4J is mandatory. |
+| Valid HTTP Basic | Wrong Digest | Valid | SOAP security rejects; business logic is not invoked. |
+| Valid HTTP Basic | Duplicate Nonce | Valid | SOAP security rejects replay. |
+| Valid HTTP Basic | Valid WSSE | Wrong Body QName | Must not dispatch to the wrong operation. |
+| Valid HTTP Basic | Valid WSSE | Invalid XSD | Schema/business validation rejects. |
+| Valid HTTP Basic | Valid WSSE | Unauthorized for order | Application authorization rejects. |
+| Valid HTTP Basic | Valid WSSE | HTTP A / WSSE B fails binding policy | Identity mismatch rejects. |
+| Valid HTTP Basic | Valid WSSE | Authorized, valid XSD | Success response per WSDL. |
+| No HTTP auth (SOAP-only model) | Valid WSSE | Authorized | Success after WSS4J + app authorization. |
+| No HTTP auth (SOAP-only model) | Missing WSSE | Any | Reject before business logic, even with HTTP `permitAll`. |
 
-**Cảnh báo:** Không test bằng một token tĩnh và mong request thành công nhiều lần nếu có replay cache. Với request hợp lệ mới, WSS4J client phải tạo **Nonce/Created mới**; để test replay, gửi lại **nguyên envelope/token đã dùng**, không gọi client interceptor lần hai để sinh token mới.
+**Warning:** Do not test using a single static token and expect repeated requests to succeed when a replay cache is enabled. For a new valid request, the WSS4J client must generate a **fresh Nonce/Created**; to test replay, resend the **exact envelope/token already used** rather than invoking the client interceptor a second time to generate a new token.
 
-### 13.3. HTTP integration test cho chain
+### 13.3. HTTP Integration Test for the Chain
 
-Ví dụ Java 17+ và Spring Boot **3.x** test chạy Servlet container ở cổng ngẫu nhiên. Test chỉ minh họa **HTTP 401** trong cấu hình mục 5; không chứng minh HTTPS vì local test dùng HTTP:
+Example Java 17+ and Spring Boot **3.x** test running a Servlet container on a random port. The test only illustrates **HTTP 401** under the section 5 configuration; it does not verify HTTPS because the local test uses HTTP:
 
 ```java
 import java.net.URI;
@@ -1077,13 +1077,13 @@ class SoapHttpBoundaryIT {
 }
 ```
 
-Đây là **integration-test minh họa**: test context cần chứa HTTP Basic security chain, servlet mapping và một authentication provider thích hợp. Nếu test trả 403 hoặc 404, hãy kiểm tra **matcher `/ws/**` có khớp `/ws/` hay không**, fallback chain, method và servlet; đừng tự sửa assertion thành 403/404 để che bug.
+This is an **illustrative integration test**: the test context must include the HTTP Basic security chain, servlet mapping, and a suitable authentication provider. If the test returns 403 or 404, check **whether the `/ws/**` matcher matches `/ws/`**, the fallback chain, method, and servlet—never rewrite the assertion to 403/404 to mask a bug.
 
-**Điều kiện cần thêm:** nếu ứng dụng buộc HTTPS ở local container, ví dụ HTTP phải được thay bằng HTTPS test client/truststore hợp lệ. Đây là bài test **chain logic** khi local HTTP được phép, không phải khuyến nghị triển khai SOAP Basic qua plaintext ở production.
+**Additional precondition:** if the app enforces HTTPS on the local container, replace the HTTP call with an HTTPS test client/valid truststore. This tests **chain logic** where local HTTP is permitted, not a recommendation to deploy SOAP Basic over plaintext in production.
 
-### 13.4. Test SOAP Security interceptor mà không qua HTTP FilterChain
+### 13.4. Testing the SOAP Security Interceptor Without the HTTP FilterChain
 
-`MockWebServiceClient` tạo request trực tiếp cho Spring-WS dispatcher trong test context. Ví dụ gửi Envelope SOAP 1.1 **thiếu WS-Security Header**:
+`MockWebServiceClient` dispatches requests directly to the Spring-WS dispatcher in the test context. Example sending a SOAP 1.1 Envelope **missing the WS-Security Header**:
 
 ```java
 import org.springframework.xml.transform.StringSource;
@@ -1116,13 +1116,13 @@ client.sendRequest(withSoapEnvelope(message))
     });
 ```
 
-**Đây là thân test**, giả định `applicationContext` có `@EnableWs`, WSS4J validation interceptor bắt buộc, SOAP factory và endpoint phù hợp. Đoạn test **không** chứng minh `SecurityFilterChain` chạy, vì mock không gửi HTTP request qua servlet filter. Test đầy đủ cần spy/mock business service để xác nhận nó **không được gọi** khi WSSE thiếu.
+**This is a test body**, assuming `applicationContext` has `@EnableWs`, the mandatory WSS4J validation interceptor, SOAP factory, and matching endpoint. This snippet **does not** prove `SecurityFilterChain` ran, because the mock does not send an HTTP request through servlet filters. A thorough test should spy/mock the business service to confirm it **was not invoked** when WSSE is missing.
 
-SOAP Fault code cụ thể do WSS4J/exception resolver tạo phải được kiểm tra theo deployment/contract, không mặc định nó luôn là `soap:Client` chỉ vì Header thiếu.
+The exact SOAP Fault code emitted by WSS4J/exception resolvers must be verified against your deployment/contract; do not assume it is always `soap:Client` just because the Header is missing.
 
-### 13.5. Test SOAP client securement trước khi gửi HTTP
+### 13.5. Testing SOAP Client Securement Before Sending HTTP
 
-`MockWebServiceServer` có thể kiểm tra client `WebServiceTemplate` đã chạy securement interceptor và tạo SOAP Header:
+`MockWebServiceServer` can verify that a `WebServiceTemplate` client ran its securement interceptor and generated the SOAP Header:
 
 ```java
 import javax.xml.namespace.QName;
@@ -1155,94 +1155,94 @@ securedTemplate.marshalSendAndReceive(
 server.verify();
 ```
 
-Đây là **phần thân test minh họa**: `securedTemplate` đã được cấu hình JAXB và WSS4J `securementActions` phía client; request/response classes sinh từ XSD. `soapHeader(...)` chỉ cho thấy **Header tồn tại**; chưa chứng minh password/digest đúng, nonce mới, chữ ký bao phủ Body, TLS hoạt động hay server chấp nhận principal.
+This is an **illustrative test body**: `securedTemplate` is configured with JAXB and a client-side WSS4J `securementActions` interceptor; request/response classes are generated from XSD. `soapHeader(...)` only proves **the Header exists**; it does not prove the password/digest is valid, the nonce is fresh, the signature covers the Body, TLS works, or the server accepts the principal.
 
-### 13.6. Kiểm thử hai lớp trong cùng một HTTP request
+### 13.6. Testing Both Layers Within the Same HTTP Request
 
-Đây là phép thử quan trọng nhất của bài:
+This is the most important test in the lesson:
 
-1. Gọi **POST /ws/** không HTTP credential nhưng SOAP Header hợp lệ. Nếu HTTP auth bắt buộc, phải bị chặn **ở HTTP**.
-2. Gọi với HTTP credential hợp lệ nhưng không có `wsse:Security`. Nếu WSSE bắt buộc, phải bị chặn **ở SOAP**.
-3. Gọi với HTTP credential và WSSE hợp lệ nhưng khác partner identity; nếu có identity binding policy, phải bị từ chối.
-4. Gọi với cả hai identity hợp lệ, Body hợp XSD, nhưng không có quyền với `orderId`; application authorization phải từ chối mà không lộ tài nguyên.
-5. Gọi hợp lệ đầy đủ, xác minh endpoint trả đúng JAXB success response, headers và SOAP version.
-6. Gửi lại **nguyên token nonce** đã sử dụng; phải bị chặn theo replay policy dù HTTP credential không đổi.
-7. Tắt hoặc làm hỏng một filter/interceptor **chỉ trong test cách ly**; bộ test phải phát hiện bypass, chứng minh các assertions có khả năng thất bại khi bảo vệ bị vô hiệu hóa.
+1. Call **POST /ws/** with no HTTP credentials but a valid SOAP Header. If HTTP auth is mandatory, it must be blocked **at HTTP**.
+2. Call with valid HTTP credentials but no `wsse:Security`. If WSSE is mandatory, it must be blocked **at SOAP**.
+3. Call with valid HTTP credentials and WSSE belonging to different partner identities; if an identity binding policy exists, it must be rejected.
+4. Call with both identities valid and an XSD-valid Body, but lacking access to `orderId`; application authorization must reject without leaking resource existence.
+5. Call with everything valid; verify the endpoint returns the expected JAXB success response, headers, and SOAP version.
+6. Resend the **exact same nonce token** already used; it must be rejected by the replay policy even though HTTP credentials are unchanged.
+7. Disable or break one filter/interceptor **only inside an isolated test**; the test suite must detect the bypass, proving your assertions actually fail when protection is turned off.
 
-**Không đánh giá một hệ thống là đã an toàn vì hai mock tests riêng đều pass**. Phải có ít nhất một **integration test qua HTTP servlet thật** chứng minh filters và SOAP interceptors cùng có hiệu lực, kể cả khi reverse proxy đổi route.
+**Never declare a system secure merely because two separate mock tests pass.** You must have at least one **integration test through the real HTTP servlet** proving that both filters and SOAP interceptors take effect together, including when a reverse proxy rewrites routes.
 
-### 13.7. Negative tests thêm cho CSRF và matcher
+### 13.7. Additional Negative Tests for CSRF and Matchers
 
-| Test | Rủi ro được bắt |
+| Test | Risk Caught |
 | --- | --- |
-| `GET /ws/orders.wsdl`, `GET /ws/orders.xsd` theo access policy | WSDL/XSD imports bị 401 hoặc public ngoài chủ ý. |
-| `POST /ws`, `/ws/`, `/ws/anything` theo URL thực | Một alias URL không được bảo vệ vì matcher khác servlet. |
-| `POST /api/**` khi SOAP CSRF exempt | Ngoại lệ CSRF không vô tình áp cho REST/UI. |
-| Browser cookie vào SOAP endpoint có side effect | Đánh giá lại CSRF threat model, không dựa vào STATELESS. |
-| `GET /ws/**` không phải WSDL/XSD | `anyRequest().denyAll()` hoạt động. |
-| Request tới unknown path | Fallback SecurityFilterChain không bỏ lọt. |
-| HTTP OPTIONS/preflight ngoài policy | CORS/HTTP method không tự mở rộng quyền SOAP. |
-| Two servlet contexts hoặc context path khác | Matcher có thực sự bao trùm đường tới MessageDispatcherServlet? |
-| HTTP Basic user A + WSSE partner B | Binding policy phát hiện mismatch. |
-| Proxy thêm `X-Forwarded-User` giả | Backend không chấp nhận làm authenticated principal. |
-| HTTP auth valid, SOAP payload malformed | XML parser từ chối an toàn, không gọi business. |
+| `GET /ws/orders.wsdl`, `GET /ws/orders.xsd` per access policy | WSDL/XSD imports unintentionally return 401 or become public. |
+| `POST /ws`, `/ws/`, `/ws/anything` per real URLs | A URL alias goes unprotected because matcher differs from servlet. |
+| `POST /api/**` when SOAP CSRF is exempted | CSRF exemption accidentally applies to REST/UI. |
+| Browser cookie sent to side-effecting SOAP endpoint | Re-evaluates CSRF threat model rather than relying on STATELESS. |
+| `GET /ws/**` other than WSDL/XSD | `anyRequest().denyAll()` actually blocks. |
+| Request to unknown path | Fallback SecurityFilterChain leaves no gap. |
+| HTTP OPTIONS/preflight outside policy | CORS/HTTP methods do not widen SOAP access. |
+| Two servlet contexts or non-root context path | Does the matcher truly cover the path to MessageDispatcherServlet? |
+| HTTP Basic user A + WSSE partner B | Binding policy detects the mismatch. |
+| Proxy adds fake `X-Forwarded-User` | Backend rejects it as an authenticated principal. |
+| Valid HTTP auth, malformed SOAP payload | XML parser rejects safely without calling business logic. |
 
-## 14. Chẩn đoán theo tầng thay vì sửa nhầm cấu hình
+## 14. Diagnose by Layer Instead of Fixing the Wrong Config
 
-### 14.1. Sơ đồ tìm nguyên nhân
+### 14.1. Root-Cause Flow
 
 ```mermaid
 flowchart TD
-    A["SOAP call thất bại"] --> B{"TLS, proxy và URL tới app đúng?"}
-    B -->|Không| C["Certificate, hostname, mTLS, routing, 413/415/502/504"]
-    B -->|Có| D{"HTTP SecurityFilterChain khớp?"}
-    D -->|Không| E["securityMatcher, @Order, servlet path/context path"]
-    D -->|Có| F{"HTTP authentication/authorization cho qua?"}
-    F -->|Không| G["401/403, Basic/Bearer/CSRF, request matcher"]
-    F -->|Có| H{"SOAP Envelope/message factory parse được?"}
-    H -->|Không| I["SOAP version, Content-Type, XML/MIME, XXE/limits"]
-    H -->|Có| J{"Endpoint mapping & WSS4J chain chạy đúng?"}
-    J -->|Không| K["@EnableWs, WsConfigurer, QName, SOAPAction, interceptor order"]
-    J -->|Có| L{"WS-Security token/signature hợp lệ?"}
-    L -->|Không| M["Callback, secret, nonce/replay, clock, truststore"]
-    L -->|Có| N{"Identity binding, XSD, quyền tài nguyên đúng?"}
-    N -->|Không| O["Principal mismatch, schema, app policy, SOAP Fault"]
-    N -->|Có| P["Business/response/transport, timeout và idempotency"]
+    A["SOAP call fails"] --> B{"Are TLS, proxy, and URL to app correct?"}
+    B -->|No| C["Certificate, hostname, mTLS, routing, 413/415/502/504"]
+    B -->|Yes| D{"Does an HTTP SecurityFilterChain match?"}
+    D -->|No| E["securityMatcher, @Order, servlet path/context path"]
+    D -->|Yes| F{"Does HTTP authentication/authorization pass?"}
+    F -->|No| G["401/403, Basic/Bearer/CSRF, request matcher"]
+    F -->|Yes| H{"Can SOAP Envelope/message factory parse?"}
+    H -->|No| I["SOAP version, Content-Type, XML/MIME, XXE/limits"]
+    H -->|Yes| J{"Do Endpoint mapping & WSS4J chain run properly?"}
+    J -->|No| K["@EnableWs, WsConfigurer, QName, SOAPAction, interceptor order"]
+    J -->|Yes| L{"Is WS-Security token/signature valid?"}
+    L -->|No| M["Callback, secret, nonce/replay, clock, truststore"]
+    L -->|Yes| N{"Are identity binding, XSD, and resource access valid?"}
+    N -->|No| O["Principal mismatch, schema, app policy, SOAP Fault"]
+    N -->|Yes| P["Business/response/transport, timeout, and idempotency"]
 ```
 
-**Một lưu ý về nhánh “SecurityFilterChain không khớp”:** HTTP request vẫn có thể tới servlet khi không có chain nào khớp. Đó có thể là **bypass bảo mật**, không phải cứ không khớp sẽ trả 404/403. Nên có fallback deny chain và test alias paths.
+**Note on the "No SecurityFilterChain matches" branch:** an HTTP request can still reach the servlet when no chain matches. That can be a **security bypass**, not an automatic 404/403. Keep a fallback deny chain and test alias paths.
 
-### 14.2. Bảng sự cố thường gặp
+### 14.2. Common Troubleshooting Table
 
-| Triệu chứng | Khả năng nguyên nhân | Kiểm tra đầu tiên |
+| Symptom | Likely Cause | Check First |
 | --- | --- | --- |
-| `POST /ws` trả `401` dù UsernameToken đúng | HTTP Basic/Bearer policy yêu cầu credential riêng. | `SecurityFilterChain` của `/ws/**`, HTTP Authorization, authentication entry point. |
-| SOAP security thiếu nhưng endpoint vẫn chạy | WSS4J interceptor không được gắn, route bypass, `skipValidation` sai. | `WsConfigurer.addInterceptors`, missing-header negative test, application spy. |
-| `GET /ws/orders.wsdl` trả 401 | WSDL chưa `permitAll` hoặc contract yêu cầu auth; pattern/URL sai. | GET path, `@Order`, XSD imports và policy xuất bản. |
-| `GET /ws/orders.wsdl` trả 404 | WSDL bean/servlet registration/proxy path sai. | `MessageDispatcherServlet` và `DefaultWsdl11Definition`, không sửa SOAP Header. |
-| `POST /ws` 403 dù Basic đúng | CSRF active, URL/method authority hoặc fallback deny. | Log security decision, matcher và CSRF policy. |
-| `POST /ws/` được phép nhưng `POST /ws` khác | Servlet mapping/URL matcher không đồng nhất. | Wire path và context/servlet mapping. |
-| REST UI mất CSRF sau sửa SOAP | `csrf.disable()` hoặc exemption quá rộng. | Tách chains và bật CSRF trên browser policy. |
-| SOAP Fault `InvalidSecurity` dù HTTP Basic đúng | WSS4J validation độc lập với HTTP. | WS-Security Header/action/profile/credential. |
-| WSS4J token đúng nhưng `@PreAuthorize` thấy anonymous | WSSE callback không bridge principal vào SecurityContext. | Authentication source và context lifecycle. |
-| HTTP identity A, SOAP identity B vẫn xử lý | Không có cross-layer identity binding. | Map authenticated principal pairs/tenant policy. |
-| Business data lộ giữa tenants | Chỉ check `authenticated()`, không check quyền resource. | Application authorization, repository filtering, principal mapping. |
-| SOAP 1.2 báo VersionMismatch | Message factory/binding/Content-Type sai. | SOAP version, Envelope namespace, MIME action parameter. |
-| XML Signature hợp lệ nhưng Body ứng dụng thấy khác | Signed reference/wrapping hoặc node mutation sai. | WSS4J signed-parts policy và ID uniqueness. |
-| SOAP request không vào interceptor khi malformed | Parser/endpoint mapping lỗi xảy ra trước interceptor. | Harden SOAP factory/parser; đừng xem WSS4J là request-size gate. |
-| MTOM file lớn làm OOM trước auth | Proxy/SAAJ buffering, multipart parse, không có quota. | Gateway max bytes, MIME caps, AXIOM caching, memory profile. |
-| WSDL public trả `http://internal-host` | Proxy forwarding/URL transformation sai. | Trusted forwarded headers, `soap:address`, public scheme. |
-| HTTP JWT expired được chấp nhận trong SOAP-only route | HTTP chain permitAll theo policy; JWT không được sử dụng. | Xác nhận chọn đúng mô hình; không dựa vào header bearer không được verify. |
-| Replay request đi sang node B vẫn chạy | Replay cache local hoặc không được gắn vào WSS4J. | Distributed cache, TTL, concurrency, WSS4J config. |
-| `AccessDeniedException` bị biến thành HTTP 403 thay SOAP Fault | Spring-WS resolver không bắt exception trước HTTP error translation. | Exception mapping/handler chain và contract mong muốn. |
-| HTTP 500 có HTML thay SOAP Fault | Container/proxy đã tạo error response, không SOAP message. | Response Content-Type, status, servlet logs, parser/error path. |
-| Token/password hiện trong debug log | SOAP payload logging/filter đọc Header. | Redaction, trace configuration, access control. |
+| `POST /ws` returns `401` despite valid UsernameToken | HTTP Basic/Bearer policy requires its own credential. | `/ws/**` `SecurityFilterChain`, HTTP Authorization, authentication entry point. |
+| SOAP security missing yet endpoint runs | WSS4J interceptor not attached, route bypass, wrong `skipValidation`. | `WsConfigurer.addInterceptors`, missing-header negative test, application spy. |
+| `GET /ws/orders.wsdl` returns 401 | WSDL not `permitAll` or contract requires auth; wrong pattern/URL. | GET path, `@Order`, XSD imports, and publication policy. |
+| `GET /ws/orders.wsdl` returns 404 | Wrong WSDL bean/servlet registration/proxy path. | `MessageDispatcherServlet` and `DefaultWsdl11Definition`; don't touch SOAP Header. |
+| `POST /ws` returns 403 despite valid Basic | CSRF active, URL/method authority, or fallback deny. | Security decision logs, matcher, and CSRF policy. |
+| `POST /ws/` allowed while `POST /ws` differs | Servlet mapping vs. URL matcher mismatch. | Wire path and context/servlet mapping. |
+| REST UI loses CSRF after SOAP fix | `csrf.disable()` or overly broad exemption. | Separate chains and keep CSRF on browser policies. |
+| SOAP Fault `InvalidSecurity` despite valid HTTP Basic | WSS4J validation is independent of HTTP. | WS-Security Header/action/profile/credential. |
+| Valid WSS4J token yet `@PreAuthorize` sees anonymous | WSSE callback does not bridge principal to SecurityContext. | Authentication source and context lifecycle. |
+| HTTP identity A and SOAP identity B both processed | No cross-layer identity binding. | Authenticated principal-pair mapping / tenant policy. |
+| Business data leaks across tenants | Only checked `authenticated()`, missed resource access check. | Application authorization, repository filtering, principal mapping. |
+| SOAP 1.2 reports VersionMismatch | Wrong message factory/binding/Content-Type. | SOAP version, Envelope namespace, MIME action parameter. |
+| XML Signature valid yet app sees different Body | Signed reference/wrapping or node mutation flaw. | WSS4J signed-parts policy and ID uniqueness. |
+| Malformed SOAP request never enters interceptor | Parser/endpoint mapping error occurs before interceptor. | Harden SOAP factory/parser; don't treat WSS4J as a request-size gate. |
+| Large MTOM file causes OOM before auth | Proxy/SAAJ buffering, multipart parse, missing quotas. | Gateway max bytes, MIME caps, AXIOM caching, memory profile. |
+| Public WSDL returns `http://internal-host` | Incorrect proxy forwarding/URL transformation. | Trusted forwarded headers, `soap:address`, public scheme. |
+| Expired HTTP JWT accepted on SOAP-only route | HTTP chain `permitAll` per policy; JWT is unused. | Confirm intended model; never rely on unverified bearer headers. |
+| Replayed request hitting node B still succeeds | Local replay cache or cache not wired into WSS4J. | Distributed cache, TTL, concurrency, WSS4J config. |
+| `AccessDeniedException` becomes HTTP 403 instead of SOAP Fault | Spring-WS resolver doesn't catch exception before HTTP translation. | Exception mapping/handler chain and expected contract. |
+| HTTP 500 returns HTML instead of SOAP Fault | Container/proxy generated error response, not SOAP message. | Response Content-Type, status, servlet logs, parser/error path. |
+| Tokens/passwords appear in debug logs | SOAP payload logging/filter reading Header. | Redaction, trace config, access control. |
 
-### 14.3. Cách bật chẩn đoán mà không rò secrets
+### 14.3. Enabling Diagnostics Without Leaking Secrets
 
-Khi cần tìm chain nào áp dụng, Spring Security có logging hữu ích về `DefaultSecurityFilterChain`/`FilterChainProxy`, request matchers và filters. Spring-WS có diagnostic logging cho dispatcher/mapping/interceptors. Chỉ bật mức log chi tiết trong **môi trường kiểm soát**.
+To determine which chain applies, Spring Security offers useful logging around `DefaultSecurityFilterChain`/`FilterChainProxy`, request matchers, and filters. Spring-WS provides diagnostic logging for the dispatcher/mapping/interceptors. Enable verbose logging only in **controlled environments**.
 
-Ví dụ metadata nên lưu:
+Example metadata worth retaining:
 
 ```text
 request_method=POST
@@ -1256,13 +1256,13 @@ correlation_id=req-20261127-001
 duration_ms=31
 ```
 
-Đây là **các trường log đề xuất**, không phải dữ liệu Spring tự sinh. Không đưa `Authorization`, Cookie, `wsse:Password`/Nonce/Digest, XML Signature raw, private keys, toàn SOAP Header hoặc stack trace chứa secrets vào logs. Tránh dùng `orderId`, username, correlation ID làm metric labels có cardinality cao.
+These are **recommended log fields**, not auto-generated Spring output. Never log `Authorization`, Cookies, `wsse:Password`/Nonce/Digest, raw XML Signatures, private keys, full SOAP Headers, or stack traces containing secrets. Avoid using `orderId`, username, or correlation ID as high-cardinality metric labels.
 
-### 14.4. Phân biệt HTTP filter metrics và SOAP business metrics
+### 14.4. Separating HTTP Filter Metrics From SOAP Business Metrics
 
-Vì HTTP filter chạy **trước SOAP dispatcher**, một HTTP 401 request có thể không có `operation` thực sự. Không cố parse SOAP Body tại filter chỉ để tạo metric label; hãy ghi `http_path`/`http_outcome` ở HTTP layer, còn khi dispatcher đã nhận ra QName thì ghi `soap_operation` ở SOAP layer.
+Because the HTTP filter runs **before the SOAP dispatcher**, an HTTP 401 request has no actual `operation`. Do not parse the SOAP Body in a filter just to populate a metric label; record `http_path`/`http_outcome` at the HTTP layer, and record `soap_operation` at the SOAP layer once the dispatcher has resolved the QName.
 
-Ví dụ counters:
+Example counters:
 
 ```text
 http_security_requests_total{policy, method, outcome}
@@ -1271,13 +1271,13 @@ soap_business_authorization_total{operation, outcome}
 soap_fault_total{operation, category}
 ```
 
-Đây là **tên metrics minh họa**. Chỉ dùng giá trị label từ danh mục đã kiểm soát, không lấy nguyên URI do client cung cấp làm label.
+These are **illustrative metric names**. Use only label values from a controlled set; never use raw client-supplied URIs as labels.
 
-## 15. Case study: “Có JWT rồi sao SOAP vẫn bị lỗi WS-Security?”
+## 15. Case Study: "I Already Have a JWT, Why Does SOAP Still Fail WS-Security?"
 
-### 15.1. Bối cảnh hệ thống
+### 15.1. System Context
 
-Một công ty có gateway hỗ trợ OAuth2 access tokens và một hệ thống đối tác legacy gửi SOAP 1.1 với UsernameToken:
+A company has a gateway supporting OAuth2 access tokens and a legacy partner system sending SOAP 1.1 with UsernameToken:
 
 ```text
 Partner Java client
@@ -1294,7 +1294,7 @@ MessageDispatcherServlet / Wss4jSecurityInterceptor
 @Endpoint / OrderApplicationService
 ```
 
-Team backend cấu hình:
+The backend team configures:
 
 ```java
 http.securityMatcher("/ws/**")
@@ -1302,170 +1302,170 @@ http.securityMatcher("/ws/**")
     .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()));
 ```
 
-Nhưng khi chạy thử, partner gửi JWT hợp lệ nhưng SOAP Header thiếu UsernameToken nên nhận SOAP Security Fault. Một developer muốn sửa bằng:
+When tested, the partner sends a valid JWT, but the SOAP Header lacks a UsernameToken, resulting in a SOAP Security Fault. A developer proposes fixing it with:
 
 ```java
-// PHẢN DIỆN: Bỏ qua auth khi thiếu WS-Security Header
+// ANTI-PATTERN: Skip auth when WS-Security Header is missing
 security.setSkipValidationIfNoHeaderPresent(true);
 ```
 
-Điều này sẽ phá **hợp đồng yêu cầu hai danh tính/chữ ký** nếu mô hình C đã được thỏa thuận.
+This breaks the **contract requiring both identities/signatures** if Model C was agreed upon.
 
-### 15.2. Phân tích
+### 15.2. Analysis
 
-1. JWT hợp lệ → chỉ chứng minh **HTTP security rule** đã đạt, không chứng minh WS-Security policy.
-2. SOAP Header thiếu → WSS4J từ chối đúng khi contract quy định token bắt buộc.
-3. Nếu doanh nghiệp **thực sự muốn chỉ dùng JWT**, phải thỏa thuận **mô hình A**, cập nhật chính sách tích hợp/WSDL/WS-Policy và gỡ WS-Security validation bắt buộc một cách có kiểm soát.
-4. Nếu doanh nghiệp muốn **cả hai**, phải cấu hình client gửi UsernameToken/Signature đúng, quản trị hai credential và **map HTTP principal ↔ SOAP principal**.
-5. Dù cả hai hợp lệ, một request xem order khác tenant vẫn phải bị ứng dụng từ chối.
+1. Valid JWT → proves only that the **HTTP security rule** passed, not the WS-Security policy.
+2. Missing SOAP Header → WSS4J rightly rejects when the contract mandates the token.
+3. If the business **truly wants JWT only**, it must agree on **Model A**, update integration policy/WSDL/WS-Policy, and remove mandatory WS-Security validation in a controlled manner.
+4. If the business wants **both**, the client must send a proper UsernameToken/Signature, manage both credentials, and the server must **map HTTP principal ↔ SOAP principal**.
+5. Even when both are valid, a request accessing another tenant's order must still be rejected by the application.
 
-**Cách sửa không phải lựa chọn mặc định “cho qua” bất cứ lớp nào đang báo lỗi**. Trước tiên xác nhận security policy, sau đó chọn một kiến trúc nhất quán.
+**The fix is never a knee-jerk "let it pass" on whichever layer is raising an error.** First confirm the security policy, then choose a consistent architecture.
 
-### 15.3. Lộ trình xử lý khi chuyển đổi từ legacy sang JWT
+### 15.3. Migration Path From Legacy to JWT
 
 ```mermaid
 flowchart TD
-    A["Legacy: HTTPS + UsernameToken"] --> B["Xác định consumers/WS-Policy hiện tại"]
-    B --> C["Thiết kế HTTP JWT/Identity policy mới"]
-    C --> D["Chạy song song binding/endpoint có kiểm soát nếu cần"]
-    D --> E["Test client cũ chưa regenerate và client JWT mới"]
+    A["Legacy: HTTPS + UsernameToken"] --> B["Identify current consumers/WS-Policy"]
+    B --> C["Design new HTTP JWT/Identity policy"]
+    C --> D["Run parallel versioned bindings/endpoints in controlled fashion if needed"]
+    D --> E["Test un-regenerated old clients and new JWT clients"]
     E --> F["Test replay/signature/authorization/CSRF/proxy"]
-    F --> G{"Đã đáp ứng compatibility và security?"}
-    G -->|Có| H["Rollout, thu hồi credential cũ, monitoring"]
-    G -->|Không| I["Giữ contract legacy, điều chỉnh migration"]
+    F --> G{"Are compatibility and security satisfied?"}
+    G -->|Yes| H["Roll out, revoke old credentials, monitor"]
+    G -->|No| I["Keep legacy contract, adjust migration"]
 ```
 
-Một giải pháp tốt có thể là **hai endpoints versioned**: legacy `/ws/legacy` yêu cầu WS-Security, endpoint mới `/ws/v2` dùng JWT + mTLS và có WS-Security Signature nếu cần. Nhưng **đó là một quyết định contract/kiến trúc mới**, không phải Spring-WS tự cho phép chạy hai chính sách chỉ bằng việc thay `securityMatcher`.
+A clean solution can be **two versioned endpoints**: legacy `/ws/legacy` requires WS-Security, while new `/ws/v2` uses JWT + mTLS plus WS-Security Signature if needed. However, **that is a new contract/architecture decision**, not something Spring-WS grants automatically by tweaking `securityMatcher`.
 
-### 15.4. Rủi ro khi fallback công khai nhầm policy
+### 15.4. Risk When a Fallback Inadvertently Exposes a Policy
 
-Giả sử chain `@Order(1)` chỉ match `/ws/legacy/**`, còn request `/ws/new` đi vào fallback `permitAll()` vì team nghĩ SOAP interceptor luôn xác thực. Nếu interceptor mới chưa được đăng ký, một đường xử lý có thể **không có HTTP auth lẫn WS-Security validation**.
+Suppose the `@Order(1)` chain only matches `/ws/legacy/**`, while requests to `/ws/new` land on a `permitAll()` fallback because the team assumed the SOAP interceptor always authenticates. If the new interceptor has not been registered yet, a code path can end up with **neither HTTP auth nor WS-Security validation**.
 
-Kiểm thử phải bao phủ:
+Testing must cover:
 
-- Mỗi đường URL public và internal qua reverse proxy;
-- Cả HTTP `GET` WSDL và `POST` SOAP;
-- Sai/mất mọi credential yêu cầu;
-- SOAP Body QName đúng nhưng action/header sai;
-- Request có JWT A và WSSE B;
-- Endpoint bị chuyển folder/path/servlet mapping;
-- Nonce replay qua nhiều nodes và cache unavailable.
+- Every public and internal URL path through the reverse proxy;
+- Both HTTP `GET` WSDL and `POST` SOAP;
+- Missing/invalid versions of every required credential;
+- Valid SOAP Body QName paired with wrong action/header;
+- Requests carrying JWT A and WSSE B;
+- Endpoints relocated across folders/paths/servlet mappings;
+- Nonce replay across multiple nodes and unavailable-cache failure mode.
 
-**Kiến trúc có nhiều chains càng cần deny-by-default fallback và kiểm thử tất cả routes.**
+**Architectures with multiple chains have an even stronger need for a deny-by-default fallback and tests across all routes.**
 
-## 16. Những ngộ nhận và anti-pattern cần tránh
+## 16. Common Misconceptions and Anti-Patterns to Avoid
 
-| Ngộ nhận/cách làm sai | Vì sao sai? | Cách đúng |
+| Misconception / Wrong Practice | Why Is It Wrong? | Right Practice |
 | --- | --- | --- |
-| “`SecurityFilterChain` và `EndpointInterceptor` là một.” | Một cái ở Servlet HTTP, một cái ở Spring-WS dispatcher. | Cấu hình riêng, test cả hai. |
-| “Có `@EnableWs` thì HTTP đã được Spring Security bảo vệ.” | `@EnableWs` cấu hình Spring-WS, không mặc định tạo HTTP authentication. | Định nghĩa/bật đúng `SecurityFilterChain` hoặc bảo vệ edge theo kiến trúc. |
-| “Khai báo bean `Wss4jSecurityInterceptor` là đủ.” | Bean có thể chưa được đăng ký vào `EndpointMapping`. | `WsConfigurer.addInterceptors`/mapping phù hợp và test missing-header. |
-| “Spring Security filters chạy sau JAXB.” | HTTP filters chạy trước Servlet SOAP; JAXB xảy ra ở SOAP processing. | Phân loại request theo tầng. |
-| “HTTP Basic đúng nghĩa là SOAP UsernameToken đúng.” | Hai loại credential, format và validation khác nhau. | Chọn chính sách A/B/C tường minh. |
-| “SOAP UsernameToken đúng thì HTTP chain phải cho qua.” | HTTP security có thể yêu cầu Basic/Bearer độc lập. | Gửi đủ credentials hoặc đổi contract/policy có chủ đích. |
-| “UsernameToken tạo sẵn Spring Security `Authentication`.” | Callback WSS4J đơn giản có thể chỉ verify shared secret. | Bridge identity có kiểm tra, test Spring Security context. |
-| “Có HTTP auth thì không cần resource authorization.” | Một partner có thể thao tác tài nguyên không thuộc quyền. | Authorize operation và tenant/resource ở service. |
-| “`@PreAuthorize` trên mọi method sẽ tự chạy.” | Cần `@EnableMethodSecurity`, Spring proxy đúng, tránh self-invocation. | Test denies trên Spring-managed service. |
-| “`authenticated()` trong `/ws/**` phân biệt `GetOrder` và `CancelOrder`.” | Nhiều SOAP operations dùng cùng một URL POST. | Dùng operation/business authorization ở SOAP/service layer. |
-| “`SOAPAction` đúng là có quyền operation.” | Action do client cung cấp, không phải credential. | Kiểm tra action/QName binding cùng authz thật. |
-| “Tắt CSRF là luôn đúng cho SOAP.” | Browser có cookie hoặc Basic credentials vẫn có CSRF risk. | Đánh giá client, áp exemption đúng M2M scope. |
-| “`STATELESS` nghĩa là không thể bị CSRF.” | Stateless HTTP Basic vẫn có thể là browser ambient authentication. | Xem browser behavior và CSRF threat model. |
-| “CORS thay được CSRF token.” | CORS không ngăn mọi cross-origin side effects. | Dùng đúng CORS/CSRF/session policy. |
-| “`web.ignoring()` và `permitAll()` như nhau.” | `ignoring` bỏ qua Security filters, `permitAll` vẫn trong chain. | Ưu tiên `permitAll` cho WSDL khi phù hợp. |
-| “`securityMatcher` với `/**` và `requestMatchers` giống nhau.” | `securityMatcher` chọn cả chain, `requestMatchers` phân quyền trong chain đó. | Đặt `@Order`/scopes và fallback rõ. |
-| “Có fallback 403 thì chain SOAP chắc chắn đã chạy.” | Fallback có thể bắt URL SOAP không khớp chain, che matcher bug. | Assert đúng 401/403/headers và chain logs, test route. |
-| “`MockWebServiceClient` kiểm tra được HTTP 401.” | Mock chạy Spring-WS dispatcher, bỏ qua servlet security filter. | HTTP integration test random port/HTTPS. |
-| “`MockMvc` MVC test chứng minh SOAP servlet được bảo vệ.” | Có thể chỉ chạy `DispatcherServlet` MVC, không đi qua `MessageDispatcherServlet`. | E2E qua SOAP servlet thật. |
-| “SOAP Security Fault luôn phải có HTTP 401.” | Nó có thể là SOAP Fault theo binding với status khác. | Phân loại SOAP vs HTTP đúng, test deployment. |
-| “`AccessDeniedException` tự thành typed SOAP Fault.” | Còn phụ thuộc Spring-WS resolver/exception translation. | Cấu hình mapping công khai và test cả HTTP/SOAP outcomes. |
-| “UsernameToken PasswordDigest ký SOAP Body.” | Digest chỉ dựa trên Nonce/Created/shared secret. | Dùng WS-Security Signature khi cần integrity. |
-| “Local replay cache đủ cho cluster.” | Node khác không biết nonce đã dùng. | Shared replay cache hoặc kiến trúc phân tán đã kiểm chứng. |
-| “mTLS ở proxy có nghĩa backend đã có `Authentication`.” | Identity propagation cần trust boundary và mapping. | X.509/binding policy, proxy stripping headers và test. |
-| “SecurityInterceptor ngăn mọi XML bomb.” | SOAP XML có thể bị parse trước interceptor. | Quota/XXE hardening ở ingress/parser. |
-| “Header `X-Forwarded-User` luôn đáng tin.” | Client ngoài có thể giả mạo nếu proxy không kiểm soát. | Chỉ tin từ trusted proxy, sanitize/overwrite. |
-| “Dùng một static partner field trong interceptor là được.” | Singleton có thể phục vụ nhiều requests đồng thời. | Per-request context/verified identity abstraction. |
-| “Tăng logging SOAP Header giúp debug an toàn.” | Header có password, digest, token/chữ ký và PII. | Redact và chỉ log metadata an toàn. |
+| "`SecurityFilterChain` and `EndpointInterceptor` are the same thing." | One operates at Servlet HTTP, the other in the Spring-WS dispatcher. | Configure separately and test both. |
+| "Having `@EnableWs` means HTTP is already protected by Spring Security." | `@EnableWs` configures Spring-WS; it does not create HTTP auth by default. | Define/enable the proper `SecurityFilterChain` or edge protection per architecture. |
+| "Declaring a `Wss4jSecurityInterceptor` bean is enough." | The bean might not be registered in `EndpointMapping`. | Use `WsConfigurer.addInterceptors`/proper mapping and test missing headers. |
+| "Spring Security filters run after JAXB." | HTTP filters run before the SOAP Servlet; JAXB happens during SOAP processing. | Classify requests by layer. |
+| "Valid HTTP Basic means valid SOAP UsernameToken." | Two distinct credential types, formats, and validations. | Choose policy A/B/C explicitly. |
+| "Valid SOAP UsernameToken means the HTTP chain must pass it through." | HTTP security can require Basic/Bearer independently. | Supply all required credentials or intentionally change contract/policy. |
+| "UsernameToken automatically creates a Spring Security `Authentication`." | A simple WSS4J callback may only verify a shared secret. | Bridge identity explicitly and test Spring Security context. |
+| "Having HTTP auth removes the need for resource authorization." | One partner may attempt to act on resources they do not own. | Authorize operations and tenant/resource access in the service. |
+| "`@PreAuthorize` on any method will always run." | Requires `@EnableMethodSecurity`, proper Spring proxy, and no self-invocation. | Test denials on Spring-managed services. |
+| "`authenticated()` on `/ws/**` distinguishes `GetOrder` and `CancelOrder`." | Multiple SOAP operations share a single POST URL. | Enforce operation/business authorization at SOAP/service layer. |
+| "Valid `SOAPAction` means the operation is authorized." | Action is client-supplied, not a credential. | Validate action/QName binding along with real authz. |
+| "Disabling CSRF is always right for SOAP." | Browsers with cookies or Basic credentials still carry CSRF risk. | Assess clients and scope exemptions strictly to M2M. |
+| "`STATELESS` means CSRF is impossible." | Stateless HTTP Basic can still be browser ambient authentication. | Consider browser behavior and CSRF threat model. |
+| "CORS replaces CSRF tokens." | CORS does not block all cross-origin side effects. | Use proper CORS/CSRF/session policies. |
+| "`web.ignoring()` and `permitAll()` are identical." | `ignoring` bypasses Security filters; `permitAll` stays inside the chain. | Prefer `permitAll` for WSDL when appropriate. |
+| "`securityMatcher` with `/**` and `requestMatchers` are the same." | `securityMatcher` selects the whole chain; `requestMatchers` authorizes within it. | Set clear `@Order`/scopes and fallbacks. |
+| "Getting a fallback 403 proves the SOAP chain ran." | The fallback might catch a SOAP URL that missed the chain, hiding a matcher bug. | Assert exact 401/403/headers and chain logs, and test routes. |
+| "`MockWebServiceClient` tests HTTP 401." | The mock runs the Spring-WS dispatcher, bypassing servlet security filters. | Run HTTP random-port/HTTPS integration tests. |
+| "`MockMvc` MVC tests prove the SOAP servlet is protected." | It may only hit MVC `DispatcherServlet`, skipping `MessageDispatcherServlet`. | Run E2E tests through the real SOAP servlet. |
+| "A SOAP Security Fault must always return HTTP 401." | It can be a binding-compliant SOAP Fault with a different status. | Classify SOAP vs. HTTP properly and test deployment behavior. |
+| "`AccessDeniedException` automatically becomes a typed SOAP Fault." | Depends on Spring-WS resolver/exception translation. | Configure public fault mapping and test both HTTP/SOAP outcomes. |
+| "UsernameToken PasswordDigest signs the SOAP Body." | Digest only covers Nonce/Created/shared secret. | Use WS-Security Signature when integrity is needed. |
+| "A local replay cache is enough for a cluster." | Other nodes do not know which nonces were used. | Use a shared replay cache or verified distributed design. |
+| "mTLS at the proxy means the backend already has an `Authentication`." | Identity propagation requires a trust boundary and mapping. | Configure X.509/binding policy, proxy header stripping, and tests. |
+| "`SecurityInterceptor` blocks every XML bomb." | SOAP XML may be parsed before the interceptor runs. | Apply quotas/XXE hardening at ingress/parser. |
+| "The `X-Forwarded-User` header is always trustworthy." | External clients can spoof it if proxies do not sanitize it. | Trust only from trusted proxies, sanitize/overwrite. |
+| "A static partner field on the interceptor works fine." | A singleton serves multiple concurrent requests. | Use per-request context/verified identity abstractions. |
+| "Increasing SOAP Header logging is safe for debugging." | Headers carry passwords, digests, tokens/signatures, and PII. | Redact and log only safe metadata. |
 
-## 17. Checklist triển khai SecurityFilterChain và SOAP interceptor
+## 17. SecurityFilterChain and SOAP Interceptor Implementation Checklist
 
-### HTTP / Servlet boundary
+### HTTP / Servlet Boundary
 
-- [ ] Đã xác định **tất cả SOAP URLs và HTTP methods thực tế**, kể cả alias, context path và reverse-proxy rewrites.
-- [ ] Có `SecurityFilterChain` chọn đúng `/ws/**` hoặc matcher tường minh theo servlet mapping/phiên bản.
-- [ ] Thứ tự `@Order` đúng; `FilterChainProxy` chọn chain dự kiến cho từng URL.
-- [ ] Có **fallback deny-by-default** hoặc policy độc lập rõ cho REST/UI/Actuator; không để request unmatched bypass.
-- [ ] `GET WSDL/XSD` public/protected được quyết định theo contract, kiểm tra import links.
-- [ ] `POST SOAP` có policy HTTP auth rõ: Basic/Bearer/mTLS hoặc permitAll **chỉ khi** WS-Security là auth bắt buộc theo thiết kế.
-- [ ] HTTP Basic secrets/JWT/certificates được quản lý an toàn, không hard-code test credentials trong production.
-- [ ] TLS/hostname verification/mTLS, trusted proxy, forwarded headers được cấu hình đúng, không trust raw `X-Forwarded-User`.
-- [ ] CSRF exemption chỉ được dùng cho M2M scope sau threat assessment; browser endpoints vẫn được bảo vệ.
-- [ ] HTTP `401/403` và `WWW-Authenticate` được kiểm tra; không giả định có SOAP Envelope.
-- [ ] Quota HTTP request/headers, timeouts, rate limits và parser hardening tồn tại trước SOAP processing.
+- [ ] Identified **all actual SOAP URLs and HTTP methods**, including aliases, context paths, and reverse-proxy rewrites.
+- [ ] Configured a `SecurityFilterChain` matching `/ws/**` or an explicit matcher suited to the servlet mapping/version.
+- [ ] Correct `@Order`; `FilterChainProxy` selects the intended chain for each URL.
+- [ ] Included a **deny-by-default fallback** or separate explicit policies for REST/UI/Actuator; unmatched requests cannot bypass.
+- [ ] `GET WSDL/XSD` public/protected policy decided per contract, with import links verified.
+- [ ] `POST SOAP` has a clear HTTP auth policy: Basic/Bearer/mTLS, or `permitAll` **only when** WS-Security is mandatory auth by design.
+- [ ] HTTP Basic secrets/JWT/certificates managed securely; no hard-coded test credentials in production.
+- [ ] TLS/hostname verification/mTLS, trusted proxies, and forwarded headers configured properly; never trust raw `X-Forwarded-User`.
+- [ ] CSRF exemption scoped strictly to M2M after a threat assessment; browser endpoints remain protected.
+- [ ] HTTP `401/403` and `WWW-Authenticate` verified; never assume a SOAP Envelope is present.
+- [ ] HTTP request/header quotas, timeouts, rate limits, and parser hardening applied before SOAP processing.
 
-### SOAP / Spring-WS boundary
+### SOAP / Spring-WS Boundary
 
-- [ ] `MessageDispatcherServlet` được đăng ký **một lần** và nhận đúng URL.
-- [ ] `@EnableWs`, `WebServiceMessageFactory`, `EndpointMapping` và `@Endpoint` hoạt động theo WSDL/XSD contract.
-- [ ] `Wss4jSecurityInterceptor` không chỉ là bean; đã được thêm vào Spring-WS interceptor chain của protected operations.
-- [ ] Có test **thiếu `wsse:Security` vẫn bị từ chối** nếu operation bắt buộc WSSE.
-- [ ] `validationActions` khớp WS-SecurityPolicy, không chỉ check có tag `Signature`/`UsernameToken`.
-- [ ] Callback/truststore chứng thực mật khẩu/keys đúng và không lộ secret.
-- [ ] Nonce/Created/replay cache hoạt động; multi-node dùng thiết kế phân tán và fail-closed khi cache lỗi.
-- [ ] SOAP 1.1/1.2 Envelope/Header/Fault được kiểm thử theo đúng factory/binding.
-- [ ] XML Signature bảo vệ **đúng Body/Headers/attachments** mà application sử dụng nếu contract yêu cầu.
-- [ ] XSD validation và parser/MTOM limits hoạt động **độc lập** với authentication.
-- [ ] SOAP Fault công khai không lộ stack trace, token, certificate private key, đường dẫn secret store hoặc SQL.
+- [ ] `MessageDispatcherServlet` registered **once** and mapped to the expected URLs.
+- [ ] `@EnableWs`, `WebServiceMessageFactory`, `EndpointMapping`, and `@Endpoint` follow the WSDL/XSD contract.
+- [ ] `Wss4jSecurityInterceptor` is not merely a bean; it is attached to the Spring-WS interceptor chain for protected operations.
+- [ ] Tested that **missing `wsse:Security` is rejected** when the operation mandates WSSE.
+- [ ] `validationActions` matches WS-SecurityPolicy rather than merely checking for a `Signature`/`UsernameToken` tag.
+- [ ] Callback/truststore properly verifies passwords/keys without leaking secrets.
+- [ ] Nonce/Created/replay cache works; multi-node uses a distributed design and fails closed on cache errors.
+- [ ] SOAP 1.1/1.2 Envelope/Header/Fault tested against the proper factory/binding.
+- [ ] XML Signature protects the **exact Body/Headers/attachments** used by the application when required by contract.
+- [ ] XSD validation and parser/MTOM limits operate **independently** of authentication.
+- [ ] Public SOAP Faults never expose stack traces, tokens, certificate private keys, secret store paths, or SQL.
 
-### Identity, authorization, integration và test
+### Identity, Authorization, Integration, and Testing
 
-- [ ] Đã chọn rõ HTTP-only, WS-Security-only hoặc combined model và giải thích lý do cho đối tác.
-- [ ] Nếu có hai identities, có **binding/mapping policy** và test khi chúng không khớp.
-- [ ] Chỉ sử dụng **verified principal**, không tin raw HTTP header/SOAP UsernameToken/Body field.
-- [ ] Spring Method Security được bật/kiểm tra nếu dùng `@PreAuthorize`.
-- [ ] Operation authority và resource/tenant authorization được bảo vệ riêng.
-- [ ] Context identity không rò qua thread pool, singleton state hoặc async work.
-- [ ] HTTP errors khác SOAP Security Fault và business Fault được client phân loại đúng.
-- [ ] Có `MockWebServiceClient` cho SOAP interceptor và **HTTP random-port/HTTPS E2E** cho filter chain.
-- [ ] Có test HTTP 401, Basic/Bearer đúng, SOAP Header thiếu/sai, XSD sai, wrong tenant, replay, cache failure.
-- [ ] Có test `GET WSDL`/XSD import, path alias, fallback chain, CSRF scope và reverse proxy.
-- [ ] Có test các client **chưa regenerate từ WSDL cũ** sau khi thay authentication/binding.
-- [ ] Monitoring auth failures/replay/matcher denies/logging được redaction và không tăng metric cardinality.
-- [ ] Khi nâng Spring-WS/Spring Security, Javadoc, package Jakarta, HTTP matchers, callback và WSS4J APIs được đối chiếu đúng phiên bản.
+- [ ] Clearly selected HTTP-only, WS-Security-only, or combined model and documented the rationale for partners.
+- [ ] When two identities exist, implemented a **binding/mapping policy** and tested mismatches.
+- [ ] Only **verified principals** are used; never trust raw HTTP headers/SOAP UsernameToken/Body fields.
+- [ ] Spring Method Security enabled/verified if `@PreAuthorize` is used.
+- [ ] Operation authority and resource/tenant authorization enforced separately.
+- [ ] Identity context cannot leak across thread pools, singleton state, or async work.
+- [ ] Clients properly classify HTTP errors separately from SOAP Security Faults and business Faults.
+- [ ] Both `MockWebServiceClient` for SOAP interceptors and **HTTP random-port/HTTPS E2E** for filter chains are in place.
+- [ ] Tested HTTP 401, valid Basic/Bearer, missing/invalid SOAP Header, invalid XSD, wrong tenant, replay, and cache failure.
+- [ ] Tested `GET WSDL`/XSD imports, path aliases, fallback chain, CSRF scope, and reverse proxy.
+- [ ] Tested clients **not regenerated from old WSDL** after authentication/binding changes.
+- [ ] Monitoring of auth failures/replays/matcher denials and logging are redacted without exploding metric cardinality.
+- [ ] When upgrading Spring-WS/Spring Security, Javadoc, Jakarta packages, HTTP matchers, callbacks, and WSS4J APIs are checked against the exact version.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Vai trò của `DelegatingFilterProxy`, `FilterChainProxy` và `SecurityFilterChain` trong một SOAP HTTP request là gì?
-2. Tại sao `EndpointInterceptor` của Spring-WS không phải một Servlet `Filter`?
-3. `MessageDispatcherServlet` khác Spring MVC `DispatcherServlet` thế nào?
-4. Vì sao `@PayloadRoot` mapping có thể đọc XML trước khi `Wss4jSecurityInterceptor.handleRequest` chạy?
-5. `http.securityMatcher("/ws/**")` và `authorizeHttpRequests(...requestMatchers(...))` khác nhau như thế nào?
-6. Nếu không có `SecurityFilterChain` nào khớp một request, Spring Security có tự trả HTTP 403 không?
-7. Vì sao chain catch-all phải đứng sau chain dành cho `/ws/**`?
-8. Với WSDL GET public, `permitAll` và `web.ignoring` có hệ quả khác nhau thế nào?
-9. Vì sao `SessionCreationPolicy.STATELESS` không tự chứng minh SOAP POST an toàn khỏi CSRF khi browser dùng HTTP Basic?
-10. Tại sao không nên tắt CSRF cho toàn bộ MVC/REST chỉ để phục vụ một SOAP M2M endpoint?
-11. Khi nào chỉ cần HTTP Basic/Bearer, khi nào cần UsernameToken/Signature, và khi nào cần cả hai?
-12. Nếu HTTP Basic hợp lệ nhưng SOAP Header thiếu, request có nên chạy endpoint khi WS-Security là yêu cầu contract không?
-13. `setValidationActions("UsernameToken")` có tự xác minh XML Signature trên SOAP Body không?
-14. Một Spring bean WSS4J đã được tạo nhưng chưa được thêm vào `WsConfigurer` có bảo vệ endpoint không?
-15. Tại sao một SOAP UsernameToken đã được WSS4J verify không nhất thiết xuất hiện thành Spring Security `Authentication`?
-16. Nếu HTTP principal là partner A nhưng SOAP username là partner B, server cần quyết định gì?
-17. Vì sao `@PreAuthorize` có thể không được kích hoạt khi self-invocation trên một bean?
-18. `GetOrder` và `CancelOrder` cùng `POST /ws`: HTTP route-based authorization có đủ phân biệt quyền không?
-19. HTTP `SOAPAction` có thể được coi là credential/authorization token không?
-20. HTTP 401 thiếu Basic credentials khác SOAP Security Fault do WSS4J như thế nào?
-21. Một `AccessDeniedException` phát sinh từ service SOAP có chắc thành SOAP Fault theo WSDL không? Vì sao?
-22. Khi TLS terminate ở reverse proxy, backend nên tin `X-Forwarded-Proto` và `X-Client-Cert` trong điều kiện nào?
-23. Vì sao bảo vệ XXE/oversize XML vẫn cần trước WS-Security validation?
-24. `MockWebServiceClient` có kiểm tra được `SecurityFilterChain` HTTP không?
-25. Vì sao gửi hai lần bằng client WSS4J tự tạo nonce mới không phải replay test hợp lệ?
-26. Làm thế nào để chứng minh một URL alias không bypass cả HTTP chain lẫn SOAP interceptor?
+1. What are the roles of `DelegatingFilterProxy`, `FilterChainProxy`, and `SecurityFilterChain` in a SOAP HTTP request?
+2. Why is a Spring-WS `EndpointInterceptor` not a Servlet `Filter`?
+3. How does `MessageDispatcherServlet` differ from Spring MVC `DispatcherServlet`?
+4. Why might `@PayloadRoot` mapping read XML before `Wss4jSecurityInterceptor.handleRequest` runs?
+5. How do `http.securityMatcher("/ws/**")` and `authorizeHttpRequests(...requestMatchers(...))` differ?
+6. If no `SecurityFilterChain` matches a request, does Spring Security automatically return HTTP 403?
+7. Why must a catch-all chain come after the chain dedicated to `/ws/**`?
+8. For public WSDL GET, how do the consequences of `permitAll` and `web.ignoring` differ?
+9. Why does `SessionCreationPolicy.STATELESS` not automatically prove SOAP POST is safe from CSRF when browsers use HTTP Basic?
+10. Why shouldn't CSRF be disabled across all MVC/REST endpoints just to accommodate one M2M SOAP endpoint?
+11. When is HTTP Basic/Bearer sufficient, when is UsernameToken/Signature needed, and when are both needed?
+12. If HTTP Basic is valid but the SOAP Header is missing, should the request execute the endpoint when WS-Security is required by the contract?
+13. Does `setValidationActions("UsernameToken")` automatically verify an XML Signature on the SOAP Body?
+14. Does a WSS4J Spring bean that has been created but not added to `WsConfigurer` protect endpoints?
+15. Why does a SOAP UsernameToken verified by WSS4J not necessarily become a Spring Security `Authentication`?
+16. If the HTTP principal is partner A but the SOAP username is partner B, what must the server decide?
+17. Why might `@PreAuthorize` fail to trigger during self-invocation on a bean?
+18. With `GetOrder` and `CancelOrder` sharing `POST /ws`, is HTTP route-based authorization enough to distinguish permissions?
+19. Can HTTP `SOAPAction` be treated as a credential or authorization token?
+20. How does an HTTP 401 for missing Basic credentials differ from a SOAP Security Fault produced by WSS4J?
+21. Is an `AccessDeniedException` thrown by a SOAP service guaranteed to become a WSDL-compliant SOAP Fault? Why?
+22. When TLS terminates at a reverse proxy, under what conditions should the backend trust `X-Forwarded-Proto` and `X-Client-Cert`?
+23. Why are XXE/oversized XML protections still needed before WS-Security validation?
+24. Can `MockWebServiceClient` test an HTTP `SecurityFilterChain`?
+25. Why is sending a request twice using a WSS4J client that generates a new nonce each time not a valid replay test?
+26. How do you prove that a URL alias does not bypass either the HTTP chain or the SOAP interceptor?
 
-## 19. Bài tập thực hành: bảo vệ GetOrder và CancelOrder theo hai lớp
+## 19. Hands-On Exercise: Protecting GetOrder and CancelOrder Across Two Layers
 
-### Bối cảnh
+### Context
 
-Bạn xây một SOAP service bằng **Spring Web Services**, có WSDL/XSD contract-first và hai operations:
+You are building a SOAP service with **Spring Web Services**, using contract-first WSDL/XSD and two operations:
 
 ```text
 GetOrderRequest(orderId)
@@ -1475,84 +1475,84 @@ CancelOrderRequest(orderId, reason)
     → CancelOrderResponse(orderId, cancellationStatus)
 ```
 
-Hai operations được gửi qua **SOAP 1.1 HTTP POST /ws**. Mỗi partner chỉ được xem/hủy các đơn họ có quyền. Giả định hợp đồng tích hợp doanh nghiệp quy định **HTTPS + HTTP Basic tại gateway/backend và WS-Security UsernameToken PasswordDigest** trong SOAP Header. Đây là **mô hình C** có hai danh tính; không bỏ một cơ chế chỉ vì cái còn lại đã hoạt động.
+Both operations are sent via **SOAP 1.1 HTTP POST /ws**. Each partner may only view/cancel orders they are authorized for. Suppose the enterprise integration contract mandates **HTTPS + HTTP Basic at the gateway/backend and WS-Security UsernameToken PasswordDigest** in the SOAP Header. This is **Model C** with two identities; do not drop one mechanism simply because the other works.
 
-### Phần A — Contract và HTTP chain
+### Part A — Contract and HTTP Chain
 
-1. Thiết kế `orders-v1.xsd` cho request/response và Fault public model `ORDER_NOT_FOUND`/`ORDER_CONFLICT`/`ACCESS_DENIED`; công bố WSDL SOAP 1.1 và `soapAction` phù hợp.
-2. Đăng ký `MessageDispatcherServlet` ở `/ws/*`, cấu hình SOAP 1.1 message factory, JAXB marshaller và `@Endpoint` theo `@PayloadRoot`.
-3. Cấu hình `SecurityFilterChain` `@Order(1)` cho `/ws/**`. Chỉ `GET orders.wsdl` và các XSD import đã công bố được `permitAll`; `POST` cần HTTP Basic authentication.
-4. Tạo fallback chain **denyAll** cho unknown routes; nếu có `/api/**` hoặc web UI, viết chain riêng đúng auth/CSRF policy.
-5. Cấu hình test HTTP credentials qua nguồn secret giả/trusted test provider; **không** ghi mật khẩu vào Git hoặc project docs.
-6. Kiểm tra qua HTTP thật: `POST /ws/` thiếu Basic → HTTP 401 với challenge; GET WSDL theo policy → 200; unknown GET/POST paths bị từ chối.
-7. Thử `/ws`, `/ws/`, `/ws/orders` và URL qua reverse proxy; ghi nhận SecurityFilterChain nào được chọn.
+1. Design `orders-v1.xsd` for requests/responses and the public Fault model `ORDER_NOT_FOUND`/`ORDER_CONFLICT`/`ACCESS_DENIED`; publish SOAP 1.1 WSDL and appropriate `soapAction`.
+2. Register `MessageDispatcherServlet` at `/ws/*`, configuring a SOAP 1.1 message factory, JAXB marshaller, and `@Endpoint` using `@PayloadRoot`.
+3. Configure a `SecurityFilterChain` `@Order(1)` for `/ws/**`. Only `GET orders.wsdl` and published XSD imports are `permitAll`; `POST` requires HTTP Basic authentication.
+4. Create a **denyAll** fallback chain for unknown routes; if `/api/**` or a web UI exists, write separate chains with proper auth/CSRF policies.
+5. Configure test HTTP credentials via a mock/trusted test secret provider; **never** commit passwords to Git or project docs.
+6. Test over real HTTP: `POST /ws/` without Basic → HTTP 401 with challenge; GET WSDL per policy → 200; unknown GET/POST paths denied.
+7. Test `/ws`, `/ws/`, `/ws/orders`, and URLs through the reverse proxy; record which `SecurityFilterChain` is selected.
 
-### Phần B — WS-Security và SOAP interceptor
+### Part B — WS-Security and SOAP Interceptor
 
-8. Tạo `Wss4jSecurityInterceptor` inbound `validationActions="UsernameToken"` và callback xác minh credential của partner, bắt buộc Security Header.
-9. Đăng ký qua `WsConfigurer.addInterceptors`; gửi request HTTP Basic hợp lệ nhưng SOAP Header thiếu → phải bị SOAP security reject, endpoint không chạy.
-10. Client `WebServiceTemplate` thêm WS-Security securement interceptor để tạo UsernameToken PasswordDigest/Nonce/Created mới mỗi message.
-11. Test sai password, sai digest, thiếu nonce/Created, stale token, timestamp tương lai và profile/namespace sai.
-12. Cấu hình replay cache dùng chung nếu server có nhiều instances; gửi **nguyên token** hai lần và xác nhận token lặp bị từ chối.
-13. Nếu policy còn yêu cầu Signature, cấu hình truststore, signed parts và test sửa một byte của Body làm chữ ký thất bại; không coi PasswordDigest là chữ ký.
+8. Create an inbound `Wss4jSecurityInterceptor` with `validationActions="UsernameToken"` and a callback verifying partner credentials, requiring the Security Header.
+9. Register via `WsConfigurer.addInterceptors`; send a request with valid HTTP Basic but missing SOAP Header → must be rejected by SOAP security without executing the endpoint.
+10. Add a WS-Security securement interceptor on the `WebServiceTemplate` client to generate a fresh UsernameToken PasswordDigest/Nonce/Created per message.
+11. Test wrong password, wrong digest, missing nonce/Created, stale token, future timestamp, and wrong profile/namespace.
+12. Configure a shared replay cache if the server runs multiple instances; send the **exact same token** twice and confirm the duplicate is rejected.
+13. If the policy also requires Signature, configure the truststore and signed parts, and verify that modifying a single byte in the Body breaks the signature; do not treat PasswordDigest as a signature.
 
-### Phần C — Danh tính và quyền tài nguyên
+### Part C — Identity and Resource Authorization
 
-14. Định nghĩa `VerifiedHttpIdentity` và `VerifiedSoapIdentity` từ **kết quả xác thực**, không từ raw headers; ánh xạ hai identities theo allowlist.
-15. HTTP principal A + SOAP principal A → tiếp tục; HTTP A + SOAP B → bị từ chối trước thao tác nghiệp vụ.
-16. Bật `@EnableMethodSecurity` nếu dùng `@PreAuthorize` và đảm bảo Spring-managed service proxy được gọi thật; test role thiếu.
-17. Kiểm tra partner A không thể xem/hủy order của partner B, kể cả khi HTTP credentials và UsernameToken của A đều hợp lệ.
-18. `CancelOrder` phải có idempotency/transaction semantics và không bị thực hiện hai lần do retry/timeout/replay.
-19. Đưa `AccessDeniedException` và business errors vào exception resolver theo Fault contract an toàn, không lộ tài nguyên bị cấm.
+14. Construct `VerifiedHttpIdentity` and `VerifiedSoapIdentity` from **authentication results**, not raw headers; map the two identities using an allowlist.
+15. HTTP principal A + SOAP principal A → proceed; HTTP A + SOAP B → rejected before business execution.
+16. Enable `@EnableMethodSecurity` if using `@PreAuthorize` and ensure the Spring-managed service proxy is actually invoked; test missing roles.
+17. Verify partner A cannot view/cancel partner B's orders, even when both A's HTTP credentials and UsernameToken are valid.
+18. `CancelOrder` must enforce idempotency/transaction semantics and must not execute twice due to retries/timeouts/replays.
+19. Route `AccessDeniedException` and business errors through an exception resolver adhering to the safe Fault contract without leaking forbidden resources.
 
-### Phần D — Kiểm thử end-to-end và báo cáo
+### Part D — End-to-End Testing and Reporting
 
-20. Dùng `MockWebServiceClient` kiểm tra SOAP interceptor và `MockWebServiceServer` kiểm tra WSS4J client securement; ghi rõ hai mocks **không thay thế HTTP filter test**.
-21. Dùng embedded HTTP container và một test HTTPS/proxy tương đương production để kiểm tra filters **và** SOAP interceptor trong cùng request.
-22. Test CSRF scope: SOAP M2M exemption không ảnh hưởng CSRF của web UI/cookie endpoints.
-23. Test body malformed/oversize, MIME attachment sai, SOAP 1.2 gửi vào endpoint chỉ hỗ trợ 1.1, TLS certificate sai và security replay cache unavailable.
-24. Chạy client Java/.NET legacy đã sinh từ **WSDL cũ**, không regenerate, xác minh SOAP Header/HTTP auth/WS-Policy compatibility.
-25. Tạo bảng kết quả theo các cột: `HTTP path`, `HTTP auth`, `WS-Security state`, `SOAP Body/XSD`, `effective principal`, `authorization`, `HTTP/SOAP outcome`, `business call count` và `replay result`.
+20. Use `MockWebServiceClient` to test the SOAP interceptor and `MockWebServiceServer` to test WSS4J client securement; explicitly note that these two mocks **do not replace HTTP filter tests**.
+21. Use an embedded HTTP container and a production-like HTTPS/proxy test to verify both filters **and** the SOAP interceptor in the same request.
+22. Test CSRF scope: the M2M SOAP exemption must not affect CSRF on web UI/cookie endpoints.
+23. Test malformed/oversized bodies, invalid MIME attachments, SOAP 1.2 sent to a 1.1-only endpoint, invalid TLS certificates, and unavailable security replay cache.
+24. Run a legacy Java/.NET client generated from the **old WSDL** without regenerating it, verifying SOAP Header/HTTP auth/WS-Policy compatibility.
+25. Produce a results table with columns: `HTTP path`, `HTTP auth`, `WS-Security state`, `SOAP Body/XSD`, `effective principal`, `authorization`, `HTTP/SOAP outcome`, `business call count`, and `replay result`.
 
-### Ma trận nghiệm thu mẫu
+### Sample Acceptance Matrix
 
-| ID | HTTP | WSSE | Quyền dữ liệu | Outcome kỳ vọng | Business effect |
+| ID | HTTP | WSSE | Data Access | Expected Outcome | Business Effect |
 | --- | --- | --- | --- | --- | --- |
-| `TC-01` | Thiếu Basic | Token hợp lệ | Hợp lệ | HTTP 401; không SOAP success. | Không. |
-| `TC-02` | Basic hợp lệ | Thiếu token | Hợp lệ | SOAP Security Fault hoặc security processing error đúng policy. | Không. |
-| `TC-03` | Basic hợp lệ | Digest sai | Hợp lệ | SOAP Security Fault. | Không. |
-| `TC-04` | Basic hợp lệ | Nonce đã dùng | Hợp lệ | Replay bị từ chối. | Không. |
-| `TC-05` | HTTP A | WSSE B | Hợp lệ khác nhau | Identity binding reject. | Không. |
-| `TC-06` | HTTP A | WSSE A | Order của B | Authorization reject. | Không. |
-| `TC-07` | HTTP A | WSSE A | Order của A | SOAP success. | Chỉ effect hợp lệ. |
-| `TC-08` | Basic hợp lệ | WSSE A | Body sai XSD | SOAP validation failure. | Không. |
-| `TC-09` | HTTP auth hợp lệ | WSSE thiếu | URL alias bypass path dự kiến | **Test fail nếu request vào nghiệp vụ.** | Phải bằng 0. |
-| `TC-10` | Basic hợp lệ | WSSE A | CancelOrder timeout sau commit | Không tự retry không idempotency; tra cứu transaction state. | Không trùng. |
+| `TC-01` | Missing Basic | Valid token | Valid | HTTP 401; no SOAP success. | None. |
+| `TC-02` | Valid Basic | Missing token | Valid | SOAP Security Fault or policy-compliant security processing error. | None. |
+| `TC-03` | Valid Basic | Wrong digest | Valid | SOAP Security Fault. | None. |
+| `TC-04` | Valid Basic | Reused nonce | Valid | Replay rejected. | None. |
+| `TC-05` | HTTP A | WSSE B | Both valid individually | Identity binding reject. | None. |
+| `TC-06` | HTTP A | WSSE A | B's order | Authorization reject. | None. |
+| `TC-07` | HTTP A | WSSE A | A's order | SOAP success. | Valid effect only. |
+| `TC-08` | Valid Basic | WSSE A | Invalid XSD Body | SOAP validation failure. | None. |
+| `TC-09` | Valid HTTP auth | Missing WSSE | URL alias bypassing intended path | **Test fails if request enters business logic.** | Must be 0. |
+| `TC-10` | Valid Basic | WSSE A | CancelOrder timeout after commit | No blind retry without idempotency; query transaction state. | No duplicates. |
 
-**Tiêu chí hoàn thành:** Có thể chứng minh **tầng HTTP đã áp đúng chain cho từng đường dẫn, tầng SOAP đã chạy security interceptor cho đúng operation**, và application authorization không bị vượt qua dù một hoặc cả hai authentication methods thành công. Không lộ token/secret ở SOAP Fault và logs.
+**Completion criteria:** Able to prove **the HTTP layer applied the right chain to every path, the SOAP layer ran the security interceptor for the right operations**, and application authorization cannot be bypassed even when one or both authentication methods succeed. No tokens/secrets leaked in SOAP Faults or logs.
 
-## 20. Tài liệu chính thức để đối chiếu phiên bản
+## 20. Official Documentation for Version Verification
 
-Các nguồn sau hỗ trợ kiểm tra kiến trúc và API cụ thể khi triển khai:
+The following sources help verify architecture and specific APIs during implementation:
 
-- [Spring Security — Java Configuration, Multiple HttpSecurity, securityMatcher vs requestMatchers](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): phạm vi của `SecurityFilterChain`, `@Order`, request matcher và fallback.
-- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `DelegatingFilterProxy`, `FilterChainProxy`, filter ordering và lifecycle.
-- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF cho unsafe HTTP methods và cân nhắc về browser credentials.
-- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): HTTP request authorization và đường đi của security decisions.
-- [Spring Web Services — Reference Documentation 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): `MessageDispatcherServlet`, `EndpointInterceptor`, WSS4J security và `WebServiceTemplate`.
+- [Spring Security — Java Configuration, Multiple HttpSecurity, securityMatcher vs requestMatchers](https://docs.spring.io/spring-security/reference/servlet/configuration/java.html): `SecurityFilterChain` scope, `@Order`, request matchers, and fallbacks.
+- [Spring Security — Servlet Architecture](https://docs.spring.io/spring-security/reference/servlet/architecture.html): `DelegatingFilterProxy`, `FilterChainProxy`, filter ordering, and lifecycle.
+- [Spring Security — CSRF](https://docs.spring.io/spring-security/reference/servlet/exploits/csrf.html): CSRF for unsafe HTTP methods and browser credential considerations.
+- [Spring Security — Authorize HTTP Requests](https://docs.spring.io/spring-security/reference/servlet/authorization/authorize-http-requests.html): HTTP request authorization and security decision flow.
+- [Spring Web Services — Reference Documentation 4.1.4](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/): `MessageDispatcherServlet`, `EndpointInterceptor`, WSS4J security, and `WebServiceTemplate`.
 - [Spring-WS — WsConfigurer 4.1.4 API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/config/annotation/WsConfigurer.html): `addInterceptors(List<EndpointInterceptor>)`.
-- [Spring-WS — EnableWs API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/config/annotation/EnableWs.html): bật Spring-WS infrastructure, giới hạn cấu hình `@EnableWs`.
+- [Spring-WS — EnableWs API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/config/annotation/EnableWs.html): enabling Spring-WS infrastructure and `@EnableWs` configuration scope.
 - [Spring-WS — Wss4jSecurityInterceptor 4.1.4 API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/security/wss4j2/Wss4jSecurityInterceptor.html): `validationActions`, `securementActions`, callback/replay/signature options.
-- [Spring-WS — MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html): kiểm thử dispatcher/endpoint và SOAP Header/Fault.
-- [Spring-WS — MockWebServiceServer API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/client/MockWebServiceServer.html): kiểm thử SOAP client và securement callbacks.
-- [OASIS WS-Security UsernameToken Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html): PasswordText/PasswordDigest, Nonce/Created và replay security considerations.
+- [Spring-WS — MockWebServiceClient API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/server/MockWebServiceClient.html): testing dispatcher/endpoints and SOAP Header/Fault.
+- [Spring-WS — MockWebServiceServer API](https://docs.spring.io/spring-ws/docs/4.1.x/api/org/springframework/ws/test/client/MockWebServiceServer.html): testing SOAP clients and securement callbacks.
+- [OASIS WS-Security UsernameToken Profile 1.1.1](https://docs.oasis-open.org/wss-m/wss/v1.1.1/os/wss-UsernameTokenProfile-v1.1.1-os.html): PasswordText/PasswordDigest, Nonce/Created, and replay security considerations.
 
-**Lưu ý phiên bản:** các liên kết 4.1.4 là ví dụ **Javadoc được kiểm chứng cho một release cụ thể**, không chứng minh project đang chạy Spring-WS 4.1.4. Spring Boot 3/Spring Security 6, Boot 4/Spring Security 7, các bản Spring-WS và Jakarta/SAAJ/WSS4J có thể khác dependency/package/setter/matcher behaviors. Đọc đúng API mà build đang dùng, và **kiểm chứng bằng integration tests qua Servlet/HTTP thật**. Đừng nâng version hoặc sửa hàng loạt imports chỉ vì một đoạn ví dụ không compile.
+**Version note:** the 4.1.4 links are examples of **Javadoc verified for a specific release**, not proof that your project runs Spring-WS 4.1.4. Spring Boot 3/Spring Security 6, Boot 4/Spring Security 7, different Spring-WS releases, and Jakarta/SAAJ/WSS4J versions may differ in dependencies, packages, setters, and matcher behaviors. Check the exact APIs used by your build, and **verify with integration tests over real Servlet/HTTP**. Do not upgrade versions or bulk-edit imports merely because an example snippet does not compile.
 
-## 21. Tổng kết
+## 21. Summary
 
-**`SecurityFilterChain` và Spring-WS `EndpointInterceptor` là hai cơ chế bổ sung nhau nhưng không đồng nhất.** Spring Security ở tầng Servlet **chọn request HTTP nào được qua**, áp authentication/authorization, session/CSRF và security response; Spring-WS ở tầng SOAP **đọc và xử lý một thông điệp SOAP đã nhận được**, bao gồm WS-Security UsernameToken, Timestamp, XML Signature/Encryption, SOAP Header policy và các SOAP Fault.
+**`SecurityFilterChain` and Spring-WS `EndpointInterceptor` are complementary mechanisms, not identical ones.** Spring Security at the Servlet layer **selects which HTTP requests pass**, applying authentication/authorization, session/CSRF, and security responses; Spring-WS at the SOAP layer **reads and processes an already-received SOAP message**, including WS-Security UsernameToken, Timestamp, XML Signature/Encryption, SOAP Header policies, and SOAP Faults.
 
-Trong dịch vụ SOAP **contract-first**, mô hình an toàn đòi hỏi lựa chọn rõ **HTTP-only, WS-Security-only hay combined security**; đăng ký đúng filter chain và interceptor; phân loại HTTP 401/403 khác SOAP Fault; ánh xạ verified identities mà không tin raw headers; kiểm tra authorization từng operation/tài nguyên; bảo vệ parser/transport/TLS/chứng chỉ; và chạy cả **HTTP E2E tests lẫn SOAP dispatcher tests**.
+In a **contract-first** SOAP service, a sound security model requires explicitly choosing **HTTP-only, WS-Security-only, or combined security**; registering the filter chain and interceptor correctly; distinguishing HTTP 401/403 from SOAP Faults; mapping verified identities without trusting raw headers; enforcing per-operation/per-resource authorization; hardening parsers/transport/TLS/certificates; and running both **HTTP E2E tests and SOAP dispatcher tests**.
 
-**Ghi nhớ:** một request vượt qua `authenticated()` chưa chắc được phép vào nghiệp vụ; một `UsernameToken` đã xác minh chưa chắc bảo vệ SOAP Body hoặc cấp quyền với đơn hàng. **Bảo mật chỉ hoàn chỉnh khi tất cả ranh giới được kiểm tra trên đúng dữ liệu, đúng thứ tự, đúng hợp đồng và đúng môi trường triển khai.**
+**Remember:** a request passing `authenticated()` is not necessarily permitted to invoke business logic; a verified `UsernameToken` does not automatically protect the SOAP Body or grant access to an order. **Security is complete only when every boundary is checked against the right data, in the right order, under the right contract, and in the real deployment environment.**

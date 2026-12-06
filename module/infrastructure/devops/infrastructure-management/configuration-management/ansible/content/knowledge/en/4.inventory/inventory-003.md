@@ -1,32 +1,32 @@
-# Tổ chức host, group, nhóm cha và nhóm con trong Ansible Inventory
+# Organizing Hosts, Groups, Parent Groups, and Child Groups in Ansible Inventory
 
-## 1. Mục tiêu của việc tổ chức inventory
+## 1. Purpose of Organizing an Inventory
 
-**Inventory** là nguồn dữ liệu giúp Ansible biết những hệ thống nào được quản lý, cách nhận diện chúng và những máy nào cần nhận cùng một tác vụ. Trên control node, Ansible đọc inventory trước khi thực thi ad hoc command hoặc playbook. Cấu trúc inventory tốt cho phép chọn chính xác tập host, chia sẻ biến theo chính sách và mở rộng quản lý từ vài máy lên hàng trăm máy.
+An **inventory** is the data source that tells Ansible which systems are managed, how to identify them, and which machines should receive the same tasks. On the control node, Ansible reads the inventory before executing an ad hoc command or playbook. A well-structured inventory enables accurate host set selection, policy-based variable sharing, and scaling management from a few machines to hundreds.
 
-Trong lộ trình **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE**, inventory kết nối trực tiếp với các chủ đề tiếp theo: kết nối SSH/WinRM, lựa chọn host trong playbook, biến Jinja2, phân phối roles và collections, quản lý bí mật bằng Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều máy một cách nhất quán. Bài này tập trung vào cách biểu diễn **host**, **group** và quan hệ **parent/child group**.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE** track, inventory connects directly to the upcoming topics: SSH/WinRM connectivity, host selection in playbooks, Jinja2 variables, distributing roles and collections, managing secrets with Vault, checking changes before running, and operating many machines consistently. This lesson focuses on how to represent **hosts**, **groups**, and **parent/child group** relationships.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt tên host trong inventory với địa chỉ kết nối thật, và hiểu các nhóm ngầm định `all`, `ungrouped`.
-2. Khai báo host và group bằng định dạng INI hoặc YAML.
-3. Tổ chức nhóm cha/con theo môi trường, vai trò và vị trí; hiểu một nhóm có thể thuộc nhiều nhóm cha.
-4. Dự đoán host nào được chọn và biến inventory nào có hiệu lực khi nhiều nhóm chồng nhau.
-5. Dùng `ansible-inventory` và lệnh liệt kê host để kiểm tra cấu trúc trước khi chạy playbook.
+1. Distinguish inventory host names from actual connection addresses, and understand the implicit groups `all` and `ungrouped`.
+2. Declare hosts and groups in INI or YAML format.
+3. Organize parent/child groups by environment, role, and location; understand that a group can belong to multiple parent groups.
+4. Predict which hosts are selected and which inventory variables take effect when multiple groups overlap.
+5. Use `ansible-inventory` and host-listing commands to inspect the structure before running a playbook.
 
-## 2. Host, group và inventory source là gì?
+## 2. What Are Hosts, Groups, and Inventory Sources?
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Host** | Một đối tượng máy đích được Ansible nhận diện bằng tên inventory; thường ánh xạ tới máy chủ hoặc thiết bị | `web01`, `db01` |
-| **Host alias** | Tên logic được viết trong inventory, dùng trong pattern và `inventory_hostname` | `web01` |
-| **Địa chỉ kết nối** | Tên DNS/IP mà connection plugin sử dụng; có thể khai báo qua `ansible_host` | `192.0.2.11` |
-| **Group** | Tập hợp các host theo chức năng, môi trường, địa điểm hoặc chính sách | `web`, `prod`, `hanoi` |
-| **Parent group** | Nhóm cha bao gồm toàn bộ host của một hoặc nhiều nhóm con | `prod` chứa `web_prod` và `db_prod` |
-| **Child group** | Nhóm con có host của mình và được tính là thành viên của nhóm cha | `web_prod` là con của `prod` |
-| **Inventory source** | File INI/YAML, thư mục chứa nhiều nguồn hoặc inventory plugin động để cung cấp host/nhóm | `inventory.ini`, `inventory.yml` |
+| **Host** | A target machine object recognized by Ansible via its inventory name; usually maps to a server or device | `web01`, `db01` |
+| **Host alias** | Logical name written in the inventory, used in patterns and `inventory_hostname` | `web01` |
+| **Connection address** | DNS/IP used by the connection plugin; can be declared via `ansible_host` | `192.0.2.11` |
+| **Group** | Collection of hosts by function, environment, location, or policy | `web`, `prod`, `hanoi` |
+| **Parent group** | A parent group containing all hosts of one or more child groups | `prod` contains `web_prod` and `db_prod` |
+| **Child group** | A child group that has its own hosts and counts as a member of its parent group | `web_prod` is a child of `prod` |
+| **Inventory source** | INI/YAML file, directory of multiple sources, or dynamic inventory plugin supplying hosts/groups | `inventory.ini`, `inventory.yml` |
 
-Ví dụ:
+Example:
 
 ```ini
 [web]
@@ -34,18 +34,18 @@ web01 ansible_host=192.0.2.11
 web02 ansible_host=192.0.2.12
 ```
 
-Ansible chọn host theo tên `web01` hoặc theo nhóm `web`. `ansible_host` là địa chỉ để kết nối; nó **không tự thay thế tên inventory**. Nếu playbook viết `hosts: web01`, Ansible sẽ nhắm đến host alias `web01`.
+Ansible selects hosts by the name `web01` or by the group `web`. `ansible_host` is the address to connect to; it **does not automatically replace the inventory name**. If a playbook specifies `hosts: web01`, Ansible targets the host alias `web01`.
 
-Các địa chỉ thuộc dải `192.0.2.0/24` trong bài là địa chỉ dành cho tài liệu và minh họa, không phải máy thật. Khi thực hành, thay bằng IP/DNS của môi trường đã được phép quản lý.
+Addresses in the `192.0.2.0/24` range in this lesson are for documentation and illustration only, not real machines. When practicing, replace them with IPs/DNS names of an environment you are authorized to manage.
 
-### Hai nhóm ngầm định: all và ungrouped
+### Two Implicit Groups: `all` and `ungrouped`
 
-Ansible tự cung cấp:
+Ansible automatically provides:
 
-- `all`: chứa **tất cả host** trong inventory, kể cả các host nằm trong nhóm con nhiều tầng.
-- `ungrouped`: chứa các host **không thuộc nhóm thông thường nào khác**, tức chỉ thuộc `all` cùng nhóm ngầm định này.
+- `all`: contains **all hosts** in the inventory, including hosts inside multi-level child groups.
+- `ungrouped`: contains hosts **not belonging to any other regular group**, meaning they only belong to `all` and this implicit group.
 
-Ví dụ, trong một file INI:
+For example, in an INI file:
 
 ```ini
 ops01 ansible_host=192.0.2.50
@@ -54,47 +54,47 @@ ops01 ansible_host=192.0.2.50
 web01 ansible_host=192.0.2.11
 ```
 
-`ops01` thuộc `all` và `ungrouped`; `web01` thuộc `all` và `web`. Ansible có thể không hiển thị `all` và `ungrouped` trong một số biến danh sách nhóm vì đây là các nhóm ngầm định. Không nên tạo nhóm nghiệp vụ với tên trùng `all` hoặc `ungrouped` rồi kỳ vọng chúng hoạt động như nhóm tùy ý.
+`ops01` belongs to `all` and `ungrouped`; `web01` belongs to `all` and `web`. Ansible may omit `all` and `ungrouped` in certain group-list variables because they are implicit groups. Do not create business groups named `all` or `ungrouped` expecting them to behave like arbitrary custom groups.
 
-## 3. Tư duy thiết kế nhóm: theo “cái gì”, “ở đâu” và “khi nào”
+## 3. Group Design Thinking: By “What”, “Where”, and “When”
 
-Một hệ thống thực tế có nhiều chiều phân loại:
+A real-world system has multiple classification dimensions:
 
-| Chiều phân loại | Ví dụ nhóm | Câu hỏi được trả lời |
+| Classification dimension | Example groups | Question answered |
 | --- | --- | --- |
-| Vai trò/chức năng | `web`, `database`, `monitoring` | Máy nào chạy web server, database hay dịch vụ giám sát? |
-| Môi trường | `prod`, `staging`, `dev` | Máy nào được phép triển khai bản sản xuất? |
-| Vị trí | `hanoi`, `hcm`, `region_apac` | Máy nào nhận DNS, NTP hoặc proxy theo khu vực? |
-| Ứng dụng/chính sách | `payment`, `pci_scope`, `linux` | Máy nào cần cùng một role hoặc policy? |
+| Role/function | `web`, `database`, `monitoring` | Which machines run the web server, database, or monitoring service? |
+| Environment | `prod`, `staging`, `dev` | Which machines are allowed to receive production releases? |
+| Location | `hanoi`, `hcm`, `region_apac` | Which machines receive regional DNS, NTP, or proxy settings? |
+| Application/policy | `payment`, `pci_scope`, `linux` | Which machines need the same role or policy? |
 
-**Một host có thể nằm trong nhiều group**. Ví dụ `web01` vừa là máy web (`web`), vừa thuộc sản xuất (`prod`), vừa đặt ở một khu vực (`hcm`). Nhờ vậy, playbook có thể nhắm tới nhóm theo từng mục tiêu mà không sao chép danh sách IP. Ansible vẫn coi `web01` là **một đối tượng host duy nhất**; trùng membership không tự làm một task trong cùng play chạy hai lần trên host đó.
+**A host can belong to multiple groups**. For example, `web01` is simultaneously a web machine (`web`), part of production (`prod`), and located in a region (`hcm`). This lets playbooks target groups per objective without duplicating IP lists. Ansible still treats `web01` as **one unique host object**; overlapping membership does not automatically cause a task in the same play to run twice on that host.
 
-Khi chọn cách chia nhóm, nên giữ tên rõ nghĩa và ổn định, ví dụ `web_prod` và `db_prod` cho các nhóm lá. Tên nhóm nên tuân theo quy tắc đặt tên biến Ansible: chữ, số và dấu gạch dưới; tránh dấu cách, dấu gạch ngang, ký tự lạ, hoặc tên chỉ toàn số.
+When choosing group splits, keep names meaningful and stable, such as `web_prod` and `db_prod` for leaf groups. Group names should follow Ansible variable naming rules: letters, digits, and underscores; avoid spaces, hyphens, unusual characters, or all-numeric names.
 
-## 4. Ví dụ tổng thể: nhiều nhóm cha cùng chia sẻ nhóm con
+## 4. Comprehensive Example: Multiple Parent Groups Sharing Child Groups
 
-Giả sử nhóm vận hành quản lý các host:
+Suppose the operations team manages these hosts:
 
-| Host | Địa chỉ minh họa | Chức năng | Môi trường |
+| Host | Illustrative address | Function | Environment |
 | --- | --- | --- | --- |
 | `web01` | `192.0.2.11` | Web server | Production |
 | `web02` | `192.0.2.12` | Web server | Production |
 | `db01` | `192.0.2.21` | Database | Production |
 | `webstg01` | `192.0.2.31` | Web server | Staging |
-| `ops01` | `192.0.2.50` | Máy tiện ích chưa phân nhóm | Chưa gán nhóm nghiệp vụ |
+| `ops01` | `192.0.2.50` | Uncategorized utility machine | No business group assigned |
 
-Ta muốn các mối quan hệ:
+We want the following relationships:
 
-- `prod` chứa `web_prod` và `db_prod`.
-- `staging` chứa `web_staging`.
-- `web` chứa `web_prod` và `web_staging`.
-- `database` chứa `db_prod`.
+- `prod` contains `web_prod` and `db_prod`.
+- `staging` contains `web_staging`.
+- `web` contains `web_prod` and `web_staging`.
+- `database` contains `db_prod`.
 
-Sơ đồ sau là **quan hệ nhóm**, không phải cây thư mục vật lý:
+The following diagram shows **group relationships**, not a physical directory tree:
 
 ```mermaid
 flowchart TB
-    all["all: mọi host"]
+    all["all: all hosts"]
     prod["prod"]
     staging["staging"]
     web["web"]
@@ -123,17 +123,17 @@ flowchart TB
     webstg --> webstg01
 ```
 
-`web_prod` là **nhóm con của cả `prod` và `web`**. Host `web01` do đó cũng là thành viên gián tiếp của `prod` và `web`; không cần ghi host đó lặp lại trong phần khai báo hai nhóm cha. Cấu trúc này là **đồ thị có hướng không chu trình (DAG)**: một nhóm có thể có nhiều cha và nhiều con, nhưng không được dẫn ngược lại chính nó.
+`web_prod` is a **child group of both `prod` and `web`**. Host `web01` is therefore also an indirect member of `prod` and `web`; there is no need to list that host repeatedly in both parent group declarations. This structure is a **directed acyclic graph (DAG)**: a group can have multiple parents and multiple children, but cannot loop back to itself.
 
-### 4.1. Khai báo bằng file INI
+### 4.1. Declaring via an INI File
 
-File `inventory.ini` hoàn chỉnh:
+Complete `inventory.ini` file:
 
 ```ini
-# Host chưa nằm trong nhóm nghiệp vụ nào
+# Host not yet in any business group
 ops01 ansible_host=192.0.2.50
 
-# Nhóm lá: khai báo host cụ thể
+# Leaf groups: declare specific hosts
 [web_prod]
 web01 ansible_host=192.0.2.11
 web02 ansible_host=192.0.2.12
@@ -144,7 +144,7 @@ db01 ansible_host=192.0.2.21
 [web_staging]
 webstg01 ansible_host=192.0.2.31
 
-# Nhóm cha: chứa tên các NHÓM CON, không chứa IP/host
+# Parent groups: contain CHILD GROUP names, not IPs/hosts
 [prod:children]
 web_prod
 db_prod
@@ -160,28 +160,28 @@ web_staging
 db_prod
 ```
 
-Quy tắc cú pháp INI:
+INI syntax rules:
 
-1. `[web_prod]` là mục chứa danh sách **host**.
-2. `[prod:children]` là mục chứa danh sách **tên group**; từng dòng `web_prod`, `db_prod` trỏ đến nhóm con đã được định nghĩa.
-3. `[prod:vars]` (xem phần biến bên dưới) là mục chứa **biến nhóm**; không đặt host tại đây.
-4. Tên trong `[group:children]` phải khớp chính xác tên group. Tránh typo như `webprods` thay cho `web_prod`.
-5. Host đứng ngoài bất kỳ section nào, ví dụ `ops01`, mặc định thuộc `ungrouped` nếu không xuất hiện trong nhóm nào khác.
+1. `[web_prod]` is a section containing a list of **hosts**.
+2. `[prod:children]` is a section containing a list of **group names**; each line `web_prod`, `db_prod` points to an already defined child group.
+3. `[prod:vars]` (see the variables section below) is a section containing **group variables**; do not place hosts here.
+4. Names inside `[group:children]` must match the group names exactly. Avoid typos like `webprods` instead of `web_prod`.
+5. Hosts standing outside any section, such as `ops01`, belong to `ungrouped` by default if they do not appear in any other group.
 
-Đặc biệt, không viết:
+In particular, do not write:
 
 ```ini
-# SAI Ý NGHĨA: bên trong :children phải là tên GROUP
+# SEMANTICALLY WRONG: inside :children must be GROUP names
 [prod:children]
 web01
 web02
 ```
 
-Đoạn trên cố coi `web01` và `web02` là **tên nhóm con**. Nếu muốn gán host trực tiếp vào `prod` thì dùng `[prod]`; nếu muốn gom nhóm web, dùng `[web_prod]` rồi khai báo `web_prod` trong `[prod:children]`.
+The snippet above tries to treat `web01` and `web02` as **child group names**. If you want to assign hosts directly to `prod`, use `[prod]`; if you want to group web machines, use `[web_prod]` and then declare `web_prod` inside `[prod:children]`.
 
-### 4.2. Khai báo tương đương bằng file YAML
+### 4.2. Equivalent Declaration via a YAML File
 
-File `inventory.yml` có cùng tập host và quan hệ nhóm:
+`inventory.yml` file with the same host set and group relationships:
 
 ```yaml
 ---
@@ -217,21 +217,21 @@ all:
         db_prod: {}
 ```
 
-Trong YAML inventory, các khóa quan trọng là **`hosts`**, **`children`** và **`vars`**. Mỗi host hoặc group là một key trong mapping; dấu `:` và mức thụt lề có ý nghĩa. Ví dụ `web_prod: {}` bên dưới `web.children` tham chiếu nhóm `web_prod` đã được khai báo ở nhánh `prod`. Đó **không phải host mới** và không tạo bản sao nhóm.
+In a YAML inventory, the key keywords are **`hosts`**, **`children`**, and **`vars`**. Each host or group is a key in a mapping; the colon `:` and indentation level are significant. For example, `web_prod: {}` beneath `web.children` references the `web_prod` group already declared under the `prod` branch. It is **not a new host** and does not create a duplicate group.
 
-Với định dạng YAML, nên đặt `all` ở cấp đầu của file, đặc biệt khi khai báo biến cho `all`. Đối với một nhóm, không được khai báo hai khóa `hosts:` hoặc hai khóa `children:` trùng nhau trong cùng mapping: các YAML parser có thể ghi đè khóa cũ hoặc báo lỗi; hãy gộp các mục vào **một** mapping.
+With YAML format, put `all` at the top level of the file, especially when declaring variables for `all`. Within a group, do not declare two duplicate `hosts:` keys or two duplicate `children:` keys in the same mapping: YAML parsers may overwrite the earlier key or raise an error; merge entries into **one** mapping.
 
-INI ngắn gọn và thuận tiện với hạ tầng nhỏ; YAML giúp thấy cấu trúc lồng nhau, kiểu dữ liệu biến và các nhóm cha/con phức tạp rõ hơn. Có thể dùng cả hai dạng inventory trong cùng hệ sinh thái, nhưng **mỗi ví dụ ở đây là một inventory riêng** để tránh vô tình tải trùng nguồn khi thực hành.
+INI is concise and convenient for small infrastructures; YAML makes nested structures, variable data types, and complex parent/child groups clearer. Both inventory formats can be used within the same ecosystem, but **each example here is a separate inventory** to avoid accidentally loading duplicate sources while practicing.
 
-## 5. Nhóm cha/con hoạt động như thế nào?
+## 5. How Do Parent/Child Groups Work?
 
-### 5.1. Kế thừa membership theo chiều từ con lên cha
+### 5.1. Bottom-Up Membership Inheritance from Child to Parent
 
-Nếu `prod` chứa `web_prod`, và `web_prod` chứa `web01`, thì pattern `prod` sẽ chọn `web01`. Tương tự, `web` chứa `web_prod` và `web_staging` nên pattern `web` chọn cả web production lẫn staging.
+If `prod` contains `web_prod`, and `web_prod` contains `web01`, then the `prod` pattern selects `web01`. Similarly, `web` contains `web_prod` and `web_staging`, so the `web` pattern selects both production and staging web servers.
 
-Với ví dụ trên:
+With the example above:
 
-| Pattern/group được chọn | Danh sách host phù hợp |
+| Selected pattern/group | Matching host list |
 | --- | --- |
 | `all` | `ops01`, `web01`, `web02`, `db01`, `webstg01` |
 | `ungrouped` | `ops01` |
@@ -241,22 +241,22 @@ Với ví dụ trên:
 | `database` | `db01` |
 | `web_prod` | `web01`, `web02` |
 
-Nhóm cha không làm host của mình “di chuyển” khỏi nhóm con. Membership được **mở rộng**: host thuộc nhóm con thì cũng thuộc tất cả các nhóm cha của nó.
+A parent group does not "move" its hosts out of the child group. Membership is **expanded**: a host belonging to a child group also belongs to all of its parent groups.
 
-### 5.2. Một host hoặc group có thể xuất hiện nhiều nơi
+### 5.2. A Host or Group Can Appear in Multiple Places
 
-Điều hợp lệ:
+What is valid:
 
-- `web01` vừa thuộc `web_prod` vừa được gán trực tiếp vào một nhóm khu vực như `hcm`.
-- `web_prod` có hai cha là `prod` và `web`.
-- `web01` được định nghĩa nhiều lần trong inventory từ những nguồn khác nhau.
+- `web01` belongs to `web_prod` and is also directly assigned to a regional group like `hcm`.
+- `web_prod` has two parents: `prod` and `web`.
+- `web01` is defined multiple times across inventories from different sources.
 
-Ansible dùng một đối tượng host/group logic theo tên. Các khai báo lặp có thể bổ sung membership hoặc biến; **định nghĩa biến trùng tên** có thể bị ghi đè theo thứ tự tải và quy tắc ưu tiên. Đừng dùng việc lặp host để mong playbook chạy hai lần trên cùng máy.
+Ansible maintains a single logical host/group object by name. Repeated declarations can add membership or variables; **duplicate variable definitions** can be overridden according to loading order and precedence rules. Do not repeat a host entry expecting a playbook to run twice on the same machine.
 
-Điều **không hợp lệ** là tạo vòng lặp, chẳng hạn:
+What is **invalid** is creating a cycle, such as:
 
 ```ini
-# Sai về mặt quan hệ: a -> b -> a
+# Invalid relationship: a -> b -> a
 [a:children]
 b
 
@@ -264,13 +264,13 @@ b
 a
 ```
 
-Không có ý nghĩa “nhóm cha vô hạn” hay “đi lên rồi quay về” trong inventory. Nếu phát hiện quan hệ vòng, cần sửa cấu trúc nhóm.
+There is no concept of an "infinite parent group" or "going up and looping back" in an inventory. If a circular relationship is detected, fix the group structure.
 
-## 6. Biến của host, group cha và group con
+## 6. Variables on Hosts, Parent Groups, and Child Groups
 
-Nhóm không chỉ giúp **chọn host**, mà còn giúp **chia sẻ biến** cho những host có đặc điểm chung. Ví dụ môi trường production dùng một giá trị `deployment_stage`, trong khi nhóm web dùng cổng ứng dụng `app_port`.
+Groups do more than **select hosts**; they also **share variables** across hosts with common traits. For example, the production environment uses one `deployment_stage` value, while the web group uses the application port `app_port`.
 
-Ví dụ INI (có thể **bổ sung** sau phần khai báo nhóm trong `inventory.ini`):
+INI example (can be **appended** after the group declarations in `inventory.ini`):
 
 ```ini
 [all:vars]
@@ -290,7 +290,7 @@ app_port=8080
 app_port=8443
 ```
 
-Sau đó, nếu cần một giá trị riêng trên đúng host `web01`, điều chỉnh dòng khai báo trong `[web_prod]`:
+Then, if a specific value is needed on host `web01` alone, adjust its declaration line in `[web_prod]`:
 
 ```ini
 [web_prod]
@@ -298,33 +298,33 @@ web01 ansible_host=192.0.2.11 app_port=9443
 web02 ansible_host=192.0.2.12
 ```
 
-Ở đây, thứ tự ưu tiên **trong phạm vi biến inventory**, từ thấp lên cao, là:
+Here, the precedence order **within inventory variables**, from lowest to highest, is:
 
 ```text
 all
-  < nhóm cha (prod, web)
-  < nhóm con (web_prod)
-  < biến của host (web01)
+  < parent groups (prod, web)
+  < child group (web_prod)
+  < host variable (web01)
 ```
 
-Ví dụ giá trị nhận được:
+Example resolved values:
 
-| Host | `deployment_stage` | `app_port` | Vì sao? |
+| Host | `deployment_stage` | `app_port` | Why? |
 | --- | --- | --- | --- |
-| `web01` | `production` | `9443` | `web01` ghi đè biến cổng từ `web_prod` và `web` |
-| `web02` | `production` | `8443` | Kế thừa từ `web_prod`, ưu tiên hơn `web` |
-| `webstg01` | `staging` | `8080` | Kế thừa stage từ `staging`, cổng từ `web` |
-| `db01` | `production` | Không đặt trong ví dụ | Thuộc `db_prod` và `prod`, không thuộc `web` |
+| `web01` | `production` | `9443` | `web01` overrides the port variable from `web_prod` and `web` |
+| `web02` | `production` | `8443` | Inherited from `web_prod`, taking precedence over `web` |
+| `webstg01` | `staging` | `8080` | Inherited stage from `staging`, port from `web` |
+| `db01` | `production` | Not set in example | Belongs to `db_prod` and `prod`, not `web` |
 
-Các giá trị ở bảng trên nói về **biến inventory**; các nguồn khác như play vars, task vars, extra vars hoặc tham số dòng lệnh có thể áp dụng quy tắc ưu tiên riêng khi chạy playbook. Để xác minh một giá trị tại thời điểm sử dụng, cần biết toàn bộ ngữ cảnh thực thi.
+The values in the table above refer to **inventory variables**; other sources such as play vars, task vars, extra vars, or CLI parameters may apply separate precedence rules when running a playbook. To verify a value at the point of use, you need to know the full execution context.
 
-### 6.1. Khi nhiều nhóm cùng cấp khai báo trùng biến
+### 6.1. When Sibling Groups Declare Conflicting Variables
 
-Vì `web_prod` có hai cha (`web` và `prod`), bạn cần tránh gán cùng một biến với các giá trị mâu thuẫn ở hai nhóm cha nếu không có lý do rõ ràng.
+Because `web_prod` has two parents (`web` and `prod`), avoid assigning the same variable with conflicting values in both parent groups without a clear reason.
 
-Theo cơ chế mặc định, khi hai nhóm có cùng mức ưu tiên về quan hệ cha/con, Ansible hợp nhất nhóm theo thứ tự tên; giá trị ở nhóm được xử lý sau có thể ghi đè giá trị trước. Có thể điều chỉnh bằng biến **`ansible_group_priority`** ngay trong nguồn inventory; nhóm có số lớn hơn được hợp nhất sau và có ưu tiên cao hơn trong các nhóm cùng mức. Giá trị mặc định là `1`.
+By default, when two groups have the same precedence level in the parent/child hierarchy, Ansible merges groups in alphabetical order by name; the value in the group processed later can override the earlier one. You can adjust this with the **`ansible_group_priority`** variable directly in the inventory source; a group with a larger number is merged later and has higher precedence among sibling groups. The default value is `1`.
 
-Ví dụ độc lập:
+Standalone example:
 
 ```yaml
 all:
@@ -342,13 +342,13 @@ all:
         example01:
 ```
 
-Với `ansible_group_priority: 10` ở `a_group`, giá trị inventory `region` của `example01` được chọn từ `a_group`, mặc dù tên `b_group` xếp sau theo bảng chữ cái. Biến `ansible_group_priority` phải được khai báo **trong nguồn inventory** vì nó cần thiết ngay khi tải dữ liệu; không đặt nó trong `group_vars/` rồi kỳ vọng nó điều khiển thứ tự tải.
+With `ansible_group_priority: 10` on `a_group`, `example01`'s inventory variable `region` is taken from `a_group`, even though `b_group` comes later alphabetically. The `ansible_group_priority` variable must be declared **in the inventory source** because it is needed while loading data; do not place it in `group_vars/` expecting it to control load order.
 
-Lưu ý Ansible mặc định ưu tiên **ghi đè** khi biến trùng tên, không tự động ghép hai map tùy ý theo mong muốn. Với các biến dict phức tạp, cần xem quy tắc variable precedence và hành vi hash merge của phiên bản Ansible đang sử dụng.
+Note that Ansible defaults to **overriding** when variable names collide rather than arbitrarily merging two maps. For complex dictionary variables, check the variable precedence rules and hash merge behavior of the Ansible version you are using.
 
-### 6.2. Khi nào dùng group_vars và host_vars?
+### 6.2. When to Use `group_vars` and `host_vars`?
 
-Khi inventory lớn, thay vì nhồi nhiều biến trong `[group:vars]` hoặc `vars:`, bạn có thể tách chúng ra file YAML:
+When an inventory grows large, instead of stuffing many variables into `[group:vars]` or `vars:`, you can split them out into YAML files:
 
 ```text
 ansible-project/
@@ -363,93 +363,93 @@ ansible-project/
 └── site.yml
 ```
 
-Ví dụ nội dung minh họa `group_vars/web_prod.yml`:
+Illustrative content for `group_vars/web_prod.yml`:
 
 ```yaml
 ---
 app_port: 8443
 ```
 
-Tên file phải khớp **tên group/host trong inventory**. Plugin `host_group_vars` tìm những file này tương ứng với nguồn inventory hoặc thư mục playbook theo quy tắc của Ansible. Nếu dùng nhiều inventory source, nhiều thư mục biến hoặc các plugin biến khác, thứ tự nạp và ưu tiên có thể phức tạp hơn; nên kiểm tra kết quả cuối cùng bằng `ansible-inventory --host` và khi cần, bằng một playbook debug có kiểm soát.
+File names must match the **group/host name in the inventory**. The `host_group_vars` plugin locates these files relative to the inventory source or playbook directory according to Ansible's rules. If using multiple inventory sources, multiple variable directories, or other variable plugins, loading order and precedence can become more complex; verify the final result with `ansible-inventory --host` and, when needed, a controlled debug playbook.
 
-Không lưu mật khẩu, SSH private key hoặc token dạng rõ trong file inventory hay `group_vars`. Với dữ liệu bí mật có thể dùng Ansible Vault hoặc secret manager; hạn chế in biến nhạy cảm qua lệnh xem inventory và log CI.
+Do not store plaintext passwords, SSH private keys, or tokens in inventory files or `group_vars`. For sensitive data, use Ansible Vault or a secret manager; avoid printing sensitive variables in inventory inspection commands and CI logs.
 
-## 7. Chọn tập host bằng group và pattern
+## 7. Selecting Host Sets Using Groups and Patterns
 
-Một group trong inventory có thể được dùng trực tiếp ở `hosts:` trong playbook, trong lệnh `ansible`, hoặc ở `--limit` khi triển khai:
+A group in the inventory can be used directly in `hosts:` inside a playbook, in an `ansible` command, or in `--limit` during deployment:
 
 ```yaml
 ---
-- name: Xem danh sach web production
+- name: View production web list
   hosts: "web:&prod"
   gather_facts: false
   tasks:
-    - name: In ten host va nhom cua host
+    - name: Print host name and host groups
       ansible.builtin.debug:
         msg: "Host={{ inventory_hostname }}; groups={{ group_names | join(', ') }}"
 ```
 
-Đây là một ví dụ để hiển thị metadata inventory; `debug` không triển khai cấu hình máy đích. Kết hợp `web` và `prod` với dấu `&` giúp chỉ chọn web server thuộc production.
+This is an example to display inventory metadata; `debug` does not deploy configuration to target machines. Combining `web` and `prod` with `&` selects only web servers belonging to production.
 
-| Pattern | Ý nghĩa trên inventory ví dụ |
+| Pattern | Meaning on the example inventory |
 | --- | --- |
-| `all` | Tất cả host, gồm `ops01` |
-| `web` | Tất cả web production và staging |
-| `prod` | Các máy production (web + database) |
-| `web:&prod` | Giao hai tập: `web01`, `web02` |
-| `web:!staging` | Các web host không thuộc staging: `web01`, `web02` |
-| `prod:staging` | Hợp hai tập: `web01`, `web02`, `db01`, `webstg01` |
-| `web01` | Chỉ host alias `web01` |
+| `all` | All hosts, including `ops01` |
+| `web` | All production and staging web servers |
+| `prod` | Production machines (web + database) |
+| `web:&prod` | Intersection of the two sets: `web01`, `web02` |
+| `web:!staging` | Web hosts not in staging: `web01`, `web02` |
+| `prod:staging` | Union of the two sets: `web01`, `web02`, `db01`, `webstg01` |
+| `web01` | Only host alias `web01` |
 
-Trong Ansible pattern, `:` hoặc dấu phẩy biểu diễn phép hợp, `:&` biểu diễn phép giao, và `:!` biểu diễn phép loại trừ. Với shell có xử lý dấu `!` hoặc `&` đặc biệt, hãy **đặt pattern trong dấu nháy** để shell truyền nguyên văn cho Ansible.
+In Ansible patterns, `:` or a comma represents union, `:&` represents intersection, and `:!` represents exclusion. In shells that treat `!` or `&` specially, **enclose the pattern in quotes** so the shell passes it literally to Ansible.
 
-Ví dụ một playbook quản lý Nginx theo nhóm web:
+Example playbook managing Nginx by the web group:
 
 ```yaml
 ---
-- name: Cau hinh Nginx cho nhom web
+- name: Configure Nginx for the web group
   hosts: web
   become: true
   tasks:
-    - name: Bao dam Nginx da duoc cai dat
+    - name: Ensure Nginx is installed
       ansible.builtin.package:
         name: nginx
         state: present
 ```
 
-Với `hosts: web`, task nhắm tới cả `web01`, `web02` và `webstg01`. Nếu muốn triển khai trước trên production web, có thể sửa `hosts: "web:&prod"` hoặc chỉ định `--limit web_prod` khi chạy. Thực hành nên bắt đầu bằng `--list-hosts`, sau đó `--syntax-check`, `--check` và `--diff` khi module hỗ trợ, rồi mới cho phép thay đổi thật.
+With `hosts: web`, the task targets `web01`, `web02`, and `webstg01`. To deploy first on production web servers, you can change `hosts: "web:&prod"` or specify `--limit web_prod` at runtime. In practice, start with `--list-hosts`, then `--syntax-check`, `--check`, and `--diff` where modules support them, before allowing real changes.
 
-## 8. Kiểm chứng cấu trúc mà chưa kết nối vào host
+## 8. Verifying Structure Without Connecting to Hosts
 
-Điểm mạnh của inventory là bạn có thể kiểm tra **host/group và biến trước khi chạy task**. Các lệnh dưới đây chạy trên **control node** có `ansible-core`; bạn chỉ cần tạo một trong hai file `inventory.ini` hoặc `inventory.yml` từ phần 4.
+A strength of inventory is that you can inspect **hosts/groups and variables before running tasks**. The commands below run on a **control node** with `ansible-core`; you only need to create one of the two files `inventory.ini` or `inventory.yml` from section 4.
 
-### 8.1. Xem cây quan hệ group
+### 8.1. Viewing the Group Relationship Tree
 
 ```bash
 ansible-inventory -i inventory.ini --graph
 
-# Thêm biến (chỉ dùng khi chắc rằng đầu ra không lộ dữ liệu nhạy cảm)
+# Include variables (use only when sure output will not expose sensitive data)
 ansible-inventory -i inventory.ini --graph --vars
 ```
 
-Kết quả `--graph` mô tả nhóm cha, nhóm con và host. Vì một nhóm có thể có nhiều cha, cùng một tên nhóm/host có thể xuất hiện trên nhiều nhánh đồ thị hiển thị; đó **không phải** nhiều máy bị tạo trùng.
+`--graph` output illustrates parent groups, child groups, and hosts. Because a group can have multiple parents, the same group/host name may appear on multiple branches of the displayed graph; that **does not** mean duplicate machines were created.
 
-### 8.2. Xem toàn bộ inventory và một host
+### 8.2. Viewing the Entire Inventory and a Single Host
 
 ```bash
-# Xuất inventory đã phân giải thành dữ liệu dạng JSON
+# Export resolved inventory as JSON data
 ansible-inventory -i inventory.ini --list
 
-# Xem biến inventory đã áp dụng cho một host
+# View inventory variables applied to a single host
 ansible-inventory -i inventory.ini --host web01
 
-# Kiểm tra YAML inventory có cùng cấu trúc hay không
+# Check whether the YAML inventory has the same structure
 ansible-inventory -i inventory.yml --graph
 ```
 
-Với `--host web01`, nếu bạn đã thêm các biến ở phần 6, sẽ thấy kết quả phản ánh quá trình kết hợp biến inventory theo group/host. Các giá trị trả về còn tùy plugin và nguồn biến đang được bật. Không nên công bố output `--list` hoặc `--host` khi có thể chứa secret đã giải mã hoặc thông tin hạ tầng nhạy cảm.
+With `--host web01`, if you added the variables from section 6, you will see output reflecting the merged inventory variables across groups/hosts. Returned values also depend on enabled plugins and variable sources. Do not publish `--list` or `--host` output when it may contain decrypted secrets or sensitive infrastructure details.
 
-### 8.3. Liệt kê host của pattern trước khi chạy
+### 8.3. Listing Hosts for a Pattern Before Running
 
 ```bash
 ansible -i inventory.ini web --list-hosts
@@ -458,74 +458,74 @@ ansible -i inventory.ini 'web:&prod' --list-hosts
 ansible -i inventory.ini 'web:!staging' --list-hosts
 ```
 
-Kết quả kỳ vọng:
+Expected results:
 
-| Lệnh chọn group/pattern | Số host | Host |
+| Group/pattern command | Host count | Hosts |
 | --- | ---: | --- |
 | `web` | 3 | `web01`, `web02`, `webstg01` |
 | `prod` | 3 | `web01`, `web02`, `db01` |
 | `web:&prod` | 2 | `web01`, `web02` |
 | `web:!staging` | 2 | `web01`, `web02` |
 
-Lệnh `--list-hosts` không yêu cầu SSH/WinRM đến máy đích; nó chỉ kiểm tra tập host mà Ansible chọn từ inventory. Trước khi chạy một playbook có tác động cấu hình, có thể dùng:
+`--list-hosts` does not require SSH/WinRM to target machines; it only verifies the host set Ansible selects from the inventory. Before running a playbook that changes configuration, you can use:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --list-hosts
 ansible-playbook -i inventory.ini site.yml --limit web_prod --list-hosts
 ```
 
-Hai lệnh này giả định bạn đã có `site.yml`; chúng **chỉ liệt kê** host sẽ được dùng cho từng play, chưa thực thi task. Đối với một play có `hosts: web`, `--limit web_prod` thu hẹp lại thành `web01` và `web02`.
+These two commands assume you already have `site.yml`; they **only list** the hosts that will be used for each play without executing tasks. For a play with `hosts: web`, `--limit web_prod` narrows it down to `web01` and `web02`.
 
-## 9. Những sai sót thường gặp khi tổ chức host/group
+## 9. Common Mistakes When Organizing Hosts/Groups
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `prod` không có host | Gõ sai tên nhóm trong `[prod:children]` hoặc YAML `children:`; nhóm con trống | Dùng `--graph` xác nhận quan hệ; sửa tên group đúng chính tả |
-| Playbook chọn cả staging ngoài ý muốn | `hosts: web` bao gồm `web_staging` | Chọn `web:&prod` hoặc `--limit web_prod`, kiểm tra `--list-hosts` |
-| Cùng một host xuất hiện ở nhiều nhánh cây | Host/group được chia sẻ giữa các parent group | Đây là đặc điểm bình thường của quan hệ nhiều-cha; kiểm tra tên host thống nhất |
-| Một máy xuất hiện thành hai host độc lập | Cùng IP được khai báo bằng hai **alias khác nhau** | Chỉ định một alias chuẩn cho một máy nếu không cố ý quản lý hai đối tượng logic |
-| Host có biến khác mong đợi | Giá trị trùng ở parent, child hoặc host; có nhiều nguồn inventory | Dùng `--host`, kiểm tra thứ tự ưu tiên và nguồn khai báo |
-| Ansible báo lỗi nhóm con hoặc vòng nhóm | `:children` chứa tên host thay vì group, tham chiếu nhóm không tồn tại, hoặc quan hệ vòng | Sửa đồ thị nhóm, bảo đảm mỗi quan hệ parent → child hợp lệ |
-| YAML inventory thiếu host sau khi sửa | Thụt lề sai, key trùng, hoặc nhầm `hosts`/`children` | So sánh với cấu trúc YAML mẫu và chạy `ansible-inventory --graph` |
-| Biến INI gây lỗi kiểu dữ liệu | Biến gán trên dòng host có cách xử lý khác `[group:vars]` | Dùng YAML cho dữ liệu có kiểu, hoặc ép kiểu rõ ràng khi tiêu thụ biến |
-| Pattern chọn sai host | Dùng IP trong pattern dù inventory khai báo alias; quên phân biệt hợp và giao | Chọn bằng tên inventory, nhóm hoặc pattern hợp lệ; thử `--list-hosts` |
+| `prod` has no hosts | Misspelled group name in `[prod:children]` or YAML `children:`; empty child group | Use `--graph` to verify relationships; fix group name spelling |
+| Playbook unexpectedly selects staging too | `hosts: web` includes `web_staging` | Select `web:&prod` or `--limit web_prod`, verify with `--list-hosts` |
+| Same host appears in multiple branches of the tree | Host/group is shared among parent groups | Normal behavior of many-to-many parent relationships; ensure consistent host naming |
+| One machine appears as two independent hosts | Same IP declared with two **different aliases** | Assign one canonical alias per machine unless intentionally managing two logical objects |
+| Host has unexpected variable values | Conflicting values across parent, child, or host; multiple inventory sources | Use `--host`, inspect precedence order and declaration sources |
+| Ansible errors on child group or group cycle | `:children` contains host names instead of groups, references nonexistent group, or circular relationship | Fix the group graph, ensuring every parent → child relationship is valid |
+| YAML inventory misses hosts after editing | Bad indentation, duplicate keys, or mixing up `hosts`/`children` | Compare with sample YAML structure and run `ansible-inventory --graph` |
+| INI variables cause data type errors | Variables on a host line are parsed differently from `[group:vars]` | Use YAML for typed data, or cast types explicitly when consuming variables |
+| Pattern selects wrong hosts | Using IP in pattern though inventory declares aliases; confusing union and intersection | Select by inventory name, group, or valid pattern; test with `--list-hosts` |
 
-### Phân biệt bốn trường hợp dễ nhầm
+### Distinguishing Four Easily Confused Cases
 
-**(1) Group con và host con:** `[prod:children]` phải liệt kê **group**, không liệt kê **host**. Muốn đưa host trực tiếp vào `prod`, khai báo section `[prod]`.
+**(1) Child groups vs. child hosts:** `[prod:children]` must list **groups**, not **hosts**. To put hosts directly into `prod`, declare a `[prod]` section.
 
-**(2) Cùng host trong hai group và hai alias cùng IP:** `web01` ở `web` lẫn `prod` vẫn là một host inventory. Nhưng `web01` và `production-web-01` có cùng `ansible_host` vẫn là **hai host logic khác nhau** và có thể bị chọn như hai đối tượng độc lập.
+**(2) Same host in two groups vs. two aliases for the same IP:** `web01` in both `web` and `prod` is still one inventory host. However, `web01` and `production-web-01` sharing the same `ansible_host` are **two distinct logical hosts** and can be targeted as two independent objects.
 
-**(3) Nhóm cha/con và thư mục group_vars:** `prod` là nhóm cha trong inventory khi có quan hệ `children`; việc tạo file `group_vars/prod.yml` chỉ gắn biến cho tên group đó, **không tự tạo** quan hệ cha/con.
+**(3) Parent/child groups vs. the `group_vars` directory:** `prod` is a parent group in the inventory when it has a `children` relationship; creating `group_vars/prod.yml` only attaches variables to that group name and **does not automatically create** parent/child relationships.
 
-**(4) Danh sách host và quyền kết nối:** inventory đúng mới cho biết Ansible **định nhắm đến host nào**. Muốn chạy module trên máy thật còn cần đường mạng, thông tin xác thực, connection plugin và quyền phù hợp. Kết quả `--graph` thành công không chứng minh kết nối SSH hoặc quyền `become` đã sẵn sàng.
+**(4) Host list vs. connection permissions:** a valid inventory only tells Ansible **which hosts it intends to target**. Actually running modules on real machines also requires network routing, authentication credentials, a connection plugin, and appropriate permissions. A successful `--graph` output does not prove SSH connectivity or `become` privileges are ready.
 
-## 10. Bài tập thực hành có tiêu chí kiểm chứng
+## 10. Practice Exercise with Verification Criteria
 
-Tạo file inventory cho một ứng dụng có hai môi trường `prod` và `staging`, mỗi môi trường gồm các nhóm `web_*` và `db_*`. Sau đó:
+Create an inventory file for an application with two environments `prod` and `staging`, each containing `web_*` and `db_*` groups. Then:
 
-1. Tạo ít nhất **sáu host alias** ở các nhóm lá và một host chỉ thuộc `ungrouped`.
-2. Dùng `:children` (INI) hoặc `children:` (YAML) để `prod` bao gồm cả web/database production; tạo thêm nhóm `web` gom web từ **hai môi trường**.
-3. Gán `deployment_stage` ở nhóm môi trường, `app_port` ở nhóm `web`, rồi ghi đè `app_port` cho một nhóm lá hoặc một host.
-4. Dùng `ansible-inventory --graph` vẽ cây nhóm; kiểm tra một nhóm lá được nhiều cha trỏ tới mà không tạo bản sao host.
-5. Dùng `--host <alias>` quan sát biến cuối cùng của host có nhiều nhóm cha; giải thích nguồn từng giá trị.
-6. Dùng `ansible -i <inventory> 'web:&prod' --list-hosts` và `'web:!staging'`; kiểm tra hai lệnh chọn cùng tập web production.
-7. Thay đổi tên một group hoặc thêm host vào một group con; chứng minh host trong nhóm cha được cập nhật tự động mà không cần sửa danh sách host của nhóm cha.
+1. Create at least **six host aliases** in leaf groups and one host belonging only to `ungrouped`.
+2. Use `:children` (INI) or `children:` (YAML) so that `prod` includes both production web and database servers; also create a `web` group gathering web servers from **both environments**.
+3. Assign `deployment_stage` at the environment groups, `app_port` at the `web` group, and override `app_port` for one leaf group or one host.
+4. Use `ansible-inventory --graph` to draw the group tree; verify that a leaf group is pointed to by multiple parents without creating duplicate hosts.
+5. Use `--host <alias>` to observe the final variables of a host with multiple parent groups; explain the source of each value.
+6. Run `ansible -i <inventory> 'web:&prod' --list-hosts` and `'web:!staging'`; verify both commands select the same production web set.
+7. Rename a group or add a host to a child group; demonstrate that hosts in the parent group are updated automatically without editing the parent group's host list.
 
-**Tiêu chí đạt:** sơ đồ `--graph` đúng quan hệ cha/con, các pattern chọn đúng tập host, host nhiều nhóm chỉ là một đối tượng inventory, và bạn giải thích được thứ tự ưu tiên từ `all` → nhóm cha → nhóm con → host cho các biến nằm trong inventory.
+**Pass criteria:** the `--graph` diagram shows valid parent/child relationships, patterns select the exact expected host sets, multi-group hosts remain a single inventory object, and you can explain the precedence order `all` → parent group → child group → host for variables defined in the inventory.
 
-## 11. Gợi ý tổ chức inventory khi vận hành hạ tầng lớn
+## 11. Tips for Organizing Inventories in Large Infrastructure
 
-Khi số máy tăng, nên ưu tiên **cách đặt nhóm ổn định và có ý nghĩa vận hành**. Nhóm theo vai trò như `web` hoặc `database` dùng để áp dụng roles/collections; nhóm theo môi trường như `prod` hoặc `staging` dùng để giới hạn triển khai; nhóm theo khu vực hỗ trợ cấu hình DNS, NTP và mạng. Một nhóm lá có thể kết hợp các chiều này bằng nhiều quan hệ cha.
+As machine counts grow, prioritize **stable and operationally meaningful group naming**. Role-based groups such as `web` or `database` apply roles/collections; environment-based groups such as `prod` or `staging` restrict deployments; location-based groups support DNS, NTP, and network configuration. A leaf group can combine these dimensions through multiple parent relationships.
 
-Inventory có thể được lưu thành một file, nhiều inventory source trong thư mục hoặc tạo bởi plugin động từ hạ tầng cloud. Khi nạp nhiều nguồn, Ansible có thể gộp host/group trùng tên và áp dụng quy tắc ưu tiên biến theo thứ tự tải; vì vậy cần quy ước nguồn sở hữu host và kiểm tra dữ liệu tổng hợp. Với inventory động, nguyên tắc **host, group, parent và child** vẫn giữ nguyên.
+An inventory can be stored as a single file, multiple inventory sources in a directory, or generated by dynamic plugins from cloud infrastructure. When loading multiple sources, Ansible can merge identically named hosts/groups and apply variable precedence rules by load order; therefore, establish host-ownership conventions and inspect merged data. Even with dynamic inventory, the principles of **host, group, parent, and child** remain the same.
 
-Trước một lần thay đổi sản xuất, hãy xác định tập host bằng `--list-hosts`, kiểm tra biến qua `ansible-inventory` trong phạm vi bảo mật phù hợp, rồi kiểm tra cú pháp và chạy thử với `--check`/`--diff` khi module hỗ trợ. Có thể kết hợp `serial` và `--limit` để giảm phạm vi ảnh hưởng. Phần quản lý secrets dùng Vault/secret manager cần được gắn đúng tên nhóm/host nhưng không được in giá trị bí mật ra đầu ra kiểm tra.
+Before a production change, verify the host set with `--list-hosts`, inspect variables via `ansible-inventory` within appropriate security boundaries, then check syntax and dry-run with `--check`/`--diff` where modules support them. You can combine `serial` and `--limit` to reduce blast radius. Secret management using Vault/secret managers should match exact group/host names without printing secret values to inspection output.
 
-## Tài liệu tham khảo
+## References
 
-- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): host, group, định dạng INI/YAML, nhóm ngầm định, quan hệ parent/child và kế thừa biến.
-- [Ansible — Patterns: targeting hosts and groups](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html): union/intersection/exclusion và lựa chọn host theo pattern.
-- [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): nguồn inventory động khi quản lý nhiều máy.
-- [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): cách dùng `--graph`, `--host`, `--list` để xác minh dữ liệu inventory.
-- [Ansible — Variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): thứ tự ưu tiên biến trong playbook và inventory.
+- [Ansible — How to build your inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html): hosts, groups, INI/YAML formats, implicit groups, parent/child relationships, and variable inheritance.
+- [Ansible — Patterns: targeting hosts and groups](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_patterns.html): union/intersection/exclusion and pattern-based host selection.
+- [Ansible — Working with dynamic inventory](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_dynamic_inventory.html): dynamic inventory sources when managing many machines.
+- [Ansible — ansible-inventory CLI](https://docs.ansible.com/projects/ansible/latest/cli/ansible-inventory.html): using `--graph`, `--host`, and `--list` to verify inventory data.
+- [Ansible — Variable precedence](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html): variable precedence order in playbooks and inventories.

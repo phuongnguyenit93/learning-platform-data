@@ -1,164 +1,164 @@
-# Vai trò của ENTRYPOINT, CMD và cách ghi đè khi chạy
+# Roles of ENTRYPOINT, CMD, and Runtime Overrides
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and scope
 
-Dockerfile mô tả cách đóng gói ứng dụng thành image. Khi container được tạo từ image, runtime cần biết tiến trình nào sẽ khởi chạy và những đối số mặc định nào được truyền cho tiến trình đó. Hai chỉ thị quan trọng để cấu hình hành vi này là **ENTRYPOINT** và **CMD**.
+A Dockerfile describes how an application is packaged into an image. When a container is created from an image, the runtime needs to know which process to start and what default arguments to pass to that process. The two key instructions for configuring this behavior are **ENTRYPOINT** and **CMD**.
 
-ENTRYPOINT xác định chương trình chính mà image được thiết kế để chạy. CMD cung cấp lệnh mặc định hoặc các đối số mặc định cho chương trình đó. Khi chạy container, người vận hành có thể thay đổi CMD bằng cách truyền lệnh hoặc đối số sau tên image; trong trường hợp cần thay cả chương trình chính, có thể dùng tùy chọn --entrypoint.
+ENTRYPOINT defines the main program the image is designed to run. CMD provides the default command or default arguments for that program. When running a container, an operator can override CMD by passing a command or arguments after the image name; when needing to replace the main program itself, the `--entrypoint` option can be used.
 
-Bài học thuộc module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, nơi người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Người học cũng thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. ENTRYPOINT và CMD là cầu nối giữa image đã build với tiến trình thực tế khi container bắt đầu chạy.
+This lesson belongs to the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, where learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while distinguishing containers from virtual machines. Learners also practice building, distributing, and running images, managing networking, storage, resources, security, and the deployment lifecycle. ENTRYPOINT and CMD serve as the bridge between the built image and the actual process when a container starts.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Giải thích mục đích của ENTRYPOINT và CMD.
-- Phân biệt exec form với shell form.
-- Dự đoán lệnh thực tế được chạy khi kết hợp ENTRYPOINT, CMD và đối số của docker run.
-- Ghi đè lệnh mặc định hoặc chương trình chính khi chạy container.
-- Thiết kế Dockerfile có hành vi khởi chạy rõ ràng, nhận signal đúng và dễ vận hành.
+- Explain the purpose of ENTRYPOINT and CMD.
+- Distinguish exec form from shell form.
+- Predict the actual command executed when combining ENTRYPOINT, CMD, and `docker run` arguments.
+- Override the default command or main program when running a container.
+- Design Dockerfiles with clear startup behavior, proper signal handling, and easy operability.
 
-## 2. ENTRYPOINT và CMD giải quyết hai vai trò khác nhau
+## 2. ENTRYPOINT and CMD solve two different roles
 
-### 2.1. ENTRYPOINT xác định chương trình chính
+### 2.1. ENTRYPOINT specifies the main program
 
-ENTRYPOINT xác định executable hoặc chương trình chính mà container sẽ khởi chạy. Nó thể hiện mục đích của image. Ví dụ:
+ENTRYPOINT defines the main executable or program that the container will launch. It reflects the purpose of the image. For example:
 
-- Image API có thể luôn khởi chạy server.
-- Image worker có thể luôn khởi chạy tiến trình tiêu thụ message.
-- Image công cụ dòng lệnh có thể luôn khởi chạy một CLI, còn người dùng truyền subcommand hoặc tham số.
-- Image xử lý ảnh có thể khởi chạy chương trình chuyển đổi ảnh, còn đối số xác định tệp đầu vào và đầu ra.
+- An API image may always launch the server.
+- A worker image may always launch the message consumer process.
+- A CLI tool image may always launch a CLI executable, while users pass subcommands or flags.
+- An image-processing image may launch a converter binary, while arguments specify input and output files.
 
-Nếu image được thiết kế để luôn chạy một chương trình cụ thể, ENTRYPOINT giúp cố định chương trình đó trong cấu hình image.
+If an image is designed to always run a specific program, ENTRYPOINT locks that program into the image configuration.
 
-### 2.2. CMD cung cấp mặc định
+### 2.2. CMD provides defaults
 
-CMD có ba cách dùng phổ biến:
+CMD has three common uses:
 
-1. Khai báo lệnh mặc định nếu image không có ENTRYPOINT.
-2. Cung cấp các đối số mặc định cho ENTRYPOINT ở exec form.
-3. Khai báo lệnh mặc định theo shell form.
+1. Declaring the default command if the image has no ENTRYPOINT.
+2. Providing default arguments to an exec-form ENTRYPOINT.
+3. Declaring a default command in shell form.
 
-Ví dụ, image server có thể khai báo chương trình chính và các đối số mặc định:
+For example, a server image can declare the main program and default arguments:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--server.port=8080"]
 ~~~
 
-Khi chạy image mà không truyền thêm đối số, lệnh thực tế tương đương:
+When running the image without extra arguments, the actual command is equivalent to:
 
 ~~~bash
 java -jar /app/app.jar --server.port=8080
 ~~~
 
-ENTRYPOINT giữ vai trò chương trình chính; CMD cung cấp đối số mặc định. Khi chạy container với đối số mới, các đối số CMD mặc định được thay thế.
+ENTRYPOINT acts as the main program; CMD supplies default arguments. When running the container with new arguments, the default CMD arguments are replaced.
 
-### 2.3. Bảng phân biệt
+### 2.3. Comparison table
 
-| Chỉ thị | Vai trò chính | Khi chạy docker run IMAGE | Khi có đối số sau IMAGE |
+| Instruction | Main role | When running `docker run IMAGE` | When arguments follow `IMAGE` |
 |---|---|---|---|
-| ENTRYPOINT | Chọn chương trình chính | Được thực thi | Với exec form, vẫn chạy và nhận đối số mới |
-| CMD | Cung cấp lệnh hoặc đối số mặc định | Được dùng nếu không bị ghi đè | Bị thay bằng đối số do người dùng truyền |
-| ENTRYPOINT + CMD | Chương trình chính và tham số mặc định | ENTRYPOINT chạy với các đối số CMD | ENTRYPOINT chạy với đối số mới thay cho CMD |
+| ENTRYPOINT | Selects the main program | Executed | With exec form, still runs and receives new arguments |
+| CMD | Provides default command or arguments | Used if not overridden | Replaced by user-supplied arguments |
+| ENTRYPOINT + CMD | Main program and default flags | ENTRYPOINT runs with CMD arguments | ENTRYPOINT runs with new arguments replacing CMD |
 
-Có thể xem ENTRYPOINT là hợp đồng về chương trình mà image cung cấp, còn CMD là bộ giá trị mặc định để người dùng có thể thay đổi theo từng lần chạy.
+You can think of ENTRYPOINT as the contract for the program the image provides, and CMD as the set of defaults users can customize per run.
 
-## 3. Exec form và shell form
+## 3. Exec form and shell form
 
-Cả ENTRYPOINT và CMD đều có thể viết theo exec form hoặc shell form. Cú pháp ảnh hưởng trực tiếp đến cách Docker tạo tiến trình và chuyển đối số.
+Both ENTRYPOINT and CMD can be written in exec form or shell form. The syntax directly affects how Docker spawns processes and passes arguments.
 
 ### 3.1. Exec form
 
-Exec form dùng mảng JSON, mỗi phần tử là một đối số riêng:
+Exec form uses a JSON array where each element is a separate argument:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--server.port=8080"]
 ~~~
 
-Docker khởi chạy executable trực tiếp mà không chèn shell mặc định vào giữa. Các phần tử được truyền như những đối số độc lập, vì vậy khoảng trắng trong một đối số được giữ nguyên theo phần tử tương ứng.
+Docker launches the executable directly without inserting a default shell in between. Elements are passed as independent arguments, so spaces within an element are preserved for that argument.
 
-Exec form thường là lựa chọn phù hợp cho tiến trình chính của container vì:
+Exec form is usually the right choice for the container's main process because:
 
-- Tiến trình ứng dụng có thể trở thành PID 1 trong PID namespace.
-- Signal từ runtime được gửi đến đúng tiến trình chính.
-- Không có shell trung gian cần chuyển tiếp signal.
-- Việc phân tích đối số rõ ràng và ít phụ thuộc shell.
+- The application process can become PID 1 in the PID namespace.
+- Runtime signals go straight to the main process.
+- There is no intermediate shell that needs to forward signals.
+- Argument parsing is explicit and less shell-dependent.
 
-Exec form không tự thực hiện biến môi trường hoặc command substitution của shell. Ví dụ sau không tự mở rộng biến PORT:
+Exec form does not automatically perform shell environment variable expansion or command substitution. The following example does not auto-expand `PORT`:
 
 ~~~dockerfile
 CMD ["app-server", "--port", "$PORT"]
 ~~~
 
-Ứng dụng sẽ nhận chuỗi $PORT nguyên văn nếu không có thành phần nào khác mở rộng nó. Nếu cần dùng biến môi trường, hãy để ứng dụng đọc biến trực tiếp hoặc gọi shell một cách có chủ đích.
+The application will receive the literal string `$PORT` unless something else expands it. If environment variables are needed, have the application read them directly or invoke a shell deliberately.
 
 ### 3.2. Shell form
 
-Shell form viết lệnh như một chuỗi thông thường:
+Shell form writes the command as a normal string:
 
 ~~~dockerfile
 ENTRYPOINT java -jar /app/app.jar
 CMD java -jar /app/app.jar --server.port=8080
 ~~~
 
-Trên Linux, shell form thường được thực thi qua /bin/sh -c. Shell phân tích chuỗi lệnh, hỗ trợ một số tính năng như biến môi trường, toán tử shell và chuyển hướng.
+On Linux, shell form usually executes via `/bin/sh -c`. The shell parses the command string, supporting features like environment variables, shell operators, and redirection.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 CMD echo "Starting service on port $PORT"
 ~~~
 
-Ở đây shell có thể mở rộng biến môi trường PORT khi container chạy.
+Here the shell can expand the `PORT` environment variable when the container starts.
 
-Shell form có một số hệ quả quan trọng:
+Shell form has several important consequences:
 
-- Shell thường trở thành tiến trình chính thay vì executable ứng dụng.
-- Signal gửi đến PID 1 có thể không được chuyển tiếp như ứng dụng mong muốn.
-- Nếu ENTRYPOINT dùng shell form, CMD và đối số truyền trên docker run sẽ không được ghép theo cách thông thường; chúng bị bỏ qua.
-- Cú pháp chuỗi có thể phụ thuộc shell và cần chú ý quoting.
+- The shell typically becomes the main process instead of the application executable.
+- Signals sent to PID 1 may not be forwarded as the application expects.
+- If ENTRYPOINT uses shell form, CMD and arguments passed on `docker run` will not be appended in the normal way; they are ignored.
+- String syntax can depend on the shell and requires careful quoting.
 
-Vì vậy, với server hoặc worker chạy lâu dài, nên ưu tiên exec form. Dùng shell form khi thực sự cần xử lý qua shell và đã thiết kế rõ cách chuyển tiếp signal.
+Therefore, for long-running servers or workers, prefer exec form. Use shell form when shell processing is truly needed and signal forwarding has been explicitly designed.
 
-### 3.3. So sánh hai dạng
+### 3.3. Comparing the two forms
 
-| Tiêu chí | Exec form | Shell form |
+| Criterion | Exec form | Shell form |
 |---|---|---|
-| Cú pháp | ["executable", "arg1"] | executable arg1 |
-| Shell trung gian | Không mặc định | Có, thường là /bin/sh -c trên Linux |
-| Mở rộng biến shell | Không tự động | Có thể thực hiện |
-| Chuyển signal | Tiến trình executable nhận signal trực tiếp nếu là PID 1 | Shell có thể giữ PID 1 và không chuyển tiếp signal |
-| Ghép đối số docker run | Theo quy tắc ENTRYPOINT/CMD | Bị giới hạn; shell-form ENTRYPOINT bỏ qua CMD và đối số runtime |
-| Trường hợp phù hợp | Tiến trình chính, server, worker, CLI | Lệnh ngắn cần cú pháp shell hoặc wrapper có kiểm soát |
+| Syntax | `["executable", "arg1"]` | `executable arg1` |
+| Intermediate shell | None by default | Yes, usually `/bin/sh -c` on Linux |
+| Shell variable expansion | Not automatic | Supported |
+| Signal delivery | Executable receives signals directly if PID 1 | Shell may hold PID 1 and fail to forward signals |
+| Combining `docker run` args | Follows ENTRYPOINT/CMD rules | Limited; shell-form ENTRYPOINT ignores CMD and runtime args |
+| Best suited for | Main processes, servers, workers, CLIs | Short commands needing shell syntax or controlled wrappers |
 
-## 4. Quy tắc kết hợp ENTRYPOINT và CMD
+## 4. Rules for combining ENTRYPOINT and CMD
 
-### 4.1. Không có ENTRYPOINT
+### 4.1. Without ENTRYPOINT
 
-Khi chỉ có CMD, CMD xác định lệnh mặc định:
+When only CMD is present, CMD defines the default command:
 
 ~~~dockerfile
 FROM alpine:3.20
 CMD ["date"]
 ~~~
 
-Chạy image:
+Run the image:
 
 ~~~bash
 docker run --rm clock-image
 ~~~
 
-Docker thực thi date. Nếu truyền lệnh sau tên image:
+Docker runs `date`. If a command is passed after the image name:
 
 ~~~bash
 docker run --rm clock-image echo "Hello from container"
 ~~~
 
-Lệnh echo thay thế CMD mặc định. Docker không nối echo vào sau date.
+The `echo` command replaces the default CMD. Docker does not append `echo` after `date`.
 
-### 4.2. ENTRYPOINT exec form cùng CMD exec form
+### 4.2. Exec-form ENTRYPOINT with exec-form CMD
 
-Đây là cách kết hợp phổ biến cho image có chương trình chính cố định và đối số mặc định:
+This is the standard combination for an image with a fixed main program and default arguments:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -166,35 +166,35 @@ ENTRYPOINT ["printf", "%s\n"]
 CMD ["Hello from image"]
 ~~~
 
-Chạy image không có đối số:
+Run the image without arguments:
 
 ~~~bash
 docker run --rm message-image
 ~~~
 
-Lệnh thực tế tương đương:
+The actual command is equivalent to:
 
 ~~~bash
 printf "%s\n" "Hello from image"
 ~~~
 
-Truyền đối số mới:
+Pass a new argument:
 
 ~~~bash
 docker run --rm message-image "Hello from runtime"
 ~~~
 
-Lệnh thực tế tương đương:
+The actual command is equivalent to:
 
 ~~~bash
 printf "%s\n" "Hello from runtime"
 ~~~
 
-Đối số truyền sau tên image thay thế CMD. ENTRYPOINT vẫn được giữ và nhận đối số mới.
+Arguments passed after the image name replace CMD. ENTRYPOINT is preserved and receives the new arguments.
 
-### 4.3. ENTRYPOINT exec form cùng CMD dạng danh sách tham số
+### 4.3. Exec-form ENTRYPOINT with parameter-list CMD
 
-Một ứng dụng server có thể dùng:
+A server application might use:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -205,43 +205,43 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--server.port=8080", "--spring.profiles.active=prod"]
 ~~~
 
-Khi chạy mặc định, Java nhận cả hai tham số. Khi muốn dùng port khác:
+With default execution, Java receives both arguments. When wanting a different port:
 
 ~~~bash
 docker run --rm orders-api:1.0 --server.port=9090
 ~~~
 
-Lệnh runtime thay toàn bộ CMD mặc định. Kết quả tương đương:
+The runtime command replaces the entire default CMD. The result is equivalent to:
 
 ~~~bash
 java -jar /app/app.jar --server.port=9090
 ~~~
 
-Tham số profile mặc định --spring.profiles.active=prod không còn được truyền. Nếu muốn giữ profile và chỉ thay port, hãy truyền cả hai đối số cần thiết:
+The default `--spring.profiles.active=prod` parameter is no longer passed. If you want to keep the profile and only change the port, pass both required arguments:
 
 ~~~bash
 docker run --rm orders-api:1.0 --server.port=9090 --spring.profiles.active=prod
 ~~~
 
-### 4.4. ENTRYPOINT dạng shell
+### 4.4. Shell-form ENTRYPOINT
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 ENTRYPOINT java -jar /app/app.jar
 CMD ["--server.port=8080"]
 ~~~
 
-Vì ENTRYPOINT dùng shell form, shell chạy chuỗi lệnh. CMD không được ghép thành đối số theo cách exec form; Docker bỏ qua CMD và đối số được truyền sau tên image đối với shell-form ENTRYPOINT.
+Because ENTRYPOINT uses shell form, the shell runs the command string. CMD is not appended as arguments the way exec form works; Docker ignores CMD and arguments passed after the image name for a shell-form ENTRYPOINT.
 
-Nếu cần dùng shell để mở rộng biến hoặc xử lý logic, nên viết script entrypoint và kết thúc bằng exec để thay shell bằng ứng dụng:
+If a shell is needed to expand variables or run logic, write an entrypoint script and end with `exec` to replace the shell with the application:
 
 ~~~dockerfile
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["--server.port=8080"]
 ~~~
 
-Nội dung script:
+Script contents:
 
 ~~~sh
 #!/bin/sh
@@ -253,91 +253,91 @@ cd "$APP_HOME"
 exec java -jar app.jar "$@"
 ~~~
 
-Script nhận các đối số CMD hoặc đối số runtime qua $@, sau đó dùng exec để thay shell bằng ứng dụng Java. Khi đó ứng dụng trở thành tiến trình chính và nhận signal trực tiếp.
+The script receives CMD or runtime arguments via `"$@"`, then uses `exec` to replace the shell with the Java application. The application then becomes the main process and receives signals directly.
 
-## 5. Ghi đè lệnh khi chạy container
+## 5. Overriding commands when running a container
 
-Có hai thao tác khác nhau: ghi đè đối số mặc định CMD và thay thế ENTRYPOINT.
+There are two distinct operations: overriding default CMD arguments and replacing ENTRYPOINT.
 
-### 5.1. Ghi đè CMD bằng đối số sau tên image
+### 5.1. Overriding CMD with arguments after the image name
 
-Với image:
+Given an image:
 
 ~~~dockerfile
 ENTRYPOINT ["python", "/app/worker.py"]
 CMD ["--queue", "default"]
 ~~~
 
-Chạy mặc định:
+Default run:
 
 ~~~bash
 docker run --rm worker-image
 ~~~
 
-Tương đương:
+Equivalent to:
 
 ~~~bash
 python /app/worker.py --queue default
 ~~~
 
-Ghi đè đối số:
+Override arguments:
 
 ~~~bash
 docker run --rm worker-image --queue priority
 ~~~
 
-Tương đương:
+Equivalent to:
 
 ~~~bash
 python /app/worker.py --queue priority
 ~~~
 
-Docker giữ ENTRYPOINT và thay CMD bằng phần đối số được truyền sau tên image. Nếu ứng dụng cần nhiều tùy chọn, hãy truyền đầy đủ các tùy chọn cần thiết.
+Docker keeps ENTRYPOINT and replaces CMD with the arguments passed after the image name. If the application needs multiple options, pass all required options explicitly.
 
-### 5.2. Thay ENTRYPOINT bằng --entrypoint
+### 5.2. Replacing ENTRYPOINT with --entrypoint
 
-Khi cần chạy chương trình khác trong image, có thể dùng --entrypoint:
+When needing to run a different program inside the image, use `--entrypoint`:
 
 ~~~bash
 docker run --rm --entrypoint /bin/sh worker-image -c 'ls -la /app'
 ~~~
 
-Lệnh này thay ENTRYPOINT đã khai báo trong image bằng /bin/sh. Các đối số sau tên image được truyền cho chương trình thay thế, trong ví dụ là -c và chuỗi lệnh.
+This command replaces the ENTRYPOINT declared in the image with `/bin/sh`. Arguments after the image name are passed to the replacement program—in this example, `-c` and the command string.
 
-Tùy chọn --entrypoint thường được dùng để:
+The `--entrypoint` option is commonly used to:
 
-- Mở shell phục vụ debug trong image có shell.
-- Chạy công cụ kiểm tra hoặc migration.
-- Thực hiện một tác vụ bảo trì đặc biệt.
-- Kiểm tra filesystem và cấu hình khi ứng dụng chính không khởi động được.
+- Open a shell for debugging in images that include a shell.
+- Run diagnostic tools or migrations.
+- Perform a one-off maintenance task.
+- Inspect the filesystem and configuration when the main application fails to start.
 
-Image tối giản có thể không chứa /bin/sh, bash hoặc các tiện ích như ls. Khi đó cần dùng công cụ có trong image hoặc một image debug phù hợp.
+Minimal images may not contain `/bin/sh`, `bash`, or utilities like `ls`. In that case, use tools available in the image or an appropriate debug image.
 
-Khi thay ENTRYPOINT, hãy truyền rõ command/arguments cần chạy. Không nên dựa vào việc CMD mặc định sẽ tiếp tục được ghép như khi ENTRYPOINT gốc vẫn còn.
+When replacing ENTRYPOINT, explicitly pass the command/arguments to execute. Do not assume the default CMD will still combine the same way it did with the original ENTRYPOINT.
 
-### 5.3. Phân biệt ba cách chạy
+### 5.3. Distinguishing the three ways to run
 
-Giả sử image có:
+Suppose an image defines:
 
 ~~~dockerfile
 ENTRYPOINT ["app"]
 CMD ["serve", "--port", "8080"]
 ~~~
 
-| Lệnh | Chương trình và đối số thực tế |
+| Command | Actual program and arguments |
 |---|---|
-| docker run my-image | app serve --port 8080 |
-| docker run my-image migrate | app migrate |
-| docker run my-image serve --port 9090 | app serve --port 9090 |
-| docker run --entrypoint sh my-image -c 'echo test' | sh -c 'echo test' |
+| `docker run my-image` | `app serve --port 8080` |
+| `docker run my-image migrate` | `app migrate` |
+| `docker run my-image serve --port 9090` | `app serve --port 9090` |
+| `docker run --entrypoint sh my-image -c 'echo test'` | `sh -c 'echo test'` |
 
-Cách đọc nhanh: phần sau tên image thay CMD; --entrypoint thay ENTRYPOINT. Cả hai có thể dùng cùng lúc nếu muốn thay cả chương trình chính và đối số.
+Quick rule of thumb: anything after the image name replaces CMD; `--entrypoint` replaces ENTRYPOINT. Both can be used together if you want to replace both the main program and its arguments.
 
-## 6. ENTRYPOINT và CMD trong các loại image
+## 6. ENTRYPOINT and CMD across image types
 
-### 6.1. Image ứng dụng server
+### 6.1. Server application images
 
-Server thường có chương trình chính ổn định, còn tham số có thể thay đổi theo môi trường:
+Servers typically have a fixed main program while flags may vary by environment:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -349,11 +349,11 @@ ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--server.port=8080"]
 ~~~
 
-Trong ví dụ này, ENTRYPOINT chạy Java trực tiếp và CMD cung cấp port mặc định. Lưu ý JAVA_OPTS ở dạng ENV không tự được chèn vào lệnh Java trong exec form. Nếu muốn hỗ trợ JVM options, cần dùng wrapper script hoặc khai báo từng tham số trực tiếp theo thiết kế rõ ràng.
+In this example, ENTRYPOINT runs Java directly and CMD supplies the default port. Note that `JAVA_OPTS` defined as ENV is not automatically injected into the Java command in exec form. To support JVM options, use a wrapper script or declare individual arguments explicitly according to a clear design.
 
-### 6.2. Image CLI
+### 6.2. CLI images
 
-Image CLI thường có ENTRYPOINT là công cụ và CMD là subcommand hoặc tham số mặc định:
+CLI images typically set ENTRYPOINT to the tool and CMD to a default subcommand or flag:
 
 ~~~dockerfile
 FROM alpine:3.20
@@ -362,23 +362,23 @@ ENTRYPOINT ["curl"]
 CMD ["--help"]
 ~~~
 
-Chạy mặc định hiển thị trợ giúp:
+Running with defaults displays help:
 
 ~~~bash
 docker run --rm curl-tool
 ~~~
 
-Truyền URL để thay CMD:
+Pass a URL to replace CMD:
 
 ~~~bash
 docker run --rm curl-tool https://example.com
 ~~~
 
-Cách thiết kế này giúp image hoạt động như một lệnh CLI có thể tái sử dụng trong script hoặc pipeline.
+This design allows the image to behave like a reusable CLI command in scripts or pipelines.
 
-### 6.3. Image worker
+### 6.3. Worker images
 
-Worker thường chạy liên tục và nhận cấu hình queue hoặc concurrency qua đối số:
+Workers usually run continuously and accept queue or concurrency settings via arguments:
 
 ~~~dockerfile
 FROM python:3.12-slim
@@ -391,21 +391,21 @@ ENTRYPOINT ["python", "/app/worker.py"]
 CMD ["--queue", "default", "--concurrency", "4"]
 ~~~
 
-Có thể tạo worker dùng queue khác:
+You can spawn a worker on another queue:
 
 ~~~bash
 docker run --rm worker-image --queue priority --concurrency 8
 ~~~
 
-Ứng dụng worker cần xử lý signal dừng để ngừng lấy message mới, hoàn tất hoặc trả lại message đang xử lý và đóng kết nối trước khi runtime hết grace period.
+Worker applications should handle stop signals to stop polling new messages, finish or requeue in-flight messages, and close connections before the runtime grace period expires.
 
-## 7. Ghi đè trong Compose và Kubernetes
+## 7. Overriding in Compose and Kubernetes
 
-Ngoài docker run, các nền tảng triển khai cũng cho phép ghi đè cấu hình khởi chạy.
+Beyond `docker run`, deployment platforms also allow overriding startup configuration.
 
 ### 7.1. Docker Compose
 
-Trong Compose, trường entrypoint ghi đè ENTRYPOINT của image; trường command ghi đè CMD của image. Ví dụ:
+In Compose, the `entrypoint` field overrides the image's ENTRYPOINT; the `command` field overrides the image's CMD. Example:
 
 ~~~yaml
 services:
@@ -419,11 +419,11 @@ services:
     command: ["--spring.main.web-application-type=none", "db-migrate"]
 ~~~
 
-Service api giữ chương trình chính của image và thay tham số CMD. Service migration khai báo chương trình chính và tham số riêng. Cú pháp string và list có cách xử lý khác nhau; với lệnh cần kiểm soát đối số chính xác, nên ưu tiên dạng list.
+The `api` service preserves the image's main program and replaces CMD arguments. The `migration` service specifies its own main program and arguments. String and list syntax behave differently; for commands requiring exact argument control, prefer list syntax.
 
 ### 7.2. Kubernetes
 
-Trong Pod spec, trường command ghi đè lệnh ENTRYPOINT của image và trường args ghi đè CMD. Nếu không khai báo, Kubernetes dùng cấu hình mặc định trong image.
+In a Pod spec, the `command` field overrides the image's ENTRYPOINT and the `args` field overrides CMD. If omitted, Kubernetes uses the defaults from the image.
 
 ~~~yaml
 apiVersion: v1
@@ -438,75 +438,75 @@ spec:
         - "--server.port=9090"
 ~~~
 
-Ví dụ chỉ khai báo args nên giữ ENTRYPOINT của image và thay CMD. Nếu khai báo command, Kubernetes dùng command mới thay cho ENTRYPOINT. Cần xem command và args như hai phần riêng biệt để tránh vô tình bỏ mất chương trình khởi chạy mặc định.
+Because the example sets only `args`, it preserves the image's ENTRYPOINT and replaces CMD. If `command` is specified, Kubernetes uses the new `command` instead of ENTRYPOINT. Treat `command` and `args` as two separate fields to avoid accidentally dropping the default startup program.
 
-## 8. Quan sát cấu hình khởi chạy của image và container
+## 8. Inspecting image and container startup configuration
 
-### 8.1. Kiểm tra image config
+### 8.1. Inspecting image config
 
-Có thể xem cấu hình Entrypoint và Cmd trong image bằng:
+You can view Entrypoint and Cmd configured in an image with:
 
 ~~~bash
 docker image inspect orders-api:1.0
 ~~~
 
-Trong kết quả JSON, chú ý các trường:
+In the JSON output, pay attention to:
 
-- .Config.Entrypoint: danh sách executable và đối số thuộc ENTRYPOINT.
-- .Config.Cmd: lệnh hoặc đối số mặc định thuộc CMD.
-- .Config.WorkingDir: thư mục làm việc mặc định.
-- .Config.User: user mặc định của tiến trình.
-- .Config.Env: biến môi trường mặc định được khai báo trong image.
+- `.Config.Entrypoint`: list of executable and arguments from ENTRYPOINT.
+- `.Config.Cmd`: default command or arguments from CMD.
+- `.Config.WorkingDir`: default working directory.
+- `.Config.User`: default process user.
+- `.Config.Env`: default environment variables declared in the image.
 
-Có thể truy vấn riêng hai trường khởi chạy:
+You can query the two startup fields individually:
 
 ~~~bash
 docker image inspect --format '{{json .Config.Entrypoint}}' orders-api:1.0
 docker image inspect --format '{{json .Config.Cmd}}' orders-api:1.0
 ~~~
 
-### 8.2. Kiểm tra cấu hình container sau khi tạo
+### 8.2. Inspecting container configuration after creation
 
 ~~~bash
 docker inspect orders-api
 ~~~
 
-Image config là cấu hình mặc định được đóng gói. Container config phản ánh cấu hình khi tạo container, có thể đã bị ghi đè bởi lệnh chạy hoặc nền tảng triển khai. Khi điều tra lệnh thực tế, cần xem cả hai và trạng thái tiến trình.
+Image config represents packaged defaults. Container config reflects the configuration when the container was created, which may have been overridden by the run command or deployment platform. When investigating the actual command executed, inspect both along with process status.
 
-Các thông tin hữu ích khác gồm .Path và .Args trong phần State/Container metadata tùy phiên bản Docker, cùng trạng thái, exit code và thời điểm bắt đầu/kết thúc. Có thể dùng:
+Other useful fields include `.Path` and `.Args` in container metadata depending on the Docker version, plus status, exit code, and start/finish timestamps. You can run:
 
 ~~~bash
 docker inspect --format 'Path={{.Path}} Args={{json .Args}}' orders-api
 ~~~
 
-### 8.3. Xem tiến trình trong container
+### 8.3. Viewing processes inside a container
 
 ~~~bash
 docker top orders-api
 ~~~
 
-Lệnh này hiển thị tiến trình của container theo góc nhìn host. Nếu image có công cụ ps, có thể xem từ bên trong:
+This command shows container processes from the host's perspective. If the image includes `ps`, you can inspect from inside:
 
 ~~~bash
 docker exec orders-api ps -ef
 ~~~
 
-Không phải image production nào cũng có shell hoặc ps. Việc thiếu công cụ debug trong image tối giản là bình thường; có thể dùng docker top, inspect, log hoặc công cụ quan sát của host.
+Not every production image includes a shell or `ps`. Lacking debug tools in a minimal image is normal; use `docker top`, `inspect`, logs, or host observability tools instead.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common design mistakes
 
-| Hiện tượng | Nguyên nhân | Cách khắc phục |
+| Symptom | Cause | Fix |
 |---|---|---|
-| Tham số truyền sau tên image không có tác dụng | ENTRYPOINT dùng shell form | Chuyển sang exec form hoặc script wrapper có xử lý đối số |
-| Ứng dụng không nhận SIGTERM | Shell trở thành PID 1 và không chuyển tiếp signal | Dùng exec form hoặc kết thúc script bằng exec |
-| Biến môi trường xuất hiện nguyên văn $PORT | Dùng exec form và mong shell tự mở rộng biến | Để ứng dụng đọc ENV hoặc dùng shell wrapper có chủ đích |
-| Đối số mặc định biến mất khi chạy container | Đối số sau tên image thay toàn bộ CMD | Truyền lại đầy đủ đối số cần giữ |
-| Container chạy sai chương trình khi debug | --entrypoint thay chương trình chính | Chỉ dùng khi muốn thay ENTRYPOINT; truyền rõ lệnh và tham số |
-| Script entrypoint thoát trước ứng dụng | Script không dùng exec hoặc không chờ tiến trình con | Dùng exec hoặc quản lý tiến trình con bằng init/supervisor |
-| Image CLI khó dùng với nhiều subcommand | ENTRYPOINT/CMD không phản ánh đúng giao diện CLI | Đặt ENTRYPOINT là executable, CMD là subcommand mặc định hoặc bỏ CMD nếu không cần |
-| Dockerfile có nhiều CMD/ENTRYPOINT | Chỉ chỉ thị cuối cùng cùng loại có hiệu lực | Giữ một CMD và một ENTRYPOINT rõ ràng |
+| Arguments passed after image name have no effect | ENTRYPOINT uses shell form | Switch to exec form or a wrapper script that forwards arguments |
+| Application does not receive SIGTERM | Shell became PID 1 and did not forward signal | Use exec form or end the wrapper script with `exec` |
+| Environment variable appears literally as `$PORT` | Used exec form expecting shell variable expansion | Have the application read ENV directly or use a deliberate shell wrapper |
+| Default arguments disappear when running container | Arguments after image name replace entire CMD | Re-pass all arguments you want to keep |
+| Container runs the wrong program during debugging | `--entrypoint` replaced the main program | Use only when intending to replace ENTRYPOINT; explicitly pass command and flags |
+| Entrypoint script exits before the application | Script did not use `exec` or wait on child processes | Use `exec` or manage child processes with an init/supervisor |
+| CLI image is awkward with multiple subcommands | ENTRYPOINT/CMD does not match CLI interface | Set ENTRYPOINT to executable, CMD to default subcommand, or omit CMD |
+| Dockerfile has multiple CMD/ENTRYPOINT lines | Only the last instruction of each kind takes effect | Keep one clear CMD and one clear ENTRYPOINT |
 
-### Lỗi 1: dùng shell form cho server
+### Mistake 1: using shell form for a server
 
 Dockerfile:
 
@@ -515,14 +515,14 @@ ENTRYPOINT java -jar /app/app.jar
 CMD ["--server.port=8080"]
 ~~~
 
-Ứng dụng có thể không nhận đối số như dự kiến vì shell-form ENTRYPOINT bỏ qua CMD. Ngoài ra shell có thể giữ vai trò PID 1 và không chuyển tiếp signal đúng cách. Cách sửa phù hợp:
+The application may not receive arguments as expected because a shell-form ENTRYPOINT ignores CMD. Additionally, the shell can hold PID 1 and fail to forward signals properly. Proper fix:
 
 ~~~dockerfile
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 CMD ["--server.port=8080"]
 ~~~
 
-### Lỗi 2: nghĩ rằng đối số runtime được nối thêm vào CMD
+### Mistake 2: thinking runtime arguments append to CMD
 
 Image:
 
@@ -531,15 +531,15 @@ ENTRYPOINT ["app"]
 CMD ["serve", "--port", "8080"]
 ~~~
 
-Lệnh:
+Command:
 
 ~~~bash
 docker run my-image migrate
 ~~~
 
-Kết quả là app migrate, không phải app serve --port 8080 migrate. Đối số runtime thay CMD mặc định. Nếu cần các tham số khác, phải truyền đầy đủ theo giao diện ứng dụng.
+The result is `app migrate`, not `app serve --port 8080 migrate`. Runtime arguments replace the default CMD. If other parameters are needed, supply them completely per the application interface.
 
-### Lỗi 3: entrypoint script không thay shell
+### Mistake 3: entrypoint script does not replace the shell
 
 Script:
 
@@ -549,7 +549,7 @@ set -e
 /app/start-server
 ~~~
 
-Shell vẫn là tiến trình của script và ứng dụng là tiến trình con. Khi script kết thúc hoặc nhận signal, việc chuyển tiếp và chờ tiến trình con phụ thuộc cách script được viết. Nếu ứng dụng cần là PID 1, nên dùng:
+The shell remains the script process and the application runs as a child process. When the script exits or receives a signal, forwarding and waiting depend on how the script is written. If the application needs to be PID 1, use:
 
 ~~~sh
 #!/bin/sh
@@ -557,34 +557,34 @@ set -e
 exec /app/start-server "$@"
 ~~~
 
-## 10. Quy trình thiết kế ENTRYPOINT và CMD
+## 10. Workflow for designing ENTRYPOINT and CMD
 
-Khi tạo image mới, có thể thực hiện theo các bước:
+When creating a new image, follow these steps:
 
-1. **Xác định loại image:** server, worker, CLI hay image tiện ích dùng cho một tác vụ.
-2. **Chọn chương trình chính:** nếu image có một executable chủ đạo, khai báo bằng ENTRYPOINT exec form.
-3. **Chọn mặc định hợp lý:** dùng CMD cho tham số mặc định hoặc lệnh mặc định có thể thay thế.
-4. **Xác định giao diện ghi đè:** quy định người dùng sẽ truyền đối số nào sau tên image và khi nào cần --entrypoint.
-5. **Xử lý biến môi trường:** để ứng dụng đọc ENV hoặc dùng wrapper script nếu cần shell expansion.
-6. **Xử lý signal:** bảo đảm tiến trình chính nhận SIGTERM và shutdown có thời hạn; dùng exec trong wrapper.
-7. **Kiểm tra cấu hình:** inspect image và container để xác nhận Entrypoint, Cmd, Path và Args.
-8. **Thử các trường hợp chạy:** mặc định, ghi đè đối số, thay ENTRYPOINT, chạy lệnh debug và dừng container.
+1. **Identify the image type:** server, worker, CLI, or one-off utility image.
+2. **Choose the main program:** if the image has one primary executable, declare it with exec-form ENTRYPOINT.
+3. **Choose sensible defaults:** use CMD for default flags or an overridable default command.
+4. **Define the override interface:** specify which arguments users pass after the image name and when `--entrypoint` is needed.
+5. **Handle environment variables:** have the application read ENV or use a wrapper script if shell expansion is required.
+6. **Handle signals:** ensure the main process receives SIGTERM and shuts down cleanly within the timeout; use `exec` in wrappers.
+7. **Verify configuration:** inspect the image and container to confirm Entrypoint, Cmd, Path, and Args.
+8. **Test runtime scenarios:** default run, argument override, replacing ENTRYPOINT, running debug commands, and stopping the container.
 
-Có thể kiểm thử bằng một bảng tình huống:
+You can verify using a test matrix:
 
-| Trường hợp | Câu hỏi cần xác nhận |
+| Scenario | Question to confirm |
 |---|---|
-| docker run IMAGE | Lệnh mặc định có chạy đúng không? |
-| docker run IMAGE ARG... | CMD có bị thay đúng và ENTRYPOINT có nhận đối số không? |
-| docker run --entrypoint CMD IMAGE ARG... | Chương trình chính có được thay như mong muốn không? |
-| Dùng biến môi trường | Giá trị ENV có đến đúng ứng dụng không? |
-| Gửi SIGTERM | Tiến trình chính có nhận signal và kết thúc an toàn không? |
-| Chạy dưới Compose/Kubernetes | command/args hoặc entrypoint/command có ghi đè đúng phần cần thiết không? |
+| `docker run IMAGE` | Does the default command run properly? |
+| `docker run IMAGE ARG...` | Is CMD replaced properly and does ENTRYPOINT receive the arguments? |
+| `docker run --entrypoint CMD IMAGE ARG...` | Is the main program replaced as intended? |
+| Using environment variables | Do ENV values reach the application properly? |
+| Sending SIGTERM | Does the main process receive the signal and shut down safely? |
+| Running under Compose/Kubernetes | Do `command`/`args` or `entrypoint`/`command` override the intended fields? |
 
-## 11. Kết luận
+## 11. Conclusion
 
-ENTRYPOINT xác định chương trình chính mà image được thiết kế để chạy; CMD cung cấp lệnh hoặc các đối số mặc định. Với ENTRYPOINT exec form kết hợp CMD exec form, Docker chạy ENTRYPOINT và truyền CMD làm tham số. Khi người dùng truyền đối số sau tên image, các đối số mặc định CMD được thay thế. Tùy chọn --entrypoint thay chương trình chính và thường được dùng cho debug hoặc tác vụ đặc biệt.
+ENTRYPOINT defines the main program an image is designed to run; CMD supplies the default command or arguments. With exec-form ENTRYPOINT combined with exec-form CMD, Docker runs ENTRYPOINT and passes CMD as parameters. When users pass arguments after the image name, default CMD arguments are replaced. The `--entrypoint` option replaces the main program and is typically used for debugging or special tasks.
 
-Exec form thường phù hợp với tiến trình chính vì tránh shell trung gian, giữ cách truyền đối số rõ ràng và giúp signal đến ứng dụng trực tiếp. Shell form hữu ích khi cần cú pháp shell hoặc mở rộng biến, nhưng phải xử lý việc chuyển tiếp signal và ghép đối số. Nếu dùng script entrypoint, nên dùng exec để thay shell bằng ứng dụng.
+Exec form is generally preferred for main processes because it avoids an intermediate shell, keeps argument passing explicit, and delivers signals directly to the application. Shell form is useful when shell syntax or variable expansion is needed, provided signal forwarding and argument handling are accounted for. If using an entrypoint script, use `exec` to replace the shell with the application.
 
-Thiết kế ENTRYPOINT và CMD tốt giúp image có giao diện khởi chạy nhất quán, dễ ghi đè khi triển khai, dễ debug và dừng an toàn. Hãy kiểm tra cấu hình image lẫn container, thử các trường hợp ghi đè và xác nhận tiến trình chính nhận đúng đối số cùng signal trong môi trường chạy thực tế.
+Well-designed ENTRYPOINT and CMD give images a consistent startup interface, straightforward deployment overrides, easy debugging, and safe shutdown. Always inspect both image and container configurations, test override scenarios, and confirm the main process receives the expected arguments and signals in a real runtime environment.

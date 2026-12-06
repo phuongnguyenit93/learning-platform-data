@@ -1,53 +1,53 @@
-# Chuẩn hóa bootstrap, cập nhật định kỳ và bàn giao quyền sở hữu bằng Ansible
+# Standardizing Bootstrap, Periodic Updates, and Ownership Handover with Ansible
 
-## 1. Vì sao quản lý môi trường cần một quy trình xuyên suốt?
+## 1. Why Does Environment Management Require an End-to-End Workflow?
 
-Một máy chủ mới được cấp phát chưa chắc đã sẵn sàng để nhận cấu hình ứng dụng. Máy có thể thiếu Python, chưa có tài khoản vận hành, cấu hình SSH khác chuẩn, chưa đồng bộ các gói hệ điều hành hoặc chưa có người chịu trách nhiệm khi xảy ra sự cố. Sau khi đưa vào sử dụng, môi trường tiếp tục cần cập nhật bản vá, kiểm tra trạng thái, thay đổi cấu hình và chuyển giao cho nhóm vận hành tiếp theo.
+A newly provisioned server is rarely ready to receive application configuration out of the box. It may lack Python, lack operational accounts, have non-standard SSH settings, have out-of-sync OS packages, or lack clear incident ownership. Once in service, the environment continues to need patches, health checks, configuration updates, and handover to the next operations team.
 
-Trong quản lý cấu hình hạ tầng bằng **Ansible**, ba hoạt động này tạo thành một chu trình:
+In infrastructure configuration management with **Ansible**, these three activities form a continuous lifecycle:
 
-1. **Bootstrap:** đưa máy mới từ trạng thái ban đầu về một cấu hình nền được định nghĩa, có thể lặp lại.
-2. **Cập nhật định kỳ:** áp dụng thay đổi, bản vá và kiểm tra sau thay đổi trên nhiều máy theo đợt có kiểm soát.
-3. **Bàn giao quyền sở hữu:** xác định rõ nhóm chịu trách nhiệm, tài khoản/quyền truy cập, nguồn cấu hình, quy trình vận hành, thông tin kiểm chứng và điểm liên hệ khi có sự cố.
+1. **Bootstrap:** bring a fresh machine from its initial state to a defined, repeatable baseline configuration.
+2. **Periodic updates:** apply changes, patches, and post-change verification across multiple hosts in controlled batches.
+3. **Ownership handover:** clearly establish the responsible team, accounts/access rights, configuration sources, operating procedures, verification evidence, and incident contacts.
 
-Một playbook chạy thành công chưa đủ để kết luận môi trường đã sẵn sàng vận hành. Người tiếp nhận còn cần biết **máy nào được quản lý**, **phiên bản cấu hình nào đang áp dụng**, **ai duyệt thay đổi**, **làm sao phát hiện lỗi**, **cách quay lại trạng thái an toàn** và **ai có quyền sử dụng các bí mật**.
+One successful playbook run is not enough to declare an environment production-ready. The receiving team also needs to know **which hosts are managed**, **which configuration version is applied**, **who approves changes**, **how failures are detected**, **how to roll back to a safe state**, and **who is authorized to use secrets**.
 
-Sau bài này, bạn có thể xây dựng cấu trúc inventory/playbook/role để chuẩn hóa máy Linux, tổ chức quy trình patch theo nhóm máy, phân biệt kiểm tra dự kiến với chạy thật, và lập hồ sơ bàn giao có thể kiểm chứng. Ví dụ sử dụng Ubuntu/Debian; với RHEL, Windows, thiết bị mạng hoặc nền tảng khác, cần điều chỉnh module và chính sách bootstrap tương ứng.
+After this lesson, you will be able to build inventory/playbook/role structures to standardize Linux hosts, organize patch workflows by host group, distinguish dry-run predictions from live runs, and assemble verifiable handover documentation. Examples use Ubuntu/Debian; for RHEL, Windows, network devices, or other platforms, adapt modules and bootstrap policies accordingly.
 
-## 2. Tư duy trạng thái mong muốn và vòng đời một môi trường
+## 2. Desired-State Thinking and the Environment Lifecycle
 
-Ansible chủ yếu mô tả **trạng thái mong muốn** bằng module như `package`, `apt`, `user`, `file`, `template`, `service` và so sánh với trạng thái thực tế. Một task đúng chuẩn thường có tính **idempotent**: chạy lại với cùng đầu vào không tạo thay đổi không cần thiết.
+Ansible primarily describes **desired state** using modules such as `package`, `apt`, `user`, `file`, `template`, and `service`, comparing it against actual state. A well-written task is typically **idempotent**: re-running with the same inputs produces no unnecessary changes.
 
-Ví dụ, `ansible.builtin.user` với `state: present` chỉ tạo tài khoản nếu tài khoản đó chưa tồn tại; `ansible.builtin.apt` với `state: present` không cài lại cùng gói ở mỗi lần chạy.
+For instance, `ansible.builtin.user` with `state: present` creates an account only if it does not already exist; `ansible.builtin.apt` with `state: present` does not reinstall the same package on every run.
 
 ```mermaid
 flowchart TD
-    A["Máy mới được cấp phát"] --> B["Kiểm tra kết nối, quyền và Python"]
-    B --> C["Bootstrap: tài khoản, gói nền, cấu hình chuẩn"]
-    C --> D["Kiểm chứng và ghi nhận trạng thái"]
-    D --> E["Vận hành thường ngày"]
-    E --> F["Đánh giá bản vá và phê duyệt"]
-    F --> G["Canary → triển khai từng đợt"]
-    G --> H["Health check và đối chiếu kết quả"]
+    A["Newly provisioned host"] --> B["Verify connectivity, privileges, and Python"]
+    B --> C["Bootstrap: accounts, base packages, standard config"]
+    C --> D["Verify and record state"]
+    D --> E["Day-to-day operations"]
+    E --> F["Evaluate patches and obtain approval"]
+    F --> G["Canary → batched rollout"]
+    G --> H["Health checks and result verification"]
     H --> E
-    E --> I["Chuyển giao chủ sở hữu"]
-    I --> J["Kiểm tra quyền truy cập và hồ sơ bàn giao"]
+    E --> I["Ownership handover"]
+    I --> J["Verify access permissions and handover package"]
     J --> E
 ```
 
-Ba khái niệm nên được ghi thành chính sách riêng:
+Three concepts should be documented as explicit policies:
 
-| Khái niệm | Trả lời câu hỏi | Ví dụ |
+| Concept | Question Answered | Example |
 | --- | --- | --- |
-| **Baseline** | Mỗi máy thuộc lớp này phải có những gì? | Python 3, đồng bộ thời gian, package chuẩn, quyền truy cập theo vai trò. |
-| **Change policy** | Thay đổi được phép diễn ra khi nào và theo đợt nào? | Kiểm thử staging, duyệt cửa sổ bảo trì, canary một host rồi mở rộng. |
-| **Ownership** | Ai chịu trách nhiệm và ai được phép làm gì? | Nhóm nền tảng quản lý OS; nhóm ứng dụng kiểm tra chức năng; trực vận hành xử lý cảnh báo. |
+| **Baseline** | What must every host in this class have? | Python 3, time sync, standard packages, role-based access. |
+| **Change policy** | When and in what batches are changes permitted? | Staging tests, maintenance window approval, single-host canary then expand. |
+| **Ownership** | Who is responsible and who is allowed to do what? | Platform team manages OS; app team verifies functionality; on-call handles alerts. |
 
-Hãy dùng Git làm nguồn phiên bản cho playbook/role và dữ liệu cấu hình **không nhạy cảm**. Mật khẩu, token và private key cần được bảo vệ bằng Ansible Vault hoặc hệ thống quản lý bí mật được phép. Trạng thái thực tế của máy vẫn phải được kiểm tra; Git chỉ nói lên trạng thái **dự kiến**, không tự bảo đảm mọi host đã áp dụng.
+Use Git as the versioned source for playbooks/roles and **non-sensitive** configuration data. Passwords, tokens, and private keys must be protected with Ansible Vault or an approved secret management system. Live machine state still must be verified; Git only records the **intended** state, and does not guarantee every host has converged.
 
-## 3. Thiết kế cấu trúc quản lý nhiều môi trường
+## 3. Designing a Multi-Environment Management Structure
 
-Một cấu trúc dễ kiểm soát gồm inventory tách theo môi trường, playbook theo mục đích và role theo trách nhiệm:
+An auditable layout separates inventories by environment, playbooks by purpose, and roles by responsibility:
 
 ```text
 ansible-operations/
@@ -61,7 +61,7 @@ ansible-operations/
 │       ├── hosts.yml
 │       └── group_vars/
 │           ├── all.yml
-│           └── vault.yml            # Tùy chọn, mã hóa bằng Ansible Vault
+│           └── vault.yml            # Optional, encrypted with Ansible Vault
 ├── playbooks/
 │   ├── 00_bootstrap.yml
 │   ├── 10_baseline.yml
@@ -73,9 +73,9 @@ ansible-operations/
         └── tasks/main.yml
 ```
 
-Tách staging và production giúp người vận hành chỉ rõ mục tiêu khi gọi `-i`. Không suy đoán môi trường dựa trên tên host hoặc thư mục hiện hành của terminal.
+Separating staging and production forces operators to explicitly specify the target via `-i`. Never infer the environment from hostnames or the current terminal working directory.
 
-Ví dụ `inventories/staging/hosts.yml`:
+Example `inventories/staging/hosts.yml`:
 
 ```yaml
 ---
@@ -89,7 +89,7 @@ all:
           ansible_host: 192.0.2.12
 ```
 
-Các địa chỉ `192.0.2.0/24` là dải dành cho tài liệu, phải thay bằng IP thật trong lab. Ví dụ `inventories/staging/group_vars/all.yml`:
+The `192.0.2.0/24` addresses belong to a documentation range and must be replaced with real lab IPs. Example `inventories/staging/group_vars/all.yml`:
 
 ```yaml
 ---
@@ -112,30 +112,30 @@ approved_patch_packages:
   - curl
 ```
 
-Tài khoản `bootstrap_admin` giả định đã được cấp bằng cơ chế provisioning và có khả năng SSH/sudo. Không dùng ví dụ này để mặc định cho mọi host tài khoản quản trị hoặc một password giống nhau. Có thể cung cấp user qua inventory, cấu hình kết nối hoặc tham số lúc chạy; ưu tiên xác thực bằng khóa và quản lý quyền truy cập tập trung.
+The `bootstrap_admin` account is assumed to be provisioned during server creation with SSH/sudo access. Do not use this example to default all hosts to one admin account or share the same password. Users can be supplied via inventory, connection configuration, or runtime parameters; prefer key-based authentication and centralized access management.
 
-Để bảo đảm `roles/os_baseline` được tìm thấy khi playbook ở `playbooks/`, có thể đặt đường dẫn role trong `ansible.cfg` tại thư mục gốc dự án:
+To ensure `roles/os_baseline` is found when playbooks reside in `playbooks/`, set the roles path in `ansible.cfg` at the project root:
 
 ```ini
 [defaults]
 roles_path = ./roles
 ```
 
-Lệnh chạy trong bài giả định terminal ở `ansible-operations/`, Ansible dùng cấu hình dự án này và người dùng đã có khóa/ủy quyền SSH phù hợp. Đừng commit mật khẩu kết nối hoặc biến `ansible_become_password` dạng văn bản thuần vào inventory.
+Commands in this lesson assume your terminal is in `ansible-operations/`, Ansible picks up this project config, and the user has valid SSH keys/authorization. Never commit plaintext connection passwords or `ansible_become_password` into inventories.
 
-## 4. Bootstrap theo hai giai đoạn: trước và sau khi có Python
+## 4. Two-Phase Bootstrap: Before and After Python Is Present
 
-### 4.1. Kiểm tra những điều kiện có sẵn
+### 4.1. Checking Prerequisites
 
-Để Ansible quản lý một máy qua SSH, controller phải có đường truyền phù hợp, một tài khoản xác thực và quyền thực hiện các thay đổi được phép. Hầu hết module Ansible chạy trên Linux cần Python ở host đích. Tuy nhiên một máy Ubuntu/Debian tối giản có thể chưa có Python 3, nên task dùng `apt`, `user` hay `setup` có thể chưa chạy được.
+For Ansible to manage a machine over SSH, the control node needs network reachability, an authenticated account, and permission to perform allowed changes. Most Ansible modules for Linux require Python on the target host. However, a minimal Ubuntu/Debian host may lack Python 3, causing modules like `apt`, `user`, or `setup` to fail.
 
-Quy trình hợp lý:
+Recommended workflow:
 
-- Xác nhận IP, nhóm inventory, SSH host key, tài khoản khởi tạo và quyền `become` theo thủ tục cấp phát.
-- Với máy chưa có Python, dùng `ansible.builtin.raw` để cài Python theo lệnh hệ điều hành. `raw` không cần Python trên host đích.
-- Sau khi Python có sẵn, thu thập fact và thực hiện cấu hình chuẩn bằng module thay vì tiếp tục dùng shell tùy ý.
+- Verify IP, inventory group, SSH host key, initial account, and `become` privileges per provisioning procedures.
+- On hosts lacking Python, use `ansible.builtin.raw` to install Python with OS commands. `raw` does not require Python on the target host.
+- Once Python is installed, gather facts and apply baseline configuration with proper modules rather than continuing with ad-hoc shell commands.
 
-Trước tiên quan sát inventory:
+First inspect the inventory:
 
 ```bash
 ansible-inventory -i inventories/staging/hosts.yml --graph
@@ -143,20 +143,20 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/00_bootstrap.yml --list-hosts
 ```
 
-### 4.2. Playbook khởi tạo Python trên Ubuntu/Debian
+### 4.2. Python Bootstrap Playbook on Ubuntu/Debian
 
 `playbooks/00_bootstrap.yml`:
 
 ```yaml
 ---
-- name: Giai đoạn 1 - Bảo đảm có Python 3 trên host Ubuntu/Debian
+- name: Phase 1 - Ensure Python 3 exists on Ubuntu/Debian hosts
   hosts: managed_nodes
   gather_facts: false
   become: true
   serial: 1
 
   tasks:
-    - name: Cài Python khi máy tối giản chưa có
+    - name: Install Python on minimal hosts if missing
       ansible.builtin.raw: |
         if ! command -v python3 >/dev/null 2>&1; then
           apt-get update -qq &&
@@ -167,39 +167,39 @@ ansible-playbook -i inventories/staging/hosts.yml \
       changed_when: "'ANSIBLE_BOOTSTRAP_PYTHON_INSTALLED' in bootstrap_python.stdout"
       when: not ansible_check_mode
 
-- name: Giai đoạn 2 - Xác nhận module Python hoạt động
+- name: Phase 2 - Confirm Python modules work
   hosts: managed_nodes
   gather_facts: true
   become: true
   serial: 1
 
   tasks:
-    - name: Kiểm tra hệ điều hành được hỗ trợ
+    - name: Verify supported operating system
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] == 'Debian'
-        fail_msg: "Bài lab chỉ định bootstrap cho Debian/Ubuntu."
+        fail_msg: "Lab supports Debian/Ubuntu bootstrap only."
 
-    - name: Xác nhận Ansible thực thi module trên host
+    - name: Verify Ansible executes modules on host
       ansible.builtin.ping:
 ```
 
-Ở lần chạy đầu, thực hiện playbook bootstrap **trên máy lab đã xác định rõ hệ điều hành**. Task `raw` giả định host dùng bộ quản lý gói `apt-get`, có shell POSIX và tài khoản đã đủ quyền `become`; không chạy nguyên lệnh này trên Windows, RHEL hoặc host không thuộc họ Debian. Task `raw` chỉ thông báo `changed` khi nó thực sự cài Python và in dấu hiệu xác định.
+On the first run, execute the bootstrap playbook **on a lab host with a verified OS**. The `raw` task assumes the host uses `apt-get`, has a POSIX shell, and the account has `become` privileges; do not run this verbatim on Windows, RHEL, or non-Debian hosts. The `raw` task reports `changed` only when it actually installs Python and prints the marker string.
 
-Khi chạy `--check`, task `raw` được bỏ qua theo điều kiện, nhưng play thứ hai vẫn cần Python để thu thập fact. Vì vậy **dry run không thể thay thế lần bootstrap ban đầu nếu Python chưa được cài**. Trước lần chạy đầu, xác nhận quyền và phạm vi máy; sau khi host có Python, các vòng cấu hình tiếp theo mới dùng `--check --diff` như thông lệ.
+When running with `--check`, the `raw` task is skipped due to its condition, yet the second play still needs Python to gather facts. Consequently, **a dry run cannot replace the initial bootstrap if Python is not yet installed**. Before the first run, verify permissions and target scope; once Python is present, subsequent configuration runs can use `--check --diff` as usual.
 
-Một lệnh chạy thử một host:
+Single-host test command:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/00_bootstrap.yml --limit app-stg-01
 ```
 
-Sau khi canary thành công, mở rộng sang các máy còn lại. `serial: 1` thực thi play theo từng lô một host; cách này giúp giới hạn ảnh hưởng khi xác thực SSH, quyền và Python chưa được kiểm chứng.
+After the canary succeeds, expand to the remaining hosts. `serial: 1` executes the play one host per batch, limiting blast radius while SSH authentication, privileges, and Python are still being verified.
 
-## 5. Áp dụng baseline bằng role thay cho thao tác thủ công
+## 5. Applying a Baseline via a Role Instead of Manual Steps
 
-Bootstrap Python là bước mở đường; trạng thái nền cần được mô tả bằng role để có thể tái sử dụng và kiểm tra tính nhất quán.
+Bootstrapping Python clears the path; the baseline state itself should be declared in a role for reusability and consistency checks.
 
 `roles/os_baseline/defaults/main.yml`:
 
@@ -214,25 +214,25 @@ managed_service_account: svc_example
 managed_app_dir: /srv/example
 ```
 
-Các giá trị mặc định có thể ghi đè từ inventory của staging hoặc production, giảm việc sửa mã role theo môi trường.
+Defaults can be overridden from staging or production inventories, avoiding environment-specific edits inside the role code.
 
 `roles/os_baseline/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Cài các gói hệ điều hành chuẩn
+- name: Install standard OS packages
   ansible.builtin.apt:
     name: "{{ baseline_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600
 
-- name: Bảo đảm nhóm tài khoản dịch vụ tồn tại
+- name: Ensure service group exists
   ansible.builtin.group:
     name: "{{ managed_service_group }}"
     state: present
 
-- name: Bảo đảm tài khoản dịch vụ tồn tại
+- name: Ensure service account exists
   ansible.builtin.user:
     name: "{{ managed_service_account }}"
     group: "{{ managed_service_group }}"
@@ -240,7 +240,7 @@ Các giá trị mặc định có thể ghi đè từ inventory của staging ho
     create_home: false
     state: present
 
-- name: Tạo thư mục dữ liệu ứng dụng với chủ sở hữu xác định
+- name: Create application data directory with defined owner
   ansible.builtin.file:
     path: "{{ managed_app_dir }}"
     state: directory
@@ -253,14 +253,14 @@ Các giá trị mặc định có thể ghi đè từ inventory của staging ho
 
 ```yaml
 ---
-- name: Đưa các máy Ubuntu/Debian về cấu hình nền
+- name: Bring Ubuntu/Debian hosts to baseline configuration
   hosts: managed_nodes
   gather_facts: true
   become: true
   serial: 1
 
   pre_tasks:
-    - name: Chỉ chạy role trên hệ điều hành đã kiểm chứng
+    - name: Run role only on verified operating system
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] == 'Debian'
@@ -269,11 +269,11 @@ Các giá trị mặc định có thể ghi đè từ inventory của staging ho
     - os_baseline
 ```
 
-Khác với cập nhật gói lên bản mới nhất, `state: present` chỉ bảo đảm gói tồn tại; nó không có nghĩa máy đã nhận mọi bản vá mới. Cách tách này giúp **baseline** và **patch định kỳ** có vòng đời phê duyệt khác nhau.
+Unlike upgrading packages to the latest version, `state: present` only ensures packages are installed; it does not mean the machine has received all recent patches. Keeping them separate allows **baseline** and **periodic patching** to follow separate approval lifecycles.
 
-Các task tạo nhóm, tài khoản và thư mục minh họa **quyền sở hữu tài nguyên trong hệ điều hành**. Đây chỉ là một phần của việc bàn giao ownership; nhóm trực vận hành, người phê duyệt, quyền sử dụng secret và repository vẫn cần được định nghĩa tường minh.
+The tasks creating the group, user account, and directory demonstrate **OS resource ownership**. This is only part of handing over ownership; on-call rotations, approvers, secret usage permissions, and repository rights must still be defined explicitly.
 
-Kiểm tra trước khi áp dụng baseline:
+Verify before applying the baseline:
 
 ```bash
 ansible-playbook -i inventories/staging/hosts.yml \
@@ -283,36 +283,36 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/10_baseline.yml --check --diff --limit app-stg-01
 ```
 
-Trên host mới chưa có gói/tài khoản/thư mục, một số task trong check mode có thể giả lập thay đổi mà chưa tạo đủ điều kiện cho các task phụ thuộc phía sau. Kết quả check mode là **dự đoán theo mức hỗ trợ của module**, không phải xác nhận hệ thống chắc chắn chạy thành công.
+On a fresh host missing packages/accounts/directories, some tasks in check mode may simulate changes without actually creating prerequisites needed by subsequent tasks. Check mode results are **predictions governed by module support**, not proof the live run will succeed.
 
-## 6. Cập nhật định kỳ: chọn chính sách trước khi chọn module
+## 6. Periodic Updates: Choose Policy Before Choosing Modules
 
-Không phải hệ thống nào cũng được phép nâng tất cả gói một lúc. Trước khi thiết kế patch playbook, cần thống nhất phạm vi:
+Not every system is allowed to upgrade all packages at once. Before writing a patch playbook, agree on scope:
 
-| Chính sách | Cách tiếp cận | Rủi ro cần kiểm soát |
+| Policy | Approach | Risks to Control |
 | --- | --- | --- |
-| Danh sách gói đã duyệt | `apt` với `name: [...]` và `state: latest` | Có thể xuất hiện thay đổi phụ thuộc hoặc phiên bản khác dự kiến từ repository. |
-| Nâng cấp toàn hệ điều hành | Tùy hệ: `apt upgrade`, `dist-upgrade` hay công cụ tương ứng | Tác động rộng đến kernel, service và dependency; cần quy trình kiểm thử/rollback rõ. |
-| Cập nhật ảnh máy hoặc image bất biến | Xây dựng image mới, thay máy theo lô | Cần phối hợp hạ tầng cấp phát, lưu dữ liệu và chuyển lưu lượng. |
-| Bản vá khẩn cấp | Đánh giá mức nghiêm trọng, tập máy bị ảnh hưởng, lịch triển khai rút gọn | Dù khẩn vẫn cần quan sát, người phê duyệt và kiểm chứng sau thay đổi. |
+| Approved package list | `apt` with `name: [...]` and `state: latest` | Dependency updates or unexpected repository versions may occur. |
+| Full OS upgrade | Depending on OS: `apt upgrade`, `dist-upgrade`, or equivalent | Broad impact on kernel, services, and dependencies; needs clear test/rollback plans. |
+| Golden image / immutable updates | Build new image, replace hosts in batches | Requires coordination with provisioning, persistent storage, and traffic shifting. |
+| Emergency patching | Assess severity, impacted host set, expedited rollout | Even when urgent, still requires observation, approvers, and post-change checks. |
 
-Ví dụ sau chọn **danh sách gói đã được duyệt**. Không đặt `state: latest` cho mọi package vào baseline mặc định: những thay đổi đó nên thuộc một lịch patch có kiểm soát.
+The example below uses an **approved package list**. Avoid putting `state: latest` across all packages inside the default baseline: those changes belong in a controlled patch schedule.
 
-Các điều kiện tiên quyết cho một đợt patch:
+Prerequisites for a patch cycle:
 
-1. Inventory, nguồn repository và cửa sổ bảo trì được xác nhận.
-2. Có bản sao lưu/snapshot hoặc phương án phục hồi phù hợp với loại máy; Ansible tự nó không cung cấp rollback nguyên tử cho việc nâng package.
-3. Chủ dịch vụ phê duyệt thời điểm gián đoạn và cách health check.
-4. Bản vá đã được thử trên staging hoặc một nhóm canary tương ứng.
-5. Có người quan sát cảnh báo, đường liên hệ khi sự cố và quyền dừng rollout.
+1. Inventory, repository sources, and maintenance window are confirmed.
+2. Backups/snapshots or recovery procedures appropriate to the host type exist; Ansible itself does not provide atomic rollback for package upgrades.
+3. Service owners approve the disruption window and health check criteria.
+4. Patches have been tested in staging or an equivalent canary group.
+5. Monitoring watchers, incident escalation paths, and stop-rollout authority are assigned.
 
-## 7. Playbook vá gói định kỳ theo từng đợt
+## 7. Batched Periodic Patching Playbook
 
 `playbooks/20_patch.yml`:
 
 ```yaml
 ---
-- name: Cập nhật các gói đã duyệt trên Ubuntu/Debian
+- name: Update approved packages on Ubuntu/Debian
   hosts: managed_nodes
   become: true
   gather_facts: true
@@ -320,20 +320,20 @@ Các điều kiện tiên quyết cho một đợt patch:
   any_errors_fatal: true
 
   pre_tasks:
-    - name: Xác nhận hệ điều hành hỗ trợ apt
+    - name: Verify OS supports apt
       ansible.builtin.assert:
         that:
           - ansible_facts['os_family'] == 'Debian'
-        fail_msg: "Dừng patch: host không thuộc Debian/Ubuntu."
+        fail_msg: "Stop patch: host is not Debian/Ubuntu."
 
-    - name: Xác nhận có ít nhất một package được duyệt
+    - name: Verify at least one approved package is defined
       ansible.builtin.assert:
         that:
           - approved_patch_packages | default([]) | length > 0
-        fail_msg: "Cần khai báo approved_patch_packages trong inventory."
+        fail_msg: "approved_patch_packages must be declared in inventory."
 
   tasks:
-    - name: Cập nhật package từ danh sách đã duyệt
+    - name: Update packages from approved list
       ansible.builtin.apt:
         name: "{{ approved_patch_packages }}"
         state: latest
@@ -341,12 +341,12 @@ Các điều kiện tiên quyết cho một đợt patch:
         cache_valid_time: 3600
       register: package_update_result
 
-    - name: Kiểm tra tín hiệu hệ thống yêu cầu reboot
+    - name: Check if system signals reboot required
       ansible.builtin.stat:
         path: /var/run/reboot-required
       register: reboot_marker
 
-    - name: Khởi động lại host nếu hệ thống báo cần reboot
+    - name: Reboot host if system indicates reboot required
       ansible.builtin.reboot:
         reboot_timeout: 600
         test_command: whoami
@@ -354,11 +354,11 @@ Các điều kiện tiên quyết cho một đợt patch:
         - reboot_marker.stat.exists
         - not ansible_check_mode
 
-    - name: Kiểm tra host tiếp tục nhận lệnh Ansible
+    - name: Verify host continues accepting Ansible commands
       ansible.builtin.ping:
       when: not ansible_check_mode
 
-    - name: Health check ứng dụng nếu đã cấu hình URL nội bộ
+    - name: Application health check if internal URL is configured
       ansible.builtin.uri:
         url: "{{ maintenance_health_url }}"
         status_code: 200
@@ -372,92 +372,92 @@ Các điều kiện tiên quyết cho một đợt patch:
         - not ansible_check_mode
 ```
 
-**Giải thích các điểm kiểm soát:**
+**Explanation of control points:**
 
-- `serial: 1` triển khai theo từng host: phù hợp với nhóm nhỏ hoặc canary khi có đủ dự phòng dịch vụ, dù đổi lại thời gian chạy dài hơn. Với hệ thống lớn có thể dùng lô nhỏ, ví dụ `serial: 10%`, nếu kiến trúc cho phép.
-- `any_errors_fatal: true` yêu cầu Ansible dừng toàn bộ đợt thực thi khi phát hiện lỗi không được xử lý, hữu ích để tránh tiếp tục patch nhiều host sau khi canary gặp vấn đề. Nó không tự hoàn tác những host đã cập nhật.
-- `apt.state: latest` chỉ cập nhật **gói trong danh sách**, không phải tất cả package. Tuy nhiên apt có thể cần xử lý các dependency liên quan; vẫn phải xem thay đổi thực tế.
-- `/var/run/reboot-required` là dấu hiệu thường có trên Ubuntu/Debian để báo cần reboot; không phải quy tắc phổ quát cho mọi distro hoặc mọi loại cập nhật.
-- `reboot` đợi kết nối trở lại và kiểm tra lệnh trên máy. Trong check mode, task reboot được bỏ qua theo điều kiện để tránh khởi động lại host.
-- `ping` chỉ kiểm tra Ansible có thể thực thi module qua kết nối, **không** thay cho health check dịch vụ. URL `maintenance_health_url` là tham số tùy chọn: chỉ khai báo sau khi xác định endpoint thật của dịch vụ.
+- `serial: 1` rolls out one host at a time: suitable for small groups or canaries with adequate service redundancy, at the cost of longer total runtime. Larger fleets may use small batches, e.g., `serial: 10%`, if architecture permits.
+- `any_errors_fatal: true` instructs Ansible to halt the entire execution when an unhandled error occurs, helping stop patching further hosts after a canary fails. It does not automatically roll back already updated hosts.
+- `apt.state: latest` updates only **packages in the list**, not all installed packages. However, apt may still adjust related dependencies; always inspect actual changes.
+- `/var/run/reboot-required` is a standard Ubuntu/Debian indicator for pending reboots; it is not universal across all distributions or all update types.
+- `reboot` waits for connectivity to return and runs a verification command on the machine. In check mode, the reboot task is skipped conditionally to prevent restarting hosts.
+- `ping` only tests whether Ansible can execute modules over the connection; it **does not** replace a service health check. `maintenance_health_url` is optional: define it only once a real service endpoint is confirmed.
 
-Danh sách `approved_patch_packages` được đọc từ `inventories/staging/group_vars/all.yml` hoặc `inventories/production/group_vars/all.yml` theo inventory của lần chạy. `default([])` trong bước `assert` giúp báo lỗi dễ hiểu khi chưa khai báo biến. Tránh đặt thêm `vars: approved_patch_packages: []` trong play vì biến ở cấp play có độ ưu tiên cao hơn `group_vars` và sẽ vô tình thay thế danh sách đã duyệt.
+`approved_patch_packages` is read from `inventories/staging/group_vars/all.yml` or `inventories/production/group_vars/all.yml` depending on the run's inventory. `default([])` in the `assert` step produces a clear error if the variable is undeclared. Avoid putting `vars: approved_patch_packages: []` in the play, because play-level variables take precedence over `group_vars` and would silently wipe out the approved list.
 
-### Chạy theo thứ tự an toàn
+### Safe Execution Order
 
-Tại thư mục dự án:
+From the project directory:
 
 ```bash
-# Xem chính xác host nằm trong inventory.
+# Inspect exact hosts in the inventory.
 ansible-inventory -i inventories/staging/hosts.yml --graph
 
-# Kiểm tra cú pháp và các host đích.
+# Check syntax and target hosts.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/20_patch.yml --syntax-check
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/20_patch.yml --list-hosts
 
-# Đánh giá thay đổi dự kiến trên một canary.
+# Evaluate expected changes on one canary.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/20_patch.yml --check --diff --limit app-stg-01
 
-# Sau khi được phép bảo trì: chạy canary rồi xác minh.
+# Once maintenance is approved: run canary and verify.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/20_patch.yml --limit app-stg-01
 
-# Sau khi canary đạt yêu cầu, chạy phần host còn lại theo serial.
+# After canary passes, run remaining hosts serially.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/20_patch.yml --limit app-stg-02
 ```
 
-Trong môi trường nhiều host, có thể dùng một nhóm canary riêng trong inventory và chọn `--limit` thích hợp. Các lệnh minh họa hai host lab, không ngầm giả định môi trường production cũng chỉ có hai máy.
+In larger environments, create a dedicated canary group in the inventory and target it with `--limit`. The commands illustrate two lab hosts and do not imply production has only two servers.
 
-Đừng đánh giá patch chỉ qua `changed=0` hay `failed=0` trong recap. Cần kiểm tra phiên bản package, kết nối sau reboot, health check ứng dụng, cảnh báo, lưu lượng và các tác động sau thay đổi theo tiêu chí đã duyệt. Nếu có lỗi, dừng rollout để xử lý; Ansible không tự khôi phục mọi dependency hoặc dữ liệu liên quan.
+Never judge a patch solely by `changed=0` or `failed=0` in the recap. Verify package versions, post-reboot connectivity, application health checks, alerts, traffic, and post-change effects against approved criteria. If an error occurs, stop the rollout to investigate; Ansible does not automatically revert package dependencies or data side effects.
 
-## 8. Định kỳ không đồng nghĩa tự động cập nhật bất chấp điều kiện
+## 8. Periodic Does Not Mean Unconditional Auto-Update
 
-Có thể dùng lịch trong AWX/Ansible Automation Platform, hệ thống CI/CD hoặc bộ lập lịch khác để thực hiện playbook. Nhưng lịch chạy chỉ giải quyết **khi nào bắt đầu**, không thay thế phê duyệt, thay đổi được phép, readiness hay điều kiện dừng.
+Schedules in AWX/Ansible Automation Platform, CI/CD systems, or job schedulers can trigger playbooks. Yet scheduling only solves **when to start**; it does not replace approvals, permitted change scope, readiness checks, or stop conditions.
 
-Một lịch vận hành ví dụ:
+Example operational schedule:
 
-| Thời điểm | Hoạt động | Đầu ra cần lưu |
+| Timing | Activity | Output to Retain |
 | --- | --- | --- |
-| Đầu chu kỳ | Kiểm tra thông báo bảo mật và gói cần cập nhật. | Danh sách host/gói bị ảnh hưởng và mức ưu tiên. |
-| Trước cửa sổ bảo trì | Kiểm tra inventory, syntax, check mode, backup/khả năng phục hồi. | Bằng chứng kiểm tra, danh sách package và người duyệt. |
-| Đầu cửa sổ | Chạy một canary hoặc nhóm nhỏ. | Recap, log đã loại secret, health check. |
-| Sau khi canary đạt | Mở rộng rollout theo `serial` và giám sát. | Kết quả từng lô, cảnh báo và sự cố phát sinh. |
-| Sau thay đổi | Đối chiếu cấu hình, cập nhật runbook, ghi nhận ngoại lệ. | Phiên bản đã chạy, trạng thái cuối và người chịu trách nhiệm. |
+| Start of cycle | Review security advisories and packages needing updates. | Affected hosts/packages list and priority. |
+| Before maintenance window | Check inventory, syntax, check mode, backups/recovery readiness. | Verification evidence, package list, and approver. |
+| Window start | Run one canary or small group. | Recap, sanitized logs, health checks. |
+| After canary passes | Expand rollout via `serial` and monitor. | Per-batch results, alerts, and any incidents. |
+| Post-change | Verify configuration, update runbooks, record exceptions. | Executed version, final state, and accountable owner. |
 
-Không đặt secrets vào log pipeline, callback plugin tùy ý hay output `debug`. Nếu task sử dụng password/token trong tham số hoặc sinh file cấu hình bí mật, dùng `no_log: true` và quyền file phù hợp; các biện pháp này đi cùng Vault, không thay thế Vault.
+Never expose secrets in pipeline logs, custom callback plugins, or `debug` output. If a task passes passwords/tokens or renders sensitive config files, apply `no_log: true` and strict file permissions; these complement Vault rather than replacing it.
 
-Với hệ thống không cho phép reboot tự động, hãy tách bước `reboot` thành workflow phê duyệt riêng hoặc yêu cầu biến điều khiển được kiểm tra; không giữ nguyên logic reboot trong ví dụ khi chính sách tổ chức khác. Cần đánh giá phụ thuộc giữa các service trước khi chọn thứ tự host: database leader, load balancer, quorum và nhóm application có yêu cầu riêng.
+For systems prohibiting automatic reboots, split the `reboot` step into a separate approval workflow or guard it behind a validated control variable; do not leave example reboot logic enabled when organizational policy differs. Assess service dependencies before choosing host order: database leaders, load balancers, quorum nodes, and application tiers all have distinct constraints.
 
-## 9. Bàn giao quyền sở hữu: hai lớp trách nhiệm khác nhau
+## 9. Ownership Handover: Two Distinct Layers of Responsibility
 
-Trong chủ đề quản lý môi trường, **ownership** có hai lớp, không nên nhập làm một:
+In environment management, **ownership** has two layers that must not be conflated:
 
-**Lớp kỹ thuật trên host.** Tài khoản, nhóm Unix, chủ sở hữu file/thư mục, quyền đọc/ghi, sudo và khả năng truy cập SSH. Ansible có thể kiểm soát nhiều thuộc tính bằng module `user`, `group`, `file`, `copy`, `template` và các collection chuyên dụng.
+**Host-level technical ownership.** Accounts, Unix groups, file/directory owners, read/write permissions, sudo rights, and SSH access. Ansible controls many of these attributes via `user`, `group`, `file`, `copy`, `template`, and specialized collections.
 
-**Lớp trách nhiệm vận hành.** Nhóm/đơn vị chịu trách nhiệm dịch vụ, người on-call, quyền phê duyệt thay đổi, chủ sở hữu inventory và repository, quy trình cấp/thu hồi secrets, tài liệu vận hành và trách nhiệm khi hệ thống gián đoạn. Các yếu tố này cần được thỏa thuận và ghi nhận ngoài playbook, đồng thời có thể liên kết metadata trong inventory.
+**Operational responsibility ownership.** The team/unit accountable for the service, on-call rotation, change approval authority, inventory and repository owners, secret issuance/revocation workflows, operational documentation, and outage response ownership. These must be agreed upon and documented outside playbooks, and can also be linked via inventory metadata.
 
-Ví dụ ma trận trách nhiệm (cần tùy chỉnh theo tổ chức):
+Example responsibility matrix (tailor to your organization):
 
-| Hoạt động | Nhóm nền tảng | Nhóm ứng dụng | Nhóm bảo mật | Trực vận hành |
+| Activity | Platform Team | Application Team | Security Team | On-Call Operations |
 | --- | --- | --- | --- | --- |
-| Quản lý inventory, kết nối, role baseline | Chịu trách nhiệm chính | Cung cấp nhu cầu | Tư vấn chính sách | Nhận thông báo thay đổi |
-| Đánh giá bản vá OS và lập lịch | Triển khai kỹ thuật | Xác nhận tác động dịch vụ | Xác định yêu cầu vá | Phối hợp giám sát |
-| Kiểm thử chức năng sau patch | Hỗ trợ hạ tầng | Chịu trách nhiệm chính | Tham gia nếu có yêu cầu | Kiểm tra cảnh báo |
-| Phân quyền và quản lý secret | Quản lý quyền hạ tầng | Quản lý secret ứng dụng | Đặt yêu cầu kiểm soát | Dùng quyền được cấp theo ca |
-| Bàn giao sự cố và runbook | Bàn giao nền tảng | Bàn giao ứng dụng | Xem xét rủi ro | Nhận trách nhiệm vận hành theo phân công |
+| Manage inventory, connectivity, baseline roles | Primary owner | Supplies requirements | Policy advisor | Receives change notices |
+| Assess OS patches and scheduling | Technical execution | Confirms service impact | Defines patch requirements | Coordinates monitoring |
+| Post-patch functional testing | Infrastructure support | Primary owner | Joins if requested | Checks alerts |
+| Access control and secret management | Manages infra permissions | Manages app secrets | Sets control requirements | Uses shift-scoped access |
+| Incident and runbook handover | Hands over platform | Hands over application | Reviews risks | Assumes assigned operational duty |
 
-Ma trận là ví dụ để thảo luận. Trong hệ thống thực, mỗi quyết định quan trọng nên có **một người/nhóm chịu trách nhiệm cuối cùng rõ ràng** cùng kênh liên lạc cập nhật. Thay người trực không tự thay đổi quyền truy cập; phải có quy trình cấp và thu hồi quyền tương ứng.
+This matrix is a discussion starter. In production systems, every critical decision should have **one clearly accountable person or team** with up-to-date contact channels. Changing on-call shifts does not automatically alter technical access; proper provisioning and revocation workflows are required.
 
-## 10. Gắn metadata ownership vào inventory và xác minh bằng Ansible
+## 10. Attaching Ownership Metadata to Inventory and Verifying with Ansible
 
-Có thể khai báo metadata không nhạy cảm trong inventory, ví dụ:
+You can declare non-sensitive metadata in the inventory, for example:
 
 ```yaml
-# inventories/staging/group_vars/all.yml — trích đoạn
+# inventories/staging/group_vars/all.yml — excerpt
 ---
 environment_name: staging
 managed_owner_team: platform
@@ -466,45 +466,45 @@ managed_service_account: svc_example
 managed_service_group: svc_example
 ```
 
-Những biến này giúp playbook xác minh dữ liệu bàn giao đã được ghi nhận. `playbooks/30_handover_audit.yml`:
+These variables let a playbook verify that handover metadata is recorded. `playbooks/30_handover_audit.yml`:
 
 ```yaml
 ---
-- name: Kiểm tra thông tin bàn giao tối thiểu trên từng máy
+- name: Verify minimum handover metadata on each host
   hosts: managed_nodes
   gather_facts: false
   become: true
 
   tasks:
-    - name: Bảo đảm đã khai báo metadata trách nhiệm
+    - name: Ensure accountability metadata is declared
       ansible.builtin.assert:
         that:
           - managed_owner_team | default('') | length > 0
           - managed_runbook_ref | default('') | length > 0
           - managed_service_account | default('') | length > 0
-        fail_msg: "Thiếu thông tin chủ sở hữu hoặc tài khoản dịch vụ."
+        fail_msg: "Missing owner team or service account metadata."
 
-    - name: Kiểm tra tài khoản dịch vụ đã tồn tại
+    - name: Verify service account exists
       ansible.builtin.getent:
         database: passwd
         key: "{{ managed_service_account }}"
         fail_key: true
 
-    - name: Kiểm tra quyền sở hữu thư mục ứng dụng
+    - name: Inspect application directory ownership
       ansible.builtin.stat:
         path: /srv/example
       register: app_dir
 
-    - name: Xác nhận thư mục ứng dụng do đúng user và group sở hữu
+    - name: Confirm application directory is owned by the right user and group
       ansible.builtin.assert:
         that:
           - app_dir.stat.exists
           - app_dir.stat.isdir
           - app_dir.stat.pw_name == managed_service_account
           - app_dir.stat.gr_name == managed_service_group
-        fail_msg: "Cần kiểm tra owner/group thực tế của /srv/example."
+        fail_msg: "Check actual owner/group of /srv/example."
 
-    - name: Hiển thị metadata không nhạy cảm để đối chiếu
+    - name: Display non-sensitive metadata for cross-checking
       ansible.builtin.debug:
         msg: >-
           {{ inventory_hostname }}:
@@ -512,94 +512,94 @@ Những biến này giúp playbook xác minh dữ liệu bàn giao đã được
           runbook={{ managed_runbook_ref }}
 ```
 
-Playbook audit này thực sự kiểm tra metadata, tồn tại tài khoản và chủ sở hữu thư mục, nhưng **không chứng minh** on-call đã nhận bàn giao hoặc quyền Git/secret manager đã được cập nhật. Những mục đó cần xác nhận từ hệ thống quản lý quyền, biên bản bàn giao và người tiếp nhận.
+This audit playbook genuinely verifies metadata, account existence, and directory ownership, yet **does not prove** on-call personnel accepted the handover or that Git/secret manager permissions were updated. Those items require confirmation in access-control systems, handover records, and from the receiving team.
 
-Nếu dùng `ansible.builtin.getent`, hãy chắc chắn hệ điều hành đích hỗ trợ lệnh `getent` và cơ chế tra cứu tài khoản tương ứng. Có thể điều chỉnh cách kiểm tra cho môi trường không dùng NSS/Linux chuẩn.
+If using `ansible.builtin.getent`, confirm the target OS supports the `getent` command and corresponding account lookup mechanism. Adjust checks for environments that do not use standard Linux NSS.
 
-## 11. Bảng kiểm bàn giao trước khi đổi đội chịu trách nhiệm
+## 11. Handover Checklist Before Switching Responsible Teams
 
-Một gói bàn giao đủ dùng trong vận hành thường có:
+An operationally complete handover package typically includes:
 
-| Nhóm thông tin | Bằng chứng/đầu ra | Người xác nhận |
+| Information Category | Evidence / Deliverable | Verifier |
 | --- | --- | --- |
-| Phạm vi tài sản | Inventory host, môi trường, vai trò ứng dụng, owner từng máy. | Nhóm hạ tầng và người nhận bàn giao. |
-| Nguồn cấu hình | Repository, branch/tag hoặc commit đã áp dụng, phiên bản role/collection, cách chạy. | Người quản lý Ansible. |
-| Quyền và khóa | Danh sách quyền cần cấp/thu hồi, quyền repo, SSH, sudo, nguồn Vault/secret manager. | Chủ sở hữu quyền truy cập và người nhận. |
-| Trạng thái hệ thống | Kết quả baseline/patch, package quan trọng, cấu hình dịch vụ, kiểm tra kết nối. | Kỹ sư thực hiện và chủ dịch vụ. |
-| Bảo trì | Lịch vá, cửa sổ thay đổi, quy tắc canary, danh sách host phải tránh reboot đồng thời. | Nhóm vận hành và chủ dịch vụ. |
-| Giám sát, sự cố | Dashboard, cảnh báo, runbook, on-call, cách mở sự cố, escalation. | Trực vận hành. |
-| Phục hồi | Backup/snapshot, điều kiện khôi phục, bước kiểm thử restore, người phê duyệt rollback. | Chủ hạ tầng và chủ ứng dụng. |
-| Ngoại lệ và nợ kỹ thuật | Host chưa đạt chuẩn, package bị pin, quyền tạm thời, cảnh báo chưa xử lý. | Người giao và người nhận. |
+| Asset scope | Host inventory, environment, application role, per-host owner. | Infrastructure team and receiving team. |
+| Configuration source | Repository, deployed branch/tag or commit, role/collection versions, run instructions. | Ansible maintainer. |
+| Permissions and keys | Access list to grant/revoke, repo, SSH, sudo, Vault/secret manager sources. | Access owner and recipient. |
+| System state | Baseline/patch results, key packages, service configs, connectivity checks. | Executing engineer and service owner. |
+| Maintenance | Patch schedule, change windows, canary rules, hosts that must not reboot simultaneously. | Operations team and service owner. |
+| Monitoring & incidents | Dashboards, alerts, runbooks, on-call, incident filing, escalation paths. | On-call operations. |
+| Recovery | Backups/snapshots, restore conditions, restore test steps, rollback approver. | Infra owner and app owner. |
+| Exceptions & tech debt | Non-compliant hosts, pinned packages, temporary access, open alerts. | Outgoing and incoming teams. |
 
-**Bàn giao được coi là hoàn tất khi người tiếp nhận thực hiện được các thao tác kiểm chứng**, không chỉ khi file hướng dẫn đã được gửi. Một buổi diễn tập ngắn có thể gồm: liệt kê host bằng `ansible-inventory`, chạy một `--syntax-check`, xem kế hoạch `--check --diff`, tìm log gần nhất và xác định nơi yêu cầu quyền/khôi phục.
+**Handover is complete only when the receiving team can execute verification tasks themselves**, not merely when documentation files are sent. A brief walkthrough might include: listing hosts with `ansible-inventory`, running `--syntax-check`, inspecting a `--check --diff` plan, locating recent logs, and identifying where to request access or recovery.
 
-Phải thu hồi quyền của người/nhóm cũ theo chính sách tổ chức. Nếu một bí mật từng được chia sẻ cho người không còn được phép sử dụng, cân nhắc **xoay bí mật thực** và khóa Vault/secret manager phù hợp; chỉ xóa người khỏi repository chưa chắc vô hiệu hóa secret họ đã biết.
+Revoke the previous person's or team's permissions according to organizational policy. If a secret was ever shared with someone no longer authorized, consider **rotating the actual secret** and Vault/secret manager keys; simply removing a user from the repository does not invalidate secrets they already know.
 
-## 12. Kiểm soát drift và tính nhất quán nhiều máy
+## 12. Controlling Drift and Multi-Host Consistency
 
-Drift xảy ra khi trạng thái host khác trạng thái được khai báo. Ví dụ một kỹ sư sửa `/etc/...` trực tiếp trên production nhưng không cập nhật role; các lần chạy Ansible sau có thể ghi đè sửa đổi đó. Ngược lại, một host bị bỏ qua nhiều chu kỳ patch có thể lệch phiên bản so với nhóm.
+Drift occurs when a host's state differs from declared state. For example, an engineer edits `/etc/...` directly on production without updating the role; later Ansible runs may overwrite that edit. Conversely, a host skipped across multiple patch cycles can fall behind its peers in package versions.
 
-Các cơ chế giảm drift:
+Mechanisms to reduce drift:
 
-1. Tập trung source of truth cho inventory, role và biến không nhạy cảm vào repository có review.
-2. Xem chênh lệch bằng `ansible-playbook --check --diff` theo lịch; bảo vệ output nếu có thông tin nhạy cảm.
-3. Sử dụng các task idempotent và handler cho thao tác restart/reload cần thiết.
-4. Chạy kiểm tra thực tế trên host: phiên bản package, trạng thái service, cấu hình, owner file, endpoint ứng dụng.
-5. Ghi lại ngoại lệ có thời hạn và người chịu trách nhiệm; không âm thầm tắt toàn bộ kiểm tra chỉ vì một host cũ.
-6. Khi xử lý sự cố bằng thay đổi thủ công, đồng bộ thay đổi hợp lệ trở lại playbook/role hoặc hoàn nguyên rõ ràng.
+1. Centralize the source of truth for inventories, roles, and non-sensitive variables in a reviewed repository.
+2. Inspect differences on a schedule with `ansible-playbook --check --diff`; protect output if sensitive data is involved.
+3. Use idempotent tasks and handlers for necessary restart/reload actions.
+4. Run live verification on hosts: package versions, service status, config files, file ownership, and application endpoints.
+5. Track time-bound exceptions with an accountable owner; never silently disable all checks for an entire group because of one legacy host.
+6. When mitigating an incident manually, promptly port valid changes back into playbooks/roles or explicitly revert them.
 
-**Không nên** sử dụng `--check` như bằng chứng tuyệt đối rằng máy đã đúng trạng thái. Một số module không mô phỏng đầy đủ, các lệnh shell có thể thay đổi hành vi, và health check ở runtime là phép đo khác. Kết hợp nhiều tín hiệu giúp quyết định rollout an toàn hơn.
+**Do not** treat `--check` as absolute proof that hosts are in the right state. Some modules simulate incompletely, shell commands behave differently, and runtime health checks measure something else entirely. Combining multiple signals yields safer rollout decisions.
 
-## 13. Các lỗi thường gặp và cách xử lý
+## 13. Common Errors and Troubleshooting
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| Bootstrap báo thiếu Python trước khi cài được | `gather_facts: true` hoặc module Python chạy trước task `raw`. | Bắt đầu bằng play `gather_facts: false`, cài Python bằng `raw`, rồi mới thu thập fact. |
-| `raw` chạy trên nhầm distro | Playbook giả định `apt-get` nhưng host dùng hệ khác. | Phân nhóm inventory từ provisioning và dùng bootstrap riêng theo hệ điều hành; không chạy rộng khi chưa xác minh. |
-| SSH/sudo lỗi hàng loạt | Sai tài khoản, khóa, host key, quyền `become`. | Kiểm tra SSH và quyền trên canary, giới hạn `--limit`, xử lý chính sách cấp quyền trước. |
-| Role không tìm được | `roles_path` sai hoặc cấu trúc project không khớp. | Kiểm tra `ansible.cfg`, vị trí role và chạy `--syntax-check`. |
-| Baseline thay đổi package ngoài dự kiến | Dùng `state: latest` không kiểm soát hoặc inventory không đúng. | Tách baseline khỏi patch; chọn danh sách gói và inventory cụ thể. |
-| Patch không lấy danh sách từ inventory | Trùng tên biến trong `vars` của play ghi đè `group_vars`. | Bỏ biến mặc định ở play, dùng `default([])` chỉ trong phép kiểm tra khi cần. |
-| Host reboot nhưng ứng dụng chưa phục hồi | `reboot` xác nhận kết nối, không kiểm tra nghiệp vụ. | Thêm health check phù hợp, quan sát log/monitoring và có tiêu chí rollback. |
-| Chạy `--check` báo thành công nhưng chạy thật lỗi | Module hỗ trợ dry-run khác nhau; dependency chỉ xuất hiện khi thay đổi thật. | Thử ở staging, chạy canary, kiểm tra kết quả và lỗi thực tế. |
-| Nhóm mới không vận hành được dù user Unix đúng | Thiếu quyền repo/Vault, runbook hoặc trách nhiệm on-call. | Bàn giao cả access, metadata, lịch sử thay đổi, dashboard và người chịu trách nhiệm. |
-| Thông tin inventory cập nhật nhưng host vẫn drift | Playbook chưa chạy hoặc task bị skip/tag/limit. | Đối chiếu log lần chạy, scope host, kết quả `changed`/health check và trạng thái host. |
+| Bootstrap fails for missing Python before installing it | `gather_facts: true` or Python module runs before `raw` task. | Start with a `gather_facts: false` play, install Python with `raw`, then gather facts. |
+| `raw` runs on the wrong distro | Playbook assumes `apt-get` while host runs another OS. | Group inventories cleanly at provisioning and use OS-specific bootstrap; never run broadly unverified. |
+| Mass SSH/sudo failures | Wrong user, keys, host keys, or `become` rights. | Verify SSH and privileges on a canary with `--limit`, fix access policies first. |
+| Role not found | Incorrect `roles_path` or mismatched project structure. | Check `ansible.cfg`, role location, and run `--syntax-check`. |
+| Baseline updates packages unexpectedly | Uncontrolled `state: latest` or wrong inventory. | Separate baseline from patching; specify explicit package lists and inventories. |
+| Patch ignores list from inventory | Same variable name in play `vars` overrides `group_vars`. | Remove default variable from play; use `default([])` only in validation expressions if needed. |
+| Host reboots yet app does not recover | `reboot` checks connectivity, not business logic. | Add proper health checks, watch logs/monitoring, and define rollback criteria. |
+| `--check` succeeds yet live run fails | Modules vary in dry-run support; dependencies appear only during live changes. | Test in staging, run canaries, and inspect actual outcomes and errors. |
+| New team cannot operate despite right Unix user | Missing repo/Vault access, runbooks, or on-call assignment. | Hand over access, metadata, change history, dashboards, and named owners together. |
+| Inventory updated yet host still shows drift | Playbook hasn't run or task was skipped by tag/limit. | Cross-check run logs, host scope, `changed`/health check outputs, and host state. |
 
-## 14. Bài thực hành có thể làm theo
+## 14. Hands-On Practice Exercises
 
-### Bài A — Thiết kế inventory và bootstrap
+### Exercise A — Design Inventory and Bootstrap
 
-Tạo một máy Ubuntu VM thử nghiệm đã có tài khoản SSH/sudo được cấp hợp lệ. Xây dựng `inventory` chỉ gồm VM này, chạy `ansible-inventory --graph` và `00_bootstrap.yml`. Quan sát khác biệt giữa lần chạy đầu và lần chạy lại. Giải thích tại sao phải dùng `gather_facts: false` trước khi có Python và vì sao không nên bắt đầu bằng `--check` trên host chưa cài Python.
+Create a test Ubuntu VM with provisioned SSH/sudo access. Build an `inventory` containing only this VM, then run `ansible-inventory --graph` and `00_bootstrap.yml`. Observe the difference between the first run and a second run. Explain why `gather_facts: false` is required before Python exists and why you should not start with `--check` on a host lacking Python.
 
-### Bài B — Tạo baseline có thể chạy lại
+### Exercise B — Create a Repeatable Baseline
 
-Tạo role `os_baseline` theo phần 5. Chạy `10_baseline.yml` hai lần trên VM lab, ghi lại những task `changed` ở mỗi lần. Sửa `managed_app_dir` trong inventory thành một thư mục lab khác, chạy `--check --diff` rồi giải thích thay đổi dự kiến.
+Create the `os_baseline` role per Section 5. Run `10_baseline.yml` twice on the lab VM and record which tasks report `changed` each time. Change `managed_app_dir` in the inventory to another lab path, run `--check --diff`, and explain the predicted changes.
 
-### Bài C — Thử quy trình patch từng lô
+### Exercise C — Practice Batched Patching
 
-Chỉ chạy playbook `20_patch.yml` trên máy lab, lựa chọn package ít rủi ro trong `approved_patch_packages` của inventory và có thể kiểm tra phiên bản trước/sau. Thử `--syntax-check`, `--check --diff`, canary và kiểm chứng sau cập nhật. Mô tả việc gì phải xảy ra nếu health check thất bại. Không cần cố tạo lỗi thật trên máy production.
+Run `20_patch.yml` only on a lab host, choosing low-risk packages in `approved_patch_packages` in the inventory and checking versions before/after. Practice `--syntax-check`, `--check --diff`, canary execution, and post-update verification. Describe what should happen if the health check fails. Do not intentionally induce failures on production hosts.
 
-### Bài D — Đóng gói hồ sơ bàn giao
+### Exercise D — Assemble a Handover Package
 
-Chạy `30_handover_audit.yml` sau khi baseline hoàn tất. Viết một trang runbook minh họa gồm chủ sở hữu dịch vụ, inventory, nguồn role, lịch patch, health check, nơi lưu secrets (chỉ nêu tên hệ thống, không ghi giá trị) và phương án phục hồi. Đóng vai người nhận bàn giao: liệu bạn có thể tự xác định host cần kiểm tra và liên hệ khi lỗi mà không hỏi người viết role?
+Run `30_handover_audit.yml` after baseline completes. Write a sample one-page runbook covering service owner, inventory, role source, patch schedule, health checks, secret storage location (name the system only, never record values), and recovery plan. Step into the receiving team's shoes: can you identify which hosts to inspect and whom to contact on failure without asking the role author?
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Khi nào cần `raw` và vì sao không nên dùng `raw` cho mọi task quản lý cấu hình?
-2. Sự khác biệt giữa `state: present` trong baseline và `state: latest` trong đợt patch là gì?
-3. `serial: 1` và `any_errors_fatal: true` giải quyết những rủi ro nào, và chúng **không** thay thế điều gì?
-4. Vì sao `--syntax-check`, `--check --diff`, `ansible.builtin.ping` và health check ứng dụng là bốn phép kiểm tra khác nhau?
-5. Quyền sở hữu thư mục trong Unix có đồng nghĩa với ownership của một dịch vụ không? Cần thêm bằng chứng nào khi chuyển giao?
-6. Nếu một bí mật từng bị lộ cho nhóm cũ, tại sao xóa quyền truy cập Git chưa chắc đủ?
+1. When is `raw` needed, and why should `raw` not be used for all configuration management tasks?
+2. What is the difference between `state: present` in the baseline and `state: latest` in a patch cycle?
+3. Which risks do `serial: 1` and `any_errors_fatal: true` address, and what do they **not** replace?
+4. Why are `--syntax-check`, `--check --diff`, `ansible.builtin.ping`, and application health checks four distinct checks?
+5. Does Unix directory ownership equal ownership of a service? What additional evidence is needed during handover?
+6. If a secret was previously visible to an outgoing team, why is revoking Git access alone unlikely to be enough?
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Ansible — How to build your inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html): nhóm host, biến theo môi trường và phạm vi chạy.
-- [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html): cấu trúc role và tái sử dụng baseline.
-- [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html): đánh giá thay đổi trước khi thực thi.
-- [Ansible — `ansible.builtin.raw`](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/raw_module.html): thực thi lệnh trước khi host có Python.
-- [Ansible — `ansible.builtin.apt`](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/apt_module.html): cài và cập nhật package Debian/Ubuntu.
-- [Ansible — `ansible.builtin.reboot`](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/reboot_module.html): reboot có kiểm tra kết nối sau khởi động.
-- [Ansible — Managing Vault content](https://docs.ansible.com/ansible/latest/vault_guide/vault.html): bảo vệ dữ liệu bí mật trong cấu hình.
+- [Ansible — How to build your inventory](https://docs.ansible.com/ansible/latest/inventory_guide/intro_inventory.html): host groups, per-environment variables, and execution scope.
+- [Ansible — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html): role structure and baseline reuse.
+- [Ansible — Validating tasks: check mode and diff mode](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_checkmode.html): evaluating changes prior to execution.
+- [Ansible — `ansible.builtin.raw`](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/raw_module.html): running commands before a host has Python.
+- [Ansible — `ansible.builtin.apt`](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/apt_module.html): installing and updating Debian/Ubuntu packages.
+- [Ansible — `ansible.builtin.reboot`](https://docs.ansible.com/ansible/latest/collections/ansible/builtin/reboot_module.html): rebooting with post-boot connectivity checks.
+- [Ansible — Managing Vault content](https://docs.ansible.com/ansible/latest/vault_guide/vault.html): protecting secret data in configurations.
 
-**Ghi nhớ:** Một môi trường được quản lý tốt phải có điểm bắt đầu có thể tái lập, chu kỳ cập nhật có kiểm soát và nhóm chịu trách nhiệm rõ ràng. Ansible cung cấp công cụ để mô tả và áp dụng trạng thái mong muốn; việc phê duyệt thay đổi, đánh giá sức khỏe dịch vụ và bàn giao quyền vận hành cần được thiết kế thành quy trình có bằng chứng, không chỉ một lần chạy playbook thành công.
+**Key takeaway:** A well-managed environment needs a reproducible starting point, a controlled update cycle, and clear ownership. Ansible provides tools to describe and apply desired state; change approval, service health evaluation, and operational ownership handover must be designed as evidence-backed processes rather than a single successful playbook run.

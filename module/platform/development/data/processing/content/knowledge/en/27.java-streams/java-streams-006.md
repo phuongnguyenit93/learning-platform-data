@@ -1,35 +1,35 @@
-# Sắp xếp, loại trùng và giới hạn kết quả
+# Sorting, Deduplicating, and Limiting Results
 
-> **Chương:** Java Stream  
+> **Chapter:** Java Stream  
 > **Module:** DATA_PROCESSING  
-> **Ngôn ngữ:** Java 17  
-> **Trọng tâm:** Hiểu chính xác `sorted`, `distinct`, `limit` và `skip` trong Java Stream; xác định khi nào chúng bảo toàn kết quả nghiệp vụ, khi nào thứ tự làm thay đổi kết quả, cách xử lý bản ghi trùng theo khóa/version và cách kiểm chứng top-K, phân trang, giới hạn tài nguyên.
+> **Language:** Java 17  
+> **Focus:** Accurately understand `sorted`, `distinct`, `limit`, and `skip` in Java Streams; determine when they preserve business results, when ordering changes outcomes, how to handle key/version duplicates, and how to verify top-K, pagination, and resource limits.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau khi học, bạn có thể:
+After studying, you will be able to:
 
-1. Phân biệt **encounter order**, thứ tự do `Comparator` xác lập và thứ tự thực thi của worker trong sequential/parallel Stream.
-2. Sắp xếp với `sorted()` hoặc `sorted(comparator)`, dùng `Comparator.comparing`, `comparingLong`, `reversed`, `thenComparing` và tránh lỗi comparator do overflow.
-3. Hiểu `distinct()` dùng `equals` (và cơ chế hashing tương ứng), biết vì sao **hai delivery cùng sự kiện nghiệp vụ** không nhất thiết là hai object bằng nhau.
-4. Phân biệt **trùng y hệt**, **bản cập nhật version mới**, **bản version cũ bị thay thế**, **xung đột cùng ID/version** và đưa ra chính sách loại/gộp có thể kiểm chứng.
-5. Dùng `limit`, `skip`, `takeWhile`, `dropWhile` và `findFirst` với hiểu biết rõ về ordered/unordered Stream và khả năng short-circuit.
-6. So sánh **`sorted().limit(k)`**, **`limit(k).sorted()`**, **`distinct().limit(k)`** và **`limit(k).distinct()`** qua phản ví dụ cụ thể.
-7. Viết code **Java 17 + Collections/Stream API** để xử lý batch hai partition: validate, loại delivery trùng, chọn version mới nhất có kiểm tra conflict, xếp hạng xác định, lấy top-K/trang và đối soát tổng theo SKU.
-8. Phân tích độ phức tạp, giới hạn RAM, parallel ordered operations, bộ đệm `sorted`/`distinct`, và lựa chọn thuật toán top-K bằng heap khi dữ liệu lớn.
-9. Biết ranh giới giữa Stream API trong JVM và **batch, streaming liên tục, xử lý phân tán**, đặc biệt với dedup state, cửa sổ thời gian, backpressure, checkpoint và sink idempotency.
+1. Distinguish **encounter order**, order established by a `Comparator`, and worker execution order in sequential/parallel Streams.
+2. Sort using `sorted()` or `sorted(comparator)`, apply `Comparator.comparing`, `comparingLong`, `reversed`, and `thenComparing`, and avoid comparator overflow bugs.
+3. Understand that `distinct()` uses `equals` (and corresponding hashing), and why **two deliveries of the same business event** are not necessarily equal objects.
+4. Distinguish **exact duplicates**, **newer version updates**, **superseded older versions**, and **same-ID/version conflicts**, and formulate verifiable deduplication/merge policies.
+5. Use `limit`, `skip`, `takeWhile`, `dropWhile`, and `findFirst` with clear understanding of ordered/unordered Streams and short-circuiting.
+6. Compare **`sorted().limit(k)`**, **`limit(k).sorted()`**, **`distinct().limit(k)`**, and **`limit(k).distinct()`** via concrete counterexamples.
+7. Write **Java 17 + Collections/Stream API** code to process a two-partition batch: validate, drop duplicate deliveries, select latest versions with conflict checks, rank deterministically, extract top-K/pages, and reconcile totals per SKU.
+8. Analyze complexity, RAM limits, parallel ordered operations, `sorted`/`distinct` buffering, and choosing a heap-based top-K algorithm for large datasets.
+9. Recognize the boundary between in-JVM Stream API and **batch, continuous streaming, and distributed processing**, especially for dedup state, time windows, backpressure, checkpoints, and sink idempotency.
 
-## 1. Vì sao ba thao tác tưởng đơn giản lại dễ làm sai?
+## 1. Why are three seemingly simple operations so easy to get wrong?
 
-Giả sử ứng dụng nhận các sự kiện bán hàng từ hai partition và cần công bố **ba giao dịch có giá trị cao nhất**. Trong tập dữ liệu có:
+Suppose an application receives sales events from two partitions and must publish **the three highest-value transactions**. The dataset contains:
 
-- Hai bản giao giống nhau của một event nhưng nằm ở các vị trí log khác nhau.
-- Một order cũ có phiên bản mới sửa số tiền.
-- Hai bản cùng `orderId/version` nhưng **nội dung khác nhau**.
-- Một bản ghi không hợp lệ.
-- Hai order hợp lệ cùng số tiền, cần thứ tự ổn định.
+- Two identical deliveries of an event at different log positions.
+- An older order with a newer version updating the amount.
+- Two records with the same `orderId/version` yet **different contents**.
+- An invalid record.
+- Two valid orders with equal amounts, requiring deterministic ordering.
 
-Nếu viết:
+If you write:
 
 ~~~java
 List<Order> top3 = orders.stream()
@@ -39,29 +39,29 @@ List<Order> top3 = orders.stream()
     .toList();
 ~~~
 
-pipeline có thể sai cả **ba** yêu cầu:
+the pipeline can fail all **three** requirements:
 
-1. `distinct()` có thể chỉ loại object bằng nhau, không nhận ra hai delivery khác offset hoặc hai version của cùng order.
-2. `limit(3)` lấy **ba phần tử đầu theo encounter order** trước khi biết ba giao dịch lớn nhất.
-3. Comparator chỉ nhìn số tiền, nên các giao dịch bằng tiền chưa có quy tắc tie-breaker nghiệp vụ rõ ràng.
+1. `distinct()` may only drop equal objects, missing two deliveries at different offsets or two versions of the same order.
+2. `limit(3)` takes **the first three elements in encounter order** before finding the three largest transactions.
+3. The comparator looks only at amount, leaving tied amounts without an explicit business tie-breaker.
 
-Cách nghĩ đúng là **xác định đầu ra trước khi ghép toán tử**:
+The right mindset is **define the output before chaining operators**:
 
 ~~~text
-Source cố định và có manifest
-  → kiểm tra hợp lệ
-  → đối soát exact duplicates / version / conflict
-  → tạo tập canonical events
-  → sắp xếp theo amount giảm dần, ID tăng dần
-  → lấy top-K hoặc trang
-  → đối soát số bản ghi và kết quả trước khi publish
+Fixed source with manifest
+  → validate records
+  → reconcile exact duplicates / versions / conflicts
+  → build canonical event set
+  → sort by descending amount, ascending ID
+  → take top-K or page
+  → reconcile record counts and results before publishing
 ~~~
 
-Trong **DATA_PROCESSING**, các bước chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp phải có **thứ tự và định danh** rõ. Stream API cung cấp các toán tử mạnh, nhưng không tự biết đâu là bản ghi nghiệp vụ cần giữ khi có cập nhật hoặc xung đột.
+In **DATA_PROCESSING**, normalization, filtering, transformation, join, grouping, and aggregation steps must have **explicit order and identity**. The Stream API provides powerful operators, yet does not inherently know which business record to keep when updates or conflicts occur.
 
-## 2. Tổng quan ba phép toán trung gian
+## 2. Overview of the three intermediate operations
 
-`sorted`, `distinct` và `limit` là **intermediate operations**: chúng trả về Stream mới, chưa phải kết quả cuối.
+`sorted`, `distinct`, and `limit` are **intermediate operations**: they return a new Stream, not the final result yet.
 
 ~~~java
 List<Integer> input = List.of(5, 2, 5, 3, 1);
@@ -74,31 +74,31 @@ List<Integer> result = input.stream()
 // [1, 2, 3]
 ~~~
 
-| Bước | Kiểu | Dữ liệu trong ví dụ | Ý nghĩa |
+| Step | Type | Data in example | Meaning |
 | --- | --- | --- | --- |
-| `input.stream()` | Nguồn | `[5,2,5,3,1]` | Bắt đầu traversal có encounter order |
-| `.distinct()` | Trung gian stateful | `[5,2,3,1]` | Bỏ giá trị trùng theo equality |
-| `.sorted()` | Trung gian stateful | `[1,2,3,5]` | Sắp theo natural order |
-| `.limit(3)` | Trung gian short-circuit | `[1,2,3]` | Giữ nhiều nhất ba phần tử đầu |
-| `.toList()` | Kết thúc | Danh sách kết quả | Kích hoạt traversal, tạo list không sửa cấu trúc |
+| `input.stream()` | Source | `[5,2,5,3,1]` | Starts traversal with encounter order |
+| `.distinct()` | Stateful intermediate | `[5,2,3,1]` | Drops duplicate values by equality |
+| `.sorted()` | Stateful intermediate | `[1,2,3,5]` | Sorts by natural order |
+| `.limit(3)` | Short-circuiting intermediate | `[1,2,3]` | Keeps at most the first three elements |
+| `.toList()` | Terminal | Result list | Triggers traversal, produces unmodifiable list |
 
-Một pipeline có thể **không duyệt hoặc không gọi tất cả lambda** theo cách tưởng tượng vì lazy evaluation, tối ưu và short-circuit. `sorted` và `distinct` có thể cần giữ state của nhiều phần tử; `limit` có thể dừng sớm nhưng **không phải lúc nào cũng tránh được công việc của các bước phía trước**.
+A pipeline may **not traverse or invoke every lambda** the way you imagine due to lazy evaluation, optimizations, and short-circuiting. `sorted` and `distinct` may retain state for many elements; `limit` can stop early, yet **cannot always avoid work in preceding stages**.
 
-### 2.1. Sơ đồ quan hệ
+### 2.1. Relationship diagram
 
 ~~~mermaid
 flowchart LR
-    S["Nguồn có order"] --> V["Validate & chọn quần thể"]
-    V --> D["Dedup theo hợp đồng"]
-    D --> O["Sort theo comparator tổng"]
-    O --> K["Limit/Skip theo nhu cầu"]
+    S["Ordered source"] --> V["Validate & select population"]
+    V --> D["Dedup per contract"]
+    D --> O["Sort by total-order comparator"]
+    O --> K["Limit/Skip as needed"]
     K --> T["Terminal: toList/collect/count"]
-    T --> R["Đối soát & xuất kết quả"]
+    T --> R["Reconcile & emit results"]
 ~~~
 
-**Không có thứ tự cố định cho mọi pipeline.** Ví dụ `filter` trước `sorted` thường có ích vì giảm dữ liệu phải sắp, nhưng chỉ đúng khi phép lọc có thể thực hiện với cùng ngữ nghĩa trước sorting. `limit` trước `sorted` thay đổi top-K toàn tập thành top-K của một prefix.
+**There is no one fixed order for every pipeline.** For instance, placing `filter` before `sorted` is often beneficial by shrinking the dataset to sort, yet only valid when filtering preserves semantics before sorting. Placing `limit` before `sorted` changes whole-set top-K into top-K of a prefix.
 
-### 2.2. Stream không phải một List mới
+### 2.2. A Stream is not a new List
 
 ~~~java
 Stream<Integer> pipeline = input.stream()
@@ -106,44 +106,44 @@ Stream<Integer> pipeline = input.stream()
     .sorted()
     .limit(3);
 
-// Chưa có List kết quả.
+// No result List exists yet.
 List<Integer> values = pipeline.toList();
-// Stream trên đã bị tiêu thụ: không gọi terminal thứ hai.
+// The Stream above is now consumed: do not call a second terminal.
 ~~~
 
-Khi cần tính cả `count` và `top3`, hãy tạo hai Stream **mới từ nguồn có thể duyệt lại**, hoặc dùng collector tổng hợp thích hợp. Với nguồn I/O chỉ đọc một lần, cần chiến lược buffering/collector/chunking chứ không tự dùng lại Stream cũ.
+When both `count` and `top3` are needed, create two **fresh Streams from a re-traversable source**, or use a suitable composite collector. For single-read I/O sources, use explicit buffering, collectors, or chunking rather than reusing the old Stream.
 
-## 3. Encounter order: thứ tự nào thực sự được bảo đảm?
+## 3. Encounter order: what order is actually guaranteed?
 
-**Encounter order** là thứ tự phần tử của nguồn/pipeline nếu Stream được đánh dấu ordered. Nó khác với:
+**Encounter order** is the element order of a source/pipeline when marked ordered. It differs from:
 
-- Thứ tự **sort key** mà `Comparator` xác lập.
-- Thứ tự các lambda được gọi trên những thread khác nhau.
-- Thứ tự event-time hoặc commit-time của một nguồn phân tán.
+- **Sort key** order established by a `Comparator`.
+- Order in which lambdas are invoked across different threads.
+- Event-time or commit-time order in a distributed source.
 
-| Nguồn | Encounter order đáng tin cậy? | Ghi chú |
+| Source | Reliable encounter order? | Notes |
 | --- | --- | --- |
-| `List` / `ArrayList` | Có, theo vị trí | Nếu nguồn không bị mutate trong lúc duyệt |
-| `LinkedHashSet` | Có, theo thứ tự chèn theo contract | Không có nghĩa timestamp nghiệp vụ |
-| `TreeSet` | Có, theo thứ tự comparator của set | Các phần tử compare bằng 0 có thể bị coi trùng trong set |
-| `HashSet` | Không có order làm contract | Đừng dùng `limit` để lấy “3 đầu tiên” nghiệp vụ |
-| `IntStream.range(0,n)` | Có, theo chỉ số | Hữu ích tạo index rõ |
-| `Files.lines(...)` sequential | Có, theo trình tự dòng | Đóng stream bằng try-with-resources |
-| `Stream.generate(...)` | Không dùng làm thứ tự nghiệp vụ | Supplier có thể không hữu hạn |
+| `List` / `ArrayList` | Yes, positional | Provided source is not mutated during traversal |
+| `LinkedHashSet` | Yes, insertion order per contract | Does not imply business timestamps |
+| `TreeSet` | Yes, set comparator order | Elements comparing as 0 may be treated as duplicates by set |
+| `HashSet` | No order contract | Do not use `limit` to take "the first 3" for business |
+| `IntStream.range(0,n)` | Yes, indexed | Useful for explicit indexing |
+| Sequential `Files.lines(...)` | Yes, line sequence | Close stream via try-with-resources |
+| `Stream.generate(...)` | Not usable as business order | Supplier may be unbounded |
 
-### 3.1. Ordered không có nghĩa sorted
+### 3.1. Ordered does not mean sorted
 
 ~~~java
 List<Integer> input = List.of(9, 2, 7);
 List<Integer> order = input.stream().toList();
-// [9, 2, 7] — ordered, nhưng KHÔNG sorted.
+// [9, 2, 7] — ordered, yet NOT sorted.
 
 List<Integer> sorted = input.stream()
     .sorted().toList();
-// [2, 7, 9] — sorted theo natural order.
+// [2, 7, 9] — sorted by natural order.
 ~~~
 
-### 3.2. `unordered()` gỡ ràng buộc order, không tráo ngẫu nhiên
+### 3.2. `unordered()` removes ordering constraints, it does not shuffle randomly
 
 ~~~java
 Set<Integer> ids = Set.of(10, 20, 30, 40);
@@ -152,12 +152,12 @@ List<Integer> anyTwo = ids.stream()
     .unordered()
     .limit(2)
     .toList();
-// Không cam kết luôn cùng hai ID theo thứ tự cụ thể.
+// No guarantee of always picking the same two IDs in a specific order.
 ~~~
 
-`unordered()` không phải `shuffle()`. Nó cho phép các thao tác sau bớt bị ràng buộc encounter order. Chỉ dùng khi **bất kỳ n phần tử nào** đều hợp lệ theo hợp đồng.
+`unordered()` is not `shuffle()`. It allows downstream operations to relax encounter-order constraints. Use it only when **any n elements** are valid under the contract.
 
-### 3.3. Thứ tự theo event time khác thứ tự theo source offset
+### 3.3. Event-time order differs from source-offset order
 
 ~~~text
 P0 offset 10: eventTime=10:04
@@ -165,11 +165,11 @@ P0 offset 11: eventTime=10:01
 P1 offset  7: eventTime=10:03
 ~~~
 
-Một batch có thể `sorted` theo `eventTime` để làm báo cáo trình bày. Nhưng một keyed state machine phải áp dụng **entityVersion** theo hợp đồng; tự sort theo event time có thể làm đảo sequence nghiệp vụ. Offset P0 và P1 cũng **không so toàn cục** để suy ra sự kiện nào xảy ra trước.
+A batch may run `sorted` by `eventTime` for presentation reporting. Yet a keyed state machine must apply **entityVersion** per contract; blindly sorting by event time can scramble business sequences. Nor can P0 and P1 offsets be **compared globally** to infer which event happened first.
 
-**Chọn tiêu chí order từ business contract**, không chọn tùy tiện vì Stream hỗ trợ `.sorted()`.
+**Choose ordering criteria from the business contract**, not arbitrarily just because Stream offers `.sorted()`.
 
-## 4. `sorted()`: natural order và Comparator
+## 4. `sorted()`: natural order and Comparator
 
 ### 4.1. Natural order
 
@@ -185,11 +185,11 @@ List<String> codes = Stream.of("PEN", "BOOK", "ERASER")
 // [BOOK, ERASER, PEN]
 ~~~
 
-`sorted()` không có comparator dùng natural ordering. Nếu element **không triển khai `Comparable`**, pipeline có thể ném `ClassCastException` khi terminal cần so sánh.
+No-arg `sorted()` uses natural ordering. If elements **do not implement `Comparable`**, the pipeline can throw `ClassCastException` when the terminal performs comparisons.
 
-Không mặc định natural lexicographic ordering giải quyết đúng các nhu cầu như: `"version10"` vs `"version2"`, ngày viết dưới nhiều định dạng, chuỗi có dấu hoặc giá tiền dạng text. Hãy **parse/normalize sang kiểu đúng** và cung cấp comparator.
+Never assume natural lexicographic string ordering handles cases like `"version10"` vs `"version2"`, multi-format dates, accented strings, or formatted text amounts. **Parse/normalize to proper types** and supply an explicit comparator.
 
-### 4.2. Comparator theo thuộc tính
+### 4.2. Comparator by property
 
 ~~~java
 record Item(String id, long amountVnd) {}
@@ -212,9 +212,9 @@ List<String> rank = items.stream()
 // [C:200, A:120, B:120]
 ~~~
 
-**Tie-breaker** `thenComparing(Item::id)` giúp thứ tự xác định khi số tiền bằng nhau. Đặt `reversed()` **trước** `thenComparing` nếu muốn amount giảm dần nhưng ID tăng dần.
+The **tie-breaker** `thenComparing(Item::id)` ensures deterministic order when amounts tie. Place `reversed()` **before** `thenComparing` when amount should descend while ID ascends.
 
-### 4.3. Bẫy `reversed()` trên toàn comparator
+### 4.3. The trap of calling `reversed()` on the entire comparator
 
 ~~~java
 Comparator<Item> descendingBoth =
@@ -223,7 +223,7 @@ Comparator<Item> descendingBoth =
         .reversed();
 ~~~
 
-Comparator này đảo **cả amount và ID**; với hai phần tử cùng amount, ID lớn đứng trước. Nó **khác**:
+This comparator reverses **both amount and ID**; for two equal-amount items, the larger ID comes first. It **differs** from:
 
 ~~~java
 Comparator<Item> descendingAmountAscendingId =
@@ -232,17 +232,17 @@ Comparator<Item> descendingAmountAscendingId =
         .thenComparing(Item::id);
 ~~~
 
-Phải có test **hai phần tử cùng khóa chính**. Với một tập không có tie, lỗi comparator thường không bộc lộ.
+Always write a test with **two items sharing the primary key**. On datasets without ties, comparator bugs often stay hidden.
 
-### 4.4. Không lấy hiệu số làm comparator
+### 4.4. Never subtract numbers to build a comparator
 
-Sai:
+Wrong:
 
 ~~~java
 Comparator<Integer> unsafe = (a, b) -> a - b;
 ~~~
 
-Nếu `a=Integer.MIN_VALUE` và `b=1`, phép trừ có thể tràn `int`, phá quan hệ so sánh. Nên dùng:
+If `a=Integer.MIN_VALUE` and `b=1`, subtraction overflows `int`, breaking comparison ordering. Use instead:
 
 ~~~java
 Comparator<Integer> safe = Integer::compare;
@@ -251,27 +251,27 @@ Comparator<Item> byAmount =
     Comparator.comparingLong(Item::amountVnd);
 ~~~
 
-Với số thập phân/tiền tệ, hãy dùng kiểu số và comparator phù hợp (`BigDecimal::compareTo` khi hợp đồng cho phép), không cast `long` xuống `int` để sắp nhanh.
+For decimals/money, use matching numeric types and comparators (`BigDecimal::compareTo` where permitted by contract), never casting `long` down to `int` for quick sorting.
 
-### 4.5. Comparator phải có thứ tự nhất quán
+### 4.5. Comparators must define a consistent total order
 
-Một comparator đúng phải đáp ứng các quan hệ như:
+A valid comparator must satisfy properties such as:
 
-- **Phản đối xứng về dấu:** dấu `compare(a,b)` ngược dấu `compare(b,a)`.
-- **Bắc cầu:** nếu `a < b` và `b < c` thì `a < c`.
-- **Nhất quán trên dữ liệu cố định:** cùng cặp phần tử cho cùng kết quả trong một lượt sort.
+- **Antisymmetry of sign:** sign of `compare(a,b)` opposes sign of `compare(b,a)`.
+- **Transitivity:** if `a < b` and `b < c`, then `a < c`.
+- **Consistency over fixed data:** the same pair returns the same outcome throughout a sort pass.
 
-Comparator đọc một biến toàn cục đang thay đổi hoặc dùng `Random` để phá tie có thể cho kết quả bất định, thậm chí làm thuật toán sắp xếp thất bại.
+A comparator reading mutable global state or using `Random` to break ties can produce nondeterministic results or even cause sorting algorithms to fail.
 
-### 4.6. Stable sort không thay thế tie-breaker
+### 4.6. Stable sort does not replace a tie-breaker
 
-Với **ordered Stream**, `sorted()` được bảo đảm **ổn định**: hai phần tử mà comparator coi ngang nhau giữ thứ tự encounter ban đầu. Với **unordered Stream**, không có bảo đảm ổn định tương tự.
+On an **ordered Stream**, `sorted()` is guaranteed **stable**: elements considered equal by the comparator retain their original encounter order. On an **unordered Stream**, no such stability guarantee applies.
 
-Nếu encounter order từ một nguồn phân tán không ổn định, stable sort chỉ giữ **một thứ tự đầu vào vốn không được đảm bảo**. Muốn báo cáo top-K lặp lại được, hãy có tie-breaker đủ phân biệt các phần tử (ID/sequence theo hợp đồng).
+If encounter order from a distributed source is unstable, stable sorting merely preserves an **unguaranteed input order**. For reproducible top-K reports, include a tie-breaker that distinguishes elements (ID/sequence per contract).
 
-### 4.7. Null và comparator
+### 4.7. Nulls and comparators
 
-Nếu nguồn có phần tử null:
+If the source contains null elements:
 
 ~~~java
 List<String> words = new ArrayList<>(
@@ -284,25 +284,25 @@ List<String> ordered = words.stream()
 // [A, B, null]
 ~~~
 
-`List.of("A", null)` không hợp lệ; ở đây dùng `Arrays.asList` để chủ động tạo nguồn có null. Trên pipeline nghiệp vụ, cần quyết định **null là dữ liệu thiếu, invalid hay có thứ tự sắp**, thay vì luôn âm thầm cho null xuống cuối.
+`List.of("A", null)` is invalid; here `Arrays.asList` intentionally constructs a source with null. In business pipelines, decide whether **null means missing, invalid, or sortable**, rather than silently pushing nulls to the end.
 
-## 5. `distinct()`: loại trùng cái gì?
+## 5. `distinct()`: what does it deduplicate?
 
-Định nghĩa thực tế: `distinct()` trả về những phần tử **phân biệt theo `equals`**. Nó không biết `eventId`, `orderId`, `transactionId`, source offset hay chính sách giữ phiên bản mới nhất nếu các trường đó không được biểu diễn đúng trong giá trị phần tử.
+Practical definition: `distinct()` returns elements **distinct according to `equals`**. It knows nothing about `eventId`, `orderId`, `transactionId`, source offset, or latest-version retention policies unless those fields are represented appropriately in the element's value semantics.
 
-### 5.1. Với kiểu cơ bản
+### 5.1. With basic types
 
 ~~~java
 List<String> tags = Stream.of(
         "core", "mobile", "core", "retail", "mobile")
     .distinct()
     .toList();
-// [core, mobile, retail] vì nguồn là ordered.
+// [core, mobile, retail] because the source is ordered.
 ~~~
 
-Đầu vào là `String`; `String.equals` so sánh nội dung. `distinct` của ordered Stream giữ phần tử xuất hiện **đầu tiên** trong mỗi nhóm bằng nhau.
+The input is `String`; `String.equals` compares contents. On an ordered Stream, `distinct` retains the **first** occurrence in each equivalence class.
 
-### 5.2. Với `record`
+### 5.2. With `record`
 
 ~~~java
 record Event(String id, String sku, long amount, int version) {}
@@ -314,14 +314,14 @@ List<Event> events = Stream.of(
     .distinct()
     .toList();
 
-// Hai phần tử còn:
+// Remaining two elements:
 // Event(E-01,PEN,100,version1)
 // Event(E-01,PEN,120,version2)
 ~~~
 
-Hai `record Event` giống nhau cả bốn trường được coi bằng nhau. Nhưng version 2 khác version 1 nên vẫn tồn tại. Đó là **đúng theo Java equality** nhưng chưa phải chính sách “chỉ giữ bản cập nhật mới nhất”.
+Two `Event` records matching across all four fields are considered equal. However, version 2 differs from version 1 so both remain. That is **right per Java equality**, yet not a "keep only the latest update" policy.
 
-### 5.3. Cùng event, khác source position
+### 5.3. Same event, different source position
 
 ~~~java
 record Delivery(
@@ -344,11 +344,11 @@ long eventPayloadCount = Stream.of(first, replay)
     .count(); // 1
 ~~~
 
-`Delivery` khác nhau ở `partition/offset`, nên hai delivery vẫn phân biệt. Sau khi **map sang payload Event**, chúng mới bằng nhau.
+`Delivery` differs in `partition/offset`, so the two deliveries remain distinct. Only after **mapping to the Event payload** do they compare equal.
 
-Không nên sửa `Delivery.equals` để bỏ qua vị trí nguồn chỉ nhằm làm `.distinct()` trả một bản; source position vẫn cần phục vụ **coverage, replay, audit**. Thay đổi **cấp dữ liệu trước khi dedup** là cách rõ nghĩa hơn.
+Do not modify `Delivery.equals` to ignore source position just to make `.distinct()` return one item; source positions remain needed for **coverage, replay, and audit**. Changing the **data level before deduplicating** is far clearer.
 
-### 5.4. `distinct()` không phải dedup by key
+### 5.4. `distinct()` is not dedup by key
 
 ~~~java
 record Product(String sku, int version, long price) {}
@@ -359,9 +359,9 @@ List<Product> rows = List.of(
     new Product("BOOK", 1, 300L));
 ~~~
 
-`rows.stream().distinct()` trả **cả ba**, vì hai PEN có `version/price` khác nhau. Nếu nghiệp vụ yêu cầu **phiên bản cao nhất của từng SKU**, cần thêm logic **group + select max version + conflict validation**, không chỉ `distinct()`.
+`rows.stream().distinct()` returns **all three**, because the two PEN records differ in `version/price`. If business requires the **highest version of each SKU**, add **group + max-version selection + conflict validation** logic rather than relying solely on `distinct()`.
 
-### 5.5. Không dùng `TreeSet` với comparator thiếu tie-breaker để dedup
+### 5.5. Do not use `TreeSet` with a tie-less comparator for dedup
 
 ~~~java
 record Sale(String id, long amount) {}
@@ -374,13 +374,13 @@ Set<Sale> set = Stream.of(
     .collect(Collectors.toCollection(
         () -> new TreeSet<>(onlyAmount)));
 
-// Có thể chỉ còn một phần tử:
-// comparator coi A và B là cùng vị trí (compare==0).
+// Only one element may remain:
+// the comparator treats A and B as equal position (compare==0).
 ~~~
 
-`TreeSet` xác định tính khác nhau theo **comparator**, còn `Stream.distinct()` xác định theo **equals**. Khi comparator chỉ so amount, hai sale có ID khác nhau nhưng cùng amount có thể bị TreeSet gộp mất.
+`TreeSet` determines distinctness via its **comparator**, whereas `Stream.distinct()` uses **equals**. When a comparator checks only amount, two sales with different IDs yet equal amounts get collapsed by the `TreeSet`.
 
-Muốn giữ cả hai giao dịch:
+To retain both transactions:
 
 ~~~java
 Comparator<Sale> amountThenId =
@@ -388,22 +388,22 @@ Comparator<Sale> amountThenId =
         .thenComparing(Sale::id);
 ~~~
 
-Nhưng cũng **không tự lấy `TreeSet` làm kho dedup nghiệp vụ** khi có version/conflict chưa xử lý. Cần tách identity, comparison và chính sách cập nhật.
+Even then, **never use `TreeSet` alone as a business dedup store** when unresolved versions/conflicts exist. Keep identity, comparison, and update policies separate.
 
-### 5.6. Equality và hash phải ổn định
+### 5.6. Equality and hashes must be stable
 
-Với class mutable có `equals/hashCode` dựa trên những trường đang thay đổi, kết quả hashing/dedup có thể sai. `record` chứa `List` mutable cũng chỉ **shallow immutable**; người viết nên phòng vệ bằng `List.copyOf` hoặc kiểu immutable nếu phần tử cần nhất quán.
+For mutable classes whose `equals/hashCode` inspect mutable fields, hashing/dedup can break. A `record` holding a mutable `List` is only **shallowly immutable**; defend with `List.copyOf` or immutable types when consistency matters.
 
-Trong pipeline:
+Inside a pipeline:
 
-- Không mutate trường tham gia `equals/hashCode` trong lúc `distinct`.
-- Không mutate source collection trong lúc duyệt.
-- Không dùng biến đếm ngoài lambda để giả lập `distinctByKey`.
-- Không lấy `System.identityHashCode` làm business ID.
+- Never mutate fields used by `equals/hashCode` during `distinct`.
+- Never mutate the source collection during traversal.
+- Never use an external counter variable inside a lambda to simulate `distinctByKey`.
+- Never use `System.identityHashCode` as a business ID.
 
-### 5.7. Dedup với `Map`/collector và duplicate policy
+### 5.7. Dedup with `Map`/collector and duplicate policies
 
-Với dữ liệu chỉ có các event cùng ID và nội dung đúng y hệt, có thể:
+When data only has events sharing an ID with identical content:
 
 ~~~java
 Map<String, Event> byId = events.stream()
@@ -420,48 +420,48 @@ Map<String, Event> byId = events.stream()
         TreeMap::new));
 ~~~
 
-`events` ở đây có kiểu `List<Event>` của ví dụ trước. Nếu danh sách chứa **version 1 và version 2** cho cùng ID, collector trên sẽ **ném conflict**, do hợp đồng của nó yêu cầu mọi payload cùng ID hoàn toàn giống nhau.
+Here `events` has type `List<Event>` from the prior example. If the list contains **version 1 and version 2** for the same ID, this collector will **throw a conflict**, because its contract demands identical payloads per ID.
 
-Muốn chọn version mới nhất, phải dùng **một merge policy khác**, kiểm tra **cùng version khác payload** và xác định cách xử lý stale versions. Đừng thay merge function bằng `(oldValue,newValue)->newValue` nếu thứ tự đến không phải thứ tự version.
+To pick the latest version, use a **different merge policy**, check **same-version differing payloads**, and define stale-version handling. Never write `(oldValue,newValue)->newValue` unless arrival order equals version order.
 
-## 6. Trùng y hệt, phiên bản mới và xung đột khác nhau thế nào?
+## 6. How do exact duplicates, new versions, and conflicts differ?
 
-Một hệ DATA_PROCESSING thường có nhiều cấp định danh:
+A DATA_PROCESSING system often has multiple identity levels:
 
-| Trường | Phạm vi và vai trò | Ví dụ |
+| Field | Scope and role | Example |
 | --- | --- | --- |
-| `sourcePartition+offset` | Vị trí **delivery** trong log để replay/checkpoint | P0/12 |
-| `eventId` | Định danh sự kiện logic ở namespace nguồn | O-03 |
-| `entityVersion` | Lần cập nhật của một entity | O-03/v2 |
-| `payload`/`digest` | Nội dung của bản cập nhật | SKU=BOOK, amount=160 |
-| `businessKey` | Khóa gom/truy vấn của nghiệp vụ | BOOK |
-| `reportVersion` | Phiên bản công bố cuối | sales-run/v4 |
+| `sourcePartition+offset` | Log **delivery** position for replay/checkpoint | P0/12 |
+| `eventId` | Logical event identifier in source namespace | O-03 |
+| `entityVersion` | Update revision of an entity | O-03/v2 |
+| `payload`/`digest` | Update content | SKU=BOOK, amount=160 |
+| `businessKey` | Business grouping/query key | BOOK |
+| `reportVersion` | Final published version | sales-run/v4 |
 
-**Không dùng offset để kết luận hai event logic khác nhau**: cùng một event có thể được giao ở hai partition. Ngược lại, **không dùng mỗi event ID để xóa mọi version** nếu nguồn phát các cập nhật hợp lệ.
+**Do not use offsets to conclude two logical events differ**: the same event can be delivered across two partitions. Conversely, **do not use event ID alone to wipe out versions** when the source emits legitimate updates.
 
-### 6.1. Bốn trường hợp cần phân biệt
+### 6.1. Four cases to distinguish
 
 ~~~text
 O-03 / v1 / BOOK / 150
 O-03 / v1 / BOOK / 150  → exact duplicate
-O-03 / v2 / BOOK / 160  → hợp lệ nếu version tăng
-O-03 / v2 / BOOK / 170  → CONFLICT với v2=160
+O-03 / v2 / BOOK / 160  → valid if version increases
+O-03 / v2 / BOOK / 170  → CONFLICT with v2=160
 ~~~
 
-Một hợp đồng batch có thể chọn:
+A batch contract might choose:
 
-1. Normalize/validate payload và version.
-2. Nhóm theo `eventId`.
-3. Loại exact duplicate trong mỗi nhóm **theo toàn payload có version**.
-4. Nếu cùng ID/version có hai payload khác nhau, **quarantine hoặc fail** toàn ID.
-5. Nếu không conflict, chọn version cao nhất làm **canonical**.
-6. Coi các version cũ hơn là **superseded**, không cộng chúng đồng thời với phiên bản mới.
+1. Normalize/validate payload and version.
+2. Group by `eventId`.
+3. Drop exact duplicates in each group **by full versioned payload**.
+4. If the same ID/version has two different payloads, **quarantine or fail** the entire ID.
+5. Without conflict, pick the highest version as **canonical**.
+6. Treat older versions as **superseded**, never summing them alongside the newer version.
 
-Đây là chính sách **snapshot kết quả mới nhất theo entity**, không phải quy tắc mặc định của mọi log. Nếu các event là **giao dịch cộng dồn độc lập** chứ không phải updates, phải giữ tất cả event ID duy nhất và không thay chúng bằng “version cao nhất”.
+This is a **latest-state snapshot per entity** policy, not the default rule for every log. If events are **independent additive transactions** rather than updates, retain every unique event ID rather than replacing them with "highest version."
 
-### 6.2. Vì sao `sorted(version).distinct()` không đủ?
+### 6.2. Why isn't `sorted(version).distinct()` enough?
 
-`distinct()` vẫn so theo equality của object. Ngay cả khi:
+`distinct()` still checks object equality. Even with:
 
 ~~~java
 events.stream()
@@ -470,11 +470,11 @@ events.stream()
     .toList();
 ~~~
 
-vẫn còn cả v1 và v2 vì khác nhau về trường `version`. **Sorting không thay đổi nghĩa của equality**.
+both v1 and v2 remain because their `version` fields differ. **Sorting does not change the definition of equality.**
 
-### 6.3. Vì sao `firstWins` bằng mutable Set trong `filter` rủi ro?
+### 6.3. Why is `firstWins` via a mutable Set inside `filter` risky?
 
-Cách thường thấy:
+Common pattern:
 
 ~~~java
 Set<String> seen = new HashSet<>();
@@ -483,40 +483,40 @@ List<Event> onePerId = events.stream()
     .toList();
 ~~~
 
-Đây là predicate **có trạng thái ngoài Stream**. Với sequential Stream trong một batch đơn giản, nó có thể cho kết quả trông hợp lý, nhưng:
+This is a predicate **with external mutable state**. On a sequential Stream in a simple batch it may look fine, yet:
 
-- **Phụ thuộc encounter order**: bản v1 đến trước có thể chặn v2.
-- Không an toàn nếu `HashSet` bị truy cập cùng lúc bởi parallel stream.
-- Khi chuyển sang `.parallel()`, thứ tự chọn không được bảo đảm, ngay cả khi dùng một concurrent set.
-- Không phân biệt exact duplicate với conflict.
-- Không có đường checkpoint/replay cho dedup state nếu nguồn stream bị lỗi giữa chừng.
+- **Depends on encounter order:** an earlier-arriving v1 can block v2.
+- Unsafe if `HashSet` is accessed concurrently by a parallel stream.
+- Switching to `.parallel()` makes selection nondeterministic even with a concurrent set.
+- Fails to distinguish exact duplicates from conflicts.
+- Has no checkpoint/replay durability if `seen` only lives in RAM.
 
-Nếu cần first-wins theo nghiệp vụ, hãy **định nghĩa sort key và stable tie-breaker** trước, rồi dùng keyed state/collector với luật rõ ràng; đừng dựa vào side effect tình cờ của `filter`.
+If business requires first-wins, **define a sort key and stable tie-breaker** first, then use keyed state/collectors with explicit rules; never rely on accidental side effects inside `filter`.
 
-### 6.4. Xử lý same-version conflict
+### 6.4. Handling same-version conflicts
 
 ~~~text
 O-06/v1/PEN/200
 O-06/v1/PEN/210
 ~~~
 
-Không có đủ căn cứ chọn bản nào đúng. Một chính sách fail-closed có thể **cách ly cả nhóm O-06**, ghi conflict vào audit và không đưa **200 hoặc 210** vào tổng kết quả.
+There is insufficient evidence to pick which is right. A fail-closed policy can **quarantine the entire O-06 group**, record the conflict in audit, and exclude **both 200 and 210** from report totals.
 
-Chính sách khác có thể dùng source priority, signed version, transaction commit position hoặc authoritative store để phân giải, nhưng phải được **quy định trước**. Không chọn bản đến muộn, bản có amount cao hơn hoặc bản có offset lớn hơn vì tiện cho code.
+Other policies might use source priority, signed versions, transaction commit positions, or an authoritative store to resolve, yet must be **specified upfront**. Never pick the later arrival, higher amount, or larger offset just for coding convenience.
 
-### 6.5. Snapshot và cập nhật tăng dần
+### 6.5. Snapshots vs incremental updates
 
-Trong **batch**, có thể tập hợp các version và chọn snapshot cuối. Trong **streaming stateful**, khi O-03 đổi từ 150 lên 160:
+In **batch**, versions can be collected and the latest snapshot chosen. In **stateful streaming**, when O-03 updates from 150 to 160:
 
 \[
 AggregateNew=AggregateOld-150+160
 \]
 
-nếu phép tổng đã bao gồm bản cũ. Chỉ `.distinct()` hoặc `.sorted()` một chunk mới không thực hiện **retraction/update state** trước đó. Streaming cần lưu keyed state và idempotency/ordering theo version; checkpoint phải đi cùng source progress và state.
+if the old record was already summed. Running `.distinct()` or `.sorted()` over a new chunk alone does not perform **retraction/state update** for prior chunks. Streaming requires keyed state and version-aware idempotency/ordering; checkpoints must align with source progress and state.
 
-## 7. `limit(n)`: giới hạn số phần tử sau các bước phía trước
+## 7. `limit(n)`: limiting elements after preceding steps
 
-`limit(n)` là intermediate **short-circuiting stateful operation**: kết quả chứa **không quá n phần tử** đầu tiên của phần Stream trước nó (trong trường hợp có encounter order). `n` phải **không âm**.
+`limit(n)` is a **short-circuiting stateful intermediate operation**: output contains **at most the first n elements** of the upstream Stream (when encounter order exists). `n` must be **non-negative**.
 
 ~~~java
 List<Integer> firstTwo = Stream.of(7, 3, 9, 1)
@@ -530,9 +530,9 @@ List<Integer> none = Stream.of(7, 3, 9)
 // []
 ~~~
 
-`limit(-1)` ném `IllegalArgumentException`.
+`limit(-1)` throws `IllegalArgumentException`.
 
-### 7.1. `limit` sau `filter`
+### 7.1. `limit` after `filter`
 
 ~~~java
 List<Integer> evens = Stream.of(1, 2, 3, 4, 5, 6)
@@ -542,7 +542,7 @@ List<Integer> evens = Stream.of(1, 2, 3, 4, 5, 6)
 // [2, 4]
 ~~~
 
-Nghĩa là **hai phần tử hợp lệ đầu tiên**, không phải “duyệt hai phần tử đầu rồi giữ phần chẵn”. Đổi thứ tự:
+This means **the first two matching elements**, not "check the first two elements and keep evens." Swapping them:
 
 ~~~java
 List<Integer> early = Stream.of(1, 2, 3, 4, 5, 6)
@@ -552,7 +552,7 @@ List<Integer> early = Stream.of(1, 2, 3, 4, 5, 6)
 // [2]
 ~~~
 
-### 7.2. `limit` sau `sorted`
+### 7.2. `limit` after `sorted`
 
 ~~~java
 List<Integer> top3 = Stream.of(10, 50, 20, 40, 30)
@@ -562,9 +562,9 @@ List<Integer> top3 = Stream.of(10, 50, 20, 40, 30)
 // [50, 40, 30]
 ~~~
 
-Đây là **top 3 toàn tập** theo comparator. Để xác định ba giá trị lớn nhất, thao tác `sorted` thường vẫn phải biết các phần tử khác của tập dữ liệu hữu hạn; `limit` sau sort **không bảo đảm** thuật toán chỉ giữ ba phần tử trong RAM.
+This is **whole-set top 3** by comparator. To determine the three largest values, `sorted` normally still has to inspect the rest of the finite dataset; putting `limit` after sort **does not guarantee** the algorithm holds only three items in RAM.
 
-### 7.3. `limit` trước `sorted` không phải global top-K
+### 7.3. `limit` before `sorted` is not global top-K
 
 ~~~java
 List<Integer> first3Sorted = Stream.of(
@@ -572,14 +572,14 @@ List<Integer> first3Sorted = Stream.of(
     .limit(3)
     .sorted(Comparator.reverseOrder())
     .toList();
-// [50, 20, 10], thiếu 40 và 30.
+// [50, 20, 10], missing 40 and 30.
 ~~~
 
-Đổi thứ tự toán tử làm đổi **quần thể được xếp hạng**, không phải chỉ là tối ưu hiệu năng.
+Reordering operators changes the **population being ranked**, not merely performance.
 
-### 7.4. Giới hạn đầu ra khác giới hạn đọc nguồn
+### 7.4. Limiting output differs from limiting source reads
 
-Một pipeline:
+A pipeline:
 
 ~~~java
 input.stream()
@@ -588,13 +588,13 @@ input.stream()
     .toList();
 ~~~
 
-trả tối đa 10 phần tử, nhưng có thể phải **đọc rất nhiều bản ghi nguồn** mới tìm đủ 10 bản ghi phù hợp. Nếu nguồn là file/DB/network, chi phí I/O không bằng số phần tử đầu ra.
+returns at most 10 elements, yet may have to **read very many source records** to find 10 matching ones. When the source is file/DB/network, I/O cost does not equal output element count.
 
-Nếu nguồn **không có bản ghi hợp lệ**, terminal có thể duyệt tới cuối để trả list rỗng.
+If the source has **no matching records**, the terminal may traverse to the very end to return an empty list.
 
-### 7.5. Limit không phải policy xử lý lỗi
+### 7.5. Limit is not an error-handling policy
 
-Một lỗi thiết kế:
+A design flaw:
 
 ~~~java
 input.stream()
@@ -603,13 +603,13 @@ input.stream()
     .toList();
 ~~~
 
-và gắn trạng thái “đã xử lý batch hoàn tất”. Pipeline chỉ tạo 100 bản ghi được chọn; **các phần tử còn lại có thể chưa được duyệt hoặc phân loại**. Nếu một batch có nghĩa vụ đối soát tất cả input, phải giữ tiến độ/manifest và phân loại toàn bộ nguồn **độc lập với giới hạn hiển thị**.
+and marking the job "batch fully processed." The pipeline only produced 100 selected records; **remaining elements may never have been inspected or classified**. If a batch is obligated to reconcile all inputs, track progress/manifests and classify the entire source **independently of display limits**.
 
-Trong DATA_PROCESSING, **top-K/report limit không phải source progress/checkpoint boundary**.
+In DATA_PROCESSING, **top-K/report limit is not a source progress/checkpoint boundary**.
 
-## 8. `skip(n)` và phân trang ổn định
+## 8. `skip(n)` and stable pagination
 
-`skip(n)` bỏ **n phần tử đầu tiên** của Stream trước nó; với ordered stream, đó là prefix. `n` phải không âm.
+`skip(n)` discards **the first n elements** of the upstream Stream; on an ordered stream, that is the prefix. `n` must be non-negative.
 
 ~~~java
 List<Integer> page = IntStream.rangeClosed(1, 10)
@@ -620,9 +620,9 @@ List<Integer> page = IntStream.rangeClosed(1, 10)
 // [4, 5, 6, 7]
 ~~~
 
-### 8.1. Pagination phải có sort key xác định
+### 8.1. Pagination requires a deterministic sort key
 
-Đối với trang 2, kích thước 3:
+For page 2 of size 3:
 
 ~~~java
 List<Order> page2 = orders.stream()
@@ -632,28 +632,28 @@ List<Order> page2 = orders.stream()
     .toList();
 ~~~
 
-Trong đó `orders` là tập đã validate/dedup/canonical, còn `byAmountDescThenId` có tie-breaker đủ rõ. Nếu `orders` là một `HashSet` và comparator không giải quyết tie, các trang có thể **đổi phần tử giữa những lần gọi**.
+Here `orders` is the validated/deduped/canonical set, and `byAmountDescThenId` has an explicit tie-breaker. If `orders` is a `HashSet` and the comparator leaves ties unresolved, pages can **shift elements across calls**.
 
-### 8.2. Sắp xếp, lấy trang và thay đổi nguồn
+### 8.2. Sorting, paging, and source mutation
 
-Ngay cả comparator tốt, offset pagination vẫn không ổn định nếu nguồn thay đổi giữa các lần đọc:
+Even with a good comparator, offset pagination becomes unstable if the source mutates between reads:
 
 ~~~text
-Lần đọc trang 1: [A(100), B(90), C(80)]
-Sau đó có X(110) được thêm vào.
-Lần đọc trang 2 dùng skip(3) trên nguồn mới:
+Page 1 read: [A(100), B(90), C(80)]
+Then X(110) is inserted.
+Page 2 read via skip(3) on new source:
                 [C(80), D(70), E(60)]
 ~~~
 
-Trang 2 chứa lại C đã thấy ở trang 1. Muốn phân trang ổn định trên dữ liệu thay đổi, cân nhắc:
+Page 2 repeats C from Page 1. For stable pagination over changing data, consider:
 
-- **Snapshot/version** cố định cho tất cả các trang.
-- Cursor/keyset pagination theo **sort key đầy đủ và ID**.
-- Hợp đồng cập nhật/backfill cho dữ liệu mới.
+- A fixed **snapshot/version** across all pages.
+- Cursor/keyset pagination using the **full sort key and ID**.
+- Update/backfill contracts for newly arriving data.
 
-`skip` trên Stream trong JVM không thay thế một giao thức pagination bền vững ở DB/broker.
+`skip` on an in-JVM Stream does not replace durable pagination protocols at the DB/broker layer.
 
-### 8.3. Offset lớn gây chi phí
+### 8.3. Large offsets incur cost
 
 ~~~java
 List<Order> farPage = orders.stream()
@@ -663,15 +663,15 @@ List<Order> farPage = orders.stream()
     .toList();
 ~~~
 
-Không nên suy pipeline chỉ xử lý 50 bản ghi. Nó có thể phải **sort** tập lớn và bỏ qua một triệu bản ghi. Với dữ liệu nhiều triệu dòng, có thể cần index/keyset pagination hoặc nguồn đã có thứ tự ở database.
+Do not assume the pipeline processes only 50 records. It may have to **sort** a huge dataset and discard one million items. For multi-million-row datasets, use indexes/keyset pagination or a pre-ordered database source.
 
-### 8.4. `skip` không làm biến mất nhiệm vụ phân loại source
+### 8.4. `skip` does not eliminate the duty to classify the source
 
-Nếu phải kiểm toán 10.000 sự kiện, việc `.skip(100).limit(100)` để hiển thị trang thứ hai không chứng minh 9.800 sự kiện còn lại đã validate, dedup hoặc ghi side output. **Phân trang kết quả** và **xử lý đầy đủ dữ liệu đầu vào** là hai luồng trách nhiệm khác nhau.
+If 10,000 events must be audited, calling `.skip(100).limit(100)` to display page 2 does not prove the remaining 9,800 events were validated, deduplicated, or routed to side outputs. **Result pagination** and **complete input processing** are separate responsibilities.
 
-## 9. Đổi thứ tự toán tử: cùng tên nhưng không cùng kết quả
+## 9. Reordering operators: same names, different results
 
-### 9.1. `distinct → limit` so với `limit → distinct`
+### 9.1. `distinct → limit` vs `limit → distinct`
 
 ~~~java
 List<String> input = List.of("A", "A", "B", "C", "D");
@@ -689,13 +689,13 @@ List<String> different = input.stream()
 // [A, B]
 ~~~
 
-Muốn **ba giá trị duy nhất đầu tiên**, phải loại duplicate **trước** khi áp limit. Nếu limit trước, ba delivery đầu chỉ chứa hai giá trị distinct.
+To get **the first three distinct values**, deduplicate **before** applying `limit`. Limiting first inspects three deliveries that contain only two distinct values.
 
-### 9.2. `sorted → distinct` so với `distinct → sorted`
+### 9.2. `sorted → distinct` vs `distinct → sorted`
 
-Với pure operations, equality ổn định và comparator hợp lệ, việc sort và distinct thường đưa tới **cùng tập giá trị bằng nhau**; nhưng thứ tự đại diện giữ lại có thể phụ thuộc encounter order và comparator khi các object `equals` như nhau.
+With pure operations, stable equality, and a valid comparator, sorting and deduplicating generally yield **the same set of distinct equivalence classes**; however, which representative is kept can depend on encounter order and comparator when objects compare `equals`.
 
-Về tài nguyên, nếu có rất nhiều exact duplicate, `distinct → sorted` có thể giảm số phần tử cần sort. Nhưng nó phải giữ một tập các giá trị đã thấy; không được đổi thứ tự một cách máy móc khi các phép trước/sau có side effects hoặc gặp conflict business identity.
+In terms of resources, when many exact duplicates exist, `distinct → sorted` can shrink the set to sort. Yet it must keep a set of seen values; never reorder mechanically when adjacent operations have side effects or business-identity conflicts exist.
 
 ~~~java
 List<Integer> values = List.of(9, 3, 9, 1, 3);
@@ -707,9 +707,9 @@ List<Integer> b = values.stream()
     .sorted().distinct().toList(); // [1,3,9]
 ~~~
 
-Kết quả mẫu giống nhau vì các phần tử là Integer, comparator tương thích equality và không có business state phức tạp. Đừng suy mọi tổ hợp đổi thứ tự luôn tương đương.
+The sample outputs match because elements are Integers, the comparator aligns with equality, and there is no complex business state. Never assume every operator permutation is equivalent.
 
-### 9.3. `filter → limit` và `limit → filter`
+### 9.3. `filter → limit` vs `limit → filter`
 
 ~~~java
 List<Integer> input = List.of(1, 2, 3, 4, 5, 6);
@@ -725,9 +725,9 @@ List<Integer> evenOfFirstTwo = input.stream()
     .toList(); // [2]
 ~~~
 
-Một bên hỏi “hai record hợp lệ đầu tiên”; bên kia hỏi “trong hai record đầu, có bao nhiêu record hợp lệ?”. **Không phải tối ưu tương đương**.
+One asks "first two valid records"; the other asks "among the first two records, how many are valid?" **Not an equivalent optimization.**
 
-### 9.4. `sorted → limit` và `limit → sorted`
+### 9.4. `sorted → limit` vs `limit → sorted`
 
 ~~~java
 List<Integer> input = List.of(10, 80, 20, 90, 30);
@@ -743,9 +743,9 @@ List<Integer> prefixTop2 = input.stream()
     .toList(); // [80,10]
 ~~~
 
-Đây là phản ví dụ đủ để thấy **global top-K** và **top-K của prefix** khác nhau. Muốn top-K chuẩn trên một batch, đầu tiên phải xác định **tập canonical và sort key**, rồi mới limit.
+This counterexample suffices to show **global top-K** and **prefix top-K** differ. For genuine batch top-K, first establish **canonical set and sort key**, then limit.
 
-### 9.5. `takeWhile` và `dropWhile` không thay `filter`/`skip`
+### 9.5. `takeWhile` and `dropWhile` do not replace `filter`/`skip`
 
 ~~~java
 List<Integer> input = List.of(2, 4, 7, 6, 8);
@@ -763,25 +763,25 @@ List<Integer> afterPrefix = input.stream()
     .toList(); // [7,6,8]
 ~~~
 
-`takeWhile`/`dropWhile` trên ordered Stream làm việc với **prefix liên tiếp**. Chúng không thay cho `filter` bỏ mọi phần tử thỏa predicate. Trên unordered Stream, không được suy ý nghĩa prefix theo một order mà nguồn không cam kết.
+On ordered Streams, `takeWhile`/`dropWhile` act on a **contiguous prefix**. They do not replace `filter` for dropping all matching elements across the whole stream. On unordered Streams, never interpret prefix semantics using an order the source does not guarantee.
 
-### 9.6. Bảng quyết định nhanh
+### 9.6. Quick decision table
 
-| Mục tiêu | Pipeline đúng về ý nghĩa |
+| Goal | Semantically right pipeline |
 | --- | --- |
-| Ba số lớn nhất của cả batch | `sorted(desc).limit(3)` |
-| Ba phần tử đầu rồi hiển thị giảm dần | `limit(3).sorted(desc)` |
-| Ba giá trị **duy nhất** đầu theo encounter order | `distinct().limit(3)` |
-| Giá trị duy nhất trong ba phần tử đầu | `limit(3).distinct()` |
-| Hai event ACCEPT đầu | `filter(ACCEPT).limit(2)` |
-| ACCEPT trong hai event đầu | `limit(2).filter(ACCEPT)` |
-| Phân trang xếp hạng ổn định | `sorted(totalOrder).skip(n).limit(pageSize)` trên snapshot chốt |
-| Chọn version mới nhất của ID | Group/validate theo ID+version rồi `max(version)`; **không chỉ `distinct()`** |
-| Top 2 **mỗi SKU** | Group theo SKU, rồi sort+limit trong **từng nhóm** |
+| Three largest numbers in entire batch | `sorted(desc).limit(3)` |
+| First three elements sorted descending | `limit(3).sorted(desc)` |
+| First three **distinct** values by encounter order | `distinct().limit(3)` |
+| Distinct values within first three elements | `limit(3).distinct()` |
+| First two ACCEPT events | `filter(ACCEPT).limit(2)` |
+| ACCEPT events within first two events | `limit(2).filter(ACCEPT)` |
+| Stable ranked pagination | `sorted(totalOrder).skip(n).limit(pageSize)` on frozen snapshot |
+| Latest version per ID | Group/validate by ID+version then `max(version)`; **never just `distinct()`** |
+| Top 2 **per SKU** | Group by SKU, then sort+limit inside **each group** |
 
-## 10. Bộ dữ liệu thực hành: 15 deliveries, nhiều tình huống
+## 10. Practice Dataset: 15 deliveries, multiple scenarios
 
-Ta xây một batch hữu hạn có **hai partition** và một mô hình cập nhật theo version:
+We construct a finite batch with **two partitions** and a versioned update model:
 
 ~~~text
 Delivery(
@@ -790,65 +790,65 @@ Delivery(
 )
 ~~~
 
-`Event` được coi là **ảnh chụp trạng thái của một order ở một version**, không phải một lệnh `ADD amount` độc lập. Với cùng order ID, bản version cao hơn **thay thế** bản cũ.
+`Event` represents **a state snapshot of an order at a version**, not an independent `ADD amount` command. For the same order ID, a higher-version record **replaces** the older one.
 
-### 10.1. Hợp đồng xử lý
+### 10.1. Processing contract
 
-1. Mỗi partition có offset **0..N-1 liên tiếp** trong dataset demo; cursor là `nextOffset` theo từng partition. Broker có log compaction/gaps cần connector contract khác.
-2. `orderId` không rỗng; `sku` chỉ thuộc `{BOOK,PEN}`; `amountVnd > 0`; `version >= 1`.
-3. **Exact duplicate:** cùng `Event` cả bốn trường, kể cả version, dù khác source position → chỉ tính một unique payload.
-4. **Superseded:** cùng `orderId` nhưng version thấp hơn bản mới nhất, và không có conflict → không đưa cả bản cũ vào snapshot cuối.
-5. **Conflict:** cùng `orderId` và **cùng version**, nhưng payload khác → **cách ly toàn bộ order ID**, không chọn một bản tùy tiện.
-6. **Invalid:** bản ghi không hợp lệ được đếm và cách ly trong batch, không đưa vào snapshot.
-7. Sau khi canonical hóa: xếp theo `amountVnd DESC`, tie-breaker `orderId ASC`.
-8. `top3` chọn ba order đầu của toàn bộ tập canonical. Trang minh họa `skip(2).limit(3)` lấy **ba order bắt đầu từ chỉ số 2** của bảng xếp hạng.
-9. Đối soát cả **15 lần nhận**, các nhánh phân loại, số canonical orders, tổng theo SKU và danh sách top.
-10. Bài chỉ minh họa batch snapshot in-memory. **Không ACK broker hoặc công bố sink thật** khi chưa có checkpoint/idempotency/quality contract.
+1. Each partition has contiguous offsets **0..N-1** in the demo dataset; cursor is `nextOffset` per partition. Brokers with log compaction or gaps need a different connector contract.
+2. `orderId` non-blank; `sku` in `{BOOK,PEN}`; `amountVnd > 0`; `version >= 1`.
+3. **Exact duplicate:** identical `Event` across all four fields including version, even at different source positions → count only one unique payload.
+4. **Superseded:** same `orderId` with lower version than newest, without conflict → exclude old versions from final snapshot.
+5. **Conflict:** same `orderId` and **same version** with differing payload → **quarantine the entire order ID**, never pick one arbitrarily.
+6. **Invalid:** invalid records are counted and quarantined in the batch, excluded from snapshot.
+7. After canonicalization: sort by `amountVnd DESC`, tie-breaker `orderId ASC`.
+8. `top3` selects the first three orders of the full canonical set. Sample page `skip(2).limit(3)` takes **three orders starting at index 2** of the ranking.
+9. Reconcile all **15 deliveries**, classification branches, canonical order count, per-SKU totals, and top lists.
+10. This lesson only demonstrates an in-memory batch snapshot. **Never ACK brokers or publish to real sinks** without checkpoints/idempotency/quality contracts.
 
-### 10.2. Nguồn theo từng partition
+### 10.2. Source by partition
 
-| Partition | Offset | Order ID | SKU | Amount VND | Version | Diễn giải |
+| Partition | Offset | Order ID | SKU | Amount VND | Version | Interpretation |
 | --- | ---: | --- | --- | ---: | ---: | --- |
 | P0 | 0 | O-01 | BOOK | 100 | 1 | Unique |
-| P0 | 1 | O-03 | BOOK | 150 | 1 | Sẽ bị thay bởi v2 |
+| P0 | 1 | O-03 | BOOK | 150 | 1 | Will be superseded by v2 |
 | P0 | 2 | O-04 | PEN | 120 | 1 | Unique |
-| P0 | 3 | O-02 | PEN | 90 | 2 | Phiên bản mới |
+| P0 | 3 | O-02 | PEN | 90 | 2 | Newer version |
 | P0 | 4 | O-07 | BOOK | 40 | 1 | Unique |
 | P0 | 5 | O-04 | PEN | 120 | 1 | Exact duplicate |
-| P0 | 6 | O-03 | BOOK | 160 | 2 | Thay thế v1 |
+| P0 | 6 | O-03 | BOOK | 160 | 2 | Supersedes v1 |
 | P0 | 7 | O-10 | PEN | 70 | 1 | Unique |
-| P1 | 0 | O-02 | PEN | 80 | 1 | Sẽ bị thay bởi v2 |
-| P1 | 1 | O-01 | BOOK | 100 | 1 | Exact duplicate xuyên partition |
+| P1 | 0 | O-02 | PEN | 80 | 1 | Will be superseded by v2 |
+| P1 | 1 | O-01 | BOOK | 100 | 1 | Cross-partition exact duplicate |
 | P1 | 2 | O-05 | BOOK | 120 | 1 | Unique |
-| P1 | 3 | O-06 | PEN | 200 | 1 | Cùng ID/version khác payload |
+| P1 | 3 | O-06 | PEN | 200 | 1 | Same ID/version, different payload |
 | P1 | 4 | O-08 | PEN | 0 | 1 | Invalid |
 | P1 | 5 | O-09 | BOOK | 90 | 1 | Unique |
-| P1 | 6 | O-06 | PEN | 210 | 1 | Conflict với O-06/v1=200 |
+| P1 | 6 | O-06 | PEN | 210 | 1 | Conflicts with O-06/v1=200 |
 
-Thứ tự **trong mỗi partition** được giữ để kiểm `nextOffset`; thứ tự đọc xen kẽ P0/P1 không được dùng làm business priority.
+Ordering **within each partition** is checked for `nextOffset`; interleaving between P0/P1 reads must never serve as business priority.
 
-### 10.3. Tách nhánh theo ngữ nghĩa
+### 10.3. Semantic branching
 
-**15 deliveries = 1 invalid + 2 exact duplicate + 2 superseded + 2 thuộc nhóm conflict + 8 canonical**
+**15 deliveries = 1 invalid + 2 exact duplicates + 2 superseded + 2 in conflict group + 8 canonical**
 
-Lưu ý: Hai delivery của O-06 **đều** bị tính vào nhánh conflict, nên số **conflicted deliveries = 2** còn số **conflicted order IDs = 1**. Đừng đếm conflict chỉ một lần rồi dùng con số đó để đối soát số deliveries.
+Note: **both** deliveries of O-06 count into the conflict branch, so **conflicted deliveries = 2** while **conflicted order IDs = 1**. Never count the conflict only once when reconciling delivery counts.
 
-Các canonical orders:
+Canonical orders:
 
-| Order | SKU | Amount | Version | Lý do giữ |
+| Order | SKU | Amount | Version | Reason retained |
 | --- | --- | ---: | ---: | --- |
-| O-01 | BOOK | 100 | 1 | Hai delivery giống nhau, chọn 1 payload |
-| O-02 | PEN | 90 | 2 | Thay O-02/v1=80 |
-| O-03 | BOOK | 160 | 2 | Thay O-03/v1=150 |
-| O-04 | PEN | 120 | 1 | Hai delivery giống nhau, chọn 1 payload |
+| O-01 | BOOK | 100 | 1 | Two identical deliveries, 1 payload kept |
+| O-02 | PEN | 90 | 2 | Replaces O-02/v1=80 |
+| O-03 | BOOK | 160 | 2 | Replaces O-03/v1=150 |
+| O-04 | PEN | 120 | 1 | Two identical deliveries, 1 payload kept |
 | O-05 | BOOK | 120 | 1 | Unique |
 | O-07 | BOOK | 40 | 1 | Unique |
 | O-09 | BOOK | 90 | 1 | Unique |
 | O-10 | PEN | 70 | 1 | Unique |
 
-O-06 **không được đưa vào tổng** vì same-version conflict; O-08 không hợp lệ.
+O-06 **is excluded from totals** due to same-version conflict; O-08 is invalid.
 
-### 10.4. Đáp án tính tay
+### 10.4. Hand-computed oracle
 
 \[
 N_{\mathrm{received}}=
@@ -872,7 +872,7 @@ PEN=90+120+70=280\ \mathrm{VND}
 GrandTotal=510+280=790\ \mathrm{VND}
 \]
 
-**Bảng xếp hạng toàn bộ 8 canonical orders:**
+**Full ranking of all 8 canonical orders:**
 
 | Rank | Order ID | Amount VND | SKU |
 | ---: | --- | ---: | --- |
@@ -885,33 +885,33 @@ GrandTotal=510+280=790\ \mathrm{VND}
 | 7 | O-10 | 70 | PEN |
 | 8 | O-07 | 40 | BOOK |
 
-Tie ở 120 và 90 được xử lý bằng **ID tăng dần**. Kết quả:
+Ties at 120 and 90 are broken by **ascending ID**. Results:
 
 - `top3 = [O-03:160, O-04:120, O-05:120]`.
 - `pageSkip2Limit3 = [O-05:120, O-01:100, O-02:90]`.
 - `top2BySku.BOOK = [O-03:160, O-05:120]`.
 - `top2BySku.PEN = [O-04:120, O-02:90]`.
 
-Các kết quả là oracle để so với chương trình Java 17; không được chỉ kiểm **grandTotal=790** mà bỏ qua thứ tự, phiên bản và conflict.
+These results serve as the oracle to verify the Java 17 program; never check only **grandTotal=790** while ignoring ordering, versions, and conflicts.
 
-## 11. Java 17: pipeline canonical hóa, sắp xếp, loại trùng, giới hạn
+## 11. Java 17: canonicalization, sorting, deduplication, and limiting pipeline
 
-Ví dụ tự chứa sau thực hiện:
+The following self-contained example performs:
 
-1. Kiểm tra manifest **theo từng partition** để không nhầm xử lý source delivery với limit đầu ra.
-2. Chia `VALID/INVALID` bằng predicate thuần.
-3. `groupingBy(orderId)` rồi `map(Delivery::event).distinct()` để loại **exact payload duplicates**.
-4. Kiểm tra **same-ID/same-version payload conflict**.
-5. Với ID không conflict, dùng `max(version)` chọn bản mới nhất; bản cũ được đếm **superseded**, không cộng vào snapshot.
-6. Dùng `sorted` với comparator số tiền giảm dần và ID tăng dần; `limit(3)` chọn top toàn tập.
-7. `skip(2).limit(3)` trên **cùng tập canonical đã xếp hạng** để lấy một trang.
-8. `groupingBy` rồi sort/limit **trong từng SKU** cho top 2 theo SKU.
-9. `reduce(Math::addExact)` cho tổng và đối soát **từng nhánh + từng SKU**.
-10. Đánh dấu **không được công bố final** khi có conflict chưa xử lý; kết quả xếp hạng chỉ phục vụ minh họa/đối soát tập canonical chưa xung đột.
+1. Verifies the manifest **per partition** so source delivery processing is not confused with output limits.
+2. Splits `VALID/INVALID` via pure predicate.
+3. Groups by `orderId` then `map(Delivery::event).distinct()` to eliminate **exact payload duplicates**.
+4. Checks **same-ID/same-version payload conflicts**.
+5. For conflict-free IDs, picks the newest via `max(version)`; older versions are counted as **superseded**, excluded from final snapshot.
+6. Uses `sorted` with descending amount and ascending ID comparator; `limit(3)` selects global top 3.
+7. `skip(2).limit(3)` over the **same ranked canonical set** to extract a page.
+8. `groupingBy` then sort/limit **inside each SKU** for top 2 per SKU.
+9. `reduce(Math::addExact)` for sums and reconciles **every branch + every SKU**.
+10. Marks **do not publish as final** when unresolved conflicts exist; ranked results serve only to demonstrate/reconcile the non-conflicting canonical set.
 
-### 11.1. Mã nguồn hoàn chỉnh
+### 11.1. Complete source code
 
-Lưu thành **`SortedDistinctLimitDemo.java`** và dùng JDK 17 hoặc cao hơn:
+Save as **`SortedDistinctLimitDemo.java`** and run with JDK 17 or newer:
 
 ~~~java
 import java.util.*;
@@ -970,31 +970,31 @@ public class SortedDistinctLimitDemo {
     }
 
     public static void main(String[] args) {
-        // Source batch: P0 co 8 deliveries, P1 co 7.
-        // Trong moi partition, offsets la 0..N-1.
+        // Source batch: P0 has 8 deliveries, P1 has 7.
+        // Within each partition, offsets are 0..N-1.
         List<Delivery> input = List.of(
             d("P0", 0, "O-01", "BOOK", 100L, 1),
             d("P1", 0, "O-02", "PEN",  80L, 1),
             d("P0", 1, "O-03", "BOOK", 150L, 1),
             d("P1", 1, "O-01", "BOOK", 100L, 1),
-            d("P0", 2, "O-04", "PEN", 120L, 1),
+            d("P0", 2, "O-04", "PEN",  120L, 1),
             d("P1", 2, "O-05", "BOOK", 120L, 1),
             d("P0", 3, "O-02", "PEN",  90L, 2),
-            d("P1", 3, "O-06", "PEN", 200L, 1),
+            d("P1", 3, "O-06", "PEN",  200L, 1),
             d("P0", 4, "O-07", "BOOK",  40L, 1),
             d("P1", 4, "O-08", "PEN",   0L, 1),
-            d("P0", 5, "O-04", "PEN", 120L, 1),
+            d("P0", 5, "O-04", "PEN",  120L, 1),
             d("P1", 5, "O-09", "BOOK",  90L, 1),
             d("P0", 6, "O-03", "BOOK", 160L, 2),
-            d("P1", 6, "O-06", "PEN", 210L, 1),
-            d("P0", 7, "O-10", "PEN",  70L, 1)
+            d("P1", 6, "O-06", "PEN",  210L, 1),
+            d("P0", 7, "O-10", "PEN",   70L, 1)
         );
 
         Map<String, Integer> observedNextOffsets =
             new TreeMap<>(Map.of("P0", 0, "P1", 0));
 
-        // Source coverage: chi dung cho mock source
-        // co offsets lien tiep, khong tu ACK broker.
+        // Source coverage: only for mock sources with
+        // contiguous offsets; does not auto-ACK a broker.
         for (Delivery delivery : input) {
             Integer expected =
                 observedNextOffsets.get(delivery.partition());
@@ -1011,20 +1011,20 @@ public class SortedDistinctLimitDemo {
 
         long received = input.size();
 
-        // distinct(Delivery) KHONG gop nhung
-        // delivery khac partition/offset.
+        // distinct(Delivery) does NOT merge deliveries
+        // across different partitions/offsets.
         long distinctDeliveries = input.stream()
             .distinct()
             .count();
 
-        // map sang Event truoc distinct: 2
-        // exact duplicate payloads bi gop.
+        // map to Event before distinct: 2
+        // exact duplicate payloads are collapsed.
         long distinctPayloads = input.stream()
             .map(Delivery::event)
             .distinct()
             .count();
 
-        // Validate truoc khi nhom theo orderId.
+        // Validate before grouping by orderId.
         List<Delivery> validInput = input.stream()
             .filter(x -> valid(x.event()))
             .toList();
@@ -1043,14 +1043,14 @@ public class SortedDistinctLimitDemo {
         long superseded = 0L;
         long conflictedUniquePayloads = 0L;
 
-        // Xu ly nhom ID theo thu tu TreeMap cho
-        // viec doi soat/reproducibility.
+        // Process ID groups in TreeMap order for
+        // reconciliation and reproducibility.
         for (Map.Entry<String, List<Delivery>> group
                 : byOrderId.entrySet()) {
             List<Delivery> deliveries = group.getValue();
 
-            // Dedup theo equality cua PAYLOAD Event,
-            // khong theo offset cua Delivery.
+            // Dedup by Event PAYLOAD equality,
+            // not by Delivery offset.
             List<Event> uniquePayloads = deliveries.stream()
                 .map(Delivery::event)
                 .distinct()
@@ -1061,8 +1061,8 @@ public class SortedDistinctLimitDemo {
                 (long) deliveries.size()
                     - uniquePayloads.size());
 
-            // Neu cung version co nhieu payload khac
-            // nhau: can phai QUARANTINE ca orderId.
+            // If same version has different payloads:
+            // QUARANTINE the entire orderId.
             Map<Integer, List<Event>> byVersion =
                 uniquePayloads.stream()
                     .collect(Collectors.groupingBy(
@@ -1073,9 +1073,9 @@ public class SortedDistinctLimitDemo {
 
             if (hasConflict) {
                 conflictedIds.add(group.getKey());
-                // Dem unique payloads cua ca nhom
-                // vao nhanh conflict, khong dem dup
-                // da duoc tinh o tren lan thu hai.
+                // Count the group's unique payloads into
+                // the conflict branch without double-counting
+                // exact duplicates already counted above.
                 conflictedUniquePayloads = Math.addExact(
                     conflictedUniquePayloads,
                     uniquePayloads.size());
@@ -1112,8 +1112,8 @@ public class SortedDistinctLimitDemo {
             .map(SortedDistinctLimitDemo::label)
             .toList();
 
-        // Top 2 trong TUNG SKU, khong phai top 2
-        // cua toan bo tap canonical.
+        // Top 2 within EACH SKU, not top 2
+        // of the entire canonical set.
         Map<String, List<String>> top2BySku =
             canonical.stream()
                 .collect(Collectors.groupingBy(
@@ -1145,8 +1145,8 @@ public class SortedDistinctLimitDemo {
             .mapToLong(Long::longValue)
             .reduce(0L, Math::addExact);
 
-        // COUNT INVARIANT: moi delivery thuoc dung
-        // mot nhanh phan loai theo contract demo.
+        // COUNT INVARIANT: every delivery belongs to
+        // exactly one branch per demo contract.
         long classified = Math.addExact(
             Math.addExact(invalid, exactDuplicateRows),
             Math.addExact(
@@ -1190,9 +1190,9 @@ public class SortedDistinctLimitDemo {
                     "O-10:70", "O-07:40")),
             "RANKING_RECONCILIATION_FAILED");
 
-        // Nguon du va aggregates chuan KHONG
-        // dong nghia da duoc publish final:
-        // O-06 chua phan giai conflict.
+        // Full source and valid aggregates do NOT
+        // mean final publication is allowed:
+        // O-06 still has an unresolved conflict.
         require(!conflictedIds.isEmpty(),
             "EXPECTED_CONFLICT_MISSING");
 
@@ -1227,14 +1227,14 @@ public class SortedDistinctLimitDemo {
 }
 ~~~
 
-### 11.2. Biên dịch và chạy
+### 11.2. Compile and run
 
 ~~~bash
 javac SortedDistinctLimitDemo.java
 java SortedDistinctLimitDemo
 ~~~
 
-### 11.3. Đầu ra kỳ vọng
+### 11.3. Expected output
 
 ~~~text
 nextOffsets={P0=8, P1=7}
@@ -1251,20 +1251,20 @@ qualityStatus=BLOCKED_PENDING_CONFLICT_RESOLUTION
 reconciliation=PASS
 ~~~
 
-### 11.4. Vì sao báo `reconciliation=PASS` nhưng vẫn `BLOCKED`?
+### 11.4. Why report `reconciliation=PASS` yet still `BLOCKED`?
 
-Hai điều cần phân biệt:
+Two things must be kept distinct:
 
-- `reconciliation=PASS` trong ví dụ nghĩa **toàn bộ 15 deliveries được phân loại**, tám canonical orders và giá trị xếp hạng của quần thể **không xung đột** khớp oracle; manifest demo P0/P1 cũng đầy đủ.
-- `qualityStatus=BLOCKED_PENDING_CONFLICT_RESOLUTION` nghĩa **O-06 có cùng ID/version nhưng hai amount khác nhau**. Nếu báo cáo cuối phải phản ánh mọi order có thể hợp lệ, chưa biết nên ghi 200 hay 210 nên **không được publish final**.
+- `reconciliation=PASS` in this example means **all 15 deliveries were classified**, and the eight canonical orders and rankings of the **non-conflicting** population match the oracle; the P0/P1 demo manifest is also complete.
+- `qualityStatus=BLOCKED_PENDING_CONFLICT_RESOLUTION` means **O-06 has the same ID/version with two different amounts**. If the final report must reflect all potentially valid orders, we do not know whether to record 200 or 210, so **final publication is forbidden**.
 
-Do đó `grandTotal=790` là **tổng tạm có chứng minh cho tập canonical không xung đột**, không phải doanh thu hoàn chỉnh được phê duyệt của toàn bộ batch.
+Thus `grandTotal=790` is a **verified provisional total for the non-conflicting canonical set**, not approved final revenue for the entire batch.
 
-Nếu policy cho phép **quarantine loại trừ** có audit/approval rõ, hệ thống có thể tạo phiên bản report phù hợp, nhưng phải gắn **quality metadata, excluded IDs, reason và sự chấp nhận nghiệp vụ**; không tự coi bỏ O-06 là chân lý của nguồn.
+If a policy allows **audited/approved quarantine exclusion**, the system can emit an appropriate report version, provided it attaches **quality metadata, excluded IDs, reasons, and business sign-off**; never treat dropping O-06 as source truth by itself.
 
-### 11.5. Vì sao không dùng `orders.distinct().limit(3)`?
+### 11.5. Why not use `orders.distinct().limit(3)`?
 
-Trong chương trình:
+In the program:
 
 ~~~java
 long distinctDeliveries = input.stream()
@@ -1275,31 +1275,31 @@ long distinctPayloads = input.stream()
     .distinct().count(); // 13
 ~~~
 
-Hai con số khác nhau vì `Delivery` còn chứa source position. Và ngay cả **13 payload khác nhau** vẫn chưa phải tám canonical orders: trong 13 có invalid O-08, hai versions cũ O-02/O-03 và hai payload conflict O-06. Phải làm **validation + equality dedup + version/conflict policy** trước ranking/limit.
+The two numbers differ because `Delivery` includes source position. And even **13 distinct payloads** is still not the eight canonical orders: those 13 include invalid O-08, two older versions of O-02/O-03, and two conflicting payloads for O-06. You must apply **validation + equality dedup + version/conflict policy** before ranking/limiting.
 
-### 11.6. Grouping + collector không tự cung cấp exactly-once
+### 11.6. Grouping + collector does not provide exactly-once by itself
 
-Trong bộ dữ liệu in-memory, `groupingBy` và `distinct` tạo kết quả theo code. Khi chuyển sang stream từ broker:
+In the in-memory dataset, `groupingBy` and `distinct` compute results per the code. When moving to broker streams:
 
-- ID duplicate có thể xuất hiện **ở một batch tương lai**, không trong cùng List.
-- Version cũ đến muộn sau version mới.
-- Một worker crash sau khi ghi sink nhưng trước checkpoint, gây replay.
-- Kho dedup phải có phạm vi, TTL và durability tương thích khả năng nguồn replay.
-- Aggregates cần **retraction/update** khi version mới thay thế version cũ.
-- Sink công bố snapshot/delta có version và idempotency riêng.
+- Duplicate IDs can arrive **in a future batch**, not in the same List.
+- Older versions can arrive late after newer versions.
+- A worker can crash after sink write before checkpoint, causing replay.
+- Dedup stores need scope, TTL, and durability matching the source's replay horizon.
+- Aggregates need **retraction/state updates** when a new version supersedes an old one.
+- Sinks publish snapshots/deltas with dedicated versions and idempotency.
 
-Java Stream API giải quyết **local transformation**, không phải toàn bộ giao thức khôi phục phân tán.
+The Java Stream API solves **local transformation**, not the entire distributed recovery protocol.
 
-## 12. Global top-K khác top-K của từng nhóm
+## 12. Global top-K differs from per-group top-K
 
-Một câu yêu cầu “top 3” có thể mang nhiều nghĩa:
+A request for "top 3" can mean multiple things:
 
-- **Global top 3** của tất cả canonical orders.
-- **Top 3 theo SKU**, tức mỗi SKU một danh sách ba phần tử.
-- **Top 3 theo region trong ngày**, cần khóa `(region,day)`.
-- **Top 3 trong mỗi cửa sổ event time**, cần window lifecycle và late-event policy.
+- **Global top 3** across all canonical orders.
+- **Top 3 per SKU**, i.e., a three-element list for each SKU.
+- **Top 3 per region per day**, keyed by `(region,day)`.
+- **Top 3 per event-time window**, requiring window lifecycles and late-event policies.
 
-Các bài toán này **không tương đương**.
+These problems are **not equivalent**.
 
 ### 12.1. Global top 3
 
@@ -1310,7 +1310,7 @@ List<Event> globalTop3 = canonical.stream()
     .toList();
 ~~~
 
-Theo dataset:
+On the dataset:
 
 ~~~text
 O-03/BOOK/160
@@ -1318,9 +1318,9 @@ O-04/PEN/120
 O-05/BOOK/120
 ~~~
 
-Chỉ có **một danh sách** gồm ba order từ toàn quần thể canonical.
+There is **one list** of three orders across the entire canonical population.
 
-### 12.2. Top 2 trong từng SKU
+### 12.2. Top 2 within each SKU
 
 ~~~java
 Map<String, List<Event>> bySku = canonical.stream()
@@ -1344,18 +1344,18 @@ Map<String, List<Event>> top2EachSku =
             TreeMap::new));
 ~~~
 
-Trong snippet này, `Event`, `canonical` và `RANKING` lấy từ class demo mục 11; đây là ví dụ trình bày một biến thể code. Kết quả:
+In this snippet, `Event`, `canonical`, and `RANKING` come from Section 11's demo class; it illustrates an alternative coding style. Output:
 
 ~~~text
 BOOK -> [O-03:160, O-05:120]
 PEN  -> [O-04:120, O-02:90]
 ~~~
 
-Số phần tử tối đa là **2 cho mỗi SKU**, không phải 2 cho toàn dataset. Nếu có 100.000 SKU, giữ mỗi nhóm hai phần tử vẫn có thể cần bộ nhớ lớn theo **số lượng key**.
+The cap is **2 per SKU**, not 2 across the dataset. With 100,000 SKUs, retaining two items per group can still consume memory scaling with **key count**.
 
-### 12.3. Limit ở đâu thì giới hạn ở đó
+### 12.3. Where `limit` sits determines what it limits
 
-Sai mục tiêu top-2 per SKU:
+Wrong for top-2 per SKU:
 
 ~~~java
 canonical.stream()
@@ -1364,51 +1364,51 @@ canonical.stream()
     .collect(Collectors.groupingBy(Event::sku));
 ~~~
 
-Đoạn này lấy **hai order lớn nhất toàn hệ** rồi mới chia nhóm. Nó không tạo được hai order lớn nhất **cho mọi SKU**.
+This takes the **two largest orders system-wide** and then groups them. It fails to produce the two largest orders **for every SKU**.
 
-Đúng:
+Right:
 
 ~~~text
-source canonical
+canonical source
    → groupingBy(SKU)
-      → sort theo comparator trong từng group
-      → limit(2) cho từng group
+      → sort by comparator inside each group
+      → limit(2) inside each group
 ~~~
 
-### 12.4. Cần xử lý groups rỗng
+### 12.4. Handle empty groups explicitly
 
-`groupingBy` chỉ tạo khóa cho SKU xuất hiện trong input. Nếu một SKU hợp lệ không có giao dịch, map kết quả có thể **không chứa khóa đó**.
+`groupingBy` creates keys only for SKUs present in the input. If a valid catalog SKU has zero transactions, the result map will **omit that key**.
 
-Với báo cáo yêu cầu đủ danh mục SKU, hãy quyết định nên:
+For reports requiring the full SKU catalog, decide whether to:
 
-- Điền group rỗng `[]` từ danh mục chuẩn.
-- Trả `NO_DATA`.
-- Không xuất group đó.
+- Backfill empty `[]` groups from the canonical catalog.
+- Return `NO_DATA`.
+- Omit that group intentionally.
 
-Đừng coi thiếu key trong map là tổng 0 nếu hợp đồng không cho phép.
+Never assume a missing key in a map equals 0 unless the contract specifies so.
 
-## 13. Top-K mà không sort cả tập: heap có giới hạn
+## 13. Top-K without sorting the entire set: bounded heap
 
-`sorted(RANKING).limit(k)` là giải pháp **ngắn, dễ kiểm tra** cho tập đủ nhỏ. Nhưng global sorting của \(n\) phần tử thường có thời gian \(O(n\log n)\) và cần bộ nhớ đệm tỷ lệ theo \(n\).
+`sorted(RANKING).limit(k)` is **concise and easy to verify** for reasonably small sets. However, global sorting of \(n\) elements typically takes \(O(n\log n)\) time and buffers proportional to \(n\).
 
-Nếu **chỉ cần K phần tử lớn nhất**, một **min-heap/bounded priority queue** có thể giảm bộ nhớ ranking xuống \(O(k)\), chi phí thời gian \(O(n\log k)\) sau khi dữ liệu đã được canonical hóa.
+When **only the K largest elements** are needed, a **min-heap/bounded priority queue** reduces ranking memory to \(O(k)\) and time to \(O(n\log k)\) once data is canonicalized.
 
-### 13.1. Ý tưởng: phần tử kém nhất nằm ở đầu heap
+### 13.1. Idea: keep the worst retained element at the heap root
 
-Comparator `RANKING` sắp phần tử **tốt hơn trước**:
+Comparator `RANKING` puts **better elements first**:
 
 ~~~text
-Best: amount cao; tie thì orderId nhỏ
-Worst: amount thấp; tie thì orderId lớn
+Best: higher amount; tie broken by smaller orderId
+Worst: lower amount; tie broken by larger orderId
 ~~~
 
-Để giữ top-K, heap nên đặt **phần tử kém nhất đang giữ** tại `peek()` để khi có phần tử tốt hơn thì thay được nhanh.
+To retain top-K, the heap should place the **worst currently retained element** at `peek()` so a better arrival can evict and replace it quickly.
 
-Trong Java `PriorityQueue` dùng comparator của nó để đặt phần tử **nhỏ nhất theo comparator** tại đầu. Vì vậy nếu `RANKING.compare(best,worst)<0`, dùng `RANKING.reversed()` cho heap sẽ đặt **worst** ở đầu.
+Java's `PriorityQueue` puts the **smallest element per its comparator** at the head. Thus if `RANKING.compare(best,worst)<0`, passing `RANKING.reversed()` places the **worst** at the head.
 
-### 13.2. Java 17: top-K bounded heap
+### 13.2. Java 17: bounded top-K heap
 
-Đây là **phương án thay thế phần ranking** trong chương trình mục 11, không thay thế bước validate/dedup/conflict:
+This **replaces only the ranking portion** of Section 11's program, not the validation/dedup/conflict steps:
 
 ~~~java
 static List<Event> topKHeap(
@@ -1423,7 +1423,7 @@ static List<Event> topKHeap(
         return List.of();
     }
 
-    // Heap dat event kem nhat o dau.
+    // Heap keeps the worst retained event at the head.
     PriorityQueue<Event> worstFirst =
         new PriorityQueue<>(RANKING.reversed());
 
@@ -1439,14 +1439,14 @@ static List<Event> topKHeap(
         }
     }
 
-    // Chi sort K phan tu con lai de xuat theo rank.
+    // Sort only the remaining K elements by rank.
     return worstFirst.stream()
         .sorted(RANKING)
         .toList();
 }
 ~~~
 
-Đặt method trong cùng class `SortedDistinctLimitDemo`, nơi có `Event` và `RANKING`. Kết quả kỳ vọng:
+Place this method inside `SortedDistinctLimitDemo`, where `Event` and `RANKING` are defined. Expected output:
 
 ~~~java
 List<String> heapTop3 = topKHeap(canonical, 3)
@@ -1457,56 +1457,56 @@ List<String> heapTop3 = topKHeap(canonical, 3)
 // [O-03:160, O-04:120, O-05:120]
 ~~~
 
-**Kiểm tra:** `heapTop3` phải bằng kết quả `canonical.stream().sorted(RANKING).limit(3)`. Nếu khác, phải kiểm comparator, điều kiện thay phần tử và tie-breaker.
+**Check:** `heapTop3` must match `canonical.stream().sorted(RANKING).limit(3)`. If they differ, check the comparator, eviction condition, and tie-breaker.
 
-### 13.3. Điều heap không giải quyết
+### 13.3. What a heap does not solve
 
-Heap chỉ giảm bộ nhớ của **bài toán ranking top-K**. Nếu trước đó cần:
+A heap reduces memory only for **top-K ranking**. If upstream steps still need to:
 
-- Nhớ mọi `eventId/version` để dedup một batch.
-- Phát hiện conflict ở bất kỳ version.
-- Group mọi entity để chọn newest.
-- Giữ pending joins hoặc window state.
+- Remember every `eventId/version` to deduplicate a batch.
+- Detect conflicts across any version.
+- Group all entities to pick the newest.
+- Hold pending joins or window state.
 
-thì bộ nhớ của bước canonicalization vẫn có thể tỷ lệ với số **unique keys/versions**. Không tuyên bố pipeline end-to-end dùng **O(k) RAM** chỉ vì phần top-K dùng heap.
+then canonicalization memory still scales with **unique keys/versions**. Never claim the end-to-end pipeline uses **O(k) RAM** just because top-K uses a heap.
 
-### 13.4. Nếu cùng tie mà không có ID
+### 13.4. Ties without an ID tie-breaker
 
-Nếu comparator chỉ so amount, hai events 120 có thể được heap chọn không ổn định khi đầu vào đổi thứ tự. Với k=3, việc **ai được giữ tại biên** có thể thay đổi.
+If the comparator inspects only amount, two events at 120 may be picked arbitrarily by the heap when input order changes. At k=3, **who survives on the boundary** can fluctuate.
 
-Để kết quả xác định:
+For deterministic results:
 
-- Dùng khóa tie-breaker có thể so sánh được và đủ phân biệt.
-- Hoặc định nghĩa rõ hợp đồng “bao gồm mọi trường hợp đồng hạng”, lúc đó kết quả có thể **nhiều hơn k phần tử**.
-- Không dùng thứ tự phần tử từ `HashMap` hay thời điểm thread tới như một tie-breaker ngầm định.
+- Use a comparable, distinguishing tie-breaker key.
+- Or explicitly define a "include all tied items at boundary" contract, in which case output can exceed **k elements**.
+- Never rely on `HashMap` iteration order or thread arrival time as an implicit tie-breaker.
 
-### 13.5. Top-K phân tán
+### 13.5. Distributed top-K
 
-Nếu mỗi partition có tập canonical độc lập **và** không có cùng business ID ở partition khác, có thể tính local top-K rồi merge top-K toàn cục theo comparator. Với comparator tổng có tie-breaker xác định, các phần tử ngoài local top-K không thể vượt qua tập global top-K trong cách chia phù hợp.
+If each partition holds independent canonical entities **and** no business ID spans partitions, computing local top-K and merging globally by comparator can work. With a deterministic total-order comparator, items outside local top-K cannot beat the global top-K under proper partitioning.
 
-**Nhưng nếu exact duplicates, version updates hoặc conflicts có thể nằm trên nhiều partition**, phải **giải quyết identity xuyên partition** trước khi coi local ranking có nghĩa toàn cục. Nếu P0 giữ O-03/v1 còn P1 giữ O-03/v2, dùng hai local top-K rồi cộng/sắp có thể xếp cả hai versions như hai orders khác nhau.
+**However, if exact duplicates, version updates, or conflicts can span partitions**, you must **resolve cross-partition identities** before local rankings have global meaning. If P0 has O-03/v1 and P1 has O-03/v2, merging two local top-Ks could rank both versions as separate orders.
 
-Trong hệ phân tán, bước keyed shuffle/dedup/state theo `orderId` hoặc nguồn canonical đã hợp nhất thường phải xảy ra **trước ranking cuối**.
+In distributed systems, keyed shuffle/dedup/state by `orderId` or a merged canonical source must normally happen **before final ranking**.
 
-## 14. Chi phí của `sorted`, `distinct`, `skip`, `limit`
+## 14. Costs of `sorted`, `distinct`, `skip`, and `limit`
 
-| Phép toán | Độ phức tạp điển hình | Trạng thái/chi phí chính | Cảnh báo |
+| Operation | Typical complexity | Primary state/cost | Caveat |
 | --- | --- | --- | --- |
-| `filter` | O(n) khi duyệt tất cả | Thường O(1) theo phần tử | Không thay quality/quarantine policy |
-| `map` | O(n) khi duyệt tất cả | Theo phép biến đổi | Side effects/overflow |
-| `distinct` | Thường O(n) kỳ vọng với hashing thuận lợi | Có thể O(u) với u giá trị phân biệt | Cardinality lớn và equality |
-| `sorted` | Thường O(n log n) | Thường O(n) bộ đệm | Vô hạn/heap lớn |
-| `limit(k)` trên ordered, stateless upstream | Có thể dừng sớm | Rất ít nếu upstream không cần global state | Không nói lên source coverage |
-| `skip(k)` | Phải bỏ qua k phần tử đầu (theo semantics) | Có thể tốn duyệt/buffer | Offset sâu, ordered parallel |
-| `sorted → limit(k)` | Có thể phải xét/sort toàn n | Không tự biến thành O(k) RAM | Global top-K |
-| Heap top-K | O(n log k) | O(k) **chỉ phần ranking** | Đòi comparator tổng, canonical trước |
-| `groupingBy(key)` | Thường O(n) kỳ vọng | Theo số nhóm và downstream | Hot keys/cardinality |
+| `filter` | O(n) when scanning all | Usually O(1) per element | Does not replace quality/quarantine policy |
+| `map` | O(n) when scanning all | Depends on transform | Side effects / overflow |
+| `distinct` | Expected O(n) with good hashing | Up to O(u) for u distinct values | High cardinality and equality semantics |
+| `sorted` | Usually O(n log n) | Usually O(n) buffer | Unbounded / large heap pressure |
+| `limit(k)` on ordered, stateless upstream | Can stop early | Minimal if upstream needs no global state | Says nothing about source coverage |
+| `skip(k)` | Must skip first k elements (per semantics) | Can cost traversal/buffering | Deep offsets, ordered parallel |
+| `sorted → limit(k)` | May still scan/sort all n | Does not magically shrink to O(k) RAM | Global top-K |
+| Heap top-K | O(n log k) | O(k) **for ranking only** | Requires total comparator and prior canonicalization |
+| `groupingBy(key)` | Expected O(n) | Scales with group count and downstream | Hot keys / cardinality |
 
-Các con số là **phân tích thuật toán khái quát**, không phải benchmark hay cam kết của mọi JDK/source. Thực tế còn phụ thuộc boxing, comparator, GC, nguồn có kích thước biết trước, mode parallel và các tối ưu của Stream implementation.
+These figures are **general algorithmic analyses**, not benchmarks or guarantees across every JDK/source. Real performance also depends on boxing, comparators, GC, known-size sources, parallel mode, and Stream implementation optimizations.
 
-### 14.1. Vì sao `sorted` dễ gây OOM trên nguồn lớn?
+### 14.1. Why can `sorted` easily OOM on large sources?
 
-Một source có 10 triệu events và muốn top-10:
+Given 10 million events and wanting top-10:
 
 ~~~java
 source.stream()
@@ -1515,33 +1515,33 @@ source.stream()
     .toList();
 ~~~
 
-trông chỉ tạo 10 kết quả, nhưng **để biết top 10 toàn tập**, `sorted` có thể cần giữ/cân nhắc rất nhiều events. Khi dữ liệu lớn, dùng heap, external sort, nguồn DB đã có index và `ORDER BY`, hoặc engine hỗ trợ spill/state backend phù hợp.
+looks like it only produces 10 results, yet **to find the global top 10**, `sorted` may have to buffer and compare huge numbers of events. On large data, use a heap, external sort, an indexed DB with `ORDER BY`, or an engine supporting spill/state backends.
 
-### 14.2. Vì sao `distinct` không có bộ nhớ cố định?
+### 14.2. Why doesn't `distinct` have fixed memory?
 
-Nếu toàn bộ n events đều khác nhau, `distinct()` có thể phải nhớ **n giá trị** để kiểm phần tử tương lai có trùng không. Trong dữ liệu liên tục vô hạn, giữ tất cả ID mãi có thể không khả thi.
+If all n events are unique, `distinct()` may need to retain **n values** to check future elements. On unbounded continuous data, keeping every ID forever is infeasible.
 
-TTL và Bloom filter có thể giảm chi phí theo các bảo đảm khác nhau, nhưng cần biết:
+TTLs and Bloom filters reduce memory under different trade-offs, but note:
 
-- Bloom filter có **false positives**, có thể loại nhầm event mới.
-- TTL ngắn hơn khả năng replay làm duplicate cũ bị coi là mới.
-- Dedup theo window/entity version có thể cho phép cleanup đúng sau FINAL/retention, nhưng điều đó phải thuộc hợp đồng.
+- Bloom filters have **false positives**, potentially dropping valid new events.
+- TTLs shorter than replay horizons allow old duplicates to look new.
+- Dedup per window/entity version can permit safe cleanup after FINAL/retention, yet only as part of the contract.
 
-Không đưa Bloom filter vào pipeline tiền/tồn kho yêu cầu chính xác tuyệt đối mà không xử lý false-positive policy.
+Never put a Bloom filter into monetary/inventory pipelines demanding exactness without an explicit false-positive policy.
 
-### 14.3. Offset pagination so với keyset pagination
+### 14.3. Offset pagination vs keyset pagination
 
-`skip(1_000_000).limit(50)` có thể cần duyệt/bỏ qua rất nhiều phần tử đã sorted. Nếu đọc từ database có index và sort key ổn định, keyset cursor:
+`skip(1_000_000).limit(50)` may have to traverse and discard huge numbers of sorted elements. When reading from a database with an index and stable sort key, a keyset cursor:
 
 ~~~text
-WHERE (amountVnd, orderId) sau lastSeenSortKey
+WHERE (amountVnd, orderId) after lastSeenSortKey
 ORDER BY amount DESC, orderId ASC
 LIMIT 50
 ~~~
 
-thường tránh chi phí duyệt sâu kiểu offset, nhưng cần viết **điều kiện bất đẳng thức đúng với thứ tự pha trộn DESC/ASC** và giữ snapshot. Dòng SQL trên là **pseudocode ý tưởng**, không phải cú pháp portable cho mọi DB.
+generally avoids deep offset scanning, though you must write **inequality conditions correctly for mixed DESC/ASC orders** and hold a snapshot. The SQL snippet above is **conceptual pseudocode**, not portable syntax across all DBs.
 
-### 14.4. `limit` không giới hạn thời gian nếu có upstream tốn kém
+### 14.4. `limit` does not cap runtime if upstream is expensive
 
 ~~~java
 source.stream()
@@ -1550,9 +1550,9 @@ source.stream()
     .findFirst();
 ~~~
 
-Chỉ cần một kết quả cuối, nhưng trước đó `sorted` vẫn đòi biết phần tử lớn nhất trong toàn quần thể. Khi chỉ cần **max**, terminal `max(RANKING.reversed())` hoặc `min(RANKING)` tương ứng với hướng comparator có thể tránh sort toàn bộ; luôn kiểm quan hệ comparator để chọn đúng best.
+Only one final element is needed, yet `sorted` still needs the extreme element across the whole population. When only **max/min** is needed, terminal `max(RANKING.reversed())` or `min(RANKING)` matching comparator direction avoids full sorting; always check comparator direction to pick the true best.
 
-Với `RANKING` định nghĩa **best trước** (compare tốt hơn < 0), `min(RANKING)` trả best:
+Since `RANKING` puts **best first** (better compares < 0), `min(RANKING)` returns best:
 
 ~~~java
 Event best = canonical.stream()
@@ -1561,13 +1561,13 @@ Event best = canonical.stream()
 // O-03 / BOOK / 160 / v2
 ~~~
 
-Đó là ví dụ chọn **top 1** mà không cần sort cả tập. Nếu dữ liệu quá lớn để materialize, còn phải thiết kế trước cách đọc/gộp canonical state.
+This picks **top 1** without sorting the entire set. If data is too big to materialize, you still need a strategy to read/merge canonical state first.
 
-## 15. Ordered, unordered và parallel Stream
+## 15. Ordered, unordered, and parallel Streams
 
-Chuyển từ `.stream()` sang `.parallelStream()` có thể thay đổi cách chia công việc, thứ tự thực thi lambda và chi phí đồng bộ. Java vẫn có những bảo đảm về **encounter order** của các thao tác được định nghĩa cho ordered streams, nhưng **không thể suy tất cả side effect xảy ra theo thứ tự**.
+Switching from `.stream()` to `.parallelStream()` can change work splitting, lambda invocation order, and synchronization costs. Java still upholds **encounter order** guarantees for operations defined on ordered streams, yet **never assume all side effects run in order**.
 
-### 15.1. `sorted` với parallel
+### 15.1. `sorted` with parallel
 
 ~~~java
 List<Integer> values = List.of(9, 2, 7, 1, 5);
@@ -1577,14 +1577,14 @@ List<Integer> ordered = values.parallelStream()
     .toList(); // [1,2,5,7,9]
 ~~~
 
-Với ordered Stream và comparator hợp lệ, kết quả `sorted().toList()` vẫn có thứ tự được mô tả, dù các phần tử được xử lý trên những thread khác nhau.
+With an ordered Stream and valid comparator, `sorted().toList()` output still follows the specified order even as elements run across threads.
 
-Nhưng nếu lambda trong pipeline ghi log, cập nhật global counter hoặc gửi HTTP:
+However, if a pipeline lambda logs, updates a global counter, or sends HTTP requests:
 
 ~~~java
 values.parallelStream()
     .map(n -> {
-        // Không được giả định log này xuất theo n tăng dần.
+        // Never assume these logs print in ascending n order.
         System.out.println("processing " + n);
         return n;
     })
@@ -1592,13 +1592,13 @@ values.parallelStream()
     .toList();
 ~~~
 
-Không có nghĩa các dòng `processing ...` sẽ theo thứ tự kết quả đã sort. Output ordering và **thứ tự thời điểm side effect** là hai khía cạnh khác nhau.
+`processing ...` lines are not guaranteed to follow sorted order. Output ordering and **side-effect timing order** are separate concerns.
 
-### 15.2. `distinct` trên ordered parallel có thể đắt
+### 15.2. `distinct` on ordered parallel can be expensive
 
-Với ordered Stream, `distinct()` phải bảo vệ đại diện **gặp đầu tiên** của mỗi nhóm bằng nhau. Ràng buộc này có thể gây buffering/synchronization khi chạy song song.
+On an ordered Stream, `distinct()` must preserve the **first-seen** representative per equivalence class. Maintaining that constraint can require buffering/synchronization in parallel.
 
-Nếu mọi phần tử được xem như tập hợp **không có thứ tự nghiệp vụ**, đôi khi:
+If elements are treated as an **unordered business set**, sometimes:
 
 ~~~java
 List<Integer> unique = values.parallelStream()
@@ -1607,9 +1607,9 @@ List<Integer> unique = values.parallelStream()
     .toList();
 ~~~
 
-có thể giảm chi phí trong vài trường hợp. Nhưng **đừng dựa vào thứ tự kết quả** trong cách viết này; nếu cần xuất ổn định, sort với comparator cuối cùng.
+can lower overhead in some cases. However, **do not rely on result order** here; if deterministic output is required, sort with a comparator at the end.
 
-### 15.3. Parallel limit trên ordered Stream
+### 15.3. Parallel `limit` on ordered Streams
 
 ~~~java
 List<Integer> firstTen = IntStream.range(0, 1_000_000)
@@ -1620,30 +1620,30 @@ List<Integer> firstTen = IntStream.range(0, 1_000_000)
 // [0,1,2,3,4,5,6,7,8,9]
 ~~~
 
-Do `IntStream.range` ordered, `limit(10)` phải giữ **10 phần tử đầu trong encounter order**. Đảm bảo này có thể có chi phí cao hơn khi nhiều task parallel xử lý các slice khác nhau.
+Because `IntStream.range` is ordered, `limit(10)` must keep **the first 10 elements in encounter order**. Maintaining this can incur high coordination cost when parallel tasks process different slices.
 
-Không tự thêm `.unordered()` để tối ưu nếu mười phần tử đầu **có ý nghĩa nghiệp vụ**.
+Never add `.unordered()` to optimize if the first ten elements **carry business meaning**.
 
-### 15.4. Side effects và stateful predicates
+### 15.4. Side effects and stateful predicates
 
-Tránh:
+Avoid:
 
 ~~~java
 Set<String> seenIds = new HashSet<>();
 
-// Không an toàn trên parallel, còn sai semantics
-// khi version cao hơn xuất hiện sau.
+// Unsafe in parallel, and semantically wrong
+// when a higher version arrives later.
 // input.parallelStream()
 //     .filter(d -> seenIds.add(d.event().orderId()))
 //     .limit(10)
 //     .toList();
 ~~~
 
-Kể cả đổi `HashSet` thành concurrent set, việc lấy **bản đầu tiên do thread nào đến trước** vẫn không đáp ứng chính sách chọn **highest version rồi kiểm conflict** của bài.
+Even replacing `HashSet` with a concurrent set, keeping **whichever thread arrives first** still fails the policy of picking **the highest version and checking conflicts**.
 
-### 15.5. Có nên parallel toàn bộ pipeline demo?
+### 15.5. Should the entire demo pipeline be parallelized?
 
-Pipeline demo gồm:
+The demo pipeline consists of:
 
 ~~~text
 validation → groupingBy(ID) → distinct payloads
@@ -1651,30 +1651,30 @@ validation → groupingBy(ID) → distinct payloads
 → sorted ranking → limit/topK → report
 ~~~
 
-Một số stage có thể phân chia song song **nếu có associativity và khóa grouping đúng**; nhưng không nên thay mọi `.stream()` thành `.parallelStream()` chỉ vì source có 15 bản ghi. Overhead có thể vượt lợi ích, đồng thời thay đổi encounter order có thể bộc lộ các điểm phụ thuộc trạng thái không mong muốn.
+Some stages can run in parallel **with proper associativity and grouping keys**, yet you should not turn every `.stream()` into `.parallelStream()` for a 15-record source. Overhead can exceed gains, and altered execution order can expose unintended state dependencies.
 
-Muốn thử parallel:
+If experimenting with parallel:
 
-1. Giữ một **oracle tuần tự** trên cùng source snapshot.
-2. Không dùng mutable shared maps ngoài collector.
-3. Đảm bảo grouped conflict detection không bỏ khác biệt cùng version.
-4. Gộp partial counts/totals bằng toán tử có identity, associative và kiểm overflow.
-5. Dùng **comparator tổng xác định** cho ranking.
-6. So bằng nội dung canonical, top-K, per-SKU totals, counts và source coverage.
-7. Benchmark CPU, allocations, GC và end-to-end latency trước khi quyết định.
+1. Keep a **sequential oracle** over the same source snapshot.
+2. Avoid external mutable shared maps outside collectors.
+3. Ensure grouped conflict detection never drops same-version differences.
+4. Merge partial counts/totals using associative operators with valid identities and overflow checks.
+5. Use a **deterministic total-order comparator** for ranking.
+6. Verify equality of canonical content, top-K, per-SKU totals, counts, and source coverage.
+7. Benchmark CPU, allocations, GC, and end-to-end latency before deciding.
 
-## 16. Sắp xếp và loại trùng trong batch, micro-batch, streaming
+## 16. Sorting and deduplicating in batch, micro-batch, and streaming
 
-| Bối cảnh | Sắp xếp và giới hạn | Trùng lặp | Ranh giới cần quản lý |
+| Context | Sorting and limiting | Duplicates | Boundaries to manage |
 | --- | --- | --- | --- |
-| **Batch hữu hạn** | Global sort/top-K trên manifest đã chốt | Có thể group tất cả theo ID/version | Input snapshot, memory, quality, output commit |
-| **Micro-batch** | Top-K trong từng epoch hoặc snapshot tích lũy | Duplicate có thể nằm ở epoch khác | Epoch source offsets, keyed state, replay |
-| **Streaming liên tục** | Top-K materialized state theo key/window/revision | Cần dedup state lâu dài và TTL | Event time, watermark, late policy, checkpoint |
-| **Phân tán** | Local sort/top-K rồi merge có điều kiện | ID/version có thể nằm trên nhiều worker | Shuffle/key ownership, fencing, stable comparator |
+| **Finite batch** | Global sort/top-K on frozen manifest | Can group all by ID/version | Input snapshot, memory, quality, output commit |
+| **Micro-batch** | Per-epoch top-K or cumulative snapshot | Duplicates can span epochs | Epoch source offsets, keyed state, replay |
+| **Continuous streaming** | Materialized top-K state by key/window/revision | Needs long-lived dedup state and TTL | Event time, watermarks, late policies, checkpoints |
+| **Distributed** | Local sort/top-K then conditional merge | ID/version can span workers | Shuffle/key ownership, fencing, stable comparators |
 
-### 16.1. Batch: sort có nghĩa khi tập đã chốt
+### 16.1. Batch: sorting is meaningful once the set is frozen
 
-Nếu nguồn đã được chuẩn hóa và manifest ghi rõ đủ các partition, có thể:
+Once the source is normalized and the manifest confirms all partitions:
 
 ~~~text
 Read all expected partitions
@@ -1685,73 +1685,73 @@ Read all expected partitions
  → Verify & versioned publish
 ~~~
 
-Nếu thiếu partition nhưng job vẫn gọi `sorted().limit(3)`, kết quả có thể **trông hợp lý** dù top thật sự chứa order từ partition chưa đọc.
+If a partition is missing yet the job runs `sorted().limit(3)`, output may **look plausible** even though the real top elements sat in the unread partition.
 
-Một tổng số theo SKU đúng với **tập đang có** không thay chứng minh **tập nguồn đã đủ**.
+Valid per-SKU totals over the **available subset** do not prove **the source set was complete**.
 
-### 16.2. Micro-batch: top-K của epoch không phải top-K toàn thời gian
+### 16.2. Micro-batch: an epoch's top-K is not all-time top-K
 
-Ví dụ:
+Example:
 
 ~~~text
 Epoch 41 top-2: [O-A:200, O-B:180]
 Epoch 42 top-2: [O-C:250, O-D:220]
 ~~~
 
-Top 2 tích lũy theo snapshot có thể là **O-C:250, O-D:220**, nhưng nếu có version updates/retractions, không được đơn giản cộng hai danh sách rồi giữ K mà không biết các ID đã bị thay thế.
+Cumulative snapshot top-2 may be **O-C:250, O-D:220**, yet if version updates/retractions occur, you cannot simply combine two lists and keep K without knowing which IDs were superseded.
 
-Một báo cáo cần **top-K toàn bộ trạng thái hiện thời** phải giữ trạng thái của các order đang hợp lệ, loại những bản cũ và áp dụng updates. `sorted().limit(K)` trên **chỉ epoch mới** trả **top-K của epoch**, không phải của toàn bộ lịch sử.
+A report needing **top-K of current active state** must maintain state of valid orders, evict superseded versions, and apply updates. `sorted().limit(K)` on **just the latest epoch** gives **that epoch's top-K**, not historical global top-K.
 
-### 16.3. Streaming: top-K theo event time window
+### 16.3. Streaming: top-K by event-time window
 
-Giả sử một cửa sổ `[10:00,10:05)` cho phép late events 2 phút:
+Suppose window `[10:00,10:05)` allows 2 minutes for late events:
 
 ~~~text
-W=10:05 → phát rank revision 1 (ON_TIME)
-W=10:06 → late event mới hoặc correction hợp lệ
-          có thể đổi rank; phát revision 2
-W=10:07 → FINAL theo chính sách minh họa
+W=10:05 → emit rank revision 1 (ON_TIME)
+W=10:06 → new late event or valid correction
+          can alter ranking; emit revision 2
+W=10:07 → FINAL per illustrative policy
 ~~~
 
-Ở đây:
+Here:
 
-- `eventTime` quyết định bản ghi thuộc window nào.
-- `watermark`/allowed lateness quyết định khi nào có thể chốt/tái xuất.
-- `eventId/version` quyết định duplicate/update/conflict.
-- `revision` của bảng xếp hạng quyết định sink upsert/retraction.
+- `eventTime` determines which window a record belongs to.
+- `watermark`/allowed lateness determines when to finalize/re-emit.
+- `eventId/version` determines duplicate/update/conflict.
+- Ranking `revision` governs sink upsert/retraction.
 
-Nếu trước đó rank là `[A,B,C]` nhưng late event X có số tiền lớn hơn A, output mới phải cập nhật thành `[X,A,B]` theo **revision**, không append danh sách mới như một bảng xếp hạng độc lập rồi cộng hai kết quả.
+If the ranking was `[A,B,C]` and a late event X arrives with a larger amount than A, the new output must update to `[X,A,B]` under a **revision**, rather than appending a second independent leaderboard and adding both.
 
-**Stream API không có built-in watermark/checkpoint/revision semantics** chỉ vì có `.sorted()` và `.limit(3)`; chúng cần framework/state/protocol tương ứng.
+**The Stream API has no built-in watermark/checkpoint/revision semantics** merely because it provides `.sorted()` and `.limit(3)`; those require dedicated frameworks/state/protocols.
 
-### 16.4. Phân tán: identity trước ranking
+### 16.4. Distributed: identity before ranking
 
-P0 có O-03/v1=150, P1 có O-03/v2=160. Nếu hai worker độc lập tạo local top-3 và fan-in chỉ sort, output có thể chứa **cả hai phiên bản của cùng order**.
+P0 has O-03/v1=150; P1 has O-03/v2=160. If two independent workers build local top-3s and a fan-in step merely sorts them, the output could include **both versions of the same order**.
 
-Các hướng triển khai:
+Implementation strategies:
 
-- Partition/shuffle theo `orderId` để một owner canonical hóa entity.
-- Dùng state store có version/conflict checks nhất quán.
-- Chỉ gửi **một canonical record** mỗi ID tới bước ranking.
-- Nếu local top-K đã tính trước dedup, phải chứng minh không bỏ mất candidate cần thiết; thường cần thay thứ tự hoặc giữ thêm state.
+- Partition/shuffle by `orderId` so one owner canonicalizes the entity.
+- Use a state store with consistent version/conflict checks.
+- Emit **one canonical record** per ID to the ranking step.
+- If local top-K is computed before dedup, prove no required candidate is dropped; this typically requires reordering stages or keeping extra state.
 
-**Không thể suy global correctness chỉ từ các local top-K list** khi khóa nghiệp vụ còn phân tán và có updates/cross-partition duplicates.
+**Never infer global correctness from local top-K lists** while business keys remain distributed with updates and cross-partition duplicates.
 
-### 16.5. Tái phân hoạch/rebalance
+### 16.5. Repartitioning/rebalance
 
-Nếu keyed state chuyển từ worker cũ sang worker mới, cần chuyển:
+When keyed state migrates from an old worker to a new one, transfer:
 
-- Version mới nhất của từng order.
-- Conflict/pending/invalid handling và dedup history còn hiệu lực.
-- Window/rank state và output revisions.
-- Source progress/checkpoint và ownership epoch.
-- Fencing để output cũ không ghi đè snapshot mới.
+- Latest version per order.
+- Active conflict/pending/invalid handling and retained dedup history.
+- Window/ranking state and output revisions.
+- Source progress/checkpoints and ownership epoch.
+- Fencing so stale outputs cannot overwrite newer snapshots.
 
-Một `HashSet` local trong lambda của worker cũ không phải trạng thái có thể khôi phục trong một hệ phân tán.
+A local `HashSet` inside an old worker's lambda is not recoverable state in a distributed system.
 
-## 17. Stream API, nguồn dữ liệu và bảo đảm kết quả
+## 17. Stream API, data sources, and result guarantees
 
-### 17.1. Đừng dùng `limit` làm biên checkpoint
+### 17.1. Never use `limit` as a checkpoint boundary
 
 ~~~java
 List<Event> top10 = source.stream()
@@ -1760,95 +1760,95 @@ List<Event> top10 = source.stream()
     .toList();
 ~~~
 
-10 là **số kết quả xếp hạng**, không phải offset an toàn của source. Nếu có hàng triệu input, một nguồn phải được đọc/đối soát đầy đủ trước khi báo top-10 là kết quả cuối của batch.
+10 is the **ranked output count**, not a safe source offset. With millions of inputs, the source must be read and reconciled fully before declaring top-10 as the batch's final result.
 
-Ở streaming, có thể duy trì top-K state theo incremental updates, nhưng checkpoint vẫn phải gắn **source positions, keyed state, dedup, windows và output revisions** theo một mốc nhất quán.
+In streaming, top-K state can be updated incrementally, yet checkpoints must still bind **source positions, keyed state, dedup, windows, and output revisions** to a consistent cut.
 
-### 17.2. Duplicate input khác duplicate output
+### 17.2. Input duplicates differ from output duplicates
 
-- **Duplicate input:** O-01/v1 được giao hai lần ở P0/P1, cần giữ đúng một payload canonical trong tính toán.
-- **Duplicate output:** Sink nhận cùng report V1 hai lần do mất ACK; cần idempotency theo `(runId,reportVersion,destination)`.
+- **Input duplicate:** O-01/v1 delivered twice across P0/P1; retain one canonical payload in calculations.
+- **Output duplicate:** Sink receives the same report V1 twice due to a lost ACK; enforce idempotency via `(runId,reportVersion,destination)`.
 
-`Stream.distinct()` trong JVM chỉ giải quyết equality trên **một lượt traversal**, không tự chống **gửi trùng report** sang database, object storage hay API.
+`Stream.distinct()` in-JVM only enforces equality over **one traversal**, and does not prevent **duplicate report delivery** to a database, object store, or API.
 
-### 17.3. Replay sau crash
+### 17.3. Replay after crash
 
-Giả sử worker tính xong top-3, gửi sink rồi crash trước source ACK:
+Suppose a worker finishes top-3, writes to sink, and crashes before ACKing the source:
 
 ~~~text
-Input có thể replay từ checkpoint cũ
-Report top-3 V1 có thể đã được ghi vào sink
-Crash → phát lại nguồn → tính lại V1
+Input can replay from old checkpoint
+Top-3 report V1 may already be written to sink
+Crash → source replays → recomputes V1
 ~~~
 
-Nếu báo cáo đã được publish bằng **upsert/idempotency key ổn định**, retry cùng V1 và cùng nội dung phải không tạo tác động mới. Nếu sink dùng append không có key, báo cáo có thể bị ghi trùng.
+If the report was published with a **stable upsert/idempotency key**, retrying the exact same V1 and content causes no duplicate effect. If the sink is unkeyed append, the report may be duplicated.
 
-Nếu rules/schema thay đổi giữa hai lượt tính lại, cùng report V1 có thể cho payload khác nhau; cần **version/rules compatibility** và conflict check, không ghi đè âm thầm.
+If rules/schemas changed between runs, the same report V1 could yield different payloads; enforce **version/rules compatibility** and conflict checks rather than silently overwriting.
 
-### 17.4. Checkpoint và dedup retention
+### 17.4. Checkpoints and dedup retention
 
-Một số hệ chỉ giữ ID đã thấy trong một khoảng thời gian. Nếu source có thể replay event cũ hơn retention, sự kiện ấy có thể được tính như mới.
+Some systems retain seen IDs only for a bounded duration. If the source can replay an event older than retention, that event may be treated as new.
 
-Chính sách phải mô tả:
+Policies must document:
 
-- Scope của event ID và version.
-- Replay/late horizon ảnh hưởng output.
-- Khi nào có thể cleanup dedup state.
+- Scope of event ID and version.
+- Replay/lateness horizon affecting outputs.
+- When dedup state can safely be evicted.
 - Sink idempotency horizon.
-- Kế hoạch đối soát và backfill nếu nguồn cần sửa lịch sử.
+- Reconciliation and backfill plans when historical source data requires correction.
 
-Với tiền/tồn kho, không chấp nhận silently dropping/duplicating events chỉ để giảm bộ nhớ.
+For financial or inventory data, never silently drop or duplicate events just to save memory.
 
-### 17.5. Lỗi dữ liệu và công bố final
+### 17.5. Data errors and final publication
 
-Trong dataset, O-06 có same-version conflict. Chương trình đã phân loại toàn bộ 15 deliveries, nhưng **chưa có bằng chứng** rằng 200 hay 210 là amount đúng.
+In our dataset, O-06 has a same-version conflict. The program classified all 15 deliveries, yet **lacks evidence** whether 200 or 210 is the true amount.
 
-Hệ thống phải:
+The system must:
 
-1. Giữ cả hai payload conflict trong quarantine/audit nếu policy yêu cầu.
-2. Xác minh nguồn có thẩm quyền hoặc quyết định nghiệp vụ.
-3. Có thể phát diagnostic preview **không được gọi final**.
-4. Sau khi conflict được giải quyết, tạo canonical snapshot và **output version** mới/được phê duyệt.
-5. Công bố idempotent, kiểm source coverage và sink commit.
+1. Keep both conflicting payloads in quarantine/audit per policy.
+2. Verify against the authoritative source or business decision.
+3. Optionally emit a diagnostic preview **never labeled final**.
+4. After resolving the conflict, produce a canonical snapshot and a new/approved **output version**.
+5. Publish idempotently, verifying source coverage and sink commit.
 
-**Không âm thầm lấy `.max(Comparator.comparingLong(amount))` cho nhóm conflict**: đó là một chính sách lựa chọn dữ liệu không có cơ sở.
+**Never silently call `.max(Comparator.comparingLong(amount))` on a conflict group**: that is an unfounded data selection policy.
 
-## 18. Kiểm thử sắp xếp, khử trùng lặp và giới hạn kết quả
+## 18. Testing Sorting, Deduplication, and Result Limiting
 
-Một pipeline chạy hết và in ra ba dòng **chưa chứng minh** rằng nó đã chọn đúng top-3 của toàn dữ liệu. Bộ kiểm thử cần bao trùm **comparator, equality, phiên bản, conflict, thứ tự toán tử, source coverage và giới hạn bộ nhớ**.
+A pipeline completing and printing three lines **does not prove** it selected the right top-3 over the whole dataset. Tests must cover **comparators, equality, versions, conflicts, operator order, source coverage, and memory bounds**.
 
-### 18.1. Bảng test chức năng tối thiểu
+### 18.1. Minimum functional test matrix
 
-| Test | Input | Kết quả cần có |
+| Test | Input | Expected result |
 | --- | --- | --- |
-| Empty source | `[]` | Ranking rỗng, top-K rỗng, không tự báo có dữ liệu |
-| Một phần tử | `[A:10]` | `limit(3)` vẫn chỉ một phần tử |
-| K=0 | `[A:10,B:20]` | List rỗng |
-| K âm | `limit(-1)` | `IllegalArgumentException` |
-| Amount bằng nhau | `A:100,B:100` | ID A trước B theo comparator |
-| Amount cực lớn | Gần `Long.MAX_VALUE` | Comparator không lấy hiệu số gây tràn |
-| Exact duplicate | Hai Event giống cả ID,version,payload | Chỉ một unique payload |
-| Cross-partition duplicate | Cùng Event, offset khác | Không dùng `Delivery.distinct()` làm business dedup |
-| New version | `O-03/v1=150`, `v2=160` | Chọn v2, v1 superseded |
-| Same-version conflict | `O-06/v1=200` và `=210` | Quarantine/blocked, không chọn tùy tiện |
-| Invalid | Amount không dương | Tách invalid, không vào ranking |
-| Input xáo trộn xuyên partition | Giữ prefix mỗi partition hợp lệ | Canonical/rank giống nhau |
-| Missing partition | P1 không đọc đủ | Manifest/coverage fail |
+| Empty source | `[]` | Empty ranking, empty top-K, does not claim data present |
+| Single element | `[A:10]` | `limit(3)` still returns one element |
+| K=0 | `[A:10,B:20]` | Empty list |
+| Negative K | `limit(-1)` | `IllegalArgumentException` |
+| Equal amounts | `A:100,B:100` | ID A before B per comparator |
+| Huge amounts | Near `Long.MAX_VALUE` | Comparator does not subtract and overflow |
+| Exact duplicate | Two Events identical in ID, version, payload | Only one unique payload |
+| Cross-partition duplicate | Same Event, different offsets | Do not use `Delivery.distinct()` for business dedup |
+| New version | `O-03/v1=150`, `v2=160` | Select v2, v1 superseded |
+| Same-version conflict | `O-06/v1=200` and `=210` | Quarantine/blocked, never pick arbitrarily |
+| Invalid | Non-positive amount | Routed to invalid, excluded from ranking |
+| Interleaved partitions | Preserve per-partition prefix validity | Canonical/rank identical |
+| Missing partition | P1 incomplete | Manifest/coverage fails |
 | `distinct().limit(3)` | `[A,A,B,C]` | `[A,B,C]` |
 | `limit(3).distinct()` | `[A,A,B,C]` | `[A,B]` |
 | `sorted().limit(2)` | `[10,80,20,90]` | `[90,80]` |
 | `limit(2).sorted()` | `[10,80,20,90]` | `[80,10]` |
-| Page offset | Bảng rank 8 phần tử, skip2/limit3 | O-05,O-01,O-02 |
-| Global vs per-SKU | BOOK/PEN trong dataset | Top-3 global khác top-2 mỗi SKU |
-| Heap vs sorted | Mọi K từ 0 đến N+2 | Cùng thứ tự và nội dung top-K |
-| Parallel mode | Cùng source snapshot | Result business bằng oracle tuần tự khi hợp đồng cho phép |
-| Source mutation | `ArrayList` thay đổi trong lúc duyệt | Thiết kế chặn/không dựa vào kết quả bất định |
-| Stream reused | Dùng object Stream sau terminal | Không thiết kế dựa vào reuse |
-| Sink retry | Publish V1 hai lần | Idempotency, không thêm business effect |
+| Page offset | 8-item ranking, skip2/limit3 | O-05,O-01,O-02 |
+| Global vs per-SKU | BOOK/PEN in dataset | Global top-3 differs from per-SKU top-2 |
+| Heap vs sorted | Any K from 0 to N+2 | Identical order and top-K contents |
+| Parallel mode | Same source snapshot | Business result equals sequential oracle where contract allows |
+| Source mutation | `ArrayList` modified during traversal | Design blocks or avoids undefined outcomes |
+| Stream reused | Call Stream after terminal | Never design around reuse |
+| Sink retry | Publish V1 twice | Idempotency, no extra business effect |
 
-### 18.2. Test comparator bằng quan hệ thứ tự
+### 18.2. Testing comparators via order axioms
 
-Với ba phần tử A, B, C, có thể kiểm:
+For three elements A, B, C, verify:
 
 ~~~java
 Comparator<Event> rank = RANKING;
@@ -1862,27 +1862,27 @@ require(rank.compare(b, c) < 0, "AMOUNT_ORDER_FAILED");
 require(rank.compare(a, c) < 0, "TRANSITIVITY_FAILED");
 ~~~
 
-Đoạn code dùng `Event`, `RANKING`, `require` của class demo. Đây là **ba kiểm tra ví dụ**, không thay thế property-based test trên nhiều bộ input.
+This uses `Event`, `RANKING`, and `require` from the demo class. These are **three sample checks**, not a replacement for property-based tests over diverse inputs.
 
-Nếu amount có cả âm/overflow, test riêng logic validate và không dùng comparator `a.amount - b.amount` (phép trừ `long` có thể tràn).
+If amounts can be negative or near bounds, test validation explicitly and avoid `a.amount - b.amount` comparators (`long` subtraction can overflow).
 
 ### 18.3. Metamorphic tests
 
-Từ một snapshot canonical không có conflict:
+Starting from a conflict-free canonical snapshot:
 
-1. **Hoán vị thứ tự các delivery giữa P0/P1** nhưng giữ sequence trong từng partition và cùng payload/version: tập canonical và rank phải như nhau.
-2. **Thêm exact duplicate delivery** với source position mới hợp lệ: số `received` và `exactDuplicates` tăng, **grandTotal và ranking không đổi**.
-3. **Thêm version mới hơn của một order**: phiên bản cũ superseded, tổng theo SKU điều chỉnh đúng.
-4. **Thêm cùng-version payload khác**: nhóm chuyển sang conflict, quality gate fail-closed; không tự chọn giá trị cao hơn.
-5. **Đổi K:** kết quả `topK` là prefix của full ranking, không đổi tương quan các phần tử đã chọn.
-6. **Đổi implementation List** với encounter order tương đương: comparator và ranking deterministic không đổi.
-7. **Đổi số worker** khi pipeline được triển khai an toàn: kết quả canonical/rank không đổi.
+1. **Permute delivery interleaving between P0/P1** while preserving per-partition sequences and identical payloads/versions: canonical set and ranking must match.
+2. **Add an exact duplicate delivery** with a valid new source position: `received` and `exactDuplicates` increase, **grandTotal and ranking stay unchanged**.
+3. **Add a newer version of an order**: old version becomes superseded, SKU totals adjust accordingly.
+4. **Add a differing same-version payload**: group moves to conflict, quality gate fails closed; never pick the higher value.
+5. **Vary K:** `topK` is a prefix of the full ranking without altering relative order of selected elements.
+6. **Swap List implementation** preserving encounter order: deterministic comparator and ranking stay unchanged.
+7. **Vary worker count** when pipeline is safely implemented: canonical/rank output stays unchanged.
 
-**Không hoán vị thứ tự phiên bản rồi dùng logic first-wins** và kết luận test thành công; đó là một hợp đồng khác, phụ thuộc encounter order.
+**Never permute version arrival order under first-wins logic** and claim the test succeeded; that is a different contract dependent on encounter order.
 
-### 18.4. Bất biến số đếm
+### 18.4. Count invariants
 
-Với dataset mô phỏng:
+On the simulated dataset:
 
 \[
 15=
@@ -1893,24 +1893,24 @@ Với dataset mô phỏng:
 8_{\mathrm{canonical}}
 \]
 
-và:
+and:
 
 \[
 790=510_{\mathrm{BOOK}}+280_{\mathrm{PEN}}
 \]
 
-Ngoài ra:
+Additionally:
 
 \[
 |top3|\le3,\qquad
 |pageSkip2Limit3|\le3
 \]
 
-**Nhưng** bản báo cáo có thể vẫn sai nếu source thiếu một partition hoặc event trong partition chưa đến: các phương trình trên chỉ chứng minh **kết quả nội bộ nhất quán với tập đã đọc**, chưa chứng minh tập nguồn hoàn chỉnh.
+**However**, the report can still be wrong if a partition is missing or events in a partition have not arrived yet: these equations prove only **internal consistency over the read subset**, not source completeness.
 
-### 18.5. Oracle độc lập cho top-K
+### 18.5. Independent oracle for top-K
 
-Một bài kiểm thử có thể đối chiếu với phép sắp toàn tập trên một danh sách canonical nhỏ:
+A test can compare against full-set sorting on a small canonical list:
 
 ~~~java
 List<Event> oracle = new ArrayList<>(canonical);
@@ -1925,11 +1925,11 @@ require(heapTop3.equals(expectedTop3),
     "HEAP_TOP_K_DIFFERENT_FROM_SORT");
 ~~~
 
-Đây là mẫu test sau khi chèn method `topKHeap` của mục 13 vào cùng class. Bộ test cần chạy trên **nhiều dữ liệu ngẫu nhiên nhưng có seed cố định**, bao gồm nhiều tie và K lớn hơn n, chứ không chỉ dataset demo.
+This is a test template after adding Section 13's `topKHeap` method to the same class. Run tests across **diverse seeded random datasets**, including many ties and K larger than n, not just the demo dataset.
 
-### 18.6. Kiểm thử nguồn rỗng và null
+### 18.6. Testing empty and null sources
 
-`List.of()` tạo danh sách rỗng hợp lệ:
+`List.of()` creates a valid empty list:
 
 ~~~java
 List<Integer> empty = List.of();
@@ -1938,9 +1938,9 @@ List<Integer> sorted = empty.stream()
 // []
 ~~~
 
-Trong khi `List.of(null)` ném lỗi khi tạo nguồn, và `Stream.of((String)null)` có thể chứa một phần tử null cần policy. Nếu chọn `.sorted()` với natural order mà có null, có thể xảy ra `NullPointerException`; cần validation hoặc comparator `nullsFirst/nullsLast` **theo hợp đồng**.
+While `List.of(null)` throws when creating the source, `Stream.of((String)null)` can hold a null element needing a policy. Calling natural-order `.sorted()` with nulls can throw `NullPointerException`; apply validation or `nullsFirst/nullsLast` **per contract**.
 
-### 18.7. Kiểm thử khi source vô hạn
+### 18.7. Testing unbounded sources
 
 ~~~java
 List<Integer> firstFive = Stream.iterate(0, n -> n + 1)
@@ -1948,38 +1948,38 @@ List<Integer> firstFive = Stream.iterate(0, n -> n + 1)
     .toList(); // [0,1,2,3,4]
 ~~~
 
-Trên nguồn vô hạn, gọi `.sorted().limit(5).toList()` **không thể xác định global smallest five theo cách này** nếu không có giả định/bound về dữ liệu và thuật toán; phép `sorted` cần một toàn tập hữu hạn để hoàn tất.
+On an unbounded source, `.sorted().limit(5).toList()` **cannot determine the global smallest five this way** without data bounds or specialized algorithms; `sorted` requires a finite set to finish.
 
-Không dùng global `.distinct()` trên source vô hạn rồi mặc định memory bounded. Đây là lúc cần window, TTL, state backend, pagination/batch boundaries hoặc thuật toán được thiết kế cho stream.
+Never call global `.distinct()` on an unbounded source and expect bounded memory. That is where windows, TTLs, state backends, pagination/batch boundaries, or streaming-specific algorithms are needed.
 
-## 19. Quan sát tài nguyên và kết quả trên hệ đang chạy
+## 19. Observing Resources and Results in Running Systems
 
-| Chỉ số/thuộc tính | Cần theo dõi vì sao |
+| Metric / property | Why monitor it |
 | --- | --- |
-| `input_delivery_count` | Số delivery thực sự nhận trong manifest |
-| `invalid_count` | Số lỗi format/business validation |
-| `exact_duplicate_count` | Bao nhiêu delivery payload trùng |
-| `superseded_version_count` | Số version cũ bị thay |
-| `conflicted_entity_count` | Số ID có same-version conflict |
-| `conflicted_payload_count` | Bao nhiêu unique payload đang bị cách ly |
-| `canonical_entity_count` | Số ID được chọn sau hợp nhất |
-| `ranked_result_count` | Bao nhiêu phần tử trong tập canonical được xếp |
-| `top_k_requested` / `top_k_returned` | Phát hiện thiếu phần tử do tập nhỏ hoặc filter bất thường |
-| `group_key_cardinality` | Số SKU/region/entity groups |
-| `dedup_state_bytes` | Dung lượng giữ fingerprint/ID |
-| `sort_buffer_bytes` | Áp lực bộ nhớ của sort |
-| `spill_bytes` (nếu engine hỗ trợ) | Dung lượng spill ra đĩa |
-| `ranking_duration_seconds` | Chi phí sort/heap/top-K |
-| `source_partition_lag` | Có nguồn nào chưa được xử lý hết? |
-| `checkpoint_age_seconds` | State/dedup có điểm phục hồi gần không? |
-| `output_revision_skew` | Các sink đang hiển thị cùng version chưa? |
-| `reconciliation_mismatch_total` | Kết quả lệch oracle/manifest |
+| `input_delivery_count` | Actual deliveries received in manifest |
+| `invalid_count` | Format/business validation error count |
+| `exact_duplicate_count` | How many deliveries had duplicate payloads |
+| `superseded_version_count` | Older versions replaced |
+| `conflicted_entity_count` | IDs with same-version conflict |
+| `conflicted_payload_count` | Unique payloads currently quarantined |
+| `canonical_entity_count` | IDs selected after merge |
+| `ranked_result_count` | Elements in canonical set ranked |
+| `top_k_requested` / `top_k_returned` | Detect shortfall due to small set or abnormal filter |
+| `group_key_cardinality` | Count of SKU/region/entity groups |
+| `dedup_state_bytes` | Memory holding fingerprints/IDs |
+| `sort_buffer_bytes` | Sorting memory pressure |
+| `spill_bytes` (if engine supports) | Volume spilled to disk |
+| `ranking_duration_seconds` | Sort/heap/top-K latency |
+| `source_partition_lag` | Any unread source data? |
+| `checkpoint_age_seconds` | Is state/dedup recovery point recent? |
+| `output_revision_skew` | Are sinks showing the same version? |
+| `reconciliation_mismatch_total` | Outputs diverging from oracle/manifest |
 
-### 19.1. Không trộn metric count của hai cấp
+### 19.1. Do not mix counts from two levels
 
-`received` là **delivery count**, còn `canonical` là **distinct business ID count sau version/conflict policy**. Chúng khác nhau có chủ ý.
+`received` is **delivery count**, while `canonical` is **distinct business ID count after version/conflict policy**. They differ intentionally.
 
-Trong ví dụ:
+In the example:
 
 ~~~text
 received=15
@@ -1988,130 +1988,130 @@ canonical entities=8
 top-K returned=3
 ~~~
 
-Đừng lấy `top-K returned / received` làm tỷ lệ hợp lệ, vì top-K là **giới hạn hiển thị** chứ không phải kết quả chất lượng nguồn. Muốn tỷ lệ invalid, dùng `invalid/received` sau khi rõ scope.
+Never compute `top-K returned / received` as a validity ratio, because top-K is a **display limit**, not a source-quality metric. For invalid ratio, use `invalid/received` once scope is clear.
 
-### 19.2. Đo memory thay vì suy đoán từ code ngắn
+### 19.2. Measure memory rather than guessing from short code
 
-Hai pipeline một dòng:
+Two one-line pipelines:
 
 ~~~java
 source.stream().distinct().sorted().toList();
 source.stream().sorted().limit(10).toList();
 ~~~
 
-đều có thể tốn nhiều RAM, tùy cardinality/source size và implementation. Nên đo heap used, allocation, GC, thời gian sorting, số unique IDs và kích thước buffers. Không kết luận `limit(10)` nghĩa heap luôn có tối đa 10 phần tử.
+can both use massive RAM depending on cardinality, source size, and implementation. Measure heap used, allocations, GC, sort duration, unique ID counts, and buffer sizes. Never assume `limit(10)` guarantees the heap holds at most 10 items.
 
-### 19.3. Giới hạn nhãn metrics
+### 19.3. Limit metric labels
 
-Không dùng hàng triệu `eventId`, `orderId`, email, payload hoặc partition offset cụ thể làm nhãn metric. Thay bằng `stage`, `resultType`, `sku`, `partition` khi cardinality có thể kiểm soát, và lưu chi tiết conflict ở audit/quarantine có phân quyền.
+Never attach millions of specific `eventId`, `orderId`, email, payload, or partition-offset values as metric labels. Use bounded-cardinality tags like `stage`, `resultType`, `sku`, and `partition`, while storing conflict details in access-controlled audit/quarantine logs.
 
-### 19.4. Cảnh báo vận hành
+### 19.4. Operational alerts
 
-- Tăng đột biến same-version conflicts.
-- Exact duplicates tăng bất thường theo source version.
-- Canonical size giảm mạnh sau nâng cấp quy tắc valid.
-- Source checkpoint không tiến nhưng ranking job vẫn trả output.
-- Ranking memory vượt budget hoặc sort duration tăng bất thường.
-- Sink ghi một report version cũ sau version mới.
-- Window late correction làm top-K thay đổi nhưng downstream không nhận revision mới.
+- Sudden spike in same-version conflicts.
+- Unusual surge in exact duplicates for a source version.
+- Sharp drop in canonical size after upgrading validation rules.
+- Source checkpoint stalls while ranking job keeps emitting outputs.
+- Ranking memory exceeds budget or sort duration spikes.
+- Sink writes an older report version after a newer version.
+- Window late correction shifts top-K while downstream misses the new revision.
 
-Một cảnh báo nên nói rõ **stage, quần thể dữ liệu, source snapshot, rules version và loại sai lệch**, không chỉ “Java Stream slow”.
+An alert should identify **stage, data population, source snapshot, rules version, and mismatch type**, not merely "Java Stream slow."
 
-## 20. Runbook: top-K sai, trùng ID hoặc ranking chậm
+## 20. Runbook: wrong top-K, duplicate IDs, or slow ranking
 
-### 20.1. Khi top-K khác kết quả kỳ vọng
+### 20.1. When top-K differs from expected
 
-1. Xác định source snapshot và **quần thể thật sự được rank**: raw deliveries, valid records hay canonical entities?
-2. Kiểm `filter`, `distinct`, version policy, conflict quarantine và source coverage.
-3. Xem `limit` nằm **trước hay sau** `sorted`, `filter`, `distinct`.
-4. Kiểm comparator theo `amount DESC, ID ASC`, nhất là trường hợp amount bằng nhau.
-5. Nếu dữ liệu từ `HashSet`/unordered stream, kiểm có đang ngầm phụ thuộc encounter order không.
-6. So full ranking trên một dataset nhỏ với đáp án tính tay, rồi so top-K là **prefix** của ranking.
-7. Nếu dùng heap, so với full-sort oracle trên cùng canonical input.
-8. Chỉ sau khi chứng minh ranking logic đúng mới tối ưu thuật toán.
+1. Identify the source snapshot and **exact population being ranked**: raw deliveries, valid records, or canonical entities?
+2. Check `filter`, `distinct`, version policy, conflict quarantine, and source coverage.
+3. Check whether `limit` appears **before or after** `sorted`, `filter`, and `distinct`.
+4. Verify comparator `amount DESC, ID ASC`, especially tied amounts.
+5. If source came from `HashSet`/unordered stream, check for accidental dependence on encounter order.
+6. Compare the full ranking on a small dataset against a hand-computed oracle, then verify top-K is its **prefix**.
+7. If using a heap, compare against the full-sort oracle on the same canonical input.
+8. Optimize the algorithm only after proving ranking logic right.
 
-### 20.2. Khi số record giảm bất thường sau `distinct`
+### 20.2. When record counts drop unexpectedly after `distinct`
 
-1. Xem `distinct` đang chạy trên **kiểu nào**: `Delivery`, `Event`, `String tag` hay một DTO mutable.
-2. Kiểm `equals/hashCode` của kiểu phần tử.
-3. Tách `exactDuplicate` và `sameID/differentVersion` thành hai chỉ số riêng.
-4. Phát hiện same-ID/same-version conflict, **không** tự chọn latest arrival.
-5. Nếu đang dùng `TreeSet`, kiểm comparator có `compare(a,b)==0` cho hai business IDs khác nhau không.
-6. So counts: `received`, `invalid`, `exactDuplicates`, `superseded`, `conflictedPayloads`, `canonical`.
-7. Nếu source stream dài hơn một batch, kiểm dedup TTL/checkpoint và replay horizon.
+1. Check **which type** `distinct` runs on: `Delivery`, `Event`, `String tag`, or a mutable DTO.
+2. Inspect `equals/hashCode` on that element type.
+3. Separate `exactDuplicate` and `sameID/differentVersion` into distinct metrics.
+4. Detect same-ID/same-version conflicts; **never** silently pick latest arrival.
+5. If using `TreeSet`, check whether the comparator returns `compare(a,b)==0` for two different business IDs.
+6. Reconcile counts: `received`, `invalid`, `exactDuplicates`, `superseded`, `conflictedPayloads`, `canonical`.
+7. If the source stream spans beyond one batch, check dedup TTL/checkpoints and replay horizon.
 
-### 20.3. Khi `.sorted().limit(k)` gây áp lực RAM
+### 20.3. When `.sorted().limit(k)` stresses RAM
 
-1. Đo n, số unique keys, sort duration, heap, allocation và GC.
-2. Kiểm có vô tình `.toList()` materialize toàn bộ nguồn trước khi sort không.
-3. Nếu chỉ cần top-K, cân nhắc bounded heap và đo O(k) ranking memory.
-4. Nếu cần full sorted list, chọn external sort hoặc backend có khả năng spill/index.
-5. Với partitioned input, cân nhắc local top-K **sau khi đã bảo đảm canonical identity**.
-6. Đừng bỏ dedup/conflict validation để chạy nhanh hơn.
-7. Kiểm limit có làm mất nhiệm vụ phân loại nguồn/quarantine hoặc completion barrier không.
+1. Measure n, unique key count, sort duration, heap, allocations, and GC.
+2. Check if `.toList()` accidentally materializes the whole source before sorting.
+3. If only top-K is needed, consider a bounded heap and verify O(k) ranking memory.
+4. If a full sorted list is required, use external sorting or a backend supporting spill/indexes.
+5. For partitioned inputs, consider local top-K **only after canonical identity is guaranteed**.
+6. Never drop dedup/conflict validation just to go faster.
+7. Ensure `limit` does not bypass source classification/quarantine or completion barriers.
 
-### 20.4. Khi phân trang lặp/mất phần tử
+### 20.4. When pagination duplicates or skips items
 
-1. Xác nhận comparator có **total ordering key** đủ phân biệt.
-2. Kiểm các trang dùng **cùng source snapshot/version**.
-3. Kiểm `skip`/`limit` có được áp sau cùng một pipeline validate/dedup/sort không.
-4. Nếu dữ liệu thay đổi liên tục, cân nhắc cursor/keyset pagination.
-5. Không dùng `HashSet` iteration order hoặc wall-clock arrival làm thứ tự ổn định.
-6. Kiểm khi một bản order đổi version/amount giữa lần xem trang 1 và 2.
+1. Verify the comparator provides a distinguishing **total ordering key**.
+2. Ensure pages read against **the same source snapshot/version**.
+3. Ensure `skip`/`limit` run after the exact same validate/dedup/sort pipeline.
+4. If underlying data mutates continuously, switch to cursor/keyset pagination.
+5. Never use `HashSet` iteration order or wall-clock arrival as a stable ordering.
+6. Check what happens when an order changes version/amount between page 1 and page 2 views.
 
-### 20.5. Khi có version conflict
+### 20.5. When version conflicts occur
 
-1. Đánh dấu ID/conflict group và lưu hai payload có provenance.
-2. Không công bố final nếu nghiệp vụ yêu cầu phân giải tất cả conflict.
-3. Kiểm nguồn authoritative, version semantics và lịch sử CDC/replay.
-4. Nếu quyết định correction, tạo **state/output revision** theo hợp đồng.
-5. Kiểm sink upsert/transaction/idempotency, tránh ghi đè bản mới bằng retry cũ.
-6. Đối soát lại aggregate, ranking, top-K, per-key counts và quality status.
+1. Flag the ID/conflict group and store both payloads with provenance.
+2. Block final publication if business requires all conflicts resolved.
+3. Check the authoritative source, version semantics, and CDC/replay history.
+4. If issuing a correction, emit a **state/output revision** per contract.
+5. Verify sink upsert/transaction/idempotency so stale retries cannot overwrite newer versions.
+6. Reconcile aggregates, rankings, top-K, per-key counts, and quality status.
 
-### 20.6. Khi đổi sang parallel Stream
+### 20.6. When switching to parallel Streams
 
-1. Giữ một baseline tuần tự và snapshot input cố định.
-2. Không dùng stateful `filter` để dedup.
-3. Kiểm ordered requirements và `findAny/limit/skip/distinct`.
-4. Xác minh collector/combiner và tính associative của phép gộp.
-5. Kiểm nguồn/sink không bị truy cập không thread-safe.
-6. Benchmark đầy đủ throughput, memory, GC, latency và error rate.
+1. Keep a sequential baseline and fixed input snapshot.
+2. Never use stateful `filter` for deduplication.
+3. Audit ordered requirements and `findAny/limit/skip/distinct`.
+4. Verify collector/combiner logic and associativity of merges.
+5. Ensure no unsynchronized access to sources/sinks.
+6. Benchmark throughput, memory, GC, latency, and error rates thoroughly.
 
-**Dừng và giữ bằng chứng** tốt hơn việc tạo một top-K có vẻ hợp lý nhưng sai trạng thái nguồn/canonicalization.
+**Stopping and preserving evidence** is always better than emitting a plausible-looking top-K built on broken source state or canonicalization.
 
-## 21. Những ngộ nhận dễ gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it's wrong | Accurate understanding |
 | --- | --- | --- |
-| “`sorted()` luôn sắp số tiền đúng.” | String/number/comparator khác nhau | Parse đúng kiểu, dùng comparator theo business key |
-| “`sorted()` tự loại trùng.” | Sorting chỉ đổi thứ tự | Muốn dedup phải có equality/identity policy |
-| “`distinct()` hiểu `orderId`.” | Nó so `equals` của phần tử | Map sang cấp payload hoặc group theo business ID |
-| “Hai delivery khác offset chắc là hai giao dịch.” | Một event có thể replay/cross-partition | Offset là vị trí nhận, ID là danh tính logic |
-| “Same ID luôn giữ bản đầu.” | Có thể có version mới | Chọn theo version/authority và xử lý conflict |
-| “Same-version payload khác thì lấy bản tiền cao.” | Không có căn cứ dữ liệu đúng | Fail-closed/quarantine hoặc source priority đã định nghĩa |
-| “`distinct` sau sort tự giữ version cao nhất.” | Different versions không `equals` | Group và `max(version)` sau kiểm conflict |
-| “`TreeSet` và Stream.distinct là một.” | TreeSet dùng comparator, distinct dùng equality | Tách rõ comparator/order và identity |
-| “Comparator `(a,b)->a.amount-b.amount` an toàn.” | Tràn số làm sai compare | `comparingLong`/`Long.compare` |
-| “`reversed().thenComparing(id)` và `thenComparing(id).reversed()` giống nhau.” | Cái sau đảo cả tie-breaker | Kiểm thứ tự khóa chính/phụ |
-| “Stable sort làm kết quả luôn deterministic.” | Encounter order nguồn có thể thay đổi | Comparator đủ tie-breaker hoặc snapshot order chốt |
-| “`limit(3).sorted()` là global top 3.” | Chỉ sort ba phần tử đầu | `sorted().limit(3)` trên canonical toàn tập |
-| “`distinct().limit(3)` bằng `limit(3).distinct()`.” | Giới hạn ở các quần thể khác nhau | Xác định cần ba unique hay unique của ba delivery |
-| “`takeWhile` giống `filter`.” | Prefix khác lọc toàn tập | Dùng đúng mục tiêu theo ordered input |
-| “`skip` có thể dùng cho pagination bất chấp nguồn đổi.” | Thêm bản mới làm dịch vị trí | Snapshot + total order hoặc keyset |
-| “`limit(10)` bảo đảm chỉ đọc 10 record.” | Filter/sort upstream có thể duyệt toàn nguồn | Phân biệt output size và source work |
-| “`sorted().limit(10)` dùng O(10) RAM.” | Sort có thể buffer phần lớn n | Heap top-K hoặc external sort nếu cần |
-| “Heap top-K làm toàn pipeline dùng O(K).” | Dedup/version state vẫn có cardinality lớn | Đánh giá chi phí từng stage |
-| “`distinct` trên stream vô hạn an toàn bộ nhớ.” | State đã thấy có thể tăng mãi | Dedup state/window/TTL theo horizon |
-| “`parallelStream` luôn nhanh hơn và kết quả vẫn vậy.” | State/order/overhead và side effects | Benchmark, oracle và ràng buộc collector |
-| “Top-K local từ từng worker luôn gộp được.” | Cross-partition version/conflict còn tồn tại | Canonical hóa identity toàn cục trước |
-| “Top-K đúng là batch đã xử lý đủ nguồn.” | Có thể thiếu partition/manifest | Đối soát coverage riêng |
-| “Đã sort rồi có thể ACK broker.” | Sorting không gắn source safe progress | Checkpoint + source/sink protocol |
-| “`reconciliation=PASS` nghĩa publish final.” | Có thể còn conflict phải giải quyết | Phân biệt internal invariant và quality gate |
-| “Java Stream chính là streaming engine.” | Không có watermark/checkpoint sẵn | Xử lý liên tục cần state/recovery/window semantics |
+| "`sorted()` always sorts amounts right." | Strings, numbers, and comparators differ | Parse to numeric types; use business-key comparator |
+| "`sorted()` deduplicates automatically." | Sorting only reorders | Dedup requires explicit equality/identity policy |
+| "`distinct()` understands `orderId`." | It compares element `equals` | Map to payload level or group by business ID |
+| "Two deliveries at different offsets must be two transactions." | One event can replay/span partitions | Offset is delivery position; ID is logical identity |
+| "For same ID, always keep first." | Newer versions may arrive | Pick by version/authority and check conflicts |
+| "If same-version payloads differ, pick higher amount." | Unfounded data selection | Fail closed / quarantine or apply defined source priority |
+| "`distinct` after sort keeps highest version." | Different versions aren't `equals` | Group and `max(version)` after conflict check |
+| "`TreeSet` and `Stream.distinct` behave identically." | TreeSet uses comparator; distinct uses equality | Separate comparator order from identity |
+| "Comparator `(a,b)->a.amount-b.amount` is safe." | Numeric subtraction can overflow | Use `comparingLong`/`Long.compare` |
+| "`reversed().thenComparing(id)` equals `thenComparing(id).reversed()`." | The latter flips the tie-breaker too | Check primary/secondary key directions |
+| "Stable sort always makes output deterministic." | Source encounter order may fluctuate | Provide full tie-breaker or frozen snapshot order |
+| "`limit(3).sorted()` gives global top 3." | Only sorts first three elements | `sorted().limit(3)` over full canonical set |
+| "`distinct().limit(3)` equals `limit(3).distinct()`." | Limits apply to different populations | Clarify three unique vs unique within first three |
+| "`takeWhile` is like `filter`." | Prefix vs whole-stream filtering | Choose based on ordered prefix semantics |
+| "`skip` works for pagination even as source mutates." | Inserts shift offsets | Use snapshots + total order or keyset cursors |
+| "`limit(10)` guarantees reading at most 10 records." | Upstream filter/sort may scan whole source | Distinguish output size from source work |
+| "`sorted().limit(10)` uses O(10) RAM." | Sort may buffer most of n | Use bounded heap or external sort if needed |
+| "Heap top-K makes the whole pipeline O(K) memory." | Dedup/version state still scales with keys | Budget memory for every stage |
+| "`distinct` on infinite streams is memory-safe." | Seen set can grow forever | Bound dedup state/windows/TTL by horizon |
+| "`parallelStream` is always faster with identical results." | State/order/overhead and side effects matter | Benchmark, compare oracle, check collector contracts |
+| "Per-worker local top-Ks always merge cleanly." | Cross-partition versions/conflicts exist | Canonicalize identity globally first |
+| "Right top-K means batch read full source." | Partitions/manifest entries may be missing | Reconcile coverage separately |
+| "Once sorted, broker offsets can be ACKed." | Sorting does not track safe source progress | Use checkpoints and source/sink protocols |
+| "`reconciliation=PASS` allows final publish." | Unresolved conflicts may remain | Distinguish internal invariants from quality gates |
+| "Java Stream is a streaming engine." | Lacks built-in watermarks/checkpoints | Continuous streams need state/recovery/window protocols |
 
-## 22. Tình huống tự thực hành
+## 22. Self-Practice Scenarios
 
-### 22.1. Hai bản bằng điểm nhưng khác ID
+### 22.1. Two records with equal score, different IDs
 
 ~~~text
 Event A: score=95
@@ -2119,21 +2119,21 @@ Event B: score=95
 Event C: score=90
 ~~~
 
-**Yêu cầu:** Lấy top 2 theo score giảm dần, ID tăng dần. Nếu encounter order B,A,C thì top 2 phải là gì?
+**Task:** Return top 2 by descending score, ascending ID. If encounter order is B,A,C, what must top 2 be?
 
-**Gợi ý:** `[A:95, B:95]`. Comparator phải có `thenComparing(ID)`, không chọn thứ tự theo arrival.
+**Hint:** `[A:95, B:95]`. Comparator must include `thenComparing(ID)`, not rely on arrival order.
 
-### 22.2. Giới hạn trước và sau distinct
+### 22.2. Limiting before and after distinct
 
 ~~~text
 input=[A,A,B,C,D]
 ~~~
 
-**Yêu cầu:** So `distinct().limit(3)` với `limit(3).distinct()`.
+**Task:** Compare `distinct().limit(3)` vs `limit(3).distinct()`.
 
-**Gợi ý:** `[A,B,C]` so với `[A,B]`.
+**Hint:** `[A,B,C]` vs `[A,B]`.
 
-### 22.3. Chọn bản mới nhất
+### 22.3. Selecting the latest version
 
 ~~~text
 O1/v1 amount=100
@@ -2141,190 +2141,190 @@ O1/v2 amount=130
 O2/v1 amount=120
 ~~~
 
-**Yêu cầu:** Tạo snapshot doanh thu hiện tại, có được cộng 100+130+120 không?
+**Task:** Build a current-revenue snapshot; should you sum 100+130+120?
 
-**Gợi ý:** Không, với mô hình **snapshot cập nhật theo entity** phải chọn O1/v2=130 và O2/v1=120, tổng 250. Với event **delta** thì semantics khác và không áp dụng quy tắc này.
+**Hint:** No; under an **entity-replacement snapshot** model, select O1/v2=130 and O2/v1=120, total 250. For **delta** events, semantics differ and this rule wouldn't apply.
 
-### 22.4. Xung đột cùng version
+### 22.4. Same-version conflict
 
 ~~~text
 O1/v2 amount=130
 O1/v2 amount=135
 ~~~
 
-**Yêu cầu:** Làm sao quyết định bản đúng?
+**Task:** How do you decide which record is right?
 
-**Gợi ý:** Không thể từ amount/arrival đơn thuần; cần authority/version contract hoặc quarantine/conflict. `sorted(amount).findFirst()` không tự xác minh nguồn.
+**Hint:** You cannot tell from amount or arrival alone; apply an authority/version contract or quarantine/conflict. `sorted(amount).findFirst()` does not validate source truth.
 
-### 22.5. Top-K theo SKU
+### 22.5. Top-K per SKU
 
 ~~~text
 BOOK: 100,90,80
 PEN : 200,70,50
 ~~~
 
-**Yêu cầu:** Top 2 toàn tập và top 2 của mỗi SKU?
+**Task:** What are global top 2 and per-SKU top 2?
 
-**Gợi ý:** Global `[PEN:200,BOOK:100]` theo score; per SKU `BOOK=[100,90]`, `PEN=[200,70]`. Nếu có ID trùng/tie phải cung cấp tie-breaker.
+**Hint:** Global `[PEN:200,BOOK:100]` by score; per SKU `BOOK=[100,90]`, `PEN=[200,70]`. Include an ID tie-breaker if scores tie.
 
-### 22.6. Trang bị lặp sau cập nhật
+### 22.6. Duplicate item across pages after update
 
 ~~~text
-Trang 1 (size 2): [A:100,B:90]
-Sau đó X:110 xuất hiện.
-Trang 2 (skip 2) trên snapshot mới có gì?
+Page 1 (size 2): [A:100,B:90]
+Then X:110 arrives.
+What does Page 2 (skip 2) on the new snapshot contain?
 ~~~
 
-**Gợi ý:** Ranking mới `[X:110,A:100,B:90,...]`, `skip(2)` có thể trả B một lần nữa. Cần snapshot consistent hoặc keyset cursor.
+**Hint:** New ranking `[X:110,A:100,B:90,...]`, so `skip(2)` can repeat B. Use consistent snapshots or keyset cursors.
 
-### 22.7. Local top-K không đủ
+### 22.7. Local top-K is insufficient
 
 ~~~text
 P0: O3/v1 amount=150
 P1: O3/v2 amount=160
 ~~~
 
-**Yêu cầu:** Vì sao local sort/limit rồi merge có thể sai?
+**Task:** Why can local sort/limit followed by merge fail?
 
-**Gợi ý:** Vì hai bản là **một entity ở hai version**, không phải hai order. Cần canonical state theo O3 trước global ranking.
+**Hint:** Both rows represent **one entity at two versions**, not two distinct orders. Canonicalize O3 state before global ranking.
 
-### 22.8. Báo cáo 790 VND nhưng còn O-06 conflict
+### 22.8. 790 VND total yet O-06 still in conflict
 
-**Yêu cầu:** Có nên ghi report vào bảng final và đánh dấu SUCCEEDED?
+**Task:** Should the report be written to the final table and marked SUCCEEDED?
 
-**Gợi ý:** Theo policy demo, **không**. 790 VND là tổng của **tập không xung đột**; O-06 chưa xác định 200 hay 210. Cần giải quyết conflict hoặc có quyết định loại trừ được kiểm toán rồi mới xác nhận final.
+**Hint:** Per demo policy, **no**. 790 VND sums only the **non-conflicting set**; O-06 is unresolved between 200 and 210. Resolve the conflict or obtain an audited exclusion decision before finalizing.
 
-## 23. Tự kiểm tra
+## 23. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. `sorted`, `distinct`, `limit` và `skip` thuộc nhóm thao tác Stream nào? Điều gì kích hoạt chúng?
-2. Encounter order có đồng nghĩa đã sắp xếp theo amount hay event time không?
-3. Khi nào dùng `sorted()` không tham số và khi nào phải truyền `Comparator`?
-4. Với amount bằng nhau, vì sao cần tie-breaker ID?
-5. `Comparator.comparingLong(...).reversed().thenComparing(id)` khác `comparingLong(...).thenComparing(id).reversed()` ở điểm nào?
-6. Vì sao comparator dựa trên `(int)(a.amount-b.amount)` nguy hiểm?
-7. Stable sort có tự làm kết quả deterministic khi nguồn là unordered `HashSet` không?
-8. `distinct()` dùng tiêu chí equality nào? Có tự dedup theo `eventId` không?
-9. Vì sao `Delivery(partition,offset,event)` và `Event(id,payload)` cho số lượng distinct khác nhau?
-10. Nếu một `record Event` có version 1 và version 2, `.distinct()` có xóa version 1 không?
-11. Vì sao `TreeSet` với comparator chỉ so amount có thể làm mất hai order cùng amount?
-12. Định nghĩa exact duplicate, superseded và same-version conflict trong bộ dữ liệu minh họa.
-13. Nếu same `orderId/version` có amount 200 và 210, vì sao không lấy 210 đơn giản vì lớn hơn?
-14. Vì sao dùng `HashSet` mutable ngoài lambda `filter(seen::add)` không phải chính sách version dedup an toàn?
-15. `distinct().limit(3)` trên `[A,A,B,C]` trả gì? `limit(3).distinct()` trả gì?
-16. `sorted(desc).limit(2)` trên `[10,80,20,90]` trả gì? `limit(2).sorted(desc)` trả gì?
-17. `filter(even).limit(2)` trên `[1,2,3,4]` khác `limit(2).filter(even)` như thế nào?
-18. `takeWhile` có giống `filter` không? Điều gì xảy ra khi predicate sai ở giữa Stream ordered?
-19. `skip(3).limit(4)` trên `IntStream.rangeClosed(1,10)` trả các số nào?
-20. Khi các page được đọc trên hai snapshot khác nhau, một order có thể xuất hiện ở cả hai trang không? Vì sao?
-21. `limit(10)` có chứng minh đã đọc nhiều nhất 10 input records không?
-22. Vì sao `sorted().limit(3)` có thể tốn O(n) RAM cho n rất lớn?
-23. Khi nào bounded heap O(K) cho ranking giúp tiết kiệm bộ nhớ? Nó có làm dedup state giảm còn O(K) không?
-24. Comparator heap nên làm phần tử **tốt nhất** hay **kém nhất** nằm ở đầu để giữ top-K hiệu quả?
-25. Top 2 global và top 2 per SKU khác nhau ra sao?
-26. Với 15 deliveries của demo, số `invalid`, `exactDuplicates`, `superseded`, `conflictedUniquePayloads`, `canonical` lần lượt là bao nhiêu?
-27. Vì sao số distinct `Delivery` là 15, còn distinct payload `Event` là 13?
-28. Vì sao O-03/v1=150 không được cộng cùng O-03/v2=160 trong snapshot mới nhất?
-29. O-06 ảnh hưởng thế nào đến qualityStatus và tính hợp lệ của báo cáo final?
-30. Tổng canonical theo BOOK/PEN và grandTotal là bao nhiêu?
-31. Kể tám order theo thứ tự ranking trong demo.
-32. Top3 và `skip(2).limit(3)` trong demo cho những order nào?
-33. Top2 theo SKU BOOK và PEN lần lượt gồm những order nào?
-34. Vì sao local top-K của từng partition có thể không ghép thành global top-K đúng khi có version cross-partition?
-35. Khi chạy parallel, phép `distinct` của ordered Stream có thể tốn kém vì sao?
-36. `unordered().limit(3)` có dùng được để lấy ba sự kiện nghiệp vụ đầu tiên không?
-37. Java Stream API có cung cấp checkpoint, watermark và replay sink transaction tự động không?
-38. Tại sao output top-K đúng của một snapshot chưa chứng minh source manifest đã đầy đủ?
-39. Replay từ broker khác gì việc `distinct()` loại bản ghi trùng trong một `List`?
-40. Nêu ba test cần có trước khi tối ưu top-K bằng heap hoặc parallel Stream.
+1. Which Stream category do `sorted`, `distinct`, `limit`, and `skip` belong to? What triggers them?
+2. Does encounter order imply sorted by amount or event time?
+3. When should you use parameterless `sorted()` vs passing a `Comparator`?
+4. When amounts tie, why is an ID tie-breaker needed?
+5. How does `Comparator.comparingLong(...).reversed().thenComparing(id)` differ from `comparingLong(...).thenComparing(id).reversed()`?
+6. Why is a comparator based on `(int)(a.amount-b.amount)` dangerous?
+7. Does stable sort make output deterministic when the source is an unordered `HashSet`?
+8. What equality criterion does `distinct()` use? Does it deduplicate by `eventId` automatically?
+9. Why do `Delivery(partition,offset,event)` and `Event(id,payload)` yield different distinct counts?
+10. If `record Event` has version 1 and version 2, does `.distinct()` remove version 1?
+11. Why can a `TreeSet` with an amount-only comparator drop two distinct orders with equal amounts?
+12. Define exact duplicate, superseded, and same-version conflict in the sample dataset.
+13. If the same `orderId/version` has amounts 200 and 210, why not simply pick 210 as larger?
+14. Why is an external mutable `HashSet` in `filter(seen::add)` not a safe version-dedup policy?
+15. What does `distinct().limit(3)` return on `[A,A,B,C]`? What does `limit(3).distinct()` return?
+16. What does `sorted(desc).limit(2)` return on `[10,80,20,90]`? What does `limit(2).sorted(desc)` return?
+17. How does `filter(even).limit(2)` on `[1,2,3,4]` differ from `limit(2).filter(even)`?
+18. Is `takeWhile` like `filter`? What happens when the predicate fails partway through an ordered Stream?
+19. What numbers does `skip(3).limit(4)` on `IntStream.rangeClosed(1,10)` return?
+20. When pages are read over two different snapshots, can an order appear on both pages? Why?
+21. Does `limit(10)` prove at most 10 input records were read?
+22. Why can `sorted().limit(3)` consume O(n) RAM for very large n?
+23. When does an O(K) bounded heap save ranking memory? Does it reduce dedup state to O(K)?
+24. Should the heap comparator place the **best** or **worst** element at the root to retain top-K efficiently?
+25. How do global top 2 and per-SKU top 2 differ?
+26. For the 15 deliveries in the demo, what are the exact counts for `invalid`, `exactDuplicates`, `superseded`, `conflictedUniquePayloads`, and `canonical`?
+27. Why is distinct `Delivery` count 15 while distinct `Event` payload count is 13?
+28. Why isn't O-03/v1=150 summed alongside O-03/v2=160 in the latest snapshot?
+29. How does O-06 affect `qualityStatus` and final report eligibility?
+30. What are the canonical totals for BOOK, PEN, and grandTotal?
+31. List the eight orders in ranking order from the demo.
+32. Which orders appear in `top3` and `skip(2).limit(3)` in the demo?
+33. Which orders are top 2 per SKU for BOOK and PEN respectively?
+34. Why can per-partition local top-K fail to merge into a valid global top-K when versions span partitions?
+35. Why can `distinct` on an ordered Stream be costly when run in parallel?
+36. Can `unordered().limit(3)` be used to retrieve the first three business events?
+37. Does the Java Stream API automatically provide checkpoints, watermarks, and sink replay transactions?
+38. Why doesn't a right top-K output for a snapshot prove the source manifest was complete?
+39. How does broker replay differ from `distinct()` removing duplicates in a `List`?
+40. Name three tests needed before optimizing top-K with a heap or parallel Stream.
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. **Intermediate operations**; terminal operation như `toList`, `collect`, `count` kích hoạt traversal theo nhu cầu.
-2. **Không.** Encounter order là thứ tự nguồn, có thể không phải giá trị tăng/giảm hay event time.
-3. Không tham số cho kiểu `Comparable` có natural order phù hợp; comparator khi cần khóa/thứ tự nghiệp vụ.
-4. Để hai phần tử cùng score được xếp **xác định**, không phụ thuộc ngẫu nhiên vào thứ tự nguồn/worker.
-5. Biểu thức đầu đảo amount rồi ID tăng; biểu thức sau đảo cả amount và ID.
-6. Hiệu số có thể tràn kiểu số và phá tính bắc cầu/dấu so sánh; dùng `comparingLong`/`Long.compare`.
-7. **Không.** Stable sort chỉ giữ thứ tự của phần tử compare bằng 0 nếu có encounter order; nguồn unordered không cung cấp thứ tự đó.
-8. Theo `equals` của phần tử (và hashing nội bộ tương ứng), không tự hiểu event ID nghiệp vụ.
-9. `Delivery` còn partition/offset; hai lần nhận cùng Event vẫn là hai Delivery khác nhau.
-10. **Không**, version là một trường của record nên hai Event khác nhau; phải chọn newest theo policy.
-11. `TreeSet` coi comparator trả 0 như cùng phần tử, có thể bỏ mất order khác ID.
-12. Exact duplicate: cùng toàn payload/version; superseded: bản version cũ hơn bản hợp lệ mới; conflict: cùng ID/version khác payload.
-13. Không có căn cứ một bản đúng hơn; cần authority/contract/quarantine.
-14. Phụ thuộc encounter order, không thread-safe với HashSet và không kiểm conflict/version chính xác.
-15. `[A,B,C]` so với `[A,B]`.
-16. `[90,80]` so với `[80,10]`.
-17. `[2,4]` so với `[2]`.
-18. **Không**; `takeWhile` lấy prefix liên tiếp thỏa điều kiện, dừng ở phần tử sai đầu tiên.
+1. **Intermediate operations**; terminal operations like `toList`, `collect`, or `count` trigger on-demand traversal.
+2. **No.** Encounter order is source order, which need not be sorted by value or event time.
+3. Parameterless for `Comparable` types with fitting natural order; a comparator when business keys/order are needed.
+4. So tied items sort **deterministically** instead of depending randomly on source/worker order.
+5. The first reverses amount then sorts ID ascending; the second reverses both amount and ID.
+6. Subtraction can overflow and violate transitivity/sign consistency; use `comparingLong`/`Long.compare`.
+7. **No.** Stable sort only preserves relative order of items comparing equal when encounter order exists; unordered sources lack that order.
+8. Element `equals` (and corresponding internal hashing), not business event IDs automatically.
+9. `Delivery` includes partition/offset; two receipts of the same Event are two distinct Deliveries.
+10. **No**, version is a record component so the two Events differ; pick newest per policy.
+11. `TreeSet` treats comparator return 0 as the same element, potentially dropping orders with different IDs.
+12. Exact duplicate: identical full payload/version; superseded: older version replaced by valid newer one; conflict: same ID/version with different payload.
+13. No evidence one is truer; requires authority/contract/quarantine.
+14. Depends on encounter order, `HashSet` is not thread-safe, and it misses conflict/version checks.
+15. `[A,B,C]` vs `[A,B]`.
+16. `[90,80]` vs `[80,10]`.
+17. `[2,4]` vs `[2]`.
+18. **No**; `takeWhile` takes the contiguous matching prefix, stopping at the first mismatch.
 19. `[4,5,6,7]`.
-20. Có. Bản mới chèn trước làm lệch offset; cần snapshot hoặc cursor theo sort key.
-21. Không. Upstream filter/sort có thể phải duyệt rất nhiều input để tạo 10 output.
-22. Global sort thường cần buffer phần lớn đầu vào dù cuối cùng chỉ lấy K phần tử.
-23. Khi chỉ cần top-K của một tập canonical lớn; heap giới hạn **bộ nhớ ranking** O(K), nhưng dedup/version state vẫn có thể O(unique keys).
-24. **Kém nhất** ở đầu để có thể thay khi phần tử tốt hơn đến; ví dụ `PriorityQueue<>(RANKING.reversed())` khi `RANKING` xếp best trước.
-25. Global lấy K phần tử từ **toàn tập**, per SKU lấy tới K phần tử **trong mỗi nhóm**.
+20. Yes. Newly inserted items shift offsets; use a consistent snapshot or keyset cursor.
+21. No. Upstream filter/sort may traverse many inputs to emit 10 outputs.
+22. Global sort typically buffers most of the input even though only K items are kept at the end.
+23. When needing top-K over a large canonical set; heap bounds **ranking memory** to O(K), while dedup/version state can still be O(unique keys).
+24. **Worst** at the root so better arrivals can evict it; e.g., `PriorityQueue<>(RANKING.reversed())` when `RANKING` puts best first.
+25. Global picks K across **the whole set**; per-SKU picks up to K **within each group**.
 26. `invalid=1`, `exactDuplicates=2`, `superseded=2`, `conflictedUniquePayloads=2`, `canonical=8`.
-27. Hai delivery có vị trí khác nhưng payload Event bằng nhau; có hai exact duplicate nên 15−2=13 payload distinct (tính cả invalid).
-28. Vì event mô tả **snapshot thay thế**, không phải hai lần cộng tiền độc lập; v2 thay v1.
-29. O-06 cùng version có 200 và 210, cả nhóm bị cách ly; `BLOCKED_PENDING_CONFLICT_RESOLUTION`, không publish final khi chưa giải quyết.
-30. `BOOK=510`, `PEN=280`, tổng `790 VND` cho canonical không xung đột.
+27. Two deliveries have different positions yet equal Event payloads; two exact duplicates reduce 15−2=13 distinct payloads (including invalid).
+28. Because events represent **replacing entity snapshots**, not two independent additions; v2 supersedes v1.
+29. O-06's same version has 200 and 210, quarantining the group; `BLOCKED_PENDING_CONFLICT_RESOLUTION`, barring final publication until resolved.
+30. `BOOK=510`, `PEN=280`, total `790 VND` for non-conflicting canonicals.
 31. `O-03,O-04,O-05,O-01,O-02,O-09,O-10,O-07`.
 32. Top3: `O-03,O-04,O-05`; skip2/limit3: `O-05,O-01,O-02`.
 33. BOOK: `O-03,O-05`; PEN: `O-04,O-02`.
-34. Một entity có bản cũ ở partition này, bản mới ở partition khác; cần canonical hóa identity/version trước ranking.
-35. Phải bảo toàn đại diện đầu theo encounter order, có thể cần buffer/synchronization.
-36. Không; bỏ ràng buộc order nên chỉ phù hợp khi **bất kỳ ba phần tử** nào cũng đáp ứng hợp đồng.
-37. **Không.** Cần framework/protocol cho state, window, source offset, checkpoint và sink.
-38. Có thể thiếu partition/event chưa đọc; đối soát source coverage và input snapshot riêng.
-39. Broker replay liên quan thời điểm crash/checkpoint/sink; `distinct` chỉ xử lý equality trong một traversal cụ thể, không giữ history bền vững.
-40. Ví dụ: so oracle full sort, test ties/comparator, test version/conflict, kiểm heap trên nhiều K, chạy parallel vs sequential, đo memory/throughput.
+34. An entity's old version may sit on one partition and newer version on another; canonicalize identity/version before ranking.
+35. It must preserve the first representative in encounter order, requiring buffering/synchronization.
+36. No; it drops ordering guarantees, fitting only when **any three elements** satisfy the contract.
+37. **No.** Frameworks/protocols are needed for state, windows, source offsets, checkpoints, and sinks.
+38. Partitions/events might be missing; reconcile source coverage and input snapshot separately.
+39. Broker replay involves crashes/checkpoints/sinks; `distinct` only handles equality within one traversal without durable history.
+40. E.g.: compare against full-sort oracle, test ties/comparators, test versions/conflicts, test heap across varied K, compare parallel vs sequential, and measure memory/throughput.
 
-## 24. Tổng kết và nguyên tắc áp dụng
+## 24. Summary and Application Principles
 
-### 24.1. Một bảng lựa chọn thao tác
+### 24.1. Quick operation selection table
 
-| Câu hỏi nghiệp vụ | Cách tiếp cận | Điều phải xác minh |
+| Business question | Approach | What to verify |
 | --- | --- | --- |
-| “Sắp các đơn theo tiền giảm dần?” | `sorted(comparingLong(...).reversed().thenComparing(id))` | Comparator và tie-breaker |
-| “Loại tag lặp trong một List?” | `flatMap(tags).distinct()` | Equality và mức phần tử được so |
-| “Loại delivery trùng cùng payload?” | `map(Delivery::event).distinct()` | Không nhầm offset với event ID |
-| “Giữ bản cập nhật mới nhất?” | Group ID, kiểm conflict, `max(version)` | Version semantics và quarantine |
-| “Lấy top 10 toàn batch?” | Canonical → `sorted(rank).limit(10)` | Source đầy đủ, ranking tổng |
-| “Lấy trang thứ hai?” | Snapshot → `sorted(totalOrder).skip(n).limit(k)` | Snapshot/cursor ổn định |
-| “Top K từng nhóm?” | `groupingBy` + sort/limit trong group | Không nhầm global limit |
-| “Top K ít RAM?” | Heap bounded sau canonicalization | K, comparator, oracle, state memory |
-| “Top K real-time?” | Keyed/window state + revisions | Late events, updates, watermark |
-| “Replay an toàn sau crash?” | Checkpoint + dedup + sink idempotency | Source safe progress và output version |
+| "Sort orders descending by amount?" | `sorted(comparingLong(...).reversed().thenComparing(id))` | Comparator and tie-breaker |
+| "Remove duplicate tags in a List?" | `flatMap(tags).distinct()` | Equality and element comparison level |
+| "Drop duplicate deliveries with same payload?" | `map(Delivery::event).distinct()` | Do not confuse offset with event ID |
+| "Keep the latest update?" | Group by ID, check conflicts, `max(version)` | Version semantics and quarantine |
+| "Get batch-wide top 10?" | Canonical → `sorted(rank).limit(10)` | Complete source, total ranking order |
+| "Get page two?" | Snapshot → `sorted(totalOrder).skip(n).limit(k)` | Stable snapshot/cursor |
+| "Top K per group?" | `groupingBy` + per-group sort/limit | Do not confuse with global limit |
+| "Low-RAM top K?" | Bounded heap after canonicalization | K, comparator, oracle, state memory |
+| "Real-time top K?" | Keyed/window state + revisions | Late events, updates, watermarks |
+| "Safe replay after crash?" | Checkpoints + dedup + sink idempotency | Safe source progress and output versions |
 
-### 24.2. Checklist trước khi công bố ranking
+### 24.2. Checklist before publishing rankings
 
-1. **Nguồn đã đủ và ổn định chưa?** Source snapshot, partitions, offsets/ranges.
-2. **Mỗi record có danh tính và version rõ chưa?** Exact duplicate, update và conflict khác nhau.
-3. **Invalid đã được phân loại chưa?** Không âm thầm mất record vì `filter`.
-4. **Khóa equality có đúng không?** `Delivery.distinct()` khác `Event.distinct()`.
-5. **Same-version conflict có bị phát hiện không?** Không chọn bản theo arrival/amount.
-6. **Sort key đủ xác định chưa?** Amount giảm, ID tăng; comparator không overflow.
-7. **Đặt `limit/skip` đúng vị trí chưa?** Chỉ giới hạn tập canonical đã sort khi muốn global top/page.
-8. **Đang lấy global hay per-group top-K?** Giới hạn ở đúng cấp nhóm.
-9. **Chi phí bộ nhớ có chấp nhận được không?** Sort buffer, distinct state, grouping cardinality.
-10. **Có kiểm thử sequential oracle chưa?** So top-K, per-key totals, counts, exact duplicates, conflicts.
-11. **Có thể replay/restore không?** Khi sang streaming, nguồn và keyed state cần checkpoint.
-12. **Đầu ra đã đủ điều kiện final chưa?** `reconciliation=PASS` không được che `qualityStatus=BLOCKED`.
+1. **Is the source complete and stable?** Source snapshot, partitions, offsets/ranges.
+2. **Does every record have clear identity and version?** Distinguish exact duplicates, updates, and conflicts.
+3. **Are invalid records classified?** Never lose records silently via `filter`.
+4. **Is equality keyed at the right level?** `Delivery.distinct()` differs from `Event.distinct()`.
+5. **Are same-version conflicts detected?** Never pick by arrival order or amount.
+6. **Is the sort key deterministic?** Descending amount, ascending ID; overflow-safe comparator.
+7. **Are `limit/skip` placed properly?** Only limit sorted canonical sets for global top/pages.
+8. **Are you computing global or per-group top-K?** Apply limits at the right group boundary.
+9. **Is memory cost acceptable?** Sort buffers, distinct state, grouping cardinality.
+10. **Tested against a sequential oracle?** Verify top-K, per-key totals, counts, exact duplicates, conflicts.
+11. **Can it replay/restore?** In streaming, sources and keyed state need checkpoints.
+12. **Is output eligible for final?** `reconciliation=PASS` must never mask `qualityStatus=BLOCKED`.
 
-### 24.3. Ghi nhớ
+### 24.3. Key Takeaways
 
-- `sorted`, `distinct`, `limit` là **intermediate operations**; Stream được xử lý theo nhu cầu khi một terminal tiêu thụ pipeline.
-- **`sorted` quyết định thứ tự**, **`distinct` loại bằng nhau theo `equals`**, **`limit/skip` chọn một prefix/trang** của pipeline trước đó. Chúng **không tự hiểu** business identity hoặc version.
-- Comparator phải đúng, có **tie-breaker xác định**; không lấy hiệu số có nguy cơ overflow làm comparator.
-- **Đổi thứ tự toán tử có thể đổi kết quả**: `sorted→limit` khác `limit→sorted`; `distinct→limit` khác `limit→distinct`.
-- **Exact duplicate khác update version và conflict.** Chọn phiên bản cao nhất chỉ khi đúng semantics snapshot và đã xử lý cùng-version conflict.
-- **Top-K global khác top-K theo nhóm**; phân trang cần total order và snapshot nhất quán.
-- `sorted().limit(K)` có thể tốn nhiều RAM; bounded heap tiết kiệm bộ nhớ **phần ranking**, không giải quyết dedup state.
-- **Parallel Stream không phải streaming phân tán**, và `unordered()` chỉ được dùng khi thứ tự không có ý nghĩa nghiệp vụ.
-- **Java Stream không tự checkpoint, watermark, dedup lịch sử hoặc commit sink.** Hệ DATA_PROCESSING cần giao thức bổ sung để bảo đảm batch/streaming/replay.
-- **Đối soát có nhiều lớp:** đủ source, phân loại toàn bộ deliveries, canonical đúng, tổng theo SKU, ranking/top-K đúng, rồi mới đánh giá quality gate và publish.
+- `sorted`, `distinct`, and `limit` are **intermediate operations**; Streams evaluate on demand when a terminal operation consumes the pipeline.
+- **`sorted` establishes order**, **`distinct` removes equals-duplicates**, **`limit/skip` select a prefix/page** of the upstream pipeline. They **do not automatically understand** business identities or versions.
+- Comparators must be sound and have a **deterministic tie-breaker**; never use subtraction prone to overflow as a comparator.
+- **Reordering operators can change results**: `sorted→limit` differs from `limit→sorted`; `distinct→limit` differs from `limit→distinct`.
+- **Exact duplicates differ from version updates and conflicts.** Picking the highest version is valid only for replacement-snapshot semantics after checking same-version conflicts.
+- **Global top-K differs from per-group top-K**; pagination requires total ordering and consistent snapshots.
+- `sorted().limit(K)` can consume substantial RAM; a bounded heap saves memory **only for ranking**, not dedup state.
+- **Parallel Stream is not distributed streaming**, and `unordered()` is allowed only when order carries no business meaning.
+- **Java Streams do not automatically provide checkpoints, watermarks, historical dedup, or sink transactions.** DATA_PROCESSING systems need extra protocols for batch/streaming/replay reliability.
+- **Reconciliation is multi-layered:** complete source, full delivery classification, accurate canonicals, per-SKU totals, accurate ranking/top-K, then quality gate and publication.
 
-Trong **DATA_PROCESSING**, sắp xếp, loại trùng và giới hạn kết quả là ba thao tác có thể ghép trong vài dòng Java Stream, nhưng để **đúng và có thể kiểm chứng** cần biết tập dữ liệu nào được xử lý, thế nào là cùng một sự kiện, phiên bản nào có hiệu lực, thứ tự nào là thứ tự nghiệp vụ, và khi nào bản kết quả được phép công bố. **Chỉ giới hạn số dòng đầu ra sau khi đã làm rõ nguồn, identity, version và chất lượng dữ liệu**.
+In **DATA_PROCESSING**, sorting, deduplicating, and limiting results take only a few lines of Java Stream code, yet making them **correct and verifiable** requires knowing which population is processed, what defines the same event, which version holds authority, which order represents business truth, and when outputs are cleared for publication. **Limit output row counts only after establishing source coverage, identity, versions, and data quality.**

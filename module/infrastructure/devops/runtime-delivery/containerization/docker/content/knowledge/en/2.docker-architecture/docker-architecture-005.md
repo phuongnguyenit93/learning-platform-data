@@ -1,146 +1,146 @@
-# Cgroup và cơ chế quản lý tài nguyên của tiến trình
+# Cgroups and Process Resource Management Mechanisms
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **control groups (cgroups)** làm gì trong Linux kernel và tại sao Docker cần cgroups để quản lý nhiều container cùng chạy trên một host.
-- Phân biệt **giới hạn cứng (hard limit)**, **mức ưu tiên tương đối (weight/share)**, **đặt trước mềm (reservation)** và **ghim vào tập CPU (affinity)**.
-- Sử dụng Docker CLI hoặc Compose để đặt giới hạn CPU, bộ nhớ và số lượng tiến trình; hiểu những trường hợp kiểm soát I/O phụ thuộc hệ thống.
-- Đọc các chỉ số cgroup, `docker stats` và `docker inspect` để nhận biết CPU throttling, thiếu bộ nhớ (OOM) và cạn giới hạn PIDs.
-- Phân biệt cơ chế quản lý tài nguyên của cgroups với cách ly namespace, quyền truy cập và các giới hạn được đặt bằng `ulimit`.
+- Explain what **control groups (cgroups)** do in the Linux kernel and why Docker needs cgroups to manage multiple containers running on one host.
+- Distinguish between **hard limits**, **relative priority (weight/shares)**, **soft reservations**, and **CPU affinity (pinning to a CPU set)**.
+- Use Docker CLI or Compose to configure CPU, memory, and process-count limits; understand cases where I/O controls depend on the underlying system.
+- Read cgroup metrics, `docker stats`, and `docker inspect` to identify CPU throttling, memory exhaustion (OOM), and PID limit exhaustion.
+- Distinguish cgroup resource management from namespace isolation, access permissions, and limits set via `ulimit`.
 
-## 1. Tại sao Docker cần cgroups?
+## 1. Why Does Docker Need Cgroups?
 
-Giả sử một máy Linux chạy ba dịch vụ trong các container:
+Suppose a Linux host runs three services in containers:
 
-- API phục vụ request của người dùng;
-- worker xử lý tác vụ nền;
-- công cụ xử lý dữ liệu theo lô.
+- an API serving user requests;
+- a worker processing background jobs;
+- a batch data processing tool.
 
-Nếu worker tăng tải CPU hoặc giữ quá nhiều RAM, API có thể chậm hoặc bị gián đoạn. **Namespace** làm các tiến trình có góc nhìn riêng về tài nguyên, nhưng không tự đặt ngân sách CPU/RAM cho từng nhóm tiến trình. **Cgroups** cho Linux kernel biết các tiến trình thuộc nhóm nào, tài nguyên của nhóm đang tiêu thụ bao nhiêu và chính sách phân phối, giới hạn hoặc kế toán tài nguyên cần áp dụng.
+If the worker spikes CPU usage or retains too much RAM, the API may slow down or suffer disruption. **Namespaces** give processes an isolated view of resources, but do not automatically allocate a CPU/RAM budget to each process group. **Cgroups** tell the Linux kernel which processes belong to which group, how many resources the group is consuming, and which distribution, limiting, or accounting policies to apply.
 
-**Control group (cgroup)** là một nhóm tiến trình do Linux kernel quản lý trong cấu trúc phân cấp. Các **controller** của cgroups phụ trách từng loại tài nguyên, chẳng hạn CPU, memory, PIDs và block I/O. Docker Engine chuyển những tùy chọn như `--cpus` và `--memory` thành cấu hình cgroup thông qua container runtime. Kernel mới là thành phần theo dõi và thực thi chính sách khi tiến trình hoạt động.
+A **control group (cgroup)** is a group of processes managed by the Linux kernel in a hierarchical structure. Cgroup **controllers** handle individual resource types, such as CPU, memory, PIDs, and block I/O. Docker Engine translates options like `--cpus` and `--memory` into cgroup configuration through the container runtime. The kernel is what tracks and enforces policies as processes run.
 
 ~~~mermaid
 flowchart TD
-    A["Docker CLI / Compose<br/>Khai báo giới hạn tài nguyên"] --> B["Docker Engine / container runtime"]
+    A["Docker CLI / Compose<br/>Declares resource limits"] --> B["Docker Engine / container runtime"]
     B --> C["Linux cgroup hierarchy<br/>CPU • Memory • PIDs • I/O"]
     C --> D["Linux kernel<br/>Accounting • Throttling • Reclaim • OOM"]
-    D --> E["Tiến trình của container"]
+    D --> E["Container processes"]
     C --> F["Cgroup counters"]
-    F --> G["docker stats / Metrics / Chẩn đoán"]
+    F --> G["docker stats / Metrics / Diagnostics"]
 ~~~
 
-Một container vẫn là tập hợp tiến trình Linux. Cgroups quản lý **nhóm tiến trình đó** và cả những tiến trình con mà chúng tạo ra; cgroups **không tạo ra CPU, RAM hoặc Linux kernel riêng**.
+A container remains a collection of Linux processes. Cgroups manage **that group of processes** along with any child processes they spawn; cgroups **do not create separate CPUs, RAM, or a separate Linux kernel**.
 
-## 2. Cơ chế hoạt động: nhóm, phân cấp và controller
+## 2. How It Works: Groups, Hierarchy, and Controllers
 
-### 2.1. Gán tiến trình vào nhóm và kế thừa giới hạn
+### 2.1. Assigning Processes to Groups and Inheriting Limits
 
-Cgroups được tổ chức theo dạng cây: nhóm cha có thể chứa nhóm con và chính sách áp đặt ở cấp cha giới hạn khả năng dùng tài nguyên của các nhóm nằm bên dưới. Trong môi trường dùng systemd, Docker có thể tạo cgroup cho container dưới một slice hoặc scope được quản lý bởi systemd.
+Cgroups are organized as a tree: parent groups can contain child groups, and policies imposed at the parent level constrain resource usage of the groups beneath it. In systemd-based environments, Docker may create container cgroups under a slice or scope managed by systemd.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~text
 host
 ├── system services
-└── workloads (giới hạn tổng CPU/RAM)
+└── workloads (total CPU/RAM limit)
     ├── container-api     (CPU quota, memory limit)
-    │   ├── tiến trình ứng dụng
-    │   └── các worker thread/process
+    │   ├── application process
+    │   └── worker threads/processes
     └── container-batch   (CPU quota, memory limit)
-        └── tiến trình xử lý nền
+        └── background process
 ~~~
 
-Các nhóm con cạnh tranh tài nguyên khả dụng bên trong giới hạn của nhóm cha. Nếu nhóm cha bị giới hạn 1 GiB RAM, đặt 1 GiB cho **mỗi** nhóm con không làm xuất hiện 2 GiB RAM dùng được đồng thời. Một tiến trình được gắn vào cgroup theo cấu trúc và quy tắc của phiên bản cgroup đang sử dụng; runtime đảm nhiệm việc gán và tổ chức nhóm khi tạo container.
+Child groups compete for available resources within the parent group's limit. If the parent group is capped at 1 GiB RAM, assigning 1 GiB to **each** child group does not magically create 2 GiB of concurrently usable RAM. Processes are placed into cgroups according to the structure and rules of the cgroup version in use; the runtime handles group assignment and organization upon container creation.
 
-### 2.2. Các controller quan trọng
+### 2.2. Key Controllers
 
-| Controller | Tài nguyên và tín hiệu chính | Câu hỏi vận hành |
+| Controller | Primary Resource and Signals | Operational Question |
 | --- | --- | --- |
-| **CPU** | Thời gian CPU, mức ưu tiên tương đối, quota và throttling | Container có đang dùng vượt ngân sách CPU hoặc bị điều tiết không? |
-| **Memory** | Bộ nhớ được hạch toán, áp lực reclaim, giới hạn và sự kiện OOM | Vì sao tiến trình bị kill hoặc độ trễ tăng khi RAM thiếu? |
-| **PIDs** | Số tác vụ (gồm các thread được kernel đếm) trong nhóm | Vì sao ứng dụng không tạo thêm process/thread? |
-| **I/O** | Băng thông/IOPS hoặc trọng số thiết bị khối ở hệ thống hỗ trợ | Vì sao đọc/ghi dữ liệu chậm dù CPU chưa cao? |
-| **Cpuset** | Tập CPU logic và nút NUMA được phép sử dụng | Nhóm được chạy trên những CPU nào? |
+| **CPU** | CPU time, relative priority, quota, and throttling | Is the container exceeding its CPU budget or being throttled? |
+| **Memory** | Accounted memory, reclaim pressure, limits, and OOM events | Why were processes killed or why did latency spike under memory pressure? |
+| **PIDs** | Number of tasks (including kernel-counted threads) in the group | Why can't the application spawn more processes/threads? |
+| **I/O** | Bandwidth/IOPS or block device weights on supported systems | Why is disk read/write slow despite low CPU usage? |
+| **Cpuset** | Allowed logical CPUs and NUMA nodes | Which CPUs is the group permitted to run on? |
 
-Không phải controller và tùy chọn nào cũng khả dụng trong mọi cài đặt. Các yếu tố quyết định gồm **cgroup v1/v2**, phiên bản kernel, quyền runtime, chế độ rootless, hệ thống quản lý cgroup và backend lưu trữ.
+Not every controller or option is available in every installation. Determining factors include **cgroup v1/v2**, kernel version, runtime privileges, rootless mode, the cgroup management system, and storage backend.
 
-### 2.3. Cgroup v1 và cgroup v2
+### 2.3. Cgroup v1 and Cgroup v2
 
-Hai thế hệ cgroup thường gặp:
+Two common cgroup generations:
 
-| Khía cạnh | Cgroup v1 | Cgroup v2 |
+| Aspect | Cgroup v1 | Cgroup v2 |
 | --- | --- | --- |
-| Tổ chức | Nhiều hierarchy riêng theo controller hoặc nhóm controller. | Một hierarchy thống nhất, cách áp chính sách nhất quán hơn. |
-| Điểm quan sát | Các thư mục như `/sys/fs/cgroup/memory`, `/sys/fs/cgroup/cpu`, tùy cách mount. | Cây `/sys/fs/cgroup`; các tệp như `cpu.max`, `memory.max`, `pids.max`. |
-| Ví dụ giới hạn CPU | `cpu.cfs_quota_us` và `cpu.cfs_period_us`. | `cpu.max` chứa quota và period. |
-| Ví dụ giới hạn bộ nhớ | `memory.limit_in_bytes`. | `memory.max`, thêm các ngưỡng như `memory.high`. |
-| Đặc điểm | Lịch sử dài, vẫn có trên nhiều hệ thống. | Mô hình hiện đại, hỗ trợ phân cấp và theo dõi tài nguyên hợp nhất tốt hơn. |
+| Organization | Multiple separate hierarchies per controller or group of controllers. | A single unified hierarchy with more consistent policy enforcement. |
+| Inspection points | Directories such as `/sys/fs/cgroup/memory`, `/sys/fs/cgroup/cpu`, depending on mount layout. | `/sys/fs/cgroup` tree; files such as `cpu.max`, `memory.max`, `pids.max`. |
+| CPU limit example | `cpu.cfs_quota_us` and `cpu.cfs_period_us`. | `cpu.max` containing quota and period. |
+| Memory limit example | `memory.limit_in_bytes`. | `memory.max`, plus thresholds such as `memory.high`. |
+| Characteristics | Long history, still present on many systems. | Modern model, better support for hierarchy and unified resource tracking. |
 
-Kiểm tra từ máy có thể gọi Docker CLI:
+Check from a machine able to run the Docker CLI:
 
 ~~~bash
 docker info --format 'Cgroup version={{.CgroupVersion}}; driver={{.CgroupDriver}}'
 ~~~
 
-`CgroupVersion` cho biết Docker Engine đang làm việc với v1 hay v2; `CgroupDriver` thường thể hiện cách quản lý cgroup như `systemd` hoặc `cgroupfs`. Trên Docker Desktop, đây là thông tin **của môi trường Linux nơi Docker Engine thực sự chạy**, không nhất thiết là cấu hình của hệ điều hành Windows/macOS bên ngoài.
+`CgroupVersion` indicates whether Docker Engine is working with v1 or v2; `CgroupDriver` typically reflects the cgroup manager such as `systemd` or `cgroupfs`. On Docker Desktop, this information describes **the Linux environment where Docker Engine actually runs**, not necessarily the outer Windows/macOS configuration.
 
-Khi thấy `/proc/self/cgroup` bên trong container, đường dẫn cgroup có thể được hiển thị theo **cgroup namespace** của tiến trình. Không nên suy ra toàn bộ cấu trúc phân cấp của host chỉ từ đường dẫn bên trong container.
+When viewing `/proc/self/cgroup` inside a container, the cgroup path may be displayed relative to the process's **cgroup namespace**. Do not infer the entire host hierarchy solely from the path shown inside a container.
 
-## 3. Quản lý CPU: quota, trọng số và tập CPU
+## 3. CPU Management: Quota, Weights, and CPU Sets
 
-Ba kiểu kiểm soát CPU cần phân biệt:
+Three types of CPU control to distinguish:
 
-**Quota: giới hạn thời gian chạy CPU theo chu kỳ.** Với Docker:
+**Quota: limits CPU execution time per period.** With Docker:
 
 ~~~bash
 docker run --rm --cpus=0.5 alpine:3.21 sh -c 'echo "CPU quota configured"'
 ~~~
 
-`--cpus=0.5` yêu cầu ngân sách tương đương khoảng **0,5 CPU logic**. Nếu một container luôn có việc cần CPU, kernel có thể **throttle** (tạm ngăn nhóm chạy tiếp) khi dùng hết quota của chu kỳ, rồi cho chạy ở chu kỳ tiếp theo.
+`--cpus=0.5` requests a budget equivalent to roughly **0.5 logical CPUs**. If a container constantly has CPU work, the kernel may **throttle** (temporarily pause the group from running) once its period quota is exhausted, then allow it to run in the next period.
 
-Với Linux CFS, một ví dụ tương đương về mặt nguyên lý là quota **50.000 microgiây** trong period **100.000 microgiây**:
+With Linux CFS, a conceptually equivalent example is a quota of **50,000 microseconds** per **100,000-microsecond** period:
 
 \[
-\text{Số CPU tương đương} = \frac{\text{CPU quota}}{\text{CPU period}} = \frac{50.000}{100.000}=0{,}5
+\text{Equivalent CPUs} = \frac{\text{CPU quota}}{\text{CPU period}} = \frac{50,000}{100,000} = 0.5
 \]
 
-`--cpus` là cách khai báo thuận tiện. Docker cũng có các tùy chọn mức thấp như `--cpu-period` và `--cpu-quota` trên hệ thống hỗ trợ. Container không được “cấp riêng nửa lõi vật lý”: các tiến trình vẫn được kernel lập lịch trên CPU thực tế.
+`--cpus` is a convenient declaration. Docker also provides low-level flags like `--cpu-period` and `--cpu-quota` on supported systems. The container is not "dedicated half a physical core": processes are still scheduled by the kernel across real CPUs.
 
-**Shares/weight: mức ưu tiên tương đối khi tranh chấp.** Ví dụ:
+**Shares/weight: relative priority under contention.** Example:
 
 ~~~bash
 docker run --rm --cpu-shares=512 alpine:3.21 true
 docker run --rm --cpu-shares=1024 alpine:3.21 true
 ~~~
 
-Khi hai nhóm cùng cần CPU và cạnh tranh tài nguyên, nhóm thứ hai có thể được ưu tiên thời gian CPU tương đối cao hơn nhóm thứ nhất, theo chính sách scheduler và cấu hình thực tế. Đây **không phải giới hạn cứng** và cũng không bảo đảm container thứ hai luôn nhận chính xác gấp đôi CPU. Trên cgroup v2, Docker/runtime có thể chuyển giá trị shares thành trọng số thích hợp của controller CPU.
+When both groups need CPU and contend for resources, the second group can receive relatively more CPU time than the first, subject to scheduler policy and actual configuration. This is **not a hard limit**, nor does it guarantee the second container always gets exactly double the CPU. On cgroup v2, Docker/runtime can convert shares into an appropriate weight for the CPU controller.
 
-**Cpuset: chỉ cho phép chạy trên tập CPU nhất định.** Ví dụ:
+**Cpuset: restricts execution to a specific set of CPUs.** Example:
 
 ~~~bash
 docker run --rm --cpuset-cpus="0,1" alpine:3.21 true
 ~~~
 
-Container được phép chạy trên CPU logic 0 và 1 nếu chúng tồn tại và được cho phép bởi các nhóm cha. `--cpuset-cpus` **không tự áp hạn mức 2 CPU**: nếu có công việc và lịch CPU cho phép, nhóm có thể khai thác cả hai CPU; có thể phối hợp cpuset với quota.
+The container is permitted to run on logical CPUs 0 and 1 if they exist and are permitted by parent groups. `--cpuset-cpus` **does not inherently cap usage at 2 CPUs** if fewer or different constraints exist: given work and scheduler availability, the group can utilize both CPUs; cpuset can be combined with quota.
 
-### Dấu hiệu CPU throttling
+### Signs of CPU Throttling
 
-Một service có thời gian đáp ứng tăng, nhưng số CPU đang sử dụng không đạt kỳ vọng. Hãy kiểm tra:
+A service experiences increased response times while actual CPU usage appears lower than expected. Check:
 
-- `docker stats`: CPU sử dụng thực tế của container.
-- Trên cgroup v2, `cpu.stat`: đặc biệt `nr_throttled` và `throttled_usec`.
-- Số core logic, quota, cpuset, giới hạn nhóm cha và tải CPU của các container khác.
+- `docker stats`: container's actual CPU utilization.
+- On cgroup v2, `cpu.stat`: especially `nr_throttled` and `throttled_usec`.
+- Logical core count, quota, cpuset, parent group limits, and CPU load from other containers.
 
-Nếu `nr_throttled` tăng nhanh trong lúc service chậm, quota quá nhỏ **có thể** là nguyên nhân; vẫn cần đối chiếu workload và các chỉ số khác. Trên cgroup v1, tên đơn vị và trường của thống kê CPU có thể khác.
+If `nr_throttled` rises rapidly while the service slows down, an overly tight quota **may** be the cause; still cross-check workload behavior and other metrics. On cgroup v1, CPU stat units and field names may differ.
 
-## 4. Quản lý bộ nhớ: giới hạn cứng, áp lực RAM và OOM
+## 4. Memory Management: Hard Limits, RAM Pressure, and OOM
 
-Bộ nhớ có một điểm quan trọng khác CPU: Linux không thể chỉ “tạm dừng sử dụng RAM” rồi lấy lại ngay toàn bộ bộ nhớ ứng dụng đã giữ. Kernel phải reclaim cache, thực hiện swap (nếu được phép) hoặc đối mặt với tình trạng hết bộ nhớ.
+Memory has a critical difference from CPU: Linux cannot simply "pause RAM usage" and immediately reclaim all memory an application holds. The kernel must reclaim caches, swap (if permitted), or face out-of-memory conditions.
 
-### 4.1. Giới hạn cứng và giới hạn mềm
+### 4.1. Hard Limits and Soft Limits
 
 ~~~bash
 docker run --rm \
@@ -149,111 +149,111 @@ docker run --rm \
   alpine:3.21 sh -c 'echo "Memory settings configured"'
 ~~~
 
-- `--memory=256m` đặt **hard limit** khoảng 256 MiB. Khi nhóm không thể giữ mức sử dụng trong giới hạn sau các nỗ lực reclaim phù hợp, kernel có thể kích hoạt **cgroup OOM** và kill một hay nhiều tiến trình.
-- `--memory-reservation=128m` cung cấp **ngưỡng mềm/hướng ưu tiên** khi hệ thống chịu áp lực bộ nhớ. Nó không phải phần RAM 128 MiB được cấp vật lý riêng, không có nghĩa Docker cam kết chừa sẵn 128 MiB, và không tự làm OOM tại mốc 128 MiB.
-- Bộ nhớ được cgroup hạch toán có thể gồm các thành phần ngoài heap ứng dụng, ví dụ các trang cache do nhóm sử dụng. Vì thế số đo từ `docker stats` không nhất thiết trùng chỉ số RSS của một tiến trình.
+- `--memory=256m` sets a **hard limit** of around 256 MiB. When the group cannot stay within the limit after appropriate reclaim attempts, the kernel may trigger **cgroup OOM** and kill one or more processes.
+- `--memory-reservation=128m` provides a **soft threshold/priority hint** when the system is under memory pressure. It is not a physically reserved 128 MiB slice of RAM, does not mean Docker guarantees 128 MiB is held free, and does not itself trigger OOM at 128 MiB.
+- Memory accounted by cgroups can include components beyond application heap, such as page cache pages used by the group. Therefore, figures from `docker stats` do not necessarily match a single process's RSS metric.
 
-Trên cgroup v2, một số tệp hữu ích:
+On cgroup v2, several useful files:
 
-| Tệp | Ý nghĩa |
+| File | Meaning |
 | --- | --- |
-| `memory.current` | Mức bộ nhớ cgroup đang được hạch toán. |
-| `memory.max` | Giới hạn cứng; giá trị `max` nếu không đặt giới hạn ở cấp đó. |
-| `memory.high` | Ngưỡng gây áp lực reclaim/throttle, không đồng nghĩa hard OOM limit. |
-| `memory.events` | Bộ đếm sự kiện, ví dụ `high`, `max`, `oom` và `oom_kill`. |
-| `memory.stat` | Phân rã việc sử dụng bộ nhớ theo các loại do kernel báo cáo. |
+| `memory.current` | Memory currently accounted to the cgroup. |
+| `memory.max` | Hard limit; `max` if no limit is set at this level. |
+| `memory.high` | Threshold causing reclaim/throttle pressure, not synonymous with a hard OOM limit. |
+| `memory.events` | Event counters, e.g., `high`, `max`, `oom`, and `oom_kill`. |
+| `memory.stat` | Breakdown of memory usage by kernel-reported categories. |
 
-Các tệp trên phụ thuộc cgroup v2 và controller tương ứng có được bật hay không. Không phải mọi lựa chọn Docker đều ánh xạ một-một vào một tệp duy nhất trên mọi phiên bản hệ thống.
+These files depend on cgroup v2 and whether the respective controller is enabled. Not every Docker option maps one-to-one to a single file across all system versions.
 
-### 4.2. RAM, swap và rủi ro cấu hình
+### 4.2. RAM, Swap, and Configuration Risks
 
-Docker cung cấp `--memory-swap` để cấu hình tổng ngân sách **RAM + swap** trong trường hợp host hỗ trợ swap accounting. Ví dụ:
+Docker provides `--memory-swap` to configure the combined **RAM + swap** budget where the host supports swap accounting. Example:
 
 ~~~bash
 docker run --rm --memory=256m --memory-swap=512m alpine:3.21 true
 ~~~
 
-Trong điều kiện swap được hỗ trợ và có sẵn, cấu hình này cho phép tổng mức RAM + swap tối đa khoảng 512 MiB, trong đó giới hạn RAM là 256 MiB. Nếu đặt `--memory-swap=256m` cùng `--memory=256m`, Docker yêu cầu không cho nhóm dùng thêm swap. Trên cgroup v2, kernel quản lý lượng swap bổ sung bằng cơ chế như `memory.swap.max`; con số trong tệp kernel không nhất thiết giống trực tiếp đối số `--memory-swap` của Docker.
+Assuming swap is supported and available, this configuration allows a maximum combined RAM + swap of around 512 MiB, of which RAM is limited to 256 MiB. Setting `--memory-swap=256m` alongside `--memory=256m` tells Docker to disallow additional swap for the group. On cgroup v2, the kernel manages additional swap via mechanisms like `memory.swap.max`; the number in the kernel file does not necessarily equal Docker's `--memory-swap` argument directly.
 
-Đừng phụ thuộc vào giá trị swap mặc định giữa những môi trường Docker khác nhau. Kiểm tra cả Docker Engine, cgroup và trạng thái swap của host. Dùng swap quá nhiều có thể giảm nguy cơ kill ngay lập tức nhưng tăng độ trễ nghiêm trọng, đặc biệt với dịch vụ nhạy độ trễ.
+Do not rely on default swap behavior across different Docker environments. Check Docker Engine, cgroups, and the host's swap state. Heavy swap usage can reduce immediate kill risk at the cost of severe latency spikes, especially for latency-sensitive services.
 
-### 4.3. Khi container bị OOM
+### 4.3. When a Container Hits OOM
 
-Một chuỗi sự kiện có thể xảy ra:
+A typical sequence of events:
 
-1. Ứng dụng cấp phát hoặc giữ ngày càng nhiều bộ nhớ.
-2. Usage của cgroup tăng; kernel thử reclaim các trang có thể thu hồi.
-3. Nếu vẫn không đáp ứng được ràng buộc hard limit, OOM trong cgroup có thể xảy ra.
-4. Kernel kill tiến trình được chọn; nếu tiến trình chính chết, container thường kết thúc. Với hệ thống có restart policy, container có thể được khởi động lại.
+1. The application allocates or retains increasing amounts of memory.
+2. Cgroup usage rises; the kernel attempts to reclaim reclaimable pages.
+3. If the hard limit constraint still cannot be satisfied, an OOM inside the cgroup can occur.
+4. The kernel kills the selected process; if the main process dies, the container typically terminates. With a restart policy configured, the container may restart.
 
-Kiểm tra sau khi container dừng:
+Inspect after the container stops:
 
 ~~~bash
-docker inspect --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}' ten-container
-docker logs --tail 100 ten-container
-docker events --filter container=ten-container
+docker inspect --format 'OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}' container-name
+docker logs --tail 100 container-name
+docker events --filter container=container-name
 ~~~
 
-Lệnh `docker events` ở ví dụ trên theo dõi sự kiện liên tục; kết thúc bằng **Ctrl+C** sau khi đã quan sát đủ. Cờ `OOMKilled=true` là tín hiệu mạnh về OOM mà Docker đã nhận biết; mã thoát `137` có thể xuất hiện khi tiến trình nhận SIGKILL, nhưng **không chứng minh riêng lẻ** rằng OOM là nguyên nhân. Để kết luận cần kiểm tra thời điểm, log và sự kiện từ kernel/container runtime.
+`docker events` above streams events continuously; stop with **Ctrl+C** once you have observed enough. The `OOMKilled=true` flag is a strong indicator of OOM recognized by Docker; exit code `137` can appear when a process receives `SIGKILL`, yet **does not prove by itself** that OOM was the cause. Confirming requires checking timestamps, logs, and kernel/container runtime events.
 
-Không nên tắt OOM killer như một cách “sửa” lỗi thiếu RAM. Hãy đo đạc bộ nhớ thật, giảm số worker đồng thời, sửa memory leak, điều chỉnh limit và đánh giá swap trước.
+Do not disable the OOM killer as a "fix" for memory shortages. Measure actual memory consumption, reduce worker concurrency, fix memory leaks, tune limits, and evaluate swap first.
 
-## 5. PIDs: giới hạn số tác vụ do container tạo ra
+## 5. PIDs: Limiting the Number of Tasks Created by a Container
 
-Ứng dụng có thể tạo nhiều process hoặc thread: web server mở worker, JVM tạo nhiều thread, tác vụ nền spawn subprocess. **PIDs controller** cho phép đặt giới hạn tổng số tác vụ được đếm trong cgroup, giảm rủi ro một nhóm sinh quá nhiều tiến trình làm cạn tài nguyên chung.
+Applications can spawn many processes or threads: web servers opening workers, JVMs creating threads, background jobs spawning subprocesses. The **PIDs controller** caps the total number of tasks counted inside the cgroup, reducing the risk of one group spawning too many processes and exhausting shared resources.
 
 ~~~bash
 docker run --rm --pids-limit=64 alpine:3.21 sh -c 'echo "PIDs limit configured"'
 ~~~
 
-Trong cgroup v2:
+In cgroup v2:
 
-- `pids.current`: số tác vụ đang được đếm.
-- `pids.max`: trần số tác vụ; `max` nếu không đặt trần ở cấp này.
-- `pids.events`: các sự kiện chạm giới hạn, ví dụ `max`.
+- `pids.current`: number of tasks currently counted.
+- `pids.max`: task ceiling; `max` if no ceiling is set at this level.
+- `pids.events`: limit-hit events, such as `max`.
 
-Khi đạt ngưỡng, lệnh tạo tiến trình/thread mới có thể thất bại, thường gây lỗi như “Resource temporarily unavailable”. Đây không nhất thiết là lỗi ứng dụng “không còn PID số”; cần kiểm tra `pids.current`, `pids.max`, cấu hình thread pool và các giới hạn từ cgroup cha.
+Upon hitting the threshold, attempts to create new processes/threads may fail, often producing errors like "Resource temporarily unavailable." This is not necessarily an OS-wide PID exhaustion error; check `pids.current`, `pids.max`, thread pool settings, and parent cgroup limits.
 
-**Lưu ý:** PIDs controller thường đếm cả các thread ở mức kernel. `--pids-limit=64` không nhất thiết cho phép một ứng dụng tạo 64 process *và* vô hạn thread.
+**Note:** The PIDs controller normally counts kernel-level threads as well. `--pids-limit=64` does not mean an application can spawn 64 processes *plus* unlimited threads.
 
-## 6. I/O, mạng, dung lượng đĩa: phạm vi của cgroups
+## 6. I/O, Network, Disk Space: Scope of Cgroups
 
 ### Block I/O
 
-Cgroups có thể giới hạn hoặc điều phối hoạt động đọc/ghi thiết bị khối. Trên cgroup v2, các tệp như `io.max`, `io.weight` và `io.stat` được dùng khi controller và thiết bị tương ứng hỗ trợ. Docker có một số tùy chọn như `--device-read-bps`, `--device-write-bps`, `--blkio-weight` để đặt chính sách I/O.
+Cgroups can throttle or weight read/write operations on block devices. On cgroup v2, files like `io.max`, `io.weight`, and `io.stat` are used when supported by the controller and device. Docker offers flags such as `--device-read-bps`, `--device-write-bps`, and `--blkio-weight` to set I/O policies.
 
-Ví dụ cú pháp (cần thay đường dẫn bằng **thiết bị khối thật** và xác minh runtime hỗ trợ):
+Syntax example (replace path with a **real block device** and verify runtime support):
 
 ~~~bash
 docker run --rm \
-  --device-read-bps=/dev/THIET_BI:10mb \
+  --device-read-bps=/dev/DEVICE:10mb \
   alpine:3.21 true
 ~~~
 
-`/dev/THIET_BI` chỉ là chỗ giữ vị trí minh họa, **không phải lệnh có thể chạy nguyên xi**. Cần xác định đúng thiết bị và xét filesystem, storage driver, kernel và cách Docker ghi dữ liệu. Kiểm soát I/O ở cgroup không đồng nghĩa mọi thao tác lên bind mount, volume, filesystem mạng hoặc tầng storage ảo hóa đều có cùng hiệu lực.
+`/dev/DEVICE` is an illustrative placeholder, **not a runnable literal command**. You must identify the correct device and consider the filesystem, storage driver, kernel, and how Docker writes data. Cgroup I/O controls do not mean all operations against bind mounts, volumes, network filesystems, or virtualized storage layers behave identically.
 
-### Những thứ cgroup không tự giải quyết
+### What Cgroups Do Not Solve Alone
 
-- **Băng thông mạng:** network namespace tách giao diện và ngăn xếp mạng; hạn chế tốc độ truyền thường cần cơ chế mạng như traffic control (`tc`), policy của CNI hoặc hạ tầng ngoài Docker.
-- **Dung lượng lưu trữ:** cgroup I/O điều tiết tốc độ/ưu tiên đọc ghi, không mặc nhiên đặt quota số GiB cho filesystem hay volume. Dung lượng cần cơ chế quota/storage riêng.
-- **Số file descriptor:** `--ulimit nofile=...` áp dụng giới hạn tài nguyên mức tiến trình (`RLIMIT_NOFILE`), không phải một controller cgroup.
-- **Quyền truy cập host:** cgroups quản lý mức dùng tài nguyên, không thay thế user namespace, capabilities, seccomp, AppArmor/SELinux hay phân quyền filesystem.
+- **Network bandwidth:** network namespaces isolate interfaces and stacks; rate-limiting traffic usually requires network mechanisms such as traffic control (`tc`), CNI policies, or infrastructure outside Docker.
+- **Storage capacity:** I/O cgroups regulate read/write speed or priority, not GiB disk quotas for filesystems or volumes by default. Capacity requires separate quota/storage mechanisms.
+- **File descriptor count:** `--ulimit nofile=...` applies a process-level resource limit (`RLIMIT_NOFILE`), not a cgroup controller.
+- **Host access permissions:** cgroups manage resource consumption, not replacing user namespaces, capabilities, seccomp, AppArmor/SELinux, or filesystem permissions.
 
-Mỗi hệ thống có nhiều tầng tài nguyên; đặt giới hạn đúng tầng sẽ giúp tránh chẩn đoán sai khi ứng dụng chậm hoặc không cấp phát được tài nguyên.
+Every system has multiple resource layers; placing limits at the right layer avoids misdiagnosis when an application slows down or fails to allocate resources.
 
-## 7. Thực hành: đặt giới hạn và quan sát một container đang chạy
+## 7. Hands-On: Setting Limits and Observing a Running Container
 
-Các lệnh bên dưới giả định bạn có Docker Engine hoạt động, đang chạy **Linux containers** và image `alpine:3.21` có thể được tải. Ví dụ sử dụng cú pháp Bash/terminal Linux. Với PowerShell, hãy viết các lệnh Docker dài trên một dòng hoặc đổi ký tự nối dòng sang cú pháp PowerShell.
+The commands below assume you have a working Docker Engine running **Linux containers** and able to pull `alpine:3.21`. Examples use Bash/Linux terminal syntax. In PowerShell, write long Docker commands on a single line or change line continuation characters to PowerShell syntax.
 
-### Bước 1 — Kiểm tra cgroup của Docker Engine
+### Step 1 — Check Docker Engine Cgroup Setup
 
 ~~~bash
 docker info --format 'Cgroup={{.CgroupVersion}}, driver={{.CgroupDriver}}'
 ~~~
 
-Ghi lại cgroup v1 hay v2 và driver. Nếu Docker chạy trên Desktop, hãy nhớ thông số mô tả Linux VM/backend của Docker.
+Note whether cgroup is v1 or v2 and the driver. If running Docker Desktop, remember these metrics describe Docker's Linux VM/backend.
 
-### Bước 2 — Chạy CPU workload có giới hạn
+### Step 2 — Run a Resource-Limited CPU Workload
 
 ~~~bash
 docker run -d \
@@ -266,9 +266,9 @@ docker run -d \
   sh -c 'while :; do :; done'
 ~~~
 
-Vòng lặp shell này cố tình tạo CPU workload liên tục để dễ quan sát throttle. Chỉ dùng trong môi trường thực hành, sau đó xóa bằng lệnh ở Bước 5.
+This shell loop intentionally generates continuous CPU load to make throttling easy to observe. Use only in a lab environment, then remove it in Step 5.
 
-### Bước 3 — Kiểm tra cấu hình Docker đã nhận
+### Step 3 — Verify Configuration Received by Docker
 
 ~~~bash
 docker inspect \
@@ -278,35 +278,35 @@ docker inspect \
 docker stats --no-stream cgroup-lab
 ~~~
 
-`HostConfig.Memory` thể hiện bộ nhớ tính theo byte; `NanoCpus` biểu diễn hạn mức theo nano-CPU, nên `--cpus=0.5` thường tương ứng `500000000`. Khi vòng lặp bận, `docker stats` có thể hiển thị mức dùng xấp xỉ 50% một CPU logic, nhưng kết quả thay đổi theo cách Docker tính CPU%, chu kỳ đo, phần cứng và mức tải host.
+`HostConfig.Memory` shows memory in bytes; `NanoCpus` represents the limit in nano-CPUs, so `--cpus=0.5` usually corresponds to `500000000`. Under the busy loop, `docker stats` may show usage around 50% of one logical CPU, though output varies with Docker's CPU% calculation, sampling window, hardware, and host load.
 
-### Bước 4 — Đọc trực tiếp cgroup từ bên trong container
+### Step 4 — Read Cgroup Files Directly Inside the Container
 
 ~~~bash
 docker exec cgroup-lab sh -c 'cat /proc/self/cgroup'
 docker exec cgroup-lab sh -c 'if [ -f /sys/fs/cgroup/cgroup.controllers ]; then echo "cgroup v2"; cat /sys/fs/cgroup/cpu.max; cat /sys/fs/cgroup/cpu.stat; cat /sys/fs/cgroup/memory.max; cat /sys/fs/cgroup/memory.current; cat /sys/fs/cgroup/pids.max; else echo "Not a visible cgroup v2 unified mount"; fi'
 ~~~
 
-Ở hệ thống dùng cgroup v2 và có các tệp cần thiết, bạn thường thấy:
+On a system using cgroup v2 with the required files exposed, you typically see:
 
-- `cpu.max` có quota/period phù hợp với khoảng 0,5 CPU, chẳng hạn `50000 100000`.
-- `cpu.stat` có bộ đếm throttling tăng khi workload liên tục vượt quota.
-- `memory.max` gần `268435456` byte (256 MiB).
-- `pids.max` bằng `64`.
+- `cpu.max` showing quota/period matching roughly 0.5 CPU, such as `50000 100000`.
+- `cpu.stat` showing throttling counters rising as the workload repeatedly hits its quota.
+- `memory.max` near `268435456` bytes (256 MiB).
+- `pids.max` equal to `64`.
 
-Giá trị thực tế có thể khác theo cấu hình backend, phiên bản kernel, cgroup namespace và giới hạn cha. Trong môi trường cgroup v1, dùng các đường dẫn và tệp tương ứng của v1; **không suy ra Docker đã bỏ qua limit chỉ vì tệp v2 không tồn tại**.
+Actual values may vary by backend config, kernel version, cgroup namespace, and parent limits. In cgroup v1 environments, use the corresponding v1 paths and files; **do not assume Docker ignored the limits merely because v2 files do not exist**.
 
-### Bước 5 — Dọn dẹp
+### Step 5 — Clean Up
 
 ~~~bash
 docker rm -f cgroup-lab
 ~~~
 
-Lệnh này dừng và xóa container thực hành. Không dùng `--rm` ở Bước 2 vì trong thực tế bạn thường muốn giữ metadata của một container đã kết thúc để chẩn đoán sự cố.
+This stops and deletes the lab container. `--rm` was omitted in Step 2 because in practice you often want to preserve an exited container's metadata for post-mortem troubleshooting.
 
-## 8. Áp dụng giới hạn với Docker Compose
+## 8. Applying Limits with Docker Compose
 
-Khi khai báo nhiều dịch vụ bằng Compose, các giới hạn có thể được đặt ngay trong cấu hình service:
+When defining multiple services with Compose, limits can be declared directly in the service configuration:
 
 ~~~yaml
 services:
@@ -326,7 +326,7 @@ services:
     pids_limit: 64
 ~~~
 
-Giả sử nội dung này được lưu thành `compose.yaml`, có thể thực hành:
+Assuming this is saved as `compose.yaml`, you can test:
 
 ~~~bash
 docker compose up -d
@@ -335,69 +335,69 @@ docker stats --no-stream
 docker compose down
 ~~~
 
-Các khóa `cpus`, `mem_limit`, `mem_reservation` và `pids_limit` dành cho service phải được phiên bản Docker Compose và backend hiện tại hỗ trợ. Compose còn có `deploy.resources`, nhưng phạm vi thực thi các tùy chọn `deploy` phụ thuộc chế độ triển khai và công cụ Compose; cần xác nhận bằng `docker inspect` sau khi chạy, đặc biệt khi chuyển giữa Compose cục bộ và Docker Swarm.
+The service keys `cpus`, `mem_limit`, `mem_reservation`, and `pids_limit` must be supported by your Docker Compose version and backend. Compose also supports `deploy.resources`, though enforcement scope for `deploy` options depends on deployment mode and Compose tooling; always confirm with `docker inspect` after launch, especially when moving between local Compose and Docker Swarm.
 
-Việc đặt giới hạn cho từng service **không tự bảo đảm tổng tài nguyên luôn đủ**. Ví dụ, nếu host/VM chỉ có 2 GiB RAM nhưng bạn cho phép tám container cùng dùng 512 MiB, về lý thuyết tổng ngưỡng có thể vượt RAM host khi tất cả cùng tăng tải. Cần tính đến tổng mức sử dụng, mức dư địa cho kernel/runtime, cơ chế scheduling và thời gian cao điểm.
+Setting limits per service **does not guarantee total host resources are sufficient**. For example, if a host/VM only has 2 GiB RAM yet you allow eight containers to use 512 MiB each, the combined threshold can theoretically exceed host RAM if all spike simultaneously. Account for aggregate consumption, kernel/runtime headroom, scheduling mechanics, and peak load.
 
-## 9. Chẩn đoán vấn đề tài nguyên theo triệu chứng
+## 9. Diagnosing Resource Issues by Symptom
 
-| Triệu chứng | Cần kiểm tra | Cách diễn giải và hướng xử lý |
+| Symptom | What to Check | Interpretation and Remediation |
 | --- | --- | --- |
-| API chậm khi CPU cao, latency tăng có chu kỳ | CPU quota, `cpu.stat`, `docker stats`, giới hạn cgroup cha | Nếu `nr_throttled` tăng nhanh, thử xác định quota có quá thấp so với workload không; xem xét tối ưu hoặc nâng hạn mức. |
-| Container thoát đột ngột với mã 137 | `State.OOMKilled`, `memory.events`, log ứng dụng/kernel, lệnh stop/kill | 137 cho biết SIGKILL, có thể do OOM hoặc tác động khác; đối chiếu thêm bằng chứng trước khi kết luận. |
-| Tạo thread/process thất bại dù RAM còn | `pids.current`, `pids.max`, `pids.events`, ulimit | Kiểm tra số thread/process đang mở, rò rỉ worker và giới hạn PIDs. |
-| CPU thấp nhưng đọc ghi dữ liệu chậm | `io.stat`, device metrics, storage driver, filesystem, swap | Có thể bị điều tiết I/O hoặc nghẽn ở lớp lưu trữ; CPU thấp không loại trừ nghẽn I/O. |
-| Container có limit cao nhưng không dùng được như kỳ vọng | Cgroup parent, cpuset, cấu hình rootless/systemd, Docker Desktop VM | Giới hạn cha hoặc backend có thể tạo trần thực tế nhỏ hơn trần được khai báo ở service. |
-| `docker stats` và công cụ trong container báo RAM khác nhau | Page cache, memory accounting, cách hiển thị working set, RSS từng process | Hai công cụ có thể đo các đại lượng khác nhau; thống nhất metric trước khi so sánh. |
+| API slow under load, periodic latency spikes | CPU quota, `cpu.stat`, `docker stats`, parent cgroup limits | If `nr_throttled` climbs quickly, determine whether the quota is too low for the workload; consider optimizing or raising the limit. |
+| Container exits abruptly with code 137 | `State.OOMKilled`, `memory.events`, app/kernel logs, stop/kill commands | 137 indicates SIGKILL, which could be OOM or another signal source; corroborate with additional evidence before concluding. |
+| Thread/process creation fails despite free RAM | `pids.current`, `pids.max`, `pids.events`, ulimit | Inspect open thread/process count, worker leaks, and PIDs limit. |
+| Low CPU yet slow data reads/writes | `io.stat`, device metrics, storage driver, filesystem, swap | May be I/O throttling or storage-layer bottleneck; low CPU does not rule out I/O bottlenecks. |
+| Container has high limit yet underperforms expectations | Parent cgroup, cpuset, rootless/systemd config, Docker Desktop VM | Parent limits or the backend may impose a lower effective ceiling than declared on the service. |
+| `docker stats` and in-container tools report different RAM | Page cache, memory accounting, working set display, per-process RSS | The two tools may measure different quantities; align metric definitions before comparing. |
 
-Quy trình xử lý thực tế:
+Practical troubleshooting workflow:
 
-1. **Xác nhận cấu hình** của container đang chạy bằng `docker inspect`.
-2. **Đối chiếu số đo thực tế** với `docker stats` và metrics từ cgroup hoặc hệ thống theo dõi.
-3. **Đọc log/sự kiện** và xác định triệu chứng ở CPU, memory, PIDs hay I/O.
-4. **Kiểm tra giới hạn cấp trên**: VM, cgroup cha, tài nguyên host, orchestrator.
-5. **Thử thay đổi có kiểm soát**, đo lại latency, throughput và tài nguyên; cập nhật cấu hình triển khai tương ứng.
+1. **Verify configuration** of the running container using `docker inspect`.
+2. **Compare actual measurements** with `docker stats` and cgroup or monitoring metrics.
+3. **Read logs/events** and pinpoint whether the symptom involves CPU, memory, PIDs, or I/O.
+4. **Check upper-level limits**: VM, parent cgroup, host resources, orchestrator.
+5. **Make controlled adjustments**, re-measure latency, throughput, and resource usage; update deployment config accordingly.
 
-Lưu ý cgroups cung cấp **accounting + enforcement** nhưng không tự giải quyết vấn đề tối ưu mã nguồn. Thêm CPU sẽ ít tác dụng nếu nghẽn nằm ở truy vấn cơ sở dữ liệu; thêm RAM không chữa được memory leak.
+Note that cgroups provide **accounting + enforcement**, not code optimization. Adding CPU helps little if the bottleneck is a database query; adding RAM will not fix a memory leak.
 
-## 10. Rootless, systemd và bảo mật tài nguyên
+## 10. Rootless, Systemd, and Resource Security
 
-Trên nhiều Linux host hiện đại, **systemd** quản lý cây cgroup và giao cho Docker/container runtime những vùng phù hợp. Docker có thể sử dụng driver `systemd` hoặc `cgroupfs`. Với **rootless Docker**, quyền cấu hình controller phụ thuộc việc cgroup được *delegate* cho người dùng và cấu hình host; một số limit có thể không hoạt động đầy đủ. Kiểm tra cảnh báo từ `docker info` và số liệu cgroup thực tế.
+On many modern Linux hosts, **systemd** manages the cgroup tree and delegates appropriate subtrees to Docker/container runtimes. Docker can use the `systemd` or `cgroupfs` driver. With **rootless Docker**, controller configuration rights depend on cgroup delegation to the user and host setup; some limits may not function fully. Check warnings in `docker info` and actual cgroup values.
 
-Trên **Docker Desktop**, các container Linux sử dụng tài nguyên nằm trong môi trường Linux ảo hóa. Một limit 512 MiB của container là giới hạn bên trong môi trường đó; toàn bộ Docker Desktop còn chịu ngân sách tài nguyên của Linux VM/backend. Điều chỉnh giới hạn ở một cấp không xóa được trần ở cấp khác.
+On **Docker Desktop**, Linux containers consume resources inside a virtualized Linux environment. A 512 MiB container limit applies inside that environment; Docker Desktop as a whole is still constrained by the Linux VM/backend's resource budget. Adjusting a limit at one tier does not remove a ceiling at another.
 
-Về an toàn vận hành, cgroups hỗ trợ giảm tác động của workload chạy quá mức, kể cả lỗi tạo hàng loạt process hoặc tiêu thụ RAM tăng không kiểm soát. Nhưng cgroups **không phải hàng rào bảo mật tuyệt đối**: nó không chặn mọi lỗi kernel, không bảo vệ secret hay file mount và không thay thế chính sách quyền tối thiểu.
+Operationally, cgroups help contain runaway workloads, including fork bombs or unbounded RAM growth. Yet cgroups **are not an absolute security barrier**: they do not block every kernel bug, protect secrets or mounted files, or replace least-privilege policies.
 
-Đặc biệt thận trọng với cấu hình `--privileged`, quyền truy cập Docker socket hoặc cấp các mount nhạy cảm: những quyền này có thể cho ứng dụng ảnh hưởng đến host vượt ra ngoài giới hạn tài nguyên mà quản trị viên mong đợi. Hạn mức CPU/RAM là công cụ **quản lý tài nguyên**, không phải sự cho phép chạy tùy ý mã độc.
+Be particularly careful with `--privileged`, Docker socket access, or sensitive mounts: these permissions can let an application affect the host well beyond the resource limits an administrator expects. CPU/RAM limits are **resource management tools**, not permission to run arbitrary untrusted code safely.
 
-## 11. Bài tập kiểm tra hiểu biết
+## 11. Comprehension Exercises
 
-**Câu 1.** Container A chạy với `--cpus=0.5`, container B với `--cpu-shares=1024` nhưng không đặt quota. Khi host nhàn rỗi, B có bị chặn ở “1 CPU” vì shares không?
+**Question 1.** Container A runs with `--cpus=0.5`, container B with `--cpu-shares=1024` and no quota. When the host is idle, is B capped at "1 CPU" by shares?
 
-*Gợi ý:* Không. Shares/weight là ưu tiên tương đối khi có cạnh tranh; không tự tạo hạn mức cứng. A mới có quota khoảng 0,5 CPU.
+*Hint:* No. Shares/weights express relative priority under contention; they do not impose a hard cap. Only A has a quota of roughly 0.5 CPU.
 
-**Câu 2.** Trong một host dùng cgroup v2, container có `memory.max=268435456` và `memory.current` tăng gần mức đó. Vì sao ứng dụng có thể bị OOM dù `free` trong container cho thấy hệ thống còn nhiều RAM?
+**Question 2.** On a cgroup v2 host, a container has `memory.max=268435456` and `memory.current` approaches that level. Why can the application get OOM-killed even when `free` inside the container shows plenty of available RAM?
 
-*Gợi ý:* Lệnh `free` có thể hiển thị thông tin bộ nhớ host/VM hoặc dữ liệu không phản ánh đúng giới hạn nhóm. Kernel thực thi hard limit **ở cgroup**, nên nhóm vẫn có thể OOM khi host chưa hết RAM.
+*Hint:* The `free` command may report host/VM memory or data that does not reflect the group's cap. The kernel enforces the hard limit **at the cgroup**, so the group can still OOM while the host has free RAM.
 
-**Câu 3.** Cấu hình `--pids-limit=64`, nhưng ứng dụng mới chỉ có 8 process và đã không thể tạo thread mới. Có thể xảy ra không?
+**Question 3.** Configured with `--pids-limit=64`, an application only shows 8 processes yet fails to create new threads. Can this happen?
 
-*Gợi ý:* Có. PIDs controller còn tính các tác vụ/thread; số process do `ps` hiển thị không nhất thiết đại diện tổng số tác vụ được tính vào giới hạn.
+*Hint:* Yes. The PIDs controller counts tasks/threads as well; the process count shown by `ps` does not necessarily represent the total tasks counted against the limit.
 
-**Câu 4.** Một nhóm cha bị giới hạn 1 CPU và chứa hai container con, mỗi container có `--cpus=1`. Chúng có thể đồng thời duy trì tổng 2 CPU không?
+**Question 4.** A parent group is capped at 1 CPU and contains two child containers, each configured with `--cpus=1`. Can they simultaneously sustain a combined 2 CPUs?
 
-*Gợi ý:* Không, nếu cả hai thực sự nằm dưới giới hạn cấp cha 1 CPU. Quy tắc phân cấp khiến tổng mức sử dụng của nhóm con phải chịu giới hạn của nhóm cha.
+*Hint:* No, if both genuinely sit under the 1 CPU parent limit. Hierarchy rules mean the combined usage of child groups remains bounded by the parent group's limit.
 
-**Câu 5.** Vì sao tăng `--memory` không chắc sửa được ứng dụng bị lỗi “too many open files”?
+**Question 5.** Why won't increasing `--memory` reliably fix an application failing with "too many open files"?
 
-*Gợi ý:* Số file descriptor thường do `RLIMIT_NOFILE` và các yếu tố khác chi phối; đây là vấn đề khác với hard limit bộ nhớ cgroup.
+*Hint:* File descriptor count is normally governed by `RLIMIT_NOFILE` and other factors; this is distinct from the cgroup memory hard limit.
 
-## 12. Tóm lược kiến thức để vận hành Docker
+## 12. Knowledge Summary for Docker Operations
 
-Khi triển khai container, có thể dùng ba câu hỏi để thiết kế giới hạn:
+When deploying containers, three questions help design resource limits:
 
-1. **Tiến trình được thấy và truy cập cái gì?** Namespace, mount, mạng, quyền truy cập.
-2. **Nhóm tiến trình được dùng và cạnh tranh tài nguyên ra sao?** Cgroups với quota, weight, memory limit, PIDs và I/O.
-3. **Số liệu nào chứng minh cấu hình đang phát huy tác dụng?** Docker metadata, cgroup counters, metrics host và triệu chứng thực tế.
+1. **What can the processes see and access?** Namespaces, mounts, networking, access permissions.
+2. **How can the process group use and contend for resources?** Cgroups with quotas, weights, memory limits, PIDs, and I/O.
+3. **Which metrics prove the configuration is taking effect?** Docker metadata, cgroup counters, host metrics, and observed symptoms.
 
-Cgroups là thành phần **Linux kernel** giúp Docker áp chính sách tài nguyên lên tiến trình container. Hiểu sự khác biệt giữa hard limit, ưu tiên tương đối và tài nguyên đang sử dụng giúp bạn đặt quota hợp lý, giải thích CPU throttling/OOM và phát hiện nguyên nhân khi ứng dụng chạy chậm trong môi trường Docker, Compose hay hạ tầng lớn hơn.
+Cgroups are the **Linux kernel** component allowing Docker to enforce resource policies on container processes. Understanding the difference between hard limits, relative priorities, and active usage helps you set sensible quotas, explain CPU throttling/OOM events, and uncover why applications slow down in Docker, Compose, or larger infrastructure.

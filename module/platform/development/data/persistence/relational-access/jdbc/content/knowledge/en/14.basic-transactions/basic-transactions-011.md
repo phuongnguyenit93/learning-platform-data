@@ -1,99 +1,99 @@
-# Phân biệt commit thành công, commit thất bại và kết quả chưa xác định
+# Distinguishing Committed, Failed, and Indeterminate Outcomes
 
-## Mục tiêu học tập
+## Learning objectives
 
-Trong chương **Giao dịch cơ bản** của JDBC, việc gọi `Connection.commit()` là bước yêu cầu cơ sở dữ liệu kết thúc một giao dịch và xác nhận các thay đổi. Tuy nhiên, **một lệnh `commit()` ném ngoại lệ không đồng nghĩa với giao dịch chắc chắn đã thất bại**. Ứng dụng có thể mất kết nối đúng lúc cơ sở dữ liệu đã ghi nhận giao dịch nhưng chưa kịp gửi phản hồi.
+In the **Basic Transactions** chapter of JDBC, calling `Connection.commit()` asks the database to conclude a transaction and confirm its changes. However, **a `commit()` call throwing an exception does not mean the transaction definitely failed**. The application may lose connectivity at the exact moment the database has recorded the transaction but has not yet sent the acknowledgment back.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt ba trạng thái **commit được xác nhận**, **không commit được xác nhận** và **kết quả chưa xác định** từ góc nhìn ứng dụng Java.
-- Giải thích vì sao `SQLException`, timeout hoặc `rollback()` không tự chứng minh giao dịch đã thất bại.
-- Thiết kế cách ghi nhận, đối soát và thử lại an toàn bằng `DataSource`, `Connection`, `PreparedStatement`, khóa nghiệp vụ duy nhất và truy vấn bằng `ResultSet`.
-- Xử lý các tình huống mất kết nối, failover, lỗi ở thời điểm `COMMIT` mà không vô tình thực hiện nghiệp vụ hai lần.
+- Distinguish the three states—**confirmed committed**, **confirmed not committed**, and **indeterminate outcome**—from a Java application's perspective.
+- Explain why a `SQLException`, timeout, or `rollback()` does not by itself prove the transaction failed.
+- Design safe recording, reconciliation, and retry approaches using `DataSource`, `Connection`, `PreparedStatement`, unique business keys, and `ResultSet` queries.
+- Handle connection drops, failovers, and failures at `COMMIT` time without accidentally executing a business operation twice.
 
-## 1. Bối cảnh: `commit()` xác nhận điều gì?
+## 1. Context: what does `commit()` confirm?
 
-Với giao dịch JDBC điều khiển thủ công, ứng dụng lấy một `Connection`, gọi `setAutoCommit(false)`, thực hiện một hay nhiều câu SQL rồi kết thúc bằng `commit()` hoặc `rollback()`.
+With manually controlled JDBC transactions, the application obtains a `Connection`, calls `setAutoCommit(false)`, executes one or more SQL statements, and finishes with `commit()` or `rollback()`.
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
-    // Các lệnh INSERT, UPDATE hoặc DELETE dùng chung connection.
-    // Ví dụ: ghi yêu cầu chuyển tiền và cập nhật hai tài khoản.
+    // INSERT, UPDATE, or DELETE statements sharing the same connection.
+    // Example: record transfer request and update two accounts.
 
     connection.commit();
 }
 ```
 
-Khi `commit()` **trả về bình thường**, ứng dụng đã nhận được xác nhận thành công từ driver/cơ sở dữ liệu theo cam kết giao dịch của hệ thống đang dùng. Những thay đổi thuộc giao dịch được chấp nhận như một đơn vị. Mức bảo đảm về độ bền, đồng bộ bản sao và khả năng khôi phục vẫn phụ thuộc cấu hình của hệ quản trị cơ sở dữ liệu.
+When `commit()` **returns normally**, the application has received a success confirmation from the driver/database according to the transactional guarantees of the system in use. Changes belonging to the transaction are accepted as one unit. Guarantees regarding durability, replica synchronization, and recoverability still depend on the DBMS configuration.
 
-Khi `commit()` **ném `SQLException`**, ứng dụng chỉ biết rằng thao tác gọi commit **không hoàn tất bình thường ở phía ứng dụng**. Để xác định giao dịch thực sự có được ghi nhận hay không, cần xét loại lỗi, tài liệu của driver/cơ sở dữ liệu và bằng chứng đối soát.
+When `commit()` **throws `SQLException`**, the application only knows that the commit invocation **did not complete normally on the application side**. To determine whether the transaction was actually persisted, examine the error type, driver/database documentation, and reconciliation evidence.
 
-> Phạm vi bài: các bảng có hỗ trợ transaction, các lệnh DML chạy trên cùng một `Connection` với `autoCommit=false`. Một số hệ quản trị tự commit khi chạy DDL hoặc dùng bảng không hỗ trợ transaction; không áp dụng máy móc các kết luận dưới đây cho những trường hợp đó.
+> Lesson scope: transaction-supporting tables, DML statements running on the same `Connection` with `autoCommit=false`. Some DBMSs auto-commit when running DDL or on non-transactional tables; do not mechanically apply the conclusions below to those cases.
 
-## 2. Ba kết quả phải phân biệt
+## 2. Three outcomes that must be distinguished
 
-| Kết quả | Bằng chứng cần có | Ý nghĩa nghiệp vụ | Hướng xử lý |
+| Outcome | Required evidence | Business meaning | Handling approach |
 | --- | --- | --- | --- |
-| **Commit thành công (được xác nhận)** | `commit()` trả về bình thường; hoặc đối soát thấy dấu vết bền vững của chính giao dịch trên nguồn dữ liệu có thẩm quyền | Giao dịch đã được chấp nhận; không thực hiện lại nghiệp vụ | Trả kết quả thành công; hoàn tất ghi nhận |
-| **Commit thất bại (được xác nhận không commit)** | Cơ sở dữ liệu/driver xác nhận transaction đã bị hủy hoặc rollback theo quy tắc cụ thể; hoặc đối soát đủ điều kiện xác nhận giao dịch không được áp dụng | Các thay đổi trong giao dịch đó không được commit | Sửa lỗi hoặc thử lại bằng chính sách retry an toàn |
-| **Kết quả chưa xác định (unknown / in doubt)** | Không nhận được xác nhận cuối cùng, ví dụ timeout, đứt kết nối hay failover khi gửi/đợi phản hồi `COMMIT` | Giao dịch **có thể đã commit hoặc chưa commit** | Lưu mã yêu cầu, đối soát trạng thái; chưa khẳng định thành công hoặc thất bại |
+| **Commit succeeded (confirmed)** | `commit()` returns normally; or reconciliation finds durable evidence of that exact transaction on an authoritative data source | Transaction was accepted; do not re-execute the business operation | Return success; complete recording |
+| **Commit failed (confirmed not committed)** | Database/driver confirms the transaction was aborted or rolled back per specific rules; or reconciliation satisfies conditions confirming the transaction was not applied | Changes in that transaction were not committed | Fix the error or retry with a safe retry policy |
+| **Indeterminate outcome (unknown / in doubt)** | No final acknowledgment received, e.g., timeout, dropped connection, or failover while sending/awaiting `COMMIT` response | Transaction **may or may not have committed** | Persist request ID, reconcile state; do not claim success or failure yet |
 
-**Lưu ý về thuật ngữ:** trong thực tế, cụm “commit thất bại” đôi khi chỉ có nghĩa “lời gọi `commit()` ném lỗi”. Đó là cách gọi dễ gây nhầm lẫn. Trong bài này, **thất bại được xác nhận** nghĩa là có căn cứ rằng **giao dịch không được commit**. Nếu chỉ thấy ngoại lệ ở lời gọi `commit()`, mặc định xử lý thận trọng như **chưa xác định**, trừ khi tài liệu của driver/cơ sở dữ liệu đưa ra bảo đảm rõ ràng khác.
+**Note on terminology:** in practice, the phrase "commit failed" sometimes simply means "the `commit()` call threw an error". That phrasing is easily misleading. In this lesson, **confirmed failure** means there is basis to know **the transaction was not committed**. If you only observe an exception on the `commit()` call, treat it conservatively as **indeterminate** by default, unless driver/database documentation provides an explicit guarantee otherwise.
 
-### 2.1. Commit thành công: ứng dụng nhận xác nhận
+### 2.1. Commit succeeded: application receives confirmation
 
-1. Java gửi yêu cầu `COMMIT`.
-2. Cơ sở dữ liệu chấp nhận giao dịch.
-3. Driver nhận phản hồi và `Connection.commit()` trả về bình thường.
+1. Java sends the `COMMIT` request.
+2. The database accepts the transaction.
+3. The driver receives the acknowledgment and `Connection.commit()` returns normally.
 
-Ứng dụng có thể báo thành công. Nếu một lỗi xuất hiện **sau đó** ở bước đóng connection, ghi log hoặc gửi HTTP response, không được diễn giải ngược rằng giao dịch chưa commit.
+The application can report success. If an error occurs **afterward** while closing the connection, writing logs, or sending an HTTP response, do not retroactively interpret that as the transaction not having committed.
 
-### 2.2. Commit thất bại: có bằng chứng giao dịch không được áp dụng
+### 2.2. Commit failed: evidence that the transaction was not applied
 
-Ví dụ, một hệ quản trị từ chối commit vì ràng buộc kiểm tra trì hoãn đến cuối giao dịch, đồng thời xác nhận transaction đã bị rollback; hoặc cơ chế đối soát của hệ thống xác định an toàn rằng giao dịch đã kết thúc mà dấu vết commit không tồn tại. Với mỗi tình huống, phải kiểm tra **ngữ nghĩa cụ thể** của hệ quản trị và driver.
+For example, a DBMS rejects commit due to a deferred constraint checked at transaction end while confirming the transaction was rolled back; or the system's reconciliation mechanism safely determines the transaction ended with no commit trace present. For each situation, check the **specific semantics** of the DBMS and driver.
 
-Nếu lỗi xảy ra **trước khi gọi** `commit()`, ứng dụng thường thực hiện `rollback()`. Khi `rollback()` được cơ sở dữ liệu xác nhận, có thể kết luận transaction đang xử lý đã được hủy; đừng đánh đồng trường hợp này với ngoại lệ xảy ra **trong khi gọi** `commit()`.
+If an error occurs **before calling** `commit()`, the application usually executes `rollback()`. When `rollback()` is confirmed by the database, you can conclude the in-progress transaction was canceled; do not equate that case with an exception thrown **during** `commit()`.
 
-### 2.3. Kết quả chưa xác định: có thể đã thành công
+### 2.3. Indeterminate outcome: it may have succeeded
 
-Giả sử ứng dụng chuyển 500.000 đồng giữa hai tài khoản trong cùng một giao dịch:
+Suppose the application transfers 500,000 VND between two accounts in one transaction:
 
 ```mermaid
 sequenceDiagram
-    participant App as Ứng dụng Java
-    participant DB as Cơ sở dữ liệu
-    App->>DB: UPDATE hai tài khoản
+    participant App as Java Application
+    participant DB as Database
+    App->>DB: UPDATE two accounts
     App->>DB: COMMIT
-    DB->>DB: Ghi nhận giao dịch
-    DB--xApp: Phản hồi bị mất do đứt kết nối
-    Note over App: commit() ném SQLException
-    Note over App,DB: DB đã commit, nhưng App chưa biết
+    DB->>DB: Persist transaction
+    DB--xApp: Response lost due to connection drop
+    Note over App: commit() throws SQLException
+    Note over App,DB: DB committed, but App does not know yet
 ```
 
-Ứng dụng không thể suy ra kết quả chỉ từ lỗi kết nối. Nếu chạy lại thao tác chuyển tiền với một yêu cầu mới, người nhận có thể được cộng tiền **hai lần**.
+The application cannot deduce the outcome from the connection error alone. If it reruns the money transfer with a new request, the recipient could be credited **twice**.
 
-Một đường đi khác có cùng triệu chứng là: thông điệp `COMMIT` chưa tới cơ sở dữ liệu, kết nối bị đóng, transaction bị hủy. Vì cả hai đường đi đều có thể tạo ra timeout hoặc ngoại lệ kết nối, phải giữ trạng thái **chưa xác định** đến khi có bằng chứng.
+Another path producing the same symptom is: the `COMMIT` message never reached the database, the connection closed, and the transaction was aborted. Since both paths can produce timeouts or connection exceptions, keep the state **indeterminate** until evidence is obtained.
 
-## 3. Những dấu hiệu dễ khiến ứng dụng kết luận sai
+## 3. Signals that easily mislead an application
 
-| Quan sát | Có thể kết luận gì? | Không thể kết luận gì? |
+| Observation | What can be concluded? | What cannot be concluded? |
 | --- | --- | --- |
-| `commit()` trả về bình thường | Commit được xác nhận | HTTP response, email hoặc API bên ngoài cũng thành công |
-| `commit()` ném `SQLException` | Lời gọi commit thất bại tại phía Java | Giao dịch chắc chắn đã rollback |
-| `SQLTimeoutException` khi commit | Thời gian chờ bị vượt quá | Cơ sở dữ liệu chắc chắn chưa commit |
-| `SQLState` lớp `08` (lỗi kết nối) | Có vấn đề trên đường kết nối | Trạng thái commit cuối cùng |
-| `SQLState` lớp `40` / `SQLTransactionRollbackException` | Dấu hiệu rollback theo phân loại JDBC/SQL; cần kiểm tra ngữ nghĩa driver và thời điểm lỗi | Mọi database/driver xử lý tương tự trong mọi tình huống |
-| `rollback()` được gọi sau khi `commit()` ném lỗi | Ứng dụng đã thử hủy phần transaction còn tồn tại | Một commit đã hoàn tất có thể bị “hoàn tác” ngược thời gian |
-| `executeUpdate()` trả về `1` | Một câu SQL đã ảnh hưởng một dòng trong transaction | Cả transaction đã commit |
-| Kết nối đang `isValid()` hoặc kết nối mới hoạt động | Có một kết nối dùng được lúc kiểm tra | Kết quả commit của kết nối cũ |
+| `commit()` returns normally | Commit is confirmed | That HTTP response, email, or external API also succeeded |
+| `commit()` throws `SQLException` | The commit call failed on the Java side | That the transaction definitely rolled back |
+| `SQLTimeoutException` during commit | Wait timeout was exceeded | That the database definitely did not commit |
+| `SQLState` class `08` (connection error) | Problem on the connection channel | Final commit state |
+| `SQLState` class `40` / `SQLTransactionRollbackException` | Rollback indication per JDBC/SQL classification; check driver semantics and error timing | That every database/driver behaves identically in all scenarios |
+| `rollback()` called after `commit()` threw an error | Application attempted to cancel any remaining transaction work | That an already completed commit can be "undone" retroactively |
+| `executeUpdate()` returns `1` | One SQL statement affected one row inside the transaction | That the entire transaction committed |
+| Connection `isValid()` or a new connection works | A usable connection exists at check time | The commit outcome of the previous connection |
 
-Các kiểu `SQLTransientException` hay `SQLRecoverableException` có thể gợi ý chiến lược phục hồi, **không phải** bằng chứng rằng thao tác nghiệp vụ đã không diễn ra. Khi cần suy luận mạnh hơn từ mã `SQLState` hay mã lỗi vendor, hãy dựa vào tài liệu và kiểm thử của **chính** DBMS/driver đang vận hành.
+Types like `SQLTransientException` or `SQLRecoverableException` can suggest a recovery strategy, **not** proof that the business operation did not occur. When stronger inferences from `SQLState` or vendor error codes are needed, rely on documentation and testing for the **exact** DBMS/driver in production.
 
-## 4. Ví dụ JDBC: giữ nguyên sự khác biệt giữa lỗi và kết quả
+## 4. JDBC example: preserving the distinction between errors and outcomes
 
-Đoạn sau tập trung vào **thời điểm gọi commit**. Giả sử ứng dụng đã dùng `PreparedStatement` để thực hiện các SQL cần thiết trên `connection` với `autoCommit=false`, và mỗi yêu cầu có `requestId` riêng.
+The snippet below focuses on **the moment `commit` is called**. Assume the application has already used `PreparedStatement` to execute the required SQL on `connection` with `autoCommit=false`, and each request has its own `requestId`.
 
 ```java
 enum CommitOutcome {
@@ -107,44 +107,44 @@ static CommitOutcome attemptCommit(Connection connection,
         connection.commit();
         return CommitOutcome.COMMITTED;
     } catch (SQLException error) {
-        // Lưu requestId, SQLState, mã lỗi và nguyên nhân để đối soát.
+        // Save requestId, SQLState, error code, and cause for reconciliation.
         System.err.printf(
-            "Commit chưa rõ kết quả: requestId=%s, SQLState=%s, code=%d%n",
+            "Commit outcome unclear: requestId=%s, SQLState=%s, code=%d%n",
             requestId, error.getSQLState(), error.getErrorCode()
         );
 
-        // Tình huống chung: không thể suy ra NOT_COMMITTED chỉ từ lỗi.
+        // General case: cannot infer NOT_COMMITTED from an error alone.
         return CommitOutcome.UNKNOWN;
     }
 }
 ```
 
-Đây là **ví dụ phân loại kết quả quan sát**, chưa phải lớp transaction production hoàn chỉnh. Ứng dụng thực tế cần lưu nguyên nhân lỗi theo hệ thống log/giám sát, quản lý vòng đời `Connection`, đóng `PreparedStatement`/`ResultSet` và truyền trạng thái `UNKNOWN` tới quy trình đối soát. Nếu muốn ném ngoại lệ lên tầng dịch vụ, có thể dùng loại ngoại lệ riêng như `CommitOutcomeUnknownException` và giữ `SQLException` gốc làm nguyên nhân.
+This is an **observed-outcome classification example**, not a complete production transaction class. Production applications must persist error details in logging/monitoring systems, manage `Connection` lifecycles, close `PreparedStatement`/`ResultSet`, and pass the `UNKNOWN` state to a reconciliation flow. If you want to throw an exception up to the service layer, you can use a dedicated exception type like `CommitOutcomeUnknownException` and keep the original `SQLException` as its cause.
 
-Trước commit, hãy phân biệt riêng phần xử lý lỗi SQL:
+Before commit, handle pre-commit SQL errors separately:
 
 ```java
 connection.setAutoCommit(false);
 
 try {
-    // 1. INSERT dấu vết requestId duy nhất.
-    // 2. UPDATE dữ liệu nghiệp vụ qua PreparedStatement.
-    // Nếu thao tác chưa hợp lệ, rollback trước khi gửi COMMIT.
-    connection.rollback(); // Ví dụ nhánh hủy được chủ động xác nhận.
+    // 1. INSERT unique requestId trace.
+    // 2. UPDATE business data via PreparedStatement.
+    // If operation is invalid, roll back before sending COMMIT.
+    connection.rollback(); // Example of an explicitly confirmed cancel branch.
 } catch (SQLException error) {
-    // Nếu rollback cũng thất bại, cần giữ cả hai lỗi.
-    // Không ghi nhận NOT_COMMITTED nếu chưa đủ bằng chứng.
+    // If rollback also fails, both errors must be preserved.
+    // Do not record NOT_COMMITTED without sufficient evidence.
     throw error;
 }
 ```
 
-Ví dụ `rollback()` trên minh họa một **nhánh hủy giao dịch**, không chạy cùng lúc với đường commit. Trong code thực tế, chỉ gọi nhánh này khi có lỗi nghiệp vụ/lỗi SQL **trước commit**. Một nhánh `catch` bao quanh cả quá trình cần biết **đã bắt đầu gọi `commit()` hay chưa** để không gán nhầm ngoại lệ commit thành “đã rollback”.
+The `rollback()` example above illustrates a **transaction cancellation branch**, not code running alongside the commit path. In real code, invoke this branch only when a business/SQL error occurs **before commit**. A `catch` block wrapping the entire process needs to know **whether `commit()` has already started** so it does not mislabel a commit exception as "rolled back".
 
-Lưu ý thêm: `Connection.close()` có thể ném lỗi **sau khi commit đã được xác nhận**. Tầng quản lý tài nguyên phải ghi nhận lỗi đóng kết nối riêng, tránh che mất kết quả commit đã có. Khi `autoCommit=true`, từng lệnh có thể đã được commit tự động; gọi `commit()` ở chế độ này không đại diện cho transaction thủ công mong muốn.
+One more note: `Connection.close()` can throw an error **after commit has already been confirmed**. The resource-management layer must record connection-closing errors separately to avoid masking the already achieved commit result. When `autoCommit=true`, each statement may have auto-committed; calling `commit()` in that mode does not represent the intended manual transaction.
 
-## 5. Thiết kế đối soát bằng mã yêu cầu duy nhất
+## 5. Designing reconciliation with a unique request ID
 
-Một cách thực tế để xử lý `UNKNOWN` là lưu **dấu vết nghiệp vụ** với khóa duy nhất, cùng transaction với các thay đổi. Ví dụ có bảng `transfer_requests`:
+A practical way to handle `UNKNOWN` is to store a **business trace** with a unique key in the same transaction as the data changes. For example, given table `transfer_requests`:
 
 ```sql
 CREATE TABLE transfer_requests (
@@ -156,16 +156,16 @@ CREATE TABLE transfer_requests (
 );
 ```
 
-Trong **cùng một transaction** trên **cùng một connection**, ứng dụng thực hiện:
+In the **same transaction** on the **same connection**, the application performs:
 
-1. `INSERT` một bản ghi có `request_id` chưa từng dùng, cùng thông tin chuyển tiền và `status = 'COMPLETED'`.
-2. `UPDATE` tài khoản nguồn với điều kiện đủ số dư; kiểm tra số dòng bị ảnh hưởng bằng `executeUpdate()`.
-3. `UPDATE` tài khoản đích; kiểm tra số dòng bị ảnh hưởng.
-4. Gọi `commit()`.
+1. `INSERT` a record with an unused `request_id`, along with the transfer details and `status = 'COMPLETED'`.
+2. `UPDATE` the source account with a sufficient-balance condition; check affected row count via `executeUpdate()`.
+3. `UPDATE` the destination account; check affected row count.
+4. Call `commit()`.
 
-Nếu commit xảy ra, cả dấu vết yêu cầu lẫn thay đổi số dư được chấp nhận theo tính nguyên tử của transaction. Nếu transaction rollback, chúng cùng biến mất. Phải dùng kiểu số chính xác như `BigDecimal` cho số tiền, kiểm tra điều kiện nghiệp vụ và xử lý cạnh tranh giao dịch theo mức cô lập phù hợp.
+If commit occurs, both the request trace and balance changes are accepted together by transaction atomicity. If the transaction rolls back, they disappear together. Use exact numeric types like `BigDecimal` for money, validate business conditions, and handle transaction concurrency at an appropriate isolation level.
 
-Khi kết quả chưa rõ, ứng dụng tạo **kết nối mới** đến nguồn dữ liệu có thẩm quyền (ưu tiên primary nếu việc đọc replica có độ trễ) và đối soát bằng câu SQL tham số hóa:
+When the outcome is unclear, the application opens a **new connection** to the authoritative data source (prefer the primary if replica reads lag) and reconciles via parameterized SQL:
 
 ```java
 String sql = """
@@ -181,69 +181,69 @@ try (Connection check = dataSource.getConnection();
 
     try (ResultSet rs = ps.executeQuery()) {
         if (rs.next()) {
-            // Đối chiếu cả from/to/amount với yêu cầu ban đầu.
-            // Chỉ chấp nhận kết quả nếu dữ liệu khớp và status phù hợp.
+            // Reconcile from/to/amount against the original request.
+            // Accept outcome only if data matches and status is appropriate.
         } else {
-            // Chưa thấy bản ghi: vẫn có thể đang có transaction in-flight.
-            // Không kết luận thất bại ngay khi chỉ dựa vào một lần đọc.
+            // Record not seen yet: an in-flight transaction may still exist.
+            // Do not immediately conclude failure from a single read alone.
         }
     }
 }
 ```
 
-Đoạn Java trên dùng **text block**, yêu cầu Java 15 trở lên. Với Java phiên bản cũ, thay bằng chuỗi SQL nối thông thường.
+The Java snippet above uses a **text block**, requiring Java 15 or later. For older Java versions, replace with regular concatenated SQL strings.
 
-**Vì sao không chỉ kiểm tra số dư?** Hai giao dịch khác nhau có thể thay đổi cùng số dư; trạng thái tổng không chứng minh yêu cầu cụ thể nào đã commit. `request_id` cùng dữ liệu nghiệp vụ là dấu vết đáng tin cậy hơn.
+**Why not just check balances?** Two different transactions could change the same balance; aggregate state does not prove which specific request committed. `request_id` together with business payload data is a much more reliable trace.
 
-**Vì sao “không thấy bản ghi” chưa đủ?** Giao dịch cũ có thể chưa kết thúc, câu truy vấn có thể chạy trước khi commit được nhìn thấy hoặc đang đọc bản sao chậm. Chỉ xác nhận **không commit** nếu hệ thống có cơ chế chắc chắn về trạng thái kết thúc giao dịch và phạm vi quan sát dữ liệu. Nếu không, giữ `UNKNOWN` và tiếp tục đối soát có kiểm soát.
+**Why is "record not found" not enough?** The earlier transaction might still be running, the query might have executed before the commit became visible, or it might be reading a lagging replica. Only confirm **not committed** if the system has definite verification of transaction termination and data visibility scope. Otherwise, keep `UNKNOWN` and continue controlled reconciliation.
 
-### Thử lại thế nào để không tạo giao dịch trùng?
+### How to retry without creating duplicate transactions?
 
-- **Giữ nguyên `request_id`** khi thử lại cùng một yêu cầu; không tạo mã mới mỗi lần HTTP timeout.
-- Đặt ràng buộc **`UNIQUE` hoặc `PRIMARY KEY`** trong database; kiểm tra kết quả trùng khóa và đối chiếu payload gốc, thay vì coi mọi lỗi trùng khóa là “đã thành công”.
-- Nếu transaction cũ còn chạy, lần thử mới có thể phải chờ kết quả cạnh tranh khóa. Cần giới hạn số lần, backoff và cơ chế xử lý lâu dài.
-- Chỉ trả thành công khi có xác nhận commit hoặc dấu vết đã được commit với **đúng** thông tin nghiệp vụ. Trường hợp chưa rõ phải báo trạng thái đang xử lý/đối soát cho bên gọi.
-- Các tác động **ngoài** database, như gửi email, gọi API thanh toán, xuất sự kiện, không tự động thuộc cùng transaction JDBC. Cân nhắc *transactional outbox* hoặc cơ chế idempotency ở hệ thống nhận.
+- **Keep the same `request_id`** when retrying the same request; do not generate a new ID on every HTTP timeout.
+- Define a **`UNIQUE` or `PRIMARY KEY`** constraint in the database; inspect duplicate-key outcomes and compare against the original payload, rather than treating every duplicate-key error as "already succeeded".
+- If the previous transaction is still running, the retry may have to wait on lock contention. Bound attempts, use backoff, and implement long-running handling.
+- Return success only when you have commit confirmation or an existing committed trace with the **matching** business details. In unclear cases, report a processing/reconciling status to the caller.
+- Actions **outside** the database, such as sending emails, calling payment APIs, or emitting events, do not automatically belong to the same JDBC transaction. Consider *transactional outbox* or idempotency mechanisms on the receiving system.
 
-## 6. Quy trình quyết định khi thao tác commit có lỗi
+## 6. Decision flow when commit encounters an error
 
 ```mermaid
 flowchart TD
-    A["Bắt đầu giao dịch (autoCommit=false)"] --> B["Thực hiện SQL tham số hóa"]
-    B --> C{"Lỗi trước khi gọi commit?"}
-    C -->|Có| D["Yêu cầu rollback; kiểm tra xác nhận"]
-    D --> E{"Rollback được xác nhận?"}
-    E -->|Có| F["Không commit được xác nhận"]
-    E -->|Không| G["Chưa đủ bằng chứng; điều tra"]
-    C -->|Không| H["Gọi commit()"]
-    H --> I{"commit() trả về bình thường?"}
-    I -->|Có| J["Commit thành công"]
-    I -->|Không| K{"DB/driver xác nhận rollback theo ngữ nghĩa đã kiểm chứng?"}
-    K -->|Có| F
-    K -->|Không| L["UNKNOWN: lưu requestId và lỗi"]
-    L --> M["Đối soát trên dữ liệu có thẩm quyền"]
-    M --> N{"Đã xác nhận trạng thái cuối?"}
-    N -->|Đã commit| J
-    N -->|Chưa commit, có chứng cứ| F
-    N -->|Chưa đủ chứng cứ| O["Giữ UNKNOWN; retry idempotent hoặc chờ xử lý"]
+    A["Start transaction (autoCommit=false)"] --> B["Execute parameterized SQL"]
+    B --> C{"Error before calling commit?"}
+    C -->|Yes| D["Request rollback; check confirmation"]
+    D --> E{"Rollback confirmed?"}
+    E -->|Yes| F["Confirmed not committed"]
+    E -->|No| G["Insufficient evidence; investigate"]
+    C -->|No| H["Call commit()"]
+    H --> I{"commit() returned normally?"}
+    I -->|Yes| J["Commit succeeded"]
+    I -->|No| K{"DB/driver confirmed rollback per verified semantics?"}
+    K -->|Yes| F
+    K -->|No| L["UNKNOWN: persist requestId and error"]
+    L --> M["Reconcile on authoritative data"]
+    M --> N{"Final state confirmed?"}
+    N -->|Committed| J
+    N -->|Not committed, with proof| F
+    N -->|Insufficient proof| O["Keep UNKNOWN; idempotent retry or await processing"]
 ```
 
-Một mô hình kết quả phù hợp ở tầng dịch vụ có thể là `COMMITTED`, `NOT_COMMITTED` và `UNKNOWN`, trong đó lý do/ngoại lệ và `request_id` được giữ riêng. **Không ép mọi `SQLException` thành `NOT_COMMITTED`** vì làm vậy gây nguy cơ lặp nghiệp vụ.
+A suitable outcome model at the service layer can be `COMMITTED`, `NOT_COMMITTED`, and `UNKNOWN`, keeping the reason/exception and `request_id` separately. **Do not force every `SQLException` into `NOT_COMMITTED`**, because doing so risks duplicate business execution.
 
-## 7. Ba kịch bản thực tế
+## 7. Three realistic scenarios
 
-**Kịch bản A — commit được xác nhận:** Java cập nhật đơn hàng và hàng tồn kho trong một transaction. `commit()` trả về bình thường. Sau đó server HTTP mất kết nối trước khi trả kết quả. Transaction vẫn đã commit; phía client khi gửi lại yêu cầu phải dùng mã idempotency cũ để truy ra kết quả, không tạo đơn mới.
+**Scenario A — confirmed committed:** Java updates the order and inventory in one transaction. `commit()` returns normally. Then the HTTP server loses the connection before returning the response. The transaction still committed; when the client resends the request, it must use the same idempotency key to look up the outcome rather than creating a new order.
 
-**Kịch bản B — không commit được xác nhận:** Cơ sở dữ liệu báo lỗi khiến giao dịch bị rollback theo ngữ nghĩa được driver và hệ quản trị xác nhận, hoặc `rollback()` trước commit đã được xác nhận. Chưa có thay đổi nào của transaction được chấp nhận. Có thể sửa dữ liệu và thực hiện lại trong **giao dịch mới** khi điều kiện nghiệp vụ cho phép.
+**Scenario B — confirmed not committed:** The database reports an error causing the transaction to roll back per semantics confirmed by the driver and DBMS, or a pre-commit `rollback()` was confirmed. None of the transaction's changes were accepted. Data can be corrected and re-executed in a **new transaction** when business conditions allow.
 
-**Kịch bản C — kết quả chưa xác định:** Java gọi `commit()`, ngay sau đó nhận lỗi mất kết nối. Database có thể đã commit, cũng có thể không. Ứng dụng ghi nhận `UNKNOWN` cùng `request_id`, đối soát với bảng dấu vết yêu cầu và chỉ quyết định retry sau khi kiểm tra cơ chế ngăn trùng.
+**Scenario C — indeterminate outcome:** Java calls `commit()` and immediately receives a connection-lost error. The database may have committed, or it may not have. The application records `UNKNOWN` with the `request_id`, reconciles against the request-trace table, and decides on retry only after verifying duplicate-prevention safeguards.
 
-## 8. Sai lầm thường gặp và điểm ghi nhớ
+## 8. Common mistakes and takeaways
 
-- **Sai:** “`commit()` ném exception nên cứ chuyển tiền lần nữa.” **Đúng:** ngoại lệ lúc commit có thể là `UNKNOWN`; cần đối soát hoặc retry có idempotency.
-- **Sai:** “`rollback()` sau lỗi commit thì chắc chắn mọi thay đổi đã bị hủy.” **Đúng:** rollback không đảo ngược giao dịch đã commit trước đó; kết quả `rollback()` cũng cần được đánh giá.
-- **Sai:** “`executeUpdate() == 1` nghĩa là đã lưu vĩnh viễn.” **Đúng:** số dòng cập nhật chỉ phản ánh câu SQL trong transaction, chưa phải xác nhận commit.
-- **Sai:** “Không thấy bản ghi ở replica tức là commit thất bại.” **Đúng:** độ trễ replica và transaction chưa kết thúc có thể khiến kết quả tạm thời chưa xuất hiện.
-- **Sai:** “Lỗi có tính transient nên luôn retry được.” **Đúng:** cần tách **khả năng thực hiện lại thao tác kỹ thuật** khỏi **an toàn nghiệp vụ khi thao tác lặp**.
+- **Wrong:** "`commit()` threw an exception so just transfer the money again." **Right:** an exception during commit can be `UNKNOWN`; reconciliation or idempotent retry is required.
+- **Wrong:** "`rollback()` after a commit error definitely discarded all changes." **Right:** rollback cannot undo a transaction that already committed earlier; the outcome of `rollback()` itself must also be evaluated.
+- **Wrong:** "`executeUpdate() == 1` means it is permanently saved." **Right:** updated row count only reflects the SQL statement inside the transaction, not commit confirmation.
+- **Wrong:** "Record not seen on a replica means commit failed." **Right:** replica lag and unfinished transactions can temporarily hide results.
+- **Wrong:** "The error is transient so it can always be retried." **Right:** separate **technical retryability** from **business safety under repeated execution**.
 
-Trong JDBC, **thành công** và **thất bại được xác nhận** là các kết luận có bằng chứng; **chưa xác định** là một trạng thái thực sự cần được mô hình hóa. Với các thao tác quan trọng, hãy gắn khóa yêu cầu duy nhất, lưu dấu vết cùng transaction, giữ lỗi gốc và có quy trình đối soát khi mất xác nhận từ `commit()`.
+In JDBC, **success** and **confirmed failure** are conclusions backed by evidence; **indeterminate** is a real state that must be modeled. For critical operations, attach a unique request key, store a trace in the same transaction, preserve the original error, and establish a reconciliation workflow when `commit()` confirmation is lost.

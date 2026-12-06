@@ -1,73 +1,73 @@
-# Image phụ thuộc hệ điều hành và kiến trúc CPU mục tiêu
+# Images Depend on Target Operating System and CPU Architecture
 
-Trong chương **Tính tương thích giữa kiến trúc CPU và hệ điều hành**, image container cần phù hợp với nền tảng mà runtime sẽ thực thi. Một image không chỉ là tập hợp file; nó còn chứa executable, thư viện, dynamic loader và metadata mô tả hệ điều hành cùng kiến trúc CPU. Nếu image được build cho sai nền tảng, container có thể không khởi chạy, báo lỗi định dạng executable, thiếu thư viện hoặc chạy qua cơ chế giả lập với hiệu năng thấp.
+In the **CPU Architecture and Operating System Compatibility** chapter, a container image must match the platform where the runtime will execute it. An image is not just a collection of files; it also contains executables, libraries, dynamic loaders, and metadata describing the operating system and CPU architecture. If an image is built for the wrong platform, the container may fail to start, report an executable format error, miss libraries, or run through an emulation mechanism with low performance.
 
-Với **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, việc xây dựng, phân phối và chạy image phải tính tới hệ điều hành, kiến trúc CPU, ABI, runtime và kernel của môi trường đích. Container Linux dùng kernel Linux của host hoặc Linux VM do nền tảng cung cấp; image Linux không mang theo một kernel riêng như máy ảo. Vì vậy, chọn đúng OS và CPU platform là điều kiện cần, nhưng vẫn phải kiểm tra libc, shared library, native module, phiên bản kernel và các phụ thuộc hệ thống. Một quy trình tốt xác định platform ngay từ đầu, build image đa kiến trúc khi cần, kiểm tra manifest/digest và chạy thử trên từng nền tảng được hỗ trợ.
+For **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, building, distributing, and running images must account for the operating system, CPU architecture, ABI, runtime, and kernel of the target environment. Linux containers use the host's Linux kernel or a Linux VM provided by the platform; a Linux image does not carry its own kernel like a virtual machine. Therefore, choosing the right OS and CPU platform is a necessary condition, yet you still must verify libc, shared libraries, native modules, kernel version, and system dependencies. A good workflow defines the platforms upfront, builds multi-architecture images when needed, verifies manifests/digests, and tests on each supported platform.
 
-## 1. Vì sao image phụ thuộc OS và kiến trúc CPU?
+## 1. Why Do Images Depend on OS and CPU Architecture?
 
-Image chứa filesystem và metadata để runtime tạo container. Trong filesystem có thể có:
+An image contains a filesystem and metadata for the runtime to create a container. The filesystem may include:
 
-- Binary được biên dịch cho một instruction set cụ thể.
-- Runtime như Java, Node.js, Python hoặc .NET.
-- Shared library và dynamic loader.
-- Native extension hoặc plugin.
-- Script và interpreter.
-- CA certificates, timezone data và file cấu hình hệ thống.
-- Package được cài từ một distro cụ thể.
+- Binaries compiled for a specific instruction set.
+- Runtimes such as Java, Node.js, Python, or .NET.
+- Shared libraries and dynamic loaders.
+- Native extensions or plugins.
+- Scripts and interpreters.
+- CA certificates, timezone data, and system configuration files.
+- Packages installed from a specific distro.
 
-Các thành phần này có thể phụ thuộc vào cả CPU lẫn hệ điều hành. Ví dụ, một executable ELF dành cho Linux x86-64 không thể mặc định chạy trên Windows hoặc CPU ARM64. Một binary Linux ARM64 cũng không tự chạy được trên Linux AMD64 chỉ vì cả hai đều dùng Linux.
+These components can depend on both the CPU and the operating system. For example, an ELF executable for Linux x86-64 cannot run by default on Windows or an ARM64 CPU. A Linux ARM64 binary also cannot automatically run on Linux AMD64 just because both use Linux.
 
-### 1.1. Kiến trúc CPU quyết định tập lệnh máy
+### 1.1. CPU Architecture Determines the Machine Instruction Set
 
-CPU có các instruction set architecture (ISA) khác nhau. Một số platform phổ biến:
+CPUs have different instruction set architectures (ISAs). Some common platforms:
 
-| Platform | Kiến trúc | Ví dụ môi trường |
+| Platform | Architecture | Environment Examples |
 |---|---|---|
-| linux/amd64 | x86-64 | Server Intel/AMD 64-bit, nhiều cloud VM |
-| linux/arm64 | AArch64 | Server ARM 64-bit, Apple Silicon khi chạy Linux VM, nhiều cloud ARM |
-| linux/arm/v7 | ARM 32-bit v7 | Một số thiết bị nhúng và board ARM |
-| linux/386 | x86 32-bit | Hệ thống x86 32-bit cũ |
-| windows/amd64 | Windows trên x86-64 | Windows Server hoặc Windows container host phù hợp |
-| windows/arm64 | Windows trên ARM64 | Chỉ dùng khi runtime và image hỗ trợ nền tảng này |
+| linux/amd64 | x86-64 | 64-bit Intel/AMD servers, many cloud VMs |
+| linux/arm64 | AArch64 | 64-bit ARM servers, Apple Silicon when running a Linux VM, many cloud ARM instances |
+| linux/arm/v7 | ARM 32-bit v7 | Some embedded devices and ARM boards |
+| linux/386 | x86 32-bit | Legacy 32-bit x86 systems |
+| windows/amd64 | Windows on x86-64 | Compatible Windows Server or Windows container hosts |
+| windows/arm64 | Windows on ARM64 | Only used when runtime and image support this platform |
 
-Tên platform thường có dạng OS/architecture và có thể kèm variant. Không nên nhầm kiến trúc CPU vật lý với kiến trúc mà tiến trình trong container thực sự chạy. Một máy ARM có thể chạy môi trường giả lập x86, nhưng điều đó không làm binary x86 trở thành binary ARM.
+Platform names typically take the form OS/architecture and may include a variant. Do not confuse the physical CPU architecture with the architecture that processes inside the container actually execute on. An ARM machine can run an x86-emulated environment, but that does not turn an x86 binary into an ARM binary.
 
-### 1.2. Hệ điều hành và ABI cũng quan trọng
+### 1.2. Operating System and ABI Also Matter
 
-Hai image cùng ghi linux/amd64 vẫn có thể không tương thích ở user-space. Ví dụ:
+Two images both labeled linux/amd64 can still be incompatible in user-space. For example:
 
-- Một binary được link với glibc có thể không chạy trên image chỉ có musl.
-- Binary yêu cầu GLIBC_2.34 nhưng runtime image có glibc cũ hơn.
-- Một shared library như libssl.so hoặc libstdc++.so không tồn tại.
-- Native module được build với ABI khác phiên bản runtime.
-- Executable cần dynamic loader ở đường dẫn không có trong image.
+- A binary linked against glibc may not run on an image that only has musl.
+- A binary requires GLIBC_2.34, while the runtime image has an older glibc.
+- A shared library such as libssl.so or libstdc++.so does not exist.
+- A native module was built against a different ABI than the runtime version.
+- The executable expects a dynamic loader at a path that does not exist in the image.
 
-Vì vậy, OS/architecture chỉ là lớp platform metadata ban đầu. Distro, libc, ABI, phiên bản runtime và thư viện native vẫn cần được kiểm tra.
+Therefore, OS/architecture is only the initial layer of platform metadata. Distro, libc, ABI, runtime version, and native libraries still need to be checked.
 
-### 1.3. Container không mang kernel riêng
+### 1.3. Containers Do Not Carry Their Own Kernel
 
-Container Linux sử dụng kernel Linux của host, được cô lập bằng namespaces và kiểm soát tài nguyên bằng cgroups. Image cung cấp user-space filesystem và ứng dụng, không đóng gói một kernel Linux riêng để khởi chạy như máy ảo.
+Linux containers share the host's Linux kernel, isolated by namespaces and resource-controlled by cgroups. The image provides the user-space filesystem and application, rather than packaging a separate Linux kernel to boot like a virtual machine.
 
-Điều này dẫn tới hai yêu cầu:
+This leads to two requirements:
 
-1. Image phải có executable và thư viện phù hợp với CPU/OS user-space.
-2. Kernel host phải hỗ trợ các system call và tính năng mà ứng dụng/runtime cần.
+1. The image must have executables and libraries matching the user-space CPU/OS.
+2. The host kernel must support the system calls and features that the application/runtime requires.
 
-Một image Linux không thể chạy trực tiếp trên Windows kernel chỉ bằng cách đổi metadata. Docker Desktop trên Windows thường cung cấp Linux VM để chạy Linux containers. Trên macOS cũng cần một Linux VM vì kernel macOS không phải Linux.
+A Linux image cannot run directly on the Windows kernel merely by changing metadata. Docker Desktop on Windows typically provides a Linux VM to run Linux containers. On macOS, a Linux VM is also required because the macOS kernel is not Linux.
 
-## 2. Platform trong hệ sinh thái image container
+## 2. Platform in the Container Image Ecosystem
 
-Các image container theo chuẩn OCI có metadata platform. Registry có thể lưu một image index (manifest list) trỏ tới nhiều image manifest riêng, mỗi manifest dành cho một OS/architecture/variant.
+OCI-compliant container images have platform metadata. A registry can store an image index (manifest list) pointing to multiple separate image manifests, each targeting an OS/architecture/variant.
 
-### 2.1. Image manifest và image index
+### 2.1. Image Manifest and Image Index
 
-Có hai cấu trúc cần phân biệt:
+There are two structures to distinguish:
 
-- **Image manifest:** mô tả một image cụ thể, gồm config descriptor và các layer descriptor.
-- **Image index:** tập hợp các descriptor trỏ tới nhiều manifest, thường dùng để phân phối image đa kiến trúc.
+- **Image manifest:** describes a specific image, including a config descriptor and layer descriptors.
+- **Image index:** a collection of descriptors pointing to multiple manifests, commonly used to distribute multi-architecture images.
 
-Ví dụ một tag có thể trỏ tới index gồm:
+For example, a tag can point to an index containing:
 
 ~~~text
 example/api:1.0
@@ -76,128 +76,128 @@ example/api:1.0
   └── windows/amd64 -> manifest C
 ~~~
 
-Khi người dùng pull tag trên host linux/arm64, Docker có thể chọn manifest tương ứng nếu index chứa platform đó. Người dùng vẫn tham chiếu cùng tag, nhưng nội dung manifest và layer được tải có thể khác theo platform.
+When a user pulls the tag on a linux/arm64 host, Docker can select the matching manifest if the index contains that platform. The user still references the same tag, but the manifest and layer contents downloaded may differ by platform.
 
-### 2.2. Một tag có thể đại diện nhiều platform
+### 2.2. A Single Tag Can Represent Multiple Platforms
 
-Tag như example/api:1.0 không nhất thiết chỉ chứa một image đơn lẻ. Nếu publisher push multi-platform index, cùng tag có thể phục vụ nhiều kiến trúc.
+A tag like example/api:1.0 does not necessarily contain only a single image. If the publisher pushes a multi-platform index, the same tag can serve multiple architectures.
 
-Đây là lý do không nên chỉ nhìn tag rồi kết luận binary bên trong giống hệt nhau. Mỗi platform có thể có artifact khác nhau, dù cùng source version.
+This is why you should not look at a tag alone and assume the binaries inside are identical. Each platform can have different artifacts, even from the same source version.
 
-### 2.3. Platform metadata
+### 2.3. Platform Metadata
 
-Các trường platform thường bao gồm:
+Platform fields typically include:
 
-- os: hệ điều hành, ví dụ linux hoặc windows.
-- architecture: kiến trúc CPU, ví dụ amd64 hoặc arm64.
-- variant: biến thể kiến trúc nếu có, ví dụ v7 cho một số ARM 32-bit.
-- os.version: thông tin phiên bản OS, đặc biệt có ý nghĩa với Windows.
-- os.features: tính năng OS được mô tả trong một số manifest.
+- os: operating system, such as linux or windows.
+- architecture: CPU architecture, such as amd64 or arm64.
+- variant: architecture variant if applicable, such as v7 for certain 32-bit ARM platforms.
+- os.version: OS version information, especially meaningful for Windows.
+- os.features: OS features described in some manifests.
 
-Platform metadata giúp client chọn image phù hợp. Tuy nhiên, metadata không xác minh rằng binary thực sự được build đúng platform. Publisher có thể gắn metadata sai; vì vậy pipeline cần kiểm thử artifact.
+Platform metadata helps clients select the right image. However, metadata does not verify that the binary was actually built for the right platform. Publishers can attach incorrect metadata; therefore, pipelines must test the artifacts.
 
-### 2.4. Image ID, manifest digest và index digest
+### 2.4. Image ID, Manifest Digest, and Index Digest
 
-Các định danh có ý nghĩa khác nhau:
+These identifiers have different meanings:
 
-| Định danh | Ý nghĩa |
+| Identifier | Meaning |
 |---|---|
-| Tag | Nhãn dễ đọc, có thể được cập nhật để trỏ tới nội dung khác |
-| Index digest | Định danh nội dung image index đa platform |
-| Manifest digest | Định danh manifest của một platform cụ thể |
-| Image ID | Định danh config object của image cục bộ theo cách Docker hiển thị |
-| Layer digest | Định danh nội dung một layer |
+| Tag | Human-readable label, which can be updated to point to different content |
+| Index digest | Content identifier of a multi-platform image index |
+| Manifest digest | Content identifier of a manifest for a specific platform |
+| Image ID | Identifier of the local image's config object as displayed by Docker |
+| Layer digest | Content identifier of a single layer |
 
-Khi cần tái lập chính xác một release, lưu tag và digest. Với image đa kiến trúc, cần hiểu digest đang trỏ tới index hay manifest platform cụ thể. Cùng một index digest có thể chọn các manifest khác nhau tùy platform, nhưng nội dung của index được cố định.
+When exact release reproducibility is required, record both the tag and the digest. For multi-architecture images, understand whether the digest points to the index or a specific platform manifest. The same index digest can resolve to different manifests depending on the platform, while the content of the index itself is immutable.
 
-## 3. OS/architecture của host và image
+## 3. Host and Image OS/Architecture
 
-Trước khi build hoặc pull image, xác định platform của daemon/runtime và platform mong muốn.
+Before building or pulling an image, identify the daemon/runtime platform and the desired target platform.
 
-### 3.1. Xem platform của Docker Engine
+### 3.1. Checking the Docker Engine Platform
 
 ~~~bash
 docker info --format '{{.OSType}}/{{.Architecture}}'
 ~~~
 
-Ví dụ output:
+Example output:
 
 ~~~text
 linux/x86_64
 ~~~
 
-Một số công cụ có thể hiển thị x86_64 thay cho amd64. Đây là hai cách gọi thường tương ứng với kiến trúc x86-64, nhưng trong manifest OCI/Docker thường dùng amd64.
+Some tools may display x86_64 instead of amd64. These are two names generally corresponding to the x86-64 architecture, though OCI/Docker manifests typically use amd64.
 
-Có thể xem thêm:
+You can also inspect:
 
 ~~~bash
 docker version
 docker info
 ~~~
 
-Nếu Docker CLI kết nối tới remote daemon, thông tin này phản ánh daemon mà CLI đang điều khiển, không nhất thiết là kiến trúc laptop nơi người dùng gõ lệnh.
+If the Docker CLI connects to a remote daemon, this information reflects the daemon the CLI is controlling, not necessarily the architecture of the laptop where the user runs the command.
 
-### 3.2. Xem platform của image local
+### 3.2. Checking the Local Image Platform
 
 ~~~bash
 docker image inspect example/api:1.0 \
   --format 'OS={{.Os}} Architecture={{.Architecture}} Variant={{.Variant}}'
 ~~~
 
-Lệnh cho biết platform metadata của image local. Nó không thay thế việc kiểm tra binary và native dependency bên trong.
+This command shows the platform metadata of a local image. It does not replace verifying the binaries and native dependencies inside.
 
-### 3.3. Xem platform có sẵn trên registry
+### 3.3. Checking Available Platforms in a Registry
 
-Với Buildx:
+With Buildx:
 
 ~~~bash
 docker buildx imagetools inspect nginx:latest
 ~~~
 
-Lệnh hiển thị manifest và platform mà registry công bố. Có thể dùng cho image riêng:
+This command displays the manifests and platforms published by the registry. It can also be used for private images:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.0
 ~~~
 
-Kết quả giúp xác định tag có manifest cho linux/amd64, linux/arm64 hoặc platform khác hay không.
+The output helps determine whether the tag has manifests for linux/amd64, linux/arm64, or other platforms.
 
-Không giả định mọi tag của một repository có cùng danh sách platform. Một số tag cũ hoặc tag phụ có thể chỉ hỗ trợ một kiến trúc.
+Do not assume every tag in a repository has the same platform list. Some older or secondary tags may only support a single architecture.
 
-### 3.4. Kiểm tra platform khi pull
+### 3.4. Specifying Platform on Pull
 
-Mặc định Docker thường chọn platform phù hợp với daemon. Có thể chỉ định rõ:
+By default, Docker usually selects the platform matching the daemon. You can specify it explicitly:
 
 ~~~bash
 docker pull --platform linux/arm64 alpine:3.20
 ~~~
 
-Nếu registry không có manifest phù hợp, pull có thể thất bại hoặc báo không tìm thấy manifest. Không nên dùng platform override để che giấu việc thiếu artifact đúng kiến trúc; hãy build hoặc phát hành platform đó một cách có chủ đích.
+If the registry does not have a matching manifest, the pull may fail or report no matching manifest found. Do not use a platform override to mask a missing architecture-specific artifact; build or release that platform intentionally.
 
-## 4. Vì sao image sai kiến trúc không chạy?
+## 4. Why Do Wrong-Architecture Images Fail to Run?
 
-Giả sử image chứa binary được build cho ARM64 nhưng runtime là AMD64. Kernel có thể từ chối thực thi binary với lỗi định dạng không phù hợp, thường biểu hiện:
+Suppose an image contains a binary built for ARM64 while the runtime is AMD64. The kernel may refuse to execute the binary with an incompatible format error, commonly appearing as:
 
 ~~~text
 exec format error
 ~~~
 
-Lỗi này thường liên quan sai kiến trúc hoặc sai định dạng executable, nhưng không phải mọi exec format error đều do CPU mismatch. Có thể file script thiếu shebang, line ending sai hoặc file không phải executable hợp lệ.
+This error is often related to a wrong architecture or invalid executable format, though not every exec format error is caused by a CPU mismatch. It can also occur if a script lacks a shebang, has wrong line endings, or is not a valid executable.
 
-### 4.1. Dấu hiệu và hướng kiểm tra
+### 4.1. Symptoms and Verification Steps
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh |
+| Symptom | Possible Cause | How to Verify |
 |---|---|---|
-| exec format error | Binary sai kiến trúc hoặc định dạng | Kiểm tra platform image và file executable |
-| no matching manifest | Registry không có manifest cho platform yêu cầu | Kiểm tra image index |
-| GLIBC_x.y not found | Runtime glibc cũ hơn yêu cầu binary | Kiểm tra symbol version và base image |
-| error while loading shared libraries | Thiếu shared library | Kiểm tra dependency của ELF |
-| script: not found dù file tồn tại | Shebang/interpreter sai hoặc CRLF | Kiểm tra dòng đầu và line ending |
-| Native module không load | ABI/runtime/libc không khớp | Kiểm tra module build target và runtime version |
+| exec format error | Wrong architecture or invalid executable format | Check image platform and executable file |
+| no matching manifest | Registry lacks a manifest for the requested platform | Inspect the image index |
+| GLIBC_x.y not found | Runtime glibc is older than the binary requires | Check symbol versions and base image |
+| error while loading shared libraries | Missing shared library | Inspect ELF dependencies |
+| script: not found even though file exists | Wrong shebang/interpreter or CRLF | Inspect the first line and line endings |
+| Native module fails to load | ABI/runtime/libc mismatch | Check module build target and runtime version |
 
-### 4.2. Kiểm tra file executable
+### 4.2. Inspecting Executable Files
 
-Trong môi trường debug có công cụ phù hợp:
+In a debug environment with suitable tools:
 
 ~~~bash
 file /app/server
@@ -205,160 +205,160 @@ readelf -h /app/server
 readelf -l /app/server
 ~~~
 
-Thông tin ELF header có thể cho biết machine architecture. Program header giúp xem dynamic loader được yêu cầu.
+The ELF header shows the machine architecture. The program header shows the required dynamic loader.
 
-Với binary không tin cậy, ưu tiên công cụ phân tích tĩnh như file hoặc readelf trong môi trường cô lập. Không chạy thử executable lạ trên host chỉ để nhận diện kiến trúc.
+For untrusted binaries, prefer static analysis tools like file or readelf in an isolated environment. Do not run unknown executables on the host just to identify their architecture.
 
-### 4.3. Kiểm tra platform của image và binary
+### 4.3. Comparing Image and Binary Platforms
 
-Cần so sánh:
+You need to compare:
 
-- Platform metadata của image.
-- Kiến trúc host/runtime.
-- Kiến trúc binary chính.
-- Kiến trúc native extension hoặc shared library.
-- ABI/libc mà binary yêu cầu.
+- Image platform metadata.
+- Host/runtime architecture.
+- Main binary architecture.
+- Native extension or shared library architecture.
+- ABI/libc required by the binary.
 
-Image metadata có thể ghi linux/amd64 nhưng bên trong chứa binary ARM64 do pipeline copy nhầm artifact. Vì vậy, chỉ kiểm tra docker image inspect là chưa đủ.
+Image metadata can state linux/amd64 while containing an ARM64 binary because a pipeline copied the wrong artifact. Therefore, checking docker image inspect alone is insufficient.
 
-## 5. Khác biệt giữa OS platform và distro base image
+## 5. Difference Between OS Platform and Base Image Distro
 
-Platform OS như linux không nói lên đầy đủ distro. Một image có thể dựa trên Debian, Ubuntu, Alpine, Fedora hoặc một filesystem tối giản khác, nhưng đều là linux platform.
+An OS platform like linux does not fully describe the distro. An image can be based on Debian, Ubuntu, Alpine, Fedora, or another minimal filesystem while all sharing the linux platform.
 
-Distro ảnh hưởng tới:
+The distro affects:
 
-- libc: glibc hay musl.
-- Phiên bản OpenSSL và thư viện native.
-- Package naming và package manager.
+- libc: glibc or musl.
+- OpenSSL and native library versions.
+- Package naming and package manager.
 - CA trust store.
-- timezone và locale data.
+- Timezone and locale data.
 - Dynamic loader path.
 - User/group database.
-- Công cụ hệ thống và layout filesystem.
+- System utilities and filesystem layout.
 
-### 5.1. Debian/Ubuntu và Alpine
+### 5.1. Debian/Ubuntu vs. Alpine
 
-Debian/Ubuntu thường dùng glibc. Alpine thường dùng musl libc. Một binary build trên Debian có thể cần glibc và không chạy trực tiếp trên Alpine.
+Debian/Ubuntu typically use glibc. Alpine typically uses musl libc. A binary built on Debian may require glibc and fail to run directly on Alpine.
 
-Ví dụ, cùng là linux/amd64:
+For example, both are linux/amd64:
 
 ~~~text
 Build environment: Debian + glibc
 Runtime environment: Alpine + musl
 ~~~
 
-CPU architecture khớp nhưng libc ABI có thể không khớp. Đây là nguyên nhân phổ biến khi chuyển image sang Alpine chỉ để giảm kích thước.
+The CPU architecture matches, yet the libc ABI can mismatch. This is a common cause of failures when switching an image to Alpine solely to reduce size.
 
-Giải pháp:
+Solutions:
 
-- Build binary trong môi trường tương thích với runtime.
-- Dùng base image runtime cùng họ distro.
-- Dùng binary tĩnh nếu phù hợp.
-- Cung cấp đúng thư viện runtime, loader và ABI.
-- Kiểm thử native extension trên image cuối.
+- Build binaries in an environment compatible with the runtime.
+- Use a runtime base image from the same distro family.
+- Use a static binary if appropriate.
+- Provide the exact runtime libraries, loader, and ABI.
+- Test native extensions in the final image.
 
-### 5.2. Phiên bản distro và thư viện
+### 5.2. Distro and Library Versions
 
-Binary build với phiên bản glibc mới có thể yêu cầu symbol version mà runtime cũ không cung cấp. Chiều ngược lại, runtime mới thường có thể cung cấp symbol cũ, nhưng vẫn phải kiểm tra ABI và dependency cụ thể.
+A binary built with a newer glibc version may require symbol versions that an older runtime does not provide. Conversely, a newer runtime can usually provide older symbols, though specific ABIs and dependencies must still be checked.
 
-Không nên chỉ ghim tag distro chung chung rồi bỏ qua việc tag có thể được cập nhật. Ghi base image digest và rebuild có kiểm soát để nhận bản vá bảo mật.
+Do not just pin a generic distro tag and ignore that the tag can be updated. Record the base image digest and rebuild in a controlled manner to receive security patches.
 
-### 5.3. Distroless và scratch
+### 5.3. Distroless and Scratch
 
-Distroless và scratch có thể vẫn là linux/amd64 hoặc linux/arm64. Chúng không phải một kiến trúc CPU riêng.
+Distroless and scratch can still be linux/amd64 or linux/arm64. They are not separate CPU architectures.
 
-- Distroless giữ một tập runtime file và thư viện được chọn.
-- Scratch là filesystem rỗng ban đầu.
-- Binary tĩnh có thể chạy trong scratch nếu không cần loader hoặc file hệ thống bổ sung.
-- Binary động cần dynamic loader và shared library tương thích.
+- Distroless keeps a curated set of runtime files and libraries.
+- Scratch starts as an empty filesystem.
+- Static binaries can run in scratch if they need no loader or extra system files.
+- Dynamic binaries require a compatible dynamic loader and shared libraries.
 
-Chọn image tối giản không loại bỏ yêu cầu tương thích OS/CPU. Nó làm việc xác định dependency chính xác trở nên quan trọng hơn.
+Choosing a minimal image does not eliminate OS/CPU compatibility requirements. It makes identifying exact dependencies even more critical.
 
-## 6. Tương thích kernel và hệ điều hành host
+## 6. Kernel and Host OS Compatibility
 
-Linux container chia sẻ kernel Linux với host. Image mang user-space, còn kernel cung cấp system call, scheduler, memory management, network stack và filesystem interface.
+Linux containers share the Linux kernel with the host. The image provides user-space, while the kernel provides system calls, scheduler, memory management, network stack, and filesystem interfaces.
 
-### 6.1. Kernel version và system call
+### 6.1. Kernel Version and System Calls
 
-Ứng dụng hoặc runtime có thể cần system call hoặc kernel feature mới hơn host cung cấp. Trong trường hợp đó, image có thể đúng linux/amd64 nhưng vẫn thất bại hoặc hoạt động thiếu tính năng trên host kernel cũ.
+An application or runtime may require newer system calls or kernel features than the host provides. In that case, an image can match linux/amd64 and still fail or lack features on an older host kernel.
 
-Các yếu tố cần xem:
+Factors to check:
 
-- Kernel version và cấu hình kernel.
-- System call được ứng dụng/runtime sử dụng.
-- Cgroup v1 hay v2 và controller có sẵn.
-- Namespace và filesystem feature.
-- Seccomp profile, AppArmor hoặc SELinux policy.
-- Driver và network/storage plugin.
-- CPU feature được binary yêu cầu.
+- Kernel version and kernel configuration.
+- System calls used by the application/runtime.
+- Cgroup v1 vs. v2 and available controllers.
+- Namespace and filesystem features.
+- Seccomp profiles, AppArmor, or SELinux policies.
+- Drivers and network/storage plugins.
+- CPU features required by the binary.
 
-Container không thể tự mang kernel mới vào để thay kernel host. Nếu cần kernel feature mới, phải nâng cấp host/VM hoặc chọn phương án tương thích.
+A container cannot bring its own newer kernel to replace the host kernel. If newer kernel features are required, upgrade the host/VM or choose a compatible approach.
 
-### 6.2. Kernel mới và user-space cũ
+### 6.2. Newer Kernel and Older User-Space
 
-Một Linux user-space cũ thường có thể chạy trên kernel mới trong phạm vi tương thích, nhưng vẫn cần kiểm thử. Kernel mới không tự động làm mọi thư viện user-space tương thích với nhau.
+An older Linux user-space can usually run on a newer kernel within compatibility bounds, though testing is still required. A newer kernel does not automatically make all user-space libraries compatible with one another.
 
-### 6.3. Kernel cũ và user-space mới
+### 6.3. Older Kernel and Newer User-Space
 
-Một image mới có thể giả định kernel cung cấp system call hoặc tính năng chưa có trên host. Khi đó, cần kiểm tra yêu cầu kernel của runtime và ứng dụng. Không giải quyết bằng cách đổi metadata image sang platform khác.
+A newer image may assume the kernel provides system calls or features not yet present on the host. In this situation, inspect the kernel requirements of the runtime and application. Do not work around this by changing image platform metadata.
 
-## 7. Windows containers và Linux containers
+## 7. Windows Containers and Linux Containers
 
-Windows và Linux có mô hình kernel khác nhau. Docker có thể quản lý cả hai loại container, nhưng image OS phải phù hợp với môi trường runtime.
+Windows and Linux have different kernel models. Docker can manage both container types, but the image OS must match the runtime environment.
 
-### 7.1. Linux containers trên Windows
+### 7.1. Linux Containers on Windows
 
-Docker Desktop thường chạy Linux containers trong một Linux VM. Container Linux dùng kernel của VM đó. Vì vậy, khi Docker Desktop ở Linux container mode, image linux/amd64 hoặc linux/arm64 được chọn theo platform VM/runtime và hỗ trợ giả lập nếu có.
+Docker Desktop typically runs Linux containers inside a Linux VM. Linux containers use that VM's kernel. Therefore, when Docker Desktop is in Linux container mode, linux/amd64 or linux/arm64 images are selected based on the VM/runtime platform and emulation support if available.
 
-Windows host không có nghĩa Linux image sẽ chạy trực tiếp trên Windows kernel.
+A Windows host does not mean a Linux image will run directly on the Windows kernel.
 
-### 7.2. Windows containers
+### 7.2. Windows Containers
 
-Windows container image dựa trên Windows user-space và cần tương thích với Windows host kernel/build theo quy tắc hỗ trợ của Microsoft.
+Windows container images are based on Windows user-space and must be compatible with the Windows host kernel/build according to Microsoft's support rules.
 
-Các base image thường gặp có thể là:
+Common base images include:
 
 - Windows Server Core.
 - Nano Server.
-- Windows base image theo phiên bản được hỗ trợ.
+- Supported version-specific Windows base images.
 
-Tag Windows image thường chứa thông tin phiên bản, ví dụ LTSC release. Không chọn Windows image chỉ theo CPU architecture; phải xét Windows version/build và isolation mode.
+Windows image tags often include version info, such as LTSC releases. Do not select Windows images solely by CPU architecture; consider the Windows version/build and isolation mode.
 
-### 7.3. Process isolation và Hyper-V isolation
+### 7.3. Process Isolation vs. Hyper-V Isolation
 
-Windows containers có thể chạy với process isolation hoặc Hyper-V isolation:
+Windows containers can run with process isolation or Hyper-V isolation:
 
-- **Process isolation:** container chia sẻ kernel Windows của host. Vì vậy, yêu cầu tương thích giữa image và host build chặt hơn.
-- **Hyper-V isolation:** mỗi container được cung cấp một kernel Windows cô lập trong utility VM. Cách này tăng ranh giới cô lập và có thể cho phép một số tổ hợp phiên bản image/host rộng hơn theo ma trận hỗ trợ.
+- **Process isolation:** containers share the host's Windows kernel. Consequently, compatibility requirements between image and host build are stricter.
+- **Hyper-V isolation:** each container receives an isolated Windows kernel inside a utility VM. This increases the isolation boundary and can allow a broader set of image/host version combinations according to the support matrix.
 
-Không phải mọi tổ hợp Windows host/image đều được hỗ trợ. Kiểm tra compatibility matrix và yêu cầu của phiên bản Windows cụ thể trước khi triển khai.
+Not every Windows host/image combination is supported. Check the compatibility matrix and requirements for the specific Windows version before deploying.
 
-### 7.4. Docker Desktop chuyển chế độ container
+### 7.4. Docker Desktop Container Mode Switching
 
-Trên Windows, Docker Desktop có thể chuyển giữa Linux containers và Windows containers tùy phiên bản/cấu hình. Một image Linux không thể chạy khi daemon đang ở Windows container mode, và ngược lại.
+On Windows, Docker Desktop can switch between Linux containers and Windows containers depending on version/configuration. A Linux image cannot run while the daemon is in Windows container mode, and vice versa.
 
-Khi gặp lỗi platform, kiểm tra Docker Desktop đang dùng chế độ nào trước khi thay Dockerfile hoặc build lại image.
+When encountering platform errors, verify which mode Docker Desktop is using before changing the Dockerfile or rebuilding the image.
 
-## 8. Build image đa kiến trúc
+## 8. Building Multi-Architecture Images
 
-Image đa kiến trúc cho phép một tag phục vụ nhiều platform. Khi người dùng pull trên mỗi platform, registry client chọn manifest tương ứng.
+Multi-architecture images allow a single tag to serve multiple platforms. When a user pulls on each platform, the registry client selects the matching manifest.
 
-Buildx là công cụ phổ biến để build và push multi-platform image.
+Buildx is a common tool for building and pushing multi-platform images.
 
-### 8.1. Xem builder và platform hỗ trợ
+### 8.1. Checking Builders and Supported Platforms
 
 ~~~bash
 docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Builder có thể dùng driver khác nhau và hỗ trợ platform khác nhau. Nếu cần QEMU emulation, builder có thể cần binfmt handler được cài và đăng ký trên host phù hợp.
+Builders can use different drivers and support different platforms. If QEMU emulation is needed, the builder may require binfmt handlers installed and registered on a suitable host.
 
-Không giả định builder mặc định có thể build mọi platform chỉ vì Docker CLI nhận flag --platform.
+Do not assume the default builder can build every platform simply because the Docker CLI accepts the --platform flag.
 
-### 8.2. Build và push nhiều platform
+### 8.2. Building and Pushing Multiple Platforms
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker buildx build \
@@ -367,17 +367,17 @@ docker buildx build \
   --push .
 ~~~
 
-Buildx tạo artifact cho từng platform và push index/manifest list lên registry. Với một số driver, multi-platform build cần push trực tiếp hoặc xuất theo định dạng phù hợp; không phải mọi output đều có thể load vào Docker image store local theo cùng cách.
+Buildx creates artifacts for each platform and pushes an index/manifest list to the registry. With some drivers, multi-platform builds must be pushed directly or exported in a suitable format; not every output can be loaded into the local Docker image store in the same way.
 
-Sau khi push, kiểm tra:
+After pushing, inspect:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.0
 ~~~
 
-Xác nhận index có đủ platform dự kiến.
+Confirm that the index contains all expected platforms.
 
-### 8.3. Build một platform cụ thể
+### 8.3. Building a Specific Platform
 
 ~~~bash
 docker buildx build \
@@ -386,11 +386,11 @@ docker buildx build \
   --push .
 ~~~
 
-Cách này hữu ích khi build pipeline tách riêng từng kiến trúc hoặc muốn phát hành tag riêng. Tuy nhiên, nếu mục tiêu là một tag đa kiến trúc, cần tạo index kết hợp các manifest.
+This approach is useful when build pipelines separate each architecture or want to publish separate tags. However, if the goal is one multi-architecture tag, you must create an index combining the manifests.
 
-### 8.4. Build và load local
+### 8.4. Building and Loading Locally
 
-Đối với một platform, có thể dùng:
+For a single platform, you can use:
 
 ~~~bash
 docker buildx build \
@@ -399,21 +399,21 @@ docker buildx build \
   -t local/api:test .
 ~~~
 
---load thường xuất image cho platform đơn vào image store local. Multi-platform output có thể cần push lên registry hoặc dùng output phù hợp với builder/image store đang cấu hình.
+--load typically exports a single-platform image into the local image store. Multi-platform outputs may require pushing to a registry or using an output compatible with your configured builder/image store.
 
-## 9. BUILDPLATFORM và TARGETPLATFORM trong Dockerfile
+## 9. BUILDPLATFORM and TARGETPLATFORM in Dockerfiles
 
-Buildx cung cấp các build argument tự động như:
+Buildx provides automatic build arguments such as:
 
-- BUILDPLATFORM: platform nơi build stage đang chạy.
-- BUILDOS và BUILDARCH: OS/architecture của môi trường build.
-- TARGETPLATFORM: platform được yêu cầu cho image đầu ra.
-- TARGETOS và TARGETARCH: OS/architecture đích.
-- TARGETVARIANT: variant đích nếu có.
+- BUILDPLATFORM: platform where the build stage is running.
+- BUILDOS and BUILDARCH: OS/architecture of the build environment.
+- TARGETPLATFORM: platform requested for the output image.
+- TARGETOS and TARGETARCH: target OS/architecture.
+- TARGETVARIANT: target variant if present.
 
-Các biến này hữu ích khi cross-compile để build tool chạy native trên máy build nhưng tạo binary cho platform khác.
+These variables are useful during cross-compilation so build tools run natively on the build machine while producing binaries for another platform.
 
-### 9.1. Ví dụ Go cross-compilation
+### 9.1. Go Cross-Compilation Example
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -444,152 +444,152 @@ USER 10001:10001
 ENTRYPOINT ["/app/server"]
 ~~~
 
-Build stage chạy trên BUILDPLATFORM để compiler không cần giả lập CPU đích. Go compiler tạo binary theo TARGETOS và TARGETARCH. Runtime stage không chỉ định platform riêng nên mặc định theo target của build.
+The build stage runs on BUILDPLATFORM so the compiler does not need to emulate the target CPU. The Go compiler generates binaries according to TARGETOS and TARGETARCH. The runtime stage specifies no separate platform, so it defaults to the build's target platform.
 
-Ví dụ giả định binary Go có thể build tĩnh với CGO_ENABLED=0 và không cần thêm CA/timezone data. Nếu ứng dụng cần CGO, native library hoặc kiến trúc variant cụ thể, cần cấu hình toolchain và dependency tương ứng. TARGETVARIANT không tự động được mọi compiler sử dụng; pipeline phải xử lý khi cần.
+This example assumes the Go binary can be built statically with CGO_ENABLED=0 and needs no extra CA or timezone data. If the application requires CGO, native libraries, or a specific architecture variant, configure the corresponding toolchain and dependencies. TARGETVARIANT is not automatically used by every compiler; the pipeline must handle it when needed.
 
-### 9.2. Cross-compilation và emulation khác nhau
+### 9.2. Cross-Compilation vs. Emulation
 
-- **Cross-compilation:** compiler chạy trên platform build nhưng tạo artifact cho platform đích.
-- **Emulation:** môi trường build hoặc runtime giả lập instruction set của platform khác.
-- **Native build:** compiler và runtime chạy trực tiếp trên cùng kiến trúc đích.
+- **Cross-compilation:** the compiler runs on the build platform but produces artifacts for the target platform.
+- **Emulation:** the build or runtime environment emulates the instruction set of another platform.
+- **Native build:** the compiler and runtime execute directly on the same target architecture.
 
-Cross-compilation thường nhanh và hiệu quả với ngôn ngữ hỗ trợ tốt. Tuy nhiên, native dependency, CGO, package install script hoặc test executable có thể vẫn cần chạy trên platform đích.
+Cross-compilation is usually fast and efficient for languages with strong support. However, native dependencies, CGO, package installation scripts, or running executable tests may still need to run on the target platform.
 
-Emulation giúp chạy command của platform khác trong build, nhưng có thể chậm hơn và không bảo đảm mọi workload hoạt động giống native.
+Emulation allows running commands for another platform during build, though it can be slower and does not guarantee every workload behaves identically to native execution.
 
-### 9.3. Khi nào dùng FROM --platform=$BUILDPLATFORM?
+### 9.3. When to Use FROM --platform=$BUILDPLATFORM?
 
-Dùng khi build stage có compiler/toolchain chạy native trên máy builder nhưng cần tạo artifact cho TARGETPLATFORM. Không đặt tất cả stage thành BUILDPLATFORM một cách máy móc; runtime stage phải có filesystem và dependency cho target.
+Use it when a build stage has a compiler/toolchain that runs natively on the builder machine while producing artifacts for TARGETPLATFORM. Do not mechanically set every stage to BUILDPLATFORM; the runtime stage must have the filesystem and dependencies for the target.
 
-Nếu không chỉ định platform cho FROM, BuildKit thường dùng target platform của build cho stage đó. Đọc rõ platform của từng stage để tránh vô tình copy binary sai kiến trúc.
+If no platform is specified for FROM, BuildKit typically uses the build's target platform for that stage. Explicitly verify the platform of each stage to avoid accidentally copying wrong-architecture binaries.
 
-## 10. Native dependency và cross-compilation
+## 10. Native Dependencies and Cross-Compilation
 
-Không phải mọi ứng dụng đều có thể cross-compile chỉ bằng cách đặt GOARCH hoặc TARGETARCH.
+Not every application can be cross-compiled simply by setting GOARCH or TARGETARCH.
 
-Các dependency có thể gồm:
+Dependencies may include:
 
-- CGO và C/C++ library.
+- CGO and C/C++ libraries.
 - Python native wheels.
 - Node.js native addons.
-- Java JNI library.
-- Rust crate dùng native system library.
-- OpenSSL, libpq, libxml2 hoặc thư viện đồ họa.
-- Binary được gọi qua subprocess.
+- Java JNI libraries.
+- Rust crates using native system libraries.
+- OpenSSL, libpq, libxml2, or graphics libraries.
+- Binaries invoked via subprocess.
 
-### 10.1. Go với CGO
+### 10.1. Go with CGO
 
-Nếu CGO_ENABLED=1, compiler C và thư viện target phải tương thích với kiến trúc, libc và ABI đích. Chạy cross-compile từ AMD64 sang ARM64 cần cross compiler và sysroot tương ứng, hoặc build trên builder ARM64 native.
+If CGO_ENABLED=1, the C compiler and target libraries must be compatible with the target architecture, libc, and ABI. Cross-compiling from AMD64 to ARM64 requires a matching cross-compiler and sysroot, or building on a native ARM64 builder.
 
-Không chỉ đặt GOARCH=arm64 rồi giả định mọi dependency C được biên dịch đúng.
+Do not just set GOARCH=arm64 and assume every C dependency compiles properly.
 
-### 10.2. Python native wheels
+### 10.2. Python Native Wheels
 
-Một wheel có thể phụ thuộc:
+A wheel can depend on:
 
 - Python ABI version.
 - OS platform tag.
 - CPU architecture.
 - glibc/musl compatibility.
-- Shared library hệ thống.
+- System shared libraries.
 
-Build wheel trên linux/amd64 rồi copy sang linux/arm64 không phù hợp nếu wheel chứa binary AMD64. Dùng pip hoặc công cụ build để tạo wheel đúng platform, hoặc cài dependency trong stage chạy target platform.
+Building wheels on linux/amd64 and copying them to linux/arm64 is invalid if the wheels contain AMD64 binaries. Use pip or build tools to produce platform-specific wheels, or install dependencies inside a stage running the target platform.
 
-### 10.3. Node.js native addons
+### 10.3. Node.js Native Addons
 
-Các package như module xử lý ảnh, database driver hoặc cryptography có thể chứa native addon. node_modules được build trên AMD64 không nên copy nguyên sang ARM64 nếu có binary native.
+Packages such as image processing modules, database drivers, or cryptography libraries can contain native addons. node_modules built on AMD64 should not be copied verbatim to ARM64 if native binaries are present.
 
-Có thể cài production dependency trong target stage hoặc dùng build stage có target platform phù hợp. Kiểm thử import tất cả native module trên image cuối.
+Install production dependencies in the target stage or use a build stage with the matching target platform. Test importing all native modules in the final image.
 
-### 10.4. Java và JNI
+### 10.4. Java and JNI
 
-Java bytecode thường độc lập CPU, nhưng JVM và JNI library không độc lập. JRE phải có cho platform đích; native library phải đúng architecture, OS và ABI.
+Java bytecode is generally CPU-independent, but the JVM and JNI libraries are not. The JRE must match the target platform; native libraries must match the architecture, OS, and ABI.
 
-Một JAR có thể chạy trên cả AMD64 và ARM64 nếu không chứa native dependency hoặc đã đóng gói đúng native library cho từng platform.
+A JAR can run on both AMD64 and ARM64 if it contains no native dependencies or bundles the proper native libraries for each platform.
 
-### 10.5. Rust và C/C++
+### 10.5. Rust and C/C++
 
-Cross-compilation cần target triple, linker, sysroot và thư viện native đúng. Một binary Linux x86_64-unknown-linux-gnu không tương đương aarch64-unknown-linux-musl. Kiểm tra target triple và runtime libc.
+Cross-compilation requires the right target triple, linker, sysroot, and native libraries. A Linux x86_64-unknown-linux-gnu binary is not equivalent to aarch64-unknown-linux-musl. Verify both the target triple and the runtime libc.
 
-## 11. QEMU và binfmt_misc
+## 11. QEMU and binfmt_misc
 
-QEMU user-mode emulation có thể giúp chạy executable của kiến trúc khác trong Linux build environment. Buildx thường phối hợp với binfmt_misc để kernel chuyển executable target tới emulator đã đăng ký.
+QEMU user-mode emulation can allow running executables of another architecture inside a Linux build environment. Buildx commonly integrates with binfmt_misc so the kernel routes target executables to a registered emulator.
 
-### 11.1. Khi nào cần emulation?
+### 11.1. When Is Emulation Needed?
 
-Emulation hữu ích khi:
+Emulation is useful when:
 
-- Build script cần chạy binary target trong build stage.
-- Package manager hoặc test command cần chạy trên platform đích.
-- Không có builder native cho kiến trúc đích.
-- Cần kiểm tra nhanh một số hành vi trước khi có máy native.
+- Build scripts must execute target binaries during a build stage.
+- A package manager or test command needs to run on the target platform.
+- No native builder is available for the target architecture.
+- Quick behavior checks are needed before native hardware is available.
 
-### 11.2. Giới hạn của emulation
+### 11.2. Limitations of Emulation
 
-- Build có thể chậm đáng kể.
-- Một số syscall hoặc workload đặc thù có thể không hoạt động đúng.
-- Test hiệu năng không đại diện native.
-- Một số compiler/JIT hoặc package build có thể gặp lỗi.
-- Emulation không thay thế kiểm thử trên hardware thực.
+- Builds can be significantly slower.
+- Certain syscalls or specialized workloads may not work properly.
+- Performance tests are not representative of native execution.
+- Some compilers/JITs or package builds may fail.
+- Emulation does not replace testing on real hardware.
 
-Nếu build cần nhiều native operation hoặc có native extension phức tạp, builder native thường đáng tin cậy hơn.
+If builds require heavy native operations or complex native extensions, a native builder is usually more reliable.
 
-### 11.3. Không nhầm emulation với image đa kiến trúc
+### 11.3. Do Not Confuse Emulation with Multi-Architecture Images
 
-QEMU cho phép một host chạy executable khác kiến trúc thông qua giả lập. Image index đa kiến trúc cho phép registry phân phối đúng manifest. Hai khái niệm bổ trợ nhau nhưng khác vai trò:
+QEMU lets one host run executables of another architecture via emulation. A multi-architecture image index lets a registry distribute the right manifest. The two concepts complement each other but serve different roles:
 
-- Manifest index giải quyết chọn artifact phù hợp.
-- QEMU giải quyết thực thi một số binary không cùng kiến trúc với CPU host.
-- Cross-compilation tạo binary cho kiến trúc đích mà không cần chạy binary đó trên host build.
+- Manifest index solves selecting the right artifact.
+- QEMU solves executing certain binaries whose architecture differs from the host CPU.
+- Cross-compilation produces binaries for the target architecture without executing them on the build host.
 
-## 12. Windows version compatibility
+## 12. Windows Version Compatibility
 
-Windows container có thêm ràng buộc về phiên bản hệ điều hành. Image Windows không chỉ cần windows/amd64; nó còn có thể yêu cầu một Windows build cụ thể.
+Windows containers impose additional operating system version constraints. A Windows image does not merely need windows/amd64; it may also require a specific Windows build.
 
-Trước khi chọn base image:
+Before choosing a base image:
 
-- Xác định Windows Server host version/build.
-- Kiểm tra tag Windows base image.
-- Xác định process isolation hay Hyper-V isolation.
-- Kiểm tra ma trận compatibility chính thức cho tổ hợp image/host.
-- Xác nhận runtime và orchestrator hỗ trợ cấu hình đó.
+- Identify the Windows Server host version/build.
+- Inspect the Windows base image tag.
+- Determine process isolation vs. Hyper-V isolation.
+- Check the official compatibility matrix for the image/host combination.
+- Confirm the runtime and orchestrator support that configuration.
 
-### 12.1. Windows base image
+### 12.1. Windows Base Images
 
-Một số base image có footprint và tập API khác nhau. Nano Server nhỏ hơn nhưng không chứa mọi API hoặc công cụ có trong Server Core. Ứng dụng phụ thuộc Windows API cũ có thể cần base image đầy đủ hơn.
+Base images differ in footprint and API surface. Nano Server is smaller but does not include every API or tool present in Server Core. Applications relying on older Windows APIs may require a fuller base image.
 
-Không chọn Nano Server chỉ vì kích thước nhỏ nếu ứng dụng hoặc installer cần API không có trong image đó.
+Do not pick Nano Server solely for its small size if the application or installer needs APIs absent from that image.
 
-### 12.2. Process isolation
+### 12.2. Process Isolation
 
-Với process isolation, container chia sẻ kernel host. Vì vậy, Windows image version phải thuộc tổ hợp được hỗ trợ với host. Nếu mismatch, container có thể không start hoặc gặp lỗi tương thích.
+With process isolation, the container shares the host kernel. Therefore, the Windows image version must belong to a supported combination with the host. If mismatched, the container may fail to start or hit compatibility errors.
 
-### 12.3. Hyper-V isolation
+### 12.3. Hyper-V Isolation
 
-Hyper-V isolation chạy container trong một utility VM với kernel riêng. Nó có thể giảm một số ràng buộc version giữa image và host theo ma trận hỗ trợ, nhưng yêu cầu hypervisor và cấu hình tương ứng. Nó cũng có overhead và đặc điểm vận hành riêng.
+Hyper-V isolation runs the container in a utility VM with its own kernel. It can relax certain image-to-host version constraints per the support matrix, but requires a hypervisor and supporting configuration. It also has its own overhead and operational characteristics.
 
-## 13. Docker Desktop, Apple Silicon và môi trường phát triển đa nền tảng
+## 13. Docker Desktop, Apple Silicon, and Cross-Platform Development Environments
 
-Developer laptop có thể dùng kiến trúc khác với production server. Ví dụ Apple Silicon dùng ARM64, trong khi production fleet vẫn có AMD64.
+A developer laptop may have a different architecture from production servers. For example, Apple Silicon uses ARM64 while a production fleet may still run AMD64.
 
-Khi Docker Desktop chạy Linux containers trên Apple Silicon:
+When Docker Desktop runs Linux containers on Apple Silicon:
 
-- Linux container dùng kernel của Linux VM.
-- Image linux/arm64 thường được chọn tự nhiên.
-- Image chỉ có linux/amd64 có thể chạy qua emulation nếu cấu hình hỗ trợ.
-- Native module cần được build cho platform mà container chạy.
-- Buildx có thể tạo cả linux/amd64 và linux/arm64 để phát hành chung.
+- Linux containers use the Linux VM's kernel.
+- linux/arm64 images are typically chosen naturally.
+- linux/amd64-only images can run via emulation if supported by configuration.
+- Native modules must be built for the platform the container runs on.
+- Buildx can produce both linux/amd64 and linux/arm64 for unified distribution.
 
-### 13.1. Tránh vô tình build image chỉ cho máy developer
+### 13.1. Avoiding Accidental Developer-Only Builds
 
-Nếu build và push image trên ARM64 mà không chỉ định platform hoặc không tạo multi-platform index, image có thể chỉ chứa ARM64. Production AMD64 sau đó không pull được manifest phù hợp.
+If you build and push an image on ARM64 without specifying platforms or creating a multi-platform index, the image may contain only ARM64. AMD64 production nodes will then fail to pull a matching manifest.
 
-Ngược lại, nếu luôn ép linux/amd64 trên laptop ARM64, local test có thể chạy bằng emulation và không phát hiện khác biệt về native dependency trên ARM64.
+Conversely, always forcing linux/amd64 on an ARM64 laptop causes local tests to run under emulation and may hide differences in native dependencies on ARM64.
 
-### 13.2. Build multi-platform trong CI
+### 13.2. Multi-Platform Builds in CI
 
-Một pipeline có thể build:
+A pipeline can build:
 
 ~~~bash
 docker buildx build \
@@ -598,43 +598,43 @@ docker buildx build \
   --push .
 ~~~
 
-Sau đó test trên runner native AMD64 và ARM64 nếu có. Nếu chỉ test một platform, ghi rõ giới hạn và không tuyên bố đã xác minh platform còn lại.
+Then test on native AMD64 and ARM64 runners if available. If only one platform is tested, clearly document the limitation and do not claim the other platform has been verified.
 
-### 13.3. Docker Desktop resource settings
+### 13.3. Docker Desktop Resource Settings
 
-Docker Desktop cấp CPU và memory cho Linux VM. Một container có thể chạy trên kiến trúc phù hợp nhưng vẫn thiếu tài nguyên vì giới hạn VM. Khi chẩn đoán chậm hoặc OOM, phân biệt resource limit của container với giới hạn tổng của Linux VM và host.
+Docker Desktop allocates CPU and memory to its Linux VM. A container can run on the right architecture and still run out of resources due to VM limits. When diagnosing slowness or OOMs, distinguish container resource limits from the overall limits of the Linux VM and host.
 
-## 14. Xác minh image đa kiến trúc sau khi phát hành
+## 14. Verifying Multi-Architecture Images After Release
 
-Build thành công không đủ chứng minh tag có đủ platform hoặc artifact đúng.
+A successful build alone does not prove the tag has all platforms or valid artifacts.
 
-### 14.1. Kiểm tra index
+### 14.1. Inspecting the Index
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:1.0
 ~~~
 
-Xác nhận platform mong muốn có trong danh sách. Ghi digest của index và manifest tương ứng nếu cần truy xuất từng platform.
+Confirm that expected platforms appear in the list. Record the index digest and respective manifest digests if per-platform traceability is needed.
 
-### 14.2. Pull trên platform cụ thể
+### 14.2. Pulling Specific Platforms
 
 ~~~bash
 docker pull --platform linux/amd64 registry.example.com/team/api:1.0
 docker pull --platform linux/arm64 registry.example.com/team/api:1.0
 ~~~
 
-Nếu môi trường có thể pull cả hai, kiểm tra metadata và chạy smoke test. Pull thành công chỉ chứng minh registry có thể phân phối manifest/layers; chưa chứng minh ứng dụng chạy được.
+If the environment can pull both, inspect metadata and run smoke tests. A successful pull only proves the registry can serve the manifest/layers; it does not prove the application runs.
 
-### 14.3. Kiểm tra image local
+### 14.3. Inspecting Local Images
 
 ~~~bash
 docker image inspect registry.example.com/team/api:1.0 \
   --format 'OS={{.Os}} Arch={{.Architecture}} Variant={{.Variant}} ID={{.Id}}'
 ~~~
 
-Sau mỗi pull với platform cụ thể, kiểm tra image local được chọn. Nếu cần so sánh hai platform cùng lúc, dùng tag thử nghiệm riêng hoặc lưu digest/metadata trước khi thay image local.
+After pulling a specific platform, inspect the selected local image. To compare two platforms simultaneously, use separate test tags or save each platform's digest/metadata before overwriting the local image.
 
-### 14.4. Chạy smoke test
+### 14.4. Running Smoke Tests
 
 ~~~bash
 docker run --rm --platform linux/arm64 \
@@ -642,44 +642,44 @@ docker run --rm --platform linux/arm64 \
   --version
 ~~~
 
-Command này chỉ là ví dụ; thay bằng health/smoke command phù hợp với ứng dụng. Với service, cần kiểm tra startup, endpoint, dependency và shutdown.
+This command is only an example; replace it with an application-appropriate health/smoke command. For services, verify startup, endpoints, dependencies, and shutdown.
 
-Không chạy một command tùy ý nếu ứng dụng không hỗ trợ --version. Xác định command test trong Dockerfile hoặc pipeline.
+Do not run an arbitrary command if the application does not support --version. Define the test command in the Dockerfile or pipeline.
 
-## 15. Thiết kế pipeline cho nhiều OS và CPU architecture
+## 15. Designing Pipelines for Multiple OSes and CPU Architectures
 
-Một pipeline đáng tin cậy phải ghi rõ platform đầu ra, build method và môi trường test.
+A reliable pipeline explicitly defines output platforms, build methods, and test environments.
 
-### 15.1. Ma trận build và test
+### 15.1. Build and Test Matrix
 
-Ví dụ ma trận Linux:
+Example Linux matrix:
 
 | Stage | linux/amd64 | linux/arm64 |
 |---|---|---|
-| Build | Build artifact AMD64 | Build artifact ARM64 |
-| Dependency | Kiểm tra native library | Kiểm tra native library |
-| Unit test | Chạy trên runner phù hợp | Chạy trên runner phù hợp |
-| Image test | Pull/run manifest AMD64 | Pull/run manifest ARM64 |
-| Security scan | Quét image manifest | Quét image manifest |
-| Release | Push index chung | Push index chung |
+| Build | Build AMD64 artifact | Build ARM64 artifact |
+| Dependency | Check native libraries | Check native libraries |
+| Unit test | Run on matching runner | Run on matching runner |
+| Image test | Pull/run AMD64 manifest | Pull/run ARM64 manifest |
+| Security scan | Scan image manifest | Scan image manifest |
+| Release | Push shared index | Push shared index |
 
-Với Windows, cần thêm ma trận Windows host/build version và isolation mode. Không gộp Windows image vào cùng giả định test Linux.
+For Windows, add a matrix of Windows host/build versions and isolation modes. Do not fold Windows images into the same assumptions used for Linux tests.
 
-### 15.2. Builder native và cross builder
+### 15.2. Native Builders vs. Cross Builders
 
-Có thể dùng:
+Available options:
 
-- Runner AMD64 native.
-- Runner ARM64 native.
-- Buildx builder với QEMU.
+- Native AMD64 runner.
+- Native ARM64 runner.
+- Buildx builder with QEMU.
 - Cross-compiler toolchain.
-- Remote builder chuyên dụng.
+- Dedicated remote builder.
 
-Chọn phương pháp theo workload. Cross-compile phù hợp với source có toolchain hỗ trợ; QEMU phù hợp cho một số bước build/test; native runner thường phù hợp nhất cho kiểm thử cuối cùng và workload có native dependency phức tạp.
+Choose the method based on workload. Cross-compilation fits sources with toolchain support; QEMU fits certain build/test steps; native runners are usually best for final verification and workloads with complex native dependencies.
 
-### 15.3. Ghi nhận provenance
+### 15.3. Recording Provenance
 
-Mỗi image release nên lưu:
+Each image release should record:
 
 - Source revision.
 - Build workflow/version.
@@ -688,32 +688,32 @@ Mỗi image release nên lưu:
 - Toolchain version.
 - Dependency lockfile.
 - Image index digest.
-- Manifest digest theo platform.
-- SBOM và build provenance nếu quy trình hỗ trợ.
-- Test result trên từng platform.
+- Per-platform manifest digests.
+- SBOM and build provenance if supported by the workflow.
+- Test results on each platform.
 
-Điều này giúp truy nguyên khi một platform gặp lỗi trong khi platform khác vẫn hoạt động.
+This aids traceability when one platform fails while another continues working.
 
-### 15.4. Không tái sử dụng artifact sai kiến trúc
+### 15.4. Do Not Reuse Wrong-Architecture Artifacts
 
-Không build một lần trên AMD64 rồi copy binary đó vào tất cả platform stage. Với artifact có machine code, mỗi target cần binary phù hợp. Các file thuần dữ liệu như config, HTML, Java bytecode hoặc source có thể dùng chung trong nhiều trường hợp, nhưng vẫn cần xem dependency/runtime.
+Do not build once on AMD64 and copy that binary into every platform stage. For artifacts containing machine code, each target needs its own matching binary. Data-only files such as configs, HTML, Java bytecode, or source files can often be shared, though runtime/dependencies must still be evaluated.
 
-## 16. Kiểm tra dependency của binary và image
+## 16. Inspecting Binary and Image Dependencies
 
-Khi image không chạy trên platform đích, kiểm tra từng lớp.
+When an image fails to run on the target platform, inspect layer by layer.
 
-### 16.1. Kiểm tra metadata image
+### 16.1. Inspecting Image Metadata
 
 ~~~bash
 docker image inspect example/api:1.0
 docker buildx imagetools inspect example/api:1.0
 ~~~
 
-Xác định OS, architecture, variant và manifest tương ứng.
+Identify the OS, architecture, variant, and corresponding manifest.
 
-### 16.2. Kiểm tra ELF architecture và loader
+### 16.2. Inspecting ELF Architecture and Loader
 
-Trong debug/build environment:
+In a debug/build environment:
 
 ~~~bash
 file /app/server
@@ -721,82 +721,82 @@ readelf -h /app/server
 readelf -l /app/server
 ~~~
 
-Đối chiếu machine type và interpreter path. Nếu là binary động, kiểm tra dependency bằng công cụ phù hợp trong môi trường tương thích.
+Compare the machine type and interpreter path. For dynamic binaries, inspect dependencies with appropriate tools in a compatible environment.
 
-### 16.3. Kiểm tra shared library
+### 16.3. Checking Shared Libraries
 
 ~~~bash
 ldd /app/server
 ~~~
 
-Chỉ dùng ldd với binary đáng tin cậy. Nếu library hiển thị not found, kiểm tra package runtime và search path. Với musl, glibc hoặc binary không tin cậy, dùng công cụ phân tích tương thích thay vì giả định ldd hoạt động giống nhau trên mọi distro.
+Only run ldd on trusted binaries. If a library shows not found, inspect runtime packages and search paths. For musl, glibc, or untrusted binaries, use compatible analysis tools rather than assuming ldd behaves identically across all distros.
 
-### 16.4. Kiểm tra native module
+### 16.4. Inspecting Native Modules
 
-Với Node.js, Python hoặc Java JNI, kiểm tra file native extension và platform tag. Không chỉ kiểm tra package manifest; package có thể tải binary động hoặc build module khi cài.
+For Node.js, Python, or Java JNI, inspect native extension files and platform tags. Do not rely solely on package manifests; packages may download binaries dynamically or compile modules during installation.
 
-### 16.5. Kiểm tra kiến trúc của tiến trình thực tế
+### 16.5. Checking the Actual Process Architecture
 
-Trong Linux container có shell và tiện ích phù hợp:
+Inside a Linux container with a shell and appropriate utilities:
 
 ~~~bash
 uname -m
 getconf LONG_BIT
 ~~~
 
-uname -m cho biết kiến trúc kernel environment nhìn thấy; nó không luôn chứng minh binary ứng dụng được build cho cùng architecture nếu đang dùng emulation. Kiểm tra trực tiếp file executable vẫn cần thiết.
+uname -m reports the architecture seen by the kernel environment; it does not always prove the application binary was built for the same architecture when emulation is active. Direct inspection of executable files remains necessary.
 
-## 17. Lỗi thường gặp và cách xử lý
+## 17. Common Errors and Troubleshooting
 
-**no matching manifest for requested platform.** Registry không có manifest phù hợp hoặc tag chỉ phát hành một platform. Kiểm tra index, build/push platform còn thiếu hoặc chọn tag hỗ trợ đúng nền tảng.
+**no matching manifest for requested platform.** The registry has no matching manifest, or the tag only published a single platform. Inspect the index, build/push the missing platform, or choose a tag supporting the target platform.
 
-**exec format error.** Binary sai architecture, executable format hoặc script có interpreter không hợp lệ. Kiểm tra file, ELF header, shebang và line ending.
+**exec format error.** Binary has the wrong architecture, invalid executable format, or script has an invalid interpreter. Check file output, ELF header, shebang, and line endings.
 
-**Binary chạy trên Debian nhưng lỗi trên Alpine.** Có thể khác libc hoặc shared library. Build trên môi trường tương thích hoặc chọn runtime base phù hợp.
+**Binary runs on Debian but fails on Alpine.** Likely a libc or shared library difference. Build in a compatible environment or select an appropriate runtime base image.
 
-**GLIBC version not found.** Binary yêu cầu symbol glibc mới hơn runtime. Dùng base image có glibc tương thích hoặc build với baseline phù hợp.
+**GLIBC version not found.** The binary requires newer glibc symbols than the runtime provides. Use a base image with compatible glibc or build against an appropriate baseline.
 
-**Image chạy trên ARM64 nhưng không chạy AMD64.** Có thể tag/index chỉ có ARM64 hoặc artifact AMD64 bị build/copy sai. Kiểm tra manifest và binary của từng platform.
+**Image runs on ARM64 but not AMD64.** The tag/index may only contain ARM64, or the AMD64 artifact was built/copied incorrectly. Check the manifest and binary for each platform.
 
-**Image chạy trên laptop nhưng lỗi trên server.** Có thể khác architecture, OS, kernel, runtime, CPU feature, environment hoặc mount. Thu thập platform và digest ở cả hai môi trường.
+**Image runs on laptop but fails on server.** Architecture, OS, kernel, runtime, CPU features, environment, or mounts may differ. Collect platform and digest details from both environments.
 
-**Native module không nạp được.** Kiểm tra ABI, libc, runtime version và architecture của module.
+**Native module fails to load.** Check the module's ABI, libc, runtime version, and architecture.
 
-**Buildx build chậm trên platform khác.** Có thể đang dùng QEMU emulation. Cân nhắc cross-compilation hoặc native builder.
+**Buildx build is slow on another platform.** It is likely using QEMU emulation. Consider cross-compilation or native builders.
 
-**Windows container không start.** Kiểm tra Docker Desktop mode, Windows host build, image tag và process/Hyper-V isolation compatibility.
+**Windows container fails to start.** Check Docker Desktop mode, Windows host build, image tag, and process/Hyper-V isolation compatibility.
 
-**Image đúng OS/architecture nhưng thiếu system call.** Kernel host có thể quá cũ hoặc policy chặn system call. Kiểm tra kernel, seccomp và feature support.
+**Image matches OS/architecture but lacks system calls.** The host kernel may be too old, or a policy blocks the system call. Check kernel version, seccomp, and feature support.
 
-**Image đa kiến trúc chỉ test trên một máy.** Chưa chứng minh các manifest khác hoạt động. Test trên runner native hoặc môi trường tương ứng từng platform.
+**Multi-architecture image tested on only one machine.** Other manifests are unproven. Test on native runners or corresponding environments for each platform.
 
-## 18. Quy trình chọn và phát hành image theo platform
+## 18. Platform-Aware Image Selection and Release Workflow
 
-Thực hiện theo trình tự:
+Follow this sequence:
 
-1. Liệt kê các môi trường đích: OS, CPU architecture, variant và runtime.
-2. Xác định daemon/platform thực tế, bao gồm remote builder hoặc Linux VM.
-3. Chọn base image có distro, libc và runtime tương thích.
-4. Phân loại dependency thuần dữ liệu và dependency chứa native code.
-5. Xác định target platform cho từng artifact.
-6. Chọn native build, cross-compilation hoặc emulation theo dependency.
-7. Build image cho từng platform bằng Buildx.
-8. Tạo multi-platform index hoặc tag riêng theo chính sách phát hành.
-9. Kiểm tra index và manifest digest.
-10. Kiểm tra binary architecture, loader và shared library.
-11. Pull và chạy smoke/integration test trên từng platform.
-12. Kiểm tra resource, network, volume, health và shutdown.
-13. Quét bảo mật và tạo SBOM cho artifact phát hành.
-14. Lưu source revision, base digest, toolchain, platform và kết quả test.
-15. Theo dõi lỗi theo platform sau rollout.
+1. List all target environments: OS, CPU architecture, variant, and runtime.
+2. Identify the actual daemon/platform, including remote builders or Linux VMs.
+3. Choose a base image with compatible distro, libc, and runtime.
+4. Separate data-only dependencies from dependencies containing native code.
+5. Determine the target platform for each artifact.
+6. Deliberately choose native build, cross-compilation, or emulation based on dependencies.
+7. Build images for each platform using Buildx.
+8. Create a multi-platform index or separate tags per release policy.
+9. Verify the index and manifest digests.
+10. Inspect binary architecture, loader, and shared libraries.
+11. Pull and run smoke/integration tests on each platform.
+12. Check resources, networking, volumes, health, and shutdown.
+13. Run security scans and generate an SBOM for the release artifact.
+14. Store source revision, base digest, toolchain, platforms, and test results.
+15. Monitor platform-specific errors after rollout.
 
-Không coi việc Buildx push thành công là xác nhận cuối. Mỗi platform cần ít nhất một phép kiểm tra thực thi phù hợp.
+Do not treat a successful Buildx push as final confirmation. Each platform needs at least one appropriate execution check.
 
-## 19. Bài thực hành: build multi-platform image bằng Buildx
+## 19. Lab Exercise: Building a Multi-Platform Image with Buildx
 
-Bài thực hành dùng ứng dụng Go đơn giản để tạo image linux/amd64 và linux/arm64. Cần Docker Buildx, registry thử nghiệm và quyền push. Nếu không có registry, có thể build từng platform và load local tùy builder.
+This lab uses a simple Go application to create linux/amd64 and linux/arm64 images. It requires Docker Buildx, a test registry, and push permissions. Without a registry, you can build single platforms and load locally depending on your builder.
 
-### 19.1. Tạo Dockerfile
+### 19.1. Create the Dockerfile
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -821,18 +821,18 @@ USER 65532:65532
 ENTRYPOINT ["/server"]
 ~~~
 
-Ví dụ giả định ứng dụng Go có thể build tĩnh, không dùng CGO và không cần file runtime khác. Nếu cần CA certificates, timezone hoặc data file, chọn distroless base phù hợp hoặc copy đúng file vào runtime stage.
+This example assumes the Go application can be built statically without CGO and needs no extra runtime files. If CA certificates, timezone, or data files are needed, choose a suitable distroless base or copy those files into the runtime stage.
 
-### 19.2. Kiểm tra builder
+### 19.2. Check the Builder
 
 ~~~bash
 docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-Đảm bảo builder hỗ trợ các platform mục tiêu. Nếu cần emulation, kiểm tra binfmt/QEMU theo hướng dẫn của môi trường build.
+Ensure the builder supports the target platforms. If emulation is needed, check binfmt/QEMU according to your build environment documentation.
 
-### 19.3. Build và push hai platform
+### 19.3. Build and Push Both Platforms
 
 ~~~bash
 docker buildx build \
@@ -841,15 +841,15 @@ docker buildx build \
   --push .
 ~~~
 
-### 19.4. Kiểm tra manifest index
+### 19.4. Inspect the Manifest Index
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/lab/platform-demo:1.0
 ~~~
 
-Xác nhận có cả linux/amd64 và linux/arm64. Ghi lại digest index và manifest platform nếu cần.
+Confirm both linux/amd64 and linux/arm64 are present. Record the index digest and platform manifests if needed.
 
-### 19.5. Pull và kiểm tra riêng từng platform
+### 19.5. Pull and Inspect Each Platform Individually
 
 ~~~bash
 docker pull --platform linux/amd64 registry.example.com/lab/platform-demo:1.0
@@ -861,9 +861,9 @@ docker image inspect registry.example.com/lab/platform-demo:1.0 \
   --format 'OS={{.Os}} Arch={{.Architecture}}'
 ~~~
 
-Local tag có thể được thay bằng image vừa pull gần nhất. Nếu cần giữ cả hai đồng thời, dùng tag thử nghiệm riêng hoặc lưu digest/metadata riêng cho từng platform.
+The local tag may be overwritten by the most recently pulled image. To keep both simultaneously, use separate test tags or save each platform's digest/metadata separately.
 
-### 19.6. Chạy smoke test
+### 19.6. Run Smoke Tests
 
 ~~~bash
 docker run --rm --platform linux/amd64 \
@@ -873,9 +873,9 @@ docker run --rm --platform linux/arm64 \
   registry.example.com/lab/platform-demo:1.0
 ~~~
 
-Command thực tế phải phù hợp ứng dụng. Nếu builder đang dùng emulation, kết quả smoke test có thể xác nhận khả năng khởi chạy cơ bản nhưng không thay thế test trên hardware native.
+The actual command must suit the application. If the builder uses emulation, smoke test results can confirm basic startup but do not replace tests on native hardware.
 
-### 19.7. Ghi kết quả
+### 19.7. Record Results
 
 ~~~text
 Image: registry.example.com/lab/platform-demo:1.0
@@ -896,34 +896,34 @@ linux/arm64:
 - Native dependency:
 ~~~
 
-Không điền placeholder thành digest giả. Lấy dữ liệu từ registry và pipeline.
+Do not fill placeholders with fake digests. Obtain actual data from the registry and pipeline.
 
-## 20. Checklist tương thích image theo OS và CPU
+## 20. OS and CPU Image Compatibility Checklist
 
-- [ ] Đã xác định OS và architecture của từng môi trường đích.
-- [ ] Đã phân biệt host vật lý, Docker daemon, remote builder và Linux VM.
-- [ ] Đã kiểm tra image index và manifest platform.
-- [ ] Đã lưu tag, index digest và manifest digest phù hợp.
-- [ ] Đã kiểm tra platform metadata của image local.
-- [ ] Đã xác minh binary architecture thực tế.
-- [ ] Đã kiểm tra libc, ABI, dynamic loader và shared library.
-- [ ] Đã kiểm tra native module và runtime ABI.
-- [ ] Đã xác định yêu cầu kernel/system call.
-- [ ] Đã chọn base image phù hợp distro và OS version.
-- [ ] Đã cân nhắc glibc/musl khi dùng Alpine.
-- [ ] Đã phân biệt Linux container với Windows container.
-- [ ] Đã kiểm tra Windows build và isolation mode nếu dùng Windows containers.
-- [ ] Đã chọn native build, cross-compilation hoặc emulation có chủ đích.
-- [ ] Đã kiểm tra builder hỗ trợ target platform.
-- [ ] Đã build và publish đủ platform yêu cầu.
-- [ ] Đã test từng platform bằng runner/môi trường phù hợp.
-- [ ] Đã kiểm tra startup, health, network, storage và shutdown.
-- [ ] Đã lưu source revision, base digest, toolchain và test evidence.
-- [ ] Đã tạo SBOM và quét image theo quy trình.
-- [ ] Đã có quy trình rebuild khi base image hoặc runtime được cập nhật.
+- [ ] Identified OS and architecture of every target environment.
+- [ ] Distinguished physical host, Docker daemon, remote builder, and Linux VM.
+- [ ] Inspected the image index and platform manifests.
+- [ ] Recorded appropriate tag, index digest, and manifest digests.
+- [ ] Checked platform metadata of local images.
+- [ ] Verified actual binary architectures.
+- [ ] Checked libc, ABI, dynamic loader, and shared libraries.
+- [ ] Verified native modules and runtime ABIs.
+- [ ] Identified kernel/system call requirements.
+- [ ] Selected base images matching distro and OS version.
+- [ ] Considered glibc/musl when using Alpine.
+- [ ] Distinguished Linux containers from Windows containers.
+- [ ] Checked Windows build and isolation mode when using Windows containers.
+- [ ] Intentionally chosen native build, cross-compilation, or emulation.
+- [ ] Verified builder supports target platforms.
+- [ ] Built and published all required platforms.
+- [ ] Tested each platform using matching runners/environments.
+- [ ] Checked startup, health, networking, storage, and shutdown.
+- [ ] Stored source revision, base digest, toolchain, and test evidence.
+- [ ] Generated SBOM and scanned images per policy.
+- [ ] Established a rebuild workflow when base images or runtimes are updated.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Image container phụ thuộc vào OS và kiến trúc CPU vì executable, runtime, dynamic loader và native library phải phù hợp với môi trường thực thi. Platform metadata giúp registry chọn manifest đúng, nhưng không chứng minh binary và dependency bên trong image thực sự tương thích. Cần kiểm tra thêm distro, libc, ABI, kernel feature, native module và phiên bản runtime.
+Container images depend on OS and CPU architecture because executables, runtimes, dynamic loaders, and native libraries must match the execution environment. Platform metadata helps registries select the right manifest, but it does not prove that the binaries and dependencies inside the image are truly compatible. You must also inspect distro, libc, ABI, kernel features, native modules, and runtime versions.
 
-Với nhiều môi trường đích, Buildx và multi-platform manifest giúp phân phối một tag cho nhiều kiến trúc. Cross-compilation, native builder và QEMU emulation là các phương pháp build khác nhau, mỗi phương pháp có giới hạn riêng. Quy trình phát hành nên xác định target platform, lưu digest, kiểm tra binary và chạy test trên từng nền tảng. Khi hiểu rõ ranh giới giữa image user-space, CPU architecture và kernel host, nhóm có thể tránh lỗi platform mismatch và tạo image chạy nhất quán trên máy phát triển, CI và production.
+For multiple target environments, Buildx and multi-platform manifests enable distributing a single tag across architectures. Cross-compilation, native builders, and QEMU emulation are distinct build approaches, each with its own limitations. Release workflows should specify target platforms, record digests, verify binaries, and run tests on each platform. By understanding the boundary between image user-space, CPU architecture, and host kernel, teams can prevent platform mismatch errors and produce images that run consistently across development machines, CI, and production.

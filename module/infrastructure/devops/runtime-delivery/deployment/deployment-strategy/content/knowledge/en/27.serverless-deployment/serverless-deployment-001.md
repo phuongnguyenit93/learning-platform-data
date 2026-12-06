@@ -1,38 +1,38 @@
-# Phân biệt phiên bản hàm, điểm gọi và cơ chế định tuyến của nền tảng
+# Distinguishing Function Versions, Invocation Points, and Platform Routing Mechanisms
 
-> **Chương:** Triển khai Serverless  
-> **Mô-đun:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
-> **Phạm vi:** phân biệt phiên bản bất biến của function với alias/revision/slot, điểm gọi HTTP và event-driven, cơ chế định tuyến của từng nền tảng; thiết kế Recreate, Rolling Update, Blue-Green và Canary cho serverless; quan sát, kiểm tra tương thích và rollback đúng lớp.
+> **Chapter:** Serverless Deployment  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY  
+> **Scope:** distinguishing immutable function versions from aliases/revisions/slots, HTTP and event-driven invocation points, and platform-specific routing mechanisms; designing Recreate, Rolling Update, Blue-Green, and Canary for serverless; observing, checking compatibility, and rolling back at the right layer.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt function code version, deployment revision, alias, stage, slot và endpoint gọi hàm.
-2. Xác định request đi vào function qua API Gateway, Function URL, queue, stream, scheduler, event bus hay workflow.
-3. Giải thích lớp nào thực hiện traffic routing và lớp nào điều phối rollout.
-4. So sánh cách định danh và chuyển traffic giữa AWS Lambda, Google Cloud Run/Functions và Azure Functions ở mức khái niệm.
-5. Chọn cơ chế phù hợp cho Recreate, Rolling Update, Blue-Green và Canary.
-6. Thiết kế route test, health check, metric và business gate cho function mới.
-7. Kiểm tra event schema, idempotency, retry, concurrency và side effect trước khi chuyển traffic.
-8. Rollback alias, route, revision hoặc slot đúng với cơ chế của nền tảng.
-9. Nhận biết vì sao đổi function version không tự động đổi mọi trigger hoặc endpoint.
+1. Distinguish between function code version, deployment revision, alias, stage, slot, and function invocation endpoint.
+2. Identify whether a request enters a function via API Gateway, Function URL, queue, stream, scheduler, event bus, or workflow.
+3. Explain which layer performs traffic routing and which layer orchestrates the rollout.
+4. Compare how AWS Lambda, Google Cloud Run/Functions, and Azure Functions identify and shift traffic at a conceptual level.
+5. Choose an appropriate mechanism for Recreate, Rolling Update, Blue-Green, and Canary.
+6. Design test routes, health checks, metrics, and business gates for a new function.
+7. Verify event schemas, idempotency, retries, concurrency, and side effects before shifting traffic.
+8. Roll back an alias, route, revision, or slot appropriately using the platform's mechanism.
+9. Recognize why changing a function version does not automatically update every trigger or endpoint.
 
-## 2. Vì sao cần phân biệt version, invocation point và routing?
+## 2. Why Do We Need to Distinguish Version, Invocation Point, and Routing?
 
-Trong kiến trúc serverless, một hàm có thể được gọi từ nhiều nơi: HTTP API, function URL, queue, stream, scheduler, event bus hoặc workflow. Cùng một function có thể có nhiều phiên bản đang tồn tại; mỗi phiên bản có thể được gọi trực tiếp hoặc thông qua một alias, stage, route hay slot.
+In a serverless architecture, a function can be invoked from many places: an HTTP API, function URL, queue, stream, scheduler, event bus, or workflow. The same function can have multiple existing versions; each version can be invoked directly or through an alias, stage, route, or slot.
 
-Nếu chỉ nhìn tên function, người vận hành có thể không biết request đang tới phiên bản nào. Một endpoint có thể gọi alias production, trong khi một event source mapping khác lại trỏ trực tiếp tới version cụ thể. Việc đổi alias khi đó chỉ chuyển một phần traffic.
+If operators only look at the function name, they may not know which version is receiving requests. One endpoint might invoke the production alias, while another event source mapping points directly to a specific version. Changing the alias in that case only shifts part of the traffic.
 
-Cần tách ba lớp:
+Three layers must be separated:
 
-| Lớp | Câu hỏi | Ví dụ |
+| Layer | Question | Example |
 |---|---|---|
-| **Function version/revision** | Code và cấu hình triển khai cụ thể là bản nào? | Lambda version 42, Cloud Run revision, package build |
-| **Invocation point** | Thành phần nào gọi function và bằng địa chỉ nào? | API Gateway route, Function URL, SQS mapping, EventBridge rule |
-| **Routing mechanism** | Request/event được phân phối tới phiên bản nào? | Lambda alias weight, Gateway route weight, Cloud Run traffic split, slot routing |
+| **Function version/revision** | Which specific code and deployment configuration build is it? | Lambda version 42, Cloud Run revision, package build |
+| **Invocation point** | Which component invokes the function and at what address? | API Gateway route, Function URL, SQS mapping, EventBridge rule |
+| **Routing mechanism** | Which version receives the distributed request/event? | Lambda alias weight, Gateway route weight, Cloud Run traffic split, slot routing |
 
-Sơ đồ tổng quát:
+General diagram:
 
 ```text
 Client / Event producer
@@ -59,159 +59,159 @@ Routing mechanism
        Promote / Pause / Rollback
 ```
 
-Một function version là mục tiêu thực thi. Invocation point là cửa vào. Routing mechanism quyết định phiên bản nhận invocation. Ba khái niệm có liên quan nhưng không thay thế nhau.
+A function version is the execution target. An invocation point is the entry point. A routing mechanism decides which version receives the invocation. The three concepts are related but not interchangeable.
 
-## 3. Function version và deployment revision
+## 3. Function Version and Deployment Revision
 
-### 3.1. Phiên bản bất biến
+### 3.1. Immutable Versions
 
-Nhiều nền tảng cho phép tạo một phiên bản triển khai có định danh riêng sau khi build hoặc publish. Phiên bản đã publish thường được xem là bất biến: muốn thay code/config thuộc snapshot đó thì tạo phiên bản mới.
+Many platforms allow creating a deployment version with its own identifier after building or publishing. A published version is typically treated as immutable: to change code or configuration belonging to that snapshot, a new version must be created.
 
-Ví dụ về định danh:
+Examples of identifiers:
 
-- AWS Lambda: version được publish bằng số tăng dần; `$LATEST` là trạng thái có thể cập nhật.
-- Google Cloud Run: mỗi lần deploy tạo revision mới của service.
-- Google Cloud Functions: cách quản lý revision và traffic phụ thuộc thế hệ sản phẩm và mô hình triển khai; với Gen 2, runtime dựa trên Cloud Run nên cần kiểm tra khả năng traffic management của resource tương ứng.
-- Azure Functions: deployment package/function app có thể được phát hành qua deployment slot hoặc cơ chế versioning của pipeline; mô hình không đồng nhất với Lambda alias.
+- AWS Lambda: versions are published with incrementing numbers; `$LATEST` is an updatable state.
+- Google Cloud Run: each deployment creates a new revision of the service.
+- Google Cloud Functions: how revisions and traffic are managed depends on the product generation and deployment model; for Gen 2, the runtime is based on Cloud Run, so you need to check the traffic management capabilities of the corresponding resource.
+- Azure Functions: a deployment package/function app can be released via deployment slots or pipeline versioning mechanisms; the model is not identical to Lambda aliases.
 
-Một release record nên ghi function name, version/revision, artifact digest, config version, runtime, region, trigger và thời điểm phát hành.
+A release record should record the function name, version/revision, artifact digest, config version, runtime, region, triggers, and release timestamp.
 
-### 3.2. Vì sao không nên dùng mutable pointer làm bằng chứng version?
+### 3.2. Why You Should Not Use a Mutable Pointer as Version Evidence
 
-Một tên như `latest`, `prod` hoặc `current` có thể trỏ tới mục tiêu khác theo thời gian. Nó tiện cho routing nhưng không định danh chính xác artifact.
+A name such as `latest`, `prod`, or `current` can point to different targets over time. It is convenient for routing, but it does not precisely identify an artifact.
 
-Nên lưu cả:
+You should store all of the following:
 
-- Immutable artifact digest hoặc package version.
+- Immutable artifact digest or package version.
 - Function version/revision ID.
-- Alias/stage/slot hiện đang trỏ tới version nào.
+- Which version the alias/stage/slot currently points to.
 - Config/secret references.
-- Event source mapping và route integration.
-- Release ID và source commit.
+- Event source mappings and route integrations.
+- Release ID and source commit.
 
-Khi điều tra sự cố, cần trả lời được request cụ thể đã chạy code nào. Chỉ lưu alias name là chưa đủ vì alias có thể đã được cập nhật sau thời điểm request.
+When investigating an incident, you must be able to answer which code a specific request executed. Storing only the alias name is insufficient because the alias may have been updated after the request occurred.
 
-### 3.3. Code version không đồng nghĩa toàn bộ runtime state
+### 3.3. Code Version Does Not Equal the Entire Runtime State
 
-Một function version không nhất thiết đóng gói mọi thứ mà invocation phụ thuộc:
+A function version does not necessarily package everything an invocation depends on:
 
-- Secret và credential có thể được lấy động từ secret manager.
-- Database schema và dữ liệu nằm ngoài function package.
-- IAM role/policy có thể thay đổi độc lập.
-- API Gateway route, event source mapping và schedule là resource riêng.
-- Environment variables, layers/extensions, runtime, timeout và memory có semantics snapshot khác nhau theo nền tảng.
-- Concurrency limit, retry policy, DLQ và network configuration có thể được quản lý ở resource khác.
+- Secrets and credentials may be fetched dynamically from a secret manager.
+- Database schemas and data live outside the function package.
+- IAM roles/policies can change independently.
+- API Gateway routes, event source mappings, and schedules are separate resources.
+- Environment variables, layers/extensions, runtime, timeout, and memory have different snapshot semantics depending on the platform.
+- Concurrency limits, retry policies, DLQs, and network configurations may be managed on other resources.
 
-Vì vậy, muốn tái lập release cần lưu cả version của function lẫn cấu hình và trigger liên quan.
+Therefore, reproducing a release requires storing both the function version and its associated configuration and triggers.
 
-## 4. Alias, stage, revision và slot khác nhau thế nào?
+## 4. How Do Alias, Stage, Revision, and Slot Differ?
 
-Các nền tảng dùng thuật ngữ khác nhau. Không nên coi chúng là một tính năng giống hệt nhau.
+Platforms use different terminology. They should not be treated as the exact same feature.
 
-| Khái niệm | Ý nghĩa thường gặp | Vai trò |
+| Concept | Common Meaning | Role |
 |---|---|---|
-| Function alias | Tên ổn định trỏ tới một hoặc nhiều function version | Tách endpoint logic khỏi version cụ thể; có thể hỗ trợ weighted routing |
-| API stage | Môi trường hoặc snapshot API deployment như dev/staging/prod | Quản lý API configuration, endpoint và stage settings; không tự đồng nghĩa function version |
-| Cloud Run revision | Snapshot triển khai của service | Có thể nhận một tỷ lệ traffic của service |
-| Deployment slot | Môi trường triển khai song song của ứng dụng/function app | Test, warm-up, swap hoặc route một phần traffic tùy nền tảng/plan |
-| Route/integration | Cấu hình kết nối invocation point tới backend | Chọn function, alias, revision hoặc slot đích |
-| Event source mapping | Cấu hình đọc event từ queue/stream và gọi function | Điều khiển batch, concurrency, filter, retry và target function |
+| Function alias | A stable name pointing to one or more function versions | Decouples logical endpoint from a specific version; may support weighted routing |
+| API stage | An environment or API deployment snapshot such as dev/staging/prod | Manages API configuration, endpoints, and stage settings; not automatically synonymous with function version |
+| Cloud Run revision | A deployment snapshot of a service | Can receive a percentage of the service's traffic |
+| Deployment slot | A parallel deployment environment of an app/function app | Test, warm-up, swap, or route a portion of traffic depending on the platform/plan |
+| Route/integration | Configuration connecting an invocation point to a backend | Selects the target function, alias, revision, or slot |
+| Event source mapping | Configuration that reads events from a queue/stream and invokes a function | Controls batching, concurrency, filtering, retries, and target function |
 
 ### 4.1. Alias
 
-Alias thường tạo một tên ổn định như `production` trỏ tới version cụ thể. Client có thể gọi alias ARN thay vì phải cập nhật version number trong mọi nơi.
+An alias typically creates a stable name such as `production` pointing to a specific version. Clients can invoke the alias ARN instead of having to update the version number everywhere.
 
-Nếu nền tảng hỗ trợ weighted routing, alias có thể phân phối invocation giữa version chính và version phụ theo tỷ lệ. Alias vẫn là routing pointer; nó không phải code version mới.
+If the platform supports weighted routing, an alias can distribute invocations between a primary version and a secondary version by percentage. An alias is still a routing pointer; it is not a new code version.
 
 ### 4.2. Stage
 
-API stage thường biểu diễn môi trường hoặc deployment state của API Gateway. Stage có thể có endpoint, stage variable, logging và throttling riêng. Stage có thể tích hợp tới một function alias cụ thể, nhưng đổi API stage và đổi Lambda alias là hai thao tác khác nhau.
+An API stage typically represents an environment or deployment state of API Gateway. A stage can have its own endpoint, stage variables, logging, and throttling. A stage may integrate with a specific function alias, but changing an API stage and changing a Lambda alias are two different operations.
 
-Ví dụ: stage prod vẫn tồn tại nhưng integration URI được cập nhật từ alias v1 sang alias v2. Ngược lại, API stage vẫn trỏ alias production nhưng alias đó được chuyển từ version 41 sang 42. Hai cách thay đổi có blast radius và audit trail khác nhau.
+For example: the `prod` stage still exists, while its integration URI is updated from alias `v1` to alias `v2`. Conversely, the API stage still points to the `production` alias, while that alias is switched from version 41 to 42. The two approaches have different blast radii and audit trails.
 
 ### 4.3. Revision
 
-Cloud Run revision là một bản triển khai của service. Service có thể chia traffic giữa nhiều revision. Đây là cơ chế gần với version routing ở cấp service, nhưng vẫn cần phân biệt revision với URL/service endpoint và IAM policy.
+A Cloud Run revision is a deployment of a service. A service can split traffic across multiple revisions. This mechanism is close to service-level version routing, but revisions must still be distinguished from the URL/service endpoint and IAM policy.
 
 ### 4.4. Slot
 
-Deployment slot cho phép có môi trường triển khai song song. Slot swap hoặc traffic routing có thể chuyển request giữa slot production và slot staging. Tính năng cụ thể, khả năng traffic percentage và hỗ trợ theo hosting plan cần được kiểm tra theo nền tảng đang dùng.
+Deployment slots allow parallel deployment environments. Slot swaps or traffic routing can shift requests between a production slot and a staging slot. Specific capabilities, traffic percentage support, and hosting plan support must be verified for the platform in use.
 
-## 5. Invocation point: request đi vào function từ đâu?
+## 5. Invocation Point: Where Do Requests Enter the Function?
 
-Một function có thể có nhiều kiểu invocation. Mỗi kiểu có semantics về retry, timeout, authentication, ordering và traffic routing riêng.
+A function can have multiple invocation types. Each type has its own semantics for retries, timeouts, authentication, ordering, and traffic routing.
 
-### 5.1. HTTP API hoặc API Gateway
+### 5.1. HTTP API or API Gateway
 
-Client gọi một URL/route. Gateway có thể thực hiện:
+Clients call a URL/route. The gateway can perform:
 
 - TLS termination.
 - Authentication/authorization.
-- Request validation và transformation.
+- Request validation and transformation.
 - Throttling/rate limiting.
-- Routing theo host, path, method hoặc header.
-- Integration tới function hoặc alias.
-- Logging và tracing ở lớp gateway.
+- Routing by host, path, method, or header.
+- Integration to a function or alias.
+- Logging and tracing at the gateway layer.
 
-Cần xác định route nào gọi alias/version nào. Kiểm thử trực tiếp function không chứng minh API Gateway integration, authorizer, mapping template hoặc timeout đã đúng.
+You need to identify which route invokes which alias/version. Testing the function directly does not prove that the API Gateway integration, authorizer, mapping template, or timeout is configured correctly.
 
-### 5.2. Function URL hoặc HTTP endpoint trực tiếp
+### 5.2. Function URL or Direct HTTP Endpoint
 
-Một số nền tảng cung cấp URL gọi trực tiếp function/service. Endpoint này có thể gắn với function, alias hoặc revision tùy provider. Cần kiểm tra:
+Some platforms provide a URL to invoke a function/service directly. This endpoint may be attached to a function, alias, or revision depending on the provider. Check:
 
-- Endpoint đang trỏ tới mục tiêu nào.
-- Authentication mode và IAM/public access.
-- CORS, throttling và timeout.
-- Có hỗ trợ traffic split hay phải đi qua một routing layer khác.
-- Endpoint có được giữ ổn định khi publish version mới không.
+- Which target the endpoint is pointing to.
+- Authentication mode and IAM/public access.
+- CORS, throttling, and timeout.
+- Whether traffic splitting is supported or requires going through another routing layer.
+- Whether the endpoint remains stable when publishing a new version.
 
-Không mặc định một URL luôn gọi version mới nhất hoặc luôn gọi alias production.
+Do not assume a URL always invokes the latest version or always invokes the production alias.
 
-### 5.3. Queue và stream
+### 5.3. Queues and Streams
 
-Ví dụ SQS, Pub/Sub, Kafka hoặc stream trigger. Event source mapping/trigger đọc message và gọi function theo batch hoặc từng event.
+For example, SQS, Pub/Sub, Kafka, or stream triggers. An event source mapping/trigger reads messages and invokes the function in batches or per event.
 
-Các yếu tố quan trọng:
+Important factors:
 
-- Batch size và batching window.
+- Batch size and batching window.
 - Concurrency/parallelization.
-- Retry và visibility timeout.
+- Retries and visibility timeout.
 - Partial batch response.
-- Ordering và partition key.
-- Dead-letter queue hoặc retry topic.
-- Backpressure và backlog.
-- Idempotency khi event được giao lại.
+- Ordering and partition key.
+- Dead-letter queue or retry topic.
+- Backpressure and backlog.
+- Idempotency when events are redelivered.
 
-Traffic split cho queue không giống HTTP request split. Nếu hai phiên bản cùng xử lý một queue, chúng có thể xử lý message khác nhau theo concurrency, batch và partition. Cần bảo đảm cả hai version hiểu event schema và side effect tương thích.
+Traffic splitting for a queue is not like HTTP request splitting. If two versions process the same queue simultaneously, they may handle different messages based on concurrency, batching, and partitioning. You must ensure both versions understand the event schema and produce compatible side effects.
 
-### 5.4. Event bus và scheduler
+### 5.4. Event Bus and Scheduler
 
-Event bus như EventBridge hoặc scheduler có thể target function, alias hoặc integration khác tùy nền tảng. Cần kiểm tra target ARN/URI và permission. Một rule có thể tiếp tục gọi function cũ dù API route đã được chuyển sang alias mới.
+An event bus such as EventBridge or a scheduler can target a function, alias, or another integration depending on the platform. Check the target ARN/URI and permissions. A rule may continue invoking the old function even if the API route has already been switched to a new alias.
 
-### 5.5. Workflow/orchestration
+### 5.5. Workflow/Orchestration
 
-Step Functions, Durable Functions hoặc workflow engine có thể gọi function trong từng bước. Workflow execution đang chạy có thể giữ definition/version hoặc gọi target được cấu hình tại thời điểm thực thi tùy nền tảng. Khi deploy, cần xem cả workflow definition, function target và execution đang dở.
+Step Functions, Durable Functions, or a workflow engine can invoke functions at each step. A running workflow execution may retain its definition/version or invoke the target configured at execution time depending on the platform. When deploying, inspect the workflow definition, function targets, and in-flight executions.
 
-### 5.6. Direct invocation từ service khác
+### 5.6. Direct Invocation from Another Service
 
-Một service có thể gọi function bằng SDK hoặc cloud API. Invocation target có thể là function name, version-qualified ARN hoặc alias ARN. Search code/config để xác định target; đổi API Gateway không ảnh hưởng đường gọi trực tiếp này.
+A service can invoke a function using an SDK or cloud API. The invocation target may be a function name, a version-qualified ARN, or an alias ARN. Search code and configuration to identify the target; changing API Gateway does not affect this direct invocation path.
 
-## 6. Routing theo nền tảng: cách đọc đúng resource
+## 6. Platform-Specific Routing: Reading the Right Resource
 
 ### 6.1. AWS Lambda
 
-Mô hình thường gặp:
+Common model:
 
-- `$LATEST`: code/config đang chỉnh sửa, có thể thay đổi.
-- Published version: snapshot có số định danh.
-- Alias: pointer tới version; có thể cấu hình thêm weighted version.
-- Invocation ARN: có thể gọi function, version hoặc alias.
-- API Gateway integration: cần trỏ đúng ARN.
-- Event source mapping: có target function ARN/qualified ARN và cấu hình batch/concurrency/retry riêng.
+- `$LATEST`: code/configuration currently being edited, mutable.
+- Published version: snapshot with a numeric identifier.
+- Alias: pointer to a version; can additionally configure a weighted version.
+- Invocation ARN: can invoke a function, version, or alias.
+- API Gateway integration: must point to the correct ARN.
+- Event source mapping: has its own target function ARN/qualified ARN and batch/concurrency/retry configuration.
 
-Một alias có thể giúp giữ invocation ARN ổn định trong khi chuyển version phía sau. Tuy nhiên, phải kiểm tra mọi invocation point có thực sự gọi alias đó hay đang pin trực tiếp version hoặc `$LATEST`.
+An alias can keep the invocation ARN stable while switching the version behind it. However, you must verify whether every invocation point actually calls that alias or pins a version or `$LATEST` directly.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 checkout-function:$LATEST
@@ -224,260 +224,260 @@ alias "production" ---> version 41
                     \-> additional weight to version 42
 ```
 
-Nếu alias production trỏ version 41 và cấu hình version 42 có weight 10%, invocation tới alias có thể được phân phối theo routing config của alias. Client gọi thẳng version 41 sẽ không đi qua weight này.
+If the `production` alias points to version 41 and configures version 42 with a 10% weight, invocations to the alias are distributed according to the alias's routing config. Clients calling version 41 directly will not go through this weight.
 
-### 6.2. Google Cloud Run và Cloud Functions
+### 6.2. Google Cloud Run and Cloud Functions
 
-Cloud Run service có thể có nhiều revision. Service endpoint có thể phân phối traffic tới các revision theo cấu hình traffic allocation. Revision nhận cấu hình triển khai riêng và có định danh rõ.
+A Cloud Run service can have multiple revisions. The service endpoint can distribute traffic across revisions according to the traffic allocation configuration. A revision receives its own deployment configuration and has a clear identifier.
 
-Cần phân biệt:
+Distinguish between:
 
-- Service URL hoặc custom domain.
+- Service URL or custom domain.
 - Revision name.
-- Traffic allocation giữa revision.
-- Tag/URL dành cho một revision cụ thể nếu được cấu hình.
-- IAM invoker và ingress setting.
+- Traffic allocation between revisions.
+- Tag/URL dedicated to a specific revision if configured.
+- IAM invoker and ingress settings.
 
-Với Cloud Functions, đặc biệt khi khác thế hệ sản phẩm, cách quản lý revision và traffic có thể không giống Cloud Run service trực tiếp. Xác minh resource và khả năng traffic splitting của sản phẩm/region đang dùng trước khi thiết kế Canary.
+For Cloud Functions, especially across different product generations, revision and traffic management may differ from a direct Cloud Run service. Verify the resource and traffic-splitting capabilities of the product and region in use before designing a Canary.
 
 ### 6.3. Azure Functions
 
-Azure Functions thường được triển khai trong Function App. Có thể dùng deployment slots ở các hosting plan hỗ trợ để triển khai, warm-up và swap giữa các slot. Slot là môi trường triển khai của app, không phải function version alias tương đương Lambda.
+Azure Functions are commonly deployed in a Function App. Deployment slots on supported hosting plans can be used to deploy, warm up, and swap between slots. A slot is an app deployment environment, not a function version alias equivalent to Lambda.
 
-Cần xác định:
+Verify:
 
-- Hosting plan có hỗ trợ slot/traffic routing cần dùng không.
-- App settings và connection strings nào được đánh dấu slot-sticky.
-- Trigger/listener có chạy ở cả hai slot hay không.
-- Queue/timer trigger có thể bị xử lý trùng khi cả hai slot active hay không.
-- Swap có tác động tới hostname, settings và warm-up ra sao.
-- Có thể đưa traffic về slot cũ sau swap hay không.
+- Whether the hosting plan supports the required slot/traffic routing.
+- Which app settings and connection strings are marked slot-sticky.
+- Whether triggers/listeners run on both slots.
+- Whether queue/timer triggers could cause duplicate processing while both slots are active.
+- How swapping affects hostnames, settings, and warm-up.
+- Whether traffic can be routed back to the old slot after a swap.
 
-Với event-driven functions, cần quản lý trigger ownership để hai slot không cùng tiêu thụ một event source ngoài ý muốn.
+For event-driven functions, trigger ownership must be managed so two slots do not unintentionally consume from the same event source simultaneously.
 
-### 6.4. Bảng so sánh khái niệm
+### 6.4. Conceptual Comparison Table
 
-| Nền tảng | Định danh triển khai | Pointer/routing thường dùng | Invocation point |
+| Platform | Deployment Identifier | Common Pointer/Routing | Invocation Point |
 |---|---|---|---|
-| AWS Lambda | Published function version | Alias và weighted alias routing | API Gateway, Function URL, SDK, event source mapping |
+| AWS Lambda | Published function version | Alias and weighted alias routing | API Gateway, Function URL, SDK, event source mapping |
 | Google Cloud Run | Service revision | Service traffic allocation, revision tags/URL | HTTPS service URL, Gateway/LB, event integration |
-| Google Cloud Functions | Function deployment/revision theo thế hệ | Cơ chế traffic tùy generation/integration | HTTP trigger, event trigger, Eventarc |
-| Azure Functions | Function App package/deployment | Deployment slots/swap/traffic routing tùy plan | HTTP trigger, Event Grid, queue, timer, workflow |
+| Google Cloud Functions | Function deployment/revision by generation | Traffic mechanism depending on generation/integration | HTTP trigger, event trigger, Eventarc |
+| Azure Functions | Function App package/deployment | Deployment slots/swap/traffic routing depending on plan | HTTP trigger, Event Grid, queue, timer, workflow |
 
-Bảng mô tả mô hình khái niệm. Tên resource, tính năng và giới hạn phụ thuộc phiên bản dịch vụ, region, hosting plan và controller/integration đang triển khai.
+This table describes the conceptual model. Resource names, features, and limits depend on the service version, region, hosting plan, and deployed controller/integration.
 
-## 7. Traffic routing: tỷ lệ invocation không đồng nghĩa tỷ lệ người dùng
+## 7. Traffic Routing: Invocation Percentage Does Not Equal User Percentage
 
-Khi cấu hình Canary 10%, cần xác định 10% của cái gì:
+When configuring a 10% Canary, determine 10% of what:
 
-- 10% HTTP request.
-- 10% user/session.
-- 10% message/event.
-- 10% partition/shard.
-- 10% workflow execution.
-- 10% invocation attempt bao gồm retry.
+- 10% of HTTP requests.
+- 10% of users/sessions.
+- 10% of messages/events.
+- 10% of partitions/shards.
+- 10% of workflow executions.
+- 10% of invocation attempts including retries.
 
-Một router có thể chọn backend ngẫu nhiên theo từng request. Khi đó một user có thể chạm cả Stable và Candidate trong cùng session. Nếu ứng dụng giữ state trong memory hoặc logic phiên bản không tương thích, điều này gây lỗi khó tái hiện.
+A router may select a backend randomly per request. In that case, a single user can hit both Stable and Candidate within the same session. If the application holds state in memory or versions have incompatible logic, this causes hard-to-reproduce bugs.
 
-### 7.1. Request-based routing
+### 7.1. Request-Based Routing
 
-HTTP Gateway có thể phân phối theo weight, header, cookie hoặc cohort. Cần kiểm tra session affinity và cách route retry. Weight 10% không bảo đảm đúng 10% người dùng duy nhất trong cửa sổ ngắn.
+An HTTP Gateway can distribute traffic by weight, header, cookie, or cohort. Check session affinity and how retries are routed. A 10% weight does not guarantee exactly 10% of unique users over a short window.
 
-### 7.2. Event-based routing
+### 7.2. Event-Based Routing
 
-Với queue/stream, split có thể dựa trên consumer mapping, subscription, filter hoặc routing rule. Cần bảo đảm message không bị xử lý trùng ngoài thiết kế và cả hai consumer không cạnh tranh cùng partition/lease không đúng cách.
+For queues/streams, splitting may rely on consumer mappings, subscriptions, filters, or routing rules. Ensure messages are not processed twice unintentionally and both consumers do not compete improperly for the same partition/lease.
 
-Một chiến lược an toàn có thể là tạo queue/subscription riêng cho Candidate và route một cohort event sang đó, hoặc chạy consumer Candidate ở chế độ shadow/read-only trước khi xử lý side effect thật.
+A safe strategy can be creating a separate queue/subscription for the Candidate and routing an event cohort to it, or running the Candidate consumer in shadow/read-only mode before executing real side effects.
 
-### 7.3. Retry ảnh hưởng tới traffic weight
+### 7.3. Retries Affect Traffic Weight
 
-Nếu Candidate lỗi và event được retry, số invocation của Candidate có thể tăng vượt tỷ lệ weight ban đầu. Đừng đọc tỷ lệ invocation đơn giản như tỷ lệ sự kiện gốc. Cần đo cả:
+If the Candidate fails and events are retried, the Candidate's invocation count can exceed the initial weight percentage. Do not read raw invocation ratios as original event ratios. Measure all of the following:
 
 - Original event count.
 - Invocation attempts.
 - Retry count.
 - Successful processing.
 - DLQ count.
-- Duplicate/idempotency outcome.
+- Duplicate/idempotency outcomes.
 
-### 7.4. Sticky routing và cohort
+### 7.4. Sticky Routing and Cohorts
 
-Với session hoặc tenant quan trọng, có thể route ổn định theo header/cookie/tenant cohort. Khi dùng cohort, bảo đảm dữ liệu và authorization không bị chia sai. Tránh dùng ID nhạy cảm làm metric label; có thể dùng cohort identifier có cardinality giới hạn.
+For critical sessions or tenants, you can route deterministically by header/cookie/tenant cohort. When using cohorts, ensure data and authorization are not split incorrectly. Avoid using sensitive IDs as metric labels; you can use a cohort identifier with bounded cardinality.
 
-## 8. Chọn chiến lược phát hành cho Serverless
+## 8. Choosing a Release Strategy for Serverless
 
-Các chiến lược Recreate, Rolling Update, Blue-Green và Canary vẫn áp dụng được trong serverless, nhưng hình thức triển khai phụ thuộc platform routing.
+Recreate, Rolling Update, Blue-Green, and Canary still apply in serverless, but the implementation depends on platform routing.
 
 ### 8.1. Recreate
 
-Recreate thay target đang phục vụ bằng target mới tại một thời điểm. Có thể xảy ra khoảng gián đoạn nếu endpoint, function package hoặc trigger bị cập nhật theo kiểu dừng trước rồi mới khởi chạy lại.
+Recreate replaces the serving target with the new target at a single point in time. A brief disruption can occur if the endpoint, function package, or trigger is updated in a stop-then-start manner.
 
-Phù hợp khi:
+Appropriate when:
 
-- Workload nội bộ ít traffic hoặc có maintenance window.
-- Có thể chấp nhận gián đoạn ngắn.
-- Không cần hai version chạy song song.
-- Trigger và config có thể cutover đơn giản.
+- Low-traffic internal workload or during a maintenance window.
+- Brief disruption is acceptable.
+- Two versions do not need to run in parallel.
+- Triggers and configuration can be cut over simply.
 
-Cần chuẩn bị endpoint, permission, warm-up, secret, event mapping và health test trước cutover. Serverless platform có thể giữ endpoint ổn định trong lúc thay code, nhưng không nên giả định mọi trigger và provider đều có zero downtime.
+Prepare endpoints, permissions, warm-up, secrets, event mappings, and health tests before cutover. A serverless platform may keep an endpoint stable while replacing code, but you should not assume every trigger and provider achieves zero downtime.
 
 ### 8.2. Rolling Update
 
-Rolling Update triển khai dần các instance/container/worker hoặc cập nhật từng nhóm consumer. Trong serverless, function package có thể được publish thành version mới rồi traffic được chuyển dần qua alias/route. Với queue consumer, rollout có thể diễn ra qua concurrency và mapping.
+Rolling Update gradually deploys instances/containers/workers or updates consumer groups. In serverless, a function package can be published as a new version and traffic shifted gradually via an alias/route. For queue consumers, rollout can happen through concurrency and mappings.
 
-Phù hợp khi:
+Appropriate when:
 
-- Cần giảm blast radius theo nhóm.
-- Có thể chạy version cũ và mới đồng thời.
-- Payload, schema và side effect tương thích mixed-version.
-- Có metric để tách version.
+- Blast radius needs to be reduced incrementally.
+- Old and new versions can run concurrently.
+- Payloads, schemas, and side effects are mixed-version compatible.
+- Metrics exist to separate versions.
 
-Không phải mọi function platform đều cung cấp rolling percentage cho function version theo cùng cách. Có thể cần orchestration bằng alias, route, deployment slot hoặc event subscription.
+Not all function platforms provide rolling percentages for function versions in the same way. Orchestration via aliases, routes, deployment slots, or event subscriptions may be needed.
 
 ### 8.3. Blue-Green
 
-Blue-Green giữ hai target riêng:
+Blue-Green maintains two separate targets:
 
-- Blue là version đang phục vụ.
-- Green là version mới đã deploy và được kiểm thử.
-- Router chuyển toàn bộ traffic từ Blue sang Green khi gate đạt.
+- Blue is the currently serving version.
+- Green is the newly deployed and tested version.
+- The router shifts all traffic from Blue to Green when gates pass.
 
-Với HTTP, hai alias/revision/slot hoặc hai backend có thể tồn tại song song. Với event, có thể cần hai subscription/mapping, filter hoặc target riêng; phải quản lý ownership để không xử lý một event hai lần.
+For HTTP, two aliases/revisions/slots or two backends can coexist. For events, two separate subscriptions/mappings, filters, or targets may be needed; ownership must be managed so an event is not processed twice.
 
-Blue-Green giúp cutover rõ và có đường route về Blue, nhưng cần tài nguyên cho hai môi trường và compatibility với dữ liệu dùng chung. Giữ Blue không có nghĩa side effect của Green có thể tự đảo ngược.
+Blue-Green provides a clean cutover and a path to route back to Blue, but it requires resources for two environments and compatibility with shared data. Keeping Blue does not mean Green's side effects are automatically reversible.
 
 ### 8.4. Canary
 
-Canary gửi một phần traffic/invocation tới Candidate trước khi tăng dần.
+Canary sends a portion of traffic/invocations to the Candidate before increasing gradually.
 
-Ví dụ các bước 1%, 5%, 10%, 25%, 50%, 100% là minh họa; bước và cửa sổ quan sát cần dựa trên traffic, SLO và mức rủi ro.
+Example steps of 1%, 5%, 10%, 25%, 50%, 100% are illustrative; steps and observation windows must be based on traffic, SLOs, and risk level.
 
-Cần:
+Requires:
 
-- Router hỗ trợ split hoặc cơ chế cohort.
-- Metric phân biệt Stable/Candidate.
-- Minimum sample và observation window.
-- Error/latency gate.
-- Business correctness gate.
-- Idempotency và retry strategy cho event.
-- Abort/rollback target rõ.
+- A router supporting traffic splitting or a cohort mechanism.
+- Metrics distinguishing Stable/Candidate.
+- Minimum sample size and observation window.
+- Error/latency gates.
+- Business correctness gates.
+- Idempotency and retry strategy for events.
+- Clear abort/rollback target.
 
-Canary đặc biệt hữu ích cho thay đổi logic giá, thanh toán, authorization hoặc event processing, nhưng không loại bỏ rủi ro khi Candidate ghi vào datastore hoặc gọi side effect bên ngoài.
+Canary is especially useful for changes to pricing, payment, authorization, or event-processing logic, though it does not eliminate risk when the Candidate writes to datastores or triggers external side effects.
 
-## 9. Kiểm tra sức khỏe và Promotion Gate cho function
+## 9. Health Checks and Promotion Gates for Functions
 
-Function có thể không chạy liên tục như service truyền thống. Health check cần được thiết kế theo kiểu invocation.
+Functions may not run continuously like traditional services. Health checks must be designed around invocations.
 
-### 9.1. Kiểm tra trước khi nhận traffic
+### 9.1. Checks Before Receiving Traffic
 
-- Function version đã publish và có thể invoke.
-- Runtime, architecture, layer/extension tương thích.
-- IAM role và permission tới dependency đúng.
-- Environment config/secret version đã nạp.
-- VPC/network/DNS/egress hoạt động.
-- Timeout, memory, concurrency và quota phù hợp.
-- Cold start/warm-up trong giới hạn.
-- Event payload test đạt contract.
+- Function version is published and invokable.
+- Runtime, architecture, and layers/extensions are compatible.
+- IAM roles and permissions to dependencies are correct.
+- Environment config/secret versions are loaded.
+- VPC/network/DNS/egress are working.
+- Timeout, memory, concurrency, and quotas are appropriate.
+- Cold start/warm-up is within limits.
+- Test event payloads pass contract checks.
 
-### 9.2. Smoke test đúng invocation point
+### 9.2. Smoke Testing the Right Invocation Point
 
-Không chỉ gọi function trực tiếp. Cần test qua đường thật:
+Do not invoke only the function directly. Test through the real paths:
 
-- API Gateway stage/route hoặc Function URL.
+- API Gateway stage/route or Function URL.
 - Queue/event source mapping.
 - EventBridge/Eventarc rule.
 - Scheduler.
 - Workflow step.
-- Custom domain, authorizer và request mapping.
+- Custom domain, authorizer, and request mapping.
 
-Smoke test phải xác nhận đúng version bằng release metadata hoặc trace. Nếu gọi trực tiếp version Candidate nhưng production route vẫn trỏ version cũ, bài test không chứng minh cutover hoạt động.
+Smoke tests must confirm the right version using release metadata or traces. If you invoke the Candidate version directly while the production route still points to the old version, the test does not prove the cutover works.
 
-### 9.3. Metric gate
+### 9.3. Metric Gates
 
-Theo dõi tối thiểu:
+Monitor at a minimum:
 
-- Invocation count theo version/revision.
+- Invocation count by version/revision.
 - Error/exception/throttle rate.
 - Duration p50/p95/p99.
 - Cold start/init duration.
-- Concurrent executions và throttling.
-- Retry, timeout, DLQ và queue age.
-- Downstream dependency error/latency.
-- Business outcome và correctness invariant.
+- Concurrent executions and throttling.
+- Retries, timeouts, DLQs, and queue age.
+- Downstream dependency errors/latency.
+- Business outcomes and correctness invariants.
 - Cost per invocation/processed event.
 
-Một function có thể trả HTTP 200 nhưng xử lý sai dữ liệu. Với payment/pricing/order, cần metric nghiệp vụ như duplicate transaction, amount mismatch, rejected event hoặc reconciliation difference.
+A function can return HTTP 200 yet process data incorrectly. For payments/pricing/orders, business metrics such as duplicate transactions, amount mismatches, rejected events, or reconciliation differences are needed.
 
-### 9.4. Kết quả đánh giá
+### 9.4. Evaluation Results
 
-- **PASS:** đủ mẫu, đúng invocation target, health và business gate đạt; có thể promotion.
-- **FAIL:** hard invariant vi phạm, error/latency vượt ngưỡng hoặc Candidate gây regression đã xác nhận; abort/rollback.
-- **INCONCLUSIVE:** thiếu mẫu, telemetry không phân biệt version, trigger chưa chạy, hoặc test không đi qua invocation point thật; giữ tỷ lệ và thu thập thêm bằng chứng.
+- **PASS:** sufficient samples, correct invocation target, health and business gates met; eligible for promotion.
+- **FAIL:** hard invariant violated, error/latency exceeds thresholds, or confirmed regression caused by Candidate; abort/rollback.
+- **INCONCLUSIVE:** insufficient samples, telemetry does not distinguish versions, trigger has not fired, or tests did not pass through the real invocation point; hold the current percentage and gather more evidence.
 
-Không tự promotion chỉ vì hết thời gian chờ nếu kết quả vẫn INCONCLUSIVE.
+Do not promote automatically just because a timer expired if the result is still INCONCLUSIVE.
 
-## 10. Tương thích event và side effect
+## 10. Event Compatibility and Side Effects
 
-Serverless thường xử lý event bất đồng bộ, nên rollback cần xét cả event đã nhận, đang retry và đã xử lý.
+Serverless often processes events asynchronously, so rollback must consider events already received, retrying, and already processed.
 
-### 10.1. Event schema compatibility
+### 10.1. Event Schema Compatibility
 
-Nếu version mới thêm field, đổi kiểu dữ liệu hoặc đổi semantics:
+If the new version adds fields, changes data types, or changes semantics:
 
-- Consumer cũ có bỏ qua field mới an toàn không?
-- Consumer mới có đọc event cũ không?
-- Producer cũ/mới có cùng contract không?
-- Event retry sau deploy có thể được xử lý bởi version khác không?
-- Schema registry/contract test có được cập nhật không?
+- Can the old consumer safely ignore new fields?
+- Can the new consumer read old events?
+- Do old and new producers share the same contract?
+- Could an event retried after deployment be processed by the other version?
+- Have the schema registry and contract tests been updated?
 
-Ưu tiên thay đổi additive, version hóa schema và hỗ trợ mixed-version trong cửa sổ chuyển tiếp.
+Prefer additive changes, schema versioning, and mixed-version support during the transition window.
 
 ### 10.2. Idempotency
 
-Queue/event có thể được giao lại. Candidate và Stable có thể cùng nhận retry hoặc một workflow có thể gọi lại bước đã thực hiện.
+Queues/events can be redelivered. Both Candidate and Stable may receive retries, or a workflow may re-invoke an already executed step.
 
-Dùng idempotency key theo logical event/transaction, lưu kết quả đã xử lý và thiết kế side effect có thể kiểm soát. Không giả định exactly-once execution chỉ vì queue hoặc function platform cung cấp một chế độ delivery cụ thể.
+Use an idempotency key per logical event/transaction, persist processed results, and design controllable side effects. Do not assume exactly-once execution merely because a queue or function platform advertises a specific delivery mode.
 
-### 10.3. Side effect ngoài function
+### 10.3. External Side Effects
 
-Một invocation có thể:
+An invocation can:
 
-- Charge payment.
-- Gửi email/SMS/push.
-- Ghi database.
-- Phát event sang topic khác.
-- Gọi webhook đối tác.
-- Tạo file/object.
+- Charge a payment.
+- Send email/SMS/push notifications.
+- Write to a database.
+- Emit events to another topic.
+- Call a partner webhook.
+- Create files/objects.
 
-Rollback code không thu hồi side effect đã hoàn tất. Cần outbox, idempotency, compensation hoặc reconciliation theo nghiệp vụ. Với Canary, tránh để Candidate ghi dữ liệu production theo schema mà Stable không đọc được.
+Rolling back code does not undo completed side effects. Use outbox, idempotency, compensation, or business reconciliation. With Canary, avoid letting the Candidate write production data in a schema that Stable cannot read.
 
-### 10.4. Queue backlog và in-flight execution
+### 10.4. Queue Backlog and In-Flight Execution
 
-Khi chuyển consumer:
+When switching consumers:
 
-- Xem message đang in-flight.
-- Kiểm tra visibility timeout và retry count.
-- Xác định batch có thể bị retry sau khi version đổi.
-- Giữ tương thích cho message cũ.
-- Theo dõi age of oldest message và DLQ.
-- Có phương án drain/disable mapping có kiểm soát.
+- Inspect in-flight messages.
+- Check visibility timeout and retry count.
+- Identify batches that may be retried after the version changes.
+- Maintain compatibility for old messages.
+- Monitor age of oldest message and DLQ.
+- Have a controlled plan to drain or disable the mapping.
 
-Không tắt event source mapping đột ngột nếu điều đó làm backlog tăng vượt SLA hoặc workflow bị bỏ dở.
+Do not disable an event source mapping abruptly if doing so causes the backlog to breach SLAs or leaves workflows stranded.
 
-## 11. Ví dụ AWS Lambda: publish version và chuyển alias
+## 11. AWS Lambda Example: Publishing Versions and Switching Aliases
 
-Ví dụ quy trình:
+Example workflow:
 
-1. Deploy code/config lên function.
-2. Chạy test trên trạng thái chưa publish.
-3. Publish immutable version.
-4. Cập nhật alias production.
-5. Nếu cần Canary, cấu hình thêm weight tới version phụ.
-6. Theo dõi metric theo executed version.
-7. Khi PASS, chuyển alias hoàn toàn sang version mới.
-8. Khi FAIL, đưa alias về version cũ và kiểm tra event source mapping/API integration.
+1. Deploy code/config to the function.
+2. Run tests against the unpublished state.
+3. Publish an immutable version.
+4. Update the `production` alias.
+5. If Canary is needed, configure additional weight to the secondary version.
+6. Monitor metrics by executed version.
+7. When PASS, point the alias completely to the new version.
+8. When FAIL, point the alias back to the old version and verify event source mappings/API integrations.
 
-Ví dụ lệnh minh họa:
+Illustrative commands:
 
 ```bash
 aws lambda publish-version \
@@ -495,13 +495,13 @@ aws lambda update-alias \
   --routing-config '{"AdditionalVersionWeights":{"42":0.1}}'
 ```
 
-Trong ví dụ, alias chính vẫn trỏ version 41 và 10% invocation được định tuyến tới version 42 theo cấu hình weighted alias. Khi chuyển hoàn toàn, cập nhật primary version sang 42 và bỏ additional weight.
+In this example, the primary alias still points to version 41 and 10% of invocations are routed to version 42 via the weighted alias configuration. When cutting over completely, update the primary version to 42 and remove the additional weight.
 
-Các lệnh cần được điều chỉnh theo account, region, role và version thật. Không dùng version number minh họa trong production.
+Commands must be adapted for your actual account, region, role, and version. Do not use illustrative version numbers in production.
 
-### 11.1. Kiểm tra alias và invocation target
+### 11.1. Verifying Aliases and Invocation Targets
 
-Trước và sau cập nhật:
+Before and after updating:
 
 ```bash
 aws lambda get-alias \
@@ -513,22 +513,22 @@ aws lambda get-function-configuration \
   --qualifier 41
 ```
 
-Kiểm tra các invocation point khác:
+Check other invocation points:
 
 - API Gateway integration URI.
 - Function URL association.
 - Event source mapping target ARN.
-- EventBridge target.
-- SDK/direct invoke trong service khác.
-- Workflow definition và scheduled job.
+- EventBridge targets.
+- SDK/direct invokes in other services.
+- Workflow definitions and scheduled jobs.
 
-Nếu một trigger gọi version 41 trực tiếp, chuyển alias production không thay đổi trigger đó.
+If a trigger invokes version 41 directly, switching the `production` alias does not change that trigger.
 
-## 12. Ví dụ HTTP API gọi alias
+## 12. Example: HTTP API Invoking an Alias
 
-Một API Gateway integration có thể được cấu hình để gọi alias ARN thay vì version number hoặc unqualified function ARN.
+An API Gateway integration can be configured to invoke an alias ARN instead of a version number or unqualified function ARN.
 
-Mô hình:
+Model:
 
 ```text
 POST /checkout
@@ -547,25 +547,25 @@ Alias production
     +--> version 42 (weighted)
 ```
 
-Điểm quan trọng:
+Key points:
 
-- Stage prod là môi trường API.
-- Integration URI là target function.
-- Alias production là routing pointer.
-- Version 41/42 là function snapshot.
-- API Gateway authorization, mapping và throttling vẫn cần test riêng.
+- Stage `prod` is the API environment.
+- Integration URI is the target function.
+- Alias `production` is the routing pointer.
+- Version 41/42 are function snapshots.
+- API Gateway authorization, mappings, and throttling still need separate testing.
 
-Nếu stage có integration khác với stage test, không thể suy luận production đã gọi đúng version từ một direct invoke test.
+If a stage has a different integration from the test stage, you cannot infer that production invokes the right version from a direct invoke test.
 
-## 13. Ví dụ event source mapping với queue
+## 13. Example: Event Source Mapping with a Queue
 
-Với queue trigger, mapping là resource riêng và có thể tham chiếu function target. Cần kiểm tra mapping đang gọi function ARN, alias ARN hay version-qualified ARN.
+With a queue trigger, the mapping is a separate resource and can reference a function target. You must verify whether the mapping invokes a function ARN, alias ARN, or version-qualified ARN.
 
-Các trường cần kiểm tra tùy provider:
+Fields to inspect depending on the provider:
 
 - Batch size.
 - Maximum batching window.
-- Enabled/disabled.
+- Enabled/disabled state.
 - Maximum concurrency.
 - Scaling configuration.
 - Partial batch response.
@@ -574,11 +574,11 @@ Các trường cần kiểm tra tùy provider:
 - Destination/DLQ.
 - Function target.
 
-Nếu mapping gọi alias, alias routing có thể là một lớp phân phối invocation theo khả năng nền tảng. Nếu mapping pin version, đổi alias không ảnh hưởng mapping. Hãy xác minh ARN thực tế và kiểm thử trong môi trường staging.
+If the mapping invokes an alias, alias routing can act as an invocation distribution layer depending on platform capabilities. If the mapping pins a version, changing the alias has no effect on the mapping. Verify the actual ARN and test in a staging environment.
 
-## 14. Ví dụ Google Cloud Run traffic split
+## 14. Example: Google Cloud Run Traffic Split
 
-Cloud Run có thể triển khai revision mới và phân phối traffic ở cấp service. Mô hình khái niệm:
+Cloud Run can deploy a new revision and distribute traffic at the service level. Conceptual model:
 
 ```text
 checkout-service
@@ -588,201 +588,201 @@ checkout-service
     +-- revision checkout-00042 (10%)
 ```
 
-Một service URL ổn định có thể tiếp tục là invocation point trong khi service traffic allocation thay đổi giữa revision. Cần xác minh revision mới nhận traffic, request identity/IAM, ingress setting, startup health, min/max instances và metric theo revision.
+A stable service URL can remain the invocation point while the service traffic allocation changes across revisions. Verify that the new revision receives traffic, request identity/IAM, ingress settings, startup health, min/max instances, and per-revision metrics.
 
-Cloud Functions và Cloud Run có resource model riêng; không sao chép lệnh hoặc giả định traffic split của Cloud Run cho mọi loại function trigger.
+Cloud Functions and Cloud Run have their own resource models; do not copy commands or assume Cloud Run's traffic split applies to every type of function trigger.
 
-## 15. Ví dụ Azure Functions deployment slots
+## 15. Example: Azure Functions Deployment Slots
 
-Một Function App có thể có production slot và staging slot khi hosting plan hỗ trợ. Quy trình khái niệm:
+A Function App can have a production slot and a staging slot when the hosting plan supports it. Conceptual workflow:
 
-1. Deploy package mới lên staging slot.
-2. Cấu hình slot settings và secret references.
-3. Warm-up và chạy HTTP smoke test trên staging.
-4. Xác minh trigger behavior để tránh hai slot cùng xử lý event ngoài ý muốn.
-5. Swap staging với production hoặc dùng traffic routing nếu tính năng được hỗ trợ.
-6. Theo dõi invocation/error/duration.
-7. Nếu lỗi, swap trở lại hoặc deploy package đã biết tốt theo runbook.
+1. Deploy the new package to the staging slot.
+2. Configure slot settings and secret references.
+3. Warm up and run HTTP smoke tests on staging.
+4. Verify trigger behavior to avoid both slots processing events unintentionally.
+5. Swap staging with production or use traffic routing if supported.
+6. Monitor invocations/errors/duration.
+7. If errors occur, swap back or deploy the known-good package per the runbook.
 
-Không giả định mọi trigger hoạt động an toàn khi hai slot cùng chạy. Timer, queue và Event Hub trigger cần kiểm tra host ID, lease, singleton và cấu hình slot để tránh xử lý trùng.
+Do not assume every trigger operates safely when two slots run concurrently. Timer, queue, and Event Hub triggers require checking host IDs, leases, singletons, and slot settings to avoid duplicate processing.
 
-## 16. Rollback theo đúng lớp
+## 16. Rolling Back at the Right Layer
 
-Rollback serverless cần xác định lớp gây lỗi và lớp đang điều khiển traffic.
+Serverless rollback requires identifying the failing layer and the layer controlling traffic.
 
-| Lớp lỗi | Hành động khôi phục thường gặp | Điều phải xác minh |
+| Failing Layer | Common Recovery Action | What Must Be Verified |
 |---|---|---|
-| Function code version | Chuyển alias/revision/slot về bản tốt | Version còn tồn tại và schema tương thích |
-| API route/integration | Khôi phục integration/route target | Stage, auth, mapping và custom domain |
-| Alias/traffic weight | Đưa pointer/weight về Stable | Trigger có gọi alias hay pin version |
-| Event source mapping | Khôi phục target/config hoặc pause mapping | Backlog, in-flight event, retry/DLQ |
-| Function config/secret | Khôi phục config/secret version tương thích | Process đã reload và credential còn hợp lệ |
-| Workflow/scheduler | Revert definition/target | Execution đang chạy và lịch tiếp theo |
-| Data/schema/side effect | Compensation, migration forward hoặc recovery | Không thể chỉ rollback code |
+| Function code version | Switch alias/revision/slot back to known-good build | Version still exists and schema is compatible |
+| API route/integration | Restore integration/route target | Stage, auth, mapping, and custom domain |
+| Alias/traffic weight | Reset pointer/weight back to Stable | Whether triggers invoke the alias or pin a version |
+| Event source mapping | Restore target/config or pause mapping | Backlog, in-flight events, retries/DLQ |
+| Function config/secret | Restore compatible config/secret version | Process reloaded and credentials remain valid |
+| Workflow/scheduler | Revert definition/target | Running executions and next scheduled run |
+| Data/schema/side effect | Compensation, forward migration, or recovery | Cannot simply roll back code |
 
-### 16.1. Rollback alias/revision
+### 16.1. Rolling Back Alias/Revision
 
-Nếu invocation point gọi alias production, có thể đưa alias về version cũ. Với Cloud Run, có thể điều chỉnh traffic allocation về revision cũ. Với deployment slot, có thể swap hoặc route về slot đã biết tốt nếu cấu hình và hosting plan hỗ trợ.
+If the invocation point calls the `production` alias, you can point the alias back to the old version. With Cloud Run, you can adjust traffic allocation back to the old revision. With deployment slots, you can swap or route back to a known-good slot if configuration and hosting plan allow.
 
-Cần xác minh route thực sự đang dùng pointer đó. Direct invocation bằng version ARN không tự đi theo alias.
+Verify that routes actually use that pointer. Direct invocations using a version ARN do not automatically follow the alias.
 
-### 16.2. Rollback event consumer
+### 16.2. Rolling Back an Event Consumer
 
-Với queue/stream, rollback version có thể làm message đã xử lý một phần bị retry. Kiểm tra:
+For queues/streams, rolling back a version can cause partially processed messages to be retried. Check:
 
-- Batch failure và partial batch response.
-- Checkpoint/offset/sequence.
-- Visibility timeout và retry policy.
-- DLQ và poison message.
-- Idempotency record.
-- Schema của message đã phát ra.
+- Batch failures and partial batch responses.
+- Checkpoints/offsets/sequences.
+- Visibility timeout and retry policy.
+- DLQ and poison messages.
+- Idempotency records.
+- Schemas of emitted messages.
 
-Không xóa queue backlog chỉ để làm sạch dashboard. Giữ message và xử lý theo recovery plan.
+Do not purge a queue backlog just to clean up dashboards. Retain messages and handle them according to a recovery plan.
 
-### 16.3. Roll-forward khi dữ liệu không còn tương thích
+### 16.3. Roll-Forward When Data Is No Longer Compatible
 
-Nếu Candidate đã ghi event hoặc dữ liệu mà version cũ không đọc được, rollback code có thể làm hệ thống tệ hơn. Có thể cần:
+If the Candidate has already emitted events or written data that the old version cannot read, rolling back code can make the system worse. You may need:
 
-- Roll-forward bản sửa.
-- Adapter đọc cả schema cũ và mới.
-- Replay event sau khi consumer tương thích.
-- Compensation cho side effect.
-- Reconciliation để sửa dữ liệu nghiệp vụ.
+- To roll forward a fix.
+- An adapter that reads both old and new schemas.
+- To replay events once a compatible consumer is in place.
+- Compensation for side effects.
+- Reconciliation to repair business data.
 
-Quyết định phải dựa trên dữ liệu và side effect thực tế, không chỉ trạng thái deployment.
+Decisions must be based on actual data and side effects, not solely on deployment status.
 
-## 17. Runbook: Canary function gây lỗi sau khi tăng traffic
+## 17. Runbook: Canary Function Causes Errors After Increasing Traffic
 
-**Bối cảnh:** checkout-handler version 42 được đưa vào 10% traffic qua alias production. Sau khi tăng weight, error rate tăng và một số event xử lý trùng. Version 41 là bản đã biết tốt.
+**Context:** `checkout-handler` version 42 was given 10% traffic via the `production` alias. After increasing the weight, the error rate rose and some events were processed twice. Version 41 is the known-good build.
 
-### Giai đoạn A — Giữ blast radius
+### Phase A — Contain Blast Radius
 
-1. Pause tăng weight.
-2. Ghi release ID, alias config, function version và invocation source.
-3. Xác định lỗi nằm ở HTTP, queue hay cả hai.
-4. Phân biệt lỗi Candidate với dependency chung.
-5. Lưu metric, trace, event ID và retry count.
+1. Pause weight increases.
+2. Record release ID, alias config, function version, and invocation sources.
+3. Determine whether errors occur in HTTP, queue, or both.
+4. Distinguish Candidate errors from shared dependency issues.
+5. Save metrics, traces, event IDs, and retry counts.
 
-### Giai đoạn B — Xác minh target
+### Phase B — Verify Targets
 
-1. Kiểm tra alias production primary version và additional weight.
-2. Kiểm tra API Gateway integration có gọi alias hay không.
-3. Kiểm tra event source mapping có gọi alias hay pin version.
-4. Kiểm tra Function URL, EventBridge và direct SDK invocation.
-5. Kiểm tra Candidate đã ghi dữ liệu hoặc phát side effect nào.
+1. Check the `production` alias primary version and additional weight.
+2. Check whether the API Gateway integration calls the alias.
+3. Check whether the event source mapping calls the alias or pins a version.
+4. Check Function URL, EventBridge, and direct SDK invocations.
+5. Check what data or side effects the Candidate has already written or emitted.
 
-### Giai đoạn C — Rollback routing
+### Phase C — Roll Back Routing
 
-1. Đưa alias weight về version 41 hoặc cấu hình routing cũ.
-2. Nếu có route riêng, chuyển API integration về alias/target đã biết tốt.
-3. Với event mapping, pause/đổi target theo runbook phù hợp nếu cần.
-4. Xác minh request/invocation mới không còn tới version 42.
-5. Không xóa event đang retry hoặc message trong DLQ.
+1. Reset the alias weight back to version 41 or the previous routing configuration.
+2. If separate routes exist, switch API integrations back to the known-good alias/target.
+3. For event mappings, pause/change targets per the appropriate runbook if needed.
+4. Verify that new requests/invocations no longer reach version 42.
+5. Do not delete retrying events or messages in the DLQ.
 
-### Giai đoạn D — Xác minh phục hồi
+### Phase D — Verify Recovery
 
-1. Chạy HTTP smoke test qua API Gateway production route đã kiểm soát.
-2. Gửi event thử nghiệm an toàn qua đúng queue/topic.
-3. Kiểm tra error/duration/throttle và queue age.
-4. Đối soát duplicate side effect theo idempotency key.
-5. Xác minh metric theo version 41 và invocation source.
-6. Chỉ đóng incident khi business flow phục hồi và backlog có kế hoạch xử lý.
+1. Run HTTP smoke tests through the controlled API Gateway production route.
+2. Send safe test events through the right queue/topic.
+3. Check errors/duration/throttles and queue age.
+4. Reconcile duplicate side effects using idempotency keys.
+5. Verify metrics by version 41 and invocation source.
+6. Close the incident only when business flows have recovered and a backlog handling plan is in place.
 
-### Giai đoạn E — Hậu kiểm
+### Phase E — Postmortem
 
-- Xác định vì sao Candidate tạo duplicate.
-- Kiểm tra retry và idempotency logic.
-- Xác định API/queue có dùng chung release pointer không.
-- Giữ version 42 và release metadata để điều tra.
-- Sửa contract/test và diễn tập lại trước lần Canary tiếp theo.
+- Determine why the Candidate produced duplicates.
+- Review retry and idempotency logic.
+- Identify whether API and queue share a release pointer.
+- Retain version 42 and release metadata for investigation.
+- Fix contracts/tests and rehearse again before the next Canary.
 
-## 18. Bài thực hành: xác định invocation target và rollback đúng lớp
+## 18. Hands-On Exercise: Identifying Invocation Targets and Rolling Back at the Right Layer
 
-**Bối cảnh:** checkout-handler có version 41 và 42. API Gateway stage prod gọi alias production. EventBridge rule gọi alias, nhưng một SQS event source mapping lại trỏ trực tiếp version 41. Function URL đang gắn với alias khác tên preview. Sau khi chuyển alias production sang version 42, HTTP API đã chạy v42 nhưng queue consumer vẫn chạy v41.
+**Context:** `checkout-handler` has versions 41 and 42. API Gateway stage `prod` invokes the `production` alias. An EventBridge rule invokes the alias, but an SQS event source mapping points directly to version 41. A Function URL is attached to another alias named `preview`. After switching the `production` alias to version 42, the HTTP API runs v42, while the queue consumer still runs v41.
 
-### Nhiệm vụ
+### Tasks
 
-1. Vẽ sơ đồ function version, alias, API stage, Function URL và event source mapping.
-2. Phân biệt invocation point nào gọi alias production, alias preview và version 41 trực tiếp.
-3. Xác định vì sao đổi alias production không làm SQS mapping chuyển sang v42.
-4. Tạo release record cho v41/v42 gồm digest, config version và schema compatibility.
-5. Thiết kế smoke test riêng cho API Gateway, Function URL và SQS.
-6. Cấu hình Canary weight cho HTTP traffic và xác minh metric theo executed version.
-7. Đề xuất rollout cho SQS consumer mà không xử lý trùng message.
-8. Kiểm tra idempotency, retry, DLQ và partial batch failure.
-9. Mô phỏng v42 ghi event schema mới; đánh giá khả năng rollback về v41.
-10. Thực hiện rollback alias production về v41 và kiểm tra mọi invocation point.
-11. Xác định route/trigger nào cần thay đổi độc lập.
-12. Ghi runbook và điều kiện promotion cho lần phát hành tiếp theo.
+1. Draw a diagram of the function versions, aliases, API stage, Function URL, and event source mapping.
+2. Identify which invocation points call the `production` alias, the `preview` alias, and version 41 directly.
+3. Explain why changing the `production` alias did not switch the SQS mapping to v42.
+4. Create release records for v41/v42 including digest, config version, and schema compatibility.
+5. Design separate smoke tests for API Gateway, Function URL, and SQS.
+6. Configure a Canary weight for HTTP traffic and verify metrics by executed version.
+7. Propose a rollout for the SQS consumer without duplicate message processing.
+8. Check idempotency, retries, DLQ, and partial batch failure.
+9. Simulate v42 writing a new event schema; evaluate the ability to roll back to v41.
+10. Perform a rollback of the `production` alias to v41 and inspect every invocation point.
+11. Identify which routes/triggers need to be changed independently.
+12. Document the runbook and promotion criteria for the next release.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Invocation point | Target cấu hình | Version nhận invocation | Cách xác minh |
+| Invocation Point | Configured Target | Version Receiving Invocations | How to Verify |
 |---|---|---|---|
-| API Gateway prod | Alias production | Theo alias routing | Trace + executed version |
-| EventBridge | Alias production | Theo alias routing nếu target hỗ trợ | Event ID + version metric |
-| SQS mapping | Version 41 trực tiếp | Version 41 | Mapping ARN + log version |
-| Function URL preview | Alias preview | Theo alias preview | HTTP response metadata |
-| Direct SDK invoke | Function/version/alias được code gọi | Theo target ARN | Code/config search + trace |
+| API Gateway prod | `production` alias | Follows alias routing | Trace + executed version |
+| EventBridge | `production` alias | Follows alias routing if target supports it | Event ID + version metric |
+| SQS mapping | Version 41 directly | Version 41 | Mapping ARN + log version |
+| Function URL preview | `preview` alias | Follows `preview` alias | HTTP response metadata |
+| Direct SDK invoke | Function/version/alias called by code | Follows target ARN | Code/config search + trace |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Function version và alias khác nhau thế nào?**  
-   *Version là snapshot triển khai; alias là pointer ổn định có thể trỏ tới version và có thể mang routing weight.*
+1. **How do a function version and an alias differ?**  
+   *A version is a deployment snapshot; an alias is a stable pointer that can point to a version and carry routing weights.*
 
-2. **Đổi alias production có tự chuyển mọi trigger không?**  
-   *Không. Chỉ invocation point gọi alias đó mới đi theo alias; trigger pin version hoặc target khác cần cập nhật riêng.*
+2. **Does changing the `production` alias automatically switch every trigger?**  
+   *No. Only invocation points calling that alias follow it; triggers pinning a version or another target must be updated separately.*
 
-3. **API stage prod có phải function version không?**  
-   *Không. Stage quản lý môi trường/cấu hình API; integration của stage có thể trỏ tới alias hoặc target function.*
+3. **Is the API `prod` stage a function version?**  
+   *No. A stage manages the API environment/configuration; a stage's integration may point to an alias or target function.*
 
-4. **Vì sao Canary 10% không luôn tương đương 10% user?**  
-   *Router có thể chia theo request hoặc invocation; session affinity, retry, event partition và traffic mix làm tỷ lệ thực tế khác nhau.*
+4. **Why is a 10% Canary not always equivalent to 10% of users?**  
+   *The router may split by request or invocation; session affinity, retries, event partitions, and traffic mix make actual proportions differ.*
 
-5. **Rollback function code có hoàn tác payment hoặc event đã phát không?**  
-   *Không. Side effect đã hoàn tất cần idempotency, compensation hoặc reconciliation riêng.*
+5. **Does rolling back function code undo payments or emitted events?**  
+   *No. Completed side effects require separate idempotency, compensation, or reconciliation.*
 
-6. **Khi nào event consumer không nên dùng ngay version cũ sau rollback?**  
-   *Khi message/data mới không còn tương thích hoặc đã có side effect cần xử lý; cần adapter, roll-forward hoặc recovery plan.*
+6. **When should an event consumer not immediately revert to the old version after a rollback?**  
+   *When new messages/data are no longer compatible or side effects need handling; an adapter, roll-forward, or recovery plan is needed.*
 
-## 19. Checklist trước khi phát hành serverless
+## 19. Pre-Release Checklist for Serverless
 
-**Version và release record**
+**Version and release record**
 
-- [ ] Artifact/package được định danh bất biến.
-- [ ] Function version/revision/slot được ghi rõ.
-- [ ] Alias/stage/route đang trỏ tới target nào đã được lưu.
-- [ ] Config, secret reference, runtime và permission được version hóa.
-- [ ] Schema/API/event contract tương thích với version cũ.
-- [ ] Có release ID nối artifact, config và invocation source.
+- [ ] Artifacts/packages are immutably identified.
+- [ ] Function version/revision/slot is explicitly recorded.
+- [ ] Which target each alias/stage/route points to is saved.
+- [ ] Config, secret references, runtime, and permissions are versioned.
+- [ ] Schema/API/event contracts are compatible with old versions.
+- [ ] A release ID links artifacts, configs, and invocation sources.
 
-**Invocation và routing**
+**Invocation and routing**
 
-- [ ] Liệt kê đầy đủ API, Function URL, queue, stream, event bus, scheduler và workflow.
-- [ ] Kiểm tra từng target ARN/URI có gọi alias, revision hay version trực tiếp.
-- [ ] Xác minh router thực sự hỗ trợ traffic split cần dùng.
-- [ ] Kiểm tra session affinity/cohort và semantics của event routing.
-- [ ] Không có direct invocation ngoài inventory.
-- [ ] Route test xác nhận đúng Candidate version.
+- [ ] Complete inventory of APIs, Function URLs, queues, streams, event buses, schedulers, and workflows.
+- [ ] Verified whether each target ARN/URI calls an alias, revision, or version directly.
+- [ ] Verified that the router actually supports the required traffic split.
+- [ ] Checked session affinity/cohort and event routing semantics.
+- [ ] No direct invocations outside the inventory.
+- [ ] Test route confirms the correct Candidate version.
 
-**Health và observability**
+**Health and observability**
 
-- [ ] Health/smoke test đi qua đúng invocation point.
-- [ ] Metric phân biệt version/revision/alias/route.
-- [ ] Có error, duration, cold start, throttle và concurrency.
-- [ ] Có retry, DLQ, queue age và duplicate metric.
-- [ ] Có business correctness gate.
-- [ ] Có minimum sample và observation window.
-- [ ] Có PASS/FAIL/INCONCLUSIVE.
+- [ ] Health/smoke tests pass through the actual invocation point.
+- [ ] Metrics distinguish version/revision/alias/route.
+- [ ] Errors, duration, cold starts, throttles, and concurrency are tracked.
+- [ ] Retries, DLQ, queue age, and duplicate metrics are tracked.
+- [ ] Business correctness gates exist.
+- [ ] Minimum sample size and observation window are defined.
+- [ ] PASS/FAIL/INCONCLUSIVE states are defined.
 
-**Promotion và rollback**
+**Promotion and rollback**
 
-- [ ] Có bước pause và tăng traffic theo policy.
-- [ ] Stable version còn tồn tại và có thể invoke.
-- [ ] Alias/route/slot rollback được thử nghiệm.
-- [ ] Event source mapping có kế hoạch riêng.
-- [ ] Data/schema/side effect có compensation hoặc roll-forward plan.
-- [ ] Có owner và runbook cho từng invocation point.
-- [ ] Đã diễn tập rollback qua endpoint production tương ứng.
+- [ ] Pause and traffic-increment steps follow policy.
+- [ ] Stable version still exists and can be invoked.
+- [ ] Alias/route/slot rollback has been tested.
+- [ ] Event source mappings have a dedicated plan.
+- [ ] Data/schema/side effects have a compensation or roll-forward plan.
+- [ ] Owners and runbooks exist for each invocation point.
+- [ ] Rollback has been rehearsed via the corresponding production endpoints.
 
-**Kết luận:** triển khai serverless an toàn cần phân biệt phiên bản hàm với điểm gọi và lớp định tuyến. Function version/revision xác định code được thực thi; invocation point xác định request hoặc event đi vào từ đâu; alias, stage, route, traffic allocation hoặc slot quyết định target nào nhận invocation. Đổi một alias không tự chuyển trigger đang gọi version trực tiếp, và rollback code không đảo ngược event hay side effect đã hoàn tất. Hãy inventory mọi invocation point, pin artifact bất biến, kiểm tra routing và event compatibility, quan sát theo version rồi mới promotion hoặc rollback.
+**Conclusion:** safe serverless deployment requires distinguishing the function version from its invocation points and routing layer. The function version/revision determines the code executed; the invocation point determines where requests or events enter; the alias, stage, route, traffic allocation, or slot decides which target receives the invocation. Changing an alias does not automatically switch triggers calling a version directly, and rolling back code does not reverse completed events or side effects. Inventory every invocation point, pin immutable artifacts, verify routing and event compatibility, observe per version, and then promote or roll back.

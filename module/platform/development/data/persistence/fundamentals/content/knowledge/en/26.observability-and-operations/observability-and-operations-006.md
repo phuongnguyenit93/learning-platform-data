@@ -1,38 +1,38 @@
-# Liên kết trace ứng dụng với thao tác lưu trữ
+# Correlating Application Traces with Storage Operations
 
-Một khách hàng gọi API đặt hàng và nhận phản hồi sau 2,8 giây. Log ứng dụng chỉ ghi **POST /orders 2800 ms**, trong khi dashboard PostgreSQL báo đa số truy vấn chỉ chạy vài chục mili giây. Vì sao yêu cầu chậm? Có thể ứng dụng đã đợi **connection pool** 1,5 giây, database chờ **row lock** 900 ms, một truy vấn JDBC thực thi 200 ms, còn phần còn lại nằm ở xử lý nghiệp vụ và serialization. Nếu chỉ nhìn một dòng log hoặc chỉ đo thời gian câu SQL, nhóm vận hành rất dễ tối ưu sai chỗ.
+A customer calls the order API and receives a response after 2.8 seconds. Application logs only show **POST /orders 2800 ms**, while the PostgreSQL dashboard reports most queries finish in tens of milliseconds. Why was the request slow? The application may have waited **1.5 seconds for the connection pool**, the database may have waited **900 ms on a row lock**, a JDBC query may have executed in 200 ms, and the rest went into business logic and serialization. Looking at a single log line or measuring only SQL execution time easily leads operations teams to optimize the wrong layer.
 
-**Distributed tracing** giúp liên kết các thao tác thuộc **cùng một yêu cầu** bằng trace và span có quan hệ cha–con, cho thấy thời gian được tiêu thụ trên đường từ HTTP controller, application service, transaction, ORM/JDBC đến database và những dịch vụ liên quan. Để hữu ích, trace phải được tạo và truyền **đúng ngữ cảnh**, ghi nhận **ranh giới thực sự**, tránh thu thập dữ liệu bí mật, đồng thời phối hợp với metrics/logs và quan sát phía DB.
+**Distributed tracing** connects operations belonging to **the same request** using parent–child traces and spans, exposing where time is spent across the path from HTTP controller, application service, transaction, ORM/JDBC, database, and downstream services. To be effective, traces must be created and propagated with **accurate context**, reflect **true boundaries**, avoid capturing secrets, and pair with metrics, logs, and DB-side diagnostics.
 
-Bài thuộc chương **Quan sát và vận hành** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Phạm vi module là hiểu nguyên lý persistence bền vững trong Java: chọn mô hình dữ liệu, schema, truy vấn, chỉ mục, giao dịch, cô lập, kiểm soát đồng thời, xử lý kết nối, tiến hóa schema, bảo mật, sao lưu và hiệu năng. Ví dụ dùng **OpenTelemetry, Spring Boot, JDBC, JPA/Hibernate, HikariCP và PostgreSQL**. Tên thuộc tính hay hành vi tự động instrument có thể khác theo phiên bản thư viện và semantic conventions; cần kiểm tra cấu hình thực tế trước khi suy luận từ một span.
+This lesson belongs to the **Observability and Operations** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. The module covers durable Java persistence principles: choosing data models, schemas, queries, indexes, transactions, isolation, concurrency control, connection handling, schema evolution, security, backups, and performance. Examples use **OpenTelemetry, Spring Boot, JDBC, JPA/Hibernate, HikariCP, and PostgreSQL**. Attribute names and automatic instrumentation behavior vary by library version and semantic conventions; inspect your actual emitted telemetry before drawing conclusions from any span.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, you will be able to:
 
-- Giải thích **trace ID, span ID, parent span, span event, status, context propagation và sampling**.
-- Đọc cây trace để phân biệt **thời gian ứng dụng, chờ connection, thực thi JDBC, chờ khóa và commit**.
-- Bổ sung instrumentation cho Java/Spring bằng **OpenTelemetry**, kết hợp span nghiệp vụ thủ công với instrumentation JDBC/HTTP có sẵn mà không tạo trùng lặp.
-- Liên kết trace với **structured log, application metrics, HikariCP, pg_stat_activity và pg_stat_statements** mà không giả định hai hệ thống có cùng transaction ID.
-- Nhận ra **N+1 queries**, transaction kéo dài, pool exhaustion, optimistic conflict, deadlock và retry gây chậm.
-- Thiết kế **attribute, span name, error classification, sampling và retention** an toàn về dữ liệu cá nhân và cardinality.
-- Phân tích được những điều trace **không chứng minh** và thiết lập playbook kiểm tra end-to-end khi persistence chậm.
-- Kiểm thử việc tạo span, truyền context qua async và ghi nhận lỗi trong điều kiện ứng dụng thật.
+- Explain **trace ID, span ID, parent span, span event, status, context propagation, and sampling**.
+- Read a trace tree to distinguish **application time, connection wait, JDBC execution, lock wait, and commit**.
+- Add **OpenTelemetry** instrumentation to Java/Spring, combining manual business spans with automatic JDBC/HTTP instrumentation without duplicate spans.
+- Correlate traces with **structured logs, application metrics, HikariCP, `pg_stat_activity`, and `pg_stat_statements`** without assuming both systems share a single transaction ID.
+- Spot **N+1 queries**, long transactions, pool exhaustion, optimistic conflicts, deadlocks, and slow retries.
+- Design **attributes, span names, error classification, sampling, and retention** safely with respect to personal data and cardinality.
+- Identify what traces **cannot prove** on their own and build an end-to-end verification playbook for slow persistence.
+- Test span creation, async context propagation, and error recording under realistic application conditions.
 
-## 2. Tracing trả lời câu hỏi nào?
+## 2. What Questions Does Tracing Answer?
 
-Một hệ thống thường cần ba tín hiệu bổ sung cho nhau:
+A system generally needs three complementary signals:
 
-| Tín hiệu | Thường trả lời | Không tự trả lời đầy đủ |
+| Signal | Usually answers | Cannot fully answer alone |
 | --- | --- | --- |
-| **Metrics** | Tần suất, p95/p99 latency, error rate, pool saturation, xu hướng | Một request cụ thể đi qua những bước nào |
-| **Logs** | Sự kiện, quyết định và lỗi có timestamp/metadata | Quan hệ thời gian cha–con nếu thiếu correlation |
-| **Traces** | Đường đi và quan hệ giữa các thao tác của một request được lấy mẫu | Mọi request trên hệ thống, trạng thái DB toàn cục, nguyên nhân từ phía DB nếu không có instrumentation đủ sâu |
+| **Metrics** | Frequency, p95/p99 latency, error rate, pool saturation, trends | Which exact steps a single request took |
+| **Logs** | Timestamped events, decisions, and errors with metadata | Parent–child timing relationships without correlation |
+| **Traces** | Execution path and operation relationships for a sampled request | All requests, global DB state, or internal DB causes without deeper DB instrumentation |
 
-Ví dụ trace:
+Example trace:
 
-~~~text
-trace_id = 9fd... (rút gọn chỉ để minh họa)
+```text
+trace_id = 9fd... (shortened for illustration)
 
 POST /orders                        2800 ms
   |
@@ -47,28 +47,28 @@ POST /orders                        2800 ms
        +-- transaction.commit         55 ms
        |
        +-- serialize/other           ...
-~~~
+```
 
-Sơ đồ minh họa, không phải tuyên bố mọi Java agent tự sinh đúng các tên span trên. **Một instrumentation có thể không đo riêng pool.acquire hoặc transaction.commit**; khi thiếu span, chỉ biết một khoảng trống hoặc khoảng thời gian bao trùm, chưa biết chắc nó là chờ pool.
+This diagram is illustrative and does not claim every Java agent generates those exact span names. **Some instrumentation does not emit separate `pool.acquire` or `transaction.commit` spans**; without them, you see only a gap or enclosing span rather than confirmed pool waits.
 
-Mục tiêu của tracing là **đặt câu hỏi chính xác hơn để kiểm chứng**, không thay thế SQL execution plan, PostgreSQL statistics hoặc hồ sơ sự cố.
+Tracing aims to **ask sharper questions to verify**, not to replace SQL execution plans, PostgreSQL statistics, or incident records.
 
-## 3. Các khái niệm cốt lõi
+## 3. Core Concepts
 
-- **Trace:** biểu diễn một đường xử lý logic của request hoặc công việc có liên quan.
-- **Trace ID:** định danh chung cho các span thuộc trace; được dùng để liên kết log/trace, không phải khóa xác thực.
-- **Span:** một đơn vị công việc có tên, thời điểm bắt đầu/kết thúc, thuộc tính và có thể có lỗi hoặc events.
-- **Span ID:** định danh của một span trong trace.
-- **Parent/child:** biểu diễn quan hệ nhân quả hoặc lời gọi lồng nhau; các child spans không bắt buộc chạy hoàn toàn tuần tự.
-- **Span context:** thông tin đủ để nhận diện span/trace và truyền quan hệ qua ranh giới thread, tiến trình hoặc mạng.
-- **Span event:** dấu mốc bên trong span, ví dụ bắt đầu một lần retry hoặc quyết định chuyển sang đọc primary.
-- **Span status:** trạng thái theo mô hình telemetry; cần phân biệt với **HTTP status** hoặc kết quả nghiệp vụ.
-- **Span link:** liên hệ một span với context khác khi không có quan hệ cha–con trực tiếp, phù hợp một số quy trình hàng đợi/batch.
-- **Sampling:** chọn những trace/span được thu thập, export hoặc lưu; trace không xuất hiện không có nghĩa request đã không diễn ra.
+- **Trace:** represents the logical execution path of a request or related workflow.
+- **Trace ID:** shared identifier linking spans in a trace; used for log/trace correlation, never as an authentication credential.
+- **Span:** a named unit of work with start/end timestamps, attributes, and optional errors or events.
+- **Span ID:** identifier of one span within a trace.
+- **Parent/child:** represents causal or nested calls; child spans do not have to run strictly sequentially.
+- **Span context:** metadata identifying the trace/span and propagating relationships across threads, processes, or network hops.
+- **Span event:** a timestamped milestone inside a span, such as starting a retry or falling back to primary reads.
+- **Span status:** telemetry status; distinguish it from **HTTP status** or business outcome.
+- **Span link:** relates a span to another context when direct parent–child nesting does not fit, such as queue batching.
+- **Sampling:** selecting which traces/spans are collected, exported, or stored; a missing trace does not mean the request never ran.
 
-Ví dụ:
+Example:
 
-~~~text
+```text
 Trace A
   Span S1: HTTP server
     Span S2: checkout service
@@ -77,117 +77,117 @@ Trace A
         Span S5: HTTP client
 
 Trace B
-  Span S6: message consumer (có thể link với context producer A)
+  Span S6: message consumer (can link to producer context A)
     Span S7: INSERT outbox result
-~~~
+```
 
-**Không phải mọi event bất đồng bộ phải là child span**. Khi một message được xử lý sau nhiều giờ hoặc gom từ nhiều producer, dùng span link, correlation và context đúng semantics có thể phù hợp hơn kéo dài một trace cha qua toàn bộ thời gian chờ.
+**Not every asynchronous event belongs as a child span.** When a message is processed hours later or batched across many producers, span links and properly scoped correlation may work far better than stretching one parent trace across hours of idle waiting.
 
-## 4. Chọn ranh giới span để giải thích persistence
+## 4. Choosing Span Boundaries to Explain Persistence
 
-Trong một request ghi đơn hàng, các mốc có ý nghĩa khác nhau:
+In an order-write request, distinct phases occur:
 
-~~~text
+```text
 HTTP handler
     |
     v
-Application service bắt đầu use case
+Application service starts use case
     |
     v
-Transaction bắt đầu / xin connection
+Transaction starts / requests connection
     |
-    +-- Chờ pool cấp logical connection
+    +-- Wait for pool to grant logical connection
     |
     v
-Connection được cấp, chuẩn bị PreparedStatement
+Connection acquired, PreparedStatement prepared
     |
     +-- JDBC executeQuery/executeUpdate
-    +-- ResultSet fetch / map entity
+    +-- ResultSet fetch / entity mapping
     +-- ORM dirty checking / flush
     |
     v
-COMMIT hoặc ROLLBACK
+COMMIT or ROLLBACK
     |
     v
-Service trả kết quả và HTTP response hoàn tất
-~~~
+Service returns result and HTTP response completes
+```
 
-Các khoảng phải được đặt đúng tên:
+Name and measure each interval accurately:
 
-| Khoảng thời gian | Nguồn đo có thể dùng | Thận trọng khi kết luận |
+| Time interval | Possible measurement source | Caution when concluding |
 | --- | --- | --- |
-| **HTTP request latency** | HTTP server span và metrics | Bao gồm filter, auth, serialization và các dependency |
-| **Application service duration** | Span nghiệp vụ thủ công/auto | Có thể kết thúc trước commit nếu proxy quản lý transaction bên ngoài |
-| **Connection acquisition time** | HikariCP metrics hoặc instrumentation pool | Không phải thời gian query trên server |
-| **JDBC call duration** | JDBC spans/instrumentation | Bao gồm driver, mạng và có thể chờ lock; không đồng nhất với PostgreSQL executor time |
-| **Result mapping/stream consumption** | Span riêng khi cần và có ranh giới đúng | Cursor fetch, ORM materialization và consumer có thể diễn ra sau execute |
-| **Transaction commit time** | Span quanh transaction boundary hoặc DB instrumentation | Không mặc định bằng tổng thời gian của các câu UPDATE |
-| **DB lock wait** | pg_stat_activity/pg_locks, wait events | Trace JDBC chỉ cho biết lời gọi đang chậm, không tự chứng minh chờ lock |
+| **HTTP request latency** | HTTP server span and metrics | Includes filters, auth, serialization, and dependencies |
+| **Application service duration** | Manual/auto business span | May finish before commit if an outer proxy manages the transaction |
+| **Connection acquisition time** | HikariCP metrics or pool instrumentation | Not server-side query time |
+| **JDBC call duration** | JDBC spans/instrumentation | Includes driver, network, and possible lock waits; not equal to PostgreSQL executor time |
+| **Result mapping / stream consumption** | Separate span when needed with clear scope | Cursor fetches, ORM materialization, and consumption can happen after `execute` |
+| **Transaction commit time** | Span around transaction boundary or DB instrumentation | Does not default to the sum of `UPDATE` durations |
+| **DB lock wait** | `pg_stat_activity`/`pg_locks`, wait events | A JDBC trace only shows the call was slow, not proof of a lock wait |
 
-**Không cộng thời lượng mọi child span để ra thời lượng request.** Child có thể lồng nhau hoặc chạy song song; tổng của chúng có thể lớn hơn parent. Khi phân tích, xem **timeline, overlap và critical path**.
+**Do not sum all child span durations to equal request duration.** Children can overlap or run in parallel, making their sum larger than the parent. Analyze **timelines, overlaps, and the critical path**.
 
-## 5. Trace context và W3C Trace Context
+## 5. Trace Context and W3C Trace Context
 
-Để server A gọi server B mà vẫn thuộc một trace, A cần truyền **context** qua giao thức, thường dùng W3C Trace Context:
+For Server A calling Server B to remain in one trace, A propagates **context** over the transport, typically using W3C Trace Context:
 
-~~~text
+```text
 Client                  Service A                   Service B
   |                         |                           |
   |-- HTTP request -------->|                           |
   |                         |-- HTTP call -------------->|
   |                         |   traceparent header       |
   |                         |                           |
-  |                         |                 tạo child span
+  |                         |                 creates child span
   |<------------------------|<---------------------------|
-~~~
+```
 
-Các trường như **traceparent** mang thông tin nhận diện trace và span cha; **tracestate** cung cấp dữ liệu theo ngữ cảnh tracing tương ứng. Header này **không phải credential** và không được dùng làm bằng chứng người gọi có quyền.
+Headers like **`traceparent`** carry trace and parent span IDs; **`tracestate`** carries vendor/system tracing context. These headers **are not credentials** and must never be trusted as proof of authorization.
 
-Một số nguyên tắc:
+Core rules:
 
-1. **Extract** context ở ranh giới nhận request/message.
-2. **Make current** span khi thực hiện công việc thuộc nó.
-3. **Inject** context sang outbound HTTP/gRPC/message khi công nghệ và chính sách yêu cầu.
-4. **Khôi phục Scope** khi kết thúc để không rò context sang request khác trên thread được tái sử dụng.
-5. Không sinh trace ID tùy tiện trong mỗi repository method nếu nó đang nằm trong request đã có trace.
-6. Đánh giá mức tin cậy khi nhận trace headers từ ngoài: cần validate định dạng, giới hạn baggage và áp sampling policy của hệ thống.
+1. **Extract** context at inbound request/message boundaries.
+2. **Make current** the active span while executing its work.
+3. **Inject** context into outbound HTTP/gRPC/messages where technology and policy permit.
+4. **Close/restore `Scope`** on exit so context never leaks into subsequent requests on reused threads.
+5. Never generate arbitrary trace IDs inside repository methods when already executing inside a traced request.
+6. Treat external trace headers cautiously: validate format, limit baggage, and enforce your own sampling policy.
 
-**Baggage** có thể truyền metadata qua nhiều dịch vụ, nên không đặt mật khẩu, token, email, SQL parameters hoặc dữ liệu nhạy cảm vào đó. Baggage còn có chi phí kích thước header và nguy cơ truyền dữ liệu quá phạm vi cần thiết.
+**Baggage** propagates key-value pairs across services, so never place passwords, tokens, emails, SQL parameters, or sensitive data inside it. Baggage also increases header size and risks spreading data beyond intended trust boundaries.
 
-## 6. OpenTelemetry trong ứng dụng Java
+## 6. OpenTelemetry in Java Applications
 
-**OpenTelemetry** cung cấp API/SDK và cơ chế instrumentation cho trace, metrics và logs. Với ứng dụng Java, có hai hướng bổ sung:
+**OpenTelemetry** provides APIs/SDKs and instrumentation for traces, metrics, and logs. Java applications use two complementary approaches:
 
-- **Automatic instrumentation:** Java agent hoặc starter/instrumentation tương thích có thể tạo span cho HTTP, JDBC, framework, outbound clients và một số thư viện.
-- **Manual instrumentation:** code chủ động tạo span cho **ý nghĩa nghiệp vụ hoặc ranh giới không được đo tự động**, ví dụ quyết định retry, chờ một công đoạn xử lý, hoặc thao tác import một chunk.
+- **Automatic instrumentation:** Java agent or compatible starters automatically emit spans for HTTP, JDBC, frameworks, outbound clients, and supported libraries.
+- **Manual instrumentation:** code explicitly creates spans for **business semantics or boundaries not captured automatically**, such as retry loops, workflow steps, or import chunks.
 
-Một lệnh chạy **minh họa cấu hình**:
+Illustrative **configuration startup command**:
 
-~~~text
+```text
 java -javaagent:/opt/otel/opentelemetry-javaagent.jar \
   -Dotel.service.name=order-service \
   -Dotel.exporter.otlp.endpoint=http://otel-collector:4317 \
   -jar order-service.jar
-~~~
+```
 
-Trong một số môi trường, tham số endpoint/protocol, biến môi trường và cách cấu hình exporter phụ thuộc phiên bản agent/collector; cần kiểm tra chúng tương thích. Ví dụ này không mô tả cơ chế TLS/xác thực production. **Không gửi telemetry chứa dữ liệu nhạy cảm qua HTTP không bảo vệ ở môi trường thật**.
+Depending on your environment, endpoint/protocol flags, environment variables, and exporter settings depend on agent and collector versions; verify compatibility. This snippet does not show production TLS/authentication. **Never export telemetry containing sensitive data over unencrypted HTTP in real environments.**
 
-Quy tắc triển khai:
+Deployment rules:
 
-1. Định danh dịch vụ ổn định, ví dụ **service.name=order-service** thay vì tên pod thay đổi ở mỗi lần deploy.
-2. Ghi **service.version** và **deployment.environment** qua resource attributes thích hợp để so sánh các bản phát hành.
-3. Kiểm tra spans thực tế xuất hiện; không mặc định agent nào cũng instrument mọi ORM/pool/version.
-4. Không bật đồng thời nhiều cơ chế cùng instrument một JDBC call mà không kiểm tra, vì có thể tạo **hai spans trùng** và đếm thời lượng sai.
-5. Dùng **OpenTelemetry Collector** hoặc backend tương đương để nhận, xử lý, lấy mẫu và lưu theo chính sách.
-6. Theo dõi lỗi exporter và lượng telemetry bị drop, tránh để pipeline observability làm chậm đường nghiệp vụ chính.
+1. Use stable service identities like **`service.name=order-service`**, not ephemeral pod names that change every deploy.
+2. Attach **`service.version`** and **`deployment.environment`** as resource attributes to compare releases.
+3. Verify which spans actually appear; never assume an agent instruments every ORM, pool, or library version.
+4. Avoid enabling multiple overlapping JDBC instrumentations without checking, which creates **duplicate spans** and distorts durations.
+5. Use an **OpenTelemetry Collector** or equivalent pipeline to ingest, process, sample, and route telemetry per policy.
+6. Monitor exporter errors and dropped telemetry so the observability pipeline never stalls business execution.
 
-**Instrument được thư viện** không có nghĩa đã hiểu hết nguyên nhân hiệu năng: một span ghi **db.client.operation** chậm chỉ là điểm bắt đầu để tìm vị trí chờ bên dưới.
+**Having library instrumentation** does not automatically explain performance: a slow **`db.client.operation`** span is only the starting point to investigate where time went underneath.
 
-## 7. Tạo span nghiệp vụ thủ công trong Java
+## 7. Creating Manual Business Spans in Java
 
-Giả sử application service thực hiện thao tác tạo đơn qua **TransactionTemplate** và **JdbcTemplate**. Mục tiêu là tạo **một span bao trùm cả transaction**, trong khi JDBC instrumentation, nếu bật, sẽ tạo các child spans cho SQL thực tế:
+Suppose an application service creates an order via **`TransactionTemplate`** and **`JdbcTemplate`**. The goal is **one span enclosing the entire transaction**, while JDBC instrumentation (if enabled) adds child spans for individual SQL calls:
 
-~~~java
+```java
 import io.opentelemetry.api.GlobalOpenTelemetry;
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanKind;
@@ -242,23 +242,23 @@ public final class OrderCommandService {
         }
     }
 }
-~~~
+```
 
-Giả định **orders**, TransactionTemplate, JdbcTemplate và transaction manager đã được cấu hình; câu SQL **RETURNING** là cú pháp PostgreSQL. Đây là ví dụ về **ngữ cảnh telemetry**, không phải use case hoàn chỉnh: nghiệp vụ thực cần xác thực tenant, idempotency key, điều kiện tồn kho, handling lỗi và validation.
+This assumes `orders`, `TransactionTemplate`, `JdbcTemplate`, and the transaction manager are configured; SQL **`RETURNING`** uses PostgreSQL syntax. This illustrates **telemetry scoping**, not a full production use case—real code needs tenant authorization, idempotency keys, inventory checks, error handling, and validation.
 
-Lưu ý:
+Notes:
 
-- **Scope** làm span hiện hành trong thread hiện tại; các JDBC spans tương thích có thể trở thành child của **orders.create**.
-- **TransactionTemplate.execute** chỉ trả kết quả sau khi transaction manager thực hiện việc kết thúc transaction theo cấu hình, nên ranh giới span bao ngoài có thể ghi nhận lỗi ở thời điểm commit. Điều này khác với việc tự tạo span chỉ bên trong một method **@Transactional** được Spring proxy bọc.
-- Gọi **recordException** và đặt **StatusCode.ERROR** khi một lỗi thật sự làm use case thất bại; không đánh dấu mọi business rejection như lỗi hệ thống nếu đó là kết quả hợp lệ của API.
-- Tránh gắn **customerId**, email, số thẻ, payload hoặc SQL có literal vào attributes nếu không có chính sách bảo mật cụ thể.
-- Nếu Java agent đã tạo span cấp service theo tên này, cần xem có bị trùng hay không. Manual span nên thêm ngữ nghĩa mà instrumentation tự động chưa có.
+- **`Scope`** activates the span on the current thread so compatible JDBC spans attach as children of **`orders.create`**.
+- **`TransactionTemplate.execute`** returns only after the transaction manager finishes ending the transaction, so the outer span captures commit-time errors. This differs from creating a span inside a Spring proxy-wrapped **`@Transactional`** method.
+- Call **`recordException`** and set **`StatusCode.ERROR`** when a real failure breaks the use case; do not mark expected business rejections as system errors if they represent valid API behavior.
+- Avoid putting **`customerId`**, emails, card numbers, payloads, or SQL literals into span attributes without explicit privacy approval.
+- If a Java agent already generates a service-level span for this method, check for duplicates. Manual spans should add semantics automatic instrumentation lacks.
 
-## 8. Spring @Transactional và vị trí commit trong trace
+## 8. Spring `@Transactional` and Where Commit Appears in the Trace
 
-Một nhầm lẫn thường gặp:
+A common pitfall:
 
-~~~java
+```java
 @Transactional
 public void updateProfile(...) {
     Span span = tracer.spanBuilder("profile.update").startSpan();
@@ -268,214 +268,214 @@ public void updateProfile(...) {
         span.end();
     }
 }
-~~~
+```
 
-Với **Spring proxy-based transaction management**, transaction interceptor có thể bắt đầu transaction **trước khi vào method body** và COMMIT **sau khi method body trả về**. Do đó span thủ công bên trong method trên có thể kết thúc **trước commit**, bỏ sót phần commit latency hoặc lỗi phát hiện trong lúc flush/commit.
+With **Spring proxy-based transaction management**, the transaction interceptor starts the transaction **before entering the method body** and executes `COMMIT` **after the method body returns**. Therefore, the manual span inside the method closes **before commit**, missing commit latency and flush/commit constraint failures.
 
-~~~text
+```text
 Transaction interceptor
-    BEGIN / mở transaction
+    BEGIN / open transaction
        |
-       +-- vào method service
+       +-- enter service method
        |     span profile.update
        |       repository UPDATE
-       |     kết thúc span
+       |     end span
        |
-    COMMIT hoặc ROLLBACK
+    COMMIT or ROLLBACK
        |
-    trả về controller / ném exception
-~~~
+    return to controller / throw exception
+```
 
-Các lựa chọn:
+Options:
 
-- Tạo span ở **tầng gọi ngoài proxy** nếu cần đo cả hành vi transaction.
-- Dùng **TransactionTemplate** và span bao bên ngoài như mục 7.
-- Sử dụng instrumentation transaction manager/driver phù hợp nếu cần phân biệt thời gian commit.
-- Quan sát **HTTP server span** và trạng thái exception mapping để không đánh dấu request thành công trước khi transaction thực sự hoàn tất.
+- Create the span in an **outer caller outside the proxy** when full transaction timing is needed.
+- Use **`TransactionTemplate`** with an enclosing span as in Section 7.
+- Use transaction manager or driver instrumentation capable of measuring commit directly.
+- Monitor the **HTTP server span** and exception mapping so requests are never marked successful before the transaction truly commits.
 
-Không sửa transaction boundary chỉ để “làm đẹp trace”. Bất biến dữ liệu, propagation và retry policy phải giữ nguyên. Ngoài ra, **Spring self-invocation** có thể bỏ qua proxy **@Transactional**, làm thời điểm commit thực tế khác với điều người viết code tưởng tượng.
+Never alter transaction boundaries solely to "make traces look nicer". Data invariants, propagation, and retry semantics come first. Also watch out for **Spring self-invocation**, which bypasses `@Transactional` proxies and shifts actual commit points unexpectedly.
 
-## 9. Liên kết connection pool với SQL execution
+## 9. Correlating Connection Pools with SQL Execution
 
-Một JDBC query chậm đôi khi do **chưa có connection**:
+A slow JDBC query sometimes means **no connection was available yet**:
 
-~~~text
-Application gọi DataSource.getConnection()
+```text
+Application calls DataSource.getConnection()
                 |
-                +-- chờ pool cấp connection 850 ms
+                +-- wait for pool to grant connection: 850 ms
                 |
                 v
-Lấy được connection
+Connection acquired
                 |
-                +-- execute SELECT 40 ms
+                +-- execute SELECT: 40 ms
                 |
                 v
-Trả kết quả
-~~~
+Return result
+```
 
-Nếu chỉ có span SQL **40 ms**, tổng request vẫn có thể vượt 900 ms. Cần kết hợp:
+If tracing shows only the **40 ms** SQL span, total request time still exceeds 900 ms. Correlate:
 
-- **HikariCP connection acquisition metrics:** thời gian chờ mượn connection.
-- **Active/idle/pending connections** của pool.
-- **Connection usage duration**: thời gian một logical connection được mượn.
-- **JDBC statement spans**: thời lượng thực thi được instrumentation quan sát.
-- **Transaction duration**: giao dịch có giữ connection trong khi chờ dịch vụ khác hay không.
+- **HikariCP connection acquisition metrics:** wait time to borrow a connection.
+- **Active/idle/pending connections** in the pool.
+- **Connection usage duration:** how long a logical connection stays borrowed.
+- **JDBC statement spans:** execution durations observed by instrumentation.
+- **Transaction duration:** whether transactions hold connections while waiting on external services.
 
-Ví dụ metrics quan trọng:
+Key metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **connections.active** | Connection đang được mượn |
-| **connections.idle** | Connection rảnh trong pool |
-| **connections.pending** | Thread đang chờ mượn |
-| **connection.acquire duration** | Thời gian xin connection |
-| **connection.usage duration** | Thời gian mượn rồi trả |
-| **connection timeout count** | Số lần không lấy được connection trong ngưỡng |
+| **`connections.active`** | Connections currently borrowed |
+| **`connections.idle`** | Idle connections in the pool |
+| **`connections.pending`** | Threads waiting to borrow |
+| **`connection.acquire duration`** | Wait time to acquire a connection |
+| **`connection.usage duration`** | Borrow-to-return hold duration |
+| **`connection timeout count`** | Borrow attempts exceeding timeout |
 
-Tên metrics cụ thể phụ thuộc Micrometer, HikariCP, exporter và cấu hình. Không gán một tên metric duy nhất cho mọi version. Một connection được pool cấp nhanh cũng không đảm bảo câu SQL nhanh; hãy đo cả hai.
+Exact names vary across Micrometer, HikariCP, exporters, and configuration. Never hardcode one metric name across all versions. Fast pool acquisition also does not guarantee fast SQL; inspect both.
 
-**Pool exhaustion không luôn được giải quyết bằng tăng maximumPoolSize.** Có thể có transaction mở quá lâu, truy vấn giữ lock, rò connection hoặc số worker quá mức. Tăng pool có thể đẩy quá tải sang PostgreSQL khi số session tăng.
+**Pool exhaustion is not always solved by raising `maximumPoolSize`.** Long open transactions, lock-holding queries, leaked connections, or excessive workers can cause it. Enlarging the pool can shift overload straight onto PostgreSQL as session counts climb.
 
-## 10. JDBC span không đồng nghĩa thời gian trên CPU của PostgreSQL
+## 10. A JDBC Span Does Not Equal PostgreSQL CPU Time
 
-Khi nhìn thấy span:
+Seeing a span:
 
-~~~text
+```text
 DB UPDATE inventory     duration = 1200 ms
-~~~
+```
 
-1200 ms có thể bao gồm:
+Those 1200 ms can include:
 
-- Thời gian driver gửi request qua mạng.
-- Chờ PostgreSQL nhận và xử lý.
-- Chờ row/table lock.
-- Quét index hoặc heap, đọc đĩa, tính toán, sort/hash.
-- Thời gian truyền kết quả, driver xử lý response.
-- Các lần fetch bổ sung khi driver/ResultSet sử dụng cursor, tùy cách đo.
+- Driver network request transmission.
+- Waiting for PostgreSQL to receive and schedule work.
+- Waiting on row or table locks.
+- Index/heap scans, disk reads, computation, sorting, or hashing.
+- Transferring results and driver response parsing.
+- Additional cursor fetches on a `ResultSet`, depending on instrumentation scope.
 
-Vì vậy **DB client span duration khác với server-side execution time** lấy từ database. Tương tự, statement có thể nhanh nhưng ORM ánh xạ rất nhiều entity sau đó mới tốn thời gian.
+Thus **DB client span duration differs from server-side execution time** reported by the database. Likewise, the statement may finish quickly while subsequent ORM entity mapping takes significant time.
 
-Khi cần root cause, hãy ghép trace với:
+For root-cause analysis, pair traces with:
 
-1. **PostgreSQL wait events / blockers** trong lúc lỗi xảy ra.
-2. **pg_stat_statements** để thấy truy vấn mẫu nào có tổng thời gian lớn trên khoảng quan sát.
-3. **EXPLAIN (ANALYZE, BUFFERS)** có kiểm soát để hiểu query plan.
-4. **HikariCP và JVM metrics**, nhất là chờ pool và GC pauses.
-5. **Timestamp, service version, deployment, DB instance** để loại trừ thay đổi cấu hình.
+1. **PostgreSQL wait events / blockers** from the incident window.
+2. **`pg_stat_statements`** to find query patterns dominating total time.
+3. Controlled **`EXPLAIN (ANALYZE, BUFFERS)`** to inspect query plans.
+4. **HikariCP and JVM metrics**, especially pool waits and GC pauses.
+5. **Timestamps, service versions, deploys, and DB instances** to rule out configuration shifts.
 
-Đừng kết luận một query thiếu index chỉ vì span JDBC dài.
+Never conclude a query lacks an index solely because its JDBC span was long.
 
-## 11. Semantics của span cơ sở dữ liệu
+## 11. Database Span Semantics
 
-OpenTelemetry có **semantic conventions** cho database client spans. Một số khái niệm thường gặp gồm:
+OpenTelemetry defines **semantic conventions** for database client spans. Common concepts include:
 
-| Nhóm thông tin | Ý nghĩa | Ví dụ dữ liệu ít nhạy cảm |
+| Information group | Meaning | Low-sensitivity example |
 | --- | --- | --- |
-| **db.system.name** | Loại database theo semantic convention mới phù hợp | postgresql |
-| **db.namespace** | Database hoặc namespace hợp lệ trong ngữ cảnh | application_db |
-| **db.operation.name** | Thao tác SQL mức cao | SELECT, INSERT, UPDATE |
-| **db.collection.name** | Tên bảng/collection nếu instrument được an toàn | orders |
-| **db.query.summary** | Tóm tắt truy vấn được chuẩn hóa | INSERT orders |
-| **server.address/server.port** | Đích kết nối ở lớp network | db-writer.internal, 5432 |
-| **error.type** | Phân loại lỗi không chứa thông tin nhạy cảm | tên exception/nhóm lỗi |
+| **`db.system.name`** | Database type under newer conventions | `postgresql` |
+| **`db.namespace`** | Database or relevant logical namespace | `application_db` |
+| **`db.operation.name`** | High-level SQL operation | `SELECT`, `INSERT`, `UPDATE` |
+| **`db.collection.name`** | Table/collection name when safely instrumented | `orders` |
+| **`db.query.summary`** | Normalized query summary | `INSERT orders` |
+| **`server.address` / `server.port`** | Network target | `db-writer.internal`, `5432` |
+| **`error.type`** | Privacy-safe error classification | exception class / error category |
 
-Ở các phiên bản cũ có thể gặp **db.system**, **db.name**, **db.statement**, **db.operation** hoặc thuộc tính có tên khác. Không sao chép danh sách vào dashboard mà không kiểm tra dữ liệu agent đang xuất; conventions tiến hóa theo thời gian và một số instrumentation có thể chạy trong chế độ opt-in/transition.
+Older versions may emit **`db.system`**, **`db.name`**, **`db.statement`**, **`db.operation`**, or other names. Never copy attribute names into dashboards without checking your agent's actual output; conventions evolve and some libraries use opt-in transition modes.
 
-**Tên span nên ổn định và cardinality thấp**, ví dụ:
+**Span names must be stable and low-cardinality**, for instance:
 
-~~~text
-Đúng hướng:  "SELECT orders"
-             "UPDATE inventory"
-             "checkout.place_order"
+```text
+Good:   "SELECT orders"
+        "UPDATE inventory"
+        "checkout.place_order"
 
-Không nên:   "SELECT orders WHERE id = 831726"
-             "checkout for user alice@example.com"
-             "UPDATE /tenant/10012/order/987654"
-~~~
+Avoid:  "SELECT orders WHERE id = 831726"
+        "checkout for user alice@example.com"
+        "UPDATE /tenant/10012/order/987654"
+```
 
-Các giá trị ID động có thể làm nổ số lượng tên span và tạo rủi ro thông tin. Nếu cần correlation theo resource để điều tra, dùng log được bảo vệ và định danh có kiểm soát, không biến mọi resource ID thành tên operation.
+Dynamic IDs explode span-name cardinality and leak sensitive info. When resource-level correlation is needed, use access-controlled logs and bounded identifiers rather than embedding resource IDs in operation names.
 
-## 12. SQL statement và bind parameters: bảo vệ dữ liệu khi tracing
+## 12. SQL Statements and Bind Parameters: Protecting Data in Traces
 
-Một rủi ro rõ ràng là ghi nguyên câu SQL có literal:
+An obvious risk is recording full SQL containing literals:
 
-~~~sql
+```sql
 SELECT id FROM customers
 WHERE email = 'someone@example.com'
   AND phone = '...';
-~~~
+```
 
-Điều này có thể đưa dữ liệu cá nhân vào trace backend, nơi nhiều nhóm được phép xem hơn database. SQL được tham số hóa:
+That pushes personal data into trace backends often accessible to broader teams than the database. Parameterized SQL:
 
-~~~sql
+```sql
 SELECT id
 FROM customers
 WHERE tenant_id = ?
   AND email = ?;
-~~~
+```
 
-dễ quan sát hơn vì tách cấu trúc và giá trị. Nhưng **không mặc định mọi agent chỉ phát SQL template**: một số cấu hình/instrumentation có thể thu thập statements, parameters, exception messages hoặc trường tùy biến chứa literal.
+is safer to observe because structure and values are separated. However, **never assume every agent emits only SQL templates**: some settings or libraries capture statements, bind parameters, exception messages, or custom fields containing literals.
 
-Chính sách nên áp dụng:
+Recommended safeguards:
 
-- Ưu tiên **query summary/operation name** và normalized SQL khi cần.
-- Mặc định **không thu thập bind values, request/response bodies, credential, token, email, số tài khoản**.
-- Nếu SQL text được thu thập, có **scrubbing/redaction** theo chính sách và test trên dữ liệu giả lập.
-- Xác định rõ nơi dữ liệu telemetry được export, quyền xem, mã hóa, retention và khả năng xóa theo yêu cầu.
-- Cẩn thận với **SQL comments**, query hints hoặc dynamic identifiers có thể mang ID/metadata.
-- Không cho PII vào exception message hoặc custom attributes chỉ để debug nhanh.
+- Prefer **query summaries / operation names** and normalized SQL where needed.
+- Disable capture of **bind values, request/response bodies, credentials, tokens, emails, and account numbers** by default.
+- Whenever SQL text is collected, enforce **scrubbing/redaction** and verify against synthetic data.
+- Clearly govern telemetry destinations, viewing permissions, encryption, retention, and deletion workflows.
+- Watch out for **SQL comments**, query hints, or dynamic identifiers carrying IDs or metadata.
+- Never embed PII in exception messages or custom attributes for quick debugging.
 
-**Tham số hóa truy vấn là biện pháp chống SQL injection**, còn **redaction trong observability** là biện pháp bảo vệ dữ liệu. Cần cả hai; một PreparedStatement đúng vẫn có thể bị lộ tham số nếu instrumentation được cấu hình sai.
+**Query parameterization prevents SQL injection**, whereas **observability redaction protects privacy**. Both are required; a proper `PreparedStatement` can still leak parameters if instrumentation is misconfigured.
 
-## 13. Trace để phát hiện N+1 queries
+## 13. Using Traces to Spot N+1 Queries
 
-Giả sử endpoint GET /orders cần liệt kê 50 đơn cùng tên khách hàng. Nếu ORM nạp danh sách đơn rồi truy cập lazy association từng hàng:
+Suppose `GET /orders` lists 50 orders with customer names. If the ORM loads the order list and lazily queries each customer row-by-row:
 
-~~~text
+```text
 GET /orders                                950 ms
   |
   +-- SELECT orders                        45 ms
   +-- SELECT customers WHERE id=?          13 ms
   +-- SELECT customers WHERE id=?          17 ms
   +-- SELECT customers WHERE id=?          16 ms
-  +-- ... gần 50 câu SELECT tương tự ...
-~~~
+  +-- ... ~50 similar SELECT queries ...
+```
 
-Mỗi truy vấn riêng lẻ có thể không chậm, nhưng **số round-trip lớn** làm request chậm. Trace giúp nhìn pattern, còn metrics SQL hoặc ORM statistics giúp đếm chính xác.
+Each individual query looks fast, yet **high round-trip count** slows the request. Traces expose the pattern visually, while SQL/ORM metrics count calls accurately.
 
-Hướng xử lý có thể là:
+Remediation options:
 
-- Dùng **JOIN FETCH**, entity graph hoặc projection đúng dữ liệu cần.
-- Dùng batch fetching hợp lý theo provider.
-- Thiết kế truy vấn phục vụ màn hình thay vì ánh xạ quá nhiều entity/lazy associations.
-- Kiểm tra trade-off: join nhiều quan hệ một-nhiều có thể tạo duplicate rows và kéo dữ liệu lớn.
-- Đo lại latency, memory, số câu SQL và correctness sau tối ưu.
+- Use **`JOIN FETCH`**, entity graphs, or tailored projections fetching only needed columns.
+- Configure provider-appropriate batch fetching.
+- Design queries around screen needs rather than materializing deep lazy entity graphs.
+- Check trade-offs: joining multiple to-many associations can multiply duplicate rows and payload size.
+- Re-measure latency, memory, SQL counts, and correctness afterward.
 
-Không chỉ tìm “span lớn nhất”. Với N+1, **nhiều spans nhỏ có tổng chi phí đáng kể**. Đồng thời, một SELECT lặp lại không luôn là N+1 lỗi; có thể do logic nghiệp vụ yêu cầu. Cần xem cấu trúc code và mục đích dữ liệu.
+Look beyond the "single longest span". With N+1 patterns, **many tiny spans create substantial total cost**. At the same time, repeated `SELECT`s are not always an N+1 bug—verify code structure and data intent.
 
-## 14. Tracing transaction, commit và rollback
+## 14. Tracing Transactions, Commits, and Rollbacks
 
-Một use case cập nhật nhiều bảng:
+A use case updating multiple tables:
 
-~~~text
+```text
 BEGIN
   UPDATE inventory
   INSERT orders
   INSERT outbox_events
 COMMIT
-~~~
+```
 
-Thời gian của ba câu SQL chưa chắc bằng thời gian transaction:
+The sum of the three SQL queries does not necessarily equal transaction duration:
 
-- Có khoảng **đọc dữ liệu và kiểm tra nghiệp vụ** giữa các câu SQL.
-- Database có thể **chờ khóa** khi UPDATE.
-- ORM có thể trì hoãn SQL cho đến khi flush.
-- **COMMIT** có chi phí WAL flush hoặc synchronous replication acknowledgement.
-- Nếu lỗi, transaction có thể **ROLLBACK** với chi phí và trạng thái riêng.
+- **Reads and business checks** occur between SQL statements.
+- The DB may **wait on locks** during `UPDATE`.
+- ORMs may defer SQL emission until flush.
+- **`COMMIT`** incurs WAL flush or synchronous replication ACK latency.
+- On failure, **`ROLLBACK`** incurs its own cost and state transitions.
 
-Một trace có ích có thể biểu diễn:
+A helpful trace might show:
 
-~~~text
+```text
 orders.place                           740 ms
   |
   +-- db.transaction                    720 ms
@@ -484,24 +484,24 @@ orders.place                           740 ms
        +-- INSERT outbox                 18 ms
        +-- commit                        90 ms
        +-- other in transaction         ...
-~~~
+```
 
-Đây là **mô hình lý tưởng khi instrumentation đo đủ**, không phải cấu trúc tự sinh bắt buộc. Không tự tạo child span commit bằng cách đo code trước lệnh COMMIT rồi đặt tên sai.
+This is an **idealized model when instrumentation captures everything**, not guaranteed automatic output. Never fake a commit child span by timing code before `COMMIT` and mislabeling it.
 
-**Flush không phải COMMIT.** Một ứng dụng JPA có thể gọi flush thành công nhưng commit sau đó thất bại; nếu telemetry đánh dấu nghiệp vụ thành công trước ranh giới commit, dashboard có thể sai. Đặt span/trạng thái kết quả ở tầng bao ngoài transaction.
+**Flush is not COMMIT.** A JPA application can succeed on `flush()` and fail on `COMMIT` afterward; if telemetry marks success before the commit boundary, dashboards lie. Place outcome spans outside the transaction boundary.
 
-## 15. Quan sát khóa, deadlock và isolation
+## 15. Observing Locks, Deadlocks, and Isolation
 
-Giả sử JDBC span UPDATE inventory kéo dài hơn một giây. Nếu PostgreSQL báo session đang đợi **Lock**, có thể là:
+Suppose a JDBC span `UPDATE inventory` takes over a second. If PostgreSQL reports the session waiting on **`Lock`**, causes may include:
 
-- Hai request cùng tranh cập nhật một sản phẩm.
-- Một transaction giữ hàng quá lâu vì gọi dịch vụ ngoài khi chưa commit.
-- Một migration/DDL giữ khóa schema.
-- Transaction khác chưa commit, do lỗi hoặc đường xử lý lâu.
+- Two requests updating the same product concurrently.
+- A transaction holding rows open while calling an external service before commit.
+- A migration/DDL holding a schema lock.
+- Another uncommitted transaction delayed by an error or slow path.
 
-**Wait event** cung cấp bằng chứng khác với trace:
+**Wait events** supply DB evidence missing from traces:
 
-~~~sql
+```sql
 SELECT pid,
        application_name,
        state,
@@ -512,13 +512,13 @@ SELECT pid,
 FROM pg_stat_activity
 WHERE datname = current_database()
 ORDER BY query_start NULLS LAST;
-~~~
+```
 
-Đây là snapshot **tại thời điểm truy vấn**; những request đã kết thúc sẽ không còn hiện diện. Cần quyền quan sát phù hợp; kết quả về session khác có thể bị hạn chế bởi quyền.
+This is a **snapshot at query time**; completed requests are already gone. Appropriate privileges are required, and visibility into other users' sessions may be restricted.
 
-Để tìm session hiện đang bị khóa chặn:
+Finding currently lock-blocked sessions:
 
-~~~sql
+```sql
 SELECT a.pid AS waiting_pid,
        pg_blocking_pids(a.pid) AS blocking_pids,
        a.wait_event_type,
@@ -527,21 +527,21 @@ SELECT a.pid AS waiting_pid,
 FROM pg_stat_activity AS a
 WHERE a.wait_event_type = 'Lock'
   AND a.datname = current_database();
-~~~
+```
 
-Lưu ý:
+Notes:
 
-- **pg_blocking_pids** giúp tìm blocker ở thời điểm quan sát, không tái dựng toàn bộ lịch transaction trong quá khứ.
-- **state = 'idle in transaction'** gợi ý transaction còn mở trong lúc không thực thi câu SQL; cần điều tra ranh giới ứng dụng.
-- Không lập tức **pg_terminate_backend** từ một dashboard chỉ vì thấy session chờ; cần quyền/phê duyệt và phân tích tác động transaction.
-- Nếu Java nhận **40P01 (deadlock detected)** hoặc **40001 (serialization failure)**, phân loại và retry **toàn transaction** khi phù hợp, không chỉ retry câu SQL bị lỗi trong transaction đã abort.
-- Trace của request lỗi nên liên hệ được với metrics về conflict/retry, nhưng không mặc định trace là bản ghi đầy đủ của các row locks.
+- **`pg_blocking_pids`** identifies current blockers at observation time, not a full historical transaction graph.
+- **`state = 'idle in transaction'`** indicates an open transaction running no SQL; audit application boundaries.
+- Never fire **`pg_terminate_backend`** straight from a dashboard just because a session is waiting; require authorization and transaction impact checks.
+- If Java receives **`40P01` (`deadlock_detected`)** or **`40001` (`serialization_failure`)**, classify it and retry the **entire transaction** where safe—never retry only the failed SQL inside an aborted transaction.
+- Link failed-request traces to conflict/retry metrics, without expecting traces to serve as a complete row-lock ledger.
 
-## 16. pg_stat_statements giúp nhìn truy vấn trên toàn hệ thống
+## 16. `pg_stat_statements` Provides System-Wide Query Visibility
 
-Trong PostgreSQL có thể dùng extension **pg_stat_statements** nếu đã được cài đặt và cấu hình phù hợp. Ví dụ truy vấn thống kê:
+In PostgreSQL, **`pg_stat_statements`** (when installed and configured) tracks aggregate statistics:
 
-~~~sql
+```sql
 SELECT queryid,
        calls,
        total_exec_time,
@@ -550,25 +550,25 @@ SELECT queryid,
 FROM pg_stat_statements
 ORDER BY total_exec_time DESC
 LIMIT 20;
-~~~
+```
 
-Thống kê này giúp tìm những mẫu câu SQL tiêu tốn nhiều tổng thời gian hoặc có số lần gọi lớn trong một khoảng đo.
+This reveals SQL shapes dominating total execution time or call volume over an observation period.
 
-Giới hạn cần nhớ:
+Keep these limits in mind:
 
-- Nó là **thống kê tích lũy/đã chuẩn hóa theo query**, không phải một distributed trace.
-- **queryid** không phải ID toàn cục ổn định để nối thẳng với trace ID; có thể thay đổi do phiên bản/cấu hình/môi trường.
-- **total_exec_time**, **mean_exec_time** là dữ liệu đo phía PostgreSQL, không đồng nhất với thời lượng JDBC client span.
-- Thống kê chỉ có nếu extension/privileges và tracking đã được bật; không tự cài extension lên production trong lúc điều tra.
-- Nội dung **query** nếu được truy xuất có thể chứa thông tin nhạy cảm trong một số tình huống; nên có chính sách xem/log.
+- It stores **cumulative/normalized per-query aggregates**, not distributed traces.
+- **`queryid`** is not a globally immutable trace ID; it can change across versions, configs, and environments.
+- **`total_exec_time`** and **`mean_exec_time`** reflect PostgreSQL-side measurement, differing from JDBC client span duration.
+- Data exists only if extension, privileges, and tracking are enabled; never install extensions in production impulsively during an incident.
+- The **`query`** column can contain sensitive info in certain setups; restrict access and logging.
 
-Khi một trace cho thấy 60 SELECT nhỏ, **pg_stat_statements** giúp xác nhận số lần chạy và mức chi phí tổng thể của cùng mẫu query trên hệ thống, nhưng không gắn tự động từng lần chạy của một request vào những thống kê tích lũy đó.
+When one trace shows 60 small `SELECT`s, **`pg_stat_statements`** confirms overall call count and aggregate cost across the cluster, though it does not link individual trace calls directly into those aggregates.
 
-## 17. EXPLAIN và giới hạn của việc tái hiện một trace
+## 17. `EXPLAIN` and the Limits of Reproducing a Trace
 
-Khi nghi vấn query plan, hãy lấy **SQL template**, kiểu tham số, điều kiện dữ liệu, index và thống kê phù hợp. Ví dụ:
+When suspecting a bad query plan, gather the **SQL template**, parameter types, data distribution, indexes, and statistics. Example:
 
-~~~sql
+```sql
 EXPLAIN (ANALYZE, BUFFERS)
 SELECT id, total_amount
 FROM orders
@@ -576,36 +576,36 @@ WHERE tenant_id = 10
   AND status = 'PAID'
 ORDER BY id DESC
 LIMIT 50;
-~~~
+```
 
-**EXPLAIN ANALYZE thực sự thực thi câu SQL.** Với INSERT/UPDATE/DELETE, cần môi trường test hoặc transaction rollback được thiết kế cẩn thận; ngay cả SELECT đắt đỏ cũng có thể tạo tải production. Query example chứa giá trị giả định, không sao chép thông tin khách hàng thật vào tài liệu hay trace.
+**`EXPLAIN ANALYZE` actually executes the SQL.** For `INSERT`/`UPDATE`/`DELETE`, use a test environment or carefully designed rollback; even expensive `SELECT`s can burden production. Example queries use synthetic values—never copy real customer values into docs or traces.
 
-Một sự khác biệt quan trọng:
+A critical distinction:
 
-~~~text
-JDBC span chậm lúc 10:02:
-  PostgreSQL chờ row lock 1,5 giây.
+```text
+Slow JDBC span at 10:02:
+  PostgreSQL waited 1.5s on a row lock.
 
-Chạy EXPLAIN lúc 10:10:
-  Không còn blocker.
-  SELECT/UPDATE trên cùng dữ liệu có thể chạy nhanh.
-~~~
+Running EXPLAIN at 10:10:
+  Blocker is gone.
+  The same SELECT/UPDATE runs instantly.
+```
 
-**EXPLAIN lúc khác không tái tạo được chính xác lịch lock tại thời điểm sự cố.** Cần phối hợp lịch sử metrics, wait events, logs đã được thu thập và test concurrency có kiểm soát.
+**Running `EXPLAIN` later will not reproduce transient lock schedules from the incident.** Combine metrics history, wait events, collected logs, and controlled concurrency tests.
 
-## 18. Liên kết trace với structured logs
+## 18. Correlating Traces with Structured Logs
 
-Log dễ tìm hơn khi mỗi event chứa **trace_id** và **span_id** của span hiện hành:
+Logs become far easier to navigate when every event includes the current **`trace_id`** and **`span_id`**:
 
-~~~text
+```text
 timestamp=... level=INFO service=order-service
 operation=create_order trace_id=... span_id=...
 message="Order creation started"
-~~~
+```
 
-Khi đã bật OpenTelemetry/MDC instrumentation phù hợp, framework logging có thể tự đưa trace/span IDs vào context. Nếu cần đọc context trong code Java:
+With OpenTelemetry/MDC instrumentation enabled, logging frameworks inject trace/span IDs automatically. To read context manually in Java:
 
-~~~java
+```java
 import io.opentelemetry.api.trace.Span;
 import io.opentelemetry.api.trace.SpanContext;
 
@@ -615,44 +615,44 @@ if (context.isValid()) {
             "Order operation completed trace_id={} span_id={}",
             context.getTraceId(), context.getSpanId());
 }
-~~~
+```
 
-**log** là logger do ứng dụng cấu hình; ví dụ giả định code chạy trong phạm vi span hiện hành. Đừng tự sinh một chuỗi ngẫu nhiên đặt tên là **trace_id** nếu nó không khớp trace context. Nếu dùng MDC, cần kiểm tra nó được làm sạch/restored khi thread được tái sử dụng.
+**`log`** is the application logger, assuming code runs inside an active span. Never invent random strings called **`trace_id`** disconnected from trace context. When using MDC, ensure it is cleared/restored whenever threads return to pools.
 
-Một trace ID chỉ hữu ích nếu:
+A trace ID is useful only when:
 
-- Log của các thành phần liên quan có cùng trace context.
-- Dịch vụ xử lý async không làm mất context.
-- Query trên log backend có chính sách quyền và retention phù hợp.
-- Không biến trace ID thành token cho phép người dùng xem log riêng tư của request khác.
+- Logs across participating components share the same trace context.
+- Async paths preserve context across thread handoffs.
+- Log backend queries enforce proper authorization and retention.
+- Trace IDs are never treated as bearer tokens granting access to other users' private logs.
 
-## 19. Kết nối trace sang PostgreSQL: điều gì có thể và không thể?
+## 19. Extending Trace Correlation to PostgreSQL: What Works and What Doesn't
 
-PostgreSQL **không tự biết W3C traceparent của request Java** chỉ vì client có trace. Một session có PID, application_name, thông tin DB và SQL; trace ID thuộc hệ thống observability phía ứng dụng.
+PostgreSQL **does not automatically understand Java's W3C `traceparent`** merely because the client is traced. A session tracks PID, `application_name`, DB metadata, and SQL; trace IDs belong to application observability.
 
-Có nhiều kỹ thuật điều tra:
+Practical investigative correlation techniques:
 
-1. Xác định **service.name**, DB endpoint và thời gian từ trace.
-2. Kết hợp **pool metrics**, thời điểm JDBC call và wait-event snapshots.
-3. Dùng **application_name** ổn định để phân biệt nguồn connection, ví dụ **order-service**, không biến nó thành mỗi trace ID riêng.
-4. Khi có khả năng instrument và quyền phù hợp, thu thập **backend PID/connection identity có thời hạn** để hỗ trợ correlation trong một phiên kết nối.
-5. Dùng logs/tracing ở tầng database/proxy hoặc giải pháp bổ sung khi cần tương quan chính xác hơn, có đánh giá quyền và overhead.
+1. Grab **`service.name`**, DB endpoint, and exact timestamps from the trace.
+2. Combine **pool metrics**, JDBC call timestamps, and wait-event snapshots.
+3. Use a stable **`application_name`** per service/pool (e.g., **`order-service`**), rather than turning it into a per-trace ID.
+4. Where supported and permitted, capture **ephemeral backend PID/connection identity** to correlate within one connection lease.
+5. Use DB/proxy-level logging/tracing or dedicated correlation tools when finer SQL-level linkage is required, evaluating permissions and overhead.
 
-Đặc biệt:
+Specifically:
 
-- **PID có thể được tái sử dụng** sau khi session kết thúc. Không coi PID là định danh vĩnh viễn.
-- Connection pool tái sử dụng cùng một DB session cho nhiều request, nên **application_name hoặc backend PID không tương đương một trace ID**.
-- Việc sửa **application_name** trên mỗi request có thể tạo cardinality lớn, rò thông tin hoặc rò trạng thái khi trả connection về pool nếu reset không đúng.
-- Việc chèn trace ID trực tiếp vào **SQL comments** có thể ảnh hưởng log, cache/normalization và rò metadata; không dùng mặc định nếu không có kế hoạch bảo mật/hiệu năng cụ thể.
-- Nếu thực sự cần correlation đến từng câu SQL, cần thiết kế instrumentation tương thích cả **client, proxy, driver và DB telemetry**, không chỉ thêm một header HTTP.
+- **PIDs are reused** after sessions exit. Never treat PID as a permanent identifier.
+- Connection pools reuse the same DB session across thousands of requests, so **`application_name` or backend PID does not identify a single trace ID**.
+- Mutating **`application_name`** per request creates high cardinality, risks info leaks, or leaks stale state across pooled checkouts if resets fail.
+- Injecting trace IDs into **SQL comments** can bloat logs, hurt query normalization/caches, and leak metadata; avoid enabling it by default without security and performance review.
+- Per-SQL end-to-end correlation requires coordinated instrumentation across **client, proxy, driver, and DB telemetry**, not just adding an HTTP header.
 
-## 20. Context propagation qua async, executor và message broker
+## 20. Context Propagation Across Async, Executors, and Message Brokers
 
-Một application service có thể gọi **CompletableFuture**, **ExecutorService**, **@Async** hoặc publish event. Context thường gắn với luồng thực thi hiện hành, nên **đổi thread mà không propagate** có thể làm mất quan hệ cha–con.
+An application service may dispatch **`CompletableFuture`**, **`ExecutorService`**, **`@Async`**, or broker events. Because context binds to the active thread, **switching threads without propagation** breaks parent–child links.
 
-Ví dụ bao một Runnable bằng context hiện hành:
+Example wrapping a `Runnable` with current context:
 
-~~~java
+```java
 import io.opentelemetry.context.Context;
 import java.util.concurrent.Executor;
 
@@ -660,158 +660,158 @@ public void schedule(Executor executor, Runnable work) {
     Runnable propagated = Context.current().wrap(work);
     executor.execute(propagated);
 }
-~~~
+```
 
-Trong thực tế:
+In practice:
 
-- Agent hoặc instrumentation của framework có thể đã tự propagate; kiểm tra trước khi bọc thủ công để tránh thừa.
-- **Context propagation không mang theo JDBC Connection hoặc transaction của thread gốc**. Transaction gắn với thread/framework context vẫn có vòng đời riêng.
-- Với **message broker**, inject/extract context vào metadata/header được hỗ trợ, đồng thời giữ message ID, attempt và correlation phù hợp.
-- Một job xử lý message sau nhiều giờ có thể cần **span link** đến producer thay vì giữ một parent span logic quá lâu.
-- Khi retry, cần phân biệt **attempt spans** và **một tác vụ nghiệp vụ**, tránh đếm mỗi attempt là một order thực sự được tạo.
-- Không đưa bearer token, SQL text hoặc payload nhạy cảm vào baggage để “cho dễ tìm”.
+- Agents or framework integrations may already propagate context; check before wrapping manually to avoid redundancy.
+- **Context propagation does not carry JDBC `Connection`s or transactions across threads.** Thread-bound transactions maintain their own lifecycle.
+- With **message brokers**, inject/extract trace context via supported headers/metadata alongside message IDs, attempt counts, and business correlation.
+- Jobs processing messages hours later often need **span links** to producers rather than stretching one logical parent span across hours.
+- During retries, separate **attempt spans** from the **logical business task** so retries do not look like multiple created orders.
+- Never stuff bearer tokens, SQL text, or sensitive payloads into baggage just for "easy searching".
 
-Một sai lầm nghiêm trọng là tưởng có thể truyền transaction JDBC sang worker thread chỉ vì trace cùng ID. **Trace context mô tả quan sát**, không tạo atomicity, isolation hay cùng session DB.
+A grave mistake is assuming a worker thread shares the caller's JDBC transaction simply because both share a trace ID. **Trace context provides observability**, not atomicity, isolation, or a shared DB session.
 
-## 21. Span links và các công việc nhiều nguồn
+## 21. Span Links and Fan-In Batch Jobs
 
-Ví dụ một consumer gom 100 sự kiện vào một batch INSERT. Batch có thể có **nhiều producer**:
+Suppose a consumer batches 100 events into one bulk `INSERT`. The batch has **multiple producers**:
 
-~~~text
+```text
 Producer trace A ---- message A ---+
 Producer trace B ---- message B ---+--> Consumer batch trace C
 Producer trace D ---- message D ---+
-~~~
+```
 
-Khi đó, quan hệ **link** tới những source contexts có thể phản ánh nhân quả tốt hơn một parent duy nhất. Tuy nhiên, không cần link mọi hàng trong một batch hàng triệu item: chi phí telemetry và kích thước span có thể quá lớn.
+Here, **span links** to source contexts express causality better than picking one arbitrary parent. However, do not link every item in a million-row batch: span size and telemetry overhead would explode.
 
-Chiến lược:
+Strategies:
 
-- Giữ **job_id/batch_id** theo cơ chế correlation bảo vệ phù hợp, không đặt mỗi ID làm span name.
-- Sử dụng **bounded number of span links** hoặc sampling theo use case.
-- Tách metrics **rows processed, duplicates, conflicts, retry attempts** khỏi số span.
-- Khi consumer dùng outbox/inbox, log hoặc metrics **event version và trạng thái commit** để xác minh idempotency, không dựa riêng vào trace.
+- Keep **`job_id`/`batch_id`** in access-controlled correlation metadata rather than span names.
+- Use a **bounded number of span links** or representative sampling per use case.
+- Track **`rows processed`, `duplicates`, `conflicts`, and `retry attempts`** in metrics rather than counting spans.
+- For outbox/inbox consumers, rely on logs/metrics of **event versions and commit outcomes** to verify idempotency rather than traces alone.
 
-## 22. Phân biệt lỗi database và lỗi nghiệp vụ trên trace
+## 22. Separating Database Errors from Business Rejections in Traces
 
-Một exception không luôn có cùng mức độ nghiêm trọng.
+Not all exceptions carry equal operational severity.
 
-| Tình huống | Tín hiệu kỹ thuật | Ý nghĩa thường gặp |
+| Scenario | Technical signal | Common meaning |
 | --- | --- | --- |
-| **23505 unique_violation** | SQLException/exception đã dịch | Có thể là conflict đúng nghiệp vụ hoặc lỗi logic |
-| **40001 serialization_failure** | Transaction bị hủy | Có thể retry toàn transaction khi an toàn |
-| **40P01 deadlock_detected** | Một transaction bị DB hủy | Có thể retry giới hạn sau khi phân tích tranh chấp |
-| **08xxx connection exception** | Lỗi kết nối | Tùy thời điểm có thể không rõ COMMIT đã thành công chưa |
-| **57014 query_canceled** | Hủy query/timeout | Cần xem driver, statement timeout và deadline |
-| **Timeout chờ Hikari pool** | Không mượn được connection đúng hạn | Không nhất thiết DB query chậm |
-| **Optimistic lock conflict** | UPDATE version không khớp hoặc @Version lỗi | Có thể là xung đột dự kiến giữa hai người sửa |
+| **`23505 unique_violation`** | `SQLException` / translated exception | May be expected business conflict or logic bug |
+| **`40001 serialization_failure`** | Transaction aborted | Eligible to retry full transaction when safe |
+| **`40P01 deadlock_detected`** | One transaction aborted by DB | Bounded retry after analyzing lock contention |
+| **`08xxx` connection exception** | Connectivity error | Depending on timing, `COMMIT` outcome may be unknown |
+| **`57014 query_canceled`** | Query canceled / timeout | Inspect driver, statement timeout, and deadlines |
+| **Hikari pool borrow timeout** | Failed to acquire connection on time | Does not necessarily mean DB queries are slow |
+| **Optimistic lock conflict** | `UPDATE` version mismatch or `@Version` failure | Often expected concurrent edit conflict |
 
-**Đừng đánh dấu toàn bộ conflict nghiệp vụ là lỗi hệ thống** nếu API cố ý trả 409 và đó là hành vi hợp lệ. Mặt khác, một unique violation lặp lại với tốc độ cao có thể là dấu hiệu bug hoặc retry storm; metrics cần phân loại để điều tra.
+**Never flag every business conflict as a system outage** when an API intentionally returns `409` per design. Conversely, a sudden spike in `unique_violation` can signal a bug or retry storm—use categorized metrics to tell them apart.
 
-Khi ghi nhận lỗi:
+When recording errors:
 
-- Ghi **error.type** hoặc SQLSTATE theo chính sách, không chép nguyên SQL/payload.
-- Dùng span event cho retry attempt, deadline hoặc fallback quan trọng.
-- Đặt span status ERROR nếu thao tác thực sự thất bại theo semantics đã định.
-- Không che lỗi transaction vì instrumentation; telemetry phải là **quan sát**, không thay đổi đường lỗi.
-- Một request có thể trả HTTP 200 nhưng transaction async sau đó thất bại; phải có span/metrics cho phần công việc phía sau.
+- Record **`error.type`** or SQLSTATE per policy without copying raw SQL/payloads.
+- Use span events for retry attempts, deadlines, or key fallbacks.
+- Set span status `ERROR` only when the operation genuinely fails per defined semantics.
+- Never let telemetry catch and swallow transaction exceptions; telemetry must **observe**, never alter error paths.
+- An HTTP 200 response can still trigger a failing async transaction later; emit spans/metrics for background stages too.
 
-## 23. Trace được lấy mẫu: không dùng nó làm mẫu số toàn hệ thống
+## 23. Sampled Traces Cannot Serve as the System-Wide Denominator
 
-Không phải request nào cũng được lưu trace. Một hệ thống tải lớn thường dùng sampling để hạn chế chi phí:
+Not every request is traced. High-throughput systems use sampling to control cost:
 
-~~~text
-100.000 requests/minute
+```text
+100,000 requests/minute
     |
-    +-- Metrics ghi nhận tổng thể
+    +-- Metrics record total volume
     |
-    +-- Một phần được lấy mẫu thành traces
+    +-- Subset sampled as traces
            |
-           +-- request bình thường
-           +-- request chậm
-           +-- request lỗi
-~~~
+           +-- normal requests
+           +-- slow requests
+           +-- error requests
+```
 
-Các hình thức phổ biến:
+Common strategies:
 
-- **Head sampling:** quyết định từ đầu request; chi phí thấp, nhưng có thể bỏ lỡ sự cố hiếm vì lúc bắt đầu chưa biết nó sẽ lỗi.
-- **Parent-based sampling:** tôn trọng quyết định từ upstream theo chính sách; cần xử lý header ngoài biên tin cậy phù hợp.
-- **Tail sampling:** giữ trace sau khi biết duration/status hoặc thuộc tính; có thể bắt những request chậm/lỗi tốt hơn nhưng tốn buffer, memory và cấu hình collector.
-- **Rule-based sampling:** ưu tiên một số service/endpoint/error theo mức quan trọng, cần giới hạn chi phí.
+- **Head sampling:** decided at request start; cheap, yet can miss rare failures because outcomes aren't known upfront.
+- **Parent-based sampling:** honors upstream sampling decisions per policy; handle untrusted inbound headers carefully.
+- **Tail sampling:** decides after observing duration/status/attributes; captures errors and tail latency better, at higher collector memory/buffer/complexity cost.
+- **Rule-based sampling:** prioritizes critical services/endpoints/errors within cost caps.
 
-Hệ thống production thường cần **metrics có độ bao phủ rộng** cho tỷ lệ lỗi và latency, còn traces dùng điều tra một tập request. Nếu chỉ có 1% trace được lưu, không được đếm số ERROR spans rồi xem đó là **số lỗi thực tế** mà không hiệu chỉnh và hiểu sampling.
+Production systems rely on **broadly collected metrics** for error rates and latency distributions, while traces explain sampled requests. If only 1% of traces are kept, never count `ERROR` spans and report that as the **true error count** without sampling weights and context.
 
-**Sampling không phải quyền truy cập.** Một trace được giữ lại vẫn cần redaction, encryption, access control và retention.
+**Sampling is not access control.** Sampled traces still require redaction, encryption, RBAC, and retention limits.
 
-## 24. Liên kết metrics và traces qua exemplars
+## 24. Linking Metrics and Traces via Exemplars
 
-Một histogram latency có thể cho biết p99 truy vấn vượt một giây, nhưng nhóm cần xem **một request cụ thể** thuộc vùng đuôi đó. Một số hệ quan sát hỗ trợ **exemplars**: điểm đo metric kèm tham chiếu trace/span theo thiết kế.
+A latency histogram may show query p99 exceeding one second, yet the team wants **a concrete request** from that tail. Some observability stacks support **exemplars**: metric samples carrying a trace/span reference.
 
-~~~text
+```text
 HTTP request duration histogram
-  p99 = 1,8 s
+  p99 = 1.8 s
       |
       +-- exemplar -> trace_id -> trace timeline
                            |
-                           +-- JDBC UPDATE inventory 1,2 s
+                           +-- JDBC UPDATE inventory 1.2 s
                            +-- PostgreSQL Lock wait
-~~~
+```
 
-Điểm lưu ý:
+Caveats:
 
-- Không mặc định mọi exporter/backend đều hỗ trợ exemplars hoặc lưu cùng retention.
-- Exemplar chỉ đưa tới **một ví dụ**, không chứng minh tất cả request chậm có nguyên nhân giống hệt.
-- Bảo vệ quyền truy cập giữa metric dashboard và trace details, nhất là khi trace chứa metadata nhạy cảm.
-- Metric labels cần low-cardinality; không đưa **trace_id, customer_id, order_id** vào labels của mọi timeseries.
+- Not every exporter or backend supports exemplars or shares the same retention window.
+- An exemplar points to **one example**, not proof every slow request shares the exact same cause.
+- Enforce access control between metric dashboards and trace details whenever traces hold sensitive metadata.
+- Keep metric labels low-cardinality; never add **`trace_id`, `customer_id`, or `order_id`** as time-series labels.
 
-Một **trace ID trong metric label** cho mỗi request có thể làm nổ cardinality và chi phí lưu trữ. Exemplar là cơ chế có giới hạn dành riêng cho correlation, không phải lý do đưa tất cả ID vào metrics.
+Putting **`trace_id` in metric labels** creates explosive cardinality and storage cost. Exemplars provide bounded correlation specifically for this purpose without polluting metric dimensions.
 
-## 25. Cardinality, overhead và giới hạn telemetry
+## 25. Cardinality, Overhead, and Telemetry Guardrails
 
-Tracing bổ sung công việc:
+Tracing adds runtime work:
 
-- Tạo span/context và metadata trong JVM.
-- Có thể đo từng lời gọi JDBC hoặc HTTP.
-- Buffer/export qua OTLP/collector.
-- Lưu và index traces ở backend.
+- Allocating spans, contexts, and metadata on the JVM.
+- Intercepting every JDBC or HTTP call.
+- Buffering and exporting via OTLP/collectors.
+- Storing and indexing traces in backends.
 
-Với một request có hàng nghìn câu SQL, thu thập mọi child span có thể rất tốn kém. Cần:
+On a request executing thousands of SQL statements, capturing every child span can be prohibitive. Best practices:
 
-1. Đặt **span names ổn định**, không chứa user/order ID.
-2. Giới hạn số attributes, events và links; không lưu các kết quả SQL cỡ lớn.
-3. Đo **CPU/heap/GC/latency overhead** khi bật agent trên workload đại diện.
-4. Giới hạn queue/exporter buffer, có cơ chế drop telemetry có kiểm soát thay vì treo nghiệp vụ.
-5. Điều chỉnh sampling theo mục tiêu điều tra; cân nhắc metrics riêng cho tổng số SQL calls.
-6. Không instrument quá sâu các helper Java nhỏ khiến trace thành nhiễu.
-7. Theo dõi **dropped spans, exporter failures, collector memory và tail-sampling state**.
+1. Keep **span names stable** and free of user/order IDs.
+2. Cap attribute, event, and link counts; never store huge SQL results.
+3. Measure **CPU, heap, GC, and latency overhead** with agents enabled under representative load.
+4. Bound exporter queues/buffers with graceful drop policies instead of stalling business threads.
+5. Tune sampling around investigative needs; use dedicated metrics for total SQL call counts.
+6. Avoid over-instrumenting tiny Java helpers that drown traces in noise.
+7. Monitor **dropped spans, exporter failures, collector memory, and tail-sampling state**.
 
-**Telemetry không được trở thành single point of failure của giao dịch.** Nếu collector mất kết nối, ứng dụng vẫn phải có chính sách vận hành rõ ràng về buffering/drop và resource protection, không giữ request chờ vô hạn để xuất trace.
+**Telemetry must never become a single point of failure for business transactions.** If the collector goes down, the app must drop/buffer within bounds rather than hanging requests waiting to export spans.
 
-## 26. Quan sát hệ đa tenant mà không rò dữ liệu
+## 26. Multi-Tenant Observability Without Data Leaks
 
-Trong một hệ thống nhiều tenant, việc muốn lọc trace theo tenant là nhu cầu thật. Nhưng nếu có hàng triệu tenant:
+In multi-tenant systems, filtering traces by tenant is genuinely useful. Yet with millions of tenants:
 
-- Gắn toàn bộ tenant IDs làm **metric labels** có thể gây cardinality cao.
-- Gắn email, tên người hoặc resource IDs vào **span names** vừa gây lộ dữ liệu vừa tăng chi phí.
-- Ghi SQL bind parameters làm người xem trace có thể biết dữ liệu tenant khác.
-- Gửi trace qua môi trường khác hoặc nhà cung cấp khác có thể vi phạm yêu cầu phân vùng dữ liệu.
+- Using all tenant IDs as **metric labels** explodes cardinality.
+- Embedding emails, names, or resource IDs into **span names** leaks data and inflates cost.
+- Capturing SQL bind parameters lets trace viewers inspect other tenants' records.
+- Shipping traces across regions or third parties can violate data residency rules.
 
-Các chiến lược an toàn hơn:
+Safer strategies:
 
-1. Dùng low-cardinality attributes như **operation, outcome, dependency, environment**.
-2. Chỉ dùng tenant cohort/tier hoặc mapping đã được bảo vệ nếu cần phân nhóm và được phép.
-3. Dùng **incident/correlation ID** có phân quyền khi cần truy tìm một request cụ thể.
-4. Tách retention và role-based access ở telemetry backend.
-5. Redact exception messages và custom events có khả năng chứa payload.
-6. Kiểm thử data governance bằng các input giả lập chứa thông tin nhạy cảm.
+1. Use low-cardinality attributes like **`operation`, `outcome`, `dependency`, `environment`**.
+2. Use tenant cohorts/tiers or approved protected mappings when grouping is authorized.
+3. Use access-controlled **incident/correlation IDs** when investigating a specific request.
+4. Enforce role-based access and separate retention on trace backends.
+5. Redact exception messages and custom events that may contain payloads.
+6. Test data governance using synthetic inputs containing mock sensitive values.
 
-Không biến trace backend thành một đường truy cập dữ liệu bỏ qua authorization của ứng dụng.
+Never let the trace backend turn into a side-door data browser bypassing application authorization.
 
-## 27. Tracing retries, idempotency và commit không rõ kết quả
+## 27. Tracing Retries, Idempotency, and Uncertain Commit Outcomes
 
-Một API tạo đơn có thể retry khi gặp deadlock hoặc lỗi kết nối:
+An order API may retry on deadlocks or connection errors:
 
-~~~text
+```text
 orders.create (logical request)
   |
   +-- attempt 1
@@ -820,28 +820,28 @@ orders.create (logical request)
   |
   +-- reconcile request_key
   |
-  +-- attempt 2 (chỉ nếu chính sách cho phép)
-        +-- kiểm tra trạng thái
-        +-- trả kết quả đã lưu hoặc ghi an toàn
-~~~
+  +-- attempt 2 (only if policy permits)
+        +-- check persisted state
+        +-- return stored result or write safely
+```
 
-Trace nên phân biệt:
+Traces should distinguish:
 
-- **Logical request**: một ý định nghiệp vụ.
-- **Attempt**: từng lần thử thực thi.
-- **Database transaction**: phạm vi atomicity của một lần thử.
-- **Idempotency key**: khóa nghiệp vụ ổn định qua retry, nhưng không cần ghi nguyên giá trị vào trace.
-- **Final outcome**: thành công, xung đột, thất bại, hoặc **chưa biết** vì mất phản hồi commit.
+- **Logical request:** one business intent.
+- **Attempt:** each execution try.
+- **Database transaction:** atomicity boundary of one attempt.
+- **Idempotency key:** stable key across retries (avoid logging raw values unnecessarily).
+- **Final outcome:** success, conflict, failure, or **unknown** after lost commit response.
 
-Không đánh dấu một SQLException ngay sau COMMIT là **chắc chắn rollback**. Nếu server đã commit nhưng phản hồi mất, hai attempt có thể không tương đương hai giao dịch được tạo mới. Cần đối soát bằng request ID và ràng buộc duy nhất.
+Never assume an `SQLException` right after `COMMIT` means **guaranteed rollback**. If the server committed and the response dropped, two attempts must not create two orders. Reconcile using request IDs and unique constraints.
 
-**Trace có thể giúp thấy nhiều attempts**, nhưng không phải nguồn chứng minh mỗi lần ghi đã bền vững. Kiểm chứng trạng thái trên DB source of truth, outbox và idempotency records.
+**Traces reveal multiple attempts**, yet cannot prove durability on their own. Verify actual state in the authoritative DB, outbox, and idempotency tables.
 
-## 28. Chẩn đoán chậm do replica và cache
+## 28. Diagnosing Replica and Cache Delays
 
-Không phải GET nào cũng đến PostgreSQL primary:
+Not every `GET` hits the PostgreSQL primary:
 
-~~~text
+```text
 GET /profile
    |
    +-- Redis cache hit -> 5 ms
@@ -850,41 +850,41 @@ GET /profile
          |
          +-- PostgreSQL read replica -> 60 ms
          +-- cache fill -> 8 ms
-~~~
+```
 
-Trace nên biểu diễn ranh giới cache/database theo cấu hình phù hợp và metadata không nhạy cảm:
+Traces should reflect cache/DB boundaries using non-sensitive metadata:
 
-- **Cache hit/miss** là tín hiệu hữu ích nếu có instrumentation, nhưng không lưu nguyên cache key có chứa PII.
-- **Đọc replica** có thể nhanh mà vẫn trả dữ liệu cũ do replication lag.
-- **Read-your-writes** yêu cầu kiểm tra version/LSN fence hoặc fallback primary; một span GET nhanh không chứng minh kết quả mới.
-- **Fallback** từ replica sang primary nên có event/metric để điều tra chi phí và tỷ lệ.
-- Nếu query đi qua proxy, phải biết endpoint trong trace đang là **proxy** hay đúng DB node để không suy diễn sai.
+- **Cache hit/miss** spans are helpful when instrumented, without recording PII-bearing cache keys.
+- **Replica reads** can be fast yet return stale data due to replication lag.
+- **Read-your-writes** requires version/LSN fences or primary routing; a fast `GET` span proves nothing about freshness.
+- **Fallbacks** from replica to primary should emit events/metrics to monitor cost and rate.
+- When queries pass through a proxy, know whether the trace endpoint names the **proxy** or the actual DB node.
 
-Quan sát **latency** và **freshness/correctness** là hai trục khác nhau. Một dashboard chỉ tối ưu response time có thể bỏ qua rủi ro trả dữ liệu stale.
+**Latency** and **freshness/correctness** are orthogonal axes. Dashboards optimizing response time alone can overlook stale-data bugs.
 
-## 29. Từ dấu hiệu đến nguyên nhân: playbook phân tích một request chậm
+## 29. From Symptom to Root Cause: Playbook for a Slow Request
 
-Giả sử một yêu cầu POST /orders mất 2,8 giây. Quy trình:
+Suppose a `POST /orders` request takes 2.8 seconds. Workflow:
 
-**Bước 1 – Chọn request đủ bằng chứng.** Lấy trace ID từ log/correlation hoặc exemplar; xác nhận endpoint, thời điểm, service version, khu vực, outcome và mức sampling.
+**Step 1 — Pick a representative traced request.** Grab a `trace_id` from logs/correlation or an exemplar; confirm endpoint, timestamp, service version, region, outcome, and sampling context.
 
-**Bước 2 – Đọc timeline.** Xác định span HTTP parent, service span, các JDBC spans, outbound calls và phần thời gian không có span. Không cộng mù quáng các child durations.
+**Step 2 — Read the timeline.** Inspect parent HTTP span, service span, JDBC spans, outbound calls, and uninstrumented gaps. Never blindly add child durations.
 
-**Bước 3 – So với pool metrics.** Nếu request có khoảng trống dài trước JDBC, kiểm tra **connection acquire p99, pending, active, usage duration**. Không kết luận thiếu index khi connection còn chưa được cấp.
+**Step 3 — Compare against pool metrics.** If there is a long gap before JDBC starts, inspect **connection acquire p99, pending, active, and usage duration**. Never blame missing indexes before a connection was even borrowed.
 
-**Bước 4 – Kiểm tra DB wait events và contention.** Với khoảng JDBC UPDATE chậm, điều tra **pg_stat_activity, blockers, lock waits, transaction duration** cùng thời điểm. Một snapshot sau sự cố có thể không còn blocker.
+**Step 4 — Inspect DB wait events and contention.** For slow JDBC `UPDATE` spans, inspect **`pg_stat_activity`, blockers, lock waits, and transaction durations** from that exact time window. Post-incident snapshots may no longer show the blocker.
 
-**Bước 5 – Kiểm tra query workload.** Nếu có nhiều SELECT, tìm N+1; nếu một query lớn, xem pg_stat_statements, EXPLAIN có kiểm soát, index và dữ liệu.
+**Step 5 — Inspect query workload.** If there are many `SELECT`s, check for N+1; for one heavy query, review `pg_stat_statements`, controlled `EXPLAIN`, indexes, and data skew.
 
-**Bước 6 – Kiểm tra transaction và commit.** Nếu COMMIT chiếm nhiều thời gian, xem WAL/storage flush, synchronous replication, long transactions và network. Không suy rằng DB query thời gian thấp nghĩa commit không thể chậm.
+**Step 6 — Inspect transactions and commits.** If `COMMIT` dominates, check WAL/storage flushes, synchronous replication, long transactions, and network. Low SQL execution time does not guarantee fast commit.
 
-**Bước 7 – Kiểm tra error/retry.** Nhiều attempts có thể kéo dài request; xác định SQLSTATE, idempotency và chỉ retry transaction đúng điều kiện.
+**Step 7 — Check errors and retries.** Multiple attempts stretch requests; inspect SQLSTATEs, idempotency, and verify only safe full-transaction retries occur.
 
-**Bước 8 – Kiểm chứng lại.** Sau thay đổi, so sánh metrics p95/p99, pool pending, DB workload, error rate, correctness và trace của nhiều request đại diện.
+**Step 8 — Re-verify after changes.** Compare p95/p99 metrics, pool pending, DB load, error rates, correctness, and fresh traces across representative requests.
 
-### 29.1. Ví dụ phân tích có số liệu
+### 29.1. Numerical Analysis Example
 
-~~~text
+```text
 HTTP request                                    2800 ms
   checkout.create                              2670 ms
     pool acquire                               1300 ms
@@ -894,163 +894,163 @@ HTTP request                                    2800 ms
     commit                                      90 ms
     other intervals                            ...
 
-Quan sát song song:
-  Hikari pending connections tăng mạnh.
-  PostgreSQL: UPDATE inventory chờ Lock.
-  HTTP 5xx tăng khi request vượt deadline.
-~~~
+Parallel observations:
+  Hikari pending connections spiked sharply.
+  PostgreSQL: UPDATE inventory waiting on Lock.
+  HTTP 5xx rising as requests breach deadlines.
+```
 
-Khả năng tồn tại **hai vấn đề cùng lúc**: pool thiếu connection vì transaction giữ lâu, và hàng inventory đang tranh chấp. Tăng pool size đơn thuần có thể làm contention tệ hơn. Cần xác định transaction nào giữ lock, thời gian giữ transaction, tần suất cùng product và logic update có thể thu hẹp hay không.
+Likely **two interacting issues exist simultaneously**: pool starvation driven by long transaction holds, and lock contention on `inventory`. Simply enlarging the pool could worsen contention. Identify which transactions hold locks, how long they stay open, concurrency on hot products, and whether the update scope can be narrowed.
 
-## 30. Những ngộ nhận thường gặp
+## 30. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Reality |
 | --- | --- |
-| “Có trace ID là PostgreSQL tự biết request nào.” | DB không tự nhận W3C trace context từ Java; cần correlation/instrumentation riêng |
-| “JDBC span 1 giây nghĩa DB chạy CPU 1 giây.” | Có thể gồm network, chờ lock, driver và fetch |
-| “Không có JDBC span nghĩa không có truy vấn.” | Instrumentation/sampling/context có thể thiếu hoặc không hỗ trợ |
-| “Mọi child durations cộng lại bằng parent.” | Có lồng nhau, song song và khoảng trống chưa được instrument |
-| “Service method trả về là transaction đã commit.” | Với @Transactional proxy, commit có thể xảy ra sau method body |
-| “Flush thành công nghĩa ghi đã bền vững.” | Flush chưa phải commit và transaction có thể rollback |
-| “SQL đã dùng PreparedStatement nên trace không lộ dữ liệu.” | Agent có thể thu thập parameters/exception messages nếu cấu hình sai |
-| “Log query text đầy đủ là cách debug tốt nhất.” | Dễ lộ PII, token, SQL literal; ưu tiên query summary và redaction |
-| “Hikari pool pending cao thì cứ tăng pool.” | Cần xem transaction dài, rò connection, DB capacity |
-| “Một request đọc nhanh thì dữ liệu chắc chắn mới.” | Replica/cache có thể stale, cần consistency contract |
-| “Trace ID nên làm label trên mọi metric.” | Cardinality tăng cực lớn; dùng exemplars/correlation phù hợp |
-| “Trace 1% đủ để tính error rate chính xác.” | Metrics bao phủ rộng hơn cần được dùng làm mẫu số |
-| “Đổi thread giữ được cùng transaction nhờ context.” | Context tracing không mang connection/transaction JDBC |
-| “Một queryid ở pg_stat_statements là trace ID.” | Đây là identifier thống kê câu SQL, không phải request trace |
-| “Có lỗi JDBC nghĩa transaction chắc chắn không commit.” | Mất kết nối lúc commit có thể gây kết quả bất định |
-| “Bật tất cả spans và attributes càng nhiều càng tốt.” | Overhead, cardinality và rủi ro bảo mật có thể lớn |
+| "Having a trace ID means PostgreSQL knows which request is running." | DBs do not natively track Java W3C trace context; dedicated correlation is needed |
+| "A 1-second JDBC span means 1 second of DB CPU." | Includes network, lock waits, driver overhead, and fetching |
+| "No JDBC span means no queries ran." | Instrumentation, sampling, or context may be missing/unsupported |
+| "Child durations always add up to the parent." | Spans can nest, run in parallel, or leave uninstrumented gaps |
+| "Returning from a service method means the transaction committed." | With `@Transactional` proxies, commit occurs after the method body |
+| "Successful `flush()` means durable write." | Flush is not commit; transactions can still roll back |
+| "Using `PreparedStatement` prevents traces from leaking data." | Agents may still capture parameters/messages if misconfigured |
+| "Logging full SQL text is best for debugging." | Easily leaks PII, tokens, and literals; prefer summaries and redaction |
+| "High Hikari pending means raise pool size." | Check long transactions, connection leaks, and DB capacity first |
+| "A fast read means fresh data." | Replicas/caches can be stale; enforce consistency contracts |
+| "Put `trace_id` as a label on every metric." | Explodes cardinality; use exemplars/correlation instead |
+| "1% trace sampling accurately measures error rate." | Use broad-coverage metrics as the denominator |
+| "Switching threads keeps the same transaction via trace context." | Trace context does not propagate JDBC connections or transactions |
+| "`queryid` in `pg_stat_statements` is a trace ID." | It identifies normalized SQL stats, not an individual request trace |
+| "A JDBC error proves the transaction didn't commit." | Disconnects during commit yield uncertain outcomes |
+| "Enable every span and attribute everywhere." | Overhead, cardinality, and privacy risks can be severe |
 
-## 31. Kiểm thử instrumentation thay vì chỉ nhìn dashboard
+## 31. Testing Instrumentation Instead of Just Checking Dashboards
 
-Một giải pháp tracing cần kiểm tra **ngữ nghĩa** trong test. Gợi ý các kịch bản:
+Verify tracing **semantics** in automated tests. Suggested scenarios:
 
-1. Một HTTP request tạo **server span**, service span và JDBC span đúng quan hệ khi auto instrumentation bật.
-2. **Manual business span** bao trùm transaction như thiết kế; nếu commit thất bại, lỗi được ghi ở span phù hợp.
-3. Hai request độc lập có trace ID khác nhau; không rò context qua worker thread/pool.
-4. Outbound HTTP/message truyền trace context theo policy, không làm mất parent/link.
-5. Khi một query nhận SQLSTATE **23505/40001**, exception được phân loại đúng và transaction xử lý theo quy tắc.
-6. Khi **connection acquisition timeout**, telemetry không gắn nhầm nguyên nhân thành server-side SQL execution.
-7. Khi ORM tạo N+1 queries, có khả năng nhìn thấy pattern hoặc metrics đếm SQL calls.
-8. Khi sampling giảm, **metrics vẫn ghi nhận tổng requests/error rate**; tracing backend thiếu request không làm mất sự kiện nghiệp vụ.
-9. Input chứa email, token giả và SQL bind values không xuất hiện ở **span names/attributes/logs** ngoài phạm vi cho phép.
-10. Collector tạm mất kết nối không làm API treo vô hạn hoặc OOM vì telemetry buffer.
+1. An HTTP request yields **server span**, service span, and JDBC spans in proper parent–child order with auto-instrumentation enabled.
+2. **Manual business spans** wrap transactions as designed; commit failures record errors on the enclosing span.
+3. Two independent requests receive distinct trace IDs with zero context leakage across pooled worker threads.
+4. Outbound HTTP/messages propagate trace context per policy without dropping parents or links.
+5. Queries hitting SQLSTATE **`23505`/`40001`** classify exceptions properly and handle transactions per rules.
+6. **Connection acquisition timeouts** are not misattributed in telemetry as slow server-side SQL execution.
+7. ORM N+1 patterns remain visible via span patterns or SQL call-count metrics.
+8. Lowering trace sampling leaves **total request/error metrics intact** without losing business counts.
+9. Inputs with mock emails, tokens, and SQL bind values never leak into **span names, attributes, or logs** outside permitted rules.
+10. Collector outages do not hang the API indefinitely or OOM the JVM from unbounded telemetry buffers.
 
-Với unit/integration tests của OpenTelemetry Java, có thể dùng **in-memory exporter/test SDK** phù hợp phiên bản để kiểm tra span names, parent relationships, events và attributes. Nhưng test với exporter giả **không thay thế** integration test trên PostgreSQL để xem SQL/transaction thật.
+For OpenTelemetry Java unit/integration tests, use a version-compatible **in-memory exporter / test SDK** to assert span names, parent links, events, and attributes. Still, in-memory exporter tests **cannot replace** real PostgreSQL integration tests for real SQL and transaction boundaries.
 
-Nếu kiểm thử auto instrumentation bằng Java agent, cần khởi chạy JVM test với agent hoặc môi trường test chứa đúng instrumentation; chỉ thêm OpenTelemetry API dependency không tự tạo JDBC spans. Hãy xác nhận thực tế trên hệ thống đang dùng, tránh viết assertion phụ thuộc một span name/attribute cụ thể của version khác.
+When testing Java-agent auto-instrumentation, launch test JVMs with the agent or matching instrumentation active; adding only the OpenTelemetry API dependency will not produce JDBC spans. Validate against your exact runtime stack instead of brittle assertions tied to another version's span names.
 
-## 32. Bài tập thực hành
+## 32. Hands-On Exercises
 
-### Bài 1. Đọc timeline
+### Exercise 1. Reading the Timeline
 
-Request mất 1,6 giây. JDBC query span chỉ 80 ms, còn Hikari acquire duration khoảng 1,1 giây. Nên điều tra phần nào trước?
+A request takes 1.6 seconds. The JDBC query span is 80 ms, while Hikari acquire duration is ~1.1 seconds. What should you investigate first?
 
-**Gợi ý:** Điều tra connection pool: active/pending, connection usage, transaction kéo dài hoặc rò connection. Không kết luận query thiếu index chỉ từ tổng request.
+**Hint:** Investigate the connection pool: active/pending counts, connection usage duration, long transactions, or connection leaks. Never blame missing indexes from total request duration alone.
 
-### Bài 2. Commit nằm ngoài service method
+### Exercise 2. Commit Outside the Service Method
 
-Một method gắn **@Transactional** tạo span trong method, gọi repository rồi kết thúc span. Sau đó Spring proxy COMMIT lỗi. Vì sao span có thể được xem là thành công dù request thất bại?
+A **`@Transactional`** method creates a span inside its body, calls a repository, and ends the span. Then the Spring proxy fails on `COMMIT`. Why might the span look successful even though the request failed?
 
-**Gợi ý:** Span thủ công kết thúc trước khi transaction interceptor commit. Tạo span bao ngoài transaction hoặc instrument đúng ranh giới commit; xử lý exception ở tầng bao ngoài.
+**Hint:** The manual span closed before the transaction interceptor committed. Enclose the transaction from outside or instrument commit boundaries directly, handling exceptions at the outer layer.
 
-### Bài 3. JDBC span chậm
+### Exercise 3. Slow JDBC Span
 
-Một span UPDATE kéo dài 2 giây. Có thể khẳng định index sai không?
+An `UPDATE` span takes 2 seconds. Can we conclude an index is missing?
 
-**Gợi ý:** Không. Cần kiểm tra lock waits, network, DB server execution và driver. Dùng pg_stat_activity/pg_stat_statements/EXPLAIN có kiểm soát.
+**Hint:** No. Check lock waits, network, DB server execution, and driver behavior using `pg_stat_activity`, `pg_stat_statements`, and controlled `EXPLAIN`.
 
-### Bài 4. N+1
+### Exercise 4. N+1
 
-Một GET hiển thị 100 đơn hàng, trace có 1 SELECT orders và 100 SELECT customers. Đây gợi ý vấn đề gì?
+A `GET` displays 100 orders, and the trace shows 1 `SELECT orders` plus 100 `SELECT customers`. What pattern does this suggest?
 
-**Gợi ý:** Có thể là N+1 queries. Xem ORM lazy loading, projection, JOIN FETCH/batch fetching và đo lại số SQL calls.
+**Hint:** Likely N+1 queries. Inspect ORM lazy loading, projections, `JOIN FETCH`/batch fetching, and re-measure SQL call counts.
 
-### Bài 5. SQL parameters
+### Exercise 5. SQL Parameters
 
-Một nhóm bật ghi mọi bind parameter vào traces để debug. Tại sao rủi ro ngay cả khi ứng dụng dùng PreparedStatement?
+A team enables recording all bind parameters in traces for debugging. Why is this risky even when using `PreparedStatement`?
 
-**Gợi ý:** Tham số có thể chứa PII, token, dữ liệu thanh toán; tracing backend có quyền/retention riêng. PreparedStatement chống injection, không mặc định che dữ liệu khỏi telemetry.
+**Hint:** Parameters may hold PII, tokens, or payment data, and trace backends often have broader access and different retention. `PreparedStatement` prevents injection, not telemetry data exposure.
 
-### Bài 6. Trace context qua executor
+### Exercise 6. Trace Context Across Executors
 
-Service tạo CompletableFuture trên thread pool và JDBC span phía sau xuất hiện như trace mới. Chỗ nào cần xem?
+A service spawns a `CompletableFuture` on a thread pool, and downstream JDBC spans appear as a brand-new trace. Where should you look?
 
-**Gợi ý:** Context propagation khi chuyển thread; kiểm tra auto instrumentation hoặc wrap Runnable/Callable/CompletionStage context. Không nhầm context tracing với transaction propagation.
+**Hint:** Thread-boundary context propagation; check auto-instrumentation or wrap `Runnable`/`Callable`/`CompletionStage` context. Never confuse trace propagation with transaction propagation.
 
-### Bài 7. Trace và pg_stat_statements
+### Exercise 7. Traces and `pg_stat_statements`
 
-Dashboard PostgreSQL có một queryid với mean_exec_time 200 ms. Có thể dùng queryid như trace ID để mở trực tiếp request đã gọi query đó không?
+A PostgreSQL dashboard shows a `queryid` with `mean_exec_time` 200 ms. Can you use `queryid` as a trace ID to pull up the exact request that ran it?
 
-**Gợi ý:** Không. Queryid thống kê mẫu câu SQL, không phải identifier của một request. Cần timestamp, service, normalized query, instrumentation/correlation phù hợp.
+**Hint:** No. `queryid` aggregates normalized SQL shapes, not individual requests. Use timestamps, service metadata, normalized queries, and proper correlation.
 
-### Bài 8. Trace ID trong metrics
+### Exercise 8. Trace ID in Metrics
 
-Nhóm muốn thêm **trace_id** thành label cho histogram HTTP latency. Vì sao đây là ý tưởng tồi?
+A team wants to add **`trace_id`** as a label on the HTTP latency histogram. Why is this a bad idea?
 
-**Gợi ý:** Tạo một time series gần như cho mỗi request, cardinality cực lớn. Dùng metrics low-cardinality và exemplar hỗ trợ liên kết trace.
+**Hint:** It creates a unique time series per request, exploding cardinality. Keep metric labels low-cardinality and use exemplars to jump to traces.
 
-### Bài 9. Khác nhau giữa trace và tính đúng dữ liệu
+### Exercise 9. Traces vs. Data Correctness
 
-GET profile qua replica trả nhanh trong 10 ms nhưng hiển thị giá trị cũ ngay sau PUT. Trace có giải quyết vấn đề không?
+A `GET profile` against a replica returns in 10 ms yet shows stale data right after a `PUT`. Does tracing fix the problem?
 
-**Gợi ý:** Trace giúp xác định GET đi replica/cache và thời gian. Yêu cầu RYW cần read-primary, version/LSN fence hoặc fallback đúng hợp đồng; latency nhanh không chứng minh freshness.
+**Hint:** Tracing confirms the `GET` hit the replica/cache and measures latency. Enforcing read-your-writes requires primary routing, version/LSN fences, or contract-aligned fallbacks; low latency does not guarantee freshness.
 
-### Bài 10. Retry sau COMMIT lỗi
+### Exercise 10. Retrying After a Failed `COMMIT`
 
-Một JDBC span COMMIT kết thúc bằng connection exception. Có thể suy transaction rollback rồi tự gửi một lệnh tạo đơn với request ID mới không?
+A JDBC `COMMIT` span ends with a connection exception. Can the app assume the transaction rolled back and resend order creation with a new request ID?
 
-**Gợi ý:** Không. Commit có thể đã hoàn tất nhưng response bị mất; dùng idempotency key ổn định và đối soát trên nguồn đáng tin cậy.
+**Hint:** No. The commit may have succeeded while the response was lost; use a stable idempotency key and reconcile against the authoritative source.
 
-### Bài 11. Sampling
+### Exercise 11. Sampling
 
-Mỗi phút có 10.000 request nhưng chỉ 100 traces được lưu. Có thể đếm 2 error traces rồi báo error rate = 0,02% không?
+With 10,000 requests/min and only 100 traces stored, can you count 2 error traces and report an error rate of 0.02%?
 
-**Gợi ý:** Không. Sampling có thể thiên lệch theo rule; dùng metrics tổng request/errors hoặc cách ước lượng đã được kiểm chứng.
+**Hint:** No. Sampling rules may bias captured errors; use full-coverage metrics or statistically valid weighted estimators.
 
-### Bài 12. Chờ Lock
+### Exercise 12. Lock Waits
 
-PostgreSQL cho biết một UPDATE đang chờ Lock, trace cùng thời điểm cũng có một JDBC span dài. Điều gì cần xác minh tiếp?
+PostgreSQL reports an `UPDATE` waiting on `Lock`, and a trace from the same period shows a long JDBC span. What should you verify next?
 
-**Gợi ý:** Xác định blocker, transaction duration và thời gian giữ khóa; đối chiếu service/retry và dữ liệu. Snapshot tại một thời điểm không tự cung cấp toàn bộ lịch sử.
+**Hint:** Identify the blocker, transaction duration, and lock hold time; correlate services, retries, and affected data. A single snapshot does not reveal full history.
 
-### Bài 13. Kiểm thử agent
+### Exercise 13. Testing the Agent
 
-Unit test thêm OpenTelemetry API nhưng không chạy Java agent, sau đó mong tự xuất hiện JDBC spans. Kỳ vọng này có hợp lý không?
+A unit test adds the OpenTelemetry API without running the Java agent and expects JDBC spans to appear automatically. Is that realistic?
 
-**Gợi ý:** Không. API tự nó không instrument JDBC; cần agent, starter hoặc instrumentation thủ công có cấu hình phù hợp.
+**Hint:** No. The API alone does not instrument JDBC; you need an agent, starter, or configured instrumentation.
 
-### Bài 14. Đo tác động tracing
+### Exercise 14. Measuring Tracing Overhead
 
-Sau bật instrumentation toàn bộ SQL, JVM allocation tăng mạnh và collector thường drop spans. Nên thay đổi gì?
+After enabling full SQL instrumentation, JVM allocations jump and the collector starts dropping spans. What should change?
 
-**Gợi ý:** Đo overhead, giảm span/attribute volume, điều chỉnh sampling, giới hạn exporter buffers và kiểm tra trùng instrumentation. Không để telemetry đe dọa giao dịch nghiệp vụ.
+**Hint:** Measure overhead, trim noisy spans/attributes, tune sampling, bound exporter buffers, and check for duplicate instrumentation. Never let telemetry endanger business transactions.
 
-## 33. Checklist đưa tracing vào tầng persistence
+## 33. Persistence Tracing Checklist
 
-1. **Mục tiêu:** trace giúp điều tra use case nào: chậm, timeout, tranh chấp, retry, failover hay dữ liệu stale?
-2. **Service identity:** service.name/version/environment được cấu hình nhất quán và không mang ID động?
-3. **Context:** HTTP/messaging/executor truyền trace context đúng mà không rò sang request khác?
-4. **Span boundaries:** phân biệt business use case, transaction, pool acquisition, JDBC execution và commit?
-5. **Auto/manual:** có kiểm tra agent/starter và tránh JDBC spans bị tạo trùng không?
-6. **JPA/Spring:** span có bao gồm commit/rollback đúng ranh giới proxy/transaction manager không?
-7. **Query:** tên và attributes SQL dùng summary/operation an toàn, không có bind values/PII?
-8. **Pool:** đo active/idle/pending/acquisition/usage và connection timeouts?
-9. **Database:** có pg_stat_activity, wait events, pg_stat_statements/EXPLAIN theo quyền và quy trình an toàn?
-10. **Concurrency:** phân loại SQLSTATE, optimistic conflicts, deadlocks và retry attempts?
-11. **Consistency:** trace đọc primary/replica/cache có hỗ trợ điều tra freshness, version fence khi cần?
-12. **Errors:** xử lý failed transaction, commit unknown và business conflict đúng semantics?
-13. **Sampling:** có chiến lược thu slow/error traces, metrics toàn hệ thống và quan sát dropped telemetry?
-14. **Cardinality:** không đặt IDs động vào span names/metric labels; links/events được giới hạn?
-15. **Privacy:** không export secrets, tokens, email, SQL literals hoặc payload; backend có access control và retention?
-16. **Reliability:** collector/exporter outage không làm application treo hoặc OOM?
-17. **Tests:** instrumentation, parent-child, async propagation, error status và redaction đã được kiểm chứng?
-18. **Runbook:** có quy trình từ trace ID đến pool, DB waits, query plan và kiểm tra cải thiện?
+1. **Purpose:** Which use cases must traces diagnose—latency, timeouts, contention, retries, failovers, or stale reads?
+2. **Service identity:** Are `service.name`, version, and environment configured consistently without dynamic IDs?
+3. **Context:** Do HTTP, messaging, and executors propagate trace context cleanly without leaking across requests?
+4. **Span boundaries:** Are business use cases, transactions, pool acquisition, JDBC execution, and commits separated?
+5. **Auto/manual balance:** Have you checked agent/starter behavior and eliminated duplicate JDBC spans?
+6. **JPA/Spring:** Do transaction spans properly encompass commit/rollback around proxies and transaction managers?
+7. **Queries:** Do SQL span names and attributes use safe summaries/operations without bind values or PII?
+8. **Pools:** Are active/idle/pending, acquisition/usage durations, and connection timeouts measured?
+9. **Database:** Are `pg_stat_activity`, wait events, `pg_stat_statements`, and `EXPLAIN` available under safe permissions and workflows?
+10. **Concurrency:** Are SQLSTATEs, optimistic conflicts, deadlocks, and retry attempts classified?
+11. **Consistency:** Do traces across primary/replica/cache paths support investigating freshness and version fences?
+12. **Errors:** Are failed transactions, unknown commits, and business conflicts handled with accurate semantics?
+13. **Sampling:** Do you capture slow/error traces while keeping full-coverage metrics and monitoring dropped telemetry?
+14. **Cardinality:** Are dynamic IDs excluded from span names and metric labels, with bounded links and events?
+15. **Privacy:** Are secrets, tokens, emails, SQL literals, and payloads blocked, with RBAC and retention on backends?
+16. **Reliability:** Can collector/exporter outages occur without hanging the application or causing OOM?
+17. **Tests:** Are instrumentation, parent–child links, async propagation, error status, and redaction tested?
+18. **Runbooks:** Is there a documented path from `trace_id` to pools, DB waits, query plans, and post-fix verification?
 
-## 34. Tổng kết
+## 34. Summary
 
-**Liên kết trace ứng dụng với thao tác lưu trữ** là tạo một đường quan sát nhất quán từ **HTTP request, application service, transaction, connection pool, JDBC/ORM đến PostgreSQL**, không chỉ in trace ID vào log. Trace cho biết **thứ tự và thời lượng** các thao tác của request được lấy mẫu; pool metrics, SQL statistics và wait events bổ sung bằng chứng về nguyên nhân chậm. Một JDBC span dài không tự chứng minh lỗi index, cũng như một PostgreSQL query chạy nhanh không giải thích toàn bộ request chậm.
+**Correlating application traces with storage operations** means creating a consistent observational chain across **HTTP requests, application services, transactions, connection pools, JDBC/ORMs, and PostgreSQL**—not merely printing a trace ID in logs. Traces reveal **ordering and durations** across sampled requests, while pool metrics, SQL statistics, and wait events explain underlying bottlenecks. A long JDBC span does not automatically prove a missing index, just as a fast PostgreSQL query does not explain a slow end-to-end request.
 
-Trong Java, hãy kết hợp **OpenTelemetry automatic instrumentation** với **manual spans mang ý nghĩa nghiệp vụ**, truyền context đúng qua thread và message, đặt span đúng ranh giới **commit/rollback** của Spring và không instrument trùng. Luôn bảo vệ **SQL parameters, dữ liệu cá nhân, credentials**, dùng tên/attributes ổn định và kiểm soát sampling/overhead. Cuối cùng, kết nối tracing với **metrics, structured logs, PostgreSQL diagnostics, kiểm thử concurrency và runbook** để xử lý sự cố persistence dựa trên bằng chứng, thay vì tối ưu theo suy đoán.
+In Java, pair **OpenTelemetry automatic instrumentation** with **meaningful manual business spans**, propagate context cleanly across threads and messages, align spans with Spring **commit/rollback** boundaries, and prevent duplicate instrumentation. Always protect **SQL parameters, personal data, and credentials**, enforce stable low-cardinality naming/attributes, and bound sampling and overhead. Finally, tie tracing to **metrics, structured logs, PostgreSQL diagnostics, concurrency tests, and runbooks** so persistence incidents are solved with evidence rather than guesswork.

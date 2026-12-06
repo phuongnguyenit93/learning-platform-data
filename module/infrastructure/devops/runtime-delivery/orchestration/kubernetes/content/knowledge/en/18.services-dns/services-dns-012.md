@@ -1,34 +1,34 @@
-# ExternalTrafficPolicy, internalTrafficPolicy và ảnh hưởng tới đường đi lưu lượng
+# ExternalTrafficPolicy, internalTrafficPolicy, and Their Impact on Traffic Paths
 
-> **Chương: Service và DNS.** Bài học thuộc mô-đun `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`: nắm cơ chế điều phối Kubernetes từ Pod, Deployment, Service đến networking, lưu trữ, scheduling, RBAC và autoscaling; thực hành triển khai, cập nhật, giám sát và khắc phục sự cố workload trên cluster theo **trạng thái mong muốn** và nguyên tắc vận hành an toàn. Trọng tâm là hai thuộc tính của Service: `spec.externalTrafficPolicy` và `spec.internalTrafficPolicy`, cách chúng chọn **backend trên node nhận lưu lượng** và tác động tới **đường đi gói tin, IP nguồn, khả năng truy cập và phân bổ tải**.
+> **Chapter: Services and DNS.** This lesson belongs to the `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES` module: mastering Kubernetes orchestration from Pods, Deployments, and Services to networking, storage, scheduling, RBAC, and autoscaling—practicing safe deployment, updating, monitoring, and troubleshooting under **desired state** and **safe operations**. The focus is two Service fields: `spec.externalTrafficPolicy` and `spec.internalTrafficPolicy`, how they pick **backends relative to the traffic-receiving node**, and their effects on **packet paths, source IPs, reachability, and load distribution**.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt lưu lượng đi vào **NodePort/LoadBalancer** với lưu lượng gọi **ClusterIP từ bên trong cluster**; biết thuộc tính nào kiểm soát đường nào.
-2. Giải thích chính xác giá trị `Cluster` và `Local` của `externalTrafficPolicy` và `internalTrafficPolicy`.
-3. Mô tả khi nào gói tin có thể **đi chéo node**, khi nào chỉ chọn **endpoint cùng node**, và tại sao Service có EndpointSlice vẫn có thể không trả lời trên một node.
-4. Phân tích việc bảo toàn **client source IP**, SNAT/DNAT, load balancer health check, NodePort và trường hợp Pod đang terminating.
-5. Dự đoán kết quả cho bốn tổ hợp policy, không nhầm chúng với DNS, `sessionAffinity`, `trafficDistribution`, NetworkPolicy hoặc topology spread.
-6. Triển khai một lab hai node có Pod web đặt trên node A, kiểm tra truy cập ClusterIP từ node A/B và, nếu được phép, kiểm tra NodePort từ bên ngoài.
-7. Chẩn đoán trường hợp Service vẫn có ClusterIP, DNS vẫn phân giải, nhưng một số node/client không kết nối được; đưa ra lựa chọn an toàn cho production.
+1. Distinguish traffic entering via **NodePort/LoadBalancer** from traffic calling **ClusterIP from inside the cluster**, knowing which field governs which path.
+2. Accurately explain the `Cluster` and `Local` values of `externalTrafficPolicy` and `internalTrafficPolicy`.
+3. Describe when packets can **cross nodes**, when selection is restricted to **same-node endpoints**, and why a Service with EndpointSlices can still fail to answer on a given node.
+4. Analyze **client source IP preservation**, SNAT/DNAT, load balancer health checks, NodePort behavior, and terminating Pods.
+5. Predict outcomes for all four policy combinations without confusing them with DNS, `sessionAffinity`, `trafficDistribution`, NetworkPolicy, or topology spread.
+6. Deploy a two-node lab placing a web Pod on Node A, test ClusterIP access from Nodes A and B, and optionally test NodePort externally if permitted.
+7. Diagnose scenarios where a Service still has a ClusterIP and resolving DNS yet certain nodes/clients fail to connect, recommending safe production choices.
 
-## 1. Trước hết: Service có địa chỉ logic, backend nằm trên node thật
+## 1. First: Services Have Logical Addresses, While Backends Live on Real Nodes
 
-Một Service thông thường có:
+A standard Service has:
 
-- **ClusterIP:** địa chỉ ảo được cấp cho Service và được DNS cluster công bố trong cấu hình tiêu chuẩn.
-- **Service port:** cổng phía client, ví dụ `8080`.
-- **Target port:** cổng thực ở backend Pod, ví dụ `80`.
-- **EndpointSlice:** tập địa chỉ Pod backend, cổng và điều kiện readiness/terminating; có thể trải trên nhiều node.
-- **Dataplane:** kube-proxy hoặc cách triển khai khác (ví dụ eBPF) đồng bộ thông tin Service/endpoint và chuyển gói đến backend.
+- **ClusterIP:** virtual IP allocated to the Service and published in cluster DNS under standard configs.
+- **Service port:** client-facing port, e.g., `8080`.
+- **Target port:** actual port on backend Pods, e.g., `80`.
+- **EndpointSlice:** backend Pod addresses, ports, and readiness/terminating conditions, potentially spanning multiple nodes.
+- **Dataplane:** kube-proxy or another implementation (e.g., eBPF) syncing Service/endpoint state and forwarding packets to backends.
 
-**EndpointSlice không phải proxy nằm trên đường dữ liệu.** Nó là đối tượng API mô tả endpoint. Khi client gọi ClusterIP hoặc NodePort, dataplane đã được lập trình sẽ chọn backend tương ứng.
+**EndpointSlice is not a proxy sitting in the data path.** It is an API object describing endpoints. When a client calls ClusterIP or NodePort, the programmed dataplane picks an eligible backend.
 
-Xét cluster ví dụ:
+Consider an example cluster:
 
-| Thành phần | Node | Địa chỉ ví dụ |
+| Component | Node | Example Address |
 |---|---|---|
 | `node-a` | Node A | `192.168.50.11` |
 | `node-b` | Node B | `192.168.50.12` |
@@ -36,63 +36,63 @@ Xét cluster ví dụ:
 | `web-2`, Ready | A | `10.244.1.22:80` |
 | Client Pod A | A | `10.244.1.10` |
 | Client Pod B | B | `10.244.2.10` |
-| Service `web` | IP ảo | `10.96.20.50:8080` |
+| Service `web` | Virtual IP | `10.96.20.50:8080` |
 
-**Các địa chỉ trên chỉ để học**, không phải IP của cluster thật. Trong ví dụ, tất cả backend web đang nằm trên **node A**; node B **không có backend local**, dù cả hai node có thể đi tới Service theo chế độ `Cluster`.
+**These addresses are for learning only**, not real cluster IPs. Here, both `web` backends run on **Node A**; Node B **has no local backends**, even though both nodes can reach the Service under `Cluster` mode.
 
 ```mermaid
 flowchart TB
-    EXT["Client bên ngoài cluster"] -->|"NodeIP:NodePort / LoadBalancer"| NA["Node A"]
+    EXT["External client outside cluster"] -->|"NodeIP:NodePort / LoadBalancer"| NA["Node A"]
     EXT -.->|"NodeIP:NodePort"| NB["Node B"]
     PA["Client Pod A"] -->|"ClusterIP:8080"| NA
     PB["Client Pod B"] -->|"ClusterIP:8080"| NB
-    subgraph A["Node A — có local endpoint"]
+    subgraph A["Node A — has local endpoints"]
         NA --> W1["web-1:80 (Ready)"]
         NA --> W2["web-2:80 (Ready)"]
     end
-    subgraph B["Node B — không có local endpoint"]
+    subgraph B["Node B — no local endpoints"]
         NB
     end
-    NB -.->|"Chỉ có ở chế độ Cluster"| W1
+    NB -.->|"Available only in Cluster mode"| W1
 ```
 
-Sơ đồ minh họa **khả năng chọn backend**, không phải mô tả chính xác tất cả hop thực tế của mỗi CNI hoặc cloud load balancer.
+This diagram illustrates **backend selection eligibility**, not every physical hop across every CNI or cloud load balancer.
 
-## 2. Hai policy trả lời hai câu hỏi khác nhau
+## 2. Two Policies Answer Two Different Questions
 
-| Thuộc tính | Đường traffic được điều khiển | `Cluster` | `Local` |
+| Field | Traffic Path Controlled | `Cluster` | `Local` |
 |---|---|---|---|
-| **`externalTrafficPolicy`** | Lưu lượng vào Service qua **điểm truy cập ngoài** như NodePort hoặc LoadBalancer. | Node nhận traffic có thể chuyển tới endpoint Ready **ở bất kỳ node nào**. | Node nhận traffic chỉ dùng **endpoint local** phù hợp của Service, có ngoại lệ cho Pod terminating trong một số triển khai. |
-| **`internalTrafficPolicy`** | Lưu lượng **nội bộ** gọi **ClusterIP** của Service. | Dataplane có thể dùng endpoint Ready **ở bất kỳ node nào**. | Chỉ dùng endpoint phù hợp **trên chính node nơi traffic nội bộ được xử lý**. |
+| **`externalTrafficPolicy`** | Traffic entering the Service via **external entry points** such as NodePort or LoadBalancer. | Receiving node can forward to Ready endpoints **on any node**. | Receiving node uses only eligible **local endpoints** for the Service, with terminating-Pod exceptions in some implementations. |
+| **`internalTrafficPolicy`** | **Internal** traffic calling the Service's **ClusterIP**. | Dataplane can select Ready endpoints **on any node**. | Uses only eligible endpoints **on the same node where internal traffic is handled**. |
 
-Cả hai thường mặc định là **`Cluster`** khi không cấu hình, trên các phiên bản Kubernetes hỗ trợ hai trường này.
+Both normally default to **`Cluster`** when omitted on Kubernetes versions supporting both fields.
 
-**Cách nhớ:**
+**How to remember:**
 
-> `externalTrafficPolicy` hỏi: *Khi traffic đi vào node từ hướng NodePort/LoadBalancer, có được gửi sang backend ở node khác không?*  
-> `internalTrafficPolicy` hỏi: *Khi client trong cluster gọi ClusterIP, có được chọn backend ở node khác không?*
+> `externalTrafficPolicy` asks: *When traffic hits a node via NodePort/LoadBalancer, can it be forwarded to a backend on another node?*  
+> `internalTrafficPolicy` asks: *When an in-cluster client calls ClusterIP, can a backend on another node be chosen?*
 
-Không có giá trị `Nearest`, `PreferLocal` hoặc `SameZone` cho hai trường này trong API Service chuẩn đang xét. `Local` là quy tắc **bắt buộc về phạm vi backend**, không phải “ưu tiên local rồi tự động fallback sang remote” như một topology hint.
+There are no `Nearest`, `PreferLocal`, or `SameZone` values on these two standard Service fields. `Local` is a **strict backend scope rule**, not "prefer local and auto-fall back to remote" like a topology hint.
 
-### 2.1 Chúng hoạt động độc lập
+### 2.1. They Operate Independently
 
-Một Service `type: NodePort` hoặc `type: LoadBalancer` vẫn có **ClusterIP** (trừ những trường hợp thiết kế đặc biệt). Vì vậy cùng Service có thể có hai luồng:
+A `type: NodePort` or `type: LoadBalancer` Service normally still has a **ClusterIP** (except special configurations). Thus the same Service can handle two distinct flows:
 
 ```text
-Pod client → Service ClusterIP:8080
-    Dùng internalTrafficPolicy.
+Client Pod → Service ClusterIP:8080
+    Uses internalTrafficPolicy.
 
-Client bên ngoài → NodeIP:NodePort hoặc LoadBalancer IP/hostname
-    Dùng externalTrafficPolicy ở đường external Service.
+External client → NodeIP:NodePort or LoadBalancer IP/hostname
+    Uses externalTrafficPolicy on the external Service path.
 ```
 
-Việc đặt `externalTrafficPolicy: Local` **không** tự khiến Pod client gọi ClusterIP chỉ chọn local. Ngược lại, đặt `internalTrafficPolicy: Local` **không** tự khiến LoadBalancer gửi traffic chỉ tới backend local nếu external policy vẫn là `Cluster`.
+Setting `externalTrafficPolicy: Local` **does not** make in-cluster Pods calling ClusterIP restrict to local backends. Conversely, setting `internalTrafficPolicy: Local` **does not** restrict LoadBalancer traffic to local backends if `externalTrafficPolicy` remains `Cluster`.
 
-**Giới hạn phạm vi:** cụ thể cách một load balancer cloud kết nối tới NodePort, host networking hay Pod IP trực tiếp phụ thuộc nhà cung cấp/dataplane. Cần phân biệt điểm tiếp nhận và đường chuyển tiếp thực với mô hình API mong muốn; không suy từ một sơ đồ đơn giản rằng mọi LB đều đi qua NodePort.
+**Scope limitation:** exact details of how a cloud load balancer hits NodePorts, host networking, or Pod IPs directly depend on the provider and dataplane. Always distinguish the actual entry and forwarding path from the API desire; never assume from one simple diagram that every LB passes through NodePort.
 
-## 3. `externalTrafficPolicy: Cluster`: ưu tiên độ phủ endpoint
+## 3. `externalTrafficPolicy: Cluster`: Prioritizing Endpoint Coverage
 
-Cấu hình minh họa:
+Illustrative configuration:
 
 ```yaml
 apiVersion: v1
@@ -112,37 +112,37 @@ spec:
       protocol: TCP
 ```
 
-Khi một client ngoài cluster gọi `node-b:NodePort`, Node B có thể nhận gói rồi chuyển đến backend web trên Node A. Đường đi trừu tượng:
+When an external client calls `node-b:NodePort`, Node B receives the packet and forwards it to the `web` backend on Node A. Abstract path:
 
 ```text
 External client
   → Node B IP : nodePort
-  → Service dataplane trên Node B
-  → chọn Ready endpoint web-1 trên Node A
-  → mạng Pod/CNI giữa node
+  → Service dataplane on Node B
+  → selects Ready endpoint web-1 on Node A
+  → inter-node Pod/CNI network
   → web-1 PodIP:80
 ```
 
-### 3.1 Ưu điểm của chế độ Cluster
+### 3.1. Advantages of `Cluster` Mode
 
-- **Node không có backend local vẫn có thể nhận external traffic**, miễn nó có đường dataplane tới một endpoint Ready ở node khác.
-- Dễ dùng khi replica phân bổ không đều hoặc chỉ có ít Pod.
-- Khi một Pod/node được thay, các node khác vẫn có thể chuyển traffic tới backend ở những node còn hoạt động.
-- Load balancer không nhất thiết phải biết chính xác node nào đang có Pod ứng dụng, tùy cơ chế health check/đường backend của provider.
+- **Nodes with no local backend can still accept external traffic**, as long as their dataplane can reach a Ready endpoint on another node.
+- Works easily when replicas are unevenly distributed or few in number.
+- When Pods/nodes are replaced, remaining nodes continue forwarding traffic to healthy backends elsewhere.
+- The load balancer does not strictly need to know which exact nodes run app Pods, depending on provider health checks and backend mode.
 
-### 3.2 Đánh đổi: đường chéo node và IP nguồn
+### 3.2. Trade-Offs: Cross-Node Paths and Source IP
 
-Với cách triển khai Service thông thường, gói external vào Node B rồi tới Pod trên Node A có thể phải **đi thêm một chặng nội bộ**. Điều đó có thể tăng lưu lượng giữa node, latency và chi phí liên vùng nếu topology phù hợp.
+Under typical Service implementations, external packets arriving at Node B destined for a Pod on Node A traverse **an extra internal hop**, increasing inter-node traffic, latency, and cross-zone charges where applicable.
 
-Để đảm bảo gói phản hồi quay lại đúng đường dịch NAT/connection tracking, nhiều triển khai Service sẽ **SNAT/masquerade** traffic external ở chế độ `Cluster`. Khi ấy ứng dụng backend có thể thấy **Node IP** (hoặc địa chỉ trung gian) thay cho IP client thật.
+To ensure return packets flow back through the NAT/connection-tracking node, many Service implementations **SNAT/masquerade** external traffic in `Cluster` mode. Consequently, backend apps often see a **Node IP** (or intermediate address) instead of the true client IP.
 
-Tuy nhiên **không thể khẳng định mọi cluster ở chế độ Cluster đều luôn SNAT và luôn mất source IP**: chi tiết phụ thuộc kube-proxy/CNI, cloud LB, proxy phía trước và cách lưu lượng vào. Phải **quan sát request log ở Pod** hoặc flow thực trong môi trường mình vận hành.
+However, **you cannot claim every cluster in `Cluster` mode always SNATs and hides source IPs**: details depend on kube-proxy/CNI, cloud LB, upstream proxies, and ingress path. Always **check request logs on the Pod** or real flows in your environment.
 
-Nếu ứng dụng cần IP người dùng để audit hoặc rate-limit, cần thiết kế đường bảo toàn source IP/hệ thống header tin cậy, không suy luận từ cấu hình Service một mình.
+If the app needs user IPs for auditing or rate limiting, design an explicit source-IP preservation path or trusted proxy header pipeline rather than guessing from Service YAML alone.
 
-## 4. `externalTrafficPolicy: Local`: endpoint cùng node và source IP
+## 4. `externalTrafficPolicy: Local`: Same-Node Endpoints and Source IP
 
-Cấu hình:
+Configuration:
 
 ```yaml
 spec:
@@ -150,48 +150,48 @@ spec:
   externalTrafficPolicy: Local
 ```
 
-Đối với external traffic đã được giao tới một node, Service dataplane chỉ chọn backend **trên node đó** theo điều kiện hợp lệ. Với ví dụ chỉ có web Pod trên Node A:
+For external traffic delivered to a node, the Service dataplane picks only eligible backends **on that node**. With `web` Pods only on Node A:
 
-| Gói external đến | Backend local trên node nhận | Kết quả thông thường |
+| External Packet Arrives At | Local `web` Backend on Receiving Node | Typical Result |
 |---|---|---|
-| `Node A:NodePort` | Có web-1/web-2 Ready. | Có thể chuyển tới Pod web trên Node A. |
-| `Node B:NodePort` | Không có web Pod local. | Thông thường **không được forward sang Node A**, nên request bị drop/không được phục vụ. |
+| `Node A:NodePort` | `web-1`/`web-2` Ready present. | Forwarded to a `web` Pod on Node A. |
+| `Node B:NodePort` | No local `web` Pod. | Normally **not forwarded to Node A**; request is dropped or refused. |
 
-**Không có local endpoint không có nghĩa toàn Service đã chết.** Nó chỉ có nghĩa node đó không phải điểm nhận external traffic hợp lệ cho Service ở chế độ Local.
+**Zero local endpoints does not mean the entire Service is dead.** It merely means that specific node is not an eligible external entry point under `Local` mode.
 
-### 4.1 Vì sao `Local` thường giúp giữ source IP?
+### 4.1. Why `Local` Usually Preserves Source IP
 
-Trong đường Service theo cơ chế node-proxy điển hình, khi không cần chuyển qua node khác, dataplane có thể tránh SNAT để Pod nhận **địa chỉ nguồn của gói client đi vào node**. Đây là lý do `externalTrafficPolicy: Local` được dùng khi cần client source IP và giảm extra hop giữa node.
+In standard node-proxy Service forwarding, avoiding cross-node jumps lets the dataplane skip SNAT so Pods see the **source IP of the client packet entering the node**. This is why `externalTrafficPolicy: Local` is chosen when source IP preservation and avoiding extra node hops matter.
 
-Nhưng nếu trước node có **L7 reverse proxy**, NAT gateway hoặc cloud LB chủ động SNAT, địa chỉ mà Pod thấy có thể vẫn là **LB/proxy IP**, không phải IP gốc của người dùng Internet. Nguồn IP thực cho audit có thể cần:
+Yet if an **L7 reverse proxy**, NAT gateway, or SNATing cloud LB sits in front of the node, the socket address seen by the Pod remains the **LB/proxy IP**, not the Internet user's IP. True audit source IPs may require:
 
-- cấu hình LB bảo toàn địa chỉ nguồn nếu provider hỗ trợ;
-- Proxy Protocol khi mọi thành phần hỗ trợ và được cấu hình thống nhất;
-- header như `X-Forwarded-For` do proxy tin cậy đặt, cùng danh sách **trusted proxies** và quy tắc không tin header từ client tùy ý;
-- mTLS hoặc identity ứng dụng nếu yêu cầu bảo mật không nên dựa riêng vào IP.
+- LB source-IP preservation mode if supported by the provider;
+- Proxy Protocol when every hop supports and enables it consistently;
+- Headers like `X-Forwarded-For` written by trusted proxies, paired with **trusted proxy lists** that ignore untrusted client-supplied headers;
+- mTLS or application identity when security controls shouldn't rely solely on IP addresses.
 
-**Local không tự cấp L7 authentication hoặc ngăn IP spoofing.**
+**`Local` does not automatically provide L7 authentication or prevent IP spoofing.**
 
-### 4.2 NodePort vẫn có port trên Service, nhưng node nào thực sự nhận được?
+### 4.2. NodePort Still Exists on the Service, Yet Which Nodes Actually Serve It?
 
-Một Service type NodePort có `spec.ports[].nodePort` trên dải cấu hình của cluster. Lưu lượng tới Node IP:NodePort còn phải thỏa:
+A NodePort Service assigns `spec.ports[].nodePort` from the cluster's configured range. Traffic to `NodeIP:NodePort` must still satisfy:
 
-1. Node IP có thể truy cập từ nguồn client.
-2. Firewall, security group và network routing cho phép.
-3. Service dataplane hỗ trợ và lập trình rule cho node/port.
-4. Với `externalTrafficPolicy: Local`, node có endpoint local phù hợp (ngoại lệ drain được nêu sau).
-5. Ứng dụng trên Pod thực sự nghe `targetPort` và Ready.
+1. Node IP is reachable from the client's network.
+2. Firewalls, security groups, and routing permit it.
+3. Service dataplane supports and programs rules for that node/port.
+4. With `externalTrafficPolicy: Local`, the node has an eligible local endpoint (noting drain exceptions below).
+5. The app inside the Pod listens on `targetPort` and is Ready.
 
-Không tự mở NodePort ra Internet để thử. `NodePort` là **bề mặt tiếp nhận thực tế**, không phải cổng ảo chỉ xuất hiện trong YAML.
+Never open NodePort to the Internet just to test. `NodePort` creates a **real network entry surface**, not an abstract setting confined to YAML.
 
-### 4.3 LoadBalancer và health check khi Local
+### 4.3. LoadBalancer and Health Checks Under `Local`
 
-Đối với Service `type: LoadBalancer`, khi external policy là `Local`, việc có backend **trên từng node** rất quan trọng. Nhiều load balancer/provider dựa vào **health checks** để chỉ gửi traffic tới node có local endpoint hoạt động.
+For `type: LoadBalancer` Services with `externalTrafficPolicy: Local`, having backends **on the right nodes** is critical. Load balancers/providers typically use **health checks** to send traffic only to nodes with active local endpoints.
 
-Kubernetes hỗ trợ trường `spec.healthCheckNodePort` cho **Service LoadBalancer với `externalTrafficPolicy: Local`**, thường được API tự cấp khi cần. Giá trị này phục vụ health check node của load balancer tương ứng, **không phải cổng HTTP ứng dụng** và không nên lấy làm địa chỉ client truy cập ứng dụng.
+Kubernetes supports `spec.healthCheckNodePort` for **LoadBalancer Services with `externalTrafficPolicy: Local`**, normally auto-allocated by the API when needed. This port serves the load balancer's node health probe—**it is not an HTTP app port** and should never be called by clients.
 
 ```yaml
-# Trích đoạn minh họa, không phải một Service đầy đủ:
+# Illustrative excerpt, not a complete Service manifest:
 spec:
   type: LoadBalancer
   externalTrafficPolicy: Local
@@ -201,164 +201,164 @@ spec:
       protocol: TCP
 ```
 
-Nếu một node hết local endpoint, health check cần đánh dấu node không đủ điều kiện để LB ngừng gửi traffic đến. **Có thể có độ trễ** giữa lúc Pod bắt đầu drain, endpoint thay đổi, kube-proxy/dataplane cập nhật và LB điều chỉnh danh sách backend. Do đó `Local` không tự bảo đảm zero-downtime.
+When a node loses its last local endpoint, health checks must mark the node unhealthy so the LB stops routing to it. **Convergence lags** can happen between Pod drain start, endpoint updates, kube-proxy/dataplane sync, and LB target updates. Thus `Local` does not guarantee zero dropped requests.
 
-Với LB gửi traffic **trực tiếp tới Pod IP** hoặc cách triển khai không dùng node forwarding như ví dụ trên, cần dựa vào tài liệu và metric của provider. Không khẳng định mọi cloud LB đều sử dụng `healthCheckNodePort` giống nhau.
+For LBs routing **directly to Pod IPs** or architectures skipping node forwarding, consult provider documentation and metrics; never assume all cloud LBs use `healthCheckNodePort` identically.
 
-### 4.4 Local, readiness và Pod đang terminating
+### 4.4. `Local`, Readiness, and Terminating Pods
 
-Quy tắc cơ bản là chỉ dùng **local endpoint phục vụ được**. Tuy nhiên, một số phiên bản/triển khai có cơ chế như **ProxyTerminatingEndpoints**: khi **tất cả endpoint local còn lại đều đang terminating**, dataplane có thể tiếp tục chuyển external traffic tới endpoint local đang terminating trong thời gian drain thay vì drop ngay. Cơ chế này giúp giảm mất request khi LB chưa kịp ngừng gửi tới node.
+The baseline rule picks only **eligible local endpoints**. However, some Kubernetes versions/dataplanes implement **`ProxyTerminatingEndpoints`**: when **all remaining local endpoints are terminating**, the dataplane may continue forwarding external traffic to local terminating endpoints during drain instead of dropping immediately, reducing dropped requests before the LB pulls the node.
 
-Vì vậy, đừng viết runbook khẳng định tuyệt đối “Pod bắt đầu terminating là mọi gói bị drop ngay”. Phải xem:
+Therefore, never write runbooks stating absolutely "the instant a Pod enters Terminating, all packets drop." Check:
 
-- phiên bản Kubernetes và khả năng của dataplane;
-- EndpointSlice `ready`, `serving`, `terminating`;
-- `terminationGracePeriodSeconds`, `preStop`, readiness và graceful shutdown của ứng dụng;
-- health check và tốc độ cập nhật LB backend.
+- Kubernetes version and dataplane capabilities;
+- EndpointSlice `ready`, `serving`, `terminating` fields;
+- `terminationGracePeriodSeconds`, `preStop`, readiness, and app graceful shutdown;
+- LB health check intervals and target update speed.
 
-Cũng **không** coi terminating endpoint là một backend đáng tin để mở kết nối dài hạn vô thời hạn.
+Also **never** rely on terminating endpoints as indefinite backends for long-lived new connections.
 
-## 5. `internalTrafficPolicy: Cluster`: đường ClusterIP mặc định
+## 5. `internalTrafficPolicy: Cluster`: Default ClusterIP Path
 
-Đường nội bộ thường là:
+The standard internal path:
 
 ```text
-Pod client
-  → DNS Service web.traffic-policy-lab.svc
+Client Pod
+  → Service DNS web.traffic-policy-lab.svc
   → ClusterIP:8080
   → Service dataplane
-  → một Ready endpoint PodIP:80
+  → an eligible Ready endpoint PodIP:80
 ```
 
-Với:
+With:
 
 ```yaml
 spec:
   internalTrafficPolicy: Cluster
 ```
 
-Client Pod trên Node B **có thể** nhận response từ web Pod ở Node A, nếu Service có Ready endpoint và mạng/policy cho phép. Client Pod trên Node A cũng có thể chọn endpoint ở node khác nếu tồn tại; `Cluster` không có nghĩa “bắt buộc đi chéo node”, chỉ là **được phép sử dụng endpoint toàn cluster**.
+a client Pod on Node B **can** receive responses from a `web` Pod on Node A if Ready endpoints and network policies permit. A client Pod on Node A may also hit a backend on another node if one exists; `Cluster` does not mean "force cross-node," only that **endpoints anywhere in the cluster are eligible**.
 
-Đây là lựa chọn phù hợp khi cần **độ phủ dịch vụ**: Pod client vẫn gọi được Service ngay cả khi không có backend local trên node của mình. Đánh đổi có thể là lưu lượng xuyên node/zone và latency.
+Choose this when **service availability across nodes** is the goal: client Pods keep reaching the Service even on nodes without local backends, trading off possible cross-node/zone hops and latency.
 
-### 5.1 `internalTrafficPolicy` không kiểm soát gì?
+### 5.1. What Does `internalTrafficPolicy` Not Control?
 
-- Không đổi DNS name hay ClusterIP của Service.
-- Không đổi selector hoặc tạo thêm Pod backend.
-- Không thay `targetPort`, listener hoặc cấu hình readiness của ứng dụng.
-- Không quyết định NodePort/LB external backend; đường đó do `externalTrafficPolicy` điều khiển.
-- Không tự hạn chế truy cập theo danh tính client; **NetworkPolicy/RBAC/TLS** là các cơ chế khác.
+- Does not change the Service DNS name or ClusterIP.
+- Does not modify the selector or create additional backend Pods.
+- Does not alter `targetPort`, listeners, or app readiness settings.
+- Does not govern NodePort/LB external backends; `externalTrafficPolicy` controls those.
+- Does not restrict access by client identity; **NetworkPolicy/RBAC/TLS** serve that role.
 
-Một client trong cluster **gọi NodePort** thay vì ClusterIP đang dùng một đường khác; không thể mặc định coi đó là ví dụ hợp lệ để chứng minh riêng `internalTrafficPolicy`.
+An in-cluster client **calling `NodeIP:NodePort`** instead of ClusterIP takes the external path; never use that to test `internalTrafficPolicy`.
 
-## 6. `internalTrafficPolicy: Local`: chỉ dùng backend trên node của client
+## 6. `internalTrafficPolicy: Local`: Same-Node Backends Only for Clients
 
-Khai báo:
+Declaration:
 
 ```yaml
 spec:
   internalTrafficPolicy: Local
 ```
 
-Ý nghĩa: với lưu lượng **nội bộ tới ClusterIP**, dataplane chỉ chọn endpoint **cục bộ trên node đang xử lý traffic**. Với ví dụ backend chỉ trên Node A:
+Meaning: for **internal traffic hitting ClusterIP**, the dataplane picks only endpoints **local to the node handling the traffic**. With backends only on Node A:
 
-| Client | Node chứa client | Local endpoint web | Kết quả kỳ vọng |
+| Client | Node Hosting Client | Local `web` Endpoint | Expected Outcome |
 |---|---|---|---|
-| Client Pod A | A | Có. | ClusterIP có thể phục vụ qua web local. |
-| Client Pod B | B | Không. | ClusterIP **không có backend hợp lệ tại Node B**; thường timeout/drop dù EndpointSlice toàn cluster có web Ready. |
+| Client Pod A | A | Yes. | ClusterIP serves via local `web` Pod. |
+| Client Pod B | B | No. | ClusterIP **has no valid backend on Node B**; normally times out or drops even though cluster EndpointSlices have Ready Pods. |
 
-Một client trên Node B tra DNS ra ClusterIP đúng vẫn có thể không kết nối được. Đó là **hành vi đúng theo policy Local**, không tự động là lỗi DNS hoặc CNI cross-node.
+A client on Node B still resolves `web` to the right ClusterIP via DNS yet fails to connect. This is **expected `Local` policy behavior**, not a DNS or cross-node CNI failure.
 
-### 6.1 Khi nào nên chọn Local nội bộ?
+### 6.1. When Should You Choose Internal `Local`?
 
-- Agent node-local hoặc daemon có **một backend trên mỗi node**, ví dụ cache/collector/proxy gần workload.
-- Dịch vụ muốn **tránh traffic xuyên node** và chấp nhận không phục vụ nếu node không có backend local.
-- Mô hình đặc biệt đã thiết kế fallback ở **cấp ứng dụng** hoặc bằng dịch vụ dự phòng riêng.
+- Node-local agents or daemons deployed **one backend per node**, such as local caches, telemetry collectors, or proxies.
+- Services designed strictly to **avoid cross-node traffic**, accepting local unavailability when a node lacks a local backend.
+- Specialized designs with **application-level fallback** or a separate backup Service.
 
-**Không nên dùng mặc định** cho API web thông thường có ít replica hơn số node. Nếu client chạy trên 20 node nhưng web chỉ trên ba node, `internalTrafficPolicy: Local` có thể khiến client trên 17 node không gọi được Service.
+**Never enable by default** for typical web APIs running fewer replicas than nodes. If clients span 20 nodes while `web` runs on three nodes, `internalTrafficPolicy: Local` breaks clients on 17 nodes.
 
-### 6.2 Local không tự nhân bản Pod lên mọi node
+### 6.2. `Local` Does Not Replicate Pods onto Every Node
 
-Chọn Local chỉ thay **cách Service tìm endpoint**, không sửa số replica hay scheduler placement.
+Setting `Local` changes only **how the Service selects endpoints**, not replica counts or scheduler placement.
 
-Nếu thật sự cần một agent trên mỗi node, có thể dùng **DaemonSet** (sau khi đánh giá selectors/taints/readiness) để tạo local backend. Nếu dùng Deployment, cần thiết kế topology spread/affinity/replicas hoặc controller phù hợp; `replicas=3` **không** bảo đảm mỗi node có đúng một Pod.
+If you truly need one agent per node, consider a **DaemonSet** (after evaluating selectors, taints, and readiness). With a Deployment, manage topology spread, affinity, replica counts, or controllers carefully; `replicas=3` **never** guarantees one Pod per node.
 
-Đặc biệt, một node có Pod web nhưng Pod đó **NotReady** không nhất thiết có endpoint local phục vụ được. `Local` không bỏ qua readiness để cứu request.
+Also, a node hosting a `web` Pod that is **NotReady** has no eligible local endpoint. `Local` does not bypass readiness to rescue requests.
 
-### 6.3 Khi nào cần ưu tiên gần thay vì bắt buộc cùng node?
+### 6.3. When Do You Want Nearby Preference Instead of Strict Same-Node Enforcement?
 
-Nếu mục tiêu là **thường chọn endpoint gần, nhưng vẫn cần fallback** khi local không có backend, hãy đánh giá những tính năng như **`trafficDistribution`**, topology-aware routing/hints hoặc chính sách riêng của dataplane nếu phiên bản hỗ trợ.
+If the goal is **normally preferring nearby endpoints while keeping fallback** when local backends are absent, evaluate **`trafficDistribution`**, topology-aware routing/hints, or dataplane-specific features if supported by your version.
 
-Điểm khác biệt quan trọng:
+Crucial distinction:
 
-- `internalTrafficPolicy: Local`: ràng buộc **cứng** về local endpoint.
-- Gợi ý ưu tiên theo topology: thiên về một nhóm endpoint nhưng có thể có cách fallback khác theo feature/dataplane.
+- `internalTrafficPolicy: Local`: **strict** constraint requiring local endpoints.
+- Topology preference hints: favor nearby endpoints while allowing fallback per feature/dataplane rules.
 
-Không coi `trafficDistribution` là cách viết khác của `internalTrafficPolicy` hoặc thêm một giá trị ngoài `Cluster/Local` vào hai trường policy. Khi đồng thời cấu hình cả hai, cần xác minh độ ưu tiên theo Kubernetes version; các ràng buộc bắt buộc của traffic policy thường chi phối tập endpoint được phép.
+Never confuse `trafficDistribution` with `internalTrafficPolicy` or try inserting values other than `Cluster`/`Local` into traffic policies. When both are set, check version precedence; strict traffic policy rules govern the eligible endpoint pool first.
 
-## 7. Bốn tổ hợp policy và tác động
+## 7. Four Policy Combinations and Their Effects
 
-Với Service NodePort có cả ClusterIP, các giá trị có thể kết hợp độc lập:
+For a NodePort Service (which also has a ClusterIP), the two fields combine independently:
 
-| `externalTrafficPolicy` | `internalTrafficPolicy` | Gói đến Node B:NodePort, backend chỉ ở A | Pod client trên B gọi ClusterIP |
+| `externalTrafficPolicy` | `internalTrafficPolicy` | Packet to `Node B:NodePort`, backend only on A | Client Pod on B calling ClusterIP |
 |---|---|---|---|
-| **Cluster** | **Cluster** | **Có thể** chuyển sang A. | **Có thể** chuyển sang A. |
-| **Local** | **Cluster** | Thông thường **không** được chuyển sang A. | **Có thể** chuyển sang A. |
-| **Cluster** | **Local** | **Có thể** chuyển sang A. | **Không có endpoint local ở B**. |
-| **Local** | **Local** | Không dùng backend remote cho external traffic. | Không dùng backend remote cho ClusterIP traffic. |
+| **Cluster** | **Cluster** | **Can** forward to A. | **Can** forward to A. |
+| **Local** | **Cluster** | Normally **not** forwarded to A. | **Can** forward to A. |
+| **Cluster** | **Local** | **Can** forward to A. | **No local endpoint on B**. |
+| **Local** | **Local** | No remote backends for external traffic. | No remote backends for ClusterIP traffic. |
 
-Kết quả “có thể” còn đòi hỏi backend Ready, routing, listener, policy và tài nguyên phù hợp; không phải một cam kết HTTP 200 tuyệt đối. Với external Local còn có ngoại lệ/độ trễ drain nêu ở phần 4.
+"Can" still requires Ready backends, routing, listeners, policies, and resources—never a blanket HTTP 200 guarantee. External `Local` also carries the drain exception/delay noted in Section 4.
 
 ```mermaid
 flowchart TD
-    C["Request đến Service"] --> D{"Đến địa chỉ nào?"}
+    C["Request arrives at Service"] --> D{"Which address was called?"}
     D -->|"ClusterIP"| I{"internalTrafficPolicy"}
-    D -->|"NodePort / LB external path"| E{"externalTrafficPolicy"}
-    I -->|"Cluster"| G["Chọn endpoint đủ điều kiện trên toàn cluster"]
-    I -->|"Local"| L["Chỉ endpoint local node nhận traffic nội bộ"]
+    D -->|"NodePort / external LB path"| E{"externalTrafficPolicy"}
+    I -->|"Cluster"| G["Pick eligible endpoint cluster-wide"]
+    I -->|"Local"| L["Only local endpoints on node handling internal traffic"]
     E -->|"Cluster"| G
-    E -->|"Local"| EL["Chỉ endpoint local node nhận external traffic"]
-    L --> Q{"Có local endpoint phục vụ?"}
+    E -->|"Local"| EL["Only local endpoints on node receiving external traffic"]
+    L --> Q{"Serving local endpoint exists?"}
     EL --> Q
-    Q -->|"Có"| P["Chuyển tới backend local"]
-    Q -->|"Không"| X["Không fallback remote; thường drop/không phục vụ<br/>xét thêm ngoại lệ terminating ở đường external"]
-    G --> A["Có thể chọn local hoặc remote endpoint"]
+    Q -->|"Yes"| P["Forward to local backend"]
+    Q -->|"No"| X["No remote fallback; normally drop/unserved<br/>note terminating exception on external path"]
+    G --> A["Can pick local or remote endpoint"]
 ```
 
-### 7.1 Những cơ chế không thay thế hai traffic policy
+### 7.1. Mechanisms That Do Not Replace Traffic Policies
 
-| Cơ chế | Mục đích | Khác hai traffic policy ở đâu? |
+| Mechanism | Purpose | How It Differs from Traffic Policies |
 |---|---|---|
-| **`sessionAffinity: ClientIP`** | Giữ xu hướng cùng client tới cùng backend trong một khoảng thời gian. | Không quyết định rằng backend phải cùng node; phạm vi backend vẫn chịu traffic policy. |
-| **Topology spread constraints** | Phân bố Pod trên node/zone khi scheduling. | Tác động **vị trí Pod**, không tự chọn backend cho một kết nối Service. |
-| **Pod affinity/anti-affinity** | Ràng buộc node placement của Pod. | Không thay quy tắc external/internal traffic của Service. |
-| **NetworkPolicy** | Cho phép/cấm traffic theo selector/IP/port nếu CNI enforce. | Có thể chặn cả endpoint hợp lệ theo traffic policy, nhưng không tạo local endpoint mới. |
-| **DNS/CoreDNS** | Phân giải Service name → IP/record. | Không chọn local/remote backend theo policy của Service thông thường. |
-| **Ingress/Gateway/mesh** | L7 routing, TLS, auth và các chính sách traffic khác khi được cài. | Có thể thay đổi đường vào và source IP; phải kiểm tra topology tổng thể. |
-| **`trafficDistribution`** | Đưa gợi ý phân phối theo topology trên bản hỗ trợ. | Là **ưu tiên**, không được coi là bắt buộc như `Local`. |
+| **`sessionAffinity: ClientIP`** | Keeps a client IP tending toward one backend over a window. | Does not require same-node backends; eligible pool still governed by traffic policies. |
+| **Topology spread constraints** | Spreads Pods across nodes/zones during scheduling. | Controls **Pod placement**, not per-connection Service backend choice. |
+| **Pod affinity / anti-affinity** | Constrains Pod node placement. | Does not alter Service external/internal traffic rules. |
+| **NetworkPolicy** | Allows/denies traffic by selector/IP/port if CNI enforces it. | Can block even valid endpoints under traffic policy, yet creates no local endpoints. |
+| **DNS / CoreDNS** | Resolves Service name → IP/record. | Does not choose local vs. remote backends for standard Services. |
+| **Ingress / Gateway / mesh** | L7 routing, TLS, auth, and advanced policies if installed. | Can alter entry paths and source IPs; inspect full topology. |
+| **`trafficDistribution`** | Suggests topology-based distribution on supported versions. | Soft **preference**, not strict enforcement like `Local`. |
 
-### 7.2 Source IP, health check và phân phối tải có liên quan
+### 7.2. Source IP, Health Checks, and Skewed Load Distribution
 
-Nếu bật `externalTrafficPolicy: Local` trên LB, thuật toán cân bằng tải ở **node level** có thể tạo lệch tải:
+With `externalTrafficPolicy: Local` on an LB, **node-level** balancing can create load skew:
 
-- Node A có **một** Pod Ready, Node C có **năm** Pod Ready.
-- LB chọn các node khỏe theo tỷ lệ gần tương đương.
-- Mỗi Pod trên Node A có thể nhận tỷ lệ traffic cao hơn các Pod trên Node C.
+- Node A has **one** Ready Pod; Node C has **five** Ready Pods.
+- The LB splits traffic roughly evenly across healthy nodes.
+- The single Pod on Node A receives far more traffic per Pod than each Pod on Node C.
 
-Đây không phải vi phạm Kubernetes; đó là kết quả của việc **chọn node trước, backend local sau** trong nhiều kiến trúc LB. Cần kiểm tra cách LB thực tế phân bổ, số endpoint mỗi node, HPA, topology spread và metrics per-Pod để tránh nóng cục bộ.
+This is not a Kubernetes bug; it is the natural result of **picking the node first and local backends second**. Review LB balancing, per-node endpoint counts, HPA, topology spread, and per-Pod metrics to avoid local hotspots.
 
-## 8. Thực hành lab hai node: quan sát Local và Cluster
+## 8. Two-Node Hands-On Lab: Observing Local and Cluster
 
-> **Cảnh báo:** `NodePort` mở một cổng trên mạng của node theo khả năng tiếp cận/firewall hiện có. Chỉ làm trên **cluster lab được cấp phép** với dải NodePort bị giới hạn truy cập, không tự mở firewall/security group hay tạo public LoadBalancer. Nếu cluster không cho phép NodePort hoặc chỉ có một node, hãy thực hành nhánh **ClusterIP/internalTrafficPolicy** hoặc phân tích bảng dự đoán thay vì cưỡng ép cấu hình production.
+> **Warning:** `NodePort` opens a port across node networks subject to existing reachability/firewalls. Run this only on an **authorized lab cluster** with restricted NodePort access—never open firewalls/security groups or create public LoadBalancers. If your cluster forbids NodePort or has only one node, run the **ClusterIP/`internalTrafficPolicy`** branch or work through the prediction table rather than forcing production changes.
 
-### 8.1 Chuẩn bị hai node khác nhau
+### 8.1. Prepare Two Distinct Nodes
 
-Cần ít nhất **hai node worker có thể chạy Pod**:
+You need at least **two worker nodes eligible to schedule Pods**:
 
-- **Node A:** nơi đặt đúng một web backend và client A.
-- **Node B:** nơi đặt client B, **không có web backend**.
+- **Node A:** hosts one web backend Pod and `client-a`.
+- **Node B:** hosts `client-b`, **with no web backend**.
 
-Dùng nhãn node tiêu chuẩn `kubernetes.io/hostname` để ràng buộc vị trí của Pod trong lab. Xem nhãn và tìm **hai giá trị khác nhau**:
+Use the standard `kubernetes.io/hostname` node label to pin Pod placement in the lab. Inspect labels to pick **two distinct values**:
 
 ```bash
 kubectl config current-context
@@ -367,23 +367,23 @@ kubectl get namespaces
 kubectl get namespace traffic-policy-lab
 ```
 
-Ghi lại hai giá trị nhãn `kubernetes.io/hostname` thực sự có trên hai node. **Không luôn giả định label value bằng Node.metadata.name**. Trong những manifest dưới đây, thay:
+Record the actual `kubernetes.io/hostname` label values on both nodes. **Never assume the label value always equals `Node.metadata.name`.** In the manifests below, replace:
 
-- `NODE_A_HOSTNAME_LABEL_VALUE` bằng **giá trị nhãn** của node A.
-- `NODE_B_HOSTNAME_LABEL_VALUE` bằng **giá trị nhãn** của node B.
+- `NODE_A_HOSTNAME_LABEL_VALUE` with Node A's **label value**.
+- `NODE_B_HOSTNAME_LABEL_VALUE` with Node B's **label value**.
 
-Nếu node A/B có taint khác mà Pod không dung thứ hoặc không đủ tài nguyên, Pod có thể Pending. Chọn **node lab được phép dùng** thay vì thêm toleration rộng hoặc gỡ taint hệ thống.
+If Node A or B has taints that reject normal Pods or lacks capacity, pick **authorized lab nodes** instead of adding broad tolerations or removing system taints.
 
-Nếu namespace lab chưa có và bạn được phép tạo:
+If the lab namespace does not exist and you are authorized to create it:
 
 ```bash
-# LỆNH GHI: chỉ trên cluster lab.
+# WRITE COMMAND: lab cluster only.
 kubectl create namespace traffic-policy-lab
 ```
 
-### 8.2 Manifest đầy đủ: web trên node A, hai client ở A và B
+### 8.2. Complete Manifest: Web on Node A, Clients on A and B
 
-Lưu tệp `traffic-policy-lab.yaml` dưới đây **sau khi thay hai giá trị node label**:
+Save as `traffic-policy-lab.yaml` **after substituting both node label values**:
 
 ```yaml
 apiVersion: apps/v1
@@ -440,7 +440,7 @@ spec:
       protocol: TCP
       port: 8080
       targetPort: http
-      # Không cố định nodePort: API cấp một port còn trống theo cấu hình cluster.
+      # Do not pin nodePort: API allocates an available port per cluster config.
 ---
 apiVersion: v1
 kind: Pod
@@ -487,31 +487,31 @@ spec:
           memory: 64Mi
 ```
 
-**Lưu ý về image:** Nginx/BusyBox chỉ là ví dụ học tập. Pod Security Admission hoặc image registry của cluster có thể yêu cầu image chạy non-root/được ký/dùng mirror khác; hãy chọn image lab được tổ chức phê duyệt và chỉnh listener/probe tương ứng, **không hạ chính sách bảo mật production** để chạy ví dụ.
+**Image note:** Nginx and BusyBox are educational examples. Pod Security Admission or private registries may require approved non-root/signed/mirrored images; adjust images, listeners, and probes accordingly—**never weaken production security policies** to run examples.
 
-Không thêm `hostNetwork: true` và không sửa CNI/Service CIDR. Để test locality có ý nghĩa, **web phải ở node A và client-b thực sự ở node B**.
+Do not add `hostNetwork: true` or alter CNI/Service CIDRs. For locality testing to be valid, **`web` must actually run on Node A and `client-b` on Node B**.
 
-### 8.3 Kiểm tra trước khi ghi, triển khai và xác nhận node
+### 8.3. Validate Before Writing, Deploy, and Confirm Node Placement
 
 ```bash
 kubectl apply --dry-run=server -f traffic-policy-lab.yaml
 kubectl diff -f traffic-policy-lab.yaml
 
-# LỆNH GHI, chỉ khi xác nhận đúng context và namespace lab:
+# WRITE COMMAND: only after verifying context and lab namespace:
 kubectl apply -f traffic-policy-lab.yaml
 
-# Quan sát:
+# Observe:
 kubectl rollout status deployment/lab-web -n traffic-policy-lab --timeout=180s
 kubectl get pods -n traffic-policy-lab -o wide
 kubectl get svc lab-web -n traffic-policy-lab -o wide
 kubectl get endpointslices -n traffic-policy-lab -l kubernetes.io/service-name=lab-web -o yaml
 ```
 
-**Điều kiện lab PASS trước khi tiếp tục:** `lab-web` có một Pod Ready tại node A; `client-a` Running tại node A; `client-b` Running tại node B; Service có EndpointSlice backend Ready. Nếu scheduler không đặt đúng các node hoặc Pod còn Pending, **dừng tại đây và sửa điều kiện lab**, không suy từ request timeout rằng traffic policy đã hoạt động.
+**Lab PASS prerequisite before continuing:** `lab-web` has one Ready Pod on Node A; `client-a` is Running on Node A; `client-b` is Running on Node B; Service has a Ready EndpointSlice backend. If the scheduler fails to place Pods on the intended nodes or Pods stay Pending, **stop here and resolve placement** rather than mistaking scheduling failure for traffic policy behavior.
 
-`kubectl diff` có thể trả exit code `1` vì có thay đổi dự kiến. Server-side dry-run chỉ kiểm tra schema/admission, không bảo đảm node scheduling/image pull thành công.
+`kubectl diff` may exit `1` for expected diffs. Server-side dry-run validates schema/admission only and cannot guarantee scheduling or image pulls succeed.
 
-### 8.4 Đọc ClusterIP, NodePort và EndpointSlice
+### 8.4. Inspect ClusterIP, NodePort, and EndpointSlice
 
 ```bash
 kubectl get svc lab-web -n traffic-policy-lab -o yaml
@@ -522,68 +522,68 @@ kubectl get endpointslices -n traffic-policy-lab \
   -l kubernetes.io/service-name=lab-web -o yaml
 ```
 
-Ghi lại:
+Record:
 
-- **ClusterIP:** địa chỉ client Pod sẽ gọi tại port 8080.
-- **NodePort:** cổng API được cấp, không hard-code `30080` hoặc một số bất kỳ.
-- **PodIP của web:** endpoint cuối cùng nghe TCP/80.
-- **Node chứa web:** xác nhận chỉ Node A có Ready endpoint.
-- **Node IP:** từ `kubectl get nodes -o wide`; Node IP có thể chỉ private/routable trong mạng lab.
+- **ClusterIP:** address client Pods call on port 8080.
+- **NodePort:** API-allocated port—never hardcode `30080` or guess a number.
+- **PodIP of web:** final endpoint listening on TCP/80.
+- **Node hosting web:** confirm only Node A holds a Ready endpoint.
+- **Node IPs:** from `kubectl get nodes -o wide`; Node IPs may be private/routable only inside the lab network.
 
-### 8.5 Baseline: cả hai policy là Cluster
+### 8.5. Baseline: Both Policies Set to `Cluster`
 
-Từ hai Pod client:
+From both client Pods:
 
 ```bash
-# DNS không phụ thuộc hai traffic policy trong mô hình Service thông thường.
+# DNS does not depend on either traffic policy in normal Services.
 kubectl exec -n traffic-policy-lab client-a -- nslookup lab-web
 kubectl exec -n traffic-policy-lab client-b -- nslookup lab-web
 
-# Gọi ClusterIP bằng tên Service, port 8080.
+# Call ClusterIP via Service name, port 8080.
 kubectl exec -n traffic-policy-lab client-a -- wget -qO- http://lab-web:8080/
 kubectl exec -n traffic-policy-lab client-b -- wget -qO- http://lab-web:8080/
 ```
 
-**Kỳ vọng:** cả hai client gọi được, vì `internalTrafficPolicy: Cluster` cho phép chọn web endpoint trên Node A ngay cả khi client ở Node B. Nếu baseline đã lỗi, kiểm tra DNS/EndpointSlice/listener/CNI/NetworkPolicy trước khi chuyển policy.
+**Expected:** both clients succeed, because `internalTrafficPolicy: Cluster` allows selecting the `web` endpoint on Node A even when the client runs on Node B. If baseline fails, fix DNS, EndpointSlice, listeners, CNI, or NetworkPolicies before switching policies.
 
-Nếu BusyBox build của môi trường thiếu `wget` hoặc `nslookup`, dùng debug image được phê duyệt; không tự cài công cụ trong Pod production.
+If your environment's BusyBox lacks `wget` or `nslookup`, use an approved debug image; never install packages into production Pods.
 
-### 8.6 Chuyển duy nhất internal policy sang Local
+### 8.6. Switch Only Internal Policy to `Local`
 
-Ở lab, cập nhật trực tiếp Service **không sửa Deployment hay Pod**:
+In the lab, patch the Service directly **without touching the Deployment or Pods**:
 
 ```bash
-# LỆNH GHI trong lab:
+# WRITE COMMAND in lab:
 kubectl patch svc lab-web -n traffic-policy-lab \
   --type=merge \
   -p '{"spec":{"internalTrafficPolicy":"Local"}}'
 
-# Xác nhận spec hiện tại:
+# Verify current spec:
 kubectl get svc lab-web -n traffic-policy-lab \
   -o jsonpath='{.spec.internalTrafficPolicy}{"\n"}{.spec.externalTrafficPolicy}{"\n"}'
 
-# Kiểm tra lại cùng đường:
+# Re-test the exact same path:
 kubectl exec -n traffic-policy-lab client-a -- wget -qO- http://lab-web:8080/
 kubectl exec -n traffic-policy-lab client-b -- wget -T 5 -qO- http://lab-web:8080/
 ```
 
-**Kỳ vọng khi policy đã được dataplane đồng bộ:**
+**Expected once the dataplane syncs the policy:**
 
-| Client | Kết quả | Tại sao |
+| Client | Result | Why |
 |---|---|---|
-| `client-a` tại Node A | Thành công. | Node A có web endpoint local. |
-| `client-b` tại Node B | Không kết nối/timeout. | Node B không có endpoint web local; Local không fallback remote. |
+| `client-a` on Node A | Succeeds. | Node A has a local `web` endpoint. |
+| `client-b` on Node B | Fails / times out. | Node B lacks local `web` endpoints; `Local` does not fall back remotely. |
 
-Dù `client-b` có thể vẫn phân giải `lab-web` ra **cùng ClusterIP**, đường Service theo Local không chọn web Pod bên Node A. Đó là bằng chứng cho thấy **DNS hoạt động không đồng nghĩa Service thông**.
+Even though `client-b` still resolves `lab-web` to the **same ClusterIP**, the `Local` Service path rejects routing to Node A's `web` Pod. That proves **working DNS does not imply Service connectivity succeeds**.
 
-Nếu `client-b` vẫn được, kiểm tra Service spec, chính xác vị trí node, thời gian đồng bộ dataplane, CNI/Service implementation và việc client có thực sự gọi ClusterIP hay đang đi qua proxy. Đừng gán lỗi cho Kubernetes chỉ từ một lần chạy.
+If `client-b` still succeeds, check Service spec, exact node placement, dataplane sync delay, CNI/Service implementation, and whether the client actually called ClusterIP directly instead of a proxy. Do not blame Kubernetes from a single run.
 
-### 8.7 Đưa internal về Cluster, chuyển external sang Local
+### 8.7. Restore Internal to `Cluster`, Switch External to `Local`
 
-Để quan sát riêng đường external mà không bị nhầm với internal, đưa internal trở lại Cluster và đổi external sang Local:
+To isolate the external path without mixing internal restrictions, restore internal to `Cluster` and switch external to `Local`:
 
 ```bash
-# LỆNH GHI trong lab:
+# WRITE COMMAND in lab:
 kubectl patch svc lab-web -n traffic-policy-lab \
   --type=merge \
   -p '{"spec":{"internalTrafficPolicy":"Cluster","externalTrafficPolicy":"Local"}}'
@@ -591,30 +591,30 @@ kubectl patch svc lab-web -n traffic-policy-lab \
 kubectl get svc lab-web -n traffic-policy-lab -o yaml
 ```
 
-Nếu có **máy client nằm ngoài cluster nhưng truy cập được mạng node lab**, và firewall/ACL hiện có **cho phép đúng NodePort**, lấy Node A/Node B InternalIP hoặc IP truy cập được, cùng NodePort đã được cấp:
+If you have an **external client machine able to reach the lab node network** and existing firewalls/ACLs **permit that exact NodePort**, substitute Node A and Node B's reachable IPs and the allocated NodePort:
 
 ```bash
-# Chạy trên máy client ngoài cluster được phép truy cập node lab.
-# Thay cả ba placeholder bằng địa chỉ/cổng thực, không dùng IP giả định.
+# Run on an authorized external client machine able to reach lab nodes.
+# Replace all three placeholders with actual addresses/port, never assumed IPs.
 curl -v --connect-timeout 5 http://<node-a-reachable-ip>:<allocated-node-port>/
 curl -v --connect-timeout 5 http://<node-b-reachable-ip>:<allocated-node-port>/
 ```
 
-**Kỳ vọng của đường NodePort trong mô hình hỗ trợ:**
+**Expected on supporting NodePort dataplanes:**
 
-- **Node A:** có endpoint local, thường kết nối thành công.
-- **Node B:** không có endpoint local, thường không phục vụ dù Node A đang có backend khỏe.
+- **Node A:** has a local endpoint, normally succeeds.
+- **Node B:** lacks a local endpoint, normally fails to serve even while Node A has a healthy backend.
 
-Nếu máy ngoài **không route tới node private IP**, NodePort bị firewall chặn, cluster dùng LB trực tiếp tới Pod hoặc dataplane quản trị đặc thù, **không thể dùng test trên để xác nhận externalTrafficPolicy**. Dừng tại phần phân tích lý thuyết/Service spec, **không mở port public hoặc chỉnh security group** để cưỡng ép bài lab.
+If the external host **cannot route to private node IPs**, firewalls block NodePort, the cluster uses direct-to-Pod LBs, or uses a managed dataplane, **this test cannot verify `externalTrafficPolicy`**. Stop at the theoretical/Service-spec check—**never open public ports or alter security groups** to force the lab test.
 
-Để tìm source IP trên đường có thể truy cập, hãy dùng access log của web hoặc công cụ quan sát được phê duyệt; mặc định Nginx thường ghi client address trong access log nhưng kết quả phụ thuộc LB/proxy/NAT. Không dùng `X-Forwarded-For` tùy ý do client tự gửi như chứng cứ tin cậy.
+To inspect observed source IPs on reachable paths, read web access logs or approved observability tools; default Nginx logs client addresses, subject to LB/proxy/NAT hops. Never trust arbitrary client-sent `X-Forwarded-For` headers as proof.
 
-### 8.8 Kết hợp hai policy và phục hồi manifest nguồn
+### 8.8. Combine Both Policies and Restore the Source Manifest
 
-Sau khi thử riêng hai hướng, có thể chuyển cả hai sang Local rồi đối chiếu bảng phần 7, nhưng **không cần** tạo public LoadBalancer. Khi kết thúc, trả cả hai policy về Cluster:
+After testing both directions independently, you can set both to `Local` and verify against Section 7's table, **without** creating a public LoadBalancer. Afterward, reset both back to `Cluster`:
 
 ```bash
-# LỆNH GHI trong lab:
+# WRITE COMMAND in lab:
 kubectl patch svc lab-web -n traffic-policy-lab \
   --type=merge \
   -p '{"spec":{"internalTrafficPolicy":"Cluster","externalTrafficPolicy":"Cluster"}}'
@@ -623,41 +623,41 @@ kubectl get svc lab-web -n traffic-policy-lab \
   -o jsonpath='{.spec.internalTrafficPolicy}{" / "}{.spec.externalTrafficPolicy}{"\n"}'
 ```
 
-Đối với workload do **GitOps/Helm** quản lý, thay đổi phải được phản ánh ở **source manifest/charts** thay vì patch trực tiếp trên production. Nếu source vẫn là Cluster nhưng bạn patch Local, controller GitOps có thể revert; nếu source là Local nhưng bạn patch Cluster, lỗi có thể quay lại ở lần reconcile tiếp theo.
+For workloads managed by **GitOps/Helm**, reflect changes in **source manifests/charts** rather than live-patching production. If the source says `Cluster` and you patch `Local`, GitOps reverts it; if the source says `Local` and you patch `Cluster`, the bug returns on the next sync.
 
-### 8.9 Dọn tài nguyên đúng phạm vi
+### 8.9. Clean Up Within Scope
 
-Chỉ khi lab hoàn toàn do bạn sở hữu:
+Only if the lab belongs exclusively to you:
 
 ```bash
-# LỆNH GHI, không chạy với namespace dùng chung/production.
+# WRITE COMMAND; never run on shared or production namespaces.
 kubectl delete pod client-a client-b -n traffic-policy-lab --ignore-not-found
 kubectl delete deployment lab-web -n traffic-policy-lab --ignore-not-found
 kubectl delete service lab-web -n traffic-policy-lab --ignore-not-found
 ```
 
-Không mặc định xóa namespace vì có thể có tài nguyên người khác. Xóa Service NodePort đóng đường truy cập tương ứng của Service đó, nhưng không “thu hồi” mọi route/firewall/LB do hệ thống khác quản lý nếu đã thiết lập riêng; bài lab này không chủ động tạo chúng.
+Do not blindly delete the namespace if others might share it. Deleting a NodePort Service closes its Kubernetes NodePort path, yet does not tear down external routes, firewalls, or LBs managed elsewhere—none of which this lab created.
 
-## 9. Xử lý sự cố theo tầng: policy hay mạng hỏng?
+## 9. Layer-by-Layer Troubleshooting: Policy or Broken Network?
 
-| Triệu chứng | Giả thuyết cần ưu tiên | Kiểm tra |
+| Symptom | Priority Hypothesis | Check |
 |---|---|---|
-| DNS ra đúng ClusterIP, chỉ client trên một số node timeout | `internalTrafficPolicy: Local` và node đó thiếu endpoint local. | So client node, backend node, Service spec, EndpointSlice Ready. |
-| Node A:NodePort được, Node B:NodePort không | `externalTrafficPolicy: Local`; Node B thiếu endpoint local; hoặc firewall/NodePort. | Service policy, endpoint/node mapping, route và firewall theo quyền. |
-| External client thấy Node IP thay vì IP thật | `Cluster` path SNAT hoặc LB/proxy NAT. | App log, LB topology, dataplane/NAT; thử Local khi an toàn. |
-| Đặt `externalTrafficPolicy: Local` nhưng Pod vẫn thấy LB IP | LB/proxy phía trước đã SNAT. | LB source preservation/Proxy Protocol/trusted headers. |
-| Internal Local và Pod service có Ready replicas nhưng lỗi | Replicas nằm ở node **khác** với client. | `kubectl get pods -o wide`, EndpointSlice/targetRef. |
-| Đổi sang Local, traffic bất cân đối | Số Pod local theo node không đều; LB cân bằng theo node. | Per-node endpoint count, request metrics, LB algorithm. |
-| LoadBalancer Local gây 503 ngắt quãng khi drain | Health check cập nhật trễ, local endpoints đang terminating, grace period ngắn. | LB targets/healthCheckNodePort, EndpointSlice conditions, events. |
-| Internal Cluster được, Internal Local lỗi | Không có local endpoint; đây có thể là ngữ nghĩa đúng. | Client/node/backend placement, readiness. |
-| Cả Cluster và Local đều lỗi | Service selector/targetPort sai, không có Ready endpoints, CNI/policy hoặc app listener. | Service/EndpointSlice, PodIP:targetPort trực tiếp và events. |
-| `kubectl port-forward` được nhưng NodePort không được | Port-forward đi qua API/kubelet, không kiểm chứng NodePort/firewall/LB. | Test từ external client được phép, node route và Service policy. |
-| NodePort không vào được từ laptop | Node IP private không route, SG/firewall, NodePort không mở. | Xác minh trước khi quy cho policy. |
-| Client nội bộ dùng NodeIP:NodePort cho kết quả “ngược” | Nó đang đi đường NodePort, không phải thử thuần internal ClusterIP. | Kiểm tra đích thực tế: DNS/ClusterIP hay NodeIP:NodePort. |
-| Chỉ request lớn/connection dài gặp lỗi | MTU, conntrack, LB idle timeout, drain hoặc app. | Network metrics, request trace, LB/cgroup và application logs. |
-| Một số Pod NotReady sau rollout | Endpoint local bị loại khỏi tập hợp lệ; Local gây mất phục vụ trên node đó. | Readiness/startup, Pod/EndpointSlice, rollout history. |
+| DNS returns right ClusterIP, clients on certain nodes time out | `internalTrafficPolicy: Local` and those nodes lack local endpoints. | Compare client node, backend node, Service spec, Ready EndpointSlices. |
+| `Node A:NodePort` works, `Node B:NodePort` fails | `externalTrafficPolicy: Local`; Node B lacks local endpoints; or firewall/NodePort. | Service policy, endpoint/node mapping, routes, and firewalls per permissions. |
+| External clients show Node IP instead of real IP | `Cluster` path SNAT or LB/proxy NAT. | App logs, LB topology, dataplane/NAT; test `Local` safely. |
+| Set `externalTrafficPolicy: Local` yet Pod still sees LB IP | Upstream LB/proxy performs SNAT. | LB source preservation / Proxy Protocol / trusted headers. |
+| Internal `Local` with Ready replicas still fails | Replicas run on a **different** node from the client. | `kubectl get pods -o wide`, EndpointSlice/`targetRef`. |
+| Switching to `Local` skews traffic unevenly | Uneven local Pod count per node; LB balances by node. | Per-node endpoint count, request metrics, LB algorithm. |
+| LoadBalancer `Local` drops 503s during drains | Health check lag, terminating local endpoints, short grace period. | LB targets/`healthCheckNodePort`, EndpointSlice conditions, Events. |
+| Internal `Cluster` works, internal `Local` fails | No local endpoint; expected `Local` semantics. | Client/node/backend placement, readiness. |
+| Both `Cluster` and `Local` fail | Wrong Service selector/`targetPort`, zero Ready endpoints, CNI/policy, or app listener. | Service/EndpointSlice, direct `PodIP:targetPort`, Events. |
+| `kubectl port-forward` works while NodePort fails | Port-forward tunnels via API/kubelet, not testing NodePort/firewalls/LB. | Test from authorized external client, node routes, Service policy. |
+| NodePort unreachable from laptop | Private Node IP unroutable, SG/firewall, NodePort closed. | Check reachability before blaming traffic policy. |
+| Internal client using `NodeIP:NodePort` gives "opposite" result | It took the NodePort path, not testing pure internal ClusterIP. | Check actual destination: DNS/ClusterIP vs. `NodeIP:NodePort`. |
+| Only large requests or long connections fail | MTU, conntrack, LB idle timeout, draining, or app bug. | Network metrics, request traces, LB/cgroup and app logs. |
+| Some Pods NotReady after rollout | Local endpoint removed from eligible set; `Local` breaks that node. | Readiness/startup, Pod/EndpointSlices, rollout history. |
 
-### 9.1 Runbook chẩn đoán chỉ đọc
+### 9.1. Read-Only Diagnostic Runbook
 
 ```bash
 kubectl config current-context
@@ -671,155 +671,155 @@ kubectl get events -n traffic-policy-lab \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Sau đó lập bảng: **node nhận external traffic**, **node của client Pod**, **node của từng Ready endpoint**, **giá trị hai traffic policy**. Hỏi đúng câu:
+Next, build a table listing: **external traffic-receiving nodes**, **client Pod node**, **each Ready endpoint's node**, and **both traffic policy values**. Ask specifically:
 
-1. Request tới **ClusterIP** hay **NodePort/LoadBalancer**?
-2. Policy tương ứng là `Cluster` hay `Local`?
-3. Node nhận traffic có endpoint local Ready không?
-4. Nếu Cluster, có đường Pod-to-Pod giữa node không?
-5. Nếu Local, LB/NodePort có đang gửi tới node **không có endpoint**?
-6. Có network policy, firewall, service mesh hoặc L7 proxy chặn đường đó không?
-7. App có listener ở `targetPort`, readiness thực đạt và còn kết nối cũ không?
-8. Có đang trong rollout/drain/termination với EndpointSlice điều kiện thay đổi không?
+1. Did the request call **ClusterIP** or **NodePort/LoadBalancer**?
+2. Is the corresponding policy `Cluster` or `Local`?
+3. Does the receiving node have a Ready local endpoint?
+4. If `Cluster`, is cross-node Pod-to-Pod connectivity healthy?
+5. If `Local`, is an LB/NodePort sending traffic to a node **with zero endpoints**?
+6. Are NetworkPolicies, firewalls, service meshes, or L7 proxies blocking the path?
+7. Is the app listening on `targetPort`, passing readiness, or holding stale connections?
+8. Is a rollout/drain/termination currently shifting EndpointSlice conditions?
 
-### 9.2 Phân biệt ba loại địa chỉ trong kết quả
+### 9.2. Distinguishing Three Address Types in Findings
 
-- **Service ClusterIP:** không đổi chỉ vì chọn Local; DNS thông thường vẫn trả cùng ServiceIP.
-- **Pod IP:** endpoint thật, có thể thay khi Pod bị tạo lại.
-- **Node IP/LoadBalancer IP:** điểm đi vào external traffic, chịu route/firewall/NAT/provider.
+- **Service ClusterIP:** unchanged by picking `Local`; standard DNS still returns the same ServiceIP.
+- **Pod IP:** real backend endpoint, subject to change when Pods are recreated.
+- **Node IP / LoadBalancer IP:** external entry point, governed by routing, firewalls, NAT, and providers.
 
-Khi thấy lỗi, ghi cả **IP:port nguồn/đích, thời điểm và node liên quan**, không chỉ chụp một dòng `kubectl get svc`. DNS trả đúng ClusterIP chưa chứng minh có endpoint local cho `internalTrafficPolicy: Local`.
+When filing findings, record **source/destination IP:port, timestamp, and involved nodes**—not just a screenshot of `kubectl get svc`. DNS returning the right ClusterIP does not prove a local endpoint exists for `internalTrafficPolicy: Local`.
 
-### 9.3 Không nhầm policy chuyển lưu lượng với NetworkPolicy
+### 9.3. Do Not Confuse Traffic Policies with NetworkPolicy
 
-`externalTrafficPolicy/internalTrafficPolicy` **chọn phạm vi backend**; NetworkPolicy (nếu CNI hỗ trợ) **cho phép hoặc chặn kết nối** theo selector/IP/port. Một endpoint local đúng vẫn có thể không truy cập được vì NetworkPolicy ingress/egress, firewall hoặc ứng dụng.
+`externalTrafficPolicy`/`internalTrafficPolicy` **define endpoint selection scope**; NetworkPolicy (when CNI-enforced) **permits or blocks connections** by selector/IP/port. A valid local endpoint can still be unreachable due to ingress/egress NetworkPolicies, firewalls, or application failures.
 
-Ngược lại, mở toàn bộ NetworkPolicy không làm Service Local tự chuyển tới backend ở node khác. **Không tắt default-deny policy production để cứu một Service Local thiếu endpoint**: hãy sửa phân bố Pod/traffic policy theo thiết kế đã duyệt.
+Conversely, opening all NetworkPolicies will not make a `Local` Service forward to a backend on another node. **Never disable production default-deny policies to "rescue" a `Local` Service lacking local endpoints**: fix Pod placement or traffic policies via an approved design.
 
-## 10. Chọn policy theo tình huống vận hành
+## 10. Choosing Policies by Operational Scenario
 
-### 10.1 Web/API tổng quát nhiều replica
+### 10.1. General Multi-Replica Web/API
 
-**Ưu tiên cân nhắc:** `internalTrafficPolicy: Cluster`, `externalTrafficPolicy: Cluster` khi khả năng truy cập rộng và tính đơn giản quan trọng, chấp nhận có thể phát sinh cross-node hop và phụ thuộc đường NAT.
+**Prefer:** `internalTrafficPolicy: Cluster`, `externalTrafficPolicy: Cluster` when broad reachability and simplicity matter, accepting possible cross-node hops and NAT behavior.
 
-Nếu cần **source IP thực** cho external request, đánh giá `externalTrafficPolicy: Local` cùng kiến trúc LB hỗ trợ, số Pod đủ phân bố, health check/drain và cân bằng tải. Không bật Local riêng lẻ trên một Deployment chỉ có một Pod rồi giả định LB sẽ vẫn phân phối vào mọi node.
+If **real source IP** is required for external requests, evaluate `externalTrafficPolicy: Local` alongside supporting LB health checks, sufficient Pod spread, draining, and load balancing. Never flip `Local` on a single-Pod Deployment expecting the LB to keep distributing across all nodes.
 
-### 10.2 Node-local collector hoặc cache
+### 10.2. Node-Local Collector or Cache
 
-**Ưu tiên cân nhắc:** `internalTrafficPolicy: Local` khi workload backend được phân bố theo node (thường qua DaemonSet) và client **phải** sử dụng local agent. Kiểm tra cả taints/tolerations, node labels, scheduler và readiness.
+**Prefer:** `internalTrafficPolicy: Local` when backends are distributed per node (usually via DaemonSet) and clients **must** hit their local agent. Verify taints/tolerations, node labels, scheduling, and readiness.
 
-Nếu một số node không thể chạy agent nhưng client trên các node đó vẫn phải dùng dịch vụ, **Local có thể không phù hợp**; dùng Cluster hoặc đường dự phòng rõ ràng.
+If some nodes cannot run the agent yet clients on those nodes still need the service, **`Local` may not fit**; use `Cluster` or an explicit fallback path.
 
-### 10.3 Production LoadBalancer với nguồn IP cần audit
+### 10.3. Production LoadBalancer Requiring Auditable Source IP
 
-Trước khi áp Local:
+Before enabling `Local`:
 
-1. Xác định LB hoạt động ở L4 hay L7, có SNAT không, backend là NodeIP hay PodIP.
-2. Xác minh Service type, `externalTrafficPolicy` và cách health check của provider.
-3. Kiểm tra Pod phân bố theo node/zone, EndpointSlice readiness và drain.
-4. Tính tải trên **mỗi node** so với số Pod local.
-5. Xác định đường bảo toàn source IP hoặc trusted proxy headers thực tế.
-6. Test từ mạng khách thật (được cấp phép), có rollout/canary và rollback.
-7. Theo dõi latency, 5xx, dropped connections, source IP, LB target health và availability.
+1. Confirm whether the LB is L4 or L7, whether it SNATs, and whether backends are NodeIPs or PodIPs.
+2. Verify Service type, `externalTrafficPolicy`, and provider health check mechanics.
+3. Verify Pod spread across nodes/zones, EndpointSlice readiness, and draining.
+4. Calculate load **per node** relative to local Pod counts.
+5. Verify actual source IP preservation or trusted proxy header chains.
+6. Test from authorized external client networks with rollout/canary and rollback plans.
+7. Monitor latency, 5xx errors, dropped connections, source IPs, LB target health, and availability.
 
-Không lấy `externalTrafficPolicy: Local` làm thay thế WAF, auth hoặc TLS. Nếu không có yêu cầu cụ thể về source IP/đường local, Cluster thường ít phụ thuộc placement hơn.
+Never treat `externalTrafficPolicy: Local` as a substitute for WAF, auth, or TLS. Without strict source IP or local-path needs, `Cluster` is far less fragile to Pod placement.
 
-### 10.4 Cần latency thấp nhưng không muốn request fail khi thiếu local Pod
+### 10.4. Need Low Latency Without Failing When Local Pods Are Missing
 
-Thay vì ràng buộc cứng `internalTrafficPolicy: Local`, cân nhắc topology hints/`trafficDistribution` khi được hỗ trợ và thử nghiệm trên cluster thực. Có thể kết hợp scheduler topology spread để giảm cross-zone traffic và tăng khả năng có endpoint gần, nhưng phải phân biệt **placement** với **endpoint selection**.
+Instead of hard-locking `internalTrafficPolicy: Local`, evaluate topology hints/`trafficDistribution` where supported and test on a real cluster. Pair with scheduler topology spread to reduce cross-zone traffic and increase nearby endpoints, while distinguishing **placement** from **endpoint selection**.
 
-Đừng cố thêm một trường DNS hoặc đổi `sessionAffinity` để đạt tác dụng “fallback khi thiếu Pod local”: những cơ chế đó giải quyết bài toán khác.
+Never tweak DNS or `sessionAffinity` expecting "remote fallback when local Pods are absent"—those solve completely different problems.
 
-## 11. Bài tập tình huống
+## 11. Scenario Exercises
 
-### Tình huống A — Chỉ một node nhận NodePort
+### Scenario A — Only One Node Serves NodePort
 
-Một Service có `externalTrafficPolicy: Local`, ba node worker, Deployment chỉ có một Pod Ready ở Node A. Client ngoài gọi Node A:NodePort được, Node B và Node C timeout.
+A Service uses `externalTrafficPolicy: Local` across three worker nodes, while the Deployment has only one Ready Pod on Node A. External clients succeed against `Node A:NodePort` and time out against Node B and Node C.
 
-**Câu hỏi:** Có phải ClusterIP hoặc CoreDNS hỏng không? Nêu hai phương án cải thiện availability mà vẫn cân nhắc source IP.
+**Question:** Are ClusterIP or CoreDNS broken? Suggest two ways to improve availability while considering source IP requirements.
 
-**Gợi ý:** Đây có thể là hành vi đúng của Local. Dùng LB health check loại node thiếu endpoint và tăng/phân bổ backend trên các node dự kiến; hoặc đổi Cluster nếu chấp nhận đường chuyển tiếp remote/SNAT, sau khi cân nhắc yêu cầu nguồn IP.
+**Hint:** This is expected `Local` behavior. Use LB health checks to pull nodes lacking endpoints and scale/spread backends across target nodes—or switch to `Cluster` (accepting remote forwarding/SNAT) after reviewing source IP requirements.
 
-### Tình huống B — Pod client chỉ lỗi trên một số node
+### Scenario B — Client Pods Fail Only on Certain Nodes
 
-Client trên Node A gọi `web.svc:8080` thành công, client Node B gọi cùng tên bị timeout. DNS đều trả đúng ClusterIP, web chỉ chạy trên A, Service có `internalTrafficPolicy: Local`.
+Clients on Node A call `web.svc:8080` cleanly, while clients on Node B time out on the exact same name. DNS returns the right ClusterIP on both, `web` runs only on Node A, and the Service sets `internalTrafficPolicy: Local`.
 
-**Câu hỏi:** Lớp nào giải thích khác biệt và cách kiểm chứng không sửa production?
+**Question:** Which layer explains the discrepancy, and how do you verify without altering production?
 
-**Gợi ý:** Local endpoint selection. Đọc Service spec, Pod-to-node mapping, EndpointSlice Ready và kiểm tra đường ClusterIP từ hai node trên lab.
+**Hint:** Local endpoint selection. Read the Service spec, Pod-to-node mapping, Ready EndpointSlices, and reproduce ClusterIP calls from two nodes in a lab.
 
-### Tình huống C — Internal Local nhưng external Cluster
+### Scenario C — Internal `Local` Yet External `Cluster`
 
-Ứng dụng trên Node B gọi ClusterIP thất bại, nhưng client ngoài gọi Node B:NodePort lại thành công dù backend chỉ ở Node A.
+Apps on Node B fail calling ClusterIP, while external callers hitting `Node B:NodePort` succeed even though backends run only on Node A.
 
-**Giải thích:** `internalTrafficPolicy: Local` chặn fallback cho ClusterIP từ B; `externalTrafficPolicy: Cluster` cho phép external traffic vào B chuyển sang A. Không có mâu thuẫn giữa hai policy.
+**Explanation:** `internalTrafficPolicy: Local` blocks remote fallback for ClusterIP from Node B, whereas `externalTrafficPolicy: Cluster` lets external NodePort traffic arriving at B forward to A. There is no conflict between the two policies.
 
-### Tình huống D — LB vẫn báo node khỏe sau khi Pod rời node
+### Scenario D — LB Still Marks a Node Healthy After Pod Leaves
 
-Một Service LoadBalancer Local trong lúc rollout bị mất local backend trên Node B nhưng LB vẫn gửi một phần traffic tới B.
+During a rollout on a `Local` LoadBalancer Service, Node B loses its local backend yet the LB keeps sending part of the traffic to B.
 
-**Câu hỏi:** Có thể có race nào và theo dõi những tín hiệu gì?
+**Question:** Which race conditions can exist, and what signals should you watch?
 
-**Gợi ý:** EndpointSlice/readiness/termination, cập nhật dataplane, `healthCheckNodePort` hoặc health check provider, LB target draining, grace period/ProxyTerminatingEndpoints và access logs. Local không bảo đảm cập nhật LB tức thời.
+**Hint:** Asynchronous EndpointSlice/readiness/termination updates, dataplane sync, `healthCheckNodePort` or provider health checks, LB target draining, grace periods/`ProxyTerminatingEndpoints`, and access logs. `Local` does not make LB updates instantaneous.
 
-### Tình huống E — Source IP vẫn là LB IP
+### Scenario E — Source IP Still Shows the LB IP
 
-Bạn bật external Local và thấy ứng dụng log IP của reverse proxy chứ không phải IP client Internet.
+You enable external `Local` and observe the app logging the reverse proxy's IP instead of Internet client IPs.
 
-**Câu hỏi:** Đây có nhất thiết là bug Kubernetes không?
+**Question:** Is this necessarily a Kubernetes bug?
 
-**Gợi ý:** Không; reverse proxy/LB có thể thực hiện NAT ở hop trước khi tới node. Xác định trusted proxy chain/Proxy Protocol/X-Forwarded-For theo thiết kế, không tin header do client tự tạo.
+**Hint:** No; an upstream reverse proxy/LB may perform NAT before traffic reaches the node. Configure trusted proxy chains, Proxy Protocol, or `X-Forwarded-For` cleanly without trusting client-spoofed headers.
 
-### Tình huống F — Thay thế Deployment bằng DaemonSet để chữa lỗi Internal Local
+### Scenario F — Converting Every Deployment to a DaemonSet to Fix Internal `Local`
 
-Một người đề xuất chuyển mọi web backend thành DaemonSet để bảo đảm node nào cũng có local endpoint.
+Someone proposes turning every web backend into a DaemonSet so every node always has a local endpoint.
 
-**Câu hỏi:** Tại sao không áp dụng máy móc?
+**Question:** Why shouldn't you do this mechanically?
 
-**Gợi ý:** DaemonSet dành cho workload cần một Pod/node và có hệ quả capacity/quyền/quy mô; web deployment thường cần autoscaling theo nhu cầu, không phải mọi node. Có thể dùng Cluster hoặc topology-aware preference thay vì thay kiến trúc workload.
+**Hint:** DaemonSets suit per-node infrastructure agents and carry capacity, privilege, and scaling constraints; web workloads normally autoscale with demand rather than matching node counts. Prefer `Cluster` or topology-aware preferences instead of distorting workload architecture.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. `externalTrafficPolicy` điều khiển đường nào, và `internalTrafficPolicy` điều khiển đường nào?
-2. Hai giá trị hợp lệ phổ biến của cả hai trường là gì?
-3. Trong mô hình NodePort, external Cluster có thể chuyển traffic từ Node B sang web Pod Node A không?
-4. Với external Local và Node B không có local endpoint, request tới Node B:NodePort được xử lý thế nào trong trường hợp thông thường?
-5. Vì sao external Local thường bảo toàn source IP tốt hơn Cluster?
-6. Vì sao Pod vẫn có thể thấy LB IP dù Service external policy là Local?
-7. `healthCheckNodePort` có ý nghĩa gì với LoadBalancer Local và có phải ứng dụng nghe ở cổng đó không?
-8. Có thể có sự chậm trễ nào trong lúc LB cập nhật node khỏe khi Pod rollout?
-9. `ProxyTerminatingEndpoints` giải quyết tình huống nào trong lúc drain?
-10. Vì sao internal Cluster có thể trả lời client trên node không có web Pod?
-11. Với internal Local, Pod client trên Node B có DNS đúng nhưng timeout khi backend chỉ ở Node A: vì sao?
-12. Đặt external Local có tự đổi internal policy thành Local không?
-13. Đặt internal Local có làm NodePort bên ngoài chọn local endpoint không?
-14. Một Service có ClusterIP, type NodePort và cả hai policy Local có thể chọn remote endpoint khi không có local endpoint không?
-15. `sessionAffinity: ClientIP` khác internal Local ở điểm nào?
-16. `trafficDistribution`/topology hints khác strict Local ở điểm nào?
-17. Có thể có Pod web trên node nhưng không có local **Ready** endpoint không?
-18. Cần đọc tài nguyên nào để đối chiếu PodIP/Ready/Node và backend Service?
-19. `kubectl port-forward` thành công có chứng minh externalTrafficPolicy Local đúng không?
-20. Khi external Cluster gây thêm hop, nguyên nhân gì có thể làm latency tăng?
-21. Vì sao LB cân bằng theo node có thể tạo tải lệch trên mỗi Pod khi số replica/node khác nhau?
-22. Vì sao NetworkPolicy không thay thế external/internal traffic policy?
-23. Vì sao đổi policy trên Service không tạo thêm Pod hoặc sửa scheduler placement?
-24. Trường hợp nào nên chọn Cluster thay vì Local cho API web?
-25. Những gì cần kiểm chứng trước khi đổi traffic policy trên production?
+1. Which traffic path does `externalTrafficPolicy` control, and which does `internalTrafficPolicy` control?
+2. What are the two common valid values for both fields?
+3. In a NodePort setup, can external `Cluster` forward traffic from Node B to a `web` Pod on Node A?
+4. With external `Local` and no local endpoint on Node B, how are requests to `Node B:NodePort` normally handled?
+5. Why does external `Local` normally preserve source IP better than `Cluster`?
+6. Why might a Pod still see an LB IP even with external `Local`?
+7. What is `healthCheckNodePort` used for on a `Local` LoadBalancer, and does the application listen on that port?
+8. What delays can occur while an LB updates healthy nodes during a Pod rollout?
+9. Which drain scenario does `ProxyTerminatingEndpoints` address?
+10. Why can internal `Cluster` answer clients on nodes without `web` Pods?
+11. With internal `Local`, why does a client Pod on Node B with valid DNS time out when backends exist only on Node A?
+12. Does setting external `Local` automatically switch internal policy to `Local`?
+13. Does setting internal `Local` restrict external NodePort traffic to local endpoints?
+14. Can a NodePort Service with ClusterIP and both policies set to `Local` pick remote endpoints when no local endpoint exists?
+15. How does `sessionAffinity: ClientIP` differ from internal `Local`?
+16. How do `trafficDistribution`/topology hints differ from strict `Local`?
+17. Can a node run a `web` Pod yet still lack a local **Ready** endpoint?
+18. Which resources must you inspect to correlate PodIP/Ready/Node with Service backends?
+19. Does a passing `kubectl port-forward` prove `externalTrafficPolicy: Local` works?
+20. When external `Cluster` adds a hop, what can increase latency?
+21. Why can node-level LB balancing skew per-Pod load when replica counts differ across nodes?
+22. Why does NetworkPolicy not replace external/internal traffic policies?
+23. Why doesn't changing traffic policy on a Service create Pods or adjust scheduler placement?
+24. When should you pick `Cluster` instead of `Local` for a web API?
+25. What must be verified before changing traffic policies in production?
 
-**Đáp án tóm tắt:** (1) External path qua NodePort/LB và internal path qua ClusterIP. (2) Cluster, Local. (3) Có thể nếu Ready/routing cho phép. (4) Không fallback remote, thường drop/không phục vụ. (5) Tránh chuyển node và SNAT của đường node proxy thường gặp. (6) LB/proxy upstream đã NAT. (7) Health-check node port của LB, không phải app port. (8) Controller/dataplane/LB health sync bất đồng bộ. (9) Cho phép phục vụ một số traffic local qua terminating endpoint trong giai đoạn drain trên triển khai hỗ trợ. (10) Chọn endpoint toàn cluster. (11) Không có local backend được phép. (12–13) Không; hai trường độc lập. (14) Theo quy tắc Local không chọn remote; có thể xét ngoại lệ terminating cho external path. (15) Affinity giữ xu hướng cùng backend, không buộc same-node. (16) Gợi ý locality mềm so với bộ lọc cứng. (17) Có nếu Pod NotReady/terminating. (18) Service, Pod -o wide, EndpointSlice và Node. (19) Không, port-forward dùng đường API/kubelet riêng. (20) Traffic cross-node/zone, conntrack/NAT và load. (21) Node có một Pod có thể nhận traffic node-level tương tự node có nhiều Pod. (22) NetworkPolicy cho phép/cấm traffic, traffic policy chọn phạm vi endpoint. (23) Chúng không phải scheduler. (24) Khi cần khả dụng cả ở node không có local Pod và chấp nhận path remote. (25) Context, backend readiness/placement, source IP, LB provider, health check, capacity, canary, metrics và rollback.
+**Summary Answers:** (1) External path via NodePort/LB vs. internal path via ClusterIP. (2) `Cluster`, `Local`. (3) Yes, if Ready and routing permit. (4) No remote fallback; normally dropped/unserved. (5) Avoids cross-node jumps and typical node-proxy SNAT. (6) Upstream LB/proxy performed NAT. (7) LB node health-check port, not the app port. (8) Asynchronous controller/dataplane/LB health sync. (9) Allows serving some local external traffic via terminating endpoints during drain on supporting setups. (10) Selects endpoints cluster-wide. (11) No permitted local backend on Node B. (12–13) No; the two fields are independent. (14) Under `Local` rules, remote endpoints are excluded (noting terminating exception on external path). (15) Affinity prefers the same backend without enforcing same-node placement. (16) Soft locality preference vs. hard filter. (17) Yes, if the Pod is NotReady or terminating. (18) Service, `Pod -o wide`, EndpointSlice, and Node. (19) No, port-forward uses the API/kubelet path. (20) Cross-node/zone traffic, conntrack/NAT, and load. (21) A node with 1 Pod receives node-level traffic comparable to a node with many Pods. (22) NetworkPolicy permits/denies traffic; traffic policy scopes endpoint selection. (23) They are not schedulers. (24) When nodes without local Pods must still serve and remote paths are acceptable. (25) Context, backend readiness/placement, source IP, LB provider, health checks, capacity, canary, metrics, and rollback.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/) — loại Service, NodePort, LoadBalancer, `externalTrafficPolicy` và `internalTrafficPolicy`.
-- [Kubernetes: Traffic Distribution](https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-distribution) — phân phối traffic theo topology và sự khác biệt giữa hint/strict Local.
-- [Kubernetes: Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/) — dataplane Service, lựa chọn endpoint và chính sách lưu lượng.
-- [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — địa chỉ/port, readiness, serving và terminating.
-- [Kubernetes: Terminating Endpoints](https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-to-terminating-endpoints) — chi tiết phục vụ traffic khi Pod đang terminating.
-- [Kubernetes: DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) — DNS Service/Pod và vì sao resolve không đồng nghĩa connectivity.
-- [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) — cách phân tách DNS, Service, Endpoint và application listener.
-- [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — chính sách cho phép/chặn traffic, độc lập với locality.
-- [Kubernetes: Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Pod placement, readiness và rolling update.
+- [Kubernetes: Service](https://kubernetes.io/docs/concepts/services-networking/service/) — Service types, NodePort, LoadBalancer, `externalTrafficPolicy`, and `internalTrafficPolicy`.
+- [Kubernetes: Traffic Distribution](https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-distribution) — topology-based distribution and hints vs. strict `Local`.
+- [Kubernetes: Virtual IPs and Service Proxies](https://kubernetes.io/docs/reference/networking/virtual-ips/) — Service dataplane, endpoint selection, and traffic policies.
+- [Kubernetes: EndpointSlices](https://kubernetes.io/docs/concepts/services-networking/endpoint-slices/) — addresses/ports, readiness, `serving`, and `terminating`.
+- [Kubernetes: Terminating Endpoints](https://kubernetes.io/docs/reference/networking/virtual-ips/#traffic-to-terminating-endpoints) — serving traffic while Pods terminate.
+- [Kubernetes: DNS for Services and Pods](https://kubernetes.io/docs/concepts/services-networking/dns-pod-service/) — Service/Pod DNS and why resolution does not imply connectivity.
+- [Kubernetes: Debug Services](https://kubernetes.io/docs/tasks/debug/debug-application/debug-service/) — isolating DNS, Service, Endpoint, and application listeners.
+- [Kubernetes: Network Policies](https://kubernetes.io/docs/concepts/services-networking/network-policies/) — allowing/denying traffic, independent of locality.
+- [Kubernetes: Deployment](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Pod placement, readiness, and rolling updates.
 
-## Kết luận
+## Conclusion
 
-**`externalTrafficPolicy` và `internalTrafficPolicy` đều có `Cluster` hoặc `Local`, nhưng kiểm soát hai đường đi khác nhau.** External policy áp lên traffic qua NodePort/LoadBalancer; internal policy áp lên traffic ClusterIP. **Cluster** cho phép chọn endpoint toàn cluster, tăng khả năng phục vụ từ node không có Pod local nhưng có thể phát sinh cross-node hop/SNAT. **Local** chỉ dùng endpoint trên node nhận traffic, giúp tránh hop và thường bảo toàn source IP ở external path, nhưng có thể khiến một node không phục vụ được dù Service vẫn có backend Ready ở node khác. DNS/EndpointSlice không tự thay đổi để “giải quyết” việc thiếu endpoint local. Để vận hành an toàn, phải kiểm tra đồng thời **node nhận traffic, Pod placement, Ready endpoints, Service policy, LB health/drain, CNI/dataplane và request thực**, dùng lab trước khi chỉnh production và có kế hoạch rollback rõ ràng.
+**Both `externalTrafficPolicy` and `internalTrafficPolicy` accept `Cluster` or `Local`, yet control two different paths.** External policy governs NodePort/LoadBalancer entry traffic; internal policy governs ClusterIP traffic. **`Cluster`** enables cluster-wide endpoint selection, keeping nodes without local Pods functional at the cost of potential cross-node hops and SNAT. **`Local`** restricts to endpoints on the receiving node, avoiding hops and commonly preserving source IP externally, while leaving backend-less nodes unable to serve even when Ready backends exist elsewhere. Neither DNS nor EndpointSlices automatically rewrite themselves to "solve" missing local endpoints. Safe operations require checking **receiving node, Pod placement, Ready endpoints, Service policies, LB health/draining, CNI/dataplane, and live requests** together, testing in a lab first and maintaining a clear rollback plan.

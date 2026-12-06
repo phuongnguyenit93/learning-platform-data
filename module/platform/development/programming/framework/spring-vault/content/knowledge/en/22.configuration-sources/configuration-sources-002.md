@@ -1,42 +1,42 @@
-# Đăng ký PropertySource theo chương trình
+# Programmatic PropertySource Registration
 
-## 1. Mục tiêu và bài toán
+## 1. Goal and Problem Statement
 
-Trong ứng dụng Java dùng **Spring Vault**, một số thông tin cấu hình được lưu trong HashiCorp Vault thay vì đưa vào `application.yml` hoặc đóng gói cùng mã nguồn. Ví dụ dịch vụ `payment-api` cần `payment.gateway-url` và `payment.api-key` để gọi cổng thanh toán. Spring có cơ chế `Environment` và `PropertySource`: khi ứng dụng hỏi một thuộc tính, Spring sẽ tìm trong các nguồn cấu hình đã đăng ký theo thứ tự ưu tiên.
+In a Java application using **Spring Vault**, some configuration values are stored in HashiCorp Vault rather than placed in `application.yml` or packaged with the source code. For example, the `payment-api` service needs `payment.gateway-url` and `payment.api-key` to call the payment gateway. Spring provides the `Environment` and `PropertySource` mechanisms: when the application requests a property, Spring searches the registered configuration sources in precedence order.
 
-**Đăng ký `PropertySource` theo chương trình** nghĩa là chủ động tạo nguồn cấu hình từ Vault, rồi đưa nó vào `ConfigurableEnvironment.getPropertySources()` bằng mã Java. Cách làm này hữu ích khi muốn:
+**Programmatic `PropertySource` registration** means explicitly creating a configuration source from Vault and adding it into `ConfigurableEnvironment.getPropertySources()` in Java code. This approach is useful when you want to:
 
-- Chọn một hoặc nhiều Vault path theo môi trường triển khai.
-- Đặt **thứ tự ưu tiên** chính xác giữa Vault, biến môi trường, system properties và tệp cấu hình.
-- Khởi tạo nguồn Vault **trước khi** những bean phụ thuộc `@Value` hay `@ConfigurationProperties` được tạo.
-- Tách việc lấy bí mật thông qua `VaultTemplate` khỏi việc sử dụng chúng qua `Environment`.
+- Select one or more Vault paths based on the deployment environment.
+- Set the exact **precedence order** among Vault, environment variables, system properties, and configuration files.
+- Initialize the Vault source **before** beans that depend on `@Value` or `@ConfigurationProperties` are created.
+- Separate secret retrieval via `VaultTemplate` from secret consumption via `Environment`.
 
-Bài thuộc chương **Nguồn cấu hình** trong module **SPRING_VAULT**: ứng dụng Java truy cập Vault bằng workload authentication và policy tối thiểu; những kiến thức liên quan còn gồm KV secrets, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp.
+This lesson belongs to the **Configuration Sources** chapter in the **SPRING_VAULT** module: Java applications accessing Vault with workload authentication and least-privilege policies; related topics include KV secrets, token/lease lifecycle, Transit encryption, PKI, error handling, monitoring, and integration testing.
 
-Sau khi học, bạn sẽ có thể tạo một `VaultPropertySource`, đặt nó đúng vị trí trong `MutablePropertySources`, giải thích quy tắc ghi đè, kiểm thử lúc khởi động và tránh nhầm lẫn giữa **nạp cấu hình ban đầu** và **làm mới secret khi ứng dụng đang chạy**.
+After this lesson, you will be able to create a `VaultPropertySource`, place it at the right position in `MutablePropertySources`, explain override rules, test startup behavior, and avoid confusing **initial configuration loading** with **runtime secret refreshing**.
 
-## 2. Vai trò của từng thành phần
+## 2. Role of Each Component
 
-| Thành phần | Chức năng |
+| Component | Function |
 | --- | --- |
-| **Vault KV secrets engine** | Lưu và trả về cặp key/value theo đường dẫn được cấp quyền |
-| `VaultTemplate` / `VaultOperations` | Gửi request đến Vault bằng Vault token của workload |
-| `VaultPropertySource` | Đọc secret từ Vault và biểu diễn các key thành Spring properties |
-| `ConfigurableEnvironment` | Giao diện truy cập và quản lý các nguồn thuộc tính |
-| `MutablePropertySources` | Tập nguồn có thứ tự: thêm trước/sau, thay thế hoặc xóa |
-| `@Value` / `@ConfigurationProperties` | Tiêu thụ giá trị đã được Environment phân giải |
-| **Spring Cloud Vault** | Một lựa chọn tích hợp cao hơn, tự cấu hình các nguồn Vault khi bootstrap |
+| **Vault KV secrets engine** | Stores and returns key/value pairs at authorized paths |
+| `VaultTemplate` / `VaultOperations` | Sends requests to Vault using the workload's Vault token |
+| `VaultPropertySource` | Reads a secret from Vault and exposes keys as Spring properties |
+| `ConfigurableEnvironment` | Interface for accessing and managing property sources |
+| `MutablePropertySources` | Ordered collection of sources: add before/after, replace, or remove |
+| `@Value` / `@ConfigurationProperties` | Consumes values resolved by `Environment` |
+| **Spring Cloud Vault** | A higher-level integration option that automatically configures Vault sources during bootstrap |
 
-Đây là hai ý khác nhau:
+These are two distinct concepts:
 
-1. `VaultTemplate.read(...)` hoặc `opsForKeyValue(...)` là **đọc một secret qua API**, trả `VaultResponse` cho mã nghiệp vụ xử lý.
-2. `VaultPropertySource` dùng `VaultOperations` để **đưa thuộc tính vào Environment**. Bean có thể dùng property placeholder mà không cần gọi `VaultTemplate` mỗi khi đọc thuộc tính.
+1. `VaultTemplate.read(...)` or `opsForKeyValue(...)` is **reading a secret via API**, returning a `VaultResponse` for business code to process.
+2. `VaultPropertySource` uses `VaultOperations` to **feed properties into Environment**. Beans can use property placeholders without calling `VaultTemplate` every time they read a property.
 
-`VaultPropertySource` thông thường **nạp dữ liệu ngay lúc được tạo**. Vì thế, tạo object và đặt vào Environment không phải là thao tác thuần bộ nhớ: nó có thể phát sinh request đến Vault, chịu ảnh hưởng của network, TLS, token và ACL.
+A standard `VaultPropertySource` **loads data immediately upon creation**. Therefore, creating the object and placing it into `Environment` is not a pure in-memory operation: it can trigger a request to Vault and is affected by network, TLS, tokens, and ACLs.
 
-## 3. Dữ liệu trong Vault và tên property trong Spring
+## 3. Data in Vault and Property Names in Spring
 
-Giả sử có KV v2 mount `secret/`, key logic `apps/payment-api`. Operator chuẩn bị **giá trị giả** trên Vault dev/test:
+Suppose there is a KV v2 mount `secret/` with logical key `apps/payment-api`. The operator prepares **dummy values** on a dev/test Vault:
 
 ~~~bash
 vault kv put -mount=secret apps/payment-api \
@@ -45,13 +45,13 @@ vault kv put -mount=secret apps/payment-api \
   payment.timeout-seconds="5"
 ~~~
 
-Spring Vault sử dụng Vault path kiểu:
+Spring Vault uses a Vault path such as:
 
 ~~~text
 secret/apps/payment-api
 ~~~
 
-**Đừng tự chèn `data/` vào path truyền cho `VaultPropertySource` khi làm việc với KV v2.** Spring Vault xác định KV mount và xử lý đường dẫn nội bộ phù hợp. Trong khi đó, Vault ACL cho hoạt động **đọc dữ liệu KV v2** thường vẫn phải chỉ đến API path có `data/`:
+**Do not manually insert `data/` into the path passed to `VaultPropertySource` when working with KV v2.** Spring Vault detects the KV mount and handles the internal path accordingly. Meanwhile, the Vault ACL for **reading KV v2 data** must still target the API path containing `data/`:
 
 ~~~hcl
 path "secret/data/apps/payment-api" {
@@ -59,22 +59,22 @@ path "secret/data/apps/payment-api" {
 }
 ~~~
 
-Điểm dễ nhầm:
+Common point of confusion:
 
-| Ngữ cảnh | Đường dẫn |
+| Context | Path |
 | --- | --- |
 | KV CLI | `vault kv get -mount=secret apps/payment-api` |
 | Spring `VaultPropertySource` | `secret/apps/payment-api` |
-| Vault HTTP API của KV v2 | `/v1/secret/data/apps/payment-api` |
-| Vault ACL đọc dữ liệu | `secret/data/apps/payment-api` |
+| Vault KV v2 HTTP API | `/v1/secret/data/apps/payment-api` |
+| Vault ACL for reading data | `secret/data/apps/payment-api` |
 
-Spring Vault có thể truy vấn endpoint nội bộ `sys/internal/ui/mounts/...` để xác định loại mount; nếu không truy xuất được thông tin mount trong môi trường được cấu hình, việc tạo `VaultPropertySource` có thể thất bại dù secret có tồn tại. Hãy kiểm tra auth token, các khả năng truy xuất cần thiết và cách triển khai phiên bản Vault đang dùng, **không** sửa bằng cách cấp root token cho workload.
+Spring Vault may query the internal endpoint `sys/internal/ui/mounts/...` to determine the mount type; if mount metadata cannot be accessed in the configured environment, creating `VaultPropertySource` may fail even when the secret exists. Check the auth token, required capabilities, and Vault version deployment details—**never** "fix" this by granting a root token to the workload.
 
-Những key trong ví dụ (`payment.gateway-url`, `payment.api-key`) sẽ xuất hiện như thuộc tính trong Environment. `VaultPropertySource` cũng có thể làm phẳng object lồng nhau, nhưng để tránh phụ thuộc cách parse JSON/YAML giữa các hệ thống, bài lab dùng **tên property phẳng** ngay từ đầu.
+The keys in the example (`payment.gateway-url`, `payment.api-key`) appear as properties in `Environment`. `VaultPropertySource` can also flatten nested objects, but to avoid relying on JSON/YAML parsing differences across systems, this lab uses **flat property names** from the start.
 
-## 4. Đăng ký thủ công trong GenericApplicationContext
+## 4. Manual Registration in GenericApplicationContext
 
-Đây là ví dụ ngắn nhất để thấy thứ tự ưu tiên. Giả sử `vaultTemplate` đã được tạo đúng với endpoint, TLS và authentication:
+Here is the shortest example illustrating precedence order. Suppose `vaultTemplate` is already configured properly with endpoint, TLS, and authentication:
 
 ~~~java
 import org.springframework.context.support.GenericApplicationContext;
@@ -102,26 +102,26 @@ public final class PropertySourceExample {
 }
 ~~~
 
-**Gọi `register(context, vaultTemplate)` trước `context.refresh()`** nếu cấu hình Vault cần tham gia vào quá trình khởi tạo các bean. Khi đã đăng ký, ứng dụng có thể gọi:
+**Call `register(context, vaultTemplate)` before `context.refresh()`** if Vault configuration needs to participate in bean initialization. Once registered, the application can call:
 
 ~~~java
 String gatewayUrl = context.getEnvironment()
         .getProperty("payment.gateway-url");
 ~~~
 
-Không in `payment.api-key` ra console hoặc trả qua HTTP endpoint để “kiểm tra” việc đăng ký.
+Do not print `payment.api-key` to the console or return it from an HTTP endpoint to "verify" registration.
 
-`sources.addFirst(...)` đặt nguồn Vault ở vị trí đầu trong chuỗi tìm kiếm **hiện tại**. Nếu cùng khóa có mặt trong nhiều nguồn, nguồn có độ ưu tiên cao hơn trả kết quả trước. Cách sử dụng `addFirst` là lựa chọn **có chủ đích**, không mặc định là chính sách phù hợp với mọi hệ thống.
+`sources.addFirst(...)` places the Vault source at the front of the **current** lookup chain. If the same key exists in multiple sources, the higher-priority source returns the value first. Using `addFirst` is a **deliberate choice**, not a default policy suitable for every system.
 
-**Mục tiêu của đăng ký theo chương trình** không chỉ là thêm nguồn mới, mà còn bảo đảm việc lấy secret đúng thời điểm và đặt nó ở thứ tự mong muốn.
+**The goal of programmatic registration** is not just adding another source, but ensuring secrets are fetched at the right time and placed in the intended order.
 
-## 5. Spring Boot: đăng ký sớm bằng ApplicationContextInitializer
+## 5. Spring Boot: Early Registration with ApplicationContextInitializer
 
-Trong Spring Boot, một `@Bean` hoặc `ApplicationRunner` thêm property source **sau khi các bean khác đã được khởi tạo** có thể quá muộn: constructor `@Value` hoặc `@ConfigurationProperties` có thể đã được bind bằng giá trị khác hoặc thất bại vì thiếu thuộc tính.
+In Spring Boot, adding a property source from a `@Bean` or `ApplicationRunner` **after other beans have been initialized** can be too late: `@Value` constructors or `@ConfigurationProperties` may have already bound different values or failed due to missing properties.
 
-Một cách minh họa rõ thứ tự là dùng `ApplicationContextInitializer<ConfigurableApplicationContext>`, chạy trong giai đoạn chuẩn bị context **trước `refresh()`**.
+A clear way to demonstrate ordering is using `ApplicationContextInitializer<ConfigurableApplicationContext>`, which runs during context preparation **before `refresh()`**.
 
-### 5.1. Lớp initializer
+### 5.1. The initializer class
 
 ~~~java
 import java.net.URI;
@@ -150,7 +150,7 @@ public final class VaultConfigSourceInitializer
                 new TokenAuthentication(token)
         );
 
-        // Constructor thực hiện đọc secret từ Vault.
+        // The constructor reads the secret from Vault.
         VaultPropertySource source = new VaultPropertySource(
                 NAME,
                 template,
@@ -165,15 +165,15 @@ public final class VaultConfigSourceInitializer
                     "Vault property source already registered: " + NAME);
         }
 
-        // Giữ độ ưu tiên thường có của CLI/system props và OS env.
+        // Preserve typical precedence for CLI/system props and OS env.
         String envSource =
                 StandardEnvironment.SYSTEM_ENVIRONMENT_PROPERTY_SOURCE_NAME;
 
         if (sources.contains(envSource)) {
             sources.addAfter(envSource, source);
         } else {
-            // Fallback minh họa nếu một môi trường tùy biến
-            // không có nguồn systemEnvironment.
+            // Illustrative fallback if a customized environment
+            // has no systemEnvironment source.
             sources.addFirst(source);
         }
     }
@@ -188,11 +188,11 @@ public final class VaultConfigSourceInitializer
 }
 ~~~
 
-Mẫu dùng `TokenAuthentication` với `VAULT_APP_TOKEN` **chỉ để giảm thành phần trong phòng lab**; đây không phải thiết kế production cho service chạy dài. Token của workload phải được bảo vệ, cấp quyền tối thiểu, có vòng đời phù hợp. Ở Kubernetes/cloud, thay bằng `ClientAuthentication` tương ứng và chiến lược session/token renewal được kiểm chứng. Dùng **HTTPS với CA đáng tin cậy** thay cho HTTP khi không còn ở dev server cô lập.
+The pattern using `TokenAuthentication` with `VAULT_APP_TOKEN` is **only to minimize moving parts in the lab**; it is not a production design for long-running services. Workload tokens must be protected, least-privileged, and properly lifecycled. In Kubernetes/cloud environments, replace this with the appropriate `ClientAuthentication` and a verified session/token renewal strategy. Use **HTTPS with a trusted CA** instead of HTTP once outside an isolated dev server.
 
-Lời gọi `VaultPropertySource(...)` diễn ra trước khi thêm nguồn vào Spring, nên **lỗi kết nối Vault, token hết hạn, thiếu policy hoặc secret bắt buộc không tồn tại** có thể khiến ứng dụng không khởi động. Đối với secret bắt buộc, *fail fast* là lựa chọn hợp lý hơn tự hạ cấp sang credential tĩnh kém an toàn. Nếu bí mật là tùy chọn, phải định nghĩa rõ hành vi và cấu hình cách xử lý thiếu secret, không âm thầm bỏ qua mọi lỗi `403` hoặc TLS.
+The `VaultPropertySource(...)` call happens before adding the source to Spring, so **Vault connection failures, expired tokens, missing policies, or missing required secrets** can prevent the application from starting. For required secrets, *failing fast* is better than silently downgrading to less secure static credentials. If a secret is optional, define clear behavior and configure missing-secret handling rather than silently ignoring `403` or TLS errors.
 
-### 5.2. Đăng ký initializer trước khi chạy ứng dụng
+### 5.2. Registering the initializer before running the application
 
 ~~~java
 import org.springframework.boot.SpringApplication;
@@ -211,7 +211,7 @@ public class PaymentApiApplication {
 }
 ~~~
 
-Sau đó bean có thể đọc thuộc tính được nạp từ Vault:
+Beans can then read properties loaded from Vault:
 
 ~~~java
 import org.springframework.beans.factory.annotation.Value;
@@ -233,37 +233,37 @@ public final class PaymentGatewaySettings {
 }
 ~~~
 
-Tương tự, các key có thể được bind qua `@ConfigurationProperties(prefix = "payment")` khi tên property và kiểu Java phù hợp. Chỉ trả các giá trị **không nhạy cảm** ra API; không đưa `payment.api-key` vào `toString()`, log cấu hình hoặc endpoint chẩn đoán.
+Similarly, keys can be bound via `@ConfigurationProperties(prefix = "payment")` when property names and Java types match. Only expose **non-sensitive** values in APIs; do not include `payment.api-key` in `toString()`, configuration logs, or diagnostic endpoints.
 
-### 5.3. Vì sao không dùng ApplicationRunner để đăng ký?
+### 5.3. Why not use ApplicationRunner for registration?
 
-`ApplicationRunner.run(...)` thực thi khi `ApplicationContext` đã refresh xong. Nếu một bean trong constructor có `@Value` cần `payment.api-key`, thêm `VaultPropertySource` lúc đó **không làm constructor tự chạy lại**. Ngay cả khi `Environment.getProperty(...)` sau đó nhìn thấy giá trị mới, bean đã được khởi tạo vẫn giữ giá trị được tiêm ban đầu.
+`ApplicationRunner.run(...)` executes after `ApplicationContext` has already finished refreshing. If a bean has a constructor `@Value` requiring `payment.api-key`, adding a `VaultPropertySource` at that point **will not re-run the constructor**. Even if `Environment.getProperty(...)` later sees the new value, the already-instantiated bean still holds the value injected initially.
 
-Tương tự, không nên tạo `VaultPropertySource` bằng một `@Bean` rồi giả định Spring sẽ tự đăng ký nó vào `Environment` ở đúng thời điểm: **tạo bean và thêm vào MutablePropertySources là hai việc khác nhau**. Ngoài ra, thứ tự tạo bean, ràng buộc vòng phụ thuộc vào `VaultTemplate` và các property cần tải từ Vault có thể gây vấn đề bootstrap.
+Likewise, do not create a `VaultPropertySource` as a `@Bean` and assume Spring will automatically register it into `Environment` at the right time: **creating a bean and adding it to `MutablePropertySources` are two different operations**. Furthermore, bean creation order, circular dependencies on `VaultTemplate`, and properties needed from Vault can cause bootstrap issues.
 
-`ApplicationContextInitializer` là cách đăng ký *sớm so với quá trình tạo bean*, nhưng **không đủ sớm để quyết định mọi tham số bootstrap của chính Spring Boot**. Các khóa dùng để tìm `spring.config.import`, `spring.config.location`, hoặc thiết lập environment rất sớm phải đến từ nguồn bootstrap tương ứng. Khi cần tích hợp trọn vẹn Spring Boot Config Data API, cân nhắc **Spring Cloud Vault** thay vì tự viết initializer.
+`ApplicationContextInitializer` registers *early relative to bean creation*, yet **not early enough to govern all of Spring Boot's own bootstrap parameters**. Keys used to locate `spring.config.import`, `spring.config.location`, or very early environment setup must come from the appropriate bootstrap sources. When full Spring Boot Config Data API integration is needed, consider **Spring Cloud Vault** instead of writing a custom initializer.
 
-## 6. Vị trí trong MutablePropertySources quyết định giá trị thắng
+## 6. Position in MutablePropertySources Determines Which Value Wins
 
-Ví dụ `payment.timeout-seconds` có mặt trong Vault, `application.yml` và biến môi trường. Khi tra cứu, Spring chọn nguồn có property được ưu tiên **cao nhất** trong chuỗi tại thời điểm đó.
+For example, `payment.timeout-seconds` appears in Vault, `application.yml`, and environment variables. During lookup, Spring selects the **highest-priority** source in the chain containing the property at that moment.
 
-Các phương thức cần nhớ:
+Key methods to remember:
 
-| Method | Ý nghĩa |
+| Method | Meaning |
 | --- | --- |
-| `sources.addFirst(source)` | Đặt nguồn lên đầu: có thể ghi đè cả CLI và biến môi trường |
-| `sources.addLast(source)` | Đặt nguồn cuối: chỉ dùng làm fallback khi nguồn khác thiếu thuộc tính |
-| `sources.addBefore("x", source)` | Nguồn mới được ưu tiên hơn nguồn `x` |
-| `sources.addAfter("x", source)` | Nguồn mới kém ưu tiên hơn nguồn `x` |
-| `sources.replace("x", source)` | Thay nguồn có tên `x` mà giữ vị trí của nó |
-| `sources.remove("x")` | Xóa nguồn theo tên; thận trọng với nguồn của framework |
-| `sources.contains("x")` | Kiểm tra nguồn đã được đăng ký trước khi thêm |
+| `sources.addFirst(source)` | Places source first: can override even CLI and environment variables |
+| `sources.addLast(source)` | Places source last: acts only as fallback when other sources lack the property |
+| `sources.addBefore("x", source)` | New source has higher priority than source `x` |
+| `sources.addAfter("x", source)` | New source has lower priority than source `x` |
+| `sources.replace("x", source)` | Replaces source named `x` while preserving its position |
+| `sources.remove("x")` | Removes source by name; be cautious with framework sources |
+| `sources.contains("x")` | Checks whether a source is already registered before adding |
 
-Đừng nhầm `addFirst` với “giá trị mới nhất”: nó điều khiển **ưu tiên tên nguồn**, không quyết định Vault secret đang là version nào. Nếu Env chỉ có `payment.api-key` từ Vault, còn `payment.timeout-seconds` được CLI ghi đè, hai thuộc tính có thể đến từ **hai nguồn khác nhau**.
+Do not confuse `addFirst` with "latest value": it controls **source-name precedence**, not which Vault secret version is active. If `Environment` only gets `payment.api-key` from Vault while `payment.timeout-seconds` is overridden by CLI, the two properties can come from **two different sources**.
 
-Chính sách thường hữu ích: để các thông số bootstrap/override khẩn cấp ở environment hoặc CLI có thể ghi đè, trong khi Vault ưu tiên hơn config file đã đóng gói. Đó là lý do initializer ở trên dùng `addAfter("systemEnvironment", ...)` khi nguồn này hiện diện. Nhưng **thứ tự cụ thể phụ thuộc Environment thực tế và phiên bản Spring Boot**; không mặc định mọi Spring Boot project có cùng chuỗi tên nguồn.
+A commonly useful policy is allowing emergency overrides or bootstrap parameters from environment variables or CLI to override, while Vault takes precedence over packaged config files. That is why the initializer above uses `addAfter("systemEnvironment", ...)` when that source exists. However, **exact ordering depends on the actual `Environment` and Spring Boot version**; do not assume every Spring Boot project has the same source name chain.
 
-Muốn kiểm tra thứ tự mà không làm lộ giá trị:
+To inspect the order without leaking values:
 
 ~~~java
 MutablePropertySources sources = context.getEnvironment()
@@ -273,13 +273,13 @@ sources.forEach(source ->
         System.out.println("propertySource.name=" + source.getName()));
 ~~~
 
-Lệnh chỉ in **tên nguồn**, không gọi `getPropertyNames()` hoặc in nội dung. Trong production, giới hạn log dạng này và không in Vault path nếu path tiết lộ thông tin nhạy cảm về hạ tầng.
+This prints **only source names**, without calling `getPropertyNames()` or printing contents. In production, limit logging like this and avoid printing Vault paths if the paths reveal sensitive infrastructure details.
 
-**Kiểm soát tiền tố key** là cách khác tránh va chạm: dùng `payment.*` cho dịch vụ thanh toán, `billing.*` cho billing, không ghi `password` hoặc `url` chung chung.
+**Key-prefix discipline** is another way to avoid collisions: use `payment.*` for the payment service and `billing.*` for billing, rather than generic `password` or `url` keys.
 
-## 7. Đăng ký nhiều Vault path và kiểm soát va chạm
+## 7. Registering Multiple Vault Paths and Controlling Collisions
 
-Một ứng dụng thực tế có thể cần hai nhóm cấu hình: bí mật chung cho service và bí mật riêng theo môi trường. Đăng ký hai nguồn **có tên riêng biệt** cho phép kiểm soát rõ cái nào thắng khi một key xuất hiện ở cả hai:
+A real-world application may need two configuration groups: service-specific secrets and environment/shared secrets. Registering two **distinctly named** sources gives explicit control over which wins when a key appears in both:
 
 ~~~java
 VaultPropertySource serviceSecrets = new VaultPropertySource(
@@ -292,7 +292,7 @@ VaultPropertySource sharedSecrets = new VaultPropertySource(
         vaultTemplate,
         "secret/shared/payment");
 
-// Nguồn service được tra cứu trước nguồn shared.
+// The service source is searched before the shared source.
 MutablePropertySources sources =
         context.getEnvironment().getPropertySources();
 
@@ -300,34 +300,34 @@ sources.addFirst(serviceSecrets);
 sources.addAfter("vault:payment-service", sharedSecrets);
 ~~~
 
-Với cách này, `payment.timeout-seconds` của path riêng được ưu tiên so với path chung nếu cả hai đều có. Tuy nhiên vì `addFirst` đặt nguồn lên đầu, hai nguồn Vault cũng có thể ghi đè OS env hoặc CLI. **Muốn áp dụng chính sách khác, thay đổi vị trí khi đăng ký** thay vì sửa trực tiếp dữ liệu Vault cho trùng với thứ tự mong muốn.
+With this setup, `payment.timeout-seconds` from the service path takes precedence over the shared path if both define it. However, because `addFirst` places the source at the top, both Vault sources can also override OS env or CLI. **To apply a different policy, change the registration position** rather than editing Vault data directly to work around ordering.
 
-Không khuyến khích xây path Vault bằng dữ liệu do người dùng HTTP gửi lên. Các đường dẫn nguồn cấu hình phải được kiểm soát bởi cấu hình triển khai hoặc danh tính workload; nếu nhận path tùy ý, ứng dụng có thể vô tình mở quyền đọc secret ở nhiều tenant. Không dùng wildcard policy trên `secret/data/*` chỉ để chạy thử nhiều path.
+Constructing Vault paths from user-supplied HTTP input is discouraged. Configuration source paths must be governed by deployment configuration or workload identity; accepting arbitrary paths can inadvertently expose secrets across tenants. Never grant wildcard policies on `secret/data/*` just to experiment with multiple paths.
 
-### Trường hợp thiếu key
+### Missing key cases
 
-Một `PropertySource` không chứa key được hỏi sẽ nhường cho các nguồn tiếp theo. Điều này **khác** với trường hợp **toàn bộ Vault secret path không tồn tại**, có thể khiến khởi tạo nguồn thất bại tùy constructor/cấu hình `ignoreSecretNotFound`.
+A `PropertySource` that does not contain a requested key yields to subsequent sources. This is **different** from the case where **an entire Vault secret path does not exist**, which can cause source initialization to fail depending on the constructor/`ignoreSecretNotFound` setting.
 
-Với cấu hình bắt buộc như `payment.api-key`, nên:
+For required configuration like `payment.api-key`, you should:
 
-1. Xác minh path đúng và workload có quyền đọc.
-2. Fail fast nếu nguồn không thể được đọc.
-3. Fail fast nếu key không tồn tại hoặc rỗng trong `Environment`.
-4. Không tự lấy một mật khẩu mặc định từ `application.yml` khi chưa có đánh giá bảo mật.
+1. Verify the path is correct and the workload has read permission.
+2. Fail fast if the source cannot be read.
+3. Fail fast if the key is missing or blank in `Environment`.
+4. Never fall back to a default password from `application.yml` without a security review.
 
-Spring Vault có constructor `VaultPropertySource` cho phép truyền `PropertyTransformer` và `ignoreSecretNotFound` để thiết kế hành vi tùy chọn. Chỉ bật bỏ qua secret không tìm thấy cho dữ liệu **thật sự tùy chọn**; không coi việc bỏ qua là giải pháp cho lỗi Vault 403/TLS.
+Spring Vault provides `VaultPropertySource` constructors accepting `PropertyTransformer` and `ignoreSecretNotFound` to tailor optional behavior. Only enable ignoring missing secrets for data that is **truly optional**; never treat ignoring errors as a workaround for Vault `403`/TLS failures.
 
-### Flattening và định dạng giá trị
+### Flattening and value formatting
 
-Vault có thể trả `Map<String,Object>` với cấu trúc lồng nhau. `VaultPropertySource` có khả năng làm phẳng tên thuộc tính (ví dụ `payment.timeout-seconds`). Đừng suy ra mọi kiểu `Object` sẽ được chuyển đúng thành giá trị Java theo ý định nếu secret chứa JSON phức tạp: hãy kiểm thử với `Environment.getProperty(...)` và `@ConfigurationProperties` của phiên bản đang dùng.
+Vault may return a `Map<String,Object>` with nested structures. `VaultPropertySource` can flatten property names (for example `payment.timeout-seconds`). Do not assume every `Object` type converts cleanly into your intended Java type if the secret contains complex JSON: test with `Environment.getProperty(...)` and `@ConfigurationProperties` on your target version.
 
-Nếu cần đổi tên, thêm tiền tố hoặc biến đổi cặp thuộc tính, Spring Vault cung cấp `PropertyTransformer` và các constructor tương ứng. Đây là bước xử lý dữ liệu lúc tạo nguồn; không phải cơ chế sửa quyền của Vault hoặc gia hạn lease.
+If you need to rename, prefix, or transform property pairs, Spring Vault provides `PropertyTransformer` and matching constructors. This is a data-transformation step during source creation; it is not a mechanism for fixing Vault permissions or renewing leases.
 
-## 8. Nạp một lần và cập nhật trong thời gian chạy là hai bài toán
+## 8. Loading Once vs. Updating at Runtime Are Two Separate Problems
 
-`VaultPropertySource` thường nạp giá trị **tại thời điểm khởi tạo đối tượng**. Nếu KV v2 được operator cập nhật sang version mới sau đó, không nên kết luận một `VaultPropertySource` đã tạo từ trước sẽ tự đi lấy version mới mỗi lần bean gọi `getProperty()`.
+`VaultPropertySource` normally loads values **when the object is constructed**. If an operator updates KV v2 to a new version afterward, do not conclude that a previously created `VaultPropertySource` will automatically fetch the new version every time a bean calls `getProperty()`.
 
-Nếu chỉ cần làm mới **đầu vào của Environment** có thể chủ động tạo một source mới rồi thay thế:
+If you only need to refresh the **input in `Environment`**, you can explicitly build a new source and replace it:
 
 ~~~java
 public static void reloadEnvironmentSource(
@@ -336,7 +336,7 @@ public static void reloadEnvironmentSource(
 
     String name = "vault:payment-api";
 
-    // Đọc và xác minh secret mới trước khi thay nguồn đang dùng.
+    // Read and verify the new secret before replacing the active source.
     VaultPropertySource fresh = new VaultPropertySource(
             name,
             vaultTemplate,
@@ -351,52 +351,52 @@ public static void reloadEnvironmentSource(
 }
 ~~~
 
-Đây **không phải** giải pháp rotation đầy đủ:
+This is **not** a complete rotation solution:
 
-- `Environment.getProperty("payment.gateway-url")` thực hiện **sau** khi thay nguồn có thể thấy giá trị mới, nếu không bị một nguồn ưu tiên cao hơn ghi đè.
-- Field `@Value` đã được tiêm vào **bean tồn tại trước đó** thường không tự cập nhật.
-- Một `@ConfigurationProperties` đã được bind thường không tự bind lại chỉ vì `MutablePropertySources.replace(...)`.
-- Connection pool hoặc HTTP client đã được khởi tạo bằng credential cũ **không tự tái tạo** hoặc thay credential.
-- Nếu Vault không kết nối được trong lúc tạo `fresh`, nguồn cũ vẫn tồn tại; ứng dụng cần phân loại tình trạng stale, TTL và readiness, không cứ tiếp tục dùng credential cũ vô hạn.
+- `Environment.getProperty("payment.gateway-url")` called **after** replacing the source can see the new value, unless overridden by a higher-priority source.
+- `@Value` fields already injected into **previously created beans** generally do not update automatically.
+- An already-bound `@ConfigurationProperties` bean generally does not rebind merely because `MutablePropertySources.replace(...)` was called.
+- Connection pools or HTTP clients already initialized with old credentials **do not automatically recreate themselves** or swap credentials.
+- If Vault is unreachable while creating `fresh`, the old source remains active; the application must classify staleness, TTL, and readiness rather than continuing to use old credentials indefinitely.
 
-Đối với **dynamic secrets có lease**, Spring Vault có `SecretLeaseContainer` và `LeaseAwareVaultPropertySource`: các secret có thể được renew hoặc rotate theo `RequestedSecret`, và nội dung nguồn có thể được cập nhật bởi các thread chạy nền. Tuy nhiên cập nhật `PropertySource` vẫn **khác việc áp dụng credential vào consumer** đã khởi tạo. Việc chuyển JDBC pool, TLS client hoặc resource khác cần lifecycle/consumer tương ứng.
+For **dynamic secrets with leases**, Spring Vault provides `SecretLeaseContainer` and `LeaseAwareVaultPropertySource`: secrets can be renewed or rotated according to `RequestedSecret`, and source contents can be updated by background threads. Still, updating a `PropertySource` remains **separate from applying credentials to already-initialized consumers**. Switching a JDBC pool, TLS client, or other resource requires an appropriate consumer/lifecycle mechanism.
 
-### So sánh cách tích hợp
+### Integration approach comparison
 
-| Nhu cầu | Cách tiếp cận |
+| Need | Approach |
 | --- | --- |
-| Cấu hình KV tĩnh khi khởi động, muốn đặt thứ tự cụ thể | `VaultPropertySource` + `MutablePropertySources` |
-| Cấu hình chủ yếu từ Vault theo quy ước Spring Boot/Config Data | Spring Cloud Vault |
-| Nhiều nguồn với ưu tiên tùy chỉnh, control thời điểm nạp | Đăng ký theo chương trình trước refresh |
-| Dynamic database credentials cần renew/rotate | `SecretLeaseContainer`, `LeaseAwareVaultPropertySource` hoặc consumer rotation phù hợp |
-| Dùng một secret để gọi API nghiệp vụ theo yêu cầu | `VaultTemplate` / `VaultOperations` trực tiếp |
-| Đọc KV version mới và tác động lên bean đang chạy | Nạp mới + chiến lược rebinding/cập nhật consumer được thiết kế riêng |
+| Static KV config at startup with explicit ordering | `VaultPropertySource` + `MutablePropertySources` |
+| Configuration mainly from Vault following Spring Boot/Config Data conventions | Spring Cloud Vault |
+| Multiple sources with custom priority and controlled load timing | Programmatic registration before refresh |
+| Dynamic database credentials needing renewal/rotation | `SecretLeaseContainer`, `LeaseAwareVaultPropertySource`, or suitable consumer rotation |
+| Using a secret on demand for business API calls | `VaultTemplate` / `VaultOperations` directly |
+| Reading a new KV version and updating running beans | Reloading + a specifically designed rebinding/consumer update strategy |
 
-Không nên vừa bật tự động đăng ký cùng KV path trong Spring Cloud Vault vừa thêm một `VaultPropertySource` thủ công ở vị trí khác **mà không kiểm soát trùng tên/key**. Kết quả có thể là nguồn bị che khuất, khó chẩn đoán thứ tự và tạo thêm request tới Vault.
+Do not simultaneously enable automatic registration of the same KV path in Spring Cloud Vault and manually add a `VaultPropertySource` elsewhere **without controlling duplicate names/keys**. Doing so can shadow sources, complicate ordering diagnostics, and generate extra Vault requests.
 
-## 9. Bảo mật, workload authentication và khả năng khởi động
+## 9. Security, Workload Authentication, and Startup Resilience
 
-Tầng property source không tự giải quyết xác thực. `VaultTemplate` vẫn phải có **Vault token đại diện workload**; Vault kiểm tra ACL trên API path khi `VaultPropertySource` được tạo.
+The property source layer does not solve authentication on its own. `VaultTemplate` still needs a **Vault token representing the workload**; Vault enforces ACLs on the API path when `VaultPropertySource` is created.
 
-Đối với ứng dụng production:
+For production applications:
 
-- Chọn Kubernetes/AppRole/cloud auth theo môi trường, giới hạn Vault role và policy đúng path/capability; không dùng root token.
-- Truyền **địa chỉ Vault, phương thức đăng nhập, CA/truststore và thông tin bootstrap cần thiết** qua nguồn khởi động đáng tin cậy. Tránh vòng phụ thuộc “muốn tạo Vault client phải đọc property vốn đang ở Vault”.
-- Chỉ dùng TLS đáng tin cậy. Không dùng tùy chọn bỏ kiểm tra CA/hostname.
-- Giới hạn Vault secrets trong `Environment` ở phạm vi cần thiết. Nhiều thư viện đọc được Environment; không coi đây là kho bí mật cách ly tuyệt đối.
-- Hạn chế công khai Spring Boot Actuator `/actuator/env`, `/actuator/configprops` và endpoint chẩn đoán. Không phụ thuộc hoàn toàn vào cơ chế masking mặc định.
-- Không in `getPropertyNames()`, toàn bộ `Environment`, `VaultResponse` hoặc giá trị api-key vào log; một property key đôi khi cũng tiết lộ kiến trúc.
-- Quản lý token TTL, renewal và secret lease độc lập. Tính đúng thứ tự property source không bảo đảm token còn hợp lệ khi reload.
+- Choose Kubernetes/AppRole/cloud auth per environment, and scope Vault roles and policies to exact paths/capabilities; never use a root token.
+- Supply **Vault address, authentication method, CA/truststore, and required bootstrap details** through a trusted startup source. Avoid the circular dependency of "creating the Vault client requires reading a property that lives in Vault".
+- Use trusted TLS only. Never use options that disable CA or hostname verification.
+- Limit Vault secrets placed into `Environment` to what is necessary. Many libraries can read `Environment`; do not treat it as an isolated secret vault.
+- Restrict public access to Spring Boot Actuator `/actuator/env`, `/actuator/configprops`, and diagnostic endpoints. Do not rely solely on default masking.
+- Never print `getPropertyNames()`, the full `Environment`, `VaultResponse`, or api-key values into logs; even property keys can sometimes reveal architecture.
+- Manage token TTL, renewal, and secret leases independently. Correct property source ordering does not guarantee the token stays valid on reload.
 
-**Ranh giới trách nhiệm:** property source cung cấp giá trị cho hệ thống cấu hình Spring; nó không thay Spring Security, không phân quyền người dùng cuối và không biến biến cấu hình thành API đọc secret công khai.
+**Boundary of responsibility:** property sources supply values to Spring's configuration system; they do not replace Spring Security, do not authorize end users, and do not turn configuration variables into a public secret-reading API.
 
-## 10. Kiểm thử ưu tiên và bảo đảm không rò rỉ dữ liệu
+## 10. Testing Precedence and Ensuring No Data Leaks
 
-Kiểm thử nên tách hai lớp: **thứ tự của Spring Environment** và **đọc secret thật từ Vault**.
+Testing should separate two layers: **Spring Environment ordering** and **reading real secrets from Vault**.
 
-### 10.1. Kiểm tra quy tắc thứ tự bằng source giả
+### 10.1. Testing ordering rules with dummy sources
 
-Không cần chạy Vault để kiểm tra việc chọn nguồn trước/sau:
+You do not need a running Vault to verify front/back source selection:
 
 ~~~java
 import java.util.Map;
@@ -424,7 +424,7 @@ public class PropertySourceOrderCheck {
             throw new AssertionError("Wrong property precedence");
         }
 
-        // Đổi thứ tự, Vault sẽ thắng.
+        // Change order so Vault wins.
         env.getPropertySources().remove("lab-vault");
         env.getPropertySources().addFirst(new MapPropertySource(
                 "lab-vault",
@@ -440,41 +440,41 @@ public class PropertySourceOrderCheck {
 }
 ~~~
 
-`MockEnvironment` thuộc dependency **spring-test**; ví dụ có thể chạy trong test source của ứng dụng. Kết quả kỳ vọng:
+`MockEnvironment` comes from the **spring-test** dependency; the example can run in the application's test sources. Expected output:
 
 ~~~text
 PASS property-source precedence
 ~~~
 
-Test trên chỉ kiểm tra quy tắc `MutablePropertySources`, **không chứng minh đã đọc được Vault**.
+This test only verifies `MutablePropertySources` rules; **it does not prove Vault was read**.
 
-### 10.2. Kiểm thử tích hợp với Vault dev/test
+### 10.2. Integration testing with dev/test Vault
 
-Cần chạy Vault sandbox, tạo đúng KV v2 và token chỉ đọc; gọi Spring Boot initializer trước khi bean được tạo. Quan sát:
+Run a sandbox Vault, create the proper KV v2 data and read-only token, and invoke the Spring Boot initializer before beans are created. Observe:
 
-1. Trước khi gọi `context.refresh()`, Environment đã chứa nguồn tên `vault:payment-api`.
-2. `payment.gateway-url` được đọc với giá trị test đúng (kiểm tra equality, không in secret).
-3. CLI/OS env có giá trị trùng key sẽ thắng khi nguồn Vault đứng sau `systemEnvironment`.
-4. Xóa quyền `read` trên KV v2: việc tạo `VaultPropertySource` phải thất bại theo phản hồi Vault, không tự rơi về root token.
-5. Đổi tên Vault path sang không tồn tại: ứng dụng xử lý fail-fast hoặc optional đúng hợp đồng.
-6. Thay KV version sau khi app đã khởi động: bean đã bind không được mặc định coi là đổi ngay; nếu reload, kiểm tra phân biệt `Environment` và consumer.
-7. Không có log/token/secret trong stdout, HTTP response, heap dump thử nghiệm hoặc endpoint Actuator mở công khai.
+1. Before `context.refresh()`, `Environment` already contains a source named `vault:payment-api`.
+2. `payment.gateway-url` resolves to the expected test value (assert equality without printing secrets).
+3. CLI/OS env values with matching keys win when the Vault source is placed after `systemEnvironment`.
+4. Removing `read` capability on KV v2: creating `VaultPropertySource` must fail per Vault's response rather than falling back to a root token.
+5. Changing the Vault path to a nonexistent one: the application fails fast or handles optionality per contract.
+6. Updating the KV version after startup: already-bound beans must not be assumed to update immediately; if reloaded, verify both `Environment` and consumers separately.
+7. No logs/tokens/secrets appear in stdout, HTTP responses, test heap dumps, or publicly exposed Actuator endpoints.
 
-**Một bài kiểm thử tốt phải quan sát cả tác động:** property có đúng giá trị mà người dùng được phép dùng, source precedence đúng chính sách, và lỗi Vault không biến thành việc phục vụ credential cũ một cách không kiểm soát.
+**A good test must observe actual effects:** whether properties have the values the caller is permitted to use, whether source precedence matches policy, and whether Vault failures do not degrade into serving stale credentials unchecked.
 
-## 11. Bài thực hành từng bước trong Vault dev server
+## 11. Step-by-Step Lab in a Vault Dev Server
 
-Đây là phòng lab dùng secret giả và token ngắn hạn. Không chạy trên Vault production, không commit secret thật, không tái sử dụng root token trong ứng dụng Java.
+This lab uses dummy secrets and short-lived tokens. Do not run against production Vault, do not commit real secrets, and do not reuse root tokens in Java applications.
 
-### Bước 1 — Khởi tạo Vault và dữ liệu KV v2
+### Step 1 — Initialize Vault and KV v2 data
 
-Ở terminal thứ nhất:
+In the first terminal:
 
 ~~~bash
 vault server -dev -dev-root-token-id=root
 ~~~
 
-Ở terminal thứ hai, dùng token quản trị **chỉ trong bước chuẩn bị**:
+In the second terminal, use the admin token **only during setup**:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
@@ -484,7 +484,7 @@ vault status
 vault secrets list -detailed
 ~~~
 
-Vault dev mode thông thường có `secret/` là KV v2. Nếu mount không tồn tại, tạo nó bằng `vault secrets enable -path=secret -version=2 kv`; nếu đã tồn tại, **không tạo chồng lên** mà xác nhận version. Ghi dữ liệu:
+Vault dev mode typically enables `secret/` as KV v2. If the mount does not exist, create it with `vault secrets enable -path=secret -version=2 kv`; if it already exists, **do not recreate over it**, just confirm the version. Write the data:
 
 ~~~bash
 vault kv put -mount=secret apps/payment-api \
@@ -493,7 +493,7 @@ vault kv put -mount=secret apps/payment-api \
   payment.timeout-seconds="5"
 ~~~
 
-### Bước 2 — Policy và token của workload giả lập
+### Step 2 — Simulated workload policy and token
 
 ~~~bash
 vault policy write payment-config-read - <<'HCL'
@@ -508,39 +508,39 @@ APP_TOKEN="$(vault token create \
   -field=token)"
 ~~~
 
-Đối với Spring Vault PropertySource, có thể phát sinh request xác định mount từ `sys/internal/ui/mounts/...`. Nếu môi trường không cho Vault đọc metadata mount bằng token ứng dụng, cần xem xét cách Vault xác định loại KV, các capability bổ sung đúng yêu cầu và cấu hình auth; **không cấp rộng trên `sys/*` một cách tùy tiện**.
+For Spring Vault `PropertySource`, a mount-detection request to `sys/internal/ui/mounts/...` may occur. If the environment prevents the application token from reading mount metadata, check how Vault determines KV type, any specifically required capabilities, and auth configuration; **do not grant broad `sys/*` access arbitrarily**.
 
-### Bước 3 — Khởi động Java với token ứng dụng, không dùng root
+### Step 3 — Start Java with the application token, not root
 
-Cấu hình môi trường của tiến trình Java (IDE hoặc terminal khác) như sau:
+Configure the Java process environment (IDE or another terminal) as follows:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 export VAULT_APP_TOKEN="$APP_TOKEN"
 
-# Ví dụ dự án đã biên dịch:
+# Example once the project is built:
 # java -jar target/payment-api.jar
 ~~~
 
-Đây là biến môi trường demo. Khi đưa lên production, chọn auth method workload phù hợp và secret delivery/rotation an toàn thay vì giữ một token tĩnh lâu dài. Nếu Java chạy ở shell khác, phải truyền token qua kênh thử nghiệm an toàn; không copy token vào mã nguồn, screenshot hoặc log.
+These are demo environment variables. For production, choose an appropriate workload auth method and secure secret delivery/rotation instead of keeping a static long-lived token. If Java runs in another shell, pass the token via a secure test channel; never copy tokens into source code, screenshots, or logs.
 
-Đặt `VaultConfigSourceInitializer` trước `SpringApplication.run`. Trong `PaymentGatewaySettings`, giá trị `gatewayUrl()` dự kiến bằng URL sandbox. Để kiểm tra `payment.api-key`, chỉ xác nhận property **có giá trị** qua test được ủy quyền; không in nó ra console hoặc response.
+Place `VaultConfigSourceInitializer` before `SpringApplication.run`. In `PaymentGatewaySettings`, `gatewayUrl()` is expected to equal the sandbox URL. To verify `payment.api-key`, only assert that the property **has a value** in an authorized test; do not print it to the console or responses.
 
-### Bước 4 — Kiểm tra precedence
+### Step 4 — Verify precedence
 
-Chạy ứng dụng với đối số giả định:
+Run the application with a dummy argument:
 
 ~~~bash
-# Ví dụ, khi app đã có lớp main và executable JAR:
+# Example when the app has a main class and executable JAR:
 # java -jar target/payment-api.jar \
 #   --payment.gateway-url=https://override.sandbox.example.test
 ~~~
 
-Với cách `addAfter("systemEnvironment",...)` trong initializer và khi `commandLineArgs` vẫn ở vị trí ưu tiên thường thấy trong Spring Boot, URL từ command-line được phép ghi đè giá trị trong Vault. Nếu thay `addAfter` bằng `addFirst`, Vault có thể thắng giá trị từ CLI. **Kiểm tra chuỗi source thực tế**, đừng suy ra chỉ từ chú thích trong mã.
+With `addAfter("systemEnvironment",...)` in the initializer and `commandLineArgs` remaining at its usual high priority in Spring Boot, the command-line URL is allowed to override the Vault value. Replacing `addAfter` with `addFirst` lets Vault win over the CLI value. **Inspect the actual source chain**, rather than inferring behavior from code comments alone.
 
-### Bước 5 — Thử trường hợp bị từ chối
+### Step 5 — Test the denied case
 
-Dùng token không được cấp policy để xác minh Vault thật sự kiểm soát truy cập:
+Use a token without the policy to confirm Vault actually enforces access control:
 
 ~~~bash
 DENIED_TOKEN="$(vault token create \
@@ -553,9 +553,9 @@ curl -sS -o /dev/null -w "status=%{http_code}\n" \
   "$VAULT_ADDR/v1/secret/data/apps/payment-api"
 ~~~
 
-Kỳ vọng thường là **HTTP 403** khi token `default` không có quyền đọc path đó. Ở phía Java, đặt token bị từ chối vào `VAULT_APP_TOKEN` và khởi động lại sẽ dẫn tới lỗi nạp source: phân biệt lỗi thiếu policy với secret không tồn tại. Không tắt xác minh Vault TLS, không bỏ kiểm tra lỗi rồi chạy ứng dụng bằng credential dự phòng có quyền cao hơn.
+The expected result is typically **HTTP 403** since the `default` token lacks permission to read that path. On the Java side, putting the denied token in `VAULT_APP_TOKEN` and restarting causes a source-loading failure: distinguish missing-policy errors from nonexistent-secret errors. Never disable Vault TLS verification or ignore errors and fall back to higher-privilege credentials.
 
-### Bước 6 — Dọn phòng lab
+### Step 6 — Clean up the lab
 
 ~~~bash
 vault token revoke "$APP_TOKEN"
@@ -565,40 +565,40 @@ vault kv metadata delete -mount=secret apps/payment-api
 vault policy delete payment-config-read
 ~~~
 
-`vault kv metadata delete` xóa toàn bộ phiên bản secret ở đúng key. Chỉ chạy trên sandbox sau khi đã đối chiếu mount/path; nếu một token đã hết hạn thì thao tác revoke có thể báo đối tượng không còn.
+`vault kv metadata delete` removes all secret versions for that key. Only run this on a sandbox after verifying the mount/path; if a token has already expired, revocation may report that the object no longer exists.
 
-## 12. Chẩn đoán những lỗi thường gặp
+## 12. Diagnosing Common Failures
 
-| Hiện tượng | Nguyên nhân có khả năng | Cách xác minh |
+| Symptom | Likely cause | How to verify |
 | --- | --- | --- |
-| `@Value` không phân giải được property | Source đăng ký quá muộn, path sai hoặc key thiếu | Xem lifecycle initializer, tên nguồn, tên key; không in value |
-| `Environment` thấy giá trị nhưng bean không đổi | Bean đã được tạo/bind trước khi thay source | Cấu hình nguồn trước refresh hoặc có cơ chế rebinding riêng |
-| Vault 403 khi tạo `VaultPropertySource` | Token workload thiếu capability, token hết hạn hoặc mount path | Kiểm tra token policy, KV v2 `data/`, mount discovery |
-| Vault 404 / secret not found | Sai mount, key, Vault namespace hoặc secret không được tạo | Kiểm tra path logic và KV version |
-| Giá trị vẫn là giá trị trong OS env | Nguồn OS env được ưu tiên cao hơn | Kiểm tra `MutablePropertySources` theo tên/thứ tự |
-| Value sai kiểu khi bind | `@ConfigurationProperties` không chuyển được dữ liệu | Kiểm tra kiểu dữ liệu, ký pháp key và validator |
-| Một secret đọc được ở CLI root nhưng Java thất bại | CLI đang dùng root token, Java dùng token riêng | So sánh capability bằng token workload và nguồn authentication |
-| Ứng dụng không boot khi Vault mất kết nối | Constructor nguồn đọc Vault sớm | Chọn chiến lược availability/fail-fast phù hợp, metric và retry ở mức có kiểm soát |
-| KV đã được cập nhật nhưng bean dùng giá trị cũ | PropertySource chưa reload hoặc bean không rebind | Thiết kế reload + cập nhật consumer có kiểm tra |
-| Có hai nguồn Vault cùng key nhưng khó dự đoán | Trùng path hoặc thứ tự đăng ký không rõ | Đặt tên riêng và quyết định precedence tường minh |
+| `@Value` fails to resolve property | Source registered too late, wrong path, or missing key | Check initializer lifecycle, source name, and key name; do not print values |
+| `Environment` sees the value but bean does not change | Bean was created/bound before replacing the source | Configure source before refresh or implement dedicated rebinding |
+| Vault 403 when creating `VaultPropertySource` | Workload token lacks capability, token expired, or mount path issue | Check token policy, KV v2 `data/`, and mount discovery |
+| Vault 404 / secret not found | Wrong mount, key, Vault namespace, or uncreated secret | Check logical path and KV version |
+| Value remains the OS env value | OS env source has higher priority | Inspect `MutablePropertySources` by name/order |
+| Type mismatch during binding | `@ConfigurationProperties` cannot convert the value | Check data type, key syntax, and validators |
+| Secret works via CLI root but fails in Java | CLI uses root token while Java uses a scoped token | Compare capabilities with the workload token and auth source |
+| App fails to boot when Vault is unreachable | Source constructor reads Vault early | Choose an appropriate availability/fail-fast strategy, metrics, and bounded retries |
+| KV updated but bean uses old value | PropertySource not reloaded or bean not rebound | Design reload + verified consumer updates |
+| Two Vault sources share a key unpredictably | Duplicate paths or unclear registration order | Use distinct names and explicit precedence |
 
-**Lưu ý về Spring Cloud Vault:** nếu đã cấu hình `spring.config.import=vault://` và nó tự tải properties cho ứng dụng, không nhất thiết phải đăng ký `VaultPropertySource` bằng Java. Chọn cách tích hợp phù hợp, tránh đọc cùng path nhiều lần và tạo chu kỳ phụ thuộc giữa việc lấy credential Vault với chính property source cần credential đó.
+**Note on Spring Cloud Vault:** if you already configured `spring.config.import=vault://` and it automatically loads application properties, you generally do not need to register `VaultPropertySource` manually in Java. Choose one integration model to avoid reading the same path multiple times or creating circular dependencies between obtaining Vault credentials and the property source that requires them.
 
-## 13. Câu hỏi ôn tập và tiêu chí hoàn thành
+## 13. Review Questions and Completion Criteria
 
-1. Vì sao việc tạo `VaultPropertySource` có thể phát sinh request mạng ngay trước `context.refresh()`?
-2. Nếu cùng key xuất hiện trong Vault và biến môi trường, `addFirst` khác `addAfter("systemEnvironment", ...)` thế nào?
-3. Đường dẫn nào đúng khi gọi `new VaultPropertySource(...)` cho KV v2 key `apps/payment-api` ở mount `secret`? Đường dẫn ACL đọc có gì khác?
-4. Vì sao đăng ký bằng `ApplicationRunner` không phù hợp nếu một bean cần `@Value` ngay khi khởi tạo?
-5. Nếu `sources.replace(...)` đổi secret đang lưu, connection pool cũ có tự nhận password mới không?
-6. Cách nào giúp phân biệt lỗi thiếu policy với lỗi Vault path không tồn tại?
-7. Khi nào nên dùng `SecretLeaseContainer` hoặc Spring Cloud Vault thay vì tự quản lý `VaultPropertySource`?
+1. Why can creating a `VaultPropertySource` trigger a network request right before `context.refresh()`?
+2. If the same key appears in both Vault and environment variables, how does `addFirst` differ from `addAfter("systemEnvironment", ...)`?
+3. What is the right path when calling `new VaultPropertySource(...)` for KV v2 key `apps/payment-api` under mount `secret`? How does the read ACL path differ?
+4. Why is registering via `ApplicationRunner` unsuitable if a bean needs `@Value` at instantiation time?
+5. If `sources.replace(...)` updates a stored secret, does an existing connection pool automatically pick up the new password?
+6. How can you distinguish a missing-policy error from a nonexistent Vault path error?
+7. When should you use `SecretLeaseContainer` or Spring Cloud Vault instead of manually managing `VaultPropertySource`?
 
-**Gợi ý trả lời:** (1) nguồn nạp secret trong constructor; (2) thay đổi quyền ưu tiên; (3) Spring dùng `secret/apps/payment-api`, Vault ACL KV v2 dùng `secret/data/apps/payment-api`; (4) quá muộn cho bean đã bind; (5) không; (6) kiểm tra mã lỗi, Vault token và capability/path; (7) khi cần lifecycle secret hoặc tích hợp cấu hình rộng hơn.
+**Answer hints:** (1) the source loads secrets in its constructor; (2) it changes precedence order; (3) Spring uses `secret/apps/payment-api`, while KV v2 Vault ACL uses `secret/data/apps/payment-api`; (4) too late for already-bound beans; (5) no; (6) inspect status codes, Vault token, and capabilities/paths; (7) when secret lifecycle management or broader config integration is needed.
 
-**Tiêu chí hoàn thành:** thực hiện được một lần đăng ký programmatic **trước bean initialization**, xác minh một property đọc đúng, kiểm tra hai thứ tự ưu tiên, kiểm chứng token bị từ chối, tách biệt nguồn cấu hình và cập nhật consumer khi dữ liệu thay đổi, đồng thời không lộ token/secret trong log.
+**Completion criteria:** perform a programmatic registration **before bean initialization**, verify a property reads properly, test two precedence orders, verify a denied token fails, separate config loading from updating runtime consumers, and avoid leaking tokens/secrets in logs.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Vault — Property Sources](https://docs.spring.io/spring-vault/reference/vault/propertysource.html)
 - [Spring Vault — VaultPropertySource API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/env/VaultPropertySource.html)
@@ -609,4 +609,4 @@ vault policy delete payment-config-read
 - [Spring Boot — Externalized Configuration](https://docs.spring.io/spring-boot/reference/features/external-config.html)
 - [Spring Cloud Vault — Configuration Integration](https://docs.spring.io/spring-cloud-vault/reference/)
 
-**Kết luận:** Đăng ký `VaultPropertySource` theo chương trình cho phép ứng dụng **chọn thời điểm và thứ tự** đưa cấu hình Vault vào Spring `Environment`. Đây là cơ chế cấu hình lúc khởi tạo; khả năng reload, gia hạn token/lease và cập nhật thành phần sử dụng secret đang chạy là **trách nhiệm riêng**, cần được thiết kế và kiểm thử độc lập.
+**Conclusion:** Programmatic `VaultPropertySource` registration lets an application **choose the timing and precedence** for bringing Vault configuration into Spring `Environment`. It is a startup configuration mechanism; runtime reloading, token/lease renewal, and updating running secret consumers are **separate responsibilities** that must be designed and tested independently.

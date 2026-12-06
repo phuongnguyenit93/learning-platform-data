@@ -1,31 +1,31 @@
-# Concurrency, prefetch và giới hạn luồng nghiệp vụ
+# Concurrency, Prefetch, and Business Flow Limits
 
-> **Chương:** Gửi nhận với Spring AMQP  
-> **Phạm vi:** Điều chỉnh số consumer xử lý song song trong Spring Boot/Spring AMQP, điều tiết lượng message chưa ACK bằng RabbitMQ prefetch (QoS), kết hợp giới hạn tài nguyên nghiệp vụ, xử lý lỗi và giám sát hiệu năng.
+> **Chapter:** Messaging with Spring AMQP  
+> **Scope:** Tuning parallel consumer counts in Spring Boot/Spring AMQP, throttling unacknowledged messages via RabbitMQ prefetch (QoS), aligning with business resource limits, error handling, and performance monitoring.
 
-## 1. Vấn đề: tại sao tăng consumer chưa chắc tăng throughput?
+## 1. Problem: Why Doesn't Adding Consumers Always Increase Throughput?
 
-Một ứng dụng xử lý sự kiện `orders.created` từ RabbitMQ. Mỗi message yêu cầu tra cứu database, kiểm tra tồn kho rồi gọi API của dịch vụ vận chuyển. Khi chỉ có một consumer, queue tích tụ 20.000 message. Nhóm phát triển tăng consumer từ 2 lên 20 để xử lý nhanh hơn. Hậu quả: database hết connection, dịch vụ vận chuyển trả `429 Too Many Requests`, thời gian xử lý tăng và RabbitMQ liên tục giao lại message lỗi.
+An application processes `orders.created` events from RabbitMQ. Each message queries a database, checks inventory, and calls a shipping service API. With one consumer, the queue builds a backlog of 20,000 messages. The team raises consumers from 2 to 20 to go faster. The result: database connections run out, the shipping API returns `429 Too Many Requests`, processing latency rises, and RabbitMQ repeatedly redelivers failing messages.
 
-Vấn đề nằm ở **ba đại lượng khác nhau**:
+The issue lies across **three distinct quantities**:
 
-1. **Concurrency**: số consumer có thể xử lý song song.
-2. **Prefetch**: số message broker cho phép một consumer nhận mà chưa ACK tại cùng thời điểm.
-3. **Giới hạn nghiệp vụ**: số thao tác database, request HTTP, transaction hoặc tác vụ CPU mà hệ thống phía sau có thể chịu.
+1. **Concurrency**: how many consumers can process in parallel.
+2. **Prefetch**: how many unacknowledged messages the broker allows one consumer to hold simultaneously.
+3. **Business capacity limits**: how many DB operations, HTTP requests, transactions, or CPU tasks downstream systems can actually sustain.
 
-Thay đổi một đại lượng mà không nhìn hai đại lượng còn lại dễ tạo nghẽn cổ chai mới.
+Changing one metric without accounting for the other two easily creates a new bottleneck.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Giải thích cơ chế concurrency và prefetch, cách chúng tác động đến lượng message `unacked`.
-- Cấu hình `SimpleRabbitListenerContainerFactory` hoặc `DirectRabbitListenerContainerFactory`, cũng như các thuộc tính `spring.rabbitmq.listener.*` trong Spring Boot.
-- Chọn concurrency và prefetch dựa trên thời gian xử lý, tốc độ message đến và giới hạn database/API.
-- Phân biệt Spring acknowledgement mode với AMQP auto-ack và biết khi nào cần manual acknowledgement.
-- Thiết kế backpressure, retry và giám sát để hệ thống tăng throughput có kiểm soát.
+- Explain how concurrency and prefetch work and how they affect `unacked` message counts.
+- Configure `SimpleRabbitListenerContainerFactory` or `DirectRabbitListenerContainerFactory`, as well as `spring.rabbitmq.listener.*` properties in Spring Boot.
+- Choose concurrency and prefetch based on processing duration, arrival rate, and database/API capacity limits.
+- Distinguish Spring acknowledgement modes from AMQP auto-ack and know when manual acknowledgement is needed.
+- Design backpressure, retries, and observability so throughput scales safely under control.
 
-## 2. Luồng xử lý từ RabbitMQ đến nghiệp vụ
+## 2. Processing Flow from RabbitMQ to Business Logic
 
 ```mermaid
 flowchart LR
@@ -44,34 +44,34 @@ flowchart LR
     C3 -.->|ACK / NACK| Q
 ```
 
-Một queue RabbitMQ có thể có nhiều consumer cùng đăng ký. Broker phân phối các delivery giữa chúng; **một message trong một queue không mặc nhiên được xử lý bởi tất cả consumer**. Đây là mô hình competing consumers. Nếu nhiều dịch vụ khác nhau cần nhận mỗi sự kiện, thường cần queue riêng cho từng dịch vụ và binding vào cùng exchange.
+A single RabbitMQ queue can have multiple registered consumers. The broker distributes deliveries among them; **one message in a queue is not processed by every consumer by default**. This is the competing consumers pattern. If multiple distinct services each need every event, create separate queues per service bound to the same exchange.
 
-Khi dùng `@RabbitListener` với listener container chạy đồng bộ, một consumer thường thực thi **một invocation của listener tại một thời điểm**. Thêm consumer có thể tăng số message xử lý song song, nhưng không tạo thêm khả năng cho database hay API đích.
+When using `@RabbitListener` with a synchronous listener container, each consumer normally runs **one listener invocation at a time**. Adding consumers increases parallel message execution, yet creates zero extra capacity in the database or downstream API.
 
-Các khái niệm dễ nhầm:
+Commonly confused metrics:
 
-| Đại lượng | Đơn vị | Ý nghĩa |
+| Quantity | Unit | Meaning |
 | --- | --- | --- |
-| `concurrency` | consumer | Số consumer hoạt động của một listener container |
-| `prefetch` | message/consumer | Hạn mức delivery chưa ACK mà broker có thể cấp cho consumer |
-| `ready` | message | Message đang chờ trong queue, chưa được giao cho consumer |
-| `unacked` | message | Message đã giao nhưng chưa nhận ACK cuối cùng từ consumer |
-| `throughput` | message/giây | Tốc độ xử lý thành công/ACK, không chỉ tốc độ nhận |
-| `processing latency` | thời gian/message | Thời gian làm nghiệp vụ cho từng delivery |
-| `backlog age` | thời gian | Độ tuổi các message đang chờ xử lý |
+| `concurrency` | consumers | Active consumers in a listener container |
+| `prefetch` | messages/consumer | Limit of unacked deliveries the broker may grant a consumer |
+| `ready` | messages | Messages waiting in the queue, not yet delivered |
+| `unacked` | messages | Messages delivered but awaiting final ACK from a consumer |
+| `throughput` | messages/second | Rate of successful processing/ACKs, not just receive rate |
+| `processing latency` | time/message | Business execution duration per delivery |
+| `backlog age` | time | Age of messages waiting to be processed |
 
-**Ví dụ:** 5 consumer với prefetch 8 có thể có tối đa khoảng **40 message đang chờ ACK** cho queue đó trong instance, khi QoS theo consumer và không có ràng buộc khác. Điều này **không có nghĩa 40 tác vụ nghiệp vụ đang chạy song song**: nếu listener đồng bộ, chỉ khoảng 5 invocation đang xử lý, số còn lại có thể đang nằm trong vùng chờ delivery của consumer.
+**Example:** 5 consumers with prefetch 8 can have up to roughly **40 messages awaiting ACK** for that queue in one instance, assuming per-consumer QoS and no other constraints. This **does not mean 40 business tasks execute concurrently**: for synchronous listeners, only about 5 invocations are actively running while the rest sit buffered in the consumer delivery pipeline.
 
-## 3. Concurrency: điều chỉnh số consumer song song
+## 3. Concurrency: Tuning Parallel Consumers
 
-Trong Spring AMQP, `@RabbitListener` được hỗ trợ bởi listener container. Hai kiểu container phổ biến là:
+In Spring AMQP, `@RabbitListener` is backed by a listener container. The two common container types are:
 
-- **`SimpleMessageListenerContainer` (SMLC):** có cơ chế tăng/giảm số consumer động giữa `concurrentConsumers` và `maxConcurrentConsumers`, dựa trên hoạt động của consumer và điều kiện điều chỉnh.
-- **`DirectMessageListenerContainer` (DMLC):** điều chỉnh số consumer theo queue bằng `consumersPerQueue`, không dùng cùng cơ chế dải tăng/giảm động của SMLC.
+- **`SimpleMessageListenerContainer` (SMLC):** dynamically scales consumers up and down between `concurrentConsumers` and `maxConcurrentConsumers` based on consumer activity and tuning intervals.
+- **`DirectMessageListenerContainer` (DMLC):** sets consumer counts per queue via `consumersPerQueue`, without SMLC's min-max dynamic scaling range.
 
-Chọn loại container ảnh hưởng trực tiếp đến cách diễn giải cấu hình concurrency.
+Container selection directly changes how concurrency settings behave.
 
-### 3.1. Cấu hình bằng `application.yml` cho Simple container
+### 3.1. Configuring Simple Container via `application.yml`
 
 ```yaml
 spring:
@@ -88,17 +88,17 @@ spring:
         default-requeue-rejected: false
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `concurrency: 2`: khởi chạy với mức consumer nền 2 đối với listener phù hợp.
-- `max-concurrency: 8`: SMLC có thể mở rộng tới tối đa 8 consumer khi đạt điều kiện tăng tải.
-- `prefetch: 10`: mỗi consumer có thể nhận tới 10 delivery chưa ACK, theo cấu hình QoS mặc định theo consumer.
-- `acknowledge-mode: auto`: Spring AMQP tự ACK sau khi listener **xử lý thành công**; đây không phải AMQP auto-ack ngay lúc broker gửi.
-- `default-requeue-rejected: false`: nếu listener ném exception không được xử lý bởi retry/error handler đặc biệt, container thường từ chối requeue; khi queue có DLX thích hợp, message có thể chuyển tới DLQ.
+- `concurrency: 2`: starts with a baseline of 2 consumers for applicable listeners.
+- `max-concurrency: 8`: SMLC can scale up to 8 consumers when scale-up triggers are met.
+- `prefetch: 10`: each consumer may hold up to 10 unacked deliveries under default per-consumer QoS.
+- `acknowledge-mode: auto`: Spring AMQP ACKs after the listener **completes successfully**; this is not AMQP auto-ack on dispatch.
+- `default-requeue-rejected: false`: if the listener throws an exception unhandled by retry/special error handlers, the container rejects without requeue; if the queue has a matching DLX, the message can move to the DLQ.
 
-Các giá trị ví dụ là điểm khởi đầu để thử tải, **không phải cấu hình tối ưu chung cho mọi ứng dụng**.
+These numbers are starting points for load testing, **not universal optimal defaults**.
 
-Listener đơn giản:
+Simple listener:
 
 ```java
 package com.example.orders.messaging;
@@ -117,17 +117,17 @@ public class OrderCreatedListener {
 
     @RabbitListener(queues = "app.orders.created.q")
     public void onMessage(String body) {
-        // Invocation đồng bộ; hoàn tất thành công mới trả điều khiển cho container.
+        // Synchronous invocation; returns control only after completing cleanly.
         workflow.process(body);
     }
 }
 ```
 
-`OrderWorkflow` trong ví dụ là dịch vụ nghiệp vụ tự triển khai; queue và binding phải tồn tại hoặc được khai báo bởi ứng dụng/hạ tầng trước khi nhận.
+`OrderWorkflow` is your application-implemented business service; the queue and binding must already exist or be declared by the app/infrastructure prior to consumption.
 
-### 3.2. Ghi đè concurrency theo từng listener
+### 3.2. Overriding Concurrency per Listener
 
-Có thể đặt dải concurrency ngay trên annotation khi container sử dụng SMLC:
+You can specify a concurrency range directly on the annotation when using SMLC:
 
 ```java
 @RabbitListener(
@@ -138,13 +138,13 @@ public void onMessage(String body) {
 }
 ```
 
-Khi đó listener này dùng mức 3 đến 6 consumer, thay vì mức toàn cục từ `application.yml`. Tính năng này phù hợp nếu mỗi queue có đặc tính xử lý khác nhau, chẳng hạn queue gửi email được phép song song nhiều hơn queue liên quan giao dịch tiền.
+This listener then uses 3 to 6 consumers instead of the global `application.yml` setting. Useful when queues have differing profiles—for instance, email sending allowing higher parallelism than money-transfer workflows.
 
-**Không cộng nhầm:** nếu ứng dụng có hai listener container, mỗi container chạy 6 consumer, tổng số consumer của instance có thể là 12. Nếu chạy 3 pod/instance giống nhau, tổng có thể tới 36 consumer. Cấu hình `max-concurrency` là giới hạn **theo container**, không phải một quota duy nhất cho toàn deployment.
+**Do not miscount totals:** if an app has two listener containers each running 6 consumers, total consumers per instance can reach 12. Across 3 identical pods/instances, total consumers can reach 36. `max-concurrency` is a **per-container** limit, not a cluster-wide deployment quota.
 
-### 3.3. Khai báo `SimpleRabbitListenerContainerFactory` cho listener riêng
+### 3.3. Declaring a Dedicated `SimpleRabbitListenerContainerFactory`
 
-Với queue quan trọng cần cấu hình khác mặc định, tạo factory riêng:
+For critical queues needing non-default settings, define a dedicated factory:
 
 ```java
 package com.example.orders.config;
@@ -176,7 +176,7 @@ public class OrdersListenerConfig {
 }
 ```
 
-Áp dụng:
+Usage:
 
 ```java
 @RabbitListener(
@@ -187,11 +187,11 @@ public void onMessage(String body) {
 }
 ```
 
-Một custom factory được cấu hình thủ công như trên **không tự nhận toàn bộ tùy chọn `spring.rabbitmq.listener.simple.*`**. Nếu muốn kế thừa cấu hình Boot rồi ghi đè một vài giá trị, dùng `SimpleRabbitListenerContainerFactoryConfigurer` tương ứng với phiên bản Spring Boot, hoặc khai báo đầy đủ trong factory. Tránh đồng thời sửa nhiều nơi mà không rõ thứ tự ưu tiên.
+A manually instantiated factory like this **does not automatically inherit all `spring.rabbitmq.listener.simple.*` properties**. To inherit Boot settings and override only specific values, use the `SimpleRabbitListenerContainerFactoryConfigurer` matching your Spring Boot version, or declare every needed setting explicitly on the factory. Avoid editing multiple places blindly without understanding precedence.
 
-### 3.4. Cấu hình Direct container
+### 3.4. Configuring Direct Container
 
-Khi chọn `DirectMessageListenerContainer`:
+When choosing `DirectMessageListenerContainer`:
 
 ```yaml
 spring:
@@ -204,9 +204,9 @@ spring:
         acknowledge-mode: auto
 ```
 
-Ở đây `consumers-per-queue: 3` biểu diễn số consumer **trên mỗi queue** mà container xử lý. Nếu một listener gắn nhiều queue, số consumer có thể tăng tương ứng. Khác với SMLC, DMLC không mở rộng theo dải `concurrency: min-max` của Simple container.
+Here `consumers-per-queue: 3` defines the number of consumers **per queue** handled by the container. If a listener subscribes to multiple queues, total consumers scale accordingly. Unlike SMLC, DMLC does not scale across a `concurrency: min-max` range.
 
-Có thể tạo factory trực tiếp khi cần:
+You can define a factory directly when needed:
 
 ```java
 import org.springframework.amqp.rabbit.config.DirectRabbitListenerContainerFactory;
@@ -227,11 +227,11 @@ public DirectRabbitListenerContainerFactory directListenerFactory(
 }
 ```
 
-Cần đặt bean vào class `@Configuration` và tham chiếu tên `directListenerFactory` trong `@RabbitListener(containerFactory = "...")`. Cách cấu hình cụ thể và các thuật toán điều phối khác nhau giữa các phiên bản Spring AMQP; luôn kiểm tra cách container đã được lựa chọn trong ứng dụng trước khi giải thích một giá trị concurrency.
+Place the bean inside a `@Configuration` class and reference `directListenerFactory` in `@RabbitListener(containerFactory = "...")`. Exact configuration options and scheduling algorithms vary across Spring AMQP versions; always verify which container type your app actually instantiates before interpreting a concurrency setting.
 
-## 4. Prefetch: RabbitMQ QoS và giới hạn message chưa ACK
+## 4. Prefetch: RabbitMQ QoS and Unacked Message Limits
 
-Với AMQP 0-9-1, consumer có thể xác nhận từng delivery sau khi xử lý. Trong lúc chưa được ACK, broker xem delivery là **unacknowledged**. Cơ chế `basic.qos` / prefetch giới hạn số delivery chưa xác nhận được cấp cho consumer.
+In AMQP 0-9-1, consumers settle each delivery after processing. Until ACKed, the broker marks deliveries as **unacknowledged**. The `basic.qos` / prefetch mechanism caps how many unacknowledged deliveries can be issued to a consumer.
 
 ```mermaid
 sequenceDiagram
@@ -240,47 +240,47 @@ sequenceDiagram
     B->>C: delivery #1
     B->>C: delivery #2
     B->>C: delivery #3
-    Note over C: Đã dùng hết 3 credit chưa ACK
-    Note over B: Tạm ngừng gửi thêm cho consumer này
+    Note over C: All 3 unacked credits used
+    Note over B: Pause further deliveries to this consumer
     C-->>B: ACK #1
     B->>C: delivery #4
-    Note over C: Tiếp tục khi có credit được giải phóng
+    Note over C: Resume as credit frees up
 ```
 
-Trong RabbitMQ, khi QoS không dùng cờ `global`, prefetch count thường được áp dụng **theo consumer**. Điều này khác với cách diễn giải giới hạn gộp theo channel trong tài liệu AMQP chung. Khi cấu hình nhiều consumer trên một channel hoặc bật global QoS, phải kiểm tra hành vi và chi phí thực tế theo phiên bản broker/client.
+In RabbitMQ, when QoS does not set the `global` flag, prefetch count applies **per consumer**. This differs from the channel-wide interpretation in general AMQP specs. When running multiple consumers on one channel or enabling global QoS, verify actual behavior and overhead for your broker/client version.
 
-Ví dụ:
+Examples:
 
-| Concurrency thực tế | Prefetch/consumer | Giới hạn delivery chưa ACK xấp xỉ | Số invocation nghiệp vụ đồng bộ đồng thời |
+| Active Concurrency | Prefetch/Consumer | Approx. Unacked Limit | Concurrent Sync Business Invocations |
 | ---: | ---: | ---: | ---: |
-| 1 | 1 | 1 | Tối đa 1 |
-| 2 | 10 | 20 | Tối đa 2 |
-| 4 | 20 | 80 | Tối đa 4 |
-| 8 | 50 | 400 | Tối đa 8 |
+| 1 | 1 | 1 | At most 1 |
+| 2 | 10 | 20 | At most 2 |
+| 4 | 20 | 80 | At most 4 |
+| 8 | 50 | 400 | At most 8 |
 
-Số liệu trên xét **một listener/container, một queue** và điều kiện broker không bị các giới hạn khác chặn. Khi có nhiều instance, tổng hạn mức có thể nhân với số instance. Thực tế còn phụ thuộc acknowledgements, batch, kiểu listener và topology.
+These figures assume **one listener/container, one queue**, with no other broker caps blocking delivery. Across multiple instances, total bounds multiply by instance count. Real totals also depend on ack timing, batching, listener types, and topology.
 
-### Prefetch không giống concurrency
+### Prefetch Is Not Concurrency
 
-- Tăng **concurrency** có thể cho phép nhiều công việc nghiệp vụ chạy song song.
-- Tăng **prefetch** cho phép broker chuyển trước nhiều message tới consumer, giúp giảm thời gian chờ mạng khi xử lý rất nhanh.
-- Với listener **đồng bộ và xử lý lâu**, tăng prefetch lớn không làm một consumer chạy thêm nhiều method invocation song song.
-- Prefetch quá cao có thể giữ nhiều message ở trạng thái `unacked`, tăng bộ nhớ và khiến phân phối giữa consumer kém cân bằng, nhất là khi message có thời gian xử lý khác nhau.
-- Prefetch quá thấp có thể hạn chế thông lượng nếu message xử lý cực nhanh còn round-trip ACK và độ trễ mạng đáng kể.
+- Raising **concurrency** allows more business tasks to execute in parallel.
+- Raising **prefetch** lets the broker pre-deliver more messages to the consumer, hiding network round-trips when processing is very fast.
+- For **synchronous, slow-running** listeners, raising prefetch high does not make a single consumer run more concurrent method invocations.
+- Overly high prefetch keeps many messages `unacked`, consumes memory, and skews load balancing across consumers—especially when message durations vary widely.
+- Overly low prefetch can throttle throughput when messages process in microseconds while network RTT for ACKs is significant.
 
-Spring AMQP đã từng thay đổi giá trị prefetch mặc định giữa các phiên bản. Vì vậy **không nên dựa vào một con số mặc định khi tối ưu**: khai báo giá trị rõ ràng và đo số `unacked`, thời gian xử lý, tốc độ ACK trên hệ thống đang chạy.
+Spring AMQP's default prefetch value has changed across releases. **Do not rely on an implicit default when tuning**: declare an explicit value and measure `unacked` counts, processing latency, and ACK rates on the running system.
 
-### Prefetch = 0 có ý nghĩa gì?
+### What Does `Prefetch = 0` Mean?
 
-Ở mức `basic.qos` RabbitMQ, prefetch count bằng 0 thường có nghĩa **không giới hạn bằng prefetch** theo cơ chế này. Đừng dùng 0 với suy nghĩ rằng broker chỉ giao 0 message. Với tác vụ nặng, nên bắt đầu bằng một giá trị dương nhỏ để điều tiết tải.
+At RabbitMQ's `basic.qos` level, a prefetch count of 0 means **no prefetch limit** via this mechanism. Never set 0 thinking it tells the broker to deliver 0 messages. For heavy workloads, start with a small positive number to throttle load.
 
-### Prefetch nhỏ cho message nặng
+### Small Prefetch for Heavy Messages
 
-Với job xử lý ảnh, phát sinh báo cáo hoặc gọi API mất vài giây, `prefetch=1` hoặc `prefetch=2-5` thường dễ kiểm soát và giúp phân phối công việc công bằng hơn. Với message rất ngắn, `prefetch=10-50` có thể hợp lý hơn; phải thử nghiệm dựa trên thời gian xử lý và năng lực hệ thống.
+For image processing, report generation, or multi-second API calls, `prefetch=1` or `prefetch=2-5` is easier to control and distributes work more fairly across consumers. For tiny, rapid messages, `prefetch=10-50` may perform better; tune experimentally using actual latencies and capacity.
 
-Không phải lúc nào `prefetch=1` cũng tối ưu. Nếu consumer có processing latency vài mili giây và network latency lớn, cấp trước vài message có thể làm throughput tăng rõ rệt.
+`prefetch=1` is not universally optimal. If a consumer takes a couple of milliseconds to process while network RTT is larger, pre-buffering a handful of messages can raise throughput significantly.
 
-## 5. Acknowledgement mode quyết định ý nghĩa của prefetch
+## 5. Acknowledgement Mode Determines What Prefetch Means
 
 ### Spring `AUTO`
 
@@ -292,13 +292,13 @@ spring:
         acknowledge-mode: auto
 ```
 
-`AcknowledgeMode.AUTO` của Spring AMQP thường làm container gửi ACK khi method listener **kết thúc thành công**, và xử lý rejection theo lỗi khi listener thất bại. Nó **không phải** chế độ broker `autoAck=true`.
+Spring AMQP's `AcknowledgeMode.AUTO` makes the container send an ACK when the listener method **completes cleanly**, and apply rejection handling on failure. It is **not** broker `autoAck=true`.
 
-Đây là lựa chọn hợp lý cho listener đồng bộ, xử lý nghiệp vụ xong rồi mới return. Nếu listener đang xử lý mà process chết, delivery chưa ACK có thể được broker giao lại khi connection bị đóng.
+This fits synchronous listeners that complete business work before returning. If the process crashes mid-execution, unacked deliveries are eligible for broker redelivery once the connection closes.
 
 ### Spring `MANUAL`
 
-Nếu cần tự quyết định ACK/NACK/REJECT, có thể cấu hình:
+When explicit ACK/NACK/REJECT control is required, configure:
 
 ```yaml
 spring:
@@ -309,7 +309,7 @@ spring:
         acknowledge-mode: manual
 ```
 
-Và sử dụng chính channel của delivery:
+And settle via the delivery's channel:
 
 ```java
 package com.example.orders.messaging;
@@ -337,85 +337,85 @@ public class ManualAckOrderListener {
         try {
             String body = new String(message.getBody(), StandardCharsets.UTF_8);
             workflow.process(body);
-            // Chỉ ACK sau khi nghiệp vụ đã hoàn tất đúng yêu cầu.
+            // ACK only after business requirements have completed.
             channel.basicAck(tag, false);
         } catch (Exception processingError) {
-            // Ví dụ: chuyển lỗi sang DLX đã cấu hình thay vì requeue tức thì.
-            // Không ném lại processingError sau khi đã gửi NACK cho delivery này.
+            // Example: route failure to configured DLX rather than immediate requeue.
+            // Do not rethrow processingError after already sending NACK for this delivery.
             channel.basicNack(tag, false, false);
         }
     }
 }
 ```
 
-`OrderWorkflow` là phần logic nghiệp vụ tự triển khai; đoạn này minh họa ranh giới ACK và cần bổ sung log, phân loại lỗi, transaction và chính sách retry trong ứng dụng thật. Nếu `basicAck` hoặc `basicNack` thất bại do lỗi channel, không thể mặc định broker đã nhận tín hiệu; message có thể được giao lại. `deliveryTag` chỉ có ý nghĩa trong **channel chứa delivery**, không dùng như event ID hay lưu lại để ACK từ channel khác.
+`OrderWorkflow` represents custom business logic; this snippet highlights the ACK boundary and should include logging, error classification, transactions, and retry policies in real apps. If `basicAck` or `basicNack` fails due to a channel error, do not assume the broker received it; the message may redeliver. `deliveryTag` is valid only on the **channel that received the delivery**—do not treat it as an event ID or reuse it across channels.
 
 ### Spring `NONE`
 
-`AcknowledgeMode.NONE` dùng chế độ tự ACK ở mức broker, nghĩa là broker coi delivery đã được chấp nhận khi giao và **không chờ consumer báo xử lý thành công**. Vì vậy không thể dựa vào cơ chế này để redeliver khi ứng dụng crash trong lúc làm nghiệp vụ. Prefetch giới hạn message chưa ACK cũng không còn ý nghĩa như khi dùng ACK thủ công.
+`AcknowledgeMode.NONE` enables broker-level auto-ack, meaning the broker considers the delivery settled as soon as it is sent and **does not wait for consumer success**. You cannot rely on redelivery if the app crashes mid-processing. Prefetch caps on unacked messages also lose their normal meaning compared to explicit ack modes.
 
-| Spring mode | Thời điểm broker được xác nhận | Có cơ chế redelivery nếu crash giữa chừng? | Phù hợp |
+| Spring Mode | When Broker Considers Settled | Redelivery on Mid-Flight Crash? | Best Suited For |
 | --- | --- | --- | --- |
-| `AUTO` | Container ACK sau xử lý thành công | Có, với message chưa ACK | Listener nghiệp vụ đồng bộ thông thường |
-| `MANUAL` | Code chủ động `basicAck/basicNack` | Có, nếu chưa ACK cuối cùng | Cần điều phối ACK chuyên biệt |
-| `NONE` | Khi giao theo broker auto-ack | Không bảo đảm từ delivery đó | Message có thể mất khi consumer chết |
+| `AUTO` | Container ACKs after clean return | Yes, for unacked messages | Standard synchronous business listeners |
+| `MANUAL` | Code explicitly calls `basicAck/basicNack` | Yes, if not yet settled | Custom ACK coordination |
+| `NONE` | Upon dispatch via broker auto-ack | No guarantee for that delivery | Non-critical messages where loss is acceptable |
 
-**Lưu ý rất quan trọng về bất đồng bộ:** nếu listener nhận message, ném công việc sang `Executor` rồi return ngay với `AUTO`, container có thể ACK **trước khi công việc thật hoàn thành**. Muốn async processing, phải dùng cơ chế async listener được hỗ trợ bởi phiên bản Spring AMQP (ví dụ return type bất đồng bộ hợp lệ) và xác nhận theo lifecycle thích hợp, hoặc thiết kế manual acknowledgement cực kỳ thận trọng. Không ACK bằng delivery tag trên channel đã đóng hoặc channel khác.
+**Crucial note on async execution:** if a listener hands work off to an `Executor` and returns immediately under `AUTO`, the container can ACK **before the actual work completes**. For async processing, use async listener return types supported by your Spring AMQP version and settle upon completion, or implement manual acknowledgement carefully. Never ACK a delivery tag on a closed or different channel.
 
-## 6. Công thức chọn concurrency dựa trên tải
+## 6. Formula for Choosing Initial Concurrency from Load
 
-Có thể bắt đầu bằng một ước lượng gần đúng theo định luật Little, với giả định luồng ổn định:
+Start with an approximation from Little's Law assuming steady-state flow:
 
 ```text
-Cần số tác vụ đồng thời ≈ Tốc độ xử lý mục tiêu (message/s)
-                        × Thời gian xử lý trung bình (s/message)
+Required concurrent workers ≈ Target throughput (messages/s)
+                            × Mean processing time (s/message)
 ```
 
-Ví dụ:
+Example:
 
-- Producer tạo trung bình **60 message/giây**.
-- Một message mất trung bình **200 ms = 0,2 giây** ở dịch vụ nghiệp vụ.
-- Cần khoảng `60 × 0,2 = 12` công việc chạy song song để theo kịp lượng vào ở trạng thái ổn định.
+- Producers emit on average **60 messages/second**.
+- Each message takes on average **200 ms = 0.2 seconds** in the business service.
+- Approximately `60 × 0.2 = 12` concurrent workers are needed to keep pace in steady state.
 
-Đây là ước lượng ban đầu, **chưa bao gồm** p95/p99 latency, các đợt burst, retry, database pool contention, độ trễ mạng và khoảng thời gian gián đoạn. Nếu API vận chuyển chỉ cho phép 10 request đồng thời, tăng lên 20 consumer không tự làm hệ thống theo kịp 60 message/giây.
+This is a baseline estimate, **excluding** p95/p99 latency spikes, traffic bursts, retries, database pool contention, network latency, and outages. If the shipping API allows only 10 concurrent requests, raising consumers to 20 still will not sustain 60 messages/second.
 
-Một số phép kiểm tra cho trường hợp trên:
+Sanity checks for that scenario:
 
-| Giới hạn | Số liệu ví dụ | Ý nghĩa |
+| Constraint | Example Value | Implication |
 | --- | ---: | --- |
-| Arrival rate | 60 msg/s | Tốc độ nhận vào |
-| Mean processing time | 0,2 s | Nhu cầu concurrency khoảng 12 |
-| Database pool | 16 connection | Cần dành kết nối cho web request và tác vụ khác |
-| Downstream API | Tối đa 10 request đồng thời | Nghẽn khi tất cả message cần gọi API này |
-| Retry/backoff | Có | Tải thực tế có thể vượt lượng event ban đầu |
-| Số instance | 3 | Concurrency mỗi instance phải tính theo toàn cụm |
+| Arrival rate | 60 msg/s | Inbound demand |
+| Mean processing time | 0.2 s | Concurrency demand ≈ 12 |
+| Database pool | 16 connections | Must reserve connections for web requests and other tasks |
+| Downstream API | Max 10 concurrent requests | Bottleneck when all messages call this API |
+| Retry/backoff | Enabled | Effective load can exceed initial event arrival rate |
+| Instance count | 3 | Per-instance concurrency must be totaled across the cluster |
 
-**Không thể chọn chính xác concurrency chỉ từ prefetch**. Cần tính theo năng lực bottleneck và đo đạc. Khi message là CPU-bound, mức parallelism bị giới hạn bởi CPU cores và chi phí GC/context switching. Khi message bị chặn bởi I/O, có thể cần nhiều consumer hơn, nhưng database/API bên ngoài mới là giới hạn quan trọng.
+**You cannot pick concurrency from prefetch alone.** Size to the actual bottleneck and measure. For CPU-bound messages, parallelism is capped by CPU cores and GC/context-switching overhead. For I/O-bound messages, more consumers may help, yet the database or external API usually forms the hard ceiling.
 
-### Một công thức khác để nhìn backlog
+### Another Useful Formula for Backlog Growth
 
-Nếu số message vào trung bình `λ_in` lớn hơn số message được xử lý thành công `λ_out`, backlog sẽ tăng xấp xỉ:
+When average arrival rate `λ_in` exceeds successful completion rate `λ_out`, backlog grows at roughly:
 
 ```text
-Tăng backlog / giây ≈ λ_in - λ_out
+Backlog growth / second ≈ λ_in - λ_out
 ```
 
-Ví dụ vào 60 msg/s, ACK thành công 45 msg/s thì queue tăng trung bình 15 msg/s, tức khoảng 900 msg/phút trong điều kiện ổn định. Khi nguồn vào quay lại mức thấp, consumer cần tiếp tục xử lý backlog; chỉ nhìn queue size nhất thời không cho thấy message đã chờ bao lâu.
+For example, at 60 msg/s inbound and 45 msg/s ACKed, the queue grows by ~15 msg/s, or ~900 msg/minute in steady state. Once inbound traffic drops, consumers must drain the backlog; looking solely at instantaneous queue depth misses how long messages have already waited.
 
-## 7. Giới hạn luồng nghiệp vụ bằng tài nguyên thực tế
+## 7. Capping Business Flows by Real Resource Limits
 
-### 7.1. Đừng tính mỗi listener một cách độc lập
+### 7.1. Never Size Each Listener in Isolation
 
-Giả sử một pod có hai listener:
+Suppose a single pod runs two listeners:
 
-- Listener `orders.created`: 8 consumer.
-- Listener `payments.completed`: 8 consumer.
+- Listener `orders.created`: 8 consumers.
+- Listener `payments.completed`: 8 consumers.
 
-Cả hai đều gọi cùng database; tổng số luồng có thể chạy nghiệp vụ đồng thời lên đến 16 trong một pod. Nếu có 3 pod, có thể lên đến 48 tác vụ cạnh tranh tài nguyên. Việc mỗi listener có `prefetch=5` chỉ giới hạn số **delivery chưa ACK**, không giới hạn số connection database hay request HTTP trong toàn bộ ứng dụng.
+Both hit the same database, bringing simultaneous executions up to 16 per pod. Across 3 pods, up to 48 tasks can compete for resources. Having `prefetch=5` on each listener caps **unacked deliveries**, not database connections or HTTP requests across the application.
 
-### 7.2. Dùng semaphore cho tài nguyên chia sẻ
+### 7.2. Using a Semaphore for Shared Resources
 
-Trong một JVM, có thể khai báo một bộ giới hạn để các listener chia sẻ. Ví dụ chỉ cho tối đa 8 thao tác nghiệp vụ vào vùng tài nguyên khan hiếm **trong một instance**:
+Inside one JVM, you can share a limiter across listeners. For instance, allowing at most 8 concurrent operations against a scarce resource **per instance**:
 
 ```java
 package com.example.orders.messaging;
@@ -444,7 +444,7 @@ public class BusinessCapacityGuard {
 }
 ```
 
-Sử dụng ở các listener đồng bộ:
+Usage across synchronous listeners:
 
 ```java
 @RabbitListener(queues = "app.orders.created.q", concurrency = "6")
@@ -458,84 +458,84 @@ public void onPayment(String body) throws Exception {
 }
 ```
 
-Ví dụ giả định hai method nằm trong một bean có inject `BusinessCapacityGuard`, `orderWorkflow`, `paymentWorkflow`. Nếu 12 consumer cùng muốn đi vào vùng xử lý, tối đa 8 invocation được chạy qua vùng đó cùng lúc, phần còn lại đợi permit. Việc đợi vẫn chiếm consumer thread và delivery chưa ACK; cần quan sát thời gian đợi để tránh tạo hàng chờ lớn ở client.
+This assumes both methods reside in a bean injecting `BusinessCapacityGuard`, `orderWorkflow`, and `paymentWorkflow`. If 12 consumers try to enter concurrently, at most 8 proceed while the others wait for a permit. Waiting still ties up consumer threads and unacked deliveries; monitor wait durations to avoid building hidden client-side queues.
 
-**Semaphore là giới hạn *đồng thời*, không phải giới hạn *tốc độ mỗi giây*.** Với API chỉ cho 100 requests/giây, cần rate limiter/token bucket phù hợp, không chỉ semaphore. Semaphore nội bộ JVM cũng không bảo đảm giới hạn toàn deployment: 3 pod × 8 permits có thể tạo 24 request đồng thời. Khi cần quota toàn cụm, phải phân bổ quota mỗi instance, điều phối số pod, hoặc dùng rate limiter tập trung được thiết kế đúng.
+**A semaphore bounds *concurrency*, not *requests per second*.** For an API capped at 100 requests/second, you need a proper rate limiter/token bucket rather than just a semaphore. An in-JVM semaphore also does not enforce a deployment-wide cap: 3 pods × 8 permits = 24 concurrent calls. For cluster-wide quotas, budget per instance, cap pod replicas, or use a properly designed distributed rate limiter.
 
-### 7.3. Cẩn thận khi đẩy việc sang executor riêng
+### 7.3. Be Careful Offloading to a Custom Executor
 
-Một antipattern:
+An anti-pattern:
 
 ```java
-// Không dùng mẫu này với Spring AUTO ACK nếu cần bảo đảm xử lý xong.
+// Do NOT use this pattern with Spring AUTO ACK if completion guarantees are needed.
 @RabbitListener(queues = "app.orders.created.q")
 public void unsafe(String body) {
     executor.execute(() -> workflow.process(body));
-    // Method trả về; container có thể ACK dù công việc vẫn chạy ở thread khác.
+    // Method returns; container can ACK while work still runs on another thread.
 }
 ```
 
-Dùng executor riêng mà queue tác vụ bên trong **không giới hạn** còn có thể làm RabbitMQ tưởng consumer xử lý rất nhanh, trong khi tác vụ chất đống trong bộ nhớ ứng dụng. Nếu phải xử lý async, chọn mô hình có giới hạn concurrency rõ, điều phối ACK theo kết quả cuối cùng và khả năng phục hồi sau crash; tránh truyền `Channel` không an toàn qua nhiều thread.
+Using a custom executor with an **unbounded** internal task queue also tricks RabbitMQ into thinking the consumer is ultra-fast while tasks pile up in application RAM. If async processing is required, choose a bounded-concurrency model that ties ACK to final completion and supports crash recovery; never pass `Channel` unsafely across threads.
 
-## 8. Prefetch, fairness và ordering
+## 8. Prefetch, Fairness, and Ordering
 
-### Prefetch cao có thể gây mất cân bằng
+### High Prefetch Can Cause Imbalance
 
-Giả sử hai consumer dùng chung queue:
+Suppose two consumers share one queue:
 
-- Consumer A nhận trước 100 message với `prefetch=100` và xử lý chậm.
-- Consumer B cũng đang rảnh nhưng broker không thể thu hồi tùy ý 100 delivery đã chuyển cho A.
-- Queue có thể trông ít `ready` trong khi `unacked` tăng và những message ở A phải chờ lâu.
+- Consumer A receives 100 messages upfront (`prefetch=100`) and processes slowly.
+- Consumer B sits idle, yet the broker cannot unilaterally claw back the 100 deliveries already dispatched to A.
+- The queue may show low `ready` alongside high `unacked`, leaving A's buffered messages waiting a long time.
 
-Hạ prefetch cho tác vụ lâu sẽ giảm số lượng delivery bị giữ tại consumer chậm, giúp broker có cơ hội giao message cho consumer khác công bằng hơn. Với message nhẹ, prefetch lớn hơn giúp giảm tác động round-trip.
+Lowering prefetch for slow tasks reduces how many deliveries a slow consumer hoards, letting the broker distribute work more fairly. For tiny messages, a higher prefetch reduces round-trip overhead.
 
-### Nhiều consumer làm giảm bảo đảm thứ tự hiệu ứng nghiệp vụ
+### Multiple Consumers Weaken Side-Effect Ordering
 
-RabbitMQ có thứ tự message trong queue theo những điều kiện nhất định, nhưng khi **nhiều consumer cùng xử lý**, thời điểm hoàn tất của chúng có thể đảo nhau.
+RabbitMQ preserves queue FIFO order under certain conditions, yet when **multiple consumers process concurrently**, their completion times can invert order.
 
-Ví dụ:
+Example:
 
 ```text
 Queue: order.updated(v1), order.updated(v2)
 
-Consumer A nhận v1 → gọi API mất 3 giây
-Consumer B nhận v2 → gọi API mất 100 ms
+Consumer A receives v1 → API call takes 3 seconds
+Consumer B receives v2 → API call takes 100 ms
 
-Kết quả side effect: v2 có thể được áp dụng trước v1.
+Side-effect outcome: v2 may be applied before v1.
 ```
 
-Nếu cần giữ thứ tự cập nhật theo `orderId`, cần thiết kế rõ ràng:
+If updates must stay ordered per `orderId`, design explicitly for it:
 
-- Dùng queue/partition theo khóa nghiệp vụ và xử lý tuần tự trong từng partition.
-- Hoặc kiểm tra version và transaction để từ chối cập nhật cũ.
-- Hoặc giảm concurrency về một consumer cho luồng thật sự phải tuần tự, cân nhắc `prefetch=1`.
+- Partition into queues/shards by business key and process each partition sequentially.
+- Or enforce version checks and transactional guards to reject stale updates.
+- Or reduce concurrency to a single consumer for flows requiring strict serialization, considering `prefetch=1`.
 
-Ngay cả một consumer với prefetch 1 cũng **không tạo bảo đảm exactly-once hoặc ordering tuyệt đối trước mọi failure**, đặc biệt khi có retry, dead-letter, priority hay nhiều luồng publish. Phải xác định thứ tự ở cấp nghiệp vụ và xử lý redelivery phù hợp.
+Even one consumer with `prefetch=1` **does not guarantee exactly-once or absolute ordering across every failure**, especially with retries, dead-lettering, priority queues, or multiple publishers. Enforce ordering at the business layer and handle redeliveries properly.
 
-## 9. Retry, NACK, DLQ và những vòng lặp gây quá tải
+## 9. Retries, NACKs, DLQs, and Overload Loops
 
-Một message lỗi có thể được broker giao lại. Trong Spring AMQP, khi listener ném exception, hành vi ACK/reject/requeue phụ thuộc acknowledgement mode, cấu hình error handler/retry advice và ngoại lệ cụ thể.
+A failing message can be redelivered by the broker. In Spring AMQP, when a listener throws an exception, ACK/reject/requeue behavior depends on the acknowledgement mode, error handler/retry advice configuration, and exception type.
 
-Nếu một message luôn gây lỗi và được `requeue=true` liên tục, nó có thể bị consumer nhận đi nhận lại rất nhanh:
+If a message always fails and gets `requeue=true` repeatedly, it can cycle through the consumer at high speed:
 
 ```mermaid
 flowchart LR
     Q[(Queue)] --> C[Consumer]
     C -->|business exception| N{NACK requeue=true}
-    N -->|giao lại ngay| Q
+    N -->|immediate redelivery| Q
 ```
 
-Hệ quả có thể gồm CPU cao, log dày, tăng `redeliveries`, consumer không xử lý message hợp lệ và hệ thống không có tiến bộ. Prefetch nhỏ không tự khắc phục vòng lặp này.
+Consequences include CPU spikes, log flooding, surging `redeliveries`, starvation of valid messages, and zero forward progress. Small prefetch does not break this loop.
 
-Một chiến lược kiểm soát hơn:
+A controlled strategy:
 
-1. **Phân loại lỗi**: lỗi dữ liệu không hợp lệ hoặc quyền truy cập thường cần điều tra; lỗi mạng downstream có thể retry.
-2. **Retry có giới hạn** với backoff và jitter; có thể dùng retry interceptor tại consumer, DLX + TTL/delayed mechanism phù hợp, hoặc lưu lịch retry ở nguồn bền vững.
-3. **Quarantine/DLQ** những message hết ngân sách retry hoặc không thể xử lý, kèm cảnh báo và công cụ replay.
-4. **Không tăng concurrency vô hạn** khi lỗi do downstream đang quá tải.
-5. **Consumer idempotent** để an toàn khi broker giao lại sau khi xử lý thành công nhưng ACK bị mất.
+1. **Classify errors**: malformed data or permission errors generally need investigation; transient downstream network failures can be retried.
+2. **Bounded retries** with backoff and jitter via consumer retry interceptors, DLX + TTL/delayed mechanisms, or persistent retry schedules.
+3. **Quarantine/DLQ** messages exhausting retry budgets or permanently unprocessable, paired with alerts and replay tooling.
+4. **Never scale concurrency endlessly** when failures stem from an overloaded downstream system.
+5. **Idempotent consumers** so redeliveries after a successful commit but lost ACK remain safe.
 
-Ví dụ cấu hình không requeue mặc định cho các lỗi listener không được xử lý đặc biệt:
+Example disabling default requeue for unhandled listener exceptions:
 
 ```yaml
 spring:
@@ -546,15 +546,15 @@ spring:
         default-requeue-rejected: false
 ```
 
-Với cấu hình trên, message bị reject không requeue có thể được chuyển tới DLX **nếu queue được cấu hình DLX phù hợp**; nếu không có cơ chế lưu lỗi, message có thể bị loại bỏ. Vì vậy cần quyết định luồng xử lý lỗi trước khi bật cấu hình trong production.
+With this setting, rejected messages (no requeue) route to a DLX **if the queue has a matching DLX configured**; otherwise they may be dropped. Always define your failure path before enabling this in production.
 
-### Vì sao `prefetch` không thay thế retry policy?
+### Why Doesn't `prefetch` Replace a Retry Policy?
 
-Prefetch là giới hạn **message chưa ACK đang được giao**; nó không giới hạn số lần cùng một message được requeue qua thời gian. Một poison message vẫn có thể chạy vòng lặp hàng nghìn lần dù `prefetch=1`. Phải có chính sách retry, DLQ và giám sát riêng.
+Prefetch caps **concurrent unacked deliveries**; it does not limit how many times the same message can be requeued over time. A poison message can still loop thousands of times even with `prefetch=1`. Dedicated retry policies, DLQs, and monitoring are required.
 
-## 10. Backpressure theo dòng xử lý
+## 10. End-to-End Backpressure Along the Pipeline
 
-Trong một hệ thống nhắn tin bất đồng bộ, backpressure nghĩa là ngăn nguồn hoặc một công đoạn nhận công việc nhanh hơn năng lực xử lý bền vững.
+In asynchronous messaging, backpressure prevents upstream stages from feeding work faster than downstream stages can sustainably process it.
 
 ```mermaid
 flowchart TD
@@ -571,22 +571,22 @@ flowchart TD
     O -.-> W
 ```
 
-Các biện pháp theo từng tầng:
+Controls at each layer:
 
-| Tầng | Cơ chế | Vai trò |
+| Layer | Mechanism | Role |
 | --- | --- | --- |
-| Broker → consumer | Prefetch/QoS | Giới hạn số delivery chưa ACK |
-| Spring listener | Concurrency/container type | Giới hạn số invocation song song |
-| Trong JVM | Bounded worker pool, semaphore | Giới hạn chiếm dụng CPU/connection |
-| API hoặc DB | Rate limiter, connection pool, timeout, circuit breaker | Bảo vệ nguồn lực phụ thuộc |
-| Queue | TTL, max-length/overflow, DLX hoặc chính sách retention | Kiểm soát tồn đọng theo quyết định nghiệp vụ |
-| Publisher | Publisher confirms, chính sách giới hạn gửi, outbox | Điều phối tốc độ và xử lý trường hợp broker chậm |
+| Broker → consumer | Prefetch/QoS | Caps unacked deliveries |
+| Spring listener | Concurrency / container type | Caps parallel invocations |
+| Inside JVM | Bounded worker pools, semaphores | Caps CPU/connection usage |
+| API or DB | Rate limiters, connection pools, timeouts, circuit breakers | Protects downstream dependencies |
+| Queue | TTL, max-length/overflow, DLX, or retention policies | Controls backlog per business decision |
+| Publisher | Publisher confirms, publish rate limits, outbox | Regulates publish rate and handles broker slowdowns |
 
-Không được coi việc RabbitMQ giữ backlog là **giới hạn tự động vô hạn**: backlog lớn tiêu tốn disk, làm tăng latency và có thể kích hoạt resource alarms, flow control. Nếu business yêu cầu không mất message, phải phân biệt rõ chính sách overflow và TTL nào có thể làm message bị loại, cũng như cách xử lý sự kiện chậm/không còn giá trị.
+Do not assume RabbitMQ holds an **infinitely safe buffer**: deep backlogs consume disk, increase latency, and can trigger resource alarms and flow control. If business rules forbid losing messages, explicitly understand which overflow/TTL policies drop messages and how stale events should be handled.
 
-## 11. Tính tổng concurrency khi scale ứng dụng
+## 11. Calculating Total Concurrency When Scaling Instances
 
-Giả sử một listener trên mỗi pod có:
+Suppose a listener on each pod has:
 
 ```yaml
 spring:
@@ -598,31 +598,31 @@ spring:
         prefetch: 10
 ```
 
-Và deployment được scale từ 1 lên 4 pod, mỗi pod chạy một listener container trên một queue.
+And the deployment scales from 1 to 4 pods, each running one listener container on one queue.
 
-| Pod đang chạy | Tổng consumer nền (3/pod) | Tổng consumer tối đa (6/pod) | Giới hạn unacked ở mức tối đa, prefetch=10 |
+| Running Pods | Baseline Consumers (3/pod) | Max Consumers (6/pod) | Approx. Unacked Cap at Max, prefetch=10 |
 | ---: | ---: | ---: | ---: |
-| 1 | 3 | 6 | Khoảng 60 |
-| 2 | 6 | 12 | Khoảng 120 |
-| 4 | 12 | 24 | Khoảng 240 |
+| 1 | 3 | 6 | ~60 |
+| 2 | 6 | 12 | ~120 |
+| 4 | 12 | 24 | ~240 |
 
-Các mức tối đa của SMLC chỉ đạt được nếu container quyết định scale lên trong điều kiện phù hợp; đây là **giới hạn cấu hình**, không phải luôn có đủ consumer đang hoạt động.
+SMLC reaches its max only when scale-up conditions trigger; it is a **configured ceiling**, not an always-active count.
 
-Nếu database chỉ có 30 connection, tăng 24 consumer đồng bộ trên toàn cụm có thể vẫn được trong trường hợp mỗi consumer chỉ giữ connection ngắn, nhưng cũng có thể làm pool cạn khi các HTTP request và service khác dùng cùng database. Để định cỡ, đo **concurrent DB acquisitions**, thời gian chờ pool và p95 của nghiệp vụ, không chỉ đếm consumer.
+If the database allows only 30 connections, 24 synchronous consumers cluster-wide might work if connections are held briefly, or might exhaust the pool alongside web traffic and other services. Size by measuring **concurrent DB acquisitions**, pool wait times, and p95 latency—not merely counting consumers.
 
-Nếu có hàng trăm queue và mỗi queue được cấu hình nhiều consumer, số consumer, channel và thread tổng thể cũng có thể tăng rất lớn. Với DMLC cần chú ý `consumersPerQueue × số queue × số instance`; với SMLC, xác định số container và queue đang được mỗi container xử lý.
+With hundreds of queues each running multiple consumers, total consumers, channels, and threads can grow huge. With DMLC watch `consumersPerQueue × queue count × instance count`; with SMLC account for how many containers and queues each container handles.
 
-## 12. Quy trình tuning từ đo đạc đến kiểm chứng
+## 12. Tuning Process from Measurement to Verification
 
-### Bước 1: Định nghĩa SLO và giới hạn
+### Step 1: Define SLOs and Limits
 
-Ví dụ: 99% `orders.created` được xử lý trong 30 giây, throughput mục tiêu 60 msg/s, database dành tối đa 12 connection cho worker, API vận chuyển tối đa 10 request đồng thời, mỗi event tối đa 5 lần retry tự động.
+For example: 99% of `orders.created` processed within 30s, target throughput 60 msg/s, max 12 DB connections allocated to workers, shipping API capped at 10 concurrent requests, max 5 automatic retries per event.
 
-Xác định thêm điều kiện bất biến: cùng `eventId` chỉ được áp dụng một lần, message lỗi phải vào DLQ để điều tra, queue không được tồn quá nhiều giờ không phát hiện.
+Define invariants too: each `eventId` applies at most once, failed messages land in a DLQ for inspection, queues must not accumulate undetected hours-long backlogs.
 
-### Bước 2: Đo baseline trước khi tăng
+### Step 2: Measure Baseline Before Scaling Up
 
-Đặt cấu hình ban đầu như:
+Start conservatively:
 
 ```yaml
 spring:
@@ -636,90 +636,90 @@ spring:
         acknowledge-mode: auto
 ```
 
-Dùng workload giống thực tế, đo ít nhất các chỉ số:
+Run a realistic workload and measure at least:
 
-| Metric | Trả lời câu hỏi |
+| Metric | Question Answered |
 | --- | --- |
-| `messages_ready` | Queue còn bao nhiêu message chưa giao? |
-| `messages_unacknowledged` | Bao nhiêu delivery đang chờ ACK? |
-| `deliver_get`, `ack` và `redeliver` rates | Hệ thống đang nhận, hoàn tất và xử lý lại nhanh đến đâu? |
-| Listener processing latency p50/p95/p99 | Message mất bao lâu trong nghiệp vụ? |
-| Error, retry, DLQ counts | Có tăng tải vì lỗi hoặc poison message không? |
-| DB pool active/waiters/timeouts | Hệ thống phụ thuộc có bị nghẽn không? |
-| HTTP concurrent requests, latency, `429`, `5xx` | Downstream có bị quá tải không? |
-| CPU, memory, GC, thread count | Instance có đang quá giới hạn tài nguyên không? |
-| Oldest message age hoặc queue waiting time | Backlog có vi phạm thời gian chờ mục tiêu không? |
+| `messages_ready` | How many messages remain undelivered in the queue? |
+| `messages_unacknowledged` | How many deliveries are awaiting ACK? |
+| `deliver_get`, `ack`, and `redeliver` rates | How quickly is the system receiving, finishing, and reprocessing? |
+| Listener latency p50/p95/p99 | How long does business logic take per message? |
+| Error, retry, DLQ counts | Is load growing due to errors or poison messages? |
+| DB pool active/waiters/timeouts | Is the database saturated? |
+| HTTP concurrent requests, latency, `429`, `5xx` | Is the downstream API overloaded? |
+| CPU, memory, GC, thread count | Are instances hitting resource limits? |
+| Oldest message age or queue wait time | Is backlog breaching target latency SLOs? |
 
-Có thể thu thập số liệu từ RabbitMQ Management/Prometheus, Spring Boot Actuator/Micrometer và metrics của database/API. Một số metric cần tự instrument tại ứng dụng; tên metric thực tế tùy cách tích hợp, không mặc định tất cả có sẵn.
+Collect these via RabbitMQ Management/Prometheus, Spring Boot Actuator/Micrometer, and DB/API metrics. Some metrics require custom application instrumentation; exact metric names vary by integration rather than existing automatically.
 
-### Bước 3: Thay một tham số mỗi lần
+### Step 3: Change One Variable at a Time
 
-- Nếu consumer chủ yếu **chờ I/O**, tăng concurrency từng bước nhỏ, theo dõi pool và latency.
-- Nếu consumer xử lý **rất nhanh** nhưng tốc độ cấp message chậm, thử tăng prefetch từ 5 → 10 → 20.
-- Nếu nhiều message `unacked`, phân phối kém cân bằng hoặc memory cao, thử giảm prefetch.
-- Nếu API trả `429`, tăng concurrency thường gây hại; giới hạn request rate và áp dụng retry backoff.
-- Nếu CPU > mức mục tiêu, giảm concurrent CPU work hoặc scale phù hợp với khả năng downstream.
+- If consumers are mostly **I/O-bound**, raise concurrency in small steps while monitoring pools and latency.
+- If consumers process **very fast** yet delivery feed lags, try raising prefetch from 5 → 10 → 20.
+- If `unacked` stays high, load skews unevenly, or RAM climbs, lower prefetch.
+- If the API returns `429`, adding concurrency usually hurts; enforce rate limits and backoff retries.
+- If CPU exceeds targets, reduce concurrent CPU work or scale instances within downstream capacities.
 
-### Bước 4: Kiểm thử tình huống xấu
+### Step 4: Test Failure Modes
 
-Thử workload burst, database chậm, API trả 5xx, timeout, consumer crash sau commit nhưng trước ACK và broker bị gián đoạn kết nối. Xác minh queue có thể backlog tạm thời nhưng **không bị lặp nghiệp vụ vô hạn, không mất message quan trọng mà không biết**, và backlog giảm khi phụ thuộc hồi phục.
+Simulate traffic bursts, slow databases, downstream 5xx responses, timeouts, crashes after DB commit before ACK, and broker disconnects. Verify queues buffer temporarily without **infinite business loops or silent loss of critical events**, and that backlogs drain once dependencies recover.
 
-### Bước 5: Đặt guardrail khi release
+### Step 5: Put Release Guardrails in Place
 
-Cấu hình timeout, rate limit, max attempts, DLQ alert, ngưỡng backlog age và giới hạn scale của deployment. Đặt dashboard thể hiện đồng thời `ready`, `unacked`, ACK rate, retry rate và thời gian chờ. Những chỉ số này giúp phân biệt thiếu consumer với nghẽn database hoặc poison message.
+Configure timeouts, rate limits, max attempts, DLQ alerts, backlog-age thresholds, and deployment scale caps. Build dashboards showing `ready`, `unacked`, ACK rate, retry rate, and wait times together—letting operators tell missing consumers apart from DB saturation or poison messages.
 
-## 13. Các lỗi thường gặp và cách sửa
+## 13. Common Mistakes and Fixes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Tăng `prefetch` lên 500 để có 500 tác vụ song song | Giữ nhiều unacked, tác vụ không tăng tương ứng | Tăng concurrency theo nhu cầu; đặt prefetch theo đo đạc |
-| Tăng consumer mà bỏ qua DB connection pool | Pool timeout, retry tăng | Giới hạn tổng concurrency theo capacity |
-| Coi `AUTO` của Spring là broker autoAck | Hiểu sai thời điểm ACK | `AUTO` ACK sau listener thành công; `NONE` mới không chờ ACK từ consumer |
-| Dùng `Executor.execute` rồi return với `AUTO` | ACK trước khi business job xong | Chọn async listener hỗ trợ lifecycle hoặc manual ack được thiết kế đúng |
-| Chỉ tăng max-concurrency nhưng không nhìn scaling SMLC | Không đạt số consumer kỳ vọng ngay | Xem min/max và điều kiện tăng giảm hoạt động |
-| Không nhân số consumer với số pod | Vượt quota DB/API toàn cụm | Tính tổng theo instance, listener và queue |
-| Dùng `NACK(requeue=true)` liên tục cho poison message | Redelivery loop, CPU/log tăng | Backoff, giới hạn retry, DLQ |
-| Cấu hình `default-requeue-rejected=false` nhưng không có DLX | Message lỗi có thể bị loại | Thiết kế đường xử lý lỗi trước |
-| Tăng consumer cho workflow cần strict order | Side effect chạy sai thứ tự | Partition theo business key hoặc dùng version/serialization |
-| Đặt `prefetch=0` với mục tiêu không nhận message | Mất giới hạn QoS | Dùng số dương, tạm dừng container nếu cần ngừng tiêu thụ |
-| Nghĩ semaphore trong mỗi pod là giới hạn toàn hệ thống | Scale pod làm vượt quota | Quota phân tán hoặc chia ngân sách theo số pod |
-| Chỉ nhìn queue ready mà bỏ qua unacked | Không thấy consumer bị treo/không ACK | Theo dõi cả ready, unacked, ACK rate, latency |
+| Setting `prefetch=500` expecting 500 parallel jobs | High unacked count, parallelism unchanged | Tune concurrency for parallelism; set prefetch from measurements |
+| Adding consumers while ignoring DB connection pool | Pool timeouts, surging retries | Cap total concurrency within DB capacity |
+| Treating Spring `AUTO` as broker autoAck | Misunderstanding ACK timing | `AUTO` ACKs after listener success; `NONE` skips consumer ACKs |
+| Calling `Executor.execute` and returning under `AUTO` | Premature ACK before job finishes | Use lifecycle-aware async listeners or carefully designed manual ack |
+| Raising `max-concurrency` without understanding SMLC scaling | Expected consumer count doesn't appear instantly | Understand min/max and active/idle scaling triggers |
+| Forgetting to multiply consumers by pod count | Breaching cluster-wide DB/API quotas | Sum across instances, listeners, and queues |
+| Repeated `NACK(requeue=true)` on poison messages | Tight redelivery loops, CPU/log spikes | Backoff, retry caps, DLQ |
+| Setting `default-requeue-rejected=false` without a DLX | Failed messages can be discarded | Provision the error routing path first |
+| Raising consumers for strictly ordered workflows | Out-of-order side effects | Partition by business key or enforce versions/serialization |
+| Setting `prefetch=0` thinking it stops consumption | Removes QoS cap | Use positive values; stop container to pause consumption |
+| Assuming a per-pod semaphore enforces a global cap | Scaling pods exceeds quota | Use distributed quotas or divide budget across pods |
+| Monitoring only `ready` while ignoring `unacked` | Misses hung/non-acking consumers | Track ready, unacked, ACK rate, and latency together |
 
-## 14. Bài thực hành tổng hợp
+## 14. Comprehensive Exercise
 
-**Bối cảnh:** một hệ thống đặt hàng có queue `app.orders.created.q`. Mỗi message thực hiện một thao tác ghi DB và một lần gọi dịch vụ vận chuyển. Mức tải trung bình 30 msg/s, thời gian xử lý 150 ms nhưng p95 có thể lên 1,2 giây khi API chậm. Có 2 pod cùng tiêu thụ queue, và API vận chuyển chỉ cho tối đa 12 request đồng thời trên toàn hệ thống.
+**Scenario:** An ordering system consumes from `app.orders.created.q`. Each message writes to a DB and calls a shipping API. Average load is 30 msg/s; average processing takes 150 ms, with p95 spiking to 1.2s when the API slows down. Two pods consume the queue, and the shipping API permits at most 12 concurrent requests system-wide.
 
-Yêu cầu thực hành:
+Tasks:
 
-1. Tạo listener Spring AMQP và cấu hình SMLC với `concurrency=2`, `max-concurrency=4`, `prefetch=5` ở mỗi pod.
-2. Dùng log/metrics để quan sát mức `ready`, `unacked`, thời gian thực thi và số request tới API.
-3. Tăng prefetch lên 20 **mà không đổi concurrency**, xem số unacked và throughput thay đổi thế nào.
-4. Tăng concurrency lên mức 4–6 mỗi pod, đo xem API có vượt giới hạn 12 request đồng thời hay không.
-5. Thêm giới hạn business workflow. Nếu dùng semaphore 6 permit/pod thì 2 pod cho tối đa 12 tác vụ đồng thời đi qua vùng bảo vệ, **với điều kiện vẫn chỉ có đúng 2 pod cùng dùng cấu hình**.
-6. Tắt một pod trong khi đang xử lý, quan sát redelivery và bảo đảm idempotency ở consumer.
-7. Gây lỗi tạm thời cho API vận chuyển; kiểm tra backoff, DLQ và không có vòng lặp requeue liên tục.
-8. Trình bày cấu hình tối ưu dựa trên metrics thu được, gồm lý do lựa chọn concurrency, prefetch, ACK mode và quota API.
+1. Create a Spring AMQP listener configured with SMLC using `concurrency=2`, `max-concurrency=4`, `prefetch=5` per pod.
+2. Observe `ready`, `unacked`, execution durations, and API concurrency via logs/metrics.
+3. Raise prefetch to 20 **without changing concurrency**, and observe how unacked and throughput respond.
+4. Raise concurrency to 4–6 per pod and measure whether the API exceeds its 12-concurrent-request limit.
+5. Add a business workflow limiter. Using a 6-permit semaphore per pod caps 2 pods at 12 concurrent calls through the guarded section, **provided exactly 2 pods run that config**.
+6. Shut down one pod mid-processing; observe redelivery and verify consumer idempotency.
+7. Inject transient errors into the shipping API; verify backoff, DLQ routing, and absence of hot requeue loops.
+8. Document the optimal configuration backed by collected metrics, justifying concurrency, prefetch, ACK mode, and API quota settings.
 
-### Câu hỏi kiểm tra
+### Self-Check Questions
 
-1. SMLC và DMLC khác nhau thế nào về mô hình concurrency?
-2. Với 4 consumer và prefetch 25, tối đa có bao nhiêu delivery chưa ACK? Có tương đương 100 method invocation song song không?
-3. Vì sao tăng prefetch có thể làm throughput tăng với tác vụ nhanh nhưng không cải thiện tác vụ chờ DB rất lâu?
-4. `acknowledge-mode: auto` của Spring có phải broker `autoAck=true` không?
-5. Khi một listener submit sang executor rồi return, rủi ro nào xuất hiện nếu dùng AUTO ACK?
-6. Tại sao phải nhân số consumer theo số pod khi đánh giá quota downstream?
-7. Nếu processing latency 0,2 giây và arrival rate 60 msg/s, ước lượng concurrency lý tưởng ban đầu là bao nhiêu?
-8. Làm sao phân biệt queue chậm vì thiếu consumer với queue chậm vì DB pool hết connection?
-9. Prefetch có ngăn redelivery vô hạn cho poison message không?
-10. Khi hai consumer xử lý `order.version=1` và `order.version=2`, có được giả định hiệu ứng nghiệp vụ luôn xảy ra đúng thứ tự không?
+1. How do SMLC and DMLC differ in concurrency models?
+2. With 4 consumers and prefetch 25, what is the maximum unacked deliveries? Does that equal 100 parallel method invocations?
+3. Why can raising prefetch lift throughput for fast tasks yet fail to help tasks blocked on slow DB queries?
+4. Is Spring's `acknowledge-mode: auto` the same as broker `autoAck=true`?
+5. When a listener submits to an executor and returns immediately, what risk arises under AUTO ACK?
+6. Why must consumer counts be multiplied by pod count when evaluating downstream quotas?
+7. If processing latency is 0.2s and arrival rate is 60 msg/s, what is the ideal initial concurrency estimate?
+8. How can you distinguish a queue backing up due to too few consumers from one backing up due to an exhausted DB pool?
+9. Does prefetch prevent infinite redelivery of a poison message?
+10. When two consumers process `order.version=1` and `order.version=2`, can you assume business effects always occur in order?
 
-## 15. Tổng kết
+## 15. Summary
 
-Trong Spring AMQP, **concurrency quyết định số consumer xử lý song song**, còn **prefetch quyết định số delivery chưa ACK có thể được broker giao trước**. Hai tham số tương tác với nhau nhưng không thay thế được giới hạn thực tế của CPU, database connection pool hoặc API downstream.
+In Spring AMQP, **concurrency determines how many consumers process in parallel**, while **prefetch bounds how many unacked deliveries the broker issues ahead of time**. These two settings interact, yet neither overcomes hard bottlenecks in CPU, database connection pools, or downstream APIs.
 
-Để tối ưu, cần tính **toàn bộ listener và toàn bộ instance**, chọn acknowledgement mode đúng ranh giới hoàn tất nghiệp vụ, xử lý retry có giới hạn, giữ consumer idempotent và theo dõi cả backlog lẫn latency. Mục tiêu không chỉ là nhận thật nhiều message, mà là **hoàn thành được công việc ổn định theo SLO mà không gây quá tải cho các hệ thống phụ thuộc**.
+To tune effectively, account for **all listeners and all instances**, pick an acknowledgement mode aligned with business completion boundaries, apply bounded retries, keep consumers idempotent, and monitor both backlogs and latency. The goal is never merely pulling messages fast—it is **completing work steadily within SLOs without overwhelming downstream dependencies**.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring AMQP Reference — Listener Concurrency](https://docs.spring.io/spring-amqp/reference/amqp/listener-concurrency.html)
 - [Spring AMQP Reference — Choosing a Container](https://docs.spring.io/spring-amqp/reference/amqp/choose-container.html)

@@ -1,35 +1,35 @@
-# Theo dõi tác vụ dọn dữ liệu, sao lưu và bảo trì
+# Monitoring Cleanup, Backup, and Maintenance Tasks
 
-## 1. Mục tiêu quan sát vận hành
+## 1. Operational Observability Goals
 
-Sonatype Nexus Repository là một thành phần quan trọng trong chuỗi build và phát hành. Khi Nexus không phục vụ được dependency, publish artifact hoặc truy xuất metadata, nhiều pipeline có thể cùng thất bại. Các tác vụ cleanup, compact, backup và repair còn có thể tiêu thụ I/O, tạm hạn chế ghi hoặc tác động đến khả năng truy cập repository.
+Sonatype Nexus Repository is a critical component in the build and release pipeline. When Nexus cannot serve dependencies, publish artifacts, or retrieve metadata, multiple pipelines can fail together. Cleanup, compact, backup, and repair tasks can also consume I/O, temporarily restrict writes, or affect repository availability.
 
-Vận hành ổn định cần quan sát đồng thời ba mặt:
+Stable operations require observing three aspects simultaneously:
 
-1. **Dịch vụ và request:** Nexus có truy cập được không, request có tăng độ trễ hoặc lỗi không, consumer nào bị ảnh hưởng?
-2. **Tác vụ nền:** cleanup, compact, backup, repair có chạy đúng lịch, hoàn thành và không xung đột không?
-3. **Khả năng khôi phục:** database, blob store, cấu hình và node identity có được backup nhất quán; bản backup có thể restore không?
+1. **Service and requests:** Is Nexus reachable, are request latencies or errors increasing, and which consumers are impacted?
+2. **Background tasks:** Are cleanup, compact, backup, and repair tasks running on schedule, completing, and avoiding conflicts?
+3. **Recoverability:** Are the database, blob store, configuration, and node identity consistently backed up; can backups actually be restored?
 
-Chỉ thấy trang UI mở được không chứng minh Nexus khỏe. Tương tự, task có trạng thái Completed không chứng minh mọi dữ liệu đã được bảo vệ hoặc dung lượng đã được thu hồi. Cần kết hợp request log, application log, task log, metrics, storage metrics và restore test.
+Simply seeing the UI load does not prove Nexus is healthy. Likewise, a task showing `Completed` does not prove all data is protected or disk space was reclaimed. You must combine request logs, application logs, task logs, metrics, storage metrics, and restore tests.
 
-Bài học thuộc chương **Quan sát hệ thống**, trong module vận hành Nexus Repository để quản lý, phân phối và kiểm soát artifact trong chuỗi build và phát hành. Trọng tâm là xây dựng dashboard và cảnh báo cho tác vụ dọn dữ liệu, backup và bảo trì; theo dõi lịch chạy; xác minh backup; và điều phối maintenance window an toàn.
+This lesson belongs to the **System Observability** chapter in the Nexus Repository operations module for managing, distributing, and controlling artifacts in build and release pipelines. The focus is building dashboards and alerts for cleanup, backup, and maintenance tasks; tracking schedules; verifying backups; and coordinating safe maintenance windows.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Theo dõi trạng thái task, lịch chạy, kết quả và thời gian thực thi.
-2. Phân biệt nexus.log, request.log và task-specific logs.
-3. Thu thập Metrics API và chọn endpoint theo phiên bản Nexus.
-4. Xây dashboard/alert cho cleanup, compact, backup, dung lượng và request health.
-5. Xác minh database, blob store, node ID và configuration được backup đồng bộ.
-6. Thiết kế restore drill cùng RPO/RTO.
-7. Xử lý task thất bại, task bị trễ, storage pressure và inconsistency sau restore.
-8. Lập runbook bảo trì có kiểm tra trước/sau và escalation rõ ràng.
+1. Monitor task status, schedules, outcomes, and execution duration.
+2. Distinguish between `nexus.log`, `request.log`, and task-specific logs.
+3. Collect Metrics API data and select endpoints per Nexus version.
+4. Build dashboards/alerts for cleanup, compact, backup, capacity, and request health.
+5. Verify that database, blob store, node ID, and configuration are backed up consistently.
+6. Design restore drills with RPO/RTO.
+7. Handle failed tasks, overdue tasks, storage pressure, and post-restore inconsistencies.
+8. Author maintenance runbooks with pre/post checks and clear escalation paths.
 
-> **Phạm vi:** Nexus Repository 3 self-hosted. Tên task, metric, API path, UI và quyền yêu cầu thay đổi theo phiên bản/edition. Kiểm tra OpenAPI, tài liệu đúng release và cấu hình thực tế. Không chạy cleanup/compact/repair trên production chỉ để thử dashboard.
+> **Scope:** Nexus Repository 3 self-hosted. Task names, metrics, API paths, UI, and required permissions vary by version/edition. Verify OpenAPI specs, release-specific documentation, and actual configurations. Never run cleanup/compact/repair in production merely to test dashboards.
 
-## 2. Mô hình quan sát tổng thể
+## 2. Overall Observability Model
 
 ~~~mermaid
 flowchart TD
@@ -56,117 +56,117 @@ flowchart TD
     DRILL --> OPS
 ~~~
 
-Một hệ thống quan sát tối thiểu nên có:
-- Health check của ứng dụng và kiểm tra request qua repository URL.
-- Request rate, status code, bytes, latency và phân bố theo client/user-agent nếu có.
-- CPU, heap, garbage collection, thread pool, disk, network và database health.
-- Blob store count/size/quota và cloud provider metrics.
-- Task run status, duration, last success, next run và log.
-- Backup freshness, backup job result, storage integrity và restore drill result.
+A minimal observability system should include:
+- Application health checks and request checks against repository URLs.
+- Request rate, status codes, bytes, latency, and breakdown by client/user-agent if available.
+- CPU, heap, garbage collection, thread pools, disk, network, and database health.
+- Blob store counts/sizes/quotas and cloud provider metrics.
+- Task run status, duration, last success, next run, and logs.
+- Backup freshness, backup job results, storage integrity, and restore drill results.
 
-Có thể tách dashboard service health, storage, background tasks và backup/DR; dùng cùng timestamp và instance/node labels để liên kết điều tra.
+You can separate dashboards for service health, storage, background tasks, and backup/DR; use consistent timestamps and instance/node labels to correlate investigations.
 
-## 3. Theo dõi Tasks trong Nexus
+## 3. Monitoring Tasks in Nexus
 
-Nexus cung cấp bảng Tasks trong khu vực quản trị để xem và điều phối maintenance tasks. Người có quyền phù hợp, gồm privilege nx-tasks, có thể truy cập cấu hình task theo tài liệu hiện hành.
+Nexus provides a Tasks table in the administration area to view and coordinate maintenance tasks. Users with appropriate permissions, including the `nx-tasks` privilege, can access task configuration per current documentation.
 
-Các cột chính trong Tasks table:
+Key columns in the Tasks table:
 
-| Trường | Ý nghĩa | Câu hỏi vận hành |
+| Field | Meaning | Operational question |
 |---|---|---|
-| Name | Tên do operator đặt để nhận diện task | Task thuộc repository/blob store nào? |
-| Type | Loại task | Đây là cleanup, compact, backup hay repair? |
-| Status | Disabled, waiting, running hoặc tiến độ hiện tại | Task có bị treo hoặc chạy quá lâu không? |
-| Schedule | Lịch chạy | Có nằm trong maintenance window không? |
-| Next run | Thời điểm chạy kế tiếp | Task có bị trễ lịch? |
-| Last run | Thời điểm chạy gần nhất | Có chạy theo tần suất dự kiến? |
-| Last result | Kết quả lần chạy gần nhất | Có lỗi hoặc chỉ hoàn tất một phần? |
+| Name | Operator-defined name to identify the task | Which repository/blob store does the task belong to? |
+| Type | Task type | Is this cleanup, compact, backup, or repair? |
+| Status | Disabled, waiting, running, or current progress | Is the task stuck or running too long? |
+| Schedule | Execution schedule | Does it fall inside the maintenance window? |
+| Next run | Next scheduled execution time | Is the task behind schedule? |
+| Last run | Most recent execution time | Is it running at the expected cadence? |
+| Last result | Outcome of the most recent run | Did it error or only partially complete? |
 
-### 3.1. Tạo inventory task
+### 3.1. Creating a task inventory
 
-Với mỗi task cần theo dõi, ghi:
-- Task name và task type.
+For every task to monitor, record:
+- Task name and task type.
 - Nexus instance/node.
 - Repository/blob store scope.
-- Enabled/disabled.
-- Schedule và timezone của máy chủ.
+- Enabled/disabled state.
+- Schedule and server timezone.
 - Next run.
 - Last run/last result.
-- Owner và runbook liên quan.
-- Mức độ ảnh hưởng nếu task thất bại hoặc chạy trễ.
+- Owner and associated runbook.
+- Impact severity if the task fails or runs late.
 
-Ví dụ inventory:
+Inventory example:
 
-| Task | Scope | Tần suất ví dụ | Owner | Kiểm tra sau chạy |
+| Task | Scope | Example cadence | Owner | Post-run check |
 |---|---|---|---|---|
-| Cleanup repositories using associated policies | Repository có cleanup policy | Hằng ngày hoặc theo retention | Repository operations | Số component soft-delete, log |
-| Cleanup unused asset blobs | Các format/repository liên quan | Theo lịch task hệ thống | Repository operations | Orphan asset xử lý |
-| Compact blob store | Blob store cụ thể | Theo dung lượng/maintenance window | Storage operations | Used size/count và log |
-| Backup H2 Database | H2 database | Theo RPO | Platform operations | Backup file và restore test |
-| Database export/backup | Database theo deployment | Theo RPO | DBA/platform | Backup completion và DB validation |
-| Docker cleanup tasks | Docker repositories | Theo retention | Container platform | Pull test theo tag/digest |
+| Cleanup repositories using associated policies | Repositories with cleanup policies | Daily or per retention | Repository operations | Soft-deleted component count, logs |
+| Cleanup unused asset blobs | Relevant formats/repositories | Per system task schedule | Repository operations | Orphan assets processed |
+| Compact blob store | Specific blob store | Per capacity/maintenance window | Storage operations | Used size/count and logs |
+| Backup H2 Database | H2 database | Per RPO | Platform operations | Backup file and restore test |
+| Database export/backup | Database per deployment | Per RPO | DBA/platform | Backup completion and DB validation |
+| Docker cleanup tasks | Docker repositories | Per retention | Container platform | Pull test by tag/digest |
 
-Tần suất trên là ví dụ lập kế hoạch, không phải mặc định Nexus. Tần suất thật phải xuất phát từ RPO, tốc độ phát sinh artifact, dung lượng và yêu cầu retention.
+These frequencies are planning examples, not Nexus defaults. Actual frequencies must derive from RPO, artifact creation rates, storage capacity, and retention requirements.
 
-### 3.2. Theo dõi lịch chạy
+### 3.2. Monitoring schedules
 
-Dùng schedule, next run và last run để phát hiện task bị disable ngoài dự kiến, next run nằm ngoài cửa sổ thống nhất, task không chạy dù lịch đã tới, task chạy chồng hoặc bị trễ do lần trước chưa hoàn tất, nhiều task nặng tập trung cùng thời điểm và task owner không còn phụ trách.
+Use schedule, next run, and last run to detect unexpectedly disabled tasks, next runs outside approved windows, tasks failing to trigger on schedule, overlapping or delayed tasks from unfinished prior runs, heavy tasks clustered simultaneously, and unowned tasks.
 
-Lịch task trong Nexus sử dụng Quartz cron expression. Ví dụ tài liệu Tasks:
-- 10:15 mỗi ngày: 0 15 10 * * ?
-- 10:15 từ thứ Hai đến thứ Sáu: 0 15 10 ? * MON-FRI
-- 00:30 mỗi ngày: 0 30 0 * * ?
+Task schedules in Nexus use Quartz cron expressions. Examples from the Tasks documentation:
+- 10:15 daily: `0 15 10 * * ?`
+- 10:15 Monday to Friday: `0 15 10 ? * MON-FRI`
+- 00:30 daily: `0 30 0 * * ?`
 
-Xác nhận timezone của host và ý nghĩa lịch trên đúng instance. Không giả định cron expression của Quartz giống hoàn toàn cron Linux năm trường.
+Verify the host timezone and schedule semantics on your exact instance. Do not assume Quartz cron expressions are identical to five-field Linux cron.
 
-### 3.3. Cảnh báo task trễ và thất bại
+### 3.3. Alerting on overdue and failed tasks
 
-Cảnh báo nên có:
+Alerts should include:
 - Task expected schedule.
 - Last successful run.
 - Current status.
-- Runtime so với baseline.
-- Last result và log location.
-- Scope repository/blob store.
-- Người nhận và runbook.
+- Runtime compared to baseline.
+- Last result and log location.
+- Repository/blob store scope.
+- Recipient and runbook.
 
-Ví dụ quy tắc:
-- Task backup quá hạn so với RPO: cảnh báo mức cao.
-- Cleanup/compact thất bại liên tiếp: cảnh báo storage operations.
-- Task đang Running lâu hơn baseline: cảnh báo cần kiểm tra, không tự động kill.
-- Task bị Disabled mà không có change record: cảnh báo cấu hình.
-- Repair task bắt đầu ngoài incident/change window: cảnh báo khẩn cấp.
+Example rules:
+- Backup task overdue relative to RPO: high-severity alert.
+- Consecutive cleanup/compact failures: alert storage operations.
+- Task Running longer than baseline: alert to inspect, do not auto-kill.
+- Task Disabled without a change record: configuration alert.
+- Repair task started outside an incident/change window: urgent alert.
 
-Đặt ngưỡng theo baseline thực tế và loại task. Không dùng cùng timeout cho compact store 10 GB và store nhiều TB.
+Set thresholds based on real baselines and task types. Do not apply the same timeout to compacting a 10 GB store and a multi-TB store.
 
-## 4. Task logs và application logs
+## 4. Task Logs and Application Logs
 
-Task logs cung cấp chi tiết riêng cho từng lần chạy; nexus.log ghi thông tin toàn ứng dụng và một số tiến độ task. request.log ghi inbound HTTP request.
+Task logs provide details specific to each execution; `nexus.log` captures application-wide events and some task progress. `request.log` records inbound HTTP requests.
 
-| Log | Nội dung | Dùng khi |
+| Log | Content | When to use |
 |---|---|---|
-| nexus.log | Startup/shutdown, hoạt động ứng dụng, warning/error, một số tiến độ task | Kiểm tra lỗi chung, JVM, database, task lifecycle |
-| request.log | HTTP request, client IP, user ID, user-agent, status, bytes, response time | Phân tích lỗi và latency của consumer |
-| Task-specific logs | Output riêng từng task run | Xem scope, số item, lỗi và tiến độ tác vụ |
-| audit.log | Sự kiện audit theo cấu hình logger | Truy vết thay đổi/hoạt động liên quan security |
-| Cloud/storage audit logs | API request, denied operation, lifecycle/GC theo provider | Phân tích S3/Azure permission và storage deletion |
+| `nexus.log` | Startup/shutdown, application activity, warnings/errors, some task progress | Check general errors, JVM, database, task lifecycle |
+| `request.log` | HTTP requests, client IP, user ID, user-agent, status, bytes, response time | Analyze consumer errors and latency |
+| Task-specific logs | Per-run output for each task execution | Inspect scope, item counts, errors, and task progress |
+| `audit.log` | Audit events per logger configuration | Trace security-related changes/activities |
+| Cloud/storage audit logs | API requests, denied operations, lifecycle/GC per provider | Analyze S3/Azure permissions and storage deletions |
 
-### 4.1. Vị trí và retention
+### 4.1. Locations and retention
 
-Tài liệu Sonatype đặt log trong:
+Sonatype documentation places logs in:
 
 ~~~text
 $data-dir/log/
 $data-dir/log/tasks/
 ~~~
 
-Task log được lưu riêng cho từng lần chạy và tài liệu Tasks hiện hành nêu retention khoảng 30 ngày. File task log được đặt tên theo task type và thời điểm bắt đầu. Output task cũng có thể xuất hiện trong nexus.log; tác vụ dài có thể ghi tiến độ định kỳ vào nexus.log.
+Task logs are stored separately per run, and current Tasks documentation states retention is around 30 days. Task log filenames include the task type and start timestamp. Task output may also appear in `nexus.log`; long-running tasks may log periodic progress into `nexus.log`.
 
-request.log và nexus.log thường được rotate/compress theo ngày. Tích hợp log collector nên thu thập trước khi log local bị rotate hoặc hết retention. Nếu cần audit lâu hơn, chuyển log sang hệ thống lưu trữ tập trung theo chính sách.
+`request.log` and `nexus.log` are usually rotated/compressed daily. Log collectors should ingest logs before local files rotate or expire. If longer audit retention is required, ship logs to a centralized storage system per policy.
 
-### 4.2. Đọc request.log
+### 4.2. Reading request.log
 
-Các trường có giá trị:
+Valuable fields:
 - Timestamp.
 - Client IP.
 - Authenticated user ID.
@@ -175,44 +175,44 @@ Các trường có giá trị:
 - Bytes sent.
 - Total response time.
 
-Có thể dùng log để tìm tỷ lệ 401/403/404/5xx, request chậm theo repository path, client retry quá nhiều, download bytes tăng giảm bất thường, một user/runner tạo nhiều request lỗi và thời gian phục vụ artifact tăng sau maintenance.
+This log helps identify 401/403/404/5xx rates, slow requests by repository path, excessive client retries, unusual spikes/drops in download bytes, a user/runner generating high error counts, and increased artifact serving latency after maintenance.
 
-Không ghi token, Authorization header hay secret vào log. Khi chia sẻ log cho vendor hoặc ticket, redact user/IP nếu dữ liệu đó nhạy cảm theo policy tổ chức.
+Do not log tokens, Authorization headers, or secrets. When sharing logs with vendors or tickets, redact users/IPs if sensitive under organizational policy.
 
-### 4.3. Logging level
+### 4.3. Logging levels
 
-Nexus dùng Logback. Mức log thường gặp:
-- ERROR: sự cố làm chức năng không hoạt động.
-- WARN: tình huống bất thường có thể ảnh hưởng vận hành.
-- INFO: thông tin hoạt động thông thường.
-- DEBUG/TRACE: rất chi tiết, dùng điều tra có mục tiêu.
+Nexus uses Logback. Common log levels:
+- ERROR: failure preventing a function from working.
+- WARN: abnormal condition that may affect operations.
+- INFO: normal operational information.
+- DEBUG/TRACE: highly detailed, used for targeted investigation.
 
-Không để ROOT logger ở DEBUG/TRACE lâu dài khi chưa đánh giá dung lượng log và độ nhạy dữ liệu. Tài liệu Sonatype lưu ý audit events được ghi ở INFO; nếu ROOT logger đặt cao hơn INFO (ví dụ WARN/ERROR), audit event có thể không được ghi vào audit.log.
+Do not leave the ROOT logger at DEBUG/TRACE long-term without assessing log volume and data sensitivity. Sonatype notes that audit events are logged at INFO; if the ROOT logger is set higher than INFO (e.g., WARN/ERROR), audit events may fail to write to `audit.log`.
 
-Khi tăng log level:
-1. Ghi rõ logger cần tăng và vấn đề đang điều tra.
-2. Đặt thời hạn điều tra.
-3. Theo dõi log volume và disk.
-4. Thu thập đủ evidence.
-5. Trả logger về mức bình thường.
-6. Ghi change/incident record.
+When raising log levels:
+1. Specify the exact logger to raise and the issue under investigation.
+2. Set an investigation time limit.
+3. Monitor log volume and disk space.
+4. Collect sufficient evidence.
+5. Revert the logger to its normal level.
+6. Record the change/incident record.
 
-### 4.4. Log Viewer và HA
+### 4.4. Log Viewer and HA
 
-Ở deployment không phải HA, Log Viewer trong Settings → Logs cho phép xem và tải log; quyền truy cập được giới hạn theo quyền quản trị Sonatype quy định. Trong deployment HA, Log Viewer không khả dụng theo tài liệu hiện hành; log nằm riêng trên từng node. Khi đó cần thu thập từ tất cả node và gắn nhãn node ID/hostname để không bỏ sót lỗi chỉ xảy ra trên một node.
+In non-HA deployments, Log Viewer under Settings → Logs allows viewing and downloading logs; access is restricted by Sonatype-specified admin privileges. In HA deployments, Log Viewer is unavailable per current documentation; logs reside separately on each node. Collect from all nodes and tag node ID/hostname so single-node errors are never missed.
 
-## 5. Metrics API và dashboard
+## 5. Metrics API and Dashboards
 
-Nexus cung cấp metrics endpoint trả JSON để quan sát metric của instance. Tài liệu Sonatype công bố thay đổi endpoint ở Nexus Repository 3.81.0:
+Nexus provides a JSON metrics endpoint to observe instance metrics. Sonatype announced an endpoint change in Nexus Repository 3.81.0:
 
-| Phiên bản | Metrics endpoint |
+| Version | Metrics endpoint |
 |---|---|
-| Nexus 3.81.0 trở lên | /service/rest/metrics/data |
-| Trước Nexus 3.81.0 | /service/metrics/data |
+| Nexus 3.81.0 and later | `/service/rest/metrics/data` |
+| Before Nexus 3.81.0 | `/service/metrics/data` |
 
-Metrics endpoint yêu cầu authentication và privilege nexus:metrics:read. Không cấp nx-admin chỉ để scraper lấy metrics. Tạo service identity read-only dành riêng cho monitoring.
+The metrics endpoint requires authentication and the `nexus:metrics:read` privilege. Do not grant `nx-admin` solely so scrapers can read metrics. Create a dedicated read-only service identity for monitoring.
 
-Ví dụ truy vấn (điều chỉnh endpoint theo version):
+Query example (adjust endpoint by version):
 
 ~~~bash
 curl --fail --silent --show-error \
@@ -220,372 +220,372 @@ curl --fail --silent --show-error \
   "https://nexus.example.com/service/rest/metrics/data"
 ~~~
 
-Với Nexus cũ hơn 3.81, thay path bằng endpoint cũ. Tên metric và schema có thể thay đổi; hãy đọc JSON trả về của đúng instance và tài liệu Service Metrics Data API trước khi viết parser.
+For Nexus older than 3.81, substitute the legacy path. Metric names and schemas may change; inspect the JSON returned by your exact instance and the Service Metrics Data API documentation before writing parsers.
 
-### 5.1. Thu thập metrics
+### 5.1. Collecting metrics
 
-Một collector có thể:
-1. Gọi endpoint theo chu kỳ có kiểm soát.
-2. Xác thực bằng identity có nexus:metrics:read.
-3. Kiểm tra HTTP status và JSON validity.
-4. Gắn nhãn instance/node/version.
-5. Lưu timestamp của lần scrape.
-6. Xuất metric sang Prometheus-compatible monitoring hoặc hệ thống observability của tổ chức.
-7. Cảnh báo khi scrape thất bại liên tục hoặc metric biến mất.
+A collector can:
+1. Poll the endpoint on a controlled schedule.
+2. Authenticate using an identity with `nexus:metrics:read`.
+3. Validate HTTP status and JSON structure.
+4. Attach instance/node/version labels.
+5. Record the scrape timestamp.
+6. Export metrics to Prometheus-compatible monitoring or the organization's observability platform.
+7. Alert on repeated scrape failures or missing metrics.
 
-Không giả định mọi field trong telemetry JSON là metric time-series phù hợp; có thể có các giá trị cấu hình hoặc snapshot. Giữ nguyên source timestamp và schema khi xử lý.
+Do not assume every field in telemetry JSON is a suitable time-series metric; some values may be configuration or snapshot fields. Preserve source timestamps and schemas during processing.
 
-### 5.2. Dashboard service health
+### 5.2. Service health dashboard
 
-| Nhóm | Chỉ số / tín hiệu | Cách dùng |
+| Group | Metrics / signals | How used |
 |---|---|---|
-| Availability | Health/status endpoint, successful probe | Phát hiện Nexus không phục vụ |
-| Request | Request count, status class, response time | Theo dõi lỗi và latency |
-| Throughput | Bytes in/out, request rate | Nhận biết tải và consumer behavior |
-| JVM | Heap usage, GC pause, process memory | Phát hiện pressure/memory issue |
-| Threads | Thread pool/worker utilization nếu có metric | Tìm nghẽn request/task |
-| Database | Connectivity, latency, connection errors | Phát hiện metadata service bottleneck |
-| Blob store | Blob count, used size, available/quota | Dự báo storage capacity |
-| Background tasks | Task status, duration, last result | Phát hiện maintenance chưa chạy |
-| Backup | Last successful backup, age, restore test | Kiểm soát RPO và DR readiness |
+| Availability | Health/status endpoints, successful probes | Detect Nexus unavailability |
+| Requests | Request count, status classes, response times | Track errors and latency |
+| Throughput | Bytes in/out, request rate | Understand load and consumer behavior |
+| JVM | Heap usage, GC pauses, process memory | Detect memory pressure/issues |
+| Threads | Thread pool/worker utilization if exposed | Find request/task bottlenecks |
+| Database | Connectivity, latency, connection errors | Detect metadata service bottlenecks |
+| Blob store | Blob count, used size, available/quota | Forecast storage capacity |
+| Background tasks | Task status, duration, last result | Detect missed maintenance |
+| Backup | Last successful backup, age, restore tests | Control RPO and DR readiness |
 
-Không phải mọi chỉ số đều được cung cấp trong Metrics API. Kết hợp Nexus metrics, request/task logs, JVM monitoring và hạ tầng (OS/cloud/database) để có dashboard đầy đủ.
+Not every metric is provided by the Metrics API. Combine Nexus metrics, request/task logs, JVM monitoring, and infrastructure (OS/cloud/database) for a complete dashboard.
 
-### 5.3. Dashboard task operations
+### 5.3. Task operations dashboard
 
-Nên có một bảng riêng:
+Maintain a dedicated table:
 - Task name/type.
 - Instance/node.
 - Scope.
-- Enabled.
+- Enabled state.
 - Next run.
 - Last run.
 - Last result.
 - Runtime.
 - Last successful run.
-- Link tới task log.
-- Ticket/change window nếu task maintenance.
+- Link to task log.
+- Ticket/change window for maintenance tasks.
 
-Với mỗi task, hiển thị đường xu hướng runtime theo ngày/tuần. Nếu compact đột nhiên lâu gấp nhiều lần baseline, cần xem blob count, storage latency, concurrent workload và cloud throttling trước khi tăng lịch hoặc tăng concurrency.
+For each task, display daily/weekly runtime trends. If compact suddenly takes multiples of baseline, inspect blob counts, storage latency, concurrent workloads, and cloud throttling before increasing schedule frequency or concurrency.
 
-### 5.4. Dashboard storage
+### 5.4. Storage dashboard
 
-Theo dõi Blob Count, Used Size, Available Space, Soft Quota, filesystem percentage/inode usage, S3 object count/bytes/request errors/replication status, Azure capacity/soft-deleted/versioned data/GC progress và growth rate/projected days until capacity threshold.
+Monitor Blob Count, Used Size, Available Space, Soft Quota, filesystem percentage/inode usage, S3 object count/bytes/request errors/replication status, Azure capacity/soft-deleted/versioned data/GC progress, and growth rate/projected days until capacity thresholds.
 
-Soft quota trong Nexus là cảnh báo, không nhất thiết chặn read/write. Cảnh báo quota phải đi kèm capacity plan và hành động mở rộng storage trước khi đầy.
+Soft quota in Nexus is a warning and does not necessarily block reads/writes. Quota alerts must pair with a capacity plan and storage expansion actions before reaching full capacity.
 
-## 6. Alert design: cảnh báo có hành động
+## 6. Alert Design: Actionable Alerts
 
-Một alert tốt phải chỉ rõ metric/log, phạm vi và bước xử lý. Tránh alert chỉ ghi “Nexus unhealthy”.
+A good alert specifies the metric/log, scope, and first remediation step. Avoid alerts that only state "Nexus unhealthy".
 
-| Alert | Điều kiện minh họa | Mức ưu tiên | Hành động đầu tiên |
+| Alert | Illustrative condition | Priority | First action |
 |---|---|---|---|
-| Nexus unavailable | Health probe thất bại liên tục | Critical | Kiểm tra process, ingress, database và blob store |
-| Request error spike | 5xx tăng bất thường so baseline | High | Đối chiếu nexus.log, request.log và dependency |
-| Repository access denied spike | 401/403 tăng ở một repository | Medium/High | Kiểm tra credential, role và client config |
-| Slow artifact download | p95/p99 vượt baseline | High | Kiểm tra request path, blob storage, network và JVM |
-| Blob store low capacity | Free space dưới ngưỡng vận hành | High | Mở rộng storage, đánh giá cleanup/compact an toàn |
-| Task failure | Last result Failed | High tùy task | Mở task log và runbook tương ứng |
-| Task overdue | Không có successful run trong khoảng RPO/maintenance policy | High | Kiểm tra enabled/schedule/previous execution |
-| Backup overdue | Backup age vượt RPO | Critical | Kiểm tra database/blob backup pipeline và cảnh báo owner |
-| Backup verification failed | Checksum/restore test thất bại | Critical | Coi backup chưa usable; dừng thay đổi rủi ro và điều tra |
-| Database/storage mismatch | Repair warning hoặc missing blob | Critical | Dừng cleanup/compact; bảo toàn evidence và escalation |
-| Log disk pressure | $data-dir hoặc log filesystem gần đầy | High | Điều chỉnh log forwarding/rotation và mở rộng disk |
+| Nexus unavailable | Continuous health probe failures | Critical | Check process, ingress, database, and blob store |
+| Request error spike | 5xx abnormally high vs. baseline | High | Correlate `nexus.log`, `request.log`, and dependencies |
+| Repository access denied spike | Rising 401/403 on a repository | Medium/High | Check credentials, roles, and client config |
+| Slow artifact download | p95/p99 above baseline | High | Check request path, blob storage, network, and JVM |
+| Blob store low capacity | Free space below operational threshold | High | Expand storage, evaluate safe cleanup/compact |
+| Task failure | Last result Failed | High depending on task | Open task log and corresponding runbook |
+| Task overdue | No successful run within RPO/maintenance policy | High | Check enabled state/schedule/previous execution |
+| Backup overdue | Backup age exceeds RPO | Critical | Check database/blob backup pipeline and notify owner |
+| Backup verification failed | Checksum/restore test failed | Critical | Treat backup as unusable; halt risky changes and investigate |
+| Database/storage mismatch | Repair warnings or missing blobs | Critical | Halt cleanup/compact; preserve evidence and escalate |
+| Log disk pressure | `$data-dir` or log filesystem nearly full | High | Adjust log forwarding/rotation and expand disk |
 
-### 6.1. Không đặt ngưỡng tùy tiện
+### 6.1. Do not set arbitrary thresholds
 
-Các phần trăm như 70%, 85% hoặc 95% có thể dùng làm điểm khởi đầu trong tổ chức, nhưng phải xét growth rate, thời gian mua/mở rộng storage, kích thước artifact đỉnh, backup staging space, cleanup/compact duration và mức sử dụng theo mùa/release train.
+Percentages like 70%, 85%, or 95% can serve as starting points in an organization, but you must consider growth rate, storage procurement/expansion lead time, peak artifact size, backup staging space, cleanup/compact duration, and seasonal/release-train usage.
 
-Một ngưỡng 90% có thể quá muộn với volume tăng nhanh; 70% có thể gây nhiều cảnh báo không cần thiết với storage tăng chậm và có auto-expand. Đo baseline rồi đặt warning/critical theo lead time.
+A 90% threshold may be too late for a fast-growing volume; 70% may cause excessive noise on slow-growing storage with auto-expand. Measure baselines first, then set warning/critical thresholds by lead time.
 
-### 6.2. Chống alert fatigue
+### 6.2. Preventing alert fatigue
 
-- Gộp nhiều task failure cùng một maintenance window thành một incident.
-- Dùng inhibition: nếu Nexus unavailable, không gửi hàng loạt alert từ request scrape.
-- Phân biệt warning, page và ticket.
-- Chỉ page ngoài giờ cho sự cố ảnh hưởng consumer hoặc nguy cơ mất dữ liệu.
-- Gắn owner/runbook vào alert.
-- Tự resolve khi metric trở về ổn định nhưng vẫn lưu lịch sử.
+- Group multiple task failures within the same maintenance window into one incident.
+- Use inhibition: if Nexus is unavailable, suppress cascading request-scrape alerts.
+- Distinguish warnings, pages, and tickets.
+- Page after hours only for consumer-impacting incidents or data-loss risks.
+- Attach owners/runbooks to alerts.
+- Auto-resolve when metrics stabilize while retaining history.
 
-## 7. Theo dõi cleanup, unused assets và compact
+## 7. Monitoring Cleanup, Unused Assets, and Compact
 
-Cleanup và compact là chu trình liên quan nhưng kết quả khác nhau. Cleanup policy đánh dấu component soft-deleted; cleanup unused asset blobs xử lý asset mồ côi; compact/backend garbage collection mới hoàn tất thu hồi dung lượng vật lý tùy storage.
+Cleanup and compact are related stages with different outcomes. Cleanup policies mark components as soft-deleted; cleanup unused asset blobs handles orphaned assets; compact/backend garbage collection completes physical space reclamation depending on storage.
 
-### 7.1. Chuỗi quan sát
+### 7.1. Observation sequence
 
-Theo dõi lần lượt:
-1. Cleanup policy task bắt đầu và hoàn tất.
-2. Số component được chọn/đánh dấu.
-3. Cleanup unused asset blobs chạy và kết quả.
-4. Compact task chạy cho đúng blob store.
-5. Dung lượng filesystem/object storage thay đổi.
-6. Repository vẫn phục vụ artifact còn được giữ.
+Monitor in order:
+1. Cleanup policy task starts and completes.
+2. Number of components selected/marked.
+3. Cleanup unused asset blobs runs and its outcome.
+4. Compact task runs on the right blob store.
+5. Filesystem/object storage usage changes.
+6. Repositories continue serving retained artifacts.
 
-Không kết luận cleanup lỗi chỉ vì used size chưa giảm ngay; xem backend và cơ chế hard-delete. Với S3/Azure, provider-side retention/versioning/GC có thể làm thời điểm giảm storage chậm hơn.
+Do not conclude cleanup failed just because used size does not drop immediately; check the backend and hard-delete mechanics. On S3/Azure, provider-side retention/versioning/GC can delay physical storage reduction.
 
-### 7.2. Task log cần đọc
+### 7.2. Task log fields to capture
 
-Mỗi lần chạy, ghi task name/type và ID, repository/blob store scope, start/end time và duration, status/result, số item xử lý nếu log cung cấp, warning/error, bytes/count trước/sau và provider request/error nếu là object storage.
+For each run, capture task name/type and ID, repository/blob store scope, start/end times and duration, status/result, items processed if logged, warnings/errors, before/after bytes/counts, and provider requests/errors for object storage.
 
-Task log có retention hữu hạn. Export log và metrics quan trọng sang hệ thống tập trung trong maintenance window; đừng chờ tới lúc có incident mới tìm log cũ.
+Task logs have finite retention. Export critical logs and metrics to a centralized system during the maintenance window; do not wait for an incident to search old logs.
 
-### 7.3. Compact chạy lâu
+### 7.3. Long-running compact tasks
 
-Khi compact kéo dài:
-- So runtime với lịch sử và blob count.
-- Kiểm tra disk I/O, latency, CPU và network.
-- Kiểm tra provider throttling/request errors.
-- Xác nhận không có migration, repair hoặc task xung đột.
-- Kiểm tra task còn tiến triển hay không trong nexus.log.
-- Không chạy thêm một compact task trùng scope khi task hiện tại còn hoạt động.
-- Không kill process hoặc xóa blob thủ công khi chưa có runbook/support direction.
+When compact runs long:
+- Compare runtime against history and blob count.
+- Inspect disk I/O, latency, CPU, and network.
+- Check provider throttling/request errors.
+- Confirm no conflicting migrations, repairs, or tasks are running.
+- Check `nexus.log` to verify the task is still making progress.
+- Do not start an overlapping compact task on the same scope while one is active.
+- Do not kill the process or manually delete blobs without a runbook/support guidance.
 
-## 8. Theo dõi backup và tính nhất quán dữ liệu
+## 8. Monitoring Backups and Data Consistency
 
-Nexus lưu metadata/configuration trong database và binary content trong blob store. Database chứa tham chiếu tới blob; backup chỉ database hoặc chỉ blob store không tạo thành một backup đầy đủ.
+Nexus stores metadata/configuration in the database and binary content in the blob store. The database holds references to blobs; backing up only the database or only the blob store does not create a complete backup.
 
-Sonatype khuyến nghị lập lịch backup database và repository data ở thời điểm gần nhau để giảm chênh lệch trạng thái khi restore. Backup plan cần xem cả database, blob stores, application/configuration data cần thiết, node ID và secrets/certificate/configuration bên ngoài theo runbook của tổ chức.
+Sonatype recommends scheduling database and repository data backups close together in time to minimize state divergence during restores. Backup plans should cover the database, blob stores, required application/configuration data, node ID, and external secrets/certificates/configuration per organizational runbook.
 
-### 8.1. Backup blob store
+### 8.1. Blob store backups
 
-Với File blob store, backup directory chứa blobs. Vị trí phổ biến nằm dưới $data-dir/blobs, nhưng có thể cấu hình riêng. Nếu backup blob store riêng, tránh backup trùng thư mục khi backup data directory.
+For File blob stores, back up the directory containing blobs. A common location is under `$data-dir/blobs`, though it may be configured elsewhere. If backing up blob stores separately, avoid duplicate backups of the same directory when backing up the data directory.
 
-Với object storage:
-- Dùng backup/replication capabilities được cloud provider hỗ trợ.
-- Với S3 replication, tài liệu Sonatype nêu cả bucket nguồn và đích phải bật versioning.
-- Kiểm tra IAM, encryption, retention và khả năng restore object.
-- Không tự xóa object/prefix bằng lifecycle policy ngoài hướng dẫn đã xác minh.
+For object storage:
+- Use backup/replication capabilities supported by the cloud provider.
+- For S3 replication, Sonatype documentation states both source and destination buckets must have versioning enabled.
+- Verify IAM, encryption, retention, and object restore capability.
+- Do not delete objects/prefixes with lifecycle policies outside verified guidance.
 
-### 8.2. Backup database
+### 8.2. Database backups
 
-**PostgreSQL-backed deployment**
-- Dùng công cụ backup native của PostgreSQL hoặc khả năng backup của infrastructure provider.
-- Đồng bộ thời điểm database snapshot/export với blob store snapshot.
-- Kiểm tra backup exit status, WAL/point-in-time recovery nếu kiến trúc yêu cầu.
-- Thực hiện restore test trên môi trường riêng.
+**PostgreSQL-backed deployments**
+- Use PostgreSQL native backup tools or the infrastructure provider's backup capabilities.
+- Align database snapshot/export timing with blob store snapshots.
+- Verify backup exit status and WAL/point-in-time recovery if required by architecture.
+- Run restore tests in an isolated environment.
 
-**H2-backed deployment**
-- Có task Admin - Backup H2 Database.
-- Task xuất backup database vào vị trí cấu hình.
-- Trong lúc task chạy, quyền ghi database tạm bị suspend; lên lịch off-hours.
-- Sonatype vẫn khuyến nghị định kỳ có offline backup khi Nexus đã dừng, theo quy trình phù hợp.
-- Backup H2 task không tự backup blob store.
+**H2-backed deployments**
+- The `Admin - Backup H2 Database` task is available.
+- The task exports the database backup to the configured location.
+- While the task runs, database write access is temporarily suspended; schedule off-hours.
+- Sonatype still recommends periodic offline backups while Nexus is stopped, following proper procedures.
+- The H2 backup task does not automatically back up blob stores.
 
-Không áp dụng task H2 cho deployment PostgreSQL. Xác định database backend trước khi xây dashboard backup.
+Do not apply H2 tasks to PostgreSQL deployments. Identify the database backend before building backup dashboards.
 
-### 8.3. Node ID và application/data directories
+### 8.3. Node ID and application/data directories
 
-Node ID cần được bảo vệ cùng backup. Tài liệu Sonatype đặt file node ID tại:
+The Node ID must be protected alongside backups. Sonatype documentation places the node ID file at:
 
 ~~~text
 $data-dir/keystores/node/
 ~~~
 
-Khi restore hoặc chuyển server, khôi phục đúng file node ID vào đúng path trước khi start Nexus theo hướng dẫn tương ứng. Nếu thiếu node ID, blob storage metrics và một số report như Firewall report có thể không hoạt động đúng sau restore/move.
+When restoring or migrating servers, restore the exact node ID file to the right path before starting Nexus per documentation. If the node ID is missing, blob storage metrics and certain reports such as Firewall reports may malfunction after a restore/move.
 
-Application directory ($install-dir) chứa ứng dụng, Java libraries và configuration files; data directory ($data-dir) chứa repositories, components và data được quản lý. Xác định chính xác data/install paths trong deployment, không giả định luôn dùng default path.
+The application directory (`$install-dir`) contains the application, Java libraries, and configuration files; the data directory (`$data-dir`) contains repositories, components, and managed data. Identify the exact data/install paths in your deployment rather than assuming defaults are always used.
 
 ### 8.4. Backup matrix
 
-| Thành phần | File store | S3 | Azure | Ghi chú |
+| Component | File store | S3 | Azure | Notes |
 |---|---|---|---|---|
-| Database | Backup DB | Backup DB | Backup DB | Đồng bộ thời điểm với storage |
-| Blob content | Backup directory | Backup/replication bucket | Provider backup/versioning theo thiết kế | Xác minh khả năng restore |
-| Node ID | Backup keystores/node | Như nhau | Như nhau | Khôi phục đúng location |
-| Application/config | Backup cần thiết | Backup cần thiết | Backup cần thiết | Lưu version và configuration |
-| Certificates/secrets | Theo secret manager | Theo secret manager | Theo secret manager | Không ghi plaintext vào ticket |
-| Restore validation | File checksum + smoke test | Object restore test | Provider restore test | Drill định kỳ |
+| Database | DB backup | DB backup | DB backup | Synchronize timing with storage |
+| Blob content | Directory backup | Bucket backup/replication | Provider backup/versioning per design | Verify restorability |
+| Node ID | Backup `keystores/node` | Same | Same | Restore to exact location |
+| Application/config | Backup as needed | Backup as needed | Backup as needed | Record version and configuration |
+| Certificates/secrets | Per secret manager | Per secret manager | Per secret manager | Never write plaintext into tickets |
+| Restore validation | File checksum + smoke test | Object restore test | Provider restore test | Periodic drills |
 
-## 9. Backup freshness, RPO và RTO
+## 9. Backup Freshness, RPO, and RTO
 
-Hai mục tiêu cần được xác định trước:
-- **RPO (Recovery Point Objective):** lượng dữ liệu tối đa tổ chức chấp nhận mất, thể hiện khoảng thời gian giữa điểm khôi phục và thời điểm sự cố.
-- **RTO (Recovery Time Objective):** thời gian tối đa để khôi phục dịch vụ tới mức đáp ứng nghiệp vụ.
+Two objectives must be defined upfront:
+- **RPO (Recovery Point Objective):** the maximum acceptable data loss for the organization, expressed as the time gap between the recovery point and the incident.
+- **RTO (Recovery Time Objective):** the maximum time allowed to restore the service to business-acceptable levels.
 
-Ví dụ:
-- RPO 4 giờ: tổ chức cần có điểm backup nhất quán không cũ hơn mức 4 giờ theo thiết kế.
-- RTO 2 giờ: runbook, compute, database và blob restore phải hoàn thành trong thời gian mục tiêu đó.
+Examples:
+- 4-hour RPO: the organization requires consistent backup points no older than 4 hours by design.
+- 2-hour RTO: runbooks, compute, database, and blob restores must finish within that target window.
 
-Các con số trên chỉ là ví dụ. Không chọn RPO/RTO dựa trên tốc độ cron; phải đo thời gian backup, restore database, restore blobs, khởi động Nexus, kiểm tra consistency và smoke test.
+These numbers are examples only. Do not base RPO/RTO on cron schedules; measure actual time to back up, restore the database, restore blobs, start Nexus, verify consistency, and run smoke tests.
 
 ### 9.1. Backup dashboard
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Last successful DB backup | Điểm backup database mới nhất |
-| Last successful blob backup | Điểm backup repository data mới nhất |
-| Backup timestamp delta | Độ lệch thời điểm DB và blob backup |
-| Backup age | Thời gian từ backup thành công gần nhất tới hiện tại |
-| Backup bytes/objects | Quy mô dữ liệu đã bảo vệ |
-| Backup job duration | Thời gian hoàn thành |
-| Checksum/validation result | Bản backup có vượt kiểm tra integrity |
-| Restore drill date/result | Lần kiểm thử restore thành công gần nhất |
-| RPO compliance | Backup age và consistency có đáp ứng RPO |
-| RTO measured | Thời gian restore thực tế gần nhất |
+| Last successful DB backup | Latest database backup point |
+| Last successful blob backup | Latest repository data backup point |
+| Backup timestamp delta | Time difference between DB and blob backups |
+| Backup age | Time elapsed since the last successful backup |
+| Backup bytes/objects | Volume of protected data |
+| Backup job duration | Completion time |
+| Checksum/validation result | Whether the backup passed integrity checks |
+| Restore drill date/result | Most recent successful restore test |
+| RPO compliance | Whether backup age and consistency meet RPO |
+| RTO measured | Actual duration of the most recent restore |
 
-Một backup job xanh không chứng minh dữ liệu restore được. Dashboard phải có restore drill result và ngày kiểm thử.
+A green backup job does not prove data is restorable. Dashboards must include restore drill results and test dates.
 
-## 10. Restore drill và kiểm tra consistency
+## 10. Restore Drills and Consistency Checks
 
-Restore test nên chạy trong môi trường tách biệt, theo đúng hướng dẫn phiên bản và database backend. Không restore đè vào production để kiểm tra.
+Restore tests should run in an isolated environment following version- and database-specific guidance. Never overwrite production to test a restore.
 
-### 10.1. Trình tự chung
+### 10.1. General sequence
 
-1. Chọn backup database và blob store ở cùng điểm thời gian hoặc gần nhất theo chiến lược nhất quán được hỗ trợ.
-2. Chuẩn bị Nexus version/JDK và cấu hình tương thích.
-3. Khôi phục database theo quy trình tương ứng (PostgreSQL/H2).
-4. Khôi phục blob store.
-5. Khôi phục configuration và node ID.
-6. Start Nexus trên mạng cô lập, tránh vô tình gửi request/notification tới hệ thống production.
-7. Kiểm tra startup, repository state và log.
-8. Kiểm tra component/asset và tải một tập artifact đại diện.
-9. Kiểm tra metrics/blob count và consistency.
-10. Ghi thời gian từng bước và so với RTO.
+1. Select database and blob store backups from the same point in time or as close as possible per supported consistency strategy.
+2. Prepare the compatible Nexus version/JDK and configuration.
+3. Restore the database per backend procedure (PostgreSQL/H2).
+4. Restore the blob store.
+5. Restore configuration and node ID.
+6. Start Nexus on an isolated network to avoid accidentally sending requests/notifications to production systems.
+7. Verify startup, repository states, and logs.
+8. Inspect components/assets and download a representative set of artifacts.
+9. Verify metrics/blob counts and consistency.
+10. Time each step and compare against RTO.
 
-### 10.2. Data repair sau restore lệch thời điểm
+### 10.2. Data repair after skewed-time restores
 
-Nếu database và blob store backup được tạo tại các thời điểm khác nhau, metadata có thể tham chiếu blob không tồn tại hoặc blob có thể tồn tại nhưng database thiếu row tương ứng.
+If database and blob store backups were taken at different times, metadata may reference non-existent blobs or blobs may exist without matching database rows.
 
-Tài liệu Sonatype ghi từ Nexus Repository 3.84.0, task UI được đổi tên:
-- Verify and Repair Data Consistency → Repair - Data Repair Plan.
-- Execute Plan Data Repair → Repair - Execute Data Repair Plan.
+Sonatype documentation notes that starting in Nexus Repository 3.84.0, UI tasks were renamed:
+- `Verify and Repair Data Consistency` → `Repair - Data Repair Plan`.
+- `Execute Plan Data Repair` → `Repair - Execute Data Repair Plan`.
 
-Hai task này thay thế task cũ Reconcile Component Database From Blob Store cho các recovery scenario được tài liệu nêu. Chúng so sánh database row, blob metadata và binary để lập/thi hành kế hoạch repair.
+These two tasks replace the older `Reconcile Component Database From Blob Store` task for documented recovery scenarios. They compare database rows, blob metadata, and binaries to plan and execute repairs.
 
-**Không chạy data repair như routine scheduled task.** Đây là thao tác phục hồi dữ liệu. Dùng khi restore/recovery hoặc inconsistency được xác nhận, theo runbook và hướng dẫn Sonatype Support. Trước khi execute plan, review scope, backup hiện trạng và hiểu tác động.
+**Do not run data repair as a routine scheduled task.** It is a data recovery operation. Use it when recovery/restore or confirmed inconsistency occurs, following runbooks and Sonatype Support guidance. Before executing a plan, review scope, back up current state, and understand the impact.
 
-### 10.3. Kết quả restore drill
+### 10.3. Restore drill results
 
-Ghi backup IDs/timestamps, database backend và Nexus version, node ID restored, blob store restored, startup result, repository/component count, sample download checksums, repair plan/result nếu dùng, total restore time, RPO/RTO actual, findings và owner.
+Record backup IDs/timestamps, database backend and Nexus version, restored node ID, restored blob store, startup results, repository/component counts, sample download checksums, repair plan/results if used, total restore time, actual RPO/RTO, findings, and owner.
 
-Nếu restore drill thất bại, backup chưa được xem là đạt. Mở incident/engineering task để sửa backup pipeline trước khi tuyên bố DR-ready.
+If a restore drill fails, backups cannot be considered valid. Open an incident/engineering task to fix the backup pipeline before declaring DR readiness.
 
-## 11. Maintenance window và runbook
+## 11. Maintenance Windows and Runbooks
 
-Maintenance window cần có phạm vi, owner, người phê duyệt, thời gian, điều kiện bắt đầu và điều kiện dừng. Tách cleanup/compact khỏi backup, migration và repair nếu chúng tác động cùng storage/database.
+Maintenance windows require scope, owner, approver, schedule, start conditions, and stop conditions. Separate cleanup/compact from backups, migrations, and repairs if they contend on the same storage/database.
 
-### 11.1. Trước maintenance
+### 11.1. Before maintenance
 
-- Xác định Nexus version, edition, database, blob store và node.
-- Xem task đang Running/Waiting/Disabled.
-- Xác nhận không có task migration/repair xung đột.
-- Kiểm tra dung lượng database, blob store, log filesystem.
-- Xác nhận backup mới nhất và tình trạng restore test.
-- Preview cleanup policy nếu có xóa dữ liệu.
-- Đọc advisory/known issue của version.
-- Thông báo consumer nếu có read-only/maintenance impact.
-- Chuẩn bị dashboard/log view và escalation contact.
+- Identify Nexus version, edition, database, blob store, and nodes.
+- Check Running/Waiting/Disabled tasks.
+- Confirm no conflicting migration/repair tasks exist.
+- Check database, blob store, and log filesystem capacities.
+- Verify the latest backup and restore test status.
+- Preview cleanup policies if data will be deleted.
+- Read version advisories/known issues.
+- Notify consumers if read-only/maintenance impact is expected.
+- Prepare dashboard/log views and escalation contacts.
 
-### 11.2. Trong maintenance
+### 11.2. During maintenance
 
-- Theo dõi task status và runtime.
-- Theo dõi nexus.log, task log và request.log.
-- Quan sát CPU, heap, DB connections, I/O và network.
-- Không chạy task trùng scope khi lần trước còn Running.
-- Dừng chuỗi task kế tiếp nếu prerequisite thất bại.
-- Ghi timestamp và hành động của operator.
-- Nếu có dấu hiệu missing blob/database inconsistency, dừng cleanup/compact và bảo toàn evidence.
+- Monitor task status and runtime.
+- Monitor `nexus.log`, task logs, and `request.log`.
+- Watch CPU, heap, DB connections, I/O, and network.
+- Do not start an overlapping task on the same scope while the previous run is still Running.
+- Halt downstream tasks if prerequisites fail.
+- Log operator timestamps and actions.
+- If signs of missing blobs/database inconsistency appear, stop cleanup/compact and preserve evidence.
 
-### 11.3. Sau maintenance
+### 11.3. After maintenance
 
-- Kiểm tra task result/log.
-- Kiểm tra blob count/used size/free space.
-- Kiểm tra repository health và sample artifact download.
-- Kiểm tra request error rate/latency trở về baseline.
-- Kiểm tra task schedule/next run vẫn đúng.
-- Xác nhận backup nếu maintenance có thay đổi storage/database.
-- Cập nhật record và xử lý cảnh báo còn tồn tại.
+- Verify task results/logs.
+- Verify blob counts/used size/free space.
+- Verify repository health and sample artifact downloads.
+- Verify request error rates/latency returned to baseline.
+- Verify task schedules/next runs remain accurate.
+- Confirm a backup if maintenance modified storage/database state.
+- Update records and address any remaining alerts.
 
-### 11.4. Ma trận go/no-go
+### 11.4. Go/no-go matrix
 
-| Điều kiện | Go | No-go |
+| Condition | Go | No-go |
 |---|---|---|
-| Backup | Có backup phù hợp, đã xác minh | Backup quá hạn/không đọc được |
-| Storage | Đủ free space và backend healthy | Storage gần đầy hoặc lỗi provider |
-| Tasks | Không có task xung đột | Migration/repair/backup đang chạy cùng scope |
-| Cleanup scope | Preview được owner duyệt | Chọn nhầm repository hoặc RC/release hold |
-| Service | Error/latency trong ngưỡng | Đang có incident ảnh hưởng consumer |
-| Restore readiness | Runbook/owner/escalation rõ | Không có phương án khôi phục |
-| Advisory | Đã kiểm tra known issue | Instance nằm trong phạm vi bug chưa xử lý |
+| Backup | Suitable, verified backup exists | Backup overdue/unreadable |
+| Storage | Adequate free space and healthy backend | Storage nearly full or provider errors |
+| Tasks | No conflicting tasks | Migration/repair/backup running on same scope |
+| Cleanup scope | Preview approved by owner | Wrong repository or RC/release holds selected |
+| Service | Errors/latency within thresholds | Ongoing consumer-impacting incident |
+| Restore readiness | Clear runbook/owner/escalation | No recovery plan |
+| Advisory | Known issues checked | Instance impacted by unresolved bug |
 
 ## 12. Troubleshooting
 
-| Triệu chứng | Khả năng | Hành động |
+| Symptom | Possibility | Action |
 |---|---|---|
-| Task không chạy đúng lịch | Disabled, cron sai, task trước còn chạy hoặc scheduler issue | Kiểm tra status, schedule, next run và nexus.log |
-| Task Completed nhưng không có log | Log đã rotate/hết retention hoặc task chỉ log nexus.log | Kiểm tra $data-dir/log/tasks và nexus.log |
-| Backup DB xanh nhưng restore lỗi | Blob store backup lệch thời điểm/thiếu file/node ID | Kiểm tra backup matrix và đồng bộ timestamp |
-| H2 backup làm pipeline publish chậm | Database writes tạm suspend khi backup | Đặt task off-hours và theo dõi request latency |
-| Metrics API trả 401/403 | Credential/permission sai | Dùng service identity có nexus:metrics:read |
-| Metrics API 404 sau upgrade | Dùng endpoint cũ | Kiểm tra version; 3.81+ dùng /service/rest/metrics/data |
-| Dashboard không có metric | JSON schema/collector parser thay đổi hoặc scrape lỗi | Kiểm tra raw payload và version-specific API |
-| request.log tăng 5xx | Nexus, DB, blob store hoặc upstream dependency có lỗi | Correlate timestamp với nexus.log và infrastructure metrics |
-| Task compact chạy lâu | Blob count lớn, I/O chậm, provider throttle hoặc task xung đột | Xem progress/log/storage metrics, không chạy chồng |
-| Backup và blob size lệch nhiều | Backup DB/blob không cùng thời điểm hoặc copy thiếu | Xác minh consistency và restore drill |
-| Restore có blob thiếu | DB và blob store state không khớp | Dừng cleanup, bảo toàn backup, dùng Repair plan theo runbook |
-| Log filesystem đầy | Debug kéo dài, collector không thu gom, rotation sai | Hạ log level, xử lý log retention và mở rộng disk |
-| HA node báo lỗi riêng lẻ | Log không tập trung hoặc một node có network/storage issue | Thu thập log từng node và so metric/node labels |
+| Task not running on schedule | Disabled, wrong cron, prior run still active, or scheduler issue | Check status, schedule, next run, and `nexus.log` |
+| Task Completed but no log | Log rotated/expired or task logs only to `nexus.log` | Check `$data-dir/log/tasks` and `nexus.log` |
+| DB backup green yet restore fails | Blob backup out of sync/missing files/missing node ID | Check backup matrix and timestamp alignment |
+| H2 backup slows publish pipelines | Database writes temporarily suspended during backup | Schedule off-hours and monitor request latency |
+| Metrics API returns 401/403 | Wrong credentials/permissions | Use a service identity with `nexus:metrics:read` |
+| Metrics API 404 after upgrade | Using legacy endpoint | Check version; 3.81+ uses `/service/rest/metrics/data` |
+| Dashboard missing metrics | JSON schema/collector parser changed or scrape failing | Check raw payload and version-specific API |
+| `request.log` shows rising 5xx | Nexus, DB, blob store, or upstream dependency error | Correlate timestamps with `nexus.log` and infra metrics |
+| Compact task runs slowly | High blob count, slow I/O, provider throttling, or conflict | Check progress/logs/storage metrics, avoid overlapping runs |
+| Large gap between backup and blob size | DB/blob backups taken at different times or incomplete copy | Verify consistency and run restore drill |
+| Restore has missing blobs | DB and blob store states out of sync | Stop cleanup, preserve backups, use Repair plan per runbook |
+| Log filesystem full | Prolonged debug, collector stalled, misconfigured rotation | Lower log levels, fix retention, expand disk |
+| Individual HA node reports errors | Logs uncentralized or single node network/storage issue | Collect per-node logs and compare node metric labels |
 
-### 12.1. Metrics scrape thất bại
+### 12.1. Metrics scrape failure
 
-- Xác nhận endpoint theo version.
-- Kiểm tra DNS/TLS/network.
-- Kiểm tra authentication và privilege.
-- Lưu response status/body đã redact.
-- Kiểm tra rate/frequency không quá cao.
-- Không tăng quyền service identity lên admin để khắc phục.
+- Confirm endpoint matches version.
+- Check DNS/TLS/network.
+- Check authentication and privileges.
+- Save redacted response status/body.
+- Check scrape rate/frequency is not excessive.
+- Do not escalate the service identity to admin as a workaround.
 
-### 12.2. Backup có vẻ thành công nhưng không đủ dữ liệu
+### 12.2. Backup looks successful but lacks data
 
-Kiểm tra database backup, blob store backup và node ID có được tạo ở đúng thời điểm không. Backup database không chứa blob content. Backup task H2 không thay thế blob backup. Nếu object storage dùng replication, kiểm tra cả bucket versioning và destination policy. Chạy restore drill trên bản copy.
+Check whether the database backup, blob store backup, and node ID were captured at aligned times. Database backups do not include blob content. H2 backup tasks do not replace blob backups. If object storage uses replication, verify both bucket versioning and destination policies. Run a restore drill on a copy.
 
-## 13. Lab: xây dashboard và maintenance runbook
+## 13. Lab: Building Dashboards and Maintenance Runbooks
 
-### Điều kiện
+### Prerequisites
 
-- Nexus staging hoặc instance lab.
-- Quyền xem Tasks, Logs, Blob Stores và Metrics API.
-- Service identity monitoring có quyền tối thiểu.
-- Log collector/metrics system hoặc spreadsheet để ghi nhận.
-- Backup target riêng và môi trường restore test nếu có.
+- Staging or lab Nexus instance.
+- Permissions to view Tasks, Logs, Blob Stores, and Metrics API.
+- Least-privilege monitoring service identity.
+- Log collector/metrics system or spreadsheet for tracking.
+- Dedicated backup target and restore test environment if available.
 
-### Bước 1 — Inventory tasks
+### Step 1 — Inventory tasks
 
-Liệt kê cleanup, unused asset blob, compact, backup và Docker tasks. Ghi type, scope, enabled, schedule, next run, last run, last result và owner.
+List cleanup, unused asset blob, compact, backup, and Docker tasks. Record type, scope, enabled state, schedule, next run, last run, last result, and owner.
 
-### Bước 2 — Thu thập logs
+### Step 2 — Collect logs
 
-Lấy một khoảng thời gian gồm nexus.log, request.log, task-specific logs và audit.log nếu cần điều tra change. Đánh dấu một task run cụ thể và correlate timestamp với request latency/error. Xác định log rotation/retention.
+Collect a window covering `nexus.log`, `request.log`, task-specific logs, and `audit.log` if change investigation is needed. Mark a specific task run and correlate its timestamps with request latency/errors. Identify log rotation/retention.
 
-### Bước 3 — Thu thập Metrics API
+### Step 3 — Collect Metrics API
 
-Chọn endpoint theo Nexus version. Dùng monitoring identity, xác minh privilege và lưu payload mẫu đã loại bỏ thông tin nhạy cảm. Ghi metric name/type/value và schema/version.
+Select the endpoint for your Nexus version. Use the monitoring identity, verify privileges, and save a sanitized sample payload. Record metric names/types/values and schema/version.
 
-### Bước 4 — Thiết kế dashboard
+### Step 4 — Design dashboards
 
-Tạo các bảng:
+Create panels for:
 - Service availability/request health.
 - Request rate/status/latency/bytes.
 - Task schedule/status/runtime.
 - Blob store capacity and growth.
-- Backup freshness/consistency/restore drill.
+- Backup freshness/consistency/restore drills.
 - Maintenance events and incidents.
 
-### Bước 5 — Xây alert
+### Step 5 — Build alerts
 
-Tạo một alert task overdue và một alert backup overdue trong môi trường monitoring/lab. Kiểm tra alert có owner, runbook và scope. Tránh gửi notification tới nhóm production nếu đang thử nghiệm.
+Create one task-overdue alert and one backup-overdue alert in the monitoring/lab environment. Verify alerts include owner, runbook, and scope. Avoid sending test notifications to production channels.
 
-### Bước 6 — Backup/restore drill
+### Step 6 — Backup/restore drill
 
-Trong môi trường tách biệt, thực hiện backup DB + blob + node ID theo backend. Restore bản copy, kiểm tra startup và download artifact. Ghi RPO/RTO thực tế và điểm sai khác.
+In an isolated environment, back up DB + blobs + node ID per backend. Restore the copy, verify startup, and download artifacts. Record actual RPO/RTO and discrepancies.
 
-### Bước 7 — Maintenance rehearsal
+### Step 7 — Maintenance rehearsal
 
-Mô phỏng một maintenance window: preview cleanup, xác nhận backup, chạy task phù hợp trên lab, theo dõi log/metrics, kiểm tra sample download và ghi nhận kết quả. Không dùng task repair để tạo lỗi giả trên production.
+Simulate a maintenance window: preview cleanup, verify backups, run an appropriate lab task, monitor logs/metrics, verify sample downloads, and document results. Never use repair tasks to create synthetic errors in production.
 
-### Mẫu biên bản
+### Report Template
 
-| Trường | Giá trị |
+| Field | Value |
 |---|---|
 | Nexus version/edition | |
 | Database backend | |
@@ -605,83 +605,83 @@ Mô phỏng một maintenance window: preview cleanup, xác nhận backup, chạ
 | Maintenance window | |
 | Findings / owner | |
 
-Không ghi credential/token vào biên bản hoặc dashboard.
+Never record credentials/tokens in reports or dashboards.
 
-## 14. Checklist quan sát vận hành
+## 14. Operational Observability Checklist
 
-### Tasks và logs
-- [ ] Mọi cleanup/compact/backup task quan trọng có owner.
-- [ ] Schedule, next run, last run và last result được giám sát.
-- [ ] Task runtime được so với baseline.
-- [ ] Task logs được thu thập trước khi hết retention.
-- [ ] nexus.log và request.log được tập trung.
-- [ ] Audit logging vẫn ở mức phù hợp để ghi audit event.
-- [ ] HA log được thu thập từ từng node.
+### Tasks and logs
+- [ ] Every critical cleanup/compact/backup task has an owner.
+- [ ] Schedule, next run, last run, and last result are monitored.
+- [ ] Task runtimes are compared against baselines.
+- [ ] Task logs are collected before retention expires.
+- [ ] `nexus.log` and `request.log` are centralized.
+- [ ] Audit logging remains at the right level to record audit events.
+- [ ] HA logs are collected from every node.
 
-### Metrics và storage
-- [ ] Metrics endpoint phù hợp Nexus version.
-- [ ] Monitoring identity có nexus:metrics:read, không dùng admin.
-- [ ] Dashboard có request error/latency/throughput.
-- [ ] Blob count, used size, available space và quota được theo dõi.
-- [ ] Filesystem/object storage provider metrics được liên kết.
-- [ ] Alert có runbook, owner và ngưỡng theo baseline.
+### Metrics and storage
+- [ ] Metrics endpoint matches the Nexus version.
+- [ ] Monitoring identity has `nexus:metrics:read`, not admin.
+- [ ] Dashboards include request errors/latency/throughput.
+- [ ] Blob count, used size, available space, and quotas are tracked.
+- [ ] Filesystem/object storage provider metrics are linked.
+- [ ] Alerts include runbooks, owners, and baseline-driven thresholds.
 
-### Backup và maintenance
-- [ ] Database và blob store backup được lập lịch gần nhau.
-- [ ] Node ID và configuration cần thiết được bảo vệ.
-- [ ] H2/PostgreSQL dùng quy trình backup riêng đúng backend.
-- [ ] Backup freshness đáp ứng RPO.
-- [ ] Restore drill được thực hiện và đo RTO.
-- [ ] Không chạy compact cùng migration/repair task xung đột.
-- [ ] Repair tasks chỉ chạy theo recovery procedure.
-- [ ] Maintenance có go/no-go, change record và post-check.
+### Backups and maintenance
+- [ ] Database and blob store backups are scheduled close together.
+- [ ] Node ID and required configurations are protected.
+- [ ] H2/PostgreSQL use backend-appropriate backup procedures.
+- [ ] Backup freshness meets RPO.
+- [ ] Restore drills are executed and RTO is measured.
+- [ ] Compact is never run concurrently with conflicting migration/repair tasks.
+- [ ] Repair tasks are run only under recovery procedures.
+- [ ] Maintenance includes go/no-go checks, change records, and post-checks.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1.** Tasks table cung cấp những thông tin nào giúp phát hiện task trễ?
+**Question 1.** Which fields in the Tasks table help detect overdue tasks?
 
-*Gợi ý:* Status, Schedule, Next run, Last run và Last result.
+*Hint:* Status, Schedule, Next run, Last run, and Last result.
 
-**Câu 2.** request.log khác task-specific log như thế nào?
+**Question 2.** How does `request.log` differ from task-specific logs?
 
-*Gợi ý:* request.log ghi inbound HTTP request, client, status, bytes và response time; task log ghi kết quả thực thi một lần chạy maintenance.
+*Hint:* `request.log` records inbound HTTP requests, clients, statuses, bytes, and response times; task logs record the execution output of a specific maintenance run.
 
-**Câu 3.** Nexus 3.81 trở lên dùng Metrics API path nào và cần quyền gì?
+**Question 3.** Which Metrics API path and privilege do Nexus 3.81 and later use?
 
-*Gợi ý:* /service/rest/metrics/data và privilege nexus:metrics:read.
+*Hint:* `/service/rest/metrics/data` and the `nexus:metrics:read` privilege.
 
-**Câu 4.** Vì sao backup database nhưng không backup blob store là chưa đủ?
+**Question 4.** Why is backing up only the database without backing up the blob store insufficient?
 
-*Gợi ý:* Database chứa tham chiếu đến binary trong blob store; restore DB mà thiếu blob sẽ tạo tham chiếu tới nội dung không tồn tại.
+*Hint:* The database contains references to binaries in the blob store; restoring the DB without blobs leaves references pointing to missing content.
 
-**Câu 5.** Tại sao database và blob store backup nên được tạo gần cùng thời điểm?
+**Question 5.** Why should database and blob store backups be taken close to the same time?
 
-*Gợi ý:* Giảm chênh lệch state giữa metadata và repository content khi restore.
+*Hint:* To minimize state divergence between metadata and repository content during a restore.
 
-**Câu 6.** H2 Backup task có thể ảnh hưởng gì tới pipeline đang publish?
+**Question 6.** How can the H2 Backup task impact publishing pipelines?
 
-*Gợi ý:* Database write access bị tạm suspend khi task chạy; nên lập lịch ngoài giờ cao điểm.
+*Hint:* Database write access is temporarily suspended while the task runs; schedule it outside peak hours.
 
-**Câu 7.** Từ Nexus 3.84, tên Repair task nào thay cho Reconcile Component Database From Blob Store?
+**Question 7.** Starting in Nexus 3.84, which Repair tasks replace `Reconcile Component Database From Blob Store`?
 
-*Gợi ý:* Repair - Data Repair Plan và Repair - Execute Data Repair Plan.
+*Hint:* `Repair - Data Repair Plan` and `Repair - Execute Data Repair Plan`.
 
-**Câu 8.** Backup job hoàn tất có đồng nghĩa hệ thống DR đã sẵn sàng không?
+**Question 8.** Does a completed backup job guarantee the system is DR-ready?
 
-*Gợi ý:* Không. Phải restore test, kiểm tra component/blob và đo RPO/RTO thực tế.
+*Hint:* No. You must run restore tests, verify components/blobs, and measure actual RPO/RTO.
 
-### Ghi nhớ cuối bài
+### Final Takeaways
 
-Quan sát bảo trì Nexus cần nối liền **task state, task logs, request health, storage metrics và backup evidence**. Theo dõi lịch/last result của cleanup, compact và backup; dùng nexus.log, request.log và task-specific logs để tìm nguyên nhân; scrape Metrics API theo đúng version với quyền tối thiểu. Bảo vệ database, blob store, node ID và configuration ở thời điểm gần nhau; backup chỉ được coi là đáng tin khi restore drill thành công. Maintenance cần preview, go/no-go, tránh task xung đột và xác minh artifact còn giữ sau khi hoàn tất.
+Observing Nexus maintenance requires connecting **task states, task logs, request health, storage metrics, and backup evidence**. Monitor schedules/last results for cleanup, compact, and backups; use `nexus.log`, `request.log`, and task-specific logs to find root causes; scrape the Metrics API per version with least privilege. Protect the database, blob stores, node ID, and configuration close together in time; backups are reliable only once a restore drill succeeds. Maintenance requires previews, go/no-go checks, avoiding conflicting tasks, and verifying retained artifacts upon completion.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-1. [Sonatype – Tasks](https://help.sonatype.com/en/tasks.html): Task status, schedule, next run, last result, task logs, retention và task types.
-2. [Sonatype – Logging](https://help.sonatype.com/en/logging.html): nexus.log, request.log, audit.log, Log Viewer và logging levels.
-3. [Sonatype – Nexus Repository Telemetry](https://help.sonatype.com/en/nexus-repository-telemetry.html): Metrics API endpoint theo version, permission nexus:metrics:read và metrics payload.
-4. [Sonatype – Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): database, blob store, node ID, application/data directories và backup consistency.
-5. [Sonatype – Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html): PostgreSQL/H2 backup, restore và disaster recovery.
-6. [Sonatype – Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html): H2 backup task, offline backup và write suspension.
-7. [Sonatype – Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): đổi tên task ở 3.84 và khôi phục consistency giữa database/blob.
-8. [Sonatype – Resiliency and High Availability](https://help.sonatype.com/en/resiliency-and-high-availability.html): database failure, recovery và HA monitoring.
-9. [Sonatype – Backup/Same-Site Restore](https://help.sonatype.com/en/backup-same-site-restore.html): RPO, RTO, same-site recovery và restore testing.
+1. [Sonatype – Tasks](https://help.sonatype.com/en/tasks.html): Task status, schedule, next run, last result, task logs, retention, and task types.
+2. [Sonatype – Logging](https://help.sonatype.com/en/logging.html): `nexus.log`, `request.log`, `audit.log`, Log Viewer, and logging levels.
+3. [Sonatype – Nexus Repository Telemetry](https://help.sonatype.com/en/nexus-repository-telemetry.html): Metrics API endpoints by version, `nexus:metrics:read` permission, and metrics payload.
+4. [Sonatype – Prepare a Backup](https://help.sonatype.com/en/prepare-a-backup.html): database, blob store, node ID, application/data directories, and backup consistency.
+5. [Sonatype – Backup and Restore](https://help.sonatype.com/en/backup-and-restore.html): PostgreSQL/H2 backup, restore, and disaster recovery.
+6. [Sonatype – Backup and Restore H2 Database](https://help.sonatype.com/en/configure-and-run-the-backup-task.html): H2 backup task, offline backup, and write suspension.
+7. [Sonatype – Data Repair Tasks](https://help.sonatype.com/en/verify-and-repair-data-consistency-tasks.html): task rename in 3.84 and restoring consistency between database/blobs.
+8. [Sonatype – Resiliency and High Availability](https://help.sonatype.com/en/resiliency-and-high-availability.html): database failure, recovery, and HA monitoring.
+9. [Sonatype – Backup/Same-Site Restore](https://help.sonatype.com/en/backup-same-site-restore.html): RPO, RTO, same-site recovery, and restore testing.

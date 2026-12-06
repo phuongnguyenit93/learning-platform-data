@@ -1,8 +1,8 @@
-# Kiểm thử lỗi mạng, timeout, retry và kết quả chưa xác định
+# Testing Network Errors, Timeouts, Retries, and Uncertain Outcomes
 
-## 1. Một request báo lỗi không có nghĩa giao dịch đã thất bại
+## 1. A Failing Request Does Not Mean the Transaction Failed
 
-Hệ thống bán hàng A gọi API tạo đơn của hệ thống B:
+Sales system A calls system B's order creation API:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -20,138 +20,138 @@ Accept: application/json
 }
 ~~~
 
-A đặt **read timeout 5 giây**. Sau 5 giây, thư viện HTTP báo timeout nên A không thấy response. Ba khả năng có thể đã xảy ra:
+A sets a **5-second read timeout**. After 5 seconds, the HTTP library raises a timeout, so A sees no response. Three possibilities may have occurred:
 
-1. Request **chưa được B nhận đầy đủ** và không có đơn nào được tạo.
-2. B **đang xử lý**, chưa biết sẽ commit hay thất bại.
-3. B **đã commit đơn**, nhưng response bị trễ hoặc mất trên mạng.
+1. The request **never fully reached B**, and no order was created.
+2. B is **still processing**, unknown whether it will commit or fail.
+3. B **already committed the order**, yet the response was delayed or lost on the network.
 
-Nếu client tự chuyển trạng thái sang `FAILED` và POST một đơn mới, A có thể tạo **hai đơn cho cùng ý định nghiệp vụ**. Nếu client tự chuyển thành `SUCCEEDED`, A có thể báo có đơn dù B chưa tạo gì. Vấn đề cốt lõi là **không biết chắc kết quả**.
+If the client unilaterally transitions state to `FAILED` and POSTs a new order, A may create **two orders for the same business intent**. If the client transitions to `SUCCEEDED`, A may report an order exists when B created nothing. The core problem is **uncertainty about the outcome**.
 
-Đây là lý do **kiểm thử hợp đồng API không thể chỉ kiểm tra HTTP 200/201 và JSON schema**. Với một hệ thống tích hợp đáng tin, bài kiểm thử phải cố ý làm hỏng kết nối, gây timeout, phát lại request, làm rơi response sau COMMIT rồi xác nhận **client phục hồi đúng**.
+This is why **API contract testing cannot stop at checking HTTP 200/201 and JSON schemas**. For a reliable integration system, tests must intentionally break connections, trigger timeouts, replay requests, drop responses after COMMIT, and verify **the client recovers properly**.
 
-Bài học thuộc chương **“Kiểm thử hợp đồng và đánh giá chất lượng thiết kế”**, module **INTEGRATION_API_FUNDAMENTALS**. Mục tiêu xuyên suốt của module là thiết kế API như **hợp đồng giao tiếp giữa các hệ thống** từ request–response, dữ liệu HTTP, lỗi và phiên bản đến bảo mật, độ tin cậy, hiệu năng và khả năng tương thích.
+This lesson belongs to the chapter **“Contract Testing and Design Quality Evaluation”** of the **INTEGRATION_API_FUNDAMENTALS** module. The module's overarching goal is designing APIs as **communication contracts between systems**, spanning request–response, HTTP data, errors, and versioning through security, reliability, performance, and compatibility.
 
-### Mục tiêu học tập
+### Learning Outcomes
 
-Hoàn thành bài này, bạn có thể:
+Upon completing this lesson, you will be able to:
 
-- Phân loại lỗi mạng theo **giai đoạn DNS, kết nối, TLS, gửi body, xử lý server, đọc response**.
-- Tách biệt **HTTP error response** với **transport exception không có HTTP status**.
-- Phân biệt **operation failure**, **request failure** và **UNKNOWN_OUTCOME**.
-- Xây bài kiểm thử chèn lỗi tại **ranh giới trước/sau side effect và COMMIT**.
-- Kiểm chứng **idempotency key, business ID, duplicate suppression và khả năng đối soát**.
-- Kiểm tra **retry policy** gồm điều kiện retry, `Retry-After`, backoff, jitter, số attempts và overall deadline.
-- Thử **race condition, eventual consistency, 202 Accepted, webhook, queue redelivery**.
-- Xây **test oracle**, dữ liệu đo, trace và bộ kiểm thử CI đủ xác định kết quả đúng.
-- Phân biệt lỗi thật của thiết kế với test ngẫu nhiên/flaky do cách tiêm lỗi thiếu kiểm soát.
+- Classify network errors by **DNS, connect, TLS, body upload, server processing, and response reading stages**.
+- Separate **HTTP error responses** from **transport exceptions carrying no HTTP status**.
+- Distinguish **operation failure**, **request failure**, and **`UNKNOWN_OUTCOME`**.
+- Build fault-injection tests at **pre/post side-effect and COMMIT boundaries**.
+- Verify **idempotency keys, business IDs, duplicate suppression, and reconciliation capabilities**.
+- Test **retry policies**, including retry conditions, `Retry-After`, backoff, jitter, attempt counts, and overall deadlines.
+- Test **race conditions, eventual consistency, 202 Accepted, webhooks, and queue redelivery**.
+- Build **test oracles**, metrics, traces, and deterministic CI suites verifying correctness.
+- Distinguish real design bugs from random/flaky tests caused by uncontrolled fault injection.
 
-## 2. Kiểm thử hợp đồng cần chứng minh điều gì?
+## 2. What Must Contract Testing Prove?
 
-**Contract testing** xác minh những kỳ vọng mà các bên đã thống nhất. Với khả năng phục hồi lỗi mạng, kỳ vọng không chỉ nằm trong schema mà cả **hành vi khi giao tiếp không hoàn tất đúng cách**.
+**Contract testing** verifies expectations agreed upon by participating parties. For network resilience, expectations lie not only in schemas, but also in **behavior when communication fails to complete cleanly**.
 
-| Lớp kiểm thử | Câu hỏi trọng tâm | Ví dụ |
+| Test Layer | Core Question | Example |
 | --- | --- | --- |
-| **Schema/validation** | Request và response hợp lệ theo mô tả? | Field `quantity` là số nguyên dương |
-| **Protocol/HTTP** | Mã trạng thái, header và Content-Type đúng? | 429 có thông tin chờ theo contract |
-| **Behavioral contract** | API xử lý tình huống nghiệp vụ đúng? | Cùng key và payload không tạo hai đơn |
-| **Failure/recovery contract** | Khi mất response, kết quả được đối soát thế nào? | Tra cứu theo business ID |
-| **Concurrency contract** | Hai attempts đồng thời có gây trùng? | Unique constraint + idempotency |
-| **Operational contract** | Retry/deadline/quota có tránh quá tải? | Max 3 attempts trong budget |
-| **Security contract** | Lỗi và đối soát có giữ đúng quyền? | Không tra cứu operation tenant khác |
-| **End-to-end outcome** | Business side effects cuối cùng có đúng? | Chỉ một order/payment theo intent |
+| **Schema/validation** | Are requests and responses valid per spec? | Field `quantity` is a positive integer |
+| **Protocol/HTTP** | Are status codes, headers, and Content-Type right? | 429 includes wait guidance per contract |
+| **Behavioral contract** | Does the API handle business scenarios properly? | Same key and payload never create two orders |
+| **Failure/recovery contract** | When responses are lost, how are outcomes reconciled? | Lookup by business ID |
+| **Concurrency contract** | Do simultaneous attempts cause duplicates? | Unique constraint + idempotency |
+| **Operational contract** | Do retries/deadlines/quotas prevent overload? | Max 3 attempts within budget |
+| **Security contract** | Do errors and reconciliation preserve permissions? | Cannot look up another tenant's operation |
+| **End-to-end outcome** | Are final business side effects right? | Exactly one order/payment per intent |
 
-Một API có thể đạt 100% schema tests nhưng vẫn có lỗi nghiêm trọng: client nhận `504 Gateway Timeout`, retry ngay với key mới và tạo đơn trùng.
+An API can score 100% on schema tests and still carry a severe defect: a client receives `504 Gateway Timeout`, immediately retries with a fresh key, and creates duplicate orders.
 
-### 2.1. “Lỗi được xử lý” không có nghĩa “không còn lỗi”
+### 2.1. “Error Handled” Does Not Mean “No Error Occurred”
 
-Một hệ thống tốt không nhất thiết biến mọi sự cố thành thành công. Với downstream mất kết nối 30 phút, kết quả chấp nhận được có thể là:
+A well-designed system does not force every failure into success. During a 30-minute downstream outage, an acceptable outcome can be:
 
-- Không tạo side effect sai.
-- Giới hạn attempts và tải.
-- Ghi **PENDING_VERIFICATION** có hạn.
-- Cho phép tra cứu và escalation.
-- Không đánh dấu thành công/thất bại giả.
-- Thông báo người dùng bằng ngôn ngữ phản ánh mức chắc chắn thực tế.
+- Zero wrong side effects created.
+- Attempts and load bounded.
+- Recording bounded **`PENDING_VERIFICATION`**.
+- Enabling lookup and escalation.
+- Never marking fake success or fake failure.
+- Informing users with wording reflecting actual certainty.
 
-**Tính đúng** quan trọng hơn việc luôn trả kết quả ngay.
+**Correctness matters more than always returning an immediate answer.**
 
-### 2.2. Nên tách test provider và consumer
+### 2.2. Separate Provider and Consumer Tests
 
-- **Provider tests:** API/worker có chống trùng, ghi nhận đúng state và trả error contract không?
-- **Consumer tests:** Client có hiểu timeout/504, giữ key ổn định, tra cứu kết quả và dừng retry đúng không?
-- **Integration/E2E tests:** Hai bên kết hợp có giữ được các business invariants khi mạng đứt và message lặp không?
+- **Provider tests:** Does the API/worker suppress duplicates, record accurate state, and return the error contract?
+- **Consumer tests:** Does the client understand timeouts/504, keep keys stable, look up outcomes, and halt retries properly?
+- **Integration/E2E tests:** Together, do both sides preserve business invariants when links drop and messages repeat?
 
-Chỉ kiểm thử server mà không chạy behavior của SDK thực tế có thể bỏ sót chính lỗi phục hồi nằm ở client.
+Testing only the server without exercising real SDK behavior can miss recovery bugs living inside the client.
 
-## 3. Ba trạng thái không được nhập làm một: HTTP, xử lý server và nghiệp vụ
+## 3. Three States Never to Conflate: HTTP, Server Execution, and Business State
 
-Hãy nhìn một operation theo **ba trục**:
+View an operation along **three axes**:
 
 ~~~text
-Trục truyền tải:
+Transport axis:
   OPEN -> RESPONSE_RECEIVED
        -> TIMEOUT
        -> CONNECTION_RESET
        -> CLIENT_CANCELLED
 
-Trục thực thi server:
+Server execution axis:
   NOT_RECEIVED -> RECEIVED -> VALIDATING -> PROCESSING -> COMMITTED
                                           \-> REJECTED
                                           \-> ABORTED
 
-Trục nghiệp vụ:
+Business axis:
   NOT_CREATED -> PENDING -> SUCCEEDED
                         \-> FAILED
                         \-> CANCELLED
                         \-> NEEDS_RECONCILIATION
 ~~~
 
-Các trạng thái minh họa, không phải state machine bắt buộc của HTTP. **Một giá trị trên trục truyền tải không xác định duy nhất giá trị trên trục nghiệp vụ.**
+These states are illustrative, not a mandatory HTTP state machine. **A value on the transport axis does not uniquely determine the business axis.**
 
-| Client quan sát | Server có thể đã làm | Cách client diễn giải an toàn |
+| Client Observation | What the Server May Have Done | Safe Client Interpretation |
 | --- | --- | --- |
-| 201 với response hợp lệ | Tạo tài nguyên theo contract | Ghi nhận thành công theo contract |
-| 202 với operation ID | Tiếp nhận để xử lý sau | Theo dõi đến kết quả cuối |
-| 400/422 | Từ chối input theo contract | Sửa request, không retry mù |
-| 409 | Xung đột theo code nghiệp vụ | Đọc trạng thái/hướng giải quyết |
-| 429 | Vượt hạn mức | Chờ, backoff trong budget |
-| 503/504 | Thành phần nào đó không sẵn sàng/không chờ được | Xác minh outcome trước khi retry mutation |
-| Read timeout | Chưa xử lý, đang xử lý hoặc đã commit | **UNKNOWN_OUTCOME** |
-| Connection reset | Có thể đứt trước hoặc sau server nhận body | Không suy ra rollback |
-| Client abort | Client không tiếp tục chờ | Không coi operation đã hủy nghiệp vụ |
+| 201 with valid response | Created resource per contract | Record success per contract |
+| 202 with operation ID | Accepted for later processing | Track until terminal outcome |
+| 400/422 | Rejected input per contract | Fix request, do not retry blindly |
+| 409 | Conflict per business code | Read state/resolution guidance |
+| 429 | Quota exceeded | Wait, back off within budget |
+| 503/504 | Some component unavailable/timed out | Verify outcome before retrying mutation |
+| Read timeout | Unprocessed, in-flight, or committed | **`UNKNOWN_OUTCOME`** |
+| Connection reset | Dropped before or after body reached server | Do not infer rollback |
+| Client abort | Client stopped waiting | Do not assume business operation cancelled |
 
-### 3.1. UNKNOWN_OUTCOME là trạng thái kiến thức
+### 3.1. `UNKNOWN_OUTCOME` Is an Epistemic State
 
-`UNKNOWN_OUTCOME` nghĩa là **client chưa có bằng chứng xác định kết quả**, không phải một trạng thái bắt buộc phải nằm trong DB server. Trong khi client chưa biết, server có thể đã có trạng thái cuối `SUCCEEDED`.
+`UNKNOWN_OUTCOME` means **the client lacks definitive proof of the result**, not a state that must live in the server's DB. While the client does not know, the server may already hold terminal state `SUCCEEDED`.
 
-### 3.2. Trạng thái cuối nên được định nghĩa rõ
+### 3.2. Terminal States Should Be Clearly Defined
 
-Một test phải biết khi nào có thể kết luận:
+Tests must know when to conclude:
 
-- **SUCCEEDED:** điều kiện business thành công đã được ghi nhận.
-- **FAILED:** operation kết thúc không thành công theo hợp đồng; không còn tự âm thầm chạy tiếp.
-- **CANCELLED:** đã hủy theo ngữ nghĩa cam kết, không chỉ ghi nhận yêu cầu hủy.
-- **PENDING/RUNNING:** còn tiếp diễn; cần deadline hoặc theo dõi.
-- **UNKNOWN:** phía quan sát thiếu bằng chứng; cần đối soát.
+- **`SUCCEEDED`:** business success condition recorded.
+- **`FAILED`:** operation ended unsuccessfully per contract; will not silently keep running.
+- **`CANCELLED`:** cancelled per promised semantics, not merely cancellation requested.
+- **`PENDING/RUNNING`:** still ongoing; needs deadline or tracking.
+- **`UNKNOWN`:** observer lacks proof; reconciliation required.
 
-Không dùng cùng một từ `FAILED` cho “client bỏ cuộc”, “HTTP request lỗi” và “giao dịch thất bại thực sự” khi các trạng thái đó khác nhau.
+Never reuse the same word `FAILED` for “client gave up,” “HTTP request errored,” and “transaction genuinely failed” when those states differ.
 
-## 4. Bản đồ lỗi theo từng giai đoạn request–response
+## 4. Fault Map Across Request–Response Stages
 
-Một HTTP attempt có thể thất bại ở nhiều giai đoạn:
+An HTTP attempt can fail at many points:
 
 ~~~mermaid
 flowchart TD
-    A["Client chuẩn bị intent và request"] --> B["DNS resolve"]
+    A["Client prepares intent and request"] --> B["DNS resolve"]
     B --> C["TCP/QUIC connect"]
-    C --> D["TLS handshake / thiết lập HTTP"]
-    D --> E["Gửi headers và body"]
-    E --> F["Gateway chuyển đến application"]
-    F --> G["Validate, transaction và downstream"]
+    C --> D["TLS handshake / HTTP setup"]
+    D --> E["Send headers and body"]
+    E --> F["Gateway forwards to application"]
+    F --> G["Validate, transaction, and downstream"]
     G --> H["COMMIT / side effects"]
-    H --> I["Serialize và gửi HTTP response"]
-    I --> J["Client đọc response đầy đủ"]
+    H --> I["Serialize and send HTTP response"]
+    I --> J["Client reads complete response"]
 
     B -.-> X["DNS timeout/error"]
     C -.-> Y["Connect timeout/reset"]
@@ -159,47 +159,47 @@ flowchart TD
     E -.-> P["Write timeout/partial upload"]
     F -.-> Q["Gateway 502/503/504"]
     G -.-> R["Server/DB timeout"]
-    H -.-> S["Commit xong nhưng response mất"]
+    H -.-> S["Committed yet response lost"]
     I -.-> T["Read timeout/partial response"]
 ~~~
 
-**Điểm tiêm lỗi quyết định oracle kỳ vọng.** Nếu test đặt lỗi trước lúc B nhận body, kết quả có thể khác hoàn toàn với test đặt lỗi sau COMMIT nhưng trước khi client nhận response.
+**The fault-injection point dictates the expected oracle.** Placing a fault before B receives the body yields a completely different result than placing a fault after COMMIT yet before the client receives the response.
 
-### 4.1. Bảng phân loại nhanh
+### 4.1. Quick Classification Table
 
-| Điểm lỗi | Client thường thấy | Có thể có side effect của attempt này? |
+| Failure Point | What Client Typically Sees | Possible Side Effect from This Attempt? |
 | --- | --- | --- |
-| DNS không resolve được trước khi kết nối | DNS/resolve exception, không HTTP response | Thường chưa gửi HTTP request của attempt này |
-| Connect fail trước HTTP bytes | Connect timeout/refused | Chưa gửi request của attempt đó qua kết nối không thành |
-| TLS handshake thất bại trước khi gửi HTTP | TLS/certificate exception | Thường chưa gửi HTTP request ứng dụng; cần xét cơ chế 0-RTT đặc thù |
-| Write timeout | Write exception, không status đáng tin | **Có thể** request một phần/toàn bộ đã tới proxy/server |
-| Server nhận body, trước xử lý | Timeout/reset | Có thể chưa có side effect |
-| Server đang commit | Timeout/reset/504 | **UNKNOWN** cho đến khi đối soát |
-| Server commit rồi response mất | Read timeout/reset | **Có side effect**, client không nhận bằng chứng |
-| Client nhận một phần response | Truncated body/parse error | Server có thể đã hoàn tất |
-| Proxy timeout upstream | HTTP 504 nếu client còn kết nối | Upstream có thể vẫn hoàn thành |
+| DNS fails to resolve before connecting | DNS/resolve exception, no HTTP response | Typically HTTP request not sent for this attempt |
+| Connect fails before HTTP bytes | Connect timeout/refused | Request not sent over failed connection |
+| TLS handshake fails before HTTP send | TLS/certificate exception | Typically app HTTP request not sent; consider 0-RTT edge cases |
+| Write timeout | Write exception, no reliable status | **Possibly** partial/full request reached proxy/server |
+| Server received body, pre-processing | Timeout/reset | Likely no side effects yet |
+| Server mid-commit | Timeout/reset/504 | **UNKNOWN** until reconciled |
+| Server committed then response lost | Read timeout/reset | **Side effect occurred**, client lacks proof |
+| Client receives partial response | Truncated body/parse error | Server may have completed |
+| Proxy times out on upstream | HTTP 504 if client still connected | Upstream may still finish or have committed |
 
-**Không kết luận chắc chắn từ giai đoạn lỗi nếu kiến trúc có proxy, retries hoặc connection pooling**. Ví dụ một thao tác đã được gửi trong attempt trước vẫn có thể đang xử lý khi attempt mới gặp DNS error.
+**Never conclude with certainty from the failure stage if the architecture involves proxies, retries, or connection pooling.** For example, an operation sent on an earlier attempt may still be processing when a subsequent attempt hits a DNS error.
 
-## 5. Thiết kế test oracle trước khi tiêm lỗi
+## 5. Designing Test Oracles Before Injecting Faults
 
-**Test oracle** là căn cứ xác định hệ thống đúng hay sai. Với fault injection, chỉ nhìn exception ở client là không đủ.
+A **test oracle** is the basis for judging right vs. wrong. Under fault injection, inspecting only client exceptions is insufficient.
 
-Hãy đặt business invariant cho tạo đơn:
+Define the business invariant for order creation:
 
-> Với một ý định `tenant-a + externalOrderId=partner-a-781`, hệ thống không tạo quá một đơn đã được chấp nhận theo contract; nếu response bị mất, client có đường xác định kết quả mà không tạo intent mới.
+> For an intent `tenant-a + externalOrderId=partner-a-781`, the system creates at most one accepted order per contract; if the response is lost, the client has a path to determine the outcome without minting a new intent.
 
-Oracle có thể dùng:
+Oracles can inspect:
 
-- **Số row đã commit** trong kho dữ liệu test hoặc endpoint business lookup.
-- **Số side effects** tại fake payment/shipping provider.
-- **Operation status** và phiên bản trạng thái.
-- **Idempotency record** hoặc kết quả replay theo contract.
-- **HTTP attempts** và idempotency keys mà client thực tế gửi.
-- **Event outbox** và số event logic, tách delivery attempts.
-- **Kết quả đối soát** mà client cuối cùng ghi vào local store.
+- **Committed row count** in test datastore or business lookup endpoint.
+- **Side-effect count** at fake payment/shipping providers.
+- **Operation status** and state version.
+- **Idempotency record** or replay result per contract.
+- **HTTP attempts** and idempotency keys actually sent by the client.
+- **Event outbox** and logical event count, separate from delivery attempts.
+- **Reconciliation outcome** ultimately written by the client to local storage.
 
-### 5.1. Ví dụ assertion hữu ích
+### 5.1. Useful Assertion Example
 
 ~~~text
 Given:
@@ -208,9 +208,9 @@ Given:
   idempotencyKey = key-K
 
 When:
-  POST tạo đơn được server commit
-  HTTP response bị drop trước khi tới client
-  client retry/reconcile theo contract
+  POST create order commits on server
+  HTTP response is dropped before reaching client
+  client retries/reconciles per contract
 
 Then:
   count(orders where tenant=A and externalOrderId=partner-a-781) == 1
@@ -219,19 +219,19 @@ Then:
   client never claims "FAILED_NO_ORDER" without evidence
 ~~~
 
-Các điều kiện cần điều chỉnh theo hợp đồng thực tế. Ví dụ **tối đa một charge** chỉ đúng khi API cam kết chống lặp charge theo một intent; nếu không có cam kết này, test phải chỉ ra lỗ hổng thiết kế thay vì giả định sẵn nó đã được giải quyết.
+Adjust assertions to the real contract. For instance, **at most one charge** holds only if the API promises duplicate-charge suppression per intent; if not, tests must surface the design gap instead of assuming it is already solved.
 
-### 5.2. HTTP status không phải oracle duy nhất
+### 5.2. HTTP Status Is Not the Only Oracle
 
-Một test mong 504 có thể PASS dù backend tạo **hai đơn** sau retry. Phải xác minh business invariant qua state hoặc fake downstream.
+A test expecting 504 can PASS even while the backend creates **two orders** on retry. Verify business invariants via datastore state or fake downstreams.
 
-### 5.3. Bằng chứng phải có phạm vi đáng tin
+### 5.3. Evidence Scope Must Be Trustworthy
 
-Không đọc dữ liệu production không được cấp quyền để xác minh test. Dùng tenant test, fake services, test-only instrumentation hoặc endpoint truy vấn hợp đồng đã phân quyền. Tránh phơi bày bảng idempotency nội bộ ra API công khai chỉ phục vụ kiểm thử.
+Never read unauthorized production data to verify tests. Use test tenants, fake services, test-only instrumentation, or authorized contract lookup endpoints. Avoid exposing internal idempotency tables on public APIs solely for testing.
 
-## 6. Đặt điểm tiêm lỗi chính xác trước và sau COMMIT
+## 6. Placing Fault Injection Points Precisely Before and After COMMIT
 
-Sử dụng một **test harness** có khả năng tạm dừng tại các checkpoint thay vì sleep ngẫu nhiên:
+Use a **test harness** capable of pausing at explicit checkpoints instead of random sleeps:
 
 ~~~text
 Checkpoint A: BEFORE_ACCEPT
@@ -243,11 +243,11 @@ Checkpoint F: AFTER_RESPONSE_SERIALIZATION_BEFORE_DELIVERY
 Checkpoint G: AFTER_NOTIFICATION_ENQUEUED
 ~~~
 
-Không phải endpoint nào có mọi checkpoint. Trong môi trường kiểm thử, chúng giúp tái hiện những cửa sổ lỗi khó gặp.
+Not every endpoint has every checkpoint. In test environments, they deterministically reproduce hard-to-hit failure windows.
 
-### 6.1. Hai ca thử đối lập
+### 6.1. Two Opposing Test Cases
 
-**Ca A — lỗi trước COMMIT:**
+**Case A — failure before COMMIT:**
 
 ~~~text
 Client sends POST with key K
@@ -259,7 +259,7 @@ Oracle:
   outcome may be retryable only if contract permits
 ~~~
 
-**Ca B — lỗi sau COMMIT:**
+**Case B — failure after COMMIT:**
 
 ~~~text
 Client sends POST with key K
@@ -272,11 +272,11 @@ Oracle:
   subsequent same-intent retry cannot create second order
 ~~~
 
-Cùng một exception ở client có thể cho **hai business outcomes khác nhau**. Do đó, một bài test “timeout” duy nhất không đủ.
+The exact same client exception corresponds to **two different business outcomes**. Hence, a single “timeout” test is insufficient.
 
-### 6.2. Kiểm thử transaction và external side effect riêng
+### 6.2. Testing Transactions and External Side Effects Separately
 
-Nếu API ghi DB rồi gọi shipping provider, các điểm lỗi cần bao gồm:
+If the API writes the DB then calls a shipping provider, checkpoints should include:
 
 ~~~text
 BEFORE_DB_COMMIT
@@ -287,21 +287,21 @@ AFTER_EXTERNAL_ACCEPT_BEFORE_LOCAL_ACK
 AFTER_LOCAL_ACK_BEFORE_RESPONSE
 ~~~
 
-Một mô hình transactional outbox có thể ghi business record và outbox event **trong cùng một transaction**; khi đó cần điều chỉnh checkpoint theo ranh giới transaction thực tế. **Không tự suy ra có atomic commit xuyên DB và external provider.**
+A transactional outbox writes the business record and outbox event **in the same transaction** where suitable; adapt checkpoints to real transaction boundaries. **Never assume atomic commits across DB and external providers.**
 
-## 7. Kiểm thử DNS, connect timeout và TLS handshake
+## 7. Testing DNS, Connect Timeouts, and TLS Handshakes
 
-Những lỗi ở giai đoạn đầu thường là loại đơn giản nhất để mô phỏng, nhưng vẫn cần assertion chính xác.
+Early-stage failures are among the easiest to simulate, yet still require accurate assertions.
 
 ### 7.1. DNS
 
-Giả lập resolver trả `NXDOMAIN`, timeout hoặc `SERVFAIL` theo môi trường thử. Kỳ vọng:
+Configure a test resolver to return `NXDOMAIN`, timeout, or `SERVFAIL`. Expectations:
 
-- Client phân loại **DNS failure**, không bịa HTTP status 500.
-- Không parse error body không tồn tại.
-- Retry chỉ khi policy cho phép và còn budget.
-- Không gửi credential tới host khác như một “fallback” tự suy ra.
-- Log ghi tên loại lỗi mà không chứa raw token/secret.
+- Client classifies as **DNS failure**, never fabricating HTTP status 500.
+- Does not attempt to parse a nonexistent error body.
+- Retries only if policy permits and budget remains.
+- Never sends credentials to another host as an inferred “fallback.”
+- Logs error category without logging raw tokens/secrets.
 
 ~~~text
 Test DNS_TIMEOUT:
@@ -312,25 +312,25 @@ Test DNS_TIMEOUT:
   expect no direct app request on unresolved destination
 ~~~
 
-### 7.2. TCP/connect
+### 7.2. TCP/Connect
 
-Giả lập connection refused hoặc connect timeout. Kỳ vọng client không phân loại thành server 503 khi không có HTTP response. Tuy nhiên, nếu thư viện có **automatic retries**, tổng số attempts và host đã thử cần được quan sát.
+Simulate connection refused or connect timeout. Expect the client not to classify it as server 503 without an HTTP response. Note that if the library performs **automatic retries**, observe total attempts and target hosts tried.
 
 ### 7.3. TLS
 
-Giả lập certificate hết hạn, hostname mismatch hoặc handshake failure. Kỳ vọng:
+Simulate expired certificate, hostname mismatch, or handshake failure. Expectations:
 
-- **Không bỏ TLS validation** để “cho retry chạy được”.
-- Phân biệt lỗi chứng chỉ/policy với lỗi mạng tạm.
-- Không retry hàng trăm lần cùng certificate invalid.
-- Không gửi token tới endpoint chưa xác thực.
-- Có thông báo vận hành để sửa certificate/trust store.
+- **Never disable TLS validation** to “make retries pass.”
+- Distinguish certificate/policy errors from transient network failures.
+- Do not retry hundreds of times on an invalid certificate.
+- Never transmit tokens to unauthenticated endpoints.
+- Emit operational alerts to fix certificates/trust stores.
 
-Đối với giao thức hỗ trợ **early data/0-RTT**, cần đánh giá replay safety riêng khi có hỗ trợ; không giả định mọi TLS handshake có hành vi giống hệt nhau. Với HTTP/2/HTTP/3, stream/connection có cơ chế khác, nhưng contract phục hồi vẫn cần xem **request đã tới application chưa**.
+For protocols supporting **early data/0-RTT**, evaluate replay safety separately when enabled; never assume all TLS handshakes behave identically. For HTTP/2 and HTTP/3, streams and connections have distinct mechanics, yet recovery contracts still hinge on **whether the request reached the application**.
 
-## 8. Kiểm thử upload body một phần và write timeout
+## 8. Testing Partial Body Uploads and Write Timeouts
 
-`POST` có thể gửi body lớn. Nếu client dừng ở 60% body:
+A `POST` may send a large body. If the client stalls at 60% of the body:
 
 ~~~http
 POST /v1/batch-orders HTTP/1.1
@@ -340,30 +340,30 @@ Content-Length: 800000
 <only first part of payload reaches server>
 ~~~
 
-Những điều cần test:
+Verify:
 
-1. Server không deserialize **JSON thiếu** như request hoàn chỉnh hợp lệ.
-2. Có giới hạn body size và request read timeout.
-3. Không xử lý một phần payload như **toàn bộ batch** trừ khi hợp đồng streaming/batch partial success định nghĩa như vậy.
-4. Nếu server đã nhận **đủ body** qua proxy trước khi client báo write timeout, outcome vẫn có thể chưa biết.
-5. Upload bị ngắt phải dọn resource tạm, không giữ connection/file/cursor vô hạn.
-6. Nếu hỗ trợ resumable upload, server/client phải dùng **upload session ID, offset/checksum và quy tắc commit** rõ.
+1. Server never deserializes **truncated JSON** as a valid complete request.
+2. Body size limits and request read timeouts exist.
+3. Never process a partial payload as **the whole batch** unless a streaming/partial-success contract defines that behavior.
+4. If a buffering proxy delivered the **full body** to the server before the client saw a write timeout, the outcome may still be unknown.
+5. Aborted uploads clean up temporary resources without leaking connections, files, or cursors.
+6. If resumable upload is supported, server/client enforce clear **upload session ID, offset/checksum, and commit rules**.
 
-### 8.1. Cơ chế Content-Length và chunked transfer không phải business transaction
+### 8.1. Content-Length and Chunked Transfer Are Not Business Transactions
 
-HTTP framing giúp phát hiện một message chưa hoàn chỉnh trong những tình huống phù hợp, nhưng **không tự cung cấp all-or-nothing cho nghiệp vụ**. Nếu API cố tình xử lý stream từng item, hợp đồng phải mô tả partial results, checkpoint và rollback/compensation.
+HTTP framing helps detect incomplete messages in appropriate cases, yet **does not automatically provide all-or-nothing business atomicity**. If an API intentionally streams items one by one, the contract must specify partial outcomes, checkpoints, and rollback/compensation.
 
-### 8.2. Test body tới server đủ nhưng client tưởng chưa gửi xong
+### 8.2. Testing Full Body Reaching Server While Client Thinks Write Failed
 
-Trong kiến trúc có buffering proxy, server có thể nhận toàn bộ body dù client bị ngắt ở tầng khác. Vì vậy test phải có **điểm quan sát tại application**, không dựa duy nhất số byte phía client đã ghi.
+With buffering proxies, the server can receive the entire body even if the client disconnects elsewhere. Tests need **server-side observation points**, not just client bytes-written counts.
 
-### 8.3. Test chặn request smuggling hoặc header ambiguity không nằm trong phạm vi chính
+### 8.3. Deep Smuggling or Header Ambiguity Tests Sit Outside Core Scope
 
-Các lỗi framing có liên quan bảo mật. Trong bài học này, mục tiêu chính là **phân loại kết quả và không phát sinh side effects từ request không hợp lệ**; kiểm thử chuyên sâu request smuggling cần môi trường/kịch bản bảo mật riêng.
+Framing bugs touch security. In this lesson, the focus is **outcome classification and preventing side effects from incomplete requests**; specialized request-smuggling tests require dedicated security scenarios/environments.
 
-## 9. Đọc response bị cắt: status đã tới nhưng body chưa đầy đủ
+## 9. Reading Truncated Responses: Status Arrived Yet Body Is Incomplete
 
-Một failure mode thường bị bỏ sót: client có thể **nhận HTTP 201 và headers**, nhưng socket bị đóng trước khi body JSON hoàn chỉnh:
+An often-missed failure mode: the client **receives HTTP 201 and headers**, yet the socket closes before the JSON body finishes:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -373,48 +373,48 @@ Content-Length: 80
 {"orderId":"ord-501","status":"CRE
 ~~~
 
-Client nên:
+Clients should:
 
-- Phân biệt **response incomplete/truncated** với response JSON hợp lệ.
-- Không mặc định `orderId` không tồn tại vì parse body thất bại.
-- Không tự POST tạo một intent mới để “lấy lại response”.
-- Tra cứu theo business ID hoặc idempotency key.
-- Tôn trọng checksum/length/framing khi có.
-- Không lưu partial body thành kết quả nghiệp vụ hoàn chỉnh.
+- Distinguish **incomplete/truncated responses** from valid JSON responses.
+- Never assume `orderId` does not exist because body parsing failed.
+- Never POST a brand-new intent to “get the response again.”
+- Look up by business ID or idempotency key.
+- Respect checksums/lengths/framing when provided.
+- Never persist partial bodies as complete business results.
 
-### 9.1. Status line thành công chưa chắc đủ cho client biết business result
+### 9.1. A Success Status Line Is Not Enough for the Client to Know the Business Result
 
-Nếu body cần `orderId` mà bị cắt, client có thể chưa đủ bằng chứng để liên kết kết quả. Tuy nhiên, server **có thể đã commit** trước khi bắt đầu response. Hãy ghi **UNKNOWN_OUTCOME/PENDING_VERIFICATION** thay vì `FAILED_NO_ORDER`.
+If the body carries `orderId` and was truncated, the client lacks the ID needed to link the result. Still, the server **may have committed** before starting the response. Record **`UNKNOWN_OUTCOME/PENDING_VERIFICATION`** instead of `FAILED_NO_ORDER`.
 
 ### 9.2. Streaming
 
-Với báo cáo dạng stream, mất connection giữa chừng có thể tạo file nửa vời. Test phải xác minh:
+For streamed reports, mid-stream disconnects can leave half-written files. Tests must verify:
 
-- Client đánh dấu incomplete.
-- Không parse/nhập dữ liệu 60% như đủ 100%.
-- Nếu có resume qua HTTP Range hoặc session, kiểm chứng **ETag/checksum/version** theo hợp đồng.
-- Không ghép hai phiên bản resource khác nhau.
+- Client marks the file incomplete.
+- Does not parse/import 60% of rows as 100%.
+- If HTTP Range or session resume is supported, verifies **ETag/checksum/version** per contract.
+- Never stitches together bytes from two different resource versions.
 
-Nếu API không hỗ trợ resume, client phải tải lại theo policy thay vì tự giả lập resume.
+If the API does not support resume, the client must redownload per policy rather than faking resume.
 
-## 10. HTTP error response, lỗi proxy và lỗi không có HTTP response
+## 10. HTTP Error Responses, Proxy Errors, and Errors Without an HTTP Response
 
-### 10.1. Bảng phân biệt
+### 10.1. Distinction Table
 
-| Quan sát | Ý nghĩa thường gặp | Lưu ý cho test |
+| Observation | Typical Meaning | Testing Note |
 | --- | --- | --- |
-| **408 Request Timeout** | Server hết thời gian chờ nhận đủ request message | Không phải mã chung cho mọi client read timeout |
-| **425 Too Early** | Server không muốn xử lý request có nguy cơ replay trong early data | Chủ yếu liên quan HTTP early data/0-RTT; không coi như 429 |
-| **429 Too Many Requests** | Caller vượt rate limit theo policy | `Retry-After` có thể được cung cấp |
-| **500 Internal Server Error** | Server gặp điều kiện bất ngờ | Không tự biết side effect đã commit chưa |
-| **502 Bad Gateway** | Gateway nhận response upstream không hợp lệ | Không suy ra operation chắc chắn chưa chạy |
-| **503 Service Unavailable** | Server tạm không thể xử lý do quá tải/bảo trì | Retry có giới hạn khi an toàn |
-| **504 Gateway Timeout** | Gateway chưa nhận upstream response kịp | Upstream có thể vẫn chạy hoặc đã commit |
-| **499 trong log proxy** | Mã **không chuẩn** do một số server/proxy ghi khi client đóng kết nối | Client có thể không nhận HTTP status nào |
-| **Client timeout exception** | SDK/client tự hết thời gian chờ | **Không có status HTTP** nếu chưa nhận response |
-| **TLS/reset/DNS exception** | Lỗi transport | Không dùng `response.status` nếu không có response |
+| **408 Request Timeout** | Server timed out waiting for complete request message | Not a generic code for client read timeouts |
+| **425 Too Early** | Server declines processing replay-risky early data | Mostly HTTP early data/0-RTT; do not treat like 429 |
+| **429 Too Many Requests** | Caller exceeded rate limit per policy | `Retry-After` may be provided |
+| **500 Internal Server Error** | Server hit unexpected condition | Does not prove side effects rolled back |
+| **502 Bad Gateway** | Gateway received invalid upstream response | Does not prove operation never ran |
+| **503 Service Unavailable** | Server temporarily unable due to overload/maintenance | Bounded retry when safe |
+| **504 Gateway Timeout** | Gateway did not receive upstream response in time | Upstream may still be running or committed |
+| **499 in proxy logs** | **Non-standard** code logged by some proxies when client closes connection | Client may have received zero HTTP status |
+| **Client timeout exception** | SDK/client timed out waiting | **No HTTP status** if no response arrived |
+| **TLS/reset/DNS exception** | Transport failure | Never inspect `response.status` when no response exists |
 
-### 10.2. Thử nghiệm gateway timeout sau khi backend commit
+### 10.2. Testing Gateway Timeout After Backend Commit
 
 ~~~mermaid
 sequenceDiagram
@@ -425,17 +425,17 @@ sequenceDiagram
     C->>G: POST /orders key K
     G->>S: Forward request
     S->>D: Transaction create order
-    D-->>S: COMMIT thành công
-    Note over S,D: Side effect đã commit
+    D-->>S: COMMIT succeeds
+    Note over S,D: Side effect committed
     G-->>C: 504 Gateway Timeout
-    S-->>G: Response 201 đến quá muộn
-    C->>S: GET outcome theo key/business ID
-    S-->>C: Một đơn đã tồn tại
+    S-->>G: Response 201 arrives too late
+    C->>S: GET outcome by key/business ID
+    S-->>C: One order already exists
 ~~~
 
-Kết quả hợp lệ của test: **client không coi 504 là bằng chứng đơn chưa tạo**, và server không tạo đơn thứ hai khi lặp đúng ý định.
+Valid test outcome: **client does not treat 504 as proof no order was created**, and server does not create a second order on same-intent retry.
 
-### 10.3. Test không tạo status giả cho exception
+### 10.3. Never Fabricate Status Codes for Exceptions
 
 Pseudocode:
 
@@ -446,14 +446,14 @@ try:
         handleHttpResponse(response.status, response.headers, response.body)
 catch NetworkTimeout:
     handleOutcomeUnknown()
-    # Không set httpStatus = 504 nếu client chưa nhận response từ gateway
+    # Never set httpStatus = 504 when client received no response from gateway
 ~~~
 
-Một SDK có thể có exception riêng cho HTTP response `504` và exception riêng cho **read timeout**; contract tests nên kiểm tra cả hai đường.
+An SDK may define distinct exceptions for HTTP `504` responses vs. **read timeouts**; contract tests should cover both paths.
 
-## 11. Client disconnect, abort và deadline không tự hủy nghiệp vụ
+## 11. Client Disconnects, Aborts, and Deadlines Do Not Auto-Cancel Business Work
 
-Client bấm hủy một request hoặc dùng cancellation token:
+A client cancels a request or triggers a cancellation token:
 
 ~~~javascript
 const controller = new AbortController();
@@ -464,24 +464,24 @@ async function fetchStatus(operationId) {
   });
 }
 
-// Người dùng rời màn hình đọc trạng thái:
+// User leaves the status screen:
 controller.abort();
 ~~~
 
-Đây là ví dụ JavaScript cho việc **dừng chờ request ở phía client**. Không có cam kết rằng `controller.abort()` sẽ rollback một transaction server đã commit hoặc hủy job nền đã được chấp nhận.
+This JavaScript example **stops waiting on the client**. There is no guarantee `controller.abort()` rolls back a committed server transaction or cancels an accepted background job.
 
-### 11.1. Bốn kiểm thử riêng
+### 11.1. Four Distinct Tests
 
-| Test | Kỳ vọng |
+| Test | Expectation |
 | --- | --- |
-| Abort GET đang truy vấn | Client dừng chờ; server có thể dừng công việc có thể hủy và dọn resource |
-| Abort POST trước khi gửi | Không gửi HTTP attempt nếu abort xảy ra kịp trước khi bắt đầu; test phân biệt triển khai |
-| Abort POST sau server COMMIT | Business state còn đó; client phải tra cứu |
-| POST business cancellation endpoint | Được xử lý theo state machine `CANCEL_REQUESTED/CANCELLED`, không đồng nhất với network abort |
+| Abort in-flight GET query | Client stops waiting; server may abort cancellable work and free resources |
+| Abort POST before sending | Sends no HTTP attempt if aborted early enough; tests verify implementation behavior |
+| Abort POST after server COMMIT | Business state persists; client must reconcile |
+| POST business cancellation endpoint | Follows `CANCEL_REQUESTED/CANCELLED` state machine, distinct from network abort |
 
-### 11.2. Timeout per attempt vs overall deadline
+### 11.2. Per-Attempt Timeout vs. Overall Deadline
 
-Ví dụ:
+Example:
 
 ~~~text
 perAttemptTimeout = 5 seconds
@@ -490,55 +490,55 @@ maxAttempts = 3
 backoff = exponential with jitter
 ~~~
 
-Nếu attempt đầu tốn 5 giây, backoff 3 giây, attempt sau tốn 5 giây, tổng đã vượt 12 giây. Client phải **tôn trọng overall deadline**; không tự cho mỗi attempt một deadline mới độc lập khiến operation kéo dài vô hạn.
+If attempt 1 takes 5s, backoff takes 3s, and attempt 2 takes 5s, the total already exceeds 12s. Clients must **honor the overall deadline** rather than granting each attempt an independent budget that stretches operations unboundedly.
 
-### 11.3. Deadline propagation phải có policy
+### 11.3. Deadline Propagation Needs a Policy
 
-Server có thể truyền thời gian còn lại tới downstream, nhưng không tin vô điều kiện deadline cực dài từ caller. Test cần xác minh giới hạn theo **server maximum, business deadline và budget nội bộ**, đồng thời không để request cancellation vô tình xóa job nền đã được nhận bền vững.
+Servers may propagate remaining time downstream, yet must never blindly trust huge caller deadlines. Tests must verify clamping against **server maximums, business deadlines, and internal budgets**, ensuring request cancellation never deletes durably accepted background jobs.
 
-## 12. Retry safety: phương thức HTTP và nghiệp vụ là hai lớp khác nhau
+## 12. Retry Safety: HTTP Methods and Business Semantics Are Separate Layers
 
-| Method | Semantics HTTP | Khi retry sau lỗi mạng cần cân nhắc |
+| Method | HTTP Semantics | Considerations When Retrying After Network Errors |
 | --- | --- | --- |
-| **GET/HEAD** | Safe, idempotent theo HTTP | Quota, consistency, cache, resource freshness |
-| **PUT** | Idempotent theo HTTP | Version/precondition, ghi đè dữ liệu mới, side effects phụ |
-| **DELETE** | Idempotent theo HTTP | Response lần sau có thể 404 dù trạng thái đích đã đạt |
-| **POST** | Không mặc nhiên idempotent | Tạo đơn/charge trùng nếu retry không có bảo vệ |
-| **PATCH** | Không mặc nhiên idempotent | Merge/replace, lost update, version checking |
-| **POST cancel** | Semantics phụ thuộc business contract | Không tạo refund/cancel operation trùng khi retry |
+| **GET/HEAD** | Safe, idempotent per HTTP | Quotas, consistency, caches, resource freshness |
+| **PUT** | Idempotent per HTTP | Versions/preconditions, overwriting newer data, auxiliary side effects |
+| **DELETE** | Idempotent per HTTP | Subsequent response may be 404 even though target state holds |
+| **POST** | Not idempotent by default | Duplicate orders/charges unless protected |
+| **PATCH** | Not idempotent by default | Merge/replace, lost updates, version checks |
+| **POST cancel** | Semantics depend on business contract | Avoid duplicate refund/cancel operations on retry |
 
-**HTTP idempotent không có nghĩa response lặp lại giống hệt** hoặc không có logging/billing side effect. Nó nói đến tác dụng dự kiến của nhiều request giống nhau lên trạng thái server trong ngữ nghĩa của method, với những điều kiện chuẩn tương ứng.
+**HTTP idempotency does not mean identical responses** or zero logging/billing side effects. It refers to the intended server-state effect of repeating identical requests under the method's standard conditions.
 
-### 12.1. Test response khác nhau nhưng outcome đúng
+### 12.1. Testing Different Responses with Right Outcomes
 
-Ví dụ DELETE lần đầu có thể trả `204`, retry cùng URI trả `404`. Nếu tài nguyên thực sự đã bị xóa, **idempotent effect** có thể vẫn đúng; contract phải quy định client diễn giải 404 sau retry thế nào.
+For instance, the first DELETE may return `204`, while a retry on the same URI returns `404`. If the resource is deleted, the **idempotent effect** still holds; contracts must define how clients interpret 404 on retry.
 
-### 12.2. PUT với ETag
+### 12.2. PUT with ETag
 
-PUT thường idempotent, nhưng khi dùng `If-Match` để tránh lost update, retry với ETag cũ sau một lần đã thành công có thể nhận `412 Precondition Failed`. **Không xem 412 như bằng chứng attempt đầu thất bại**; GET lại để đối chiếu resource mới.
+PUT is normally idempotent, yet when using `If-Match` to prevent lost updates, retrying with an old ETag after the first attempt succeeded can return `412 Precondition Failed`. **Never treat 412 as proof the first attempt failed**; re-GET to inspect the new resource state.
 
-### 12.3. POST với Idempotency-Key
+### 12.3. POST with Idempotency-Key
 
-Một provider có thể tạo **idempotent operation** cho POST bằng key và storage phù hợp. Test phải xác minh implementation, không tự suy từ header tồn tại.
+A provider can make a POST **operation idempotent** via keys and appropriate storage. Tests must verify the implementation rather than assuming the header alone guarantees it.
 
-## 13. Ma trận quyết định retry dựa trên kết quả và loại operation
+## 13. Retry Decision Matrix by Outcome and Operation Type
 
-| Quan sát | GET status | POST tạo đơn có key | POST tạo đơn không key |
+| Observation | GET Status | Keyed Create POST | Unkeyed Create POST |
 | --- | --- | --- | --- |
-| DNS/connect failure trước gửi request | Retry có giới hạn | Có thể retry cùng intent/key theo policy | Cân nhắc điều kiện đã chắc chắn chưa gửi |
-| Read timeout | Retry GET có giới hạn | Tra cứu theo key/business ID, rồi retry an toàn nếu cần | **Không retry mù**; cần đối soát hoặc escalation |
-| HTTP 429 | Backoff theo Retry-After/quota | Backoff, key không đổi, kiểm tra outcome khi cần | Không gửi dồn; còn rủi ro duplicate |
-| HTTP 503 | Có thể retry có giới hạn | Xét outcome và idempotency | Không coi chắc chắn chưa commit |
-| HTTP 504 | Retry GET có giới hạn | **UNKNOWN**, đối soát | **UNKNOWN**, nguy cơ tạo trùng |
-| HTTP 400/422 | Thường sửa request | Sửa request; key mới cho intent mới theo policy | Sửa request |
-| HTTP 409 | Đọc error code và state | Phân biệt idempotency conflict/business conflict | Không mặc định retry |
-| HTTP 401/403 | Xử lý auth/quyền hợp lệ | Không retry nguyên trạng vô hạn | Không retry nguyên trạng vô hạn |
+| DNS/connect failure pre-send | Bounded retry | Retry same intent/key per policy | Consider only if guaranteed unsent |
+| Read timeout | Bounded GET retry | Lookup by key/business ID, then safely retry if needed | **Do not retry blindly**; reconcile or escalate |
+| HTTP 429 | Backoff per Retry-After/quota | Backoff, preserve key, check outcome if needed | Avoid bursts; duplicate risk remains |
+| HTTP 503 | Bounded retry | Check outcome and idempotency | Do not assume uncommitted |
+| HTTP 504 | Bounded GET retry | **UNKNOWN**, reconcile | **UNKNOWN**, high duplicate risk |
+| HTTP 400/422 | Usually fix request | Fix request; new key for new intent per policy | Fix request |
+| HTTP 409 | Inspect error code and state | Distinguish idempotency conflict vs. business conflict | Do not blindly retry |
+| HTTP 401/403 | Fix auth/permissions | Never retry unchanged infinitely | Never retry unchanged infinitely |
 
-Ma trận có tính định hướng; **retry phải theo hợp đồng cụ thể và ranh giới có thể phát sinh side effect**. Một GET thiếu authorization có thể trả 404 để không tiết lộ tài nguyên; nó không đồng nghĩa lỗi mạng.
+This matrix is directional; **retries must follow the exact contract and side-effect boundaries**. A GET lacking authorization might return 404 to hide existence; that is not a network error.
 
-### 13.1. Test “phân loại trước retry”
+### 13.1. Test “Classify Before Retry”
 
-Một assertion quan trọng:
+Important assertion:
 
 ~~~text
 Given:
@@ -550,7 +550,7 @@ Then:
   client displays actionable validation issue
 ~~~
 
-### 13.2. Test “timeout không có body/status”
+### 13.2. Test “Timeout Without Body/Status”
 
 ~~~text
 Given:
@@ -563,9 +563,9 @@ Then:
   client starts safe reconciliation
 ~~~
 
-## 14. Retry-After, backoff và jitter: phải kiểm thử bằng đồng hồ giả
+## 14. Retry-After, Backoff, and Jitter: Must Be Tested with a Fake Clock
 
-Một API có thể trả:
+An API may return:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
@@ -574,20 +574,20 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.net/problems/rate-limited",
-  "title": "Vượt giới hạn yêu cầu",
+  "title": "Rate limit exceeded",
   "status": 429
 }
 ~~~
 
-`Retry-After: 30` nghĩa **30 giây**. Nó cũng có thể là HTTP-date:
+`Retry-After: 30` means **30 seconds**. It can also be an HTTP-date:
 
 ~~~http
 Retry-After: Sat, 28 Nov 2026 01:00:00 GMT
 ~~~
 
-Client cần một bộ quy tắc rõ cho việc đọc header hợp lệ, áp giới hạn chờ, clock skew, deadline và điều kiện retry.
+Clients need explicit rules for parsing valid headers, capping waits, handling clock skew, deadlines, and retry conditions.
 
-### 14.1. Exponential backoff
+### 14.1. Exponential Backoff
 
 ~~~text
 baseDelay = 1 second
@@ -596,17 +596,17 @@ maxDelay = 30 seconds
 cap(attempt) = min(maxDelay, baseDelay * 2^(attempt - 1))
 ~~~
 
-### 14.2. Full jitter
+### 14.2. Full Jitter
 
 ~~~text
 sleep(attempt) = random(0, cap(attempt))
 ~~~
 
-Các chính sách jitter có nhiều biến thể. **Jitter không có nghĩa retry vô hạn**; còn có max attempts, overall deadline, quota và cancellation.
+Jitter policies have many variants. **Jitter does not mean infinite retries**; max attempts, overall deadlines, quotas, and cancellation still apply.
 
-### 14.3. Dùng fake clock + deterministic random
+### 14.3. Using Fake Clock + Deterministic Randomness
 
-Thay vì đợi 30 giây thực để kiểm thử:
+Instead of waiting 30 real seconds in tests:
 
 ~~~text
 fakeClock = 2026-11-27T00:00:00Z
@@ -618,15 +618,15 @@ And no retry occurs after overall deadline
 And maxAttempts is respected
 ~~~
 
-Nếu contract quy định **luôn tôn trọng Retry-After tối thiểu**, jitter không được làm retry sớm hơn mốc đó. Nếu policy khác, phải công bố và test đúng policy; ví dụ backoff có thể được kết hợp bằng `max(retryAfterDelay, randomizedBackoff)`.
+If the contract states **always respect Retry-After as a floor**, jitter must never schedule a retry earlier than that floor. If policy differs, publish and test the exact rule—for example, `max(retryAfterDelay, randomizedBackoff)`.
 
-### 14.4. Test header không hợp lệ
+### 14.4. Test Malformed Headers
 
-Một số server/proxy có thể trả Retry-After sai cú pháp hoặc giá trị quá lớn. Client cần policy **bỏ qua/fallback/giới hạn** thay vì overflow, sleep vô hạn hoặc retry ngay lập tức với lưu lượng lớn.
+Some servers/proxies return syntactically invalid or huge `Retry-After` values. Clients need **ignore/fallback/cap** policies instead of overflowing, sleeping forever, or retrying immediately at high rates.
 
-## 15. Tính toán retry budget và tránh nhân attempts qua các tầng
+## 15. Calculating Retry Budgets and Avoiding Cross-Layer Amplification
 
-Nếu SDK retry ba lần, gateway retry ba lần và service cũng retry downstream ba lần, một yêu cầu có thể gây **nhiều lượt gọi hơn dự tính**.
+If the SDK retries 3 times, the gateway retries 3 times, and the service retries downstream 3 times, one request can trigger **far more calls than expected**.
 
 ~~~text
 Client SDK        x3
@@ -636,64 +636,64 @@ Client SDK        x3
 Potential downstream attempts: 3 * 3 * 3 = 27
 ~~~
 
-Đây là ví dụ **giới hạn trên đơn giản** nếu các tầng đều dùng ba attempts cho mỗi lời gọi và không có cơ chế cắt sớm. Trong thực tế, retry có thể bị hạn chế bởi budget, policies và errors.
+This is a **simple upper-bound model** when every layer runs 3 attempts per call without early cutoff. Real systems limit retries via budgets, policies, and error classes.
 
-### 15.1. Contract test phải đo tổng requests quan sát được
+### 15.1. Contract Tests Must Measure Total Observed Requests
 
-Test cấu hình một lỗi tạm thời ở downstream rồi đếm:
+Configure a transient downstream failure and count:
 
-- Số lần client gửi.
-- Số lần gateway forward.
-- Số lần handler xử lý.
-- Số lần downstream được gọi.
-- Số side effects thực sự được tạo.
+- Client sends.
+- Gateway forwards.
+- Handler executions.
+- Downstream calls.
+- Actual side effects created.
 
-Chỉ assert `clientAttempts == 3` là chưa đủ nếu gateway tự retry làm downstream nhận 9 attempts.
+Asserting `clientAttempts == 3` is insufficient if the gateway quietly retries and sends 9 attempts downstream.
 
-### 15.2. Retry ownership
+### 15.2. Retry Ownership
 
-Nên xác định **tầng chịu trách nhiệm retry** theo operation:
+Assign **the layer responsible for retries** per operation:
 
-- SDK có thể retry GET hoặc connection transient theo policy.
-- Gateway có thể retry một subset an toàn khi chưa chuyển request tới upstream, nhưng không tự retry mutation nguy hiểm.
-- Service có thể retry read-only DB query hoặc downstream call idempotent có giới hạn.
-- Background job có retry và idempotency riêng.
+- SDK can retry safe GETs or transient connect errors per policy.
+- Gateway can retry a safe subset before forwarding upstream, never blindly retrying unsafe mutations.
+- Service can retry read-only DB queries or idempotent downstream calls within limits.
+- Background jobs manage their own retries and idempotency.
 
-Không có một policy áp dụng cho mọi tầng. **Retry coordination** mới tránh retry storm và duplicate side effects.
+No single policy fits every layer. **Retry coordination** prevents retry storms and duplicate side effects.
 
-### 15.3. Rate limits và circuit breaker
+### 15.3. Rate Limits and Circuit Breakers
 
-Khi server quá tải, retry có thể làm tải tăng thêm. Test nên đo 429/503, concurrency cap, backpressure và thời gian hồi phục. Nếu circuit breaker mở, phải có hành vi trả lỗi rõ, không spam downstream.
+Under overload, retries amplify load. Tests should measure 429/503, concurrency caps, backpressure, and recovery time. When a circuit breaker opens, it must fail cleanly without hammering downstream.
 
-## 16. Idempotency: thiết kế gì thì phải kiểm thử đúng điều đó
+## 16. Idempotency: Test Exactly What Was Designed
 
-Một header `Idempotency-Key` chỉ là **dữ liệu**. Hợp đồng mới quyết định:
+An `Idempotency-Key` header is just **data**. The contract defines:
 
-- Key thuộc phạm vi **tenant, client, endpoint hoặc operation type** nào.
-- Thời gian lưu key (**TTL/retention**) bao lâu.
-- Cùng key + cùng payload được nhận dạng như cùng intent thế nào.
-- Cùng key + payload khác bị từ chối bằng status/error code nào.
-- Khi hai requests đồng thời cùng key thì xử lý race ra sao.
-- Response replay là **kết quả ban đầu** hay **trạng thái hiện tại của operation**.
-- Những lỗi nào được ghi nhận cùng key và khi nào cho phép retry.
-- Bên nhận phối hợp key, business unique constraint và external side effects ra sao.
+- Key scoping by **tenant, client, endpoint, or operation type**.
+- Key retention (**TTL/retention**).
+- Criteria for **two payloads sharing the same intent**.
+- Status/error code when same key has a different payload.
+- Race handling when initial intent is still in flight.
+- Whether replay returns **initial snapshot** or **current operation state**.
+- Which errors bind to keys and when retries are allowed.
+- How the receiver coordinates keys, unique constraints, and external side effects.
 
-### 16.1. Bộ test idempotency cốt lõi
+### 16.1. Core Idempotency Test Set
 
 | Test | Oracle |
 | --- | --- |
-| Cùng key, cùng payload gửi tuần tự | Một business effect |
-| Cùng key, cùng payload đồng thời | Không tạo hai effect dù concurrency |
-| Cùng key, khác payload | Conflict theo contract, không đổi ý định cũ |
-| Khác key, cùng business ID | Business unique constraint/policy quyết định, không vô tình tạo trùng |
-| Key trùng nhưng tenant khác | Scope đúng, không lộ dữ liệu tenant khác |
-| Response đầu mất sau commit | Retry được nhận dạng, trả cùng outcome/operation phù hợp |
-| Key sắp hết TTL | Trong retention có chống trùng; sau TTL phải có policy |
-| Server restart giữa ghi key và tạo effect | Không có trạng thái “key ghi rồi mà effect không biết” không phục hồi được |
-| Payment provider timeout | Không double-charge khi retry cùng payment intent |
-| Client cố ý bắt đầu intent mới | Key mới theo contract, không tái sử dụng key cũ sai mục đích |
+| Same key, same payload sent sequentially | One business effect |
+| Same key, same payload concurrently | Zero duplicates despite concurrency |
+| Same key, different payload | Conflict per contract, original intent unaltered |
+| Different key, same business ID | Unique constraint/policy decides, no accidental duplicates |
+| Same key, different tenant | Properly scoped, no cross-tenant leak |
+| Initial response lost after commit | Retry recognized, returns matching outcome/operation |
+| Key near TTL expiry | Deduplicated within retention; post-TTL follows policy |
+| Server restarts between key write and effect | No unrecoverable “key recorded without effect” state |
+| Payment provider timeout | Zero double charges on retry of same payment intent |
+| Client intentionally starts new intent | Uses fresh key per contract rather than misusing old key |
 
-### 16.2. Test race với barrier
+### 16.2. Testing Races with a Barrier
 
 ~~~text
 Test TWO_CONCURRENT_POSTS_SAME_KEY:
@@ -708,38 +708,38 @@ Assert:
   no duplicate external charges
 ~~~
 
-Dùng **barrier/latch** thay cho `sleep(10ms)` để tăng khả năng tái hiện.
+Use a **barrier/latch** instead of `sleep(10ms)` for reproducibility.
 
-### 16.3. Không đồng nhất request ID với idempotency key
+### 16.3. Do Not Equate Request ID with Idempotency Key
 
-- `requestId`: truy vết **một HTTP attempt**, thường thay đổi mỗi lần retry.
-- `idempotencyKey`: định danh **một business intent** qua nhiều attempts.
-- `operationId`: định danh công việc server đã nhận.
-- `externalOrderId`: định danh nghiệp vụ bên gọi để đối soát.
+- `requestId`: traces **one HTTP attempt**, typically changing on every retry.
+- `idempotencyKey`: identifies **one business intent** across attempts.
+- `operationId`: identifies accepted server-side work.
+- `externalOrderId`: caller's business identifier for reconciliation.
 
-Test cần xác minh các ID được liên kết nhưng không đánh đồng.
+Tests must verify IDs link together without conflating their roles.
 
-## 17. Khôi phục kết quả UNKNOWN: thiết kế và test từng nhánh
+## 17. Recovering from UNKNOWN Outcomes: Designing and Testing Every Branch
 
-Giả sử client timeout sau POST. Một recovery flow gợi ý:
+Suppose a client times out after POST. A suggested recovery flow:
 
 ~~~mermaid
 flowchart TD
-    A["POST không có response chắc chắn"] --> B["Ghi UNKNOWN_OUTCOME"]
-    B --> C["Tra cứu bằng operationId, business ID hoặc key theo contract"]
-    C --> D{"Tìm thấy outcome?"}
-    D -->|"SUCCEEDED"| E["Ghi nhận kết quả, không tạo lại"]
-    D -->|"FAILED chắc chắn"| F["Phân loại lỗi, sửa request hoặc intent mới"]
-    D -->|"RUNNING/QUEUED"| G["Theo dõi trong deadline"]
-    D -->|"NOT_FOUND/chưa đồng bộ"| H["Xét consistency, retention và tra cứu lại"]
-    D -->|"Không thể xác minh"| I["Giữ pending, escalate hoặc đối soát thủ công"]
+    A["POST without certain response"] --> B["Record UNKNOWN_OUTCOME"]
+    B --> C["Lookup by operationId, business ID, or key per contract"]
+    C --> D{"Outcome found?"}
+    D -->|"SUCCEEDED"| E["Record result, do not recreate"]
+    D -->|"Definitive FAILED"| F["Classify error, fix request or new intent"]
+    D -->|"RUNNING/QUEUED"| G["Track within deadline"]
+    D -->|"NOT_FOUND/unsynced"| H["Check consistency, retention, and re-lookup"]
+    D -->|"Unverifiable"| I["Keep pending, escalate, or reconcile manually"]
     H --> C
     G --> C
 ~~~
 
-Luồng minh họa. **`NOT_FOUND` không tự chứng minh request ban đầu chưa tới**, nhất là nếu status store eventual consistency, replica lag, operation ID chưa được trả hoặc key đã hết retention.
+Illustrative flow. **`NOT_FOUND` does not automatically prove the original request never arrived**, especially if status stores are eventually consistent, replicas lag, operation ID was never received, or key retention expired.
 
-### 17.1. Kiểm thử lookup theo business ID
+### 17.1. Testing Lookup by Business ID
 
 ~~~http
 GET /v1/orders/by-client-reference/partner-a-781 HTTP/1.1
@@ -747,7 +747,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -760,11 +760,11 @@ Content-Type: application/json
 }
 ~~~
 
-Không có một URI tra cứu chuẩn chung cho mọi API. Cần kiểm thử **endpoint thật theo hợp đồng**, phạm vi tenant và thời điểm khi resource được ghi nhận.
+No single standard lookup URI fits every API. Test the **actual contracted endpoint**, tenant scoping, and timing when records become visible.
 
-### 17.2. Lookup trả 404 ngay sau COMMIT
+### 17.2. Lookup Returns 404 Right After COMMIT
 
-Nếu read replica cập nhật trễ:
+If a read replica lags:
 
 ~~~text
 t0: write primary committed
@@ -774,15 +774,15 @@ t3: replication catches up
 t4: lookup -> 200 SUCCEEDED
 ~~~
 
-Client không được POST intent mới chỉ vì `t2` trả 404, trừ khi contract chứng minh rõ **không có operation đã được nhận** theo một cơ chế nhất quán đủ mạnh.
+The client must not POST a new intent just because `t2` returned 404, unless the contract proves **no operation was accepted** under a sufficiently strong consistency mechanism.
 
-### 17.3. Recovery có deadline và escalation
+### 17.3. Recovery Has a Deadline and Escalation Path
 
-Nếu kết quả không thể xác minh trong thời hạn đã công bố, client cần trạng thái `PENDING_VERIFICATION` hoặc tương đương cùng đường escalation. **Đừng để vòng polling/retry vô hạn**, cũng không tự gán FAILED khi deadline theo dõi hết mà server có thể còn xử lý.
+If the outcome cannot be verified within the published window, the client needs `PENDING_VERIFICATION` (or equivalent) plus escalation. **Avoid infinite polling/retry loops**, and never mark FAILED when the deadline expires while the server may still finish.
 
-## 18. Kiểm thử asynchronous 202, status endpoint và webhook
+## 18. Testing Asynchronous 202, Status Endpoints, and Webhooks
 
-Một API có thể trả:
+An API may return:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -796,20 +796,20 @@ Content-Type: application/json
 }
 ~~~
 
-Với job dài, cần test độc lập:
+For long-running jobs, test independently:
 
-1. Response `202` nghĩa **đã tiếp nhận**, không gán SUCCEEDED ngay.
-2. Operation được ghi nhận bền vững theo contract trước khi server cam kết.
-3. GET status có thể trả `200 + RUNNING` hoặc `200 + FAILED`.
-4. Client poll với interval, budget và rate limits.
-5. Network timeout khi GET status không làm tạo lại job.
-6. Webhook đến **trước khi client thấy status mới trên replica** phải có reconciliation policy.
-7. Webhook gửi lặp phải được dedup theo event ID.
-8. Webhook đến sai thứ tự không được làm state terminal quay về RUNNING.
-9. Khi client hủy HTTP request ban đầu, job nền không tự bị cancel nếu contract không quy định.
-10. Khi user gọi business cancel, phân biệt `CANCEL_REQUESTED` với `CANCELLED`.
+1. `202` means **accepted**, never mark SUCCEEDED immediately.
+2. Operation persisted durably per contract before the server promises acceptance.
+3. GET status can return `200 + RUNNING` or `200 + FAILED`.
+4. Client polls honoring intervals, budgets, and rate limits.
+5. Network timeout during GET status never recreates the job.
+6. Webhook arriving **before the client sees new status on a replica** has a reconciliation policy.
+7. Repeated webhooks are deduplicated by event ID.
+8. Out-of-order webhooks never revert terminal states back to RUNNING.
+9. Client aborting the initial HTTP request does not auto-cancel the background job unless contracted.
+10. Business cancellation distinguishes `CANCEL_REQUESTED` from `CANCELLED`.
 
-### 18.1. Test delivery acknowledgement bị mất
+### 18.1. Testing Lost Delivery Acknowledgements
 
 ~~~mermaid
 sequenceDiagram
@@ -818,31 +818,31 @@ sequenceDiagram
     participant DB as Durable inbox
     S->>R: POST eventId=evt-901
     R->>DB: INSERT evt-901 COMMIT
-    R--xS: Response 204 bị mất
+    R--xS: 204 response lost
     S->>R: Retry same eventId=evt-901
     R->>DB: Duplicate recognized
     R-->>S: 204 No Content
 ~~~
 
-Oracle: **một business effect** dù có nhiều delivery attempts.
+Oracle: **one business effect** across multiple delivery attempts.
 
-### 18.2. Test worker crash sau COMMIT trước khi ack queue
+### 18.2. Testing Worker Crash After COMMIT Before Queue Ack
 
-Queue có thể phát message lại. Test phải kiểm tra worker không tái chạy tác dụng phụ nguy hiểm, không chuyển terminal status về RUNNING và không phát event logic mới không cần thiết.
+Queues can redeliver messages. Tests must confirm workers do not re-run dangerous side effects, never revert terminal status to RUNNING, and emit no unnecessary duplicate logical events.
 
-## 19. Kiểm thử những điểm tranh chấp về thời gian
+## 19. Testing Timing Contention Points
 
-Các lỗi khó nhất thường chỉ xuất hiện dưới concurrency:
+The hardest bugs often emerge only under concurrency:
 
-- Client retry ngay khi request đầu vừa tới điểm COMMIT.
-- Hai instances cùng nhận một `Idempotency-Key`.
-- Operation status ghi SUCCEEDED cùng lúc cancel request tới.
-- Webhook đến trước read replica cập nhật.
-- Worker crash sau khi downstream chấp nhận thao tác nhưng trước khi ghi local status.
-- Cache trả ETag cũ đúng lúc client gửi `If-Match`.
-- Rate limiter cập nhật quota trong lúc hàng loạt retry bùng lên.
+- Client retries right as the first request reaches COMMIT.
+- Two instances receive the same `Idempotency-Key` simultaneously.
+- Operation status writes SUCCEEDED at the same instant a cancel request arrives.
+- Webhook arrives before a read replica catches up.
+- Worker crashes after downstream accepts an operation yet before writing local status.
+- Cache returns a stale ETag just as the client sends `If-Match`.
+- Rate limiter updates quotas during a retry burst.
 
-### 19.1. Dùng barrier để điều khiển race
+### 19.1. Use Barriers to Control Races
 
 ~~~text
 prepare request A and B with same intent
@@ -852,11 +852,11 @@ release both at the same logical instant
 observe transaction outcomes and generated effects
 ~~~
 
-Một test chỉ dựa vào `sleep(100)` dễ flaky vì tốc độ máy CI thay đổi.
+Tests relying on `sleep(100)` flake because CI machine speeds fluctuate.
 
-### 19.2. Dùng compare-and-set cho trạng thái
+### 19.2. Use Compare-and-Set for State
 
-Ví dụ SQL kiểm tra transition:
+Example SQL transition check:
 
 ~~~sql
 UPDATE operations
@@ -868,9 +868,9 @@ WHERE id = :operationId
   AND version = :expectedVersion;
 ~~~
 
-Nếu `affectedRows=0`, caller phải đọc lại state theo policy. Một test concurrency nên xác nhận không có hai terminal outcomes mâu thuẫn cho cùng operation. **CAS trong DB không tự rollback external charge**; cần idempotency/đối soát ở downstream.
+If `affectedRows=0`, the caller must re-read state per policy. Concurrency tests should confirm no two conflicting terminal outcomes occur for one operation. **DB CAS does not auto-rollback external charges**; downstream idempotency/reconciliation is still required.
 
-### 19.3. Test stale event
+### 19.3. Testing Stale Events
 
 ~~~text
 Given: receiver state version=9, status=CANCELLED
@@ -879,31 +879,31 @@ Then: no stale overwrite
 And event is deduped/ignored or reconciled according to contract
 ~~~
 
-**Versioning theo resource** và snapshots/deltas cần được mô tả; không mặc định các timestamps tạo được thứ tự tuyệt đối.
+**Resource versioning** and snapshots/deltas must be specified; never assume timestamps alone establish strict ordering.
 
-## 20. Bảng test plan: mỗi fault phải có thời điểm, kích hoạt và oracle
+## 20. Test Plan Table: Every Fault Needs a Timing Point, Trigger, and Oracle
 
-Một test case **“network timeout”** là quá mơ hồ. Nên mô tả tối thiểu:
+A test case saying **“network timeout”** is too vague. Specify at minimum:
 
-| Trường | Câu hỏi |
+| Field | Question |
 | --- | --- |
-| **Test ID** | Ca thử định danh thế nào? |
-| **Precondition** | DB, queue, credentials, business IDs đang ở trạng thái nào? |
+| **Test ID** | How is the test case identified? |
+| **Precondition** | What state are DB, queues, credentials, and business IDs in? |
 | **Client operation** | Method, endpoint, headers, payload, SDK version? |
-| **Fault point** | Trước gửi, sau body, trước COMMIT, sau COMMIT, trước response...? |
+| **Fault point** | Before send, mid-body, pre-COMMIT, post-COMMIT, pre-response...? |
 | **Fault type** | Delay, drop, reset, partial body, 429, 503, 504, crash...? |
-| **Duration / trigger** | Lỗi kéo dài bao lâu hoặc sau sự kiện nào? |
-| **Expected client behavior** | Retry/lookup/wait/stop/escalate thế nào? |
-| **Expected provider behavior** | Ghi transaction, idempotency, error, status thế nào? |
-| **Business invariant** | Được có bao nhiêu đơn/charge/event? |
-| **Observability** | Trace/metric/log nào là bằng chứng? |
-| **Cleanup** | Sau test, dữ liệu giả và fault injector được khôi phục thế nào? |
+| **Duration / trigger** | How long does the fault last or after which event? |
+| **Expected client behavior** | How does it retry/lookup/wait/stop/escalate? |
+| **Expected provider behavior** | How does it commit transactions, idempotency, errors, status? |
+| **Business invariant** | How many orders/charges/events may exist? |
+| **Observability** | Which traces/metrics/logs provide evidence? |
+| **Cleanup** | How are synthetic data and fault injectors reset afterward? |
 
-### 20.1. Một ca thử đầy đủ
+### 20.1. A Complete Test Case Example
 
 ~~~yaml
 testId: NET-POST-AFTER-COMMIT-001
-description: Mất response sau khi đơn đã commit
+description: Lost response after order committed
 environment: isolated-integration
 preconditions:
   tenant: tenant-a
@@ -928,21 +928,21 @@ cleanup:
   restoreFaultControls: true
 ~~~
 
-Đây là **schema test case minh họa**, không phải định dạng chuẩn do HTTP/OpenAPI định nghĩa. Các assertion phải dựa trên **đặc tả đã chốt của API**.
+This is an **illustrative test case schema**, not a standard format defined by HTTP/OpenAPI. Assertions must match the **API's agreed specification**.
 
-### 20.2. Không kiểm tra một nhánh response duy nhất
+### 20.2. Do Not Assert Only One Possible Response Branch
 
-Cùng ca test có thể kết thúc bằng:
+The exact same test can validly conclude with:
 
-- Client tra cứu được order và ghi SUCCEEDED.
-- Client vẫn PENDING_VERIFICATION khi lookup endpoint cũng bị lỗi, nhưng **không tạo trùng**.
-- Provider cuối cùng ghi FAILED có bằng chứng chưa commit, rồi client được phép tạo intent mới theo policy.
+- Client looks up the order and records SUCCEEDED.
+- Client remains PENDING_VERIFICATION when lookup also fails, yet **creates no duplicate**.
+- Provider ultimately records FAILED with proof of non-commit, allowing the client to start a fresh intent per policy.
 
-**Test oracle nên cho phép mọi kết quả hợp lệ của contract**, thay vì quá ràng buộc vào timing bất ổn của network.
+**Test oracles should permit all contract-valid outcomes**, rather than over-constraining on unstable network timing.
 
-## 21. Thiết kế fault-injection harness trong môi trường cô lập
+## 21. Designing a Fault-Injection Harness in Isolation
 
-Một **fault-injection harness** kiểm soát hoặc quan sát việc giao tiếp giữa client, gateway, API, database và các downstream để tái hiện lỗi.
+A **fault-injection harness** controls or observes traffic across client, gateway, API, database, and downstreams to reproduce failures.
 
 ~~~text
 Client under test
@@ -964,47 +964,47 @@ API under test
       +--> Trace + Assertion Collector
 ~~~
 
-### 21.1. Những loại fault hữu ích
+### 21.1. Useful Fault Types
 
-| Lỗi chèn | Mục tiêu |
+| Injected Fault | Objective |
 | --- | --- |
-| **Delay** | Làm response đến sau client deadline |
-| **Drop** | Bỏ response hoặc message tại điểm xác định |
-| **Reset** | Đóng kết nối đột ngột |
-| **Partial write** | Chỉ gửi một phần request/response bytes |
-| **HTTP injection** | Giả 429/503/504, `Retry-After` hợp lệ hoặc lỗi |
-| **Process crash** | Kill worker sau COMMIT/trước ack |
-| **Network partition** | Tách client hoặc service khỏi downstream |
-| **DB latency/failure** | Kiểm tra cancellation/transaction và deadline |
-| **Queue redelivery** | Kiểm tra message lặp |
-| **Clock skew** | Kiểm tra Retry-After HTTP-date, token/lease expiry |
-| **Concurrent release** | Kích hoạt nhiều attempts tại một điểm race |
+| **Delay** | Push response past client deadline |
+| **Drop** | Drop response or message at exact point |
+| **Reset** | Abruptly close connection |
+| **Partial write** | Transmit only part of request/response bytes |
+| **HTTP injection** | Simulate 429/503/504, valid or malformed `Retry-After` |
+| **Process crash** | Kill worker post-COMMIT/pre-ack |
+| **Network partition** | Isolate client or service from downstream |
+| **DB latency/failure** | Test cancellation/transactions and deadlines |
+| **Queue redelivery** | Test duplicate messages |
+| **Clock skew** | Test HTTP-date Retry-After, token/lease expiries |
+| **Concurrent release** | Fire multiple attempts at one race point |
 
-Các biện pháp cần được dùng trong **môi trường thử nghiệm được phép kiểm soát**. Không chèn fault ngẫu nhiên vào production hoặc hệ thống đối tác thật mà không có cơ chế giới hạn và phê duyệt phù hợp.
+Use these techniques only in **authorized, controlled test environments**. Never inject random faults into production or real partner systems without proper safeguards and approvals.
 
-### 21.2. Fault ở proxy khác fault ở application
+### 21.2. Proxy Faults vs. Application Faults
 
-Một proxy có thể drop response **sau khi application commit**, rất phù hợp để kiểm tra UNKNOWN_OUTCOME. Nhưng muốn dừng worker **ngay trước COMMIT**, cần test hook/checkpoint ở application hoặc database, vì proxy không biết chính xác transaction tiến tới đâu.
+A proxy can drop a response **after the application commits**, ideal for testing UNKNOWN_OUTCOME. Yet to pause a worker **right before COMMIT**, you need application or database test hooks/checkpoints, since proxies cannot see transaction progress.
 
-### 21.3. Test hook phải tách khỏi production behavior
+### 21.3. Test Hooks Must Stay Isolated from Production Behavior
 
-Nếu cần endpoint nội bộ để dừng trước commit, phải bảo đảm:
+If internal endpoints pause execution pre-commit, ensure:
 
-- Chỉ có trong build/môi trường test hoặc bị khóa bằng control nghiêm ngặt.
-- Không cho client public điều khiển side effects của request khác.
-- Không log payload nhạy cảm trong công cụ tiêm lỗi.
-- Có thời hạn fault và auto cleanup.
-- Không biến lỗi injection thành lỗ hổng denial-of-service trong production.
+- Present only in test builds/environments or strictly gated by controls.
+- Public clients cannot manipulate side effects of other requests.
+- Fault-injection tools never log sensitive payloads.
+- Faults have timeouts and auto-cleanup.
+- Injection endpoints never become denial-of-service vectors in production.
 
-### 21.4. Mỗi test cần môi trường sạch
+### 21.4. Every Test Needs a Clean Environment
 
-Nếu một test trước đã để lại idempotency record/operation, test sau có thể bị ảnh hưởng và kết luận sai. Dùng **tenant, key, business ID duy nhất theo test run**, dọn dữ liệu có kiểm soát hoặc snapshot test database.
+If an earlier test leaves behind idempotency records or operations, later tests can skew and misreport. Use **unique tenants, keys, and business IDs per test run**, controlled cleanup, or test database snapshots.
 
-## 22. Fake clock, deterministic scheduler và test doubles
+## 22. Fake Clocks, Deterministic Schedulers, and Test Doubles
 
-Các bài test retry dùng `sleep(30s)` thực có thể chậm và flaky. Tách clock/scheduler thành abstraction để quan sát thời điểm retry mà không cần chờ thời gian thật.
+Retry tests using real `sleep(30s)` are slow and flaky. Extract clock/scheduler abstractions to verify retry timing without waiting wall-clock time.
 
-### 22.1. Interface minh họa
+### 22.1. Illustrative Interfaces
 
 ~~~typescript
 interface Clock {
@@ -1024,9 +1024,9 @@ interface HttpTransport {
 }
 ~~~
 
-Đây là **interface mô tả ý tưởng**, `ApiRequest` và `ApiResponse` cần được định nghĩa theo SDK thật. Một client testable có thể nhận các dependency này từ bên ngoài, giúp kiểm tra retry policy độc lập với network thật.
+These are **conceptual interfaces**; `ApiRequest` and `ApiResponse` follow the real SDK. A testable client accepts these dependencies externally, allowing retry policies to be tested independently of real networks.
 
-### 22.2. Test delay bằng fake clock
+### 22.2. Testing Delays with a Fake Clock
 
 ~~~text
 Given:
@@ -1044,57 +1044,57 @@ Then:
   no attempt after overallDeadline
 ~~~
 
-Nếu implementation hỗ trợ cancellation trong lúc backoff, test cần xác nhận scheduler bị hủy **không gửi thêm request**.
+If the implementation supports cancellation during backoff, verify the cancelled scheduler **sends no further requests**.
 
-### 22.3. Seeded randomness
+### 22.3. Seeded Randomness
 
-Jitter phụ thuộc số ngẫu nhiên. Trong unit test, cung cấp **seed cố định hoặc fake random sequence** để assertion tái hiện được. Trong production, random source phải phù hợp mục tiêu kỹ thuật; **không tạo jitter dựa trên dữ liệu bí mật hoặc token**.
+Jitter depends on random numbers. In unit tests, supply a **fixed seed or fake random sequence** so assertions reproduce deterministically. In production, use an appropriate technical random source; **never seed jitter from secrets or tokens**.
 
-### 22.4. Không ép thời gian thực thi job trùng fake clock
+### 22.4. Do Not Equate Job Execution Time with Fake Clocks
 
-Fake clock có thể điều khiển retry/poll scheduling, nhưng DB hoặc queue thật vẫn tiến triển theo thời gian thực. Với integration tests, cần điểm đồng bộ rõ; không suy ra worker đã hoàn thành chỉ vì tăng fake clock 5 phút.
+Fake clocks control retry/poll scheduling, yet real DBs or queues advance in wall-clock time. In integration tests, use explicit synchronization points; never assume a worker finished merely by advancing a fake clock 5 minutes.
 
-## 23. Unit, component, integration, E2E và chaos tests có vai trò khác
+## 23. Distinct Roles of Unit, Component, Integration, E2E, and Chaos Tests
 
-| Tầng | Dùng tốt cho | Giới hạn |
+| Layer | Best Used For | Limitations |
 | --- | --- | --- |
-| **Unit** | Retry decision, parse Retry-After, delay, status classification | Không thấy side effects server |
-| **Component** | SDK với fake transport, API handler với fake downstream | Có thể bỏ qua proxy/DB thật |
-| **Integration** | Application + DB/queue + controllable proxy | Chậm hơn, khó tái hiện hoàn hảo mọi mạng |
-| **Consumer-driven contract** | Tương thích request/response/error kỳ vọng | Không bao phủ mọi production behavior |
-| **E2E** | Business workflow qua nhiều service | Khó cô lập lỗi và oracle có thể phức tạp |
-| **Resilience/chaos có kiểm soát** | Sự cố lan truyền, backpressure, hồi phục | Cần guardrails, quan sát và kế hoạch dừng |
+| **Unit** | Retry decisions, Retry-After parsing, delays, status classification | Does not see server side effects |
+| **Component** | SDK with fake transport, API handler with fake downstreams | May bypass real proxies/DBs |
+| **Integration** | Application + DB/queue + controllable proxy | Slower, harder to reproduce all network conditions |
+| **Consumer-driven contract** | Request/response/error compatibility expectations | Does not cover all production behaviors |
+| **E2E** | Business workflows across multiple services | Harder to isolate faults; complex oracles |
+| **Controlled resilience/chaos** | Cascading failures, backpressure, recovery | Requires guardrails, observability, and kill switches |
 
-### 23.1. Đừng dùng chaos testing để thay unit test logic retry
+### 23.1. Do Not Use Chaos Testing to Replace Unit Tests of Retry Logic
 
-Nếu hàm retry tính sai `Retry-After`, nên test bằng fake clock nhanh và xác định. Chaos test mạng ngẫu nhiên khó chứng minh logic parser/header đúng.
+If a retry function miscalculates `Retry-After`, test it with a fast, deterministic fake clock. Random network chaos tests struggle to prove header-parsing edge cases.
 
-### 23.2. Đừng dùng unit test để chứng minh transaction không trùng
+### 23.2. Do Not Use Unit Tests to Prove Duplicate-Free Transactions
 
-Một unit test mock DB luôn trả thành công không kiểm tra được **atomic reservation/idempotency** dưới concurrency thật. Cần integration tests với DB/queue có semantics đại diện.
+A unit test mocking a DB to always succeed never tests **atomic reservation/idempotency** under real concurrency. Integration tests with representative DB/queue semantics are needed.
 
-### 23.3. Consumer-driven tests là một phần, không phải bảo đảm tuyệt đối
+### 23.3. Consumer-Driven Tests Are Partial, Not Absolute Assurance
 
-Một consumer chỉ khai báo mong 201 + orderId có thể phát hiện chuyển sang 202; nhưng nếu không có expectation cho retry timeout, test hợp đồng có thể vẫn xanh khi client tạo đơn trùng. **Contract tests phải được mở rộng bằng failure behavior**.
+A consumer expecting 201 + orderId will catch switching to 202; yet without expectations covering timeout retries, contract tests can stay green while clients create duplicate orders. **Contract tests must extend to failure behavior.**
 
-## 24. Property-based và metamorphic testing cho hệ thống phục hồi
+## 24. Property-Based and Metamorphic Testing for Resilient Systems
 
-Thay vì chỉ test một key và hai requests, có thể sinh nhiều chuỗi lỗi và chứng minh **bất biến** luôn giữ.
+Instead of testing only one key and two requests, generate many failure sequences and verify **invariants** always hold.
 
-### 24.1. Bất biến mạnh cần đo
+### 24.1. Strong Invariants to Measure
 
-- **Không tạo quá một business entity** cho một intent nếu contract cam kết idempotency.
-- **Không chuyển từ terminal SUCCEEDED thành RUNNING** khi nhận event cũ.
-- **Không vượt maxAttempts/overallDeadline**.
-- **Không gọi retry trên một request validation 422 không thay đổi**.
-- **Không gửi credential tới host không được xác thực**.
-- **Không coi timeout là bằng chứng rollback**.
-- **Không áp business update của tenant B vào tenant A**.
-- **Không nhân charge khi delivery/retry lặp lại**.
+- **Never create more than one business entity** per intent when contracted for idempotency.
+- **Never transition from terminal SUCCEEDED to RUNNING** on stale events.
+- **Never exceed maxAttempts/overallDeadline**.
+- **Never retry an unchanged 422 validation request**.
+- **Never send credentials to unauthenticated hosts**.
+- **Never treat timeouts as proof of rollback**.
+- **Never apply tenant B's business update to tenant A**.
+- **Never duplicate charges on repeated deliveries/retries**.
 
-### 24.2. Metamorphic relation
+### 24.2. Metamorphic Relations
 
-Nếu lặp lại **cùng ý định và cùng idempotency key** thêm N lần, kết quả nghiệp vụ theo hợp đồng phải tương đương một lần, dù số HTTP attempts khác nhau.
+Repeating **the same intent and same idempotency key** N more times must yield the same contracted business result as executing once, even as HTTP attempt counts differ.
 
 ~~~text
 run(intent K, attempts = 1) -> orderCount = 1
@@ -1102,9 +1102,9 @@ run(intent K, attempts = 2) -> orderCount = 1
 run(intent K, attempts = 20) -> orderCount = 1
 ~~~
 
-Các run phải có trạng thái test độc lập hoặc cùng business intent được thiết kế rõ để tránh ảnh hưởng lẫn nhau.
+Runs must have isolated test states or well-defined shared business intents so they do not interfere.
 
-### 24.3. Sinh thứ tự sự kiện khác nhau
+### 24.3. Generating Diverse Event Orderings
 
 ~~~text
 Sequence A: POST, COMMIT, RESPONSE, webhook
@@ -1114,15 +1114,15 @@ Sequence D: POST, COMMIT, webhook retry, consumer GET
 Sequence E: POST, timeout, lookup 404 due lag, lookup 200
 ~~~
 
-Nếu contract yêu cầu cùng **business outcome cuối** cho một intent, các chuỗi hợp lệ phải hội tụ về cùng kết quả mà không nhân side effect.
+When contracts promise the same **final business outcome** per intent, all valid sequences must converge to the exact same result without duplicating side effects.
 
-### 24.4. Đừng biến mọi phép biến đổi thành kỳ vọng giống nhau
+### 24.4. Do Not Force Every Transformation to Expect Identical Results
 
-Nếu payload thay đổi, key khác, quyền khác hoặc deadline hết, kết quả có thể hợp lệ khác nhau. Property tests phải phản ánh **ngữ nghĩa hợp đồng**, không khẳng định “mọi request giống URI đều tương đương”.
+If payloads change, keys differ, permissions change, or deadlines expire, outcomes legitimately differ. Property tests must match **contract semantics**, never asserting “every request to the same URI is equivalent.”
 
-## 25. Kiểm thử error contract và OpenAPI: mô tả được điều gì?
+## 25. Error Contract Testing and OpenAPI: What Can Be Specified?
 
-Một đặc tả OpenAPI có thể liệt kê các response:
+An OpenAPI specification can enumerate responses:
 
 ~~~yaml
 openapi: 3.1.0
@@ -1132,7 +1132,7 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo đơn có bảo vệ idempotency
+      summary: Create order with idempotency protection
       security:
         - clientOAuth: [orders:create]
       parameters:
@@ -1140,8 +1140,8 @@ paths:
           in: header
           required: true
           description: >
-            Giữ nguyên cho cùng business intent qua retry.
-            Phạm vi và retention được công bố trong API guide.
+            Keep stable for the same business intent across retries.
+            Scope and retention are published in the API guide.
           schema:
             type: string
             minLength: 8
@@ -1171,7 +1171,7 @@ paths:
                         minimum: 1
       responses:
         "201":
-          description: Đơn đã được tạo
+          description: Order created
           content:
             application/json:
               schema:
@@ -1183,32 +1183,32 @@ paths:
                   status:
                     type: string
         "202":
-          description: Đã chấp nhận để xử lý sau
+          description: Accepted for later processing
           headers:
             Location:
               schema:
                 type: string
         "409":
-          description: Xung đột nghiệp vụ/idempotency
+          description: Business or idempotency conflict
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/Problem'
         "422":
-          description: Request không hợp lệ
+          description: Invalid request
         "429":
-          description: Vượt hạn mức
+          description: Quota exceeded
           headers:
             Retry-After:
               schema:
                 type: string
         "503":
-          description: Service tạm không sẵn sàng
+          description: Service temporarily unavailable
         "504":
-          description: Gateway timeout nếu nhận response từ gateway
+          description: Gateway timeout if response received from gateway
   /v1/operations/{operationId}:
     get:
-      summary: Đọc trạng thái operation
+      summary: Read operation status
       security:
         - clientOAuth: [orders:read]
       parameters:
@@ -1219,7 +1219,7 @@ paths:
             type: string
       responses:
         "200":
-          description: Operation có thể QUEUED, RUNNING, SUCCEEDED hoặc FAILED
+          description: Operation may be QUEUED, RUNNING, SUCCEEDED, or FAILED
           content:
             application/json:
               schema:
@@ -1234,7 +1234,7 @@ paths:
                   result:
                     type: object
         "404":
-          description: Operation không tìm thấy/không được tiết lộ
+          description: Operation not found or hidden
 components:
   securitySchemes:
     clientOAuth:
@@ -1243,8 +1243,8 @@ components:
         clientCredentials:
           tokenUrl: https://login.example.net/token
           scopes:
-            orders:create: Tạo đơn
-            orders:read: Đọc đơn và operation
+            orders:create: Create orders
+            orders:read: Read orders and operations
   schemas:
     Problem:
       type: object
@@ -1263,19 +1263,19 @@ components:
           type: string
 ~~~
 
-**Đây là OpenAPI minh họa**, chưa mô tả đủ mọi error schema, header và operation lifecycle. `code` là extension member của API, không phải member bắt buộc của RFC 9457.
+**This is an illustrative OpenAPI spec**, omitting full error schemas, headers, and operation lifecycles. `code` is an API extension member, not a mandatory member of RFC 9457.
 
-### 25.1. OpenAPI không thể liệt kê mọi network exception bằng status
+### 25.1. OpenAPI Cannot List Every Network Exception as a Status Code
 
-Một read timeout ở client có thể xảy ra **mà không có HTTP response**; không thể đơn giản thêm `"599": Client timeout` như response chuẩn của server và coi vấn đề đã được giải quyết. Nên mô tả **SDK exception model và recovery behavior** trong tài liệu ngoài schema OpenAPI.
+A client read timeout occurs **without any HTTP response**; you cannot simply invent `"599": Client timeout` as a server response and consider it specified. Document **SDK exception models and recovery behavior** outside OpenAPI schemas.
 
-### 25.2. Phần semantics cần văn bản và tests
+### 25.2. Semantics Require Prose and Tests
 
-OpenAPI cho biết có header Idempotency-Key, nhưng **không tự bảo đảm atomicity**, TTL, payload matching hoặc thời điểm một operation được coi accepted. Những điều này cần doc và contract/integration tests.
+OpenAPI shows an Idempotency-Key header exists, yet **does not guarantee atomicity**, TTL, payload matching, or when an operation counts as accepted. Those need documentation and contract/integration tests.
 
-### 25.3. Problem Details cần test chính xác
+### 25.3. Problem Details Needs Exact Tests
 
-Ví dụ:
+Example:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -1283,27 +1283,27 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.net/problems/idempotency-conflict",
-  "title": "Khóa idempotency được dùng cho payload khác",
+  "title": "Idempotency key reused with different payload",
   "status": 409,
   "code": "IDEMPOTENCY_KEY_REUSED"
 }
 ~~~
 
-Test response status/body phải nhất quán, mã lỗi ổn định, không chứa stack trace/credential/PII; client không nên parse text `title` để quyết định retry.
+Test that response status/body stay consistent, error codes are stable, and no stack traces/credentials/PII appear; clients must never parse `title` prose to decide retries.
 
-## 26. Bảo mật trong kiểm thử lỗi mạng và đối soát
+## 26. Security When Testing Network Errors and Reconciliation
 
-Lỗi mạng có thể làm nhiều lớp bảo vệ bị “nới tạm” trong debug. Test cần xác minh **khả năng phục hồi không đánh đổi xác thực và phân quyền**.
+Network errors can tempt teams to “temporarily relax” guards while debugging. Tests must prove **resilience never compromises authentication or authorization**.
 
-### 26.1. Token, TLS và retry
+### 26.1. Tokens, TLS, and Retries
 
-- Không tắt certificate validation khi gặp TLS handshake error.
-- Không tự gửi token qua host khác vì DNS/redirect fallback.
-- Nếu 401 do token hết hạn, chỉ refresh credential theo policy rồi retry có giới hạn.
-- Nếu 403 do thiếu scope/tenant, không thử tăng quyền hoặc đoán resource ID.
-- Không log raw `Authorization`, Cookie, API key hoặc webhook HMAC secret vào trace.
+- Never disable certificate validation on TLS handshake errors.
+- Never forward tokens to another host on DNS/redirect fallback.
+- On 401 from expired tokens, refresh credentials per policy and retry within limits.
+- On 403 from missing scope/tenant, never escalate privileges or probe resource IDs.
+- Never log raw `Authorization`, Cookies, API keys, or webhook HMAC secrets in traces.
 
-### 26.2. Tenant isolation trong idempotency và lookup
+### 26.2. Tenant Isolation in Idempotency and Lookups
 
 Test:
 
@@ -1321,21 +1321,21 @@ Then:
   B cannot read A result or secret metadata
 ~~~
 
-Nếu contract quy định key global thì phạm vi phải được thiết kế khác, nhưng **không được trả kết quả của tenant B cho A chỉ do trùng key**.
+If a contract defines global keys, scoping must be designed accordingly, yet **never return tenant B's result to A merely due to key collision**.
 
-### 26.3. Không biến test hooks thành endpoint tấn công
+### 26.3. Never Turn Test Hooks into Attack Endpoints
 
-Fault injection endpoints, fake credentials và API để đọc internal DB state phải được hạn chế đúng test environment, không đưa vào môi trường công khai một cách tình cờ.
+Fault-injection endpoints, fake credentials, and internal DB-inspection APIs must remain restricted to test environments, never accidentally deployed publicly.
 
-### 26.4. Privacy trong quan sát kết quả UNKNOWN
+### 26.4. Privacy When Observing UNKNOWN Outcomes
 
-Một trace có thể cần `requestId`, `operationId`, `clientId`, `errorCategory` và status, nhưng không cần raw payload thanh toán, số thẻ, địa chỉ hay dữ liệu người dùng. **Sử dụng synthetic data và redaction** trong artifacts test.
+A trace may need `requestId`, `operationId`, `clientId`, `errorCategory`, and status, yet never raw payment payloads, card numbers, addresses, or personal data. **Use synthetic data and redaction** in test artifacts.
 
-## 27. Kiểm thử hiệu năng, backpressure và retry storm
+## 27. Performance Testing, Backpressure, and Retry Storms
 
-Khi một downstream chậm, clients có thể retry và làm nó chậm hơn. Thử nghiệm chỉ một request không thấy được tác động này.
+When a downstream slows down, client retries can slow it further. Single-request tests never expose this amplification.
 
-### 27.1. Mô hình tải minh họa
+### 27.1. Illustrative Load Model
 
 ~~~text
 Normal traffic: 100 requests/s
@@ -1346,30 +1346,30 @@ Client retries: 3 attempts without jitter
 Potential request attempts: up to ~300 requests/s
 ~~~
 
-Đây là một mô hình đơn giản, không phải kết quả đo. Trong thực tế attempts có thể chồng lên nhau và retry của các tầng có thể nhân thêm tải.
+This is a simple model, not measured data. In practice, attempts overlap and multi-layer retries compound load further.
 
-### 27.2. Test có giới hạn an toàn
+### 27.2. Testing with Safe Limits
 
-Thay vì đẩy tải không kiểm soát:
+Instead of pushing uncontrolled load:
 
-1. Tạo một workload synthetic có quota cố định.
-2. Tăng latency downstream ở mức được phép.
-3. Quan sát retry count, queue depth, concurrency, 429/503 và recovery time.
-4. Kiểm tra backoff+jitter/circuit breaker giới hạn tải.
-5. Khôi phục downstream và đo hệ thống có hồi phục không.
-6. Xác minh không tồn tại business duplicates hoặc stuck operations sau sự cố.
+1. Create a synthetic workload with a fixed quota.
+2. Increase downstream latency within permitted limits.
+3. Observe retry counts, queue depth, concurrency, 429/503, and recovery time.
+4. Verify backoff+jitter/circuit breakers bound load.
+5. Restore downstream and measure whether the system recovers cleanly.
+6. Confirm zero business duplicates or stuck operations remain after the incident.
 
-### 27.3. SLO và deadline
+### 27.3. SLOs and Deadlines
 
-Một server trả 200 sau 30 giây có thể là “thành công” trong log backend nhưng **client đã timeout ở giây thứ 5**. Bài kiểm thử chất lượng cần nhìn qua **client-perceived outcome** và sự khớp với deadline/cam kết API.
+A server returning 200 after 30 seconds looks “successful” in backend logs while **the client timed out at second 5**. Quality tests must measure **client-perceived outcomes** against API deadlines/commitments.
 
-### 27.4. Retry queues cần tránh dồn tải khi phục hồi
+### 27.4. Retry Queues Must Avoid Thundering Herds on Recovery
 
-Nếu hàng nghìn jobs cùng được phát lại ngay khi downstream trở lại, có thể gây đợt quá tải thứ hai. Test cần có jitter, rate limiting, batch size, fairness và priority khi cần.
+If thousands of queued jobs fire simultaneously the instant downstream recovers, a second overload occurs. Tests must verify jitter, rate limiting, batch sizing, fairness, and priority where needed.
 
-## 28. Observability: kết nối request attempt với business operation
+## 28. Observability: Connecting Request Attempts to Business Operations
 
-Một test lỗi mạng muốn phân tích rõ cần dữ liệu ở **nhiều lớp**:
+Troubleshooting network-error tests requires **multi-layer correlation data**:
 
 ~~~text
 HTTP attempt:
@@ -1388,27 +1388,27 @@ Client reconciliation:
   knowledgeState = UNKNOWN -> SUCCEEDED
 ~~~
 
-Không ghi raw idempotency key nếu key có nguy cơ được sử dụng như một tín hiệu nhạy cảm; dùng mã tham chiếu/hàm băm theo chính sách.
+Never log raw idempotency keys if keys could act as sensitive signals; log hashed/redacted references per policy.
 
-### 28.1. Metrics hữu ích
+### 28.1. Useful Metrics
 
-| Metric | Điều nó giúp đo |
+| Metric | What It Measures |
 | --- | --- |
-| DNS/connect/TLS/read/write errors | Lỗi ở tầng nào chiếm ưu thế |
-| Gateway 502/503/504 rates | Upstream/proxy có vấn đề không |
-| Client unknown outcome rate | Bao nhiêu mutation phải đối soát |
-| Reconciliation success/latency | Tìm lại kết quả mất bao lâu |
-| Duplicate prevention hits | Bao nhiêu attempts được dedup |
-| Retry attempts per intent | Có retry amplification không |
-| Retry budget exhaustion | Có phải hệ thống dừng đúng hạn |
-| 429 and Retry-After adherence | Client có tôn trọng rate limit |
-| Business side effects per intent | Bất biến không tạo trùng |
-| Stuck operation age | Có job PENDING/RUNNING quá lâu |
-| Queue redelivery/inbox duplicates | Event/worker có xử lý an toàn |
-| Compensation backlog | Có side effect phải xử lý bù trừ |
-| p95/p99 latency and recovery | Lỗi có làm vượt deadline không |
+| DNS/connect/TLS/read/write errors | Which transport layer dominates errors |
+| Gateway 502/503/504 rates | Whether upstream/proxy has issues |
+| Client unknown outcome rate | How many mutations require reconciliation |
+| Reconciliation success/latency | How long outcome lookup takes |
+| Duplicate prevention hits | How many attempts were deduplicated |
+| Retry attempts per intent | Whether retry amplification is happening |
+| Retry budget exhaustion | Whether the system halts on budget |
+| 429 and Retry-After adherence | Whether clients respect rate limits |
+| Business side effects per intent | Non-duplication invariant |
+| Stuck operation age | Whether jobs linger in PENDING/RUNNING |
+| Queue redelivery/inbox duplicates | Whether events/workers process safely |
+| Compensation backlog | Whether side effects require compensating work |
+| p95/p99 latency and recovery | Whether failures push latency past deadlines |
 
-### 28.2. Structured log ví dụ
+### 28.2. Structured Log Example
 
 ~~~json
 {
@@ -1424,17 +1424,17 @@ Không ghi raw idempotency key nếu key có nguy cơ được sử dụng như 
 }
 ~~~
 
-`observedHttpStatus=null` cho thấy client **không nhận HTTP response**. Không ghi 504 giả cho một timeout chỉ do SDK gây ra.
+`observedHttpStatus=null` shows the client **received no HTTP response**. Never log a fake 504 for a client-side SDK timeout.
 
-### 28.3. Không suy ra consistency từ thứ tự log
+### 28.3. Never Infer Consistency from Log Ordering
 
-Trong hệ thống phân tán, clock skew và buffering có thể làm log đến khác thứ tự. Dùng **correlation IDs, event sequence/version và transaction evidence** khi xác định side effect thực tế.
+In distributed systems, clock skew and buffering reorder logs. Use **correlation IDs, event sequences/versions, and transaction evidence** to establish actual side effects.
 
-## 29. Tình huống xuyên suốt: thanh toán đơn hàng với response bị mất
+## 29. End-to-End Scenario: Order Payment with Lost Response
 
-Một hệ thống A gọi dịch vụ thanh toán B để **thu tiền**. Đây là trường hợp rủi ro cao: retry thiếu kiểm soát có thể gây **double charge**.
+System A calls payment service B to **capture payment**. This is high-risk: uncontrolled retries can cause **double charges**.
 
-### 29.1. Hợp đồng minh họa
+### 29.1. Illustrative Contract
 
 ~~~http
 POST /v1/payments HTTP/1.1
@@ -1450,7 +1450,7 @@ Content-Type: application/json
 }
 ~~~
 
-Response thành công minh họa:
+Illustrative success response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -1464,9 +1464,9 @@ Location: /v1/payments/pay-501
 }
 ~~~
 
-`amountMinor` và đơn vị nhỏ nhất là **quy ước của API ví dụ**, không phải quy tắc chung cho mọi loại tiền; số 150000 phải được diễn giải theo contract thanh toán thực tế.
+`amountMinor` and minor units are **conventions of the example API**, not universal rules across all currencies; `150000` must follow the real payment contract.
 
-### 29.2. Lỗi sau provider commit
+### 29.2. Failure After Provider Commit
 
 ~~~mermaid
 sequenceDiagram
@@ -1475,116 +1475,116 @@ sequenceDiagram
     participant P as Processor
     participant DB as Payment DB
     A->>B: POST /payments + key K
-    B->>P: Charge với external idempotency/reference
+    B->>P: Charge with external idempotency/reference
     P-->>B: Charge accepted, id pay-501
     B->>DB: COMMIT SUCCEEDED + external reference
     DB-->>B: COMMIT OK
-    B--xA: Response 201 bị drop
-    Note over A: A thấy READ_TIMEOUT
+    B--xA: 201 response dropped
+    Note over A: A observes READ_TIMEOUT
     A->>B: GET payment outcome by merchantReference/key
     B-->>A: SUCCEEDED pay-501
 ~~~
 
-B phải dùng contract idempotency/lookup phù hợp với processor thật; một DB local duy nhất không bảo đảm bên ngoài không charge trùng nếu call outbound được gửi lại với intent khác.
+B must use idempotency/lookup contracts matching the real processor; a local DB alone cannot prevent external double charges if outbound calls resend under a new intent.
 
-### 29.3. Bộ ca thử minh họa
+### 29.3. Illustrative Test Cases
 
-| Test | Lỗi chèn | Oracle |
+| Test | Injected Fault | Oracle |
 | --- | --- | --- |
-| PAY-01 | DNS fail trước HTTP | Không có request thanh toán của attempt đó |
-| PAY-02 | Write timeout sau proxy buffer | Không kết luận chưa charge; đối soát |
-| PAY-03 | Processor chấp nhận charge rồi B timeout | Không double-charge khi B retry/lookup |
-| PAY-04 | B commit rồi response 201 mất | A có UNKNOWN rồi tìm lại pay-501 |
-| PAY-05 | A retry cùng key + body | Một charge theo intent |
-| PAY-06 | A retry cùng key + amount khác | Conflict, không charge thêm |
-| PAY-07 | Hai POST cùng key đồng thời | Một charge/operation theo contract |
-| PAY-08 | GET lookup replica lag trả 404 | A không tạo intent mới ngay |
-| PAY-09 | Processor trả unknown trong 20 phút | A pending/escalation, không báo thất bại giả |
-| PAY-10 | Webhook SUCCEEDED gửi lại | A không ghi nhận thanh toán hai lần |
-| PAY-11 | HTTP 429 khi A đối soát | A backoff, không gây flood |
-| PAY-12 | Tenant B đoán merchantReference của A | Không tiết lộ payment của A |
+| PAY-01 | DNS fails before HTTP | Zero payment requests from that attempt |
+| PAY-02 | Write timeout after proxy buffer | Do not conclude uncharged; reconcile |
+| PAY-03 | Processor accepts charge then B times out | No double-charge when B retries/looks up |
+| PAY-04 | B commits then 201 response lost | A records UNKNOWN then resolves pay-501 |
+| PAY-05 | A retries same key + body | One charge per intent |
+| PAY-06 | A retries same key + different amount | Conflict, zero additional charge |
+| PAY-07 | Two concurrent POSTs with same key | One charge/operation per contract |
+| PAY-08 | GET lookup replica lag returns 404 | A does not immediately create new intent |
+| PAY-09 | Processor stays unknown for 20 minutes | A marks pending/escalates, no fake failure |
+| PAY-10 | Webhook SUCCEEDED redelivered | A does not record payment twice |
+| PAY-11 | HTTP 429 during A's reconciliation | A backs off without flooding |
+| PAY-12 | Tenant B guesses A's merchantReference | A's payment never disclosed |
 
-### 29.4. Khi test phát hiện thiếu idempotency
+### 29.4. When Tests Reveal Missing Idempotency
 
-Nếu processor không hỗ trợ idempotent external charge và B không có cách đối soát sau timeout, **đó là khoảng trống thiết kế cần làm rõ**, không thể sửa hoàn toàn bằng client retry policy. Có thể phải thiết kế **business reference duy nhất, trạng thái trung gian, quy trình đối soát và manual review**.
+If the processor lacks idempotent external charges and B has no post-timeout lookup path, **that is a design gap to surface**, not something a client retry policy can fully fix. It may require **unique business references, intermediate states, reconciliation workflows, and manual review**.
 
-### 29.5. Kết quả test phải phản ánh giới hạn thực
+### 29.5. Test Conclusions Must Reflect Real Boundaries
 
-Không yêu cầu một hệ thống cuối cùng “bảo đảm exactly once toàn cục” chỉ nhờ queue hoặc header. Hãy xác định **phạm vi bảo đảm**, đặc biệt ở ranh giới giữa B và processor, rồi kiểm thử từng side effect và trạng thái cần phục hồi.
+Do not demand a system “guarantee global exactly once” via queues or headers alone. Define the **guarantee boundary**—especially between B and the processor—then test each side effect and recovery state.
 
-## 30. Ma trận kiểm thử chấp nhận tổng hợp
+## 30. Comprehensive Acceptance Test Matrix
 
-Ma trận sau là điểm khởi đầu cho một API tích hợp có mutation, status lookup và retry. Mỗi ô cần được điều chỉnh theo contract thật.
+This matrix is a starting point for an integration API supporting mutations, status lookups, and retries. Adapt every cell to the actual contract.
 
-| ID | Kịch bản | Bằng chứng chấp nhận |
+| ID | Scenario | Acceptance Evidence |
 | --- | --- | --- |
-| N-01 | DNS NXDOMAIN | Không có HTTP status giả; error phân loại đúng |
-| N-02 | DNS timeout | Attempts/budget có giới hạn |
-| N-03 | TCP connect refused | Không parse response không tồn tại |
-| N-04 | TLS certificate invalid | Không tắt verify/không retry vô hạn |
-| N-05 | Request upload bị cắt ở 30% | Không commit batch hoàn chỉnh sai |
-| N-06 | Client write timeout sau proxy buffer | Không suy ra server chưa nhận body |
-| N-07 | Server nhận body nhưng fail validation | 400/422, không retry nguyên body |
-| N-08 | DB fail trước commit | Không có side effect commit sai |
-| N-09 | DB commit nhưng response mất | UNKNOWN rồi reconcile ra outcome |
-| N-10 | Response 201 bị truncate | Không parse partial body thành order hoàn chỉnh |
-| N-11 | Read timeout với POST | Không tạo intent mới mù |
-| N-12 | 504 từ gateway sau backend commit | Client đối soát, không tạo trùng |
-| N-13 | Proxy log 499 | Không coi như HTTP status client nhận |
-| N-14 | HTTP 408 | Phân loại khác client read timeout |
-| N-15 | HTTP 425 trong early data policy | Không retry unsafe request theo cách vi phạm replay policy |
-| N-16 | HTTP 429 + Retry-After seconds | Không retry trước thời gian cho phép |
-| N-17 | HTTP 429 + Retry-After HTTP-date | Parse đúng, xét clock/deadline |
-| N-18 | Retry-After malformed | Fallback an toàn, không overflow |
-| N-19 | HTTP 503 sau quá tải | Retry/backoff/limit phù hợp |
-| N-20 | HTTP 401 expired credential | Refresh theo policy, không lộ token |
-| N-21 | HTTP 403 thiếu quyền | Không retry xin quyền trái phép |
-| N-22 | HTTP 409 business conflict | Client sửa/tra cứu theo error code |
-| N-23 | HTTP 412 stale ETag | GET lại, không overwrite lost update |
-| N-24 | HTTP 422 validation | Không retry vô hạn cùng input |
-| N-25 | PUT retry với ETag cũ | Không suy ra attempt đầu thất bại từ 412 |
-| N-26 | DELETE 204 rồi retry nhận 404 | Đánh giá target state theo contract |
-| N-27 | POST cùng key/body tuần tự | Một business effect |
-| N-28 | POST cùng key/body đồng thời | Một effect dù race |
-| N-29 | Cùng key khác body | Conflict, không ghi đè |
-| N-30 | Key trùng giữa tenant | Không rò dữ liệu/collision ngoài scope |
-| N-31 | Key gần hết TTL | Hành vi trong retention đúng policy |
-| N-32 | Worker restart giữa key reservation và commit | Không mất/nhân business effect |
-| N-33 | Reconcile GET trả 404 vì lag | Không tự tạo intent mới ngay |
-| N-34 | Reconcile endpoint cũng timeout | Pending verification có deadline |
-| N-35 | GET status RUNNING lâu | Poll có giới hạn, không nhân POST |
-| N-36 | 202 Accepted nhưng chưa SUCCEEDED | Không báo thành công giả |
-| N-37 | Client abort sau COMMIT | Không gán CANCELLED giả |
-| N-38 | Cancel request và complete race | Một terminal outcome theo state machine |
-| N-39 | Webhook ack 204 bị mất | Sender retry, receiver dedup |
-| N-40 | Webhook version thấp đến trễ | Không rollback state mới |
-| N-41 | Queue message redelivery | Không nhân external side effects |
-| N-42 | Retry đồng thời qua SDK/gateway | Không vượt request budget |
-| N-43 | Circuit breaker mở | Không flood downstream |
-| N-44 | Backoff bị cancel giữa chừng | Không gửi attempt sau cancel |
-| N-45 | Overall deadline hết | Dừng network attempts, không giả outcome |
-| N-46 | Payment processor charge rồi timeout | Lookup/idempotency tránh double charge |
-| N-47 | Problem Details chứa PII/token | Test fail, response phải an toàn |
-| N-48 | GET operation bằng tenant khác | 403/404 theo policy, không lộ state |
-| N-49 | Crash sau outbox commit trước gửi event | Event còn để xử lý lại |
-| N-50 | Cache stale status sau success | Client xử lý consistency và retention theo contract |
-| N-51 | Polling/retry trong tải cao | 429/backoff và recovery, không retry storm |
-| N-52 | Dữ liệu test/dedup còn từ run trước | Test isolation và cleanup chính xác |
-| N-53 | Timeout sau response headers trước body | Không coi 201 như đủ dữ liệu nếu body bắt buộc |
-| N-54 | Client đổi idempotency key khi retry | Test phát hiện nguy cơ intent mới |
-| N-55 | Operation hoàn tất nhưng lookup retention hết | Client dùng business lookup/escalation theo policy |
+| N-01 | DNS NXDOMAIN | No fake HTTP status; right error category |
+| N-02 | DNS timeout | Bounded attempts/budget |
+| N-03 | TCP connect refused | No attempt to parse nonexistent response |
+| N-04 | Invalid TLS certificate | Never disables verify/never retries infinitely |
+| N-05 | Request upload cut off at 30% | Never commits corrupt partial batch |
+| N-06 | Client write timeout after proxy buffer | Never assumes server missed the body |
+| N-07 | Server receives body yet validation fails | 400/422, no unchanged retries |
+| N-08 | DB fails before commit | Zero erroneously committed side effects |
+| N-09 | DB commits yet response lost | UNKNOWN then reconciles outcome |
+| N-10 | 201 response truncated | Never parses partial body as complete order |
+| N-11 | Read timeout on POST | Never blindly creates new intent |
+| N-12 | Gateway 504 after backend commit | Client reconciles, creates no duplicates |
+| N-13 | Proxy logs 499 | Never treated as HTTP status received by client |
+| N-14 | HTTP 408 | Classified differently from client read timeout |
+| N-15 | HTTP 425 under early-data policy | Never retries unsafe requests against replay policy |
+| N-16 | HTTP 429 + Retry-After seconds | Never retries before allowed delay |
+| N-17 | HTTP 429 + Retry-After HTTP-date | Parsed properly, accounts for clock/deadline |
+| N-18 | Malformed Retry-After | Safe fallback, no overflow |
+| N-19 | HTTP 503 under overload | Proper retry/backoff/limits |
+| N-20 | HTTP 401 expired credentials | Refreshes per policy, leaks no tokens |
+| N-21 | HTTP 403 missing permissions | Never retries requesting unauthorized access |
+| N-22 | HTTP 409 business conflict | Client adjusts/looks up per error code |
+| N-23 | HTTP 412 stale ETag | Re-GETs, prevents lost update |
+| N-24 | HTTP 422 validation error | Never infinitely retries identical input |
+| N-25 | PUT retry with stale ETag | Never infers first attempt failed from 412 |
+| N-26 | DELETE 204 then retry gets 404 | Evaluates target state per contract |
+| N-27 | Sequential POST same key/body | One business effect |
+| N-28 | Concurrent POST same key/body | One effect despite race |
+| N-29 | Same key different body | Conflict, no overwrite |
+| N-30 | Same key across tenants | No cross-scope leaks/collisions |
+| N-31 | Key nearing TTL expiry | Retention behavior obeys policy |
+| N-32 | Worker restarts between key claim and commit | Zero lost or duplicated business effects |
+| N-33 | Reconcile GET returns 404 due to lag | Does not immediately mint new intent |
+| N-34 | Reconcile endpoint also times out | Pending verification with deadline |
+| N-35 | Long-running RUNNING status | Bounded polling, never multiplies POSTs |
+| N-36 | 202 Accepted before SUCCEEDED | Never reports premature success |
+| N-37 | Client aborts after COMMIT | Never records fake CANCELLED |
+| N-38 | Cancel request races completion | Single terminal outcome per state machine |
+| N-39 | Webhook 204 ack lost | Sender retries, receiver deduplicates |
+| N-40 | Older-version webhook arrives late | Never rolls back newer state |
+| N-41 | Queue message redelivery | Never duplicates external side effects |
+| N-42 | Concurrent retries across SDK/gateway | Stays within total request budget |
+| N-43 | Circuit breaker open | Does not flood downstream |
+| N-44 | Backoff cancelled mid-sleep | Sends no attempt after cancel |
+| N-45 | Overall deadline expired | Stops network attempts, never fakes outcome |
+| N-46 | Payment processor charges then times out | Lookup/idempotency prevents double charges |
+| N-47 | Problem Details exposes PII/token | Test fails, responses must be safe |
+| N-48 | GET operation by another tenant | 403/404 per policy, leaks no state |
+| N-49 | Crash after outbox commit pre-publish | Event remains recoverable for delivery |
+| N-50 | Cached stale status after success | Client honors consistency and retention per contract |
+| N-51 | Polling/retrying under high load | 429/backoff and recovery, no retry storm |
+| N-52 | Leftover test/dedup data from prior run | Proper test isolation and cleanup |
+| N-53 | Timeout after headers before body | Never treats 201 as sufficient when body required |
+| N-54 | Client rotates idempotency key on retry | Test catches risk of new intent creation |
+| N-55 | Operation done yet lookup retention expired | Client uses business lookup/escalation per policy |
 
-### 30.1. Tránh biến ma trận thành kiểm thử “chạy cho có”
+### 30.1. Avoid “Box-Checking” Matrix Tests
 
-Mỗi test cần **fault point xác định, khả năng thu thập bằng chứng và pass/fail rõ**. Nếu fault injector không chắc response đã bị drop sau COMMIT hay trước COMMIT, test không thể chứng minh invariant tương ứng.
+Each test needs **a defined fault point, evidence collection, and clear pass/fail criteria**. If a fault injector cannot tell whether a response was dropped after COMMIT or before COMMIT, the test cannot prove the corresponding invariant.
 
-### 30.2. Ghi nhận cả negative guarantees
+### 30.2. Verify Negative Guarantees Too
 
-Một ca đạt không chỉ vì tìm thấy order; còn phải chứng minh **không xuất hiện order thứ hai**, không double-charge, không leak dữ liệu, không có background retry vô hạn.
+Passing requires more than finding the order; it must prove **no second order appeared**, no double charge occurred, no data leaked, and no unbounded background retries lingered.
 
-## 31. CI pipeline: chạy những kiểm thử nào ở mức nào?
+## 31. CI Pipeline: Which Tests Run at Which Tier?
 
-Một pipeline thực dụng:
+A pragmatic pipeline:
 
 ~~~text
 Pull Request:
@@ -1601,7 +1601,7 @@ Integration branch:
   - Reconciliation/event dedup tests
 
 Pre-release / sandbox:
-  - Canary với SDK versions đang được hỗ trợ
+  - Canary with supported SDK versions
   - Controlled gateway timeout tests
   - Load/retry amplification tests
   - Security/tenant isolation checks
@@ -1611,34 +1611,34 @@ Operational review:
   - Check runbooks, rollback, alerting and support contacts
 ~~~
 
-### 31.1. Test nhanh trước, test nặng sau
+### 31.1. Fast Tests First, Heavy Tests Later
 
-Unit tests với fake clock có thể rất nhanh và deterministic. E2E/fault-injection tests chậm và nhiều thành phần hơn; nên chạy có lịch và gate phù hợp. Không có một mô hình pipeline chuẩn chung; quan trọng là **không bỏ qua failure behavior của mutation trước phát hành**.
+Unit tests with fake clocks are ultra-fast and deterministic. E2E/fault-injection suites are slower with more moving parts; schedule and gate them appropriately. No single pipeline fits all; what matters is **never skipping failure behavior checks for mutations before release**.
 
-### 31.2. Các consumer đang triển khai phải được đại diện
+### 31.2. Deployed Consumers Must Be Represented
 
-Một SDK mới nhất pass không chứng minh SDK cũ đang chạy ở đối tác cũng pass. Duy trì consumer test fixtures cho những version còn được hỗ trợ hoặc được sử dụng quan trọng.
+The newest SDK passing does not prove old partner SDKs in production pass. Maintain consumer test fixtures for supported or widely deployed versions.
 
-### 31.3. Không dùng production secrets trong CI
+### 31.3. Never Use Production Secrets in CI
 
-Dùng tenant/test data riêng, service giả, credentials với quyền tối thiểu và secrets do môi trường test quản lý. Không log signature/token trong artifact hoặc test failure screenshots.
+Use isolated test tenants/data, fake services, least-privilege credentials, and test-managed secrets. Never log signatures or tokens in CI artifacts or failure snapshots.
 
-## 32. Xác định test PASS hay FLAKY trong tình huống bất đồng bộ
+## 32. Determining Whether a Test Is PASS or FLAKY in Async Scenarios
 
-Một test có thể fail do **race trong test harness**, không hẳn do sản phẩm; cũng có thể “pass” vì chưa kích hoạt đúng cửa sổ lỗi.
+A test can fail due to **a race in the test harness**, not necessarily the product; it can also “pass” falsely by missing the fault window.
 
-### 32.1. Tiêu chí test đáng tin
+### 32.1. Criteria for Trustworthy Tests
 
-- Biết **fault đã kích hoạt thành công tại checkpoint nào**.
-- Có correlation giữa attempt, transaction và business intent.
-- Có điều kiện chờ **theo sự kiện/trạng thái** thay vì sleep cố định.
-- Có thời hạn test rõ và giải thích vì sao hết hạn.
-- Có assertion trên state/side effects, không chỉ exception.
-- Có cleanup/tách tenant/key giữa các runs.
-- Seed jitter/clock nếu logic cho phép.
-- Có traces để chẩn đoán khi fail.
+- Confirms **exactly which checkpoint triggered the fault**.
+- Correlates attempts, transactions, and business intents.
+- Waits on **events/state conditions** instead of fixed sleeps.
+- Sets clear test timeouts and explains why timeouts occurred.
+- Asserts state/side effects, not just exceptions.
+- Cleans up/isolates tenants and keys between runs.
+- Seeds jitter/clocks when logic permits.
+- Retains diagnostic traces on failure.
 
-### 32.2. Anti-pattern: sleep 100ms rồi giả định commit xong
+### 32.2. Anti-Pattern: sleep 100ms Assuming Commit Finished
 
 ~~~text
 send POST
@@ -1647,9 +1647,9 @@ close connection
 assert order committed
 ~~~
 
-Trên CI chậm, 100 ms có thể chưa tới COMMIT; trên máy nhanh, COMMIT đã xong. Test này **không ổn định và không kiểm soát fault timing**.
+On slow CI, 100 ms might fall before COMMIT; on fast machines, COMMIT already completed. This test is **unstable and fails to control fault timing**.
 
-Thay thế:
+Alternative:
 
 ~~~text
 send POST
@@ -1659,161 +1659,159 @@ assertClientUnknown()
 assertBusinessStateExactlyOnce()
 ~~~
 
-### 32.3. Quarantine không đồng nghĩa bỏ qua lỗi
+### 32.3. Quarantine Does Not Mean Ignoring Bugs
 
-Nếu test flaky, nên ghi issue và điều tra nguyên nhân: harness không ổn định, race trong product hay phụ thuộc thời gian. Không mặc định tắt test quan trọng mãi vì nó “thỉnh thoảng đỏ”.
+When a test flakes, open an issue and find the root cause: unstable harness, product race, or timing dependence. Never permanently mute critical tests just because they “fail occasionally.”
 
-### 32.4. Kiểm thử eventual consistency có timeout nhưng không giả định kết quả tức thì
+### 32.4. Test Eventual Consistency with Timeouts, Not Instant Assumptions
 
-Dùng polling có deadline để chờ eventual state, cùng điều kiện dừng rõ. Nếu deadline hết, báo lỗi kèm các observation và timestamps. **Không thay thế bằng sleep vô hạn**.
+Poll within a bounded deadline with explicit stop conditions. When the deadline expires, fail with observations and timestamps. **Never replace with infinite sleeps.**
 
-## 33. Các ngộ nhận phổ biến
+## 33. Common Misconceptions
 
-| Ngộ nhận | Điều đúng hơn |
+| Misconception | Reality |
 | --- | --- |
-| “Timeout nghĩa request thất bại và chưa có side effect.” | Server có thể đã COMMIT; client phải đối soát |
-| “504 chứng minh backend không xử lý.” | Gateway timeout không mô tả kết quả upstream |
-| “Client read timeout là HTTP 408.” | Client exception có thể không có HTTP status |
-| “Proxy log 499 nghĩa client nhận 499.” | 499 không phải status HTTP chuẩn, có thể chỉ ở log |
-| “Có 201 status line thì JSON body chắc chắn đầy đủ.” | Body có thể truncate sau headers |
-| “Mọi lỗi mạng đều retry ngay.” | Phải xét safety, deadline, outcome và backoff |
-| “GET không cần kiểm tra rate limits.” | GET retry/poll quá dày cũng gây quá tải |
-| “PUT idempotent nên lần retry phải trả cùng code.” | Effect idempotent không đòi response y hệt |
-| “POST có Idempotency-Key là tự chống trùng.” | Server phải triển khai atomic dedup và business constraints |
-| “Request ID là idempotency key.” | Request ID cho attempt; key cho intent |
-| “Cùng key nhưng payload khác vẫn nên thực hiện.” | Thường phải conflict theo contract |
-| “Hai POST đồng thời ít gặp nên khỏi test.” | Race idempotency là lỗi cốt lõi |
-| “404 sau lookup nghĩa POST chưa tới server.” | Replica lag/TTL/quyền có thể gây 404 |
-| “202 nghĩa job đã hoàn tất.” | Chỉ được tiếp nhận để xử lý về sau |
-| “GET status 200 nghĩa job SUCCEEDED.” | Có thể trả business status FAILED |
-| “Client abort có thể rollback thanh toán.” | Abort transport không phải business cancellation |
-| “Hết overall deadline nghĩa operation chắc chắn FAILED.” | Chỉ client ngừng chờ; server có thể tiếp tục |
-| “Retry-After là milliseconds.” | Header dùng delay-seconds hoặc HTTP-date |
-| “Jitter vô hạn là cách tốt tránh retry storm.” | Vẫn cần attempts/deadline/quota |
-| “SDK retry 3 lần nghĩa downstream tối đa 3 attempts.” | Gateway/service có thể retry thêm |
-| “Unit tests mock DB đủ chứng minh exactly once.” | Cần transaction/concurrency/external side effect tests |
-| “Outbox đảm bảo webhook chỉ gửi đúng một lần.” | Delivery có thể lặp nếu ack mất |
-| “Webhook 204 chứng minh nghiệp vụ receiver xong.” | Có thể mới persist inbox |
-| “Test gặp timeout và exception như dự kiến là PASS.” | Còn phải xác minh business oracle |
-| “Sleep vài ms giúp race test đáng tin.” | Cần checkpoint/barrier và controlled fault |
-| “Chỉ cần CI chạy pass, không cần metrics.” | Production và consumer behavior có thể khác |
-| “Log raw token/body giúp debug nhanh nên được phép.” | Privacy/security và phân quyền vẫn bắt buộc |
-| “Nếu test flaky, cứ bỏ qua.” | Phải xác minh harness và bug concurrency thật |
-| “Một ca test lỗi mạng bao phủ mọi giai đoạn.” | Trước/sau COMMIT tạo các kết quả khác nhau |
+| “Timeout means the request failed with zero side effects.” | Server may have COMMITTED; client must reconcile |
+| “504 proves the backend never processed it.” | Gateway timeout does not report upstream outcome |
+| “Client read timeout is HTTP 408.” | Client exceptions may carry no HTTP status |
+| “Proxy log 499 means client received 499.” | 499 is non-standard, often logged server-side only |
+| “A 201 status line guarantees a full JSON body.” | Body can truncate after headers |
+| “Retry every network error immediately.” | Must consider safety, deadlines, outcomes, backoff |
+| “GET needs no rate-limit checks.” | Aggressive GET retries/polls also overload servers |
+| “PUT is idempotent so retries return identical codes.” | Idempotent effects allow differing status codes |
+| “POST with Idempotency-Key deduplicates automatically.” | Server must implement atomic dedup and constraints |
+| “Request ID is an idempotency key.” | Request ID tracks an attempt; key tracks an intent |
+| “Same key with different payload should still run.” | Should conflict per contract |
+| “Two simultaneous POSTs are rare so skip testing.” | Idempotency races are core defects |
+| “404 on lookup proves POST never reached server.” | Replica lag, TTL, or permissions can yield 404 |
+| “202 means the job succeeded.” | Means only accepted for later processing |
+| “GET status 200 means job SUCCEEDED.” | Can return business status FAILED |
+| “Client abort rolls back payments.” | Transport abort is not business cancellation |
+| “Overall deadline expiry means operation FAILED.” | Only client stopped waiting; server may continue |
+| “Retry-After is in milliseconds.” | Uses delay-seconds or HTTP-date |
+| “Unbounded jitter prevents retry storms.” | Still requires max attempts, deadlines, quotas |
+| “SDK retrying 3 times caps downstream at 3 attempts.” | Gateways/services can multiply retries |
+| “Unit tests with mocked DB prove exactly once.” | Transaction/concurrency/external tests are needed |
+| “Outbox guarantees webhooks deliver once.” | Deliveries repeat if ACKs drop |
+| “Webhook 204 proves receiver business work finished.” | Receiver may have only saved inbox |
+| “Seeing expected timeout/exception means PASS.” | Must also verify the business oracle |
+| “Sleeping a few ms makes race tests reliable.” | Requires checkpoints/barriers and controlled faults |
+| “Passing CI means no metrics needed.” | Production and consumer behavior may diverge |
+| “Logging raw tokens/bodies speeds debugging so it’s fine.” | Privacy/security and auth boundaries still apply |
+| “If a test flakes, ignore it.” | Must investigate harness vs. real concurrency bug |
+| “One network-error test covers all stages.” | Pre- vs. post-COMMIT create different outcomes |
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-**Câu 1.** Client gửi POST, nhận read timeout. Có thể kết luận server chưa tạo đơn không?
+**Q1.** Client sends POST and hits a read timeout. Can it conclude the server created no order?
 
-**Trả lời:** Không. Request có thể đã commit và response bị mất. Cần trạng thái UNKNOWN và đối soát theo business ID/key.
+**A:** No. The request may have committed and lost its response. Record UNKNOWN and reconcile by business ID/key.
 
-**Câu 2.** Vì sao phải inject lỗi cả trước và sau COMMIT?
+**Q2.** Why inject faults both before and after COMMIT?
 
-**Trả lời:** Vì cùng một timeout ở client có thể tương ứng không có side effect hoặc đã commit. Test cần chứng minh phục hồi đúng cả hai.
+**A:** Because the same client timeout corresponds either to zero side effects or a committed transaction. Tests must prove safe recovery in both.
 
-**Câu 3.** Khi GET operation trả HTTP 200 nhưng body có `status=FAILED`, test nên phân loại ra sao?
+**Q3.** When GET operation returns HTTP 200 with `status=FAILED`, how should tests classify it?
 
-**Trả lời:** GET request thành công, business operation thất bại theo contract.
+**A:** The GET HTTP request succeeded; the business operation failed per contract.
 
-**Câu 4.** Tại sao một lỗi DNS trước khi kết nối không nên được gắn HTTP status 504?
+**Q4.** Why must a DNS error before connecting never be tagged with HTTP status 504?
 
-**Trả lời:** Client chưa nhận HTTP response của server/gateway; đó là network exception, không phải HTTP status.
+**A:** The client never received an HTTP response from any server/gateway; it is a network exception, not an HTTP status.
 
-**Câu 5.** Nếu gateway trả 504 sau khi DB đã commit, client nên làm gì?
+**Q5.** If a gateway returns 504 after DB commit, what should the client do?
 
-**Trả lời:** Đối soát bằng business ID/idempotency key hoặc operation ID trước khi retry mutation; không tạo intent mới mù.
+**A:** Reconcile using business ID, idempotency key, or operation ID before retrying mutations; never blindly create a fresh intent.
 
-**Câu 6.** Khi server trả 429 với `Retry-After: 30`, client có thể retry sau 5 giây do jitter không?
+**Q6.** When the server returns 429 with `Retry-After: 30`, may a client retry after 5 seconds due to jitter?
 
-**Trả lời:** Không nếu contract yêu cầu tôn trọng ít nhất 30 giây. Jitter phải kết hợp với Retry-After đúng policy và overall deadline.
+**A:** No if the contract requires respecting at least 30 seconds. Jitter must combine with Retry-After per policy and overall deadline.
 
-**Câu 7.** Test idempotency cùng key/body gửi tuần tự đã đủ chưa?
+**Q7.** Is testing idempotency sequentially with the same key/body enough?
 
-**Trả lời:** Chưa. Cần test concurrent attempts, payload khác, tenant scope, TTL, restart và external side effects.
+**A:** No. Test concurrent attempts, different payloads, tenant scoping, TTLs, restarts, and external side effects.
 
-**Câu 8.** Response 201 bị cắt giữa body có thể coi business thất bại không?
+**Q8.** Can a 201 response truncated mid-body be treated as business failure?
 
-**Trả lời:** Không. Server có thể đã commit; client không đủ response để xác định, cần lookup.
+**A:** No. The server may have committed; the client lacks full response proof and must look up.
 
-**Câu 9.** Nếu lookup trả 404 ngay sau commit trên replica lagging thì client nên thế nào?
+**Q9.** If lookup returns 404 right after commit on a lagging replica, what should the client do?
 
-**Trả lời:** Không tự suy request ban đầu không được nhận. Thử lại tra cứu có giới hạn hoặc dùng nguồn nhất quán theo contract.
+**A:** Do not assume the original request never arrived. Retry lookup within limits or read from a consistent source per contract.
 
-**Câu 10.** Tại sao cần fake clock và seeded randomness?
+**Q10.** Why use fake clocks and seeded randomness?
 
-**Trả lời:** Để test Retry-After/backoff/jitter deterministically, nhanh và ít flaky hơn chờ thời gian thật.
+**A:** To test Retry-After/backoff/jitter deterministically, rapidly, and without wall-clock flakiness.
 
-**Câu 11.** Hai worker cùng nhận một event, làm sao test không double charge?
+**Q11.** Two workers receive the same event concurrently; how do you test against double charges?
 
-**Trả lời:** Dùng barrier để đồng thời xử lý, kiểm tra unique/idempotency/business state và số external charge ở fake processor.
+**A:** Use a barrier to trigger concurrent processing, verifying unique/idempotency/business state and external charge count on the fake processor.
 
-**Câu 12.** Vì sao số HTTP attempts đúng 3 chưa chứng minh retry policy đúng?
+**Q12.** Why does observing exactly 3 client HTTP attempts not prove the retry policy is safe?
 
-**Trả lời:** Gateway và service có thể retry thêm, gây nhiều downstream attempts. Cần quan sát tổng số lời gọi và side effects.
+**A:** Gateways and services may retry further, multiplying downstream calls. Observe total calls and side effects across layers.
 
-**Câu 13.** Khi client bấm AbortController.abort() sau COMMIT, có được ghi CANCELLED không?
+**Q13.** When the client calls `AbortController.abort()` after COMMIT, should the operation be marked CANCELLED?
 
-**Trả lời:** Không. Abort HTTP chỉ dừng phía client; hủy nghiệp vụ cần hợp đồng và xác nhận riêng.
+**A:** No. HTTP abort stops only the client wait; business cancellation requires its own contract and confirmation.
 
-**Câu 14.** Kết quả một test 504 đúng như mong đợi nhưng có hai đơn trong database có PASS không?
+**Q14.** Does a test expecting 504 that gets 504 yet leaves two orders in the database PASS?
 
-**Trả lời:** Không nếu contract yêu cầu một đơn theo một intent. Business invariant mới là oracle quyết định.
+**A:** No when the contract requires one order per intent. Business invariants are the decisive oracle.
 
-**Câu 15.** Tại sao không để fault-injection endpoint công khai trên production?
+**Q15.** Why never expose fault-injection endpoints publicly in production?
 
-**Trả lời:** Nó có thể bị lạm dụng gây gián đoạn hoặc tiết lộ trạng thái; chỉ dùng trong phạm vi được bảo vệ/chủ động kiểm soát.
+**A:** They can be abused to disrupt service or leak state; restrict them to protected/controlled test scopes.
 
-**Câu 16.** Nếu timeout trong lúc gọi payment processor, phía API đã ghi local FAILED, có đủ kết luận tiền chưa bị charge không?
+**Q16.** If a timeout happens calling the payment processor and the API marks local FAILED, does that prove the card wasn't charged?
 
-**Trả lời:** Không. Processor có thể đã chấp nhận charge. Phải đối soát external reference và xác minh trước khi retry hoặc ghi kết quả cuối.
+**A:** No. The processor may have accepted the charge. Reconcile by external reference before retrying or finalizing failure.
 
-## 35. Checklist thiết kế và kiểm thử lỗi mạng
+## 35. Network Fault Design and Testing Checklist
 
-- [ ] Xác định rõ **HTTP attempt outcome**, **server execution outcome** và **business outcome**.
-- [ ] Client có `UNKNOWN_OUTCOME/PENDING_VERIFICATION` khi mutation mất response.
-- [ ] Có business ID/idempotency key/operation ID đủ để đối soát sau timeout.
-- [ ] Thống nhất test oracle về **số side effects, transaction state và kết quả cuối**.
-- [ ] Fault injection có checkpoint trước/after commit và sau external provider acceptance.
-- [ ] Test DNS resolution, connect refused/timeout và TLS handshake failure.
-- [ ] Test write timeout, partial request body và proxy buffering.
-- [ ] Test response headers tới được nhưng body truncate.
-- [ ] Test read timeout sau COMMIT và network reset sau COMMIT.
-- [ ] Test phân biệt 408/429/500/502/503/504 với client exception không status.
-- [ ] Không coi proxy 499 là HTTP status chuẩn mà client đã nhận.
-- [ ] Đánh giá 425/early-data replay nếu công nghệ được dùng.
-- [ ] Test cancel HTTP request không đồng nghĩa hủy business operation.
-- [ ] Test overall deadline giới hạn attempts và backoff.
-- [ ] Test retry safety riêng GET/PUT/DELETE/POST/PATCH theo contract.
-- [ ] Test Retry-After dạng delay-seconds và HTTP-date, malformed và clock skew.
-- [ ] Backoff và jitter được kiểm bằng fake clock/random deterministic.
-- [ ] Có maxAttempts, retry horizon/budget và bảo vệ quá tải.
-- [ ] Quan sát tổng retries tại SDK, gateway, API và downstream.
-- [ ] Test cùng Idempotency-Key/body **tuần tự và đồng thời**.
-- [ ] Test key trùng khác body, tenant scope, TTL và server restart.
-- [ ] Business unique constraints và external provider idempotency được xác minh.
-- [ ] Lookup 404 do eventual consistency không gây gửi lại intent mới bừa bãi.
-- [ ] Test job `202 Accepted`, status RUNNING/FAILED và cancel race.
-- [ ] Test queue redelivery, webhook duplicate/out-of-order và lost ack.
-- [ ] Các terminal state không bị event cũ ghi đè.
-- [ ] Test bảo mật TLS, token/scope, tenant isolation, error payload.
-- [ ] Test lỗi trong tải cao nhưng có guardrails, tránh ảnh hưởng production ngoài ý muốn.
-- [ ] Metrics/trace nối được request attempts với operation/business outcome.
-- [ ] Không log raw bearer token, payment data, secret hoặc PII.
-- [ ] Test harness có barrier/checkpoint, cleanup và bằng chứng fault đã kích hoạt.
-- [ ] CI gồm unit/component/integration/consumer contract/E2E phù hợp.
-- [ ] Kết quả PASS dựa trên business invariants, không chỉ status/error shape.
-- [ ] Các test flaky được điều tra và xử lý, không chỉ bỏ qua.
-- [ ] Có runbook escalation nếu sau timeout không thể xác minh kết quả.
-- [ ] Hành vi phục hồi được tài liệu hóa trong API/SDK và được kiểm thử với consumer version thật.
+- [ ] Clearly distinguish **HTTP attempt outcome**, **server execution outcome**, and **business outcome**.
+- [ ] Clients track `UNKNOWN_OUTCOME/PENDING_VERIFICATION` when mutations lose responses.
+- [ ] Business IDs/idempotency keys/operation IDs support post-timeout reconciliation.
+- [ ] Agreed test oracles verify **side-effect counts, transaction state, and final outcomes**.
+- [ ] Fault injection covers pre/post-commit and post-external-acceptance checkpoints.
+- [ ] Tested DNS failures, connect refused/timeouts, and TLS handshake failures.
+- [ ] Tested write timeouts, partial request bodies, and proxy buffering.
+- [ ] Tested responses where headers arrive yet the body truncates.
+- [ ] Tested post-COMMIT read timeouts and post-COMMIT connection resets.
+- [ ] Distinguished 408/429/500/502/503/504 from statusless client exceptions.
+- [ ] Never treated proxy-logged 499 as a standard HTTP status received by clients.
+- [ ] Evaluated 425/early-data replay when applicable.
+- [ ] Verified HTTP request cancellation does not equate to business operation cancellation.
+- [ ] Verified overall deadlines cap attempts and backoff.
+- [ ] Tested per-method retry safety across GET/PUT/DELETE/POST/PATCH per contract.
+- [ ] Tested delay-seconds and HTTP-date `Retry-After`, malformed values, and clock skew.
+- [ ] Verified backoff and jitter deterministically using fake clocks/random sources.
+- [ ] Enforced maxAttempts, retry horizons/budgets, and overload safeguards.
+- [ ] Observed total retries across SDK, gateway, API, and downstream.
+- [ ] Tested same Idempotency-Key/body **sequentially and concurrently**.
+- [ ] Tested key reuse with different bodies, tenant scoping, TTLs, and server restarts.
+- [ ] Verified business unique constraints and external provider idempotency.
+- [ ] Verified 404 lookups from eventual consistency never trigger reckless new intents.
+- [ ] Tested `202 Accepted` jobs, RUNNING/FAILED states, and cancel races.
+- [ ] Tested queue redelivery, duplicate/out-of-order webhooks, and lost ACKs.
+- [ ] Verified stale events never overwrite terminal states.
+- [ ] Tested TLS, tokens/scopes, tenant isolation, and safe error payloads.
+- [ ] Tested fault behavior under high load with guardrails protecting production.
+- [ ] Metrics/traces link request attempts to operations and business outcomes.
+- [ ] Never logged raw bearer tokens, payment data, secrets, or PII.
+- [ ] Test harnesses include barriers/checkpoints, cleanup, and proof the fault fired.
+- [ ] CI covers appropriate unit, component, integration, consumer contract, and E2E layers.
+- [ ] PASS verdicts depend on business invariants, not just status/error shapes.
+- [ ] Flaky tests are investigated and resolved rather than muted.
+- [ ] Escalation runbooks exist when post-timeout outcomes remain unverifiable.
+- [ ] Recovery behaviors are documented in API/SDK guides and tested with real consumer versions.
 
-## 36. Kết luận và tài liệu tham khảo
+## 36. Conclusion and References
 
-**Lỗi mạng, timeout và retry là một phần của hợp đồng tích hợp, không phải ngoại lệ nằm ngoài API design.** Với một mutation, client không nhận response có thể do request chưa tới, đang xử lý hoặc đã commit. Vì vậy trạng thái **UNKNOWN_OUTCOME** là một cách biểu diễn sự thiếu bằng chứng, không đồng nghĩa nghiệp vụ đã FAILED.
+**Network errors, timeouts, and retries are part of the integration contract—not exceptions outside API design.** For a mutation, missing a response could mean the request never arrived, is still running, or already committed. Thus **`UNKNOWN_OUTCOME`** represents missing proof, never meaning the business operation failed.
 
-Một bộ kiểm thử đáng tin phải **chèn lỗi có kiểm soát tại từng ranh giới**, đặc biệt **sau COMMIT nhưng trước response**, rồi xác minh **business invariants và khả năng đối soát**. Cần kiểm tra thêm idempotency dưới concurrency, retry budgets, backoff+jitter, Retry-After, eventual consistency, cancellation, async jobs/webhooks, security/tenant isolation và tổng số lời gọi xuyên các tầng.
+Reliable test suites **inject controlled faults at every boundary**—especially **after COMMIT yet before the response**—and verify **business invariants and reconciliation paths**. Also test idempotency under concurrency, retry budgets, backoff+jitter, Retry-After, eventual consistency, cancellation, async jobs/webhooks, security/tenant isolation, and cross-layer call counts.
 
-Kết quả của contract testing không nên chỉ là “nhận đúng HTTP status”. Kết quả đúng hơn là: **client diễn giải lỗi chính xác, không tạo side effects trùng, không kết luận sai trạng thái nghiệp vụ, có đường phục hồi khi mất phản hồi và không làm hệ thống quá tải trong sự cố**. Đó là nền tảng để đánh giá chất lượng một API phục vụ tích hợp hệ thống.
+The goal of contract testing should never be merely “seeing the right HTTP status.” The real goal is proving **clients classify errors accurately, never create duplicate side effects, never misreport business state, have reliable post-timeout recovery paths, and never overload systems during outages**. That is the foundation for evaluating an integration API's design quality.
 
-**Tài liệu tham khảo định hướng:** RFC 9110 (*HTTP Semantics*, method semantics, 202/408/409/412/503/504 và Retry-After); RFC 6585 (*Additional HTTP Status Codes*, gồm 429); RFC 8470 (*Using Early Data in HTTP*, gồm 425); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1; JSON Schema 2020-12; RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); tài liệu nền tảng về idempotency, consumer-driven contract testing, transactional outbox/inbox, distributed transactions, exponential backoff và fault injection. **Tất cả URI, code, số lần retry, thời hạn, trạng thái và kịch bản trong bài là ví dụ học tập; cần xác minh với hợp đồng, bảo mật và môi trường vận hành thực tế trước khi áp dụng.**
-
-
+**Reference Standards:** RFC 9110 (*HTTP Semantics*, method semantics, 202/408/409/412/503/504, and Retry-After); RFC 6585 (*Additional HTTP Status Codes*, including 429); RFC 8470 (*Using Early Data in HTTP*, including 425); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1; JSON Schema 2020-12; RFC 9113 (*HTTP/2*); RFC 9114 (*HTTP/3*); and foundational literature on idempotency, consumer-driven contract testing, transactional outbox/inbox, distributed transactions, exponential backoff, and fault injection. **All URIs, error codes, retry counts, durations, states, and scenarios in this lesson are educational examples; verify against real contracts, security policies, and operational environments before applying.**

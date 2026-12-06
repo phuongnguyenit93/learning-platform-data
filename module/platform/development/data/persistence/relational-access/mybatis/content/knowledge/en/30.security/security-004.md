@@ -1,26 +1,26 @@
-# Ngăn SQL động cập nhật hoặc xóa ngoài phạm vi cho phép
+# Preventing Dynamic SQL from Updating or Deleting Outside the Permitted Scope
 
-Một câu `UPDATE` hoặc `DELETE` có thể dùng toàn bộ `#{...}` mà vẫn nguy hiểm nếu điều kiện xác định phạm vi bị mất. Trong MyBatis, `<where>`, `<set>` và `<if>` giúp tạo SQL hợp lệ về hình thức; chúng không tự hiểu thao tác được phép tác động đến một bản ghi, một tenant hay một tập ID cụ thể.
+An `UPDATE` or `DELETE` statement can use `#{...}` everywhere and still be dangerous if its scoping conditions are lost. In MyBatis, `<where>`, `<set>`, and `<if>` help produce syntactically valid SQL; they do not understand whether an operation is allowed to affect a single record, a tenant, or a specific set of IDs.
 
-Bài này tập trung vào cách giữ các điều kiện bắt buộc, xử lý đầu vào rỗng theo hướng không mở rộng phạm vi và kiểm tra kết quả trước khi transaction được commit. Mục tiêu là làm cho trường hợp thiếu hoặc sai dữ liệu dẫn đến từ chối thao tác hoặc không có bản ghi bị tác động, thay vì trở thành một lệnh rộng hơn.
+This article focuses on keeping mandatory conditions fixed, handling empty inputs in ways that never widen scope, and verifying affected rows before a transaction commits. The goal is to ensure missing or invalid data leads to rejection or zero affected rows rather than becoming a broader command.
 
-## 1. Trước hết phải định nghĩa phạm vi
+## 1. Define the scope first
 
-“Có `WHERE`” chưa đủ để nói một lệnh an toàn. Cần biết hợp đồng thao tác:
+"Having a `WHERE` clause" is not enough to call a statement safe. You must know the operation contract:
 
-| Loại lệnh | Phạm vi điển hình |
+| Command type | Typical scope |
 |---|---|
-| Sửa hồ sơ | Một ID thuộc tenant và quyền của người gọi |
-| Đổi trạng thái theo phiên bản | Một ID, tenant và version hiện hành |
-| Xóa một tập đã chọn | Tập ID không rỗng, thuộc tenant, có giới hạn kích thước |
-| Dọn dữ liệu cũ | Tenant hoặc phạm vi quản trị đã xác định, mốc thời gian bắt buộc, xử lý theo lô |
-| Xóa toàn bộ theo nghiệp vụ đặc biệt | Lệnh riêng, quyền riêng và quy trình có chủ đích |
+| Edit profile | One ID belonging to the caller's tenant and permissions |
+| Versioned state change | One ID, tenant, and current version |
+| Delete selected set | Non-empty ID set, within tenant, with size limit |
+| Purge old data | Defined tenant or admin scope, mandatory time threshold, processed in batches |
+| Special bulk deletion | Dedicated command, dedicated permissions, and intentional workflow |
 
-Một thao tác “sửa một người dùng” không được âm thầm biến thành “sửa mọi người dùng trong tenant” khi ID bị thiếu. Tương tự, một bộ lọc tùy chọn không nên mặc nhiên mang ý nghĩa “không có bộ lọc thì xử lý tất cả”.
+An operation to "edit one user" must not silently turn into "edit every user in the tenant" when the ID is missing. Likewise, an optional filter must not implicitly mean "process everything when no filter is supplied".
 
-## 2. Bẫy của `<where>` với điều kiện tùy chọn
+## 2. The `<where>` trap with optional conditions
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ```xml
 <delete id="deleteByFilter">
@@ -36,27 +36,27 @@ Ví dụ không an toàn:
 </delete>
 ```
 
-Nếu cả `tenantId` và `id` đều thiếu, phần `<where>` có thể không sinh điều kiện nào. SQL còn lại là:
+If both `tenantId` and `id` are missing, `<where>` may emit no condition at all. The remaining SQL is:
 
 ```sql
 DELETE FROM app_user
 ```
 
-Nếu chỉ có `tenantId`, thao tác có thể xóa mọi bản ghi trong tenant đó dù người dùng chỉ định xóa một bản ghi.
+If only `tenantId` is present, the operation could delete every record in that tenant even when the user intended to delete a single record.
 
-`<where>` chỉ thêm từ khóa `WHERE` khi có nội dung và xử lý một số toán tử nối ở đầu. Nó không yêu cầu phải có ID, tenant hoặc bất kỳ điều kiện nghiệp vụ nào.
+`<where>` only inserts the `WHERE` keyword when content is non-empty and trims leading conjunctions. It does not require an ID, tenant, or any business condition to be present.
 
-Tương tự, viết:
+Similarly, writing:
 
 ```sql
 WHERE 1 = 1
 ```
 
-rồi nối các điều kiện tùy chọn không làm phạm vi an toàn hơn. Khi không có điều kiện bổ sung, biểu thức vẫn đúng với mọi bản ghi.
+and appending optional conditions does not make the scope any safer. When no extra condition applies, the expression remains true for every record.
 
-## 3. Giữ điều kiện bắt buộc ở phần SQL cố định
+## 3. Keep mandatory conditions in fixed SQL
 
-Với thao tác xóa đúng một người dùng trong tenant:
+For deleting exactly one user within a tenant:
 
 ```java
 public interface UserMapper {
@@ -75,15 +75,15 @@ public interface UserMapper {
 </delete>
 ```
 
-`@Param` ở đây thuộc `org.apache.ibatis.annotations.Param`. Hai điều kiện không nằm trong `<if>` nên không bị bỏ vì một giá trị thiếu.
+`@Param` here belongs to `org.apache.ibatis.annotations.Param`. Neither condition is inside `<if>`, so neither can be dropped due to a missing value.
 
-Service vẫn phải kiểm tra ID hợp lệ theo miền dữ liệu và người gọi có quyền thao tác. Kiểu `long` không tự chứng minh quyền hoặc tính hợp lệ. Điểm quan trọng là thiết kế mapper không dùng sự vắng mặt của ID như một tín hiệu để nới rộng SQL.
+The service must still validate that the ID fits the data domain and that the caller has permission to act. A `long` type alone does not prove authorization or validity. The key point is that the mapper design never treats a missing ID as a signal to broaden the SQL.
 
-Nếu có quyền sở hữu theo người dùng, trạng thái hoặc version bắt buộc, thêm các điều kiện đó theo hợp đồng. Không biến chúng thành tùy chọn chỉ để dùng chung một statement cho nhiều luồng khác nhau.
+If user ownership, state, or mandatory version applies, add those conditions per contract. Do not make them optional just to reuse a single statement across disparate flows.
 
-## 4. Phạm vi tenant phải đến từ ngữ cảnh đã kiểm tra
+## 4. Tenant scope must come from a verified context
 
-Một request có thể gửi:
+A request might send:
 
 ```json
 {
@@ -92,26 +92,26 @@ Một request có thể gửi:
 }
 ```
 
-Không có gì trong `#{tenantId}` xác nhận người gọi thuộc tenant 999. Placeholder chỉ giữ giá trị riêng khỏi cú pháp SQL.
+Nothing in `#{tenantId}` verifies the caller belongs to tenant 999. Placeholders only keep values separate from SQL syntax.
 
-Luồng phù hợp thường là:
+A proper flow typically looks like:
 
 ```text
-Danh tính đã xác thực
+Authenticated identity
         |
         v
-Xác định tenant và quyền thao tác
+Determine tenant and action permissions
         |
         v
-Kết hợp với đích do request lựa chọn
+Combine with request-selected target
         |
         v
-Mapper nhận tenant đã được xác minh
+Mapper receives verified tenant
 ```
 
-Với thao tác quản trị có thể chọn tenant, phải có kiểm tra quyền tương ứng. Không dùng cùng một phương thức service cho thao tác thông thường và thao tác toàn hệ thống chỉ bằng cách cho phép `tenantId = null`.
+For administrative operations that can choose a tenant, matching permission checks must exist. Never share a single service method for regular operations and system-wide operations simply by allowing `tenantId = null`.
 
-## 5. Xóa theo danh sách: danh sách rỗng không được mở rộng phạm vi
+## 5. Deleting by list: empty lists must never widen scope
 
 Interface:
 
@@ -122,7 +122,7 @@ int deleteByIds(
 );
 ```
 
-SQL có nhánh không tác động khi danh sách không dùng được:
+SQL with a no-op branch when the list is unusable:
 
 ```xml
 <delete id="deleteByIds">
@@ -147,11 +147,11 @@ SQL có nhánh không tác động khi danh sách không dùng được:
 </delete>
 ```
 
-Nếu `ids` rỗng hoặc `null`, SQL vẫn có điều kiện không thể đúng. Không có tình huống bỏ `IN` rồi chỉ còn tenant hoặc toàn bảng.
+If `ids` is empty or `null`, the SQL still contains an unsatisfiable predicate. There is no scenario where `IN` is dropped leaving only the tenant or the whole table.
 
-Đây là lớp phòng vệ ở mapper. Service nên từ chối danh sách rỗng trước khi truy vấn để trả lỗi đầu vào rõ và tránh thực hiện công việc không cần thiết.
+This is a defensive layer at the mapper. The service should reject empty lists before querying so it returns a clear input error and avoids unnecessary work.
 
-Không viết theo mẫu sau:
+Do not write the following pattern:
 
 ```xml
 <if test="ids != null and !ids.isEmpty()">
@@ -159,11 +159,11 @@ Không viết theo mẫu sau:
 </if>
 ```
 
-nếu việc bỏ điều kiện đó làm thay đổi phạm vi lệnh. Một nhánh SQL tùy chọn chỉ phù hợp khi chính điều kiện đó thật sự là tùy chọn theo nghiệp vụ.
+if dropping that condition alters the command's scope. An optional SQL branch is only valid when that condition itself is genuinely optional in the business logic.
 
-## 6. Kiểm tra danh sách ở service
+## 6. Validate lists in the service
 
-Ví dụ giới hạn tối đa 100 ID, không chấp nhận null, giá trị không hợp lệ hoặc trùng lặp:
+Example enforcing a max of 100 IDs, rejecting nulls, invalid values, or duplicates:
 
 ```java
 static List<Long> validateIds(List<Long> requestedIds) {
@@ -189,15 +189,15 @@ static List<Long> validateIds(List<Long> requestedIds) {
 }
 ```
 
-Các collection ở ví dụ thuộc `java.util`. Điều kiện `id > 0` là quy ước miền dữ liệu minh họa, cần điều chỉnh nếu hệ thống dùng một miền ID khác.
+The collections in this example belong to `java.util`. The `id > 0` check is an illustrative domain convention and should be adjusted if the system uses a different ID domain.
 
-Có thể chọn chuẩn hóa trùng lặp thay vì từ chối, nhưng khi đó phải kiểm tra số dòng theo số ID khác nhau. Không so sánh số dòng bị xóa với độ dài danh sách có trùng rồi kết luận phạm vi sai.
+You may choose to deduplicate rather than reject duplicates, but then you must check the affected row count against the number of distinct IDs. Never compare deleted rows against the length of an un-deduplicated list and conclude the scope is wrong.
 
-Giới hạn số phần tử cũng giúp kiểm soát chi phí, số placeholder và giới hạn của database hoặc driver.
+Capping the element count also helps control query cost, placeholder counts, and database or driver limits.
 
-## 7. `<set>` không bảo vệ phạm vi cập nhật
+## 7. `<set>` does not protect update scope
 
-Ví dụ:
+Example:
 
 ```xml
 <update id="updateByFilter">
@@ -218,23 +218,23 @@ Ví dụ:
 </update>
 ```
 
-Nếu có tên mới nhưng thiếu ID, một SQL hợp lệ có thể cập nhật toàn bảng. Nếu không có cột nào được chọn, `<set>` cũng không tự chuyển thao tác thành một “không làm gì” có hợp đồng rõ; SQL có thể không hợp lệ.
+If a new name is provided without an ID, valid SQL could update the entire table. If no column is selected, `<set>` also does not automatically turn the operation into a well-contracted no-op; the SQL may become invalid.
 
-Cần xử lý riêng hai câu hỏi:
+Two separate questions must be answered:
 
-1. **Được thay đổi cột nào?**
-2. **Được thay đổi bản ghi nào?**
+1. **Which columns may be modified?**
+2. **Which records may be modified?**
 
-Danh sách cột cho phép không thay thế điều kiện đích. Điều kiện đích đúng cũng không cho phép client sửa mọi cột của bản ghi.
+An allowed-column list does not replace target conditions. Correct target conditions also do not permit a client to modify every column of the record.
 
-## 8. Biểu diễn patch bằng ý định rõ
+## 8. Represent patches with explicit intent
 
-Chỉ kiểm tra `value != null` có thể không phân biệt được:
+Simply checking `value != null` cannot distinguish between:
 
-- Không yêu cầu thay đổi field.
-- Yêu cầu đặt field thành `null`.
+- No request to change the field.
+- A request to set the field to `null`.
 
-Một kiểu đầu vào nội bộ có thể giữ cờ thay đổi riêng:
+An internal input type can track change flags separately:
 
 ```java
 public final class ProfilePatch {
@@ -272,11 +272,11 @@ public final class ProfilePatch {
 }
 ```
 
-Service quyết định cột nào được phép xóa giá trị, kiểm tra ràng buộc và từ chối patch không có thay đổi. Client không được gửi tên cột hoặc một chuỗi `SET` tự do.
+The service decides which columns are allowed to be cleared, checks constraints, and rejects no-op patches. Clients must never send column names or a free-form `SET` string.
 
-Đối tượng này minh họa cách thể hiện ý định ở bên trong ứng dụng. Cách endpoint JSON biểu diễn field không có mặt cần được thiết kế tương ứng; một cờ boolean không tự xuất hiện đúng chỉ vì binder nhận một DTO.
+This object illustrates how to represent intent internally. How JSON endpoints represent omitted fields must be designed accordingly; a boolean flag does not magically populate accurately merely because a binder populates a DTO.
 
-## 9. Update động với điều kiện đích cố định
+## 9. Dynamic update with fixed target conditions
 
 Interface:
 
@@ -319,24 +319,24 @@ XML:
 </update>
 ```
 
-Các điểm bảo vệ:
+Safeguards here:
 
-- Tenant, ID và version luôn có trong `WHERE`.
-- Chỉ tên và email có thể được thay đổi; không có `${setClause}`.
-- Version được tăng bởi SQL, không lấy một version mới tùy ý từ client.
-- Patch rỗng hoặc `null` không thay đổi bản ghi, kể cả version.
-- Phần `SET` vẫn có hình thức hợp lệ nhờ phép tăng version, nhưng chỉ được thực thi khi điều kiện patch cho phép.
+- Tenant, ID, and version are always present in `WHERE`.
+- Only display name and email can be updated; there is no `${setClause}`.
+- Version is incremented by SQL, never taken as an arbitrary new version from the client.
+- An empty or `null` patch modifies nothing, not even the version.
+- The `SET` clause remains syntactically valid thanks to the version increment, yet only executes when the patch condition permits.
 
-Service vẫn nên từ chối patch rỗng trước mapper. Nhánh `1 = 0` là phòng vệ khi có đường gọi khác hoặc lỗi tích hợp, không thay thế thông báo lỗi đầu vào.
+The service should still reject empty patches before calling the mapper. The `1 = 0` branch is a safeguard for other call paths or integration mistakes, not a replacement for input error reporting.
 
-## 10. Kiểm tra số dòng trước khi transaction kết thúc
+## 10. Check row counts before the transaction ends
 
-Với thao tác xóa một tập ID, có hai hợp đồng phổ biến:
+When deleting a set of IDs, two common contracts exist:
 
-- Xóa tất cả ID hợp lệ thuộc phạm vi; ID không tồn tại được bỏ qua.
-- Yêu cầu mọi ID đã chọn đều thuộc phạm vi và bị xóa; thiếu một ID thì rollback toàn bộ.
+- Delete all valid IDs within scope; missing IDs are ignored.
+- Require every selected ID to be in scope and deleted; if even one is missing, roll back everything.
 
-Cần chọn rõ. Ví dụ dưới đây dùng hợp đồng thứ hai:
+Choose explicitly. The example below implements the second contract:
 
 ```java
 @Transactional
@@ -355,30 +355,30 @@ public int deleteUsers(List<Long> requestedIds) {
 }
 ```
 
-`tenantContext` và `accessPolicy` là thành phần ứng dụng cung cấp. `@Transactional` trong ví dụ là cơ chế transaction của Spring; phương thức phải được gọi qua cơ chế áp dụng transaction đúng, mapper phải tham gia cùng transaction và exception phải dẫn đến rollback theo cấu hình thực tế.
+`tenantContext` and `accessPolicy` are application-provided components. `@Transactional` in the example is Spring's transaction mechanism; the method must be invoked through the proper transaction proxy, the mapper must participate in the same transaction, and the exception must trigger rollback under the actual configuration.
 
-Điều kiện số dòng phải được kiểm tra **trước commit**. Nếu lệnh đã chạy trong auto-commit hoặc một transaction khác, ném exception sau đó không tự phục hồi dữ liệu đã commit.
+The row count condition must be checked **before commit**. If the command ran in auto-commit or a separate transaction, throwing an exception afterward cannot undo already committed data.
 
-Không coi số dòng là lớp bảo vệ duy nhất. Một lệnh quá rộng vẫn có thể gây chi phí khóa và xử lý trước khi bị rollback; điều kiện phạm vi trong SQL phải đúng ngay từ đầu.
+Do not treat row count as the sole protection layer. An overly broad command can still incur lock contention and processing cost before being rolled back; SQL scoping conditions must be right from the start.
 
-## 11. Hiểu giới hạn của số dòng bị tác động
+## 11. Understand the limits of affected row counts
 
-Cách diễn giải row count phụ thuộc loại lệnh, database, driver và cấu hình. Với update không làm thay đổi giá trị, một số cấu hình có thể phản ánh số dòng khớp hoặc số dòng thực sự thay đổi khác nhau.
+How row counts are interpreted depends on command type, database, driver, and configuration. For an update that does not alter column values, some configurations may report matched rows versus actually changed rows differently.
 
-Cần xác nhận hợp đồng trên môi trường mục tiêu. Đặc biệt:
+Verify the contract in the target environment. Specifically:
 
-- Không tự coi `0` luôn có nghĩa là không tồn tại nếu update có thể giữ nguyên dữ liệu.
-- Với optimistic locking, việc tăng version giúp thao tác cập nhật thành công tạo ra thay đổi rõ, nhưng vẫn cần kiểm thử số dòng thực tế.
-- Trigger hoặc cascade có thể tác động đến dữ liệu liên quan mà số dòng mapper trả về không mô tả đầy đủ.
-- Với batch, kết quả từ lần gọi mapper chưa chắc là row count cuối cùng của từng lệnh.
+- Do not assume `0` always means non-existent if an update can leave data unchanged.
+- With optimistic locking, incrementing the version ensures a successful update produces a visible change, though actual row counts still need testing.
+- Triggers or cascades may affect related data that the mapper's returned row count does not fully capture.
+- With batching, the return value from a mapper call is not necessarily the final row count of each command.
 
-Khi dùng `ExecutorType.BATCH`, phải xét thời điểm flush, `BatchResult` và kết quả JDBC. Các giá trị đặc biệt như `Statement.SUCCESS_NO_INFO` không cho biết một số dòng chính xác để so sánh với kích thước tập ID. Nếu hợp đồng bắt buộc biết chính xác phạm vi, phải chọn cơ chế thực thi và kiểm chứng đáp ứng được yêu cầu đó.
+When using `ExecutorType.BATCH`, consider flush timing, `BatchResult`, and JDBC outcomes. Special values like `Statement.SUCCESS_NO_INFO` do not provide an exact row count to compare against the ID set size. If the contract strictly requires exact scope verification, choose an execution mode and verify that it meets that requirement.
 
-Không áp dụng nguyên xi ví dụ kiểm tra `affected` của chế độ thực thi thông thường cho batch rồi giả định có cùng ý nghĩa.
+Do not copy an `affected`-checking example meant for standard execution straight into batch execution and assume identical semantics.
 
-## 12. Cẩn thận với `OR` và dấu ngoặc
+## 12. Be careful with `OR` and parentheses
 
-SQL sau có thể vượt phạm vi tenant:
+The following SQL can escape tenant scope:
 
 ```sql
 WHERE tenant_id = ?
@@ -386,9 +386,9 @@ WHERE tenant_id = ?
    OR email_verified = FALSE
 ```
 
-Do độ ưu tiên toán tử, điều kiện `email_verified = FALSE` có thể chọn bản ghi ngoài tenant mong muốn.
+Due to operator precedence, `email_verified = FALSE` can select records outside the intended tenant.
 
-Nếu ý định là giới hạn tenant trước rồi chọn một trong hai điều kiện:
+If the intent is to restrict by tenant first and then match either condition:
 
 ```sql
 WHERE tenant_id = ?
@@ -398,13 +398,13 @@ WHERE tenant_id = ?
   )
 ```
 
-Trong SQL động, các nhánh bật/tắt có thể làm nhóm điều kiện trở nên khó đọc. Nên giữ nhóm ngoặc rõ và kiểm thử từng tổ hợp có ý nghĩa, đặc biệt với lệnh ghi.
+In dynamic SQL, toggled branches can make condition grouping hard to read. Keep parentheses explicit and test meaningful combinations, especially for write commands.
 
-Có tenant trong văn bản SQL không đủ; cần tenant ràng buộc toàn bộ biểu thức chọn bản ghi.
+Having `tenant` in the SQL text is not enough; `tenant` must constrain the entire record-selection expression.
 
-## 13. Xóa mềm vẫn là một lệnh ghi cần phạm vi
+## 13. Soft deletes are still writes requiring scope
 
-Xóa mềm thường có dạng:
+Soft deletes typically look like:
 
 ```sql
 UPDATE app_user
@@ -415,32 +415,32 @@ WHERE tenant_id = ?
   AND version = ?
 ```
 
-Nếu điều kiện ID hoặc tenant bị bỏ, toàn bộ tập bản ghi có thể bị đánh dấu xóa. Việc không dùng từ khóa `DELETE` không giảm nhu cầu bảo vệ.
+If the ID or tenant condition is omitted, the entire table can be marked deleted. Avoiding the `DELETE` keyword does not reduce the need for protection.
 
-Điều kiện `deleted_at IS NULL` giúp diễn đạt trạng thái được phép chuyển, nhưng không thay thế tenant và ID. Cũng cần quy tắc về việc gọi lặp lại trả thành công idempotent hay báo xung đột; không tự dùng một row count duy nhất để suy ra mọi tình huống.
+`deleted_at IS NULL` expresses valid state transitions, but does not replace tenant and ID. You also need rules on whether repeated calls return idempotent success or report a conflict; do not rely on a single row count to infer every situation.
 
-## 14. Luồng dọn dữ liệu diện rộng nên là một use case riêng
+## 14. Broad cleanup flows should be separate use cases
 
-Một tác vụ có chủ đích xóa dữ liệu cũ không nên được kích hoạt bằng cách truyền `id = null` cho mapper xóa một bản ghi.
+An intentional job to purge old data must never be triggered by passing `id = null` to a single-record delete mapper.
 
-Thiết kế riêng có thể yêu cầu:
+A dedicated design may require:
 
-- Quyền và nguồn gọi được xác định.
-- Mốc thời gian bắt buộc, có giới hạn theo chính sách.
-- Trạng thái bản ghi đủ điều kiện.
-- Giới hạn số bản ghi mỗi đợt hoặc cơ chế chọn tập khóa cụ thể.
-- Ranh giới transaction và khả năng chạy lại rõ ràng.
-- Ghi nhận metadata kết quả không làm lộ dữ liệu nhạy cảm.
+- Defined permissions and invocation source.
+- A mandatory timestamp cutoff bounded by policy.
+- Eligible record states.
+- Per-batch row limits or explicit key-set selection.
+- Clear transaction boundaries and re-runnability.
+- Recording result metadata without exposing sensitive data.
 
-Đọc trước số lượng là thông tin hữu ích, nhưng không tự bảo đảm câu delete sau đó tác động đúng cùng tập bản ghi nếu dữ liệu thay đổi giữa hai câu lệnh. Khi cần chính xác, phải thiết kế việc chọn và xử lý đích dưới điều kiện transaction hoặc cơ chế đồng thời phù hợp.
+Counting beforehand is useful information, yet does not guarantee the subsequent delete affects the exact same set of rows if data changes between the two statements. When precision is required, select and process targets under appropriate transaction isolation or concurrency control.
 
-Tên như `deleteExpiredSessionsBefore` hoặc `purgeArchivedOrders` rõ hơn `deleteByFilter` có toàn bộ điều kiện tùy chọn.
+Names like `deleteExpiredSessionsBefore` or `purgeArchivedOrders` are clearer than a `deleteByFilter` whose conditions are all optional.
 
-## 15. Vai trò của interceptor và công cụ chặn SQL rộng
+## 15. Role of interceptors and broad-SQL blockers
 
-Một plugin có thể phát hiện lệnh không có `WHERE` hoặc kiểm tra statement nhạy cảm. Đây là một lớp hỗ trợ, không phải bằng chứng đầy đủ về phạm vi.
+A plugin can detect statements missing `WHERE` or inspect sensitive statements. This is a supporting layer, not complete proof of scope.
 
-Những câu sau đều có `WHERE` nhưng vẫn có thể quá rộng:
+The following clauses all contain `WHERE` yet remain overly broad:
 
 ```sql
 WHERE 1 = 1
@@ -454,78 +454,78 @@ WHERE tenant_id = ?
 WHERE tenant_id = ? AND id = ? OR 1 = 1
 ```
 
-Plugin không tự biết request muốn sửa một dòng hay cả tenant. Regex tìm chữ `WHERE` cũng không hiểu đầy đủ ngữ pháp, comment, CTE hoặc dialect.
+A plugin does not inherently know whether a request intended to edit one row or an entire tenant. Regex scanning for `WHERE` also does not fully understand grammar, comments, CTEs, or dialects.
 
-Nếu dùng công cụ phân tích SQL, cần xác định phạm vi statement được kiểm tra, dialect hỗ trợ và hành vi khi không phân tích được. Đừng âm thầm cho qua lệnh nhạy cảm chỉ vì parser không hiểu cú pháp đó. Đồng thời vẫn giữ điều kiện bắt buộc trong mapper và kiểm thử các ca sử dụng.
+If using a SQL parser tool, define the scope of inspected statements, supported dialects, and behavior when parsing fails. Never silently let sensitive commands pass merely because the parser cannot understand the syntax. Continue keeping mandatory conditions in mappers and testing the use cases.
 
-## 16. Ma trận kiểm thử phòng vệ
+## 16. Defensive testing matrix
 
-Dùng dữ liệu giả có ít nhất hai tenant và các ID dễ phân biệt. Kiểm tra cả trạng thái database sau thao tác, không chỉ giá trị trả về.
+Use dummy data with at least two tenants and easily distinguishable IDs. Check database state after operations, not just return values.
 
-| Tình huống | Kết quả cần xác nhận |
+| Scenario | Expected confirmation |
 |---|---|
-| Thiếu ID với lệnh một bản ghi | Bị từ chối hoặc không có dòng bị tác động |
-| Danh sách `null` hoặc rỗng | Service từ chối; gọi mapper trực tiếp không xóa dữ liệu |
-| ID trùng lặp | Đúng chính sách từ chối hoặc chuẩn hóa |
-| Danh sách vượt giới hạn | Không thực thi lệnh ghi |
-| ID thuộc tenant khác | Không sửa hoặc xóa bản ghi ngoài tenant |
-| Trộn ID đúng và sai phạm vi | Đúng hợp đồng rollback hoặc bỏ qua đã xác định |
-| Patch rỗng | Không thay đổi cả dữ liệu lẫn version |
-| Chỉ đổi một field | Các field khác giữ nguyên |
-| Yêu cầu đặt null có chủ đích | Đúng validation và hợp đồng presence |
-| Version không khớp | Không ghi đè dữ liệu mới hơn |
-| Nhánh có `OR` | Tenant vẫn giới hạn toàn bộ tập đích |
-| Exception sau lệnh ghi | Rollback thật sự diễn ra khi hợp đồng yêu cầu |
-| Batch nếu có | Flush và kết quả từng lệnh được xử lý đúng |
+| Missing ID on single-record command | Rejected or zero rows affected |
+| `null` or empty list | Service rejects; calling mapper directly deletes nothing |
+| Duplicate IDs | Matches rejection or normalization policy |
+| List exceeding limit | Write command never executes |
+| ID belonging to another tenant | Does not update or delete out-of-tenant records |
+| Mixed in-scope and out-of-scope IDs | Matches defined rollback or skip contract |
+| Empty patch | Modifies neither data nor version |
+| Updating one field only | Other fields remain unchanged |
+| Intentional null-setting request | Matches validation and presence contract |
+| Version mismatch | Does not overwrite newer data |
+| Branch with `OR` | Tenant still bounds the entire target set |
+| Exception after write command | Rollback actually occurs when contract requires |
+| Batch if applicable | Flushes and per-command results handled properly |
 
-Các kiểm thử rollback phải quan sát trạng thái từ ranh giới thích hợp sau khi transaction kết thúc. Đừng chỉ dựa vào object còn nằm trong bộ nhớ hoặc một session có cache.
+Rollback tests must observe state from an appropriate boundary after the transaction finishes. Do not rely solely on in-memory objects or a cached session.
 
-## 17. Kiểm tra SQL được sinh cho các nhánh nguy hiểm
+## 17. Inspecting generated SQL for risky branches
 
-Ngoài kiểm thử database, có thể tạo `BoundSql` từ mapped statement với các tổ hợp tham số:
+Besides database tests, generate `BoundSql` from mapped statements across parameter combinations:
 
 ```text
-tenant hợp lệ + ids có phần tử
- tenant hợp lệ + ids rỗng
- tenant hợp lệ + ids null
- patch có một field
- patch có hai field
- patch rỗng
- patch null
+valid tenant + non-empty ids
+ valid tenant + empty ids
+ valid tenant + null ids
+ patch with one field
+ patch with two fields
+ empty patch
+ null patch
 ```
 
-Mục tiêu là xác nhận:
+The goal is to confirm:
 
-- Điều kiện tenant và ID bắt buộc không biến mất.
-- Nhánh rỗng tạo điều kiện không tác động hoặc bị từ chối theo thiết kế.
-- Không có `IN ()` ngoài ý muốn.
-- Mapping tham số vẫn tương ứng SQL.
-- Không có dữ liệu request đi vào tên cột, `SET` hoặc `WHERE` bằng `${...}`.
+- Mandatory tenant and ID conditions do not vanish.
+- Empty branches emit a no-op predicate or are rejected by design.
+- No unintended `IN ()` appears.
+- Parameter mappings still align with the SQL.
+- No request data enters column names, `SET`, or `WHERE` via `${...}`.
 
-Kiểm tra chuỗi SQL là lớp hỗ trợ. Nó không chứng minh logic quyền đúng hoặc database có cùng hành vi với suy luận của người đọc; các ca tích hợp vẫn là bằng chứng quan trọng.
+Inspecting SQL strings is a supporting layer. It does not prove permission logic is right or that the database behaves identically to the reader's mental model; integration tests remain essential evidence.
 
-## 18. Những cách sửa cần tránh
+## 18. Fixes to avoid
 
-| Cách sửa | Vì sao chưa đủ |
+| Fix | Why it is insufficient |
 |---|---|
-| Thêm `WHERE 1 = 1` | Biểu thức vẫn đúng với toàn bộ bảng |
-| Cho mọi điều kiện vào `<where>` | Điều kiện bắt buộc có thể cùng biến mất |
-| Chỉ chuyển `${...}` thành `#{...}` | Ngăn thay cú pháp nhưng không tạo điều kiện phạm vi |
-| Chỉ kiểm tra người gọi đã đăng nhập | Chưa xác nhận quyền với tenant và đối tượng đích |
-| Đếm trước rồi xóa không ràng buộc lại | Dữ liệu có thể thay đổi giữa hai câu lệnh |
-| Phát hiện quá nhiều dòng sau auto-commit | Không còn transaction để rollback thay đổi vừa commit |
-| Chặn mọi SQL không có chữ `WHERE` bằng regex | Không hiểu ngữ nghĩa của điều kiện hoặc mọi dialect |
-| Dùng một mapper cho cả một dòng và toàn hệ thống | Thiếu giá trị có thể bị hiểu nhầm thành quyền mở rộng |
+| Adding `WHERE 1 = 1` | Expression remains true for the entire table |
+| Putting all conditions inside `<where>` | Mandatory conditions can all vanish together |
+| Only converting `${...}` to `#{...}` | Prevents syntax injection but creates no scoping conditions |
+| Only checking caller is logged in | Does not verify permission for tenant and target object |
+| Counting first, then deleting unconstrained | Data can change between the two statements |
+| Detecting too many rows after auto-commit | No transaction remains to roll back committed changes |
+| Blocking SQL lacking `WHERE` via regex | Does not understand condition semantics or all dialects |
+| Using one mapper for single-row and system-wide ops | Missing values can be misinterpreted as broadened scope |
 
-## 19. Một bộ quy tắc thực hành
+## 19. A set of practical rules
 
-- Mỗi lệnh ghi có hợp đồng phạm vi cụ thể.
-- Điều kiện tenant, ID, quyền sở hữu hoặc version bắt buộc được giữ cố định trong SQL phù hợp với use case.
-- Đầu vào thiếu hoặc rỗng không được làm tập đích rộng hơn.
-- Danh sách cột cập nhật được ứng dụng kiểm soát, không nhận đoạn SQL từ request.
-- Service kiểm tra quyền, miền giá trị và kích thước thao tác trước mapper.
-- Kiểm tra row count trong transaction khi hợp đồng cần, với hiểu biết về driver và chế độ thực thi.
-- Các lệnh diện rộng được thiết kế riêng và xử lý theo phạm vi có chủ đích.
-- Kiểm thử dữ liệu ngoài phạm vi phải chứng minh chúng không bị thay đổi.
+- Every write command has a concrete scope contract.
+- Mandatory tenant, ID, ownership, or version conditions stay fixed in SQL per use case.
+- Missing or empty inputs must never widen the target set.
+- Updated column lists are application-controlled, never taking SQL fragments from requests.
+- Services validate permissions, value domains, and operation sizes before the mapper.
+- Check row counts inside the transaction when the contract requires, accounting for driver and execution mode semantics.
+- Broad operations are designed separately and scoped intentionally.
+- Out-of-scope data tests must prove those records remain untouched.
 
-SQL động hữu ích khi các lựa chọn thật sự là tùy chọn. Với điều kiện quyết định một lệnh được phép chạm vào dữ liệu nào, hãy làm nó rõ ràng, bắt buộc và có bằng chứng kiểm thử ở cả đường bình thường lẫn đường thiếu dữ liệu.
+Dynamic SQL is helpful when options are genuinely optional. For conditions determining which data a command may touch, make them explicit, mandatory, and proven by tests along both normal and missing-input paths.

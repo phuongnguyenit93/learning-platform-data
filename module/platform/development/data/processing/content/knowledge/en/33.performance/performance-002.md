@@ -1,29 +1,29 @@
-# Phân biệt thông lượng xử lý với tốc độ công bố đầu ra
+# Distinguishing Processing Throughput from Output Publication Rate
 
-## 1. Hai câu hỏi hiệu năng không giống nhau
+## 1. Two performance questions that are not the same
 
-Trong module **DATA_PROCESSING**, pipeline dữ liệu có thể gồm **chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp** bằng Java Collections và Stream API. Khi đánh giá hiệu năng, ta cần phân biệt hai câu hỏi:
+In the **DATA_PROCESSING** module, a data pipeline may include **normalization, filtering, transformation, joining, grouping, and aggregation** using Java Collections and the Stream API. When evaluating performance, we must distinguish two questions:
 
-1. **Pipeline xử lý được bao nhiêu dữ liệu trong một khoảng thời gian?** Đây là câu hỏi về **thông lượng xử lý** (*processing throughput*).
-2. **Người dùng hoặc hệ thống tiếp nhận nhìn thấy bao nhiêu kết quả được công bố trong khoảng thời gian đó?** Đây là câu hỏi về **tốc độ công bố đầu ra** (*output publication rate*, cũng có thể gọi là *emission rate* hoặc *sink output rate*, tùy ranh giới đo).
+1. **How much data can the pipeline process over a period of time?** This is a question about **processing throughput** (*processing throughput*).
+2. **How many published results do users or downstream systems see during that period?** This is a question about **output publication rate** (*output publication rate*, also called *emission rate* or *sink output rate*, depending on the measurement boundary).
 
-Chúng **không phải cùng một phép đo**. Pipeline có thể xử lý 200 giao dịch/giây nhưng chỉ công bố 6 bản ghi tổng hợp mỗi phút; điều đó hoàn toàn hợp lý nếu nghiệp vụ yêu cầu **một kết quả cho mỗi khu vực sau khi chốt cửa sổ một phút**. Ngược lại, một phép `flatMap` có thể tạo nhiều kết quả từ một bản ghi đầu vào, khiến tốc độ bản ghi đầu ra **cao hơn** thông lượng bản ghi đầu vào.
+They are **not the same measurement**. A pipeline can process 200 transactions/second yet publish only 6 aggregated records per minute; that is completely normal if business rules require **one result per region after closing a one-minute window**. Conversely, a `flatMap` operation can produce multiple outputs from a single input record, making the output record rate **higher** than the input record throughput.
 
-Điểm quan trọng là phải định nghĩa **đơn vị đếm, khoảng thời gian quan sát, thời điểm được coi là “xử lý xong” và thời điểm được coi là “đã công bố”**. Nếu chưa thống nhất bốn yếu tố này, so sánh hai con số trên dashboard dễ dẫn đến quyết định sai.
+The key is to define the **counting unit, observation interval, the point considered "processed," and the point considered "published."** Without agreeing on these four elements, comparing two numbers on a dashboard easily leads to wrong decisions.
 
-### Mục tiêu bài học
+### Lesson objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `input rate`, `processing throughput`, `result production rate`, `publication rate` và `end-to-end latency`.
-- Giải thích tác động của `filter`, `flatMap`, `groupingBy`, join, batching và window đến số lượng bản ghi đầu ra.
-- Thiết kế metric để nhận ra nghẽn ở **giai đoạn xử lý** hay **giai đoạn công bố/ghi sink**.
-- Đo hai tốc độ bằng Java, có phân biệt bản ghi đã xử lý, bản ghi bị loại và kết quả được sink xác nhận.
-- Kiểm chứng trong **batch, streaming và hệ thống phân tán**, kể cả retry, trùng lặp, backpressure và dữ liệu đến trễ.
+- Distinguish `input rate`, `processing throughput`, `result production rate`, `publication rate`, and `end-to-end latency`.
+- Explain the impact of `filter`, `flatMap`, `groupingBy`, joins, batching, and windows on output record counts.
+- Design metrics to identify bottlenecks in the **processing phase** vs. the **publication/sink-write phase**.
+- Measure both rates in Java, distinguishing handled records, dropped records, and sink-acknowledged results.
+- Verify behavior in **batch, streaming, and distributed systems**, including retries, duplicates, backpressure, and late data.
 
-## 2. Định nghĩa metric và đơn vị đo
+## 2. Defining metrics and measurement units
 
-Giả sử quan sát hệ thống trong khoảng thời gian `[t1, t2)` có độ dài `Δt` tính bằng giây. Với các bộ đếm tích lũy (*cumulative counters*), dùng phần tăng của bộ đếm trong khoảng đó:
+Suppose we observe the system over the interval `[t1, t2)` of length `Δt` in seconds. For *cumulative counters*, use the counter increment over that interval:
 
 \[
 \text{processing throughput}
@@ -37,118 +37,118 @@ Giả sử quan sát hệ thống trong khoảng thời gian `[t1, t2)` có đ�
 \quad\text{(output records/second)}
 \]
 
-Đây là **hai loại bản ghi khác nhau**. Cần ghi đơn vị cụ thể, ví dụ `source-record/s` và `published-aggregate/s`, không chỉ ghi chung chung `records/s`.
+These are **two different record types**. Specify concrete units, such as `source-record/s` and `published-aggregate/s`, rather than writing a vague `records/s`.
 
-| Metric | Câu hỏi | Đơn vị gợi ý |
+| Metric | Question | Suggested unit |
 | --- | --- | --- |
-| **Input arrival rate** | Có bao nhiêu bản ghi đến hoặc được nhận? | `source-record/s` |
-| **Processing throughput** | Có bao nhiêu bản ghi đầu vào đã được xử lý đến trạng thái thành công hoặc bị loại theo chính sách? | `handled-source-record/s` |
-| **Valid/accepted rate** | Bao nhiêu bản ghi hợp lệ đi tiếp sau kiểm tra? | `accepted-record/s` |
-| **Result production rate** | Sau lọc, join, gom nhóm và window, có bao nhiêu kết quả sẵn sàng để ghi? | `result-record/s` |
-| **Publication attempt rate** | Có bao nhiêu lần thử gửi kết quả tới sink? | `send-attempt/s` |
-| **Acknowledged publication rate** | Có bao nhiêu bản ghi đầu ra được sink xác nhận ở mức đã quy định? | `acknowledged-output-record/s` |
-| **Publication batch rate** | Có bao nhiêu lần gửi một lô đầu ra? | `batches/s` |
-| **Published bytes rate** | Hệ thống công bố bao nhiêu byte dữ liệu? | `bytes/s` |
+| **Input arrival rate** | How many records arrive or are received? | `source-record/s` |
+| **Processing throughput** | How many input records have been processed to a success or policy-rejected state? | `handled-source-record/s` |
+| **Valid/accepted rate** | How many valid records continue past validation? | `accepted-record/s` |
+| **Result production rate** | After filtering, joining, grouping, and windowing, how many results are ready to be written? | `result-record/s` |
+| **Publication attempt rate** | How many attempts are made to send results to the sink? | `send-attempt/s` |
+| **Acknowledged publication rate** | How many output records are acknowledged by the sink at the specified level? | `acknowledged-output-record/s` |
+| **Publication batch rate** | How many output batches are sent? | `batches/s` |
+| **Published bytes rate** | How many bytes of data does the system publish? | `bytes/s` |
 
-**Từ “xử lý xong” cần có hợp đồng rõ ràng.** Ví dụ, một bản ghi không hợp lệ nhưng đã được kiểm tra và đưa vào luồng lỗi có thể được tính là *handled*, không phải *accepted*. Một tác vụ đang xử lý dở, bị timeout hoặc thất bại chưa chắc được tính là xử lý thành công. Đừng dùng số lần hàm `map` được gọi để đại diện cho số sự kiện nghiệp vụ cuối cùng đã hoàn thành.
+**"Processed" needs a clear contract.** For instance, an invalid record that has been validated and routed to an error stream may count as *handled*, though not *accepted*. An in-progress, timed-out, or failed task should not be counted as successfully processed. Do not use the invocation count of `map` to represent the number of completed business events.
 
-Tương tự, **“đã công bố” không nên đồng nghĩa chỉ gọi hàm `send()`**. Lời gọi gửi đi, được buffer, được broker xác nhận, được database commit và được người dùng nhìn thấy là những mốc khác nhau. Hãy chọn và đặt tên ranh giới đo chính xác.
+Similarly, **"published" should not be equated with merely calling `send()`**. Calling send, buffering, broker acknowledgment, database commit, and end-user visibility are different milestones. Choose and name the exact measurement boundary.
 
-### Quan hệ với độ trễ
+### Relationship to latency
 
-Thông lượng và tốc độ công bố là các phép đo **số lượng trên thời gian**. **Độ trễ** đo thời gian một phần tử hoặc một kết quả đi qua hệ thống:
+Throughput and publication rate are **count-over-time** measurements. **Latency** measures the time an element or result spends traversing the system:
 
 \[
 \text{end-to-end latency}
 =t_{\text{visible output}}-t_{\text{input arrival}}
 \]
 
-Với đầu ra tổng hợp theo nhiều bản ghi, phải quy định mốc đầu vào: thời điểm bản ghi sớm nhất của cửa sổ, thời điểm cửa sổ kết thúc, hay thời điểm đủ dữ liệu để kết quả được coi là cuối cùng. Một metric độ trễ không có định nghĩa mốc đo sẽ rất khó so sánh giữa các pipeline.
+For an output aggregated across multiple records, specify the input timestamp reference: the earliest record in the window, the window close time, or the time enough data has arrived for the result to be considered final. A latency metric without defined anchor points is very hard to compare across pipelines.
 
-## 3. Ví dụ: xử lý 200 đơn/giây nhưng chỉ xuất 6 kết quả/phút
+## 3. Example: processing 200 orders/second while emitting only 6 results/minute
 
-Một hệ thống thu thập sự kiện đơn hàng và tổng hợp doanh thu theo **6 khu vực**, mỗi phút chốt một lần:
+A system collects order events and aggregates revenue across **6 regions**, closing once per minute:
 
-- Nhận và xử lý **12.000 sự kiện hợp lệ trong 60 giây**.
-- Mỗi khu vực có một bản ghi tổng doanh thu cho cửa sổ một phút.
-- Sau khi cửa sổ đủ điều kiện chốt, xuất **6 bản ghi tổng hợp** thay vì xuất kết quả cho từng đơn.
+- Receives and processes **12,000 valid events in 60 seconds**.
+- Each region gets one total-revenue record for the one-minute window.
+- Once the window qualifies to close, it emits **6 aggregated records** instead of emitting per-order results.
 
-Nếu quan sát ở trạng thái chạy ổn định qua nhiều cửa sổ, với cùng khoảng đo 60 giây:
+When observed in steady state across multiple windows over the same 60-second interval:
 
-| Chỉ tiêu | Số lượng trong 60 giây | Tốc độ trung bình |
+| Measure | Count in 60 seconds | Average rate |
 | --- | ---: | ---: |
-| Bản ghi đầu vào đã xử lý | 12.000 | 200 bản ghi nguồn/giây |
-| Bản ghi tổng hợp được công bố | 6 | 0,1 bản ghi tổng hợp/giây |
+| Handled input records | 12,000 | 200 source records/second |
+| Published aggregated records | 6 | 0.1 aggregated records/second |
 
-**Không kết luận pipeline bị chậm gấp 2.000 lần** vì `200 / 0,1 = 2.000`. Phép chia đó chỉ phản ánh tỷ lệ **2.000 bản ghi đầu vào trên một kết quả tổng hợp trung bình**, không phải tỷ lệ tốc độ hay mức sử dụng CPU.
+**Do not conclude the pipeline is 2,000 times slower** because `200 / 0.1 = 2,000`. That ratio only reflects **2,000 input records per aggregated result on average**, not a speed ratio or CPU utilization.
 
 ```mermaid
 flowchart LR
-    A["12.000 sự kiện / 60 giây"] --> B["Chuẩn hóa và lọc"]
-    B --> C["Tổng hợp theo 6 khu vực"]
-    C --> D["Giữ state trong cửa sổ 60 giây"]
-    D --> E["Cửa sổ sẵn sàng công bố"]
-    E --> F["6 kết quả / cửa sổ"]
-    F --> G["Sink xác nhận"]
+    A["12,000 events / 60 seconds"] --> B["Normalize and filter"]
+    B --> C["Aggregate across 6 regions"]
+    C --> D["Hold state in 60-second window"]
+    D --> E["Window ready to publish"]
+    E --> F["6 results / window"]
+    F --> G["Sink acknowledgment"]
 ```
 
-Ví dụ trên đơn giản hóa thời điểm chốt: trong một hệ thống dùng **event time** với sự kiện đến muộn, kết quả có thể được công bố sau khi cửa sổ kết thúc thêm một khoảng grace/watermark. Trong phút khởi động đầu tiên có thể **chưa có kết quả cuối**; vì vậy không suy luận tốc độ ổn định từ một khoảng quan sát quá ngắn.
+The example above simplifies finalization timing: in an **event-time** system with late events, results may be published after the window ends plus a grace/watermark delay. During the first startup minute, there may be **no final results yet**; therefore, do not infer steady-state rate from an overly short observation window.
 
-**Trường hợp khác:** nếu hệ thống phát cập nhật tổng doanh thu **sau mỗi sự kiện**, nó có thể công bố nhiều bản ghi cập nhật cho cùng một khu vực trong một cửa sổ. Số bản ghi đầu ra tăng, nhưng chưa chắc thông lượng **xử lý dữ liệu nguồn** thay đổi. Cần phân biệt **bản cập nhật trung gian** với **kết quả cuối của cửa sổ**.
+**Another case:** if the system emits updated revenue totals **after every event**, it may publish many update records for the same region within a single window. Output record count increases, yet **source data processing throughput** may not have changed. Distinguish **intermediate updates** from **final window results**.
 
-## 4. Số bản ghi đầu ra phụ thuộc phép biến đổi
+## 4. Output record count depends on transformations
 
-Một pipeline Data Processing có thể thay đổi số bản ghi giữa các bước. Đó là **đặc tính ngữ nghĩa**, không tự thân là hiệu năng tốt hay xấu.
+A Data Processing pipeline can change the number of records between steps. That is a **semantic property**, not inherently good or bad performance.
 
-| Phép toán | Số kết quả so với đầu vào | Ví dụ |
+| Operation | Output count relative to input | Example |
 | --- | --- | --- |
-| `map` một-một | Thường bằng số bản ghi đầu vào hợp lệ | Chuẩn hóa tên khu vực |
-| `filter` | Bằng hoặc ít hơn | Chỉ giữ đơn đã thanh toán |
-| `flatMap` | Có thể ít hơn, bằng hoặc nhiều hơn | Một đơn tạo nhiều dòng sản phẩm |
-| `distinct` / deduplication | Bằng hoặc ít hơn | Loại bản ghi trùng theo khóa đã định nghĩa |
-| `groupingBy` | Một kết quả cho mỗi khóa nhóm tại thời điểm chốt | 10.000 đơn → 6 nhóm khu vực |
-| Join một-một | Số dòng tùy loại join và khớp khóa | Bổ sung mã khách hàng |
-| Join một-nhiều | Có thể nhân bản dòng | Một đơn ghép nhiều dòng chi tiết |
-| Windowed aggregation | Phụ thuộc khóa, số cửa sổ, chính sách cập nhật | 6 khu vực × 24 cửa sổ |
-| Batch publication | Số lần gọi sink có thể giảm, nhưng số output records không nhất thiết giảm | 1 lần gửi chứa 1.000 kết quả |
+| One-to-one `map` | Usually equal to valid input count | Normalize region name |
+| `filter` | Equal or fewer | Keep only paid orders |
+| `flatMap` | Can be fewer, equal, or more | One order expands into multiple line items |
+| `distinct` / deduplication | Equal or fewer | Remove duplicates by defined key |
+| `groupingBy` | One result per group key at close time | 10,000 orders → 6 region groups |
+| One-to-one join | Row count depends on join type and key match | Enrich with customer code |
+| One-to-many join | Can multiply rows | One order joined with multiple detail lines |
+| Windowed aggregation | Depends on keys, window count, update policy | 6 regions × 24 windows |
+| Batch publication | Sink call count may drop, yet output record count need not drop | 1 send call containing 1,000 results |
 
-Ví dụ `flatMap`: hệ thống xử lý **100 đơn/giây**, mỗi đơn có đúng **3 dòng sản phẩm** thì có thể tạo **300 dòng sản phẩm/giây**. `output records/s` cao hơn `input records/s` là bình thường; nó không chứng minh xử lý nhanh hơn theo nghĩa thời gian hoàn thành.
+For `flatMap`: a system processing **100 orders/second**, each with exactly **3 line items**, can produce **300 line items/second**. `output records/s` exceeding `input records/s` is normal; it does not prove faster processing in terms of completion time.
 
-Ngược lại, nếu lọc 20% sự kiện hỏng, `handled rate` có thể vẫn là 200/s nhưng `accepted rate` còn 160/s. Điều này quan trọng khi giám sát chất lượng: **một pipeline xử lý nhanh nhưng loại bỏ sai dữ liệu không phải pipeline tốt**.
+Conversely, if 20% of corrupted events are filtered out, `handled rate` may remain 200/s while `accepted rate` drops to 160/s. This matters when monitoring quality: **a fast pipeline that drops data incorrectly is not a good pipeline**.
 
-### Đừng nhầm số kết quả với số lần ghi
+### Do not confuse result count with write call count
 
-Một lô 1.000 bản ghi được gửi tới sink trong **một lời gọi API** có thể tương ứng:
+A batch of 1,000 records sent to a sink in **one API call** corresponds to:
 
-- 1 lần gửi/lô (*batch call*),
-- 1.000 bản ghi đầu ra,
-- một lượng byte phụ thuộc kích thước serialization,
-- 1 hoặc nhiều lần xác nhận/commit tùy API.
+- 1 send/batch (*batch call*),
+- 1,000 output records,
+- a byte volume depending on serialization size,
+- 1 or more acknowledgments/commits depending on the API.
 
-Vì vậy cần đo **calls/s, records/s và bytes/s** riêng. Tối ưu batching có thể giảm overhead của lời gọi mà không giảm số kết quả thực sự được công bố.
+Therefore, measure **calls/s, records/s, and bytes/s** separately. Optimizing batching can reduce call overhead without reducing the actual number of published results.
 
-## 5. Giai đoạn nào là nút thắt?
+## 5. Which stage is the bottleneck?
 
-Hãy hình dung pipeline có năm ranh giới đo:
+Picture a pipeline with five measurement boundaries:
 
 ```mermaid
 flowchart LR
-    S["Source"] -->|arrival| Q1["Hàng đợi đầu vào"]
+    S["Source"] -->|arrival| Q1["Input queue"]
     Q1 -->|handling| P["Parse / filter / join / aggregate"]
-    P -->|result ready| Q2["Hàng đợi kết quả"]
+    P -->|result ready| Q2["Result queue"]
     Q2 -->|send| O["Sink / output"]
-    O -->|ack / commit| V["Kết quả đã công bố"]
+    O -->|ack / commit| V["Published results"]
 ```
 
-Có ít nhất ba tình huống khác nhau:
+There are at least three distinct situations:
 
-1. **Nguồn nhanh hơn xử lý:** dữ liệu đến tăng nhưng `handled-source-record/s` không theo kịp; hàng đợi đầu vào, consumer lag hoặc thời gian chờ tăng.
-2. **Xử lý nhanh hơn xuất kết quả:** số `results ready` tăng nhưng tốc độ sink xác nhận thấp; hàng đợi đầu ra và độ trễ công bố tăng.
-3. **Đầu ra ít do tổng hợp/lọc:** bộ xử lý không tích tụ hàng đợi, sink khỏe, nhưng số kết quả công bố ít theo thiết kế; không phải bottleneck.
+1. **Source faster than processing:** incoming data grows while `handled-source-record/s` cannot keep up; input queue, consumer lag, or wait time increases.
+2. **Processing faster than output emission:** `results ready` rises while sink acknowledgment rate stays low; output queue and publication latency grow.
+3. **Low output due to aggregation/filtering:** the processor does not build up queues, the sink is healthy, yet published results are few by design; this is not a bottleneck.
 
-**Không lấy chênh lệch `processing throughput - publication rate` để tính backlog**, vì hai tốc độ dùng **đơn vị khác nhau**.
+**Do not subtract `processing throughput - publication rate` to calculate backlog**, because the two rates use **different units**.
 
-Nếu hàng đợi đầu vào tính bằng **bản ghi nguồn**, có thể viết phương trình cân bằng trong cùng miền đếm:
+If the input queue is measured in **source records**, we can write a balance equation in the same counting domain:
 
 \[
 Q_{\text{input}}(t_2)
@@ -157,7 +157,7 @@ Q_{\text{input}}(t_2)
 -N_{\text{dequeued input}}
 \]
 
-Nếu hàng đợi đầu ra tính bằng **kết quả chờ công bố**:
+If the output queue is measured in **results awaiting publication**:
 
 \[
 Q_{\text{output}}(t_2)
@@ -166,21 +166,21 @@ Q_{\text{output}}(t_2)
 -N_{\text{results removed}}
 \]
 
-**Lưu ý:** “lấy khỏi queue” khác “sink đã xác nhận”. Với hệ thống giữ các kết quả đang gửi (*in-flight*), cần đo thêm số bản ghi đã lấy ra nhưng chưa ack. Khi xảy ra retry, ghi lặp hoặc mất ack, phải dùng định nghĩa bộ đếm phản ánh đúng trạng thái thay vì chỉ tính số lần gọi hàm.
+**Note:** "removed from queue" differs from "sink-acknowledged." For systems tracking *in-flight* results, also measure records dequeued but not yet acked. When retries, duplicate writes, or lost acks occur, use counter definitions that reflect true state rather than merely counting function calls.
 
-Trong trạng thái ổn định, định luật Little có thể giúp kiểm tra quan hệ xấp xỉ `L = λ × W` giữa số công việc trung bình đang ở một hệ thống, tốc độ vào/ra và thời gian lưu trú trung bình, **khi ba đại lượng đo trên cùng loại công việc và cùng ranh giới**, và các giả thiết ổn định phù hợp. Không áp trực tiếp `input-record/s` với độ trễ của một bản ghi tổng hợp để suy ra số đơn hàng trong queue.
+In steady state, Little's Law can check the approximate relationship `L = λ × W` between average work items in a system, entry/exit rate, and average residence time, **when all three quantities are measured on the same work unit and boundary** and stability assumptions hold. Do not directly combine `input-record/s` with the latency of an aggregated record to infer the number of orders in a queue.
 
-## 6. Ví dụ Java 11: đo xử lý riêng với công bố kết quả
+## 6. Java 11 example: measuring processing separately from result publication
 
-Ví dụ sau là chương trình **Java 11+ tự chứa**, chỉ sử dụng JDK. Nó đọc một danh sách CSV nhỏ, chuẩn hóa và tổng hợp doanh thu theo khu vực, sau đó công bố **một kết quả cho mỗi khu vực** vào một sink trong bộ nhớ.
+The following is a **self-contained Java 11+ program** using only the JDK. It reads a small CSV list, normalizes and aggregates revenue by region, then publishes **one result per region** to an in-memory sink.
 
-Để không đánh đồng hai giai đoạn:
+To avoid conflating the two stages:
 
-- `received`: số dòng nguồn đã lấy để xử lý.
-- `handled`: số dòng đã có quyết định cuối **accepted** hoặc **rejected** theo quy tắc ví dụ.
-- `accepted` / `rejected`: số dòng hợp lệ/bị loại.
-- `resultsReady`: số bản ghi tổng hợp đã hình thành.
-- `publishedAcked`: số kết quả đã được sink của ví dụ xác nhận nhận.
+- `received`: number of source rows pulled for processing.
+- `handled`: number of rows that reached a final **accepted** or **rejected** decision under the example's rules.
+- `accepted` / `rejected`: valid / dropped row counts.
+- `resultsReady`: number of aggregated records formed.
+- `publishedAcked`: number of results acknowledged as received by the example sink.
 
 ```java
 import java.util.Arrays;
@@ -200,7 +200,7 @@ public final class ProcessingVsPublishingDemo {
     }
 
     interface OutputSink {
-        // Chỉ trả về khi sink đã xác nhận theo hợp đồng của nó.
+        // Returns only after the sink acknowledges per its contract.
         void publishAndAwaitAck(String region, long total) throws Exception;
     }
 
@@ -210,8 +210,8 @@ public final class ProcessingVsPublishingDemo {
         @Override
         public void publishAndAwaitAck(String region, long total) {
             values.put(region, total);
-            // "Ack" ở đây chỉ là nhận thành công trong RAM,
-            // không phải ghi bền vững vào DB/Kafka.
+            // "Ack" here only means successful receipt in RAM,
+            // not durable persistence to a DB/Kafka.
         }
     }
 
@@ -226,25 +226,25 @@ public final class ProcessingVsPublishingDemo {
                 String[] fields = row.split(",", -1);
                 if (fields.length != 2 ||
                         fields[0].trim().isEmpty()) {
-                    throw new IllegalArgumentException("Sai CSV");
+                    throw new IllegalArgumentException("Bad CSV");
                 }
 
                 String region = fields[0]
                         .trim().toUpperCase(Locale.ROOT);
                 long amount = Long.parseLong(fields[1].trim());
                 if (amount < 0) {
-                    throw new IllegalArgumentException("Amount âm");
+                    throw new IllegalArgumentException("Negative amount");
                 }
 
                 totals.merge(region, amount, Math::addExact);
                 metrics.accepted++;
             } catch (IllegalArgumentException badRecord) {
-                // Chính sách minh họa: loại bản ghi sai có thể nhận diện;
-                // hệ thống thực tế cần log/quarantine với ID nguồn.
+                // Illustrative policy: drop identifiable malformed records;
+                // real systems need logging/quarantine with source IDs.
                 metrics.rejected++;
             }
 
-            // Đã xử lý xong theo một trong hai quyết định trên.
+            // Processing finished under one of the two decisions above.
             metrics.handled++;
         }
 
@@ -257,7 +257,7 @@ public final class ProcessingVsPublishingDemo {
             throws Exception {
         for (Map.Entry<String, Long> result : results.entrySet()) {
             sink.publishAndAwaitAck(result.getKey(), result.getValue());
-            // Chỉ tăng sau khi lời gọi được sink xác nhận.
+            // Increment only after the sink call acknowledges.
             metrics.publishedAcked++;
         }
     }
@@ -302,7 +302,7 @@ public final class ProcessingVsPublishingDemo {
 }
 ```
 
-**Các bộ đếm phải có giá trị:**
+**Expected counter values:**
 
 ```text
 received=7 handled=7 accepted=6 rejected=1
@@ -310,31 +310,31 @@ resultsReady=3 publishedAcked=3
 sink={DN=40, HCM=100, HN=200}
 ```
 
-Hai dòng tốc độ là **giá trị đo tại máy chạy**, không có đáp án số cố định. Với chỉ bảy dòng và sink trong RAM, chi phí JIT, khởi tạo lớp, GC và độ phân giải của đồng hồ dễ lấn át phép toán. **Không dùng ví dụ nhỏ này làm benchmark hoặc SLA.** Nó chỉ minh họa cách đặt bộ đếm và lấy thời gian.
+The two rate lines are **host-specific measurements**, with no fixed numeric answer. With only seven rows and an in-memory sink, JIT overhead, class initialization, GC, and clock resolution easily dominate the arithmetic. **Do not use this tiny example as a benchmark or SLA.** It only demonstrates counter placement and timing.
 
-### Phân tích các ranh giới đo
+### Analyzing the measurement boundaries
 
-1. Bảy dòng được nhận và đều có kết quả xử lý theo chính sách, gồm sáu dòng hợp lệ và một dòng hỏng được loại.
-2. Sáu dòng hợp lệ được gom thành ba khóa `DN`, `HCM`, `HN`; do đó `resultsReady = 3`.
-3. Một lần gọi `publishAndAwaitAck` ứng với một kết quả nhóm, tổng cộng ba lần. Bộ đếm tăng **sau khi** sink trả về.
-4. `processEnd - processStart` là thời gian của giai đoạn xử lý; `publishEnd - processEnd` là thời gian của giai đoạn công bố. Hai tốc độ **dùng khoảng đo khác nhau** và **khác đơn vị**, nên không lấy chênh lệch để suy ra nghẽn.
-5. Để lập dashboard vận hành, nên lấy phần tăng của các **bộ đếm tích lũy trên cùng khoảng thời gian**, ví dụ mỗi 60 giây; ghi thêm độ trễ riêng của từng giai đoạn.
+1. Seven rows are received and all reach a policy outcome: six valid rows and one malformed row dropped.
+2. The six valid rows aggregate into three keys `DN`, `HCM`, `HN`; hence `resultsReady = 3`.
+3. One call to `publishAndAwaitAck` corresponds to one grouped result, three calls total. The counter increments **after** the sink returns.
+4. `processEnd - processStart` is the processing-phase duration; `publishEnd - processEnd` is the publication-phase duration. The two rates **use different time intervals** and **different units**, so do not subtract them to infer bottlenecks.
+5. For an operations dashboard, take increments of **cumulative counters over the same time window**, such as every 60 seconds; record per-stage latency separately.
 
-Đối với sink thật, `publishAndAwaitAck` có thể tương ứng việc **chờ Kafka producer acknowledgment**, database commit hoặc xác nhận từ API, tùy hợp đồng đã định nghĩa. Ví dụ `InMemorySink` **không có bảo đảm bền vững**, vì dữ liệu sẽ mất nếu tiến trình kết thúc. Không đánh đồng lời gọi thành công trong RAM với dữ liệu đã được người dùng cuối nhìn thấy.
+For a real sink, `publishAndAwaitAck` might correspond to **awaiting a Kafka producer acknowledgment**, a database commit, or an API confirmation, depending on the defined contract. `InMemorySink` **has no durability guarantee**, as data is lost if the process exits. Do not equate an in-memory success call with data being visible to end users.
 
-### Những điều ví dụ chưa giải quyết
+### What the example leaves unaddressed
 
-- Parser CSV chỉ dành cho hai cột đơn giản, không xử lý dấu phẩy trong giá trị được bao dấu nháy.
-- Dữ liệu bị loại chưa được ghi vào kênh lỗi hay lưu provenance; trong thực tế cần định danh và chính sách xử lý rõ ràng.
-- `Math.addExact` làm phép tổng hợp thất bại nếu tràn `long`. Trường hợp này **khác** dữ liệu đầu vào sai có thể loại theo chính sách; nó không được âm thầm coi là một bản ghi hợp lệ.
-- Các bộ đếm `long` chỉ an toàn trong ví dụ tuần tự. Khi nhiều worker cập nhật đồng thời, cần counter thread-safe (như `LongAdder`) hoặc metrics framework; tránh dùng `volatile long++` như một phép cộng nguyên tử.
-- Nếu sink lỗi giữa chừng, `publishedAcked` chỉ đếm các lần công bố đã được xác nhận trước lỗi; một số kết quả có thể đang ở trạng thái **không biết đã commit hay chưa**, cần xử lý retry/idempotency.
+- The CSV parser handles only two simple columns and does not handle commas inside quoted values.
+- Dropped records are not written to an error channel or tracked with provenance; production systems need clear IDs and handling policies.
+- `Math.addExact` fails aggregation on `long` overflow. That case **differs** from invalid input data droppable by policy; it must not be silently treated as valid.
+- Plain `long` counters are safe only in this sequential example. When multiple workers update concurrently, use thread-safe counters (such as `LongAdder`) or a metrics framework; avoid treating `volatile long++` as atomic.
+- If the sink fails midway, `publishedAcked` counts only acknowledgments received prior to failure; some results may be in an **unknown commit state**, requiring retry/idempotency handling.
 
-## 7. Đo tốc độ đúng cách trong một hệ thống thực
+## 7. Measuring rates properly in a real system
 
-### 7.1. Dùng khoảng thời gian và đơn vị nhất quán
+### 7.1. Use consistent time windows and units
 
-Trong sản xuất, nên công bố metric dạng **cumulative counter** và tính `rate` từ phần tăng theo một cửa sổ quan sát phù hợp. Ví dụ:
+In production, expose metrics as **cumulative counters** and compute `rate` from increments over an appropriate observation window. For example:
 
 ```text
 input_received_total
@@ -348,9 +348,9 @@ output_batches_acked_total
 output_bytes_acked_total
 ```
 
-Tên trên là **gợi ý cách đặt tên**, không phải metric tự động có sẵn trong mọi framework. Cần ghi rõ nhãn pipeline, giai đoạn, partition/instance khi cần, loại lỗi và phiên bản kết quả. Đừng đặt nhãn bằng ID bản ghi có số lượng giá trị quá lớn (*high-cardinality labels*), vì có thể khiến hệ thống giám sát quá tải.
+These are **naming suggestions**, not built-in metrics automatically provided by every framework. Label pipeline, stage, partition/instance when needed, error type, and result version clearly. Do not attach record IDs with huge value counts (*high-cardinality labels*), which can overload the monitoring system.
 
-Với hai lần lấy mẫu cách nhau 60 giây:
+With two samples taken 60 seconds apart:
 
 ```text
 handled input counter:     120000 -> 132000
@@ -360,192 +360,192 @@ processing throughput = (132000 - 120000) / 60 = 200 input-record/s
 publication rate     = (  8006 -   8000) / 60 = 0.1 output-record/s
 ```
 
-Trong ví dụ này, chênh lệch đếm phản ánh pipeline tổng hợp nhiều bản ghi thành vài bản ghi đầu ra; không phải bằng chứng sink bị nghẽn. Để phát hiện nghẽn, phải quan sát thêm **kết quả đã sẵn sàng nhưng đang chờ**, số bản ghi in-flight chưa ack và thời gian ack.
+In this example, the count difference reflects a pipeline aggregating many records into a few output records; it is not evidence of a sink bottleneck. To detect bottlenecks, also observe **ready-but-waiting results**, unacked in-flight records, and ack latency.
 
-### 7.2. Theo dõi độ trễ và độ mới của dữ liệu
+### 7.2. Tracking latency and data freshness
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| **Processing latency** | Thời gian bản ghi đầu vào qua các bước tính toán |
-| **Queue wait time** | Thời gian chờ trước khi được worker xử lý |
-| **Publication latency** | Thời gian từ lúc kết quả sẵn sàng đến mốc được sink xác nhận |
-| **End-to-end latency** | Thời gian từ mốc đầu vào đã chọn đến lúc kết quả đạt tiêu chí công bố |
-| **Output freshness/staleness** | Kết quả đang nhìn thấy đại diện cho dữ liệu mới đến thời điểm nào |
-| **Consumer/source lag** | Mức chậm đọc hoặc xử lý so với nguồn, nếu nguồn cung cấp offset/lag |
-| **Window completeness** | Cửa sổ đã đủ dữ liệu theo watermark/grace hoặc điều kiện chốt chưa |
-| **Rejected/retried records** | Có bao nhiêu bản ghi lỗi hoặc phải gửi lại |
+| **Processing latency** | Time an input record spends passing through computation steps |
+| **Queue wait time** | Wait time before a worker begins processing |
+| **Publication latency** | Time from result readiness until sink acknowledgment |
+| **End-to-end latency** | Time from the chosen input milestone until the result meets publication criteria |
+| **Output freshness/staleness** | How recent the underlying data represented by currently visible results is |
+| **Consumer/source lag** | Read or processing lag behind the source, if the source exposes offsets/lag |
+| **Window completeness** | Whether a window has enough data per watermark/grace or closing criteria |
+| **Rejected/retried records** | How many records failed or required resending |
 
-**Độ trễ công bố** và **độ mới của dữ liệu** không hoàn toàn giống nhau. Một sink có thể xác nhận rất nhanh nhưng chỉ nhận báo cáo mỗi 24 giờ, nên dữ liệu người dùng nhìn thấy vẫn cũ. Ngược lại, hệ thống có nhiều bản cập nhật tạm thời nhưng thời gian công bố kết quả cuối dài vì phải đợi sự kiện trễ.
+**Publication latency** and **data freshness** are not quite the same. A sink may acknowledge very quickly yet receive reports only once every 24 hours, leaving visible user data stale. Conversely, a system may emit frequent temporary updates while final-result publication latency is long due to waiting for late events.
 
-Đo p50/p95/p99 latency giúp nhận ra “đuôi chậm” mà trung bình che khuất. Nên tách thời gian **xử lý CPU**, **chờ I/O**, **chờ queue**, **ghi/ack sink** và **chờ window chốt** thay vì chỉ đo một khoảng cuối.
+Measuring p50/p95/p99 latencies exposes the "slow tail" hidden by averages. Separate **CPU processing**, **I/O wait**, **queue wait**, **sink write/ack**, and **window close wait** instead of measuring only one final span.
 
-### 7.3. Phân biệt đã gửi, đã ack, đã bền vững và đã hiển thị
+### 7.3. Distinguishing sent, acked, durable, and visible
 
-Trong hệ thống ghi bất đồng bộ:
+In asynchronous write systems:
 
 ```text
 Result ready
-   -> send() được gọi
-   -> client buffer/queue nhận
-   -> broker hoặc server xác nhận
-   -> dữ liệu được commit/ghi bền vững theo hợp đồng
-   -> truy vấn hoặc người dùng nhìn thấy
+   -> send() called
+   -> client buffer/queue accepts
+   -> broker or server acknowledges
+   -> data committed/persisted per contract
+   -> queries or users see it
 ```
 
-Các mốc không phải lúc nào cũng xảy ra đồng thời. Ví dụ Kafka producer API có thể trả về một Future ngay khi gọi gửi; cần đợi Future/callback thành công mới có **broker acknowledgment** theo cấu hình. Việc người dùng truy vấn thấy kết quả còn phụ thuộc consumer, hệ thống đích, cache, transaction hoặc index.
+These milestones do not always happen simultaneously. For example, the Kafka producer API may return a Future immediately upon calling send; you must wait for the Future/callback to succeed to have **broker acknowledgment** under your config. Whether querying users see the result further depends on downstream consumers, target systems, caches, transactions, or indexes.
 
-Định nghĩa `output_records_acked_total` phải chỉ rõ **ack của hệ thống nào**; nếu SLA yêu cầu dữ liệu hiển thị ở dashboard, metric ack ghi vào topic trung gian là chưa đủ.
+The definition of `output_records_acked_total` must specify **which system's ack**; if the SLA requires data to be visible on a dashboard, an ack metric for writing to an intermediate topic is insufficient.
 
-## 8. Batch, streaming và cửa sổ công bố
+## 8. Batch, streaming, and publication windows
 
-### 8.1. Batch: tính xong trước, xuất sau
+### 8.1. Batch: compute first, write later
 
-Một job batch xử lý 10 triệu bản ghi trong 100 giây, tiếp tục cần 20 giây để ghi 100.000 kết quả. Có thể báo cáo:
+A batch job processes 10 million records in 100 seconds, then takes 20 seconds to write 100,000 results. You can report:
 
-- **Thông lượng giai đoạn xử lý:** `10.000.000 / 100 = 100.000` bản ghi nguồn/giây.
-- **Tốc độ công bố trong giai đoạn ghi:** `100.000 / 20 = 5.000` kết quả/giây.
-- **Thời gian end-to-end:** khoảng 120 giây nếu hai giai đoạn tuần tự, chưa tính chuẩn bị và các bước khác.
+- **Processing-phase throughput:** `10,000,000 / 100 = 100,000` source records/second.
+- **Publication rate during write phase:** `100,000 / 20 = 5,000` results/second.
+- **End-to-end duration:** roughly 120 seconds if the two phases are sequential, excluding setup and other steps.
 
-Tốc độ `5.000` kết quả/giây không chứng minh sink nhanh hay chậm hơn bước tính toán. Để đánh giá nghẽn, cần đo chi phí nguồn/đích với **cùng loại công việc** hoặc xét ngân sách thời gian/SLA của toàn job.
+The rate of `5,000` results/second does not prove the sink is faster or slower than the computation step. To evaluate bottlenecks, measure source/sink costs on the **same work unit** or evaluate against the overall job's time budget/SLA.
 
-### 8.2. Streaming: kết quả cuối có thể đến theo nhịp window
+### 8.2. Streaming: final results may arrive at window boundaries
 
-Trong pipeline streaming, **processing throughput** có thể được cập nhật từng giây khi worker liên tục xử lý sự kiện. Nhưng **final output publication rate** có thể thành từng đợt ở thời điểm cửa sổ chốt:
+In a streaming pipeline, **processing throughput** can update every second as workers continuously process events. However, **final output publication rate** may arrive in bursts at window-close boundaries:
 
 ```text
-Thời gian:             10:00 ------ 10:01 ------ 10:02 ------ 10:03
-Sự kiện được xử lý:    liên tục ---- liên tục ---- liên tục ---- liên tục
-Kết quả tạm:           cập nhật tùy chính sách (có thể không xuất)
-Kết quả window cuối:              [6]           [6]           [6]
+Time:                  10:00 ------ 10:01 ------ 10:02 ------ 10:03
+Events processed:      continuous -- continuous -- continuous -- continuous
+Intermediate results:  updated per policy (possibly unemitted)
+Final window results:             [6]           [6]           [6]
 ```
 
-Nếu sử dụng event time, một sự kiện có `eventTime=10:00:45` nhưng đến lúc 10:01:10 có thể cập nhật lại cửa sổ 10:00–10:01, tùy watermark/grace. Do đó phải nói rõ dashboard đang đếm **bản cập nhật tạm thời** hay **kết quả đã chốt cuối cùng**.
+With event time, an event with `eventTime=10:00:45` arriving at 10:01:10 may update the 10:00–10:01 window, depending on watermark/grace. Thus, state clearly whether the dashboard counts **intermediate updates** or **finalized results**.
 
-Java `Stream.collect(groupingBy(...))` trên một batch hữu hạn thường chỉ trả kết quả ở **terminal operation** khi hoàn tất lượt xử lý, không có cơ chế tự động phát cập nhật theo event time hoặc quản lý state/window liên tục. Với Kafka Streams, Flink hoặc Spark Structured Streaming, cần cấu hình thời gian, trạng thái, điều kiện phát kết quả và checkpoint theo engine.
+Java `Stream.collect(groupingBy(...))` over a finite batch typically returns results only at the **terminal operation** once the pass completes, with no built-in mechanism to emit event-time updates or manage continuous state/windows. With Kafka Streams, Flink, or Spark Structured Streaming, configure time semantics, state, emission triggers, and checkpointing according to the engine.
 
-### 8.3. Phân tán: công bố theo partition hoặc một kết quả toàn cục
+### 8.3. Distributed: per-partition publication or single global output
 
-Một engine có thể xử lý nhanh trên 20 worker nhưng cần shuffle để hợp nhất dữ liệu về một số khóa. Nếu tất cả kết quả cuối phải được ghi qua **một sink hoặc một partition**, tốc độ công bố có thể bị giới hạn dù tổng thông lượng xử lý cao.
+An engine may process fast across 20 workers yet require a shuffle to merge data for a handful of keys. If all final results must be written through **a single sink or single partition**, publication rate can be capped despite high aggregate processing throughput.
 
-Ngược lại, nhiều partition có thể xuất kết quả song song. **Tổng tốc độ toàn cụm** phải được cộng từ các bộ đếm không chồng lặp, có xét retry và task attempt; không chỉ lấy throughput của một worker rồi nhân số worker khi tải phân phối lệch.
+Conversely, multiple partitions can emit results in parallel. **Cluster-wide total rate** must be summed from non-overlapping counters accounting for retries and task attempts; do not simply take one worker's throughput and multiply by worker count when load is skewed.
 
-## 9. Backpressure: giới hạn đầu vào dựa trên năng lực toàn pipeline
+## 9. Backpressure: throttling input based on whole-pipeline capacity
 
-Nếu dữ liệu vào liên tục tăng nhưng bước công bố chậm, kết quả sẵn sàng có thể tích tụ trong RAM. Bỏ qua hàng đợi chỉ làm hệ thống “có vẻ xử lý nhanh” trong một thời gian trước khi hết bộ nhớ, timeout hoặc mất dữ liệu.
+If incoming data keeps rising while publication is slow, ready results can accumulate in RAM. Ignoring queues only makes the system "appear fast" for a while before running out of memory, timing out, or losing data.
 
-Một thiết kế có điều tiết tải:
+A load-throttled design:
 
 ```mermaid
 flowchart LR
-    A["Nguồn: có thể tạm dừng / giới hạn tốc độ"] --> Q["Queue đầu vào hữu hạn"]
-    Q --> P["Worker xử lý"]
-    P --> R["Queue kết quả hữu hạn"]
-    R --> S["Sink với số in-flight có giới hạn"]
-    R -. "Đầy" .-> B["Giảm nhịp nhận / phản hồi quá tải"]
+    A["Source: pausable / rate-limited"] --> Q["Bounded input queue"]
+    Q --> P["Processing workers"]
+    P --> R["Bounded result queue"]
+    R --> S["Sink with bounded in-flight count"]
+    R -. "Full" .-> B["Slow consumption / signal overload"]
     B -.-> A
 ```
 
-Các biện pháp cần xem xét:
+Measures to consider:
 
-1. **Bounded queue:** giới hạn bộ nhớ khi upstream sản xuất nhanh hơn downstream.
-2. **In-flight limit:** giới hạn số Future/requests chưa ack, ví dụ dùng `Semaphore` hoặc connection pool.
-3. **Backpressure/pause:** giảm tốc nhận hoặc tạm ngừng đọc nguồn khi sink không theo kịp, phù hợp khả năng của nguồn.
-4. **Batching:** gửi theo lô có thể tăng số bản ghi/giây trên sink, nhưng cần đo tác động tới độ trễ của bản ghi cuối và tình huống lỗi một phần.
-5. **Phân vùng tải:** tăng worker/partition nếu phần nghẽn thực sự mở rộng được, tránh hot key.
-6. **Retry có giới hạn:** áp dụng backoff, idempotency, dead-letter/quarantine khi phù hợp; không retry vô hạn.
+1. **Bounded queue:** cap memory when upstream produces faster than downstream consumes.
+2. **In-flight limit:** limit unacked Futures/requests, e.g., using a `Semaphore` or connection pool.
+3. **Backpressure/pause:** slow reads or pause consuming from the source when the sink falls behind, matching source capabilities.
+4. **Batching:** sending in batches can raise sink records/s, but measure its impact on the last record's latency and partial failures.
+5. **Load partitioning:** add workers/partitions if the bottleneck truly scales horizontally, avoiding hot keys.
+6. **Bounded retries:** apply backoff, idempotency, and dead-letter/quarantine where appropriate; never retry infinitely.
 
-**Quan trọng:** nếu hệ thống tổng hợp 2.000 bản ghi thành một kết quả, không thể lấy `2.000 input-record/s` rồi kỳ vọng sink phải ghi `2.000 output-record/s`. Hãy tính **tốc độ tạo kết quả sẵn sàng** và so nó với **tốc độ sink thực sự phục vụ cùng loại kết quả** để đánh giá hàng đợi đầu ra.
+**Important:** if the system aggregates 2,000 records into one result, you cannot take `2,000 input-record/s` and expect the sink to write `2,000 output-record/s`. Compute the **ready-result production rate** and compare it against the **sink service rate for the same result type** to evaluate the output queue.
 
-## 10. Lỗi, retry và tính đúng đắn của chỉ số công bố
+## 10. Errors, retries, and publication metric correctness
 
-Một kết quả đã xử lý có thể:
+A processed result can be:
 
-- được gửi nhưng chưa ack;
-- được sink nhận nhưng client timeout nên trạng thái ack không rõ;
-- được retry và tạo hai lần ghi nếu sink không idempotent;
-- được commit nhưng chưa hiển thị ở tầng truy vấn;
-- bị loại bởi quy tắc nghiệm thu dữ liệu đầu ra.
+- sent but not yet acked;
+- received by the sink while the client times out, leaving ack status unknown;
+- retried and written twice if the sink is not idempotent;
+- committed yet not visible in the query layer;
+- rejected by output acceptance rules.
 
-Khi có retry, cần phân biệt:
+When retries exist, distinguish:
 
 \[
 \text{send attempts} \ne \text{unique acknowledged results}
 \]
 
-Nếu gửi cùng một kết quả ba lần vì timeout, `send_attempts_total` có thể tăng ba, nhưng **số kết quả nghiệp vụ duy nhất** vẫn chỉ là một. Nếu engine phân tán chạy lại task, bộ đếm “đã xử lý” ở cấp attempt cũng có thể tăng mà số sự kiện nghiệp vụ xử lý duy nhất không đổi.
+If the same result is sent three times due to timeouts, `send_attempts_total` may increase by three, yet **unique business results** remain one. If a distributed engine reruns a task, attempt-level "processed" counters can also increase without changing the number of unique business events handled.
 
-Vì vậy nên duy trì:
+Therefore, maintain:
 
-- bộ đếm **attempts**, **successful acknowledgments**, **failures**;
-- định danh kết quả (ví dụ `windowStart + region + reportVersion`) để phục vụ upsert/deduplicate;
-- trạng thái commit hoặc checkpoint để tránh báo thành công quá sớm;
-- metric về **kết quả đầu ra duy nhất**, nếu nghiệp vụ cần so sánh sau retry.
+- **attempts**, **successful acknowledgments**, and **failures** counters;
+- result identifiers (e.g., `windowStart + region + reportVersion`) to support upserts/deduplication;
+- commit or checkpoint state to avoid reporting success prematurely;
+- **unique output result** metrics, if the business needs reconciliation across retries.
 
-Không mặc định `CompletableFuture.cancel()` sẽ hủy được thao tác I/O thực tế, cũng không mặc định Kafka hoặc framework xử lý sự kiện bảo đảm exactly-once cho **mọi hệ thống đích bên ngoài**. Bảo đảm đầu-cuối phụ thuộc source, xử lý trạng thái, sink và cách cấu hình transaction/idempotency.
+Do not assume `CompletableFuture.cancel()` cancels underlying I/O, nor assume Kafka or an event-processing framework guarantees exactly-once delivery for **every external target system**. End-to-end guarantees depend on the source, stateful processing, sink, and transaction/idempotency configuration.
 
-## 11. Bộ kiểm thử kiểm chứng hai tốc độ
+## 11. Test suite to verify both rates
 
-### 11.1. Kiểm chứng logic đầu ra trước khi đo hiệu năng
+### 11.1. Verify output logic before measuring performance
 
-Với dữ liệu từ chương trình Java mục 6, các bất biến là:
+For the data in the Java program in Section 6, the invariants are:
 
 ```text
 received = handled = accepted + rejected = 7
 accepted = 6
 rejected = 1
 resultsReady = 3
-publishedAcked = 3         (khi sink thành công với cả ba kết quả)
+publishedAcked = 3         (when the sink succeeds for all three results)
 sum(input accepted amounts) = sum(published group totals) = 340
 ```
 
-Nếu sink lỗi sau khi xác nhận hai nhóm, `publishedAcked` chỉ bằng 2; không được báo 3 “đã công bố thành công” dù xử lý đã tạo đủ 3 kết quả. Nếu source có một bản ghi mới nhưng bị loại vì sai schema, `handled` tăng 1, còn `accepted` và doanh thu không tăng.
+If the sink fails after acknowledging two groups, `publishedAcked` equals only 2; do not report 3 "successfully published" even though processing produced all 3 results. If the source sends a new record rejected for bad schema, `handled` increases by 1 while `accepted` and revenue do not increase.
 
-### 11.2. Kiểm thử nghẽn sink
+### 11.2. Testing a sink bottleneck
 
-Dùng một **fake sink** có thể chặn hoặc làm chậm ack có kiểm soát (chẳng hạn bằng `CountDownLatch` khi test tích hợp). Khi pipeline xử lý và công bố trên các worker riêng, kiểm chứng:
+Use a **fake sink** that can block or slow down acks in a controlled way (for example, via `CountDownLatch` in integration tests). When the pipeline processes and publishes on separate workers, verify:
 
-1. **Kết quả sẵn sàng** tăng trong giới hạn đã cấu hình.
-2. **Ack đầu ra** chưa tăng khi fake sink chưa trả kết quả.
-3. Queue/in-flight không vượt giới hạn; hệ thống giảm nhịp nhận hoặc từ chối có kiểm soát.
-4. Sau khi thả fake sink, các kết quả được xác nhận đúng số lượng và thứ tự cần thiết theo hợp đồng.
-5. Nếu timeout hoặc retry, đầu ra không bị cộng trùng nếu nghiệp vụ yêu cầu idempotency.
+1. **Ready results** grow within configured bounds.
+2. **Output acks** do not rise while the fake sink has not returned.
+3. Queues/in-flight counts do not exceed bounds; the system throttles consumption or rejects in a controlled way.
+4. Once the fake sink is released, results are acknowledged with the right count and required ordering per contract.
+5. On timeouts or retries, outputs are not double-counted if the business requires idempotency.
 
-Một fake sink chỉ mô phỏng một số hành vi; muốn đánh giá throughput thật cần test tích hợp với nguồn, serialization, mạng và sink đại diện cho môi trường vận hành.
+A fake sink simulates only certain behaviors; to evaluate true throughput, run integration tests with a source, serialization, network, and sink representative of production.
 
-### 11.3. Kiểm thử window và publication cadence
+### 11.3. Testing windows and publication cadence
 
-Với cửa sổ tumbling một phút và 6 khu vực, sinh sự kiện có timestamp gần biên `10:00:59.999` và `10:01:00.000`. Kiểm chứng:
+With a one-minute tumbling window and 6 regions, generate events with timestamps near the boundaries `10:00:59.999` and `10:01:00.000`. Verify:
 
-- Sự kiện được gán đúng cửa sổ `[start,end)`.
-- Số bản ghi nguồn đã xử lý được đo riêng với số kết quả **cuối cùng** được phát.
-- Khi thay đổi watermark/grace, thời điểm công bố có thể đổi nhưng kết quả đã chốt vẫn theo hợp đồng.
-- Nếu có cập nhật tạm thời, metric `intermediate_updates` không bị gộp nhầm vào `final_results_published`.
+- Events are assigned to the proper `[start,end)` window.
+- Handled source record counts are measured separately from **final** emitted results.
+- Changing watermark/grace may shift publication timing while finalized results still follow the contract.
+- If intermediate updates exist, `intermediate_updates` metrics are not mistakenly folded into `final_results_published`.
 
-Trong hệ thống phân tán, kiểm tra cả trường hợp task retry, một partition chậm, hot key, sink mất kết nối và lag sau restart. Đếm cả **kết quả đã ghi** và **kết quả nhìn thấy từ hệ thống truy vấn** khi SLA yêu cầu.
+In distributed systems, also test task retries, one slow partition, hot keys, sink disconnects, and post-restart lag. Count both **written results** and **query-visible results** when required by the SLA.
 
-## 12. Quy trình đo đạc và tối ưu
+## 12. Measurement and optimization workflow
 
-Một quy trình ra quyết định thực tế:
+A practical decision-making workflow:
 
-1. **Vẽ các giai đoạn**: nhận → xử lý → tạo kết quả → chờ ghi → sink ack → hiển thị. Chỉ rõ ranh giới đo và đơn vị.
-2. **Đặt bộ đếm đúng nghĩa**: received, handled, accepted, rejected, results ready, attempts, acked, unique output; theo dõi số byte và số batch nếu cần.
-3. **Theo dõi hàng đợi/in-flight**: tách queue đầu vào khỏi queue đầu ra; đừng trừ hai tốc độ khác đơn vị.
-4. **Thêm latency/freshness**: p50/p95/p99 cho từng giai đoạn, độ mới của kết quả, cửa sổ đã chốt, consumer lag và tỷ lệ lỗi.
-5. **Đo trên cùng khoảng quan sát**: dùng `Δcounter/Δt`; với batch có thể đo riêng thời gian xử lý, thời gian ghi và end-to-end.
-6. **Xác định cardinality**: tỷ lệ input→output thay đổi bởi lọc, nhóm, join, window và update; hiểu ngữ nghĩa trước khi kết luận nghẽn.
-7. **Tối ưu đúng nút thắt**: thêm CPU nếu processing bão hòa; cải thiện sink/batch/network nếu publication chậm; điều tiết tải nếu queue tăng.
-8. **Đối soát tính đúng**: đảm bảo không làm mất hoặc cộng trùng bản ghi; theo dõi phiên bản logic và replay/retry.
-9. **Kiểm chứng với tải đại diện**: đo throughput, latency, RAM/GC, CPU, I/O và tỷ lệ lỗi trên quy mô thích hợp; không suy ra từ microbenchmark vài dòng.
+1. **Map the stages**: receive → process → produce result → queue to write → sink ack → visible. Specify boundaries and units.
+2. **Place meaningful counters**: received, handled, accepted, rejected, results ready, attempts, acked, unique output; track bytes and batches if needed.
+3. **Monitor queues/in-flight**: separate input queues from output queues; never subtract two rates with different units.
+4. **Add latency/freshness**: p50/p95/p99 per stage, result freshness, finalized windows, consumer lag, and error rate.
+5. **Measure over the same window**: use `Δcounter/Δt`; for batches, measure processing time, write time, and end-to-end separately.
+6. **Verify cardinality**: input→output ratios change via filtering, grouping, joining, windowing, and updates; understand semantics before declaring a bottleneck.
+7. **Optimize the real bottleneck**: add CPU if processing is saturated; improve sink/batching/network if publication is slow; throttle load if queues grow.
+8. **Reconcile correctness**: ensure no dropped or double-counted records; track logic versions and replays/retries.
+9. **Validate under representative load**: measure throughput, latency, RAM/GC, CPU, I/O, and error rates at realistic scale; do not extrapolate from tiny microbenchmarks.
 
-### Tóm tắt cách diễn giải dashboard
+### Summary of dashboard interpretation
 
-| Quan sát | Kết luận hợp lý ban đầu | Điều phải kiểm tra tiếp |
+| Observation | Reasonable initial conclusion | What to check next |
 | --- | --- | --- |
-| Processing cao, publication thấp, queue đầu ra không tăng | Có thể do aggregation/window hoặc xuất kết quả theo nhịp | Cardinality, policy công bố, cửa sổ đã chốt |
-| Processing cao, kết quả sẵn sàng tăng nhưng ack thấp | Có thể nghẽn sink hoặc mạng | Ack latency, in-flight, retry, lỗi ghi |
-| Arrival cao, handled thấp, queue đầu vào tăng | Xử lý không theo kịp nguồn | CPU, I/O, phân vùng, hot key, backpressure |
-| Output rate rất cao sau retry | Có thể xuất trùng hoặc phát nhiều cập nhật | Unique result IDs, send attempts, idempotency |
-| Publication rate đều nhưng dữ liệu người dùng cũ | Có thể công bố kết quả của cửa sổ cũ | Event time, watermark, freshness, lag |
-| Publication rate thấp nhưng sink rảnh | Không đủ để kết luận lỗi | Tần suất tạo kết quả, filter, suppression, schedule |
+| High processing, low publication, output queue flat | Likely due to aggregation/windowing or periodic emission | Cardinality, publication policy, finalized windows |
+| High processing, ready results rising, low acks | Possible sink or network bottleneck | Ack latency, in-flight, retries, write errors |
+| High arrival, low handled, input queue growing | Processing cannot keep up with source | CPU, I/O, partitioning, hot keys, backpressure |
+| Very high output rate after retries | Possible duplicate emission or frequent updates | Unique result IDs, send attempts, idempotency |
+| Steady publication rate yet stale user data | Possibly publishing results for old windows | Event time, watermark, freshness, lag |
+| Low publication rate while sink is idle | Insufficient to conclude an error | Result generation rate, filters, suppression, schedule |
 
-**Ghi nhớ:** **thông lượng xử lý** trả lời *“bao nhiêu bản ghi nguồn đã được xử lý?”*; **tốc độ công bố đầu ra** trả lời *“bao nhiêu kết quả đã được đưa tới mốc xuất bản được định nghĩa?”*. Hai con số có thể chênh lệch lớn vì **cardinality, batching, grouping, cửa sổ thời gian và thời điểm xác nhận**. Muốn tối ưu đúng, hãy đo riêng từng giai đoạn, so sánh các đại lượng **cùng đơn vị** và kiểm chứng độ đúng của kết quả trước khi tăng tốc.
+**Key takeaway:** **processing throughput** answers *"how many source records have been processed?"*; **output publication rate** answers *"how many results have reached the defined publication milestone?"*. The two numbers can diverge widely due to **cardinality, batching, grouping, time windows, and acknowledgment points**. To optimize effectively, measure each stage separately, compare quantities with **identical units**, and verify result correctness before speeding things up.

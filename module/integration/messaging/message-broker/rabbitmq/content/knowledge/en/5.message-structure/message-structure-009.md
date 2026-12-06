@@ -1,29 +1,29 @@
-# Thông điệp thiếu trường, sai kiểu và chính sách từ chối dữ liệu
+# Missing Fields, Type Mismatches, and Data Rejection Policies
 
-**Chương:** Cấu trúc thông điệp  
-**Phạm vi:** RabbitMQ, thông điệp AMQP 0.9.1, Java client và Spring AMQP; liên hệ với publisher confirm, consumer acknowledgement, retry, dead-letter, giới hạn tải, bảo mật và vận hành.
+**Chapter:** Message Structure  
+**Scope:** RabbitMQ, AMQP 0-9-1 messages, Java client, and Spring AMQP; related to publisher confirms, consumer acknowledgements, retries, dead-lettering, load limits, security, and operations.
 
-Trong một hệ thống dùng RabbitMQ, việc broker đã nhận được message **không có nghĩa** nội dung của message hợp lệ với nghiệp vụ. Publisher có thể gửi sự kiện thiếu `orderId`, truyền `quantity` là chuỗi thay vì số, dùng phiên bản schema không được hỗ trợ, hoặc gửi payload bị cắt dở. Nếu consumer xử lý mà không kiểm tra, dữ liệu sai có thể đi vào database, làm lệch số lượng hàng tồn, phát sinh yêu cầu thanh toán sai hoặc khiến một message bị retry mãi.
+In a RabbitMQ system, the broker accepting a message **does not mean** its contents are valid for the business domain. A publisher might emit an event missing `orderId`, pass `quantity` as a string instead of a number, send an unsupported schema version, or send a truncated payload. If a consumer processes without validating, bad data can enter the database, corrupt inventory counts, trigger wrong charges, or trap a message in infinite retries.
 
-Bài học tập trung vào ba quyết định: **kiểm tra dữ liệu gì và ở đâu**, **phân biệt lỗi dữ liệu với lỗi tạm thời như thế nào**, và **chọn chính sách ack/reject/dead-letter ra sao để giữ nguyên tính đúng đắn của hệ thống**.
+This lesson focuses on three decisions: **what to validate and where**, **how to distinguish data errors from transient errors**, and **how to pick ack/reject/dead-letter policies to preserve system correctness**.
 
-> **Nguyên tắc:** message không hợp lệ về cấu trúc hoặc hợp đồng dữ liệu thường là lỗi **không thể tự hết khi retry cùng payload**. Lưu lại đủ dấu vết để điều tra, từ chối xử lý nghiệp vụ, và tránh vòng lặp requeue vô hạn.
+> **Principle:** a message that is structurally invalid or violates the data contract is typically an error **that will not heal by retrying the same payload**. Record enough trace details for investigation, reject business processing, and avoid infinite requeue loops.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau khi học xong, bạn có thể:
+After completing this lesson, you will be able to:
 
-- Phân biệt metadata/properties AMQP với nội dung payload và các quy tắc nghiệp vụ.
-- Thiết kế một **message contract** nêu rõ trường bắt buộc, kiểu dữ liệu, phạm vi giá trị, phiên bản và cách xử lý trường tùy chọn.
-- Nhận diện message **thiếu trường**, `null`, **sai kiểu**, sai định dạng, sai phiên bản, vượt kích thước và vi phạm ràng buộc giữa các trường.
-- Giải thích vì sao RabbitMQ thường định tuyến và lưu message như dữ liệu opaque, còn consumer phải tự validate hợp đồng.
-- Thiết kế chính sách **ack**, **reject/nack không requeue**, **retry có giới hạn**, **dead-letter queue (DLQ)** theo từng loại lỗi.
-- Triển khai kiểm tra chặt chẽ bằng Java/Jackson và bắt lỗi phù hợp trong Spring AMQP với manual acknowledgement.
-- Quan sát, kiểm thử và xử lý message không hợp lệ trong môi trường thực hành mà không mất dữ liệu nghiệp vụ.
+- Distinguish AMQP metadata/properties from payload content and business rules.
+- Design a **message contract** explicitly specifying required fields, data types, value ranges, versions, and optional-field handling.
+- Identify messages with **missing fields**, `null`, **wrong types**, malformed formats, unsupported versions, oversized bodies, and cross-field constraint violations.
+- Explain why RabbitMQ normally routes and stores messages as opaque data while consumers must validate contracts themselves.
+- Design policies for **ack**, **reject/nack without requeue**, **bounded retry**, and **dead-letter queue (DLQ)** per error category.
+- Implement strict validation in Java/Jackson and appropriate error handling in Spring AMQP with manual acknowledgement.
+- Observe, test, and handle invalid messages in a lab environment without losing business data.
 
-## 2. Message đi qua những lớp nào?
+## 2. Which Layers Does a Message Pass Through?
 
-Message AMQP 0.9.1 gồm dữ liệu của message và các properties; publisher gửi kèm **exchange/routing key** trong lệnh publish. Broker dùng topology để định tuyến, còn consumer chịu trách nhiệm diễn giải payload.
+An AMQP 0-9-1 message carries message data and properties; the publisher includes **exchange/routing key** in the publish call. The broker routes via topology, while the consumer interprets the payload.
 
 ```mermaid
 flowchart LR
@@ -31,42 +31,42 @@ flowchart LR
     X -->|"binding"| Q[("Queue")]
     Q --> C["Consumer"]
     C --> V{"Validate message contract"}
-    V -->|"Hợp lệ"| B["Xử lý nghiệp vụ"]
-    B -->|"Commit thành công"| A["ACK"]
-    V -->|"Sai cấu trúc/kiểu"| R["Reject: requeue=false"]
-    R -.->|"DLX đã cấu hình"| D[("DLQ / quarantine")]
-    B -->|"Lỗi tạm thời"| T["Retry có giới hạn"]
+    V -->|"Valid"| B["Business processing"]
+    B -->|"Commit succeeded"| A["ACK"]
+    V -->|"Invalid structure/type"| R["Reject: requeue=false"]
+    R -.->|"Configured DLX"| D[("DLQ / quarantine")]
+    B -->|"Transient error"| T["Bounded retry"]
 ```
 
-Cần phân biệt rõ:
+Clearly distinguish:
 
-| Lớp | Ví dụ | Ai chịu trách nhiệm? |
+| Layer | Example | Who Is Responsible? |
 |---|---|---|
-| **Routing** | Exchange `orders.events`, routing key `order.created` | Broker áp dụng exchange/binding; publisher phải chọn routing chính xác |
-| **Message properties** | `contentType`, `contentEncoding`, `messageId`, `type`, `correlationId`, `deliveryMode` | Publisher đặt; consumer kiểm tra ý nghĩa và tính nhất quán nếu cần |
-| **Headers** | `schema-version`, `tenant-id`, `traceparent` | Ứng dụng/hệ thống trung gian quy ước và kiểm tra |
-| **Payload/body** | JSON event chứa `eventId`, `orderId`, `items` | Consumer parse, validate cấu trúc và kiểu |
-| **Ràng buộc nghiệp vụ** | Số lượng lớn hơn 0, mã sản phẩm tồn tại, đơn có thể chuyển trạng thái | Consumer và domain service |
-| **Delivery state** | Ready, Unacked, ACK, redelivery | Broker và consumer theo acknowledgement semantics |
+| **Routing** | Exchange `orders.events`, routing key `order.created` | Broker applies exchange/bindings; publisher must choose accurate routing |
+| **Message properties** | `contentType`, `contentEncoding`, `messageId`, `type`, `correlationId`, `deliveryMode` | Set by publisher; consumer checks semantics and consistency when needed |
+| **Headers** | `schema-version`, `tenant-id`, `traceparent` | Agreed and checked by applications/middleware |
+| **Payload/body** | JSON event holding `eventId`, `orderId`, `items` | Consumer parses, validates structure and types |
+| **Business constraints** | Quantity > 0, SKU exists, order can transition state | Consumer and domain service |
+| **Delivery state** | Ready, Unacked, ACK, redelivery | Broker and consumer per acknowledgement semantics |
 
-RabbitMQ **không mặc định kiểm tra** xem JSON có đúng schema `OrderCreated`, `quantity` là số nguyên hay `orderId` có trong database hay không. Broker có thể chấp nhận và lưu một chuỗi không phải JSON nếu topology, quyền và kích thước/giao thức đều cho phép. Bởi vậy **publisher validate trước khi gửi** là hữu ích, nhưng **consumer vẫn phải validate trước khi tạo tác động nghiệp vụ**.
+RabbitMQ **does not automatically verify** whether JSON matches the `OrderCreated` schema, whether `quantity` is an integer, or whether `orderId` exists in a database. The broker will happily accept and store a non-JSON string as long as topology, permissions, and size/protocol constraints pass. Hence, **publisher pre-publish validation** helps, yet **consumers must still validate before triggering business effects**.
 
-### 2.1. Payload hợp lệ không đồng nghĩa giao hàng thành công
+### 2.1. Valid Payload Does Not Equal Successful Delivery
 
-Một JSON hoàn toàn hợp lệ vẫn có thể gặp:
+Even completely valid JSON can still encounter:
 
-- Không có binding nên không được định tuyến vào queue.
-- Broker từ chối publish do tài nguyên hoặc lỗi giao thức.
-- Consumer đang ngừng hoạt động nên message tiếp tục chờ.
-- Consumer xử lý xong nhưng mất kết nối trước khi ACK, dẫn tới redelivery.
+- No matching binding, so it never routes to a queue.
+- Broker rejecting the publish due to resource limits or protocol errors.
+- Stopped consumers leaving messages waiting.
+- Consumer finishing work but dropping connection before ACK, causing redelivery.
 
-Đó là các vấn đề thuộc **đường truyền và độ tin cậy**, được giải quyết bằng publisher confirm, mandatory return, acknowledgement, topology, retry và idempotency. **Schema validation** chỉ giải quyết câu hỏi “message có đúng định dạng và hợp đồng để xử lý không?”.
+Those are **transport and reliability** issues solved via publisher confirms, mandatory returns, acknowledgements, topology, retries, and idempotency. **Schema validation** answers only: "Does this message match the expected format and contract to be processed?"
 
-## 3. Xây dựng message contract rõ ràng
+## 3. Building an Explicit Message Contract
 
-Giả sử dịch vụ đơn hàng phát sự kiện `OrderCreated`. Consumer kho cần biết mã đơn, thời điểm, danh sách sản phẩm và số lượng.
+Suppose the order service emits an `OrderCreated` event. The warehouse consumer needs the order ID, timestamp, product SKUs, and quantities.
 
-Một thông điệp **hợp lệ theo hợp đồng ví dụ**:
+A **valid message under the example contract**:
 
 ```json
 {
@@ -82,7 +82,7 @@ Một thông điệp **hợp lệ theo hợp đồng ví dụ**:
 }
 ```
 
-Message properties khi publish có thể là:
+Publish-time message properties might be:
 
 ```text
 exchange        = orders.events
@@ -95,27 +95,27 @@ correlationId   = req-7f89
 deliveryMode    = 2 (persistent)
 ```
 
-Bảng hợp đồng phiên bản 1:
+Version 1 contract table:
 
-| Trường JSON | Kiểu yêu cầu | Bắt buộc? | Ràng buộc minh họa |
+| JSON Field | Required Type | Required? | Illustrative Constraints |
 |---|---|---|---|
-| `eventId` | String | Có | UUID hợp lệ, dùng để nhận biết sự kiện và chống xử lý trùng |
-| `eventType` | String | Có | Bằng `OrderCreated` |
-| `schemaVersion` | Integer | Có | Bằng `1` trong consumer ví dụ |
-| `orderId` | String | Có | Không rỗng, tối đa 64 ký tự |
-| `occurredAt` | String | Có | Thời điểm ISO-8601 UTC parse được, ví dụ hậu tố `Z` |
-| `items` | Array | Có | Có ít nhất một phần tử, tối đa 100 phần tử trong ví dụ |
-| `items[].sku` | String | Có | Không rỗng, tối đa 40 ký tự |
-| `items[].quantity` | Integer | Có | Lớn hơn 0 |
-| `correlationId` | String (optional) | Không | Có thể đặt ở message property; nếu có phải tuân thủ quy ước tracing |
+| `eventId` | String | Yes | Valid UUID, used to identify the event and prevent duplicate processing |
+| `eventType` | String | Yes | Equals `OrderCreated` |
+| `schemaVersion` | Integer | Yes | Equals `1` in the example consumer |
+| `orderId` | String | Yes | Non-empty, max 64 characters |
+| `occurredAt` | String | Yes | Parseable ISO-8601 UTC timestamp, e.g., `Z` suffix |
+| `items` | Array | Yes | At least one element, max 100 elements in this example |
+| `items[].sku` | String | Yes | Non-empty, max 40 characters |
+| `items[].quantity` | Integer | Yes | Greater than 0 |
+| `correlationId` | String (optional) | No | May be set in message properties; if present, must follow tracing conventions |
 
-**Chú ý:** giới hạn độ dài, số item, kiểu UUID và cách đặt tên là **quy ước cho bài học**, không phải RabbitMQ tự đặt ra cho mọi message. Các đội phát triển phải xác định và công bố hợp đồng của mình.
+**Note:** length limits, item counts, UUID format, and naming are **conventions for this lesson**, not rules imposed by RabbitMQ on every message. Development teams must define and publish their own contracts.
 
-### 3.1. Phân biệt thiếu trường, null và giá trị rỗng
+### 3.1. Distinguishing Missing Fields, `null`, and Blank Values
 
-Ba payload sau đều có vấn đề đối với trường bắt buộc `orderId`, nhưng lỗi không giống nhau:
+All three payloads below violate the required `orderId` field, yet in different ways:
 
-**Thiếu khóa:**
+**Missing key:**
 
 ```json
 {
@@ -127,23 +127,23 @@ Ba payload sau đều có vấn đề đối với trường bắt buộc `order
 }
 ```
 
-**Khóa có giá trị null:**
+**Key with `null` value:**
 
 ```json
 { "orderId": null }
 ```
 
-**Khóa có chuỗi rỗng hoặc chỉ có khoảng trắng:**
+**Key with empty or whitespace-only string:**
 
 ```json
 { "orderId": "   " }
 ```
 
-Nếu `orderId` bắt buộc và không được rỗng thì cả ba đều phải bị **từ chối ở bước validation**. Không tự thay bằng mã đơn mặc định như `UNKNOWN`: giá trị đó có thể tạo dữ liệu sai hoặc ghi nhầm vào đơn khác.
+If `orderId` is required and must be non-blank, all three must be **rejected during validation**. Never substitute a default order code such as `UNKNOWN`: such a value can corrupt records or collide with other orders.
 
-### 3.2. Sai kiểu dữ liệu
+### 3.2. Type Mismatches
 
-Những payload sau có thể **hợp lệ về cú pháp JSON** nhưng **không hợp lệ theo contract**:
+The following payloads can be **syntactically valid JSON** yet **invalid under the contract**:
 
 ```json
 { "quantity": "2" }
@@ -157,15 +157,15 @@ Những payload sau có thể **hợp lệ về cú pháp JSON** nhưng **không
 { "items": { "sku": "BOOK-101", "quantity": 2 } }
 ```
 
-Theo hợp đồng:
+Per the contract:
 
-- `"2"` là **String**, không phải Integer.
-- `2.5` là **Number thập phân**, không phải số nguyên.
-- `items` là **Object**, không phải Array.
+- `"2"` is a **String**, not an Integer.
+- `2.5` is a **decimal Number**, not an integer.
+- `items` is an **Object**, not an Array.
 
-Một số JSON binding libraries có khả năng tự ép kiểu `"2"` thành `2`. Nếu hợp đồng yêu cầu **phân biệt chính xác kiểu JSON**, hãy tắt coercion không mong muốn hoặc validate node type trước khi mapping vào DTO.
+Some JSON binding libraries automatically coerce `"2"` into `2`. If the contract requires **strict JSON type checking**, disable unwanted coercion or validate node types prior to DTO mapping.
 
-### 3.3. Đúng kiểu nhưng sai giá trị
+### 3.3. Valid Type, Invalid Value
 
 ```json
 {
@@ -175,129 +175,129 @@ Một số JSON binding libraries có khả năng tự ép kiểu `"2"` thành `
 }
 ```
 
-`quantity=0` có kiểu số nguyên đúng nhưng vi phạm ràng buộc **phải dương**. Tương tự, một chuỗi thời điểm có thể đúng kiểu String nhưng không parse được thành timestamp, hoặc một `eventId` đúng kiểu String nhưng không phải UUID. Validation cần đủ cả **kiểu**, **định dạng** và **ràng buộc giá trị**.
+`quantity=0` has the right integer type yet violates **must be positive**. Likewise, a timestamp field can be a valid String yet fail to parse as a timestamp, or `eventId` can be a String yet not a UUID. Validation must cover **type**, **format**, and **value constraints**.
 
-### 3.4. JSON lỗi cú pháp và sai mã hóa
+### 3.4. Malformed JSON Syntax and Encoding Errors
 
 ```text
 { "orderId": "ORD-10025", "items": [
 ```
 
-Ví dụ trên không phải JSON hoàn chỉnh. Consumer phải bắt lỗi parse có kiểm soát. Nếu contract yêu cầu UTF-8, byte sequence không hợp lệ cũng phải bị từ chối; không dùng cơ chế thay thế ký tự lỗi khi điều đó có thể làm thay đổi mã sản phẩm hoặc mã đơn.
+The snippet above is incomplete JSON. The consumer must catch parse errors cleanly. When the contract mandates UTF-8, invalid byte sequences must also be rejected; avoid character-replacement fallbacks that could silently alter SKUs or order IDs.
 
-### 3.5. Không nên xem content-type là bằng chứng dữ liệu đúng
+### 3.5. Do Not Treat `content-type` as Proof of Valid Data
 
-Publisher có thể gắn `contentType=application/json` nhưng gửi dữ liệu không phải JSON. Ngược lại, dữ liệu có thể là JSON hợp lệ nhưng thiếu content type. Consumer nên có **chính sách rõ ràng**: yêu cầu `application/json`, hỗ trợ một tập media type được phép, hoặc áp dụng fallback có giám sát để tương thích với producer cũ.
+A publisher may set `contentType=application/json` while sending non-JSON bytes. Conversely, data may be valid JSON while omitting content type. Consumers should define an **explicit policy**: require `application/json`, allow a vetted set of media types, or apply a monitored fallback for legacy-producer compatibility.
 
-**Không tin tuyệt đối headers do producer gửi** nếu nội dung thiếu kiểm tra. Những giá trị như tenant ID, event type hoặc quyền xử lý phải được đối chiếu với nguồn xác thực và quy tắc nghiệp vụ phù hợp, đặc biệt khi nhiều ứng dụng cùng truy cập một vhost.
+**Never blindly trust producer-supplied headers** without verification. Fields such as tenant ID, event type, or processing permissions must be checked against trusted auth sources and business rules, especially when multiple applications share a vhost.
 
-## 4. Tách validation thành các tầng
+## 4. Separating Validation into Layers
 
-Validation nên xảy ra theo trình tự để phát hiện lỗi sớm, có mã lỗi rõ ràng và tránh tiêu tốn tài nguyên cho message không thể xử lý:
+Validation should execute sequentially to fail fast, emit clear error codes, and avoid wasting resources on unprocessable messages:
 
 ```mermaid
 flowchart TD
-    A["Nhận delivery"] --> S{"Kích thước/body hợp lệ?"}
-    S -->|"Không"| Q["INVALID_SIZE"]
-    S -->|"Có"| P{"Content type / UTF-8 / JSON hợp lệ?"}
-    P -->|"Không"| J["INVALID_FORMAT"]
-    P -->|"Có"| V{"Đúng version và cấu trúc?"}
-    V -->|"Không"| X["INVALID_SCHEMA"]
-    V -->|"Có"| C{"Đúng kiểu và phạm vi giá trị?"}
-    C -->|"Không"| Y["INVALID_VALUE"]
-    C -->|"Có"| D{"Ràng buộc nghiệp vụ?"}
-    D -->|"Vi phạm có thể phản hồi nghiệp vụ"| B["Business outcome"]
-    D -->|"Hợp lệ"| H["Xử lý idempotent"]
+    A["Receive delivery"] --> S{"Valid size/body?"}
+    S -->|"No"| Q["INVALID_SIZE"]
+    S -->|"Yes"| P{"Valid content type / UTF-8 / JSON?"}
+    P -->|"No"| J["INVALID_FORMAT"]
+    P -->|"Yes"| V{"Supported version and structure?"}
+    V -->|"No"| X["INVALID_SCHEMA"]
+    V -->|"Yes"| C{"Valid types and value ranges?"}
+    C -->|"No"| Y["INVALID_VALUE"]
+    C -->|"Yes"| D{"Business constraints?"}
+    D -->|"Expected business rejection"| B["Business outcome"]
+    D -->|"Valid"| H["Idempotent processing"]
     Q --> DL["Reject / DLQ"]
     J --> DL
     X --> DL
     Y --> DL
-    H --> ACK["Commit rồi ACK"]
+    H --> ACK["Commit then ACK"]
     B --> ACK
 ```
 
-| Tầng | Mục tiêu | Ví dụ |
+| Layer | Purpose | Example |
 |---|---|---|
-| **Envelope** | Giới hạn kích thước, media type, encoding, version ở properties/headers | Body vượt 64 KiB, `contentType=text/plain` |
-| **Syntax** | Decode UTF-8 và parse JSON | JSON thiếu ngoặc, escape sai |
-| **Shape/schema** | Object/Array/String/Integer và trường bắt buộc | Thiếu `items`, `orderId` là Number |
-| **Semantic** | Ràng buộc giá trị và nhất quán nội bộ | `quantity <= 0`, `eventType` sai |
-| **Business** | Kiểm tra trạng thái/domain hiện tại | Không đủ hàng, đơn đã bị hủy |
-| **Processing** | Ghi database, gọi dịch vụ khác, phát sự kiện tiếp theo | Database timeout, lỗi mạng |
+| **Envelope** | Size limits, media type, encoding, version in properties/headers | Body exceeds 64 KiB, `contentType=text/plain` |
+| **Syntax** | Decode UTF-8 and parse JSON | Missing JSON brace, bad escape |
+| **Shape/schema** | Object/Array/String/Integer and required fields | Missing `items`, `orderId` is Number |
+| **Semantic** | Value constraints and internal consistency | `quantity <= 0`, wrong `eventType` |
+| **Business** | Current domain state checks | Insufficient stock, order already cancelled |
+| **Processing** | Write DB, call external services, emit downstream events | Database timeout, network error |
 
-Không nên lẫn **lỗi contract** với **lỗi nghiệp vụ bình thường**. Ví dụ:
+Never mix **contract errors** with **normal business rejections**. For example:
 
-- `quantity=-1` trong `OrderCreated`: payload sai hợp đồng → invalid message.
-- `quantity=2`, nhưng kho thực tế chỉ còn 1: payload có thể **hoàn toàn hợp lệ**; kết quả nghiệp vụ là “không đủ hàng”, cần ghi trạng thái hoặc phát sự kiện từ chối giữ hàng.
-- Payload đúng, nhưng database tạm thời không kết nối được: lỗi vận hành **tạm thời**, phù hợp với retry có giới hạn.
+- `quantity=-1` in `OrderCreated`: payload violates contract → invalid message.
+- `quantity=2`, yet stock on hand is only 1: payload may be **completely valid**; the business outcome is "insufficient stock," requiring status update or a reservation-rejected event.
+- Valid payload, yet database temporarily unreachable: **transient** operational error, suited for bounded retries.
 
-Phân loại đúng giúp tránh việc một nghiệp vụ “không đủ hàng” bị retry 100 lần dù dữ liệu chẳng thay đổi.
+Proper classification prevents a normal "out of stock" outcome from being retried 100 times when the payload has not changed.
 
-## 5. Chính sách từ chối dữ liệu theo loại lỗi
+## 5. Rejection Policies by Error Category
 
-Consumer AMQP 0.9.1 điều khiển vòng đời delivery qua ack/reject/nack:
+AMQP 0-9-1 consumers control delivery lifecycle via ack/reject/nack:
 
-| Tình huống | Nhóm lỗi | Hướng xử lý thường phù hợp |
+| Situation | Error Class | Usually Appropriate Handling |
 |---|---|---|
-| JSON không parse được | Lỗi dữ liệu không tự sửa | Log mã lỗi an toàn; `basicReject(tag, false)` → DLQ nếu đã cấu hình |
-| Thiếu `orderId` bắt buộc | Lỗi schema | Reject không requeue; giữ bản sao trong DLQ/quarantine |
-| `quantity` là String thay vì Integer | Lỗi kiểu | Reject không requeue; thông báo producer sửa contract |
-| `schemaVersion` chưa hỗ trợ | Sai phiên bản contract | Định tuyến đến consumer phù hợp hoặc quarantine; không retry nóng |
-| Message vượt giới hạn body của contract | Dữ liệu vượt giới hạn | Reject/quarantine; điều tra publisher và ngưỡng an toàn |
-| Không đủ hàng | Kết quả nghiệp vụ dự kiến | Lưu trạng thái từ chối, phát event kết quả phù hợp rồi ACK |
-| Database/network timeout | Lỗi xử lý tạm thời | Retry có backoff và giới hạn; DLQ khi vượt ngưỡng |
-| Lỗi khóa ngoại do message tới trước dữ liệu liên quan | Cần phân loại theo luồng nghiệp vụ | Nếu dữ liệu sẽ xuất hiện sau: retry có giới hạn; nếu bất khả thi: quarantine |
-| Message đã được xử lý (`eventId` trùng) | Delivery lặp | Bỏ qua tác động đã thực hiện, ACK delivery mới |
-| Lỗi không rõ nguyên nhân | Chưa phân loại | Ghi nhận context và vận hành theo chính sách lỗi; không requeue vô hạn |
+| Unparseable JSON | Non-self-healing data error | Log safe error code; `basicReject(tag, false)` → DLQ if configured |
+| Missing required `orderId` | Schema error | Reject without requeue; retain copy in DLQ/quarantine |
+| `quantity` is String instead of Integer | Type error | Reject without requeue; notify producer to fix contract |
+| Unsupported `schemaVersion` | Contract version mismatch | Route to compatible consumer or quarantine; do not hot-retry |
+| Message exceeds contract body limit | Oversized payload | Reject/quarantine; investigate publisher and safety thresholds |
+| Insufficient inventory | Expected business outcome | Persist rejection state, emit appropriate outcome event, then ACK |
+| Database/network timeout | Transient processing error | Bounded retry with backoff; DLQ once threshold exceeded |
+| Foreign-key error because message arrived ahead of related data | Classify per business flow | If related data arrives shortly: bounded retry; if impossible: quarantine |
+| Already-processed message (duplicate `eventId`) | Repeat delivery | Skip already-executed side effects, ACK new delivery |
+| Unclassified unknown error | Uncategorized | Record context and follow error policy; never requeue infinitely |
 
-### 5.1. ACK: công việc đã hoàn tất an toàn
+### 5.1. ACK: Work Completed Safely
 
-`basicAck(tag, false)` thông báo broker có thể bỏ delivery tương ứng khỏi queue. Với message hợp lệ, ACK **sau khi** thay đổi nghiệp vụ đã commit và các bước cần thiết hoàn tất.
+`basicAck(tag, false)` tells the broker it can remove the delivery from the queue. For valid messages, ACK **after** business changes commit and required steps finish.
 
-**Không ACK trước khi validate** hoặc trước khi commit nếu hệ thống cần bảo đảm không mất công việc. Nếu crash sau ACK nhưng trước commit, broker sẽ không tự giao lại message để bạn hoàn tất giao dịch.
+**Never ACK before validating** or committing if the system requires zero lost work. If a crash happens after ACK but before commit, the broker will not redeliver the message for you to finish the transaction.
 
-Trong hệ thống có idempotency, một message đã xử lý trước đó nhưng bị redeliver có thể được ACK mà không lặp tác động nghiệp vụ.
+In idempotent systems, a previously processed message that redelivers can be ACKed without repeating business side effects.
 
-### 5.2. Reject/nack không requeue: từ chối message không hợp lệ
+### 5.2. Reject/Nack Without Requeue: Rejecting Invalid Messages
 
-`basicReject(tag, false)` hoặc `basicNack(tag, false, false)` yêu cầu broker **không đưa delivery trở lại queue nguồn**. Với queue có DLX phù hợp, message có thể được dead-letter sang queue xử lý lỗi; nếu không có tuyến dead-letter hợp lệ, message có thể bị loại bỏ.
+`basicReject(tag, false)` or `basicNack(tag, false, false)` instructs the broker **not to return the delivery to the source queue**. On a queue with a suitable DLX, the message can be dead-lettered to an error queue; without a valid dead-letter path, the message may be discarded.
 
-**Đừng mặc định rằng reject đồng nghĩa “đã lưu vào DLQ”.** Cần kiểm tra DLX, routing key/binding, permissions và trạng thái queue đích.
+**Never assume reject automatically means "saved to DLQ."** Verify DLX, routing key/bindings, permissions, and destination queue health.
 
-### 5.3. Nack với requeue=true: cẩn trọng vòng lặp nóng
+### 5.3. Nack with `requeue=true`: Beware Hot Loops
 
-`basicNack(tag, false, true)` có thể đưa message vào lại queue để giao lại. Nếu payload luôn sai kiểu, các lần xử lý sau vẫn lỗi như cũ:
+`basicNack(tag, false, true)` returns the message to the queue for redelivery. If the payload always fails type validation, every subsequent attempt fails identically:
 
 ```text
 deliver → parse error → nack(requeue=true)
         → deliver → parse error → nack(requeue=true)
-        → ... vô hạn
+        → ... forever
 ```
 
-Vòng lặp này làm tăng CPU, network, delivery rate, log và gây nghẽn message hợp lệ.
+This loop spikes CPU, network, delivery rate, and logs while starving valid messages.
 
-**Chính sách thực dụng:** lỗi dữ liệu xác định rõ → **không requeue**; lỗi tạm thời → retry với giới hạn và backoff; lỗi nghiệp vụ dự kiến → ghi nhận kết quả nghiệp vụ và ACK.
+**Pragmatic policy:** deterministic data errors → **do not requeue**; transient errors → bounded retry with backoff; expected business rejections → record business outcome and ACK.
 
-### 5.4. DLQ lưu bằng chứng, nhưng không giải quyết lỗi
+### 5.4. DLQs Preserve Evidence, Not Fixes
 
-DLQ là queue được thiết kế để chứa message bị dead-letter, phục vụ điều tra hoặc phát lại có kiểm soát. Khi RabbitMQ dead-letter một message, broker có thể cập nhật metadata như `x-death` để phản ánh lịch sử dead-letter.
+A DLQ is a queue configured to hold dead-lettered messages for inspection or controlled replay. When RabbitMQ dead-letters a message, the broker may update metadata such as `x-death` to reflect dead-letter history.
 
-Tuy nhiên:
+However:
 
-- `x-death` nêu **lý do ở mức broker** (chẳng hạn `rejected`), không tự biết chi tiết “`quantity` sai kiểu”.
-- Nếu cần mã validation lỗi, log/metrics có `messageId` hoặc `eventId` và correlation ID; muốn giữ thông tin kiểm tra chi tiết trong kho quarantine, cần xây quy trình riêng an toàn.
-- Nếu DLX không được cấu hình, không có binding đích hoặc gặp lỗi ở luồng dead-letter, message có thể không xuất hiện trong DLQ như mong đợi.
-- Một DLQ không có consumer/quy trình triage có thể tăng không giới hạn; cần cảnh báo và giới hạn lưu trữ.
+- `x-death` states a **broker-level reason** (e.g., `rejected`), not details like "`quantity` had wrong type."
+- To retain validation error codes, log/metric with `messageId` or `eventId` and correlation ID; if detailed validation reasons must stay in a quarantine store, build a dedicated safe workflow.
+- If DLX is unconfigured, lacks a target binding, or fails along the dead-letter path, messages may not appear in the DLQ as expected.
+- An unmonitored DLQ without triage can grow unbounded; configure alerts and storage limits.
 
-### 5.5. Không nhầm broker reject với HTTP 400
+### 5.5. Do Not Confuse Broker Reject with HTTP 400
 
-Với HTTP đồng bộ, server có thể trả `400 Bad Request` hoặc `422 Unprocessable Content` ngay cho caller. Trong messaging bất đồng bộ, thời điểm consumer phát hiện invalid có thể **sau** khi publisher đã nhận publisher confirm và bên gửi đã hoàn tất luồng.
+In synchronous HTTP, a server can immediately return `400 Bad Request` or `422 Unprocessable Content` to the caller. In asynchronous messaging, the moment the consumer detects an invalid payload may occur **after** the publisher already received its publisher confirm and moved on.
 
-Consumer không thể “trả HTTP 400 ngược thời gian” thông qua `basicReject`. Nếu producer hoặc nghiệp vụ cần biết message bị bác bỏ, hãy thiết kế **kênh phản hồi lỗi** riêng (sự kiện kết quả, status store, thông báo cho hệ thống phát) với correlation ID và điều kiện bảo mật phù hợp.
+A consumer cannot "return an HTTP 400 back in time" via `basicReject`. If the producer or business workflow needs to know a message was rejected, design a separate **error feedback channel** (outcome events, status store, producer notification) with correlation IDs and appropriate security controls.
 
-## 6. Mẫu hợp đồng JSON với chính sách strict
+## 6. Strict JSON Contract Example
 
-Một contract đơn giản có thể được mô tả bằng JSON Schema (minh họa dựa trên JSON Schema draft 2020-12). Schema giúp publisher/consumer có chung kỳ vọng, nhưng broker không tự kiểm tra schema này.
+A simple contract can be expressed in JSON Schema (illustrated using JSON Schema draft 2020-12). Schemas give publishers and consumers shared expectations, though the broker does not enforce this schema automatically.
 
 ```json
 {
@@ -333,29 +333,29 @@ Một contract đơn giản có thể được mô tả bằng JSON Schema (minh
 }
 ```
 
-**Lưu ý khi dùng JSON Schema:**
+**Notes when using JSON Schema:**
 
-1. `required` chỉ nói **có mặt key**; các ràng buộc `type` và `minLength` mới bổ sung kiểm tra null, kiểu và độ dài.
-2. Các keyword `format` (như `uuid`, `date-time`) có thể là **annotation** nếu validator không bật/không hỗ trợ cơ chế format assertion. Không mặc định chúng đã được kiểm tra chặt chỉ vì có trong schema.
-3. `additionalProperties=false` cho phép phát hiện trường không được khai báo, phù hợp khi muốn strict; nhưng có thể gây lỗi tương thích khi producer thêm field mới. Quyết định này cần nằm trong **chính sách tiến hóa schema**.
-4. `minLength` trong JSON Schema đếm độ dài chuỗi theo quy tắc của chuẩn, nhưng không tự loại bỏ chuỗi toàn khoảng trắng. Nếu `orderId="   "` không được phép, cần thêm `pattern` hoặc validation tùy chỉnh.
-5. Schema chỉ kiểm tra phần **nội dung JSON**. Các tính chất như user/vhost, quyền truy cập, routing, idempotency và tồn tại của order vẫn cần kiểm tra riêng.
+1. `required` only asserts **key presence**; `type` and `minLength` constraints enforce non-null, type, and length rules.
+2. `format` keywords (like `uuid`, `date-time`) may act purely as **annotations** if the validator does not enable/support format assertion. Do not assume strict checking solely from their presence in the schema.
+3. `additionalProperties=false` catches undeclared fields when strictness is desired, yet can break compatibility when producers add new fields. This choice must align with your **schema evolution policy**.
+4. `minLength` in JSON Schema counts characters per spec, yet does not automatically reject whitespace-only strings. If `orderId="   "` is forbidden, add a `pattern` or custom validation.
+5. Schema validates only **JSON content**. Properties such as user/vhost, access permissions, routing, idempotency, and order existence still require separate checks.
 
-Có thể kiểm tra schema tự động trong pipeline CI hoặc consumer, nhưng không buộc tất cả message phải có JSON: hệ thống dùng Avro, Protobuf, AMQP 1.0 hoặc binary payload cần contract tương ứng.
+Schema checks can be automated in CI pipelines or consumers, without forcing every system onto JSON: Avro, Protobuf, AMQP 1.0, or binary payloads require their own corresponding contracts.
 
-## 7. Ví dụ Java: kiểm tra dữ liệu trước khi xử lý
+## 7. Java Example: Validating Data Before Processing
 
-Dưới đây là parser Java dùng Jackson để kiểm tra **kiểu JSON thực tế**, tránh nhận chuỗi `"2"` như số `2`. Ví dụ yêu cầu:
+Below is a Java parser using Jackson to enforce **exact JSON types**, avoiding accepting `"2"` as `2`. Requirements:
 
-- Java phù hợp với phiên bản Jackson của dự án.
+- Java compatible with your project's Jackson version.
 - Jackson `jackson-databind`.
-- Body là UTF-8, content type đúng `application/json` theo contract lab.
-- Giới hạn body **64 KiB**, tối đa 100 item.
-- Mã lỗi có thể quan sát và không in toàn bộ payload ra log.
+- Body is UTF-8, content type is `application/json` per the lab contract.
+- Body limit **64 KiB**, max 100 items.
+- Observable error codes without logging full payloads.
 
-Để tránh lệ thuộc hành vi tự ép kiểu của DTO binding, ví dụ đọc `JsonNode` rồi kiểm tra từng trường.
+To avoid relying on DTO binding's implicit coercion, the example reads a `JsonNode` and inspects each field explicitly.
 
-### 7.1. Định nghĩa dữ liệu sau khi validate
+### 7.1. Validated Data Models
 
 ```java
 import java.time.Instant;
@@ -371,9 +371,9 @@ public record OrderCreated(
 ) { }
 ```
 
-Chỉ tạo các record sau khi payload đã qua validation. Việc Java có kiểu `int` không có nghĩa Jackson mặc định luôn từ chối chuỗi `"2"` ở đầu vào; vì thế cần policy chuyển đổi kiểu rõ ràng.
+Instantiate records only after the payload passes validation. Having a Java `int` field does not automatically force Jackson to reject string `"2"` on input; explicit type-conversion policy is still needed.
 
-### 7.2. Validation có phân loại lỗi
+### 7.2. Validation with Error Classification
 
 ```java
 import com.fasterxml.jackson.databind.DeserializationFeature;
@@ -399,14 +399,14 @@ public final class OrderCreatedValidator {
         if (body == null || body.length == 0 ||
                 body.length > MAX_BODY_BYTES) {
             throw new InvalidPayloadException("INVALID_SIZE",
-                    "Body rỗng hoặc vượt 64 KiB");
+                    "Body empty or exceeds 64 KiB");
         }
 
-        // Lab áp dụng chính xác media type này; production có thể
-        // parse media type kèm charset rồi chuẩn hóa trước khi so sánh.
+        // Lab checks exact media type; production may parse media type
+        // with charset parameters and normalize before comparing.
         if (!"application/json".equalsIgnoreCase(contentType)) {
             throw new InvalidPayloadException("UNSUPPORTED_CONTENT_TYPE",
-                    "Contract yêu cầu application/json");
+                    "Contract requires application/json");
         }
 
         final JsonNode root;
@@ -419,24 +419,24 @@ public final class OrderCreatedValidator {
             root = MAPPER.readTree(json);
         } catch (IOException exception) {
             throw new InvalidPayloadException("INVALID_JSON",
-                    "UTF-8 hoặc cú pháp JSON không hợp lệ", exception);
+                    "Invalid UTF-8 or JSON syntax", exception);
         }
 
         if (root == null || !root.isObject()) {
             throw new InvalidPayloadException("INVALID_SCHEMA",
-                    "Message root phải là object");
+                    "Message root must be an object");
         }
 
         int schemaVersion = positiveInt(root, "schemaVersion");
         if (schemaVersion != 1) {
             throw new InvalidPayloadException("UNSUPPORTED_VERSION",
-                    "Chỉ hỗ trợ schemaVersion=1");
+                    "Only schemaVersion=1 is supported");
         }
 
         String eventType = requiredText(root, "eventType", 50);
         if (!"OrderCreated".equals(eventType)) {
             throw new InvalidPayloadException("INVALID_EVENT_TYPE",
-                    "eventType không đúng");
+                    "Unexpected eventType");
         }
 
         String eventId = requiredText(root, "eventId", 64);
@@ -444,7 +444,7 @@ public final class OrderCreatedValidator {
             UUID.fromString(eventId);
         } catch (IllegalArgumentException exception) {
             throw new InvalidPayloadException("INVALID_EVENT_ID",
-                    "eventId phải là UUID", exception);
+                    "eventId must be a UUID", exception);
         }
 
         String orderId = requiredText(root, "orderId", 64);
@@ -455,7 +455,7 @@ public final class OrderCreatedValidator {
                     requiredText(root, "occurredAt", 40));
         } catch (DateTimeParseException exception) {
             throw new InvalidPayloadException("INVALID_TIMESTAMP",
-                    "occurredAt không phải thời điểm ISO-8601",
+                    "occurredAt is not an ISO-8601 instant",
                     exception);
         }
 
@@ -463,14 +463,14 @@ public final class OrderCreatedValidator {
         if (!itemsNode.isArray() ||
                 itemsNode.size() == 0 || itemsNode.size() > 100) {
             throw new InvalidPayloadException("INVALID_ITEMS",
-                    "items phải là array với 1-100 phần tử");
+                    "items must be an array with 1-100 elements");
         }
 
         List<OrderLine> lines = new ArrayList<>();
         for (JsonNode item : itemsNode) {
             if (!item.isObject()) {
                 throw new InvalidPayloadException("INVALID_ITEMS",
-                        "Mỗi item phải là object");
+                        "Each item must be an object");
             }
 
             String sku = requiredText(item, "sku", 40);
@@ -488,13 +488,13 @@ public final class OrderCreatedValidator {
         JsonNode value = object.get(field);
         if (value == null || !value.isTextual()) {
             throw new InvalidPayloadException("INVALID_FIELD_TYPE",
-                    "Thiếu hoặc sai kiểu String ở " + field);
+                    "Missing or wrong String type on " + field);
         }
 
         String text = value.textValue();
         if (text.isBlank() || text.length() > maxLength) {
             throw new InvalidPayloadException("INVALID_FIELD_VALUE",
-                    field + " rỗng hoặc quá dài");
+                    field + " is blank or too long");
         }
         return text;
     }
@@ -505,13 +505,13 @@ public final class OrderCreatedValidator {
                 !value.isIntegralNumber() ||
                 !value.canConvertToInt()) {
             throw new InvalidPayloadException("INVALID_FIELD_TYPE",
-                    "Thiếu hoặc sai kiểu Integer ở " + field);
+                    "Missing or wrong Integer type on " + field);
         }
 
         int result = value.intValue();
         if (result <= 0) {
             throw new InvalidPayloadException("INVALID_FIELD_VALUE",
-                    field + " phải lớn hơn 0");
+                    field + " must be greater than 0");
         }
         return result;
     }
@@ -537,17 +537,17 @@ final class InvalidPayloadException extends RuntimeException {
 }
 ```
 
-Ở mức cấu trúc, mã trên đã từ chối **thiếu khóa**, **null**, **sai kiểu JSON**, **sai version**, **số lượng không dương** và **body vượt giới hạn**. Nhờ kiểm tra `JsonNode.isIntegralNumber()`, giá trị `"2"` và `2.5` không được tự động đổi thành số nguyên.
+Structurally, the code above rejects **missing keys**, **`null`**, **wrong JSON types**, **wrong versions**, **non-positive quantities**, and **oversized bodies**. By checking `JsonNode.isIntegralNumber()`, values like `"2"` and `2.5` are not silently converted into integers.
 
-**Giới hạn có chủ ý của ví dụ:** chương trình chưa từ chối **mọi trường không khai báo**, chưa kiểm tra thứ tự/khả năng trùng `sku`, chưa kiểm tra quyền tenant, và chưa giới hạn độ sâu JSON ở cấp parser. Nếu contract trong Mục 6 là **strict hoàn toàn**, production cần tích hợp JSON Schema validator với chế độ xử lý `format` tương ứng, hoặc bổ sung kiểm tra unknown fields/nesting và các ràng buộc ứng dụng.
+**Intentional limitations of the example:** it does not yet reject **every undeclared field**, does not check ordering or duplicate `sku` entries, does not check tenant authorization, and does not cap JSON nesting depth at the parser level. If the contract in Section 6 must be **fully strict**, production code should integrate a JSON Schema validator with appropriate `format` handling or add checks for unknown fields, nesting depth, and application constraints.
 
-Ví dụ sử dụng API **Jackson 2.x** (`com.fasterxml.jackson.*`). Nếu dự án sử dụng Jackson 3.x với namespace/API mới, hãy dùng biến thể tương ứng và để BOM của nền tảng quản lý dependency. Trong mọi trường hợp, cần kiểm tra bằng test rằng parser từ chối cả nội dung thừa sau một JSON hợp lệ, JSON lồng quá sâu và những field trùng tên theo chính sách contract.
+The example uses the **Jackson 2.x** API (`com.fasterxml.jackson.*`). If your project uses Jackson 3.x with updated namespaces/APIs, use the corresponding variant and let your platform BOM manage dependencies. In all cases, verify via tests that the parser rejects trailing content after valid JSON, excessively nested JSON, and duplicate keys per contract policy.
 
-Với dữ liệu nghiệp vụ lớn hoặc nhiều phiên bản, nên dùng công cụ sinh/schema validation được kiểm thử và quản lý hợp đồng tập trung, thay vì để từng consumer viết logic validation riêng không nhất quán.
+For large domain models or many versions, use tested schema-generation/validation tools and centralized contract governance instead of having each consumer write inconsistent custom checks.
 
-### 7.3. Tránh ghi payload lỗi vào log công khai
+### 7.3. Avoid Logging Invalid Payloads Publicly
 
-Khi validation thất bại, log dạng:
+When validation fails, log in this style:
 
 ```text
 consumer=inventory-reservation
@@ -558,24 +558,24 @@ field=items[0].quantity
 action=REJECT_TO_DLQ
 ```
 
-Thông tin trong log trên là ví dụ định dạng; parser cần bổ sung đường dẫn trường cụ thể nếu muốn hiển thị `items[0].quantity`. Không ghi trọn body vào log vì message có thể chứa địa chỉ email, số điện thoại, token hoặc dữ liệu nhạy cảm. DLQ cũng cần ACL, thời gian giữ và chính sách xử lý dữ liệu riêng.
+The log above illustrates the format; the parser must track the concrete field path if you want to emit `items[0].quantity`. Never log the entire body because messages may hold emails, phone numbers, tokens, or sensitive data. DLQs also need ACLs, retention policies, and dedicated data-handling rules.
 
-## 8. Khai báo DLX và DLQ cho message không hợp lệ
+## 8. Declaring DLX and DLQ for Invalid Messages
 
-Để minh họa cụ thể, tạo một queue đầu vào và một queue chứa message bị từ chối:
+To illustrate concretely, create an input queue and a queue for rejected messages:
 
 ```mermaid
 flowchart LR
     P["Publisher"] -->|"default exchange: routing key orders.validation.incoming"| IN[("orders.validation.incoming")]
     IN --> C["Validation consumer"]
-    C -->|"ACK nếu xử lý thành công"| OK["Done"]
+    C -->|"ACK on success"| OK["Done"]
     C -->|"Reject(requeue=false)"| DLX{"orders.invalid.dlx"}
     DLX -->|"orders.invalid"| DLQ[("orders.invalid")]
 ```
 
-> **Mô hình lab:** dùng queue đơn giản và DLX trực tiếp. Ở production, RabbitMQ khuyến nghị ưu tiên cấu hình DLX qua **policy** để có thể đổi routing mà không phải xóa/khai báo lại queue; các `x-arguments` dưới đây dùng để làm rõ topology trong ví dụ mã.
+> **Lab model:** uses direct queue declaration with explicit DLX arguments. In production, RabbitMQ recommends configuring DLX via **policies** so routing can be altered without deleting/redeclaring queues; the `x-arguments` below clarify topology directly in the code example.
 
-Ví dụ Java client AMQP 0.9.1:
+AMQP 0-9-1 Java client example:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -602,21 +602,21 @@ public final class InvalidMessageTopology {
 }
 ```
 
-Giải thích:
+Explanation:
 
-1. Publisher gửi vào queue `orders.validation.incoming` qua default exchange hoặc exchange khác được bind phù hợp.
-2. Consumer nhận message, chạy parser/schema validation.
-3. Nếu payload sai và consumer gửi `basicReject(tag, false)`, broker áp dụng DLX của queue đầu vào.
-4. Direct exchange `orders.invalid.dlx` dùng routing key `orders.invalid` để chuyển message sang queue `orders.invalid`.
-5. Đội vận hành quan sát DLQ, điều tra lỗi contract, liên hệ producer và phát lại có kiểm soát khi đã sửa nguyên nhân.
+1. Publisher sends to `orders.validation.incoming` via the default exchange or another properly bound exchange.
+2. Consumer receives the message and runs parser/schema validation.
+3. If the payload is invalid and the consumer sends `basicReject(tag, false)`, the broker applies the input queue's DLX.
+4. Direct exchange `orders.invalid.dlx` uses routing key `orders.invalid` to forward the message to `orders.invalid`.
+5. Operations monitors the DLQ, investigates the contract error, coordinates with the producer, and replays safely once the root cause is fixed.
 
-**Cảnh báo topology:** nếu queue `orders.validation.incoming` đã tồn tại với arguments khác, lệnh `queueDeclare` có thể gặp `406 PRECONDITION_FAILED`. Với lab, sử dụng vhost/tên queue mới; không tự xóa queue đang chứa dữ liệu thật để đổi DLX. Ở production, dùng policy phù hợp với loại queue và quy trình thay đổi cấu hình.
+**Topology warning:** if `orders.validation.incoming` already exists with different arguments, `queueDeclare` may fail with `406 PRECONDITION_FAILED`. In labs, use a new vhost or queue name; never delete a queue holding real data just to change its DLX. In production, use policies appropriate to your queue type and change-control workflows.
 
-**Lưu ý:** DLX là cơ chế routing của RabbitMQ; đường truyền dead-letter còn phụ thuộc đích nhận và điều kiện lưu dữ liệu. Quorum queue có tùy chọn at-least-once dead-lettering khi cấu hình đúng và đáp ứng các điều kiện cụ thể; không suy rằng **mọi** cấu hình DLX đều bảo đảm message được chuyển và lưu bền trong mọi failure mode.
+**Note:** DLX is a RabbitMQ routing mechanism; dead-letter delivery also depends on destination and persistence rules. Quorum queues offer at-least-once dead-lettering when properly configured and conditions are met; never assume **every** DLX configuration guarantees messages are transferred and stored durably across every failure mode.
 
-## 9. Java consumer: validate trước, ack/reject sau
+## 9. Java Consumer: Validate First, Ack/Reject After
 
-Mẫu xử lý ở cấp AMQP 0.9.1:
+AMQP 0-9-1 processing pattern:
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -645,8 +645,8 @@ public final class ValidatingConsumer {
                 OrderCreated event = validator.parse(
                         delivery.getBody(), contentType);
 
-                // Phải commit tác động nghiệp vụ và dấu idempotency
-                // trước khi ACK. Hàm do ứng dụng triển khai.
+                // Must commit business effects and idempotency marker
+                // before ACK. Implemented by application.
                 orderService.applyOnce(event);
                 channel.basicAck(tag, false);
 
@@ -656,8 +656,8 @@ public final class ValidatingConsumer {
                 channel.basicReject(tag, false);
 
             } catch (TransientProcessingException transientFailure) {
-                // Đây là chiến lược lab: chuyển lỗi tạm thời sang
-                // luồng xử lý lỗi; production nên có retry/backoff.
+                // Lab strategy: send transient error to error path;
+                // production should use bounded retry/backoff.
                 channel.basicNack(tag, false, false);
             }
         };
@@ -669,19 +669,19 @@ public final class ValidatingConsumer {
 }
 ```
 
-Trong ví dụ, `OrderService` và `TransientProcessingException` là thành phần **do ứng dụng tự định nghĩa**; chỉ trình bày luồng xử lý. Người học cần viết logic idempotency và phân loại ngoại lệ theo nghiệp vụ thực.
+In this example, `OrderService` and `TransientProcessingException` are **application-defined** types purely demonstrating the flow. Learners must implement idempotency and exception classification matching their actual domain.
 
-**Vì sao dùng `autoAck=false`?** Vì consumer cần quyền quyết định: dữ liệu hợp lệ và xử lý thành công thì ACK, dữ liệu invalid thì reject không requeue, lỗi tạm thời thì theo retry policy. Nếu để broker `autoAck=true`, delivery có thể bị đánh dấu hoàn tất ngay khi gửi cho consumer, trước cả validation và lưu dữ liệu.
+**Why use `autoAck=false`?** Because the consumer needs control: valid data that succeeds gets ACKed, invalid data gets rejected without requeue, and transient errors follow the retry policy. With broker `autoAck=true`, deliveries are marked complete the moment they leave for the consumer, before validation or persistence occurs.
 
-**Không dùng catch-all rồi ACK** cho mọi lỗi. Nếu handler xảy ra `NullPointerException` không được phân loại mà bạn ACK, một tác vụ hợp lệ có thể mất mà không được xử lý. Ngược lại, nếu catch-all rồi `nack(requeue=true)`, lỗi lập trình có thể tạo vòng lặp nóng. Cần có **chính sách lỗi không xác định**, báo động và kiểm soát số lần thử.
+**Never catch-all and ACK** every error. If an unclassified `NullPointerException` happens and your code ACKs it, valid business work can be lost permanently. Conversely, catching all errors and calling `nack(requeue=true)` turns programming bugs into hot loops. Maintain an **unclassified-error policy**, alert on it, and bound retry counts.
 
-**Lưu ý vòng đời channel:** delivery tag thuộc channel nhận message. Không gọi `basicAck` trên channel khác; lỗi tag có thể đóng channel. Nếu bạn điều phối xử lý sang thread pool, phải giữ ranh giới channel, thứ tự và `multiple=false` đúng; việc dùng một `Channel` đồng thời cho nhiều thread có rủi ro về thread safety.
+**Channel lifecycle note:** delivery tags belong to the channel that received the message. Never call `basicAck` on another channel; a tag mismatch can close the channel. When handing work off to a thread pool, preserve channel boundaries, ordering, and `multiple=false` properly; sharing one `Channel` across threads carries thread-safety risks.
 
-## 10. Spring AMQP: listener với acknowledgement thủ công
+## 10. Spring AMQP: Listener with Manual Acknowledgement
 
-Với Spring AMQP cho RabbitMQ AMQP 0.9.1, listener có thể lấy `Message` và `Channel`, validate payload rồi chọn hành động.
+With Spring AMQP for RabbitMQ AMQP 0-9-1, a listener can accept `Message` and `Channel`, validate the payload, and choose the right action.
 
-### 10.1. Listener phân loại dữ liệu
+### 10.1. Listener Classifying Data
 
 ```java
 import com.rabbitmq.client.Channel;
@@ -725,19 +725,19 @@ public class OrderCreatedListener {
             channel.basicReject(tag, false);
 
         } catch (TransientProcessingException transientFailure) {
-            // Chuyển đến luồng lỗi/DLQ của lab.
-            // Production có thể dùng bounded retry + backoff.
+            // Route to lab error/DLQ path.
+            // Production can use bounded retry + backoff.
             channel.basicNack(tag, false, false);
         }
     }
 }
 ```
 
-`@RabbitListener(ackMode="MANUAL")` cho phép listener chủ động xác nhận bằng channel. Trong cấu hình tương ứng, đừng bật broker `autoAck=true` vì khi đó message không còn chờ manual acknowledgement.
+`@RabbitListener(ackMode="MANUAL")` lets the listener explicitly acknowledge on the channel. In such configurations, never enable broker `autoAck=true`, as messages would no longer await manual acknowledgement.
 
-Khi dùng **acknowledge mode AUTO của Spring container** (khác broker auto-ack), framework thường ACK sau khi phương thức listener thành công và xử lý lỗi theo error handler/requeue policy. Nếu chọn cách đó, hãy cấu hình error handler để **không retry vô hạn những lỗi fatal**, và bảo đảm invalid message đi đúng tuyến DLQ. Không trộn đồng thời quy trình manual ack và một error interceptor tự ACK cùng delivery.
+When using **Spring container's AUTO acknowledge mode** (distinct from broker auto-ack), the framework typically ACKs after the listener method returns normally and handles exceptions per its error handler/requeue policy. If you choose that mode, configure the error handler **not to retry fatal errors infinitely** and ensure invalid messages reach the DLQ properly. Never mix manual ack calls with an error interceptor that also ACKs the same delivery.
 
-Để Spring có thể inject `OrderCreatedValidator` ở ví dụ, đăng ký bean (nếu ứng dụng chưa có cách đăng ký bean khác):
+To let Spring inject `OrderCreatedValidator`, register a bean (if not registered elsewhere):
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -752,11 +752,11 @@ class ValidationBeans {
 }
 ```
 
-`OrderService` và `TransientProcessingException` là các thành phần nghiệp vụ cần do ứng dụng triển khai; đoạn listener chỉ minh họa lựa chọn acknowledgement và policy lỗi.
+`OrderService` and `TransientProcessingException` are business components for the application to implement; the listener snippet illustrates acknowledgement and error-policy choices only.
 
-### 10.2. Trường hợp converter thất bại trước khi gọi listener
+### 10.2. When the Converter Fails Before Invoking the Listener
 
-Nếu listener có chữ ký:
+Suppose a listener has the signature:
 
 ```java
 @RabbitListener(queues = "orders.validation.incoming")
@@ -765,38 +765,38 @@ public void handle(OrderCreatedDto dto) {
 }
 ```
 
-Spring message converter có thể deserialize payload trước khi phương thức được gọi. Nếu conversion lỗi (JSON hỏng, sai kiểu...), **phương thức listener có thể không chạy**. Vì vậy, try/catch bên trong `handle(...)` **không đủ** để bao phủ mọi lỗi dữ liệu.
+Spring's message converter may deserialize the payload before calling the method. If conversion fails (corrupted JSON, wrong type...), **the listener method may never run**. Therefore, a `try/catch` inside `handle(...)` is **insufficient** to handle all data errors.
 
-Có hai hướng:
+Two options:
 
-- **Nhận raw `Message`**, tự parse/validate và manual ack/reject như ví dụ; phù hợp khi cần kiểm soát phân loại lỗi chi tiết.
-- **Dùng converter + error handler của listener container**: khai báo conversion exceptions là non-retryable/fatal, cấu hình requeue/dead-letter đúng và kiểm thử bằng payload sai. Cơ chế như `ConditionalRejectingErrorHandler` và `AmqpRejectAndDontRequeueException` trong Spring Rabbit hỗ trợ từ chối các message không phù hợp, nhưng hành vi phụ thuộc phiên bản và cấu hình; phải đọc reference của phiên bản dự án đang dùng.
+- **Receive raw `Message`**, parse/validate manually, and manual ack/reject as shown above; ideal when granular error classification is required.
+- **Use a converter + listener container error handler**: mark conversion exceptions as non-retryable/fatal, configure requeue/dead-letter behavior properly, and test with malformed payloads. Mechanisms like `ConditionalRejectingErrorHandler` and `AmqpRejectAndDontRequeueException` in Spring Rabbit help reject bad messages, though exact behavior depends on version and setup; consult the reference docs for your project's version.
 
-Một Java DTO có Bean Validation annotations (`@NotBlank`, `@NotNull`, `@Positive`...) cũng hữu ích, nhưng cần bảo đảm Bean Validation **thực sự được kích hoạt** trên đường message listener; chỉ thêm annotation vào class không làm RabbitMQ hoặc mọi message converter tự kiểm tra.
+A Java DTO with Bean Validation annotations (`@NotBlank`, `@NotNull`, `@Positive`...) also helps, provided Bean Validation is **actually wired and invoked** on the message listener path; merely adding annotations to a class does not make RabbitMQ or every converter validate automatically.
 
-### 10.3. Chọn cách nào?
+### 10.3. Which Approach Should You Choose?
 
-| Cách | Ưu điểm | Điều phải kiểm tra |
+| Approach | Pros | What Must Be Verified |
 |---|---|---|
-| Raw `Message` + validator + manual ack | Chủ động phân loại lỗi và ghi mã lỗi; dễ chọn reject theo policy | Đảm bảo mọi nhánh xử lý xác nhận đúng một lần, xử lý ngoại lệ ngoài dự kiến |
-| DTO converter + container error handler | Ít boilerplate, tích hợp Spring | Lỗi xảy ra trước listener; phải cấu hình non-requeue/retry/DLQ và validator được gọi thật |
-| Schema validator tích hợp vào adapter | Contract rõ ràng, có thể chia sẻ giữa các service | Tương thích schema version, hiệu năng, giới hạn payload và cách báo lỗi |
-| Quarantine service riêng | Có lịch sử, workflow sửa/replay | Tăng thêm hạ tầng, cần bảo vệ dữ liệu và tránh publish lại trùng |
+| Raw `Message` + validator + manual ack | Full control over error classification and error codes; easy policy-driven reject | Ensure every branch confirms exactly once; handle unexpected exceptions |
+| DTO converter + container error handler | Less boilerplate, Spring-idiomatic | Errors occur before listener; configure non-requeue/retry/DLQ and verify validator runs |
+| Schema validator inside adapter | Explicit contract, shareable across services | Schema version compatibility, performance, payload limits, error reporting |
+| Dedicated quarantine service | Full audit history, repair/replay workflows | Extra infrastructure, data protection, avoiding duplicate republishes |
 
-Trong toàn bộ trường hợp, **kết quả validation phải dẫn đến quyết định delivery rõ ràng**. Để message ở trạng thái Unacked vô thời hạn cũng không phải một chính sách lỗi.
+In all cases, **validation outcomes must produce an explicit delivery decision**. Leaving messages stuck Unacked indefinitely is not a valid error policy.
 
-## 11. Publisher cũng phải kiểm tra trước khi gửi
+## 11. Publishers Must Validate Before Sending Too
 
-Consumer là tuyến phòng thủ cuối cùng, nhưng producer vẫn có trách nhiệm:
+The consumer is the last line of defense, yet the producer remains responsible for:
 
-- Tạo message theo hợp đồng đã công bố, kiểm tra required/type/value trước khi publish.
-- Điền `contentType`/`contentEncoding` và version chính xác; khi dùng JSON converter, xác minh property thực tế.
-- Giữ `eventId` ổn định khi publish lại cùng sự kiện, thay vì tạo ID mới mỗi lần retry.
-- Dùng publisher confirms và xử lý mandatory returns khi cần biết message được broker chấp nhận và có tuyến nhận hợp lệ.
-- Không phát message quá lớn; tách blob/file lớn sang object storage và chỉ gửi tham chiếu an toàn khi phù hợp.
-- Không đưa secret vào body, headers hoặc log; bảo đảm user/vhost/ACL của publisher đúng quyền.
+- Constructing messages matching the published contract, checking required/type/value rules prior to publish.
+- Populating `contentType`/`contentEncoding` and version accurately; when using JSON converters, verifying the emitted properties.
+- Keeping `eventId` constant when republishing the same event instead of minting new IDs on every retry.
+- Using publisher confirms and handling mandatory returns when confirmation of broker acceptance and valid routing is required.
+- Avoiding oversized messages; offloading large blobs/files to object storage and sending safe references when appropriate.
+- Keeping secrets out of bodies, headers, and logs; ensuring publisher user/vhost/ACLs obey least privilege.
 
-Ví dụ publisher Java AMQP 0.9.1:
+AMQP 0-9-1 Java publisher example:
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -822,21 +822,21 @@ public final class OrderPublisher {
                 "", "orders.validation.incoming", true,
                 properties, json.getBytes(StandardCharsets.UTF_8));
 
-        // Confirm không thay thế xử lý mandatory return nếu unroutable.
+        // Confirm does not replace mandatory return handling if unroutable.
         channel.waitForConfirmsOrDie(5000);
     }
 }
 ```
 
-Trong ví dụ, một ứng dụng chạy thật phải đăng ký **return listener/callback** để xử lý trường hợp publish với `mandatory=true` nhưng không được route. Đồng thời phải xử lý confirm nacks, timeout và lỗi kết nối. Gọi `waitForConfirmsOrDie` chỉ chứng minh một phần đường publish, **không chứng minh consumer đã validate hoặc xử lý nghiệp vụ**.
+In a real application, register a **return listener/callback** to catch `mandatory=true` unroutable messages. Also handle confirm nacks, timeouts, and connection failures. Calling `waitForConfirmsOrDie` only verifies part of the publish path—**it does not prove the consumer validated or processed the business work**.
 
-## 12. Schema evolution: trường mới, kiểu mới và phiên bản mới
+## 12. Schema Evolution: New Fields, New Types, and New Versions
 
-Message contract thay đổi theo thời gian; cùng một queue có thể còn message được gửi bằng phiên bản cũ.
+Message contracts evolve over time; a queue may still contain messages emitted under older versions.
 
-### 12.1. Thêm trường tùy chọn
+### 12.1. Adding an Optional Field
 
-Publisher phiên bản mới thêm `salesChannel`:
+A new publisher version adds `salesChannel`:
 
 ```json
 {
@@ -850,16 +850,16 @@ Publisher phiên bản mới thêm `salesChannel`:
 }
 ```
 
-Nếu consumer dùng `additionalProperties=false`, field mới bị reject. Nếu contract cho phép unknown fields, consumer cũ có thể tiếp tục dùng các field mình hiểu. Lựa chọn **strict vs tolerant** phải được công bố và kiểm thử:
+If consumers enforce `additionalProperties=false`, new fields get rejected. If the contract permits unknown fields, old consumers keep using the fields they know. The choice of **strict vs. tolerant** must be documented and tested:
 
-- **Strict:** phát hiện nhanh producer gửi sai hợp đồng, phù hợp với nơi cần thay đổi có kiểm soát.
-- **Tolerant với unknown fields:** hỗ trợ tiến hóa không phá vỡ ứng dụng cũ; vẫn phải strict cho **kiểu và giá trị các trường consumer thực sự dùng**.
+- **Strict:** quickly catches out-of-contract publishers; suits tightly governed schemas.
+- **Tolerant of unknown fields:** allows non-breaking evolution for legacy apps; still stay strict on **types and values of fields the consumer actually uses**.
 
-### 12.2. Đổi kiểu của trường đã tồn tại
+### 12.2. Changing the Type of an Existing Field
 
-Đổi `quantity` từ Integer thành String hoặc `orderId` từ String thành Object thường là **breaking change** với consumer cũ. Không nên xem đó là “thêm tính năng” tương thích ngược.
+Changing `quantity` from Integer to String or `orderId` from String to Object is usually a **breaking change** for old consumers. Do not treat it as a backward-compatible "enhancement."
 
-Lựa chọn an toàn hơn là tạo version mới:
+A safer option is introducing a new version:
 
 ```json
 {
@@ -874,196 +874,196 @@ Lựa chọn an toàn hơn là tạo version mới:
 }
 ```
 
-Đây chỉ là cấu trúc trích đoạn để minh họa breaking change, **không phải message v2 đầy đủ**. Khi version 2 được phát, cần công bố contract hoàn chỉnh, nâng cấp consumer, cân nhắc chạy song song v1/v2 và định tuyến tương ứng. Consumer v1 không nên tự biến dữ liệu v2 thành v1 bằng các giá trị đoán mò.
+This is an excerpt illustrating a breaking change, **not a complete v2 message**. When releasing version 2, publish the complete contract, upgrade consumers, consider running v1/v2 side by side, and route accordingly. V1 consumers should never try to synthesize missing v1 data from v2 using guesses.
 
-### 12.3. Message phiên bản chưa được hỗ trợ
+### 12.3. Unsupported Message Versions
 
-Chính sách có thể là:
+Policies can include:
 
-1. Nếu hệ thống có consumer hiểu v2, định tuyến sang queue/consumer tương ứng.
-2. Nếu chỉ có consumer v1, **quarantine** message v2 để tránh xử lý sai.
-3. Phát cảnh báo “UNSUPPORTED_VERSION” tới producer/nhóm sở hữu contract.
-4. Sau khi consumer được nâng cấp và kiểm tra, phát lại message theo quy trình replay.
+1. If v2-capable consumers exist, route to the corresponding queue/consumer.
+2. If only v1 consumers exist, **quarantine** v2 messages to prevent misprocessing.
+3. Emit an `"UNSUPPORTED_VERSION"` alert to the producer/contract owners.
+4. Once consumers are upgraded and verified, replay the messages through a controlled replay workflow.
 
-Đừng đặt mọi message v2 vào vòng retry vô hạn của consumer v1; nâng cấp phần mềm mới là hành động sửa nguyên nhân.
+Never send v2 messages into an infinite retry loop on v1 consumers; upgrading the software is what resolves the root cause.
 
-## 13. Hạn chế tải và bảo mật khi nhận message
+## 13. Load Limits and Security When Receiving Messages
 
-Payload sai không chỉ do bug. Có thể có message chủ đích gây tốn CPU/bộ nhớ:
+Invalid payloads are not always accidental bugs. Messages can intentionally target CPU/memory:
 
-- JSON cực lớn hoặc lồng nhau quá sâu.
-- Mảng `items` có hàng triệu phần tử.
-- Chuỗi rất dài gây phình log/DB.
-- Payload chứa secret, câu lệnh SQL hoặc ký tự điều khiển trong trường nghiệp vụ.
-- Header tự nhận một tenant hoặc vai trò không được phép.
+- Extremely large or deeply nested JSON.
+- An `items` array with millions of entries.
+- Huge strings bloating logs or DB columns.
+- Payloads injecting secrets, SQL statements, or control characters into business fields.
+- Self-declared headers claiming unauthorized tenants or roles.
 
-Cần kết hợp các biện pháp:
+Combine defenses:
 
-| Rủi ro | Biện pháp |
+| Risk | Mitigation |
 |---|---|
-| Body quá lớn | Giới hạn kích thước payload ở producer và consumer; dùng broker max-message-size phù hợp khi cần |
-| JSON lồng sâu | Giới hạn nesting/parser depth ở JSON library, tránh parse không kiểm soát |
-| Item quá nhiều | `maxItems`/ràng buộc tương ứng; validate sớm |
-| Thông điệp không hợp lệ gửi liên tục | Giới hạn tốc độ, phân quyền publish, quan sát invalid rate, ngưỡng cảnh báo |
-| DLQ tăng không giới hạn | Quota/TTL/lưu trữ, cảnh báo backlog và quy trình triage |
-| Dữ liệu nhạy cảm bị leak | Không log body; hạn chế quyền đọc DLQ, mã hóa vận chuyển và chính sách retention |
-| Dữ liệu trùng | Idempotency theo `eventId` trong cùng giao dịch với side effect |
-| Cross-tenant | Xác thực user/vhost và kiểm tra tenant dựa trên thông tin tin cậy, không chỉ header tự khai |
+| Oversized body | Enforce payload size limits at producer and consumer; use broker `max_message_size` as appropriate |
+| Deeply nested JSON | Bound parser/nesting depth in JSON library; avoid uncontrolled parsing |
+| Excessive array items | `maxItems`/matching bounds; validate early |
+| Flood of invalid messages | Rate limiting, publish ACLs, invalid-rate monitoring, alert thresholds |
+| Unbounded DLQ growth | Quotas/TTLs/storage limits, backlog alerts, triage workflow |
+| Sensitive data leaks | Never log bodies; restrict DLQ read permissions, encrypt in transit, enforce retention |
+| Duplicate data | Idempotency by `eventId` in the same transaction as side effects |
+| Cross-tenant tampering | Authenticate user/vhost and verify tenant ownership against trusted sources, not self-declared headers |
 
-Hạn chế số consumer, prefetch và tài nguyên xử lý cũng là phần của chính sách này. Một queue có rất nhiều invalid message vẫn có thể chiếm CPU validation, gây áp lực lên broker và làm chậm message tốt. Việc từ chối có kiểm soát giúp không giữ một vòng retry nóng, nhưng không thay thế rate limiting và phân quyền.
+Limiting consumer counts, prefetch, and processing resources is also part of this defense. A queue flooded with invalid messages still burns validation CPU, pressures the broker, and slows valid traffic. Controlled rejection stops hot retry loops, yet does not replace rate limiting and authorization.
 
-## 14. Quan sát và vận hành DLQ
+## 14. Observing and Operating DLQs
 
-Với message invalid, nên lưu dữ liệu quan sát **đủ để tìm producer và quyết định xử lý**, nhưng không tiết lộ nội dung nhạy cảm.
+For invalid messages, record enough observability data **to identify the producer and decide remediation**, without exposing sensitive content.
 
-Các metric gợi ý:
+Recommended metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `messages_validated_total` | Tổng số message đã kiểm tra |
-| `messages_invalid_total{reason=...}` | Số message không đạt contract, phân loại theo mã lỗi ổn định |
-| `messages_rejected_total` | Số message bị reject/nack không requeue |
-| `dlq_messages_ready` | Số message đang chờ trong DLQ |
-| `dlq_oldest_age_seconds` | Tuổi message lâu nhất cần điều tra |
-| `consumer_redeliveries_total` | Tần suất giao lại message |
-| `publisher_unroutable_total` | Message không có tuyến đích, nếu có theo dõi returns |
-| `schema_version_total{version=...}` | Xu hướng phiên bản được gửi/nhận |
+| `messages_validated_total` | Total messages validated |
+| `messages_invalid_total{reason=...}` | Invalid messages failing contract, grouped by stable error code |
+| `messages_rejected_total` | Messages rejected/nacked without requeue |
+| `dlq_messages_ready` | Messages currently waiting in the DLQ |
+| `dlq_oldest_age_seconds` | Age of the oldest message awaiting investigation |
+| `consumer_redeliveries_total` | Message redelivery frequency |
+| `publisher_unroutable_total` | Unroutable messages if returns are tracked |
+| `schema_version_total{version=...}` | Volume breakdown by schema version sent/received |
 
-**Lưu ý nhãn metric:** không gắn `eventId`, `orderId` hoặc message ID vào label của hệ metric dạng time-series; chúng có cardinality cao. Đưa chúng vào log/trace có chính sách truy cập phù hợp.
+**Metric label warning:** never put `eventId`, `orderId`, or message IDs into time-series metric labels; they have unbounded cardinality. Put them in access-controlled logs/traces instead.
 
-Vận hành DLQ theo chu trình:
+Operate DLQs in a clear cycle:
 
-1. **Phát hiện:** cảnh báo số invalid mới tăng hoặc DLQ vượt ngưỡng.
-2. **Phân loại:** phân nhóm theo `errorCode`, producer, version, consumer và thời điểm bắt đầu.
-3. **Tìm nguyên nhân:** mapping lỗi giữa producer/consumer, deployment mới, schema thay đổi, message converter hoặc data migration.
-4. **Khắc phục:** sửa producer, bổ sung consumer hỗ trợ version, sửa contract hoặc dữ liệu nguồn.
-5. **Replay có kiểm soát:** chọn message đủ điều kiện, bảo toàn `eventId` để chống trùng, giới hạn tốc độ phát lại, theo dõi confirm và kết quả xử lý.
-6. **Đóng sự cố:** xác minh invalid rate giảm, DLQ được xử lý và không còn lặp lỗi.
+1. **Detect:** alert on spikes in invalid rate or DLQ thresholds.
+2. **Triage:** group by `errorCode`, producer, version, consumer, and onset timestamp.
+3. **Root cause:** mapping bugs between producer/consumer, new deployments, schema changes, converters, or data migrations.
+4. **Remediate:** fix producer, deploy consumer supporting the version, update contract or source data.
+5. **Controlled replay:** select eligible messages, preserve `eventId` for deduplication, rate-limit replay, monitor confirms and outcomes.
+6. **Close incident:** confirm invalid rate drops, DLQ drains, and errors do not recur.
 
-Không dùng `purge` DLQ để “xóa dấu vết lỗi” trước khi điều tra. Purge sẽ xóa message Ready đang chờ trong queue nhưng không giải quyết nguyên nhân và không tự lưu lại nơi khác.
+Never use DLQ `purge` to "wipe out error traces" before investigating. Purging deletes ready messages in the queue without fixing the cause or backing them up elsewhere.
 
-## 15. Bài thực hành: gửi message hợp lệ và message lỗi
+## 15. Lab Exercise: Sending Valid and Invalid Messages
 
-**Yêu cầu:** một RabbitMQ lab riêng có AMQP 0.9.1 (ví dụ image `rabbitmq:4.4.1-management`), Java client và Jackson hoặc ứng dụng Spring AMQP. Dùng đúng queue `orders.validation.incoming` và DLQ `orders.invalid` trong **một vhost dành riêng cho lab**; nếu các tên này đã được dùng trong môi trường khác, chọn tiền tố khác để tránh xung đột.
+**Requirements:** a dedicated RabbitMQ lab supporting AMQP 0-9-1 (e.g., `rabbitmq:4.4.1-management` image), Java client + Jackson or a Spring AMQP app. Use `orders.validation.incoming` and DLQ `orders.invalid` in a **dedicated lab vhost**; if those names are taken elsewhere, choose a distinct prefix to avoid collisions.
 
-### 15.1. Chuẩn bị topology
+### 15.1. Topology Setup
 
-1. Khởi động broker và bảo đảm có connection AMQP.
-2. Chạy code `InvalidMessageTopology.declare(channel)` ở Mục 8, hoặc tạo cùng topology qua Management UI.
-3. Chạy listener với `autoAck=false`. Xác nhận listener và broker dùng cùng vhost.
-4. Kiểm tra `orders.validation.incoming` và `orders.invalid` đều tồn tại.
-5. Ghi lại `messages_ready`, `messages_unacknowledged`, `consumers` ở cả hai queue.
+1. Start the broker and verify AMQP connectivity.
+2. Run `InvalidMessageTopology.declare(channel)` from Section 8, or create the same topology via Management UI.
+3. Start the listener with `autoAck=false`. Confirm listener and broker share the same vhost.
+4. Verify both `orders.validation.incoming` and `orders.invalid` exist.
+5. Note initial `messages_ready`, `messages_unacknowledged`, and `consumers` on both queues.
 
-### 15.2. Bộ dữ liệu thử
+### 15.2. Test Dataset
 
-| Test | Thay đổi so với contract hợp lệ | Kỳ vọng validation | Chính sách |
+| Test | Variation from Valid Contract | Expected Validation | Policy |
 |---|---|---|---|
-| T1 | Message `OrderCreated` đầy đủ | **PASS** | Thực hiện nghiệp vụ rồi ACK |
-| T2 | Bỏ `orderId` | `INVALID_FIELD_TYPE` | Reject, không requeue |
-| T3 | `orderId: null` | `INVALID_FIELD_TYPE` | Reject, không requeue |
-| T4 | `orderId: "   "` | `INVALID_FIELD_VALUE` | Reject, không requeue |
-| T5 | `items[0].quantity: "2"` | `INVALID_FIELD_TYPE` | Reject, không requeue |
-| T6 | `items[0].quantity: 2.5` | `INVALID_FIELD_TYPE` | Reject, không requeue |
-| T7 | `items[0].quantity: 0` | `INVALID_FIELD_VALUE` | Reject, không requeue |
-| T8 | `items: {}` | `INVALID_ITEMS` | Reject, không requeue |
+| T1 | Complete `OrderCreated` message | **PASS** | Run business logic, then ACK |
+| T2 | Omit `orderId` | `INVALID_FIELD_TYPE` | Reject, do not requeue |
+| T3 | `orderId: null` | `INVALID_FIELD_TYPE` | Reject, do not requeue |
+| T4 | `orderId: "   "` | `INVALID_FIELD_VALUE` | Reject, do not requeue |
+| T5 | `items[0].quantity: "2"` | `INVALID_FIELD_TYPE` | Reject, do not requeue |
+| T6 | `items[0].quantity: 2.5` | `INVALID_FIELD_TYPE` | Reject, do not requeue |
+| T7 | `items[0].quantity: 0` | `INVALID_FIELD_VALUE` | Reject, do not requeue |
+| T8 | `items: {}` | `INVALID_ITEMS` | Reject, do not requeue |
 | T9 | `schemaVersion: 99` | `UNSUPPORTED_VERSION` | Reject/quarantine |
-| T10 | JSON bị cắt dở | `INVALID_JSON` | Reject, không requeue |
-| T11 | `contentType: text/plain` | `UNSUPPORTED_CONTENT_TYPE` | Reject, không requeue |
-| T12 | Payload đúng nhưng `OrderService` báo DB tạm lỗi | Pass validation, lỗi processing | Retry có giới hạn hoặc chuyển luồng lỗi |
+| T10 | Truncated JSON | `INVALID_JSON` | Reject, do not requeue |
+| T11 | `contentType: text/plain` | `UNSUPPORTED_CONTENT_TYPE` | Reject, do not requeue |
+| T12 | Valid payload but `OrderService` simulates transient DB error | Passes validation, fails processing | Bounded retry or error path |
 
-**Lưu ý:** bảng phản ánh **parser cụ thể ở Mục 7**, nên `INVALID_FIELD_TYPE` được dùng cho cả trường thiếu hoặc null. Khi xây API lỗi chuẩn của tổ chức, có thể tách thành `MISSING_FIELD`, `NULL_FIELD` và `WRONG_TYPE` nếu việc phân biệt mang lại giá trị.
+**Note:** this table reflects the **specific parser in Section 7**, where `INVALID_FIELD_TYPE` covers both missing and null fields. When building an organization-wide error taxonomy, you can split into `MISSING_FIELD`, `NULL_FIELD`, and `WRONG_TYPE` if finer granularity adds value.
 
-### 15.3. Publish thử trong Management UI
+### 15.3. Test Publishing in Management UI
 
-Từ Management UI:
+From Management UI:
 
-1. Mở **Exchanges → (AMQP default)** hoặc exchange khác đã có binding phù hợp với queue.
-2. Chọn routing key `orders.validation.incoming` nếu dùng default exchange.
-3. Đặt property `content_type = application/json` (tên trường trong UI có thể khác theo phiên bản).
-4. Dán body JSON theo từng test và publish.
-5. Quan sát console/log consumer, queue depth ở nguồn và DLQ.
+1. Open **Exchanges → (AMQP default)** or another exchange bound to the queue.
+2. Enter routing key `orders.validation.incoming` if using the default exchange.
+3. Set property `content_type = application/json` (field label may vary slightly by UI version).
+4. Paste each test JSON body and publish.
+5. Watch consumer console/logs and queue depths at both source queue and DLQ.
 
-Nếu bạn gửi JSON từ Java client, dùng `contentType("application/json")` và `UTF-8` giống Mục 11. Đừng lấy mỗi việc UI hiện “publish succeeded” làm bằng chứng message hợp lệ: consumer còn phải chạy validation.
+If publishing from Java client, set `contentType("application/json")` and `UTF-8` as in Section 11. Never treat the UI's "publish succeeded" message as proof the message is valid: the consumer must still run validation.
 
-### 15.4. Kết quả cần quan sát
+### 15.4. Expected Observations
 
-Với T1:
-
-```text
-source queue: message được giao, xử lý rồi ACK
-DLQ: không có message T1 do validation reject
-database: ghi nhận đúng một tác động nghiệp vụ theo eventId
-```
-
-Với T2–T11, nếu DLX/binding được cấu hình và hoạt động:
+For T1:
 
 ```text
-consumer log: có mã lỗi phù hợp
-source queue: message invalid không nằm lại để retry vô hạn
-DLQ: có message được dead-letter để điều tra
-business database: không có tác động nghiệp vụ từ message invalid
+source queue: message delivered, processed, and ACKed
+DLQ: no T1 message rejected by validation
+database: exactly one business effect recorded per eventId
 ```
 
-Với T12, cần kiểm tra chính sách retry/backoff hoặc DLQ của lỗi xử lý tạm thời; đừng quy lỗi DB thành `INVALID_JSON`. Nếu không có cấu hình retry, mã consumer minh họa sẽ `nack(requeue=false)` và chuyển thẳng vào DLQ của lab.
+For T2–T11, with DLX/binding configured and active:
 
-### 15.5. Kiểm tra lỗi DLQ và bảo mật
+```text
+consumer log: matching error code recorded
+source queue: invalid message does not linger in infinite retries
+DLQ: dead-lettered message present for investigation
+business database: zero business side effects from invalid messages
+```
 
-1. Thử cấu hình DLX không có binding đích trong **lab cô lập** để hiểu tại sao không thể mặc định mọi rejected message được giữ bền.
-2. Kiểm tra log không chứa body đầy đủ.
-3. Xác nhận user chỉ có quyền cần thiết trên đúng vhost.
-4. Thử publish thêm một field không được parser kiểm tra; đối chiếu với JSON Schema strict ở Mục 6 và thảo luận khi nào phải bật từ chối unknown field.
-5. Ghi nhận nếu producer sửa lỗi payload rồi publish lại bằng **eventId cũ**, consumer vẫn phải giữ idempotency.
+For T12, verify your retry/backoff policy or transient-error DLQ behavior; never misclassify DB errors as `INVALID_JSON`. Without retry configuration, the demo consumer calls `nack(requeue=false)` and sends straight to the lab DLQ.
 
-## 16. Câu hỏi tự kiểm tra và tình huống thiết kế
+### 15.5. DLQ Failure and Security Checks
 
-1. Broker đã xác nhận publisher confirm; điều đó chứng minh `quantity` là số nguyên dương chưa? Vì sao?
-2. Vì sao `"quantity": "2"` và `"quantity": 2` không tương đương khi contract yêu cầu strict JSON typing?
-3. Đâu là khác biệt giữa thiếu field, field null và field rỗng? Khi nào có thể dùng default?
-4. Một payload sai schema được `basicNack(tag, false, true)` liên tục. Những rủi ro vận hành nào xuất hiện?
-5. Tại sao `basicReject(tag, false)` không tự bảo đảm đã lưu message vào DLQ?
-6. Không đủ hàng có nên bị đánh dấu “invalid message” không? Nêu quy trình ghi nhận kết quả nghiệp vụ.
-7. Lỗi deserialize xảy ra trước khi vào `@RabbitListener` có được catch trong thân listener không? Cách xử lý phù hợp?
-8. Khi publisher thêm một field tùy chọn, contract strict `additionalProperties=false` ảnh hưởng thế nào đến consumer cũ?
-9. Mất ACK sau khi commit database có thể dẫn đến điều gì? Idempotency ngăn sai lệch ra sao?
-10. Khi DLQ tăng rất nhanh, bạn sẽ kiểm tra metric, log và producer version nào trước?
+1. Configure a DLX with no destination binding in an **isolated lab** to observe why rejected messages cannot automatically be assumed preserved.
+2. Verify logs do not print full bodies.
+3. Confirm the user has only required permissions on the intended vhost.
+4. Try publishing an extra undeclared field; compare with the strict JSON Schema in Section 6 and discuss when unknown-field rejection should be enabled.
+5. Verify that if the producer fixes a payload and republishes with the **old `eventId`**, the consumer still preserves idempotency.
 
-Tình huống: Một consumer kho nhận `OrderCreated` nhưng `items[0].quantity="3"`. Dev A đề xuất parse chuỗi thành Integer để “không mất đơn”; dev B đề xuất reject vì producer vi phạm contract. Cần trả lời theo **hợp đồng đã công bố** và mức độ kiểm soát dữ liệu: nếu contract yêu cầu integer, ép kiểu ngầm có thể che giấu lỗi producer và tạo tiền lệ sai; nếu cần tương thích có chủ đích, hãy định nghĩa **migration policy theo version**, kiểm thử và đo số message được chuẩn hóa, chứ không âm thầm đổi kiểu ở tất cả consumer.
+## 16. Self-Check Questions and Design Scenarios
 
-## 17. Checklist trước khi đưa consumer vào môi trường thật
+1. The broker emitted a publisher confirm; does that prove `quantity` is a positive integer? Why or why not?
+2. Why are `"quantity": "2"` and `"quantity": 2` not equivalent when the contract mandates strict JSON typing?
+3. What is the difference between a missing field, a `null` field, and an empty field? When is using a default acceptable?
+4. An invalid-schema payload repeatedly hits `basicNack(tag, false, true)`. What operational risks arise?
+5. Why does `basicReject(tag, false)` not guarantee the message was saved to a DLQ?
+6. Should insufficient stock be classified as an "invalid message"? Outline the workflow for recording the business outcome.
+7. Can deserialization errors occurring before `@RabbitListener` runs be caught inside the listener body? What is the right way to handle them?
+8. When a publisher adds an optional field, how does a strict `additionalProperties=false` contract affect old consumers?
+9. What can happen if ACK is lost after database commit? How does idempotency prevent corruption?
+10. When DLQ depth spikes rapidly, which metrics, logs, and producer versions will you inspect first?
 
-- [ ] Contract có tên event, version, required fields, kiểu, giới hạn và ý nghĩa nghiệp vụ.
-- [ ] Producer và consumer cùng hiểu chính sách unknown fields, null và coercion.
-- [ ] Consumer kiểm tra content type, encoding, JSON/schema, phạm vi và quan hệ giữa các trường.
-- [ ] Parser có giới hạn size/depth và an toàn với input không tin cậy.
-- [ ] Lỗi validation được phân loại khác lỗi nghiệp vụ dự kiến và lỗi hạ tầng tạm thời.
-- [ ] Message invalid không bị requeue vô hạn.
-- [ ] Reject/nack không requeue đi qua DLX/DLQ đã được cấu hình và kiểm thử.
-- [ ] Có cảnh báo và quy trình triage/replay DLQ; retention, quota và quyền truy cập phù hợp.
-- [ ] ACK chỉ sau khi xử lý cần thiết thành công; message trùng được xử lý idempotently.
-- [ ] Publisher confirm/returns được giám sát, nhưng không bị hiểu nhầm là validation.
-- [ ] Log lỗi có mã lỗi và correlation ID, không rò rỉ payload nhạy cảm.
-- [ ] CI có contract tests với payload thiếu field, null, sai kiểu, version mới và oversized.
-- [ ] Spring listener xử lý cả lỗi message converter trước callback.
-- [ ] Đã diễn tập retry, redelivery, message trùng và tình huống DLQ không nhận được.
+Scenario: A warehouse consumer receives `OrderCreated` with `items[0].quantity="3"`. Dev A proposes parsing strings into Integers "so we don't lose orders"; Dev B proposes rejecting because the producer violated the contract. Answer according to the **published contract** and data governance: if the contract specifies an integer, silent coercion masks producer bugs and sets a bad precedent; if temporary compatibility is genuinely needed, define an explicit **versioned migration policy**, test it, and meter coerced messages rather than silently changing parsing across consumers.
 
-## 18. Tổng kết và tài liệu tham khảo
+## 17. Pre-Production Consumer Checklist
 
-**Bốn điều cần ghi nhớ:**
+- [ ] Contract defines event name, version, required fields, types, bounds, and business meaning.
+- [ ] Producer and consumer agree on unknown-field, null, and coercion policies.
+- [ ] Consumer validates content type, encoding, JSON/schema, value bounds, and cross-field constraints.
+- [ ] Parser enforces size/depth limits and defends against untrusted input.
+- [ ] Validation errors are classified separately from expected business rejections and transient infrastructure errors.
+- [ ] Invalid messages are never infinitely requeued.
+- [ ] Reject/nack without requeue flows through a configured and tested DLX/DLQ.
+- [ ] Monitoring alerts and DLQ triage/replay workflows exist; retention, quotas, and access permissions are set.
+- [ ] ACK happens only after required processing succeeds; duplicate messages are handled idempotently.
+- [ ] Publisher confirms/returns are monitored without being mistaken for validation.
+- [ ] Error logs contain error codes and correlation IDs without leaking sensitive payloads.
+- [ ] CI runs contract tests covering missing fields, nulls, wrong types, new versions, and oversized payloads.
+- [ ] Spring listeners handle message-converter errors occurring before callback invocation.
+- [ ] Failure drills cover retries, redeliveries, duplicates, and unreachable DLQ paths.
 
-1. **RabbitMQ chuyển thông điệp; ứng dụng kiểm tra hợp đồng dữ liệu.** Exchange, queue và binding không thay thế schema validation.
-2. **Thiếu trường, null, sai kiểu, sai version và sai giá trị có thể đều là lỗi contract** nhưng cần mã lỗi phân loại rõ để sửa producer và giám sát.
-3. **Invalid message thường phải reject không requeue**, rồi lưu có kiểm soát ở DLQ/quarantine khi đã cấu hình. Lỗi tạm thời cần retry/backoff có giới hạn; lỗi nghiệp vụ bình thường cần kết quả nghiệp vụ riêng.
-4. **ACK và publisher confirm thuộc hai giai đoạn khác nhau.** Chúng không chứng minh JSON đúng hay consumer đã xử lý một cách idempotent nếu ứng dụng chưa có kiểm tra tương ứng.
+## 18. Summary and References
 
-Tài liệu kỹ thuật có thể tra cứu theo đúng phiên bản đang sử dụng:
+**Four key takeaways:**
 
-- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck`, `basicReject`, `basicNack`, publisher confirm.
-- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): điều kiện dead-letter, DLX, routing và lưu ý về policy.
-- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): properties, consumer callback, acknowledgements và channel.
-- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue lifecycle, message limits và các loại queue.
-- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): poison message handling và dead-lettering của quorum queue.
-- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): lỗi listener, `ConditionalRejectingErrorHandler` và non-requeue exceptions.
-- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, converters và acknowledge modes.
-- [JSON Schema Specification](https://json-schema.org/specification): tài liệu chuẩn để định nghĩa và kiểm tra JSON contract.
+1. **RabbitMQ transports messages; applications enforce data contracts.** Exchanges, queues, and bindings do not replace schema validation.
+2. **Missing fields, nulls, type mismatches, unsupported versions, and out-of-range values can all be contract errors** requiring distinct error codes for monitoring and producer fixes.
+3. **Invalid messages should normally be rejected without requeue** and routed safely to a configured DLQ/quarantine. Transient failures require bounded retry/backoff; normal business rejections need dedicated business outcomes.
+4. **ACK and publisher confirm belong to separate stages.** Neither proves JSON validity nor guarantees idempotent execution unless the application implements those checks.
 
-Một hệ thống nhắn tin bất đồng bộ đáng tin cậy cần cả **đường truyền đúng** và **dữ liệu đúng**. Khi consumer validate nghiêm ngặt, phân loại lỗi chính xác và từ chối message theo chính sách quan sát được, RabbitMQ mới giúp các dịch vụ mở rộng mà không để payload lỗi âm thầm làm hỏng nghiệp vụ.
+Technical documentation to consult for your exact versions:
+
+- [RabbitMQ — Consumer Acknowledgements and Publisher Confirms](https://www.rabbitmq.com/docs/confirms): `basicAck`, `basicReject`, `basicNack`, publisher confirms.
+- [RabbitMQ — Dead Letter Exchanges](https://www.rabbitmq.com/docs/dlx): dead-lettering triggers, DLX, routing, and policy notes.
+- [RabbitMQ — Java Client API Guide](https://www.rabbitmq.com/client-libraries/java-api-guide): properties, consumer callbacks, acknowledgements, and channels.
+- [RabbitMQ — Queues](https://www.rabbitmq.com/docs/queues): queue lifecycles, message limits, and queue types.
+- [RabbitMQ — Quorum Queues](https://www.rabbitmq.com/docs/quorum-queues): poison-message handling and quorum queue dead-lettering.
+- [Spring AMQP — Exception Handling](https://docs.spring.io/spring-amqp/reference/amqp/exception-handling.html): listener errors, `ConditionalRejectingErrorHandler`, and non-requeue exceptions.
+- [Spring AMQP — Reference](https://docs.spring.io/spring-amqp/reference/): `@RabbitListener`, converters, and acknowledge modes.
+- [JSON Schema Specification](https://json-schema.org/specification): standard specification for defining and validating JSON contracts.
+
+A reliable asynchronous messaging system requires both the **right delivery path** and the **right data**. Only when consumers validate strictly, classify errors accurately, and reject messages under observable policies does RabbitMQ help services scale without letting malformed payloads silently corrupt business state.

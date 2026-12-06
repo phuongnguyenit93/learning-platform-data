@@ -1,63 +1,63 @@
-# Xác minh cấu hình hiệu lực và kết nối trước khi chạy luồng nghiệp vụ
+# Verifying Effective Configuration and Connectivity Before Running Business Flows
 
-> **Chương:** Spring Boot  
-> **Trọng tâm:** Kiểm tra **cấu hình thực sự được Spring Boot sử dụng**, bean JMS đã được tự cấu hình, broker/queue/permission có sẵn và cơ chế chặn luồng nghiệp vụ cho đến khi các điều kiện bắt đầu được xác nhận. Ví dụ chính dùng **Spring Boot 3.x + Jakarta Messaging + ActiveMQ Artemis**; phần riêng chỉ ra thay đổi cần thiết nếu dùng **ActiveMQ Classic**.
+> **Chapter:** Spring Boot  
+> **Focus:** Verifying the **effective configuration actually used by Spring Boot**, auto-configured JMS beans, broker/queue/permission readiness, and gating business flows until startup prerequisites are confirmed. The primary example uses **Spring Boot 3.x + Jakarta Messaging + ActiveMQ Artemis**; a dedicated section highlights changes needed for **ActiveMQ Classic**.
 
-## 1. Một ứng dụng “STARTED” vẫn có thể gửi và nhận sai chỗ
+## 1. A "STARTED" application can still send and receive in the wrong place
 
-Giả sử Order Worker chạy trong hai môi trường:
+Suppose Order Worker runs in two environments:
 
-- **Local:** Artemis ở `tcp://127.0.0.1:61616`, queue `lab.boot.orders`.
-- **Staging:** broker riêng, credentials và chính sách address/queue khác local.
+- **Local:** Artemis at `tcp://127.0.0.1:61616`, queue `lab.boot.orders`.
+- **Staging:** dedicated broker, with different credentials and address/queue policies from local.
 
-Developer sửa `application.yml` để dùng staging, nhưng container vẫn nhận biến môi trường `SPRING_ARTEMIS_BROKER_URL` từ deployment cũ. Spring Boot khởi động thành công, thậm chí HTTP endpoint trả 200, trong khi JMS listener kết nối **nhầm broker**. Một tình huống khác: đúng broker nhưng sai queue, và Artemis đang bật **auto-create-queues** nên consumer vô tình tạo queue rỗng; không có exception nào báo rằng luồng nghiệp vụ đang dùng sai destination.
+A developer updates `application.yml` to target staging, yet the container still carries an old `SPRING_ARTEMIS_BROKER_URL` environment variable from a previous deployment. Spring Boot starts cleanly and HTTP endpoints even return 200, while the JMS listener connects to the **wrong broker**. Another case: right broker, wrong queue name—and Artemis has **auto-create-queues** enabled, so the consumer silently creates an empty queue; no exception warns that the business flow is reading the wrong destination.
 
-Hai lỗi đó có chung nguyên nhân: chỉ xác minh file cấu hình hoặc startup log, **không xác minh cấu hình hiệu lực và topology broker** trước khi cho producer/consumer chạy.
+Both failures share one root cause: checking only config files or startup logs, **without verifying the effective runtime configuration and broker topology** before allowing producers/consumers to run.
 
 ```mermaid
 flowchart TD
-    A["Config sources<br/>YAML, profile, env, CLI, secret"] --> B["Spring Environment<br/>giá trị hiệu lực"]
+    A["Config sources<br/>YAML, profile, env, CLI, secret"] --> B["Spring Environment<br/>effective values"]
     B --> C["JMS auto-configuration<br/>ConnectionFactory + listener factory"]
     C --> D["Broker handshake<br/>endpoint + credentials + protocol"]
-    D --> E["Destination + ACL + routing<br/>kiểm tra trên broker"]
+    D --> E["Destination + ACL + routing<br/>verified on broker"]
     E --> F{"Preflight PASS?"}
-    F -->|"Có"| G["Cho JMS listeners / publishers chạy"]
-    F -->|"Không"| H["Fail startup hoặc readiness DOWN<br/>KHÔNG xử lý nghiệp vụ"]
+    F -->|"Yes"| G["Allow JMS listeners / publishers to run"]
+    F -->|"No"| H["Fail startup or mark readiness DOWN<br/>DO NOT process business flow"]
 ```
 
-Trong bài này, **preflight** là phép kiểm tra có cấu trúc chạy **trước khi luồng nghiệp vụ JMS hoạt động**. Nó cần đủ mạnh để phát hiện sai môi trường, sai bean/provider và queue không tồn tại, nhưng không được **ACK nhầm message nghiệp vụ**, tạo queue ngoài ý muốn hoặc gửi event thật chỉ để test.
+In this article, **preflight** is a structured check running **before business JMS flows begin**. It must be strong enough to catch wrong environments, wrong beans/providers, and missing queues—without **accidentally ACKing business messages**, creating unintended queues, or emitting real business events just for testing.
 
-### 1.1. Các mức xác minh phải tách biệt
+### 1.1. Verification levels must be kept separate
 
-| Mức | Điều cần xác minh | Ví dụ bằng chứng | Điều **chưa** được chứng minh |
+| Level | What to verify | Example evidence | What is **not** yet proven |
 |---|---|---|---|
-| 1. **Configuration** | Profile, property source và giá trị cuối đã được bind | `Environment`, `/actuator/configprops` được bảo vệ | Broker thật sự truy cập được |
-| 2. **Bean/wiring** | Spring chọn đúng JMS client và `ConnectionFactory`; listener factory không khởi động sớm | Bean type, condition evaluation | Network/auth/protocol hoạt động |
-| 3. **Connection** | Kết nối tới đúng broker, handshake/credentials thành công | Tạo connection/session thực hoặc health indicator | Queue/ACL/routing đúng |
-| 4. **Topology/permissions** | Address, queue, routing type, durable flag và quyền của principal | Management API/JMX, thử tạo consumer/browse có kiểm soát | End-to-end send/receive đã chạy |
-| 5. **Isolated round trip** | Producer gửi marker vào **queue probe riêng**, consumer nhận đúng marker | Correlation ID + broker metrics + ACK | Nghiệp vụ thực/DB đã thành công |
-| 6. **Business readiness** | Cho luồng nghiệp vụ chạy **chỉ sau** preflight; theo dõi sự cố sau startup | Listener registry, readiness endpoint, logs | Broker không bao giờ hỏng sau đó |
+| 1. **Configuration** | Profiles, property sources, and final bound values | `Environment`, secured `/actuator/configprops` | Broker is actually reachable |
+| 2. **Bean/wiring** | Spring picks the right JMS client and `ConnectionFactory`; listener factory does not start early | Bean type, condition evaluation | Network/auth/protocol works |
+| 3. **Connection** | Connects to the right broker; handshake/credentials succeed | Real connection/session creation or health indicator | Queue/ACL/routing are right |
+| 4. **Topology/permissions** | Address, queue, routing type, durable flag, and principal permissions | Management API/JMX, controlled consumer/browse check | End-to-end send/receive succeeded |
+| 5. **Isolated round trip** | Producer sends marker to a **dedicated probe queue**, consumer receives exact marker | Correlation ID + broker metrics + ACK | Real business logic/DB succeeded |
+| 6. **Business readiness** | Start business flows **only after** preflight; monitor runtime health afterward | Listener registry, readiness endpoint, logs | Broker will never fail later |
 
-**Nguyên tắc:** health check báo broker đang chạy không thay cho việc xác minh đúng **destination**, **quyền** và **đường xử lý nghiệp vụ**. Đặc biệt, `Session.createQueue("...")` chỉ tạo một đối tượng destination trong JMS API; nó **không đủ để khẳng định** queue vật lý đã tồn tại trên Artemis.
+**Principle:** a health check showing the broker is up does not replace verifying the **destination**, **permissions**, and **business processing path**. Specifically, `Session.createQueue("...")` only constructs a destination object in the JMS API; it **does not prove** the physical queue exists on Artemis.
 
-## 2. Đầu tiên: chọn đúng starter cho Artemis hoặc ActiveMQ Classic
+## 2. First: choose the right starter for Artemis or ActiveMQ Classic
 
-Trong Spring Boot 3.x, JMS API dùng namespace `jakarta.jms`. Artemis và Classic có các client và cấu hình tự động riêng. Hai URL cùng dùng cổng `61616` **không bảo đảm** giao thức client tương thích; cần kiểm tra acceptor/connector của broker.
+In Spring Boot 3.x, the JMS API uses the `jakarta.jms` namespace. Artemis and Classic have separate clients and auto-configurations. Two URLs using port `61616` **do not guarantee** client protocol compatibility; inspect the broker's acceptors/connectors.
 
-| Thành phần | ActiveMQ **Artemis** | ActiveMQ **Classic** |
+| Component | ActiveMQ **Artemis** | ActiveMQ **Classic** |
 |---|---|---|
-| Starter Spring Boot 3.x | `spring-boot-starter-artemis` | `spring-boot-starter-activemq` |
-| Nhóm property | `spring.artemis.*` | `spring.activemq.*` |
-| URI ví dụ | `spring.artemis.broker-url=tcp://127.0.0.1:61616` | `spring.activemq.broker-url=tcp://127.0.0.1:61616` |
-| Client thường dùng | Artemis client, Core trên native acceptor | Classic client, OpenWire trên connector |
-| JMS namespace trong Spring Boot 3 | `jakarta.jms.*` | Starter/client phải tương thích `jakarta.jms.*`; không lấy tùy ý Classic client `javax.jms` cũ |
-| Broker topology | Address + queue + routing type (`ANYCAST`/`MULTICAST`) | Destination và policy của Classic |
+| Spring Boot 3.x starter | `spring-boot-starter-artemis` | `spring-boot-starter-activemq` |
+| Property group | `spring.artemis.*` | `spring.activemq.*` |
+| Example URI | `spring.artemis.broker-url=tcp://127.0.0.1:61616` | `spring.activemq.broker-url=tcp://127.0.0.1:61616` |
+| Typical client | Artemis client, Core on native acceptor | Classic client, OpenWire on connector |
+| JMS namespace in Spring Boot 3 | `jakarta.jms.*` | Starter/client must support `jakarta.jms.*`; do not grab legacy `javax.jms` Classic clients |
+| Broker topology | Address + queue + routing type (`ANYCAST`/`MULTICAST`) | Classic destinations and policies |
 
-**Dùng một starter cho một kịch bản.** Đưa cả hai starter vào classpath mà không thiết kế bean rõ ràng dễ khiến người học không biết autoconfiguration nào tạo `ConnectionFactory`. Tương tự, nếu project có một bean `ConnectionFactory` tự định nghĩa, auto-configuration có thể **back off**, khiến `spring.artemis.broker-url` không điều khiển bean đó như kỳ vọng.
+**Use one starter per scenario.** Putting both starters on the classpath without explicit bean design obscures which auto-configuration creates `ConnectionFactory`. Similarly, if the project defines a custom `ConnectionFactory` bean, auto-configuration may **back off**, leaving `spring.artemis.broker-url` unable to control that bean as expected.
 
-### 2.1. `pom.xml` cho ví dụ Artemis
+### 2.1. `pom.xml` for the Artemis example
 
-Ví dụ chạy trên Java 17 và Spring Boot 3.3.5. Ở dự án đang hoạt động, dùng BOM/parent Spring Boot của **chính dự án** và phiên bản đã được tổ chức cập nhật bảo mật; số phiên bản ở đây chỉ nhằm cố định một bộ dependency minh họa.
+The example runs on Java 17 and Spring Boot 3.3.5. In active projects, use **your project's** Spring Boot BOM/parent and organization-patched releases; version numbers here serve solely to pin an illustrative dependency set.
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -102,9 +102,9 @@ Ví dụ chạy trên Java 17 và Spring Boot 3.3.5. Ở dự án đang hoạt �
 </project>
 ```
 
-`spring-boot-starter-web` trong lab cung cấp HTTP endpoint để kiểm tra Actuator; **không phải** điều kiện bắt buộc để dùng JMS. Không thêm `artemis-jakarta-client` thủ công với một version khác BOM nếu starter đã cung cấp dependency phù hợp, trừ khi đã kiểm soát tương thích.
+`spring-boot-starter-web` provides HTTP endpoints for checking Actuator in the lab; it is **not** required to use JMS. Do not add `artemis-jakarta-client` manually at a different version than the BOM when the starter already provides it, unless compatibility is verified.
 
-### 2.2. `application.yml` xác định rõ broker native
+### 2.2. `application.yml` explicitly specifying a native broker
 
 ```yaml
 spring:
@@ -138,21 +138,21 @@ management:
         include: health,info
 ```
 
-Giải thích các dòng dễ bỏ qua:
+Key lines often overlooked:
 
-- `spring.artemis.mode=native` yêu cầu kết nối tới broker Artemis **bên ngoài** ứng dụng, không phụ thuộc vào chế độ broker embedded của một số cấu hình.
-- `BROKER_URL` có giá trị mặc định **chỉ dành cho local lab**. Production nên yêu cầu biến môi trường/secret rõ ràng, hạn chế tự rơi về `localhost` khi cấu hình thiếu.
-- `BROKER_USER` và `BROKER_PASSWORD` không có default. Nếu thiếu, placeholder không được resolve đúng và ứng dụng không nên cho JMS chạy.
-- `spring.jms.listener.auto-startup=false` ngăn các container `@JmsListener` được Boot cấu hình tự động chạy **trước khi phép thử preflight hoàn tất**. Đây là điểm then chốt của startup gate ở mục 5.
-- `management.endpoint.health.group.readiness.include=readinessState,jms` đưa sức khỏe JMS vào nhóm readiness khi indicator `jms` tồn tại. **Liveness** không nên phụ thuộc trực tiếp vào broker ngoài để tránh vòng lặp restart ứng dụng lúc broker lỗi.
+- `spring.artemis.mode=native` requires connecting to an **external** Artemis broker rather than falling back to embedded mode under certain classpaths/configurations.
+- `BROKER_URL` has a default **for local labs only**. Production should require explicit environment variables/secrets and avoid silently defaulting to `localhost` when misconfigured.
+- `BROKER_USER` and `BROKER_PASSWORD` have no defaults. If missing, placeholders fail to resolve properly and the app must not start JMS flows.
+- `spring.jms.listener.auto-startup=false` keeps Boot-configured `@JmsListener` containers stopped **until preflight checks pass**. This is the cornerstone of the startup gate in section 5.
+- `management.endpoint.health.group.readiness.include=readinessState,jms` adds JMS health to the readiness group when the `jms` indicator exists. **Liveness** should not depend directly on an external broker so broker hiccups do not trigger pod restart loops.
 
-**Không thay `spring.artemis.*` bằng `spring.activemq.*` khi vẫn dùng starter Artemis.** Đây là hai namespace độc lập. Nếu dùng Classic, đổi starter và bộ property tương ứng như mục 8.
+**Do not replace `spring.artemis.*` with `spring.activemq.*` while still using the Artemis starter.** They are independent namespaces. If using Classic, switch both starter and property set as shown in section 8.
 
-## 3. Configuration precedence: file YAML không phải nguồn sự thật cuối cùng
+## 3. Configuration precedence: YAML files are not the final source of truth
 
-Spring Boot có thể nạp cấu hình từ nhiều nơi: `application.yml`, `application-<profile>.yml`, environment variables, JVM/system properties, command-line arguments, config data bên ngoài hoặc cấu hình tập trung. Khi cùng một property xuất hiện ở nhiều nguồn, **giá trị cuối trong Spring `Environment`** mới là thứ ứng dụng sử dụng theo thứ tự ưu tiên của Boot.
+Spring Boot loads configuration from multiple sources: `application.yml`, `application-<profile>.yml`, environment variables, JVM/system properties, command-line arguments, external config data, or centralized config. When the same property appears in multiple places, **the final value in Spring `Environment`** wins per Boot's precedence rules.
 
-Ví dụ:
+Example:
 
 ```yaml
 # application.yml (base)
@@ -162,30 +162,30 @@ spring:
 ```
 
 ```yaml
-# application-staging.yml (khi profile staging được kích hoạt)
+# application-staging.yml (when staging profile is active)
 spring:
   artemis:
     broker-url: tcp://artemis-staging.internal:61616
 ```
 
-Nếu deployment đồng thời đặt:
+If the deployment simultaneously sets:
 
 ```bash
 export SPRING_PROFILES_ACTIVE=staging
 export SPRING_ARTEMIS_BROKER_URL=tcp://artemis-old.internal:61616
 ```
 
-thì không thể nhìn `application-staging.yml` rồi kết luận ứng dụng sẽ kết nối `artemis-staging.internal`. Biến môi trường `SPRING_ARTEMIS_BROKER_URL` là một nguồn property có thể **ghi đè** giá trị trong file config theo quy tắc ưu tiên của Boot.
+you cannot look at `application-staging.yml` and assume the app will connect to `artemis-staging.internal`. The `SPRING_ARTEMIS_BROKER_URL` environment variable **overrides** file values under Boot precedence rules.
 
-### 3.1. Điều phải ghi nhận lúc startup
+### 3.1. What to record at startup
 
-- **Active profiles**: `local`, `staging`, `prod` hay một tập hợp nhiều profile; không chỉ đọc file mặc định.
-- **Giá trị cuối** của `spring.artemis.mode`, `spring.artemis.broker-url`, `app.jms.business-queue` và `spring.jms.listener.auto-startup`.
-- **Loại bean `ConnectionFactory` được Spring chọn** và có bị wrapping bởi `CachingConnectionFactory`/pool không.
-- **Nguồn property** nếu có xung đột: môi trường, CLI, profile-specific Config Data hoặc bean Java custom.
-- **Secret chỉ hiện diện hay thiếu**, **không ghi ra log mật khẩu hoặc URI chứa token/password**.
+- **Active profiles:** `local`, `staging`, `prod`, or a combination—never look at only the base file.
+- **Final resolved values** for `spring.artemis.mode`, `spring.artemis.broker-url`, `app.jms.business-queue`, and `spring.jms.listener.auto-startup`.
+- **Which `ConnectionFactory` bean type Spring selected**, and whether it is wrapped by `CachingConnectionFactory`/pooling.
+- **Property source** on conflicts: environment, CLI, profile-specific Config Data, or custom Java beans.
+- **Whether secrets are present or missing**, **never logging passwords or URIs containing tokens/passwords**.
 
-Ví dụ chẩn đoán an toàn bằng `Environment`:
+Safe diagnostic reporting via `Environment`:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -213,27 +213,27 @@ public class JmsConfigReport {
             log.info("listenerAutoStartup={}",
                     env.getProperty("spring.jms.listener.auto-startup", "<unset>"));
             log.info("connectionFactoryBeanType={}", cf.getClass().getName());
-            // Không log BROKER_PASSWORD hoặc connection URL chứa credential.
+            // Do not log BROKER_PASSWORD or connection URLs containing credentials.
         };
     }
 }
 ```
 
-Đây là **report cấu hình**, chưa phải test kết nối. Nếu thấy bean `CachingConnectionFactory`, đó có thể là wrapper do Boot quản lý; chưa kết luận underlying client là Artemis chỉ từ tên wrapper. Kiểm tra bean wiring và auto-configuration conditions.
+This is a **configuration report**, not a connectivity test. If `CachingConnectionFactory` appears, it may be a Boot-managed wrapper; do not assume the underlying client is Artemis from the wrapper name alone. Verify bean wiring and auto-configuration conditions.
 
-### 3.2. Công cụ debug của Spring Boot có giới hạn
+### 3.2. Limits of Spring Boot debugging tools
 
-- Bật tạm `--debug` khi chạy local để xem **condition evaluation report**, biết các auto-configuration áp dụng hay bị bỏ qua. Đừng duy trì debug quá mức trên production.
-- **Actuator `/actuator/configprops` và `/actuator/env`** có thể giúp đối chiếu property binding, nhưng chứa thông tin vận hành nhạy cảm. Không mở chúng công khai; nếu cần, cấu hình bảo mật và kiểm soát quyền, không tùy tiện tắt masking giá trị.
-- Actuator `/actuator/health` kiểm tra trạng thái bằng indicator, **không giải thích toàn bộ property precedence**.
-- Đặt log **sanitized** cho tên destination, provider và profile. Không in password, private key, signed URL, hay toàn bộ `System.getenv()`.
+- Temporarily enable `--debug` locally to inspect the **condition evaluation report** and see which auto-configurations matched or missed. Avoid excessive debug output in production.
+- **Actuator `/actuator/configprops` and `/actuator/env`** help cross-check property binding, yet expose sensitive operational data. Never expose them publicly; enforce security/authorization and never casually disable value masking.
+- Actuator `/actuator/health` runs health indicators rather than **explaining full property precedence**.
+- Log **sanitized** destination names, providers, and profiles. Never print passwords, private keys, signed URLs, or full `System.getenv()`.
 
-## 4. Kiểm tra topology Artemis trước khi để listener đọc message
+## 4. Verifying Artemis topology before letting listeners consume messages
 
-Kết nối tới đúng broker chưa đủ. Nếu ứng dụng xử lý nghiệp vụ từ `lab.boot.orders`, nó phải xác nhận có **queue đúng tên, đúng address, routing type ANYCAST, quyền consume phù hợp**. Trên broker được kiểm soát, ví dụ `broker.xml` có:
+Connecting to the right broker is not enough. If the app processes work from `lab.boot.orders`, it must verify **the exact queue name, address, ANYCAST routing type, and consume permissions**. On a controlled broker, `broker.xml` might define:
 
 ```xml
-<!-- Phần tử thêm vào khối <addresses> hiện có dưới <core> -->
+<!-- Elements added to the existing <addresses> block under <core> -->
 <address name="lab.boot.orders">
     <anycast>
         <queue name="lab.boot.orders"/>
@@ -246,7 +246,7 @@ Kết nối tới đúng broker chưa đủ. Nếu ứng dụng xử lý nghiệ
 </address>
 ```
 
-Để việc gõ sai tên không âm thầm tạo destination mới, có thể dùng chính sách auto-create hạn chế **chỉ trong không gian lab đã provision** (chèn vào khối `<address-settings>` đang tồn tại):
+To prevent typos from silently creating new destinations, apply a scoped auto-create restriction **strictly within the provisioned lab namespace** (inserted inside the existing `<address-settings>` block):
 
 ```xml
 <address-setting match="lab.boot.#">
@@ -255,40 +255,40 @@ Kết nối tới đúng broker chưa đủ. Nếu ứng dụng xử lý nghiệ
 </address-setting>
 ```
 
-**Chỉ dùng đoạn này khi đã hiểu cơ chế tự tạo queue hiện hữu.** Nếu ứng dụng dựa vào dynamic queues, vô hiệu hóa auto-create có thể làm chúng ngừng hoạt động. Đừng sửa wildcard rộng toàn broker chỉ để làm bài kiểm tra trên một domain.
+**Use this snippet only when you understand existing queue auto-creation.** If applications depend on dynamic queues, disabling auto-create can break them. Never change a broker-wide wildcard merely to test a single domain.
 
-Trên Artemis Console hoặc management JMX/API, kiểm tra:
+On the Artemis Console or management JMX/API, check:
 
-1. Address `lab.boot.orders` có routing type và queue binding **ANYCAST** đúng với producer/consumer.
-2. Queue `lab.boot.orders` là durable nếu cần giữ message qua restart và được provision ở broker **đúng môi trường**.
-3. Consumer principal có quyền `consume`/`browse` theo kiểu kiểm tra được chọn; producer principal có quyền `send` ở address nguồn.
-4. Queue `lab.boot.probe` là một destination **tách biệt với business queue**, được phép gửi/nhận marker để thực hiện probe nếu triển khai phép thử end-to-end.
-5. Chính sách auto-create, dead-letter, expiry và quyền routing không biến typo thành queue rỗng hoặc sự cố mất message.
+1. Address `lab.boot.orders` has the **ANYCAST** routing type and queue binding expected by producer/consumer.
+2. Queue `lab.boot.orders` is durable if messages must survive restarts, and is provisioned on the **right environment's** broker.
+3. The consumer principal holds `consume`/`browse` rights for the chosen check; the producer principal holds `send` rights on the target address.
+4. Queue `lab.boot.probe` is a destination **separate from the business queue**, permitted to send/receive markers if end-to-end probing is enabled.
+5. Auto-create, dead-letter, expiry, and routing policies will not turn a typo into an empty queue or lost messages.
 
-### 4.1. Vì sao `createQueue` chưa đủ và `QueueBrowser` cũng có điều kiện?
+### 4.1. Why `createQueue` is insufficient and `QueueBrowser` has caveats
 
-`session.createQueue("lab.boot.orders")` là thao tác tạo **đối tượng Java JMS destination**. Nó không đảm bảo server có address/queue đúng. Một phép thử `session.createConsumer(queue)` có thể buộc provider xác nhận queue và quyền consume, nhưng nếu broker bật auto-create thì phép thử có thể **tạo queue ngoài ý muốn**.
+`session.createQueue("lab.boot.orders")` only constructs a **Java JMS destination object**. It does not verify the server has that address/queue. Calling `session.createConsumer(queue)` forces the provider to validate the queue and consume permissions, yet if the broker enables auto-create, that check can **create the queue unintentionally**.
 
-`QueueBrowser` có thể giúp duyệt message mà không ACK, nhưng:
+`QueueBrowser` inspects messages without ACKing them, yet:
 
-- Cần quyền browse thích hợp; không nên cấp quyền rộng chỉ để vượt preflight.
-- Có thể lấy metadata/message nên cần cân nhắc tải và riêng tư.
-- Không chứng minh producer có quyền **send**.
-- Trên một broker auto-create, vẫn cần kiểm tra trước xem destination đã tồn tại hay được tạo do chính probe.
+- Requires `browse` permission; never grant overly broad permissions just to pass preflight.
+- May fetch message metadata/payloads, raising load and privacy considerations.
+- Does not prove the producer has **send** permission.
+- On an auto-create broker, still requires confirming beforehand whether the destination pre-existed or was created by the probe itself.
 
-Vì vậy **source of truth cho topology** là broker management/approved provisioning; client-side preflight nên bổ sung bằng handshake và kiểm tra quyền có kiểm soát, không tự ý tạo hoặc nhận message nghiệp vụ.
+Hence the **source of truth for topology** is broker management/approved provisioning; client-side preflight should complement it with controlled handshakes and permission checks, never arbitrarily creating or consuming business messages.
 
-## 5. Chặn JMS listener startup cho tới khi preflight hoàn tất
+## 5. Blocking JMS listener startup until preflight passes
 
-Chỉ viết `@ApplicationRunner` để kiểm tra kết nối **chưa đủ**: nhiều container `@JmsListener` được khởi động trong giai đoạn khởi tạo Spring context/`SmartLifecycle`, **trước** khi `ApplicationRunner.run()` được gọi. Nếu listener đang bật auto-startup, nó có thể nhận message nghiệp vụ ngay trong lúc preflight chưa chạy.
+Writing an `@ApplicationRunner` alone to test connectivity **is not enough**: many `@JmsListener` containers start during Spring context/`SmartLifecycle` initialization, **before** `ApplicationRunner.run()` executes. With auto-startup enabled, listeners could consume business messages before preflight runs.
 
-**Mô hình đúng cho lab này:**
+**Proper pattern for this lab:**
 
-1. Cấu hình `spring.jms.listener.auto-startup=false` cho listener container factory do Boot cấu hình.
-2. Khởi tạo ứng dụng nhưng giữ JMS listeners ở trạng thái stopped.
-3. `ApplicationRunner` xác minh các điều kiện tối thiểu; nếu thiếu thì **ném exception, làm startup thất bại**.
-4. Nếu đã PASS, gọi `JmsListenerEndpointRegistry.start()` để cho các listener containers đã đăng ký chạy.
-5. Tiếp tục quan sát readiness/health **trong suốt vòng đời**, vì startup PASS không bảo đảm broker không hỏng sau đó.
+1. Set `spring.jms.listener.auto-startup=false` for the Boot-configured listener container factory.
+2. Initialize the application while keeping JMS listeners stopped.
+3. `ApplicationRunner` checks minimal prerequisites; if any fail, **throw an exception to abort startup**.
+4. Only on PASS, call `JmsListenerEndpointRegistry.start()` to start registered listener containers.
+5. Continue monitoring readiness/health **throughout runtime**, since a passing startup check does not prevent the broker from failing later.
 
 ```mermaid
 sequenceDiagram
@@ -296,24 +296,24 @@ sequenceDiagram
     participant R as Preflight Runner
     participant B as Artemis
     participant L as JMS Listener Registry
-    S->>L: Khởi tạo @JmsListener (auto-startup=false)
-    Note over L: Containers chưa chạy / chưa xử lý message
+    S->>L: Initialize @JmsListener (auto-startup=false)
+    Note over L: Containers stopped / not consuming messages
     S->>R: ApplicationRunner.run()
-    R->>B: Tạo connection/session, kiểm tra consumer binding
+    R->>B: Create connection/session, check consumer binding
     alt PASS
-        B-->>R: Kết nối và destination hợp lệ
+        B-->>R: Connection and destination valid
         R->>L: registry.start()
-        L->>B: Bắt đầu JMS consumers
+        L->>B: Start JMS consumers
     else FAIL
         B-->>R: JMSException / invalid topology
         R-->>S: Throw startup exception
-        Note over L: Không mở luồng nghiệp vụ
+        Note over L: Business flow stays closed
     end
 ```
 
-### 5.1. Bootstrap ứng dụng
+### 5.1. Application bootstrap
 
-Tạo `src/main/java/lab/boot/jms/MessagingApplication.java`:
+Create `src/main/java/lab/boot/jms/MessagingApplication.java`:
 
 ```java
 package lab.boot.jms;
@@ -331,11 +331,11 @@ public class MessagingApplication {
 }
 ```
 
-`@EnableJms` kích hoạt cơ chế annotation-driven listener endpoints. Spring Boot có thể cung cấp `jmsListenerContainerFactory` mặc định dựa trên `ConnectionFactory`. Nếu dự án **tự định nghĩa listener factory**, phải chủ động truyền `autoStartup=false` vào đúng factory đó; property của Boot có thể **không điều khiển** một factory viết tay.
+`@EnableJms` activates annotation-driven listener endpoints. Spring Boot provides a default `jmsListenerContainerFactory` backed by `ConnectionFactory`. If the project **defines a custom listener factory**, you must pass `autoStartup=false` directly to that factory; Boot's property may **not control** a hand-built factory.
 
-### 5.2. Preflight fail-fast với ConnectionFactory do Spring inject
+### 5.2. Fail-fast preflight using the Spring-injected ConnectionFactory
 
-Tạo `src/main/java/lab/boot/jms/JmsStartupGate.java`:
+Create `src/main/java/lab/boot/jms/JmsStartupGate.java`:
 
 ```java
 package lab.boot.jms;
@@ -430,20 +430,20 @@ public class JmsStartupGate implements ApplicationRunner {
 }
 ```
 
-**Giải thích chính xác mức bảo đảm của code:**
+**Exact scope of guarantees provided by this code:**
 
-- Inject `ConnectionFactory` nghĩa là kiểm tra **bean mà Spring sẽ dùng**, thay vì lén tạo một factory khác với property hardcode. Wrapper cache/pool có thể xuất hiện; cần xem bean wiring/condition report để hiểu underlying provider.
-- `connection.createSession(...)` và `session.createConsumer(...)` buộc client tương tác với provider; việc tạo consumer còn kiểm tra quyền consume/binding trong cấu hình phù hợp. Vì **không gọi `connection.start()`**, probe không nhận rồi ACK message nghiệp vụ.
-- Khả năng xác minh queue tồn tại bằng `createConsumer` **phụ thuộc vào auto-create**: nếu auto-create bật, nó có thể làm broker tạo destination. Bởi vậy ví dụ này yêu cầu queue được provision trước, auto-create bị vô hiệu hóa cho vùng lab và đã có kiểm tra topology từ management.
-- Code **không kiểm tra quyền send vào business queue**; nếu service vừa sản xuất vừa tiêu thụ, cần management permission check hoặc smoke send trên **probe queue** với đúng principal.
-- Nếu sử dụng failover transport hoặc cache, handshake có thể chịu reconnect/timeout theo chính sách client; đặt **deadline khởi động** và cấu hình timeout kết nối theo đúng provider/version. Không nghĩ `ApplicationRunner` tự đặt giới hạn thời gian cho mọi TCP operation.
-- `registry.start()` bắt đầu vòng đời listener containers nhưng **không có nghĩa ngay lập tức mọi broker subscription đã được mở và ổn định**. Readiness/health và số consumer trên broker vẫn cần được quan sát.
+- Injecting `ConnectionFactory` checks **the exact bean Spring will use**, instead of silently creating another factory with hard-coded properties. A cache/pool wrapper may appear; inspect bean wiring/condition reports to verify the underlying provider.
+- `connection.createSession(...)` and `session.createConsumer(...)` force provider interaction; creating the consumer also checks consume/binding permissions in appropriate setups. Because **`connection.start()` is never called**, the probe never receives or ACKs business messages.
+- Using `createConsumer` to check queue existence **depends on auto-create**: if auto-create is on, the broker can create the destination. That is why this example assumes pre-provisioned queues, auto-create disabled for the lab namespace, and prior management topology checks.
+- The code **does not verify `send` permission on the business queue**; if the service both produces and consumes, run management permission checks or smoke-send on a **probe queue** with the same principal.
+- With failover transports or caching, the handshake may undergo client-configured reconnects/timeouts; configure a **startup deadline** and connection timeouts per provider/version. Do not assume `ApplicationRunner` enforces a timeout on every TCP operation.
+- `registry.start()` initiates listener container lifecycles, which **does not mean every broker subscription is instantaneously open and steady**. Keep observing readiness/health and consumer counts on the broker.
 
-**Giới hạn quản lý lifecycle:** `auto-startup=false` chỉ áp dụng cho các listener containers thực sự dùng factory được cấu hình. Nếu ứng dụng còn `@Scheduled` publisher, `CommandLineRunner` gửi JMS, hoặc worker tự tạo consumer ngoài Spring registry, chúng phải có **startup gate riêng**; không được mặc định runner này đã chặn mọi đường nghiệp vụ của toàn ứng dụng.
+**Lifecycle scope limit:** `auto-startup=false` applies only to listener containers using the configured factory. If the application also runs `@Scheduled` publishers, `CommandLineRunner` JMS senders, or workers creating raw consumers outside Spring's registry, give them their **own startup gates**; never assume this runner blocks every entry point in the application.
 
-### 5.3. Một listener nhỏ để kiểm tra cổng đã mở
+### 5.3. Minimal listener to test opening the gate
 
-Tạo `src/main/java/lab/boot/jms/OrdersListener.java`:
+Create `src/main/java/lab/boot/jms/OrdersListener.java`:
 
 ```java
 package lab.boot.jms;
@@ -460,31 +460,31 @@ public class OrdersListener {
 
     @JmsListener(destination = "${app.jms.business-queue}")
     public void handle(String messageBody) {
-        // LAB only: khong log du lieu nhay cam / payload that.
+        // LAB only: do not log sensitive data / real payloads.
         log.info("LAB_BUSINESS_EVENT_RECEIVED bytesApprox={}",
                 messageBody.length());
-        // Production: goi service nghiep vu va chon transaction/ACK
-        // phu hop thay vi coi logging la hoan tat xu ly.
+        // Production: call business service and choose appropriate
+        // transaction/ACK instead of treating logging as completion.
     }
 }
 ```
 
-Đoạn listener này **có khả năng tiêu thụ message thật** nếu kết nối tới một queue đang có dữ liệu. Chỉ dùng trên `lab.boot.orders`, không trỏ thẳng vào queue production. Nó chỉ minh họa việc listener **không chạy trước** preflight và **bắt đầu chạy sau** `registry.start()`; logic ACK/transaction/database nằm ngoài chủ đề của bài này.
+This listener **will actively consume real messages** if pointed at a populated queue. Use it strictly on `lab.boot.orders`, never against a production queue. It merely demonstrates that the listener **stays idle before** preflight and **starts running after** `registry.start()`; ACK/transaction/database logic is outside this article's scope.
 
-## 6. Optional: round-trip probe an toàn trên queue riêng
+## 6. Optional: safe round-trip probe on a dedicated queue
 
-Khi cần kiểm tra **send và consume** thực sự, hãy sử dụng `lab.boot.probe`, **không gửi marker vào business queue**. Có thể bật:
+When you must verify actual **send and consume**, use `lab.boot.probe`—**never inject markers into the business queue**. Enable with:
 
 ```yaml
 app:
   jms:
-    # Hai key business-queue / probe-queue da dinh nghia o cau hinh chung.
+    # Both business-queue / probe-queue keys are defined in base config.
     verify-roundtrip: true
 ```
 
-Probe dùng một `probeId` duy nhất, message TTL 30 giây và **hai JMS sessions giao dịch độc lập**. Phải `commit` lần gửi trước khi consumer đọc, bởi một message gửi trong transaction **chưa commit** không được xem là đã sẵn sàng để consumer trong session khác nhận.
+The probe uses a unique `probeId`, a 30-second message TTL, and **two independent transacted JMS sessions**. You must `commit` the send before the consumer reads, because an **uncommitted** transactional send is not made available to another session's consumer.
 
-Tạo `src/main/java/lab/boot/jms/JmsProbeRoundTrip.java`:
+Create `src/main/java/lab/boot/jms/JmsProbeRoundTrip.java`:
 
 ```java
 package lab.boot.jms;
@@ -563,29 +563,29 @@ public class JmsProbeRoundTrip {
 }
 ```
 
-**Vì sao probe này đáng tin hơn `createQueue`?** Nó xác minh quyền **send**, khả năng route vào queue probe, quyền **consume**, transaction/ACK và đường network. Tuy nhiên nó vẫn **chỉ chứng minh đường probe**, không chứng minh binding/ACL của một business queue khác. Cần kết hợp bước kiểm tra topology ở mục 4.
+**Why is this probe more reliable than `createQueue`?** It verifies **send** permission, routing into the probe queue, **consume** permission, transactions/ACK, and the network path. Still, it **proves only the probe path**, not the bindings/ACLs of a separate business queue. Pair it with the topology verification in section 4.
 
-**Chi phí và tác dụng phụ được giới hạn nhưng không bằng 0:**
+**Costs and side effects are bounded, though non-zero:**
 
-- Mỗi startup khi bật probe tạo **một message thật**. Nếu broker nhận send nhưng app crash trước receive, marker có thể ở lại đến TTL/expiry. Cấu hình expiry/cleanup/retention cho **probe queue** và cảnh báo nếu backlog probe tăng bất thường.
-- Chạy nhiều replicas cùng lúc có thể tạo nhiều marker; selector `probeId` giúp mỗi replica nhận đúng marker của nó.
-- Nếu receipt commit bị mất phản hồi, vẫn có **unknown outcome** và có thể còn marker; probe cần event ID/monitoring để chẩn đoán, không dùng marker làm giao dịch nghiệp vụ.
-- Không để mọi liveness probe **liên tục gửi/nhận message**: làm tăng tải và journal I/O không cần thiết. Round-trip thích hợp cho startup smoke test hoặc kiểm tra định kỳ ở tần suất thấp với ngân sách rõ.
-- Nếu service không có cả quyền send và consume hoặc không được phép provision probe queue, hãy dùng **management-level checks** tương ứng thay vì mở rộng đặc quyền của tài khoản sản xuất.
+- Every startup with the probe enabled produces **one real message**. If the broker accepts the send and the app crashes before receiving, the marker remains until TTL/expiry. Configure expiry/cleanup/retention on the **probe queue** and alert if probe backlog spikes abnormally.
+- Multiple replicas starting concurrently create multiple markers; the `probeId` selector ensures each replica consumes only its own marker.
+- If the receive commit response is lost, an **unknown outcome** can still leave a marker behind; probes need event IDs/monitoring for diagnostics, never treating markers as business transactions.
+- Never wire liveness probes to **continuously send/receive messages**: that adds unnecessary load and journal I/O. Round-trip probes suit startup smoke tests or low-frequency scheduled checks with an explicit budget.
+- If a service lacks both send and consume rights or cannot provision a probe queue, use **management-level checks** instead of broadening a production account's privileges.
 
-### 6.1. Khác biệt giữa kiểm tra startup và sức khỏe liên tục
+### 6.1. Startup checks vs. continuous health
 
-`JmsStartupGate` chạy **một lần khi ứng dụng khởi động**. Broker có thể chết mười phút sau; JMS listeners cần cơ chế reconnect, bounded retry, shutdown theo lifecycle và quan sát lỗi. Cấu hình Actuator readiness ở mục 2 cung cấp một tín hiệu **trong thời gian chạy**, nhưng health indicator vẫn không kiểm chứng mọi destination.
+`JmsStartupGate` executes **once at application startup**. The broker can still go down ten minutes later; JMS listeners need reconnects, bounded retries, clean lifecycle shutdowns, and error monitoring. The Actuator readiness config in section 2 gives a **runtime signal**, though the health indicator still does not inspect every destination.
 
-Nếu broker là dependency **bắt buộc** để phục vụ traffic, việc readiness phản ánh JMS có thể hợp lý. Nếu service vẫn cung cấp API khác khi JMS down, cần cân nhắc tách readiness theo chức năng; đưa JMS vào readiness toàn bộ service có thể khiến orchestrator rút mọi instance khỏi load balancer dù API đó còn hoạt động.
+If the broker is a **mandatory dependency** for serving traffic, tying readiness to JMS makes sense. If the service still handles other APIs when JMS is down, consider splitting readiness by capability; folding JMS into service-wide readiness can cause orchestrators to pull every instance from the load balancer while other APIs remain healthy.
 
-## 7. Chạy và xác minh với các tình huống lỗi có chủ đích
+## 7. Running and verifying with deliberate failure scenarios
 
-Trước khi chạy, bảo đảm `lab.boot.orders` và `lab.boot.probe` đã được tạo **trên broker Artemis lab**, queue đúng `ANYCAST`, tài khoản có quyền thích hợp và chương trình không trỏ vào hệ thống production. Với đoạn code `OrdersListener`, mọi message được nhận sẽ được xử lý theo ACK policy mặc định; chỉ dùng dữ liệu thử nghiệm.
+Before running, ensure `lab.boot.orders` and `lab.boot.probe` exist **on the lab Artemis broker**, as `ANYCAST` queues, with proper account permissions, and ensure the program does not target production. With `OrdersListener`, any received message is processed under the default ACK policy; use test data only.
 
-### 7.1. Chạy khi cấu hình đúng
+### 7.1. Running with valid configuration
 
-Trong Bash/WSL:
+In Bash/WSL:
 
 ```bash
 export BROKER_URL='tcp://127.0.0.1:61616'
@@ -596,7 +596,7 @@ export SPRING_PROFILES_ACTIVE='local'
 mvn spring-boot:run
 ```
 
-Trong PowerShell:
+In PowerShell:
 
 ```powershell
 $env:BROKER_URL = 'tcp://127.0.0.1:61616'
@@ -607,7 +607,7 @@ $env:SPRING_PROFILES_ACTIVE = 'local'
 mvn spring-boot:run
 ```
 
-Kết quả mong đợi ở **broker lab đúng**:
+Expected output against a **valid lab broker**:
 
 ```text
 profiles=[local]
@@ -620,38 +620,38 @@ JMS_LISTENERS_STARTED
 Started MessagingApplication ...
 ```
 
-Tên bean thực tế có thể là `CachingConnectionFactory` hoặc loại khác tùy phiên bản/configuration. Thứ tự các dòng log không nên được dùng như timestamp tuyệt đối cho listener subscription; quan sát **consumer count** tại queue `lab.boot.orders` để xác nhận listener đã thực sự đăng ký.
+The actual bean type may be `CachingConnectionFactory` or another type depending on version/configuration. Do not treat log line order as absolute proof of listener subscription timing; inspect **consumer count** on queue `lab.boot.orders` to verify the listener actually registered.
 
-Vì lab thêm `spring-boot-starter-web` và Actuator, có thể truy vấn:
+Because the lab includes `spring-boot-starter-web` and Actuator, you can query:
 
 ```bash
 curl -i http://127.0.0.1:8080/actuator/health
 curl -i http://127.0.0.1:8080/actuator/health/readiness
 ```
 
-Nếu indicator `jms` được cấu hình hợp lệ và đang UP, kết quả readiness có thể là `UP`. Điều này cho biết **health check của indicator** đã đạt, không phải bằng chứng event đã được consumer xử lý hoặc queue đúng routing. Với Actuator không có web starter hay khi endpoint không được expose, các URL trên có thể không tồn tại; đó là chuyện cấu hình HTTP management, không nhất thiết là broker lỗi.
+If the `jms` indicator is configured properly and UP, readiness can return `UP`. That shows **the indicator's health check** passed, not proof that consumers processed business events or that queue routing is right. Without the web starter or if endpoints are not exposed, those URLs may not exist; that is HTTP management config, not necessarily a broker failure.
 
-### 7.2. Negative test 1 — Sai endpoint hoặc broker ngừng hoạt động
+### 7.2. Negative test 1 — Wrong endpoint or broker down
 
-Trong **môi trường lab cô lập**, đặt broker URL tới địa chỉ không có server:
+In an **isolated lab environment**, point the broker URL to an unused address:
 
 ```bash
 export BROKER_URL='tcp://127.0.0.1:61699'
 mvn spring-boot:run
 ```
 
-Kết quả cần kiểm tra:
+What to check:
 
-- `ConnectionFactory`/session/consumer creation hoặc quá trình kết nối thất bại. Runner ném exception, ứng dụng **không đạt startup thành công**.
-- Không xuất hiện `JMS_LISTENERS_STARTED`.
-- Queue `lab.boot.orders` trên broker thật vẫn nguyên dữ liệu, không bị preflight ACK.
-- Thời gian fail phụ thuộc transport timeout/reconnect policy; kiểm tra cả **thời gian thất bại**, không chỉ cuối cùng có exception.
+- `ConnectionFactory`/session/consumer creation or connection fails. The runner throws an exception and the app **fails to start**.
+- `JMS_LISTENERS_STARTED` never appears.
+- Queue `lab.boot.orders` on the real broker keeps its messages untouched, never ACKed by preflight.
+- Failure duration depends on transport timeout/reconnect policies; verify **how fast it fails**, not just that an exception eventually occurs.
 
-Nếu app vẫn báo thành công, kiểm tra lại `SPRING_ARTEMIS_BROKER_URL`, command-line overrides, profile và bean `ConnectionFactory` tự định nghĩa: có thể giá trị `BROKER_URL` bạn vừa sửa **không phải nguồn có ưu tiên cao nhất**.
+If the app still starts successfully, inspect `SPRING_ARTEMIS_BROKER_URL`, command-line overrides, profiles, and custom `ConnectionFactory` beans: the `BROKER_URL` you edited may **not be the highest-precedence source**.
 
-### 7.3. Negative test 2 — Sai tên queue nhưng broker có auto-create
+### 7.3. Negative test 2 — Wrong queue name while broker has auto-create enabled
 
-Giả sử cấu hình:
+Suppose you configure:
 
 ```yaml
 app:
@@ -659,48 +659,48 @@ app:
     business-queue: lab.boot.orderz  # Typo: orderz != orders
 ```
 
-- Với auto-create được bật, `createConsumer` có thể **không báo lỗi** vì broker tạo queue `lab.boot.orderz` mới. Preflight vẫn có thể PASS nhưng luồng nghiệp vụ đi sai nơi.
-- Với auto-create bị vô hiệu hóa và queue chưa provision, việc tạo consumer thường thất bại và startup gate giữ listener không chạy.
-- **Dù auto-create bị tắt**, luôn kiểm tra **approved topology** ở management để đảm bảo tên queue, address và broker identity thực sự đúng; auto-create policy không chứng minh bạn kết nối đúng môi trường.
+- With auto-create enabled, `createConsumer` may **throw no error** because the broker creates a new `lab.boot.orderz` queue. Preflight can still PASS while business traffic goes nowhere.
+- With auto-create disabled and the queue unprovisioned, consumer creation fails and the startup gate keeps listeners stopped.
+- **Even with auto-create disabled**, verify **approved topology** in management to confirm exact queue names, addresses, and broker identity; auto-create policies do not prove you hit the right environment.
 
-Đây là lý do thứ tự kiểm tra hợp lý phải là **approved queue specification + runtime broker topology + client handshake**, chứ không chỉ gọi JMS API với một chuỗi tên queue.
+That is why the proper verification order is **approved queue specification + runtime broker topology + client handshake**, not merely calling JMS APIs with a queue string.
 
-### 7.4. Negative test 3 — Đúng broker, sai quyền
+### 7.4. Negative test 3 — Right broker, wrong permissions
 
-Dùng tài khoản thử chỉ có quyền `send` mà không có quyền `consume` ở business queue; startup gate mở consumer sẽ lỗi. Ngược lại, với tài khoản chỉ có quyền `consume`, gate có thể PASS nhưng **publisher vẫn bị broker từ chối khi gửi**; điều đó phải được phát hiện bằng kiểm tra ACL theo vai trò hoặc thử gửi ở probe queue dùng cùng principal.
+Use a test account granted only `send` without `consume` on the business queue; the startup gate's consumer check fails. Conversely, with a `consume`-only account, the gate can PASS yet **publishers will still be rejected when sending**; catch this via role-based ACL checks or send probes on the probe queue using the same principal.
 
-Đừng cấp quyền `manage`/`edit` hoặc `createDurableQueue` rộng rãi cho ứng dụng chỉ để phép thử chạy. Quyền cao hơn có thể che lỗi cấu hình và khiến một typo tạo queue mới. Principle of least privilege vẫn là yêu cầu của production.
+Never grant broad `manage`/`edit` or `createDurableQueue` permissions to an application just to make checks pass. Over-privileged accounts hide misconfigurations and let typos spawn new queues. Principle of least privilege remains mandatory for production.
 
-### 7.5. Negative test 4 — Listener vẫn chạy trước gate
+### 7.5. Negative test 4 — Listener running before the gate
 
-Đặt một message thử `test-before-gate` vào `lab.boot.orders` **trên broker test**. Sau đó cố ý làm preflight thất bại (ví dụ đặt `app.jms.business-queue` sai khi auto-create disabled). Quan sát:
+Place a test message `test-before-gate` on `lab.boot.orders` **on the test broker**. Then intentionally make preflight fail (for example, set an invalid `app.jms.business-queue` with auto-create disabled). Observe:
 
-- Nếu `spring.jms.listener.auto-startup=false` **thực sự áp vào factory**, message test không được listener mới của ứng dụng tiêu thụ trước khi runner PASS.
-- Nếu queue count giảm hoặc log `LAB_BUSINESS_EVENT_RECEIVED` xuất hiện trước preflight, có thể có listener khác, custom factory bật auto-startup, hoặc một worker/process khác đang nhận message. Cần điều tra, không suy rằng `ApplicationRunner` tự bảo đảm chặn toàn bộ luồng.
-- Sau khi sửa config và khởi động lại, có thể cho listener tiêu thụ marker và đối chiếu business queue count.
+- If `spring.jms.listener.auto-startup=false` **truly applies to the factory**, the test message is not consumed by the app's new listener before the runner passes.
+- If the queue count drops or `LAB_BUSINESS_EVENT_RECEIVED` appears before preflight, another listener, a custom factory with auto-startup enabled, or another worker/process may be consuming messages. Investigate rather than assuming `ApplicationRunner` blocks all flows on its own.
+- After fixing config and restarting, let the listener consume the marker and reconcile the business queue count.
 
-### 7.6. Negative test 5 — Cấu hình được ghi đè ngoài dự kiến
+### 7.6. Negative test 5 — Unexpected configuration override
 
-Lần lượt thử các nguồn sau trong lab:
+Test the following sources sequentially in the lab:
 
 ```bash
-# Case A: file application.yml tro den localhost.
+# Case A: application.yml points to localhost.
 unset SPRING_ARTEMIS_BROKER_URL
 export BROKER_URL='tcp://127.0.0.1:61616'
 
-# Case B: bien Boot truc tiep ghi de property trong file.
+# Case B: direct Boot env var overrides file property.
 export SPRING_ARTEMIS_BROKER_URL='tcp://127.0.0.1:61699'
 ```
 
-Chạy app ở mỗi ca và so kết quả. Đừng chỉ so `System.getenv("BROKER_URL")`; giá trị được Boot bind vào `spring.artemis.broker-url` **sau precedence** mới quyết định ConnectionFactory do auto-configuration tạo ra, trừ khi bean custom bỏ qua property này.
+Run the app in each case and compare outcomes. Never check only `System.getenv("BROKER_URL")`; the value bound by Boot into `spring.artemis.broker-url` **after precedence** governs the auto-configured `ConnectionFactory`, unless a custom bean ignores that property.
 
-## 8. Nếu dùng ActiveMQ Classic trong Spring Boot
+## 8. If using ActiveMQ Classic in Spring Boot
 
-Bài này lấy Artemis làm ví dụ chính. Với **ActiveMQ Classic**, vẫn áp dụng những nguyên tắc: giá trị cấu hình hiệu lực, ConnectionFactory bean, connection handshake, destination permissions và startup gate. Nhưng phải đổi **starter và property namespace**:
+This article uses Artemis as its main example. With **ActiveMQ Classic**, the same principles apply: effective configuration values, ConnectionFactory beans, connection handshakes, destination permissions, and startup gates. However, you must switch **starter and property namespace**:
 
 ```xml
-<!-- Trong pom.xml thay dependency spring-boot-starter-artemis;
-     không thêm cả hai starter một cách vô tình. -->
+<!-- In pom.xml, replace spring-boot-starter-artemis;
+     never include both starters accidentally. -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-activemq</artifactId>
@@ -722,104 +722,104 @@ app:
     probe-queue: lab.boot.probe
 ```
 
-Khi chuyển từ Artemis sang Classic:
+When switching from Artemis to Classic:
 
-1. Đổi phép kiểm tra property trong `JmsStartupGate` từ `spring.artemis.mode`/`spring.artemis.broker-url` sang `spring.activemq.broker-url`; **bỏ** assertion `mode=native` vì nó dành riêng cho Artemis.
-2. Đảm bảo Classic OpenWire connector đang nhận client của starter đã chọn; cùng cổng `61616` không thay cho xác minh giao thức và TLS.
-3. Kiểm tra destinations và permissions **theo Classic**, không áp dụng `<address>`/`<anycast>` của Artemis lên `activemq.xml` của Classic.
-4. Spring Boot 3.x dùng `jakarta.jms`; không thay starter bằng một Classic client `javax.jms` cũ không tương thích trực tiếp mà không kiểm soát migration.
-5. Nếu bean `ConnectionFactory` đã được custom/pooling, xác minh đúng underlying vendor client và việc cache/reconnect; logging wrapper type không đủ để kết luận.
+1. Change property checks in `JmsStartupGate` from `spring.artemis.mode`/`spring.artemis.broker-url` to `spring.activemq.broker-url`; **remove** the `mode=native` assertion since it is Artemis-specific.
+2. Ensure the Classic OpenWire connector accepts the chosen starter's client; sharing port `61616` does not replace protocol and TLS verification.
+3. Verify destinations and permissions **the Classic way** rather than applying Artemis `<address>`/`<anycast>` tags to Classic's `activemq.xml`.
+4. Spring Boot 3.x uses `jakarta.jms`; never swap the starter for an incompatible legacy `javax.jms` Classic client without a controlled migration.
+5. If `ConnectionFactory` is customized or pooled, verify the actual underlying vendor client, caching, and reconnect behavior; logging a wrapper type alone is insufficient.
 
-Không thể kết luận một instance Classic/Artemis đã sẵn sàng cho nghiệp vụ chỉ vì `ConnectionFactory.createConnection()` thành công. Queue không tồn tại, quyền send/consume khác nhau và chính sách auto-create có thể che giấu lỗi topology.
+You cannot declare a Classic/Artemis instance business-ready merely because `ConnectionFactory.createConnection()` succeeded. Missing queues, mismatched send/consume permissions, and auto-create policies can still mask topology defects.
 
-## 9. Bảng chẩn đoán nhanh: app xanh nhưng JMS sai
+## 9. Quick diagnostic table: green app yet broken JMS
 
-| Triệu chứng | Giả thuyết ưu tiên | Phép xác minh an toàn |
+| Symptom | First hypothesis | Safe verification |
 |---|---|---|
-| Spring Boot `Started` nhưng không nhận message | Listener auto-startup=false mà gate không chạy; sai queue; broker khác; listener container error | Xem `JMS_LISTENERS_STARTED`, registry state, broker consumer count, queue name và destination |
-| `/actuator/health` UP, business không có event | Health indicator chỉ kiểm tra kết nối, không kiểm tra topology/binding/ACL nghiệp vụ | Kiểm tra management address/queue/routing, marker trên queue probe |
-| Local hoạt động, staging đọc sai broker | `SPRING_ARTEMIS_BROKER_URL` hoặc config profile/CLI ghi đè | Environment/configprops được bảo vệ, active profiles, sanitized logs |
-| App bỗng tạo queue rỗng | Artemis auto-create bật, typo destination | So queue danh sách với approved topology; disable auto-create cho namespace đã provision |
-| Sai password nhưng app vẫn chạy tạm thời | Lazy initialization, reconnect, listener tự retry, chưa thử tạo connection thực | Startup gate có thao tác JMS thật; xem log authentication |
-| Gửi thành công nhưng consumer không thấy | Sai routing type, sai destination, consumer ở broker khác, producer confirmation chưa hoàn tất | Queue bindings, producer event ID, consumer count, broker messages added/ready |
-| Consumer nhận trước khi preflight xong | Property auto-startup không áp custom listener factory, có worker khác tự tạo | Rà soát `DefaultJmsListenerContainerFactory` và mọi entry point xử lý |
-| Bean type là `CachingConnectionFactory` | Boot wrapper bình thường hoặc custom cache | Xem target bean và conditions; không nhầm wrapper là provider |
-| Startup gate treo lâu khi broker down | Client reconnect/transport timeout quá dài | Đặt connect/deadline có giới hạn theo provider, đo thời gian thất bại |
-| Probe queue nhiều message cũ | Probe crash sau send commit, receive timeout hoặc ACL sai | Dựa trên `probeId`, TTL/expiry, monitoring; không purge queue dữ liệu khác |
-| Readiness liên tục DOWN khi broker down | Đã đưa `jms` vào readiness group | Đánh giá đó có phải dependency bắt buộc của *toàn service* không |
+| Spring Boot `Started` yet receives no messages | `listener.auto-startup=false` without gate running; wrong queue; different broker; listener container error | Check `JMS_LISTENERS_STARTED`, registry state, broker consumer count, queue name, and destination |
+| `/actuator/health` UP, business gets no events | Health indicator checks connection only, not business topology/bindings/ACLs | Check management address/queue/routing and probe-queue marker |
+| Local works, staging reads wrong broker | `SPRING_ARTEMIS_BROKER_URL` or profile/CLI override | Secured Environment/configprops, active profiles, sanitized logs |
+| App suddenly creates empty queues | Artemis auto-create enabled + destination typo | Compare queue list against approved topology; disable auto-create in provisioned namespaces |
+| Wrong password yet app runs briefly | Lazy initialization, reconnects, listener retries without real connection attempt | Startup gate performing real JMS operation; inspect auth logs |
+| Send succeeds yet consumer sees nothing | Wrong routing type, wrong destination, consumer on another broker, uncommitted producer | Queue bindings, producer event ID, consumer count, broker messages added/ready |
+| Consumer reads before preflight finishes | `auto-startup` not applied to custom listener factory, or another worker exists | Audit `DefaultJmsListenerContainerFactory` and all processing entry points |
+| Bean type is `CachingConnectionFactory` | Normal Boot wrapper or custom cache | Inspect target bean and conditions; do not mistake wrapper for provider |
+| Startup gate hangs long when broker is down | Client reconnect/transport timeout too large | Set bounded connect/startup deadlines per provider and measure failure time |
+| Probe queue accumulates old messages | Probe crashed after send commit, receive timeout, or bad ACL | Filter by `probeId`, check TTL/expiry and monitoring; never purge business queues |
+| Readiness stays DOWN when broker drops | `jms` included in readiness group | Evaluate whether JMS is a hard dependency of the *entire service* |
 
-### 9.1. Đọc logs theo timeline, không chỉ theo mức ERROR
+### 9.1. Read logs along a timeline, not only at ERROR level
 
-Một startup log có ích nên ghi các mốc sau, tránh in credential:
+Useful startup logs capture these milestones without printing credentials:
 
 ```text
 1. CONFIG: active profiles + target provider + selected queue
 2. WIRING: selected ConnectionFactory bean type + listener factory config
-3. PREFLIGHT: attempt connection, destination/ACL validation
+3. PREFLIGHT: connection attempt, destination/ACL validation
 4. PROBE (optional): send/consume marker on isolated queue
 5. GATE: JMS_LISTENERS_STARTED
 6. RUNTIME: consumer count + readiness health + broker error/reconnect alerts
 ```
 
-Nếu một hệ thống có cả REST endpoints và JMS listeners, đừng tuyên bố “ready for business” chỉ vì HTTP đã lắng nghe cổng. Ngược lại, không dùng liveness để tự động kill mọi pod khi broker gặp outage ngắn: điều đó có thể khiến cả cụm liên tục khởi động lại và tăng tải khi broker vừa phục hồi.
+If a system exposes both REST endpoints and JMS listeners, never declare it "ready for business" solely because HTTP bound its port. Conversely, never wire liveness to kill pods during brief broker outages: that triggers cluster-wide restart storms and spikes load right as the broker recovers.
 
-## 10. Production checklist: những giới hạn cần công bố rõ
+## 10. Production checklist: stating boundaries clearly
 
-### 10.1. Những gì preflight có thể chứng minh
+### 10.1. What preflight can prove
 
-- **Đúng configuration key** và nguồn override đã được xác định tại runtime.
-- **Đúng provider bean**/starter và mode native vs embedded ở Artemis.
-- **Kết nối thực** tới broker với credentials của ứng dụng và endpoint đã cấu hình.
-- **Destination/permissions** ở mức kiểm tra được (ví dụ tạo consumer với auto-create disabled, management verification).
-- **Send/receive round trip** trên queue probe tách biệt khi chủ động bật smoke test.
-- **Business listener không tự hoạt động trước gate** nếu toàn bộ entry points thực sự tuân thủ policy startup.
+- **Right configuration keys** and override sources resolved at runtime.
+- **Right provider bean**/starter and native vs. embedded mode on Artemis.
+- **Actual connectivity** to the broker with app credentials and configured endpoint.
+- **Destinations/permissions** to the extent testable (e.g., creating a consumer with auto-create disabled, management checks).
+- **Send/receive round trip** on an isolated probe queue when smoke probing is enabled.
+- **Business listeners stay idle before the gate** when all entry points adhere to startup policy.
 
-### 10.2. Những gì preflight không thể cam kết vĩnh viễn
+### 10.2. What preflight cannot guarantee forever
 
-- Broker sẽ không down sau `registry.start()`.
-- Mỗi lần `send` đều persistent và không bị mất do lỗi storage/transaction; cần kiểm soát JMS delivery mode, broker persistence, journal và confirm semantics.
-- Consumer sẽ xử lý database đúng một lần. Cần idempotency/ACK/transaction riêng.
-- Một queue có thể chứa message cũ thuộc môi trường khác dù queue name đúng; cần kiểm tra **broker identity**, namespace, bảo mật mạng và approved deployment inventory.
-- `createConsumer` kiểm tra quyền send (không; chỉ là đường nhận). Producer-only service cần check riêng theo vai trò.
-- Một HealthIndicator UP chứng minh end-to-end nghiệp vụ hoặc future availability; health chỉ là phép đo tại thời điểm gọi.
+- That the broker will stay up after `registry.start()`.
+- That every `send` is durable and immune to storage/transaction loss; verify JMS delivery mode, broker persistence, journal, and confirm semantics.
+- That consumers update the database exactly once. Enforce idempotency/ACK/transactions separately.
+- That a rightly named queue does not hold stale messages from another environment; verify **broker identity**, namespaces, network security, and approved deployment inventory.
+- That `createConsumer` verifies send permission (it does not; only receive). Producer-only services need role-appropriate checks.
+- That an UP `HealthIndicator` proves end-to-end business health or future availability; health reflects only the moment probed.
 
-### 10.3. Tiêu chuẩn chấp nhận cho một deployment
+### 10.3. Acceptance criteria for a deployment
 
-| Bước bắt buộc | Bằng chứng nên lưu |
+| Mandatory step | Evidence to retain |
 |---|---|
-| Chọn đúng starter, dependency BOM và namespace | Build metadata/dependency review; không trộn Artemis và Classic nhầm |
-| Resolve cấu hình hiệu lực | Active profiles, sanitized URL host/port, queue name, provider, property source |
-| Xác nhận broker thật | Broker instance/cluster identity từ management, TLS identity và environment inventory |
-| Xác nhận topology | Address, queue, routing, auto-create policy, durable flag và ACL |
-| Gate listener startup | `auto-startup=false` cùng log `JMS_PRECHECK_OK`, `JMS_LISTENERS_STARTED` |
-| Kiểm thử lỗi chủ đích | Sai URL/password/queue khiến startup fail, message lab không bị ACK trước PASS |
-| Readiness phù hợp | Indicator JMS + policy phân nhóm readiness; alert sau startup |
-| Bảo đảm vận hành | Reconnect/timeout, DLQ, retry, idempotency, quota và observability |
+| Choose right starter, BOM dependencies, and namespace | Build metadata/dependency review; no accidental mixing of Artemis and Classic |
+| Resolve effective configuration | Active profiles, sanitized URL host/port, queue name, provider, property sources |
+| Confirm real broker | Broker instance/cluster identity from management, TLS identity, environment inventory |
+| Confirm topology | Addresses, queues, routing, auto-create policy, durable flag, ACLs |
+| Gate listener startup | `auto-startup=false` with `JMS_PRECHECK_OK` and `JMS_LISTENERS_STARTED` logs |
+| Deliberate failure tests | Bad URL/password/queue fails startup; lab messages are not ACKed before PASS |
+| Appropriate readiness | JMS indicator + grouped readiness policy; post-startup alerting |
+| Operational readiness | Reconnect/timeouts, DLQs, retries, idempotency, quotas, observability |
 
-## 11. Bài tập kỹ thuật
+## 11. Technical exercises
 
-**Bài 1 — Property precedence.** Đặt `spring.artemis.broker-url` trong `application.yml` là broker A, trong `application-staging.yml` là B, và environment `SPRING_ARTEMIS_BROKER_URL` là C. Bật profile staging. Hãy xác định connection factory thực tế lấy URL nào và giải thích cách chứng minh mà không ghi password ra log.
+**Exercise 1 — Property precedence.** Set `spring.artemis.broker-url` in `application.yml` to broker A, in `application-staging.yml` to B, and in env `SPRING_ARTEMIS_BROKER_URL` to C. Activate the `staging` profile. Determine which URL the connection factory uses and explain how to prove it without logging passwords.
 
-**Bài 2 — Startup gate.** Chạy `OrdersListener` với `auto-startup=false`. Tạo một persistent message trên **queue lab** trước khi ứng dụng khởi động. Làm preflight fail và xác minh message còn nguyên; sửa cấu hình, khởi động lại và đo thời điểm consumer count tăng.
+**Exercise 2 — Startup gate.** Run `OrdersListener` with `auto-startup=false`. Put a persistent message onto the **lab queue** before starting the app. Force preflight to fail and verify the message remains intact; fix configuration, restart, and measure when consumer count increases.
 
-**Bài 3 — Auto-create trap.** Cố ý viết `lab.boot.orderz`. So sánh kết quả preflight khi `auto-create-queues=true` và `false` ở namespace lab. Vì sao vẫn cần kiểm tra broker management ngay cả khi `createConsumer` không ném lỗi?
+**Exercise 3 — Auto-create trap.** Intentionally misspell `lab.boot.orderz`. Compare preflight outcomes with `auto-create-queues=true` vs. `false` in the lab namespace. Why is broker management verification still needed even when `createConsumer` throws no error?
 
-**Bài 4 — Quyền gửi và nhận.** Dùng hai tài khoản: một tài khoản chỉ `send`, một chỉ `consume`. Xác minh giới hạn của phép thử createConsumer và round-trip, nêu cách thiết kế quyền phù hợp cho producer-only/consumer-only deployments.
+**Exercise 4 — Send vs. receive permissions.** Use two accounts: one `send`-only, one `consume`-only. Demonstrate the limits of `createConsumer` and round-trip probes, and outline proper permissions for producer-only and consumer-only deployments.
 
-**Bài 5 — Round-trip có transaction.** Bật `app.jms.verify-roundtrip=true`, tạo riêng queue `lab.boot.probe`, rồi thử ngắt broker sau `sender.commit()` trước `receiver.receive()`. Quan sát marker còn lại và lý do phải có TTL/cleanup. Không để phép thử này ghi vào queue nghiệp vụ.
+**Exercise 5 — Transacted round trip.** Enable `app.jms.verify-roundtrip=true`, create dedicated queue `lab.boot.probe`, and kill the broker after `sender.commit()` before `receiver.receive()`. Observe the remaining marker and why TTL/cleanup is required. Never aim this probe at a business queue.
 
-**Bài 6 — Health và readiness.** Cho broker ngừng hoạt động sau khi app startup PASS. So sánh `/actuator/health`, `/actuator/health/readiness` và trạng thái listener. Giải thích vì sao không nhất thiết đưa broker dependency vào liveness.
+**Exercise 6 — Health and readiness.** Stop the broker after the app passes startup. Compare `/actuator/health`, `/actuator/health/readiness`, and listener state. Explain why broker dependencies generally should not enter liveness.
 
-**Bài 7 — Classic migration.** Đổi sang `spring-boot-starter-activemq` và `spring.activemq.*`, sửa assertion trong runner, xác minh Classic OpenWire broker, queue và permissions; so sánh với cùng code JMS Jakarta phía Artemis.
+**Exercise 7 — Classic migration.** Switch to `spring-boot-starter-activemq` and `spring.activemq.*`, update runner assertions, verify a Classic OpenWire broker, queue, and permissions, and compare against the same Jakarta JMS code on Artemis.
 
-### Tự kiểm tra
+### Self-check
 
-1. Vì sao giá trị trong `application.yml` có thể **không** là giá trị cuối?
-2. Một `ConnectionFactory` bean tồn tại có chứng minh broker đang online không?
-3. Vì sao `ApplicationRunner` một mình không ngăn `@JmsListener` nhận message trước preflight?
-4. Vì sao `Session.createQueue()` không phải phép kiểm tra queue vật lý trên broker?
-5. `QueueBrowser` và `createConsumer` có thể làm thay đổi topology khi broker bật auto-create không?
-6. Một round-trip ở queue probe có chứng minh consumer nghiệp vụ có quyền trên queue khác không?
-7. Tại sao startup PASS không thay cho runtime readiness, reconnect và giám sát?
+1. Why might values in `application.yml` **not** be the final runtime values?
+2. Does an existing `ConnectionFactory` bean prove the broker is online?
+3. Why can't `ApplicationRunner` alone prevent `@JmsListener` from consuming messages before preflight?
+4. Why isn't `Session.createQueue()` a check for a physical queue on the broker?
+5. Can `QueueBrowser` and `createConsumer` mutate topology when auto-create is enabled on the broker?
+6. Does a round trip on a probe queue prove a business consumer has permission on another queue?
+7. Why doesn't passing startup replace runtime readiness, reconnects, and monitoring?
 
-**Tiêu chí hoàn thành:** bạn xác định được **cấu hình hiệu lực** của Spring Boot từ profile/environment/CLI; chứng minh đúng `ConnectionFactory` và Artemis/Classic client; kiểm tra broker identity/topology/ACL không làm mất message; giữ business listeners chưa hoạt động cho đến khi preflight PASS; biết dùng probe queue tách biệt và health/readiness để phát hiện sai cấu hình hoặc kết nối **trước khi thực thi luồng nghiệp vụ**.
+**Completion criteria:** you can determine Spring Boot's **effective configuration** across profiles/environment/CLI; verify the right `ConnectionFactory` and Artemis/Classic client; validate broker identity/topology/ACLs without losing messages; hold business listeners idle until preflight PASSES; and use an isolated probe queue alongside health/readiness to catch misconfigurations or broken connectivity **before executing business flows**.

@@ -1,24 +1,24 @@
-# Replica, leader, follower và replication factor
+# Replicas, leaders, followers, and replication factor
 
-Kafka lưu dữ liệu theo topic và partition. Để một partition vẫn có thể hoạt động khi một broker gặp sự cố, Kafka có thể giữ nhiều bản sao của partition trên các broker khác nhau. Các bản sao đó được gọi là replica. Trong mỗi partition, một replica giữ vai trò leader; các replica còn lại là follower.
+Kafka stores data by topic and partition. So that a partition can continue operating when a broker fails, Kafka can keep multiple copies of the partition across different brokers. Those copies are called replicas. In each partition, one replica holds the leader role; the remaining replicas are followers.
 
-Replication factor (RF) cho biết mỗi partition có bao nhiêu replica, tính cả leader. Ví dụ RF = 3 nghĩa là mỗi partition có một leader và hai follower. Hiểu đúng vai trò của replica, leader, follower và RF giúp thiết kế khả năng chịu lỗi, lựa chọn cấu hình producer và xác định hệ thống sẽ phản ứng thế nào khi broker dừng hoặc mạng bị gián đoạn.
+The replication factor (RF) indicates how many replicas each partition has, including the leader. For example, RF = 3 means each partition has one leader and two followers. Understanding the roles of replicas, leaders, followers, and RF helps design fault tolerance, choose producer configurations, and determine how the system will respond when a broker stops or the network is interrupted.
 
-## 1. Replica là gì?
+## 1. What is a replica?
 
-Replica là một bản sao của partition log được lưu trên một broker. Mỗi replica có dữ liệu của cùng một partition và có vị trí log riêng. Kafka phân bố các replica của một partition trên những broker khác nhau để tránh việc một broker hỏng làm mất tất cả bản sao của partition đó.
+A replica is a copy of a partition log stored on a broker. Each replica has the data of the same partition and maintains its own log position. Kafka distributes the replicas of a partition across different brokers to avoid a single broker failure causing the loss of all copies of that partition.
 
-Ví dụ topic orders có ba partition và replication factor bằng 3:
+For example, topic `orders` has three partitions and a replication factor of 3:
 
-| Partition | Replica trên các broker |
+| Partition | Replicas on brokers |
 |---|---|
 | orders-0 | Broker 1, Broker 2, Broker 3 |
 | orders-1 | Broker 2, Broker 3, Broker 1 |
 | orders-2 | Broker 3, Broker 1, Broker 2 |
 
-Mỗi partition có ba bản sao. Các bản sao của cùng một partition nằm trên ba broker khác nhau, trong khi mỗi broker có thể giữ replica của nhiều partition.
+Each partition has three copies. The copies of the same partition reside on three different brokers, while each broker can hold replicas of multiple partitions.
 
-Sơ đồ một partition:
+Diagram of one partition:
 
 ~~~mermaid
 flowchart LR
@@ -28,117 +28,117 @@ flowchart LR
     C["Consumer"] -->|"Fetch records"| L
 ~~~
 
-Trong ví dụ, producer gửi record đến leader của partition. Follower lấy dữ liệu từ leader và cập nhật log của bản thân. Consumer thông thường cũng đọc từ leader. Việc có nhiều replica không có nghĩa producer gửi cùng một record riêng rẽ đến từng broker; Kafka điều phối replication ở tầng broker.
+In the example, the producer sends records to the partition leader. Followers fetch data from the leader and update their own logs. Regular consumers also read from the leader. Having multiple replicas does not mean the producer sends the same record separately to each broker; Kafka coordinates replication at the broker layer.
 
-Replica không phải bản backup độc lập theo nghĩa lưu trữ lâu dài. Các replica cùng thuộc một cluster và chịu ảnh hưởng của chính sách retention, lỗi vận hành, lỗi phần mềm hoặc thao tác xóa nhầm. Replication tăng khả năng sẵn sàng khi broker hỏng, nhưng không thay thế backup và quy trình phục hồi.
+Replicas are not independent backups in the sense of long-term storage. All replicas belong to the same cluster and are affected by retention policies, operational mistakes, software bugs, or accidental deletions. Replication increases availability when a broker fails, but it does not replace backups and recovery procedures.
 
-## 2. Leader và follower khác nhau thế nào?
+## 2. How do leader and follower differ?
 
 ### 2.1. Leader replica
 
-Mỗi partition tại một thời điểm có một leader replica đang hoạt động. Leader chịu trách nhiệm chính cho các thao tác ghi và đọc thông thường của partition:
+Each partition has one active leader replica at a time. The leader is primarily responsible for normal write and read operations of the partition:
 
-- Nhận Produce request từ producer.
-- Append record batch vào partition log.
-- Phục vụ Fetch request của consumer.
-- Phối hợp với follower để replication.
-- Theo dõi tiến độ replica và trạng thái ISR.
-- Cung cấp dữ liệu cần thiết cho quá trình chuyển leader khi có sự cố.
+- Receiving Produce requests from producers.
+- Appending record batches to the partition log.
+- Serving Fetch requests from consumers.
+- Coordinating with followers for replication.
+- Tracking replica progress and ISR state.
+- Providing the data needed for leader transition during a failure.
 
-Producer cần gửi record đến broker đang giữ leader của partition đích. Kafka client lấy thông tin leader từ metadata. Nếu leader thay đổi, client phải làm mới metadata và gửi lại request đến broker mới.
+Producers need to send records to the broker holding the leader of the target partition. The Kafka client retrieves leader information from metadata. If the leader changes, the client must refresh metadata and resend the request to the new broker.
 
 ### 2.2. Follower replica
 
-Follower là bản sao không giữ vai trò leader hiện tại của partition. Follower chủ động gửi yêu cầu fetch đến leader để lấy record batch mới và cập nhật log cục bộ.
+A follower is a replica that does not currently hold the leader role of the partition. Followers actively send fetch requests to the leader to retrieve new record batches and update their local logs.
 
-Follower có các nhiệm vụ chính:
+Followers have the following main responsibilities:
 
-- Bắt kịp dữ liệu từ leader.
-- Duy trì bản sao partition trên broker khác.
-- Có thể được chọn làm leader mới nếu đủ điều kiện.
-- Tham gia ISR khi đáp ứng tiêu chí đồng bộ của Kafka.
+- Catching up with data from the leader.
+- Maintaining a copy of the partition on another broker.
+- Being eligible for election as the new leader if qualified.
+- Joining the ISR when meeting Kafka's synchronization criteria.
 
-Follower có thể chậm hơn leader trong một khoảng thời gian ngắn do mạng, I/O hoặc tải broker. Điều đó không nhất thiết có nghĩa replica đã hỏng. Kafka theo dõi mức độ theo kịp để quyết định follower có còn đủ điều kiện nằm trong ISR hay không.
+A follower may lag behind the leader briefly due to network, I/O, or broker load. That does not necessarily mean the replica has failed. Kafka monitors how well a follower keeps up to decide whether it still qualifies to remain in the ISR.
 
-### 2.3. Controller quyết định leader nào đang hoạt động
+### 2.3. The controller decides which leader is active
 
-Controller quản lý metadata cluster và phối hợp thay đổi trạng thái partition. Khi leader broker bị mất, controller xử lý sự kiện broker và chọn leader mới theo chính sách election, thông thường từ các replica đang nằm trong ISR.
+The controller manages cluster metadata and coordinates partition state changes. When a leader broker is lost, the controller handles the broker event and selects a new leader according to the election policy, typically from the replicas currently in the ISR.
 
-Producer và consumer không tự chọn follower làm leader. Client nhận metadata mới từ cluster rồi kết nối đến broker đang giữ vai trò leader.
+Producers and consumers do not choose a follower to become the leader themselves. Clients receive updated metadata from the cluster and then connect to the broker holding the leader role.
 
-## 3. Replication factor có ý nghĩa gì?
+## 3. What does replication factor mean?
 
-Replication factor là số replica của mỗi partition. Nó bao gồm cả leader và follower.
+Replication factor is the number of replicas for each partition. It includes both the leader and followers.
 
-| Replication factor | Cấu trúc một partition | Nhận xét |
+| Replication factor | Structure of one partition | Notes |
 |---:|---|---|
-| 1 | 1 leader, không có follower | Không có bản sao trên broker khác |
-| 2 | 1 leader, 1 follower | Có một bản sao dự phòng |
-| 3 | 1 leader, 2 follower | Cấu hình phổ biến cho hệ thống cần khả năng chịu lỗi |
-| 5 | 1 leader, 4 follower | Nhiều bản sao hơn, tăng chi phí lưu trữ và replication traffic |
+| 1 | 1 leader, no followers | No copies on other brokers |
+| 2 | 1 leader, 1 follower | One standby copy |
+| 3 | 1 leader, 2 followers | Common configuration for systems requiring fault tolerance |
+| 5 | 1 leader, 4 followers | More copies, increasing storage cost and replication traffic |
 
-RF = 3 không có nghĩa cluster có ba broker tổng cộng. Một cluster có thể có nhiều broker hơn; các replica của từng partition được phân phối trên các broker đó.
+RF = 3 does not mean the cluster has three brokers in total. A cluster can have more brokers; the replicas of each partition are distributed across those brokers.
 
-Một số nguyên tắc:
+Some principles:
 
-- RF không thể lớn hơn số broker có thể đặt replica cho partition.
-- Các replica của cùng partition phải được đặt trên các broker khác nhau.
-- RF càng cao thì dung lượng lưu trữ và lưu lượng replication càng tăng.
-- RF cao hơn không tự động làm throughput tăng; leader vẫn phục vụ phần lớn yêu cầu đọc/ghi thông thường.
-- RF cần được chọn dựa trên mục tiêu sẵn sàng, số broker, phân bố rack/availability zone và chi phí.
+- RF cannot be greater than the number of brokers available to place replicas for the partition.
+- Replicas of the same partition must be placed on different brokers.
+- Higher RF increases storage usage and replication traffic.
+- Higher RF does not automatically increase throughput; the leader still serves most normal read/write requests.
+- RF should be chosen based on availability goals, broker count, rack/availability zone distribution, and cost.
 
 ### 3.1. RF = 1
 
-Với RF = 1, partition chỉ có một bản sao. Nếu broker chứa replica đó dừng, partition không có replica khác để bầu làm leader. Dữ liệu có thể vẫn còn trên disk khi broker quay lại, nhưng trong thời gian broker mất kết nối, partition không thể phục vụ bình thường.
+With RF = 1, a partition has only one copy. If the broker hosting that replica stops, the partition has no other replica to elect as leader. Data may still remain on disk when the broker returns, but while the broker is disconnected, the partition cannot serve normally.
 
-RF = 1 thường chỉ phù hợp với lab, dữ liệu có thể tái tạo hoặc môi trường chấp nhận downtime và rủi ro mất dữ liệu cao hơn.
+RF = 1 is usually only suitable for labs, regenerable data, or environments that accept higher downtime and data loss risk.
 
 ### 3.2. RF = 2
 
-Với RF = 2, partition có một leader và một follower. Nếu một broker gặp sự cố, replica còn lại có thể tiếp quản nếu nó đủ điều kiện election. Tuy nhiên, khả năng tiếp tục nhận ghi còn phụ thuộc ISR, min.insync.replicas, acks và chính sách leader election.
+With RF = 2, a partition has one leader and one follower. If one broker fails, the remaining replica can take over if it qualifies for election. However, the ability to continue accepting writes also depends on ISR, `min.insync.replicas`, `acks`, and leader election policy.
 
-Hai replica không cung cấp đa số 2/3 cho mọi quyết định quorum dữ liệu. Không nên suy luận rằng RF = 2 luôn bảo đảm ghi an toàn khi một bản sao đã mất liên lạc.
+Two replicas do not provide a 2/3 majority for all data quorum decisions. You should not assume that RF = 2 always guarantees safe writes when one copy loses contact.
 
 ### 3.3. RF = 3
 
-RF = 3 thường là lựa chọn cân bằng cho hệ thống cần chịu lỗi broker. Nếu ba replica nằm trên ba broker hoặc ba failure domain khác nhau, một broker có thể dừng mà vẫn còn hai bản sao.
+RF = 3 is usually a balanced choice for systems requiring broker fault tolerance. If three replicas reside on three different brokers or three failure domains, one broker can stop while two copies still remain.
 
-Với producer dùng acks=all và min.insync.replicas=2, hệ thống có thể tiếp tục chấp nhận ghi khi còn ít nhất hai replica trong ISR. Nếu ISR giảm xuống dưới hai, Kafka từ chối ghi theo cấu hình đó để tránh chấp nhận dữ liệu khi mức replication thấp hơn yêu cầu.
+With producers using `acks=all` and `min.insync.replicas=2`, the system can continue accepting writes when at least two replicas remain in the ISR. If the ISR drops below two, Kafka rejects writes under that configuration to avoid accepting data when replication falls below the required level.
 
-RF = 3 không đảm bảo hệ thống luôn tiếp tục ghi khi hai broker cùng hỏng. Với min.insync.replicas=2, khi chỉ còn một replica trong ISR, ghi sẽ bị từ chối. Nếu bật unclean leader election để ép một replica ngoài ISR làm leader, hệ thống có thể hoạt động trở lại nhưng có nguy cơ mất các record chưa được replica đó nhận.
+RF = 3 does not guarantee the system always continues accepting writes when two brokers fail simultaneously. With `min.insync.replicas=2`, when only one replica remains in the ISR, writes are rejected. If unclean leader election is enabled to force an out-of-ISR replica to become leader, the system may resume operating, but it risks losing records that the replica had not yet received.
 
 ## 4. ISR — In-Sync Replicas
 
-ISR (In-Sync Replicas) là tập hợp các replica được Kafka xem là đang đồng bộ đủ mức với leader. ISR bao gồm leader và các follower đáp ứng tiêu chí đồng bộ.
+ISR (In-Sync Replicas) is the set of replicas considered by Kafka to be sufficiently synchronized with the leader. ISR includes the leader and followers that meet the synchronization criteria.
 
-Ví dụ partition orders-0 có:
+For example, partition `orders-0` has:
 
 - Leader: Broker 1.
 - Follower: Broker 2.
 - Follower: Broker 3.
 - ISR: Broker 1, Broker 2, Broker 3.
 
-Nếu Broker 3 bị chậm quá ngưỡng cho phép, nó có thể bị loại khỏi ISR. Khi đó:
+If Broker 3 falls behind beyond the allowed threshold, it may be removed from the ISR. In that case:
 
-| Thành phần | Trạng thái |
+| Component | State |
 |---|---|
-| Broker 1 | Leader, trong ISR |
-| Broker 2 | Follower, trong ISR |
-| Broker 3 | Follower, ngoài ISR |
+| Broker 1 | Leader, in ISR |
+| Broker 2 | Follower, in ISR |
+| Broker 3 | Follower, out of ISR |
 
-Follower bị loại khỏi ISR vẫn có thể còn dữ liệu trên disk và tiếp tục cố gắng bắt kịp leader. Khi đạt lại điều kiện đồng bộ, nó có thể được thêm trở lại ISR.
+A follower removed from the ISR may still have data on disk and continue trying to catch up with the leader. Once it meets the synchronization condition again, it can be added back to the ISR.
 
-Kafka có cấu hình broker replica.lag.time.max.ms để xác định ngưỡng thời gian follower có thể không theo kịp leader trước khi bị xem là out-of-sync. Chi tiết cơ chế và cách diễn giải metric có thể thay đổi theo phiên bản Kafka; khi vận hành, hãy kiểm tra cấu hình và tài liệu của phiên bản đang chạy.
+Kafka has the broker configuration `replica.lag.time.max.ms` to define the time threshold a follower can lag behind the leader before being considered out-of-sync. Mechanism details and metric interpretation may vary by Kafka version; in operations, check the configuration and documentation of the running version.
 
-ISR quan trọng vì nó tham gia vào quyết định replication và acknowledgement. Khi producer dùng acks=all, leader chờ các replica hiện thuộc ISR xác nhận theo semantics Kafka. Điều đó không có nghĩa chờ mọi replica được khai báo trong RF nếu một follower đã bị loại khỏi ISR.
+ISR matters because it participates in replication and acknowledgement decisions. When a producer uses `acks=all`, the leader waits for the replicas currently in the ISR to acknowledge according to Kafka semantics. That does not mean waiting for every replica declared in RF if a follower has already been removed from the ISR.
 
-## 5. High watermark và dữ liệu được xem là đã commit
+## 5. High watermark and data considered committed
 
-Mỗi replica có log end offset (LEO), là vị trí cuối log mà replica đã ghi nhận. Các replica có thể có LEO khác nhau trong lúc follower đang bắt kịp leader.
+Each replica has a log end offset (LEO), which is the end position of the log that the replica has recorded. Replicas can have different LEOs while followers are catching up with the leader.
 
-High watermark (HW) là offset ranh giới exclusive đến đó dữ liệu đã được replication xác nhận theo định nghĩa Kafka. Consumer thông thường chỉ đọc record có offset nhỏ hơn HW. HW giúp tránh để consumer nhìn thấy record mà replication chưa đạt mức Kafka coi là đã commit.
+High watermark (HW) is the exclusive boundary offset up to which data has been confirmed replicated according to Kafka's definition. Normal consumers only read records with offsets smaller than HW. HW prevents consumers from seeing records whose replication has not yet reached the level Kafka considers committed.
 
-Ví dụ minh họa:
+Illustrative example:
 
 | Replica | Log end offset |
 |---|---:|
@@ -147,25 +147,25 @@ Ví dụ minh họa:
 | Follower Broker 3 | 147 |
 | High watermark | 147 |
 
-Trong ví dụ đơn giản này, follower Broker 3 đang chậm hơn. Các record có offset nhỏ hơn 147 đã nằm trong vùng high watermark; record từ 147 trở đi chưa thuộc vùng đã commit theo HW.
+In this simple example, follower Broker 3 is lagging. Records with offsets smaller than 147 are within the high watermark; records from 147 onward are not yet committed according to HW.
 
-Không nên nhầm high watermark với committed offset của consumer group. HW thuộc trạng thái replication của partition; committed offset thuộc tiến độ đọc của một consumer group. Hai giá trị giải quyết hai bài toán khác nhau.
+Do not confuse high watermark with a consumer group's committed offset. HW belongs to the replication state of a partition; committed offset belongs to the reading progress of a consumer group. The two values solve two different problems.
 
-Với consumer isolation level read_committed, Kafka còn dùng last stable offset (LSO) để ngăn consumer đọc vượt qua transaction chưa kết thúc. LSO và HW liên quan nhưng không phải cùng một khái niệm.
+With consumer isolation level `read_committed`, Kafka also uses the last stable offset (LSO) to prevent consumers from reading past unfinished transactions. LSO and HW are related but are not the same concept.
 
-## 6. Producer acknowledgement liên quan đến replication ra sao?
+## 6. How does producer acknowledgement relate to replication?
 
-Producer cấu hình acks để quyết định cần chờ xác nhận ở mức nào trước khi xem thao tác gửi thành công.
+The producer configures `acks` to decide what level of confirmation to wait for before considering a send operation successful.
 
-| acks | Ý nghĩa | Đánh đổi |
+| acks | Meaning | Trade-off |
 |---|---|---|
-| 0 | Producer không chờ broker xác nhận | Độ trễ thấp, nhưng không biết broker đã ghi thành công hay chưa |
-| 1 | Leader xác nhận sau khi append vào log cục bộ | Có thể mất record nếu leader hỏng trước khi follower nhận dữ liệu |
-| all | Leader chờ các replica hiện thuộc ISR xác nhận theo quy tắc Kafka | Độ bền tốt hơn, nhưng có thể từ chối ghi khi ISR không đủ |
+| 0 | Producer does not wait for broker acknowledgement | Low latency, but does not know whether the broker wrote successfully |
+| 1 | Leader acknowledges after appending to its local log | Records may be lost if the leader fails before followers receive the data |
+| all | Leader waits for replicas currently in the ISR to acknowledge per Kafka rules | Better durability, but writes may be rejected when ISR is insufficient |
 
-Trong Kafka, acks=all thường được dùng cùng min.insync.replicas để đặt mức replica tối thiểu phải có trong ISR khi chấp nhận ghi.
+In Kafka, `acks=all` is often used together with `min.insync.replicas` to set the minimum number of replicas that must be in the ISR when accepting writes.
 
-Ví dụ topic có RF = 3:
+Example topic with RF = 3:
 
 ~~~properties
 min.insync.replicas=2
@@ -179,65 +179,65 @@ enable.idempotence=true
 retries=2147483647
 ~~~
 
-Khi ISR có ba replica, leader chờ các replica trong ISR xác nhận theo protocol. Khi một follower rời ISR và chỉ còn hai replica, ghi vẫn có thể thành công. Nếu chỉ còn một replica trong ISR, broker từ chối ghi với lỗi không đủ replica đồng bộ.
+When the ISR has three replicas, the leader waits for the replicas in the ISR to acknowledge per the protocol. When one follower leaves the ISR and two replicas remain, writes can still succeed. If only one replica remains in the ISR, the broker rejects writes with an insufficient in-sync replicas error.
 
-Đặt min.insync.replicas ở cấp topic hoặc broker tùy chính sách triển khai. Giá trị này không tự tạo thêm replica; topic vẫn phải được tạo hoặc reassigned với RF phù hợp.
+Set `min.insync.replicas` at the topic or broker level depending on deployment policy. This value does not automatically create additional replicas; the topic still must be created or reassigned with an appropriate RF.
 
-### 6.1. Ví dụ các tình huống ghi
+### 6.1. Examples of write scenarios
 
-Giả sử RF = 3 và min.insync.replicas = 2:
+Assume RF = 3 and `min.insync.replicas = 2`:
 
-| Trạng thái ISR | acks=all | Kết quả mong đợi |
+| ISR state | acks=all | Expected result |
 |---|---|---|
-| 3 replica trong ISR | Có đủ replica | Ghi được |
-| 2 replica trong ISR | Đạt min ISR | Ghi được |
-| 1 replica trong ISR | Thấp hơn min ISR | Ghi bị từ chối |
-| 0 leader hoạt động | Không có leader phục vụ | Ghi không thực hiện được |
+| 3 replicas in ISR | Sufficient replicas | Write succeeds |
+| 2 replicas in ISR | Meets min ISR | Write succeeds |
+| 1 replica in ISR | Below min ISR | Write rejected |
+| 0 active leaders | No leader serving | Write cannot be performed |
 
-Ứng dụng cần xử lý lỗi ghi, retry có giới hạn phù hợp và quan sát trạng thái cluster. Không nên hạ min.insync.replicas ngay khi thấy lỗi để làm cho producer gửi thành công, vì việc đó thay đổi mức độ an toàn dữ liệu mà hệ thống đã đặt ra.
+Applications need to handle write errors, retry with appropriate bounds, and monitor cluster state. Do not immediately lower `min.insync.replicas` upon seeing errors just to let producers succeed, because doing so alters the data safety level the system established.
 
-Idempotent producer giúp giảm duplicate do retry trong phạm vi producer session. Nó không thay thế replication factor, ISR hoặc min.insync.replicas.
+An idempotent producer helps reduce duplicates caused by retries within a producer session. It does not replace replication factor, ISR, or `min.insync.replicas`.
 
-## 7. Điều gì xảy ra khi leader broker gặp sự cố?
+## 7. What happens when a leader broker fails?
 
-Giả sử partition orders-0 có leader Broker 1 và follower Broker 2, Broker 3. Cả ba đang thuộc ISR.
+Assume partition `orders-0` has leader Broker 1 and followers Broker 2 and Broker 3. All three are in the ISR.
 
-Khi Broker 1 mất kết nối:
+When Broker 1 loses connectivity:
 
-1. Cluster phát hiện broker không còn hoạt động.
-2. Controller cập nhật trạng thái broker và xử lý leader election cho các partition bị ảnh hưởng.
-3. Một replica đủ điều kiện trong ISR được chọn làm leader mới, ví dụ Broker 2.
-4. Broker 2 bắt đầu phục vụ produce/fetch cho partition.
-5. Client nhận lỗi do metadata cũ hoặc kết nối cũ, refresh metadata và gửi request đến leader mới.
-6. Broker 3 tiếp tục fetch từ leader mới và bắt kịp log.
+1. The cluster detects that the broker is no longer active.
+2. The controller updates broker state and performs leader election for affected partitions.
+3. An eligible replica in the ISR is chosen as the new leader, for example Broker 2.
+4. Broker 2 starts serving produce/fetch for the partition.
+5. Clients receive errors due to stale metadata or old connections, refresh metadata, and send requests to the new leader.
+6. Broker 3 continues fetching from the new leader and catches up on the log.
 
-Sơ đồ trước và sau:
+Before and after diagram:
 
 ~~~mermaid
 flowchart TB
-    subgraph Before["Trước sự cố"]
+    subgraph Before["Before failure"]
       L1["Broker 1<br/>Leader"] --> F2["Broker 2<br/>Follower"]
       L1 --> F3["Broker 3<br/>Follower"]
     end
-    subgraph After["Sau khi Broker 1 mất"]
-      N2["Broker 2<br/>Leader mới"] --> N3["Broker 3<br/>Follower"]
+    subgraph After["After Broker 1 is lost"]
+      N2["Broker 2<br/>New leader"] --> N3["Broker 3<br/>Follower"]
     end
-    Before -. "Controller bầu leader mới từ ISR" .-> After
+    Before -. "Controller elects new leader from ISR" .-> After
 ~~~
 
-Trong thời gian election, partition có thể tạm thời không phục vụ. Thời gian gián đoạn phụ thuộc phát hiện lỗi, controller, trạng thái quorum, leader election và thời gian client cập nhật metadata/retry.
+During election, the partition may be temporarily unavailable. Outage duration depends on failure detection, the controller, quorum state, leader election, and the time clients take to update metadata and retry.
 
-Nếu replica ngoài ISR là bản sao duy nhất còn hoạt động, Kafka mặc định ưu tiên an toàn dữ liệu và có thể để partition unavailable thay vì chọn một replica có thể thiếu record. Tùy chọn unclean.leader.election.enable cho phép bầu leader ngoài ISR trong một số tình huống, nhưng có nguy cơ mất dữ liệu đã được leader cũ xác nhận mà replica mới chưa nhận.
+If an out-of-ISR replica is the only remaining active copy, Kafka defaults to prioritizing data safety and may leave the partition unavailable rather than choosing a replica that could be missing records. The `unclean.leader.election.enable` option allows electing an out-of-ISR leader in certain situations, but it risks losing data already acknowledged by the old leader that the new replica has not received.
 
-Không bật unclean leader election chỉ để giảm downtime nếu nghiệp vụ không chấp nhận mất record.
+Do not enable unclean leader election solely to reduce downtime if the business cannot accept losing records.
 
-## 8. Rack awareness và vị trí replica
+## 8. Rack awareness and replica placement
 
-Đặt replica trên các broker khác nhau là điều kiện cơ bản, nhưng nếu các broker cùng nằm trên một máy vật lý, một rack hoặc một availability zone, sự cố ở failure domain đó vẫn có thể làm mất nhiều replica cùng lúc.
+Placing replicas on different brokers is a basic condition, but if those brokers reside on the same physical machine, same rack, or same availability zone, a failure in that failure domain can still knock out multiple replicas simultaneously.
 
-Kafka hỗ trợ rack awareness qua cấu hình broker.rack. Người vận hành gán mỗi broker vào rack hoặc failure domain tương ứng. Khi phân bổ replica, Kafka có thể cố gắng trải chúng qua các rack khác nhau để giảm rủi ro một sự cố hạ tầng ảnh hưởng đồng thời nhiều bản sao.
+Kafka supports rack awareness via the `broker.rack` configuration. Operators assign each broker to its corresponding rack or failure domain. When allocating replicas, Kafka can try to spread them across different racks to reduce the risk of a single infrastructure outage affecting multiple copies at once.
 
-Ví dụ:
+Example:
 
 | Broker | broker.rack |
 |---|---|
@@ -245,13 +245,13 @@ Ví dụ:
 | Broker 2 | zone-b |
 | Broker 3 | zone-c |
 
-Với RF = 3, mục tiêu là đặt ba replica của partition trên ba zone khác nhau nếu hạ tầng và thuật toán assignment đáp ứng. Cần kiểm tra replica placement thực tế sau khi tạo topic hoặc reassignment; chỉ khai báo broker.rack không đảm bảo mọi topic cũ tự động được phân bố lại.
+With RF = 3, the goal is to place the partition's three replicas across three different zones if infrastructure and the assignment algorithm allow. Always inspect actual replica placement after creating topics or reassigning partitions; merely setting `broker.rack` does not guarantee all existing topics are automatically redistributed.
 
-Rack awareness giảm rủi ro theo failure domain, nhưng không thay thế thiết kế đa vùng hoàn chỉnh. Cần xem xét độ trễ liên vùng, chi phí network, quorum, khả năng phục hồi và chính sách vận hành.
+Rack awareness reduces failure-domain risk, but it does not replace a full multi-region design. Inter-region latency, network cost, quorum, recovery capability, and operational policy must also be considered.
 
-## 9. Tạo topic với replication factor
+## 9. Creating a topic with a replication factor
 
-Có thể tạo topic với số partition và replication factor bằng Kafka CLI:
+You can create a topic with a partition count and replication factor using the Kafka CLI:
 
 ~~~bash
 kafka-topics.sh \
@@ -262,9 +262,9 @@ kafka-topics.sh \
   --replication-factor 3
 ~~~
 
-Lệnh trên yêu cầu cluster có đủ broker để đặt ba replica cho mỗi partition. Nếu cluster chỉ có hai broker, tạo topic với RF = 3 sẽ thất bại vì không đủ broker.
+The command above requires the cluster to have enough brokers to place three replicas for each partition. If the cluster only has two brokers, creating a topic with RF = 3 will fail because there are not enough brokers.
 
-Xem phân bố replica, leader và ISR:
+View replica distribution, leader, and ISR:
 
 ~~~bash
 kafka-topics.sh \
@@ -273,14 +273,14 @@ kafka-topics.sh \
   --topic orders
 ~~~
 
-Kết quả có các trường thường gặp:
+Common fields in the output include:
 
-- Partition: số thứ tự partition.
-- Leader: broker ID đang giữ leader.
-- Replicas: danh sách broker chứa replica của partition.
-- Isr: danh sách replica đang nằm trong ISR.
+- Partition: partition index number.
+- Leader: broker ID currently holding the leader.
+- Replicas: list of brokers holding replicas of the partition.
+- Isr: list of replicas currently in the ISR.
 
-Ví dụ output minh họa:
+Illustrative output example:
 
 ~~~text
 Topic: orders  Partition: 0  Leader: 1  Replicas: 1,2,3  Isr: 1,2,3
@@ -288,65 +288,65 @@ Topic: orders  Partition: 1  Leader: 2  Replicas: 2,3,1  Isr: 2,3,1
 Topic: orders  Partition: 2  Leader: 3  Replicas: 3,1,2  Isr: 3,1,2
 ~~~
 
-Các ID trong output là broker ID minh họa, không phải tên partition. Nếu một follower bị loại khỏi ISR, trường Isr sẽ ít phần tử hơn Replicas.
+The IDs in the output are illustrative broker IDs, not partition names. If a follower is removed from the ISR, the `Isr` field will have fewer elements than `Replicas`.
 
-## 10. Thay đổi replication factor
+## 10. Changing the replication factor
 
-Replication factor không phải thuộc tính có thể đổi bằng cách sửa một dòng cấu hình topic rồi mong các bản sao tự xuất hiện. Để thay đổi số replica của partition đang tồn tại, cần thực hiện replica reassignment.
+Replication factor is not a property you can change by editing a single topic config line and expecting copies to appear automatically. To change the replica count of existing partitions, you must perform replica reassignment.
 
-Quy trình tổng quát:
+General workflow:
 
-1. Xem trạng thái leader, replicas và ISR hiện tại.
-2. Kiểm tra broker đích có đủ dung lượng và network capacity.
-3. Lập kế hoạch reassignment cho từng partition.
-4. Chạy công cụ reassignment theo hướng dẫn phiên bản Kafka.
-5. Theo dõi tiến độ copy dữ liệu và trạng thái ISR.
-6. Xác minh replica assignment mới và bảo đảm các partition trở lại trạng thái ổn định.
+1. Check the current leader, replicas, and ISR state.
+2. Verify that target brokers have sufficient storage and network capacity.
+3. Build a reassignment plan for each partition.
+4. Run the reassignment tool per the instructions for your Kafka version.
+5. Monitor data copy progress and ISR state.
+6. Verify the new replica assignment and ensure partitions return to a stable state.
 
-Kafka cung cấp công cụ kafka-reassign-partitions.sh trong các bản phân phối có script này. Tùy phiên bản, cú pháp và workflow có thể khác; hãy kiểm tra trợ giúp của đúng binary. Không xóa replica cũ trước khi bản sao mới được tạo và đồng bộ thành công.
+Kafka provides the `kafka-reassign-partitions.sh` tool in distributions that include this script. Depending on the version, syntax and workflow may differ; check the help output of the exact binary. Do not delete old replicas before new copies have been created and synchronized successfully.
 
-Giảm RF cũng cần reassignment và làm giảm khả năng chịu lỗi. Không thực hiện trong lúc cluster đang thiếu ISR hoặc đang phục hồi sau sự cố nếu chưa đánh giá tác động.
+Reducing RF also requires reassignment and reduces fault tolerance. Do not perform it while the cluster is missing ISR or recovering from an outage without assessing the impact.
 
-## 11. Những hiểu lầm thường gặp
+## 11. Common misconceptions
 
-### RF = 3 nghĩa là luôn chịu được hai broker hỏng và vẫn ghi được
+### RF = 3 means the cluster can always survive two failed brokers and keep writing
 
-Không chính xác. Ba replica có thể giữ dữ liệu trên ba broker, nhưng khả năng tiếp tục ghi phụ thuộc số replica trong ISR, min.insync.replicas, acks và leader election. Với min ISR bằng 2, khi chỉ còn một replica trong ISR, ghi bị từ chối.
+Incorrect. Three replicas can store data across three brokers, but the ability to continue writing depends on the number of replicas in the ISR, `min.insync.replicas`, `acks`, and leader election. With min ISR equal to 2, when only one replica remains in the ISR, writes are rejected.
 
-### Follower luôn có dữ liệu giống leader ngay lập tức
+### Followers always have identical data to the leader immediately
 
-Follower replication là bất đồng bộ theo quá trình fetch và ghi log. Follower có thể trễ. ISR là cách Kafka theo dõi các replica đủ đồng bộ, không có nghĩa mọi follower luôn có LEO bằng leader tại mọi thời điểm.
+Follower replication is asynchronous via the fetch and log-append process. Followers can lag. ISR is how Kafka tracks replicas that are sufficiently synchronized; it does not mean every follower always has the exact same LEO as the leader at every instant.
 
-### acks=all nghĩa là chờ mọi replica được khai báo trong RF
+### acks=all means waiting for every replica declared in RF
 
-Không hẳn. acks=all chờ các replica hiện thuộc ISR theo semantics Kafka. Nếu follower bị loại khỏi ISR, nó không nằm trong tập xác nhận hiện tại. min.insync.replicas đặt ngưỡng tối thiểu để leader chấp nhận ghi.
+Not necessarily. `acks=all` waits for the replicas currently in the ISR per Kafka semantics. If a follower has been removed from the ISR, it is not in the current acknowledgement set. `min.insync.replicas` sets the minimum threshold for the leader to accept writes.
 
-### Consumer đọc trực tiếp từ mọi follower
+### Consumers read directly from any follower
 
-Mặc định, consumer fetch từ partition leader. Một số phiên bản và cấu hình hỗ trợ replica-aware/rack-aware fetching, nhưng đó là tính năng cần cấu hình và xác minh riêng. Không nên mặc định mọi consumer đều đọc follower.
+By default, consumers fetch from the partition leader. Some versions and configurations support replica-aware/rack-aware fetching, but that is a feature that must be configured and verified separately. Do not assume all consumers read from followers.
 
-### Replication thay thế backup
+### Replication replaces backups
 
-Không. Replication sao chép dữ liệu trong cùng cluster. Xóa topic, lỗi logic ứng dụng, retention hoặc thao tác phá hủy có thể ảnh hưởng đến mọi replica. Backup, archive và quy trình restore vẫn cần được thiết kế riêng.
+No. Replication copies data within the same cluster. Topic deletion, application logic bugs, retention, or destructive operations can affect every replica. Backups, archives, and restore procedures still need to be designed separately.
 
-### Tăng RF làm tăng số consumer có thể xử lý song song
+### Increasing RF increases the number of consumers that can process in parallel
 
-Không. Số consumer song song trong một group bị giới hạn chủ yếu bởi số partition được assign. RF tăng số bản sao và khả năng chịu lỗi, không tạo thêm partition.
+No. The number of parallel consumers in a group is limited primarily by the number of assigned partitions. RF increases the number of copies and fault tolerance; it does not create additional partitions.
 
-## 12. Checklist thiết kế replication
+## 12. Replication design checklist
 
-Trước khi đưa topic vào môi trường dùng chung, hãy xác nhận:
+Before putting a topic into a shared environment, confirm:
 
-- [ ] Đã chọn RF theo mục tiêu sẵn sàng và số broker/failure domain.
-- [ ] Replica của cùng partition được đặt trên các broker khác nhau.
-- [ ] Rack awareness được cấu hình và replica placement thực tế đã được kiểm tra.
-- [ ] Producer acks phù hợp với yêu cầu độ bền dữ liệu.
-- [ ] min.insync.replicas được đặt phù hợp với RF và chính sách ghi.
-- [ ] Đã hiểu hành vi khi ISR giảm xuống dưới ngưỡng.
-- [ ] Unclean leader election được cân nhắc theo trade-off giữa availability và data loss.
-- [ ] Theo dõi leader, replicas, ISR, under-replicated partitions và offline partitions.
-- [ ] Có quy trình reassignment khi thêm/bớt broker hoặc thay đổi RF.
-- [ ] Có backup/restore độc lập với replication.
-- [ ] Đã thử nghiệm broker failure và xác minh client phục hồi sau leader election.
+- [ ] RF is chosen according to availability goals and the number of brokers/failure domains.
+- [ ] Replicas of the same partition are placed on different brokers.
+- [ ] Rack awareness is configured and actual replica placement has been verified.
+- [ ] Producer `acks` matches data durability requirements.
+- [ ] `min.insync.replicas` is set consistently with RF and write policy.
+- [ ] Behavior when ISR drops below the threshold is understood.
+- [ ] Unclean leader election has been evaluated based on the availability vs. data loss trade-off.
+- [ ] Leader, replicas, ISR, under-replicated partitions, and offline partitions are monitored.
+- [ ] A reassignment procedure exists for adding/removing brokers or changing RF.
+- [ ] Backup/restore exists independently of replication.
+- [ ] Broker failure has been tested and client recovery after leader election has been verified.
 
-Replica, leader, follower và replication factor tạo thành cơ chế chịu lỗi cốt lõi của Kafka. Leader nhận và phục vụ dữ liệu của partition; follower sao chép log để sẵn sàng tiếp quản; RF xác định số bản sao; ISR và acknowledgement quyết định mức độ replication được yêu cầu trước khi ghi được xác nhận. Thiết kế tốt cần cân bằng độ bền, khả năng sẵn sàng, thông lượng và chi phí lưu trữ.
+Replicas, leaders, followers, and replication factor form Kafka's core fault-tolerance mechanism. The leader receives and serves partition data; followers copy the log to stay ready to take over; RF defines the number of copies; ISR and acknowledgement determine the level of replication required before a write is confirmed. Good design balances durability, availability, throughput, and storage cost.

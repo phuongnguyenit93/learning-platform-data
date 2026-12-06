@@ -1,116 +1,116 @@
-# Ranh giới giữa cấu hình trong Kubernetes và trạng thái được khai báo ở Git
+# Boundary Between Kubernetes Configuration and Git-Declared State
 
-Git và Kubernetes đều có thể chứa thông tin mang tính khai báo, nhưng chúng giữ những vai trò khác nhau. Git lưu quyết định cấu hình được quản lý theo quy trình của nhóm. Kubernetes lưu các đối tượng đang có hiệu lực và thông tin do hệ thống cập nhật trong quá trình vận hành. Argo CD nối hai lớp này bằng việc sinh trạng thái mong muốn, so sánh và đồng bộ.
+Git and Kubernetes can both hold declarative information, yet they serve different roles. Git stores configuration decisions managed under the team's workflow. Kubernetes stores active objects and runtime information updated by the system during operation. Argo CD bridges these two layers by generating desired state, comparing, and synchronizing.
 
-Vì vậy, “Git là nguồn trạng thái mong muốn” không có nghĩa mọi byte đang tồn tại trong Kubernetes phải được sao chép vào Git. Cần xác định đối tượng nào, trường nào và phần dữ liệu nào thuộc quyền quản lý của GitOps.
+Therefore, "Git is the source of desired state" does not mean every byte existing in Kubernetes must be copied into Git. You must determine which objects, which fields, and which pieces of data belong under GitOps ownership.
 
-Bài học thuộc chương **Kiến trúc** của module Argo CD. Sau bài học, bạn có thể:
+This lesson belongs to the **Architecture** chapter of the Argo CD module. After this lesson, you will be able to:
 
-- Phân biệt nơi lưu dữ liệu với nơi có thẩm quyền quyết định giá trị.
-- Giải thích quan hệ giữa Application, manifest đã render, live spec và status.
-- Nhận diện dữ liệu nên khai báo trong Git và dữ liệu nên để controller quản lý.
-- Thiết kế ranh giới với HPA, admission webhook, operator và hệ thống secret.
-- Xử lý thay đổi trực tiếp mà không tạo ra nhiều nguồn quyết định mâu thuẫn.
+- Distinguish where data is stored from where authority over a value resides.
+- Explain relationships among `Application`, rendered manifests, live `spec`, and `status`.
+- Identify data that should be declared in Git versus data left to controllers to manage.
+- Design boundaries with HPAs, admission webhooks, operators, and secret systems.
+- Handle live edits without creating conflicting sources of truth.
 
-## 1. Hai vòng khai báo lồng nhau
+## 1. Two Nested Declarative Loops
 
-Trong một hệ thống GitOps, thường có ít nhất hai vòng đối soát:
+In a GitOps system, there are usually at least two reconciliation loops:
 
 ~~~mermaid
 flowchart TD
-    Git["Git: cấu hình được chấp nhận"]
-    Render["Manifest mong muốn sau render"]
-    Live["Đối tượng Kubernetes đang có hiệu lực"]
-    Runtime["Pod, tiến trình và kết quả vận hành"]
-    Argo["Vòng Argo CD"]
-    Kube["Vòng controller Kubernetes"]
+    Git["Git: approved configuration"]
+    Render["Desired manifests after render"]
+    Live["Active Kubernetes object"]
+    Runtime["Pods, processes, and runtime state"]
+    Argo["Argo CD loop"]
+    Kube["Kubernetes controller loop"]
     Git --> Render
     Render --> Argo
-    Live -->|"quan sát"| Argo
-    Argo -->|"đồng bộ các trường được quản lý"| Live
-    Live -->|"spec là đầu vào"| Kube
-    Runtime -->|"quan sát kết quả"| Kube
-    Kube -->|"thực hiện và cập nhật trạng thái"| Runtime
-    Kube -->|"cập nhật status và đối tượng liên quan"| Live
+    Live -->|"observe"| Argo
+    Argo -->|"sync managed fields"| Live
+    Live -->|"spec as input"| Kube
+    Runtime -->|"observe results"| Kube
+    Kube -->|"actuate and update state"| Runtime
+    Kube -->|"update status and related objects"| Live
 ~~~
 
-Ví dụ, Git khai báo Deployment cần ba replica. Argo CD áp dụng cấu hình đó vào Kubernetes. Deployment controller cùng các thành phần liên quan làm việc để có số Pod tương ứng.
+For example, Git declares a `Deployment` requiring three replicas. Argo CD applies that configuration to Kubernetes. The `Deployment` controller and related components work to maintain the corresponding number of `Pod`s.
 
-Trong vòng Kubernetes, `spec.replicas: 3` là mong muốn của Deployment. Trong vòng Argo CD, live Deployment là một đối tượng cần được đối chiếu với manifest sinh từ nguồn. Cùng một đối tượng có thể là đầu ra của vòng này và đầu vào của vòng khác.
+In the Kubernetes loop, `spec.replicas: 3` is the `Deployment`'s desired specification. In the Argo CD loop, the live `Deployment` is an object to be reconciled against manifests generated from source. The same object can be the output of one loop and the input to another.
 
-Kubernetes mô tả spec là đặc tính mong muốn và status là trạng thái do hệ thống cùng các thành phần cập nhật. Phân biệt này giúp đọc đối tượng đúng theo vai trò của từng phần. [Objects In Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/)
+Kubernetes describes `spec` as desired characteristics and `status` as state updated by the system and its components. This distinction helps interpret objects according to the role of each section. [Objects In Kubernetes](https://kubernetes.io/docs/concepts/overview/working-with-objects/)
 
-### Một cách hỏi rõ hơn
+### A Clearer Way to Ask
 
-Thay vì chỉ hỏi “giá trị này nằm ở Git hay Kubernetes?”, hãy hỏi:
+Instead of only asking "does this value live in Git or Kubernetes?", ask:
 
-1. Giá trị hiện được lưu ở đâu?
-2. Ai được phép quyết định giá trị?
-3. Controller hoặc quy trình nào thực thi quyết định đó?
-4. Nếu có chênh lệch, bên nào sẽ được dùng để hòa giải?
+1. Where is the value currently stored?
+2. Who is authorized to decide the value?
+3. Which controller or process enforces that decision?
+4. If a discrepancy occurs, which side is used to reconcile?
 
-Bốn câu hỏi này giúp tránh nhầm “đang tồn tại trong cluster” với “đã được chấp thuận làm cấu hình lâu dài”.
+These four questions help avoid confusing "currently exists in the cluster" with "approved as long-term configuration."
 
-## 2. Nơi lưu và nguồn quyết định là hai trục khác nhau
+## 2. Storage Location and Decision Authority Are Two Different Axes
 
-| Ví dụ | Nơi đang lưu giá trị có hiệu lực | Nguồn quyết định được thiết kế |
+| Example | Where Effective Value Is Stored | Designed Source of Decision |
 |---|---|---|
-| Image của Deployment do Argo CD quản lý | Đối tượng Deployment trong Kubernetes | Manifest render từ cấu hình đã chọn |
-| Replica do HPA quản lý | Trường scale/replica của workload | Chính sách HPA và metric |
-| Trạng thái Pod Ready | Status trong Kubernetes | Quan sát của node và các controller liên quan |
-| Cấu hình Application | Custom resource Application | Git, ApplicationSet hoặc quy trình quản trị đã chọn |
-| Credential truy cập repository | Cơ chế Secret/cấu hình của hệ thống | Hệ thống quản lý credential cùng quy trình cấp quyền |
-| Dữ liệu đơn hàng | Database hoặc kho lưu trữ ứng dụng | Giao dịch và nghiệp vụ của ứng dụng |
+| Image of an Argo CD-managed `Deployment` | `Deployment` object in Kubernetes | Manifests rendered from selected source |
+| HPA-managed replicas | Workload's scale/replica field | HPA policy and metrics |
+| `Pod` Ready status | `status` in Kubernetes | Observations from nodes and relevant controllers |
+| `Application` configuration | `Application` custom resource | Git, `ApplicationSet`, or chosen admin workflow |
+| Repository access credentials | System `Secret`/config mechanism | Credential management system and authorization workflow |
+| Order data | Application database or data store | Application transactions and business logic |
 
-Không thể xác định ranh giới chỉ bằng loại đối tượng. Một ConfigMap có thể do Git quản lý; ConfigMap khác có thể do operator sinh ra. Một Secret có thể đến từ hệ thống quản lý secret ở cluster đích.
+Boundaries cannot be determined solely by object kind. One `ConfigMap` may be managed by Git; another `ConfigMap` may be generated by an operator. A `Secret` may come from a secret management system on the target cluster.
 
-Cần xác định quyền sở hữu theo từng đối tượng và, khi cần, theo từng trường.
+Ownership must be determined per object and, when necessary, per field.
 
-## 3. Bốn lớp cấu hình cần nhìn riêng
+## 3. Four Configuration Layers to Examine Separately
 
-### 3.1. Nguồn khai báo trong Git
+### 3.1. Declarative Source in Git
 
-Nguồn có thể gồm YAML, Helm chart/values, Kustomize base/overlay, Application, AppProject và các cấu hình được tổ chức chọn quản lý bằng Git.
+Sources can include YAML, Helm charts/values, Kustomize bases/overlays, `Application`s, `AppProject`s, and configurations an organization chooses to manage via Git.
 
-Git cung cấp lịch sử và quy trình thay đổi. Để trở thành nguồn đáng tin cậy, repository cần có quyền truy cập, review và bảo vệ branch phù hợp. Một giá trị đã được commit vào nhánh cá nhân chưa chắc là cấu hình mà production đang theo dõi.
+Git provides history and change review workflows. To be a trustworthy source, a repository needs appropriate access control, reviews, and branch protection. A value committed to a personal branch is not necessarily the configuration production tracks.
 
-### 3.2. Application đang có hiệu lực
+### 3.2. Active Application
 
-Application trong Kubernetes mô tả Argo CD cần đọc nguồn nào và triển khai tới đâu. Những trường như repository, revision, path, destination, parameters và sync policy ảnh hưởng trạng thái mong muốn được tính ra.
+An `Application` in Kubernetes tells Argo CD which source to read and where to deploy. Fields such as repository, revision, path, destination, parameters, and sync policy shape the computed desired state.
 
-Application có thể:
+An `Application` may be:
 
-- Được bootstrap trực tiếp rồi quản lý theo quy trình riêng.
-- Được một Application khác quản lý từ Git.
-- Được ApplicationSet tạo ra.
-- Được thay đổi qua UI/CLI/API trong phạm vi được cấp quyền.
+- Bootstrapped directly and managed by its own workflow.
+- Managed by another `Application` from Git.
+- Generated by an `ApplicationSet`.
+- Modified via UI/CLI/API within granted permissions.
 
-Nếu chưa quản lý định nghĩa Application trong Git, repository workload không tự chứa toàn bộ quyết định triển khai.
+If the `Application` definition itself is not managed in Git, the workload repository alone does not contain all deployment decisions.
 
-### 3.3. Manifest sau render
+### 3.3. Post-Render Manifests
 
-Helm values hoặc Kustomize overlay là đầu vào, còn Deployment, Service và các tài nguyên được render là đầu ra Argo CD đối soát.
+Helm values or Kustomize overlays are inputs, whereas rendered `Deployment`s, `Service`s, and other resources are the outputs Argo CD reconciles.
 
-Cần xem kết quả render để biết image, namespace, replica hoặc tham số cuối cùng thực sự là gì. Một giá trị trong file mặc định có thể bị values môi trường hoặc parameter override thay thế.
+Inspect the rendered output to know what the final image, namespace, replicas, or parameters actually are. A value in a defaults file can be overridden by environment values or parameter overrides.
 
-### 3.4. Live state trong Kubernetes
+### 3.4. Live State in Kubernetes
 
-Live state gồm đối tượng đã được API chấp nhận, giá trị mặc định, các cập nhật hợp lệ từ controller và thông tin vận hành.
+Live state includes objects accepted by the API, defaulted fields, valid controller updates, and runtime information.
 
-Nó là bằng chứng về điều đang tồn tại, nhưng không tự là bản khai báo chuẩn để đưa ngược vào Git. Trước khi dùng làm đầu vào lâu dài, cần phân loại nguồn và quyền sở hữu của các trường.
+It serves as evidence of what exists, not automatically as a canonical declaration to copy back into Git. Before using it as durable input, classify the source and ownership of each field.
 
-### Bảng đối chiếu
+### Comparison Table
 
-| Lớp | Dùng để trả lời | Sai lầm thường gặp |
+| Layer | Used to Answer | Common Mistake |
 |---|---|---|
-| Git | Nhóm đã chấp thuận điều gì ở revision nào? | Đọc nhầm branch hoặc bỏ qua dependency |
-| Application | Argo CD đang được yêu cầu dùng nguồn và chính sách nào? | Giả định spec luôn khớp bản trong Git |
-| Manifest render | Đầu ra mong muốn cụ thể là gì? | Chỉ xem values mà không xem kết quả |
-| Live state | Cluster đang có gì và báo kết quả ra sao? | Sao chép toàn bộ đối tượng sống vào Git |
+| Git | What did the team approve at which revision? | Reading the wrong branch or overlooking dependencies |
+| `Application` | Which source and policy is Argo CD asked to use? | Assuming `spec` always matches the copy in Git |
+| Rendered manifests | What is the concrete desired output? | Looking only at values without checking rendered output |
+| Live state | What exists in the cluster and what status is reported? | Copying entire live objects into Git |
 
-## 4. Ví dụ: cùng một Deployment ở Git và trong cluster
+## 4. Example: The Same Deployment in Git and in the Cluster
 
-Một Deployment trong Git có thể chứa:
+A `Deployment` in Git might contain:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -135,16 +135,16 @@ spec:
           image: registry.example.com/team/orders:git-a111111
 ~~~
 
-Tên và địa chỉ image chỉ dùng để minh họa. Manifest thực tế cần có các trường ứng dụng yêu cầu.
+Image names and addresses are illustrative only. Real manifests must include fields required by the application.
 
-Khi đọc lại từ Kubernetes, bạn có thể thấy thêm metadata và status. Trích đoạn minh họa:
+When reading back from Kubernetes, you will see additional metadata and status. Illustrative excerpt:
 
 ~~~yaml
 metadata:
-  uid: "<uid-do-kubernetes-cap>"
-  resourceVersion: "<phien-ban-doi-tuong>"
+  uid: "<uid-assigned-by-kubernetes>"
+  resourceVersion: "<object-version>"
   generation: 4
-  creationTimestamp: "<thoi-diem-tao>"
+  creationTimestamp: "<creation-time>"
 spec:
   replicas: 3
 status:
@@ -153,72 +153,72 @@ status:
   availableReplicas: 3
 ~~~
 
-Đây là trích đoạn giải thích, không phải manifest hoàn chỉnh để apply.
+This is an explanatory excerpt, not a complete manifest to apply.
 
-### Những gì cần phân biệt
+### What Must Be Distinguished
 
-- `spec.replicas` diễn đạt số replica mong muốn ở lớp Deployment.
-- `status.readyReplicas` báo số replica đã sẵn sàng theo trạng thái được quan sát.
-- `uid` nhận diện một lần tồn tại cụ thể của đối tượng.
-- `resourceVersion` phục vụ phiên bản đối tượng trong API.
-- `generation` giúp theo dõi thay đổi cấu hình theo quy tắc của tài nguyên.
+- `spec.replicas` expresses desired replica count at the `Deployment` layer.
+- `status.readyReplicas` reports how many replicas are ready per observed state.
+- `uid` identifies a specific object instance lifetime.
+- `resourceVersion` supports API object versioning.
+- `generation` helps track configuration changes per resource rules.
 
-Không nên đưa metadata do hệ thống cấp và status hiện thời vào cấu hình ứng dụng chỉ vì chúng xuất hiện trong lệnh export.
+Do not put system-assigned metadata and current `status` into application configuration just because they appear in an export command.
 
-Mặt khác, không phải mọi metadata đều là dữ liệu cần loại bỏ. Tên, namespace, label nghiệp vụ, annotation cấu hình và finalizer do quy trình quản lý yêu cầu có thể là một phần của ý định. Cần hiểu từng trường thay vì xóa metadata hàng loạt.
+On the other hand, not all metadata is noise to strip out. Names, namespaces, business labels, configuration annotations, and finalizers required by management processes can be part of intent. Understand each field rather than stripping metadata wholesale.
 
-### Không phải loại tài nguyên nào cũng dùng spec
+### Not Every Resource Type Uses spec
 
-ConfigMap dùng `data`, Secret dùng các trường dữ liệu của Secret, còn Role dùng `rules`. Phân biệt “mong muốn” và “quan sát” là về ý nghĩa, không phải quy tắc rằng chỉ những gì nằm dưới `spec` mới được quản lý trong Git.
+`ConfigMap` uses `data`, `Secret` uses Secret data fields, and `Role` uses `rules`. Separating "desired" from "observed" is semantic, not a rule that only fields under `spec` are managed in Git.
 
-## 5. Cấu hình của chính Argo CD cũng ở Kubernetes
+## 5. Argo CD's Own Configuration Lives in Kubernetes Too
 
-Argo CD không chỉ quản lý tài nguyên ứng dụng. Bản thân hệ thống có các tài nguyên cấu hình như:
+Argo CD does not manage only application resources. The system itself has configuration resources such as:
 
-| Thành phần cấu hình | Ví dụ biểu diễn |
+| Config Component | Example Representation |
 |---|---|
-| Định nghĩa ứng dụng | Application |
-| Phạm vi nguồn, đích và chính sách theo project | AppProject |
-| Sinh nhiều Application | ApplicationSet |
-| Thiết lập hệ thống | ConfigMap phù hợp với loại cấu hình |
-| RBAC của Argo CD | Cấu hình trong `argocd-rbac-cm` |
-| Kết nối repository hoặc cluster | Secret và cấu hình kết nối tương ứng |
-| Tùy chọn chạy thành phần | Cấu hình triển khai hoặc tham số hệ thống |
+| Application definitions | `Application` |
+| Project-scoped sources, destinations, and policies | `AppProject` |
+| Generating multiple `Application`s | `ApplicationSet` |
+| System settings | `ConfigMap` appropriate to setting type |
+| Argo CD RBAC | Configuration in `argocd-rbac-cm` |
+| Repository or cluster connections | `Secret`s and corresponding connection configs |
+| Component runtime options | Deployment config or system flags |
 
-Tài liệu Argo CD hỗ trợ định nghĩa declarative cho ứng dụng, project và các thiết lập bằng Kubernetes manifest. Những manifest đó có thể được quản lý qua quy trình khai báo của tổ chức. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
+Argo CD documentation supports declarative definitions for applications, projects, and settings using Kubernetes manifests. Those manifests can be managed via the organization's declarative workflow. [Declarative Setup](https://argo-cd.readthedocs.io/en/stable/operator-manual/declarative-setup/)
 
-Điều này tạo ra hai phạm vi thay đổi:
+This creates two scopes of change:
 
-1. **Cấu hình ứng dụng:** image, Deployment, Service, values và overlay.
-2. **Cấu hình hệ thống phân phối:** nguồn được tin cậy, quyền, cluster đích, controller và các chính sách chung.
+1. **Application config:** image, `Deployment`, `Service`, values, and overlays.
+2. **Delivery system config:** trusted sources, permissions, destination clusters, controllers, and global policies.
 
-Quyền đổi image một dịch vụ thường cần hẹp hơn quyền sửa RBAC của Argo CD. Khi Argo CD quản lý chính cấu hình của nó, repository chứa cấu hình quản trị phải được bảo vệ theo phạm vi ảnh hưởng đó.
+Permission to change one service's image usually needs to be narrower than permission to edit Argo CD RBAC. When Argo CD manages its own configuration, the repository holding administrative config must be protected commensurate with that blast radius.
 
-### Bootstrap là một phần của thiết kế
+### Bootstrapping Is Part of the Design
 
-Để Argo CD đọc được Git cần có cài đặt, quyền và kết nối ban đầu. Không thể chỉ nói “mọi thứ ở Git” rồi bỏ qua cách cấp credential đầu tiên, cách khôi phục kết nối hoặc cách xác thực khi hệ thống lỗi.
+For Argo CD to read Git, initial installation, permissions, and connectivity must already exist. You cannot simply say "everything is in Git" and skip how the first credentials are provisioned, how connectivity is restored, or how authentication works during an outage.
 
-Một thiết kế rõ cần ghi:
+A clear design should document:
 
-- Những gì được khởi tạo ngoài vòng GitOps.
-- Những gì sau bootstrap sẽ do Git quản lý.
-- Hệ thống nào cấp secret.
-- Ai có thể khôi phục đường truy cập.
-- Cách ngăn việc thay đổi tạm thời trở thành cấu hình không được ghi nhận.
+- What is initialized outside the GitOps loop.
+- What Git manages after bootstrap.
+- Which system issues secrets.
+- Who can restore access paths.
+- How temporary changes are prevented from becoming unrecorded permanent config.
 
-## 6. Khi Application cũng được Git quản lý
+## 6. When Applications Are Also Managed by Git
 
-Xét hai tầng:
+Consider two tiers:
 
 ~~~mermaid
 flowchart TD
-    ControlGit["Git quản trị: Application và chính sách"]
-    Parent["Application hoặc cơ chế bootstrap quản lý"]
-    AppCR["Application orders-dev trong Kubernetes"]
-    WorkGit["Git workload: chart, values hoặc overlay"]
-    Child["Đối soát orders-dev"]
-    Dep["Deployment orders trong Kubernetes"]
-    Pods["ReplicaSet và Pod"]
+    ControlGit["Admin Git: Application and policies"]
+    Parent["Parent Application or bootstrap mechanism"]
+    AppCR["Application orders-dev in Kubernetes"]
+    WorkGit["Workload Git: chart, values, or overlay"]
+    Child["Reconciliation of orders-dev"]
+    Dep["Deployment orders in Kubernetes"]
+    Pods["ReplicaSet and Pods"]
     ControlGit --> Parent
     Parent --> AppCR
     AppCR --> Child
@@ -227,208 +227,208 @@ flowchart TD
     Dep --> Pods
 ~~~
 
-Nếu ai đó sửa `targetRevision` của Application trực tiếp:
+If someone edits `targetRevision` directly on the `Application`:
 
-- Ở tầng con, Application có thể dùng revision mới để render.
-- Ở tầng quản lý Application, thay đổi đó có thể là drift so với Git.
-- Khi tầng trên đối soát, Application có thể bị đưa về spec đã khai báo.
+- At the child tier, the `Application` may use the new revision to render.
+- At the `Application`-management tier, that edit may appear as drift against Git.
+- When the parent tier reconciles, the `Application` may be reverted to its declared `spec`.
 
-Nếu ApplicationSet sinh Application, template và dữ liệu generator là nguồn cần kiểm tra. Sửa đối tượng con không nhất thiết là cách thay đổi lâu dài.
+If an `ApplicationSet` generates the `Application`, the template and generator data are the source to inspect. Editing the child object is not necessarily a durable change.
 
-### Một Application có thể Synced nhưng quyết định ngoài Git vẫn tồn tại
+### An Application Can Report Synced While Out-of-Git Decisions Exist
 
-Giả sử chart trong Git chọn image v1, nhưng người dùng đặt parameter override image v2 trên Application. Nếu v2 trở thành đầu vào render có hiệu lực và live workload khớp v2, Application có thể báo Synced.
+Suppose a chart in Git selects image `v1`, yet a user sets a parameter override for image `v2` on the `Application`. If `v2` becomes the effective render input and the live workload matches `v2`, the `Application` can report `Synced`.
 
-Điều đó chứng minh live workload khớp đầu vào có hiệu lực, không chứng minh toàn bộ quyết định đã nằm trong repository mà người review đang xem.
+That proves the live workload matches the effective inputs; it does not prove every decision resides in the repository the reviewer is looking at.
 
-Tài liệu Parameter Overrides nêu rõ nguồn quyết định khi dùng override ngoài Git trở thành sự kết hợp giữa Git và override ứng dụng. Cần quản lý chúng có chủ đích và đưa vào Git nếu đó là mô hình vận hành đã chọn. [Parameter Overrides](https://argo-cd.readthedocs.io/en/stable/user-guide/parameters/)
+The Parameter Overrides documentation notes that the source of truth when using out-of-Git overrides becomes a combination of Git and application overrides. Manage them deliberately and move them into Git if that is the chosen operating model. [Parameter Overrides](https://argo-cd.readthedocs.io/en/stable/user-guide/parameters/)
 
-## 7. Phân quyền sở hữu theo trường
+## 7. Field-Level Ownership
 
-Một đối tượng có thể có nhiều bên tham gia hợp lệ:
+A single object can have multiple legitimate participants:
 
-| Phần dữ liệu | Chủ thể có thể quản lý |
+| Data Section | Possible Managing Party |
 |---|---|
-| Image và cấu hình Pod template | GitOps của nhóm ứng dụng |
-| Replica theo tải | HPA |
-| Sidecar được chèn | Admission webhook theo chính sách cluster |
-| Certificate hoặc Secret sinh ra | Controller chuyên trách |
-| Status | Controller tương ứng |
-| Metadata theo dõi của Argo CD | Argo CD |
-| Dữ liệu nghiệp vụ | Ứng dụng và hệ thống lưu trữ |
+| Image and Pod template config | Application team's GitOps |
+| Load-based replicas | HPA |
+| Injected sidecars | Admission webhook per cluster policy |
+| Generated certificates or Secrets | Dedicated controller |
+| Status | Corresponding controller |
+| Argo CD tracking metadata | Argo CD |
+| Business data | Application and storage system |
 
-Nếu hai bên đều liên tục đặt cùng một trường tới hai giá trị khác nhau, hệ thống có thể dao động hoặc xuất hiện diff kéo dài.
+If two parties continuously set the same field to two different values, the system can oscillate or show persistent diffs.
 
-### Ví dụ với HPA
+### Example with HPA
 
-Nhóm muốn Git giữ chính sách HPA, còn HPA quyết định replica theo tải. Nếu Deployment trong Git cũng liên tục ấn định một giá trị replica cố định, phải đánh giá cách hai cơ chế tương tác.
+The team wants Git to keep the HPA policy, while the HPA decides replicas based on load. If the `Deployment` in Git also continuously specifies a fixed replica count, you must evaluate how both mechanisms interact.
 
-Một lựa chọn là không khai báo trường replica cố định trong nguồn mà GitOps quản lý khi thiết kế tài nguyên cho HPA. Với tài nguyên đã tồn tại, chuyển quyền cần được đánh giá để tránh giá trị bị reset theo cách apply hoặc lịch sử quản lý trường.
+One option is omitting a fixed `replicas` field in GitOps-managed source when designing resources for HPA. For existing resources, transferring ownership must be evaluated so values are not reset depending on apply mode or field-management history.
 
-Trong một số mô hình, có thể cần cấu hình diff cho đúng trường. Tuy nhiên, `ignoreDifferences` điều chỉnh so sánh; hành vi trong sync còn liên quan `RespectIgnoreDifferences` và điều kiện của tùy chọn đó. Không nên dùng một rule bỏ qua để ngầm thay cho toàn bộ thiết kế sở hữu. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
+In some models, diff rules may be needed for specific fields. However, `ignoreDifferences` adjusts comparison; sync behavior also involves `RespectIgnoreDifferences` and its conditions. Do not use an ignore rule to implicitly substitute for proper ownership design. [Sync Options](https://argo-cd.readthedocs.io/en/stable/user-guide/sync-options/)
 
-### managedFields giúp được gì?
+### How Does managedFields Help?
 
-Kubernetes có thông tin quản lý trường, đặc biệt có ý nghĩa trong Server-Side Apply. Nó giúp xác định manager liên quan và phát hiện xung đột ở các trường được áp dụng.
+Kubernetes records field-management metadata, especially meaningful with Server-Side Apply. It helps identify involved managers and detect conflicts on applied fields.
 
-Thông tin này là bằng chứng kỹ thuật, không tự là văn bản phân công trách nhiệm của tổ chức. Thấy một manager xuất hiện không có nghĩa mọi thay đổi của nó đều nên được chấp nhận. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
+This metadata is technical evidence, not an organizational ownership charter. Seeing a manager appear does not mean every change it makes should be accepted. [Server-Side Apply](https://kubernetes.io/docs/reference/using-api/server-side-apply/)
 
-## 8. Drift có phải luôn là lỗi?
+## 8. Is Drift Always an Error?
 
-Drift là chênh lệch liên quan giữa trạng thái mong muốn và trạng thái quan sát theo cách so sánh được cấu hình. Nguyên nhân và mức cần xử lý có thể khác nhau.
+Drift is a relevant discrepancy between desired state and observed state under the configured comparison method. Causes and required actions vary.
 
-| Tình huống | Cách hiểu |
+| Situation | Interpretation |
 |---|---|
-| Người dùng đổi image trực tiếp | Có quyết định triển khai ngoài nguồn đang quản lý |
-| HPA điều chỉnh replica | Có thể là hành vi hợp lệ nếu đã thiết kế ranh giới |
-| Webhook chèn sidecar | Có thể là biến đổi được cluster yêu cầu |
-| API bỏ field không hợp lệ | Nguồn khai báo cần được sửa |
-| Chart sinh dữ liệu ngẫu nhiên | Đầu ra mong muốn không ổn định |
-| Một tài nguyên bị xóa ngoài Git | Cần xem cơ chế tạo lại và ảnh hưởng dịch vụ |
-| Pod chết rồi được tạo lại | Có thể là vòng phục hồi bình thường của Kubernetes |
+| User changes image directly | A deployment decision occurred outside the managed source |
+| HPA adjusts replicas | May be intended behavior if boundaries are designed |
+| Webhook injects a sidecar | May be a transformation required by the cluster |
+| API strips an invalid field | Declared source needs fixing |
+| Chart generates random data | Desired output is unstable |
+| A resource is deleted outside Git | Inspect recreation mechanism and service impact |
+| Pod dies and is recreated | May be normal Kubernetes recovery loop |
 
-Argo CD hỗ trợ tùy chỉnh diff, nhưng nên bắt đầu từ việc hiểu nguyên nhân, sửa nguồn hoặc làm rõ quyền sở hữu. Bỏ qua một trường nhạy cảm chỉ để Application hết màu cảnh báo có thể làm mất khả năng phát hiện thay đổi quan trọng. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/)
+Argo CD supports diff customization, yet you should start by understanding the cause, fixing the source, or clarifying ownership. Ignoring a sensitive field solely to turn an `Application` green can blind you to critical changes. [Diff Customization](https://argo-cd.readthedocs.io/en/stable/user-guide/diffing/)
 
-### Self-heal thực thi nguồn được chọn
+### Self-Heal Enforces the Selected Source
 
-Khi self-heal được cấu hình, Argo CD có thể đưa live state về trạng thái mong muốn trong phạm vi nó quản lý. Nó không tự biết một sửa tay là “tốt hơn” hay “khẩn cấp hơn” chỉ vì người trực đã thực hiện.
+When self-heal is configured, Argo CD can restore live state to desired state within its managed scope. It does not inherently know whether a manual edit is "better" or "more urgent" just because an on-call engineer made it.
 
-Nếu sửa tay là quyết định cần giữ lâu dài, phải đưa nó về đúng nguồn quản lý hoặc điều chỉnh ranh giới một cách được chấp thuận. Nếu đó chỉ là thử nghiệm, để GitOps khôi phục có thể là kết quả mong muốn của bài thực hành.
+If a manual fix is meant to persist, bring it into the proper managed source or adjust boundaries in an approved manner. If it was just an experiment, letting GitOps revert it may be the desired outcome of a practice exercise.
 
-## 9. Phạm vi tài nguyên và phạm vi xóa
+## 9. Resource Scope and Deletion Scope
 
-Argo CD không coi mọi đối tượng trong một namespace là tài nguyên cần khớp Git của một Application. Hệ thống sử dụng cơ chế tracking để liên hệ tài nguyên với Application.
+Argo CD does not treat every object in a namespace as a resource that must match a single `Application`'s Git source. The system uses tracking mechanisms to associate resources with an `Application`.
 
-Cần phân biệt:
+Distinguish:
 
-- Tài nguyên được khai báo trực tiếp trong đầu ra của Application.
-- Tài nguyên con do controller sinh từ tài nguyên đó.
-- Tài nguyên khác cùng namespace.
-- Tài nguyên dùng chung với ứng dụng hoặc cơ chế khác.
+- Resources directly declared in the `Application`'s rendered output.
+- Child resources generated from those resources by controllers.
+- Other resources in the same namespace.
+- Resources shared with other applications or mechanisms.
 
-Ví dụ, Deployment được Git khai báo, còn ReplicaSet và Pod thường do các controller Kubernetes tạo. Việc UI hiển thị tài nguyên con không có nghĩa nhóm cần commit từng Pod đó vào Git.
+For example, a `Deployment` is declared in Git, whereas `ReplicaSet`s and `Pod`s are typically created by Kubernetes controllers. Seeing child resources in the UI does not mean the team should commit each `Pod` into Git.
 
-Argo CD hỗ trợ các phương thức tracking dựa trên annotation hoặc label tùy cấu hình. Cần kiểm tra phương thức của instance thực tế khi đánh giá quyền sở hữu, chia sẻ tài nguyên và hành vi prune. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/)
+Argo CD supports tracking methods based on annotations or labels depending on configuration. Check the active instance's tracking method when assessing ownership, shared resources, and prune behavior. [Resource Tracking](https://argo-cd.readthedocs.io/en/stable/user-guide/resource_tracking/)
 
-### Bỏ file khỏi Git không có một kết quả xóa duy nhất
+### Removing a File from Git Does Not Have One Single Deletion Outcome
 
-Một tài nguyên không còn trong đầu ra mong muốn có thể được đánh dấu cần xóa, nhưng việc xóa còn phụ thuộc prune, sync policy, annotation và các giới hạn liên quan.
+A resource no longer in desired output may be marked for deletion, yet actual deletion depends on prune settings, sync policy, annotations, and related restrictions.
 
-Không nên suy luận:
+Do not assume:
 
 ~~~text
-Xóa file trong Git = xóa ngay mọi thứ tương ứng trong cluster
+Delete file in Git = immediately delete everything corresponding in cluster
 ~~~
 
-Cũng không nên suy luận rằng tắt prune sẽ giữ an toàn mọi dữ liệu trong mọi trường hợp. Xóa một tài nguyên cha, finalizer, garbage collection và chính sách của controller khác vẫn cần được đánh giá riêng.
+Nor should you assume disabling prune protects all data in every situation. Deleting a parent resource, finalizers, garbage collection, and policies of other controllers still require separate evaluation.
 
-Với tài nguyên có dữ liệu bền vững, việc ngừng quản lý, xóa đối tượng và xóa dữ liệu là ba quyết định cần làm rõ.
+For resources holding durable data, stopping management, deleting objects, and deleting underlying data are three distinct decisions that must be clarified.
 
-## 10. Secret: khai báo cách lấy và bảo vệ giá trị
+## 10. Secrets: Declaring How to Obtain vs. Protecting Values
 
-Một Secret là đối tượng Kubernetes nhưng giá trị của nó không nhất thiết nên được lưu trực tiếp trong Git.
+A `Secret` is a Kubernetes object, yet its values should not necessarily be stored directly in Git.
 
-Base64 là mã hóa biểu diễn, không phải mã hóa bảo mật. Một Secret YAML có dữ liệu base64 vẫn có thể làm lộ thông tin nếu được đưa vào repository không phù hợp. [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
+Base64 is an encoding representation, not security encryption. A `Secret` YAML containing base64 data can still expose sensitive data if committed to an inappropriate repository. [Kubernetes: Secrets](https://kubernetes.io/docs/concepts/configuration/secret/)
 
-Có thể thiết kế để:
+You can design so that:
 
-- Git khai báo tham chiếu tới secret cần có.
-- Controller hoặc hệ thống tại cluster đích lấy hoặc tạo secret.
-- Hệ thống quản lý secret chịu trách nhiệm phiên bản, xoay vòng và quyền đọc.
-- Workload sử dụng secret theo cơ chế đã được thống nhất.
+- Git declares a reference to the needed secret.
+- A controller or system on the target cluster fetches or creates the secret.
+- A secret management system handles versioning, rotation, and read access.
+- Workloads consume the secret via an agreed mechanism.
 
-Trong mô hình dùng công cụ mã hóa cho Git, cần quản lý thêm khóa giải mã, người được quyền giải mã và cách khôi phục. Chỉ nhìn thấy dữ liệu đã mã hóa trong repository chưa trả lời được những câu hỏi này.
+When using Git encryption tools, you must also manage decryption keys, who is authorized to decrypt, and recovery procedures. Seeing encrypted blobs in a repository alone does not answer those questions.
 
-Tài liệu Argo CD phân biệt việc cung cấp secret ở cluster đích với việc chèn secret trong bước sinh manifest và khuyến nghị cách ở cluster đích. Cách lựa chọn ảnh hưởng tới phạm vi dữ liệu nhạy cảm mà Argo CD và cache phải tiếp cận. [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/)
+Argo CD documentation distinguishes provisioning secrets on the target cluster from injecting secrets during manifest generation, recommending the target-cluster approach. This choice affects how much sensitive data Argo CD and its caches touch. [Secret Management](https://argo-cd.readthedocs.io/en/stable/operator-manual/secret-management/)
 
-### Secret đổi không luôn đồng nghĩa commit ứng dụng đổi
+### Secret Rotation Does Not Always Mean App Commit Changes
 
-Khi hệ thống secret độc lập xoay vòng giá trị, Git có thể vẫn giữ cùng một tham chiếu. Đây có thể là thiết kế hợp lệ. Tuy nhiên, ứng dụng có nạp lại giá trị không và lúc nào phải restart vẫn cần được xác định.
+When an independent secret system rotates values, Git may keep the exact same reference. This can be a valid design. However, whether the application reloads values and when a restart is required must still be specified.
 
-Ranh giới cần ghi rõ giữa ý định dùng secret nào, giá trị đang được cung cấp và cách workload tiêu thụ giá trị đó.
+Boundaries must clearly separate the intent of which secret to use, the value supplied, and how the workload consumes that value.
 
-## 11. Git không phải bản sao lưu toàn bộ cluster
+## 11. Git Is Not a Full Cluster Backup
 
-Git có thể giúp tái tạo định nghĩa tài nguyên, nhưng một repository thường không chứa:
+Git helps reconstruct resource definitions, yet a repository typically does not contain:
 
-- Dữ liệu database và nội dung PersistentVolume.
-- Trạng thái giao dịch của dịch vụ bên ngoài.
-- Secret hoặc khóa giải mã nằm ngoài Git.
-- Nội dung artifact đã bị xóa khỏi registry.
-- Mọi cấu hình bootstrap và quyền truy cập.
-- Trạng thái vận hành tại thời điểm sự cố.
+- Database data and `PersistentVolume` contents.
+- Transactional state in external services.
+- Secrets or decryption keys stored outside Git.
+- Artifact contents deleted from a registry.
+- All bootstrap configurations and access credentials.
+- Runtime operational state at the time of an incident.
 
-Có manifest PVC không có nghĩa có bản sao dữ liệu bên trong volume. Có image digest không có nghĩa registry còn giữ artifact để kéo.
+Having a `PVC` manifest does not mean you have a copy of the data inside the volume. Having an image digest does not mean the registry still retains the artifact for pulling.
 
-### Hai bài toán khôi phục cần tách
+### Two Recovery Problems to Separate
 
-| Bài toán | Đầu vào điển hình |
+| Problem | Typical Inputs |
 |---|---|
-| Khôi phục hệ thống phân phối | Cài đặt Argo CD, cấu hình, danh tính, kết nối nguồn và cluster |
-| Khôi phục dịch vụ | Manifest, artifact, secret, dữ liệu bền vững và dependency cần thiết |
+| Recovering the delivery system | Argo CD installation, configs, identities, source and cluster connections |
+| Recovering the service | Manifests, artifacts, secrets, durable data, and required dependencies |
 
-Argo CD có cơ chế import/export dữ liệu quản trị cho mục đích khôi phục. Cơ chế đó cần được dùng trong kế hoạch phù hợp và không thay backup dữ liệu ứng dụng. [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/)
+Argo CD provides import/export mechanisms for administrative data for recovery purposes. Use that mechanism within an appropriate plan; it does not replace application data backups. [Disaster Recovery](https://argo-cd.readthedocs.io/en/stable/operator-manual/disaster_recovery/)
 
-Rollback manifest cũng có cùng giới hạn: quay về image trước không tự đảo ngược migration dữ liệu hoặc giao dịch đã phát sinh.
+Rolling back manifests has the same limitation: reverting to a previous image does not automatically undo data migrations or transactions that already occurred.
 
-## 12. Chuyển cấu hình đang có trong cluster vào Git
+## 12. Adopting Existing Cluster Configuration into Git
 
-Đây là công việc thiết kế quyền sở hữu, không chỉ là export rồi commit.
+This is an ownership-design task, not simply exporting and committing.
 
-### Quy trình chuyển giao
+### Adoption Workflow
 
-1. **Kiểm kê:** xác định tài nguyên, dependency và controller đang tham gia.
-2. **Chọn phạm vi:** đối tượng và trường nào sẽ do GitOps quản lý.
-3. **Trích ý định:** lấy những trường cấu hình cần thiết, phân loại metadata và loại dữ liệu quan sát.
-4. **Bảo vệ secret:** xử lý credential trước khi đưa nội dung vào Git.
-5. **Render và kiểm tra:** xác nhận đầu ra mong muốn phù hợp tài nguyên hiện có.
-6. **Xem diff:** nhận diện phần thay đổi có chủ đích và phần khác biệt cần giải thích.
-7. **Chuyển quyền:** điều chỉnh automation cũ để tránh hai bên cùng ghi.
-8. **Quan sát:** xác nhận ứng dụng vẫn hoạt động và các cập nhật controller hợp lệ vẫn được giữ.
-9. **Ghi trách nhiệm:** cập nhật runbook và người sở hữu cấu hình.
+1. **Inventory:** identify resources, dependencies, and participating controllers.
+2. **Select scope:** decide which objects and fields GitOps will manage.
+3. **Extract intent:** extract needed config fields, classify metadata, and strip observed status data.
+4. **Protect secrets:** handle credentials before putting content into Git.
+5. **Render and verify:** confirm desired output matches existing resources.
+6. **Review diff:** identify intentional changes versus discrepancies requiring explanation.
+7. **Transfer authority:** adjust legacy automation so two systems do not write concurrently.
+8. **Observe:** verify the app stays healthy and valid controller updates are preserved.
+9. **Document ownership:** update runbooks and configuration owners.
 
-Không nên dùng toàn bộ output `kubectl get ... -o yaml` như bản chuẩn mà không xem xét. Nó có thể chứa field hệ thống, dữ liệu nhạy cảm hoặc giá trị được cấp phát mà việc tái tạo cần chính sách riêng.
+Do not treat raw `kubectl get ... -o yaml` output as canonical without review. It may contain system fields, sensitive data, or allocated values whose recreation requires specific policies.
 
-Cũng cần nhớ `kubectl get all` không liệt kê mọi loại tài nguyên trong cluster. Việc kiểm kê phải dựa trên loại tài nguyên và dependency thực tế.
+Also remember `kubectl get all` does not list every resource kind in a cluster. Inventorying must be based on actual resource types and dependencies.
 
-### Những gì cần xác minh trước lần sync đầu tiên
+### What to Verify Before the First Sync
 
-- Application sẽ nhận diện đúng tài nguyên đang có.
-- Namespace, tên và selector phù hợp.
-- Các field bất biến được hiểu rõ.
-- HPA, operator và công cụ triển khai cũ không tranh quyền.
-- Không có prune hoặc thay thế tài nguyên ngoài ý định.
-- Artifact và secret cần thiết còn sẵn sàng.
-- Có người theo dõi và điều kiện khôi phục nếu phát sinh ảnh hưởng.
+- The `Application` will accurately recognize existing resources.
+- Namespaces, names, and selectors align.
+- Immutable fields are understood.
+- HPAs, operators, and legacy deployment tools are not fighting for ownership.
+- No unintended pruning or resource replacement will occur.
+- Required artifacts and secrets remain available.
+- Operators are monitoring and recovery conditions exist if impact arises.
 
-## 13. Xử lý thay đổi trực tiếp theo đúng ranh giới
+## 13. Handling Live Edits Within Proper Boundaries
 
-Giả sử người trực thay image hoặc replica trong cluster để giảm ảnh hưởng một sự cố. Sau khi can thiệp, cần chọn một trong các kết quả được chấp thuận:
+Suppose an on-call engineer edits an image or replica count directly in the cluster to mitigate an incident. After intervening, choose one of the approved outcomes:
 
-| Kết quả mong muốn | Việc cần làm |
+| Desired Outcome | Required Action |
 |---|---|
-| Giữ thay đổi lâu dài | Đưa quyết định vào nguồn khai báo có hiệu lực, review và xác nhận |
-| Khôi phục cấu hình đã khai báo | Để cơ chế phù hợp hoặc thao tác được phép đưa tài nguyên về nguồn |
-| Giao trường cho controller khác | Thiết kế lại phạm vi trường, diff/apply và quyền sở hữu |
-| Tạm thời giữ khác biệt | Ghi rõ thời hạn, người theo dõi và cách khép lại ngoại lệ |
+| Keep change long-term | Bring the decision into the active declarative source, review, and verify |
+| Restore declared config | Let the appropriate mechanism or authorized action return resources to source |
+| Hand field to another controller | Redesign field scope, diff/apply rules, and ownership |
+| Temporarily preserve difference | Record expiration, owner, and how to close the exception |
 
-Các bước chung:
+General steps:
 
-1. Ghi nhận diff, lý do và ảnh hưởng.
-2. Xác định nguồn có thẩm quyền của trường đã sửa.
-3. Xác định controller có thể ghi đè thay đổi.
-4. Chốt quyết định lâu dài.
-5. Thực hiện qua nguồn quản lý phù hợp.
-6. Khôi phục chính sách đối soát và quyền tạm thời đã điều chỉnh.
-7. Xác nhận lại cả trạng thái khai báo lẫn kết quả phục vụ.
+1. Record the diff, reason, and impact.
+2. Identify the authoritative source for the modified field.
+3. Identify which controller could overwrite the change.
+4. Finalize the long-term decision.
+5. Apply it via the appropriate managed source.
+6. Restore reconciliation policies and any temporarily adjusted permissions.
+7. Re-verify both declarative state and serving outcomes.
 
-Một thay đổi bị hoàn nguyên sau vài giây có thể là hệ thống đang làm đúng chính sách, nhưng cũng có thể cho thấy nhóm chưa thiết kế tốt quy trình can thiệp. Cần sửa ranh giới vận hành thay vì để người và controller liên tục ghi đè nhau.
+A change reverted within seconds may mean the system is enforcing policy properly, or it may reveal the team has not designed an intervention workflow well. Fix the operational boundary rather than letting humans and controllers overwrite each other repeatedly.
 
-## 14. Thực hành lập bản đồ nguồn quyết định
+## 14. Practice: Mapping Decision Sources
 
-Chọn một Application dev có sẵn và dùng quyền quan sát phù hợp.
+Select an existing dev `Application` and use appropriate read permissions.
 
-### Bước A: Quan sát các lớp
+### Step A: Inspect the Layers
 
 ~~~sh
 argocd app get orders-dev -o json
@@ -439,30 +439,30 @@ kubectl -n orders-dev get deployment orders -o yaml
 kubectl -n orders-dev get hpa
 ~~~
 
-Thay tên theo môi trường. Nếu không có HPA, ghi rõ replica đang do cơ chế nào quản lý.
+Adjust names for your environment. If there is no HPA, note which mechanism manages replicas.
 
-Không xuất Secret ra terminal hoặc đưa dữ liệu nhạy cảm vào báo cáo chỉ để hoàn thành bài thực hành.
+Do not print `Secret`s to the terminal or include sensitive data in reports merely to complete the exercise.
 
-### Bước B: Điền bảng sở hữu
+### Step B: Complete the Ownership Table
 
-| Trường hoặc dữ liệu | Nguồn được chấp nhận | Bên thực thi | Có cần lưu Git? |
+| Field or Data | Approved Source | Enforcing Party | Store in Git? |
 |---|---|---|---|
-| Image | Điền giá trị và nguồn thực tế | Argo CD/Kubernetes | Theo thiết kế |
-| Replica | Git hoặc HPA theo thực tế | Controller tương ứng | Theo quyền sở hữu |
-| Label/annotation quan trọng | Chính sách của nhóm | Argo CD hoặc controller | Theo mục đích |
-| Status sẵn sàng | Quan sát runtime | Controller Kubernetes | Không dùng làm ý định |
-| Secret ứng dụng | Hệ thống cấp secret | Controller/workload phù hợp | Tham chiếu hoặc dạng được bảo vệ |
-| Dữ liệu bền vững | Hệ thống lưu trữ | Ứng dụng/storage | Backup theo cơ chế dữ liệu |
+| Image | Fill in actual value and source | Argo CD/Kubernetes | Per design |
+| Replicas | Git or HPA per actual setup | Corresponding controller | Per ownership |
+| Key labels/annotations | Team policy | Argo CD or controller | Per purpose |
+| Readiness status | Runtime observation | Kubernetes controller | Not used as intent |
+| App secrets | Secret provisioning system | Appropriate controller/workload | Reference or protected form |
+| Durable data | Storage system | App/storage | Back up via data mechanism |
 
-### Bước C: Theo dấu một khác biệt
+### Step C: Trace a Difference
 
-Chọn một diff đang có hoặc một ví dụ giả lập, rồi mô tả:
+Pick an active diff or a simulated example, then describe:
 
-- Giá trị trong nguồn là gì.
-- Giá trị trong live state là gì.
-- Ai đã hoặc có thể thay đổi giá trị.
-- Chênh lệch có được thiết kế chấp nhận không.
-- Nếu cần giữ, phải sửa ở nguồn nào.
-- Cách xác nhận sau khi hòa giải.
+- What the value in source is.
+- What the value in live state is.
+- Who changed or could change the value.
+- Whether the discrepancy is acceptable by design.
+- If it needs to be kept, which source must be edited.
+- How to verify after reconciliation.
 
-Kết quả cần thể hiện được ranh giới theo từng trường và từng vòng đối soát. Một cấu hình dễ vận hành là cấu hình mà nhóm biết rõ giá trị nào do Git quyết định, giá trị nào do hệ thống khác quyết định và cách xử lý khi chúng không còn thống nhất.
+The result must clearly demonstrate boundaries per field and per reconciliation loop. An easily operated configuration is one where the team knows exactly which values Git decides, which values other systems decide, and how to handle disagreements between them.

@@ -1,21 +1,21 @@
-# Tìm phần tử nhỏ nhất hoặc lớn nhất
+# Finding the Minimum or Maximum Element
 
-> **Sắp xếp và lựa chọn · DATA_PROCESSING** — Trong một pipeline chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp, đôi khi ta không cần sắp xếp toàn bộ dữ liệu: chỉ cần tìm **phần tử nhỏ nhất** hoặc **phần tử lớn nhất** theo một tiêu chí. Java Collections và Stream API có các phương thức `min`, `max` và `Comparator` để làm việc đó. Nhưng trong hệ thống dữ liệu thực tế, kết quả chỉ đúng khi làm rõ **đang so sánh thuộc tính nào, tập bản ghi nào được tham gia, cách xử lý hòa, dữ liệu thiếu và cách khôi phục khi sự kiện thay đổi**.
+> **Sorting and Selection · DATA_PROCESSING** — In a pipeline of normalization, filtering, transformation, joining, grouping, and aggregation, you sometimes do not need to sort the entire dataset: you only need the **minimum** or **maximum** element under a criterion. Java Collections and the Stream API offer `min`, `max`, and `Comparator` for this. In real data systems, however, results are right only when you clarify **which attribute is compared, which records are eligible, how ties are broken, how missing data is handled, and how recovery works when events change**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **giá trị cực trị** (`MIN(amount)`) với **bản ghi đạt cực trị** (*argmin/argmax*: bản ghi nào có số tiền nhỏ/lớn nhất).
-2. Viết phép tìm cực tiểu, cực đại bằng Java `Stream.min`, `Stream.max` và `Comparator` có quy tắc xử lý hòa xác định.
-3. Xử lý đúng tập rỗng, dữ liệu `null`/sai kiểu, số tiền `BigDecimal`, thời gian `Instant` và thứ tự so sánh nhiều tiêu chí.
-4. Tìm cực trị **toàn tập** hoặc **theo nhóm** mà không cần `sorted()` toàn bộ tập dữ liệu.
-5. Hiểu tác động của thứ tự **chuẩn hóa → lọc → join → nhóm → chọn cực trị** đối với tính đúng của báo cáo.
-6. Áp dụng quy tắc cực trị trong batch, streaming và xử lý phân tán, bao gồm state, window, dữ liệu đến muộn, cập nhật/hủy, backpressure và kiểm chứng kết quả.
+1. Distinguish an **extreme value** (`MIN(amount)`) from the **record achieving the extremum** (*argmin/argmax*: which record has the smallest/largest amount).
+2. Implement min/max selection using Java `Stream.min`, `Stream.max`, and a `Comparator` with deterministic tie-breaking rules.
+3. Properly handle empty sets, `null`/wrong-type data, `BigDecimal` amounts, `Instant` timestamps, and multi-criteria comparison orders.
+4. Find extrema **globally** or **per group** without `sorted()` across the entire dataset.
+5. Understand how the order **normalize → filter → join → group → select extremum** affects report correctness.
+6. Apply extremum rules across batch, streaming, and distributed processing—including state, windows, late data, updates/deletes, backpressure, and result verification.
 
-## 2. Cực trị của giá trị hay cực trị của bản ghi?
+## 2. Value Extremum or Record Extremum?
 
-Giả sử danh sách đơn hàng đã thanh toán gồm:
+Suppose a list of paid orders contains:
 
 | orderId | region | amount (VND) |
 |---|---|---:|
@@ -27,52 +27,52 @@ Giả sử danh sách đơn hàng đã thanh toán gồm:
 | O-107 | Bắc | 70000 |
 | O-108 | Nam | 10000 |
 
-**Giá trị nhỏ nhất** là `10000`; **giá trị lớn nhất** là `250000`. Nhưng **bản ghi có số tiền nhỏ nhất** có tới hai ứng viên: `O-106` và `O-108`. Muốn trả về **một bản ghi**, hệ thống phải có quy tắc hòa, ví dụ “nếu cùng số tiền thì chọn `orderId` nhỏ nhất theo thứ tự chữ”.
+The **minimum value** is `10000`; the **maximum value** is `250000`. Yet there are two candidates for the **record with the smallest amount**: `O-106` and `O-108`. To return **one record**, the system needs a tie-breaking rule, such as "if amounts match, pick the lexicographically smallest `orderId`."
 
-Các câu hỏi sau là khác nhau:
+The following questions are distinct:
 
-- **`min(amount)`:** giá trị nhỏ nhất là bao nhiêu? → `10000`.
-- **`argmin(amount)`:** đơn nào có số tiền nhỏ nhất? → phụ thuộc quy tắc hòa; ở đây chọn `O-106`.
-- **`argmax(amount)`:** đơn nào có số tiền lớn nhất? → `O-105`.
-- **Mọi bản ghi đồng hạng nhỏ nhất:** những đơn nào có giá trị `10000`? → `O-106` và `O-108`.
-- **Nhỏ nhất theo từng khu vực:** ở Bắc là `O-107` (`70000`), ở Nam là `O-106` (`10000`).
+- **`min(amount)`:** what is the smallest amount? → `10000`.
+- **`argmin(amount)`:** which order has the smallest amount? → depends on tie-breaking; here `O-106`.
+- **`argmax(amount)`:** which order has the largest amount? → `O-105`.
+- **All tied minimum records:** which orders have amount `10000`? → `O-106` and `O-108`.
+- **Minimum per region:** in Bắc it is `O-107` (`70000`); in Nam it is `O-106` (`10000`).
 
-Một phép lựa chọn không thể được mô tả đầy đủ chỉ bằng từ “min” hoặc “max”; cần nêu **tập ứng viên**, **thuộc tính so sánh**, **thứ tự** và **chính sách hòa**.
+A selection operation cannot be described completely with just "min" or "max"; you must state the **candidate set**, **comparison attribute**, **order**, and **tie policy**.
 
-### Kết quả trước và sau lọc có thể khác nhau
+### Results Before and After Filtering Can Differ
 
-Giả sử thêm đơn `O-103` có `status=CANCELLED` và `amount=300000`. Nếu lấy `max` trước khi lọc trạng thái, kết quả là đơn **đã hủy** `O-103`. Nếu nghiệp vụ hỏi “đơn **đã thanh toán** lớn nhất”, phải lọc `PAID` trước, khi đó kết quả là `O-105` với `250000`.
+Suppose we add order `O-103` with `status=CANCELLED` and `amount=300000`. Taking `max` before filtering status returns the **cancelled** order `O-103`. If the business asks for "the largest **paid** order," filter `PAID` first, yielding `O-105` at `250000`.
 
 ```mermaid
 flowchart LR
-    A["Đơn hàng nguồn"] --> B["Chuẩn hóa / validate"]
-    B --> C["Lọc status = PAID"]
-    C --> D{"Tập ứng viên rỗng?"}
-    D -->|Không| E["min / max theo Comparator"]
-    D -->|Có| N["Kết quả: không có ứng viên"]
-    E --> F["Bản ghi cực trị + khóa + quy tắc hòa"]
-    F --> G["Đối soát và xuất kết quả"]
+    A["Source orders"] --> B["Normalize / validate"]
+    B --> C["Filter status = PAID"]
+    C --> D{"Candidate set empty?"}
+    D -->|No| E["min / max by Comparator"]
+    D -->|Yes| N["Result: no candidate"]
+    E --> F["Extremum record + key + tie rule"]
+    F --> G["Reconcile and emit output"]
 ```
 
-## 3. `Comparator` là hợp đồng lựa chọn
+## 3. `Comparator` Is the Selection Contract
 
-Trong Java, `Comparator<T>` so sánh hai đối tượng:
+In Java, `Comparator<T>` compares two objects:
 
-- Kết quả **âm** nếu đối tượng thứ nhất đứng **trước** đối tượng thứ hai.
-- Kết quả **0** nếu hai đối tượng bằng nhau **theo tiêu chí so sánh**.
-- Kết quả **dương** nếu đối tượng thứ nhất đứng **sau** đối tượng thứ hai.
+- **Negative** if the first object comes **before** the second.
+- **0** if the two objects are equal **under the comparison criterion**.
+- **Positive** if the first object comes **after** the second.
 
-`Stream.min(comparator)` chọn phần tử nhỏ nhất **theo comparator**; `Stream.max(comparator)` chọn phần tử lớn nhất **theo comparator**. Đặc tính quan trọng là comparator phải nhất quán, đặc biệt về tính phản đối xứng và tính bắc cầu. Không viết comparator bằng cách trừ hai số lớn vì phép trừ có thể tràn:
+`Stream.min(comparator)` picks the smallest element **under the comparator**; `Stream.max(comparator)` picks the largest element **under the comparator**. Critically, the comparator must be consistent, especially regarding sign antisymmetry and transitivity. Never write a comparator by subtracting two large integers, because subtraction can overflow:
 
 ```java
-// Không nên: có thể tràn int, cho thứ tự sai.
+// Avoid: can overflow int, producing wrong order.
 Comparator<Integer> unsafe = (a, b) -> a - b;
 
-// Nên dùng:
+// Prefer:
 Comparator<Integer> safe = Integer::compare;
 ```
 
-### 3.1. So sánh một thuộc tính
+### 3.1. Comparing a Single Attribute
 
 ```java
 Comparator<Order> byAmount =
@@ -82,18 +82,18 @@ Optional<Order> cheapest = orders.stream().min(byAmount);
 Optional<Order> mostExpensive = orders.stream().max(byAmount);
 ```
 
-`BigDecimal` triển khai `Comparable`; `Comparator.comparing` dùng so sánh giá trị thông qua `compareTo`. Cần phân biệt `BigDecimal.compareTo` và `equals`: `new BigDecimal("1.0")` và `new BigDecimal("1.00")` so sánh bằng nhau về giá trị nhưng `equals` có thể trả `false` vì scale khác nhau.
+`BigDecimal` implements `Comparable`; `Comparator.comparing` compares numeric values via `compareTo`. Distinguish `BigDecimal.compareTo` from `equals`: `new BigDecimal("1.0")` and `new BigDecimal("1.00")` compare equal in value while `equals` can return `false` due to differing scales.
 
-Nếu có nhiều bản ghi cùng `amount`, comparator trên **mỗi số tiền** không quyết định ứng viên nào sẽ được chọn. Trên một stream có thứ tự, bạn có thể quan sát một ứng viên nhất định ở dữ liệu mẫu, nhưng không nên dùng thứ tự gặp dữ liệu như hợp đồng khi chạy song song hoặc phân tán.
+If multiple records share `amount`, a comparator on **amount alone** does not specify which candidate gets picked. On an ordered stream you might observe a particular candidate on sample data, yet you should not treat data encounter order as a contract when running in parallel or distributed environments.
 
-### 3.2. Quy tắc hòa phải tường minh
+### 3.2. Tie-Breaking Rules Must Be Explicit
 
-Trong bài này, quy tắc nghiệp vụ là:
+In this lesson, the business rule is:
 
-- **Nhỏ nhất**: chọn `amount` nhỏ nhất; nếu cùng giá trị, chọn `orderId` nhỏ nhất.
-- **Lớn nhất**: chọn `amount` lớn nhất; nếu cùng giá trị, **vẫn** chọn `orderId` nhỏ nhất.
+- **Minimum:** pick the smallest `amount`; if tied, pick the smallest `orderId`.
+- **Maximum:** pick the largest `amount`; if tied, **still** pick the smallest `orderId`.
 
-Như vậy, muốn dùng `max` với quy tắc “ID nhỏ nhất thắng khi hòa”, tiêu chí ID phải được **đảo chiều** trong comparator dùng cho `max`:
+Thus, to use `max` with the rule "smallest ID wins ties," the ID criterion must be **reversed** inside the comparator passed to `max`:
 
 ```java
 Comparator<Order> MIN_ORDER = Comparator
@@ -105,17 +105,17 @@ Comparator<Order> MAX_ORDER = Comparator
     .thenComparing(Order::orderId, Comparator.reverseOrder());
 ```
 
-Với số tiền bằng nhau, `min(MIN_ORDER)` chọn ID nhỏ; `max(MAX_ORDER)` cũng chọn ID nhỏ. Nếu chỉ dùng một comparator `comparing(amount).thenComparing(orderId)` cho cả hai, `max` sẽ chọn **ID lớn nhất** khi cùng amount — một chính sách khác.
+When amounts are equal, `min(MIN_ORDER)` picks the smaller ID; `max(MAX_ORDER)` also picks the smaller ID. If a single comparator `comparing(amount).thenComparing(orderId)` were used for both, `max` would pick the **largest ID** on tied amounts—a different policy.
 
-**Lưu ý về khóa duy nhất:** để kết quả là một **bản ghi** xác định, `orderId` phải duy nhất trong tập ứng viên. Nếu có nhiều phiên bản cùng `orderId` nhưng khác thuộc tính, comparator vẫn có thể trả `0` cho hai bản ghi khác nhau; phải xử lý trùng/phiên bản hoặc thêm khóa hòa khác có thứ tự ổn định trước khi lấy cực trị.
+**Note on key uniqueness:** for the result to be a deterministic **record**, `orderId` must be unique within the candidate set. If multiple versions share the same `orderId` with differing attributes, the comparator can still return `0` for two distinct records; resolve duplicates/versions or add another stable tie-breaker before taking extrema.
 
-### 3.3. `reversed()` đảo toàn bộ tiêu chí
+### 3.3. `reversed()` Reverses Every Criterion
 
-`comparator.reversed()` đảo **toàn bộ thứ tự**, bao gồm cả tiêu chí hòa. Ví dụ `MIN_ORDER.reversed()` làm giá trị lớn thắng và trong trường hợp hòa **ID lớn hơn thắng**. Không dùng `reversed()` tùy tiện nếu yêu cầu là “max amount nhưng ID nhỏ nhất”.
+`comparator.reversed()` reverses the **entire order**, including tie-breaking criteria. For example, `MIN_ORDER.reversed()` lets larger values win and on ties **larger IDs win**. Never call `reversed()` carelessly if the requirement is "max amount, smallest ID."
 
-### 3.4. Một bản ghi hay tất cả bản ghi đồng hạng?
+### 3.4. One Record or All Tied Records?
 
-Nếu hợp đồng yêu cầu **liệt kê tất cả các đơn có số tiền nhỏ nhất**, tìm giá trị nhỏ nhất rồi lọc lại trên **cùng snapshot**:
+If the contract requires **listing all orders with the smallest amount**, find the minimum value first and then filter again over the **same snapshot**:
 
 ```java
 Optional<BigDecimal> minimum = paid.stream()
@@ -129,58 +129,58 @@ List<Order> allCheapest = minimum
     .orElseGet(List::of);
 ```
 
-Cách này thường cần **hai lượt duyệt** trên một tập có thể duyệt lại. Đối với luồng đầu vào chỉ đọc một lần, cần giữ các ứng viên tối ưu trong state hoặc sử dụng thuật toán một lượt. Việc giữ **tất cả** bản ghi đồng hạng có thể tốn nhiều bộ nhớ nếu hàng triệu bản ghi có cùng giá trị.
+This typically requires **two passes** over a replayable dataset. For single-pass input streams, retain optimal candidates in state or use a single-pass algorithm. Retaining **all** tied records can consume significant memory if millions of records share the same value.
 
-## 4. Java Stream `min`/`max` và kết quả rỗng
+## 4. Java Stream `min`/`max` and Empty Results
 
-`Stream.min` và `Stream.max` trả về `Optional<T>`:
+`Stream.min` and `Stream.max` return `Optional<T>`:
 
 ```java
 Optional<Integer> minimum = List.of(9, 3, 7).stream()
-    .min(Integer::compareTo); // Optional chứa 3
+    .min(Integer::compareTo); // Optional containing 3
 
 Optional<Integer> none = Stream.<Integer>empty()
     .min(Integer::compareTo); // Optional.empty()
 ```
 
-Lý do là một tập rỗng **không có phần tử nhỏ nhất/lớn nhất**. Không nên tự chọn số `0`, `Long.MAX_VALUE` hoặc một đơn hàng giả làm câu trả lời nghiệp vụ nếu hợp đồng không cho phép. Những giá trị đó có thể khiến downstream hiểu nhầm rằng một giao dịch thật đã tồn tại.
+An empty set **has no minimum or maximum element**. Do not invent `0`, `Long.MAX_VALUE`, or a dummy order as a business answer unless the contract permits it. Fabricated defaults can mislead downstream consumers into believing a real transaction existed.
 
-Các cách xử lý:
+Handling options:
 
-| Ngữ cảnh | Cách dùng | Ý nghĩa |
+| Context | Usage | Meaning |
 |---|---|---|
-| Kết quả có thể không tồn tại | Giữ `Optional<Order>` | Caller quyết định hiển thị “không có dữ liệu” |
-| Tập bắt buộc có dữ liệu | `orElseThrow(...)` | Vi phạm hợp đồng nếu rỗng |
-| API cần giá trị có/không | `isPresent()` / `ifPresent(...)` | Không tạo phần tử giả |
-| Báo cáo theo nhóm | Nhóm chỉ tồn tại khi có ứng viên hợp lệ | Có thể phải bổ sung nhóm rỗng từ danh mục ngoài |
+| Result may not exist | Return `Optional<Order>` | Caller decides to display "no data" |
+| Set must be non-empty | `orElseThrow(...)` | Contract violation if empty |
+| API needs presence/absence | `isPresent()` / `ifPresent(...)` | No fabricated element |
+| Per-group report | Group exists only when valid candidates exist | Missing groups may need filling from an external catalog |
 
-Với giá trị `null`, `Stream.min/max` và các comparator thường **không chấp nhận dữ liệu tùy tiện**: comparator có thể ném lỗi; kết quả được chọn cũng không nên là `null`. Hãy **validate hoặc loại/cách ly theo hợp đồng** trước. `Comparator.nullsFirst`/`nullsLast` là công cụ đặt thứ tự cho giá trị thiếu nhưng **không tự quyết định** có nên chấp nhận một bản ghi thiếu giá hay không.
+For `null` values, `Stream.min/max` and comparators generally **do not tolerate arbitrary nulls**: a comparator can throw, and the selected result should not be `null`. **Validate or filter/quarantine per contract** beforehand. `Comparator.nullsFirst`/`nullsLast` orders missing keys, yet **does not decide** whether a record missing a price should be accepted at all.
 
-### Khi nào dùng `Collections.min` và `Collections.max`?
+### When to Use `Collections.min` and `Collections.max`?
 
-Nếu đã có `Collection<T>` không rỗng:
+When you already have a non-empty `Collection<T>`:
 
 ```java
 Integer min = Collections.min(List.of(9, 3, 7));
 Integer max = Collections.max(List.of(9, 3, 7));
 ```
 
-`Collections.min/max` trả giá trị trực tiếp và **ném `NoSuchElementException`** khi collection rỗng. Stream API trả `Optional`, thuận tiện khi luồng sau `filter` có thể hết ứng viên. Cả hai cách đều chọn cực trị theo thứ tự so sánh đã định; khác biệt ở API, nguồn dữ liệu và chính sách rỗng.
+`Collections.min/max` returns the value directly and **throws `NoSuchElementException`** on an empty collection. The Stream API returns `Optional`, convenient when a stream after `filter` may have zero candidates left. Both choose extrema under the defined comparison order; they differ in API, data source, and empty-set policy.
 
-## 5. Cần sắp xếp toàn bộ để tìm cực trị không?
+## 5. Do You Need a Full Sort to Find an Extremum?
 
-Không. Nếu chỉ cần một phần tử nhỏ nhất hoặc lớn nhất:
+No. When only a single minimum or maximum element is needed:
 
-- Một lượt duyệt `min` hoặc `max` có **thời gian O(n)** và chỉ cần giữ một ứng viên (bỏ qua chi phí nguồn, comparator và tạo đối tượng).
-- `sorted().findFirst()` thường yêu cầu sắp xếp các phần tử; sắp xếp tổng quát trên n phần tử có chi phí **O(n log n)** và có thể giữ nhiều dữ liệu trung gian.
-- Nếu cần **cả min và max**, có thể duyệt hai lần trên collection hoặc dùng một accumulator kết hợp hai ứng viên trong một lượt.
-- Nếu cần **Top-K** (ví dụ 10 giao dịch lớn nhất), đây là bài toán lựa chọn **nhiều phần tử**, thường dùng heap hoặc `sorted().limit(k)` tùy quy mô, yêu cầu ổn định và nguồn dữ liệu. Đừng nhầm Top-K với một phép `max` đơn lẻ.
+- A single pass of `min` or `max` takes **O(n) time** and keeps only one candidate (ignoring source, comparator, and allocation overhead).
+- `sorted().findFirst()` typically sorts elements; general sorting over n elements takes **O(n log n)** and may buffer substantial intermediate data.
+- If **both min and max** are needed, scan twice on a collection or use a combined accumulator tracking both candidates in one pass.
+- If **Top-K** is needed (e.g., 10 largest transactions), that is **multi-element** selection—usually implemented with a heap or `sorted().limit(k)` depending on scale, stability, and data source. Do not confuse Top-K with a single `max`.
 
-Để hiển thị toàn bộ danh sách đã sắp theo tiền, `sorted` phù hợp; để chỉ ghi nhận “đơn lớn nhất trong ngày”, việc sắp toàn bộ thường không cần thiết.
+To display the entire list sorted by amount, `sorted` fits; just to record "the day's largest order," full sorting is usually unnecessary.
 
-## 6. Ví dụ Java 17: cực trị toàn tập và theo từng khu vực
+## 6. Java 17 Example: Global and Per-Region Extrema
 
-Ví dụ tạo tám đơn, trong đó một đơn `CANCELLED`. Các số tiền được biểu diễn bằng `BigDecimal` để tránh sai số `double`; dữ liệu đã có kiểu và mã khu vực. Đây là tập mẫu cố định: ứng dụng thực tế phải validate, chuẩn hóa và chống trùng trước khi tính.
+The example creates eight orders, including one `CANCELLED`. Amounts use `BigDecimal` to avoid `double` precision errors; data already has parsed types and region codes. This is a fixed sample set: production apps must validate, normalize, and deduplicate beforehand.
 
 ```java
 import java.math.BigDecimal;
@@ -258,12 +258,12 @@ public class MinMaxOrderDemo {
             .filter(order -> "PAID".equals(order.status()))
             .toList();
 
-        // Tìm cực trị trên toàn bộ tập PAID.
+        // Find extrema across the entire PAID set.
         Optional<Order> globalMin = paid.stream().min(MIN_ORDER);
         Optional<Order> globalMax = paid.stream().max(MAX_ORDER);
 
-        // Cùng lúc tìm min và max theo region.
-        // toMap dùng giá trị Extremes bất biến và merge thuần túy.
+        // Simultaneously find min and max per region.
+        // toMap uses immutable Extremes values and a pure merge function.
         Map<String, Extremes> byRegion = paid.stream().collect(
             Collectors.toMap(
                 Order::region,
@@ -297,7 +297,7 @@ public class MinMaxOrderDemo {
 }
 ```
 
-**Kết quả dự kiến:**
+**Expected output:**
 
 ```text
 input=8 paid=7 regions=2
@@ -307,23 +307,23 @@ REGION Bắc | min=O-107:70000 | max=O-101:150000
 REGION Nam | min=O-106:10000 | max=O-105:250000
 ```
 
-Hai quy tắc hòa được kiểm tra ngay trong dữ liệu:
+Both tie rules are exercised in the data:
 
-- `O-106` và `O-108` cùng `10000` nên **global min** và min Nam là `O-106` vì ID nhỏ hơn.
-- `O-101` và `O-104` cùng `150000` nên **max Bắc** là `O-101` vì quy tắc khi hòa vẫn chọn ID nhỏ.
-- `O-103` có `300000` nhưng `CANCELLED`, vì vậy không được tính là max của tập `PAID`.
+- `O-106` and `O-108` both have `10000`, so **global min** and Nam min pick `O-106` due to the smaller ID.
+- `O-101` and `O-104` both have `150000`, so **Bắc max** picks `O-101` because ties still favor the smaller ID.
+- `O-103` has `300000` yet is `CANCELLED`, so it is excluded from the `PAID` max.
 
-### Vì sao `combine` hợp với phép tổng hợp theo nhóm?
+### Why Does `combine` Suit Per-Group Aggregation?
 
-`Extremes` giữ **hai bản ghi ứng viên**: nhỏ nhất và lớn nhất. Hai tập dữ liệu con có thể được kết hợp bằng cách so sánh các ứng viên tương ứng. Nếu comparator xác định một thứ tự nhất quán với khóa hòa duy nhất thì kết quả **không phụ thuộc cách chia tập hoặc thứ tự gộp**. Đây là thuộc tính quan trọng khi xử lý song song và phân tán.
+`Extremes` holds **two candidate records**: minimum and maximum. Two subsets can be combined by comparing their respective candidates. When the comparator defines a consistent order with a unique tie-breaker, the result is **independent of how subsets are split or merged**. That property is vital for parallel and distributed execution.
 
-Bảng `byRegion` chỉ giữ một giá trị `Extremes` cho mỗi khu vực, nên phần trạng thái tổng hợp tăng theo **số khu vực**, không phải số bản ghi. `paid.toList()` trong ví dụ vẫn lưu các bản ghi do mục đích minh họa. Với nguồn lớn, có thể vừa đọc cuốn chiếu vừa cập nhật accumulator theo nhóm, tránh nạp toàn bộ các đơn vào `List`.
+The `byRegion` map holds only one `Extremes` value per region, so aggregated state grows with the **number of regions**, not the number of records. `paid.toList()` in the example buffers records for illustration. On large sources, stream sequentially and update the per-group accumulator without loading every order into a `List`.
 
-Hàm `chooseMin/chooseMax` trả lại tham chiếu một bản ghi không bị thay đổi. `Order` là Java `record` với các trường bất biến như `String`, `BigDecimal`, `Instant` nên phù hợp cho ví dụ; nếu dữ liệu chứa đối tượng mutable, cần đảm bảo không bị sửa trong khi so sánh hoặc sau khi đã chọn.
+`chooseMin/chooseMax` return references to unmodified records. `Order` is a Java `record` with immutable fields (`String`, `BigDecimal`, `Instant`), fitting the example; if data uses mutable objects, ensure they cannot mutate during comparison or after selection.
 
-## 7. Các lựa chọn khác trong Java Collections và Stream API
+## 7. Other Options in Java Collections and Stream API
 
-### 7.1. Tìm giá trị cực trị, không cần bản ghi
+### 7.1. Finding Only the Extreme Value, Not the Record
 
 ```java
 Optional<BigDecimal> smallestAmount = paid.stream()
@@ -335,9 +335,9 @@ Optional<BigDecimal> largestAmount = paid.stream()
     .max(BigDecimal::compareTo);
 ```
 
-Cách này trả **số tiền** chứ không trả `orderId` hay khu vực. Nếu phải hiển thị bản ghi gốc, dùng `min/max` trực tiếp trên `Order` hoặc giữ khóa và metadata cần thiết.
+This returns the **amount**, not `orderId` or region. If the source record must be displayed, run `min/max` directly on `Order` or retain the required keys and metadata.
 
-### 7.2. Dùng `Collectors.minBy/maxBy` theo nhóm
+### 7.2. Using `Collectors.minBy/maxBy` per Group
 
 ```java
 Map<String, Optional<Order>> minPerRegion = paid.stream().collect(
@@ -348,9 +348,9 @@ Map<String, Optional<Order>> minPerRegion = paid.stream().collect(
 );
 ```
 
-Kết quả mỗi nhóm là một `Optional<Order>`. Với `groupingBy` từ các phần tử đã có, các nhóm được tạo chỉ khi có ít nhất một phần tử, nhưng kiểu `Optional` vẫn thể hiện trường hợp collector có thể không nhận phần tử. Nếu nghiệp vụ cần cả min/max, có thể tính hai map riêng hoặc dùng accumulator `Extremes` như ví dụ chính.
+Each group's value is an `Optional<Order>`. With `groupingBy` over existing elements, groups appear only when at least one element exists, yet the `Optional` return type reflects that the downstream collector could theoretically receive zero elements. If both min and max are needed, compute two maps or use an `Extremes` accumulator as in the main example.
 
-### 7.3. Có thể dùng `reduce`
+### 7.3. Using `reduce`
 
 ```java
 Optional<Order> min = paid.stream().reduce(
@@ -358,25 +358,25 @@ Optional<Order> min = paid.stream().reduce(
 );
 ```
 
-`reduce(BinaryOperator<T>)` cũng trả `Optional` khi rỗng. Để kết quả nhất quán khi chia dữ liệu, phép chọn phải thỏa tính kết hợp theo comparator xác định. Tránh dùng một object mutable chia sẻ giữa nhiều lần gộp.
+`reduce(BinaryOperator<T>)` also returns `Optional` when empty. For consistent results across split inputs, the selection operator must be associative under a deterministic comparator. Avoid mutating a shared object across merge steps.
 
-### 7.4. Không dùng sai `findFirst` hoặc `findAny`
+### 7.4. Do Not Misuse `findFirst` or `findAny`
 
-`findFirst` trả phần tử đầu tiên theo **encounter order** khi nguồn có thứ tự, chứ không phải phần tử nhỏ nhất. `findAny` có thể trả bất kỳ phần tử nào, đặc biệt khi xử lý song song. Chỉ dùng `sorted(comparator).findFirst()` nếu đã **cố ý sắp xếp** và chấp nhận chi phí. Khi chỉ cần một cực trị, `min`/`max` diễn đạt mục đích tốt hơn.
+`findFirst` returns the first element in **encounter order** on ordered sources, not the smallest element. `findAny` can return any element, especially in parallel runs. Only use `sorted(comparator).findFirst()` when you **deliberately want to sort** and accept the cost. When only an extremum is needed, `min`/`max` states intent better.
 
-## 8. Chọn cực trị theo thời gian và theo nhiều thuộc tính
+## 8. Selecting Extrema by Time and Multiple Attributes
 
-Không phải lúc nào cũng chọn theo tiền. Một số yêu cầu khác:
+Selection is not always by money. Other common requirements:
 
-| Yêu cầu | Tiêu chí | Khóa hòa gợi ý |
+| Requirement | Criterion | Suggested tie-breaker |
 |---|---|---|
-| Đơn đến sớm nhất | `occurredAt` nhỏ nhất | `orderId` nhỏ nhất |
-| Đơn đến muộn nhất | `occurredAt` lớn nhất | `orderId` nhỏ nhất |
-| Đơn lớn nhất theo tiền | `amount` lớn nhất | `orderId` nhỏ nhất |
-| Bản ghi có số lượng sản phẩm ít nhất | `itemCount` nhỏ nhất | `orderId` nhỏ nhất |
-| Khách hàng có tổng chi tiêu lớn nhất | **Tổng tiền theo khách** trước, sau đó `max` | `customerId` nhỏ nhất |
+| Earliest arriving order | Smallest `occurredAt` | Smallest `orderId` |
+| Latest arriving order | Largest `occurredAt` | Smallest `orderId` |
+| Largest order by value | Largest `amount` | Smallest `orderId` |
+| Record with fewest items | Smallest `itemCount` | Smallest `orderId` |
+| Customer with highest total spend | **Sum amount per customer** first, then `max` | Smallest `customerId` |
 
-Ví dụ chọn sự kiện **sớm nhất** trong tập:
+Example picking the **earliest** event in the set:
 
 ```java
 Comparator<Order> byEventTimeThenId = Comparator
@@ -387,97 +387,97 @@ Optional<Order> earliest = paid.stream()
     .min(byEventTimeThenId);
 ```
 
-Với yêu cầu “khách hàng chi tiêu cao nhất”, không được `max` trực tiếp một đơn. Phải **gom nhóm theo khách, cộng `amount`**, sau đó tìm cực đại trên kết quả nhóm. Điều này thay đổi ý nghĩa phần tử: từ `Order` thành `CustomerTotal`.
+For "highest-spending customer," do not take `max` directly over individual orders. First **group by customer and sum `amount`**, then take the maximum over the grouped results. This changes the element grain from `Order` to `CustomerTotal`.
 
-### So sánh chuỗi và locale
+### String Comparison and Locale
 
-`String.compareTo` so sánh theo thứ tự từ vựng dựa trên giá trị ký tự, không phải lúc nào cũng trùng cách sắp xếp của người dùng theo ngôn ngữ tự nhiên. Trong bài học, ID như `O-101` có định dạng nhất quán nên dùng `compareTo` để hòa là phù hợp. Nếu muốn sắp tên người hoặc địa danh theo tiếng Việt, cần quy tắc collation/`Collator` được cố định và kiểm thử theo yêu cầu sản phẩm.
+`String.compareTo` compares lexicographically by character code values, which does not always match natural-language ordering expected by users. In this lesson, IDs like `O-101` follow a consistent format, so `compareTo` is suitable for tie-breaking. When sorting human names or place names in Vietnamese, use a pinned, tested collation/`Collator` rule per product requirements.
 
-### Thiếu giá trị, `NaN` và giới hạn số
+### Missing Values, `NaN`, and Numeric Bounds
 
-- Với tiền, nên dùng `BigDecimal` và từ chối dữ liệu không hợp lệ trước khi so sánh; không tự thay tiền thiếu bằng `0`.
-- Nếu dùng `double`, phải quy định cách xử lý `NaN`, vô cực và dấu `-0.0`. `Double.compare` có thứ tự xác định nhưng thứ tự đó chưa chắc là ý nghĩa nghiệp vụ mong muốn.
-- Khi so sánh các bản ghi có `Instant`, phân biệt **event time** với thời điểm hệ thống xử lý. Bản ghi đến muộn có thể có event time rất sớm.
-- Nếu có đơn vị tiền khác nhau, phải quy đổi có hợp đồng tỷ giá/thời điểm hoặc phân nhóm theo `currency`. Không chọn đơn `amount=100` USD và `amount=200` VND chỉ bằng so sánh số trần rồi gọi đó là đơn lớn hơn về giá trị tài chính.
+- For money, use `BigDecimal` and reject invalid data before comparing; never substitute `0` for missing amounts.
+- If using `double`, specify handling for `NaN`, infinities, and `-0.0`. `Double.compare` defines a total order, yet that order may not match business intent.
+- When comparing `Instant` records, distinguish **event time** from system processing time. Late records can carry very early event times.
+- If multiple currencies exist, convert using a contracted rate/timestamp or group by `currency`. Never compare `amount=100` USD and `amount=200` VND by raw numbers and call the latter larger in financial value.
 
-## 9. Batch: cực trị theo snapshot và khả năng chạy lại
+## 9. Batch: Snapshot Extrema and Rerun Determinism
 
-Trong xử lý batch, hệ thống thường có tập bản ghi hữu hạn. Lựa chọn đúng phụ thuộc vào **snapshot dữ liệu và bảng tham chiếu**:
+In batch processing, the system typically operates on a finite record set. Correct selection relies on the **data snapshot and reference tables**:
 
-1. Chốt `sourceSnapshotId`, phạm vi ngày và phiên bản hợp đồng dữ liệu.
-2. Chuẩn hóa/validate các thuộc tính dùng để so sánh.
-3. Chống trùng theo khóa nghiệp vụ và quy tắc phiên bản được công bố.
-4. Lọc và join theo đúng định nghĩa báo cáo.
-5. Tìm min/max toàn tập hoặc theo nhóm với comparator và tie-break cố định.
-6. Ghi kết quả cùng khóa nhóm, source version, timestamp kết quả và bằng chứng đối soát.
+1. Pin `sourceSnapshotId`, date range, and data contract version.
+2. Normalize and validate attributes used for comparison.
+3. Deduplicate by business key and published versioning rules.
+4. Filter and join strictly per the report definition.
+5. Find global or per-group min/max using a fixed comparator and tie-breaker.
+6. Write outputs alongside group keys, source version, result timestamp, and reconciliation evidence.
 
-Nếu job chạy lại trên **cùng snapshot** và cùng quy tắc, kết quả cực trị cần giống nhau. Nếu dữ liệu nguồn bị cập nhật trong lúc đọc, hoặc comparator chỉ xét tiền và có nhiều bản hòa, kết quả có thể không ổn định. Vì vậy, không dùng `List` “thứ tự đến đầu tiên” làm quy tắc hòa ngầm khi công bố số liệu quan trọng.
+If a job reruns on the **same snapshot** and rules, extremum outputs must match. If source data updates mid-read, or a comparator checks only amount while ties exist, results can fluctuate. Thus, never rely on an implicit `List` "first-arrival order" tie-breaker when publishing critical figures.
 
-**Đầu ra phải có thể ghi lại an toàn**: ví dụ khóa duy nhất `(snapshotId, region, metricName)` và thao tác `UPSERT` hoặc thay thế có kiểm soát, thay vì cứ `INSERT` thêm bản ghi min/max mỗi lần retry.
+**Outputs must be safe to rewrite**: for example, a unique key `(snapshotId, region, metricName)` with `UPSERT` or controlled replacement, instead of blindly `INSERT`-ing extra min/max rows on every retry.
 
-### Đối chiếu với SQL
+### Comparison with SQL
 
-Trong SQL, `MIN(amount)` và `MAX(amount)` trả **giá trị**. Chúng không tự chọn đủ cột của **bản ghi đạt cực trị**. Nếu cần chọn đúng một bản ghi theo quy tắc hòa, có thể dùng `ROW_NUMBER() OVER (PARTITION BY region ORDER BY amount ASC, order_id ASC)` rồi lọc `row_number=1` cho min; muốn max với ID nhỏ nhất thì `ORDER BY amount DESC, order_id ASC`.
+In SQL, `MIN(amount)` and `MAX(amount)` return **values**. They do not automatically select the full row of the **extremum record**. To pick one exact record per tie-breaking rule, use `ROW_NUMBER() OVER (PARTITION BY region ORDER BY amount ASC, order_id ASC)` and filter `row_number=1` for min; for max with smallest ID, use `ORDER BY amount DESC, order_id ASC`.
 
-Dù SQL hay Java, cần dùng cùng bộ lọc `PAID`, cùng dữ liệu tham chiếu và cùng quy tắc xử lý hòa thì mới đối soát được kết quả.
+Whether in SQL or Java, apply the exact same `PAID` filter, reference data, and tie rules so results reconcile.
 
-## 10. Streaming: min/max trên luồng sự kiện liên tục
+## 10. Streaming: Min/Max Over Continuous Event Streams
 
-Trên một danh sách hữu hạn, `min/max` có kết quả sau khi duyệt xong. Trong streaming, sự kiện có thể **tiếp tục đến không có điểm kết thúc**, nên “min/max của toàn bộ luồng” không thể xem là kết quả cuối cùng nếu chưa định nghĩa phạm vi.
+On a finite list, `min/max` finishes once iteration ends. In streaming, events can **keep arriving endlessly**, so "min/max of the entire stream" cannot be treated as final without a defined scope.
 
-Các phạm vi thường gặp:
+Common scopes:
 
-- **Min/max lũy kế:** từ khi ứng dụng bắt đầu hoặc từ mốc có thể khôi phục, cập nhật mỗi khi thấy ứng viên tốt hơn.
-- **Min/max theo cửa sổ tumbling:** ví dụ mỗi năm phút, tính trên các sự kiện có event time thuộc `[09:00,09:05)`.
-- **Min/max theo sliding window:** cửa sổ dài mười phút trượt mỗi phút; một sự kiện có thể góp vào nhiều cửa sổ.
-- **Min/max theo khóa:** ví dụ mỗi `(region, windowStart)` giữ một cặp ứng viên min/max.
+- **Cumulative min/max:** since application start or a recoverable checkpoint, updating whenever a better candidate appears.
+- **Tumbling-window min/max:** e.g., every five minutes, computed over events with event time in `[09:00,09:05)`.
+- **Sliding-window min/max:** a ten-minute window sliding every minute; one event can contribute to multiple windows.
+- **Keyed min/max:** e.g., each `(region, windowStart)` keeps one min/max candidate pair.
 
 ```mermaid
 flowchart LR
-    S[("Event log")] --> P["Chuẩn hóa / validate"]
-    P --> F["Lọc PAID"]
-    F --> T["Gắn event time và window"]
+    S[("Event log")] --> P["Normalize / validate"]
+    P --> F["Filter PAID"]
+    F --> T["Assign event time and window"]
     T --> K["keyBy(region, windowStart)"]
     K --> M[("State: minOrder, maxOrder")]
-    M --> O["Cập nhật / công bố kết quả"]
-    O --> D[("Bảng báo cáo hoặc topic")]
+    M --> O["Update / publish result"]
+    O --> D[("Report table or topic")]
 ```
 
-### 10.1. Event time, watermark và sự kiện đến muộn
+### 10.1. Event Time, Watermarks, and Late Events
 
-Sự kiện xảy ra lúc `08:59` nhưng đến hệ thống lúc `09:07` thuộc cửa sổ `[08:55,09:00)` nếu nghiệp vụ dùng **event time**. **Watermark** giúp hệ thống đánh giá tiến triển của event time, còn chính sách late events quyết định có nhận sự kiện, cập nhật kết quả đã phát hay cách ly. Watermark không phải lời bảo đảm rằng không bao giờ có sự kiện cũ hơn đến sau.
+An event occurring at `08:59` yet arriving at `09:07` belongs to window `[08:55,09:00)` if business logic uses **event time**. A **watermark** lets the system gauge event-time progress, while the late-events policy decides whether to accept the event, update emitted results, or quarantine it. A watermark is not a guarantee that older events will never arrive later.
 
-Nếu sự kiện muộn có số tiền nhỏ hơn min trước đó, hệ thống có thể phải phát **một phiên bản kết quả mới**. Sink nên hỗ trợ cập nhật theo khóa `(region, windowStart)` và phân biệt phiên bản để không tạo nhiều bản báo cáo “chính thức” ngoài ý muốn.
+If a late event has a smaller amount than the previous min, the system may need to emit **a new result version**. The sink should support updates keyed by `(region, windowStart)` and distinguish versions so multiple "official" reports are not created unintentionally.
 
-### 10.2. Min/max dễ cập nhật khi thêm, khó cập nhật khi xóa
+### 10.2. Min/Max Is Easy on Inserts, Hard on Deletes
 
-Với **chỉ thêm sự kiện**, state cực trị theo nhóm có thể cập nhật bằng cách so sánh ứng viên cũ và mới:
+For **append-only events**, per-group extremum state updates by comparing the old and new candidates:
 
 ```text
 newMin = minByComparator(currentMin, arrivingOrder)
 newMax = maxByComparator(currentMax, arrivingOrder)
 ```
 
-Nhưng nếu một đơn đạt min bị **hủy hoặc bị sửa tăng số tiền**, chỉ giữ một giá trị min là **không đủ** để biết ứng viên nhỏ nhất tiếp theo. Ví dụ min hiện là `10000`, các ứng viên còn lại `20000` và `30000`: sau khi xóa bản `10000` phải chọn `20000`, nhưng state chỉ giữ `10000` sẽ không biết `20000`.
+Yet if the current min order is **cancelled or updated to a higher amount**, storing only the single min value is **insufficient** to know the next-smallest candidate. For instance, if the current min is `10000` and remaining candidates are `20000` and `30000`, removing `10000` requires promoting `20000`, which state holding only `10000` does not know.
 
-Để hỗ trợ cập nhật/xóa, hệ thống có thể giữ nhiều ứng viên với số lần xuất hiện, một cây hoặc multiset có thứ tự, bảng trạng thái chi tiết theo ID, hoặc tính lại từ log/snapshot. Cách nào phù hợp phụ thuộc quy mô khóa, số bản cập nhật, TTL và khả năng lưu trữ của engine.
+To support updates/deletes, a system can retain multiple candidates with counts, an ordered tree or multiset, detailed per-ID state tables, or recompute from logs/snapshots. Which fits best depends on key scale, update frequency, TTL, and engine storage capabilities.
 
-**Điểm khác so với `SUM`:** phép cộng thường có phép bù trực tiếp khi biết số cần trừ. Với `MIN/MAX`, không có công thức chung để tìm ứng viên kế tiếp từ **chỉ một giá trị cực trị đã lưu**. Đây là nguyên nhân chọn loại state rất quan trọng.
+**Key difference from `SUM`:** addition generally has a direct inverse when subtracting an updated value. For `MIN/MAX`, there is no general formula to recover the next candidate from **just a single stored extremum**. This makes state representation critical.
 
-### 10.3. Replay, idempotency và state
+### 10.3. Replay, Idempotency, and State
 
-Một sự kiện có thể được đọc lại khi consumer khôi phục sau sự cố. Nếu chỉ làm phép `min/max` trên các bản ghi được coi là bất biến, replay cùng bản ghi thường không thay đổi giá trị cực trị; nhưng **không được suy ra** toàn pipeline an toàn vì:
+Events may be replayed when a consumer recovers from failure. Pure `min/max` over immutable records usually leaves the extremum unchanged on replay, yet **do not assume** the whole pipeline is safe because:
 
-- Nếu một sự kiện có nhiều phiên bản hoặc bị hủy, cập nhật state phải xử lý đúng version và xóa ứng viên cũ.
-- Nếu cùng ID có payload xung đột, comparator và chính sách chọn bản hợp lệ phải quyết định rõ.
-- Nếu ghi một thông báo “max thay đổi” cho mỗi lần đọc lại, sink có thể nhận thông báo trùng dù giá trị min/max cuối vẫn giống nhau.
-- State, offset, checkpoint và đầu ra phải được quản lý nhất quán theo bảo đảm cụ thể của hệ thống.
+- If an event has multiple versions or cancellations, state updates must honor versions and remove stale candidates.
+- If the same ID arrives with conflicting payloads, the comparator and valid-record policy must resolve it explicitly.
+- If emitting a "max changed" notification on each replay, the sink could receive duplicate alerts even when the final min/max stays unchanged.
+- State, offsets, checkpoints, and outputs must be managed consistently with the system's guarantees.
 
-`java.util.stream.Stream` không tự tạo checkpoint, watermark, replay hay durable state. Chúng thuộc trách nhiệm của streaming engine, broker và adapter lưu/ghi kết quả.
+`java.util.stream.Stream` does not provide checkpoints, watermarks, replay, or durable state. Those belong to the streaming engine, broker, and sink adapters.
 
-## 11. Xử lý phân tán và khả năng kết hợp kết quả
+## 11. Distributed Processing and Associative Merging
 
-Giả sử một tập đơn hàng được chia thành nhiều partition. Mỗi worker tính min và max cục bộ theo **cùng comparator**. Ta có thể gộp các kết quả:
+Suppose an order set is split across multiple partitions. Each worker computes local min and max using the **same comparator**. Results can be merged:
 
 \[
 \min(A \cup B) = \min(\min(A), \min(B))
@@ -487,36 +487,36 @@ Giả sử một tập đơn hàng được chia thành nhiều partition. Mỗi
 \max(A \cup B) = \max(\max(A), \max(B))
 \]
 
-Trong biểu thức trên, `min`/`max` phải dùng cùng thứ tự so sánh và cùng quy tắc hòa. **Phép lựa chọn ứng viên** có tính kết hợp nếu comparator xác định thứ tự đầy đủ, ổn định đối với các bản ghi hợp lệ. Đây là lý do các hàm `chooseMin`/`chooseMax` trong ví dụ có thể dùng để gộp các kết quả cục bộ.
+In these expressions, `min`/`max` must use identical comparison order and tie rules. **Candidate selection** is associative if the comparator defines a complete, stable order over valid records. This is why `chooseMin`/`chooseMax` in the example can merge local results cleanly.
 
-| Thiết kế | Lợi ích | Điều cần kiểm soát |
+| Design | Benefit | What to control |
 |---|---|---|
-| Local min/max rồi merge | Tránh chuyển toàn bộ bản ghi tới một nút | Comparator và tie-break phải đồng nhất |
-| Group theo `region` | Tính cực trị riêng từng khu vực | Khóa phân vùng, skew và số nhóm |
-| Min/max theo window | State nhỏ cho luồng chỉ thêm | Late events, TTL, cập nhật/xóa, checkpoint |
-| Giữ toàn bộ ứng viên đồng hạng | Liệt kê đủ tất cả bản ghi cực trị | Bộ nhớ tăng nếu nhiều bản đồng hạng |
-| Cập nhật kết quả vào sink | Báo cáo gần thời gian thực | Upsert, idempotency, version kết quả |
+| Local min/max then merge | Avoids shipping all records to one node | Comparator and tie-breaker must be identical |
+| Group by `region` | Computes extrema separately per region | Partition key, skew, and group count |
+| Windowed min/max | Small state for append-only streams | Late events, TTL, updates/deletes, checkpoints |
+| Keep all tied candidates | Lists every extremum record | Memory grows if many records tie |
+| Update results in sink | Near-real-time reporting | Upsert, idempotency, result versioning |
 
-**Không nhầm song song với phân tán:** `parallelStream()` xử lý nhiều phần tử bằng các thread trong một JVM; hệ thống phân tán còn cần phân phối dữ liệu, khôi phục worker, checkpoint, xử lý mạng và điều tiết tải.
+**Do not confuse parallel with distributed:** `parallelStream()` processes elements across threads inside one JVM; distributed systems also require data distribution, worker recovery, checkpoints, networking, and load control.
 
-Khi dữ liệu đến nhanh hơn khả năng xử lý, hệ thống cần **backpressure**, batching có giới hạn, kiểm soát queue lag và số khóa trạng thái. Đối với min/max theo số lượng nhóm lớn, bộ nhớ có thể tăng theo số `(region, windowStart)`; trạng thái của các cửa sổ đã đóng cần được dọn theo chính sách late events và retention.
+When data arrives faster than it can be processed, the system needs **backpressure**, bounded batching, queue-lag monitoring, and state-key caps. For min/max across many groups, memory scales with `(region, windowStart)` count; closed window state must be evicted per late-event and retention policies.
 
-## 12. Kiểm chứng kết quả: từ dữ liệu mẫu tới môi trường thực
+## 12. Verifying Results: From Sample Data to Production
 
-Chọn min/max là phép tính đơn giản nhưng dễ sai nếu chưa rõ tập ứng viên hoặc quy tắc so sánh. Bộ kiểm chứng nên bao gồm:
+Selecting min/max is simple in concept yet easy to get wrong if the candidate set or comparison rules are unclear. Verification should cover:
 
-1. **Phạm vi ứng viên:** đếm đầu vào, số bản ghi hợp lệ, số bản sau lọc, số bản bị loại bởi join và số ứng viên thực sự đưa vào min/max.
-2. **Tập rỗng và một phần tử:** rỗng trả `Optional.empty()`; một phần tử phải đồng thời là min và max.
-3. **Ràng buộc cực trị:** với ứng viên được chọn là `minOrder`, không có bản hợp lệ nào có `MIN_ORDER.compare(candidate, minOrder) < 0`. Tương tự max không có bản có `MAX_ORDER.compare(candidate, maxOrder) > 0`.
-4. **Trường hợp hòa:** hai bản cùng số tiền phải chọn đúng `orderId` theo chính sách; kiểm tra cả min và max.
-5. **Tính ổn định khi đổi thứ tự:** đảo thứ tự `List` hoặc chia tập thành nhiều partition rồi merge vẫn phải cho cùng bản cực trị.
-6. **Dữ liệu thiếu/sai:** null amount, tiền âm hoặc không parse được phải bị từ chối/quarantine theo hợp đồng trước phép so sánh.
-7. **Đơn vị tiền:** không so trực tiếp các loại tiền khác nhau nếu chưa có quy tắc quy đổi.
-8. **Thời gian:** kiểm tra ranh giới cửa sổ event time, sự kiện muộn và cập nhật kết quả cực trị đã công bố.
-9. **Trùng và cập nhật:** bản ghi cùng ID không được chọn ngẫu nhiên giữa các phiên bản; sự kiện hủy ứng viên min/max phải kích hoạt tính lại đúng.
-10. **Đầu ra:** lưu khóa nhóm, ID bản ghi cực trị, giá trị so sánh, version/snapshot và trạng thái công bố.
+1. **Candidate scope:** input count, valid count, post-filter count, join-dropped count, and candidates actually fed into min/max.
+2. **Empty and single-element sets:** empty returns `Optional.empty()`; a single element is simultaneously min and max.
+3. **Extremum invariant:** for selected `minOrder`, no valid record has `MIN_ORDER.compare(candidate, minOrder) < 0`. Likewise, for max no record has `MAX_ORDER.compare(candidate, maxOrder) > 0`.
+4. **Tie cases:** two equal-amount records pick the right `orderId` per policy; test both min and max.
+5. **Order permutation invariance:** reversing the `List` or splitting across partitions and merging must yield the exact same extremum.
+6. **Missing/invalid data:** null amounts, negative money, or unparseable values must be rejected/quarantined per contract before comparison.
+7. **Currency units:** never directly compare differing currencies without an explicit conversion rule.
+8. **Time semantics:** check event-time window boundaries, late events, and updates to published extrema.
+9. **Duplicates and updates:** same-ID records must not be chosen arbitrarily across versions; cancelling a min/max candidate must trigger correct recomputation.
+10. **Outputs:** persist group key, extremum record ID, comparison value, version/snapshot, and publication state.
 
-### Đối soát dữ liệu của ví dụ
+### Reconciling the Example Data
 
 ```text
 input_count = 8
@@ -530,52 +530,52 @@ group_Bắc_count = 3
 group_Nam_count = 4
 SUM(group_counts) = 3 + 4 = 7 = status_PAID_count
 
-global_min = 10000 (O-106; O-108 đồng giá nhưng ID lớn hơn)
+global_min = 10000 (O-106; O-108 tied in price but larger ID)
 global_max = 250000 (O-105)
 
 group_Bắc: min 70000 (O-107), max 150000 (O-101)
 group_Nam: min 10000 (O-106), max 250000 (O-105)
 ```
 
-**Bất biến số học:** `globalMin.amount ≤ order.amount ≤ globalMax.amount` với mọi đơn thuộc tập `PAID`. Nhưng bất biến này **không kiểm chứng quy tắc hòa**; phải kiểm tra thêm ID tương ứng.
+**Arithmetic invariant:** `globalMin.amount ≤ order.amount ≤ globalMax.amount` for every order in `PAID`. However, this invariant **does not verify tie-breaking rules**; verify the selected IDs too.
 
-### Kiểm tra bằng cách tính độc lập
+### Cross-Checking with Independent Computations
 
-Với tập nhỏ, có thể đối chiếu hai cách:
+On small sets, cross-check two approaches:
 
-- Dùng `stream().min(MIN_ORDER)` và `stream().max(MAX_ORDER)`.
-- Sắp xếp bản sao theo comparator tương ứng rồi so phần tử đầu/cuối.
-- Với nhóm, tính min/max bằng `Collectors.minBy/maxBy` rồi so với accumulator `Extremes`.
+- Use `stream().min(MIN_ORDER)` and `stream().max(MAX_ORDER)`.
+- Sort a copy using the corresponding comparator and inspect the first/last elements.
+- For groups, compute min/max with `Collectors.minBy/maxBy` and compare against the `Extremes` accumulator.
 
-Cách kiểm tra độc lập giúp phát hiện comparator sai chiều hoặc chọn nhầm bản hòa. Trên dữ liệu lớn, cần so sánh thống kê đại diện và theo dõi độ trễ, số bản ghi xử lý, memory và khả năng checkpoint.
+Independent cross-checks expose reversed comparators or wrong tie selections. At large scale, compare representative aggregates and monitor latency, records processed, memory, and checkpoint health.
 
-## 13. Những lỗi thường gặp
+## 13. Common Mistakes
 
-- **Dùng `findFirst` tưởng là min:** phần tử đầu không nhất thiết nhỏ nhất.
-- **Dùng `sorted()` cho một cực trị:** tốn công sắp xếp toàn bộ khi chỉ cần quét một lần.
-- **Lấy max trước khi lọc:** bản `CANCELLED` hoặc bản lỗi được chọn.
-- **So sánh chuỗi tiền:** `"900"` và `"1000"` có thứ tự từ vựng khác thứ tự số học; phải parse đúng kiểu.
-- **Dùng `double` cho tiền:** nhiều số thập phân không biểu diễn chính xác; kiểm soát `NaN` nếu vẫn phải dùng.
-- **Quên tập rỗng:** `Optional.empty()` không phải lỗi nội tại của Stream API.
-- **Tie-break tùy tiện:** kết quả khác nhau khi đổi thứ tự input hoặc chạy phân tán.
-- **Đảo toàn bộ comparator khi chỉ muốn đảo tiêu chí chính:** làm thay đổi quy tắc hòa.
-- **Đếm các dòng sau join một-nhiều mà không kiểm tra:** số bản ghi ứng viên bị nhân bản, có thể ảnh hưởng số liệu khác.
-- **Nhầm `MIN/MAX` với `TOP-K` hoặc `COUNT(DISTINCT)`:** yêu cầu đầu ra và state khác nhau.
-- **Giữ duy nhất min khi dữ liệu có xóa/cập nhật:** không biết ứng viên nhỏ thứ hai để thay thế.
-- **Không version hóa kết quả streaming:** late event có thể đổi max nhưng sink vẫn hiển thị bản cũ.
-- **Lấy tên thay vì ID làm khóa hòa:** collation hoặc dữ liệu cập nhật có thể làm lựa chọn không tái lập.
+- **Treating `findFirst` as min:** the first element is not necessarily the smallest.
+- **Calling `sorted()` for a single extremum:** wastes effort sorting everything when a single scan suffices.
+- **Taking max before filtering:** selects `CANCELLED` or malformed records.
+- **Comparing money as strings:** `"900"` and `"1000"` have lexicographic order opposite numeric order; parse to proper types.
+- **Using `double` for money:** many decimals cannot be represented accurately; guard `NaN` if doubles must be used.
+- **Forgetting empty sets:** `Optional.empty()` is not a Stream API failure.
+- **Arbitrary tie-breaking:** outputs vary with input order or distributed execution.
+- **Reversing the whole comparator when only flipping the primary criterion:** accidentally alters tie rules.
+- **Counting post-join rows blindly in one-to-many joins:** candidate records duplicate, skewing other metrics.
+- **Confusing `MIN/MAX` with `TOP-K` or `COUNT(DISTINCT)`:** output and state requirements differ.
+- **Storing only the single min when deletes/updates exist:** cannot identify the second-smallest replacement.
+- **Not versioning streaming outputs:** late events can change max while the sink displays stale records.
+- **Using name instead of ID as tie-breaker:** collation or data edits make selection non-reproducible.
 
-## 14. Câu hỏi và bài tập thực hành
+## 14. Questions and Practice Exercises
 
-1. Trên `List<Integer>` gồm `[8, 2, 9, 2, 5]`, dùng `min` và `max` để lấy giá trị cực trị. Điều gì xảy ra nếu list rỗng?
-2. Viết comparator cho `Product(code, price, updatedAt)` sao cho chọn sản phẩm **giá thấp nhất**, hòa thì **mã nhỏ nhất**.
-3. Đổi quy tắc cực đại của ví dụ thành “nếu tiền hòa, chọn ID **lớn nhất**”. Hãy sửa comparator và dự đoán `max Bắc`.
-4. Vì sao `max` theo `amount` trên từng đơn không trả lời đúng câu hỏi “khách hàng có **tổng chi tiêu** cao nhất”? Hãy đề xuất bước `groupingBy` cần bổ sung.
-5. Nếu một phần tử có `amount=null`, bạn sẽ đưa nó vào thứ tự so sánh hay cách ly? Hãy viết hợp đồng và lý do.
-6. Hãy chứng minh bằng một ví dụ hai partition rằng min/max cục bộ có thể kết hợp thành min/max toàn tập nếu tie-break xác định.
-7. Một cửa sổ có các giá trị `[10, 20, 30]`; nếu sự kiện có giá trị `10` bị hủy, chỉ lưu `min=10` có đủ để biết min mới không? Cần giữ thêm gì?
-8. Sự kiện xảy ra trước 09:00 nhưng đến sau 09:05. Làm sao chọn đúng min của cửa sổ theo **event time**, và chính sách late events ảnh hưởng đến kết quả đã công bố?
-9. Nêu sự khác nhau giữa **một bản ghi nhỏ nhất** và **toàn bộ bản ghi đồng hạng nhỏ nhất** về API, bộ nhớ và cách hiển thị.
-10. Viết một kiểm tra tự động để hoán đổi thứ tự danh sách đầu vào 100 lần và xác nhận ID min/max không đổi khi comparator có khóa hòa duy nhất.
+1. On `List<Integer>` `[8, 2, 9, 2, 5]`, use `min` and `max` to get extreme values. What happens if the list is empty?
+2. Write a comparator for `Product(code, price, updatedAt)` that picks the **lowest-priced** product, breaking ties by **smallest code**.
+3. Change the example's maximum tie rule to "if amounts tie, pick the **largest** ID." Update the comparator and predict `max Bắc`.
+4. Why does `max` by `amount` on individual orders fail to answer "which customer has the highest **total spend**?" Propose the required `groupingBy` step.
+5. If an element has `amount=null`, would you include it in comparison order or quarantine it? Write the contract and rationale.
+6. Prove with a two-partition example that local min/max can combine into global min/max when tie-breaking is deterministic.
+7. A window holds values `[10, 20, 30]`; if the event with value `10` is cancelled, is storing only `min=10` enough to determine the new min? What else must be kept?
+8. An event occurs before 09:00 yet arrives after 09:05. How do you pick the right window min by **event time**, and how does the late-events policy affect published results?
+9. Contrast **one smallest record** against **all tied smallest records** in terms of API, memory, and presentation.
+10. Write an automated check that shuffles the input list 100 times and verifies the min/max ID never changes when the comparator has a unique tie-breaker.
 
-**Ghi nhớ:** `min` và `max` giúp chọn **một phần tử cực trị** mà không cần sắp xếp toàn bộ dữ liệu. Hãy xác định rõ **tập ứng viên, kiểu và đơn vị so sánh, comparator, quy tắc hòa, xử lý rỗng và lỗi**. Khi mở rộng từ Java Collections/Stream API sang batch, streaming hoặc xử lý phân tán, cần bổ sung snapshot, key/window state, checkpoint, late events, backpressure, cập nhật/hủy và kiểm chứng để kết quả lựa chọn vẫn đúng, ổn định và có thể giải thích.
+**Key takeaway:** `min` and `max` select **one extreme element** without sorting the entire dataset. Clearly define the **candidate set, comparison types and units, comparator, tie-breaking rules, empty-set handling, and error policy**. When scaling from Java Collections/Stream API to batch, streaming, or distributed processing, add snapshots, key/window state, checkpoints, late-event handling, backpressure, updates/deletes, and verification so selection remains accurate, stable, and explainable.

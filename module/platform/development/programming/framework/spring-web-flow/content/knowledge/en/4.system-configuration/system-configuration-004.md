@@ -1,20 +1,20 @@
-# Đăng ký FlowDefinitionRegistry và thư mục gốc
+# Registering FlowDefinitionRegistry and the Base Directory
 
-Khi xây dựng ứng dụng **Spring Web Flow**, việc viết một tệp XML chứa các `view-state`, `action-state`, `transition` và `subflow-state` mới chỉ là bước định nghĩa hành trình. Để ứng dụng thực sự có thể **khởi động một flow từ URL**, tiếp tục flow qua nhiều request, hoặc **gọi flow con từ flow cha**, Spring Web Flow phải tìm được định nghĩa tương ứng. Thành phần chịu trách nhiệm quản lý những định nghĩa này là **`FlowDefinitionRegistry`**.
+When building a **Spring Web Flow** application, writing an XML file containing `view-state`, `action-state`, `transition`, and `subflow-state` elements only defines the journey. For the application to actually **launch a flow from a URL**, resume it across multiple requests, or **call a subflow from a parent flow**, Spring Web Flow must be able to look up the corresponding definition. The component responsible for managing these definitions is **`FlowDefinitionRegistry`**.
 
-Trong chương **Cấu hình hệ thống**, chủ đề này tập trung vào cách **đăng ký flow registry và thiết lập thư mục gốc** bằng `base-path`; đồng thời làm rõ sự khác biệt giữa *định danh flow*, *đường dẫn tệp XML*, *đường dẫn URL* và *tên view*. Hiểu đúng những ranh giới đó sẽ giúp tránh lỗi “flow không tồn tại” dù XML đang nằm trên ổ đĩa, lỗi gọi subflow, hoặc sự khác biệt khi chuyển từ môi trường phát triển sang triển khai thật.
+In the **System Configuration** chapter, this topic focuses on how to **register the flow registry and configure the root directory** using `base-path`, while clarifying the differences between *flow ID*, *XML file path*, *URL path*, and *view name*. Understanding those boundaries prevents "flow not found" errors even when the XML file sits on disk, subflow lookup failures, or discrepancies when moving from development to real deployment.
 
-## 1. FlowDefinitionRegistry có vai trò gì?
+## 1. What Role Does FlowDefinitionRegistry Play?
 
-`FlowDefinitionRegistry` là **kho đăng ký các định nghĩa flow** mà Spring Web Flow có thể tra cứu theo ID. Mỗi định nghĩa mô tả một hành trình có những state, event, transition, biến và quy tắc tương tác riêng.
+`FlowDefinitionRegistry` is the **registry of flow definitions** that Spring Web Flow looks up by ID. Each definition describes a journey with its own states, events, transitions, variables, and interaction rules.
 
-Ví dụ, một ứng dụng bán hàng có ba flow:
+For example, an e-commerce application might have three flows:
 
-- `checkout`: nhập đơn hàng, xác nhận và hoàn tất.
-- `addressVerification`: xác minh địa chỉ, có thể dùng lại từ nhiều flow cha.
-- `registration`: đăng ký tài khoản nhiều bước.
+- `checkout`: order entry, confirmation, and completion.
+- `addressVerification`: address verification, reusable from multiple parent flows.
+- `registration`: multi-step account registration.
 
-`FlowExecutor` sử dụng registry để lấy `FlowDefinition` khi khởi động flow theo ID. Khi execution đi vào `subflow-state`, hạ tầng cũng cần phân giải tham chiếu đến định nghĩa flow con.
+`FlowExecutor` uses the registry to retrieve a `FlowDefinition` when launching a flow by ID. When an execution enters a `subflow-state`, the infrastructure must also resolve the reference to the subflow definition.
 
 ```mermaid
 flowchart TD
@@ -25,48 +25,48 @@ flowchart TD
     REG --> C["FlowDefinition: checkout"]
     REG --> V["FlowDefinition: addressVerification"]
     REG --> G["FlowDefinition: registration"]
-    C --> E["FlowExecution của checkout<br/>state + flowScope"]
+    C --> E["checkout FlowExecution<br/>state + flowScope"]
     E -->|"subflow-state"| V
 ```
 
-Đặc biệt, **registry chứa định nghĩa, không phải dữ liệu của từng người dùng**. `FlowExecution` mới là một lần chạy cụ thể có active state, dữ liệu trong `flowScope` và khả năng được lưu/khôi phục theo cấu hình `FlowExecutionRepository`.
+Specifically, **the registry holds definitions, not per-user data**. A `FlowExecution` is an individual run with an active state, `flowScope` data, and persistence/recovery governed by `FlowExecutionRepository` configuration.
 
-| Khái niệm | Trách nhiệm | Ví dụ |
+| Concept | Responsibility | Example |
 | --- | --- | --- |
-| `FlowDefinitionRegistry` | Đăng ký và tra cứu các định nghĩa flow | Tìm flow có ID `checkout` |
-| `FlowDefinition` | Bản thiết kế state/event/transition | XML mô tả quy trình checkout |
-| `FlowExecutor` | Khởi động, tiếp tục và điều khiển execution | Xử lý event `next`, `back` |
-| `FlowExecutionRepository` | Lưu, tìm lại và quản lý execution tùy cấu hình | Phục hồi flow qua request/session |
-| `FlowHandlerMapping` | Liên kết request MVC với handler cho flow đã đăng ký | Nhận URL bắt đầu flow |
-| `FlowHandlerAdapter` | Giao tiếp giữa MVC handler và executor | Launch/resume theo request HTTP |
+| `FlowDefinitionRegistry` | Registers and looks up flow definitions | Finding the flow with ID `checkout` |
+| `FlowDefinition` | Blueprint of states/events/transitions | XML describing the checkout process |
+| `FlowExecutor` | Launches, resumes, and drives executions | Handling events `next`, `back` |
+| `FlowExecutionRepository` | Stores, retrieves, and manages executions per configuration | Restoring a flow across requests/sessions |
+| `FlowHandlerMapping` | Connects MVC requests to handlers for registered flows | Matching the flow launch URL |
+| `FlowHandlerAdapter` | Bridges MVC handler and executor | Launching/resuming per HTTP request |
 
-Không nên nhầm **đăng ký flow** với **lưu session**. Đổi `base-path` giúp engine tìm tệp định nghĩa; nó không sửa thời gian sống session, số execution được giữ hay chiến lược lưu snapshot.
+Do not confuse **flow registration** with **session storage**. Changing `base-path` helps the engine find definition files; it does not alter session lifetime, the number of retained executions, or snapshot strategies.
 
-## 2. Bốn loại tên/đường dẫn dễ nhầm lẫn
+## 2. Four Easily Confused Names and Paths
 
-Giả sử dự án có tệp:
+Suppose a project has the file:
 
 ```text
 src/main/webapp/WEB-INF/flows/checkout/checkout-flow.xml
 ```
 
-Với registry đăng ký ID `checkout`, các giá trị liên quan có thể là:
+When the registry registers ID `checkout`, the related values are:
 
-| Giá trị | Ví dụ | Mục đích |
+| Value | Example | Purpose |
 | --- | --- | --- |
-| **Resource path** | `/WEB-INF/flows/checkout/checkout-flow.xml` | Vị trí XML trong tài nguyên ứng dụng web |
-| **Registry base path** | `/WEB-INF/flows` | Thư mục gốc dùng để phân giải các resource flow tương đối |
-| **Flow ID** | `checkout` | Khóa để tra cứu định nghĩa trong registry |
-| **Flow URL** | `/checkout` trong một cấu hình Spring MVC thông dụng | Điểm vào HTTP được handler mapping nhận diện |
-| **View name** | `checkout/form` | Tên view được view resolver chuyển thành template |
+| **Resource path** | `/WEB-INF/flows/checkout/checkout-flow.xml` | Location of the XML inside web application resources |
+| **Registry base path** | `/WEB-INF/flows` | Root directory for resolving relative flow resources |
+| **Flow ID** | `checkout` | Key for looking up the definition in the registry |
+| **Flow URL** | `/checkout` in a common Spring MVC setup | HTTP entry point recognized by the handler mapping |
+| **View name** | `checkout/form` | View name resolved to a template by a view resolver |
 
-Mối quan hệ giữa chúng không phải phép nối chuỗi tùy ý. `FlowHandlerMapping` và cấu hình ứng dụng quyết định URL nào được hiểu là flow ID. `ViewResolver` quyết định một `view="checkout/form"` tương ứng tệp JSP hay Thymeleaf nào. `FlowDefinitionRegistry` chỉ chịu trách nhiệm tra cứu **định nghĩa flow** theo ID và resource đã đăng ký.
+The relationship among them is not arbitrary string concatenation. `FlowHandlerMapping` and application configuration determine which URL maps to which flow ID. `ViewResolver` determines which JSP or Thymeleaf file corresponds to `view="checkout/form"`. `FlowDefinitionRegistry` is solely responsible for looking up **flow definitions** by registered ID and resource.
 
-**Đường dẫn `/WEB-INF/flows/...` không phải URL công khai để trình duyệt mở thẳng XML.** Trong ứng dụng servlet thông thường, tài nguyên dưới `WEB-INF` không được phục vụ trực tiếp từ browser; engine đọc nó như resource nội bộ.
+**The path `/WEB-INF/flows/...` is not a public URL for a browser to open the XML directly.** In a standard servlet application, resources under `WEB-INF` are not served directly to browsers; the engine reads them as internal resources.
 
-## 3. Cấu trúc thư mục gốc nên tổ chức ra sao?
+## 3. How Should the Base Directory Structure Be Organized?
 
-Một cấu trúc phổ biến cho ứng dụng web đóng gói WAR:
+A common structure for a WAR-packaged web application:
 
 ```text
 src/
@@ -88,24 +88,24 @@ src/
                     └── confirm.jsp
 ```
 
-Trong ví dụ:
+In this example:
 
-- **Thư mục flow:** `/WEB-INF/flows`, nơi chứa các định nghĩa XML.
-- **Thư mục view:** `/WEB-INF/views`, nơi chứa các mẫu hiển thị; đây không phải nơi `FlowDefinitionRegistry` tự tìm định nghĩa.
-- **Tên tệp:** có thể dùng `checkout-flow.xml` hay `verify-flow.xml`. Khi đăng ký tường minh, tên tệp **không bắt buộc** trùng flow ID.
-- **Folder con:** giúp phân nhóm flow; không mặc định biến thành một phần của ID nếu bạn đã đặt `id` tường minh.
+- **Flows directory:** `/WEB-INF/flows`, containing XML definitions.
+- **Views directory:** `/WEB-INF/views`, containing presentation templates; this is not where `FlowDefinitionRegistry` looks for definitions.
+- **Filenames:** names like `checkout-flow.xml` or `verify-flow.xml` can be used. When registered explicitly, filenames are **not required** to match the flow ID.
+- **Subfolders:** help group flows; they do not automatically become part of the ID if you specify an explicit `id`.
 
-Thư mục này là **resource base path trong ứng dụng**, không phải “ổ đĩa gốc” của máy chạy. Khi triển khai, đường dẫn trong `base-path` phải phân giải được từ resource loader thích hợp; không nên ghép nó với đường dẫn tuyệt đối trên máy lập trình viên.
+This directory is an **application resource base path**, not a "root disk folder" on the host machine. When deployed, the `base-path` must resolve through the appropriate resource loader; never couple it to an absolute path on a developer workstation.
 
-### Vì sao nên gom các flow vào cùng thư mục?
+### Why Group Flows Under One Directory?
 
-Khi các định nghĩa có một vị trí rõ ràng, việc đăng ký, đánh giá quyền truy cập, kiểm thử và rà soát thay đổi dễ dàng hơn. Có thể nhìn thấy ngay những flow con thuộc hành trình nào và tách bạch XML điều hướng khỏi các tệp JSP, JavaScript hay cấu hình service.
+When definitions reside in a clear location, registration, access review, testing, and change auditing become much easier. You can immediately see which subflows belong to which journey and keep navigation XML separate from JSPs, JavaScript, or service configuration.
 
-Tuy nhiên **một base path không bắt buộc nghĩa là mọi flow phải ở đúng một thư mục vật lý duy nhất**. Spring Web Flow có thể được cấu hình để đăng ký các resource theo những đường dẫn cụ thể hoặc pattern phù hợp. Điều quan trọng là toàn bộ resource cần thiết thực sự được đăng ký vào registry mà `FlowExecutor` đang sử dụng.
+However, **having a base path does not force every flow to live in a single physical directory**. Spring Web Flow can be configured to register resources by specific paths or matching patterns. What matters is that every required resource is actually registered in the registry used by `FlowExecutor`.
 
-## 4. Đăng ký FlowDefinitionRegistry bằng XML
+## 4. Registering FlowDefinitionRegistry in XML
 
-Trong các ứng dụng dùng cấu hình XML của **Spring Web Flow 2.x**, namespace `webflow-config` cung cấp phần tử `<webflow:flow-registry>`. Ví dụ cấu hình tường minh:
+In applications using XML configuration with **Spring Web Flow 2.x**, the `webflow-config` namespace provides the `<webflow:flow-registry>` element. Explicit configuration example:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -138,15 +138,15 @@ Trong các ứng dụng dùng cấu hình XML của **Spring Web Flow 2.x**, nam
 </beans>
 ```
 
-Trong ví dụ:
+In this example:
 
-1. `id="flowRegistry"` đặt tên **Spring bean** cho registry.
-2. `base-path="/WEB-INF/flows"` chỉ định **gốc chung** để phân giải `path` tương đối.
-3. `<webflow:flow-location>` đăng ký từng định nghĩa từ resource XML.
-4. `id="checkout"` đặt **ID của flow** trong registry, khác với tên bean registry.
-5. `flow-registry="flowRegistry"` của executor kết nối execution engine tới registry đã đăng ký.
+1. `id="flowRegistry"` sets the **Spring bean name** for the registry.
+2. `base-path="/WEB-INF/flows"` specifies the **common root** for resolving relative `path` values.
+3. `<webflow:flow-location>` registers each definition from an XML resource.
+4. `id="checkout"` assigns the **flow ID** inside the registry, distinct from the registry bean name.
+5. `flow-registry="flowRegistry"` on the executor connects the execution engine to the registered registry.
 
-Đối với ba flow trên, các đường dẫn resource thực tế được xác định theo gốc:
+For those three flows, the resolved resource paths from the base path are:
 
 ```text
 base-path: /WEB-INF/flows
@@ -164,11 +164,11 @@ registration:
   → /WEB-INF/flows/registration/registration-flow.xml
 ```
 
-**Lưu ý về phiên bản:** ví dụ theo kiểu cấu hình XML phổ biến trong Spring Web Flow 2.x. Khả năng tương thích với Spring Framework, Spring MVC, namespace và các thư viện Jakarta/Javax phụ thuộc bộ phiên bản dự án đang dùng. Không nên trộn một ví dụ cấu hình từ nhiều thế hệ Spring khác nhau mà không kiểm tra dependency.
+**Version note:** this example follows the XML configuration style common in Spring Web Flow 2.x. Compatibility with Spring Framework, Spring MVC, XML namespaces, and Jakarta/Javax libraries depends on the exact dependency versions used in your project. Do not mix configuration snippets across different Spring generations without checking dependencies.
 
-## 5. `base-path` thực chất làm gì?
+## 5. What Does `base-path` Actually Do?
 
-Thuộc tính `base-path` của registry giúp **rút gọn và thống nhất việc khai báo resource**. Thay vì lặp lại toàn bộ đường dẫn của mỗi file, ta chỉ khai báo phần tương đối:
+The registry's `base-path` attribute **shortens and standardizes resource declarations**. Instead of repeating the full directory prefix for every file, you specify only the relative part:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -179,7 +179,7 @@ Thuộc tính `base-path` của registry giúp **rút gọn và thống nhất v
 </webflow:flow-registry>
 ```
 
-So sánh với cách chỉ định trực tiếp resource trong cấu hình không dùng chung base path:
+Compare this with specifying the full resource path directly without a shared base path:
 
 ```xml
 <webflow:flow-registry id="flowRegistry">
@@ -189,55 +189,55 @@ So sánh với cách chỉ định trực tiếp resource trong cấu hình khô
 </webflow:flow-registry>
 ```
 
-Hai cấu hình này diễn đạt cùng mục đích trong một ứng dụng web mà resource loader có thể tìm thấy tệp tại `/WEB-INF/flows/checkout/checkout-flow.xml`.
+Both configurations express the same intent in a web application where the resource loader can find `/WEB-INF/flows/checkout/checkout-flow.xml`.
 
-### Những hiểu nhầm nên tránh
+### Misconceptions to Avoid
 
-- **Không phải biến môi trường của hệ điều hành:** `base-path` ở đây là cấu hình resource của Web Flow, không phải `PATH`, thư mục làm việc của Java process hay URL base của API.
-- **Không phải đường dẫn URL của người dùng:** `/WEB-INF/flows` không được dùng làm tiền tố URL để kích hoạt flow.
-- **Không tự quyết định flow ID:** `base-path` chọn nơi tìm file, còn `id` trong đăng ký tường minh xác định cách tra cứu flow.
-- **Không phải base path của ViewResolver:** JSP có thể nằm ở `/WEB-INF/views` và được giải quyết qua prefix/suffix riêng.
-- **Không thể tự sửa một resource không được đóng gói:** nếu XML chưa được đưa vào WAR hoặc không nằm trong resource path của môi trường chạy, chỉ đổi `base-path` không tạo ra file đó.
+- **Not an OS environment variable:** `base-path` here is a Web Flow resource setting, not `PATH`, the Java process working directory, or an API base URL.
+- **Not a user-facing URL path:** `/WEB-INF/flows` is not used as a URL prefix to trigger flows.
+- **Does not decide the flow ID on its own:** `base-path` chooses where to look for files, whereas `id` in an explicit registration determines how the flow is looked up.
+- **Not a ViewResolver base path:** JSPs can live under `/WEB-INF/views` and be resolved via their own prefix/suffix.
+- **Cannot fix an unpackaged resource:** if the XML is missing from the WAR or outside the runtime resource path, changing `base-path` alone will not make the file appear.
 
-Nếu deploy dạng executable JAR hoặc đưa XML vào classpath thay vì webapp, cần cấu hình resource tương ứng với **kiểu đóng gói** đó. Đừng sao chép `/WEB-INF/flows` sang ứng dụng không có servlet webapp resources rồi mặc định nó sẽ hoạt động.
+If you deploy as an executable JAR or put XML files on the classpath instead of under `webapp`, configure resource paths suited to **that packaging format**. Do not copy `/WEB-INF/flows` into an app without servlet webapp resources and assume it will work out of the box.
 
-## 6. Đăng ký tường minh với `flow-location`
+## 6. Explicit Registration with `flow-location`
 
-`<webflow:flow-location>` phù hợp khi muốn **định danh ổn định, được đặt theo hợp đồng**:
+`<webflow:flow-location>` is ideal when you want **stable, contract-defined identifiers**:
 
 ```xml
 <webflow:flow-location id="checkout"
                        path="checkout/checkout-flow.xml" />
 ```
 
-Ưu điểm:
+Advantages:
 
-- Biết chính xác ID mà `FlowExecutor` dùng để khởi động.
-- Flow cha có thể tham chiếu `subflow="addressVerification"` mà không phụ thuộc cách tên tệp được suy diễn.
-- Dễ tìm nguyên nhân khi registry thiếu resource hoặc có thay đổi cấu trúc folder.
-- Dễ bảo trì những flow công khai hoặc những flow đóng vai trò API điều hướng cho module khác.
+- You know the exact ID that `FlowExecutor` uses to launch the flow.
+- Parent flows can reference `subflow="addressVerification"` without depending on how filenames are converted into IDs.
+- Easier root-cause debugging when the registry is missing a resource or folders are reorganized.
+- Easier maintenance for public flows or flows acting as navigation APIs for other modules.
 
-Ví dụ khi đổi tên tệp `checkout-flow.xml` thành `order-checkout.xml`, có thể giữ nguyên `id="checkout"`, chỉ chỉnh `path` của đăng ký. Các caller sử dụng ID `checkout` không cần đổi theo tên file, miễn hợp đồng flow vẫn tương thích.
+For example, if you rename `checkout-flow.xml` to `order-checkout.xml`, you can keep `id="checkout"` and update only the `path` in the registry. Callers using ID `checkout` need no changes as long as the flow contract stays compatible.
 
-### ID flow khác với ID state và tên bean
+### Flow IDs vs. State IDs and Bean Names
 
 ```text
-Bean registry:        flowRegistry
-Bean executor:        flowExecutor
-Flow ID:              checkout
-State ID của checkout: enterDetails
-Flow con ID:          addressVerification
-State gọi flow con:   verifyAddress
-View name:            checkout/details
+Registry bean:          flowRegistry
+Executor bean:          flowExecutor
+Flow ID:                checkout
+State ID in checkout:   enterDetails
+Subflow ID:             addressVerification
+State calling subflow:  verifyAddress
+View name:              checkout/details
 ```
 
-Các ID này nằm ở các lớp trách nhiệm khác nhau. `FlowExecutor` tra cứu flow bằng **Flow ID**; transition `to="enterDetails"` tìm **state bên trong flow hiện tại**; `<subflow-state subflow="addressVerification">` cần phân giải **định nghĩa flow con**. Vì thế không nên dùng `enterDetails` thay cho `checkout` ở URL hoặc `verifyAddress` thay cho `addressVerification` trong registry.
+These identifiers operate at different layers of responsibility. `FlowExecutor` looks up flows by **Flow ID**; `to="enterDetails"` finds a **state inside the current flow**; `<subflow-state subflow="addressVerification">` resolves a **subflow definition**. Therefore, never substitute `enterDetails` for `checkout` in a URL or `verifyAddress` for `addressVerification` in the registry.
 
-## 7. Đăng ký theo pattern với `flow-location-pattern`
+## 7. Pattern-Based Registration with `flow-location-pattern`
 
-Khi module chứa nhiều flow có quy tắc đặt tên thống nhất, đăng ký từng file có thể dài. Namespace Web Flow cho phép dùng `<webflow:flow-location-pattern>` để tìm các resource phù hợp một pattern.
+When a module contains many flows following a consistent naming convention, listing every file individually can become verbose. The Web Flow namespace supports `<webflow:flow-location-pattern>` to discover resources matching a pattern.
 
-Ví dụ:
+Example:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -247,7 +247,7 @@ Ví dụ:
 </webflow:flow-registry>
 ```
 
-Ý tưởng: tất cả resource khớp pattern `*-flow.xml` dưới thư mục gốc sẽ được xem xét đăng ký. Trong ví dụ folder:
+The idea: every resource matching `*-flow.xml` under the base directory is considered for registration. In the example directory:
 
 ```text
 /WEB-INF/flows/checkout/checkout-flow.xml
@@ -255,28 +255,28 @@ Ví dụ:
 /WEB-INF/flows/registration/registration-flow.xml
 ```
 
-**Điểm cần kiểm tra kỹ:** **ID được sinh từ đường dẫn theo quy tắc của Web Flow**, không được mặc nhiên coi ID bằng chính tên tệp, tên folder hay tên mong muốn của nhóm phát triển. Với các pattern và cách tổ chức resource khác nhau, ID cuối cùng có thể khác dự đoán. Sau khi cấu hình, hãy đọc danh sách flow ID thực tế từ registry và xác nhận `checkout`, `addressVerification`, `registration` có hay không; điều chỉnh quy ước folder hoặc dùng khai báo tường minh nếu cần ID ổn định.
+**Important check:** **IDs are derived from the path according to Web Flow's conventions**—do not assume the generated ID equals the filename, folder name, or whatever name your team intended. With different patterns and folder layouts, the resulting ID may differ from your guess. After configuring it, inspect the actual list of flow IDs from the registry and verify whether `checkout`, `addressVerification`, and `registration` exist; adjust folder conventions or use explicit declarations if stable IDs are required.
 
-### Khi nào dùng pattern, khi nào khai báo riêng?
+### When to Use Patterns vs. Explicit Declarations?
 
-| Nhu cầu | `flow-location` tường minh | `flow-location-pattern` |
+| Requirement | Explicit `flow-location` | `flow-location-pattern` |
 | --- | --- | --- |
-| Số lượng flow ít, ID cần rõ ràng | Rất phù hợp | Có thể quá gián tiếp |
-| Muốn di chuyển/đổi tên tệp mà giữ ID | Dễ kiểm soát | Cần kiểm tra tác động đến quy tắc suy ID |
-| Nhiều flow theo convention đồng nhất | Dài nếu khai báo từng file | Thuận tiện |
-| Kiểm tra flow nào được public/đăng ký | Liệt kê rõ | Cần kiểm soát pattern để không nhận file ngoài ý định |
-| Chẩn đoán trùng ID | Dễ thấy trong cấu hình | Cần kiểm tra kết quả suy ID |
-| Test subflow lookup | Dễ khẳng định ID | Bắt buộc khẳng định ID do registry tạo |
+| Few flows, IDs must be crystal clear | Very well suited | May be unnecessarily indirect |
+| Move/rename files while keeping IDs | Easy to control | Must verify impact on ID derivation |
+| Many flows with uniform naming conventions | Verbose if listed one by one | Convenient |
+| Auditing which flows are public/registered | Listed explicitly | Must constrain pattern to avoid unintended files |
+| Diagnosing duplicate IDs | Easy to spot in config | Must inspect derived IDs |
+| Testing subflow lookups | Easy to assert ID | Must assert the IDs generated by the registry |
 
-Khi kết hợp pattern với những khai báo riêng trong một registry, cần bảo đảm chúng không vô tình đăng ký **cùng ID** hoặc **một file nhiều lần** với hợp đồng không rõ. Không dùng pattern quá rộng bao gồm thư mục lưu XML mẫu, bản nháp hay resource không định nghĩa flow.
+When mixing patterns and explicit declarations in the same registry, make sure they do not accidentally register **the same ID** or **the same file twice** with conflicting contracts. Avoid overly broad patterns that sweep in sample XMLs, drafts, or non-flow resources.
 
-## 8. Tương tác với FlowExecutor và Spring MVC
+## 8. Interaction with FlowExecutor and Spring MVC
 
-Đăng ký `FlowDefinitionRegistry` chưa đủ để request HTTP đi vào flow. Trong ứng dụng tích hợp Spring MVC, cần thiết lập các thành phần kết nối:
+Registering `FlowDefinitionRegistry` alone is not enough for HTTP requests to enter a flow. In a Spring MVC-integrated application, configure the connecting components:
 
 ```xml
-<!-- Các bean này nằm trong WebApplicationContext
-     mà DispatcherServlet thực sự sử dụng. -->
+<!-- These beans live in the WebApplicationContext
+     actually used by DispatcherServlet. -->
 
 <bean class="org.springframework.webflow.mvc.servlet.FlowHandlerMapping">
     <property name="flowRegistry" ref="flowRegistry" />
@@ -288,7 +288,7 @@ Khi kết hợp pattern với những khai báo riêng trong một registry, c�
 </bean>
 ```
 
-Một luồng xử lý HTTP điển hình:
+A typical HTTP processing sequence:
 
 ```mermaid
 sequenceDiagram
@@ -299,35 +299,35 @@ sequenceDiagram
     participant Executor as FlowExecutor
     participant Registry as FlowDefinitionRegistry
     Browser->>MVC: GET /checkout
-    MVC->>Mapping: Chọn handler
-    Mapping->>Registry: Tìm Flow ID checkout
+    MVC->>Mapping: Select handler
+    Mapping->>Registry: Look up Flow ID checkout
     Registry-->>Mapping: FlowDefinition
-    MVC->>Adapter: Xử lý handler flow
-    Adapter->>Executor: Khởi động execution
-    Executor->>Registry: Lấy definition checkout
-    Executor-->>Adapter: Trạng thái/render kết quả
+    MVC->>Adapter: Handle flow request
+    Adapter->>Executor: Launch execution
+    Executor->>Registry: Get checkout definition
+    Executor-->>Adapter: State/render result
     Adapter-->>Browser: HTTP response
 ```
 
-Ví dụ URL `/checkout` chỉ áp dụng khi handler mapping của ứng dụng thực sự ánh xạ đường dẫn đó đến Flow ID `checkout`. Nếu cùng một URL cũng được `@Controller` nhận, thứ tự ưu tiên của các `HandlerMapping` có thể làm request đi tới handler khác.
+The `/checkout` URL example applies only when the application's handler mapping actually maps that path to Flow ID `checkout`. If the same URL is also handled by a `@Controller`, `HandlerMapping` precedence can route requests to the other handler.
 
-**Mối liên hệ bắt buộc:** mapping tham chiếu đúng registry; adapter tham chiếu đúng executor; executor dùng đúng registry. Một ứng dụng có thể có nhiều bean cùng kiểu hoặc nhiều application context, nên cần kiểm tra xem `DispatcherServlet` đang thấy **bộ bean nào**.
+**Required wiring:** the mapping must reference the right registry; the adapter must reference the right executor; the executor must use the right registry. An application can contain multiple beans of the same type or multiple application contexts, so verify **which set of beans** `DispatcherServlet` sees.
 
-### ViewResolver có liên quan thế nào?
+### How Does ViewResolver Fit In?
 
-Sau khi engine tìm và chạy flow, một `view-state` như:
+Once the engine finds and runs a flow, a `view-state` such as:
 
 ```xml
 <view-state id="enterDetails" view="checkout/details" />
 ```
 
-cần được giải quyết thành một view thật. Việc này thuộc hạ tầng tạo view/`ViewResolver` (thường thông qua `MvcViewFactoryCreator` trong cấu hình tích hợp MVC), **không thuộc `FlowDefinitionRegistry`**.
+must resolve to an actual view. That belongs to the view-creation/`ViewResolver` infrastructure (typically via `MvcViewFactoryCreator` in an MVC setup), **not to `FlowDefinitionRegistry`**.
 
-Một registry hoạt động hoàn hảo vẫn có thể dẫn tới lỗi render nếu view name sai hoặc JSP/Thymeleaf template không tồn tại. Vì vậy kiểm thử “tìm được flow” và “render được view” phải là hai assertion khác nhau.
+A perfectly configured registry can still produce rendering errors if the view name is wrong or the JSP/Thymeleaf template is missing. Therefore, testing "flow lookup" and "view rendering" should be two distinct assertions.
 
-## 9. Flow cha gọi flow con: tại sao registry ID rất quan trọng?
+## 9. Parent Flow Calling a Subflow: Why Registry IDs Matter So Much
 
-Giả sử `checkout` có state:
+Suppose `checkout` has a state:
 
 ```xml
 <subflow-state id="verifyAddress" subflow="addressVerification">
@@ -338,23 +338,23 @@ Giả sử `checkout` có state:
 </subflow-state>
 ```
 
-Ở đây:
+Here:
 
-1. `verifyAddress` là ID state trong flow cha.
-2. `subflow="addressVerification"` tham chiếu **Flow ID của flow con**.
-3. Registry phải biết một định nghĩa với ID tương ứng, chẳng hạn:
+1. `verifyAddress` is the state ID inside the parent flow.
+2. `subflow="addressVerification"` references **the subflow's Flow ID**.
+3. The registry must know a definition with that matching ID, such as:
 
 ```xml
 <webflow:flow-location id="addressVerification"
                        path="address-verification/verify-flow.xml" />
 ```
 
-4. Input `address` được ánh xạ từ scope của flow cha sang hợp đồng input của flow con.
-5. Khi flow con kết thúc với end-state/outcome `verified` hoặc `rejected`, flow cha thực hiện transition tương ứng.
+4. Input `address` is mapped from the parent flow's scope into the subflow's input contract.
+5. When the subflow ends with end-state/outcome `verified` or `rejected`, the parent flow takes the corresponding transition.
 
-Đăng ký thiếu flow con sẽ làm lời gọi không thể giải quyết, dù XML `checkout` và transition `to="verifyAddress"` hoàn toàn hợp lệ. Nếu dùng pattern, ID thực tế phải trùng với tham chiếu theo quy tắc phân giải được cấu hình; không suy rằng vì file `verify-flow.xml` tồn tại thì `subflow="addressVerification"` chắc chắn chạy.
+Forgetting to register the subflow causes the call to fail resolution even though `checkout`'s XML and `to="verifyAddress"` are completely valid. When using patterns, the derived ID must match the configured reference; never assume `subflow="addressVerification"` works just because `verify-flow.xml` exists on disk.
 
-### Khai báo input trong flow con
+### Declaring Inputs Inside the Subflow
 
 ```xml
 <input name="address"
@@ -362,11 +362,11 @@ Giả sử `checkout` có state:
        required="true" />
 ```
 
-Registry làm nhiệm vụ tìm **định nghĩa flow con**, còn việc kiểm tra input `address` nằm ở giai đoạn khởi động và mapping input của flow con. Không sửa `base-path` để xử lý lỗi thiếu/sai input: hai loại lỗi nằm ở hai ranh giới hoàn toàn khác nhau.
+The registry's job is to locate **the subflow definition**, whereas validating the `address` input happens during subflow startup and input mapping. Do not change `base-path` to fix missing/invalid input errors: those two error categories sit at completely different boundaries.
 
-## 10. FlowBuilderServices và các thành phần hỗ trợ
+## 10. FlowBuilderServices and Supporting Components
 
-Trong các cấu hình mở rộng, registry có thể được chỉ định dùng một tập `flow-builder-services` để xây dựng flow:
+In extended setups, a registry can be configured to use a `flow-builder-services` bundle when constructing flows:
 
 ```xml
 <webflow:flow-builder-services id="flowBuilderServices" />
@@ -379,19 +379,19 @@ Trong các cấu hình mở rộng, registry có thể được chỉ định d�
 </webflow:flow-registry>
 ```
 
-`flow-builder-services` là một điểm tập trung cấu hình các dịch vụ phục vụ việc dựng flow, như đánh giá biểu thức, conversion/binding và cơ chế tạo view theo các khả năng được phiên bản Web Flow hỗ trợ.
+`flow-builder-services` is a central place to configure services used during flow building, such as expression evaluation, conversion/binding, and view creation according to what your Web Flow version supports.
 
-Chẳng hạn khi tích hợp với MVC, dự án có thể dùng `MvcViewFactoryCreator` và các `ViewResolver` dành cho JSP/Thymeleaf, hoặc tùy chỉnh conversion service cho form. Các cấu hình này **không đổi nghĩa của `base-path`**; chúng ảnh hưởng việc flow vận hành sau khi definition được build.
+For example, when integrating with MVC, a project can plug in `MvcViewFactoryCreator` and `ViewResolver`s for JSP/Thymeleaf, or customize a conversion service for forms. These settings **do not change the meaning of `base-path`**; they affect how flows operate once definitions are built.
 
-Do API và namespace giữa các phiên bản Spring có khác biệt, chỉ nên bổ sung các tham số cụ thể sau khi xác nhận loại bean, thuộc tính và dependency mà phiên bản dự án hỗ trợ. Một `ConversionService` của Spring Core/MVC không mặc nhiên có cùng interface với conversion service dùng trong Spring Binding của các phiên bản Web Flow.
+Because APIs and XML namespaces differ across Spring versions, add specific attributes only after confirming the bean types, properties, and dependencies supported by your project's version. A Spring Core/MVC `ConversionService` does not automatically share the same interface as the Spring Binding conversion service used by some Web Flow versions.
 
-## 11. Kiểm thử FlowDefinitionRegistry ngay từ lúc khởi tạo
+## 11. Testing FlowDefinitionRegistry Right at Startup
 
-Vì đăng ký registry là **cấu hình nền tảng**, nên kiểm thử nên chạy sớm khi khởi tạo Spring context, trước khi thực hiện nhiều test điều hướng hay HTTP.
+Because registry setup is **foundational configuration**, tests should run early upon Spring context initialization, before running extensive navigation or HTTP tests.
 
-### 11.1. Khẳng định các ID được đăng ký
+### 11.1. Asserting Registered IDs
 
-Ví dụ JUnit 5 với Spring TestContext, minh họa tra cứu qua giao diện `FlowDefinitionRegistry`:
+JUnit 5 example with Spring TestContext demonstrating lookup via the `FlowDefinitionRegistry` interface:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -426,11 +426,11 @@ class FlowRegistryIntegrationTest {
 }
 ```
 
-Đây là ví dụ cho **ứng dụng có đúng Spring Test context và resource mẫu**. Cần điều chỉnh đường dẫn `classpath:/spring/webflow-config.xml`, thành phần application context và dependencies tương ứng với dự án. Trong một dự án dùng `/WEB-INF/flows`, test context đơn thuần không có ServletContext có thể không phân giải tài nguyên tương tự runtime web; khi đó hãy dùng test web context phù hợp hoặc bố trí resource test có cùng kiểu phân giải.
+This example assumes **an application with the appropriate Spring Test context and sample resources**. Adjust the `classpath:/spring/webflow-config.xml` path, application context components, and dependencies to match your project. In projects using `/WEB-INF/flows`, a plain test context without a `ServletContext` may not resolve resources the same way as the web runtime; in that case, use a web test context or arrange test resources with matching resolution semantics.
 
-### 11.2. Kiểm tra danh sách flow ID khi dùng pattern
+### 11.2. Checking the Flow ID List When Using Patterns
 
-Nếu registry dùng `flow-location-pattern`, nên kiểm tra danh sách ID thực tế trước khi giả định chúng:
+If the registry uses `flow-location-pattern`, inspect the actual registered IDs rather than assuming them:
 
 ```java
 String[] registeredIds = flowRegistry.getFlowDefinitionIds();
@@ -441,65 +441,65 @@ assertTrue(java.util.Arrays.asList(registeredIds)
     .contains("addressVerification"));
 ```
 
-Đồng thời, có thể khẳng định không xuất hiện những ID không mong muốn như flow thử nghiệm hoặc bản nháp. Nếu API registry của phiên bản đang sử dụng khác ví dụ, hãy đối chiếu interface thực tế thay vì suy luận tên phương thức.
+At the same time, you can assert that unintended IDs—such as experimental flows or drafts—do not appear. If the registry API in your version differs from this snippet, check the actual interface rather than guessing method names.
 
-### 11.3. Kiểm tra khởi động và gọi subflow
+### 11.3. Testing Launch and Subflow Calls
 
-Tra cứu definition thành công mới xác nhận registry; tiếp theo, kiểm thử flow execution nên:
+Resolving the definition only verifies the registry; next, flow execution tests should:
 
-1. Khởi động flow `checkout` theo ID.
-2. Gửi event đến `verifyAddress`.
-3. Xác nhận engine gọi đúng `addressVerification` và input được truyền.
-4. Giả lập flow con kết thúc với `verified` và `rejected`.
-5. Kiểm tra flow cha chuyển đến đúng `reviewOrder` hoặc `editAddress`.
+1. Launch the `checkout` flow by ID.
+2. Send an event to enter `verifyAddress`.
+3. Confirm the engine invokes `addressVerification` and passes the input.
+4. Simulate the subflow ending with `verified` and `rejected`.
+5. Verify the parent flow transitions to `reviewOrder` or `editAddress` as expected.
 
-Bài kiểm thử này phát hiện được những lỗi mà test `getFlowDefinition("checkout")` không phát hiện, như tham chiếu sai tên subflow, input bắt buộc bị thiếu hoặc outcome không có transition.
+This test catches issues that `getFlowDefinition("checkout")` cannot detect, such as wrong subflow references, missing required inputs, or outcomes lacking transitions.
 
-## 12. Những lỗi thường gặp về thư mục gốc và đăng ký
+## 12. Common Base Directory and Registration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Registry bean tạo thất bại | XML cấu hình, namespace hoặc resource path không đúng | Kiểm tra schema, base path và file thật trong artifact |
-| Tệp flow có trên máy phát triển nhưng runtime không tìm thấy | Tệp chưa được đóng gói vào WAR/JAR hoặc resource loader khác | Xem cấu trúc artifact sau build và resource location |
-| `getFlowDefinition("checkout")` không tìm thấy | ID đăng ký khác `checkout` hoặc flow chưa được đăng ký | Kiểm tra `flow-location` và danh sách ID thực tế |
-| Cấu hình pattern nhận thiếu flow | Pattern không khớp tên/vị trí resource | Thử pattern với cấu trúc folder thực tế, xác nhận ID |
-| Pattern nhận cả flow không mong muốn | Pattern quá rộng | Thu hẹp thư mục/pattern, kiểm soát danh sách ID |
-| Hai resource tạo ID trùng | Cấu hình trùng `id` hoặc quy tắc suy ID tạo xung đột | Đổi ID/đường dẫn hoặc khai báo tường minh |
-| `GET /checkout` vào controller thông thường | Handler mapping khác chiếm URL | Kiểm tra `FlowHandlerMapping` và thứ tự `order` |
-| `GET /checkout` không khởi động flow | Adapter/executor/registry liên kết sai | Kiểm tra bean trong WebApplicationContext |
-| Flow cha chạy nhưng gọi subflow thất bại | ID của `subflow` không có trong registry | Tra cứu ID flow con độc lập |
-| State đúng nhưng view không render | View resolver hoặc template thiếu | Kiểm tra `MvcViewFactoryCreator`, view name và resource |
-| Chỉ lỗi sau khi triển khai | Đường dẫn tuyệt đối, packaging, phân biệt chữ hoa/thường hoặc servlet context khác | Kiểm tra resource theo đúng môi trường chạy |
+| Registry bean creation fails | Invalid config XML, namespace, or resource path | Check schema, base path, and actual files in the artifact |
+| Flow file exists locally but cannot be found at runtime | File not packaged into WAR/JAR, or different resource loader | Inspect built artifact structure and resource location |
+| `getFlowDefinition("checkout")` not found | Registered ID differs from `checkout` or flow not registered | Check `flow-location` and actual ID list |
+| Pattern config misses some flows | Pattern does not match filename/location | Test pattern against real folder tree, verify IDs |
+| Pattern picks up unwanted flows | Pattern is too broad | Narrow folder/pattern and assert the ID list |
+| Two resources produce duplicate IDs | Duplicate `id` config or ID derivation collision | Rename ID/path or declare explicitly |
+| `GET /checkout` hits a regular controller | Another handler mapping claims the URL | Check `FlowHandlerMapping` and `order` precedence |
+| `GET /checkout` fails to launch flow | Adapter/executor/registry wired incorrectly | Inspect beans in the `WebApplicationContext` |
+| Parent flow runs, but subflow call fails | `subflow` ID missing from registry | Look up the subflow ID independently |
+| Correct state reached, but view does not render | Missing view resolver or template | Check `MvcViewFactoryCreator`, view name, and template file |
+| Fails only after deployment | Absolute path, packaging, case sensitivity, or different servlet context | Verify resources in the actual target runtime |
 
-### Trình tự chẩn đoán nhanh
+### Quick Diagnostic Order
 
 ```text
-1. Spring context có tạo được bean flowRegistry?
-2. Registry đang có những Flow ID nào?
-3. ID cần tìm có ánh xạ tới resource XML thật không?
-4. FlowExecutor có dùng đúng registry đó không?
-5. FlowHandlerMapping/Adapter có hiện diện ở DispatcherServlet context?
-6. Nếu gọi subflow: registry có định nghĩa flow con và input hợp lệ?
-7. Nếu flow chạy nhưng trang lỗi: ViewResolver và template có hoạt động?
+1. Does the Spring context create the flowRegistry bean?
+2. Which Flow IDs are currently in the registry?
+3. Does the expected ID map to an actual XML resource?
+4. Does FlowExecutor use that exact registry?
+5. Are FlowHandlerMapping/Adapter present in the DispatcherServlet context?
+6. If calling a subflow: does the registry have the subflow definition and are inputs valid?
+7. If the flow runs but the page errors: do ViewResolver and templates work?
 ```
 
-Đừng bắt đầu bằng việc chỉnh controller hoặc expression nghiệp vụ khi `FlowDefinitionRegistry` còn chưa có flow ID mong đợi. Ngược lại, khi `getFlowDefinition(...)` thành công nhưng `view-state` lỗi render, thay `base-path` thường không giải quyết đúng vấn đề.
+Do not start by editing controllers or business expressions when `FlowDefinitionRegistry` does not even hold the expected flow ID yet. Conversely, when `getFlowDefinition(...)` succeeds but a `view-state` fails to render, changing `base-path` will usually not solve the real issue.
 
-## 13. Lưu ý vận hành, bảo mật và khả năng triển khai
+## 13. Operations, Security, and Deployment Notes
 
-**Đóng gói tài nguyên:** Flow XML cần có mặt trong artifact mà runtime truy cập được. Với WAR, `/WEB-INF/flows` là vị trí thuận tiện. Với JAR hoặc tài nguyên trên classpath, lựa chọn resource path phải phù hợp cơ chế đóng gói. Nên kiểm tra ở môi trường chạy gần production, không chỉ ở IDE.
+**Resource packaging:** Flow XML files must exist inside the runtime-accessible artifact. For WARs, `/WEB-INF/flows` is a convenient location. For JARs or classpath resources, choose resource paths compatible with that packaging mechanism. Test in an environment close to production, not just in your IDE.
 
-**Phân quyền truy cập:** Registry cho phép định nghĩa được tra cứu; nó **không tự xác thực người dùng hoặc quyết định ai được phép chạy flow**. Kiểm soát URL, quyền vào flow/state và quyền thao tác dữ liệu cần được cấu hình trong Spring Security và ở service/flow theo nhu cầu.
+**Access control:** The registry makes definitions discoverable by lookup; it **does not authenticate users or decide who may run a flow**. URL protection, flow/state access rules, and data permissions must be configured in Spring Security and in services/flows as needed.
 
-**Hạn chế đăng ký nhầm:** `flow-location-pattern` không nên quét cả những XML ví dụ, bản nháp hoặc flow không được phép truy cập từ ứng dụng. Một flow được registry biết đến không đồng nghĩa nó nhất thiết được phơi bày ở URL, nhưng việc đăng ký rộng không có chủ đích vẫn làm cấu hình khó kiểm soát.
+**Prevent accidental registration:** `flow-location-pattern` should not scan sample XMLs, drafts, or flows that must not be exposed. Having a flow in the registry does not necessarily expose it at a URL, yet overly broad automatic registration makes configuration harder to reason about.
 
-**Không lưu dữ liệu nhạy cảm trong định nghĩa:** XML chủ yếu chứa cấu trúc flow, expression và tên bean. Mật khẩu API, khóa bí mật hoặc thông tin riêng của người dùng không nên được hard-code ở resource flow. Dữ liệu runtime nên có vòng đời scope rõ ràng và được bảo vệ bởi chính sách session/repository thích hợp.
+**Do not store sensitive data in definitions:** XML files primarily hold flow structure, expressions, and bean names. API passwords, secret keys, or private user details must never be hardcoded in flow resources. Runtime data should have clear scope lifetimes and be protected by appropriate session/repository policies.
 
-**Khả năng mở rộng:** Nhiều request có thể dùng chung `FlowDefinition`, nhưng mỗi hành trình người dùng có `FlowExecution` riêng. Tránh thiết kế action bean giữ trạng thái của một người dùng trong field mutable của singleton; dữ liệu theo người dùng nên được đặt vào flow model/scope hoặc tầng lưu trữ phù hợp.
+**Scalability:** Many requests can share the same `FlowDefinition`, while each user journey has its own `FlowExecution`. Avoid designing action beans that hold single-user state in mutable singleton fields; place per-user data in the flow model/scope or an appropriate persistence layer.
 
-## 14. Bài thực hành: đăng ký và kiểm chứng một registry
+## 14. Practice Lab: Registering and Verifying a Registry
 
-Tạo một ứng dụng nhỏ có ba XML:
+Create a small application with three XML files:
 
 ```text
 /WEB-INF/flows/
@@ -508,19 +508,19 @@ Tạo một ứng dụng nhỏ có ba XML:
   registration/registration-flow.xml
 ```
 
-Thực hiện các bước:
+Perform these steps:
 
-1. Đăng ký `flowRegistry` với `base-path="/WEB-INF/flows"` và ba `flow-location` có ID `checkout`, `addressVerification` và `registration`.
-2. Tạo `flowExecutor` tham chiếu đúng `flowRegistry`.
-3. Với Spring MVC, khai báo `FlowHandlerMapping` và `FlowHandlerAdapter` dùng đúng registry/executor.
-4. Viết integration test assert cả ba ID được registry tra cứu thành công.
-5. Cho flow `checkout` gọi `addressVerification` bằng `subflow-state`; test đường `verified` và `rejected`.
-6. Đổi tên tệp `verify-flow.xml`, giữ nguyên ID `addressVerification`, cập nhật `path` và xác nhận caller vẫn dùng cùng ID.
-7. Thử chuyển sang `flow-location-pattern`; ghi lại các ID thực tế được sinh và kiểm tra sự tương thích với tên trong `subflow`.
-8. Cố tình tạo một resource path sai để quan sát lỗi khi build registry; khôi phục cấu hình và xác nhận test qua lại.
-9. Thử khởi động `checkout` qua HTTP và phân biệt lỗi mapping với lỗi view resolution.
-10. Đóng gói ứng dụng rồi kiểm tra các XML thực sự nằm trong artifact và có thể được resource loader tìm thấy.
+1. Register `flowRegistry` with `base-path="/WEB-INF/flows"` and three `flow-location` entries with IDs `checkout`, `addressVerification`, and `registration`.
+2. Create `flowExecutor` referencing `flowRegistry`.
+3. For Spring MVC, declare `FlowHandlerMapping` and `FlowHandlerAdapter` pointing to the matching registry and executor.
+4. Write an integration test asserting all three IDs resolve successfully from the registry.
+5. Have the `checkout` flow invoke `addressVerification` via `subflow-state`; test both the `verified` and `rejected` paths.
+6. Rename `verify-flow.xml`, keep ID `addressVerification`, update `path`, and confirm callers still use the same ID.
+7. Try switching to `flow-location-pattern`; record the actual generated IDs and verify compatibility with the `subflow` reference.
+8. Intentionally configure a wrong resource path to observe the registry build error; restore the config and verify tests pass again.
+9. Launch `checkout` over HTTP and distinguish mapping errors from view resolution errors.
+10. Package the application and verify the XML files are present inside the artifact and found by the resource loader.
 
-Kết quả đạt yêu cầu khi **registry có đúng các flow ID cần thiết**, các định nghĩa XML được tìm thấy trong thư mục gốc, `FlowExecutor` khởi động được flow và flow cha gọi flow con qua ID ổn định. Việc kiểm thử được cả đường đi thành công lẫn lỗi cấu hình sẽ giúp hệ thống dễ bảo trì khi số lượng flow tăng lên.
+Success criteria: **the registry contains the exact required flow IDs**, XML definitions are found under the base directory, `FlowExecutor` launches flows, and the parent flow invokes the subflow via a stable ID. Testing both the happy path and configuration errors makes the system much easier to maintain as the number of flows grows.
 
-Trong Spring Web Flow, `FlowDefinitionRegistry` là cầu nối giữa **resource định nghĩa** và **định danh flow được engine sử dụng**. Thuộc tính `base-path` xác định gốc tìm resource; `flow-location` hoặc `flow-location-pattern` quyết định cách đăng ký định nghĩa; `FlowExecutor` và các thành phần Spring MVC tiếp tục đưa những định nghĩa đó vào hành trình web thật. Khi cấu hình rõ ID, đường dẫn, registry và resource packaging, các flow và subflow có thể được tái sử dụng, kiểm thử và triển khai một cách nhất quán.
+In Spring Web Flow, `FlowDefinitionRegistry` bridges **definition resources** and **flow identifiers used by the engine**. The `base-path` attribute defines the resource root; `flow-location` or `flow-location-pattern` determines how definitions are registered; `FlowExecutor` and Spring MVC components bring those definitions into live web journeys. With clear IDs, paths, registry wiring, and resource packaging, flows and subflows can be reused, tested, and deployed consistently.

@@ -1,164 +1,164 @@
-# Lưu ảnh chụp trạng thái để phục vụ khôi phục
+# Persisting State Snapshots for Recovery
 
-Một pipeline xử lý dữ liệu không phải lúc nào cũng có thể bắt đầu lại từ đầu sau sự cố. Hãy tưởng tượng một consumer đã đọc hàng triệu sự kiện bán hàng, chuẩn hóa mã danh mục, lọc bản ghi lỗi, khử trùng lặp và cộng doanh thu theo khách hàng. Nếu tiến trình bị dừng, các giá trị tổng hợp trong bộ nhớ biến mất. Khởi chạy lại mà **không có trạng thái đã lưu** có thể mất kết quả; đọc lại dữ liệu mà **không có ranh giới tiến độ phù hợp** có thể làm cộng doanh thu hai lần.
+A data processing pipeline cannot always restart from scratch after a crash. Imagine a consumer that has already read millions of sales events, normalized category codes, filtered malformed records, deduplicated redeliveries, and summed revenue per customer. If the process terminates, in-memory aggregates vanish. Restarting **without persisted state** loses results; re-reading inputs **without an aligned progress boundary** risks double-counting revenue.
 
-**Ảnh chụp trạng thái (state snapshot)** là bản biểu diễn trạng thái xử lý tại một thời điểm logic được xác định, dùng để khôi phục công việc thay vì tính lại mọi thứ từ đầu. Để hữu ích, snapshot phải **nhất quán**, **được lưu bền vững**, **có thể đọc lại**, và phải gắn được với **tiến độ nguồn** cùng các tác dụng phụ đã thực hiện ở đầu ra.
+A **state snapshot** is a representation of processing state at a defined logical point in time, used to resume work rather than recomputing everything from zero. To be useful, a snapshot must be **consistent**, **durably stored**, **readable**, and tied to **source progress** as well as any side effects already emitted downstream.
 
-Bài học thuộc chương **Trạng thái xử lý** của module **DATA_PROCESSING**. Nội dung áp dụng cho các pipeline chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections/Stream API; đồng thời liên hệ batch, streaming, xử lý phân tán, cửa sổ thời gian, backpressure, lỗi và kiểm chứng kết quả. Trọng tâm không chỉ là cách ghi một file snapshot, mà là cách thiết kế **ranh giới khôi phục đúng nghiệp vụ**.
+This lesson belongs to the **Processing State** chapter of **DATA_PROCESSING**. Its principles apply to normalization, filtering, transformation, grouping, joining, and aggregation pipelines using Java Collections and the Stream API, while connecting to batch, streaming, distributed execution, time windows, backpressure, failures, and verification. The focus is not merely writing a snapshot file, but designing **business-correct recovery boundaries**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **state đang chạy**, **snapshot**, **checkpoint**, **savepoint**, **changelog** và **backup**.
-2. Xác định chính xác những gì cần lưu: accumulator, khóa đã dedup, state của join/window, timer, watermark và tiến độ từng nguồn.
-3. Giải thích tại sao phải chụp **state và offset/position** trên cùng một ranh giới nhất quán.
-4. Lưu và đọc snapshot trong Java bằng định dạng có phiên bản, checksum và cơ chế xuất bản file nguyên tử khi hệ thống hỗ trợ.
-5. Thiết kế các bước khôi phục, replay, xử lý kết quả sink và chuyển đổi schema khi phiên bản phần mềm thay đổi.
-6. So sánh snapshot toàn phần, incremental snapshot, changelog, checkpoint đồng bộ và bất đồng bộ.
-7. Xây dựng bài kiểm thử crash/restart, hỏng snapshot, state quá lớn, sự kiện đến muộn và thay đổi số worker.
+1. Distinguish **live working state**, **snapshots**, **checkpoints**, **savepoints**, **changelogs**, and **backups**.
+2. Identify exactly what must be persisted: accumulators, deduplication keys, join/window state, timers, watermarks, and per-source progress.
+3. Explain why **state and offsets/positions** must be captured on the exact same consistent boundary.
+4. Save and load snapshots in Java using a versioned format, checksums, and atomic file publication where supported.
+5. Design recovery, replay, sink reconciliation, and schema migration steps when software versions change.
+6. Compare full snapshots, incremental snapshots, changelogs, synchronous checkpoints, and asynchronous checkpoints.
+7. Build tests for crash/restart, corrupt snapshots, oversized state, late events, and worker scaling.
 
-## 2. State nào cần được bảo vệ?
+## 2. Which State Needs Protection?
 
-Trong một job DATA_PROCESSING, **trạng thái** là dữ liệu được giữ lại để ảnh hưởng đến việc xử lý các bản ghi tiếp theo. Không phải mọi biến cục bộ đều phải ghi xuống snapshot.
+In a DATA_PROCESSING job, **state** is data retained to influence processing of future records. Not every local variable belongs in a snapshot.
 
-| Công đoạn | State có thể tồn tại | Hậu quả nếu mất khi khôi phục |
+| Stage | Potential State | Consequence if Lost on Recovery |
 |---|---|---|
-| Chuẩn hóa/biến đổi thuần | Thường không cần state cho mỗi bản ghi | Có thể tính lại nếu giữ đầu vào và phiên bản quy tắc |
-| Khử trùng lặp | Tập `eventId` đã thấy theo khóa/cửa sổ/TTL | Bản gửi lại có thể được nhận như sự kiện mới |
-| Tổng hợp | `count`, `sum`, `min`, `max`, trạng thái trung gian | Mất subtotal, cộng sai khi replay |
-| Join hai luồng | Bản ghi đang chờ phía còn lại, chỉ mục theo khóa | Mất match hợp lệ hoặc phát lại match trùng |
-| Cửa sổ thời gian | Accumulator theo cửa sổ, timer, trạng thái đã phát kết quả | Bỏ late event hoặc phát lại kết quả không đúng |
-| Tra cứu reference có phiên bản | Snapshot/version mapping hoặc dấu vết phiên bản | Chạy lại dữ liệu cũ bằng mapping mới |
-| Nguồn đọc | Offset/sequence/cursor/checkpoint position ở mỗi partition | Đọc lại quá ít hoặc quá nhiều |
-| Đầu ra | Transaction ID, trạng thái commit, idempotency key nếu cần | Có thể ghi trùng hoặc bỏ mất kết quả |
+| Pure normalization/transform | Usually no cross-record state | Recomputable if inputs and rule versions remain available |
+| Deduplication | Seen `eventId` set per key/window/TTL | Redeliveries may be treated as brand-new events |
+| Aggregation | `count`, `sum`, `min`, `max`, intermediate state | Lost subtotals; miscounting on replay |
+| Two-stream join | Records awaiting the opposite side, key indexes | Lost valid matches or duplicated match emissions |
+| Time windows | Per-window accumulators, timers, emitted-result flags | Dropped late events or erroneous re-emissions |
+| Versioned reference lookup | Snapshot/version mapping or version trail | Reprocessing old data with newer mappings |
+| Source reader | Offsets/sequences/cursors/checkpoint positions per partition | Re-reading too little or too much |
+| Output sink | Transaction IDs, commit status, idempotency keys if needed | Duplicate writes or dropped outputs |
 
-Trong Java, `HashMap` và `HashSet` là những cách giữ state khi chương trình đang chạy, nhưng bản thân chúng **không phải checkpoint bền vững**. Cần serialization, nơi lưu phù hợp và quy tắc xác định phiên bản nhất quán để biến chúng thành dữ liệu có thể khôi phục.
+In Java, `HashMap` and `HashSet` hold running state in memory, yet by themselves **are not durable checkpoints**. Serialization, durable storage, and consistent versioning rules are needed to make them recoverable.
 
-### Ví dụ có tính nghiệp vụ
+### Business-Grounded Example
 
-Một job cộng doanh thu theo mã danh mục:
+A job sums revenue by category code:
 
 ```text
-Đã đọc offset 0: PHONE +1.200
-Đã đọc offset 1: PHONE + 800
-Đã đọc offset 2: LAPTOP +2.500
+Read offset 0: PHONE +1,200
+Read offset 1: PHONE +  800
+Read offset 2: LAPTOP +2,500
 
-State trong RAM:
-  totals = {PHONE=2.000, LAPTOP=2.500}
+In-RAM state:
+  totals = {PHONE=2,000, LAPTOP=2,500}
   nextOffset = 3
 ```
 
-Snapshot đúng tại ranh giới này chứa **cả** `totals` và `nextOffset = 3`. Khi khởi động lại, nguồn đọc từ offset 3, chứ không đọc lại offset 0 rồi cộng thêm vào tổng đã khôi phục.
+A valid snapshot at this boundary captures **both** `totals` and `nextOffset = 3`. Upon restart, the source resumes at offset 3 rather than re-reading offset 0 and adding onto restored totals.
 
-Lưu mỗi `totals` nhưng không lưu offset sẽ làm mất quan hệ giữa dữ liệu và tiến độ. Ngược lại, lưu `nextOffset = 3` trong khi state mới chỉ cộng đến offset 1 sẽ làm bỏ sót doanh thu của offset 2.
+Saving only `totals` without the offset breaks the link between data and progress. Conversely, saving `nextOffset = 3` while state only included through offset 1 drops offset 2's revenue.
 
-## 3. Snapshot, checkpoint và những khái niệm liên quan
+## 3. Snapshots, Checkpoints, and Related Concepts
 
-| Khái niệm | Vai trò | Điều cần lưu ý |
+| Concept | Role | Key Consideration |
 |---|---|---|
-| **State** | Dữ liệu đang giữ để tiếp tục xử lý | Có thể nằm trong RAM, local disk hoặc state backend |
-| **Snapshot** | Bản sao trạng thái tại một thời điểm logic | Không tự bảo đảm liên kết với source/sink |
-| **Checkpoint** | Mốc khôi phục nhất quán của job, thường bao gồm state và vị trí nguồn | Có thể do framework điều phối nhiều operator/worker |
-| **Savepoint** | Mốc lưu được điều khiển/chủ động, thường dùng nâng cấp hoặc di chuyển job tùy framework | Quy tắc tương thích và vòng đời khác checkpoint tự động |
-| **Changelog/WAL** | Nhật ký các cập nhật trạng thái, có thể replay từ mốc đã biết | Cần thứ tự, khả năng phát lại và chính sách giữ log |
-| **Backup** | Bản sao dữ liệu phục vụ khôi phục dài hạn/thảm họa | Không mặc định là một checkpoint xử lý nhất quán |
+| **State** | Data held to continue processing | May reside in RAM, local disk, or a state backend |
+| **Snapshot** | Copy of state at a logical point in time | Does not by itself guarantee linkage to sources/sinks |
+| **Checkpoint** | Consistent job recovery point, usually combining state and source positions | Often coordinated across operators/workers by a framework |
+| **Savepoint** | Operator-triggered/managed snapshot, typically for upgrades or job migration depending on framework | Compatibility rules and lifecycle differ from automatic checkpoints |
+| **Changelog / WAL** | Log of state mutations replayable from a known base | Requires ordering, replayability, and log retention policies |
+| **Backup** | Data copy for long-term/disaster recovery | Not automatically a consistent processing checkpoint |
 
-Không nên gọi bất kỳ file được ghi từ `HashMap` là “đảm bảo exactly-once”. Tính đúng đầu cuối phụ thuộc **state, nguồn, sink, giao dịch và cơ chế xác nhận tiến độ**, không chỉ snapshot.
+Never call an arbitrary file dumped from a `HashMap` an "exactly-once guarantee." End-to-end correctness depends on **state, sources, sinks, transactions, and progress acknowledgment**, not snapshots alone.
 
-### Ranh giới nhất quán là gì?
+### What Is a Consistent Boundary?
 
-Nếu job xử lý một partition theo thứ tự, trạng thái sau bản ghi `n` tương ứng với “đã tiêu thụ hết các bản ghi trước `nextOffset = n + 1`”. Một ảnh chụp nhất quán phải đại diện **cùng một prefix dữ liệu**:
+If a job processes one partition sequentially, state after record `n` corresponds to "having consumed all records prior to `nextOffset = n + 1`." A consistent snapshot must represent **that exact same input prefix**:
 
 ```text
-Đầu vào:   e0 ---> e1 ---> e2 ---> e3 ---> e4
+Input:    e0 ---> e1 ---> e2 ---> e3 ---> e4
                           |
                      SNAPSHOT C1
 
 Snapshot C1:
-  state đã tính xong e0, e1, e2
+  state includes e0, e1, e2
   nextOffset = 3
 ```
 
-Khi worker có nhiều thread hoặc nhiều nguồn, không thể chỉ chụp map rồi chụp offset ở hai thời điểm ngẫu nhiên. Ví dụ: thread A đang cập nhật tổng khi thread B đọc offset và ghi file; snapshot có thể chứa tổng của e3 nhưng offset vẫn 3. Sau khôi phục, e3 được xử lý lại và cộng hai lần.
+When workers use multiple threads or sources, you cannot snapshot the map and read the offset at two arbitrary instants. For instance, thread A updates totals while thread B reads the offset and writes a file: the snapshot could hold e3's sum alongside offset 3. After recovery, e3 re-executes and gets counted twice.
 
-## 4. Dữ liệu cần có trong một snapshot có thể khôi phục
+## 4. Data Required in a Recoverable Snapshot
 
-Một schema snapshot hữu ích nên mô tả:
+A useful snapshot schema should describe:
 
-| Trường hoặc nhóm thông tin | Ví dụ | Mục đích |
+| Field or Group | Example | Purpose |
 |---|---|---|
-| `formatVersion` | 1 | Biết cách giải mã và nâng cấp định dạng |
-| `jobId` / `operatorId` | `sales-aggregate / category-sum` | Không khôi phục nhầm trạng thái của job khác |
-| `checkpointId` / `epoch` | 42 | Phân biệt các thế hệ snapshot |
-| `sourcePositions` | `{partition-0: 1001, partition-1: 882}` | Bắt đầu đọc tiếp ở từng nguồn/partition |
-| `state` | Tổng tiền theo danh mục; ID dedup; pending join | Phục hồi kết quả đã tích lũy |
-| `eventTimeProgress` | Watermark/timer cần thiết | Phục hồi xử lý cửa sổ và late event đúng |
-| `schemaVersion` / `ruleVersion` | `aggregate-v2 / mapping-v5` | Tái lập và hỗ trợ migration |
-| `integrity` | Checksum/hash; kích thước payload | Phát hiện một số trường hợp file hỏng/ghi thiếu |
-| `createdAt` | Thời điểm hệ thống ghi | Quan sát; **không** dùng thay offset logic |
+| `formatVersion` | 1 | Controls decoding and format upgrades |
+| `jobId` / `operatorId` | `sales-aggregate / category-sum` | Prevents restoring another job's state by mistake |
+| `checkpointId` / `epoch` | 42 | Distinguishes snapshot generations |
+| `sourcePositions` | `{partition-0: 1001, partition-1: 882}` | Where to resume reading per source/partition |
+| `state` | Category totals, dedup IDs, pending joins | Restores accumulated computation |
+| `eventTimeProgress` | Required watermarks/timers | Restores window and late-event handling cleanly |
+| `schemaVersion` / `ruleVersion` | `aggregate-v2 / mapping-v5` | Enables reproducibility and migrations |
+| `integrity` | Checksum/hash; payload length | Detects common corruption or truncated writes |
+| `createdAt` | System write timestamp | Observability; **never** substitute for logical offsets |
 
-Không phải mỗi hệ thống đều cần lưu một bản đầy đủ tất cả trường trong **một file**. Framework streaming có thể chia state theo operator và partition, rồi lưu manifest checkpoint ở một nơi chung. Điều quan trọng là mọi phần thuộc **cùng một mốc khôi phục có ý nghĩa logic**.
+Not every system stores all fields in **one single file**. Streaming frameworks often partition state by operator and partition while saving a checkpoint manifest centrally. What matters is that every piece belongs to **the same logically meaningful recovery point**.
 
-### State cửa sổ và khử trùng lặp
+### Window State and Deduplication
 
-Một cửa sổ có thể cần lưu:
+A window may need to persist:
 
 ```text
 (windowStart, categoryCode) -> {sumCents, count}
 (windowStart, sourceSystem, eventId) -> alreadySeen
 window timers / expiration schedule
-watermark hoặc tiến độ thời gian mà framework yêu cầu
+watermark or time progress required by the framework
 ```
 
-Nếu chỉ lưu `sumCents` nhưng bỏ tập khóa đã dedup, replay có thể cộng một sự kiện trùng vào tổng. Nếu chỉ lưu state cửa sổ nhưng quên timer, các cửa sổ có thể không được chốt/dọn đúng thời điểm. Nếu làm sạch state đã hết hạn, cần đảm bảo điểm hết hạn được tính lại nhất quán từ event time, watermark và chính sách lateness.
+Saving `sumCents` while omitting seen dedup keys allows replays to double-count events. Saving window state while dropping timers prevents windows from finalizing or cleaning up on schedule. When cleaning expired state, ensure expiration recomputes consistently from event time, watermarks, and lateness rules.
 
-## 5. Những bảo đảm mong muốn trước khi ghi snapshot
+## 5. Guarantees Desired Before Writing a Snapshot
 
-Một ảnh chụp có thể được thiết kế theo các mức bảo đảm khác nhau:
+Snapshots can be designed with layered guarantees:
 
-1. **Nhất quán logic:** state và tiến độ nguồn cùng một mốc xử lý; không có một phần record được áp dụng nửa chừng.
-2. **Bền vững:** dữ liệu snapshot không chỉ nằm trong bộ đệm RAM; đáp ứng chính sách lưu trữ và xác nhận ghi đã cam kết.
-3. **Nguyên tử ở điểm công bố:** người khôi phục nhìn thấy snapshot cũ hoặc snapshot mới hoàn chỉnh, không đọc file đang viết dở.
-4. **Kiểm tra lỗi:** nhận ra phiên bản không hỗ trợ, dữ liệu bị cắt, giá trị trạng thái không hợp lệ hoặc checksum sai.
-5. **Có thể quay lui:** giữ checkpoint hợp lệ trước đó nếu snapshot mới lỗi, với điều kiện nguồn và sink vẫn còn khả năng khôi phục từ checkpoint ấy.
-6. **Tương thích khi mở lại:** xác nhận schema/serializer, phiên bản quy tắc và cách phân vùng state có thể được khôi phục.
+1. **Logical consistency:** state and source progress align at the same processing boundary; no record is half-applied.
+2. **Durability:** snapshot bytes leave RAM buffers, honoring storage policies and write confirmations.
+3. **Atomic publication:** restorers observe either the complete prior snapshot or the complete new snapshot—never a half-written file.
+4. **Error detection:** reject unsupported versions, truncated data, invalid state values, or mismatched checksums.
+5. **Rollback safety:** preserve the prior valid checkpoint if the new snapshot fails, provided sources and sinks can still recover from it.
+6. **Reopen compatibility:** verify schema/serializer, rule version, and state partitioning can actually restore.
 
-Một phép `Files.move(..., ATOMIC_MOVE)` trên cùng hệ thống file là **công cụ công bố file**, nhưng không tự giải quyết việc ghi đúng offset, đồng bộ nhiều worker hay transaction với sink. Ngoài ra, độ bền vững sau mất điện có thể cần `fsync` file **và metadata thư mục** theo khả năng của hệ điều hành/hệ thống file.
+Calling `Files.move(..., ATOMIC_MOVE)` on the same filesystem is a **file publication primitive**, not a solution for wrong offsets, multi-worker coordination, or sink transactions. Moreover, surviving power loss may require `fsync`ing both the file **and its parent directory metadata** depending on OS/filesystem semantics.
 
-## 6. Quy trình chụp ảnh trạng thái
+## 6. State Snapshot Workflow
 
 ```mermaid
 flowchart TD
-    A[Đang tiêu thụ sự kiện] --> B[Chọn ranh giới checkpoint C]
-    B --> C[Ổn định view state và source positions]
-    C --> D[Serialization + version + integrity]
-    D --> E[Ghi dữ liệu vào nơi tạm / backend]
-    E --> F[Flush + xác nhận lưu bền vững]
-    F --> G[Kiểm tra và publish checkpoint C]
-    G --> H[Đánh dấu C là mốc khôi phục hợp lệ]
-    H --> I[Tiếp tục / dọn snapshot cũ theo retention]
-    E -->|Lỗi ghi| J[Bỏ checkpoint chưa hoàn thành]
-    F -->|Lỗi xác nhận| J
-    G -->|Lỗi publish| J
-    J --> K[Giữ checkpoint hợp lệ trước đó]
+    A[Consuming events] --> B[Select checkpoint boundary C]
+    B --> C[Stabilize state view and source positions]
+    C --> D[Serialize + version + integrity]
+    D --> E[Write data to staging / backend]
+    E --> F[Flush + confirm durable write]
+    F --> G[Verify and publish checkpoint C]
+    G --> H[Mark C as valid recovery point]
+    H --> I[Continue / prune old snapshots per retention]
+    E -->|Write error| J[Discard incomplete checkpoint]
+    F -->|Ack error| J
+    G -->|Publish error| J
+    J --> K[Retain previous valid checkpoint]
 ```
 
-Thứ tự này là luồng khái niệm. Trong hệ thống thật, một operator có thể tiếp tục xử lý **trong khi** snapshot bất đồng bộ ghi một view bất biến. Khi ấy framework phải bảo đảm các cập nhật sau mốc C không làm thay đổi dữ liệu đang được serialization.
+This sequence is conceptual. In real systems, operators may keep processing **while** an asynchronous snapshot writes an immutable view. In that case, the framework must ensure post-C updates never mutate data being serialized.
 
-### Đồng bộ và bất đồng bộ
+### Synchronous vs. Asynchronous Snapshotting
 
-**Chụp đồng bộ:** dừng hoặc tạm hoãn cập nhật trong thời gian sao chép state; dễ xác định ranh giới nhưng có thể tăng độ trễ.
+**Synchronous snapshotting:** pause updates while copying state; boundaries are straightforward, though tail latency increases.
 
-**Chụp bất đồng bộ:** tạo snapshot view nhất quán bằng copy-on-write, MVCC hoặc state backend hỗ trợ, sau đó serialization và ghi xuống storage ở nền trong cùng tiến trình/framework. Cần giới hạn RAM, số checkpoint đang chạy và tải I/O; không được lấy reference của một `HashMap` mutable rồi giả định nó sẽ đứng yên khi ghi.
+**Asynchronous snapshotting:** capture a consistent view via copy-on-write, MVCC, or a capable state backend, then serialize and write to storage in the background within the process/framework. Bound RAM, concurrent in-flight checkpoints, and I/O load; never take a reference to a mutable `HashMap` and assume it stays frozen during background writes.
 
-**Checkpoint incremental:** chỉ lưu những phần state thay đổi kể từ checkpoint nền, giúp giảm byte ghi nhưng khôi phục có thể cần snapshot nền cùng chuỗi delta. Phải quản lý phụ thuộc và retention: xóa nền khi delta còn cần nó sẽ khiến checkpoint không dùng được.
+**Incremental checkpoints:** write only state changed since a base checkpoint, saving I/O when churn is low, yet recovery may need the base snapshot plus a chain of deltas. Manage dependencies and retention carefully: deleting a base still referenced by deltas renders checkpoints unusable.
 
-## 7. Java 17: ví dụ snapshot state và offset nhất quán trong một tiến trình
+## 7. Java 17: Consistent State and Offset Snapshot in One Process
 
-Ví dụ minh họa một worker **tuần tự**, đọc các sự kiện có offset tăng liên tiếp, cộng tiền theo danh mục và lưu **cùng lúc** map tổng hợp với `nextOffset`. Khi khởi động lại, worker đọc snapshot rồi xử lý tiếp từ offset đó.
+This example demonstrates a **sequential** worker reading events with contiguous increasing offsets, summing amounts by category, and saving **together** the aggregated map and `nextOffset`. On restart, the worker loads the snapshot and continues from that offset.
 
-Để tập trung vào cơ chế khôi phục, ví dụ viết một file nhị phân nhỏ, giới hạn payload 8 MiB, có số hiệu định dạng và CRC32 kiểm tra hỏng dữ liệu thông thường. File tạm được ghi hoàn chỉnh trước, sau đó yêu cầu **atomic move** vào vị trí checkpoint chính thức. Nếu hệ thống file không hỗ trợ thao tác công bố nguyên tử, chương trình **báo lỗi** thay vì âm thầm thay bằng một lệnh copy/replace không nguyên tử.
+To focus on recovery mechanics, it writes a compact binary file capped at 8 MiB payload, tagged with a format version and CRC32 check for accidental corruption. A temporary file is written completely first, then **atomically moved** onto the official checkpoint path. If the filesystem lacks atomic replacement, the program **fails explicitly** instead of falling back silently to a non-atomic copy/replace.
 
 ```java
 import java.io.BufferedInputStream;
@@ -191,7 +191,7 @@ public class StateSnapshotDemo {
     record Snapshot(long nextOffset, Map<String, Long> totalsCents) {
         Snapshot {
             if (nextOffset < 0) {
-                throw new IllegalArgumentException("Offset âm");
+                throw new IllegalArgumentException("Negative offset");
             }
             totalsCents = Map.copyOf(totalsCents);
         }
@@ -202,13 +202,13 @@ public class StateSnapshotDemo {
         long next = old.nextOffset();
 
         for (Event event : events) {
-            // Ví dụ chỉ nhận một partition, offset liên tiếp.
+            // Example accepts single partition with contiguous offsets.
             if (event.offset() != next) {
                 throw new IllegalArgumentException(
-                        "Offset không liên tiếp; expected=" + next);
+                        "Non-contiguous offset; expected=" + next);
             }
             if (event.category() == null || event.category().isBlank()) {
-                throw new IllegalArgumentException("Thiếu category");
+                throw new IllegalArgumentException("Missing category");
             }
 
             totals.merge(event.category(), event.amountCents(),
@@ -226,7 +226,7 @@ public class StateSnapshotDemo {
             out.writeLong(snapshot.nextOffset());
             out.writeInt(snapshot.totalsCents().size());
 
-            // Thứ tự khóa cố định giúp dễ đối soát.
+            // Deterministic key order simplifies verification.
             for (var entry :
                     new TreeMap<>(snapshot.totalsCents()).entrySet()) {
                 out.writeUTF(entry.getKey());
@@ -241,7 +241,7 @@ public class StateSnapshotDemo {
         Path directory = absolute.getParent();
         byte[] payload = encode(snapshot);
         if (payload.length > MAX_PAYLOAD_BYTES) {
-            throw new IOException("State vượt giới hạn ví dụ");
+            throw new IOException("State exceeds demo limit");
         }
 
         CRC32 crc = new CRC32();
@@ -256,14 +256,14 @@ public class StateSnapshotDemo {
                 out.writeLong(crc.getValue());
             }
 
-            // Cố gắng đẩy dữ liệu và metadata file xuống storage.
+            // Attempt to flush file data and metadata to storage.
             try (FileChannel channel = FileChannel.open(
                     temp, StandardOpenOption.WRITE)) {
                 channel.force(true);
             }
 
-            // Cần atomic replacement đúng nghĩa; nếu không hỗ trợ,
-            // báo lỗi, giữ checkpoint đã công bố trước đó.
+            // Require true atomic replacement; on unsupported filesystems,
+            // fail and keep the previously published checkpoint intact.
             Files.move(temp, absolute,
                     StandardCopyOption.ATOMIC_MOVE,
                     StandardCopyOption.REPLACE_EXISTING);
@@ -277,33 +277,33 @@ public class StateSnapshotDemo {
                 new BufferedInputStream(Files.newInputStream(file)))) {
             int length = in.readInt();
             if (length <= 0 || length > MAX_PAYLOAD_BYTES) {
-                throw new IOException("Độ dài snapshot không hợp lệ");
+                throw new IOException("Invalid snapshot length");
             }
 
             byte[] payload = in.readNBytes(length);
             if (payload.length != length) {
-                throw new EOFException("Snapshot bị cắt");
+                throw new EOFException("Truncated snapshot");
             }
             long expectedCrc = in.readLong();
             if (in.read() != -1) {
-                throw new IOException("Có dữ liệu thừa cuối snapshot");
+                throw new IOException("Trailing bytes after snapshot");
             }
 
             CRC32 crc = new CRC32();
             crc.update(payload);
             if (crc.getValue() != expectedCrc) {
-                throw new IOException("Checksum snapshot sai");
+                throw new IOException("Snapshot checksum mismatch");
             }
 
             try (DataInputStream data = new DataInputStream(
                     new ByteArrayInputStream(payload))) {
                 if (data.readInt() != MAGIC || data.readInt() != VERSION) {
-                    throw new IOException("Định dạng/version không hỗ trợ");
+                    throw new IOException("Unsupported format/version");
                 }
                 long nextOffset = data.readLong();
                 int count = data.readInt();
                 if (count < 0 || count > MAX_KEYS) {
-                    throw new IOException("Số khóa không hợp lệ");
+                    throw new IOException("Invalid key count");
                 }
 
                 Map<String, Long> totals = new HashMap<>();
@@ -311,11 +311,11 @@ public class StateSnapshotDemo {
                     String key = data.readUTF();
                     long value = data.readLong();
                     if (totals.putIfAbsent(key, value) != null) {
-                        throw new IOException("Khóa trùng trong snapshot");
+                        throw new IOException("Duplicate key in snapshot");
                     }
                 }
                 if (data.read() != -1) {
-                    throw new IOException("Payload chứa dữ liệu thừa");
+                    throw new IOException("Trailing bytes in payload");
                 }
                 return new Snapshot(nextOffset, totals);
             }
@@ -328,7 +328,7 @@ public class StateSnapshotDemo {
                 ? load(checkpoint)
                 : new Snapshot(0L, Map.of());
 
-        // Ví dụ nguồn có thể đọc lại từ offset đã lưu.
+        // Example source replayable from saved offset.
         List<Event> source = List.of(
                 new Event(0L, "PHONE", 1200L),
                 new Event(1L, "PHONE", 800L),
@@ -349,275 +349,275 @@ public class StateSnapshotDemo {
 }
 ```
 
-Khi chạy lần đầu, snapshot có `nextOffset = 3`, `PHONE = 2000` và `LAPTOP = 2500`. Nếu ví dụ được chạy lại và nguồn chỉ có cùng ba bản ghi, không còn offset nào cần đọc; tổng vẫn không tăng. Nếu file snapshot bị cắt hoặc checksum không đúng, `load()` thất bại rõ ràng, không âm thầm giả định state rỗng.
+On the first run, the snapshot stores `nextOffset = 3`, `PHONE = 2000`, and `LAPTOP = 2500`. If run again against the same three source records, no new offsets remain to read; totals remain unchanged. If the snapshot file is truncated or fails its checksum, `load()` fails explicitly rather than silently defaulting to empty state.
 
-### Giới hạn kỹ thuật của ví dụ
+### Technical Limitations of the Example
 
-Ví dụ **không phải một hệ checkpoint production hoàn chỉnh**:
+This example **is not a full production checkpointing system**:
 
-- Chỉ có **một partition** với offset tuần tự 0, 1, 2...; nguồn thực tế có thể có offset không liên tiếp, nhiều partition và nhiều loại position. Cần dùng semantics của nguồn tương ứng.
-- Chỉ có **một tiến trình cập nhật state** theo thứ tự, không có thread khác sửa map trong lúc snapshot. Với nhiều thread, phải chốt state và offset cùng một ranh giới nhất quán.
-- Mỗi lần encode tạo một payload `byte[]` trong RAM; giới hạn 8 MiB chỉ dùng cho minh họa. State lớn cần streaming serialization, backend hỗ trợ snapshot hoặc incremental checkpoint.
-- `DataOutputStream.writeUTF()` dùng **modified UTF-8** có giới hạn 65.535 byte được mã hóa cho mỗi chuỗi. Không phù hợp khóa rất dài; production cần định dạng và giới hạn độ dài rõ ràng.
-- CRC32 giúp phát hiện hỏng **ngẫu nhiên**, không bảo vệ chống sửa đổi có chủ ý. Dữ liệu nhạy cảm cần kiểm soát quyền truy cập, mã hóa và cơ chế xác thực phù hợp.
-- `FileChannel.force(true)` và `ATOMIC_MOVE` không bảo đảm giống nhau trên mọi hệ thống file. Độ bền vững thư mục, atomic replacement và hoạt động khi mất điện cần được thử trên môi trường thật.
-- Ví dụ **không ghi sink ngoài**. Snapshot và offset nhất quán chỉ bảo vệ state nội bộ. Nếu còn ghi database hoặc message sink, cần cơ chế đồng bộ giao dịch hoặc idempotency để đạt bảo đảm end-to-end.
-- Chỉ giữ **một file checkpoint** để minh họa. Production nên có nhiều thế hệ, manifest và retention an toàn để có mốc khôi phục khi file mới lỗi.
+- Only **one partition** with sequential offsets 0, 1, 2...; real sources may have non-contiguous offsets, multiple partitions, and varied position models. Follow your source's semantics.
+- Only **one process updates state** sequentially with no concurrent threads modifying the map during snapshotting. With multiple threads, pin state and offsets at one consistent boundary.
+- Each encode builds an in-RAM `byte[]`; the 8 MiB limit is illustrative only. Large state needs streaming serialization, a snapshot-capable backend, or incremental checkpoints.
+- `DataOutputStream.writeUTF()` uses **modified UTF-8**, capped at 65,535 encoded bytes per string. Unsuitable for very long keys; production requires explicit formats and length bounds.
+- CRC32 catches **accidental** corruption, not intentional tampering. Sensitive data needs access control, encryption, and proper authentication.
+- `FileChannel.force(true)` and `ATOMIC_MOVE` behave differently across filesystems. Directory durability, atomic replacement, and power-loss behavior must be tested on target environments.
+- The demo **writes to no external sink**. Consistent snapshots and offsets protect internal state only. Writing to databases or message sinks requires coordinated transactions or idempotency for end-to-end guarantees.
+- Only **one checkpoint file** is kept for illustration. Production should keep multiple generations, manifests, and safe retention so a bad new file leaves a valid fallback.
 
-Nếu chương trình bị dừng trong lúc `applyBatch()` trước khi lưu snapshot, những cập nhật chỉ nằm trong RAM sẽ mất. Khi mở lại, snapshot trước đó vẫn trỏ về offset cũ và dữ liệu tương ứng phải còn đọc lại được. Đây là hành vi phù hợp với khôi phục **state nội bộ**; đầu ra bên ngoài vẫn cần được thiết kế riêng.
+If the program stops during `applyBatch()` before saving the snapshot, in-RAM updates vanish. Upon restart, the prior snapshot points to the old offset and those records must still be readable. That matches **internal state** recovery; external outputs still require dedicated design.
 
-## 8. Khôi phục từ snapshot: thứ tự quan trọng hơn tốc độ
+## 8. Restoring from Snapshots: Order Matters More Than Speed
 
-Một quy trình khôi phục điển hình:
+A typical recovery sequence:
 
-1. Xác định **checkpoint hoàn chỉnh mới nhất** tương thích với job và operator; không lấy một file tạm hoặc checkpoint đang ghi dở.
-2. Đọc manifest/version, xác thực độ dài, checksum, schema và các vị trí nguồn.
-3. Tạo state/backend và nạp lại map, keyed state, timer, watermark hoặc metadata cần thiết.
-4. Xác nhận dữ liệu tham chiếu và phiên bản quy tắc chuyển đổi thích hợp để replay không đổi ý nghĩa.
-5. Đặt lại **từng nguồn** ở vị trí đã ghi trong checkpoint, theo đúng ngữ nghĩa offset/sequence của nguồn.
-6. Khôi phục và phối hợp với sink: xác định giao dịch nào đã commit, lần ghi nào cần retry hoặc dedup.
-7. Bắt đầu tiêu thụ mới, quan sát độ trễ, số replay, state size và kết quả đối soát.
+1. Locate the **latest complete checkpoint** compatible with the job and operators; never pick a temp file or in-progress checkpoint.
+2. Read the manifest/version; validate lengths, checksums, schemas, and source positions.
+3. Initialize state/backends and reload maps, keyed state, timers, watermarks, or metadata.
+4. Confirm reference data and transformation rule versions so replay preserves meaning.
+5. Reset **every source** to its checkpointed position per the source's offset/sequence semantics.
+6. Recover and reconcile with sinks: identify committed transactions, pending retries, or deduplication state.
+7. Resume consumption while monitoring lag, replay volume, state size, and reconciliation checks.
 
 ```mermaid
 flowchart TD
-    A[Job khởi động lại] --> B[Tìm checkpoint hoàn chỉnh mới nhất]
-    B --> C{Version + checksum + manifest hợp lệ?}
-    C -->|Không| D[Thử checkpoint cũ còn hợp lệ hoặc dừng có báo lỗi]
-    C -->|Có| E[Khôi phục state, timers, metadata]
-    E --> F[Seek nguồn tới positions trong checkpoint]
-    F --> G[Khôi phục/đối soát trạng thái sink]
-    G --> H[Tiếp tục tiêu thụ và xử lý]
-    H --> I[Metrics, invariant và đối soát]
+    A[Job restarts] --> B[Find latest complete checkpoint]
+    B --> C{Version + checksum + manifest valid?}
+    C -->|No| D[Try prior valid checkpoint or fail loudly]
+    C -->|Yes| E[Restore state, timers, metadata]
+    E --> F[Seek sources to checkpointed positions]
+    F --> G[Recover/reconcile sink state]
+    G --> H[Resume consumption and processing]
+    H --> I[Metrics, invariants, and reconciliation]
 ```
 
-**Không tự động fallback về state rỗng** khi snapshot lỗi nhưng vẫn tiếp tục từ offset mới. Tình huống ấy có thể làm mất toàn bộ tổng hợp lịch sử. Nếu phải chạy lại từ đầu, cần biết dữ liệu nguồn vẫn còn, và phải xác định cách xử lý đầu ra đã ghi trước đó.
+**Never fall back automatically to empty state** when a snapshot fails while continuing from newer offsets. That wipes out all historical aggregates. If restarting from scratch is necessary, confirm source history is still intact and define how previously written outputs are handled.
 
-### Khi source không còn dữ liệu cũ
+### When the Source No Longer Holds Old Data
 
-Ví dụ message broker đã xóa các offset trước ranh giới cần replay vì hết thời gian retention. Snapshot có thể đọc được nhưng **không đủ để hoàn thành khôi phục** nếu trạng thái bị thiếu cập nhật và dữ liệu gốc không còn. Cần phối hợp retention nguồn, chu kỳ checkpoint và thời gian khôi phục mục tiêu. Không hứa có thể replay vô hạn từ một nguồn chỉ giữ dữ liệu trong thời gian giới hạn.
+Suppose a message broker expired offsets prior to the replay boundary because retention lapsed. The snapshot may be readable yet **insufficient to complete recovery** if state missed recent updates and raw inputs are gone. Align source retention, checkpoint intervals, and target recovery windows. Never promise unlimited replay over a source with bounded retention.
 
-## 9. Cập nhật state, commit offset và ghi sink
+## 9. Updating State, Committing Offsets, and Writing Sinks
 
-Xét công đoạn tính doanh thu và ghi ra database:
+Consider summing revenue and writing to a database:
 
 ```text
-1. Đọc event E-100.
-2. Cập nhật tổng trong RAM.
-3. Ghi tổng mới vào database.
-4. Lưu checkpoint state + offset.
-5. Xác nhận/commit tiến độ nguồn.
+1. Read event E-100.
+2. Update sum in RAM.
+3. Write new sum to database.
+4. Save state + offset checkpoint.
+5. Acknowledge/commit source progress.
 ```
 
-Nếu tiến trình chết giữa bước 3 và 4, database có thể đã ghi doanh thu nhưng snapshot chưa tính E-100. Sau khôi phục, E-100 được đọc lại và có nguy cơ ghi/cộng thêm lần nữa. Nếu đổi thứ tự commit offset trước khi lưu state bền vững, một sự cố lại có thể làm **mất đóng góp** của E-100.
+If the process dies between steps 3 and 4, the database already reflects the revenue while the snapshot lacks E-100. On recovery, E-100 re-reads and risks being written/added a second time. Reordering steps to commit the offset before persisting durable state risks **losing E-100's contribution** on a crash.
 
-Vì vậy, thiết kế cần xác định rõ:
+Therefore, designs must specify clearly:
 
-| Phương án | Cơ chế | Mức bảo đảm có thể đạt |
+| Approach | Mechanism | Achievable Guarantee |
 |---|---|---|
-| **At-least-once + sink idempotent** | Replay được phép, sink dùng khóa sự kiện/phiên bản để không ghi lặp | Tránh tác dụng phụ trùng nếu idempotency được thực hiện đúng |
-| **Giao dịch đồng bộ source/state/sink** | Transaction hoặc protocol thích hợp trên các thành phần hỗ trợ | Có thể đạt exactly-once end-to-end trong phạm vi bảo đảm của hệ thống |
-| **Checkpoint + transactional sink** | Framework phối hợp checkpoint với commit của sink | Phụ thuộc khả năng framework và sink |
-| **Chỉ ghi snapshot state** | Phục hồi phép tính bên trong operator | **Không đủ** để khẳng định exactly-once ở đầu ra |
+| **At-least-once + idempotent sink** | Replays allowed; sink uses event keys/versions to prevent duplicate writes | Prevents duplicate side effects if idempotency is sound |
+| **Coordinated source/state/sink txn** | Transactions or protocols spanning supported components | Can reach end-to-end exactly-once within system bounds |
+| **Checkpoint + transactional sink** | Framework ties checkpoints to sink commits | Depends on framework and sink capabilities |
+| **State snapshot only** | Recovers internal operator calculations | **Insufficient** to claim exactly-once outputs |
 
-Không phải mọi đầu ra đều hỗ trợ transaction hoặc upsert idempotent. Với một số sink như email hoặc HTTP tạo side effect không hoàn tác, phải thiết kế outbox hoặc cơ chế chống trùng phù hợp với nghiệp vụ. Một hàm xử lý thuần có thể chạy lại an toàn về **giá trị**, nhưng side effect vẫn có thể xảy ra nhiều lần.
+Not every output supports transactions or idempotent upserts. For sinks like email or non-idempotent HTTP APIs, design outboxes or business-level duplicate guards. Pure functions are safe to re-evaluate for **values**, yet external side effects can still fire multiple times.
 
-### “Checkpoint thành công” phải có phạm vi rõ ràng
+### "Checkpoint Succeeded" Must Have a Clear Scope
 
-Một worker ghi xong file riêng của nó chưa có nghĩa cả job đã checkpoint thành công. Với nhiều operator/worker, coordinator thường chỉ công bố checkpoint khi mọi phần bắt buộc đã được lưu nhất quán. Một bản ghi từ nguồn này có thể đang nằm trong queue/network buffer của operator khác; cần cơ chế xử lý các bản ghi *in-flight* hoặc barrier đúng theo framework để tránh mất dữ liệu tại ranh giới.
+One worker finishing its own file does not mean the whole job checkpointed successfully. Across multiple operators/workers, a coordinator typically declares a checkpoint complete only after all required parts persist consistently. Records from one source might sit in another operator's queue or network buffer; handle *in-flight* records or checkpoint barriers properly per framework to avoid boundary data loss.
 
-## 10. Snapshot trong batch, streaming và xử lý phân tán
+## 10. Snapshots in Batch, Streaming, and Distributed Processing
 
-### 10.1. Batch hữu hạn
+### 10.1. Bounded Batch
 
-Batch có thể checkpoint sau mỗi phân vùng hoặc một số lượng bản ghi nhất định:
+Batch jobs may checkpoint after each partition or fixed record count:
 
 ```text
-Đọc 100.000 record -> aggregate -> checkpoint C1
-Đọc 100.000 record -> aggregate -> checkpoint C2
+Read 100,000 records -> aggregate -> checkpoint C1
+Read 100,000 records -> aggregate -> checkpoint C2
 ...
-Kết thúc batch -> xác nhận kết quả và dọn state
+End of batch -> verify results and clean up state
 ```
 
-Khi batch xử lý nhiều file, không chỉ lưu một “offset” chung nếu mỗi file có vị trí riêng. Có thể cần danh sách file/partition, checksum hoặc version của input, số record đã xử lý và ranh giới đã hoàn tất. Nếu file nguồn thay đổi giữa hai lần chạy, cùng số dòng chưa chắc đại diện cho cùng dữ liệu; nên xác nhận identity/version của input.
+When processing multiple files, never save a single global "offset" when each file has its own position. You may need file/partition lists, input checksums or versions, processed record counts, and completed boundaries. If source files mutate between runs, identical line counts do not prove identical data; verify input identity/version.
 
-Snapshot có thể hữu ích với pipeline aggregate có state lớn hoặc job kéo dài nhiều giờ. Tuy nhiên, nếu dữ liệu dễ tính lại và thời gian chạy ngắn, chi phí checkpoint có thể lớn hơn lợi ích; cần cân nhắc chi phí thực tế.
+Snapshots help batch jobs with huge aggregate state or multi-hour runtimes. However, for short jobs where recomputing is cheap, checkpoint overhead may outweigh benefits; weigh actual costs.
 
-### 10.2. Streaming liên tục
+### 10.2. Continuous Streaming
 
-Trong streaming, checkpoint thường phải lưu **keyed state**, **operator state**, state cửa sổ, timer và vị trí/tiến độ nguồn. Chụp quá thường xuyên có thể gây CPU, I/O, network và backpressure; quá thưa khiến khi lỗi phải replay nhiều và thời gian phục hồi dài.
+In streaming, checkpoints typically persist **keyed state**, **operator state**, window state, timers, and source positions. Checkpointing too often burns CPU, I/O, network, and triggers backpressure; checkpointing too rarely forces long post-failure replays and slow recoveries.
 
-Watermark và allowed lateness ảnh hưởng đến việc giữ state:
+Watermarks and allowed lateness affect state retention:
 
-- Cửa sổ `[10:00, 10:05)` có thể còn mở để nhận sự kiện đến muộn; snapshot phải giữ state tương ứng.
-- Khi một cửa sổ đã được dọn theo chính sách, snapshot mới không cần chứa state đã hết hạn, nhưng phải lưu đủ tiến độ để replay không tái tạo nó một cách không kiểm soát.
-- Timer và chính sách TTL phải được khôi phục phù hợp: không để thời gian đồng hồ máy thay đổi làm state bị dọn sớm nếu hợp đồng dùng event time.
-- Nếu reference mapping hoặc rule version thay đổi khi job chạy, checkpoint cần ghi nhận được phiên bản đã áp trong phần state hoặc metadata cần thiết.
+- Window `[10:00, 10:05)` may still be open for late arrivals; snapshots must retain its state.
+- Once a window is evicted per policy, new snapshots need not retain expired state, yet must persist enough progress that replays do not recreate it uncontrollably.
+- Timers and TTL policies must restore consistently: never let wall-clock shifts prematurely evict state under event-time contracts.
+- If reference mappings or rule versions change mid-run, checkpoints must record applied versions inside state or metadata.
 
-Một số framework hỗ trợ *unaligned checkpoint* hoặc kỹ thuật chụp state kèm dữ liệu đang nằm trong các buffer để tránh chờ barrier quá lâu khi có backpressure. Cách hoạt động và bảo đảm cụ thể phụ thuộc framework; không nên giả định phương pháp nào luôn nhanh hơn hoặc phù hợp cho mọi nguồn.
+Some frameworks offer *unaligned checkpoints* or capture buffered in-flight records alongside state to avoid stalling behind barriers under backpressure. Exact behavior and guarantees depend on the framework; never assume one mechanism is universally faster or suitable for every source.
 
-### 10.3. Xử lý phân tán và nhiều partition
+### 10.3. Distributed Processing and Multiple Partitions
 
-Giả sử hai worker xử lý cùng một công việc:
+Suppose two workers share one job:
 
 ```text
-Worker A: partition 0, nextOffset 105, state theo key hash range A
-Worker B: partition 1, nextOffset  83, state theo key hash range B
+Worker A: partition 0, nextOffset 105, state for key hash range A
+Worker B: partition 1, nextOffset  83, state for key hash range B
 Checkpoint C8: {A-state, B-state, sourcePositions, metadata}
 ```
 
-Một checkpoint nhất quán không được chứa state mới của worker A cùng offset cũ của worker B theo một cách làm mất hoặc nhân đôi dữ liệu trao đổi giữa các worker. Coordinator, barrier và state backend phải phối hợp ranh giới chung.
+A consistent checkpoint must never pair worker A's newer state with worker B's older offset in a way that drops or duplicates inter-worker records. Coordinators, barriers, and state backends must align on a shared boundary.
 
-Nếu tăng số worker từ 2 lên 4, state có thể phải **phân phối lại theo khóa**. Snapshot phụ thuộc trực tiếp vào ID worker cũ có thể không tái sử dụng được nếu không có metadata về key groups, partition ranges hoặc cơ chế rescaling của framework.
+When scaling from 2 to 4 workers, state may require **repartitioning by key**. Snapshots tied directly to old worker IDs cannot be reused cleanly without key-group metadata, partition ranges, or framework rescaling support.
 
-**Không nên** tự chép toàn bộ `HashMap` của worker A và B vào mọi worker mới: các khóa giống nhau có thể bị xử lý ở nhiều nơi. Cần ánh xạ mỗi khóa đến đúng owner theo hợp đồng partitioning và bảo toàn state của nó.
+**Never** blindly copy both worker A's and worker B's full `HashMap` into every new worker: identical keys would be processed in multiple places. Map each key to its exact owner per partitioning contracts while preserving its state.
 
-## 11. Chọn chu kỳ checkpoint và chiến lược lưu trữ
+## 11. Choosing Checkpoint Frequency and Storage Strategy
 
-Không tồn tại khoảng thời gian checkpoint tối ưu cho mọi job. Quyết định dựa trên:
+No single checkpoint interval is optimal for every job. Base the choice on:
 
-- **Chi phí chụp:** lượng state, byte phải ghi, thời gian giữ lock/copy, lượng thay đổi.
-- **Tốc độ dữ liệu mới:** nhiều bản ghi mỗi giây đồng nghĩa replay sau lỗi tốn công hơn.
-- **Mục tiêu phục hồi:** RPO (phần tiến độ có thể cần xử lý lại hoặc có nguy cơ mất) và RTO (thời gian khôi phục mục tiêu).
-- **Năng lực lưu trữ:** độ trễ, băng thông, độ bền vững, quota, dung lượng checkpoint giữ lại.
-- **Khả năng replay nguồn:** message/file còn đọc lại được đến đâu, nguồn có cung cấp offset ổn định không.
-- **Tác dụng phụ:** sink có thể chạy lại idempotent hay cần commit coordination.
+- **Capture cost:** state volume, bytes written, lock/copy duration, churn rate.
+- **Ingestion rate:** higher events/second mean costlier post-crash replays.
+- **Recovery objectives:** RPO (how much progress may need replay or face risk) and RTO (target recovery time).
+- **Storage capacity:** latency, bandwidth, durability, quotas, retained checkpoint footprint.
+- **Source replayability:** how far back messages/files remain readable and whether sources provide stable offsets.
+- **Side effects:** whether sinks support idempotent retries or need commit coordination.
 
-| Chiến lược | Lợi ích | Hạn chế |
+| Strategy | Benefit | Trade-off |
 |---|---|---|
-| Snapshot đầy đủ định kỳ | Khôi phục từ một bản tương đối đơn giản | Ghi nhiều byte khi state lớn |
-| Incremental snapshot | Chỉ ghi phần thay đổi, tiết kiệm I/O khi cập nhật ít | Cần quản lý dependency và compaction |
-| Changelog + snapshot nền | Có thể phục hồi đến mốc gần hơn bằng replay delta | Khôi phục dài nếu delta quá nhiều hoặc log không còn |
-| Snapshot bất đồng bộ | Giảm thời gian dừng xử lý | Áp lực RAM/copy-on-write và I/O chạy song song |
-| Snapshot cục bộ trên máy | Thường nhanh | Máy hỏng có thể mất luôn snapshot |
-| Snapshot vào storage bền vững dùng chung | Khôi phục sau khi mất worker/node | Chi phí network, latency, lưu trữ và bảo mật |
+| Periodic full snapshots | Relatively simple single-image recovery | Heavy write volume for large state |
+| Incremental snapshots | Writes only deltas; saves I/O on low churn | Requires dependency tracking and compaction |
+| Changelog + base snapshot | Recovers closer to failure by replaying deltas | Slow recovery if delta chains grow long or logs expire |
+| Asynchronous snapshots | Reduces processing pauses | RAM/copy-on-write pressure and background I/O |
+| Local machine snapshots | Usually fast | Node loss can destroy recovery data |
+| Shared durable storage snapshots | Survives worker/node failures | Network cost, latency, storage cost, and security |
 
-### Giữ lại checkpoint cũ một cách an toàn
+### Retaining Prior Checkpoints Safely
 
-Một kế hoạch production thường có **nhiều thế hệ** và manifest:
+A production layout often keeps **multiple generations** and manifests:
 
 ```text
 checkpoints/
   C41/part-A, part-B, manifest
   C42/part-A, part-B, manifest
-  LATEST -> C42  (chỉ cập nhật sau khi C42 hoàn chỉnh)
+  LATEST -> C42  (updated only after C42 is complete)
 ```
 
-Hình thức lưu trên chỉ minh họa. Khi checkpoint mới bị hỏng hoặc triển khai serializer mới không tương thích, có thể khôi phục C41 nếu input còn replay được và sink chưa vượt quá một ranh giới không thể quay lui. Không xóa `C41` trước khi `C42` được **kiểm chứng hoàn chỉnh và công bố**.
+This layout is illustrative. If the newest checkpoint is corrupt or a newly deployed serializer is incompatible, you can fall back to C41 provided inputs remain replayable and sinks haven't crossed an irreversible boundary. Never delete `C41` before `C42` is **verified complete and published**.
 
-## 12. Schema evolution, phiên bản logic và bảo mật
+## 12. Schema Evolution, Logic Versioning, and Security
 
-Snapshot thường có vòng đời dài hơn một phiên bản code. Ví dụ, state cũ là:
+Snapshots often outlive a single code release. For instance, old state was:
 
 ```text
 Map<String, Long> amountCentsByCategory
 ```
 
-Sau khi thay đổi nghiệp vụ, state mới có thể là:
+After business changes, new state becomes:
 
 ```text
 Map<CategoryKey, Summary(count, amountCents, currency)>
 ```
 
-Không thể luôn chuyển đổi dữ liệu nhị phân cũ sang kiểu mới bằng ép kiểu. Phải có một trong các chiến lược:
+Legacy binary payloads cannot always be cast into new types. Pick one strategy:
 
-1. Giữ **serializer tương thích ngược**, có version và giá trị mặc định hợp lệ.
-2. Viết **migration** biến state cũ sang schema mới, có kiểm chứng số lượng và tổng tiền.
-3. Dùng savepoint/khả năng upgrade theo quy trình framework.
-4. Nếu cần reset và backfill, chứng minh nguồn còn đủ dữ liệu và sink hỗ trợ xử lý lại.
+1. Maintain **backward-compatible serializers** with version tags and valid defaults.
+2. Write a **migration** converting old state to the new schema, verifying counts and sums.
+3. Use framework savepoint/upgrade workflows.
+4. When resetting and backfilling, verify sufficient source history remains and sinks handle reprocessing cleanly.
 
-Một snapshot có thể chứa khóa khách hàng, token định danh hoặc dữ liệu nhạy cảm. Cần áp quyền truy cập tối thiểu, mã hóa khi lưu và truyền nếu chính sách yêu cầu, quản lý khóa mã hóa, hạn chế log payload và có chính sách retention/xóa phù hợp. Checksum như CRC32 **không** thay thế xác thực nguồn gốc hoặc mã hóa.
+Snapshots may contain customer keys, identifiers, or sensitive records. Enforce least-privilege access, encryption at rest and in transit per policy, key management, minimal payload logging, and proper retention/deletion policies. Checksums like CRC32 **do not** replace authentication or encryption.
 
-## 13. Kiểm chứng snapshot và khôi phục
+## 13. Verifying Snapshots and Recovery
 
-### 13.1. Bất biến với ví dụ doanh thu
+### 13.1. Invariants for the Revenue Example
 
 ```text
-Sau xử lý offset 0,1,2:
+After processing offsets 0, 1, 2:
   nextOffset = 3
-  PHONE = 2.000
-  LAPTOP = 2.500
-  totalAmount = 4.500
+  PHONE = 2,000
+  LAPTOP = 2,500
+  totalAmount = 4,500
 
-load(save(snapshot)) phải bảo toàn:
-  nextOffset, toàn bộ khóa và giá trị accumulator.
+load(save(snapshot)) must preserve:
+  nextOffset, all keys, and all accumulator values.
 ```
 
-Nếu khôi phục C1 rồi xử lý lại đúng **các offset chưa thuộc C1**, kết quả cuối phải tương đương với xử lý toàn bộ dữ liệu một lần theo thứ tự/hợp đồng đã xác định.
+Restoring C1 and replaying **exactly the offsets beyond C1** must yield a final result equivalent to processing the whole dataset once under the defined order/contract.
 
-Với dedup, cần thêm bất biến **mỗi khóa hợp lệ chỉ được chấp nhận một lần trong horizon đã định nghĩa**. Với join, cần kiểm tra số cặp match và state đang chờ; với cửa sổ, kiểm tra tổng và thời điểm đóng/cập nhật lại kết quả.
+With dedup, add the invariant that **each valid key is accepted at most once within the defined horizon**. For joins, check matched pair counts and pending state; for windows, check totals as well as close/re-emit timing.
 
-### 13.2. Ma trận kiểm thử
+### 13.2. Test Matrix
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expectation |
 |---|---|
-| Snapshot với state rỗng | Đọc lại được version và nextOffset; không tạo giá trị giả |
-| Snapshot có nhiều khóa, Unicode hợp lệ | Bảo toàn khóa/giá trị theo định dạng đã cam kết |
-| Process chết trước khi ghi snapshot | Checkpoint trước đó vẫn sử dụng được |
-| Process chết khi đang ghi file tạm | Không công bố file tạm; lần khôi phục không đọc file đang viết dở |
-| Process chết sau khi publish snapshot | Có thể đọc state và tiến độ mới nhất đã cam kết |
-| File bị cắt hoặc byte hỏng | Báo lỗi checksum/EOF; không coi là state rỗng |
-| Định dạng snapshot version không hỗ trợ | Từ chối hoặc chạy migration được kiểm soát |
-| Snapshot thiếu dữ liệu partition | Không đánh dấu checkpoint toàn job hoàn chỉnh |
-| Source offset được lưu không khớp state | Bài test phát hiện cộng trùng hoặc bỏ sót khi replay |
-| Sink đã ghi nhưng checkpoint chưa commit | Tái chạy không tạo tác dụng phụ trùng theo hợp đồng idempotency |
-| Cửa sổ mở và có late event | Khôi phục state/timer đủ để nhận hoặc phân loại late event |
-| Watermark tiến và state hết hạn | Không tái tạo state đã dọn sai hợp đồng |
-| Thay đổi số worker/partition | State được phân phối lại và tổng hợp không mất/nhân đôi |
-| Serializer nâng version | Khôi phục đúng hoặc báo lỗi/migration rõ ràng |
-| State tăng vượt ngưỡng RAM/disk | Backpressure/cảnh báo hoặc fail-safe, không ghi snapshot thiếu dữ liệu |
+| Snapshot with empty state | Reads back version and `nextOffset`; creates no dummy values |
+| Snapshot with many keys and valid Unicode | Preserves keys/values per contracted encoding |
+| Process dies before writing snapshot | Previous checkpoint remains usable |
+| Process dies while writing temp file | Temp file never published; recovery ignores half-written files |
+| Process dies after publishing snapshot | Loads latest committed state and progress |
+| Truncated file or corrupted bytes | Raises checksum/EOF error; never treats as empty state |
+| Unsupported snapshot version | Rejects or triggers controlled migration |
+| Snapshot missing partition data | Never marks job-wide checkpoint complete |
+| Saved source offset mismatches state | Test catches double-counting or omissions on replay |
+| Sink wrote before checkpoint committed | Rerun causes zero duplicate side effects per idempotency contract |
+| Open windows with late events | Restores enough state/timers to accept or classify late events |
+| Watermark advances and state expires | Does not recreate evicted state in violation of contract |
+| Worker/partition count changes | State redistributes and aggregates without drops or duplicates |
+| Serializer version upgrade | Restores cleanly or raises clear error/migration |
+| State breaches RAM/disk threshold | Triggers backpressure/alerts or fails safely; never writes partial snapshots |
 
-### 13.3. Các chỉ số vận hành quan trọng
+### 13.3. Key Operational Metrics
 
-| Metric | Ý nghĩa khi điều tra |
+| Metric | Diagnostic Meaning |
 |---|---|
-| `checkpoint_duration` / p95, p99 | Chi phí chụp/công bố checkpoint |
-| `checkpoint_bytes` / `state_bytes` | Tốc độ tăng state, nhu cầu lưu trữ |
-| `checkpoint_success_count` / `failure_count` | Độ tin cậy của cơ chế snapshot |
-| `last_completed_checkpoint_age` | Bao lâu chưa có mốc khôi phục hợp lệ |
-| `restore_duration` | Thời gian để job đọc và dựng lại state |
-| `replayed_records` / `replay_lag` | Chi phí tái xử lý sau lỗi |
-| `source_position_lag` | Khoảng cách giữa vị trí nguồn và checkpoint mới nhất |
-| `state_entry_count` / `open_windows` | Khóa/cửa sổ nào tạo state lớn |
-| `sink_duplicate_rejections` | Tác dụng phụ trùng khi retry/replay |
-| `checkpoint_storage_errors` | Lỗi disk/network/quota/permission |
+| `checkpoint_duration` / p95, p99 | Cost of capturing/publishing checkpoints |
+| `checkpoint_bytes` / `state_bytes` | State growth rate and storage demand |
+| `checkpoint_success_count` / `failure_count` | Reliability of the snapshotting mechanism |
+| `last_completed_checkpoint_age` | How long since the last valid recovery point |
+| `restore_duration` | Time required to load and rebuild state |
+| `replayed_records` / `replay_lag` | Cost of reprocessing after failures |
+| `source_position_lag` | Distance between source head and latest checkpoint |
+| `state_entry_count` / `open_windows` | Which keys/windows drive large state |
+| `sink_duplicate_rejections` | Duplicate side effects intercepted during retries/replays |
+| `checkpoint_storage_errors` | Disk, network, quota, or permission errors |
 
-Nếu `checkpoint_duration` tăng mạnh khi lưu lượng dữ liệu ổn định, cần kiểm tra state bị giữ không được dọn, độ lệch khóa, throughput storage, snapshot nền và backpressure. Nếu checkpoint liên tục thất bại, không nên tiếp tục mãi mà không có chính sách cảnh báo/dừng: mốc khôi phục hợp lệ ngày càng cũ và lượng replay sau sự cố ngày càng lớn.
+If `checkpoint_duration` climbs steeply under steady input rates, investigate un-evicted state, key skew, storage throughput, background snapshot contention, and backpressure. If checkpoints fail continuously, never run indefinitely without alerting/halting policies: valid recovery points grow stale and post-crash replay volume swells.
 
-## 14. Những sai lầm thường gặp
+## 14. Common Mistakes
 
-1. **Chỉ lưu map tổng hợp, không lưu offset nguồn.** Khôi phục có nguy cơ tính lại hoặc bỏ sót.
-2. **Đọc map và offset ở hai thời điểm khác nhau.** Snapshot không đại diện cho một prefix dữ liệu nhất quán.
-3. **Ghi trực tiếp vào file checkpoint chính và overwrite khi đang serialize.** Crash giữa chừng có thể phá hỏng mốc trước đó.
-4. **Tin rằng atomic rename tự bảo đảm exactly-once.** Nó không phối hợp trạng thái sink với source.
-5. **Lấy file checkpoint mới nhất theo timestamp mà không kiểm tra manifest hoàn chỉnh.** Có thể nhận phải một phần checkpoint chưa thành công.
-6. **Không lưu version của serializer hoặc mapping.** Khi code thay đổi, state cũ không còn giải nghĩa đúng.
-7. **Dùng snapshot cục bộ trên worker làm bản khôi phục duy nhất.** Mất node đồng nghĩa mất cả dữ liệu cần phục hồi.
-8. **Dọn state cửa sổ hoặc ID dedup nhưng không khôi phục timer/watermark tương thích.** Late event và TTL bị xử lý sai.
-9. **Giữ snapshot nền và delta không có kế hoạch retention.** Có thể mất thành phần cần thiết để khôi phục incremental checkpoint.
-10. **Quên nhiều partition và dữ liệu đang in-flight.** State từng worker riêng lẻ không đủ tạo checkpoint toàn job.
-11. **Fallback về state rỗng khi checksum sai.** Tiếp tục từ offset mới làm mất kết quả lịch sử.
-12. **Không kiểm thử crash thật giữa các bước ghi state, snapshot, sink và commit.** Chạy thành công trên dữ liệu mẫu chưa chứng minh khôi phục chính xác.
+1. **Saving only the aggregate map without source offsets.** Recovery risks re-counting or dropping records.
+2. **Reading the map and offset at two different instants.** The snapshot does not represent a consistent data prefix.
+3. **Writing directly over the main checkpoint file during serialization.** A mid-write crash destroys the prior valid checkpoint.
+4. **Assuming atomic rename guarantees exactly-once.** It does not coordinate sink state with sources.
+5. **Picking the newest checkpoint file by timestamp without checking a complete manifest.** May load an incomplete checkpoint fragment.
+6. **Omitting serializer or mapping versions.** Code changes render old state unreadable or misinterpreted.
+7. **Using worker-local snapshots as the sole recovery copy.** Losing a node destroys recovery data.
+8. **Cleaning window state or dedup IDs without restoring matching timers/watermarks.** Breaks late-event and TTL handling.
+9. **Retaining base snapshots and deltas without a coordinated retention plan.** Deleting a needed base breaks incremental recovery.
+10. **Forgetting multiple partitions and in-flight data.** Individual worker state alone cannot form a job-wide checkpoint.
+11. **Falling back to empty state on checksum errors.** Resuming from newer offsets erases historical totals.
+12. **Never testing real crashes between state writes, snapshots, sinks, and commits.** Passing on clean sample runs proves nothing about crash recovery.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — State và offset.** Sau khi xử lý offset 0 đến 99, state `sum = 12.000`. Một snapshot ghi `nextOffset = 100` nhưng `sum = 11.800` do cập nhật cuối chưa kịp vào bản sao. Hãy giải thích vì sao đây là snapshot không nhất quán và lỗi nào có thể xuất hiện sau khi replay.
+**Exercise 1 — State and offset.** After processing offsets 0 through 99, state `sum = 12,000`. A snapshot records `nextOffset = 100` alongside `sum = 11,800` because the last update missed the copy. Explain why this snapshot is inconsistent and what bug appears upon replay.
 
-**Bài 2 — Chọn trường snapshot.** Pipeline thực hiện dedup theo `(source, eventId)`, join order với payment trong cửa sổ 30 phút, rồi tổng hợp doanh thu theo danh mục 5 phút. Liệt kê state và tiến độ cần lưu để khôi phục đúng; nêu vai trò của watermark và timer.
+**Exercise 2 — Choosing snapshot fields.** A pipeline deduplicates by `(source, eventId)`, joins orders with payments inside a 30-minute window, and aggregates revenue in 5-minute categories. List the state and progress needed for accurate recovery, and describe the role of watermarks and timers.
 
-**Bài 3 — Atomic publication.** Vì sao nên ghi file tạm, xác nhận đủ dữ liệu rồi mới chuyển sang tên chính? Nếu hệ thống file không hỗ trợ atomic move thì chương trình nên phản ứng thế nào để không báo thành công giả?
+**Exercise 3 — Atomic publication.** Why write to a temporary file, verify completeness, and only then move to the final name? If the filesystem does not support atomic moves, how should the program react instead of reporting false success?
 
-**Bài 4 — Sink và exactly-once.** Một job ghi kết quả E-101 vào database rồi chết trước khi snapshot/commit offset. Sau khởi động lại, E-101 được đọc lần nữa. Hãy nêu hai cách tránh ghi doanh thu hai lần và giới hạn của từng cách.
+**Exercise 4 — Sinks and exactly-once.** A job writes E-101's result to a database and crashes before snapshotting/committing the offset. Upon restart, E-101 re-reads. Give two ways to prevent recording revenue twice and the limits of each.
 
-**Bài 5 — Schema migration.** Version 1 của state chỉ lưu `sumCents`, version 2 cần cả `sumCents` và `eventCount`. Khi nào có thể đặt count mặc định, khi nào phải replay/backfill hoặc migration từ nguồn? Vì sao không được tự đặt 0 rồi cho rằng số đếm lịch sử là đúng?
+**Exercise 5 — Schema migration.** State version 1 stored only `sumCents`; version 2 needs both `sumCents` and `eventCount`. When can `eventCount` be defaulted, and when must you replay/backfill or migrate from sources? Why can't you blindly set it to 0 and claim historical counts are accurate?
 
-**Bài 6 — Phân tán.** Job có 3 partition nguồn và 4 worker; muốn scale lên 8 worker. Hãy mô tả metadata và keyed state cần bảo toàn để không mất hoặc nhân đôi nhóm tổng hợp.
+**Exercise 6 — Distributed.** A job has 3 source partitions and 4 workers, scaling up to 8 workers. Describe the metadata and keyed state that must be preserved so aggregate groups are neither lost nor duplicated.
 
-**Bài 7 — Kiểm chứng.** Viết một bộ test dùng `save/load` của ví dụ: state rỗng, nhiều khóa, file bị cắt, checksum sai, version không hỗ trợ và retry sau checkpoint. Các test này chứng minh được gì, và vì sao vẫn cần test tích hợp với sink?
+**Exercise 7 — Verification.** Write a test suite exercising `save/load` from the example: empty state, multiple keys, truncated file, bad checksum, unsupported version, and post-checkpoint replay. What do these tests prove, and why are sink integration tests still required?
 
-**Bài 8 — Dung lượng và vận hành.** State tăng từ 1 GiB lên 30 GiB, checkpoint đầy đủ kéo dài từ 10 giây lên vài phút. Đề xuất cách đo nguyên nhân và cân nhắc incremental snapshot, state TTL, quota, backpressure, retention, mà không thay đổi ngữ nghĩa khử trùng lặp.
+**Exercise 8 — Sizing and operations.** State grows from 1 GiB to 30 GiB, and full checkpoints stretch from 10 seconds to several minutes. Propose how to diagnose the cause and evaluate incremental snapshots, state TTL, quotas, backpressure, and retention without breaking deduplication semantics.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-**Snapshot để khôi phục không chỉ là lưu một đối tượng Java ra file.** Nó phải chứa state đủ dùng, phản ánh **cùng một ranh giới logic với tiến độ nguồn**, có định dạng/version và cơ chế lưu bền vững, có thể kiểm tra và khôi phục. Chỉ một snapshot đầy đủ của operator vẫn chưa bảo đảm kết quả đầu cuối khi pipeline còn ghi database hoặc phát thông báo.
+**Persisting a snapshot for recovery is more than writing a Java object to disk.** It must hold sufficient state, reflect **the exact same logical boundary as source progress**, include explicit formatting/versioning and durable storage, and pass verification upon restore. Even a complete operator snapshot does not guarantee end-to-end results when pipelines also write to databases or emit external notifications.
 
-Trong DATA_PROCESSING, hãy xem snapshot/checkpoint là một phần của **hợp đồng xử lý dữ liệu**: chuẩn hóa và biến đổi cần đúng version, dedup và join cần state chưa hết hạn, cửa sổ cần timer/watermark phù hợp, aggregate cần accumulator chính xác, và sink cần idempotency hoặc transaction khi retry. Chọn chu kỳ lưu, chiến lược full/incremental và retention theo khả năng replay và giới hạn tài nguyên; cuối cùng, kiểm chứng bằng các tình huống **crash → restore → replay → đối soát** để biết pipeline thực sự có thể phục hồi mà không mất hoặc cộng trùng dữ liệu.
+In DATA_PROCESSING, treat snapshots and checkpoints as part of the **data processing contract**: normalization and transforms need matching versions, dedup and joins need unexpired state, windows need aligned timers and watermarks, aggregates need exact accumulators, and sinks need idempotency or transactions across retries. Pick intervals, full/incremental strategies, and retention around replay horizons and resource limits—then prove recovery with **crash → restore → replay → reconcile** tests so pipelines recover without losing or double-counting data.

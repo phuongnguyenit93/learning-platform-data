@@ -1,27 +1,27 @@
-# Ước lượng thời gian xử lý backlog và mục tiêu phục hồi
+# Estimating Backlog Drain Time and Recovery Objectives
 
-## Lập năng lực tiêu thụ để bắt kịp dữ liệu sau sự cố
+## Planning Consumer Capacity to Catch Up After an Incident
 
-Trong Kafka, backlog của một consumer group là lượng dữ liệu đã được ghi vào topic nhưng group chưa xử lý và commit đến vị trí tương ứng. Backlog có thể tăng khi consumer dừng, giảm số instance, downstream chậm, broker/network bị giới hạn hoặc tốc độ producer vượt năng lực xử lý.
+In Kafka, a consumer group's backlog is the amount of data written to a topic that the group has not yet processed and committed up to. Backlogs can grow when consumers stop, instances scale down, downstream systems slow down, brokers/networks are constrained, or producer rates exceed processing capacity.
 
-Hoạch định năng lực không chỉ trả lời “cần bao nhiêu consumer”. Cần xác định:
+Capacity planning does not merely answer "how many consumers do we need?" You must determine:
 
-- Backlog hiện tại lớn đến đâu và nằm ở partition nào.
-- Producer vẫn tiếp tục tạo dữ liệu với tốc độ bao nhiêu.
-- Consumer xử lý bền vững được bao nhiêu record/byte mỗi giây.
-- Có bao nhiêu partition có thể xử lý song song.
-- Downstream, broker, network, disk và CPU có đủ năng lực hay không.
-- Tổ chức muốn khôi phục dịch vụ trong bao lâu và muốn xóa backlog trong bao lâu.
+- How large the current backlog is and which partitions hold it.
+- At what rate producers continue generating new data.
+- How many records/bytes per second consumers can sustainably process.
+- How many partitions can be processed in parallel.
+- Whether downstream systems, brokers, network, disk, and CPU have sufficient capacity.
+- How soon the organization needs service restored and how soon the backlog must drain.
 
-Điểm mấu chốt là tốc độ xử lý ròng. Khi producer vẫn tiếp tục ghi, backlog chỉ giảm nếu năng lực tiêu thụ lớn hơn tốc độ dữ liệu mới đến.
+The key is net processing rate. While producers keep writing, the backlog only shrinks when consumption capacity exceeds the incoming data rate.
 
-## 1. Backlog trong Kafka là gì?
+## 1. What Is Backlog in Kafka?
 
-### 1.1 Backlog theo consumer group và partition
+### 1.1 Backlog by Consumer Group and Partition
 
-Mỗi consumer group có committed offset riêng cho từng partition. Broker cũng duy trì log end offset (LEO) của partition. Chênh lệch giữa log end và committed offset được dùng để ước lượng consumer lag.
+Each consumer group maintains its own committed offset per partition. Brokers also maintain each partition's log end offset (LEO). The difference between log end offset and committed offset is used to estimate consumer lag.
 
-Ví dụ:
+Example:
 
 ```text
 Topic: orders
@@ -31,260 +31,260 @@ LOG-END-OFFSET: 150000
 LAG: 30000
 ```
 
-Group còn cách log end khoảng 30.000 offset trên partition này. Tổng lag của group có thể được tính bằng cách cộng lag các partition, nhưng cần nhớ lag là khoảng cách offset, không phải lúc nào cũng bằng chính xác số business record còn phải xử lý.
+The group is roughly 30,000 offsets behind log end on this partition. Total group lag can be summed across partitions, but keep in mind that offset lag is an offset distance, not always the exact count of remaining business records to process.
 
-Offset có thể có khoảng trống do compaction, transaction control records hoặc các cơ chế log khác. Consumer đọc với `read_committed` cũng có thể bỏ qua aborted transaction records. Vì vậy, lag theo offset là chỉ báo tiến độ hữu ích, nhưng không phải bộ đếm công việc chính xác trong mọi topic.
+Offsets can have gaps due to compaction, transaction control records, or other log mechanisms. Consumers reading with `read_committed` may also skip aborted transaction records. Therefore, offset lag is a useful progress indicator, though not an exact work counter on every topic.
 
-### 1.2 Backlog không chỉ là committed lag
+### 1.2 Backlog Is More Than Committed Lag
 
-Khi tính năng lực ứng dụng, cần quan sát thêm:
+When sizing application capacity, also observe:
 
-- Record đã poll nhưng chưa hoàn tất xử lý.
-- Record đã xử lý side effect nhưng chưa commit offset.
-- Công việc đã chuyển vào worker pool hoặc hàng đợi nội bộ.
-- Retry đang chờ, record bị lỗi hoặc đang nằm trong retry topic.
+- Records polled but not yet finished processing.
+- Records whose side effects completed before offsets were committed.
+- Work handed off to internal worker pools or in-memory queues.
+- Pending retries, failed records, or records sitting in retry topics.
 
-Committed lag có thể vẫn cao dù worker đã xử lý một phần record nhưng chưa commit. Ngược lại, nếu ứng dụng commit quá sớm rồi mới xử lý, committed lag có thể thấp trong khi công việc vẫn còn trong queue nội bộ.
+Committed lag can remain high even after workers finish part of the records but have not committed yet. Conversely, if an application commits too early before processing finishes, committed lag looks low while work still piles up in internal queues.
 
-Do đó, định nghĩa backlog phục vụ capacity planning cần nhất quán. Thông thường hãy dùng consumer group lag theo partition để đo phần còn phải đọc, đồng thời đo riêng in-flight work và application queue depth.
+Therefore, define backlog consistently for capacity planning. Typically use consumer group lag per partition to measure remaining unread data, while measuring in-flight work and application queue depth separately.
 
-### 1.3 Đo lag
+### 1.3 Measuring Lag
 
-Dùng công cụ consumer group để xem offset và lag:
+Use the consumer group CLI tool to inspect offsets and lag:
 
 ```bash
 kafka-consumer-groups.sh --bootstrap-server kafka-1:9092 \
   --describe --group order-projection
 ```
 
-Kết quả có các cột như CURRENT-OFFSET, LOG-END-OFFSET, LAG, CONSUMER-ID, HOST và CLIENT-ID tùy phiên bản/cách chạy. Có thể dùng --members --verbose để xem assignment khi cần điều tra phân bố partition.
+Output includes columns such as `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, `CONSUMER-ID`, `HOST`, and `CLIENT-ID` depending on version and invocation. You can pass `--members --verbose` to inspect assignments when investigating partition distribution.
 
-Không chỉ ghi lại tổng lag. Hãy lưu lag theo partition, vì một partition nóng có thể quyết định thời gian bắt kịp của toàn group.
+Do not record only total lag. Store per-partition lag, because a single hot partition can dictate catch-up time for the entire group.
 
-## 2. Công thức tính thời gian drain backlog
+## 2. Backlog Drain Time Formulas
 
-### 2.1 Các đại lượng
+### 2.1 Quantities
 
-Ký hiệu:
+Notation:
 
-| Ký hiệu | Ý nghĩa | Đơn vị ví dụ |
+| Symbol | Meaning | Example unit |
 |---|---|---|
-| \(B\) | Backlog tại thời điểm bắt đầu phục hồi | record |
-| \(\lambda\) | Tốc độ record mới được producer ghi vào | record/giây |
-| \(\mu\) | Năng lực xử lý bền vững của consumer group | record/giây |
-| \(T\) | Thời gian cần để backlog trở về 0 hoặc mức mục tiêu | giây |
+| \(B\) | Backlog at the start of recovery | records |
+| \(\lambda\) | Rate at which producers write new records | records/second |
+| \(\mu\) | Sustainable processing capacity of the consumer group | records/second |
+| \(T\) | Time required for backlog to reach 0 or target level | seconds |
 
-Các tốc độ \(\lambda\) và \(\mu\) phải dùng cùng đơn vị và cùng phạm vi. Nếu backlog tính bằng record thì tốc độ cũng phải là record/giây. Nếu record có kích thước hoặc chi phí xử lý khác nhau đáng kể, hãy tính thêm theo byte/giây hoặc work unit/giây.
+Rates \(\lambda\) and \(\mu\) must use identical units and scope. If backlog is measured in records, rates must be in records/second. If record sizes or processing costs vary widely, also calculate in bytes/second or work units/second.
 
-### 2.2 Khi producer vẫn tiếp tục ghi
+### 2.2 When Producers Continue Writing
 
-Trong thời gian consumer xử lý backlog, producer vẫn tạo thêm record. Tốc độ backlog thay đổi là:
+While consumers drain the backlog, producers keep adding records. The rate of backlog change is:
 
 \[
 \frac{dB}{dt} = \lambda - \mu
 \]
 
-Nếu \(\mu > \lambda\), backlog giảm với tốc độ ròng \(\mu-\lambda\). Với tốc độ gần như ổn định, thời gian drain xấp xỉ:
+If \(\mu > \lambda\), the backlog shrinks at a net rate of \(\mu-\lambda\). Under nearly steady rates, approximate drain time is:
 
 \[
 T = \frac{B}{\mu-\lambda}
 \]
 
-Nếu \(\mu = \lambda\), consumer chỉ xử lý vừa đủ dữ liệu mới; backlog không giảm. Nếu \(\mu < \lambda\), backlog tiếp tục tăng.
+If \(\mu = \lambda\), consumers only keep pace with incoming data; backlog never shrinks. If \(\mu < \lambda\), backlog continues growing.
 
-Đây là công thức quan trọng nhất khi lập kế hoạch catch-up trong lúc hệ thống vẫn hoạt động.
+This is the most important formula when planning catch-up while the system remains live.
 
-### 2.3 Khi producer đã dừng hoặc không có dữ liệu mới
+### 2.3 When Producers Have Stopped or No New Data Arrives
 
-Nếu không có record mới đến, \(\lambda=0\), do đó:
+If no new records arrive, \(\lambda=0\), so:
 
 \[
 T = \frac{B}{\mu}
 \]
 
-Đây là trường hợp đơn giản hơn nhưng ít phù hợp với hệ thống production liên tục phát event.
+This is simpler but rarely reflects continuously event-producing production systems.
 
-### 2.4 Tính năng lực cần có theo mục tiêu thời gian
+### 2.4 Calculating Required Capacity from a Time Objective
 
-Nếu muốn xóa backlog \(B\) trong thời gian \(T\), trong khi producer tiếp tục ghi với tốc độ \(\lambda\), năng lực tối thiểu cần đạt là:
+To drain backlog \(B\) within time \(T\) while producers continue writing at rate \(\lambda\), minimum required capacity is:
 
 \[
 \mu_{required} = \lambda + \frac{B}{T}
 \]
 
-Trong thực tế không nên thiết kế đúng sát giá trị tối thiểu. Hãy cộng headroom cho burst, retry, partition skew, GC, broker throttling và biến động downstream:
+In practice, do not design right at the theoretical minimum. Add headroom for bursts, retries, partition skew, GC, broker throttling, and downstream jitter:
 
 \[
 \mu_{plan} = \mu_{required} \times (1+h)
 \]
 
-Trong đó \(h\) là tỷ lệ headroom do đội vận hành chọn dựa trên mức biến động và SLO. Ví dụ có thể bắt đầu đánh giá với 20–30%, nhưng cần xác nhận bằng benchmark và không coi đây là con số bắt buộc cho mọi hệ thống.
+Where \(h\) is a headroom ratio chosen by operations based on variability and SLOs. For example, you might start evaluating at 20–30%, but verify via benchmarks rather than treating that range as mandatory for every system.
 
-## 3. Ví dụ tính backlog và recovery target
+## 3. Backlog and Recovery Target Example
 
-Giả sử một consumer group xử lý topic orders có:
+Suppose a consumer group processing the `orders` topic has:
 
-- Backlog ban đầu \(B=120.000.000\) record.
-- Producer vẫn ghi trung bình \(\lambda=15.000\) record/giây.
-- Mục tiêu xóa backlog trong \(T=60\) phút, tức 3.600 giây.
+- Initial backlog \(B=120,000,000\) records.
+- Producers continuing to write at an average \(\lambda=15,000\) records/second.
+- Target to clear backlog in \(T=60\) minutes, i.e. 3,600 seconds.
 
-Năng lực xử lý tối thiểu:
-
-\[
-\mu_{required}=15.000+\frac{120.000.000}{3.600}
-=48.333,3\ \text{record/giây}
-\]
-
-Nếu cộng 25% headroom:
+Minimum required processing capacity:
 
 \[
-\mu_{plan}=48.333,3 \times 1,25
-\approx 60.417\ \text{record/giây}
+\mu_{required}=15,000+\frac{120,000,000}{3,600}
+=48,333.3\ \text{records/second}
 \]
 
-Benchmark với payload và downstream gần production cho thấy một worker tương đương xử lý bền vững 7.000 record/giây trong cấu hình group dự kiến. Số worker cần thiết theo phép chia sơ bộ:
+Adding 25% headroom:
 
 \[
-N=\left\lceil\frac{60.417}{7.000}\right\rceil=9
+\mu_{plan}=48,333.3 \times 1.25
+\approx 60,417\ \text{records/second}
 \]
 
-Với 12 partition và consumer group truyền thống, 9 consumer có thể hoạt động đồng thời; ba partition còn lại được phân bổ thêm cho một số member. Tổng năng lực danh nghĩa khoảng 63.000 record/giây. Nếu mức này được benchmark trong layout assignment thực tế và không có partition nóng, thời gian drain ước lượng:
+Benchmarks with production-like payloads and downstream dependencies show one equivalent worker sustainably processes 7,000 records/second in the planned group layout. Preliminary worker count:
 
 \[
-T=\frac{120.000.000}{63.000-15.000}
-=2.500\ \text{giây}
-\approx 41,7\ \text{phút}
+N=\left\lceil\frac{60,417}{7,000}\right\rceil=9
 \]
 
-Kết quả đáp ứng mục tiêu 60 phút trong giả định đã nêu. Nếu 7.000 record/giây chỉ là throughput đo trên một partition riêng lẻ, không được nhân thẳng với số worker; cần benchmark lại trong group có assignment và tải downstream thực tế.
+With 12 partitions in a traditional consumer group, 9 consumers can run concurrently; the remaining three partitions are assigned to some members. Nominal total capacity is roughly 63,000 records/second. Provided this throughput was benchmarked under the actual assignment layout with no hot partitions, estimated drain time is:
 
-### 3.1 Bảng thay đổi năng lực
+\[
+T=\frac{120,000,000}{63,000-15,000}
+=2,500\ \text{seconds}
+\approx 41.7\ \text{minutes}
+\]
 
-Với cùng backlog 120 triệu record và producer rate 15.000 record/giây:
+This meets the 60-minute target under the stated assumptions. If 7,000 records/second was only measured on a single isolated partition, do not simply multiply by worker count; re-benchmark inside the full group with actual assignments and downstream load.
 
-| Năng lực consumer \(\mu\) | Tốc độ drain ròng | Thời gian drain |
+### 3.1 Capacity Sensitivity Table
+
+For the same 120 million record backlog and 15,000 records/second producer rate:
+
+| Consumer capacity \(\mu\) | Net drain rate | Drain time |
 |---:|---:|---:|
-| 15.000 record/s | 0 | Không drain |
-| 25.000 record/s | 10.000 record/s | 200 phút |
-| 40.000 record/s | 25.000 record/s | 80 phút |
-| 48.333 record/s | 33.333 record/s | Khoảng 60 phút |
-| 63.000 record/s | 48.000 record/s | Khoảng 41,7 phút |
+| 15,000 records/s | 0 | Never drains |
+| 25,000 records/s | 10,000 records/s | 200 minutes |
+| 40,000 records/s | 25,000 records/s | 80 minutes |
+| 48,333 records/s | 33,333 records/s | ~60 minutes |
+| 63,000 records/s | 48,000 records/s | ~41.7 minutes |
 
-Bảng cho thấy thêm consumer chỉ có ích khi năng lực tổng tăng thực sự. Nếu downstream đã đạt giới hạn, số consumer tăng lên có thể chỉ làm queue, timeout và retry tăng.
+The table shows adding consumers only helps when total sustainable capacity actually increases. If downstream systems are already saturated, adding consumers can simply increase queues, timeouts, and retries.
 
-## 4. Tính theo từng partition, không chỉ nhìn tổng
+## 4. Calculate Per Partition, Not Just Totals
 
-### 4.1 Partition chậm nhất quyết định thời gian hoàn tất
+### 4.1 The Slowest Partition Governs Completion Time
 
-Với consumer group truyền thống, mỗi partition được giao cho tối đa một consumer member tại một thời điểm. Tổng capacity có thể lớn nhưng một partition nóng vẫn làm group chưa bắt kịp hoàn toàn.
+In a traditional consumer group, each partition is assigned to at most one consumer member at a time. Aggregate capacity can look large while one hot partition still keeps the group from fully catching up.
 
-Với partition \(i\):
+For partition \(i\):
 
-- \(B_i\): backlog của partition.
-- \(\lambda_i\): tốc độ record mới vào partition.
-- \(\mu_i\): năng lực xử lý partition đó.
+- \(B_i\): partition backlog.
+- \(\lambda_i\): arrival rate of new records to that partition.
+- \(\mu_i\): processing capacity for that partition.
 
-Thời gian drain partition:
+Partition drain time:
 
 \[
 T_i=\frac{B_i}{\mu_i-\lambda_i}
-\quad \text{khi } \mu_i>\lambda_i
+\quad \text{when } \mu_i>\lambda_i
 \]
 
-Thời gian để toàn bộ partition đạt mục tiêu gần bằng partition drain chậm nhất:
+Time for all partitions to reach the target is roughly the slowest draining partition:
 
 \[
 T_{group}\approx\max_i(T_i)
 \]
 
-Nếu tồn tại partition có \(\mu_i \le \lambda_i\), partition đó không bao giờ bắt kịp khi tốc độ đầu vào giữ nguyên, dù tổng throughput group nhìn chung cao.
+If any partition has \(\mu_i \le \lambda_i\), that partition will never catch up while its input rate persists, regardless of high aggregate group throughput.
 
-### 4.2 Ví dụ partition skew
+### 4.2 Partition Skew Example
 
 | Partition | Backlog | Arrival \(\lambda_i\) | Capacity \(\mu_i\) | Drain time |
 |---|---:|---:|---:|---:|
-| P0 | 30 triệu | 4.000/s | 6.000/s | 250 phút |
-| P1 | 20 triệu | 3.000/s | 7.000/s | 83,3 phút |
-| P2 | 10 triệu | 2.000/s | 6.000/s | 41,7 phút |
+| P0 | 30 million | 4,000/s | 6,000/s | 250 minutes |
+| P1 | 20 million | 3,000/s | 7,000/s | 83.3 minutes |
+| P2 | 10 million | 2,000/s | 6,000/s | 41.7 minutes |
 
-P0 quyết định thời gian hoàn tất, dù tổng lag của P1 và P2 cũng đáng kể. Nếu P0 có key nóng hoặc xử lý downstream chậm, thêm consumer instance không thể chia một partition thành nhiều member trong cùng consumer group.
+P0 determines overall completion time, even though P1 and P2 also carry substantial lag. If P0 has a hot key or slow downstream processing, adding consumer instances cannot split a single partition across multiple members in the same consumer group.
 
-### 4.3 Hot key và partition skew
+### 4.3 Hot Keys and Partition Skew
 
-Các nguyên nhân phổ biến:
+Common causes:
 
-- Một key chiếm phần lớn traffic và luôn được hash vào cùng partition.
-- Một số event type có payload lớn hoặc xử lý tốn CPU hơn.
-- Một partition có leader trên broker chậm hoặc disk/network bị giới hạn.
-- Consumer xử lý tuần tự theo partition nhưng downstream có latency không đồng đều.
+- One key carries the bulk of traffic and hashes to the same partition.
+- Certain event types have larger payloads or higher CPU processing cost.
+- One partition's leader sits on a slow broker or constrained disk/network.
+- Consumers process partitions sequentially while downstream latency varies unevenly.
 
-Giải pháp có thể gồm điều chỉnh key strategy, tách workload, tăng partition trong kế hoạch có kiểm soát hoặc xử lý một số loại event bằng pipeline riêng. Đổi partition count có thể thay đổi mapping key cho record mới; cần đánh giá ordering và state trước khi thay đổi.
+Solutions may include adjusting key strategies, splitting workloads, expanding partitions under a controlled plan, or routing certain event types to separate pipelines. Changing partition counts can alter key mappings for new records; evaluate ordering and state before making changes.
 
-### 4.4 Share Groups là trường hợp khác
+### 4.4 Share Groups Are a Different Case
 
-Giới hạn một consumer member cho mỗi partition áp dụng cho consumer group truyền thống. Kafka Share Groups phân phối record qua acquisition/acknowledgement và cho phép nhiều share consumer cùng làm việc trên một partition. Tuy nhiên, throughput của share group vẫn phải được đo thực tế theo lock, acknowledgement, broker và downstream; không dùng công thức số partition để suy ra số worker tối đa cho share group.
+The one-consumer-member-per-partition limit applies to traditional consumer groups. Kafka Share Groups distribute records via acquisition/acknowledgement, allowing multiple share consumers to process records from the same partition concurrently. Still, share group throughput must be measured empirically across locking, acknowledgements, brokers, and downstream dependencies; do not use partition-count formulas to infer maximum workers for a share group.
 
-Công thức backlog drain vẫn áp dụng cho share group nếu \(\mu\) là năng lực xử lý bền vững đã đo của toàn share group và backlog được xác định nhất quán theo loại group đó.
+Backlog drain formulas still apply to share groups if \(\mu\) is the measured sustainable throughput of the entire share group and backlog is defined consistently for that group type.
 
-## 5. Backlog theo byte và thời gian retention
+## 5. Byte Backlog and Retention Duration
 
-### 5.1 Record count không phản ánh đầy đủ tải
+### 5.1 Record Count Does Not Reflect Full Load
 
-100 triệu record kích thước 200 byte khác rất nhiều so với 100 triệu record kích thước 20 KiB. Ngoài record count, cần đo:
+100 million 200-byte records differ vastly from 100 million 20 KiB records. Alongside record counts, measure:
 
-- Byte backlog còn phải đọc.
-- Tốc độ byte mới được producer ghi.
-- Tốc độ byte consumer có thể fetch và xử lý.
-- Kích thước sau deserialize và chi phí downstream.
+- Remaining byte backlog to read.
+- Byte rate of new producer writes.
+- Byte rate consumers can fetch and process.
+- Post-deserialization size and downstream cost.
 
-Ước lượng sơ bộ:
+Rough estimate:
 
 \[
 B_{bytes}\approx B_{records}\times S_{avg,stored}
 \]
 
-Trong đó \(S_{avg,stored}\) là kích thước trung bình thực tế trong log sau batching/compression và overhead phù hợp với cách đo. Không dùng kích thước object Java sau deserialize để thay thế byte lưu trên broker.
+Where \(S_{avg,stored}\) is the actual average size on the log after batching/compression and relevant overhead matching your measurement method. Do not substitute deserialized Java object size for on-broker log bytes.
 
-Nếu record size biến động mạnh, hãy đo byte rate và record rate riêng. Một consumer có thể đạt mục tiêu record/giây nhưng vẫn bị giới hạn bởi network hoặc disk khi payload lớn.
+If record sizes fluctuate heavily, track byte rate and record rate separately. A consumer may hit its records/second target yet bottleneck on network or disk when payloads are large.
 
-### 5.2 Retention phải giữ đủ backlog trong thời gian phục hồi
+### 5.2 Retention Must Cover Backlog Across Recovery Time
 
-Kafka retention không tự động giữ record chỉ vì một consumer group chưa đọc đến. Nếu segment hết hạn theo retention policy, consumer có thể mất khả năng replay phần backlog cũ dù committed offset vẫn còn phía trước log start offset.
+Kafka retention does not automatically hold records simply because a consumer group has not read them yet. If segments expire under retention policy, consumers can lose the ability to replay old backlogs even though their committed offsets remain behind the new log start offset.
 
-Vì vậy, thời gian retention cần bao phủ:
+Thus, retention time must cover:
 
 \[
 T_{retention} >
 T_{outage}+T_{restore}+T_{catchup}+T_{safety}
 \]
 
-Đây là điều kiện hoạch định đơn giản; cần kiểm tra cả retention theo thời gian, retention theo dung lượng, compaction và chính sách lưu trữ tiered storage nếu có.
+This is a straightforward planning condition; also verify time-based retention, size-based retention, compaction, and tiered storage policies if used.
 
-### 5.3 Dung lượng disk của cluster
+### 5.3 Cluster Disk Capacity
 
-Ước lượng dung lượng log vật lý trên toàn cluster trước khi phân bổ cho từng broker:
+Estimate cluster-wide physical log size before allocating per broker:
 
 \[
 Storage \approx IngestBytesPerDay \times RetentionDays \times RF
 \]
 
-Đây là ước lượng tổng dung lượng các replica, không phải dung lượng của từng broker. Sau đó phân bổ theo broker/rack và cộng headroom cho:
+This estimates total replica capacity, not per-broker disk. Then map across brokers/racks and add headroom for:
 
 - Segment/index overhead.
-- Chênh lệch phân bố partition.
-- Reassignment hoặc replica rebuild.
-- Burst ingest.
-- Disk reserve để tránh broker đầy.
+- Uneven partition distribution.
+- Reassignment or replica rebuilds.
+- Ingest bursts.
+- Disk reserves to prevent full brokers.
 
-Sử dụng byte thực tế sau compression từ broker metrics hoặc log storage, không dùng payload size thô nếu compression làm thay đổi đáng kể dung lượng. Backlog của consumer không tạo thêm một bản log riêng; dữ liệu đã nằm trong Kafka log và phải được retention giữ lại cho đến khi group đọc xong.
+Use actual post-compression bytes from broker metrics or log storage rather than raw payload sizes if compression materially alters size. Consumer backlogs do not create a separate log copy; data already resides in the Kafka log and must be kept by retention until the group finishes reading.
 
-## 6. Kiểm tra capacity của consumer và hệ thống phụ thuộc
+## 6. Verifying Consumer and Dependency Capacity
 
-### 6.1 Throughput consumer phải là throughput đầu-cuối
+### 6.1 Consumer Throughput Must Be End-to-End
 
-Khi benchmark, đo số record đã xử lý thành công và commit đúng, không chỉ số record fetch hoặc poll.
+When benchmarking, measure records successfully processed and properly committed, not just records fetched or polled.
 
-Throughput thực tế bị giới hạn bởi thành phần chậm nhất:
+Actual throughput is bounded by the slowest component:
 
 ```text
 Effective capacity = min(
@@ -296,262 +296,262 @@ Effective capacity = min(
 )
 ```
 
-Đây là mô hình khái niệm. Trong hệ thống thực tế, các thành phần có thể pipeline và overlap; vẫn cần đo end-to-end thay vì cộng các throughput độc lập.
+This is a conceptual model. Real systems pipeline and overlap stages; measure end-to-end rather than adding isolated component throughputs.
 
-### 6.2 Những yếu tố làm throughput benchmark cao hơn production
+### 6.2 Factors That Make Benchmark Throughput Higher Than Production
 
-- Dữ liệu thử nhỏ hơn hoặc dễ nén hơn dữ liệu thật.
-- Không có TLS, authentication hoặc network hop như production.
-- Database/API downstream không có tải cạnh tranh.
-- Không bật transaction, retry, deduplication hoặc validation thực tế.
-- Benchmark chỉ chạy ngắn nên chưa thấy GC, disk pressure và cache miss.
-- Chỉ đo poll/fetch rate mà không đo side effect và commit.
-- Không có partition skew hoặc burst traffic trong test.
+- Test data is smaller or more compressible than real data.
+- Missing production TLS, authentication, or network hops.
+- Downstream database/API has no competing production load.
+- Transactions, retries, deduplication, or real validation disabled.
+- Short benchmark runs miss GC, disk pressure, and cache misses.
+- Measuring poll/fetch rate without measuring side effects and commits.
+- No partition skew or burst traffic in the test.
 
-Hãy dùng payload phân bố gần thực tế, thời gian chạy đủ dài và downstream cùng cấu hình bảo mật với production.
+Use realistic payload distributions, sufficiently long run durations, and production security configurations on downstream dependencies.
 
-### 6.3 Downstream thường là nút thắt
+### 6.3 Downstream Systems Are Often the Bottleneck
 
-Ví dụ consumer đọc được 80.000 record/giây nhưng database chỉ ghi bền vững 35.000 record/giây. Năng lực xử lý thực tế không phải 80.000; nếu không có queue hữu hạn và backpressure, ứng dụng chỉ tích lũy công việc trong memory hoặc tạo timeout.
+For example, consumers may read 80,000 records/second while a database sustainably writes only 35,000 records/second. Effective throughput is not 80,000; without bounded queues and backpressure, the app merely piles work in memory or triggers timeouts.
 
-Kiểm tra:
+Check:
 
-- Database connection pool, transaction latency và write IOPS.
-- API rate limit, quota và response p95/p99.
-- Thread pool, bounded queue và rejection rate.
-- CPU, heap, GC và deserialize cost.
-- Retry/DLT rate và thời gian xử lý lỗi.
+- Database connection pools, transaction latency, and write IOPS.
+- API rate limits, quotas, and p95/p99 responses.
+- Thread pools, bounded queues, and rejection rates.
+- CPU, heap, GC, and deserialization cost.
+- Retry/DLT rates and error-handling latency.
 
-Không scale consumer vượt quá khả năng downstream có thể nhận một cách bền vững.
+Do not scale consumers past what downstream systems can sustainably absorb.
 
-## 7. Tính số consumer và kiểm tra partition concurrency
+## 7. Calculating Consumer Count and Checking Partition Concurrency
 
-### 7.1 Ước lượng ban đầu
+### 7.1 Initial Estimate
 
-Nếu một consumer instance có throughput bền vững \(r\) record/giây trong điều kiện tải tương tự production, số instance sơ bộ:
+If one consumer instance sustains \(r\) records/second under production-like load, preliminary instance count is:
 
 \[
 N=\left\lceil\frac{\mu_{plan}}{r}\right\rceil
 \]
 
-Với consumer group truyền thống, số consumer hoạt động đồng thời trên một topic không thể vượt số partition được assign. Nếu \(N\) lớn hơn partition count, các instance dư không có partition để xử lý topic đó.
+In a traditional consumer group, concurrently active consumers on a topic cannot exceed assigned partitions. If \(N\) exceeds partition count, surplus instances receive no partitions for that topic.
 
-### 7.2 Đừng nhầm số instance với số luồng xử lý
+### 7.2 Do Not Confuse Instance Count with Processing Threads
 
-Một consumer instance có thể sở hữu nhiều partition và có thể dùng worker pool để xử lý song song, nhưng điều đó yêu cầu quản lý offset completion, ordering, pause/resume và rebalance cẩn thận. Một partition vẫn là đơn vị assignment độc quyền giữa các consumer member trong cùng consumer group.
+One consumer instance can own multiple partitions and use a worker pool for parallel processing, but that requires careful tracking of offset completion, ordering, pause/resume, and rebalances. A partition remains an exclusive assignment unit among consumer members within the same consumer group.
 
-Nếu cần tăng concurrency:
+If more concurrency is needed:
 
-- Tăng consumer instance đến giới hạn partition hiện tại nếu broker/downstream còn capacity.
-- Đánh giá tăng partition khi cần nhiều đơn vị xử lý độc lập hơn.
-- Phân tích key distribution để tránh một key nóng chi phối partition.
-- Cân nhắc worker pool trong mỗi instance nếu xử lý song song phù hợp với semantics.
-- Giữ commit offset theo thứ tự completion an toàn trên từng partition.
+- Scale consumer instances up to the current partition count if brokers/downstream have capacity.
+- Evaluate increasing partitions when more independent processing units are required.
+- Analyze key distributions to prevent a hot key from dominating one partition.
+- Consider an internal worker pool per instance if parallel processing fits ordering semantics.
+- Commit offsets only in safe completion order per partition.
 
-### 7.3 Thêm consumer không phải lúc nào cũng tăng throughput
+### 7.3 Adding Consumers Does Not Always Increase Throughput
 
-Nếu consumer count tăng nhưng throughput tổng không đổi, có thể bottleneck nằm ở:
+If consumer count rises while total throughput stays flat, the bottleneck may be:
 
-- Partition count hoặc partition skew.
-- Database/API downstream.
-- Broker disk/network hoặc fetch quota.
-- CPU/GC hoặc deserialization.
-- Lock contention và thread pool.
-- Rebalance thường xuyên.
+- Partition count or partition skew.
+- Downstream database/API limits.
+- Broker disk/network or fetch quotas.
+- CPU/GC or deserialization.
+- Lock contention and thread pools.
+- Frequent rebalances.
 
-Đo throughput sau mỗi lần scale và dừng tăng instance khi marginal throughput gần bằng 0 hoặc latency/error tăng nhanh.
+Measure throughput after every scaling step and stop adding instances once marginal throughput approaches zero or latency/errors spike.
 
-## 8. Recovery objective: RTO, RPO và catch-up time
+## 8. Recovery Objectives: RTO, RPO, and Catch-Up Time
 
-### 8.1 Phân biệt các mục tiêu
+### 8.1 Distinguishing Objectives
 
-| Thuật ngữ | Ý nghĩa |
+| Term | Meaning |
 |---|---|
-| RTO (Recovery Time Objective) | Thời gian tối đa tổ chức chấp nhận để khôi phục dịch vụ sau sự cố |
-| RPO (Recovery Point Objective) | Mức dữ liệu có thể chấp nhận mất, thường biểu diễn bằng thời gian |
-| Backlog catch-up target | Thời gian tối đa để consumer xử lý phần dữ liệu tồn đọng và trở lại lag mục tiêu |
-| Steady-state headroom | Năng lực dự phòng để hệ thống chịu burst hoặc một phần tài nguyên bị mất |
+| RTO (Recovery Time Objective) | Maximum time the organization tolerates to restore service after an incident |
+| RPO (Recovery Point Objective) | Tolerable data loss, usually expressed as a time window |
+| Backlog catch-up target | Maximum time for consumers to process accumulated backlog and return to target lag |
+| Steady-state headroom | Spare capacity to absorb bursts or partial resource loss |
 
-RTO không mặc nhiên đồng nghĩa với thời gian xóa hết backlog. Dịch vụ có thể hoạt động trở lại sau 10 phút nhưng cần thêm 50 phút để xử lý hết dữ liệu tồn. Hãy ghi rõ SLA yêu cầu “service restored” hay “consumer caught up”.
+RTO does not automatically equal full backlog drain time. Service may resume after 10 minutes while taking another 50 minutes to clear accumulated data. Explicitly state whether SLAs measure "service restored" or "consumer caught up."
 
-RPO cũng không phải consumer lag. Nếu record đã được Kafka lưu và còn trong retention, consumer chưa xử lý không đồng nghĩa dữ liệu đã mất. RPO liên quan đến mức dữ liệu có thể mất khi phục hồi sau sự cố, phụ thuộc replication, acknowledgement, storage và quy trình backup/DR.
+RPO is also not consumer lag. If records are persisted in Kafka within retention, unprocessed consumer lag does not mean data loss. RPO relates to potential data loss when recovering from failures, governed by replication, acknowledgements, storage, and backup/DR procedures.
 
-### 8.2 Tổng thời gian phục hồi
+### 8.2 Total Recovery Time
 
-Một cách phân rã để lập kế hoạch:
+A planning breakdown:
 
 \[
 T_{recovery}=T_{detect}+T_{diagnose}+T_{restore}+T_{catchup}
 \]
 
-Trong đó:
+Where:
 
-- \(T_{detect}\): thời gian phát hiện.
-- \(T_{diagnose}\): thời gian khoanh vùng và quyết định.
-- \(T_{restore}\): thời gian khôi phục consumer/broker/downstream.
-- \(T_{catchup}\): thời gian drain backlog đến ngưỡng lag mục tiêu.
+- \(T_{detect}\): detection time.
+- \(T_{diagnose}\): triage and decision time.
+- \(T_{restore}\): time to restore consumers/brokers/downstream systems.
+- \(T_{catchup}\): time to drain backlog down to target lag threshold.
 
-Nếu SLA chỉ đo thời gian dịch vụ nhận request trở lại, RTO có thể kết thúc trước catch-up. Nếu SLA yêu cầu dữ liệu được xử lý hoàn toàn, phải đưa catch-up vào mục tiêu phục hồi.
+If an SLA only measures when service resumes accepting requests, RTO may complete before catch-up finishes. If the SLA requires all data processed, include catch-up in the recovery objective.
 
-### 8.3 Tạo backlog trong thời gian outage
+### 8.3 Backlog Accumulation During an Outage
 
-Nếu consumer ngừng xử lý trong \(\Delta t\) giây và producer tiếp tục ghi ổn định:
+If consumers stop processing for \(\Delta t\) seconds while producers write steadily:
 
 \[
 B_{outage}\approx \lambda \times \Delta t
 \]
 
-Backlog thực tế còn gồm lag đã có trước outage, record đang retry và các biến động traffic. Dùng số đo lag khi khôi phục thay vì chỉ ước lượng từ thời gian outage.
+Actual backlog also includes pre-outage lag, retrying records, and traffic fluctuations. Use live measured lag at recovery start rather than estimating purely from outage duration.
 
-## 9. Xử lý traffic thay đổi theo thời gian
+## 9. Handling Time-Varying Traffic
 
-Công thức \(B/(\mu-\lambda)\) giả định tốc độ đến và tốc độ xử lý gần ổn định. Trong production, chúng thay đổi theo giờ cao điểm, batch producer, retry và downstream.
+The formula \(B/(\mu-\lambda)\) assumes roughly constant arrival and processing rates. In production, both vary across peak hours, batch producers, retries, and downstream conditions.
 
-Với các khoảng thời gian nhỏ:
+Over short intervals:
 
 \[
 B_{t+1}=\max(0,\ B_t+(\lambda_t-\mu_t)\Delta t)
 \]
 
-Tính lặp theo từng cửa sổ 1 phút hoặc 5 phút sẽ cho dự báo sát hơn. Khi capacity thay đổi do autoscaling, dùng \(\mu_t\) tương ứng với số instance thực tế và partition assignment ở mỗi cửa sổ.
+Iterating across 1-minute or 5-minute windows produces a closer forecast. When capacity changes due to autoscaling, use \(\mu_t\) matching actual instances and partition assignments in each window.
 
-Nếu producer có thể giảm tốc hoặc tạm dừng, mô hình cần cập nhật \(\lambda_t\). Backpressure ở producer có thể giúp backlog không tăng thêm, nhưng phải đánh giá tác động đến API, upstream và SLA phát event.
+If producers can throttle or pause, update \(\lambda_t\) in the model. Producer backpressure can stop backlogs from growing, though you must evaluate its impact on APIs, upstream services, and event-publishing SLAs.
 
-### 9.1 Dự báo theo cửa sổ
+### 9.1 Windowed Forecasting
 
-Ví dụ một hệ thống có:
+Example system profile:
 
-| Khoảng thời gian | Arrival rate | Consumer capacity | Thay đổi backlog mỗi giây |
+| Time window | Arrival rate | Consumer capacity | Backlog change per second |
 |---|---:|---:|---:|
-| Giờ thấp điểm | 8.000/s | 40.000/s | Giảm 32.000 |
-| Giờ bình thường | 15.000/s | 40.000/s | Giảm 25.000 |
-| Giờ cao điểm | 38.000/s | 40.000/s | Giảm 2.000 |
-| Burst | 55.000/s | 40.000/s | Tăng 15.000 |
+| Off-peak | 8,000/s | 40,000/s | Decreases by 32,000 |
+| Normal hours | 15,000/s | 40,000/s | Decreases by 25,000 |
+| Peak hours | 38,000/s | 40,000/s | Decreases by 2,000 |
+| Burst | 55,000/s | 40,000/s | Increases by 15,000 |
 
-Nếu chỉ dùng arrival rate trung bình cả ngày, dự báo có thể bỏ qua việc backlog tăng trong burst. Hãy mô phỏng đúng lịch traffic và xác định backlog cực đại, không chỉ backlog cuối ngày.
+Using only the full-day average arrival rate misses backlog growth during bursts. Simulate actual traffic schedules and identify peak backlog, not just end-of-day backlog.
 
-## 10. Kế hoạch benchmark và xác nhận recovery objective
+## 10. Benchmark Plan and Validating Recovery Objectives
 
-### 10.1 Kịch bản cần kiểm thử
+### 10.1 Scenarios to Test
 
-1. Steady state: producer và consumer chạy ở tải bình thường.
-2. Peak load: producer chạy ở p95/p99 rate dự kiến.
-3. Consumer outage: dừng group trong khoảng thời gian đại diện rồi bật lại.
-4. Scale-out: tăng consumer đến giới hạn partition và đo marginal throughput.
-5. Downstream slowdown: tăng latency hoặc giới hạn database/API.
-6. Broker maintenance: một broker hoặc leader unavailable trong phạm vi thử nghiệm an toàn.
-7. Retry/poison record: đo phần capacity mất đi khi có lỗi và retry.
-8. Catch-up: xác nhận lag giảm đúng dự báo trong khi producer vẫn tiếp tục ghi.
+1. Steady state: producers and consumers at normal load.
+2. Peak load: producers at expected p95/p99 rate.
+3. Consumer outage: stop the group for a representative duration, then restart.
+4. Scale-out: scale consumers up to partition limit and measure marginal throughput.
+5. Downstream slowdown: inject latency or cap the database/API.
+6. Broker maintenance: take one broker or leader unavailable within safe test bounds.
+7. Retry/poison records: measure capacity lost to errors and retries.
+8. Catch-up: verify lag shrinks at the forecasted rate while producers keep writing.
 
-### 10.2 Chỉ số cần ghi
+### 10.2 Metrics to Record
 
-- Arrival records/sec và bytes/sec theo topic/partition.
-- Consumer records/sec và bytes/sec đã xử lý thành công.
-- Consumer lag tổng và theo partition.
-- Thời gian xử lý record/batch p50, p95, p99.
-- Commit latency và số record in-flight.
-- Consumer count, assigned partitions và rebalance count.
-- Retry/DLT rate và downstream error/latency.
-- Broker disk/network/CPU, fetch request latency và replication health.
-- Heap, GC pause, thread pool và queue depth.
+- Arrival records/sec and bytes/sec by topic/partition.
+- Consumer records/sec and bytes/sec successfully processed.
+- Total and per-partition consumer lag.
+- p50, p95, p99 record/batch processing latency.
+- Commit latency and in-flight record count.
+- Consumer count, assigned partitions, and rebalance count.
+- Retry/DLT rates and downstream errors/latency.
+- Broker disk/network/CPU, fetch request latency, and replication health.
+- Heap, GC pauses, thread pools, and queue depth.
 
-### 10.3 Tiêu chí đạt
+### 10.3 Pass Criteria
 
-- Consumer capacity lớn hơn arrival rate trong suốt giai đoạn catch-up.
-- Lag giảm theo tốc độ ròng đã tính, không chỉ giảm trong một khoảng ngắn.
-- Partition nóng không có \(\mu_i \le \lambda_i\).
-- Downstream không vượt quota hoặc SLO.
-- Không tăng duplicate/lost side effect do commit sai.
-- Broker vẫn giữ replication/ISR và request latency trong ngưỡng vận hành.
-- Thời gian phục hồi đạt objective đã thống nhất.
+- Consumer capacity exceeds arrival rate throughout catch-up.
+- Lag declines at the calculated net rate, not merely briefly.
+- No hot partition has \(\mu_i \le \lambda_i\).
+- Downstream stays within quotas and SLOs.
+- No increase in duplicate/lost side effects from improper commits.
+- Brokers keep replication/ISR and request latency within operational bounds.
+- Recovery finishes within the agreed objective.
 
-## 11. Dashboard và cảnh báo cho backlog
+## 11. Dashboards and Alerting for Backlogs
 
-Dashboard capacity nên có:
+Capacity dashboards should include:
 
 **Backlog**
 
-- Consumer lag tổng và per partition.
-- Log end offset, committed offset và log start offset.
-- Lag tăng/giảm theo thời gian.
-- Backlog bytes ước lượng nếu có metric phù hợp.
+- Total and per-partition consumer lag.
+- Log end offset, committed offset, and log start offset.
+- Lag trend (growing/shrinking) over time.
+- Estimated backlog bytes where suitable metrics exist.
 
-**Rate**
+**Rates**
 
-- Producer arrival records/sec và bytes/sec.
-- Consumer processed records/sec và bytes/sec.
+- Producer arrival records/sec and bytes/sec.
+- Consumer processed records/sec and bytes/sec.
 - Net drain rate: \(\mu-\lambda\).
-- Retry/DLT rate.
+- Retry/DLT rates.
 
-**Resource**
+**Resources**
 
-- Consumer CPU, heap, GC và processing latency.
-- Broker disk, network, request queue và replication lag.
-- Downstream throughput, connection pool, quota và latency.
+- Consumer CPU, heap, GC, and processing latency.
+- Broker disk, network, request queues, and replication lag.
+- Downstream throughput, connection pools, quotas, and latency.
 
-Gợi ý alert:
+Suggested alerts:
 
-- Net drain rate bằng hoặc thấp hơn 0 trong khi backlog đang tồn tại.
-- Backlog tăng liên tục vượt ngưỡng theo SLO.
-- Partition lag lớn nhất tăng nhanh hơn lag trung bình.
-- Dự báo catch-up time vượt recovery target.
-- Retention headroom không đủ để giữ dữ liệu đến khi catch-up.
-- Downstream error/latency hoặc queue depth tăng khi scale consumer.
+- Net drain rate is zero or negative while backlog persists.
+- Backlog growing steadily above SLO thresholds.
+- Max partition lag growing faster than average lag.
+- Projected catch-up time exceeding recovery targets.
+- Retention headroom insufficient to retain data until catch-up finishes.
+- Downstream errors/latency or queue depth rising when scaling consumers.
 
-Không cảnh báo chỉ dựa trên tổng lag. Topic ít traffic có thể có lag nhỏ nhưng tồn tại lâu; topic throughput cao có thể có lag lớn nhưng drain rất nhanh. Kết hợp lag với tốc độ đến, tốc độ xử lý và thời gian drain dự báo.
+Do not alert purely on total lag. Low-traffic topics may show small lag that lingers; high-throughput topics may show large lag that drains within seconds. Combine lag with arrival rate, processing rate, and projected drain time.
 
-## 12. Các sai lầm thường gặp
+## 12. Common Mistakes
 
-| Sai lầm | Hậu quả | Cách làm đúng |
+| Mistake | Consequence | Right approach |
 |---|---|---|
-| Tính \(B/\mu\) trong khi producer vẫn ghi | Dự báo catch-up quá lạc quan | Dùng \(B/(\mu-\lambda)\) |
-| Capacity bằng arrival rate | Backlog không giảm | Đảm bảo \(\mu>\lambda\) và có headroom |
-| Dùng throughput poll/fetch làm consumer capacity | Bỏ qua processing và commit | Đo record xử lý thành công end-to-end |
-| Chỉ nhìn tổng lag | Bỏ sót hot partition | Tính \(T_i\) cho từng partition |
-| Tăng consumer vượt partition count | Instance dư không nhận partition | Kiểm tra assignment; cân nhắc partition strategy |
-| Scale consumer khi database đã bão hòa | Retry, timeout và queue tăng | Tăng downstream capacity hoặc điều tiết consumer |
-| Coi lag offset là số business record chính xác | Ước lượng sai work còn lại | Đối chiếu record rate, bytes và application metrics |
-| Nghĩ retention tự giữ record chưa đọc | Backlog có thể bị xóa trước khi xử lý | Đặt retention vượt outage + restore + catch-up |
-| Nhầm RTO với catch-up time | SLA phục hồi không rõ | Định nghĩa riêng service RTO và backlog target |
-| Bỏ qua retry/DLT và duplicate | Capacity thực tế thấp hơn benchmark | Benchmark với lỗi và thiết kế idempotency |
-| Chỉ benchmark trong vài phút | Không thấy GC, burst và disk pressure | Chạy test đủ dài với traffic gần production |
+| Computing \(B/\mu\) while producers keep writing | Overly optimistic catch-up forecast | Use \(B/(\mu-\lambda)\) |
+| Matching capacity to arrival rate | Backlog never shrinks | Ensure \(\mu>\lambda\) with headroom |
+| Using poll/fetch rate as consumer capacity | Ignores processing and commits | Measure end-to-end successfully processed records |
+| Looking only at total lag | Misses hot partitions | Calculate \(T_i\) per partition |
+| Scaling consumers past partition count | Extra instances sit idle without partitions | Check assignments; revisit partition strategy |
+| Scaling consumers when the database is saturated | Increases retries, timeouts, and queues | Expand downstream capacity or throttle consumers |
+| Treating offset lag as exact business record count | Misestimates remaining work | Cross-check record rates, bytes, and app metrics |
+| Assuming retention keeps unread records | Backlog may be purged before processing | Set retention beyond outage + restore + catch-up |
+| Confusing RTO with catch-up time | Ambiguous recovery SLAs | Define service RTO and backlog target separately |
+| Ignoring retries/DLT and duplicates | Actual capacity falls below benchmark | Benchmark with failures and design idempotency |
+| Benchmarking for only a few minutes | Misses GC, bursts, and disk pressure | Run sustained tests with production-like traffic |
 
-## 13. Quy trình lập capacity plan
+## 13. Capacity Planning Process
 
-1. Chọn consumer group và topic cần hoạch định; xác định lag theo từng partition.
-2. Đo arrival rate theo record/byte trong giờ bình thường, cao điểm và burst.
-3. Đo throughput xử lý end-to-end trong môi trường gần production.
-4. Tính backlog \(B\), arrival \(\lambda\), capacity \(\mu\) và net drain rate.
-5. Xác định catch-up target \(T\), tính \(\mu_{required}=\lambda+B/T\).
-6. Cộng headroom và quy đổi thành số worker theo throughput đã benchmark.
-7. Kiểm tra partition concurrency, hot key và partition-level drain time.
-8. Kiểm tra downstream, broker, network, disk, heap và retention headroom.
-9. Kiểm thử outage/scale-out/catch-up và so sánh dự báo với thực tế.
-10. Đưa capacity target, RTO, catch-up target và alert vào runbook.
+1. Select the target consumer group and topic; measure per-partition lag.
+2. Measure arrival rates in records/bytes across normal, peak, and burst windows.
+3. Measure end-to-end processing throughput in a production-like environment.
+4. Compute backlog \(B\), arrival \(\lambda\), capacity \(\mu\), and net drain rate.
+5. Define catch-up target \(T\) and compute \(\mu_{required}=\lambda+B/T\).
+6. Add headroom and convert to worker count from benchmarked throughput.
+7. Verify partition concurrency, hot keys, and partition-level drain times.
+8. Verify downstream, broker, network, disk, heap, and retention headroom.
+9. Test outages, scale-out, and catch-up, reconciling forecasts with observed results.
+10. Document capacity targets, RTO, catch-up targets, and alerts in runbooks.
 
-## 14. Checklist production
+## 14. Production Checklist
 
-- Có định nghĩa backlog rõ ràng: committed lag, in-flight work và application queue.
-- Có arrival rate và processing rate theo record/byte.
-- Công thức drain tính cả producer traffic vẫn tiếp tục đến.
-- Năng lực consumer được đo sau khi xử lý và commit thành công.
-- Có headroom cho peak, retry, GC, skew và downstream variation.
-- Lag và drain time được theo dõi theo partition.
-- Consumer count phù hợp partition concurrency và workload semantics.
-- Downstream có đủ capacity cho tốc độ catch-up.
-- Broker network/disk và replication đủ sức phục vụ consumer tăng tải.
-- Retention giữ backlog qua outage, restore và catch-up.
-- RTO, RPO và backlog catch-up target được định nghĩa riêng.
-- Đã benchmark consumer outage, scale-out, downstream slowdown và retry.
-- Có cảnh báo net drain rate không dương và dự báo catch-up vượt mục tiêu.
+- Clear backlog definition covering committed lag, in-flight work, and app queues.
+- Arrival rate and processing rate measured in both records and bytes.
+- Drain formula accounts for ongoing producer traffic.
+- Consumer capacity measured after successful processing and commits.
+- Headroom allocated for peaks, retries, GC, skew, and downstream variance.
+- Lag and drain time tracked per partition.
+- Consumer count matches partition concurrency and workload semantics.
+- Downstream has capacity for catch-up throughput.
+- Broker network/disk and replication can serve elevated consumer load.
+- Retention holds backlog across outage, restore, and catch-up.
+- RTO, RPO, and backlog catch-up target defined separately.
+- Benchmarked consumer outage, scale-out, downstream slowdown, and retries.
+- Alerts configured for non-positive net drain rate and projected catch-up breaches.
 
-## Kết luận
+## Conclusion
 
-Ước lượng thời gian xử lý backlog phải tính cả dữ liệu mới vẫn tiếp tục đi vào Kafka. Với backlog \(B\), arrival rate \(\lambda\) và consumer capacity \(\mu\), thời gian drain gần đúng là \(B/(\mu-\lambda)\), chỉ có ý nghĩa khi \(\mu>\lambda\). Muốn đạt mục tiêu \(T\), năng lực tối thiểu cần có là \(\lambda+B/T\), sau đó cộng headroom phù hợp.
+Estimating backlog drain time must account for new data continuously entering Kafka. Given backlog \(B\), arrival rate \(\lambda\), and consumer capacity \(\mu\), approximate drain time is \(B/(\mu-\lambda)\), valid only when \(\mu>\lambda\). To meet target \(T\), minimum required capacity is \(\lambda+B/T\), plus appropriate headroom.
 
-Tổng throughput chưa đủ để chứng minh group sẽ bắt kịp: partition nóng, downstream chậm, retention, broker/network và retry có thể kéo dài thời gian thực tế. Hãy tính theo partition, benchmark end-to-end, phân biệt RTO với catch-up target và xác nhận bằng net drain rate cùng lag trend. Một capacity plan tốt cho biết không chỉ cần bao nhiêu consumer, mà còn chứng minh toàn hệ thống có thể xử lý backlog trong thời gian mục tiêu mà vẫn duy trì durability và SLO.
+Aggregate throughput alone cannot guarantee a group will catch up: hot partitions, slow downstream systems, retention limits, broker/network limits, and retries can extend actual time. Calculate per partition, benchmark end-to-end, separate RTO from catch-up targets, and validate via net drain rate and lag trends. A sound capacity plan tells you not only how many consumers are needed, but proves the entire pipeline can clear backlogs on time while preserving durability and SLOs.
 
-## Tài liệu tham khảo
+## References
 
 - Apache Kafka 4.2 Consumer Configs: https://kafka.apache.org/42/configuration/consumer-configs/
 - Apache Kafka 4.2 Monitoring: https://kafka.apache.org/42/operations/monitoring/

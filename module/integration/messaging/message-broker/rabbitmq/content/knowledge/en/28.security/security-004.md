@@ -1,46 +1,46 @@
-# Virtual host cho môi trường, nhóm ứng dụng và tenant
+# Virtual Hosts for Environments, Application Groups, and Tenants
 
-> **Chương:** Bảo mật  
-> **Phạm vi:** RabbitMQ với AMQP 0-9-1, phân quyền theo virtual host, ứng dụng Java/Spring AMQP, multi-tenancy và vận hành cluster.
+> **Chapter:** Security  
+> **Scope:** RabbitMQ with AMQP 0-9-1, virtual host authorization, Java/Spring AMQP applications, multi-tenancy, and cluster operations.
 
-## 1. Bài toán: tại sao một broker cần nhiều không gian độc lập?
+## 1. The Problem: Why Does One Broker Need Multiple Independent Spaces?
 
-Một công ty sử dụng RabbitMQ để tích hợp các dịch vụ đơn hàng, thanh toán và thông báo. Các đội cùng muốn dùng tên queue `orders.created`, nhưng nhu cầu thực tế khác nhau:
+A company uses RabbitMQ to integrate order, payment, and notification services. Different teams all want to use the queue name `orders.created`, yet their operational needs differ:
 
-- **Development** cần thử gửi event không ảnh hưởng đơn hàng thật.
-- **Staging** chạy kiểm thử tích hợp và đôi khi phải purge queue.
-- **Production** yêu cầu kiểm soát quyền, độ bền và quy trình thay đổi chặt chẽ.
-- Một sản phẩm đa khách hàng (**multi-tenant**) muốn tenant A không đọc được message của tenant B.
-- Các nhóm ứng dụng độc lập không muốn vô tình khai báo đè exchange hoặc binding của nhau.
+- **Development** needs to experiment with events without affecting real orders.
+- **Staging** runs integration tests and occasionally purges queues.
+- **Production** requires strict access controls, durability, and change management.
+- A **multi-tenant** product must prevent tenant A from reading tenant B's messages.
+- Independent application teams want to avoid accidentally overwriting each other's exchanges or bindings.
 
-RabbitMQ cung cấp **virtual host (vhost)** để tạo một ranh giới **cô lập logic** giữa các nhóm tài nguyên trong cùng broker hoặc cluster. Tên exchange/queue có thể trùng nhau giữa hai vhost nhưng chúng là những đối tượng khác nhau.
+RabbitMQ provides **virtual hosts (vhosts)** to create a **logical isolation** boundary between groups of resources within the same broker or cluster. Exchange and queue names can match across two vhosts while remaining completely separate objects.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích vhost là gì, nó cô lập được gì và không cô lập được gì.
-2. Chọn chiến lược vhost theo **môi trường**, **nhóm ứng dụng** hoặc **tenant**.
-3. Tạo vhost, tạo service account và cấp quyền `configure`, `write`, `read` đúng phạm vi.
-4. Cấu hình `spring.rabbitmq.virtual-host` và `CachingConnectionFactory` để kết nối đúng vhost.
-5. Thực hành hai vhost có cùng tên queue/exchange nhưng không trao đổi message trực tiếp.
-6. Đặt giới hạn connection/queue, quản lý policy, kiểm soát việc xóa vhost và giám sát theo tenant.
-7. Nhận biết khi nào vhost là chưa đủ và cần broker/cluster riêng để cách ly mạnh.
+1. Explain what a vhost is, what it isolates, and what it does not isolate.
+2. Choose a vhost strategy by **environment**, **application group**, or **tenant**.
+3. Create vhosts, create service accounts, and grant appropriately scoped `configure`, `write`, and `read` permissions.
+4. Configure `spring.rabbitmq.virtual-host` and `CachingConnectionFactory` to connect to the right vhost.
+5. Practice two vhosts with identical queue/exchange names that never directly exchange messages.
+6. Set connection/queue limits, manage policies, guard against accidental vhost deletion, and monitor per tenant.
+7. Recognize when a vhost is not enough and a separate broker/cluster is required for strong isolation.
 
-## 2. Virtual host là gì?
+## 2. What Is a Virtual Host?
 
-Một RabbitMQ **virtual host** là một không gian tên và ranh giới quyền truy cập cho các tài nguyên AMQP:
+A RabbitMQ **virtual host** is a namespace and access-control boundary for AMQP resources:
 
-- Exchange (bao gồm các default/predefined exchange trong vhost).
-- Queue và message nằm trong queue.
-- Binding giữa exchange và queue.
-- Connection được mở vào vhost đó.
-- Quyền của user đối với các tên tài nguyên.
-- Policy và một số giới hạn/cấu hình thuộc phạm vi vhost.
+- Exchanges (including default/predefined exchanges inside the vhost).
+- Queues and the messages inside them.
+- Bindings between exchanges and queues.
+- Connections opened to that vhost.
+- User permissions on resource names.
+- Policies and certain vhost-scoped limits/configurations.
 
-Khi thiết lập **một AMQP 0-9-1 connection**, client chỉ định một vhost. Các channel thuộc connection ấy chỉ làm việc với tài nguyên của **vhost đã chọn**. Không có thao tác “đổi vhost” cho channel đang mở; nếu cần vhost khác, tạo connection khác với cấu hình tương ứng.
+When establishing **an AMQP 0-9-1 connection**, the client specifies a single vhost. Channels on that connection operate only on resources inside the **selected vhost**. There is no operation to "switch vhost" on an open channel; to access another vhost, open another connection with the corresponding configuration.
 
 ```mermaid
 flowchart TB
-    subgraph CL["Một RabbitMQ cluster"]
+    subgraph CL["Single RabbitMQ cluster"]
         subgraph DEV["vhost: app.dev"]
             DX["orders.events"]
             DQ[("orders.created")]
@@ -62,32 +62,32 @@ flowchart TB
     C["Tenant Alpha connection"] --> TEN
 ```
 
-Cùng tên `orders.events` hay `orders.created` ở ba vhost **không tạo ra cùng một exchange/queue**. Một message publish trong `app.dev` không được broker tự động route vào `app.prod` chỉ vì tên giống nhau.
+Identical names like `orders.events` or `orders.created` across three vhosts **do not refer to the same exchange or queue**. A message published in `app.dev` is never automatically routed into `app.prod` just because the names match.
 
-**Đối tượng định danh đúng không chỉ là tên queue**, mà là cặp **(vhost, queue name)**. Tương tự, một exchange được xác định trong phạm vi vhost của nó.
+**The true identifier is not merely the queue name**, but the pair **(vhost, queue name)**. Similarly, an exchange is uniquely identified within its vhost.
 
-## 3. Cô lập logic khác cô lập vật lý
+## 3. Logical Isolation vs. Physical Isolation
 
-Vhost thường được hiểu nhầm là “một RabbitMQ nhỏ chạy bên trong RabbitMQ lớn”. Thực tế vhost **không** tự tạo node, disk, CPU, tiến trình hay mạng riêng.
+A vhost is often misunderstood as "a mini RabbitMQ running inside a bigger RabbitMQ." In reality, a vhost **does not** create dedicated nodes, disks, CPUs, processes, or networks.
 
-| Khía cạnh | Vhost cung cấp | Vhost không cung cấp |
+| Aspect | What a Vhost Provides | What a Vhost Does Not Provide |
 | --- | --- | --- |
-| Tên queue/exchange | Namespace riêng; trùng tên giữa vhost được | Một namespace xuyên vhost tự route message |
-| Quyền truy cập | User cần quyền trong **vhost tương ứng** | Cách ly mạnh trước người dùng ác ý có đặc quyền cao |
-| Message | Queue và message thuộc vhost cụ thể | Lưu trữ vật lý/ổ đĩa riêng theo tenant |
-| Policy | Policy áp trong vhost được chỉ định | Hàng rào tự bảo đảm tài nguyên không ảnh hưởng vhost khác |
-| Vận hành | Thống kê và giới hạn một số loại tài nguyên theo vhost | SLA hiệu năng hoàn toàn độc lập giữa các tenant |
-| Sự cố broker | Tài nguyên được phân nhóm logic | Chống được outage chung khi node/cluster mất khả dụng |
+| Queue/exchange names | Separate namespace; identical names across vhosts allowed | Cross-vhost namespace with automatic message routing |
+| Access control | Users need permissions in the **corresponding vhost** | Strong isolation against malicious high-privilege users |
+| Messages | Queues and messages belong to a specific vhost | Dedicated physical storage/disks per tenant |
+| Policies | Policies apply within the designated vhost | Hard guardrails guaranteeing one vhost never impacts another |
+| Operations | Per-vhost statistics and limits for certain resource types | Completely independent performance SLAs across tenants |
+| Broker outages | Logical grouping of resources | Immunity from shared outages when a node/cluster goes down |
 
-**Điểm bảo mật quan trọng:** RabbitMQ gọi vhost + permissions + limits là **soft isolation**. Mọi vhost trong cùng cluster vẫn chia sẻ CPU, RAM, đĩa và metadata store; một workload quá tải có thể kích hoạt memory/disk alarm hoặc flow control ảnh hưởng workload khác. Với **tenant không tin cậy nhau** hoặc yêu cầu cô lập hiệu năng/bảo mật nghiêm ngặt, nên cân nhắc **cluster riêng**, không chỉ thêm vhost.
+**Important security point:** RabbitMQ refers to vhosts + permissions + limits as **soft isolation**. Every vhost in the same cluster still shares CPU, RAM, disk, and the metadata store; one overloaded workload can trigger memory/disk alarms or flow control affecting other workloads. For **mutually untrusted tenants** or strict performance/security isolation requirements, consider **separate clusters** rather than just adding vhosts.
 
-Vhost giúp tránh nhầm lẫn và giới hạn quyền đối với các nhóm hợp tác, nhưng không phải sandbox chống mọi kiểu lạm dụng tài nguyên.
+Vhosts prevent confusion and scope permissions across cooperative teams, but they are not a sandbox against every kind of resource abuse.
 
-## 4. Ba chiến lược phân chia vhost
+## 4. Three Vhost Partitioning Strategies
 
-### 4.1. Theo môi trường: dev, test, staging và production
+### 4.1. By Environment: dev, test, staging, and production
 
-Ví dụ đặt tên:
+Example naming:
 
 ```text
 commerce.dev
@@ -96,18 +96,18 @@ commerce.staging
 commerce.prod
 ```
 
-| Mục tiêu | Lợi ích | Điểm cần cẩn trọng |
+| Goal | Benefit | Watch-Out |
 | --- | --- | --- |
-| Dev có queue riêng | Dev có thể thử topology/TTL/retry mà không đụng queue prod | Dev vẫn dùng chung tài nguyên cluster nếu broker chung |
-| Test có queue riêng | Tránh purge dữ liệu tích hợp khác | Không được dùng tài khoản test có quyền trên prod |
-| Staging mô phỏng production | Có thể kiểm tra binding/schema trước rollout | Nếu cùng cluster, tải thử vẫn có thể ảnh hưởng production |
-| Prod có quyền riêng | Giảm lỗi triển khai/đọc nhầm | Production quan trọng thường nên ở cluster khác môi trường không production |
+| Dedicated dev queues | Devs can test topology/TTL/retry without touching prod queues | Dev still shares cluster resources on a shared broker |
+| Dedicated test queues | Avoids purging other integration data | Never give test accounts permissions on prod |
+| Staging mirrors production | Validates bindings/schemas before rollout | If on the same cluster, load tests can impact production |
+| Dedicated prod permissions | Reduces misconfiguration/accidental reads | Critical production should generally reside on a separate cluster from non-prod |
 
-**Vhost riêng không thay thế cluster riêng cho production.** Với workload quan trọng, tách cluster theo environment thường an toàn hơn, rồi có thể tiếp tục dùng nhiều vhost **bên trong** mỗi cluster.
+**Separate vhosts do not replace separate clusters for production.** For critical workloads, separating clusters by environment is generally safer, and you can still use multiple vhosts **within** each cluster.
 
-### 4.2. Theo nhóm ứng dụng hoặc bounded context
+### 4.2. By Application Group or Bounded Context
 
-Ví dụ trên một môi trường:
+Example within a single environment:
 
 ```text
 prod.orders
@@ -115,15 +115,15 @@ prod.payments
 prod.notifications
 ```
 
-Hữu ích nếu mỗi nhóm sở hữu riêng topology, lịch deploy, queue retry, DLQ và quyền truy cập. Đổi lại, các dịch vụ cần gửi message **trực tiếp** qua exchange sẽ phức tạp hơn khi nằm ở hai vhost.
+Useful when each team owns its own topology, deployment schedule, retry queues, DLQs, and access permissions. In return, services that need to send messages **directly** across exchanges become more complex when placed in two different vhosts.
 
-Nếu `OrderService` publish vào exchange của `prod.orders` còn `NotificationService` chỉ kết nối `prod.notifications`, exchange và queue hai vhost **không thể bind trực tiếp** với nhau. Cần một thành phần chuyển tiếp có kết nối đến cả hai vhost, hoặc RabbitMQ Shovel, hoặc chọn đặt các dịch vụ tích hợp chung vhost khi mức cách ly cho phép.
+If `OrderService` publishes to an exchange in `prod.orders` while `NotificationService` connects only to `prod.notifications`, exchanges and queues in two vhosts **cannot bind directly** to each other. You need a forwarding component connected to both vhosts, or RabbitMQ Shovel, or else place integrating services in a shared vhost when isolation requirements allow.
 
-**Quy tắc quyết định:** Nếu nhiều dịch vụ có hợp đồng event chung và cần route theo binding trực tiếp, việc đặt chúng vào **cùng vhost với quyền resource được giới hạn** có thể đơn giản và chính xác hơn là tạo vhost cho từng service.
+**Decision rule:** If multiple services share a common event contract and require direct binding-based routing, placing them in the **same vhost with restricted resource permissions** is often simpler and cleaner than creating a vhost per service.
 
-### 4.3. Theo tenant
+### 4.3. By Tenant
 
-Ví dụ:
+Example:
 
 ```text
 tenant.alpha
@@ -131,63 +131,63 @@ tenant.beta
 tenant.gamma
 ```
 
-Phù hợp khi cần phân biệt queue, policy, quyền và vòng đời tài nguyên cho từng khách hàng. Chẳng hạn tenant Alpha và Beta đều có `invoice.events`, nhưng không được consume message của nhau.
+Appropriate when queues, policies, permissions, and resource lifecycles must be separated per customer. For instance, tenants Alpha and Beta can both have `invoice.events` while never consuming each other's messages.
 
-Tuy nhiên, **vhost-per-tenant không phải lựa chọn mặc định cho mọi SaaS**:
+However, **vhost-per-tenant is not the default choice for every SaaS**:
 
-- Mỗi tenant tạo thêm metadata, queue, binding, connection và chi phí vận hành.
-- Việc tạo nhiều vhost đồng thời là thao tác có chi phí cluster-wide.
-- Monitoring, backup/restore và provisioning phải hỗ trợ số lượng tenant tăng.
-- Cần kiểm soát giới hạn tài nguyên vì tenant vẫn dùng chung cluster.
-- Nếu tenant không tin cậy nhau, nên dùng hard isolation ở cluster/địa điểm riêng khi yêu cầu đòi hỏi.
+- Each tenant adds metadata, queues, bindings, connections, and operational overhead.
+- Creating many vhosts simultaneously is a cluster-wide operation with cost.
+- Monitoring, backup/restore, and provisioning must scale as tenant count grows.
+- Resource limits must be enforced because tenants still share the cluster.
+- If tenants do not trust one another, use hard isolation with separate clusters/locations when requirements demand it.
 
-Với hàng chục hoặc hàng trăm tenant hợp tác, có thể cân nhắc vhost-per-tenant nếu giới hạn đã được thử nghiệm. Với quy mô tenant rất lớn, một **vhost chung với queue/routing key phân vùng, ACL và ràng buộc ứng dụng chặt** hoặc giải pháp broker khác có thể phù hợp hơn, nhưng phải đánh giá nguy cơ lộ dữ liệu và độ phức tạp thay vì chỉ tối ưu số vhost.
+With dozens or hundreds of cooperative tenants, vhost-per-tenant may work once limits are tested. At very large tenant scales, a **shared vhost with partitioned queues/routing keys, ACLs, and strict application enforcement**—or a different broker architecture—may fit better, though data-leak risk and complexity must be evaluated rather than merely optimizing vhost count.
 
-## 5. Chọn một thiết kế vhost: ma trận quyết định
+## 5. Choosing a Vhost Design: Decision Matrix
 
-| Tình huống | Cách chia thường hợp lý | Lý do |
+| Scenario | Typically Reasonable Split | Reason |
 | --- | --- | --- |
-| Local development | Broker/container riêng, vhost test tùy ý | Dễ reset, không nguy hiểm tới prod |
-| Dev và prod dùng chung broker do giới hạn ngân sách | Tối thiểu **vhost và account riêng**; cân nhắc tách broker sớm | Giảm sự cố cấu hình, không triệt tiêu noisy neighbor |
-| Hai service cần bind chung một exchange | **Cùng vhost**, quyền read/write/configure tách biệt | Không cần bridge xuyên vhost |
-| Hai bounded context ít giao tiếp, có team vận hành riêng | Vhost khác nhau | Giảm xung đột resource và quyền |
-| Các tenant có dữ liệu riêng và nguy cơ nhầm lẫn vận hành | Vhost-per-tenant + service account + limits | Namespace/ACL/quan sát riêng |
-| Tenant có yêu cầu cách ly mạnh hoặc không tin cậy nhau | Cluster riêng cho tenant hoặc nhóm tenant | Soft isolation của vhost không đủ |
-| Workload thử tải/chaos | Cluster test riêng | Test có thể làm broker cạn tài nguyên |
-| Môi trường có yêu cầu tuân thủ dữ liệu nghiêm ngặt | Xem xét tách cluster/network/storage/keys | Vhost không thay thế phân tách vật lý |
+| Local development | Dedicated broker/container, arbitrary test vhosts | Easy to reset, zero risk to prod |
+| Dev and prod sharing a broker due to budget | Minimum **separate vhosts and accounts**; plan broker split soon | Reduces config mistakes, does not eliminate noisy neighbors |
+| Two services binding to a shared exchange | **Same vhost**, separate read/write/configure permissions | No cross-vhost bridge needed |
+| Two bounded contexts with little overlap and separate ops teams | Separate vhosts | Reduces resource and permission conflicts |
+| Tenants with separate data and operational mix-up risk | Vhost-per-tenant + service accounts + limits | Separate namespaces, ACLs, and observability |
+| Tenants requiring strong isolation or untrusted tenants | Dedicated cluster per tenant or tenant tier | Vhost soft isolation is insufficient |
+| Load/chaos testing workloads | Dedicated test cluster | Tests can exhaust broker resources |
+| Strict regulatory/data-compliance environments | Consider separate clusters/networks/storage/keys | Vhosts do not replace physical separation |
 
-Tách vhost phải dựa vào **ranh giới tin cậy và luồng dữ liệu**, không dựa đơn thuần vào số lượng microservice. Một tổ chức có thể kết hợp cả ba cấp: cluster theo environment, vhost theo bounded context và account/quyền theo tenant.
+Vhost boundaries should follow **trust boundaries and data flows**, not simply microservice count. An organization can combine all three levels: clusters by environment, vhosts by bounded context, and accounts/permissions by tenant.
 
-## 6. User và permission được tổ chức thế nào?
+## 6. How Are Users and Permissions Organized?
 
-RabbitMQ có **user account ở phạm vi broker/cluster**, còn quyền tài nguyên được cấp **theo từng vhost**. Một username có thể có quyền trong nhiều vhost nhưng **không tự có quyền ở mọi vhost** chỉ vì tài khoản đã tồn tại.
+RabbitMQ maintains **user accounts at the broker/cluster level**, while resource permissions are granted **per vhost**. A username can hold permissions in multiple vhosts, yet **does not automatically hold permissions in every vhost** merely because the account exists.
 
-Một vhost mới thường được tạo với các exchange mặc định nhưng **chưa cấp quyền cho người dùng nào**. Cần cấp quyền trước khi ứng dụng có thể kết nối đến vhost đó.
+A new vhost is typically created with default exchanges and **no permissions granted to any user**. Permissions must be granted before applications can connect to that vhost.
 
-Trong RabbitMQ, một permission thông dụng là bộ ba **regular expression**:
+In RabbitMQ, a standard permission entry is a trio of **regular expressions**:
 
-| Quyền | Tác động chính | Ví dụ |
+| Permission | Primary Effect | Example |
 | --- | --- | --- |
-| `configure` | Khai báo/xóa queue, exchange, thay đổi cấu trúc phù hợp | `^orders\..*$` |
-| `write` | Publish vào exchange; một số thao tác binding và dead-letter cần quyền bổ sung theo tài nguyên | `^orders\.events$` |
-| `read` | Consume/get từ queue; một số thao tác binding và quyền tham chiếu exchange | `^orders\.created$` |
+| `configure` | Declare/delete queues and exchanges; compatible structural changes | `^orders\..*$` |
+| `write` | Publish to exchanges; certain binding and dead-letter operations require extra resource rights | `^orders\.events$` |
+| `read` | Consume/get from queues; certain binding and exchange-reference permissions | `^orders\.created$` |
 
-**Ví dụ nguyên tắc:**
+**Guiding examples:**
 
-- Publisher gửi vào exchange `orders.events`: thường cần **write** trên tên exchange đó.
-- Consumer đọc queue `orders.created`: thường cần **read** trên tên queue đó.
-- Deployment agent khai báo queue/exchange/binding: cần **configure** cùng những quyền phụ trợ theo đúng thao tác AMQP; ví dụ `queue.bind` liên quan quyền **write trên queue** và **read trên exchange**.
-- Chỉ cấp `configure` cho workload phải tự khai báo topology, không cấp rộng cho mọi publisher/consumer.
+- A publisher sending to exchange `orders.events`: usually needs **write** on that exchange name.
+- A consumer reading queue `orders.created`: usually needs **read** on that queue name.
+- A deployment agent declaring queues/exchanges/bindings: needs **configure** plus auxiliary rights matching the exact AMQP operations; for instance, `queue.bind` involves **write on the queue** and **read on the exchange**.
+- Grant `configure` only to workloads that must self-declare topology—never broadly to every publisher/consumer.
 
-Regex `.*` cho phép mọi resource **trong vhost đang xét**; `^$` là regex không khớp tên tài nguyên thông thường và thường dùng để **không cấp** quyền đó. Với default exchange, RabbitMQ dùng tên `amq.default` trong kiểm tra quyền, nên một publisher dùng exchange tên rỗng cần thiết kế ACL đúng trường hợp đó.
+Regex `.*` permits every resource **within the target vhost**; `^$` matches no normal resource name and is commonly used to **grant no permission** in that slot. For the default exchange, RabbitMQ uses the name `amq.default` during permission checks, so publishers sending to the empty exchange name require an ACL designed specifically for that case.
 
-**Lưu ý:** User tags như `administrator` hoặc `management` ảnh hưởng khả năng sử dụng giao diện/quản trị và có đặc tính khác ACL tài nguyên. Không xem tag là cách thay thế việc cấp chính xác `configure/write/read` trong vhost.
+**Note:** User tags such as `administrator` or `management` affect Management UI/API capabilities and differ from resource ACLs. Never treat tags as a substitute for granting exact `configure/write/read` permissions in a vhost.
 
-## 7. Thực hành CLI: tạo hai vhost và hai account riêng
+## 7. CLI Practice: Creating Two Vhosts and Two Separate Accounts
 
-Các câu lệnh ở phần này **chỉ dành cho RabbitMQ local hoặc broker thử nghiệm**; phải có quyền quản trị tương ứng. Không chạy tự động trên production hoặc vhost dùng chung.
+Commands in this section are **intended only for local RabbitMQ or a test broker** and require administrative privileges. Never run them casually against production or shared vhosts.
 
-### 7.1. Khởi động RabbitMQ test
+### 7.1. Start a Test RabbitMQ Instance
 
 ```bash
 docker run -d --name rabbit-vhost-lab \
@@ -195,9 +195,9 @@ docker run -d --name rabbit-vhost-lab \
   rabbitmq:4-management
 ```
 
-Nếu máy đang dùng các cổng trên, đổi mapping host port và cấu hình Java tương ứng. Không dùng password mặc định `guest` ngoài môi trường local; mặc định RabbitMQ cũng hạn chế tài khoản `guest` kết nối từ remote.
+If those ports are already in use on your machine, adjust host port mappings and Java configuration accordingly. Do not use the default `guest` password outside local environments; by default RabbitMQ also restricts `guest` from remote connections.
 
-### 7.2. Tạo hai vhost
+### 7.2. Create Two Vhosts
 
 ```bash
 docker exec rabbit-vhost-lab rabbitmqctl add_vhost "lab-orders-a"
@@ -206,18 +206,18 @@ docker exec rabbit-vhost-lab rabbitmqctl add_vhost "lab-orders-b"
 docker exec rabbit-vhost-lab rabbitmqctl list_vhosts name
 ```
 
-Sau đó tạo hai tài khoản **bằng lệnh tương tác để không lộ password trong shell history**:
+Next, create two accounts **interactively so passwords do not leak into shell history**:
 
 ```bash
 docker exec -it rabbit-vhost-lab rabbitmqctl add_user "lab-app-a"
 docker exec -it rabbit-vhost-lab rabbitmqctl add_user "lab-app-b"
 ```
 
-Với mỗi lệnh, RabbitMQ CLI có thể yêu cầu nhập password tương tác. Trong CI, hãy dùng cơ chế provisioning/secret manager hoặc password hash phù hợp, **không đưa password plaintext vào git hoặc command history**.
+For each command, the RabbitMQ CLI can prompt interactively for a password. In CI, use a provisioning/secret manager mechanism or proper password hashes—**never place plaintext passwords in Git or command history**.
 
-### 7.3. Cấp mỗi account quyền trong đúng một vhost
+### 7.3. Grant Each Account Permissions in Exactly One Vhost
 
-Để đơn giản cho bài thực hành tạo topology bằng Java, cấp đủ ba quyền **chỉ trong vhost tương ứng**:
+To keep the Java topology-creation lab simple, grant all three permissions **only within each account's respective vhost**:
 
 ```bash
 docker exec rabbit-vhost-lab rabbitmqctl set_permissions \
@@ -230,25 +230,25 @@ docker exec rabbit-vhost-lab rabbitmqctl list_permissions -p "lab-orders-a"
 docker exec rabbit-vhost-lab rabbitmqctl list_permissions -p "lab-orders-b"
 ```
 
-Đây là **quyền rộng phục vụ lab** trong hai vhost cô lập. Production phải tách provisioning account và runtime account, hạn chế quyền theo regex như mục sau.
+These are **broad permissions for lab convenience** inside two isolated vhosts. Production must separate provisioning accounts from runtime accounts and narrow permissions using regexes as shown next.
 
-**Kỳ vọng:** `lab-app-a` không có quyền truy cập vhost `lab-orders-b`; `lab-app-b` không có quyền vào `lab-orders-a`. Tên queue giống nhau ở hai bên vẫn là hai queue riêng.
+**Expected:** `lab-app-a` has no access to vhost `lab-orders-b`; `lab-app-b` cannot enter `lab-orders-a`. Identically named queues on both sides remain separate queues.
 
-## 8. Least privilege: tách publisher, consumer và topology administrator
+## 8. Least Privilege: Separating Publisher, Consumer, and Topology Administrator
 
-Trên môi trường production giả định vhost `prod.orders`, mô hình thường hợp lý là:
+In a production environment assuming vhost `prod.orders`, a sound model typically looks like:
 
-| Principal | `configure` | `write` | `read` | Lý do |
+| Principal | `configure` | `write` | `read` | Rationale |
 | --- | --- | --- | --- | --- |
-| `orders-topology-deployer` | Chỉ tài nguyên được quản lý | Theo nhu cầu bind/policy | Theo nhu cầu bind/policy | Khai báo topology trong bước deploy |
-| `orders-publisher` | Không | Exchange được phép publish | Không | Không được xóa queue hay đọc dữ liệu |
-| `orders-consumer` | Không | Không, trừ workflow cần reply/DLQ riêng | Queue được phép consume | Không được tự thay binding/topology |
-| `ops-monitor` | Quyền theo vai trò monitoring | Không | Quyền quan sát theo cơ chế quản trị | Theo dõi không trở thành publisher |
+| `orders-topology-deployer` | Managed resources only | As needed for binds/policies | As needed for binds/policies | Declares topology during deployment |
+| `orders-publisher` | None | Permitted publish exchanges | None | Cannot delete queues or read data |
+| `orders-consumer` | None | None, unless workflow needs specific reply/DLQ | Permitted consume queues | Cannot alter bindings/topology |
+| `ops-monitor` | Monitoring-role permissions | None | Monitoring visibility per admin model | Observes without becoming a publisher |
 
-Ví dụ lệnh cấp ACL cho runtime **trên vhost đã được provision**:
+Example ACL commands for runtime accounts **on an already-provisioned vhost**:
 
 ```bash
-# Tạo account theo quy trình quản trị an toàn trước khi chạy các lệnh này.
+# Create accounts via a secure administrative workflow before running these commands.
 rabbitmqctl set_permissions -p "prod.orders" "orders-publisher" \
   '^$' '^orders\.events$' '^$'
 
@@ -258,22 +258,22 @@ rabbitmqctl set_permissions -p "prod.orders" "orders-consumer" \
 rabbitmqctl list_permissions -p "prod.orders"
 ```
 
-Đây chỉ là cấu hình tối thiểu của **producer chỉ publish** và **consumer chỉ consume**. Nếu ứng dụng:
+This is only the minimal configuration for a **publish-only producer** and a **consume-only consumer**. If the application:
 
-- Dùng `RabbitAdmin` tự khai báo queue/exchange/binding;
-- Tạo reply queue tạm cho RPC;
-- Publish message lỗi sang exchange riêng;
-- Cấu hình DLX/alternate exchange có kiểm tra quyền bổ sung;
+- Uses `RabbitAdmin` to self-declare queues/exchanges/bindings;
+- Creates temporary reply queues for RPC;
+- Publishes failed messages to a separate exchange;
+- Configures a DLX/alternate exchange requiring extra permission checks;
 
-thì cần bổ sung quyền cụ thể. Không giải quyết bằng cách cấp `.*` toàn bộ một cách mặc định.
+then add specific permissions accordingly. Never default to granting `.*` across the board.
 
-**Trường hợp Spring Boot:** Khi `RabbitAdmin` auto-declaration được bật và application có các bean `Queue`, `Exchange`, `Binding`, một runtime account chỉ có quyền publish/consume có thể gặp `ACCESS_REFUSED` lúc ứng dụng khai báo topology. Có hai lựa chọn: provision topology trước bằng account riêng rồi để runtime chỉ sử dụng, hoặc cấp đúng tập quyền configure nếu ứng dụng thật sự được giao sở hữu topology. Hai lựa chọn không nên bị trộn một cách vô thức.
+**Spring Boot note:** When `RabbitAdmin` auto-declaration is enabled and the application defines `Queue`, `Exchange`, and `Binding` beans, a runtime account with only publish/consume permissions can encounter `ACCESS_REFUSED` during topology declaration. You have two choices: pre-provision topology with a separate account and keep runtime restricted, or grant exact `configure` permissions if the application truly owns its topology. Do not mix the two approaches inadvertently.
 
-## 9. Spring Boot kết nối đúng vhost
+## 9. Connecting Spring Boot to the Right Vhost
 
-Với Spring Boot và RabbitMQ AMQP 0-9-1, ứng dụng cấu hình vhost tại `spring.rabbitmq.virtual-host`.
+With Spring Boot and RabbitMQ AMQP 0-9-1, the application configures the vhost via `spring.rabbitmq.virtual-host`.
 
-Ví dụ `application-dev.yml`:
+Example `application-dev.yml`:
 
 ```yaml
 spring:
@@ -286,7 +286,7 @@ spring:
     requested-heartbeat: 30s
 ```
 
-Tại môi trường khác (ví dụ tenant khác hoặc staging), chỉ thay **vhost + credential + endpoint** theo cấu hình được cấp:
+In another environment (such as another tenant or staging), change **vhost + credentials + endpoint** according to the granted configuration:
 
 ```yaml
 spring:
@@ -298,27 +298,27 @@ spring:
     password: ${RABBITMQ_PASSWORD}
 ```
 
-Các hostname và account staging chỉ là ví dụ, không phải tài nguyên thật. Production cần TLS/mTLS hoặc cơ chế bảo mật vận chuyển phù hợp; vhost **không mã hóa lưu lượng TCP** và không thay thế TLS hay network ACL. Tên vhost không nên chứa bí mật.
+These staging hostnames and accounts are examples only, not real resources. Production requires TLS/mTLS or appropriate transport security; vhosts **do not encrypt TCP traffic** and do not replace TLS or network ACLs. Vhost names should not contain secrets.
 
-Có thể đặt cùng exchange, routing key và queue name trong code của nhiều môi trường khi **mỗi môi trường có vhost riêng**. Nhưng việc cố kết nối với vhost khác khi thiếu permission sẽ làm thất bại quá trình mở connection; nó không tự fallback sang vhost `/` hoặc sang queue trùng tên ở môi trường khác.
+You can use the same exchange, routing key, and queue names in code across multiple environments when **each environment has its own vhost**. Attempting to connect to a different vhost without permissions fails connection opening; it never silently falls back to `/` or to an identically named queue in another environment.
 
-### 9.1. Khi dùng AMQP URI
+### 9.1. When Using an AMQP URI
 
-AMQP URI cũng chứa vhost, ví dụ:
+An AMQP URI also encodes the vhost, for example:
 
 ```text
 amqp://user:password@localhost:5672/lab-orders-a
 ```
 
-Vhost mặc định `/` là một ký tự slash cần mã hóa đúng trong path URI (thường `%2F`). Không kết hợp sai giữa `spring.rabbitmq.addresses` và các thuộc tính `host/port/virtual-host` rồi giả định cả hai luôn cùng có hiệu lực; xem tài liệu Spring Boot đúng phiên bản và kiểm tra connection thực sự vào vhost nào.
+The default vhost `/` is a slash character that must be properly encoded in the URI path (typically `%2F`). Do not improperly mix `spring.rabbitmq.addresses` with `host/port/virtual-host` properties and assume both always take effect together; consult your Spring Boot version's documentation and verify which vhost the connection actually enters.
 
-**Tránh lộ credentials:** Không log nguyên AMQP URI có username/password, không hardcode password trong tài liệu triển khai và không dùng `guest/guest` làm cấu hình production.
+**Avoid leaking credentials:** never log raw AMQP URIs containing usernames/passwords, never hardcode passwords in deployment docs, and never use `guest/guest` as a production configuration.
 
-## 10. Java/Spring AMQP: hai connection khác vhost
+## 10. Java/Spring AMQP: Two Connections for Different Vhosts
 
-Nếu một thành phần thực sự phải truy cập hai vhost, cần **hai connection factory** hoặc một cơ chế routing connection factory được thiết kế cẩn thận. Không dùng một `Channel` để nhảy giữa hai vhost.
+If a component genuinely must access two vhosts, use **two connection factories** or a carefully designed routing connection factory. Never attempt to switch a single `Channel` between two vhosts.
 
-Đoạn Java chạy trong **broker lab**, dùng chính hai tài khoản đã provision ở mục 7. Nó tạo các topology có tên **giống hệt nhau** trong hai vhost rồi chứng minh message không vượt qua ranh giới:
+The Java code below runs against the **lab broker**, using the two accounts provisioned in Section 7. It creates **identically named** topologies in both vhosts and demonstrates that messages never cross the boundary:
 
 ```java
 import java.util.Objects;
@@ -391,15 +391,15 @@ public final class VhostIsolationDemo {
 }
 ```
 
-**Kỳ vọng trong môi trường lab mới, queue rỗng:** `templateA` đọc `from-A` từ `lab-orders-a`; `templateB` không nhận message từ `lab-orders-b`. Hai queue đều mang tên `orders.created` nhưng thuộc vhost khác nhau.
+**Expected in a fresh lab environment with empty queues:** `templateA` reads `from-A` from `lab-orders-a`; `templateB` receives no message from `lab-orders-b`. Both queues share the name `orders.created` yet belong to distinct vhosts.
 
-**Giới hạn thí nghiệm:** Với code `RabbitAdmin` tạo topology, hai lab account đang có quyền `configure/write/read = .*` trong đúng vhost. Không dùng quyền rộng này cho service runtime production. Nếu chạy lại ví dụ khi queue B đã có message khác, assertion âm không còn đáng tin; dùng vhost/queue test sạch, không purge queue chung.
+**Experiment limitations:** Because `RabbitAdmin` declares topology in code, both lab accounts currently hold `configure/write/read = .*` in their respective vhosts. Never grant such broad permissions to production runtime services. Also, if you rerun the sample when queue B already contains leftover messages, the negative assertion becomes unreliable; use clean test vhosts/queues and never purge shared queues.
 
-**Lưu ý tính đúng:** Việc gọi `receiveAndConvert` là thao tác đọc làm thay đổi trạng thái queue (broker giao và message được xử lý theo template). Nó không phải “peek” không tiêu thụ. Chỉ chạy trên vhost/queue thử nghiệm do bạn sở hữu.
+**Correctness note:** Calling `receiveAndConvert` is a destructive read that mutates queue state (the broker delivers and the template consumes/acks the message). It is not a non-destructive "peek." Run it only against test vhosts/queues that you own.
 
-## 11. Một user có quyền trên hai vhost không làm chúng nhập vào nhau
+## 11. Giving One User Access to Two Vhosts Does Not Merge Them
 
-Về mặt kỹ thuật, cùng một RabbitMQ user có thể được cấp permission vào `lab-orders-a` và `lab-orders-b`. User này vẫn phải mở **connection riêng** khi muốn làm việc trong vhost còn lại.
+Technically, the same RabbitMQ user can be granted permissions in both `lab-orders-a` and `lab-orders-b`. That user must still open **separate connections** to operate in each vhost.
 
 ```text
 user = integration-bridge
@@ -407,23 +407,23 @@ user = integration-bridge
   connection #2 -> vhost: lab-orders-b -> publish exchange B
 ```
 
-Trong trường hợp này có hai lưu ý:
+Two points apply here:
 
-1. **Quyền cấp cho integration-bridge rộng hơn** vì nó có thể đọc và ghi qua hai không gian khi chủ động dùng hai connection. Cần bảo vệ credential và audit bridge.
-2. RabbitMQ **không cung cấp binding trực tiếp** nối exchange vhost A sang queue vhost B. Việc chuyển tiếp phải là một hành động bổ sung của application hoặc một công cụ như RabbitMQ Shovel.
+1. **Permissions granted to `integration-bridge` are broader** because it can read and write across two spaces by intentionally holding two connections. Protect its credentials and audit the bridge.
+2. RabbitMQ **does not offer a direct binding** connecting an exchange in vhost A to a queue in vhost B. Forwarding requires an explicit application bridge or a tool such as RabbitMQ Shovel.
 
 ```mermaid
 flowchart LR
-    A[("Queue trong vhost A")] -->|"consume + ACK theo chính sách"| BR["Bridge (2 connections)"]
-    BR -->|"republish, confirms"| B{{"Exchange trong vhost B"}}
-    B --> C[("Queue trong vhost B")]
+    A[("Queue in vhost A")] -->|"consume + ACK per policy"| BR["Bridge (2 connections)"]
+    BR -->|"republish, confirms"| B{{"Exchange in vhost B"}}
+    B --> C[("Queue in vhost B")]
 ```
 
-Bridge phải có chiến lược rõ cho publish confirm, ACK phía nguồn, retry, duplicate, loop và DLQ. Không ACK message nguồn trước khi bảo đảm sự kiện đã được chuyển tiếp bền vững theo mức yêu cầu. Nếu có yêu cầu at-least-once xuyên vhost, bridge vẫn cần idempotency vì mất xác nhận có thể dẫn tới gửi trùng.
+A bridge must define clear strategies for publisher confirms, source ACKs, retries, duplicates, loops, and DLQs. Never ACK the source message before ensuring the event has been durably forwarded to the required extent. If at-least-once delivery across vhosts is required, the bridge still needs idempotency because lost confirmations can produce duplicates.
 
-## 12. Cấp giới hạn tài nguyên theo vhost
+## 12. Setting Resource Limits per Vhost
 
-RabbitMQ hỗ trợ **vhost limits** như số connection và queue tối đa, để giảm nguy cơ một nhóm sử dụng quá mức số lượng tài nguyên nhất định. Ví dụ cho **broker lab**:
+RabbitMQ supports **vhost limits**, such as maximum connections and maximum queues, to reduce the risk of one group overusing specific resources. Example on the **lab broker**:
 
 ```bash
 docker exec rabbit-vhost-lab rabbitmqctl set_vhost_limits \
@@ -432,25 +432,25 @@ docker exec rabbit-vhost-lab rabbitmqctl set_vhost_limits \
 docker exec rabbit-vhost-lab rabbitmqctl list_vhost_limits -p "lab-orders-a"
 ```
 
-Tùy phiên bản, giao diện CLI/Management API cho phép cấu hình hoặc xem giới hạn theo từng key; cần kiểm tra tài liệu đúng bản RabbitMQ.
+Depending on the version, CLI/Management API options allow setting or viewing limits by key; check documentation for your exact RabbitMQ release.
 
-| Limit/biện pháp | Kiểm soát | Không thay thế |
+| Limit / Control | Controls | Does Not Replace |
 | --- | --- | --- |
-| `max-connections` | Giới hạn tổng connection đang mở vào vhost | QoS/prefetch, giới hạn thông điệp/giây |
-| `max-queues` | Giới hạn số queue tạo trong vhost | Giới hạn kích thước từng queue, message TTL |
-| Queue length/max-length-bytes | Giới hạn backlog từng queue theo policy/arguments | Tổng RAM/CPU biệt lập theo tenant |
-| Consumer prefetch | Giới hạn message unacked cho consumer | Hạn ngạch CPU/RAM cho vhost |
-| Flow control/resource alarms | Bảo vệ broker khi memory/disk bị căng | SLA cô lập hiệu năng tuyệt đối |
+| `max-connections` | Caps total open connections to the vhost | QoS/prefetch, messages-per-second rate limits |
+| `max-queues` | Caps number of queues created in the vhost | Per-queue size limits, message TTL |
+| Queue length / `max-length-bytes` | Caps per-queue backlog via policies/arguments | Isolated total RAM/CPU per tenant |
+| Consumer prefetch | Caps unacked messages per consumer | CPU/RAM quotas for a vhost |
+| Flow control / resource alarms | Protects broker under memory/disk pressure | Absolute performance isolation SLAs |
 
-**Không coi hai limit này là quota toàn diện.** Tenant có ít queue nhưng publish rất nhanh hoặc giữ message lớn vẫn có thể gây áp lực lên tài nguyên chia sẻ. Vhost-per-tenant cần kết hợp chính sách queue, publisher rate control, resource alarms, capacity planning và giám sát xuyên cluster.
+**Do not treat these two limits as comprehensive quotas.** A tenant with few queues that publishes rapidly or holds large messages can still pressure shared resources. Vhost-per-tenant designs must combine queue policies, publisher rate controls, resource alarms, capacity planning, and cluster-wide monitoring.
 
-Với một cluster cung cấp dịch vụ cho nhiều tenant, có thể cấu hình default limits cho nhóm tên vhost để tránh quên limit khi provision mới. Dù vậy, mức limit phù hợp còn tùy tải và cách tổ chức node/quorum queue.
+On a cluster serving many tenants, you can configure default limits for vhost naming patterns to avoid forgetting limits during new provisioning. Still, suitable limits depend on load and node/quorum queue layout.
 
-## 13. Policy và cấu hình topology theo vhost
+## 13. Policies and Topology Configuration per Vhost
 
-RabbitMQ policy được quản lý trong **một vhost** và chọn resource theo regex. Hai vhost có cùng tên queue vẫn có thể có policy khác nhau.
+RabbitMQ policies are managed within **one vhost** and select resources by regex. Two vhosts with identical queue names can still have different policies.
 
-Ví dụ trên broker lab:
+Example on the lab broker:
 
 ```bash
 docker exec rabbit-vhost-lab rabbitmqctl set_policy \
@@ -461,72 +461,72 @@ docker exec rabbit-vhost-lab rabbitmqctl list_policies -p "lab-orders-a"
 docker exec rabbit-vhost-lab rabbitmqctl list_policies -p "lab-orders-b"
 ```
 
-Trong ví dụ, policy cho `lab-orders-a` không tự áp sang `lab-orders-b`. Nhưng cần hiểu RabbitMQ ưu tiên tham số khai báo trong `x-arguments` của client, user policy và operator policy theo từng loại thuộc tính; việc thêm policy chưa chắc ghi đè argument hardcode.
+In this example, the policy on `lab-orders-a` does not apply to `lab-orders-b`. Keep in mind, however, that RabbitMQ applies precedence rules across client `x-arguments`, user policies, and operator policies depending on the attribute; adding a policy does not necessarily override hardcoded arguments.
 
-**Default queue type (DQT)** cũng có thể định nghĩa ở mức vhost. Ví dụ vhost A dùng default quorum cho queue mới, vhost B dùng default classic. Đổi DQT **không chuyển** queue hiện có sang queue type mới. Nếu muốn classic → quorum, phải lên kế hoạch migration; không dựa vào việc đặt DQT rồi redeclare cùng queue name.
+**Default queue type (DQT)** can also be defined at the vhost level. For example, vhost A can default new queues to quorum while vhost B defaults to classic. Changing DQT **does not convert** existing queues to the new queue type. Moving classic → quorum requires a migration plan; do not rely on setting DQT and redeclaring the same queue name.
 
-Mỗi vhost có tập queue, binding và policy riêng nhưng **sử dụng chung cluster**. Nếu nhiều vhost định nghĩa quorum queues, các replica/leader vẫn sử dụng tài nguyên của cùng tập node RabbitMQ.
+Each vhost maintains its own queues, bindings, and policies while **sharing the same cluster**. If many vhosts define quorum queues, their replicas/leaders still draw resources from the same pool of RabbitMQ nodes.
 
-## 14. Phân quyền cho tenant: ranh giới thực sự nằm ở đâu?
+## 14. Tenant Authorization: Where Does the Real Boundary Lie?
 
-Khi thiết kế SaaS, có thể có hai lớp quyền:
+In a SaaS architecture, two authorization layers typically exist:
 
-1. **RabbitMQ-level permission:** service account nào được kết nối vhost, publish/consume tài nguyên nào.
-2. **Application-level authorization:** tenant nào được gọi API gì, event payload thuộc tenant nào và service có quyền xử lý hay không.
+1. **RabbitMQ-level permissions:** which service account may connect to a vhost and publish/consume which resources.
+2. **Application-level authorization:** which tenant may call which API, which tenant owns an event payload, and whether the service is permitted to process it.
 
-Vhost không thay thế lớp authorization thứ hai. Một ứng dụng backend có credential đọc được tất cả queue tenant vẫn phải kiểm tra và xử lý thông tin tenant ở tầng nghiệp vụ.
+Vhosts do not replace the second authorization layer. A backend service holding credentials to read all tenant queues must still validate and enforce tenant ownership at the business layer.
 
-Để tránh lộ dữ liệu chéo:
+To prevent cross-tenant data leaks:
 
-- Không chia sẻ credential quản trị giữa các tenant.
-- Service account có vhost đúng và chỉ quyền trên resource cần thiết.
-- Tạo queue/exchange theo hợp đồng rõ ràng; không nhận `replyTo` tùy ý từ nguồn không tin cậy.
-- Đặt message envelope có `tenantId`/`eventId`; kiểm tra tenant khi nhận và trước khi ghi vào DB hoặc gọi service khác.
-- Bảo vệ secret, TLS, network policy và audit logs.
-- Không để một tenant tự khai báo binding tới exchange nhạy cảm nếu ACL không cho phép; xem xét permission cho thao tác `queue.bind` và các exchange liên quan.
-- Với tenant không tin cậy nhau hoặc yêu cầu phân vùng pháp lý/dữ liệu nghiêm ngặt, cân nhắc **cluster, hạ tầng và khóa mã hóa riêng**.
+- Never share administrative credentials across tenants.
+- Give service accounts the exact vhost and minimal resource permissions required.
+- Create queues/exchanges by explicit contract; never accept arbitrary `replyTo` destinations from untrusted sources.
+- Include `tenantId`/`eventId` in message envelopes; verify the tenant upon receipt and before writing to DB or calling downstream services.
+- Protect secrets, TLS, network policies, and audit logs.
+- Prevent one tenant from declaring bindings to sensitive exchanges via ACLs; review permissions for `queue.bind` and related exchanges.
+- For mutually untrusted tenants or strict legal/data-residency requirements, consider **dedicated clusters, infrastructure, and encryption keys**.
 
-**Chú ý:** RabbitMQ user-permission regex giới hạn theo **tên tài nguyên**, không phải cơ chế kiểm tra nội dung message. Một quyền `read` trên queue chứa dữ liệu của nhiều tenant không tự lọc ra message của đúng một tenant. Nếu chia tenant theo routing key trong cùng queue, RabbitMQ không ngăn consumer đọc message tenant khác chỉ bằng queue ACL.
+**Note:** RabbitMQ user-permission regexes restrict **resource names**, not message contents. A `read` permission on a queue holding messages for multiple tenants does not filter out messages belonging to only one tenant. If tenants are multiplexed by routing key into a single queue, RabbitMQ cannot stop a consumer from reading another tenant's messages using queue ACLs alone.
 
-## 15. Xóa vhost và thay đổi chiến lược cô lập
+## 15. Deleting a Vhost and Changing Isolation Strategies
 
-Xóa virtual host là thao tác **phá hủy**: RabbitMQ sẽ xóa các queue, exchange, binding, policies và permissions của vhost cùng dữ liệu liên quan. Vì vậy:
+Deleting a virtual host is a **destructive** operation: RabbitMQ deletes all queues, exchanges, bindings, policies, and permissions in that vhost along with associated data. Accordingly:
 
-- Tuyệt đối không xem `delete_vhost` như lệnh “ngắt kết nối người dùng”.
-- Trước khi xóa, phải xác minh đúng vhost, owner, environment, queue depth, unacked, DLQ và kế hoạch giữ/chuyển dữ liệu.
-- Không dùng script wildcard xóa mọi vhost tên bắt đầu `test` nếu không có ownership registry và dry run.
-- Nếu cần chuyển vhost, tạo vhost mới và lên kế hoạch copy/migration topology, message và cutover publisher/consumer. Broker không có lệnh đổi tên vhost tự động giữ nguyên mọi trạng thái.
-- Với vhost production quan trọng, các phiên bản RabbitMQ hỗ trợ **deletion protection** có thể dùng cơ chế bảo vệ ở mức vhost để giảm nguy cơ xóa nhầm.
+- Never treat `delete_vhost` as a command to "disconnect users."
+- Before deletion, verify the exact vhost, owner, environment, queue depth, unacked count, DLQs, and data retention/migration plan.
+- Never run wildcard cleanup scripts deleting every vhost starting with `test` without an ownership registry and dry run.
+- To rename/move a vhost, create the new vhost and plan topology/message migration and publisher/consumer cutover. The broker has no command to rename a vhost in place while preserving all state.
+- For critical production vhosts, RabbitMQ versions supporting **deletion protection** offer vhost-level safeguards against accidental deletion.
 
-Tham khảo lệnh **chỉ trên môi trường lab và sau khi chắc chắn không còn dữ liệu cần giữ**:
+Reference commands **only in a lab environment and after confirming no data needs to be kept**:
 
 ```bash
-# Kiểm tra trước khi thay đổi, không áp dụng cho vhost production:
+# Inspect before making changes; do not apply blindly to production vhosts:
 docker exec rabbit-vhost-lab rabbitmqctl list_queues \
   -p "lab-orders-a" name messages_ready messages_unacknowledged
 
-# Chỉ khi chắc chắn đây là vhost thử nghiệm do bạn sở hữu:
+# Only when certain this is a test vhost that you own:
 docker exec rabbit-vhost-lab rabbitmqctl delete_vhost "lab-orders-a"
 ```
 
-Vhost creation cũng là một thao tác cấu hình cluster-wide có chi phí; tạo hàng nghìn vhost liên tục có thể làm tăng độ trễ provisioning. Với platform lớn, nên quản lý vhost lifecycle qua IaC, definitions import, rate limiting và cleanup có thời hạn, không tạo mới một vhost mỗi request HTTP.
+Vhost creation is also a cluster-wide configuration operation with cost; continuously creating thousands of vhosts can increase provisioning latency. On large platforms, manage vhost lifecycles via IaC, definitions import, rate limiting, and scheduled cleanup—never spin up a new vhost per HTTP request.
 
-## 16. Quan sát và khắc phục lỗi kết nối vào vhost
+## 16. Observing and Troubleshooting Vhost Connection Issues
 
-| Triệu chứng | Nguyên nhân thường gặp | Kiểm tra / hành động |
+| Symptom | Common Cause | Check / Action |
 | --- | --- | --- |
-| Username/password đúng nhưng không connect được | Chưa cấp quyền vào vhost hoặc tên vhost sai | `list_vhosts`, `list_user_permissions`, `list_permissions -p` |
-| Dev publish nhưng staging không nhận | Hai app ở hai vhost hoặc cluster khác nhau | Log/metric connection `vhost` và endpoint |
-| Queue name đúng nhưng `NOT_FOUND` | Queue chỉ tồn tại ở vhost khác | Kiểm tra vhost của connection, topology của vhost |
-| Spring `RabbitAdmin` báo `ACCESS_REFUSED` | Runtime user không có `configure`/binding permissions | Tách provisioning hoặc cấp quyền cụ thể |
-| Consumer đọc không được queue | Không có `read` với tên queue | Kiểm tra regex, queue name |
-| Publisher trả lỗi permission | Không có `write` trên exchange hoặc dùng default exchange chưa được cho phép | Kiểm tra exchange và ACL |
-| Tenant A ảnh hưởng độ trễ tenant B | Soft isolation: dùng chung CPU/RAM/disk | Giới hạn tải, metrics, cân nhắc cluster riêng |
-| App đột ngột không thể mở thêm connection | Chạm `max-connections` của vhost hoặc node limit | `list_vhost_limits`, connection count |
-| Tạo queue bị từ chối khi tăng tenant | Chạm `max-queues` hoặc cluster limit | Đo số queue và hoạch định capacity |
-| Vhost mất queue sau cleanup | Vhost bị xóa hoặc resource bị delete nhầm | Audit thao tác quản trị; kiểm tra backup/definitions |
+| Right username/password yet cannot connect | Missing vhost permissions or wrong vhost name | `list_vhosts`, `list_user_permissions`, `list_permissions -p` |
+| Dev publishes yet staging receives nothing | Two apps on different vhosts or clusters | Log/metric connection `vhost` and endpoint |
+| Right queue name yet `NOT_FOUND` | Queue exists only in another vhost | Check connection's vhost and that vhost's topology |
+| Spring `RabbitAdmin` throws `ACCESS_REFUSED` | Runtime user lacks `configure`/binding permissions | Separate provisioning or grant exact permissions |
+| Consumer cannot read queue | Missing `read` on queue name | Check regex and queue name |
+| Publisher throws permission error | Missing `write` on exchange or unauthorized default exchange | Check exchange and ACL |
+| Tenant A affects Tenant B's latency | Soft isolation: shared CPU/RAM/disk | Limit load, monitor metrics, consider separate cluster |
+| App suddenly cannot open new connections | Hit vhost `max-connections` or node limit | `list_vhost_limits`, connection count |
+| Queue creation rejected as tenants grow | Hit `max-queues` or cluster limit | Measure queue count and plan capacity |
+| Vhost loses queues after cleanup | Vhost deleted or resources deleted by mistake | Audit admin actions; check backups/definitions |
 
-Lệnh chẩn đoán cho **broker lab**:
+Diagnostic commands for the **lab broker**:
 
 ```bash
 docker exec rabbit-vhost-lab rabbitmqctl list_vhosts name
@@ -537,100 +537,100 @@ docker exec rabbit-vhost-lab rabbitmqctl list_queues \
 docker exec rabbit-vhost-lab rabbitmqctl list_connections user vhost state
 ```
 
-Một số thay đổi permission có thể cần connection/channel reconnect mới có hiệu lực do RabbitMQ cache kết quả kiểm tra quyền. Không nhầm lỗi quyền/vhost với lỗi networking thuần túy; tăng retry liên tục không giải quyết được thiếu ACL.
+Some permission changes require reconnecting connections/channels to take effect because RabbitMQ caches permission check results. Do not confuse vhost/permission failures with pure networking failures; adding aggressive retries will not fix missing ACLs.
 
-**Giám sát theo vhost và toàn cluster:** metrics theo từng vhost giúp phát hiện tenant gây backlog, nhưng vẫn cần memory/disk alarms, flow control, connection/channel counts và health toàn cluster để bắt ảnh hưởng liên vhost.
+**Per-vhost and cluster-wide monitoring:** per-vhost metrics identify which tenant is building a backlog, yet you still need memory/disk alarms, flow control, connection/channel counts, and cluster-wide health to catch cross-vhost interference.
 
-## 17. Thực hành có kiểm chứng
+## 17. Verified Hands-On Labs
 
-### Bài A — hai vhost có cùng tên queue
+### Exercise A — Two Vhosts with Identical Queue Names
 
-1. Trên RabbitMQ lab, tạo `lab-orders-a` và `lab-orders-b`.
-2. Tạo hai account với quyền chỉ trong từng vhost.
-3. Chạy `VhostIsolationDemo`, bảo đảm các queue ban đầu rỗng.
-4. Publish `from-A` tới `orders.events` trong A.
-5. Xác minh `orders.created` trong A nhận message, B không nhận.
+1. On RabbitMQ lab, create `lab-orders-a` and `lab-orders-b`.
+2. Create two accounts, each permitted in only one vhost.
+3. Run `VhostIsolationDemo`, ensuring queues start empty.
+4. Publish `from-A` to `orders.events` in A.
+5. Verify `orders.created` in A receives the message while B does not.
 
-**Tiêu chí đạt:** Phân biệt được `(vhost A, orders.created)` và `(vhost B, orders.created)` là hai queue khác nhau dù dùng chung node/port.
+**Pass criteria:** Distinguish `(vhost A, orders.created)` and `(vhost B, orders.created)` as two distinct queues even when sharing the same node and port.
 
-### Bài B — kiểm chứng deny-by-default qua vhost
+### Exercise B — Verifying Deny-by-Default Across Vhosts
 
-1. Dùng credential `lab-app-a` thử connect tới `lab-orders-b`.
-2. Quan sát kết nối bị broker từ chối khi chưa được cấp quyền.
-3. Xác minh `lab-app-a` vẫn làm việc trong `lab-orders-a`.
-4. Không sửa quyền để “test cho qua”; ghi lại nguyên nhân xác thực/phân quyền.
+1. Using `lab-app-a` credentials, attempt to connect to `lab-orders-b`.
+2. Observe the broker rejecting the connection because no permission was granted.
+3. Verify `lab-app-a` still works in `lab-orders-a`.
+4. Do not alter permissions just to "make the test pass"; document the authn/authz reason.
 
-**Tiêu chí đạt:** Một user được tạo ở cluster không mặc nhiên được phép truy cập mọi vhost.
+**Pass criteria:** A user created in the cluster is not granted access to every vhost by default.
 
-### Bài C — runtime producer chỉ được publish
+### Exercise C — Runtime Publish-Only Producer
 
-1. Tạo account publisher trong vhost test, grant `configure=^$`, `write` chỉ lên một exchange, `read=^$`.
-2. Publish vào exchange được phép và xác minh broker nhận/route.
-3. Thử publish sang exchange khác, đọc queue và khai báo queue mới.
-4. Kiểm tra các thao tác ngoài quyền bị từ chối; không chạy test này trên môi trường thật.
+1. Create a publisher account in a test vhost with `configure=^$`, `write` on one exchange only, and `read=^$`.
+2. Publish to the permitted exchange and verify broker receipt/routing.
+3. Try publishing to another exchange, reading a queue, and declaring a new queue.
+4. Verify out-of-scope operations are rejected; never run this test on real environments.
 
-**Tiêu chí đạt:** Giải thích vì sao service chỉ publish thường không cần quyền declare/delete topology.
+**Pass criteria:** Explain why publish-only services normally do not need permissions to declare/delete topology.
 
-### Bài D — policy chỉ áp trong một vhost
+### Exercise D — Policies Scoped to a Single Vhost
 
-1. Đặt policy `message-ttl` cho `lab-orders-a`.
-2. Kiểm tra `lab-orders-b` không tự nhận policy đó.
-3. Quan sát giá trị hiệu lực nếu queue có hardcoded `x-message-ttl`.
-4. Gỡ đúng policy của lab sau test.
+1. Set a `message-ttl` policy on `lab-orders-a`.
+2. Verify `lab-orders-b` does not inherit that policy.
+3. Observe the effective TTL if a queue also specifies a hardcoded `x-message-ttl`.
+4. Clean up the lab policy after testing.
 
-**Tiêu chí đạt:** Nắm scope policy và precedence, không nhầm resource names trùng nhau.
+**Pass criteria:** Understand policy scoping and precedence without confusing identically named resources.
 
-### Bài E — hạn chế noisy neighbor
+### Exercise E — Containing Noisy Neighbors
 
-1. Đặt `max-queues` nhỏ cho vhost lab A.
-2. Trong môi trường test, tạo queue đến sát giới hạn rồi thử thêm.
-3. Kiểm tra vhost B có hạn mức riêng; quan sát metric cluster vẫn chia sẻ tài nguyên vật lý.
-4. Không dùng load/chaos test trên broker production để đo ảnh hưởng tới vhost khác.
+1. Set a small `max-queues` limit on lab vhost A.
+2. In the test environment, create queues up to the limit and attempt one more.
+3. Verify vhost B has its own quota while observing cluster metrics still share physical resources.
+4. Never run load/chaos tests on a production broker to measure cross-vhost impact.
 
-**Tiêu chí đạt:** Phân biệt quota số queue/connection với cách ly toàn diện tài nguyên.
+**Pass criteria:** Distinguish queue/connection quotas from full physical resource isolation.
 
-### Bài F — thiết kế tích hợp giữa hai bounded context
+### Exercise F — Integration Design Across Two Bounded Contexts
 
-1. Vẽ thiết kế `prod.orders` và `prod.notifications`.
-2. Cho biết vì sao direct exchange ở Orders không thể bind trực tiếp sang queue Notifications trong vhost khác.
-3. Đề xuất một bridge hoặc quyết định giữ hai service trong cùng vhost với ACL hẹp.
-4. Mô tả confirm, ACK, retry và idempotency nếu dùng bridge.
+1. Diagram `prod.orders` and `prod.notifications`.
+2. Explain why a direct exchange in Orders cannot bind directly to a Notifications queue in another vhost.
+3. Propose either a bridge or keeping both services in one vhost with narrow ACLs.
+4. Describe confirms, ACKs, retries, and idempotency if using a bridge.
 
-**Tiêu chí đạt:** Không giả định routing xuyên vhost xảy ra tự động.
+**Pass criteria:** Do not assume cross-vhost routing happens automatically.
 
-### Bài G — tenant và lựa chọn hard isolation
+### Exercise G — Tenants and Choosing Hard Isolation
 
-1. Giả sử 20 tenant nội bộ đáng tin cậy dùng chung cluster; đề xuất vhost, account, policy và limits.
-2. Giả sử có tenant bên ngoài không tin cậy, workload không dự đoán được và yêu cầu bảo mật nghiêm ngặt; xem xét cluster riêng.
-3. Liệt kê những tài nguyên vẫn được chia sẻ trong phương án vhost-per-tenant.
-4. Xây dựng kế hoạch theo dõi queue depth, unacked, CPU, RAM, disk alarms và giới hạn tài nguyên.
+1. Suppose 20 trusted internal tenants share a cluster; propose vhosts, accounts, policies, and limits.
+2. Suppose an external untrusted tenant has unpredictable workloads and strict security requirements; evaluate a separate cluster.
+3. List which resources remain shared under vhost-per-tenant.
+4. Design monitoring for queue depth, unacked counts, CPU, RAM, disk alarms, and resource limits.
 
-**Tiêu chí đạt:** Nhận diện được soft isolation của vhost và tình huống cần tách hạ tầng.
+**Pass criteria:** Recognize vhost soft isolation and when infrastructure separation is warranted.
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-1. Một AMQP connection có thể thay đổi vhost giữa chừng bằng `queue.declare` hay không?
-2. Tên queue `orders.created` ở hai vhost có biểu diễn cùng một queue không?
-3. Vhost cô lập logic hay cô lập CPU/RAM/disk?
-4. Vì sao nên tách production khỏi development bằng cluster riêng khi có thể?
-5. Khi nào nên chia theo bounded context, khi nào giữ các service trong cùng vhost?
-6. Có thể bind exchange ở vhost A sang queue ở vhost B trực tiếp không?
-7. Tại sao một vhost mới thường không cho service account kết nối ngay?
-8. `configure`, `write`, `read` khác nhau về mục đích gì?
-9. Một producer chỉ publish vào `orders.events` cần quyền nào?
-10. Vì sao `RabbitAdmin` trong Spring có thể làm runtime account chỉ có quyền publish bị `ACCESS_REFUSED`?
-11. Một user có quyền vào cả hai vhost có làm message tự di chuyển giữa chúng không?
-12. Vì sao `set_permissions -p prod.orders ...` không cấp quyền ở `prod.payments`?
-13. Vì sao vhost-per-tenant không bảo vệ hoàn toàn khỏi malicious tenant?
-14. `max-connections` và `max-queues` có chặn tenant publish quá nhiều bytes/giây không?
-15. DQT của vhost thay đổi có tự chuyển classic queue đang tồn tại thành quorum queue không?
-16. Điều gì có thể xảy ra khi xóa vhost mà queue của nó đang chứa message?
-17. Tại sao không nên dùng `guest/guest` hay credential quản trị làm tài khoản application production?
-18. Làm sao kiểm chứng dev app không vô tình kết nối vào production vhost?
-19. Nếu đổi ACL nhưng app vẫn gặp lỗi, tại sao cần xem xét cache quyền và reconnect?
-20. Khi nào bạn chọn cluster riêng thay vì thêm một vhost?
+1. Can an AMQP connection switch vhosts mid-session using `queue.declare`?
+2. Does queue name `orders.created` across two vhosts represent the same queue?
+3. Does a vhost provide logical isolation or CPU/RAM/disk isolation?
+4. Why should production be separated from development on distinct clusters whenever possible?
+5. When should you split by bounded context vs. keep services in the same vhost?
+6. Can an exchange in vhost A be bound directly to a queue in vhost B?
+7. Why does a newly created vhost normally reject service accounts right away?
+8. How do `configure`, `write`, and `read` differ in purpose?
+9. Which permission does a producer publishing only to `orders.events` need?
+10. Why can `RabbitAdmin` in Spring cause a publish-only runtime account to receive `ACCESS_REFUSED`?
+11. Does giving one user access to two vhosts cause messages to move between them automatically?
+12. Why does `set_permissions -p prod.orders ...` not grant permissions in `prod.payments`?
+13. Why does vhost-per-tenant not fully protect against a malicious tenant?
+14. Do `max-connections` and `max-queues` block a tenant from publishing too many bytes per second?
+15. Does changing a vhost's DQT automatically convert existing classic queues into quorum queues?
+16. What happens if you delete a vhost whose queues still hold messages?
+17. Why should `guest/guest` or admin credentials never be used as production application accounts?
+18. How do you verify a dev app cannot accidentally connect to the production vhost?
+19. If you update an ACL yet the app keeps failing, why examine permission caches and reconnecting?
+20. When would you choose a separate cluster instead of adding another vhost?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Virtual Hosts: Logical Separation, Tenant Isolation, Client Connections](https://www.rabbitmq.com/docs/vhosts)
 - [RabbitMQ — Authentication, Authorisation, Access Control](https://www.rabbitmq.com/docs/access-control)

@@ -1,151 +1,151 @@
-# API phục vụ sản phẩm, tự động hóa và tích hợp hệ thống
+# APIs for Products, Automation, and System Integration
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, API được xem là **hợp đồng giao tiếp giữa các hệ thống**: một bên công bố khả năng và quy tắc sử dụng, bên còn lại gọi theo các quy tắc đó mà không cần biết toàn bộ cách triển khai bên trong. Cùng một API có thể phục vụ người dùng cuối trong sản phẩm, các công việc tự động và việc đồng bộ giữa những hệ thống độc lập. Tuy vậy, **mục đích sử dụng khác nhau sẽ dẫn đến những yêu cầu khác nhau về dữ liệu, thời gian phản hồi, bảo mật, lỗi và khả năng tương thích**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: one side publishes capabilities and usage rules, and the other calls according to those rules without needing to know all internal implementation details. The same API can serve end users in a product, automated jobs, and synchronization across independent systems. However, **different usage purposes lead to different requirements for data, response times, security, errors, and compatibility**.
 
-Bài học thuộc chương **API như hợp đồng giao tiếp giữa các hệ thống**. Để hình dung xuyên suốt, giả sử một doanh nghiệp bán hàng có **dịch vụ kho** quản lý lượng hàng sẵn có và các yêu cầu giữ hàng. Ứng dụng mua sắm cần hiển thị tồn kho, một job nội bộ cần tổng hợp báo cáo, còn hệ thống ERP cần cập nhật biến động kho. Ba nhu cầu khác nhau đều có thể dùng năng lực do API kho công bố.
+This lesson belongs to the chapter **APIs as Communication Contracts Between Systems**. To keep a consistent running picture, suppose a retail business has an **inventory service** managing available stock and reservation requests. A shopping app needs to display stock, an internal job needs to aggregate reports, and an ERP system needs to track inventory movements. All three needs can use capabilities published by the inventory API.
 
-## 1. API là một năng lực được công bố qua hợp đồng
+## 1. An API Is a Capability Published Through a Contract
 
-API (*Application Programming Interface*) là giao diện để một thành phần phần mềm sử dụng chức năng hoặc dữ liệu của thành phần khác. Trong tích hợp hệ thống, ta thường nói đến **HTTP API**: client gửi request và nhận response qua mạng. Nhưng ý tưởng **hợp đồng** rộng hơn HTTP: nó bao gồm cả thao tác gọi bằng thư viện, sự kiện và cơ chế giao tiếp khác.
+An API (*Application Programming Interface*) is an interface allowing one software component to use functions or data of another component. In system integration, we often speak of **HTTP APIs**: clients send requests and receive responses over the network. Yet the concept of a **contract** is broader than HTTP: it encompasses library calls, events, and other communication mechanisms.
 
-Một hợp đồng API đủ rõ phải giúp bên tích hợp trả lời được:
+A sufficiently clear API contract must help integrators answer:
 
-| Câu hỏi | Điều hợp đồng cần mô tả |
+| Question | What the Contract Must Describe |
 | --- | --- |
-| Có thể làm gì? | Tài nguyên, thao tác, điều kiện gọi và ý nghĩa nghiệp vụ. |
-| Gọi ở đâu và bằng cách nào? | URL/endpoint, method, headers, định dạng và môi trường. |
-| Gửi thông tin gì? | Schema request, trường bắt buộc, giới hạn giá trị, đơn vị đo, quy tắc xác thực. |
-| Nhận được gì? | Schema response, status code, dữ liệu, thông tin lỗi và trạng thái nghiệp vụ. |
-| Nếu gọi thất bại thì sao? | Timeout, retry, idempotency, kiểm tra kết quả và giới hạn sử dụng. |
-| Ai được phép gọi? | Cơ chế danh tính, quyền truy cập, phạm vi dữ liệu và cách bảo vệ bí mật. |
-| Có thể thay đổi thế nào? | Phiên bản, chính sách tương thích, thông báo thay đổi và vòng đời endpoint. |
+| What can be done? | Resources, operations, invocation conditions, and business meaning. |
+| Where and how to call? | URLs/endpoints, methods, headers, formats, and environments. |
+| What information to send? | Request schemas, required fields, value limits, units of measure, and validation rules. |
+| What is received? | Response schemas, status codes, data, error info, and business statuses. |
+| What if a call fails? | Timeouts, retries, idempotency, result verification, and usage limits. |
+| Who is allowed to call? | Identity mechanisms, access rights, data scope, and secret protection. |
+| How can it change? | Versioning, compatibility policy, change notices, and endpoint lifecycle. |
 
-Các vai trò cơ bản:
+Core roles:
 
-- **API provider**: nhóm hoặc hệ thống sở hữu năng lực và cam kết hành vi của API.
-- **API consumer**: ứng dụng, job hoặc hệ thống khác gọi API.
-- **Tài nguyên/khả năng nghiệp vụ**: đối tượng mà API đại diện, chẳng hạn `inventory` (tồn kho), `reservations` (giữ hàng).
-- **Hợp đồng**: ý nghĩa và cấu trúc trao đổi mà hai bên có thể kiểm tra, tài liệu hóa và vận hành.
-
-```mermaid
-flowchart LR
-    P["Ứng dụng bán hàng<br/>trải nghiệm sản phẩm"] --> A["API kho<br/>hợp đồng dùng chung"]
-    J["Job báo cáo<br/>tự động hóa"] --> A
-    E["ERP<br/>tích hợp hệ thống"] --> A
-    A --> S["Nghiệp vụ và dữ liệu tồn kho"]
-```
-
-Mũi tên cho thấy các bên cùng **sử dụng một năng lực**. Nó không có nghĩa mọi caller đều dùng cùng token, nhận cùng lượng dữ liệu, có cùng quyền hay gọi với cùng tần suất. Hợp đồng có thể áp dụng những chính sách khác nhau theo đối tượng gọi.
-
-## 2. Ba mục đích sử dụng API
-
-### 2.1. API phục vụ sản phẩm: thực hiện tính năng cho người dùng
-
-Trong ứng dụng web/di động, API là cầu nối từ tương tác của người dùng tới dữ liệu và hành vi của hệ thống. Ví dụ: khách hàng mở trang sản phẩm, xem còn hàng, thêm sản phẩm vào giỏ và đặt mua.
-
-```text
-Khách hàng
-   |
-   v
-Giao diện web / mobile
-   |
-   v
-Backend của sản phẩm / BFF (nếu có)
-   |
-   v
-API kho: tra tồn kho, giữ hàng
-   |
-   v
-Dữ liệu / nghiệp vụ kho
-```
-
-Các điểm đặc trưng:
-
-- **Trigger** thường là thao tác người dùng: mở màn hình, tìm kiếm, nhấn “Đặt hàng”.
-- **Độ trễ** ảnh hưởng trực tiếp đến trải nghiệm: người dùng có thể nhìn thấy loading, lỗi hoặc dữ liệu cũ.
-- **Dữ liệu phản hồi** cần đủ cho tác vụ đang làm, tránh trả toàn bộ bản ghi nội bộ.
-- **Quyền truy cập** gắn với người dùng hoặc ngữ cảnh phiên làm việc; backend cần kiểm tra quyền thực tế trên đối tượng, không chỉ token hợp lệ.
-- **Hành vi khi lỗi** cần được thiết kế thành trải nghiệm: thông báo, cho thử lại, hoặc vô hiệu hóa thao tác cho đến khi xác định trạng thái.
-
-Chẳng hạn, màn hình giỏ hàng có thể hiển thị “Còn 5 sản phẩm” dựa trên một lần đọc tồn kho. Nhưng số lượng đó chỉ là **ảnh chụp tại một thời điểm**. Khi bấm đặt hàng, hệ thống vẫn phải kiểm tra và giữ hàng theo một thao tác có kiểm soát đồng thời; không thể tin số lượng hiển thị từ vài giây trước.
-
-Ở ứng dụng trình duyệt, không đặt **service credential** hoặc khóa bí mật của toàn hệ thống vào mã frontend. Nếu cần gọi API thuộc vùng tin cậy nội bộ, backend/BFF có thể đứng giữa để kiểm soát danh tính và phạm vi dữ liệu. Việc frontend được phép gọi API trực tiếp hay qua backend là quyết định kiến trúc và bảo mật của sản phẩm.
-
-### 2.2. API phục vụ tự động hóa: máy thực hiện công việc lặp lại
-
-Tự động hóa dùng API để chạy tác vụ ít hoặc không cần can thiệp trực tiếp của người dùng: tạo báo cáo mỗi đêm, cập nhật trạng thái hàng loạt, đối soát đơn, cảnh báo tồn kho thấp, xử lý các tác vụ theo lịch.
-
-```text
-Scheduler hoặc sự kiện nội bộ
-   |
-   v
-Job tự động
-   | 1. Gọi API theo bộ lọc/phân trang
-   | 2. Xử lý / tổng hợp / thay đổi dữ liệu
-   | 3. Ghi checkpoint
-   v
-Log, báo cáo và cảnh báo kết quả
-```
-
-Khác với sản phẩm tương tác, một job có thể xử lý hàng nghìn mục, chạy trong thời gian dài và bị khởi động lại. Vì vậy:
-
-- **Danh tính máy**: dùng quyền của workload/service account phù hợp chính sách, quản lý vòng đời credential và phân quyền tối thiểu.
-- **Phân trang hoặc xử lý lô**: tránh tải toàn bộ dữ liệu trong một request lớn; dùng cursor/số trang theo hợp đồng và giới hạn tần suất.
-- **Checkpoint**: ghi mốc đã xử lý để có thể khôi phục; phân biệt mốc theo thời gian với cursor và thứ tự dữ liệu thực tế.
-- **Lặp an toàn**: job có thể chạy lại sau sự cố, nên cập nhật cần được thiết kế idempotent hoặc có cơ chế chống trùng.
-- **Giới hạn và quan sát**: rate limit, backoff, timeout, metric số bản ghi thành công/thất bại và cảnh báo khi job không hoàn tất.
-
-Ví dụ, job lúc 02:00 mỗi ngày lấy tất cả SKU còn ít hàng để tạo báo cáo. Nếu chỉ lấy trang đầu nhưng vẫn báo thành công, đó là **lỗi tự động hóa âm thầm**, dù HTTP request đầu tiên đã trả `200 OK`. Hợp đồng cần quy định phân trang và job phải xác nhận đã đi hết dữ liệu liên quan.
-
-### 2.3. API phục vụ tích hợp hệ thống: phối hợp giữa các hệ thống độc lập
-
-Tích hợp hệ thống xuất hiện khi hai hay nhiều ứng dụng cùng tham gia một quy trình kinh doanh: bán hàng ↔ kho ↔ thanh toán ↔ giao vận ↔ ERP/CRM. Các hệ thống này thường do **những nhóm khác nhau sở hữu**, có mô hình dữ liệu, lịch triển khai và thời gian sẵn sàng khác nhau.
+- **API provider**: the team or system owning the capability and committing to the API's behavior.
+- **API consumer**: the application, job, or other system calling the API.
+- **Resource/business capability**: the subject represented by the API, such as `inventory` or `reservations`.
+- **Contract**: the meaning and structure of exchanges that both sides can verify, document, and operate.
 
 ```mermaid
 flowchart LR
-    O["Hệ thống bán hàng"] -->|"Yêu cầu giữ hàng"| W["API hệ thống kho"]
-    W -->|"Sự kiện tồn kho thay đổi<br/>qua webhook / event"| E["Hệ thống ERP"]
-    R["Job đối soát"] -->|"Tra cứu các thay đổi"| W
-    R -->|"Đối chiếu sai lệch"| E
+    P["Sales application<br/>product experience"] --> A["Inventory API<br/>shared contract"]
+    J["Reporting job<br/>automation"] --> A
+    E["ERP<br/>system integration"] --> A
+    A --> S["Inventory logic and data"]
 ```
 
-Những vấn đề thường quan trọng hơn bản thân cú pháp HTTP:
+The arrows show that all parties **use one capability**. That does not mean every caller uses the same token, receives the same amount of data, holds the same permissions, or calls at the same rate. The contract can apply distinct policies per caller audience.
 
-- **Ánh xạ dữ liệu**: mã đơn của bên bán và mã đơn nội bộ của kho không nhất thiết giống nhau; cần quy định quan hệ định danh và kiểu dữ liệu.
-- **Quyền sở hữu dữ liệu**: hệ thống nào là nguồn sự thật cho tồn kho, trạng thái thanh toán, địa chỉ giao hàng?
-- **Nhất quán theo thời gian**: dữ liệu hai hệ thống có thể lệch tạm thời, phải quyết định chấp nhận độ trễ bao nhiêu và đối soát ra sao.
-- **Độc lập vận hành**: một bên deploy, đổi phiên bản hoặc tạm ngừng dịch vụ không thể yêu cầu mọi bên còn lại thay đổi đồng thời.
-- **Truy vết và trách nhiệm xử lý lỗi**: khi một bản ghi không đồng bộ, phải xác định nơi lỗi xảy ra, chủ sở hữu và cách khôi phục.
+## 2. Three API Usage Contexts
 
-Một tích hợp tốt cần **quy tắc dữ liệu và hành vi liên hệ thống rõ ràng**, ngoài URL và JSON. Chẳng hạn, trường `quantity` là số lượng *có thể bán*, *thực tế trong kho* hay *đã trừ giữ hàng*? Nếu hai bên hiểu khác nhau, cả request và response có thể “đúng schema” nhưng tạo sai lệch kinh doanh.
+### 2.1. APIs for Products: Delivering User-Facing Features
 
-### 2.4. So sánh ba bối cảnh
+In web/mobile applications, APIs bridge user interactions to system data and behavior. For example: a shopper opens a product page, checks stock, adds an item to the cart, and places an order.
 
-| Tiêu chí | Sản phẩm | Tự động hóa | Tích hợp hệ thống |
+```text
+Customer
+   |
+   v
+Web / mobile UI
+   |
+   v
+Product backend / BFF (if present)
+   |
+   v
+Inventory API: check stock, reserve stock
+   |
+   v
+Inventory data / business logic
+```
+
+Distinctive traits:
+
+- **Triggers** are typically user actions: opening a screen, searching, clicking "Place Order."
+- **Latency** directly shapes user experience: users may see spinners, errors, or stale data.
+- **Response data** should be sufficient for the active task, avoiding returning full internal records.
+- **Access control** ties to the user or session context; the backend must check actual object permissions, not just token validity.
+- **Error behavior** must be designed into the experience: user messaging, retry options, or disabling actions until status is determined.
+
+For instance, a cart screen might display "5 items left" from an inventory read. Yet that figure is only a **point-in-time snapshot**. When the customer clicks order, the system must still check and reserve stock via a concurrency-controlled operation rather than trusting a count displayed seconds earlier.
+
+In browser applications, never embed **service credentials** or system-wide secrets in frontend code. If an API inside an internal trust zone must be called, a backend/BFF can sit in between to enforce identity and data scope. Whether the frontend calls an API directly or through a backend is a product architecture and security decision.
+
+### 2.2. APIs for Automation: Machines Performing Repetitive Tasks
+
+Automation uses APIs to run tasks with little or no direct human intervention: nightly reports, bulk status updates, order reconciliation, low-stock alerts, and scheduled workflows.
+
+```text
+Scheduler or internal event
+   |
+   v
+Automated job
+   | 1. Call API with filters/pagination
+   | 2. Process / aggregate / update data
+   | 3. Save checkpoint
+   v
+Logs, reports, and outcome alerts
+```
+
+Unlike interactive products, a job may process thousands of items, run for a long duration, and be restarted. Therefore:
+
+- **Machine identity**: use workload/service account permissions aligned with policy, manage credential lifecycles, and apply least privilege.
+- **Pagination or batching**: avoid fetching an entire dataset in one huge request; use cursor/page pagination per the contract and rate limits.
+- **Checkpoints**: persist processed progress for recovery; distinguish time-based markers from cursors and actual data ordering.
+- **Safe re-execution**: jobs may rerun after failures, so updates must be designed idempotently or with deduplication mechanisms.
+- **Limits and observability**: rate limits, backoff, timeouts, metrics for succeeded/failed records, and alerts when a job does not finish.
+
+For example, a daily 02:00 job fetches all low-stock SKUs to generate a report. If it only reads the first page yet still reports success, that is a **silent automation failure**, even though the first HTTP request returned `200 OK`. The contract must specify pagination, and the job must confirm it traversed all relevant data.
+
+### 2.3. APIs for System Integration: Coordinating Independent Systems
+
+System integration arises when two or more applications participate in one business process: sales ↔ inventory ↔ payments ↔ shipping ↔ ERP/CRM. These systems are often **owned by different teams**, with different data models, deployment schedules, and availability profiles.
+
+```mermaid
+flowchart LR
+    O["Sales system"] -->|"Stock reservation request"| W["Inventory system API"]
+    W -->|"Inventory change event<br/>via webhook / event"| E["ERP system"]
+    R["Reconciliation job"] -->|"Query changes"| W
+    R -->|"Reconcile discrepancies"| E
+```
+
+Concerns that often outweigh raw HTTP syntax:
+
+- **Data mapping**: the sales system's order ID and the warehouse's internal order ID are not necessarily identical; identifier relationships and data types must be specified.
+- **Data ownership**: which system is the source of truth for inventory, payment status, or shipping address?
+- **Consistency over time**: data across two systems may diverge temporarily; teams must decide how much lag is acceptable and how to reconcile.
+- **Operational independence**: one side deploying, changing versions, or pausing cannot require all other sides to change simultaneously.
+- **Tracing and error accountability**: when a record falls out of sync, teams must be able to pinpoint where the error happened, who owns it, and how to recover.
+
+Good integration requires **clear cross-system data and behavioral rules**, beyond URLs and JSON. For example, does `quantity` mean *sellable*, *physically in warehouse*, or *net after reservations*? If two sides interpret it differently, both requests and responses can be "schema-valid" while creating business discrepancies.
+
+### 2.4. Comparing the Three Contexts
+
+| Criterion | Product | Automation | System Integration |
 | --- | --- | --- | --- |
-| Tác nhân thường gặp | Người dùng qua web/mobile/backend | Scheduler, worker, quy trình nội bộ | ERP, CRM, hệ thống đối tác, dịch vụ khác |
-| Điều kích hoạt | Hành động người dùng | Lịch, sự kiện, hàng đợi công việc | Sự kiện nghiệp vụ, lời gọi trực tiếp, đồng bộ theo lịch |
-| Tác động khi chậm | Trải nghiệm kém, người dùng chờ | Trễ báo cáo hoặc tiến độ job | Dữ liệu giữa hệ thống lệch, nghiệp vụ liên hệ thống bị trì hoãn |
-| Đặc tính tải | Nhiều request nhỏ, có giờ cao điểm | Có thể đọc/ghi theo lô, tải định kỳ | Theo sự kiện hoặc lưu lượng liên tục giữa các hệ thống |
-| Yêu cầu về lỗi | Thông báo và xử lý trạng thái người dùng | Retry có giới hạn, checkpoint, cảnh báo | Retry/đối soát, chống trùng, theo dõi hai phía |
-| Ràng buộc bảo mật | Danh tính và quyền người dùng | Danh tính workload, phạm vi job | Danh tính hệ thống/đối tác, phân quyền và ranh giới dữ liệu |
-| Rủi ro thay đổi | Gãy giao diện hoặc tính năng | Job âm thầm sai hoặc ngừng chạy | Mất tương thích giữa các bên phát hành độc lập |
+| Typical actor | End users via web/mobile/backend | Schedulers, workers, internal workflows | ERP, CRM, partner systems, peer services |
+| Trigger | User action | Schedules, events, job queues | Business events, direct calls, scheduled syncs |
+| Impact of slowness | Poor UX, users waiting | Delayed reports or job progress | Cross-system data drift, delayed cross-system business processes |
+| Traffic profile | Many small requests, peak hours | Batch reads/writes, periodic bursts | Event-driven or steady cross-system traffic |
+| Error requirements | User messaging and state handling | Bounded retries, checkpoints, alerts | Retries/reconciliation, deduplication, bilateral tracking |
+| Security constraints | User identity and permissions | Workload identity, job scope | System/partner identity, authorization, and data boundaries |
+| Change risk | Broken UI or features | Jobs silently misbehaving or halting | Broken compatibility across independently releasing parties |
 
-Các cột **không loại trừ nhau**. Ví dụ, một job đối soát tích hợp là cả tự động hóa lẫn tích hợp hệ thống; một API phục vụ sản phẩm có thể đồng thời là API cho đối tác.
+These columns are **not mutually exclusive**. For instance, an integration reconciliation job is both automation and system integration; a product-facing API can simultaneously serve partners.
 
-## 3. Cùng một API, ba cách sử dụng khác nhau
+## 3. One API, Three Different Usage Patterns
 
-Giả sử dịch vụ kho công bố các khả năng sau (đây là thiết kế minh họa):
+Suppose the inventory service publishes the following capabilities (illustrative design):
 
-| Khả năng | Endpoint/giao diện | Dùng để làm gì? |
+| Capability | Endpoint/Interface | Purpose |
 | --- | --- | --- |
-| Đọc lượng có thể bán | `GET /v1/inventory/{sku}?warehouseId={id}` | Sản phẩm hiển thị khả dụng; job/ERP kiểm tra dữ liệu. |
-| Đọc danh sách tồn kho | `GET /v1/inventory?cursor={cursor}&limit={n}` | Job thu thập dữ liệu phân trang. |
-| Yêu cầu giữ hàng | `POST /v1/reservations` | Backend bán hàng tạo yêu cầu giữ hàng sau khi khách đặt mua. |
-| Tra kết quả giữ hàng | `GET /v1/reservations/{id}` | Bên gọi theo dõi trạng thái và đối soát khi response bị mất. |
-| Thông báo biến động | Webhook sự kiện `inventory.changed` | ERP nhận thông tin thay đổi sau khi được phát hành. |
+| Read sellable stock | `GET /v1/inventory/{sku}?warehouseId={id}` | Product displays availability; job/ERP checks data. |
+| List inventory records | `GET /v1/inventory?cursor={cursor}&limit={n}` | Job collects paginated data. |
+| Request reservation | `POST /v1/reservations` | Sales backend creates a reservation after customer checkout. |
+| Check reservation result | `GET /v1/reservations/{id}` | Caller tracks status and reconciles when responses are lost. |
+| Change notifications | `inventory.changed` event webhook | ERP receives updates after changes are published. |
 
-### 3.1. Sản phẩm tra tồn kho
+### 3.1. Product Checking Stock
 
 ```http
 GET /v1/inventory/SKU-101?warehouseId=WH-HCM HTTP/1.1
@@ -154,7 +154,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Response ví dụ:
+Example response:
 
 ```http
 HTTP/1.1 200 OK
@@ -169,11 +169,11 @@ Cache-Control: private, max-age=5
 }
 ```
 
-Ở đây `availableQuantity` là **số lượng có thể bán tại thời điểm hệ thống trả dữ liệu**, còn `updatedAt` là mốc thời gian của dữ liệu theo cách API định nghĩa. `Cache-Control: private, max-age=5` chỉ là một chính sách cache **minh họa**, cần cân nhắc theo tính nhạy cảm và mức độ chấp nhận dữ liệu cũ. Con số 5 không phải lời hứa rằng sản phẩm chắc chắn vẫn còn khi khách nhấn mua.
+Here `availableQuantity` is the **sellable quantity at the time the system returned the data**, and `updatedAt` is the data timestamp as defined by the API. `Cache-Control: private, max-age=5` is purely an **illustrative** caching policy, to be evaluated against sensitivity and staleness tolerance. The number 5 is not a promise that the item will still be available when the shopper clicks buy.
 
-### 3.2. Sản phẩm giữ hàng bằng thao tác riêng
+### 3.2. Product Reserving Stock via a Dedicated Operation
 
-Ứng dụng gửi request từ backend sau khi xác định danh tính và điều kiện đặt hàng:
+The application sends a request from its backend after verifying identity and ordering conditions:
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -192,7 +192,7 @@ Idempotency-Key: checkout-0042
 }
 ```
 
-Response thành công:
+Successful response:
 
 ```http
 HTTP/1.1 201 Created
@@ -206,13 +206,13 @@ Location: /v1/reservations/res_8472
 }
 ```
 
-Hợp đồng phải nói rõ `201` nghĩa là **bản ghi giữ hàng đã tạo** và `"reserved"` nghĩa là **hàng đã được giữ theo quy tắc nghiệp vụ**, nếu đó là cam kết thực sự của server. Nếu xử lý bất đồng bộ, một thiết kế khác có thể trả `202 Accepted` cùng mã thao tác để tra cứu tiến độ; hai cách thiết kế **không có ý nghĩa giống nhau**. Khi hàng không đủ, hệ thống có thể trả `409 Conflict` hoặc mã khác được quy định nhất quán, với body lỗi cho biết loại xung đột.
+The contract must clarify that `201` means **the reservation record was created** and `"reserved"` means **stock was reserved per business rules**, if that is the server's actual commitment. For asynchronous processing, an alternative design could return `202 Accepted` with an operation ID for polling progress; the two designs **do not share the same meaning**. When stock is insufficient, the system can return `409 Conflict` or another consistently defined status, with an error body identifying the conflict type.
 
-`Idempotency-Key` chỉ có tác dụng nếu **server triển khai và công bố** cơ chế chống xử lý lặp. Khi client timeout sau khi gửi `POST`, không thể kết luận thao tác thất bại; cần dùng khóa an toàn lặp hoặc tra cứu theo mã đơn nghiệp vụ.
+`Idempotency-Key` only takes effect if the **server implements and publishes** deduplication handling. When a client times out after sending `POST`, it cannot conclude the operation failed; it must use a safe retry key or look up by business order ID.
 
-### 3.3. Job tự động đọc tồn kho nhiều trang
+### 3.3. Automated Job Reading Paginated Inventory
 
-Job đối soát không nên đoán rằng `GET /v1/inventory` trả toàn bộ SKU. API có thể quy định:
+A reconciliation job must not assume `GET /v1/inventory` returns every SKU. The API can specify:
 
 ```http
 GET /v1/inventory?limit=100 HTTP/1.1
@@ -234,13 +234,13 @@ Accept: application/json
 }
 ```
 
-Job tiếp tục gửi `GET /v1/inventory?cursor=cursor-next-page&limit=100` cho tới khi `nextCursor` là `null` (theo ví dụ hợp đồng này). Điều kiện kết thúc, cách sử dụng và thời hạn cursor cần được tài liệu hóa. **Phân trang một tập dữ liệu đang thay đổi** có thể tạo trùng hoặc bỏ sót nếu API không hỗ trợ snapshot/định nghĩa thứ tự phù hợp; không nên coi phân trang là bảo đảm nhất quán tức thời.
+The job continues sending `GET /v1/inventory?cursor=cursor-next-page&limit=100` until `nextCursor` is `null` (per this example contract). Termination conditions, usage, and cursor expiration must be documented. **Paginating over a changing dataset** can produce duplicates or omissions unless the API supports snapshots or suitable ordering guarantees; pagination should not be assumed to guarantee point-in-time consistency.
 
-Một job đáng tin cậy phải ghi lại tiến độ, giới hạn mức đồng thời, xử lý `429`/`503` theo chính sách, phát hiện lỗi một phần và cảnh báo nếu số liệu không đủ. Nếu chỉ một trang lỗi, job không nên tuyên bố báo cáo toàn bộ là hoàn tất.
+A reliable job must persist progress, bound concurrency, handle `429`/`503` per policy, detect partial failures, and alert if data is incomplete. If even one page fails, the job must not declare the full report complete.
 
-### 3.4. ERP nhận thông báo tồn kho thay đổi
+### 3.4. ERP Receiving Inventory Change Notifications
 
-Thay vì liên tục hỏi dữ liệu, ERP có thể nhận **webhook** nếu API kho hỗ trợ. Đây là một HTTP request **do kho chủ động gửi đến endpoint ERP đã đăng ký**, không phải response của request tra cứu trước đó.
+Instead of polling continuously, the ERP can receive **webhooks** if the inventory API supports them. This is an HTTP request **proactively sent by the inventory service to the registered ERP endpoint**, not a response to a prior lookup request.
 
 ```http
 POST /integrations/warehouse/events HTTP/1.1
@@ -261,138 +261,138 @@ X-Webhook-Signature: <signature>
 }
 ```
 
-Tên header và schema trên là **quy ước minh họa**, cần ghi cụ thể trong hợp đồng webhook. Bên nhận nên kiểm tra chữ ký và thời hạn thông điệp theo cơ chế hai bên thống nhất, từ chối dữ liệu không hợp lệ, **chống xử lý trùng bằng `eventId`** và chuẩn bị cho khả năng sự kiện đến muộn hoặc không đúng thứ tự. Chữ ký không tự giải quyết phát lại nếu thiếu cơ chế kiểm tra thời gian/nonce và chống trùng.
+The header names and schema above are **illustrative conventions** that must be documented explicitly in the webhook contract. The receiver should verify the signature and message freshness per agreed mechanisms, reject invalid payloads, **deduplicate using `eventId`**, and prepare for late or out-of-order events. Signatures alone do not prevent replay attacks without timestamp/nonce checks and deduplication.
 
-ERP có thể trả `2xx` để xác nhận **đã tiếp nhận** theo thỏa thuận; nếu nó cần xử lý dài, nên ghi sự kiện vào nơi lưu bền vững hoặc hàng đợi nội bộ trước khi xác nhận. Hợp đồng phải nói rõ khi nào provider gửi lại, gửi lại bao nhiêu lần, cách tra cứu sự kiện thiếu và cách xử lý quá hạn. Việc dùng webhook **không tự tạo bảo đảm exactly once**.
+The ERP can return `2xx` to acknowledge **receipt** as agreed; if it requires lengthy processing, it should persist the event to durable storage or an internal queue before acknowledging. The contract must clarify when the provider retries, how many times, how to query missed events, and how expirations are handled. Using webhooks **does not automatically provide an exactly-once guarantee**.
 
-## 4. Chọn cách giao tiếp phù hợp với nhu cầu
+## 4. Choosing the Right Communication Pattern for the Need
 
-Không phải mọi bước nghiệp vụ đều thích hợp với một request HTTP đồng bộ. Quyết định phụ thuộc vào mức độ cần phản hồi ngay, khối lượng dữ liệu, khả năng chịu gián đoạn và mức nhất quán mong muốn.
+Not every business step fits a synchronous HTTP request. The choice depends on how urgently a response is needed, data volume, fault tolerance, and desired consistency.
 
-| Mô hình | Thích hợp khi | Cần tính đến |
+| Pattern | Suitable When | Considerations |
 | --- | --- | --- |
-| **Request–response đồng bộ** | Giao diện cần trả kết quả ngay; đọc tài nguyên; tạo thao tác ngắn. | Latency, timeout, lỗi mạng không rõ kết quả, tải đỉnh. |
-| **Polling** | Cần biết tiến độ, sự kiện thay đổi không quá thường xuyên, bên kia không phát thông báo. | Tần suất hỏi, rate limit, độ trễ phát hiện, chi phí. |
-| **Webhook** | Provider muốn thông báo thay đổi gần thời gian thực cho consumer. | Xác thực bên gửi, chống trùng, retry, đến sai thứ tự, endpoint nhận phải sẵn sàng. |
-| **Queue / event broker** | Hệ thống cần đệm tải, tách thời điểm sản xuất và xử lý, nhiều consumer. | Delivery semantics, replay, theo dõi backlog, thứ tự, lưu trữ và xử lý lỗi. |
-| **Batch/file theo lịch** | Đồng bộ tập dữ liệu lớn hoặc hệ thống legacy hỗ trợ tốt dạng lô. | Tính mới dữ liệu, đối soát, định dạng file, quy tắc chạy lại. |
+| **Synchronous request–response** | UI needs immediate results; reading resources; short mutations. | Latency, timeouts, ambiguous network errors, peak load. |
+| **Polling** | Tracking progress; infrequent changes; the other side does not push notifications. | Poll frequency, rate limits, detection lag, overhead. |
+| **Webhook** | Provider wants to notify consumers of changes near real time. | Sender verification, deduplication, retries, out-of-order delivery, receiver endpoint availability. |
+| **Queue / event broker** | Systems need load buffering, decoupled producer/consumer timing, multiple consumers. | Delivery semantics, replay, backlog monitoring, ordering, retention, and error handling. |
+| **Scheduled batch/file** | Syncing large datasets or legacy systems oriented around batches. | Data freshness, reconciliation, file formats, rerun rules. |
 
-Một API có thể phối hợp các mô hình: client gửi `POST` tạo tác vụ, server trả `202 Accepted` và ID; client `GET` trạng thái hoặc nhận webhook khi hoàn tất. Nếu server đưa công việc vào queue, response chỉ nên hứa điều mà server đã thực sự bảo đảm, chẳng hạn “đã ghi nhận để xử lý” thay vì khẳng định thành công nghiệp vụ.
+An API can combine patterns: the client sends `POST` to create a job, the server returns `202 Accepted` and an ID; the client polls `GET` status or receives a webhook upon completion. If the server enqueues work, the response must promise only what the server has actually guaranteed—such as "accepted for processing" rather than asserting business completion.
 
 ```mermaid
 sequenceDiagram
-    participant U as Ứng dụng bán hàng
-    participant A as API kho
-    participant Q as Queue / xử lý nền
+    participant U as Sales app
+    participant A as Inventory API
+    participant Q as Queue / background worker
     participant R as ERP
-    participant J as Job đối soát
+    participant J as Reconciliation job
     U->>A: POST /v1/reservations
-    A-->>U: 201 Created (giữ hàng thành công)
-    A->>Q: Công bố biến động sau khi ghi bền vững
+    A-->>U: 201 Created (reserved successfully)
+    A->>Q: Publish change after durable write
     Q->>R: inventory.changed (webhook / event)
-    R-->>Q: Xác nhận nhận thông điệp
-    J->>A: Đọc dữ liệu định kỳ để đối soát
-    A-->>J: Trang dữ liệu / kết quả
+    R-->>Q: Acknowledge message receipt
+    J->>A: Periodically read data to reconcile
+    A-->>J: Data pages / results
 ```
 
-Sơ đồ diễn đạt hành vi mong muốn; bảo đảm **ghi trạng thái nghiệp vụ và phát sự kiện không bị lệch** đòi hỏi cơ chế triển khai phù hợp (ví dụ transactional outbox khi thích hợp). Không có cam kết giao dịch nguyên tử xuyên Internet chỉ vì hai bên dùng chung một API.
+The diagram shows the intended behavior; ensuring **business state writes and event publication do not drift** requires proper implementation mechanisms (such as transactional outbox where appropriate). There is no atomic distributed transaction across the Internet simply because two sides share an API.
 
-## 5. Thiết kế hợp đồng cho nhiều loại consumer
+## 5. Designing Contracts for Diverse Consumers
 
-### 5.1. Rõ ngữ nghĩa trước khi chọn endpoint
+### 5.1. Clarify Semantics Before Picking Endpoints
 
-Trước khi quyết định path/method, cần trả lời bằng ngôn ngữ nghiệp vụ:
+Before choosing paths and methods, answer in business terms:
 
-- “Tồn kho” là số lượng thực tế, khả dụng để bán, đang giữ hay đang về?
-- Một yêu cầu giữ hàng có hạn sử dụng không? Khi hết hạn sẽ hoàn lại hàng ra sao?
-- Ai sở hữu mã `externalOrderId`? Có duy nhất toàn hệ thống hay theo cửa hàng?
-- Khi số lượng thay đổi, cập nhật giữa hai hệ thống được xem là tức thời hay có độ trễ cho phép?
+- Is "inventory" physical quantity, sellable quantity, reserved, or in-transit?
+- Does a reservation expire? When it expires, how is stock returned?
+- Who owns `externalOrderId`? Is it globally unique or scoped per store?
+- When quantities change, is the update across two systems considered immediate or subject to acceptable lag?
 
-Hai API có thể cùng trả JSON với trường `quantity` nhưng ý nghĩa khác nhau. Đối với tích hợp, **đúng ý nghĩa** quan trọng ngang với **đúng định dạng**.
+Two APIs can both return JSON with a `quantity` field yet mean different things. For integration, **accurate meaning** matters just as much as **valid format**.
 
-### 5.2. Thiết kế tài nguyên và dữ liệu ổn định
+### 5.2. Designing Stable Resources and Data
 
-Đặt tên nhất quán (`/v1/inventory`, `/v1/reservations`), dùng HTTP method đúng ý định, định nghĩa kiểu dữ liệu và các ràng buộc. Với timestamp, xác định chuẩn thời gian (ví dụ UTC RFC 3339), độ chính xác và ý nghĩa mốc. Với số tiền, tránh mập mờ đơn vị tiền tệ và phép làm tròn; với số lượng, cần rõ đơn vị và hỗ trợ số thập phân hay chỉ số nguyên.
+Name consistently (`/v1/inventory`, `/v1/reservations`), use HTTP methods per intent, and define data types and constraints. For timestamps, specify the time standard (e.g., UTC RFC 3339), precision, and meaning of the instant. For monetary amounts, eliminate currency and rounding ambiguity; for quantities, clarify units and whether decimals or integers only are supported.
 
-Trả dữ liệu vừa đủ theo nhu cầu; các endpoint danh sách cần giới hạn trang, bộ lọc và quy tắc sắp xếp. Nếu nhiều consumer có cách dùng khác biệt rõ rệt, có thể tạo endpoint chuyên biệt hoặc tầng **Backend for Frontend (BFF)** để tối ưu cho sản phẩm, đồng thời giữ một hợp đồng lõi nhất quán.
+Return enough data for the need; list endpoints require page limits, filters, and sort rules. If different consumers have sharply divergent needs, you can create specialized endpoints or a **Backend for Frontend (BFF)** layer to optimize the product while preserving a consistent core contract.
 
-### 5.3. Định nghĩa lỗi theo hành động consumer cần thực hiện
+### 5.3. Defining Errors by the Action Consumers Must Take
 
-| Tình huống | Một mã HTTP có thể dùng | Hành động cần rõ trong hợp đồng |
+| Scenario | Possible HTTP Code | Action to Clarify in the Contract |
 | --- | --- | --- |
-| Thiếu/không hợp lệ thông tin xác thực | `401 Unauthorized` | Lấy lại credential hoặc yêu cầu đăng nhập. |
-| Không được phép truy cập kho | `403 Forbidden` | Không retry vô hạn; yêu cầu quyền phù hợp. |
-| Request sai schema | `400 Bad Request` hoặc `422 Unprocessable Content` | Sửa payload theo chi tiết validation. |
-| Giữ hàng khi không còn đủ số lượng | `409 Conflict` (ví dụ thiết kế) | Tải lại khả dụng, hỏi khách thay đổi số lượng. |
-| Gọi quá nhanh | `429 Too Many Requests` | Hạn chế tốc độ, cân nhắc `Retry-After` nếu có. |
-| Dịch vụ tạm không khả dụng | `503 Service Unavailable` | Retry có giới hạn nếu an toàn, hoặc hoãn tác vụ. |
-| Kết nối mất sau khi gửi thao tác tạo mới | Không có HTTP response | Tra cứu kết quả hoặc retry có chống trùng; không tự suy ra server đã rollback. |
+| Missing/invalid credentials | `401 Unauthorized` | Refresh credentials or prompt login. |
+| Forbidden from accessing warehouse | `403 Forbidden` | Do not retry infinitely; request proper permissions. |
+| Request fails schema | `400 Bad Request` or `422 Unprocessable Content` | Fix payload using validation details. |
+| Reserving when stock is insufficient | `409 Conflict` (design example) | Refresh availability, ask customer to adjust quantity. |
+| Calling too fast | `429 Too Many Requests` | Slow down, honor `Retry-After` if present. |
+| Service temporarily unavailable | `503 Service Unavailable` | Retry with limits if safe, or defer task. |
+| Connection lost after sending create request | No HTTP response | Look up outcome or retry with deduplication; do not assume server rolled back. |
 
-Cùng một mã HTTP không tự xác định cách xử lý mọi lỗi nghiệp vụ. **Body lỗi** nên có mã lỗi ổn định và thông điệp đủ hiểu; nếu dùng Problem Details (RFC 9457) phải công bố schema/loại lỗi. Tránh tiết lộ stack trace, credential, dữ liệu nhạy cảm trong body lỗi.
+An HTTP status code alone does not dictate how to handle every business error. The **error body** should carry a stable error code and clear message; if using Problem Details (RFC 9457), publish error schemas and types. Avoid exposing stack traces, credentials, or sensitive data in error bodies.
 
-### 5.4. Bảo mật theo danh tính và nhiệm vụ
+### 5.4. Security by Identity and Role
 
-Một API đa mục đích thường phải phục vụ **nhiều đối tượng quyền**:
+A multi-purpose API typically serves **multiple permission profiles**:
 
-- App bán hàng chỉ được tra cứu kho/vùng thuộc phạm vi của mình và yêu cầu giữ hàng theo quyền nghiệp vụ.
-- Job báo cáo có thể được quyền **đọc nhiều dữ liệu** nhưng không được sửa.
-- ERP đối tác có thể chỉ được nhận sự kiện, tra trạng thái hoặc gọi những endpoint được cấp phép.
+- The sales app may only query warehouses/regions within its scope and request reservations per business rights.
+- A reporting job may hold **broad read privileges** without write permissions.
+- A partner ERP may only receive events, check status, or call expressly permitted endpoints.
 
-TLS bảo vệ đường truyền phù hợp cấu hình; OAuth 2.0/JWT, mTLS, API key hay cơ chế khác là lựa chọn xác thực tùy hệ thống. **Có danh tính hợp lệ không đồng nghĩa được phép xem mọi tài nguyên**. Mỗi request cần được kiểm tra quyền trên đối tượng cụ thể. Đặt bí mật trong secret manager hoặc cơ chế bảo vệ tương đương; không đưa token vào URL, log hoặc frontend công khai.
+TLS protects transport when properly configured; OAuth 2.0/JWT, mTLS, API keys, or other schemes are authentication choices depending on the system. **Having a valid identity does not mean permission to view every resource**. Every request must authorize access to the specific object. Store secrets in a secret manager or equivalent protection; never place tokens in URLs, logs, or public frontends.
 
-### 5.5. Giữ ổn định khi nhiều bên triển khai độc lập
+### 5.5. Staying Stable When Parties Deploy Independently
 
-Một thay đổi “nhỏ” bên provider có thể gây lỗi ở nhiều consumer:
+A "small" provider change can break many consumers:
 
-| Thay đổi | Tác động có thể xảy ra |
+| Change | Potential Impact |
 | --- | --- |
-| Đổi `availableQuantity` thành `quantity` | Consumer cũ không đọc được trường quen thuộc. |
-| Đổi kiểu từ số sang chuỗi | Parser hoặc tính toán phía client có thể lỗi. |
-| Biến trường tùy chọn thành bắt buộc | Request của job/đối tác cũ bị từ chối. |
-| Đổi ý nghĩa `"reserved"` | Consumer vẫn parse được nhưng ra quyết định nghiệp vụ sai. |
-| Thêm field response | Thường thuận lợi cho client bỏ qua trường lạ, nhưng client strict-schema có thể lỗi. |
-| Thay thuật toán phân trang hoặc ý nghĩa cursor | Tác vụ tự động có thể bỏ sót hoặc lặp dữ liệu. |
+| Rename `availableQuantity` to `quantity` | Old consumers fail to read the expected field. |
+| Change type from number to string | Client parsers or calculations may break. |
+| Turn an optional field into required | Requests from old jobs/partners get rejected. |
+| Change the meaning of `"reserved"` | Consumers parse it fine yet make wrong business decisions. |
+| Add a response field | Usually fine for clients ignoring unknown fields, yet strict-schema clients may break. |
+| Change pagination algorithm or cursor meaning | Automated tasks may skip or duplicate records. |
 
-Versioning (`/v1` hoặc cơ chế khác) giúp quản lý hợp đồng, nhưng **đánh số phiên bản không tự bảo đảm tương thích**. Cần chính sách phát hành và ngừng hỗ trợ, thử nghiệm hợp đồng, ví dụ request/response, tài liệu thay đổi và phối hợp với consumer quan trọng. Dùng OpenAPI để mô tả HTTP API có thể giúp tạo tài liệu và kiểm thử schema; những quy tắc như tính duy nhất, retry, trạng thái nghiệp vụ và quyền vẫn phải được mô tả rõ ngoài các kiểu dữ liệu.
+Versioning (`/v1` or another mechanism) helps govern contracts, yet **version numbering does not guarantee compatibility on its own**. You need release and deprecation policies, contract tests, request/response examples, changelogs, and coordination with key consumers. Using OpenAPI to describe HTTP APIs assists with documentation and schema testing; rules like uniqueness, retries, business states, and permissions still must be spelled out beyond data types.
 
-### 5.6. Hiệu năng và vận hành là một phần của hợp đồng
+### 5.6. Performance and Operations Are Part of the Contract
 
-Nên công bố giới hạn thực tế: kích thước request/response, `limit` tối đa, rate limit/quota, timeout khuyến nghị, chính sách cache, retry và cách liên hệ khi có sự cố. Đồng thời theo dõi **độ trễ, tỷ lệ lỗi, lưu lượng, số lượng retry và kết quả nghiệp vụ**, vì một job có thể nhận toàn `2xx` nhưng thiếu dữ liệu do đọc chưa hết trang.
+Publish practical limits: request/response size caps, maximum `limit`, rate limits/quotas, recommended timeouts, caching policies, retries, and incident contacts. Also monitor **latency, error rates, throughput, retry counts, and business outcomes**, since a job can receive all `2xx` responses yet miss data due to incomplete pagination.
 
-Để xử lý sự cố xuyên hệ thống, có thể truyền **request ID/correlation ID**, trace context (`traceparent` theo W3C Trace Context khi áp dụng) và lưu log có kiểm soát. Những giá trị này cần được chuẩn hóa và không được dùng làm căn cứ xác thực người gọi.
+For cross-system troubleshooting, propagate **request IDs/correlation IDs** and trace context (`traceparent` per W3C Trace Context where applicable), and log safely. These identifiers should be standardized and never used as proof of caller authentication.
 
-## 6. Quy trình chọn thiết kế API theo mục tiêu
+## 6. Process for Choosing API Design by Goal
 
-Một chuỗi câu hỏi giúp tránh xây endpoint chỉ vì “cần API”:
+A sequence of questions helps prevent building endpoints just because "we need an API":
 
-1. **Nêu kết quả nghiệp vụ**: ai cần làm gì, dữ liệu nào được xem là đúng, hệ thống nào sở hữu nó?
-2. **Nhận diện consumer và tần suất**: có người dùng đang chờ, job theo lịch hay đối tác đồng bộ liên tục?
-3. **Chọn mức đồng bộ**: cần xác nhận hoàn tất ngay, tiếp nhận xử lý nền, polling trạng thái hay phát sự kiện?
-4. **Định nghĩa hợp đồng**: tài nguyên, method, request/response, schema, lỗi, quyền, phân trang và version.
-5. **Xác định tình huống thất bại**: network timeout, nhận trùng, gửi trùng, sự kiện đến muộn, dữ liệu xung đột, job lỗi một phần.
-6. **Thống nhất giới hạn vận hành**: timeout, rate limit, backoff, cache, độ trễ cập nhật, cách theo dõi và đối soát.
-7. **Kiểm chứng qua các consumer thực tế**: mô phỏng luồng người dùng, chạy thử job khôi phục sau lỗi, kiểm thử tương thích với hệ thống tích hợp.
+1. **State the business outcome**: who needs to do what, which data counts as authoritative, and which system owns it?
+2. **Identify consumers and cadence**: is a user waiting, a job running on schedule, or a partner syncing continuously?
+3. **Select synchronicity level**: is immediate completion confirmation needed, background acceptance, status polling, or event emission?
+4. **Define the contract**: resources, methods, requests/responses, schemas, errors, permissions, pagination, and versioning.
+5. **Identify failure modes**: network timeouts, duplicate receives, duplicate sends, late events, conflicting data, partial job failures.
+6. **Align on operational limits**: timeouts, rate limits, backoff, caching, update lag, monitoring, and reconciliation.
+7. **Validate across real consumers**: simulate user flows, test job failure recovery, and run compatibility tests with integrated systems.
 
-Đặc biệt, trước khi cho phép một consumer retry `POST`, phải biết **hậu quả của việc gửi trùng**. Trước khi cho phép một consumer tin dữ liệu nhận qua webhook, phải quy định **tính xác thực, khả năng lặp/sai thứ tự và đối soát**. Trước khi thay schema, phải biết consumer nào đang phụ thuộc vào các trường hiện có.
+In particular, before allowing a consumer to retry `POST`, understand the **consequences of duplicate delivery**. Before letting a consumer trust webhook data, specify **authenticity, duplicate/out-of-order possibility, and reconciliation**. Before altering a schema, know which consumers depend on existing fields.
 
-## 7. Bài tập áp dụng: chọn API cho ba tình huống
+## 7. Applied Exercises: Choosing APIs for Three Scenarios
 
-**Tình huống 1: Người mua mở trang sản phẩm và cần biết còn hàng không.**
+**Scenario 1: A shopper opens a product page and needs to know if it is in stock.**
 
-Gợi ý: dùng endpoint đọc dữ liệu tồn kho nhanh, trả đủ trường để hiển thị. Cân nhắc cache ngắn và chú thích đó là snapshot. Khi đặt mua, dùng endpoint giữ hàng có kiểm soát đồng thời, không căn cứ duy nhất vào snapshot trước đó.
+Suggestion: use a fast inventory-read endpoint returning enough fields to display. Consider short caching and note it is a snapshot. At checkout, use a concurrency-controlled reservation endpoint rather than relying solely on the earlier snapshot.
 
-**Tình huống 2: Job tổng hợp tồn kho mỗi sáng phải xử lý hơn 100.000 SKU.**
+**Scenario 2: A nightly inventory aggregation job must process over 100,000 SKUs.**
 
-Gợi ý: dùng phân trang/batch có giới hạn, quyền đọc dành cho workload, checkpoint, metric và cảnh báo. Thiết kế cách đọc nhất quán khi dữ liệu thay đổi trong lúc quét; tôn trọng rate limit và khôi phục sau lỗi.
+Suggestion: use bounded pagination/batching, workload-scoped read permissions, checkpoints, metrics, and alerts. Design consistent reads while data mutates during scanning; respect rate limits and recover from errors.
 
-**Tình huống 3: ERP cần nhận thông tin ngay khi kho thay đổi và chịu được gián đoạn 15 phút.**
+**Scenario 3: The ERP needs updates immediately when inventory changes and must tolerate 15-minute outages.**
 
-Gợi ý: cân nhắc webhook/sự kiện để nhận gần thời gian thực, kèm cơ chế retry, xác minh chữ ký, chống trùng, lưu bền vững trước khi xác nhận và một luồng đối soát để bù sự kiện bị thiếu. “Chịu gián đoạn 15 phút” cần được chuyển thành yêu cầu về thời hạn lưu/số lần retry và độ trễ đồng bộ cho phép.
+Suggestion: consider webhooks/events for near-real-time delivery, paired with retries, signature verification, deduplication, durable persistence before acknowledgment, and a reconciliation flow to backfill missed events. "Tolerating a 15-minute outage" must translate into retention window/retry count requirements and acceptable sync lag.
 
-**Câu hỏi kiểm tra hiểu biết:** một API trả `200 OK` khi job đọc trang đầu, nhưng dữ liệu báo cáo thiếu 40% SKU. Vấn đề này thuộc HTTP hay thuộc cách dùng hợp đồng? **Trả lời:** HTTP request đầu đã thành công, nhưng job có thể chưa xử lý hết `nextCursor`, hoặc dữ liệu thay đổi trong lúc phân trang. Cần xem hợp đồng phân trang, logic job và quy tắc nhất quán, không chỉ nhìn status `200`.
+**Comprehension check:** an API returns `200 OK` when a job reads the first page, yet the report misses 40% of SKUs. Is this an HTTP issue or a contract-usage issue? **Answer:** the first HTTP request succeeded, yet the job may have failed to follow `nextCursor`, or data mutated during pagination. Check the pagination contract, job logic, and consistency rules rather than looking solely at status `200`.
 
-## Ghi nhớ
+## Key Takeaways
 
-API đóng vai trò **hợp đồng trao đổi ổn định** giữa provider và consumer. Với **sản phẩm**, nó giúp tạo tính năng và trải nghiệm người dùng. Với **tự động hóa**, nó giúp máy thực hiện công việc lặp lại một cách có kiểm soát. Với **tích hợp hệ thống**, nó giúp các ứng dụng độc lập phối hợp dữ liệu và quy trình dù khác chủ sở hữu và lịch vận hành.
+An API serves as a **stable exchange contract** between provider and consumer. For **products**, it enables user features and experiences. For **automation**, it enables machines to execute repetitive tasks safely. For **system integration**, it enables independent applications to coordinate data and workflows despite differing owners and operating schedules.
 
-Điểm thiết kế chung là **công bố chính xác ý nghĩa nghiệp vụ và hành vi khi có lỗi**; sau đó điều chỉnh cơ chế giao tiếp, quyền truy cập, phân trang, hiệu năng, retry, quan sát và phiên bản theo nhu cầu từng consumer. Khi các phần này rõ ràng, một API có thể trở thành năng lực dùng lại lâu dài mà không buộc mọi hệ thống phải biết chi tiết triển khai của nhau.
+The common design principle is to **publish accurate business semantics and failure behavior**; then tailor communication patterns, access permissions, pagination, performance, retries, observability, and versioning to each consumer's needs. When these parts are explicit, an API becomes a durable reusable capability without forcing every system to know each other's implementation details.

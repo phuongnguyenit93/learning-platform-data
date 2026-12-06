@@ -1,31 +1,31 @@
-# Đọc một vùng dữ liệu thành cây để xử lý cục bộ
+# Reading a Data Region as a Tree for Local Processing
 
-Khi viết custom deserializer trong Jackson, đôi khi ứng dụng không cần xử lý toàn bộ JSON theo từng token. Thay vào đó, một property có cấu trúc linh hoạt hoặc thay đổi theo loại sự kiện, trong khi phần còn lại của DTO vẫn có schema cố định. Ta có thể đọc riêng giá trị của property đó thành một cây `JsonNode`, kiểm tra các trường cần thiết, rồi chuyển một phần node sang kiểu Java phù hợp.
+When writing a custom deserializer in Jackson, sometimes the application does not need to process the entire JSON token by token. Instead, one property has a flexible structure or varies by event type, while the rest of the DTO still has a fixed schema. You can read just that property's value as a `JsonNode` tree, inspect the required fields, and then convert part of the node into the appropriate Java type.
 
-Đây là cách kết hợp **Streaming API** với **Tree Model**: parser vẫn đọc document bên ngoài theo luồng và Databind vẫn xử lý các property khác như bình thường; custom deserializer chỉ materialize vùng JSON mà nó chịu trách nhiệm thành cây cục bộ.
+This combines the **Streaming API** with the **Tree Model**: the parser still reads the outer document as a stream and Databind handles the other properties as usual; the custom deserializer only materializes the JSON region it is responsible for into a local tree.
 
-Ví dụ một envelope có `eventId`, `receivedAt` và `payload`. Cấu trúc `payload` thay đổi theo `kind`, nên custom deserializer có thể đọc riêng payload thành `JsonNode`, xem `kind`, rồi chuyển `data` thành DTO tương ứng. Những field bên ngoài payload vẫn do Jackson bind trực tiếp vào `EventEnvelope`.
+For example, an envelope has `eventId`, `receivedAt`, and `payload`. The `payload` structure changes depending on `kind`, so the custom deserializer can read just the payload into a `JsonNode`, inspect `kind`, and convert `data` into the corresponding DTO. Fields outside the payload are still bound directly into `EventEnvelope` by Jackson.
 
-## 1. Vì sao cần đọc một vùng JSON thành cây?
+## 1. Why Read a JSON Region as a Tree?
 
-Có hai cách tiếp cận phổ biến khi xử lý JSON:
+There are two common approaches to processing JSON:
 
-- **Streaming API:** `JsonParser` đọc từng token. Cách này tiết kiệm bộ nhớ và kiểm soát chính xác thứ tự xử lý, nhưng code phải tự quản lý trạng thái object, array và field.
-- **Tree Model:** `JsonNode` biểu diễn JSON thành cây object/array/value. Cách này dễ truy cập theo tên trường và kiểm tra cấu trúc, nhưng cần giữ vùng JSON đã đọc trong bộ nhớ.
+- **Streaming API:** `JsonParser` reads token by token. This saves memory and tightly controls processing order, but code must manually manage object, array, and field state.
+- **Tree Model:** `JsonNode` represents JSON as a tree of objects, arrays, and values. This makes accessing by field name and inspecting structure easy, but requires holding the read JSON region in memory.
 
-Custom deserializer thường cần một điểm cân bằng. Ví dụ:
+Custom deserializers often need a balance. For example:
 
-- Một property có schema động, nhưng các property còn lại có kiểu rõ ràng.
-- Một trường `payload` có nhiều biến thể và cần xem discriminator trước khi chọn DTO.
-- Chỉ cần đọc một phần object để kiểm tra hoặc chuẩn hóa dữ liệu.
-- Muốn giữ lại một số field chưa biết trong dạng `JsonNode` để xử lý sau.
-- Muốn dùng các API tiện lợi như `path()`, `get()`, `isObject()`, `isArray()` trên vùng dữ liệu đang deserialize.
+- One property has a dynamic schema, while the remaining properties have clear types.
+- A `payload` field has multiple variants and needs a discriminator check before choosing a DTO.
+- You only need to read part of an object to validate or normalize data.
+- You want to retain some unknown fields as a `JsonNode` for later processing.
+- You want to use convenient APIs such as `path()`, `get()`, `isObject()`, `isArray()` on the region being deserialized.
 
-Trong các trường hợp này, không nhất thiết phải đọc toàn bộ document gốc bằng `ObjectMapper.readTree()`. Custom deserializer có thể đọc đúng value hiện tại mà Jackson giao cho nó.
+In these cases, you do not have to read the entire root document with `ObjectMapper.readTree()`. A custom deserializer can read just the current value that Jackson delegates to it.
 
-## 2. Parser đang đứng ở đâu khi custom deserializer được gọi?
+## 2. Where Is the Parser Positioned When a Custom Deserializer Is Called?
 
-Giả sử DTO bên ngoài:
+Suppose the outer DTO is:
 
 ```java
 public class EventEnvelope {
@@ -62,9 +62,9 @@ public class EventEnvelope {
 }
 ```
 
-Khi Databind đọc JSON và đến property `payload`, Jackson gọi `EventPayloadDeserializer.deserialize(...)`. Parser được đặt tại token đầu tiên của **giá trị payload**. Nếu payload là object, token hiện tại thường là `START_OBJECT`; nếu là array, token hiện tại là `START_ARRAY`; nếu là scalar, parser đứng ở token scalar tương ứng.
+When Databind reads JSON and reaches the `payload` property, Jackson calls `EventPayloadDeserializer.deserialize(...)`. The parser is positioned at the first token of the **payload value**. If `payload` is an object, the current token is typically `START_OBJECT`; if it is an array, the current token is `START_ARRAY`; if it is a scalar, the parser stands on the corresponding scalar token.
 
-JSON đầu vào:
+Input JSON:
 
 ```json
 {
@@ -84,13 +84,13 @@ JSON đầu vào:
 }
 ```
 
-Deserializer của `payload` chỉ nhận value tương ứng với object `payload`. Nó không nhận object `EventEnvelope` bên ngoài làm node hiện tại. Sau khi custom deserializer đọc xong payload, Jackson tiếp tục đọc các property còn lại của envelope theo luồng thông thường.
+The deserializer for `payload` receives only the value corresponding to the `payload` object. It does not receive the outer `EventEnvelope` object as its current node. After the custom deserializer finishes reading the payload, Jackson continues reading the remaining properties of the envelope in the normal stream.
 
-Đây là điểm mấu chốt của xử lý cục bộ: **vùng cây được tạo ra bắt đầu từ value mà deserializer đang phụ trách, không tự động bao gồm toàn bộ document gốc**.
+This is the key point of local processing: **the created tree starts at the value the deserializer is responsible for, and does not automatically include the entire root document**.
 
-## 3. Đọc value hiện tại thành JsonNode bằng ObjectCodec
+## 3. Reading the Current Value into JsonNode via ObjectCodec
 
-Trong custom deserializer, cách phổ biến là lấy `ObjectCodec` từ parser rồi gọi `readTree()`:
+Inside a custom deserializer, a common way is to obtain `ObjectCodec` from the parser and call `readTree()`:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -111,54 +111,54 @@ public class EventPayloadDeserializer extends StdDeserializer<EventPayload> {
     ) throws IOException {
         JsonNode payloadNode = parser.getCodec().readTree(parser);
 
-        // Xử lý riêng cây payloadNode tại đây.
+        // Process the local payloadNode tree here.
         return new EventPayload("unknown", payloadNode);
     }
 }
 ```
 
-`parser.getCodec()` thường là `ObjectMapper` hoặc một `ObjectCodec` tương thích do Jackson gắn với parser khi Databind gọi custom deserializer. `readTree(parser)` đọc một JSON value bắt đầu tại vị trí parser hiện tại và tạo node tương ứng.
+`parser.getCodec()` is usually an `ObjectMapper` or a compatible `ObjectCodec` attached to the parser by Jackson when Databind invokes the custom deserializer. `readTree(parser)` reads one JSON value starting at the parser's current position and produces the corresponding node.
 
-Với payload object, kết quả thường là `ObjectNode`; với payload array là `ArrayNode`; với scalar là node giá trị; với JSON null, tree API biểu diễn bằng `NullNode` nếu lời gọi đọc tree được thực hiện cho token null.
+For an object payload, the result is usually an `ObjectNode`; for an array payload, an `ArrayNode`; for a scalar, a value node; for JSON null, the tree API represents it as `NullNode` if the tree read call is made for the null token.
 
-Trong custom deserializer được gọi bởi `ObjectMapper`, codec thường đã có sẵn. Nếu deserializer cũng được gọi trong một môi trường tự tạo parser không gắn codec, hãy kiểm tra null và báo lỗi cấu hình rõ ràng thay vì giả định codec luôn tồn tại:
+In a custom deserializer invoked by `ObjectMapper`, the codec is usually already present. If the deserializer may also be invoked in an environment where a parser is manually created without a codec, check for null and report a clear configuration error rather than assuming a codec always exists:
 
 ```java
 ObjectCodec codec = parser.getCodec();
 if (codec == null) {
     throw JsonMappingException.from(
             parser,
-            "Parser cần ObjectCodec để đọc subtree thành JsonNode"
+            "Parser requires an ObjectCodec to read a subtree into JsonNode"
     );
 }
 
 JsonNode payloadNode = codec.readTree(parser);
 ```
 
-## 4. readTree() tiêu thụ một value, không phải một token đơn lẻ
+## 4. readTree() Consumes One Value, Not a Single Token
 
-Một lỗi thường gặp là nghĩ `readTree()` chỉ đọc token hiện tại. Trên thực tế, nó đọc toàn bộ value JSON tại vị trí parser đang đứng:
+A common mistake is thinking `readTree()` only reads the current token. In reality, it reads the entire JSON value at the parser's current position:
 
-- Nếu value là string, nó đọc string đó.
-- Nếu value là number hoặc boolean, nó đọc scalar tương ứng.
-- Nếu value là object, nó đọc object đến `END_OBJECT` tương ứng, bao gồm toàn bộ object con.
-- Nếu value là array, nó đọc array đến `END_ARRAY` tương ứng, bao gồm toàn bộ phần tử lồng nhau.
+- If the value is a string, it reads that string.
+- If the value is a number or boolean, it reads the corresponding scalar.
+- If the value is an object, it reads the object up to its matching `END_OBJECT`, including all child objects.
+- If the value is an array, it reads the array up to its matching `END_ARRAY`, including all nested elements.
 
-Ví dụ parser đang đứng tại `START_OBJECT` của `payload`. Sau `codec.readTree(parser)`, parser đã tiêu thụ toàn bộ payload object và đứng ở token kết thúc của value đó. Jackson có thể tiếp tục với property tiếp theo của object envelope.
+For example, the parser stands at `START_OBJECT` of `payload`. After `codec.readTree(parser)`, the parser has consumed the entire payload object and is positioned at the closing token of that value. Jackson can then continue with the next property of the envelope object.
 
-Không gọi thêm `parser.nextToken()` bên trong custom deserializer chỉ để “đóng” subtree sau khi `readTree()` đã hoàn tất. Việc di chuyển parser thêm có thể bỏ qua token tiếp theo mà Databind cần đọc.
+Do not call an extra `parser.nextToken()` inside the custom deserializer just to "close" the subtree after `readTree()` completes. Advancing the parser further can skip the next token that Databind needs to read.
 
-Quy tắc cần nhớ: custom deserializer phải tiêu thụ đúng value mà nó chịu trách nhiệm và để parser ở vị trí mà contract của Databind mong đợi khi method trả về.
+Rule to remember: a custom deserializer must consume exactly the value it is responsible for and leave the parser at the position expected by Databind's contract when the method returns.
 
-## 5. Kiểm tra cấu trúc cây trước khi đọc field
+## 5. Checking the Tree Structure Before Reading Fields
 
-Sau khi có `JsonNode`, hãy kiểm tra node gốc và các trường quan trọng trước khi gọi phương thức lấy giá trị:
+Once you have a `JsonNode`, validate the root node and key fields before calling value-extraction methods:
 
 ```java
 if (payloadNode == null || !payloadNode.isObject()) {
     throw JsonMappingException.from(
             parser,
-            "payload phải là JSON object"
+            "payload must be a JSON object"
     );
 }
 
@@ -166,29 +166,29 @@ JsonNode kindNode = payloadNode.get("kind");
 if (kindNode == null || !kindNode.isTextual()) {
     throw JsonMappingException.from(
             parser,
-            "payload.kind phải là chuỗi"
+            "payload.kind must be a string"
     );
 }
 
 String kind = kindNode.textValue();
 ```
 
-Việc kiểm tra `isObject()` ngăn code giả định payload luôn là object. `get("kind")` trả Java `null` nếu field không tồn tại; nếu field tồn tại với JSON null, kết quả là `NullNode`, do đó `isTextual()` vẫn trả false.
+Checking `isObject()` prevents code from assuming the payload is always an object. `get("kind")` returns Java `null` if the field does not exist; if the field exists with JSON null, the result is `NullNode`, so `isTextual()` still returns false.
 
-Có thể dùng `path()` để tránh Java null khi truy cập nhiều tầng:
+You can use `path()` to avoid Java nulls when traversing multiple levels:
 
 ```java
 JsonNode invoiceIdNode = payloadNode.path("data").path("invoiceId");
 if (!invoiceIdNode.isTextual()) {
-    throw JsonMappingException.from(parser, "data.invoiceId phải là chuỗi");
+    throw JsonMappingException.from(parser, "data.invoiceId must be a string");
 }
 ```
 
-`path()` trả `MissingNode` khi field không tồn tại. Hãy phân biệt `MissingNode` và `NullNode` nếu hợp đồng cần phân biệt trường bị thiếu với trường được gửi rõ ràng là null.
+`path()` returns `MissingNode` when a field does not exist. Distinguish between `MissingNode` and `NullNode` if the contract needs to differentiate missing fields from fields explicitly sent as null.
 
-## 6. Ví dụ: đọc discriminator rồi chuyển data thành DTO tương ứng
+## 6. Example: Reading a Discriminator and Converting Data to the Matching DTO
 
-Giả sử payload có hai loại sự kiện:
+Suppose the payload has two event types:
 
 ```json
 {
@@ -200,7 +200,7 @@ Giả sử payload có hai loại sự kiện:
 }
 ```
 
-hoặc:
+or:
 
 ```json
 {
@@ -212,7 +212,7 @@ hoặc:
 }
 ```
 
-Khai báo các kiểu dữ liệu:
+Data types declaration:
 
 ```java
 import java.math.BigDecimal;
@@ -251,22 +251,22 @@ public class EventPayloadDeserializer extends StdDeserializer<EventPayload> {
     ) throws IOException {
         ObjectCodec codec = parser.getCodec();
         if (codec == null) {
-            throw JsonMappingException.from(parser, "Không có ObjectCodec trên parser");
+            throw JsonMappingException.from(parser, "No ObjectCodec on parser");
         }
 
         JsonNode root = codec.readTree(parser);
         if (!root.isObject()) {
-            throw JsonMappingException.from(parser, "payload phải là object");
+            throw JsonMappingException.from(parser, "payload must be an object");
         }
 
         JsonNode kindNode = root.get("kind");
         if (kindNode == null || !kindNode.isTextual()) {
-            throw JsonMappingException.from(parser, "payload.kind phải là chuỗi");
+            throw JsonMappingException.from(parser, "payload.kind must be a string");
         }
 
         JsonNode dataNode = root.get("data");
         if (dataNode == null || dataNode.isNull() || !dataNode.isObject()) {
-            throw JsonMappingException.from(parser, "payload.data phải là object");
+            throw JsonMappingException.from(parser, "payload.data must be an object");
         }
 
         String kind = kindNode.textValue();
@@ -275,7 +275,7 @@ public class EventPayloadDeserializer extends StdDeserializer<EventPayload> {
             case "user.created" -> codec.treeToValue(dataNode, UserCreatedData.class);
             default -> throw JsonMappingException.from(
                     parser,
-                    "Không hỗ trợ payload kind: " + kind
+                    "Unsupported payload kind: " + kind
             );
         };
 
@@ -284,31 +284,31 @@ public class EventPayloadDeserializer extends StdDeserializer<EventPayload> {
 }
 ```
 
-Đoạn code dùng switch expression của Java 14+ (hoặc Java 17 trở lên với cú pháp phổ biến hiện nay). Nếu dự án dùng Java 8/11, có thể thay bằng switch statement và gán `data` trong từng nhánh.
+The code uses Java 14+ switch expressions (or Java 17+ with modern syntax). If the project uses Java 8/11, replace it with a switch statement and assign `data` in each branch.
 
-Luồng xử lý:
+Processing flow:
 
-1. Đọc đúng value `payload` thành `JsonNode root`.
-2. Xác nhận payload là object.
-3. Đọc `kind` và kiểm tra đó là string.
-4. Lấy node con `data` và kiểm tra cấu trúc.
-5. Dựa vào discriminator để chọn class Java.
-6. Gọi `codec.treeToValue(dataNode, SomeDto.class)` để chuyển riêng node `data` thành DTO.
-7. Trả về `EventPayload` cho Databind gán vào property của envelope.
+1. Read just the `payload` value into `JsonNode root`.
+2. Verify that `payload` is an object.
+3. Read `kind` and verify that it is a string.
+4. Retrieve the child node `data` and validate its structure.
+5. Select the Java class based on the discriminator.
+6. Call `codec.treeToValue(dataNode, SomeDto.class)` to convert just the `data` node into a DTO.
+7. Return `EventPayload` for Databind to assign to the envelope property.
 
-Nhờ vậy, `payload` có thể linh hoạt theo `kind`, còn `eventId` và `receivedAt` vẫn được Jackson deserialize theo kiểu đã khai báo trong `EventEnvelope`.
+As a result, `payload` can vary by `kind`, while `eventId` and `receivedAt` are still deserialized by Jackson according to their declared types in `EventEnvelope`.
 
-## 7. treeToValue() chuyển một node con thành kiểu Java
+## 7. treeToValue() Converts a Child Node to a Java Type
 
-Sau khi đã có `JsonNode`, bạn không cần serialize node thành chuỗi JSON rồi gọi `readValue()` lần nữa. `ObjectCodec.treeToValue()` có thể chuyển trực tiếp node thành kiểu Java:
+Once you have a `JsonNode`, you do not need to serialize the node to a JSON string and call `readValue()` again. `ObjectCodec.treeToValue()` can convert a node directly into a Java type:
 
 ```java
 InvoicePaidData data = codec.treeToValue(dataNode, InvoicePaidData.class);
 ```
 
-Điều này tránh tạo thêm một chuỗi JSON trung gian. Jackson vẫn dùng cơ chế Databind để ánh xạ property của node vào DTO, bao gồm module, annotation và cấu hình phù hợp của codec.
+This avoids creating an intermediate JSON string. Jackson still uses Databind to map the node's properties to the DTO, including registered modules, annotations, and codec settings.
 
-Một cách khác là mở parser trên node:
+Another approach is opening a parser on the node:
 
 ```java
 try (JsonParser subtreeParser = dataNode.traverse(codec)) {
@@ -316,39 +316,39 @@ try (JsonParser subtreeParser = dataNode.traverse(codec)) {
 }
 ```
 
-Với cách này, `traverse(codec)` tạo parser đọc từ cây node và `DeserializationContext.readValue()` bind node thành kiểu đích. Khi dùng parser riêng, hãy quản lý vòng đời bằng try-with-resources.
+With this approach, `traverse(codec)` creates a parser reading from the node tree and `DeserializationContext.readValue()` binds the node to the target type. When using a separate parser, manage its lifecycle with try-with-resources.
 
-Thông thường `treeToValue()` ngắn gọn và dễ hiểu hơn khi chỉ cần chuyển một node. Dùng `traverse()` khi cần làm việc với API parser hoặc muốn xử lý theo token trên chính subtree đó.
+Usually `treeToValue()` is more concise and readable when you only need to convert a node. Use `traverse()` when you need to work with the parser API or want token-level processing on that subtree itself.
 
-## 8. Giữ lại vùng dữ liệu động dưới dạng JsonNode
+## 8. Keeping a Dynamic Data Region as JsonNode
 
-Không phải lúc nào cũng cần chuyển node con thành DTO. Nếu ứng dụng cần lưu hoặc chuyển tiếp dữ liệu mở rộng, có thể giữ node dưới dạng `JsonNode`:
+You do not always need to convert a child node into a DTO. If the application needs to store or forward extensible data, it can keep the node as a `JsonNode`:
 
 ```java
 public record EventPayload(String kind, JsonNode data) {
 }
 ```
 
-Trong custom deserializer, sau khi xác thực `kind` và `data`, trả trực tiếp node:
+In the custom deserializer, after validating `kind` and `data`, return the node directly:
 
 ```java
 return new EventPayload(kind, dataNode.deepCopy());
 ```
 
-`deepCopy()` hữu ích khi ứng dụng muốn giữ một bản sao độc lập có thể thay đổi mà không phụ thuộc vào node gốc có thể còn được dùng ở nơi khác. Nếu chỉ đọc và giữ nguyên node, việc copy có thể không cần thiết.
+`deepCopy()` is useful when the application wants an independent mutable copy without depending on the original node that might still be used elsewhere. If you only read and retain the node unchanged, copying may be unnecessary.
 
-Giữ `JsonNode` phù hợp khi:
+Keeping `JsonNode` is suitable when:
 
-- Payload có nhiều trường không biết trước.
-- Gateway cần chuyển tiếp phần dữ liệu mà không hiểu hết schema.
-- Ứng dụng chỉ đọc vài trường nhưng vẫn cần lưu phần còn lại.
-- Các phiên bản event có thêm field mà consumer cũ chưa sử dụng.
+- The payload has many unknown fields.
+- A gateway needs to forward data without understanding the full schema.
+- The application reads only a few fields while still preserving the rest.
+- Newer event versions add fields that older consumers do not yet use.
 
-Đổi lại, code nghiệp vụ phải tự kiểm tra kiểu node khi truy cập. Nếu schema đã ổn định, DTO có kiểu cụ thể thường an toàn và dễ bảo trì hơn.
+In return, business code must check node types itself when accessing values. If the schema is stable, strongly typed DTOs are usually safer and easier to maintain.
 
-## 9. Dùng node để lấy một phần và bỏ qua phần còn lại
+## 9. Using a Node to Extract a Subset and Ignore the Rest
 
-Một subtree có thể chứa nhiều field nhưng custom deserializer chỉ cần một số trường. Ví dụ:
+A subtree may contain many fields while the custom deserializer only needs a few. For example:
 
 ```json
 {
@@ -365,7 +365,7 @@ Một subtree có thể chứa nhiều field nhưng custom deserializer chỉ c�
 }
 ```
 
-Nếu chỉ cần `invoiceId` và `amount`, có thể đọc trực tiếp:
+If only `invoiceId` and `amount` are needed, they can be read directly:
 
 ```java
 JsonNode data = root.path("data");
@@ -374,67 +374,67 @@ String invoiceId = data.path("invoiceId").asText();
 BigDecimal amount = data.path("amount").decimalValue();
 ```
 
-`currency` và `debug` vẫn tồn tại trong cây nhưng không cần xử lý. Nếu cần kiểm tra nghiêm ngặt, không nên dùng `asText()` hoặc `decimalValue()` trước khi xác nhận node có kiểu mong đợi:
+`currency` and `debug` remain in the tree without needing processing. If strict validation is required, do not call `asText()` or `decimalValue()` before confirming the node has the expected type:
 
 ```java
 JsonNode amountNode = data.get("amount");
 if (amountNode == null || !amountNode.isNumber()) {
-    throw JsonMappingException.from(parser, "data.amount phải là JSON number");
+    throw JsonMappingException.from(parser, "data.amount must be a JSON number");
 }
 BigDecimal amount = amountNode.decimalValue();
 ```
 
-Nếu cần giữ các field chưa biết, có thể lưu toàn bộ `data` node. Nếu cần từ chối field ngoài schema, hãy liệt kê tên được phép và kiểm tra `fieldNames()`/`fields()` trước khi trả kết quả.
+If unknown fields need to be preserved, you can retain the whole `data` node. If out-of-schema fields must be rejected, list the allowed names and inspect `fieldNames()`/`fields()` before returning the result.
 
-## 10. Phân biệt field thiếu, null và giá trị rỗng
+## 10. Distinguishing Missing Fields, Null, and Empty Values
 
-Tree Model giúp phân biệt rõ các trạng thái đầu vào:
+The Tree Model helps clearly distinguish input states:
 
 ```json
 {}
 ```
 
-Không có field `data`.
+The `data` field is missing.
 
 ```json
 {"data": null}
 ```
 
-Field có mặt nhưng là JSON null.
+The field is present and is JSON null.
 
 ```json
 {"data": {}}
 ```
 
-Field có mặt và là object rỗng.
+The field is present and is an empty object.
 
 ```json
 {"data": ""}
 ```
 
-Field có mặt và là string rỗng.
+The field is present and is an empty string.
 
-Trong code:
+In code:
 
 ```java
 JsonNode data = root.get("data");
 
 if (data == null) {
-    // Field bị thiếu.
+    // Field is missing.
 } else if (data.isNull()) {
-    // Field có JSON null.
+    // Field has JSON null.
 } else if (data.isObject() && data.isEmpty()) {
-    // Object rỗng.
+    // Empty object.
 } else if (data.isTextual() && data.textValue().isEmpty()) {
-    // Chuỗi rỗng.
+    // Empty string.
 }
 ```
 
-Đừng gộp các trạng thái này nếu chúng có ý nghĩa nghiệp vụ khác nhau. Ví dụ, `data` thiếu có thể là lỗi hợp đồng, `null` có thể có nghĩa không có payload, object rỗng có thể là payload hợp lệ nhưng không có thuộc tính, còn string rỗng có thể là sai kiểu.
+Do not merge these states if they carry different business meanings. For example, missing `data` may be a contract error, `null` may mean no payload, an empty object may be a valid payload with no attributes, while an empty string may be a type error.
 
-## 11. Null ở cấp property và getNullValue()
+## 11. Property-Level Null and getNullValue()
 
-Một chi tiết quan trọng: Jackson thường xử lý JSON null cho property trước khi gọi `deserialize()` của custom deserializer. Do đó, nếu input là:
+An important detail: Jackson normally handles JSON null for a property before calling `deserialize()` on a custom deserializer. Thus, if the input is:
 
 ```json
 {
@@ -442,7 +442,7 @@ Một chi tiết quan trọng: Jackson thường xử lý JSON null cho property
 }
 ```
 
-thì `EventPayloadDeserializer.deserialize()` có thể không được gọi; Jackson dùng null handling của deserializer/property. Nếu cần quy định riêng giá trị Java khi JSON null, có thể override `getNullValue()`:
+`EventPayloadDeserializer.deserialize()` may not be called; Jackson uses the null handling of the deserializer/property. If you need to define a specific Java value for JSON null, you can override `getNullValue()`:
 
 ```java
 @Override
@@ -451,83 +451,83 @@ public EventPayload getNullValue(DeserializationContext context) {
 }
 ```
 
-Ví dụ trên vẫn trả null, tương đương hành vi thường gặp, nhưng cho thấy điểm mở rộng. Có thể trả một sentinel hoặc object mặc định nếu hợp đồng cho phép, song cần cân nhắc sự khác nhau giữa JSON null và property bị thiếu.
+The example above still returns null, matching typical behavior, while illustrating the extension point. You can return a sentinel or default object if the contract permits, though you should consider the difference between JSON null and a missing property.
 
-Nếu muốn JSON null bị từ chối, có thể cấu hình null handling ở property bằng `@JsonSetter(nulls = Nulls.FAIL)` hoặc dùng cơ chế phù hợp với mô hình. Không nên chỉ kiểm tra `root.isNull()` trong `deserialize()` rồi cho rằng mọi trường hợp null đều đi qua method đó.
+If JSON null must be rejected, configure null handling on the property with `@JsonSetter(nulls = Nulls.FAIL)` or use a mechanism suited to the model. Do not just check `root.isNull()` inside `deserialize()` and assume every null case goes through that method.
 
-## 12. Chỉ đọc subtree, không đọc lại toàn bộ document
+## 12. Reading Only the Subtree, Not Re-reading the Whole Document
 
-Trong custom deserializer, không nên làm như sau:
+Inside a custom deserializer, do not do the following:
 
 ```java
 JsonNode wholeDocument = mapper.readTree(parser);
 ```
 
-với ý định lấy toàn bộ document gốc khi parser thực tế đang ở giữa một property. `readTree(parser)` chỉ đọc value bắt đầu tại vị trí parser hiện tại. Nếu parser đang ở `payload`, kết quả là cây payload; các field như `eventId` hoặc `receivedAt` ở object cha không nằm trong cây đó.
+expecting to obtain the entire root document when the parser is actually positioned at a property. `readTree(parser)` only reads the value starting at the parser's current position. If the parser is at `payload`, the result is the payload tree; fields such as `eventId` or `receivedAt` on the parent object are not in that tree.
 
-Điều này là chủ đích và giúp giới hạn phạm vi xử lý. Nếu custom deserializer cần dữ liệu từ property anh em hoặc từ object cha, hãy xem xét thiết kế DTO khác, dùng contextual deserializer hoặc chuyển trách nhiệm xử lý lên cấp DTO cha. Không nên cố đọc ngược token đã được Databind tiêu thụ.
+This is intentional and keeps the processing scope bounded. If a custom deserializer needs data from sibling properties or from the parent object, consider redesigning the DTO, using a contextual deserializer, or moving the responsibility up to the parent DTO level. Do not attempt to read backward over tokens already consumed by Databind.
 
-## 13. Lợi ích và chi phí bộ nhớ của subtree
+## 13. Benefits and Memory Cost of Subtrees
 
-Đọc một vùng thành cây giúp code dễ hiểu và dễ truy cập, nhưng không phải zero-copy hoặc lazy parsing. Jackson phải tạo các node cho toàn bộ value được đọc.
+Reading a region into a tree makes code easier to understand and access, but it is not zero-copy or lazy parsing. Jackson must allocate nodes for the entire value read.
 
-Giả sử document có kích thước 20 MB, nhưng property `payload` chỉ chiếm 200 KB. Custom deserializer đọc riêng `payload` thành cây có thể giới hạn vùng cần materialize vào khoảng payload đó, trong khi phần envelope được Databind xử lý theo luồng. Tuy nhiên, nếu chính payload chứa một mảng lớn 200 MB, cây cục bộ vẫn có thể tiêu tốn bộ nhớ lớn.
+Suppose a document is 20 MB in size, while the `payload` property is only 200 KB. A custom deserializer reading just `payload` into a tree limits the materialized region to roughly that payload, while the envelope is streamed by Databind. However, if the payload itself contains a large 200 MB array, the local tree can still consume significant memory.
 
-Các chi phí cần cân nhắc:
+Costs to consider:
 
-- Mỗi object/array/value trong subtree tạo node tương ứng.
-- Cây giữ các string, number và cấu trúc lồng nhau trong bộ nhớ.
-- `deepCopy()` có thể nhân đôi lượng dữ liệu node.
-- `treeToValue()` tạo thêm object graph DTO từ node, nên có thể tạm thời tồn tại đồng thời cây và DTO.
-- Nếu chuyển node thành chuỗi JSON rồi parse lại, sẽ phát sinh thêm chi phí cấp phát và xử lý không cần thiết.
+- Every object/array/value in the subtree creates a corresponding node.
+- The tree holds strings, numbers, and nested structures in memory.
+- `deepCopy()` can double the amount of node data.
+- `treeToValue()` creates an additional DTO object graph from the node, so both tree and DTO may temporarily coexist.
+- Converting a node to a JSON string and re-parsing incurs unnecessary allocation and processing overhead.
 
-Nếu subtree lớn hoặc chỉ cần một vài trường, streaming trực tiếp trên parser có thể phù hợp hơn. Nếu cần truy cập nhiều lần vào nhiều nhánh của một vùng nhỏ/vừa, Tree Model thường đơn giản hơn.
+If the subtree is large or only a few fields are needed, direct streaming on the parser may be better. If you need repeated access to multiple branches of a small/medium region, the Tree Model is usually simpler.
 
-## 14. So sánh đọc subtree thành cây với xử lý token trực tiếp
+## 14. Comparing Subtree Tree Reading with Direct Token Processing
 
-| Tiêu chí | Đọc subtree thành JsonNode | Đọc token trực tiếp |
+| Criterion | Reading Subtree as JsonNode | Reading Tokens Directly |
 | --- | --- | --- |
-| Cách truy cập | Theo tên field và index | Theo thứ tự token hiện tại |
-| Code cho schema linh hoạt | Thường ngắn và dễ đọc | Cần quản lý trạng thái parser |
-| Bộ nhớ | Giữ toàn bộ subtree | Có thể xử lý từng token và bỏ dữ liệu đã đọc |
-| Truy cập lặp lại | Dễ vì node còn trong cây | Khó hơn; thường phải buffer hoặc đọc lại nguồn |
-| Xử lý payload lớn | Có thể tốn nhiều bộ nhớ | Phù hợp hơn nếu xử lý tuần tự |
-| Chuyển node con thành DTO | Dùng `treeToValue()` | Bind trực tiếp từ parser hoặc parser con |
-| Phù hợp | Property nhỏ/vừa, cần kiểm tra nhiều trường | Payload lớn, chỉ cần đọc một lượt hoặc cần tối ưu bộ nhớ |
+| Access style | By field name and index | By current token order |
+| Code for flexible schemas | Usually shorter and easier to read | Requires managing parser state |
+| Memory | Holds the entire subtree | Can process token by token and discard read data |
+| Repeated access | Easy because nodes stay in the tree | Harder; usually requires buffering or re-reading the source |
+| Large payloads | Can consume considerable memory | Better suited for sequential processing |
+| Converting child nodes to DTO | Uses `treeToValue()` | Binds directly from parser or child parser |
+| Best suited for | Small/medium properties needing multi-field inspection | Large payloads, single-pass reading, or memory optimization |
 
-Không có lựa chọn nào luôn tốt hơn. Chọn theo kích thước subtree, mức độ linh hoạt của schema và số lần ứng dụng cần truy cập dữ liệu.
+Neither option is universally better. Choose based on subtree size, schema flexibility, and how many times the application needs to access the data.
 
-## 15. Giữ custom deserializer an toàn và dễ kiểm thử
+## 15. Keeping a Custom Deserializer Safe and Testable
 
-Custom deserializer nằm ở ranh giới dữ liệu bên ngoài, vì vậy nên kiểm tra cấu trúc và báo lỗi rõ ràng:
+A custom deserializer sits at the boundary of external data, so it should validate structure and report errors clearly:
 
-- Kiểm tra root node đúng kiểu mong đợi.
-- Kiểm tra discriminator tồn tại, là string và thuộc danh sách được hỗ trợ.
-- Kiểm tra các field bắt buộc và kiểu dữ liệu của chúng.
-- Giới hạn kích thước request/subtree ở tầng parser hoặc HTTP server.
-- Không tự động chấp nhận mọi cấu trúc chỉ vì `JsonNode` có thể biểu diễn chúng.
-- Giữ nguyên `JsonMappingException` hoặc tạo lỗi mapping có thông điệp đủ rõ để xác định property lỗi.
-- Không gọi lại chính deserializer cho cùng kiểu trên cùng dữ liệu, vì có thể tạo đệ quy vô hạn.
+- Verify the root node is of the expected type.
+- Verify the discriminator exists, is a string, and is in the supported list.
+- Verify required fields and their data types.
+- Limit request/subtree size at the parser or HTTP server layer.
+- Do not automatically accept every structure just because `JsonNode` can represent it.
+- Preserve `JsonMappingException` or create mapping errors with clear messages identifying the failing property.
+- Do not invoke the same deserializer recursively for the same type on the same data, as this can create infinite recursion.
 
-Nên có test cho các trường hợp: payload hợp lệ của từng kind, thiếu `kind`, `kind` sai kiểu, kind không hỗ trợ, thiếu `data`, `data` null, `data` sai kiểu và field bổ sung. Đây là các ranh giới mà custom deserializer cần định nghĩa hành vi rõ ràng.
+You should write tests for: valid payloads of each kind, missing `kind`, wrong type for `kind`, unsupported kind, missing `data`, null `data`, wrong type for `data`, and extra fields. These are the boundaries where a custom deserializer must define clear behavior.
 
-## 16. Tránh gọi lại chính custom deserializer
+## 16. Avoiding Re-entering the Same Custom Deserializer
 
-Một lỗi nguy hiểm là trong `EventPayloadDeserializer`, gọi `context.readValue(parser, EventPayload.class)` để nhờ Jackson đọc tiếp cùng kiểu `EventPayload`. Vì kiểu này đang được gắn chính custom deserializer, Jackson có thể gọi lại nó, tạo vòng đệ quy.
+A dangerous mistake inside `EventPayloadDeserializer` is calling `context.readValue(parser, EventPayload.class)` to ask Jackson to read the same `EventPayload` type. Because this type is bound to the custom deserializer itself, Jackson may invoke it again, creating a recursive loop.
 
-Nếu cần chuyển một phần subtree sang kiểu khác, hãy gọi:
+If you need to convert part of the subtree into another type, call:
 
 ```java
 InvoicePaidData data = codec.treeToValue(dataNode, InvoicePaidData.class);
 ```
 
-Kiểu đích `InvoicePaidData` có deserializer riêng hoặc cơ chế binding mặc định, nên không gọi lại `EventPayloadDeserializer` trừ khi cấu hình của nó có quan hệ đặc biệt.
+The target type `InvoicePaidData` has its own deserializer or default binding mechanism, so it will not call `EventPayloadDeserializer` again unless its configuration has a special relationship.
 
-Nếu cần deserialize phần dữ liệu thành cùng một kiểu nhưng với cấu hình khác, hãy thiết kế kiểu wire model riêng, dùng `ObjectReader` có cấu hình phù hợp hoặc tạo một đường xử lý tách biệt. Tránh tái nhập cùng custom deserializer mà không có điều kiện dừng rõ ràng.
+If you need to deserialize part of the data into the same type with different settings, design a separate wire model type, use an appropriately configured `ObjectReader`, or create a separate processing path. Avoid re-entering the same custom deserializer without an explicit termination condition.
 
-## 17. Một custom deserializer hoàn chỉnh gắn với property
+## 17. A Complete Custom Deserializer Attached to a Property
 
-Khai báo DTO envelope:
+Envelope DTO declaration:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonDeserialize;
@@ -567,14 +567,14 @@ public class EventEnvelope {
 }
 ```
 
-Đăng ký module Java Time nếu ứng dụng dùng `Instant`:
+Register the Java Time module if the application uses `Instant`:
 
 ```java
 ObjectMapper mapper = new ObjectMapper()
         .registerModule(new JavaTimeModule());
 ```
 
-Sau đó đọc toàn bộ envelope:
+Then read the full envelope:
 
 ```java
 EventEnvelope envelope = mapper.readValue(json, EventEnvelope.class);
@@ -584,36 +584,36 @@ System.out.println(envelope.getPayload().kind());
 System.out.println(envelope.getPayload().data().getClass());
 ```
 
-Jackson xử lý `eventId` và `receivedAt` bằng cơ chế binding thông thường. Khi đến `payload`, custom deserializer đọc riêng subtree, kiểm tra `kind`, chuyển `data` thành DTO tương ứng và trả object `EventPayload`.
+Jackson handles `eventId` and `receivedAt` through standard binding. When it reaches `payload`, the custom deserializer reads just that subtree, checks `kind`, converts `data` into the matching DTO, and returns the `EventPayload` object.
 
-## 18. Các lỗi thường gặp
+## 18. Common Mistakes
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Solution |
 | --- | --- | --- |
-| Cây chỉ chứa một phần nhỏ hơn mong đợi | Parser đang đứng ở property value, không phải root document | Xác định đúng phạm vi của custom deserializer |
-| Property kế tiếp của DTO cha bị bỏ qua | Custom deserializer gọi `nextToken()` dư sau `readTree()` | Để Databind tiếp tục sau khi đã tiêu thụ đúng subtree |
-| `NullPointerException` khi gọi `readTree()` | Parser không có codec trong cách tạo parser thủ công | Kiểm tra `getCodec()` hoặc dùng codec được cấu hình |
-| Không phân biệt được field thiếu và null | Chỉ dùng `asText()`/`asInt()` mà không kiểm tra node | Dùng `get()`, `isNull()` và `isMissingNode()` phù hợp |
-| Bộ nhớ tăng mạnh | Subtree quá lớn hoặc vừa giữ cây vừa tạo DTO/copy | Dùng streaming trực tiếp hoặc giới hạn kích thước |
-| Custom deserializer đệ quy vô hạn | Gọi lại cùng kiểu đang được custom deserializer xử lý | Chuyển node con sang kiểu khác hoặc dùng wire model riêng |
-| JSON null không đi qua `deserialize()` | Jackson xử lý null bằng null provider | Override `getNullValue()` hoặc cấu hình null handling |
+| Tree contains less data than expected | Parser is positioned at a property value, not the root document | Identify the exact scope of the custom deserializer |
+| Next property of the parent DTO is skipped | Custom deserializer called an extra `nextToken()` after `readTree()` | Let Databind continue once the subtree is consumed |
+| `NullPointerException` when calling `readTree()` | Parser has no codec in manual parser creation | Check `getCodec()` or use a configured codec |
+| Cannot distinguish missing fields from null | Using only `asText()`/`asInt()` without inspecting the node | Use `get()`, `isNull()`, and `isMissingNode()` appropriately |
+| Memory spikes sharply | Subtree is too large or both tree and DTO/copies are kept | Use direct streaming or enforce size limits |
+| Custom deserializer recurses infinitely | Re-invoking the same type handled by the custom deserializer | Convert child nodes to a different type or use a separate wire model |
+| JSON null skips `deserialize()` | Jackson handles null via a null provider | Override `getNullValue()` or configure null handling |
 
-## 19. Khi nào nên đọc subtree thành cây?
+## 19. When Should You Read a Subtree as a Tree?
 
-Nên dùng cách này khi vùng dữ liệu cần xử lý có kích thước vừa phải, cấu trúc không hoàn toàn cố định và ứng dụng cần truy cập nhiều trường theo tên. Nó cũng phù hợp khi cần chọn kiểu DTO theo discriminator hoặc giữ lại dữ liệu mở rộng dưới dạng `JsonNode`.
+Use this approach when the region to process is moderate in size, its structure is not completely fixed, and the application needs to access multiple fields by name. It also fits when selecting a DTO type via a discriminator or retaining extensible data as `JsonNode`.
 
-Hãy ưu tiên streaming trực tiếp nếu subtree rất lớn, chỉ cần đọc một lượt hoặc cần kiểm soát chặt lượng bộ nhớ. Nếu toàn bộ payload có schema ổn định, dùng Databind vào DTO thông thường sẽ đơn giản hơn việc viết custom deserializer.
+Prefer direct streaming if the subtree is very large, only needs a single pass, or requires tight memory control. If the entire payload has a stable schema, using Databind into regular DTOs is simpler than writing a custom deserializer.
 
-## 20. Ghi nhớ
+## 20. Takeaways
 
-- Trong custom deserializer, parser được đặt tại value mà deserializer chịu trách nhiệm, thường là property hiện tại chứ không phải toàn bộ document cha.
-- `parser.getCodec().readTree(parser)` đọc value hiện tại thành một `JsonNode` subtree.
-- `readTree()` tiêu thụ toàn bộ value object/array lồng nhau; không gọi `nextToken()` dư sau đó.
-- Dùng `isObject()`, `isArray()`, `isTextual()` và `isNumber()` để kiểm tra kiểu node trước khi lấy dữ liệu.
-- Dùng `get()` hoặc `path()` để truy cập field; phân biệt field thiếu (`MissingNode`/Java null) với JSON null (`NullNode`).
-- `codec.treeToValue(node, Type.class)` chuyển node con thành DTO mà không cần tạo chuỗi JSON trung gian.
-- Có thể giữ `JsonNode` nếu payload động cần được chuyển tiếp hoặc xử lý sau.
-- Đọc subtree thành cây vẫn materialize toàn bộ vùng đó trong bộ nhớ; với payload lớn, streaming trực tiếp thường phù hợp hơn.
-- Custom deserializer cần định nghĩa rõ hành vi cho null, field thiếu, discriminator không hỗ trợ và dữ liệu sai kiểu.
+- Inside a custom deserializer, the parser is positioned at the value the deserializer owns—usually the current property—not the entire parent document.
+- `parser.getCodec().readTree(parser)` reads the current value into a `JsonNode` subtree.
+- `readTree()` consumes the entire nested object/array value; do not call an extra `nextToken()` afterward.
+- Use `isObject()`, `isArray()`, `isTextual()`, and `isNumber()` to check node types before reading data.
+- Use `get()` or `path()` to access fields; distinguish missing fields (`MissingNode`/Java null) from JSON null (`NullNode`).
+- `codec.treeToValue(node, Type.class)` converts a child node into a DTO without creating an intermediate JSON string.
+- You can retain `JsonNode` if a dynamic payload needs to be forwarded or processed later.
+- Reading a subtree into a tree still materializes that entire region in memory; for large payloads, direct streaming is usually better.
+- Custom deserializers must define clear behavior for null, missing fields, unsupported discriminators, and wrong data types.
 
-Khi cần xử lý một property JSON linh hoạt, hãy để Jackson đọc document cha theo cơ chế Databind, rồi dùng custom deserializer để đọc riêng value của property đó thành `JsonNode`. Cách kết hợp này giữ phần DTO ổn định ở dạng có kiểu, đồng thời cho phép kiểm tra, chọn kiểu và chuyển đổi cục bộ đối với vùng dữ liệu có cấu trúc động.
+When handling a flexible JSON property, let Jackson read the parent document with Databind, and use a custom deserializer to read just that property's value into a `JsonNode`. This combination keeps the stable parts of the DTO strongly typed while allowing local inspection, type selection, and conversion for dynamically structured data.

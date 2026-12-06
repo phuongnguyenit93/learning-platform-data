@@ -1,83 +1,83 @@
-# Bài toán đóng gói ứng dụng và sự khác biệt giữa các môi trường
+# The Application Packaging Problem and Differences Between Environments
 
-Một ứng dụng có thể chạy ổn định trên máy của lập trình viên nhưng lại lỗi khi chuyển sang máy kiểm thử hoặc máy chủ production. Nguyên nhân thường không nằm riêng trong mã nguồn. Mỗi môi trường có thể dùng phiên bản runtime, thư viện hệ thống, biến cấu hình, quyền truy cập, kiến trúc CPU, mạng và cách lưu trữ khác nhau. Nếu chỉ chuyển mã nguồn hoặc một tệp thực thi sang máy đích, nhóm triển khai vẫn phải tái tạo đúng những điều kiện mà ứng dụng cần.
+An application may run reliably on a developer's machine yet fail when moved to a testing machine or production server. The cause often does not lie in the source code alone. Each environment may use different runtime versions, system libraries, configuration variables, access permissions, CPU architectures, networking, and storage setups. If you only transfer the source code or an executable to the target machine, the deployment team still has to recreate the exact conditions the application requires.
 
-Đóng gói ứng dụng giải quyết bài toán này bằng cách mô tả và gom các thành phần cần thiết thành một tạo phẩm có thể phân phối. Container image là một cách đóng gói phổ biến: image chứa filesystem và cấu hình cần để khởi chạy ứng dụng, còn container là một tiến trình đang chạy từ image đó. Khi học module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học sẽ tìm hiểu cách image, layers và runtime phối hợp với namespaces và cgroups để đóng gói, cô lập ứng dụng; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai.
+Application packaging solves this problem by describing and bundling the required components into a distributable artifact. A container image is a common packaging format: the image contains the filesystem and configuration needed to launch the application, while a container is a running process created from that image. In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how images, layers, and the runtime work together with namespaces and cgroups to package and isolate applications, while practicing how to build, distribute, and run images, and manage networking, storage, resources, security, and the deployment lifecycle.
 
-## 1. Vì sao ứng dụng chạy khác nhau giữa các môi trường?
+## 1. Why do applications run differently across environments?
 
-Hãy hình dung một dịch vụ chạy tốt trên máy phát triển. Khi triển khai lên máy chủ, ứng dụng không khởi động được vì máy chủ có Java phiên bản cũ hơn. Sau khi nâng Java, ứng dụng khởi động nhưng không kết nối được cơ sở dữ liệu vì địa chỉ máy chủ khác. Khi sửa địa chỉ, ứng dụng lại không ghi được tệp vì thư mục trên máy chủ có quyền truy cập khác.
+Imagine a service that runs well on a development machine. When deployed to a server, the application fails to start because the server has an older Java version. After upgrading Java, the application starts but cannot connect to the database because the server address is different. Once the address is fixed, the application still cannot write files because the directory on the server has different access permissions.
 
-Đây là biểu hiện của sự khác biệt môi trường. Một môi trường chạy ứng dụng bao gồm nhiều yếu tố:
+This is a symptom of environment differences. An application execution environment consists of many factors:
 
-| Yếu tố | Ví dụ khác biệt | Hậu quả có thể gặp |
+| Factor | Example differences | Potential consequences |
 |---|---|---|
-| Hệ điều hành và thư viện hệ thống | Phiên bản Linux, thư viện native, chứng chỉ CA | Thiếu thư viện, lỗi nạp tệp hoặc lỗi TLS |
-| Runtime và ngôn ngữ | Java, Node.js, Python hoặc .NET khác phiên bản | Không tương thích bytecode, API hoặc cú pháp |
-| Dependency của ứng dụng | Phiên bản thư viện khác nhau | Hành vi thay đổi hoặc lỗi khi chạy |
-| Cấu hình | URL dịch vụ, cổng, profile, locale, múi giờ | Kết nối nhầm dịch vụ hoặc xử lý dữ liệu sai |
-| Hệ thống tệp và quyền | Đường dẫn, phân biệt chữ hoa/chữ thường, UID/GID | Không tìm thấy tệp hoặc không có quyền đọc/ghi |
-| Mạng và dịch vụ bên ngoài | DNS, firewall, proxy, database, API | Timeout, từ chối kết nối hoặc lỗi xác thực |
-| Phần cứng và kiến trúc | CPU x86-64 so với ARM64, dung lượng RAM | Image không tương thích hoặc ứng dụng thiếu tài nguyên |
-| Kernel và chính sách bảo mật | Phiên bản kernel, giới hạn tiến trình, quyền hệ thống | Hành vi runtime khác nhau hoặc thao tác bị chặn |
+| Operating system and system libraries | Linux distribution/version, native libraries, CA certificates | Missing libraries, file loading errors, or TLS errors |
+| Runtime and language | Different Java, Node.js, Python, or .NET versions | Bytecode, API, or syntax incompatibility |
+| Application dependencies | Different library versions | Changed behavior or runtime errors |
+| Configuration | Service URLs, ports, profiles, locale, timezone | Connecting to the wrong service or incorrect data processing |
+| Filesystem and permissions | Paths, case sensitivity, UID/GID | File not found or lack of read/write permissions |
+| Networking and external services | DNS, firewall, proxy, database, APIs | Timeouts, connection refused, or authentication errors |
+| Hardware and architecture | x86-64 vs. ARM64 CPU, RAM capacity | Incompatible image or insufficient resources for the application |
+| Kernel and security policies | Kernel version, process limits, system permissions | Different runtime behavior or blocked operations |
 
-Các môi trường thường gặp có mục đích khác nhau:
+Common environments serve different purposes:
 
-- **Development (dev):** ưu tiên tốc độ phản hồi và khả năng gỡ lỗi. Nhà phát triển có thể dùng dữ liệu giả, bật log chi tiết và chạy các dịch vụ phụ trợ trên máy cá nhân.
-- **Testing/QA:** kiểm tra chức năng và tích hợp trong điều kiện gần với triển khai thật. Môi trường này cần dữ liệu và cấu hình kiểm thử được kiểm soát.
-- **Staging:** mô phỏng production để kiểm tra lần cuối, chẳng hạn cấu hình mạng, TLS, migration và quy trình phát hành.
-- **Production (prod):** phục vụ người dùng thật. Tính sẵn sàng, bảo mật, khả năng quan sát, sao lưu và phục hồi được đặt lên hàng đầu.
+- **Development (dev):** prioritizes fast feedback and debuggability. Developers may use mock data, enable verbose logging, and run supporting services locally.
+- **Testing/QA:** verifies functionality and integration under conditions close to real deployment. This environment requires controlled test data and configuration.
+- **Staging:** simulates production for final checks, such as network configuration, TLS, migrations, and release procedures.
+- **Production (prod):** serves real users. Availability, security, observability, backup, and recovery are top priorities.
 
-Không nhất thiết mọi môi trường phải có cấu hình giống hệt nhau. Dev có thể dùng database riêng và prod dùng cụm database được quản lý. Điều cần kiểm soát là phần mềm được triển khai phải có thể dự đoán được, còn khác biệt cấu hình phải được khai báo rõ ràng và quản lý có chủ đích.
+Not every environment needs identical configuration. Dev might use a dedicated database while prod uses a managed database cluster. What needs to be controlled is that the deployed software behaves predictably, while configuration differences are explicitly declared and intentionally managed.
 
-## 2. Đóng gói ứng dụng cần bao gồm những gì?
+## 2. What should application packaging include?
 
-Mã nguồn chỉ là đầu vào để tạo ra ứng dụng. Để khởi chạy được trên một máy khác, thường cần xác định ít nhất các thành phần sau:
+Source code is only the input used to produce an application. To launch it on another machine, you typically need to identify at least the following components:
 
-1. **Tạo phẩm ứng dụng:** tệp JAR, binary, gói web, hoặc mã nguồn đã biên dịch.
-2. **Runtime:** môi trường thực thi phù hợp, ví dụ JRE, Node.js runtime hoặc Python interpreter.
-3. **Dependency:** thư viện mà ứng dụng sử dụng, bao gồm cả dependency ở cấp hệ điều hành nếu có.
-4. **Cấu trúc và lệnh khởi chạy:** thư mục làm việc, đường dẫn tệp, cổng, tham số và tiến trình chính.
-5. **Cấu hình triển khai:** tên môi trường, endpoint, feature flag và các giá trị thay đổi theo môi trường.
-6. **Quyền và danh tính tiến trình:** người dùng hệ điều hành, quyền đọc/ghi và quyền truy cập tài nguyên.
-7. **Dữ liệu và dịch vụ bên ngoài:** database, object storage, message broker, DNS và các API mà ứng dụng cần gọi.
+1. **Application artifact:** JAR file, binary, web bundle, or compiled code.
+2. **Runtime:** an appropriate execution environment, such as a JRE, Node.js runtime, or Python interpreter.
+3. **Dependencies:** libraries used by the application, including OS-level dependencies if any.
+4. **Structure and startup command:** working directory, file paths, ports, arguments, and the main process.
+5. **Deployment configuration:** environment name, endpoints, feature flags, and values that vary by environment.
+6. **Permissions and process identity:** OS user, read/write permissions, and resource access rights.
+7. **Data and external services:** databases, object storage, message brokers, DNS, and APIs the application needs to call.
 
-Không phải tất cả các thành phần này đều nên nằm trong cùng một gói. Mã ứng dụng, runtime và thư viện phù hợp để đóng gói cùng nhau. Mật khẩu, khóa API, dữ liệu người dùng và cấu hình riêng của từng môi trường cần được cấp vào lúc chạy từ hệ thống quản lý cấu hình hoặc secret. Database và dữ liệu bền vững thường được vận hành bên ngoài vòng đời của container.
+Not all of these components belong in the same package. Application code, runtime, and libraries are well suited to be packaged together. Passwords, API keys, user data, and environment-specific configuration should be injected at runtime from a configuration management or secret system. Databases and persistent data are typically operated outside the container lifecycle.
 
-Một gói triển khai tốt cần có các đặc tính:
+A good deployment package should have the following characteristics:
 
-- **Có thể tái tạo:** cùng một đầu vào và quy trình build tạo ra tạo phẩm có thể kiểm tra và truy vết.
-- **Có phiên bản:** mỗi bản phát hành có tag hoặc digest xác định, không phụ thuộc vào một tên tag có thể bị ghi đè.
-- **Có thể phân phối:** tạo phẩm được lưu trong kho phù hợp và máy đích có thể tải về.
-- **Có thể cấu hình khi chạy:** cùng một tạo phẩm có thể hoạt động ở nhiều môi trường với cấu hình tương ứng.
-- **Có thể quan sát và phục hồi:** biết phiên bản nào đang chạy, đọc được log/health status và có cách quay về phiên bản trước.
+- **Reproducible:** the same inputs and build process produce an auditable and traceable artifact.
+- **Versioned:** each release has a deterministic tag or digest, without relying on a mutable tag name that can be overwritten.
+- **Distributable:** the artifact is stored in an appropriate repository and can be pulled by target machines.
+- **Configurable at runtime:** the same artifact can operate across multiple environments with corresponding configuration.
+- **Observable and recoverable:** you know which version is running, can read logs/health status, and have a way to roll back to a previous version.
 
-## 3. Các mô hình triển khai phổ biến
+## 3. Common deployment models
 
-Đóng gói và triển khai là hai quyết định liên quan nhưng khác nhau. Đóng gói xác định ứng dụng cùng những gì nó cần để chạy. Mô hình triển khai xác định ứng dụng chạy ở đâu, được cô lập và cấp tài nguyên như thế nào.
+Packaging and deployment are two related but distinct decisions. Packaging defines the application together with what it needs to run. The deployment model defines where the application runs, how it is isolated, and how resources are allocated to it.
 
-| Mô hình | Cách hoạt động | Ưu điểm | Điểm cần cân nhắc |
+| Model | How it works | Advantages | Considerations |
 |---|---|---|---|
-| Máy vật lý (bare metal) | Ứng dụng chạy trực tiếp trên hệ điều hành của máy chủ | Truy cập phần cứng trực tiếp, ít lớp ảo hóa | Cấp phát và cô lập ứng dụng khó linh hoạt; các ứng dụng có thể xung đột dependency |
-| Máy ảo (VM) | Hypervisor cung cấp máy tính ảo với hệ điều hành khách riêng | Cô lập mạnh ở cấp máy, có kernel riêng, hỗ trợ nhiều hệ điều hành | Tốn tài nguyên cho mỗi hệ điều hành khách; khởi động và quản lý thường nặng hơn |
-| Container | Runtime khởi chạy tiến trình được cô lập trên kernel của host | Nhẹ, khởi chạy nhanh, thuận tiện đóng gói và mở rộng | Chia sẻ kernel host; cần cấu hình quyền và ranh giới bảo mật cẩn thận |
-| Nền tảng điều phối container | Hệ thống như Kubernetes quản lý nhiều container trên một cụm máy | Tự động triển khai, phục hồi, mở rộng và phân phối tải | Cần vận hành thêm control plane, networking, storage và chính sách cụm |
-| Serverless/container platform được quản lý | Nhà cung cấp quản lý phần lớn hạ tầng chạy; người dùng cung cấp code hoặc image | Giảm công việc quản lý máy chủ, có thể tự động co giãn | Phụ thuộc giới hạn nền tảng, mô hình tính phí và cách tích hợp của nhà cung cấp |
+| Physical machine (bare metal) | Application runs directly on the host operating system | Direct hardware access, minimal virtualization layers | Less flexible provisioning and isolation; applications may have conflicting dependencies |
+| Virtual Machine (VM) | Hypervisor provides virtual computers with their own guest OS | Strong machine-level isolation, dedicated kernel, supports multiple OSes | Resource overhead per guest OS; startup and management are usually heavier |
+| Container | Runtime launches isolated processes on the host kernel | Lightweight, fast startup, convenient packaging and scaling | Shares the host kernel; requires careful configuration of permissions and security boundaries |
+| Container orchestration platform | Systems like Kubernetes manage multiple containers across a cluster | Automated deployment, self-healing, scaling, and load distribution | Requires operating additional control plane, networking, storage, and cluster policies |
+| Managed serverless/container platform | Provider manages most of the runtime infrastructure; user supplies code or image | Reduces server management work, can auto-scale | Subject to platform limits, pricing models, and provider-specific integrations |
 
-Các mô hình này có thể kết hợp. Một container thường chạy bên trong VM trên nền tảng cloud. VM cung cấp ranh giới máy ảo và kernel; container runtime bên trong VM tiếp tục cô lập từng tiến trình ứng dụng. Vì vậy, lựa chọn container không đồng nghĩa phải bỏ VM.
+These models can be combined. A container often runs inside a VM on a cloud platform. The VM provides the virtual machine and kernel boundary; the container runtime inside the VM further isolates individual application processes. Therefore, choosing containers does not mean abandoning VMs.
 
-## 4. Container image giải quyết bài toán đóng gói như thế nào?
+## 4. How do container images solve the packaging problem?
 
-Container image là một gói bất biến dùng làm khuôn để tạo container. Image thường chứa:
+A container image is an immutable package used as a template to create containers. An image typically contains:
 
-- filesystem cơ sở, chẳng hạn một base image tối giản;
-- runtime và thư viện cần thiết;
-- mã hoặc binary của ứng dụng;
-- metadata như lệnh mặc định, thư mục làm việc và cổng dự kiến.
+- a base filesystem, such as a minimal base image;
+- required runtimes and libraries;
+- application code or binaries;
+- metadata such as the default command, working directory, and expected ports.
 
-Image thường được tổ chức thành nhiều **layer**. Một layer biểu diễn phần thay đổi của filesystem. Các image có thể dùng chung layer nền, giúp giảm lượng dữ liệu cần lưu và truyền tải. Khi build lại, hệ thống có thể tái sử dụng những layer không thay đổi để tăng tốc quá trình build.
+Images are typically organized into multiple **layers**. A layer represents a filesystem change. Images can share base layers, reducing the amount of data that needs to be stored and transferred. When rebuilding, the system can reuse unchanged layers to speed up the build process.
 
-Ví dụ, một ứng dụng Java đã được build thành **app.jar** có thể được đóng gói bằng Dockerfile sau:
+For example, a Java application built into **app.jar** can be packaged with the following Dockerfile:
 
 ~~~dockerfile
 FROM eclipse-temurin:21-jre
@@ -87,103 +87,103 @@ EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "/app/app.jar"]
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- **FROM** chọn image nền có Java Runtime Environment phù hợp.
-- **WORKDIR** đặt thư mục làm việc bên trong image.
-- **COPY** đưa tạo phẩm ứng dụng vào image.
-- **EXPOSE** khai báo cổng mà ứng dụng dự kiến lắng nghe; chỉ thị này không tự mở cổng ra máy host.
-- **ENTRYPOINT** xác định tiến trình chính được chạy khi tạo container.
+- **FROM** selects a base image with the appropriate Java Runtime Environment.
+- **WORKDIR** sets the working directory inside the image.
+- **COPY** places the application artifact into the image.
+- **EXPOSE** declares the port the application is expected to listen on; this instruction does not automatically open the port on the host machine.
+- **ENTRYPOINT** defines the main process executed when creating a container.
 
-Có thể build và chạy image bằng các lệnh:
+You can build and run the image with the following commands:
 
 ~~~bash
 docker build -t orders-api:1.0.0 .
 docker run --rm -p 8080:8080 orders-api:1.0.0
 ~~~
 
-Lệnh **docker build** tạo image có tag **orders-api:1.0.0**. Lệnh **docker run** tạo và khởi chạy container từ image đó; **-p 8080:8080** ánh xạ cổng 8080 của máy host tới cổng 8080 trong container. Nếu ứng dụng cần URL database hoặc cấu hình khác, có thể truyền giá trị phù hợp lúc chạy, ví dụ qua biến môi trường. Không nên đưa mật khẩu hay khóa bí mật vào Dockerfile hoặc image.
+The **docker build** command creates an image tagged **orders-api:1.0.0**. The **docker run** command creates and starts a container from that image; **-p 8080:8080** maps port 8080 on the host machine to port 8080 inside the container. If the application needs a database URL or other configuration, appropriate values can be passed at runtime, for example via environment variables. Passwords or secret keys should not be placed into the Dockerfile or image.
 
-Một container đang chạy là một instance được tạo từ image. Có thể tạo nhiều container từ cùng một image, mỗi container có trạng thái tiến trình và lớp ghi riêng. Khi container bị xóa, dữ liệu chỉ tồn tại trong lớp ghi của nó có thể mất; dữ liệu cần giữ lâu dài nên được đặt trên volume hoặc dịch vụ lưu trữ bên ngoài.
+A running container is an instance created from an image. Multiple containers can be created from the same image, each with its own process state and writable layer. When a container is removed, data existing only in its writable layer may be lost; data that needs to persist long-term should be placed on a volume or external storage service.
 
-## 5. Container cô lập ứng dụng bằng cách nào?
+## 5. How do containers isolate applications?
 
-Container không phải là một máy ảo đầy đủ. Trên Linux, container dựa vào các cơ chế của kernel để giới hạn những gì một tiến trình nhìn thấy và sử dụng:
+A container is not a full virtual machine. On Linux, containers rely on kernel mechanisms to restrict what a process can see and use:
 
-- **Namespaces** tạo các góc nhìn được cô lập cho tiến trình, mạng, mount, hostname, IPC và user. Ví dụ, process namespace giúp tiến trình trong container có không gian PID riêng; network namespace cung cấp ngăn xếp mạng riêng.
-- **cgroups (control groups)** nhóm tiến trình và theo dõi hoặc giới hạn việc sử dụng tài nguyên như CPU, bộ nhớ và I/O.
-- **Capabilities, seccomp và cơ chế kiểm soát truy cập** có thể thu hẹp các thao tác hệ thống mà tiến trình được phép thực hiện.
-- **Container runtime** chịu trách nhiệm tạo và quản lý môi trường chạy container từ image, phối hợp với kernel và các thành phần hệ thống liên quan.
+- **Namespaces** create isolated views for processes, networking, mounts, hostname, IPC, and users. For example, a process namespace gives processes in the container their own PID space; a network namespace provides an isolated network stack.
+- **cgroups (control groups)** group processes and monitor or limit resource usage such as CPU, memory, and I/O.
+- **Capabilities, seccomp, and access control mechanisms** can narrow the system operations a process is allowed to perform.
+- **The container runtime** is responsible for creating and managing the container execution environment from the image, coordinating with the kernel and related system components.
 
-Do container dùng chung kernel với host, nó không mang theo một kernel riêng như VM. Điều này giúp container nhẹ và khởi động nhanh. Đổi lại, kernel và cấu hình bảo mật của host trở thành một phần quan trọng của ranh giới an toàn. Container cần chạy với quyền tối thiểu, tránh mount socket quản trị hoặc thư mục nhạy cảm nếu không có lý do rõ ràng, và cần cập nhật runtime cùng host.
+Because containers share the kernel with the host, they do not carry a dedicated kernel like VMs. This makes containers lightweight and fast to start. In return, the host's kernel and security configuration become a critical part of the security boundary. Containers should run with least privilege, avoid mounting administrative sockets or sensitive directories without a clear reason, and keep both the runtime and host updated.
 
-## 6. Container và máy ảo khác nhau ở đâu?
+## 6. How do containers and virtual machines differ?
 
-| Tiêu chí | Container | Máy ảo |
+| Criterion | Container | Virtual Machine |
 |---|---|---|
-| Đơn vị cô lập | Tiến trình và các tài nguyên được kernel giới hạn | Một máy tính ảo với phần cứng ảo |
-| Kernel | Dùng chung kernel của host | Mỗi VM có kernel của hệ điều hành khách |
-| Nội dung đóng gói | Image chứa filesystem, ứng dụng, runtime và metadata | VM image thường chứa cả hệ điều hành khách và ứng dụng |
-| Khởi động | Thường khởi động tiến trình nhanh | Thường cần boot hệ điều hành khách |
-| Mật độ triển khai | Thường chạy được nhiều workload hơn trên cùng tài nguyên | Mỗi VM cần tài nguyên cho hệ điều hành khách |
-| Khả năng chạy hệ điều hành | Bị ràng buộc bởi kernel và nền tảng host | Có thể chạy hệ điều hành khách khác với host nếu hypervisor hỗ trợ |
-| Ranh giới bảo mật | Dựa trên cơ chế cô lập của kernel và cấu hình runtime | Có ranh giới hypervisor và kernel riêng của VM |
-| Trường hợp phù hợp | Dịch vụ cần đóng gói nhất quán, triển khai nhanh, mở rộng linh hoạt | Workload cần kernel riêng, hệ điều hành riêng hoặc ranh giới VM |
+| Isolation unit | Processes and resources restricted by the kernel | A virtual computer with virtual hardware |
+| Kernel | Shares the host kernel | Each VM has its own guest OS kernel |
+| Packaged contents | Image containing filesystem, application, runtime, and metadata | VM image typically contains both guest OS and application |
+| Startup | Typically fast process startup | Typically requires booting the guest OS |
+| Deployment density | Typically runs more workloads on the same resources | Each VM requires resources for its guest OS |
+| OS capability | Constrained by the host kernel and platform | Can run a different guest OS from the host if supported by the hypervisor |
+| Security boundary | Relies on kernel isolation mechanisms and runtime configuration | Has hypervisor boundary and dedicated VM kernel |
+| Suitable use cases | Services needing consistent packaging, fast deployment, flexible scaling | Workloads needing a dedicated kernel, separate OS, or VM boundary |
 
-Không nên xem container là VM nhỏ. Container chủ yếu đóng gói và cô lập tiến trình; VM ảo hóa một máy tính. Trong hệ thống thực tế, hai công nghệ thường bổ trợ nhau: VM cô lập nhóm workload ở cấp máy, còn container chuẩn hóa cách đóng gói và chạy từng ứng dụng.
+Containers should not be viewed as small VMs. Containers primarily package and isolate processes; VMs virtualize a computer. In real-world systems, the two technologies often complement each other: VMs isolate workload groups at the machine level, while containers standardize how individual applications are packaged and run.
 
-## 7. Giữ nhất quán giữa dev, staging và production
+## 7. Maintaining consistency across dev, staging, and production
 
-Một quy trình triển khai container đáng tin cậy thường áp dụng nguyên tắc **build một lần, triển khai nhiều môi trường**:
+A reliable container deployment pipeline often applies the **build once, deploy across environments** principle:
 
-1. Lấy mã nguồn từ một revision xác định và chạy kiểm thử.
-2. Build image trong pipeline với dependency và base image có phiên bản rõ ràng.
-3. Quét image để phát hiện lỗ hổng, tạo thông tin nguồn gốc hoặc SBOM nếu quy trình yêu cầu, rồi đẩy image lên registry.
-4. Triển khai image vào dev hoặc testing và kiểm tra hành vi tích hợp.
-5. Đưa chính image đã kiểm tra sang staging rồi production. Dùng digest để xác định chính xác nội dung image, tránh việc một tag bị cập nhật âm thầm giữa các lần triển khai.
-6. Cấp cấu hình và secret riêng cho từng môi trường khi container khởi chạy.
-7. Theo dõi health check, log, metrics và cảnh báo; nếu bản phát hành có vấn đề, triển khai lại phiên bản image trước đó.
+1. Check out source code from a specific revision and run tests.
+2. Build the image in the pipeline with explicitly versioned dependencies and base image.
+3. Scan the image for vulnerabilities, generate provenance or an SBOM if required by the workflow, and push the image to a registry.
+4. Deploy the image to dev or testing and verify integration behavior.
+5. Promote the exact tested image to staging and then production. Use a digest to identify the exact image content, avoiding silent tag updates between deployments.
+6. Inject environment-specific configuration and secrets when the container starts.
+7. Monitor health checks, logs, metrics, and alerts; if a release has issues, redeploy the previous image version.
 
-Để quy trình này hiệu quả, cần quản lý rõ các khác biệt còn lại:
+For this workflow to be effective, remaining differences must be explicitly managed:
 
-- **Cấu hình:** tách endpoint, tên môi trường, feature flag và tham số vận hành khỏi image. Dùng cơ chế cấu hình phù hợp với nền tảng triển khai.
-- **Secret:** lấy mật khẩu, token và chứng thư từ secret manager hoặc cơ chế secret của nền tảng. Không commit vào repository, không ghi vào image và tránh in ra log.
-- **Dependency:** khóa phiên bản thư viện và base image; cập nhật có chủ đích, kiểm thử trước khi phát hành.
-- **Kiến trúc:** xác định image hỗ trợ **amd64**, **arm64** hay nhiều nền tảng. Kiểm tra image và ứng dụng trên kiến trúc mục tiêu.
-- **Dữ liệu:** lưu dữ liệu bền vững bên ngoài vòng đời container; quản lý backup, restore và migration độc lập với việc thay container.
-- **Tài nguyên:** đặt giới hạn và yêu cầu CPU/bộ nhớ phù hợp để một container không chiếm hết tài nguyên host.
-- **Quyền:** ưu tiên chạy bằng user không phải root, cấp quyền tối thiểu và chỉ mở cổng cần thiết.
-- **Mạng:** xác định rõ cổng lắng nghe, cổng được publish, DNS, network policy và quyền truy cập giữa các dịch vụ.
+- **Configuration:** separate endpoints, environment names, feature flags, and operational parameters from the image. Use configuration mechanisms appropriate to the deployment platform.
+- **Secrets:** retrieve passwords, tokens, and certificates from a secret manager or the platform's secret mechanism. Do not commit them to the repository, do not bake them into the image, and avoid printing them to logs.
+- **Dependencies:** pin library and base image versions; update intentionally and test before releasing.
+- **Architecture:** determine whether the image supports **amd64**, **arm64**, or multiple platforms. Test the image and application on the target architecture.
+- **Data:** store persistent data outside the container lifecycle; manage backups, restores, and migrations independently from container replacement.
+- **Resources:** set appropriate CPU/memory requests and limits so one container cannot exhaust host resources.
+- **Permissions:** prefer running as a non-root user, grant least privilege, and expose only necessary ports.
+- **Networking:** clearly define listening ports, published ports, DNS, network policies, and inter-service access permissions.
 
-Image giống nhau giúp giảm khác biệt do quá trình cài đặt ứng dụng, nhưng không tự làm cho mọi môi trường giống hệt nhau. Kernel, kiến trúc CPU, cấu hình mạng, quyền của nền tảng, dữ liệu và các dịch vụ bên ngoài vẫn có thể khác. Vì vậy, cần kiểm thử trên môi trường đại diện cho production và quan sát ứng dụng sau khi triển khai.
+Using the same image reduces differences caused by the application installation process, but it does not automatically make every environment identical. The kernel, CPU architecture, network configuration, platform permissions, data, and external services can still differ. Therefore, you must test in an environment representative of production and observe the application after deployment.
 
-## 8. Chọn mô hình phù hợp với bài toán
+## 8. Choosing the right model for the problem
 
-Khi chọn cách triển khai, hãy bắt đầu từ yêu cầu vận hành:
+When choosing a deployment approach, start from operational requirements:
 
-- Nếu cần kiểm soát trực tiếp phần cứng hoặc chạy workload đặc thù, máy vật lý có thể phù hợp.
-- Nếu cần kernel riêng, hệ điều hành khách khác biệt hoặc ranh giới máy ảo rõ ràng, cân nhắc VM.
-- Nếu cần đóng gói ứng dụng nhất quán, khởi chạy nhanh và mở rộng theo dịch vụ, container thường là lựa chọn phù hợp.
-- Nếu có nhiều container cần lịch chạy, tự phục hồi, cân bằng tải và rollout có kiểm soát, cân nhắc nền tảng điều phối.
-- Nếu muốn giảm công việc quản lý cụm và workload phù hợp với giới hạn dịch vụ, có thể dùng nền tảng container hoặc serverless được quản lý.
+- If direct hardware control or specialized workloads are required, physical machines may be appropriate.
+- If a dedicated kernel, a different guest OS, or a clear virtual machine boundary is needed, consider VMs.
+- If consistent application packaging, fast startup, and service-level scaling are needed, containers are usually the right choice.
+- If there are many containers requiring scheduling, self-healing, load balancing, and controlled rollouts, consider an orchestration platform.
+- If you want to reduce cluster management overhead and the workload fits service limits, a managed container or serverless platform can be used.
 
-Quyết định còn phụ thuộc vào năng lực vận hành, chi phí, yêu cầu tuân thủ, mức độ nhạy cảm của workload và hệ sinh thái hiện có. Không có một mô hình tối ưu cho mọi ứng dụng. Một hệ thống có thể dùng VM cho thành phần cần kernel riêng, container cho các dịch vụ ứng dụng và dịch vụ managed cho database.
+The decision also depends on operational capability, cost, compliance requirements, workload sensitivity, and the existing ecosystem. There is no single optimal model for every application. A system might use VMs for components needing a dedicated kernel, containers for application services, and managed services for databases.
 
-## 9. Checklist trước khi phát hành
+## 9. Pre-release checklist
 
-Trước khi đưa một ứng dụng đã container hóa vào môi trường dùng thật, hãy kiểm tra:
+Before putting a containerized application into a live environment, verify:
 
-- Image có tag phiên bản rõ ràng và có thể truy xuất chính xác bằng digest.
-- Runtime, dependency và base image có phiên bản được kiểm soát.
-- Lệnh khởi chạy, thư mục làm việc, cổng và health check phù hợp.
-- Cấu hình theo môi trường được cấp lúc chạy; image không chứa secret.
-- Container chạy với quyền tối thiểu và giới hạn tài nguyên phù hợp.
-- Dữ liệu cần lưu lâu dài nằm trên volume hoặc dịch vụ lưu trữ bền vững.
-- Quy tắc mạng chỉ cho phép các kết nối cần thiết.
-- Image đã được kiểm tra lỗ hổng theo quy trình của nhóm.
-- Có log, metrics, cảnh báo và hướng dẫn xử lý khi tiến trình lỗi.
-- Có thể quay lại image đã phát hành trước đó và có quy trình phục hồi dữ liệu tương ứng.
+- The image has a clear version tag and can be referenced deterministically by digest.
+- Runtime, dependencies, and base image have controlled versions.
+- Startup command, working directory, ports, and health checks are appropriate.
+- Environment-specific configuration is provided at runtime; the image contains no secrets.
+- The container runs with least privilege and appropriate resource limits.
+- Long-lived data resides on volumes or persistent storage services.
+- Network rules allow only necessary connections.
+- The image has been scanned for vulnerabilities according to team policy.
+- Logs, metrics, alerts, and runbooks for process failures are in place.
+- You can roll back to a previously released image and have a corresponding data recovery procedure.
 
-## Kết luận
+## Conclusion
 
-Bài toán đóng gói xuất hiện vì mã nguồn không mô tả đầy đủ môi trường mà ứng dụng cần để chạy. Các mô hình như máy vật lý, VM, container và nền tảng được quản lý cung cấp những mức trừu tượng, cô lập và trách nhiệm vận hành khác nhau. Container image giúp chuẩn hóa filesystem, runtime, dependency và lệnh khởi chạy thành một tạo phẩm có thể phân phối; container runtime dùng cơ chế kernel như namespaces và cgroups để chạy tiến trình trong giới hạn xác định. Khi kết hợp image bất biến với cấu hình ngoài, quản lý secret, lưu trữ bền vững, kiểm thử và quy trình phát hành có thể truy vết, nhóm phát triển giảm được lỗi do khác biệt môi trường và triển khai ứng dụng ổn định hơn.
+The packaging problem arises because source code does not fully describe the environment an application needs to run. Models such as physical machines, VMs, containers, and managed platforms offer different levels of abstraction, isolation, and operational responsibility. Container images standardize the filesystem, runtime, dependencies, and startup command into a distributable artifact; container runtimes use kernel mechanisms such as namespaces and cgroups to run processes within defined limits. Combining immutable images with external configuration, secret management, persistent storage, testing, and traceable release processes enables development teams to reduce environment-drift bugs and deploy applications more reliably.

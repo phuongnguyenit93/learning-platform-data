@@ -1,22 +1,22 @@
-# Giới hạn liên quan đến final, kế thừa và phương thức bị ghi đè trong Hibernate
+# Limitations Related to final, Inheritance, and Overridden Methods in Hibernate
 
-Hibernate ORM hỗ trợ lazy loading bằng **proxy** và **bytecode enhancement**. Hai cơ chế này giúp trì hoãn việc tải entity hoặc thuộc tính cho tới khi ứng dụng thực sự cần dữ liệu. Tuy nhiên, chúng phải phối hợp với quy tắc kế thừa, virtual dispatch và method overriding của Java. Modifier `final`, private/static methods và cách thiết kế entity hierarchy vì vậy có thể ảnh hưởng trực tiếp đến khả năng lazy loading.
+Hibernate ORM supports lazy loading through **proxies** and **bytecode enhancement**. These two mechanisms help defer loading an entity or attribute until the application genuinely needs the data. However, they must work alongside Java's rules for inheritance, virtual dispatch, and method overriding. Consequently, the `final` modifier, private/static methods, and entity hierarchy design can directly affect lazy loading capability.
 
-Những biểu hiện thường gặp gồm:
+Common symptoms include:
 
-- Entity được lưu bình thường nhưng association `LAZY` lại tải sớm.
-- Method final đọc field trên proxy chưa khởi tạo và nhìn thấy state không đầy đủ.
-- `getClass()` trả về generated proxy class thay vì entity class.
-- Kiểm tra subtype hoặc ép kiểu trong inheritance hierarchy không hoạt động như mong đợi.
-- `equals()`, `hashCode()` hoặc `toString()` kích hoạt lazy loading ngoài ý muốn.
-- Method được override trong subclass làm thay đổi dispatch hoặc side effects khi ORM truy cập persistent state.
-- Enhancement giúp một số trường hợp final, nhưng build pipeline hoặc mapping không được cấu hình đúng.
+- Entities save normally, yet `LAZY` associations load eagerly.
+- A final method reads fields on an uninitialized proxy and sees incomplete state.
+- `getClass()` returns a generated proxy class instead of the entity class.
+- Subtype checks or casting in an inheritance hierarchy do not behave as expected.
+- `equals()`, `hashCode()`, or `toString()` trigger lazy loading unintentionally.
+- Methods overridden in subclasses alter dispatch or introduce side effects when ORM accesses persistent state.
+- Enhancement helps certain final cases, yet the build pipeline or mapping is misconfigured.
 
-Cần phân biệt **subclass proxy**, **method interception**, **entity inheritance** và **bytecode enhancement**. Đồng thời, phải tách yêu cầu portability của Jakarta Persistence khỏi khả năng Hibernate-specific của một phiên bản cụ thể.
+You need to distinguish **subclass proxies**, **method interception**, **entity inheritance**, and **bytecode enhancement**. At the same time, separate Jakarta Persistence portability requirements from Hibernate-specific capabilities of a particular version.
 
-## 1. Vì sao Hibernate cần proxy?
+## 1. Why Does Hibernate Need Proxies?
 
-Giả sử một đơn hàng tham chiếu tới khách hàng:
+Suppose an order references a customer:
 
 ```java
 @Entity
@@ -38,7 +38,7 @@ public class PurchaseOrder {
 }
 ```
 
-Khi ứng dụng tải order:
+When the application loads the order:
 
 ```java
 PurchaseOrder order = entityManager.find(
@@ -47,25 +47,25 @@ PurchaseOrder order = entityManager.find(
 );
 ```
 
-Hibernate có thể chưa tải toàn bộ Customer. Thay vào đó, nó gán cho field `customer` một object đại diện có identifier. Khi ứng dụng truy cập method cần state chưa tải, proxy yêu cầu Hibernate khởi tạo entity.
+Hibernate may not load the entire Customer yet. Instead, it assigns a placeholder object holding an identifier to the `customer` field. When the application accesses a method needing unloaded state, the proxy asks Hibernate to initialize the entity.
 
 ```java
 Customer customer = order.getCustomer();
 
-// Hibernate thường có thể lấy ID từ proxy mà chưa tải toàn bộ entity.
+// Hibernate can usually obtain the ID from the proxy without loading the whole entity.
 Long customerId = customer.getId();
 
-// Truy cập dữ liệu thực có thể kích hoạt SELECT.
+// Accessing real data can trigger a SELECT.
 String name = customer.getName();
 ```
 
-Chi tiết về getter ID phụ thuộc access strategy và provider, nhưng Hibernate thường có thể lấy identifier trực tiếp từ proxy.
+ID getter details depend on access strategy and provider, yet Hibernate can usually retrieve the identifier directly from the proxy.
 
-Proxy giúp trì hoãn SELECT, giảm lượng dữ liệu tải và biểu diễn association bằng entity reference. Đổi lại, proxy là một Java object và phải tuân theo các giới hạn của Java inheritance.
+Proxies help defer SELECTs, reduce loaded data volume, and represent associations via entity references. In return, a proxy is a Java object and must obey Java inheritance constraints.
 
-## 2. Subclass proxy hoạt động như thế nào?
+## 2. How Do Subclass Proxies Work?
 
-Giả sử entity:
+Suppose an entity:
 
 ```java
 public class Customer {
@@ -83,10 +83,10 @@ public class Customer {
 }
 ```
 
-Hibernate có thể tạo một class runtime kế thừa Customer và override các method có thể intercept. Pseudocode:
+Hibernate can generate a runtime class extending Customer and overriding interceptable methods. Pseudocode:
 
 ```java
-// Minh họa ý tưởng, không phải mã proxy Hibernate thực tế.
+// Conceptual illustration, not actual Hibernate proxy code.
 class CustomerHibernateProxy extends Customer {
 
     private LazyInitializer initializer;
@@ -104,15 +104,15 @@ class CustomerHibernateProxy extends Customer {
 }
 ```
 
-Khi method được gọi, interceptor có thể trả identifier mà chưa load, hoặc khởi tạo entity rồi chuyển lời gọi tới implementation. Cấu trúc proxy thật và cơ chế dispatch nội bộ phụ thuộc Hibernate version.
+When a method is called, the interceptor can return the identifier without loading, or initialize the entity and forward the call to the implementation. Actual proxy structure and internal dispatch mechanics depend on the Hibernate version.
 
-Nếu entity class là final, Java cấm tạo subclass. Nếu method là final, subclass không thể override method đó. Vì thế, **subclass proxy chỉ intercept được những điểm Java cho phép override/dispatch**.
+If the entity class is `final`, Java forbids creating a subclass. If a method is `final`, a subclass cannot override that method. Thus, **a subclass proxy can only intercept points where Java permits override/dispatch**.
 
-## 3. Yêu cầu portability của Jakarta Persistence
+## 3. Jakarta Persistence Portability Requirements
 
-Theo yêu cầu portable của Jakarta Persistence, entity class cần có constructor không tham số public/protected, không được khai báo final, và không nên có final persistent methods hoặc persistent instance variables theo quy định của specification. Entity cũng phải có cấu trúc và visibility phù hợp để provider khởi tạo, truy cập state và thực hiện persistence.
+Per Jakarta Persistence portability requirements, an entity class must have a public/protected no-argument constructor, must not be declared `final`, and must not have `final` persistent methods or persistent instance variables as specified. The entity must also have structure and visibility suitable for the provider to instantiate, access state, and persist it.
 
-Ví dụ entity portable:
+Portable entity example:
 
 ```java
 @Entity
@@ -122,7 +122,7 @@ public class Customer {
     private Long id;
 
     protected Customer() {
-        // Constructor cho persistence provider.
+        // Constructor for the persistence provider.
     }
 
     public Long getId() {
@@ -131,7 +131,7 @@ public class Customer {
 }
 ```
 
-Ví dụ không phù hợp với portability contract:
+Example not meeting the portability contract:
 
 ```java
 @Entity
@@ -150,13 +150,13 @@ public final class Customer {
 }
 ```
 
-Hibernate có thể hỗ trợ một số cấu trúc ngoài giới hạn portable trong những trường hợp cụ thể. Khi đó, ứng dụng phụ thuộc Hibernate/version và có thể không chuyển được sang JPA provider khác.
+Hibernate may support certain constructs outside portable limits in specific cases. When doing so, the application becomes tied to Hibernate/version and may not be portable to another JPA provider.
 
-**Khả năng persist một class không đồng nghĩa class đó tuân thủ mọi yêu cầu portability của Jakarta Persistence.**
+**Being able to persist a class does not mean that class complies with all Jakarta Persistence portability requirements.**
 
-## 4. Entity final và giới hạn lazy proxy
+## 4. Final Entities and Lazy Proxy Limitations
 
-Xét:
+Consider:
 
 ```java
 @Entity
@@ -175,11 +175,11 @@ public final class Customer {
 }
 ```
 
-Nếu lazy loading cần subclass proxy của Customer, modifier final ngăn Hibernate tạo subclass. Provider có thể phải tải association theo cách khác, thường sớm hơn, hoặc không đáp ứng được một số yêu cầu proxy cụ thể. Kết quả còn phụ thuộc enhancement, mapping, query và Hibernate version.
+If lazy loading needs a subclass proxy of Customer, the `final` modifier prevents Hibernate from creating a subclass. The provider may have to load the association differently, often earlier, or fail to satisfy certain specific proxy requirements. The outcome also depends on enhancement, mapping, queries, and Hibernate version.
 
-Không nên khẳng định mọi association tới entity final luôn eager trong mọi cấu hình. Điều chắc chắn là **subclass proxy không thể kế thừa một class final**.
+Do not claim every association to a `final` entity is always eager in every configuration. What is certain is that **a subclass proxy cannot extend a final class**.
 
-Final vẫn rất hữu ích cho value object không được quản lý như entity:
+`final` remains very useful for value objects not managed as entities:
 
 ```java
 public final class Money {
@@ -202,9 +202,9 @@ public final class Money {
 }
 ```
 
-Money có thể được ánh xạ bằng `@Embeddable` hoặc converter theo thiết kế phù hợp, nhưng persistent embeddable vẫn cần đáp ứng các yêu cầu mapping tương ứng. Không nên suy luận mọi class final đều tự động phù hợp làm embeddable.
+Money can be mapped with `@Embeddable` or a converter under an appropriate design, though a persistent embeddable must still satisfy corresponding mapping requirements. Do not infer that every `final` class is automatically suitable as an embeddable.
 
-## 5. Method final có thể phá interception như thế nào?
+## 5. How Can Final Methods Break Interception?
 
 ```java
 @Entity
@@ -221,30 +221,30 @@ public class Customer {
 }
 ```
 
-Nếu Hibernate dùng subclass proxy, proxy không thể override `getName()`. Lời gọi method final không đi qua override interceptor được tạo cho proxy.
+If Hibernate uses a subclass proxy, the proxy cannot override `getName()`. Calls to a `final` method do not pass through the override interceptor generated for the proxy.
 
-Nếu proxy chưa có persistent state đầy đủ, method final đọc trực tiếp field có thể nhìn thấy state chưa được khởi tạo trên proxy object, tùy cách proxy được tạo và đường thực thi.
+If the proxy lacks full persistent state yet, a `final` method reading the field directly can see uninitialized state on the proxy object, depending on how the proxy was built and the execution path.
 
 ```text
-Entity thật:
+Real entity:
   id = 42
   name = "Nguyễn An"
 
-Proxy chưa khởi tạo:
+Uninitialized proxy:
   identifier = 42
-  persistent state chưa được load
+  persistent state not loaded
 
-Method có thể intercept:
-  proxy → initialize → trả "Nguyễn An"
+Interceptable method:
+  proxy → initialize → returns "Nguyễn An"
 
-Method final:
-  không thể override qua subclass proxy
-  → không có interception path tương ứng
+Final method:
+  cannot be overridden via subclass proxy
+  → no corresponding interception path
 ```
 
-Không dùng final cho getter hoặc business method đọc persistent state nếu ứng dụng dựa vào subclass proxies.
+Do not use `final` on getters or business methods reading persistent state if the application relies on subclass proxies.
 
-### Final method kế thừa từ superclass
+### Final Methods Inherited from a Superclass
 
 ```java
 @MappedSuperclass
@@ -264,9 +264,9 @@ public class Customer extends BaseEntity {
 }
 ```
 
-Customer không tự khai báo getter final, nhưng vẫn kế thừa method final từ BaseEntity. Proxy subclass của Customer không thể override method đó. Vì vậy, phải kiểm tra toàn bộ hierarchy, không chỉ file có annotation `@Entity`.
+Customer does not declare a `final` getter itself, yet still inherits the `final` method from BaseEntity. Customer's proxy subclass cannot override that method. Therefore, inspect the entire hierarchy, not only files annotated with `@Entity`.
 
-Một method final khác có thể nguy hiểm hơn getter:
+Another `final` method can be more dangerous than a getter:
 
 ```java
 public final boolean canPlaceOrder() {
@@ -275,19 +275,19 @@ public final boolean canPlaceOrder() {
 }
 ```
 
-Nếu method này chạy trên proxy chưa khởi tạo mà không qua interception, nó có thể đọc state không đầy đủ.
+If this method executes on an uninitialized proxy without interception, it can read incomplete state.
 
-## 6. Private, static và visibility của method
+## 6. Private, Static, and Method Visibility
 
-Subclass proxy dựa trên kế thừa và virtual dispatch:
+Subclass proxies rely on inheritance and virtual dispatch:
 
-- **Private method:** không thể được subclass override.
-- **Static method:** thuộc class, không được override theo polymorphic dispatch; static hiding không phải interception.
-- **Final method:** không thể override.
-- **Method bị giới hạn bởi visibility/package/module:** có thể không được proxy generation xử lý như mong muốn.
-- **Public/protected non-final instance method:** thường là lựa chọn phù hợp hơn cho subclass proxy.
+- **Private methods:** cannot be overridden by subclasses.
+- **Static methods:** belong to the class, not overridden by polymorphic dispatch; static hiding is not interception.
+- **Final methods:** cannot be overridden.
+- **Methods restricted by visibility/package/module:** may not be handled by proxy generation as expected.
+- **Public/protected non-final instance methods:** usually the safer choice for subclass proxies.
 
-Ví dụ:
+Example:
 
 ```java
 public class Customer {
@@ -310,11 +310,11 @@ public class Customer {
 }
 ```
 
-Private, static và final methods không phải extension point cho subclass proxy. Chúng vẫn có thể được dùng cho encapsulation hoặc utility logic, nhưng đừng kỳ vọng Hibernate intercept một lời gọi không đi qua virtual override.
+Private, static, and final methods are not extension points for subclass proxies. They can still be used for encapsulation or utility logic, yet do not expect Hibernate to intercept calls that do not go through virtual overrides.
 
-## 7. Method override trong entity hierarchy
+## 7. Overridden Methods in Entity Hierarchies
 
-Java cho phép subclass override method của superclass:
+Java allows subclasses to override superclass methods:
 
 ```java
 @Entity
@@ -341,11 +341,11 @@ public class CardPayment extends Payment {
 }
 ```
 
-Khi Hibernate tải entity concrete CardPayment, virtual dispatch có thể gọi implementation của subclass. Tuy nhiên, proxy được tạo cho một mapped base type có thể chưa biết concrete subtype cho tới khi cần khởi tạo dữ liệu.
+When Hibernate loads a concrete CardPayment entity, virtual dispatch invokes the subclass implementation. However, a proxy created for a mapped base type may not yet know the concrete subtype until data initialization is needed.
 
-Một method override có thể thay đổi hành vi nếu method đọc field khác, gọi lazy association hoặc thực hiện side effects. Tránh persistent getters/setters có logic phức tạp. Provider có thể gọi accessors trong hydrate, snapshot hoặc dirty checking tùy access strategy.
+An overridden method can change behavior if it reads other fields, invokes lazy associations, or causes side effects. Avoid complex logic inside persistent getters/setters. The provider may invoke accessors during hydration, snapshotting, or dirty checking depending on access strategy.
 
-### Superclass gọi method override
+### Superclass Calling an Overridden Method
 
 ```java
 public abstract class Payment {
@@ -367,23 +367,23 @@ public class CardPayment extends Payment {
 }
 ```
 
-`summary()` gọi `detail()` theo virtual dispatch. Nếu method được gọi qua proxy và entity chưa initialized, Hibernate cần xử lý initialization trước khi logic phụ thuộc state chạy. Final/private methods hoặc enhancement không bao phủ đường truy cập có thể làm kết quả khác kỳ vọng.
+`summary()` calls `detail()` via virtual dispatch. If called through a proxy and the entity is uninitialized, Hibernate must handle initialization before state-dependent logic runs. Final/private methods or enhancement not covering the access path can yield unexpected results.
 
-## 8. Inheritance strategy và proxy là hai vấn đề khác nhau
+## 8. Inheritance Strategy and Proxies Are Two Different Concerns
 
-JPA hỗ trợ các chiến lược inheritance:
+JPA supports inheritance strategies:
 
-| Strategy | Cách lưu | Tác động cần chú ý |
+| Strategy | Storage layout | Notable impact |
 |---|---|---|
-| `SINGLE_TABLE` | Root và subtypes chung một bảng, phân biệt bằng discriminator | Query root có thể trả nhiều subtype |
-| `JOINED` | Root table và bảng riêng cho subclass | Tải concrete subtype có thể cần JOIN |
-| `TABLE_PER_CLASS` | Mỗi concrete class có bảng riêng | Polymorphic query có thể UNION nhiều bảng |
+| `SINGLE_TABLE` | Root and subtypes share one table, distinguished by discriminator | Root queries can return multiple subtypes |
+| `JOINED` | Root table and separate tables per subclass | Loading concrete subtypes can require JOINs |
+| `TABLE_PER_CLASS` | Each concrete class has its own table | Polymorphic queries may UNION multiple tables |
 
-Proxy là object Java đại diện entity reference; inheritance strategy là cách database lưu hierarchy. Java inheritance vẫn có quy tắc final/override giống nhau, bất kể dữ liệu được lưu ở một bảng hay nhiều bảng.
+A proxy is a Java object representing an entity reference; an inheritance strategy is how the database stores the hierarchy. Java inheritance still obeys the same `final`/override rules regardless of whether data lives in one table or several.
 
-## 9. Proxy của base type và kiểm tra subtype
+## 9. Base-Type Proxies and Subtype Checks
 
-Giả sử:
+Suppose:
 
 ```java
 @Entity
@@ -404,60 +404,60 @@ public class BankTransferPayment extends Payment {
 }
 ```
 
-Một association khai báo kiểu base:
+An association declared with the base type:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Payment payment;
 ```
 
-Hibernate có thể trả proxy đại diện Payment mà chưa tải concrete subtype.
+Hibernate can return a proxy representing Payment without having loaded the concrete subtype yet.
 
 ```java
 Payment payment = invoice.getPayment();
 
-boolean isPayment = payment instanceof Payment; // thường true
+boolean isPayment = payment instanceof Payment; // usually true
 boolean isCard = payment instanceof CardPayment;
 ```
 
-`instanceof Payment` thường true vì proxy là subtype runtime của Payment. Nhưng `instanceof CardPayment` có thể không phản ánh đúng subtype trước khi proxy được khởi tạo, tùy proxy strategy và mapping.
+`instanceof Payment` is usually true because the proxy is a runtime subtype of Payment. Yet `instanceof CardPayment` may not reflect the true subtype before the proxy is initialized, depending on proxy strategy and mapping.
 
-Một proxy được tạo cho base class không nhất thiết là instance của từng concrete subclass. Cast:
+A proxy created for the base class is not necessarily an instance of a specific concrete subclass. Casting:
 
 ```java
 CardPayment card = (CardPayment) payment;
 ```
 
-có thể ném `ClassCastException` dù row thực trong database là CardPayment, nếu runtime proxy không phải subtype đó. Cách an toàn là resolve/initialize type theo API Hibernate phù hợp hoặc truy vấn concrete type rõ ràng.
+can throw `ClassCastException` even when the real database row is CardPayment, if the runtime proxy is not of that subtype. The safe approach is resolving/initializing the type via appropriate Hibernate APIs or querying the concrete type explicitly.
 
-## 10. `getClass()` và `instanceof` không trả lời cùng một câu hỏi
+## 10. `getClass()` and `instanceof` Answer Different Questions
 
-`getClass()` trả về runtime class chính xác; `instanceof` kiểm tra khả năng gán theo quan hệ class/interface.
+`getClass()` returns the exact runtime class; `instanceof` checks assignability across class/interface relationships.
 
-Với subclass proxy:
+With subclass proxies:
 
 ```java
 Customer customer = session.getReference(Customer.class, 42L);
 
 System.out.println(customer instanceof Customer); // true
-System.out.println(customer.getClass() == Customer.class); // thường false
+System.out.println(customer.getClass() == Customer.class); // usually false
 ```
 
-Runtime class có thể là class do Hibernate sinh ra. Tên class proxy không phải API contract và có thể thay đổi.
+The runtime class can be a class generated by Hibernate. Proxy class names are not an API contract and can change.
 
-Vì vậy, code sau dễ lỗi:
+Therefore, code like this is error-prone:
 
 ```java
 if (customer.getClass() == Customer.class) {
-    // Xử lý Customer.
+    // Handle Customer.
 }
 ```
 
-Proxy đại diện Customer có thể không vào nhánh này dù nó đại diện cùng entity mapping.
+A proxy representing Customer can skip this branch even though it represents the same entity mapping.
 
-### Lấy persistent class của proxy
+### Retrieving the Proxy's Persistent Class
 
-Hibernate có API để làm việc với proxy:
+Hibernate has APIs for working with proxies:
 
 ```java
 import org.hibernate.proxy.HibernateProxy;
@@ -471,15 +471,15 @@ static Class<?> proxyPersistentClass(Object entity) {
 }
 ```
 
-Đây là Hibernate-specific API cho subclass proxies. Nó trả class mapping mà proxy được tạo cho, nhưng **không đảm bảo luôn biết concrete subtype thực tế** nếu proxy được tạo cho root type và chưa initialized.
+This is a Hibernate-specific API for subclass proxies. It returns the mapped class for which the proxy was created, yet **does not guarantee always knowing the real concrete subtype** if the proxy was created for a root type and remains uninitialized.
 
-Hibernate cũng cung cấp utility `Hibernate.getClass(entity)`. Trong một số API/version, việc lấy class thực có thể initialize proxy và gây SELECT. Một số version có API lazy class resolution như `Hibernate.getClassLazy`; cần kiểm tra Javadocs đúng version và không gọi class-resolution có side effect trong hot path của `equals/hashCode`.
+Hibernate also provides the `Hibernate.getClass(entity)` utility. In some APIs/versions, obtaining the real class can initialize the proxy and trigger a SELECT. Some versions offer a lazy class resolution API such as `Hibernate.getClassLazy`; check Javadocs for your exact version and avoid calling side-effecting class resolution on the hot path of `equals/hashCode`.
 
-## 11. Field access và property access
+## 11. Field Access and Property Access
 
-JPA có thể dùng field access hoặc property access.
+JPA can use field access or property access.
 
-### Field access
+### Field Access
 
 ```java
 @Entity
@@ -497,9 +497,9 @@ public class Customer {
 }
 ```
 
-Hibernate/JPA đọc persistent state qua fields theo mapping. Getter final vẫn có thể không được proxy intercept, nhưng field access và proxy behavior là hai cơ chế khác nhau.
+Hibernate/JPA reads persistent state via fields per the mapping. A `final` getter still cannot be intercepted by a proxy, though field access and proxy behavior are two separate mechanisms.
 
-### Property access
+### Property Access
 
 ```java
 @Entity
@@ -520,11 +520,11 @@ public class Customer {
 }
 ```
 
-Với property access, getters/setters là persistent accessors theo mapping. Getter final hạn chế proxy override/intercept và không phù hợp với yêu cầu portability của JPA cho persistent methods.
+With property access, getters/setters are persistent accessors per the mapping. `final` getters restrict proxy overriding/interception and violate JPA portability requirements for persistent methods.
 
-Không dùng final trên persistent accessor như một hàng rào bảo vệ entity. Nếu cần bảo vệ invariant, dùng encapsulation và domain methods rõ ràng.
+Do not use `final` on persistent accessors as a guard around entities. If invariants need protection, use encapsulation and clear domain methods.
 
-## 12. Override getter có thể làm thay đổi behavior ORM
+## 12. Overriding Getters Can Alter ORM Behavior
 
 ```java
 @MappedSuperclass
@@ -551,11 +551,11 @@ public class Customer extends Person {
 }
 ```
 
-Nếu mapping dùng property access, việc override accessor có thể ảnh hưởng metadata, cách provider đọc state và proxy dispatch. Nếu method override đọc field khác hoặc có side effects, Hibernate gọi getter/setter trong quá trình persistence có thể tạo hành vi khó đoán.
+If the mapping uses property access, overriding an accessor can affect metadata, how the provider reads state, and proxy dispatch. If an overridden method reads other fields or has side effects, Hibernate calling getters/setters during persistence can produce unpredictable behavior.
 
-Không đặt network calls, truy vấn repository, lazy association traversal hoặc logic thay đổi state phức tạp trong persistent getters/setters. Accessor nên có semantics ổn định. Derived property nên dùng business method riêng hoặc mapping phù hợp như `@Formula` nếu chấp nhận Hibernate-specific behavior.
+Do not place network calls, repository queries, lazy association traversals, or complex state-mutating logic inside persistent getters/setters. Accessors should have stable semantics. Derived properties should use separate business methods or appropriate mappings like `@Formula` if Hibernate-specific behavior is acceptable.
 
-## 13. Override method có thể kích hoạt lazy loading
+## 13. Overridden Methods Can Trigger Lazy Loading
 
 ```java
 @Entity
@@ -573,20 +573,20 @@ public class Customer {
 }
 ```
 
-`getOrderCount` truy cập collection lazy. Khi gọi:
+`getOrderCount` accesses a lazy collection. When called:
 
-- Collection chưa initialized có thể phát SELECT.
-- Session đã đóng có thể dẫn tới `LazyInitializationException`.
-- Nếu method final trên subclass proxy, interception có thể bị bỏ qua và method có thể chạy trên proxy state chưa tải đầy đủ.
-- Enhancement có thể thay đổi đường lazy interception, nhưng vẫn cần Session phù hợp.
+- An uninitialized collection can emit a SELECT.
+- A closed Session can lead to `LazyInitializationException`.
+- If the method is `final` on a subclass proxy, interception may be bypassed and the method may run on incomplete proxy state.
+- Enhancement may change the lazy interception path, yet still requires an appropriate Session.
 
-Nếu API chỉ cần số lượng order, query count/projection thường tốt hơn tải collection.
+If an API only needs the order count, a count/projection query is usually better than loading the collection.
 
-## 14. equals/hashCode trong entity có proxy
+## 14. equals/hashCode in Entities with Proxies
 
-Một entity có thể được so sánh trong `Set`, `Map` hoặc khi đối chiếu object từ nhiều Session. Proxy làm equality phức tạp.
+An entity may be compared in a `Set`, `Map`, or when matching objects across Sessions. Proxies complicate equality.
 
-### Lỗi dùng getClass()
+### The Mistake of Using getClass()
 
 ```java
 @Override
@@ -599,9 +599,9 @@ public boolean equals(Object other) {
 }
 ```
 
-Nếu `other` là proxy subclass, `getClass()` có thể khác Customer.class. Hai object cùng persistent identity có thể bị coi là khác nhau.
+If `other` is a proxy subclass, `getClass()` can differ from `Customer.class`. Two objects with the same persistent identity can be treated as unequal.
 
-### Lỗi đọc association
+### The Mistake of Reading Associations
 
 ```java
 @Override
@@ -610,11 +610,11 @@ public int hashCode() {
 }
 ```
 
-`orders` có thể lazy; gọi `hashCode` có thể tải collection, gây N+1 hoặc `LazyInitializationException`. Collection mutable còn có thể làm hash code thay đổi khi relationship thay đổi.
+`orders` may be lazy; calling `hashCode` can load the collection, causing N+1 or `LazyInitializationException`. Mutable collections can also change the hash code when relationships change.
 
-### Một hướng triển khai có điều kiện
+### A Conditional Implementation Approach
 
-Với entity không có inheritance phức tạp và equality dựa trên generated ID:
+For entities without complex inheritance and equality based on generated ID:
 
 ```java
 @Override
@@ -638,13 +638,13 @@ public int hashCode() {
 }
 ```
 
-Đây không phải mẫu đúng cho mọi entity. Cần bảo đảm transient entities có ID null không bị coi bằng nhau; hash code ổn định trước/sau khi ID được sinh; getter ID an toàn với proxy; identity semantics phù hợp inheritance và tenant scope; không đưa lazy associations hoặc mutable fields vào hash code.
+This is not the right pattern for every entity. Ensure transient entities with null IDs are not treated as equal; hash codes remain stable before/after ID generation; ID getters are proxy-safe; identity semantics fit inheritance and tenant scope; and no lazy associations or mutable fields enter hash codes.
 
-Nếu entity có hierarchy, `instanceof Customer` có thể coi các subtype khác nhau là bằng nhau khi ID trùng. Một số domain nên dùng reference/value object riêng thay vì cố giải mọi trường hợp bằng một `equals`.
+If an entity has a hierarchy, `instanceof Customer` can treat different subtypes as equal when IDs match. Some domains should use separate reference/value objects rather than forcing every case into a single `equals`.
 
-## 15. Hibernate proxy và Lombok
+## 15. Hibernate Proxies and Lombok
 
-Lombok `@Data` thường sinh getter, setter, `equals`, `hashCode` và `toString` theo cấu hình:
+Lombok `@Data` typically generates getters, setters, `equals`, `hashCode`, and `toString` per configuration:
 
 ```java
 @Data
@@ -661,32 +661,32 @@ public class Customer {
 }
 ```
 
-Điều này có thể khiến:
+This can cause:
 
-- equals dùng getClass hoặc so sánh field không hợp proxy.
-- hashCode truy cập collection lazy.
-- toString tải toàn bộ graph.
-- Vòng lặp giữa Customer và PurchaseOrder hai chiều.
-- Hash code thay đổi khi ID hoặc mutable association đổi.
+- `equals` using `getClass` or comparing fields in proxy-unsafe ways.
+- `hashCode` accessing lazy collections.
+- `toString` loading the entire graph.
+- Infinite recursion between bidirectional Customer and PurchaseOrder.
+- Hash code changes when IDs or mutable associations change.
 
-Không phải mọi annotation Lombok đều tự làm method final; hãy kiểm tra code được sinh và cấu hình. Không nên dùng `@Data` theo phản xạ trên entity.
+Not every Lombok annotation automatically makes methods `final`; inspect the generated code and configuration. Do not put `@Data` reflexively on entities.
 
-Một lựa chọn rõ hơn:
+A clearer option:
 
 ```java
 @Getter
 @Setter
 @Entity
 public class Customer {
-    // Tự thiết kế equals/hashCode/toString.
+    // Design equals/hashCode/toString explicitly.
 }
 ```
 
-Có thể loại trừ association khỏi generated methods hoặc tự viết method chuyên biệt.
+Exclude associations from generated methods or write dedicated methods explicitly.
 
-## 16. Interface-based proxy có giải quyết mọi vấn đề không?
+## 16. Do Interface-Based Proxies Solve Everything?
 
-Một số proxy strategy có thể dùng interface thay vì subclass entity, nếu provider/mapping hỗ trợ:
+Some proxy strategies can use an interface instead of subclassing the entity, if supported by provider/mapping:
 
 ```java
 public interface CustomerView {
@@ -716,72 +716,72 @@ public class Customer implements CustomerView {
 }
 ```
 
-Tuy nhiên, association JPA thường khai báo theo entity type; cấu hình interface proxy là provider-specific; caller cast về concrete Customer có thể thất bại; final method trên concrete class có thể không được intercept nếu caller gọi trực tiếp concrete implementation; inheritance vẫn cần type resolution.
+However, JPA associations are normally declared with entity types; interface proxy configuration is provider-specific; callers casting to concrete Customer can fail; `final` methods on concrete classes may not be intercepted if callers invoke the concrete implementation directly; and inheritance still needs type resolution.
 
-Interface có thể là một phần của proxy strategy nhưng **không phải cách sửa tổng quát cho entity final hoặc hierarchy phức tạp**. Interface ở API boundary cũng không biến lazy data thành dữ liệu đã tải. Nếu API cần độc lập persistence context, trả DTO đã materialize.
+Interfaces can be part of a proxy strategy, yet **are not a general fix for final entities or complex hierarchies**. An interface at an API boundary also does not turn lazy data into loaded data. If the API needs persistence-context independence, return materialized DTOs.
 
-## 17. Bytecode enhancement khác subclass proxy ở đâu?
+## 17. Where Does Bytecode Enhancement Differ from Subclass Proxies?
 
-Hibernate hỗ trợ **bytecode enhancement**: class bytecode được biến đổi để thêm khả năng phục vụ ORM, chẳng hạn lazy attribute loading, inline dirty tracking, association management trong một số mapping và interception ở mức attribute access.
+Hibernate supports **bytecode enhancement**: class bytecode is transformed to add ORM-supporting capabilities, such as lazy attribute loading, inline dirty tracking, association management in certain mappings, and attribute-access-level interception.
 
-Khác với subclass proxy, enhancement sửa chính class entity (hoặc tạo enhanced bytecode variant). Vì vậy, một số giới hạn do cần tạo subclass có thể được giảm bớt.
+Unlike subclass proxies, enhancement modifies the entity class itself (or produces an enhanced bytecode variant). Therefore, some constraints caused by needing to generate subclasses can be eased.
 
-| Khía cạnh | Subclass proxy | Bytecode enhancement |
+| Aspect | Subclass proxy | Bytecode enhancement |
 |---|---|---|
-| Cơ chế | Tạo class runtime kế thừa entity | Biến đổi bytecode entity |
-| Can thiệp method | Override virtual methods | Instrumented code/attribute access |
-| Entity class final | Không thể tạo subclass proxy | Có thể hỗ trợ một số đường lazy interception tùy version |
-| Final method | Không thể override bằng proxy subclass | Có thể được instrument nếu enhancement hỗ trợ đường đó |
-| Lazy entity reference | Thường proxy đại diện entity | Có thể dùng enhanced entity/interception |
-| Lazy basic attributes | Không phải mục tiêu chính | Có thể hỗ trợ với enhancement |
-| Dirty tracking | Thường dựa snapshot/ORM mechanisms | Có thể inline track writes |
-| Cần build enhancement | Không nhất thiết | Có cấu hình build/runtime |
+| Mechanism | Generates a runtime class extending entity | Transforms entity bytecode |
+| Method interception | Overrides virtual methods | Instrumented code/attribute access |
+| Final entity class | Cannot create subclass proxy | Can support some lazy interception paths depending on version |
+| Final method | Cannot override via proxy subclass | Can be instrumented if enhancement supports that path |
+| Lazy entity reference | Typically a proxy representing entity | Can use enhanced entity/interception |
+| Lazy basic attributes | Not primary target | Can support with enhancement |
+| Dirty tracking | Usually snapshot/ORM mechanisms | Can track writes inline |
+| Needs build enhancement | Not necessarily | Requires build/runtime configuration |
 | Portability | Hibernate proxy behavior | Hibernate-specific enhancement |
 
-**Enhancement không xóa bỏ mọi yêu cầu của Jakarta Persistence.** Một class final có thể được Hibernate hỗ trợ trong một số cấu hình enhancement, nhưng class đó vẫn có thể vi phạm yêu cầu portability của JPA.
+**Enhancement does not erase all Jakarta Persistence requirements.** A `final` class may be supported by Hibernate in certain enhancement configurations, yet still violate JPA portability requirements.
 
-## 18. Enhancement có thể giúp entity final như thế nào?
+## 18. How Can Enhancement Help Final Entities?
 
-Với subclass proxy, final class chặn việc tạo subclass. Enhancement có thể đưa interception logic vào bytecode của chính entity cho một số tính năng.
+With subclass proxies, a `final` class blocks subclass generation. Enhancement can inject interception logic into the entity's own bytecode for certain features.
 
 ```java
-// Pseudocode minh họa, không phải source code enhancer sinh ra.
+// Illustrative pseudocode, not actual enhancer-generated source.
 public final class Customer
         implements PersistentAttributeInterceptable {
 
     private String name;
 
     public String getName() {
-        // Bytecode enhanced có thể kiểm tra interceptor
-        // trước khi trả giá trị attribute.
+        // Enhanced bytecode can check the interceptor
+        // before returning the attribute value.
         return name;
     }
 }
 ```
 
-Điều này giải thích vì sao enhancement có thể hỗ trợ lazy attribute loading mà không cần subclass override getter.
+This explains why enhancement can support lazy attribute loading without needing a subclass to override getters.
 
-Nhưng cần lưu ý:
+Still, note:
 
-- Build pipeline phải thực sự chạy enhancement đúng entity classes.
-- Không phải mọi method/direct field access đều được intercept trong mọi mode.
-- Entity vẫn cần Session/transaction phù hợp khi lazy attribute chưa tải.
-- Association type, inheritance và custom access patterns vẫn cần kiểm thử.
-- Entity final vẫn không portable theo yêu cầu entity class của JPA.
-- Cơ chế enhanced lazy loading và API configuration thay đổi theo Hibernate version.
+- The build pipeline must actually run enhancement on the right entity classes.
+- Not every method/direct field access is intercepted in every mode.
+- Entities still need an appropriate Session/transaction when lazy attributes are unloaded.
+- Association types, inheritance, and custom access patterns still require testing.
+- Final entities remain non-portable under JPA's entity class requirements.
+- Enhanced lazy loading mechanisms and configuration APIs vary across Hibernate versions.
 
-Không bật enhancement rồi chỉ dựa vào việc ứng dụng compile thành công. Phải xác nhận bytecode được enhance và lazy behavior hoạt động.
+Do not turn on enhancement and rely merely on the application compiling. Verify bytecode is enhanced and lazy behavior works.
 
-## 19. Lazy attribute loading và inline dirty tracking
+## 19. Lazy Attribute Loading and Inline Dirty Tracking
 
-Lazy loading thường áp dụng cho association:
+Lazy loading normally applies to associations:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Customer customer;
 ```
 
-Nhưng entity cũng có thể có thuộc tính scalar lớn:
+Yet an entity can also have large scalar attributes:
 
 ```java
 @Basic(fetch = FetchType.LAZY)
@@ -789,29 +789,29 @@ Nhưng entity cũng có thể có thuộc tính scalar lớn:
 private String documentContent;
 ```
 
-`FetchType.LAZY` cho basic attributes là hint theo JPA; provider có thể cần enhancement để thực hiện lazy loading như mong muốn.
+`FetchType.LAZY` for basic attributes is a hint per JPA; the provider may need enhancement to achieve lazy loading as desired.
 
 ```java
 Document document = entityManager.find(Document.class, id);
 
-// Có thể chưa tải LOB nếu enhancement/mapping hỗ trợ.
+// May not have loaded the LOB yet if enhancement/mapping supports it.
 String title = document.getTitle();
 
-// Truy cập content có thể phát SELECT bổ sung.
+// Accessing content can emit an additional SELECT.
 String content = document.getDocumentContent();
 ```
 
-Enhancement còn có thể hỗ trợ inline dirty tracking, đánh dấu attribute dirty khi code gán giá trị. Nhưng nó không có nghĩa mọi mutation sâu bên trong object đều tự được nhận biết:
+Enhancement can also support inline dirty tracking, marking attributes dirty when code assigns values. Yet that does not mean every deep internal mutation is automatically detected:
 
 ```java
 customer.getPreferences().put("theme", "dark");
 ```
 
-Nếu preferences là mutable map và code chỉ sửa object bên trong mà không gán lại field, kết quả tracking phụ thuộc mutability plan, snapshot và mapping. Enhancement không biến mọi object graph thành immutable value.
+If `preferences` is a mutable map and code only mutates the inner object without reassigning the field, tracking results depend on mutability plans, snapshots, and mappings. Enhancement does not turn every object graph into immutable values.
 
-## 20. Final field và constructor trong entity
+## 20. Final Fields and Constructors in Entities
 
-Final persistent fields không phù hợp với mô hình provider cần hydrate/update state theo portability requirements:
+Final persistent fields do not fit the provider model that needs to hydrate/update state under portability requirements:
 
 ```java
 @Entity
@@ -829,9 +829,9 @@ public class Customer {
 }
 ```
 
-Hibernate có thể dùng reflection/bytecode mechanisms trong một số trường hợp, nhưng không nên dựa vào đó để thiết kế entity portable.
+Hibernate may use reflection/bytecode mechanisms in some cases, yet you should not rely on them for portable entity design.
 
-Một thiết kế tốt giữ entity class và persistent fields không final, nhưng giới hạn mutation qua API domain:
+A clean design keeps the entity class and persistent fields non-final, while restricting mutation through domain APIs:
 
 ```java
 @Entity
@@ -863,13 +863,13 @@ public class Customer {
 }
 ```
 
-`updatable=false` diễn đạt rằng Hibernate không đưa field vào UPDATE; nó không tự bảo đảm Java field bất biến tuyệt đối nếu code khác sửa qua reflection.
+`updatable=false` expresses that Hibernate omits the field from UPDATEs; it does not guarantee absolute Java field immutability if other code modifies it via reflection.
 
-Entity portable cần no-argument constructor public/protected. Constructor không nên thực hiện I/O, truy cập repository hoặc logic phụ thuộc Session vì provider có thể gọi constructor trong quá trình hydration/proxy.
+Portable entities need a public/protected no-argument constructor. Constructors should not perform I/O, repository calls, or Session-dependent logic because providers can call constructors during hydration/proxying.
 
-## 21. Kotlin final-by-default và all-open plugin
+## 21. Kotlin Final-by-Default and the all-open Plugin
 
-Trong Kotlin, class và method mặc định final:
+In Kotlin, classes and methods are `final` by default:
 
 ```kotlin
 @Entity
@@ -880,9 +880,9 @@ class Customer(
 )
 ```
 
-Điều này có thể cản subclass proxy. Kotlin thường được cấu hình với plugin all-open cho annotation persistence và no-arg cho constructor.
+This can block subclass proxies. Kotlin is commonly configured with the `all-open` plugin for persistence annotations and `no-arg` for constructors.
 
-Ví dụ cấu hình Gradle:
+Gradle configuration example:
 
 ```kotlin
 plugins {
@@ -897,27 +897,27 @@ allOpen {
 }
 ```
 
-`plugin.jpa` có thể cấu hình no-arg cho JPA annotations; việc dùng all-open riêng hay plugin tổng hợp phụ thuộc Kotlin Gradle plugin/version. Hãy kiểm tra tài liệu Kotlin hiện tại và build output.
+`plugin.jpa` can configure no-arg for JPA annotations; whether to use `all-open` separately or the combined plugin depends on Kotlin Gradle plugin/version. Check current Kotlin documentation and build output.
 
-Kotlin `data class` sinh `equals/hashCode/toString/copy` dựa trên primary constructor properties. Với entity, ID có thể chưa được sinh, association lazy có thể bị truy cập, hash code có thể đổi, và copy có thể tạo object khác nhưng giữ cùng ID/association. Entity thường nên là class được thiết kế riêng; data class phù hợp hơn với DTO/value objects.
+Kotlin `data class` generates `equals/hashCode/toString/copy` from primary constructor properties. On entities, IDs may not be generated yet, lazy associations may be accessed, hash codes can change, and `copy` can create another object carrying the same ID/associations. Entities should generally be hand-crafted classes; data classes fit DTOs/value objects better.
 
-## 22. Java records và sealed classes
+## 22. Java Records and Sealed Classes
 
-Java record là implicitly final và có state component final:
+Java records are implicitly `final` with `final` state components:
 
 ```java
 public record CustomerRecord(Long id, String name) {}
 ```
 
-Record rất phù hợp làm DTO projection:
+Records work very well as DTO projections:
 
 ```java
 public record CustomerSummary(Long id, String name) {}
 ```
 
-Nhưng không nên xem record là entity thay thế trực tiếp cho class cần lazy proxy, dirty checking và lifecycle state.
+Yet records should not be treated as drop-in replacements for entity classes needing lazy proxies, dirty checking, and lifecycle state.
 
-Java sealed classes cũng giới hạn class nào được phép kế thừa:
+Java `sealed` classes also restrict which classes are allowed to extend them:
 
 ```java
 public sealed class Payment
@@ -925,15 +925,15 @@ public sealed class Payment
 }
 ```
 
-Nếu Hibernate muốn tạo subclass proxy runtime, class đó phải được phép kế thừa theo quy tắc sealed hierarchy. Proxy-generated subclass không nằm trong danh sách permits có thể không được phép tạo theo cơ chế subclass thông thường.
+If Hibernate wants to generate a runtime proxy subclass, that class must be allowed to extend per sealed hierarchy rules. A proxy-generated subclass not in the `permits` list may not be permitted under normal subclassing rules.
 
-Sealed entity hierarchy có thể xung đột với subclass proxy generation. Khả năng hỗ trợ của enhancement/provider phụ thuộc Hibernate/JDK version và cách class được biên dịch. Không nên giả định proxy subclass luôn hoạt động.
+Sealed entity hierarchies can conflict with subclass proxy generation. Provider/enhancement support depends on Hibernate/JDK version and how classes are compiled. Do not assume subclass proxies always work.
 
-## 23. Module system và proxy generation
+## 23. Module System and Proxy Generation
 
-Java Platform Module System (JPMS) có thể giới hạn reflective access hoặc khả năng định nghĩa generated classes trong package/module. Hibernate proxy/enhancement cần quyền truy cập phù hợp để instantiate/intercept entity.
+The Java Platform Module System (JPMS) can restrict reflective access or the ability to define generated classes in packages/modules. Hibernate proxies/enhancement need appropriate access to instantiate/intercept entities.
 
-Nếu entity nằm trong named module với package không mở cho ORM, ứng dụng có thể gặp lỗi reflective access hoặc proxy generation. Cấu hình `opens` có thể cần thiết tùy Hibernate version:
+If entities reside in a named module whose packages are not opened to the ORM, the application may hit reflective access or proxy generation errors. `opens` directives may be required depending on Hibernate version:
 
 ```java
 module com.example.application {
@@ -944,27 +944,27 @@ module com.example.application {
 }
 ```
 
-Tên module thực tế phụ thuộc artifact. Không mở rộng package theo phản xạ; chỉ mở những package cần thiết theo security/module design.
+Actual module names depend on artifacts. Do not open packages reflexively; open only those packages needed per security/module design.
 
-## 24. Logging, serialization và fetch plan
+## 24. Logging, Serialization, and Fetch Plans
 
-Một logger:
+A logger:
 
 ```java
 log.info("Customer: {}", customer);
 ```
 
-có thể gọi `toString()`. Nếu implementation truy cập association lazy, log có thể kích hoạt SELECT hoặc lỗi sau khi Session đóng.
+can invoke `toString()`. If the implementation accesses lazy associations, logging can trigger SELECTs or errors after the Session closes.
 
-JSON serializer cũng có thể gọi getters và traverse graph:
+JSON serializers can also call getters and traverse the graph:
 
 ```java
 return ResponseEntity.ok(customer);
 ```
 
-Nếu serialization xảy ra ngoài transaction, proxy chưa initialized có thể ném exception. Nếu Session còn mở, serialization có thể phát nhiều query ngoài ý muốn.
+If serialization occurs outside a transaction, uninitialized proxies can throw exceptions. If the Session remains open, serialization can emit many unexpected queries.
 
-Nếu API cần tên khách hàng và order count, dùng projection:
+If an API needs customer name and order count, use a projection:
 
 ```java
 List<OrderSummary> summaries = entityManager.createQuery("""
@@ -983,11 +983,11 @@ List<OrderSummary> summaries = entityManager.createQuery("""
     .getResultList();
 ```
 
-Projection trả dữ liệu cần thiết mà không đưa proxy ra ngoài. Fetch join/entity graph cũng có thể phù hợp, nhưng fetch join collection có thể nhân row và gây pagination issues. Chọn fetch plan theo cardinality.
+Projections return needed data without leaking proxies outward. Fetch join/entity graph can also fit, though collection fetch joins can multiply rows and cause pagination issues. Choose fetch plans based on cardinality.
 
-## 25. Kiểm tra proxy và enhancement trong test
+## 25. Testing Proxies and Enhancement
 
-Hibernate cung cấp API kiểm tra proxy initialization, ví dụ `Hibernate.isInitialized`:
+Hibernate provides APIs to check proxy initialization, such as `Hibernate.isInitialized`:
 
 ```java
 import org.hibernate.Hibernate;
@@ -1001,120 +1001,120 @@ customer.getName();
 assertTrue(Hibernate.isInitialized(customer));
 ```
 
-Đây là Hibernate-specific utility. Kết quả phụ thuộc mapping, enhancement và cách getter được gọi. Enhanced entity không phải subclass proxy có thể cần API kiểm tra trạng thái attribute khác.
+This is a Hibernate-specific utility. Results depend on mapping, enhancement, and how getters are invoked. Enhanced entities that are not subclass proxies may need different attribute-state checking APIs.
 
-### Kiểm thử final method
+### Testing Final Methods
 
-Nếu dự án có class/method final được Hibernate-specific support, test riêng:
+If a project has `final` classes/methods with Hibernate-specific support, test specifically:
 
-- Entity được persist/load không?
-- Association lazy có thực sự lazy không?
-- Gọi final getter trên uninitialized reference trả gì?
-- Có SELECT được phát không?
-- Có cảnh báo khi tạo proxy không?
-- Khi Session đóng, method có ném exception hay đọc state chưa load?
-- Enhancement bật/tắt có thay đổi kết quả không?
+- Does the entity persist/load?
+- Are lazy associations genuinely lazy?
+- What does calling a `final` getter on an uninitialized reference return?
+- Is a SELECT emitted?
+- Are warnings logged when creating proxies?
+- When the Session closes, does the method throw an exception or read unloaded state?
+- Does toggling enhancement change the outcome?
 
-Phải test **proxy chưa initialized**, không chỉ entity đã được load đầy đủ.
+Test **uninitialized proxies**, not only fully loaded entities.
 
-### Kiểm thử inheritance
+### Testing Inheritance
 
-- Load base-type reference cho từng subtype.
-- Kiểm tra `instanceof` trước và sau initialization.
-- Thử cast concrete subtype.
-- Xác định SQL cần để resolve discriminator/type.
-- Kiểm tra equals/hashCode giữa proxy và entity thật.
-- Kiểm tra final method trong superclass/mapped superclass.
+- Load base-type references for each subtype.
+- Check `instanceof` before and after initialization.
+- Attempt concrete subtype casts.
+- Identify SQL needed to resolve discriminator/type.
+- Check `equals`/`hashCode` between proxies and real entities.
+- Check `final` methods in superclasses/mapped superclasses.
 
-### Kiểm thử enhancement
+### Testing Enhancement
 
-- Build sạch với enhancer.
-- Load entity và chỉ truy cập một lazy attribute.
-- Capture SQL trước/sau.
-- Mutate scalar và mutable component.
-- Flush/reload để xác nhận dirty tracking.
-- Chạy test bằng đúng artifact/build output production dùng.
+- Clean build with the enhancer.
+- Load an entity and access only one lazy attribute.
+- Capture SQL before/after.
+- Mutate scalars and mutable components.
+- Flush/reload to verify dirty tracking.
+- Run tests using the exact artifact/build output used in production.
 
-## 26. Những lỗi phổ biến và cách xử lý
+## 26. Common Mistakes and How to Handle Them
 
-| Triệu chứng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 |---|---|---|
-| Không tạo được proxy cho entity final | Subclass proxy không thể kế thừa class final | Bỏ final nếu cần proxy/JPA portability; hoặc đánh giá enhancement |
-| Getter final trả null/default | Method không được proxy intercept | Bỏ final khỏi persistent accessor hoặc test enhancement |
-| `getClass() == Entity.class` trả false | Runtime class là generated proxy | Dùng type-resolution API phù hợp, hiểu initialization cost |
-| Cast base proxy sang subtype lỗi | Proxy chưa đại diện concrete subtype | Initialize/resolve subtype hoặc query concrete type |
-| equals/hashCode phát SELECT | Method đọc lazy association hoặc class resolution | Equality dựa trên identity/key ổn định, tránh graph traversal |
-| toString gây LazyInitializationException | Logger/serializer truy cập association lazy | Dùng DTO/log ID, loại association khỏi toString |
-| Kotlin entity không proxy được | Class/method final mặc định | Cấu hình all-open/no-arg đúng |
-| Enhancement bật nhưng lazy attribute tải sớm | Enhancer không chạy, entity không được enhance hoặc fetch plan eager | Kiểm tra build task, bytecode, SQL và version |
-| Override gây side effects khi hydrate | Getter/setter có logic phức tạp | Accessor đơn giản, tách business operation |
-| Bỏ sót final method ở superclass | Proxy kế thừa final method và không thể override | Rà soát toàn bộ hierarchy |
+| Cannot create proxy for final entity | Subclass proxy cannot extend final class | Remove `final` if proxies/JPA portability needed; or evaluate enhancement |
+| Final getter returns null/default | Method is not proxy-intercepted | Remove `final` from persistent accessors or test enhancement |
+| `getClass() == Entity.class` returns false | Runtime class is a generated proxy | Use appropriate type-resolution APIs; understand initialization cost |
+| Casting base proxy to subtype fails | Proxy does not yet represent concrete subtype | Initialize/resolve subtype or query concrete type |
+| `equals/hashCode` emits SELECTs | Method reads lazy associations or triggers class resolution | Base equality on stable identity/key; avoid graph traversal |
+| `toString` causes LazyInitializationException | Logger/serializer accesses lazy associations | Use DTOs / log IDs; exclude associations from `toString` |
+| Kotlin entity cannot be proxied | Classes/methods are final by default | Configure `all-open`/`no-arg` properly |
+| Enhancement enabled yet lazy attributes load eagerly | Enhancer did not run, entity unenhanced, or eager fetch plan | Check build tasks, bytecode, SQL, and version |
+| Override causes side effects during hydration | Getter/setter contains complex logic | Keep accessors simple; separate business operations |
+| Overlooked final method in superclass | Proxy inherits final method and cannot override | Audit the entire hierarchy |
 
-## 27. Quy trình lựa chọn proxy và enhancement
+## 27. Workflow for Choosing Proxies and Enhancement
 
 ```mermaid
 flowchart TD
-    A["Entity cần lazy loading?"] --> B{"Có thể dùng subclass proxy?"}
-    B -->|Có| C["Class và persistent methods non-final"]
-    B -->|Không| D{"Chấp nhận Hibernate enhancement?"}
-    D -->|Có| E["Bật enhancement phù hợp"]
-    D -->|Không| F["Thiết kế fetch plan/DTO"]
-    C --> G["Test proxy chưa initialized"]
+    A["Entity needs lazy loading?"] --> B{"Can subclass proxies be used?"}
+    B -->|Yes| C["Keep class and persistent methods non-final"]
+    B -->|No| D{"Accept Hibernate enhancement?"}
+    D -->|Yes| E["Enable appropriate enhancement"]
+    D -->|No| F["Design fetch plan/DTO"]
+    C --> G["Test uninitialized proxies"]
     E --> H["Test enhanced bytecode/lazy access"]
     F --> I["Test query/projection"]
-    G --> J["Test inheritance và equals/hashCode"]
+    G --> J["Test inheritance and equals/hashCode"]
     H --> J
-    I --> K["Xác nhận behavior trên provider đích"]
+    I --> K["Verify behavior on target provider"]
     J --> K
 ```
 
-Các bước triển khai:
+Implementation steps:
 
-1. **Xác định nhu cầu lazy thực tế.** Entity có association/basic attributes nào thực sự cần tải trễ?
-2. **Kiểm tra toàn hierarchy.** Entity, mapped superclass, inherited methods, final classes và overrides.
-3. **Chọn cơ chế.** Subclass proxy, bytecode enhancement hoặc fetch plan/DTO.
-4. **Xác nhận portability.** Nếu cần JPA provider independence, tuân thủ entity class requirements.
-5. **Kiểm tra generated methods.** equals/hashCode/toString của Lombok hoặc IDE.
-6. **Quan sát SQL.** Xác định khi nào proxy/attribute được khởi tạo.
-7. **Kiểm thử sau Session close.** Phân biệt dữ liệu đã tải với lazy state chưa tải.
-8. **Kiểm thử inheritance.** Base proxy, concrete subtype, class checks và casting.
-9. **Kiểm tra build pipeline.** Enhancement phải chạy cả CI/production artifact.
-10. **Ghi nhận version.** Hibernate, JDK, Kotlin plugin, build enhancer và DB dialect.
+1. **Identify real lazy needs.** Which entity associations/basic attributes genuinely need deferred loading?
+2. **Audit the entire hierarchy.** Entities, mapped superclasses, inherited methods, final classes, and overrides.
+3. **Choose the mechanism.** Subclass proxy, bytecode enhancement, or fetch plan/DTO.
+4. **Verify portability.** If JPA provider independence is required, follow entity class requirements.
+5. **Check generated methods.** `equals`/`hashCode`/`toString` from Lombok or IDE.
+6. **Observe SQL.** Determine when proxies/attributes initialize.
+7. **Test after Session close.** Distinguish loaded data from unloaded lazy state.
+8. **Test inheritance.** Base proxies, concrete subtypes, class checks, and casting.
+9. **Check the build pipeline.** Enhancement must run for CI/production artifacts too.
+10. **Record versions.** Hibernate, JDK, Kotlin plugin, build enhancer, and DB dialect.
 
-## 28. Nguyên tắc thiết kế thực dụng
+## 28. Pragmatic Design Principles
 
-Với entity cần làm việc ổn định cùng Hibernate:
+For entities that work reliably with Hibernate:
 
-- Giữ entity class không final nếu cần subclass proxy và JPA portability.
-- Giữ persistent accessors/methods cần proxy interception ở dạng non-final.
-- Kiểm tra final methods kế thừa từ mapped superclass.
-- Không dùng private/static/final method như interception boundary.
-- Tránh persistent getter/setter có side effects hoặc truy cập network.
-- Tránh Lombok `@Data` trên entity nếu chưa kiểm soát equality/toString.
-- Thiết kế equals/hashCode có xét proxy, inheritance và generated ID.
-- Không dựa vào runtime proxy class name cho logic domain.
-- Dùng DTO/projection ở API boundary thay vì trả proxy ra ngoài.
-- Chỉ bật bytecode enhancement khi build pipeline và tests chứng minh đúng behavior.
-- Dùng entity final/records cho mô hình phù hợp, không ép chúng vào entity proxy model.
-- Chạy integration tests trên Hibernate/JDK/build configuration thật.
+- Keep entity classes non-final if subclass proxies and JPA portability are needed.
+- Keep persistent accessors/methods needing proxy interception non-final.
+- Check `final` methods inherited from mapped superclasses.
+- Do not use private/static/final methods as interception boundaries.
+- Avoid persistent getters/setters with side effects or network calls.
+- Avoid Lombok `@Data` on entities unless equality/`toString` are explicitly controlled.
+- Design `equals`/`hashCode` accounting for proxies, inheritance, and generated IDs.
+- Do not rely on runtime proxy class names for domain logic.
+- Use DTOs/projections at API boundaries instead of returning proxies outward.
+- Enable bytecode enhancement only when the build pipeline and tests prove proper behavior.
+- Use final entities/records for models where they fit; do not force them into the entity proxy model.
+- Run integration tests against real Hibernate/JDK/build configurations.
 
-Không phải mọi method trong entity đều phải public hoặc mọi field đều cần getter. Điều quan trọng là **các đường truy cập persistent state mà ORM cần hydrate, intercept hoặc dirty-track phải phù hợp với cơ chế mapping/provider đang dùng**.
+Not every method on an entity has to be public, nor does every field need a getter. What matters is that **the persistent-state access paths the ORM needs to hydrate, intercept, or dirty-track are compatible with the mapping/provider mechanism in use**.
 
-## 29. Tổng kết: final, inheritance và override tác động trực tiếp tới ORM interception
+## 29. Summary: final, Inheritance, and Overrides Directly Affect ORM Interception
 
-Với subclass proxies, Hibernate cần một class có thể được kế thừa và những instance methods có thể override để intercept lời gọi. Vì vậy:
+With subclass proxies, Hibernate needs an extendable class and overridable instance methods to intercept calls. Therefore:
 
-1. **Entity final** không thể được proxy bằng subclass.
-2. **Final method** không thể bị proxy subclass override; method đọc persistent state có thể bỏ qua lazy initialization.
-3. **Final method kế thừa từ superclass** gây cùng giới hạn, dù entity class không khai báo final.
-4. **Private/static methods** không có virtual dispatch phù hợp cho subclass interception.
-5. **Override trong hierarchy** có thể làm thay đổi method dispatch và cần được kiểm tra cùng mapping/inheritance strategy.
-6. **Proxy runtime class khác entity class**; `getClass()` không phải cách tổng quát để nhận diện persistent type.
-7. **Base-type proxy có thể chưa biết concrete subtype**, nên cast và `instanceof` subtype cần được xử lý có chủ đích.
-8. **equals/hashCode/toString** có thể kích hoạt lazy loading hoặc vi phạm equality contract nếu dựa vào proxy class/association.
-9. **Bytecode enhancement** có thể hỗ trợ lazy attribute loading và inline dirty tracking mà không cần mọi interception dựa vào subclass override, nhưng là Hibernate-specific và phụ thuộc version/build.
-10. **Enhancement không tự xóa yêu cầu portability của Jakarta Persistence** và không làm mọi final method an toàn.
-11. **Kotlin final-by-default, Java records và sealed hierarchies** cần được xem xét riêng trong persistence model.
-12. **Integration tests với proxy chưa initialized và entity hierarchy thực** là cách xác nhận behavior đáng tin cậy.
+1. **Final entities** cannot be proxied by subclassing.
+2. **Final methods** cannot be overridden by proxy subclasses; methods reading persistent state can bypass lazy initialization.
+3. **Final methods inherited from superclasses** impose the same restriction, even when the entity class is not declared final.
+4. **Private/static methods** lack virtual dispatch suitable for subclass interception.
+5. **Overrides in hierarchies** can alter method dispatch and must be tested alongside mapping/inheritance strategies.
+6. **Proxy runtime class differs from entity class**; `getClass()` is not a general way to identify persistent type.
+7. **Base-type proxies may not yet know the concrete subtype**, so subtype casting and `instanceof` must be handled intentionally.
+8. **`equals`/`hashCode`/`toString`** can trigger lazy loading or violate equality contracts if based on proxy classes/associations.
+9. **Bytecode enhancement** can support lazy attribute loading and inline dirty tracking without relying entirely on subclass overrides, yet is Hibernate-specific and version/build-dependent.
+10. **Enhancement does not automatically erase Jakarta Persistence portability rules** and does not make every `final` method safe.
+11. **Kotlin final-by-default, Java records, and sealed hierarchies** require explicit consideration in the persistence model.
+12. **Integration tests with uninitialized proxies and real entity hierarchies** are the reliable way to verify behavior.
 
-Hãy chọn entity structure theo cơ chế ORM mà ứng dụng thực sự sử dụng. Nếu dựa vào subclass proxies, giữ class/method có thể override; nếu dựa vào enhancement, quản lý build pipeline và test bytecode; nếu không cần lazy entity references ở một boundary, dùng DTO/projection. Khi phân biệt rõ những cơ chế này, các giới hạn của `final`, kế thừa và method override sẽ trở thành quyết định thiết kế có thể dự đoán, thay vì lỗi lazy loading chỉ xuất hiện ở runtime.
+Choose entity structure according to the ORM mechanism the application actually uses. If relying on subclass proxies, keep classes/methods overridable; if relying on enhancement, manage build pipelines and test bytecode; if lazy entity references are unnecessary at a boundary, use DTOs/projections. Once these mechanisms are clearly distinguished, the constraints of `final`, inheritance, and method overrides become predictable design choices rather than runtime lazy-loading bugs.

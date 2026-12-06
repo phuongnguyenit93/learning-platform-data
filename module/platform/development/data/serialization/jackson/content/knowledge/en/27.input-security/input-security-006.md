@@ -1,14 +1,14 @@
-# Đánh giá default typing và giới hạn kiểu bằng PolymorphicTypeValidator
+# Evaluating Default Typing and Restricting Types with PolymorphicTypeValidator
 
-Jackson thường deserialize một JSON object theo kiểu Java mà ứng dụng chỉ định. Khi kiểu đích là một interface, abstract class hoặc Object, một JSON object có thể tương ứng với nhiều class triển khai khác nhau. Để biết phải tạo subtype nào, Jackson cần type metadata. Cơ chế polymorphic typing cho phép JSON mang thông tin loại dữ liệu, còn default typing có thể tự thêm metadata cho nhiều kiểu Java mà không cần gắn annotation lên từng class.
+Jackson typically deserializes a JSON object into a Java type specified by the application. When the target type is an interface, abstract class, or Object, a JSON object can correspond to multiple implementation classes. To know which subtype to instantiate, Jackson needs type metadata. Polymorphic typing lets JSON carry type information, whereas default typing can automatically emit type metadata for many Java types without annotating every class.
 
-Sự tiện lợi này đi kèm rủi ro bảo mật. Nếu ứng dụng chấp nhận type id chứa tên class từ dữ liệu không tin cậy, input có thể yêu cầu Jackson khởi tạo những class không mong muốn có mặt trên classpath. Vì vậy, Jackson cung cấp PolymorphicTypeValidator để giới hạn base type và subtype được phép trong quá trình xử lý polymorphic type id.
+That convenience brings security risks. If an application accepts type IDs containing class names from untrusted data, input can ask Jackson to instantiate unintended classes present on the classpath. For this reason, Jackson provides PolymorphicTypeValidator to restrict allowed base types and subtypes while resolving polymorphic type IDs.
 
-Bài này giải thích default typing hoạt động ở đâu, các chế độ áp dụng, cách validator kiểm tra type, cách xây allowlist hẹp với BasicPolymorphicTypeValidator và những giới hạn còn lại. Với JSON từ HTTP client, webhook hoặc message broker bên ngoài, cần xem default typing là một quyết định bảo mật ở ranh giới dữ liệu, không chỉ là một tùy chọn tiện lợi để giữ kiểu Java.
+This lesson explains where default typing operates, its application modes, how validators inspect types, how to build narrow allowlists with BasicPolymorphicTypeValidator, and remaining limitations. For JSON from HTTP clients, webhooks, or external message brokers, treat default typing as a security decision at the data boundary, not merely a convenience option for preserving Java types.
 
-## 1. Vì sao Jackson cần polymorphic type metadata?
+## 1. Why Does Jackson Need Polymorphic Type Metadata?
 
-Giả sử model có một base type:
+Suppose a model has a base type:
 
 ~~~java
 public abstract class Payment {
@@ -24,7 +24,7 @@ public abstract class Payment {
 }
 ~~~
 
-Hai subtype có field riêng:
+Two subtypes have distinct fields:
 
 ~~~java
 public class CardPayment extends Payment {
@@ -52,7 +52,7 @@ public class BankTransferPayment extends Payment {
 }
 ~~~
 
-Một property khai báo kiểu Payment có thể chứa một trong hai subtype:
+A property declared with type Payment can hold either subtype:
 
 ~~~java
 public class PaymentRequest {
@@ -68,7 +68,7 @@ public class PaymentRequest {
 }
 ~~~
 
-Nếu JSON chỉ có dữ liệu:
+If the JSON contains only data:
 
 ~~~json
 {
@@ -79,9 +79,9 @@ Nếu JSON chỉ có dữ liệu:
 }
 ~~~
 
-Jackson cần biết object bên trong phải trở thành CardPayment hay BankTransferPayment. Chỉ nhìn field hiện có không phải cách chọn subtype đáng tin cậy: field có thể bị thiếu, mở rộng hoặc trùng tên giữa các subtype.
+Jackson needs to know whether the inner object should become CardPayment or BankTransferPayment. Inspecting present fields alone is not a reliable way to select a subtype: fields can be omitted, extended, or collide in name across subtypes.
 
-Một discriminator rõ ràng giải quyết vấn đề:
+An explicit discriminator solves the problem:
 
 ~~~json
 {
@@ -93,15 +93,15 @@ Một discriminator rõ ràng giải quyết vấn đề:
 }
 ~~~
 
-Với cách khai báo tường minh, ứng dụng có thể dùng JsonTypeInfo.Id.NAME và ánh xạ bank_transfer tới BankTransferPayment. Đây thường là cách dễ kiểm soát nhất cho hợp đồng JSON công khai.
+With an explicit declaration, the application can use JsonTypeInfo.Id.NAME and map bank_transfer to BankTransferPayment. This is usually the easiest approach to control for public JSON contracts.
 
-Default typing là một cách khác: Jackson tự đưa type metadata vào các property thuộc những nhóm kiểu được chọn, thường sử dụng tên class Java làm type id. Không cần thêm JsonTypeInfo vào từng model, nhưng wire format gắn chặt hơn với implementation Java và cần validator phù hợp khi deserialize.
+Default typing is another approach: Jackson automatically inserts type metadata for properties belonging to selected type categories, typically using Java class names as type IDs. It avoids adding JsonTypeInfo to every model, yet the wire format couples tightly to Java implementations and requires an appropriate validator during deserialization.
 
-## 2. Default typing làm gì?
+## 2. What Does Default Typing Do?
 
-Default typing là cơ chế Jackson tự áp dụng polymorphic type information cho các property thỏa một chính sách kiểu mặc định. Khi serialize, type id được ghi cùng dữ liệu; khi deserialize, Jackson đọc type id để xác định subtype cụ thể.
+Default typing is the mechanism by which Jackson automatically applies polymorphic type information to properties matching a default typing policy. During serialization, the type ID is written alongside the data; during deserialization, Jackson reads the type ID to determine the concrete subtype.
 
-Trong Jackson 2.x, API chính là:
+In Jackson 2.x, the primary API is:
 
 ~~~java
 mapper.activateDefaultTyping(
@@ -111,17 +111,17 @@ mapper.activateDefaultTyping(
 );
 ~~~
 
-Đối số gồm:
+Arguments include:
 
-- PolymorphicTypeValidator: chính sách quyết định base type và subtype nào được phép.
-- DefaultTyping: phạm vi kiểu Java sẽ nhận type metadata.
-- JsonTypeInfo.As: hình thức đặt type metadata trong JSON.
+- PolymorphicTypeValidator: policy deciding which base types and subtypes are permitted.
+- DefaultTyping: the scope of Java types receiving type metadata.
+- JsonTypeInfo.As: how type metadata is positioned in JSON.
 
-Default typing khác với annotation JsonTypeInfo được gắn vào một class hoặc property. Annotation thường giới hạn polymorphism vào những vị trí được khai báo. Default typing có thể tác động rộng đến nhiều property trong mapper theo chế độ được chọn.
+Default typing differs from @JsonTypeInfo annotations attached to a specific class or property. Annotations typically scope polymorphism to declared locations. Default typing can affect many properties broadly across the mapper according to the chosen mode.
 
-### 2.1. Ví dụ hình dạng JSON
+### 2.1. JSON Shape Examples
 
-Với inclusion WRAPPER_ARRAY, type id thường xuất hiện trong một array bao quanh giá trị:
+With WRAPPER_ARRAY inclusion, the type ID typically appears in an array wrapping the value:
 
 ~~~json
 [
@@ -133,9 +133,9 @@ Với inclusion WRAPPER_ARRAY, type id thường xuất hiện trong một array
 ]
 ~~~
 
-Đây là minh họa về hình dạng type metadata. Tên class thực tế phụ thuộc ứng dụng. Với default typing, type id thường gắn với class Java, nên đổi package hoặc tên class có thể làm payload cũ không còn tương thích.
+This illustrates the shape of type metadata. Actual class names depend on the application. With default typing, type IDs are usually tied to Java classes, so changing packages or class names can break compatibility with older payloads.
 
-Nếu chọn As.PROPERTY cho object, metadata có thể xuất hiện như một property:
+If As.PROPERTY is chosen for objects, metadata can appear as a property:
 
 ~~~json
 {
@@ -145,31 +145,31 @@ Nếu chọn As.PROPERTY cho object, metadata có thể xuất hiện như một
 }
 ~~~
 
-WRAPPER_ARRAY thường phù hợp hơn khi cần một cách bao ngoài có thể thể hiện type metadata cho nhiều loại giá trị JSON. As.PROPERTY có giới hạn đối với một số hình dạng scalar/container; hãy chọn inclusion phù hợp với kiểu dữ liệu và kiểm tra wire output thực tế.
+WRAPPER_ARRAY is often better suited when a wrapper representation must carry type metadata across diverse JSON value shapes. As.PROPERTY has limitations for certain scalar/container shapes; choose an inclusion suitable for your data types and inspect the actual wire output.
 
-### 2.2. Default typing không phải một yêu cầu cho mọi JSON
+### 2.2. Default Typing Is Not Required for All JSON
 
-Nếu model có schema rõ và chỉ cần một vài polymorphic property, dùng JsonTypeInfo với logical type name thường dễ đọc và ổn định hơn. Default typing thường được cân nhắc trong hệ thống nội bộ cần round-trip object graph tổng quát hoặc tương thích một format Java-centric đã tồn tại.
+If a model has a clear schema and only a few polymorphic properties, using JsonTypeInfo with logical type names is usually cleaner and more stable. Default typing is generally considered for internal systems needing round-trip of general object graphs or compatibility with an existing Java-centric format.
 
-Không nên bật default typing chỉ để tránh khai báo subtype ở một vài DTO. Phạm vi ảnh hưởng của nó có thể lớn hơn dự kiến.
+Do not enable default typing merely to avoid declaring subtypes on a few DTOs. Its impact scope can be far broader than intended.
 
-## 3. Các chế độ DefaultTyping
+## 3. DefaultTyping Modes
 
-ObjectMapper.DefaultTyping xác định nhóm declared type nào sẽ được gắn type metadata. Tên chế độ khá dễ gây hiểu nhầm; điều quan trọng là hiểu phạm vi khai báo kiểu, không chỉ nhìn runtime class.
+ObjectMapper.DefaultTyping determines which declared type groups receive type metadata. Mode names are easy to misread; what matters is understanding the declared type scope, not just looking at runtime classes.
 
-| Chế độ | Ý nghĩa khái quát |
+| Mode | General Meaning |
 |---|---|
-| JAVA_LANG_OBJECT | Tập trung vào property khai báo kiểu Object |
-| OBJECT_AND_NON_CONCRETE | Bao gồm Object và các kiểu khai báo không concrete như interface/abstract class |
-| NON_CONCRETE_AND_ARRAYS | Bao gồm kiểu không concrete và các array tương ứng theo quy tắc của Jackson |
-| NON_FINAL | Phạm vi rộng hơn, áp dụng cho nhiều declared type không final |
-| EVERYTHING | Phạm vi rộng nhất trong các lựa chọn default typing, ngoại trừ những kiểu tự nhiên/primitive được Jackson xử lý đặc biệt |
+| JAVA_LANG_OBJECT | Focuses on properties declared as Object |
+| OBJECT_AND_NON_CONCRETE | Includes Object and non-concrete declared types such as interfaces/abstract classes |
+| NON_CONCRETE_AND_ARRAYS | Includes non-concrete types and corresponding arrays per Jackson's rules |
+| NON_FINAL | Broader scope, applying to many non-final declared types |
+| EVERYTHING | Broadest scope among default typing choices, excluding natural/primitive types handled specially by Jackson |
 
-Chi tiết điều kiện áp dụng có thể có ngoại lệ theo phiên bản Jackson và loại kiểu. Hãy kiểm tra Javadoc của đúng version thay vì coi bảng này là thay thế cho hợp đồng API.
+Exact eligibility rules can have exceptions by Jackson version and type category. Consult the Javadoc for your exact version rather than treating this table as a substitute for the API contract.
 
 ### 3.1. JAVA_LANG_OBJECT
 
-Chế độ này hữu ích khi model có các property khai báo kiểu Object và cần giữ runtime type của giá trị. Ví dụ:
+This mode is useful when a model has properties declared as Object and needs to preserve the runtime type of values. Example:
 
 ~~~java
 public class AuditEntry {
@@ -185,43 +185,43 @@ public class AuditEntry {
 }
 ~~~
 
-Khi đọc lại property details, Jackson cần type metadata để biết object thực tế là class nào. Tuy nhiên, Object là base type rất rộng. Nếu dữ liệu đầu vào không tin cậy, cho phép tùy ý subtype của Object là rủi ro lớn.
+When reading details back, Jackson needs type metadata to know which concrete class the object actually is. However, Object is a very broad base type. If input data is untrusted, allowing arbitrary subtypes of Object poses a major risk.
 
 ### 3.2. OBJECT_AND_NON_CONCRETE
 
-Chế độ này nhắm tới các declared type mà bản thân không xác định được implementation cụ thể, chẳng hạn interface hoặc abstract class, cùng Object theo quy tắc của Jackson.
+This mode targets declared types that do not specify a concrete implementation on their own, such as interfaces or abstract classes, along with Object per Jackson's rules.
 
-Ví dụ property khai báo Payment hoặc List interface. Khi deserialize, type metadata có thể giúp xác định implementation cụ thể.
+For example, a property declared as Payment or the List interface. During deserialization, type metadata helps determine the concrete implementation.
 
-Không nên nhầm điều này với việc Jackson cần type metadata cho mọi property. Các property có kiểu concrete rõ ràng thường không cần subtype id để biết class đích.
+Do not confuse this with Jackson needing type metadata for every property. Properties with concrete declared types usually do not need a subtype ID to identify the target class.
 
 ### 3.3. NON_CONCRETE_AND_ARRAYS
 
-Chế độ này mở rộng xử lý cho array của những kiểu không concrete theo chính sách tương ứng. Nếu ứng dụng có cấu trúc collection/array phức tạp, hãy kiểm tra output và behavior của đúng version Jackson thay vì suy ra chỉ từ tên chế độ.
+This mode extends handling to arrays of non-concrete types per the corresponding policy. If an application uses complex collection/array structures, inspect the actual output and behavior on your Jackson version rather than guessing from the mode name alone.
 
 ### 3.4. NON_FINAL
 
-NON_FINAL có phạm vi rộng và dễ làm nhiều model nhận type metadata mà người viết ứng dụng không nhận ra. Đây không phải lựa chọn an toàn mặc định cho mọi API.
+NON_FINAL has a broad scope and easily attaches type metadata to many models without the application author noticing. It is not a safe default choice for general APIs.
 
-Một class không final có thể được mở rộng bởi subtype khác. Nếu type id từ JSON được dùng để chọn class, validator cần giới hạn chặt những subtype có thể được chấp nhận.
+A non-final class can be extended by other subtypes. If type IDs from JSON select the class, the validator must tightly constrain which subtypes are accepted.
 
 ### 3.5. EVERYTHING
 
-EVERYTHING là chế độ rộng nhất và thường không cần thiết cho ứng dụng API thông thường. Việc áp dụng metadata quá rộng làm payload phụ thuộc mạnh vào Java class model, tăng độ phức tạp khi tương thích và mở rộng diện tích cần kiểm soát.
+EVERYTHING is the widest mode and is rarely necessary for standard API applications. Overly broad metadata couples payloads strongly to the Java class model, increases compatibility complexity, and expands the surface requiring control.
 
-Hãy chọn phạm vi hẹp nhất đáp ứng mục đích. Đừng dùng chế độ rộng để bù cho model thiếu rõ ràng.
+Select the narrowest scope that meets requirements. Do not use a wide mode to compensate for unclear modeling.
 
-## 4. Rủi ro bảo mật của polymorphic deserialization
+## 4. Security Risks of Polymorphic Deserialization
 
-Polymorphic deserialization có thể tạo instance của subtype được chỉ định bởi type id. Nếu ứng dụng cho phép dữ liệu bên ngoài chọn tên class tùy ý trên classpath, Jackson có thể bị yêu cầu khởi tạo những class không được thiết kế để làm DTO đầu vào.
+Polymorphic deserialization can instantiate the subtype indicated by a type ID. If an application lets external data select arbitrary class names on the classpath, Jackson can be instructed to instantiate classes never designed to serve as input DTOs.
 
-Một số thư viện có class có hành vi đặc biệt trong constructor, setter, getter hoặc callback. Khi kết hợp với cấu hình polymorphic quá rộng, những kiểu này có thể trở thành gadget trong chuỗi khai thác deserialization. Hậu quả tùy classpath và cấu hình, có thể gồm đọc/ghi tài nguyên, truy cập mạng, thực thi hành vi ngoài ý muốn hoặc gây cạn tài nguyên.
+Certain library classes execute special behavior in constructors, setters, getters, or callbacks. Combined with overly broad polymorphic configuration, such types can serve as gadgets in deserialization exploit chains. Depending on classpath and configuration, consequences can include reading/writing resources, network access, unintended execution, or resource exhaustion.
 
-Rủi ro không chỉ đến từ tên class hiển thị trong JSON. Điều quan trọng là input có thể điều khiển lựa chọn kiểu được tạo trong tiến trình server.
+The risk does not stem merely from class names appearing in JSON. What matters is that input can steer which types are instantiated inside the server process.
 
-### 4.1. Vì sao class name trong input là vấn đề?
+### 4.1. Why Are Class Names in Input a Problem?
 
-Ví dụ một payload mang type id:
+Example payload carrying a type ID:
 
 ~~~json
 [
@@ -232,81 +232,81 @@ Ví dụ một payload mang type id:
 ]
 ~~~
 
-Nếu validator và chính sách polymorphic cho phép, Jackson có thể resolve class đó rồi deserialize dữ liệu vào nó. Ứng dụng không nên cho client quyết định class Java bất kỳ chỉ vì class nằm trên classpath.
+If the validator and polymorphic policy permit it, Jackson can resolve that class and deserialize data into it. Applications must not let clients select arbitrary Java classes simply because those classes reside on the classpath.
 
-Tên class cũng là chi tiết triển khai. Refactor package, đổi module hoặc nâng dependency có thể thay đổi các class có thể được resolve. Điều này làm contract JSON kém ổn định hơn logical type id.
+Class names are also implementation details. Package refactoring, module reorganization, or dependency upgrades can alter which classes are resolvable. That makes class-based JSON contracts less stable than logical type IDs.
 
-### 4.2. Không dùng LaissezFaireSubTypeValidator cho dữ liệu không tin cậy
+### 4.2. Never Use LaissezFaireSubTypeValidator for Untrusted Data
 
-LaissezFaireSubTypeValidator là validator có tính permissive, về cơ bản không tạo allowlist chặt cho subtype. Nó có thể xuất hiện trong ví dụ cũ hoặc cấu hình legacy, nhưng không nên xem là biện pháp bảo vệ cho default typing trên input bên ngoài.
+LaissezFaireSubTypeValidator is a permissive validator that essentially imposes no strict subtype allowlist. It can appear in old examples or legacy configurations, yet must not be treated as a safeguard for default typing on external input.
 
-Tương tự, API enableDefaultTyping cũ đã bị deprecated trong Jackson 2.x để hướng ứng dụng sang activateDefaultTyping với validator rõ ràng. Việc chỉ thay API cũ bằng API mới mà truyền validator permissive không tự làm cấu hình trở nên an toàn.
+Similarly, older enableDefaultTyping APIs were deprecated in Jackson 2.x to steer applications toward activateDefaultTyping with an explicit validator. Simply swapping the old API for the new API while passing a permissive validator does not make the configuration safe.
 
-### 4.3. PolymorphicTypeValidator giảm rủi ro nào?
+### 4.3. What Risks Does PolymorphicTypeValidator Mitigate?
 
-Validator kiểm soát những kiểu được phép tham gia quá trình polymorphic type resolution. Nó giúp từ chối type id hoặc subtype ngoài chính sách trước khi dữ liệu được binding vào class đó.
+The validator controls which types may participate in polymorphic type resolution. It helps reject out-of-policy type IDs or subtypes before data binds into those classes.
 
-Validator không thay thế mọi biện pháp bảo vệ JSON:
+The validator does not replace other JSON protections:
 
-- Không giới hạn kích thước request hoặc độ sâu JSON.
-- Không xác thực mọi field nghiệp vụ.
-- Không kiểm tra quyền truy cập người dùng vào object.
-- Không ngăn lỗi logic trong một subtype đã được allowlist.
-- Không thay thế kiểm soát parser constraints, timeout hoặc giới hạn collection.
-- Không biến class-name type id thành wire contract ổn định.
+- It does not limit request size or JSON depth.
+- It does not validate business fields.
+- It does not enforce user authorization on objects.
+- It does not prevent logic bugs within an allowlisted subtype.
+- It does not replace parser constraints, timeouts, or collection bounds.
+- It does not turn class-name type IDs into a stable wire contract.
 
-## 5. PolymorphicTypeValidator kiểm tra ở những giai đoạn nào?
+## 5. At What Stages Does PolymorphicTypeValidator Check?
 
-PolymorphicTypeValidator định nghĩa ba bước kiểm tra chính. Mỗi bước có thể trả về một trong ba trạng thái:
+PolymorphicTypeValidator defines three main validation stages. Each stage can return one of three outcomes:
 
-| Trạng thái | Ý nghĩa |
+| Outcome | Meaning |
 |---|---|
-| ALLOWED | Kiểu hoặc quyết định hiện tại được cho phép; có thể không cần kiểm tra sâu hơn |
-| DENIED | Từ chối type resolution |
-| INDETERMINATE | Chưa đủ thông tin; Jackson cần bước kiểm tra tiếp theo |
+| ALLOWED | Current type or decision is permitted; deeper checks may be skipped |
+| DENIED | Rejects type resolution |
+| INDETERMINATE | Not enough information; Jackson must proceed to the next check |
 
-Các method cốt lõi:
+Core methods:
 
-- validateBaseType(...): kiểm tra declared base type mà polymorphic handling đang áp dụng.
-- validateSubClassName(...): kiểm tra tên subtype từ type id trước khi resolve class.
-- validateSubType(...): kiểm tra class subtype sau khi tên đã được resolve thành Java type.
+- validateBaseType(...): checks the declared base type to which polymorphic handling applies.
+- validateSubClassName(...): checks the subtype name from the type ID before resolving the class.
+- validateSubType(...): checks the subtype class after the name has been resolved to a Java type.
 
-### 5.1. Kiểm tra base type
+### 5.1. Checking the Base Type
 
-Base type là kiểu mà property hoặc vị trí dữ liệu được khai báo. Ví dụ field khai báo Object, Payment hoặc một interface.
+The base type is the type declared on the property or data site—for example, a field declared as Object, Payment, or an interface.
 
-Nếu validator trả ALLOWED cho base type, điều đó có thể có nghĩa mọi subtype trong phạm vi base type này được chấp nhận và không cần kiểm tra thêm. Vì vậy, không nên cho phép một base type rộng như Object nếu mục đích là giới hạn subtype.
+If the validator returns ALLOWED for a base type, it can mean every subtype within that base type is permitted without further checks. Therefore, do not allow a broad base type like Object if the goal is to restrict subtypes.
 
-Một quy tắc allow base type quá rộng có thể vô hiệu hóa ý nghĩa allowlist subtype mà người viết nghĩ rằng mình đã thiết lập.
+An overly broad base-type allow rule can neutralize the subtype allowlist you thought you configured.
 
-### 5.2. Kiểm tra tên subtype trước khi nạp class
+### 5.2. Checking the Subtype Name Before Loading the Class
 
-Khi base type chưa được cho phép hoàn toàn, Jackson có thể đưa chuỗi type id cho validateSubClassName(...). Đây là cơ hội từ chối một class name không thuộc quy ước trước khi resolve class.
+When the base type is not wholly allowed, Jackson may pass the type ID string to validateSubClassName(...). This offers an opportunity to reject a class name outside conventions before resolving the class.
 
-Ví dụ, ứng dụng chỉ dự định nhận các payload type trong một nhóm class nội bộ. Validator có thể kiểm tra prefix package hoặc một quy tắc tên class.
+For example, an application may expect payload types only within an internal class group. The validator can check a package prefix or naming rule.
 
-Kiểm tra tên giúp từ chối sớm, nhưng prefix string không phải allowlist hoàn hảo nếu package chứa class không an toàn hoặc có package name gần giống.
+Name checks enable early rejection, though string prefixes are not a foolproof allowlist if the package contains unsafe classes or similarly named packages exist.
 
-### 5.3. Kiểm tra subtype sau khi resolve
+### 5.3. Checking the Subtype After Resolution
 
-Nếu bước kiểm tra tên trả INDETERMINATE, Jackson có thể resolve class rồi gọi validateSubType(...). Đây là bước kiểm tra dựa trên class thực tế, cho phép kiểm tra quan hệ kế thừa hoặc kiểu cụ thể.
+If the name check returns INDETERMINATE, Jackson may resolve the class and invoke validateSubType(...). This check operates on the actual class, allowing verification of inheritance or concrete types.
 
-Một allowlist dựa trên base class an toàn thường hữu ích ở bước này: chỉ chấp nhận những subtype thực sự kế thừa một lớp marker được ứng dụng kiểm soát.
+An allowlist anchored on a safe base class is often helpful here: accept only subtypes that genuinely inherit from an application-controlled marker class.
 
-### 5.4. Vì sao có ba trạng thái?
+### 5.4. Why Three Outcomes?
 
-Ba trạng thái giúp validator không phải quyết định chỉ bằng một chuỗi tên. Có thể:
+Three outcomes prevent the validator from having to decide purely from a single name string. It can:
 
-1. Từ chối ngay base type không hợp lệ.
-2. Cho phép một base type đã được chứng minh an toàn.
-3. Kiểm tra type id string trước khi load class.
-4. Nếu chưa kết luận, kiểm tra class subtype sau khi resolve.
+1. Immediately reject invalid base types.
+2. Permit a base type already proven safe.
+3. Inspect the type ID string before loading any class.
+4. If inconclusive, inspect the subtype class after resolution.
 
-DENIED là quyết định từ chối. INDETERMINATE không có nghĩa là cho phép; nó yêu cầu validator tiếp tục đánh giá ở giai đoạn sau.
+DENIED is a final rejection. INDETERMINATE does not mean permitted; it directs the validator to continue evaluating at a later stage.
 
-## 6. Dùng BasicPolymorphicTypeValidator để tạo allowlist
+## 6. Using BasicPolymorphicTypeValidator to Build an Allowlist
 
-BasicPolymorphicTypeValidator là implementation có sẵn, cho phép xây quy tắc theo base class, subtype class, package prefix hoặc pattern. Với Jackson 2.x, builder có thể dùng để tạo validator:
+BasicPolymorphicTypeValidator is a built-in implementation allowing rules by base class, subtype class, package prefix, or pattern. In Jackson 2.x, its builder can construct a validator:
 
 ~~~java
 BasicPolymorphicTypeValidator validator =
@@ -315,9 +315,9 @@ BasicPolymorphicTypeValidator validator =
                 .build();
 ~~~
 
-Trong ví dụ, TrustedPayload là base class marker do ứng dụng sở hữu. Chỉ các class subtype phù hợp với loại payload được chọn mới được allow theo quy tắc này.
+In this example, TrustedPayload is an application-owned marker base class. Only subtype classes matching the chosen payload family are allowed under this rule.
 
-Kích hoạt default typing:
+Enabling default typing:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -329,9 +329,9 @@ mapper.activateDefaultTyping(
 );
 ~~~
 
-Đây là ví dụ kỹ thuật để minh họa cách validator giới hạn class-based type id. Với API nhận JSON công khai, vẫn nên cân nhắc tránh default typing và dùng explicit logical type id thay thế.
+This is a technical example demonstrating how a validator restricts class-based type IDs. For APIs receiving public JSON, still consider avoiding default typing and using explicit logical type IDs instead.
 
-### 6.1. Tạo marker base class dành riêng cho payload
+### 6.1. Create a Dedicated Marker Base Class for Payloads
 
 ~~~java
 public abstract class TrustedPayload {
@@ -371,11 +371,11 @@ public class InvoicePayload extends TrustedPayload {
 }
 ~~~
 
-Các subtype cần được ứng dụng chủ động kiểm soát. Không nên đặt class tùy ý vào marker hierarchy chỉ để tránh validator từ chối.
+Subtypes must be actively governed by the application. Never place arbitrary classes into the marker hierarchy simply to bypass validator rejections.
 
-### 6.2. Cho phép subtype cụ thể
+### 6.2. Allowing Specific Subtypes
 
-Nếu chỉ có một số ít kiểu, có thể xây quy tắc theo class cụ thể:
+If there are only a few types, rules can target concrete classes:
 
 ~~~java
 BasicPolymorphicTypeValidator validator =
@@ -385,13 +385,13 @@ BasicPolymorphicTypeValidator validator =
                 .build();
 ~~~
 
-Tùy API overload của Jackson version, allowIfSubType(Class<?>) có thể được dùng để cho phép class cụ thể hoặc các subtype của class đó. Hãy xác nhận ngữ nghĩa trong Javadoc của version dự án và ưu tiên một hierarchy marker hẹp nếu có nhiều subtype cùng nhóm.
+Depending on the API overloads in your Jackson version, allowIfSubType(Class<?>) can allow a specific class or subtypes of that class. Confirm the exact semantics in your project version's Javadoc and prefer a narrow marker hierarchy when a group shares many subtypes.
 
-Không dùng allowIfBaseType(Object.class) như một shortcut. Object là base type quá rộng; nếu được đánh dấu ALLOWED, validator có thể không cần kiểm tra subtype theo cách bạn dự định.
+Do not use allowIfBaseType(Object.class) as a shortcut. Object is too broad; if marked ALLOWED, the validator may skip the subtype checks you expect.
 
-### 6.3. Allow theo package prefix
+### 6.3. Allowing by Package Prefix
 
-Có thể giới hạn class name theo package prefix:
+Class names can be constrained by package prefix:
 
 ~~~java
 BasicPolymorphicTypeValidator validator =
@@ -400,36 +400,36 @@ BasicPolymorphicTypeValidator validator =
                 .build();
 ~~~
 
-Dấu chấm cuối prefix có ý nghĩa: nó giúp tránh khớp nhầm package có tên bắt đầu giống nhưng không nằm trong namespace mong muốn.
+The trailing dot on the prefix matters: it prevents accidentally matching packages whose names start with the same prefix outside the intended namespace.
 
-Package allowlist rộng hơn class allowlist. Nếu package chứa tiện ích, helper hoặc class có hành vi ngoài DTO, mọi class phù hợp prefix có thể được mở rộng diện chấp nhận. Chỉ dùng cách này khi package được quản trị như một vùng tin cậy và không chứa kiểu nguy hiểm.
+Package allowlists are broader than class allowlists. If the package holds utilities, helpers, or classes with non-DTO behavior, every class matching the prefix expands the accepted surface. Use this approach only when the package is governed as a trusted zone free of dangerous types.
 
-## 7. Allowlist và denylist: nên chọn cách nào?
+## 7. Allowlist vs. Denylist: Which to Choose?
 
-Với polymorphic deserialization, allowlist thường dễ đánh giá hơn denylist.
+For polymorphic deserialization, allowlists are generally much easier to reason about than denylists.
 
-**Allowlist** nêu rõ những loại dữ liệu ứng dụng chấp nhận. Khi thêm subtype mới, thay đổi cần được review và đăng ký rõ.
+An **allowlist** states explicitly which data types the application accepts. When adding a new subtype, the change must be reviewed and registered explicitly.
 
-**Denylist** nêu các loại đã biết là nguy hiểm. Danh sách này có thể bỏ sót class mới từ dependency được thêm vào sau này.
+A **denylist** enumerates types known to be dangerous. Such a list can miss new classes introduced later by dependencies.
 
-Một chính sách tốt thường có:
+A strong policy typically includes:
 
-- Base type marker do ứng dụng sở hữu.
-- Subtype được đăng ký có chủ đích.
-- Validator mặc định không cho phép các class ngoài allowlist.
-- Test xác nhận class hợp lệ được đọc và class ngoài danh sách bị từ chối.
-- Quy trình review khi thêm dependency hoặc subtype.
+- An application-owned marker base type.
+- Deliberately registered subtypes.
+- A validator that denies unlisted classes by default.
+- Tests confirming valid classes deserialize and unlisted classes are rejected.
+- A review process when adding dependencies or subtypes.
 
-Không nên nghĩ rằng package prefix tự động là allowlist an toàn. Nó chỉ an toàn nếu nội dung package và quyền thêm class vào package được kiểm soát.
+Do not assume a package prefix is automatically a safe allowlist. It is only safe if package contents and permission to add classes to that package are controlled.
 
-## 8. Tránh allow base type quá rộng
+## 8. Avoid Overly Broad Base-Type Allow Rules
 
-BasicPolymorphicTypeValidator có các quy tắc cho base type và subtype. Hai loại quy tắc có ý nghĩa khác nhau:
+BasicPolymorphicTypeValidator provides rules for base types and subtypes. The two rule categories mean different things:
 
-- allowIfBaseType(...) có thể cho phép polymorphic handling khi declared base type khớp quy tắc.
-- allowIfSubType(...) giới hạn class subtype thực tế hoặc tên subtype theo quy tắc được cấu hình.
+- allowIfBaseType(...) can permit polymorphic handling whenever the declared base type matches the rule.
+- allowIfSubType(...) restricts the actual subtype class or subtype name per configured rules.
 
-Ví dụ không nên dùng:
+Example to avoid:
 
 ~~~java
 BasicPolymorphicTypeValidator validator =
@@ -438,24 +438,24 @@ BasicPolymorphicTypeValidator validator =
                 .build();
 ~~~
 
-Vì nhiều property động được khai báo Object, quy tắc này quá rộng và có thể khiến mọi subtype của Object nằm trong phạm vi được chấp nhận mà không còn bước giới hạn mong muốn.
+Because many dynamic properties are declared as Object, this rule is overly broad and can cause every subtype of Object to fall inside the accepted scope without the intended subtype gate.
 
-Hãy để base type rộng ở trạng thái cần kiểm tra tiếp, rồi chỉ cho phép các subtype thuộc hierarchy an toàn hoặc danh sách class đã xác định.
+Leave broad base types in a state requiring further checking, and allow only subtypes belonging to a safe hierarchy or an explicit class list.
 
-## 9. Default typing và explicit @JsonTypeInfo khác nhau thế nào?
+## 9. How Do Default Typing and Explicit @JsonTypeInfo Differ?
 
-Hai cách đều có thể bật polymorphism, nhưng phạm vi và hợp đồng khác nhau.
+Both enable polymorphism, yet their scope and contracts differ.
 
-| Tiêu chí | Default typing | Explicit JsonTypeInfo |
+| Criterion | Default Typing | Explicit JsonTypeInfo |
 |---|---|---|
-| Nơi cấu hình | Mapper-wide theo DefaultTyping | Class hoặc property cụ thể |
-| Type id | Thường class name với default typing | Có thể logical name, class name hoặc custom id |
-| Phạm vi | Có thể ảnh hưởng nhiều property | Chỉ vị trí được khai báo và kế thừa theo quy tắc annotation |
-| Độ ổn định wire format | Gắn chặt với Java class/package nếu dùng class id | Logical id có thể ổn định qua refactor |
-| Kiểm soát subtype | PolymorphicTypeValidator và typing config | Subtype registry/validator tùy Id strategy |
-| Phù hợp | Một số graph nội bộ Java-centric | API/event contract có schema rõ |
+| Where configured | Mapper-wide per DefaultTyping | Specific class or property |
+| Type ID | Usually class names with default typing | Logical names, class names, or custom IDs |
+| Scope | Can affect many properties | Only annotated sites and inherited rules |
+| Wire format stability | Tightly coupled to Java classes/packages when using class IDs | Logical IDs can stay stable across refactors |
+| Subtype control | PolymorphicTypeValidator and typing config | Subtype registry/validator depending on Id strategy |
+| Best suited for | Certain Java-centric internal object graphs | API/event contracts with explicit schemas |
 
-Ví dụ explicit logical type:
+Explicit logical type example:
 
 ~~~java
 @JsonTypeInfo(
@@ -480,47 +480,47 @@ JSON:
 }
 ~~~
 
-Consumer không cần biết package hoặc class name. Đây thường là thiết kế tốt hơn cho API giữa các hệ thống hoặc payload do người dùng gửi.
+Consumers do not need to know package or class names. This is usually the better design for inter-system APIs or user-submitted payloads.
 
-## 10. PolymorphicTypeValidator không thay thế subtype registry nghiệp vụ
+## 10. PolymorphicTypeValidator Does Not Replace Business Subtype Registries
 
-Validator trả lời câu hỏi: “Class này có được phép tham gia polymorphic deserialization không?”
+The validator answers: "Is this class permitted to participate in polymorphic deserialization?"
 
-Nó không trả lời đầy đủ câu hỏi: “Giá trị này có phải một loại nghiệp vụ hợp lệ trong API này không?”
+It does not fully answer: "Is this value a valid business kind for this specific API?"
 
-Ví dụ, một class có thể thuộc package được allow nhưng không nên được phép trong một endpoint cụ thể. Ngược lại, một class được phép trong một integration nội bộ không có nghĩa nó được phép trong public API.
+For example, a class might reside in an allowed package yet should not be accepted on a particular endpoint. Conversely, a class permitted in an internal integration does not belong in a public API.
 
-Nên tách các lớp kiểm soát:
+Separate control layers:
 
-1. Parser constraints giới hạn kích thước và cấu trúc JSON.
-2. PolymorphicTypeValidator giới hạn class/type resolution.
-3. DTO/schema validation kiểm tra field và miền giá trị.
-4. Authorization kiểm tra caller có được phép thực hiện nghiệp vụ hay truy cập entity.
-5. Service/domain layer kiểm tra invariant nghiệp vụ.
+1. Parser constraints limit JSON size and structure.
+2. PolymorphicTypeValidator restricts class/type resolution.
+3. DTO/schema validation checks fields and value domains.
+4. Authorization checks whether the caller is allowed to execute the business operation or access the entity.
+5. Service/domain layers enforce business invariants.
 
-Một validator không phải firewall tổng quát cho toàn bộ dữ liệu.
+A validator is not a universal firewall for all input data.
 
-## 11. Đặt validator cho class-based type id
+## 11. Applying Validators for Class-Based Type IDs
 
-PolymorphicTypeValidator đặc biệt quan trọng khi type id có thể resolve thành Java class, chẳng hạn default typing hoặc JsonTypeInfo.Id.CLASS / MINIMAL_CLASS.
+PolymorphicTypeValidator is especially important whenever a type ID can resolve to a Java class, such as with default typing or JsonTypeInfo.Id.CLASS / MINIMAL_CLASS.
 
-Với logical type id JsonTypeInfo.Id.NAME, ứng dụng ánh xạ chuỗi như user hoặc invoice tới subtype đã đăng ký. Cách này không yêu cầu JSON cung cấp tên class đầy đủ. Nó giúp tránh phụ thuộc trực tiếp vào package name và làm allowlist subtype dễ đọc hơn.
+With logical type IDs (JsonTypeInfo.Id.NAME), the application maps strings like user or invoice to registered subtypes. This avoids requiring JSON to specify full class names, prevents direct package coupling, and keeps subtype allowlists readable.
 
-Nếu phải duy trì class-based type id trong hệ thống cũ, hãy:
+If class-based type IDs must be maintained in legacy systems:
 
-- Dùng validator hẹp.
-- Không dùng LaissezFaireSubTypeValidator cho dữ liệu ngoài.
-- Tránh base type Object được allow toàn phần.
-- Giới hạn classpath và dependency có mặt trong runtime.
-- Kiểm tra các class được phép thực sự là data model thụ động.
-- Viết test từ chối class ngoài danh sách.
-- Xem xét migration sang logical type id nếu contract cho phép.
+- Use a narrow validator.
+- Never use LaissezFaireSubTypeValidator for external data.
+- Avoid allowing Object as a broad base type.
+- Constrain the runtime classpath and dependencies.
+- Audit permitted classes to ensure they are passive data models.
+- Write tests rejecting unlisted classes.
+- Evaluate migrating to logical type IDs if the contract permits.
 
-## 12. Cấu hình mapper an toàn theo một boundary cụ thể
+## 12. Configuring Safe Mappers Per Specific Boundary
 
-Không nên bật default typing trên một mapper global nếu ứng dụng dùng mapper đó cho nhiều luồng: public API, internal event, persistence cache và file import có thể có mức tin cậy khác nhau.
+Do not enable default typing on a global mapper shared across multiple flows: public APIs, internal events, persistence caches, and file imports carry different trust levels.
 
-Nếu một integration nội bộ thực sự cần default typing, tạo mapper riêng và chỉ dùng tại boundary đó:
+If an internal integration genuinely requires default typing, create a separate mapper dedicated solely to that boundary:
 
 ~~~java
 BasicPolymorphicTypeValidator validator =
@@ -537,9 +537,9 @@ internalPayloadMapper.activateDefaultTyping(
 );
 ~~~
 
-Mapper này cần được cấu hình xong trước khi chia sẻ cho nhiều thread. Không bật/tắt default typing theo từng request trên một mapper đang được dùng đồng thời.
+This mapper must finish configuring before being shared across threads. Never toggle default typing per request on a mapper in concurrent use.
 
-Mapper public API nên có cấu hình riêng, thường không bật default typing:
+Public API mappers should have their own configuration, normally without default typing:
 
 ~~~java
 ObjectMapper publicApiMapper = JsonMapper.builder()
@@ -547,47 +547,47 @@ ObjectMapper publicApiMapper = JsonMapper.builder()
         .build();
 ~~~
 
-Với public API, dùng DTO cụ thể và explicit logical discriminator khi thật sự cần polymorphism.
+For public APIs, use concrete DTOs and explicit logical discriminators when polymorphism is truly required.
 
-## 13. Default typing có ảnh hưởng đến serialize không?
+## 13. Does Default Typing Affect Serialization?
 
-Có. Default typing điều khiển cả cách ghi type metadata và cách đọc type metadata. Khi serialize, Jackson có thể phát type id để round-trip được runtime subtype. Khi deserialize, validator quyết định type id có được chấp nhận hay không.
+Yes. Default typing governs both how type metadata is written and how it is read. During serialization, Jackson may emit type IDs to round-trip runtime subtypes. During deserialization, the validator decides whether the type ID is accepted.
 
-PolymorphicTypeValidator chủ yếu là một cơ chế kiểm tra ở quá trình type resolution khi đọc. Nó không phải bộ lọc field hoặc bộ kiểm tra nội dung output.
+PolymorphicTypeValidator is primarily a check during type resolution when reading. It is not a field filter or output-content inspector.
 
-Một payload được serialize từ object hợp lệ trong ứng dụng vẫn có thể bị consumer khác từ chối nếu validator của consumer không cho phép subtype đó. Producer và consumer phải thống nhất chính sách type metadata và tập subtype.
+A payload serialized from a valid object in one application can still be rejected by a consumer whose validator does not allow that subtype. Producers and consumers must align on type metadata policies and subtype sets.
 
-### 13.1. Thay đổi chế độ default typing làm thay đổi wire format
+### 13.1. Changing Default Typing Mode Alters Wire Format
 
-Nếu đổi từ NON_FINAL sang JAVA_LANG_OBJECT, một số property có thể không còn type metadata hoặc được áp dụng khác. Nếu đổi inclusion từ WRAPPER_ARRAY sang PROPERTY, JSON shape cũng thay đổi.
+Switching from NON_FINAL to JAVA_LANG_OBJECT can drop type metadata from certain properties or apply it differently. Switching inclusion from WRAPPER_ARRAY to PROPERTY also changes JSON structure.
 
-Đây là thay đổi contract. Hãy kiểm tra fixture JSON, compatibility test và consumer trước khi triển khai.
+This constitutes a contract change. Verify JSON fixtures, compatibility tests, and consumers before rolling out changes.
 
-### 13.2. deactivation
+### 13.2. Deactivation
 
-Jackson 2.x có API deactivateDefaultTyping() để tắt chính sách default typing đã cấu hình trên mapper. Việc này không xóa explicit JsonTypeInfo annotation khỏi model; annotation vẫn có thể yêu cầu polymorphic handling tại vị trí được khai báo.
+Jackson 2.x offers deactivateDefaultTyping() to turn off configured default typing on a mapper. This does not strip explicit JsonTypeInfo annotations from models; annotations still trigger polymorphic handling where declared.
 
-Không dùng deactivateDefaultTyping() như một thao tác tạm thời trên mapper đang chia sẻ nhiều thread. Hãy tạo mapper đã cấu hình đúng cho từng boundary.
+Do not call deactivateDefaultTyping() as a temporary per-request toggle on a mapper shared across threads. Create mappers pre-configured per boundary.
 
-## 14. Xử lý type id không hợp lệ hoặc không được phép
+## 14. Handling Invalid or Disallowed Type IDs
 
-Khi type id không được validator chấp nhận, Jackson sẽ từ chối polymorphic type resolution và thường phát sinh exception thuộc nhóm InvalidTypeIdException/JsonMappingException.
+When a type ID is rejected by the validator, Jackson aborts polymorphic type resolution and typically throws an exception in the InvalidTypeIdException/JsonMappingException family.
 
-Các trường hợp cần phân biệt:
+Distinguish these cases:
 
-- Không có type id trong vị trí bắt buộc.
-- Type id có cú pháp nhưng class không resolve được.
-- Class resolve được nhưng validator từ chối.
-- Class được allow nhưng không tương thích với base type.
-- Class hợp lệ nhưng JSON field bên trong không phù hợp.
+- Missing type ID where required.
+- Syntactically present type ID whose class cannot be resolved.
+- Resolvable class rejected by the validator.
+- Allowed class incompatible with the base type.
+- Valid class whose inner JSON fields fail to match.
 
-Các lỗi này có nguyên nhân khác nhau. Log nên giữ exception subtype, type id nếu an toàn, base type, property path và location. Không trả stack trace hoặc classpath nội bộ cho client.
+These errors have distinct causes. Logs should retain the exception subtype, type ID if safe, base type, property path, and location. Never expose stack traces or internal classpath details to clients.
 
-Nếu muốn xử lý subtype chưa biết, hãy thiết kế explicit fallback model hoặc đọc payload thành JsonNode rồi xử lý unknown type có chủ đích. Không nên tắt validator hoặc cho phép mọi class để “sửa” lỗi unknown subtype.
+If unknown subtypes must be tolerated, design an explicit fallback model or read into JsonNode and handle unknown types deliberately. Never disable the validator or allow all classes to "fix" an unknown-subtype error.
 
-## 15. Ví dụ test: cho phép hierarchy tin cậy, từ chối class ngoài
+## 15. Test Example: Allow Trusted Hierarchy, Reject External Classes
 
-Giả sử ứng dụng có base class marker:
+Suppose the application has a marker base class:
 
 ~~~java
 public abstract class TrustedPayload {
@@ -627,7 +627,7 @@ public class UnrelatedPayload {
 }
 ~~~
 
-Tạo validator và mapper:
+Create the validator and mapper:
 
 ~~~java
 static ObjectMapper createMapper() {
@@ -647,7 +647,7 @@ static ObjectMapper createMapper() {
 }
 ~~~
 
-Test round-trip cho subtype hợp lệ:
+Round-trip test for a valid subtype:
 
 ~~~java
 @Test
@@ -667,7 +667,7 @@ void shouldRoundTripTrustedSubtype() throws Exception {
 }
 ~~~
 
-Test từ chối subtype không nằm trong hierarchy allowlist cần dùng type id của class ngoài danh sách và xác nhận mapping thất bại. Khi viết test cho project thực tế, dùng đúng package name của class test và Jackson version đang chạy; đừng phụ thuộc một message string cụ thể.
+Testing rejection of a subtype outside the allowlist requires supplying a type ID for an unlisted class and verifying mapping fails. When writing tests in a real project, use the actual package name of your test class and your Jackson version; do not couple assertions to a specific error message string.
 
 ~~~java
 @Test
@@ -688,89 +688,89 @@ void shouldRejectSubtypeOutsideAllowlist() {
 }
 ~~~
 
-Test cần bảo đảm type id trong fixture trỏ đến class có mặt trên test classpath. Mục tiêu là kiểm tra validator từ chối subtype, không phải kiểm tra lỗi class-not-found.
+Tests must ensure the type ID in the fixture points to a class actually present on the test classpath. The objective is to verify the validator rejects the subtype, not to trigger a class-not-found error.
 
-## 16. Những lỗi cấu hình thường gặp
+## 16. Common Configuration Mistakes
 
-**Bật default typing mà không truyền validator phù hợp.** Cấu hình cũ hoặc validator permissive không tạo allowlist có ý nghĩa.
+**Enabling default typing without passing a proper validator.** Legacy settings or permissive validators provide no meaningful allowlist.
 
-**Dùng LaissezFaireSubTypeValidator với dữ liệu bên ngoài.** Validator permissive không giới hạn class-name type id theo chính sách an toàn.
+**Using LaissezFaireSubTypeValidator with external data.** A permissive validator does not constrain class-name type IDs to a safe policy.
 
-**Allow base type Object.** Object quá rộng; có thể làm mất bước kiểm tra subtype mà ứng dụng trông đợi.
+**Allowing base type Object.** Object is too broad; it can bypass the subtype checks the application expects.
 
-**Dùng NON_FINAL hoặc EVERYTHING mà không đánh giá phạm vi.** Chế độ rộng làm nhiều property nhận type metadata và tăng diện tích polymorphic deserialization.
+**Using NON_FINAL or EVERYTHING without assessing scope.** Broad modes attach type metadata to many properties and widen the polymorphic deserialization surface.
 
-**Allow toàn bộ package chỉ vì đó là package DTO.** Package có thể chứa class ngoài ý muốn hoặc thay đổi theo dependency/refactor. Hãy giới hạn bằng marker hierarchy hoặc class allowlist khi có thể.
+**Allowing an entire package just because it is the DTO package.** Packages may hold unintended classes or change with dependencies/refactors. Restrict by marker hierarchy or concrete class allowlists whenever possible.
 
-**Cho rằng validator kiểm tra field nghiệp vụ.** Validator kiểm tra type resolution, không thay thế schema validation, Bean Validation hoặc authorization.
+**Assuming the validator validates business fields.** The validator only gates type resolution; it does not replace schema validation, Bean Validation, or authorization.
 
-**Cho rằng explicit logical type id cần class-name validator giống default typing.** Id.NAME ánh xạ logical name tới subtype đã đăng ký; nó không yêu cầu input chỉ định package/class name.
+**Assuming explicit logical type IDs require class-name validators like default typing.** Id.NAME maps logical names to registered subtypes; it does not ask input to supply package/class names.
 
-**Chia sẻ một mapper rồi thay đổi default typing theo request.** Mapper cần được cấu hình trước khi sử dụng đồng thời; dùng mapper riêng theo trust boundary.
+**Sharing one mapper and toggling default typing per request.** Mappers must be configured prior to concurrent use; use separate mappers per trust boundary.
 
-**Chỉ test payload hợp lệ.** Cần test class ngoài allowlist, type id sai, thiếu type id và subtype không tương thích base type.
+**Testing only valid payloads.** Test unlisted classes, bad type IDs, missing type IDs, and subtypes incompatible with the base type.
 
-**Dùng default typing như giải pháp polymorphism cho public API.** Explicit logical discriminator thường ổn định và dễ kiểm soát hơn.
+**Using default typing as the polymorphic solution for public APIs.** Explicit logical discriminators are usually more stable and easier to govern.
 
-## 17. Hướng tiếp cận cho API nhận dữ liệu không tin cậy
+## 17. Recommended Approach for APIs Receiving Untrusted Data
 
-Với JSON do client, webhook hoặc đối tác gửi, một quy trình an toàn thường là:
+For JSON sent by clients, webhooks, or partners, a safe workflow typically follows:
 
-1. Xác định DTO đầu vào cụ thể thay vì deserialize vào Object chung.
-2. Dùng explicit discriminator với logical type name nếu cần subtype.
-3. Đăng ký subtype được phép bằng annotation hoặc module rõ ràng.
-4. Không bật default typing toàn mapper.
-5. Nếu legacy bắt buộc default typing, dùng PolymorphicTypeValidator allowlist hẹp và mapper riêng.
-6. Giới hạn request size, nesting depth, token length và collection size.
-7. Validate field và invariant sau khi binding.
-8. Kiểm tra authorization ở service layer.
-9. Log type id/path một cách an toàn, tránh raw payload nhạy cảm.
-10. Duy trì test từ chối subtype không mong muốn qua mỗi lần nâng Jackson hoặc dependency.
+1. Define concrete input DTOs rather than deserializing into generic Object.
+2. Use explicit discriminators with logical type names when subtypes are required.
+3. Register allowed subtypes explicitly via annotations or modules.
+4. Keep mapper-wide default typing disabled.
+5. If legacy requires default typing, use a narrow PolymorphicTypeValidator allowlist and an isolated mapper.
+6. Limit request size, nesting depth, token length, and collection sizes.
+7. Validate fields and invariants after binding.
+8. Enforce authorization at the service layer.
+9. Log type IDs/paths safely, avoiding sensitive raw payloads.
+10. Maintain tests rejecting unexpected subtypes across Jackson and dependency upgrades.
 
-Đối với event nội bộ, vẫn cần xác định trust boundary. “Nội bộ” không có nghĩa mọi message đều đáng tin: queue có thể nhận dữ liệu từ nhiều producer, replay file có thể đã bị chỉnh sửa và credential của producer có thể bị lộ.
+Even for internal events, identify trust boundaries. "Internal" does not imply every message is trustworthy: queues can receive messages from diverse producers, replay files can be modified, and producer credentials can be compromised.
 
-## 18. Khi nào default typing có thể chấp nhận được?
+## 18. When Is Default Typing Acceptable?
 
-Default typing có thể có chỗ đứng trong hệ thống kiểm soát chặt, chẳng hạn cache nội bộ hoặc format lưu trữ Java-centric, khi:
+Default typing can have a place in tightly controlled systems, such as internal caches or Java-centric storage formats, when:
 
-- Producer và consumer cùng thuộc một trust boundary.
-- Payload không thể bị người dùng bên ngoài tùy ý sửa.
-- Tập subtype được kiểm soát và validator có allowlist rõ.
-- Classpath runtime được quản trị.
-- Format có versioning và migration.
-- Có kiểm thử từ chối type id ngoài danh sách.
-- Có parser constraints và giới hạn tài nguyên.
+- Producers and consumers share the same trust boundary.
+- Payloads cannot be arbitrarily modified by external users.
+- The subtype set is controlled and the validator enforces a clear allowlist.
+- The runtime classpath is curated.
+- The format has versioning and migration support.
+- Tests verify rejection of unlisted type IDs.
+- Parser constraints and resource limits are enforced.
 
-Ngay cả trong trường hợp đó, hãy cân nhắc lưu DTO/event schema có version hoặc explicit logical discriminator thay vì tên class. Điều này giảm coupling giữa dữ liệu lưu trữ với package Java.
+Even then, consider storing versioned DTO/event schemas or explicit logical discriminators instead of class names. This reduces coupling between persisted data and Java package structures.
 
-## 19. Checklist đánh giá cấu hình
+## 19. Configuration Evaluation Checklist
 
-Trước khi bật default typing, hãy trả lời:
+Before enabling default typing, answer:
 
-- Có thật sự cần giữ runtime subtype khi serialize/deserialize không?
-- Có thể dùng explicit JsonTypeInfo.Id.NAME không?
-- Mapper có nhận JSON từ người dùng hoặc hệ thống ngoài không?
-- DefaultTyping mode nào là phạm vi hẹp nhất đáp ứng nhu cầu?
-- Validator có allow base type rộng như Object không?
-- Allowlist dựa trên class/hierarchy hay package prefix?
-- Package được allow có chứa class có side effect hoặc class từ dependency không?
-- Type id có thể làm thay đổi khi refactor package không?
-- Mapper có được tách theo trust boundary không?
-- Có test xác nhận subtype hợp lệ và subtype bị từ chối không?
-- Parser constraints và validation nghiệp vụ đã được cấu hình chưa?
-- Có kế hoạch nâng cấp và tương thích dữ liệu cũ không?
+- Is preserving runtime subtypes during serialization/deserialization truly necessary?
+- Can explicit JsonTypeInfo.Id.NAME be used instead?
+- Does the mapper receive JSON from external users or external systems?
+- Which DefaultTyping mode provides the narrowest scope meeting requirements?
+- Does the validator allow broad base types like Object?
+- Is the allowlist based on classes/hierarchies or package prefixes?
+- Do allowed packages contain classes with side effects or dependency classes?
+- Could package refactoring break type IDs?
+- Are mappers isolated per trust boundary?
+- Are there tests confirming valid subtypes pass and disallowed subtypes fail?
+- Are parser constraints and business validation configured?
+- Is there an upgrade and backward-compatibility plan?
 
-Nếu chưa trả lời được các câu hỏi này, chưa nên bật default typing trên dữ liệu không tin cậy.
+If these questions cannot be answered clearly, do not enable default typing on untrusted data.
 
-## 20. Kết luận
+## 20. Conclusion
 
-Default typing giúp Jackson tự thêm polymorphic type metadata cho những declared type thuộc phạm vi được chọn. Cơ chế này tiện cho một số object graph nội bộ nhưng có thể làm JSON phụ thuộc vào tên class và mở rộng khả năng khởi tạo subtype từ input. Với dữ liệu không tin cậy, default typing rộng hoặc validator permissive có thể tạo rủi ro deserialization nghiêm trọng.
+Default typing lets Jackson automatically insert polymorphic type metadata for declared types within a chosen scope. While convenient for certain internal object graphs, it can couple JSON to class names and widen input-driven subtype instantiation. On untrusted data, broad default typing or permissive validators create serious deserialization risks.
 
-PolymorphicTypeValidator cung cấp các bước kiểm tra base type, tên subtype và class subtype thực tế, với kết quả ALLOWED, DENIED hoặc INDETERMINATE. BasicPolymorphicTypeValidator có thể xây allowlist theo class hierarchy hoặc package prefix; hãy ưu tiên marker base class hẹp, tránh allow base type Object và kiểm thử các type id bị từ chối. Validator chỉ kiểm soát type resolution, không thay thế parser constraints, validation hay authorization.
+PolymorphicTypeValidator provides inspection stages for base types, subtype names, and resolved subtype classes, returning ALLOWED, DENIED, or INDETERMINATE. BasicPolymorphicTypeValidator can build allowlists by class hierarchy or package prefix; prefer narrow marker base classes, avoid allowing base type Object, and test rejected type IDs. Validators only govern type resolution—they do not replace parser constraints, validation, or authorization.
 
-Với public API và event contract giữa nhiều hệ thống, explicit logical type id như user hoặc invoice thường ổn định và dễ review hơn class-name default typing. Chỉ dùng default typing khi có lý do kỹ thuật rõ, trust boundary được xác định, mapper được cô lập và allowlist được duy trì như một phần của chính sách bảo mật.
+For public APIs and cross-system event contracts, explicit logical type IDs like user or invoice are usually far more stable and reviewable than class-name default typing. Use default typing only with clear technical justification, well-defined trust boundaries, isolated mappers, and an actively maintained allowlist policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Jackson Databind — ObjectMapper API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectMapper.html)
 - [Jackson Databind — PolymorphicTypeValidator API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/jsontype/PolymorphicTypeValidator.html)
@@ -778,4 +778,3 @@ Với public API và event contract giữa nhiều hệ thống, explicit logica
 - [Jackson Databind — DefaultTyping API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-databind/latest/com/fasterxml/jackson/databind/ObjectMapper.DefaultTyping.html)
 - [Jackson Annotations — JsonTypeInfo API](https://javadoc.io/doc/com.fasterxml.jackson.core/jackson-annotations/latest/com/fasterxml/jackson/annotation/JsonTypeInfo.html)
 - [Jackson Databind — Polymorphic Deserialization documentation](https://github.com/FasterXML/jackson-docs/wiki/JacksonPolymorphicDeserialization)
-

@@ -1,332 +1,332 @@
-# Điều kiện resume thành công và trường hợp REJECTED_RESUME
+# Conditions for successful resume and REJECTED_RESUME scenarios
 
-RSocket có thể duy trì một session logic khi kết nối mạng bị gián đoạn tạm thời. Khi transport được thiết lập lại, requester có thể yêu cầu tiếp tục session trước đó bằng cơ chế **connection resumption**. Nếu hai phía còn giữ đúng trạng thái session và dữ liệu cần phát lại, các interaction đang hoạt động có thể tiếp tục mà không phải khởi tạo lại toàn bộ RSocket session.
+RSocket can maintain a logical session when a network connection is temporarily interrupted. Once the transport is re-established, the requester can ask to continue the previous session using the **connection resumption** mechanism. If both sides still retain the proper session state and data needed for retransmission, active interactions can continue without re-initializing the entire RSocket session.
 
-Resume không đơn giản là mở một TCP connection mới rồi gửi lại request. Hai phía phải nhận diện đúng session, đối chiếu vị trí dữ liệu đã nhận và còn giữ đủ các frame cần phát lại. Nếu token không hợp lệ, session đã bị loại bỏ hoặc replay buffer không còn phần dữ liệu cần thiết, responder có thể trả về **REJECTED_RESUME**. Khi đó client cần chuyển sang một session mới và xử lý các thao tác chưa rõ kết quả theo chính sách nghiệp vụ.
+Resume is not as simple as opening a new TCP connection and resending requests. Both sides must identify the exact session, reconcile received data positions, and still hold enough frames for replay. If the token is invalid, the session has been evicted, or the replay buffer no longer contains the necessary data, the responder can return **REJECTED_RESUME**. At that point, the client must switch to a new session and handle operations with uncertain outcomes according to business policy.
 
-Bài học này tập trung vào điều kiện resume thành công, vai trò của token và position, vòng đời replay buffer, nguyên nhân REJECTED_RESUME và cách thiết kế fallback an toàn trong Java/Spring RSocket.
+This lesson focuses on the conditions for successful resume, the role of tokens and positions, the replay buffer lifecycle, causes of `REJECTED_RESUME`, and how to design safe fallback in Java/Spring RSocket.
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt reconnect transport với resume một RSocket session.
-- Giải thích vai trò của resume token, position và replay buffer.
-- Mô tả handshake RESUME và RESUME_OK ở hai chiều truyền dữ liệu.
-- Xác định điều kiện để server chấp nhận resume.
-- Nhận biết các nguyên nhân dẫn đến REJECTED_RESUME.
-- Thiết kế thời gian lưu session, dung lượng replay buffer và định tuyến reconnect.
-- Xử lý fallback sang session mới mà không giả định request nghiệp vụ được thực thi đúng một lần.
+- Distinguish transport reconnect from resuming an RSocket session.
+- Explain the roles of the resume token, position, and replay buffer.
+- Describe the `RESUME` and `RESUME_OK` handshake across both data directions.
+- Identify the conditions required for the server to accept resume.
+- Recognize the causes leading to `REJECTED_RESUME`.
+- Design session retention duration, replay buffer capacity, and reconnect routing.
+- Handle fallback to a new session without assuming business requests executed exactly once.
 
-## 1. Reconnect và resume là hai việc khác nhau
+## 1. Reconnect and resume are two different things
 
-Khi TCP hoặc WebSocket bị ngắt, transport connection cũ không còn dùng được. Ứng dụng có thể mở một transport connection mới, nhưng điều đó chưa có nghĩa RSocket session cũ đã được khôi phục.
+When TCP or WebSocket drops, the old transport connection is no longer usable. The application can open a new transport connection, but that alone does not mean the old RSocket session has been restored.
 
-Có hai hướng:
+There are two paths:
 
-| Hướng | Điều gì xảy ra? | Trạng thái interaction cũ |
+| Path | What happens? | Old interaction state |
 |---|---|---|
-| Reconnect thông thường | Thiết lập một RSocket session mới bằng SETUP | Session cũ và stream cũ không tự được khôi phục |
-| Resume | Thiết lập transport mới rồi yêu cầu peer tiếp tục session đã lưu | Có thể tiếp tục các interaction và replay frame còn thiếu nếu trạng thái vẫn tồn tại |
+| Conventional reconnect | Establishes a new RSocket session via `SETUP` | Old session and old streams are not automatically restored |
+| Resume | Establishes a new transport then asks the peer to continue the retained session | Can continue interactions and replay missing frames if state still exists |
 
-Resume hữu ích cho kết nối realtime dài hạn, chẳng hạn dashboard, telemetry, notification hoặc channel hai chiều. Nó giảm nhu cầu khởi tạo lại session sau một lần mất mạng ngắn. Tuy nhiên, resume chỉ thành công khi các điều kiện protocol và trạng thái ở cả hai phía còn đáp ứng.
+Resume is useful for long-lived realtime connections such as dashboards, telemetry, notifications, or bidirectional channels. It reduces the need to re-initialize sessions after a brief network outage. However, resume succeeds only when protocol and state conditions on both sides are still met.
 
-### 1.1. Resume phải được bật từ session ban đầu
+### 1.1. Resume must be enabled from the initial session
 
-Requester và responder cần hỗ trợ extension resumption. Trong quá trình SETUP ban đầu, requester thông báo khả năng resume và cung cấp resume token. Peer lưu trạng thái cần thiết để có thể xác nhận session này nếu transport bị mất.
+Both requester and responder must support the resumption extension. During initial `SETUP`, the requester advertises resume capability and supplies a resume token. The peer retains the necessary state to validate this session if the transport drops.
 
-Nếu session ban đầu không được thiết lập ở chế độ resume, một reconnect thông thường không thể tự biến nó thành resumable session. Muốn có resume, phải cấu hình và thương lượng khả năng này ngay từ đầu.
+If the initial session was not established in resume mode, a conventional reconnect cannot turn it into a resumable session. To have resume, this capability must be configured and negotiated from the start.
 
-### 1.2. Resume giữ session protocol, không tự khôi phục mọi thứ trong ứng dụng
+### 1.2. Resume preserves the protocol session, not everything in the application
 
-Resume khôi phục trạng thái RSocket protocol và tiếp tục việc trao đổi frame còn thiếu. Nó không tự khôi phục:
+Resume restores RSocket protocol state and continues exchanging missing frames. It does not automatically restore:
 
-- Transaction database đã rollback hoặc commit.
-- State nằm trong bộ nhớ của một service khác mà không được quản lý theo session.
-- Công việc nền đã bị process kill.
-- Dữ liệu đã hết hạn trong cache hoặc message broker.
-- Quy tắc idempotency của lệnh nghiệp vụ.
+- Database transactions that rolled back or committed.
+- State held in another service's memory that is not managed per session.
+- Background jobs killed when a process terminated.
+- Data expired in a cache or message broker.
+- Idempotency rules for business commands.
 
-Ứng dụng vẫn phải quản lý vòng đời nghiệp vụ, tính bền vững của dữ liệu và tính idempotent của các thao tác có side effect.
+The application remains responsible for business lifecycle management, data durability, and idempotency of operations with side effects.
 
-## 2. Những thành phần cần thiết cho resume
+## 2. Components required for resume
 
-Một resumable session cần giữ nhiều loại trạng thái:
+A resumable session must retain several kinds of state:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| Resume token | Nhận diện session cần tiếp tục |
-| Resume position | Xác định ranh giới dữ liệu đã nhận trong mỗi chiều |
-| Replay buffer | Lưu frame đã gửi nhưng peer có thể chưa nhận |
-| Receive position | Theo dõi dữ liệu đã nhận từ peer |
-| Session state | Giữ các interaction và state protocol đang hoạt động |
-| Retention policy | Quyết định session và replay data được giữ bao lâu |
+| Resume token | Identifies the session to continue |
+| Resume position | Defines the boundary of received data in each direction |
+| Replay buffer | Stores sent frames that the peer may not have received yet |
+| Receive position | Tracks data received from the peer |
+| Session state | Holds active interactions and protocol state |
+| Retention policy | Governs how long the session and replay data are kept |
 
-Resume chỉ có thể thành công nếu peer tìm được session tương ứng và có đủ dữ liệu để đồng bộ lại hai chiều.
+Resume can succeed only if the peer locates the matching session and holds enough data to resynchronize both directions.
 
 ### 2.1. Resume token
 
-Resume token là giá trị nhận diện session. Khi reconnect, requester gửi lại token để peer tìm session đã lưu.
+The resume token is the session identifier. On reconnect, the requester sends the token back so the peer can locate the stored session.
 
-Token phải được tạo và quản lý bởi cơ chế resumption của implementation. Không tự dùng user ID, connection ID dễ đoán hoặc một chuỗi cố định làm resume token. Token không thay thế credential xác thực; server vẫn cần áp dụng bảo mật và authorization phù hợp cho kết nối mới.
+Tokens must be generated and managed by the implementation's resumption mechanism. Never manually use a user ID, a predictable connection ID, or a static string as a resume token. A token does not replace authentication credentials; the server must still enforce appropriate security and authorization on the new connection.
 
-Token nên được coi là dữ liệu nhạy cảm:
+Tokens should be treated as sensitive data:
 
-- Không ghi nguyên token vào log.
-- Không gửi token qua kênh không được bảo vệ.
-- Không tái sử dụng token cho session không liên quan.
-- Xóa state và token khi session hết hạn hoặc bị đóng theo chính sách.
+- Do not log the raw token.
+- Do not transmit the token over unprotected channels.
+- Do not reuse tokens across unrelated sessions.
+- Delete state and tokens when sessions expire or close per policy.
 
-### 2.2. Position và replay buffer
+### 2.2. Position and replay buffer
 
-Resume protocol theo dõi vị trí dữ liệu trong luồng frame của mỗi chiều truyền. Position biểu diễn offset tích lũy theo byte của dữ liệu frame trong session, không phải số lượng request hay số lượng payload.
+The resume protocol tracks data position in the frame stream of each transmission direction. Position represents a cumulative byte offset of frame data in the session—not a request count or payload count.
 
-Ví dụ, một peer đã phát các frame có tổng chiều dài 4.000 byte. Peer còn giữ replay buffer bắt đầu từ position 2.500. Nếu bên kia đã xác nhận nhận đến position 3.000, peer có thể phát lại phần dữ liệu sau vị trí đã nhận vì buffer vẫn bao phủ phần còn thiếu.
+For instance, suppose a peer has emitted frames totaling 4,000 bytes. The peer still retains a replay buffer starting from position 2,500. If the other side has acknowledged receiving up to position 3,000, the peer can replay data after the received position because the buffer still covers the missing range.
 
-Replay buffer cần giữ frame đã gửi nhưng chưa được peer xác nhận. Khi peer nhận resume position, implementation xác định frame nào cần replay và frame nào đã được nhận. Dữ liệu đã được xác nhận có thể được loại khỏi buffer theo chính sách của implementation.
+The replay buffer must hold sent frames not yet acknowledged by the peer. When the peer receives the resume position, the implementation determines which frames need replay and which have already been received. Acknowledged data can be evicted from the buffer according to the implementation's policy.
 
-Điều quan trọng là resume position không phải sequence number của sự kiện nghiệp vụ. Nó là vị trí trong luồng frame của RSocket session. Nếu ứng dụng cần phát hiện thiếu hoặc trùng bản ghi nghiệp vụ, vẫn nên có event ID hoặc sequence number riêng ở tầng domain.
+Crucially, the resume position is not a business event sequence number. It is a position in the RSocket session's frame stream. If the application needs to detect missing or duplicate business records, it should still have a domain-level event ID or sequence number.
 
-## 3. Handshake RESUME và RESUME_OK
+## 3. The RESUME and RESUME_OK handshake
 
-Khi transport mới được mở, requester gửi frame RESUME thay vì bắt đầu một session mới bằng SETUP thông thường. Frame này mang thông tin phiên bản, resume token và vị trí dữ liệu cần đồng bộ.
+When a new transport opens, the requester sends a `RESUME` frame instead of starting a new session with a normal `SETUP`. This frame carries version info, the resume token, and data positions to synchronize.
 
-Ở mức khái niệm, RESUME mang:
+Conceptually, `RESUME` carries:
 
 - Protocol version.
-- Resume token để nhận diện session.
-- Last received server position: vị trí cuối cùng requester đã nhận từ server.
-- First available client position: vị trí sớm nhất của dữ liệu phía client còn có thể phát lại cho server.
+- Resume token to identify the session.
+- Last received server position: the last position the requester received from the server.
+- First available client position: the earliest client-side data position still available for replay to the server.
 
-Nếu responder xác nhận session và dữ liệu còn đủ, nó trả về RESUME_OK kèm vị trí cuối cùng đã nhận từ client. Hai phía sau đó phát lại các frame còn thiếu và tiếp tục trao đổi trên transport mới.
+If the responder verifies the session and sufficient data remains, it returns `RESUME_OK` with the last position received from the client. Both sides then replay missing frames and resume exchanging frames over the new transport.
 
 ~~~mermaid
 sequenceDiagram
     participant C as Requester
     participant S as Responder
-    Note over C,S: Transport cũ bị ngắt, session state vẫn được giữ
-    C->>S: Mở transport mới
+    Note over C,S: Old transport interrupted, session state still retained
+    C->>S: Open new transport
     C->>S: RESUME (token, last server position, first client position)
-    S->>S: Tìm session và kiểm tra replay range
+    S->>S: Locate session and check replay range
     S-->>C: RESUME_OK (last received client position)
-    S-->>C: Replay frame server còn thiếu
-    C->>S: Replay frame client còn thiếu
-    Note over C,S: Tiếp tục các interaction trên session cũ
+    S-->>C: Replay missing server frames
+    C->>S: Replay missing client frames
+    Note over C,S: Continue interactions on old session
 ~~~
 
-Sơ đồ mô tả trình tự logic. Thứ tự truyền frame replay thực tế do RSocket implementation quản lý; ứng dụng không tự tạo RESUME hoặc RESUME_OK bằng payload nghiệp vụ.
+The diagram illustrates the logical sequence. Actual replay frame transmission order is managed by the RSocket implementation; the application does not manually synthesize `RESUME` or `RESUME_OK` using business payloads.
 
-### 3.1. Vì sao cần position ở cả hai chiều?
+### 3.1. Why are positions needed in both directions?
 
-RSocket là giao thức hai chiều. Trong khi kết nối bị gián đoạn, cả requester lẫn responder đều có thể đã gửi frame mà peer chưa nhận được.
+RSocket is a bidirectional protocol. During a connection outage, both the requester and the responder may have sent frames the peer has not yet received.
 
-- Requester cần cho responder biết mình đã nhận đến đâu trong luồng server gửi.
-- Requester cũng phải cho biết frame sớm nhất phía mình còn giữ để responder có thể yêu cầu phát lại phần dữ liệu client gửi.
-- Responder phản hồi vị trí cuối cùng nó đã nhận từ requester.
+- The requester needs to tell the responder how far it received in the server-sent stream.
+- The requester must also state the earliest frame it still holds so the responder can request replay of client-sent data.
+- The responder replies with the last position it received from the requester.
 
-Nhờ đó, hai phía có thể xác định khoảng dữ liệu cần replay theo từng chiều. Nếu một phía đã loại bỏ frame mà peer vẫn chưa nhận, khoảng dữ liệu đó không thể được phục hồi từ replay buffer và resume có thể bị từ chối.
+This lets both sides determine the data range needing replay in each direction. If either side already evicted frames the peer still has not received, that data range cannot be recovered from the replay buffer and resume may be rejected.
 
-### 3.2. Resume không phải gửi lại toàn bộ request
+### 3.2. Resume is not resending every request
 
-Requester không tạo lại từng request nghiệp vụ bằng cách gọi lại API client. RSocket resumption làm việc ở tầng frame/session: các frame chưa được peer nhận được replay theo position.
+The requester does not recreate individual business requests by re-invoking client APIs. RSocket resumption operates at the frame/session layer: frames not yet received by the peer are replayed by position.
 
-Điều này khác với retry ở tầng ứng dụng. Retry tạo một thao tác mới và có thể gây side effect lặp nếu request trước đã đến server nhưng response chưa đến client. Resume tiếp tục session cũ nếu trạng thái còn tồn tại.
+This differs from application-layer retries. Retry creates a new operation and can cause duplicate side effects if the previous request reached the server while the response failed to reach the client. Resume continues the old session if state remains intact.
 
-## 4. Điều kiện để resume thành công
+## 4. Conditions for successful resume
 
-Resume thành công cần đồng thời thỏa mãn các điều kiện chính:
+Successful resume requires satisfying these primary conditions simultaneously:
 
-1. Session ban đầu đã bật và thương lượng resumption.
-2. Requester còn resume token tương ứng với session cũ.
-3. Responder nhận diện được token và session chưa bị loại bỏ.
-4. Protocol version và extension cần thiết tương thích.
-5. Replay buffer của mỗi phía còn bao phủ các frame mà peer chưa nhận.
-6. Các position được gửi trong RESUME nhất quán với trạng thái đã lưu.
-7. Transport mới được thiết lập thành công đến đúng peer có state session, hoặc đến một node có thể truy cập state đó.
-8. Session chưa vượt retention duration mà implementation cho phép.
+1. The initial session enabled and negotiated resumption.
+2. The requester still holds the resume token matching the old session.
+3. The responder recognizes the token and has not evicted the session.
+4. Protocol version and required extensions are compatible.
+5. Each side's replay buffer still covers frames not yet received by the peer.
+6. Positions sent in `RESUME` are consistent with retained state.
+7. The new transport connects successfully to the peer holding session state, or to a node able to access that state.
+8. The session has not exceeded the retention duration permitted by the implementation.
 
-Chỉ mở lại TCP/WebSocket thành công là chưa đủ. Nếu transport mới kết nối đến một node khác không có session state, peer đó có thể không nhận diện token và từ chối resume.
+Merely reopening TCP/WebSocket is insufficient. If the new transport connects to a different node without session state, that peer may fail to recognize the token and reject resume.
 
-### 4.1. Cùng session token và đúng peer
+### 4.1. Same session token and right peer
 
-Requester phải gửi token của session đang cần khôi phục. Nếu token bị thay đổi, bị cắt cụt hoặc thuộc session khác, responder không thể tìm đúng state.
+The requester must send the token of the session being restored. If the token is altered, truncated, or belongs to a different session, the responder cannot find the right state.
 
-Trong môi trường nhiều node, cần một trong các cách:
+In multi-node environments, one of the following is needed:
 
-- Sticky routing để reconnect về đúng node đang giữ session.
-- Một cơ chế lưu/chia sẻ resumable session state mà implementation hỗ trợ.
-- Một tầng điều phối đảm bảo session được phục hồi trên node có đầy đủ replay state.
+- Sticky routing to reconnect to the exact node holding the session.
+- A mechanism to store/share resumable session state supported by the implementation.
+- A coordination layer ensuring the session is restored on a node with complete replay state.
 
-Chỉ chia sẻ resume token giữa các node không đủ. Node đích còn cần replay buffer, position và state của các interaction đang hoạt động.
+Sharing only the resume token across nodes is not enough. The target node also needs the replay buffer, positions, and state of active interactions.
 
-### 4.2. Replay buffer còn đủ dữ liệu
+### 4.2. Replay buffer holds enough data
 
-Giả sử requester báo rằng nó đã nhận server đến position 8.000. Responder phải còn giữ các frame cần thiết sau position này. Nếu replay buffer đã bị trim và chỉ còn dữ liệu từ position 9.500, responder không thể gửi lại phần 8.000 đến 9.500.
+Suppose the requester reports receiving from the server up to position 8,000. The responder must still retain necessary frames after this position. If the replay buffer was trimmed and only keeps data from position 9,500 onward, the responder cannot resend the 8,000 to 9,500 segment.
 
-Tương tự, responder có thể cần requester phát lại dữ liệu client đã gửi. Nếu requester không còn giữ các frame từ vị trí mà responder cần, session cũng không thể đồng bộ đầy đủ.
+Similarly, the responder may need the requester to replay client-sent data. If the requester no longer holds frames from the position the responder needs, the session cannot synchronize completely either.
 
-Vì thế, resume thành công phụ thuộc vào khả năng lưu trữ của cả hai phía. Tăng retention time nhưng không tăng replay buffer có thể không giúp resume nếu lưu lượng phát sinh làm buffer tràn trước khi hết thời gian.
+Thus, resume success depends on storage capacity on both sides. Increasing retention time without increasing the replay buffer may not help resume if traffic causes the buffer to overflow before the timeout expires.
 
-### 4.3. Resume trong thời gian session còn được giữ
+### 4.3. Resuming while the session is still retained
 
-Khi transport bị ngắt, implementation giữ session state trong một khoảng thời gian cấu hình. Nếu requester reconnect trong khoảng này và các điều kiện khác còn đúng, resume có thể thành công.
+When the transport drops, the implementation retains session state for a configurable window. If the requester reconnects within this window and all other conditions hold, resume can succeed.
 
-Nếu mất mạng lâu hơn retention duration, server có thể đã giải phóng session và replay buffer. Requester khi đó không thể tiếp tục session cũ.
+If the network is down longer than the retention duration, the server may have released the session and replay buffer. The requester can no longer continue the old session.
 
-Retention duration nên được chọn theo thời gian gián đoạn mạng mà hệ thống muốn hỗ trợ, dung lượng bộ nhớ và lưu lượng frame trung bình. Không đặt thời gian giữ quá dài nếu không có ngân sách bộ nhớ và chính sách cleanup.
+Retention duration should be chosen based on the network outage durations the system aims to tolerate, memory capacity, and average frame rate. Do not set retention excessively long without memory budgets and cleanup policies.
 
-## 5. REJECTED_RESUME là gì?
+## 5. What is REJECTED_RESUME?
 
-**REJECTED_RESUME** là mã lỗi RSocket cho biết peer từ chối yêu cầu resume. Đây là lỗi ở phạm vi connection/session, không phải lỗi nghiệp vụ của một stream riêng lẻ.
+**REJECTED_RESUME** is an RSocket error code indicating the peer rejected a resume request. This is a connection/session-scoped error, not a business error for an individual stream.
 
-Peer có thể từ chối resume khi không thể tiếp tục session một cách an toàn. Các nguyên nhân thường gặp:
+A peer can reject resume when it cannot safely continue the session. Common causes:
 
-| Nguyên nhân | Vì sao resume không thể tiếp tục? |
+| Cause | Why can't resume continue? |
 |---|---|
-| Resume token không được nhận diện | Không tìm thấy session tương ứng |
-| Session đã hết retention | State và replay buffer đã bị giải phóng |
-| Replay buffer thiếu frame | Không thể phát lại đầy đủ dữ liệu peer chưa nhận |
-| Position không còn nằm trong replay range | Peer yêu cầu dữ liệu cũ hơn phần còn lưu |
-| Reconnect đến node không giữ session | Node mới không có state để khôi phục |
-| Resume extension không được bật hoặc không tương thích | Hai phía không thể thực hiện đúng handshake |
-| Session đã bị đóng hoặc invalidated | State không còn hợp lệ để tiếp tục |
+| Unrecognized resume token | No matching session found |
+| Session retention expired | State and replay buffer were released |
+| Replay buffer missing frames | Cannot completely replay data unreceived by peer |
+| Position outside replay range | Peer requests data older than what remains retained |
+| Reconnected to node without session | New node lacks state to restore |
+| Resume extension disabled or incompatible | Both sides cannot complete the handshake properly |
+| Session closed or invalidated | State is no longer valid to continue |
 
-Khi nhận REJECTED_RESUME, requester phải coi session cũ không thể tiếp tục qua lần resume đó. Mở transport mới bằng SETUP có thể tạo session mới, nhưng không khôi phục các interaction và frame state đã mất của session cũ.
+Upon receiving `REJECTED_RESUME`, the requester must consider the old session unresumable via that attempt. Opening a new transport with `SETUP` can create a new session, but it will not restore lost interactions and frame state from the old session.
 
-### 5.1. REJECTED_RESUME khác lỗi transport
+### 5.1. REJECTED_RESUME differs from transport errors
 
-Không phải mọi lần resume thất bại đều trả REJECTED_RESUME:
+Not every failed resume returns `REJECTED_RESUME`:
 
-- DNS, TCP connect hoặc TLS handshake thất bại: transport mới chưa được thiết lập.
-- Timeout trong lúc gửi RESUME hoặc chờ phản hồi: chưa biết peer đã nhận hoặc xử lý frame đến đâu.
-- REJECTED_RESUME: peer đã xử lý yêu cầu resume và chủ động từ chối session cũ.
-- Lỗi application trên một stream: interaction cụ thể gặp lỗi, nhưng không nhất thiết session connection bị từ chối resume.
+- DNS, TCP connect, or TLS handshake failure: the new transport was never established.
+- Timeout while sending `RESUME` or awaiting response: unknown how far the peer received or processed the frame.
+- `REJECTED_RESUME`: the peer processed the resume request and explicitly rejected the old session.
+- Application error on a stream: a specific interaction failed, without necessarily rejecting session resumption.
 
-Phân loại đúng lỗi giúp client quyết định nên thử lại transport, thử resume lần nữa trong retention window hay chuyển sang session mới.
+Classifying errors accurately helps the client decide whether to retry the transport, retry resume within the retention window, or switch to a new session.
 
-### 5.2. Không retry resume vô hạn
+### 5.2. Do not retry resume infinitely
 
-Nếu token đã bị từ chối hoặc replay range đã mất, gửi lại cùng một RESUME với cùng state thường không giải quyết được nguyên nhân. Client nên:
+If the token was rejected or the replay range was lost, resending the exact same `RESUME` with the same state usually will not fix the cause. The client should:
 
-1. Ghi nhận session cũ không còn resumable.
-2. Dừng vòng retry resume cho session đó.
-3. Thực hiện quy trình tạo session mới nếu nghiệp vụ cho phép.
-4. Đồng bộ lại trạng thái ứng dụng từ nguồn dữ liệu có thẩm quyền.
-5. Xử lý các thao tác chưa rõ kết quả bằng idempotency hoặc truy vấn trạng thái.
+1. Mark the old session as no longer resumable.
+2. Stop the resume retry loop for that session.
+3. Execute new-session creation flow if business logic allows.
+4. Resynchronize application state from authoritative data sources.
+5. Handle operations with unknown outcomes via idempotency or status queries.
 
-Nếu nguyên nhân là lỗi transport tạm thời và session vẫn còn, retry resume với backoff có thể phù hợp. Phải phân biệt timeout transport với REJECTED_RESUME rõ ràng.
+If the cause is a transient transport error and the session still lives, retrying resume with backoff can be appropriate. Transport timeouts must be clearly distinguished from `REJECTED_RESUME`.
 
-## 6. Ví dụ vòng đời session
+## 6. Session lifecycle example
 
-Giả sử một dashboard mở request-stream để nhận trạng thái thiết bị. Kết nối bị ngắt trong lúc server đang gửi dữ liệu:
+Suppose a dashboard opens a request-stream to receive device status. The connection drops while the server is sending data:
 
 ~~~text
-T0  Client mở RSocket session có resume.
-T1  Server gửi event A, B, C.
-T2  Client xác nhận đã nhận đến position chứa A và B.
-T3  Mạng bị ngắt trước khi C được xác nhận.
-T4  Hai phía giữ session state và replay buffer.
-T5  Client mở transport mới và gửi RESUME.
-T6  Server kiểm tra token, position và replay range.
-T7  Nếu hợp lệ: RESUME_OK, replay C rồi tiếp tục stream.
+T0  Client opens resumable RSocket session.
+T1  Server sends events A, B, C.
+T2  Client acknowledges receipt up to the position containing A and B.
+T3  Network disconnects before C is acknowledged.
+T4  Both sides retain session state and replay buffer.
+T5  Client opens a new transport and sends RESUME.
+T6  Server checks token, positions, and replay range.
+T7  If valid: RESUME_OK, replay C, then continue stream.
 ~~~
 
-Nếu client quay lại sau khi server đã giải phóng session hoặc frame C không còn trong replay buffer, server có thể trả REJECTED_RESUME. Client cần tạo session mới và lấy lại trạng thái từ API/query hoặc event store có khả năng đồng bộ.
+If the client returns after the server has released the session or frame C is no longer in the replay buffer, the server may return `REJECTED_RESUME`. The client must open a new session and retrieve state from an API/query or a sync-capable event store.
 
-### 6.1. Resume thành công
+### 6.1. Successful resume
 
 ~~~mermaid
 flowchart TD
-    A["Transport bị ngắt"] --> B["Giữ session và replay buffer"]
-    B --> C["Requester reconnect trong retention"]
-    C --> D["Gửi RESUME với token và positions"]
-    D --> E{"Token và replay range hợp lệ?"}
-    E -- Có --> F["RESUME_OK"]
-    F --> G["Replay frame còn thiếu"]
-    G --> H["Tiếp tục session cũ"]
-    E -- Không --> I["REJECTED_RESUME"]
+    A["Transport interrupted"] --> B["Retain session and replay buffer"]
+    B --> C["Requester reconnects within retention"]
+    C --> D["Send RESUME with token and positions"]
+    D --> E{"Token and replay range valid?"}
+    E -- Yes --> F["RESUME_OK"]
+    F --> G["Replay missing frames"]
+    G --> H["Continue old session"]
+    E -- No --> I["REJECTED_RESUME"]
 ~~~
 
-### 6.2. Resume bị từ chối
+### 6.2. Rejected resume
 
-Khi resume bị từ chối, không nên tự giả định các event trước đó đã được xử lý đầy đủ hoặc chưa được xử lý. Client có thể không biết server đã nhận frame cuối cùng trước khi transport đứt hay chưa.
+When resume is rejected, never assume prior events were either fully processed or not processed at all. The client might not know whether the server received the last frame before the transport broke.
 
-Đối với stream đọc dữ liệu, client có thể tạo session mới rồi truy vấn từ một checkpoint nghiệp vụ đã lưu. Đối với command có side effect, cần gửi idempotency key hoặc truy vấn trạng thái command trước khi quyết định gửi lại.
+For data-reading streams, the client can open a new session and query from a saved business checkpoint. For commands with side effects, send an idempotency key or query command status before deciding to resend.
 
-## 7. Cấu hình retention và replay buffer
+## 7. Configuring retention and replay buffer
 
-Resume là sự đánh đổi giữa khả năng phục hồi và tài nguyên lưu trữ. Session càng được giữ lâu và lưu lượng frame càng lớn thì replay buffer có thể chiếm càng nhiều bộ nhớ.
+Resume is a trade-off between resilience and storage resources. The longer sessions are kept and the higher the frame rate, the more memory the replay buffer can consume.
 
 ### 7.1. Retention duration
 
-Retention duration quyết định session state được giữ sau khi transport mất kết nối trong bao lâu. Khi chọn giá trị, cần cân nhắc:
+Retention duration governs how long session state is kept after transport loss. When choosing a value, consider:
 
-- Thời gian gián đoạn mạng phổ biến và thời gian outage mục tiêu.
-- Số lượng session đồng thời.
-- Tốc độ phát frame trung bình và đỉnh.
-- Dung lượng bộ nhớ dành cho session.
-- Chính sách cleanup khi server quá tải hoặc restart.
+- Typical network outage durations and target outage tolerance.
+- Number of concurrent sessions.
+- Average and peak frame emission rates.
+- Memory allocated for sessions.
+- Cleanup policies during server overload or restarts.
 
-Retention quá ngắn làm resume thất bại với outage dài. Retention quá dài có thể giữ state của các client không bao giờ quay lại và làm tăng memory pressure.
+Too short a retention causes resume to fail on longer outages. Too long a retention retains state for clients that never return and increases memory pressure.
 
 ### 7.2. Replay buffer capacity
 
-Replay buffer phải đủ để giữ các frame chưa được xác nhận trong khoảng gián đoạn mà hệ thống muốn hỗ trợ. Ước lượng sơ bộ:
+The replay buffer must be large enough to hold unacknowledged frames across the outage duration the system aims to support. Rough estimate:
 
 <math block value="B \\approx R \\times T"/>
 
-Trong đó:
+Where:
 
-- B là dung lượng byte cần giữ cho một chiều của session.
-- R là tốc độ phát dữ liệu tính bằng byte/giây.
-- T là thời gian gián đoạn mục tiêu tính bằng giây.
+- B is the byte capacity needed for one direction of the session.
+- R is the data emission rate in bytes/second.
+- T is the target outage duration in seconds.
 
-Ví dụ, nếu một chiều phát trung bình 200 KB/s và muốn chịu gián đoạn 15 giây:
+For example, if one direction emits an average of 200 KB/s and needs to tolerate a 15-second outage:
 
 <math block value="B \\approx 200\\ \\text{KB/s} \\times 15\\ \\text{s} = 3\\ \\text{MB}"/>
 
-Đây là ước lượng đơn giản cho một chiều và chưa tính overhead, burst, metadata hay hệ số an toàn. Hai chiều có thể cần buffer riêng. Cần đo p95/p99 throughput và burst thực tế thay vì chỉ dựa vào mức trung bình.
+This is a simple single-direction estimate and does not account for overhead, bursts, metadata, or a safety factor. Both directions may require separate buffers. Measure actual p95/p99 throughput and bursts rather than relying solely on averages.
 
-### 7.3. Buffer overflow và retention
+### 7.3. Buffer overflow and retention
 
-Nếu buffer đầy trước khi session hết retention, implementation có thể không còn đủ frame để resume. Tăng retention duration mà không xử lý buffer capacity không loại bỏ nguy cơ này.
+If the buffer fills before the session's retention expires, the implementation may no longer hold enough frames to resume. Increasing retention duration without addressing buffer capacity does not eliminate this risk.
 
-Các cách giảm rủi ro:
+Ways to mitigate risk:
 
-- Giới hạn tốc độ phát hoặc kích thước payload.
-- Cấp buffer theo mức dịch vụ hoặc loại session.
-- Giảm số interaction và stream không cần thiết.
-- Theo dõi số byte replay buffer đang dùng.
-- Dọn session đã hết hạn đúng thời điểm.
-- Chọn chiến lược fallback nếu session không thể resume.
+- Rate-limit emission or cap payload sizes.
+- Allocate buffers by service tier or session type.
+- Reduce unnecessary interactions and streams.
+- Monitor replay buffer bytes in use.
+- Clean up expired sessions promptly.
+- Define a fallback strategy when a session cannot resume.
 
-Không dùng một buffer không giới hạn cho mọi session. Một số lượng lớn connection bị mất đồng thời có thể làm bộ nhớ tăng nhanh nếu state được giữ mà không có quota.
+Never use an unbounded buffer for all sessions. A massive simultaneous loss of connections can rapidly spike memory usage if state is held without quotas.
 
-## 8. Ví dụ Java và Spring RSocket
+## 8. Java and Spring RSocket example
 
-Resumption được triển khai ở tầng RSocket connection, không phải trong từng method @MessageMapping. Handler vẫn trả về Mono hoặc Flux bình thường; connector và server transport quản lý resume token, position và replay buffer.
+Resumption is implemented at the RSocket connection layer, not inside individual `@MessageMapping` methods. Handlers still return `Mono` or `Flux` normally; the connector and server transport manage the resume token, positions, and replay buffer.
 
-### 8.1. Cấu hình theo vai trò
+### 8.1. Configuration by role
 
-Ở phía client, cần cấu hình RSocket connector để:
+On the client side, configure the RSocket connector to:
 
-- Bật resumption.
-- Chọn thời gian giữ session và giới hạn replay state theo API implementation.
-- Thiết lập retry/backoff cho lần thiết lập transport mới.
-- Giữ connector/session context cần thiết qua lần transport reconnect.
+- Enable resumption.
+- Set session retention time and replay state limits per the implementation's API.
+- Configure retry/backoff for establishing a new transport.
+- Preserve the necessary connector/session context across transport reconnects.
 
-Ở phía server, cần:
+On the server side, you need to:
 
-- Bật khả năng resume trong RSocket server.
-- Giữ session state và replay buffer theo từng connection.
-- Áp dụng giới hạn bộ nhớ và retention.
-- Đảm bảo reconnect được định tuyến đến node có state hoặc cơ chế state sharing tương thích.
+- Enable resume capability in the RSocket server.
+- Retain session state and replay buffers per connection.
+- Enforce memory and retention limits.
+- Ensure reconnects route to the node holding state or use compatible state sharing.
 
-Tên builder method và overload cụ thể thay đổi theo phiên bản rsocket-java và Spring RSocket. Vì vậy, cần kiểm tra API của dependency thực tế thay vì sao chép cấu hình từ phiên bản khác. Không nên viết một vòng reconnect TCP riêng rồi coi đó là resumption.
+Exact builder method names and overloads vary by `rsocket-java` and Spring RSocket version. Check the API of your actual dependency instead of copying configuration from a different version. Do not write a custom TCP reconnect loop and treat it as resumption.
 
-### 8.2. Handler không cần tự phát lại frame
+### 8.2. Handlers do not manually replay frames
 
-Ví dụ handler stream:
+Stream handler example:
 
 ~~~java
 @Controller
@@ -350,11 +350,11 @@ public class DeviceController {
 }
 ~~~
 
-Handler trả về một publisher theo cách thông thường. Khi session được resume thành công, RSocket protocol layer xử lý replay frame cần thiết. Ứng dụng không tự gửi lại toàn bộ state bằng cách gọi lại method handler trên cùng session.
+The handler returns a publisher in the usual way. When a session resumes successfully, the RSocket protocol layer handles replaying the needed frames. The application does not resend all state by re-invoking the handler method on the same session.
 
-### 8.3. Fallback sau REJECTED_RESUME
+### 8.3. Fallback after REJECTED_RESUME
 
-Khi peer trả REJECTED_RESUME, client có thể đóng trạng thái session cũ và thiết lập session mới. Ứng dụng cần quyết định cách đồng bộ lại:
+When the peer returns `REJECTED_RESUME`, the client can tear down the old session state and establish a new session. The application must decide how to resynchronize:
 
 ~~~java
 public Flux<DeviceEvent> resyncDevice(
@@ -367,28 +367,28 @@ public Flux<DeviceEvent> resyncDevice(
 }
 ~~~
 
-Đây là ví dụ minh họa đồng bộ theo sequence nghiệp vụ. lastProcessedSequence và sequence của event store thuộc domain; chúng không phải resume position của RSocket. Nếu checkpoint đã cũ hơn thời gian lưu event, ứng dụng có thể tải snapshot mới rồi tiếp tục nhận event từ sequence của snapshot để tránh bỏ sót thay đổi trong khoảng mất kết nối.
+This example illustrates synchronizing by business sequence. `lastProcessedSequence` and the event store's sequence belong to the domain; they are not RSocket resume positions. If the checkpoint is older than event retention, the application can load a fresh snapshot and then continue receiving events from the snapshot's sequence to avoid missing changes during the disconnection.
 
-## 9. Resume và tính đúng đắn nghiệp vụ
+## 9. Resume and business correctness
 
-Resume giúp tiếp tục trao đổi frame trong một session còn đủ state. Tuy nhiên, ứng dụng không nên suy ra rằng mọi command được thực thi đúng một lần chỉ nhờ resume.
+Resume helps continue frame exchange within a session that still holds sufficient state. However, the application should not infer that every command executed exactly once solely because of resume.
 
-Có những tình huống client không biết kết quả:
+Situations arise where the client does not know the outcome:
 
-- Request đã đến server, server đã thực hiện side effect, nhưng response chưa tới client.
-- Transport bị ngắt trước khi client nhận được acknowledgement.
-- Session không thể resume và client phải tạo session mới.
-- Client retry command trong session mới trong khi command cũ đã được xử lý.
+- The request reached the server and the server executed the side effect, but the response never reached the client.
+- The transport dropped before the client received an acknowledgement.
+- The session failed to resume and the client had to create a new session.
+- The client retried the command in the new session while the old command had already been processed.
 
 ### 9.1. Idempotency key
 
-Với thao tác có side effect, gắn một idempotency key duy nhất cho ý định nghiệp vụ. Server lưu key cùng trạng thái và kết quả xử lý trong phạm vi user/tenant phù hợp. Khi client retry sau REJECTED_RESUME, server có thể trả lại kết quả cũ thay vì thực hiện side effect lần nữa.
+For operations with side effects, attach a unique idempotency key for the business intent. The server stores the key along with processing status and outcome within the appropriate user/tenant scope. When the client retries after `REJECTED_RESUME`, the server can return the previous result instead of executing the side effect again.
 
-Idempotency key cần được lưu bền vững đủ lâu so với cửa sổ retry. Không chỉ lưu trong bộ nhớ của connection vì connection mới có thể được tạo trên node khác.
+Idempotency keys must be stored durably long enough relative to the retry window. Do not store them only in connection memory because the new connection might be established on another node.
 
-### 9.2. Sequence nghiệp vụ cho stream dữ liệu
+### 9.2. Business sequence for data streams
 
-Đối với event stream, mỗi event có thể mang sequence tăng dần theo nguồn:
+For event streams, each event can carry a monotonically increasing sequence from the source:
 
 ~~~java
 public record DeviceEvent(
@@ -399,119 +399,119 @@ public record DeviceEvent(
 }
 ~~~
 
-Khi resume thành công, RSocket phục hồi frame theo position protocol. Khi phải tạo session mới, client dùng sequence nghiệp vụ để yêu cầu các event sau checkpoint cuối cùng đã xử lý. Hai loại position giải quyết hai lớp khác nhau:
+When resume succeeds, RSocket recovers frames by protocol position. When a new session must be created, the client uses the business sequence to request events after the last processed checkpoint. The two position types address two distinct layers:
 
-| Position | Phạm vi | Dùng để |
+| Position | Scope | Purpose |
 |---|---|---|
-| RSocket resume position | Luồng frame của một session | Replay frame chưa được peer nhận |
-| Business sequence/event ID | Dòng sự kiện nghiệp vụ | Đồng bộ dữ liệu sau khi session cũ không thể phục hồi |
+| RSocket resume position | A session's frame stream | Replay frames not yet received by peer |
+| Business sequence/event ID | Business event stream | Synchronize data after the old session cannot be recovered |
 
-Không dùng resume position làm event cursor vì nó không mang ý nghĩa thứ tự nghiệp vụ.
+Never use the resume position as an event cursor, as it carries no business-order semantics.
 
-## 10. Bảo mật và vận hành
+## 10. Security and operations
 
-Resume token và session state có thể cho phép tiếp tục các interaction đã được xác thực trước đó. Vì vậy, việc resume cần gắn với chính sách bảo mật của connection:
+Resume tokens and session state can allow continuation of previously authenticated interactions. Therefore, resumption must tie into connection security policies:
 
-- Bảo vệ transport bằng TLS.
-- Xác minh danh tính khi tạo connection và áp dụng quy tắc xác thực phù hợp khi resume.
-- Không log token hoặc dữ liệu nhạy cảm trong RESUME frame.
-- Giới hạn số session resumable và tổng byte replay buffer.
-- Xóa state khi logout, revoke hoặc đóng session theo chính sách.
-- Không để token trở thành cách vượt qua authorization hoặc tenant boundary.
+- Protect the transport with TLS.
+- Verify identity upon connection creation and enforce appropriate authentication rules upon resume.
+- Do not log tokens or sensitive data from `RESUME` frames.
+- Bound the number of resumable sessions and total replay buffer bytes.
+- Delete state on logout, revocation, or policy-driven session closure.
+- Do not allow tokens to bypass authorization or tenant boundaries.
 
-Trong môi trường nhiều node, cần bảo vệ cả state chia sẻ lẫn kênh định tuyến session. Một node không có đủ state không được giả vờ resume thành công.
+In multi-node environments, protect both shared state and the session-routing channel. A node lacking full state must never pretend resume succeeded.
 
-### 10.1. Metric nên theo dõi
+### 10.1. Metrics to monitor
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Resume attempts | Số lần client yêu cầu resume |
-| Resume accepted | Số lần server trả RESUME_OK |
-| Resume rejected | Số lần nhận REJECTED_RESUME |
-| Rejection reason | Token missing, expired session, replay gap, node mismatch... nếu implementation cung cấp |
-| Resume latency | Thời gian từ reconnect đến khi session hoạt động lại |
-| Session retention age | Tuổi session khi được resume hoặc cleanup |
-| Replay buffer bytes | Dung lượng buffer đang sử dụng |
-| Replay bytes | Số byte được phát lại |
-| Buffer eviction/overflow | Số lần frame cần thiết không còn được giữ |
-| New-session fallback | Số lần client phải tạo session mới |
+| Resume attempts | Number of times clients requested resume |
+| Resume accepted | Number of times the server returned `RESUME_OK` |
+| Resume rejected | Number of `REJECTED_RESUME` responses received |
+| Rejection reason | Missing token, expired session, replay gap, node mismatch, etc., if exposed by implementation |
+| Resume latency | Time from reconnect until the session is active again |
+| Session retention age | Age of session when resumed or cleaned up |
+| Replay buffer bytes | Current buffer capacity in use |
+| Replay bytes | Bytes replayed |
+| Buffer eviction/overflow | Count of times needed frames were no longer retained |
+| New-session fallback | Count of times clients had to create a new session |
 
-Theo dõi tỷ lệ resume thành công cùng thời gian outage và replay bytes. Tỷ lệ thất bại tăng có thể chỉ ra retention quá ngắn, buffer quá nhỏ, reconnect định tuyến sai node hoặc token lifecycle chưa phù hợp.
+Monitor resume success rate alongside outage duration and replay bytes. A rising failure rate can point to overly short retention, undersized buffers, reconnects routed to wrong nodes, or misaligned token lifecycles.
 
-### 10.2. Log và trace
+### 10.2. Logs and traces
 
-Log nên có một session correlation ID nội bộ, node xử lý, thời điểm mất kết nối, thời điểm resume và kết quả. Không ghi resume token nguyên văn. Nếu cần đối chiếu token, dùng fingerprint không thể đảo ngược và được tạo bằng cơ chế an toàn.
+Logs should contain an internal session correlation ID, handling node, disconnect timestamp, resume timestamp, and outcome. Do not log raw resume tokens. If token correlation is needed, use a non-reversible fingerprint generated securely.
 
-Trace của request nghiệp vụ nên tiếp tục qua session mới bằng context tracing phù hợp. RSocket resume position không thay thế trace ID hoặc correlation ID.
+Business request traces should continue across new sessions via proper tracing context. RSocket resume positions do not replace trace IDs or correlation IDs.
 
-## 11. Các lỗi thường gặp
+## 11. Common pitfalls
 
-### Chỉ reconnect transport rồi kỳ vọng session cũ tự quay lại
+### Reconnecting the transport and expecting the old session to return automatically
 
-Reconnect thông thường tạo một session mới. Muốn resume, session ban đầu phải bật resumption và client phải gửi RESUME với token/position phù hợp.
+A normal reconnect creates a new session. To resume, the initial session must enable resumption and the client must send `RESUME` with the right token/positions.
 
-### Resume đến node không giữ session state
+### Resuming to a node without session state
 
-Token có thể hợp lệ ở node cũ nhưng node mới không có replay buffer. Dùng sticky routing hoặc cơ chế chia sẻ state được implementation hỗ trợ.
+The token might be valid on the old node, but the new node has no replay buffer. Use sticky routing or an implementation-supported state-sharing mechanism.
 
-### Retention dài nhưng replay buffer quá nhỏ
+### Long retention with an undersized replay buffer
 
-Session còn tồn tại nhưng frame cần phát lại đã bị loại khỏi buffer. Ước lượng buffer theo throughput, thời gian outage và burst.
+The session still exists, but frames needing replay were evicted from the buffer. Size the buffer according to throughput, outage duration, and bursts.
 
-### Nghĩ REJECTED_RESUME là lỗi stream có thể retry tại chỗ
+### Treating REJECTED_RESUME as an in-place retryable stream error
 
-REJECTED_RESUME từ chối session cũ ở phạm vi connection. Dừng retry cùng session state và chuyển sang fallback session mới nếu phù hợp.
+`REJECTED_RESUME` rejects the old session at the connection level. Stop retrying with the same session state and fall back to a new session where appropriate.
 
-### Dùng RSocket position làm sequence nghiệp vụ
+### Using RSocket position as a business sequence
 
-Resume position đếm offset frame. Dùng event ID hoặc sequence domain để đồng bộ dữ liệu sau khi tạo session mới.
+Resume position counts frame offsets. Use domain event IDs or sequences to synchronize data after opening a new session.
 
-### Retry command mà không có idempotency
+### Retrying commands without idempotency
 
-Khi response bị mất, client có thể không biết command cũ đã chạy hay chưa. Kiểm tra trạng thái hoặc dùng idempotency key trước khi gửi lại.
+When a response is lost, the client may not know whether the old command ran. Check status or use an idempotency key before resending.
 
-### Giữ session không giới hạn
+### Keeping sessions indefinitely
 
-Session và replay buffer tiêu tốn bộ nhớ. Cần retention, quota, eviction policy và metric rõ ràng.
+Sessions and replay buffers consume memory. Clear retention, quotas, eviction policies, and metrics are required.
 
-## 12. Kịch bản kiểm thử
+## 12. Test scenarios
 
-Nên kiểm thử resume với các trường hợp:
+Test resume with the following cases:
 
-1. Resume thành công khi transport ngắt ngắn và session state còn nguyên.
-2. Resume token sai hoặc không tìm thấy session.
-3. Resume sau khi retention duration đã hết.
-4. Replay buffer không còn bao phủ position peer yêu cầu.
-5. Client reconnect đến node khác không có session state.
-6. Reconnect transport thất bại trước khi gửi RESUME.
-7. Resume handshake timeout hoặc mất kết nối giữa RESUME và RESUME_OK.
-8. Stream dài hạn tiếp tục sau RESUME_OK và frame còn thiếu được replay.
-9. Client phải tạo session mới sau REJECTED_RESUME và đồng bộ theo business sequence.
-10. Command có side effect được retry với idempotency key mà không tạo kết quả trùng.
-11. Nhiều session mất kết nối đồng thời để kiểm tra replay buffer quota và cleanup.
-12. Logout hoặc revoke credential trong khi session đang ở trạng thái resumable.
+1. Successful resume after a brief transport break while session state remains intact.
+2. Wrong resume token or session not found.
+3. Resume after retention duration has expired.
+4. Replay buffer no longer covers the position requested by the peer.
+5. Client reconnects to a different node without session state.
+6. Transport reconnect fails before `RESUME` is sent.
+7. Resume handshake timeout or connection loss between `RESUME` and `RESUME_OK`.
+8. Long-lived stream continues after `RESUME_OK` and missing frames are replayed.
+9. Client falls back to a new session after `REJECTED_RESUME` and syncs by business sequence.
+10. Command with side effects is retried using an idempotency key without producing duplicate outcomes.
+11. Multiple sessions disconnect simultaneously to test replay buffer quotas and cleanup.
+12. Logout or credential revocation while a session is in a resumable state.
 
-Khi kiểm thử, ghi lại cả protocol outcome và kết quả nghiệp vụ. Một lần RESUME_OK chứng minh protocol session được tiếp tục, không tự chứng minh dữ liệu ứng dụng đã được lưu bền vững đúng như mong muốn.
+During testing, record both protocol outcomes and business results. A `RESUME_OK` proves the protocol session continued—it does not prove application data was persisted durably as intended.
 
-## 13. Checklist triển khai
+## 13. Implementation checklist
 
-Trước khi bật resumption trong production, hãy xác nhận:
+Before enabling resumption in production, confirm:
 
-1. Resumption được bật trong SETUP ban đầu ở cả hai phía.
-2. Resume token được tạo, lưu và bảo vệ đúng vòng đời.
-3. Resume positions được quản lý theo protocol và cả hai chiều.
-4. Replay buffer đủ lớn cho thời gian outage mục tiêu và throughput thực tế.
-5. Retention duration có giới hạn và cleanup rõ ràng.
-6. Reconnect được định tuyến đến node có session state hoặc state sharing tương thích.
-7. REJECTED_RESUME được phân biệt với lỗi transport và lỗi stream.
-8. Client dừng retry resume khi session đã bị từ chối.
-9. Fallback session mới có quy trình snapshot/replay theo business sequence.
-10. Command có side effect được bảo vệ bằng idempotency hoặc kiểm tra trạng thái.
-11. Token không bị ghi vào log và session state tuân thủ authorization.
-12. Có metric cho resume success/rejection, replay bytes, buffer usage và fallback.
+1. Resumption is enabled in the initial `SETUP` on both sides.
+2. Resume tokens are generated, stored, and protected across their lifecycle.
+3. Resume positions are managed by the protocol in both directions.
+4. Replay buffers are large enough for target outage duration and actual throughput.
+5. Retention duration is bounded with clear cleanup.
+6. Reconnects route to the node holding session state or use compatible state sharing.
+7. `REJECTED_RESUME` is distinguished from transport errors and stream errors.
+8. Clients stop retrying resume once a session has been rejected.
+9. New-session fallback includes snapshot/replay flow by business sequence.
+10. Commands with side effects are protected by idempotency or status checks.
+11. Tokens are never logged and session state respects authorization.
+12. Metrics cover resume success/rejection, replay bytes, buffer usage, and fallback.
 
-## 14. Tổng kết
+## 14. Summary
 
-Resume thành công khi session ban đầu đã bật resumption, token nhận diện đúng session, peer còn giữ session state, replay buffer bao phủ các frame chưa được nhận và requester reconnect trong thời gian lưu giữ cho phép. RESUME và RESUME_OK giúp hai phía đối chiếu vị trí đã nhận và phát lại frame còn thiếu theo từng chiều.
+Resume succeeds when the initial session enabled resumption, the token accurately identifies the session, the peer still holds session state, the replay buffer covers unreceived frames, and the requester reconnects within the retention window. `RESUME` and `RESUME_OK` let both sides reconcile received positions and replay missing frames in each direction.
 
-REJECTED_RESUME cho biết peer không thể tiếp tục session cũ, thường do token không hợp lệ, session hết hạn, replay buffer thiếu dữ liệu hoặc reconnect đến node không có state. Khi đó client cần tạo session mới và đồng bộ lại dữ liệu nghiệp vụ bằng snapshot, sequence hoặc idempotency. Thiết kế đúng retention, replay capacity, routing và fallback sẽ giúp RSocket phục hồi kết nối mà vẫn bảo toàn tính đúng đắn của ứng dụng.
+`REJECTED_RESUME` indicates the peer cannot continue the old session—commonly due to an invalid token, expired session, insufficient replay buffer, or reconnecting to a stateless node. At that point, the client must establish a new session and resynchronize business data via snapshots, sequences, or idempotency. Proper design of retention, replay capacity, routing, and fallback lets RSocket recover connections while preserving application correctness.

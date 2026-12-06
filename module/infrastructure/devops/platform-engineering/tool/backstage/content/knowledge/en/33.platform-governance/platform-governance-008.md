@@ -1,243 +1,243 @@
-# Đánh giá thời gian hoàn thành tác vụ thay vì chỉ đếm số entity
+# Measuring Task Completion Time Instead of Merely Counting Entities
 
-> **Chương:** Quản trị nền tảng  
-> **Học phần:** DEVOPS_BACKSTAGE — xây dựng cổng thông tin lập trình viên với Backstage, kết hợp Software Catalog, metadata sở hữu, Software Templates và TechDocs thành trải nghiệm tự phục vụ. Thực hành phát triển plugin, tích hợp công cụ DevOps, quản lý danh tính và triển khai portal an toàn.
+> **Chapter:** Platform Governance  
+> **Module:** DEVOPS_BACKSTAGE — building a developer portal with Backstage, combining Software Catalog, ownership metadata, Software Templates, and TechDocs into a self-service experience. Practicing plugin development, DevOps tool integration, identity management, and secure portal deployment.
 
-## Mục tiêu
+## Objectives
 
-Software Catalog cho biết tổ chức đang có những Component, API, System và Resource nào. Số entity giúp đo độ phủ của catalog, nhưng không chứng minh developer đã hoàn thành công việc nhanh hơn hoặc dễ hơn. Một portal có thể tăng hàng nghìn entity trong khi người dùng vẫn phải chờ platform team cấp quyền, sửa template, tạo repository thủ công hoặc tìm tài liệu ở nhiều nơi.
+The Software Catalog tells an organization which Components, APIs, Systems, and Resources exist. Entity counts measure catalog coverage, yet they do not prove developers finish their work faster or more easily. A portal can grow by thousands of entities while users still wait on the platform team to grant permissions, fix templates, manually create repositories, or hunt for documentation across multiple systems.
 
-Bài học này hướng dẫn xây dựng mô hình đo lường xoay quanh **kết quả tác vụ và thời gian từ lúc người dùng bắt đầu đến lúc họ đạt được kết quả có thể sử dụng**.
+This lesson guides you through building a measurement model centered on **task outcomes and the time from when a user starts until they achieve a usable result**.
 
-Sau khi hoàn thành, người học có thể:
+Upon completion, learners will be able to:
 
-1. Phân biệt số lượng entity, mức sử dụng portal, task completion và giá trị thực tế.
-2. Định nghĩa một task cùng điều kiện bắt đầu, hoàn tất, thất bại, hủy và tạm dừng.
-3. Đo end-to-end lead time, active time, queue time, wait time và time-to-first-value.
-4. Thiết kế event model để nối thao tác trên Backstage với kết quả ở Git, CI/CD, Kubernetes và TechDocs.
-5. Xây dựng funnel, cohort và dashboard theo loại tác vụ, nhóm và mức độ phức tạp.
-6. Dùng median, p90, completion rate và quality guardrail để đánh giá trải nghiệm.
-7. Phát hiện dữ liệu thiếu, duplicate event, sample bias, Simpson's paradox và các cách làm sai lệch KPI.
-8. Bảo vệ quyền riêng tư khi đo hành vi developer.
-9. Chuyển kết quả đo thành backlog cải thiện template, catalog, plugin và quy trình nền tảng.
-10. Đánh giá thay đổi trước/sau bằng phương pháp có đối chứng phù hợp.
+1. Distinguish entity counts, portal usage, task completion, and real value.
+2. Define a task along with start, completion, failure, cancellation, and pause conditions.
+3. Measure end-to-end lead time, active time, queue time, wait time, and time-to-first-value.
+4. Design an event model linking Backstage actions to outcomes in Git, CI/CD, Kubernetes, and TechDocs.
+5. Build funnels, cohorts, and dashboards segmented by task type, team, and complexity.
+6. Use medians, p90s, completion rates, and quality guardrails to evaluate experience.
+7. Detect missing data, duplicate events, sample bias, Simpson's paradox, and KPI-gaming behaviors.
+8. Protect privacy when measuring developer workflows.
+9. Turn measurement findings into a backlog to improve templates, catalog, plugins, and platform processes.
+10. Evaluate before-and-after changes using appropriate controlled methods.
 
-## 1. Vì sao số entity không đủ để đánh giá Developer Portal?
+## 1. Why Entity Counts Are Insufficient to Evaluate a Developer Portal
 
-Số entity là một chỉ số về inventory và coverage. Nó có ích để trả lời:
-- Có bao nhiêu Component được đăng ký?
-- Bao nhiêu System có owner?
-- Bao nhiêu API được mô tả?
-- Bao nhiêu repository có catalog-info?
-- Tỷ lệ entity có TechDocs annotation là bao nhiêu?
+Entity counts are an inventory and coverage metric. They help answer:
+- How many Components are registered?
+- How many Systems have owners?
+- How many APIs are documented?
+- How many repositories have `catalog-info`?
+- What percentage of entities carry a TechDocs annotation?
 
-Nhưng số entity không trả lời:
-- Developer mất bao lâu để tạo service mới?
-- Họ có phải mở ticket để được hỗ trợ không?
-- Template có hoàn thành hay thường xuyên thất bại?
-- Repository được tạo ra có build được không?
-- Catalog entity có owner hợp lệ không?
-- Tài liệu có giúp người dùng tự xử lý công việc không?
-- Một tác vụ có hoàn tất ngay lần đầu hay phải thử nhiều lần?
-- Người dùng có quay lại quy trình thủ công sau khi dùng portal không?
+However, entity counts do not answer:
+- How long does it take a developer to create a new service?
+- Do they have to open tickets for support?
+- Do templates finish reliably or fail frequently?
+- Do newly generated repositories actually build?
+- Do Catalog entities have valid owners?
+- Does documentation enable users to self-serve tasks?
+- Do tasks succeed on the first attempt or require multiple retries?
+- Do users revert to manual processes after trying the portal?
 
-### 1.1. Ví dụ về chỉ số vanity
+### 1.1. Example of Vanity Metrics
 
-Giả sử trong một quý:
-- Catalog tăng từ 500 lên 1.200 Component.
-- 300 repository được ingest tự động.
-- Portal có 2.000 lượt truy cập.
+Suppose over one quarter:
+- The Catalog grows from 500 to 1,200 Components.
+- 300 repositories are automatically ingested.
+- The portal logs 2,000 visits.
 
-Các con số này trông tích cực, nhưng chưa chứng minh giá trị:
-- 400 Component có thể không có owner hợp lệ.
-- 250 entity có thể là bản ghi trùng hoặc không còn hoạt động.
-- 150 template task có thể đã thất bại.
-- Developer có thể mất 2 ngày để hoàn tất một service mới vì phải chờ cấp quyền.
-- 2.000 lượt truy cập có thể đến từ một nhóm nhỏ platform team.
+These numbers look positive, yet fail to prove value:
+- 400 Components may lack valid owners.
+- 250 entities may be duplicates or inactive.
+- 150 template tasks may have failed.
+- Developers may still spend 2 days to finish a new service due to permission wait times.
+- The 2,000 visits may come from a small group within the platform team.
 
-Vì vậy, cần chuyển từ câu hỏi "Portal có bao nhiêu dữ liệu?" sang "Developer hoàn thành công việc nào, mất bao lâu và chất lượng đầu ra ra sao?".
+Therefore, shift from asking "How much data is in the portal?" to "Which jobs do developers finish, how long does it take, and what is the output quality?"
 
-### 1.2. North Star metric
+### 1.2. North Star Metric
 
-Một North Star metric hữu ích cho Developer Portal có thể là:
+A useful North Star metric for a Developer Portal can be:
 
-**Tỷ lệ tác vụ tự phục vụ hoàn tất đúng chuẩn trong thời gian mục tiêu.**
+**Percentage of self-service tasks completed to standard within the target duration.**
 
-Metric này kết hợp:
-- Tác vụ thuộc phạm vi portal hỗ trợ.
-- Kết quả được xác minh.
-- Điều kiện chất lượng tối thiểu.
-- Thời gian hoàn thành.
-- Mức độ tự phục vụ mà không cần can thiệp thủ công ngoài quy trình.
+This metric combines:
+- Tasks within portal-supported scope.
+- Verified outcomes.
+- Minimum quality conditions.
+- Completion time.
+- Degree of self-service without out-of-band manual intervention.
 
-Không nên gộp mọi loại tác vụ thành một con số duy nhất nếu chúng có độ phức tạp rất khác nhau. Hãy có North Star ở cấp portfolio và các metric theo từng task type.
+Do not collapse vastly different task types into one single number. Maintain a portfolio-level North Star alongside per-task-type metrics.
 
-## 2. Định nghĩa tác vụ và kết quả hoàn tất
+## 2. Defining Tasks and Completion Outcomes
 
-### 2.1. Task là gì?
+### 2.1. What Is a Task?
 
-Task là một đơn vị công việc có:
-- Người hoặc nhóm khởi tạo.
-- Mục tiêu rõ ràng.
-- Điều kiện bắt đầu có thể ghi nhận.
-- Một hoặc nhiều bước xử lý.
-- Điều kiện thành công có thể xác minh.
-- Kết quả cuối cùng và trạng thái.
+A task is a unit of work with:
+- An initiating user or group.
+- A clear goal.
+- A recordable start condition.
+- One or more processing steps.
+- Verifiable success criteria.
+- A final outcome and status.
 
-Ví dụ task trong Backstage:
-- Tạo một service mới từ Software Template.
-- Đăng ký một Component vào Software Catalog.
-- Tìm owner và dependency của một service.
-- Publish TechDocs cho một Component.
-- Tạo API definition và liên kết với System.
-- Yêu cầu một môi trường development.
-- Tạo pipeline hoặc kết nối repository với công cụ CI/CD.
+Example tasks in Backstage:
+- Creating a new service from a Software Template.
+- Registering a Component in the Software Catalog.
+- Finding a service's owner and dependencies.
+- Publishing TechDocs for a Component.
+- Creating an API definition and linking it to a System.
+- Requesting a development environment.
+- Setting up a pipeline or connecting a repository to CI/CD.
 
-Không phải mọi lần xem trang đều là task. Page view hoặc click có thể giúp hiểu hành vi, nhưng chỉ tính task khi có ý định và outcome được định nghĩa.
+Not every page view is a task. Page views or clicks help understand navigation, but count a task only when intent and outcomes are defined.
 
-### 2.2. Định nghĩa task completion theo outcome
+### 2.2. Outcome-Based Task Completion
 
-Với task "Tạo service mới", không nên coi việc nhấn nút Submit trong Scaffolder là hoàn tất. Một kết quả hoàn tất có thể yêu cầu:
-1. Scaffolder task chạy thành công.
-2. Repository được publish.
-3. catalog-info.yaml hợp lệ.
-4. Component được đăng ký và xuất hiện trong catalog.
-5. Owner reference được resolve.
-6. Pipeline đầu tiên chạy thành công.
-7. Tài liệu tối thiểu có thể truy cập.
+For the "Create a new service" task, clicking Submit in Scaffolder should not count as complete. Verified completion might require:
+1. Scaffolder task succeeds.
+2. Repository is published.
+3. `catalog-info.yaml` is valid.
+4. Component is registered and appears in the catalog.
+5. Owner reference resolves.
+6. First pipeline succeeds.
+7. Minimal documentation is accessible.
 
-Tùy mức trưởng thành của platform, có thể phân biệt:
-- **Task execution success:** các bước Scaffolder hoàn tất.
-- **Task outcome success:** repository và entity đạt điều kiện đã định nghĩa.
-- **Time-to-first-value:** người dùng thực hiện được hành động hữu ích đầu tiên trên service mới, ví dụ pipeline đầu tiên xanh hoặc docs mở được.
-- **Operationally ready:** service đáp ứng thêm các yêu cầu production readiness.
+Depending on platform maturity, distinguish:
+- **Task execution success:** Scaffolder steps finished.
+- **Task outcome success:** repository and entity satisfy defined conditions.
+- **Time-to-first-value:** the user achieves the first useful action on the new service, e.g., first green pipeline or accessible docs.
+- **Operationally ready:** the service also meets production readiness criteria.
 
-Không nên đặt một định nghĩa completion quá dài khiến task không bao giờ hoàn tất, hoặc quá ngắn khiến chỉ số đẹp nhưng không phản ánh giá trị. Mỗi task type cần một contract riêng.
+Avoid defining completion so broadly that tasks almost never finish, or so narrowly that metrics look good without reflecting value. Each task type needs its own contract.
 
-### 2.3. Task contract
+### 2.3. Task Contract
 
-Ghi rõ các trường:
+Document these fields:
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 |---|---|---|
-| task_type | Loại công việc | create_service |
-| task_version | Phiên bản định nghĩa task | v2 |
-| start_event | Sự kiện bắt đầu | scaffolder.submitted |
-| success_event | Outcome thành công | service.ready |
-| failure_event | Outcome thất bại | service.creation_failed |
-| cancel_event | Người dùng hủy | task.cancelled |
-| success_predicate | Điều kiện xác minh | repo + catalog + owner + pipeline |
-| target_duration | Thời gian mục tiêu | 30 phút |
-| owner | Nhóm chịu trách nhiệm quy trình | platform-team |
-| scope | Môi trường/phạm vi | staging |
-| exclusions | Trường hợp loại trừ | demo/test automation |
+| task_type | Type of work | create_service |
+| task_version | Version of task definition | v2 |
+| start_event | Initiating event | scaffolder.submitted |
+| success_event | Successful outcome | service.ready |
+| failure_event | Failed outcome | service.creation_failed |
+| cancel_event | User cancellation | task.cancelled |
+| success_predicate | Verification criteria | repo + catalog + owner + pipeline |
+| target_duration | Target completion window | 30 minutes |
+| owner | Accountable workflow team | platform-team |
+| scope | Environment/scope | staging |
+| exclusions | Excluded cases | demo/test automation |
 
-Contract phải version hóa. Nếu thay đổi điều kiện hoàn tất, không trộn kết quả task version cũ và mới mà không ghi nhận.
+Contracts must be versioned. If completion conditions change, do not mix old and new task versions without noting the boundary.
 
-## 3. Phân biệt các loại thời gian
+## 3. Distinguishing Types of Time
 
-Một metric "thời gian hoàn thành" cần định nghĩa rõ điểm đầu, điểm cuối và các khoảng chờ.
+A "completion time" metric must define its start point, end point, and waiting intervals.
 
-### 3.1. End-to-end elapsed time
+### 3.1. End-to-End Elapsed Time
 
-Elapsed time là thời gian thực tế từ lúc task bắt đầu đến lúc outcome hoàn tất:
+Elapsed time is the wall-clock duration from task start until the outcome completes:
 
 \[
 T_{elapsed} = t_{completed} - t_{started}
 \]
 
-Nó bao gồm:
-- Thời gian người dùng nhập dữ liệu.
+It includes:
+- User input time.
 - Queue/wait time.
-- Thời gian chạy automation.
-- Chờ phê duyệt.
-- Chờ dependency.
-- Thời gian retry.
-- Thời gian người dùng quay lại tiếp tục.
+- Automation execution time.
+- Waiting for approvals.
+- Waiting for dependencies.
+- Retry time.
+- Time until the user returns to continue.
 
-Đây thường là metric quan trọng nhất khi đánh giá trải nghiệm developer vì nó phản ánh thời gian họ phải chờ để đạt kết quả.
+This is usually the most important metric for developer experience because it reflects how long they actually wait for results.
 
-### 3.2. Active processing time
+### 3.2. Active Processing Time
 
-Active time là tổng thời gian hệ thống hoặc người dùng thực sự xử lý task theo định nghĩa đo lường:
+Active time is the sum of intervals where systems or users are actively processing the task as instrumented:
 
 \[
 T_{active} = \sum_{i=1}^{n} (t_{step\_end_i} - t_{step\_start_i})
 \]
 
-Cần phân biệt:
+Distinguish:
 - Automation execution time.
-- Human active time nếu có thể đo hợp lý.
+- Human active time where reasonably measurable.
 - Platform operator handling time.
 - Wait time.
 
-Không suy ra human active time chỉ từ thời gian tab mở hoặc khoảng cách giữa hai click. Các tín hiệu này không đáng tin và có thể xâm phạm quyền riêng tư.
+Never infer human active time from open browser tabs or intervals between two clicks. Those signals are unreliable and risk invading privacy.
 
-### 3.3. Queue time và external wait time
+### 3.3. Queue Time and External Wait Time
 
-Ví dụ:
-- Queue time: task được submit nhưng worker chưa bắt đầu.
-- Approval wait: chờ owner/platform approval.
-- Provider wait: chờ Git provider hoặc cloud API.
-- Build wait: chờ CI runner.
-- Retry/backoff: chờ sau lỗi tạm thời.
+Examples:
+- Queue time: task submitted, waiting for a worker.
+- Approval wait: waiting for owner/platform approval.
+- Provider wait: waiting on Git provider or cloud APIs.
+- Build wait: waiting for CI runners.
+- Retry/backoff: waiting after transient errors.
 
 \[
 T_{elapsed} = T_{active} + T_{queue} + T_{external\_wait} + T_{other}
 \]
 
-Phân rã giúp tìm đúng bottleneck. Nếu automation chỉ chạy 3 phút nhưng task mất 6 giờ do approval queue, tối ưu code template sẽ không giải quyết nguyên nhân chính.
+Decomposition reveals the real bottleneck. If automation runs in 3 minutes while tasks take 6 hours due to approval queues, optimizing template code will barely help.
 
-### 3.4. Time-to-first-value
+### 3.4. Time-to-First-Value
 
-Time-to-first-value (TTFV) đo thời gian tới hành động hữu ích đầu tiên sau khi task bắt đầu.
+Time-to-first-value (TTFV) measures duration until the first useful action after task start.
 
-Ví dụ service creation:
-- Task start: developer submit template.
-- First value: repository đã tồn tại và developer mở được repository.
-- Full completion: catalog entity hợp lệ, owner đúng, pipeline đầu tiên pass và docs có thể truy cập.
+Example for service creation:
+- Task start: developer submits template.
+- First value: repository exists and developer can open it.
+- Full completion: catalog entity valid, owner accurate, first pipeline passes, and docs accessible.
 
-TTFV và full completion trả lời hai câu hỏi khác nhau. Một task có thể tạo repository nhanh nhưng mất nhiều giờ để CI hoặc catalog registration hoàn tất.
+TTFV and full completion answer different questions. A task may create a repository fast while CI or catalog registration takes hours.
 
-### 3.5. Đừng loại bỏ thời gian chờ để làm KPI đẹp
+### 3.5. Do Not Strip Wait Times to Make KPIs Look Good
 
-Có thể báo cáo cả elapsed và active time, nhưng không chỉ báo cáo active time. Nếu loại bỏ toàn bộ thời gian chờ do approval, external dependency hoặc platform queue, dashboard sẽ che đi chính những trở ngại developer đang gặp.
+Report both elapsed and active time, never active time alone. Stripping out waiting caused by approvals, external dependencies, or platform queues hides the exact obstacles developers face.
 
-Nếu có khoảng pause do người dùng chủ động, hãy:
-- Định nghĩa pause event.
-- Lưu pause reason.
-- Báo cáo elapsed time đầy đủ.
-- Báo cáo thêm elapsed excluding user pause nếu thực sự cần.
-- Không tự động coi mọi khoảng im lặng là user pause.
+If user-initiated pauses exist:
+- Define a pause event.
+- Record the pause reason.
+- Report full elapsed time.
+- Optionally report elapsed excluding user pause if genuinely needed.
+- Never automatically classify every period of inactivity as a user pause.
 
-## 4. Event model để đo task lifecycle
+## 4. Event Model for Measuring Task Lifecycles
 
-### 4.1. Sự kiện cần ghi
+### 4.1. Events to Record
 
-Một event model cơ bản:
+A foundational event model:
 
-| Event | Ý nghĩa |
+| Event | Meaning |
 |---|---|
-| task.started | Người dùng bắt đầu task |
-| task.submitted | Input được gửi |
-| task.queued | Task chờ worker hoặc approval |
-| task.step.started | Một bước bắt đầu |
-| task.step.completed | Một bước kết thúc |
-| task.wait.started | Bắt đầu một khoảng chờ |
-| task.wait.ended | Kết thúc khoảng chờ |
-| task.retry | Task hoặc step được retry |
-| task.paused | Task được pause |
-| task.resumed | Task được resume |
-| task.cancelled | Task bị hủy |
-| task.failed | Task thất bại |
-| task.completed | Automation hoàn tất |
-| outcome.verified | Điều kiện kết quả cuối đã được kiểm chứng |
+| task.started | User starts a task |
+| task.submitted | Inputs submitted |
+| task.queued | Task waiting for worker or approval |
+| task.step.started | Step begins |
+| task.step.completed | Step finishes |
+| task.wait.started | Wait interval begins |
+| task.wait.ended | Wait interval ends |
+| task.retry | Task or step retried |
+| task.paused | Task paused |
+| task.resumed | Task resumed |
+| task.cancelled | Task cancelled |
+| task.failed | Task failed |
+| task.completed | Automation finished |
+| outcome.verified | Final outcome conditions verified |
 
-Không nhất thiết phát mọi event ở frontend. Những event quan trọng về outcome nên được xác minh từ backend hoặc hệ thống nguồn tương ứng.
+Not every event needs to originate in the frontend. Critical outcome events must be verified by the backend or respective source systems.
 
-### 4.2. Event schema mẫu
+### 4.2. Sample Event Schema
 
-Ví dụ payload analytics đã loại bỏ dữ liệu nhạy cảm:
+Example analytics payload with sensitive data removed:
 
 ```yaml
 event:
@@ -269,40 +269,40 @@ event:
     techdocs_available: true
 ```
 
-ID và giá trị là dữ liệu giả lập. Không đưa access token, email cá nhân, nội dung repository, tên branch nhạy cảm hoặc input tự do của developer vào analytics event.
+IDs and values are dummy data. Never include access tokens, personal emails, repository contents, sensitive branch names, or free-form developer inputs in analytics events.
 
-### 4.3. Correlation ID
+### 4.3. Correlation IDs
 
-Để nối các hệ thống, cần correlation identifier:
+To connect systems, use correlation identifiers:
 - Portal task ID.
 - Scaffolder task ID.
-- Repository ID hoặc repository slug đã chuẩn hóa theo policy.
+- Repository ID or policy-compliant normalized repository slug.
 - Catalog entity reference.
 - CI pipeline run ID.
 - TechDocs build ID.
 - Release ID.
 
-Nếu không thể truyền một ID xuyên suốt, lưu mapping trong backend hoặc event pipeline. Tránh dùng email hoặc username làm correlation ID.
+When a single ID cannot be propagated end-to-end, store mappings in the backend or event pipeline. Avoid using emails or usernames as correlation IDs.
 
-### 4.4. Nguồn dữ liệu
+### 4.4. Data Sources
 
-| Nguồn | Dữ liệu có thể cung cấp | Lưu ý |
+| Source | Data provided | Notes |
 |---|---|---|
-| Backstage Scaffolder | Task created, status, step execution, duration | Task success chưa chắc outcome hoàn tất |
-| Software Catalog | Entity ref, owner, kind, lifecycle, processing status | Entity count là inventory; cần xác minh freshness/validity |
-| Git provider | Repository created, default branch, commit | Không cần thu thập nội dung code |
-| CI/CD | First build, status, queue/execution duration | Phân biệt build pass với pipeline được cấu hình đúng |
-| TechDocs pipeline | Build/publish status và revision | Đo availability của docs artifact |
-| Identity/Group source | Nhóm/role để phân tích cohort | Dùng group cấp phù hợp, tránh định danh cá nhân |
-| Support/ticket system | Hỗ trợ thủ công, thời gian chờ | Chỉ nối ticket nếu có policy và correlation rõ |
+| Backstage Scaffolder | Task created, status, step execution, duration | Task success does not guarantee outcome completion |
+| Software Catalog | Entity ref, owner, kind, lifecycle, processing status | Entity count is inventory; verify freshness/validity |
+| Git provider | Repository created, default branch, commits | No need to collect source code contents |
+| CI/CD | First build, status, queue/execution duration | Distinguish passing build from properly configured pipeline |
+| TechDocs pipeline | Build/publish status and revision | Measures docs artifact availability |
+| Identity/Group source | Groups/roles for cohort analysis | Use appropriate group granularity, avoid individual IDs |
+| Support/ticket system | Manual support, wait times | Join tickets only with clear policy and correlation |
 
-Backstage cung cấp các thành phần như Catalog và Scaffolder, nhưng mô hình analytics end-to-end thường cần instrumentation và tích hợp phù hợp với hệ thống của tổ chức. Không giả định mọi task outcome hoặc human wait đều có sẵn dưới dạng một metric chuẩn.
+Backstage provides components like Catalog and Scaffolder, whereas an end-to-end analytics model typically requires instrumentation and integration tailored to your organization's systems. Never assume every task outcome or human wait comes out of the box as a standard metric.
 
-## 5. Xây dựng funnel cho từng tác vụ
+## 5. Building Funnels for Each Task
 
-### 5.1. Funnel tạo service
+### 5.1. Service Creation Funnel
 
-Một funnel mẫu:
+A sample funnel:
 
 ```mermaid
 flowchart TD
@@ -315,232 +315,232 @@ flowchart TD
     G --> H[TechDocs available]
 ```
 
-Mỗi bước có:
-- Số task đi vào bước.
-- Số task hoàn tất bước.
-- Số task fail/cancel.
-- Thời gian từ bước trước tới bước hiện tại.
-- Tỷ lệ chuyển đổi.
-- Lý do rơi khỏi funnel.
+Track for each step:
+- Tasks entering the step.
+- Tasks completing the step.
+- Tasks failing/cancelled.
+- Time from previous step to current step.
+- Conversion rate.
+- Drop-off reasons.
 
-Không yêu cầu mọi task type có cùng funnel. Tác vụ tìm owner không cần bước publish repository. Tác vụ TechDocs không cần bước tạo service.
+Do not force every task type into the same funnel. Finding an owner does not require publishing a repository. Publishing TechDocs does not require creating a service.
 
-### 5.2. Conversion rate
+### 5.2. Conversion Rate
 
 \[
 Conversion_i = \frac{Tasks\ reaching\ step_i}{Tasks\ eligible\ for\ step_i} \times 100\%
 \]
 
-Denominator phải là số task đủ điều kiện đi vào bước đó, không nhất thiết là tổng mọi page view. Nếu một task bị hủy trước khi tới bước publish, không nên tính như publish failure.
+The denominator must be tasks eligible to enter that step, not necessarily total page views. If a task was cancelled before reaching the publish step, do not count it as a publish failure.
 
-### 5.3. Completion rate
+### 5.3. Completion Rate
 
 \[
 Completion\ Rate = \frac{Completed\ tasks}{Eligible\ started\ tasks} \times 100\%
 \]
 
-Cần quy định cách xử lý:
-- Cancelled bởi người dùng.
-- Failed do platform.
-- Failed do provider bên ngoài.
-- Duplicate submission.
-- Task bị bỏ dở và chưa có trạng thái cuối.
-- Task chưa hết observation window.
+Define handling for:
+- User cancellations.
+- Platform failures.
+- External provider failures.
+- Duplicate submissions.
+- Abandoned tasks lacking a terminal state.
+- Tasks still within the observation window.
 
-Báo cáo riêng failure, cancellation và unresolved/in-progress. Không âm thầm loại task khó khỏi denominator.
+Report failures, cancellations, and unresolved/in-progress tasks separately. Never silently drop difficult tasks from the denominator.
 
-### 5.4. Funnel không thay thế cohort analysis
+### 5.4. Funnels Do Not Replace Cohort Analysis
 
-Funnel cho biết task rơi ở bước nào. Cohort cho biết nhóm người dùng hoặc phiên bản nào gặp vấn đề:
-- Team mới onboard.
-- Template version mới.
-- Portal release mới.
-- Loại service khác nhau.
-- Repository private/public.
-- Staging/prod workflow.
-- Developer lần đầu dùng portal so với người dùng thường xuyên.
+Funnels show which step loses tasks. Cohorts show which user groups or versions encounter problems:
+- Newly onboarded teams.
+- New template versions.
+- New portal releases.
+- Different service types.
+- Private vs. public repositories.
+- Staging vs. production workflows.
+- First-time portal users vs. frequent users.
 
-Không so sánh hai cohort khác biệt lớn về độ phức tạp mà không chuẩn hóa hoặc giải thích.
+Never compare cohorts that vary dramatically in complexity without normalizing or explaining differences.
 
-## 6. Chỉ số thời gian và chất lượng cần báo cáo
+## 6. Time and Quality Metrics to Report
 
-### 6.1. Median và percentile
+### 6.1. Medians and Percentiles
 
-Thời gian hoàn thành thường có phân phối lệch: nhiều task nhanh nhưng một số task chờ rất lâu. Mean dễ bị outlier chi phối.
+Completion times typically have skewed distributions: many tasks finish quickly while a few wait a very long time. Means are easily skewed by outliers.
 
-Nên báo cáo:
-- p50/median: trải nghiệm của task điển hình.
-- p75: phần lớn task đã hoàn tất.
-- p90/p95: đuôi phân phối và các trường hợp chậm.
-- Mean: có thể dùng bổ sung khi cần tính tổng thời gian hoặc chi phí.
+Report:
+- p50/median: typical task experience.
+- p75: majority of completed tasks.
+- p90/p95: distribution tail and slow cases.
+- Mean: useful supplement for summing total time or cost.
 
-Ví dụ:
-- p50 = 12 phút.
-- p90 = 3 giờ.
-- Mean = 54 phút.
+Example:
+- p50 = 12 minutes.
+- p90 = 3 hours.
+- Mean = 54 minutes.
 
-Nếu chỉ báo cáo mean, người xem khó biết phần lớn task nhanh hay một số task chờ rất lâu. Nếu chỉ báo cáo median, có thể bỏ qua một nhóm developer bị mắc kẹt. Cần xem cả percentile và phân phối.
+Reporting only the mean obscures whether most tasks are fast or many are slow. Reporting only the median can hide a group of stuck developers. Inspect both percentiles and distributions.
 
-### 6.2. Completion within target
+### 6.2. Completion Within Target
 
-Đặt mục tiêu theo task type, ví dụ:
-- Tạo repository và catalog registration trong 15 phút.
-- Service có first CI pass trong 60 phút.
-- Publish TechDocs trong 10 phút sau khi merge tài liệu.
+Set targets by task type, e.g.:
+- Repository creation and catalog registration within 15 minutes.
+- First CI pass within 60 minutes.
+- TechDocs published within 10 minutes after merging docs.
 
-Đây là mục tiêu minh họa, không phải SLO mặc định. Hãy dùng baseline và yêu cầu của tổ chức để thiết lập.
+These targets are illustrative, not default SLOs. Set them from your organization's baseline and requirements.
 
 \[
 OnTime\ Completion = \frac{Completed\ tasks\ within\ target}{Eligible\ completed\ tasks} \times 100\%
 \]
 
-Báo cáo thêm task chưa hoàn tất khi hết target. Nếu chỉ tính completed tasks, task đang bị mắc kẹt có thể biến mất khỏi KPI.
+Also report tasks still unfinished past the target deadline. Counting only completed tasks lets stuck tasks vanish from the KPI.
 
-### 6.3. First-pass success
+### 6.3. First-Pass Success
 
 \[
 FirstPass\ Success = \frac{Tasks\ completed\ without\ retry}{Tasks\ started} \times 100\%
 \]
 
-Retry có thể đến từ:
-- Template lỗi.
-- Repository name conflict.
-- Credential hết hạn.
-- Catalog entity không hợp lệ.
-- CI runner unavailable.
-- Developer nhập sai input.
+Retries may stem from:
+- Template bugs.
+- Repository name collisions.
+- Expired credentials.
+- Invalid Catalog entities.
+- Unavailable CI runners.
+- Developer input errors.
 
-First-pass success cho biết trải nghiệm có dễ dự đoán hay người dùng phải thử lại nhiều lần.
+First-pass success reveals whether the experience is predictable or forces repeated attempts.
 
-### 6.4. Rework và support dependency
+### 6.4. Rework and Support Dependency
 
-Đo:
-- Tỷ lệ task cần platform engineer can thiệp.
-- Số ticket hỗ trợ trên 100 task.
-- Số lần task được chạy lại.
-- Tỷ lệ repository phải sửa metadata sau khi tạo.
-- Tỷ lệ owner reference phải sửa.
-- Số lần cần manual approval.
-- Thời gian platform operator xử lý mỗi task.
+Measure:
+- Percentage of tasks requiring platform engineer intervention.
+- Support tickets per 100 tasks.
+- Task re-run counts.
+- Percentage of repositories needing manual metadata fixes after creation.
+- Percentage of owner references needing fixes.
+- Frequency of manual approvals.
+- Platform operator handling time per task.
 
-Tự phục vụ không có nghĩa là không bao giờ cần con người. Mục tiêu là giảm thao tác lặp lại và làm rõ khi nào cần approval hoặc hỗ trợ.
+Self-service does not mean humans are never involved. The goal is reducing repetitive tasks and clarifying where approvals or support are needed.
 
-### 6.5. Quality guardrails
+### 6.5. Quality Guardrails
 
-Thời gian nhanh hơn không đồng nghĩa chất lượng tốt hơn. Luôn theo dõi:
+Faster execution does not mean better quality. Always track:
 - Owner resolution rate.
 - Catalog entity validity.
 - Pipeline first-pass success.
 - Security policy compliance.
 - Template output conformance.
-- TechDocs build success và freshness.
-- Tỷ lệ rollback hoặc corrective change sau khi tạo service.
-- Sự cố do cấu hình mặc định của template.
+- TechDocs build success and freshness.
+- Rollback or corrective-change rates after service creation.
+- Incidents caused by template defaults.
 
-Không tối ưu lead time bằng cách bỏ qua review, security scan, ownership validation hoặc production readiness gate.
+Never optimize lead time by skipping reviews, security scans, ownership validation, or production readiness gates.
 
-## 7. Ví dụ tính toán: tạo service mới
+## 7. Calculation Example: Creating a New Service
 
-Giả sử một cohort có 100 task create_service bắt đầu trong tháng:
+Suppose a cohort starts 100 `create_service` tasks in a month:
 
-| Outcome | Số task |
+| Outcome | Tasks |
 |---|---:|
-| Repository được publish | 94 |
-| Catalog entity được đăng ký | 90 |
-| Owner được resolve | 86 |
+| Repository published | 94 |
+| Catalog entity registered | 90 |
+| Owner resolved | 86 |
 | First CI pass | 78 |
 | TechDocs available | 74 |
 | Failed | 12 |
 | Cancelled | 8 |
-| Chưa có trạng thái cuối | 6 |
+| No terminal state yet | 6 |
 
-Tổng outcome cuối cần được phân loại rõ. Nếu 100 task bắt đầu, không được chỉ báo cáo 74 task hoàn tất như 100% success.
+Total terminal outcomes must be clearly categorized. Out of 100 started tasks, never report the 74 completed tasks as 100% success.
 
-Ví dụ:
-- Outcome hoàn tất theo contract yêu cầu cả 5 điều kiện: 74/100 = 74%.
+For example:
+- Outcomes meeting all 5 contract conditions: 74/100 = 74%.
 - 12 failed, 8 cancelled, 6 unresolved.
-- Tỷ lệ owner resolved trên các task đã publish catalog: 86/90 ≈ 95,6%.
-- Tỷ lệ first CI pass trên task có catalog entity: 78/90 ≈ 86,7%.
+- Owner resolution rate among catalog-published tasks: 86/90 ≈ 95.6%.
+- First CI pass rate among tasks with catalog entities: 78/90 ≈ 86.7%.
 
-Các tỷ lệ theo bước có denominator khác nhau. Ghi rõ denominator để người đọc không so sánh nhầm.
+Step-level rates use different denominators. State each denominator explicitly so readers do not make invalid comparisons.
 
-### 7.1. Phân rã thời gian
+### 7.1. Time Breakdown
 
-Giả sử median elapsed time là 52 phút:
+Suppose median elapsed time is 52 minutes:
 
-| Khoảng thời gian | Median |
+| Interval | Median |
 |---|---:|
-| Nhập input và submit | 4 phút |
-| Queue chờ worker | 6 phút |
-| Tạo repository | 3 phút |
-| Catalog registration | 2 phút |
-| Chờ owner validation | 18 phút |
-| Chờ CI runner và build | 15 phút |
-| Docs publish và verify | 4 phút |
-| **Tổng** | **52 phút** |
+| Input entry and submission | 4 min |
+| Worker queue wait | 6 min |
+| Repository creation | 3 min |
+| Catalog registration | 2 min |
+| Owner validation wait | 18 min |
+| CI runner queue and build | 15 min |
+| Docs publish and verification | 4 min |
+| **Total** | **52 min** |
 
-Trong ví dụ này, chờ owner validation và CI runner chiếm phần lớn thời gian. Tối ưu bước fetch template từ 3 xuống 1 phút chỉ cải thiện rất ít. Platform team nên ưu tiên:
-- Đồng bộ owner/group tự động.
-- Loại bỏ approval không cần thiết nhưng giữ guardrail.
-- Cải thiện runner capacity.
-- Hiển thị queue state và ETA cho developer.
+In this example, waiting for owner validation and CI runners dominates total duration. Optimizing template fetch from 3 minutes to 1 minute yields minimal impact. The platform team should prioritize:
+- Automated owner/group sync.
+- Removing unnecessary approvals while preserving guardrails.
+- Increasing runner capacity.
+- Displaying queue state and ETAs to developers.
 
-### 7.2. So sánh trước và sau
+### 7.2. Before-and-After Comparison
 
-| Metric | Trước cải tiến | Sau cải tiến |
+| Metric | Before improvement | After improvement |
 |---|---:|---:|
-| p50 elapsed | 52 phút | 24 phút |
-| p90 elapsed | 5,2 giờ | 1,4 giờ |
+| p50 elapsed | 52 min | 24 min |
+| p90 elapsed | 5.2 hrs | 1.4 hrs |
 | Completion rate | 74% | 91% |
 | First-pass success | 68% | 88% |
-| Owner resolution | 95,6% | 99% |
-| Manual support / 100 task | 31 | 12 |
+| Owner resolution | 95.6% | 99% |
+| Manual support / 100 tasks | 31 | 12 |
 
-Số liệu là giả định để minh họa. Không tuyên bố cải tiến do portal nếu không kiểm soát được thay đổi khác như runner capacity, staffing, traffic mix hoặc task definition.
+Figures are hypothetical for illustration. Never attribute improvements solely to the portal without controlling for concurrent changes such as runner capacity, staffing, traffic mix, or task definitions.
 
-## 8. Thiết kế dashboard cho platform governance
+## 8. Designing Dashboards for Platform Governance
 
-Một dashboard hữu ích nên có các lớp.
+An effective dashboard should include multiple layers.
 
-### 8.1. Portfolio overview
+### 8.1. Portfolio Overview
 
-- Số task bắt đầu và hoàn tất theo task type.
+- Tasks started and completed by task type.
 - Completion rate.
 - p50/p90 elapsed time.
 - On-time completion.
 - First-pass success.
 - Manual support rate.
 - Quality guardrail status.
-- Số task unresolved quá thời hạn.
+- Overdue unresolved tasks.
 
-Đặt số entity ở khu vực inventory/coverage riêng, không dùng nó thay cho outcome.
+Place entity counts in a separate inventory/coverage section, never substituting them for outcomes.
 
-### 8.2. Task detail
+### 8.2. Task Detail
 
-Với một task type, hiển thị:
+For each task type, display:
 - Funnel.
-- Thời gian từng stage.
-- p50/p90 theo stage.
-- Failure/cancel reasons.
-- Retry count.
-- Queue/approval/external wait.
+- Per-stage duration.
+- p50/p90 by stage.
+- Failure/cancellation reasons.
+- Retry counts.
+- Queue/approval/external waits.
 - Template/version.
 - Outcome validation.
 
-### 8.3. Cohort comparison
+### 8.3. Cohort Comparison
 
-Cho phép lọc theo:
-- Team hoặc organizational unit.
+Allow filtering by:
+- Team or organizational unit.
 - Task type.
 - Template version.
 - Portal release.
-- Thời gian.
+- Time period.
 - Environment.
-- New user/returning user nếu có cơ sở và privacy approval.
+- New vs. returning users if justified and privacy-approved.
 
-Không hiển thị tên cá nhân hoặc bảng xếp hạng cá nhân. Dùng aggregate theo nhóm và ngưỡng tối thiểu số mẫu để tránh nhận diện ngược.
+Never show individual names or individual leaderboards. Use team-level aggregations with minimum sample thresholds to prevent re-identification.
 
-### 8.4. Dashboard mockup
+### 8.4. Dashboard Mockup
 
 ```text
 PLATFORM SELF-SERVICE — MONTHLY
@@ -572,317 +572,317 @@ Security checks passed: 100%
 TechDocs build passed: 96%
 ```
 
-Dashboard cần cho phép drill-down vào task ID đã pseudonymize hoặc correlation ID có quyền truy cập hạn chế. Không hiển thị secret hoặc nội dung user input.
+Dashboards should allow authorized roles to drill down into pseudonymized task IDs or correlation IDs. Never expose secrets or raw user inputs.
 
-## 9. Thiết kế instrumentation trong Backstage
+## 9. Designing Instrumentation in Backstage
 
-### 9.1. Scaffolder task lifecycle
+### 9.1. Scaffolder Task Lifecycle
 
-Scaffolder cung cấp task execution và step status. Có thể dùng task ID, task status và step metadata để tính:
+Scaffolder tracks task execution and step status. Use task IDs, task statuses, and step metadata to compute:
 - Queue-to-start duration.
 - Step execution duration.
-- Retry/failure.
-- Completed/failed/cancelled count.
+- Retries/failures.
+- Completed/failed/cancelled counts.
 
-Tuy nhiên, task execution end không đồng nghĩa service đã sẵn sàng. Cần nối thêm sự kiện từ Git provider, Catalog, CI và TechDocs để xác minh outcome.
+However, task execution completion does not guarantee the service is ready. Correlate additional events from Git providers, Catalog, CI, and TechDocs to verify outcomes.
 
-Đối với Backstage version đang dùng:
-- Kiểm tra API/task store được hỗ trợ.
-- Dùng backend extension hoặc instrumentation phù hợp.
-- Không đọc trực tiếp database nội bộ bằng query phụ thuộc schema chưa được hỗ trợ.
-- Không dựa vào log text parsing làm nguồn sự thật duy nhất nếu có event/API ổn định hơn.
+For your running Backstage version:
+- Check supported APIs/task stores.
+- Use appropriate backend extensions or instrumentation.
+- Avoid querying internal database tables directly with unsupported schema dependencies.
+- Avoid relying on log text parsing as the sole source of truth when stable events/APIs exist.
 
-### 9.2. Catalog outcome
+### 9.2. Catalog Outcomes
 
-Khi template đăng ký Component:
-- Xác nhận entity reference.
-- Xác minh owner reference resolve.
-- Kiểm tra entity processing/validation result.
-- Xác minh repository annotation và TechDocs annotation.
-- Ghi timestamp khi điều kiện catalog outcome đạt.
+When a template registers a Component:
+- Confirm the entity reference.
+- Verify the owner reference resolves.
+- Check entity processing/validation results.
+- Verify repository and TechDocs annotations.
+- Record the timestamp when catalog outcome conditions are met.
 
-Một entity tồn tại trong catalog nhưng có owner invalid không nên tính là task hoàn tất nếu contract yêu cầu owner hợp lệ.
+An entity existing in the catalog with an invalid owner should not count as a completed task if the contract requires a valid owner.
 
-### 9.3. CI/CD outcome
+### 9.3. CI/CD Outcomes
 
-Nối pipeline run với task/repository:
-- Commit hoặc initial branch.
+Link pipeline runs to tasks/repositories:
+- Commit or initial branch.
 - Pipeline start/completion.
 - Queue duration.
-- Build/test/deploy result.
+- Build/test/deploy results.
 - First successful run timestamp.
 
-Nếu repository đã có CI từ trước hoặc dùng pipeline khác, ghi rõ eligibility. Không coi absence of CI event là pass.
+If a repository had pre-existing CI or uses a different pipeline, record eligibility explicitly. Never treat the absence of a CI event as a pass.
 
-### 9.4. TechDocs outcome
+### 9.4. TechDocs Outcomes
 
-Đo:
+Measure:
 - Docs build submitted.
 - Build started/completed.
 - Publish success/failure.
 - Artifact revision.
-- First successful read/availability check nếu cần.
+- First successful read/availability check if needed.
 
-Không dùng page view đơn lẻ làm bằng chứng docs hữu ích. Đó chỉ là một tín hiệu adoption; outcome nên dựa trên build/publish và khả năng truy cập đúng entity.
+Never use standalone page views as proof of helpful docs. Page views are only an adoption signal; outcomes should rely on build/publish and accessibility on the right entity.
 
-### 9.5. OpenTelemetry và correlation
+### 9.5. OpenTelemetry and Correlation
 
-Nếu dùng OpenTelemetry:
-- Tạo trace cho một task hoặc stage quan trọng.
-- Gắn task ID/correlation ID không chứa PII.
-- Ghi span cho external provider calls và stage boundaries.
-- Dùng metric histogram cho duration.
-- Dùng counter cho task outcome.
-- Không đặt user ID, repository URL đầy đủ hoặc input tự do vào metric labels gây cardinality cao.
+When using OpenTelemetry:
+- Create traces for tasks or key stages.
+- Attach non-PII task IDs/correlation IDs.
+- Record spans for external provider calls and stage boundaries.
+- Use metric histograms for durations.
+- Use counters for task outcomes.
+- Never place user IDs, full repository URLs, or free-form inputs into high-cardinality metric labels.
 
-Metrics labels nên có tập giá trị hữu hạn như task_type, task_version, outcome, environment và stage. Các ID riêng từng task phù hợp hơn với logs/traces, không phù hợp làm label của time-series metric.
+Metric labels should use bounded value sets such as `task_type`, `task_version`, `outcome`, `environment`, and `stage`. Task-specific IDs belong in logs and traces, not time-series metric labels.
 
-## 10. Data quality và tính đúng của phép đo
+## 10. Data Quality and Measurement Accuracy
 
-### 10.1. Start/end event bị thiếu
+### 10.1. Missing Start/End Events
 
-Nếu start event mất, elapsed time không tính được. Nếu end event mất, task có thể đang chạy hoặc đã hoàn tất nhưng event chưa đến.
+If the start event is lost, elapsed time cannot be computed. If the end event is lost, the task may still be running or may have finished with a dropped event.
 
-Quy tắc:
-- Không thay missing timestamp bằng thời điểm hiện tại.
-- Phân biệt in-progress với unresolved.
-- Có reconciliation job đối chiếu trạng thái task từ source of truth.
-- Ghi rõ event ingestion delay.
-- Loại khỏi percentile khi chưa hoàn tất nhưng vẫn giữ trong unresolved count.
-- Không loại bỏ task thất bại khỏi completion denominator.
+Rules:
+- Never replace a missing timestamp with the current time.
+- Distinguish `in-progress` from `unresolved`.
+- Run reconciliation jobs against source-of-truth systems.
+- Surface event ingestion delays explicitly.
+- Exclude unfinished tasks from completion percentiles while retaining them in unresolved counts.
+- Never exclude failed tasks from the completion denominator.
 
-### 10.2. Duplicate và out-of-order events
+### 10.2. Duplicate and Out-of-Order Events
 
-Event có thể được gửi lại hoặc đến sai thứ tự. Cần:
-- Event ID duy nhất.
+Events can be resent or arrive out of order. Ensure:
+- Unique event IDs.
 - Idempotent ingestion.
-- Task ID và sequence/stage identity.
-- Event timestamp và ingestion timestamp.
-- Quy tắc xử lý event replay.
-- Không tính cùng một task hoàn tất nhiều lần.
+- Task IDs and sequence/stage identities.
+- Both event timestamps (`occurred_at`) and ingestion timestamps.
+- Rules for event replay handling.
+- Never count the same completed task multiple times.
 
-### 10.3. Censoring và task chưa kết thúc
+### 10.3. Censoring and In-Flight Tasks
 
-Nếu task bắt đầu gần cuối kỳ báo cáo, nó chưa có thời gian hoàn thành. Không đưa nó vào percentile của completed task như một thời gian giả định.
+If a task starts near the end of a reporting period, its completion time is not yet known. Do not insert an assumed duration into completed-task percentiles.
 
-Báo cáo:
+Report:
 - Completed cohort.
 - In-progress count.
 - Overdue/unresolved count.
 - Failed/cancelled count.
-- Observation window và cutoff time.
+- Observation window and cutoff time.
 
-Có thể dùng survival analysis khi cần phân tích xác suất hoàn tất theo thời gian trong một cohort còn nhiều task chưa kết thúc. Không cần áp dụng thống kê phức tạp nếu dashboard cơ bản đã trả lời câu hỏi vận hành.
+Survival analysis can estimate completion probabilities over time when a cohort contains many in-flight tasks. Avoid complex statistics if basic dashboards already answer operational questions.
 
-### 10.4. Outlier
+### 10.4. Outliers
 
-Một task mất 4 ngày có thể là:
-- Lỗi automation.
-- Approval queue.
-- Developer nghỉ phép.
-- Provider outage.
-- Task bị bỏ quên.
-- Một workflow phức tạp thực sự.
+A task taking 4 days might reflect:
+- Automation bugs.
+- Approval queues.
+- Developer PTO.
+- Provider outages.
+- Abandoned tasks.
+- Genuinely complex workflows.
 
-Không tự động xóa outlier. Giữ dữ liệu đầy đủ, phân loại nguyên nhân và hiển thị percentile/segment. Nếu có rule loại trừ hợp lệ, công bố trước và báo cáo cả số lượng bị loại.
+Never silently strip outliers. Preserve complete data, classify root causes, and display percentiles/segments. If valid exclusion rules exist, publish them upfront and report excluded counts.
 
-### 10.5. Sample adequacy
+### 10.5. Sample Adequacy
 
-Không kết luận một template mới tốt hơn chỉ từ vài task đầu tiên. Ghi:
-- Số task trong mỗi cohort.
-- Thời gian quan sát.
-- Phân phối loại task.
-- Tỷ lệ missing events.
-- Mức confidence/uncertainty.
-- Các thay đổi đồng thời.
+Do not conclude a new template is better from its first few runs. Record:
+- Task count per cohort.
+- Observation duration.
+- Distribution of task types.
+- Missing event rate.
+- Confidence/uncertainty levels.
+- Concurrent changes.
 
-Với sample nhỏ, hiển thị cảnh báo và tránh xếp hạng team hoặc template dựa trên vài quan sát.
+Display warnings for small samples and avoid ranking teams or templates based on a handful of observations.
 
-## 11. Công bằng khi so sánh team và task
+## 11. Fairness When Comparing Teams and Tasks
 
-### 11.1. So sánh cùng loại công việc
+### 11.1. Comparing Like-for-Like Work
 
-Team A có thể tạo service stateless đơn giản; Team B tạo service có database, network policy và compliance review. So sánh elapsed time tổng có thể không công bằng.
+Team A may create simple stateless services; Team B creates services requiring databases, network policies, and compliance reviews. Comparing raw total elapsed times can be unfair.
 
-Cách cải thiện:
-- Phân nhóm theo task type và complexity.
-- Ghi optional complexity attributes đã được chuẩn hóa.
-- So sánh cùng template version hoặc chuẩn hóa khác biệt version.
-- Báo cáo cả tổng portfolio và từng cohort.
-- Không dùng ranking cá nhân.
+Improvements:
+- Segment by task type and complexity.
+- Record optional standardized complexity attributes.
+- Compare identical template versions or adjust for version differences.
+- Report both portfolio totals and per-cohort breakdowns.
+- Never publish individual rankings.
 
-### 11.2. Simpson's paradox
+### 11.2. Simpson's Paradox
 
-Một nhóm có thể trông chậm hơn vì họ xử lý nhiều task phức tạp, dù trong từng loại task họ hoàn thành nhanh hơn.
+A group may appear slower overall because it handles more complex tasks, even if it completes each task category faster.
 
-Ví dụ:
+Example:
 
 | Cohort | Simple task p50 | Complex task p50 | Mix |
 |---|---:|---:|---|
-| Team A | 20 phút | 90 phút | 90% simple |
-| Team B | 18 phút | 80 phút | 20% simple |
+| Team A | 20 min | 90 min | 90% simple |
+| Team B | 18 min | 80 min | 20% simple |
 
-Nếu chỉ so tổng elapsed, Team B có thể trông chậm hơn vì nhận nhiều complex task. Hãy so sánh theo strata và công bố task mix.
+Comparing only overall elapsed time makes Team B look slower because it handles far more complex tasks. Compare across strata and publish task mixes.
 
-### 11.3. Tránh KPI gây hành vi sai
+### 11.3. Avoiding Perverse KPI Incentives
 
-Nếu chỉ thưởng theo tốc độ:
-- Developer có thể chọn task dễ.
-- Platform team có thể bỏ bước security.
-- Owner validation có thể bị nới lỏng.
-- Task bị đóng sớm dù output chưa dùng được.
-- Các trường hợp cần hỗ trợ có thể bị loại khỏi thống kê.
+Rewarding speed alone leads to:
+- Developers picking trivial tasks.
+- Platform teams skipping security steps.
+- Loosened owner validation.
+- Tasks closed early despite unusable outputs.
+- Difficult support cases excluded from statistics.
 
-Ghép time metric với quality, security, first-pass success, support rate và developer feedback. Không dùng KPI này làm thước đo năng suất cá nhân.
+Pair time metrics with quality, security, first-pass success, support rates, and developer feedback. Never use these KPIs to measure individual productivity.
 
-## 12. Quyền riêng tư và quản trị dữ liệu analytics
+## 12. Privacy and Analytics Data Governance
 
-Developer Portal có thể ghi lại hành vi sử dụng công cụ. Chỉ thu thập dữ liệu cần thiết để cải thiện platform.
+A Developer Portal can record tool usage behavior. Collect only data required to improve the platform.
 
-Nguyên tắc:
-- Công bố mục đích và loại event được thu thập.
-- Ưu tiên aggregate và pseudonymous identifiers.
-- Không thu thập nội dung code, token, secret, prompt/input tự do hoặc dữ liệu cá nhân không cần thiết.
-- Hạn chế quyền truy cập event-level data.
-- Đặt retention period.
-- Có audit cho truy vấn/export dữ liệu.
-- Chỉ dùng team-level aggregation khi đủ sample để giảm nguy cơ nhận diện.
-- Tách telemetry vận hành khỏi dữ liệu đánh giá hiệu suất cá nhân.
-- Tham vấn privacy/security/legal owner theo quy định tổ chức.
+Principles:
+- Publish the purpose and types of events collected.
+- Prefer aggregations and pseudonymous identifiers.
+- Never collect code contents, tokens, secrets, free-form prompts/inputs, or unnecessary personal data.
+- Restrict access to event-level data.
+- Set retention periods.
+- Audit data queries and exports.
+- Use team-level aggregations only when samples are large enough to prevent re-identification.
+- Separate operational telemetry from individual performance reviews.
+- Consult privacy/security/legal owners per organizational policy.
 
-Không biến Developer Portal thành công cụ theo dõi từng nhân viên. Mục đích là tìm friction trong platform workflow, không giám sát hành vi cá nhân.
+Never turn the Developer Portal into an employee surveillance tool. The goal is finding friction in platform workflows, not monitoring individuals.
 
-## 13. Chuyển số liệu thành quyết định quản trị
+## 13. Turning Metrics into Governance Decisions
 
-Một dashboard chỉ có giá trị khi tạo ra hành động cải thiện.
+A dashboard creates value only when it drives improvement actions.
 
-### 13.1. Chẩn đoán bottleneck
+### 13.1. Diagnosing Bottlenecks
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động |
+| Symptom | Possible cause | Action |
 |---|---|---|
-| Scaffolder queue time cao | Worker capacity thấp | Scale worker, xử lý concurrency |
-| Step execution cao | Template gọi nhiều API tuần tự | Parallelize bước độc lập, cache metadata |
-| Repository publish fail | Credential/scope/rate limit | Sửa integration và token policy |
-| Catalog registration chậm | Provider refresh hoặc processing | Kiểm tra provider, ingestion errors |
-| Owner resolution thấp | User/Group metadata thiếu | Cải thiện identity sync và owner picker |
-| CI first pass thấp | Skeleton hoặc pipeline mặc định lỗi | Sửa template và CI contract |
-| TechDocs publish chậm | Build/publisher bottleneck | Cache dependencies, tăng worker hoặc tối ưu docs |
-| Manual support cao | Luồng khó hiểu hoặc thiếu guardrail | Sửa UX, validation và hướng dẫn |
-| p90 cao nhưng p50 tốt | Một nhóm task bị kẹt | Phân tích failure/approval/provider cohort |
+| High Scaffolder queue time | Low worker capacity | Scale workers, tune concurrency |
+| High step execution time | Sequential API calls in template | Parallelize independent steps, cache metadata |
+| Repository publish failures | Credential/scope/rate limits | Fix integration and token policies |
+| Slow Catalog registration | Provider refresh or processing delays | Inspect providers, ingestion errors |
+| Low owner resolution | Missing User/Group metadata | Improve identity sync and owner pickers |
+| Low CI first-pass rate | Broken skeleton or default pipeline | Fix template and CI contract |
+| Slow TechDocs publish | Build/publisher bottlenecks | Cache dependencies, add workers, or optimize docs |
+| High manual support | Confusing flow or missing guardrails | Improve UX, validation, and guidance |
+| High p90 with good p50 | A subset of tasks getting stuck | Analyze failure/approval/provider cohorts |
 
-### 13.2. Ưu tiên cải tiến
+### 13.2. Prioritizing Improvements
 
-Chấm mỗi vấn đề theo:
-- Số task bị ảnh hưởng.
-- Thời gian mất thêm.
-- Tỷ lệ fail/retry.
-- Rủi ro bảo mật/chất lượng.
-- Chi phí sửa.
-- Khả năng tái sử dụng cải tiến cho nhiều team.
+Score each issue by:
+- Number of impacted tasks.
+- Extra time lost.
+- Failure/retry rates.
+- Security/quality risks.
+- Remediation cost.
+- Reusability of the fix across teams.
 
-Một lỗi template ảnh hưởng 70% task thường ưu tiên hơn một vấn đề UI nhỏ chỉ xuất hiện ở một cohort rất nhỏ.
+A template bug affecting 70% of tasks normally outranks a minor UI quirk appearing in a tiny cohort.
 
-### 13.3. Governance review
+### 13.3. Governance Review
 
-Trong review hàng tháng:
-1. Xem completion rate và p50/p90 theo task type.
-2. Xem unresolved/overdue và failure reasons.
-3. Xem quality/security guardrails.
-4. Xác định bottleneck lớn nhất.
-5. Chọn một hoặc hai cải tiến có owner.
-6. Đặt baseline và target trước khi triển khai.
-7. Đánh giá lại bằng cohort mới.
-8. Ghi decision và follow-up.
+In monthly reviews:
+1. Inspect completion rates and p50/p90 by task type.
+2. Inspect unresolved/overdue tasks and failure reasons.
+3. Review quality/security guardrails.
+4. Identify the biggest bottleneck.
+5. Select one or two improvements with owners.
+6. Set baselines and targets before rollout.
+7. Re-evaluate using a fresh cohort.
+8. Log decisions and follow-ups.
 
-Không chỉ báo cáo "entity tăng 20%". Hãy nói số task đã hoàn tất, thời gian được giảm, chất lượng có giữ nguyên và nhóm nào còn gặp khó khăn.
+Do not simply report "entities grew by 20%." Report how many tasks finished, how much time was saved, whether quality held steady, and which teams still need help.
 
-## 14. Đánh giá tác động trước và sau cải tiến
+## 14. Evaluating Before-and-After Improvement Impact
 
 ### 14.1. Baseline
 
-Trước khi thay template hoặc workflow:
-- Chốt task definition và success predicate.
-- Chốt event schema và query.
-- Thu thập đủ observation window.
-- Đo task mix và sample size.
-- Ghi portal/template/config revision.
-- Xác định các thay đổi đồng thời.
+Before modifying a template or workflow:
+- Lock task definitions and success predicates.
+- Lock event schemas and queries.
+- Collect an adequate observation window.
+- Record task mix and sample size.
+- Record portal/template/config revisions.
+- Note concurrent changes.
 
-### 14.2. Post-change measurement
+### 14.2. Post-Change Measurement
 
-Sau thay đổi:
-- Giữ cùng task definition nếu có thể.
-- Nếu contract thay đổi, version hóa và không trộn dữ liệu.
-- Dùng cùng observation window hoặc giải thích khác biệt.
-- So sánh task mix.
-- Theo dõi quality guardrails.
-- Kiểm tra sự cố/provider outage trong kỳ.
+After the change:
+- Keep the same task definition wherever possible.
+- If the contract changed, version it and do not mix datasets.
+- Use an equivalent observation window or explain differences.
+- Compare task mixes.
+- Monitor quality guardrails.
+- Check for incidents/provider outages during the window.
 
-### 14.3. Control hoặc phased rollout
+### 14.3. Controls or Phased Rollouts
 
-Khi có thể:
-- Rollout template mới cho một cohort trước.
-- Giữ cohort tương đương ở template cũ trong thời gian đánh giá.
-- Phân nhóm dựa trên tiêu chí xác định trước.
-- Tránh để một nhóm nhận cả hai phiên bản trong cùng task.
-- Ghi contamination và exposure.
-- Sau khi đủ bằng chứng mới mở rộng.
+When feasible:
+- Roll out the new template to one cohort first.
+- Keep a comparable cohort on the previous template during evaluation.
+- Assign groups using pre-defined criteria.
+- Avoid exposing the same group to both versions for the same task.
+- Record contamination and exposure.
+- Expand only after sufficient evidence.
 
-Nếu không thể có control, dùng interrupted time series hoặc before/after với giới hạn được nêu rõ. Không tuyên bố quan hệ nhân quả chỉ từ hai con số trước và sau.
+When a control group is infeasible, use interrupted time series or before/after comparisons with explicit limitations. Never claim causality from two raw before/after numbers alone.
 
-### 14.4. Guardrail không được đánh đổi
+### 14.4. Non-Negotiable Guardrails
 
-Một cải tiến chỉ được coi là tốt nếu:
-- Thời gian giảm.
-- Completion rate không xấu đi.
-- First-pass success không giảm.
-- Owner/data validity giữ hoặc tăng.
-- Security policy vẫn đạt.
-- Support/rework không tăng bất thường.
-- Developer feedback không cho thấy trải nghiệm tệ hơn ở nhóm cụ thể.
+An improvement counts as successful only if:
+- Duration decreases.
+- Completion rate does not degrade.
+- First-pass success does not drop.
+- Owner/data validity holds steady or improves.
+- Security policies remain satisfied.
+- Support/rework does not spike abnormally.
+- Developer feedback does not show degraded experience for specific groups.
 
-## 15. Kế hoạch triển khai đo lường theo từng bước
+## 15. Step-by-Step Measurement Implementation Plan
 
-### Bước 1 — Chọn task quan trọng
+### Step 1 — Select Priority Tasks
 
-Bắt đầu với một hoặc hai task có volume và friction lớn, ví dụ create_service và publish_techdocs. Không instrument mọi click cùng lúc.
+Start with one or two high-volume, high-friction tasks such as `create_service` and `publish_techdocs`. Do not instrument every click at once.
 
-### Bước 2 — Viết task contract
+### Step 2 — Write Task Contracts
 
-Định nghĩa start, end, success predicate, failure, cancellation, pause và target duration.
+Define start, end, success predicate, failure, cancellation, pause, and target duration.
 
-### Bước 3 — Thiết kế event schema
+### Step 3 — Design Event Schemas
 
-Chọn event ID, task ID, task type, version, timestamp, stage, outcome, correlation IDs và pseudonymous actor/group fields.
+Include event ID, task ID, task type, version, timestamp, stage, outcome, correlation IDs, and pseudonymous actor/group fields.
 
-### Bước 4 — Chọn source of truth
+### Step 4 — Designate Sources of Truth
 
-Xác định event nào đến từ Backstage, Git provider, CI/CD, Catalog và TechDocs. Ghi rõ event nào được xác minh bởi hệ thống nguồn.
+Specify which events come from Backstage, Git providers, CI/CD, Catalog, and TechDocs. Document which events are verified by source systems.
 
-### Bước 5 — Instrument và kiểm thử
+### Step 5 — Instrument and Test
 
-Kiểm tra:
-- Event được phát đúng một lần hoặc ingestion idempotent.
-- Start/end timestamps hợp lệ.
-- Correlation IDs nối được.
-- Missing/duplicate/out-of-order event được phát hiện.
-- Secret/PII không xuất hiện.
+Verify:
+- Events emit once or ingestion is idempotent.
+- Start/end timestamps are valid.
+- Correlation IDs join cleanly.
+- Missing/duplicate/out-of-order events are detected.
+- Secrets/PII never appear.
 
-### Bước 6 — Xây metric và dashboard
+### Step 6 — Build Metrics and Dashboards
 
-Tạo completion rate, p50/p90, on-time completion, first-pass success, support rate và quality guardrails. Hiển thị sample count, observation window và data completeness.
+Create completion rates, p50/p90, on-time completion, first-pass success, support rates, and quality guardrails. Display sample counts, observation windows, and data completeness.
 
-### Bước 7 — Thiết lập baseline và target
+### Step 7 — Establish Baselines and Targets
 
-Dùng dữ liệu thực tế, không đặt target chỉ để làm dashboard xanh. Chốt target cùng service owner và platform consumer.
+Use real data; never set targets merely to make dashboards green. Align targets with service owners and platform consumers.
 
-### Bước 8 — Review và cải tiến
+### Step 8 — Review and Improve
 
-Chọn bottleneck lớn nhất, giao owner, đặt deadline, đo lại và lưu quyết định.
+Pick the biggest bottleneck, assign an owner, set a deadline, re-measure, and record the decision.
 
-## 16. Ví dụ SQL/pseudocode tính task duration
+## 16. Sample SQL/Pseudocode for Task Duration
 
-Ví dụ dữ liệu event đã được chuẩn hóa thành bảng task_events. Cú pháp có thể điều chỉnh theo warehouse:
+Example normalized event data in a `task_events` table. Adjust syntax for your data warehouse:
 
 ```sql
 WITH task_bounds AS (
@@ -913,9 +913,9 @@ WHERE started_at IS NOT NULL
 GROUP BY task_type;
 ```
 
-Query minh họa này chỉ tính task có cả start và verified completion. Báo cáo riêng task missing start/end, failed, cancelled, in-progress và overdue. Trong production warehouse, cần xử lý task version, duplicate events, cutoff time, timezone và observation window rõ ràng.
+This illustrative query includes only tasks with both a start and verified completion. Report tasks missing starts/ends, failed, cancelled, in-progress, and overdue separately. In a production warehouse, explicitly handle task versions, duplicate events, cutoff times, timezones, and observation windows.
 
-Pseudocode phân loại trạng thái:
+Status classification pseudocode:
 
 ```text
 if start_event_missing:
@@ -930,88 +930,87 @@ else:
     status = "IN_PROGRESS_OR_OVERDUE"
 ```
 
-Không dùng việc task không có failure event để kết luận task đã thành công.
+Never conclude a task succeeded simply because no failure event was logged.
 
-## 17. Checklist chất lượng KPI
+## 17. KPI Quality Checklist
 
-Trước khi công bố một metric, trả lời:
+Before publishing a metric, confirm:
 
-- [ ] Task type và version được định nghĩa.
-- [ ] Start event có ý nghĩa và nhất quán.
-- [ ] Success predicate kiểm chứng được.
-- [ ] Failure, cancel, pause và unresolved được phân biệt.
-- [ ] Elapsed time bao gồm các khoảng chờ cần phản ánh trải nghiệm.
-- [ ] Active time được tách riêng, không thay thế elapsed.
-- [ ] Event có ID duy nhất và ingestion idempotent.
-- [ ] Start/end missing và late events được theo dõi.
-- [ ] Percentile có sample count và observation window.
-- [ ] Task complexity và cohort được xem xét.
-- [ ] Quality/security guardrails đi kèm time metric.
-- [ ] Dashboard không xếp hạng cá nhân.
-- [ ] Pseudonymization, retention và access policy được duyệt.
-- [ ] Thay đổi task definition được version hóa.
-- [ ] Kết luận before/after không phóng đại quan hệ nhân quả.
+- [ ] Task type and version are defined.
+- [ ] Start event is meaningful and consistent.
+- [ ] Success predicate is verifiable.
+- [ ] Failures, cancellations, pauses, and unresolved states are separated.
+- [ ] Elapsed time includes wait intervals needed to reflect user experience.
+- [ ] Active time is tracked separately and does not replace elapsed time.
+- [ ] Events carry unique IDs and ingestion is idempotent.
+- [ ] Missing start/end events and late events are monitored.
+- [ ] Percentiles include sample counts and observation windows.
+- [ ] Task complexity and cohorts are accounted for.
+- [ ] Quality/security guardrails accompany time metrics.
+- [ ] Dashboards never rank individuals.
+- [ ] Pseudonymization, retention, and access policies are approved.
+- [ ] Changes to task definitions are versioned.
+- [ ] Before/after conclusions do not overstate causality.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-1. **Chỉ đếm entity.** Inventory tăng nhưng chưa biết developer hoàn tất công việc hay chưa; đo task outcome.
-2. **Coi Scaffolder completed là service ready.** Automation xong nhưng repository, owner hoặc CI có thể chưa dùng được; xác minh outcome ở nguồn tương ứng.
-3. **Chỉ đo active execution.** Bỏ qua queue và approval khiến thời gian thực tế bị che; báo cáo elapsed cùng phân rã.
-4. **Không định nghĩa start/end.** Mỗi dashboard tính một kiểu; dùng task contract và version hóa.
-5. **Bỏ task thất bại khỏi denominator.** Completion rate bị thổi phồng; giữ failure/cancel/unresolved riêng.
-6. **Chỉ dùng mean.** Outlier chi phối; báo cáo median và p90/p95.
-7. **Chỉ dùng median.** Nhóm task bị kẹt biến mất; theo dõi tail và overdue.
-8. **Gộp mọi task type.** Task phức tạp làm metric không công bằng; phân nhóm theo task type.
-9. **So sánh team không cùng task mix.** Tạo kết luận sai; stratify theo complexity/cohort.
-10. **Dùng page view làm outcome.** Truy cập không chứng minh công việc hoàn tất; nối tới outcome thực.
-11. **Không nối correlation ID.** Không thể xác minh repository/CI/docs thuộc task nào; thiết kế mapping.
-12. **Không xử lý duplicate event.** Task bị đếm nhiều lần; event ID và idempotent ingestion.
-13. **Dùng timestamp ingestion thay occurred_at.** Network delay làm duration sai; lưu cả hai timestamp.
-14. **Tự động loại outlier.** Các trường hợp tệ nhất biến mất; phân loại nguyên nhân và công bố rule.
-15. **Tối ưu tốc độ bằng cách bỏ guardrail.** Tạo service nhanh nhưng không an toàn; ghép time với quality/security.
-16. **Dùng KPI để xếp hạng cá nhân.** Gây hành vi né task khó và xâm phạm riêng tư; dùng aggregate để cải thiện platform.
-17. **Không version hóa task contract.** Định nghĩa success thay đổi làm trend không so sánh được; gắn task_version.
-18. **Kết luận nhân quả từ before/after đơn giản.** Thay đổi khác có thể ảnh hưởng kết quả; dùng cohort/control hoặc nêu giới hạn.
-19. **Không hiển thị sample size.** Một vài task tạo biến động lớn; luôn hiển thị n và observation window.
-20. **Không đo support dependency.** Tự phục vụ trên danh nghĩa nhưng vẫn cần operator; đo manual intervention và ticket rate.
+1. **Counting entities alone.** Inventory grows without proving developers finish tasks; measure task outcomes.
+2. **Treating Scaffolder completion as service-ready.** Automation finished, yet the repository, owner, or CI may remain unusable; verify outcomes in source systems.
+3. **Measuring only active execution.** Ignoring queues and approvals hides real user delays; report elapsed time with decompositions.
+4. **Failing to define start/end.** Each dashboard computes differently; use versioned task contracts.
+5. **Dropping failed tasks from denominators.** Completion rates appear inflated; report failures/cancellations/unresolved separately.
+6. **Using only the mean.** Outliers distort averages; report medians and p90/p95.
+7. **Using only the median.** Stuck tasks disappear; monitor tails and overdue tasks.
+8. **Lumping all task types together.** Complex tasks skew metrics unfairly; segment by task type.
+9. **Comparing teams with different task mixes.** Leads to false conclusions; stratify by complexity/cohort.
+10. **Treating page views as outcomes.** Visits do not prove task completion; link to real outcomes.
+11. **Missing correlation IDs.** Cannot link repositories/CI/docs back to tasks; design ID mappings.
+12. **Ignoring duplicate events.** Tasks get double-counted; enforce event IDs and idempotent ingestion.
+13. **Using ingestion timestamps instead of `occurred_at`.** Network delays skew durations; store both timestamps.
+14. **Automatically stripping outliers.** Worst user experiences vanish; categorize root causes and publish rules.
+15. **Optimizing speed by dropping guardrails.** Fast yet unsafe service creation; pair duration with quality/security.
+16. **Using duration KPIs to rank individuals.** Encourages avoiding hard tasks and invades privacy; use aggregates to improve the platform.
+17. **Unversioned task contracts.** Changing success rules breaks trend comparisons; tag `task_version`.
+18. **Claiming causality from simple before/after numbers.** Confounders may drive results; use cohorts/controls or state limitations.
+19. **Omitting sample size.** Small counts cause wild swings; always display `n` and observation windows.
+20. **Ignoring support dependency.** Self-service on paper still relies on operators; track manual interventions and ticket rates.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Vì sao số Component trong Software Catalog không thể đại diện cho hiệu quả tự phục vụ?
+**Question 1.** Why can Component counts in the Software Catalog not represent self-service effectiveness?
 
-*Gợi ý trả lời:* Entity count chỉ phản ánh inventory. Nó không cho biết task có hoàn tất, mất bao lâu, có cần hỗ trợ hay output có đạt chất lượng không.
+*Suggested answer:* Entity counts only reflect inventory. They do not reveal whether tasks finish, how long they take, whether support was required, or whether outputs meet quality bars.
 
-**Câu 2.** Với task tạo service, tại sao Scaffolder task completed chưa đủ?
+**Question 2.** For a service creation task, why is Scaffolder task completion insufficient?
 
-*Gợi ý trả lời:* Repository có thể chưa được publish đúng, catalog entity chưa hợp lệ, owner chưa resolve, CI chưa chạy hoặc TechDocs chưa có. Cần định nghĩa outcome theo mục tiêu sử dụng.
+*Suggested answer:* The repository might not be published properly, the catalog entity may be invalid, the owner may fail to resolve, CI may not have run, or TechDocs may be missing. Define outcomes around usability goals.
 
-**Câu 3.** Khác biệt giữa elapsed time và active time là gì?
+**Question 3.** What is the difference between elapsed time and active time?
 
-*Gợi ý trả lời:* Elapsed là toàn bộ thời gian từ start tới outcome, gồm queue và wait. Active time là tổng thời gian xử lý theo các stage được instrument. Cả hai có ích nhưng không thay thế nhau.
+*Suggested answer:* Elapsed time is total duration from start to outcome, including queues and waits. Active time is total processing time across instrumented stages. Both are useful and neither replaces the other.
 
-**Câu 4.** Vì sao cần báo cáo p50 và p90?
+**Question 4.** Why report both p50 and p90?
 
-*Gợi ý trả lời:* p50 mô tả task điển hình; p90 cho thấy nhóm task chậm và bottleneck ở đuôi phân phối. Mean đơn lẻ dễ bị outlier chi phối.
+*Suggested answer:* p50 represents the typical task; p90 reveals slow tasks and tail bottlenecks. Mean alone is easily distorted by outliers.
 
-**Câu 5.** Làm sao tránh completion rate bị thổi phồng?
+**Question 5.** How do you prevent completion rates from being inflated?
 
-*Gợi ý trả lời:* Định nghĩa denominator từ task eligible đã bắt đầu, giữ failure/cancel/unresolved riêng, không chỉ tính các task đã hoàn tất.
+*Suggested answer:* Base the denominator on eligible started tasks, track failures/cancellations/unresolved separately, and never count only completed tasks.
 
-**Câu 6.** Vì sao phải nối Backstage task với Git, CI và TechDocs?
+**Question 6.** Why must Backstage tasks correlate with Git, CI, and TechDocs?
 
-*Gợi ý trả lời:* Task engine chỉ biết automation step. Các hệ thống nguồn xác nhận repository, pipeline và docs thực sự đạt outcome.
+*Suggested answer:* The task engine only knows automation step status. Source systems verify that repositories, pipelines, and documentation genuinely achieved outcomes.
 
-**Câu 7.** Tại sao không nên dùng KPI thời gian để xếp hạng developer?
+**Question 7.** Why should duration KPIs never be used to rank developers?
 
-*Gợi ý trả lời:* Task mix và độ phức tạp khác nhau, dữ liệu có thể xâm phạm riêng tư và KPI tốc độ tạo động lực bỏ qua chất lượng. Dùng aggregate để tìm friction trong platform.
+*Suggested answer:* Task mixes and complexities vary, data raises privacy risks, and speed KPIs incentivize skipping quality. Use aggregations to find platform friction.
 
-**Câu 8.** Khi nào có thể nói một cải tiến portal đã làm task nhanh hơn?
+**Question 8.** When can you claim a portal improvement made tasks faster?
 
-*Gợi ý trả lời:* Khi task definition và cohort so sánh hợp lý, sample đủ, các thay đổi đồng thời được kiểm soát hoặc nêu rõ, và quality guardrails không xấu đi.
+*Suggested answer:* When task definitions and cohorts are comparable, sample sizes are sufficient, concurrent changes are controlled or disclosed, and quality guardrails do not degrade.
 
-## Kết luận
+## Conclusion
 
-Quản trị Developer Portal cần đo kết quả mà developer đạt được, không chỉ đếm số entity được đăng ký. Hãy định nghĩa task contract, ghi nhận lifecycle event, nối Backstage với Git, CI/CD và TechDocs, rồi đo elapsed time, queue/wait, completion rate, first-pass success và quality guardrails.
+Developer Portal governance requires measuring what developers accomplish, not merely counting registered entities. Define task contracts, record lifecycle events, connect Backstage with Git, CI/CD, and TechDocs, and track elapsed time, queue/wait times, completion rates, first-pass success, and quality guardrails.
 
-Dashboard tốt phải cho thấy task nào hoàn tất, mất bao lâu, bị kẹt ở bước nào và nhóm nào cần hỗ trợ. Hãy dùng p50/p90, sample size, cohort và data quality để tránh kết luận sai; bảo vệ quyền riêng tư và không biến KPI thành bảng xếp hạng cá nhân. Số liệu chỉ có giá trị khi dẫn tới một cải tiến cụ thể và kết quả được đo lại bằng phương pháp nhất quán.
-
+A strong dashboard reveals which tasks complete, how long they take, which step stalls them, and which teams need support. Use p50/p90, sample sizes, cohorts, and data quality checks to avoid misleading conclusions; protect privacy and never turn KPIs into individual leaderboards. Numbers deliver value only when they drive concrete improvements that are re-measured consistently.

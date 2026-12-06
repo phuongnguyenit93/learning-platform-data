@@ -1,61 +1,61 @@
-# Tạo dữ liệu bằng set_fact và nạp tệp bằng include_vars
+# Creating Data with `set_fact` and Loading Files with `include_vars`
 
-Khi tự động hóa cấu hình hạ tầng bằng Ansible, bạn thường cần nhiều hơn các biến cố định khai báo trong inventory. Ví dụ, cùng một playbook có thể triển khai môi trường `dev` và `prod`, tính địa chỉ ứng dụng từ hostname, hoặc kết hợp cấu hình chung với ngoại lệ của từng môi trường. Hai module **`ansible.builtin.set_fact`** và **`ansible.builtin.include_vars`** giúp xử lý những nhu cầu này ngay khi playbook đang chạy.
+When automating infrastructure configuration with Ansible, you often need more than static variables declared in inventory. For example, the same playbook may deploy `dev` and `prod` environments, compute application addresses from hostnames, or combine shared defaults with per-environment exceptions. The **`ansible.builtin.set_fact`** and **`ansible.builtin.include_vars`** modules address these needs at playbook runtime.
 
-- **`set_fact`**: tạo hoặc cập nhật biến gắn với từng host từ các giá trị và biểu thức Jinja2 tại thời điểm task thực thi.
-- **`include_vars`**: nạp biến từ tệp hoặc thư mục YAML/JSON trên **control node** tại thời điểm task thực thi; có thể chọn tệp động theo điều kiện hoặc biến môi trường.
+- **`set_fact`**: creates or updates variables attached to each host from values and Jinja2 expressions at task execution time.
+- **`include_vars`**: loads variables from YAML/JSON files or directories on the **control node** at task execution time; files can be selected dynamically based on conditions or environment variables.
 
-Bài học thuộc chương **Biến** của module Ansible về inventory, kết nối, playbook, modules và Jinja2. Mục tiêu là biết chọn đúng cơ chế tạo và nạp dữ liệu để playbook dễ bảo trì, tránh xung đột ưu tiên biến, quản lý bí mật với Vault và kiểm tra hành vi trước khi triển khai nhiều máy.
+This lesson belongs to the **Variables** chapter of the Ansible module covering inventory, connections, playbooks, modules, and Jinja2. The goal is to choose the right mechanism for creating and loading data so playbooks remain maintainable, avoid variable precedence conflicts, protect secrets with Vault, and validate behavior before deploying across multiple machines.
 
-**Sau bài học, bạn có thể:** viết task `set_fact` và `include_vars` đúng cú pháp FQCN; phân biệt biến động với biến khai báo trước; chọn đường dẫn file theo cấu trúc dự án; xác minh biến hiệu lực trên từng host; hiểu phạm vi host, độ ưu tiên và giới hạn cache; xử lý những lỗi thường gặp.
+**After this lesson, you will be able to:** write `set_fact` and `include_vars` tasks with proper FQCN syntax; distinguish dynamic variables from pre-declared variables; choose file paths based on project layout; verify effective variables per host; understand host scope, precedence, and caching limits; and troubleshoot common errors.
 
-## 1. Cần hiểu biến Ansible trước khi dùng hai module
+## 1. Understanding Ansible Variables Before Using These Two Modules
 
-Ansible có nhiều nguồn biến. Không phải mọi nguồn đều được đọc vào cùng một thời điểm hoặc có cùng độ ưu tiên.
+Ansible has many variable sources. Not all sources are read at the same time or share the same precedence.
 
-| Cơ chế | Dữ liệu xuất phát từ đâu? | Khi nào thích hợp? |
+| Mechanism | Where Does Data Come From? | When Is It Appropriate? |
 | --- | --- | --- |
-| `group_vars/`, `host_vars/` | File biến gắn với group/host trong inventory | Chính sách chung và ngoại lệ theo host, theo môi trường |
-| `vars:` | Biến khai báo trong play, block hoặc task | Giá trị đã biết khi viết playbook, trong phạm vi phù hợp |
-| `vars_files:` | Danh sách file biến khai báo tại play | Bộ file biến đã xác định cho play, cần ít điều khiển theo task |
-| `ansible.builtin.include_vars` | File hoặc thư mục được chọn khi task chạy | Nạp dữ liệu theo điều kiện, vòng lặp hoặc tên môi trường |
-| `ansible.builtin.set_fact` | Biểu thức và dữ liệu tính được tại lúc task chạy | Tạo giá trị dẫn xuất, hợp nhất cấu hình hoặc lưu trạng thái xử lý |
-| `register` | Kết quả trả về của một task | Đọc `stdout`, `rc`, `changed` hoặc dữ liệu module trả về |
-| `--extra-vars` / `-e` | Tham số truyền lúc chạy Ansible | Ghi đè cấu hình đầu vào có chủ đích; có độ ưu tiên rất cao |
+| `group_vars/`, `host_vars/` | Variable files bound to inventory groups/hosts | Shared policies and per-host or per-environment exceptions |
+| `vars:` | Variables declared in a play, block, or task | Values known when authoring the playbook, within that scope |
+| `vars_files:` | List of variable files declared on a play | A predetermined set of variable files for a play, needing little task-level control |
+| `ansible.builtin.include_vars` | File or directory selected when the task runs | Conditional loading, looped loading, or environment-driven selection |
+| `ansible.builtin.set_fact` | Expressions and data computed at task runtime | Derived values, merged configurations, or storing processing state |
+| `register` | Return value of a task | Reading `stdout`, `rc`, `changed`, or module return data |
+| `--extra-vars` / `-e` | Parameters passed when invoking Ansible | Intentional input overrides; very high precedence |
 
-Ví dụ, khi một task `stat` trả về thông tin tệp, bạn dùng **`register`** để lưu kết quả đó; nếu muốn biến đổi thông tin thành một giá trị như `config_present`, bạn có thể dùng **`set_fact`**. Nếu muốn đưa hàng chục thông số môi trường từ YAML vào play, **`include_vars`** giúp tránh viết lại chúng trong task.
+For instance, when a `stat` task returns file info, you use **`register`** to capture that result; if you want to transform it into a boolean like `config_present`, you can use **`set_fact`**. If you want to bring dozens of environment parameters from YAML into a play, **`include_vars`** avoids repeating them inside tasks.
 
-> Quy tắc thực hành: dùng inventory hoặc file biến cho **dữ liệu cấu hình ổn định**; dùng `include_vars` cho **thời điểm và nguồn nạp dữ liệu**; dùng `set_fact` cho **giá trị thực sự cần tính trong quá trình chạy**.
+> Practical rule: use inventory or variable files for **stable configuration data**; use `include_vars` to control **when and from where data is loaded**; use `set_fact` for **values that truly need to be computed at runtime**.
 
-## 2. Tạo dữ liệu bằng ansible.builtin.set_fact
+## 2. Creating Data with `ansible.builtin.set_fact`
 
-### 2.1. Cú pháp cơ bản
+### 2.1. Basic Syntax
 
-`set_fact` là module tích hợp trong `ansible-core`, gọi bằng FQCN `ansible.builtin.set_fact`:
+`set_fact` is a built-in module in `ansible-core`, invoked via FQCN `ansible.builtin.set_fact`:
 
 ```yaml
 ---
-- name: Tao bien khi playbook chay
+- name: Create variables while playbook runs
   hosts: all
   gather_facts: false
 
   tasks:
-    - name: Tao ten hien thi theo host
+    - name: Create display name per host
       ansible.builtin.set_fact:
         display_name: "node-{{ inventory_hostname }}"
 
-    - name: In bien vua tao
+    - name: Print newly created variable
       ansible.builtin.debug:
         msg: "{{ display_name }}"
 ```
 
-`inventory_hostname` là tên host trong inventory. Mỗi host sẽ có `display_name` riêng, ví dụ `node-web01` và `node-web02`. Task `set_fact` **không đổi hostname hệ điều hành**, không tạo file trên máy đích và không ghi cấu hình trực tiếp; nó tạo biến Ansible trong ngữ cảnh thực thi.
+`inventory_hostname` is the host's name in the inventory. Each host gets its own `display_name`, such as `node-web01` and `node-web02`. A `set_fact` task **does not change the OS hostname**, create files on the target machine, or write configuration directly; it creates an Ansible variable in the execution context.
 
-Thông thường các biến được tạo bởi `set_fact` được dùng cho **các task tiếp theo** của cùng host trong lần chạy playbook đó. Giá trị được tính và gán khi task chạy, thay vì trở thành một biểu thức tự tính lại liên tục nếu biến nguồn sau đó thay đổi.
+Typically, variables created by `set_fact` are used by **subsequent tasks** on the same host within that playbook run. The value is evaluated and assigned when the task executes, rather than acting as a live expression that automatically recalculates if source variables change later.
 
-### 2.2. Tính toán bằng Jinja2
+### 2.2. Computing with Jinja2
 
-Giả sử bạn có các biến sau:
+Suppose you have the following variables:
 
 ```yaml
 vars:
@@ -64,33 +64,33 @@ vars:
   environment_name: dev
 ```
 
-Bạn có thể tạo dữ liệu dẫn xuất:
+You can derive new data:
 
 ```yaml
-- name: Tinh gia tri su dung trong task sau
+- name: Compute values for later tasks
   ansible.builtin.set_fact:
     effective_port: "{{ (base_port | int) + (port_offset | int) }}"
     service_label: "{{ environment_name }}-{{ inventory_hostname }}"
 ```
 
-Sau task, `effective_port` biểu diễn giá trị tính được `8081`; `service_label` mang tên môi trường và host. Bộ lọc `int` giúp ép kiểu trước phép cộng khi giá trị đầu vào có thể là chuỗi (ví dụ nhận từ tham số CLI).
+After this task, `effective_port` represents the computed value `8081`; `service_label` carries the environment name and host. The `int` filter casts values before addition in case inputs arrive as strings (e.g., from CLI arguments).
 
-Nếu đầu vào có thể thiếu, dùng `default` **khi thực sự có một mặc định hợp lệ**:
+If an input may be missing, use `default` **when a valid fallback truly exists**:
 
 ```yaml
-- name: Lay cong neu khong co gia tri cau hinh
+- name: Use fallback port if no configured value exists
   ansible.builtin.set_fact:
     effective_port: "{{ app_port | default(8080) | int }}"
 ```
 
-Không nên dùng `default` để che giấu lỗi thiếu biến bắt buộc. Với giá trị cần có, ưu tiên `ansible.builtin.assert` để báo lỗi rõ ràng.
+Do not use `default` to mask missing required variables. For required values, prefer `ansible.builtin.assert` to fail with a clear message.
 
-### 2.3. Tạo dictionary và list
+### 2.3. Creating Dictionaries and Lists
 
-`set_fact` có thể tạo cấu trúc dữ liệu, không chỉ một chuỗi:
+`set_fact` can create structured data, not just strings:
 
 ```yaml
-- name: Tao cau hinh logic cho tung host
+- name: Build logical configuration per host
   ansible.builtin.set_fact:
     runtime_config:
       host: "{{ inventory_hostname }}"
@@ -102,23 +102,23 @@ Không nên dùng `default` để che giấu lỗi thiếu biến bắt buộc. 
         - 172.16.0.0/12
 ```
 
-Truy cập các trường sau đó:
+Accessing fields afterward:
 
 ```yaml
-- name: Xem port
+- name: Inspect port
   ansible.builtin.debug:
     msg: "{{ runtime_config.service_name }} listen={{ runtime_config.listen_port }}"
 
-- name: Xem danh sach mang duoc phep
+- name: Inspect allowed network list
   ansible.builtin.debug:
     var: runtime_config.allowed_networks
 ```
 
-Cấu trúc có tên như `runtime_config` giảm nguy cơ va chạm với những biến quá chung chung (`port`, `name`, `path`) khi nhiều roles cùng chạy trên một host.
+A named structure like `runtime_config` reduces the risk of colliding with overly generic variable names (`port`, `name`, `path`) when multiple roles run on the same host.
 
-### 2.4. Hợp nhất cấu hình bằng combine
+### 2.4. Merging Configuration with `combine`
 
-Giả sử bạn có cấu hình mặc định và phần ghi đè theo môi trường:
+Suppose you have default settings and environment-specific overrides:
 
 ```yaml
 vars:
@@ -133,16 +133,16 @@ vars:
       port: 8443
 ```
 
-Nếu muốn **giữ nguyên** trường `server.tls_enabled` và chỉ ghi đè `server.port`, có thể dùng bộ lọc Jinja2 `combine` với `recursive=True`:
+If you want to **preserve** `server.tls_enabled` and override only `server.port`, you can use the Jinja2 `combine` filter with `recursive=True`:
 
 ```yaml
-- name: Hop nhat cau hinh theo cau truc long nhau
+- name: Merge nested configuration structures
   ansible.builtin.set_fact:
     effective_config: >-
       {{ default_config | combine(environment_overrides, recursive=True) }}
 ```
 
-Kết quả dự kiến:
+Expected result:
 
 ```yaml
 server:
@@ -152,36 +152,36 @@ logging:
   level: INFO
 ```
 
-Cách hợp nhất này được chỉ định **tường minh bằng filter**. Đừng nhầm nó với quy tắc ưu tiên biến của Ansible: khi một nguồn có ưu tiên cao định nghĩa lại một biến dictionary cùng tên, bạn không nên mặc định Ansible sẽ hợp nhất sâu từng khóa con.
+This merge is **explicitly requested via the filter**. Do not confuse it with Ansible's variable precedence: when a higher-precedence source redefines a dictionary variable with the same name, you must not assume Ansible will deep-merge subkeys automatically.
 
-### 2.5. set_fact khác register ở điểm nào?
+### 2.5. How Does `set_fact` Differ from `register`?
 
-Ví dụ, muốn kiểm tra xem file cấu hình có tồn tại:
+Suppose you want to check whether a configuration file exists:
 
 ```yaml
-- name: Kiem tra file
+- name: Check file
   ansible.builtin.stat:
     path: /etc/os-release
   register: os_release_result
 
-- name: Chuyen ket qua thanh bien nghiep vu
+- name: Convert result into a business variable
   ansible.builtin.set_fact:
     os_release_present: "{{ os_release_result.stat.exists | default(false) }}"
 
-- name: In gia tri da xu ly
+- name: Print processed value
   ansible.builtin.debug:
     var: os_release_present
 ```
 
-`register` giữ **kết quả module**, trong đó có thể có `stat`, `changed`, `failed` hoặc các trường khác. `set_fact` tạo **biến mới do bạn đặt tên**. Cả hai đều có phạm vi liên quan đến host, nhưng không thay thế hoàn toàn vai trò của nhau.
+`register` holds a **module result**, which may include `stat`, `changed`, `failed`, or other fields. `set_fact` creates **new variables that you name**. Both are host-scoped, but neither fully replaces the other's role.
 
-Ví dụ trên cần có máy đích đủ điều kiện để chạy `stat`; các ví dụ chỉ dùng `set_fact` và `debug` trong lab ở mục 5 có thể chạy với kết nối local.
+The example above requires an eligible target host to run `stat`; the lab examples using only `set_fact` and `debug` in Section 5 can run on a local connection.
 
-## 3. Nạp dữ liệu bằng ansible.builtin.include_vars
+## 3. Loading Data with `ansible.builtin.include_vars`
 
-### 3.1. Nạp một file YAML
+### 3.1. Loading a Single YAML File
 
-Giả sử dự án có file `vars/app.yml`:
+Suppose the project has `vars/app.yml`:
 
 ```yaml
 ---
@@ -190,72 +190,72 @@ app_port: 8080
 log_level: INFO
 ```
 
-Dùng `include_vars`:
+Using `include_vars`:
 
 ```yaml
-- name: Nap bien ung dung tu file
+- name: Load application variables from file
   ansible.builtin.include_vars:
     file: vars/app.yml
 
-- name: Doc bien vua nap
+- name: Read loaded variables
   ansible.builtin.debug:
     msg: "{{ app_name }}:{{ app_port }}"
 ```
 
-Trong trường hợp này, các khóa trong `vars/app.yml` (`app_name`, `app_port`, `log_level`) trở thành biến mà các task tiếp theo có thể tham chiếu.
+In this case, the keys in `vars/app.yml` (`app_name`, `app_port`, `log_level`) become variables that subsequent tasks can reference.
 
-**Điểm thiết yếu:** `include_vars` lấy file từ môi trường chạy Ansible (control node, hoặc execution environment) theo cơ chế tìm đường dẫn của Ansible. Nó **không tự SSH vào managed node để đọc file nằm trên máy đích**. Nếu muốn đọc nội dung file từ máy đích, bạn cần module phù hợp khác, ví dụ `slurp` trong trường hợp thích hợp.
+**Crucial point:** `include_vars` reads files from the Ansible execution environment (control node or execution environment) via Ansible's file lookup rules. It **does not SSH into the managed node to read files on the target host**. If you need to read file contents from a managed node, use an appropriate module such as `slurp` where suitable.
 
-### 3.2. Dùng name để giữ biến trong một namespace
+### 3.2. Using `name` to Keep Variables in a Namespace
 
-Khi nạp nhiều file, dễ gặp những khóa phổ biến như `port` hoặc `name`. Tham số `name` giúp gom các khóa nạp được vào một dictionary thay vì rải ở cấp cao nhất:
+When loading multiple files, common keys such as `port` or `name` can easily collide. The `name` parameter groups loaded keys into a single dictionary instead of placing them at the top level:
 
 ```yaml
-- name: Nap bien co namespace
+- name: Load variables into a namespace
   ansible.builtin.include_vars:
     file: vars/app.yml
     name: app_config
 
-- name: Xem cau hinh ung dung
+- name: View application configuration
   ansible.builtin.debug:
     msg: "{{ app_config.app_name }}:{{ app_config.app_port }}"
 ```
 
-Lúc này, các trường được dùng qua `app_config.app_name`, `app_config.app_port`. Việc nạp bằng `name: app_config` **không đồng nghĩa** tự tạo biến cấp cao nhất `app_port`.
+Fields are now accessed as `app_config.app_name` and `app_config.app_port`. Loading with `name: app_config` **does not** create a top-level `app_port` variable.
 
-Đây là quy ước phù hợp với cấu hình lớn: đặt tên dictionary theo mục đích (`app_config`, `db_config`, `feature_config`) và truy cập các giá trị dưới dictionary tương ứng.
+This is a clean convention for large configurations: name dictionaries by purpose (`app_config`, `db_config`, `feature_config`) and access values beneath their respective dictionaries.
 
-### 3.3. Chọn tệp động theo môi trường
+### 3.3. Dynamically Selecting Files by Environment
 
-`include_vars` là một **task**, nên có thể dùng biểu thức Jinja2, điều kiện `when` và vòng lặp giống nhiều task khác.
+`include_vars` is a **task**, so it can use Jinja2 expressions, `when` conditionals, and loops just like other tasks.
 
 ```yaml
-- name: Nap file theo moi truong
+- name: Load file by environment
   ansible.builtin.include_vars:
     file: "vars/env/{{ target_env }}.yml"
     name: environment_config
 ```
 
-Với `target_env: dev`, task nạp `vars/env/dev.yml`; với `target_env: prod`, task nạp `vars/env/prod.yml`.
+With `target_env: dev`, the task loads `vars/env/dev.yml`; with `target_env: prod`, it loads `vars/env/prod.yml`.
 
-Nếu `target_env` nhận từ CLI hoặc nguồn không hoàn toàn tin cậy, **kiểm tra danh sách giá trị được phép** trước khi dùng biến tạo đường dẫn:
+If `target_env` comes from the CLI or an untrusted source, **validate against an allowlist** before using the variable to construct a file path:
 
 ```yaml
-- name: Xac minh moi truong duoc ho tro
+- name: Verify supported environment
   ansible.builtin.assert:
     that:
       - target_env in ['dev', 'prod']
-    fail_msg: "Chi ho tro dev hoac prod"
+    fail_msg: "Only dev or prod is supported"
 ```
 
-Không ghép tên file từ dữ liệu tùy ý rồi nạp thẳng; input có thể gây nạp sai file hoặc khiến playbook xử lý dữ liệu ngoài phạm vi dự kiến.
+Never build file paths directly from arbitrary input and load them unchecked; bad input can load the wrong file or cause the playbook to process unintended data.
 
-### 3.4. Nạp cả thư mục
+### 3.4. Loading an Entire Directory
 
-Có thể dùng tham số `dir` thay cho `file`:
+You can use the `dir` parameter instead of `file`:
 
 ```yaml
-- name: Nap cac file cau hinh tinh nang
+- name: Load feature configuration files
   ansible.builtin.include_vars:
     dir: vars/features
     extensions:
@@ -264,15 +264,15 @@ Có thể dùng tham số `dir` thay cho `file`:
     name: feature_config
 ```
 
-Ansible sẽ đọc các file phù hợp trong thư mục và hợp nhất biến theo cách của module `include_vars`. Module hỗ trợ các tùy chọn như `depth` (độ sâu tìm kiếm), `files_matching` (lọc theo tên file) và `ignore_files` (bỏ qua một số file); kiểm tra tài liệu của phiên bản đang dùng khi cần.
+Ansible reads matching files in the directory and merges variables according to `include_vars` rules. The module supports options such as `depth` (search depth), `files_matching` (filename filter), and `ignore_files` (files to skip); check the documentation for your installed version when needed.
 
-**Không nên định nghĩa cùng một khóa trong nhiều file rồi dựa vào thứ tự đọc** để quyết định giá trị cuối cùng. Nếu nhiều file chứa `app_port`, hãy tách phạm vi, đổi tên khóa hoặc quy định quá trình hợp nhất cụ thể. Việc nạp theo thư mục mặc định có thể đi vào các thư mục con; chọn `depth` rõ ràng khi cấu trúc có nhiều tầng.
+**Do not define the same key across multiple files and rely on load order** to pick the final value. If multiple files contain `app_port`, separate scopes, rename keys, or define an explicit merge process. Directory loading may recurse into subdirectories by default; set `depth` explicitly when a directory has multiple levels.
 
-### 3.5. Đường dẫn tương đối phụ thuộc vị trí task
+### 3.5. Relative Paths Depend on Task Location
 
-Với task `include_vars` viết trực tiếp trong playbook, đường dẫn tương đối thường được tìm theo ngữ cảnh thư mục playbook. Khi task nằm trong role, Ansible ưu tiên cách tìm file theo cấu trúc của role, trong đó thư mục `vars/` của role là nơi thường dùng cho `include_vars`.
+For an `include_vars` task written directly in a playbook, relative paths are normally resolved relative to the playbook directory. When the task lives inside a role, Ansible searches according to role structure, where the role's `vars/` directory is the standard location for `include_vars`.
 
-Ví dụ role:
+Role example:
 
 ```text
 roles/
@@ -283,98 +283,98 @@ roles/
       tuning.yml
 ```
 
-Task trong `roles/web/tasks/main.yml` có thể viết:
+A task in `roles/web/tasks/main.yml` can write:
 
 ```yaml
-- name: Nap bien cua role
+- name: Load role variables
   ansible.builtin.include_vars:
     file: tuning.yml
     name: web_tuning
 ```
 
-Ansible tìm file theo cơ chế tìm đường dẫn của role. Tránh phụ thuộc vào **thư mục hiện hành của terminal** để đoán file nào sẽ được nạp; khi phát sinh lỗi đường dẫn, kiểm tra vị trí task, loại `file`/`dir`, vị trí file thật và ngữ cảnh role/playbook.
+Ansible locates the file using role path resolution. Avoid guessing which file will load based on the **terminal's current working directory**; when path errors occur, check the task location, `file`/`dir` parameter, actual file placement, and role/playbook context.
 
-### 3.6. include_vars và vars_files khác nhau thế nào?
+### 3.6. How Do `include_vars` and `vars_files` Differ?
 
-`vars_files` là từ khóa cấp **play**, còn `include_vars` là một **task**:
+`vars_files` is a **play-level** keyword, whereas `include_vars` is a **task**:
 
 ```yaml
 ---
-- name: Vi du vars_files
+- name: vars_files example
   hosts: all
   vars_files:
     - vars/app.yml
   tasks:
-    - name: In ten ung dung
+    - name: Print application name
       ansible.builtin.debug:
         var: app_name
 ```
 
-So với:
+Compared to:
 
 ```yaml
 ---
-- name: Vi du include_vars
+- name: include_vars example
   hosts: all
   tasks:
-    - name: Nap bien khi den task
+    - name: Load variables when task runs
       ansible.builtin.include_vars:
         file: vars/app.yml
-    - name: In ten ung dung
+    - name: Print application name
       ansible.builtin.debug:
         var: app_name
 ```
 
-Hai cách có thể mang đến cùng giá trị khi cấu hình đơn giản, nhưng **thời điểm và ngữ cảnh** khác nhau. `include_vars` đặc biệt phù hợp khi cần nạp tùy điều kiện, nạp nhiều file trong vòng lặp hoặc quyết định tên file sau khi một task trước đó đã tính toán biến.
+Both approaches can yield the same values for simple setups, but their **timing and context** differ. `include_vars` is especially suited when you need conditional loading, looped loading of multiple files, or deciding a filename after an earlier task computes a variable.
 
-## 4. Thời điểm thực thi và phạm vi biến
+## 4. Execution Timing and Variable Scope
 
-### 4.1. Dữ liệu chỉ có sau task tạo/nạp
+### 4.1. Data Exists Only After the Task Creates or Loads It
 
-Các task chạy theo thứ tự được khai báo trong play. Ví dụ:
+Tasks execute in the order declared in the play. Example:
 
 ```yaml
 tasks:
-  - name: Tao bien moi
+  - name: Create new variable
     ansible.builtin.set_fact:
       build_label: "release-{{ inventory_hostname }}"
 
-  - name: Dung bien vua tao
+  - name: Use newly created variable
     ansible.builtin.debug:
       var: build_label
 ```
 
-Nếu đảo thứ tự và tham chiếu `build_label` trước task `set_fact`, Ansible có thể báo biến chưa được định nghĩa. Tương tự, `include_vars` phải được thực thi trước khi một task cần dùng những biến mà file đó cung cấp.
+If you reverse the order and reference `build_label` before the `set_fact` task, Ansible may report an undefined variable. Likewise, `include_vars` must execute before any task that consumes the variables that file provides.
 
-Một task bị **`when` bỏ qua** sẽ không tạo/nạp biến như bạn kỳ vọng. Khi có nhánh điều kiện, nên xác định rõ biến có thể tồn tại hay không; dùng `assert` khi dữ liệu đó bắt buộc.
+A task **skipped by `when`** will not create or load variables as expected. When conditional branches exist, clarify whether the variable might be absent; use `assert` when the data is mandatory.
 
-### 4.2. set_fact gắn với host hiện tại
+### 4.2. `set_fact` Is Scoped to the Current Host
 
-Giả sử inventory có `web01` và `web02`:
+Suppose the inventory contains `web01` and `web02`:
 
 ```yaml
-- name: Tao nhan rieng cho tung host
+- name: Create per-host label
   ansible.builtin.set_fact:
     host_label: "{{ inventory_hostname }}-ready"
 ```
 
-Giá trị `host_label` của `web01` là `web01-ready`, còn của `web02` là `web02-ready`. `set_fact` không tạo biến global dùng chung cho mọi host theo nghĩa một giá trị duy nhất.
+`host_label` on `web01` is `web01-ready`, while on `web02` it is `web02-ready`. `set_fact` does not create a single shared global variable across all hosts.
 
-Trong những trường hợp phù hợp, có thể tra biến của host khác qua `hostvars['web02']['host_label']`, **nhưng chỉ khi biến đã được tạo cho host đó**. Đừng dựa vào thứ tự chạy song song để đọc dữ liệu chưa sẵn sàng từ host khác, nhất là khi dùng `serial` hoặc chia nhóm thực thi.
+Where appropriate, you can read another host's variable via `hostvars['web02']['host_label']`, **but only once that host has created the variable**. Do not rely on parallel execution order to read unready data from another host, especially when using `serial` or batching.
 
-`include_vars` cũng được chạy theo ngữ cảnh host đang được xử lý: file được nạp vào biến dành cho host đó. Có thể cho các host nạp file khác nhau qua điều kiện và biến riêng, nhưng phải kiểm tra để tránh dữ liệu môi trường bị trộn lẫn.
+`include_vars` also runs in the context of each host being processed: the file is loaded into that host's variables. You can have different hosts load different files via conditions and per-host variables, but validate carefully so environment data does not get mixed up.
 
-### 4.3. Chạy lại playbook có giữ biến không?
+### 4.3. Do Variables Persist Across Separate Playbook Runs?
 
-Mặc định, các biến do `set_fact` tạo ra tồn tại trong **lần chạy Ansible hiện tại** và có thể dùng ở những play tiếp theo trong cùng lần chạy cho host đó. Chúng **không tự trở thành một tệp cấu hình trên máy đích**, cũng không tự tồn tại vĩnh viễn qua một lần chạy `ansible-playbook` mới.
+By default, variables created by `set_fact` exist for the **current Ansible execution** and remain available in subsequent plays of that same run for that host. They **do not automatically become configuration files on target hosts**, nor do they persist automatically into a brand-new `ansible-playbook` run.
 
-Nếu muốn dữ liệu dùng lại qua nhiều lần chạy, cần cân nhắc **fact caching**, nguồn dữ liệu bền vững hoặc file cấu hình được quản lý có chủ đích. Phần `cacheable` sẽ được giải thích riêng ở mục 7.
+If you need data reused across runs, consider **fact caching**, persistent data stores, or deliberately managed configuration files. The `cacheable` parameter is covered separately in Section 7.
 
-## 5. Thực hành trọn vẹn: nạp dev/prod rồi tạo cấu hình hiệu lực
+## 5. End-to-End Practice: Loading `dev`/`prod` and Building Effective Config
 
-Ví dụ này thiết kế để **chạy được trên localhost** với một inventory nhỏ, không cần VM bên ngoài hoặc thay đổi file cấu hình hệ thống. Bạn vẫn sử dụng đúng cấu trúc playbook, FQCN và Jinja2 như khi quản lý nhiều máy Linux qua SSH.
+This example is designed to **run on localhost** with a small inventory, requiring no external VMs or OS file modifications. You still use the exact playbook structure, FQCNs, and Jinja2 as when managing multiple Linux hosts over SSH.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 ansible-variables-lab/
@@ -394,9 +394,9 @@ File `inventory.ini`:
 localhost ansible_connection=local
 ```
 
-`ansible_connection=local` yêu cầu Ansible chạy các thao tác cần thực thi trên control node. Trong bài này, các task chính là `include_vars`, `set_fact`, `assert` và `debug`, không thay đổi trạng thái hệ điều hành.
+`ansible_connection=local` tells Ansible to run tasks on the control node. In this lab, the tasks are `include_vars`, `set_fact`, `assert`, and `debug`, leaving OS state unchanged.
 
-### 5.2. Khai báo file biến chung
+### 5.2. Declare the Shared Variable File
 
 File `vars/common.yml`:
 
@@ -407,9 +407,9 @@ base_dir: /opt/demo-api
 health_path: /health
 ```
 
-Đây là thông số **ổn định** của ứng dụng. Không cần đặt lại chúng trong mỗi file môi trường.
+These are **stable** application parameters. There is no need to duplicate them in each environment file.
 
-### 5.3. Tạo dữ liệu dev và prod
+### 5.3. Create `dev` and `prod` Data
 
 File `vars/env/dev.yml`:
 
@@ -431,13 +431,13 @@ replicas: 3
 enable_debug: false
 ```
 
-Cả hai tệp có **cùng cấu trúc biến**, chỉ khác giá trị. Điều này giúp playbook tạo `effective_config` bằng cùng một công thức, thay vì phải viết hai nhánh cấu hình gần giống nhau.
+Both files share the **same variable schema**, differing only in values. This lets the playbook construct `effective_config` using one formula rather than two nearly identical configuration branches.
 
-### 5.4. Viết playbook site.yml
+### 5.4. Write `site.yml`
 
 ```yaml
 ---
-- name: Tao cau hinh ung dung tu file bien
+- name: Build application configuration from variable files
   hosts: lab
   gather_facts: false
 
@@ -445,30 +445,30 @@ Cả hai tệp có **cùng cấu trúc biến**, chỉ khác giá trị. Điều
     target_env: dev
 
   tasks:
-    - name: Chi cho phep chon moi truong hop le
+    - name: Allow only valid environments
       ansible.builtin.assert:
         that:
           - target_env in ['dev', 'prod']
-        fail_msg: "target_env phai la dev hoac prod"
+        fail_msg: "target_env must be dev or prod"
 
-    - name: Nap bien chung
+    - name: Load common variables
       ansible.builtin.include_vars:
         file: vars/common.yml
         name: common_config
 
-    - name: Nap bien cua moi truong da chon
+    - name: Load variables for selected environment
       ansible.builtin.include_vars:
         file: "vars/env/{{ target_env }}.yml"
         name: env_config
 
-    - name: Kiem tra port hop le
+    - name: Validate port range
       ansible.builtin.assert:
         that:
           - "(env_config.app_port | int) >= 1"
           - "(env_config.app_port | int) <= 65535"
-        fail_msg: "app_port phai nam trong khoang 1..65535"
+        fail_msg: "app_port must be between 1 and 65535"
 
-    - name: Tao cau hinh cuoi cung
+    - name: Build final configuration
       ansible.builtin.set_fact:
         effective_config:
           service: "{{ common_config.service_name }}"
@@ -479,25 +479,25 @@ Cả hai tệp có **cùng cấu trúc biến**, chỉ khác giá trị. Điều
           work_dir: "{{ common_config.base_dir }}"
           health_path: "{{ common_config.health_path }}"
 
-    - name: In cau hinh hieu luc
+    - name: Print effective configuration
       ansible.builtin.debug:
         var: effective_config
 ```
 
-**Ý nghĩa từng task:**
+**Purpose of each task:**
 
-1. `assert` từ chối `target_env` ngoài danh sách cho phép trước khi tên đó được dùng tạo đường dẫn file.
-2. `include_vars` nạp `common.yml` vào dictionary `common_config`.
-3. `include_vars` tiếp tục nạp đúng file `dev.yml` hoặc `prod.yml` vào `env_config`.
-4. `assert` kiểm tra port trước khi dữ liệu được sử dụng cho triển khai cấu hình.
-5. `set_fact` tạo dictionary `effective_config` bằng cách kết hợp dữ liệu hai nguồn.
-6. `debug` cho thấy giá trị đang được sử dụng, hỗ trợ kiểm tra trước khi triển khai thật.
+1. `assert` rejects any `target_env` outside the allowlist before it is used to construct a file path.
+2. `include_vars` loads `common.yml` into the `common_config` dictionary.
+3. `include_vars` loads either `dev.yml` or `prod.yml` into `env_config`.
+4. `assert` validates the port before the data is used for configuration deployment.
+5. `set_fact` constructs the `effective_config` dictionary by combining data from both sources.
+6. `debug` displays the active values to support pre-deployment inspection.
 
-Trong tình huống này, **không có task ghi file hoặc chạy service trên Linux**. Việc in `effective_config` là bằng chứng mô hình dữ liệu đã được nạp và tính đúng, chứ chưa phải bằng chứng một ứng dụng đã được cấu hình.
+In this lab, **no task writes files or starts services on Linux**. Printing `effective_config` proves the data model loaded and computed properly, not that an application has been configured.
 
-### 5.5. Kiểm tra cú pháp và chạy
+### 5.5. Check Syntax and Run
 
-Từ thư mục `ansible-variables-lab/`:
+From `ansible-variables-lab/`:
 
 ```bash
 ansible --version
@@ -506,7 +506,7 @@ ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml
 ```
 
-Với `target_env: dev`, kết quả debug **về mặt giá trị** tương đương:
+With `target_env: dev`, the debug output **by value** is equivalent to:
 
 ```yaml
 effective_config:
@@ -519,46 +519,46 @@ effective_config:
   health_path: /health
 ```
 
-Định dạng hiển thị và kiểu biểu diễn số/boolean trong callback có thể khác tùy phiên bản và cấu hình Ansible; hãy kiểm tra **ý nghĩa giá trị** chứ không phụ thuộc vào thứ tự từng dòng output.
+Formatting and how callbacks display numbers or booleans can vary across Ansible versions and settings; verify the **semantic values** rather than relying on exact line formatting.
 
-Chạy lại với `prod` bằng cách ghi đè biến đầu vào:
+Re-run for `prod` by overriding the input variable:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml -e 'target_env=prod'
 ```
 
-Khi đó bạn kỳ vọng `environment: prod`, `listen_port: 9080`, `replicas: 3` và `debug: false`. Vì `target_env` đến từ extra vars, giá trị CLI ghi đè `target_env: dev` ở play.
+You should expect `environment: prod`, `listen_port: 9080`, `replicas: 3`, and `debug: false`. Because `target_env` comes from extra vars, the CLI value overrides the play's `target_env: dev`.
 
-Thử đầu vào không hợp lệ để thấy `assert` dừng sớm:
+Test invalid input to see `assert` fail early:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml -e 'target_env=unknown'
 ```
 
-Kết quả kỳ vọng là task xác nhận môi trường **`FAILED`** với thông báo rõ ràng, và các task nạp file không được chạy. Đây là lỗi dự kiến của bài lab; không có lý do tạo file `vars/env/unknown.yml`.
+The environment validation task is expected to report **`FAILED`** with a clear message, and file-loading tasks do not run. This failure is intentional in the lab; do not create a `vars/env/unknown.yml` file.
 
-### 5.6. Dùng kết quả trong task cấu hình thật
+### 5.6. Using the Result in Real Configuration Tasks
 
-Khi đã có `effective_config`, một role có thể tham chiếu các trường như:
+Once `effective_config` exists, a role can reference its fields like this:
 
 ```yaml
-- name: In endpoint du kien
+- name: Print expected endpoint
   ansible.builtin.debug:
     msg: >-
       http://127.0.0.1:{{ effective_config.listen_port }}{{ effective_config.health_path }}
 ```
 
-Trong dự án triển khai thật, bạn sẽ truyền dữ liệu đó cho các module phù hợp như `ansible.builtin.template`, `ansible.builtin.copy`, `ansible.builtin.package` hoặc module dịch vụ. Hãy áp dụng mô hình **kiểm tra dữ liệu trước → kiểm tra thay đổi → triển khai giới hạn host → xác minh**, thay vì dùng `set_fact` để thay cho các module quản lý trạng thái hệ thống.
+In a real deployment project, you pass that data into appropriate modules such as `ansible.builtin.template`, `ansible.builtin.copy`, `ansible.builtin.package`, or service modules. Follow the workflow **validate data first → preview changes → roll out to limited hosts → verify**, rather than using `set_fact` as a substitute for state-managing modules.
 
-## 6. Thứ tự ưu tiên: include_vars và set_fact có ghi đè biến cũ không?
+## 6. Precedence: Do `include_vars` and `set_fact` Override Older Variables?
 
-Trong cùng một playbook, nhiều nguồn có thể định nghĩa một khóa giống nhau. Với các mức ưu tiên thông thường, biến do **`include_vars` nạp ở task** có ưu tiên cao hơn nhiều biến inventory và biến play; biến do **`set_fact` tạo trong lần chạy** thường có ưu tiên cao hơn biến từ `include_vars`; **`--extra-vars`** có độ ưu tiên rất cao.
+Within the same playbook, multiple sources can define the same key. Under typical precedence levels, variables loaded by **`include_vars` in a task** take precedence over many inventory and play variables; variables created at runtime by **`set_fact`** normally take precedence over `include_vars`; and **`--extra-vars`** has very high precedence.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
-- name: Minh hoa uu tien bien
+- name: Illustrate variable precedence
   hosts: lab
   gather_facts: false
 
@@ -566,32 +566,32 @@ Ví dụ:
     app_port: 8000
 
   tasks:
-    - name: Nap file co app_port 8081
+    - name: Load file containing app_port 8081
       ansible.builtin.include_vars:
         file: vars/env/dev.yml
 
-    - name: Tao app_port 9000 khi runtime
+    - name: Set app_port 9000 at runtime
       ansible.builtin.set_fact:
         app_port: 9000
 
-    - name: In app_port dang hieu luc
+    - name: Print effective app_port
       ansible.builtin.debug:
         var: app_port
 ```
 
-Trong ví dụ riêng này, `debug` thông thường sẽ nhìn thấy **`9000`** vì biến `set_fact` đã đặt một giá trị có ưu tiên cao hơn. Nếu chạy kèm `-e 'app_port=9999'`, giá trị hiển thị thường là **`9999`** do extra vars ưu tiên cao hơn nữa.
+In this specific example, `debug` normally sees **`9000`** because `set_fact` set a higher-precedence value. If you run with `-e 'app_port=9999'`, the displayed value is typically **`9999`** because extra vars rank even higher.
 
-Tuy nhiên, **không nên dùng việc ghi đè lặp lại cùng tên như một thiết kế chính**. Đặt cấu hình nguồn trong dictionary riêng (`app_config`, `env_config`) rồi tạo `effective_config` rõ ràng sẽ dễ đọc, dễ review và ít bất ngờ hơn.
+However, **do not rely on repeatedly overriding the same variable name as a primary design pattern**. Putting source configurations in separate dictionaries (`app_config`, `env_config`) and explicitly building `effective_config` is cleaner, easier to review, and far less surprising.
 
-### 6.1. Độ ưu tiên không chỉ phụ thuộc task chạy sau
+### 6.1. Precedence Does Not Simply Mean "Last Task Wins"
 
-Một trực giác sai thường gặp là “task khai báo sau cùng luôn thắng”. Quy tắc thực tế là **cấp ưu tiên biến** và ngữ cảnh thực thi quyết định giá trị nhìn thấy. Task sau không nhất thiết ghi đè được biến từ nguồn có độ ưu tiên cao hơn, ví dụ giá trị được truyền qua `--extra-vars`.
+A common misconception is that "whichever task runs last always wins." In reality, **variable precedence levels** and execution context determine the effective value. A later task cannot necessarily override a variable from a higher-precedence source, such as a value passed via `--extra-vars`.
 
-Cần tham chiếu thứ tự ưu tiên biến của đúng phiên bản Ansible khi phải xử lý xung đột phức tạp giữa role defaults, inventory vars, play vars, `include_vars`, `set_fact`, role parameters và extra vars.
+Consult the variable precedence table for your specific Ansible version when resolving complex conflicts among role defaults, inventory vars, play vars, `include_vars`, `set_fact`, role parameters, and extra vars.
 
-### 6.2. Dictionary có thể bị thay toàn bộ
+### 6.2. Dictionaries Can Be Replaced Wholesale
 
-Ví dụ inventory chứa:
+Suppose inventory contains:
 
 ```yaml
 app_config:
@@ -600,88 +600,88 @@ app_config:
     level: INFO
 ```
 
-Sau đó một nguồn ưu tiên cao hơn khai báo:
+Then a higher-precedence source declares:
 
 ```yaml
 app_config:
   port: 9080
 ```
 
-Đừng mặc định `app_config.logging.level` vẫn tồn tại do Ansible tự hợp nhất các dictionary từ mọi nguồn. Nếu muốn hợp nhất cấu trúc lồng nhau, hãy dùng các dictionary **tên khác nhau** và phép `combine(..., recursive=True)` một cách chủ đích.
+Do not assume `app_config.logging.level` still exists because Ansible automatically merges dictionaries across sources. To merge nested structures, use **differently named** dictionaries and apply `combine(..., recursive=True)` intentionally.
 
-## 7. cacheable trong set_fact và giới hạn lưu qua nhiều lần chạy
+## 7. `cacheable` in `set_fact` and Multi-Run Persistence Limits
 
-`set_fact` có tham số `cacheable: true`:
+`set_fact` supports the `cacheable: true` parameter:
 
 ```yaml
-- name: Tao fact co the duoc cache
+- name: Create a cacheable fact
   ansible.builtin.set_fact:
     discovered_role: "web"
     cacheable: true
 ```
 
-Tham số này **không tự bật hệ thống lưu cache**. Để giữ thông tin qua nhiều lần chạy `ansible-playbook`, bạn còn cần một **fact cache plugin phù hợp được cấu hình và kích hoạt**. Nếu không có fact cache bền vững, đừng kỳ vọng giá trị `discovered_role` còn tồn tại sau khi tiến trình kết thúc.
+This parameter **does not automatically enable a caching backend**. To persist data across separate `ansible-playbook` runs, you must also have a **configured and enabled fact cache plugin**. Without a persistent fact cache, do not expect `discovered_role` to survive after the process exits.
 
-Một điểm nâng cao dễ gây nhầm: khi dùng `cacheable: true`, Ansible tạo hai biểu diễn của biến: một **host variable** có ưu tiên cao phục vụ lần chạy hiện tại và một **ansible_fact** có độ ưu tiên thấp hơn để sử dụng trong cơ chế fact caching. Vì vậy, giá trị cache được khôi phục ở lần chạy sau có thể chịu quy tắc ưu tiên khác với biến `set_fact` đang hoạt động trong lần chạy hiện tại.
+A subtle nuance: when using `cacheable: true`, Ansible creates two representations of the variable—a high-precedence **host variable** for the current run and a lower-precedence **`ansible_fact`** for fact caching. Consequently, a cached value restored in a later run may follow different precedence rules than the active `set_fact` variable in the current run.
 
-`ansible.builtin.meta: clear_facts` xóa những Ansible facts mà cơ chế đó quản lý, **không nhất thiết xóa bản host variable có độ ưu tiên cao** vừa được `set_fact` tạo trong cùng lần chạy. Đừng dùng `clear_facts` như cách “reset mọi biến runtime”.
+`ansible.builtin.meta: clear_facts` clears the Ansible facts managed by that mechanism, **not necessarily the high-precedence host variable** just created by `set_fact` in the same run. Do not treat `clear_facts` as a way to "reset all runtime variables."
 
-| Câu hỏi | `set_fact` mặc định | `set_fact` với `cacheable: true` |
+| Question | Default `set_fact` | `set_fact` with `cacheable: true` |
 | --- | --- | --- |
-| Có dùng được ở task tiếp theo cùng host? | Có | Có |
-| Có tự tạo file cấu hình trên managed node? | Không | Không |
-| Có tự tồn tại sau lần chạy mới? | Không | Chỉ khi cơ chế fact caching phù hợp được cấu hình và lưu được |
-| Có thể gặp vấn đề precedence? | Có | Có; đặc biệt khác biệt giữa host var và cached fact |
+| Usable in subsequent tasks on the same host? | Yes | Yes |
+| Automatically creates a config file on the managed node? | No | No |
+| Automatically persists to a new playbook run? | No | Only if an appropriate fact cache is configured and saved |
+| Can encounter precedence surprises? | Yes | Yes; especially differences between host var and cached fact |
 
-**Thiết kế phù hợp:** dùng `set_fact` để tính dữ liệu ngắn hạn trong phiên chạy; khi cần state dùng lâu dài, phải quyết định rõ nguồn lưu trữ bền vững, vòng đời của dữ liệu và quyền truy cập. Không dùng cache cho bí mật trừ khi cơ chế lưu trữ, mã hóa và phân quyền đã được đánh giá đầy đủ.
+**Good design:** use `set_fact` for short-lived runtime computations; when long-lived state is needed, deliberately choose a persistent store, data lifecycle, and access controls. Do not cache secrets unless storage, encryption, and permissions have been thoroughly evaluated.
 
-## 8. Bảo mật khi nạp file và tạo biến
+## 8. Security When Loading Files and Creating Variables
 
-Cả hai module thường xử lý **dữ liệu cấu hình**, trong đó có thể chứa password, token hoặc certificate. Việc nạp hoặc gán biến **không tự động che giấu dữ liệu khỏi mọi log**.
+Both modules frequently handle **configuration data**, which may include passwords, tokens, or certificates. Loading or assigning a variable **does not automatically hide its data from all logs**.
 
-### 8.1. Dùng Vault cho dữ liệu nhạy cảm
+### 8.1. Use Vault for Sensitive Data
 
-Giả sử một file biến chứa mật khẩu ứng dụng. Thay vì lưu văn bản thuần trong Git, có thể dùng Ansible Vault để mã hóa file:
+Suppose a variable file contains an application password. Rather than storing plaintext in Git, encrypt the file with Ansible Vault:
 
 ```bash
 ansible-vault create --vault-id dev@prompt vars/env/dev-secrets.yml
 ```
 
-Nội dung YAML được nhập qua trình biên tập của Vault, nhưng file được lưu ở dạng mã hóa. Khi nạp bằng `include_vars`, phải cung cấp vault identity hoặc cơ chế giải mã tương ứng trong môi trường thực thi:
+YAML content is entered in Vault's editor, and the file is stored encrypted on disk. When loading it with `include_vars`, supply the matching vault identity or decryption mechanism in the execution environment:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --vault-id dev@prompt
 ```
 
-Đây chỉ là minh họa cơ chế Vault. Playbook lab ở mục 5 **không cần file secret**, nên không có lý do phải tạo hoặc nạp `dev-secrets.yml` để chạy lab đó.
+This merely illustrates the Vault mechanism. The lab playbook in Section 5 **needs no secret file**, so there is no reason to create or load `dev-secrets.yml` to run that lab.
 
-### 8.2. Không in biến nhạy cảm
+### 8.2. Do Not Print Sensitive Variables
 
-Với task có thể hiển thị dữ liệu nhạy cảm, dùng `no_log: true` và tránh `debug` giá trị secret:
+On tasks that might display sensitive data, use `no_log: true` and avoid printing secrets with `debug`:
 
 ```yaml
-- name: Nap cau hinh nhay cam
+- name: Load sensitive configuration
   ansible.builtin.include_vars:
     file: vars/env/dev-secrets.yml
     name: secret_config
   no_log: true
 ```
 
-`no_log` hỗ trợ giảm lộ dữ liệu từ output task, nhưng **không thay thế quản lý secret**, phân quyền người vận hành, bảo vệ fact cache hoặc kiểm soát hệ thống log bên ngoài.
+`no_log` helps reduce exposure in task output, but it **does not replace secret management**, operator access controls, fact cache protection, or external log governance.
 
-Ngoài ra, `--check --diff` không bảo đảm che được giá trị trong nội dung file cấu hình. Không phát tán diff hay log nếu có secrets.
+Additionally, `--check --diff` does not guarantee hiding values inside configuration file contents. Do not distribute diffs or logs containing secrets.
 
-### 8.3. Bảo vệ đường dẫn file động
+### 8.3. Protect Dynamic File Paths
 
-Nếu `include_vars` lấy tên file từ một biến, hãy kiểm tra biến được phép thuộc những giá trị nào. Phương pháp ở mục 5 sử dụng `assert` trước khi nạp `vars/env/{{ target_env }}.yml`.
+If `include_vars` derives a filename from a variable, constrain the variable to allowed values. Section 5 uses `assert` before loading `vars/env/{{ target_env }}.yml`.
 
-Trong dự án thực tế, môi trường được phép (`dev`, `staging`, `prod`), quyền truy cập repository và bước review thay đổi thường quan trọng hơn việc chỉ tin rằng tên file do người chạy nhập là hợp lệ.
+In real projects, allowed environments (`dev`, `staging`, `prod`), repository permissions, and change review are often more important than merely trusting that an operator-supplied filename is valid.
 
-## 9. Kiểm tra kết quả và chẩn đoán lỗi
+## 9. Verifying Results and Troubleshooting Errors
 
-### 9.1. Lệnh kiểm tra đề xuất
+### 9.1. Recommended Verification Commands
 
-Với cấu trúc dự án ở mục 5:
+For the project structure in Section 5:
 
 ```bash
 ansible-inventory -i inventory.ini --graph
@@ -690,58 +690,58 @@ ansible-playbook -i inventory.ini site.yml -e 'target_env=dev'
 ansible-playbook -i inventory.ini site.yml -e 'target_env=prod'
 ```
 
-`--syntax-check` giúp tìm lỗi cú pháp playbook và nhiều lỗi cấu trúc; với `include_vars` **động**, file được chọn khi task thực thi nên cú pháp/giá trị thực tế của mọi nhánh chưa chắc đã được kiểm tra chỉ bằng `--syntax-check`. Vì vậy, chạy riêng những môi trường cần hỗ trợ trong lab là bước cần thiết.
+`--syntax-check` catches playbook syntax issues and many structural errors; with dynamic `include_vars`, files are selected when the task runs, so syntax and values across all branches are not necessarily checked by `--syntax-check` alone. Therefore, running each supported environment in a lab is essential.
 
-Task `debug` hiển thị `effective_config` là cách kiểm tra dữ liệu đầu ra. Nếu dùng dữ liệu này để cấu hình máy Linux, mới cần kiểm tra tiếp kết nối, quyền, trạng thái file/dịch vụ và chế độ `--check --diff` theo module cụ thể.
+A `debug` task showing `effective_config` validates output data. When using that data to configure Linux hosts, you must still verify connectivity, permissions, file/service state, and `--check --diff` behavior per module.
 
-### 9.2. Bảng lỗi thường gặp
+### 9.2. Common Error Table
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `Could not find or access` file | Sai đường dẫn `file`/`dir`, tên môi trường hoặc vị trí task trong role | Kiểm tra đường dẫn thực tế, thư mục playbook/role và giá trị biến chọn file |
-| YAML parser error | Thụt lề, tab, quote hoặc cấu trúc trong file biến không hợp lệ | Kiểm tra YAML tại file được nạp và lần chạy phát sinh lỗi |
-| `'app_config' is undefined` | Task include chưa chạy, bị `when` bỏ qua hoặc dùng tên namespace khác | Kiểm tra thứ tự task, điều kiện, `name:` của `include_vars` |
-| `'dict object' has no attribute 'app_port'` | File nạp thiếu khóa `app_port` hoặc cấu trúc thay đổi | Xem file nguồn và validate bằng `assert` trước khi dùng |
-| Giá trị không như mong đợi | Biến bị nguồn có ưu tiên cao hơn ghi đè, hoặc set_fact đặt cùng tên | Kiểm tra `-e`, nguồn inventory, include_vars, set_fact và tên khóa |
-| `target_env=unknown` thất bại ở assert | Tên môi trường không thuộc tập cho phép | Chọn `dev` hoặc `prod`; cập nhật danh sách có review nếu thêm môi trường |
-| File Vault không giải mã được | Thiếu/mismatch vault identity hoặc mật khẩu | Cấp đúng `--vault-id` theo chính sách, kiểm tra cấu hình Vault |
-| Host không nhìn thấy biến của host khác | Host kia chưa chạy task set_fact hoặc không nằm trong inventory | Kiểm tra host pattern, thứ tự task và thời điểm truy cập `hostvars` |
-| Tưởng biến được lưu qua lần chạy khác | Không bật fact caching hoặc biến chỉ là dữ liệu runtime | Cấu hình fact cache khi cần, hoặc quản lý state bền vững riêng |
-| `debug` lộ giá trị secret | In trực tiếp toàn bộ dictionary chứa dữ liệu nhạy cảm | Không debug secrets; dùng `no_log` khi phù hợp, tách output công khai |
+| `Could not find or access` file | Wrong `file`/`dir` path, environment name, or task location inside a role | Check actual path, playbook/role directory, and file-selection variable value |
+| YAML parser error | Bad indentation, tabs, quotes, or structure inside variable file | Validate YAML in the loaded file for the failing run |
+| `'app_config' is undefined` | Include task did not run, was skipped by `when`, or used a different namespace | Check task order, conditions, and `name:` on `include_vars` |
+| `'dict object' has no attribute 'app_port'` | Loaded file lacks `app_port` key or changed structure | Inspect source file and validate with `assert` before use |
+| Unexpected value | Overridden by a higher-precedence source, or `set_fact` reused the same name | Check `-e`, inventory sources, `include_vars`, `set_fact`, and key names |
+| `target_env=unknown` fails at assert | Environment name is outside the allowed set | Choose `dev` or `prod`; update the allowlist via review when adding environments |
+| Vault file fails to decrypt | Missing or mismatched vault identity or password | Provide the right `--vault-id` per policy and check Vault settings |
+| Host cannot see another host's variable | The other host has not run `set_fact` yet or is excluded from inventory | Check host pattern, task ordering, and timing of `hostvars` lookup |
+| Expected variable to persist across runs | Fact caching not enabled or variable was runtime-only | Configure fact cache if needed, or manage persistent state separately |
+| `debug` leaks secret values | Printed an entire dictionary containing sensitive data | Do not debug secrets; use `no_log` where appropriate and separate public output |
 
-### 9.3. Cách điều tra theo thứ tự
+### 9.3. Step-by-Step Investigation Flow
 
-Khi `effective_config` sai, hãy xác định vấn đề theo chuỗi:
+When `effective_config` is wrong, trace the issue in order:
 
 ```text
-Tên host trong inventory
+Hostname in inventory
         |
         v
-Giá trị target_env / điều kiện assert
+Value of target_env / assert checks
         |
         v
-Đường dẫn file được include_vars lựa chọn
+File path selected by include_vars
         |
         v
-Cấu trúc biến (name, key, kiểu dữ liệu)
+Variable structure (name, keys, data types)
         |
         v
-Biểu thức set_fact và filter Jinja2
+set_fact expressions and Jinja2 filters
         |
         v
-Nguồn có precedence cao hơn (ví dụ -e)
+Higher-precedence sources (e.g., -e)
         |
         v
-Task sử dụng effective_config
+Task consuming effective_config
 ```
 
-Phân biệt **lỗi dữ liệu biến** với **lỗi kết nối hay module trên managed node**. Playbook có thể tạo `effective_config` thành công ở control node nhưng sau đó thất bại khi role cố ghi file hoặc khởi động service ở máy đích vì thiếu quyền hoặc đường mạng.
+Separate **variable data errors** from **connection or module errors on managed nodes**. A playbook may assemble `effective_config` cleanly on the control node and still fail when a role tries to write files or start services on target machines due to permissions or network issues.
 
-## 10. Bài tập kiểm tra kiến thức
+## 10. Knowledge Check Exercises
 
-### Bài 1 — Tính giá trị sau set_fact
+### Exercise 1 — Compute Value After `set_fact`
 
-Cho:
+Given:
 
 ```yaml
 vars:
@@ -749,20 +749,20 @@ vars:
   offset: 12
 
 tasks:
-  - name: Tinh port
+  - name: Compute port
     ansible.builtin.set_fact:
       final_port: "{{ (base_port | int) + (offset | int) }}"
 
-  - name: In port
+  - name: Print port
     ansible.builtin.debug:
       var: final_port
 ```
 
-**Câu hỏi:** `final_port` có giá trị bao nhiêu? Giá trị này được tính ở thời điểm nào?
+**Question:** What value does `final_port` hold, and when is it computed?
 
-**Đáp án:** `8012`. `set_fact` tính và gán khi task chạy trên host tương ứng, sau đó các task tiếp theo dùng giá trị đã gán.
+**Answer:** `8012`. `set_fact` evaluates and assigns the value when the task runs on that host, and subsequent tasks use the assigned value.
 
-### Bài 2 — Namespace khi include_vars
+### Exercise 2 — Namespace with `include_vars`
 
 File `vars/service.yml`:
 
@@ -775,70 +775,69 @@ service_port: 8080
 Task:
 
 ```yaml
-- name: Nap bien
+- name: Load variables
   ansible.builtin.include_vars:
     file: vars/service.yml
     name: service_config
 ```
 
-**Câu hỏi:** Nên dùng `service_port` hay `service_config.service_port` ở task sau?
+**Question:** Should subsequent tasks reference `service_port` or `service_config.service_port`?
 
-**Đáp án:** `service_config.service_port`; tham số `name:` gom những khóa vừa nạp vào dictionary `service_config`.
+**Answer:** `service_config.service_port`; the `name:` parameter groups the loaded keys under the `service_config` dictionary.
 
-### Bài 3 — Xung đột ưu tiên
+### Exercise 3 — Precedence Conflict
 
-Play đặt `app_port: 8000`. Task `include_vars` nạp `app_port: 8081`. Task `set_fact` gán `app_port: 9000`. Người vận hành chạy kèm `-e 'app_port=9999'`.
+The play sets `app_port: 8000`. An `include_vars` task loads `app_port: 8081`. A `set_fact` task assigns `app_port: 9000`. The operator runs the playbook with `-e 'app_port=9999'`.
 
-**Câu hỏi:** Biến `app_port` có giá trị hiệu lực nào khi một task `debug` đọc nó?
+**Question:** What effective value does `app_port` have when a `debug` task reads it?
 
-**Đáp án:** `9999`, vì extra vars có ưu tiên rất cao. Nếu bỏ `-e`, `set_fact` thường làm giá trị hiệu lực là `9000` trong trường hợp này.
+**Answer:** `9999`, because extra vars have very high precedence. Without `-e`, `set_fact` typically makes the effective value `9000` in this case.
 
-### Bài 4 — Nạp file dev hoặc prod
+### Exercise 4 — Load `dev` or `prod` File
 
-Bạn có `vars/env/dev.yml` và `vars/env/prod.yml`. Hãy viết task chỉ cho phép chọn đúng hai môi trường và nạp file phù hợp dưới tên `runtime_env`.
+You have `vars/env/dev.yml` and `vars/env/prod.yml`. Write tasks that allow selecting only those two environments and load the matching file under `runtime_env`.
 
-**Một lời giải:**
+**One solution:**
 
 ```yaml
-- name: Xac minh moi truong
+- name: Validate environment
   ansible.builtin.assert:
     that:
       - target_env in ['dev', 'prod']
 
-- name: Nap bien moi truong
+- name: Load environment variables
   ansible.builtin.include_vars:
     file: "vars/env/{{ target_env }}.yml"
     name: runtime_env
 ```
 
-Sau đó, có thể đọc `runtime_env.environment_name` nếu file tương ứng khai báo khóa `environment_name`.
+Afterward, you can read `runtime_env.environment_name` if the corresponding file declares the `environment_name` key.
 
-### Bài 5 — Thực hành kiểm tra cache
+### Exercise 5 — Cache Check
 
-**Câu hỏi:** Nếu thêm `cacheable: true` vào task `set_fact` nhưng chưa cấu hình fact cache bền vững, liệu lần chạy playbook mới có bảo đảm đọc lại giá trị cũ không?
+**Question:** If you add `cacheable: true` to a `set_fact` task without configuring a persistent fact cache, is a new playbook run guaranteed to read back the old value?
 
-**Đáp án:** Không. `cacheable: true` chỉ đánh dấu dữ liệu đủ điều kiện cache theo cơ chế Ansible; cần có fact cache được cấu hình phù hợp để giữ dữ liệu qua nhiều lần chạy.
+**Answer:** No. `cacheable: true` only marks data as eligible for caching in Ansible; an appropriately configured fact cache is required to persist data across runs.
 
-### Bài 6 — Xác định đúng module
+### Exercise 6 — Choosing the Right Module
 
-**Câu hỏi:** Bạn muốn đọc một YAML có sẵn trên **managed node**. Có nên dùng `ansible.builtin.include_vars` với `file:` trỏ thẳng tới đường dẫn trên managed node không?
+**Question:** You want to read an existing YAML file on a **managed node**. Should you use `ansible.builtin.include_vars` with `file:` pointing directly to a path on the managed node?
 
-**Đáp án:** Không. `include_vars` nạp file theo ngữ cảnh filesystem của control node/EE. Muốn lấy nội dung từ managed node, dùng module phù hợp như `slurp` rồi giải mã và xử lý dữ liệu theo nhu cầu; việc xử lý dữ liệu nhạy cảm cần được kiểm soát cẩn thận.
+**Answer:** No. `include_vars` loads files from the control node/EE filesystem context. To fetch content from a managed node, use an appropriate module such as `slurp`, then decode and process the data as needed; handling sensitive data must be tightly controlled.
 
-## 11. Checklist trước khi áp dụng trong dự án thật
+## 11. Pre-Production Project Checklist
 
-- [ ] Dữ liệu nguồn ổn định nằm đúng nơi (inventory, `group_vars`, `host_vars` hoặc file biến), không bị sao chép khắp nhiều task.
-- [ ] `include_vars` dùng đúng `file` hoặc `dir` và đường dẫn phù hợp với playbook/role.
-- [ ] Khi nạp nhiều file, ưu tiên `name:` để giữ dữ liệu trong dictionary có ngữ nghĩa.
-- [ ] Tên file động được kiểm tra bằng `assert` hoặc quy tắc lựa chọn chặt chẽ.
-- [ ] Các task cần dùng biến chạy **sau** task tạo/nạp biến; đã xét trường hợp task `include_vars` bị skip.
-- [ ] `set_fact` chỉ tạo giá trị dẫn xuất cần thiết, tránh đặt lại trùng tên với quá nhiều nguồn biến khác.
-- [ ] Có kiểm tra kiểu dữ liệu và miền giá trị cho port, đường dẫn, danh sách, tên môi trường hoặc dữ liệu nghiệp vụ bắt buộc.
-- [ ] Đã hiểu độ ưu tiên của `set_fact`, `include_vars` và `--extra-vars`, kể cả trường hợp dictionary ghi đè.
-- [ ] Không mặc định `set_fact` lưu dữ liệu bền vững; nếu dùng `cacheable`, fact cache đã được thiết kế và kiểm tra.
-- [ ] Các biến bí mật được bảo vệ bằng Vault/secret manager và không bị in trong `debug` hoặc log.
-- [ ] Đã chạy thử từng môi trường với `ansible-playbook --syntax-check` và thực thi lab để kiểm tra cả những file được nạp động.
-- [ ] Trước khi dùng dữ liệu để thay đổi hệ thống, đã giới hạn host, kiểm tra module hỗ trợ `--check --diff` và xác minh trạng thái sau áp dụng.
+- [ ] Stable source data lives in the right place (inventory, `group_vars`, `host_vars`, or variable files), not duplicated across tasks.
+- [ ] `include_vars` uses `file` or `dir` properly with paths aligned to the playbook/role.
+- [ ] When loading multiple files, prefer `name:` to keep data inside a meaningful dictionary.
+- [ ] Dynamic filenames are validated with `assert` or strict selection rules.
+- [ ] Tasks consuming variables run **after** the tasks that create/load them; skipped `include_vars` cases are accounted for.
+- [ ] `set_fact` only builds necessary derived values, avoiding name collisions across too many variable sources.
+- [ ] Data types and value ranges are checked for ports, paths, lists, environment names, or required business data.
+- [ ] Precedence of `set_fact`, `include_vars`, and `--extra-vars`—including dictionary replacement—is understood.
+- [ ] `set_fact` is not assumed to persist data; if `cacheable` is used, fact caching is properly designed and tested.
+- [ ] Secret variables are protected with Vault/secret managers and never printed in `debug` or logs.
+- [ ] Each environment has been tested with `ansible-playbook --syntax-check` and lab execution to verify dynamically loaded files.
+- [ ] Before using data to modify systems, hosts are limited, `--check --diff` module support is reviewed, and post-apply state is verified.
 
-**Ghi nhớ:** `ansible.builtin.include_vars` quyết định **dữ liệu được nạp từ đâu và khi nào**, còn `ansible.builtin.set_fact` quyết định **giá trị mới được tính và gắn với host như thế nào**. Khi kết hợp chúng với inventory, Jinja2, roles, collections và Vault một cách có cấu trúc, bạn có thể dùng cùng một playbook cho nhiều máy và môi trường mà vẫn kiểm soát được nguồn dữ liệu, quyền truy cập và kết quả cấu hình.
-
+**Takeaway:** `ansible.builtin.include_vars` controls **where and when data is loaded**, while `ansible.builtin.set_fact` controls **how new values are computed and attached to a host**. Combining them cleanly with inventory, Jinja2, roles, collections, and Vault lets you reuse one playbook across many machines and environments while keeping data sources, access control, and configuration outcomes predictable.

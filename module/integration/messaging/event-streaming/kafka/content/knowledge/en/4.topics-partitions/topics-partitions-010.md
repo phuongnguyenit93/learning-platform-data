@@ -1,26 +1,26 @@
-# Quy ước đặt tên topic, chủ sở hữu và phân chia miền nghiệp vụ
+# Topic Naming Conventions, Ownership, and Domain Partitioning
 
-## Mục tiêu
+## Objectives
 
-Topic là ranh giới lưu trữ và phân phối record trong Kafka. Khi số lượng producer, consumer và miền nghiệp vụ tăng lên, một tên topic thiếu quy ước hoặc một topic không có chủ sở hữu rõ ràng sẽ làm hệ thống khó vận hành: nhóm phát triển không biết ai chịu trách nhiệm về dữ liệu, consumer không hiểu hợp đồng, quyền truy cập khó kiểm soát và topic cũ không được dọn dẹp đúng lúc.
+A topic is the boundary of storage and record distribution in Kafka. As the number of producers, consumers, and business domains grows, inconsistent topic names or topics without clear ownership make systems difficult to operate: engineering teams do not know who owns the data, consumers misunderstand contracts, access control becomes hard to govern, and obsolete topics are never retired on time.
 
-Bài học này hướng dẫn thiết kế tên topic, xác định owner, chia topic theo bounded context và quản lý vòng đời. Sau bài học, bạn có thể:
+This lesson guides you through designing topic names, assigning owners, separating topics by bounded context, and managing topic lifecycles. After this lesson, you will be able to:
 
-- Đặt tên topic ngắn gọn, ổn định, thể hiện miền nghiệp vụ và mục đích của stream.
-- Chọn ranh giới topic theo ownership, event contract, partition key, retention và quyền truy cập.
-- Phân biệt owner của dữ liệu, producer, consumer và Kafka platform team.
-- Lập metadata catalog cho topic, cấu hình ACL và quản lý deprecation.
-- Nhận biết các anti-pattern như topic dùng chung không có owner, topic theo từng consumer hoặc topic chứa dữ liệu nhiều miền không liên quan.
+- Name topics concisely and stably to convey the business domain and stream purpose.
+- Define topic boundaries based on ownership, event contracts, partition keys, retention, and access permissions.
+- Distinguish responsibilities among data owners, producer owners, consumer owners, and the Kafka platform team.
+- Maintain a topic metadata catalog, configure ACLs, and manage deprecation.
+- Recognize anti-patterns such as shared unowned topics, per-consumer topics, or topics mixing unrelated domains.
 
-## 1. Topic là ranh giới của một stream dữ liệu
+## 1. A Topic Is the Boundary of a Data Stream
 
-Một topic là log gồm các partition. Producer ghi record vào topic; consumer đọc record theo offset. Topic thường đại diện cho một luồng dữ liệu có ý nghĩa ổn định, ví dụ vòng đời đơn hàng hoặc giao dịch thanh toán.
+A topic is a log composed of partitions. Producers write records to the topic; consumers read records by offset. A topic typically represents a data stream with stable business meaning, such as an order lifecycle or payment transactions.
 
-Topic không nên được xem đơn thuần là tên của một bảng database, một service hay một consumer. Nó là hợp đồng phân phối dữ liệu giữa miền phát sinh sự kiện và các hệ thống cần sử dụng sự kiện đó.
+A topic should not be treated merely as the name of a database table, a service, or a consumer. It is a data distribution contract between the domain emitting events and the systems consuming them.
 
 ```mermaid
 flowchart LR
-    subgraph Commerce[Miền Commerce]
+    subgraph Commerce[Commerce Domain]
       Order[Order Service]
       OrdersTopic[(commerce.orders.events.v1)]
       Order -->|publish| OrdersTopic
@@ -30,125 +30,125 @@ flowchart LR
     OrdersTopic --> Notification[Notification]
 ```
 
-Trong ví dụ, Order Service là producer chính và miền Commerce chịu trách nhiệm về ý nghĩa của các sự kiện đơn hàng. Analytics, Fulfillment và Notification là các consumer độc lập. Việc có ba consumer không có nghĩa phải tạo ba topic giống nhau; mỗi consumer có thể dùng consumer group riêng để đọc cùng stream theo mục đích của nó.
+In this example, Order Service is the primary producer and the Commerce domain owns the meaning of order events. Analytics, Fulfillment, and Notification are independent consumers. Having three consumers does not require creating three identical topics; each consumer uses its own consumer group to read the same stream for its purpose.
 
-Một topic nên có ranh giới đủ rõ để trả lời được các câu hỏi: dữ liệu thuộc miền nào, ai định nghĩa semantics, record được phân vùng theo key nào, giữ trong bao lâu, ai được phép đọc/ghi và khi contract thay đổi thì ai điều phối.
+A topic should have clear enough boundaries to answer: which domain owns the data, who defines its semantics, which key partitions records, how long records are retained, who may read/write, and who coordinates contract changes.
 
-## 2. Quy tắc đặt tên topic
+## 2. Topic Naming Rules
 
-Kafka topic name có giới hạn về độ dài và ký tự. Theo quy tắc tên topic của Kafka, tên không được rỗng, không vượt quá 249 ký tự, không được là `.` hoặc `..`; các ký tự dùng trong tên topic là chữ ASCII, chữ số, dấu chấm (`.`), gạch dưới (`_`) và gạch ngang (`-`). Tên phân biệt chữ hoa/chữ thường về mặt kỹ thuật, nhưng nên thống nhất chữ thường để dễ đọc và tránh nhầm lẫn.
+Kafka topic names have length and character restrictions. Under Kafka naming rules, a name must be non-empty, must not exceed 249 characters, and must not be `.` or `..`; allowed characters are ASCII letters, digits, periods (`.`), underscores (`_`), and hyphens (`-`). Names are technically case-sensitive, though lowercase should be standardized for readability and to avoid confusion.
 
-Kafka cũng cảnh báo việc dùng lẫn dấu chấm và gạch dưới trong tên topic có thể gây va chạm tên metric JMX vì một số metric biểu diễn dấu chấm và gạch dưới theo cách không phân biệt được. Chọn một kiểu phân cách và dùng nhất quán; quy ước trong bài này dùng dấu chấm.
+Kafka also warns that mixing periods and underscores in topic names can cause JMX metric name collisions because certain metrics represent dots and underscores indistinguishably. Pick one separator style and apply it consistently; the convention in this lesson uses periods.
 
-### 2.1. Mẫu tên đề xuất
+### 2.1. Recommended Naming Template
 
-Một mẫu dễ áp dụng là:
+A practical template is:
 
 ```text
 [<environment>.]<domain>.<entity>.<stream-kind>[.v<major>]
 ```
 
-Trong đó:
+Where:
 
-- `environment`: chỉ thêm khi nhiều môi trường dùng chung một Kafka cluster. Nếu dev, staging và production có cluster riêng thì không cần lặp môi trường trong tên.
-- `domain`: miền nghiệp vụ sở hữu ý nghĩa dữ liệu, ví dụ `commerce`, `payments`, `inventory`, `shipping`.
-- `entity`: aggregate hoặc đối tượng nghiệp vụ chính, ví dụ `orders`, `payments`, `shipments`.
-- `stream-kind`: mục đích của luồng, ví dụ `events`, `commands`, `cdc`, `snapshots` hoặc `compacted` nếu đây là quy ước nội bộ đã được thống nhất.
-- `v<major>`: phiên bản contract/topic khi có thay đổi không tương thích ở cấp stream.
+- `environment`: include only when multiple environments share one Kafka cluster. If dev, staging, and production run separate clusters, do not repeat environment in the name.
+- `domain`: business domain owning data semantics, e.g., `commerce`, `payments`, `inventory`, `shipping`.
+- `entity`: main aggregate or business object, e.g., `orders`, `payments`, `shipments`.
+- `stream-kind`: purpose of the stream, e.g., `events`, `commands`, `cdc`, `snapshots`, or `compacted` if agreed internally.
+- `v<major>`: contract/topic version when introducing stream-level breaking changes.
 
-Ví dụ:
+Examples:
 
-| Topic | Ý nghĩa |
+| Topic | Meaning |
 |---|---|
-| `commerce.orders.events.v1` | Các sự kiện vòng đời đơn hàng thuộc Commerce |
-| `payments.transactions.events.v1` | Các sự kiện giao dịch thanh toán |
-| `inventory.stock.events.v1` | Thay đổi tồn kho |
-| `shipping.shipments.events.v1` | Sự kiện vận chuyển và giao hàng |
-| `integration.erp.orders.cdc.v1` | Dữ liệu CDC đơn hàng lấy từ hệ thống ERP |
-| `analytics.orders.daily.v1` | Dữ liệu tổng hợp theo ngày do miền Analytics công bố |
-| `prod.commerce.orders.events.v1` | Biến thể có prefix môi trường khi nhiều môi trường dùng chung cluster |
+| `commerce.orders.events.v1` | Order lifecycle events owned by Commerce |
+| `payments.transactions.events.v1` | Payment transaction events |
+| `inventory.stock.events.v1` | Inventory stock changes |
+| `shipping.shipments.events.v1` | Shipping and delivery events |
+| `integration.erp.orders.cdc.v1` | Order CDC data captured from ERP |
+| `analytics.orders.daily.v1` | Daily aggregated data published by Analytics |
+| `prod.commerce.orders.events.v1` | Variant with environment prefix when sharing a cluster |
 
-Tên topic nên thể hiện ý nghĩa ổn định, không mô tả chi tiết triển khai dễ thay đổi. Ví dụ `commerce.orders.events.v1` ổn định hơn `order-service-db-orders-table-stream`, vì service hoặc tên bảng có thể được refactor mà semantics của stream vẫn giữ nguyên.
+Topic names should express stable meaning rather than volatile implementation details. For example, `commerce.orders.events.v1` is more stable than `order-service-db-orders-table-stream`, because services or table names may be refactored while stream semantics stay unchanged.
 
-### 2.2. Những thông tin không nên đưa vào tên
+### 2.2. What Not to Put in Topic Names
 
-- Tên consumer hoặc consumer group: topic là stream dùng chung, không thuộc riêng một consumer.
-- Tên pod, hostname, IP, region triển khai hoặc ngày tạo: đây là thông tin vận hành có thể thay đổi và nên được quản lý trong cấu hình/catalog.
-- Tên cá nhân, email, dữ liệu khách hàng, mã đơn hàng hoặc thông tin nhạy cảm.
-- Tên sprint, ticket hoặc phiên bản release của service.
-- Tên bảng database nếu nó không phải một phần của contract công khai.
+- Consumer or consumer group names: topics are shared streams, not private to one consumer.
+- Pod names, hostnames, IPs, deployment regions, or creation dates: operational metadata changes and belongs in config/catalogs.
+- Personal names, emails, customer PII, order numbers, or sensitive data.
+- Sprint names, ticket IDs, or service release versions.
+- Database table names unless explicitly part of a public contract.
 
-Tránh tên quá chung như `events`, `data`, `messages`, `topic1`; tránh nhét toàn bộ mô tả vào tên khiến tên khó đọc và dễ vượt giới hạn. Cũng không nên tạo tên topic riêng chỉ vì có thêm một consumer.
+Avoid overly generic names like `events`, `data`, `messages`, or `topic1`, and avoid cramming full descriptions into names where they become unreadable or exceed limits. Also avoid creating separate topics solely because a new consumer was added.
 
-## 3. Chọn ranh giới topic theo miền nghiệp vụ
+## 3. Defining Topic Boundaries by Business Domain
 
-Bounded context là ranh giới trong đó thuật ngữ, quy tắc và mô hình nghiệp vụ có ý nghĩa nhất quán. Topic nên thuộc về một bounded context rõ ràng, để producer và consumer hiểu cùng một contract.
+A bounded context is a boundary within which terminology, rules, and domain models have consistent meaning. A topic should belong to one clear bounded context so producers and consumers share a unified contract.
 
-Ví dụ, `OrderCreated`, `OrderPaid` và `OrderCancelled` có thể cùng nằm trong `commerce.orders.events.v1` nếu chúng cùng thuộc vòng đời đơn hàng, có cùng key `orderId`, chính sách retention, quyền truy cập và nhịp tiến hóa contract phù hợp. Consumer phân biệt loại sự kiện qua trường `eventType` trong envelope.
+For example, `OrderCreated`, `OrderPaid`, and `OrderCancelled` can coexist in `commerce.orders.events.v1` if they belong to the order lifecycle and share key `orderId`, retention policies, access rights, and compatible contract evolution. Consumers distinguish event types via the `eventType` field in the envelope.
 
-Ngược lại, không nên đưa `PaymentCaptured` và `StockReserved` vào topic đơn hàng chỉ vì chúng xảy ra trong cùng một quy trình checkout. Hai sự kiện thuộc miền Payments và Inventory, có owner, quyền truy cập và quy tắc nghiệp vụ riêng. Order Service có thể tiêu thụ các sự kiện đó rồi phát `OrderPaid` hoặc `OrderConfirmed` như một sự kiện thuộc miền Commerce khi trạng thái đơn hàng thực sự thay đổi.
+Conversely, do not put `PaymentCaptured` and `StockReserved` into the orders topic just because they occur during the same checkout flow. Those two events belong to the Payments and Inventory domains, each with its own owner, access permissions, and business rules. Order Service can consume those events and emit `OrderPaid` or `OrderConfirmed` as a Commerce event once order state actually changes.
 
-### 3.1. Khi nào nên dùng chung một topic?
+### 3.1. When Should Events Share a Topic?
 
-Các record có thể nằm chung một topic khi phần lớn điều kiện sau cùng đúng:
+Records can share a topic when most of the following hold true:
 
-- Cùng miền nghiệp vụ và có một owner chịu trách nhiệm cho semantics.
-- Có cùng partition key hoặc cùng quy tắc phân phối record.
-- Có cùng yêu cầu ordering và throughput ở mức có thể đáp ứng bằng cùng số partition.
-- Có chính sách retention/compaction tương tự.
-- Có cùng phân loại dữ liệu và chính sách truy cập.
-- Contract có thể tiến hóa theo cùng một quy tắc tương thích.
-- Consumer cần đọc các record như một stream liên quan.
+- Same business domain and single owner accountable for semantics.
+- Same partition key or same record distribution rule.
+- Compatible ordering and throughput needs addressable with the same partition count.
+- Similar retention and compaction policies.
+- Same data classification and access policies.
+- Contract evolves under the same compatibility rules.
+- Consumers need to read the records as one correlated stream.
 
-Ví dụ, các event `OrderCreated`, `OrderAddressChanged` và `OrderCancelled` có thể cùng topic `commerce.orders.events.v1` nếu tất cả dùng `orderId` làm key và consumer cần theo dõi thứ tự thay đổi của từng đơn hàng.
+For instance, `OrderCreated`, `OrderAddressChanged`, and `OrderCancelled` can share `commerce.orders.events.v1` if all use `orderId` as key and consumers need per-order change ordering.
 
-### 3.2. Khi nào nên tách topic?
+### 3.2. When Should Topics Be Split?
 
-Nên tách khi có khác biệt quan trọng về:
+Split topics when significant differences exist in:
 
-- **Owner hoặc bounded context:** một miền khác chịu trách nhiệm về semantics và chất lượng dữ liệu.
-- **Partition key/ordering:** các loại record cần key khác nhau hoặc có yêu cầu ordering không thể cùng đáp ứng.
-- **Retention:** event giao dịch cần giữ lâu hơn log debug hoặc dữ liệu trạng thái tạm thời.
-- **Cleanup policy:** stream sự kiện append-only dùng `delete` có thể cần chính sách khác với topic lưu trạng thái mới nhất theo key dùng `compact`.
-- **Security:** một nhóm consumer được đọc thông tin thanh toán nhưng không được đọc dữ liệu định danh khách hàng.
-- **Throughput và SLA:** luồng telemetry lớn không nên làm ảnh hưởng stream đơn hàng có yêu cầu latency khác.
-- **Contract:** schema hoặc semantics thay đổi độc lập và không thể áp dụng cùng chính sách tương thích.
+- **Owner or bounded context:** another domain owns data semantics and quality.
+- **Partition key / ordering:** record types require different keys or incompatible ordering guarantees.
+- **Retention:** transactional events require longer retention than debug logs or transient state.
+- **Cleanup policy:** append-only event streams using `delete` require different handling from latest-state-per-key topics using `compact`.
+- **Security:** one consumer group may read payment data while being barred from customer PII.
+- **Throughput and SLA:** high-volume telemetry should not disrupt low-latency order streams.
+- **Contract:** schemas or semantics evolve independently without shared compatibility rules.
 
-Không áp dụng máy móc quy tắc một event type bằng một topic. Quá nhiều topic nhỏ làm tăng chi phí quản trị partition, ACL, monitoring và retention. Ngược lại, một topic khổng lồ chứa nhiều miền không liên quan tạo coupling và làm khó kiểm soát quyền truy cập. Hãy chọn ranh giới dựa trên contract và yêu cầu vận hành.
+Do not mechanically enforce one event type per topic. Too many tiny topics inflate partition management, ACLs, monitoring, and retention overhead. Conversely, one giant topic spanning unrelated domains creates tight coupling and weakens access control. Choose boundaries based on contracts and operational needs.
 
-## 4. Phân biệt event, command, CDC và dữ liệu trạng thái
+## 4. Distinguishing Events, Commands, CDC, and State Data
 
-Tên stream nên cho biết record thuộc loại nào, vì semantics và cách consumer sử dụng chúng khác nhau.
+Stream names should indicate record kind because semantics and consumption patterns differ.
 
-| Loại stream | Ý nghĩa | Ví dụ tên |
+| Stream Kind | Meaning | Example Name |
 |---|---|---|
-| Domain events | Sự kiện đã xảy ra trong miền nghiệp vụ | `commerce.orders.events.v1` |
-| Commands | Yêu cầu một thành phần thực hiện hành động | `commerce.orders.commands.v1` |
-| CDC | Thay đổi được capture từ database/log nguồn | `integration.erp.orders.cdc.v1` |
-| Snapshot/state | Trạng thái mới nhất theo key hoặc bản chụp dữ liệu | `inventory.stock.snapshot.v1` |
-| Derived/analytics | Dữ liệu được tính toán từ một hay nhiều stream nguồn | `analytics.orders.daily.v1` |
+| Domain events | Facts that have already happened in a domain | `commerce.orders.events.v1` |
+| Commands | Requests asking a component to perform an action | `commerce.orders.commands.v1` |
+| CDC | Changes captured from a source database/log | `integration.erp.orders.cdc.v1` |
+| Snapshot/state | Latest state per key or data snapshots | `inventory.stock.snapshot.v1` |
+| Derived/analytics | Data computed from one or more source streams | `analytics.orders.daily.v1` |
 
-Domain event mô tả điều đã xảy ra (`OrderPaid`); command mô tả điều muốn được thực hiện (`CancelOrder`). Không dùng lẫn hai loại vì command có thể bị từ chối hoặc thất bại, trong khi event là sự kiện đã được xác nhận. CDC record thường phản ánh thay đổi ở tầng dữ liệu và có thể chứa tên bảng, operation, before/after; không mặc nhiên tương đương domain event có ý nghĩa nghiệp vụ.
+A domain event describes what happened (`OrderPaid`); a command describes what is requested (`CancelOrder`). Never mix the two because commands can be rejected or fail, whereas events represent confirmed occurrences. CDC records reflect data-layer changes and often carry table names, operations, and before/after images; they are not automatically equivalent to business domain events.
 
-Topic compacted lưu giá trị mới nhất theo key và phù hợp với state/changelog hoặc bảng tra cứu. Topic event append-only thường giữ lịch sử record theo retention. Việc chọn `cleanup.policy` là quyết định semantics và vòng đời dữ liệu, không chỉ là tùy chọn kỹ thuật.
+Compacted topics retain the latest value per key and fit state/changelogs or lookup tables. Append-only event topics typically keep event history per retention policy. Choosing `cleanup.policy` is a data semantics and lifecycle decision, not just a technical knob.
 
-## 5. Xác định owner và trách nhiệm
+## 5. Assigning Owners and Responsibilities
 
-Mỗi topic cần đúng một owner chịu trách nhiệm cuối cùng về contract và vòng đời dữ liệu. Có thể có nhiều nhóm cùng vận hành hoặc đóng góp, nhưng phải xác định rõ một đầu mối chịu trách nhiệm khi schema sai, dữ liệu không đến, consumer cần thay đổi hoặc topic cần deprecate.
+Every topic needs one clear owner ultimately accountable for its contract and data lifecycle. Multiple teams may operate or contribute, yet one single point of contact must be accountable when schemas break, data stops flowing, consumers need changes, or topics are deprecated.
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibilities |
 |---|---|
-| Domain/data owner | Định nghĩa ý nghĩa event, chất lượng dữ liệu, contract, phân loại dữ liệu và chính sách retention nghiệp vụ |
-| Producer owner | Phát record đúng schema, key, timestamp và semantics; xử lý lỗi publish; thông báo thay đổi contract |
-| Consumer owner | Đăng ký mục đích sử dụng, quản lý consumer group/offset, xử lý lỗi và bảo đảm không gây tải bất thường |
-| Kafka platform team | Cung cấp cluster, quota, replication, capacity, monitoring, backup/recovery và chuẩn vận hành |
-| Security/data governance | Phê duyệt quyền truy cập, phân loại dữ liệu, yêu cầu tuân thủ và audit |
+| Domain/data owner | Defines event meaning, data quality, contract, data classification, and business retention policy |
+| Producer owner | Emits records matching schema, key, timestamp, and semantics; handles publish failures; communicates contract changes |
+| Consumer owner | Registers consumption purpose, manages consumer groups/offsets, handles errors, and prevents abnormal load |
+| Kafka platform team | Provides clusters, quotas, replication, capacity, monitoring, backup/recovery, and operational standards |
+| Security/data governance | Approves access rights, data classification, compliance requirements, and audits |
 
-Trong nhóm nhỏ, một team có thể kiêm nhiều vai trò. Dù vậy, metadata catalog vẫn nên ghi rõ ai là owner chính và cách liên hệ. Kafka ACL xác định principal nào được phép thao tác; ACL không tự động cho biết ai là chủ sở hữu về mặt nghiệp vụ.
+In smaller teams, one team may wear multiple hats. Even then, the metadata catalog should record who the primary owner is and how to reach them. Kafka ACLs define which principals may perform actions; ACLs do not automatically indicate business ownership.
 
-### 5.1. Metadata catalog cho topic
+### 5.1. Topic Metadata Catalog
 
-Kafka không có một thuộc tính `owner` chuẩn dùng chung cho mọi cluster/topic. Vì vậy, lưu ownership và mô tả contract trong hệ thống catalog, repository IaC hoặc file metadata được quản lý cùng mã nguồn. Ví dụ:
+Kafka has no built-in standard `owner` property across clusters and topics. Store ownership and contract metadata in a catalog, IaC repository, or metadata file managed alongside code. Example:
 
 ```yaml
 topic: commerce.orders.events.v1
@@ -157,7 +157,7 @@ owner: team-commerce
 producer:
   service: order-service
   contact: commerce-oncall
-purpose: Các sự kiện mô tả những thay đổi đã được xác nhận trong vòng đời đơn hàng
+purpose: Events describing confirmed changes in the order lifecycle
 key: orderId
 eventTypes:
   - OrderCreated
@@ -175,15 +175,15 @@ consumers:
 lifecycle: active
 ```
 
-Đây là metadata catalog minh họa, không phải YAML cấu hình mà Kafka tự đọc. Các trường `owner`, `purpose`, `contact`, `dataClassification` và danh sách consumer cần được lưu ở catalog/repository; các thuộc tính như retention và cleanup policy phải được đồng bộ với cấu hình topic thực tế.
+This is an illustrative metadata catalog entry, not a YAML configuration file Kafka reads natively. Fields like `owner`, `purpose`, `contact`, `dataClassification`, and consumer lists belong in the catalog/repository; attributes like retention and cleanup policy must stay synchronized with actual topic configuration.
 
-Tối thiểu, catalog nên có topic name, domain, owner, producer, mục đích, key/partitioning, schema/contract, classification, retention, cleanup policy, consumer đã đăng ký, SLA và trạng thái lifecycle. Có thể bổ sung ngày tạo, thời điểm review gần nhất và kế hoạch deprecation.
+At minimum, a catalog should record topic name, domain, owner, producer, purpose, key/partitioning, schema/contract, classification, retention, cleanup policy, registered consumers, SLA, and lifecycle status. You can add creation date, last review date, and deprecation plans.
 
-## 6. Key, partition và hợp đồng dữ liệu
+## 6. Keys, Partitions, and Data Contracts
 
-Tên topic mô tả stream; key quyết định record được phân phối vào partition nào. Khi các event của cùng một đơn hàng cần được đọc theo thứ tự, producer nên dùng `orderId` làm key nhất quán cho mọi event thuộc đơn hàng đó.
+Topic names describe streams; keys govern which partition receives each record. When events of the same order must be read in sequence, producers should consistently use `orderId` as the key for every event belonging to that order.
 
-Ví dụ envelope:
+Example envelope:
 
 ```json
 {
@@ -201,30 +201,30 @@ Ví dụ envelope:
 }
 ```
 
-Record trên được gửi với key `O-2001`. Consumer có thể đọc `eventType` để chọn handler. Không nên đưa toàn bộ payload hoặc PII vào key; key cần ổn định, nhỏ và phù hợp với partitioning.
+This record is sent with key `O-2001`. Consumers inspect `eventType` to dispatch handlers. Avoid putting entire payloads or PII inside keys; keys should be stable, compact, and partitioning-friendly.
 
-Khi tăng số partition, cách hash key có thể đưa key vào partition khác so với trước, tùy partitioner và số partition. Do đó, tăng partition không phải thay đổi hoàn toàn vô hại nếu ứng dụng phụ thuộc vào ordering theo key. Owner phải đánh giá tác động, đặc biệt với stream có state hoặc yêu cầu thứ tự chặt.
+When increasing partition counts, key hashing may map keys to different partitions than before depending on the partitioner and partition count. Hence, increasing partitions is not harmless when applications depend on key-based ordering. Owners must assess impact, particularly for stateful or strictly ordered streams.
 
-Schema version và topic version là hai khái niệm khác nhau. Có thể thêm field tùy chọn tương thích vào schema mà không cần tạo topic mới. Chỉ cân nhắc topic `v2` khi thay đổi semantics hoặc contract không tương thích và cần thời gian migration độc lập. Chính sách compatibility của Schema Registry (nếu sử dụng) vẫn cần được quản lý riêng.
+Schema version and topic version are distinct concepts. Compatible optional fields can be added to a schema without creating a new topic. Consider a `v2` topic only for incompatible semantics or contract changes requiring an independent migration window. Schema Registry compatibility policies (if used) must still be managed separately.
 
-## 7. Quản lý quyền truy cập theo ownership
+## 7. Managing Access Permissions by Ownership
 
-Topic ownership cần đi cùng quyền producer/consumer tối thiểu. Thông thường:
+Topic ownership must pair with least-privilege producer/consumer permissions. Typically:
 
-- Producer service được `Write` vào topic do domain owner quản lý.
-- Consumer service được `Read` topic khi có mục đích sử dụng được đăng ký.
-- Consumer group được cấp quyền tương ứng để consumer commit/đọc offset theo group.
-- Chỉ platform/operator hoặc automation được ủy quyền mới có quyền tạo, xóa và thay đổi cấu hình topic.
+- Producer services receive `Write` access on topics managed by their domain owner.
+- Consumer services receive `Read` access once a valid consumption use case is registered.
+- Consumer groups receive corresponding permissions so consumers can read/commit offsets by group.
+- Only platform operators or authorized automation hold permissions to create, delete, and alter topic configurations.
 
-Ví dụ ACL minh họa cho producer và consumer:
+Illustrative ACL examples for producers and consumers:
 
 ```bash
-# Cho phép order-service ghi vào topic đơn hàng
+# Allow order-service to write to the orders topic
 kafka-acls.sh --bootstrap-server localhost:9092 \
   --add --allow-principal User:order-service \
   --operation Write --topic commerce.orders.events.v1
 
-# Cho phép fulfillment đọc topic và dùng consumer group riêng
+# Allow fulfillment to read the topic and use its own consumer group
 kafka-acls.sh --bootstrap-server localhost:9092 \
   --add --allow-principal User:fulfillment-service \
   --operation Read --topic commerce.orders.events.v1
@@ -234,13 +234,13 @@ kafka-acls.sh --bootstrap-server localhost:9092 \
   --operation Read --group fulfillment-orders
 ```
 
-ACL syntax và cơ chế xác thực principal phụ thuộc cấu hình bảo mật của cluster. Chạy lệnh với tài khoản có quyền quản trị phù hợp và kiểm tra ACL sau khi áp dụng. Không cấp `All` cho mọi service chỉ để giải quyết nhanh lỗi authorization.
+ACL syntax and principal authentication depend on cluster security settings. Run commands with an appropriately privileged admin account and verify ACLs afterward. Never grant `All` to every service merely to silence authorization errors quickly.
 
-Kafka ACL thường áp dụng ở cấp topic/group, không lọc record theo từng `tenantId` trong payload. Nếu các tenant cần cô lập dữ liệu nghiêm ngặt, cần đánh giá topic/cluster riêng hoặc lớp authorization ở ứng dụng; không giả định rằng việc dùng tenant ID làm key đã tạo ra ranh giới bảo mật.
+Kafka ACLs normally apply at the topic/group level and do not filter individual records by `tenantId` inside payloads. If tenants require strict data isolation, evaluate separate topics/clusters or an application authorization layer; do not assume using tenant ID as key creates a security boundary.
 
-## 8. Tạo và kiểm tra topic bằng CLI
+## 8. Creating and Inspecting Topics with CLI
 
-Ví dụ tạo topic event đơn hàng trong cluster lab:
+Example creating an order events topic in a lab cluster:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
@@ -252,16 +252,16 @@ kafka-topics.sh --bootstrap-server localhost:9092 \
   --config retention.ms=604800000
 ```
 
-Trong ví dụ này, retention là bảy ngày. Số partition và replication factor chỉ là giá trị minh họa; hãy chọn theo throughput, số consumer song song, dung lượng, topology broker và yêu cầu durability. Cluster một broker trong lab không thể tạo topic với replication factor 3; khi thực hành trên cluster một node, dùng `--replication-factor 1`.
+In this example, retention is seven days. Partition count and replication factor are illustrative; size them based on throughput, parallel consumers, storage, broker topology, and durability requirements. A single-broker lab cluster cannot create a topic with replication factor 3; when practicing on a single-node cluster, use `--replication-factor 1`.
 
-Kiểm tra topic và partition:
+Inspect topic and partitions:
 
 ```bash
 kafka-topics.sh --bootstrap-server localhost:9092 \
   --describe --topic commerce.orders.events.v1
 ```
 
-Kiểm tra cấu hình topic:
+Inspect topic configuration:
 
 ```bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -270,7 +270,7 @@ kafka-configs.sh --bootstrap-server localhost:9092 \
   --describe
 ```
 
-Để đổi retention, ví dụ tăng lên 14 ngày:
+To update retention, e.g., extending to 14 days:
 
 ```bash
 kafka-configs.sh --bootstrap-server localhost:9092 \
@@ -279,107 +279,107 @@ kafka-configs.sh --bootstrap-server localhost:9092 \
   --alter --add-config retention.ms=1209600000
 ```
 
-Sau khi thay đổi, đọc lại cấu hình và cập nhật metadata catalog/IaC tương ứng. Không chỉ thay catalog mà quên cấu hình thật trên cluster, hoặc sửa cluster thủ công mà không cập nhật nguồn cấu hình chuẩn.
+After making changes, re-read the configuration and update the metadata catalog/IaC accordingly. Never update only the catalog while forgetting the live cluster, or tweak the cluster manually without updating declarative configuration.
 
-## 9. Quy trình vòng đời topic
+## 9. Topic Lifecycle Workflow
 
-Một topic mới nên đi qua quy trình có thể review và audit:
+A new topic should pass through an auditable review process:
 
-1. **Đề xuất:** producer owner mô tả use case, bounded context, event types, key, partitioning, throughput và consumer dự kiến.
-2. **Xác định owner:** domain/data owner chấp nhận trách nhiệm về semantics, contract, chất lượng và lifecycle.
-3. **Thiết kế contract:** thống nhất envelope, schema, compatibility, timestamp, key và cách xử lý event không hợp lệ.
-4. **Phê duyệt vận hành:** xác định retention/cleanup, replication, số partition, quota, classification và ACL.
-5. **Provision:** tạo topic bằng IaC/automation theo chuẩn platform; tránh để mỗi developer tạo topic production thủ công.
-6. **Đăng ký catalog:** lưu owner, producer, mục đích, contract, consumers, SLA và ngày review.
-7. **Theo dõi:** giám sát traffic, partition skew, consumer lag, dung lượng, lỗi publish, quyền truy cập và owner contact.
-8. **Review định kỳ:** xác nhận owner và consumer còn hoạt động, retention phù hợp, dữ liệu vẫn có mục đích sử dụng.
-9. **Deprecate và xóa:** thông báo, đo usage, cho consumer thời gian migrate, xác minh không còn phụ thuộc rồi mới xóa topic theo quy trình change management.
+1. **Proposal:** producer owner documents use case, bounded context, event types, key, partitioning, throughput, and planned consumers.
+2. **Owner assignment:** domain/data owner accepts accountability for semantics, contract, quality, and lifecycle.
+3. **Contract design:** agree on envelope, schema, compatibility, timestamps, key, and invalid-event handling.
+4. **Operational approval:** finalize retention/cleanup, replication, partition count, quotas, classification, and ACLs.
+5. **Provisioning:** create the topic via IaC/automation per platform standards; avoid manual ad-hoc production topic creation by developers.
+6. **Catalog registration:** record owner, producer, purpose, contract, consumers, SLA, and review date.
+7. **Monitoring:** track traffic, partition skew, consumer lag, storage, publish errors, access rights, and owner contacts.
+8. **Periodic review:** confirm owner and consumers remain active, retention fits, and data still serves a purpose.
+9. **Deprecate and delete:** announce deprecation, measure usage, give consumers migration time, verify zero remaining dependencies, then delete under change management.
 
-Không xóa topic chỉ vì consumer lag bằng 0 hoặc không thấy traffic trong một khoảng ngắn. Một topic có thể được dùng theo mùa, cho backfill hoặc bởi consumer chạy không thường xuyên. Owner cần xác minh với các nhóm đã đăng ký và kiểm tra telemetry đủ dài trước khi deprecate.
+Do not delete a topic solely because consumer lag is 0 or no traffic was observed briefly. A topic may serve seasonal workloads, backfills, or infrequent batch consumers. Owners must confirm with registered teams and review long-term telemetry before deprecating.
 
-## 10. Versioning và deprecation
+## 10. Versioning and Deprecation
 
-Không tăng topic version cho mọi lần thêm field. Nếu schema evolution tương thích ngược theo chính sách đã chọn, producer có thể thêm field tùy chọn và consumer cũ tiếp tục hoạt động. Topic `v2` thường cần thiết khi thay đổi không tương thích như:
+Do not bump the topic version for every added field. Under backward-compatible schema evolution, producers can add optional fields while older consumers keep working. A `v2` topic is typically warranted for breaking changes such as:
 
-- Đổi ý nghĩa event hoặc đơn vị đo của một field.
-- Đổi partition key hoặc cách phân vùng làm ảnh hưởng ordering.
-- Thay đổi envelope/serialization theo cách consumer cũ không đọc được.
-- Thay đổi semantics của stream khiến consumer phải xử lý khác.
+- Changing an event's meaning or a field's unit of measurement.
+- Changing the partition key or partitioning logic in ways that break ordering.
+- Altering the envelope/serialization so older consumers can no longer decode records.
+- Changing stream semantics such that consumers must process data differently.
 
-Khi cần `v2`, nên có kế hoạch migration:
+When `v2` is necessary, follow a migration plan:
 
-- Công bố contract và thời điểm ngừng `v1`.
-- Tạo topic mới, cấu hình retention/partition/ACL và đăng ký owner.
-- Chuyển producer sang dual-publish có kiểm soát hoặc dùng bridge/republisher phù hợp.
-- Cho consumer migrate và kiểm tra kết quả, tránh xử lý trùng gây side effect.
-- Theo dõi usage của `v1`, thông báo deprecation và xóa sau khi owner xác nhận hoàn tất.
+- Publish the new contract and the sunset date for `v1`.
+- Create the new topic, configure retention/partitions/ACLs, and register the owner.
+- Transition producers via controlled dual-publishing or an appropriate bridge/republisher.
+- Let consumers migrate and validate results, guarding against duplicate side effects.
+- Monitor `v1` usage, issue deprecation notices, and delete only after the owner confirms completion.
 
-Dual-publish có thể tạo record trùng ở downstream; consumer cần idempotency theo `eventId` hoặc cơ chế dedup phù hợp. Không duy trì song song vô thời hạn hai topic nếu chưa xác định owner và tiêu chí kết thúc migration.
+Dual-publishing can generate duplicate records downstream; consumers need idempotency on `eventId` or suitable deduplication. Do not maintain two parallel topics indefinitely without an owner and clear migration exit criteria.
 
-## 11. Anti-pattern thường gặp
+## 11. Common Anti-Patterns
 
-| Anti-pattern | Hệ quả | Cách xử lý |
+| Anti-Pattern | Consequence | Fix |
 |---|---|---|
-| Một topic tên `events` cho mọi domain | Không rõ semantics, ACL rộng, schema và retention xung đột | Chia theo bounded context và contract |
-| Mỗi consumer có một bản sao topic riêng | Tăng chi phí vận hành, duplicate dữ liệu và khó đồng bộ | Dùng một stream có owner và consumer group riêng; chỉ tách khi có yêu cầu retention/security/throughput khác |
-| Topic không có owner | Không ai xử lý schema lỗi, incident hoặc deprecation | Bắt buộc khai báo owner/contact trong catalog trước production |
-| Đặt topic theo tên bảng/service nội bộ | Refactor database/service gây đổi tên stream và coupling | Đặt tên theo domain và semantics công khai |
-| Một topic chứa event của nhiều domain | Owner, key, ACL, retention và contract không thống nhất | Để mỗi domain phát event của mình; domain khác tiêu thụ rồi phát kết quả thuộc domain đó |
-| Dùng tên topic để nhúng PII/tenant/customer | Lộ thông tin qua log, metric, dashboard và ACL | Giữ dữ liệu nhạy cảm trong payload có kiểm soát; cân nhắc chiến lược phân tách tenant ở tầng bảo mật |
-| Tăng partition tùy tiện | Có thể thay đổi mapping key-partition và ảnh hưởng ordering | Đánh giá partitioning và migration trước khi tăng |
-| Xóa topic ngay khi ít traffic | Mất dữ liệu cần cho replay/audit hoặc consumer chạy theo mùa | Xác minh usage, retention, owner và consumer trước deprecation |
+| One topic named `events` for every domain | Unclear semantics, overly broad ACLs, conflicting schemas and retention | Split by bounded context and contract |
+| A dedicated duplicate topic per consumer | Inflates operational overhead, duplicates data, hard to synchronize | Use one owned stream with independent consumer groups; split only for distinct retention/security/throughput |
+| Unowned topic | Nobody handles broken schemas, incidents, or deprecation | Require owner/contact in catalog before production |
+| Naming topics after internal tables or services | Database/service refactoring forces stream renames and creates coupling | Name after domain and public semantics |
+| One topic holding events from multiple domains | Conflicting owners, keys, ACLs, retention, and contracts | Have each domain emit its own events; other domains consume and emit domain-owned outcomes |
+| Embedding PII/tenant/customer info in topic names | Leaks sensitive details into logs, metrics, dashboards, and ACLs | Keep sensitive fields inside controlled payloads; isolate tenants at the security layer |
+| Increasing partitions arbitrarily | Can alter key-partition mapping and disrupt ordering | Evaluate partitioning and migration before increasing |
+| Deleting topics immediately when traffic is low | Loses data needed for replay/audit or seasonal consumers | Verify usage, retention, owner, and consumers before deprecation |
 
-## 12. Checklist thiết kế trước khi tạo topic
+## 12. Pre-Creation Design Checklist
 
-Trước khi đưa topic vào production, hãy chắc chắn đã trả lời được các câu hỏi sau:
+Before promoting a topic to production, confirm you can answer:
 
-- Tên topic có tuân theo grammar và không chứa thông tin nhạy cảm không?
-- Topic thuộc bounded context nào? Ai là owner chịu trách nhiệm cuối cùng?
-- Producer nào được phép ghi? Những consumer nào có use case hợp lệ?
-- Các event types có cùng key, ordering, retention, cleanup và classification không?
-- Key có ổn định và hỗ trợ ordering theo aggregate cần thiết không?
-- Schema compatibility và chiến lược versioning đã rõ chưa?
-- Số partition, replication factor, `min.insync.replicas`, throughput và quota đã được sizing chưa?
-- Retention hoặc compaction có phù hợp với replay, audit và dung lượng không?
-- ACL đã giới hạn đúng producer, consumer và consumer group chưa?
-- Catalog có purpose, contact, SLA, consumers và lifecycle status chưa?
-- Có dashboard/alert cho traffic, consumer lag, partition skew và dung lượng không?
-- Có kế hoạch deprecation và người có quyền phê duyệt xóa topic không?
+- Does the topic name follow naming grammar and avoid sensitive data?
+- Which bounded context owns the topic? Who is the ultimate accountable owner?
+- Which producers may write? Which consumers have valid registered use cases?
+- Do included event types share key, ordering, retention, cleanup, and data classification?
+- Is the key stable and aligned with required aggregate ordering?
+- Are schema compatibility and versioning strategy clearly defined?
+- Have partition count, replication factor, `min.insync.replicas`, throughput, and quotas been sized?
+- Do retention or compaction settings match replay, audit, and storage requirements?
+- Do ACLs restrict access to exact producers, consumers, and consumer groups?
+- Does the catalog list purpose, contact, SLA, consumers, and lifecycle status?
+- Are dashboards and alerts set up for traffic, consumer lag, partition skew, and disk usage?
+- Is there a deprecation plan and designated approver for deletion?
 
-## 13. Bài thực hành và tự kiểm tra
+## 13. Practice Exercises and Self-Check
 
-### Thực hành A — Thiết kế topic cho hệ thống thương mại điện tử
+### Practice A — Design Topics for an E-Commerce System
 
-Một hệ thống có các service Order, Payment, Inventory, Shipping và Analytics. Hãy đề xuất topic cho các sự kiện sau:
+A platform has Order, Payment, Inventory, Shipping, and Analytics services. Propose topics for the following events:
 
-- Đơn hàng được tạo, cập nhật địa chỉ và hủy.
-- Thanh toán được xác nhận hoặc hoàn tiền.
-- Tồn kho được giữ chỗ hoặc giải phóng.
-- Đơn hàng được đóng gói và giao thành công.
-- Báo cáo doanh thu theo ngày.
+- Order created, address updated, and cancelled.
+- Payment confirmed or refunded.
+- Inventory reserved or released.
+- Order packed and delivered.
+- Daily revenue reports.
 
-Với mỗi topic, ghi domain, owner, producer, key, event types, retention, cleanup policy và các consumer dự kiến. Giải thích vì sao một số event có thể cùng topic và một số event cần tách.
+For each topic, document domain, owner, producer, key, event types, retention, cleanup policy, and expected consumers. Explain why some events belong together while others should be separated.
 
-### Thực hành B — Tạo catalog và ACL
+### Practice B — Create Catalog Entry and ACLs
 
-1. Chọn một topic trong thiết kế, ví dụ `commerce.orders.events.v1`.
-2. Tạo metadata catalog theo mẫu ở mục 5.1.
-3. Tạo topic trên Kafka lab với replication factor phù hợp số broker.
-4. Đọc lại cấu hình topic bằng `kafka-configs.sh --describe`.
-5. Cấp quyền Write cho producer và Read cho một consumer group.
-6. Kiểm tra principal không được cấp quyền có bị từ chối khi truy cập hay không.
-7. Đối chiếu catalog với cấu hình thực tế và ghi nhận owner chịu trách nhiệm thay đổi.
+1. Pick one topic from your design, e.g., `commerce.orders.events.v1`.
+2. Create a metadata catalog entry following Section 5.1.
+3. Create the topic on a lab Kafka cluster with a replication factor matching your broker count.
+4. Read back topic config with `kafka-configs.sh --describe`.
+5. Grant Write permission to the producer and Read permission to a consumer group.
+6. Verify an unauthorized principal is denied access.
+7. Cross-check the catalog against live cluster settings and record the owner accountable for changes.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao topic nên đại diện cho một stream có semantics ổn định thay vì một consumer cụ thể?
-2. Khi nào `OrderCreated`, `OrderPaid` và `OrderCancelled` có thể cùng một topic?
-3. Vì sao `PaymentCaptured` thường thuộc topic do Payments sở hữu thay vì topic đơn hàng?
-4. Kafka ACL có thể thay thế metadata owner trong catalog không? Giải thích.
-5. Tại sao schema version và topic version không nên được xem là một?
-6. Những rủi ro nào xuất hiện khi tăng số partition của topic đang có ordering theo key?
-7. Vì sao một topic ít traffic chưa đủ điều kiện để xóa?
+1. Why should a topic represent a stream with stable semantics rather than a specific consumer?
+2. When can `OrderCreated`, `OrderPaid`, and `OrderCancelled` share one topic?
+3. Why does `PaymentCaptured` typically belong in a Payments-owned topic rather than an orders topic?
+4. Can Kafka ACLs replace metadata owner records in a catalog? Explain.
+5. Why should schema version and topic version not be treated as identical?
+6. What risks emerge when increasing partitions on a topic with key-based ordering?
+7. Why is low traffic alone insufficient reason to delete a topic?
 
-## Kết luận
+## Conclusion
 
-Tên topic tốt giúp nhận diện miền nghiệp vụ và mục đích của stream. Ranh giới topic cần phản ánh owner, contract, key/ordering, retention và security. Mỗi topic production cần một owner rõ ràng, catalog có thể kiểm tra, ACL tối thiểu và lifecycle có quy trình. Khi các nguyên tắc này được áp dụng nhất quán, nhiều domain và consumer có thể chia sẻ Kafka mà vẫn giữ được trách nhiệm dữ liệu và khả năng thay đổi độc lập.
+Well-chosen topic names communicate business domain and stream purpose. Topic boundaries should reflect ownership, contracts, keys/ordering, retention, and security. Every production topic needs a clear owner, an auditable catalog entry, least-privilege ACLs, and a governed lifecycle. When applied consistently, multiple domains and consumers can share Kafka while keeping clear data accountability and independent evolution.

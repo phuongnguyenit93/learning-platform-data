@@ -1,29 +1,29 @@
-# Cấu trúc thông báo với định danh sự kiện, thời điểm và phiên bản
+# Notification Structure with Event Identity, Timestamps, and Versioning
 
-Một hệ thống quản lý đơn hàng chạy tác vụ xuất báo cáo bất đồng bộ. Khi báo cáo hoàn tất, service gửi webhook tới ứng dụng đối tác. Mạng chập chờn khiến cùng thông báo được gửi hai lần. Trong lúc đó, một sự kiện `order.updated` mới có thể đến trước một sự kiện cũ vì broker giao lại không theo thứ tự. Nếu consumer chỉ nhìn chuỗi `"Đơn hàng đã thay đổi"` mà không biết **sự kiện nào**, **xảy ra khi nào**, **thuộc phiên bản nào** và **đối tượng nào**, nó khó phân biệt bản sao với sự kiện mới và có thể cập nhật dữ liệu sai.
+An order management system runs an asynchronous report export task. When the report finishes, the service sends a webhook to a partner application. Flaky networks cause the same notification to be delivered twice. Meanwhile, a newer `order.updated` event might arrive before an older one because a broker redelivered out of order. If the consumer only sees `"Order has changed"` without knowing **which event**, **when it occurred**, **which version**, and **which object**, it cannot distinguish duplicates from new events and may update data incorrectly.
 
-Một **thông báo sự kiện** có cấu trúc không chỉ chứa dữ liệu nghiệp vụ; nó còn cần một **envelope (phần bao thông tin)** mô tả danh tính, ngữ cảnh và hợp đồng của sự kiện. Bài này tập trung vào ba nhóm thông tin đặc biệt quan trọng:
+A structured **event notification** carries more than business data; it needs an **envelope** describing the event's identity, context, and contract. This lesson focuses on three particularly critical groups of information:
 
-1. **Định danh sự kiện:** nhận diện *một sự kiện cụ thể*, giữ ổn định qua mọi lần phát lại và giao lại.
-2. **Thời điểm:** diễn đạt *khi nào nghiệp vụ diễn ra* và tách bạch với lúc thông báo được ghi, gửi hoặc nhận.
-3. **Phiên bản:** phân biệt *phiên bản schema* với *phiên bản trạng thái tài nguyên / thứ tự thay đổi*; không lấy timestamp thay thế version.
+1. **Event identity:** identifies *one specific occurrence*, staying stable across all replays and redeliveries.
+2. **Timestamps:** express *when the business fact happened*, separate from when the notification was recorded, sent, or received.
+3. **Versions:** distinguish *schema version* from *resource state version / change sequence*; never substitute timestamps for versions.
 
-Bài thuộc chương **Tác vụ dài, bất đồng bộ và webhook** của module `INTEGRATION_API_FUNDAMENTALS`, nơi API được xem như **hợp đồng giao tiếp giữa các hệ thống**. Thiết kế envelope cần kết hợp HTTP request-response, schema dữ liệu, tương thích giữa producer/consumer, bảo mật webhook, idempotency, độ tin cậy, hiệu năng và khả năng quan sát.
+This lesson belongs to the chapter **Long-Running Tasks, Asynchronous Processing, and Webhooks** of module `INTEGRATION_API_FUNDAMENTALS`, where APIs are treated as **communication contracts between systems**. Envelope design must combine HTTP request–response, data schemas, producer/consumer compatibility, webhook security, idempotency, reliability, performance, and observability.
 
-Các domain `example.test`, event type, header và schema minh họa dưới đây chỉ là **quy ước của API giả định**. Khi nhắc đến CloudEvents, bài sẽ chỉ rõ thành viên thuộc đặc tả CloudEvents; các extension tự thiết kế không được ngộ nhận là thuộc chuẩn.
+The `example.test` domains, event types, headers, and illustrative schemas below are **conventions of a hypothetical API**. When referencing CloudEvents, this lesson clearly specifies which members belong to the CloudEvents specification; custom-designed extensions must never be mistaken for standard attributes.
 
-## 1. Phân biệt tác vụ, sự kiện, thông báo và lần giao
+## 1. Distinguishing Task, Event, Notification, and Delivery Attempt
 
-Bốn khái niệm có liên quan nhưng không đồng nhất:
+Four related yet distinct concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| **Job / task** | Tài nguyên thể hiện công việc có vòng đời riêng | `job_72` xuất báo cáo đơn hàng |
-| **Domain event** | Một sự thật nghiệp vụ đã xảy ra | Báo cáo `job_72` hoàn tất |
-| **Event notification** | Biểu diễn sự kiện gửi qua broker/webhook | JSON chứa `eventId`, `type`, `occurredAt` và `data` |
-| **Delivery attempt** | Một lần thử truyền thông báo tới consumer | Webhook gửi lúc 10:02, retry lúc 10:03 |
+| **Job / task** | Resource representing work with its own lifecycle | `job_72` exporting order reports |
+| **Domain event** | A business fact that has happened | Report `job_72` completed |
+| **Event notification** | Event representation sent via broker/webhook | JSON containing `eventId`, `type`, `occurredAt`, and `data` |
+| **Delivery attempt** | One try transmitting the notification to a consumer | Webhook sent at 10:02, retried at 10:03 |
 
-Một job có thể tạo nhiều event: `job.queued`, `job.started`, `job.completed`. **Mỗi sự kiện khác nhau phải có định danh sự kiện khác nhau**. Ngược lại, cùng một event `job.completed` có thể được giao ba lần qua webhook; **cả ba deliveries phải tham chiếu cùng event ID** nếu chúng là bản gửi lại của một sự kiện.
+A job can emit multiple events: `job.queued`, `job.started`, `job.completed`. **Different events must have different event identities.** Conversely, the same `job.completed` event may be delivered three times via webhook; **all three deliveries must reference the same event ID** when they are redeliveries of the same event.
 
 ```mermaid
 flowchart TD
@@ -35,11 +35,11 @@ flowchart TD
     E3 --> D3["Delivery attempt 3: HTTP 204"]
 ```
 
-Đặc điểm quan trọng là **event ID bền vững qua delivery retry**; `jobId` cũng bền vững nhưng có chức năng **định danh job**, không định danh lần thay đổi. Delivery attempt có thể có ID riêng để theo dõi vận hành, nhưng không được thay thế event ID.
+A key property is that **event ID stays durable across delivery retries**; `jobId` is also durable, but its job is **identifying the job**, not identifying a single state change. Delivery attempts can have their own IDs for operational tracing, yet must never replace the event ID.
 
-## 2. Vì sao chỉ có tên sự kiện và payload là chưa đủ?
+## 2. Why Event Name and Payload Alone Are Not Enough
 
-Giả sử một webhook chỉ có:
+Suppose a webhook contains only:
 
 ```json
 {
@@ -48,21 +48,21 @@ Giả sử một webhook chỉ có:
 }
 ```
 
-Consumer không biết:
+The consumer does not know:
 
-- Đây là lần đầu thấy sự kiện hay là webhook retry?
-- `ord_2048` thuộc tenant và source nào?
-- “Shipped” được ghi nhận lúc nào? Khi nào thông báo được phát?
-- Có sự kiện `order.delivered` mới hơn đã xử lý trước đó hay không?
-- Payload đang theo phiên bản schema nào?
-- Định dạng dữ liệu thay đổi có làm consumer cũ hiểu nhầm không?
-- Có cần lấy trạng thái hiện tại từ API thay vì tin một event đến muộn không?
+- Is this the first time seeing the event or a webhook retry?
+- Which tenant and source does `ord_2048` belong to?
+- When was "shipped" recorded? When was the notification emitted?
+- Was a newer `order.delivered` event already processed earlier?
+- Which schema version does the payload follow?
+- Could a data format change cause older consumers to misinterpret it?
+- Should current state be fetched from the API rather than trusting a late event?
 
-Một **envelope nhất quán** giúp giải quyết những câu hỏi này. Tuy nhiên, envelope **không tự bảo đảm an toàn**: consumer vẫn phải xác minh webhook, kiểm tra quyền dữ liệu, chống duplicate và xử lý sai thứ tự theo hợp đồng.
+A **consistent envelope** answers these questions. However, an envelope **does not automatically guarantee safety**: consumers still must verify the webhook, check data permissions, deduplicate, and handle out-of-order arrivals per contract.
 
-## 3. Envelope đề xuất: metadata tách khỏi data
+## 3. Recommended Envelope: Separating Metadata From Data
 
-Ví dụ sự kiện một đơn chuyển sang trạng thái shipped:
+Example event when an order transitions to shipped:
 
 ```json
 {
@@ -85,58 +85,58 @@ Ví dụ sự kiện một đơn chuyển sang trạng thái shipped:
 }
 ```
 
-Đây là **schema ứng dụng tự định nghĩa**, không phải một JSON chuẩn bắt buộc. Những tên như `eventId`, `publishedAt`, `resourceVersion` và `tenantId` phải được tài liệu hóa cụ thể.
+This is a **custom application schema**, not a mandatory JSON standard. Field names like `eventId`, `publishedAt`, `resourceVersion`, and `tenantId` must be explicitly documented.
 
-### Nhóm trường và chức năng
+### Field Groups and Functions
 
-| Trường | Ví dụ | Dùng cho |
+| Field | Example | Used For |
 |---|---|---|
-| `eventId` | `evt_8f76a6d2` | Nhận diện event duy nhất trong scope, chống xử lý lại |
-| `source` | `order-service` | Nguồn phát / namespace danh tính |
-| `type` | `order.shipped` | Ý nghĩa nghiệp vụ của event |
-| `subject` | `orders/ord_2048` | Đối tượng mà event nói tới |
-| `occurredAt` | RFC 3339 timestamp | Thời điểm sự kiện nghiệp vụ được ghi nhận |
-| `publishedAt` | RFC 3339 timestamp | Thời điểm producer/relay phát message theo policy |
-| `schemaVersion` | `1.0` | Phiên bản **cấu trúc thông điệp** |
-| `resourceVersion` | `18` | Phiên bản trạng thái/chuỗi thay đổi của resource |
-| `correlationId` | `corr_checkout_2048` | Liên kết event với luồng nghiệp vụ |
-| `tenantId` | `tenant_A` | Ngữ cảnh phân vùng dữ liệu, không tự cấp quyền |
-| `data` | Object sự kiện | Dữ liệu nghiệp vụ của loại event đó |
+| `eventId` | `evt_8f76a6d2` | Uniquely identify the event within scope; prevent reprocessing |
+| `source` | `order-service` | Emitter / identity namespace |
+| `type` | `order.shipped` | Business meaning of the event |
+| `subject` | `orders/ord_2048` | Target object the event concerns |
+| `occurredAt` | RFC 3339 timestamp | Time the business event was recorded |
+| `publishedAt` | RFC 3339 timestamp | Time producer/relay emitted the message per policy |
+| `schemaVersion` | `1.0` | Version of **message structure** |
+| `resourceVersion` | `18` | State version / change sequence of the resource |
+| `correlationId` | `corr_checkout_2048` | Links event to broader business flow |
+| `tenantId` | `tenant_A` | Data-partitioning context; does not grant permissions |
+| `data` | Event object | Business payload for that event type |
 
-Nếu consumer chỉ xử lý `order.shipped` để bật nút “Theo dõi vận chuyển”, nó cần `type` và `data`. Nếu consumer lưu projection trạng thái đơn, nó còn cần **ID, version và quy tắc thứ tự**. Nếu consumer nhận lại cùng webhook, nó cần **event ID để dedupe**.
+If a consumer only handles `order.shipped` to show a "Track shipment" button, it needs `type` and `data`. If it maintains an order status projection, it also needs **ID, version, and ordering rules**. If it receives the same webhook again, it needs **event ID to deduplicate**.
 
-**Không đưa trạng thái giao nhận (`deliveryAttempt`, `deliveredAt`) vào định danh logic của sự kiện** theo cách khiến mỗi lần retry trở thành “event mới”. Có thể đưa những trường đó vào envelope vận chuyển riêng, header hoặc log giao nhận, nhưng phải giữ tính bất biến của event gốc.
+**Never fold delivery status (`deliveryAttempt`, `deliveredAt`) into the logical identity of the event** in a way that turns each retry into a "new event." Put those fields in a separate transport envelope, headers, or delivery logs while keeping the original event immutable.
 
-## 4. Định danh sự kiện: eventId, source và tính duy nhất
+## 4. Event Identity: `eventId`, `source`, and Uniqueness
 
-Một `eventId` cần nhận diện **một occurrence cụ thể**. Không có một kiểu ID bắt buộc: producer có thể dùng UUID ngẫu nhiên, ULID hoặc ID từ kho sự kiện, miễn phù hợp hợp đồng và tính duy nhất.
+An `eventId` must identify **one specific occurrence**. No single ID format is mandatory: producers can use random UUIDs, ULIDs, or event-store IDs as long as they satisfy the contract and uniqueness.
 
-### Phạm vi duy nhất
+### Uniqueness Scope
 
-Hai lựa chọn thiết kế thường gặp:
+Two common design options:
 
-1. **Global event ID:** mọi event trong một nền tảng có ID duy nhất toàn cục.
-2. **Unique trong từng source:** cặp **`(source, eventId)`** duy nhất.
+1. **Global event ID:** every event across a platform has a globally unique ID.
+2. **Unique per source:** the pair **`(source, eventId)`** is unique.
 
-Cả hai có thể hoạt động nếu producer/consumer thống nhất. Với CloudEvents, yêu cầu danh tính là **`source + id`** xác định một event duy nhất trong phạm vi nguồn. Với envelope tự định nghĩa, không được mặc định tất cả hệ thống đối tác dùng cùng scope.
+Both work if producer and consumer agree. In CloudEvents, identity requires **`source + id`** uniquely identifying an event within the source's scope. With custom envelopes, never assume all partner systems use the same scope.
 
-### Ba trường hợp phải phân biệt
+### Three Cases to Distinguish
 
-| Tình huống | `eventId` | `subject` | Cách hiểu |
+| Scenario | `eventId` | `subject` | Interpretation |
 |---|---|---|---|
-| Webhook retry cùng `order.shipped` | **Giữ nguyên** | `orders/ord_2048` | Bản giao lại cùng event |
-| `order.shipped` rồi `order.delivered` | **Khác nhau** | Có thể **giống nhau** | Hai sự kiện nghiệp vụ khác |
-| Hai đơn cùng chuyển shipped | **Khác nhau** | **Khác nhau** | Hai đối tượng và hai sự kiện |
+| Webhook retry of same `order.shipped` | **Same** | `orders/ord_2048` | Redelivery of the same event |
+| `order.shipped` then `order.delivered` | **Different** | May be **the same** | Two distinct business events |
+| Two separate orders marked shipped | **Different** | **Different** | Two objects and two events |
 
-**Không dùng `orderId` làm `eventId`**. Một đơn có nhiều lần thay đổi; dùng ID đơn để dedupe sẽ khiến consumer bỏ sót các sự kiện hợp lệ đến sau.
+**Never use `orderId` as `eventId`.** One order undergoes multiple changes; deduplicating by order ID causes consumers to drop valid subsequent events.
 
-### Có thể dùng hash payload làm eventId không?
+### Can a Payload Hash Serve as `eventId`?
 
-Không nên mặc định. Hai sự kiện khác nhau có thể có payload giống nhau (ví dụ hai lần cảnh báo cùng nội dung); cùng sự kiện có thể được serialization khác whitespace hoặc định dạng JSON. Nếu dùng content-based ID phải có **ngữ nghĩa và canonicalization rõ ràng**. Một event ID được producer phát ra và giữ ổn định thường dễ hiểu hơn.
+Not by default. Two distinct events may have identical payloads (e.g., two identical alerts); the same event could serialize with different whitespace or JSON formatting. Using content-based IDs requires **explicit semantics and canonicalization**. A producer-issued, stable event ID is usually clearer.
 
-## 5. Event ID khác request ID, delivery ID và business operation ID
+## 5. Event ID Differs From Request ID, Delivery ID, and Business Operation ID
 
-Ví dụ một thao tác đặt hàng:
+Example of an ordering action:
 
 ```text
 HTTP request ID:       req_71
@@ -144,23 +144,23 @@ Business operation ID: checkout_2048
 Resource ID:           ord_2048
 Event ID:              evt_8f76a6d2
 Webhook delivery ID:   del_991
-Trace ID:              73b2c5... (theo tracing system)
+Trace ID:              73b2c5... (per tracing system)
 ```
 
-Các ID trả lời những câu hỏi khác nhau:
+Each ID answers a different question:
 
-- **Request ID:** lần gọi HTTP nào được ghi log?
-- **Business operation ID:** ý định nghiệp vụ nào cần idempotency xuyên nhiều request?
-- **Resource ID:** tài nguyên nào được tạo hoặc thay đổi?
-- **Event ID:** sự kiện nào đã xảy ra?
-- **Delivery ID:** lần thử gửi notification nào?
-- **Trace ID:** các span kỹ thuật nào thuộc cùng một chuỗi thực thi?
+- **Request ID:** which HTTP call is being logged?
+- **Business operation ID:** which business intent needs idempotency across requests?
+- **Resource ID:** which resource was created or modified?
+- **Event ID:** which event occurred?
+- **Delivery ID:** which notification send attempt is this?
+- **Trace ID:** which technical spans belong to the same execution chain?
 
-Một request có thể tạo **nhiều event**. Một event có thể được gửi qua **nhiều deliveries** tới **nhiều subscriber**. **Không lấy request ID để dedupe event**: request có thể tạo nhiều thay đổi; event có thể được phát lại sau khi request ban đầu kết thúc rất lâu.
+One request can emit **multiple events**. One event can be sent via **multiple deliveries** to **multiple subscribers**. **Never use request ID to deduplicate events**: one request can produce several changes, and an event can be replayed long after the original request ended.
 
-## 6. Type và subject: “điều gì xảy ra” và “với ai”
+## 6. Type and Subject: "What Happened" and "To Whom"
 
-`type` nên diễn đạt một **sự kiện quá khứ đã xảy ra**, ví dụ:
+`type` should express a **past-tense event that already happened**, for example:
 
 ```text
 order.created
@@ -171,46 +171,46 @@ report.export.completed
 report.export.failed
 ```
 
-Tên type cần có ngữ nghĩa rõ: `order.shipped` nên thể hiện trạng thái đã được xác nhận theo domain, không phải chỉ “đã gửi lệnh tới hãng vận chuyển”. Nếu sự kiện chỉ diễn đạt ý định hoặc lệnh, tên và contract phải thể hiện điều đó, ví dụ `shipping.requested`.
+Type names need clear semantics: `order.shipped` should reflect a domain-confirmed status, not merely "sent command to carrier." If an event only expresses an intent or command, name and contract it accordingly, e.g., `shipping.requested`.
 
-### Không dùng event type cho tất cả trạng thái
+### Do Not Reuse One Event Type for Everything
 
-**Không tốt:** dùng duy nhất `order.changed` rồi yêu cầu consumer đoán từ một số field tùy ý.
+**Poor:** using only `order.changed` and forcing consumers to guess from arbitrary fields.
 
-**Hợp lý khi phù hợp:** dùng loại event rõ cho nghiệp vụ quan trọng, hoặc một event `order.updated` có payload mô tả **bản thay đổi/phiên bản** được chuẩn hóa. Trọng tâm là consumer biết **đây là fact hay command**, có thể suy ra trạng thái nào và phải cập nhật ra sao.
+**Reasonable when appropriate:** using explicit types for key business events, or an `order.updated` event carrying a standardized **change-set/version**. The crux is that consumers know **whether this is a fact or command**, what state to infer, and how to update.
 
-### Subject không phải quyền truy cập
+### Subject Is Not Access Permission
 
-`subject: "orders/ord_2048"` giúp nhận diện đối tượng nhưng **không chứng minh subscriber có quyền xem đơn đó**. Producer phải giới hạn subscription theo tenant, event type và trường dữ liệu; receiver cần xác thực nguồn và xử lý dữ liệu theo phạm vi được cấp.
+`subject: "orders/ord_2048"` identifies the target object, yet **does not prove the subscriber is allowed to view that order**. Producers must restrict subscriptions by tenant, event type, and fields; receivers must authenticate the source and handle data within granted scope.
 
-## 7. Thời điểm: occurredAt, recordedAt, publishedAt, receivedAt
+## 7. Timestamps: `occurredAt`, `recordedAt`, `publishedAt`, `receivedAt`
 
-Một event có thể trải qua nhiều mốc thời gian:
+An event passes through multiple timestamps:
 
 ```mermaid
 flowchart LR
-  A["Nghiệp vụ xảy ra<br/>occurredAt"] --> B["Ghi event/outbox<br/>recordedAt"]
-  B --> C["Relay phát message<br/>publishedAt"]
-  C --> D["Consumer nhận<br/>receivedAt"]
-  D --> E["Consumer xử lý xong<br/>processedAt"]
+  A["Business event occurred<br/>occurredAt"] --> B["Event/outbox written<br/>recordedAt"]
+  B --> C["Relay emits message<br/>publishedAt"]
+  C --> D["Consumer receives<br/>receivedAt"]
+  D --> E["Consumer finishes processing<br/>processedAt"]
 ```
 
-Không phải mọi API đều cần công bố tất cả mốc. Tuy nhiên phải tránh gộp một trường `timestamp` mơ hồ khi consumer cần phân biệt.
+Not every API must expose all timestamps. Still, avoid collapsing them into one ambiguous `timestamp` field when consumers need to distinguish them.
 
-| Mốc | Ai xác lập | Ý nghĩa | Có nên để trong event body? |
+| Milestone | Set By | Meaning | Include in Event Body? |
 |---|---|---|---|
-| `occurredAt` | Domain/producer | Thời điểm sự kiện nghiệp vụ được ghi nhận | Thường có ích |
-| `recordedAt` | Event store/DB | Khi event được ghi bền vững | Tùy kiến trúc |
-| `publishedAt` | Producer/relay | Khi lần phát được ghi nhận | Tùy hợp đồng; nếu per-delivery thì nên để metadata giao nhận |
-| `deliveredAt` | Delivery infrastructure | Khi một attempt gửi tới subscriber | Thường nằm trong delivery logs/metadata |
-| `receivedAt` | Consumer | Khi receiver nhận event | Consumer tự ghi, không tin producer |
-| `processedAt` | Consumer | Khi event đã được xử lý bền vững | Consumer tự ghi |
+| `occurredAt` | Domain/producer | When the business event was recorded | Usually helpful |
+| `recordedAt` | Event store/DB | When the event was durably persisted | Architecture-dependent |
+| `publishedAt` | Producer/relay | When emission was recorded | Contract-dependent; if per-delivery, keep in delivery metadata |
+| `deliveredAt` | Delivery infrastructure | When an attempt was sent to subscriber | Usually in delivery logs/metadata |
+| `receivedAt` | Consumer | When receiver received the event | Recorded by consumer, never trusted from producer |
+| `processedAt` | Consumer | When event was durably processed | Recorded by consumer |
 
-**Quan trọng:** nếu `publishedAt` thay đổi sau mỗi retry, việc đặt nó trong **event body bất biến** sẽ làm payload không còn bất biến. Hãy quyết định `publishedAt` là “lần publish đầu tiên của event” và giữ ổn định, hoặc di chuyển timestamp theo attempt sang **delivery metadata** riêng.
+**Important:** if `publishedAt` changes on every retry, placing it inside an **immutable event body** breaks payload immutability. Either define `publishedAt` as "first publish of the event" and keep it fixed, or move per-attempt timestamps to separate **delivery metadata**.
 
-### Độ trễ giao nhận
+### Delivery Latency
 
-Giả sử:
+Suppose:
 
 ```text
 occurredAt:  2026-11-27T08:10:04.125Z
@@ -220,11 +220,11 @@ receivedAt:  2026-11-27T08:10:06.140Z
 processedAt: 2026-11-27T08:10:06.300Z
 ```
 
-Từ đó có thể tính latency phát và xử lý để giám sát. Nhưng phép trừ timestamp từ **hai máy khác nhau** có thể bị sai nếu đồng hồ không đồng bộ; cần đo bằng clock đáng tin, lưu nhận định về độ lệch và không coi một kết quả âm là “sự kiện quay ngược thời gian”.
+From this you can compute emission and processing latency for monitoring. However, subtracting timestamps from **two different machines** can be wrong if clocks drift; measure with reliable clocks, account for skew, and never treat a negative difference as "the event went backward in time."
 
-## 8. Định dạng timestamp: ISO 8601 / RFC 3339 và múi giờ
+## 8. Timestamp Formats: ISO 8601 / RFC 3339 and Timezones
 
-Đối với API trao đổi thời điểm tuyệt đối, nên dùng định dạng **RFC 3339 date-time** có offset rõ ràng, thường chuẩn hóa về UTC:
+For APIs exchanging absolute instants, use **RFC 3339 date-time** format with an explicit offset, typically normalized to UTC:
 
 ```text
 2026-11-27T08:10:04Z
@@ -232,41 +232,41 @@ Từ đó có thể tính latency phát và xử lý để giám sát. Nhưng ph
 2026-11-27T15:10:04+07:00
 ```
 
-Ba giá trị ví dụ có thể biểu diễn cùng thời điểm nếu quy đổi đúng. Tránh chuỗi thiếu timezone:
+These three example strings represent the exact same instant when converted properly. Avoid timezone-less strings:
 
 ```text
 2026-11-27 08:10:04
 27/11/2026 08:10
 ```
 
-Các chuỗi này phụ thuộc cách hiểu khu vực và có thể gây sai trong consumer quốc tế.
+Such strings depend on regional interpretation and cause bugs for international consumers.
 
-### Quy tắc hợp đồng nên xác định
+### Contract Rules to Specify
 
-1. **Timezone:** UTC với hậu tố `Z` hoặc offset rõ ràng.
-2. **Precision:** giây, mili giây hay microsecond; không giả định `.123` luôn có.
-3. **Ý nghĩa thời gian:** xảy ra, được ghi hay được gửi?
-4. **Khoảng chấp nhận:** timestamp tương lai/quá cũ có hợp lệ cho loại event này không?
-5. **Cách parse:** dùng thư viện chuẩn; không so sánh chuỗi tùy ý khi format/offset khác nhau.
-6. **Hiển thị:** consumer có thể chuyển sang múi giờ người dùng, nhưng không được làm mất giá trị máy.
+1. **Timezone:** UTC with `Z` suffix or explicit offset.
+2. **Precision:** seconds, milliseconds, or microseconds; never assume `.123` is always present.
+3. **Time semantics:** occurred, recorded, or sent?
+4. **Acceptance bounds:** are future or very old timestamps valid for this event type?
+5. **Parsing:** use standard libraries; never do naive string comparisons across differing formats/offsets.
+6. **Display:** consumers may convert to user local timezones without discarding the machine value.
 
-**Timestamp không bảo đảm thứ tự nhân quả**. Hai service có đồng hồ lệch; hai event có cùng timestamp; relay cũng có thể gửi event sau trước event trước.
+**Timestamps do not guarantee causal ordering.** Two services may have skewed clocks; two events can share the same timestamp; and relays can emit a later event before an earlier one.
 
-## 9. Ba loại “version” phải tách biệt
+## 9. Three Distinct Kinds of "Version" to Separate
 
-Một trường `version` không có định nghĩa là nguồn gây lỗi phổ biến. Có ít nhất ba lớp:
+An undefined `version` field is a frequent source of bugs. There are at least three layers:
 
-| Loại phiên bản | Ví dụ | Trả lời câu hỏi | Ai quản lý |
+| Version Kind | Example | Answers the Question | Managed By |
 |---|---|---|---|
-| **Schema version** | `schemaVersion: "1.0"` | Envelope/payload này phải được parse theo cấu trúc nào? | Producer + schema contract |
-| **Resource / aggregate version** | `resourceVersion: 18` | Đây là thay đổi thứ mấy của đơn này theo mô hình versioning? | Domain/state store |
-| **Protocol/specification version** | CloudEvents `specversion: "1.0"` | Message theo phiên bản **chuẩn envelope** nào? | Đặc tả giao thức |
+| **Schema version** | `schemaVersion: "1.0"` | Which structure should parse this envelope/payload? | Producer + schema contract |
+| **Resource / aggregate version** | `resourceVersion: 18` | Which revision of this order is this under the versioning model? | Domain/state store |
+| **Protocol/specification version** | CloudEvents `specversion: "1.0"` | Which **envelope standard** version does this message follow? | Protocol specification |
 
-Ngoài ra còn có `apiVersion` (phiên bản public REST API), `businessRuleVersion` (nếu nghiệp vụ thật sự cần) và `trace/span version`. **Chúng không tự đồng nhất**.
+There are also `apiVersion` (public REST API version), `businessRuleVersion` (if domain rules truly need it), and `trace/span version`. **They are not interchangeable.**
 
-### SchemaVersion không quyết định thứ tự
+### `schemaVersion` Does Not Determine Order
 
-Hai event:
+Two events:
 
 ```json
 {"eventId":"evt_101","subject":"orders/ord_2048","schemaVersion":"2.0","resourceVersion":17}
@@ -276,15 +276,15 @@ Hai event:
 {"eventId":"evt_102","subject":"orders/ord_2048","schemaVersion":"1.0","resourceVersion":18}
 ```
 
-Có thể producer phát bản schema 1.0 cho subscriber cũ ở thay đổi mới hơn; **resourceVersion 18 mới hơn 17**, dù `schemaVersion` lại nhỏ hơn. Consumer không được so sánh schemaVersion để quyết định trạng thái đơn nào mới hơn.
+A producer might emit schema 1.0 to an older subscriber for a newer change; **`resourceVersion` 18 is newer than 17**, even though `schemaVersion` is smaller. Consumers must never compare `schemaVersion` to decide which order state is newer.
 
-### ResourceVersion không thay thế eventId
+### `resourceVersion` Does Not Replace `eventId`
 
-Hai event khác type có thể tham chiếu cùng resource version nếu chính sách producer phát nhiều facts từ một transaction. Nếu hệ thống cần một thứ tự **từng event** trên aggregate, phải định nghĩa `aggregateSequence` riêng và quy tắc cấp số duy nhất. Không giả định mỗi event luôn làm tăng `resourceVersion` đúng một đơn vị trừ khi contract cam kết như vậy.
+Two events of different types may reference the same resource version if the producer emits multiple facts from one transaction. If a system needs a **per-event** order on an aggregate, define a dedicated `aggregateSequence` and monotonic assignment rules. Never assume every event increments `resourceVersion` by exactly one unless promised by the contract.
 
-## 10. Sequence / resourceVersion và thông báo sai thứ tự
+## 10. Sequence / `resourceVersion` and Out-of-Order Notifications
 
-Giả sử order state được cập nhật:
+Suppose order state updates:
 
 ```text
 Resource ord_2048
@@ -293,7 +293,7 @@ version 18: shipped
 version 19: delivered
 ```
 
-Producer phát:
+Producer emits:
 
 ```json
 {
@@ -315,14 +315,14 @@ Producer phát:
 }
 ```
 
-Broker có thể giao version 19 **trước** version 18. Nếu consumer cập nhật projection mỗi lần thấy event mà không kiểm tra phiên bản, trạng thái sẽ bị **lùi từ delivered về shipped**.
+The broker might deliver version 19 **before** version 18. If a consumer overwrites its projection on every received event without checking versions, state **regresses from delivered back to shipped**.
 
-### Snapshot event và delta event cần cách xử lý khác
+### Snapshot Events vs. Delta Events Require Different Handling
 
-- **Snapshot / state-after event:** nếu event chứa **trạng thái đầy đủ có đủ ý nghĩa** tại `resourceVersion`, consumer có thể áp dụng phiên bản mới hơn, bỏ phiên bản cũ hơn, tùy contract.
-- **Delta event:** event chứa “tăng số lượng tồn kho thêm 3”, “chuyển +1 lượt sử dụng”. Nếu thiếu version 18 mà nhận version 19, consumer **không thể an toàn bỏ qua delta 18**; cần buffer, replay/rebuild hoặc truy vấn trạng thái authoritative.
+- **Snapshot / state-after events:** if an event carries **sufficient full state** at `resourceVersion`, consumers can apply newer versions and discard older ones, per contract.
+- **Delta events:** events like "decrement stock by 3" or "transfer +1 usage credit." If version 18 is missing when version 19 arrives, the consumer **cannot safely skip delta 18**; it must buffer, replay/rebuild, or query authoritative state.
 
-Chỉ dùng:
+Merely doing:
 
 ```typescript
 if (incoming.resourceVersion > stored.resourceVersion) {
@@ -330,25 +330,25 @@ if (incoming.resourceVersion > stored.resourceVersion) {
 }
 ```
 
-là hợp lý cho **một số state-after projection**, nhưng **không hợp lệ mặc định cho mọi event delta**.
+works for **some state-after projections**, yet is **invalid by default for delta events**.
 
-### Khi cần phát hiện gap
+### When Gap Detection Is Needed
 
-Nếu producer cam kết sequence liên tục theo aggregate, consumer có thể:
+If the producer promises a contiguous sequence per aggregate, the consumer can check:
 
 ```text
 expected = lastAppliedSequence + 1
 
-incoming == expected  -> áp event
-incoming <= last       -> duplicate/out-of-order cũ; kiểm tra event ID
-incoming > expected    -> còn gap, cần buffer/replay/resync
+incoming == expected  -> apply event
+incoming <= last       -> stale duplicate/out-of-order; check event ID
+incoming > expected    -> gap present, must buffer/replay/resync
 ```
 
-Nếu hệ thống không cam kết mỗi thay đổi phát một event hoặc có filter theo subscription, **gap có thể hợp lệ**. Phải tài liệu hóa mô hình sequence và projection trước khi dùng gap detection.
+If the system does not guarantee an event per increment or filters events per subscription, **gaps can be normal**. Document the sequence and projection model before enabling gap detection.
 
-## 11. Timestamps không phải khóa sắp xếp đáng tin cậy
+## 11. Timestamps Are Not Reliable Ordering Keys
 
-Một lỗi thường thấy:
+A common bug:
 
 ```typescript
 if (event.occurredAt > current.lastEventTime) {
@@ -356,52 +356,52 @@ if (event.occurredAt > current.lastEventTime) {
 }
 ```
 
-Đoạn này có thể sai khi:
+This fails when:
 
-- Hai event có cùng timestamp do precision thấp.
-- Đồng hồ của hai producer lệch nhau.
-- Event được ghi sau nhưng `occurredAt` nói đến thời điểm nghiệp vụ trước đó.
-- Relay publish muộn hoặc retry.
-- Một bước trong saga tạo event với thời điểm khác thứ tự commit.
-- Consumer nhận snapshot mới từ nguồn khác.
+- Two events share the same timestamp due to coarse precision.
+- Two producers have skewed clocks.
+- An event is recorded later while `occurredAt` refers to an earlier business time.
+- A relay publishes late or retries.
+- A step in a saga creates events with timestamps differing from commit order.
+- The consumer receives a fresh snapshot from another source.
 
-**Nếu thứ tự ảnh hưởng tính đúng**, nên có sequence/version **được cấp bởi một nguồn có trách nhiệm cho phạm vi thứ tự đó**, ví dụ transaction trên aggregate, log offset có phạm vi partition được công bố, hoặc vector/version thích hợp cho hệ đa chủ. Timestamp dùng cho **ngữ nghĩa thời gian và quan sát**, không tự bảo đảm causal order.
+**When order affects correctness**, use a sequence/version **issued by a single authority responsible for that ordering scope**—such as an aggregate transaction, a partition-scoped log offset as published, or an appropriate multi-leader version. Timestamps provide **time semantics and observability**, not guaranteed causal order.
 
-Không lấy **Kafka offset của một partition** để suy ra thứ tự toàn bộ hệ thống nếu event nằm nhiều partition. Nếu cần thứ tự per-order, cần cấu hình partition/key hoặc versioning phù hợp và hiểu rằng redelivery vẫn có thể xảy ra.
+Never use a **single Kafka partition offset** to infer system-wide order across multiple partitions. For per-order ordering, configure partitioning/keys or versioning properly and still expect redeliveries.
 
-## 12. Phân biệt event schema với cấu trúc giao nhận
+## 12. Separating Event Schema From Delivery Structure
 
-Một webhook gửi JSON có thể được chia thành:
+A webhook JSON delivery can be divided into:
 
 ```mermaid
 flowchart TB
   A["HTTP delivery envelope"] --> H["Method POST, URL, headers, signature, attempt"]
-  A --> B["Event envelope (ổn định)"]
+  A --> B["Event envelope (stable)"]
   B --> C["eventId, source, type, subject"]
   B --> D["occurredAt, schemaVersion, resourceVersion"]
-  B --> E["data: payload nghiệp vụ"]
+  B --> E["data: business payload"]
 ```
 
-- **HTTP delivery metadata:** request URL, signature, timestamp ký, delivery attempt, retry schedule, HTTP status.
-- **Event envelope:** danh tính/sự kiện; nên giữ bất biến khi retry.
-- **Event payload (`data`):** dữ liệu cụ thể của event type.
+- **HTTP delivery metadata:** request URL, signature, signing timestamp, delivery attempt, retry schedule, HTTP status.
+- **Event envelope:** event identity and context; kept immutable across retries.
+- **Event payload (`data`):** details specific to the event type.
 
-Tách ba lớp giúp consumer **dedupe theo event ID**, kiểm tra chữ ký theo **delivery request**, và chọn schema parser dựa vào **event type + schema version**, không trộn thông tin vận chuyển vào model nghiệp vụ.
+Separating these three layers lets consumers **deduplicate by event ID**, verify signatures by **delivery request**, and select schema parsers by **event type + schema version**, without mixing transport details into domain models.
 
-## 13. CloudEvents: một chuẩn envelope phổ biến
+## 13. CloudEvents: A Popular Envelope Standard
 
-**CloudEvents 1.0** là một đặc tả giúp trao đổi event metadata nhất quán. Những thuộc tính context **bắt buộc** trong CloudEvents gồm:
+**CloudEvents 1.0** is a specification for consistent event metadata exchange. **Required** context attributes in CloudEvents are:
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `specversion` | Phiên bản CloudEvents, ví dụ `"1.0"` |
-| `id` | ID duy nhất của event trong phạm vi `source` |
-| `source` | URI-reference mô tả nguồn của sự kiện |
-| `type` | Loại sự kiện |
+| `specversion` | CloudEvents version, e.g., `"1.0"` |
+| `id` | Unique event ID within the scope of `source` |
+| `source` | URI-reference identifying the event's source |
+| `type` | Event type |
 
-Các thuộc tính **không bắt buộc** gồm `subject`, `time`, `datacontenttype` và `dataschema`. `data` là nội dung event nếu có. CloudEvents không yêu cầu mọi event luôn có payload.
+**Optional** attributes include `subject`, `time`, `datacontenttype`, and `dataschema`. `data` holds the event payload if present. CloudEvents does not require every event to carry a payload.
 
-### Structured JSON mode
+### Structured JSON Mode
 
 ```http
 POST /webhooks/events HTTP/1.1
@@ -426,13 +426,13 @@ X-Webhook-Signature: <signature-value>
 }
 ```
 
-Ví dụ trên là **CloudEvents structured mode** với media type `application/cloudevents+json`; header `X-Webhook-*` là **quy ước chữ ký của hệ thống ví dụ**, không phải trường bắt buộc của CloudEvents.
+This example uses **CloudEvents structured mode** with media type `application/cloudevents+json`; the `X-Webhook-*` headers are **signature conventions of the example system**, not required CloudEvents fields.
 
-**Lưu ý quan trọng:** `specversion: "1.0"` là phiên bản **đặc tả CloudEvents**, không phải version schema của sự kiện `order.shipped`. `dataschema` có thể chỉ tới tài liệu schema riêng; `resourceVersion` ở đây là **field nghiệp vụ bên trong `data`**. Nếu hệ thống cần `schemaVersion` riêng, có thể định nghĩa nó trong hợp đồng phù hợp; không được gọi đó là thuộc tính bắt buộc CloudEvents.
+**Important note:** `specversion: "1.0"` is the **CloudEvents specification version**, not the `order.shipped` event schema version. `dataschema` can point to a separate schema document; `resourceVersion` here is a **business field inside `data`**. If the system needs a dedicated `schemaVersion`, define it cleanly in the contract without calling it a required CloudEvents attribute.
 
-### Binary mode (metadata trong header)
+### Binary Mode (Metadata in Headers)
 
-CloudEvents cũng có cách bind HTTP khác: đặt metadata trong `ce-*` headers, body là event data:
+CloudEvents offers another HTTP binding: placing metadata in `ce-*` headers while the body holds the event data:
 
 ```http
 POST /webhooks/events HTTP/1.1
@@ -447,28 +447,28 @@ ce-time: 2026-11-27T08:10:04.125Z
 {"orderId":"ord_2048","status":"shipped","resourceVersion":18}
 ```
 
-Trong binary mode, `Content-Type` mô tả **body data**, còn metadata CloudEvents nằm ở headers. Khi nhận webhook, consumer phải biết **binding/mode được hỗ trợ**; không áp parser structured JSON vào binary body hoặc ngược lại.
+In binary mode, `Content-Type` describes **the data body**, while CloudEvents metadata sits in headers. When receiving webhooks, consumers must know **which binding/mode is supported**; never run a structured-JSON parser on a binary-mode body or vice versa.
 
-**Không bắt buộc dùng CloudEvents** cho mọi API; một envelope riêng cũng hợp lệ khi có contract rõ. Nếu chọn CloudEvents, hãy tuân thủ semantics của các trường chuẩn thay vì đổi nghĩa `id`, `source` hoặc `time`.
+**Using CloudEvents is not mandatory** for every API; a custom envelope is equally valid when clearly contracted. If choosing CloudEvents, obey the semantics of its standard attributes instead of redefining `id`, `source`, or `time`.
 
-## 14. Chọn giữa envelope tự định nghĩa và CloudEvents
+## 14. Choosing Between a Custom Envelope and CloudEvents
 
-| Tiêu chí | Envelope riêng | CloudEvents |
+| Criterion | Custom Envelope | CloudEvents |
 |---|---|---|
-| Tên trường | Tự chọn `eventId`, `occurredAt`... | Dùng `id`, `source`, `type`, `specversion`... |
-| Khả năng dùng công cụ chung | Phụ thuộc hệ thống tích hợp | Có hệ sinh thái tooling/bindings phù hợp |
-| Kiểm soát quy tắc domain | Linh hoạt | Domain extensions/payload vẫn do producer định nghĩa |
-| Trách nhiệm schema | Phải tự công bố, kiểm thử | **Vẫn** phải công bố schema của `data` và evolution |
-| Rủi ro | Quy ước không nhất quán giữa services | Dùng sai đặc tả hoặc cho rằng chuẩn tự giải quyết nghiệp vụ |
-| Mức nỗ lực triển khai | Có thể thấp nếu hệ nhỏ | Có thể thuận lợi nếu đa ngôn ngữ/hệ sinh thái |
+| Field names | Choose your own (`eventId`, `occurredAt`, ...) | Standard (`id`, `source`, `type`, `specversion`, ...) |
+| Shared tooling support | Depends on integration ecosystem | Existing tooling and protocol bindings |
+| Domain rule control | Flexible | Domain extensions/payloads still producer-defined |
+| Schema responsibility | Must publish and test yourself | **Still** must publish `data` schema and evolution |
+| Risks | Inconsistent conventions across services | Misusing the spec or assuming the standard solves business logic |
+| Implementation effort | Can be low for small systems | Helpful across polyglot ecosystems |
 
-**Điều quan trọng hơn hình thức là hợp đồng đầy đủ**: ID ổn định, nguồn, loại event, thời điểm có ý nghĩa, schema, version/thứ tự nếu cần và chính sách retry/idempotency/bảo mật.
+**More important than format is a complete contract**: stable ID, source, event type, meaningful timestamps, schema, version/order if needed, plus retry/idempotency/security policies.
 
-Tránh dùng **nửa CloudEvents, nửa custom** mà không nói rõ: ví dụ khai `specversion: "1.0"` nhưng dùng `id` làm job ID và cấp mới mỗi lần webhook retry là sai ý nghĩa CloudEvents event identity.
+Avoid **half-CloudEvents, half-custom** mixtures without clear rules: e.g., declaring `specversion: "1.0"` while using `id` as a job ID and regenerating it on every webhook retry violates CloudEvents event identity semantics.
 
-## 15. Schema version: consumer phải hiểu đúng payload
+## 15. Schema Version: Consumers Must Interpret Payloads Correctly
 
-Một event `order.shipped` ban đầu có:
+An `order.shipped` event starts with:
 
 ```json
 {
@@ -480,7 +480,7 @@ Một event `order.shipped` ban đầu có:
 }
 ```
 
-Sau đó producer muốn thêm `shipmentId` và `carrierCode`:
+Later the producer wants to add `shipmentId` and `carrierCode`:
 
 ```json
 {
@@ -494,33 +494,33 @@ Sau đó producer muốn thêm `shipmentId` và `carrierCode`:
 }
 ```
 
-Đây **có thể** là thay đổi bổ sung tương thích, nhưng điều đó phụ thuộc consumer:
+This **can** be an additive compatible change, depending on the consumer:
 
-- Nếu consumer cho phép field chưa biết, field mới thường không gây lỗi.
-- Nếu consumer dùng schema `additionalProperties: false` hoặc giải mã nghiêm ngặt, field mới có thể **làm vỡ**.
-- Nếu producer đổi ý nghĩa `status` mà giữ tên trường, đó là thay đổi **ngữ nghĩa**, không chỉ cú pháp.
-- Nếu consumer ngầm định enum có hai giá trị, việc thêm enum mới cũng có thể phá logic.
+- If consumers tolerate unknown fields, new fields usually do not break them.
+- If consumers enforce `additionalProperties: false` or strict decoders, new fields can **break**.
+- If the producer alters the meaning of `status` while keeping the field name, that is a **semantic** change, not merely syntactic.
+- If consumers implicitly assume an enum has two values, adding a third value can break logic too.
 
-### Quy tắc tương thích nên được thỏa thuận
+### Compatibility Rules to Agree Upon
 
-| Thay đổi | Rủi ro | Gợi ý |
+| Change | Risk | Guidance |
 |---|---|---|
-| Thêm field tùy chọn | Thường thấp, nhưng không chắc chắn | Consumer chịu được field chưa biết |
-| Thêm field bắt buộc trong producer payload | Có thể làm consumer mới/cũ khác cách hiểu | Đánh giá quy tắc required/default và lịch rollout |
-| Đổi tên field | Cao | Hỗ trợ chuyển tiếp hoặc version/type mới |
-| Đổi kiểu `amount` từ integer sang string | Cao | Tránh đổi âm thầm; dùng version tương thích |
-| Đổi đơn vị `amount` từ đồng sang xu | Rất cao | Tạo contract mới, giữ metadata về đơn vị |
-| Thêm event type | Consumer cũ có thể chưa biết | Có default ignore/dead-letter an toàn |
-| Xóa field đang được dùng | Cao | Deprecation + migration |
-| Đổi `eventId` khi retry | Phá idempotency | Không được coi là schema migration thông thường |
-| Đổi quy tắc `resourceVersion` | Có thể phá ordering | Versioning/đổi consumer strategy rõ |
-| Đổi ý nghĩa `occurredAt` thành `sentAt` | Phá semantics thời gian | Tách trường, công bố thay đổi |
+| Add optional field | Usually low, not guaranteed | Consumers tolerate unknown fields |
+| Add required field in producer payload | Old/new consumers may diverge | Evaluate required/default rules and rollout order |
+| Rename field | High | Dual-support transition or new version/type |
+| Change `amount` from integer to string | High | Avoid silent changes; use a compatible version |
+| Change `amount` unit from dollars to cents | Very high | Create new contract, include unit metadata |
+| Add new event type | Old consumers may not recognize it | Safe default ignore/dead-letter policy |
+| Remove a field still in use | High | Deprecation + migration |
+| Change `eventId` across retries | Breaks idempotency | Never treat as routine schema migration |
+| Change `resourceVersion` rules | Can break ordering | Explicit versioning / consumer strategy change |
+| Change `occurredAt` meaning to `sentAt` | Breaks time semantics | Separate fields, announce change |
 
-**Không có luật “tăng minor luôn tương thích” tự động** nếu producer/consumer không thống nhất cách parse và ý nghĩa. Định dạng `1.0`, `1.1` hay URI schema chỉ giúp định danh contract, không thay kiểm thử compatibility.
+**There is no automatic rule that "bumping minor is always compatible"** unless producer and consumer agree on parsing and semantics. Formats like `1.0`, `1.1`, or schema URIs identify contracts; they do not replace compatibility testing.
 
-## 16. JSON Schema cho event envelope
+## 16. JSON Schema for an Event Envelope
 
-Một JSON Schema minh họa (JSON Schema Draft 2020-12) cho envelope tùy biến:
+An illustrative JSON Schema (JSON Schema Draft 2020-12) for a custom envelope:
 
 ```json
 {
@@ -565,40 +565,40 @@ Một JSON Schema minh họa (JSON Schema Draft 2020-12) cho envelope tùy biế
 }
 ```
 
-Các điểm cần hiểu:
+Key things to understand:
 
-- `required` thể hiện những trường producer cam kết có; optional fields được bỏ qua theo policy.
-- `format: "date-time"` định nghĩa định dạng mong muốn, nhưng **việc validator thực sự kiểm tra format** phụ thuộc cấu hình/bộ thư viện; không nên chỉ dựa vào annotation.
-- `additionalProperties: true` là lựa chọn hướng **forward compatibility**. Không có nghĩa consumer tự được dùng field lạ để quyết định nghiệp vụ.
-- Nếu API cần hạn chế thông điệp quá lớn, phải có **HTTP body size cap**, giới hạn depth/array và validation thực thi; JSON Schema không thay thế resource protection.
-- Đây là schema **riêng cho `order.shipped` phiên bản 1.0**; không thể tự áp cho mọi `type`.
-- Một schema không thể tự bảo đảm ID thực sự duy nhất hoặc resourceVersion tăng atomically: đó là **bất biến vận hành/domain**.
+- `required` expresses fields the producer commits to supplying; optional fields are omitted per policy.
+- `format: "date-time"` specifies intended format, yet **whether validators actually enforce `format`** depends on validator config/library; never rely solely on annotations.
+- `additionalProperties: true` supports **forward compatibility**. It does not authorize consumers to rely on arbitrary uncontracted fields for business decisions.
+- To cap overly large messages, enforce **HTTP body size caps**, JSON depth/array limits, and active validation; JSON Schema does not replace resource protection.
+- This schema is **specific to `order.shipped` version 1.0**; it cannot blindly apply to every `type`.
+- A schema cannot guarantee globally unique IDs or atomic `resourceVersion` increments: those are **operational/domain invariants**.
 
-### Phân phối schema
+### Distributing Schemas
 
-Có thể công bố schema dưới URL/version bất biến hoặc schema registry. Nếu một URI `.../1-0.json` đã được công bố, **không được sửa ý nghĩa phá tương thích** rồi giữ cùng URI nếu consumer dùng cache/kiểm tra checksum. Nếu cần sửa breaking semantics, cung cấp phiên bản hoặc event type mới và kế hoạch migration.
+Schemas can be published under immutable versioned URLs or a schema registry. Once `.../1-0.json` is published, **never make breaking edits** under that same URI if consumers cache or verify checksums. For breaking semantics, issue a new version or event type with a migration plan.
 
-## 17. Event payload nên chứa snapshot, delta hay reference?
+## 17. Should Event Payloads Contain Snapshots, Deltas, or References?
 
-Ba kiểu thông báo phổ biến:
+Three common notification styles:
 
-| Kiểu | Ví dụ | Ưu điểm | Đánh đổi |
+| Style | Example | Pros | Trade-Offs |
 |---|---|---|---|
-| **Snapshot/state-after** | `{"orderId":"...","status":"shipped","version":18}` | Consumer cập nhật projection đơn giản; có thể bỏ stale version | Payload lớn, nguy cơ lộ field |
-| **Delta** | `{"field":"status","from":"confirmed","to":"shipped"}` | Gọn, diễn đạt thay đổi | Cần thứ tự/gap handling và state trước |
-| **Notification/reference** | `{"orderId":"...","resourceVersion":18}` | Ít dữ liệu nhạy cảm, consumer GET trạng thái | Thêm network call, có thể nhận trạng thái mới hơn |
+| **Snapshot / state-after** | `{"orderId":"...","status":"shipped","version":18}` | Simple projection updates; can discard stale versions | Larger payloads, field-exposure risk |
+| **Delta** | `{"field":"status","from":"confirmed","to":"shipped"}` | Compact, expresses exact change | Needs ordering/gap handling and prior state |
+| **Notification / reference** | `{"orderId":"...","resourceVersion":18}` | Minimal sensitive data; consumer GETs state | Extra network call; may observe a newer state |
 
-Với webhook gửi đối tác, **reference-only** hữu ích khi quyền dữ liệu nhạy cảm hoặc representation thay đổi nhanh; consumer sau đó GET API dưới authorization của mình. Nhưng cần nói rõ **event nói về trạng thái tại thời điểm nào** và GET có thể trả **resourceVersion mới hơn**.
+For partner webhooks, **reference-only** is useful when permissions are sensitive or representations change fast; the consumer then GETs the API under its own authorization. Clarify **which point in time the event describes** and that GET may return a **newer `resourceVersion`**.
 
-Ví dụ `order.shipped` xảy ra ở v18; khi consumer nhận notification thì order đã delivered ở v19. GET trả v19 là hoàn toàn có thể. Consumer không nên coi GET phản hồi v19 là mâu thuẫn với event v18.
+For example, `order.shipped` happened at v18; by the time the consumer processes the notification, the order is already delivered at v19. GET returning v19 is completely normal. Consumers must not treat v19 from GET as contradicting the v18 event.
 
-### Đừng truyền bí mật không cần thiết
+### Never Transmit Unnecessary Secrets
 
-Ngay cả khi webhook có chữ ký, consumer không nhất thiết được nhận token thanh toán, địa chỉ đầy đủ, email hoặc hồ sơ cá nhân. Hãy giới hạn payload theo **mục đích subscription, tenant, event type và field authorization**, không serialize nguyên database entity.
+Even when webhooks are signed, consumers do not automatically need payment tokens, full street addresses, emails, or personal profiles. Restrict payloads to **subscription purpose, tenant, event type, and field authorization**, rather than serializing raw database entities.
 
-## 18. Webhook HTTP: delivery contract rõ ràng
+## 18. Webhook HTTP: A Clear Delivery Contract
 
-Một request webhook custom:
+A custom webhook request:
 
 ```http
 POST /webhooks/orders HTTP/1.1
@@ -626,20 +626,20 @@ X-Webhook-Signature: <signature-value>
 }
 ```
 
-**Lưu ý:** `X-Webhook-*` hoàn toàn là các header **minh họa theo hợp đồng riêng**, không phải header được HTTP hoặc CloudEvents bắt buộc định nghĩa.
+**Note:** `X-Webhook-*` are purely **illustrative custom-contract headers**, not headers mandated by HTTP or CloudEvents.
 
-Receiver trả nhanh sau khi đã xử lý hoặc **lưu bền vững** để xử lý nền:
+The receiver replies quickly after processing or **durably persisting** for background work:
 
 ```http
 HTTP/1.1 204 No Content
 Cache-Control: no-store
 ```
 
-Phản hồi `2xx` ở đây chỉ có ý nghĩa **acknowledgment theo delivery contract**. Nó không tự chứng minh công việc downstream đã chạy xong hoặc đơn hàng đã được xử lý bởi tất cả consumer. Nếu hệ thống ACK sau khi đưa vào bộ nhớ chưa lưu bền vững, crash có thể làm mất thông báo dù producer không retry nữa.
+This `2xx` response only means **acknowledgment under the delivery contract**. It does not prove downstream work finished or all consumers processed the order. If the system ACKs after placing into volatile memory, a crash can lose the notification while the producer stops retrying.
 
-### Retry chính webhook
+### Retrying the Webhook
 
-Nếu delivery attempt `del_991` timeout, producer có thể thử lại:
+If delivery attempt `del_991` times out, the producer may retry:
 
 ```http
 POST /webhooks/orders HTTP/1.1
@@ -651,19 +651,19 @@ X-Webhook-Signature: <new-signature>
 {...same-logical-event...}
 ```
 
-- `eventId` **không đổi**.
-- `deliveryId` có thể đổi theo attempt.
-- Timestamp/chữ ký giao nhận có thể được tạo lại, vì chữ ký cần chống replay và gắn với request cụ thể.
-- Body event nên giữ **ngữ nghĩa và danh tính bất biến**; không cần mỗi byte metadata HTTP giữa các attempts giống nhau.
-- Producer và consumer phải thống nhất retry schedule, timeout, retention và hành vi khi hết hạn.
+- `eventId` **stays unchanged**.
+- `deliveryId` may change per attempt.
+- Delivery timestamp and signature may be regenerated, because signatures protect against replay and bind to the specific request.
+- Event body should keep **immutable semantics and identity**; HTTP transport metadata bytes need not match across attempts.
+- Producer and consumer must agree on retry schedules, timeouts, retention, and expiration handling.
 
-**Không có quy định HTTP chung rằng webhook 4xx/5xx nào sẽ được retry**: mỗi webhook provider cần mô tả chính sách rõ. Thông thường `2xx` được coi là ACK; nhiều provider retry khi timeout/5xx, nhưng 4xx và 429 có thể được xử lý khác nhau.
+**There is no universal HTTP rule dictating which 4xx/5xx codes are retried on webhooks**: each webhook provider must state its policy explicitly. Typically `2xx` counts as ACK; many providers retry on timeouts/5xx, while 4xx and 429 are handled differently.
 
-## 19. Bảo mật webhook: chữ ký và raw bytes
+## 19. Webhook Security: Signatures and Raw Bytes
 
-Webhook nhận từ Internet cần bảo vệ nguồn phát và tính toàn vẹn. TLS giúp bảo vệ kết nối; **chữ ký request** bổ sung cơ chế xác minh nội dung đã ký theo hợp đồng.
+Webhooks arriving from the internet need sender authentication and integrity protection. TLS protects the connection; **request signatures** add verification of signed content per contract.
 
-Ví dụ hợp đồng chữ ký riêng:
+Example custom signature contract:
 
 ```text
 signedBytes = UTF8(timestamp + ".") || rawHTTPBodyBytes
@@ -671,9 +671,9 @@ signature  = HMAC-SHA256(webhookSecret, signedBytes)
 header     = X-Webhook-Signature: <hex-HMAC>
 ```
 
-Cách nối này chỉ là **quy ước ví dụ**; receiver phải triển khai **đúng thuật toán và canonicalization của producer**. Không được áp dụng công thức HMAC từ API này sang Stripe/GitHub/nhà cung cấp khác nếu họ dùng cách ký khác.
+This concatenation is an **example convention**; receivers must implement **the producer's exact algorithm and canonicalization**. Never copy an HMAC recipe from this API onto Stripe, GitHub, or another provider if they sign differently.
 
-### Pseudocode TypeScript/Node cho xác minh
+### TypeScript/Node Verification Pseudocode
 
 ```typescript
 import { createHmac, timingSafeEqual } from "node:crypto";
@@ -707,43 +707,43 @@ function verifyWebhook(
 }
 ```
 
-Pseudocode này minh họa **cách kiểm tra cho một định dạng chữ ký giả định**. Trong production:
+This pseudocode illustrates **verification for a hypothetical signature format**. In production:
 
-- Xác minh **raw body bytes trước khi parse/transform JSON**; không `JSON.stringify` lại để ký, vì whitespace/thứ tự trường có thể khác.
-- Lấy secret từ kho an toàn, hỗ trợ rotation theo key ID hoặc danh sách khóa hợp lệ có kiểm soát.
-- Giới hạn kích thước request trước khi giữ raw body trong bộ nhớ.
-- Giới hạn chênh lệch thời gian chống replay; có chính sách cho clock skew.
-- Dùng so sánh constant-time cho MAC có cùng độ dài, tránh so chuỗi thông thường.
-- Không ghi secret, chữ ký hay payload nhạy cảm vào log không được bảo vệ.
-- Với webhook retry sau thời gian dài, producer nên tạo **delivery timestamp/chữ ký mới** theo giao thức để receiver có thể kiểm tra cửa sổ thời gian.
+- Verify **raw body bytes before parsing/transforming JSON**; never re-`JSON.stringify`, as whitespace or key order may differ.
+- Load secrets from a secure store, supporting controlled rotation by key ID or active key lists.
+- Cap request size before buffering raw bodies in memory.
+- Bound timestamp skew for replay protection; define clock-skew policy.
+- Use constant-time comparison for equal-length MACs instead of ordinary string equality.
+- Never log secrets, raw signatures, or sensitive payloads unprotected.
+- When retrying webhooks long afterward, producers should generate a **fresh delivery timestamp/signature** per protocol so receivers can validate the time window.
 
-**Chữ ký hợp lệ không đồng nghĩa event được xử lý lần đầu**, và cũng không chứng minh payload được quyền dùng cho bất kỳ tenant nào. Sau xác minh vẫn cần dedupe, tenant mapping, schema validation và business authorization.
+**A valid signature does not mean the event is being processed for the first time**, nor that the payload is authorized for arbitrary tenants. After verification, still perform deduplication, tenant mapping, schema validation, and business authorization.
 
-## 20. Chống replay và duplicate: hai lớp riêng
+## 20. Replay and Duplicate Protection: Two Separate Layers
 
-Một receiver có thể nhận một HTTP request có chữ ký đúng nhưng là bản phát lại. Hai biện pháp giải quyết các vấn đề khác nhau:
+A receiver can get a validly signed HTTP request that is a replay. Two defenses solve distinct problems:
 
-1. **Timestamp/signature window:** hạn chế khả năng kẻ tấn công phát lại một HTTP request cũ sau một khoảng thời gian.
-2. **Event inbox dedupe:** hạn chế **cùng sự kiện hợp lệ** gây hiệu ứng nghiệp vụ nhiều lần, kể cả khi provider retry và ký lại request bằng timestamp mới.
+1. **Timestamp/signature window:** limits an attacker's ability to replay an old captured HTTP request after some time.
+2. **Event inbox dedup:** prevents the **same valid event** from causing duplicate business effects, even when the provider retries and re-signs with a fresh timestamp.
 
-### Kịch bản
+### Scenarios
 
-| Kịch bản | Signature/timestamp | Inbox eventId | Kết quả mong muốn |
+| Scenario | Signature / Timestamp | Inbox `eventId` | Desired Outcome |
 |---|---|---|---|
-| Delivery đầu hợp lệ | Pass | Chưa có | Xử lý/lưu bền vững |
-| Retry hợp lệ, chữ ký mới | Pass | Đã xử lý | ACK nhưng không tạo effect mới |
-| Request bị sửa body | Fail | Không tin ID | Từ chối |
-| Request rất cũ bị gửi lại nguyên bytes | Có thể fail do timestamp | Không cần xét ID trước | Từ chối |
-| Hai event khác ID, cùng business transaction | Đều pass | Đều mới | Business dedupe theo transaction ID |
-| Đổi `eventId` rồi gửi lại payload đã bị giả mạo | Fail chữ ký | Không tin ID mới | Từ chối |
+| Valid first delivery | Pass | Absent | Process / persist durably |
+| Valid retry, fresh signature | Pass | Already processed | ACK without creating new effects |
+| Request with altered body | Fail | Untrusted ID | Reject |
+| Very old request replayed verbatim | May fail timestamp | Do not trust ID first | Reject |
+| Two different event IDs, same business transaction | Both pass | Both new | Business dedup by transaction ID |
+| Swapped `eventId` on forged payload | Fails signature | Untrusted new ID | Reject |
 
-**Không lấy `X-Webhook-Delivery-ID` làm khóa duy nhất chống hiệu ứng nghiệp vụ**, vì lần retry có delivery ID mới. Và **không dùng `occurredAt` làm thời điểm ký request**, vì nó có thể rất cũ dù một retry hợp lệ đang diễn ra bây giờ.
+**Never use `X-Webhook-Delivery-ID` as the sole key preventing business effects**, because retries get new delivery IDs. And **never use `occurredAt` as the request-signing timestamp**, because an event may be old even while a legitimate retry occurs right now.
 
-## 21. Inbox: xử lý at-least-once mà không nhân đôi hiệu ứng
+## 21. Inbox: Processing At-Least-Once Without Duplicating Effects
 
-Webhook và message broker thường có mô hình **at-least-once delivery**, nên consumer phải sẵn sàng nhận trùng.
+Webhooks and message brokers commonly provide **at-least-once delivery**, so consumers must handle duplicates.
 
-Một bảng inbox minh họa:
+An illustrative inbox table:
 
 ```sql
 CREATE TABLE event_inbox (
@@ -760,21 +760,21 @@ CREATE TABLE event_inbox (
 );
 ```
 
-Giả sử receiver đã xác minh chữ ký và validate JSON, có thể **atomic claim** cặp `(source,eventId)` bằng INSERT với unique constraint.
+Once the receiver verifies the signature and validates JSON, it can **atomically claim** `(source, eventId)` via an INSERT with a unique constraint.
 
-### Những kết quả khi claim
+### Claim Outcomes
 
-| Tình huống | Ý nghĩa | Xử lý |
+| Case | Meaning | Handling |
 |---|---|---|
-| Insert mới thành công | Event chưa được nhận dưới scope này | Lưu bền vững, xử lý hoặc đưa vào queue durable |
-| Conflict, record `PROCESSED` | Event đã hoàn tất | ACK, không nhân đôi side effect |
-| Conflict, record `IN_PROGRESS` | Event đang xử lý hoặc từng crash | Chờ, tiếp tục recovery hay ACK theo durable policy |
-| Conflict, **digest khác** | Cùng ID có nội dung khác | Sự cố tính toàn vẹn/contract, không âm thầm ghi đè |
-| Event chưa biết version/type | Không thể xử lý an toàn ngay | DLQ/quarantine hoặc policy ignore có kiểm soát |
+| New insert succeeds | Event not yet seen in this scope | Persist, process, or enqueue durably |
+| Conflict, record `PROCESSED` | Event already finished | ACK, do not duplicate side effects |
+| Conflict, record `IN_PROGRESS` | Event currently processing or crashed earlier | Wait, resume recovery, or ACK per durable policy |
+| Conflict, **different digest** | Same ID with differing content | Integrity/contract incident; never silently overwrite |
+| Unknown event version/type | Cannot safely process immediately | DLQ/quarantine or controlled ignore policy |
 
-**Không nên** dùng `if (!exists) { process(); insert(); }` tách rời vì hai worker có thể cùng thấy chưa có và cùng chạy. Unique constraint và transaction/claim nguyên tử mới chống race đáng tin.
+**Never** split into `if (!exists) { process(); insert(); }` because two workers can both see absent and execute concurrently. Unique constraints and atomic claims/transactions reliably prevent races.
 
-### Pseudocode consumer
+### Consumer Pseudocode
 
 ```typescript
 async function receiveWebhook(req: WebhookRequest) {
@@ -786,7 +786,7 @@ async function receiveWebhook(req: WebhookRequest) {
     event.source, event.tenantId, req.webhookEndpointId
   );
 
-  // Transaction/unique constraint quyết định một claimant.
+  // Transaction/unique constraint picks a single claimant.
   const claim = await claimInboxAtomically(
     subscriber.id, event.source, event.eventId, hash(raw)
   );
@@ -798,17 +798,17 @@ async function receiveWebhook(req: WebhookRequest) {
     throw securityOrContractIncident();
   }
 
-  // Nếu đã enqueue vào durable queue và có recovery, có thể ACK.
+  // Only ACK if enqueued durably with recovery support.
   await persistForDurableProcessing(claim, event);
   return { httpStatus: 204 };
 }
 ```
 
-Đây là pseudocode, không phải handler có thể copy chạy. **Phải gộp claim inbox và lưu công việc durable trong một transaction/atomic boundary phù hợp**; nếu claim xong mà enqueue thất bại rồi vẫn trả 204, event có thể mất. Nếu consumer xử lý đồng bộ, có thể ACK sau khi commit nghiệp vụ; khi đó phải có timeout/retry handling tương ứng.
+This is pseudocode, not a copy-paste production handler. **Combine inbox claim and durable work persistence within one appropriate transaction/atomic boundary**; if claiming succeeds yet enqueuing fails and you still return 204, the event can be lost. If processing synchronously, ACK after business commit with matching timeout/retry handling.
 
-## 22. Event dedupe chưa đủ khi có hai event ID cho một business effect
+## 22. Event Dedup Is Not Enough When Two Event IDs Share One Business Effect
 
-Một payment provider có thể phát:
+A payment provider may emit:
 
 ```json
 {
@@ -818,7 +818,7 @@ Một payment provider có thể phát:
 }
 ```
 
-sau đó:
+and later:
 
 ```json
 {
@@ -828,21 +828,21 @@ sau đó:
 }
 ```
 
-Inbox thấy hai ID khác nhau nên cả hai event được ghi nhận. Nhưng business ledger phải bảo đảm **giao dịch `txn_900` chỉ được ghi nhận một lần** theo scope:
+The inbox sees two different IDs, so both events are accepted. Yet the business ledger must guarantee **transaction `txn_900` is recorded only once** per scope:
 
 ```sql
 CREATE UNIQUE INDEX uq_provider_transaction
 ON payment_ledger (provider_id, merchant_id, provider_transaction_id);
 ```
 
-**Event identity** bảo vệ delivery duplication; **business operation identity** bảo vệ hiệu ứng nghiệp vụ. Hai lớp phải phối hợp. Với domain cho phép nhiều partial captures, key nghiệp vụ cần phân biệt từng capture operation hợp lệ.
+**Event identity** guards against delivery duplication; **business operation identity** guards business effects. Both layers must work together. In domains permitting multiple partial captures, business keys must distinguish each valid capture operation.
 
-## 23. Producer: event ID phải được tạo một lần khi commit
+## 23. Producer: Event ID Must Be Created Once at Commit Time
 
-Nếu order service cập nhật đơn và gửi webhook, một thiết kế sai là:
+When an order service updates an order and sends a webhook, a flawed design is:
 
 ```typescript
-// SAI: mỗi lần relay retry lại tạo event ID mới.
+// WRONG: each relay retry generates a new event ID.
 async function publish(order) {
   await sendWebhook({
     eventId: randomId(),
@@ -852,17 +852,17 @@ async function publish(order) {
 }
 ```
 
-Sau khi timeout, relay tạo ID mới, khiến receiver tưởng đây là sự kiện mới; idempotency của inbox mất tác dụng.
+After a timeout, the relay generates a new ID, making the receiver treat it as a brand-new event; inbox idempotency breaks down.
 
-### Transactional outbox
+### Transactional Outbox
 
-Một mô hình đúng hơn:
+A sounder model:
 
-1. Trong cùng database transaction, cập nhật order và **insert một outbox event có eventId cố định**.
+1. Within the same database transaction, update the order and **insert an outbox event with a fixed `eventId`**.
 2. Commit order + outbox atomically.
-3. Relay đọc outbox, gửi webhook với **đúng event ID và event payload** đã lưu.
-4. Khi delivery thất bại/không rõ kết quả, relay retry theo chính sách, nhưng **không tái tạo event gốc**.
-5. Receiver dùng inbox và business uniqueness để xử lý redelivery.
+3. Relay reads the outbox and sends the webhook with the **exact stored event ID and payload**.
+4. When delivery fails or times out, relay retries per policy without **regenerating the original event**.
+5. Receiver uses inbox and business uniqueness to handle redeliveries.
 
 ```mermaid
 sequenceDiagram
@@ -881,23 +881,23 @@ sequenceDiagram
     W-->>R: 204 No Content
 ```
 
-**Outbox bảo vệ ý định phát event khi DB commit**; nó **không** tự bảo đảm chỉ một delivery hoặc một side effect ngoài. Relay có thể gửi trùng sau crash; vì thế inbox vẫn cần thiết.
+**Outbox protects the intent to emit an event alongside DB commit**; it does **not** automatically guarantee single delivery or single external side effects. Relays can redeliver after crashes, so inboxes remain necessary.
 
-### Version được cấp lúc nào?
+### When Should `resourceVersion` Be Assigned?
 
-Nếu `resourceVersion` được dùng để theo dõi thay đổi, nó nên được cấp **nhất quán với transaction cập nhật resource**. Không nên gán version khi relay gửi webhook vài phút sau, bởi lúc đó resource có thể đã lên version mới, khiến event cũ mang version sai.
+If `resourceVersion` tracks changes, assign it **consistently within the resource-updating transaction**. Never assign the version minutes later when the relay sends the webhook, as the resource may have advanced to a newer version, stamping stale versions onto older events.
 
-## 24. Job bất đồng bộ: event hoàn tất khác job resource
+## 24. Asynchronous Jobs: Completion Events Differ From the Job Resource
 
-Một export job có lifecycle:
+An export job has a lifecycle:
 
 ```text
 queued -> running -> completed
                   -> failed
-                  -> cancelled (theo quy tắc cho phép)
+                  -> cancelled (per allowed rules)
 ```
 
-Client tạo job:
+Client creates the job:
 
 ```http
 POST /v1/order-export-jobs HTTP/1.1
@@ -912,7 +912,7 @@ Idempotency-Key: export-ord-2026-11-a
 }
 ```
 
-API có thể trả `201 Created` khi đã tạo job resource hoặc `202 Accepted` theo hợp đồng về việc tiếp nhận xử lý. Ví dụ đã tạo job resource:
+The API may return `201 Created` when a job resource is created or `202 Accepted` per its acceptance contract. Example creating a job resource:
 
 ```http
 HTTP/1.1 201 Created
@@ -927,7 +927,7 @@ Content-Type: application/json
 }
 ```
 
-Khi hoàn tất, service phát event:
+Upon completion, the service emits an event:
 
 ```json
 {
@@ -946,15 +946,15 @@ Khi hoàn tất, service phát event:
 }
 ```
 
-- `job_72` vẫn là **ID của công việc**, dùng để GET status hoặc tải kết quả.
-- `evt_export_72_3` là **ID của một lần chuyển trạng thái**; retry webhook không thay ID này.
-- `resourceVersion: 3` mô tả phiên bản trạng thái job trong hợp đồng này, **không phải schema version**.
-- `occurredAt` là lúc job hoàn tất được ghi nhận, không nhất thiết lúc subscriber nhận webhook.
-- `resultAvailable: true` chỉ báo có kết quả theo hợp đồng; không nên mặc nhiên kèm signed download URL dài hạn.
+- `job_72` remains the **work identifier**, used to GET status or download results.
+- `evt_export_72_3` is the **ID of one state transition**; webhook retries preserve this ID.
+- `resourceVersion: 3` describes the job's state version in this contract, **not the schema version**.
+- `occurredAt` is when job completion was recorded, not necessarily when the subscriber received the webhook.
+- `resultAvailable: true` only indicates a result exists per contract; avoid bundling long-lived signed download URLs by default.
 
-### Webhook là tín hiệu, status API là nguồn đối soát
+### Webhooks Are Signals; the Status API Is the Reconciliation Source
 
-Consumer có thể nhận event muộn, trùng hoặc không nhận được trong một sự cố. Nếu cần trạng thái đáng tin:
+Consumers may receive events late, duplicated, or miss them during an outage. For authoritative status:
 
 ```http
 GET /v1/order-export-jobs/job_72 HTTP/1.1
@@ -978,11 +978,11 @@ Cache-Control: private, no-store
 }
 ```
 
-**Webhook không thay thế hoàn toàn status/polling API** khi consumer cần đối soát, nhất quán hay tải artifact. Việc tải file cần xác thực và phân quyền riêng; không coi có event ID hoặc job ID là quyền truy cập.
+**Webhooks do not completely replace status/polling APIs** when consumers need reconciliation, consistency, or artifact retrieval. Downloading files requires dedicated authentication and authorization; never treat possession of an event ID or job ID as download permission.
 
-## 25. Correlation và causation: truy vết chuỗi sự kiện
+## 25. Correlation and Causation: Tracing Chains of Events
 
-Giả sử checkout tạo đơn, đơn hoàn tất thanh toán, sau đó phát lệnh đóng gói:
+Suppose checkout creates an order, the order completes payment, and then packing is triggered:
 
 ```text
 HTTP request req_71
@@ -991,12 +991,12 @@ HTTP request req_71
       -> Event evt_shipment_3 (shipment.created)
 ```
 
-Hai trường thường hữu ích:
+Two fields are often helpful:
 
-- **`correlationId`:** nhận diện **một chuỗi nghiệp vụ lớn hơn**, ví dụ checkout transaction.
-- **`causationId`:** nhận diện operation/event nào đã trực tiếp gây ra sự kiện hiện tại.
+- **`correlationId`:** identifies a **larger business chain**, e.g., the checkout transaction.
+- **`causationId`:** identifies which operation/event directly triggered the current event.
 
-Ví dụ:
+Example:
 
 ```json
 {
@@ -1008,22 +1008,22 @@ Ví dụ:
 }
 ```
 
-**Correlation/causation không phải event identity** và không dùng làm khóa dedupe. Nhiều sự kiện trong cùng checkout có thể chia sẻ `correlationId`; nhiều hậu quả trực tiếp có thể chia sẻ một `causationId`. Với hệ nhiều tenant, không dùng correlation ID để suy ra quyền truy cập.
+**Correlation/causation are not event identities** and must never serve as dedup keys. Multiple events within one checkout share `correlationId`; multiple direct consequences can share one `causationId`. In multi-tenant systems, never infer access permissions from correlation IDs.
 
-Trace context như `traceparent` có thể được truyền và ghi phục vụ quan sát, nhưng cần kiểm soát nguồn tin cậy và dữ liệu nhạy cảm. Một business workflow kéo dài nhiều giờ cũng có thể trải qua **nhiều tracing spans/traces**; không ép một HTTP trace ID thành định danh nghiệp vụ vĩnh viễn.
+Trace contexts like `traceparent` can be propagated and logged for observability, provided trust boundaries and sensitive data are controlled. A multi-hour business workflow may span **multiple tracing spans/traces**; never treat an HTTP trace ID as a permanent business identifier.
 
-## 26. Kiểm soát ordering và concurrency ở consumer
+## 26. Controlling Ordering and Concurrency on Consumers
 
-Một consumer cập nhật projection của order cần xử lý các trường hợp:
+A consumer updating an order projection must handle:
 
-1. **Event đã xử lý:** dedupe theo source + eventId.
-2. **Event cũ đến muộn:** không ghi đè state mới hơn.
-3. **Event mới đến trước:** kiểm tra sequence/gap theo contract.
-4. **Hai worker xử lý cùng resource:** cập nhật projection với compare-and-swap hoặc database transaction.
-5. **Event có schema khác:** parse theo đúng type/version, không giả định hình dạng giống.
-6. **Event không có quyền/tenant sai:** từ chối xử lý hoặc quarantine theo policy.
+1. **Already-processed event:** deduplicate by source + `eventId`.
+2. **Late-arriving older event:** do not overwrite newer state.
+3. **Newer event arriving early:** check sequence/gaps per contract.
+4. **Two workers processing the same resource:** update projections via compare-and-swap or database transactions.
+5. **Event with differing schema:** parse using exact type/version rather than assuming identical shape.
+6. **Unauthorized / wrong-tenant event:** reject processing or quarantine per policy.
 
-Ví dụ SQL cho **state-after event**:
+SQL example for **state-after events**:
 
 ```sql
 UPDATE order_projection
@@ -1034,9 +1034,9 @@ WHERE tenant_id = :tenant_id
   AND resource_version < :incoming_version;
 ```
 
-Nếu update 0 rows, có thể do event cũ/trùng, resource chưa tồn tại hoặc thiếu quyền/dữ liệu. Cần đọc lại/insert có điều kiện theo policy, không tự kết luận “duplicate” từ số rows bằng 0.
+If 0 rows update, it could be due to a stale/duplicate event, a not-yet-created resource, or missing permissions/data. Re-read or conditionally insert per policy rather than assuming "duplicate" solely from 0 affected rows.
 
-Nếu event là **delta** bắt buộc nhận liên tục, update cần ràng buộc:
+If events are **deltas** that must apply contiguously, guard updates with:
 
 ```sql
 UPDATE inventory_projection
@@ -1047,114 +1047,114 @@ WHERE tenant_id = :tenant_id
   AND aggregate_sequence = :incoming_seq - 1;
 ```
 
-Đây là ví dụ đơn giản; khi không cập nhật được do gap phải đưa vào pending/replay hoặc resync, chứ không bỏ delta một cách âm thầm. Cả hai hướng cần transaction bảo vệ inbox + projection để tránh “đánh dấu processed rồi crash trước khi áp state”.
+This is a simple example; when unable to update due to a gap, route to pending/replay or resync rather than silently dropping deltas. Both approaches require transactional protection of inbox + projection so workers never "mark processed and crash before applying state."
 
-## 27. Subscriber version support và chiến lược triển khai
+## 27. Subscriber Version Support and Rollout Strategies
 
-Producer và consumer có thể triển khai độc lập. Khi producer muốn nâng schema:
+Producers and consumers deploy independently. When a producer wants to evolve a schema:
 
-1. **Công bố** sự kiện/type/version mới và trường nào thay đổi.
-2. **Đánh giá người tiêu thụ hiện có**: parser strict, enum handling, khả năng bỏ unknown fields.
-3. **Tạo contract tests** trên các event thực tế hợp lệ.
-4. **Deploy consumer trước** nếu cần hiểu cả version cũ và mới.
-5. **Producer phát version mới** theo rollout/dual-publish phù hợp.
-6. **Quan sát lỗi decode và DLQ**, không chỉ HTTP webhook delivery 2xx.
-7. **Ngừng version cũ** sau khi có kế hoạch migration, retention và replay tương ứng.
+1. **Publish** the new event/type/version and which fields changed.
+2. **Assess existing consumers**: strict parsers, enum handling, unknown-field tolerance.
+3. **Write contract tests** over realistic valid events.
+4. **Deploy consumers first** if they need to understand both old and new versions.
+5. **Roll out the new producer version** via phased rollout or dual-publish as appropriate.
+6. **Monitor decode failures and DLQs**, not just HTTP 2xx webhook delivery rates.
+7. **Retire the old version** after migration, retention, and replay windows finish.
 
-### Dual-publish có thể tạo hai sự kiện?
+### Can Dual-Publishing Create Two Events?
 
-Nếu producer phát cả schema 1.0 và 2.0 để phục vụ hai subscriber, cần quyết định:
+If a producer emits both schema 1.0 and 2.0 for two subscribers, decide:
 
-- **Cùng logical event** với hai representations? Consumer subscription nên nhận **một representation** thích hợp hoặc biết cách dedupe theo logical event ID.
-- **Hai event type độc lập**? Không gộp thành một transaction nếu đó là hai facts khác.
-- Nếu mỗi bản có ID khác mà cùng subscriber nhận cả hai, inbox chỉ dedupe theo ID sẽ không ngăn **double effect**; phải có business identity và contract rõ.
+- **Same logical event** in two representations? Each consumer subscription should receive **one appropriate representation** or deduplicate by logical event ID.
+- **Two independent event types**? Do not collapse into one transaction if they represent separate facts.
+- If each copy receives a different ID and one subscriber gets both, ID-only inbox dedup will not block **double effects**; require business identity and a clear contract.
 
-**Không mặc định tạo event ID mới chỉ vì serializer được nâng version** nếu đó chỉ là một representation khác của cùng occurrence. Nhưng khi mapping qua hệ thống ngoài yêu cầu ID mới, cần một `originalEventId`/logical identity và semantics công bố để subscriber không xử lý trùng.
+**Never generate a new event ID merely because a serializer upgraded versions** if both represent the same occurrence. When mapping across an external system that forces new IDs, propagate `originalEventId`/logical identity and published semantics so subscribers do not double-process.
 
-### Consumer chưa biết event type
+### Unknown Event Types on Consumers
 
-Nếu nhận `type` mới:
+When receiving an unfamiliar `type`:
 
-- **Không giả định success nghiệp vụ** hoặc áp payload vào parser loại khác.
-- Có thể **ignore** nếu subscription đã thỏa thuận unknown event type được bỏ qua và ACK hợp lệ.
-- Có thể **quarantine/DLQ** nếu unknown type báo lỗi hợp đồng cần điều tra.
-- Nếu gửi 5xx mãi cho unknown type không thể xử lý, producer có thể retry vô hạn; cần chiến lược terminal failure rõ.
+- **Never assume business success** or feed the payload into another type's parser.
+- Can **ignore and ACK** if the subscription contract agrees unknown types are skipped safely.
+- Can **quarantine/DLQ** if unknown types signal contract drift needing investigation.
+- Returning 5xx forever on an unprocessable unknown type makes producers retry endlessly; define a clear terminal handling strategy.
 
-## 28. Mã lỗi, ACK và retry webhook
+## 28. Error Codes, ACKs, and Webhook Retries
 
-Một webhook receiver có thể phản hồi nhiều loại HTTP status. Nhưng **quy tắc retry là hợp đồng giữa sender và receiver**, không được suy từ status một cách máy móc.
+A webhook receiver can reply with various HTTP statuses. However, **retry rules are a contract between sender and receiver**, never mechanically guessed from status codes alone.
 
-| Phản hồi | Ý nghĩa HTTP thường gặp | Hành vi giao nhận cần công bố |
+| Response | Typical HTTP Meaning | Delivery Behavior to Publish |
 |---|---|---|
-| `200 OK` hoặc `204 No Content` | Receiver chấp nhận request | Sender có thể coi là ACK; phải rõ mức bền vững |
-| `202 Accepted` | Đã nhận để xử lý sau | Chỉ dùng nếu sender coi 202 là ACK và receiver lưu durable |
-| `400 Bad Request` | Payload/cú pháp không hợp lệ | Thường không tự sửa được bằng retry nguyên bytes |
-| `401/403` | Xác thực/chữ ký hoặc quyền không hợp lệ | Cần sửa cấu hình/secret, không retry nóng |
-| `409 Conflict` | Xung đột theo hợp đồng | Có thể xử lý duplicate/in-progress khác nhau |
-| `413 Content Too Large` | Payload quá lớn | Cần thay cách gửi, không retry nguyên payload |
-| `429 Too Many Requests` | Receiver giới hạn lưu lượng | Backoff, `Retry-After` nếu được cung cấp và sender hỗ trợ |
-| `500/502/503` | Lỗi server/downstream | Có thể retry có giới hạn và jitter |
-| Timeout/network reset | Outcome **chưa rõ** | Retry cùng event ID; receiver dedupe |
+| `200 OK` or `204 No Content` | Receiver accepted request | Sender may treat as ACK; clarify durability level |
+| `202 Accepted` | Accepted for later processing | Use only if sender treats 202 as ACK and receiver persists durably |
+| `400 Bad Request` | Invalid syntax/payload | Usually cannot self-heal by retrying identical bytes |
+| `401/403` | Invalid auth/signature or permission | Fix config/secrets, do not hot-retry |
+| `409 Conflict` | Contract conflict | Duplicate/in-progress handling varies |
+| `413 Content Too Large` | Payload exceeds limit | Change delivery approach, do not resend identical payload |
+| `429 Too Many Requests` | Receiver throttling traffic | Backoff, honor `Retry-After` if supplied and supported |
+| `500/502/503` | Server/downstream failure | Bounded retries with jitter |
+| Timeout / network reset | Outcome **unknown** | Retry same event ID; receiver deduplicates |
 
-### Khi nào ACK trước xử lý nghiệp vụ?
+### When to ACK Before Business Processing?
 
-Hai thiết kế đều có thể đúng:
+Both designs can be valid:
 
-- **Synchronous processing:** verify → validate → transaction nghiệp vụ/inbox → commit → `2xx`.
-- **Durable enqueue:** verify → validate → atomically lưu inbox + job trong durable queue → `2xx` → xử lý async.
+- **Synchronous processing:** verify → validate → business/inbox transaction → commit → `2xx`.
+- **Durable enqueue:** verify → validate → atomically store inbox + job in durable queue → `2xx` → async processing.
 
-**Không nên** parse rồi trả 204 trước khi lưu sự kiện an toàn vào nơi có thể khôi phục. Nếu process crash ngay sau response, sender tưởng giao thành công mà consumer mất thông điệp.
+**Never** parse and return 204 before safely persisting the event in recoverable storage. If the process crashes right after responding, the sender assumes delivery succeeded while the consumer lost the message.
 
-### Khi nào cần DLQ?
+### When Is a DLQ Needed?
 
-Event signature sai, payload vi phạm schema hoặc type không được hỗ trợ có thể là lỗi **vĩnh viễn**. Thay vì retry vô hạn, hệ thống có thể quarantine/DLQ với mã lý do, alert và cơ chế replay sau khi sửa; ACK semantics phải thống nhất với sender. Không trả 2xx cho dữ liệu chưa được lưu bền vững chỉ để giảm số lần retry.
+Bad signatures, schema violations, or unsupported types can be **permanent** failures. Rather than retrying forever, route to quarantine/DLQ with reason codes, alerts, and post-fix replay; ACK semantics must align with the sender. Never return 2xx for unpersisted data just to cut retry counts.
 
-## 29. Privacy, tenant isolation và quyền subscription
+## 29. Privacy, Tenant Isolation, and Subscription Permissions
 
-Một cấu trúc event tốt cũng phải bảo vệ dữ liệu:
+A solid event structure also protects data:
 
-- **Subscription authorization:** tenant A chỉ được subscribe những loại event/tài nguyên mà tenant A được quyền.
-- **Field-level minimization:** không gửi nguyên hồ sơ khách hàng nếu chỉ cần `orderId` và `status`.
-- **Không dùng eventId như bearer token:** đoán được event ID không được phép truy cập endpoint đọc event/đơn hàng.
-- **Tenant metadata đáng tin:** lấy từ domain/service context, không chỉ từ input do client cung cấp.
-- **Webhook endpoint ownership:** khi subscriber đăng ký callback URL, phải xác minh quyền quản lý subscription và secret.
-- **Data retention:** event logs, inbox/outbox và payload nhạy cảm có thời hạn lưu hợp lệ, tránh tràn storage.
-- **Observability:** log ID/metadata có kiểm soát, không đưa raw email, order IDs, event IDs làm metric labels cardinality cao.
-- **Schema evolution:** thêm trường nhạy cảm mới không được tự động phát ra mọi webhook subscriber.
-- **Response body:** lỗi webhook không cần tiết lộ stack trace, secret hoặc chi tiết tenant khác.
+- **Subscription authorization:** tenant A may subscribe only to event types and resources tenant A is authorized for.
+- **Field-level minimization:** do not ship full customer profiles if only `orderId` and `status` are needed.
+- **Never use `eventId` as a bearer token:** knowing an event ID must not grant access to event/order read endpoints.
+- **Trusted tenant metadata:** derive from domain/service context, not solely from client-supplied input.
+- **Webhook endpoint ownership:** when subscribers register callback URLs, verify subscription management permissions and secrets.
+- **Data retention:** enforce valid TTLs on event logs, inbox/outbox, and sensitive payloads to prevent unbounded retention.
+- **Observability:** log IDs/metadata under access control; keep raw emails, order IDs, and event IDs out of high-cardinality metric labels.
+- **Schema evolution:** newly added sensitive fields must not automatically leak to every existing subscriber.
+- **Response bodies:** webhook errors need not expose stack traces, secrets, or other tenants' details.
 
-### Callback URL và SSRF
+### Callback URLs and SSRF
 
-Nếu producer cho khách hàng tự đăng ký URL nhận webhook, producer có thể bị lợi dụng làm **SSRF** bằng cách gửi request tới địa chỉ nội bộ/cloud metadata hoặc theo redirect tới vùng cấm. Thiết kế cần validate URL, dùng HTTPS, chặn IP nội bộ/link-local/metadata theo chính sách, kiểm tra DNS resolution và revalidation khi kết nối, hạn chế redirect, cổng, timeout, response size và số lần retry.
+If producers allow customers to register webhook URLs, producers can be abused for **SSRF** targeting internal/cloud-metadata addresses or following redirects into restricted networks. Validate URLs, require HTTPS, block internal/link-local/metadata IPs per policy, check DNS resolution and revalidate at connect time, and restrict redirects, ports, timeouts, response sizes, and retry counts.
 
-Đây là **bảo vệ producer khi gửi webhook**, khác với việc receiver xác minh chữ ký. Một endpoint callback được cung cấp bởi user không tự nhiên là nơi producer có thể gửi mọi thông tin nhạy cảm.
+This protects **the producer sending webhooks**, separate from the receiver verifying signatures. A user-supplied callback URL is never automatically safe to receive arbitrary sensitive data.
 
-## 30. Observability: theo dõi event, delivery và nghiệp vụ riêng biệt
+## 30. Observability: Tracking Events, Deliveries, and Business Effects Separately
 
-Một event được giao 5 lần không đồng nghĩa xảy ra 5 lần nghiệp vụ. Cần phân biệt:
+Delivering an event 5 times does not mean the business event happened 5 times. Distinguish:
 
-| Chỉ số | Câu hỏi |
+| Metric | Question |
 |---|---|
-| `events_created_total` | Producer tạo bao nhiêu event nghiệp vụ? |
-| `outbox_pending` | Có bao nhiêu event chưa phát? |
-| `deliveries_attempted_total` | Tổng attempts gửi webhook? |
-| `deliveries_succeeded_total` | Bao nhiêu lần nhận ACK? |
-| `deliveries_retried_total` | Bao nhiêu attempt do retry? |
-| `inbox_duplicate_total` | Consumer gặp bao nhiêu event IDs đã xử lý? |
-| `business_effects_applied_total` | Bao nhiêu thay đổi nghiệp vụ thực được áp? |
-| `event_lag_seconds` | Chênh lệch hợp lệ giữa occurred/received/processed, với giới hạn clock skew? |
-| `schema_validation_failed_total` | Bao nhiêu payload không đúng schema? |
-| `unsupported_event_version_total` | Bao nhiêu event type/version không được hỗ trợ? |
-| `out_of_order_events_total` | Bao nhiêu event đến sau phiên bản mới hơn? |
-| `sequence_gap_total` | Bao nhiêu gap theo scope có cam kết thứ tự? |
-| `dlq_events_total` | Bao nhiêu event được cách ly? |
-| `signature_verification_failed_total` | Bao nhiêu webhook không qua xác thực? |
+| `events_created_total` | How many business events did the producer create? |
+| `outbox_pending` | How many events remain unpublished? |
+| `deliveries_attempted_total` | Total webhook send attempts? |
+| `deliveries_succeeded_total` | How many attempts received ACKs? |
+| `deliveries_retried_total` | How many attempts were retries? |
+| `inbox_duplicate_total` | How many already-processed event IDs did the consumer see? |
+| `business_effects_applied_total` | How many actual business changes applied? |
+| `event_lag_seconds` | Valid delta across occurred/received/processed, bounded for clock skew? |
+| `schema_validation_failed_total` | How many payloads failed schema checks? |
+| `unsupported_event_version_total` | How many unsupported event types/versions arrived? |
+| `out_of_order_events_total` | How many events arrived behind a newer version? |
+| `sequence_gap_total` | How many gaps occurred within ordered scopes? |
+| `dlq_events_total` | How many events were quarantined? |
+| `signature_verification_failed_total` | How many webhooks failed authentication? |
 
-Tên metric là **ví dụ**, không phải tiêu chuẩn chung. Nên dùng labels có cardinality thấp như `eventType`, `schemaVersion`, nhóm tenant, route, result code; tránh đưa `eventId`, `jobId`, raw URL hoặc secret vào metric label.
+Metric names are **illustrative**, not universal standards. Use low-cardinality labels like `eventType`, `schemaVersion`, tenant tier, route, and result code; keep `eventId`, `jobId`, raw URLs, and secrets out of metric labels.
 
-### Tracing từng delivery
+### Tracing Each Delivery
 
-Một event có thể có một ID ổn định nhưng mỗi delivery có trace/request ID riêng:
+One event keeps one stable ID while each delivery gets its own trace/request ID:
 
 ```json
 {
@@ -1168,11 +1168,11 @@ Một event có thể có một ID ổn định nhưng mỗi delivery có trace/
 }
 ```
 
-Đây là **delivery log**, không phải nội dung event nghiệp vụ; `attemptNumber` có thể bắt đầu từ 1 theo policy. Tách hai luồng audit giúp phân tích retry storm mà không nhân số lượng event thật.
+This is a **delivery log**, not business event content; `attemptNumber` may start at 1 per policy. Separating the two audit streams lets you analyze retry storms without inflating business event counts.
 
-## 31. Ví dụ tích hợp end-to-end
+## 31. End-to-End Integration Example
 
-Một luồng hoàn chỉnh từ order service đến subscriber:
+Complete flow from order service to subscriber:
 
 ```mermaid
 sequenceDiagram
@@ -1196,162 +1196,162 @@ sequenceDiagram
     S->>S: Event already in inbox; no duplicate effect
     S-->>R: 204 ACK
     S->>S: Apply state with version/sequence policy
-    Note over S: Nếu nhận v19 trước v18,<br/>xử lý stale/gap đúng semantics
+    Note over S: If v19 arrives before v18,<br/>handle stale/gap per semantics
 ```
 
-Cần lưu ý thứ tự bên subscriber: khi ACK sau durable enqueue, consumer có thể **chưa áp projection ngay**. Bước "claim inbox" và lưu công việc phải nguyên tử theo implementation, còn worker áp dụng nghiệp vụ trong transaction và đánh dấu processed an toàn. Nếu không, có thể vừa ACK vừa mất event.
+Note the subscriber-side ordering: when ACKing after durable enqueue, the consumer might **not apply the projection right away**. "Claim inbox" and persisting the work must be atomic by implementation, while the worker applies business state inside a transaction and marks processed safely. Otherwise, you risk both ACKing and losing the event.
 
-### Những bất biến xuyên suốt
+### End-to-End Invariants
 
-1. **Một domain occurrence → một event identity**, không cấp lại ID khi retry.
-2. **Một event → có thể nhiều deliveries**, mỗi delivery được xác thực.
-3. **Một event ID xử lý at-most-once về mặt effect**, nhờ inbox và transaction; delivery có thể at-least-once.
-4. **Business operation uniqueness** vẫn cần khi hai events khác ID cùng một giao dịch.
-5. **Thời gian** mô tả mốc xảy ra/giao nhận, không thay sequence.
-6. **Schema version** cho parsing; **resourceVersion** cho áp state.
-7. **Quyền và dữ liệu** được kiểm soát tại producer, subscription, receiver và endpoint đọc tài nguyên.
+1. **One domain occurrence → one event identity**, never regenerated on retries.
+2. **One event → potentially many deliveries**, each independently authenticated.
+3. **One event ID processed at-most-once in business effects**, via inbox and transactions; delivery itself may be at-least-once.
+4. **Business operation uniqueness** still guards cases where two distinct event IDs describe one transaction.
+5. **Timestamps** describe occurrence/delivery milestones, never replacing sequences.
+6. **`schemaVersion`** governs parsing; **`resourceVersion`** governs state application.
+7. **Permissions and data** are controlled at producer, subscription, receiver, and resource-read endpoints.
 
-## 32. Kiểm thử hợp đồng và khả năng phục hồi
+## 32. Testing Contracts and Resilience
 
-Một test chỉ xác minh “webhook trả 200” là chưa đủ. Cần kiểm tra **định danh, thời gian, version, ordering, retry và effect cuối**.
+A test checking only "webhook returns 200" is insufficient. Verify **identity, timestamps, versions, ordering, retries, and final effects**.
 
-### Ma trận test
+### Test Matrix
 
-| Tình huống | Kết quả mong đợi |
+| Case | Expected Result |
 |---|---|
-| Producer phát một `order.shipped` | Có `eventId`, `source`, `type`, `subject`, `occurredAt`, schema version đúng |
-| Event thiếu field bắt buộc | Schema validation phát hiện |
-| Time không có timezone | Từ chối theo contract timestamp |
-| Event diễn ra và đến chậm 10 phút | Xử lý đúng khi hợp lệ; không lấy `receivedAt` làm `occurredAt` |
-| Hai deliveries cùng event ID | Chỉ một business effect, ACK retry theo policy |
-| Cùng `(source,eventId)` nhưng payload khác | Báo sự cố/đưa vào quarantine, không ghi đè |
-| Hai events khác ID cùng `providerTransactionId` | Ledger unique bảo vệ business effect |
-| Event version 19 đến trước 18 | Projection state-after không bị lùi; delta phát hiện gap |
-| Hai event cùng timestamp | Không suy thứ tự chỉ từ timestamp |
-| Resource v18/v19 cùng schema 1.0 | Parse một schema; ordering theo version |
-| Schema v1.1 thêm field | Consumer cũ có chiến lược unknown fields |
-| Schema v2 thay kiểu field | Consumer không áp nhầm parser v1 |
-| CloudEvents `specversion=1.0` và dataschema v2 | Không nhầm hai phiên bản |
-| Structured mode vs binary mode | Parser đọc đúng content-type/binding |
-| Webhook thiếu/chữ ký sai | Từ chối trước khi tin event fields |
-| Signature timestamp quá cửa sổ | Chặn replay theo policy |
-| Retry sau 1 giờ có chữ ký timestamp mới | Có thể xác thực delivery mới; event ID vẫn cũ |
-| Inbox worker crash sau claim | Recovery được, không mất event do ACK quá sớm |
-| Relay crash sau publish trước ghi ACK | Giao lại cùng event ID; dedupe |
-| Job completed webhook mất | GET job status vẫn đối soát được |
-| Job download URL hết hạn | Chặn truy cập; không dùng event ID thay quyền |
-| Tenant A subscribe event tenant B | Không phát dữ liệu ngoài quyền |
-| Callback URL trỏ IP nội bộ | SSRF protection từ chối |
-| Poison event type chưa biết | Ignore/quarantine/DLQ theo policy, không retry nóng vô hạn |
-| Event payload lớn/deep | Body size/depth budget bảo vệ receiver |
-| Resource quyền thay đổi trước xử lý | Consumer recheck theo policy, không lộ dữ liệu |
+| Producer emits `order.shipped` | Has valid `eventId`, `source`, `type`, `subject`, `occurredAt`, schema version |
+| Event missing required field | Caught by schema validation |
+| Timestamp without timezone | Rejected per timestamp contract |
+| Event occurred and arrived 10 minutes late | Processed accurately when valid; never uses `receivedAt` as `occurredAt` |
+| Two deliveries with same event ID | Single business effect, retry ACKed per policy |
+| Same `(source, eventId)` with different payload | Flagged as incident/quarantined, never overwritten |
+| Two different event IDs with same `providerTransactionId` | Unique ledger index blocks duplicate business effect |
+| Version 19 arrives before version 18 | State-after projection does not regress; delta detects gap |
+| Two events with identical timestamp | Order never inferred solely from timestamps |
+| Resource v18/v19 sharing schema 1.0 | Parsed by one schema; ordered by resource version |
+| Schema v1.1 adds field | Old consumer handles unknown fields per strategy |
+| Schema v2 changes field type | Consumer does not misapply v1 parser |
+| CloudEvents `specversion=1.0` and dataschema v2 | Never conflates the two versions |
+| Structured mode vs. binary mode | Parser reads matching content-type/binding |
+| Webhook missing/invalid signature | Rejected before trusting event fields |
+| Signature timestamp past window | Replay blocked per policy |
+| Retry after 1 hour with fresh signature timestamp | New delivery validates; event ID stays old |
+| Inbox worker crashes after claim | Recovers cleanly, no lost event from early ACK |
+| Relay crashes after publish before recording ACK | Redelivers same event ID; deduplicated |
+| Job completed webhook lost | GET job status still reconciles |
+| Job download URL expired | Access denied; event ID does not grant permission |
+| Tenant A subscribes to Tenant B events | Unauthorized data never emitted |
+| Callback URL points to internal IP | SSRF protection rejects |
+| Unknown poison event type | Ignored/quarantined/DLQ'd per policy, no infinite hot retry |
+| Huge/deeply nested event payload | Body size/depth budget protects receiver |
+| Resource permissions change before processing | Consumer re-checks per policy without data leak |
 
-### Fault injection
+### Fault Injection
 
-Cần thử lỗi ở các điểm:
+Inject failures at:
 
-1. Sau commit domain nhưng trước ghi outbox — nếu dùng cùng transaction thì phải rollback hoặc có cả hai.
-2. Sau publish webhook nhưng trước relay ghi delivered.
-3. Sau receiver verify nhưng trước inbox insert.
-4. Sau inbox insert nhưng trước enqueue durable.
-5. Sau ACK nhưng trước worker xử lý.
-6. Sau business transaction commit nhưng trước đánh dấu inbox processed.
-7. Khi event v19 đến trước v18.
-8. Khi subscription/secret bị thu hồi giữa các retries.
+1. After domain commit, before outbox write — when sharing a transaction, both must roll back or commit together.
+2. After webhook publish, before relay records delivered.
+3. After receiver verify, before inbox insert.
+4. After inbox insert, before durable enqueue.
+5. After ACK, before worker runs.
+6. After business transaction commit, before marking inbox processed.
+7. When event v19 arrives before v18.
+8. When subscription/secret is revoked mid-retry.
 
-**Điều kiện thành công** không chỉ là response status: hệ thống phải không làm mất event được ACK, không nhân business effect, không lùi state và không gửi dữ liệu ngoài quyền.
+**Success criteria** go beyond HTTP statuses: the system must never drop ACKed events, never duplicate business effects, never regress state, and never leak unauthorized data.
 
-## 33. Bài tập tình huống
+## 33. Scenario Exercises
 
-Giả sử API đơn hàng phát event custom có `eventId`, `source`, `type`, `subject`, `occurredAt`, `schemaVersion`, `resourceVersion` và `data`. Webhook được ký, delivery có ID riêng. Consumer dùng inbox unique theo `(source,eventId)`. Một job export có `jobId` và status endpoint.
+Suppose an order API emits custom events with `eventId`, `source`, `type`, `subject`, `occurredAt`, `schemaVersion`, `resourceVersion`, and `data`. Webhooks are signed, and deliveries carry their own IDs. Consumers maintain a unique inbox keyed by `(source, eventId)`. An export job exposes `jobId` and a status endpoint.
 
-**Câu 1.** Cùng webhook `order.shipped` được gửi ba lần do timeout. `eventId` nên giữ hay đổi? `deliveryId` thì sao?
+**Question 1.** The same `order.shipped` webhook is sent three times due to timeouts. Should `eventId` stay the same or change? What about `deliveryId`?
 
-**Câu 2.** Đơn `ord_2048` tạo `order.shipped` rồi `order.delivered`. Có nên dùng `orderId` làm `eventId` không?
+**Question 2.** Order `ord_2048` produces `order.shipped` and then `order.delivered`. Should `orderId` be used as `eventId`?
 
-**Câu 3.** Hai event có `occurredAt` bằng nhau nhưng `resourceVersion` lần lượt 18 và 19. Có thể lấy timestamp để chọn cái mới hơn không?
+**Question 3.** Two events share identical `occurredAt` yet have `resourceVersion` 18 and 19. Can timestamps pick the newer one?
 
-**Câu 4.** Producer phát `schemaVersion: "2.0"` cho resourceVersion 17 và `schemaVersion: "1.0"` cho resourceVersion 18. Event nào mô tả trạng thái mới hơn?
+**Question 4.** The producer emits `schemaVersion: "2.0"` for `resourceVersion` 17 and `schemaVersion: "1.0"` for `resourceVersion` 18. Which event describes the newer state?
 
-**Câu 5.** Một consumer chỉ có `receivedAt` do server tự ghi. Có thể nói đó là thời điểm nghiệp vụ xảy ra không?
+**Question 5.** A consumer only has its server-recorded `receivedAt`. Can that be treated as when the business event occurred?
 
-**Câu 6.** Webhook đầu chứa `X-Webhook-Delivery-ID: del_1`, lần retry chứa `del_2`. Receiver dedupe theo delivery ID có đủ không?
+**Question 6.** The first webhook has `X-Webhook-Delivery-ID: del_1` and the retry has `del_2`. Is deduplicating by delivery ID sufficient?
 
-**Câu 7.** Khi receiver thấy event ID đã xử lý nhưng payload khác, có nên bỏ qua và ACK như duplicate bình thường không?
+**Question 7.** When the receiver sees an already-processed event ID with a different payload, should it ignore and ACK as a normal duplicate?
 
-**Câu 8.** Consumer nhận state-after event v19 `delivered` trước v18 `shipped`. Nên tránh việc lùi projection thế nào?
+**Question 8.** A consumer receives state-after event v19 `delivered` before v18 `shipped`. How should it avoid regressing its projection?
 
-**Câu 9.** Consumer nhận inventory delta sequence 19 trước 18. Có thể áp ngay delta 19 và bỏ sequence 18 vì cũ không?
+**Question 9.** A consumer receives inventory delta sequence 19 before 18. Can it apply delta 19 right away and drop sequence 18 as stale?
 
-**Câu 10.** CloudEvents `specversion: "1.0"` có đồng nghĩa payload `data` của event dùng schema 1.0 không?
+**Question 10.** Does CloudEvents `specversion: "1.0"` mean the event's `data` payload uses schema 1.0?
 
-**Câu 11.** Webhook có chữ ký hợp lệ. Receiver có thể bỏ qua inbox và không kiểm tra tenant không?
+**Question 11.** A webhook has a valid signature. Can the receiver skip the inbox and tenant checks?
 
-**Câu 12.** Producer ký webhook theo raw bytes. Receiver parse JSON rồi `JSON.stringify` và xác minh HMAC trên chuỗi mới. Có thể lỗi gì?
+**Question 12.** The producer signs webhooks over raw bytes. The receiver parses JSON, runs `JSON.stringify`, and verifies HMAC on the new string. What can fail?
 
-**Câu 13.** Producer gửi retry sau 60 phút, receiver chỉ chấp nhận chữ ký timestamp lệch tối đa 5 phút. Có thể giải quyết bằng cách nào mà không biến event thành occurrence mới?
+**Question 13.** The producer retries after 60 minutes, while the receiver only accepts signature timestamps within 5 minutes. How can this work without turning the event into a new occurrence?
 
-**Câu 14.** Job `job_72` hoàn tất và có event `evt_export_72_3`. Client muốn tải CSV. Dùng event ID thay token/quyền tải có được không?
+**Question 14.** Job `job_72` finishes and emits `evt_export_72_3`. The client wants to download the CSV. Can event ID replace a download token/permission?
 
-**Câu 15.** Producer thêm field tùy chọn `carrierCode`, nhưng consumer dùng `additionalProperties: false`. Thay đổi có chắc tương thích không?
+**Question 15.** The producer adds an optional field `carrierCode`, while a consumer enforces `additionalProperties: false`. Is the change guaranteed compatible?
 
-**Câu 16.** Producer commit trạng thái order rồi crash trước publish webhook. Pattern nào giúp giữ ý định phát?
+**Question 16.** The producer commits order state and crashes before publishing the webhook. Which pattern preserves the publish intent?
 
-**Câu 17.** Receiver trả 204 trước khi enqueue event vào queue không bền vững. Crash xảy ra ngay sau đó. Rủi ro gì?
+**Question 17.** A receiver returns 204 before enqueuing into a non-durable queue and crashes immediately afterward. What is the risk?
 
-**Câu 18.** Hai webhook event ID khác nhau cùng mô tả provider transaction `txn_900`. Inbox có ngăn ghi hai khoản vào ledger không?
+**Question 18.** Two different webhook event IDs both describe provider transaction `txn_900`. Does the inbox alone stop two entries in the ledger?
 
-**Câu 19.** Một đối tác đăng ký callback `http://169.254.169.254/...`. Producer có nên gửi webhook tới đó không? Vì sao?
+**Question 19.** A partner registers callback `http://169.254.169.254/...`. Should the producer send webhooks there? Why?
 
-**Câu 20.** Consumer thấy `occurredAt = 08:10:04Z`, `receivedAt = 08:10:03Z`. Điều này có chứng minh event được nhận trước khi xảy ra không?
+**Question 20.** A consumer sees `occurredAt = 08:10:04Z` and `receivedAt = 08:10:03Z`. Does this prove the event arrived before it happened?
 
-### Đáp án và giải thích
+### Answers and Explanations
 
-1. **Giữ nguyên event ID** vì là cùng occurrence; delivery ID có thể đổi cho từng attempt để tracing.
-2. **Không.** Một đơn có nhiều event; `orderId` định danh resource chứ không định danh occurrence.
-3. **Không.** Timestamp có thể trùng/không bảo đảm thứ tự. Nếu contract định nghĩa, **resourceVersion 19 mới hơn 18**.
-4. **ResourceVersion 18** mới hơn về trạng thái; schemaVersion chỉ nói parser/shape.
-5. **Không.** `receivedAt` là thời điểm phía consumer nhìn thấy thông báo; phải dùng `occurredAt` có semantics được công bố để biết thời điểm nghiệp vụ.
-6. **Không.** Delivery ID thay qua retry. Dedupe theo `(source,eventId)` rồi bảo vệ business effect.
-7. **Không nên coi là duplicate bình thường**. Đây là vi phạm danh tính/toàn vẹn hoặc producer contract, cần quarantine/alert và không ghi đè âm thầm.
-8. Dùng **resourceVersion và compare-and-swap/conditional update**; với state-after đầy đủ có thể bỏ v18 khi v19 đã áp theo policy.
-9. **Không.** Delta phụ thuộc trạng thái trước. Phải phát hiện gap, buffer/replay hoặc resync.
-10. **Không.** Đó là phiên bản **CloudEvents envelope spec**; payload có schema riêng, có thể thông qua `dataschema` hoặc field do ứng dụng quy định.
-11. **Không.** Chữ ký xác minh nguồn/nội dung theo policy; vẫn cần dedupe, schema và tenant/subscription authorization.
-12. **HMAC có thể sai** do whitespace/thứ tự trường/encoding thay đổi. Phải xác minh **raw body bytes** đúng hợp đồng ký.
-13. Ký lại **delivery request với timestamp mới**, giữ eventId và payload logic; receiver xác minh timestamp của lần gửi mới và dùng inbox.
-14. **Không.** Event ID không cấp quyền. GET job/download API phải xác thực và phân quyền; signed URL nếu có phải có phạm vi/thời hạn.
-15. **Không chắc.** Consumer strict parser có thể bị lỗi khi thấy field mới; cần thỏa thuận forward-compatibility/test.
-16. **Transactional outbox**: trạng thái và event intent commit cùng transaction, relay gửi sau.
-17. Sender coi đã giao xong nhưng receiver có thể **mất event** khi crash. Chỉ ACK sau durable commit hoặc xử lý thành công theo contract.
-18. **Không.** Inbox chỉ nhận diện event ID; ledger cần unique **provider transaction/business operation ID** để chống double effect.
-19. **Không.** Đây là địa chỉ link-local/cloud metadata điển hình, có nguy cơ **SSRF**. Producer cần validate/giới hạn destination và kiểm tra DNS/network.
-20. **Không.** Có thể do clock skew, precision/semantics timestamp hoặc độ tin cậy của các mốc. Cần đồng bộ đồng hồ và đối chiếu source, không kết luận nhân quả từ phép trừ đơn giản.
+1. **Keep `eventId` the same** because it is the same occurrence; `deliveryId` can change per attempt for tracing.
+2. **No.** One order has multiple events; `orderId` identifies the resource, not an occurrence.
+3. **No.** Timestamps can tie or lack ordering guarantees. Under the contract, **`resourceVersion` 19 is newer than 18**.
+4. **`resourceVersion` 18** is newer in state; `schemaVersion` only describes parser/shape.
+5. **No.** `receivedAt` is when the consumer saw the notification; use `occurredAt` with published semantics for business time.
+6. **No.** Delivery ID changes on retries. Deduplicate by `(source, eventId)` and guard business effects.
+7. **Do not treat as a normal duplicate.** This violates identity/integrity or producer contract; quarantine/alert rather than silently overwriting.
+8. Use **`resourceVersion` and compare-and-swap/conditional updates**; for complete state-after events, discard v18 once v19 is applied per policy.
+9. **No.** Deltas depend on prior state. Detect the gap, buffer/replay, or resync.
+10. **No.** That is the **CloudEvents envelope spec** version; payloads have their own schemas, e.g., via `dataschema` or application fields.
+11. **No.** Signatures verify source/content per policy; deduplication, schema checks, and tenant/subscription authorization are still mandatory.
+12. **HMAC may fail** due to altered whitespace, key ordering, or encoding. Always verify the **raw body bytes** per the signing contract.
+13. Re-sign the **delivery request with a fresh timestamp** while keeping the original `eventId` and logical payload; receiver checks the fresh delivery timestamp and uses its inbox.
+14. **No.** Event IDs do not grant permissions. GET job/download APIs must authenticate and authorize; any signed URLs need scope and expiration.
+15. **Not guaranteed.** Strict consumer parsers may reject new fields; coordinate forward-compatibility policies and tests.
+16. **Transactional outbox**: commit state and event intent in one transaction, then relay asynchronously.
+17. The sender believes delivery succeeded while the receiver can **lose the event** on crash. Only ACK after durable persistence or successful processing per contract.
+18. **No.** The inbox only tracks event IDs; the ledger needs a unique **provider transaction / business operation ID** to stop double effects.
+19. **No.** That is a classic link-local/cloud metadata address posing an **SSRF** risk. Producers must validate/restrict destinations and check DNS/network rules.
+20. **No.** Clock skew, timestamp precision/semantics, or uncalibrated clocks explain this. Synchronize clocks and rely on source versions rather than naive timestamp subtraction.
 
-## 34. Checklist phát hành cấu trúc event/webhook
+## 34. Checklist for Releasing Event/Webhook Structures
 
-- [ ] Phân biệt **job/resource ID**, **event ID**, **request ID**, **delivery ID** và business operation ID.
-- [ ] Event ID giữ nguyên qua retry và unique trong scope được công bố, ví dụ `source + eventId`.
-- [ ] Event `type` rõ nghĩa và mô tả **sự thật đã xảy ra**, không nhập nhằng với command.
-- [ ] `subject`/resource ID chỉ mô tả đối tượng, không tự cấp quyền truy cập.
-- [ ] Envelope tách metadata khỏi `data`; delivery attempts nằm trong header/log thích hợp.
-- [ ] Timestamp dùng RFC 3339 với timezone rõ, định nghĩa `occurredAt` khác `publishedAt`/`receivedAt`.
-- [ ] Không dùng timestamp thay thế **sequence/version** cho thứ tự nhân quả.
-- [ ] `schemaVersion` tách khỏi `resourceVersion`/`aggregateSequence` và protocol `specversion`.
-- [ ] Consumer biết event dạng snapshot, delta hay reference và chính sách gap/out-of-order tương ứng.
-- [ ] Event payload theo schema có version; unknown field/enum/type có policy tương thích.
-- [ ] Nếu dùng CloudEvents, tuân thủ `id/source/type/specversion` và binding HTTP tương ứng.
-- [ ] HTTP webhook định nghĩa method, Content-Type, headers, signature, ACK/timeout và retry schedule.
-- [ ] Webhook xác minh raw-body HMAC/signature, timestamp window, secret rotation và tenant mapping.
-- [ ] Receiver dùng inbox claim nguyên tử, ACK sau khi xử lý hoặc lưu bền vững.
-- [ ] Business uniqueness vẫn được kiểm tra khi hai event ID khác nhau mô tả cùng giao dịch.
-- [ ] Producer dùng outbox để commit event cùng thay đổi domain và giữ nguyên event identity khi retry.
-- [ ] Subscriber có quy tắc recovery, DLQ, poison event, backoff và chống retry storm.
-- [ ] Job completed webhook kèm job ID/version; status API dùng để đối soát và tải artifact theo quyền.
-- [ ] Producer giảm thiểu PII trong payload; subscription được giới hạn tenant, field và event type.
-- [ ] Callback URL được bảo vệ chống SSRF, HTTPS/secret và giới hạn timeout/response size.
-- [ ] Telemetry tách event count, delivery attempts, duplicate, processed effect, schema errors, lag và gaps.
-- [ ] Test các tình huống duplicate, out-of-order, same ID/different body, signature sai và crash sau ACK.
-- [ ] Thay đổi schema/event type có contract tests, rollout, deprecation và version migration rõ.
+- [ ] Distinguished **job/resource ID**, **event ID**, **request ID**, **delivery ID**, and business operation ID.
+- [ ] Event ID stays unchanged across retries and is unique within a published scope, e.g., `source + eventId`.
+- [ ] Event `type` is unambiguous and describes **a past fact**, never confused with commands.
+- [ ] `subject`/resource ID only describes the target object and never grants access permissions.
+- [ ] Envelope separates metadata from `data`; delivery attempts live in appropriate headers/logs.
+- [ ] Timestamps use RFC 3339 with explicit timezones, separating `occurredAt` from `publishedAt`/`receivedAt`.
+- [ ] Timestamps never substitute for **sequences/versions** in causal ordering.
+- [ ] `schemaVersion` is separated from `resourceVersion`/`aggregateSequence` and protocol `specversion`.
+- [ ] Consumers know whether events are snapshots, deltas, or references, and the matching gap/out-of-order rules.
+- [ ] Event payloads follow versioned schemas; unknown fields/enums/types have explicit compatibility policies.
+- [ ] If using CloudEvents, adhere to `id/source/type/specversion` and the chosen HTTP binding.
+- [ ] HTTP webhooks define method, Content-Type, headers, signatures, ACK/timeouts, and retry schedules.
+- [ ] Webhooks verify raw-body HMAC/signatures, timestamp windows, secret rotation, and tenant mapping.
+- [ ] Receivers perform atomic inbox claims and ACK only after processing or durable persistence.
+- [ ] Business uniqueness is still enforced when two distinct event IDs represent one transaction.
+- [ ] Producers use outboxes to commit events with domain changes and keep event identities stable across retries.
+- [ ] Subscribers handle recovery, DLQs, poison events, backoff, and retry-storm prevention.
+- [ ] Job-completed webhooks carry job ID/version; status APIs handle reconciliation and authorized artifact downloads.
+- [ ] Producers minimize PII in payloads; subscriptions restrict tenants, fields, and event types.
+- [ ] Callback URLs enforce SSRF defenses, HTTPS/secrets, timeouts, and response-size caps.
+- [ ] Telemetry separates event counts, delivery attempts, duplicates, applied effects, schema errors, lag, and gaps.
+- [ ] Tests cover duplicates, out-of-order arrivals, same-ID/different-body conflicts, invalid signatures, and post-ACK crashes.
+- [ ] Schema/event-type changes undergo contract testing, phased rollouts, deprecation, and version migrations.
 
-**Kết luận:** Một thông báo bất đồng bộ đáng tin cậy cần nhiều hơn nội dung `data`. **Event ID** xác định một sự kiện và phải giữ ổn định qua các lần giao lại; **thời điểm** cần chỉ rõ mốc xảy ra, phát và nhận; **phiên bản schema** giúp consumer hiểu cấu trúc, trong khi **resource version/sequence** giúp xử lý thay đổi đến sai thứ tự. Khi được kết hợp với envelope nhất quán, bảo mật webhook, inbox/outbox, xử lý idempotent, phân quyền subscription và hợp đồng tương thích, các event trở thành một cơ chế giao tiếp API có thể kiểm chứng, mở rộng và phục hồi khi mạng hoặc dịch vụ gặp sự cố.
+**Conclusion:** Reliable asynchronous notifications require more than `data`. **`eventId`** identifies a single occurrence and must remain stable across redeliveries; **timestamps** must distinguish when events occurred, emitted, and arrived; **`schemaVersion`** helps consumers parse structure, while **`resourceVersion`/sequence** handles out-of-order arrivals. Combined with a consistent envelope, webhook security, inbox/outbox persistence, idempotent processing, subscription authorization, and compatibility contracts, events become a verifiable, scalable, and resilient API communication mechanism.

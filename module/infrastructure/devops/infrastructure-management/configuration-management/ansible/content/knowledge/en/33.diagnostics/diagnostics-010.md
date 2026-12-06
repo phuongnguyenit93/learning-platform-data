@@ -1,155 +1,155 @@
-# Phân biệt lỗi trên control node, máy được ủy quyền và máy đích
+# Distinguishing Errors on the Control Node, Delegated Hosts, and Managed Targets
 
-Khi một playbook Ansible thất bại, dòng lỗi thường gắn với tên host trong inventory. Nhưng tên được hiển thị **không nhất thiết là máy đã thực thi module**. Một play nhắm tới `app01` có thể chạy lệnh trên `app01`, thực thi một phép kiểm tra trên máy điều khiển qua `delegate_to: localhost`, hoặc ủy quyền một thao tác cho máy trung gian `diag01`. Cùng một lỗi `Permission denied`, `ModuleNotFoundError` hoặc `UNREACHABLE!` sẽ cần cách xử lý khác nhau tùy **thành phần nào thực sự tham gia**.
+When an Ansible playbook fails, the error line usually displays an inventory hostname. Yet that displayed name **is not necessarily the machine that executed the module**. A play targeting `app01` can run commands on `app01`, execute a check on the control node via `delegate_to: localhost`, or delegate an action to helper machine `diag01`. The very same `Permission denied`, `ModuleNotFoundError`, or `UNREACHABLE!` error requires different remediation depending on **which participant actually ran that step**.
 
-Bài thuộc chương **Chẩn đoán** của lộ trình quản lý hạ tầng bằng Ansible. Mục tiêu là xác định chính xác vị trí phát sinh lỗi trong chuỗi **control node → delegated host → managed target**, hiểu cách `inventory_hostname`, connection variables, `become` và fact delegation hoạt động, rồi khoanh vùng sự cố bằng những phép thử có phạm vi và quyền rõ ràng.
+This lesson belongs to the **Diagnostics** chapter of the Ansible infrastructure management path. The objective is pinpointing exactly where a failure occurs across **control node → delegated host → managed target**, understanding how `inventory_hostname`, connection variables, `become`, and fact delegation behave, and isolating incidents with tightly scoped, authorized probes.
 
-Sau bài học, người đọc có thể trả lời ba câu hỏi trước khi thay đổi cấu hình: **ai chọn và chuẩn bị task**, **task được thực thi ở đâu**, và **nơi nào đang bị kiểm tra hoặc chịu ảnh hưởng**.
+After this lesson, you will be able to answer three questions before touching configuration: **who selects and prepares the task**, **where the task executes**, and **which system is being inspected or modified**.
 
-## 1. Ba vị trí khác nhau trong một lượt chạy Ansible
+## 1. Three Distinct Locations in an Ansible Run
 
-### 1.1. Control node: nơi điều phối Ansible
+### 1.1. Control Node: Where Ansible Orchestrates
 
-**Control node** là nơi tiến trình `ansible-playbook` chạy, đọc inventory, nạp playbook, roles, collections và nhiều plugin. Nó thường thực hiện những công việc như:
+The **control node** is where `ansible-playbook` runs, reads inventory, and loads playbooks, roles, collections, and plugins. It typically handles:
 
-- Phân tích YAML, nạp FQCN/module, chọn hosts và tính toán biến.
-- Đánh giá nhiều biểu thức Jinja2, lookup/filter và phần action plugin chạy phía controller.
-- Tạo kết nối tới host, đóng gói/truyền module khi cần, nhận kết quả và gửi callback/log.
-- Đọc file nguồn của `template`/`copy`, mở nguồn Vault hoặc credentials do nền tảng cấp.
-- Điều phối `forks`, `serial`, `strategy`, retries và handlers.
+- Parsing YAML, resolving FQCNs/modules, selecting hosts, and evaluating variables.
+- Evaluating Jinja2 expressions, lookups/filters, and controller-side action plugin logic.
+- Opening connections to hosts, packaging/transferring modules when needed, receiving results, and sending callbacks/logs.
+- Reading source files for `template`/`copy` and unlocking Vault or platform-supplied credentials.
+- Orchestrating `forks`, `serial`, `strategy`, retries, and handlers.
 
-Nếu đang dùng AWX/Automation Controller với **execution environment (EE)**, Ansible thường chạy **bên trong container thực thi**, không nhất thiết trong filesystem của host quản trị hoặc máy chủ chạy giao diện AWX. Do đó, `localhost` trong một task chạy local thường chỉ **môi trường thực thi của job**, không tự là máy vật lý chạy UI.
+When running AWX/Automation Controller with an **execution environment (EE)**, Ansible usually runs **inside the execution container**, not necessarily on the filesystem of an admin host or the AWX UI server. Thus `localhost` in a local task refers to **the job's execution container**, not automatically the physical machine hosting the web UI.
 
-### 1.2. Máy đích: host được play chọn
+### 1.2. Managed Target: The Host Selected by the Play
 
-**Managed target** (máy đích của play) là host khớp với `hosts:` và các giới hạn như `--limit`. Theo mặc định, Ansible kết nối tới host này để chạy task cần kết nối.
+The **managed target** is a host matching `hosts:` and limits such as `--limit`. By default, Ansible connects to this host to execute connection-using tasks.
 
-Ví dụ:
+Example:
 
 ```yaml
 ---
-- name: Kiểm tra các máy ứng dụng
+- name: Inspect application hosts
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Đọc thông tin hệ điều hành trên máy đích
+    - name: Read OS metadata on target host
       ansible.builtin.stat:
         path: /etc/os-release
       register: target_os_file
 ```
 
-Nếu inventory nhóm `app` chứa `app01` và `app02`, task `stat` được thực thi trên từng máy đó qua connection plugin phù hợp. `inventory_hostname` là tên của máy đang được play xử lý.
+If inventory group `app` contains `app01` and `app02`, `stat` executes on each of those machines via the configured connection plugin. `inventory_hostname` is the name of the host currently processed by the play.
 
-### 1.3. Máy được ủy quyền: nơi một task được chuyển sang
+### 1.3. Delegated Host: Where a Specific Task Is Redirected
 
-**Delegated host** là host được chọn bằng `delegate_to:` cho **một task** (hoặc các task trong phạm vi được cấu hình). Nó có thể là `localhost`, một máy Linux khác như `diag01`, hoặc một endpoint khác mà connection plugin hỗ trợ.
+A **delegated host** is chosen via `delegate_to:` for **a specific task** (or configured task scope). It can be `localhost`, another Linux host such as `diag01`, or another endpoint supported by a connection plugin.
 
 ```yaml
-- name: Đọc thông tin hệ điều hành trên máy được ủy quyền
+- name: Read OS metadata on delegated host
   ansible.builtin.stat:
     path: /etc/os-release
   delegate_to: diag01
   register: delegated_os_file
 ```
 
-Play vẫn đang xử lý `app01`, nhưng module `stat` ở ví dụ này chạy **trên diag01**. Vì vậy:
+The play is still iterating over `app01`, yet in this example `stat` runs **on `diag01`**. Therefore:
 
-- Máy đích của play vẫn là `app01`.
-- Host thực thi module là `diag01`.
-- Kết quả task mặc định vẫn được gắn vào ngữ cảnh của `app01`; ví dụ `delegated_os_file` được đăng ký trong lần xử lý `app01`.
-- Thông tin kết nối, interpreter và nâng quyền của task ủy quyền được xác định theo **máy được ủy quyền**, không mặc định lấy từ `app01`.
+- The play's target host remains `app01`.
+- The host executing the module is `diag01`.
+- By default, the task result is still recorded under `app01`'s context; e.g., `delegated_os_file` is registered for `app01`.
+- Connection, interpreter, and privilege-escalation details for the delegated task come from **the delegated host**, not from `app01` by default.
 
-**Ủy quyền không thay đổi topology của toàn play.** Task tiếp theo không có `delegate_to` lại chạy trên host đích ban đầu.
+**Delegation does not alter the play's overall topology.** The next task without `delegate_to` runs back on the original target host.
 
-### Sơ đồ trách nhiệm
+### Responsibility Diagram
 
 ```mermaid
 flowchart TD
-    A["Control node / EE<br/>ansible-playbook, inventory,<br/>Jinja2, action plugin"] --> B{"Task trong play<br/>hosts: app"}
-    B -->|"Không delegate_to"| C["app01: managed target<br/>module chạy trên host đích"]
-    B -->|"delegate_to: diag01"| D["diag01: delegated host<br/>module chạy tại máy ủy quyền"]
-    B -->|"delegate_to: localhost"| E["localhost của control runtime<br/>module chạy local"]
-    D --> F["Có thể gọi API/dịch vụ khác<br/>qua mạng từ diag01"]
-    E --> G["Có thể kiểm tra API/dịch vụ<br/>từ đường mạng controller"]
-    C --> H["Trạng thái hệ thống trên app01"]
+    A["Control node / EE<br/>ansible-playbook, inventory,<br/>Jinja2, action plugin"] --> B{"Task in play<br/>hosts: app"}
+    B -->|"No delegate_to"| C["app01: managed target<br/>module runs on target host"]
+    B -->|"delegate_to: diag01"| D["diag01: delegated host<br/>module runs on delegated machine"]
+    B -->|"delegate_to: localhost"| E["control runtime localhost<br/>module runs locally"]
+    D --> F["Can call APIs/services<br/>over network from diag01"]
+    E --> G["Can probe APIs/services<br/>from controller network path"]
+    C --> H["System state on app01"]
 ```
 
-**Phân biệt quan trọng:** `delegate_to: diag01` **không biến diag01 thành SSH bastion tự động** cho mọi task nhắm tới `app01`. Nó chỉ chuyển nơi thực thi task được gắn keyword này. Muốn SSH đi qua bastion cần cấu hình connection/ProxyJump hoặc cơ chế proxy được hỗ trợ riêng.
+**Important distinction:** `delegate_to: diag01` **does not automatically turn `diag01` into an SSH bastion** for tasks targeting `app01`. It only shifts where that annotated task runs. Routing SSH through a bastion requires configuring connection/ProxyJump or a supported proxy mechanism separately.
 
-## 2. Bảng nhận diện nơi xảy ra lỗi
+## 2. Error Location Identification Table
 
-| Dấu hiệu | Nơi cần kiểm tra đầu tiên | Nguyên nhân điển hình |
+| Symptom | Where to Look First | Typical Causes |
 | --- | --- | --- |
-| `ERROR!` khi nạp YAML, action/module hoặc role trước khi chạy task | **Control node/EE** | Sai YAML, thiếu collection/plugin, path, `ansible.cfg`, inventory hoặc biến được nạp. |
-| `lookup('file', ...)` không tìm thấy file | **Control node/EE** | Đường dẫn file nguồn không nằm ở nơi Ansible đang chạy/mount. |
-| Jinja2 báo `undefined variable` hoặc lỗi filter | **Thường là tầng điều phối/controller** | Biến sai tên, precedence, filter không tồn tại; chưa đủ bằng chứng host đích lỗi. |
-| Task mặc định hiển thị `fatal: [app01]: UNREACHABLE!` | **Đường kết nối tới app01** | DNS, route, SSH, credential, host key, connection plugin. |
-| Task ủy quyền hiển thị `fatal: [app01 -> diag01]: UNREACHABLE!` | **Đường kết nối từ controller tới diag01** | Delegated host không kết nối được hoặc sai connection credentials. |
-| `MODULE FAILURE` khi chạy module Python mặc định trên `app01` | **Máy đích hoặc đường thực thi module** | Python đích thiếu/sai, thư viện, quyền thư mục tạm, SELinux hoặc lỗi module. |
-| `MODULE FAILURE` với `delegate_to: diag01` | **Máy được ủy quyền và dependency của nó** | Python/thư viện/quyền của diag01, không phải mặc định của app01. |
-| `Permission denied` ở task local/delegated | **User thực thi ở đúng vị trí đó** | Thiếu quyền trong EE hoặc trên diag01; `become` không đúng. |
-| HTTP `403` ở task `uri` được delegate | **Nơi thực thi module và hệ thống API được gọi** | Token, proxy, TLS, quyền API; không chứng minh app01 có lỗi SSH. |
-| Lỗi chỉ có khi chạy qua AWX mà local CLI chạy tốt | **EE, runner, mounts, inventory hoặc credentials** | Runtime khác Python/collections/path/network/secret. |
+| `ERROR!` loading YAML, action/module, or role before tasks run | **Control node/EE** | Bad YAML, missing collection/plugin, wrong path, `ansible.cfg`, inventory, or loaded variables. |
+| `lookup('file', ...)` cannot find file | **Control node/EE** | Source file path missing where Ansible runs or is mounted. |
+| Jinja2 reports `undefined variable` or filter error | **Usually orchestration/controller layer** | Misspelled var, precedence, missing filter; not yet evidence the target host is broken. |
+| Normal task shows `fatal: [app01]: UNREACHABLE!` | **Connection path to `app01`** | DNS, routing, SSH, credentials, host key, connection plugin. |
+| Delegated task shows `fatal: [app01 -> diag01]: UNREACHABLE!` | **Connection path from controller to `diag01`** | Delegated host unreachable or wrong connection credentials. |
+| `MODULE FAILURE` on standard Python module targeting `app01` | **Target host or module execution path** | Missing/wrong target Python, library, temp dir permissions, SELinux, or module bug. |
+| `MODULE FAILURE` with `delegate_to: diag01` | **Delegated host and its dependencies** | Python/libraries/permissions on `diag01`, not `app01`. |
+| `Permission denied` on local/delegated task | **Executing user at that exact location** | Insufficient permissions in EE or on `diag01`; wrong `become`. |
+| HTTP `403` on delegated `uri` task | **Module execution point and called API** | Token, proxy, TLS, API permissions; does not prove SSH error on `app01`. |
+| Fails only in AWX while local CLI passes | **EE, runner, mounts, inventory, or credentials** | Runtime differs in Python/collections/paths/network/secrets. |
 
-**Đừng quyết định chỉ dựa trên chuỗi lỗi.** Một thông báo chứa `app01` có thể đơn thuần là **nhãn host gốc của play**, trong khi `-> diag01` mới chỉ nơi task đã được ủy quyền. Cần nhìn **tên task, module, `delegate_to`, connection plugin và chi tiết traceback** để phân loại.
+**Never decide from a single substring.** An error line mentioning `app01` may merely display **the play's target host label**, whereas `-> diag01` points to where the task was delegated. Inspect **task name, module, `delegate_to`, connection plugin, and full traceback** before classifying.
 
-## 3. Hiểu kết quả `FAILED!` và `UNREACHABLE!`
+## 3. Understanding `FAILED!` vs `UNREACHABLE!`
 
-Ansible thường phân biệt:
+Ansible distinguishes:
 
-- **`FAILED!`:** một task thực thi và báo lỗi, hoặc logic Ansible báo thất bại. Ví dụ module không tìm thấy file, command trả mã lỗi, `assert` không đạt, cấu hình module không hợp lệ.
-- **`UNREACHABLE!`:** Ansible không thể thiết lập hoặc duy trì kết nối tới host **mà task cần kết nối**. Đây có thể là host đích hoặc delegated host.
-- **`skipped`:** task không chạy vì `when`, tags hoặc điều kiện khác. Đây **không phải bằng chứng thành công**.
-- **`changed`:** task báo có thay đổi, không phải nhãn lỗi, và cũng không tự chứng minh thay đổi là đúng.
+- **`FAILED!`:** a task executed and returned an error, or Ansible logic failed—for example, module couldn't find a file, command returned non-zero, `assert` failed, or module arguments were invalid.
+- **`UNREACHABLE!`:** Ansible could not establish or sustain a connection to the host **the task needed to contact**. That can be either the target host or a delegated host.
+- **`skipped`:** task did not run due to `when`, tags, or conditions. **Never count this as proof of success.**
+- **`changed`:** task reported a change—not an error label, and not proof the change is right.
 
-Ví dụ output **minh họa**, không phải kết quả chạy thật:
+**Illustrative** output (not from a live run):
 
 ```text
-TASK [Đọc metadata trên app01]
+TASK [Read metadata on app01]
 fatal: [app01]: UNREACHABLE! => {"msg": "SSH connection failed"}
 
-TASK [Đọc metadata trên diag01]
+TASK [Read metadata on diag01]
 fatal: [app01 -> diag01]: UNREACHABLE! => {"msg": "SSH connection failed"}
 
-TASK [Đọc metadata trên localhost]
+TASK [Read metadata on localhost]
 fatal: [app01 -> localhost]: FAILED! => {"msg": "Permission denied"}
 ```
 
-Ở dòng thứ hai, recap có thể quy lỗi về `app01` vì đó là host đang được play xử lý, **nhưng đường SSH thất bại cần khảo sát là kết nối tới diag01**. Dòng thứ ba cần xem path, quyền user bên trong controller/EE và task local, thay vì vội sửa quyền trên app01.
+On the second task, the recap may attribute the failure to `app01` because that is the host the play is processing, **yet the failed SSH path to inspect is the connection to `diag01`**. The third task calls for checking paths, user permissions inside the controller/EE, and the local task rather than changing permissions on `app01`.
 
-`ignore_errors: true` chỉ xử lý một số trường hợp task trả về trạng thái failed; nó **không tự bỏ qua connection unreachable, lỗi cú pháp hoặc undefined variable**. `ignore_unreachable` có cơ chế riêng nhưng không nên bật để che mất những host chưa được kiểm tra. `meta: clear_host_errors` có thể tái kích hoạt các host đã bị đánh dấu unreachable cho lần thử tiếp theo; việc này không chữa lỗi kết nối gốc.
+`ignore_errors: true` handles only certain task-level `failed` outcomes; it **does not automatically ignore unreachable connections, syntax errors, or undefined variables**. `ignore_unreachable` has its own semantics, yet should not be turned on to hide unverified hosts. `meta: clear_host_errors` can re-enable unreachable hosts for later attempts, yet does not fix the underlying connection failure.
 
-## 4. Biến `inventory_hostname`, `ansible_host` và ngữ cảnh ủy quyền
+## 4. `inventory_hostname`, `ansible_host`, and Delegation Context
 
-Hai tên rất dễ bị nhầm:
+Two names are easily confused:
 
-- **`inventory_hostname`** là tên của **host gốc đang được play xử lý**, kể cả khi task dùng `delegate_to`.
-- **`ansible_host`** là địa chỉ dùng để kết nối trong ngữ cảnh tương ứng. Khi task được ủy quyền, **connection variables** như `ansible_host` phản ánh máy được ủy quyền theo quy tắc của Ansible, không nhất thiết là địa chỉ của host gốc.
+- **`inventory_hostname`** is the name of the **original host being processed by the play**, even inside a `delegate_to` task.
+- **`ansible_host`** is the address used to connect in the active context. In a delegated task, **connection variables** like `ansible_host` reflect the delegated host per Ansible rules, not necessarily the original target's address.
 
-Các lựa chọn interpreter, shell, `become` và kết nối của task được ủy quyền cũng được nội suy trong **ngữ cảnh delegated host**. Theo tài liệu Ansible, ngay cả `inventory_hostname_short` có thể phản ánh host được delegate, khác `inventory_hostname`.
+Interpreter, shell, `become`, and connection settings for a delegated task are also evaluated in the **delegated host's context**. According to Ansible docs, even `inventory_hostname_short` can reflect the delegated host rather than `inventory_hostname`.
 
-Nếu cần lấy biến của host gốc trong một task đã delegate, dùng **`hostvars[inventory_hostname]`** và chỉ rõ khóa:
+To read a variable belonging to the original host inside a delegated task, reference **`hostvars[inventory_hostname]`** explicitly by key:
 
 ```yaml
-- name: Kiểm tra thông tin inventory của máy đích từ localhost
+- name: Inspect target inventory info from localhost
   ansible.builtin.debug:
     msg:
-      - "Host gốc: {{ inventory_hostname }}"
+      - "Original host: {{ inventory_hostname }}"
       - >-
-        Địa chỉ khai báo cho host gốc:
+        Declared address for original host:
         {{ hostvars[inventory_hostname].ansible_host
            | default(inventory_hostname) }}
 ```
 
-`debug` là action được xử lý phía controller, **không cần và không có tác dụng giống một module remote khi đặt `delegate_to`**. Ví dụ trên chỉ cho thấy cách truy cập biến một cách tường minh; muốn chạy một tác vụ có kết nối trên delegated host, dùng module có hỗ trợ delegation.
+`debug` is a controller-side action, **not a remote module that changes execution host when given `delegate_to`**. The snippet above shows explicit variable lookup; to run a connection-using check on a delegated host, use a module supporting delegation.
 
-### `delegate_facts` khác `delegate_to`
+### `delegate_facts` Differs from `delegate_to`
 
-Nếu thu thập facts bằng `setup` trên `diag01` từ một play nhắm tới `app01`:
+If gathering facts via `setup` on `diag01` inside a play targeting `app01`:
 
 ```yaml
-- name: Thu thập facts từ diag01 và lưu cho chính diag01
+- name: Gather facts from diag01 and assign them to diag01
   ansible.builtin.setup:
     gather_subset:
       - min
@@ -157,22 +157,22 @@ Nếu thu thập facts bằng `setup` trên `diag01` từ một play nhắm tớ
   delegate_facts: true
 ```
 
-`delegate_facts: true` yêu cầu facts được gắn vào host được ủy quyền, thay vì mặc định gắn vào host gốc trong ngữ cảnh task. Điều này giúp truy cập `hostvars['diag01'].ansible_facts` theo kết quả đã thu thập. **Không dùng `delegate_facts` như cách thay đổi nơi chạy task**; nơi chạy được chọn bởi `delegate_to`.
+`delegate_facts: true` assigns the gathered facts to the delegated host instead of attaching them to the play's original host by default. That lets you access `hostvars['diag01'].ansible_facts` cleanly. **Never use `delegate_facts` expecting it to choose where a task runs**; execution host is controlled by `delegate_to`.
 
-Với những tác vụ sử dụng `register`, cần hiểu biến kết quả thường được ghi trong ngữ cảnh host gốc của play, nên một task chạy trên diag01 có thể để lại `register` trên app01. Điều đó không biến kết quả thành facts của diag01.
+For tasks using `register`, remember registered variables attach to the play's original host context by default, so a task running on `diag01` leaves its `register` variable on `app01`. That does not turn the result into facts on `diag01`.
 
-## 5. Bài lab chẩn đoán ba vị trí bằng task chỉ đọc
+## 5. Three-Location Diagnostic Lab Using Read-Only Tasks
 
-Bài thực hành giả định có:
+This exercise assumes:
 
-- **Control node** Linux hoặc EE có `ansible-core`, inventory và SSH credentials hợp lệ.
-- **app01**: máy Linux đích của play, có SSH và Python.
-- **diag01**: máy Linux riêng có SSH và Python, được cho phép nhận task ủy quyền.
-- Cả hai máy có file `/etc/os-release` như phần lớn Linux hiện đại.
+- A Linux **control node** or EE with `ansible-core`, inventory, and valid SSH credentials.
+- **`app01`**: Linux play target with SSH and Python.
+- **`diag01`**: separate Linux machine with SSH and Python, authorized for delegated tasks.
+- Both hosts have `/etc/os-release`, standard on most modern Linux distributions.
 
-Đây là **lab chỉ đọc**: dùng `stat`, `command` đọc tên user, `ping` Ansible và `debug`. Không đổi package, firewall, service hay dữ liệu nghiệp vụ. Tên host và địa chỉ ví dụ dưới đây dùng miền, mạng dành cho tài liệu; **phải thay bằng máy thật có quyền truy cập trước khi chạy**.
+This is a **read-only lab**: using `stat`, `command` to read usernames, Ansible `ping`, and `debug`. No packages, firewalls, services, or application data are modified. Hostnames and addresses below use documentation domains/ranges; **substitute real authorized hosts before running**.
 
-### 5.1. Inventory xác định rõ cả ba đối tượng
+### 5.1. Inventory Defining All Three Participants Explicitly
 
 **`inventory.yml`**:
 
@@ -196,14 +196,14 @@ all:
       ansible_python_interpreter: "{{ ansible_playbook_python }}"
 ```
 
-Trong ví dụ:
+In this example:
 
-- `app01` và `diag01` là **inventory aliases**, không phải địa chỉ IP. Module có kết nối sẽ dùng `ansible_host` tương ứng.
-- `localhost` khai báo tường minh dùng connection local; interpreter được đặt theo Python đang chạy Ansible. Khi sử dụng EE, đây là Python trong EE.
-- Nhóm `app` chỉ chứa `app01`. Host `diag01` **không cần nằm trong `hosts: app`** để được dùng làm delegated host, nhưng nên có mặt trong inventory để kiểm soát connection vars.
-- Không đặt mật khẩu SSH hoặc `become` dạng rõ trong file; dùng SSH key/credential store và Ansible Vault khi thích hợp.
+- `app01` and `diag01` are **inventory aliases**, not IP addresses. Connection-using modules read their respective `ansible_host`.
+- `localhost` explicitly sets local connection and pins the interpreter to the Python running Ansible. Inside an EE, that is the EE's Python.
+- Group `app` contains only `app01`. `diag01` **does not need to be in `hosts: app`** to act as a delegated host, yet belongs in inventory so its connection vars are properly controlled.
+- Never put plaintext SSH or `become` passwords in the file; use SSH keys/credential stores and Ansible Vault where appropriate.
 
-### 5.2. Kiểm tra phạm vi trước khi chạy
+### 5.2. Verify Scope Before Running
 
 ```bash
 ansible --version
@@ -212,44 +212,44 @@ ansible-inventory -i inventory.yml --graph
 ansible-playbook -i inventory.yml where.yml --syntax-check
 ansible-playbook -i inventory.yml where.yml --list-hosts
 
-# Ansible ping kiểm tra kết nối và Python/module execution,
-# KHÔNG phải ICMP ping.
+# Ansible ping tests connectivity and Python/module execution,
+# NOT ICMP ping.
 ansible -i inventory.yml app -m ansible.builtin.ping
 ansible -i inventory.yml helpers -m ansible.builtin.ping
 ansible -i inventory.yml localhost -m ansible.builtin.ping
 ```
 
-Kết quả `--list-hosts` của play `hosts: app` sẽ liệt kê **app01**, không tự liệt kê diag01 chỉ vì một task bên trong được ủy quyền tới đó. Muốn thử kết nối diag01, phải kiểm tra nhóm `helpers` hoặc task delegate cụ thể.
+`--list-hosts` for `hosts: app` lists **`app01`**—it does not automatically list `diag01` just because a task delegates there. To test connectivity to `diag01`, test group `helpers` or the delegated task explicitly.
 
-### 5.3. Playbook đọc cùng một loại thông tin ở ba vị trí
+### 5.3. Playbook Reading the Same Info Across All Three Locations
 
 **`where.yml`**:
 
 ```yaml
 ---
-- name: Xác định task đang chạy trên máy nào
+- name: Verify which machine each task runs on
   hosts: app
   gather_facts: false
 
   tasks:
-    - name: Đọc file hệ điều hành từ máy đích app01
+    - name: Read OS file from target app01
       ansible.builtin.stat:
         path: /etc/os-release
       register: target_os
 
-    - name: Đọc file hệ điều hành từ delegated host diag01
+    - name: Read OS file from delegated host diag01
       ansible.builtin.stat:
         path: /etc/os-release
       delegate_to: diag01
       register: helper_os
 
-    - name: Đọc file hệ điều hành từ controller runtime
+    - name: Read OS file from controller runtime
       ansible.builtin.stat:
         path: /etc/os-release
       delegate_to: localhost
       register: controller_os
 
-    - name: Đọc tên user thực thi module trên máy đích
+    - name: Read executing username on target
       ansible.builtin.command:
         argv:
           - /usr/bin/id
@@ -257,7 +257,7 @@ Kết quả `--list-hosts` của play `hosts: app` sẽ liệt kê **app01**, kh
       register: target_identity
       changed_when: false
 
-    - name: Đọc tên user thực thi module trên diag01
+    - name: Read executing username on diag01
       ansible.builtin.command:
         argv:
           - /usr/bin/id
@@ -266,7 +266,7 @@ Kết quả `--list-hosts` của play `hosts: app` sẽ liệt kê **app01**, kh
       register: helper_identity
       changed_when: false
 
-    - name: Đọc tên user thực thi module trong controller runtime
+    - name: Read executing username in controller runtime
       ansible.builtin.command:
         argv:
           - /usr/bin/id
@@ -275,7 +275,7 @@ Kết quả `--list-hosts` của play `hosts: app` sẽ liệt kê **app01**, kh
       register: controller_identity
       changed_when: false
 
-    - name: Kiểm tra ba phép đọc đã trả về kết quả
+    - name: Assert all three reads returned results
       ansible.builtin.assert:
         that:
           - target_os.stat.exists | default(false)
@@ -284,66 +284,66 @@ Kết quả `--list-hosts` của play `hosts: app` sẽ liệt kê **app01**, kh
           - target_identity.rc == 0
           - helper_identity.rc == 0
           - controller_identity.rc == 0
-        fail_msg: "Một trong các phép đọc tại ba vị trí đã thất bại"
+        fail_msg: "One of the reads across the three locations failed"
 
-    - name: In tóm tắt không chứa bí mật
+    - name: Print non-secret summary
       ansible.builtin.debug:
         msg:
-          - "Host gốc của play: {{ inventory_hostname }}"
-          - "User thực thi trên target: {{ target_identity.stdout }}"
-          - "User thực thi trên helper: {{ helper_identity.stdout }}"
-          - "User thực thi trên controller: {{ controller_identity.stdout }}"
+          - "Play original host: {{ inventory_hostname }}"
+          - "Executing user on target: {{ target_identity.stdout }}"
+          - "Executing user on helper: {{ helper_identity.stdout }}"
+          - "Executing user on controller: {{ controller_identity.stdout }}"
           - >-
-            Địa chỉ inventory của target:
+            Target inventory address:
             {{ hostvars[inventory_hostname].ansible_host
                | default(inventory_hostname) }}
 ```
 
-**Cách diễn giải:**
+**Interpretation:**
 
-- `target_os` và `target_identity` được lấy từ `app01`, vì không có `delegate_to`.
-- `helper_os` và `helper_identity` được lấy từ `diag01`; quyền file và Python của **diag01** mới liên quan.
-- `controller_os` và `controller_identity` được lấy trong môi trường chạy Ansible (`localhost`).
-- Tất cả `register` trong ví dụ vẫn thuộc ngữ cảnh xử lý `app01`.
-- Task `debug` chỉ tổng hợp **những giá trị không nhạy cảm**; nó không chạy lệnh `id` trên host khác.
+- `target_os` and `target_identity` come from `app01`, since there is no `delegate_to`.
+- `helper_os` and `helper_identity` come from `diag01`; file permissions and Python on **`diag01`** govern them.
+- `controller_os` and `controller_identity` run inside Ansible's execution runtime (`localhost`).
+- All `register` results remain attached to `app01`'s host context.
+- The `debug` task only summarizes **non-sensitive values**; it does not run `id` on remote hosts.
 
-Ví dụ sử dụng `/usr/bin/id` để tránh sự khác biệt `PATH` trên Linux; nếu một bản phân phối đặt executable ở vị trí khác, phải điều chỉnh theo môi trường được hỗ trợ. Nếu controller không có `/etc/os-release` (ví dụ phát triển trên macOS không dùng EE), phép `stat` local sẽ trả không tồn tại: đó là **khác biệt môi trường lab**, không phải lỗi app01.
+The example uses `/usr/bin/id` to avoid `PATH` differences across Linux systems; if a distribution places `id` elsewhere, adjust for the supported environment. If the controller has no `/etc/os-release` (for instance running directly on macOS outside an EE), local `stat` returns `exists: false`: that is a **lab environment difference**, not an `app01` failure.
 
-### 5.4. Chạy một host để giảm phạm vi
+### 5.4. Limit to One Host to Narrow Scope
 
 ```bash
 ansible-playbook -i inventory.yml where.yml \
   --limit app01
 ```
 
-Không dùng `-vvvv` ngay trên job chứa secret. Nếu mọi task thông thường hoạt động nhưng một task delegated lỗi, kiểm tra **đường SSH/Python/quyền của host tương ứng** trước khi thay đổi ứng dụng.
+Never pass `-vvvv` immediately on jobs handling secrets. When standard tasks succeed yet a delegated task fails, inspect **the SSH/Python/permissions path for that delegated host** before touching the application.
 
-## 6. Quy trình khoanh vùng một lỗi theo lớp thực thi
+## 6. Workflow for Isolating Failures by Execution Layer
 
-Khi phát hiện lỗi ở production hoặc CI/CD, hãy cố định **danh tính của task và nơi chạy** trước khi chọn cách sửa:
+When an error appears in production or CI/CD, pin down **task identity and execution location** before choosing a fix:
 
 ```mermaid
 flowchart TD
-    A["Task/job thất bại"] --> B{"Đã đến bước kết nối/chạy task chưa?"}
-    B -->|Chưa: parse/module/vars| C["Kiểm tra controller hoặc EE:<br/>YAML, collection, path, Jinja2"]
-    B -->|Đã có task| D{"Task có delegate_to?"}
-    D -->|Không| E["Kiểm tra đường tới target<br/>và runtime trên target"]
-    D -->|Có| F["Kiểm tra delegated host:<br/>connection, Python, become"]
-    E --> G{"Lỗi kết nối hay module?"}
+    A["Task/job failed"] --> B{"Reached connection/task execution?"}
+    B -->|No: parse/module/vars| C["Inspect controller or EE:<br/>YAML, collection, path, Jinja2"]
+    B -->|Task running| D{"Does task have delegate_to?"}
+    D -->|No| E["Inspect path to target<br/>and target runtime"]
+    D -->|Yes| F["Inspect delegated host:<br/>connection, Python, become"]
+    E --> G{"Connection or module failure?"}
     F --> G
     G -->|UNREACHABLE| H["DNS, SSH, credentials,<br/>host key, route, proxy"]
-    G -->|FAILED| I["Module args, path, quyền,<br/>package, interpreter, API"]
-    H --> J["Thử tối thiểu, không sửa production"]
+    G -->|FAILED| I["Module args, paths, perms,<br/>packages, interpreter, API"]
+    H --> J["Minimal probe, no production edits"]
     I --> J
     C --> J
-    J --> K["Xác minh lại task và hậu điều kiện"]
+    J --> K["Re-verify task and postconditions"]
 ```
 
-### Bước 1 — Đọc đúng task gây lỗi
+### Step 1 — Read the Exact Failing Task
 
-Xác định `TASK [name]`, module FQCN, file và dòng (nếu có), `delegate_to`, `when`, `become`, `connection`, `run_once` và host được hiển thị. Ví dụ `fatal: [app01 -> diag01]` không nên bị tóm tắt thành “app01 bị lỗi Python” khi module thực tế được đẩy sang diag01.
+Note `TASK [name]`, module FQCN, file and line (if shown), `delegate_to`, `when`, `become`, `connection`, `run_once`, and the displayed host label. Never summarize `fatal: [app01 -> diag01]` as "`app01` has a Python error" when the module actually ran on `diag01`.
 
-### Bước 2 — Kiểm tra công việc Ansible chưa đụng host
+### Step 2 — Run Controller-Only Checks Without Touching Hosts
 
 ```bash
 ansible-playbook -i inventory.yml where.yml --syntax-check
@@ -352,37 +352,37 @@ ansible-inventory -i inventory.yml --host app01
 ansible-inventory -i inventory.yml --host diag01
 ```
 
-Các lệnh giúp kiểm tra YAML, module lookup, host selection và biến inventory. **Chúng không xác minh SSH/độ đúng runtime**. Output của `ansible-inventory --host` có thể chứa dữ liệu nhạy cảm từ inventory/vars; chỉ dùng trên máy và log được cấp quyền, tránh in nguyên kết quả vào ticket công khai.
+These verify YAML, module lookup, host selection, and inventory variables. **They do not verify SSH or runtime behavior.** Output of `ansible-inventory --host` may contain sensitive data from inventory/vars; run only in authorized environments and avoid pasting raw output into public tickets.
 
-### Bước 3 — Kiểm tra kết nối trên đúng host thực thi
+### Step 3 — Test Connectivity on the Exact Executing Host
 
 ```bash
-# Phép thử module Python trên target
+# Python module probe on target
 ansible -i inventory.yml app01 -m ansible.builtin.ping
 
-# Phép thử tương tự trên delegated host
+# Same probe on delegated host
 ansible -i inventory.yml diag01 -m ansible.builtin.ping
 
-# Kiểm tra local runtime của controller
+# Check controller local runtime
 ansible -i inventory.yml localhost -m ansible.builtin.ping
 ```
 
-`ansible.builtin.ping` **không dùng ICMP**, mà kiểm tra khả năng gọi module trên kết nối Ansible. Nếu nó thất bại, tiếp tục phân biệt kết nối SSH với Python runtime bằng phép thử phù hợp.
+`ansible.builtin.ping` **is not ICMP**; it tests invoking a module over the Ansible connection. If it fails, separate SSH connectivity from the Python runtime with targeted checks.
 
-Để xem SSH và kết nối cơ bản từ **control node** tới đúng địa chỉ, có thể dùng công cụ hệ điều hành hoặc ad-hoc:
+To verify basic SSH connectivity from the **control node** to each address, use OS tools or ad-hoc probes:
 
 ```bash
-# Chỉ chạy đối với host lab được cấp quyền; tránh command chứa secret.
+# Run only against authorized lab hosts; avoid commands with secrets.
 ssh automation@192.0.2.11 'printf "connected\n"'
 
 ssh diagnostic@192.0.2.21 'printf "connected\n"'
 ```
 
-Hai lệnh SSH ở trên kiểm tra đường trực tiếp từ nơi bạn chạy chúng. **Không tự suy ra** khi chạy từ laptop rằng AWX EE cũng dùng cùng route, key, `known_hosts` hoặc proxy. Nếu job chạy qua EE, kiểm tra từ **đúng execution runtime** bằng công cụ và credential được cho phép.
+These two SSH commands test the direct path from where you run them. **Never assume** that passing from a laptop means an AWX EE shares the same route, keys, `known_hosts`, or proxy. For EE-based jobs, verify from **the actual execution runtime** using approved tools and credentials.
 
-### Bước 4 — Nếu cần, tách lỗi Python khỏi lỗi SSH
+### Step 4 — If Needed, Separate Python Errors from SSH Errors
 
-Module `ping` cần Python phù hợp trên Linux target hoặc delegated Linux host. Khi `ping` lỗi về Python nhưng SSH vẫn hoạt động, có thể dùng `ansible.builtin.raw` cho một lệnh chỉ đọc:
+`ping` requires a compatible Python on a Linux target or delegated Linux host. When `ping` fails on Python while SSH succeeds, run a read-only check with `ansible.builtin.raw`:
 
 ```bash
 ansible -i inventory.yml app01 \
@@ -394,29 +394,29 @@ ansible -i inventory.yml diag01 \
   -a 'command -v python3'
 ```
 
-`raw` có thể chạy qua shell kết nối mà không cần module Python trên Linux; vì vậy nó hữu ích để chẩn đoán bootstrap. Nếu `raw` chạy nhưng `ping` lỗi, kiểm tra đường interpreter và các dependency trên **đúng máy đó**. Nếu cả hai đều unreachable, ưu tiên DNS, route, SSH và credential trước khi cài Python.
+`raw` runs over the connection shell without needing Python modules on Linux, making it handy for bootstrap diagnostics. If `raw` succeeds while `ping` fails, check interpreter paths and dependencies on **that exact host**. If both return unreachable, resolve DNS, routing, SSH, and credentials before installing Python.
 
-**Không dùng `raw` làm giải pháp mặc định thay toàn bộ module khai báo trạng thái.** Nó ít khả năng hỗ trợ idempotency/check mode như các module chuyên dụng, và chính lệnh được truyền vẫn có thể thay đổi host nếu viết không cẩn thận.
+**Do not use `raw` as a default replacement for state-declarative modules.** It lacks idempotence and check-mode guarantees, and careless shell commands can still alter hosts.
 
-### Bước 5 — Kiểm tra quyền và file tại vị trí chính xác
+### Step 5 — Inspect Permissions and Files at the Exact Location
 
-Một task đọc `/var/log/app.log` qua `delegate_to: diag01` sẽ tìm file **trên diag01**, không phải trên app01. Nếu cần đọc file trên máy đích, bỏ `delegate_to` hoặc dùng cơ chế chuyển file/thu thập log được thiết kế đúng.
+A task reading `/var/log/app.log` with `delegate_to: diag01` looks for the file **on `diag01`**, not `app01`. To read the file on the target host, omit `delegate_to` or use a proper file-transfer/log-collection mechanism.
 
-Tương tự, `become: true` trên task delegate dùng đặc quyền ở **host thực thi được ủy quyền**. Thêm `become: true` vào play mà không đánh giá connection và user sẽ không tự sửa thiếu quyền ở một máy khác.
+Likewise, `become: true` on a delegated task uses privileges on **the delegated execution host**. Adding `become: true` to a play without checking connection and user settings will not fix missing rights on another host.
 
-## 7. Lỗi control node: path, dependencies, Jinja2 và Vault
+## 7. Control Node Errors: Paths, Dependencies, Jinja2, and Vault
 
-Những lỗi thường xuất hiện trước khi Ansible thực hiện module trên máy đích:
+Failures that often occur before Ansible runs a module on the target:
 
-### 7.1. Không tìm được module hoặc collection
+### 7.1. Module or Collection Not Found
 
-Thông báo dạng:
+Message form:
 
 ```text
 ERROR! couldn't resolve module/action 'vendor.collection.module'
 ```
 
-Phần nạp module/collection diễn ra ở **controller/EE**. Kiểm tra:
+Module/collection loading happens on the **controller/EE**. Check:
 
 ```bash
 ansible --version
@@ -425,49 +425,49 @@ ansible-galaxy collection list
 ansible-doc ansible.builtin.stat
 ```
 
-Nếu dùng FQCN của collection ngoài lõi, kiểm tra collection có trong đúng Python/Ansible runtime, đường collections và phiên bản `requires_ansible`. **Không cài Python package đó lên app01 chỉ vì module không được tìm thấy trên controller**.
+For non-core FQCNs, check that the collection exists in the active Python/Ansible runtime, collections path, and `requires_ansible` range. **Never install that Python package on `app01` just because the controller cannot resolve the module.**
 
-### 7.2. File nguồn không có trong controller/EE
+### 7.2. Source File Missing in Controller/EE
 
-Ví dụ:
+Example:
 
 ```yaml
-- name: Ghi tệp cấu hình từ template của project
+- name: Write config file from project template
   ansible.builtin.template:
     src: templates/service.conf.j2
     dest: /etc/demo/service.conf
 ```
 
-`src` của `template` thường được đọc từ dự án/role ở **control side**; `dest` là file **trên host thực thi module**. Nếu task được ủy quyền, `dest` trỏ tới delegated host. Lỗi “could not find or access templates/service.conf.j2” thường liên quan đường dẫn/mount của project ở controller/EE, không nhất thiết là thiếu thư mục `/etc/demo` trên target.
+`template`'s `src` is read from the project/role on the **control side**; `dest` is written on the **host executing the module**. If delegated, `dest` points to the delegated host. Errors like "could not find or access `templates/service.conf.j2`" usually involve project paths/mounts on the controller/EE, not a missing `/etc/demo` directory on the target.
 
-Một công cụ chạy trong EE có thể chỉ mount thư mục project nhất định. Nếu template, SSH key hoặc Vault file nằm ngoài vùng mount, việc file có trên laptop **không đủ**; phải kiểm tra khả năng truy cập thực tế từ job runtime.
+An EE runner may mount only specific project directories. If templates, SSH keys, or Vault files sit outside mounted paths, having them on a laptop **is not enough**; verify access inside the job runtime itself.
 
-### 7.3. Lỗi biến, filter và Jinja2
+### 7.3. Variable, Filter, and Jinja2 Errors
 
-Một biểu thức như:
+An expression like:
 
 ```yaml
-- name: Hiển thị dữ liệu theo biến nhập
+- name: Display input variable
   ansible.builtin.debug:
     msg: "{{ requested_release }}"
 ```
 
-có thể báo `requested_release is undefined` do thiếu biến trong inventory, group_vars, role defaults hoặc extra vars; điều này không chứng minh Python trên app01 gặp lỗi. Kiểm tra tên biến, thứ tự ưu tiên, scope và nơi template/filter chạy.
+can report `requested_release is undefined` due to missing definitions in inventory, `group_vars`, role defaults, or extra vars; this is not evidence of Python trouble on `app01`. Check variable names, precedence, scope, and where templates/filters run.
 
-Dưới delegation, các biến phục vụ connection/interpreter/`become` được lấy từ delegated host. Khi cần một giá trị vốn thuộc host gốc, truy xuất tường minh bằng `hostvars[inventory_hostname]` thay vì suy ra từ `ansible_host` của task đang delegate.
+Under delegation, connection/interpreter/`become` variables come from the delegated host. Whenever you need a value belonging to the original target, reference `hostvars[inventory_hostname]` explicitly instead of reading the delegated task's `ansible_host`.
 
-### 7.4. Vault và secret source
+### 7.4. Vault and Secret Sources
 
-Nếu lỗi là không giải mã được Vault hoặc không nạp được credential nguồn, ưu tiên kiểm tra **Vault ID, secret source, quyền truy cập trong EE/CI và config controller**. Lỗi có thể xảy ra trước khi host đích nhận bất kỳ thay đổi nào.
+If Vault decryption fails or credential sources cannot be loaded, check **Vault ID, secret source, permissions inside the EE/CI, and controller config** first. Failures often happen before any target host is touched.
 
-Không in toàn bộ `hostvars`, `extra_vars`, khóa hoặc output `ansible-vault view` vào ticket. Thực hiện chẩn đoán bằng metadata đã được làm sạch, và dùng `no_log: true`/`diff: false` cho task xử lý bí mật.
+Never paste full `hostvars`, `extra_vars`, keys, or `ansible-vault view` output into tickets. Diagnose with sanitized metadata and use `no_log: true`/`diff: false` on tasks handling secrets.
 
-## 8. Lỗi delegated host: khác với lỗi app01 dù recap gắn app01
+## 8. Delegated Host Errors: Distinct from `app01` Even When Recap Shows `app01`
 
-Giả sử một play triển khai ứng dụng lên `app01` nhưng gọi API từ `diag01`:
+Suppose a play deploys an application to `app01` yet queries an API from `diag01`:
 
 ```yaml
-- name: Kiểm tra dịch vụ thử nghiệm từ diag01
+- name: Check staging service from diag01
   ansible.builtin.uri:
     url: "https://api.staging.example.invalid/health"
     method: GET
@@ -478,74 +478,74 @@ Giả sử một play triển khai ứng dụng lên `app01` nhưng gọi API t�
   register: health_from_diag
 ```
 
-Khi task này lỗi:
+When this task fails:
 
-- `UNREACHABLE!` có thể là **controller không kết nối được tới diag01**.
-- `FAILED!` do `python3`/`requests`/thư viện liên quan thường cần xem **module requirements trên diag01** (chi tiết phụ thuộc phiên bản module).
-- `403` hoặc `503` từ API là lỗi **giao tiếp diag01 → API hoặc quyền/trạng thái API**, không chứng minh kết nối SSH tới app01 gặp sự cố.
-- Lỗi TLS có thể do CA trust store, hostname certificate, proxy hoặc clock của **diag01**, vì request `uri` này thực hiện ở đó.
+- `UNREACHABLE!` may mean **the controller cannot reach `diag01`**.
+- `FAILED!` from `python3`/`requests`/HTTP libraries usually calls for checking **module requirements on `diag01`** (details vary by module version).
+- `403` or `503` from the API indicates **`diag01` → API communication or API permissions/health**, not an SSH failure to `app01`.
+- TLS errors may stem from **`diag01`'s** CA trust store, certificate hostname match, proxy, or system clock, because the `uri` call runs there.
 
-Khi thay `delegate_to: diag01` bằng `delegate_to: localhost`, đường mạng và môi trường thực thi thay đổi. Thành công trên localhost nhưng thất bại trên diag01 thường cho thấy khác biệt về DNS, route, firewall, proxy, CA hoặc credential tại nơi xuất phát request.
+Switching `delegate_to: diag01` to `delegate_to: localhost` changes both network path and runtime environment. Working on `localhost` yet failing on `diag01` points to differences in DNS, routing, firewall, proxy, CAs, or credentials at the request origin.
 
-**Không tự đặt `validate_certs: false` để “sửa” một lỗi TLS**. Cần xác minh CA, DNS, certificate chain và các điều kiện xác thực. Tắt xác thực TLS có thể làm mất bảo vệ đường truyền.
+**Never set `validate_certs: false` to "fix" a TLS error.** Verify CAs, DNS, certificate chains, and authentication requirements. Disabling TLS verification strips transport protection.
 
-### Delegation không tự cấp quyền
+### Delegation Does Not Grant Permissions Automatically
 
-Các biến `ansible_user`, `ansible_become_user`, `ansible_python_interpreter` và connection settings của diag01 cần được cấu hình theo diag01. Nếu app01 có user `automation` và diag01 có user `diagnostic`, Ansible không nên giả định cùng một user hoặc cùng private key có quyền ở cả hai.
+`diag01`'s `ansible_user`, `ansible_become_user`, `ansible_python_interpreter`, and connection settings must match `diag01`. If `app01` uses `automation` while `diag01` uses `diagnostic`, Ansible must not assume the same user or private key works on both.
 
-Kiểm tra inventory, RBAC và secret source. **Không nới lỏng sudo hoặc tắt host key checking** chỉ để vượt qua lỗi kết nối khi chưa biết nguyên nhân.
+Check inventory, RBAC, and secret sources. **Never loosen sudo or disable host key checking** just to push past an undiagnosed connection error.
 
-## 9. Lỗi máy đích: phân biệt kết nối, module và hậu điều kiện
+## 9. Managed Target Errors: Separating Connectivity, Module Runtime, and Postconditions
 
-Trên target gốc không được delegate, ba nhóm cần phân biệt:
+On an undelegated target, distinguish three groups:
 
-### 9.1. Kết nối
+### 9.1. Connectivity
 
-Các triệu chứng như `Connection timed out`, `Permission denied (publickey)` hoặc `Host key verification failed` thường cần kiểm tra:
+Symptoms such as `Connection timed out`, `Permission denied (publickey)`, or `Host key verification failed` call for checking:
 
-- `ansible_host`, DNS, route, port và bastion/proxy.
-- User/SSH key/agent, mã xác thực, chính sách host key.
-- `ansible_connection`, SSH options, timeout và firewall.
-- Khác biệt đường mạng giữa laptop và AWX/EE.
+- `ansible_host`, DNS, routing, port, and bastion/proxy.
+- User/SSH key/agent, auth method, host key policy.
+- `ansible_connection`, SSH options, timeouts, and firewalls.
+- Network differences between laptop and AWX/EE.
 
-**Lệnh `ssh` thành công ở laptop không chứng minh SSH trong EE thành công**, vì execution environment có thể không được cấp cùng agent, mount, CA hoặc đường mạng.
+**`ssh` working from a laptop does not prove SSH works inside an EE**, because the EE may lack the same SSH agent, mounts, CAs, or network routes.
 
-### 9.2. Runtime module và quyền
+### 9.2. Module Runtime and Permissions
 
-Khi connection đã được thiết lập nhưng module lỗi, cần phân biệt:
+Once a connection succeeds yet the module fails, distinguish:
 
-- Thiếu Python hoặc interpreter được chọn sai trên Linux đích.
-- Module yêu cầu package/thư viện trên target mà EE chỉ cài ở controller.
-- `become` lỗi do user, sudo policy hoặc thiếu mật khẩu.
-- Target không có đường dẫn/file, filesystem read-only, SELinux/AppArmor hoặc hết dung lượng.
-- Hệ điều hành/kiến trúc không hỗ trợ phiên bản module, role hoặc collection đang dùng.
+- Missing Python or wrong interpreter selected on Linux target.
+- Module requires a package/library on the target while the EE only has it on the controller.
+- `become` fails due to user, sudo policy, or missing password.
+- Target lacks parent path/file, filesystem is read-only, SELinux/AppArmor blocks it, or disk/inodes are full.
+- OS/architecture unsupported by the active module, role, or collection version.
 
-Nếu module `ansible.builtin.copy` ghi `dest: /etc/demo/app.conf` lên app01, thiếu quyền ghi file là lỗi **app01**. Nếu cùng task được delegate sang diag01, lỗi thiếu quyền ghi lại là **diag01**. Nếu thông báo “không tìm thấy `src` local” ở controller, có thể đó lại là lớp **controller**. Nói cách khác, **một task có thể có nhiều pha thực thi và nhiều vị trí lỗi khác nhau**.
+If `ansible.builtin.copy` writes `dest: /etc/demo/app.conf` on `app01`, a write-permission failure belongs to **`app01`**. If the same task delegates to `diag01`, the write-permission failure belongs to **`diag01`**. If the error says "local `src` not found" on the controller, it belongs to the **controller** layer. In short, **a single task spans multiple phases and can fail in different locations**.
 
-### 9.3. Hậu điều kiện và trạng thái nghiệp vụ
+### 9.3. Postconditions and Application State
 
-Job có thể báo `ok` hoặc `changed` mà trạng thái ứng dụng chưa khỏe. Ví dụ service restart thành công nhưng HTTP endpoint vẫn trả `500`. Khi đó lỗi nằm ở **hành vi ứng dụng/dependency**, không nhất thiết ở Ansible connection.
+A job can report `ok` or `changed` while the application remains unhealthy—for example, service restart succeeds yet the HTTP endpoint still returns `500`. That failure lies in **application behavior or dependencies**, not Ansible connectivity.
 
-Sau khi sửa lỗi, dùng phép kiểm độc lập như `stat`, `assert`, `uri`, trạng thái systemd, log ứng dụng hoặc network telemetry đúng với hợp đồng cần chứng minh. Đừng đồng nhất mã thoát 0 của playbook với chất lượng cấu hình.
+After fixing issues, run independent checks—`stat`, `assert`, `uri`, systemd status, app logs, or network telemetry—matching the contract to prove. Never equate playbook exit code `0` with configuration quality.
 
-## 10. Những task không thể hoặc không cần được delegate
+## 10. Tasks That Cannot or Should Not Be Delegated
 
-**Không phải mọi action đều có ý nghĩa khi thêm `delegate_to`.** Ansible có những action hoạt động phía controller hoặc không sử dụng connection, như:
+**Not every action makes sense with `delegate_to`.** Ansible has actions that operate on the controller or without connections, such as:
 
-- `ansible.builtin.debug`: hiển thị dữ liệu do controller xử lý.
-- `ansible.builtin.add_host`: thay inventory trong bộ nhớ.
-- Các action `include` theo khả năng/thuộc tính của từng plugin.
+- `ansible.builtin.debug`: displays controller-evaluated data.
+- `ansible.builtin.add_host`: updates in-memory inventory.
+- `include_*` actions depending on each plugin's attributes/support.
 
-Với những action không có connection support, `delegate_to` không biến chúng thành module chạy ở máy khác. Đọc phần **Attributes/connection support** của action tương ứng trước khi kết luận.
+For actions lacking connection support, `delegate_to` does not make them execute remotely. Check the **Attributes / connection support** docs for the action before assuming delegation works.
 
-Ngược lại, các module như `command`, `stat` hoặc `uri` thường chạy ở host đã chọn bởi connection hoặc `delegate_to`. `ansible.builtin.template` có bước render phía controller nhưng file đích được ghi ở máy thực thi module. Vì vậy, phân tích lỗi theo **pha**: nạp/render/chuyển file/kết nối/thực thi/xác minh.
+Conversely, modules like `command`, `stat`, and `uri` generally execute on the host selected by connection or `delegate_to`. `ansible.builtin.template` renders on the controller and writes `dest` on the module-executing host. Analyze failures by **phase**: load/render/transfer/connect/execute/verify.
 
-## 11. Delegation, `run_once`, `serial` và lỗi cạnh tranh
+## 11. Delegation, `run_once`, `serial`, and Race Conditions
 
-Một lỗi khó thấy xuất hiện khi play chọn **nhiều host** cùng delegate một task về **một host chung**. Ví dụ mỗi app host đồng thời ghi cùng một file báo cáo trên diag01:
+A subtle bug arises when a play targets **multiple hosts** and delegates a task to **one shared host**. For instance, every app host writes to the exact same report file on `diag01`:
 
 ```yaml
-- name: Ví dụ có nguy cơ tranh chấp, không dùng đồng thời
+- name: Example with race risk - do not run concurrently
   ansible.builtin.copy:
     dest: /var/tmp/shared-status.txt
     content: "{{ inventory_hostname }}\n"
@@ -553,114 +553,114 @@ Một lỗi khó thấy xuất hiện khi play chọn **nhiều host** cùng del
   delegate_to: diag01
 ```
 
-Nếu play xử lý app01, app02 và app03 song song, tất cả có thể ghi đè **cùng một file trên diag01**; kết quả cuối phụ thuộc thứ tự task và không phản ánh đúng danh sách host.
+If the play processes `app01`, `app02`, and `app03` in parallel, they overwrite **the same file on `diag01`**; the final contents depend on task timing and lose hosts.
 
-Cách giảm rủi ro:
+Ways to avoid collisions:
 
-- **Thiết kế output riêng theo host** khi cần: `/var/tmp/status-{{ inventory_hostname }}.txt`, đồng thời kiểm tra và chuẩn hóa tên file.
-- Dùng `throttle: 1` trên task ghi vào shared resource nếu thao tác tuần tự có thể bảo đảm trạng thái.
-- Thu thập dữ liệu vào biến/kết quả rồi tạo report trong một **play riêng có `hosts: diag01`** hoặc task tổng hợp có chủ đích.
-- Với `run_once: true`, lưu ý khi play có `serial`: task có thể chạy **một lần cho mỗi batch**, không mặc định một lần cho toàn bộ inventory. Cần cấu trúc play/batch đúng mục đích.
+- **Use per-host output filenames** where appropriate: `/var/tmp/status-{{ inventory_hostname }}.txt`, validating and sanitizing filenames.
+- Set `throttle: 1` on tasks touching a shared resource if serialized updates preserve correctness.
+- Collect data into variables/facts and generate the combined report in a **separate play with `hosts: diag01`** or a deliberate aggregation task.
+- With `run_once: true`, remember that under `serial` the task usually executes **once per batch**, not once across the entire inventory. Structure plays/batches accordingly.
 
-`delegate_to` không tự loại bỏ khả năng song song do `forks` và strategy. Vì vậy, lỗi “file trên delegated host bị ghi sai” có thể là **race condition do nhiều host gốc**, không phải lỗi thư viện Python hoặc quyền file.
+`delegate_to` does not disable parallelism from `forks` and strategies. Therefore, a corrupted file on a delegated host can be a **multi-host race condition**, not a Python library or permission bug.
 
-## 12. Bastion, proxy và mô hình mạng: tránh nhầm với delegation
+## 12. Bastions, Proxies, and Network Topologies: Don't Confuse with Delegation
 
-Một câu hỏi thường gặp là: “Muốn Ansible cấu hình app01 qua máy jump, có nên đặt `delegate_to: jump01` không?”
+A frequent question is: "To configure `app01` through a jump host, should I add `delegate_to: jump01`?"
 
-**Không phải cách mặc định.** `delegate_to` yêu cầu thực thi chính task đó trên jump01. Nếu muốn module cấu hình app01 nhưng kết nối đi qua bastion, hãy dùng connection plugin/SSH proxy phù hợp, ví dụ `ProxyJump` hoặc `ProxyCommand` theo chính sách mạng. Khi đó:
+**Not as a general rule.** `delegate_to` runs the task *on* `jump01`. If you want modules to configure `app01` while tunneling traffic through a bastion, use connection plugin/SSH proxy settings such as `ProxyJump` or `ProxyCommand` per network policy. Then:
 
-- **Control node** tạo kết nối tới app01 **qua bastion**.
-- **Module vẫn thực thi trên app01** với SSH thông thường.
-- Bastion **chuyển tiếp kết nối**; nó không tự trở thành delegated host của task.
+- The **control node** connects to `app01` **through the bastion**.
+- **Modules still run on `app01`** over normal SSH.
+- The bastion **forwards the connection**; it does not become the task's delegated host.
 
-Nếu task thực sự cần gọi API chỉ truy cập được từ jump01, delegation sang jump01 có thể phù hợp. Cần xác định **mục tiêu là chạy code ở máy nào**, không chỉ nơi có thể mở route mạng.
+Only if a task genuinely needs to call an API reachable solely from `jump01` does delegating to `jump01` fit. Ask **where the code must execute**, not merely where a network route opens.
 
-Với network devices dùng `network_cli`, `netconf` hoặc `httpapi`, một số module có phần lớn logic chạy trên control node và dùng persistent connection tới thiết bị. Lỗi phải được phân tích theo plugin tương ứng; **không giả định Python tồn tại trên router/switch như Linux target**.
+For network devices using `network_cli`, `netconf`, or `httpapi`, modules run most logic on the control node over persistent connections to the device. Analyze failures per plugin; **never assume Python runs on routers/switches like on Linux targets**.
 
-Đặc biệt, tài liệu chẩn đoán mạng Ansible cảnh báo việc bật `ANSIBLE_DEBUG` hoặc persistent connection logging có thể lộ secret. Từ `ansible-core` 2.22, một số cơ chế masking ở controller cũng không tự bảo vệ log phát sinh trong tiến trình `ansible-connection` tách biệt. Chỉ bật log sâu trên lab với credential giả và chính sách kiểm soát chặt.
+Notably, Ansible network troubleshooting docs warn that enabling `ANSIBLE_DEBUG` or persistent connection logging can leak secrets. Starting in `ansible-core` 2.22, certain controller masking mechanisms do not automatically sanitize logs emitted by the separate `ansible-connection` process. Enable deep logging only in labs with dummy credentials and strict access controls.
 
-## 13. Control node trong AWX/Controller và execution environment
+## 13. Control Node in AWX/Controller and Execution Environments
 
-Khi đổi môi trường từ CLI trên laptop sang AWX/Controller, “controller” cần được hiểu theo **runtime thật của job**, không chỉ hostname mà người dùng nhìn thấy trong giao diện.
+Moving from laptop CLI to AWX/Controller requires interpreting "controller" as the **job's actual runtime**, not simply the UI hostname.
 
-| Thao tác | Khi dùng CLI cục bộ | Khi chạy trong EE của AWX |
+| Operation | Local Laptop CLI | Inside AWX Execution Environment |
 | --- | --- | --- |
-| `delegate_to: localhost` + `command` | Thường chạy trên máy CLI/control node. | Chạy trong runtime/container của job, không tự trên host AWX bên ngoài. |
-| `lookup('file', '...')` | Đọc file từ môi trường controller/đường project cục bộ. | Đọc file từ project/mount được đưa vào EE. |
-| `ansible-playbook --version` | Phản ánh bản cài trên laptop/venv. | Bản có trong EE image được chọn. |
-| SSH tới diag01/app01 | Dùng key/agent/network của laptop. | Dùng credentials, mounts, CA, DNS và network được cấp cho EE. |
-| Module cần thư viện Python controller | Lấy từ venv/Python host. | Lấy từ Python/packages trong EE. |
-| Module Python trên managed Linux | Cần dependency ở target. | Vẫn cần dependency ở target. |
+| `delegate_to: localhost` + `command` | Runs on laptop CLI/control machine. | Runs inside the job container runtime, not the outer AWX host. |
+| `lookup('file', '...')` | Reads from local controller/project path. | Reads from project/mounts exposed inside the EE. |
+| `ansible-playbook --version` | Reflects local/venv install. | Reflects version baked into the selected EE image. |
+| SSH to `diag01`/`app01` | Uses laptop keys/agent/network. | Uses EE-injected credentials, mounts, CAs, DNS, and network. |
+| Controller Python module dependency | Uses laptop/venv Python. | Uses Python/packages inside the EE. |
+| Target Python module on managed Linux | Needs dependency on target. | Still needs dependency on target. |
 
-Khi sự cố **chỉ xuất hiện trong AWX**, nên kiểm tra project sync revision, EE image/digest, collections, inventory, credential injection, path mount, CA trust và kết nối từ execution runtime. Không mặc định sửa target khi khác biệt nằm ở môi trường điều khiển.
+When a failure **occurs only in AWX**, inspect project sync revision, EE image/digest, collections, inventory, credential injection, mounts, CA trust, and execution-runtime networking. Never fix the target host by default when the discrepancy lies in the control runtime.
 
-**Nguyên tắc bảo mật:** `no_log: true` và `diff: false` giảm rủi ro lộ dữ liệu qua output, nhưng không thay thế RBAC, quyền file ở target, Vault/secret manager hoặc kiểm soát logs trong EE. Không debug bằng cách in credential hoặc tắt host key checking mà thiếu đánh giá bảo mật.
+**Security principle:** `no_log: true` and `diff: false` reduce exposure in task output, yet do not replace RBAC, target file permissions, Vault/secret managers, or EE log controls. Never debug by printing credentials or disabling host key checking without security review.
 
-## 14. Ma trận tình huống chẩn đoán nhanh
+## 14. Quick Triage Situation Matrix
 
-| Tình huống | Quan sát | Phân loại | Bước xử lý đầu tiên |
+| Situation | Observation | Layer | First Action |
 | --- | --- | --- | --- |
-| `ansible-doc` không tìm thấy `cisco.ios.ios_interfaces` | Chưa khởi chạy task | Control node/EE | Kiểm tra collection và FQCN trong đúng runtime. |
-| `lookup('file', '/secure/vars')` thất bại | Source không có trong EE | Control node/EE | Kiểm tra mount, path, quyền/secret source. |
-| `[app01]: UNREACHABLE!` ở task `stat` thường | SSH tới app01 lỗi | Target connection path | Kiểm tra `ansible_host`, SSH, proxy, credentials. |
-| `[app01 -> diag01]: UNREACHABLE!` | Không kết nối được helper | Delegated connection path | Dùng ad-hoc kiểm tra diag01 và inventory helper. |
-| `[app01 -> diag01]: FAILED!`, Python không có | SSH helper được nhưng module lỗi | Delegated host | Kiểm tra interpreter/package trên diag01. |
-| `[app01 -> localhost]: FAILED!`, file không ghi được | Task local đụng path hạn chế | Controller/EE | Kiểm tra user của job và filesystem container. |
-| `uri` delegated thành công, API vẫn lỗi nghiệp vụ | HTTP 200 nhưng nội dung sai | API/hậu điều kiện | Bổ sung kiểm chứng response đúng hợp đồng. |
-| Task `copy` thiếu `src` | File source không thấy | Thường controller/EE | Kiểm tra đường dẫn trong project/role, mount. |
-| Task `copy` thiếu `dest` parent/permission | Không thể ghi file remote | Target hoặc delegate theo task | Kiểm tra path, owner, `become` ở nơi thực thi. |
-| `setup` delegated trả facts lẫn vào app01 | Facts gắn host gốc | Fact delegation | Đánh giá `delegate_facts: true` và `hostvars`. |
-| Report trên diag01 bị ghi đè | Nhiều host cùng ghi shared file | Concurrency | Dùng file riêng/throttle/tổng hợp trong play riêng. |
-| CLI pass, AWX fails | Job runtime khác laptop | Controller/EE | So version, image, mount, network và credential. |
+| `ansible-doc` cannot find `cisco.ios.ios_interfaces` | Task has not started | Control node/EE | Check collection and FQCN inside exact runtime. |
+| `lookup('file', '/secure/vars')` fails | Source missing in EE | Control node/EE | Check mounts, paths, permissions/secret source. |
+| `[app01]: UNREACHABLE!` on plain `stat` | SSH to `app01` failed | Target connection path | Check `ansible_host`, SSH, proxy, credentials. |
+| `[app01 -> diag01]: UNREACHABLE!` | Cannot reach helper host | Delegated connection path | Run ad-hoc check against `diag01` and helper inventory. |
+| `[app01 -> diag01]: FAILED!`, missing Python | SSH to helper works, module fails | Delegated host | Check interpreter/packages on `diag01`. |
+| `[app01 -> localhost]: FAILED!`, cannot write file | Local task hits restricted path | Controller/EE | Check job user and container filesystem. |
+| Delegated `uri` succeeds, app still broken | HTTP 200 yet wrong body | API/postcondition | Add contract-matching response assertions. |
+| `copy` missing `src` | Source file not found | Usually controller/EE | Check path in project/role and mounts. |
+| `copy` lacks `dest` parent/permissions | Cannot write remote file | Target or delegate per task | Check path, owner, `become` at execution host. |
+| Delegated `setup` puts facts on `app01` | Facts attached to original host | Fact delegation | Evaluate `delegate_facts: true` and `hostvars`. |
+| Report on `diag01` overwritten | Multiple hosts write shared file | Concurrency | Use per-host files/`throttle`/separate play aggregation. |
+| CLI passes, AWX fails | Job runtime differs from laptop | Controller/EE | Compare versions, EE image, mounts, network, credentials. |
 
-## 15. Những ngộ nhận thường gặp
+## 15. Common Misconceptions
 
-**“Recap gắn app01 thì app01 luôn là máy lỗi.”** Không đúng khi task đã delegate. Host gốc và nơi thực thi có thể khác nhau; đọc ký hiệu `app01 -> diag01` và cấu hình task.
+**"Recap lists `app01`, so `app01` must be the broken host."** False when tasks delegate. Target and execution host can differ; look for `app01 -> diag01` and task settings.
 
-**“`delegate_to: localhost` nghĩa là chạy trên laptop của người viết.”** Không đúng nếu playbook chạy trong EE, runner hoặc một server CI. `localhost` là runtime chạy job tại thời điểm đó.
+**"`delegate_to: localhost` means the author's laptop."** False in EEs, runners, or CI servers. `localhost` is the runtime executing the job at that moment.
 
-**“Thêm `delegate_to: jump01` sẽ làm SSH tới app01 đi qua jump01.”** Không đúng theo mặc định. Dùng proxy/bastion settings của connection khi mục đích là chuyển tiếp kết nối.
+**"Adding `delegate_to: jump01` tunnels SSH to `app01` through `jump01`."** False by default. Use connection proxy/bastion settings when forwarding connections.
 
-**“`ansible.builtin.ping` là ICMP.”** Không đúng. Nó kiểm tra kết nối Ansible và khả năng thực thi module, thường cần Python phù hợp trên Linux host.
+**"`ansible.builtin.ping` is ICMP."** False. It tests Ansible connectivity and module execution, typically needing compatible Python on Linux hosts.
 
-**“ModuleNotFoundError luôn sửa bằng `pip install` vào controller.”** Không đúng. Cần đọc traceback và xác định module chạy trên controller, delegated host hay managed target.
+**"`ModuleNotFoundError` is always fixed by `pip install` on the controller."** False. Read the traceback and verify whether the module ran on the controller, delegated host, or managed target.
 
-**“Đặt `become: true` là đủ quyền ở mọi máy.”** Không đúng. Đặc quyền và credential gắn với user/host thực thi; delegation có thể sử dụng quyền khác.
+**"Adding `become: true` works everywhere."** False. Privileges and credentials are tied to each executing host/user; delegation may need different settings.
 
-**“`debug` có `delegate_to` thì được chạy trên delegated host.”** Không đúng với action không hỗ trợ connection/delegation; debug là action phía controller.
+**"`debug` with `delegate_to` runs on the delegated host."** False for actions lacking connection support; `debug` is a controller-side action.
 
-**“Một host unreachable có thể bỏ qua để tuyên bố rollout thành công.”** Không đúng nếu host đó thuộc phạm vi bắt buộc. Cần phân loại, khôi phục kết nối và kiểm chứng trạng thái thực.
+**"One unreachable host can be ignored and the rollout declared successful."** False if that host is in required scope. Classify, restore connectivity, and verify actual state.
 
-## 16. Quy trình điều tra sự cố có kiểm soát
+## 16. Controlled Incident Investigation Checklist
 
-Khi một task Ansible lỗi, sử dụng checklist sau:
+When an Ansible task fails, walk through this checklist:
 
-- [ ] Ghi nhận tên task, module FQCN, Git revision, Ansible/collection/EE version và job ID nếu có.
-- [ ] Xác định `hosts`, `--limit`, `inventory_hostname` và đầy đủ số host bắt buộc.
-- [ ] Kiểm tra task có `delegate_to` hay không; nếu có, xác định delegated host và connection settings.
-- [ ] Phân biệt lỗi **parse/controller**, **UNREACHABLE** và **FAILED sau thực thi**.
-- [ ] Kiểm tra `ansible-inventory` và `--list-hosts` trước khi thử thay đổi trên target.
-- [ ] Nếu lỗi kết nối, dùng ad-hoc `ansible.builtin.ping` trên **đúng host cần kết nối**.
-- [ ] Nếu nghi thiếu Python remote, thử `ansible.builtin.raw` chỉ đọc trong lab.
-- [ ] Nếu lỗi path/template/lookup, xác định file được đọc ở controller/EE hay ghi tại target/delegate.
-- [ ] Nếu lỗi quyền, kiểm tra user và `become` của **nơi thực thi thực tế**, không dùng credentials mở rộng tùy tiện.
-- [ ] Với delegation, kiểm tra `hostvars[inventory_hostname]` và ý nghĩa `ansible_host` trong ngữ cảnh hiện hành.
-- [ ] Với facts, xác nhận có cần `delegate_facts: true` hay không.
-- [ ] Với shared delegated resource, kiểm tra tranh chấp do `forks`/`serial`/`run_once`/`throttle`.
-- [ ] Khi dùng bastion hoặc network device, kiểm tra connection plugin và proxy path, không lấy delegation làm giải pháp mặc định.
-- [ ] Bảo vệ bí mật: không in toàn bộ vars, credential, raw debug logs hoặc payload nhạy cảm vào ticket.
-- [ ] Sau khi sửa, chạy lại phạm vi hẹp, đọc trạng thái thực tế, kiểm tra idempotency và chỉ mở rộng rollout khi đã có bằng chứng.
+- [ ] Record task name, module FQCN, Git revision, Ansible/collection/EE versions, and job ID if applicable.
+- [ ] Verify `hosts`, `--limit`, `inventory_hostname`, and full required host count.
+- [ ] Check whether the task uses `delegate_to`; if so, identify the delegated host and its connection settings.
+- [ ] Separate **parse/controller**, **UNREACHABLE**, and **post-execution FAILED** errors.
+- [ ] Run `ansible-inventory` and `--list-hosts` before attempting target changes.
+- [ ] On connection errors, run ad-hoc `ansible.builtin.ping` against **the exact target/delegated host**.
+- [ ] If suspecting missing remote Python, run read-only `ansible.builtin.raw` in lab.
+- [ ] On path/template/lookup errors, identify whether files are read on the controller/EE or written on target/delegate.
+- [ ] On permission errors, inspect user and `become` at the **actual execution location** without loosening credentials recklessly.
+- [ ] With delegation, check `hostvars[inventory_hostname]` and what `ansible_host` resolves to in current context.
+- [ ] With facts, check whether `delegate_facts: true` is needed.
+- [ ] With shared delegated resources, check contention from `forks`/`serial`/`run_once`/`throttle`.
+- [ ] With bastions or network devices, verify connection plugins and proxy paths rather than abusing delegation.
+- [ ] Protect secrets: never paste full vars, credentials, raw debug logs, or sensitive payloads into tickets.
+- [ ] After fixing, re-run on narrow scope, inspect actual host state, verify idempotency, and expand rollout only with evidence.
 
-**Kết luận:** trong Ansible, **host được chọn để quản lý**, **host thực thi module** và **nơi điều phối task** có thể khác nhau. `inventory_hostname` giúp nhận diện host gốc; `delegate_to` thay đổi nơi thực thi một task; còn lookup, Jinja2, action plugin, kết nối, module Python và API có thể tạo ra lỗi ở những tầng khác nhau. Chẩn đoán đúng bắt đầu bằng việc xác định **task chạy ở đâu và thực hiện pha nào**, rồi mới quyết định sửa controller/EE, delegated host, target hay dịch vụ phụ thuộc. Nhờ vậy, việc xử lý sự cố vừa chính xác, vừa tránh thay đổi hoặc nới rộng quyền trên những máy không liên quan.
+**Conclusion:** In Ansible, **the managed host selected by the play**, **the host executing the module**, and **the node orchestrating the task** can all be different machines. `inventory_hostname` identifies the original target; `delegate_to` redirects execution of a single task; and lookups, Jinja2, action plugins, connections, Python modules, and APIs fail at distinct layers. Accurate troubleshooting starts by confirming **where the task runs and which phase failed**, before deciding whether to fix the controller/EE, delegated host, managed target, or external service. This keeps incident response precise and avoids unnecessary edits or privilege escalation on unrelated hosts.
 
-### Tài liệu chính thức
+### Official Documentation
 
 - [Ansible — Controlling where tasks run: delegation and local actions](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_delegation.html)
-- [Ansible — Error handling: failed, unreachable và clear_host_errors](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
+- [Ansible — Error handling: failed, unreachable, and clear_host_errors](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
 - [Ansible — Connection methods and details](https://docs.ansible.com/projects/ansible/latest/inventory_guide/connection_details.html)
-- [Ansible — Inventory variables, ansible_host và hostvars](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
-- [Ansible — ansible-playbook CLI, syntax-check, list-hosts và limit](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html)
+- [Ansible — Inventory variables, ansible_host, and hostvars](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
+- [Ansible — ansible-playbook CLI, syntax-check, list-hosts, and limit](https://docs.ansible.com/projects/ansible/latest/cli/ansible-playbook.html)
 - [Ansible — Network Debug and Troubleshooting Guide](https://docs.ansible.com/projects/ansible/latest/network/user_guide/network_debug_troubleshooting.html)
 - [Ansible — ansible.builtin.ping](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/ping_module.html)
 - [Ansible — ansible.builtin.raw](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/raw_module.html)

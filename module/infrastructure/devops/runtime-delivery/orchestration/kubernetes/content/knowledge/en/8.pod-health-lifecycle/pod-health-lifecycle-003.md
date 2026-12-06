@@ -1,117 +1,117 @@
-# Startup probe cho ứng dụng cần thời gian khởi tạo
+# Startup Probes for Applications Requiring Initialization Time
 
-> **Chương:** Sức khỏe và vòng đời  
-> **Bối cảnh:** Kubernetes điều phối Pod theo trạng thái mong muốn, nhưng không tự biết ứng dụng cần bao lâu để nạp cấu hình, khởi tạo JVM, làm nóng cache, xây chỉ mục hay hoàn tất bước chuẩn bị. Nếu dùng `livenessProbe` quá sớm, kubelet có thể liên tục khởi động lại một tiến trình vẫn đang khởi tạo hợp lệ. **`startupProbe`** giải quyết trường hợp đó bằng cách dành một khoảng thời gian có giới hạn để ứng dụng hoàn tất startup, trước khi bật các kiểm tra readiness/liveness thông thường.
+> **Chapter:** Health and Lifecycle  
+> **Context:** Kubernetes orchestrates Pods toward desired state, but does not automatically know how long an application needs to load configuration, initialize a JVM, warm caches, build indexes, or finish preparation steps. If `livenessProbe` runs too early, the kubelet can repeatedly restart a process that is still initializing legitimately. **`startupProbe`** solves this by giving the application a bounded window to complete startup before standard readiness/liveness checks take over.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mục đích và phản ứng của `startupProbe`, `readinessProbe`, `livenessProbe`.
-2. Mô tả thứ tự kiểm tra của kubelet khi có startup probe, bao gồm trạng thái chờ, thành công, thất bại và container restart.
-3. Thiết kế endpoint báo **đã hoàn tất khởi tạo**, tránh trả thành công quá sớm và không đánh đồng startup với mọi dependency nghiệp vụ.
-4. Chọn `periodSeconds`, `failureThreshold`, `timeoutSeconds` và các tham số khác dựa trên phân bố thời gian khởi động thực tế.
-5. Triển khai một Deployment có startup chậm, kiểm tra bằng `kubectl`, và tái hiện hiện tượng restart khi cửa sổ startup không đủ.
-6. Phân biệt vấn đề startup với image pull, init container, scheduling, OOM, lỗi ứng dụng và readiness kéo dài.
-7. Áp dụng an toàn cho rolling update, nhiều container trong cùng Pod, service traffic, HPA và hoạt động vận hành production.
+1. Distinguish the purpose and behavior of `startupProbe`, `readinessProbe`, and `livenessProbe`.
+2. Describe the kubelet's check sequence when a startup probe is configured, including waiting, success, failure, and container restart.
+3. Design an endpoint reporting **initialization complete**, avoiding premature success and avoiding conflating startup with every business dependency.
+4. Choose `periodSeconds`, `failureThreshold`, `timeoutSeconds`, and other parameters based on actual startup time distributions.
+5. Deploy a Deployment with slow startup, inspect it with `kubectl`, and reproduce restarts when the startup window is too short.
+6. Distinguish startup issues from image pulls, init containers, scheduling, OOM, application errors, and prolonged readiness failures.
+7. Apply startup probes safely with rolling updates, multi-container Pods, Service traffic, HPA, and production operations.
 
 ---
 
-## 1. Vì sao ứng dụng khởi động chậm dễ bị restart nhầm?
+## 1. Why Are Slow-Starting Applications Easily Restarted by Mistake?
 
-Giả sử một Java API có các công việc khi khởi động:
+Suppose a Java API performs these tasks at startup:
 
-1. JVM khởi chạy và nạp class.
-2. Dependency-injection framework tạo bean.
-3. Ứng dụng đọc cấu hình và lấy thông tin cần thiết từ hệ thống khác.
-4. Connection pool khởi tạo; ứng dụng làm nóng dữ liệu hoặc cache.
-5. HTTP server mở cổng và hoàn tất các bước startup cần thiết.
-6. Ứng dụng sẵn sàng nhận request.
+1. JVM starts and loads classes.
+2. Dependency-injection framework wires beans.
+3. Application reads configuration and fetches required information from another system.
+4. Connection pools initialize; application warms data or caches.
+5. HTTP server binds its port and completes required startup steps.
+6. Application becomes ready to accept requests.
 
-Một Pod vừa được tạo **không nhất thiết phục vụ HTTP ngay**. Nếu bạn cấu hình liveness kiểm tra cổng HTTP từ thời điểm quá sớm, kết quả có thể là:
+A newly created Pod **does not necessarily serve HTTP immediately**. If you configure a liveness check on the HTTP port too early, the outcome may be:
 
 ```text
-0s     Container bắt đầu
+0s     Container starts
 5s     Liveness: connection refused
 10s    Liveness: connection refused
 15s    Liveness: connection refused
-        → kubelet kết luận container không sống và restart
-0s     Tiến trình mới khởi động lại từ đầu
+        → kubelet concludes container is not alive and restarts it
+0s     New process starts over from scratch
 ...
 ```
 
-Nếu ứng dụng thật sự cần khoảng 40 giây để mở cổng, mỗi lần restart ở mốc ~15 giây khiến nó **không bao giờ chạm tới trạng thái sẵn sàng**. Qua nhiều lần, bạn có thể thấy `CrashLoopBackOff` và số restart tăng dù image, mã và tài nguyên có thể không hỏng.
+If the application genuinely needs ~40 seconds to open its port, restarting every ~15 seconds ensures it **never reaches readiness**. Over multiple cycles, you will see `CrashLoopBackOff` and rising restarts even though the image, code, and resources may not be broken.
 
-Đây là sự cố do **lifecycle probe được thiết kế sai**: liveness đang đặt câu hỏi “ứng dụng có khỏe sau khi chạy ổn định không?” vào lúc ứng dụng còn đang hoàn thành giai đoạn khởi động.
+This is a failure caused by **poorly designed lifecycle probes**: liveness is asking "is the application healthy after stabilizing?" while the application is still finishing initialization.
 
-### 1.1. Kubernetes chỉ hiểu tín hiệu được cấu hình
+### 1.1. Kubernetes Understands Only the Signals You Configure
 
-Kubelet không tự đoán được ứng dụng đang ở bước “loading”, “warming up” hay “hung”. Nó thực hiện probe mà bạn khai báo và phản ứng theo kết quả.
+The kubelet cannot guess whether an app is "loading", "warming up", or "hung". It executes the probes you declare and acts on their outcomes.
 
-| Quan sát | Có thể có nhiều ý nghĩa |
+| Observation | Possible Meanings |
 | --- | --- |
-| Cổng TCP chưa mở | Ứng dụng đang khởi động hợp lệ, bị kẹt, crash hoặc cấu hình sai cổng |
-| HTTP 503 | Dịch vụ chưa sẵn sàng, dependency lỗi hoặc chủ động từ chối traffic |
-| HTTP 200 | Endpoint probe thành công; **chưa chắc** nghiệp vụ end-to-end đúng |
-| Container `Running` | Tiến trình container đang chạy; **không đồng nghĩa** Pod đã `Ready` |
-| Pod có IP | Network sandbox được tạo; **không đồng nghĩa** endpoint ứng dụng đã hoạt động |
-| Probe timeout | Có thể do CPU quá tải, quá trình startup lâu, network, HTTP handler hoặc timeout quá ngắn |
+| TCP port not open yet | App is starting legitimately, hung, crashed, or misconfigured port |
+| HTTP 503 | Service not ready yet, dependency error, or actively shedding traffic |
+| HTTP 200 | Probe endpoint succeeded; **does not guarantee** end-to-end business logic works |
+| Container `Running` | Container process is running; **does not mean** Pod is `Ready` |
+| Pod has an IP | Network sandbox created; **does not mean** app endpoint is operational |
+| Probe timeout | Could be CPU saturation, slow startup, network, HTTP handler, or too-short timeout |
 
-Muốn kubelet phản ứng đúng, **ứng dụng phải cung cấp tín hiệu đúng ngữ nghĩa** và đội vận hành phải đặt ngưỡng phù hợp với dữ liệu thực tế.
+For the kubelet to respond properly, **the application must expose semantically accurate signals** and operators must set thresholds based on real measurements.
 
-### 1.2. Startup probe là một “cổng bảo vệ” có giới hạn
+### 1.2. A Startup Probe Is a Bounded "Guard Gate"
 
-`startupProbe` không có nhiệm vụ kéo dài vô hạn thời gian chờ. Nó cho phép ứng dụng có thời gian khởi động và **ngăn liveness/readiness được thực thi trước khi startup probe thành công**. Khi startup probe vượt ngưỡng thất bại, kubelet kết thúc container theo cơ chế probe và áp dụng hành vi restart phù hợp với Pod.
+`startupProbe` is not meant to extend waiting indefinitely. It gives the application time to start and **prevents liveness/readiness from executing until the startup probe succeeds**. Once the startup probe exceeds its failure threshold, the kubelet terminates the container per probe mechanics and applies the Pod's restart behavior.
 
-**Mục tiêu:** tránh restart nhầm vì khởi động chậm, **không** bỏ qua lỗi startup thật.
+**Goal:** prevent false restarts caused by slow startup, **not** ignore genuine startup failures.
 
 ---
 
-## 2. Ba loại probe và cách phối hợp
+## 2. The Three Probe Types and How They Coordinate
 
-### 2.1. Startup, readiness và liveness khác nhau ở câu hỏi
+### 2.1. Startup, Readiness, and Liveness Ask Different Questions
 
-| Probe | Câu hỏi chính | Khi chưa thành công/thất bại | Tác động |
+| Probe | Core Question | While Failing / Not Yet Succeeded | Effect |
 | --- | --- | --- | --- |
-| **`startupProbe`** | “Container đã hoàn tất startup chưa?” | Kubelet tiếp tục thử trong ngưỡng cho phép; sau ngưỡng thất bại sẽ kết thúc/restart container theo policy | Trì hoãn liveness và readiness cho đến khi startup thành công |
-| **`readinessProbe`** | “Container có thể nhận công việc mới ngay lúc này không?” | Trạng thái `Ready` của container không đạt | Có thể khiến Pod không được chọn làm endpoint sẵn sàng của Service |
-| **`livenessProbe`** | “Container có bị kẹt đến mức cần restart không?” | Sau số lần thất bại cho phép, kubelet restart container | Phục hồi một số tình trạng không còn hoạt động |
+| **`startupProbe`** | "Has the container finished starting up?" | Kubelet keeps retrying within allowed threshold; past threshold it terminates/restarts container per policy | Delays liveness and readiness until startup succeeds |
+| **`readinessProbe`** | "Can the container accept new work right now?" | Container `Ready` status is not achieved | May prevent the Pod from being chosen as a ready Service endpoint |
+| **`livenessProbe`** | "Is the container stuck badly enough to need a restart?" | After allowed failures, kubelet restarts the container | Recovers certain unresponsive states |
 
-Ba probe **không thay thế nhau**:
+The three probes **do not replace one another**:
 
-- **Startup:** chủ yếu xử lý *giai đoạn một lần khi container bắt đầu chạy*.
-- **Readiness:** có thể chuyển qua lại giữa thành công và thất bại **trong suốt vòng đời container**.
-- **Liveness:** nên chỉ thất bại khi restart container là phản ứng hợp lý.
+- **Startup:** primarily handles the *one-time phase when a container begins running*.
+- **Readiness:** can toggle back and forth between passing and failing **throughout the container's lifetime**.
+- **Liveness:** should fail only when restarting the container is the right response.
 
-Kubernetes không kiểm tra logic nghiệp vụ, giao dịch hay chất lượng kết quả nếu endpoint probe của bạn không phản ánh các vấn đề đó.
+Kubernetes does not verify business logic, transactions, or output quality unless your probe endpoints reflect those issues.
 
-### 2.2. Trình tự khi có `startupProbe`
+### 2.2. Sequence When `startupProbe` Is Present
 
 ```mermaid
 flowchart TD
-    A["Kubelet khởi động container"] --> B["Thực hiện startupProbe"]
-    B --> C{"Startup thành công?"}
-    C -->|Chưa, còn lượt thử| D["Chờ chu kỳ tiếp theo"]
+    A["Kubelet starts container"] --> B["Execute startupProbe"]
+    B --> C{"Startup succeeded?"}
+    C -->|Not yet, retries remaining| D["Wait for next period"]
     D --> B
-    C -->|Thất bại vượt ngưỡng| E["Kết thúc container theo cơ chế probe"]
-    E --> F["Restart/backoff theo Pod và kubelet"]
+    C -->|Failed past threshold| E["Terminate container per probe mechanics"]
+    E --> F["Restart/backoff per Pod and kubelet"]
     F --> A
-    C -->|Có| G["Ngừng startupProbe cho lần chạy này"]
-    G --> H["Bật readinessProbe và livenessProbe nếu đã cấu hình"]
-    H --> I{"Readiness đạt?"}
-    I -->|Chưa| J["Pod chưa sẵn sàng phục vụ theo điều kiện readiness"]
-    I -->|Có| K["Container Ready; Pod xét các điều kiện khác"]
+    C -->|Yes| G["Stop startupProbe for this run"]
+    G --> H["Enable readinessProbe and livenessProbe if configured"]
+    H --> I{"Readiness passed?"}
+    I -->|Not yet| J["Pod not ready to serve per readiness rules"]
+    I -->|Yes| K["Container Ready; Pod evaluates other conditions"]
     J --> H
     K --> H
 ```
 
-Sơ đồ giản lược, các probe sau startup được thực thi theo lịch riêng; không phải liveness và readiness cùng chạy đúng một thời điểm. Container mới sau restart phải vượt qua startup probe **lại từ đầu**.
+This diagram is simplified; post-startup probes run on their own independent schedules rather than liveness and readiness always firing together at one instant. A new container after a restart must pass the startup probe **all over again from the beginning**.
 
-**Quy tắc quan trọng:** Sau khi startup probe **đã thành công**, kubelet **không dùng startup probe nữa cho lần chạy container đó**. Nếu ứng dụng về sau tạm thời không thể xử lý traffic, readiness/liveness mới là cơ chế phản ứng phù hợp.
+**Important rule:** Once the startup probe **succeeds**, the kubelet **stops running the startup probe for that container instance**. If the application later becomes temporarily unable to handle traffic, readiness/liveness are the appropriate mechanisms to react.
 
-### 2.3. Đọc qua một trục thời gian
+### 2.3. Reading Along a Timeline
 
-Giả sử ứng dụng cần khoảng 40 giây để trả HTTP 200 ở `/startup`, dùng:
+Suppose an application needs ~40 seconds to return HTTP 200 on `/startup`, configured with:
 
 ```yaml
 startupProbe:
@@ -122,29 +122,29 @@ startupProbe:
   failureThreshold: 12
 ```
 
-Diễn giải:
+Interpretation:
 
 ```text
 Container started
    |
-   | 0–40s: startupProbe chưa thành công, kubelet tiếp tục kiểm tra
-   |        readiness/liveness chưa được kích hoạt
+   | 0–40s: startupProbe not yet succeeding, kubelet keeps probing
+   |        readiness/liveness are not active yet
    |
-   | ~40s: /startup trả thành công
-   |        startupProbe kết thúc cho lần chạy này
+   | ~40s: /startup returns success
+   |        startupProbe ends for this run
    v
-Readiness/liveness bắt đầu kiểm tra theo lịch
+Readiness/liveness begin checking on schedule
    |
-   +-- /ready thành công → container có thể được xem là Ready
+   +-- /ready succeeds → container may be marked Ready
    |
-   +-- /live thất bại đủ ngưỡng → kubelet restart container
+   +-- /live fails past threshold → kubelet restarts container
 ```
 
-`12 × 5 = 60 giây` là **ước lượng thực dụng** cho ngân sách startup, **không phải deadline thời gian thực chính xác đến từng giây**. `initialDelaySeconds`, thời điểm lần kiểm tra đầu, `timeoutSeconds`, scheduling của kubelet và thời gian thực thi probe có thể ảnh hưởng mốc quan sát.
+`12 × 5 = 60 seconds` is a **practical estimate** for the startup budget, **not an exact second-by-second real-time deadline**. `initialDelaySeconds`, first-check timing, `timeoutSeconds`, kubelet scheduling, and probe execution time all affect observed timestamps.
 
-### 2.4. Vì sao chỉ tăng `initialDelaySeconds` cho liveness không luôn là tối ưu?
+### 2.4. Why Simply Increasing `initialDelaySeconds` on Liveness Isn't Always Optimal
 
-Bạn có thể thử:
+You might try:
 
 ```yaml
 livenessProbe:
@@ -154,74 +154,74 @@ livenessProbe:
   initialDelaySeconds: 60
 ```
 
-Cách này trì hoãn **theo đồng hồ** mà không quan sát ứng dụng đã khởi động xong chưa. Nếu ứng dụng khởi động sau 10 giây, liveness vẫn chờ; nếu lần khác cần 90 giây, liveness có thể kiểm tra quá sớm.
+This delays **by wall-clock time** without observing whether the app has actually finished starting. If the app starts in 10 seconds, liveness still waits; if another run needs 90 seconds, liveness may check too early.
 
-Khi có `startupProbe`, bạn định nghĩa một **ngân sách tối đa** và dừng chờ ngay khi tín hiệu startup đạt. Đây là lựa chọn phù hợp hơn cho những ứng dụng có thời gian khởi động biến thiên rõ rệt.
+With `startupProbe`, you define a **maximum budget** and stop waiting as soon as the startup signal passes. This is the better option for applications with noticeably variable startup times.
 
-Không dùng nhiều độ trễ `initialDelaySeconds` lớn trên cả startup và liveness mà chưa hiểu kết quả, vì có thể vô tình làm hệ thống phát hiện lỗi quá chậm.
+Do not set large `initialDelaySeconds` delays on both startup and liveness without understanding the result, as it can unintentionally make failure detection far too slow.
 
 ---
 
-## 3. Thiết kế endpoint startup phản ánh đúng trạng thái
+## 3. Designing a Startup Endpoint That Reflects Real State
 
-### 3.1. Endpoint `/startup` nên trả về điều gì?
+### 3.1. What Should `/startup` Return?
 
-Một endpoint startup tốt trả thành công khi ứng dụng đã hoàn tất các bước bắt buộc để chuyển sang giai đoạn vận hành, ví dụ:
+A good startup endpoint returns success once the application has finished the mandatory steps required to transition into its operational phase, such as:
 
-- Configuration và dependency injection cần thiết đã hoàn thành.
-- Web server và các luồng xử lý trọng yếu đã khởi tạo.
-- Các tác vụ khởi tạo bắt buộc **cho tiến trình này** đã kết thúc.
-- Ứng dụng có khả năng bắt đầu tham gia kiểm tra readiness/liveness bình thường.
+- Required configuration and dependency injection completed.
+- Web server and critical processing threads initialized.
+- Mandatory initialization tasks **for this process** finished.
+- Application is capable of entering normal readiness/liveness checks.
 
-Khi chưa hoàn tất, endpoint nên trả mã **không thành công** hoặc chưa thể kết nối đến cổng (tùy kiến trúc). Sau khi startup thành công, endpoint đó thường không cần được dùng để đo trạng thái liên tục nữa.
+While incomplete, the endpoint should return a **non-success** code or not yet accept connections on the port (depending on architecture). Once startup succeeds, that endpoint generally does not need to measure ongoing state.
 
-**Không nên** trả HTTP 200 chỉ vì socket đã mở nếu phần bắt buộc của startup vẫn đang chạy và tiến trình chưa thể chuyển sang trạng thái vận hành.
+**Do not** return HTTP 200 merely because the socket opened if mandatory startup steps are still running and the process cannot transition into operation yet.
 
-### 3.2. Phân biệt startup với readiness trong hệ thống có dependency
+### 3.2. Distinguishing Startup From Readiness With Dependencies
 
-Ví dụ dịch vụ `orders` có ba bước:
+Consider an `orders` service with three steps:
 
-1. Nạp configuration và dựng HTTP router.
-2. Khởi tạo connection pool/các thành phần nền.
-3. Kết nối database để phục vụ đơn hàng.
+1. Load configuration and build the HTTP router.
+2. Initialize connection pools/background components.
+3. Connect to the database to serve orders.
 
-Có nhiều thiết kế hợp lệ:
+Several valid designs exist:
 
-- `/startup` chỉ thành công khi **các bước khởi tạo bắt buộc không thể bỏ qua** đã hoàn tất.
-- `/ready` trả thành công khi API **có thể nhận request mới một cách hợp lý**; có thể tính đến dependency quan trọng tùy kiến trúc.
-- `/live` phản ánh tiến trình còn hoạt động và có triển vọng phục hồi mà **không cần restart**.
+- `/startup` succeeds only when **mandatory unskippable initialization steps** finish.
+- `/ready` returns success when the API **can reasonably accept new requests**; this may factor in critical dependencies depending on architecture.
+- `/live` reflects that the process is alive and able to recover **without restarting**.
 
-Nếu database tạm mất kết nối 10 giây, có thể hợp lý để `/ready` chuyển thành thất bại nhưng `/live` vẫn thành công. Khi kết nối hồi phục, Pod trở lại `Ready` **không cần restart**.
+If the database briefly drops for 10 seconds, it may be reasonable for `/ready` to fail while `/live` continues succeeding. When connectivity returns, the Pod becomes `Ready` again **without restarting**.
 
-Nếu bạn cho `/live` phụ thuộc trực tiếp vào database, một sự cố database có thể làm hàng loạt Pod cùng restart, tăng tải hồi phục và kéo dài outage. **Liveness thường nên là tín hiệu ổn định, tập trung vào trạng thái tiến trình.**
+If you make `/live` directly depend on the database, a database outage can restart every Pod simultaneously, increasing recovery load and prolonging the outage. **Liveness should generally be a stable signal focused on process state.**
 
-### 3.3. Không biến startup probe thành công cụ che giấu lỗi
+### 3.3. Do Not Turn Startup Probes Into a Tool for Hiding Bugs
 
-Những điều không thể giải quyết chỉ bằng tăng `failureThreshold`:
+Things that cannot be solved merely by increasing `failureThreshold`:
 
-- `ImagePullBackOff`: container chưa chạy do image không tải được.
-- `FailedScheduling`: Pod chưa được gán node.
-- Init container lỗi: app container chưa bắt đầu.
-- `OOMKilled`: thiếu bộ nhớ trong quá trình startup.
-- Cấu hình sai port hoặc path: probe luôn thất bại dù ứng dụng khỏe.
-- Deadlock hoặc migration bị kẹt vĩnh viễn.
-- Kết nối dependency không thể hồi phục vì credential sai.
-- `FailedMount`: Pod chưa mount được volume cần thiết.
+- `ImagePullBackOff`: container is not running because the image could not be pulled.
+- `FailedScheduling`: Pod has not been assigned to a node.
+- Init container failure: app container has not started yet.
+- `OOMKilled`: insufficient memory during startup.
+- Wrong port or path configured: probe always fails even though the app is healthy.
+- Deadlock or permanently stuck migration.
+- Unrecoverable dependency connection due to wrong credentials.
+- `FailedMount`: Pod cannot mount a required volume.
 
-Tăng ngân sách startup chỉ có ý nghĩa khi ứng dụng **thật sự cần thêm thời gian** và có bằng chứng sẽ hoàn tất trong giới hạn chấp nhận được.
+Increasing the startup budget only makes sense when the application **genuinely needs more time** and there is evidence it will finish within an acceptable limit.
 
-### 3.4. Chọn giữa HTTP, TCP, exec và gRPC
+### 3.4. Choosing Between HTTP, TCP, Exec, and gRPC
 
-Kubernetes hỗ trợ các cơ chế kiểm tra khác nhau cho startup probe.
+Kubernetes supports different check mechanisms for startup probes.
 
-| Kiểu probe | Ví dụ | Khi dùng | Điểm cần lưu ý |
+| Probe Type | Example | When to Use | Points to Watch |
 | --- | --- | --- | --- |
-| HTTP GET | `httpGet: {path: /startup, port: 8080}` | Ứng dụng có endpoint báo trạng thái | Kiểm tra đúng cổng/path và ý nghĩa HTTP response |
-| TCP socket | `tcpSocket: {port: 8080}` | Mở cổng là điều kiện startup đủ ý nghĩa | TCP connect thành công không chứng minh logic ứng dụng đã sẵn sàng |
-| Exec | `exec: {command: [...]}` | Có thể đánh giá trạng thái bằng script/binary trong container | Lệnh phải có trong image, timeout hợp lý, tránh tiêu thụ tài nguyên quá nhiều |
-| gRPC | `grpc: {port: 50051}` | Ứng dụng hỗ trợ gRPC Health Checking Protocol | Cần gRPC health endpoint, cổng số và khả năng hỗ trợ của cluster |
+| HTTP GET | `httpGet: {path: /startup, port: 8080}` | App has a status-reporting endpoint | Verify port/path and HTTP response semantics |
+| TCP socket | `tcpSocket: {port: 8080}` | Opening the port is a meaningful startup signal | TCP connect success does not prove app logic is ready |
+| Exec | `exec: {command: [...]}` | State can be evaluated by an in-container script/binary | Command must exist in image; keep timeout reasonable and avoid excessive resource usage |
+| gRPC | `grpc: {port: 50051}` | App supports the gRPC Health Checking Protocol | Requires gRPC health endpoint, numeric port, and cluster support |
 
-Ví dụ HTTP:
+HTTP example:
 
 ```yaml
 startupProbe:
@@ -232,7 +232,7 @@ startupProbe:
   failureThreshold: 24
 ```
 
-Ví dụ TCP:
+TCP example:
 
 ```yaml
 startupProbe:
@@ -242,7 +242,7 @@ startupProbe:
   failureThreshold: 12
 ```
 
-Ví dụ exec:
+Exec example:
 
 ```yaml
 startupProbe:
@@ -255,7 +255,7 @@ startupProbe:
   failureThreshold: 12
 ```
 
-Ví dụ gRPC:
+gRPC example:
 
 ```yaml
 startupProbe:
@@ -266,15 +266,15 @@ startupProbe:
   failureThreshold: 12
 ```
 
-Các đoạn trên là **mảnh cấu hình**, không phải manifest Pod độc lập. Đối với gRPC, service name phải phù hợp với cách ứng dụng triển khai gRPC health check; gRPC probe không hỗ trợ named port như HTTP probe. Exec có thể không chạy trên image distroless vì không có `sh`; HTTP/gRPC thường thuận tiện hơn.
+The snippets above are **configuration fragments**, not standalone Pod manifests. For gRPC, the service name must match how the application implements gRPC health checks; gRPC probes do not support named ports like HTTP probes. Exec may fail on distroless images lacking `sh`; HTTP/gRPC are often more convenient.
 
-**Đặc điểm HTTP:** kubelet xem mã phản hồi 200–399 là thành công theo cơ chế HTTP probe. Do đó đừng vô tình trả redirect 302 tới trang đăng nhập nếu đó không phải tín hiệu startup mong muốn; hãy dùng endpoint nội bộ đơn giản, có ngữ nghĩa rõ ràng và không cần truy cập dữ liệu nhạy cảm.
+**HTTP quirk:** the kubelet treats HTTP response codes 200–399 as success under HTTP probe rules. Therefore, avoid accidentally returning a 302 redirect to a login page if that is not your intended startup signal; use a simple internal endpoint with clear semantics that requires no sensitive data access.
 
 ---
 
-## 4. Tham số startup probe và cách tính ngân sách
+## 4. Startup Probe Parameters and Budget Calculation
 
-Cấu hình mẫu:
+Sample configuration:
 
 ```yaml
 startupProbe:
@@ -288,51 +288,51 @@ startupProbe:
   successThreshold: 1
 ```
 
-### 4.1. Bảng ý nghĩa
+### 4.1. Parameter Table
 
-| Trường | Ý nghĩa thực tế | Hướng lựa chọn |
+| Field | Practical Meaning | Selection Guidance |
 | --- | --- | --- |
-| `httpGet`/`tcpSocket`/`exec`/`grpc` | Kiểu kiểm tra và điều kiện thành công | Dựa trên cách ứng dụng báo hoàn tất startup |
-| `initialDelaySeconds` | Thời gian trì hoãn ban đầu trước khi probe được kích hoạt | Thường có thể để 0 nếu probe đủ nhẹ |
-| `periodSeconds` | Chu kỳ kubelet cố gắng thực thi probe | 5–10 giây là khoảng tham khảo, cần đo và chọn |
-| `timeoutSeconds` | Thời gian tối đa chờ **một lần probe** trước khi tính thất bại | Phải đủ cho endpoint khi node tải cao; tránh quá ngắn |
-| `failureThreshold` | Số lần thất bại liên tiếp được cho phép trước khi kết luận startup thất bại | Dựa trên thời gian startup xấu nhưng hợp lệ |
-| `successThreshold` | Số lần thành công liên tiếp cần có | Startup và liveness yêu cầu giá trị 1 |
+| `httpGet`/`tcpSocket`/`exec`/`grpc` | Check type and success criterion | Based on how the app signals startup completion |
+| `initialDelaySeconds` | Initial delay before the probe becomes active | Often 0 if the probe is lightweight |
+| `periodSeconds` | Interval at which the kubelet attempts the probe | 5–10 seconds is a reference range; measure and tune |
+| `timeoutSeconds` | Max time to wait for **one probe attempt** before counting it failed | Must suffice under high node load; avoid overly short values |
+| `failureThreshold` | Consecutive failures allowed before declaring startup failed | Based on worst-case valid startup time |
+| `successThreshold` | Consecutive successes required | Startup and liveness require value 1 |
 
-Không phải mọi cấu hình được áp dụng với cùng semantics trong mọi phiên bản/cơ chế; tra Kubernetes API validation của cluster trước khi sử dụng giá trị đặc biệt.
+Not every setting behaves identically across all versions/mechanisms; verify against your cluster's Kubernetes API validation before using special values.
 
-### 4.2. Công thức ước lượng
+### 4.2. Estimation Formula
 
-Ngân sách startup gần đúng, khi không cấu hình initial delay:
+Approximate startup budget when no initial delay is configured:
 
 \[
 T_{\text{startup}} \approx \text{failureThreshold} \times \text{periodSeconds}
 \]
 
-Ví dụ:
+Example:
 
 ```text
 periodSeconds     = 5
 failureThreshold  = 24
 
-Ngân sách tham khảo ≈ 24 × 5 = 120 giây
+Reference budget ≈ 24 × 5 = 120 seconds
 ```
 
-Nếu `initialDelaySeconds` khác 0, thời điểm bắt đầu thử có thêm yếu tố trì hoãn. `timeoutSeconds`, thời điểm probe đầu tiên và cách kubelet lên lịch cũng ảnh hưởng. **Không lấy công thức này làm đồng hồ deadline cứng** để chứng minh Pod sẽ bị restart đúng tại giây 120.
+If `initialDelaySeconds` is non-zero, initial check timing includes that delay. `timeoutSeconds`, first probe timing, and kubelet scheduling also affect it. **Do not treat this formula as a hard real-time deadline** to claim a Pod will be restarted at exactly second 120.
 
-### 4.3. Dùng số liệu để chọn ngân sách
+### 4.3. Using Measurements to Choose the Budget
 
-Giả sử nhóm vận hành đo 200 lượt startup gần đây:
+Suppose operations measured 200 recent startups:
 
-| Chỉ tiêu minh họa | Thời gian |
+| Illustrative Metric | Time |
 | --- | ---: |
-| P50 | 18 giây |
-| P95 | 43 giây |
-| P99 | 67 giây |
-| Trường hợp hợp lệ chậm nhất | 76 giây |
-| Mục tiêu tối đa cho startup hợp lệ | 90 giây |
+| P50 | 18s |
+| P95 | 43s |
+| P99 | 67s |
+| Slowest valid run | 76s |
+| Max target for valid startup | 90s |
 
-Một cách chọn ban đầu:
+An initial selection:
 
 ```yaml
 startupProbe:
@@ -344,35 +344,35 @@ startupProbe:
   failureThreshold: 18
 ```
 
-`18 × 5 ≈ 90 giây` là cửa sổ tham khảo. Đội vận hành nên đo lại khi thay image, tăng data warm-up, thay node class hoặc điều kiện storage/network. Cũng phải cân nhắc **mức thời gian chấp nhận sự cố**: đặt 30 phút có thể che lấp lỗi khởi tạo cần được phát hiện sớm.
+`18 × 5 ≈ 90 seconds` is a reference window. Operations should re-measure when changing images, increasing data warm-up, changing node classes, or altering storage/network conditions. You must also weigh **acceptable failure detection time**: setting 30 minutes could mask genuine initialization errors that need early detection.
 
-### 4.4. Khoảng chờ hợp lý phụ thuộc ứng dụng
+### 4.4. Reasonable Budgets Depend on the Application
 
-- API Go nhỏ: startup thường ngắn; không nên đặt ngân sách rất lớn không có lý do.
-- JVM/Spring Boot với nhiều bean, class loading hoặc JIT warm-up: có thể cần cửa sổ lớn hơn, đặc biệt ở node thiếu CPU.
-- Ứng dụng AI tải model từ đĩa/network: startup có thể dài và biến thiên; cần phân tách download, init và warm-up khi có thể.
-- Service dựng chỉ mục hoặc đọc dữ liệu lớn: cần đo theo dữ liệu thực tế.
-- Job dữ liệu: kiểm tra liệu mô hình Job, init container hoặc cơ chế startup probe phù hợp hơn; **không** dùng startup probe để ép Job hoàn thành lâu chạy.
+- Small Go API: startup is usually short; avoid needlessly huge budgets.
+- JVM/Spring Boot with many beans, class loading, or JIT warm-up: may need a larger window, especially on CPU-constrained nodes.
+- AI application loading models from disk/network: startup can be long and variable; separate downloading, init, and warm-up where possible.
+- Services building indexes or reading large datasets: measure against real data.
+- Data Jobs: check whether a Job model, init container, or startup probe is appropriate; **do not** use a startup probe to force a long-running Job to complete.
 
-Không có một bộ tham số chuẩn dùng cho mọi ứng dụng.
+No single parameter set fits every application.
 
-### 4.5. `timeoutSeconds` không phải toàn bộ thời gian khởi động
+### 4.5. `timeoutSeconds` Is Not Total Startup Time
 
-Ví dụ endpoint `/startup` thường trả trong 100 ms nhưng đôi lúc mất 3 giây vì CPU quá tải. Nếu `timeoutSeconds: 1`, kubelet có thể ghi `context deadline exceeded` dù tiến trình đang gần hoàn tất startup. Hãy xem thời gian phản hồi thực tế, probe handler và tải node trước khi tăng `failureThreshold`.
+Suppose `/startup` usually responds in 100 ms but occasionally takes 3 seconds under high CPU load. If `timeoutSeconds: 1`, the kubelet may log `context deadline exceeded` even though the process is nearly done starting up. Inspect actual response times, the probe handler, and node load before raising `failureThreshold`.
 
-Ngược lại, tăng timeout lên rất cao có thể khiến phát hiện startup kẹt chậm. Nên giữ endpoint nhẹ, không truy vấn database phức tạp hoặc nén dữ liệu lớn trong mỗi lần probe.
+Conversely, raising timeout very high can slow detection of a genuinely hung startup. Keep endpoints lightweight without heavy database queries or large data compression on every probe call.
 
 ---
 
-## 5. Thực hành: Deployment mô phỏng startup chậm
+## 5. Hands-On Lab: Deployment Simulating Slow Startup
 
-Bài thực hành này dùng một HTTP server Python đơn giản **cố tình ngủ 35 giây trước khi mở cổng**. Mục tiêu là quan sát `startupProbe` bảo vệ ứng dụng khỏi restart quá sớm.
+This lab uses a simple Python HTTP server that **intentionally sleeps 35 seconds before opening its port**. The goal is to observe `startupProbe` protecting the application from premature restarts.
 
-> Thực hiện trên cluster thử nghiệm có quyền tạo Namespace, Deployment và Service. Kiểm tra `kubectl config current-context` trước khi áp dụng. Đây là image và HTTP server dành cho học tập, không phải cấu hình bảo mật/performance production.
+> Run on a test cluster where you have permission to create Namespaces, Deployments, and Services. Check `kubectl config current-context` before applying. This image and HTTP server are for educational use, not production security/performance standards.
 
-### 5.1. Manifest đầy đủ
+### 5.1. Full Manifest
 
-Lưu thành `startup-probe-demo.yaml`:
+Save as `startup-probe-demo.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -477,18 +477,18 @@ spec:
       targetPort: http
 ```
 
-**Vì sao ví dụ phù hợp với mục tiêu bài học?**
+**Why does this example fit the lesson goal?**
 
-1. Container được runtime khởi động nhưng Python **chưa mở cổng 8080 trong 35 giây đầu**.
-2. Startup probe gọi `/startup` mỗi khoảng 5 giây với ngưỡng thất bại 12 lần: cửa sổ ước lượng ~60 giây, lớn hơn thời gian delay 35 giây.
-3. Khi startup chưa thành công, liveness và readiness chưa được chạy; tiến trình có đủ thời gian hoàn thành delay.
-4. Khi HTTP server bắt đầu lắng nghe, `/startup` trả 200; kubelet chuyển sang theo dõi `/live` và `/ready`.
-5. Sau khi readiness đạt, Pod có thể tham gia làm endpoint sẵn sàng của Service.
-6. `progressDeadlineSeconds: 240` cho Deployment thêm thời gian để quan sát tiến độ rollout; nó **không thay thế** thời gian/ngưỡng startup probe.
+1. The runtime starts the container, but Python **does not open port 8080 for the first 35 seconds**.
+2. The startup probe calls `/startup` roughly every 5 seconds with a failure threshold of 12: an estimated ~60-second window, larger than the 35-second delay.
+3. While startup has not succeeded, liveness and readiness do not run; the process has time to finish the delay.
+4. Once the HTTP server starts listening, `/startup` returns 200; the kubelet transitions to monitoring `/live` and `/ready`.
+5. After readiness passes, the Pod can join as a ready endpoint of the Service.
+6. `progressDeadlineSeconds: 240` gives the Deployment more time to observe rollout progress; it **does not replace** startup probe timing/thresholds.
 
-`python:3.12-alpine` là image có tag có thể thay đổi. Trên production nên dùng image được xây và kiểm thử từ nguồn tin cậy, pin theo digest và chạy HTTP server phù hợp môi trường thực. HTTP server đơn giản này cố ý không có authentication, persistence hoặc nhiều worker.
+`python:3.12-alpine` is a mutable image tag. In production, use an image built and tested from a trusted source, pinned by digest, running an HTTP server suited to production. This simple HTTP server intentionally omits authentication, persistence, and multi-worker handling.
 
-### 5.2. Trước khi áp dụng: kiểm tra context và quyền
+### 5.2. Before Applying: Check Context and Permissions
 
 ```bash
 kubectl config current-context
@@ -499,9 +499,9 @@ kubectl auth can-i create deployments -n startup-probe-lab
 kubectl auth can-i create services -n startup-probe-lab
 ```
 
-Lưu ý namespace mới có thể chưa tồn tại khi chạy `can-i` đối với namespace đó; câu lệnh là phép kiểm tra phân quyền, không tạo tài nguyên. Khi dùng manifest nhiều tài liệu có Namespace và Deployment cùng lúc, server-side dry-run có thể thất bại nếu namespace chưa được lưu thực sự. Nếu cần kiểm tra server, hãy tách bước tạo namespace hoặc dùng namespace thử nghiệm đã có.
+Note that the new namespace may not exist yet when running `can-i` against it; this command checks authorization without creating resources. When using a multi-document manifest containing both a Namespace and a Deployment, server-side dry-run may fail if the namespace is not yet persisted. If server-side validation is needed, separate namespace creation or use an existing test namespace.
 
-### 5.3. Triển khai và quan sát trong 35 giây đầu
+### 5.3. Deploy and Observe During the First 35 Seconds
 
 ```bash
 kubectl apply -f startup-probe-demo.yaml
@@ -509,28 +509,28 @@ kubectl -n startup-probe-lab get deployment,replicaset,pods,service
 kubectl -n startup-probe-lab get pods -w
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 kubectl -n startup-probe-lab rollout status deployment/slow-api \
   --timeout=180s
 ```
 
-Một chuỗi quan sát có thể là:
+A possible observation sequence:
 
 ```text
-0s     Pod được gán node; image được tải, container bắt đầu
+0s     Pod scheduled to node; image pulled, container starts
 ~5s    Startup probe: connection refused
 ~10s   Startup probe: connection refused
 ~20s   Startup probe: connection refused
-~35s   Python HTTP server bắt đầu lắng nghe
+~35s   Python HTTP server starts listening
 ~40s   Startup probe: success
-~40s+  Readiness và liveness bắt đầu; Pod trở thành Ready
+~40s+  Readiness and liveness begin; Pod becomes Ready
 ```
 
-Các mốc trên chỉ **minh họa**, không phải lịch thăm dò chính xác. Tốc độ pull image, scheduling và kubelet scheduling có thể làm kết quả thực tế khác.
+These timestamps are **illustrative only**, not an exact probe schedule. Image pull speed, scheduling, and kubelet scheduling can change real timings.
 
-### 5.4. Kiểm tra log và Pod Events
+### 5.4. Inspect Logs and Pod Events
 
 ```bash
 kubectl -n startup-probe-lab get pods -l app=slow-api -o wide
@@ -540,25 +540,25 @@ kubectl -n startup-probe-lab describe deployment slow-api
 kubectl -n startup-probe-lab get events --sort-by=.lastTimestamp
 ```
 
-Lấy tên Pod thật trước khi xem chi tiết:
+Retrieve the actual Pod name before inspecting details:
 
 ```bash
 kubectl -n startup-probe-lab get pods -l app=slow-api
-kubectl -n startup-probe-lab describe pod TEN_POD_THUC_TE
+kubectl -n startup-probe-lab describe pod ACTUAL_POD_NAME
 ```
 
-Log ứng dụng có hai dòng quan trọng:
+Application logs show two key lines:
 
 ```text
 Simulating startup for 35 seconds
 Startup complete; binding port 8080
 ```
 
-Events có thể cho thấy những lần startup probe thất bại khi cổng chưa mở. **Một vài probe failures trong cửa sổ được cho phép không tự chứng minh Pod hỏng**, miễn là cuối cùng startup thành công và container không bị restart ngoài ý muốn.
+Events may show startup probe failures while the port was not yet open. **A few probe failures within the permitted window do not prove a broken Pod**, provided startup eventually succeeds without unwanted container restarts.
 
-### 5.5. Thử truy cập qua Service
+### 5.5. Test Access via the Service
 
-Khi Pod đã Ready:
+Once the Pod is Ready:
 
 ```bash
 kubectl -n startup-probe-lab get service slow-api
@@ -568,7 +568,7 @@ kubectl -n startup-probe-lab get endpointslices \
 kubectl -n startup-probe-lab port-forward service/slow-api 8080:80
 ```
 
-Trong terminal khác trên cùng máy:
+In another terminal on the same machine:
 
 ```bash
 curl -i http://127.0.0.1:8080/ready
@@ -576,35 +576,35 @@ curl -i http://127.0.0.1:8080/live
 curl -i http://127.0.0.1:8080/startup
 ```
 
-Dự kiến HTTP 200 và nội dung `ok` sau startup. `port-forward` là đường debug tạm qua Kubernetes API, **không chứng minh** dịch vụ đã public, có Ingress hay có chứng chỉ TLS hợp lệ. Dừng port-forward bằng `Ctrl+C`.
+Expect HTTP 200 and body `ok` after startup. `port-forward` is a temporary debugging tunnel through the Kubernetes API and **does not prove** the service is public, has an Ingress, or has a valid TLS certificate. Stop port-forward with `Ctrl+C`.
 
-### 5.6. So sánh trạng thái container trước và sau startup
+### 5.6. Comparing Container Status Before and After Startup
 
-Một Pod có `startupProbe` cung cấp thông tin `started` trong trạng thái container. Có thể đọc:
+A Pod with `startupProbe` exposes the `started` field in container status. You can read it with:
 
 ```bash
 kubectl -n startup-probe-lab get pods -l app=slow-api \
   -o jsonpath='{range .items[*]}{.metadata.name}{"  "}{range .status.containerStatuses[*]}{.name}{" started="}{.started}{" ready="}{.ready}{" restarts="}{.restartCount}{"\n"}{end}{end}'
 ```
 
-- Khi startup probe chưa thành công, trạng thái `started` của container thường là `false`.
-- Sau khi startup probe thành công, `started` chuyển sang `true` cho lần chạy đó.
-- `ready` có thể còn `false` cho đến khi readiness probe thành công.
-- `restartCount` tăng khi container thực sự restart; một probe failure riêng lẻ **không đồng nghĩa** restart.
+- While the startup probe has not succeeded, the container's `started` field is typically `false`.
+- After the startup probe succeeds, `started` becomes `true` for that run.
+- `ready` may remain `false` until the readiness probe succeeds.
+- `restartCount` increments when a container actually restarts; an individual probe failure **does not equal** a restart.
 
-Chi tiết hiển thị phụ thuộc phiên bản API/runtime và thời điểm quan sát.
+Exact output details depend on API/runtime versions and observation timing.
 
 ---
 
-## 6. Thí nghiệm có kiểm soát: cửa sổ startup quá ngắn
+## 6. Controlled Experiment: Startup Window Too Short
 
-Sau khi bài thử ở mục 5 chạy thành công, có thể cố tình cấu hình ngưỡng không đủ để quan sát vòng restart.
+After section 5 succeeds, you can intentionally configure an insufficient threshold to observe the restart loop.
 
-> Chỉ làm trên namespace lab; việc thay probe tạo rollout Pod mới. Trước khi chỉnh, giữ bản manifest gốc để phục hồi. Không tạo lỗi có chủ đích trên production.
+> Perform this only in the lab namespace; changing a probe triggers a new Pod rollout. Keep the original manifest to restore later. Never induce deliberate failures in production.
 
-### 6.1. Sửa ngưỡng startup trong manifest
+### 6.1. Adjust Startup Threshold in the Manifest
 
-Đổi **duy nhất** phần sau trong `startup-probe-demo.yaml`:
+Change **only** the following section in `startup-probe-demo.yaml`:
 
 ```diff
            startupProbe:
@@ -617,45 +617,45 @@ Sau khi bài thử ở mục 5 chạy thành công, có thể cố tình cấu h
 +            failureThreshold: 3
 ```
 
-Ứng dụng vẫn cần `STARTUP_DELAY_SECONDS=35`, nhưng cửa sổ tham khảo bây giờ chỉ ~15 giây. Một Pod mới thường sẽ bị kết thúc và khởi động lại trước khi HTTP server kịp bind cổng.
+The app still requires `STARTUP_DELAY_SECONDS=35`, but the reference window is now only ~15 seconds. A new Pod will typically be terminated and restarted before the HTTP server can bind its port.
 
 ```bash
 kubectl apply -f startup-probe-demo.yaml
 kubectl -n startup-probe-lab get pods -w
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
 kubectl -n startup-probe-lab get events --sort-by=.lastTimestamp
 kubectl -n startup-probe-lab get pods -l app=slow-api -o wide
 ```
 
-Khi Pod mới restart, bạn có thể thấy `restartCount` tăng và trạng thái chờ với lý do `CrashLoopBackOff` trong các giai đoạn backoff. **Không phải** mọi lần quan sát đều hiển thị chính xác chuỗi này vì trạng thái thay đổi theo thời gian.
+As the new Pod restarts, you may observe `restartCount` climbing and a waiting state with reason `CrashLoopBackOff` during backoff intervals. **Not** every check will display this exact sequence because states change over time.
 
-### 6.2. Xác minh nguyên nhân thay vì đoán
+### 6.2. Verify the Cause Instead of Guessing
 
 ```bash
 kubectl -n startup-probe-lab get pods -l app=slow-api
-kubectl -n startup-probe-lab describe pod TEN_POD_THUC_TE
+kubectl -n startup-probe-lab describe pod ACTUAL_POD_NAME
 
-kubectl -n startup-probe-lab logs TEN_POD_THUC_TE \
+kubectl -n startup-probe-lab logs ACTUAL_POD_NAME \
   -c api --previous --timestamps
 ```
 
-Thay `TEN_POD_THUC_TE` bằng tên Pod hiện tại. `--previous` chỉ có dữ liệu khi một phiên container trước đã tồn tại và log còn khả dụng.
+Replace `ACTUAL_POD_NAME` with the current Pod name. `--previous` only holds data when a prior container instance existed and logs are still available.
 
-Bạn cần đối chiếu:
+Cross-check:
 
-- Probe đang kiểm tra `/startup:8080` đúng không?
-- Event có thông báo liên quan startup probe thất bại không?
-- Tiến trình in `Simulating startup for 35 seconds` nhưng **chưa** in `Startup complete` ở lần chạy bị kết thúc không?
-- Kubelet đã restart do ngưỡng probe hay container thoát do lỗi khác?
-- Nếu có `OOMKilled`, `ImagePullBackOff` hoặc `FailedMount`, **nguyên nhân không đơn giản là startup budget**.
+- Is the probe checking `/startup:8080` as intended?
+- Do Events mention startup probe failures?
+- Did the process print `Simulating startup for 35 seconds` without printing `Startup complete` before being terminated?
+- Did the kubelet restart due to probe thresholds, or did the container exit from another error?
+- If `OOMKilled`, `ImagePullBackOff`, or `FailedMount` appears, **the root cause is not simply the startup budget**.
 
-### 6.3. Phục hồi đúng cách
+### 6.3. Recover Properly
 
-Đưa `failureThreshold` về 12 trong file nguồn rồi apply lại:
+Set `failureThreshold` back to 12 in the source file and reapply:
 
 ```bash
 kubectl apply -f startup-probe-demo.yaml
@@ -664,15 +664,15 @@ kubectl -n startup-probe-lab rollout status deployment/slow-api \
 kubectl -n startup-probe-lab get pods -l app=slow-api
 ```
 
-Nếu Deployment vẫn đang có Pod cũ Ready, rolling update có thể giữ Pod cũ trong lúc Pod mới bị lỗi; đây là hành vi giúp giảm gián đoạn khi strategy/capacity cho phép. Không nhầm việc **một Pod cũ vẫn chạy** với việc **phiên bản mới đã rollout thành công**.
+If the Deployment still has an old Ready Pod, a rolling update may keep the old Pod running while the new Pod fails; this reduces disruption when strategy and capacity allow. Do not confuse **an old Pod still running** with **the new version rolling out successfully**.
 
 ---
 
-## 7. Startup probe khác `initialDelaySeconds`, init container và readiness như thế nào?
+## 7. How Startup Probe Differs From `initialDelaySeconds`, Init Containers, and Readiness
 
-### 7.1. `initialDelaySeconds` trong liveness
+### 7.1. `initialDelaySeconds` in Liveness
 
-Cách tiếp cận chỉ dùng liveness:
+Liveness-only approach:
 
 ```yaml
 livenessProbe:
@@ -684,9 +684,9 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Liveness phải chờ ít nhất khoảng 60 giây trước khi bắt đầu kiểm tra, ngay cả khi ứng dụng sẵn sàng sớm hơn nhiều.
+Liveness must wait at least ~60 seconds before starting checks, even if the application is ready much earlier.
 
-Cách kết hợp startup + liveness:
+Combined startup + liveness approach:
 
 ```yaml
 startupProbe:
@@ -704,11 +704,11 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Ở đây liveness được kích hoạt **sau khi startup thành công**, thay vì chỉ dựa vào một khoảng trì hoãn cố định. Độ dài tối đa được giới hạn bởi startup budget để không che dấu startup bị kẹt vô hạn.
+Here, liveness activates **after startup succeeds**, rather than relying solely on a fixed delay. Maximum length is bounded by the startup budget so an indefinitely stuck startup is not hidden.
 
-### 7.2. Init container: làm việc trước khi app container bắt đầu
+### 7.2. Init Containers: Work Before the App Container Starts
 
-Init container thông thường chạy **trước** app containers và phải hoàn thành thành công theo thứ tự cấu hình. Ví dụ:
+Standard init containers run **before** app containers and must complete successfully in their declared order. Example:
 
 ```yaml
 spec:
@@ -733,74 +733,74 @@ spec:
       emptyDir: {}
 ```
 
-Ví dụ này chỉ mô tả cấu trúc; `example.invalid` là image giả. Init container thích hợp cho **tác vụ chuẩn bị có thể kết thúc**. Startup probe dành cho **app container đang chạy nhưng chưa hoàn tất startup**.
+This example shows structure only; `example.invalid` is a placeholder image. Init containers suit **preparation tasks that run to completion**. Startup probes are for **app containers that are running but have not finished initializing**.
 
-Cần phân biệt:
+Distinguish clearly:
 
-- Khi Pod còn ở bước init, app container chưa bắt đầu; startup probe trên app chưa thể hoạt động.
-- Nếu init liên tục thất bại, sửa init container/điều kiện khởi tạo; tăng `failureThreshold` của app startup probe không giúp.
-- Init có thể chạy lại khi Pod mới được tạo; không nên đặt migration dữ liệu không idempotent trong init của mọi replica.
-- Một số mô hình **native sidecar** dùng restartable init container có lifecycle riêng; cần xem khả năng cluster và ngữ nghĩa của container tương ứng.
+- While a Pod is still in the init phase, the app container has not started; the app's startup probe cannot run yet.
+- If init keeps failing, fix the init container/initialization condition; raising the app startup probe's `failureThreshold` will not help.
+- Init containers can run again whenever a new Pod is created; avoid placing non-idempotent data migrations in init containers across every replica.
+- Some **native sidecar** patterns use restartable init containers with distinct lifecycles; check your cluster's capabilities and container semantics.
 
-### 7.3. Readiness có thể thất bại về sau mà không cần restart
+### 7.3. Readiness Can Fail Later Without Restarting
 
-Giả sử container đã startup thành công. Sau 10 phút, database mất kết nối 20 giây:
+Suppose a container passed startup. Ten minutes later, the database disconnects for 20 seconds:
 
 ```text
-Startup:  Đã thành công một lần
-Readiness: Có thể False → True khi dependency phục hồi
-Liveness: Vẫn True nếu process không bị kẹt
-Container: Không cần restart chỉ vì DB mất kết nối tạm thời
+Startup:   Already succeeded once
+Readiness: Can go False → True when dependency recovers
+Liveness:  Stays True if process is not stuck
+Container: Does not need to restart just for a transient DB outage
 ```
 
-Đây là lý do không dùng startup probe thay readiness. Startup probe không tiếp tục kiểm tra trong suốt vòng đời container sau khi đã thành công.
+This is why startup probes do not replace readiness. Startup probes stop checking for the rest of the container run once they succeed.
 
-### 7.4. Startup không phải cơ chế bảo đảm thứ tự giữa nhiều dịch vụ
+### 7.4. Startup Is Not a Cross-Service Ordering Mechanism
 
-Nếu `orders` cần `payments` và `database`, startup probe của `orders` không tự đảm bảo hai dịch vụ khác được schedule hay mở cổng trước. Ứng dụng cần:
+If `orders` needs `payments` and `database`, `orders`'s startup probe does not ensure those two services are scheduled or open their ports first. Applications need:
 
-- Retry/backoff, timeout, connection pooling và circuit breaker phù hợp.
-- Readiness phản ánh khả năng phục vụ khi dependency quan trọng có vấn đề.
-- Cách vận hành queue/dữ liệu tránh lỗi trùng và lỗi transaction.
-- Hợp đồng HA và autoscaling riêng cho từng dịch vụ.
+- Proper retry/backoff, timeouts, connection pooling, and circuit breakers.
+- Readiness reflecting serving capacity when critical dependencies fail.
+- Queue/data handling that avoids duplicate processing and transaction errors.
+- Independent HA and autoscaling contracts per service.
 
-Không nên dùng “đợi database luôn 5 phút rồi mới khởi động” như quy tắc chung; cách kiểm soát phụ thuộc vào việc ứng dụng **có thể** hoạt động suy giảm hoặc khôi phục kết nối khi dependency xuất hiện muộn hay không.
+Do not adopt "always wait 5 minutes for the database before starting" as a blanket rule; how to handle dependencies depends on whether the application **can** operate degraded or reconnect when dependencies appear later.
 
 ---
 
-## 8. Trường hợp JVM, Spring Boot và ứng dụng warm-up lâu
+## 8. JVM, Spring Boot, and Long Warm-Up Applications
 
-### 8.1. Bối cảnh JVM
+### 8.1. JVM Context
 
-Một Java service có thể tăng thời gian startup do:
+A Java service may experience longer startup times due to:
 
-- Classpath lớn, nhiều dependency và cấu hình framework.
-- Hibernate/JPA metadata, connection pool và kiểm tra schema.
-- Nạp certificate/keys hoặc cấu hình bảo mật.
-- Cache warm-up, đọc dữ liệu ban đầu, tạo index cục bộ.
-- Hạn mức CPU thấp dẫn đến class loading và khởi tạo lâu hơn.
-- Node lạnh, network hoặc storage có latency cao.
+- Large classpaths, many dependencies, and framework setup.
+- Hibernate/JPA metadata, connection pools, and schema checks.
+- Loading certificates/keys or security configs.
+- Cache warm-up, initial data reads, local index creation.
+- Low CPU limits slowing class loading and initialization.
+- Cold nodes, slow networks, or high-latency storage.
 
-Cần đo startup theo môi trường gần production, không chỉ laptop. Requests/limits quá thấp có thể khiến khởi tạo chậm bất thường; tăng startup budget mà không xem CPU throttling sẽ chỉ làm vấn đề ít lộ hơn.
+Measure startup in a production-like environment, not just a laptop. Overly tight requests/limits can make startup abnormally slow; raising the startup budget without checking CPU throttling only hides the problem.
 
-### 8.2. Gợi ý phân tách endpoint khi dùng Spring Boot Actuator
+### 8.2. Separating Endpoints With Spring Boot Actuator
 
-Spring Boot Actuator có hỗ trợ health groups cho liveness và readiness khi được bật/cấu hình phù hợp. Các đường dẫn thường gặp là:
+Spring Boot Actuator supports health groups for liveness and readiness when enabled and configured appropriately. Common paths are:
 
 ```text
 /actuator/health/liveness
 /actuator/health/readiness
 ```
 
-Đây **không phải lời hứa** rằng mọi ứng dụng Spring Boot đều có sẵn endpoint đúng đường dẫn đó: còn phụ thuộc version, dependency, cấu hình management port/context path và health probes.
+This is **not a guarantee** that every Spring Boot app exposes those exact paths by default: it depends on version, dependencies, management port/context path config, and health probe settings.
 
-Đối với startup, bạn có thể:
+For startup, you can:
 
-- Viết endpoint riêng `/internal/startup` chỉ chuyển sang thành công sau những bước bắt buộc.
-- Dùng một tín hiệu health đủ đáng tin nếu framework hỗ trợ và được cấu hình đúng.
-- Không tự giả định `/actuator/health/startup` là endpoint mặc định có trên mọi bản Spring Boot.
+- Write a dedicated `/internal/startup` endpoint that returns success only after mandatory steps complete.
+- Use a sufficiently reliable health signal if the framework supports it and is properly configured.
+- Do not assume `/actuator/health/startup` exists by default in every Spring Boot version.
 
-Ví dụ phần probe của Deployment:
+Example Deployment probe section:
 
 ```yaml
 ports:
@@ -832,61 +832,61 @@ livenessProbe:
   failureThreshold: 3
 ```
 
-Đây là **mảnh Pod container spec**, không phải manifest đầy đủ. Cổng management 8081 chỉ hợp lệ nếu ứng dụng thật sự lắng nghe tại đó. Nếu management server độc lập có thể vẫn khỏe khi main HTTP server bị treo, hãy thiết kế readiness kiểm tra đường phục vụ phù hợp, tránh “probe xanh nhưng ứng dụng đỏ”.
+This is a **Pod container spec snippet**, not a complete manifest. Management port 8081 is valid only if the application actually listens there. If an independent management server can stay healthy while the main HTTP server is hung, design readiness to test the actual serving path to avoid "green probe, red app".
 
-### 8.3. Khi nào không nên đợi mọi dữ liệu warm-up xong mới startup?
+### 8.3. When Not to Wait for Every Warm-Up Task Before Passing Startup
 
-Không phải mọi bước warm-up đều bắt buộc:
+Not every warm-up step is mandatory:
 
-- **Bắt buộc:** không thể nhận bất kỳ request nào khi chưa có cấu hình khóa hoặc index chính.
-- **Có thể phục vụ suy giảm:** cache đang lạnh nhưng API vẫn trả đúng từ database với latency cao hơn.
-- **Có thể chạy nền:** tải dữ liệu tùy chọn, xây secondary cache, kết nối đến dịch vụ không thiết yếu.
+- **Mandatory:** cannot handle any request without key configs or primary indexes.
+- **Can serve degraded:** cache is cold, yet the API can still serve accurate results from the database with higher latency.
+- **Can run in background:** loading optional data, building secondary caches, connecting to non-essential services.
 
-Startup probe nên báo thành công khi **đã hoàn tất phần khởi tạo cần thiết**. Readiness và metrics quyết định khi nào nhận traffic đủ chất lượng. Nếu bắt startup chờ mọi tác vụ nền không quan trọng, bạn có thể kéo dài rollout hoặc mất khả năng thay thế Pod nhanh khi node lỗi.
+The startup probe should succeed once **essential initialization finishes**. Readiness and metrics govern when full-quality traffic arrives. Making startup wait for non-critical background jobs can slow rollouts or delay Pod replacement during node failures.
 
-### 8.4. Tránh migration lặp lại theo mỗi replica
+### 8.4. Avoiding Repeated Migrations Per Replica
 
-Một deployment 5 replica nghĩa là 5 Pod có thể khởi động song song. Nếu mỗi Pod tự chạy database migration không có lock/idempotency rồi chờ trong startup, hệ thống có thể:
+A 5-replica Deployment means 5 Pods can start concurrently. If each Pod runs database migrations without locking/idempotency and blocks startup on them, the system may suffer:
 
-- Tranh lock schema.
-- Gây deadlock hoặc timeout.
-- Khởi động chậm bất thường.
-- Cùng restart khi startup budget hết.
-- Tác động đến phiên bản cũ vẫn đang phục vụ trong rolling update.
+- Schema lock contention.
+- Deadlocks or timeouts.
+- Abnormally slow startup.
+- Simultaneous restarts when the startup budget expires.
+- Disruption to the old version still serving during a rolling update.
 
-Nên cân nhắc migration bằng Job hoặc bước release riêng có điều kiện concurrency và schema compatibility rõ ràng. Startup probe không phải công cụ điều phối migration một lần trên toàn cluster.
+Consider running migrations via a Job or a separate release step with explicit concurrency control and schema compatibility. Startup probes are not a cluster-wide one-time migration orchestrator.
 
 ---
 
-## 9. Rolling update, Service và ngân sách khả dụng
+## 9. Rolling Updates, Services, and Availability Budgets
 
-### 9.1. Startup probe ảnh hưởng gì tới rollout?
+### 9.1. How Does a Startup Probe Affect Rollouts?
 
-Khi Deployment đổi image, Kubernetes thường tạo Pod mới theo strategy đã cấu hình. Pod mới có thể:
+When a Deployment updates its image, Kubernetes typically creates new Pods according to the configured strategy. A new Pod may:
 
-1. Được tạo theo Pod template mới.
-2. Chờ scheduler đặt node và runtime tải image.
-3. Chạy init containers nếu có.
-4. Chạy app container.
-5. Vượt qua startup probe.
-6. Vượt qua readiness probe và các điều kiện readiness khác.
-7. Được tính vào các replica `Ready`/`Available` theo quy tắc controller.
+1. Be created from the new Pod template.
+2. Wait for the scheduler to assign a node and the runtime to pull the image.
+3. Run init containers if present.
+4. Start the app container.
+5. Pass the startup probe.
+6. Pass the readiness probe and any other readiness conditions.
+7. Count toward `Ready`/`Available` replicas per controller rules.
 
-**Deployment rollout thành công không chỉ dựa vào HTTP startup.** `startupProbe` thành công mới mở khóa các probe bình thường; app vẫn có thể thất bại readiness do phụ thuộc hoặc lỗi nghiệp vụ.
+**Deployment rollout success does not rely on HTTP startup alone.** Passing `startupProbe` merely unlocks normal probes; the app can still fail readiness due to dependencies or business errors.
 
-### 9.2. Ba ngân sách thời gian khác nhau
+### 9.2. Three Different Time Budgets
 
-| Cơ chế | Tính thời gian của việc gì? | Hệ quả khi hết |
+| Mechanism | What Duration Does It Measure? | Effect When Exhausted |
 | --- | --- | --- |
-| `startupProbe` budget | Thời gian app container cần để startup thành công | Kubelet kết thúc/restart container khi đủ failures |
-| `progressDeadlineSeconds` của Deployment | Giới hạn thời gian mà Deployment chờ nhận biết tiến độ rollout theo controller | Có thể đặt condition `Progressing=False`, reason `ProgressDeadlineExceeded`; **không tự rollback** |
-| `terminationGracePeriodSeconds` của Pod | Thời gian cho graceful termination khi Pod/container cần kết thúc | Sau grace period, tiến trình có thể bị cưỡng bức kết thúc |
+| `startupProbe` budget | Time the app container has to pass startup | Kubelet terminates/restarts container after enough failures |
+| Deployment `progressDeadlineSeconds` | Time the Deployment waits to observe rollout progress per controller | May set `Progressing=False`, reason `ProgressDeadlineExceeded`; **does not auto-rollback** |
+| Pod `terminationGracePeriodSeconds` | Time for graceful termination when a Pod/container stops | After grace period, processes may be force-killed |
 
-Các ngân sách trên **không thay thế nhau**. `progressDeadlineSeconds` lớn không ngăn kubelet restart container do startup failure. Ngược lại, startup budget lớn không ngăn Deployment báo rollout không tiến triển khi deadline không phù hợp.
+These budgets **do not replace one another**. A large `progressDeadlineSeconds` does not stop the kubelet from restarting a container on startup failure. Conversely, a large startup budget does not stop the Deployment from reporting stalled rollout progress if its deadline is unsuitable.
 
-### 9.3. `maxUnavailable`, `maxSurge` và Pod cũ
+### 9.3. `maxUnavailable`, `maxSurge`, and Old Pods
 
-Để giảm gián đoạn:
+To reduce disruption:
 
 ```yaml
 strategy:
@@ -896,36 +896,36 @@ strategy:
     maxUnavailable: 0
 ```
 
-Đoạn này cho phép tạo thêm Pod mới trong giới hạn surge và yêu cầu giữ số Pod khả dụng theo chiến lược, **khi capacity và điều kiện cho phép**. Nếu Pod mới mất vài phút để startup, Pod cũ có thể phải được giữ lại lâu hơn. Nhưng nếu cluster không đủ tài nguyên cho surge, rollout có thể chậm hoặc chờ capacity.
+This allows creating extra Pods within the surge limit and maintains available Pods per the strategy, **when capacity and conditions permit**. If new Pods take several minutes to start, old Pods may have to stay up longer. However, if the cluster lacks resources for surge, the rollout may slow down or wait for capacity.
 
-Trên hệ thống có yêu cầu HA:
+On systems with HA requirements:
 
-- Đo thời gian startup P95/P99 sau khi node lạnh và image chưa được cache.
-- Cân nhắc `minReadySeconds` nếu muốn Pod duy trì trạng thái Ready một khoảng trước khi được tính Available.
-- Bảo đảm resource requests/limits có cơ sở.
-- Xem PodDisruptionBudget như một phần kiểm soát gián đoạn chủ động, **không** là đảm bảo tránh mọi downtime.
-- Đo SLI/SLO sau rollout, không chỉ dựa vào `kubectl rollout status`.
+- Measure P95/P99 startup times on cold nodes with uncached images.
+- Consider `minReadySeconds` if a Pod must stay Ready for a period before being counted Available.
+- Ensure resource requests/limits are evidence-based.
+- Treat PodDisruptionBudget as part of voluntary disruption control, **not** a guarantee against all downtime.
+- Measure SLIs/SLOs during and after rollout, not just `kubectl rollout status`.
 
-### 9.4. Service không biết endpoint có hợp lý về nghiệp vụ hay không
+### 9.4. Services Do Not Know Whether Endpoints Are Business-Valid
 
-Service thường chọn Pod dựa trên labels/EndpointSlice và readiness. Khi startup chưa xong, container chưa được xem là sẵn sàng phục vụ nên Pod chưa nên nhận traffic qua cơ chế Service thông thường.
+Services generally select Pods via labels/EndpointSlices and readiness. While startup has not finished, the container is not considered ready to serve, so the Pod should not receive traffic through normal Service routing.
 
-Nhưng:
+However:
 
-- Một probe `/ready` trả 200 sai ngữ nghĩa vẫn có thể đưa Pod chưa đủ năng lực vào traffic.
-- Các cách truy cập trực tiếp Pod IP, port-forward hoặc chính sách endpoint đặc thù không nhất thiết có hành vi giống Service bình thường.
-- Một số thiết lập `publishNotReadyAddresses` hoặc controller chuyên dụng có thể làm thay đổi semantics.
-- Load balancer/Ingress có thêm health check và độ trễ cập nhật riêng.
+- A semantically broken `/ready` probe returning 200 can still admit an unready Pod to traffic.
+- Direct Pod IP access, port-forwarding, or special endpoint policies do not necessarily match normal Service behavior.
+- Settings like `publishNotReadyAddresses` or custom controllers can alter semantics.
+- Load balancers/Ingresses introduce their own health checks and update latencies.
 
-Do đó cần test đường request thật: Client → Ingress/Gateway/Service → Pod → dependency.
+Therefore, test the real request path: Client → Ingress/Gateway/Service → Pod → dependency.
 
 ---
 
-## 10. Startup probe trong Pod nhiều container
+## 10. Startup Probes in Multi-Container Pods
 
-Một Pod có thể có app, proxy và agent hỗ trợ. **Probe được khai báo ở cấp container**, không có một `startupProbe` chung cho toàn bộ Pod.
+A Pod can contain an app, a proxy, and helper agents. **Probes are configured at the container level**; there is no single Pod-wide `startupProbe`.
 
-Ví dụ:
+Example:
 
 ```yaml
 spec:
@@ -951,102 +951,102 @@ spec:
         periodSeconds: 5
 ```
 
-Đây là **đoạn minh họa cấu trúc**, image `example.invalid` không dùng để chạy. Một số điểm quan trọng:
+This is a **structural illustration snippet**; `example.invalid` is not runnable. Important points:
 
-1. Startup probe của `app` chỉ điều khiển thời điểm liveness/readiness của **container `app`** được kích hoạt.
-2. Readiness của `proxy` có vòng riêng; nó không tự đợi startup probe của `app` nếu không thiết kế phối hợp.
-3. Pod được xem xét Ready từ **trạng thái các container và các điều kiện readiness liên quan**; một container chưa ready có thể khiến Pod không Ready.
-4. Hai container trong cùng Pod thường chia sẻ Pod IP/network namespace; tránh cấu hình cả hai cùng bind địa chỉ/cổng.
-5. Nếu cần thứ tự startup chặt hơn, cân nhắc init container hoặc native sidecar/restartable init container theo khả năng cluster, cùng retry/readiness.
+1. `app`'s startup probe controls only when **container `app`'s** liveness/readiness probes activate.
+2. `proxy`'s readiness runs on its own cycle; it does not automatically wait for `app`'s startup probe unless coordinated by design.
+3. Pod readiness derives from **container states and applicable readiness conditions**; one unready container can keep the Pod unready.
+4. Containers in the same Pod typically share a Pod IP/network namespace; avoid configuring two containers to bind the same address/port.
+5. If stricter startup ordering is needed, consider init containers or native sidecars/restartable init containers as supported by the cluster, alongside retries/readiness.
 
-### 10.1. Probe “đúng container, đúng port”
+### 10.1. Probing the "Right Container, Right Port"
 
-Các HTTP/TCP probes được kubelet thực thi hướng tới địa chỉ Pod/port tương ứng theo cấu hình, không phải yêu cầu tự động đi qua Service. Trong Pod nhiều container, **cùng network namespace** làm việc “port này thuộc container nào” trở thành quy ước của ứng dụng. Chỉ tên `containerPort` không buộc tiến trình tương ứng đang lắng nghe thật.
+HTTP/TCP probes executed by the kubelet target the configured Pod address/port directly, rather than routing through a Service. In multi-container Pods, the **shared network namespace** makes "which container owns this port" an application convention. Declaring `containerPort` alone does not enforce which process listens there.
 
-Ví dụ proxy phục vụ request người dùng trên port 15000 và app lắng nghe 8080. Nếu startup probe của app kiểm tra 15000 rồi proxy sẵn sàng trước, kubelet có thể kết luận **app đã startup** dù app còn đang khởi tạo. Hãy chọn endpoint và cổng mang tín hiệu thật của container cần kiểm tra.
+For example, suppose a proxy serves user requests on port 15000 and the app listens on 8080. If `app`'s startup probe checks 15000 and the proxy becomes ready first, the kubelet may conclude **app has started** while the app is still initializing. Pick endpoints and ports carrying the genuine signal of the target container.
 
-### 10.2. Init container và sidecar
+### 10.2. Init Containers and Sidecars
 
-- **Init container thông thường:** phải hoàn tất trước app. Startup probe app không thể kiểm tra trong khi init chưa xong.
-- **Sidecar thông thường trong `containers[]`:** có vòng đời app container và probe riêng.
-- **Restartable init/native sidecar:** có quy tắc startup, readiness, shutdown riêng; cần kiểm tra API/schema cluster cụ thể.
-- **Ephemeral container:** dành cho debug, không thay thế startup probe của workload production.
+- **Standard init containers:** must finish before app containers start. App startup probes cannot run until init completes.
+- **Standard sidecars in `containers[]`:** share the app container lifecycle with their own probes.
+- **Restartable init/native sidecars:** have distinct startup, readiness, and shutdown rules; check your specific cluster API/schema.
+- **Ephemeral containers:** meant for debugging, not as replacements for workload startup probes in production.
 
-Trong Job, tránh helper chạy vô hạn kiểu app container thường nếu nó có thể ngăn Job hoàn thành; đó là bài toán lifecycle khác với startup probe.
+In Jobs, avoid infinite helper containers configured as standard app containers if they can prevent Job completion; that is a different lifecycle problem than startup probes.
 
 ---
 
-## 11. Troubleshooting khi startup probe liên tục thất bại
+## 11. Troubleshooting When Startup Probes Keep Failing
 
-### 11.1. Quy trình khoanh vùng theo bằng chứng
+### 11.1. Evidence-Based Isolation Procedure
 
-Khi Pod không Ready hoặc container restart:
+When a Pod is not Ready or containers restart:
 
-1. **Pod đã được gán node chưa?** Nếu `Pending` với `FailedScheduling`, kiểm tra capacity, taints/tolerations, affinity hoặc volume, không chỉnh probe vội.
-2. **Image đã được tải chưa?** `ErrImagePull`/`ImagePullBackOff` thuộc image/registry/credential và network node.
-3. **Init đã hoàn thành chưa?** `Init:CrashLoopBackOff` cần xem init logs/Events.
-4. **Container đã chạy và đang bị probe thất bại?** Đọc Pod Events, probe path/port/type/timeout và app logs.
-5. **Có `OOMKilled`, lỗi exit code hoặc panic không?** Kiểm tra memory requests/limits, resource usage, config và stack trace.
-6. **Ứng dụng thật sự đang khởi động chậm hay bị kẹt?** Đối chiếu timestamps trong logs, progress markers và dependency.
-7. **Sau startup, readiness có đạt không?** Nếu startup success nhưng Pod chưa Ready, tập trung readiness và dependency.
-8. **Đang xảy ra trong rollout?** Đọc Deployment conditions, số replica Available và `progressDeadlineSeconds`.
+1. **Has the Pod been assigned a node?** If `Pending` with `FailedScheduling`, check capacity, taints/tolerations, affinity, or volumes before touching probes.
+2. **Was the image pulled?** `ErrImagePull`/`ImagePullBackOff` belongs to image/registry/credentials and node networking.
+3. **Did init finish?** `Init:CrashLoopBackOff` requires reading init logs/Events.
+4. **Did the container start and fail probes?** Read Pod Events, probe path/port/type/timeout, and app logs.
+5. **Is there `OOMKilled`, a non-zero exit code, or a panic?** Check memory requests/limits, resource usage, config, and stack traces.
+6. **Is the app genuinely starting slowly or stuck?** Compare log timestamps, progress markers, and dependencies.
+7. **After startup passes, does readiness succeed?** If startup succeeds yet the Pod stays unready, focus on readiness and dependencies.
+8. **Is it happening during a rollout?** Read Deployment conditions, Available replicas, and `progressDeadlineSeconds`.
 
-### 11.2. Bộ lệnh quan sát
+### 11.2. Observation Commands
 
 ```bash
 kubectl -n startup-probe-lab get deployment,pods -o wide
 kubectl -n startup-probe-lab describe deployment slow-api
 kubectl -n startup-probe-lab get events --sort-by=.lastTimestamp
 
-# Chọn tên Pod thực tế:
+# Pick the actual Pod name:
 kubectl -n startup-probe-lab get pods -l app=slow-api
-kubectl -n startup-probe-lab describe pod TEN_POD_THUC_TE
+kubectl -n startup-probe-lab describe pod ACTUAL_POD_NAME
 
-# Log container hiện tại và trước đó (nếu có)
-kubectl -n startup-probe-lab logs TEN_POD_THUC_TE \
+# Current and previous container logs (if available)
+kubectl -n startup-probe-lab logs ACTUAL_POD_NAME \
   -c api --timestamps --tail=100
 
-kubectl -n startup-probe-lab logs TEN_POD_THUC_TE \
+kubectl -n startup-probe-lab logs ACTUAL_POD_NAME \
   -c api --previous --timestamps --tail=100
 ```
 
-Nếu có Metrics Server và quyền phù hợp:
+If Metrics Server is installed and permissions allow:
 
 ```bash
 kubectl top pods -n startup-probe-lab
 kubectl top nodes
 ```
 
-`kubectl top` **không luôn có sẵn**; nó phụ thuộc Metrics API. Với ứng dụng Java nên bổ sung metrics GC, heap, CPU throttling, thời gian startup, số lần khởi động lại và trạng thái connection pool từ công cụ quan sát của hệ thống.
+`kubectl top` **is not always available**; it depends on the Metrics API. For Java apps, supplement with GC metrics, heap, CPU throttling, startup duration, restart counts, and connection pool metrics from your observability tools.
 
-### 11.3. Bảng triệu chứng → nguyên nhân cần kiểm tra
+### 11.3. Symptom → Likely Cause Table
 
-| Triệu chứng | Nghi vấn đầu tiên | Việc nên làm |
+| Symptom | First Suspect | Recommended Action |
 | --- | --- | --- |
-| `Startup probe failed: connection refused` | HTTP server chưa mở, sai cổng/bind address, ứng dụng crash | Đối chiếu timestamps startup, port và lệnh chạy |
-| `Startup probe failed: HTTP probe failed with statuscode: 503` | Endpoint chưa cho phép startup hoặc dependency chưa đáp ứng | Xem logic endpoint và bước đang chờ |
-| Probe timeout | Handler quá chậm, CPU throttling, node quá tải hoặc network | Đo độ trễ, kiểm tra `timeoutSeconds`, resources |
-| `CrashLoopBackOff` sau nhiều startup failures | Cửa sổ startup thiếu hoặc ứng dụng kẹt thật | `describe pod`, `logs --previous`, so thời gian startup |
-| `OOMKilled` | Tiến trình vượt giới hạn memory hoặc node pressure | Xem resource limits/usage/heap, không chỉ tăng probe threshold |
-| `ErrImagePull`/`ImagePullBackOff` | Không tải được image | Kiểm tra registry, image ref, Secret và node network |
-| `Init:CrashLoopBackOff` | Init script/container lỗi | Đọc init logs và Events, không sửa startup probe của app |
-| Startup đã pass nhưng Pod chưa Ready | Readiness probe/Pod conditions/dependency | `containerStatuses`, readiness và Service endpoints |
-| Pod Ready nhưng request người dùng lỗi | Probe thiếu ngữ nghĩa, Service/Ingress/app/dependency | Test đường request thật, logs/traces/SLI |
-| Rollout `ProgressDeadlineExceeded` | Deployment không tiến triển đủ nhanh | Đối chiếu capacity, startup, readiness, `progressDeadlineSeconds` |
-| Pod mới không bao giờ schedule | Thiếu node, taint/affinity/quota | Xem `FailedScheduling`, không quy cho startup probe |
-| Startup P99 tăng đột ngột sau release | Image, config, warm-up, CPU, I/O, dependency | So diff release, runtime metrics, profiling startup |
+| `Startup probe failed: connection refused` | HTTP server not open yet, wrong port/bind address, app crashed | Cross-check startup timestamps, port, and command |
+| `Startup probe failed: HTTP probe failed with statuscode: 503` | Endpoint not yet permitting startup or dependency unmet | Check endpoint logic and what step is waiting |
+| Probe timeout | Slow handler, CPU throttling, overloaded node, or network | Measure latency, inspect `timeoutSeconds` and resources |
+| `CrashLoopBackOff` after startup failures | Startup window too short or app genuinely hung | `describe pod`, `logs --previous`, compare startup duration |
+| `OOMKilled` | Process exceeded memory limit or node pressure | Check resource limits/usage/heap; do not merely raise probe threshold |
+| `ErrImagePull`/`ImagePullBackOff` | Unable to pull image | Check registry, image ref, Secret, and node network |
+| `Init:CrashLoopBackOff` | Init script/container failed | Read init logs and Events; do not tune app startup probe |
+| Startup passed yet Pod is NotReady | Readiness probe / Pod conditions / dependency | Inspect `containerStatuses`, readiness, and Service endpoints |
+| Pod Ready yet user requests fail | Probe lacks semantics, Service/Ingress/app/dependency issue | Test real request path, logs/traces/SLIs |
+| Rollout `ProgressDeadlineExceeded` | Deployment not progressing fast enough | Check capacity, startup, readiness, `progressDeadlineSeconds` |
+| New Pod never schedules | Insufficient nodes, taints/affinity/quota | Read `FailedScheduling`; do not blame startup probe |
+| Startup P99 spikes suddenly after release | Image, config, warm-up, CPU, I/O, dependency | Diff release, runtime metrics, startup profiling |
 
-Bảng gợi ý **ưu tiên điều tra**, không kết luận chắc chắn. Một HTTP 503 có thể là tình trạng startup hợp lệ hoặc do ứng dụng lỗi kéo dài; cần bằng chứng từ logs/metrics.
+This table guides **investigation priority**, not definitive conclusions. An HTTP 503 may be legitimate startup behavior or a prolonged app bug; gather evidence from logs/metrics.
 
-### 11.4. Tại sao `CrashLoopBackOff` không phải một Pod phase?
+### 11.4. Why `CrashLoopBackOff` Is Not a Pod Phase
 
-Kubernetes có Pod phase như `Pending`, `Running`, `Succeeded`, `Failed`, `Unknown`; `CrashLoopBackOff` thường xuất hiện là **lý do container đang chờ** được hiển thị qua lệnh `kubectl get pods`. Vì vậy đọc cả:
+Kubernetes defines Pod phases such as `Pending`, `Running`, `Succeeded`, `Failed`, and `Unknown`; `CrashLoopBackOff` typically appears as a **container waiting reason** shown by `kubectl get pods`. Read both:
 
 ```bash
-kubectl -n startup-probe-lab get pod TEN_POD_THUC_TE -o yaml
+kubectl -n startup-probe-lab get pod ACTUAL_POD_NAME -o yaml
 ```
 
-và tìm:
+and check:
 
 ```text
 status.containerStatuses[].state
@@ -1056,135 +1056,135 @@ status.containerStatuses[].started
 status.containerStatuses[].ready
 ```
 
-Không nhầm `phase=Running` với `Ready=True`, cũng không nhầm số lần probe fail với số lần container restart.
+Do not confuse `phase=Running` with `Ready=True`, nor confuse probe failure counts with container restart counts.
 
 ---
 
-## 12. Tình huống thực tế và cách thiết kế
+## 12. Real-World Scenarios and Design Patterns
 
-### 12.1. Spring Boot mất 80 giây ở node lạnh
+### 12.1. Spring Boot Takes 80 Seconds on a Cold Node
 
-**Bối cảnh:** Lần chạy trên laptop 15 giây, nhưng production startup P99 ~80 giây sau khi đổi node/image.
+**Context:** Runs take 15 seconds on a laptop, yet production startup P99 reaches ~80 seconds after node/image changes.
 
-- Đặt startup budget dựa trên phân bố production, chẳng hạn ~120 giây và theo dõi lại.
-- Đo CPU throttling, heap, GC, class loading và thời gian khởi tạo bean.
-- Dùng HTTP endpoint startup có ý nghĩa; không chỉ kiểm tra TCP mở nếu Spring context còn chưa sẵn sàng.
-- Đặt readiness cho trạng thái phục vụ request; liveness không phụ thuộc database outage ngắn.
-- Đánh giá Deployment rollout deadline và availability budget theo số replicas.
+- Set the startup budget based on production distribution, e.g., ~120 seconds, and monitor continuously.
+- Measure CPU throttling, heap, GC, class loading, and bean initialization times.
+- Use a meaningful HTTP startup endpoint; do not rely solely on TCP port open if the Spring context is not ready yet.
+- Configure readiness for request serving; keep liveness independent of short database outages.
+- Evaluate Deployment rollout deadlines and availability budgets against replica counts.
 
-**Không nên:** cấu hình liveness 3 lần × 5 giây rồi restart ứng dụng 80 giây một cách lặp lại.
+**Avoid:** setting liveness 3 × 5 seconds and repeatedly restarting an 80-second app.
 
-### 12.2. AI inference service cần tải model 3 phút
+### 12.2. AI Inference Service Needs 3 Minutes to Load a Model
 
-**Bối cảnh:** Container chạy rồi tải model từ object storage, kiểm tra checksum, đưa model vào bộ nhớ, mới bắt đầu phục vụ.
+**Context:** Container starts, downloads a model from object storage, verifies checksums, loads it into memory, and only then begins serving.
 
-- Nếu công việc tải model là phần startup bắt buộc của cùng process, startup probe có thể có ngân sách dài phù hợp.
-- Cần đo thời gian tải, cỡ model, băng thông, RAM/GPU và lỗi credentials.
-- Cân nhắc init container hoặc volume cache để tách bước fetch model khi có lợi.
-- Readiness chỉ pass khi model đã sẵn sàng phục vụ inference.
-- Liveness phải phân biệt model đang tải với process deadlock; startup probe bảo vệ giai đoạn trước khi hoàn tất.
+- If downloading the model is a mandatory startup step of the same process, the startup probe can have an appropriately long budget.
+- Measure download time, model size, bandwidth, RAM/GPU, and credential errors.
+- Consider an init container or volume cache to decouple model fetching where beneficial.
+- Readiness should pass only once the model is loaded and ready for inference.
+- Liveness must distinguish model loading from process deadlock; the startup probe shields the loading phase beforehand.
 
-**Không nên:** cứ tăng startup budget nếu lỗi thực sự là `OOMKilled` do model vượt giới hạn bộ nhớ.
+**Avoid:** endlessly extending the startup budget if the real error is `OOMKilled` from the model exceeding memory limits.
 
-### 12.3. API phụ thuộc database chập chờn
+### 12.3. API With a Flaky Database Dependency
 
-**Bối cảnh:** API đã khởi chạy nhưng database tạm mất kết nối sau đó.
+**Context:** The API has already started, then the database temporarily loses connectivity later.
 
-- Startup probe nên thành công khi trạng thái khởi tạo bắt buộc đã hoàn tất.
-- Readiness có thể chuyển `False` nếu API không thể phục vụ hợp lý.
-- Liveness nên tiếp tục thành công nếu API có thể retry và hồi phục khi database trở lại.
-- Quan sát business errors, circuit breaker và connection retries.
+- Startup probe should succeed once mandatory initialization finishes.
+- Readiness can become `False` if the API cannot reasonably serve requests.
+- Liveness should keep succeeding if the API can retry and recover once the database returns.
+- Monitor business errors, circuit breakers, and connection retries.
 
-**Không nên:** restart toàn bộ replicas vì liveness endpoint gọi query vào database đang outage; hành vi đó thường gây restart storm.
+**Avoid:** restarting all replicas because a liveness endpoint queries an unavailable database; that typically triggers a restart storm.
 
-### 12.4. Startup probe thành công nhưng app chưa thật sự sẵn sàng
+### 12.4. Startup Probe Succeeds Before the App Is Truly Ready
 
-**Bối cảnh:** `/startup` trả 200 ngay khi HTTP server bind, nhưng background index còn xây 2 phút; `/ready` cũng trả 200 quá sớm.
+**Context:** `/startup` returns 200 as soon as the HTTP server binds, while background indexing takes 2 more minutes; `/ready` also returns 200 too soon.
 
-Hậu quả: Pod được đưa vào Service endpoint và bắt đầu nhận request gây lỗi. Đây không phải bug của Kubernetes; endpoint được định nghĩa chưa đúng.
+Consequence: the Pod joins Service endpoints and begins receiving failing requests. This is not a Kubernetes bug; the endpoints were defined inaccurately.
 
-Cách sửa:
+How to fix:
 
-- Xác định index là bước startup **bắt buộc** hay chỉ ảnh hưởng một phần chức năng.
-- Nếu bắt buộc: trì hoãn startup success cho tới khi nó hoàn tất, hoặc thiết kế readiness còn `False` trong lúc chưa sẵn sàng.
-- Nếu chỉ ảnh hưởng một số route: cân nhắc phục vụ suy giảm, điều hướng và metrics phù hợp.
-- Kiểm thử request thật trong lúc rollout trên node lạnh.
+- Determine whether indexing is a **mandatory** startup step or only affects part of the functionality.
+- If mandatory: delay startup success until it finishes, or keep readiness `False` while unready.
+- If partial: consider degraded serving, routing, and appropriate metrics.
+- Test live requests during rollouts on cold nodes.
 
-### 12.5. Deployment có 10 replica, mỗi Pod startup 2 phút
+### 12.5. 10-Replica Deployment With 2-Minute Pod Startup
 
-**Bối cảnh:** Rollout image mới, mỗi replica cần warm-up dài; cluster có ít capacity.
+**Context:** Rolling out a new image where each replica needs long warm-up; the cluster has tight capacity.
 
-- Với `maxSurge` quá cao, nhiều Pod mới cùng warm-up có thể tranh CPU/I/O và làm startup kéo dài hơn.
-- Với `maxUnavailable` quá cao, số Pod cũ phục vụ traffic có thể giảm trước khi Pod mới Ready.
-- Xác định resource requests, surge, quota, PodDisruptionBudget và node autoscaling.
-- Dùng `progressDeadlineSeconds` phù hợp và theo dõi rollout thực tế.
-- Đo startup latency trên các đợt concurrent startup, không chỉ một Pod đơn lẻ.
+- With `maxSurge` too high, many new Pods warming up concurrently can contend for CPU/I/O and stretch startup even longer.
+- With `maxUnavailable` too high, serving old Pods may drop before new Pods become Ready.
+- Evaluate resource requests, surge, quotas, PodDisruptionBudgets, and node autoscaling.
+- Use a suitable `progressDeadlineSeconds` and monitor live rollout progress.
+- Measure startup latency under concurrent startup waves, not just for a single Pod.
 
-**Không nên:** chỉ tăng `failureThreshold` rồi bỏ qua vấn đề capacity hoặc đồng thời làm database/cache quá tải.
+**Avoid:** simply bumping `failureThreshold` while ignoring capacity limits or overloading shared databases/caches simultaneously.
 
 ---
 
-## 13. Vận hành an toàn và kiểm thử trước production
+## 13. Safe Operations and Pre-Production Testing
 
-### 13.1. Checklist triển khai startup probe
+### 13.1. Startup Probe Deployment Checklist
 
-| Hạng mục | Điều cần xác nhận |
+| Item | What to Confirm |
 | --- | --- |
-| **Endpoint** | `/startup` chỉ pass sau các bước khởi tạo bắt buộc, không trả 200 sai |
-| **Tham số** | Budget đủ cho P99 startup hợp lệ, vẫn giới hạn thời gian kẹt |
-| **Timeout** | Endpoint nhẹ và `timeoutSeconds` chịu được biến động hợp lý |
-| **Readiness** | Phản ánh năng lực nhận traffic sau startup và khi dependency thay đổi |
-| **Liveness** | Chỉ restart với tình trạng có lý do phục hồi nhờ restart |
-| **Resources** | CPU/memory requests/limits phù hợp lúc startup, không OOM/throttling quá mức |
-| **Init containers** | Việc setup hoàn thành đúng trước app; không chạy migration trùng |
-| **Multi-container** | Probes đúng container/port; Pod readiness phản ánh toàn bộ đường phục vụ |
-| **Rolling update** | Capacity, `maxSurge`, `maxUnavailable`, `progressDeadlineSeconds` phù hợp |
-| **Observability** | Có log mốc startup, duration metric, Events, restart count và alert |
-| **Failure testing** | Thử startup chậm, endpoint luôn 503, sai port, OOM, dependency tạm lỗi |
-| **Security** | Health endpoint không lộ secret, thông tin nội bộ nhạy cảm hoặc hành động quản trị |
+| **Endpoint** | `/startup` passes only after mandatory initialization, never returning a false 200 |
+| **Parameters** | Budget covers P99 valid startup while still bounding hangs |
+| **Timeout** | Endpoint is lightweight and `timeoutSeconds` tolerates normal variance |
+| **Readiness** | Reflects traffic-handling ability post-startup and across dependency changes |
+| **Liveness** | Triggers restarts only when restarting can realistically aid recovery |
+| **Resources** | Startup CPU/memory requests/limits avoid OOM and excessive throttling |
+| **Init containers** | Setup finishes before app; avoid duplicate migrations |
+| **Multi-container** | Probes target the right container/port; Pod readiness reflects full serving path |
+| **Rolling update** | Capacity, `maxSurge`, `maxUnavailable`, `progressDeadlineSeconds` aligned |
+| **Observability** | Startup milestone logs, duration metrics, Events, restart counts, and alerts |
+| **Failure testing** | Test slow startup, persistent 503 endpoint, wrong port, OOM, transient dependency loss |
+| **Security** | Health endpoints do not expose secrets, sensitive internals, or admin actions |
 
-### 13.2. Không gắn hành động có side effect vào mỗi lần probe
+### 13.2. Never Attach Side Effects to Probe Calls
 
-Probe được gọi lặp lại. Endpoint `/startup` **không nên**:
+Probes run repeatedly. `/startup` **should not**:
 
-- Chạy database migration mỗi lần được gọi.
-- Gửi email, ghi đơn hàng hoặc cập nhật transaction.
-- Thực hiện đăng nhập qua API bên ngoài không cần thiết.
-- Tạo tài nguyên cloud hoặc tự sửa cấu hình.
-- Tải dữ liệu khổng lồ vào bộ nhớ trên mỗi lần kiểm tra.
+- Execute database migrations on every call.
+- Send emails, record orders, or mutate transactions.
+- Perform unnecessary external API logins.
+- Provision cloud resources or mutate configuration.
+- Load huge datasets into memory on every check.
 
-Probe tốt là phép kiểm tra **nhanh, đủ nhẹ, ít side effect, có ngữ nghĩa rõ ràng**.
+A good probe is **fast, lightweight, side-effect-free, and semantically clear**.
 
-### 13.3. Dùng số liệu thay cho một ngưỡng “kinh nghiệm”
+### 13.3. Use Measurements Instead of Rules of Thumb
 
-Thu thập `startup_duration_seconds` (hoặc metric tương đương) theo:
+Collect `startup_duration_seconds` (or equivalent metrics) broken down by:
 
-- Phiên bản image.
-- Node class/CPU architecture.
-- Cold start và warm start.
-- Kích thước dữ liệu/model/cache.
-- Mức đồng thời khi rollout.
-- Tình trạng dependency và I/O.
+- Image version.
+- Node class / CPU architecture.
+- Cold start vs. warm start.
+- Data/model/cache sizes.
+- Rollout concurrency.
+- Dependency and I/O health.
 
-Nếu P99 startup tăng đột biến, điều tra nguyên nhân thay vì tự động tăng threshold mãi. Một startup chậm bất thường có thể là tín hiệu bug hoặc chi phí vận hành không còn chấp nhận được.
+If P99 startup spikes unexpectedly, investigate the root cause instead of endlessly bumping thresholds. An abnormally slow startup can signal a regression or unacceptable operational cost.
 
-### 13.4. Tác động của HPA và autoscaling node
+### 13.4. Interaction With HPA and Node Autoscaling
 
-HPA thay đổi **số Pod**, không làm một container bên trong Pod khởi động nhanh hơn. Khi tải tăng mạnh, nhiều Pod mới cùng startup lâu có thể làm capacity phục vụ chưa tăng ngay. Cần:
+HPA changes **Pod count**, not how fast an individual container starts. Under sharp load spikes, many slow-starting Pods mean serving capacity lags behind demand. You should:
 
-- Giữ một lượng replicas sẵn sàng đủ cho tải bình thường.
-- Theo dõi thời gian HPA tạo Pod đến lúc Pod `Ready`.
-- Cân nhắc tải lên backend khi nhiều Pod cùng warm-up.
-- Kiểm tra node autoscaling/quota nếu Pod mới `Pending`.
-- Không tính số replica `desired` là capacity đã sẵn sàng.
+- Keep enough ready baseline replicas for normal traffic.
+- Track time from HPA Pod creation to `Ready`.
+- Account for backend load when multiple Pods warm up concurrently.
+- Check node autoscaling/quotas if new Pods sit `Pending`.
+- Never treat `desired` replicas as ready serving capacity.
 
-Startup probe giúp Pod mới không bị restart nhầm, nhưng **không thay thế capacity planning**.
+Startup probes prevent new Pods from being restarted prematurely, yet **do not replace capacity planning**.
 
 ---
 
-## 14. Dọn tài nguyên bài thực hành
+## 14. Lab Resource Cleanup
 
-Sau khi kết thúc, xác nhận đúng context và namespace chỉ chứa dữ liệu thử nghiệm:
+When finished, confirm the context and that the namespace holds only lab resources:
 
 ```bash
 kubectl config current-context
@@ -1192,104 +1192,104 @@ kubectl -n startup-probe-lab get all
 kubectl -n startup-probe-lab get persistentvolumeclaims
 ```
 
-Nếu namespace chỉ dành cho lab và không có dữ liệu cần giữ:
+If the namespace is dedicated solely to the lab and holds nothing to preserve:
 
 ```bash
 kubectl delete namespace startup-probe-lab
 ```
 
-Lệnh này xóa các tài nguyên namespaced bên trong theo cơ chế Kubernetes; `kubectl get all` **không liệt kê hết mọi loại tài nguyên**. Không sử dụng trên namespace chung, staging/production hoặc nơi có PVC/Secret quan trọng.
+This deletes all namespaced resources inside per Kubernetes semantics; `kubectl get all` **does not list every resource type**. Never run this on shared namespaces, staging/production, or anywhere holding important PVCs/Secrets.
 
 ---
 
-## 15. Câu hỏi tự đánh giá
+## 15. Self-Assessment Questions
 
-**1. Vì sao Java API cần 60 giây startup có thể rơi vào `CrashLoopBackOff` dù image không lỗi?**
+**1. Why can a Java API needing 60 seconds to start fall into `CrashLoopBackOff` even with a valid image?**
 
-Vì liveness probe được phép kết thúc container trước khi API hoàn thành startup. Startup probe có budget hợp lý giúp trì hoãn liveness/readiness trong giai đoạn đó.
+Because a liveness probe is allowed to terminate the container before the API finishes starting up. A startup probe with an adequate budget holds off liveness/readiness during that period.
 
-**2. Khi `startupProbe` thành công, nó có tiếp tục chạy để kiểm tra ứng dụng định kỳ không?**
+**2. Once `startupProbe` succeeds, does it keep running periodically to monitor the app?**
 
-Không trong lần chạy container đó. Liveness và readiness đảm nhiệm giai đoạn vận hành; sau một lần restart, startup probe được áp dụng lại.
+Not during that container run. Liveness and readiness take over operational monitoring; after a restart, the startup probe runs again.
 
-**3. Startup probe thất bại hai lần trong ngưỡng 12 có nghĩa container đã restart chưa?**
+**3. If a startup probe fails twice out of a threshold of 12, has the container restarted?**
 
-Không. Kubelet tiếp tục thử; cần vượt ngưỡng thất bại theo cấu hình mới dẫn tới phản ứng kết thúc/restart. Hãy xem Events và `restartCount`.
+No. The kubelet keeps probing; only exceeding the configured failure threshold triggers termination/restart. Verify with Events and `restartCount`.
 
-**4. `periodSeconds: 5`, `failureThreshold: 18` có nghĩa chính xác Pod bị kill ở giây 90 không?**
+**4. Do `periodSeconds: 5` and `failureThreshold: 18` mean the Pod is guaranteed to be killed at second 90?**
 
-Không. Khoảng 90 giây là ước lượng; initial delay, probe duration, kubelet scheduling và các chi tiết khác ảnh hưởng thời điểm thực.
+No. Roughly 90 seconds is an estimate; initial delay, probe duration, kubelet scheduling, and other details affect exact timing.
 
-**5. Tại sao startup probe không sửa được `ImagePullBackOff`?**
+**5. Why can't a startup probe fix `ImagePullBackOff`?**
 
-Container chưa chạy nên kubelet chưa có tiến trình để probe. Cần sửa image reference, registry, quyền kéo image hoặc mạng node.
+The container has not started yet, so the kubelet has no running process to probe. Fix the image reference, registry, pull permissions, or node networking.
 
-**6. Vì sao không nên dùng liveness gọi truy vấn database cho mọi replica?**
+**6. Why shouldn't liveness query a database across all replicas?**
 
-Database lỗi tạm có thể khiến tất cả container bị restart liên tục, làm mất capacity và tạo thêm tải. Readiness và application retry thường phù hợp hơn nếu tiến trình có thể hồi phục.
+A brief database outage can restart every container repeatedly, wiping out capacity and adding load. Readiness and application retries are usually better if processes can recover.
 
-**7. App startup thành công nhưng Pod `Ready=False`. Nên điều tra gì?**
+**7. Startup succeeded, yet the Pod is `Ready=False`. What should you investigate?**
 
-Readiness endpoint, thời điểm probe, điều kiện Pod, container khác, dependency và readiness gates; không mặc định startup probe đang lỗi.
+Readiness endpoints, probe timing, Pod conditions, other containers, dependencies, and readiness gates; do not assume the startup probe is broken.
 
-**8. Khi rollout Pod khởi động lâu, `progressDeadlineSeconds` có thay được `startupProbe` không?**
+**8. During rollouts of slow-starting Pods, can `progressDeadlineSeconds` replace `startupProbe`?**
 
-Không. Deployment progress deadline báo tiến độ của rollout; startup probe chi phối việc kubelet đánh giá startup của container.
+No. Deployment progress deadlines report rollout progress; startup probes govern how the kubelet evaluates container startup.
 
-**9. Trong một Pod có app và proxy, startup probe của app có trì hoãn readiness probe của proxy không?**
+**9. In a Pod with an app and a proxy, does the app's startup probe delay the proxy's readiness probe?**
 
-Không trực tiếp. Probe là cấu hình cấp container; trạng thái Ready của toàn Pod phụ thuộc trạng thái container và điều kiện liên quan.
+Not directly. Probes are configured per container; overall Pod readiness depends on all containers and related conditions.
 
-**10. HTTP GET `/startup` trả 302 redirect sang trang đăng nhập, kubelet coi như thế nào?**
+**10. An HTTP GET `/startup` returns a 302 redirect to a login page—how does the kubelet interpret it?**
 
-HTTP probe xem nhiều mã 2xx–3xx là thành công theo quy tắc; có thể bị hiểu sai ngữ nghĩa. Nên thiết kế endpoint health nội bộ trả mã rõ ràng, không redirect tùy ý.
+HTTP probes treat 2xx–3xx codes as success by rule; this can misrepresent readiness/startup. Design internal health endpoints to return clear status codes without arbitrary redirects.
 
-**11. Nếu container bị `OOMKilled` trong lúc warm-up, việc tăng `failureThreshold` có giải quyết đúng nguyên nhân không?**
+**11. If a container is `OOMKilled` during warm-up, will increasing `failureThreshold` fix the root cause?**
 
-Không. Phải xem memory limit, heap, peak usage, node pressure và tối ưu startup.
+No. Inspect memory limits, heap, peak usage, node pressure, and optimize startup memory.
 
-**12. Có nên chạy database migration trong handler `/startup` không?**
+**12. Should database migrations run inside the `/startup` handler?**
 
-Không. Probe được gọi lặp lại; migration cần điều phối riêng, idempotency và concurrency control, đặc biệt với Deployment nhiều replica.
+No. Probes run repeatedly; migrations require dedicated coordination, idempotency, and concurrency control, especially in multi-replica Deployments.
 
-**13. Vì sao Service có thể không có endpoint sẵn sàng trong khi Pod đã `Running`?**
+**13. Why might a Service have no ready endpoints while a Pod is already `Running`?**
 
-Pod phase `Running` không bảo đảm container đã startup/ready, và Service/EndpointSlice còn phụ thuộc selectors và readiness.
+Pod phase `Running` does not guarantee containers have passed startup/readiness, and Service/EndpointSlice also depend on selectors and readiness.
 
-**14. Khi nào TCP startup probe không đủ tốt?**
+**14. When is a TCP startup probe insufficient?**
 
-Khi ứng dụng mở socket sớm nhưng vẫn chưa hoàn tất khởi tạo cần thiết. Dùng HTTP/gRPC/exec với tín hiệu có ngữ nghĩa hơn.
+When the application opens its socket early before finishing required initialization. Use HTTP/gRPC/exec with a more meaningful signal.
 
-**15. Cần theo dõi những chỉ tiêu nào để chọn startup budget khi triển khai production?**
+**15. Which metrics should guide startup budget selection for production?**
 
-P50/P95/P99 startup, cold start, node class, CPU throttling, I/O latency, số restart do startup, thời gian từ Pod creation đến Ready, và ảnh hưởng tới rollout/SLO.
+P50/P95/P99 startup times, cold starts, node classes, CPU throttling, I/O latency, startup-triggered restarts, Pod creation-to-Ready time, and rollout/SLO impact.
 
 ---
 
-## 16. Tóm tắt để vận dụng
+## 16. Operational Summary
 
-| Câu hỏi | Cơ chế/cách xử lý phù hợp |
+| Situation | Appropriate Mechanism / Action |
 | --- | --- |
-| Ứng dụng đang khởi tạo hợp lệ nhưng HTTP port chưa mở | `startupProbe` với budget dựa trên dữ liệu |
-| Container đã khởi động, tạm thời không thể nhận traffic | `readinessProbe` |
-| Tiến trình bị deadlock và restart có thể phục hồi | `livenessProbe` với tín hiệu đáng tin |
-| Phải chạy bước chuẩn bị kết thúc trước app | Init container hoặc Job phù hợp |
-| Container chưa tải image/Pod chưa được schedule | Image pull, scheduler, node, RBAC/storage/network; **không** sửa startup probe |
-| App chậm bất thường vì CPU/memory | Sizing, profiling, requests/limits, capacity |
-| Rollout lâu vì nhiều Pod warm-up | Strategy, capacity, startup budget và `progressDeadlineSeconds` |
-| Startup đã qua nhưng request vẫn 500 | Readiness semantics, app logs/traces, dependency và business tests |
-| Một Pod có nhiều container | Probe từng container, tổng hợp Pod readiness |
-| Sau startup muốn liên tục kiểm tra sức khỏe | Readiness/liveness, không dùng startup probe |
+| App is initializing legitimately, HTTP port not open yet | `startupProbe` with a data-backed budget |
+| Container has started, temporarily unable to accept traffic | `readinessProbe` |
+| Process is deadlocked and a restart can recover it | `livenessProbe` with a reliable signal |
+| Must run a finite setup step before the app | Init container or appropriate Job |
+| Container hasn't pulled image / Pod isn't scheduled | Image pull, scheduler, node, RBAC/storage/network; **do not** tune startup probe |
+| App is abnormally slow due to CPU/memory | Sizing, profiling, requests/limits, capacity |
+| Slow rollouts as multiple Pods warm up | Strategy, capacity, startup budget, and `progressDeadlineSeconds` |
+| Startup passed yet requests still return 500 | Readiness semantics, app logs/traces, dependencies, business tests |
+| Multi-container Pod | Per-container probes, aggregated Pod readiness |
+| Ongoing health monitoring after startup | Readiness/liveness, not startup probe |
 
-**Kết luận:** Startup probe là cơ chế bảo vệ **giai đoạn khởi tạo** của container khỏi bị liveness kết luận hỏng quá sớm. Nó hữu ích khi thời gian startup dài hoặc biến thiên, nhưng chỉ hiệu quả khi endpoint có ý nghĩa và ngân sách được đo bằng dữ liệu. Sau startup, readiness quyết định khả năng nhận công việc và liveness xử lý tình trạng cần restart. Thiết kế ba probe nhất quán với tài nguyên, rollout và dependency giúp Kubernetes duy trì trạng thái mong muốn **mà không tạo vòng restart sai**, đồng thời vẫn phát hiện được startup bị kẹt thực sự.
+**Conclusion:** A startup probe protects a container's **initialization phase** from being prematurely declared unhealthy by liveness. It helps when startup times are long or variable, but works well only when the endpoint is meaningful and the budget reflects measured data. After startup, readiness governs traffic eligibility and liveness handles restart-recoverable hangs. Designing all three probes consistently alongside resources, rollouts, and dependencies lets Kubernetes maintain desired state **without false restart loops** while still catching genuinely stuck startups.
 
-### Tài liệu tham khảo
+### References
 
-- [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Vai trò và tương tác của các probe.
-- [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — Manifest và tham số probe.
+- [Liveness, Readiness, and Startup Probes](https://kubernetes.io/docs/concepts/configuration/liveness-readiness-startup-probes/) — Roles and interactions of probes.
+- [Configure Liveness, Readiness and Startup Probes](https://kubernetes.io/docs/tasks/configure-pod-container/configure-liveness-readiness-startup-probes/) — Manifest syntax and probe parameters.
 - [Pod Lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/) — Container states, restarts, conditions.
-- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Rolling update và progress deadline.
-- [Init Containers](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/) — Các bước chuẩn bị trước app.
-- [Sidecar Containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) — Sidecar và vòng đời multi-container Pod.
-- [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — CPU, memory requests và limits.
-- [Services](https://kubernetes.io/docs/concepts/services-networking/service/) — Service backend, EndpointSlice và readiness.
+- [Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/) — Rolling updates and progress deadlines.
+- [Init Containers](https://kubernetes.io/docs/concepts/workloads/pods/init-containers/) — Preparation steps before app containers.
+- [Sidecar Containers](https://kubernetes.io/docs/concepts/workloads/pods/sidecar-containers/) — Sidecars and multi-container Pod lifecycles.
+- [Resource Management for Pods and Containers](https://kubernetes.io/docs/concepts/configuration/manage-resources-containers/) — CPU and memory requests and limits.
+- [Services](https://kubernetes.io/docs/concepts/services-networking/service/) — Service backends, EndpointSlices, and readiness.

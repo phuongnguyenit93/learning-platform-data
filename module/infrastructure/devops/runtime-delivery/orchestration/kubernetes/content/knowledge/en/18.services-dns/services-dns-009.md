@@ -1,28 +1,28 @@
-# ExternalName và khác biệt với cơ chế proxy lưu lượng trong Kubernetes
+# ExternalName and How It Differs from Traffic Proxying in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Khi ứng dụng chạy trên Kubernetes cần gọi một dịch vụ bên ngoài cluster, đội vận hành đôi khi muốn cung cấp cho ứng dụng một tên DNS ổn định như `catalog-alias.team-a.svc.cluster.local` thay vì yêu cầu mọi Pod ghi trực tiếp tên của nhà cung cấp. Kubernetes có loại Service **`ExternalName`** để giải quyết một phần nhu cầu đó. Nhưng `ExternalName` **không phải HTTP reverse proxy, không cấp ClusterIP và không khiến kube-proxy cân bằng tải** tới đích bên ngoài. Nó chủ yếu tạo ra một **bản ghi DNS CNAME**.
+When an application running in Kubernetes needs to call a service outside the cluster, operations sometimes wants to give the app a stable DNS name like `catalog-alias.team-a.svc.cluster.local` rather than having every Pod hardcode the provider's domain name. Kubernetes offers the **`ExternalName`** Service type to solve part of that need. However, `ExternalName` **is not an HTTP reverse proxy, does not allocate a ClusterIP, and does not cause kube-proxy to load-balance** traffic to external targets. It primarily creates a **DNS CNAME record**.
 
-Sự khác biệt này đặc biệt quan trọng khi thiết kế networking, Service, DNS, TLS, NetworkPolicy và khắc phục sự cố kết nối. Nếu hiểu nhầm ExternalName là proxy, bạn có thể tìm lỗi ở sai tầng, cấu hình `port` không có tác dụng như mong đợi, hoặc gặp lỗi xác minh chứng chỉ HTTPS dù DNS đã phân giải thành công.
+This distinction is critical when designing networking, Services, DNS, TLS, NetworkPolicies, and troubleshooting connection errors. Mistaking `ExternalName` for a proxy can lead you to debug the wrong layer, write `port` mappings that have no effect, or hit HTTPS certificate verification failures even after DNS resolves cleanly.
 
-Bài thuộc chương **Service và DNS** trong lộ trình Kubernetes, liên kết kiến thức Pod, Deployment, Service, networking, scheduling và vận hành workload theo **trạng thái mong muốn và nguyên tắc an toàn**.
+This lesson belongs to the **Services and DNS** chapter in the Kubernetes path, connecting Pods, Deployments, Services, networking, scheduling, and workload operations under **desired state and safety principles**.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích cách Service `ClusterIP` thông thường dùng DNS và dataplane (kube-proxy hoặc cơ chế thay thế) để đưa traffic tới backend.
-2. Mô tả chính xác `type: ExternalName`: DNS CNAME, `spec.externalName`, không có ClusterIP được cấp và không có proxy lưu lượng của Service.
-3. Phân biệt `ExternalName` với `ClusterIP`, Service không có selector, headless Service, `NodePort` và `LoadBalancer`.
-4. Hiểu vì sao `ports.port`/`targetPort` trên ExternalName **không phải** quy tắc chuyển cổng và không tạo cân bằng tải.
-5. Phân tích tác động của HTTP `Host` header, TLS Server Name Indication (SNI), tên chứng chỉ, DNS TTL/cache và kết nối ra ngoài cluster.
-6. Chẩn đoán lỗi ở các tầng DNS, Service/EndpointSlice, TCP, routing/egress, TLS và ứng dụng bằng `kubectl`, `nslookup`, Events và log.
-7. Thực hành so sánh ExternalName với ClusterIP Service trên namespace lab, dùng giá trị ví dụ và không mở cổng hay thay mạng node.
+1. Explain how standard `ClusterIP` Services use DNS and the dataplane (kube-proxy or replacement) to forward traffic to backends.
+2. Accurately describe `type: ExternalName`: DNS CNAME, `spec.externalName`, no ClusterIP allocated, and no Service traffic proxying.
+3. Distinguish `ExternalName` from `ClusterIP`, selectorless Services, headless Services, `NodePort`, and `LoadBalancer`.
+4. Understand why `ports.port`/`targetPort` on `ExternalName` **do not** perform port translation or load balancing.
+5. Analyze impacts on HTTP `Host` headers, TLS Server Name Indication (SNI), certificate names, DNS TTL/caching, and outbound cluster connectivity.
+6. Diagnose failures across DNS, Service/EndpointSlice, TCP, routing/egress, TLS, and application layers using `kubectl`, `nslookup`, Events, and logs.
+7. Practice comparing `ExternalName` against a `ClusterIP` Service in a lab namespace using illustrative values without opening ports or changing node networking.
 
-## 1. Service thông thường hoạt động qua hai lớp: tên DNS và đường đi traffic
+## 1. Standard Services Operate Across Two Layers: DNS Names and Traffic Forwarding
 
-Với một Deployment có hai Pod, Service thông thường dùng selector tìm các Pod phù hợp; controller quản lý các EndpointSlice tương ứng, còn dataplane của cluster định tuyến traffic vào Service tới các backend đủ điều kiện.
+For a Deployment with two Pods, a standard Service uses a selector to match eligible Pods; the controller maintains corresponding EndpointSlices, and the cluster dataplane routes traffic sent to the Service onward to ready backends.
 
-Ví dụ cấu trúc:
+Structural example:
 
 ~~~yaml
 apiVersion: v1
@@ -41,49 +41,49 @@ spec:
       protocol: TCP
 ~~~
 
-Giả sử cluster cấp cho Service địa chỉ `10.96.0.50`. Pod client gọi `catalog.team-a.svc.cluster.local:80`.
+Suppose the cluster assigns this Service `10.96.0.50`. A client Pod calls `catalog.team-a.svc.cluster.local:80`.
 
 ~~~mermaid
 flowchart LR
-    Client["Pod client"]
-    DNS["DNS cluster<br/>catalog... → 10.96.0.50"]
+    Client["Client Pod"]
+    DNS["Cluster DNS<br/>catalog... → 10.96.0.50"]
     VIP["Service ClusterIP<br/>10.96.0.50:80"]
-    DP["Dataplane Service<br/>kube-proxy / eBPF tương đương"]
-    A["Pod backend A<br/>10.244.1.11:8080"]
-    B["Pod backend B<br/>10.244.2.12:8080"]
+    DP["Service dataplane<br/>kube-proxy / eBPF equivalent"]
+    A["Backend Pod A<br/>10.244.1.11:8080"]
+    B["Backend Pod B<br/>10.244.2.12:8080"]
     Client -.->|"DNS query"| DNS
     DNS -.->|"A/AAAA response"| Client
-    Client -->|"TCP tới ClusterIP:80"| VIP --> DP
+    Client -->|"TCP to ClusterIP:80"| VIP --> DP
     DP --> A
     DP --> B
 ~~~
 
-*Các IP minh họa, không phải địa chỉ thật của cluster.*
+*IPs are illustrative only, not real cluster addresses.*
 
-Có hai bước tách biệt:
+Two separate steps happen:
 
-1. **Phân giải DNS:** tên Service được trả về địa chỉ IP ảo/logic ClusterIP theo cấu hình IPv4/IPv6. DNS không cần trả danh sách IP Pod cho trường hợp ClusterIP thông thường.
-2. **Dataplane chuyển traffic:** client thực hiện kết nối tới ClusterIP và Service port; kube-proxy (trong triển khai sử dụng nó) hoặc thành phần dataplane thay thế đưa traffic tới Pod endpoint phù hợp, ở `targetPort`. Đường đi cụ thể phụ thuộc CNI/kube-proxy mode/eBPF.
+1. **DNS resolution:** the Service name resolves to the logical/virtual ClusterIP per IPv4/IPv6 config. DNS does not return Pod IPs for a normal ClusterIP Service.
+2. **Dataplane forwarding:** the client connects to the ClusterIP and Service port; kube-proxy (where used) or an alternative dataplane forwards traffic to an eligible Pod endpoint at `targetPort`. The exact path depends on CNI, kube-proxy mode, or eBPF.
 
-**Kết luận:** với ClusterIP Service, **DNS tra cứu tên Service** và **dataplane đưa gói tin tới backend** là hai phần khác nhau. ExternalName chỉ tham gia phần DNS theo cách đặc biệt.
+**Takeaway:** for a ClusterIP Service, **DNS name lookup** and **dataplane packet forwarding to backends** are two distinct mechanisms. `ExternalName` participates only in DNS in a special way.
 
-### Các thành phần liên quan
+### Involved Components
 
-| Thành phần | Nhiệm vụ trong Service có selector | Khi nào điều tra? |
+| Component | Role in Selector-Based Service | When to Investigate? |
 |---|---|---|
-| `metadata.name` và namespace | Định danh tên mà client có thể tra DNS | Client dùng sai tên Service/namespace. |
-| `spec.clusterIP` | Địa chỉ Service ảo được cấp | DNS trỏ đúng nhưng kết nối ClusterIP không thành công. |
-| `spec.selector` | Chọn Pod backend phù hợp | Service không có endpoint vì label lệch. |
-| EndpointSlice | Mô tả backend IP/port/conditions | Pod Ready nhưng backend không xuất hiện hoặc sai port. |
-| `ports.port` và `targetPort` | Service port và port backend | Client kết nối Service port nhưng ứng dụng không nghe target. |
-| kube-proxy/dataplane tương đương | Chuyển traffic từ Service VIP tới endpoint | Endpoint đúng nhưng traffic qua ClusterIP thất bại. |
-| NetworkPolicy/CNI và node routing | Kiểm soát/chuyển network packet | DNS OK nhưng TCP bị chặn/rơi gói. |
+| `metadata.name` and namespace | Identifies the name clients query in DNS | Client calls wrong Service name or namespace. |
+| `spec.clusterIP` | Allocated virtual Service address | DNS resolves right IP yet ClusterIP connection fails. |
+| `spec.selector` | Selects matching backend Pods | Service has zero endpoints due to label mismatch. |
+| EndpointSlice | Lists backend IPs, ports, and conditions | Pods are Ready yet backend is missing or wrong port. |
+| `ports.port` and `targetPort` | Service port vs. backend port | Client hits Service port while app listens on wrong target. |
+| kube-proxy / replacement dataplane | Forwards traffic from Service VIP to endpoint | Endpoints are right yet ClusterIP traffic fails. |
+| NetworkPolicy / CNI / node routing | Controls and transports network packets | DNS OK yet TCP is blocked or packets drop. |
 
-Service không tự chạy HTTP server, tự tạo Pod, tự bật TLS hoặc đảm bảo ứng dụng Ready. Khi không có backend phù hợp, nó có thể vẫn tồn tại và vẫn có DNS/ClusterIP nhưng traffic không tới được ứng dụng.
+A Service does not run an HTTP server, create Pods, enable TLS, or keep apps Ready. Without eligible backends, a Service can still exist with working DNS and ClusterIP while traffic fails to reach an app.
 
-## 2. `type: ExternalName` là gì?
+## 2. What Is `type: ExternalName`?
 
-`ExternalName` là một loại Kubernetes Service ánh xạ **tên Service trong DNS cluster** sang **một tên DNS khác** do bạn chỉ định bằng `spec.externalName`.
+`ExternalName` is a Kubernetes Service type that maps a **Service name in cluster DNS** to **another DNS name** you specify in `spec.externalName`.
 
 ~~~yaml
 apiVersion: v1
@@ -100,60 +100,60 @@ spec:
       protocol: TCP
 ~~~
 
-Đây là **ví dụ cấu trúc**: `api.partner.example` là tên minh họa, không phải dịch vụ thật để gọi thử.
+This is a **structural example**: `api.partner.example` is an illustrative hostname, not a real service to call.
 
-Khi Pod client yêu cầu phân giải:
+When a client Pod resolves:
 
 ~~~text
 catalog-alias.team-a.svc.cluster.local
 ~~~
 
-DNS cluster có thể trả về kết quả tương đương:
+cluster DNS returns an answer equivalent to:
 
 ~~~text
 catalog-alias.team-a.svc.cluster.local.  CNAME  api.partner.example.
 ~~~
 
-Sau đó client/resolver cần phân giải `api.partner.example` thành địa chỉ A/AAAA, mở kết nối trực tiếp theo địa chỉ đó và sử dụng giao thức ứng dụng.
+Next, the client/resolver resolves `api.partner.example` to A/AAAA addresses, opens a direct connection to that IP, and speaks the application protocol.
 
 ~~~mermaid
 sequenceDiagram
-    participant App as Ứng dụng trong Pod
+    participant App as App in Pod
     participant DNS as CoreDNS / cluster DNS
-    participant Up as DNS authoritative/upstream
+    participant Up as Upstream / authoritative DNS
     participant Ext as Server api.partner.example
     App->>DNS: Lookup catalog-alias.team-a.svc.cluster.local
     DNS-->>App: CNAME api.partner.example
-    App->>Up: Phân giải api.partner.example (qua resolver)
-    Up-->>App: A/AAAA -> IP đích
-    App->>Ext: TCP/TLS trực tiếp tới IP đích và port ứng dụng
-    Ext-->>App: Phản hồi từ dịch vụ ngoài
+    App->>Up: Resolve api.partner.example (via resolver)
+    Up-->>App: A/AAAA -> target IP
+    App->>Ext: Direct TCP/TLS to target IP and app port
+    Ext-->>App: Response from external service
 ~~~
 
-*DNS thực tế có thể thực hiện truy vấn đệ quy qua cluster DNS mà không để ứng dụng trực tiếp hỏi upstream; sơ đồ nhấn mạnh rằng phần traffic ứng dụng **không đi qua một ClusterIP proxy do ExternalName tạo ra**.*
+*Real DNS resolution may recursively chase the CNAME inside cluster DNS rather than having the Pod query upstream directly; the diagram highlights that **application traffic does not pass through any ClusterIP proxy created by `ExternalName`**.*
 
-### 2.1. Những điều ExternalName **làm**
+### 2.1. What `ExternalName` **Does**
 
-- Cung cấp một **alias DNS trong namespace Kubernetes** để client gọi theo tên quen thuộc của Service.
-- Ánh xạ tên Service đó tới **một FQDN/hostname được cấu hình**.
-- Cho phép thay hostname mục tiêu bằng cách cập nhật `spec.externalName` ở nguồn khai báo, sau đó resolver của client nhìn thấy bản ghi mới khi cache cập nhật.
-- Có thể giúp tránh hard-code hostname bên ngoài trong nhiều workload, **nếu** ứng dụng sử dụng tên alias và các yêu cầu về HTTP/TLS cho phép.
+- Provides a **DNS alias inside a Kubernetes namespace** so clients can call a familiar Service name.
+- Maps that Service name to **a configured FQDN/hostname**.
+- Lets you switch the target hostname by updating `spec.externalName` at the source of truth, which client resolvers observe after caches expire.
+- Helps avoid hardcoding external hostnames across many workloads **if** apps accept the alias and HTTP/TLS constraints allow it.
 
-### 2.2. Những điều ExternalName **không làm**
+### 2.2. What `ExternalName` **Does Not** Do
 
-- **Không cấp ClusterIP** để client kết nối tới VIP do Service quản lý.
-- **Không tạo backend EndpointSlice tự động từ `externalName`** và không dùng selector chọn Pod đích.
-- **Không cấu hình kube-proxy/dataplane của Service để reverse proxy hoặc load balance** các kết nối đến hostname đích.
-- **Không làm NAT/chuyển cổng** từ `ports.port` tới `targetPort` trên máy chủ ngoài.
-- **Không kiểm tra readiness/health của server ngoài**, không tự retry hoặc circuit-breaker.
-- **Không tự cấp phép egress**, thiết lập DNS upstream, mở firewall, giải quyết VPN, bật TLS hay xác thực.
-- **Không tự viết lại HTTP `Host` header hoặc TLS SNI**, vì không nằm trong đường đi dữ liệu ứng dụng.
+- **Does not allocate a ClusterIP** for clients to connect to a Service-managed VIP.
+- **Does not auto-generate EndpointSlices from `externalName`** and does not select Pods via a selector.
+- **Does not configure kube-proxy or Service dataplanes to reverse-proxy or load-balance** connections to the target hostname.
+- **Does not perform NAT or port forwarding** from `ports.port` to `targetPort` on the external server.
+- **Does not check readiness/health of the external server**, nor perform retries or circuit breaking.
+- **Does not grant egress permissions**, configure upstream DNS, open firewalls, set up VPNs, enable TLS, or authenticate callers.
+- **Does not rewrite HTTP `Host` headers or TLS SNI**, because it is never in the application data path.
 
-Nói cách khác, một ExternalName Service chỉ là **đối tượng cấu hình DNS**; “Service” ở đây không mang đầy đủ tính năng dataplane của ClusterIP Service.
+In short, an `ExternalName` Service is strictly a **DNS configuration object**; "Service" here does not include the dataplane features of a ClusterIP Service.
 
-### 2.3. ExternalName khác “trả IP của server bên ngoài”
+### 2.3. `ExternalName` Is Not "Return an External Server's IP"
 
-Mục tiêu của `spec.externalName` là **tên DNS**, không phải endpoint IP. Ví dụ này **không nên dùng**:
+`spec.externalName` expects a **DNS name**, not a raw IP endpoint. Avoid writing:
 
 ~~~yaml
 spec:
@@ -161,15 +161,15 @@ spec:
   externalName: 192.0.2.25
 ~~~
 
-Dù có thể trông giống địa chỉ IPv4, giá trị đó được coi theo semantics tên DNS/CNAME, **không biến thành bản ghi A chứa IP**. Các tên giống địa chỉ IP có thể không được DNS resolver xử lý như mong đợi. Nếu cần Service VIP định tuyến tới một địa chỉ IP backend cụ thể, hãy xem giải pháp **Service không selector + EndpointSlice** ở mục 7, sau khi xác minh địa chỉ có thể route được.
+Although this looks like an IPv4 address, it is treated under DNS/CNAME hostname semantics and **does not create an A record containing an IP**. IP-like strings in CNAMEs may not be handled as expected by DNS resolvers. If you need a Service VIP routing to a specific backend IP, use a **selectorless Service + EndpointSlice** as covered in Section 7, after confirming the IP is routable.
 
-Không dùng ExternalName để khai báo Service tới một ClusterIP khác hoặc địa chỉ loopback rồi hy vọng Kubernetes “proxy hai tầng”; cách hiểu đó sai.
+Never point `ExternalName` at another ClusterIP or loopback address hoping Kubernetes will "double-proxy"; that mental model is wrong.
 
-### 2.4. ExternalName được khai báo port có tác dụng gì?
+### 2.4. What Do `ports` Declared on `ExternalName` Do?
 
-`spec.ports` ở ExternalName có thể giúp một số công cụ/consumer hiểu dịch vụ dự kiến sử dụng giao thức/cổng nào. Nhưng khi DNS trả CNAME, **câu trả lời DNS không mang theo một quy tắc TCP port rewrite** cho ứng dụng kết nối.
+`spec.ports` on an `ExternalName` Service can hint to tooling or consumers which protocol/port the service expects. However, when DNS returns a CNAME, **DNS responses carry no TCP port-rewriting rule** for the connecting application.
 
-Giả sử:
+Suppose:
 
 ~~~yaml
 spec:
@@ -181,154 +181,154 @@ spec:
       targetPort: 443
 ~~~
 
-Lược đồ này **không** khiến kết nối tới `catalog-alias:8443` tự động được chuyển thành `api.partner.example:443`. Với ExternalName, client chọn destination port theo URL/cấu hình của chính nó; trường `targetPort` **không tạo một proxy chuyển port** như với ClusterIP Service thông thường.
+This schema **does not** cause connections to `catalog-alias:8443` to automatically translate to `api.partner.example:443`. With `ExternalName`, the client chooses the destination port from its own URL/config; `targetPort` **creates no port-forwarding proxy** like a standard ClusterIP Service.
 
-Vì thế, tránh khai báo `ports` theo thói quen rồi kỳ vọng có tác dụng chuyển port. Nếu thực sự cần chuyển cổng/protocol, hãy dùng một proxy/gateway hoặc Service có backend IP và dataplane phù hợp.
+Avoid declaring `ports` out of habit expecting port translation. If port/protocol translation is truly required, use a real proxy/gateway or a Service with IP backends and an appropriate dataplane.
 
-### 2.5. ExternalName không sử dụng cơ chế endpoint của Service thông thường
+### 2.5. `ExternalName` Does Not Use Standard Service Endpoint Mechanisms
 
-Với một Service có selector, EndpointSlice controller thường quản lý backend theo Pod phù hợp. Với ExternalName, controller **không tự tạo các EndpointSlice dựa trên hostname `externalName`**. Lệnh:
+For a selector-based Service, the EndpointSlice controller maintains backends from matching Pods. For `ExternalName`, the controller **does not generate EndpointSlices from the `externalName` hostname**. Running:
 
 ~~~bash
 kubectl -n team-a get endpointslices \
   -l kubernetes.io/service-name=catalog-alias
 ~~~
 
-trong cấu hình ExternalName đơn giản thường không thấy EndpointSlice do controller tạo. **Đây là hành vi thiết kế, không phải bằng chứng backend lỗi**.
+on a plain `ExternalName` Service normally returns no controller-created EndpointSlices. **This is by design, not proof of a broken backend.**
 
-Ngược lại, một ClusterIP Service có selector có thể cần kiểm tra EndpointSlice nếu không kết nối được. Không dùng tiêu chí “phải có EndpointSlice” để đánh giá một ExternalName.
+Conversely, a selector-based ClusterIP Service requires inspecting EndpointSlices when unreachable. Never judge an `ExternalName` Service by expecting "it must have an EndpointSlice."
 
-## 3. ExternalName so với các loại Service khác
+## 3. `ExternalName` Compared to Other Service Types
 
-| Thuộc tính | `ClusterIP` với selector | `ExternalName` | Headless Service (`clusterIP: None`) | `NodePort` / `LoadBalancer` |
+| Property | `ClusterIP` with Selector | `ExternalName` | Headless Service (`clusterIP: None`) | `NodePort` / `LoadBalancer` |
 |---|---|---|---|---|
-| Kiểu DNS chính | Thường A/AAAA tới ClusterIP | **CNAME tới hostname đích** | A/AAAA hoặc bản ghi theo endpoint/Pod | Thường A/AAAA tới ClusterIP trong cluster; có đường vào bên ngoài tùy type |
-| ClusterIP được cấp | Có | **Không** | Không | Thường có |
-| Backend do selector | Có | **Không** | Có thể có selector hoặc được quản lý thủ công | Thường có selector; có thể không selector |
-| EndpointSlice tự động từ selector | Có | **Không** từ ExternalName | Có nếu dùng selector | Có nếu dùng selector |
-| Dataplane Service proxy VIP → endpoint | Có | **Không** | **Không qua VIP**, client kết nối IP endpoint trực tiếp | Có, và bổ sung đường vào qua node/LB |
-| DNS trả trực tiếp IP Pod/backend? | Thường không | Không; trả CNAME | Có thể | Thường không |
-| Port translation `port` → `targetPort` | Có | **Không** | Không có VIP translation; client dùng cổng endpoint thực | Có ở Service dataplane |
-| Cân bằng tải bởi Service | Có theo dataplane | **Không** | Phụ thuộc client hoặc thành phần khác | Có theo dataplane và triển khai LB |
-| Mục tiêu điển hình | Ứng dụng nhiều replica trong cluster | Alias DNS tới tên bên ngoài hoặc tên khác | Stateful workload hoặc discovery từng endpoint | Xuất bản Service ra mạng ngoài |
+| Primary DNS record | Usually A/AAAA to ClusterIP | **CNAME to target hostname** | A/AAAA or records per endpoint/Pod | Usually A/AAAA to ClusterIP internally; plus external entry |
+| ClusterIP allocated | Yes | **No** | No | Normally yes |
+| Selector-matched backends | Yes | **No** | May have selector or manual management | Usually has selector; can be selectorless |
+| Auto EndpointSlices from selector | Yes | **No** from `ExternalName` | Yes if selector used | Yes if selector used |
+| Dataplane proxies VIP → endpoint | Yes | **No** | **No VIP**; client connects directly to endpoint IPs | Yes, plus node/LB entry paths |
+| DNS returns Pod/backend IPs directly? | Usually no | No; returns CNAME | Yes (if eligible) | Usually no |
+| Port translation `port` → `targetPort` | Yes | **No** | No VIP translation; client uses real endpoint port | Yes in Service dataplane |
+| Load-balanced by Service | Yes via dataplane | **No** | Depends on client or external component | Yes via dataplane and LB implementation |
+| Typical use case | Multi-replica in-cluster apps | DNS alias to external or other name | Stateful workloads or per-endpoint discovery | Exposing Service to external networks |
 
-**Headless không giống ExternalName.** Headless Service không cấp VIP, nhưng với selector thường công bố **địa chỉ của các Pod endpoint** theo dữ liệu Kubernetes; ExternalName lại công bố **một CNAME tới tên DNS khác** mà không cần quản lý endpoint. Cả hai có thể không dùng VIP proxy, nhưng nguồn dữ liệu DNS và mục đích rất khác nhau.
+**Headless is not the same as `ExternalName`.** A Headless Service has no VIP, yet with a selector it publishes **Pod endpoint addresses** from Kubernetes state; `ExternalName` publishes **a CNAME to another DNS name** without managing endpoints. Neither proxies through a Service VIP, yet their DNS data sources and purposes differ sharply.
 
-### 3.1. Khi nào ExternalName là lựa chọn hợp lý?
+### 3.1. When Is `ExternalName` a Reasonable Choice?
 
-Một số trường hợp tương đối đơn giản:
+Simple cases include:
 
-- Ứng dụng dùng **giao thức không bị ràng buộc hostname** theo cách gây lỗi, ví dụ một TCP client kết nối tới hostname đã cấu hình và server không kiểm tra authority/TLS name theo alias.
-- Môi trường có một FQDN đích đã được quản trị tốt và muốn tách hostname ấy khỏi cấu hình trực tiếp của nhiều Pod.
-- Thay đổi hostname backend theo môi trường qua GitOps, đồng thời có **chính sách DNS và egress rõ ràng**.
-- Một alias tạm thời để hỗ trợ migration, có kế hoạch kiểm thử caching/TTL và điều chỉnh application hostname.
+- The app speaks a **protocol not broken by alias hostnames**—for instance, a TCP client connecting by hostname where the server does not enforce authority/TLS name matching against the alias.
+- The environment already has a well-managed target FQDN and wants to decouple that hostname from multiple Pod configs.
+- Switching backend hostnames per environment via GitOps alongside **explicit DNS and egress policies**.
+- A temporary migration alias where caching/TTL and app hostname handling are tested.
 
-Nếu client dùng HTTPS tiêu chuẩn, ExternalName có thể gây lỗi hostname verification như mục 5. Nó **không** phải cách phổ quát để alias mọi website hoặc API HTTPS.
+When clients use standard HTTPS, `ExternalName` frequently hits hostname verification failures as explained in Section 5. It is **not** a universal way to alias arbitrary HTTPS APIs or websites.
 
-### 3.2. Khi nào không nên dùng ExternalName?
+### 3.2. When Should You Avoid `ExternalName`?
 
-- Cần **cân bằng tải/health check/retry/circuit breaker** được thực hiện ở một proxy trung gian.
-- Cần chuyển cổng 8443 → 443, chuyển HTTP → HTTPS, thêm header hay xác thực thay ứng dụng.
-- Cần **địa chỉ VIP ổn định** để client không dùng DNS sau lần kết nối đầu hoặc cần EndpointSlice để quan sát backend.
-- Cần đảm bảo mTLS, SNI hoặc Host rewriting ở ingress/egress.
-- Đích là một địa chỉ IP không có hostname phù hợp.
-- Cần kiểm soát chặt danh sách backend IP, egress và audit traffic ở một proxy/gateway trung tâm.
+- You need **load balancing, health checks, retries, or circuit breaking** at an intermediate proxy.
+- You need port translation (`8443 → 443`), HTTP-to-HTTPS upgrade, header injection, or proxy authentication.
+- You need a **stable VIP address** so clients do not re-query DNS or so operators can inspect backends in EndpointSlices.
+- You need mTLS, SNI rewriting, or Host header rewriting at ingress/egress.
+- The destination is a raw IP address with no suitable hostname.
+- You need tight centralized control over backend IP allowlists, egress, and traffic auditing in a proxy/gateway.
 
-Trong các trường hợp này, cân nhắc **Service có backend thực**, reverse proxy/egress gateway, service mesh (nếu được cài và cấu hình) hoặc kết nối trực tiếp tới hostname nhà cung cấp kèm policy phù hợp.
+In those cases, consider a **Service with real backends**, an egress gateway/reverse proxy, a service mesh (if installed and configured), or connecting directly to the provider's hostname with appropriate egress policies.
 
-## 4. Theo dõi đường đi: DNS CNAME không đồng nghĩa traffic qua Service proxy
+## 4. Tracing the Path: DNS CNAME Does Not Mean Traffic Passes Through a Service Proxy
 
-### 4.1. So sánh hai đường đi từ cùng một Pod
+### 4.1. Comparing Two Paths from the Same Pod
 
-Giả sử Pod frontend trong namespace `team-a` cần gọi một backend:
+Suppose a `frontend` Pod in namespace `team-a` needs to call a backend:
 
 ~~~text
-TRƯỜNG HỢP A: ClusterIP Service
+CASE A: ClusterIP Service
 
 frontend
    -> DNS catalog.team-a.svc.cluster.local
    <- A 10.96.0.50
    -> TCP 10.96.0.50:80
    -> Kubernetes Service dataplane
-   -> Pod backend 10.244.1.11:8080
+   -> Backend Pod 10.244.1.11:8080
 
-TRƯỜNG HỢP B: ExternalName Service
+CASE B: ExternalName Service
 
 frontend
    -> DNS catalog-alias.team-a.svc.cluster.local
    <- CNAME api.partner.example
    -> DNS api.partner.example
-   <- A/AAAA 192.0.2.25 (địa chỉ minh họa)
+   <- A/AAAA 192.0.2.25 (illustrative address)
    -> TCP 192.0.2.25:443
-   -> Máy chủ bên ngoài qua CNI/node routing/egress
+   -> External server via CNI/node routing/egress
 ~~~
 
-Điểm khác biệt:
+Key differences:
 
-- Với ClusterIP, client **kết nối tới VIP**, dataplane Kubernetes chọn endpoint.
-- Với ExternalName, client **kết nối tới IP mà DNS đích trả về**, không đi qua một VIP của Service ExternalName.
-- ExternalName có thể vẫn chịu **CNI, SNAT của node, NetworkPolicy, NAT gateway, proxy doanh nghiệp và firewall** như lưu lượng egress khác. Nói “không qua kube-proxy của Service” **không có nghĩa** bỏ qua mọi cơ chế mạng Kubernetes/hạ tầng.
-- Nếu DNS đích trả nhiều IP, cách client/resolver chọn IP và retry chịu ảnh hưởng của client, DNS, thư viện HTTP và nhà cung cấp; **không phải** thuật toán cân bằng tải EndpointSlice của Kubernetes.
+- With ClusterIP, the client **connects to the VIP**, and Kubernetes dataplane picks an endpoint.
+- With `ExternalName`, the client **connects to the IP returned by target DNS**, never passing through any VIP owned by the `ExternalName` Service.
+- `ExternalName` connections remain subject to **CNI, node SNAT, NetworkPolicies, NAT gateways, corporate proxies, and firewalls** just like any other egress traffic. Saying "it bypasses kube-proxy for this Service" **does not mean** it bypasses cluster or infrastructure networking controls.
+- If target DNS returns multiple IPs, IP selection and retries depend on the client, DNS, HTTP library, and provider—**not** Kubernetes EndpointSlice load balancing.
 
-### 4.2. Điểm quan sát khác nhau
+### 4.2. Different Observability Points
 
-| Câu hỏi | Với ClusterIP | Với ExternalName |
+| Question | With ClusterIP | With ExternalName |
 |---|---|---|
-| Có ClusterIP của Service không? | Có trong `spec.clusterIP` | Không có IP VIP được cấp |
-| DNS trả về điều gì? | A/AAAA tới Service IP | CNAME tới `spec.externalName` |
-| Có EndpointSlice backend tự động không? | Có khi selector khớp Pod | Không sinh từ hostname đích |
-| Có dataplane chuyển port? | `port` → `targetPort` | Không |
-| Backend lỗi có bị loại nhờ Pod readiness? | Có thể bị loại khỏi endpoint được phục vụ | Không có Pod readiness tương ứng cho hostname ngoài |
-| Khi backend ngoài đổi IP? | Endpoint do controller quản lý theo Kubernetes | Resolver/client phải xử lý TTL/cache của DNS ngoài |
-| Log lỗi chính? | Pod backend, Service/EndpointSlice, dataplane | Client DNS, network egress, TLS, phía server ngoài |
+| Does the Service have a ClusterIP? | Yes in `spec.clusterIP` | No VIP allocated |
+| What does DNS return? | A/AAAA to Service IP | CNAME to `spec.externalName` |
+| Are backend EndpointSlices auto-created? | Yes when selector matches Pods | Not generated from target hostname |
+| Does dataplane translate ports? | `port` → `targetPort` | No |
+| Are failing backends removed via Pod readiness? | Removed from serving endpoints | No Pod readiness tracked for external hostnames |
+| When external backend changes IP? | Managed via Kubernetes endpoint controller | Resolver/client must handle external DNS TTL/cache |
+| Primary failure logs? | Backend Pods, Service/EndpointSlices, dataplane | Client DNS, network egress, TLS, external server |
 
-Đừng debug một ExternalName bằng cách yêu cầu “phải có Pod matching selector” hoặc “phải thấy kube-proxy rule cho ClusterIP” — cả hai đều không phải thiết kế của nó.
+Never debug an `ExternalName` Service by looking for "matching Pods" or "kube-proxy rules for its ClusterIP"—neither exists by design.
 
-## 5. Lỗi HTTP `Host` header và TLS SNI/certificate: bẫy quan trọng nhất
+## 5. HTTP `Host` Header and TLS SNI/Certificate Errors: The Biggest Trap
 
-Đây là rủi ro thực tế khiến một ExternalName **DNS thành công nhưng request vẫn lỗi**.
+This is the classic production failure where an `ExternalName` **resolves in DNS yet requests fail**.
 
-### 5.1. HTTP xử lý tên đích thế nào?
+### 5.1. How HTTP Handles the Target Name
 
-Giả sử ứng dụng được cấu hình gọi:
+Suppose an app is configured to call:
 
 ~~~text
 http://catalog-alias.team-a.svc.cluster.local/
 ~~~
 
-DNS trả CNAME `api.partner.example`, client kết nối tới IP bên ngoài. Nhưng HTTP client thường gửi request với **`Host` header theo hostname trong URL**, tức:
+DNS returns CNAME `api.partner.example`, and the client connects to the external IP. However, the HTTP client normally sets the **`Host` header from the URL hostname**, i.e.:
 
 ~~~http
 GET / HTTP/1.1
 Host: catalog-alias.team-a.svc.cluster.local
 ~~~
 
-Phía server ngoài có thể vận hành **virtual hosts** và chỉ nhận request với:
+The external server may serve **virtual hosts** expecting only:
 
 ~~~http
 Host: api.partner.example
 ~~~
 
-Kết quả có thể là 404, 421, 403, trang của virtual host khác hoặc phản hồi khác tùy server. **CNAME không tự viết lại HTTP Host header** vì DNS không nằm trong đường truyền HTTP.
+The result can be HTTP 404, 421, 403, a default virtual host's page, or another error depending on the server. **A CNAME does not rewrite HTTP `Host` headers**, because DNS does not touch HTTP payloads.
 
-Điều tương tự có thể xảy ra ở các giao thức layer 7 khác dùng danh tính server/authority.
+The same issue occurs in other layer-7 protocols that carry server authority identities.
 
-### 5.2. TLS SNI và xác minh hostname
+### 5.2. TLS SNI and Hostname Verification
 
-Với URL:
+With URL:
 
 ~~~text
 https://catalog-alias.team-a.svc.cluster.local/
 ~~~
 
-TLS client thường:
+a TLS client normally:
 
-1. Phân giải hostname alias thành IP thông qua CNAME.
-2. Kết nối TCP tới IP đích trên port 443.
-3. Gửi **SNI** chứa hostname mà client nghĩ đang kết nối, thường là `catalog-alias.team-a.svc.cluster.local`.
-4. Xác minh chứng chỉ TLS nhận được có hợp lệ cho hostname client yêu cầu hay không.
+1. Resolves the alias hostname to an IP via the CNAME.
+2. Connects via TCP to the target IP on port 443.
+3. Sends **SNI** containing the hostname from the URL—typically `catalog-alias.team-a.svc.cluster.local`.
+4. Verifies that the returned TLS certificate is valid for the hostname the client requested.
 
-Nếu server ngoài phục vụ chứng chỉ chỉ hợp lệ cho `api.partner.example`, chứng chỉ **không khớp tên alias Kubernetes**. Client chuẩn sẽ từ chối kết nối hoặc server có thể chọn sai certificate/virtual host theo SNI.
+If the external server serves a certificate valid only for `api.partner.example`, the certificate **does not match the Kubernetes alias**. Standard clients reject the handshake, or the server picks the wrong certificate/virtual host for that SNI.
 
 ~~~mermaid
 sequenceDiagram
@@ -338,82 +338,82 @@ sequenceDiagram
     App->>DNS: Lookup catalog-alias.team-a.svc.cluster.local
     DNS-->>App: CNAME api.partner.example -> IP
     App->>API: TLS ClientHello SNI=catalog-alias.team-a.svc.cluster.local
-    API-->>App: Certificate hợp lệ cho api.partner.example
-    App->>App: Hostname verification không khớp alias
-    App-->>API: Từ chối kết nối theo policy TLS
+    API-->>App: Certificate valid for api.partner.example
+    App->>App: Hostname verification mismatches alias
+    App-->>API: Rejects connection per TLS policy
 ~~~
 
-**Không chữa bằng cách tắt xác minh TLS**, thêm `-k`/`--insecure` vào lệnh production hoặc bỏ kiểm tra hostname trong thư viện HTTP. Điều đó có thể cho phép kết nối đến server giả mạo mà client không phát hiện.
+**Never "fix" this by disabling TLS verification**, adding `-k`/`--insecure` to production commands, or turning off hostname checks in HTTP libraries. Doing so allows silent connections to impostor servers.
 
-### 5.3. Các cách thiết kế đúng hơn
+### 5.3. Safer Design Alternatives
 
-Tùy hợp đồng ứng dụng/nhà cung cấp:
+Depending on app and provider contracts:
 
-1. **Dùng hostname thực của server trong URL**, ví dụ `https://api.partner.example`, đồng thời bảo vệ bằng egress policy và cấu hình riêng theo môi trường. Đây thường là cách đơn giản nhất khi cần TLS hostname verification chính xác.
-2. Nếu client hỗ trợ tách **địa chỉ kết nối** khỏi **tên danh tính TLS/HTTP**, có thể dùng DNS alias làm connect target nhưng vẫn gửi SNI/Host và xác minh chứng chỉ theo hostname thực. Chỉ làm khi thư viện hỗ trợ rõ ràng và được kiểm thử.
-3. Dùng **reverse proxy/egress gateway** được quản trị: client kết nối tới proxy bằng tên/chứng chỉ phù hợp; proxy gửi request tới nhà cung cấp với authority/SNI đúng, có auth, logging và health policies. Đây là một thành phần workload/hạ tầng **thật**, không phải do ExternalName tự tạo.
-4. Nếu tổ chức quản lý cả phía server và chứng chỉ, có thể cấp chứng chỉ hợp lệ cho tên mà client dùng theo trust model hợp pháp; với tên `*.svc.cluster.local`, việc cấp/ủy quyền chứng chỉ công khai có những giới hạn riêng. Không giả định nhà cung cấp bên ngoài hỗ trợ alias nội bộ này.
+1. **Use the server's real hostname in the URL**, e.g., `https://api.partner.example`, protected by egress policies and environment-specific configuration. This is usually the cleanest approach when strict TLS hostname verification is required.
+2. If the client library explicitly supports separating **connect target** from **TLS/HTTP identity**, resolve/connect via the alias while setting SNI/Host and certificate checks to the real hostname. Only do this when library semantics are clear and tested.
+3. Deploy a managed **reverse proxy or egress gateway**: clients talk to the proxy using an internal name/cert, and the proxy originates HTTPS to the partner with the right authority/SNI, auth, logging, and health policies. This is a **real workload/infrastructure component**, not something `ExternalName` builds.
+4. If your organization controls both server and PKI, issue certificates covering the alias under a valid trust model; note that public CAs impose restrictions on issuing certs for internal names like `*.svc.cluster.local`. Never expect external providers to add your internal Kubernetes alias to their certificates.
 
-Ví dụ để **minh họa** tính năng của curl khi muốn URL vẫn là hostname có chứng chỉ hợp lệ, nhưng TCP kết nối qua DNS alias:
+Illustrative `curl` example keeping the URL/SNI/Host at the certified hostname while routing TCP via the DNS alias:
 
 ~~~bash
-# Chỉ có ý nghĩa bên trong Pod có curl và DNS cluster, nếu network egress cho phép.
-# URL/SNI/Host vẫn là api.partner.example; tên dùng để kết nối là alias.
+# Meaningful only inside a Pod with curl and cluster DNS, if egress allows.
+# URL/SNI/Host remain api.partner.example; connection target is the alias.
 curl --connect-to \
   api.partner.example:443:catalog-alias.team-a.svc.cluster.local:443 \
   https://api.partner.example/
 ~~~
 
-Đây không phải lệnh dùng ngay trong lab ở mục 10, vì `api.partner.example` chỉ là hostname minh họa. Trong production, chỉ dùng cách này sau khi biết rõ semantics của HTTP client, TLS verification, proxy environment và auth. **Không** thay bằng `curl -k`.
+Do not run this verbatim in the Section 10 lab, as `api.partner.example` is illustrative. In production, use such options only after verifying HTTP client, TLS verification, proxy environment, and auth semantics—**never** substitute `curl -k`.
 
-### 5.4. “DNS OK” chỉ là tầng đầu
+### 5.4. "DNS OK" Is Only the First Layer
 
-| Tầng | Kiểm tra có thành công? | Vì sao request vẫn có thể lỗi? |
+| Layer | Check Succeeded? | Why Requests Can Still Fail? |
 |---|---|---|
-| DNS alias | Có CNAME hợp lệ | Chỉ chứng minh tên alias được xử lý. |
-| DNS của đích | Có A/AAAA | IP có thể không routable từ Pod hoặc bị network policy chặn. |
-| TCP | Bắt tay kết nối được | Server có thể yêu cầu TLS hoặc không nghe đúng protocol/port. |
-| TLS | Chứng chỉ và trust chain hợp lệ | SNI, tên chứng chỉ, phiên bản TLS hoặc CA có thể sai. |
-| HTTP | Nhận response | `Host`/authority, authentication, URL path hoặc authorization có thể không đúng. |
-| Nghiệp vụ | Request 2xx | Nội dung response vẫn cần được xác minh theo hợp đồng ứng dụng. |
+| Alias DNS | Valid CNAME exists | Only proves the alias name is served. |
+| Target DNS | A/AAAA exists | Returned IP may be unroutable from Pods or blocked by NetworkPolicy. |
+| TCP | Handshake completes | Server may expect TLS or listen on a different port/protocol. |
+| TLS | Valid cert and trust chain | SNI, cert SAN, TLS version, or CA bundle may mismatch. |
+| HTTP | Response received | `Host`/authority, auth, URL path, or authorization may fail. |
+| Business logic | 2xx response | Response payload still must match the app contract. |
 
-Nếu ứng dụng báo lỗi kiểu `x509: certificate is valid for ..., not ...`, hãy kiểm tra **hostname trong URL và trong certificate**, không bắt đầu bằng việc sửa EndpointSlice hay tăng Pod replicas.
+When an app logs `x509: certificate is valid for ..., not ...`, compare the **URL hostname against the certificate**, rather than editing EndpointSlices or scaling Pods.
 
-## 6. DNS caching, TTL và tính sẵn sàng khi hostname đích thay đổi
+## 6. DNS Caching, TTL, and Availability When Target Hostnames Change
 
-### 6.1. ExternalName thường có hai bước DNS
+### 6.1. `ExternalName` Usually Involves Two DNS Steps
 
-Một lookup ExternalName có thể liên quan:
+An `ExternalName` lookup typically involves:
 
-1. Tra cứu CNAME do DNS cluster cung cấp cho tên alias.
-2. Tra cứu A/AAAA của hostname đích tại DNS upstream/authoritative phù hợp.
+1. Resolving the CNAME served by cluster DNS for the alias.
+2. Resolving A/AAAA records for the target hostname via upstream/authoritative DNS.
 
-Mỗi tầng có thể chịu **TTL, cache, negative caching hoặc chính sách resolver khác nhau**. Client (Java/JVM, Go, libc, runtime HTTP, proxy) cũng có thể cache DNS hoặc duy trì TCP connection pool lâu hơn TTL DNS.
+Each layer applies its own **TTL, caching, negative caching, and resolver policies**. Clients (Java/JVM, Go, libc, HTTP runtimes, proxies) also cache DNS or keep TCP connection pools alive longer than DNS TTLs.
 
-Vì vậy:
+Therefore:
 
-- Thay `spec.externalName` không đồng nghĩa mọi Pod kết nối sang host mới **ngay lập tức**.
-- Nhà cung cấp đổi A/AAAA record không đồng nghĩa mọi client lập tức dùng IP mới.
-- TCP/TLS connection đã mở có thể tiếp tục dùng IP cũ cho đến khi ứng dụng đóng/reconnect.
-- Một client cache DNS quá lâu có thể làm failover chậm hoặc tiếp tục gửi tới địa chỉ không còn hoạt động.
-- DNS upstream lỗi có thể khiến lookup hostname đích thất bại dù CNAME nội bộ vẫn trả về.
+- Updating `spec.externalName` does **not immediately** switch every Pod to the new host.
+- A provider updating its A/AAAA records does not instantly switch every client to the new IP.
+- Open TCP/TLS connections stay pinned to the old IP until closed/reconnected.
+- Long client DNS caches slow down failover or keep sending traffic to dead IPs.
+- Upstream DNS outages break target resolution even while the internal CNAME still returns cleanly.
 
-### 6.2. ExternalName không thực hiện health checking
+### 6.2. `ExternalName` Performs No Health Checking
 
-Giả sử `api.partner.example` trả về hai IP. DNS có thể cung cấp cả hai, nhưng Kubernetes **không quan sát readiness của từng IP như readiness Pod** và không tự bỏ một IP không khỏe khỏi EndpointSlice của ExternalName.
+Suppose `api.partner.example` returns two IPs. DNS may hand out both, yet Kubernetes **does not track Pod-style readiness on those IPs** and never removes an unhealthy IP from an `ExternalName` EndpointSlice.
 
-Việc failover phụ thuộc:
+Failover depends on:
 
-- Chính sách DNS và health của nhà cung cấp.
-- Resolver/client có thử IP tiếp theo hay không.
-- Timeout, retry budget, circuit breaker và connection pool.
-- Khả năng egress của cluster tới các IP đích.
+- The provider's DNS health/routing policies.
+- Whether the client/resolver tries the next IP on failure.
+- Timeouts, retry budgets, circuit breakers, and connection pools.
+- Cluster egress reachability to each target IP.
 
-Một client quan trọng nên có timeout hữu hạn, retry có kiểm soát và idempotency cho request có side effect. Không coi thay ExternalName là chiến lược failover đầy đủ.
+Critical clients need bounded timeouts, controlled retries, and idempotency for side-effecting calls. Never treat changing `ExternalName` as a complete failover strategy.
 
-### 6.3. `search` domains, `ndots` và cluster domain
+### 6.3. `search` Domains, `ndots`, and Cluster Domain
 
-Pod dùng `dnsPolicy: ClusterFirst` thường có cấu hình `/etc/resolv.conf` chứa các search suffix cho namespace và service domain. Vì vậy một Pod trong `team-a` thường có thể tra:
+Pods with `dnsPolicy: ClusterFirst` receive `/etc/resolv.conf` containing search suffixes for their namespace and cluster services. A Pod in `team-a` can therefore resolve:
 
 ~~~text
 catalog-alias
@@ -421,44 +421,44 @@ catalog-alias.team-a
 catalog-alias.team-a.svc.cluster.local
 ~~~
 
-Nhưng `cluster.local` là domain **thường gặp, không phải bắt buộc**. Một cluster có thể dùng cluster domain khác; tên FQDN phải điều chỉnh theo cấu hình thực tế.
+Remember that `cluster.local` is **common, not mandatory**. Clusters can use another cluster domain, requiring FQDNs to match actual cluster config.
 
-Resolver và `ndots` quyết định trình tự thử tên có/không thêm suffix. Điều này có thể tạo thêm DNS queries hoặc khiến tên có nhiều dấu chấm được thử theo search path trước tên tuyệt đối. Khi chẩn đoán, hãy so sánh lookup tên ngắn, FQDN và (nếu công cụ hỗ trợ) tên kết thúc bằng dấu chấm.
+The resolver and `ndots` determine the order of appending search suffixes before trying an absolute lookup. This can generate extra DNS queries or cause dotted names to search internal suffixes first. During diagnosis, compare short names, FQDNs, and (where supported) trailing-dot absolute names.
 
-### 6.4. DNS không đồng nghĩa egress đã được phép
+### 6.4. DNS Does Not Imply Egress Is Allowed
 
-Một Pod có thể tra cứu được:
+A Pod may successfully resolve:
 
 ~~~text
 catalog-alias.team-a.svc.cluster.local -> api.partner.example
 ~~~
 
-nhưng không thể kết nối `api.partner.example:443` vì:
+yet fail to reach `api.partner.example:443` because:
 
-- NetworkPolicy egress chặn traffic ra IP đích.
-- Firewall/node route/NAT gateway/security group không cho kết nối.
-- Cluster không có Internet hoặc kết nối private tới nhà cung cấp.
-- HTTP proxy doanh nghiệp là bắt buộc nhưng client chưa cấu hình.
-- Chỉ IPv6/IPv4 được DNS trả về phù hợp nhưng đường mạng thực tế không hỗ trợ.
-- Đích yêu cầu mTLS, API key, allowlist IP nguồn hoặc quy tắc khác.
+- An egress NetworkPolicy blocks traffic to the target IP.
+- Firewalls, node routes, NAT gateways, or security groups drop the connection.
+- The cluster has no Internet route or private link to the partner.
+- A corporate HTTP proxy is mandatory yet unconfigured on the client.
+- DNS returns only IPv6/IPv4 while the network path supports only the other family.
+- The destination requires mTLS, API keys, source IP allowlists, or extra auth.
 
-**ExternalName không làm Pod “đi vòng qua” NetworkPolicy hay tạo một đường tunnel.** Lưu lượng vẫn phải qua đường egress thực tế của cluster.
+**`ExternalName` does not let Pods "tunnel past" NetworkPolicies.** Traffic still traverses the cluster's real egress path.
 
-### 6.5. NetworkPolicy chuẩn không quản lý FQDN theo cách một số người kỳ vọng
+### 6.5. Standard NetworkPolicy Does Not Track FQDNs Automatically
 
-NetworkPolicy chuẩn của Kubernetes chủ yếu biểu diễn chính sách qua **Pod/namespace selectors** và **IPBlock/ports**. Nó không có một trường “cho phép domain ExternalName X” phổ quát và tự động cập nhật mọi địa chỉ A/AAAA của nhà cung cấp.
+Standard Kubernetes NetworkPolicy expresses rules using **Pod/namespace selectors** and **IPBlocks/ports**. It has no universal built-in field to "allow ExternalName domain X" that dynamically updates when a provider's A/AAAA IPs rotate.
 
-Một số CNI/giải pháp mạng cung cấp **FQDN-based egress policy** riêng, nhưng đó là tính năng theo implementation, không phải hành vi mặc định của ExternalName. Với endpoint đổi IP thường xuyên, cần thiết kế egress policy và cách làm mới IP cho phù hợp.
+Some CNIs or network tools add **FQDN-based egress policies**, which are implementation-specific features rather than built-in `ExternalName` behavior. For endpoints whose IPs change frequently, design egress policies and IP refresh mechanisms accordingly.
 
-Đừng chuyển một Service sang ExternalName rồi kỳ vọng NetworkPolicy selector của Service sẽ giới hạn traffic theo tên alias; Service name không phải đối tượng endpoint được policy chuẩn dùng để chặn mọi kết nối ngoài.
+Never convert a Service to `ExternalName` expecting a Service-selector NetworkPolicy to govern external connections by alias name.
 
-## 7. Nếu thật sự cần Service proxy, dùng gì?
+## 7. If You Truly Need a Service Proxy, What Should You Use?
 
-### 7.1. Service không selector + EndpointSlice quản lý thủ công
+### 7.1. Selectorless Service + Manually Managed EndpointSlices
 
-Kubernetes có thể cung cấp một **ClusterIP Service không có selector**. Khi đó bạn tự cung cấp EndpointSlice cho các backend IP phù hợp; dataplane Service vẫn có thể chuyển traffic từ ClusterIP tới endpoint đã chỉ định, thay vì chỉ trả CNAME như ExternalName.
+Kubernetes supports a **selectorless ClusterIP Service**. By maintaining EndpointSlices with matching backend IPs, the Service dataplane proxies traffic from the ClusterIP to those endpoints rather than returning a CNAME.
 
-Ví dụ **chỉ để phân tích, không áp dụng trực tiếp**:
+Example **for analysis only—do not apply directly**:
 
 ~~~yaml
 apiVersion: v1
@@ -494,52 +494,52 @@ endpoints:
       ready: true
 ~~~
 
-`192.0.2.25` thuộc dải IP dành cho tài liệu, **không phải backend có thể sử dụng thực tế**. Muốn triển khai, IP backend phải thật sự reachable từ node/Pod qua hạ tầng và policy; endpoint không được là một Service ClusterIP khác, và cần kiểm tra các giới hạn hợp lệ của EndpointSlice.
+`192.0.2.25` is a documentation IP, **not a usable real backend**. In practice, backend IPs must be genuinely reachable from nodes/Pods under policies, must not be another Service's ClusterIP, and must meet EndpointSlice validation rules.
 
-Khác biệt so với ExternalName:
+Differences from `ExternalName`:
 
-- Client phân giải `partner-vip.team-a.svc.cluster.local` thành **ClusterIP của Service**.
-- Client kết nối `ClusterIP:443`.
-- Dataplane có thể chuyển traffic đến endpoint `192.0.2.25:8443` qua đường mạng phù hợp.
-- Backend không được quản lý tự động từ Pod selector; **bạn phải duy trì IP, port, readiness/health và EndpointSlice lifecycle**.
-- TLS `Host`/SNI/certificate **vẫn không được tự viết lại** bởi proxy tầng 3/4. Có ClusterIP không giải quyết lỗi tên chứng chỉ HTTPS.
+- Clients resolve `partner-vip.team-a.svc.cluster.local` to the **Service ClusterIP**.
+- Clients connect to `ClusterIP:443`.
+- The dataplane forwards traffic to `192.0.2.25:8443` over the network.
+- Backends are not auto-managed from Pod selectors; **you maintain IPs, ports, readiness/health, and EndpointSlice lifecycle**.
+- TLS `Host`/SNI/certificates **are still not rewritten** by an L3/L4 proxy. Having a ClusterIP does not solve HTTPS certificate name mismatches.
 
-Đây không phải lựa chọn mặc định cho hostname ngoài đổi IP liên tục. Nếu đối tác chỉ cung cấp FQDN, việc sao chép IP A/AAAA vào EndpointSlice có thể nhanh chóng lỗi thời; cân nhắc một proxy/egress gateway hiểu DNS và HTTP/TLS, hoặc để client kết nối trực tiếp.
+This is not ideal for external hostnames whose IPs change constantly. If a partner provides only an FQDN, copying A/AAAA IPs into EndpointSlices quickly goes stale; consider a DNS-aware proxy/egress gateway or direct FQDN connections.
 
-**Lưu ý:** lệnh `kubectl port-forward service/partner-vip` không hoạt động như với Service có Pod backend được API server chọn. Cơ chế port-forward qua API cần Pod phù hợp; một Service không selector trỏ tới endpoint IP ngoài không cấp Pod tương ứng để forward theo cách đó.
+**Note:** `kubectl port-forward service/partner-vip` does not work like a Pod-backed Service. API-server port-forwarding requires a backing Pod; a selectorless Service pointing to off-cluster IPs offers no Pod to tunnel into.
 
-### 7.2. Reverse proxy/egress gateway thực sự
+### 7.2. Real Reverse Proxy / Egress Gateway
 
-Khi cần **HTTP Host/SNI rewriting, auth, TLS origination, retry, circuit breaker, metrics hoặc policy tập trung**, hãy thiết kế một thành phần proxy thực:
+When you need **HTTP Host/SNI rewriting, auth, TLS origination, retries, circuit breaking, metrics, or centralized policy**, deploy an actual proxy component:
 
 ~~~mermaid
 flowchart LR
-    A["Ứng dụng<br/>client"]
+    A["Client<br/>application"]
     S["ClusterIP Service<br/>partner-egress"]
-    P["Proxy Deployment / Gateway<br/>TLS + Host/SNI + policy"]
-    E["Server đối tác<br/>api.partner.example"]
-    A -->|"Tên nội bộ + port"| S
+    P["Proxy Deployment / Gateway<br/>TLS + Host/SNI + policies"]
+    E["Partner server<br/>api.partner.example"]
+    A -->|"Internal name + port"| S
     S -->|"Service dataplane"| P
-    P -->|"HTTPS đúng authority"| E
+    P -->|"HTTPS with right authority"| E
 ~~~
 
-Các khả năng cần xem xét:
+Design considerations:
 
-- **Ingress** thường dùng cho inbound HTTP(S) tới cluster; **egress gateway** là mô hình kiểm soát outbound khác. Không lấy Ingress làm giải pháp chung cho mọi kết nối ra ngoài.
-- Proxy phải được triển khai, nâng cấp, quan sát và cấp capacity; nó cũng là một dependency mới.
-- Proxy phải kiểm tra CA, hostname và policy của upstream; không được mặc định bỏ TLS verification để “sửa” ExternalName.
-- Với API có side effect, retry ở proxy có thể tạo request trùng nếu không thiết kế idempotency.
-- Các cơ chế service mesh/egress gateway là thành phần bổ sung, **không có sẵn trong mọi cluster Kubernetes**.
+- **Ingress** handles inbound HTTP(S) into the cluster; an **egress gateway** governs outbound traffic. Never treat Ingress as a generic outbound solution.
+- Proxies require deployment, upgrades, observability, and capacity—introducing another operational dependency.
+- The proxy must validate upstream CAs, hostnames, and policies; never skip TLS verification just to "fix" `ExternalName`.
+- For side-effecting APIs, proxy retries can duplicate requests unless idempotency is designed.
+- Service mesh / egress gateway capabilities are add-ons, **not built into every Kubernetes cluster**.
 
-### 7.3. Kết nối trực tiếp tới hostname đối tác cũng có thể tốt hơn
+### 7.3. Connecting Directly to the Partner Hostname Can Be Better
 
-Khi API dùng HTTPS tiêu chuẩn và không cần proxy, để ứng dụng cấu hình `https://api.partner.example` trực tiếp có thể là lựa chọn **đơn giản và chính xác nhất**: DNS, Host header, SNI và xác minh chứng chỉ cùng tham chiếu một danh tính server. Việc quản lý theo môi trường vẫn có thể thực hiện qua ConfigMap/Secret và GitOps thích hợp.
+For standard HTTPS APIs needing no proxy, configuring `https://api.partner.example` directly in the app is often **the simplest and most accurate design**: DNS, Host header, SNI, and certificate verification all agree on one server identity. Per-environment overrides still fit cleanly in ConfigMaps/Secrets and GitOps.
 
-Không bắt buộc phải có Kubernetes Service cho mọi hostname ngoài cluster.
+Not every off-cluster hostname needs a Kubernetes Service object.
 
-## 8. Trường hợp đặc biệt: ExternalName trỏ tới một Service khác trong cluster
+## 8. Special Case: `ExternalName` Pointing to Another Service Inside the Cluster
 
-`ExternalName` không nhất thiết phải trỏ tới Internet. Nó có thể trỏ đến **một FQDN khác trong DNS cluster**, chẳng hạn:
+`ExternalName` does not have to point to the Internet. It can point to **another FQDN in cluster DNS**, such as:
 
 ~~~yaml
 apiVersion: v1
@@ -555,30 +555,30 @@ spec:
       port: 80
 ~~~
 
-Giả sử `web-internal` là ClusterIP Service đang chạy bình thường. Luồng sẽ là:
+Suppose `web-internal` is a working ClusterIP Service. The flow is:
 
 ~~~text
-Pod client
+Client Pod
   -> DNS web-alias.services-dns-lab.svc.cluster.local
   <- CNAME web-internal.services-dns-lab.svc.cluster.local
   -> DNS web-internal.services-dns-lab.svc.cluster.local
-  <- A (ClusterIP của web-internal)
-  -> TCP tới ClusterIP:web-internal:80
-  -> Dataplane của Service web-internal
-  -> Pod backend của web-internal
+  <- A (ClusterIP of web-internal)
+  -> TCP to web-internal ClusterIP:80
+  -> web-internal Service dataplane
+  -> web-internal backend Pod
 ~~~
 
-**Chi tiết rất quan trọng:** bạn có thể nhìn thấy traffic được kube-proxy/eBPF xử lý **ở bước cuối**, vì **Service đích `web-internal` là ClusterIP Service**. Nhưng ExternalName `web-alias` **vẫn chỉ tạo CNAME**, không tự có ClusterIP, không tạo EndpointSlice, không chuyển port và không load balance.
+**Crucial detail:** traffic is handled by kube-proxy/eBPF **at the final step**, because **the target `web-internal` is a ClusterIP Service**. Meanwhile, the `ExternalName` `web-alias` **still only creates a CNAME**, adds no ClusterIP of its own, creates no EndpointSlices, performs no port translation, and does no load balancing.
 
-Nếu Service đích bị xóa hoặc namespace/tên FQDN thay đổi, DNS alias có thể vẫn tồn tại nhưng không còn phân giải ra endpoint hợp lệ. Nếu ClusterIP Service đích không có Pod Ready, ExternalName cũng không tự sửa đường đi.
+If the target Service is deleted or its namespace/FQDN changes, the alias may linger while no longer resolving to valid endpoints. If the target ClusterIP Service has zero Ready Pods, `ExternalName` cannot fix the broken path.
 
-Trường hợp này có thể hữu ích cho alias trong migration, nhưng hãy cân nhắc việc client có thể dùng FQDN Service đích hoặc DNS configuration rõ ràng hơn. Với HTTPS, alias vẫn có thể làm thay đổi HTTP Host/SNI và gây mismatch giống mục 5.
+This pattern can assist during Service rename migrations, though clients migrating directly to the target FQDN or explicit DNS config is cleaner. With HTTPS, aliasing still shifts HTTP `Host`/SNI and can trigger mismatches as in Section 5.
 
-## 9. Bảo mật: DNS alias không phải ranh giới tin cậy
+## 9. Security: A DNS Alias Is Not a Trust Boundary
 
-### 9.1. ExternalName có thể thay đổi đích kết nối của ứng dụng
+### 9.1. `ExternalName` Can Redirect Application Traffic
 
-Một thay đổi nhỏ:
+A small edit changing:
 
 ~~~yaml
 spec:
@@ -586,7 +586,7 @@ spec:
   externalName: api.partner.example
 ~~~
 
-thành:
+into:
 
 ~~~yaml
 spec:
@@ -594,66 +594,66 @@ spec:
   externalName: another-service.example
 ~~~
 
-có thể khiến các client **sau lần resolve tiếp theo** kết nối tới dịch vụ khác. Kubernetes không tự biết hostname mới có an toàn hay đúng nhà cung cấp.
+redirects clients **upon their next DNS lookup** to a different target. Kubernetes does not verify whether the new hostname is safe or legitimate.
 
-Do đó, quyền `create/update/patch services` trong namespace có thể ảnh hưởng đường đi của ứng dụng dựa vào ExternalName. Cần:
+Consequently, `create/update/patch services` RBAC permissions inside a namespace can redirect apps relying on `ExternalName`. Enforce:
 
-- Quản trị nguồn khai báo Service qua GitOps hoặc quy trình review đáng tin cậy.
-- Giới hạn ai được thay đổi `spec.externalName`, đặc biệt trong namespace vận hành dịch vụ quan trọng.
-- Cân nhắc admission policy để giới hạn hostname suffix/domain được phép khi tổ chức có yêu cầu.
-- Audit thay đổi Service và kiểm tra truy cập egress tới địa chỉ thực tế.
-- Không đưa hostname mục tiêu do người dùng không đáng tin cậy nhập trực tiếp vào ExternalName mà thiếu kiểm tra.
+- GitOps or reviewed change workflows for Service definitions.
+- Strict limits on who can modify `spec.externalName`, especially in sensitive namespaces.
+- Admission policies constraining allowed target suffixes/domains where organizational policy requires.
+- Auditing of Service edits and monitoring of outbound egress to actual destinations.
+- Never feeding untrusted user-supplied hostnames into `ExternalName` unvalidated.
 
-### 9.2. Các rủi ro SSRF, DNS rebinding và nội bộ hóa lưu lượng
+### 9.2. SSRF, DNS Rebinding, and Traffic Internalization Risks
 
-Giả sử một ứng dụng tin tưởng `catalog-alias` chỉ đi tới nhà cung cấp. Nếu đối tượng Service bị sửa hoặc DNS đích bị kiểm soát, client có thể kết nối tới IP **khác** so với dự kiến. Trong một số môi trường, đích có thể thuộc private network, dịch vụ quản trị hoặc metadata endpoint nếu các biện pháp egress không ngăn.
+Suppose an app trusts `catalog-alias` to hit only a partner. If the Service object is altered or target DNS is compromised, the client may connect to a **different IP** than intended—potentially private networks, admin services, or cloud metadata endpoints if egress controls are missing.
 
-Nguy cơ tương tự **server-side request forgery (SSRF)** và DNS rebinding phụ thuộc ứng dụng và mạng thực tế. Đừng coi tên `*.svc.cluster.local` là bằng chứng rằng backend được Kubernetes xác thực hoặc nằm trong trust domain an toàn.
+Risks similar to **server-side request forgery (SSRF)** and DNS rebinding depend on app and network controls. Never treat `*.svc.cluster.local` as proof a target is Kubernetes-verified or inside a safe trust domain.
 
-Các lớp bảo vệ quan trọng:
+Key defenses:
 
-1. Kiểm soát tên đích/hostname theo allowlist tin cậy.
-2. Chặn egress tới địa chỉ/port nhạy cảm bằng network control phù hợp, kể cả private ranges/metadata endpoint theo hạ tầng.
-3. Duy trì xác minh TLS hostname/CA và xác thực ở tầng ứng dụng.
-4. Theo dõi thay đổi DNS/IP đích, không chỉ tên alias.
-5. Giới hạn credential của client; không tự gửi token nội bộ cho một hostname ngoài chỉ vì CNAME trỏ tới nó.
+1. Restrict target hostnames against trusted allowlists.
+2. Block egress to sensitive IPs/ports via network controls, including private ranges and metadata endpoints per infrastructure standards.
+3. Keep TLS hostname/CA verification and application-level authentication enabled.
+4. Monitor resolved target DNS/IPs, not just alias names.
+5. Scope client credentials tightly; never automatically send internal bearer tokens to external hostnames reached via CNAME.
 
-**Bảo mật bằng tên gọi không có tác dụng:** ứng dụng có thể tin `trusted-api.svc.cluster.local` trong khi CNAME thực tế dẫn tới hostname ngoài.
+**Security by naming does not work:** an app may trust `trusted-api.svc.cluster.local` while the CNAME silently resolves outside the cluster.
 
-### 9.3. RBAC, NetworkPolicy và trách nhiệm từng tầng
+### 9.3. RBAC, NetworkPolicy, and Layer Responsibilities
 
-| Lớp | Ngăn/kiểm soát được gì? | Không ngăn được gì một mình? |
+| Layer | What It Controls | What It Cannot Prevent Alone |
 |---|---|---|
-| RBAC với Service | Ai được đọc/sửa đối tượng ExternalName | Một client có quyền network vẫn có thể kết nối trực tiếp hostname ngoài mà không sửa Service. |
-| Admission policy | Kiểm tra loại Service và hostname đích khi tạo/cập nhật | IP thật mà DNS trả sau này có thể thay đổi. |
-| NetworkPolicy/CNI | Traffic egress theo semantics policy | Standard NetworkPolicy không tự “theo dõi” mọi CNAME/FQDN như một proxy ứng dụng. |
-| Node/cloud firewall/NAT | Egress path, IP/port và một số tập đích | TLS hostname hoặc HTTP Host header có đúng ứng dụng không. |
-| TLS/mTLS | Xác thực danh tính server/client theo chứng chỉ và policy | Không tự tạo đường route hoặc cung cấp DNS. |
-| Credential scope | Giảm quyền khi token bị lộ hoặc gửi sai | Không tự khắc phục DNS/egress sai. |
-| Proxy/egress gateway | Có thể tập trung policy, logging, L7 auth/retry | Cần triển khai, quản trị và thiết kế lỗi riêng; không tự có ở ExternalName. |
+| Service RBAC | Who can read/modify `ExternalName` objects | A client with network access can still call external hostnames directly without modifying the Service. |
+| Admission policy | Validates Service type and target hostname at create/update | Actual A/AAAA IPs returned later by DNS can still change. |
+| NetworkPolicy / CNI | Egress traffic per policy semantics | Standard NetworkPolicy does not track arbitrary CNAMEs/FQDNs like an L7 proxy. |
+| Node / cloud firewall / NAT | Egress paths, IPs/ports, allowed destination sets | Cannot check whether TLS hostname or HTTP `Host` matches app intent. |
+| TLS / mTLS | Cryptographically authenticates server/client identities | Does not create routes or DNS resolution. |
+| Credential scoping | Limits blast radius if tokens leak or hit wrong target | Does not fix wrong DNS or missing egress rules. |
+| Proxy / egress gateway | Centralizes policies, logging, L7 auth/retries | Requires separate deployment, operations, and failure design; not built into `ExternalName`. |
 
-### 9.4. Không dùng ExternalName để giấu bí mật
+### 9.4. Never Hide Secrets in `ExternalName`
 
-`spec.externalName` là hostname trong đối tượng Kubernetes API. Không nhúng username/password, token, URL chứa query credential hoặc dữ liệu nhạy cảm vào hostname. Với API bên ngoài, credential phải được cấp qua Secret/workload identity/cơ chế quản lý bí mật phù hợp, không đưa vào URL hoặc DNS label.
+`spec.externalName` is a plain hostname stored in the Kubernetes API. Never embed usernames, passwords, query-string tokens, or sensitive metadata into hostnames. Supply external API credentials via Secrets, workload identity, or proper secret managers—never inside URLs or DNS labels.
 
-Secret cũng không tự đảm bảo an toàn khi app gửi token qua một đích DNS thay đổi: phải xác minh server và giới hạn egress.
+Secrets alone do not protect apps that transmit tokens over a redirected DNS alias: enforce server identity verification and egress controls.
 
-## 10. Thực hành an toàn: ExternalName CNAME và Service ClusterIP
+## 10. Safe Practice: `ExternalName` CNAME and ClusterIP Services
 
-### Mục tiêu và giới hạn
+### Goals and Scope
 
-Trong một namespace riêng, ta sẽ tạo:
+In a dedicated namespace, we will create:
 
-- `web-internal`: **ClusterIP Service** có hai Pod Nginx làm backend.
-- `web-alias`: **ExternalName Service** trỏ tới DNS FQDN của `web-internal`.
-- `docs-alias`: **ExternalName Service** trỏ tới `example.com`, một tên miền dành cho ví dụ tài liệu.
-- `dns-client`: Pod BusyBox dùng để quan sát DNS và thử HTTP **nội bộ**.
+- `web-internal`: a **ClusterIP Service** backed by two Nginx Pods.
+- `web-alias`: an **`ExternalName` Service** pointing to `web-internal`'s DNS FQDN.
+- `docs-alias`: an **`ExternalName` Service** pointing to `example.com`, a documentation domain.
+- `dns-client`: a BusyBox Pod to inspect DNS and test **internal** HTTP.
 
-Bài lab **không cần gọi dịch vụ bên ngoài qua Internet** để chứng minh CNAME. Nếu cluster chặn DNS upstream hoặc egress Internet, `docs-alias` có thể không phân giải A/AAAA cuối cùng, nhưng bài học về CNAME vẫn có thể xác minh trong phạm vi DNS cluster tùy resolver.
+This lab **does not require calling external services over the Internet** to demonstrate CNAMEs. If your cluster blocks upstream DNS or Internet egress, `docs-alias` may fail final A/AAAA resolution, while the CNAME mechanics remain observable in cluster DNS depending on resolver behavior.
 
-Không tạo NodePort/LoadBalancer, không mở cổng node và không triển khai EndpointSlice IP ngoài. Dữ liệu ví dụ không chứa Secret.
+No NodePort/LoadBalancer is created, no node ports are opened, and no external IP EndpointSlices are deployed. Examples contain no Secrets.
 
-### Bước 1 — Xác nhận context, quyền và namespace
+### Step 1 — Verify Context, Permissions, and Namespace
 
 ~~~bash
 kubectl config current-context
@@ -661,7 +661,7 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Chỉ tiếp tục nếu context trỏ đúng cluster lab và người học có quyền:
+Continue only if the context targets a lab cluster and you have permissions:
 
 ~~~bash
 kubectl create namespace services-dns-lab
@@ -670,11 +670,11 @@ kubectl auth can-i create deployments.apps -n services-dns-lab
 kubectl auth can-i create pods -n services-dns-lab
 ~~~
 
-Nếu không có quyền tạo namespace, dùng namespace lab đã được cấp và **đổi tên namespace trong mọi manifest/lệnh/FQDN**; không tự nâng quyền RBAC hoặc dùng namespace chứa workload của người khác.
+If you lack permission to create namespaces, use an assigned lab namespace and **update the namespace across all manifests, commands, and FQDNs**; never escalate RBAC or reuse someone else's namespace.
 
-### Bước 2 — Viết manifest có hai kiểu Service
+### Step 2 — Write a Manifest with Both Service Types
 
-Lưu thành `services.yaml` trên máy thực hành:
+Save as `services.yaml` locally:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -755,18 +755,18 @@ spec:
       protocol: TCP
 ~~~
 
-**Giải thích:**
+**Explanation:**
 
-- `web-internal` có selector `app: dns-web`; các Pod có label này và Ready sẽ được controller đưa vào EndpointSlice.
-- `web-alias` chỉ trỏ CNAME tới `web-internal.services-dns-lab.svc.cluster.local`. Cơ chế dataplane khi gọi alias (nếu có) là của **Service đích `web-internal`**.
-- `docs-alias` trả CNAME tới `example.com`. Nếu gọi HTTPS bằng URL `https://docs-alias...`, tên chứng chỉ có thể **không khớp alias**, nên lab không dùng cách này để đánh giá proxy.
-- `ports` trong ExternalName không tạo load balancing/port rewriting.
+- `web-internal` selects `app: dns-web`; Ready matching Pods are added to its EndpointSlice by the controller.
+- `web-alias` simply points a CNAME to `web-internal.services-dns-lab.svc.cluster.local`. Any Service dataplane forwarding when calling the alias belongs to the **target Service `web-internal`**.
+- `docs-alias` returns a CNAME to `example.com`. Calling `https://docs-alias...` would hit a certificate **hostname mismatch**, so this lab does not treat that as a proxy test.
+- `ports` inside `ExternalName` create no load balancing or port rewriting.
 
-Với cluster sử dụng DNS domain khác `cluster.local`, cần sửa `externalName` của `web-alias` và mọi FQDN phù hợp. Có thể dùng tên ngắn trong một số tình huống, nhưng trong bài thực hành ta ghi rõ FQDN để dễ nhìn chain.
+On clusters whose DNS domain is not `cluster.local`, adjust `web-alias`'s `externalName` and FQDNs accordingly. Short names can work in some contexts, though the lab spells out FQDNs to make the resolution chain explicit.
 
-### Bước 3 — Tạo Pod DNS client
+### Step 3 — Create the DNS Client Pod
 
-Lưu thành `dns-client.yaml`:
+Save as `dns-client.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -792,9 +792,9 @@ spec:
           memory: 64Mi
 ~~~
 
-Pod này chỉ ngủ khoảng 30 phút để có thể chạy `kubectl exec`; nó không cần ServiceAccount token và không chứa credential. Nếu Pod đã `Succeeded` sau thời gian này, tạo lại Pod **trong namespace lab** sau khi xóa đúng Pod cũ theo quy trình thông thường.
+This Pod sleeps for ~30 minutes for `kubectl exec`, needs no ServiceAccount token, and holds no credentials. If it exits `Succeeded` after 30 minutes, delete and recreate it **in the lab namespace** via normal steps.
 
-### Bước 4 — Xem trước và triển khai
+### Step 4 — Preview and Deploy
 
 ~~~bash
 kubectl apply --dry-run=server -f services.yaml
@@ -812,9 +812,9 @@ kubectl -n services-dns-lab get services
 kubectl -n services-dns-lab get pods -o wide
 ~~~
 
-`kubectl diff` có thể trả exit code `1` khi thấy khác biệt, không nhất thiết là lỗi. Nếu Pod Pending hoặc không Ready, xem `describe pod`, Events, image pull và requests/scheduling trước khi kiểm tra DNS.
+`kubectl diff` may exit `1` when changes are detected, which is normal. If Pods are Pending or unready, inspect `describe pod`, Events, image pulls, and requests/scheduling before testing DNS.
 
-### Bước 5 — Quan sát Service specs và EndpointSlice
+### Step 5 — Inspect Service Specs and EndpointSlices
 
 ~~~bash
 kubectl -n services-dns-lab get service web-internal -o yaml
@@ -828,15 +828,15 @@ kubectl -n services-dns-lab get endpointslices \
   -l kubernetes.io/service-name=web-alias
 ~~~
 
-**Kỳ vọng**:
+**Expected**:
 
-- `web-internal` có ClusterIP được cấp và EndpointSlice chứa backend Pod phù hợp.
-- `web-alias` có `type: ExternalName`, `externalName: web-internal.services-dns-lab.svc.cluster.local` và không có ClusterIP VIP riêng.
-- Không có EndpointSlice được controller tự tạo từ ExternalName `web-alias`. Nếu lệnh cuối báo “No resources found”, đây là kết quả **bình thường**.
+- `web-internal` has an allocated ClusterIP and an EndpointSlice containing backend Pods.
+- `web-alias` shows `type: ExternalName`, `externalName: web-internal.services-dns-lab.svc.cluster.local`, and no ClusterIP VIP.
+- No EndpointSlice is auto-created by the controller for `ExternalName` `web-alias`. Seeing "No resources found" on the last command is **expected**.
 
-Tránh kiểm tra nội dung Secret hoặc in token khi debug DNS; bài lab không cần những dữ liệu đó.
+Avoid inspecting Secrets or printing tokens while debugging DNS; none are needed for this lab.
 
-### Bước 6 — Xem DNS chain từ **bên trong Pod**
+### Step 6 — Inspect the DNS Chain from **Inside the Pod**
 
 ~~~bash
 kubectl -n services-dns-lab exec dns-client -- cat /etc/resolv.conf
@@ -851,18 +851,18 @@ kubectl -n services-dns-lab exec dns-client -- \
   nslookup docs-alias.services-dns-lab.svc.cluster.local
 ~~~
 
-**Quan sát theo ý nghĩa, không chép kết quả cố định:**
+**Observe conceptually rather than expecting fixed strings:**
 
-| Câu hỏi | `web-internal` | `web-alias` | `docs-alias` |
+| Question | `web-internal` | `web-alias` | `docs-alias` |
 |---|---|---|---|
-| DNS đại diện kiểu gì? | A/AAAA ClusterIP | CNAME tới `web-internal` rồi A/AAAA ClusterIP đích | CNAME tới `example.com` rồi A/AAAA nếu DNS upstream sẵn sàng |
-| Có ClusterIP riêng? | Có | Không | Không |
-| Có EndpointSlice được chọn từ Pod? | Có | Không | Không |
-| Traffic cuối có thể đi qua Service dataplane? | Có | **Có, của Service `web-internal`**, không phải alias | **Không có Service VIP do `docs-alias` tạo**, egress theo network thực tế |
+| What DNS record type? | ClusterIP A/AAAA | CNAME to `web-internal` then target A/AAAA ClusterIP | CNAME to `example.com` then A/AAAA if upstream DNS available |
+| Dedicated ClusterIP? | Yes | No | No |
+| Pod-selected EndpointSlice? | Yes | No | No |
+| Final traffic via Service dataplane? | Yes | **Yes, via `web-internal`**, not the alias | **No Service VIP created by `docs-alias`**; follows normal egress |
 
-Output `nslookup` của BusyBox có thể hiển thị canonical name, nhiều IP hoặc các dòng khác nhau tùy resolver. Một số hệ thống trả CNAME nhưng truy vấn A/AAAA cuối thất bại do upstream DNS; khi đó kết quả lệnh có thể không thành công dù alias nội bộ đã có bản ghi. Nếu cần truy vấn CNAME tường minh, dùng công cụ DNS có `dig` ở môi trường đã được cấp phép, nhưng **không bắt buộc** cài thêm vào cluster cho bài học này.
+BusyBox `nslookup` output formats vary across versions and resolvers. Some systems return the CNAME yet fail final A/AAAA resolution if upstream DNS is blocked, causing `nslookup` to error despite the internal CNAME record existing. To query CNAME records explicitly, use `dig` on an approved debug tool if available, though installing extra tools into the cluster is **not required** for this lesson.
 
-### Bước 7 — Thử HTTP **nội bộ** qua hai tên
+### Step 7 — Test **Internal** HTTP Through Both Names
 
 ~~~bash
 kubectl -n services-dns-lab exec dns-client -- \
@@ -872,13 +872,13 @@ kubectl -n services-dns-lab exec dns-client -- \
   wget -q -O - http://web-alias.services-dns-lab.svc.cluster.local:80/
 ~~~
 
-Với Nginx mặc định và network policy cho phép, cả hai request thường trả nội dung trang mặc định. **Điều này không chứng minh ExternalName làm load balancing**: request qua `web-alias` đi đến ClusterIP **của `web-internal`**, nên backend được chọn bởi dataplane của Service đích.
+With default Nginx and permissive network policies, both requests return the default welcome page. **This does not prove `ExternalName` load-balances traffic**: requests to `web-alias` resolve to **`web-internal`'s ClusterIP**, so backends are selected by the target Service's dataplane.
 
-Tại sao HTTP alias ở lab có thể hoạt động? Nginx mặc định thường phục vụ request dù `Host` khác nhau; một ứng dụng dùng virtual host nghiêm ngặt hoặc HTTPS certificate **có thể không chấp nhận** hostname alias. Không suy từ thử nghiệm này rằng ExternalName luôn tương thích với mọi server.
+Why did the HTTP alias work here? Default Nginx accepts requests regardless of `Host` header; an application enforcing strict virtual hosts or HTTPS certificates **can reject** the alias hostname. Never conclude from this lab that `ExternalName` works with every HTTP/HTTPS server.
 
-**Không yêu cầu gửi HTTPS tới `docs-alias` trong bài lab.** CNAME tới `example.com` chỉ để quan sát DNS. Nếu muốn thử TLS thật, cần client có khả năng kiểm tra hostname/SNI/CA đúng và có egress theo quy trình của tổ chức; không dùng `--insecure`.
+**Do not send HTTPS requests to `docs-alias` in this lab.** Its CNAME to `example.com` is purely to observe DNS. Real TLS tests require a client validating hostnames/SNI/CAs properly under approved egress—never use `--insecure`.
 
-### Bước 8 — Xem Events và chẩn đoán nếu kết quả không như dự kiến
+### Step 8 — Inspect Events and Troubleshoot Unexpected Results
 
 ~~~bash
 kubectl -n services-dns-lab describe pod dns-client
@@ -887,43 +887,43 @@ kubectl -n services-dns-lab describe service web-alias
 kubectl -n services-dns-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Các hướng xử lý:
+Remediation hints:
 
-- Pod không Running: kiểm tra quota, scheduling, image pull và CNI trước.
-- `web-internal` không phân giải: kiểm tra Service tồn tại, DNS cluster, namespace và search domain.
-- `web-alias` phân giải CNAME nhưng HTTP lỗi: kiểm tra `web-internal`/EndpointSlice, backend readiness và Host header.
-- `docs-alias` không phân giải A/AAAA: kiểm tra upstream DNS, chính sách egress DNS và tính sẵn sàng của `example.com`; không ép sửa Service selector.
-- `cluster.local` không phải cluster domain: điều chỉnh FQDN trong manifest và lệnh theo cluster thật.
+- Pod not Running: check quotas, scheduling, image pulls, and CNI first.
+- `web-internal` fails to resolve: check Service existence, cluster DNS, namespace, and search domains.
+- `web-alias` resolves CNAME yet HTTP fails: inspect `web-internal`/EndpointSlice, backend readiness, and `Host` header.
+- `docs-alias` fails A/AAAA lookup: check upstream DNS, DNS egress policy, and reachability of `example.com`; never edit Service selectors for this.
+- `cluster.local` is not the cluster domain: adjust FQDNs in manifests and commands to match the real cluster.
 
-### Bước 9 — Dọn dẹp an toàn
+### Step 9 — Safe Cleanup
 
 ~~~bash
 kubectl config current-context
 kubectl -n services-dns-lab get deployment,services,pods
 ~~~
 
-Chỉ khi namespace `services-dns-lab` **do bạn tạo riêng**, không có workload/dữ liệu của người khác, mới chạy:
+Only if `services-dns-lab` was **created exclusively by you** and holds no one else's workloads or data, run:
 
 ~~~bash
 kubectl delete namespace services-dns-lab
 ~~~
 
-Điều này xóa các đối tượng trong namespace. Bài lab không mở Service công khai, không dùng PVC hay credential bên ngoài. Nếu dùng namespace do quản trị viên cấp có workload chung, chỉ xóa **đúng các đối tượng đã tạo** theo phạm vi được cho phép, không xóa cả namespace.
+This deletes the objects inside the namespace. The lab creates no public Services, PVCs, or external credentials. If using an admin-assigned shared namespace, delete **only the objects you created** within your permitted scope—never delete the shared namespace.
 
-## 11. Runbook: DNS đã đúng nhưng ứng dụng vẫn không kết nối được
+## 11. Runbook: DNS Resolves Correctly Yet the App Cannot Connect
 
-### 11.1. Bắt đầu từ context, tên và ứng dụng gọi thực tế
+### 11.1. Start from Context, Names, and Actual App Calls
 
-Trước khi sửa Service, trả lời:
+Before editing any Service, answer:
 
-1. Pod client đang thuộc namespace nào, dùng DNS domain/search path nào?
-2. Ứng dụng gọi **URL/hostname/port** nào và dùng HTTP, HTTPS hay TCP protocol khác?
-3. `ExternalName.spec.externalName` thực tế đang trỏ tới đâu?
-4. Ứng dụng đang báo lỗi DNS, TCP timeout, TLS certificate, HTTP response hay authentication?
-5. Lỗi xảy ra trên mọi Pod hay chỉ một số Pod/node/availability zone?
-6. Có vừa thay ExternalName, ingress/egress policy, CoreDNS, DNS upstream hoặc CA bundle không?
+1. Which namespace does the client Pod run in, and which DNS domain/search path does it use?
+2. Which exact **URL/hostname/port** and protocol (HTTP, HTTPS, TCP) does the app call?
+3. What does `ExternalName.spec.externalName` currently point to?
+4. Is the app reporting a DNS error, TCP timeout, TLS certificate error, HTTP error, or authentication failure?
+5. Does the issue affect all Pods, or only specific Pods, nodes, or availability zones?
+6. Was `ExternalName`, ingress/egress policy, CoreDNS, upstream DNS, or a CA bundle changed recently?
 
-Đọc trạng thái Kubernetes:
+Inspect Kubernetes state:
 
 ~~~bash
 kubectl config current-context
@@ -932,173 +932,173 @@ kubectl -n TEN_NAMESPACE describe service TEN_SERVICE
 kubectl -n TEN_NAMESPACE get pod TEN_CLIENT_POD -o wide
 ~~~
 
-Thay các tên placeholder bằng đối tượng trong namespace được cấp quyền; không tự truy cập namespace khác hoặc xuất thông tin credential lên ticket/log. Với Pod do Deployment quản lý, kiểm tra đúng Pod đang gặp lỗi và Pod template live.
+Replace placeholders with resources in your authorized namespace; never access unauthorized namespaces or paste unredacted credentials into tickets. For Deployment-managed Pods, inspect both the failing Pod and the live Pod template.
 
-### 11.2. Xác định có phải ExternalName thật không
+### 11.2. Verify Whether It Is Really `ExternalName`
 
 ~~~bash
 kubectl -n TEN_NAMESPACE get service TEN_SERVICE \
   -o jsonpath='{.spec.type}{"\n"}{.spec.externalName}{"\n"}{.spec.clusterIP}{"\n"}'
 ~~~
 
-Nếu `type=ExternalName`, không tiếp tục tìm VIP proxy của **Service đó**. Nếu `type=ClusterIP`, hướng điều tra chuyển sang Service selector, Endpoints/EndpointSlice và dataplane.
+If `type=ExternalName`, stop looking for a VIP proxy on **that Service**. If `type=ClusterIP`, switch investigation to Service selectors, Endpoints/EndpointSlices, and the dataplane.
 
-**Bảo đảm đọc đúng đối tượng:** một cluster có thể có các Service trùng tên ở những namespace khác nhau. FQDN đầy đủ sẽ giúp tránh chọn nhầm môi trường.
+**Confirm you are reading the right object:** a cluster can have identically named Services across different namespaces. Full FQDNs prevent picking the wrong environment.
 
-### 11.3. Kiểm tra DNS từ trong client Pod
+### 11.3. Test DNS from Inside the Client Pod
 
 ~~~bash
 kubectl -n TEN_NAMESPACE exec TEN_CLIENT_POD -- cat /etc/resolv.conf
 
-# Nếu container có công cụ nslookup:
+# If the container includes nslookup:
 kubectl -n TEN_NAMESPACE exec TEN_CLIENT_POD -- \
   nslookup TEN_SERVICE.TEN_NAMESPACE.svc.cluster.local
 ~~~
 
-Trong cluster có domain khác `cluster.local`, sửa FQDN tương ứng. Nếu image ứng dụng không có `nslookup`, không tự cài gói debug vào container production. Có thể dùng debug Pod **được quản trị cho phép** với image đã kiểm duyệt, trong cùng namespace/network policy, hoặc dùng observability/diagnostics do tổ chức cung cấp.
+Adjust the FQDN if the cluster domain is not `cluster.local`. If the app image lacks `nslookup`, never install debug packages into production containers. Use an **approved debug Pod** with a vetted image in the same namespace and network policies, or organization-provided diagnostics.
 
-Phân biệt:
+Distinguish:
 
-- **NXDOMAIN cho alias**: sai tên/namespace/cluster domain, Service không tồn tại hoặc DNS plugin chưa phản ánh Service.
-- **CNAME có nhưng target không có A/AAAA**: hostname đích sai, upstream DNS lỗi, thiếu quyền truy vấn DNS bên ngoài hoặc vấn đề IPv4/IPv6.
-- **DNS alias/target đều có kết quả**: chuyển qua TCP, TLS và HTTP, không kết luận traffic đã thành công.
-- **Chỉ một Pod lỗi**: kiểm tra resolver config, DNS cache, NetworkPolicy, node networking hoặc cấu hình ứng dụng cụ thể.
+- **NXDOMAIN on alias**: wrong name/namespace/cluster domain, missing Service, or DNS plugin lag.
+- **CNAME returned yet target lacks A/AAAA**: wrong target hostname, upstream DNS outage, blocked external DNS queries, or IPv4/IPv6 mismatch.
+- **Both alias and target resolve**: move to TCP, TLS, and HTTP—do not assume traffic works.
+- **Only one Pod fails**: inspect resolver config, DNS cache, NetworkPolicy, node networking, or that Pod's app config.
 
-### 11.4. Phân biệt timeout TCP với lỗi TLS và HTTP
+### 11.4. Distinguish TCP Timeouts from TLS and HTTP Errors
 
-| Lỗi quan sát | Thường thuộc tầng | Gợi ý điều tra |
+| Observed Error | Typical Layer | Investigation Clue |
 |---|---|---|
-| `no such host` hoặc NXDOMAIN | DNS | Service name, target FQDN, CoreDNS/upstream, search suffix. |
-| `connection timed out` | TCP/network | Egress NetworkPolicy, firewall, route, NAT, IP/IPv6 và proxy bắt buộc. |
-| `connection refused` | TCP/server | Địa chỉ có đúng, server có lắng nghe port, firewall có reject không? |
-| `x509: certificate is valid for X, not Y` | TLS hostname verification | Client URL/SNI và SAN của certificate, không tắt xác minh TLS. |
-| `unknown authority` / certificate chain error | TLS trust | CA bundle và chain, không mặc định chỉ do ExternalName. |
-| HTTP `404`/`421` | HTTP virtual host/routing | `Host` header hoặc :authority có bị coi là alias thay vì target không? |
-| HTTP `401`/`403` | Auth/authorization/policy | Token scope, source IP allowlist, mTLS và chính sách server. |
-| HTTP `502`/`503` từ proxy | Gateway/proxy/backend | Có proxy thật trong đường đi không, upstream/health/timeout thế nào? |
-| DNS lookup chậm sau update | Cache/TTL/recursive DNS | TTL alias và target, client DNS cache, connection pool. |
-| Không có EndpointSlice của ExternalName | **Bình thường** | Không tạo EndpointSlice chỉ để “sửa lỗi” nếu Service thực sự là ExternalName. |
+| `no such host` or NXDOMAIN | DNS | Service name, target FQDN, CoreDNS/upstream, search suffixes. |
+| `connection timed out` | TCP / network | Egress NetworkPolicy, firewalls, routes, NAT, IPv4/IPv6, mandatory proxy. |
+| `connection refused` | TCP / server | Right IP? Server listening on port? Firewall rejecting? |
+| `x509: certificate is valid for X, not Y` | TLS hostname verification | Client URL/SNI vs. certificate SANs; never disable TLS verification. |
+| `unknown authority` / cert chain error | TLS trust | CA bundle and chain; not inherently caused by `ExternalName`. |
+| HTTP `404` / `421` | HTTP virtual host / routing | Is `Host` header / `:authority` rejected for carrying the alias instead of target? |
+| HTTP `401` / `403` | Auth / authorization / policy | Token scope, source IP allowlists, mTLS, server policies. |
+| HTTP `502` / `503` from proxy | Gateway / proxy / backend | Is a real proxy in the path? Check upstream health and timeouts. |
+| Stale lookup after update | Cache / TTL / recursive DNS | Alias and target TTLs, client DNS cache, connection pools. |
+| No EndpointSlice for `ExternalName` | **Normal** | Never create EndpointSlices as a "fix" for an `ExternalName` Service. |
 
-Nếu hệ thống yêu cầu qua HTTP proxy doanh nghiệp, DNS resolution và việc mở kết nối có thể xảy ra **tại proxy** thay vì tại Pod theo semantics của HTTP client. Khi đó, cần đọc cấu hình `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` và policy của tổ chức, không giả định mọi kết nối đi trực tiếp từ Pod.
+When an enterprise HTTP proxy is required, DNS resolution and outbound connections may happen **at the proxy** rather than inside the Pod depending on HTTP client semantics. Check `HTTP_PROXY`/`HTTPS_PROXY`/`NO_PROXY` and corporate policies rather than assuming Pods connect directly.
 
-### 11.5. Khi đổi `externalName` mà client vẫn gọi đích cũ
+### 11.5. When Changing `externalName` Leaves Clients Hitting the Old Target
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Xác minh thay đổi đã được reconcile vào **Service live** và không bị GitOps/operator ghi đè.
-2. Tra DNS tại Pod client và so sánh bản ghi hiện tại với `spec.externalName`.
-3. Kiểm tra cache của resolver/runtime, DNS TTL và connection pool.
-4. Xác minh kết nối mới dùng đích mới; kết nối cũ có thể vẫn mở tới IP cũ.
-5. Kiểm tra danh tính TLS/Host và credentials đối với **đích mới**.
-6. Quan sát error rate, latency và business responses trước khi kết luận migration thành công.
-7. Có kế hoạch rollback, đồng thời tính tới thời gian cache không đồng nhất giữa các Pod.
+1. Verify the edit reconciled into the **live Service** without being reverted by GitOps/operators.
+2. Query DNS inside the client Pod and compare the answer against `spec.externalName`.
+3. Inspect runtime/resolver caches, DNS TTLs, and connection pools.
+4. Confirm new connections reach the new target; existing connections may stay open to the old IP.
+5. Verify TLS identity/Host and credentials against the **new target**.
+6. Watch error rates, latency, and business responses before declaring the migration complete.
+7. Maintain a rollback plan accounting for staggered cache expiration across Pods.
 
-Không thay đổi một hostname ExternalName gắn với dịch vụ trọng yếu và kỳ vọng toàn bộ kết nối sẽ dịch chuyển atomically giống một transaction database.
+Never alter an `ExternalName` hostname for a critical service expecting all connections to cut over atomically like a database transaction.
 
-## 12. Ba tình huống kiến trúc thực tế
+## 12. Three Real-World Architectural Scenarios
 
-### Tình huống A — Chuyển ứng dụng từ backend nội bộ sang API HTTPS đối tác
+### Scenario A — Migrating an App from an Internal Backend to a Partner HTTPS API
 
-Ban đầu ứng dụng gọi `catalog.team-a.svc.cluster.local` qua ClusterIP. Một đội đổi Service sang ExternalName với `externalName: api.partner.example`, rồi cho ứng dụng tiếp tục gọi:
+Originally, the app called `catalog.team-a.svc.cluster.local` over ClusterIP. A team switches the Service to `ExternalName` with `externalName: api.partner.example` while leaving the app calling:
 
 ~~~text
 https://catalog.team-a.svc.cluster.local/
 ~~~
 
-**Vấn đề:**
+**Problems:**
 
-- Không còn VIP/EndpointSlice kiểu ClusterIP cho alias.
-- TLS client có thể gửi SNI `catalog.team-a.svc.cluster.local`, nhưng đối tác chỉ có chứng chỉ cho `api.partner.example`.
-- HTTP `Host` header có thể không khớp virtual host.
-- Egress tới IP đối tác có thể chưa được cho phép.
-- Nếu ứng dụng vẫn gọi port/service path cũ, ExternalName không tự chuyển port hay path.
+- No ClusterIP VIP or EndpointSlice exists for the alias anymore.
+- The TLS client sends SNI `catalog.team-a.svc.cluster.local`, whereas the partner serves a certificate only for `api.partner.example`.
+- The HTTP `Host` header may fail virtual-host matching.
+- Egress to the partner's IP may not yet be permitted.
+- If the app still calls an old Service port/path, `ExternalName` will not rewrite ports or paths.
 
-**Hướng giải quyết:** đánh giá nhu cầu thực sự có cần tên alias hay không. Nếu HTTPS client phải xác minh hostname đối tác, dùng URL hostname đối tác hoặc triển khai một **proxy/egress gateway đúng nghĩa** để tách danh tính upstream và danh tính client. Kiểm chứng network egress, cert chain, auth và rollback plan.
+**Resolution:** question whether an alias is truly needed. If HTTPS clients must verify the partner hostname, configure the partner's URL directly or deploy a **proper proxy/egress gateway** decoupling client identity from upstream identity. Verify egress, cert chains, auth, and rollback.
 
-### Tình huống B — Tạo alias cho một Service nội bộ khi đổi tên
+### Scenario B — Aliasing an Internal Service During a Rename
 
-Một Service cũ tên `orders` sắp được đổi thành `orders-v2`. Một ExternalName `orders` trỏ tới `orders-v2.shop.svc.cluster.local` có thể giữ tên DNS cũ cho một số client.
+A legacy Service named `orders` is being renamed to `orders-v2`. An `ExternalName` Service `orders` pointing to `orders-v2.shop.svc.cluster.local` preserves the old DNS name for legacy clients.
 
-Điểm cần xác minh:
+Checks required:
 
-- CNAME của `orders` dẫn đến ClusterIP của `orders-v2`; dataplane thực tế là của **`orders-v2`**.
-- Nếu client dùng HTTP `Host: orders.shop.svc...`, server v2 có chấp nhận không?
-- Nếu dùng mTLS hoặc HTTPS, chứng chỉ server có khớp hostname client gọi không?
-- `orders-v2` vẫn cần Pod Ready/EndpointSlice đúng.
-- DNS TTL và connection pool có thể khiến migration/rollback không tức thì.
+- `orders` CNAME resolves to `orders-v2`'s ClusterIP; the actual dataplane belongs to **`orders-v2`**.
+- If clients send HTTP `Host: orders.shop.svc...`, does `orders-v2` accept it?
+- If using mTLS or HTTPS, do server certificates cover the alias hostname the client calls?
+- `orders-v2` still needs Ready Pods and valid EndpointSlices.
+- DNS TTLs and connection pools make cutover and rollback non-instantaneous.
 
-ExternalName là một **DNS alias**, không phải “alias tài nguyên Kubernetes đầy đủ” cho selector, endpoints, metrics và port mapping của Service cũ.
+`ExternalName` is a **DNS alias**, not a "full Kubernetes resource alias" inheriting selectors, endpoints, metrics, and port mappings of the old Service.
 
-### Tình huống C — Nhà cung cấp API đổi IP liên tục
+### Scenario C — API Provider Rotates IPs Continuously
 
-Một đối tác trả về nhiều A/AAAA record với TTL ngắn. Đội vận hành muốn tạo `Service không selector + EndpointSlice` chứa một IP cố định.
+A partner returns multiple A/AAAA records with short TTLs. Operations proposes creating a `selectorless Service + EndpointSlice` pinned to one IP.
 
-**Rủi ro:** IP được sao chép có thể không còn hợp lệ hoặc trở nên không khỏe mà EndpointSlice vẫn đánh dấu Ready. Điều này biến bài toán DNS động thành bài toán vận hành endpoint thủ công.
+**Risk:** the copied IP can expire or turn unhealthy while EndpointSlice stays marked Ready, turning dynamic DNS into brittle manual endpoint maintenance.
 
-**Cân nhắc:** nếu client gọi HTTPS theo hostname của đối tác, kết nối **trực tiếp tới FQDN** hoặc qua proxy/egress gateway quản lý DNS động có thể phù hợp hơn. Dùng ExternalName chỉ khi hiểu các giới hạn Host/SNI và không đòi proxy. Đừng chỉ chọn Service VIP vì muốn “giữ IP ổn định” mà bỏ qua cơ chế rotation của nhà cung cấp.
+**Consideration:** when clients speak HTTPS to a partner hostname, connecting **directly to the FQDN** or routing through a DNS-aware proxy/egress gateway is safer. Use `ExternalName` only when Host/SNI constraints are understood and no proxy is needed. Never pick a ClusterIP VIP just to "freeze an IP" while ignoring provider IP rotation.
 
-## 13. Những nhầm lẫn cần tránh
+## 13. Pitfalls to Avoid
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “`ExternalName` là kube-proxy TCP proxy tới server ngoài.” | Không; DNS cluster trả CNAME, client kết nối theo DNS đích. |
-| “Mọi Service đều có ClusterIP.” | ExternalName và headless Service không có ClusterIP VIP được cấp. |
-| “ExternalName sẽ tự chọn Pod backend nhờ selector.” | Không; hostname đích không sinh EndpointSlice/backend từ selector. |
-| “Không có EndpointSlice nghĩa ExternalName lỗi.” | Không có EndpointSlice tự động là bình thường với ExternalName. |
-| “`ports.port: 8443` và `targetPort: 443` làm ExternalName tự forward port.” | Không có dataplane chuyển port do ExternalName tạo ra. |
-| “ExternalName giống headless Service.” | Headless thường công bố địa chỉ endpoint/Pod; ExternalName công bố CNAME tới tên DNS khác. |
-| “DNS trả CNAME thì request chắc chắn thành công.” | Còn A/AAAA, route, egress, TCP, TLS, HTTP và auth. |
-| “HTTPS qua alias sẽ tự dùng SNI của hostname đích.” | Client thường dùng hostname URL để đặt SNI/Host; CNAME không tự viết lại. |
-| “Sửa lỗi hostname mismatch bằng cách tắt TLS verification.” | Không; phải thiết kế URL, certificate hoặc proxy với danh tính đúng. |
-| “ExternalName tự health-check hoặc loại IP không khỏe.” | Không có health semantics của EndpointSlice Pod readiness cho hostname ngoài. |
-| “Kubernetes sẽ cân bằng tải những IP DNS ngoài cho ExternalName.” | Nếu có cân bằng tải DNS/client, đó không phải thuật toán Service dataplane. |
-| “ExternalName trỏ tới ClusterIP Service nghĩa alias cũng có ClusterIP proxy.” | Dataplane thuộc **Service đích**, alias vẫn chỉ là CNAME. |
-| “Đổi `externalName` làm mọi client đổi đích ngay.” | DNS/cache, connection pooling và connection đang mở có thể kéo dài. |
-| “ExternalName tự cấp quyền truy cập Internet.” | Egress vẫn chịu NetworkPolicy, routing, NAT, firewall và các proxy thực. |
-| “Standard NetworkPolicy cho phép domain ExternalName theo tên.” | Policy chuẩn không có cơ chế FQDN allowlist phổ quát; tùy CNI/giải pháp khác. |
-| “ExternalName tới IP literal giống bản ghi A.” | `externalName` có semantics hostname/CNAME, không dùng để khai báo IP endpoint. |
-| “Đổi một Service sang ExternalName là cách thay thế mọi khả năng của Service cũ.” | VIP, port mapping, EndpointSlice, health/selector, khả năng quan sát và TLS semantics đều thay đổi. |
-| “Bất kỳ Service nào cũng `kubectl port-forward service/...` được.” | Cơ chế port-forward cần Pod phù hợp; ExternalName không tạo backend Pod để forward. |
-| “Tên `*.svc.cluster.local` chứng minh backend luôn an toàn.” | ExternalName có thể trỏ ra hệ thống ngoài hoặc tới đích không mong muốn. |
+| "`ExternalName` is a kube-proxy TCP proxy to external servers." | No; cluster DNS returns a CNAME and clients connect directly via target DNS. |
+| "Every Service has a ClusterIP." | `ExternalName` and headless Services have no allocated ClusterIP VIP. |
+| "`ExternalName` selects backend Pods via selector." | No; target hostnames generate no EndpointSlices or selector backends. |
+| "Missing EndpointSlices means `ExternalName` is broken." | Having no auto-generated EndpointSlices is normal for `ExternalName`. |
+| "`ports.port: 8443` and `targetPort: 443` make `ExternalName` forward ports." | `ExternalName` creates no port-translating dataplane. |
+| "`ExternalName` is the same as a headless Service." | Headless normally publishes Pod/endpoint IPs; `ExternalName` publishes a DNS CNAME. |
+| "DNS returning a CNAME means requests will succeed." | Target A/AAAA, routes, egress, TCP, TLS, HTTP, and auth still apply. |
+| "HTTPS via an alias automatically sends the target's SNI." | Clients normally use the URL hostname for SNI/Host; CNAME does not rewrite it. |
+| "Fix hostname mismatches by disabling TLS verification." | No; configure matching URLs, certificates, or an L7 proxy. |
+| "`ExternalName` health-checks and removes unhealthy external IPs." | External hostnames have no Pod-readiness EndpointSlice health checks. |
+| "Kubernetes load-balances external DNS IPs for `ExternalName`." | Any DNS/client balancing happens outside Kubernetes Service dataplanes. |
+| "`ExternalName` pointing to a ClusterIP Service gives the alias a proxy VIP." | The dataplane belongs to the **target Service**; the alias remains just a CNAME. |
+| "Editing `externalName` switches all clients immediately." | DNS caches, connection pools, and open sockets prolong transitions. |
+| "`ExternalName` grants Internet access automatically." | Egress remains governed by NetworkPolicies, routing, NAT, firewalls, and proxies. |
+| "Standard NetworkPolicy can allowlist `ExternalName` domains by name." | Standard policy lacks universal FQDN allowlists; depends on CNI/other tools. |
+| "Putting an IP literal in `spec.externalName` acts like an A record." | `externalName` uses CNAME/hostname semantics, not endpoint IP declarations. |
+| "Replacing a Service with `ExternalName` preserves all old capabilities." | VIPs, port mapping, EndpointSlices, selectors/health, observability, and TLS semantics all change. |
+| "Any Service supports `kubectl port-forward service/...`." | Port-forward requires a backing Pod; `ExternalName` creates no backend Pods. |
+| "A `*.svc.cluster.local` name guarantees traffic stays internal." | `ExternalName` can resolve outside the cluster or to unintended targets. |
 
-## 14. Checklist thiết kế và vận hành an toàn
+## 14. Safe Design and Operations Checklist
 
-- [ ] Đã xác nhận yêu cầu thực sự chỉ là **DNS alias**, không phải L4/L7 proxy, health check hay port rewrite.
-- [ ] `spec.externalName` chứa hostname/FQDN hợp lệ; không dùng IP literal thay cho địa chỉ endpoint.
-- [ ] Hiểu rằng ExternalName không có ClusterIP/EndpointSlice tự động và không có Service dataplane riêng.
-- [ ] Ứng dụng chọn đúng **destination port**; không dựa vào `ports.port`/`targetPort` để chuyển cổng.
-- [ ] Với HTTPS, xác minh `Host`/:authority, SNI, SAN của certificate, CA trust và policy TLS; **không tắt hostname verification**.
-- [ ] Xác nhận DNS search suffix và cluster domain thực tế, không mặc định cluster luôn dùng `cluster.local`.
-- [ ] Có kiểm soát egress DNS lẫn TCP/UDP tới hostname/IP thực và cơ chế IPv4/IPv6 cần dùng.
-- [ ] Kiểm tra NetworkPolicy/CNI, NAT, cloud firewall, proxy bắt buộc và đường route thực tế.
-- [ ] Có chiến lược TTL/cache, retries, timeouts, circuit breaker và xử lý server ngoài đổi IP.
-- [ ] Không xem DNS alias là phương án health checking hoặc automatic failover.
-- [ ] Có chính sách RBAC/admission/audit cho thay đổi `spec.externalName` và danh sách đích được phép.
-- [ ] Không gửi Secret nội bộ tới hostname ngoài nếu chưa xác minh trust và giới hạn scope credential.
-- [ ] Phân biệt ExternalName với headless, ClusterIP selectorless/EndpointSlice, NodePort và LoadBalancer.
-- [ ] Nếu cần proxy, đã có workload/gateway thực với capacity, TLS, metrics và kế hoạch khắc phục sự cố.
-- [ ] Có lab/test điều kiện DNS/TCP/TLS/HTTP trước rollout production và runbook rollback cho client cache cũ.
-- [ ] Trong giám sát, theo dõi **DNS errors, TCP connect timeout, TLS failures, HTTP response và application SLO**, không chỉ trạng thái Service object.
+- [ ] Confirmed the need is strictly a **DNS alias**, not an L4/L7 proxy, health check, or port translation.
+- [ ] `spec.externalName` holds a valid hostname/FQDN; never an IP literal instead of endpoint addresses.
+- [ ] Understood `ExternalName` creates no ClusterIP, no automatic EndpointSlices, and no dedicated Service dataplane.
+- [ ] Applications specify the right **destination port** directly rather than relying on `ports.port`/`targetPort` translation.
+- [ ] For HTTPS, verified `Host`/`:authority`, SNI, certificate SANs, CA trust, and TLS policy; **never disabled hostname verification**.
+- [ ] Verified real DNS search suffixes and cluster domain without assuming `cluster.local`.
+- [ ] Enforced egress controls for both DNS and TCP/UDP to target hostnames/IPs across IPv4/IPv6.
+- [ ] Checked NetworkPolicy/CNI, NAT, cloud firewalls, mandatory proxies, and real routes.
+- [ ] Designed TTL/cache handling, retries, timeouts, circuit breakers, and external IP rotation handling.
+- [ ] Not relying on a DNS alias for health checking or automatic failover.
+- [ ] Enforced RBAC/admission/auditing on `spec.externalName` edits and approved target domains.
+- [ ] Prevented sending internal Secrets to external hostnames without verified trust and scoped credentials.
+- [ ] Distinguished `ExternalName` from headless, selectorless ClusterIP + EndpointSlice, NodePort, and LoadBalancer.
+- [ ] If proxying is needed, provisioned a real workload/gateway with capacity, TLS, metrics, and troubleshooting runbooks.
+- [ ] Verified DNS/TCP/TLS/HTTP in lab/staging before production rollout with rollback handling for stale client caches.
+- [ ] Monitored **DNS errors, TCP connect timeouts, TLS failures, HTTP responses, and app SLOs**, not just Service object status.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Với `ExternalName Service`, DNS thường trả về loại record nào? Nó có được cấp ClusterIP hay không?
-2. Vì sao `ExternalName` không tự thực hiện việc chuyển cổng từ `port: 8443` tới `targetPort: 443`?
-3. ClusterIP Service với selector khác ExternalName ở EndpointSlice và dataplane như thế nào?
-4. ExternalName và headless Service đều có thể không có ClusterIP VIP. Chúng khác nhau ở **nguồn dữ liệu DNS** nào?
-5. Nếu `web-alias` trỏ CNAME tới `web-internal` là ClusterIP Service, traffic có thể đi qua kube-proxy không? Cơ chế đó thuộc Service nào?
-6. Vì sao DNS CNAME tới `api.partner.example` có thể thành công nhưng `https://catalog-alias.team-a.svc.cluster.local` thất bại với lỗi chứng chỉ?
-7. HTTP `Host` header và TLS SNI được quyết định chủ yếu bởi hostname trong URL hay giá trị CNAME?
-8. Vì sao tắt xác minh TLS không phải cách khắc phục an toàn cho ExternalName?
-9. Khi DNS alias trả CNAME nhưng A/AAAA của hostname đích không phân giải được, cần kiểm tra tầng nào?
-10. Khi DNS OK nhưng TCP timeout, những thành phần egress nào có thể chặn request?
-11. Vì sao ExternalName không tự load balance/health-check các IP bên ngoài được trả bởi DNS?
-12. Tại sao một thay đổi `spec.externalName` có thể mất thời gian mới có hiệu lực đối với toàn bộ client?
-13. Khi nào Service không selector + EndpointSlice sẽ có hành vi dataplane khác ExternalName? Điều gì phải được quản trị thủ công?
-14. Tại sao đặt một IP literal vào `spec.externalName` không tương đương tạo EndpointSlice trỏ tới IP đó?
-15. Nếu chỉ dựa vào NetworkPolicy chuẩn, có thể “allowlist tên ExternalName” theo DNS name một cách phổ quát không?
-16. Tại sao tên nội bộ `*.svc.cluster.local` không bảo đảm dữ liệu sẽ không đi ra ngoài cluster?
-17. Khi một API HTTPS yêu cầu Host/SNI của nhà cung cấp, những lựa chọn thiết kế nào an toàn hơn việc alias trực tiếp bằng ExternalName?
-18. Lệnh nào giúp phân biệt lỗi DNS, sai loại Service, thiếu EndpointSlice hợp lệ và lỗi TLS/HTTP?
+1. Which DNS record type does an `ExternalName` Service normally return, and is it allocated a ClusterIP?
+2. Why does `ExternalName` not translate `port: 8443` to `targetPort: 443`?
+3. How does a selector-based ClusterIP Service differ from `ExternalName` regarding EndpointSlices and dataplane?
+4. Both `ExternalName` and headless Services can lack a ClusterIP VIP. How do their **DNS data sources** differ?
+5. If `web-alias` CNAMEs to a ClusterIP Service `web-internal`, can traffic pass through kube-proxy? Which Service owns that forwarding?
+6. Why can a DNS CNAME to `api.partner.example` succeed while `https://catalog-alias.team-a.svc.cluster.local` fails with a certificate error?
+7. Are HTTP `Host` headers and TLS SNI primarily determined by the URL hostname or the CNAME target?
+8. Why is disabling TLS verification an unsafe workaround for `ExternalName`?
+9. When the DNS alias returns a CNAME yet the target hostname fails A/AAAA resolution, which layer must you investigate?
+10. When DNS succeeds yet TCP times out, which egress components can block requests?
+11. Why does `ExternalName` not load-balance or health-check external IPs returned by DNS?
+12. Why can a change to `spec.externalName` take time to take effect across all clients?
+13. When does a selectorless Service + EndpointSlice behave differently in the dataplane from `ExternalName`, and what must be managed manually?
+14. Why is placing an IP literal in `spec.externalName` not equivalent to creating an EndpointSlice pointing to that IP?
+15. Using only standard NetworkPolicy, can you universally allowlist an `ExternalName` domain by DNS name?
+16. Why does an internal `*.svc.cluster.local` name not guarantee data never leaves the cluster?
+17. When an HTTPS API demands the provider's Host/SNI, which designs are safer than directly aliasing with `ExternalName`?
+18. Which commands help distinguish DNS failures, wrong Service type, missing valid EndpointSlices, and TLS/HTTP failures?
 
-**Ghi nhớ:** `ExternalName` là **DNS CNAME alias**, **không phải proxy lưu lượng**. Nó không tạo ClusterIP, không cân bằng tải/health-check qua EndpointSlice, không chuyển cổng và không viết lại HTTP Host hoặc TLS SNI. Khi cần gọi dịch vụ ngoài, hãy lựa chọn giữa **hostname trực tiếp, DNS alias, ClusterIP Service có backend thực hoặc reverse proxy/egress gateway** dựa trên hợp đồng ứng dụng. Luôn kiểm tra DNS, egress, TLS identity, cache và quyền quản trị trước khi đưa thiết kế vào production.
+**Key Takeaways:** `ExternalName` is a **DNS CNAME alias**, **not a traffic proxy**. It allocates no ClusterIP, performs no EndpointSlice load balancing or health checking, translates no ports, and rewrites neither HTTP `Host` nor TLS SNI. When calling off-cluster services, choose deliberately among **direct hostnames, DNS aliases, ClusterIP Services with real backends, or reverse proxies/egress gateways** according to the application contract. Always verify DNS, egress, TLS identity, caching, and governance permissions before promoting a design to production.

@@ -1,52 +1,52 @@
-# Kiểm thử tích hợp, lỗi truyền sự kiện và khả năng hoạt động dự phòng
+# Integration Testing, Event Delivery Failures, and Fallback Capabilities
 
-02:18 UTC. Monitoring phát hiện tỷ lệ lỗi của một API quan trọng tăng cao. Alerting service tạo incident event và gửi tới automation workflow để mở incident record, gọi on-call, tạo bridge, đăng thông báo vào kênh chỉ huy và khởi tạo các task điều tra. Dashboard cho thấy alert đã được phát, nhưng incident record không xuất hiện. On-call nhận hai cuộc gọi cho cùng một incident. Một workflow retry tạo thêm bản ghi trùng; một webhook cũ vẫn gửi thông báo tới kênh đã đóng. Nhóm ứng phó phải xử lý cả sự cố dịch vụ lẫn sự cố của chuỗi công cụ tự động hóa.
+02:18 UTC. Monitoring detects a spike in error rates on a critical API. The alerting service generates an incident event and dispatches it to the automation workflow to open an incident record, page on-call, spin up a bridge, post into the command channel, and initialize investigation tasks. The dashboard shows the alert was emitted, yet no incident record appears. The on-call responder receives two phone calls for the same incident. A retry workflow creates a duplicate record; a stale webhook keeps posting updates to a closed channel. The response team must now deal with both the service outage and a broken automation toolchain.
 
-Từng thành phần có thể báo trạng thái “healthy” nhưng luồng tích hợp end-to-end vẫn thất bại. Producer đã gửi event nhưng chưa chắc broker đã lưu bền vững. Broker đã nhận message nhưng consumer có thể chưa xử lý. Consumer trả HTTP 200 có thể chỉ xác nhận đã nhận request, không chứng minh action hoàn tất. Workflow có thể tạo incident nhưng thất bại khi gọi paging provider. Retry có thể giúp khôi phục một lần timeout, nhưng cũng có thể tạo duplicate action nếu hệ thống đích không hỗ trợ idempotency. Khi automation không hoạt động, người trực cần biết chức năng nào còn tin cậy, cách chuyển sang quy trình dự phòng và cách đối soát khi hệ thống phục hồi.
+Individual components can report "healthy" while the end-to-end integration flow still fails. A producer emitted an event, yet the broker may not have stored it durably. The broker accepted a message, yet the consumer may not have processed it. A consumer returning HTTP 200 might only confirm request receipt, not completed action. A workflow might create an incident yet fail when calling the paging provider. Retries can recover from a timeout, yet they can also cause duplicate actions if the target lacks idempotency. When automation breaks, on-call responders need to know which functions remain trustworthy, how to switch to fallback procedures, and how to reconcile once systems recover.
 
-**Kiểm thử tích hợp phải xác nhận toàn bộ đường đi của sự kiện, hợp đồng giữa các thành phần, kết quả nghiệp vụ và hành vi khi một dependency lỗi.** Một integration test tốt không chỉ kiểm tra hai API có gọi được nhau. Nó chứng minh event không bị mất hoặc xử lý sai ngoài giới hạn chấp nhận, retry không tạo side effect lặp, quyền và dữ liệu được bảo vệ, lỗi được quan sát, và con người vẫn có thể điều phối sự cố khi automation bị suy giảm.
+**Integration testing must verify the entire event path, inter-component contracts, business outcomes, and behavior when a dependency fails.** A good integration test does not merely check whether two APIs can talk to each other. It proves events are neither lost nor misprocessed beyond acceptable bounds, retries create no duplicate side effects, permissions and data stay protected, failures are observable, and humans can still coordinate incidents when automation degrades.
 
-Bài học thuộc chương **Công cụ và tự động hóa** của mô-đun **DEVOPS_INCIDENT_MANAGEMENT**. Mô-đun xây dựng năng lực quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu, xác nhận khôi phục; đồng thời rèn luyện truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó. Bài này tập trung vào kiểm thử tích hợp, độ tin cậy của event flow và khả năng chuyển sang chế độ dự phòng khi một mắt xích của hệ thống ứng phó không hoạt động.
+This lesson belongs to the **Tools and Automation** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capabilities from detection, impact classification, and Incident Command organization through investigation, mitigation, and recovery verification, alongside emergency communications, blameless postmortems, runbook improvement, and response drills. This lesson focuses on integration testing, event flow reliability, and falling back to degraded operation when a link in the response chain fails.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After completing this lesson, you can:
 
-1. Mô tả event flow end-to-end của công cụ incident response và xác định owner cho từng boundary.
-2. Phân biệt event được tạo, gửi, nhận, xử lý và hoàn tất action.
-3. Thiết kế event contract có schema, version, identity, timestamp, correlation ID và semantics rõ.
-4. Đánh giá delivery semantics, duplicate, out-of-order, delay, loss và poison message.
-5. Thiết kế retry, backoff, idempotency, deduplication, ordering và dead-letter handling.
-6. Kiểm tra schema compatibility và thay đổi producer/consumer an toàn.
-7. Dùng timeout, circuit breaker, bulkhead, backpressure và rate limiting để ngăn lỗi lan truyền.
-8. Bảo vệ event pipeline bằng authentication, authorization, replay protection và data minimization.
-9. Thiết lập telemetry để theo dõi event xuyên suốt nhiều service/provider.
-10. Xây dựng test strategy gồm unit, contract, integration, end-to-end, resilience và recovery tests.
-11. Thực hiện fault injection có kiểm soát, không gây side effect lên production ngoài phạm vi được duyệt.
-12. Thiết kế fallback/manual operation khi automation hoặc integration provider bị lỗi.
-13. Đối soát trạng thái, event và action sau khi hệ thống phục hồi.
-14. Viết test matrix, runbook, acceptance criteria và metrics để duy trì khả năng hoạt động dự phòng.
+1. Describe the end-to-end event flow of incident response tooling and identify owners at each boundary.
+2. Distinguish events being created, sent, received, processed, and actions completed.
+3. Design event contracts with clear schemas, versions, identities, timestamps, correlation IDs, and semantics.
+4. Evaluate delivery semantics, duplicates, out-of-order arrivals, delays, loss, and poison messages.
+5. Design retries, backoff, idempotency, deduplication, ordering, and dead-letter handling.
+6. Verify schema compatibility and safely evolve producers/consumers.
+7. Apply timeouts, circuit breakers, bulkheads, backpressure, and rate limiting to stop cascading failures.
+8. Protect event pipelines via authentication, authorization, replay protection, and data minimization.
+9. Establish telemetry tracking events across multiple services/providers.
+10. Build a test strategy spanning unit, contract, integration, end-to-end, resilience, and recovery tests.
+11. Execute controlled fault injection without unintended production side effects outside approved scope.
+12. Design fallback/manual operations when automation or integration providers fail.
+13. Reconcile state, events, and actions after systems recover.
+14. Write test matrices, runbooks, acceptance criteria, and metrics to sustain fallback readiness.
 
-## 2. Event-driven incident response gồm những thành phần nào?
+## 2. What Components Make Up Event-Driven Incident Response?
 
-### 2.1. Một luồng điển hình
+### 2.1. A Typical Flow
 
-Một chuỗi tự động hóa ứng phó có thể gồm:
+An automated response chain may include:
 
-1. Monitoring/alert source phát hiện symptom.
-2. Alert adapter chuẩn hóa dữ liệu thành incident event.
-3. Event broker hoặc integration gateway nhận và phân phối event.
-4. Correlation/deduplication service xác định event thuộc incident hiện có hay cần mở incident mới.
-5. Incident management system tạo hoặc cập nhật incident record.
-6. Paging/on-call service liên hệ responder.
-7. Collaboration integration tạo bridge hoặc thông báo vào kênh chỉ huy.
-8. Workflow engine tạo task, gọi runbook automation hoặc yêu cầu approval.
-9. Status/communication service cập nhật stakeholder.
-10. Audit/event store ghi lại kết quả và evidence.
+1. Monitoring/alert source detects a symptom.
+2. Alert adapter normalizes data into an incident event.
+3. Event broker or integration gateway receives and distributes the event.
+4. Correlation/deduplication service decides whether the event belongs to an existing incident or opens a new one.
+5. Incident management system creates or updates the incident record.
+6. Paging/on-call service contacts responders.
+7. Collaboration integration opens a bridge or posts into the command channel.
+8. Workflow engine creates tasks, triggers runbook automation, or requests approvals.
+9. Status/communication service updates stakeholders.
+10. Audit/event store logs outcomes and evidence.
 
-Mỗi bước có thể chạy trên một hệ thống, một provider hoặc một failure domain khác nhau. Kiểm thử phải xác định nơi event được tạo, nơi được xác nhận, nơi action thực sự hoàn tất và cách quan sát lỗi ở mỗi boundary.
+Each step may run on a different system, provider, or failure domain. Testing must establish where events are created, where they are acknowledged, where actions truly complete, and how failures are observed at every boundary.
 
-### 2.2. Sơ đồ luồng tích hợp
+### 2.2. Integration Flow Diagram
 
 ~~~mermaid
 flowchart LR
@@ -66,47 +66,47 @@ flowchart LR
     K --> L["Operator Review"]
 ~~~
 
-Sơ đồ là ví dụ khái niệm. Hệ thống thực tế có thể dùng webhook, queue, event bus, polling, scheduled job hoặc API đồng bộ. Dù kiến trúc nào, cần xác định được boundary, retry owner, record of truth và đường fallback.
+The diagram is conceptual. Real systems may use webhooks, queues, event buses, polling, scheduled jobs, or synchronous APIs. Regardless of architecture, identify boundaries, retry owners, records of truth, and fallback paths.
 
-### 2.3. Phân biệt trạng thái ở mỗi boundary
+### 2.3. Distinguishing States at Every Boundary
 
-| Trạng thái | Điều đã được chứng minh | Điều chưa được chứng minh |
+| State | What is proven | What is not yet proven |
 | --- | --- | --- |
-| CREATED | Producer tạo event | Event đã rời producer |
-| PUBLISHED/SENT | Producer gửi request hoặc publish | Broker/receiver đã lưu bền vững |
-| ACCEPTED | Receiver xác nhận nhận request/message | Business action đã hoàn tất |
-| ENQUEUED | Message được broker ghi nhận theo semantics cấu hình | Consumer đã xử lý |
-| CONSUMED | Consumer lấy message | Action thành công |
-| PROCESSED | Consumer thực hiện logic và ghi kết quả | Downstream side effect đã được xác minh |
-| COMPLETED/VERIFIED | Kết quả đạt acceptance criteria và được xác nhận | Mọi hệ thống phụ thuộc khác đã đồng bộ |
+| `CREATED` | Producer created the event | Event has left the producer |
+| `PUBLISHED/SENT` | Producer sent request or published | Broker/receiver durably persisted it |
+| `ACCEPTED` | Receiver confirmed receipt of request/message | Business action completed |
+| `ENQUEUED` | Broker persisted message per configured semantics | Consumer processed it |
+| `CONSUMED` | Consumer pulled the message | Action succeeded |
+| `PROCESSED` | Consumer executed logic and saved outcome | Downstream side effects verified |
+| `COMPLETED/VERIFIED` | Outcome met acceptance criteria and was confirmed | All other dependent systems are in sync |
 
-Không dùng một HTTP 200 hoặc trạng thái “green” để khẳng định toàn bộ incident workflow thành công. Event pipeline phải ghi nhận các trạng thái theo boundary và có cách đối chiếu.
+Never use a single HTTP 200 or "green" status to assert an entire incident workflow succeeded. Event pipelines must record boundary states and support reconciliation.
 
-## 3. Xác định event contract và ownership
+## 3. Defining Event Contracts and Ownership
 
-### 3.1. Hợp đồng sự kiện tối thiểu
+### 3.1. Minimum Event Contract
 
-Một event contract cần xác định:
+An event contract must define:
 
-- Event type/name và mục đích.
-- Schema và version.
-- Event ID duy nhất.
-- Source/producer và owner.
-- Subject/entity liên quan.
+- Event type/name and purpose.
+- Schema and version.
+- Unique event ID.
+- Source/producer and owner.
+- Related subject/entity.
 - Incident/service/environment scope.
-- Event time và received/processed time.
-- Correlation ID và causation/parent reference.
-- Severity/priority theo taxonomy thống nhất.
-- Payload fields, units, allowed values và optionality.
-- Data classification và retention.
+- Event time and received/processed times.
+- Correlation ID and causation/parent references.
+- Severity/priority per unified taxonomy.
+- Payload fields, units, allowed values, and optionality.
+- Data classification and retention.
 - Delivery/ordering expectations.
-- Retry, deduplication và idempotency key.
+- Retry, deduplication, and idempotency keys.
 - Authentication/authorization requirements.
-- Consumer ownership và compatibility policy.
+- Consumer ownership and compatibility policy.
 
-Không đưa password, API token, session secret hoặc dữ liệu cá nhân không cần thiết vào payload. Khi cần tham chiếu dữ liệu nhạy cảm, dùng reference được bảo vệ với access policy phù hợp.
+Never embed passwords, API tokens, session secrets, or unnecessary personal data in payloads. When sensitive data must be referenced, use protected references governed by access policies.
 
-### 3.2. Event envelope mẫu
+### 3.2. Sample Event Envelope
 
 ~~~json
 {
@@ -134,99 +134,99 @@ Không đưa password, API token, session secret hoặc dữ liệu cá nhân kh
 }
 ~~~
 
-Các ID và dữ liệu là giả định. Contract thật cần quy định format, nguồn cấp ID, clock assumptions, unit, precision, allowed values và xử lý trường không hợp lệ.
+IDs and data are hypothetical. Real contracts must specify formats, ID issuers, clock assumptions, units, precision, allowed values, and invalid-field handling.
 
-### 3.3. Event time và processing time
+### 3.3. Event Time vs. Processing Time
 
-Phân biệt:
-- **Occurred/event time:** thời điểm sự kiện xảy ra ở nguồn.
-- **Published time:** thời điểm producer phát đi.
-- **Received time:** thời điểm receiver/broker nhận.
-- **Processed time:** thời điểm consumer xử lý.
-- **Completed time:** thời điểm action hoặc workflow đạt trạng thái hoàn tất.
+Distinguish:
+- **Occurred/event time:** when the event occurred at the source.
+- **Published time:** when the producer emitted it.
+- **Received time:** when the receiver/broker received it.
+- **Processed time:** when the consumer processed it.
+- **Completed time:** when the action or workflow reached completion.
 
-Nếu chỉ lưu một timestamp, nhóm khó xác định event bị trễ ở producer, network, broker, consumer hay downstream. Đồng bộ thời gian cần đủ tốt cho mục đích điều tra; lưu timezone hoặc dùng UTC nhất quán.
+Storing only a single timestamp makes it difficult to locate delays across producer, network, broker, consumer, or downstream. Clock sync must be accurate enough for investigation; preserve timezones or standardize on UTC.
 
-### 3.4. Ownership theo boundary
+### 3.4. Boundary Ownership
 
-| Thành phần | Owner cần xác định | Trách nhiệm |
+| Component | Owner to designate | Responsibilities |
 | --- | --- | --- |
-| Event producer | Service/monitoring owner | Schema, event ID, publish result, local retry |
+| Event producer | Service/monitoring owner | Schema, event ID, publish results, local retries |
 | Adapter/gateway | Integration owner | Validation, mapping, auth, throttling |
 | Broker/transport | Platform owner/provider | Durability, partitioning, retention, delivery |
-| Consumer | Workflow/service owner | Idempotency, processing, ACK, error handling |
-| Incident system | Incident tooling owner | Correlation, state transition, audit |
-| Paging/collaboration provider | Tool/vendor owner | Contact path, delivery status, fallback |
-| Event/audit store | Data/platform owner | Retention, integrity, access and queryability |
-| Incident Commander | Incident authority | Operational decision, fallback and priorities |
+| Consumer | Workflow/service owner | Idempotency, processing, ACKs, error handling |
+| Incident system | Incident tooling owner | Correlation, state transitions, auditing |
+| Paging/collaboration provider | Tool/vendor owner | Contact paths, delivery statuses, fallbacks |
+| Event/audit store | Data/platform owner | Retention, integrity, access, and queryability |
+| Incident Commander | Incident authority | Operational decisions, fallbacks, and priorities |
 
-Một event có thể đi qua nhiều owner. Cần chỉ rõ ai chịu trách nhiệm khi publish thành công nhưng consumer không tạo action.
+An event crosses multiple owners. Designate clearly who owns troubleshooting when publishing succeeds yet the consumer produces no action.
 
-## 4. Delivery semantics: không nhầm gửi thành xử lý đúng
+## 4. Delivery Semantics: Do Not Mistake Sending for Correct Processing
 
-### 4.1. Các kiểu delivery phổ biến
+### 4.1. Common Delivery Models
 
-- **At-most-once:** message có thể bị mất nhưng không được giao lặp theo thiết kế. Phù hợp một số tín hiệu có thể tái tạo, không phù hợp nếu mất event làm bỏ sót action quan trọng.
-- **At-least-once:** message được retry cho tới khi đạt điều kiện ACK, vì vậy consumer có thể nhận nhiều lần. Cần idempotency/deduplication.
-- **Effectively-once:** hệ thống kết hợp delivery, idempotency, transaction boundary và deduplication để tạo hiệu quả nghiệp vụ như xử lý một lần trong phạm vi được định nghĩa.
-- **Exactly-once:** một số broker có bảo đảm trong phạm vi hẹp, nhưng không nên giả định một side effect xuyên nhiều hệ thống SaaS/API/database được thực hiện đúng một lần nếu không có protocol và semantics chứng minh.
+- **At-most-once:** messages may be lost, yet are never delivered more than once by design. Fits reconstructible signals; unsuitable where lost events drop critical actions.
+- **At-least-once:** messages retry until ACKed, so consumers may receive duplicates. Requires idempotency/deduplication.
+- **Effectively-once:** combines delivery, idempotency, transaction boundaries, and deduplication to yield single-execution business outcomes within defined limits.
+- **Exactly-once:** some brokers provide guarantees within narrow scopes, yet never assume side effects across multiple SaaS/API/database systems execute strictly once without proven protocols and semantics.
 
-Thiết kế thực tế thường dựa trên at-least-once delivery cùng consumer idempotency. Nêu rõ boundary mà guarantee áp dụng; đừng dùng “exactly once” như một khẩu hiệu.
+Practical designs usually pair at-least-once delivery with consumer idempotency. Explicitly bound every guarantee; never treat "exactly once" as a slogan.
 
-### 4.2. ACK ở đâu?
+### 4.2. Where Does the ACK Occur?
 
-Một receiver có thể ACK khi:
-- Request đã được xác thực.
-- Payload đã được validate.
-- Message đã được ghi vào durable queue.
-- Consumer đã hoàn thành transaction.
-- Downstream action đã hoàn tất.
+A receiver may ACK when:
+- Request is authenticated.
+- Payload is validated.
+- Message is written to a durable queue.
+- Consumer completes its transaction.
+- Downstream action completes.
 
-Đây là các điểm khác nhau. Contract cần quy định ACK có nghĩa gì và khi nào producer được phép dừng retry. Nếu ACK trước khi message được lưu bền vững, crash có thể làm mất event. Nếu ACK sau side effect nhưng trước khi lưu deduplication record, retry có thể tạo action trùng.
+These are distinct points. Contracts must state what ACK signifies and when producers may stop retrying. ACKing before durable storage risks losing events on crash. ACKing after a side effect but before persisting deduplication state risks duplicate actions on retry.
 
-### 4.3. Kiểm thử boundary
+### 4.3. Testing Boundaries
 
-Với từng integration:
-1. Gửi event hợp lệ và xác nhận event ID được tạo.
-2. Xác nhận publish result và broker receipt theo semantics.
-3. Xác nhận consumer nhận đúng payload/version.
-4. Xác nhận processing state và output.
-5. Xác nhận downstream side effect đúng một lần về mặt nghiệp vụ.
-6. Gửi lại cùng event và kiểm tra duplicate behavior.
-7. Làm gián đoạn consumer ở các thời điểm trước/sau ACK.
-8. Kiểm tra restart/replay có thể khôi phục mà không làm sai state.
+For each integration:
+1. Send a valid event and verify event ID creation.
+2. Confirm publish outcome and broker receipt per semantics.
+3. Confirm consumer receives exact payload/version.
+4. Confirm processing state and outputs.
+5. Confirm downstream business side effects happen once.
+6. Resend the same event and verify duplicate behavior.
+7. Interrupt the consumer before and after ACK.
+8. Verify restarts/replays recover cleanly without corrupting state.
 
-## 5. Duplicate, idempotency và deduplication
+## 5. Duplicates, Idempotency, and Deduplication
 
-### 5.1. Vì sao duplicate xảy ra?
+### 5.1. Why Do Duplicates Happen?
 
-- Producer timeout sau khi receiver đã nhận event nhưng trước khi nhận ACK.
-- Broker giao lại message sau consumer crash.
-- Consumer xử lý xong nhưng chết trước khi commit offset/ACK.
-- Workflow retry khi API đích đã thực hiện side effect.
-- Alert source phát nhiều event cùng symptom.
-- Người trực bấm nút retry hoặc mở lại workflow.
-- Webhook provider gửi lại notification khi không nhận response đúng hạn.
+- Producer times out after receiver accepted the event but before receiving ACK.
+- Broker redelivers after consumer crashes.
+- Consumer finishes processing yet dies before committing offset/ACK.
+- Workflow retries when target API already executed the side effect.
+- Alert source emits multiple events for the same symptom.
+- Responder clicks retry or reruns a workflow.
+- Webhook provider resends notifications when response arrives late.
 
 ### 5.2. Idempotency
 
-Một operation idempotent có thể được gọi nhiều lần với cùng identity mà không tạo thêm side effect ngoài kết quả đã định. Ví dụ, “ensure incident record exists for deduplication key K” có thể an toàn hơn “create a new incident record” nếu operation đầu có upsert và uniqueness constraint rõ.
+An idempotent operation can run multiple times under the same identity without extra side effects beyond the contract. For instance, "ensure incident record exists for deduplication key K" is safer than "create a new incident record" when backed by an upsert and uniqueness constraint.
 
-Idempotency key cần:
-- Ổn định qua retry cho cùng một business operation.
-- Khác nhau giữa các operation thực sự khác nhau.
-- Có scope rõ: event, incident, action hoặc transaction.
-- Có retention dài hơn cửa sổ retry/replay.
-- Không chứa PII/secret nếu không cần.
-- Được lưu bền vững cùng trạng thái side effect.
+Idempotency keys must:
+- Remain stable across retries for the same business operation.
+- Differ across genuinely distinct operations.
+- Have clear scope: event, incident, action, or transaction.
+- Outlast retry/replay windows.
+- Exclude PII/secrets unless necessary.
+- Persist durably alongside side-effect state.
 
-Không dùng event ID mới được tạo lại ở mỗi retry nếu mục tiêu là nhận diện cùng một event.
+Never generate a fresh event ID on each retry if the goal is recognizing the same event.
 
-### 5.3. Deduplication không phải chỉ so sánh payload
+### 5.3. Deduplication Is Not Just Payload Comparison
 
-Hai event có payload giống nhau có thể là hai sự kiện hợp lệ khác nhau. Hai event có payload khác nhau có thể cùng mô tả một incident. Deduplication key phải phản ánh business identity và correlation rule, chẳng hạn service + symptom + scope + time window, nhưng phải tránh gộp hai incident độc lập.
+Two events with identical payloads can be two valid distinct occurrences. Two events with different payloads can describe the same incident. Deduplication keys must reflect business identity and correlation rules—such as `service + symptom + scope + time window`—while avoiding merging independent incidents.
 
-### 5.4. Mẫu consumer logic
+### 5.4. Sample Consumer Logic
 
 ~~~text
 on_event(event):
@@ -253,56 +253,56 @@ on_event(event):
     acknowledge_message()
 ~~~
 
-Đây là pseudocode minh họa. Nếu side effect nằm ngoài transaction boundary, cần outbox/inbox pattern, downstream idempotency key hoặc reconciliation. Không ACK trước khi state cần thiết được ghi bền vững theo contract.
+This is illustrative pseudocode. When side effects span outside transaction boundaries, use outbox/inbox patterns, downstream idempotency keys, or reconciliation. Never ACK before required state persists durably per contract.
 
-## 6. Retry, timeout và backoff
+## 6. Retries, Timeouts, and Backoff
 
-### 6.1. Retry khi nào?
+### 6.1. When to Retry?
 
-Retry phù hợp với lỗi tạm thời như:
-- Network timeout.
-- HTTP 429/rate limit với retry guidance.
-- Provider 5xx có thể hồi phục.
-- Broker/consumer tạm unavailable.
-- Lock contention có giới hạn.
+Retries suit transient failures such as:
+- Network timeouts.
+- HTTP 429/rate limits with retry guidance.
+- Recoverable provider 5xx errors.
+- Temporarily unavailable brokers/consumers.
+- Bounded lock contention.
 
-Retry thường không giúp với:
-- Payload/schema invalid.
-- Authentication/authorization denied.
-- Business rule rejected.
-- Resource không tồn tại do config sai.
-- Poison message lặp lại cùng lỗi.
-- Side effect đã hoàn tất nhưng ACK bị mất nếu operation không idempotent.
+Retries rarely help with:
+- Invalid payloads/schemas.
+- Denied authentication/authorization.
+- Business rule rejections.
+- Missing resources due to misconfiguration.
+- Poison messages repeating identical errors.
+- Completed side effects with lost ACKs on non-idempotent operations.
 
-Phân loại lỗi trước khi retry. Retry mọi lỗi sẽ tăng tải và che giấu lỗi cấu hình.
+Classify errors before retrying. Retrying everything raises load and hides config bugs.
 
-### 6.2. Exponential backoff và jitter
+### 6.2. Exponential Backoff and Jitter
 
-Một chiến lược retry có thể tăng dần khoảng chờ và thêm jitter để nhiều client không đồng loạt gọi lại sau outage. Ví dụ minh họa: 1s, 2s, 4s, 8s với random jitter, giới hạn tổng thời gian và số lần thử. Giá trị thật phải dựa vào provider guidance, SLO và mức độ quan trọng của event.
+Retry strategies increase wait times and add jitter so clients do not stampede back simultaneously after an outage. Illustrative intervals: 1s, 2s, 4s, 8s with random jitter, capped by total duration and max attempts. Real values must follow provider guidance, SLOs, and event criticality.
 
-Cần có:
-- Maximum attempts.
-- Maximum elapsed time.
-- Retryable/non-retryable classification.
+Include:
+- Max attempts.
+- Max elapsed time.
+- Retryable vs. non-retryable classification.
 - Jitter.
-- Respect Retry-After nếu provider hỗ trợ.
-- Retry budget để tránh amplification.
-- Circuit breaker khi dependency liên tục lỗi.
-- Queue/parking path cho event hết retry.
+- Honoring `Retry-After` if supported.
+- Retry budgets to prevent amplification.
+- Circuit breakers on continuously failing dependencies.
+- Parking/queue paths for exhausted events.
 
-### 6.3. Timeout phải có giới hạn
+### 6.3. Timeouts Must Be Bounded
 
-Timeout quá dài giữ worker và connection; timeout quá ngắn tạo retry dù downstream đang xử lý. Đặt timeout theo latency distribution, operation type và provider contract. Phân biệt connect timeout, request timeout, processing timeout và end-to-end deadline.
+Overly long timeouts tie up workers and connections; overly short timeouts trigger retries while downstream is still processing. Tune timeouts to latency distributions, operation types, and provider contracts. Separate connect timeouts, request timeouts, processing timeouts, and end-to-end deadlines.
 
-### 6.4. Retry amplification
+### 6.4. Retry Amplification
 
-Nếu producer retry 5 lần, gateway retry 5 lần và consumer retry 5 lần, một event có thể tạo hàng trăm request. Chọn một lớp sở hữu retry cho mỗi boundary; giới hạn attempts và elapsed time; theo dõi retry rate; tránh retry đồng thời ở mọi lớp.
+If the producer retries 5 times, the gateway retries 5 times, and the consumer retries 5 times, a single event can generate hundreds of calls. Assign retry ownership to one layer per boundary; cap attempts and elapsed time; monitor retry rates; avoid simultaneous multi-layer retries.
 
-## 7. Ordering, late events và event time
+## 7. Ordering, Late Events, and Event Time
 
-### 7.1. Khi thứ tự có ý nghĩa
+### 7.1. When Order Matters
 
-Một incident workflow có thể nhận:
+An incident workflow might receive:
 - Alert fired.
 - Severity escalated.
 - Incident acknowledged.
@@ -310,29 +310,29 @@ Một incident workflow có thể nhận:
 - Recovery detected.
 - Incident resolved.
 
-Nếu recovery event tới trước alert fired do network delay hoặc retry, state machine có thể chuyển sai. Cần xác định event nào có thể đến out-of-order và state transition nào được phép.
+If `recovery detected` arrives ahead of `alert fired` due to network delays or retries, the state machine can transition incorrectly. Identify which events may arrive out of order and which state transitions are legal.
 
-### 7.2. Ordering scope
+### 7.2. Ordering Scope
 
-Ordering có thể được bảo đảm:
-- Toàn hệ thống.
-- Theo partition/key.
-- Theo entity/incident.
-- Không được bảo đảm.
+Ordering can be maintained:
+- System-wide.
+- Per partition/key.
+- Per entity/incident.
+- Unordered.
 
-Ordering toàn hệ thống thường tốn kém và không cần thiết. Với incident state, partition theo incident ID hoặc aggregate key có thể phù hợp, nhưng cần tránh hot partition.
+Global ordering is expensive and rarely needed. For incident states, partitioning by incident ID or aggregate key works well while watching for hot partitions.
 
-### 7.3. Late/out-of-order handling
+### 7.3. Late/Out-of-Order Handling
 
-- Dùng event time cùng sequence/version nếu producer có thể cung cấp.
-- Không chỉ dựa vào wall-clock timestamp để quyết định thứ tự tuyệt đối.
-- Kiểm tra state transition hợp lệ.
-- Bỏ qua hoặc quarantine event cũ theo policy, nhưng vẫn ghi audit.
-- Không để event late ghi đè state mới hơn.
-- Có reconciliation để sửa state khi event đến trễ.
-- Phân biệt event duplicate với event stale.
+- Use event time plus sequence/version when producers supply them.
+- Never rely on wall-clock timestamps alone for strict ordering.
+- Validate legal state transitions.
+- Ignore or quarantine stale events per policy while keeping audit logs.
+- Never let late events overwrite newer state.
+- Reconcile states when late events arrive.
+- Separate duplicate events from stale events.
 
-### 7.4. State machine mẫu
+### 7.4. Sample State Machine
 
 ~~~mermaid
 stateDiagram-v2
@@ -347,343 +347,343 @@ stateDiagram-v2
     Reopened --> Investigating
 ~~~
 
-Chỉ cho phép các transition hợp lệ theo policy. Một event không hợp lệ không nên âm thầm thay đổi incident state.
+Permit only policy-valid transitions. Invalid events must never silently alter incident state.
 
-## 8. Schema evolution và tương thích producer/consumer
+## 8. Schema Evolution and Producer/Consumer Compatibility
 
-### 8.1. Các dạng thay đổi
+### 8.1. Types of Changes
 
-- Thêm field optional.
-- Thêm field required.
-- Đổi tên hoặc xóa field.
-- Đổi type/unit/enum.
-- Đổi semantics dù schema không đổi.
-- Thay đổi default hoặc cách diễn giải null.
-- Đổi event type/version.
-- Thay đổi ordering hoặc delivery guarantee.
+- Adding optional fields.
+- Adding required fields.
+- Renaming or deleting fields.
+- Changing types/units/enums.
+- Changing semantics without changing schemas.
+- Changing defaults or null interpretation.
+- Changing event types/versions.
+- Changing ordering or delivery guarantees.
 
-Thêm field optional thường dễ tương thích hơn đổi type hoặc xóa field, nhưng vẫn cần kiểm tra serializer, validator và consumer có strict schema không.
+Adding optional fields is usually more compatible than altering types or dropping fields, yet still check whether serializers, validators, or consumers enforce strict schemas.
 
 ### 8.2. Compatibility
 
-- **Backward compatible:** consumer cũ vẫn đọc được event mới.
-- **Forward compatible:** consumer mới đọc được event cũ.
-- **Full compatible:** cả hai chiều theo phạm vi schema policy.
-- **Breaking change:** consumer/producer cần migration phối hợp.
+- **Backward compatible:** old consumers can read new events.
+- **Forward compatible:** new consumers can read old events.
+- **Full compatible:** both directions within schema policy scope.
+- **Breaking change:** consumers/producers require coordinated migration.
 
-Không giả định mọi JSON parser bỏ qua field lạ. Một số consumer strict validation có thể từ chối event có field mới.
+Never assume every JSON parser ignores unknown fields. Strict consumers may reject events carrying new fields.
 
-### 8.3. Quy trình thay đổi schema
+### 8.3. Schema Change Procedure
 
-1. Đề xuất thay đổi và owner.
-2. Tăng schema version hoặc áp dụng compatibility rule.
-3. Chạy schema validation và contract tests.
-4. Test producer mới với consumer cũ.
-5. Test consumer mới với event cũ.
-6. Deploy consumer tương thích trước nếu chiến lược yêu cầu.
-7. Chuyển producer theo staged rollout.
-8. Theo dõi reject/unknown-field/processing failure.
-9. Chỉ loại field/version cũ khi không còn consumer phụ thuộc.
-10. Có rollback/compatibility plan và communication.
+1. Propose change and assign owner.
+2. Increment schema version or apply compatibility rules.
+3. Run schema validation and contract tests.
+4. Test new producer against old consumer.
+5. Test new consumer against old events.
+6. Deploy compatible consumers first when required by strategy.
+7. Roll out producers in stages.
+8. Monitor rejections, unknown-field warnings, and processing errors.
+9. Remove deprecated fields/versions only after zero consumers remain.
+10. Prepare rollback/compatibility plans and communications.
 
-### 8.4. Ví dụ contract test matrix
+### 8.4. Sample Contract Test Matrix
 
-| Producer | Consumer | Kết quả mong đợi |
+| Producer | Consumer | Expected outcome |
 | --- | --- | --- |
 | v1 | v1 | PASS |
-| v2 với field optional mới | v1 strict consumer | Theo policy: PASS hoặc explicit reject được kiểm soát |
+| v2 with new optional field | v1 strict consumer | Per policy: PASS or controlled explicit reject |
 | v2 | v2 | PASS |
-| v1 event cũ | v2 consumer | PASS nếu forward compatibility yêu cầu |
-| Event thiếu required field | bất kỳ consumer | Reject/quarantine có lý do |
-| Event có enum unknown | consumer strict | Không crash; áp dụng unknown-value policy |
+| old v1 event | v2 consumer | PASS if forward compatibility required |
+| Event missing required field | any consumer | Reject/quarantine with reason |
+| Event with unknown enum | strict consumer | Do not crash; apply unknown-value policy |
 
-## 9. Dead-letter queue và poison message
+## 9. Dead-Letter Queues and Poison Messages
 
-### 9.1. Khi nào đưa vào DLQ/quarantine?
+### 9.1. When to Send to DLQ/Quarantine?
 
-- Hết retry budget.
-- Schema invalid hoặc không tương thích.
-- Business processing lỗi lặp lại.
-- Event không thể xử lý do dependency dài hạn.
-- Message có dấu hiệu malformed hoặc security concern.
+- Retry budget exhausted.
+- Invalid or incompatible schema.
+- Repeated business processing failures.
+- Event unprocessable due to prolonged dependency outage.
+- Malformed message or security concern.
 
-DLQ không phải thùng rác. Nó là vùng cần owner, alert, retention, access control và quy trình xử lý.
+A DLQ is not a trash bin. It requires an owner, alerts, retention, access controls, and a resolution process.
 
-### 9.2. Quy trình DLQ
+### 9.2. DLQ Procedure
 
-1. Ghi lý do, error class, attempt count và first/last seen.
-2. Bảo toàn original event/reference theo policy.
-3. Alert owner của consumer hoặc event type.
-4. Phân loại lỗi transient, permanent, schema, security hoặc business.
-5. Sửa nguyên nhân và xác nhận consumer tương thích.
-6. Chọn replay, transform có kiểm soát, suppress hoặc close theo authority.
-7. Replay trong batch/partition/scope nhỏ nếu được duyệt.
-8. Kiểm tra idempotency và side effect trước/sau replay.
-9. Đối soát event count, state và business outcome.
-10. Ghi audit record và đóng DLQ item.
+1. Log reason, error class, attempt count, and first/last seen timestamps.
+2. Preserve original event/reference per policy.
+3. Alert the consumer or event-type owner.
+4. Classify errors: transient, permanent, schema, security, or business.
+5. Fix root cause and verify consumer compatibility.
+6. Choose replay, controlled transform, suppress, or close per authority.
+7. Replay in small approved batches/partitions/scopes.
+8. Verify idempotency and side effects before/after replay.
+9. Reconcile event counts, states, and business outcomes.
+10. Write audit records and close the DLQ item.
 
-### 9.3. Không replay mù
+### 9.3. Do Not Replay Blindly
 
-Replay có thể tạo duplicate action, gửi lại paging, mở incident trùng, phát thông báo cũ hoặc thực hiện workflow đã hết hiệu lực. Trước replay, kiểm tra:
-- Event còn đúng thời hạn và context không?
-- Incident đã resolved/reopened chưa?
-- Side effect trước đó đã hoàn tất chưa?
-- Idempotency key còn hiệu lực không?
-- Consumer version hiện tại có xử lý đúng schema không?
-- Có cần dry-run hoặc review thủ công?
-- Ai phê duyệt và ai xác minh?
+Replays can cause duplicate actions, re-send pages, open duplicate incidents, emit stale notices, or execute expired workflows. Before replaying, verify:
+- Is the event still timely and contextually valid?
+- Has the incident already resolved/reopened?
+- Did previous side effects already complete?
+- Is the idempotency key still active?
+- Can the current consumer version handle the schema?
+- Is a dry-run or manual review needed?
+- Who approves and who verifies?
 
-## 10. Resilience patterns cho integration
+## 10. Integration Resilience Patterns
 
-### 10.1. Timeout và circuit breaker
+### 10.1. Timeouts and Circuit Breakers
 
-Circuit breaker ngừng gọi dependency sau khi vượt ngưỡng lỗi, cho dependency thời gian phục hồi và tránh request storm. Cần xác định closed/open/half-open behavior, threshold, cooldown và probe strategy. Không để circuit breaker chặn vĩnh viễn critical event mà không có fallback/alert.
+Circuit breakers stop calling a dependency once error thresholds trip, giving it time to recover and preventing request storms. Define closed/open/half-open behaviors, thresholds, cooldowns, and probe strategies. Never let a circuit breaker block critical events indefinitely without fallback/alerts.
 
-### 10.2. Bulkhead
+### 10.2. Bulkheads
 
-Tách worker pool, queue hoặc concurrency theo loại event/priority để một integration chậm không chiếm toàn bộ capacity. Critical paging event không nên bị backlog bởi analytics hoặc low-priority notification nếu kiến trúc có thể tách.
+Isolate worker pools, queues, or concurrency by event type/priority so one slow integration does not consume all capacity. Critical paging events must not get stuck behind analytics or low-priority notifications where architectures allow separation.
 
-### 10.3. Backpressure và rate limiting
+### 10.3. Backpressure and Rate Limiting
 
-Khi consumer không theo kịp:
-- Giảm tốc producer hoặc request admission.
-- Giới hạn concurrency.
-- Dùng queue retention phù hợp.
-- Ưu tiên event critical theo policy.
-- Theo dõi queue age và oldest message.
-- Không tăng retry hoặc concurrency một cách mù quáng.
+When consumers fall behind:
+- Slow down producers or admission rates.
+- Cap concurrency.
+- Configure adequate queue retention.
+- Prioritize critical events per policy.
+- Monitor queue age and oldest messages.
+- Never blindly bump retries or concurrency.
 
-### 10.4. Fallback và degraded mode
+### 10.4. Fallbacks and Degraded Mode
 
-Ví dụ:
-- Collaboration API lỗi: dùng approved voice bridge và contact tree.
-- Paging provider lỗi: dùng backup provider hoặc phone tree đã diễn tập.
-- Incident API lỗi: ghi nhận trong offline incident log được bảo vệ.
-- Workflow engine lỗi: IC/authorized operator thực hiện bước thủ công theo runbook.
-- Event store lỗi: lưu durable buffer hoặc record tạm theo policy rồi reconcile.
+Examples:
+- Collaboration API down: switch to approved voice bridges and contact trees.
+- Paging provider down: switch to backup provider or rehearsed phone tree.
+- Incident API down: log in a protected offline incident log.
+- Workflow engine down: IC/authorized operators execute runbook steps manually.
+- Event store down: use durable buffers or policy-defined temp records, then reconcile.
 
-Fallback phải có owner, trigger, authority, data rule và switchback condition. Không tự chuyển sang ứng dụng cá nhân hoặc kênh chưa được duyệt.
+Fallbacks need owners, triggers, authority, data rules, and switchback conditions. Never jump onto personal apps or unapproved channels.
 
-### 10.5. Retry không thay thế fallback
+### 10.5. Retries Do Not Replace Fallbacks
 
-Retry phù hợp với lỗi tạm thời trong thời gian giới hạn. Nếu dependency outage kéo dài, cần circuit breaker, fallback hoặc manual mode. Nếu event quan trọng có deadline, cần escalation trước khi retry hết budget.
+Retries address brief transient glitches. Extended dependency outages require circuit breakers, fallbacks, or manual mode. Time-sensitive events need escalation before retry budgets run out.
 
-## 11. Bảo mật và quyền hạn trong event automation
+## 11. Security and Authority in Event Automation
 
-### 11.1. Xác thực nguồn event
+### 11.1. Event Source Authentication
 
-- Xác minh producer identity.
-- Dùng signing/mTLS/token theo security standard.
-- Kiểm tra signature, timestamp và replay window khi webhook hỗ trợ.
-- Giới hạn allowed source, event type và scope.
-- Rotate credential qua secret manager.
-- Không log secret hoặc toàn bộ authorization header.
-- Alert khi có nguồn bất thường hoặc signature invalid.
+- Verify producer identity.
+- Enforce signing/mTLS/tokens per security standards.
+- Check signatures, timestamps, and replay windows on webhooks.
+- Restrict allowed sources, event types, and scopes.
+- Rotate credentials via secret manager.
+- Never log secrets or full authorization headers.
+- Alert on unexpected sources or invalid signatures.
 
-### 11.2. Authorization cho action
+### 11.2. Action Authorization
 
-Không phải event hợp lệ nào cũng được phép kích hoạt mọi action. Một alert có thể tạo incident record nhưng không tự động:
-- Revoke credential.
-- Disable production service.
-- Thực hiện database repair.
-- Purge/replay queue.
-- Thay đổi firewall/routing.
-- Gửi thông báo công khai.
-- Chấp nhận business risk.
+Not every valid event may trigger every action. An alert may open an incident record without automatically:
+- Revoking credentials.
+- Disabling production services.
+- Running database repairs.
+- Purging/replaying queues.
+- Altering firewalls/routing.
+- Sending public notices.
+- Accepting business risk.
 
-Action có tác động cao cần policy, approval, human-in-the-loop hoặc allowlist rõ. Tách quyền publish event, quyền consume, quyền tạo record và quyền thực hiện remediation.
+High-impact actions require policies, approvals, human-in-the-loop, or explicit allowlists. Separate permissions to publish events, consume events, create records, and run mitigations.
 
-### 11.3. Least privilege và blast radius
+### 11.3. Least Privilege and Blast Radius
 
-- Dùng service identity riêng cho mỗi integration.
-- Giới hạn scope theo service/environment/action.
-- Tách read-only diagnostics khỏi write/mitigation permissions.
-- Dùng short-lived credentials và rotation.
-- Audit ai/what/when/why.
-- Có kill switch hoặc disable integration theo authority.
-- Giới hạn số service và tenant bị tác động nếu credential bị lộ.
+- Dedicate a service identity per integration.
+- Scope by service/environment/action.
+- Separate read-only diagnostics from write/mitigation permissions.
+- Use short-lived credentials and rotation.
+- Audit who/what/when/why.
+- Maintain kill switches or authorized integration disables.
+- Bound how many services and tenants a leaked credential could affect.
 
-### 11.4. Data minimization
+### 11.4. Data Minimization
 
-Event nên chứa thông tin cần cho routing/correlation, không phải toàn bộ raw log. Dùng reference tới evidence store có access control. Tránh PII, payment data và secrets trong notification payload, DLQ, retry log và tracing attributes.
+Events should carry routing/correlation details—not full raw logs. Link to access-controlled evidence stores. Keep PII, payment data, and secrets out of notification payloads, DLQs, retry logs, and trace attributes.
 
-## 12. Observability xuyên suốt event pipeline
+## 12. End-to-End Event Pipeline Observability
 
-### 12.1. Ba lớp quan sát
+### 12.1. Three Observability Layers
 
-- **Technical telemetry:** publish latency, broker lag, consumer throughput, error rate, retry, DLQ, connection pool, saturation.
-- **Business/operational telemetry:** incident created, page delivered/ACKed, bridge opened, task assigned, action verified.
-- **Traceability/audit:** event ID, correlation ID, causation ID, schema version, producer/consumer, timestamps, status transitions.
+- **Technical telemetry:** publish latency, broker lag, consumer throughput, error rates, retries, DLQs, connection pools, saturation.
+- **Business/operational telemetry:** incidents created, pages delivered/ACKed, bridges opened, tasks assigned, actions verified.
+- **Traceability/auditing:** event IDs, correlation IDs, causation IDs, schema versions, producers/consumers, timestamps, state transitions.
 
-Một dashboard chỉ cho biết broker healthy không đủ để chứng minh paging đã tới người trực.
+A dashboard showing only a healthy broker is insufficient to prove pages reached on-call.
 
-### 12.2. Metrics cần có
+### 12.2. Essential Metrics
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signs to investigate |
 | --- | --- | --- |
-| Publish success rate | Tỷ lệ producer publish thành công | Giảm đột ngột, retry tăng |
-| End-to-end event latency | Từ event time tới action/ACK | Vượt incident response objective |
-| Consumer lag / queue age | Khoảng cách giữa message đến và xử lý | Backlog tăng, oldest event quá cũ |
-| Processing error rate | Consumer xử lý thất bại | Schema/dependency/business error |
-| Duplicate delivery rate | Event được giao lại | ACK boundary hoặc consumer crash |
-| DLQ rate | Event không xử lý được | Poison message hoặc incompatibility |
-| Paging delivery/ACK rate | Responder được liên hệ và xác nhận | Paging provider hoặc contact issue |
-| Workflow completion rate | Workflow đạt acceptance criteria | Downstream action fail |
-| Fallback activation time | Thời gian chuyển manual/backup mode | Runbook/authority không rõ |
-| Reconciliation gap | Chênh lệch giữa event/action/incident records | Mất hoặc nhân đôi state |
+| Publish success rate | Producer publish success ratio | Sudden drops, rising retries |
+| End-to-end event latency | Event time to action/ACK | Exceeding incident response objectives |
+| Consumer lag / queue age | Gap between arrival and processing | Growing backlogs, aging oldest events |
+| Processing error rate | Consumer failures | Schema/dependency/business errors |
+| Duplicate delivery rate | Redelivered events | ACK boundaries or consumer crashes |
+| DLQ rate | Unprocessable events | Poison messages or incompatibilities |
+| Paging delivery/ACK rate | Responders contacted and confirmed | Paging provider or contact issues |
+| Workflow completion rate | Workflows meeting acceptance criteria | Downstream action failures |
+| Fallback activation time | Time to enter manual/backup mode | Unclear runbooks/authority |
+| Reconciliation gap | Drift across events/actions/incidents | Lost or duplicated state |
 
-### 12.3. Correlation và trace
+### 12.3. Correlation and Tracing
 
-Giữ correlation ID xuyên producer, broker, consumer và downstream calls. Khi fan-out, có thể giữ parent/cause reference để truy ngược. Không dùng một ID thay cho identity của từng event. Tracing cần sampling phù hợp; critical error và state transition phải có record bền vững ngay cả khi trace sampling bỏ qua request.
+Propagate correlation IDs across producers, brokers, consumers, and downstream calls. Keep parent/causation references across fan-outs for backtracking. Never replace individual event IDs with one shared identifier. Trace sampling must fit needs; critical errors and state transitions require durable records even when sampling drops traces.
 
-### 12.4. Alert cho chính automation
+### 12.4. Alerting for Automation Itself
 
-Automation cần monitoring độc lập với chính nó. Ví dụ:
-- Không có incident record sau alert critical trong thời gian mục tiêu.
-- Paging event được publish nhưng không có delivery/ACK.
-- Queue oldest age vượt ngưỡng.
-- DLQ tăng bất thường.
-- Workflow run stuck hoặc timeout.
-- Event source mất heartbeat.
-- Fallback chưa được ACK sau khi kích hoạt.
+Automation needs monitoring independent of itself. Examples:
+- No incident record created within target time after a critical alert.
+- Paging event published with no delivery/ACK.
+- Queue oldest age exceeds threshold.
+- Unusual DLQ spikes.
+- Stuck or timed-out workflow runs.
+- Event source loses heartbeat.
+- Fallback unacknowledged after activation.
 
-Không chỉ alert “automation service down”; cần alert theo outcome nghiệp vụ.
+Do not merely alert "automation service down"; alert on business outcomes.
 
-## 13. Chiến lược kiểm thử tích hợp
+## 13. Integration Testing Strategy
 
-### 13.1. Các lớp test
+### 13.1. Test Layers
 
-| Loại test | Phạm vi | Ví dụ |
+| Test type | Scope | Examples |
 | --- | --- | --- |
-| Unit | Logic cục bộ | Deduplication key, retry classification, state transition |
-| Schema/contract | Producer-consumer interface | Required fields, version compatibility, enum |
-| Component integration | Một service với broker/provider giả lập | Publish, ACK, timeout, auth failure |
-| End-to-end | Luồng incident hoàn chỉnh | Alert → incident → page → ACK → task |
-| Negative tests | Payload/permission/dependency sai | Invalid signature, missing field, 403 |
-| Resilience tests | Failure và recovery | Delay, duplicate, consumer crash, broker outage |
-| Security tests | Trust boundary | Replay, unauthorized source, excessive permission |
-| Recovery/reconciliation | Sau outage | Backlog replay, state repair, duplicate audit |
+| Unit | Local logic | Deduplication keys, retry classification, state transitions |
+| Schema/contract | Producer-consumer interface | Required fields, version compatibility, enums |
+| Component integration | Service with mocked broker/provider | Publish, ACK, timeouts, auth failures |
+| End-to-end | Complete incident flow | Alert → incident → page → ACK → task |
+| Negative tests | Invalid payloads/permissions/dependencies | Invalid signatures, missing fields, 403s |
+| Resilience tests | Failures and recovery | Delays, duplicates, consumer crashes, broker outages |
+| Security tests | Trust boundaries | Replays, unauthorized sources, excess permissions |
+| Recovery/reconciliation | Post-outage | Backlog replays, state repairs, duplicate audits |
 
-Không thay thế test bằng một lần chạy happy path. Hệ thống incident response phải được thử cả failure path.
+Never substitute one happy-path run for full testing. Incident response systems must prove failure paths too.
 
-### 13.2. Contract tests
+### 13.2. Contract Tests
 
-- Producer phát event theo schema được công bố.
-- Consumer chấp nhận version trong compatibility window.
-- Required field thiếu phải bị từ chối rõ ràng.
-- Unknown optional field xử lý theo policy.
-- Enum lạ không làm consumer crash hoặc silently map sai severity.
-- Unit và timestamp semantics không thay đổi ngầm.
-- Auth/signature invalid bị reject và audit.
-- Event size/retention giới hạn được xử lý có kiểm soát.
+- Producer emits events matching published schemas.
+- Consumers accept versions within compatibility windows.
+- Missing required fields fail explicitly.
+- Unknown optional fields follow policy.
+- Unknown enums never crash consumers or silently map to low severity.
+- Unit and timestamp semantics never drift silently.
+- Invalid auth/signatures are rejected and audited.
+- Event size/retention limits are handled cleanly.
 
-### 13.3. End-to-end acceptance criteria
+### 13.3. End-to-End Acceptance Criteria
 
-Một scenario có thể yêu cầu:
-- Một critical alert tạo đúng một incident record trong correlation scope.
-- Đúng severity và service/region được ghi.
-- Đúng on-call role nhận page và có thể ACK.
-- Bridge/task được tạo đúng một lần.
-- Audit record có event ID, timestamps và correlation.
-- Event duplicate không tạo thêm side effect.
-- Consumer outage được phát hiện và fallback được kích hoạt.
-- Sau recovery, event/action state được reconcile.
+A scenario might require:
+- One critical alert creates exactly one incident record within correlation scope.
+- Accurate severity and service/region recorded.
+- Right on-call role receives page and can ACK.
+- Bridge/task created exactly once.
+- Audit record includes event IDs, timestamps, and correlation.
+- Duplicate events cause zero extra side effects.
+- Consumer outages are detected and fallbacks activate.
+- Post-recovery event/action states reconcile cleanly.
 
-Đặt mục tiêu latency/ACK dựa trên response policy của tổ chức. Không lấy ví dụ trong bài làm SLA mặc định.
+Set latency/ACK targets from your organization's response policy. Never treat lesson examples as default SLAs.
 
-## 14. Fault injection và kiểm thử failure mode an toàn
+## 14. Safe Fault Injection and Failure Mode Testing
 
-### 14.1. Những lỗi cần mô phỏng
+### 14.1. Faults to Simulate
 
-- Network timeout hoặc connection reset.
-- Broker unavailable hoặc throttling.
-- Consumer crash trước ACK.
-- Consumer crash sau side effect nhưng trước ACK.
-- Provider 429/5xx.
-- Webhook signature invalid.
-- Duplicate delivery.
-- Out-of-order event.
-- Late event.
-- Poison message/schema mismatch.
-- Credential hết hạn.
-- DLQ storage không truy cập được.
+- Network timeouts or connection resets.
+- Broker unavailability or throttling.
+- Consumer crashes before ACK.
+- Consumer crashes after side effect but before ACK.
+- Provider 429/5xx responses.
+- Invalid webhook signatures.
+- Duplicate deliveries.
+- Out-of-order events.
+- Late events.
+- Poison messages/schema mismatches.
+- Expired credentials.
+- Unreachable DLQ storage.
 - Event store lag.
-- Paging provider không gửi được.
-- Collaboration API unavailable.
-- Clock skew hoặc timestamp sai.
-- Quota/rate limit exceeded.
+- Paging provider delivery failures.
+- Collaboration API unavailability.
+- Clock skew or bad timestamps.
+- Exceeded quotas/rate limits.
 
-### 14.2. Quy tắc fault injection
+### 14.2. Fault Injection Rules
 
-- Chỉ thử trong environment được duyệt, có scope và owner.
-- Không phá broker/provider production để kiểm thử nếu chưa có change approval và safety plan.
-- Dùng synthetic event và dữ liệu giả.
-- Giới hạn traffic, tenant, partition và thời gian.
-- Có stop condition, rollback và observer.
-- Thông báo cho đội monitoring để tránh nhầm exercise với incident thật.
-- Không vô hiệu hóa auth/audit control trong test thực tế.
-- Bảo đảm test không gửi page/SMS/customer notification thật ngoài phạm vi.
-- Sau test, kiểm tra cleanup và event reconciliation.
-- Ghi rõ failure mode chưa thể mô phỏng.
+- Run only in approved environments with defined scopes and owners.
+- Never break production brokers/providers without change approval and safety plans.
+- Use synthetic events and fake data.
+- Bound traffic, tenants, partitions, and duration.
+- Enforce stop conditions, rollbacks, and observers.
+- Notify monitoring teams so drills are not mistaken for real incidents.
+- Never disable auth/audit controls during realistic tests.
+- Ensure tests never dispatch real pages/SMS/customer notices outside scope.
+- Verify cleanup and event reconciliation after testing.
+- Document failure modes that could not be simulated.
 
-### 14.3. Consumer crash test
+### 14.3. Consumer Crash Tests
 
-Một bài test quan trọng là mô phỏng crash ở hai thời điểm:
-1. Trước khi side effect được commit.
-2. Sau side effect nhưng trước ACK/offset commit.
+A crucial test injects crashes at two points:
+1. Prior to committing side effects.
+2. After side effects but prior to ACK/offset commit.
 
-Kết quả mong đợi phụ thuộc thiết kế, nhưng phải bảo đảm không mất event và không tạo duplicate business action ngoài semantics đã định. Nếu downstream action không idempotent, test cần phát hiện gap và buộc thiết kế bổ sung deduplication/reconciliation trước khi chấp nhận.
+Expected behaviors depend on design, yet must guarantee zero lost events and zero duplicate business actions beyond defined semantics. If downstream actions lack idempotency, the test should expose the gap and require deduplication/reconciliation before sign-off.
 
-### 14.4. Replay và DLQ test
+### 14.4. Replay and DLQ Tests
 
-Dùng event synthetic, xác định trước event ID/key, giới hạn batch, kiểm tra state trước và sau. Không replay dữ liệu khách hàng thật chỉ để chứng minh lệnh hoạt động. Kiểm tra operator approval, audit, idempotency, ordering và cách dừng.
+Use synthetic events, pre-defined event IDs/keys, bounded batches, and pre/post state checks. Never replay real customer data merely to prove a command works. Verify operator approvals, auditing, idempotency, ordering, and stop controls.
 
-## 15. Test matrix mẫu
+## 15. Sample Test Matrix
 
 | ID | Failure mode | Injected condition | Expected behavior | Evidence |
 | --- | --- | --- | --- | --- |
-| IT-01 | Happy path | Valid event | One incident record, page, audit | Correlation ID và action records |
-| IT-02 | Duplicate | Gửi cùng idempotency key hai lần | Không tạo side effect trùng | Duplicate metric và single action |
-| IT-03 | Producer timeout | Receiver nhận nhưng response bị mất | Retry an toàn, event được reconcile | Publish/receive/process timestamps |
-| IT-04 | Consumer crash pre-ACK | Crash trước commit | Message được giao lại | Consumer log và event state |
-| IT-05 | Consumer crash post-side-effect | Crash sau action trước ACK | Dedup/reconciliation ngăn action lặp | Downstream record |
-| IT-06 | Broker unavailable | Broker từ chối kết nối | Buffer/retry/fallback theo policy | Queue/publish failure |
-| IT-07 | Schema mismatch | Thiếu required field | Reject/quarantine, alert owner | Validation error/DLQ |
-| IT-08 | Out-of-order | Recovery event đến trước detected | State machine không lùi sai | State transition audit |
-| IT-09 | Provider 429 | Rate limit | Backoff, respect Retry-After | Retry timing |
-| IT-10 | Credential invalid | Signature/token không hợp lệ | Reject, audit, alert | Security log |
+| IT-01 | Happy path | Valid event | One incident record, page, audit | Correlation ID and action records |
+| IT-02 | Duplicate | Send same idempotency key twice | No duplicate side effects | Duplicate metric and single action |
+| IT-03 | Producer timeout | Receiver accepts yet response drops | Safe retry, event reconciled | Publish/receive/process timestamps |
+| IT-04 | Consumer crash pre-ACK | Crash before commit | Message redelivered | Consumer logs and event state |
+| IT-05 | Consumer crash post-side-effect | Crash after action before ACK | Dedup/reconciliation prevents repeat | Downstream record |
+| IT-06 | Broker unavailable | Broker refuses connections | Buffer/retry/fallback per policy | Queue/publish failure logs |
+| IT-07 | Schema mismatch | Missing required field | Reject/quarantine, alert owner | Validation error/DLQ |
+| IT-08 | Out-of-order | Recovery arrives before detected | State machine avoids invalid regression | State transition audit |
+| IT-09 | Provider 429 | Rate limit | Backoff, honor `Retry-After` | Retry timings |
+| IT-10 | Invalid credential | Invalid signature/token | Reject, audit, alert | Security logs |
 | IT-11 | DLQ growth | Poison events | Alert, quarantine, owner assigned | DLQ age/count |
-| IT-12 | Paging failure | Provider không deliver | Backup contact/fallback | Delivery/ACK/fallback record |
-| IT-13 | Collaboration outage | API không truy cập | Voice/approved manual mode | Fallback activation time |
-| IT-14 | Recovery | Dependency trở lại | Drain backlog an toàn, reconcile | Counts/state comparison |
+| IT-12 | Paging failure | Provider fails delivery | Backup contact/fallback | Delivery/ACK/fallback records |
+| IT-13 | Collaboration outage | API unreachable | Voice/approved manual mode | Fallback activation time |
+| IT-14 | Recovery | Dependency returns | Safe backlog drain, reconcile | Counts/state comparison |
 
-## 16. Fallback và manual operation
+## 16. Fallbacks and Manual Operation
 
-### 16.1. Khi nào chuyển sang manual mode?
+### 16.1. When to Switch to Manual Mode?
 
-- Integration critical không đạt response objective.
-- Paging không có delivery/ACK sau escalation window.
-- Incident management API không tạo/cập nhật record.
-- Event broker lag hoặc unavailable vượt ngưỡng.
-- Automation action không đáng tin cậy do suspected compromise.
-- Duplicate/ordering behavior có thể làm sai state.
-- Provider outage làm workflow không thể hoàn tất.
+- Critical integrations miss response objectives.
+- Paging shows no delivery/ACK after escalation windows.
+- Incident management API fails to create/update records.
+- Event broker lag or unavailability breaches thresholds.
+- Automation behavior is untrustworthy due to suspected compromise.
+- Duplicate/ordering bugs risk corrupting state.
+- Provider outages prevent workflow completion.
 
-IC hoặc delegated authority quyết định fallback theo policy. Nếu event pipeline có thể tự kích hoạt fallback, cần guardrail để tránh tự động chuyển qua lại liên tục.
+The IC or delegated authority decides fallback per policy. If pipelines auto-trigger fallbacks, enforce hysteresis/guardrails to prevent flapping back and forth.
 
-### 16.2. Manual fallback cần có
+### 16.2. Required Elements of Manual Fallback
 
-- Incident activation criteria.
+- Activation criteria.
 - Approved contact tree/voice bridge.
-- Offline hoặc alternate incident log được bảo vệ.
+- Protected offline or alternate incident log.
 - Role/authority matrix.
-- Manual steps thay cho automation action.
-- Cách đánh dấu event/action đã xử lý thủ công.
-- Source of truth tạm thời và owner.
-- Cách tránh duplicate khi automation phục hồi.
-- Switchback và reconciliation checklist.
+- Manual steps replacing automated actions.
+- Marking manually executed events/actions.
+- Temporary source of truth and owner.
+- Preventing duplicates when automation recovers.
+- Switchback and reconciliation checklist.
 
-### 16.3. Mẫu manual incident record
+### 16.3. Sample Manual Incident Record
 
 ~~~text
 [MANUAL FALLBACK RECORD]
@@ -704,112 +704,112 @@ Next checkpoint:
 Reconciliation owner:
 ~~~
 
-### 16.4. Không chạy song song manual và automated action mà không có coordination
+### 16.4. Never Run Uncoordinated Manual and Automated Actions in Parallel
 
-Khi manual mode được kích hoạt, cần:
-- Ghi rõ action nào đã thực hiện thủ công.
-- Đặt marker hoặc state để automation không lặp action đó.
-- Pause/disable workflow theo authority nếu cần.
-- Khi automation phục hồi, đối chiếu event/action state trước khi resume.
-- Xác nhận open actions và notify owners.
-- Chỉ chuyển lại khi IC/tool owner xác nhận và có switchback plan.
+When manual mode activates:
+- Record which actions were performed manually.
+- Set markers or states so automation does not repeat them.
+- Pause/disable workflows under authority if needed.
+- Upon recovery, reconcile event/action states prior to resuming.
+- Confirm open actions and notify owners.
+- Switch back only with IC/tool owner confirmation and a switchback plan.
 
-## 17. Recovery, backlog drain và reconciliation
+## 17. Recovery, Backlog Draining, and Reconciliation
 
-### 17.1. Dependency khỏe lại chưa có nghĩa workflow đã sạch backlog
+### 17.1. Healthy Dependencies Do Not Mean Clean Backlogs
 
-Sau outage, có thể còn:
-- Message pending.
-- Retry đang chờ.
+Post-outage remnants may include:
+- Pending messages.
+- Waiting retries.
 - DLQ items.
-- Workflow stuck.
-- Incident record thiếu update.
-- Paging chưa ACK.
-- Duplicate hoặc out-of-order event.
-- Manual action chưa được đồng bộ.
+- Stuck workflows.
+- Incident records missing updates.
+- UnACKed pages.
+- Duplicate or out-of-order events.
+- Unsynced manual actions.
 
-Cần recovery plan theo từng boundary.
+Maintain per-boundary recovery plans.
 
-### 17.2. Trình tự khôi phục
+### 17.2. Recovery Sequence
 
-1. Xác nhận provider/broker/consumer ổn định.
-2. Xác nhận credential, schema và permission.
-3. Kiểm tra queue age, DLQ, retry backlog và capacity.
-4. Đánh giá event có còn hợp lệ theo thời gian/context.
-5. Kiểm tra manual action và idempotency markers.
-6. Replay/drain theo batch/priority đã được phê duyệt.
-7. Theo dõi rate, error, duplicate và downstream saturation.
-8. Đối chiếu event count với incident/action records.
-9. Xác nhận state transitions hợp lệ và không còn task bị bỏ sót.
-10. Thông báo switchback, đóng fallback và ghi residual risk.
+1. Confirm provider/broker/consumer stability.
+2. Verify credentials, schemas, and permissions.
+3. Inspect queue age, DLQs, retry backlogs, and capacity.
+4. Evaluate whether queued events remain valid given time/context.
+5. Inspect manual actions and idempotency markers.
+6. Replay/drain in approved batches/priorities.
+7. Monitor rates, errors, duplicates, and downstream saturation.
+8. Cross-check event counts against incident/action records.
+9. Verify valid state transitions and zero dropped tasks.
+10. Announce switchback, close fallback, and log residual risks.
 
-### 17.3. Reconciliation matrix
+### 17.3. Reconciliation Matrix
 
-| Nguồn | Đối chiếu với | Câu hỏi |
+| Source | Reconcile against | Question |
 | --- | --- | --- |
-| Alert source | Published events | Alert nào chưa phát hoặc phát trùng? |
-| Broker | Consumer processed store | Event nào pending, duplicate hoặc DLQ? |
-| Consumer | Incident records | Có event processed nhưng thiếu record? |
-| Incident system | Paging provider | Incident critical nào chưa có page/ACK? |
-| Workflow engine | Manual action log | Action nào đã chạy thủ công và cần suppress duplicate? |
-| Audit store | State transitions | Có transition sai thứ tự hoặc thiếu approver? |
-| DLQ | Remediation/replay records | Event nào đã xử lý, bỏ qua hoặc cần escalation? |
+| Alert source | Published events | Which alerts were dropped or double-published? |
+| Broker | Consumer processed store | Which events are pending, duplicate, or DLQed? |
+| Consumer | Incident records | Are any events processed yet missing records? |
+| Incident system | Paging provider | Are any critical incidents missing pages/ACKs? |
+| Workflow engine | Manual action log | Which actions ran manually and need duplicate suppression? |
+| Audit store | State transitions | Are any transitions out of order or missing approvers? |
+| DLQ | Remediation/replay records | Which events were handled, skipped, or need escalation? |
 
-### 17.4. Tiêu chí đóng fallback
+### 17.4. Fallback Closure Criteria
 
-- Critical event backlog đã được xử lý hoặc có disposition được duyệt.
-- Không còn duplicate action chưa giải quyết.
-- Incident records và paging status khớp.
-- DLQ có owner và disposition.
-- Manual actions đã reconcile.
-- Metrics trở lại trong guardrail.
-- IC/tool owner xác nhận.
-- Runbook và incident timeline cập nhật.
+- Critical event backlogs processed or given approved dispositions.
+- Zero unresolved duplicate actions.
+- Incident records and paging statuses match.
+- DLQ items have owners and dispositions.
+- Manual actions reconciled.
+- Metrics back within guardrails.
+- Confirmed by IC/tool owner.
+- Runbooks and incident timelines updated.
 
-## 18. Case study: alert được phát nhưng incident automation không hoàn tất
+## 18. Case Study: Alert Emitted Yet Incident Automation Fails to Complete
 
-Tình huống giả định; ID, thời gian và số liệu chỉ dùng để thực hành.
+Hypothetical scenario; IDs, timestamps, and figures are for practice only.
 
-### 18.1. Bối cảnh
+### 18.1. Context
 
-02:18 UTC, monitoring phát critical alert cho service checkout. Event adapter publish thành công. Consumer nhận event, gọi Incident API để tạo record nhưng request timeout. Incident API thực tế đã tạo record trước khi response bị mất. Consumer retry và tạo record thứ hai vì request không có idempotency key ổn định. Paging workflow nhận hai incident ID và gọi on-call hai lần. Collaboration API cũng đang degraded nên bridge không được tạo.
+02:18 UTC, monitoring emits a critical alert for `checkout`. Event adapter publishes cleanly. Consumer pulls the event and calls Incident API to create a record, yet the request times out. Incident API actually created the record before the response dropped. Consumer retries and creates a second record because requests lack stable idempotency keys. Paging workflow receives two incident IDs and calls on-call twice. Collaboration API is also degraded, so no bridge opens.
 
-### 18.2. Điều tra
+### 18.2. Investigation
 
-Nhóm phát hiện:
-- Publish success chỉ chứng minh producer gửi thành công.
-- Consumer timeout không chứng minh Incident API chưa thực hiện side effect.
-- Retry dùng request ID mới nên deduplication không nhận ra cùng operation.
-- Incident API không có uniqueness constraint theo correlation key.
-- Paging workflow tin mỗi incident ID là một incident độc lập.
-- Không có end-to-end metric theo correlation ID.
-- Manual fallback không có marker để suppress duplicate action.
+The team uncovers:
+- Publish success only proved the producer sent successfully.
+- Consumer timeout did not prove Incident API avoided side effects.
+- Retries used fresh request IDs, preventing deduplication from recognizing the same operation.
+- Incident API lacked uniqueness constraints per correlation key.
+- Paging workflow trusted each incident ID as an independent incident.
+- No end-to-end metrics tracked correlation IDs.
+- Manual fallback lacked markers to suppress duplicate actions.
 
-### 18.3. Ứng phó
+### 18.3. Response
 
-1. IC xác nhận manual fallback và chỉ định một incident record làm source of truth.
-2. Incident Tool Owner đối chiếu hai record và giữ audit trail.
-3. Paging owner dừng page trùng theo authority và xác nhận on-call đã ACK.
-4. Bridge được mở qua kênh dự phòng đã duyệt.
-5. Scribe ghi event IDs, incident IDs, manual actions và next checkpoint.
-6. Không xóa record trùng; áp dụng trạng thái duplicate/linked theo policy.
-7. Sau khi API phục hồi, kiểm tra workflow retries và reconcile state trước resume.
+1. IC activates manual fallback and designates one incident record as the source of truth.
+2. Incident Tool Owner reconciles both records while keeping audit trails.
+3. Paging owner halts duplicate pages per authority and verifies on-call ACK.
+4. Bridge opens on an approved backup channel.
+5. Scribe logs event IDs, incident IDs, manual actions, and next checkpoints.
+6. Duplicate records are never deleted; marked `duplicate`/`linked` per policy.
+7. Once APIs recover, workflow retries are audited and reconciled prior to resuming.
 
-### 18.4. Cải tiến
+### 18.4. Improvements
 
-- Dùng idempotency key ổn định từ correlation/business operation.
-- Tạo unique constraint hoặc atomic upsert cho incident correlation scope.
-- Tách trạng thái accepted/created/completed.
-- Thêm end-to-end latency và duplicate metrics.
-- Test crash/timeout sau side effect nhưng trước ACK.
-- Thêm manual action marker và switchback reconciliation.
-- Diễn tập collaboration API unavailable cùng incident API timeout.
+- Adopt stable idempotency keys derived from correlation/business operations.
+- Enforce uniqueness constraints or atomic upserts per incident correlation scope.
+- Separate `accepted`/`created`/`completed` states.
+- Add end-to-end latency and duplicate metrics.
+- Test crashes/timeouts after side effects but before ACKs.
+- Add manual action markers and switchback reconciliation.
+- Rehearse collaboration API outages concurrent with incident API timeouts.
 
-### 18.5. Bài học
+### 18.5. Lesson Learned
 
-Không được suy luận “timeout nghĩa là chưa tạo”. Retry cần idempotency; incident record cần correlation; paging cần deduplication theo incident; fallback cần source of truth và reconciliation. Chỉ kiểm tra từng service healthy sẽ bỏ sót lỗi end-to-end.
+Never infer "timeout means not created." Retries require idempotency; incident records require correlation; paging requires per-incident deduplication; fallbacks require a single source of truth and reconciliation. Monitoring individual service health alone misses end-to-end failures.
 
-## 19. Runbook mẫu: integration event flow degraded
+## 19. Sample Runbook: Integration Event Flow Degraded
 
 ~~~markdown
 # Incident automation integration degraded
@@ -872,190 +872,189 @@ Không được suy luận “timeout nghĩa là chưa tạo”. Retry cần ide
 - Post-incident review owner:
 ~~~
 
-## 20. Metrics và SLO cho integration reliability
+## 20. Metrics and SLOs for Integration Reliability
 
-### 20.1. Đo outcome nghiệp vụ
+### 20.1. Measuring Business Outcomes
 
-Một integration quan trọng nên có objective dựa trên kết quả, ví dụ:
-- Tỷ lệ critical alert được chuyển thành incident record đúng scope.
-- Tỷ lệ paging được delivery và ACK trong mục tiêu.
-- End-to-end event latency từ source tới action.
-- Tỷ lệ event duplicate tạo side effect ngoài dự kiến.
-- Tỷ lệ event bị DLQ và tuổi message lớn nhất.
-- Thời gian kích hoạt fallback.
-- Thời gian reconcile sau recovery.
-- Tỷ lệ incident action có audit trail đầy đủ.
+A critical integration should have outcome-based objectives, such as:
+- Percentage of critical alerts converted into scoped incident records.
+- Percentage of pages delivered and ACKed within targets.
+- End-to-end event latency from source to action.
+- Rate of duplicate events causing unintended side effects.
+- DLQ event rate and oldest message age.
+- Time to activate fallback.
+- Time to reconcile post-recovery.
+- Percentage of incident actions with complete audit trails.
 
-Định nghĩa denominator, severity, business hours, exclusion và observation window. Một SLO theo API availability không thay thế SLO cho event-to-action.
+Define denominators, severities, business hours, exclusions, and observation windows. API availability SLOs cannot substitute for event-to-action SLOs.
 
-### 20.2. Leading và lagging indicators
+### 20.2. Leading and Lagging Indicators
 
 | Leading indicator | Lagging indicator |
 | --- | --- |
 | Queue age, retry budget, consumer lag | Missed critical page |
 | Contract test pass rate | Schema-related incident |
 | Synthetic event success | Incident workflow failure |
-| DLQ alert and age | Event permanently unprocessed |
+| DLQ alerts and age | Permanently unprocessed event |
 | Credential expiry monitoring | Auth outage |
-| Fallback drill success | Response delay during real outage |
-| Reconciliation gap monitoring | Duplicate or missing action discovered late |
+| Fallback drill success | Response delay during live outage |
+| Reconciliation gap monitoring | Late discovery of duplicate or missing actions |
 
-### 20.3. Không che giấu lỗi bằng retry
+### 20.3. Do Not Hide Failures Behind Retries
 
-Nếu retry cuối cùng thành công nhưng latency vượt response objective, integration vẫn có thể đã thất bại về mặt vận hành. Ghi cả initial failure, retry count và end-to-end delay. Retry success không xóa sự kiện lỗi đầu tiên.
+If a final retry succeeds yet latency breached the response objective, the integration may still have failed operationally. Record initial failures, retry counts, and end-to-end delays. Retry success does not erase the original failure.
 
-## 21. Anti-patterns và cách khắc phục
+## 21. Anti-Patterns and Fixes
 
-| Anti-pattern | Hậu quả | Cách khắc phục |
+| Anti-pattern | Consequence | Fix |
 | --- | --- | --- |
-| Coi HTTP 200 là action hoàn tất | Bỏ sót downstream failure | Tách accepted/processed/completed/verified |
-| Retry mọi lỗi | Tăng tải và lặp side effect | Phân loại lỗi, retry budget, backoff |
-| Tạo idempotency key mới mỗi retry | Duplicate không được phát hiện | Key ổn định theo business operation |
-| Giả định exactly-once end-to-end | Mất hoặc nhân đôi side effect | At-least-once + idempotency + reconciliation |
-| Chỉ monitor broker health | Không biết incident action có thành công | E2E synthetic event và outcome metrics |
-| Replay toàn bộ DLQ không review | Action cũ/trùng được kích hoạt | Review, approve, scope và reconcile |
-| Tăng concurrency khi backlog tăng | Downstream overload | Backpressure và capacity guardrail |
-| Schema change không contract test | Consumer crash hoặc hiểu sai payload | Versioning và compatibility matrix |
-| Event timestamp duy nhất | Không xác định điểm delay | Lưu occurred/published/received/processed |
-| Fallback không có manual marker | Automation lặp action sau recovery | Shared source of truth và dedup |
-| Dùng credential dùng chung | Blast radius lớn, khó audit | Identity riêng, least privilege |
-| Log toàn bộ payload | Lộ PII/secret | Data minimization và redaction |
-| Fault injection không có safety controller | Test tạo incident thật | Scope, approval, stop và cleanup |
-| Không có owner cho DLQ | Event nằm vô thời hạn | Owner, alert, retention và disposition |
-| Đóng incident khi queue depth bằng 0 | Message có thể bị drop hoặc sai kết quả | Đối chiếu business state và event counts |
+| Treating HTTP 200 as action complete | Misses downstream failures | Separate accepted/processed/completed/verified |
+| Retrying every error | Amplifies load and repeats side effects | Classify errors, retry budgets, backoff |
+| New idempotency key per retry | Duplicates go undetected | Stable key per business operation |
+| Assuming end-to-end exactly-once | Lost or doubled side effects | At-least-once + idempotency + reconciliation |
+| Monitoring broker health alone | Unknown whether actions succeeded | E2E synthetic events and outcome metrics |
+| Replaying entire DLQ unreviewed | Stale/duplicate actions trigger | Review, approve, scope, and reconcile |
+| Raising concurrency on backlog | Overloads downstream | Backpressure and capacity guardrails |
+| Schema changes without contract tests | Consumer crashes or misparses payloads | Versioning and compatibility matrices |
+| Single event timestamp | Cannot locate delay hops | Store occurred/published/received/processed |
+| Fallback lacking manual markers | Automation repeats actions post-recovery | Shared source of truth and dedup |
+| Shared credentials | Wide blast radius, poor audits | Dedicated identities, least privilege |
+| Logging full payloads | Leaks PII/secrets | Data minimization and redaction |
+| Fault injection without safety controllers | Tests create live incidents | Scope, approvals, stop rules, cleanup |
+| Unowned DLQs | Events sit forever | Owners, alerts, retention, and dispositions |
+| Closing incidents when queue depth hits 0 | Messages may be dropped or misprocessed | Reconcile business state and event counts |
 
-## 22. Bài tập thực hành và đáp án gợi ý
+## 22. Practice Exercises and Suggested Answers
 
-### Bài tập 1 — Timeout sau side effect
+### Exercise 1 — Timeout After Side Effect
 
-Consumer gọi Incident API. Request timeout, nhưng incident record có thể đã được tạo.
+Consumer calls Incident API. Request times out, yet the incident record may have been created.
 
-**Đáp án gợi ý:** Không retry với operation mới. Query theo correlation/idempotency key; nếu chưa có record thì retry bằng cùng key. Test duplicate path và giữ audit trail.
+**Suggested answer:** Never retry as a new operation. Query by correlation/idempotency key; if absent, retry with the exact same key. Test duplicate paths and preserve audit trails.
 
-### Bài tập 2 — Consumer crash sau khi xử lý
+### Exercise 2 — Consumer Crash After Processing
 
-Consumer thực hiện action thành công rồi crash trước ACK.
+Consumer completes an action, then crashes prior to ACK.
 
-**Đáp án gợi ý:** Broker có thể giao lại. Consumer cần idempotency/deduplication hoặc downstream operation idempotent; test xác nhận không tạo side effect trùng.
+**Suggested answer:** Broker may redeliver. Consumer needs idempotency/deduplication or idempotent downstream operations; tests must confirm zero duplicate side effects.
 
-### Bài tập 3 — Out-of-order recovery event
+### Exercise 3 — Out-of-Order Recovery Event
 
-Recovery event đến trước alert fired.
+A recovery event arrives before `alert fired`.
 
-**Đáp án gợi ý:** State machine phải từ chối transition không hợp lệ hoặc giữ event pending để reconcile; không cho event cũ ghi đè state mới. Ghi audit và cảnh báo nếu sequence/time không nhất quán.
+**Suggested answer:** State machine must reject illegal transitions or hold pending events for reconciliation; never let stale events overwrite newer state. Log audits and alert on sequence/time inconsistencies.
 
-### Bài tập 4 — Schema thêm enum mới
+### Exercise 4 — Schema Adds New Enum
 
-Producer thêm severity value mà consumer cũ chưa biết.
+Producer introduces a severity value unknown to old consumers.
 
-**Đáp án gợi ý:** Contract test kiểm tra unknown enum. Consumer áp dụng policy an toàn như quarantine/unknown state, không map tùy tiện thành low severity. Rollout có compatibility window.
+**Suggested answer:** Contract tests catch unknown enums. Consumers apply safe policies like quarantine/unknown state instead of mapping arbitrarily to low severity. Roll out with compatibility windows.
 
-### Bài tập 5 — Retry storm
+### Exercise 5 — Retry Storm
 
-Producer, gateway và consumer cùng retry mỗi lỗi 5 lần.
+Producer, gateway, and consumer each retry every error 5 times.
 
-**Đáp án gợi ý:** Phân quyền retry theo boundary, đặt retry budget tổng, exponential backoff + jitter, circuit breaker và metric retry amplification.
+**Suggested answer:** Assign retry rights by boundary, set overall retry budgets, add exponential backoff + jitter, circuit breakers, and retry-amplification metrics.
 
-### Bài tập 6 — DLQ tăng
+### Exercise 6 — DLQ Spike
 
-Một schema mismatch khiến DLQ tăng nhanh.
+A schema mismatch rapidly fills the DLQ.
 
-**Đáp án gợi ý:** Alert owner, phân loại event/version, sửa consumer/schema compatibility, xác nhận replay safety, chạy batch nhỏ, theo dõi duplicate và reconcile.
+**Suggested answer:** Alert owner, classify events/versions, restore consumer/schema compatibility, confirm replay safety, replay in small batches, watch duplicates, and reconcile.
 
-### Bài tập 7 — Paging provider lỗi
+### Exercise 7 — Paging Provider Failure
 
-Critical event đã vào broker nhưng paging provider không gửi page.
+Critical events enter the broker, yet the paging provider sends no pages.
 
-**Đáp án gợi ý:** Theo dõi delivery/ACK outcome, kích hoạt approved backup provider/phone tree theo trigger, ghi manual action marker và không coi publish success là responder notified.
+**Suggested answer:** Monitor delivery/ACK outcomes, trigger approved backup provider/phone tree, record manual action markers, and never treat publish success as responder notified.
 
-### Bài tập 8 — Credential hết hạn
+### Exercise 8 — Expired Credential
 
-Webhook signature invalid sau khi credential rotate.
+Webhook signatures fail right after credential rotation.
 
-**Đáp án gợi ý:** Kiểm tra rotation sequence, consumer secret version và clock/replay window; không tắt signature validation. Khôi phục qua secret manager, test signature hợp lệ/không hợp lệ và audit.
+**Suggested answer:** Inspect rotation sequence, consumer secret version, and clock/replay window; never turn off signature validation. Recover via secret manager, test valid/invalid signatures, and audit.
 
-### Bài tập 9 — Queue age giảm nhưng action mất
+### Exercise 9 — Queue Age Drops Yet Actions Are Missing
 
-Sau replay, queue depth về 0 nhưng incident record thiếu một số action.
+After replay, queue depth hits 0, yet the incident record lacks certain actions.
 
-**Đáp án gợi ý:** Queue depth không chứng minh completion. Đối chiếu event source, broker, consumer processed store, incident record và manual action log; xác định missing event/action và xử lý có approval.
+**Suggested answer:** Queue depth does not prove completion. Reconcile event sources, broker, consumer processed stores, incident records, and manual logs; locate missing events/actions and resolve with approval.
 
-### Bài tập 10 — Manual và automation chạy song song
+### Exercise 10 — Manual and Automation Running Together
 
-IC kích hoạt manual fallback, nhưng automation tự phục hồi và tiếp tục tạo task.
+IC activates manual fallback, yet automation recovers on its own and starts creating tasks.
 
-**Đáp án gợi ý:** Dùng source of truth chung, marker cho manual action, pause/guard automation theo authority, reconcile trước resume. Không để hai đường cùng thực hiện một action.
+**Suggested answer:** Enforce a shared source of truth, set manual action markers, pause/guard automation under authority, and reconcile prior to resuming. Never let both paths execute the same action.
 
-### Bài tập 11 — Duplicate alert hay hai incident?
+### Exercise 11 — Duplicate Alert or Two Incidents?
 
-Hai event có cùng service và symptom trong một cửa sổ ngắn.
+Two events share the same service and symptom within a short window.
 
-**Đáp án gợi ý:** So sánh scope, correlation, affected entity và business context. Dedup không chỉ dựa vào payload giống nhau hoặc thời gian; cần policy cho grouping và reopen.
+**Suggested answer:** Compare scope, correlation, affected entities, and business context. Deduplication relies on more than matching payloads or proximity in time; apply grouping and reopen policies.
 
-### Bài tập 12 — Event trễ sau khi incident resolved
+### Exercise 12 — Late Event After Incident Resolved
 
-Một alert cũ tới sau khi incident đã đóng.
+An old alert arrives after the incident has closed.
 
-**Đáp án gợi ý:** Kiểm tra event time, sequence, source và incident correlation. Không tự reopen nếu không có verified new impact; ghi stale event và áp dụng state transition policy.
+**Suggested answer:** Check event time, sequence, source, and incident correlation. Never auto-reopen without verified new impact; record the stale event and follow state transition policies.
 
-### Diễn tập tabletop 40 phút
+### 40-Minute Tabletop Drill
 
-- **Phút 0–5:** Facilitator phát synthetic critical alert và yêu cầu xác nhận event flow.
-- **Phút 5–10:** Event API timeout sau khi tạo incident record; consumer retry.
-- **Phút 10–15:** Broker giao duplicate; paging provider gửi hai page.
-- **Phút 15–20:** Schema version mới làm một consumer reject event.
-- **Phút 20–25:** Collaboration API unavailable; IC chuyển sang manual fallback.
-- **Phút 25–30:** Provider phục hồi, DLQ backlog cần xử lý.
-- **Phút 30–35:** Nhóm reconcile manual actions và automation state.
-- **Phút 35–40:** Debrief, findings, owners và retest plan.
+- **Minutes 0–5:** Facilitator injects synthetic critical alert and asks to verify event flow.
+- **Minutes 5–10:** Event API times out after creating incident record; consumer retries.
+- **Minutes 10–15:** Broker delivers duplicate; paging provider sends two pages.
+- **Minutes 15–20:** New schema version causes one consumer to reject events.
+- **Minutes 20–25:** Collaboration API goes unavailable; IC switches to manual fallback.
+- **Minutes 25–30:** Provider recovers; DLQ backlog needs handling.
+- **Minutes 30–35:** Team reconciles manual actions and automation state.
+- **Minutes 35–40:** Debrief, findings, owners, and retest plan.
 
-Observer đánh giá:
-- Nhóm có phân biệt publish/accept/process/complete?
-- Có correlation và idempotency key?
-- Retry có bị amplification?
-- Duplicate/out-of-order có làm sai state?
-- DLQ có owner và replay control?
-- Security/authorization được giữ?
-- Fallback có source of truth và marker?
-- Recovery có reconciliation và evidence?
-- Metrics có phản ánh outcome nghiệp vụ?
+Observer checks:
+- Did the team separate publish/accept/process/complete?
+- Did they use correlation and idempotency keys?
+- Was retry amplification avoided?
+- Did duplicates/out-of-order events corrupt state?
+- Did DLQs have owners and replay controls?
+- Were security/authorization maintained?
+- Did fallback have a single source of truth and markers?
+- Did recovery include reconciliation and evidence?
+- Did metrics reflect business outcomes?
 
-## 23. Checklist vận hành
+## 23. Operational Checklist
 
-**Trước khi triển khai integration**
-- [ ] Event contract, schema version và owner được công bố.
-- [ ] Producer/consumer compatibility được kiểm thử.
-- [ ] Delivery/ACK semantics được ghi rõ.
-- [ ] Idempotency, deduplication và ordering được thiết kế.
-- [ ] Retry budget, timeout, backoff và DLQ có owner.
-- [ ] Auth, authorization, secret rotation và data classification được kiểm tra.
-- [ ] End-to-end correlation và audit được thiết lập.
-- [ ] Fallback/manual procedure được phê duyệt.
+**Before deploying integrations**
+- [ ] Event contracts, schema versions, and owners are published.
+- [ ] Producer/consumer compatibility is tested.
+- [ ] Delivery/ACK semantics are documented.
+- [ ] Idempotency, deduplication, and ordering are designed.
+- [ ] Retry budgets, timeouts, backoff, and DLQs have owners.
+- [ ] Auth, authorization, secret rotation, and data classification are verified.
+- [ ] End-to-end correlation and auditing are configured.
+- [ ] Fallback/manual procedures are approved.
 
-**Trong incident**
-- [ ] Xác định boundary nào đang lỗi.
-- [ ] Kiểm tra event ID/correlation ID và timestamps.
-- [ ] Phân biệt publish, accepted, processed và completed.
-- [ ] Kiểm tra duplicate, lag, retry và DLQ.
-- [ ] Không replay hoặc retry mù.
-- [ ] Kích hoạt fallback theo authority khi đạt trigger.
-- [ ] Ghi manual actions và suppress duplicate.
-- [ ] Cập nhật stakeholder theo source of truth.
+**During an incident**
+- [ ] Identify which boundary is failing.
+- [ ] Inspect event IDs/correlation IDs and timestamps.
+- [ ] Separate publish, accepted, processed, and completed.
+- [ ] Check duplicates, lag, retries, and DLQs.
+- [ ] Never replay or retry blindly.
+- [ ] Activate fallback under authority when triggers fire.
+- [ ] Record manual actions and suppress duplicates.
+- [ ] Update stakeholders from the authoritative source of truth.
 
-**Sau khi phục hồi**
-- [ ] Broker/consumer/provider ổn định.
-- [ ] Backlog/DLQ có disposition.
-- [ ] Manual action đã reconcile.
-- [ ] Event, incident, paging và task records khớp.
-- [ ] End-to-end synthetic test đạt.
-- [ ] Residual risk và open actions có owner.
-- [ ] Postmortem và contract/runbook updates được lên kế hoạch.
+**Post-recovery**
+- [ ] Broker/consumer/provider are stable.
+- [ ] Backlogs/DLQs have dispositions.
+- [ ] Manual actions are reconciled.
+- [ ] Event, incident, paging, and task records match.
+- [ ] End-to-end synthetic tests pass.
+- [ ] Residual risks and open actions have owners.
+- [ ] Postmortem and contract/runbook updates are scheduled.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-Một integration chỉ đáng tin khi event đi từ nguồn tới kết quả nghiệp vụ đúng semantics, có thể quan sát và phục hồi an toàn. Hãy xác định contract, owner và ACK boundary; phân biệt delivery với processing; dùng idempotency cho retry; xử lý duplicate, out-of-order, schema mismatch và poison message; giới hạn retry để tránh amplification; có DLQ với owner và replay control. Bảo vệ pipeline bằng least privilege, authentication, authorization và data minimization. Đo end-to-end event-to-action thay vì chỉ đo uptime của từng component.
+An integration is trustworthy only when events flow from source to business outcome with accurate semantics, full observability, and safe recovery. Define contracts, owners, and ACK boundaries; distinguish delivery from processing; apply idempotency on retries; handle duplicates, out-of-order arrivals, schema mismatches, and poison messages; cap retries to prevent amplification; and assign DLQ owners and replay controls. Protect pipelines with least privilege, authentication, authorization, and data minimization. Measure end-to-end event-to-action instead of individual component uptime.
 
-Kiểm thử phải bao gồm happy path, negative path, failure injection và recovery/reconciliation. Fallback cần được diễn tập với manual marker và một source of truth. Khi dependency phục hồi, không bật automation trở lại một cách mù quáng; đối chiếu event, action, incident và paging records trước switchback. Một alert được publish không có nghĩa người trực đã được báo; queue rỗng không có nghĩa mọi action đã hoàn tất.
+Testing must span happy paths, negative paths, fault injection, and recovery/reconciliation. Rehearse fallbacks with manual markers and a single source of truth. Once dependencies recover, never blindly flip automation back on; reconcile events, actions, incidents, and paging records prior to switchback. A published alert does not mean on-call was notified; an empty queue does not mean all actions completed.
 
-**Tự động hóa tốt giúp con người phản ứng nhanh và nhất quán. Tự động hóa đáng tin còn phải cho biết khi nào nó không còn đáng tin, dừng đúng lúc và trao lại quyền điều phối an toàn cho con người.**
-
+**Good automation helps humans respond quickly and consistently. Trustworthy automation also signals when it is no longer reliable, stops on time, and hands coordination safely back to humans.**

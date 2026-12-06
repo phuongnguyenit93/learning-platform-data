@@ -1,24 +1,24 @@
-# Đóng client, session manager và tài nguyên nền
+# Closing Clients, Session Managers, and Background Resources
 
-Ứng dụng Java dùng **Spring Vault Reactive API** thường không chỉ tạo một `ReactiveVaultTemplate` để đọc KV secrets. Phía sau một lời gọi `Mono`/`Flux` còn có **Vault token đang được gia hạn**, HTTP connection pool, event-loop threads, timer hoặc `TaskScheduler`, các subscription do ứng dụng tự tạo và có thể cả container quản lý **dynamic secret lease** hoặc **chứng thư PKI**. Nếu dừng ứng dụng mà bỏ sót các tài nguyên này, chương trình có thể giữ thread sống, tiếp tục gửi request renew sau khi ngừng phục vụ, làm lộ token qua thời gian tồn tại kéo dài hoặc gây ảnh hưởng đến các ứng dụng dùng chung client.
+Java applications using the **Spring Vault Reactive API** usually create more than a `ReactiveVaultTemplate` to read KV secrets. Behind a `Mono`/`Flux` call sit **actively renewed Vault tokens**, HTTP connection pools, event-loop threads, timers or `TaskScheduler`s, application-created subscriptions, and possibly containers managing **dynamic secret leases** or **PKI certificates**. Shutting down an application while overlooking these resources can leave threads alive, continue sending renewal requests after serving stops, expose tokens via extended lifetimes, or disrupt other apps sharing a client.
 
-Bài trong chương **API reactive** tập trung vào câu hỏi: **“Phải đóng cái gì, ai sở hữu nó và đóng theo thứ tự nào?”** Trong module **SPRING_VAULT**, câu trả lời còn liên quan tới xác thực workload, chính sách Vault token, vòng đời token/lease, Transit encryption, PKI, xử lý lỗi, giám sát và kiểm thử tích hợp.
+This lesson in the **Reactive API** chapter focuses on: **"What must be closed, who owns it, and in what order?"** In the **SPRING_VAULT** module, the answer also touches workload authentication, Vault token policies, token/lease lifecycles, Transit encryption, PKI, error handling, observability, and integration testing.
 
-**Thông điệp cốt lõi:** `ReactiveVaultTemplate` không sở hữu tất cả tài nguyên phía dưới. Không có một lệnh `reactiveVaultTemplate.close()` để đóng trọn hệ thống. Phải quản lý riêng **subscription**, **session/token**, **secret/certificate lifecycle**, **scheduler** và **HTTP transport** theo đúng quyền sở hữu của ứng dụng.
+**Core message:** `ReactiveVaultTemplate` does not own all underlying resources. There is no single `reactiveVaultTemplate.close()` call to tear down the entire stack. You must manage **subscriptions**, **sessions/tokens**, **secret/certificate lifecycles**, **schedulers**, and **HTTP transport** individually according to application ownership.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `ReactiveVaultTemplate`, `ReactiveVaultClient`, `WebClient`, `ReactiveSessionManager` và `ReactiveLifecycleAwareSessionManager`.
-2. Xác định thành phần nào có lifecycle `destroy()`, `stop()`, `dispose()`, `revoke()`; thành phần nào không có API đóng riêng.
-3. Giải thích vì sao **hủy subscription** khác với **thu hồi Vault token** và khác với **đóng connection pool/event loop**.
-4. Thiết kế shutdown có thứ tự để không cắt mạng trước khi revoke token hoặc revoke lease.
-5. Dùng `ReactorResourceFactory` quản lý tài nguyên Reactor Netty thuộc riêng một Spring context, tránh đóng nhầm tài nguyên dùng chung.
-6. Xử lý tương tác với `SecretLeaseContainer`, `CertificateContainer`, scheduled token renewal và credential một lần.
-7. Kiểm thử shutdown trong tình huống request đang bay, Vault mất kết nối, context restart và nhiều context dùng chung HTTP resources.
+1. Distinguish `ReactiveVaultTemplate`, `ReactiveVaultClient`, `WebClient`, `ReactiveSessionManager`, and `ReactiveLifecycleAwareSessionManager`.
+2. Identify which components have `destroy()`, `stop()`, `dispose()`, or `revoke()` lifecycles, and which lack a dedicated close API.
+3. Explain why **cancelling a subscription** differs from **revoking a Vault token** and from **closing a connection pool/event loop**.
+4. Design an ordered shutdown so network transport is not severed before revoking tokens or leases.
+5. Use `ReactorResourceFactory` to scope Reactor Netty resources to one Spring context without closing shared resources by mistake.
+6. Handle interactions with `SecretLeaseContainer`, `CertificateContainer`, scheduled token renewals, and single-use credentials.
+7. Test shutdown with in-flight requests, unreachable Vault, context restarts, and multiple contexts sharing HTTP resources.
 
-## 2. Bản đồ tài nguyên và quyền sở hữu
+## 2. Resource and Ownership Map
 
 ```mermaid
 flowchart TD
@@ -32,32 +32,32 @@ flowchart TD
     Http --> Pool["HTTP pool + event loops"]
     App --> Poll["App-created Flux subscription"]
     Poll --> Template
-    App --> Lease["SecretLeaseContainer (nếu có)"]
-    App --> Cert["CertificateContainer (nếu có)"]
+    App --> Lease["SecretLeaseContainer (if present)"]
+    App --> Cert["CertificateContainer (if present)"]
     Lease --> Timer
     Cert --> Timer
 ```
 
-Mỗi mũi tên là quan hệ **sử dụng/phụ thuộc**, không nhất thiết là quan hệ sở hữu. Ví dụ một `WebClient` dùng `Reactor Netty HttpResources` toàn cục, nên việc hủy một Spring bean không đồng nghĩa được phép đóng cả pool đang phục vụ những client khác.
+Each arrow denotes a **usage/dependency** relationship, not necessarily ownership. For example, a `WebClient` may use global `Reactor Netty HttpResources`, so destroying one Spring bean does not entitle it to close a pool serving other clients.
 
-| Thành phần | Vai trò | Cách kết thúc hợp lý |
+| Component | Role | Appropriate teardown |
 | --- | --- | --- |
-| `ReactiveVaultTemplate` / `ReactiveVaultOperations` | Tạo `Mono`/`Flux` cho KV, Transit, sys... | **Không có `close()` riêng**; ngừng dùng, đóng dependencies do bạn sở hữu |
-| `ReactiveVaultClient` (Spring Vault 4.1+) | Client HTTP reactive tới Vault | **Không có `close()` riêng**; lifecycle nằm ở HTTP connector/resources |
-| `WebClient` | HTTP client dùng để gửi request | Không có `close()`; xử lý HTTP resources phía dưới |
-| `ReactiveSessionManager` | Contract cung cấp/reuse Vault token | Phụ thuộc implementation; không phải mọi manager đều có `destroy()` |
-| `ReactiveLifecycleAwareSessionManager` | Login, cache, tự lên lịch renew/re-login | `DisposableBean.destroy()`; hỗ trợ `revoke()` và `revokeNow()` |
-| `TaskScheduler` / `ThreadPoolTaskScheduler` | Chạy tác vụ renew token, lease, certificate | Đóng scheduler **do ứng dụng sở hữu**, sau khi ngừng producers |
-| `SecretLeaseContainer` | Renew/rotate dynamic secret lease | `stop()` để dừng job; `destroy()` dừng và **revoke lease** theo contract |
-| `CertificateContainer` | Theo dõi và xoay vòng chứng thư PKI | `stop()`/`destroy()` để dừng rotation |
-| `Disposable` từ `Flux.subscribe(...)` | Subscription do app khởi tạo | Gọi `dispose()`, hoặc cho subscription đi theo lifecycle bean |
-| `ReactorResourceFactory` | Quản lý Reactor Netty event loops/pool | Cho Spring quản lý `Lifecycle`/`DisposableBean`; đóng khi context được đóng |
+| `ReactiveVaultTemplate` / `ReactiveVaultOperations` | Builds `Mono`/`Flux` for KV, Transit, sys... | **No dedicated `close()`**; stop using it and close dependencies you own |
+| `ReactiveVaultClient` (Spring Vault 4.1+) | Reactive HTTP client for Vault | **No dedicated `close()`**; lifecycle lives in HTTP connector/resources |
+| `WebClient` | HTTP client sending requests | No `close()`; manage underlying HTTP resources |
+| `ReactiveSessionManager` | Contract supplying/reusing Vault tokens | Depends on implementation; not every manager has `destroy()` |
+| `ReactiveLifecycleAwareSessionManager` | Logs in, caches, schedules renew/re-login | `DisposableBean.destroy()`; supports `revoke()` and `revokeNow()` |
+| `TaskScheduler` / `ThreadPoolTaskScheduler` | Runs token, lease, and certificate renewal jobs | Shut down **app-owned** schedulers after stopping producers |
+| `SecretLeaseContainer` | Renews/rotates dynamic secret leases | `stop()` stops jobs; `destroy()` stops and **revokes leases** per contract |
+| `CertificateContainer` | Tracks and rotates PKI certificates | `stop()`/`destroy()` stops rotation |
+| `Disposable` from `Flux.subscribe(...)` | App-initiated subscription | Call `dispose()`, or bind subscription to a bean lifecycle |
+| `ReactorResourceFactory` | Manages Reactor Netty event loops/pools | Let Spring manage `Lifecycle`/`DisposableBean`; closes on context close |
 
-**Quy tắc trách nhiệm:** tài nguyên **do Spring Boot hoặc `AbstractReactiveVaultConfiguration` tạo dưới dạng bean** nên do `ApplicationContext` quản lý. Tài nguyên **tự `new` bên ngoài container** phải có chủ sở hữu và quy trình đóng rõ ràng. Tránh để cùng một tài nguyên vừa bị đóng thủ công vừa bị Spring đóng thêm lần nữa.
+**Ownership rule:** resources **created by Spring Boot or `AbstractReactiveVaultConfiguration` as beans** should be managed by `ApplicationContext`. Resources **manually `new`-ed outside the container** must have an explicit owner and close workflow. Never close the same resource both manually and again through Spring.
 
-## 3. Reactive không có nghĩa là không cần cleanup
+## 3. Reactive Does Not Mean Cleanup-Free
 
-Trong Reactor, nhiều phép tính là **lazy**: mã tạo `Mono<VaultResponse>` chưa đồng nghĩa đã gửi HTTP, và `Flux.interval(...)` sẽ tiếp tục phát sự kiện khi subscription còn hoạt động.
+In Reactor, many computations are **lazy**: creating a `Mono<VaultResponse>` has not sent HTTP yet, and `Flux.interval(...)` keeps emitting events as long as its subscription stays active.
 
 ```java
 import reactor.core.publisher.Mono;
@@ -66,17 +66,17 @@ import org.springframework.vault.support.VaultResponse;
 
 final class ReactiveReadExample {
     Mono<VaultResponse> declareRead(ReactiveVaultOperations vault) {
-        // Chỉ tạo publisher, chưa thực hiện HTTP request.
+        // Creates publisher only; no HTTP request sent yet.
         return vault.read("secret/data/payment/runtime");
     }
 }
 
-// Publisher được kích hoạt khi có subscriber.
+// Publisher activates only when subscribed.
 ```
 
-Trong ứng dụng WebFlux, request HTTP của người dùng thường đi cùng một subscription do framework quản lý. Tuy nhiên **job chạy nền** do ứng dụng tự `subscribe()`, chẳng hạn poll Vault 60 giây một lần, cần có handle để hủy.
+In WebFlux applications, user HTTP requests carry framework-managed subscriptions. However, **background jobs** subscribed manually by the app—such as polling Vault every 60 seconds—need an explicit handle to cancel.
 
-### Ví dụ subscription cần được đóng khi shutdown
+### Example Subscription Requiring Shutdown Cleanup
 
 ```java
 import java.time.Duration;
@@ -100,39 +100,39 @@ public final class VaultConfigurationPoller implements DisposableBean {
     }
 
     private void applyWithoutLoggingSecrets(VaultResponse response) {
-        // Áp dụng dữ liệu đã kiểm tra; không log payload bí mật.
+        // Apply validated data; never log secret payloads.
     }
 
     private void recordErrorSafely(Throwable error) {
-        // Ghi nhóm lỗi, mã trạng thái, request ID (nếu an toàn).
+        // Record error category, status code, request ID (if safe).
     }
 
     @Override
     public void destroy() {
-        polling.dispose(); // Ngừng phát tick và hủy subscription còn sống.
+        polling.dispose(); // Stop ticks and cancel active subscription.
     }
 }
 ```
 
-Đây là **ví dụ lifecycle của một bean**, không phải khuyến nghị polling một KV v2 secret ở mọi ứng dụng. Nếu class được khai báo bằng `@Bean` hoặc `@Component` dưới quyền Spring, `DisposableBean.destroy()` sẽ được gọi khi context bị đóng.
+This is a **bean lifecycle example**, not a recommendation to poll KV v2 secrets in every application. If declared as a `@Bean` or `@Component` managed by Spring, `DisposableBean.destroy()` runs when the context closes.
 
-`dispose()` là **cancellation** ở cấp reactive stream:
+`dispose()` is **cancellation** at the reactive stream level:
 
-- Nó chặn việc tiếp tục nhận tick và bắt đầu những lần gọi kế tiếp.
-- Nó **không phải lệnh `POST sys/leases/revoke` hay `auth/token/revoke-self`**.
-- Với HTTP request đã được gửi, cancellation **không bảo đảm** Vault chưa xử lý request.
-- Reactor scheduler dùng chung cho `Flux.interval` **không do subscription sở hữu**, vì vậy không được gọi lệnh đóng scheduler toàn cục chỉ để tắt một poller.
+- It prevents future ticks and downstream invocations.
+- It **is not a `POST sys/leases/revoke` or `auth/token/revoke-self` command**.
+- For HTTP requests already sent, cancellation **does not guarantee** Vault skipped processing.
+- The shared Reactor scheduler backing `Flux.interval` **is not owned by the subscription**, so never shut down a global scheduler just to stop one poller.
 
-Nếu có nhiều job, có thể gom các `Disposable` vào `Disposables.composite()` rồi hủy composite một lần khi shutdown. Đừng tự `subscribe()` trong handler WebFlux nếu framework đã có thể quản lý việc subscribe/complete.
+With multiple jobs, group `Disposable`s in `Disposables.composite()` and dispose the composite once on shutdown. Never call `subscribe()` inside WebFlux handlers when the framework can manage subscription/completion.
 
-## 4. Session manager sở hữu gì?
+## 4. What Does the Session Manager Own?
 
-`ReactiveVaultTemplate` cần Vault token cho request đã xác thực. `ReactiveSessionManager` là interface cung cấp token (`getSessionToken()`; contract `VaultTokenSupplier` có `getVaultToken()`). Hai implementation quan trọng:
+`ReactiveVaultTemplate` needs a Vault token for authenticated requests. `ReactiveSessionManager` provides tokens (`getSessionToken()`; `VaultTokenSupplier` defines `getVaultToken()`). Two notable implementations:
 
-- `CachingVaultTokenSupplier`: cache token từ một delegate supplier; không phải lifecycle-aware renewer và **không có `destroy()` riêng** trong API.
-- `ReactiveLifecycleAwareSessionManager`: tạo token khi cần, tránh nhiều login trùng trong cùng thời điểm, tự gia hạn token có TTL, phát authentication events và có cleanup qua `DisposableBean`.
+- `CachingVaultTokenSupplier`: caches tokens from a delegate supplier; not a lifecycle-aware renewer and **has no dedicated `destroy()`** in its API.
+- `ReactiveLifecycleAwareSessionManager`: acquires tokens on demand, prevents duplicate concurrent logins, asynchronously renews TTL-bearing tokens, publishes auth events, and cleans up via `DisposableBean`.
 
-Tài liệu Spring Vault 4.1 nêu `ReactiveLifecycleAwareSessionManager` renew token bất đồng bộ **thường khoảng 5 giây trước thời điểm hết hạn** theo refresh trigger mặc định. Cơ chế thực tế còn chịu TTL, refresh configuration, lỗi HTTP và loại token.
+Spring Vault 4.1 documentation notes `ReactiveLifecycleAwareSessionManager` renews tokens asynchronously **typically about 5 seconds before expiration** under the default refresh trigger. Actual behavior still depends on TTL, refresh configuration, HTTP errors, and token type.
 
 ```mermaid
 sequenceDiagram
@@ -141,69 +141,69 @@ sequenceDiagram
     participant S as TaskScheduler
     participant V as Vault
     App->>SM: getSessionToken()
-    SM->>V: Login (nếu chưa có token)
+    SM->>V: Login (if no token exists)
     V-->>SM: LoginToken T1 (TTL/renewability)
     SM-->>App: T1
-    SM->>S: Lên lịch renew T1
-    S->>SM: Tới mốc refresh
+    SM->>S: Schedule renew for T1
+    S->>SM: Refresh trigger fires
     SM->>V: Renew T1
-    V-->>SM: TTL mới
-    Note over App,V: Context bắt đầu shutdown
-    App->>App: Ngừng nhận request mới
-    App->>SM: destroy() theo lifecycle Spring
-    SM->>S: Hủy lần renew tiếp theo
-    SM->>V: Revoke token nếu loại token/quyền phù hợp
+    V-->>SM: New TTL
+    Note over App,V: Context begins shutdown
+    App->>App: Stop accepting new requests
+    App->>SM: destroy() via Spring lifecycle
+    SM->>S: Cancel next scheduled renew
+    SM->>V: Revoke token if token type/permissions match
 ```
 
-**Không nhầm “ngừng tạo request mới” với “thu hồi token”.** Token có thể còn được dùng bởi nhiều tiến trình nếu ứng dụng tự cấu hình dùng chung; thu hồi sai token sẽ làm ảnh hưởng bên ngoài process hiện tại.
+**Do not confuse "stopping new requests" with "revoking the token".** A token may still be in use across processes if configured as shared; revoking the wrong token breaks callers outside the current process.
 
-## 5. `destroy()`, `revoke()` và `revokeNow()` khác nhau
+## 5. Differences Between `destroy()`, `revoke()`, and `revokeNow()`
 
-Spring Vault 4.1 có API:
+Spring Vault 4.1 exposes:
 
 ```java
 final class SessionShutdownExample {
     Mono<Void> declareRevocation(ReactiveLifecycleAwareSessionManager manager) {
-        // Mono<Void>: lazy; chỉ chạy khi được subscribe/chờ có kiểm soát.
+        // Mono<Void>: lazy; executes only when subscribed/awaited deliberately.
         return manager.revoke();
     }
 }
 
-// manager.revokeNow(): chủ động thu hồi theo API blocking.
-// manager.destroy(): Spring gọi khi đóng bean DisposableBean.
+// manager.revokeNow(): actively revokes via blocking API.
+// manager.destroy(): invoked by Spring when destroying DisposableBean.
 ```
 
-| API | Ý nghĩa | Khi dùng |
+| API | Meaning | When to use |
 | --- | --- | --- |
-| `destroy()` | Cleanup session manager khi bean bị destroy; dừng renew, thực hiện revocation theo contract | **Ưu tiên để Spring gọi tự động** nếu là bean container-managed |
-| `revoke()` | Trả `Mono<Void>` để thu hồi và bỏ token hiện tại | Khi muốn gắn một bước revoke **vào một chuỗi reactive có subscription** |
-| `revokeNow()` | Yêu cầu revoke và chờ theo API đồng bộ/blocking | Chỉ dùng từ **shutdown coordinator không chạy trên event loop** nếu thực sự cần |
-| `getVaultToken()` | Cấp token, có thể login mới nếu chưa có token | **Không gọi để kiểm tra trước khi đóng** vì có thể tạo login không mong muốn |
+| `destroy()` | Cleans up the session manager on bean destruction; stops renewal and revokes per contract | **Prefer letting Spring invoke automatically** for container-managed beans |
+| `revoke()` | Returns `Mono<Void>` to revoke and discard the current token | When attaching revocation **to a subscribed reactive chain** |
+| `revokeNow()` | Requests revocation and waits via synchronous/blocking API | Only from a **non-event-loop shutdown coordinator** if genuinely required |
+| `getVaultToken()` | Supplies a token, possibly logging in if none exists | **Never call to check state before closing**, as it may trigger an unwanted login |
 
-Theo Javadoc, session manager chỉ tự **revoke token được `VaultTokenSupplier` cung cấp nếu đó là service token**. Batch token có các giới hạn revocation khác; không kết luận `destroy()` sẽ thu hồi mọi loại token.
+Per Javadoc, the session manager **revokes tokens obtained from `VaultTokenSupplier` only if they are service tokens**. Batch tokens follow different revocation rules; do not assume `destroy()` revokes every token type.
 
-### Tính quan trọng của quyền sở hữu token
+### Importance of Token Ownership
 
-Phân biệt hai trường hợp:
+Distinguish two cases:
 
-1. **Ứng dụng nhận token service riêng qua AppRole/Kubernetes/AWS**, chính token này được manager giữ và quản lý. Cleanup có thể thu hồi nó khi process dừng.
-2. **Ứng dụng dùng token service dùng chung/được cấp sẵn từ bên ngoài**, ví dụ một token chung cho nhiều replica. Tự động thu hồi token tại shutdown của một replica có thể làm các replica khác mất quyền, và có thể ảnh hưởng các lease phụ thuộc.
+1. **Application receives its own service token via AppRole/Kubernetes/AWS**, held and managed exclusively by its manager. Cleanup can revoke it when the process exits.
+2. **Application uses an externally provisioned or shared service token**, e.g., one token shared across replicas. Automatically revoking it when one replica shuts down breaks running replicas and dependent leases.
 
-Thiết kế xác thực nên **tránh chia sẻ login token giữa nhiều workload**, nhưng nếu có, phải xác định rõ lifecycle owner và không mặc định tạo một manager sẽ revoke khi context đóng. Để an toàn, dùng token riêng có TTL ngắn và đúng policies cho từng workload.
+Auth design should **avoid sharing login tokens across workloads**, but if shared, define explicit lifecycle ownership and avoid letting each instance create a manager that revokes on context close. Prefer per-workload short-TTL tokens with scoped policies.
 
-### Vì sao không gọi `.block()` trong event loop?
+### Why Avoid Calling `.block()` on the Event Loop?
 
-`revokeNow()` có thể đợi HTTP response; gọi từ một Reactor Netty event-loop thread có thể làm nghẽn I/O hoặc gây exception nếu Reactor phát hiện blocking. Nếu quy trình shutdown không thể tránh bước chờ, **chỉ thực hiện ở shutdown thread không phải event loop**, có timeout, lỗi được ghi nhận và **để HTTP client còn sống trong thời gian revoke**.
+`revokeNow()` may block waiting on an HTTP reply; invoking it on a Reactor Netty event-loop thread can stall I/O or throw an exception if Reactor detects blocking. If shutdown truly must wait, **run it only on a non-event-loop shutdown thread** with a timeout, log failures safely, and **keep the HTTP client alive during revocation**.
 
-Không gọi đồng thời `manager.revoke().subscribe()` rồi lập tức đóng `ReactorResourceFactory`: vì subscription bất đồng bộ chưa chắc hoàn thành trước khi connection pool bị hủy. Nếu cần chờ revoke chủ động, hãy **đợi terminal signal trong thời gian hữu hạn** trong shutdown coordinator, hoặc để Spring quản lý thứ tự destroy đúng dependency.
+Never call `manager.revoke().subscribe()` and immediately close `ReactorResourceFactory`: the async subscription may not complete before the connection pool tears down. To wait on revocation explicitly, **await the terminal signal with a bounded timeout** inside a shutdown coordinator, or let Spring order bean destruction by dependencies.
 
-## 6. Bean lifecycle: để Spring đóng đúng đối tượng
+## 6. Bean Lifecycle: Let Spring Close the Right Objects
 
-Khi dùng `AbstractReactiveVaultConfiguration` hoặc Spring Boot/Spring Cloud Vault auto-configuration, framework đã khai báo phần lớn các bean liên quan: `ReactiveVaultTemplate`, `ReactiveSessionManager`, scheduler và client HTTP. Hãy ưu tiên **đóng `ApplicationContext`** thay vì tự tìm và gọi `destroy()` lên từng bean.
+When using `AbstractReactiveVaultConfiguration` or Spring Boot/Spring Cloud Vault auto-configuration, the framework declares most related beans: `ReactiveVaultTemplate`, `ReactiveSessionManager`, scheduler, and HTTP client. Prefer **closing `ApplicationContext`** rather than hunting down beans and calling `destroy()` manually.
 
-`ReactiveLifecycleAwareSessionManager` triển khai `DisposableBean`, nghĩa là nếu nó là bean do Spring quản lý, Spring sẽ gọi `destroy()` trong quá trình đóng context. `ThreadPoolTaskScheduler` và `ReactorResourceFactory` cũng có lifecycle khi được quản lý bằng Spring.
+`ReactiveLifecycleAwareSessionManager` implements `DisposableBean`, meaning Spring invokes `destroy()` during context shutdown when it is Spring-managed. `ThreadPoolTaskScheduler` and `ReactorResourceFactory` also participate in Spring lifecycle management.
 
-### Ví dụ một session manager được Spring sở hữu
+### Example of a Spring-Owned Session Manager
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -222,16 +222,16 @@ class ReactiveVaultSessionConfig {
             TaskScheduler vaultTaskScheduler,
             ReactiveVaultClient vaultClient) {
 
-        // Spring sở hữu bean và sẽ gọi DisposableBean.destroy().
+        // Spring owns the bean and invokes DisposableBean.destroy().
         return new ReactiveLifecycleAwareSessionManager(
                 authenticationFlow, vaultTaskScheduler, vaultClient);
     }
 }
 ```
 
-Đây là **một cấu hình bộ phận**, giả định `VaultTokenSupplier`, `TaskScheduler` và `ReactiveVaultClient` đã có bean phù hợp. Constructor dùng `ReactiveVaultClient` xuất hiện từ **Spring Vault 4.1**; các bản cũ hơn dùng overload `WebClient`. **Không khai báo thêm bean này nếu auto-configuration đã tạo một `ReactiveSessionManager`**; tránh có hai nơi sở hữu cùng một Vault token.
+This is a **partial configuration**, assuming `VaultTokenSupplier`, `TaskScheduler`, and `ReactiveVaultClient` beans already exist. The constructor taking `ReactiveVaultClient` arrived in **Spring Vault 4.1**; earlier versions use the `WebClient` overload. **Do not declare this extra bean if auto-configuration already creates a `ReactiveSessionManager`**; avoid two owners managing the same Vault token.
 
-Để quản lý scheduler riêng bằng Spring, có thể khai báo:
+To manage a dedicated scheduler via Spring:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -243,41 +243,41 @@ ThreadPoolTaskScheduler vaultTaskScheduler() {
     scheduler.setPoolSize(1);
     scheduler.setThreadNamePrefix("vault-session-");
     scheduler.setRemoveOnCancelPolicy(true);
-    return scheduler; // Spring xử lý init/shutdown của bean.
+    return scheduler; // Spring manages bean init/shutdown.
 }
 ```
 
-Trong project thực, đặt method này **bên trong class `@Configuration`**. Chỉ tạo scheduler riêng nếu có lý do; một scheduler do Spring quản lý có thể được **chia sẻ có chủ đích** bởi nhiều thành phần, và không được shutdown trước khi mọi renew job dùng nó đã dừng.
+In a real project, place this method **inside a `@Configuration` class**. Create a separate scheduler only with good reason; a Spring-managed scheduler can be **intentionally shared** by multiple components and must not shut down before every renewal job using it has stopped.
 
-**Spring `ApplicationContext.stop()` khác `close()`:**
+**Spring `ApplicationContext.stop()` differs from `close()`:**
 
-- `stop()` dừng các `Lifecycle`/`SmartLifecycle` beans, nhưng không đồng nghĩa mọi `DisposableBean.destroy()` đều được gọi.
-- `close()` thực hiện shutdown context, bao gồm dừng lifecycle beans và giai đoạn hủy bean/cleanup.
-- Vì vậy, nếu cần chắc chắn kết thúc token renewal và đóng HTTP resources, phải thiết kế quy trình **đóng context** hoặc chủ động điều phối các resource đã tạo ngoài Spring.
+- `stop()` halts `Lifecycle`/`SmartLifecycle` beans, but does not invoke every `DisposableBean.destroy()`.
+- `close()` executes full context shutdown, including stopping lifecycle beans and running bean destruction/cleanup.
+- Therefore, to guarantee token renewal stops and HTTP resources close, design for **closing the context** or actively coordinate resources created outside Spring.
 
-## 7. HTTP client reactive thực sự sở hữu thread và pool
+## 7. The Reactive HTTP Client Actually Owns Threads and Pools
 
-`ReactiveVaultClient` (trong Spring Vault 4.1+) là API bao bọc request reactive dựa trên `WebClient`. `ReactiveVaultTemplate` cũng sử dụng client HTTP reactive. Nhưng `WebClient` và template **không có phương thức `close()`** để hủy hết event loops và connection pools.
+`ReactiveVaultClient` (in Spring Vault 4.1+) wraps reactive requests over `WebClient`. `ReactiveVaultTemplate` likewise uses a reactive HTTP client. Yet neither `WebClient` nor the template has a **`close()` method** that tears down event loops and connection pools.
 
-Trong cấu hình Reactor Netty, tài nguyên nằm ở:
+In Reactor Netty configuration, resources live in:
 
-- **`ConnectionProvider` / HTTP connection pool:** duy trì kết nối TCP/TLS nhàn rỗi cho nhiều request.
-- **`LoopResources` / event loops:** xử lý network I/O.
-- **`HttpResources` toàn cục:** tài nguyên Reactor Netty có thể được chia sẻ giữa các `WebClient` và cả WebFlux server.
-- **`ReactorResourceFactory`:** bean Spring hỗ trợ quản lý toàn bộ hoặc tài nguyên riêng theo vòng đời context.
+- **`ConnectionProvider` / HTTP connection pool:** keeps idle TCP/TLS connections for reuse across requests.
+- **`LoopResources` / event loops:** handles network I/O.
+- **Global `HttpResources`:** Reactor Netty resources potentially shared across `WebClient` instances and even the WebFlux server.
+- **`ReactorResourceFactory`:** Spring bean managing global or dedicated resources aligned with context lifecycle.
 
-### Hai mô hình sở hữu HTTP resources
+### Two HTTP Resource Ownership Models
 
-| Mô hình | Tính chất | Cách đóng |
+| Model | Characteristics | How to close |
 | --- | --- | --- |
-| **Global Reactor Netty resources** (mặc định ở nhiều cấu hình) | Chia sẻ event loops và pool, hiệu quả cho process có nhiều clients | Thường sống tới khi process kết thúc; nếu dùng `ReactorResourceFactory` với `useGlobalResources=true`, Spring có thể quản lý shutdown global lúc context đóng |
-| **Dedicated resources** (`useGlobalResources=false`) | Một pool/event loops riêng do factory tạo cho ứng dụng/nhóm clients | Đóng `ReactorResourceFactory` **do context sở hữu** sau khi dừng request và token/lease cleanup |
+| **Global Reactor Netty resources** (default in many configs) | Shares event loops and pools; efficient for multi-client processes | Typically lives until process exit; if using `ReactorResourceFactory` with `useGlobalResources=true`, Spring may manage global shutdown on context close |
+| **Dedicated resources** (`useGlobalResources=false`) | Dedicated pool/event loops created by the factory for an app/client group | Close the **context-owned** `ReactorResourceFactory` after draining requests and token/lease cleanup |
 
-**Không tự gọi `HttpResources.disposeLoopsAndConnections()` trên global resources khi có ứng dụng/client khác vẫn dùng.** Tương tự, không tự dispose một `ConnectionProvider` được share bởi những service khác.
+**Never call `HttpResources.disposeLoopsAndConnections()` on global resources while other apps/clients still use them.** Likewise, never dispose a `ConnectionProvider` shared by other services.
 
-### Cấu hình resources riêng bằng Spring bean
+### Configuring Dedicated Resources via Spring Beans
 
-Ví dụ dùng **Spring Framework với Reactor Netty**:
+Example using **Spring Framework with Reactor Netty**:
 
 ```java
 import java.time.Duration;
@@ -294,7 +294,7 @@ class VaultHttpResourcesConfig {
     ReactorResourceFactory vaultNettyResources() {
         ReactorResourceFactory factory = new ReactorResourceFactory();
         factory.setUseGlobalResources(false);
-        return factory; // Spring quản lý lifecycle của pool/event loops.
+        return factory; // Spring manages lifecycle of pool/event loops.
     }
 
     @Bean
@@ -307,86 +307,86 @@ class VaultHttpResourcesConfig {
 }
 ```
 
-**Quan trọng:** connector `vaultConnector` chỉ có ý nghĩa với các Vault clients **được cấu hình sử dụng chính connector này**. Tự tạo bean mà không nối vào `ReactiveVaultClient`/`ReactiveVaultTemplate` sẽ không tự đổi connector hiện hành. Khi Spring Boot đã cấu hình `ReactorResourceFactory` và `WebClient.Builder` dùng chung, cần tránh ghi đè tài nguyên của toàn server ngoài ý muốn; cân nhắc `@Qualifier` và quyền sở hữu rõ ràng.
+**Important:** `vaultConnector` affects only Vault clients **explicitly wired to use this connector**. Defining the bean without wiring it into `ReactiveVaultClient`/`ReactiveVaultTemplate` will not replace existing connectors. When Spring Boot already configures a shared `ReactorResourceFactory` and `WebClient.Builder`, avoid unintentionally overriding server-wide resources; use `@Qualifier` and clear ownership.
 
-Nếu dùng Jetty thay Reactor Netty, tầng HTTP có `JettyResourceFactory` hoặc lifecycle của Jetty `HttpClient` tương ứng. Chỉ dừng tài nguyên khi bạn thực sự sở hữu chúng; không suy rằng mọi connector của WebClient đều dùng Netty.
+If using Jetty instead of Reactor Netty, the HTTP layer uses `JettyResourceFactory` or Jetty `HttpClient`'s lifecycle. Stop resources only when you genuinely own them; never assume every `WebClient` connector uses Netty.
 
-### Tài nguyên toàn cục trong môi trường có nhiều context
+### Global Resources in Multi-Context Environments
 
-Với ứng dụng WebFlux Spring Boot chạy cả server và Vault client trên Reactor Netty, một lệnh dispose global có thể **làm gián đoạn server**. Đặc biệt ở integration tests khi tạo/đóng nhiều Spring context trong cùng JVM, đóng global HTTP resources không đúng thời điểm có thể làm các context khác lỗi “event loop disposed” hoặc timeout.
+In a Spring Boot WebFlux app running both server and Vault client on Reactor Netty, disposing global resources can **disrupt the server**. Especially in integration tests creating/closing multiple Spring contexts in one JVM, disposing global HTTP resources prematurely can cause other contexts to fail with "event loop disposed" or timeouts.
 
-Kiểm tra từng tình huống:
+Verify each case:
 
-1. Một context sở hữu toàn bộ ứng dụng và HTTP resources → đóng cùng context.
-2. Hai context chia sẻ global resources → không cho một context tùy tiện dispose thay context khác.
-3. Một thư viện tự tạo `HttpClient`/`ConnectionProvider` riêng → chính thư viện phải có API lifecycle hoặc bên gọi quản lý resource; không đẩy trách nhiệm sang `ReactiveVaultTemplate`.
+1. Single context owns the whole app and HTTP resources → close with the context.
+2. Two contexts share global resources → never let one context arbitrarily dispose resources for the other.
+3. A library creates its own `HttpClient`/`ConnectionProvider` → that library must expose a lifecycle API or the caller must manage it; do not push responsibility onto `ReactiveVaultTemplate`.
 
-## 8. Tài nguyên nền: scheduler, lease và chứng thư
+## 8. Background Resources: Schedulers, Leases, and Certificates
 
-Từ góc nhìn reactive app, không phải mọi công việc liên quan Vault đều được thực thi reactive end-to-end.
+From a reactive app's perspective, not every Vault-related task executes reactively end-to-end.
 
-### Scheduler gia hạn Vault token
+### Vault Token Renewal Scheduler
 
-`ReactiveLifecycleAwareSessionManager` cần `TaskScheduler` để lên lịch renew. Nếu scheduler chạy sau khi manager đã bị hủy, sẽ có nguy cơ callback trễ hoặc lỗi khi client HTTP không còn sẵn sàng. Vì vậy cần **hủy lịch renew** qua lifecycle của manager trước khi ngừng scheduler mà nó sử dụng.
+`ReactiveLifecycleAwareSessionManager` needs a `TaskScheduler` to schedule renewals. If the scheduler fires after the manager is destroyed, callbacks risk racing or failing against a closed HTTP client. Always **cancel renewal schedules** through the manager's lifecycle before shutting down the scheduler it uses.
 
-### Dynamic secret lease
+### Dynamic Secret Leases
 
-Nếu ứng dụng đồng thời dùng `SecretLeaseContainer` (ví dụ quản lý `database/creds/reporting`):
+If the application also uses `SecretLeaseContainer` (e.g., managing `database/creds/reporting`):
 
-- `stop()`: dừng renew/rotation và phát sự kiện; **không revoke lease chỉ vì stop**.
-- `destroy()`: shutdown container, **disable lease renewal và revoke các lease do container quản lý** theo contract.
-- Container sử dụng `VaultOperations` kiểu imperative cho API lease trong các phiên bản Spring Vault thông thường; **không chạy `destroy()` blocking của container trên Reactor event loop**.
-- Nếu muốn revoke lease lúc shutdown, HTTP transport và Vault token tương ứng phải còn khả dụng trong giai đoạn revoke.
+- `stop()`: stops renewal/rotation and emits events; **does not revoke leases merely on stop**.
+- `destroy()`: shuts down the container, **disables lease renewal, and revokes managed leases** per contract.
+- The container uses imperative `VaultOperations` for lease APIs in typical Spring Vault versions; **never run the container's blocking `destroy()` on a Reactor event loop**.
+- To revoke leases during shutdown, keep HTTP transport and the corresponding Vault token alive through the revocation phase.
 
-### PKI certificates
+### PKI Certificates
 
-`CertificateContainer` (Spring Vault 4.1+) hỗ trợ đăng ký và xoay vòng chứng thư từ Vault PKI. `stop()`/`destroy()` dừng rotation; **không đồng nghĩa X.509 certificate đã phát hành trước đó lập tức bị thu hồi trong PKI backend**. Khi cần thu hồi chứng thư, phải có quy trình revoke phù hợp với PKI issuer/serial.
+`CertificateContainer` (Spring Vault 4.1+) manages enrolling and rotating certificates from Vault PKI. `stop()`/`destroy()` stops rotation; **it does not immediately revoke previously issued X.509 certificates in the PKI backend**. When certificate revocation is required, use an explicit revocation workflow with the PKI issuer/serial.
 
-### Transit encryption
+### Transit Encryption
 
-Các lời gọi `ReactiveVaultTemplate.opsForTransit(...)` được thực hiện khi subscribe và hoàn tất theo request; kết quả encryption không có dynamic database-style lease cần một scheduler rotation riêng. Tuy nhiên **các subscription do ứng dụng tự tạo** vẫn cần hủy, và token/transport vẫn có lifecycle như những API khác.
+`ReactiveVaultTemplate.opsForTransit(...)` calls execute on subscription and finish per request; encryption results do not carry database-style dynamic leases needing a rotation scheduler. However, **app-created subscriptions** still need cancellation, and tokens/transports follow the same lifecycle rules as other APIs.
 
-| Tài nguyên nền | Khi dừng | Lưu ý |
+| Background resource | When stopping | Notes |
 | --- | --- | --- |
-| Vault token refresh task | Hủy qua session manager | Chỉ revoke token khi token thuộc quyền sở hữu phù hợp |
-| Secret lease renewal task | `SecretLeaseContainer.stop()/destroy()` | `destroy()` có thể gọi Vault để revoke lease |
-| PKI certificate rotation task | `CertificateContainer.stop()/destroy()` | Dừng local rotation khác việc revoke chứng thư ở CA |
-| `Flux.interval`/custom retry stream | `Disposable.dispose()` | Cancellation không hủy request đã hoàn thành ở Vault |
-| Scheduler tự tạo | `shutdown()` sau khi producer dừng | Không shutdown scheduler dùng chung với service khác |
-| Reactor Netty pool/event loops | Context/`ReactorResourceFactory` đóng | Không dispose global trong khi context khác còn dùng |
+| Vault token refresh task | Cancelled via session manager | Revoke token only when token ownership permits |
+| Secret lease renewal task | `SecretLeaseContainer.stop()/destroy()` | `destroy()` can call Vault to revoke leases |
+| PKI certificate rotation task | `CertificateContainer.stop()/destroy()` | Stopping local rotation differs from revoking certs at the CA |
+| `Flux.interval`/custom retry stream | `Disposable.dispose()` | Cancellation does not undo requests already processed in Vault |
+| Custom scheduler | `shutdown()` after producers stop | Never shut down a scheduler shared with other services |
+| Reactor Netty pool/event loops | Context/`ReactorResourceFactory` closes | Never dispose globals while other contexts use them |
 
-## 9. Thứ tự shutdown đề xuất
+## 9. Recommended Shutdown Order
 
-Không có một thứ tự duy nhất phù hợp mọi ứng dụng. Với dịch vụ có **token riêng**, **dynamic lease riêng**, và **HTTP client/pool riêng**, thứ tự mục tiêu hợp lý như sau:
+No single sequence fits every application. For a service with its **own token**, **own dynamic leases**, and **own HTTP client/pool**, a sound target order is:
 
 ```mermaid
 flowchart TD
-    A["SIGTERM / ApplicationContext close"] --> B["Đánh dấu readiness=false<br/>không nhận traffic mới"]
-    B --> C["Chờ in-flight requests<br/>trong thời gian hữu hạn"]
-    C --> D["Dispose subscriptions/pollers<br/>do ứng dụng tự tạo"]
-    D --> E["Stop + destroy lease/certificate<br/>containers theo policy"]
-    E --> F["Destroy reactive session manager<br/>dừng renew + revoke token nếu phù hợp"]
-    F --> G["Shutdown scheduler do ứng dụng sở hữu"]
-    G --> H["Dispose HTTP pool/event loops<br/>do context sở hữu"]
-    H --> I["Context đóng hoàn tất"]
+    A["SIGTERM / ApplicationContext close"] --> B["Mark readiness=false<br/>stop accepting new traffic"]
+    B --> C["Await in-flight requests<br/>within a bounded window"]
+    C --> D["Dispose app-created<br/>subscriptions/pollers"]
+    D --> E["Stop + destroy lease/certificate<br/>containers per policy"]
+    E --> F["Destroy reactive session manager<br/>stop renew + revoke token if owned"]
+    F --> G["Shutdown app-owned schedulers"]
+    G --> H["Dispose context-owned<br/>HTTP pool/event loops"]
+    H --> I["Context shutdown complete"]
 ```
 
-**Vì sao tài nguyên HTTP phải còn sống tương đối lâu?** Thu hồi token và lease là các request gửi đến Vault. Nếu dispose connection pool trước, cleanup sẽ không thể hoàn tất bình thường.
+**Why must HTTP resources stay alive relatively late?** Revoking tokens and leases sends HTTP requests to Vault. Disposing the connection pool earlier prevents cleanup calls from finishing cleanly.
 
-**Vì sao lease trước token?** Nếu Vault token đã bị thu hồi, request revoke lease có thể thất bại. Ngoài ra, revoke token có thể dẫn tới revoke các lease phụ thuộc, nhưng không nên mặc định đó là thay thế phù hợp cho mọi quy trình cleanup và audit. Khi ứng dụng dùng **static/shared token**, hãy áp dụng policy ownership khác: không tự revoke token dùng chung.
+**Why leases before tokens?** If the Vault token is revoked first, lease-revocation calls can fail. Also, revoking a token can cascade to child leases, though you should not rely on that as a universal substitute for explicit cleanup and auditing. When using a **static/shared token**, follow separate ownership rules: never automatically revoke a shared token.
 
-**Vì sao dừng traffic trước?** Request chưa hoàn tất có thể đang cần Vault token hoặc credential sống. Nếu revoke khi vẫn nhận request mới, ứng dụng sẽ tự tạo loạt lỗi 403/permission denied.
+**Why stop traffic first?** In-flight requests may still need an active Vault token or live credentials. Revoking while still accepting new requests triggers self-inflicted 403/permission-denied errors.
 
-### Spring có tự bảo đảm chính xác thứ tự trên?
+### Does Spring Guarantee This Exact Order Automatically?
 
-Không hoàn toàn. Spring sẽ quản lý `SmartLifecycle`, `DisposableBean` và destruction dependencies, nhưng thứ tự giữa các bean **độc lập** không nhất thiết chính là timeline mong muốn ở trên. Cần:
+Not completely. Spring manages `SmartLifecycle`, `DisposableBean`, and destruction dependencies, yet the order across **independent** beans does not automatically match the timeline above. You should:
 
-- Thiết lập dependencies rõ ràng (`@DependsOn` hoặc cấu trúc bean sở hữu/phụ thuộc phù hợp), tránh chu kỳ phụ thuộc.
-- Dùng `SmartLifecycle` với phase thích hợp cho thành phần cần quiesce và drain trước khi destroy.
-- Thiết kế một shutdown coordinator nếu yêu cầu **thứ tự revoke lease → revoke token → shutdown HTTP** là bắt buộc, nhất là khi có bước async cần đợi hoàn thành.
-- Không gọi `destroy()` hai lần; đừng vừa để Spring tự hủy manager vừa gọi thủ công trong `@PreDestroy` của bean khác mà không có thiết kế idempotency.
+- Establish clear bean dependencies (`@DependsOn` or structured ownership/dependency injection), avoiding circular dependencies.
+- Use `SmartLifecycle` with appropriate phases for components that must quiesce and drain before destruction.
+- Build a shutdown coordinator when **lease revoke → token revoke → HTTP shutdown** ordering is strictly required, especially when asynchronous steps must be awaited.
+- Never call `destroy()` twice; avoid letting Spring destroy a manager while also invoking it manually from another bean's `@PreDestroy` without idempotency.
 
-### Cấu hình graceful shutdown của Spring Boot
+### Spring Boot Graceful Shutdown Configuration
 
 ```yaml
 server:
@@ -397,11 +397,11 @@ spring:
     timeout-per-shutdown-phase: 30s
 ```
 
-Cấu hình này giúp **web server** có thời gian xử lý các request đang chạy trong một giai đoạn shutdown. Nó **không tự động dispose** những background subscriptions tự tạo, không bảo đảm gọi revoke thành công khi Vault đang mất kết nối và không đảm bảo thứ tự bean destroy tùy ý. Nên chọn giới hạn thời gian theo deployment, ví dụ Kubernetes `terminationGracePeriodSeconds` và thời gian tối đa của request.
+This configuration gives the **web server** a window to finish active requests during shutdown. It **does not automatically dispose** custom background subscriptions, does not guarantee revocation succeeds if Vault is unreachable, and does not enforce arbitrary bean destruction ordering. Align timeout values with deployment settings such as Kubernetes `terminationGracePeriodSeconds` and maximum request durations.
 
-## 10. Shutdown coordinator và hành vi khi timeout
+## 10. Shutdown Coordinator and Timeout Behavior
 
-Trong một ứng dụng có thứ tự cleanup đặc biệt, tách trách nhiệm như sau:
+In applications needing strict cleanup ordering, structure responsibilities as follows:
 
 ```text
 shutdown() {
@@ -410,30 +410,30 @@ shutdown() {
     awaitInFlightRequestsUpTo(deadline)
     disposeOwnedReactorSubscriptions()
 
-    stopAndDestroyOwnedLeaseContainers()  // Có thể gọi Vault
+    stopAndDestroyOwnedLeaseContainers()  // May call Vault
     stopAndDestroyOwnedCertificateContainers()
-    destroyOwnedReactiveSessionManager()   // Có thể revoke service token
+    destroyOwnedReactiveSessionManager()   // May revoke service token
 
     shutdownOwnedSchedulers()
     shutdownOwnedHttpResourcesLast()
 }
 ```
 
-Đây là **pseudocode minh họa thứ tự**, không phải API Java `shutdown()` có sẵn của Spring Vault.
+This is **illustrative pseudocode for ordering**, not a built-in Spring Vault `shutdown()` Java API.
 
-Một số lưu ý:
+Key considerations:
 
-- **Giới hạn thời gian** cho mọi bước network. Nếu Vault down, ứng dụng cần tiến tới shutdown có thể dự đoán được; log/audit lỗi cleanup để điều tra.
-- **Không tự động retry revoke vô hạn.** Nếu không thể revoke, TTL và quy trình vận hành cần giới hạn thời gian credential còn hiệu lực.
-- **Không thực thi cleanup blocking trong Netty event loop.** Nếu dùng `revokeNow()` hoặc `destroy()` đồng bộ, hãy thực thi từ shutdown thread.
-- **Không tự tạo một login mới chỉ để revoke khi shutdown.** Đừng gọi `getSessionToken()` để “kiểm tra token” ở cuối vòng đời.
-- **Idempotency:** nếu shutdown bị gọi hai lần (context close rồi signal handler khác), tránh tạo request revoke trùng và đóng resource đã bị dispose một cách không kiểm soát.
+- **Bound time** for every network step. If Vault is down, the application must still progress toward a predictable shutdown; log/audit cleanup failures for investigation.
+- **Never infinitely retry revocation.** When revocation fails, TTLs and operational procedures must bound how long credentials remain valid.
+- **Never run blocking cleanup on the Netty event loop.** If invoking `revokeNow()` or synchronous `destroy()`, execute from a shutdown thread.
+- **Never trigger a new login just to revoke on shutdown.** Never call `getSessionToken()` to "check the token" at the end of the lifecycle.
+- **Idempotency:** if shutdown runs twice (context close plus another signal handler), avoid duplicate revoke requests or double-disposing resources uncontrolledly.
 
-### Đảm bảo subscription được xử lý xong khi cần
+### Ensuring Subscriptions Finish When Needed
 
-`Disposable.dispose()` yêu cầu hủy, nhưng không có nghĩa tất cả side effect đã hoàn tất trước thời điểm hàm trả về. Nếu job đang xử lý một state transition quan trọng, cân nhắc có `Mono<Void>` đại diện cho bước hoàn tất và đợi terminal signal có timeout. Với thao tác hủy subscription, cancellation vẫn có thể khiến HTTP request đã được gửi tới Vault được server xử lý.
+`Disposable.dispose()` requests cancellation, not guaranteeing all side effects finished before the method returns. If a job performs a critical state transition, consider exposing a `Mono<Void>` representing completion and awaiting its terminal signal with a timeout. Even when cancelling subscriptions, an HTTP request already sent to Vault may still be processed by the server.
 
-Nếu dùng `manager.revoke()`:
+When using `manager.revoke()`:
 
 ```java
 import java.time.Duration;
@@ -443,87 +443,87 @@ Mono<Void> cleanup =
         manager.revoke()
                .timeout(Duration.ofSeconds(4));
 
-// Chỉ trong shutdown coordinator KHÔNG phải event-loop:
+// Only inside a NON-event-loop shutdown coordinator:
 // cleanup.block(Duration.ofSeconds(5));
 //
-// Nếu để Spring tự gọi destroy(), không gọi thêm cleanup trên.
+// If Spring calls destroy() automatically, do not run this extra cleanup.
 ```
 
-Mã trên **không tự thực thi** cho tới khi subscribe hoặc block. Timeout phải hợp lý với Vault endpoint và policy của ứng dụng; khi timeout, không coi token đã được revoke thành công. `destroy()` của manager vẫn là lựa chọn mặc định cho bean do Spring sở hữu.
+The code above **does not execute** until subscribed or blocked. Pick a timeout aligned with Vault endpoints and app policies; if it times out, do not assume the token was revoked. Manager `destroy()` remains the default for Spring-owned beans.
 
-## 11. Token ownership, ACL và tác động lên lease
+## 11. Token Ownership, ACLs, and Lease Impact
 
-Ví dụ ứng dụng đăng nhập Vault bằng AppRole hoặc Kubernetes và nhận token `T1`, rồi lấy dynamic database credential có lease `L1`. Khi shutdown:
+Suppose an app authenticates via AppRole or Kubernetes to obtain token `T1`, then acquires dynamic database credentials with lease `L1`. During shutdown:
 
-1. Dừng dùng `L1` ở các request mới; hoàn thành hoặc huỷ giao dịch cũ theo policy.
-2. `SecretLeaseContainer.destroy()` có thể cố revoke lease `L1`.
-3. `ReactiveLifecycleAwareSessionManager.destroy()` có thể revoke token service `T1` nếu manager được cấp quyền sở hữu tương ứng.
-4. Vault token revocation có thể ảnh hưởng **child tokens và leases** của token đó tùy quan hệ và loại token.
+1. Stop using `L1` for new requests; finish or abort in-flight transactions per policy.
+2. `SecretLeaseContainer.destroy()` may attempt to revoke lease `L1`.
+3. `ReactiveLifecycleAwareSessionManager.destroy()` may revoke service token `T1` if the manager owns it.
+4. Vault token revocation can affect **child tokens and leases** depending on hierarchy and token type.
 
-Nếu hai replica chia sẻ token `T1`, replica A dừng và revoke `T1` sẽ có thể làm replica B lỗi dù nó còn đang chạy. Vì vậy **token riêng cho từng workload instance** và chính sách TTL/renew phù hợp là một phần của thiết kế shutdown.
+If two replicas share token `T1`, replica A stopping and revoking `T1` can break replica B while it is still serving. Therefore, **per-instance tokens** and proper TTL/renewal policies are integral to shutdown design.
 
-| Loại tài nguyên | Tác động khi revoke/destroy | Không nên suy luận |
+| Resource type | Effect of revoke/destroy | What NOT to infer |
 | --- | --- | --- |
-| Vault login **service token** do manager sở hữu | Có thể bị revoke khi manager bị hủy | Không phải mọi token luôn bị revoke |
-| Vault **batch token** | Giới hạn revocation khác service token | `destroy()` chắc chắn xóa batch token |
-| Dynamic secret lease | Container có thể revoke lease khi destroy | `stop()` cũng revoke lease |
-| PKI certificate | Container dừng rotation local | Certificate đã được revoke bởi CA |
-| KV v2 static secret | Không có database-style lease tự động | Đóng client sẽ xóa secret trong Vault |
-| Transit ciphertext/key | Không có lease kiểu database trên mỗi encrypt | Đóng session xóa key material trong Vault |
+| Manager-owned Vault login **service token** | Can be revoked when manager is destroyed | Not every token is always revoked |
+| Vault **batch token** | Different revocation limits from service tokens | `destroy()` definitely deletes batch tokens |
+| Dynamic secret lease | Container may revoke lease on destroy | `stop()` also revokes leases |
+| PKI certificate | Container stops local rotation | Certificate is revoked by the CA |
+| Static KV v2 secret | No automatic database-style lease | Closing the client deletes the secret in Vault |
+| Transit ciphertext/key | No per-encrypt database-style lease | Closing session deletes key material in Vault |
 
-**Phân quyền tối thiểu:** client cần `read` ở endpoint KV v2 hoặc `database/creds/...` khi cần; quyền renew/revoke token/lease phải theo cơ chế mà Vault hỗ trợ. Không cấp `root` hay quyền `sys/leases/*` toàn cục chỉ để chắc chắn shutdown thành công. Với token do bên ngoài sở hữu, không mặc định thu hồi khi process dừng.
+**Least privilege:** the client needs `read` on KV v2 or `database/creds/...` where required; token/lease renewal and revocation permissions should match Vault's supported mechanisms. Never grant `root` or global `sys/leases/*` permissions just to guarantee shutdown succeeds. For externally owned tokens, do not auto-revoke on process exit.
 
-## 12. Các lỗi thường gặp khi shutdown
+## 12. Common Shutdown Failures
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Fix |
 | --- | --- | --- |
-| JVM không thoát sau khi đóng server | Custom scheduler, event loops hoặc `Flux.interval` subscription còn hoạt động | Kiểm tra thread dump; để Spring sở hữu scheduler/resources và dispose polling |
-| Ứng dụng còn gọi Vault sau SIGTERM | Polling chưa bị hủy, renew task chưa ngừng | Dừng producers/subscriptions trước khi đóng manager/client |
-| Revoke token thất bại “connection closed” | HTTP resources đã bị dispose trước | Giữ transport đến cuối, cấu hình dependency/order |
-| Replica khác lỗi 403 khi một replica shutdown | Cùng sử dụng token service được revoke bởi replica đã dừng | Cấp token riêng mỗi replica, xác định ownership |
-| Test context thứ hai lỗi Netty event loop disposed | Test đầu đóng global Reactor Netty resources dùng chung | Dùng factory/context ownership phù hợp; không dispose global tùy tiện |
-| `manager.revoke()` dường như không chạy | Mono được tạo nhưng không subscribe | Compose/subscribe một lần hoặc dùng lifecycle destroy |
-| Startup sau restart có login lại bất ngờ | Không quản lý bootstrap credential dùng một lần | Thiết kế cấp credential mới, tránh reuse wrapping token cũ |
-| Shutdown kéo dài quá hạn | Vault không phản hồi, retry vô hạn, scheduler không tắt | Timeout, bounded retry, metric và fallback theo policy |
-| Lease revoke không thành công | Vault token đã bị revoke trước, backend không sẵn sàng | Đổi thứ tự cleanup; quan sát TTL và thực hiện remediation |
-| Mọi request mới lỗi khi chuẩn bị đóng | Token bị revoke trong khi ingress vẫn chấp nhận request | Mark not ready, quiesce rồi mới revoke |
-| Polling/refresh leak khi hot reload | Resource do library tự tạo không được hủy | Mỗi context có owner, `DisposableBean` và test repeated start/stop |
+| JVM fails to exit after server stops | Custom scheduler, event loops, or `Flux.interval` subscription still running | Take a thread dump; let Spring own schedulers/resources and dispose pollers |
+| App still calls Vault after SIGTERM | Polling not cancelled or renewal tasks still active | Stop producers/subscriptions before closing managers/clients |
+| Token revoke fails with "connection closed" | HTTP resources disposed too early | Keep transport alive until last; configure bean dependencies/order |
+| Other replicas fail with 403 when one shuts down | Shared service token revoked by exiting replica | Issue per-replica tokens and clarify ownership |
+| Second test context hits "Netty event loop disposed" | First test disposed shared global Reactor Netty resources | Scope factories/ownership per context; never dispose globals carelessly |
+| `manager.revoke()` appears not to run | `Mono` created without subscribing | Compose/subscribe once or rely on lifecycle `destroy()` |
+| Unexpected re-login failure after restart | Attempted reuse of single-use bootstrap credentials | Provision fresh credentials; never reuse old wrapping tokens |
+| Shutdown hangs past deadline | Vault unresponsive, infinite retries, scheduler won't stop | Enforce timeouts, bounded retries, metrics, and fallback policies |
+| Lease revoke fails | Vault token already revoked or backend unavailable | Fix cleanup ordering; rely on TTLs and run remediation |
+| All new requests fail during shutdown prep | Token revoked while ingress still accepts traffic | Mark not ready, quiesce traffic, then revoke |
+| Polling/refresh leaks on hot reload | Library-created resources never cancelled | Give every context an owner, `DisposableBean`, and start/stop tests |
 
-### Những chỉ số nên theo dõi
+### Metrics Worth Monitoring
 
 - `vault_token_renew_attempts_total`, `vault_token_renew_errors_total`.
-- `vault_token_revoke_attempts_total`, `vault_token_revoke_errors_total` và kết quả cleanup.
-- `vault_shutdown_inflight_requests`, thời gian drain, số task nền còn chạy.
-- Số **Reactor Netty active connections**/pending connections nếu connector cung cấp metrics.
-- Số scheduler threads còn sống sau context close trong integration test.
-- `vault_secret_lease_revoke_errors_total` khi có dynamic leases.
-- Số lượng subscription do ứng dụng tạo/đã dispose.
+- `vault_token_revoke_attempts_total`, `vault_token_revoke_errors_total`, and cleanup outcomes.
+- `vault_shutdown_inflight_requests`, drain duration, active background tasks.
+- **Reactor Netty active connections**/pending connections if connector metrics are enabled.
+- Remaining live scheduler threads after context close in integration tests.
+- `vault_secret_lease_revoke_errors_total` when dynamic leases are used.
+- Counts of app-created and disposed subscriptions.
 
-Không log `X-Vault-Token`, dữ liệu response `VaultResponse` chứa secret, certificate private key, secret lease payload hoặc credential ở bất kỳ mức log nào. Khi ghi audit, dùng request ID, token accessor nếu chính sách cho phép và loại sự kiện; tránh labels metrics có cardinality cao hoặc lộ dữ liệu.
+Never log `X-Vault-Token`, `VaultResponse` payloads containing secrets, certificate private keys, secret lease payloads, or credentials at any log level. For auditing, log request IDs, token accessors if policy permits, and event types; avoid high-cardinality or secret-leaking metric labels.
 
-## 13. Thiết kế kiểm thử tích hợp cho cleanup
+## 13. Designing Integration Tests for Cleanup
 
-Nên kiểm thử với **Vault test server** và môi trường Spring tách biệt production, cùng fake HTTP server để mô phỏng shutdown khi Vault mất kết nối.
+Test against a **Vault test server** and isolated Spring environment, alongside a mock HTTP server to simulate shutdown when Vault loses connectivity.
 
-| Kịch bản | Thiết lập | Kỳ vọng |
+| Scenario | Setup | Expectation |
 | --- | --- | --- |
-| 1. Context close cơ bản | Spring sở hữu `ReactiveLifecycleAwareSessionManager` | `destroy()` được thực thi theo bean lifecycle |
-| 2. Token service riêng | Login token renewable, context close | Renew dừng; token được revoke nếu contract/permission cho phép |
-| 3. Batch token | Token type batch | Không giả định revoke tương đương service token |
-| 4. Token shared giữa replicas | Hai clients cùng bearer token | Phát hiện rủi ro; thiết kế không cho replica này revoke của replica kia |
-| 5. Polling stream | `Flux.interval` đã subscribe | Sau dispose không có tick/request mới |
-| 6. Request đang bay | Vault HTTP response bị delay | Graceful stop đợi bounded; không revoke quá sớm |
-| 7. Vault down lúc revoke | Mô phỏng 5xx/timeout | Shutdown có timeout, ghi error; không treo vô hạn |
-| 8. Dedicated Netty resources | `ReactorResourceFactory(useGlobalResources=false)` | Pool/event loops dừng khi context đóng |
-| 9. Shared global Netty resources | Hai Spring contexts dùng chung | Một context close không được phá context khác khi ownership chưa được thiết kế |
-| 10. Secret lease container | Dynamic lease được quản lý | `stop()` ngừng renew; `destroy()` cố revoke lease |
-| 11. CertificateContainer | PKI rotation được bật | Khi destroy không còn công việc rotate mới |
-| 12. Context restart nhiều lần | Start/close 10 lần trong cùng JVM | Không tăng vĩnh viễn số thread, subscription, pool |
-| 13. Reactive cleanup lazy | Tạo `manager.revoke()` nhưng không subscribe | Không gọi revoke; test bắt lỗi thiết kế này |
-| 14. Session renew gần shutdown | Refresh task scheduled đúng lúc close | Không tiếp tục login/retry vô hạn sau khi đóng |
-| 15. Invalid or expired bootstrap token | Token khởi tạo một lần bị dùng lại | Phân loại lỗi; không retry vô hạn hoặc dùng token rỗng |
+| 1. Basic context close | Spring owns `ReactiveLifecycleAwareSessionManager` | `destroy()` runs per bean lifecycle |
+| 2. Dedicated service token | Renewable login token, context close | Renewal stops; token revoked if contract/permissions allow |
+| 3. Batch token | Batch token type | Do not expect service-token revocation semantics |
+| 4. Token shared across replicas | Two clients sharing one bearer token | Surfaces risk; design prevents one replica from revoking another's token |
+| 5. Polling stream | Subscribed `Flux.interval` | Zero new ticks/requests after `dispose()` |
+| 6. In-flight request | Delayed Vault HTTP response | Graceful stop waits boundedly; does not revoke prematurely |
+| 7. Vault down during revoke | Simulate 5xx/timeout | Shutdown times out boundedly, records error, never hangs |
+| 8. Dedicated Netty resources | `ReactorResourceFactory(useGlobalResources=false)` | Pool/event loops stop when context closes |
+| 9. Shared global Netty resources | Two Spring contexts sharing globals | Closing one context does not break the other |
+| 10. Secret lease container | Managed dynamic lease | `stop()` halts renewal; `destroy()` attempts lease revocation |
+| 11. CertificateContainer | PKI rotation enabled | After `destroy()`, no new rotation runs |
+| 12. Repeated context restarts | Start/close 10 times in one JVM | No permanent growth in threads, subscriptions, or pools |
+| 13. Lazy reactive cleanup | Created `manager.revoke()` without subscribing | Revoke never called; test catches the bug |
+| 14. Renewal near shutdown | Refresh task scheduled right at close | Does not keep logging in or retrying infinitely post-close |
+| 15. Invalid or expired bootstrap token | Reused single-use init token | Classifies failure; no infinite retries or empty tokens |
 
-### Assertions cần tập trung
+### Key Assertions to Focus On
 
 ```text
 start application context (test Vault + dedicated HTTP resources)
@@ -543,32 +543,32 @@ assert token revocation result matches actual token type/ownership
 assert no credentials appear in logs
 ```
 
-Đây là **pseudocode**, không phải một file JUnit chạy độc lập. Không nên kiểm tra thiếu thread bằng việc đếm tất cả thread của JVM, vì Reactor/Spring có tài nguyên chia sẻ ngoài ứng dụng; cần quan sát thread names, resource ownership và metric của các pool do test tạo.
+This is **pseudocode**, not a standalone JUnit file. Do not check for thread leaks by counting every thread in the JVM, because Reactor/Spring keep shared framework threads; inspect thread names, resource ownership, and metrics of test-created pools instead.
 
-Khi dùng `StepVerifier`, có thể chứng minh một `Mono`/`Flux` hoàn tất hay bị cancel. Nhưng test cancellation ở Reactor **không chứng minh** Vault đã revoke token hoặc lease; điều đó cần xác minh qua Vault API/audit trong test environment.
+Using `StepVerifier`, you can prove a `Mono`/`Flux` completes or cancels. However, testing cancellation in Reactor **does not prove** Vault revoked a token or lease; verify that via Vault APIs/audit logs in the test environment.
 
-## 14. Checklist trước khi triển khai production
+## 14. Pre-Production Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Acceptance criterion |
 | --- | --- |
-| Ai tạo `ReactiveVaultTemplate`? | Spring bean hay chủ sở hữu rõ ràng |
-| Ai giữ token? | `ReactiveSessionManager` được xác định, token không dùng chung vô tình |
-| Ai hủy lịch renew? | `ReactiveLifecycleAwareSessionManager` có lifecycle đúng |
-| Có tự tạo `subscribe()` không? | Mọi subscription lâu dài có `Disposable`/owner |
-| Ai sở hữu scheduler? | Không đóng scheduler chung quá sớm |
-| Có dynamic database lease/PKI không? | `SecretLeaseContainer`/`CertificateContainer` được dừng đúng cách |
-| HTTP connector nào đang dùng? | Biết Netty/Jetty và pool/event loop owner |
-| HTTP resources global hay dedicated? | Có chính sách đóng phù hợp context |
-| Khi Vault down lúc shutdown? | Có timeout, alert và không treo vô hạn |
-| Replica có dùng chung token không? | Tránh revoke token của workload khác |
-| Có in-flight requests không? | Drain bounded và readiness trước revocation |
-| Có kiểm thử repeated context close? | Không leak scheduler/subscription/connection pool |
+| Who creates `ReactiveVaultTemplate`? | Spring bean or explicit owner |
+| Who holds the token? | `ReactiveSessionManager` identified; tokens not shared accidentally |
+| Who cancels renewal schedules? | `ReactiveLifecycleAwareSessionManager` wired into lifecycle |
+| Are manual `subscribe()` calls present? | Every long-lived subscription has a `Disposable`/owner |
+| Who owns the scheduler? | Shared schedulers are never closed prematurely |
+| Are dynamic DB leases / PKI used? | `SecretLeaseContainer`/`CertificateContainer` stopped properly |
+| Which HTTP connector is used? | Know Netty/Jetty and pool/event-loop ownership |
+| Are HTTP resources global or dedicated? | Close policy matches context scope |
+| What if Vault is down at shutdown? | Bounded timeouts and alerts; never hangs indefinitely |
+| Do replicas share tokens? | Avoid revoking another workload's token |
+| Are in-flight requests drained? | Bounded drain and readiness off before revocation |
+| Tested repeated context closes? | Zero scheduler, subscription, or pool leaks |
 
-**Tổng kết:** Spring Vault reactive đòi hỏi phân biệt rõ **“hủy subscription”**, **“kết thúc session và có thể revoke token”**, **“dừng renewal/rotation lease”** và **“đóng HTTP resources”**. `ReactiveVaultTemplate` chỉ là điểm vào API; shutdown đúng cần dựa trên **lifecycle của các bean và ownership của từng tài nguyên**. Với token/lease riêng và HTTP pool riêng, hãy **dừng traffic → drain request → dispose jobs → cleanup lease → cleanup token → shutdown scheduler → đóng HTTP pool cuối cùng**. Khi dùng Spring Boot auto-configuration, ưu tiên để `ApplicationContext` quản lý các bean, chỉ bổ sung coordinator khi có thứ tự đặc biệt và xác minh bằng integration test.
+**Summary:** Reactive Spring Vault requires clearly separating **"cancelling subscriptions"**, **"closing sessions and possibly revoking tokens"**, **"stopping lease renewal/rotation"**, and **"closing HTTP resources"**. `ReactiveVaultTemplate` is only the API entry point; proper shutdown relies on **bean lifecycles and per-resource ownership**. With dedicated tokens, leases, and HTTP pools, follow **stop traffic → drain requests → dispose jobs → clean up leases → clean up tokens → shut down schedulers → close HTTP pools last**. When using Spring Boot auto-configuration, let `ApplicationContext` manage beans, add a coordinator only when strict custom ordering is needed, and verify with integration tests.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault Reference — Reactive Infrastructure và Session Management](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
+- [Spring Vault Reference — Reactive Infrastructure and Session Management](https://docs.spring.io/spring-vault/reference/vault/reactive-template.html)
 - [Spring Vault API — ReactiveVaultTemplate](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/ReactiveVaultTemplate.html)
 - [Spring Vault API — ReactiveVaultClient (4.1+)](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/client/ReactiveVaultClient.html)
 - [Spring Vault API — ReactiveSessionManager](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/ReactiveSessionManager.html)
@@ -579,4 +579,4 @@ Khi dùng `StepVerifier`, có thể chứng minh một `Mono`/`Flux` hoàn tất
 - [Spring Framework — WebClient Configuration: Reactor Netty Resources](https://docs.spring.io/spring-framework/reference/web/webflux-webclient/client-builder.html)
 - [Spring Framework API — ReactorResourceFactory](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/http/client/ReactorResourceFactory.html)
 - [Spring Boot — Reactive Web Applications: Server Resources](https://docs.spring.io/spring-boot/reference/web/reactive.html)
-- [Reactor Core — Disposable và Disposables](https://projectreactor.io/docs/core/release/api/reactor/core/Disposables.html)
+- [Reactor Core — Disposable and Disposables](https://projectreactor.io/docs/core/release/api/reactor/core/Disposables.html)

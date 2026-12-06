@@ -1,48 +1,48 @@
-# Vòng đời bản ghi con khi cập nhật hoặc xóa bản ghi cha
+# Child Record Lifecycles When Updating or Deleting Parent Records
 
-## 1. Vấn đề: bản ghi cha đổi thì bản ghi con phải ra sao?
+## 1. The Problem: When a Parent Record Changes, What Happens to Children?
 
-Trong một hệ thống persistence, dữ liệu hiếm khi tồn tại độc lập. Đơn hàng có nhiều dòng hàng, khách hàng có nhiều đơn, dự án có nhiều công việc, bài viết có bình luận, nhóm có thành viên và sản phẩm có lịch sử giá. Khi **bản ghi cha** thay đổi hoặc bị xóa, các bản ghi đang liên kết đến nó phải được xử lý theo quy tắc nghiệp vụ.
+In a persistence system, data rarely exists in isolation. Orders have order lines, customers have orders, projects have tasks, posts have comments, groups have members, and products have price history. When a **parent record** changes or is deleted, records linked to it must be handled according to business rules.
 
-Ví dụ:
+For example:
 
-- Xóa một **dòng hàng** khỏi đơn nháp có nghĩa là xóa hẳn dòng đó, chỉ bỏ liên kết hay tạo một dòng lịch sử điều chỉnh?
-- Xóa **đơn hàng** có được xóa hết dòng hàng không? Nếu đơn đã thanh toán thì có nghĩa vụ giữ bản ghi hay không?
-- Xóa **khách hàng** có được xóa luôn các đơn đã phát sinh không?
-- Một **sản phẩm** bị ngừng kinh doanh có nên làm mất những dòng hàng thuộc đơn trong quá khứ không?
-- Đổi khóa định danh của bản ghi cha có cần cập nhật khóa ngoại ở các bản ghi con?
-- Nếu hai tiến trình vừa thêm con vừa xóa cha, điều gì bảo vệ dữ liệu khỏi trạng thái mồ côi?
+- Does removing an **order line** from a draft order delete that line outright, merely unlink it, or create an adjustment history line?
+- Can deleting an **order** delete all its order lines? If the order is already paid, is there a duty to retain those records?
+- Should deleting a **customer** also delete all orders they ever placed?
+- Should discontinuing a **product** erase line items on historical orders?
+- Does changing a parent record's identifying key require updating foreign keys on child records?
+- If two processes concurrently add a child while deleting the parent, what protects the data from orphaned state?
 
-Đây là bài toán **vòng đời bản ghi con khi cập nhật hoặc xóa bản ghi cha**, nằm trong chủ đề **Định danh và quan hệ** của persistence. Nó liên quan trực tiếp đến lựa chọn mô hình, khóa, ràng buộc, transaction, isolation, kiểm soát đồng thời, lưu giữ dữ liệu và khôi phục trong ứng dụng Java.
+This is the problem of **child record lifecycles when updating or deleting parent records**, within the **Identity and Relationships** topic of persistence. It relates directly to data modeling, keys, constraints, transactions, isolation, concurrency control, data retention, and recovery in Java applications.
 
-**Nguyên tắc xuất phát:** Một quan hệ trong database không tự nói rằng bản ghi cha “sở hữu” bản ghi con theo nghĩa nghiệp vụ. Trước khi chọn `ON DELETE CASCADE` hoặc `orphanRemoval = true`, phải xác định **bản ghi con có được phép tồn tại độc lập không và có cần giữ lịch sử không**.
+**Starting principle:** A database relationship does not automatically imply the parent record "owns" the child record in a business sense. Before choosing `ON DELETE CASCADE` or `orphanRemoval = true`, determine **whether the child record is allowed to exist independently and whether its history must be retained**.
 
-## 2. Phân biệt danh tính, quan hệ và sở hữu vòng đời
+## 2. Separating Identity, Relationships, and Lifecycle Ownership
 
-### 2.1. Khóa chính và khóa ngoại
+### 2.1. Primary Keys and Foreign Keys
 
-Trong database quan hệ:
+In a relational database:
 
-- **Khóa chính (primary key):** Xác định một bản ghi, ví dụ `orders.id`.
-- **Khóa ngoại (foreign key):** Yêu cầu giá trị tham chiếu có hàng cha hợp lệ theo quy tắc của hệ quản trị, ví dụ `order_lines.order_id → orders.id`.
-- **Ràng buộc quan hệ (referential integrity):** Ngăn hoặc xử lý các thay đổi có nguy cơ tạo ra tham chiếu không hợp lệ.
-- **Sở hữu vòng đời (lifecycle ownership):** Quyết định nghiệp vụ: khi cha mất đi, con có được xóa cùng không?
+- **Primary key:** Identifies a record, such as `orders.id`.
+- **Foreign key:** Requires the referenced value to have a valid parent row per DBMS rules, such as `order_lines.order_id → orders.id`.
+- **Referential integrity:** Prevents or handles changes that risk creating invalid references.
+- **Lifecycle ownership:** A business decision: when the parent goes away, should the child be deleted with it?
 
-Hai khái niệm cuối không giống nhau. Một foreign key có thể nối khách hàng với đơn hàng, nhưng đơn hàng đã thanh toán thường **không nên bị xóa dây chuyền** chỉ vì tài khoản khách bị ngừng hoạt động.
+The last two concepts are not identical. A foreign key can link a customer to orders, yet paid orders usually **should not be cascade-deleted** merely because a customer account is deactivated.
 
-### 2.2. Ba kiểu quan hệ cần suy nghĩ riêng
+### 2.2. Three Relationship Patterns to Reason About Separately
 
-| Kiểu quan hệ | Ví dụ | Bản ghi con có danh tính riêng? | Hành vi thường cân nhắc |
+| Relationship Type | Example | Does Child Have Independent Identity? | Typical Behavior to Consider |
 |---|---|---|---|
-| **Con thuộc vòng đời cha** | Dòng hàng của **đơn nháp**, phần tử trong một biểu mẫu | Có thể có ID kỹ thuật, nhưng chỉ có ý nghĩa trong cha | Xóa con khi bị bỏ khỏi cha hoặc xóa cha, nếu được phép về nghiệp vụ |
-| **Tham chiếu thực thể độc lập** | Đơn hàng tham chiếu khách hàng; dòng hàng tham chiếu sản phẩm | Có, và tồn tại độc lập | Ngăn xóa cha, chuyển trạng thái, giữ snapshot hoặc giải liên kết theo chính sách |
-| **Liên kết nhiều–nhiều** | Người dùng thuộc nhóm; bài viết gắn nhãn | Hai đầu độc lập; hàng trung gian biểu diễn quan hệ | Xóa hàng liên kết, **không** xóa thực thể ở đầu bên kia |
+| **Child owned by parent lifecycle** | Line items of a **draft order**, entries inside a form | May have a technical ID, yet meaningful only within the parent | Delete child when removed from parent or when parent is deleted, if business permits |
+| **Reference to independent entity** | Order referencing customer; order line referencing product | Yes, and exists independently | Block parent deletion, transition state, keep snapshots, or unlink per policy |
+| **Many-to-many link** | User belonging to a group; post tagged with labels | Both ends are independent; join row represents the link | Delete link row, **never** delete the entity on the other side |
 
-Thực tế có thể phức tạp hơn: một bản ghi là con về mặt kỹ thuật nhưng là chứng từ phải giữ riêng về pháp lý, hoặc một “con” trở thành thực thể độc lập sau khi chuyển trạng thái. Không nên đánh đồng mọi quan hệ `@OneToMany` với quyền xóa dây chuyền.
+Reality can be subtler: a record may be technically a child yet constitute a legal document requiring independent retention, or a "child" may become an independent entity after a state transition. Never equate every `@OneToMany` association with cascading deletion rights.
 
-### 2.3. Mô hình ví dụ cho bài học
+### 2.3. Example Model for This Lesson
 
-Ta dùng một hệ thống bán hàng nhỏ:
+We use a small sales system:
 
 ```mermaid
 erDiagram
@@ -52,71 +52,71 @@ erDiagram
     ORDER ||--o{ ORDER_EVENT : records
 ```
 
-- **Customer → Order:** Khách đặt đơn, nhưng đơn có thể cần tồn tại ngay cả khi khách không còn tài khoản đang hoạt động.
-- **Order → OrderLine:** Các dòng hàng cấu thành đơn, thường có vòng đời gắn với đơn trong giai đoạn nháp.
-- **Product → OrderLine:** Dòng hàng lưu một tham chiếu SKU và *snapshot* giá/tên ở thời điểm đặt; không được mất lịch sử khi sản phẩm đổi giá hoặc ngừng bán.
-- **Order → OrderEvent:** Lịch sử sự kiện thường có chính sách bất biến, lưu giữ và kiểm toán riêng. Không mặc định xóa sự kiện chỉ vì xóa object `Order` trong Java.
+- **Customer → Order:** A customer places orders, yet orders may need to outlive an active customer account.
+- **Order → OrderLine:** Line items compose an order, typically tied to the order's lifecycle during the draft phase.
+- **Product → OrderLine:** Line items store an SKU reference and a price/name *snapshot* at order time; history must not be lost when products change price or are discontinued.
+- **Order → OrderEvent:** Event history usually has dedicated immutability, retention, and audit policies. Never default to deleting events just because a Java `Order` object is deleted.
 
-Cùng một bảng `order_lines` có thể có **hai foreign key tới hai cha với hai quy tắc xóa khác nhau**: `order_id` được phép cascade trong một thiết kế nhất định, còn `product_id/sku` phải ngăn xóa sản phẩm được tham chiếu.
+The same `order_lines` table can have **two foreign keys to two parents with two different delete rules**: `order_id` allowed to cascade under a specific design, while `product_id/sku` must block deleting referenced products.
 
-## 3. Các lựa chọn khi bản ghi cha bị xóa
+## 3. Options When a Parent Record Is Deleted
 
-Một hệ quản trị quan hệ cho phép định nghĩa hành vi khóa ngoại bằng `ON DELETE`. Với PostgreSQL:
+A relational DBMS lets you define foreign key behavior via `ON DELETE`. In PostgreSQL:
 
-| Chính sách | Khi xóa cha đang có con | Trường hợp nên cân nhắc | Lưu ý |
+| Policy | When Deleting a Parent with Children | When to Consider | Notes |
 |---|---|---|---|
-| **`NO ACTION`** | Kiểm tra ràng buộc; xóa cha thất bại nếu cuối thời điểm kiểm tra vẫn còn tham chiếu | Muốn ứng dụng xử lý quan hệ có chủ đích | Là mặc định trong PostgreSQL; constraint có thể được hoãn kiểm tra nếu khai báo deferrable phù hợp |
-| **`RESTRICT`** | Ngăn thao tác xóa cha khi còn con tham chiếu | Dữ liệu con phải được giữ hoặc xử lý trước | Khác `NO ACTION` về khả năng hoãn kiểm tra trong PostgreSQL |
-| **`CASCADE`** | Database tự xóa những hàng con tham chiếu | Con thực sự thuộc vòng đời cha và xóa là hợp lệ | Có thể kéo theo xóa rộng qua nhiều cấp FK |
-| **`SET NULL`** | Đặt cột khóa ngoại ở con thành `NULL` | Con được phép tồn tại độc lập sau khi tách cha | Cột liên quan phải cho phép null theo thiết kế; cần kiểm tra invariant |
-| **`SET DEFAULT`** | Đặt khóa ngoại ở con về giá trị default | Có thực thể mặc định có ý nghĩa nghiệp vụ | Default vẫn phải thỏa FK; không nên tạo “cha rác” chỉ để né lỗi |
+| **`NO ACTION`** | Checks constraint; parent delete fails if references remain at check time | Wanting the app to handle relationships deliberately | Default in PostgreSQL; constraint check can be deferred if declared deferrable |
+| **`RESTRICT`** | Blocks parent deletion while referencing children exist | Child data must be preserved or handled beforehand | Differs from `NO ACTION` regarding deferred checking in PostgreSQL |
+| **`CASCADE`** | Database automatically deletes referencing child rows | Children strictly belong to parent lifecycle and deletion is valid | Can trigger wide deletes across multiple FK levels |
+| **`SET NULL`** | Sets child's FK column to `NULL` | Child may exist independently after detaching from parent | Target column must be nullable by design; check invariants |
+| **`SET DEFAULT`** | Sets child's FK column to its default value | A meaningful business default entity exists | Default must still satisfy the FK; avoid creating a "junk parent" to bypass errors |
 
-**Không có lựa chọn nào luôn tốt nhất.** Với lịch sử giao dịch, `RESTRICT` hoặc giữ quan hệ thường an toàn hơn; với hàng chi tiết không còn ý nghĩa độc lập, `CASCADE` có thể đúng; với những bản ghi có thể tiếp tục độc lập, `SET NULL` có thể có ý nghĩa.
+**No single option is always best.** For transaction history, `RESTRICT` or keeping the relationship is usually safer; for detail rows meaningless on their own, `CASCADE` can be right; for records able to stand independently, `SET NULL` can make sense.
 
-### 3.1. `NO ACTION` và `RESTRICT` không hoàn toàn đồng nhất
+### 3.1. `NO ACTION` and `RESTRICT` Are Not Completely Identical
 
-Ở PostgreSQL, `NO ACTION` là hành vi mặc định. Nếu constraint được khai báo `DEFERRABLE` và trì hoãn kiểm tra, transaction có thể tạm thời tồn tại tham chiếu chưa hợp lệ nhưng phải khôi phục tính hợp lệ trước mốc kiểm tra cuối cùng. `RESTRICT` không cho phép trì hoãn hành động ngăn xóa theo cách đó.
+In PostgreSQL, `NO ACTION` is the default. When a constraint is declared `DEFERRABLE` and deferred, a transaction can temporarily hold unsatisfied references as long as validity is restored before the final check point. `RESTRICT` does not allow deferring its delete restriction that way.
 
-Ví dụ, khi muốn thay đổi cấu trúc tham chiếu trong một transaction, khả năng trì hoãn ràng buộc đôi khi hữu ích. Nhưng đó là kỹ thuật có điều kiện: không được lấy lý do “sẽ sửa lại sau” để chấp nhận dữ liệu mồ côi đã commit.
+For instance, when restructuring references within a transaction, deferred constraint checking can occasionally help. Yet it is a conditional technique: never use "we'll fix it later" as an excuse to tolerate committed orphan data.
 
-### 3.2. `ON UPDATE` là một quyết định riêng
+### 3.2. `ON UPDATE` Is a Separate Decision
 
-`ON DELETE CASCADE` và `ON UPDATE CASCADE` không phải cùng một thao tác:
+`ON DELETE CASCADE` and `ON UPDATE CASCADE` are not the same operation:
 
-- `ON DELETE` xử lý khi hàng cha **bị xóa**.
-- `ON UPDATE` xử lý khi **giá trị khóa được tham chiếu** ở cha thay đổi.
-- Cập nhật những cột không phải khóa tham chiếu (ví dụ `orders.status`) thường **không** tự kích hoạt hành vi `ON UPDATE` của FK.
+- `ON DELETE` acts when the parent row **is deleted**.
+- `ON UPDATE` acts when **the referenced key value** on the parent changes.
+- Updating non-referenced columns (such as `orders.status`) normally **does not** trigger FK `ON UPDATE` actions.
 
-Nên ưu tiên khóa chính ổn định, chẳng hạn UUID nội bộ không đổi theo tên/email. Nếu cần sửa mã nghiệp vụ, thường tốt hơn là sửa một cột mã riêng có unique constraint, thay vì đổi khóa chính và cập nhật toàn bộ các khóa ngoại.
+Prefer stable primary keys, such as internal UUIDs unaffected by name/email changes. When a business code must be editable, it is usually better to edit a separate unique-constrained code column rather than mutating primary keys and updating every foreign key.
 
-### 3.3. Hình dung kết quả của các hành động xóa
+### 3.3. Visualizing Delete Action Outcomes
 
-Giả sử `Parent P1` có hai con `C1`, `C2`:
+Suppose `Parent P1` has two children `C1`, `C2`:
 
 ```text
-TRƯỚC:
+BEFORE:
 P1
 ├── C1 (parent_id = P1)
 └── C2 (parent_id = P1)
 
 ON DELETE RESTRICT / NO ACTION:
-DELETE P1 -> từ chối nếu vẫn còn C1, C2.
+DELETE P1 -> rejected while C1, C2 remain.
 
 ON DELETE CASCADE:
-DELETE P1 -> P1, C1, C2 đều bị xóa logic trong transaction.
+DELETE P1 -> P1, C1, C2 are all logically deleted in the transaction.
 
 ON DELETE SET NULL:
-DELETE P1 -> P1 bị xóa; C1.parent_id và C2.parent_id = NULL.
+DELETE P1 -> P1 deleted; C1.parent_id and C2.parent_id = NULL.
 
 ON DELETE SET DEFAULT:
-DELETE P1 -> C1, C2 trỏ đến giá trị default hợp lệ.
+DELETE P1 -> C1, C2 point to a valid default value.
 ```
 
-Đây là hành vi của quan hệ dữ liệu, **không** phải cơ chế tự động xóa cache, file đính kèm, dữ liệu trên search index hoặc hệ thống bên ngoài.
+This describes relational data behavior, **not** automatic cleanup of caches, attached files, search indexes, or external systems.
 
-## 4. Thiết kế DDL theo ý nghĩa từng quan hệ
+## 4. Designing DDL Around Each Relationship's Meaning
 
-Một lược đồ PostgreSQL minh họa:
+An illustrative PostgreSQL schema:
 
 ```sql
 CREATE TABLE customers (
@@ -160,55 +160,55 @@ CREATE INDEX ix_order_lines_order ON order_lines(order_id);
 CREATE INDEX ix_order_lines_sku ON order_lines(sku);
 ```
 
-Ở đây:
+Here:
 
-- **Xóa khách hàng:** Nếu còn đơn, FK ở `orders.customer_id` ngăn xóa. Việc vô hiệu hóa tài khoản thường chỉ cập nhật `customers.deactivated_at`.
-- **Xóa đơn:** FK của `order_lines.order_id` cho phép database xóa các dòng hàng theo `CASCADE`; nhưng **ứng dụng phải chặn xóa đơn không được phép**, ví dụ đơn đã xác nhận hoặc đang bị giữ theo chính sách.
-- **Xóa sản phẩm:** Nếu dòng hàng còn tham chiếu SKU, FK ngăn xóa sản phẩm; có thể đặt `discontinued_at` thay vì xóa.
-- **Sửa giá sản phẩm:** Không tự sửa `order_lines.unit_price`, vì đây là giá snapshot đã chốt của giao dịch.
-- **Sửa trạng thái đơn:** Chỉ đổi `orders.status`, không phải “cập nhật khóa cha”; không tự phát sinh hành động FK nào.
+- **Deleting a customer:** If orders remain, the FK on `orders.customer_id` blocks deletion. Account deactivation typically just sets `customers.deactivated_at`.
+- **Deleting an order:** The FK on `order_lines.order_id` allows the database to delete lines via `CASCADE`; however, **the application must forbid unauthorized order deletions**, such as confirmed orders or records under retention holds.
+- **Deleting a product:** If order lines still reference the SKU, the FK blocks deleting the product; set `discontinued_at` instead of deleting.
+- **Changing product price:** Does not automatically alter `order_lines.unit_price`, since that holds the locked transaction snapshot.
+- **Changing order status:** Updates only `orders.status`, not a "parent key update"; triggers no FK action.
 
-Lưu ý đây là **schema minh họa**, chưa chứa toàn bộ kiểm soát phân quyền theo tenant, chính sách pháp lý, thuế, sổ cái và trạng thái thanh toán. Không nên dùng `ON DELETE CASCADE` trên đơn đã thanh toán nếu điều đó vi phạm yêu cầu giữ chứng từ; một thiết kế khác có thể sử dụng `RESTRICT` cho cả order line và yêu cầu quy trình purge chủ động.
+Note that this is an **illustrative schema**, omitting full tenant authorization, legal rules, taxes, ledgers, and payment states. Do not use `ON DELETE CASCADE` on paid orders if doing so violates document-retention requirements; an alternative design uses `RESTRICT` on order lines too and enforces an explicit purge workflow.
 
-### 4.1. Vì sao cần index trên khóa ngoại ở bảng con?
+### 4.1. Why Are Indexes Needed on Child-Table Foreign Keys?
 
-PostgreSQL tự tạo index hỗ trợ `PRIMARY KEY` và `UNIQUE`, nhưng **không mặc nhiên tạo index cho mọi cột foreign key ở bảng tham chiếu**.
+PostgreSQL automatically creates indexes backing `PRIMARY KEY` and `UNIQUE`, yet **does not automatically create indexes for every foreign key column on referencing tables**.
 
-Khi xóa cha hoặc cập nhật khóa được tham chiếu, database cần kiểm tra/xử lý những hàng con. Nếu thiếu index phù hợp trên cột FK, việc tìm hàng con có thể tốn nhiều I/O và ảnh hưởng độ trễ/khóa trên bảng lớn.
+When deleting a parent or updating a referenced key, the database must look up/process child rows. Without an appropriate index on the FK column, finding child rows can cause heavy I/O and degrade latency/locking on large tables.
 
-Các index `ix_orders_customer`, `ix_order_lines_order` và `ix_order_lines_sku` hỗ trợ những đường truy cập đã biết. Tuy nhiên index cũng làm tăng chi phí ghi; cần kiểm chứng bằng workload và `EXPLAIN (ANALYZE, BUFFERS)` trên dữ liệu thử nghiệm phù hợp, không tạo vô hạn index.
+Indexes `ix_orders_customer`, `ix_order_lines_order`, and `ix_order_lines_sku` support known access paths. Yet indexes also raise write overhead; validate against workloads using `EXPLAIN (ANALYZE, BUFFERS)` on realistic test data instead of indexing indiscriminately.
 
-## 5. Vòng đời khi **cập nhật** bản ghi cha
+## 5. Lifecycles When **Updating** a Parent Record
 
-Đổi một trường của cha **không đồng nghĩa** phải sửa tất cả bản ghi con. Cần xét bản chất field được đổi.
+Changing a field on a parent **does not automatically mean** updating all child records. Evaluate the nature of the modified field.
 
-| Thay đổi ở cha | Con cần làm gì? | Điều cần bảo vệ |
+| Parent Change | What Should Children Do? | What Must Be Protected? |
 |---|---|---|
-| Khách đổi tên hiển thị | Đơn lịch sử thường không cần đổi; có thể giữ snapshot tên người nhận riêng | Không làm sai lịch sử đã chốt |
-| Sản phẩm đổi tên/giá hiện tại | Dòng hàng đã đặt thường giữ nguyên tên/giá snapshot | Không tính lại giá cũ không có căn cứ |
-| Đơn nháp đổi địa chỉ giao hàng | Có thể cập nhật một field ở `orders` hoặc snapshot giao hàng | Transaction theo invariant nghiệp vụ |
-| Đơn đổi `DRAFT → CONFIRMED` | Thường khóa thao tác sửa dòng hàng; có thể tạo event/outbox | Không có đơn confirmed với dữ liệu chưa hợp lệ |
-| Cha đổi khóa chính được tham chiếu | Cân nhắc `ON UPDATE CASCADE` hoặc migration có kiểm soát | Không làm mất liên kết, giữ atomicity |
-| Cha đổi quyền/tenant | Cần đánh giá lại quyền của con và mọi đường truy cập | Không vượt ranh giới tenant |
-| Cha bị soft delete | Con có thể cần ẩn/khóa chỉnh sửa, nhưng FK không tự xử lý | Không để con còn thao tác dù cha không hoạt động |
+| Customer changes display name | Historical orders usually stay unchanged; recipient snapshots can be kept separately | Do not corrupt locked historical records |
+| Product changes live name/price | Already-placed order lines usually keep snapshot name/price | Do not recalculate old prices without basis |
+| Draft order changes shipping address | Can update a field on `orders` or delivery snapshot | Transaction preserving business invariants |
+| Order transitions `DRAFT → CONFIRMED` | Usually locks line editing; may emit event/outbox | No confirmed order with invalid line data |
+| Parent changes referenced primary key | Consider `ON UPDATE CASCADE` or controlled migration | Do not break links; maintain atomicity |
+| Parent changes permissions/tenant | Re-evaluate child permissions and all access paths | Never cross tenant boundaries |
+| Parent is soft-deleted | Children may need hiding/edit locking, yet FKs do not handle this automatically | Prevent children from mutating under an inactive parent |
 
-Điểm quan trọng: **FK chỉ kiểm soát tính hợp lệ tham chiếu**, không biết ý nghĩa trạng thái `CONFIRMED`, `ACTIVE` hay `DELETED`. Các quy tắc chuyển trạng thái phải được thiết kế ở ứng dụng, constraint/trigger phù hợp hoặc mô hình trạng thái riêng.
+Key point: **FKs enforce only referential validity**; they do not know what `CONFIRMED`, `ACTIVE`, or `DELETED` mean. State-transition rules must live in application logic, appropriate constraints/triggers, or a dedicated state model.
 
-### 5.1. Không tự động truyền thay đổi field nghiệp vụ
+### 5.1. Do Not Automatically Propagate Business Field Updates
 
-Trong Java:
+In Java:
 
 ```java
 order.setStatus(OrderStatus.CONFIRMED);
 ```
 
-Lệnh trên không có nghĩa tất cả `OrderLine` phải đổi giá, SKU hoặc bị xóa. ORM có thể dirty-check và phát `UPDATE orders`; foreign key ở bảng con vẫn không đổi.
+This does not imply every `OrderLine` must alter its price, SKU, or be deleted. An ORM may dirty-check and emit `UPDATE orders`; child foreign keys remain untouched.
 
-Nếu nghiệp vụ yêu cầu một thao tác liên quan đến nhiều bảng, ví dụ xác nhận đơn và tạo bản ghi giữ kho, phải xác định các câu SQL **cùng transaction**. `ON UPDATE CASCADE` không thay thế transaction xử lý nghiệp vụ.
+If a business action spans multiple tables—such as confirming an order and creating inventory reservations—execute the SQL statements **in the same transaction**. `ON UPDATE CASCADE` does not replace business transaction coordination.
 
-### 5.2. Sửa danh sách con: thêm, thay đổi, bỏ hay thay thế toàn bộ?
+### 5.2. Editing a Child List: Add, Update, Remove, or Replace All?
 
-Một payload cập nhật đơn có thể mang danh sách dòng hàng:
+An order-update payload might carry a list of lines:
 
 ```json
 {
@@ -221,38 +221,38 @@ Một payload cập nhật đơn có thể mang danh sách dòng hàng:
 }
 ```
 
-Trước khi ghi, phải xác định **hợp đồng cập nhật**:
+Before writing, specify the **update contract**:
 
-1. **PATCH:** Chỉ sửa những dòng được liệt kê; dòng không xuất hiện có thể giữ nguyên.
-2. **PUT/replace collection:** Danh sách mới là trạng thái đầy đủ mong muốn; những dòng cũ không còn xuất hiện có thể được xóa nếu nghiệp vụ cho phép.
-3. **Commands riêng:** `AddLine`, `ChangeQuantity`, `RemoveLine` biểu diễn rõ từng ý định, tránh nhầm giữa “không gửi” và “muốn xóa”.
+1. **PATCH:** Modify only the listed lines; omitted lines stay untouched.
+2. **PUT/replace collection:** The submitted list represents the complete desired state; previously present lines omitted from the list may be deleted if business rules permit.
+3. **Dedicated commands:** `AddLine`, `ChangeQuantity`, `RemoveLine` express each intent explicitly, avoiding confusion between "omitted" and "delete."
 
-Nếu dùng `replace collection`, cần phân biệt ID dòng đang tồn tại, dòng mới và dòng bị bỏ; không được xóa mọi dòng rồi tạo lại một cách mù quáng. Việc đó có thể mất ID, audit, timestamp, liên kết đến giao nhận, hoặc gây lỗi ràng buộc khác.
+When using `replace collection`, distinguish existing line IDs, new lines, and removed lines; never blindly delete every line and re-insert them. Doing so loses IDs, audits, timestamps, shipment links, or triggers other constraint failures.
 
-### 5.3. Bảng quyết định khi thay danh sách con
+### 5.3. Decision Table When Replacing a Child List
 
-| Dòng con | Có trong dữ liệu cũ? | Có trong yêu cầu mới? | Thao tác có thể phù hợp |
+| Child Line | In Existing Data? | In New Request? | Potentially Suitable Action |
 |---|---|---|---|
-| A | Có | Có, nội dung không đổi | Giữ nguyên |
-| B | Có | Có, quantity khác | `UPDATE` với validation/version |
-| C | Có | Không (với hợp đồng replace) | `DELETE` hoặc đánh dấu loại bỏ theo vòng đời |
-| D | Không | Có | `INSERT` sau kiểm tra quyền và khóa duy nhất |
+| A | Yes | Yes, unchanged content | Leave untouched |
+| B | Yes | Yes, different quantity | `UPDATE` with validation/versioning |
+| C | Yes | No (under replace contract) | `DELETE` or mark removed per lifecycle |
+| D | No | Yes | `INSERT` after checking permissions and unique keys |
 
-Mọi thao tác ảnh hưởng một aggregate cần được thực hiện trong transaction phù hợp, có cơ chế chống concurrent update. **Thiếu một phần tử trong JSON không tự mang nghĩa xóa** nếu hợp đồng chỉ là PATCH.
+Every operation mutating an aggregate must execute in an appropriate transaction with concurrent-update protection. **Omitting an element in JSON does not mean delete** if the contract is PATCH.
 
-## 6. Vòng đời khi **xóa** bản ghi cha
+## 6. Lifecycles When **Deleting** a Parent Record
 
-### 6.1. Hard delete và soft delete không tương đương
+### 6.1. Hard Delete and Soft Delete Are Not Equivalent
 
-**Hard delete** xóa hàng khỏi tập dữ liệu logic của bảng:
+**Hard delete** removes the row from the table's logical dataset:
 
 ```sql
 DELETE FROM orders WHERE id = :order_id;
 ```
 
-Với lược đồ ở trên, database có thể xóa `order_lines` theo `ON DELETE CASCADE`, còn `orders` không thể bị xóa nếu các quan hệ khác có FK ngăn xóa.
+Under the schema above, the database can delete `order_lines` via `ON DELETE CASCADE`, while `orders` deletion fails if other relationships hold blocking FKs.
 
-**Soft delete** chỉ đánh dấu không còn hoạt động:
+**Soft delete** merely marks a record inactive:
 
 ```sql
 UPDATE orders
@@ -263,74 +263,74 @@ WHERE id = :order_id
   AND deleted_at IS NULL;
 ```
 
-Với soft delete, hàng `orders` vẫn tồn tại; `ON DELETE CASCADE` **không chạy**. Các hàng `order_lines` vẫn tồn tại và có thể truy vấn bằng SQL nếu không lọc đúng. Muốn ẩn, khóa sửa hoặc đặt lịch purge con, phải thiết kế hành vi rõ ràng.
+With soft delete, the `orders` row still exists; `ON DELETE CASCADE` **does not run**. `order_lines` rows still exist and remain queryable via SQL unless properly filtered. If children should be hidden, locked against edits, or scheduled for purge, implement those behaviors explicitly.
 
-**Soft delete không phải xóa dữ liệu hoàn toàn**: payload vẫn có thể nằm trong database, cache, search index, log, replication và backup. Chính sách retention/erasure phải xác định khi nào và nơi nào thực hiện purge.
+**Soft delete is not complete data erasure**: payloads may still sit in the database, caches, search indexes, logs, replicas, and backups. Retention/erasure policies must define when and where physical purging occurs.
 
-### 6.2. Không phải cha nào cũng được hard delete
+### 6.2. Not Every Parent Should Be Hard-Deleted
 
-| Trạng thái cha | Hành động thường an toàn hơn | Vì sao |
+| Parent State | Usually Safer Action | Why |
 |---|---|---|
-| Đơn nháp chưa dùng | Có thể cho phép xóa cùng các dòng nháp | Bản ghi con có thể không còn giá trị độc lập |
-| Đơn đã xác nhận/đã thanh toán | Hủy nghiệp vụ, hoàn tiền hoặc lưu trữ thay vì xóa ngay | Cần lịch sử đối soát và nghĩa vụ giữ |
-| Khách hàng có đơn lịch sử | Vô hiệu hóa tài khoản, hạn chế truy cập, xử lý dữ liệu cá nhân theo chính sách | Đơn hàng không nên tự mất theo tài khoản |
-| Sản phẩm đã từng được đặt | Ngừng kinh doanh, không xóa SKU còn tham chiếu | Giữ giao dịch lịch sử |
-| Hồ sơ thuộc legal hold | Tạm dừng purge theo phạm vi đã duyệt | Phải tôn trọng yêu cầu bảo quản hợp lệ |
-| Tệp đính kèm của đơn nháp | Có thể xóa bằng workflow sau khi metadata không còn cần | DB và object storage không chung transaction |
+| Unused draft order | Can allow deleting along with draft lines | Child lines have no independent value |
+| Confirmed/paid order | Business cancellation, refund, or archival instead of immediate deletion | Reconciliation history and retention duties needed |
+| Customer with historical orders | Deactivate account, restrict access, handle PII per policy | Orders should not vanish with the account |
+| Product previously ordered | Discontinue, do not delete SKU still referenced | Preserves historical transactions |
+| Record under legal hold | Suspend purging within approved scope | Must honor valid preservation orders |
+| Attachments on a draft order | Delete via workflow once metadata is gone | DB and object storage do not share one transaction |
 
-Hành vi “xóa” trong API nên được phân biệt với “hủy nghiệp vụ” và “ngừng hiển thị”. Một `DELETE /orders/{id}` không nên mặc nhiên xóa toàn bộ lịch sử tài chính khi yêu cầu thực tế chỉ là “hủy đơn”.
+API "delete" semantics should be distinguished from "business cancellation" and "hiding from view." A `DELETE /orders/{id}` endpoint should not blindly erase financial history when the real business need is "cancel order."
 
-### 6.3. Sơ đồ quyết định khi xóa cha
+### 6.3. Decision Flowchart When Deleting a Parent
 
 ```mermaid
 flowchart TD
-    A["Yêu cầu xóa cha"]
-    B{"Có quyền thao tác\nvà đúng tenant?"}
-    C{"Có nghĩa vụ giữ,\nlegal hold hay giao dịch đã chốt?"}
-    D{"Con thực sự thuộc\nvòng đời cha?"}
-    E["Soft delete / deactivation\nhoặc từ chối hard delete"]
-    F["Hard delete cha + con\ntrong một transaction"]
-    G["Giữ con / tách liên kết\nnếu quy tắc cho phép"]
-    H["Phát event/cleanup\nqua outbox hoặc job"]
-    X["Từ chối truy cập"]
+    A["Parent delete request"]
+    B{"Authorized and\nright tenant?"}
+    C{"Retention duty,\nlegal hold, or finalized tx?"}
+    D{"Children strictly belong\nto parent lifecycle?"}
+    E["Soft delete / deactivate\nor reject hard delete"]
+    F["Hard delete parent + children\nin one transaction"]
+    G["Keep children / detach links\nif rules permit"]
+    H["Emit event / cleanup\nvia outbox or job"]
+    X["Deny access"]
 
     A --> B
-    B -->|Không| X
-    B -->|Có| C
-    C -->|Có| E
-    C -->|Không| D
-    D -->|Có| F
-    D -->|Không| G
+    B -->|No| X
+    B -->|Yes| C
+    C -->|Yes| E
+    C -->|No| D
+    D -->|Yes| F
+    D -->|No| G
     E --> H
     F --> H
     G --> H
 ```
 
-Sơ đồ là hướng ra quyết định, không phải máy trạng thái pháp lý đầy đủ. Nếu con thuộc quyền sở hữu của cha nhưng **cần lưu lịch sử riêng**, không thể chỉ suy từ ownership rằng mọi con nên xóa vật lý ngay.
+This diagram is a decision guide, not a complete legal state machine. Even if children are owned by the parent yet **require separate historical retention**, ownership alone does not justify immediate physical deletion.
 
-## 7. JPA: `cascade` và `orphanRemoval` khác nhau
+## 7. JPA: `cascade` and `orphanRemoval` Differ
 
-Ở tầng Java, JPA cung cấp các cơ chế quản lý vòng đời entity. Cần tách chúng khỏi khóa ngoại trong database.
+At the Java layer, JPA provides entity lifecycle mechanisms. Keep them distinct from database foreign keys.
 
-### 7.1. Những cơ chế thường gặp
+### 7.1. Common Mechanisms
 
-- `CascadeType.PERSIST`: Khi persist cha, có thể persist các entity liên quan được cấu hình.
-- `CascadeType.MERGE`: Lan truyền merge từ cha sang entity liên quan.
-- `CascadeType.REMOVE`: Khi remove cha, thao tác remove được lan truyền đến entity con theo mapping.
-- `CascadeType.REFRESH` và `DETACH`: Lan truyền những thao tác tương ứng.
-- `CascadeType.ALL`: Bao gồm các loại cascade nêu trên.
-- `orphanRemoval = true`: Với quan hệ `@OneToOne`/`@OneToMany` phù hợp, entity con bị loại khỏi quan hệ sở hữu có thể được lên lịch xóa khi đồng bộ persistence context.
+- `CascadeType.PERSIST`: When persisting the parent, configured associated entities can be persisted too.
+- `CascadeType.MERGE`: Propagates merge from parent to associated entities.
+- `CascadeType.REMOVE`: When removing the parent, removal propagates to mapped child entities.
+- `CascadeType.REFRESH` and `DETACH`: Propagates those respective operations.
+- `CascadeType.ALL`: Encompasses all cascade types above.
+- `orphanRemoval = true`: On suitable `@OneToOne`/`@OneToMany` associations, a child entity removed from the owning relationship can be scheduled for deletion when synchronizing the persistence context.
 
-**Điểm khác biệt quan trọng:**
+**Key differences:**
 
-- `CascadeType.REMOVE` xử lý **khi xóa cha**.
-- `orphanRemoval = true` xử lý **khi bỏ con khỏi quan hệ sở hữu**; việc remove cha cũng có thể làm con bị remove theo quy định JPA.
-- `ON DELETE CASCADE` là hành vi **của database khi thực thi câu lệnh xóa**.
-- Chúng có thể cùng tồn tại, nhưng không phải phép đồng nghĩa và có hành vi khác nhau về SQL, entity callbacks, cache và thời điểm thực thi.
+- `CascadeType.REMOVE` acts **when deleting the parent**.
+- `orphanRemoval = true` acts **when removing a child from the owning association**; removing the parent can also remove children per JPA rules.
+- `ON DELETE CASCADE` is **database behavior when executing a delete statement**.
+- They can coexist, yet are not synonymous and differ in emitted SQL, entity callbacks, cache effects, and execution timing.
 
-### 7.2. Mapping đơn hàng và dòng hàng trong JPA
+### 7.2. Mapping Orders and Order Lines in JPA
 
-Ví dụ dùng Jakarta Persistence và một khóa riêng cho dòng hàng:
+Example using Jakarta Persistence with dedicated IDs on order lines:
 
 ```java
 import jakarta.persistence.*;
@@ -407,68 +407,68 @@ public class OrderLineEntity {
 }
 ```
 
-Mẫu trên minh họa cách đồng bộ **hai phía của quan hệ Java**; chưa phải toàn bộ entity production (constructor nghiệp vụ, validation, bảo vệ trạng thái đã chốt và cách khởi tạo ID cần bổ sung). Với entity đang **managed**, xóa dòng khỏi `lines` khi `orphanRemoval = true` có thể khiến ORM tạo `DELETE` cho dòng đó lúc flush.
+This pattern illustrates keeping **both sides of a Java relationship** synchronized; it is not a complete production entity (domain constructors, validation, finalized-state guards, and ID initialization must be added). On a **managed** entity, removing a line from `lines` with `orphanRemoval = true` causes the ORM to issue a `DELETE` for that row on flush.
 
-**Cảnh báo khi thực hiện:** Trong mapping bidirectional, phía sở hữu FK là `OrderLineEntity.order`; chỉ sửa collection phía nghịch mà không đồng bộ phía sở hữu có thể làm trạng thái object không nhất quán. Khi bỏ con, dùng helper và cấu hình nhất quán. Không chuyển một entity được xem là “orphan” sang cha khác rồi trông chờ orphan-removal hoạt động như một thao tác reparent an toàn; nên mô hình hóa chuyển quan hệ bằng use case riêng.
+**Implementation warning:** In bidirectional mappings, the FK-owning side is `OrderLineEntity.order`; mutating only the inverse collection without syncing the owning side leaves object state inconsistent. Use helper methods and consistent configuration when removing children. Never move an entity treated as an "orphan" to another parent expecting orphan-removal to act as a safe reparenting operation; model relationship transfers as an explicit use case.
 
-### 7.3. `orphanRemoval` không phải lựa chọn cho mọi con
+### 7.3. `orphanRemoval` Is Not Appropriate for All Children
 
-Nếu `OrderLine` là dữ liệu chứng từ không được xóa sau khi đơn đã xác nhận, `orphanRemoval = true` sẽ rất nguy hiểm nếu code cho phép gọi `removeLine` ở mọi trạng thái.
+If `OrderLine` is a financial record that must never be deleted once an order is confirmed, `orphanRemoval = true` becomes very dangerous if code allows `removeLine` in any state.
 
-Cần **kiểm tra trạng thái cha, quyền và ràng buộc nghiệp vụ** trước khi sửa collection. Annotation ORM không hiểu rằng đơn `CONFIRMED` phải bất biến theo hợp đồng.
+Always **validate parent state, permissions, and business constraints** before modifying collections. ORM annotations do not know that a `CONFIRMED` order must be contractually immutable.
 
-Với một quan hệ **nhiều–nhiều** giữa `User` và `Group`, xóa người dùng khỏi nhóm thường chỉ xóa hàng trong bảng trung gian. Không áp `CascadeType.REMOVE` để xóa hẳn nhóm chỉ vì người dùng rời nhóm.
+In a **many-to-many** association between `User` and `Group`, removing a user from a group typically deletes only the join-table row. Never configure `CascadeType.REMOVE` from `User` to `Group` and accidentally delete groups shared with other users.
 
-### 7.4. `@Version` ở cha có tự tăng khi chỉ sửa con không?
+### 7.4. Does Parent `@Version` Increment Automatically When Editing Children?
 
-Không nên mặc định mọi thay đổi trong collection con sẽ luôn tăng `@Version` của cha theo đúng cách mọi ORM/provider hoặc mapping sử dụng. Tùy ownership và cơ chế cập nhật, version cha có thể không được nâng khi chỉ sửa hàng con.
+Do not assume every child-collection edit automatically increments the parent's `@Version` identically across all ORM providers or mappings. Depending on ownership and update mechanics, parent version may not increment when only child rows change.
 
-Nếu business coi **đơn hàng và các dòng** là một aggregate cần optimistic lock chung, hãy chọn cơ chế kiểm soát rõ ràng:
+If the business treats **an order and its lines** as a single aggregate needing a shared optimistic lock, choose an explicit mechanism:
 
-- Khóa cha bằng chế độ phù hợp như `OPTIMISTIC_FORCE_INCREMENT` khi dùng JPA, và kiểm tra khả năng thực tế của provider.
-- Hoặc thực hiện câu `UPDATE orders SET version = version + 1 WHERE id = ? AND version = ?` trước khi chỉnh con trong cùng transaction.
-- Hoặc thiết kế version/constraint tại chính các hàng con nếu chúng có vòng đời độc lập.
+- Lock the parent using an appropriate mode like `OPTIMISTIC_FORCE_INCREMENT` in JPA, verifying provider support.
+- Or execute `UPDATE orders SET version = version + 1 WHERE id = ? AND version = ?` before modifying children within the same transaction.
+- Or maintain versions/constraints directly on child rows if they have independent lifecycles.
 
-Quan trọng nhất là **mọi đường ghi cùng tuân thủ giao thức đồng thời**, kể cả batch và SQL chạy ngoài ORM.
+Most importantly, **every write path must follow the same concurrency protocol**, including batch jobs and SQL executed outside the ORM.
 
-### 7.5. JPA cascade không thay thế hành vi database
+### 7.5. JPA Cascade Does Not Replace Database Behavior
 
-Một câu SQL xóa trực tiếp:
+A direct SQL delete statement:
 
 ```sql
 DELETE FROM orders WHERE id = :order_id;
 ```
 
-không đi qua toàn bộ lifecycle callbacks và cơ chế `CascadeType.REMOVE` của JPA. Nếu FK có `ON DELETE CASCADE`, database vẫn có thể xóa các dòng liên quan. Ngược lại, bulk JPQL `DELETE` cũng không hoạt động giống việc gọi `entityManager.remove(entity)` cho từng entity.
+bypasses JPA's entity lifecycle callbacks and `CascadeType.REMOVE`. If the FK has `ON DELETE CASCADE`, the database still deletes child rows. Likewise, bulk JPQL `DELETE` statements do not behave identically to calling `entityManager.remove(entity)` on each entity.
 
-Điều này ảnh hưởng:
+This affects:
 
-- Callback/audit ở tầng entity.
-- Persistence context hoặc second-level cache có thể giữ object đã cũ.
-- Event nghiệp vụ nếu code chỉ phát trong callback JPA.
-- Thời điểm flush/commit và ngoại lệ constraint.
+- Entity-layer callbacks and auditing.
+- Persistence contexts or second-level caches that may hold stale objects.
+- Business events if emitted solely from JPA callbacks.
+- Flush/commit timing and constraint exceptions.
 
-Không dựa vào entity callback để bảo đảm mọi đường xóa; với tích hợp quan trọng, có thể dùng **outbox ở cùng transaction** hoặc cơ chế audit ở DB phù hợp và kiểm thử các đường ghi trực tiếp.
+Never rely on entity callbacks to cover all deletion paths; for critical integrations, use a **same-transaction outbox** or appropriate DB-level auditing and test direct write paths.
 
-## 8. Ví dụ JDBC: xóa một con của đơn nháp an toàn
+## 8. JDBC Example: Safely Deleting a Draft Order Child
 
-Ta xét use case **xóa một dòng khỏi đơn nháp**. Yêu cầu:
+Consider the use case **removing one line from a draft order**. Requirements:
 
-1. Chỉ chủ sở hữu hợp lệ được sửa đơn.
-2. Đơn phải ở trạng thái `DRAFT` và chưa soft delete.
-3. Client gửi `expectedVersion` để tránh ghi đè trạng thái đã thay đổi.
-4. Dòng cần xóa phải **thuộc đúng đơn**, không được xóa dòng của đơn khác.
-5. Đơn nháp phải còn ít nhất một dòng sau cập nhật (một quy tắc minh họa).
-6. Tất cả thao tác phải cùng commit hoặc rollback.
+1. Only an authorized owner may edit the order.
+2. The order must be in `DRAFT` status and not soft-deleted.
+3. The client supplies `expectedVersion` to prevent overwriting concurrent changes.
+4. The target line must **belong to that exact order**; never delete another order's line.
+5. A draft order must retain at least one line after the update (an illustrative rule).
+6. All steps commit or roll back together.
 
-Phần phân quyền theo người dùng/tenant giả định được service gọi kiểm tra trước đó **và phải được bảo vệ lại tại ranh giới dữ liệu nếu đó là invariant bảo mật**, không chỉ dựa trên input từ client.
+User/tenant authorization is assumed checked prior to calling **and must be re-enforced at the data boundary if it is a security invariant**, never relying solely on client input.
 
-### 8.1. Quy trình SQL
+### 8.1. SQL Workflow
 
 ```sql
 BEGIN;
 
--- Bước 1: khóa logic aggregate bằng optimistic version và cập nhật cha.
+-- Step 1: logically lock the aggregate via optimistic version and update parent.
 UPDATE orders
 SET version = version + 1,
     updated_at = now()
@@ -477,28 +477,28 @@ WHERE id = :order_id
   AND status = 'DRAFT'
   AND deleted_at IS NULL;
 
--- Nếu row count khác 1: ROLLBACK, trả xung đột/không được sửa.
+-- If affected row count != 1: ROLLBACK, return conflict / not editable.
 
--- Bước 2: xóa đúng con thuộc cha này.
+-- Step 2: delete the exact child belonging to this parent.
 DELETE FROM order_lines
 WHERE id = :line_id AND order_id = :order_id;
 
--- Nếu row count khác 1: ROLLBACK.
+-- If affected row count != 1: ROLLBACK.
 
--- Bước 3: nếu nghiệp vụ cấm đơn rỗng, kiểm tra:
+-- Step 3: if business rules forbid empty orders, verify:
 SELECT count(*)
 FROM order_lines
 WHERE order_id = :order_id;
 
--- Nếu count = 0: ROLLBACK.
+-- If count = 0: ROLLBACK.
 COMMIT;
 ```
 
-Mẫu trên giả định mọi code có thể sửa lines đều **tuân thủ quy tắc cập nhật/khóa hàng cha trước**. Trong PostgreSQL, cập nhật `orders` giữ khóa hàng đến hết transaction, giúp các writer cũng dùng giao thức đó tuần tự hóa việc sửa aggregate.
+This pattern assumes all code editing lines **follows the rule of updating/locking the parent row first**. In PostgreSQL, updating `orders` holds a row lock until transaction end, serializing aggregate edits across cooperating writers.
 
-Nếu có đường ghi trực tiếp vào `order_lines` bỏ qua quy tắc khóa cha, version cha không thể bảo vệ mọi cuộc đua. Khi đó cần sửa kiến trúc, thêm constraint/trigger hoặc áp isolation/locking tương ứng. Kiểm tra số dòng trong transaction cũng không đủ để bảo vệ invariant nhiều hàng nếu không có cơ chế đồng thời phối hợp.
+If any direct write path touches `order_lines` without locking the parent, parent versioning cannot protect against all races. Fix the architecture, add constraints/triggers, or apply corresponding isolation/locking. Counting rows inside a transaction alone does not guard multi-row invariants without coordinated concurrency control.
 
-### 8.2. Mẫu Java JDBC với transaction tường minh
+### 8.2. Java JDBC Pattern with Explicit Transactions
 
 ```java
 import javax.sql.DataSource;
@@ -587,21 +587,21 @@ public final class DraftOrderEditor {
 }
 ```
 
-Code minh họa với PostgreSQL/JDBC và Java có hỗ trợ text block. Trong hệ thống thực cần kiểm tra tenant/user ở đường ghi, constraint đầy đủ, phân loại lỗi HTTP, idempotency, deadlock, timeout và cơ chế phát sự kiện khi sửa đơn.
+The code illustrates PostgreSQL/JDBC and Java with text blocks. Real systems also need tenant/user authorization on write paths, full constraints, HTTP error mapping, idempotency, deadlock/timeout handling, and event emission when orders change.
 
-Nếu `commit()` lỗi do mất kết nối, kết quả có thể **không xác định**: không được khẳng định “dòng chưa bị xóa” chỉ vì client thấy timeout. Việc retry phải đọc lại trạng thái/version và dùng một command ID ổn định nếu thao tác cần idempotency mạnh.
+If `commit()` fails due to connection loss, the outcome is **unknown**: never claim "the line was not deleted" merely because the client saw a timeout. Retries must re-read state/version and use a stable command ID if strong idempotency is required.
 
-### 8.3. Thử sửa một con của cha khác
+### 8.3. Attempting to Modify Another Parent's Child
 
-Một request gửi `orderId=A` nhưng `lineId` thuộc `orderId=B`. Câu `DELETE ... WHERE id = ? AND order_id = ?` sẽ tác động **0 hàng**, và transaction rollback cả việc tăng version của A. Đây là bảo vệ quan trọng trước lỗi logic và nguy cơ truy cập chéo tài nguyên.
+A request sends `orderId=A` with a `lineId` belonging to `orderId=B`. `DELETE ... WHERE id = ? AND order_id = ?` affects **0 rows**, and the transaction rolls back A's version increment too. That guards against logic bugs and cross-resource access risks.
 
-Nếu hệ thống đa tenant, điều kiện `order_id` **chưa đủ** khi ID bị đoán hoặc quyền truy cập chỉ được kiểm tra ở một lớp khác. Hãy thêm điều kiện tenant/owner phù hợp hoặc thiết kế khóa ghép/ràng buộc bảo đảm mọi dòng luôn thuộc đúng tenant.
+In multi-tenant systems, filtering by `order_id` alone is **insufficient** when IDs can be guessed or authorization lives in another layer. Add tenant/owner predicates or design composite keys/constraints ensuring every row stays within the right tenant.
 
-## 9. Xóa cha: khi nào để database cascade, khi nào xóa có chủ đích?
+## 9. Deleting Parents: When to Let Database Cascade vs. Explicit Deletion
 
-### 9.1. Xóa dây chuyền trong một transaction
+### 9.1. Cascading Delete in One Transaction
 
-Với `order_lines.order_id REFERENCES orders(id) ON DELETE CASCADE`:
+With `order_lines.order_id REFERENCES orders(id) ON DELETE CASCADE`:
 
 ```sql
 BEGIN;
@@ -609,31 +609,31 @@ DELETE FROM orders
 WHERE id = :order_id
   AND status = 'DRAFT'
   AND deleted_at IS NULL;
--- Kiểm tra đúng 1 hàng đã xóa.
+-- Verify exactly 1 row deleted.
 COMMIT;
 ```
 
-Database tự xóa các `order_lines` tham chiếu khi xóa cha. Nếu transaction rollback, các xóa chưa commit cũng rollback. Đây là một ưu điểm khi **mọi con được phép xóa cùng cha**.
+The database automatically deletes referencing `order_lines` when deleting the parent. If the transaction rolls back, uncommitted deletes roll back too. This works well when **every child is eligible for deletion alongside the parent**.
 
-Nhưng câu SQL chỉ có điều kiện `status = 'DRAFT'` chưa kiểm tra đầy đủ quyền truy cập hoặc legal hold. Ở hệ thống thật, phải có điều kiện/khóa, kiểm tra quyền, chính sách retention và những ràng buộc khác trước khi cho phép xóa.
+Yet a SQL condition checking only `status = 'DRAFT'` does not verify access permissions or legal holds. Real systems need authorization checks, locks, retention policies, and other guards before permitting deletion.
 
-### 9.2. Xóa rõ từng bước khi có nghĩa vụ nghiệp vụ
+### 9.2. Explicit Multi-Step Deletion When Business Duties Apply
 
-Nếu xóa đơn cần:
+If deleting an order requires:
 
-- Ghi dữ liệu audit tối thiểu.
-- Tạo event xóa cho hệ thống index/cache.
-- Giải phóng reservation tồn kho.
-- Ngừng các job đang xử lý đơn.
-- Kiểm tra child record khác có legal hold.
+- Writing minimal audit data.
+- Creating a deletion event for search indexes/caches.
+- Releasing inventory reservations.
+- Cancelling in-flight jobs processing the order.
+- Checking whether child records carry legal holds.
 
-Thì **chỉ bật cascade không đủ**. Cần một service thực thi nghiệp vụ trong transaction phù hợp và một workflow có trạng thái cho các tác động ngoài database.
+Then **cascade alone is insufficient**. A service must orchestrate business rules inside an appropriate transaction alongside a stateful workflow for side effects outside the database.
 
-Lưu ý việc “giải phóng tồn kho” không phải lúc nào cũng chỉ là tăng `stock.available`: phải dùng khóa idempotency, xác định reservation thực sự còn hiệu lực và bảo vệ cập nhật đồng thời. Không bù tồn kho mỗi khi người dùng bấm xóa đơn nếu việc trừ kho trước đó đã được hoàn tác bởi một bước khác.
+Note that "releasing inventory" is not always just incrementing `stock.available`: use idempotency keys, verify the reservation is genuinely still active, and protect concurrent updates. Never refund inventory on every user delete click if the stock deduction was already reversed by an earlier step.
 
-### 9.3. Khi nào `SET NULL` thích hợp?
+### 9.3. When Is `SET NULL` Appropriate?
 
-Ví dụ một `support_ticket` có thể do một agent phụ trách; khi agent rời công ty, ticket vẫn tồn tại và chờ phân công:
+For example, a `support_ticket` can be assigned to an agent; when the agent leaves the company, the ticket persists awaiting reassignment:
 
 ```sql
 CREATE TABLE support_agents (
@@ -649,24 +649,24 @@ CREATE TABLE support_tickets (
 );
 ```
 
-Xóa agent sẽ đưa `assigned_agent_id` về `NULL`, nếu được phép xóa agent và không có những tham chiếu khác cản trở. Cần quyết định ticket **có được unassigned không**, liệu cần audit agent cũ, và workflow phân công lại.
+Deleting an agent sets `assigned_agent_id` to `NULL` if deleting the agent is allowed and no other references block it. Decide whether tickets **may be unassigned**, whether prior agents require auditing, and how reassignment works.
 
-Nếu lịch sử ticket cần biết ai đã từng xử lý, phải lưu **event/history riêng** với retention và quyền phù hợp. `SET NULL` trên cột hiện tại sẽ làm mất liên kết hiện tại; nó không tự lưu lịch sử.
+If ticket history must show everyone who ever handled it, store a **separate event/history table** with proper retention and permissions. `SET NULL` on the current column clears the current link; it does not preserve history.
 
-### 9.4. `SET DEFAULT` cần đích thật sự hợp lệ
+### 9.4. `SET DEFAULT` Requires a Genuinely Valid Target
 
-Một cấu hình như:
+A definition like:
 
 ```sql
 owner_id UUID NOT NULL DEFAULT '00000000-0000-0000-0000-000000000001'
     REFERENCES owners(id) ON DELETE SET DEFAULT
 ```
 
-chỉ có thể hoạt động đúng nếu bản ghi owner mặc định tồn tại và việc chuyển sở hữu về đó hợp lệ. Tạo “owner mặc định” để lách referential integrity có thể vô tình cấp quyền sai hoặc khiến dữ liệu mất người chịu trách nhiệm. Trong nhiều nghiệp vụ, `RESTRICT` và thao tác phân công lại có kiểm soát tốt hơn.
+only works properly if that default owner row exists and transferring ownership to it is valid. Inventing a "default owner" just to dodge referential integrity can inadvertently grant wrong access or leave data without an accountable owner. In many domains, `RESTRICT` plus controlled reassignment is better.
 
-## 10. Quan hệ nhiều–nhiều: xóa liên kết, không xóa đầu bên kia
+## 10. Many-to-Many: Delete the Link, Not the Other Entity
 
-Một người dùng có thể thuộc nhiều nhóm và một nhóm có nhiều thành viên:
+A user can belong to many groups, and a group has many members:
 
 ```sql
 CREATE TABLE app_users (
@@ -687,9 +687,9 @@ CREATE TABLE memberships (
 );
 ```
 
-Khi xóa một user, các hàng `memberships` của user đó bị xóa. **Nhóm vẫn tồn tại.** Khi xóa nhóm, các hàng membership của nhóm bị xóa; các user không bị xóa.
+Deleting a user deletes that user's `memberships` rows. **The groups remain intact.** Deleting a group deletes that group's membership rows; users are not deleted.
 
-Nếu nghiệp vụ chỉ là “rời nhóm”, thao tác đúng là:
+If the business action is simply "leave group," the right operation is:
 
 ```sql
 DELETE FROM memberships
@@ -697,15 +697,15 @@ WHERE user_id = :user_id
   AND group_id = :group_id;
 ```
 
-Không gọi `entityManager.remove(group)` hay cấu hình `CascadeType.REMOVE` từ `User` sang `Group`. Một mapping `@ManyToMany(cascade = CascadeType.ALL)` rất dễ gây xóa những entity được chia sẻ giữa nhiều user.
+Never call `entityManager.remove(group)` or configure `CascadeType.REMOVE` from `User` to `Group`. Mapping `@ManyToMany(cascade = CascadeType.ALL)` easily wipes out entities shared across many users.
 
-Nếu hàng liên kết chứa trạng thái, vai trò, quyền và lịch sử, nó có thể cần được mô hình hóa thành **entity `Membership` có vòng đời riêng**, chứ không chỉ là bảng nối ẩn.
+If the link row holds status, roles, permissions, and history, model it as a dedicated **`Membership` entity with its own lifecycle**, not a hidden join table.
 
-## 11. Reparenting: chuyển bản ghi con sang cha khác
+## 11. Reparenting: Moving a Child Record to Another Parent
 
-Không phải mọi thay đổi quan hệ đều là thêm/xóa. Một task có thể chuyển từ dự án A sang dự án B; một document có thể chuyển folder.
+Not every relationship change is an add or delete. A task can move from project A to project B; a document can move folders.
 
-Câu lệnh kỹ thuật:
+Technical statement:
 
 ```sql
 UPDATE tasks
@@ -714,22 +714,22 @@ WHERE id = :task_id
   AND project_id = :old_project_id;
 ```
 
-Nhưng các câu hỏi nghiệp vụ gồm:
+Yet the business questions include:
 
-- Con có **được phép chuyển** khi đã hoàn tất hoặc bị khóa không?
-- Quyền của người dùng với cả cha cũ, cha mới và con có được kiểm tra không?
-- Hai cha có thuộc cùng tenant không?
-- Thứ tự/số thứ tự trong cha mới có xung đột unique constraint không?
-- Nếu con có dữ liệu tổng hợp/counter trong cha cũ và mới, cả hai cập nhật có cùng transaction không?
-- Audit/history có cần ghi lại người chuyển, thời điểm và lý do không?
+- Is the child **permitted to move** once completed or locked?
+- Are user permissions checked on the old parent, new parent, and child?
+- Do both parents belong to the same tenant?
+- Does sequence/ordering in the new parent collide with any unique constraint?
+- If the child contributes to aggregate totals/counters on old and new parents, are both updates in the same transaction?
+- Must audit/history record who moved it, when, and why?
 
-Nếu con là giá trị *owned* không có danh tính độc lập, việc chuyển cha có thể không được phép; một use case **sao chép tạo con mới** có khi đúng hơn reparent.
+If the child is an *owned* value lacking independent identity, moving parents may be disallowed; a **"copy to create a new child"** use case may be cleaner than reparenting.
 
-### 11.1. Tránh lỗi chuyển chéo tenant
+### 11.1. Avoiding Cross-Tenant Reparenting Bugs
 
-Giả sử mỗi dự án và task thuộc một tenant. Một FK chỉ theo `project_id` chứng minh dự án tồn tại, nhưng **không tự chứng minh task và project cùng tenant**.
+Suppose each project and task belongs to a tenant. An FK on `project_id` alone proves the project exists, yet **does not prove task and project share the same tenant**.
 
-Có thể bổ sung FK ghép:
+Add a composite FK:
 
 ```sql
 CREATE TABLE tenant_projects (
@@ -751,33 +751,33 @@ CREATE TABLE tenant_tasks (
 );
 ```
 
-FK ghép bảo vệ điều kiện “task chỉ trỏ tới project trong cùng tenant” ở database. Tuy nhiên ứng dụng vẫn phải xác thực/quản lý quyền của người gọi; FK không thay thế authorization.
+The composite FK enforces "tasks only point to projects within the same tenant" in the database. Still authenticate/authorize the caller in the application; FKs do not replace authorization.
 
-## 12. Đồng thời: thêm con trong lúc cha đang bị xóa
+## 12. Concurrency: Adding a Child While the Parent Is Being Deleted
 
-Một lỗi phổ biến là dùng quy trình **đọc rồi hành động**:
+A common mistake is using a **read-then-act** sequence:
 
-1. Transaction A đọc `orders.status = 'DRAFT'`.
-2. Transaction B đánh dấu xóa hoặc xóa đơn.
-3. A thêm `order_lines` vì từng thấy đơn còn hoạt động.
+1. Transaction A reads `orders.status = 'DRAFT'`.
+2. Transaction B soft-deletes or deletes the order.
+3. A inserts `order_lines` because it saw the order active earlier.
 
-### 12.1. Foreign key bảo vệ gì?
+### 12.1. What Does a Foreign Key Protect?
 
-Khi cha bị **hard delete** và transaction con chèn FK mới, database có cơ chế khóa/kiểm tra để không commit một tham chiếu mồ côi. Một thao tác sẽ phải đợi, thất bại hoặc được thực hiện theo thứ tự hợp lệ tùy isolation và timing.
+When the parent is **hard-deleted** and another transaction inserts a new FK child, the database uses locking/checking to prevent committing an orphan reference. One operation waits, fails, or serializes cleanly depending on isolation and timing.
 
-Nhưng FK **không bảo vệ trạng thái soft delete**. Cha vẫn tồn tại, nên A có thể thêm con dưới một đơn đã `deleted_at IS NOT NULL` nếu ứng dụng chỉ kiểm tra trạng thái từ trước.
+However, FKs **do not protect soft-delete state**. The parent row still exists, so A can insert a child under an order whose `deleted_at IS NOT NULL` if the application checked status beforehand.
 
-### 12.2. Một giao thức phối hợp an toàn
+### 12.2. A Safe Coordination Protocol
 
-Với các thao tác sửa aggregate:
+For operations modifying an aggregate:
 
-1. Bắt đầu transaction.
-2. Khóa hoặc cập nhật có điều kiện hàng cha tại nguồn có thẩm quyền.
-3. Kiểm tra trạng thái còn cho phép sửa.
-4. Thêm/sửa/xóa con trong **cùng transaction**.
-5. Commit trước khi trả thành công.
+1. Start a transaction.
+2. Lock or conditionally update the parent row at the authoritative store.
+3. Verify the status still permits modification.
+4. Insert/update/delete children in **the same transaction**.
+5. Commit before returning success.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 BEGIN;
@@ -788,7 +788,7 @@ WHERE id = :order_id
   AND deleted_at IS NULL
 FOR UPDATE;
 
--- Nếu không tìm thấy, hoặc status không còn cho phép sửa: ROLLBACK.
+-- If not found, or status no longer allows editing: ROLLBACK.
 INSERT INTO order_lines
     (id, order_id, line_no, sku, quantity, unit_price)
 VALUES
@@ -797,13 +797,13 @@ VALUES
 COMMIT;
 ```
 
-Nếu mọi writer của con tuân thủ khóa hàng cha trước, transaction soft-delete cũng khóa/ghi cùng hàng cha, hai thao tác được phối hợp. Với concurrency lớn, có thể dùng optimistic version hoặc cơ chế lock thích hợp; quan trọng là **cùng một quy ước trên mọi đường ghi**.
+As long as every child writer locks the parent row first and soft-delete transactions also lock/update the same parent row, the two operations coordinate cleanly. Under high concurrency, optimistic versioning or suitable locking can be used; what matters is **enforcing the same protocol across all write paths**.
 
-Lưu ý `SELECT ... FOR UPDATE` và `DELETE` có thể gây chờ khóa và deadlock nếu nhiều bảng được khóa theo thứ tự khác nhau. Giữ transaction ngắn và thống nhất thứ tự khóa.
+Note that `SELECT ... FOR UPDATE` and `DELETE` can cause lock waits and deadlocks if multiple tables are locked in inconsistent orders. Keep transactions short and standardize lock ordering.
 
-## 13. Cập nhật hoặc xóa cha trong cây nhiều cấp
+## 13. Updating or Deleting Parents in a Multi-Level Tree
 
-Một cây có thể như:
+Consider a hierarchy like:
 
 ```text
 Organization
@@ -813,48 +813,48 @@ Organization
               └─ AttachmentMetadata
 ```
 
-Nếu mọi FK đều `ON DELETE CASCADE`, một câu `DELETE organization` có thể kéo theo xóa số lượng bản ghi rất lớn.
+If every FK uses `ON DELETE CASCADE`, a single `DELETE organization` can trigger deleting an enormous number of records.
 
-**Nguy cơ:**
+**Risks:**
 
-- Một thao tác sai hoặc thiếu điều kiện tenant làm mất dữ liệu phạm vi rộng.
-- Xóa khối lượng lớn tạo tải IO/WAL/lock và tăng độ trễ.
-- Một số nhánh chứa dữ liệu cần giữ riêng, như audit log hoặc tài liệu pháp lý.
-- Object files ở kho bên ngoài không bị xóa cùng transaction; metadata mất nhưng file vẫn còn.
-- Cần kiểm soát quyền và tính khả thi của khôi phục khi thao tác nhầm.
+- One mistaken command or missing tenant filter wipes out massive amounts of data.
+- Mass deletions generate heavy I/O, WAL, lock contention, and latency spikes.
+- Certain subtrees hold data requiring separate retention, such as audit logs or legal documents.
+- Object files in external storage are not deleted within the database transaction; metadata vanishes while files linger.
+- Requires permission checks and feasibility of recovery after accidental deletion.
 
-### 13.1. Chọn ranh giới cascade có chủ đích
+### 13.1. Choosing Cascade Boundaries Deliberately
 
-Có thể cho phép `Project → Task` cascade **chỉ** khi dự án thuộc loại nháp không có nghĩa vụ giữ; hoặc dùng `RESTRICT` để buộc quy trình purge phê duyệt theo từng phần.
+You might allow `Project → Task` cascade **only** for disposable draft projects without retention duties, or use `RESTRICT` to enforce an approved staged purge workflow.
 
-Một chiến lược khác là:
+Another strategy is:
 
-- Đánh dấu cha `DELETING` trong transaction.
-- Ngừng tạo con mới bằng quy tắc trạng thái và khóa.
-- Dọn các loại con theo thứ tự phụ thuộc, từng batch có thể retry.
-- Dọn dữ liệu ngoài DB bằng event/job có idempotency.
-- Cuối cùng xóa cha khi mọi điều kiện đã đạt.
+- Mark the parent `DELETING` inside a transaction.
+- Block new child creation via status rules and locks.
+- Clean up child types in dependency order, in retryable batches.
+- Clean up data outside the DB via idempotent events/jobs.
+- Finally delete the parent once all preconditions are satisfied.
 
-**Đánh đổi:** Workflow nhiều transaction không phải một xóa ACID duy nhất; cần trạng thái trung gian và cơ chế đối soát để hệ thống không phục vụ nửa cũ nửa mới.
+**Trade-off:** A multi-transaction workflow is not a single ACID delete; intermediate states and reconciliation checks are needed so the system never serves half-old, half-new state.
 
-### 13.2. Chu trình và nhiều con đường cascade
+### 13.2. Cycles and Multiple Cascade Paths
 
-Nếu dữ liệu có vòng tham chiếu hoặc nhiều FK cùng trỏ qua các đường khác nhau, thứ tự xóa, deferrable constraint, cascade và trigger có thể phức tạp. Thiết kế cần phân tích chu trình, lựa chọn nơi ngắt bằng `SET NULL`/`RESTRICT` hoặc thực hiện xóa có chủ đích.
+When data contains reference cycles or multiple FKs converging across different paths, delete ordering, deferrable constraints, cascades, and triggers can become complex. Analyze cycles and break them deliberately with `SET NULL`/`RESTRICT`, or perform explicit ordered deletion.
 
-Không thêm cascade cho mọi FK chỉ để câu xóa không báo lỗi. Lỗi FK đôi khi là **tín hiệu rằng hệ thống đang cố xóa dữ liệu còn được sử dụng**.
+Never slap cascade onto every FK merely to silence delete errors. An FK error is often **a signal that the system is trying to delete data that is still in use**.
 
-## 14. Dữ liệu lịch sử, kiểm toán và chính sách giữ dữ liệu
+## 14. Historical Data, Auditing, and Retention Policies
 
-Quan hệ cha–con thường có hai thời điểm rất khác nhau:
+Parent–child relationships often follow two very different timelines:
 
-- **Vòng đời nghiệp vụ:** Đơn từ `DRAFT` sang `CONFIRMED`, rồi `CANCELLED`.
-- **Vòng đời lưu trữ:** Bản ghi hoạt động, lưu kho, đủ điều kiện purge, bị xóa theo chính sách.
+- **Business lifecycle:** Order moves from `DRAFT` to `CONFIRMED`, then `CANCELLED`.
+- **Storage lifecycle:** Record active, archived, eligible for purge, deleted per policy.
 
-Một dòng hàng thuộc đơn nháp có thể xóa được; cùng dòng hàng sau khi xác nhận có thể trở thành chứng từ cần giữ. Một thiết kế chỉ có `ON DELETE CASCADE` không thể tự phân biệt hai trường hợp này.
+A line item in a draft order may be deletable; the exact same line item after confirmation becomes an auditable record that must be kept. A design relying purely on `ON DELETE CASCADE` cannot distinguish these two states on its own.
 
-### 14.1. Soft delete theo aggregate
+### 14.1. Aggregate Soft Delete
 
-Nếu soft delete đơn, có thể giữ lines nhưng mọi query phục vụ người dùng phải bảo đảm không làm lộ hoặc cho sửa đơn đã xóa mềm:
+When soft-deleting an order, you may retain lines while ensuring every user-facing query prevents exposing or modifying soft-deleted orders:
 
 ```sql
 SELECT l.*
@@ -864,30 +864,30 @@ WHERE o.id = :order_id
   AND o.deleted_at IS NULL;
 ```
 
-Không chỉ thêm filter vào một endpoint rồi cho rằng hệ thống đã an toàn. Các query báo cáo, export, job, API theo `line_id` và cache cần quy tắc tương ứng.
+Do not add the filter to just one endpoint and assume the system is safe. Reporting queries, exports, background jobs, `line_id` lookup APIs, and caches all need corresponding rules.
 
-### 14.2. Retention và legal hold
+### 14.2. Retention and Legal Holds
 
-Một yêu cầu xóa có thể bị trì hoãn vì:
+A delete request may need to be deferred because:
 
-- Chứng từ tài chính hoặc hợp đồng còn thời hạn lưu.
-- Đơn đang tranh chấp hoặc điều tra hợp lệ.
-- Một bản ghi con có nghĩa vụ lưu khác cha.
-- Hệ thống đã nhận legal hold và phải ngừng purge.
+- Financial records or contracts are within mandatory retention windows.
+- An order is under dispute or valid investigation.
+- A child record carries a different retention duty than its parent.
+- The system received a legal hold and must halt purging.
 
-Khi đó không được dựa duy nhất vào foreign key hoặc cascade để quyết định xóa. Quy trình purge cần kiểm tra trạng thái giữ và các ràng buộc có thẩm quyền **trước khi xóa**; việc gỡ hold phải có quy trình riêng.
+In such cases, never rely solely on foreign keys or cascades to decide deletion. Purge workflows must check hold flags and authoritative constraints **before deleting**; releasing a hold requires its own controlled process.
 
-**Không nhầm hard delete ở bảng nguồn với xóa mọi bản sao:** dữ liệu còn có thể hiện diện trong cache, search index, read replica, log, backup và object storage theo lịch tương ứng. Cần nêu rõ phạm vi thực thi và thời gian đối soát.
+**Do not confuse hard deletion in the primary table with erasing every copy:** data may remain in caches, search indexes, read replicas, logs, backups, and object storage on their respective schedules. Define execution scope and reconciliation windows explicitly.
 
-### 14.3. Audit và transactional outbox
+### 14.3. Auditing and Transactional Outbox
 
-Nếu phải thông báo việc xóa đơn cho hệ thống tìm kiếm:
+If order deletion must notify a search engine:
 
-1. Trong cùng DB transaction, thực hiện cập nhật/xóa hợp lệ và ghi một hàng `outbox` mô tả sự kiện.
-2. Commit transaction.
-3. Publisher đọc outbox đã commit và gửi sự kiện.
-4. Consumer xóa/điều chỉnh read model, xử lý sự kiện trùng bằng ID hoặc version.
-5. Đối soát event còn tồn đọng và bảo vệ retention của chính outbox.
+1. Inside the same DB transaction, execute the valid update/delete and insert an `outbox` row describing the event.
+2. Commit the transaction.
+3. A publisher reads committed outbox rows and emits events.
+4. Consumers update/remove read models, handling duplicate events via ID or version.
+5. Reconcile backlogged events and manage retention of the outbox table itself.
 
 ```mermaid
 sequenceDiagram
@@ -908,90 +908,90 @@ sequenceDiagram
     W->>D: Mark event delivered
 ```
 
-Nếu database đã commit nhưng publisher chết, sự kiện vẫn còn trong outbox để gửi lại. Nếu gửi thành công nhưng publisher chưa ghi nhận ACK, sự kiện có thể được gửi lặp. **Outbox không mặc nhiên tạo exactly-once delivery**; consumer cần idempotency.
+If the database commits but the publisher crashes, the event stays in the outbox for redelivery. If delivery succeeds before the publisher records acknowledgment, the event can be delivered twice. **Outbox does not provide exactly-once delivery on its own**; consumers must be idempotent.
 
-Audit log phải có **mục đích và thời hạn giữ riêng**, tránh ghi toàn bộ payload nhạy cảm của bản ghi đã xóa vào audit rồi giữ vô hạn.
+Audit logs need **their own purpose and retention period**; avoid copying full sensitive payloads of deleted records into audit logs and keeping them indefinitely.
 
-## 15. Cập nhật đồng thời, khóa và isolation
+## 15. Concurrent Updates, Locks, and Isolation
 
-Tính nguyên tử và tính đúng đắn của quan hệ cần phối hợp nhiều lớp:
+Atomicity and relational correctness require coordinating multiple layers:
 
-| Cơ chế | Bảo vệ điều gì? | Điều không tự bảo vệ |
+| Mechanism | What It Protects | What It Does Not Protect On Its Own |
 |---|---|---|
-| `FOREIGN KEY` | Con không tham chiếu đến cha không tồn tại tại thời điểm kiểm tra có hiệu lực | Cha đã soft delete, quyền nghiệp vụ |
-| `UNIQUE` | Không trùng khóa hoặc tổ hợp thuộc tính | Chuyển trạng thái hợp lệ của cha |
-| `CHECK` | Điều kiện cục bộ trên hàng, ví dụ quantity dương | Tổng invariant trải nhiều hàng |
-| Một DB transaction | All-or-nothing cho các thao tác tham gia | Email, broker, object storage ngoài transaction |
-| `SELECT ... FOR UPDATE` | Điều phối writer theo hàng đã khóa | Writer không tuân thủ giao thức, lỗi quyền |
-| Optimistic version | Phát hiện cập nhật dựa trên version cũ | Đường ghi bỏ qua version, invariant nhiều hàng không bảo vệ |
-| `SERIALIZABLE` | Ngữ nghĩa tương đương lịch thực thi tuần tự theo bảo đảm DBMS | Bất kỳ side effect ngoài DB; cần retry khi serialization failure |
+| `FOREIGN KEY` | Child cannot reference a non-existent parent while constraint is active | Soft-deleted parent, business permissions |
+| `UNIQUE` | No duplicate keys or attribute tuples | Valid parent state transitions |
+| `CHECK` | Row-local conditions, e.g., positive quantity | Multi-row aggregate invariants |
+| Single DB transaction | All-or-nothing across participating SQL ops | Emails, brokers, object storage outside DB |
+| `SELECT ... FOR UPDATE` | Serializes writers touching the locked row | Non-cooperating writers, permission bugs |
+| Optimistic version | Detects updates built on a stale version | Write paths ignoring version, unguarded multi-row invariants |
+| `SERIALIZABLE` | Semantics equivalent to a serial schedule per DBMS guarantees | Any external side effects; requires retry on serialization failure |
 
-Ví dụ, nếu hai admin cùng thay toàn bộ dòng hàng của một đơn, mỗi người dựa trên `version = 8`, chỉ một thao tác cập nhật `orders WHERE version = 8` được phép thành công. Người còn lại phải đọc lại rồi áp dụng quyết định phù hợp.
+For example, if two admins edit all lines of an order concurrently, both starting from `version = 8`, only one `UPDATE orders WHERE version = 8` succeeds. The other must re-read and decide appropriately.
 
-Nếu cả hai chỉnh trực tiếp `order_lines` mà không cập nhật/khóa cha, version cha không có tác dụng. Mức isolation như `READ COMMITTED` cũng không mặc nhiên loại trừ mọi **write skew** ở nhiều hàng; cần thiết kế theo invariant cụ thể.
+If both edit `order_lines` directly without updating/locking the parent, parent versioning does nothing. Isolation levels like `READ COMMITTED` do not automatically prevent multi-row **write skew** either; design for the specific invariants.
 
-## 16. Hiệu năng và vận hành khi thay đổi vòng đời cha–con
+## 16. Performance and Operations When Parent–Child Lifecycles Change
 
-### 16.1. Xóa một cha có nhiều con
+### 16.1. Deleting a Parent with Many Children
 
-Nếu một cha có hàng triệu con, câu `DELETE parent` với cascade có thể:
+If a parent has millions of children, a cascading `DELETE parent` can:
 
-- Tạo nhiều bản ghi log/undo/WAL.
-- Giữ khóa lâu, gây chờ và deadlock với transaction khác.
-- Kích hoạt nhiều trigger/constraint và bảo trì index.
-- Làm chậm replica hoặc mở rộng thời gian vacuum.
-- Gây timeout ứng dụng dù DB tiếp tục xử lý hoặc kết quả commit không rõ.
+- Generate massive undo/redo/WAL log volume.
+- Hold locks for long durations, blocking and deadlocking other transactions.
+- Fire numerous triggers/constraints and index updates.
+- Lag replicas or prolong vacuum cycles.
+- Cause application timeouts while the DB keeps working or leaves commit status ambiguous.
 
-Giải pháp tùy invariant:
+Solutions depend on invariants:
 
-- Chặn thêm con mới bằng trạng thái `DELETING` và giao thức ghi.
-- Xóa theo batch có khóa/idempotency nếu nghiệp vụ chấp nhận trạng thái trung gian.
-- Dùng partition cho dữ liệu có retention cùng điều kiện, **chỉ** khi mọi hàng trong partition đều được phép xóa.
-- Chuyển archive trước khi purge nếu dữ liệu cần giữ.
-- Giám sát lock wait, số con quá hạn, độ dài transaction và replication lag.
+- Block new child creation using a `DELETING` status and write protocol.
+- Delete in idempotent locked batches if the domain tolerates intermediate states.
+- Use partitions for data sharing identical retention terms, **only** when every row in the partition is eligible for deletion.
+- Archive prior to purging if data must be kept.
+- Monitor lock waits, overdue child cleanup counts, transaction duration, and replication lag.
 
-Không chạy purge nhiều triệu hàng chỉ vì một thao tác HTTP có timeout ngắn.
+Never trigger multi-million-row purges synchronously inside a short-timeout HTTP request.
 
-### 16.2. N+1 query và load collection JPA
+### 16.2. N+1 Queries and JPA Collection Loading
 
-Khi xóa cha qua ORM, tùy mapping, provider có thể tải collection rồi phát nhiều câu `DELETE` cho từng con; trong khi database cascade có thể xử lý một câu xóa cha hiệu quả hơn. Nhưng DB cascade **không** kích hoạt mọi callback ORM và có thể khiến persistence context còn giữ dữ liệu cũ.
+When deleting a parent via ORM, depending on mappings, the provider might load the full collection and issue individual `DELETE` statements per child, whereas a DB cascade handles one parent delete efficiently. Yet DB cascade **skips** ORM callbacks and can leave stale entities in persistence contexts.
 
-Cần đo thực tế: số SQL, latency, lock time và hành vi cache, audit. Nếu chọn bulk delete, thiết kế lại cách phát event/cleanup để không mất side effect quan trọng.
+Benchmark empirically: SQL count, latency, lock time, cache behavior, and auditing. If choosing bulk deletes, explicitly design event/cleanup emission so crucial side effects are not dropped.
 
-### 16.3. Index, phân vùng và khóa
+### 16.3. Indexes, Partitioning, and Locks
 
-Một index theo `child.parent_id` thường cần thiết để kiểm tra FK và tìm con. Với hệ đa tenant, có thể cần index ghép theo `(tenant_id, parent_id)`. Chọn index dựa trên điều kiện query, phân phối dữ liệu, chi phí ghi và benchmark.
+An index on `child.parent_id` is usually needed for FK checks and child lookups. In multi-tenant systems, a composite index `(tenant_id, parent_id)` may be warranted. Choose indexes based on query predicates, data distribution, write cost, and benchmarks.
 
-Đừng giữ transaction mở trong lúc gọi API ngoài, gửi email hoặc chờ người dùng xác nhận. Thao tác ngoài DB nên được điều phối sau commit qua workflow bền vững.
+Never keep a database transaction open while calling external APIs, sending emails, or waiting on user confirmation. Coordinate external actions after commit via durable workflows.
 
-## 17. Kiểm thử vòng đời cha–con
+## 17. Testing Parent–Child Lifecycles
 
-Một bộ kiểm thử cần bao phủ **cập nhật**, **xóa**, **cạnh tranh**, **phân quyền**, **rollback** và **khôi phục**.
+A test suite should cover **updates**, **deletes**, **concurrency**, **authorization**, **rollbacks**, and **recovery**.
 
-| Kịch bản | Cách thiết lập | Kết quả cần kiểm chứng |
+| Scenario | Setup | What to Verify |
 |---|---|---|
-| Xóa cha có FK `RESTRICT` | Cha còn con độc lập | Xóa bị từ chối, không mất con |
-| Xóa cha có `CASCADE` | Đơn nháp có nhiều dòng, điều kiện xóa hợp lệ | Cha và các dòng liên quan cùng biến mất sau commit |
-| `CASCADE` rồi rollback | Xóa cha trong transaction, sau đó gây lỗi | Cả cha và con vẫn tồn tại |
-| `SET NULL` | Con cho phép không có cha | Cha mất, con còn và FK thành null |
-| Soft delete cha | Đánh dấu `deleted_at` | Con không bị xóa vật lý; query và quyền cập nhật phù hợp |
-| Bỏ con khỏi collection JPA | Managed parent, `orphanRemoval=true` | Sau flush/commit con được xóa theo mapping; kiểm tra bằng context mới |
-| Bỏ con khỏi collection không orphan removal | Mapping không bật orphan removal | Không tự suy rằng row con đã bị xóa; xem FK/mapping cụ thể |
-| Hai writer sửa lines | Cùng `expectedVersion`, thao tác khác nhau | Một giao dịch bị phát hiện xung đột, tránh lost update |
-| Thêm con trong lúc xóa cha | Chạy hai transaction cạnh tranh | Không có orphan; soft delete không nhận thêm con |
-| Request trỏ con thuộc cha khác | Gửi `lineId` của đơn B trong request của A | Không xóa con B, transaction A rollback |
-| Xóa một đầu many-to-many | User rời nhóm | Chỉ membership mất, nhóm và user còn |
-| Dữ liệu legal hold | Cha/con đủ hạn nhưng đang bị giữ | Purge bị chặn theo phạm vi đã duyệt |
-| Cache/index chậm | Primary commit xóa, worker chưa đồng bộ | Có độ trễ rõ ràng và cơ chế retry/reindex |
-| Restore backup cũ | Bản backup chứa cha/con đã xóa sau mốc chụp | Áp dụng lại quyết định xóa cần thiết trước khi phục vụ |
+| Delete parent with `RESTRICT` FK | Parent has independent children | Deletion rejected; no children lost |
+| Delete parent with `CASCADE` | Eligible draft order with multiple lines | Parent and related lines vanish together after commit |
+| `CASCADE` followed by rollback | Delete parent in transaction, then trigger error | Both parent and children still exist |
+| `SET NULL` | Child permitted without parent | Parent gone, child remains with null FK |
+| Soft-delete parent | Set `deleted_at` | Children not physically deleted; queries and edit rules enforce behavior |
+| Remove child from JPA collection | Managed parent, `orphanRemoval=true` | After flush/commit, child deleted per mapping; verify in fresh context |
+| Remove child without orphan removal | Mapping without orphan removal | Do not assume row deleted; verify actual FK/mapping behavior |
+| Two writers edit lines | Same `expectedVersion`, different edits | One transaction detects conflict, preventing lost update |
+| Add child while deleting parent | Run two concurrent transactions | Zero orphans; soft-deleted parent rejects new children |
+| Request targets another parent's child | Pass order B's `lineId` in order A's request | Order B's child untouched; order A's transaction rolls back |
+| Delete one side of many-to-many | User leaves group | Only membership row deleted; group and user remain |
+| Data under legal hold | Parent/child past retention yet held | Purge blocked within approved scope |
+| Cache/index lag | Primary commits delete, worker lagging | Clear lag bounds and retry/reindex recovery |
+| Restore old backup | Backup contains parent/child deleted later | Reapply required delete decisions before serving |
 
-### 17.1. Kiểm chứng bằng connection hoặc context mới
+### 17.1. Verifying in a New Connection or Persistence Context
 
-Sau khi gọi `entityManager.remove(parent)` hoặc `order.getLines().remove(...)`, đọc lại trong **cùng persistence context** có thể phản ánh object đang được quản lý, không chứng minh commit đã hoàn tất.
+After calling `entityManager.remove(parent)` or `order.getLines().remove(...)`, reading within **the same persistence context** can reflect managed in-memory objects without proving commit succeeded.
 
-Để test persistence, nên đọc qua một transaction/connection mới sau commit. Với rollback, xác nhận cả hàng cha và hàng con còn đúng trạng thái đã commit trước đó.
+To test persistence genuinely, query from a fresh transaction/connection after commit. For rollbacks, verify both parent and child rows retain their previously committed state.
 
-### 17.2. Ví dụ assertion ý tưởng
+### 17.2. Conceptual Assertion Example
 
 ```java
 @Test
@@ -1000,7 +1000,7 @@ void removingDraftOrderRemovesOwnedLines() {
 
     orderService.deleteDraft(orderId);
 
-    // Các query xác minh chạy sau commit bằng context/connection mới.
+    // Verification queries run after commit via a fresh context/connection.
     assertFalse(orderQueries.exists(orderId));
     assertEquals(0L, lineQueries.countByOrder(orderId));
 }
@@ -1017,99 +1017,99 @@ void deletingCustomerWithOrdersIsRejected() {
 }
 ```
 
-Đây chỉ là mẫu test, với fixture/service/query helper cần được triển khai. Nếu `customerService` chọn vô hiệu hóa thay cho hard delete, phải kiểm thử đúng hợp đồng đó thay vì luôn chờ FK violation.
+These are test templates requiring implemented fixtures, services, and query helpers. If `customerService` chooses deactivation instead of hard delete, test that exact contract rather than always expecting an FK violation.
 
-## 18. Sai lầm thường gặp
+## 18. Common Mistakes
 
-**“Có `@OneToMany` thì xóa cha nên xóa con.”** Mapping mô tả quan hệ nhưng không quyết định nghĩa vụ giữ hoặc danh tính độc lập của con.
+**"If there's `@OneToMany`, deleting the parent should delete the children."** Mappings describe structural relationships, not retention duties or independent child identity.
 
-**“`CascadeType.REMOVE` và `ON DELETE CASCADE` là một.”** Một cơ chế thuộc vòng đời ORM, một cơ chế thuộc FK ở database. Native/bulk delete, callback và cache có thể khác.
+**"`CascadeType.REMOVE` and `ON DELETE CASCADE` are the same thing."** One is ORM lifecycle behavior, the other is a database FK constraint. Native/bulk deletes, callbacks, and cache behavior differ.
 
-**“Xóa con khỏi `List` là xóa khỏi database.”** Nếu không có orphan removal hoặc thao tác ghi rõ, việc xóa phần tử trong Java có thể không làm mất row ở database; với mapping bidirectional phải cập nhật đúng phía sở hữu quan hệ.
+**"Removing a child from a `List` deletes it from the database."** Without orphan removal or explicit persistence writes, removing a Java list element may leave the database row intact; in bidirectional mappings, update the owning side too.
 
-**“Soft delete cha sẽ kích hoạt `ON DELETE CASCADE`.”** Không có câu `DELETE` vật lý ở hàng cha thì FK cascade không chạy.
+**"Soft-deleting a parent triggers `ON DELETE CASCADE`."** Without a physical `DELETE` on the parent row, FK cascades do not run.
 
-**“Xóa khách hàng phải xóa tất cả đơn.”** Đơn hàng có thể là chứng từ lịch sử cần giữ; nên định nghĩa rõ deactivate/anonymize/retention thay vì xóa theo cây.
+**"Deleting a customer must delete all their orders."** Orders can be historical records requiring retention; explicitly define deactivation, anonymization, and retention instead of tree-wide deletion.
 
-**“`ON DELETE SET NULL` tự lưu lại cha cũ.”** Nó chỉ đổi FK hiện tại; muốn giữ lịch sử cần dữ liệu audit/assignment history riêng.
+**"`ON DELETE SET NULL` automatically remembers the old parent."** It only clears the current FK; retaining history requires separate audit or assignment-history records.
 
-**“Version cha tự bảo vệ mọi thay đổi ở con.”** Nếu có đường ghi con không kiểm tra/khóa cha, vẫn có race và lost update.
+**"Parent version automatically protects every child edit."** If any child write path skips checking/locking the parent, races and lost updates still happen.
 
-**“Foreign key bảo vệ cả quyền tenant.”** FK đơn giản chỉ xác nhận hàng cha tồn tại; có thể cần khóa ghép theo tenant và authorization ở service.
+**"Foreign keys protect tenant permissions too."** Simple FKs only check parent existence; tenant composite keys and service-layer authorization are needed.
 
-**“Database cascade xóa luôn file, cache, search và backup.”** Chỉ các hàng bị ảnh hưởng trong database theo FK được thực thi; các hệ khác có vòng đời và cơ chế đồng bộ riêng.
+**"Database cascade cleans up files, caches, search, and backups."** Only affected database rows covered by FKs are touched; external stores have separate lifecycles and sync mechanisms.
 
-**“Một lệnh xóa thành công nghĩa là có thể khôi phục dễ dàng.”** Hard delete có thể ảnh hưởng nhiều bảng, log và backup; cần chính sách khôi phục và đánh giá hậu quả trước khi cho phép thao tác.
+**"A successful delete means easy recovery."** Hard deletes can ripple across tables, logs, and backups; establish recovery policies and assess consequences before allowing them.
 
-## 19. Bài tập thực hành
+## 19. Practice Exercises
 
-### Bài tập A — Chọn hành động khóa ngoại
+### Exercise A — Choosing Foreign Key Actions
 
-Cho các quan hệ:
+Given these relationships:
 
-1. `Invoice → InvoiceLine`: hóa đơn đã phát hành phải giữ nguyên.
-2. `DraftForm → DraftField`: field không có ý nghĩa sau khi xóa form nháp.
-3. `SupportTicket → AssignedAgent`: ticket có thể chưa được phân công.
-4. `Product → OrderLine`: đơn đã chốt phải giữ lịch sử sản phẩm.
-5. `User ↔ Group`: liên kết nhiều–nhiều.
+1. `Invoice → InvoiceLine`: issued invoices must stay intact.
+2. `DraftForm → DraftField`: fields have no meaning after deleting a draft form.
+3. `SupportTicket → AssignedAgent`: tickets may be unassigned.
+4. `Product → OrderLine`: confirmed orders must keep product history.
+5. `User ↔ Group`: many-to-many membership.
 
-Hãy chọn `RESTRICT`, `CASCADE`, `SET NULL` hoặc một quy trình nghiệp vụ khác. Giải thích không chỉ theo mô hình quan hệ mà còn theo vòng đời, retention và khả năng khôi phục.
+Choose `RESTRICT`, `CASCADE`, `SET NULL`, or another business workflow. Explain not just structurally, but also regarding lifecycle, retention, and recoverability.
 
-### Bài tập B — PATCH và replace collection
+### Exercise B — PATCH vs. Replace Collection
 
-Đơn nháp có ba dòng A, B, C. Client gửi danh sách chỉ có A (sửa quantity) và D (mới). Hãy mô tả hai kết quả khác nhau nếu API định nghĩa đây là:
+A draft order has three lines: A, B, C. The client sends a list containing only A (updated quantity) and D (new). Describe the two different outcomes if the API defines this as:
 
-- PATCH: chỉ sửa những dòng được nêu.
-- Replace: danh sách là trạng thái đầy đủ mong muốn.
+- PATCH: update only listed lines.
+- Replace: the list is the full desired state.
 
-Thêm `expectedVersion` và quy tắc xử lý nếu dòng C đã được tiến trình khác sửa trước khi client gửi.
+Add `expectedVersion` and specify how to handle the case where line C was edited by another process before the client submitted.
 
-### Bài tập C — Đua giữa soft delete và thêm con
+### Exercise C — Race Between Soft Delete and Child Insertion
 
-Một transaction đọc thấy đơn chưa bị xóa, sau đó một transaction khác đặt `deleted_at`. Transaction đầu vẫn chèn một `order_line` vì FK hợp lệ.
+One transaction sees an order is not deleted, then a second transaction sets `deleted_at`. The first transaction still inserts an `order_line` because the FK remains valid.
 
-Hãy thiết kế giao thức khóa hàng cha hoặc optimistic locking để chặn tình huống này, kể cả khi cùng hệ thống có đường ghi từ batch job.
+Design a parent-row locking or optimistic locking protocol to block this scenario, including when batch jobs write concurrently in the same system.
 
-### Bài tập D — Nhiều tenant
+### Exercise D — Multi-Tenancy
 
-Một tenant A biết `project_id` của tenant B và cố tạo task trỏ đến project đó. Thiết kế ràng buộc FK ghép và cơ chế authorization để vừa ngăn lưu tham chiếu chéo tenant vừa không làm lộ thông tin của tenant B.
+Tenant A knows tenant B's `project_id` and tries creating a task pointing to that project. Design composite FK constraints and authorization checks that both reject cross-tenant references and avoid leaking information about tenant B.
 
-### Bài tập E — Xóa cây nhiều triệu bản ghi
+### Exercise E — Deleting a Multi-Million-Row Tree
 
-Một tổ chức có 10 triệu task và comment. Dữ liệu đã đủ hạn purge nhưng một số dự án đang bị legal hold.
+An organization has 10 million tasks and comments. Data has reached purge eligibility, except several projects are under legal hold.
 
-Hãy so sánh xóa dây chuyền một transaction với workflow `DELETING` theo batch. Thiết kế điều kiện chặn xóa, thứ tự thao tác, event cleanup, metric backlog và khả năng resume sau crash.
+Compare single-transaction cascading delete with a batched `DELETING` workflow. Design deletion blockers, execution ordering, cleanup events, backlog metrics, and crash-resume capability.
 
-### Bài tập F — Xóa vật lý nhưng còn bản sao
+### Exercise F — Physically Deleted Yet Copies Remain
 
-Đơn đã bị xóa ở PostgreSQL, song search index vẫn tìm thấy và file PDF vẫn tải được. Hãy xác định phần nào thuộc cùng DB transaction, phần nào cần outbox/worker và cách xác minh xóa hoàn tất trong phạm vi chính sách.
+An order was deleted in PostgreSQL, yet the search index still returns it and its PDF file can still be downloaded. Identify which steps belong in the DB transaction, which need an outbox/worker, and how to verify deletion completion within policy bounds.
 
-### Gợi ý suy luận
+### Reasoning Guide
 
-Với mỗi bài tập, đi theo chuỗi:
+For each exercise, walk through:
 
-1. **Con thuộc ai?** Nó có danh tính và ý nghĩa độc lập hay chỉ tồn tại cùng cha?
-2. **Dữ liệu đã chốt chưa?** Có trạng thái nghiệp vụ, ràng buộc giữ hoặc legal hold không?
-3. **Hành động trên quan hệ là gì?** Xóa con, giữ con, tách FK, chuyển cha, soft delete hay archive?
-4. **Ai bảo vệ invariant?** DB constraint, transaction, version/lock và authorization ở đâu?
-5. **Hệ ngoài DB xử lý thế nào?** Cache, search, file, broker, backup và audit.
-6. **Kiểm chứng kết quả?** Test commit/rollback, đồng thời, hiệu năng và khôi phục.
+1. **Who owns the child?** Does it have independent identity and meaning, or does it exist solely with the parent?
+2. **Is the data finalized?** Are there business states, retention rules, or legal holds?
+3. **What is the relationship action?** Delete child, keep child, detach FK, reparent, soft delete, or archive?
+4. **Who enforces invariants?** Where do DB constraints, transactions, versions/locks, and authorization sit?
+5. **How are systems outside the DB handled?** Caches, search, files, brokers, backups, and audits.
+6. **How is the outcome verified?** Tests for commit/rollback, concurrency, performance, and recovery.
 
-## 20. Checklist trước khi triển khai
+## 20. Pre-Deployment Checklist
 
-1. Có phân biệt rõ **quan hệ tham chiếu** và **sở hữu vòng đời** cho từng FK không?
-2. Với mỗi cha, đã quyết định hành vi khi **cập nhật trạng thái, cập nhật khóa, soft delete và hard delete** chưa?
-3. Các trường hợp dùng `ON DELETE CASCADE` có bảo đảm mọi con được phép xóa không, kể cả dữ liệu lịch sử?
-4. Những FK dùng `SET NULL` có cho phép null và có ý nghĩa khi con không còn cha không?
-5. Các foreign key và index trên phía con đã được thiết kế/đo theo query và workload chưa?
-6. JPA mapping có phân biệt `cascade`, `orphanRemoval`, phía sở hữu quan hệ và cơ chế DB cascade không?
-7. API cập nhật collection đã xác định PATCH hay replace, ID con, validation và chính sách xóa chưa?
-8. Có kiểm soát optimistic version, lock và mọi đường ghi để tránh thêm/sửa con khi cha đang xóa không?
-9. Có kiểm tra tenant, quyền cập nhật và điều kiện `child.parent_id` trong các thao tác ghi không?
-10. Với nhiều–nhiều, thao tác xóa liên kết có tránh xóa nhầm entity được chia sẻ không?
-11. Chính sách lưu giữ, chứng từ, legal hold và thao tác purge có tách khỏi “bấm xóa” của người dùng không?
-12. Các hệ thống ngoài database được đồng bộ bằng outbox/worker có retry, idempotency và đối soát không?
-13. Xóa lớn có kế hoạch giới hạn lock/WAL, batch, index, monitoring và khả năng resume không?
-14. Đã kiểm thử rollback, concurrency, cache cũ, backup restore và thay đổi schema qua nhiều phiên bản chưa?
+1. Have **reference relationships** and **lifecycle ownership** been clearly separated for every FK?
+2. For each parent, is behavior defined for **status updates, key updates, soft deletes, and hard deletes**?
+3. Where `ON DELETE CASCADE` is used, is every child confirmed eligible for deletion, including historical data?
+4. Do FKs using `SET NULL` allow nulls and make domain sense when detached from a parent?
+5. Have child-side foreign keys and indexes been designed and measured against queries and workloads?
+6. Do JPA mappings properly distinguish `cascade`, `orphanRemoval`, association owning side, and DB cascades?
+7. Do collection-update APIs explicitly specify PATCH vs. replace, child IDs, validation, and deletion rules?
+8. Are optimistic versions, locks, and all write paths coordinated to prevent child edits during parent deletion?
+9. Do write operations verify tenant scope, edit permissions, and `child.parent_id` alignment?
+10. For many-to-many links, do unlink operations avoid deleting shared entities?
+11. Are retention policies, financial records, legal holds, and purge workflows decoupled from a user clicking "delete"?
+12. Do outbox/worker mechanisms syncing external systems implement retries, idempotency, and reconciliation?
+13. Do large deletions plan lock/WAL limits, batching, indexing, monitoring, and resumability?
+14. Have rollbacks, concurrency, stale caches, backup restores, and multi-version schema changes been tested?
 
-**Nguyên tắc cốt lõi:** Vòng đời của bản ghi con phải được quyết định bởi **ý nghĩa nghiệp vụ và quan hệ sở hữu**, rồi mới mã hóa bằng foreign key, JPA mapping và transaction. Chỉ xóa dây chuyền khi con thực sự có thể mất cùng cha; giữ hoặc tách liên kết khi con có giá trị độc lập; và luôn tính đến concurrent updates, retention, quyền truy cập cùng những bản sao tồn tại ngoài database.
+**Core principle:** A child record's lifecycle must be governed by **business semantics and ownership relationships**, then encoded via foreign keys, JPA mappings, and transactions. Cascade-delete only when children truly belong solely to the parent's existence; preserve or detach links when children carry independent value; and always account for concurrent updates, retention, access permissions, and copies outside the database.

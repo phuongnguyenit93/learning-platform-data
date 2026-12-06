@@ -1,46 +1,46 @@
-# Mô hình họ cột (wide-column) và tổ chức dữ liệu theo truy vấn
+# Wide-Column Model and Query-Driven Data Organization
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích mô hình **họ cột (wide-column)** và phân biệt nó với cơ sở dữ liệu quan hệ cũng như kho dữ liệu **lưu trữ dạng cột phục vụ phân tích**.
-2. Thiết kế `partition key` và `clustering key` từ các truy vấn cụ thể, ước lượng kích thước và tải của từng partition.
-3. Xây dựng các bảng đọc theo nhu cầu (query-specific tables), hiểu chi phí nhân bản dữ liệu và xử lý cập nhật giữa các bảng.
-4. Hiện thực một truy vấn có giới hạn trong Java, nhận biết các rủi ro về phân trang, hot partition, nhất quán và xóa dữ liệu.
+1. Explain the **wide-column** model and distinguish it from relational databases as well as **columnar storage for analytics**.
+2. Design `partition key` and `clustering key` from concrete queries, and estimate the size and load of each partition.
+3. Build query-specific read tables, understand data duplication costs, and handle cross-table updates.
+4. Implement a bounded query in Java and recognize risks around pagination, hot partitions, consistency, and data deletion.
 
-Bài học nằm trong phạm vi **DATA_PERSISTENCE_FUNDAMENTALS**: thiết kế ranh giới persistence cho ứng dụng Java, từ mô hình dữ liệu, lược đồ và truy vấn đến kiểm soát đồng thời, lỗi, bảo mật và hiệu năng. Ví dụ dùng **Apache Cassandra/CQL** để minh họa; nguyên tắc thiết kế theo truy vấn cũng hữu ích với ScyllaDB, HBase và Bigtable, nhưng cú pháp, cách sắp xếp khóa và bảo đảm nhất quán giữa các hệ thống này **không hoàn toàn giống nhau**.
+This lesson falls within **DATA_PERSISTENCE_FUNDAMENTALS**: designing persistence boundaries for Java applications, from data models, schemas, and queries to concurrency control, failures, security, and performance. Examples use **Apache Cassandra/CQL**; query-first design principles also carry over to ScyllaDB, HBase, and Bigtable, though syntax, key ordering, and consistency guarantees **are not identical across these systems**.
 
-## 1. Wide-column là gì?
+## 1. What Is Wide-Column?
 
-Mô hình wide-column lưu dữ liệu theo các **hàng thuộc một nhóm/partition**, mỗi hàng có thể gắn với tập cột và khóa riêng. Những hàng gần nhau theo khóa thường được bố trí để truy xuất hiệu quả cùng nhau. Tên gọi *column family* bắt nguồn từ việc các hệ thống này tổ chức cột thành nhóm; trong Cassandra hiện đại, đơn vị người lập trình thao tác là **table**.
+The wide-column model stores data in **rows belonging to a partition/group**, where each row can carry its own set of columns and keys. Rows close in key order are typically arranged for efficient co-retrieval. The term *column family* originated because these systems organize columns into families; in modern Cassandra, the unit developers interact with is a **table**.
 
-Khác biệt quan trọng nằm ở **mục tiêu truy cập**: thay vì chuẩn hóa dữ liệu trước rồi kỳ vọng hệ quản trị tự tìm cách kết hợp bảng để giải quyết các truy vấn mới, thiết kế wide-column thường bắt đầu từ **các câu hỏi ứng dụng sẽ hỏi**, sau đó xây bảng và khóa phục vụ từng kiểu truy vấn. Điều này phù hợp khi cần ghi nhiều, mở rộng theo chiều ngang và truy xuất có mẫu lặp lại, dự đoán được.
+The key difference lies in the **access goal**: rather than normalizing data first and expecting the DBMS to join tables on the fly for arbitrary new queries, wide-column design typically starts from **the questions the application will ask**, then constructs tables and keys tailored to each query pattern. This suits write-heavy workloads, horizontal scaling, and predictable, repetitive access patterns.
 
-| Mô hình | Tổ chức và truy cập nổi bật | Khi thuận lợi | Hạn chế liên quan |
+| Model | Organization and Primary Access | When Favorable | Related Limitations |
 | --- | --- | --- | --- |
-| Quan hệ (ví dụ PostgreSQL) | Bảng, khóa ngoại, JOIN, chỉ mục, giao dịch đa hàng | Truy vấn thay đổi, ràng buộc chặt, nghiệp vụ giao dịch | Mở rộng phân tán có thể phức tạp |
-| Wide-column (ví dụ Cassandra) | Partition theo khóa; các hàng trong partition sắp theo clustering key | Truy vấn theo khóa đã biết, dữ liệu lớn, tải phân tán | JOIN/scan tùy ý bị giới hạn; thường cần bảng nhân bản |
-| Columnar analytics (ví dụ Parquet/ClickHouse) | Giá trị cùng cột được lưu gần nhau để quét, nén và tổng hợp | Phân tích trên nhiều hàng, `GROUP BY`, tổng hợp | Không đồng nghĩa với mô hình wide-column dùng cho truy vấn OLTP |
+| Relational (e.g., PostgreSQL) | Tables, foreign keys, JOINs, indexes, multi-row transactions | Evolving queries, strict constraints, transactional logic | Distributed scaling can be complex |
+| Wide-column (e.g., Cassandra) | Partitioned by key; rows within a partition ordered by clustering key | Known-key queries, large datasets, distributed load | Arbitrary JOINs/scans are restricted; often needs duplicated tables |
+| Columnar analytics (e.g., Parquet/ClickHouse) | Values of the same column stored together for scanning, compression, and aggregation | Multi-row analytics, `GROUP BY`, aggregations | Not synonymous with wide-column models used for OLTP queries |
 
-**Tránh nhầm lẫn:** chữ “column” trong *wide-column* không có nghĩa mọi truy vấn phân tích quét hàng triệu bản ghi sẽ nhanh như một kho dữ liệu columnar.
+**Avoid confusion:** the word "column" in *wide-column* does not mean every analytical query scanning millions of records will be as fast as a columnar data warehouse.
 
-## 2. Cấu trúc khóa trong Cassandra
+## 2. Key Structure in Cassandra
 
-Một bảng Cassandra có **primary key** gồm hai phần:
+A Cassandra table has a **primary key** with two parts:
 
-- **Partition key**: xác định partition logic, dùng để định tuyến dữ liệu đến các node. Partition key có thể là một cột hoặc một bộ nhiều cột.
-- **Clustering columns**: sắp thứ tự các hàng *bên trong một partition*, cho phép đọc theo thứ tự hoặc theo khoảng khóa phù hợp.
+- **Partition key**: identifies the logical partition and routes data to nodes. A partition key can be a single column or a composite tuple of columns.
+- **Clustering columns**: order rows *within a partition*, enabling ordered reads or range queries on keys.
 
-Ví dụ khóa tổng quát:
+General key example:
 
 ```sql
 PRIMARY KEY ((tenant_id, customer_id, order_month), created_at, order_id)
 ```
 
-`(tenant_id, customer_id, order_month)` là **partition key kết hợp**; `created_at` và `order_id` là hai **clustering columns**. Cần phân biệt hai cặp ngoặc: cặp ngoặc trong cùng gom các thành phần của partition key, không chỉ là ký hiệu trang trí.
+`(tenant_id, customer_id, order_month)` is a **composite partition key**; `created_at` and `order_id` are two **clustering columns**. Notice the nested parentheses: the inner parentheses group the components of the partition key—they are not decorative.
 
-Minh họa dữ liệu đơn hàng của một khách trong tháng:
+Illustration of a customer's orders for a month:
 
 ```text
 Partition key = (shop-a, customer-42, 2026-11)
@@ -54,36 +54,36 @@ Partition key = (shop-a, customer-42, 2026-10)
     ...
 ```
 
-Sơ đồ chỉ diễn giải thứ tự logic. Cassandra phân bố bản sao và dữ liệu vật lý theo cấu hình cụm; không suy ra rằng mọi partition nằm duy nhất trên một máy. Mỗi truy vấn có đủ partition key sẽ giúp hệ thống xác định nơi đọc trực tiếp, hạn chế quét dữ liệu không liên quan.
+This diagram illustrates logical ordering only. Cassandra distributes replicas and physical data according to cluster configuration; never infer that every partition resides exclusively on a single machine. Queries supplying the full partition key allow the system to locate data directly without scanning unrelated partitions.
 
-Với các hệ như HBase hay Bigtable, cần chuyển nguyên tắc này sang **row key và thứ tự từ điển của row key**; đừng bê nguyên cú pháp primary key của Cassandra sang các hệ đó.
+For systems like HBase or Bigtable, translate this principle to **row keys and lexicographical row-key ordering**; do not copy Cassandra primary key syntax verbatim to those systems.
 
-## 3. Bắt đầu từ truy vấn, không bắt đầu từ bảng thực thể
+## 3. Start from Queries, Not Entity Tables
 
-Xét dịch vụ quản lý đơn hàng Java của nhiều cửa hàng. Giao diện cần ba thao tác:
+Consider a multi-store Java order management service. The UI requires three operations:
 
-| Mã | Nhu cầu đọc | Tần suất và mục tiêu | Thiết kế phù hợp |
+| ID | Read Need | Frequency and Goal | Suitable Design |
 | --- | --- | --- | --- |
-| Q1 | Xem 20 đơn mới nhất của một khách trong một tháng | Rất thường xuyên, độ trễ thấp | `orders_by_customer_month` |
-| Q2 | Xem chi tiết một đơn theo mã đơn | Thường xuyên, trả về đúng một đơn | `orders_by_id` |
-| Q3 | Liệt kê tất cả đơn `PAID` trong ngày của một cửa hàng | Dùng cho xử lý vận hành | Cần bảng đọc riêng theo `(tenant, status, day)`, luồng sự kiện hoặc hệ tìm kiếm phù hợp |
+| Q1 | View a customer's 20 newest orders in a month | Very frequent, low latency | `orders_by_customer_month` |
+| Q2 | View order details by order ID | Frequent, returns one order | `orders_by_id` |
+| Q3 | List all `PAID` orders for a store on a given day | Operational processing | Dedicated read table by `(tenant, status, day)`, event stream, or search engine |
 
-Cùng một đơn có thể xuất hiện ở nhiều bảng. Đây là **denormalization có chủ đích** để giảm phép kết hợp và truy vấn quét toàn cục. Đổi lại, mọi bản sao cần quy tắc cập nhật, kiểm tra sai lệch và chiến lược phục hồi.
+The same order may appear in multiple tables. This is **intentional denormalization** to avoid joins and global scans. In return, every replica table needs update rules, drift checks, and a recovery strategy.
 
-Một quy trình thiết kế có thể lặp lại:
+A repeatable design workflow:
 
-1. Ghi rõ truy vấn: điều kiện lọc, thứ tự, số bản ghi trả về, SLA và tần suất.
-2. Chọn partition key từ những điều kiện ứng dụng **luôn biết khi truy vấn**, đồng thời kiểm tra phân bố tải.
-3. Chọn clustering key cho thứ tự/điều kiện khoảng thường dùng **trong partition**.
-4. Đặt các cột cần trả về ngay trong bảng đọc; tránh dựa vào JOIN phía máy chủ.
-5. Ước lượng số hàng, số byte và số thao tác trên mỗi partition theo thời gian; quyết định có cần *time bucket* hay chia nhóm.
-6. Thiết kế đường ghi, cập nhật, xóa, phân trang và sửa lệch giữa các bảng trước khi chốt schema.
+1. Specify each query: filters, sort order, row limit, SLA, and frequency.
+2. Pick the partition key from predicates the application **always knows at query time**, while checking load distribution.
+3. Pick clustering keys for ordering/range filters commonly used **within a partition**.
+4. Include needed return columns directly in the read table; avoid server-side JOINs.
+5. Estimate rows, bytes, and operations per partition over time; decide whether a *time bucket* or grouping is required.
+6. Design write, update, delete, pagination, and cross-table reconciliation paths before finalizing the schema.
 
-## 4. Lược đồ phục vụ hai truy vấn chính
+## 4. Schema Serving Two Core Queries
 
-Dưới đây là CQL minh họa cho Cassandra. `order_month` là chuỗi dạng `YYYY-MM` tính thống nhất theo **UTC**; ứng dụng phải chuyển thời gian sang UTC trước khi xác định bucket.
+Below is illustrative CQL for Cassandra. `order_month` is a `YYYY-MM` string computed consistently in **UTC**; the application must convert timestamps to UTC before deriving the bucket.
 
-### Q1 — Lịch sử đơn hàng theo khách và tháng
+### Q1 — Order History by Customer and Month
 
 ```sql
 CREATE TABLE orders_by_customer_month (
@@ -100,7 +100,7 @@ CREATE TABLE orders_by_customer_month (
 ) WITH CLUSTERING ORDER BY (created_at DESC, order_id DESC);
 ```
 
-Truy vấn:
+Query:
 
 ```sql
 SELECT order_id, created_at, status, amount, currency
@@ -111,17 +111,17 @@ WHERE tenant_id = ?
 LIMIT 20;
 ```
 
-Điểm cần đọc từ lược đồ:
+Key takeaways from the schema:
 
-- `tenant_id` nằm trong khóa để các truy vấn có phạm vi cửa hàng rõ ràng, nhưng **không thay thế** kiểm tra quyền truy cập ở tầng ứng dụng.
-- `customer_id` giúp thao tác tìm lịch sử của đúng khách.
-- `order_month` giới hạn partition theo thời gian để lịch sử nhiều năm không dồn vào một partition tăng mãi.
-- `created_at DESC` tối ưu truy vấn mới nhất trước; `order_id` phân biệt hai đơn có cùng thời điểm tạo.
-- `LIMIT 20` chặn số hàng trả về; bản thân nó **không cứu được** một truy vấn phải lọc toàn bảng.
+- `tenant_id` is in the key to scope queries cleanly per store, though it **does not replace** application-layer authorization checks.
+- `customer_id` narrows history to the right customer.
+- `order_month` bounds partitions by time so years of history do not accumulate into an ever-growing partition.
+- `created_at DESC` optimizes newest-first reads; `order_id` disambiguates two orders sharing the same timestamp.
+- `LIMIT 20` caps returned rows; by itself, it **cannot rescue** a query that must filter across the entire table.
 
-Với một màn hình hiển thị nhiều tháng, dịch vụ có thể đọc tháng hiện tại, sau đó lần lượt đọc các tháng trước đến khi đủ số đơn. Không thể giả định một `ORDER BY` toàn cục hoạt động qua nhiều partition.
+For a screen spanning multiple months, the service can query the current month and then walk prior months until enough orders are gathered. Do not assume a global `ORDER BY` works across multiple partitions.
 
-### Q2 — Tra cứu chi tiết theo mã đơn
+### Q2 — Detail Lookup by Order ID
 
 ```sql
 CREATE TABLE orders_by_id (
@@ -144,17 +144,17 @@ WHERE tenant_id = ?
   AND order_id = ?;
 ```
 
-Bảng Q2 lặp lại thông tin từ Q1. Nếu chỉ có bảng Q1, yêu cầu “tra cứu đơn theo mã” sẽ thiếu `customer_id` và `order_month` để định tuyến partition. Cassandra không tự tạo một đường truy vấn hiệu quả chỉ vì `order_id` có mặt trong bảng.
+Table Q2 duplicates data from Q1. With only table Q1, "look up order by ID" lacks `customer_id` and `order_month` to route to the partition. Cassandra does not automatically provide an efficient lookup path merely because `order_id` exists in a table.
 
-**Đừng mặc định thêm `ALLOW FILTERING`** để giải quyết mẫu truy vấn thiếu khóa. Lọc sau khi đọc trên lượng dữ liệu lớn có thể tạo độ trễ khó dự đoán. Secondary index và materialized view có chỗ dùng riêng, phụ thuộc phiên bản, phân bố giá trị và tải thực tế; cần đo đạc trước khi chọn thay cho một bảng đọc được thiết kế rõ ràng.
+**Do not blindly add `ALLOW FILTERING`** to work around missing key predicates. Post-read filtering at large scale produces unpredictable latency. Secondary indexes and materialized views have narrow applicability depending on version, cardinality, and real load; benchmark before choosing them over a dedicated read table.
 
-### Nếu có thêm Q3
+### Adding Q3
 
-Một bảng `orders_by_status_day` với partition key chẳng hạn `(tenant_id, status, order_day)` và clustering `(created_at, order_id)` có thể phục vụ liệt kê đơn theo trạng thái/ngày. Tuy nhiên, trạng thái thay đổi từ `PAID` sang `SHIPPED` đòi hỏi **loại bỏ bản chiếu cũ** và ghi bản chiếu mới. Với nhu cầu tổng hợp hoặc tìm kiếm linh hoạt, một hệ phân tích/tìm kiếm xây từ sự kiện có thể phù hợp hơn duy trì quá nhiều bảng Cassandra.
+A table `orders_by_status_day` with partition key `(tenant_id, status, order_day)` and clustering `(created_at, order_id)` can list orders by status/day. However, changing status from `PAID` to `SHIPPED` requires **removing the old projection row** and writing the new one. For flexible aggregation or search, an event-driven analytics/search store may fit better than maintaining excessive Cassandra tables.
 
-## 5. Triển khai truy vấn trong Java
+## 5. Implementing Queries in Java
 
-Ví dụ sau dùng API của **Apache Cassandra Java Driver 4.x**. Một `CqlSession` do ứng dụng tạo và quản lý vòng đời được truyền vào repository. `PreparedStatement` chuẩn bị một lần và tái sử dụng; giới hạn bản ghi được kiểm tra ở tầng dịch vụ.
+The following example uses the **Apache Cassandra Java Driver 4.x** API. A lifecycle-managed `CqlSession` is injected into the repository. `PreparedStatement` is prepared once and reused; record limits are validated in the service layer.
 
 ```java
 import java.math.BigDecimal;
@@ -212,20 +212,20 @@ public final class OrderHistoryRepository {
 }
 ```
 
-Ví dụ giả định bảng đã được tạo, keyspace được cấu hình cho session và đầu vào đã vượt qua kiểm tra danh tính/ủy quyền ở lớp phía trên. `YearMonth.toString()` tạo chuỗi `YYYY-MM` phù hợp với quy ước bucket; khi tính tháng từ `Instant`, dùng `YearMonth.from(instant.atZone(ZoneOffset.UTC))` để tránh một đơn rơi vào hai bucket khác nhau do múi giờ.
+This example assumes tables exist, the session keyspace is configured, and inputs passed identity/authorization checks upstream. `YearMonth.toString()` formats `YYYY-MM` matching the bucket convention; when deriving the month from an `Instant`, use `YearMonth.from(instant.atZone(ZoneOffset.UTC))` so timezone differences never split one order across two buckets.
 
-Cần phân biệt **`LIMIT`** và **phân trang**: `LIMIT` giới hạn số hàng của truy vấn này; khi trả danh sách dài hơn, driver có thể lấy các trang dữ liệu từ Cassandra. API thực tế cần cursor/paging state, mức giới hạn mỗi trang và cách xử lý hết một tháng rồi chuyển tháng. Không nên dùng phân trang bằng `OFFSET` như SQL quan hệ; Cassandra không hỗ trợ kiểu phân trang ngẫu nhiên này theo cách thông thường. Khi dữ liệu được ghi mới liên tục, ứng dụng cũng cần xác định quy tắc ổn định thứ tự và tránh hiển thị trùng/bỏ sót qua các trang.
+Distinguish **`LIMIT`** from **pagination**: `LIMIT` caps rows for this query; for longer lists, the driver fetches pages via Cassandra paging state. Production APIs need a cursor/paging state, per-page bounds, and logic to transition across months. Do not use `OFFSET`-style pagination as in relational SQL; Cassandra does not support random-offset skipping efficiently. When new writes arrive continuously, define stable ordering rules to prevent duplicates or skipped rows across pages.
 
-## 6. Ghi dữ liệu và nhất quán giữa các bảng
+## 6. Writing Data and Cross-Table Consistency
 
-Khi tạo đơn, ứng dụng cần:
+When creating an order, the application must:
 
-1. Sinh `order_id` ổn định và tính `order_month` từ `created_at`.
-2. Ghi thông tin đơn ở `orders_by_id`.
-3. Cập nhật bản chiếu tương ứng ở `orders_by_customer_month`.
-4. Đảm bảo lỗi giữa hai lần ghi được phát hiện, thử lại và hòa giải.
+1. Generate a stable `order_id` and compute `order_month` from `created_at`.
+2. Write order details to `orders_by_id`.
+3. Update the corresponding projection in `orders_by_customer_month`.
+4. Ensure failures between the two writes are detected, retried, and reconciled.
 
-Hai lệnh CQL dạng khái niệm:
+Two conceptual CQL statements:
 
 ```sql
 INSERT INTO orders_by_id (
@@ -239,69 +239,69 @@ INSERT INTO orders_by_customer_month (
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?);
 ```
 
-Đừng xem hai bảng đọc như hai thực thể độc lập cùng “sở hữu” chân lý. Chọn **nguồn dữ liệu có thẩm quyền**, rồi quyết định cách xây và sửa bản chiếu: ví dụ ghi trạng thái đơn vào nguồn có thẩm quyền, phát sự kiện qua kênh bền vững, consumer cập nhật bảng lịch sử bằng khóa định danh ổn định và chạy tác vụ reconciliation nếu thiếu bản ghi. Cấu trúc đó chấp nhận khả năng **bản chiếu tạm thời chậm hơn** nguồn chính.
+Never treat two read tables as independent entities that both "own" truth. Choose an **authoritative source**, then decide how projections are built and repaired: e.g., write order state to the authoritative source, emit events over a durable channel, let consumers upsert the history table by stable ID, and run reconciliation jobs for missing rows. That design accepts **projections temporarily lagging** behind the source.
 
-Cassandra hỗ trợ batch và các mức consistency khác nhau nhưng **batch đa partition không tương đương giao dịch SQL có isolation và rollback toàn bộ**. Không nên dùng batch lớn để gom các ghi không liên quan với kỳ vọng tăng throughput. Khi cần điều kiện “chỉ ghi nếu chưa tồn tại”, có thể nghiên cứu **lightweight transaction (LWT)** như `IF NOT EXISTS` và đánh đổi độ trễ; không tự động áp dụng LWT cho mọi ghi.
+Cassandra offers batches and tunable consistency levels, yet **multi-partition batches are not equivalent to SQL transactions with full isolation and rollback**. Do not use large batches over unrelated partitions expecting higher throughput. When needing "insert only if absent", evaluate **lightweight transactions (LWT)** such as `IF NOT EXISTS` and their latency trade-offs; do not enable LWT indiscriminately on every write.
 
-Đối với Java, repository nên phân biệt lỗi tạm thời có thể retry với lỗi dữ liệu/ủy quyền không được retry vô hạn. Khóa chính cố định giúp việc ghi lại cùng một bản ghi dễ kiểm soát hơn; nếu dữ liệu thay đổi giữa các lần retry, cần chính sách phiên bản, thời điểm ghi hoặc thứ tự sự kiện rõ ràng.
+In Java, repositories should separate transient retryable errors from data/authorization errors that must not retry forever. Fixed primary keys make idempotent rewrites easier to control; if data mutates across retries, enforce explicit versioning, write timestamps, or event ordering rules.
 
-## 7. Kích thước partition và phân bố tải
+## 7. Partition Size and Load Distribution
 
-Chọn partition key chỉ theo độ thuận tiện của `WHERE` là chưa đủ. Phải xem **số lượng hàng** và **mức tập trung truy cập**:
+Choosing a partition key solely for `WHERE` convenience is insufficient. You must examine **row count** and **access concentration**:
 
-- **Partition quá lớn**: một khách có hàng triệu đơn trong một partition nhiều năm; compaction, đọc và thao tác quản trị tốn kém.
-- **Hot partition**: một cửa hàng/khách có lưu lượng cực lớn; thêm node không tự chia đều các request đều đánh vào cùng một khóa partition.
-- **Partition quá nhỏ hoặc bucket quá mịn**: ứng dụng phải đọc rất nhiều partition cho một màn hình; tăng vòng truy vấn và chi phí kết hợp kết quả.
-- **Khóa phân bố lệch**: partition theo `status` với vài giá trị như `PAID`, `NEW` có thể tạo các điểm nóng ngay cả khi số khách lớn.
+- **Oversized partition**: one customer accumulates millions of orders over years in a single partition; compaction, reads, and maintenance become costly.
+- **Hot partition**: one store/customer gets massive traffic; adding cluster nodes does not split requests hitting the exact same partition key.
+- **Tiny partitions or overly fine buckets**: the application must read dozens of partitions for one screen; query round trips and merge overhead spike.
+- **Skewed keys**: partitioning by `status` with a few values like `PAID` and `NEW` creates hotspots even with many customers.
 
-Ví dụ ước lượng: nếu một khách có **10.000 đơn/tháng**, dữ liệu thực lưu trong bảng lịch sử trung bình **1 KiB/đơn** thì riêng dữ liệu hàng đã khoảng **10 MiB/partition**, chưa kể metadata và chi phí lưu trữ. Nếu khách có lưu lượng gấp 100 lần, bucket tháng có thể không còn hợp lý. Khi đó xem xét bucket theo ngày, theo shard xác định hoặc tách đường đọc, nhưng phải tính cách ứng dụng tìm và ghép kết quả.
+Sample estimate: if a customer places **10,000 orders/month** and each row in the history table averages **1 KiB/order**, raw row data alone is ~**10 MiB/partition**, excluding metadata and storage overhead. If a customer has 100× that volume, monthly buckets stop working. Consider daily buckets, deterministic sharding, or separate read paths—accounting for how the application queries and merges results.
 
-Thiết kế cần dựa vào phân bố thực tế: số hàng/partition ở p50 và p99, kích thước partition, throughput theo khóa, p95/p99 latency, tombstone, timeout và lượng dữ liệu compaction. Không có một kích thước partition “đúng” cho mọi hệ và workload.
+Base design on actual distributions: p50 and p99 rows/partition, partition byte sizes, per-key throughput, p95/p99 latency, tombstones, timeouts, and compaction overhead. No single partition size is "right" for all systems and workloads.
 
-## 8. Hạn chế truy vấn và những bẫy phổ biến
+## 8. Query Limitations and Common Pitfalls
 
-| Bẫy | Vì sao gây vấn đề | Cách xử lý |
+| Pitfall | Why It Causes Problems | Mitigation |
 | --- | --- | --- |
-| “Tạo bảng đơn hàng như SQL rồi muốn hỏi gì cũng được” | Truy vấn thiếu partition key có thể phải quét/lọc tốn kém | Liệt kê access patterns trước khi chốt khóa |
-| “Chỉ dùng `customer_id` làm partition key” | Lịch sử vô hạn gây partition lớn | Thêm bucket thời gian phù hợp |
-| “Partition theo `status`” | Ít giá trị, tải dễ dồn vào một khóa | Kết hợp khóa và thời gian, cân nhắc phân tán |
-| “Dùng `ALLOW FILTERING` cho tìm kiếm toàn hệ thống” | Tăng lượng dữ liệu phải đọc, độ trễ khó đoán | Bảng đọc riêng hoặc hệ tìm kiếm/phân tích |
-| “Đọc xong cập nhật hai bảng là đã giao dịch” | Lỗi mạng có thể tạo trạng thái lệch | Nguồn thẩm quyền, retry, sự kiện và reconciliation |
-| “`DELETE`/TTL luôn rẻ” | Tombstone có thể ảnh hưởng truy vấn và compaction | Chính sách giữ dữ liệu, thiết kế TTL và theo dõi tombstone |
-| “`COUNT(*)` là thống kê tức thì” | Đếm toàn bộ dữ liệu lớn có thể rất tốn kém | Dùng số liệu tổng hợp/đếm được duy trì riêng |
-| “Đọc theo mọi thứ tự đều hiệu quả” | Sắp xếp phụ thuộc clustering key trong partition | Chọn thứ tự từ truy vấn ngay khi thiết kế |
+| "Create an orders table like SQL and query anything" | Queries missing the partition key trigger costly scans/filtering | Enumerate access patterns before finalizing keys |
+| "Use only `customer_id` as partition key" | Unbounded history yields huge partitions | Add an appropriate time bucket |
+| "Partition by `status`" | Low cardinality funnels load onto one key | Combine keys and time; consider sharding |
+| "Use `ALLOW FILTERING` for system-wide search" | Drives up bytes read and unpredictable latency | Dedicated read table or search/analytics engine |
+| "Updating two tables sequentially is transactional" | Network failures leave tables out of sync | Authoritative source, retries, events, and reconciliation |
+| "`DELETE`/TTL is always cheap" | Tombstones degrade reads and compaction | Define retention, TTL design, and tombstone monitoring |
+| "`COUNT(*)` is an instant statistic" | Counting large datasets can be very expensive | Maintain separate counters/aggregates |
+| "Reading in any sort order is fast" | Ordering relies on clustering keys inside a partition | Design clustering order from queries upfront |
 
-Bổ sung về vòng đời dữ liệu: với thông tin đơn hàng cần đối soát tài chính, **không bật TTL tùy tiện**. TTL và xóa tạo tombstone theo cơ chế lưu trữ của Cassandra; việc giữ/xóa dữ liệu phải phù hợp yêu cầu nghiệp vụ, sao lưu, khôi phục và chính sách pháp lý. Với thông tin nhạy cảm, mã hóa trên đường truyền và khi lưu, phân quyền theo tenant, kiểm tra tham số và hạn chế dữ liệu ghi vào log là trách nhiệm của cả hệ thống Java lẫn kho lưu trữ.
+Regarding data lifecycle: for order records needed for financial reconciliation, **never enable TTL arbitrarily**. Deletions and TTLs generate tombstones in Cassandra's storage engine; retention/deletion must align with business rules, backups, recovery, and legal requirements. For sensitive data, encrypting in transit and at rest, enforcing tenant authorization, binding parameters, and avoiding sensitive log dumps are shared responsibilities of Java and the store.
 
-## 9. Khi nào nên chọn wide-column?
+## 9. When to Choose Wide-Column?
 
-**Phù hợp** khi dữ liệu có quy mô lớn, cần nhiều ghi, mẫu truy vấn ổn định, truy cập có khóa định tuyến rõ, chấp nhận nhân bản dữ liệu và có khả năng vận hành cụm phân tán. Ví dụ: chuỗi sự kiện theo thiết bị và khoảng thời gian, lịch sử hoạt động của một tài khoản, bản ghi đo lường theo cảm biến và ngày.
+**A good fit** when scale is large, write volume is high, query patterns are stable, lookups use known routing keys, data duplication is acceptable, and the team can operate a distributed cluster. Examples: device event series by time range, account activity history, sensor readings by device and day.
 
-**Cần cân nhắc lựa chọn khác** khi nghiệp vụ lệ thuộc JOIN tùy ý, báo cáo phân tích ad hoc, giao dịch đa thực thể với ràng buộc mạnh, hoặc dữ liệu nhỏ mà chi phí duy trì các bảng đọc và cụm phân tán vượt lợi ích. Một ứng dụng Java có thể dùng cơ sở dữ liệu quan hệ làm nguồn nghiệp vụ, wide-column làm bảng đọc có tải lớn và kho phân tích cho truy vấn tổng hợp; khi đó phải thiết kế luồng đồng bộ và trách nhiệm dữ liệu rõ ràng.
+**Consider alternatives** when business logic depends on ad hoc JOINs, exploratory analytics, multi-entity transactions with strict invariants, or when small data sizes make the cost of maintaining read tables and distributed clusters outweigh benefits. A Java system may keep a relational DB as the transactional source, wide-column for high-load operational reads, and an analytics store for aggregations—requiring clear sync pipelines and data ownership.
 
-## 10. Bài tập áp dụng và tự kiểm tra
+## 10. Applied Exercise and Self-Check
 
-**Tình huống:** nền tảng IoT nhận 2.000 điểm đo/phút từ một thiết bị, cần truy vấn 100 điểm đo gần nhất và xem dữ liệu trong một giờ xác định. Đề xuất đầu tiên là:
+**Scenario:** an IoT platform ingests 2,000 measurements/minute from a device, needs the latest 100 readings, and displays data for a given hour. Initial proposal:
 
 ```sql
 PRIMARY KEY (device_id, measured_at)
 ```
 
-Hãy trả lời:
+Answer:
 
-1. `device_id` có thể tạo vấn đề gì sau nhiều tháng? Nếu thiết bị rất nhiều nhưng phần lớn ít dữ liệu, phân bố tải thay đổi ra sao?
-2. Bạn sẽ bổ sung bucket giờ/ngày vào partition key thế nào, và vì sao phải biết đặc tính đọc trước khi chọn?
-3. Muốn tìm “mọi thiết bị có nhiệt độ > 70°C” thì bảng đo theo thiết bị đã đủ chưa?
-4. Khi sự kiện đến trễ, bản ghi cũ có thể làm thay đổi trang kết quả “mới nhất” thế nào? Cần quy tắc gì ở client?
+1. What problems can `device_id` cause after several months? If there are many devices where most emit little data, how does load distribution shift?
+2. How would you add an hour/day bucket to the partition key, and why must you understand read patterns before choosing?
+3. To find "all devices with temperature > 70°C", is the per-device readings table sufficient?
+4. When late events arrive, how can older records alter "latest" result pages? What client rules are needed?
 
-**Gợi ý đối chiếu:** khóa `device_id` đơn lẻ khiến partition tích lũy dài hạn; thêm `(device_id, day_bucket)` hoặc `(device_id, hour_bucket)` và `measured_at DESC` giúp giới hạn phạm vi, nhưng bucket giờ làm tăng số partition phải đọc khi xem nhiều giờ. Câu hỏi tìm toàn bộ thiết bị vượt ngưỡng đòi hỏi bản chiếu theo cảnh báo, hệ xử lý luồng hoặc chỉ mục phù hợp; không nên quét mọi partition để cảnh báo thời gian thực. Đọc trang liên tiếp cần sắp xếp ổn định theo thời gian và một khóa phụ duy nhất, cùng chiến lược cursor/paging state rõ ràng.
+**Reference notes:** a lone `device_id` partition grows unboundedly over time; adding `(device_id, day_bucket)` or `(device_id, hour_bucket)` with `measured_at DESC` bounds partitions, though hourly buckets require reading more partitions when viewing multi-hour ranges. Finding all devices exceeding a threshold requires an alert projection, stream processor, or dedicated index rather than scanning every partition in real time. Sequential pagination requires deterministic ordering by timestamp plus a unique tie-breaker key, along with a clear cursor/paging state strategy.
 
-**Checklist trước khi đưa thiết kế vào hệ thống:**
+**Pre-production design checklist:**
 
-- Mỗi API đọc có `WHERE` tương thích với khóa và thứ tự lưu trữ.
-- Phân bố kích thước/tải partition đã được ước lượng theo dữ liệu tăng trưởng và khách lớn nhất.
-- Mọi bảng nhân bản có nguồn dữ liệu thẩm quyền, cơ chế cập nhật, retry và sửa lệch.
-- Giới hạn truy vấn, phân trang, timeout và consistency được kiểm tra dưới tải đại diện.
-- Có kế hoạch cho schema evolution, giám sát, bảo mật, giữ/xóa và khôi phục dữ liệu.
+- Every read API has a `WHERE` clause matching the partition/clustering keys and sort order.
+- Partition size/load distribution is estimated using growth projections and largest customers.
+- Every duplicated table has an authoritative source, update pipeline, retry logic, and reconciliation.
+- Query bounds, pagination, timeouts, and consistency levels are tested under representative load.
+- Plans exist for schema evolution, monitoring, security, retention/deletion, and recovery.
 
-Điều quyết định trong mô hình wide-column là **thiết kế dữ liệu từ truy vấn và hành vi tải thực tế**. Lược đồ tốt cho phép ứng dụng Java tìm đến đúng partition và đọc đúng dải hàng cần thiết, đồng thời kiểm soát được chi phí nhân bản, tăng trưởng và nhất quán khi dữ liệu thay đổi.
+The decisive principle in the wide-column model is **modeling data from queries and real load behavior**. A sound schema enables Java applications to hit the right partition and read the exact row slice needed while keeping duplication, growth, and update consistency under control.

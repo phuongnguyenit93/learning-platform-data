@@ -1,64 +1,64 @@
-# Nhận diện vòng lặp khởi động lại và điều tra nguyên nhân trước khi tăng retry trong Docker Compose
+# Identifying restart loops and investigating root causes before increasing retries in Docker Compose
 
 > **Module:** `DEVOPS_DOCKER_COMPOSE`  
-> **Chương:** Sức khỏe và khởi động lại  
-> **Bài học:** Nhận diện vòng lặp khởi động lại và điều tra nguyên nhân trước khi tăng retry
+> **Chapter:** Health and Restarts  
+> **Lesson:** Identifying restart loops and investigating root causes before increasing retries
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trạng thái container **`restarting`**, **`exited`**, **`running (unhealthy)`** và **`running (healthy)`** thay vì coi mọi lỗi là “Docker tự restart liên tục”.
-2. Đọc `ExitCode`, `OOMKilled`, `RestartCount`, `State.Error` và `State.Health.Log` bằng `docker inspect`, kết hợp `docker compose ps -a` và `docker compose logs`.
-3. Giải thích sự khác biệt giữa **`healthcheck.retries`**, **`restart` policy của Docker Engine**, **retry trong ứng dụng** và **`depends_on.condition: service_healthy`**.
-4. Chẩn đoán các nguyên nhân lặp khởi động: cấu hình sai, lệnh khởi động lỗi, secret không có, quyền volume, dependency chưa sẵn sàng, bộ nhớ không đủ, kiến trúc image không tương thích và healthcheck sai.
-5. Dựng stack Docker Compose gồm Python API, PostgreSQL, network, named volume, secret và healthcheck, sau đó **tái hiện an toàn hai loại sự cố khác nhau**: tiến trình cố ý thoát và tiến trình vẫn chạy nhưng healthcheck thất bại.
-6. Chứng minh tại sao tăng `retries` hoặc đổi `restart: always` có thể **che triệu chứng**, tăng tải và kéo dài sự cố mà không sửa nguyên nhân.
-7. Đề xuất chiến lược phục hồi có giới hạn: timeout, exponential backoff có jitter, retry chỉ với lỗi tạm thời, readiness/liveness phù hợp và phương án dừng an toàn.
-8. Thiết kế cách thu thập bằng chứng trên máy phát triển và trong CI mà không làm lộ bí mật hoặc vô tình xóa dữ liệu bền vững.
+1. Distinguish container states **`restarting`**, **`exited`**, **`running (unhealthy)`**, and **`running (healthy)`** instead of treating every fault as "Docker keeps restarting endlessly."
+2. Read `ExitCode`, `OOMKilled`, `RestartCount`, `State.Error`, and `State.Health.Log` via `docker inspect`, combined with `docker compose ps -a` and `docker compose logs`.
+3. Explain the differences among **`healthcheck.retries`**, **Docker Engine's `restart` policy**, **application-level retries**, and **`depends_on.condition: service_healthy`**.
+4. Diagnose causes of restart loops: misconfiguration, broken startup commands, missing secrets, volume permissions, unready dependencies, insufficient memory, incompatible image architectures, and broken healthchecks.
+5. Build a Docker Compose stack with a Python API, PostgreSQL, network, named volume, secret, and healthchecks, then **safely reproduce two distinct incident types**: an intentionally exiting process and a running process with failing healthchecks.
+6. Prove why raising `retries` or switching to `restart: always` can **mask symptoms**, increase load, and prolong outages without fixing the cause.
+7. Propose bounded recovery strategies: timeouts, exponential backoff with jitter, retrying only transient faults, proper readiness/liveness, and safe stop plans.
+8. Design evidence-gathering workflows for dev machines and CI without exposing secrets or accidentally deleting persistent data.
 
-## 1. Bắt đầu bằng câu hỏi: “Cái gì đang lặp?”
+## 1. Start by asking: "What is actually looping?"
 
-Trong một hệ thống Compose nhiều container, người vận hành có thể thấy API không phản hồi và nghĩ “nó restart liên tục”. Nhưng ít nhất có ba tình huống khác nhau:
+In a multi-container Compose system, an operator may notice an API is unresponsive and assume "it's stuck in a restart loop." Yet at least three distinct scenarios exist:
 
-- **Tình huống A — PID 1 thoát:** tiến trình chính trong container kết thúc, Docker Engine thấy chính sách `restart` phù hợp nên tạo vòng chạy lại cho **cùng container**. Trạng thái có thể chuyển giữa `restarting` và `running`, bộ đếm restart tăng.
-- **Tình huống B — PID 1 còn sống:** container vẫn `running` nhưng healthcheck liên tiếp thất bại, trạng thái sức khỏe thành `unhealthy`. Docker Engine với cấu hình Compose thông thường **không tự restart chỉ vì healthcheck unhealthy**.
-- **Tình huống C — Dependency lỗi tạm thời:** API còn sống, endpoint liveness vẫn ổn nhưng PostgreSQL chưa sẵn sàng; readiness hoặc request nghiệp vụ lỗi. Restart toàn bộ API có thể không cần thiết, thậm chí làm sự cố nặng hơn.
+- **Scenario A — PID 1 exits:** the container's main process terminates, Docker Engine applies a matching `restart` policy, and loops **the same container**. Status alternates between `restarting` and `running`, and the restart counter climbs.
+- **Scenario B — PID 1 stays alive:** the container remains `running` while healthchecks fail consecutively, shifting health status to `unhealthy`. Under standard Compose configs, Docker Engine **does not auto-restart merely because a healthcheck is unhealthy**.
+- **Scenario C — Transient dependency fault:** the API is alive and liveness still passes, while PostgreSQL is not ready yet; readiness or business requests fail. Restarting the entire API is unnecessary and can even worsen the outage.
 
-Sơ đồ nhận diện:
+Identification diagram:
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng báo service không sẵn sàng"] --> PS["docker compose ps -a"]
-    PS --> Q{"Container đang ở trạng thái nào?"}
-    Q -->|"restarting / exited"| P["Điều tra PID 1, ExitCode, RestartCount, OOMKilled"]
-    Q -->|"running + unhealthy"| H["Điều tra healthcheck test, timeout, logs và readiness"]
-    Q -->|"running + healthy"| R["Kiểm tra đường request, cổng, DNS, auth, dependency và ứng dụng"]
-    P --> F["Sửa nguyên nhân trước khi chỉnh restart policy"]
+    U["User reports service unavailable"] --> PS["docker compose ps -a"]
+    PS --> Q{"Which state is the container in?"}
+    Q -->|"restarting / exited"| P["Investigate PID 1, ExitCode, RestartCount, OOMKilled"]
+    Q -->|"running + unhealthy"| H["Investigate healthcheck test, timeout, logs, and readiness"]
+    Q -->|"running + healthy"| R["Check request path, ports, DNS, auth, dependencies, and app"]
+    P --> F["Fix root cause before tuning restart policies"]
     H --> F
     R --> F
 ~~~
 
-**Nguyên tắc:** trạng thái `unhealthy` không đồng nghĩa có restart loop; trạng thái `restarting` không chứng minh healthcheck là nguyên nhân.
+**Principle:** `unhealthy` does not imply a restart loop; `restarting` does not prove a healthcheck caused it.
 
-## 2. Các trạng thái và số đo cần đọc
+## 2. States and metrics to inspect
 
-Docker quản lý **trạng thái tiến trình container**, và có thể quản lý thêm **trạng thái sức khỏe** nếu image/service khai báo healthcheck.
+Docker tracks **container process state**, and additionally tracks **health status** when the image/service declares a healthcheck.
 
-| Quan sát | Diễn giải thường gặp | Hành động kế tiếp |
+| Observation | Typical interpretation | Next action |
 | --- | --- | --- |
-| `Up ... (healthy)` | Container chạy, lần healthcheck gần đây đạt | Vẫn cần kiểm tra chức năng nghiệp vụ và dependency thực tế |
-| `Up ... (starting)` | Container chạy, healthcheck chưa quyết định healthy/unhealthy | Xem `start_period`, thời gian khởi tạo và probe |
-| `Up ... (unhealthy)` | Tiến trình chính vẫn chạy, healthcheck đã thất bại đủ lần | Xem `State.Health.Log`, không vội tăng restart |
-| `Restarting (1) ...` | Tiến trình đã thoát và restart policy đang xử lý | Xem exit code, log ứng dụng, bộ đếm restart |
-| `Exited (1)` | Tiến trình đã thoát với mã khác 0, hiện không chạy | Kiểm tra lệnh khởi động, policy, số lần restart tối đa |
-| `Exited (0)` | Tiến trình kết thúc thành công theo mã trả về | Xác định đây là job dự kiến kết thúc hay service chạy lâu dài |
-| `Created` nhưng không chạy | Container đã được tạo, có thể chưa khởi động thành công | Xem `State.Error` và sự kiện/engine logs |
-| `Dead` | Container bị lỗi ở giai đoạn dọn dẹp/runtime | Điều tra runtime/Engine theo ngữ cảnh |
+| `Up ... (healthy)` | Container running, recent healthcheck passed | Still verify business functions and real dependencies |
+| `Up ... (starting)` | Container running, healthcheck has not decided healthy/unhealthy yet | Check `start_period`, initialization time, and probes |
+| `Up ... (unhealthy)` | Main process still running, healthcheck failed enough times | Inspect `State.Health.Log`; do not rush to raise restarts |
+| `Restarting (1) ...` | Process exited and restart policy is acting | Inspect exit code, app logs, restart counter |
+| `Exited (1)` | Process exited non-zero, currently stopped | Inspect startup command, policy, max restart attempts |
+| `Exited (0)` | Process finished cleanly per return code | Determine whether it's an expected finite job or a long-running service |
+| `Created` yet not running | Container created, may have failed to start | Check `State.Error` and events/engine logs |
+| `Dead` | Container failed during cleanup/runtime handling | Investigate runtime/Engine per context |
 
-**Không đọc tất cả từ một snapshot.** Restart loop có thể nhanh hơn khoảng thời gian giữa hai lần chạy `ps`; lấy thêm log có timestamp và inspect.
+**Do not judge solely from a single snapshot.** A restart loop can spin faster than the gap between two `ps` runs; collect timestamped logs and `inspect` output as well.
 
-### 2.1. Bộ lệnh quan sát cơ bản
+### 2.1. Core observation command set
 
 ~~~bash
 docker compose config --quiet
@@ -66,85 +66,85 @@ docker compose ps -a
 docker compose logs --timestamps --tail=100
 ~~~
 
-- `config --quiet` bắt lỗi YAML/nội suy nhưng **không chạy container**, không xác minh secret hay health.
-- `ps -a` bao gồm cả service container đã dừng, giúp thấy `exited` bên cạnh `running`.
-- `logs --timestamps` đưa log stdout/stderr kèm thời điểm, hữu ích tìm sự kiện trước mỗi lần thoát.
+- `config --quiet` catches YAML/interpolation errors without **running containers**, verifying secrets, or testing health.
+- `ps -a` includes stopped service containers, revealing `exited` alongside `running`.
+- `logs --timestamps` prints stdout/stderr with timestamps, useful for spotting events right before each exit.
 
-Nếu chỉ một service gặp vấn đề:
+If only one service has trouble:
 
 ~~~bash
 docker compose ps -a api
 docker compose logs --timestamps --tail=120 api
 ~~~
 
-Khi cần xem diễn tiến liên tục:
+To stream ongoing output:
 
 ~~~bash
 docker compose logs -f --timestamps api
 ~~~
 
-Lệnh theo dõi kết thúc bằng `Ctrl+C`; đó là thao tác **ngừng xem log**, không phải lệnh dừng container đang chạy ở chế độ detach.
+Stop following with `Ctrl+C`; that **stops tailing logs**, not the container running in detached mode.
 
-### 2.2. Đọc exit code và bộ đếm restart
+### 2.2. Reading exit codes and restart counters
 
-Lấy ID của service, bao gồm container đã dừng:
+Get the service's container ID, including stopped containers:
 
 ~~~bash
 docker compose ps -a -q api
 ~~~
 
-Trong Bash/Zsh:
+In Bash/Zsh:
 
 ~~~bash
 CID="$(docker compose ps -a -q api)"
 docker inspect "$CID" --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} error={{.State.Error}}'
 ~~~
 
-Trong PowerShell:
+In PowerShell:
 
 ~~~powershell
 $cid = docker compose ps -a -q api
 docker inspect $cid --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}} error={{.State.Error}}'
 ~~~
 
-Trong kết quả:
+In the output:
 
-- `.State.Status`: trạng thái vòng đời container tại thời điểm lấy mẫu.
-- `.State.ExitCode`: exit code của lần kết thúc mà runtime đang ghi nhận; có thể là 0, 1, 42, 137 hoặc mã khác.
-- `.State.OOMKilled`: cờ cho biết runtime ghi nhận container bị kill do cơ chế out-of-memory.
-- `.RestartCount`: bộ đếm restart của **container đó**.
-- `.State.Error`: mô tả lỗi runtime nếu có; có thể rỗng dù ứng dụng in lỗi vào logs.
+- `.State.Status`: container lifecycle state at sample time.
+- `.State.ExitCode`: exit code of the last exit recorded by the runtime; may be 0, 1, 42, 137, or another code.
+- `.State.OOMKilled`: flag indicating the runtime recorded an out-of-memory kill.
+- `.RestartCount`: restart counter for **that specific container**.
+- `.State.Error`: runtime error description if any; may be empty even when the app logged errors.
 
-Nếu container bị **Compose tạo lại** (recreate), ID mới có thể có `RestartCount=0` dù service đã nhiều lần được thay. Do đó không dùng RestartCount của container hiện tại làm tổng số lần restart/recreate xuyên suốt mọi deployment.
+If a container was **recreated by Compose**, the new ID can show `RestartCount=0` even if the service was replaced many times. Never use the current container's `RestartCount` as a lifetime count of restarts/recreations across deployments.
 
-### 2.3. Đọc kết quả healthcheck
+### 2.3. Reading healthcheck results
 
-Với container có healthcheck:
+For containers with a healthcheck:
 
 ~~~bash
 CID="$(docker compose ps -a -q api)"
 docker inspect "$CID" --format '{{json .State.Health}}'
 ~~~
 
-Trên PowerShell dùng `$cid` tương tự. `State.Health` thường chứa `Status`, `FailingStreak` và các mục log gần đây gồm thời điểm, exit code, output.
+In PowerShell use `$cid` similarly. `State.Health` normally holds `Status`, `FailingStreak`, and recent log entries containing timestamps, exit codes, and output.
 
-Nếu service **không có healthcheck**, trường này có thể không tồn tại; không coi đó là lỗi Docker. Nếu service `unhealthy`, inspect log probe để biết lệnh nào đã lỗi và output của nó là gì.
+If a service **has no healthcheck**, this field may not exist; do not treat that as a Docker error. If a service is `unhealthy`, inspect probe logs to see which command failed and what output it produced.
 
-Một healthcheck có thể thất bại vì **công cụ kiểm tra không tồn tại** (`curl: not found`), vì timeout quá ngắn, URL sai, sai cổng, sai DNS hoặc vì ứng dụng thật sự chưa sẵn sàng.
+A healthcheck can fail because **the check tool is missing** (`curl: not found`), timeout is too short, URL/port/DNS is wrong, or the app is genuinely not ready yet.
 
-> **Bảo mật:** Healthcheck output và `docker inspect` có thể chứa cấu hình hoặc dữ liệu nhạy cảm. Chỉ chia sẻ phần cần thiết, không đăng dump toàn bộ environment/secret lên ticket hoặc log CI công cộng.
+> **Security:** Healthcheck output and `docker inspect` can expose configuration or sensitive data. Share only necessary fields—never post full environment/secret dumps to tickets or public CI logs.
 
-## 3. Ba loại “retry” hoàn toàn khác nhau
+## 3. Three completely different types of "retry"
 
-| Cơ chế | Cấu hình ví dụ | Điều nó theo dõi | Hành vi |
+| Mechanism | Example config | What it watches | Behavior |
 | --- | --- | --- | --- |
-| **Healthcheck retries** | `healthcheck.retries: 3` | Số probe thất bại liên tiếp sau điều kiện grace phù hợp | Chuyển health status sang `unhealthy`; **không mặc định restart container** |
-| **Docker restart policy** | `restart: on-failure:3` | Tiến trình chính của container đã thoát hay chưa, và exit code/policy | Docker Engine cố chạy lại container khi phù hợp |
-| **Retry trong ứng dụng** | Backoff khi connect DB | Lỗi kết nối/request nghiệp vụ tạm thời | Giữ tiến trình sống và thử lại thao tác cần thiết theo chính sách ứng dụng |
+| **Healthcheck retries** | `healthcheck.retries: 3` | Consecutive failed probes after appropriate grace rules | Transitions health status to `unhealthy`; **does not auto-restart container** |
+| **Docker restart policy** | `restart: on-failure:3` | Whether container's main process exited, plus exit code/policy | Docker Engine tries restarting container when applicable |
+| **Application-level retry** | Backoff on DB connect | Transient network/business request failures | Keeps process alive and retries needed operations per app policy |
 
-Ngoài ra `depends_on.condition: service_healthy` là **điều kiện thứ tự tạo/khởi động** ở cấp Compose, không phải một loại retry cho mọi truy vấn runtime.
+Additionally, `depends_on.condition: service_healthy` is a Compose **creation/startup ordering condition**, not a runtime retry loop for every query.
 
-### 3.1. `healthcheck.retries` không điều khiển Docker restart
+### 3.1. `healthcheck.retries` does not control Docker restarts
 
 ~~~yaml
 healthcheck:
@@ -155,19 +155,19 @@ healthcheck:
   start_period: 15s
 ~~~
 
-Nghĩa là Compose/Docker sẽ thực hiện một phép kiểm tra sức khỏe định kỳ. Nếu sau giai đoạn xử lý `start_period` phù hợp, probe thất bại liên tiếp đến ngưỡng, trạng thái chuyển sang `unhealthy`.
+This tells Compose/Docker to run periodic health checks. If, after handling `start_period` appropriately, probes fail consecutively up to the threshold, status flips to `unhealthy`.
 
-Các thuộc tính:
+Properties:
 
-- `test`: lệnh kiểm tra, chạy **bên trong container**.
-- `interval`: khoảng thời gian lập lịch giữa các lần kiểm tra theo cách Docker Engine triển khai.
-- `timeout`: thời gian tối đa cho một probe trước khi bị coi là thất bại.
-- `retries`: ngưỡng thất bại liên tiếp để đánh dấu unhealthy.
-- `start_period`: giai đoạn grace cho khởi động ban đầu. Probe thành công trong giai đoạn này có thể làm Docker coi container đã khởi động thành công, sau đó các lần thất bại tiếp theo được tính theo quy tắc bình thường.
+- `test`: check command run **inside the container**.
+- `interval`: scheduled spacing between checks per Docker Engine behavior.
+- `timeout`: maximum time for one probe before treating it as failed.
+- `retries`: consecutive failure threshold to mark unhealthy.
+- `start_period`: grace period for initial startup. A passing probe during this period signals Docker that startup succeeded, after which subsequent failures count normally.
 
-**Không tăng `retries` chỉ để làm mất chữ “unhealthy”** khi lệnh test sai, ứng dụng không chạy, secret thiếu hoặc DB không thể xác thực.
+**Never increase `retries` just to make the word "unhealthy" disappear** when the test command is wrong, the app isn't running, secrets are missing, or DB authentication fails.
 
-### 3.2. `restart` policy điều khiển tiến trình đã thoát
+### 3.2. `restart` policies govern exited processes
 
 ~~~yaml
 services:
@@ -177,40 +177,40 @@ services:
     restart: "on-failure:3"
 ~~~
 
-Chính sách `on-failure:3` có thể yêu cầu Docker Engine restart container sau lần tiến trình thoát với exit code khác 0, giới hạn số lần thử restart theo cấu hình. `sleep 12` trong demo giúp tiến trình có thời gian chạy ổn định đủ lâu trước khi cố ý thoát; chính sách restart của Engine có các điều kiện giám sát khởi động nhằm tránh vòng khởi động bất thường cực ngắn.
+`on-failure:3` tells Docker Engine to restart the container after non-zero exits, capped at the configured retry limit. `sleep 12` in the demo gives the process enough uptime before intentionally exiting; the Engine's restart policy includes startup-monitoring thresholds to prevent near-instantaneous runaway loops.
 
-Nếu nguyên nhân là lệnh luôn `exit 42`, sau các lần chạy lại chương trình vẫn lỗi. Tăng số lần từ 3 thành 30 không sửa lệnh, chỉ khiến hiện tượng lặp kéo dài.
+If the root cause is a command that always runs `exit 42`, restarting still fails. Raising the cap from 3 to 30 will not fix the command—it just drags out the loop.
 
-### 3.3. Retry trong ứng dụng cần biết lỗi tạm thời hay cố định
+### 3.3. Application retries must distinguish transient vs. permanent errors
 
-- **Tạm thời:** PostgreSQL chưa mở TCP port, DNS vừa được cập nhật, upstream trả 503 trong đợt deploy ngắn. Có thể retry có giới hạn với timeout/backoff.
-- **Cố định:** mật khẩu sai, biến cấu hình không được cấp, đường dẫn dữ liệu không có quyền, schema sai, phiên bản binary không tương thích. Retry thường không làm lỗi biến mất.
-- **Không chắc chắn:** kết nối bị ngắt sau khi request ghi đã được xử lý. Retry mù quáng có thể tạo bản ghi trùng hoặc giao dịch lặp nếu thao tác không idempotent.
+- **Transient:** PostgreSQL has not opened its TCP port yet, DNS just updated, upstream returns 503 during a brief rollout. Safe for bounded retries with timeouts/backoff.
+- **Permanent:** wrong password, missing config variable, missing directory permissions, invalid schema, incompatible binary version. Retrying will not make the fault go away.
+- **Ambiguous:** connection dropped after a write request was already sent. Blindly retrying can create duplicate rows or double transactions if the operation is not idempotent.
 
-Vì vậy retry cần **phân loại lỗi**, giới hạn thời gian, có giám sát và chiến lược idempotency cho thao tác ghi.
+Hence retries need **error classification**, time bounds, observability, and idempotency strategies for writes.
 
-## 4. Bảng `restart` policy và các giới hạn cần nhớ
+## 4. `restart` policy table and key limitations
 
-| Policy ở cấp service | Khi tiến trình thoát thành công | Khi tiến trình thoát lỗi | Ghi chú |
+| Service-level policy | When process exits cleanly | When process exits with error | Notes |
 | --- | --- | --- | --- |
-| `restart: "no"` | Không tự restart | Không tự restart | Mặc định nếu không có policy khác |
-| `restart: always` | Có thể restart | Có thể restart | Phù hợp với service chạy lâu dài khi có lý do; manual stop có ngữ nghĩa đặc biệt |
-| `restart: unless-stopped` | Có thể restart | Có thể restart | Thường dùng cho service nền, tôn trọng trạng thái dừng chủ động theo cơ chế Engine |
-| `restart: on-failure` | Không restart chỉ vì exit 0 | Restart khi exit code khác 0 | Phù hợp với worker/service cần thử lại khi crash |
-| `restart: "on-failure:3"` | Không restart do exit 0 | Thử lại tối đa theo giới hạn đã khai báo | Cần kiểm tra số lần thực tế và nguyên nhân trước khi tăng |
+| `restart: "no"` | Does not auto-restart | Does not auto-restart | Default if no other policy is set |
+| `restart: always` | May restart | May restart | Fits long-running services when justified; manual stop has special semantics |
+| `restart: unless-stopped` | May restart | May restart | Common for background services; respects intentional stops per Engine rules |
+| `restart: on-failure` | Does not restart on exit 0 | Restarts on non-zero exit code | Fits workers/services needing retry on crash |
+| `restart: "on-failure:3"` | Does not restart on exit 0 | Retries up to declared limit | Inspect real counts and causes before raising |
 
-### Các điểm dễ nhầm
+### Common points of confusion
 
-- Restart policy là cơ chế **Docker Engine cho container**. `docker compose up --force-recreate` tạo container mới là thao tác Compose orchestration, không được cộng vào `RestartCount` cũ.
-- Một lệnh `docker compose restart api` là **thao tác quản trị chủ động**; nó không chứng minh policy đã tự phục hồi sự cố.
-- Khi bạn sửa Compose YAML, `docker compose restart` **không phải cách bảo đảm áp dụng cấu hình mới**. Dùng `docker compose up -d` để Compose đánh giá thay đổi và tạo lại container khi cần; `--force-recreate` chỉ sử dụng khi chủ động muốn ép tạo lại.
-- `restart: always` có thể tạo vòng lặp không giới hạn nếu ứng dụng có lỗi cố định. **Không coi “service tự sống lại” là bằng chứng đã khỏe**.
-- Khi người vận hành chủ động dừng container, hành vi của restart policy có ngoại lệ theo cơ chế Engine. Không dự đoán behavior của manual stop chỉ từ bảng ngắn ở trên.
-- `deploy.restart_policy` thuộc nhóm khai báo deploy/orchestrator, không nên đánh đồng máy móc với `services.<name>.restart` khi dùng Docker Compose local. Kiểm tra công cụ triển khai thực tế trước khi chọn cú pháp.
+- Restart policies are a **Docker Engine container mechanism**. `docker compose up --force-recreate` creates a new container as a Compose orchestration action and does not add to the old `RestartCount`.
+- Running `docker compose restart api` is an **explicit administrative action**; it does not prove a policy self-healed an incident.
+- When you edit Compose YAML, `docker compose restart` **is not a reliable way to apply the new config**. Use `docker compose up -d` so Compose evaluates changes and recreates containers as needed; reserve `--force-recreate` for when you deliberately force recreation.
+- `restart: always` can create an infinite loop if an app has a permanent bug. **Never treat "the service stays alive" as proof it is healthy.**
+- When an operator stops a container manually, restart policies follow Engine exceptions. Do not predict manual-stop behavior solely from a short summary table.
+- `deploy.restart_policy` belongs to deploy/orchestrator declarations and should not be equated blindly with `services.<name>.restart` in local Docker Compose. Verify your target deployment tool before choosing syntax.
 
-## 5. `depends_on` và healthcheck: tránh nhầm thứ tự khởi động với khả năng phục hồi
+## 5. `depends_on` and healthcheck: avoid confusing startup order with resilience
 
-Một API phụ thuộc PostgreSQL có thể khai báo:
+An API depending on PostgreSQL might declare:
 
 ~~~yaml
 services:
@@ -229,51 +229,51 @@ services:
       retries: 5
 ~~~
 
-Ở ví dụ cú pháp này, image `example/api:tested` chỉ là tên minh họa. Compose chờ DB đạt healthcheck khi khởi tạo API. Tuy nhiên:
+In this syntax example, `example/api:tested` is just a placeholder image. Compose waits for the DB healthcheck before starting the API. However:
 
-1. `depends_on` chủ yếu xử lý thứ tự và điều kiện startup theo mô hình Compose.
-2. Nếu DB **mất kết nối sau đó**, Compose không liên tục “giữ” API ở trạng thái chờ và không mặc nhiên restart API.
-3. Healthcheck `pg_isready` chứng minh PostgreSQL chấp nhận kết nối theo phép kiểm tra sẵn sàng của công cụ này, **không chứng minh** API có mật khẩu đúng, schema/migration đã xong hoặc request SQL nghiệp vụ sẽ thành công.
-4. Nếu API crash vì DB tạm mất, tăng `depends_on` hay `healthcheck.retries` của DB không thay được cơ chế reconnect của API.
+1. `depends_on` primarily governs Compose startup ordering and conditions.
+2. If the DB **loses connectivity later**, Compose does not continuously "pause" the API or automatically restart it.
+3. A `pg_isready` healthcheck proves PostgreSQL accepts connections per that tool's check; it **does not prove** the API has the right password, migrations finished, or business SQL queries will succeed.
+4. If the API crashes when the DB briefly disappears, raising `depends_on` or the DB's `healthcheck.retries` cannot replace reconnect logic in the API.
 
-Một số cấu hình `depends_on` dạng dài còn có `restart: true`. Nó dùng cho một số **thao tác Compose chủ động** với dependency, không phải cam kết tự restart dependent service mỗi khi dependency crash hoặc unhealthy. Cần đọc đúng ngữ nghĩa, không dùng nó như công cụ tự chữa mọi sự cố.
+Some long-form `depends_on` configs also set `restart: true`. That applies to certain **explicit Compose actions** on the dependency, not a guarantee to restart dependents whenever the dependency crashes or turns unhealthy. Read its exact semantics and never treat it as a universal self-healer.
 
-## 6. Liveness khác readiness: giảm restart không cần thiết
+## 6. Liveness vs. readiness: reducing needless restarts
 
-Hai loại tín hiệu phản ánh hai câu hỏi khác nhau:
+Two signals answer two distinct questions:
 
-- **Liveness:** tiến trình có còn hoạt động và tự xử lý các công việc tối thiểu không?
-- **Readiness:** ứng dụng có sẵn sàng phục vụ loại request cần thiết hay không, kể cả dependency?
+- **Liveness:** is the process still running and handling minimal internal work?
+- **Readiness:** is the application ready to serve required request classes, including dependencies?
 
-Ví dụ API có hai endpoint:
+Example API exposing two endpoints:
 
 ~~~text
-GET /live  → 200 nếu HTTP server vẫn hoạt động
-GET /ready → 200 nếu API gọi được cổng database; 503 nếu DB tạm không truy cập được
+GET /live  → 200 if the HTTP server is still responding
+GET /ready → 200 if the API can reach the database port; 503 if DB is briefly unreachable
 ~~~
 
-Nếu API còn sống nhưng DB đang restart:
+If the API is alive while the DB restarts:
 
-- `/live` có thể vẫn 200.
-- `/ready` có thể 503.
-- Không nhất thiết phải giết và restart API; một ứng dụng được thiết kế tốt có thể chờ DB hồi phục và nhận lại request.
+- `/live` can still return 200.
+- `/ready` can return 503.
+- Killing and restarting the API is unnecessary; a well-designed app waits for the DB to recover and resumes serving requests.
 
-**Docker Engine healthcheck không có hai loại probe liveness/readiness độc lập theo kiểu nền tảng orchestration khác.** Trong Compose local, bạn phải chọn ý nghĩa healthcheck cho phù hợp và xây dựng thêm kiểm tra readiness ở tầng ứng dụng/test/monitoring khi cần.
+**Docker Engine healthchecks do not provide two separate liveness/readiness probes like some other orchestration platforms.** In local Compose, pick the healthcheck semantics carefully and build extra readiness checks in your application, tests, or monitoring where needed.
 
-Healthcheck quá “sâu”, truy vấn hàng loạt dependency mỗi vài giây có thể tự tạo tải hoặc chuyển trạng thái unhealthy khi upstream chậm ngắn hạn. Ngược lại, healthcheck quá “nông” chỉ kiểm tra PID sống có thể bỏ sót ứng dụng không phục vụ nghiệp vụ.
+A healthcheck that is too "deep"—querying numerous dependencies every few seconds—creates load itself and flips unhealthy on brief upstream slowdowns. Conversely, a check too "shallow"—just verifying a live PID—misses apps unable to serve business requests.
 
-## 7. Thực hành: một stack API + PostgreSQL có healthcheck rõ ràng
+## 7. Hands-on lab: API + PostgreSQL stack with clear healthchecks
 
-Bài lab dùng:
+This lab uses:
 
-- `db`: PostgreSQL 17, secret file cho mật khẩu, named volume để giữ dữ liệu và healthcheck `pg_isready`.
-- `api`: Python HTTP server chỉ dùng thư viện chuẩn, có `/live` và `/ready`, healthcheck gọi `/live`.
-- `crashy`: container cố tình thoát mã 42 theo profile `incident`, để quan sát restart loop mà không phá API/DB.
-- `unhealthy`: container vẫn chạy HTTP nhưng healthcheck gọi **sai cổng**, để chứng minh `unhealthy` không mặc nhiên làm container restart.
+- `db`: PostgreSQL 17, password secret file, named volume for data persistence, and `pg_isready` healthcheck.
+- `api`: Python HTTP server using only the standard library, exposing `/live` and `/ready`, with its healthcheck targeting `/live`.
+- `crashy`: container under profile `incident` that intentionally exits with code 42 to observe a restart loop without disturbing API/DB.
+- `unhealthy`: container serving HTTP while its healthcheck targets **the wrong port**, proving `unhealthy` does not auto-restart containers.
 
-Các service sự cố chỉ chạy khi bật profile `incident`, tránh lẫn với stack bình thường.
+Incident services only run when the `incident` profile is activated, keeping them separate from the normal stack.
 
-### 7.1. Cấu trúc thư mục
+### 7.1. Directory structure
 
 ~~~text
 health-restart-lab/
@@ -287,7 +287,7 @@ health-restart-lab/
     └── db_password.txt
 ~~~
 
-Tạo thư mục và mật khẩu demo trên Bash/Zsh:
+Create directories and demo password on Bash/Zsh:
 
 ~~~bash
 mkdir -p health-restart-lab/api health-restart-lab/secrets
@@ -295,7 +295,7 @@ cd health-restart-lab
 printf '%s' 'local-demo-change-me' > secrets/db_password.txt
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 New-Item -ItemType Directory -Force health-restart-lab\api | Out-Null
@@ -308,16 +308,16 @@ Set-Location health-restart-lab
 )
 ~~~
 
-Đây là mật khẩu **dùng riêng cho bài thực hành cục bộ**. File `.gitignore`:
+This password is **strictly for local lab practice**. `.gitignore` file:
 
 ~~~gitignore
 secrets/
 .env
 ~~~
 
-Không commit hoặc in mật khẩu thật vào log. Docker Compose local secrets dựa trên file nguồn trong ví dụ này; bản thân việc khai báo `secrets` không đồng nghĩa có một secret manager tập trung.
+Never commit or log real passwords. Local Docker Compose secrets here rely on source files; declaring `secrets` by itself does not imply a centralized secret manager.
 
-### 7.2. File `api/Dockerfile`
+### 7.2. `api/Dockerfile`
 
 ~~~dockerfile
 FROM python:3.12-alpine
@@ -334,9 +334,9 @@ EXPOSE 8000
 CMD ["python", "app.py"]
 ~~~
 
-API chạy bằng non-root user số `10001:10001` và lắng nghe cổng 8000. `EXPOSE` chỉ là metadata; Docker không tự publish cổng ra host nhờ dòng này. Ta sẽ dùng `ports` trong Compose để kiểm tra bằng browser/CLI trên host.
+The API runs as non-root user `10001:10001` and listens on port 8000. `EXPOSE` is metadata only; Docker does not publish ports to the host from it. We use `ports` in Compose to test via host browser/CLI.
 
-File `api/.dockerignore`:
+`api/.dockerignore`:
 
 ~~~dockerignore
 .git
@@ -346,9 +346,9 @@ __pycache__
 secrets
 ~~~
 
-Build context của API là `./api`. Secret database nằm ngoài context đó và không được copy vào image API.
+The API build context is `./api`. The database secret sits outside that context and is never copied into the API image.
 
-### 7.3. File `api/app.py`
+### 7.3. `api/app.py`
 
 ~~~python
 import json
@@ -397,15 +397,15 @@ if __name__ == "__main__":
     ThreadingHTTPServer(("0.0.0.0", 8000), Handler).serve_forever()
 ~~~
 
-Vì sao API **không thoát ngay** khi database tạm mất?
+Why doesn't the API **exit immediately** when the database is temporarily unavailable?
 
-- Ứng dụng vẫn phục vụ `/live` và cho phép quan sát tình trạng.
-- `/ready` trả 503 nếu không mở được TCP socket tới `db:5432`.
-- Khi DB hồi phục, lần kiểm tra `/ready` tiếp theo tự thử kết nối lại.
+- The app keeps serving `/live` and allows status observation.
+- `/ready` returns 503 if it cannot open a TCP socket to `db:5432`.
+- Once the DB recovers, the next `/ready` request automatically reconnects.
 
-**Giới hạn minh bạch:** mở TCP thành công không chứng minh xác thực PostgreSQL hoặc truy vấn SQL thành công. Trong hệ thống thật, readiness cần kiểm tra đủ điều kiện nghiệp vụ với timeout và chi phí hợp lý, nhưng không nên làm healthcheck quá nặng.
+**Transparency note:** succeeding on TCP connect does not prove PostgreSQL authentication or SQL queries work. Real systems need readiness checks that cover adequate business prerequisites with reasonable timeouts and cost, without making healthchecks overly heavy.
 
-### 7.4. File `compose.yaml` đầy đủ
+### 7.4. Complete `compose.yaml`
 
 ~~~yaml
 name: health_restart_lab
@@ -504,24 +504,24 @@ secrets:
     file: ./secrets/db_password.txt
 ~~~
 
-### Giải thích các quyết định
+### Explaining the decisions
 
-| Khai báo | Mục đích |
+| Declaration | Purpose |
 | --- | --- |
-| `restart: unless-stopped` ở API/DB | Dùng policy cho service chạy lâu dài; không khẳng định healthcheck sẽ tự restart |
-| `db.healthcheck` | Kiểm tra PostgreSQL đã sẵn sàng nhận kết nối theo `pg_isready` |
-| `api.depends_on.condition: service_healthy` | Chờ DB healthy ở giai đoạn startup do Compose điều phối |
-| `api.healthcheck` gọi `/live` | Kiểm tra tiến trình HTTP server còn đáp ứng, tránh restart do DB chưa sẵn sàng |
-| `api.ports: 127.0.0.1:8085:8000` | Host gọi API qua loopback, không publish rộng ra mọi interface theo mặc định |
-| `pg_data` | Giữ dữ liệu PostgreSQL qua vòng đời container thông thường |
-| `db_password` | Cấp mật khẩu DB qua file secret khi image hỗ trợ `_FILE` |
-| `profiles: [incident]` | Bỏ hai service gây lỗi khỏi `up` thông thường |
-| `crashy.restart: "on-failure:3"` | Tái hiện một tiến trình exit nonzero và số lần restart có giới hạn |
-| `unhealthy.healthcheck` gọi cổng 9999 | Cố tình tạo healthcheck sai trong khi HTTP server đang chạy ở 8001 |
+| `restart: unless-stopped` on API/DB | Uses a policy for long-running services; does not assume healthchecks trigger restarts |
+| `db.healthcheck` | Checks whether PostgreSQL accepts connections via `pg_isready` |
+| `api.depends_on.condition: service_healthy` | Waits for DB healthy during Compose startup orchestration |
+| `api.healthcheck` calling `/live` | Checks HTTP server responsiveness, avoiding API restarts when DB is unready |
+| `api.ports: 127.0.0.1:8085:8000` | Host calls API on loopback rather than publishing on all interfaces by default |
+| `pg_data` | Preserves PostgreSQL data across normal container lifecycles |
+| `db_password` | Supplies DB password via secret file when image supports `_FILE` |
+| `profiles: [incident]` | Keeps the two fault services out of normal `up` runs |
+| `crashy.restart: "on-failure:3"` | Reproduces a non-zero exiting process with bounded restarts |
+| `unhealthy.healthcheck` hitting port 9999 | Intentionally creates a broken healthcheck while the HTTP server listens on 8001 |
 
-Chú ý `$$POSTGRES_USER` trong YAML: đây là cách **escape dấu `$` bằng `$$`** để biến được mở rộng bởi shell trong container, không bị Compose nội suy sớm từ shell trên host.
+Notice `$$POSTGRES_USER` in YAML: this **escapes `$` as `$$`** so the shell inside the container expands the variable, instead of Compose interpolating it prematurely from the host shell.
 
-### 7.5. Kiểm tra rồi chạy stack bình thường
+### 7.5. Validate then run the normal stack
 
 ~~~bash
 docker context show
@@ -532,24 +532,24 @@ docker compose up -d
 docker compose ps
 ~~~
 
-Vì `crashy` và `unhealthy` thuộc profile `incident`, `docker compose up -d` thông thường chỉ khởi động `db` và `api`.
+Because `crashy` and `unhealthy` belong to profile `incident`, standard `docker compose up -d` only starts `db` and `api`.
 
-Đợi trạng thái healthy của hai service; nếu Compose plugin hỗ trợ:
+Wait for both services to reach healthy; if your Compose plugin supports it:
 
 ~~~bash
 docker compose up -d --wait
 ~~~
 
-Cờ `--wait` là tiện ích chờ service đạt trạng thái chạy/healthy theo hỗ trợ của phiên bản Compose; nếu CLI chưa hỗ trợ, dùng `docker compose ps` và polling endpoint có timeout. **Không mặc định rằng “up -d thành công” đồng nghĩa request sẽ sẵn sàng ngay.**
+`--wait` waits until services reach running/healthy per supporting Compose versions; if your CLI lacks it, poll `docker compose ps` and endpoints with a bounded timeout. **Never assume "up -d succeeded" means requests are immediately ready.**
 
-Gọi hai endpoint từ host Linux/macOS có curl:
+Call both endpoints from a Linux/macOS host with curl:
 
 ~~~bash
 curl -fsS http://127.0.0.1:8085/live
 curl -fsS http://127.0.0.1:8085/ready
 ~~~
 
-Kết quả mẫu:
+Sample output:
 
 ~~~json
 {"live": true}
@@ -559,18 +559,18 @@ Kết quả mẫu:
 {"ready": true, "dbTcpReachable": true}
 ~~~
 
-Trên PowerShell, có thể dùng:
+On PowerShell, you can run:
 
 ~~~powershell
 Invoke-RestMethod http://127.0.0.1:8085/live
 Invoke-RestMethod http://127.0.0.1:8085/ready
 ~~~
 
-Nếu host port `8085` đã có tiến trình khác dùng, set `API_PORT` (hoặc thêm `API_PORT=8086` trong `.env`), rồi chạy lại Compose. Một lỗi bind host port khi tạo container **không phải** healthcheck retry hay application restart loop.
+If another process occupies host port `8085`, set `API_PORT` (or add `API_PORT=8086` in `.env`) and re-run Compose. A host port bind error on container creation is **neither** a healthcheck retry nor an application restart loop.
 
-## 8. Sự cố A: Tiến trình luôn thoát và Docker cố restart
+## 8. Incident A: Process always exits and Docker attempts restarts
 
-### 8.1. Chạy riêng service gây lỗi
+### 8.1. Start only the failing service
 
 ~~~bash
 docker compose --profile incident up -d crashy
@@ -578,18 +578,18 @@ docker compose --profile incident ps -a crashy
 docker compose --profile incident logs --timestamps --tail=30 crashy
 ~~~
 
-`crashy` cố tình:
+`crashy` intentionally:
 
-1. In một dòng `fatal demo`.
-2. Chạy đủ lâu để Docker Engine quan sát quá trình khởi động.
-3. Thoát với exit code 42.
-4. Được restart theo `on-failure:3` cho đến khi đạt giới hạn policy.
+1. Prints a `fatal demo` line.
+2. Runs long enough for Docker Engine to monitor startup.
+3. Exits with code 42.
+4. Restarts under `on-failure:3` until the policy cap is reached.
 
-Lặp lại phép kiểm tra `ps -a`/`logs` theo thời gian: bạn có thể thấy trạng thái `running`, `restarting` rồi `exited` tùy thời điểm, cùng các dòng log giống nhau ở những lần chạy.
+Repeatedly check `ps -a`/`logs` over time: you will see `running`, `restarting`, and `exited` depending on timing, with identical log lines across attempts.
 
-**Không cần đợi hay cưỡng bức restart mãi** để thấy bài học; đây là sự cố nhân tạo với số lần restart giới hạn.
+**No need to wait forever or force endless restarts** to grasp the lesson; this is a synthetic incident with bounded retries.
 
-### 8.2. Đối chiếu `ExitCode` và `RestartCount`
+### 8.2. Compare `ExitCode` and `RestartCount`
 
 Bash/Zsh:
 
@@ -605,37 +605,37 @@ $cid = docker compose --profile incident ps -a -q crashy
 docker inspect $cid --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}} restarts={{.RestartCount}}'
 ~~~
 
-Kết quả dự kiến có:
+Expected output includes:
 
-- `ExitCode=42` sau một lần lỗi đã được ghi nhận.
-- `OOMKilled=false`, vì demo chủ động `exit 42` chứ không bị OOM.
-- `RestartCount` tăng khi Engine tự restart container theo policy.
+- `ExitCode=42` once a failure is recorded.
+- `OOMKilled=false`, because the demo ran `exit 42` rather than hitting OOM.
+- `RestartCount` incrementing as the Engine auto-restarts per policy.
 
-Đừng yêu cầu đúng một số `RestartCount` trong mọi snapshot: lần chạy có thể đang ở giữa vòng restart, và ngữ nghĩa giới hạn/lịch chạy còn phụ thuộc Engine. **Xu hướng tăng của bộ đếm cùng log lặp là bằng chứng**.
+Do not insist on one exact `RestartCount` in every snapshot: a run may be mid-loop, and cap/scheduling details depend on the Engine. **An increasing counter alongside repeated logs is the proof.**
 
-### 8.3. Nguyên nhân và hướng xử lý đúng
+### 8.3. Root cause and proper fix
 
-Trong bài lab, nguyên nhân gốc là command **luôn exit 42**. Thay `restart: "on-failure:3"` bằng `restart: always` không làm code hết exit 42, mà có thể tạo vòng lặp không giới hạn.
+In the lab, the root cause is a command that **always runs `exit 42`**. Changing `restart: "on-failure:3"` to `restart: always` will not stop the code from exiting 42, and instead creates an unbounded loop.
 
-Trong ứng dụng thật, hãy tìm **lỗi đầu tiên trước thời điểm tiến trình thoát**, ví dụ exception, không tìm thấy executable, cấu hình sai, dữ liệu không hợp lệ hoặc quyền filesystem.
+In real apps, locate **the very first error before process exit**—such as an exception, missing executable, bad config, invalid data, or filesystem permissions.
 
-Khi điều tra đủ, dừng riêng service demo:
+Once finished investigating, stop just the demo service:
 
 ~~~bash
 docker compose --profile incident stop crashy
 ~~~
 
-Sau đó xóa container demo khi không còn cần:
+Then remove the demo container when no longer needed:
 
 ~~~bash
 docker compose --profile incident rm -f crashy
 ~~~
 
-Các lệnh trên chỉ nhằm service `crashy`; không xóa named volume PostgreSQL.
+These commands target only `crashy`; they do not remove the PostgreSQL named volume.
 
-## 9. Sự cố B: Container `unhealthy` nhưng không restart
+## 9. Incident B: Container `unhealthy` yet does not restart
 
-### 9.1. Chạy riêng service có healthcheck cố ý sai
+### 9.1. Start only the service with an intentionally wrong healthcheck
 
 ~~~bash
 docker compose --profile incident up -d unhealthy
@@ -643,14 +643,14 @@ docker compose --profile incident ps -a unhealthy
 docker compose --profile incident logs --timestamps --tail=30 unhealthy
 ~~~
 
-Ở đây:
+Here:
 
-- Python HTTP server thực sự lắng nghe cổng **8001**.
-- Healthcheck lại cố mở `http://127.0.0.1:9999/` **bên trong chính container đó**.
-- Vì cổng 9999 không có ứng dụng lắng nghe trong demo, probe thất bại, sức khỏe có thể thành `unhealthy`.
-- Tiến trình HTTP server **vẫn chạy** và policy `unless-stopped` không phải công tắc tự restart khi unhealthy.
+- The Python HTTP server actually listens on port **8001**.
+- The healthcheck tries opening `http://127.0.0.1:9999/` **inside that same container**.
+- Because nothing listens on port 9999 in this demo, probes fail and health turns `unhealthy`.
+- The HTTP server process **keeps running** and `unless-stopped` is not an auto-restart switch for unhealthy states.
 
-### 9.2. Đọc health và restart count
+### 9.2. Read health and restart count
 
 Bash/Zsh:
 
@@ -660,29 +660,29 @@ docker inspect "$CID" --format 'status={{.State.Status}} restarts={{.RestartCoun
 docker inspect "$CID" --format '{{json .State.Health}}'
 ~~~
 
-PowerShell thay `CID` bằng `$cid` như các ví dụ trước.
+PowerShell replaces `CID` with `$cid` as before.
 
-Sau khi đủ chu kỳ kiểm tra, kỳ vọng:
+After enough check cycles, expect:
 
 ~~~text
 status=running restarts=0 health=unhealthy
 ~~~
 
-Đây là **kết quả minh họa phụ thuộc thời điểm**, không phải output đã chạy thật. `State.Health.Log` sẽ cho bạn dấu vết lệnh probe thất bại.
+This is a **timing-dependent illustrative output**, not captured output. `State.Health.Log` provides the trace of failing probe runs.
 
-### 9.3. Xác nhận ứng dụng vẫn sống
+### 9.3. Confirm the application is still alive
 
-Dùng lệnh chạy **bên trong container**:
+Run a command **inside the container**:
 
 ~~~bash
 docker compose --profile incident exec unhealthy python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8001/', timeout=2).status)"
 ~~~
 
-Kết quả kỳ vọng **200**. Điều đó chứng minh Python server thực sự phản hồi, còn healthcheck thất bại vì **sai cổng 9999**, không phải vì process đã chết.
+Expected result: **200**. This proves the Python server is responding, and the healthcheck failed because **port 9999 is wrong**, not because the process died.
 
-### 9.4. Sửa nguyên nhân thay vì tăng retries
+### 9.4. Fix the root cause instead of raising retries
 
-Cách sửa đúng là thay URL trong `healthcheck.test` từ `9999` thành `8001`, rồi áp dụng lại cấu hình:
+The real fix is updating the URL in `healthcheck.test` from `9999` to `8001`, then reapplying configuration:
 
 ~~~bash
 docker compose --profile incident config --quiet
@@ -690,13 +690,13 @@ docker compose --profile incident up -d --force-recreate unhealthy
 docker compose --profile incident ps -a unhealthy
 ~~~
 
-Đợi một vài chu kỳ healthcheck và kiểm tra lại. `--force-recreate` được sử dụng ở đây để thí nghiệm rõ container nhận cấu hình healthcheck mới; trong quy trình bình thường, `docker compose up -d` có thể tự phát hiện thay đổi và recreate khi cần.
+Wait a few healthcheck cycles and inspect again. `--force-recreate` is used here to test cleanly that the container gets the new healthcheck spec; in normal workflows, `docker compose up -d` detects edits and recreates as needed.
 
-**Không tăng `retries: 3` thành 30** để “sửa” URL sai. Nó chỉ khiến trạng thái `unhealthy` xuất hiện muộn hơn, không biến cổng 9999 thành 8001.
+**Do not raise `retries: 3` to 30** to "fix" a wrong URL. That only delays `unhealthy` from appearing without turning port 9999 into 8001.
 
-## 10. Sự cố C: Database ngừng nhưng API không nên crash loop
+## 10. Incident C: Database stops yet the API should not crash-loop
 
-### 10.1. Quan sát khi DB còn khỏe
+### 10.1. Observe while DB is healthy
 
 ~~~bash
 docker compose ps
@@ -704,11 +704,11 @@ curl -i http://127.0.0.1:8085/live
 curl -i http://127.0.0.1:8085/ready
 ~~~
 
-Với stack đã khởi tạo đúng, hai endpoint trả 200. Nếu bạn thay `API_PORT`, dùng cổng host tương ứng thay 8085.
+With a properly initialized stack, both endpoints return 200. If you changed `API_PORT`, use that host port instead of 8085.
 
-### 10.2. Chủ động dừng DB của **bài lab**
+### 10.2. Deliberately stop the **lab** DB
 
-Chỉ thực hiện trên stack demo riêng:
+Perform only on this isolated demo stack:
 
 ~~~bash
 docker compose stop db
@@ -717,18 +717,18 @@ curl -i http://127.0.0.1:8085/live
 curl -i http://127.0.0.1:8085/ready
 ~~~
 
-Kết quả có cơ sở kỳ vọng:
+Expected results:
 
-| Kiểm tra | Khi DB đã dừng |
+| Check | While DB is stopped |
 | --- | --- |
-| `api` vẫn `running` | Có, nếu không có lỗi độc lập |
-| `/live` | **200** vì HTTP server vẫn hoạt động |
-| `/ready` | **503** vì không kết nối được TCP đến DB |
-| API tự crash/restart chỉ do DB dừng? | **Không** trong code mẫu |
+| `api` remains `running` | Yes, barring an independent error |
+| `/live` | **200** because the HTTP server is still working |
+| `/ready` | **503** because TCP cannot connect to DB |
+| Does API auto-crash/restart just from DB stopping? | **No** in the sample code |
 
-`depends_on.condition: service_healthy` đã phục vụ **khởi động ban đầu**, không chặn API tiếp tục chạy khi DB bị dừng sau đó.
+`depends_on.condition: service_healthy` served **initial startup**, and does not block the API from continuing to run if the DB stops afterward.
 
-### 10.3. Khởi động lại DB, kiểm tra phục hồi
+### 10.3. Start DB again, verify recovery
 
 ~~~bash
 docker compose start db
@@ -736,78 +736,78 @@ docker compose ps
 curl -i http://127.0.0.1:8085/ready
 ~~~
 
-Sau khi PostgreSQL thực sự sẵn sàng, `/ready` trở lại 200. API không cần restart chỉ để nhận kết nối TCP mới.
+Once PostgreSQL is genuinely ready again, `/ready` returns to 200. The API needs no restart simply to accept new TCP connections.
 
-Trong ứng dụng thật, connection pool cần phát hiện kết nối cũ hỏng và có cơ chế reconnect, timeout, backoff và xử lý transaction phù hợp. Ví dụ `socket.create_connection` chỉ minh họa kiểm tra availability, không mô phỏng toàn bộ connection pool.
+In real apps, connection pools must detect stale broken connections and implement reconnects, timeouts, backoff, and proper transaction handling. `socket.create_connection` only illustrates availability checking, not a full connection pool.
 
-## 11. Đọc exit code đúng: tránh chẩn đoán sai từ một con số
+## 11. Reading exit codes accurately: avoid misdiagnosing from one number
 
-| Dấu hiệu | Ý nghĩa có thể xảy ra | Bằng chứng bổ sung cần tìm |
+| Clue | Possible meaning | Extra evidence to gather |
 | --- | --- | --- |
-| `ExitCode=0` | Tiến trình kết thúc bình thường | Job có cần chạy lâu không? Policy `always` có khiến chạy lại không? |
-| `ExitCode=1` | Lỗi chung do ứng dụng hoặc command | Exception và dòng lỗi đầu tiên trong logs |
-| `ExitCode=42` | Mã được ứng dụng/demo chọn | Xem chương trình hoặc log, không suy nghĩa hệ thống cố định |
-| `ExitCode=126` | Lệnh tồn tại nhưng không thể thực thi trong nhiều shell/runtime | Quyền execute, interpreter, mount `noexec` |
-| `ExitCode=127` | Lệnh không tìm thấy trong nhiều shell/runtime | `ENTRYPOINT`, `CMD`, PATH, package thiếu |
-| `ExitCode=137` | Tiến trình bị SIGKILL trong ngữ cảnh Linux thông thường | `OOMKilled`, memory limits, kernel/daemon events, manual kill |
-| `ExitCode=143` | Tiến trình nhận SIGTERM trong ngữ cảnh Linux thông thường | Có deploy/restart/stop chủ động không? |
-| `OOMKilled=true` | Docker ghi nhận out-of-memory kill | `docker stats`, memory limit, OOM events, đồ thị memory |
+| `ExitCode=0` | Process terminated cleanly | Was it supposed to run long-term? Could `always` re-run it? |
+| `ExitCode=1` | General app or command failure | Exception and first error line in logs |
+| `ExitCode=42` | Custom code chosen by app/demo | Inspect source code or logs; no universal OS meaning |
+| `ExitCode=126` | Command found yet not executable in many shells/runtimes | Execute permissions, interpreter, `noexec` mount |
+| `ExitCode=127` | Command not found in many shells/runtimes | `ENTRYPOINT`, `CMD`, `PATH`, missing package |
+| `ExitCode=137` | Process hit SIGKILL in typical Linux contexts | `OOMKilled`, memory limits, kernel/daemon events, manual kill |
+| `ExitCode=143` | Process received SIGTERM in typical Linux contexts | Was there an intentional deploy/restart/stop? |
+| `OOMKilled=true` | Docker recorded an out-of-memory kill | `docker stats`, memory limits, OOM events, memory graphs |
 
-**Không kết luận “ExitCode 137 = OOM” chỉ từ mã 137.** SIGKILL có thể đến từ những nguyên nhân khác. Ngược lại, `OOMKilled=true` là bằng chứng mạnh cần điều tra memory pressure và container limits.
+**Never conclude "ExitCode 137 = OOM" from 137 alone.** SIGKILL can come from other sources. Conversely, `OOMKilled=true` is strong evidence requiring memory-pressure and container-limit investigation.
 
-### 11.1. Kiểm tra tài nguyên
+### 11.1. Inspecting resources
 
 ~~~bash
 docker stats --no-stream
 docker compose ps -a
 ~~~
 
-`docker stats --no-stream` phản ánh thời điểm lấy mẫu, không phải lịch sử toàn bộ đợt OOM. Nếu nghi OOM, kết hợp lịch sử metrics/monitoring, `docker inspect`, sự kiện daemon/kernels ở môi trường có quyền phù hợp.
+`docker stats --no-stream` is a point-in-time snapshot, not a complete OOM history. If OOM is suspected, combine metrics/monitoring history, `docker inspect`, and daemon/kernel events where authorized.
 
-### 11.2. Kiểm tra log theo timestamp
+### 11.2. Inspecting timestamped logs
 
 ~~~bash
 docker compose logs --timestamps --tail=200 api
 docker compose logs --timestamps --tail=200 db
 ~~~
 
-So sánh:
+Compare:
 
-1. DB có thông báo init/ready lúc nào?
-2. API bắt đầu và thoát lúc nào?
-3. Lỗi đầu tiên xuất hiện trước hay sau healthcheck?
-4. Có người chạy `docker compose restart`, `up --force-recreate`, đổi image hay secret không?
+1. When did the DB log init/ready?
+2. When did the API start and exit?
+3. Did the first error appear before or after the healthcheck?
+4. Did anyone run `docker compose restart`, `up --force-recreate`, or change images/secrets?
 
-Sắp xếp dấu vết theo thời gian giúp phân biệt **lỗi gốc** với các lỗi phụ xuất hiện khi dependency đã ngừng.
+Ordering traces chronologically helps separate **root failures** from secondary errors triggered once a dependency went down.
 
-### 11.3. Không thấy log không có nghĩa không có lỗi
+### 11.3. No logs does not mean no error
 
-Một container có thể dừng trước khi ứng dụng kịp ghi stdout/stderr, hoặc log bị giới hạn/định tuyến sang logging driver khác. Khi đó kiểm tra `.State.Error`, `ExitCode`, cấu hình `Entrypoint/Cmd`, image/architecture, Docker daemon events và logs của Engine theo quyền được phép.
+A container can terminate before the app flushes stdout/stderr, or logs may be capped/routed to another logging driver. In that case inspect `.State.Error`, `ExitCode`, `Entrypoint/Cmd`, image/architecture, Docker daemon events, and Engine logs where permitted.
 
-## 12. Điều tra nguyên nhân trước khi thay `retry`: bảng quyết định
+## 12. Investigating causes before changing `retry`: decision table
 
-| Triệu chứng | Giả thuyết ưu tiên | Bằng chứng cần kiểm tra | Cách xử lý có nguyên nhân |
+| Symptom | Top hypothesis | Evidence to inspect | Root-cause fix |
 | --- | --- | --- | --- |
-| Lặp `Restarting (1)` | Ứng dụng crash ngay sau khởi động | `ExitCode`, traceback, config | Sửa exception/entrypoint, kiểm tra cấu hình |
-| `unhealthy` nhưng `RestartCount=0` | Probe sai URL/port/command hoặc ứng dụng chưa ready | `State.Health.Log`, gọi endpoint bằng `exec` | Sửa test, timeout hoặc logic readiness |
-| `curl: not found` trong healthcheck | Image tối giản không có curl | Health log, kiểm tra binary trong image | Dùng công cụ sẵn có hoặc đóng gói probe đúng |
-| DB chưa ready nên API lỗi | Race lúc startup hoặc app thiếu retry | DB logs, readiness, `depends_on` | Thêm healthcheck phù hợp và reconnect có giới hạn |
-| DB healthy nhưng app báo authentication failed | Secret/credential sai | App logs, DB auth log, secret mapping | Sửa credential/quyền; không tăng retry |
-| `ExitCode=137` và `OOMKilled=true` | Memory pressure hoặc memory limit quá thấp | Metrics memory, limits, OOM evidence | Sửa memory leak/limit/workload có cơ sở |
-| `Permission denied` khi tạo file | UID/GID, read-only volume, SELinux | `id`, `.Mounts`, file ownership | Sửa quyền/mount mục tiêu thay vì `privileged` |
-| `exec format error` khi start | Image sai kiến trúc hoặc executable format | Image OS/ARCH và host/builder | Build/pull đúng platform |
-| Host port already allocated | Trùng `ports` trên host | `docker compose ps`, port binding | Chọn port khác hoặc tránh publish |
-| RestartCount tăng khi deploy | PID 1 thoát trong quá trình cập nhật, có policy | Events, release timeline, logs | Phân biệt thao tác deploy với lỗi vận hành |
-| `Exited (0)` cho service chạy lâu dài | Command chỉ chạy tác vụ rồi thoát | Entrypoint/Cmd, intent của service | Dùng command phục vụ lâu dài hoặc chuyển thành job |
-| Healthy quá sớm nhưng request nghiệp vụ lỗi | Probe quá nông | Integration test, dependency auth/schema | Cải thiện readiness và test nghiệp vụ |
-| Startup lâu, `starting`/`unhealthy` trước khi ready | Khởi tạo/migration hợp lệ nhưng chậm hoặc bị treo | Thời gian init và probe logs | Đo rồi điều chỉnh `start_period`/timeout, không tăng mù |
-| Container vẫn chạy nhưng CPU cao | Busy retry loop trong ứng dụng | CPU metrics, logs liên tục | Thêm backoff, deadline, giới hạn concurrency |
-| DB mất sau `down -v` | Volume đã bị xóa, không liên quan healthcheck | `docker volume ls`, logs init | Restore backup; bảo vệ volume và cleanup |
+| Loops `Restarting (1)` | App crashes immediately on boot | `ExitCode`, traceback, config | Fix exception/entrypoint, verify config |
+| `unhealthy` with `RestartCount=0` | Probe hits wrong URL/port/command or app unready | `State.Health.Log`, test endpoint via `exec` | Fix test, timeout, or readiness logic |
+| `curl: not found` in healthcheck | Minimal image lacks curl | Health log, inspect binaries in image | Use built-in tools or package proper probe |
+| DB not ready causing API errors | Startup race or app lacks retries | DB logs, readiness, `depends_on` | Add suitable healthcheck and bounded reconnect |
+| DB healthy yet app reports authentication failed | Wrong secret/credentials | App logs, DB auth logs, secret mapping | Fix credentials/permissions; do not raise retries |
+| `ExitCode=137` and `OOMKilled=true` | Memory pressure or memory limit too low | Memory metrics, limits, OOM evidence | Fix memory leak/limit/workload with evidence |
+| `Permission denied` creating files | UID/GID, read-only volume, SELinux | `id`, `.Mounts`, file ownership | Fix targeted permissions/mounts instead of `privileged` |
+| `exec format error` on start | Wrong image architecture or executable format | Image OS/ARCH and host/builder | Build/pull matching platform |
+| Host port already allocated | Conflicting `ports` on host | `docker compose ps`, port bindings | Choose another port or skip publishing |
+| RestartCount rises during deploy | PID 1 exited during rollout with policy active | Events, release timeline, logs | Distinguish deploy actions from runtime bugs |
+| `Exited (0)` on long-running service | Command ran a task then exited | Entrypoint/Cmd, service intent | Use a long-lived server command or make it a job |
+| Healthy too early yet business requests fail | Probe too shallow | Integration tests, dependency auth/schema | Improve readiness and business tests |
+| Slow startup, `starting`/`unhealthy` before ready | Legitimate init/migrations slow or stuck | Init duration and probe logs | Measure then tune `start_period`/timeout, not blindly |
+| Container stays running with high CPU | Busy retry loop inside app | CPU metrics, continuous logs | Add backoff, deadlines, concurrency limits |
+| DB lost after `down -v` | Volume deleted, unrelated to healthcheck | `docker volume ls`, init logs | Restore backup; protect volumes and cleanup scripts |
 
-### Quy trình điều tra từng bước
+### Step-by-step investigation workflow
 
 ~~~text
-1. Xác định service và thời điểm lỗi
+1. Identify the service and failure timestamp
                    │
                    ▼
 2. docker compose ps -a → exited/restarting/running/unhealthy?
@@ -816,38 +816,38 @@ Một container có thể dừng trước khi ứng dụng kịp ghi stdout/stde
 3. docker inspect → ExitCode / RestartCount / OOMKilled / Health.Log
                    │
                    ▼
-4. docker compose logs --timestamps → lỗi đầu tiên
+4. docker compose logs --timestamps → first error
                    │
                    ▼
-5. Kiểm tra config, secret, image, mounts, DNS, ports, dependencies
+5. Check config, secrets, image, mounts, DNS, ports, dependencies
                    │
                    ▼
-6. Tái hiện trong môi trường cô lập và kiểm tra giả thuyết
+6. Reproduce in isolation and test hypothesis
                    │
                    ▼
-7. Sửa nguyên nhân; chỉ chỉnh retry/timeout nếu có bằng chứng lỗi tạm thời
+7. Fix root cause; tune retry/timeout only with transient-fault evidence
                    │
                    ▼
-8. Kiểm chứng không tái phát qua các lần chạy và deployment
+8. Verify no recurrence across runs and deployments
 ~~~
 
-Đây là chuỗi điều tra ngắn gọn nhưng có tính phân lớp: **mỗi quan sát dẫn đến một kiểm tra riêng**, không đổi nhiều tham số cùng lúc.
+This is a short, layered investigation chain: **each observation leads to a specific check**, never changing multiple knobs at once.
 
-## 13. Thiết kế retry đúng chỗ: timeout, backoff, jitter và ngân sách thử
+## 13. Designing retries in the right layer: timeouts, backoff, jitter, and retry budgets
 
-Một retry tốt thường có các tính chất:
+A well-behaved retry mechanism normally includes:
 
-1. **Giới hạn thời gian cho mỗi lần thử**: không treo vô hạn khi kết nối TCP, DNS hoặc request bị chậm.
-2. **Giới hạn tổng số lần hoặc deadline**: không chiếm tài nguyên mãi mãi.
-3. **Backoff**: tăng thời gian chờ giữa các lần thử để tránh đánh dồn upstream.
-4. **Jitter**: giảm việc hàng trăm replicas đồng thời retry vào đúng một nhịp.
-5. **Phân loại lỗi**: retry những lỗi có cơ sở tạm thời; dừng sớm khi credential/schema/config không hợp lệ.
-6. **Idempotency**: tránh gửi lại tác vụ ghi dữ liệu một cách gây trùng lặp.
-7. **Quan sát được**: ghi số lần retry, nguyên nhân và thời gian chờ với giới hạn log.
+1. **Per-attempt timeout**: never hang forever when TCP, DNS, or requests stall.
+2. **Cap on attempts or total deadline**: never consume resources endlessly.
+3. **Backoff**: lengthen wait between attempts to avoid hammering upstream.
+4. **Jitter**: avoid hundreds of replicas retrying in lockstep.
+5. **Error classification**: retry demonstrably transient faults; fail fast on invalid credentials/schema/config.
+6. **Idempotency**: prevent duplicate writes on retries.
+7. **Observability**: log retry counts, causes, and wait times within log budgets.
 
-### 13.1. Ví dụ Python retry TCP có giới hạn
+### 13.1. Python example of bounded TCP retry
 
-Mẫu sau minh họa một **bước chờ DB lúc startup** nếu nghiệp vụ thật sự cần kết nối trước khi bắt đầu xử lý. Nó không phải phần bắt buộc của API lab ở mục 7.
+This snippet illustrates a **startup DB wait step** if business logic truly needs a connection before serving. It is not required in the lab API from section 7.
 
 ~~~python
 import os
@@ -875,52 +875,52 @@ for attempt in range(max_attempts):
         time.sleep(delay)
 ~~~
 
-Ưu điểm: có timeout, số lần thử tối đa và jitter nhỏ. Giới hạn: nó chỉ xác nhận TCP; để dùng với PostgreSQL thật, cần phân biệt authentication, TLS, SQL readiness và những lỗi không nên retry.
+Strengths: per-attempt timeout, capped attempts, and small jitter. Limitation: confirms TCP only; with real PostgreSQL, distinguish auth, TLS, SQL readiness, and non-retryable errors.
 
-### 13.2. Không tăng retry mù quáng
+### 13.2. Do not increase retries blindly
 
-Ví dụ, healthcheck:
+For instance, a healthcheck:
 
 ~~~yaml
 retries: 30
 interval: 5s
 ~~~
 
-có thể làm container bị lỗi liên tục nhưng phải qua nhiều probe hơn mới chuyển thành unhealthy. Nếu API luôn trả 500 do biến môi trường sai, thời gian phát hiện lỗi tăng lên mà chất lượng phục vụ không cải thiện.
+forces a continuously failing container through far more probes before turning unhealthy. If the API always returns 500 due to a bad env var, fault detection slows down without improving service quality.
 
-Ngược lại, nếu một ứng dụng hợp lệ cần 60 giây để migration hoặc warm-up trên CI nhưng healthcheck đánh unhealthy sau vài giây, **đo thời gian startup trước**, rồi lựa chọn `start_period`/`timeout`/`retries` hợp lý. Không có một bộ số mặc định tối ưu cho mọi loại workload.
+Conversely, if a healthy app legitimately takes 60 seconds to migrate or warm up in CI while the healthcheck marks it unhealthy in a few seconds, **measure startup time first**, then set sensible `start_period`/`timeout`/`retries`. No single default fits every workload.
 
-### 13.3. Tránh “thundering herd”
+### 13.3. Avoiding the "thundering herd"
 
-Khi PostgreSQL hoặc service upstream hồi phục sau sự cố, nhiều API/worker có thể đồng thời retry. Nếu mọi container cứ đúng 1 giây thử lại, upstream có thể tiếp tục bị quá tải. Backoff có jitter và giới hạn concurrency giúp hệ thống hồi phục ổn định hơn.
+When PostgreSQL or an upstream service recovers from an outage, many APIs/workers may retry simultaneously. If every container retries every 1 second in lockstep, the upstream gets knocked back down. Exponential backoff with jitter plus concurrency limits lets the system stabilize cleanly.
 
-Các lỗi ghi dữ liệu cần thêm **idempotency key**, kiểm soát transaction và xử lý duplicate. Restart policy của Docker không giải quyết độ an toàn của thao tác nghiệp vụ.
+Write failures also require **idempotency keys**, transaction control, and duplicate handling. Docker restart policies do not protect business transaction safety.
 
-## 14. Trong CI: biến phép kiểm tra thành bằng chứng có thể lặp lại
+## 14. In CI: turning checks into repeatable evidence
 
-Một pipeline kiểm thử tích hợp nên phân biệt:
+An integration-testing pipeline should check separately:
 
-- **Compose config hợp lệ?**
-- **Container tạo được và image chạy đúng?**
-- **Service healthy sau startup?**
-- **API thật sự ready và gọi DB được?**
-- **Khi dependency tạm dừng, API có hành vi đúng thiết kế?**
-- **Khi tiến trình lỗi cố định, pipeline có phát hiện nguyên nhân thay vì retry mãi?**
+- **Is Compose config valid?**
+- **Do containers create and images run properly?**
+- **Are services healthy after startup?**
+- **Is the API truly ready and able to query the DB?**
+- **When a dependency stops briefly, does the API behave as designed?**
+- **On permanent process faults, does the pipeline surface the root cause instead of retrying forever?**
 
-### 14.1. Quy trình kiểm thử gợi ý
+### 14.1. Suggested testing workflow
 
-1. Checkout đúng commit và kiểm tra Docker/Compose version.
-2. Cấp secret bằng cơ chế CI theo project/job, tránh commit mật khẩu.
-3. Đặt project name riêng cho job và chọn host port không xung đột; với runner chia sẻ, tốt hơn là test qua network nội bộ nếu không cần host port.
-4. Chạy `docker compose config --quiet` với đúng tham số của lần `up`.
-5. Build image; chạy stack; chờ health có giới hạn thời gian.
-6. Kiểm tra `/live` và `/ready`, và nếu cần thực hiện SQL thật để kiểm chứng DB.
-7. Khi test thất bại, lưu `ps -a`, `logs --timestamps`, exit code, health log và dữ liệu chẩn đoán không chứa secret.
-8. Dọn container/network của đúng project, bảo vệ volume chứa dữ liệu cần giữ; xóa dữ liệu test dùng một lần chỉ khi chủ động.
+1. Check out the exact commit and verify Docker/Compose versions.
+2. Supply secrets via CI project/job mechanisms without committing passwords.
+3. Assign a unique project name per job and non-conflicting host ports; on shared runners, prefer testing over internal networks if host ports are unnecessary.
+4. Run `docker compose config --quiet` with the exact same parameters used by `up`.
+5. Build images; launch stack; wait for health with a bounded timeout.
+6. Test `/live` and `/ready`, and run real SQL when verifying the DB.
+7. On failure, archive `ps -a`, `logs --timestamps`, exit codes, health logs, and diagnostics stripped of secrets.
+8. Clean up the exact project's containers/networks while protecting persistent volumes; delete disposable test data only intentionally.
 
-### 14.2. Ví dụ các lệnh CI trên runner có Docker sẵn
+### 14.2. Example CI commands on a Docker-enabled runner
 
-Giả sử job đã được đặt working directory vào project, cung cấp file secret, và chỉ có một job dùng cổng host 8085:
+Assuming the job's working directory is the project, secret files are provisioned, and only this job uses host port 8085:
 
 ~~~bash
 docker compose config --quiet
@@ -931,89 +931,89 @@ curl -fsS http://127.0.0.1:8085/live
 curl -fsS http://127.0.0.1:8085/ready
 ~~~
 
-`--wait` và `--wait-timeout` cần phiên bản Compose plugin hỗ trợ. Nếu không hỗ trợ, hãy thay bằng polling có deadline. Nếu job thất bại, thu thập:
+`--wait` and `--wait-timeout` require a supporting Compose plugin version. Without support, substitute bounded polling. On job failure, collect:
 
 ~~~bash
 docker compose ps -a
 docker compose logs --timestamps --tail=150
 ~~~
 
-Và inspect từng container cần điều tra, tránh in toàn bộ biến môi trường có bí mật. Với runner dùng chung Engine, project name khác nhau **không tự tách host port**; cần quản lý cổng hoặc không publish cổng khi test từ container cùng network.
+Inspect specific containers as needed without printing full environments containing secrets. On runners sharing an Engine, distinct project names **do not automatically isolate host ports**; manage ports explicitly or skip publishing ports by testing from a container on the same network.
 
-### 14.3. Đặt ngưỡng và kịch bản chấp nhận hợp lý
+### 14.3. Setting sensible thresholds and acceptance criteria
 
-| Bài kiểm tra | Điều kiện đạt |
+| Check | Pass condition |
 | --- | --- |
-| Startup bình thường | DB và API khỏe trong deadline đã đo/đặt |
-| API availability | `/live` trả 200 khi tiến trình bình thường |
-| Dependency readiness | `/ready` trả 200 khi DB sẵn sàng |
-| Tạm dừng DB có kiểm soát | `/live` còn phản hồi, `/ready` chuyển sang 503 |
-| DB phục hồi | `/ready` trở lại 200 mà API không buộc phải restart |
-| Crash cố định trong profile incident | Exit code/log và restart count phản ánh failure; không có vòng restart vô hạn vì demo giới hạn policy |
-| Healthcheck sai trong profile incident | Container có thể `running + unhealthy` mà không tự restart; sửa test khiến health hồi phục |
-| Cleanup | Không xóa nhầm volume/các project khác |
+| Normal startup | DB and API become healthy within measured/configured deadline |
+| API availability | `/live` returns 200 during normal process execution |
+| Dependency readiness | `/ready` returns 200 when DB is ready |
+| Controlled DB pause | `/live` still responds, `/ready` switches to 503 |
+| DB recovery | `/ready` returns to 200 without forcing API restart |
+| Fixed crash in incident profile | Exit code/logs and restart count reflect failure; no infinite loop thanks to bounded demo policy |
+| Broken healthcheck in incident profile | Container stays `running + unhealthy` without auto-restarting; fixing test restores health |
+| Cleanup | No accidental deletion of volumes or other projects |
 
-Bài test khởi động lại trong CI nên chạy trên **môi trường cô lập** và không cố ý kill hay OOM các service dùng chung. Các profile demo giúp tách bài thử lỗi khỏi stack nghiệp vụ.
+Restart tests in CI must run in an **isolated environment** and never kill or OOM shared services. Demo profiles separate fault exercises from core business stacks.
 
-## 15. Checklist trước khi thay retry hoặc restart policy
+## 15. Checklist before changing retries or restart policies
 
-| Câu hỏi | Bằng chứng hoặc quyết định |
+| Question | Evidence or decision |
 | --- | --- |
-| Container có thực sự tự restart không? | `.RestartCount` tăng và log/exit code lặp |
-| Hay chỉ là healthcheck unhealthy? | `.State.Health.Status` và `Health.Log` |
-| Exit code nào, có OOM không? | `ExitCode`, `OOMKilled`, metrics |
-| Tiến trình PID 1 là gì? | Dockerfile `CMD/ENTRYPOINT`, Compose `command/entrypoint` |
-| Lỗi đầu tiên trong logs là gì? | Log kèm timestamp trước exit |
-| Image/platform có phù hợp? | Inspect image, Engine architecture, lỗi exec format |
-| Secret/config có tồn tại và hợp lệ? | Kiểm tra đường dẫn, quyền, key; không log giá trị bí mật |
-| Volume có ghi được không? | `.Mounts`, UID/GID, permission, PostgreSQL logs |
-| Dependency có ready không? | `pg_isready`, network/DNS, test xác thực/SQL cần thiết |
-| Healthcheck đang kiểm tra đúng endpoint? | Test nội bộ container và `Health.Log` |
-| Startup thật sự cần bao lâu? | Đo trước khi chỉnh `start_period` |
-| Retry đang ở lớp nào? | Healthcheck, Engine policy hay app? |
-| Đây có phải lỗi tạm thời không? | Evidence về thời gian/tần suất/phục hồi |
-| Có timeout, backoff và retry budget? | Tránh retry vô hạn gây tải |
-| Thao tác ghi có an toàn khi retry? | Idempotency và transaction |
-| Việc đổi policy có che lỗi không? | So sánh trước/sau trên cùng kịch bản |
-| Đã thử phục hồi sau khi sửa? | Startup, loss/recovery, health, integration test |
-| Có kế hoạch giám sát và cảnh báo không? | Metrics, log, restart count, unhealthy duration |
+| Is the container actually auto-restarting? | `.RestartCount` rises and logs/exit codes repeat |
+| Or is it just a failing healthcheck? | `.State.Health.Status` and `Health.Log` |
+| Which exit code, and was it OOM? | `ExitCode`, `OOMKilled`, metrics |
+| What is the PID 1 process? | Dockerfile `CMD/ENTRYPOINT`, Compose `command/entrypoint` |
+| What is the first error in logs? | Timestamped log lines preceding exit |
+| Do image/platform match? | Inspect image, Engine architecture, exec format errors |
+| Do secrets/configs exist and work? | Verify paths, permissions, keys; never log secret values |
+| Is the volume writable? | `.Mounts`, UID/GID, permissions, PostgreSQL logs |
+| Is the dependency ready? | `pg_isready`, network/DNS, necessary auth/SQL tests |
+| Does the healthcheck hit the right endpoint? | Test inside container and inspect `Health.Log` |
+| How long does startup really take? | Measure before adjusting `start_period` |
+| Which layer holds the retry? | Healthcheck, Engine policy, or app? |
+| Is this a transient fault? | Timing/frequency/recovery evidence |
+| Are timeouts, backoff, and retry budgets set? | Avoid unbounded retries adding load |
+| Are write operations retry-safe? | Idempotency and transactions |
+| Would changing policy hide a bug? | Compare before/after under the same scenario |
+| Did you verify recovery after fixing? | Startup, outage/recovery, health, integration tests |
+| Are monitoring and alerts configured? | Metrics, logs, restart count, unhealthy duration |
 
-Checklist giúp thay đổi từ kiểu “service lỗi thì tăng retry” sang kiểu **đo, phân loại, sửa nguyên nhân và xác nhận phục hồi**.
+This checklist shifts behavior from "service broke, crank up retries" to **measure, classify, fix the root cause, and verify recovery**.
 
-## 16. Câu hỏi tự kiểm tra và bài tập
+## 16. Self-check questions and exercises
 
-**Bài 1 — Phân biệt hai trạng thái.** `docker compose ps` hiển thị container `api` đang `Up (unhealthy)`, nhưng `RestartCount=0`. Có được gọi đây là restart loop không? Cần đọc thêm trường inspect nào?
+**Exercise 1 — Distinguishing two states.** `docker compose ps` shows `api` as `Up (unhealthy)`, yet `RestartCount=0`. Should this be called a restart loop? Which extra inspect fields should you read?
 
-**Bài 2 — Ba cơ chế retry.** Trình bày khác nhau giữa `healthcheck.retries: 5`, `restart: "on-failure:5"` và retry kết nối DB trong code ứng dụng. Cơ chế nào tự thử lại request SQL của ứng dụng?
+**Exercise 2 — Three retry mechanisms.** Compare `healthcheck.retries: 5`, `restart: "on-failure:5"`, and DB connection retries in application code. Which one retries the app's SQL request?
 
-**Bài 3 — Exit code.** Container có `ExitCode=137`. Vì sao không thể kết luận ngay OOM? Cần kiểm tra gì để tăng độ tin cậy?
+**Exercise 3 — Exit code.** A container shows `ExitCode=137`. Why can't you immediately conclude OOM? What else should you check for confidence?
 
-**Bài 4 — Probe sai.** Ứng dụng đang nghe cổng 8001, healthcheck gọi 9999. Tăng `retries` từ 3 lên 20 sẽ thay đổi triệu chứng gì và không giải quyết điều gì?
+**Exercise 4 — Wrong probe.** The app listens on port 8001 while the healthcheck calls 9999. Raising `retries` from 3 to 20 changes which symptom and fails to solve what?
 
-**Bài 5 — Thực hành crash.** Bật profile `incident` chỉ cho `crashy`, đọc logs timestamp, `ExitCode` và `RestartCount` qua nhiều lần quan sát. Chứng minh đây là tiến trình exit và restart, không phải healthcheck.
+**Exercise 5 — Crash hands-on.** Enable the `incident` profile for `crashy` only, inspect timestamped logs, `ExitCode`, and `RestartCount` across multiple snapshots. Prove this is a process exit and restart rather than a healthcheck.
 
-**Bài 6 — Thực hành unhealthy.** Bật `unhealthy`, inspect `State.Health.Log` rồi gọi HTTP ở cổng 8001 từ bên trong container. Vì sao HTTP thành công nhưng Docker vẫn đánh dấu unhealthy?
+**Exercise 6 — Unhealthy hands-on.** Start `unhealthy`, inspect `State.Health.Log`, then hit HTTP on port 8001 from inside the container. Why does HTTP succeed while Docker marks it unhealthy?
 
-**Bài 7 — Sửa healthcheck.** Chỉnh healthcheck của `unhealthy` thành cổng 8001, tạo lại container và chờ trạng thái healthy. Tại sao đây là sửa nguyên nhân còn tăng retries chỉ trì hoãn tín hiệu lỗi?
+**Exercise 7 — Fixing the healthcheck.** Update `unhealthy`'s healthcheck to port 8001, recreate the container, and wait for healthy. Why does this fix the root cause while raising retries merely delays the error signal?
 
-**Bài 8 — Dependency recovery.** Khởi động API/DB demo; dừng DB, so sánh `/live` và `/ready`, rồi khởi động DB lại. Điều đó nói gì về vai trò của `depends_on` và readiness?
+**Exercise 8 — Dependency recovery.** Start the API/DB demo; stop the DB, compare `/live` and `/ready`, then start the DB back up. What does this demonstrate about `depends_on` and readiness?
 
-**Bài 9 — Mật khẩu sai.** API báo authentication failed liên tục nhưng TCP kết nối DB thành công và `pg_isready` healthy. Bạn sẽ tăng retry, restart DB hay kiểm tra credential và đường đi của secret trước? Vì sao?
+**Exercise 9 — Wrong password.** The API repeatedly reports authentication failed while TCP connects cleanly and `pg_isready` is healthy. Would you raise retries, restart the DB, or check credentials and secret paths first? Why?
 
-**Bài 10 — Startup chậm có lý do.** Ứng dụng cần 45–60 giây để warm-up trên CI, không có lỗi chức năng. Hãy đề xuất cách đo thời gian, dùng `start_period` hợp lý và xác minh rằng startup thực sự tiến triển thay vì treo.
+**Exercise 10 — Legitimately slow startup.** An app needs 45–60 seconds to warm up on CI with no functional errors. Propose how to measure timing, set a sensible `start_period`, and verify startup is actually progressing rather than wedged.
 
-**Bài 11 — OOM.** Worker bị kill khi xử lý dữ liệu lớn. Hãy nêu cách lấy `OOMKilled`, metrics, kiểm tra memory limit và điều chỉnh batch/memory; vì sao `restart: always` đơn thuần không chữa memory leak?
+**Exercise 11 — OOM.** A worker gets killed while processing large data. Describe how to check `OOMKilled`, metrics, memory limits, and tune batch/memory settings; why doesn't `restart: always` alone fix a memory leak?
 
-**Bài 12 — RestartCount=0 sau deploy.** Vì sao container mới sau `up --force-recreate` có thể báo `RestartCount=0` dù service từng được tạo lại rất nhiều lần? Cần đối chiếu thông tin gì để biết lịch sử thay container?
+**Exercise 12 — RestartCount=0 after deploy.** Why can a new container after `up --force-recreate` report `RestartCount=0` even though the service has been recreated many times? What records do you correlate to track container replacement history?
 
-**Bài 13 — CI.** Thiết kế một pipeline có deadline cho healthchecks, integration test, logging khi lỗi và cleanup theo project. Làm sao tránh để hai job đồng thời bind cổng host 8085 hoặc dùng nhầm named volume?
+**Exercise 13 — CI.** Design a pipeline with deadlines for healthchecks, integration tests, failure logging, and per-project cleanup. How do you prevent two concurrent jobs from colliding on host port 8085 or sharing named volumes by mistake?
 
-**Bài 14 — Retry và idempotency.** Client gửi một request ghi dữ liệu rồi timeout không rõ server đã commit hay chưa. Vì sao retry vô điều kiện có thể tạo dữ liệu trùng? Đề xuất idempotency key hoặc transaction phù hợp.
+**Exercise 14 — Retries and idempotency.** A client sends a write request and times out without knowing whether the server committed. Why can unconditional retries create duplicate data? Propose an idempotency key or transaction safeguard.
 
-**Bài 15 — Triage.** Chọn một trường hợp bất kỳ trong bảng mục 12 và lập chuỗi bằng chứng từ `ps -a`, `logs`, `inspect` đến root cause; chỉ ra rõ bước nào cần hoàn tất **trước khi tăng `retries`**.
+**Exercise 15 — Triage.** Pick any row from the section 12 table and map out the evidence chain from `ps -a`, `logs`, and `inspect` to root cause; state explicitly which checks must finish **before increasing `retries`**.
 
-**Tiêu chí hoàn thành:** Bạn phân biệt được restart loop thực sự với unhealthy, thu thập được `ExitCode/OOMKilled/RestartCount/Health.Log`, lý giải được sự khác nhau giữa ba lớp retry, thực hiện đúng bài lab có giới hạn, và đề xuất giải pháp dựa trên bằng chứng thay vì tăng số lần thử một cách mù quáng.
+**Completion criteria:** You can distinguish true restart loops from unhealthy states, collect `ExitCode/OOMKilled/RestartCount/Health.Log`, explain differences among the three retry layers, execute the bounded lab cleanly, and propose evidence-based fixes instead of blindly raising retry counts.
 
-## Kết luận
+## Conclusion
 
-Trong Docker Compose, **`healthcheck.retries`, `restart` policy và retry trong ứng dụng không thay thế nhau**. Một container có thể `unhealthy` nhưng vẫn chạy; một tiến trình có thể crash loop dù không có healthcheck; một API có thể vẫn sống và sẵn sàng phục hồi khi DB tạm mất. Cách xử lý đáng tin cậy là **đọc trạng thái và exit code, kiểm tra log có timestamp, đối chiếu bộ đếm restart/OOM và lịch sử healthcheck, rồi xác định lỗi gốc**. Chỉ khi hiểu được thời gian startup và loại lỗi tạm thời mới điều chỉnh `start_period`, `retries`, timeout hoặc restart policy. Kết hợp kiểm tra readiness, backoff có giới hạn, secrets, mạng nội bộ, volume bền vững và test phục hồi giúp stack phát triển/CI có thể tái tạo, quan sát và vận hành an toàn hơn.
+In Docker Compose, **`healthcheck.retries`, `restart` policies, and application retries do not substitute for one another**. A container can stay `unhealthy` while running; a process can crash-loop without any healthcheck; an API can stay alive and recover smoothly when the DB drops temporarily. The reliable workflow is **reading states and exit codes, inspecting timestamped logs, checking restart/OOM counters and healthcheck history, and pinpointing the root fault**. Adjust `start_period`, `retries`, timeouts, or restart policies only after understanding startup timing and transient error behavior. Combining proper readiness checks, bounded backoff, secrets, internal networks, persistent volumes, and recovery tests makes dev and CI stacks reproducible, observable, and safer to operate.

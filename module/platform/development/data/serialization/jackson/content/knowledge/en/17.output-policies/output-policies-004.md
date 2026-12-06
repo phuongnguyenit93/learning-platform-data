@@ -1,14 +1,14 @@
-# Tách cách nhìn dữ liệu bằng JsonView
+# Separating Data Views with JsonView
 
-Một lớp Java có thể được dùng ở nhiều ngữ cảnh API nhưng mỗi ngữ cảnh chỉ nên hiển thị một tập thuộc tính nhất định. Ví dụ, màn hình công khai chỉ cần mã và tên người dùng; màn hình nội bộ cần thêm email; màn hình quản trị có thể cần thêm trạng thái kiểm tra. Nếu tạo một DTO riêng cho từng ngữ cảnh, số lớp dữ liệu có thể tăng nhanh và các thuộc tính chung bị lặp lại.
+A Java class can be used across multiple API contexts, yet each context should only expose a specific subset of properties. For example, a public screen only needs the user ID and name; an internal screen needs the email as well; an admin screen may also need an audit status. Creating a separate DTO for every context can quickly multiply data classes and duplicate common properties.
 
-Jackson cung cấp @JsonView để mô tả các cách nhìn khác nhau trên cùng một mô hình Java. Ứng dụng khai báo các view marker, gắn thuộc tính vào một hoặc nhiều view, rồi chọn view khi đọc hoặc ghi JSON. Nhờ vậy, cùng một đối tượng có thể được tuần tự hóa theo nhiều hợp đồng đầu ra khác nhau.
+Jackson provides `@JsonView` to describe different views over the same Java model. The application declares view markers, attaches properties to one or more views, and selects a view when reading or writing JSON. This allows the same object to be serialized according to multiple different output contracts.
 
-JsonView là cơ chế lọc thuộc tính trong quá trình databinding. Nó không tạo bản sao đối tượng, không thay đổi trạng thái Java và cũng không tự động trở thành cơ chế phân quyền. Phần còn lại của bài tập trung vào cách định nghĩa view, chọn view cho từng thao tác và kiểm soát các trường hợp dễ gây nhầm lẫn.
+JsonView is a property filtering mechanism during databinding. It does not create object copies, does not alter Java state, and does not automatically become an authorization mechanism. The rest of this guide focuses on defining views, selecting views per operation, and handling common pitfalls.
 
-## 1. JsonView giải quyết vấn đề gì?
+## 1. What Problem Does JsonView Solve?
 
-Giả sử ứng dụng có mô hình người dùng:
+Suppose the application has a user model:
 
 ~~~java
 public class User {
@@ -17,21 +17,21 @@ public class User {
     private String email;
     private String internalNote;
 
-    // Constructor, getter và setter
+    // Constructor, getters, and setters
 }
 ~~~
 
-Các ngữ cảnh có thể cần dữ liệu khác nhau:
+Different contexts may need different data:
 
-| Ngữ cảnh | Thuộc tính cần dùng |
+| Context | Required Properties |
 |---|---|
-| Trang công khai | id, displayName |
-| Khu vực nội bộ | id, displayName, email |
-| Công cụ quản trị | id, displayName, email, internalNote |
+| Public page | id, displayName |
+| Internal area | id, displayName, email |
+| Admin tools | id, displayName, email, internalNote |
 
-Nếu luôn ghi toàn bộ User, API công khai có nguy cơ trả các thuộc tính nội bộ. Nếu tạo PublicUser, InternalUser và AdminUser riêng, ứng dụng phải duy trì nhiều lớp có cấu trúc gần giống nhau.
+If the entire User is always written, public APIs risk returning internal properties. If separate PublicUser, InternalUser, and AdminUser classes are created, the application has to maintain multiple classes with nearly identical structures.
 
-Với JsonView, ta có thể gắn mỗi thuộc tính vào view phù hợp và chọn view lúc serialize:
+With JsonView, you can attach each property to the appropriate view and choose the view at serialization time:
 
 ~~~java
 String json = mapper
@@ -39,11 +39,11 @@ String json = mapper
     .writeValueAsString(user);
 ~~~
 
-Jackson chỉ ghi các thuộc tính được phép xuất hiện trong view đang hoạt động, theo chính sách view inclusion của mapper.
+Jackson writes only the properties permitted in the active view, according to the mapper's view inclusion policy.
 
-## 2. Khai báo view marker
+## 2. Declaring View Markers
 
-View thường là interface hoặc class rỗng, chỉ dùng làm nhãn. Chúng không chứa dữ liệu và không cần tạo instance.
+Views are typically empty interfaces or classes used solely as labels. They hold no data and do not need to be instantiated.
 
 ~~~java
 public final class Views {
@@ -61,7 +61,7 @@ public final class Views {
 }
 ~~~
 
-Trong ví dụ, view được tổ chức theo quan hệ kế thừa:
+In this example, views are organized via an inheritance hierarchy:
 
 ~~~text
 Public
@@ -73,13 +73,13 @@ Internal
 Admin
 ~~~
 
-Internal mở rộng Public, còn Admin mở rộng Internal. Vì vậy, view nội bộ bao gồm các thuộc tính dành cho Public và các thuộc tính dành riêng cho Internal; view Admin bao gồm cả hai nhóm trước và nhóm Admin.
+Internal extends Public, and Admin extends Internal. Thus, the internal view includes properties intended for Public plus properties specific to Internal; the Admin view includes both previous groups plus the Admin group.
 
-Kế thừa view giúp biểu diễn quan hệ "view rộng hơn bao gồm các thuộc tính của view nền". Nếu các view hoàn toàn độc lập, có thể khai báo các interface không kế thừa nhau.
+View inheritance expresses the relationship "a broader view includes the properties of the base view". If views are completely independent, you can declare interfaces that do not extend each other.
 
-## 3. Gắn thuộc tính vào view bằng JsonView
+## 3. Attaching Properties to Views with JsonView
 
-JsonView nhận một hoặc nhiều lớp view. Có thể đặt annotation trên field, getter, setter hoặc thành phần creator phù hợp. Ví dụ dưới đây gắn annotation trên field:
+JsonView accepts one or more view classes. You can place the annotation on a field, getter, setter, or suitable creator element. The example below places annotations on fields:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonView;
@@ -142,19 +142,19 @@ public class User {
 }
 ~~~
 
-Jackson hợp nhất thông tin thuộc tính được phát hiện từ field, getter, setter và các thành phần liên quan thành property logic. Để tránh cấu hình khó hiểu, nên đặt annotation nhất quán và không gán các view mâu thuẫn trên những thành phần khác nhau của cùng property.
+Jackson merges property metadata discovered from fields, getters, setters, and related members into logical properties. To avoid confusing configurations, place annotations consistently and do not assign conflicting views on different members of the same property.
 
-Với view đã khai báo:
+With the declared views:
 
-- id và displayName thuộc Public.
-- email thuộc Internal.
-- internalNote thuộc Admin.
+- id and displayName belong to Public.
+- email belongs to Internal.
+- internalNote belongs to Admin.
 
-Do Internal kế thừa Public, khi chọn Internal, Jackson cũng thấy id và displayName. Khi chọn Admin, Jackson thấy cả ba nhóm.
+Because Internal extends Public, when Internal is selected, Jackson also includes id and displayName. When Admin is selected, Jackson includes all three groups.
 
-## 4. Chọn view khi tuần tự hóa bằng ObjectWriter
+## 4. Selecting a View During Serialization with ObjectWriter
 
-ObjectMapper tạo ObjectWriter có view bằng writerWithView(Class<?>). Writer này giữ cấu hình cho thao tác ghi và có thể được dùng nhiều lần:
+ObjectMapper creates a view-aware ObjectWriter using writerWithView(Class<?>). This writer retains its configuration for write operations and can be reused:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -163,7 +163,7 @@ User user = new User(
     12L,
     "Mai Nguyen",
     "mai@example.com",
-    "Tài khoản cần kiểm tra"
+    "Account needs review"
 );
 
 String publicJson = mapper
@@ -179,7 +179,7 @@ String adminJson = mapper
     .writeValueAsString(user);
 ~~~
 
-Với cấu hình view inclusion nghiêm ngặt, kết quả có thể hình dung như sau:
+With strict view inclusion configured, the results look like:
 
 ~~~json
 {
@@ -188,7 +188,7 @@ Với cấu hình view inclusion nghiêm ngặt, kết quả có thể hình dun
 }
 ~~~
 
-Đây là kết quả của Public view.
+This is the result for the Public view.
 
 ~~~json
 {
@@ -198,24 +198,24 @@ Với cấu hình view inclusion nghiêm ngặt, kết quả có thể hình dun
 }
 ~~~
 
-Đây là kết quả của Internal view.
+This is the result for the Internal view.
 
 ~~~json
 {
   "id": 12,
   "displayName": "Mai Nguyen",
   "email": "mai@example.com",
-  "internalNote": "Tài khoản cần kiểm tra"
+  "internalNote": "Account needs review"
 }
 ~~~
 
-Đây là kết quả của Admin view.
+This is the result for the Admin view.
 
-Các đoạn JSON minh họa tập thuộc tính được chọn. Thứ tự thuộc tính thực tế phụ thuộc thứ tự phát hiện property và cấu hình serialization; client không nên dựa vào thứ tự field trong object JSON.
+The JSON snippets illustrate the selected property sets. Actual property order depends on property discovery order and serialization configuration; clients should not rely on field ordering in a JSON object.
 
-## 5. Chọn view khi giải tuần tự hóa bằng ObjectReader
+## 5. Selecting a View During Deserialization with ObjectReader
 
-JsonView cũng có thể giới hạn các thuộc tính được nhận khi đọc JSON. Dùng readerWithView(Class<?>) để tạo reader có view:
+JsonView can also restrict which properties are accepted when reading JSON. Use readerWithView(Class<?>) to create a view-aware reader:
 
 ~~~java
 ObjectReader publicReader = mapper
@@ -225,7 +225,7 @@ ObjectReader publicReader = mapper
 User user = publicReader.readValue(json);
 ~~~
 
-Ví dụ JSON đầu vào:
+Example input JSON:
 
 ~~~json
 {
@@ -236,9 +236,9 @@ Ví dụ JSON đầu vào:
 }
 ~~~
 
-Nếu active view là Public và cấu hình view inclusion nghiêm ngặt, các thuộc tính chỉ thuộc Internal hoặc Admin sẽ không được gán qua view đó. Các thuộc tính được đánh dấu Public vẫn được đọc.
+If the active view is Public and strict view inclusion is configured, properties belonging only to Internal or Admin will not be assigned through that view. Properties marked with Public are still read.
 
-Có thể dùng view khác cho các luồng nhập:
+Different views can be used for different input flows:
 
 ~~~java
 User publicInput = mapper
@@ -252,17 +252,17 @@ User internalInput = mapper
     .readValue(json);
 ~~~
 
-Điều này hữu ích khi một loại dữ liệu được dùng cho nhiều loại request nhưng mỗi luồng chỉ được phép cập nhật một nhóm thuộc tính. Tuy nhiên, cần nhớ rằng view điều khiển databinding; quy tắc ai được phép cập nhật dữ liệu vẫn phải được xác định ở tầng xác thực và phân quyền của ứng dụng.
+This is useful when one data type is used for multiple request types, yet each flow is only allowed to update a subset of properties. However, remember that views control databinding; rules on who is allowed to update data must still be enforced at the application's authentication and authorization layer.
 
-## 6. View khi không có active view
+## 6. View Behavior When No Active View Is Set
 
-JsonView chỉ có tác dụng lọc khi thao tác databinding có một active view. Nếu gọi writeValueAsString() trực tiếp mà không chọn view, Jackson thông thường ghi các thuộc tính như một lần serialize bình thường; annotation không tự động làm ẩn trường.
+JsonView only filters when the databinding operation has an active view. If writeValueAsString() is called directly without selecting a view, Jackson normally writes properties as a standard serialization; the annotation does not hide fields automatically.
 
 ~~~java
 String json = mapper.writeValueAsString(user);
 ~~~
 
-Lời gọi trên không tương đương với:
+The call above is not equivalent to:
 
 ~~~java
 String json = mapper
@@ -270,15 +270,15 @@ String json = mapper
     .writeValueAsString(user);
 ~~~
 
-Đây là điểm cần đặc biệt chú ý khi cùng một lớp được trả về từ nhiều endpoint. Nếu endpoint công khai quên chọn view, các thuộc tính có thể xuất hiện theo cách serialize mặc định.
+Pay special attention to this when the same class is returned from multiple endpoints. If a public endpoint forgets to select a view, properties may appear under default serialization.
 
 ## 7. DEFAULT_VIEW_INCLUSION
 
-Một thuộc tính không có JsonView có thể được đưa vào tất cả view đang hoạt động hoặc bị loại khỏi các view đó, tùy cấu hình MapperFeature.DEFAULT_VIEW_INCLUSION.
+A property without JsonView can either be included in all active views or excluded from them, depending on MapperFeature.DEFAULT_VIEW_INCLUSION.
 
-Trong cấu hình Jackson Databind độc lập, feature này thường được bật mặc định. Khi bật, các property không khai báo view vẫn được coi là thuộc mọi view. Khi tắt, property không có annotation view sẽ không được đưa vào thao tác có active view.
+In standalone Jackson Databind configurations, this feature is typically enabled by default. When enabled, properties without a view declaration are still treated as belonging to every view. When disabled, properties without a view annotation are excluded from operations with an active view.
 
-Có thể cấu hình:
+It can be configured as:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -286,13 +286,13 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Hoặc với mapper đã tạo:
+Or on an already created mapper:
 
 ~~~java
 mapper.disable(MapperFeature.DEFAULT_VIEW_INCLUSION);
 ~~~
 
-Ví dụ thêm một thuộc tính không gắn view:
+Example adding a property without a view:
 
 ~~~java
 public class User {
@@ -303,18 +303,18 @@ public class User {
 }
 ~~~
 
-Khi ghi với Public view:
+When writing with the Public view:
 
-- Nếu DEFAULT_VIEW_INCLUSION bật, legacyCode có thể xuất hiện dù không có JsonView.
-- Nếu DEFAULT_VIEW_INCLUSION tắt, legacyCode bị loại khỏi thao tác có active view.
+- If DEFAULT_VIEW_INCLUSION is enabled, legacyCode may appear despite having no JsonView.
+- If DEFAULT_VIEW_INCLUSION is disabled, legacyCode is excluded from operations with an active view.
 
-Một số framework, chẳng hạn cấu hình ObjectMapper tự động của ứng dụng, có thể thay đổi giá trị mặc định. Không nên suy đoán từ giá trị mặc định của Jackson thuần; hãy kiểm tra mapper thực tế được inject vào ứng dụng.
+Some frameworks, such as an application's auto-configured ObjectMapper, may change the default value. Do not assume standalone Jackson defaults; inspect the actual mapper injected into the application.
 
-Với hợp đồng API cần kiểm soát rõ field, thường nên cân nhắc tắt DEFAULT_VIEW_INCLUSION và đánh dấu tường minh các thuộc tính được phép xuất hiện trong từng view.
+For API contracts requiring tight field control, it is usually advisable to disable DEFAULT_VIEW_INCLUSION and explicitly mark properties allowed in each view.
 
-## 8. Kết hợp nhiều view trên một thuộc tính
+## 8. Combining Multiple Views on One Property
 
-Một thuộc tính có thể xuất hiện trong nhiều view độc lập bằng cách truyền nhiều class vào JsonView:
+A property can appear in multiple independent views by passing multiple classes to JsonView:
 
 ~~~java
 public class Report {
@@ -332,9 +332,9 @@ public interface AuditView {
 }
 ~~~
 
-reportTitle được đánh dấu cho cả Public và AuditView. auditId chỉ dành cho AuditView, còn summary chỉ dành cho Public.
+reportTitle is marked for both Public and AuditView. auditId is only for AuditView, and summary is only for Public.
 
-Một active view đơn lẻ không tự động có nghĩa là hợp của mọi view độc lập. Nếu cần một cách nhìn bao gồm nhiều view không có quan hệ kế thừa, hãy tạo một composite view:
+A single active view does not automatically mean the union of all independent views. If you need a view combining multiple views without an inheritance relationship, create a composite view:
 
 ~~~java
 public interface PublicAuditView
@@ -342,7 +342,7 @@ public interface PublicAuditView
 }
 ~~~
 
-Sau đó chọn composite view:
+Then select the composite view:
 
 ~~~java
 String json = mapper
@@ -350,11 +350,11 @@ String json = mapper
     .writeValueAsString(report);
 ~~~
 
-Kế thừa interface cho phép view tổng hợp bao gồm các nhóm thuộc tính đã được đánh dấu cho các view cha.
+Interface inheritance lets the composite view include the property groups marked for its parent views.
 
-## 9. View kế thừa và quan hệ bao hàm
+## 9. View Inheritance and Inclusion Relationships
 
-Kế thừa view nên được thiết kế theo chiều từ ít thông tin đến nhiều thông tin:
+View inheritance should be designed in the direction from less information to more information:
 
 ~~~java
 public interface BasicView {
@@ -367,7 +367,7 @@ public interface SupervisorView extends StaffView {
 }
 ~~~
 
-Các thuộc tính:
+Properties:
 
 ~~~java
 public class Employee {
@@ -382,19 +382,19 @@ public class Employee {
 }
 ~~~
 
-Kết quả theo quan hệ view:
+Results based on view relationships:
 
-| Active view | Thuộc tính có thể xuất hiện |
+| Active view | Properties that may appear |
 |---|---|
 | BasicView | name |
 | StaffView | name, workEmail |
 | SupervisorView | name, workEmail, salary |
 
-Không nên đảo ngược quan hệ kế thừa. Nếu BasicView kế thừa SupervisorView, view cơ bản sẽ mang theo các thuộc tính nhạy cảm của view cấp cao hơn, trái với ý nghĩa tên gọi.
+Do not invert the inheritance hierarchy. If BasicView extended SupervisorView, the basic view would carry sensitive properties from the higher-level view, contradicting the meaning of its name.
 
-## 10. Áp dụng view cho object lồng nhau
+## 10. Applying Views to Nested Objects
 
-Active view được truyền trong quá trình serialize xuống các bean lồng nhau. Các thuộc tính của object con cũng được lọc theo annotation view của chính lớp con.
+The active view is propagated down to nested beans during serialization. Properties of child objects are also filtered according to view annotations on the child class itself.
 
 ~~~java
 public class Address {
@@ -417,13 +417,13 @@ public class UserProfile {
 }
 ~~~
 
-Khi ghi UserProfile với Public view, address được đưa vào và các field bên trong Address cũng được lọc theo Public view. Khi ghi với Internal view, city và street có thể xuất hiện do Internal kế thừa Public.
+When writing UserProfile with the Public view, address is included and fields inside Address are also filtered by the Public view. When writing with the Internal view, city and street can appear because Internal extends Public.
 
-Một điểm khác cần phân biệt là annotation trên thuộc tính address điều khiển việc đưa cả thuộc tính address vào view. Annotation trên các thuộc tính city, street và accessNote điều khiển các trường bên trong object Address. Nếu address không thuộc active view, Jackson sẽ không xuất nhánh đó dù các field con có view phù hợp.
+Another distinction to make is that the annotation on the address property controls whether the address property itself is included in the view. Annotations on city, street, and accessNote control the fields inside the Address object. If address does not belong to the active view, Jackson will not output that branch even if child fields have matching views.
 
-## 11. View trong collection và array
+## 11. Views in Collections and Arrays
 
-Collection thường chứa các bean có thuộc tính riêng. Khi serialize collection bằng một active view, Jackson áp dụng view đó cho từng phần tử bean:
+Collections often hold beans with their own properties. When serializing a collection with an active view, Jackson applies that view to each bean element:
 
 ~~~java
 public class TeamResponse {
@@ -432,7 +432,7 @@ public class TeamResponse {
 }
 ~~~
 
-Ví dụ ghi:
+Write example:
 
 ~~~java
 String json = mapper
@@ -440,15 +440,15 @@ String json = mapper
     .writeValueAsString(teamResponse);
 ~~~
 
-Thuộc tính members được đưa vào theo view của TeamResponse. Mỗi User trong danh sách tiếp tục được lọc theo annotation view của lớp User. Quy tắc tương tự áp dụng với array và các collection lồng nhau.
+The members property is included according to TeamResponse's view. Each User in the list continues to be filtered by the User class's view annotations. The same rule applies to arrays and nested collections.
 
-Với Map<String, User>, thuộc tính Map của bean chịu lọc theo view như một property; các value User là bean nên view cũng có thể áp dụng cho các property của từng User. Các key động của Map không phải property bean được gắn JsonView riêng. Nếu cần ẩn một số entry theo quyền, hãy lọc Map ở tầng nghiệp vụ hoặc dùng kiểu dữ liệu có cấu trúc phù hợp.
+For Map<String, User>, the bean's Map property is subject to view filtering as a property; User values are beans, so the view can also apply to each User's properties. Dynamic Map keys are not bean properties with individual JsonView annotations. If certain entries need to be hidden based on permissions, filter the Map in the business layer or use an appropriate structured type.
 
-## 12. View trên getter, setter và creator
+## 12. Views on Getters, Setters, and Creators
 
-Jackson có thể phát hiện property từ field, getter, setter hoặc constructor/factory. JsonView có thể được đặt trên các thành phần này để mô tả view của property.
+Jackson can detect properties from fields, getters, setters, or constructors/factories. JsonView can be placed on these members to describe the property's view.
 
-Ví dụ gắn view trên getter:
+Example attaching a view on getters:
 
 ~~~java
 public class Account {
@@ -475,9 +475,9 @@ public class Account {
 }
 ~~~
 
-Vị trí annotation và cách Jackson hợp nhất metadata có thể ảnh hưởng đến property logic. Khi dùng getter cho serialization và setter/creator cho deserialization, nên xác nhận rằng annotation được nhận diện như mong muốn trong cả hai chiều. Một cách dễ bảo trì là đặt annotation ở một vị trí nhất quán trên property và viết kiểm tra cho serialization lẫn deserialization.
+Annotation placement and how Jackson merges metadata can affect the logical property. When using getters for serialization and setters/creators for deserialization, verify that annotations are recognized as intended in both directions. A maintainable approach is to place annotations in one consistent location on the property and write tests for both serialization and deserialization.
 
-Với constructor bất biến, có thể kết hợp JsonCreator, JsonProperty và JsonView trên tham số:
+For immutable constructors, JsonCreator, JsonProperty, and JsonView can be combined on parameters:
 
 ~~~java
 public class UserCommand {
@@ -506,11 +506,11 @@ public class UserCommand {
 }
 ~~~
 
-Khi sử dụng creator properties trong dự án, hãy kiểm tra phiên bản Jackson và metadata thực tế của constructor. Nếu annotation trên tham số không được nhận diện do cấu hình hoặc cách biên dịch, có thể đặt view trên field/property tương ứng theo một cấu hình nhất quán.
+When using creator properties in a project, check the Jackson version and actual constructor metadata. If annotations on parameters are not recognized due to configuration or compilation settings, place views on the corresponding fields/properties under a consistent convention.
 
-## 13. JsonView trong Spring MVC
+## 13. JsonView in Spring MVC
 
-Spring MVC hỗ trợ chọn view cho response thông qua JsonView trên handler method. Ví dụ:
+Spring MVC supports selecting response views via JsonView on handler methods. Example:
 
 ~~~java
 @RestController
@@ -531,11 +531,11 @@ public class UserController {
 }
 ~~~
 
-Spring sử dụng view được khai báo để hướng dẫn Jackson serialize response. Cấu hình và cách hỗ trợ cụ thể phụ thuộc phiên bản Spring Framework/Spring Boot và message converter đang sử dụng.
+Spring uses the declared view to instruct Jackson when serializing the response. Exact configuration and support depend on the Spring Framework/Spring Boot version and message converter in use.
 
-Lưu ý hai annotation cùng có tên JsonView nhưng thuộc hai package khác nhau: trên field/property của DTO dùng com.fasterxml.jackson.annotation.JsonView; trên handler method hoặc tham số request body của Spring MVC dùng org.springframework.web.bind.annotation.JsonView. Khi tích hợp, cần import đúng annotation theo vị trí sử dụng.
+Note two annotations share the name JsonView but belong to different packages: on DTO fields/properties use com.fasterxml.jackson.annotation.JsonView; on Spring MVC handler methods or request body parameters use org.springframework.web.bind.annotation.JsonView. When integrating, import the right annotation for the usage site.
 
-Với request body, Spring MVC cũng có thể kết hợp JsonView trên tham số RequestBody ở các phiên bản hỗ trợ:
+For request bodies, Spring MVC can also combine JsonView on RequestBody parameters in supported versions:
 
 ~~~java
 @PostMapping
@@ -547,7 +547,7 @@ public User create(
 }
 ~~~
 
-Nếu muốn điều khiển view tường minh ở tầng message conversion, Spring cung cấp MappingJacksonValue:
+If you want to control the view explicitly at the message conversion layer, Spring provides MappingJacksonValue:
 
 ~~~java
 MappingJacksonValue response = new MappingJacksonValue(user);
@@ -555,11 +555,11 @@ response.setSerializationView(Views.Public.class);
 return response;
 ~~~
 
-MappingJacksonValue hữu ích khi view được quyết định động trong controller hoặc tầng xử lý response. Không nên giả định mọi kiểu return value đều tự chọn view; hãy kiểm tra cách converter của ứng dụng xử lý response.
+MappingJacksonValue is useful when the view is decided dynamically in the controller or response processing layer. Do not assume every return value type automatically picks up views; check how the application's converter handles responses.
 
-## 14. Dùng ObjectWriter và ObjectReader thay vì thay đổi mapper dùng chung
+## 14. Using ObjectWriter and ObjectReader Instead of Mutating Shared Mappers
 
-ObjectMapper thường được cấu hình một lần rồi tái sử dụng. Khi cần nhiều view, tạo writer/reader tương ứng:
+ObjectMapper is typically configured once and reused. When multiple views are needed, create corresponding writers/readers:
 
 ~~~java
 ObjectWriter publicWriter = mapper.writerWithView(Views.Public.class);
@@ -570,22 +570,22 @@ ObjectReader publicReader = mapper
     .forType(User.class);
 ~~~
 
-Các đối tượng writer/reader là cấu hình bất biến cho thao tác. Có thể lưu chúng để tái sử dụng nếu kiểu và view cố định.
+Writer/reader objects hold immutable configuration for the operation. They can be stored and reused when types and views are fixed.
 
-Không nên đổi cấu hình view hoặc các feature nền tảng trên một ObjectMapper đang được nhiều request dùng đồng thời. Tạo writer/reader riêng giúp mỗi thao tác có view rõ ràng mà không phải thay đổi trạng thái mapper dùng chung.
+Do not change view configurations or core features on an ObjectMapper used concurrently by multiple requests. Creating separate writers/readers gives each operation a clear view without altering shared mapper state.
 
-## 15. JsonView và JsonFilter khác nhau thế nào?
+## 15. How Do JsonView and JsonFilter Differ?
 
-JsonView và JsonFilter đều có thể làm thay đổi tập thuộc tính được serialize, nhưng cách mô tả khác nhau:
+JsonView and JsonFilter can both alter the set of serialized properties, but they describe rules differently:
 
-| Tiêu chí | JsonView | JsonFilter |
+| Criterion | JsonView | JsonFilter |
 |---|---|---|
-| Cách khai báo | Gắn property vào các view marker | Gắn filter id lên kiểu/property |
-| Cách chọn | Chọn một active view khi đọc/ghi | Đăng ký filter provider khi serialize |
-| Quy tắc | Tĩnh, thể hiện trong annotation và quan hệ kế thừa | Có thể động theo request hoặc điều kiện |
-| Phù hợp | Các tập field định nghĩa trước như public/internal/admin | Lọc field linh hoạt theo cấu hình hoặc người dùng |
+| Declaration | Attaches properties to view markers | Attaches a filter ID to a type/property |
+| Selection | Selects an active view when reading/writing | Registers a filter provider when serializing |
+| Rules | Static, expressed via annotations and inheritance | Can be dynamic per request or condition |
+| Best suited for | Predefined field sets like public/internal/admin | Flexible field filtering by config or user |
 
-Ví dụ JsonFilter:
+JsonFilter example:
 
 ~~~java
 @JsonFilter("userFilter")
@@ -606,49 +606,49 @@ FilterProvider filters = new SimpleFilterProvider()
 String json = mapper.writer(filters).writeValueAsString(user);
 ~~~
 
-JsonView phù hợp khi các cách nhìn đã biết trước và ít thay đổi. JsonFilter phù hợp khi tập field cần chọn được xác định động. Hai cơ chế có thể cùng xuất hiện trong hệ thống, nhưng nên có quy ước rõ ràng để tránh khó hiểu khi chúng cùng tác động lên một kiểu.
+JsonView fits well when views are known upfront and rarely change. JsonFilter fits well when the set of selected fields is determined dynamically. Both mechanisms can coexist in a system, but establish clear conventions to avoid confusion when both affect the same type.
 
-## 16. JsonView không thay thế phân quyền hoặc bảo vệ dữ liệu
+## 16. JsonView Does Not Replace Authorization or Data Protection
 
-JsonView chỉ ảnh hưởng đến quá trình Jackson đọc/ghi theo active view. Nó không kiểm tra người gọi có quyền sử dụng view đó hay không.
+JsonView only affects how Jackson reads/writes according to the active view. It does not check whether the caller is authorized to use that view.
 
-Ví dụ:
+Example:
 
 ~~~java
 String json = mapper.writeValueAsString(user);
 ~~~
 
-Nếu gọi serialize mặc định, các thuộc tính có thể được ghi mà không qua view. Nếu endpoint nội bộ vô tình chọn Admin view cho người dùng không có quyền, JsonView không tự ngăn request.
+If default serialization is called, properties can be written without a view. If an internal endpoint accidentally selects the Admin view for an unprivileged user, JsonView does not block the request.
 
-Vì vậy:
+Therefore:
 
-- Controller/service phải xác thực danh tính và kiểm tra quyền trước khi chọn view.
-- Không chọn view nhạy cảm chỉ dựa vào một tham số do client tự gửi mà không kiểm tra quyền.
-- Các đường trả dữ liệu khác như log, message queue, cache hoặc export cũng cần chính sách riêng.
-- Với dữ liệu bí mật có yêu cầu bảo vệ nghiêm ngặt, cân nhắc DTO riêng hoặc mapping tường minh cho response công khai.
-- Viết kiểm tra bảo đảm endpoint công khai luôn dùng đúng view hoặc đúng DTO.
+- Controllers/services must authenticate identity and check permissions before selecting a view.
+- Do not select a sensitive view solely from a client-supplied parameter without checking permissions.
+- Other data output paths such as logs, message queues, caches, or exports also need their own policies.
+- For strictly protected secret data, consider separate DTOs or explicit mappings for public responses.
+- Write tests ensuring public endpoints always use the right view or DTO.
 
-View giúp định nghĩa cách biểu diễn dữ liệu; phân quyền quyết định ai được phép truy cập cách biểu diễn đó. Hai trách nhiệm này cần được thiết kế riêng.
+Views help define data representations; authorization decides who is permitted to access those representations. These two responsibilities must be designed separately.
 
-## 17. Những giới hạn cần hiểu
+## 17. Limitations to Understand
 
-JsonView hoạt động ở mức property của Jackson bean. Nó không tự biến mọi cấu trúc Java thành một hệ thống projection tổng quát.
+JsonView operates at the Jackson bean property level. It does not automatically turn every Java structure into a general-purpose projection system.
 
-Một số giới hạn thường gặp:
+Common limitations:
 
-- Không tự lọc key động bên trong Map theo annotation của từng key.
-- Không thay thế validation dữ liệu đầu vào.
-- Không tự kiểm tra quyền của người gọi.
-- Không bảo đảm mọi endpoint đều dùng view; caller phải chọn active view.
-- Không thay đổi trạng thái object Java sau khi serialize.
-- Không tự chuẩn hóa dữ liệu hoặc biến đổi giá trị thuộc tính.
-- Không giải quyết việc một thuộc tính cần giá trị khác nhau theo người dùng; trường hợp đó cần logic nghiệp vụ hoặc DTO/mapping riêng.
+- Does not automatically filter dynamic keys inside a Map via per-key annotations.
+- Does not replace input data validation.
+- Does not check caller permissions automatically.
+- Does not guarantee every endpoint uses a view; the caller must select the active view.
+- Does not modify Java object state after serialization.
+- Does not normalize data or transform property values.
+- Does not solve cases where a property needs different values per user; those require business logic or separate DTOs/mappings.
 
-Nếu mỗi view có cấu trúc rất khác nhau, nhiều trường tính toán hoặc quy tắc hiển thị phức tạp, DTO response riêng thường dễ hiểu hơn việc dồn quá nhiều điều kiện vào annotation.
+If each view has a very different structure, many computed fields, or complex display rules, separate response DTOs are usually easier to understand than cramming too many conditions into annotations.
 
-## 18. Kiểm tra tác động của DEFAULT_VIEW_INCLUSION
+## 18. Checking the Impact of DEFAULT_VIEW_INCLUSION
 
-Vì feature này có thể làm thay đổi kết quả đáng kể, nên cần kiểm tra cả trường được gắn view và trường không có annotation.
+Because this feature can significantly change results, test both view-annotated fields and unannotated fields.
 
 ~~~java
 public class Profile {
@@ -659,7 +659,7 @@ public class Profile {
 }
 ~~~
 
-Tạo hai mapper với chính sách khác nhau:
+Create two mappers with different policies:
 
 ~~~java
 ObjectMapper inclusiveMapper = new ObjectMapper();
@@ -669,7 +669,7 @@ ObjectMapper strictMapper = JsonMapper.builder()
     .build();
 ~~~
 
-Ghi cùng object:
+Write the same object:
 
 ~~~java
 String inclusiveJson = inclusiveMapper
@@ -681,13 +681,13 @@ String strictJson = strictMapper
     .writeValueAsString(profile);
 ~~~
 
-Ở mapper inclusive, legacyField có thể được đưa vào vì không có view được chỉ định và mặc định inclusion đang bật. Ở mapper strict, legacyField bị loại khỏi thao tác có active view.
+On the inclusive mapper, legacyField can be included because no view is specified and default inclusion is enabled. On the strict mapper, legacyField is excluded from operations with an active view.
 
-Khi cấu hình framework, hãy kiểm tra giá trị feature trên ObjectMapper thực tế. Một cấu hình auto-configuration có thể khác mapper được tạo bằng new ObjectMapper().
+When configuring a framework, check the feature value on the actual ObjectMapper. An auto-configured mapper may differ from one created with new ObjectMapper().
 
-## 19. Kiểm tra serialization theo từng view
+## 19. Testing Serialization per View
 
-JUnit có thể xác nhận mỗi view chỉ xuất các trường dự kiến:
+JUnit can verify that each view outputs only the expected fields:
 
 ~~~java
 class UserJsonViewTest {
@@ -747,11 +747,11 @@ class UserJsonViewTest {
 }
 ~~~
 
-Các kiểm tra dùng JsonNode để xác nhận sự hiện diện của field, không phụ thuộc thứ tự field trong JSON. Nếu hợp đồng yêu cầu cả giá trị, có thể kiểm tra thêm node.get("displayName").asText().
+The tests use JsonNode to confirm field presence without depending on JSON field order. If the contract also requires specific values, you can check node.get("displayName").asText().
 
-## 20. Kiểm tra deserialization theo view
+## 20. Testing Deserialization per View
 
-View ở chiều đọc cần được kiểm tra riêng. Ví dụ:
+Views on the read side need separate testing. Example:
 
 ~~~java
 String json = """
@@ -769,9 +769,9 @@ User publicUser = mapper
     .readValue(json);
 ~~~
 
-Với strict view inclusion, publicUser được gán các thuộc tính thuộc Public; email và internalNote không được gán qua active view. Các trường không được phép nhận có thể giữ giá trị mặc định hoặc giá trị khởi tạo trong đối tượng.
+With strict view inclusion, publicUser receives properties belonging to Public; email and internalNote are not assigned through the active view. Disallowed fields may keep their default values or initial values in the object.
 
-Có thể kiểm tra:
+You can assert:
 
 ~~~java
 assertEquals(12L, publicUser.getId());
@@ -780,49 +780,49 @@ assertNull(publicUser.getEmail());
 assertNull(publicUser.getInternalNote());
 ~~~
 
-Kết quả cụ thể còn phụ thuộc constructor, giá trị mặc định, setter và cấu hình mapper. Nếu lớp khởi tạo email hoặc internalNote bằng giá trị khác null, kiểm tra phải phản ánh hành vi đó.
+Exact results also depend on constructors, default values, setters, and mapper settings. If the class initializes email or internalNote to a non-null value, tests must reflect that behavior.
 
-Đối với request body, cần kiểm tra thêm các trường bị bỏ qua có được xem là không được phép cập nhật hay không. Một API có thể cần từ chối trường ngoài view thay vì âm thầm bỏ qua; nếu vậy, hãy thiết kế validation hoặc deserializer riêng và kiểm thử rõ hành vi.
+For request bodies, also check whether ignored fields should be treated as unauthorized updates. An API might need to reject out-of-view fields instead of silently ignoring them; if so, design dedicated validation or deserializers and test the behavior explicitly.
 
-## 21. Lỗi thường gặp khi sử dụng JsonView
+## 21. Common Mistakes When Using JsonView
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Field nội bộ vẫn xuất hiện trong public JSON | Serialize không chọn active view | Dùng writerWithView hoặc tích hợp controller đúng cách |
-| Field không annotation vẫn xuất hiện | DEFAULT_VIEW_INCLUSION đang bật | Tắt feature nếu cần view nghiêm ngặt |
-| View cấp cao thiếu field của view nền | Quan hệ kế thừa view khai báo sai chiều | Cho view rộng hơn extends view nền |
-| Field lồng nhau không được lọc như mong muốn | Chỉ gắn view trên property cha hoặc metadata property con không nhất quán | Kiểm tra annotation trên cả object cha và lớp con |
-| Request nhận trường không mong muốn | Không dùng readerWithView hoặc framework không áp dụng view như dự kiến | Chọn reader view rõ ràng và kiểm tra integration |
-| Một số field bị mất khi dùng nhiều view | Active view không phải composite view mong muốn | Tạo interface composite kế thừa các view cần kết hợp |
-| Dữ liệu nhạy cảm bị lộ ở endpoint khác | Endpoint dùng serialize mặc định hoặc chọn view quá rộng | Kiểm tra quyền và chọn response contract ở mọi luồng |
-| Kết quả test phụ thuộc môi trường | Mapper do framework cấu hình khác mapper test | Test bằng mapper thực tế hoặc cấu hình feature tường minh |
+| Internal fields still appear in public JSON | Serializing without selecting an active view | Use writerWithView or configure controller integration properly |
+| Unannotated fields still appear | DEFAULT_VIEW_INCLUSION is enabled | Disable the feature if strict views are needed |
+| Higher view misses fields from base view | View inheritance declared in wrong direction | Make the broader view extend the base view |
+| Nested fields not filtered as expected | View only placed on parent property or child property metadata inconsistent | Check annotations on both parent object and child class |
+| Request accepts unwanted fields | Not using readerWithView or framework not applying view as expected | Explicitly select reader view and verify integration |
+| Some fields missing when using multiple views | Active view is not the intended composite view | Create a composite interface extending the required views |
+| Sensitive data leaked in another endpoint | Endpoint uses default serialization or selects too broad a view | Verify permissions and select response contracts on every flow |
+| Test results depend on environment | Framework-configured mapper differs from test mapper | Test with the actual mapper or configure features explicitly |
 
-## 22. Khi nào nên dùng JsonView và khi nào nên dùng DTO riêng?
+## 22. When to Use JsonView vs. Separate DTOs?
 
-JsonView hữu ích khi cùng một mô hình có nhiều cách nhìn đơn giản, các tập thuộc tính có quan hệ bao hàm và phần lớn dữ liệu vẫn dùng chung.
+JsonView is useful when the same model has several simple views, property sets have inclusion relationships, and most data is shared.
 
-DTO riêng thường phù hợp hơn khi:
+Separate DTOs are usually better when:
 
-- Mỗi response có cấu trúc khác nhau đáng kể.
-- Một số field được tính toán hoặc đổi tên theo ngữ cảnh.
-- Các endpoint có quy tắc validation và cập nhật khác nhau.
-- Cần kiểm soát chặt dữ liệu nhạy cảm qua các ranh giới hệ thống.
-- Quan hệ giữa các tập field không thể mô tả gọn bằng kế thừa view.
+- Each response has a substantially different structure.
+- Some fields are computed or renamed depending on context.
+- Endpoints have different validation and update rules.
+- Tight control of sensitive data across system boundaries is required.
+- Relationships between field sets cannot be expressed cleanly with view inheritance.
 
-| Tiêu chí | JsonView | DTO riêng |
+| Criterion | JsonView | Separate DTOs |
 |---|---|---|
-| Tái sử dụng mô hình | Cao | Có thể lặp một phần cấu trúc |
-| Số lớp | Ít hơn | Nhiều hơn |
-| Tập field | Khai báo bằng annotation và view | Khai báo trực tiếp trong DTO |
-| Logic chuyển đổi | Hạn chế | Linh hoạt |
-| Kiểm soát response | Phụ thuộc caller chọn view | Rõ ở kiểu response của endpoint |
-| Phù hợp với cấu trúc rất khác nhau | Kém thuận tiện | Thường phù hợp hơn |
+| Model reuse | High | May duplicate some structure |
+| Class count | Fewer | More |
+| Field set | Declared via annotations and views | Declared directly in the DTO |
+| Transformation logic | Limited | Flexible |
+| Response control | Depends on caller selecting a view | Explicit in the endpoint's return type |
+| Fit for very different structures | Less convenient | Usually more suitable |
 
-Không nên cố dùng JsonView cho mọi trường hợp chỉ để giảm số DTO. Mục tiêu là làm hợp đồng JSON rõ ràng và dễ kiểm soát.
+Do not force JsonView for every case just to reduce DTO count. The goal is to make JSON contracts clear and easy to control.
 
-## 23. Ví dụ hoàn chỉnh với Public, Internal và Admin
+## 23. Complete Example with Public, Internal, and Admin
 
-Ví dụ sau kết hợp view marker, DTO, ObjectWriter và kiểm tra output:
+The following example combines view markers, DTO, ObjectWriter, and output verification:
 
 ~~~java
 import com.fasterxml.jackson.annotation.JsonView;
@@ -916,7 +916,7 @@ public final class UserViewExample {
             12L,
             "Mai Nguyen",
             "mai@example.com",
-            "Tài khoản cần kiểm tra"
+            "Account needs review"
         );
 
         ObjectWriter publicWriter =
@@ -933,25 +933,25 @@ public final class UserViewExample {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-1. View marker định nghĩa ba mức dữ liệu.
-2. Quan hệ kế thừa làm Internal bao gồm Public và Admin bao gồm Internal.
-3. JsonView gắn từng property vào mức phù hợp.
-4. DEFAULT_VIEW_INCLUSION bị tắt để property không annotation không tự xuất hiện trong active view.
-5. Mỗi ObjectWriter giữ một view riêng, không cần thay đổi mapper dùng chung.
+1. View markers define three data tiers.
+2. Inheritance makes Internal include Public, and Admin include Internal.
+3. JsonView attaches each property to the appropriate tier.
+4. DEFAULT_VIEW_INCLUSION is disabled so unannotated properties do not automatically appear in an active view.
+5. Each ObjectWriter holds its own view without mutating the shared mapper.
 
-## 24. Nguyên tắc thực hành
+## 24. Practical Principles
 
-- Khai báo view marker rõ ràng, ưu tiên interface rỗng.
-- Thiết kế kế thừa từ view ít thông tin đến view nhiều thông tin.
-- Gắn JsonView nhất quán trên property.
-- Chọn active view tường minh bằng ObjectWriter hoặc ObjectReader.
-- Kiểm tra DEFAULT_VIEW_INCLUSION trên mapper thực tế.
-- Kiểm thử riêng serialization và deserialization.
-- Kiểm tra cả object lồng nhau, collection và Map.
-- Dùng composite view khi cần hợp nhiều view độc lập.
-- Không xem JsonView là cơ chế xác thực hoặc phân quyền.
-- Dùng DTO riêng khi cấu trúc hoặc logic của các response khác nhau đáng kể.
+- Declare clear view markers, preferring empty interfaces.
+- Design inheritance from less-informative views to more-informative views.
+- Apply JsonView consistently on properties.
+- Explicitly select the active view with ObjectWriter or ObjectReader.
+- Check DEFAULT_VIEW_INCLUSION on the actual mapper.
+- Test serialization and deserialization separately.
+- Check nested objects, collections, and Maps.
+- Use composite views when combining multiple independent views.
+- Do not treat JsonView as an authentication or authorization mechanism.
+- Use separate DTOs when structures or logic across responses differ significantly.
 
-JsonView giúp tách nhiều cách nhìn trên cùng một mô hình bằng cách gắn thuộc tính với các view marker và chọn view trong từng thao tác Jackson. Khi hiểu quan hệ kế thừa, chính sách DEFAULT_VIEW_INCLUSION và cách active view được truyền qua object lồng nhau, ứng dụng có thể tạo các JSON contract rõ ràng hơn mà vẫn giữ mô hình Java dùng chung. Việc kiểm soát ai được chọn view nào vẫn thuộc trách nhiệm của tầng ứng dụng.
+JsonView separates multiple perspectives on the same model by associating properties with view markers and selecting views per Jackson operation. When inheritance relationships, the DEFAULT_VIEW_INCLUSION policy, and view propagation across nested objects are well understood, an application can produce clearer JSON contracts while keeping a shared Java model. Controlling who is allowed to select which view remains the responsibility of the application layer.

@@ -1,18 +1,18 @@
-# Tùy chỉnh bằng RSocketServerCustomizer và RSocketConnectorConfigurer
+# Customizing with RSocketServerCustomizer and RSocketConnectorConfigurer
 
-Spring Boot có thể tự khởi tạo RSocket server và hạ tầng xử lý message khi ứng dụng có dependency phù hợp. Các thuộc tính `spring.rsocket.server.*` quyết định server lắng nghe ở transport và endpoint nào. Khi cần tinh chỉnh hành vi giao thức ở mức thấp hơn, ta dùng `RSocketServerCustomizer` cho server. Ở phía client, `RSocketConnectorConfigurer` cho phép cấu hình `RSocketConnector` mà Spring Boot dùng để tạo `RSocketRequester`.
+Spring Boot can automatically initialize the RSocket server and message-handling infrastructure when appropriate dependencies are present. The `spring.rsocket.server.*` properties determine which transport and endpoint the server listens on. When lower-level protocol behavior needs fine-tuning, use `RSocketServerCustomizer` for the server. On the client side, `RSocketConnectorConfigurer` lets you configure the `RSocketConnector` that Spring Boot uses to build `RSocketRequester`.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, hai extension point này giúp ứng dụng Java/Spring Boot triển khai giao tiếp reactive hai chiều qua TCP hoặc WebSocket. Bài học tập trung vào ranh giới giữa cấu hình endpoint, cấu hình server RSocket và cấu hình connector phía client, sau đó ghép chúng thành một cấu hình có thể vận hành và kiểm thử.
+In the `INTEGRATION_REALTIME_RSOCKET` module, these two extension points help Java/Spring Boot applications implement bidirectional reactive communication over TCP or WebSocket. This lesson focuses on the boundary between endpoint configuration, RSocket server configuration, and client connector configuration, then brings them together into an operable and testable setup.
 
-## 1. Kiến trúc khởi tạo RSocket trong Spring Boot
+## 1. RSocket Initialization Architecture in Spring Boot
 
-Khi có `spring-boot-starter-rsocket`, Spring Boot có thể tự cấu hình các thành phần cơ bản:
+With `spring-boot-starter-rsocket` present, Spring Boot can auto-configure the core building blocks:
 
-- RSocket server và transport dựa trên các thuộc tính `spring.rsocket.server.*`.
-- `RSocketMessageHandler` để tìm các controller có `@MessageMapping`.
-- `RSocketStrategies` cùng encoder/decoder cho payload.
-- `RSocketRequester.Builder` để client tạo kết nối đi ra.
-- Các callback customizer để ứng dụng bổ sung cấu hình mà không phải tự quản lý toàn bộ vòng đời server hoặc connector.
+- RSocket server and transport based on `spring.rsocket.server.*` properties.
+- `RSocketMessageHandler` to discover controllers annotated with `@MessageMapping`.
+- `RSocketStrategies` with encoders/decoders for payloads.
+- `RSocketRequester.Builder` for clients to open outbound connections.
+- Customizer callbacks so applications can augment configuration without manually managing the full server or connector lifecycle.
 
 ```mermaid
 flowchart TD
@@ -24,15 +24,15 @@ flowchart TD
     G[RSocketServerCustomizer] --> C
     H[RSocketStrategiesCustomizer] --> E
     I[RSocketConnectorConfigurer] --> F
-    C --> J[TCP endpoint hoặc WebSocket endpoint]
-    J --> K[Client RSocket]
+    C --> J[TCP endpoint or WebSocket endpoint]
+    J --> K[RSocket client]
 ```
 
-`RSocketServerCustomizer` tác động lên đối tượng `io.rsocket.core.RSocketServer` trước khi server khởi chạy. `RSocketConnectorConfigurer` tác động lên `io.rsocket.core.RSocketConnector` dùng để mở kết nối phía client. `RSocketStrategiesCustomizer` là một extension point khác, chuyên cấu hình codec và serialization.
+`RSocketServerCustomizer` acts on the `io.rsocket.core.RSocketServer` instance before the server starts. `RSocketConnectorConfigurer` acts on the `io.rsocket.core.RSocketConnector` used to open client connections. `RSocketStrategiesCustomizer` is another extension point dedicated to configuring codecs and serialization.
 
-## 2. Dependency và phiên bản API
+## 2. Dependencies and API Versions
 
-Với Maven, dependency khởi đầu thường là:
+With Maven, the starting dependency is typically:
 
 ```xml
 <dependency>
@@ -41,24 +41,24 @@ Với Maven, dependency khởi đầu thường là:
 </dependency>
 ```
 
-Nếu muốn tích hợp endpoint WebSocket RSocket vào web server của ứng dụng reactive, thêm `spring-boot-starter-webflux` và sử dụng Reactor Netty. Spring Boot cũng có thể chạy một RSocket server độc lập trên port riêng mà không cần endpoint HTTP.
+To integrate an RSocket WebSocket endpoint into a reactive application's web server, add `spring-boot-starter-webflux` and use Reactor Netty. Spring Boot can also run a standalone RSocket server on a dedicated port without an HTTP endpoint.
 
-Các ví dụ Java trong bài dùng API Spring Boot 3.x, Spring Framework 6.x và RSocket Java 1.1.x. Hãy dùng Spring Boot dependency management/BOM để đồng bộ phiên bản Spring Framework, RSocket Core và transport. Một số package hoặc chữ ký API có thể thay đổi ở major version khác; không nên trộn snippet từ Boot 2.x, 3.x và 4.x trong cùng ứng dụng.
+The Java examples in this lesson use Spring Boot 3.x, Spring Framework 6.x, and RSocket Java 1.1.x APIs. Use Spring Boot dependency management/BOM to align Spring Framework, RSocket Core, and transport versions. Some packages or API signatures may differ in other major versions; do not mix snippets from Boot 2.x, 3.x, and 4.x in the same application.
 
-## 3. Phân biệt ba lớp cấu hình
+## 3. Distinguishing the Configuration Layers
 
-| Lớp | Cấu hình chính | Vai trò |
+| Layer | Primary Configuration | Role |
 | --- | --- | --- |
-| Endpoint/transport | `spring.rsocket.server.transport`, `port`, `mapping-path`, `address`, SSL và cấu hình server factory. | Quyết định server lắng nghe ở đâu và qua TCP hay WebSocket. |
-| RSocket server | `RSocketServerCustomizer`. | Tinh chỉnh frame, fragmentation, timeout nhận frame đầu, interceptor, lease hoặc resume. |
-| RSocket client | `RSocketConnectorConfigurer`. | Tinh chỉnh keepalive, reconnect/resume, fragmentation, giới hạn payload và interceptor của connector. |
-| Serialization | `RSocketStrategiesCustomizer`. | Đăng ký encoder, decoder và metadata extractor cho payload. |
+| Endpoint/transport | `spring.rsocket.server.transport`, `port`, `mapping-path`, `address`, SSL, and server factory config. | Determines where the server listens and whether it uses TCP or WebSocket. |
+| RSocket server | `RSocketServerCustomizer`. | Tunes frames, fragmentation, first-frame timeout, interceptors, lease, or resume. |
+| RSocket client | `RSocketConnectorConfigurer`. | Tunes keepalive, reconnect/resume, fragmentation, payload limits, and connector interceptors. |
+| Serialization | `RSocketStrategiesCustomizer`. | Registers encoders, decoders, and metadata extractors for payloads. |
 
-Hai customizer trong đề bài không thay thế thuộc tính endpoint. Ví dụ, đổi port TCP là cấu hình server factory/`spring.rsocket.server.port`; thêm giới hạn kích thước payload là cấu hình RSocket server qua customizer.
+The two customizers covered in this topic do not replace endpoint properties. For example, changing the TCP port belongs to server factory/`spring.rsocket.server.port` configuration; adding a payload size limit belongs to RSocket server configuration via the customizer.
 
-## 4. Cấu hình endpoint TCP độc lập
+## 4. Configuring a Standalone TCP Endpoint
 
-Với TCP, Spring Boot khởi chạy một RSocket server độc lập. Cấu hình tối thiểu:
+For TCP, Spring Boot launches a standalone RSocket server. Minimal configuration:
 
 ```yaml
 spring:
@@ -68,20 +68,20 @@ spring:
       port: 9898
 ```
 
-Client có thể kết nối đến host và port đó bằng `RSocketRequester.Builder.tcp(...)`:
+A client can connect to that host and port using `RSocketRequester.Builder.tcp(...)`:
 
 ```java
 RSocketRequester requester = requesterBuilder
     .tcp("localhost", 9898);
 ```
 
-TCP phù hợp với service-to-service hoặc client native khi các bên có thể mở kết nối trực tiếp đến port RSocket. Khi triển khai production, cần xác định địa chỉ bind, firewall, TLS/mTLS và chính sách giới hạn kết nối theo môi trường.
+TCP fits service-to-service or native clients where peers can open direct connections to the RSocket port. For production deployment, define the bind address, firewall rules, TLS/mTLS, and connection limit policies per environment.
 
-Nếu không chỉ định transport, giá trị mặc định có thể phụ thuộc phiên bản và cấu hình auto-configuration. Để cấu hình có thể đọc và triển khai nhất quán giữa môi trường local, staging và production, nên khai báo rõ `transport` cùng `port`.
+If transport is omitted, the default may depend on the version and auto-configuration setup. To keep configuration readable and consistent across local, staging, and production, explicitly declare both `transport` and `port`.
 
-## 5. Đưa RSocket qua WebSocket của WebFlux
+## 5. Exposing RSocket over WebFlux WebSocket
 
-Nếu ứng dụng đã chạy WebFlux trên Reactor Netty, có thể gắn RSocket vào web server hiện tại bằng WebSocket mapping path:
+If the application already runs WebFlux on Reactor Netty, RSocket can be attached to the existing web server using a WebSocket mapping path:
 
 ```yaml
 spring:
@@ -93,20 +93,20 @@ spring:
       mapping-path: /rsocket
 ```
 
-Trong cấu hình này, RSocket dùng chung listener HTTP/WebFlux của ứng dụng. Client kết nối bằng URI WebSocket, ví dụ `ws://localhost:8080/rsocket` nếu web server đang chạy ở port 8080:
+In this configuration, RSocket shares the application's HTTP/WebFlux listener. Clients connect using a WebSocket URI, such as `ws://localhost:8080/rsocket` if the web server listens on port 8080:
 
 ```java
 RSocketRequester requester = requesterBuilder
     .websocket(URI.create("ws://localhost:8080/rsocket"));
 ```
 
-Việc tích hợp RSocket vào web server yêu cầu ứng dụng WebFlux và Reactor Netty. `mapping-path` là đường dẫn WebSocket dành cho RSocket, không phải route `@MessageMapping` của nghiệp vụ.
+Integrating RSocket into the web server requires a WebFlux application and Reactor Netty. `mapping-path` is the WebSocket path for RSocket, not a business `@MessageMapping` route.
 
-### WebSocket server độc lập
+### Standalone WebSocket Server
 
-Spring Boot cũng có thể chạy RSocket WebSocket server độc lập với port riêng, thay vì ghép vào listener WebFlux. Trong trường hợp đó, cấu hình transport và port của server độc lập, sau đó client kết nối đến URI WebSocket tương ứng. Hãy phân biệt rõ URI/port của server độc lập với mapping path được gắn vào web server.
+Spring Boot can also run a standalone RSocket WebSocket server on its own port instead of attaching to the WebFlux listener. In that case, configure the standalone server's transport and port, and have clients connect to the corresponding WebSocket URI. Clearly distinguish a standalone server's URI/port from a mapping path attached to the web server.
 
-Ví dụ cấu hình một listener WebSocket độc lập:
+Example configuration for a standalone WebSocket listener:
 
 ```yaml
 spring:
@@ -116,11 +116,11 @@ spring:
       port: 9898
 ```
 
-Khi muốn ghép vào listener WebFlux, dùng `mapping-path` và không khai báo port RSocket riêng; khi muốn listener độc lập, cấu hình port riêng như ví dụ trên.
+When attaching to the WebFlux listener, use `mapping-path` without declaring a separate RSocket port; when running a standalone listener, configure a dedicated port as shown above.
 
-## 6. Khai báo route xử lý request
+## 6. Declaring Request-Handling Routes
 
-Spring Boot tự cấu hình `RSocketMessageHandler` để tìm các controller RSocket. Ví dụ một endpoint request-response:
+Spring Boot auto-configures `RSocketMessageHandler` to detect RSocket controllers. Example request-response endpoint:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -143,7 +143,7 @@ class InventoryRSocketController {
 }
 ```
 
-Client gọi route tương ứng:
+Client calling the corresponding route:
 
 ```java
 import reactor.core.publisher.Mono;
@@ -154,11 +154,11 @@ Mono<InventoryView> result = requester
     .retrieveMono(InventoryView.class);
 ```
 
-`@MessageMapping` là route ở tầng message. Nó không quyết định transport, port hoặc mapping path WebSocket. Các lớp cấu hình này hoạt động cùng nhau nhưng có trách nhiệm khác nhau.
+`@MessageMapping` is a route at the message layer. It does not determine the transport, port, or WebSocket mapping path. These configuration layers work together while holding separate responsibilities.
 
-## 7. Tùy chỉnh server bằng RSocketServerCustomizer
+## 7. Customizing the Server with RSocketServerCustomizer
 
-`RSocketServerCustomizer` nằm trong package `org.springframework.boot.rsocket.server`. Với Spring Boot 3.x, callback nhận một đối tượng `io.rsocket.core.RSocketServer`:
+`RSocketServerCustomizer` resides in package `org.springframework.boot.rsocket.server`. In Spring Boot 3.x, the callback receives an `io.rsocket.core.RSocketServer` instance:
 
 ```java
 import java.time.Duration;
@@ -180,25 +180,25 @@ class RSocketServerConfiguration {
 }
 ```
 
-Ví dụ cấu hình ba hành vi:
+The example configures three behaviors:
 
-- `fragment(...)` đặt ngưỡng kích thước để frame lớn được chia thành các fragment trước khi truyền.
-- `maxInboundPayloadSize(...)` giới hạn payload sau khi reassemble. Giá trị phải phù hợp với giới hạn frame của transport; trong RSocket Java, ngưỡng này không được nhỏ hơn `Transport.maxFrameLength()`.
-- `maxTimeToFirstFrame(...)` giới hạn thời gian chờ frame đầu tiên, thường là `SETUP`, sau khi chấp nhận kết nối.
+- `fragment(...)` sets the size threshold above which large frames are split into fragments before transmission.
+- `maxInboundPayloadSize(...)` limits payload size after reassembly. The value must align with the transport frame limit; in RSocket Java, this threshold must not be smaller than `Transport.maxFrameLength()`.
+- `maxTimeToFirstFrame(...)` limits how long the server waits for the first frame—typically `SETUP`—after accepting a connection.
 
-Các giá trị trong ví dụ là minh họa. Hãy chọn MTU, payload limit và timeout dựa trên kích thước message thực tế, bộ nhớ, băng thông và SLA. Fragmentation không thay thế giới hạn payload; hai cấu hình kiểm soát hai khía cạnh khác nhau.
+The values in the example are illustrative. Choose MTU, payload limits, and timeouts based on actual message sizes, memory, bandwidth, and SLAs. Fragmentation does not replace payload limits; the two settings govern different aspects.
 
-### Những cấu hình server khác
+### Other Server Configurations
 
-RSocket Java `RSocketServer` còn hỗ trợ cấu hình interceptor, lease, resume và payload decoder. Có thể bổ sung các tính năng này trong cùng customizer khi ứng dụng có yêu cầu tương ứng. Chỉ bật lease hoặc resume khi client cũng hỗ trợ và chính sách vận hành đã được thiết kế.
+RSocket Java's `RSocketServer` also supports configuring interceptors, lease, resume, and payload decoders. These features can be added inside the same customizer when required by the application. Enable lease or resume only when clients also support them and operational policies are established.
 
-`RSocketServerCustomizer` không phải nơi tự bind port hoặc tự khởi chạy server. Spring Boot server factory quản lý transport và lifecycle; customizer chỉ tinh chỉnh đối tượng server trước khi factory khởi động nó.
+`RSocketServerCustomizer` is not the place to manually bind ports or start the server. The Spring Boot server factory manages transport and lifecycle; the customizer only tunes the server object before the factory starts it.
 
-## 8. Tùy chỉnh connector bằng RSocketConnectorConfigurer
+## 8. Customizing the Connector with RSocketConnectorConfigurer
 
-`RSocketConnectorConfigurer` thuộc Spring Framework, package `org.springframework.messaging.rsocket`. Nó là callback cấu hình `io.rsocket.core.RSocketConnector` và được Spring Boot áp dụng cho `RSocketRequester.Builder` auto-configured khi bean này có mặt.
+`RSocketConnectorConfigurer` belongs to Spring Framework in package `org.springframework.messaging.rsocket`. It is a callback that configures `io.rsocket.core.RSocketConnector` and is automatically applied by Spring Boot to the auto-configured `RSocketRequester.Builder` when present as a bean.
 
-Ví dụ cấu hình keepalive, fragmentation, payload limit và reconnect:
+Example configuring keepalive, fragmentation, payload limit, and reconnect:
 
 ```java
 import java.time.Duration;
@@ -223,20 +223,20 @@ class RSocketClientConfiguration {
 }
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `keepAlive(interval, maxLifetime)` xác định tần suất gửi `KEEPALIVE` và thời gian tối đa chờ keepalive từ peer trước khi xem kết nối đã mất.
-- `fragment(...)` cấu hình kích thước fragment ở chiều gửi.
-- `maxInboundPayloadSize(...)` giới hạn payload nhận sau khi reassemble.
-- `reconnect(Retry)` cấu hình chiến lược mở lại kết nối khi transport bị gián đoạn.
+- `keepAlive(interval, maxLifetime)` defines how often `KEEPALIVE` frames are sent and the maximum time to wait for a peer keepalive before considering the connection lost.
+- `fragment(...)` configures the outbound fragment size.
+- `maxInboundPayloadSize(...)` limits inbound payload size after reassembly.
+- `reconnect(Retry)` configures the strategy for re-establishing connections when transport drops.
 
-`reconnect` và `resume` là hai chính sách khác nhau. Reconnect tạo lại kết nối; resume cố gắng khôi phục session và stream cũ khi cả hai phía còn đủ trạng thái. Nếu cần resume, cấu hình `.resume(...)` phù hợp thay cho `.reconnect(...)` và bật resume ở server; không bật hai chế độ cùng lúc.
+`reconnect` and `resume` are distinct policies. Reconnect creates a new connection; resume attempts to recover the previous session and in-flight streams when both sides still retain sufficient state. If resume is needed, configure `.resume(...)` instead of `.reconnect(...)` and enable resume on the server; do not enable both modes simultaneously.
 
-## 9. Spring Boot áp dụng connector configurer như thế nào?
+## 9. How Spring Boot Applies Connector Configurers
 
-Spring Boot auto-configures một `RSocketRequester.Builder` prototype và áp dụng các bean `RSocketConnectorConfigurer` khi tạo builder. Vì builder có trạng thái, mỗi nơi cần tạo requester nên nhận một builder riêng từ container.
+Spring Boot auto-configures a prototype `RSocketRequester.Builder` and applies `RSocketConnectorConfigurer` beans when constructing the builder. Because the builder is stateful, each component creating a requester should inject its own builder from the container.
 
-Ví dụ service tạo requester TCP:
+Example service creating a TCP requester:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -261,20 +261,20 @@ class InventoryClient {
 }
 ```
 
-Vì Spring Boot áp dụng `RSocketConnectorConfigurer` vào builder auto-configured, service không cần gọi lại customizer bằng tay. Nếu tự tạo `RSocketRequester.Builder` độc lập, hãy áp dụng cấu hình connector một cách tường minh qua `builder.rsocketConnector(...)`.
+Because Spring Boot applies `RSocketConnectorConfigurer` to the auto-configured builder, the service does not invoke the customizer manually. If you construct a standalone `RSocketRequester.Builder` manually, apply the connector configuration explicitly via `builder.rsocketConnector(...)`.
 
-Khi dùng `RSocketRequester.Builder.rsocketConnector(...)`, các thiết lập data MIME type, metadata MIME type và frame decoder cần dùng shortcut tương ứng của builder. Không đặt lại các trường đó trực tiếp trên connector vì builder sẽ quản lý chúng để đồng bộ với codec và `DataBufferFactory`.
+When using `RSocketRequester.Builder.rsocketConnector(...)`, configure data MIME type, metadata MIME type, and frame decoder using the builder's own shortcut methods. Do not overwrite those fields directly on the connector, because the builder manages them to stay synchronized with codecs and `DataBufferFactory`.
 
-## 10. Cấu hình client TCP và WebSocket
+## 10. Configuring TCP and WebSocket Clients
 
-Client TCP:
+TCP client:
 
 ```java
 RSocketRequester tcpRequester = builder
     .tcp("localhost", 9898);
 ```
 
-Client WebSocket:
+WebSocket client:
 
 ```java
 import java.net.URI;
@@ -283,53 +283,53 @@ RSocketRequester websocketRequester = builder
     .websocket(URI.create("ws://localhost:8080/rsocket"));
 ```
 
-`tcp(host, port)` và `websocket(uri)` chọn transport cho requester. `RSocketConnectorConfigurer` áp dụng các tùy chỉnh protocol-level cho connector, không tự đổi địa chỉ endpoint. Địa chỉ, port và URI vẫn được chọn ở nơi tạo requester.
+`tcp(host, port)` and `websocket(uri)` select the transport for the requester. `RSocketConnectorConfigurer` applies protocol-level customizations to the connector without changing the endpoint address. The address, port, and URI are still chosen where the requester is created.
 
-Nếu client cần kết nối đến nhiều server hoặc dùng transport khác nhau, không nên dùng một requester đã kết nối rồi cố đổi transport. Hãy tạo requester riêng theo endpoint và quản lý lifecycle của từng connection.
+If a client needs to connect to multiple servers or use different transports, do not take an already connected requester and try to switch its transport. Create separate requesters per endpoint and manage the lifecycle of each connection.
 
-## 11. Tùy chỉnh codec bằng RSocketStrategiesCustomizer
+## 11. Customizing Codecs with RSocketStrategiesCustomizer
 
-Hai customizer trong đề bài không cấu hình cách Java object được encode/decode. Phần này thuộc `RSocketStrategiesCustomizer` hoặc bean `RSocketStrategies` tùy cách ứng dụng tổ chức.
+Neither customizer in this lesson configures how Java objects are encoded or decoded. That belongs to `RSocketStrategiesCustomizer` or an `RSocketStrategies` bean, depending on how the application is structured.
 
-Spring Boot auto-configures các codec phổ biến như JSON và CBOR khi dependency tương ứng có trên classpath. Nếu có DTO hoặc metadata MIME type riêng, có thể thêm encoder/decoder. Thứ tự customizer (`@Order`) ảnh hưởng thứ tự codec được đăng ký.
+Spring Boot auto-configures common codecs such as JSON and CBOR when their dependencies are on the classpath. If you have custom DTOs or metadata MIME types, you can add encoders/decoders. Customizer ordering (`@Order`) affects the registration order of codecs.
 
-Giữ MIME type thống nhất giữa client và server. Một connector được cấu hình đúng keepalive nhưng codec không tương thích vẫn có thể thiết lập connection thành công rồi thất bại khi giải mã payload.
+Keep MIME types aligned between client and server. A connector with properly configured keepalive but incompatible codecs can still establish a connection and then fail while decoding payloads.
 
-## 12. Bảo mật endpoint TCP và WebSocket
+## 12. Securing TCP and WebSocket Endpoints
 
-Transport và endpoint cần được bảo vệ theo môi trường triển khai:
+Transports and endpoints must be secured according to the deployment environment:
 
-- Với TCP, giới hạn port chỉ mở trong network segment cần thiết; cấu hình TLS/mTLS khi kết nối đi qua mạng không đáng tin cậy.
-- Với WebSocket, dùng `wss://` qua TLS trong production và cấu hình reverse proxy để chuyển tiếp đúng WebSocket upgrade và mapping path.
-- Xác thực principal trong giai đoạn setup hoặc bằng cơ chế Spring Security RSocket; không xem route hay metadata do client gửi là bằng chứng quyền truy cập.
-- Giới hạn kích thước payload, thời gian chờ frame đầu, số kết nối và concurrency để giảm nguy cơ tiêu thụ tài nguyên quá mức.
-- Không ghi token, credential hoặc payload nhạy cảm vào log của interceptor.
+- For TCP, restrict the port to required network segments; configure TLS/mTLS when connections cross untrusted networks.
+- For WebSocket, use `wss://` over TLS in production and configure reverse proxies to forward WebSocket upgrades and the mapping path properly.
+- Authenticate principals during setup or via Spring Security RSocket; never treat client-sent routes or metadata as proof of access rights.
+- Limit payload sizes, time to first frame, connection counts, and concurrency to mitigate resource exhaustion.
+- Never log tokens, credentials, or sensitive payloads in interceptors.
 
-`RSocketServerCustomizer` có thể cấu hình một số hành vi server-level, nhưng certificate, bind address, port và transport được cấu hình ở server factory/SSL properties. Không nên cố xử lý toàn bộ TLS bằng connector customizer phía client.
+`RSocketServerCustomizer` can configure certain server-level behaviors, while certificates, bind address, port, and transport are configured in server factory/SSL properties. Do not try to handle all TLS concerns inside a client-side connector customizer.
 
-## 13. Quan sát và vòng đời server
+## 13. Observability and Server Lifecycle
 
-Spring Boot quản lý việc khởi động và dừng RSocket server theo vòng đời `ApplicationContext`. Server factory tạo server đã cấu hình nhưng chưa nhận client cho tới khi context được refresh và server được start. Khi ứng dụng shutdown, lifecycle quản lý việc dừng listener.
+Spring Boot manages starting and stopping the RSocket server in sync with the `ApplicationContext` lifecycle. The server factory creates the configured server without accepting clients until the context refreshes and the server starts. On application shutdown, lifecycle hooks handle stopping the listener.
 
-Có thể quan sát server đã khởi tạo qua `RSocketServerInitializedEvent` và lấy thông tin server thực tế, hữu ích khi port được cấp tự động trong môi trường kiểm thử. Tránh tự bind thêm một server bằng `RSocketServer.bindNow(...)` nếu Boot đã quản lý endpoint; nếu không, ứng dụng có thể mở hai listener và tạo hai lifecycle độc lập.
+You can observe the initialized server via `RSocketServerInitializedEvent` to inspect actual server details, which is useful when ports are dynamically allocated in tests. Avoid manually binding an extra server with `RSocketServer.bindNow(...)` when Boot already manages the endpoint; otherwise, the application may open two listeners with two independent lifecycles.
 
-Các metric hữu ích gồm số kết nối đang hoạt động, setup thành công/thất bại, lỗi transport, số stream, độ trễ xử lý, số payload bị từ chối do giới hạn kích thước và số lần reconnect. Tránh đưa user ID hoặc token vào metric label có cardinality cao.
+Useful metrics include active connections, setup successes/failures, transport errors, stream counts, processing latency, payloads rejected due to size limits, and reconnect counts. Avoid putting high-cardinality values like user IDs or tokens into metric labels.
 
-## 14. Kiểm thử cấu hình TCP/WebSocket và customizer
+## 14. Testing TCP/WebSocket Configuration and Customizers
 
-Nên kiểm thử theo từng lớp:
+Test layer by layer:
 
-1. **Context test:** khởi động Spring context và xác nhận các bean customizer được đăng ký.
-2. **Endpoint test:** với TCP, kết nối requester đến port server; với WebSocket, kết nối đến đúng URI hoặc mapping path.
-3. **Routing test:** gọi route `@MessageMapping` và xác nhận kiểu response.
-4. **Connector test:** xác nhận keepalive, reconnect hoặc resume được cấu hình theo chính sách; kiểm tra lỗi khi server dừng.
-5. **Server limit test:** gửi payload vượt giới hạn để xác nhận server từ chối đúng cách và không làm hỏng connection khác.
-6. **Codec test:** gửi DTO qua JSON/CBOR và xác nhận client/server giải mã tương thích.
-7. **Lifecycle test:** đóng application context và xác nhận listener ngừng nhận kết nối.
+1. **Context test:** boot the Spring context and verify customizer beans are registered.
+2. **Endpoint test:** for TCP, connect a requester to the server port; for WebSocket, connect to the exact URI or mapping path.
+3. **Routing test:** invoke `@MessageMapping` routes and assert response types.
+4. **Connector test:** verify keepalive, reconnect, or resume behavior matches policy; test error handling when the server stops.
+5. **Server limit test:** send a payload exceeding limits to verify the server rejects it properly without corrupting other connections.
+6. **Codec test:** send DTOs via JSON/CBOR and confirm compatible encoding/decoding across client and server.
+7. **Lifecycle test:** close the application context and verify the listener stops accepting connections.
 
-Ví dụ kiểm thử handler bằng `StepVerifier`:
+Example handler/service test using `StepVerifier`:
 
-Giả sử `inventoryService` là fixture đã được khởi tạo với dữ liệu kiểm thử.
+Assume `inventoryService` is a fixture pre-populated with test data.
 
 ```java
 import org.junit.jupiter.api.Test;
@@ -354,39 +354,39 @@ class InventoryServiceTest {
 }
 ```
 
-Test trên kiểm tra logic reactive của service; nó không thay thế kiểm thử tích hợp transport. Để kiểm tra TCP/WebSocket thực tế, khởi chạy ứng dụng hoặc server test trong context riêng và tạo requester bằng đúng transport đang triển khai.
+The test above verifies reactive service logic; it does not replace transport integration tests. To test real TCP/WebSocket behavior, launch the application or test server in a dedicated context and build a requester using the deployed transport.
 
-## 15. Những lỗi cấu hình thường gặp
+## 15. Common Configuration Mistakes
 
-**Nhầm customizer server với cấu hình endpoint.** `RSocketServerCustomizer` tinh chỉnh RSocket server; port, transport và mapping path thuộc `spring.rsocket.server.*` hoặc server factory.
+**Confusing the server customizer with endpoint configuration.** `RSocketServerCustomizer` tunes the RSocket server; port, transport, and mapping path belong to `spring.rsocket.server.*` or the server factory.
 
-**Nhầm package của hai interface.** `RSocketServerCustomizer` thuộc Spring Boot (`org.springframework.boot.rsocket.server`); `RSocketConnectorConfigurer` thuộc Spring Framework (`org.springframework.messaging.rsocket`).
+**Confusing the packages of the two interfaces.** `RSocketServerCustomizer` belongs to Spring Boot (`org.springframework.boot.rsocket.server`); `RSocketConnectorConfigurer` belongs to Spring Framework (`org.springframework.messaging.rsocket`).
 
-**Cho rằng connector configurer tự tạo kết nối.** Nó chỉ cấu hình connector. Client vẫn cần gọi `tcp(...)`, `websocket(...)` hoặc phương thức transport tương ứng để tạo requester.
+**Assuming the connector configurer opens a connection by itself.** It only configures the connector. Clients still must call `tcp(...)`, `websocket(...)`, or the matching transport method to create a requester.
 
-**Cấu hình WebSocket mapping trên ứng dụng không phải WebFlux.** Tích hợp RSocket vào web server qua `mapping-path` yêu cầu WebFlux và Reactor Netty. Nếu dùng server độc lập, cấu hình port/transport của server riêng.
+**Configuring WebSocket mapping on a non-WebFlux application.** Integrating RSocket into the web server via `mapping-path` requires WebFlux and Reactor Netty. For a standalone server, configure its dedicated port and transport.
 
-**Tự bind server trong khi Boot đã auto-configure.** Việc này có thể tạo listener trùng và làm lifecycle khó kiểm soát. Dùng customizer để tinh chỉnh server do Boot quản lý.
+**Manually binding a server while Boot already auto-configures one.** This can create duplicate listeners and hard-to-manage lifecycles. Use customizers to tune the Boot-managed server.
 
-**Giới hạn payload nhỏ hơn giới hạn frame transport.** `maxInboundPayloadSize` phải tương thích với `Transport.maxFrameLength()` và kích thước payload sau reassembly.
+**Setting a payload limit smaller than the transport frame limit.** `maxInboundPayloadSize` must be compatible with `Transport.maxFrameLength()` and the reassembled payload size.
 
-**Bật reconnect và resume cùng lúc.** Đây là các chế độ phục hồi khác nhau; chọn một chính sách theo yêu cầu session.
+**Enabling reconnect and resume at the same time.** These are distinct recovery modes; pick one policy matching your session requirements.
 
-**Dùng chung một requester builder có trạng thái cho nhiều endpoint.** Builder prototype của Spring Boot nên được inject riêng; tạo requester riêng cho từng endpoint/transport.
+**Sharing a stateful requester builder across multiple endpoints.** Spring Boot's prototype builder should be injected separately; create dedicated requesters per endpoint and transport.
 
-## 16. Ghi nhớ
+## 16. Key Takeaways
 
-- Spring Boot auto-configures RSocket server, `RSocketMessageHandler`, `RSocketStrategies` và `RSocketRequester.Builder` khi có starter phù hợp.
-- `spring.rsocket.server.*` cấu hình endpoint; `RSocketServerCustomizer` tùy chỉnh server; `RSocketConnectorConfigurer` tùy chỉnh connector phía client.
-- Với Boot 3.x, `RSocketServerCustomizer` nhận `io.rsocket.core.RSocketServer`; `RSocketConnectorConfigurer` thuộc Spring Framework package `org.springframework.messaging.rsocket`.
-- TCP độc lập thường dùng `transport: tcp` và `port`; WebSocket tích hợp vào WebFlux dùng `transport: websocket` cùng `mapping-path`.
-- WebSocket gắn vào web server yêu cầu WebFlux và Reactor Netty; server TCP/WebSocket độc lập có thể lắng nghe trên port riêng.
-- `fragment`, `maxInboundPayloadSize`, `maxTimeToFirstFrame`, `keepAlive` và `reconnect` điều chỉnh hành vi protocol-level, không thay thế cấu hình endpoint.
-- Boot tự áp dụng connector configurer beans cho `RSocketRequester.Builder` auto-configured.
-- Dùng `RSocketStrategiesCustomizer` cho encoder/decoder; không nhầm codec với connector hoặc server customizer.
-- Kiểm thử riêng endpoint, route, codec, reconnect, giới hạn payload và lifecycle shutdown.
+- Spring Boot auto-configures the RSocket server, `RSocketMessageHandler`, `RSocketStrategies`, and `RSocketRequester.Builder` when the appropriate starters are present.
+- `spring.rsocket.server.*` configures the endpoint; `RSocketServerCustomizer` customizes the server; `RSocketConnectorConfigurer` customizes the client connector.
+- In Boot 3.x, `RSocketServerCustomizer` receives `io.rsocket.core.RSocketServer`; `RSocketConnectorConfigurer` belongs to Spring Framework package `org.springframework.messaging.rsocket`.
+- Standalone TCP typically uses `transport: tcp` and `port`; WebSocket integrated into WebFlux uses `transport: websocket` with `mapping-path`.
+- WebSocket attached to the web server requires WebFlux and Reactor Netty; standalone TCP/WebSocket servers can listen on dedicated ports.
+- `fragment`, `maxInboundPayloadSize`, `maxTimeToFirstFrame`, `keepAlive`, and `reconnect` tune protocol-level behavior and do not replace endpoint configuration.
+- Boot automatically applies `RSocketConnectorConfigurer` beans to the auto-configured `RSocketRequester.Builder`.
+- Use `RSocketStrategiesCustomizer` for encoders/decoders; do not confuse codecs with connector or server customizers.
+- Test endpoints, routes, codecs, reconnect, payload limits, and shutdown lifecycle individually.
 
-## Tài liệu tham khảo
+## References
 
 - [Spring Boot Reference — RSocket server auto-configuration](https://docs.spring.io/spring-boot/docs/3.2.7/reference/htmlsingle/#messaging.rsocket.server-auto-configuration)
 - [Spring Boot API — RSocketServerCustomizer](https://docs.spring.io/spring-boot/docs/3.2.11/api/org/springframework/boot/rsocket/server/RSocketServerCustomizer.html)

@@ -1,27 +1,27 @@
-# Phân biệt hoàn thành, hủy, lỗi ứng dụng và mất kết nối
+# Distinguishing Completion, Cancellation, Application Errors, and Connection Loss
 
-Một tương tác RSocket có thể kết thúc bình thường, bị hủy bởi bên tiêu thụ, kết thúc do lỗi hoặc bị gián đoạn vì kết nối mạng mất. Các trường hợp này có vẻ giống nhau ở chỗ ứng dụng không còn nhận dữ liệu, nhưng ý nghĩa và phạm vi tác động rất khác nhau. Nếu xử lý nhầm, client có thể retry một lệnh đã được thực hiện, server có thể giữ tài nguyên sau khi người dùng rời phiên, hoặc một lỗi của một stream có thể làm ứng dụng đóng cả kết nối đang phục vụ nhiều tương tác khác.
+An RSocket interaction can end normally, be cancelled by the consumer, terminate due to an error, or be interrupted because the network connection drops. These cases may look similar in that the application stops receiving data, but their meanings and scopes of impact are very different. If handled incorrectly, a client may retry a command that was already executed, a server may retain resources after a user leaves a session, or an error on one stream may cause the application to close a connection serving many other interactions.
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, client và server Java thường dùng Spring Boot, Reactor và RSocket qua TCP hoặc WebSocket. Bài học này phân biệt bốn tình huống chính: hoàn thành (`complete`), hủy (`cancel`), lỗi ứng dụng (`application error`) và mất kết nối (`connection loss`). Từ đó, ta xác định được tín hiệu nào kết thúc publisher, tín hiệu nào được truyền qua giao thức, tài nguyên nào cần giải phóng và khi nào retry là an toàn.
+In the `INTEGRATION_REALTIME_RSOCKET` module, Java clients and servers typically use Spring Boot, Reactor, and RSocket over TCP or WebSocket. This lesson distinguishes four main situations: completion (`complete`), cancellation (`cancel`), application error (`application error`), and connection loss (`connection loss`). From there, we can determine which signal terminates the publisher, which signal is transmitted over the protocol, which resources need to be released, and when retrying is safe.
 
-## 1. Bốn cách một tương tác có thể dừng
+## 1. Four Ways an Interaction Can Stop
 
-Hãy bắt đầu bằng ý nghĩa ở cấp ứng dụng:
+Let's start with the meaning at the application level:
 
-| Trường hợp | Ai hoặc điều gì khởi phát? | Ý nghĩa | Hướng xử lý thường gặp |
+| Case | Who or what triggers it? | Meaning | Typical handling approach |
 | --- | --- | --- | --- |
-| Complete | Publisher đã phát xong dữ liệu. | Luồng kết thúc bình thường. | Đóng tài nguyên của luồng và hoàn tất phía tiêu thụ. |
-| Cancel | Subscriber không còn muốn nhận dữ liệu. | Bên tiêu thụ yêu cầu dừng công việc. | Hủy upstream, dừng tác vụ có thể dừng và giải phóng tài nguyên. |
-| Application error | Nghiệp vụ hoặc pipeline phát hiện lỗi. | Yêu cầu không thể tiếp tục theo hợp đồng hiện tại. | Trả kết quả lỗi phù hợp hoặc kết thúc stream bằng lỗi. |
-| Connection loss | Transport hoặc peer bị ngắt. | Các tương tác phụ thuộc kết nối không thể tiếp tục trên connection đó. | Đóng tài nguyên, phân loại lỗi và kết nối lại nếu phù hợp. |
+| Complete | Publisher has finished emitting data. | The stream ended normally. | Close stream resources and finish on the consumer side. |
+| Cancel | Subscriber no longer wants to receive data. | The consumer requests stopping the work. | Cancel upstream, stop cancellable tasks, and release resources. |
+| Application error | Business logic or pipeline detects an error. | The request cannot continue under the current contract. | Return an appropriate error result or terminate the stream with an error. |
+| Connection loss | Transport or peer disconnects. | Interactions depending on the connection cannot continue on that connection. | Close resources, classify the error, and reconnect if appropriate. |
 
-`Complete`, `Cancel` và `Error` là các khái niệm trong vòng đời Reactive Streams. Mất kết nối là sự kiện ở tầng transport/connection, thường khiến các publisher liên quan kết thúc bằng lỗi hoặc bị hủy tùy adapter. Vì vậy, không nên coi connection loss là một loại `onComplete`.
+`Complete`, `Cancel`, and `Error` are concepts in the Reactive Streams lifecycle. Connection loss is an event at the transport/connection layer, usually causing related publishers to terminate with an error or be cancelled depending on the adapter. Therefore, connection loss should not be treated as a kind of `onComplete`.
 
-## 2. Complete: nguồn dữ liệu kết thúc bình thường
+## 2. Complete: Data Source Ends Normally
 
-Trong Reactive Streams, publisher gửi `onComplete()` để thông báo không còn phần tử nào được phát. Đây là tín hiệu kết thúc bình thường. Sau `onComplete`, publisher không được phát thêm `onNext` hoặc `onError` cho subscription đó.
+In Reactive Streams, a publisher sends `onComplete()` to signal that no more items will be emitted. This is the normal termination signal. After `onComplete`, the publisher must not emit further `onNext` or `onError` signals for that subscription.
 
-Trong RSocket, việc hoàn tất được biểu diễn bằng cờ `COMPLETE` trên frame `PAYLOAD` hoặc bằng quy tắc kết thúc tương ứng của interaction. Với request-stream, responder phát các payload rồi đánh dấu payload cuối cùng hoàn tất. Với request-response, response đơn lẻ hoàn tất tương tác. Với request-channel, hai hướng dữ liệu có thể hoàn tất độc lập.
+In RSocket, completion is represented by the `COMPLETE` flag on a `PAYLOAD` frame or by the corresponding termination rules of the interaction. With request-stream, the responder emits payloads and then marks the final payload as complete. With request-response, the single response completes the interaction. With request-channel, the two data directions can complete independently.
 
 ```mermaid
 sequenceDiagram
@@ -31,52 +31,52 @@ sequenceDiagram
     S-->>C: PAYLOAD 1
     S-->>C: PAYLOAD 2
     S-->>C: PAYLOAD 3 + COMPLETE
-    Note over C,S: Stream kết thúc bình thường
+    Note over C,S: Stream ends normally
 ```
 
-Complete không có nghĩa là mọi công việc trong hệ thống đã hoàn tất. Nó chỉ xác nhận publisher hoặc hướng dữ liệu cụ thể đã kết thúc theo hợp đồng. Ví dụ, một publisher có thể phát kết quả sau khi đã ghi dữ liệu vào database; nhưng nếu publisher chỉ phát tín hiệu từ một hàng đợi trung gian, `onComplete` không chứng minh mọi consumer downstream khác cũng đã xử lý xong.
+Complete does not mean all work in the system has finished. It only confirms that the specific publisher or data direction has finished according to the contract. For example, a publisher may emit a result after writing data to a database; however, if the publisher only emits a signal from an intermediate queue, `onComplete` does not prove that all other downstream consumers have finished processing.
 
-Trong Reactor, có thể xử lý complete bằng `doOnComplete` hoặc `doFinally`. `doOnComplete` chỉ chạy khi kết thúc bình thường; `doFinally` chạy khi complete, error hoặc cancel và nhận loại tín hiệu kết thúc.
+In Reactor, you can handle complete using `doOnComplete` or `doFinally`. `doOnComplete` only runs on normal completion; `doFinally` runs on complete, error, or cancel and receives the termination signal type.
 
-## 3. Cancel: subscriber yêu cầu dừng
+## 3. Cancel: Subscriber Requests Stop
 
-Trong Reactive Streams, subscriber gọi `Subscription.cancel()` để thông báo không còn nhu cầu nhận dữ liệu. Đây là thao tác điều khiển, không phải tín hiệu `onNext`, `onComplete` hay `onError` được gửi xuống subscriber. Publisher cần ngừng phát dữ liệu cho subscription và giải phóng công việc gắn với nó trong phạm vi có thể.
+In Reactive Streams, a subscriber calls `Subscription.cancel()` to signal that it no longer needs data. This is a control operation, not an `onNext`, `onComplete`, or `onError` signal sent down to the subscriber. The publisher needs to stop emitting data for that subscription and release associated work as far as possible.
 
-Trong RSocket, cancellation của một tương tác đang hoạt động được truyền bằng frame `CANCEL` có stream ID tương ứng. Cancel một stream chỉ nhắm tới stream đó; các stream độc lập khác trên cùng connection không tự động bị hủy.
+In RSocket, cancellation of an active interaction is transmitted via a `CANCEL` frame with the corresponding stream ID. Cancelling one stream targets only that stream; other independent streams on the same connection are not automatically cancelled.
 
 ```mermaid
 sequenceDiagram
-    participant UI as Giao diện
+    participant UI as UI
     participant C as Requester
     participant S as Responder
-    UI->>C: Người dùng rời màn hình
+    UI->>C: User leaves screen
     C->>C: Subscription.cancel()
     C->>S: CANCEL (stream 5)
-    Note over S: Dừng publisher và tác vụ gắn với stream 5
-    Note over C,S: Các stream khác trên connection vẫn hoạt động
+    Note over S: Stop publisher and tasks attached to stream 5
+    Note over C,S: Other streams on the connection remain active
 ```
 
-Cancellation thường xảy ra khi người dùng rời màn hình, timeout ở phía client, một kết quả khác khiến dữ liệu hiện tại không còn cần thiết hoặc ứng dụng chủ động thay thế subscription cũ.
+Cancellation commonly occurs when a user leaves a screen, when a client-side timeout expires, when another result makes the current data unnecessary, or when the application proactively replaces an old subscription.
 
-Cancel không phải là bằng chứng nghiệp vụ thất bại. Nếu server đã bắt đầu một lệnh ghi và transaction đã commit trước khi nhận cancellation, việc hủy không tự động hoàn tác side effect đó. Các thao tác cần tính nguyên tử phải dựa vào transaction, idempotency hoặc cơ chế bù trừ riêng.
+Cancel is not proof that the business operation failed. If the server has already started a write command and the transaction committed before receiving cancellation, cancelling does not automatically undo that side effect. Operations requiring atomicity must rely on transactions, idempotency, or separate compensation mechanisms.
 
-Cancellation cũng không phải công tắc dừng tức thời. Frame `CANCEL` cần thời gian truyền tới peer; một callback hoặc thao tác I/O đang chạy có thể đã bắt đầu trước khi cancellation được quan sát. Handler nên kiểm tra cancellation ở các ranh giới phù hợp, hủy tác vụ upstream khi có thể và bảo đảm side effect đang thực hiện có ngữ nghĩa nhất quán.
+Cancellation is also not an instantaneous kill switch. The `CANCEL` frame takes time to travel to the peer; a running callback or I/O operation may have already started before cancellation is observed. Handlers should check for cancellation at appropriate boundaries, cancel upstream tasks when possible, and ensure in-flight side effects have consistent semantics.
 
-## 4. Application error: nghiệp vụ hoặc pipeline không thể tiếp tục
+## 4. Application Error: Business Logic or Pipeline Cannot Continue
 
-Application error xảy ra khi dữ liệu hoặc thao tác không đáp ứng hợp đồng nghiệp vụ, ví dụ:
+An application error occurs when data or an operation does not satisfy the business contract, for example:
 
-- Mã đơn hàng không tồn tại.
-- Người dùng không có quyền thực hiện thao tác.
-- Payload thiếu trường bắt buộc hoặc sai phiên bản schema.
-- Hệ thống phụ thuộc không phản hồi trong thời hạn cho phép.
-- Trạng thái hiện tại không cho phép chuyển sang bước tiếp theo.
+- Order ID does not exist.
+- User lacks permission to perform the operation.
+- Payload is missing a required field or has the wrong schema version.
+- A dependent system fails to respond within the allowed deadline.
+- The current state does not allow transitioning to the next step.
 
-Có hai cách biểu diễn phổ biến và cần phân biệt.
+There are two common ways to represent this, and they must be distinguished.
 
-### Lỗi nghiệp vụ như một kết quả bình thường
+### Business Error as a Normal Result
 
-Nếu lỗi chỉ áp dụng cho một phần tử và stream vẫn có thể tiếp tục, hãy biểu diễn nó trong kiểu kết quả nghiệp vụ. Ví dụ `CommandResult` có thể chứa `accepted=false`, `code` và `message`. Khi đó publisher vẫn phát `onNext` cho kết quả thất bại và có thể tiếp tục xử lý phần tử tiếp theo.
+If the error applies to only one item and the stream can still continue, represent it in the business result type. For example, `CommandResult` can contain `accepted=false`, `code`, and `message`. The publisher then still emits `onNext` for the failed result and can continue processing subsequent items.
 
 ```java
 public record CommandResult(
@@ -87,72 +87,72 @@ public record CommandResult(
 ) {}
 ```
 
-Cách này phù hợp với request-channel hoặc request-stream khi mỗi phần tử có thể thành công/thất bại độc lập và hợp đồng cho phép tiếp tục.
+This approach fits request-channel or request-stream when each item can succeed or fail independently and the contract allows continuing.
 
-### Lỗi terminal của publisher
+### Terminal Error of the Publisher
 
-Nếu tương tác không thể tiếp tục an toàn, publisher phát `onError(Throwable)`. Trong RSocket, lỗi stream được truyền bằng frame `ERROR` với stream ID của tương tác. Stream đó kết thúc; các stream khác trên connection có thể tiếp tục.
+If the interaction cannot continue safely, the publisher emits `onError(Throwable)`. In RSocket, a stream error is transmitted via an `ERROR` frame with the interaction's stream ID. That stream terminates; other streams on the connection can continue.
 
-Ví dụ, payload sai định dạng khiến server không thể giải mã phần còn lại của một channel. Kết thúc stream bằng lỗi phù hợp hơn việc giả vờ đã xử lý xong.
+For example, a malformed payload prevents the server from decoding the rest of a channel. Terminating the stream with an error is more appropriate than pretending processing succeeded.
 
-Không nên dùng `onError` cho mọi lỗi nghiệp vụ nhỏ. Một lỗi validation của một command có thể được trả thành kết quả thất bại; lỗi giao thức hoặc trạng thái stream không còn an toàn mới nên kết thúc toàn bộ tương tác.
+Do not use `onError` for every minor business error. A validation error on a single command can be returned as a failure result; protocol errors or unsafe stream states are what should terminate the entire interaction.
 
-## 5. Connection loss: transport hoặc peer bị ngắt
+## 5. Connection Loss: Transport or Peer Disconnected
 
-Connection loss là tình huống TCP/WebSocket bị đóng, peer mất liên lạc hoặc transport gặp lỗi. Đây là sự kiện ở phạm vi kết nối. Mọi stream đang phụ thuộc vào connection đó đều bị ảnh hưởng, kể cả khi từng stream không có lỗi nghiệp vụ.
+Connection loss is when TCP/WebSocket is closed, the peer becomes unreachable, or the transport encounters an error. This is a connection-scoped event. All streams depending on that connection are affected, even if individual streams have no business errors.
 
-Một số nguyên nhân phổ biến:
+Some common causes:
 
-- Mạng mất, thiết bị chuyển Wi-Fi sang mạng di động hoặc VPN thay đổi tuyến.
-- Client hoặc server bị dừng, khởi động lại hoặc crash.
-- Proxy, load balancer hoặc firewall đóng kết nối nhàn rỗi.
-- TLS handshake hoặc transport handshake thất bại trước khi RSocket setup hoàn tất.
-- Keepalive/lifetime phát hiện peer không còn hoạt động.
-- Lỗi socket hoặc lỗi I/O trong quá trình truyền dữ liệu.
+- Network drops, device switches from Wi-Fi to cellular, or VPN changes routes.
+- Client or server is stopped, restarted, or crashes.
+- Proxy, load balancer, or firewall closes an idle connection.
+- TLS handshake or transport handshake fails before RSocket setup completes.
+- Keepalive/lifetime detects that the peer is no longer active.
+- Socket error or I/O error during data transmission.
 
-Khi connection mất, client có thể thấy một exception ở tầng transport hoặc một lỗi được adapter chuyển thành terminal signal. Ứng dụng không nên suy ra rằng request chưa được server nhận. Một request có thể đã tới server và đã commit nhưng response bị mất trước khi về client.
+When the connection is lost, the client may see a transport-layer exception or an error converted by the adapter into a terminal signal. The application should not infer that the request was not received by the server. A request may have reached the server and committed, with the response lost before reaching the client.
 
 ```mermaid
 sequenceDiagram
     participant C as RSocket client
     participant S as RSocket server
     C->>S: REQUEST_RESPONSE (transfer-42)
-    S->>S: Commit giao dịch
-    S--xC: Response bị mất do TCP disconnect
-    Note over C: Client không biết server đã commit hay chưa
-    C->>S: Reconnect và truy vấn trạng thái transfer-42
+    S->>S: Commit transaction
+    S--xC: Response lost due to TCP disconnect
+    Note over C: Client does not know whether server committed
+    C->>S: Reconnect and query status of transfer-42
 ```
 
-Đây là trạng thái kết quả không chắc chắn (ambiguous outcome). Retry một cách mù quáng có thể tạo giao dịch trùng. Với thao tác có side effect, hãy dùng request ID ổn định, idempotency key hoặc truy vấn trạng thái trước khi gửi lại.
+This is an ambiguous outcome state. Blindly retrying can create duplicate transactions. For operations with side effects, use a stable request ID, idempotency key, or query the status before resending.
 
-## 6. Phạm vi kết thúc: publisher, stream và connection
+## 6. Termination Scopes: Publisher, Stream, and Connection
 
-Một ứng dụng RSocket có nhiều lớp vòng đời. Cần gắn tín hiệu kết thúc với đúng lớp:
+An RSocket application has multiple lifecycle layers. You must bind termination signals to the right layer:
 
-| Phạm vi | Complete | Cancel | Error | Connection loss |
+| Scope | Complete | Cancel | Error | Connection loss |
 | --- | --- | --- | --- | --- |
-| Một publisher trong ứng dụng | `onComplete` kết thúc nguồn. | Subscription bị hủy. | `onError` kết thúc nguồn. | Nguồn phụ thuộc socket có thể lỗi hoặc bị hủy. |
-| Một RSocket stream | Payload/interaction kết thúc bình thường. | `CANCEL` dừng stream. | `ERROR` kết thúc stream. | Stream không thể tiếp tục trên connection cũ. |
-| Toàn connection | Không bị đóng chỉ vì một stream complete. | Không bị đóng chỉ vì một stream cancel. | Chỉ lỗi stream không tự đóng connection. | Connection đóng và tất cả stream bị ảnh hưởng. |
-| Nghiệp vụ | Có thể hoàn tất một tác vụ. | Yêu cầu dừng nếu còn có thể. | Tác vụ thất bại hoặc trả kết quả lỗi. | Kết quả có thể chưa rõ nếu mất liên lạc giữa các bước. |
+| An application publisher | `onComplete` ends the source. | Subscription is cancelled. | `onError` ends the source. | Socket-dependent source may error or be cancelled. |
+| An RSocket stream | Payload/interaction ends normally. | `CANCEL` stops the stream. | `ERROR` terminates the stream. | Stream cannot continue on the old connection. |
+| Entire connection | Not closed just because one stream completes. | Not closed just because one stream cancels. | A stream-only error does not automatically close the connection. | Connection closes and all streams are affected. |
+| Business logic | May complete a task. | Requests stopping if still possible. | Task fails or returns an error result. | Outcome may be unclear if contact is lost between steps. |
 
-RSocket multiplex nhiều stream trên một connection. Vì vậy, lỗi stream không đồng nghĩa lỗi connection. Frame `ERROR` có stream ID bằng `0` biểu diễn lỗi cấp connection; frame `ERROR` có stream ID khác `0` biểu diễn lỗi của stream tương ứng. Tương tự, `CANCEL` chỉ hủy stream được chỉ định.
+RSocket multiplexes multiple streams over one connection. Therefore, a stream error does not mean a connection error. An `ERROR` frame with stream ID `0` represents a connection-level error; an `ERROR` frame with a non-zero stream ID represents an error for the corresponding stream. Similarly, `CANCEL` cancels only the specified stream.
 
-## 7. Xử lý tín hiệu trong Reactor
+## 7. Handling Signals in Reactor
 
-Reactor cung cấp các operator để quan sát và xử lý vòng đời publisher:
+Reactor provides operators to observe and handle publisher lifecycles:
 
-| Operator | Khi chạy | Dùng để |
+| Operator | When it runs | Used for |
 | --- | --- | --- |
-| `doOnComplete` | Khi publisher hoàn tất bình thường. | Ghi nhận kết thúc thành công của nguồn. |
-| `doOnError` | Khi publisher phát lỗi. | Ghi log, tăng metric hoặc gắn ngữ cảnh lỗi. |
-| `doOnCancel` | Khi subscription bị hủy. | Dừng tác vụ hoặc ghi nhận lý do hủy. |
-| `doFinally` | Sau complete, error hoặc cancel. | Cleanup chung và ghi nhận signal kết thúc. |
-| `onErrorResume` | Khi có lỗi. | Chuyển sang publisher dự phòng nếu có thể phục hồi. |
-| `onErrorMap` | Khi có lỗi. | Ánh xạ lỗi kỹ thuật sang lỗi ứng dụng có ý nghĩa. |
-| `timeout` | Khi không có tín hiệu trong thời hạn. | Kết thúc publisher bằng lỗi timeout. |
+| `doOnComplete` | When the publisher completes normally. | Recording successful completion of the source. |
+| `doOnError` | When the publisher emits an error. | Logging, incrementing metrics, or attaching error context. |
+| `doOnCancel` | When the subscription is cancelled. | Stopping tasks or recording cancellation reason. |
+| `doFinally` | After complete, error, or cancel. | General cleanup and recording the terminal signal. |
+| `onErrorResume` | When an error occurs. | Switching to a fallback publisher if recoverable. |
+| `onErrorMap` | When an error occurs. | Mapping technical errors to meaningful application errors. |
+| `timeout` | When no signal arrives within the deadline. | Terminating the publisher with a timeout error. |
 
-Ví dụ ghi nhận vòng đời:
+Example of recording lifecycle events:
 
 ```java
 Flux<DeviceStatus> statusStream(String deviceId) {
@@ -164,72 +164,72 @@ Flux<DeviceStatus> statusStream(String deviceId) {
 }
 ```
 
-Trong ví dụ, `releaseStreamResources` phải an toàn khi được gọi sau bất kỳ tín hiệu kết thúc nào. Nếu một publisher có thể được subscribe nhiều lần, không nên giữ tài nguyên dùng chung trong biến mutable mà không quản lý riêng theo subscription.
+In the example, `releaseStreamResources` must be safe when called after any termination signal. If a publisher can be subscribed to multiple times, do not store shared resources in mutable variables without managing them separately per subscription.
 
-`timeout` tạo ra lỗi timeout ở pipeline; nó không tự chứng minh connection đã mất. Một timeout của một request có thể xảy ra trong khi socket vẫn hoạt động và các stream khác vẫn chạy bình thường.
+`timeout` produces a timeout error in the pipeline; it does not by itself prove the connection has been lost. A timeout on one request can happen while the socket is still active and other streams continue running normally.
 
-## 8. Lỗi ứng dụng, lỗi giao thức và lỗi transport
+## 8. Application Errors, Protocol Errors, and Transport Errors
 
-Phân loại lỗi giúp client quyết định có nên hiển thị thông báo, retry, làm mới credential hay đóng kết nối.
+Error classification helps the client decide whether to show a message, retry, refresh credentials, or close the connection.
 
-| Nhóm lỗi | Ví dụ | Phạm vi thường gặp | Hành động |
+| Error group | Examples | Typical scope | Action |
 | --- | --- | --- | --- |
-| Validation/business | ID không tồn tại, trạng thái không hợp lệ. | Một request hoặc một phần tử. | Trả kết quả nghiệp vụ; không retry tự động nếu dữ liệu không đổi. |
-| Authentication/authorization | Token hết hạn, thiếu quyền. | Một request hoặc cả phiên tùy chính sách. | Làm mới credential hoặc kết thúc phiên; tránh retry liên tục. |
-| Serialization/protocol | JSON sai cú pháp, MIME type không hỗ trợ. | Payload hoặc stream; lỗi setup có thể ở connection. | Sửa hợp đồng/cấu hình; không retry cùng byte không hợp lệ. |
-| Dependency | Database hoặc dịch vụ ngoài tạm thời lỗi. | Một thao tác hoặc stream. | Retry có giới hạn nếu thao tác an toàn; dùng timeout/circuit breaker. |
-| Transport | Socket reset, TLS alert, DNS hoặc connect timeout. | Connection hoặc giai đoạn trước setup. | Kiểm tra mạng/cấu hình và reconnect có backoff. |
-| Application timeout | Một thao tác vượt deadline. | Một request/stream. | Hủy công việc còn có thể, phân loại kết quả và retry nếu an toàn. |
+| Validation/business | ID does not exist, invalid state. | A single request or item. | Return business result; do not automatically retry if data is unchanged. |
+| Authentication/authorization | Expired token, missing permissions. | One request or entire session depending on policy. | Refresh credentials or terminate session; avoid continuous retries. |
+| Serialization/protocol | Malformed JSON, unsupported MIME type. | Payload or stream; setup errors can be at connection level. | Fix contract/configuration; do not retry the same invalid bytes. |
+| Dependency | Database or external service temporarily failing. | An operation or stream. | Bounded retry if the operation is safe; use timeouts/circuit breakers. |
+| Transport | Socket reset, TLS alert, DNS or connect timeout. | Connection or pre-setup stage. | Check network/configuration and reconnect with backoff. |
+| Application timeout | An operation exceeds its deadline. | A request/stream. | Cancel remaining work if possible, classify outcome, and retry if safe. |
 
-Không nên để client phụ thuộc vào nội dung exception tùy ý. Hãy chuẩn hóa mã lỗi ứng dụng và phân biệt với lỗi transport. Với RSocket, có thể ánh xạ exception server thành mã lỗi giao thức phù hợp; client cần đọc mã và ngữ cảnh để đưa ra hành vi ổn định.
+Do not let clients depend on arbitrary exception messages. Standardize application error codes and distinguish them from transport errors. With RSocket, server exceptions can be mapped to appropriate protocol error codes; the client needs to read the code and context to produce consistent behavior.
 
-## 9. Cleanup theo vòng đời tài nguyên
+## 9. Cleanup by Resource Ownership Lifecycle
 
-Một kết nối hoặc stream có thể tạo ra subscription, timer, listener, buffer, session database hoặc tác vụ nền. Cleanup phải theo đúng phạm vi sở hữu:
+A connection or stream can create subscriptions, timers, listeners, buffers, database sessions, or background tasks. Cleanup must match the ownership scope:
 
-- **Theo request:** transaction, lock hoặc tài nguyên chỉ dùng trong một lần xử lý.
-- **Theo stream:** subscription tới nguồn sự kiện, buffer, timer và listener riêng của tương tác.
-- **Theo connection:** session context, principal đã xác thực, registry các stream và tài nguyên dùng chung giữa các tương tác trên connection.
-- **Theo ứng dụng:** connection pool, server listener và executor do ứng dụng quản lý.
+- **Per request:** transactions, locks, or resources used only for a single processing step.
+- **Per stream:** subscriptions to event sources, buffers, timers, and listeners specific to the interaction.
+- **Per connection:** session context, authenticated principal, stream registry, and resources shared across interactions on the connection.
+- **Per application:** connection pools, server listeners, and executors managed by the application.
 
-Khi một stream bị cancel, chỉ giải phóng tài nguyên của stream và tài nguyên dùng chung nếu không còn stream nào sử dụng. Khi connection đóng, dọn tất cả tài nguyên gắn với connection. Khi ứng dụng shutdown, đóng listener và các connection còn hoạt động theo thứ tự phù hợp.
+When a stream is cancelled, release only the stream's resources and shared resources if no other streams are using them. When a connection closes, clean up all resources attached to that connection. When the application shuts down, close listeners and active connections in the proper order.
 
-Trong Reactor, `using` hoặc `usingWhen` có thể quản lý tài nguyên có vòng đời gắn với một publisher. Với tài nguyên theo connection, gắn cleanup vào lifecycle của socket/session, ví dụ tín hiệu `RSocket.onClose()` trong API tương ứng. Không dùng `doFinally` trên `Mono` tạo handler như thể đó là tín hiệu đóng connection: publisher tạo handler có thể complete ngay sau khi accept, trong khi connection vẫn hoạt động.
+In Reactor, `using` or `usingWhen` can manage resources whose lifecycle is tied to a publisher. For connection-scoped resources, attach cleanup to the socket/session lifecycle, such as the `RSocket.onClose()` signal in the corresponding API. Do not use `doFinally` on the handler-creation `Mono` as if it were a connection-close signal: the handler-creation publisher can complete immediately after accepting, while the connection stays active.
 
-Cleanup nên idempotent để nhiều tín hiệu đóng hoặc đường lỗi cùng yêu cầu giải phóng mà không gây lỗi. Nếu thao tác đóng bất đồng bộ, cần phối hợp để không bỏ dở cleanup khi ứng dụng shutdown.
+Cleanup should be idempotent so multiple close signals or error paths requesting release do not cause errors. If the close operation is asynchronous, coordinate it so cleanup is not cut short during application shutdown.
 
-## 10. Timeout và keepalive không giống nhau
+## 10. Timeout and Keepalive Are Not the Same
 
-Timeout ở tầng ứng dụng giới hạn thời gian một request hoặc một bước nghiệp vụ được phép chạy. Keepalive/lifetime ở RSocket theo dõi tình trạng hoạt động của connection. Hai cơ chế phục vụ các mục tiêu khác nhau.
+Application-level timeouts limit how long a request or business step is allowed to run. RSocket keepalive/lifetime monitors the health of the connection. The two mechanisms serve different goals.
 
-- **Request timeout:** giới hạn thời gian chờ kết quả của một tương tác. Một request có thể timeout dù connection vẫn khỏe.
-- **Idle timeout:** chính sách của ứng dụng hoặc proxy đóng kết nối không hoạt động trong một khoảng thời gian.
-- **Keepalive interval:** khoảng thời gian peer dự kiến gửi frame keepalive để duy trì việc phát hiện kết nối còn hoạt động.
-- **Max lifetime:** giới hạn thời gian peer có thể chờ mà không nhận được keepalive trước khi xem connection không còn hoạt động.
+- **Request timeout:** limits the wait time for the result of an interaction. A request can time out even while the connection is healthy.
+- **Idle timeout:** an application or proxy policy that closes an inactive connection after a period of time.
+- **Keepalive interval:** the interval at which a peer expects to send keepalive frames to maintain liveness detection.
+- **Max lifetime:** the maximum time a peer can wait without receiving a keepalive before considering the connection dead.
 
-Nếu request timeout, chỉ request đó cần được xử lý theo timeout policy. Không nên đóng connection nếu các stream khác vẫn hoạt động và socket không có lỗi. Ngược lại, khi keepalive phát hiện peer đã mất, các tương tác trên connection đều cần được kết thúc hoặc phục hồi theo cấu hình.
+If a request times out, only that request needs to be handled according to the timeout policy. Do not close the connection if other streams are still active and the socket has no error. Conversely, when keepalive detects that a peer is lost, all interactions on the connection must be terminated or recovered according to configuration.
 
-## 11. Retry, reconnect và RSocket resume
+## 11. Retry, Reconnect, and RSocket Resume
 
-Retry là gửi lại một thao tác; reconnect là tạo lại kết nối; resume là cơ chế giao thức RSocket để tiếp tục một session khi hai phía và transport hỗ trợ. Không nên dùng ba khái niệm này thay thế cho nhau.
+Retry means resending an operation; reconnect means creating a new connection; resume is an RSocket protocol mechanism to continue a session when both sides and the transport support it. Do not use these three concepts interchangeably.
 
-### Retry một request
+### Retrying a Request
 
-Chỉ retry khi lỗi có khả năng tạm thời và thao tác có thể thực hiện lặp lại an toàn. Với thao tác tạo đơn hàng, thanh toán hoặc điều khiển thiết bị, hãy dùng idempotency key hoặc request ID để server nhận diện lần gửi lại.
+Only retry when the error is likely transient and the operation can be repeated safely. For operations that create orders, process payments, or control devices, use an idempotency key or request ID so the server recognizes resends.
 
-### Reconnect
+### Reconnecting
 
-Khi connection bị mất, client tạo connection mới và thực hiện setup lại. Các stream của connection cũ không tự động tồn tại trên connection mới. Ứng dụng cần quyết định tương tác nào được mở lại, dữ liệu nào phải truy vấn lại và trạng thái nào cần khôi phục từ checkpoint.
+When a connection is lost, the client creates a new connection and performs setup again. Streams from the old connection do not automatically exist on the new connection. The application must decide which interactions to reopen, which data to re-query, and which state to restore from a checkpoint.
 
 ### Resume
 
-RSocket resume có thể khôi phục một session trong điều kiện giao thức, transport và cấu hình hỗ trợ. Resume dựa vào thông tin nhận diện session và dữ liệu được lưu đệm để tiếp tục trao đổi sau gián đoạn. Nó không phải bảo đảm exactly-once cho side effect nghiệp vụ; ứng dụng vẫn cần ID ổn định, idempotency và xác nhận ở tầng nghiệp vụ.
+RSocket resume can restore a session when the protocol, transport, and configuration support it. Resume relies on session identification and buffered data to continue exchanging frames after an interruption. It does not guarantee exactly-once business side effects; the application still needs stable IDs, idempotency, and business-level confirmation.
 
-Chính sách retry nên có exponential backoff, jitter và giới hạn số lần. Lỗi validation, quyền truy cập hoặc MIME type không tương thích thường không tự hết khi retry. Client cần phân loại lỗi trước khi thử lại.
+A retry policy should include exponential backoff, jitter, and a maximum attempt limit. Validation errors, permission errors, or incompatible MIME types usually do not resolve on retry. The client needs to classify errors before retrying.
 
-## 12. Ví dụ client Spring Boot xử lý vòng đời
+## 12. Spring Boot Client Example Handling Lifecycle
 
-Một requester có thể tạo stream trạng thái và quan sát complete, error, cancel:
+A requester can open a status stream and observe complete, error, and cancel:
 
 ```java
 import java.time.Duration;
@@ -249,13 +249,13 @@ Disposable subscription = requester
     );
 ```
 
-Khi dashboard đóng, ứng dụng gọi `subscription.dispose()` để yêu cầu cancellation. Nếu stream timeout, `timeout` phát lỗi timeout và subscriber xử lý ở `handleStreamError`. Nếu server phát hết dữ liệu, `doOnComplete` chạy. Ba tình huống cần metric và hành vi khác nhau.
+When the dashboard closes, the application calls `subscription.dispose()` to request cancellation. If the stream times out, `timeout` emits a timeout error and the subscriber handles it in `handleStreamError`. If the server finishes emitting data, `doOnComplete` runs. These three situations require different metrics and behaviors.
 
-Trong code đầy đủ, cần import `java.time.Duration`, quản lý `Disposable` theo vòng đời UI/session và phân biệt timeout của stream với lỗi connection ở tầng requester. Không giữ subscription vô thời hạn sau khi màn hình hoặc phiên người dùng đã kết thúc.
+In full production code, import `java.time.Duration`, manage `Disposable` according to the UI/session lifecycle, and distinguish stream timeouts from connection errors at the requester layer. Do not keep subscriptions indefinitely after the screen or user session has ended.
 
-## 13. Kiểm thử complete, cancel, error và connection loss
+## 13. Testing Complete, Cancel, Error, and Connection Loss
 
-Kiểm thử nên xác minh cả tín hiệu reactive và hành vi tài nguyên. Reactor `StepVerifier` giúp kiểm tra complete, error và cancellation ở cấp publisher.
+Tests should verify both reactive signals and resource behavior. Reactor's `StepVerifier` helps test complete, error, and cancellation at the publisher level.
 
 ```java
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -294,45 +294,45 @@ class LifecycleTest {
 }
 ```
 
-Kiểm thử tích hợp RSocket nên bao gồm:
+RSocket integration tests should cover:
 
-- Một stream complete không làm đóng các stream khác trên cùng connection.
-- Cancel một stream phát `CANCEL` đúng stream ID và không đóng connection.
-- Lỗi stream được truyền đến subscriber tương ứng; các stream độc lập tiếp tục hoạt động.
-- Lỗi connection hoặc đóng socket kết thúc mọi stream trên connection.
-- Timeout request không đóng nhầm connection còn khỏe.
-- Tài nguyên theo stream và connection được giải phóng đúng số lần.
-- Reconnect tạo setup/session mới; trạng thái nghiệp vụ được khôi phục theo checkpoint.
-- Retry sau ambiguous outcome không tạo side effect trùng nhờ idempotency key.
+- Completing one stream does not close other streams on the same connection.
+- Cancelling one stream sends `CANCEL` with the right stream ID and does not close the connection.
+- A stream error is delivered to the corresponding subscriber; independent streams continue operating.
+- A connection error or socket close terminates all streams on the connection.
+- A request timeout does not mistakenly close a healthy connection.
+- Stream-scoped and connection-scoped resources are released the exact expected number of times.
+- Reconnecting creates a new setup/session; business state is restored from checkpoints.
+- Retrying after an ambiguous outcome does not create duplicate side effects thanks to the idempotency key.
 
-Đối với connection loss, dùng test transport có thể đóng socket có kiểm soát hoặc test double cho tầng kết nối. Không nên dùng `StepVerifier` đơn lẻ để khẳng định hành vi TCP/WebSocket; nó chỉ kiểm tra publisher trong tiến trình.
+For connection loss, use a test transport that can close the socket in a controlled way or a test double for the connection layer. Do not rely on `StepVerifier` alone to assert TCP/WebSocket behavior; it only tests publishers in-process.
 
-## 14. Những lỗi thường gặp
+## 14. Common Mistakes
 
-**Coi cancel là complete.** Cancel là yêu cầu dừng từ subscriber; nó không chứng minh nguồn đã phát hết dữ liệu bình thường.
+**Treating cancel as complete.** Cancel is a stop request from the subscriber; it does not prove the source finished emitting data normally.
 
-**Coi timeout là connection loss.** Một request có thể timeout trong khi socket vẫn hoạt động và các stream khác không bị ảnh hưởng.
+**Treating timeout as connection loss.** A request can time out while the socket remains active and other streams are unaffected.
 
-**Coi mọi application error là lỗi connection.** Lỗi stream chỉ kết thúc tương tác liên quan. Chỉ lỗi ở cấp connection hoặc transport mới ảnh hưởng toàn bộ connection.
+**Treating every application error as a connection error.** A stream error only terminates the relevant interaction. Only connection-level or transport errors affect the entire connection.
 
-**Retry mọi lỗi.** Lỗi validation, authentication và cấu hình thường không thể tự khắc phục bằng retry. Retry thao tác có side effect có thể tạo kết quả trùng.
+**Retrying every error.** Validation, authentication, and configuration errors generally cannot be fixed by retrying. Retrying operations with side effects can create duplicate results.
 
-**Cho rằng cancel rollback transaction.** Cancellation không tự hoàn tác side effect đã commit; cần transaction hoặc cơ chế bù trừ.
+**Assuming cancel rolls back transactions.** Cancellation does not automatically undo committed side effects; transactions or compensation mechanisms are required.
 
-**Giải phóng tài nguyên connection khi một stream kết thúc.** Một connection có thể phục vụ nhiều stream. Cleanup cần theo đúng phạm vi sở hữu.
+**Releasing connection resources when a single stream ends.** A connection can serve multiple streams. Cleanup must match the proper ownership scope.
 
-**Dùng `doOnComplete` để cleanup mọi trường hợp.** Operator này không chạy khi error hoặc cancel. Dùng `doFinally` cho cleanup chung và vẫn thiết kế thao tác đóng idempotent.
+**Using `doOnComplete` for all-case cleanup.** This operator does not run on error or cancel. Use `doFinally` for general cleanup and still design close operations to be idempotent.
 
-**Cho rằng resume bảo đảm exactly-once.** Resume phục hồi phiên truyền thông trong điều kiện hỗ trợ; tính đúng một lần của nghiệp vụ cần idempotency và xác nhận riêng.
+**Assuming resume guarantees exactly-once.** Resume recovers the communication session under supported conditions; business-level exactly-once semantics still require separate idempotency and confirmation.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-- Complete là kết thúc bình thường của publisher hoặc hướng dữ liệu; nó không tự đóng toàn connection.
-- Cancel là yêu cầu dừng từ subscriber; trong RSocket, `CANCEL` nhắm tới một stream cụ thể.
-- Application error có thể là kết quả nghiệp vụ trong payload hoặc lỗi terminal của stream bằng `ERROR`.
-- Connection loss là sự kiện ở tầng transport/connection và ảnh hưởng mọi stream phụ thuộc connection đó.
-- `onComplete`, `onError` và cancellation có ý nghĩa khác nhau trong Reactor; `doFinally` quan sát cả ba.
-- Timeout của một request không đồng nghĩa socket đã mất; keepalive/lifetime theo dõi sức khỏe connection.
-- Cleanup phải phân biệt tài nguyên request, stream, connection và ứng dụng.
-- Retry, reconnect và resume là ba cơ chế khác nhau; side effect cần request ID/idempotency để xử lý kết quả không chắc chắn.
-- Kiểm thử cần bao gồm complete, cancel, application error, connection loss, cleanup và retry an toàn.
+- Complete is the normal termination of a publisher or data direction; it does not automatically close the entire connection.
+- Cancel is a stop request from the subscriber; in RSocket, `CANCEL` targets a specific stream.
+- An application error can be a business result in the payload or a terminal stream error via `ERROR`.
+- Connection loss is a transport/connection-layer event and affects all streams depending on that connection.
+- `onComplete`, `onError`, and cancellation have different meanings in Reactor; `doFinally` observes all three.
+- A timeout on one request does not mean the socket is lost; keepalive/lifetime monitors connection health.
+- Cleanup must distinguish request, stream, connection, and application resources.
+- Retry, reconnect, and resume are three different mechanisms; side effects require request IDs/idempotency to handle ambiguous outcomes.
+- Tests should cover complete, cancel, application error, connection loss, cleanup, and safe retries.

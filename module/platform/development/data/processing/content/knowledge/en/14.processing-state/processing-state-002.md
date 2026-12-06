@@ -1,80 +1,80 @@
-# Trạng thái theo khóa, theo công đoạn và theo toàn bộ công việc
+# Per-Key, Per-Stage, and Job-Wide State
 
-## 1. Vì sao phải phân biệt ba phạm vi trạng thái?
+## 1. Why Must We Distinguish Three State Scopes?
 
-Trong module **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu từ collection, tệp, truy vấn hoặc nguồn sự kiện; sau đó chuẩn hóa, lọc, biến đổi, nhóm, join và tổng hợp bằng Java Collections, Stream API hay một nền tảng batch/streaming phân tán. Để vận hành đúng, pipeline không chỉ cần biết **kết quả đã tính** mà còn phải biết **đang xử lý đến đâu**, **đầu vào nào đã được chấp nhận**, **phần nào có thể chạy lại** và **khi nào kết quả có thể công bố**.
+In the **DATA_PROCESSING** module, a pipeline can read data from collections, files, queries, or event sources, then normalize, filter, transform, group, join, and aggregate using Java Collections, the Stream API, or a distributed batch/streaming platform. To operate reliably, a pipeline must know not only **what results have been computed**, but also **how far processing has progressed**, **which inputs have been accepted**, **what can be rerun**, and **when results may be published**.
 
-Từ “trạng thái” (*state*) có ít nhất ba phạm vi quan trọng:
+The word *state* spans at least three critical scopes:
 
-1. **Trạng thái theo khóa (*per-key state*)**: dữ liệu tích lũy cho một khóa nghiệp vụ, ví dụ tổng doanh thu của khách A trong cửa sổ 5 phút hoặc phiên bản đơn hàng mới nhất.
-2. **Trạng thái theo công đoạn (*per-stage state*)**: tiến độ, kết quả và lỗi của bước `VALIDATE`, `DEDUP`, `AGGREGATE` hoặc `SINK`, có thể chi tiết tới từng partition và từng attempt.
-3. **Trạng thái của toàn bộ công việc (*job/run-wide state*)**: tình trạng chung của một lần chạy, chẳng hạn `RUNNING`, `READY_TO_COMMIT`, `COMPLETED`, `FAILED` hoặc `CANCELLED`.
+1. **Per-key state:** accumulated data for a business key, such as customer A's total revenue in a 5-minute window or the latest version of an order.
+2. **Per-stage state:** progress, outputs, and errors of steps like `VALIDATE`, `DEDUP`, `AGGREGATE`, or `SINK`, potentially tracked down to each partition and attempt.
+3. **Job/run-wide state:** the overall status of a run, such as `RUNNING`, `READY_TO_COMMIT`, `COMPLETED`, `FAILED`, or `CANCELLED`.
 
-Ba trạng thái này **liên quan nhưng không đồng nghĩa**. Một khách hàng có tổng tiền đúng không chứng minh job đã hoàn thành; một stage tính xong trong RAM không chứng minh kết quả đã được ghi vào sink; một job báo `FAILED` không có nghĩa tất cả kết quả từng stage đều vô dụng.
+These three scopes are **related but not interchangeable**. One customer having a correct total does not prove the job is complete; a stage finishing in RAM does not prove results were written to the sink; a job reporting `FAILED` does not mean every stage's intermediate output is useless.
 
-### 1.1. Tình huống xuyên suốt
+### 1.1. Running Scenario
 
-Giả sử job `daily-payments-2026-11-29` xử lý 4 lần xuất hiện của bản ghi:
+Suppose job `daily-payments-2026-11-29` processes 4 record arrivals:
 
-| Vị trí nguồn | eventId | customerId | amount (USD) | Ý nghĩa |
+| Source Position | eventId | customerId | amount (USD) | Meaning |
 | --- | --- | --- | ---: | --- |
-| 1 | `e-1` | A | 10.00 | Sự kiện hợp lệ |
-| 2 | `e-2` | A | 5.00 | Sự kiện hợp lệ |
-| 3 | `e-2` | A | 5.00 | Bản sao được phát lại |
-| 4 | `e-3` | B | 7.50 | Sự kiện hợp lệ |
+| 1 | `e-1` | A | 10.00 | Valid event |
+| 2 | `e-2` | A | 5.00 | Valid event |
+| 3 | `e-2` | A | 5.00 | Replayed duplicate |
+| 4 | `e-3` | B | 7.50 | Valid event |
 
-Sau bước khử trùng, còn ba sự kiện duy nhất. Nếu nhóm theo `(customerId,currency)`, ta có:
+After deduplication, three unique events remain. Grouping by `(customerId,currency)` gives:
 
-| Phạm vi | Trạng thái mẫu |
+| Scope | Sample State |
 | --- | --- |
-| Theo khóa `(A,USD)` | `count=2`, `sum=15.00` |
-| Theo khóa `(B,USD)` | `count=1`, `sum=7.50` |
+| Per-key `(A,USD)` | `count=2`, `sum=15.00` |
+| Per-key `(B,USD)` | `count=1`, `sum=7.50` |
 | Stage `VALIDATE` | `input=4`, `output=4`, `SUCCEEDED` |
 | Stage `DEDUP` | `input=4`, `output=3`, `duplicate=1`, `SUCCEEDED` |
 | Stage `AGGREGATE` | `input=3`, `outputGroups=2`, `SUCCEEDED` |
-| Job | `READY_TO_COMMIT` nếu mới tính trong RAM; chỉ `COMPLETED` sau khi cam kết đầu ra bền vững theo hợp đồng |
+| Job | `READY_TO_COMMIT` while only computed in RAM; `COMPLETED` only after durable output commit per contract |
 
-Tổng doanh thu hợp lệ là **22.50 USD**, không phải 27.50 USD. Quan trọng hơn, **tổng 22.50 vẫn chưa đủ để kết luận job hoàn tất** nếu chưa ghi kết quả và tiến độ xử lý an toàn.
+Valid total revenue is **22.50 USD**, not 27.50 USD. More importantly, **a sum of 22.50 is still not enough to declare the job finished** until outputs and processing progress have been safely persisted.
 
-### 1.2. Mục tiêu học tập
+### 1.2. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Thiết kế ba phạm vi state, chỉ rõ khóa định danh, vòng đời, nơi lưu và tiêu chí hoàn thành.
-- Phân biệt **trạng thái nghiệp vụ**, **trạng thái thực thi** và **chứng cứ đã commit**.
-- Dùng Java `Map`, `Set`, `record` và Stream API để triển khai state đơn giản, phát hiện trùng và đối soát.
-- Hiểu giới hạn giữa state trong RAM với state bền vững, snapshot, checkpoint và event log.
-- Xử lý retry, partition, race condition, idempotency, lỗi giữa các stage và thay đổi phiên bản logic.
-- Quản lý keyed state, window, TTL, watermark, late events và backpressure trong streaming.
-- Kiểm thử bất biến số lượng, tính đúng đắn tổng hợp và vòng đời hoàn thành của job.
+- Design all three state scopes, specifying identifying keys, lifecycles, storage locations, and completion criteria.
+- Distinguish **business state**, **execution state**, and **commit evidence**.
+- Use Java `Map`, `Set`, `record`, and the Stream API to implement simple state, detect duplicates, and reconcile results.
+- Understand the boundary between in-memory state and durable state, snapshots, checkpoints, and event logs.
+- Handle retries, partitions, race conditions, idempotency, cross-stage failures, and logic version changes.
+- Manage keyed state, windows, TTL, watermarks, late events, and backpressure in streaming.
+- Test count invariants, aggregation correctness, and the job completion lifecycle.
 
-## 2. Mô hình ba tầng trạng thái
+## 2. Three-Tier State Model
 
-| Khía cạnh | Theo khóa | Theo công đoạn | Theo toàn bộ công việc |
+| Aspect | Per-Key | Per-Stage | Job-Wide |
 | --- | --- | --- | --- |
-| Đối tượng | Một `customerId`, `orderId` hoặc `(key,window)` | Một stage/operator/partition/attempt | Một `jobId + runId` |
-| Dữ liệu chính | `sum`, `count`, revision, dedup flags, timer | Số vào/ra/lỗi, offset, phase, attempt, watermark | Kết quả các stage, nguồn/snapshot, manifest, trạng thái cuối |
-| Vòng đời | Tạo, cập nhật, hết hạn hoặc xóa theo hợp đồng | Pending → Running → Succeeded/Failed/Skipped | Created → Running → Committing → Completed/Failed/Cancelled |
-| Độ lớn | Theo số khóa và số cửa sổ còn sống | Theo số stage, task và partition | Theo số job/run cần lưu lịch sử |
-| Khả năng phục hồi | Keyed state/checkpoint/changelog hoặc DB | Stage checkpoint, metadata tiến độ, logs | Orchestrator/metadata store và trạng thái commit |
-| Sai lầm điển hình | Dùng key sai, duplicate count, TTL quá ngắn | Đếm nhầm retry, ghi `SUCCEEDED` quá sớm | Đánh dấu `COMPLETED` khi một sink còn lỗi |
+| Target | A `customerId`, `orderId`, or `(key,window)` | A stage/operator/partition/attempt | A `jobId + runId` |
+| Core data | `sum`, `count`, revision, dedup flags, timers | In/out/error counts, offsets, phase, attempt, watermark | Stage outcomes, source/snapshot, manifest, final status |
+| Lifecycle | Created, updated, expired, or evicted per contract | Pending → Running → Succeeded/Failed/Skipped | Created → Running → Committing → Completed/Failed/Cancelled |
+| Size scaling | Scales with active keys and open windows | Scales with stages, tasks, and partitions | Scales with job/run history retention |
+| Recoverability | Keyed state/checkpoint/changelog or DB | Stage checkpoints, progress metadata, logs | Orchestrator/metadata store and commit status |
+| Typical mistake | Wrong key, duplicate counting, too-short TTL | Miscounting retries, marking `SUCCEEDED` too early | Marking `COMPLETED` while a sink still failed |
 
-### 2.1. State khác dữ liệu sự kiện và metric
+### 2.1. State Differs from Event Data and Metrics
 
-Cần phân biệt:
+Distinguish clearly between:
 
-- **Event/data record:** thông tin đầu vào như `PaymentCreated(eventId, amount, eventTime)`.
-- **State:** giá trị được giữ giữa các thao tác, ví dụ `sumByCustomer[A] = 15.00`.
-- **Decision/audit:** lý do vì sao đã giữ hoặc loại một sự kiện, hoặc vì sao job chuyển trạng thái.
-- **Metric:** quan sát vận hành như `records_processed_total` và `checkpoint_latency_ms`.
+- **Event/data record:** input information such as `PaymentCreated(eventId, amount, eventTime)`.
+- **State:** values retained across operations, such as `sumByCustomer[A] = 15.00`.
+- **Decision/audit:** why an event was accepted or rejected, or why a job transitioned states.
+- **Metric:** operational telemetry such as `records_processed_total` and `checkpoint_latency_ms`.
 
-Không phải mọi metric là state có thể khôi phục. Một bộ đếm trên dashboard có thể bị cộng lại sau retry; một aggregate được dùng để quyết định tiền phải ghi xuống sink cần bảo đảm nhất quán mạnh hơn.
+Not every metric is recoverable state. A dashboard counter may overcount across retries; an aggregate used to decide monetary payouts written to a sink requires stronger consistency guarantees.
 
-Trong batch nhỏ, state có thể nằm trong `HashMap`. Trong hệ phân tán, state theo khóa có thể được lưu trong state store và tái dựng bằng checkpoint/changelog. Trạng thái job thường được ghi ở kho metadata của orchestrator; **không thể thay thế** bằng một map tổng tiền.
+In small batch jobs, state may live in a `HashMap`. In distributed systems, keyed state may live in a state store and be rebuilt via checkpoints/changelogs. Job state is typically stored in an orchestrator's metadata store; it **cannot be replaced** by a map of monetary totals.
 
-### 2.2. Chọn định danh đủ phạm vi
+### 2.2. Choosing Adequately Scoped Identifiers
 
-Ví dụ:
+Examples:
 
 ~~~text
 Keyed state:
@@ -87,117 +87,117 @@ Job execution state:
   (jobId, runId)
 ~~~
 
-Không dùng `customerId` đơn lẻ nếu cùng mã có thể xuất hiện ở nhiều tenant, nhiều currency hoặc nhiều cửa sổ. Không dùng `stageId` đơn lẻ để ghi tiến độ khi một stage được chạy nhiều lần hoặc có nhiều partition.
+Do not use `customerId` alone if the same ID can appear across multiple tenants, currencies, or windows. Do not use `stageId` alone to record progress when a stage executes multiple attempts or spans multiple partitions.
 
-**`jobId`** mô tả công việc logic; **`runId`** phân biệt các lần chạy. Một job có thể được chạy lại cùng input, chạy backfill theo ngày khác hoặc dùng phiên bản rule mới. Nếu không tách hai định danh, retry và backfill có thể ghi đè metadata lịch sử.
+**`jobId`** identifies the logical job; **`runId`** distinguishes individual executions. One job may be rerun with the same input, backfilled for another date, or executed under a new rule version. Without separating these two identifiers, retries and backfills can overwrite historical metadata.
 
-## 3. Trạng thái theo khóa: bản ghi tích lũy, phiên bản và cửa sổ
+## 3. Per-Key State: Accumulators, Versions, and Windows
 
-### 3.1. Phân loại keyed state
+### 3.1. Classifying Keyed State
 
-| Loại keyed state | Ví dụ | Cần kiểm soát |
+| Keyed State Type | Example | What Must Be Controlled |
 | --- | --- | --- |
-| **Aggregate state** | `(count, sum)` của khách hàng | Dedup, tiền tệ, phép gộp, overflow |
-| **Latest-state** | Revision lớn nhất của đơn hàng | Event đến muộn, tombstone, xung đột cùng revision |
-| **Dedup state** | `eventId → fingerprint` | Phạm vi uniqueness, TTL, replay |
-| **Join state** | Bản ghi phía A chờ bản ghi phía B | Thời hạn chờ, join cardinality, unmatched records |
-| **Window state** | Tổng tiền của khách A trong `[10:00,10:05)` | Event time, watermark, allowed lateness |
-| **Timer/session state** | Phiên hoạt động chưa kết thúc | Timer, idle timeout, merge window |
-| **Review state** | Quyết định của một hồ sơ đang chờ kiểm tra | Version, approval, bảo mật và concurrency |
+| **Aggregate state** | Customer's `(count, sum)` | Dedup, currency, merge semantics, overflow |
+| **Latest-state** | Highest revision of an order | Late events, tombstones, same-revision conflicts |
+| **Dedup state** | `eventId → fingerprint` | Uniqueness scope, TTL, replay |
+| **Join state** | Side-A record awaiting side-B record | Wait deadline, join cardinality, unmatched records |
+| **Window state** | Customer A's sum in `[10:00,10:05)` | Event time, watermarks, allowed lateness |
+| **Timer/session state** | Active unclosed session | Timers, idle timeout, window merging |
+| **Review state** | Decision for a record awaiting inspection | Version, approval, security, and concurrency |
 
-Một khóa có thể có nhiều thành phần state; nhưng không nhất thiết nên dồn mọi thứ vào một object khổng lồ. Phân chia theo chức năng và vòng đời giúp giảm bộ nhớ, tránh đọc/ghi những phần không liên quan.
+A single key may carry several state components, yet stuffing everything into one giant object is not necessarily wise. Separating by function and lifecycle reduces memory overhead and avoids reading or writing unrelated fields.
 
-### 3.2. Hàm chuyển trạng thái theo khóa
+### 3.2. Per-Key State Transition Function
 
-Một phép cập nhật điển hình:
+A typical update:
 
 \[
 S_{k,t+1} = F(S_{k,t}, e_t, policyVersion).
 \]
 
-Trong đó:
+Where:
 
-- `S` là state hiện tại cho khóa `k`.
-- `e_t` là sự kiện đầu vào được xử lý.
-- `F` là hàm chuyển state đã công bố.
-- `policyVersion` xác định bộ luật xử lý.
+- `S` is the current state for key `k`.
+- `e_t` is the processed input event.
+- `F` is the published state transition function.
+- `policyVersion` specifies the processing ruleset.
 
-Với sum/count:
+For sum/count:
 
 \[
 count' = count + 1,\qquad sum' = sum + amount.
 \]
 
-Công thức chỉ đúng nếu **sự kiện được phép tính đúng một lần**. Nếu `e-2` phát lại, việc gọi hàm cộng lần nữa tạo trạng thái sai dù phép cộng `BigDecimal` hoàn toàn chính xác.
+This formula holds only if **each event is counted exactly once**. If `e-2` is replayed, invoking the addition again corrupts state even though `BigDecimal` arithmetic itself is exact.
 
-Trước khi cập nhật:
+Before updating:
 
-1. Kiểm tra schema, kiểu và đơn vị.
-2. Chuẩn hóa key theo quy tắc được hai phía thống nhất.
-3. Kiểm tra idempotency/dedup và xung đột cùng ID.
-4. Áp dụng hàm chuyển state.
-5. Ghi state và đầu ra theo đảm bảo bền vững đã chọn.
+1. Validate schema, types, and units.
+2. Normalize keys according to rules agreed by both sides.
+3. Check idempotency/dedup and same-ID conflicts.
+4. Apply the state transition function.
+5. Persist state and outputs per the chosen durability guarantees.
 
-### 3.3. Tính thuần và tính xác định
+### 3.3. Purity and Determinism
 
-Lý tưởng là `F` không có side effect không kiểm soát, không phụ thuộc `Locale.getDefault()`, clock hiện tại hoặc dữ liệu tham chiếu bất định. Nếu cần tỷ giá, trạng thái chặn hoặc bảng giá, hãy cung cấp snapshot/version đã xác định.
+Ideally, `F` has no uncontrolled side effects and does not depend on `Locale.getDefault()`, the current wall clock, or non-deterministic reference data. If exchange rates, blocklists, or price tables are needed, supply a deterministic snapshot/version.
 
-Khi replay cùng lịch sử và cùng policy, state phải được dựng lại theo cùng cách. Với phép tổng `BigDecimal` không làm tròn trung gian, thứ tự cộng các số hữu hạn không làm đổi giá trị toán học. Nhưng với `double`, thứ tự cộng có thể làm thay đổi sai số; với `MathContext` hoặc `setScale` áp dụng ở các bước khác nhau, các partial aggregate cũng có thể khác nhau.
+When replaying the same history under the same policy, state must reconstruct identically. For `BigDecimal` sums without intermediate rounding, finite addition order does not alter the mathematical value. With `double`, however, addition order can change rounding error; similarly, applying `MathContext` or `setScale` at different steps can make partial aggregates diverge.
 
-### 3.4. Keyed state không tự được giải phóng
+### 3.4. Keyed State Does Not Free Itself
 
-Một stream có thể có hàng triệu `customerId`, và một khách hàng có thể có state ở nhiều window. Cần đo:
+A stream can have millions of `customerId`s, and a single customer can hold state across multiple windows. Measure:
 
-- `active_keys` và `active_key_windows`.
-- Bytes state, số key mới theo phút.
-- `state_ttl_evictions`, `state_restore_duration`.
-- Tỷ lệ event đến sau TTL hoặc sau watermark.
+- `active_keys` and `active_key_windows`.
+- State bytes and new keys per minute.
+- `state_ttl_evictions` and `state_restore_duration`.
+- Rate of events arriving past TTL or past watermark.
 
-**TTL bảo vệ tài nguyên, nhưng có thể thay đổi ngữ nghĩa.** Nếu dedup state chỉ giữ 24 giờ, một sự kiện phát lại sau 30 giờ có thể bị coi là mới nếu không có lớp unique constraint bền vững khác. Nếu window state bị xóa trước khi late event được xử lý, báo cáo có nguy cơ thiếu dữ liệu.
+**TTL protects resources, yet it can alter semantics.** If dedup state is kept for only 24 hours, an event replayed after 30 hours may be treated as new unless another durable unique constraint exists. If window state is evicted before a late event arrives, reports risk missing data.
 
-## 4. Trạng thái theo công đoạn: tiến độ và lỗi của từng bước
+## 4. Per-Stage State: Progress and Failures of Each Step
 
-Một pipeline thường có các công đoạn như:
+A pipeline often consists of stages such as:
 
 ~~~text
 READ → PARSE → NORMALIZE → VALIDATE → DEDUP → TRANSFORM
      → GROUP/AGGREGATE → SINK → VERIFY
 ~~~
 
-Trạng thái theo stage không nên chỉ là một `boolean done`. Với mỗi stage cần biết:
+Per-stage state should not be merely a `boolean done`. For every stage, track:
 
-- **Đầu vào:** bao nhiêu bản ghi hoặc vị trí nguồn đã nhận.
-- **Đầu ra:** bao nhiêu bản ghi, bao nhiêu nhóm hoặc bytes đã tạo.
-- **Nhánh rẽ:** bị từ chối, bị cách ly, trùng lặp, chờ xét duyệt.
-- **Thực thi:** phase, attempt, owner, thời gian bắt đầu/kết thúc, lỗi cuối cùng.
-- **Bền vững:** output manifest, checkpoint hoặc transaction ID.
-- **Phụ thuộc:** stage trước đã có đầu ra ổn định chưa, stage sau có dùng kết quả đó chưa.
+- **Input:** how many records or source positions were received.
+- **Output:** how many records, groups, or bytes were produced.
+- **Side branches:** rejected, quarantined, duplicated, or pending review.
+- **Execution:** phase, attempt, owner, start/end timestamps, last error.
+- **Durability:** output manifest, checkpoint, or transaction ID.
+- **Dependencies:** whether the upstream stage has a stable output and whether the downstream stage has consumed it.
 
-### 4.1. Máy trạng thái minh họa
+### 4.1. Illustrative State Machine
 
 ~~~mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> RUNNING: Bắt đầu attempt
-    RUNNING --> SUCCEEDED: Hoàn tất và đạt điều kiện bền vững
-    RUNNING --> FAILED: Có lỗi
-    RUNNING --> CANCELLED: Hủy
-    PENDING --> SKIPPED: Điều kiện không cần chạy
-    FAILED --> RUNNING: Retry với attempt mới
+    PENDING --> RUNNING: Start attempt
+    RUNNING --> SUCCEEDED: Finished and durability met
+    RUNNING --> FAILED: Error occurred
+    RUNNING --> CANCELLED: Cancelled
+    PENDING --> SKIPPED: Conditionally bypassed
+    FAILED --> RUNNING: Retry with new attempt
     SUCCEEDED --> [*]
     CANCELLED --> [*]
     SKIPPED --> [*]
 ~~~
 
-Trong mô hình này, `SUCCEEDED` nghĩa là đã đạt **tiêu chí hoàn thành của stage**. Nếu stage có nhiệm vụ ghi sink, không được báo thành công khi chỉ serialize xong nội dung trong RAM. Nếu stage là phép biến đổi thuần trong một job chưa commit, có thể ghi `COMPUTED` hoặc `READY` riêng thay vì khẳng định đã xuất bản.
+In this model, `SUCCEEDED` means the **stage's completion criteria have been satisfied**. If a stage is responsible for writing to a sink, it must not report success merely after serializing payloads in RAM. If a stage is a pure transformation inside an uncommitted job, it can report `COMPUTED` or `READY` separately instead of claiming outputs are published.
 
-**Retry không phải quay ngược lịch sử.** Một stage có attempt 1 thất bại rồi attempt 2 thành công. Nên giữ lịch sử hai attempt, đồng thời có trạng thái hiệu lực hiện tại. Nếu chỉ ghi đè `FAILED` bằng `SUCCEEDED` mà không lưu `attemptId`, mất khả năng điều tra và phân biệt retry với lần chạy mới.
+**Retrying does not rewind history.** A stage may fail on attempt 1 and succeed on attempt 2. Keep the history of both attempts alongside the current effective status. Overwriting `FAILED` with `SUCCEEDED` without recording `attemptId` destroys investigation trails and blurs retries with fresh runs.
 
-### 4.2. Stage với nhiều partition/task
+### 4.2. Stages with Multiple Partitions/Tasks
 
-Nếu stage `AGGREGATE` có 8 partition, toàn stage chỉ nên được đánh dấu thành công khi **tất cả partition bắt buộc** đã đáp ứng tiêu chí hoàn tất và đầu ra được công nhận.
+If the `AGGREGATE` stage has 8 partitions, the stage as a whole should be marked successful only when **all required partitions** have met completion criteria and their outputs are acknowledged.
 
-Ví dụ trạng thái:
+Example status:
 
 ~~~text
 stage = AGGREGATE
@@ -206,75 +206,75 @@ partition 0: SUCCEEDED, checkpoint=cp-100
 partition 1: SUCCEEDED, checkpoint=cp-100
 partition 2: FAILED, attempt=3
 partition 3..7: SUCCEEDED, checkpoint=cp-100
-stage effectiveStatus: FAILED / RETRYING, không phải SUCCEEDED
+stage effectiveStatus: FAILED / RETRYING, not SUCCEEDED
 ~~~
 
-Không suy ra stage thành công vì “7/8 partition đã xong”. Với một số hệ thống, partial outputs có thể tồn tại để tránh xử lý lại toàn bộ; nhưng cần **manifest và giao thức commit** bảo đảm output của attempt cũ không bị nhân đôi với output của attempt mới.
+Do not declare a stage successful just because "7/8 partitions are done." Some systems preserve partial outputs to avoid recomputing everything; however, **manifests and commit protocols** are required so an old attempt's output is never duplicated alongside a new attempt's output.
 
-### 4.3. Đếm bản ghi giữa các stage không luôn bằng nhau
+### 4.3. Record Counts Across Stages Are Not Always Equal
 
-Các phép biến đổi có thể thay đổi số dòng:
+Transformations can change row counts:
 
-| Stage | Input | Output | Lý do |
+| Stage | Input | Output | Reason |
 | --- | ---: | ---: | --- |
-| VALIDATE | 4 | 4 | Không bản ghi lỗi trong ví dụ |
-| DEDUP | 4 | 3 | Loại 1 lần phát lại |
-| AGGREGATE | 3 | 2 | Ba sự kiện thành hai nhóm |
-| SINK | 2 nhóm | 2 nhóm | Ghi hai summary |
+| VALIDATE | 4 | 4 | No invalid records in example |
+| DEDUP | 4 | 3 | Dropped 1 redelivery |
+| AGGREGATE | 3 | 2 | Three events into two groups |
+| SINK | 2 groups | 2 groups | Wrote two summaries |
 
-Vì vậy **không được yêu cầu `input_count == output_count` cho mọi stage**. Bất biến phải dựa trên ý nghĩa:
+Therefore, **do not enforce `input_count == output_count` across every stage**. Invariants must reflect semantics:
 
 \[
 N_{\mathrm{dedupInput}}
 = N_{\mathrm{uniqueOutput}} + N_{\mathrm{duplicates}}
 \]
 
-nếu hai nhánh loại trừ nhau và mọi record đều được phân loại; đối với phép nhóm mà mỗi sự kiện thuộc đúng một nhóm:
+when both branches are mutually exclusive and every record is classified; for a grouping where each event belongs to exactly one group:
 
 \[
 N_{\mathrm{uniqueOutput}} = \sum_k count(k).
 \]
 
-Nếu có join một-nhiều hoặc record thuộc nhiều hopping windows, số lượng bản ghi/assignment sẽ khác; cần thay phương trình đối soát tương ứng.
+With one-to-many joins or records spanning multiple hopping windows, record/assignment counts differ; adjust the reconciliation equations accordingly.
 
-## 5. Trạng thái toàn bộ công việc: từ bắt đầu đến commit
+## 5. Job-Wide State: From Start to Commit
 
-Trạng thái job cho biết tiến độ chung của một **run** có đầu vào, policy và đầu ra cụ thể.
+Job state describes the overall progress of a **run** with specific inputs, policies, and outputs.
 
-### 5.1. Các mốc đề xuất
+### 5.1. Recommended Phases
 
-| Job phase | Ý nghĩa | Khi nào chuyển |
+| Job Phase | Meaning | When to Transition |
 | --- | --- | --- |
-| `CREATED` | Đã định danh job/run, chưa nhận xử lý | Nhận yêu cầu chạy |
-| `VALIDATING_INPUT` | Kiểm tra tham số, snapshot, quyền và schema | Đầu vào đã được xác minh |
-| `RUNNING` | Có stage đang xử lý | Bắt đầu thực thi |
-| `READY_TO_COMMIT` | Kết quả đã tính/kiểm tra sơ bộ, chưa công bố bền vững | Các stage tính toán đạt điều kiện |
-| `COMMITTING` | Đang ghi hoặc công bố đầu ra theo giao thức commit | Bắt đầu commit |
-| `COMPLETED` | Mọi đầu ra bắt buộc, checkpoint và đối soát đã đạt hợp đồng | Commit và xác minh thành công |
-| `FAILED` | Không thể hoàn thành với attempt hiện tại | Lỗi không thể tiếp tục hoặc vượt retry policy |
-| `CANCELLED` | Được hủy theo cơ chế có kiểm soát | Có tín hiệu hủy |
-| `PARTIAL` | Một phần có kết quả nhưng chưa đáp ứng toàn bộ mục tiêu | Chỉ dùng nếu hợp đồng cho phép công bố từng phần |
+| `CREATED` | Job/run identified, processing not yet started | Run request received |
+| `VALIDATING_INPUT` | Verifying parameters, snapshot, permissions, and schema | Inputs verified |
+| `RUNNING` | At least one stage is executing | Execution starts |
+| `READY_TO_COMMIT` | Results computed/pre-checked, not yet durably published | Compute stages meet conditions |
+| `COMMITTING` | Writing or publishing outputs via commit protocol | Commit starts |
+| `COMPLETED` | All required outputs, checkpoints, and reconciliations satisfy contract | Commit and verification succeed |
+| `FAILED` | Cannot complete under current attempt | Unrecoverable error or retry policy exhausted |
+| `CANCELLED` | Stopped via controlled cancellation | Cancel signal processed |
+| `PARTIAL` | Some outputs succeeded, overall goal not fully met | Only if contract permits partial publication |
 
-`PARTIAL` không được gán nhãn như `COMPLETED`. Với luồng vô hạn, job thường ở `RUNNING` lâu dài và được theo dõi bằng **checkpoint/watermark/lag**. “Hoàn tất một checkpoint” không có nghĩa “luồng sự kiện đã kết thúc”.
+`PARTIAL` must never be labeled `COMPLETED`. For unbounded streams, jobs normally stay `RUNNING` indefinitely and are tracked via **checkpoints, watermarks, and lag**. "Completing a checkpoint" does not mean "the event stream has ended."
 
-### 5.2. Điều kiện hoàn thành phải rõ ràng
+### 5.2. Completion Criteria Must Be Explicit
 
-Để đánh dấu `COMPLETED` cho batch xuất báo cáo:
+To mark a batch reporting job `COMPLETED`:
 
-1. Đầu vào xác định bằng `snapshotId`, manifest hoặc ranh giới offset.
-2. Tất cả stage bắt buộc được xử lý theo chính sách.
-3. Không còn record hoặc partition `PENDING` bị bỏ quên.
-4. Những đầu ra cần công bố được ghi **bền vững**, không chỉ còn trong RAM.
-5. Các nhánh lỗi/quarantine/audit cần thiết đã được ghi hoặc có cam kết rõ ràng.
-6. Đã đối soát số bản ghi, các aggregate và phiên bản policy.
-7. Metadata commit hoặc checkpoint được ghi an toàn, đồng bộ với mức đảm bảo sink.
-8. Báo cáo đã được công bố theo version thích hợp, nếu bước publish là một phần job.
+1. Inputs are fixed via `snapshotId`, manifest, or offset boundaries.
+2. All required stages were processed per policy.
+3. No `PENDING` records or partitions were left behind.
+4. Outputs to be published are persisted **durably**, not only in RAM.
+5. Necessary error/quarantine/audit branches are written or explicitly accounted for.
+6. Record counts, aggregates, and policy versions are reconciled.
+7. Commit metadata or checkpoints are safely stored, aligned with sink guarantees.
+8. Reports are published under the appropriate version, if publishing is part of the job.
 
-**Một stage trả `SUCCEEDED` không thay thế điều kiện hoàn thành toàn job.** Ví dụ `AGGREGATE` tính xong, nhưng `SINK` timeout: trạng thái job phải tiếp tục `COMMITTING`/chuyển `FAILED` hoặc retry, không được kết luận đã hoàn thành.
+**A stage returning `SUCCEEDED` does not replace job-wide completion criteria.** For instance, `AGGREGATE` finishes, yet `SINK` times out: the job must remain `COMMITTING`, transition to `FAILED`, or retry—never be declared completed.
 
-### 5.3. Job ID, run ID và attempt ID
+### 5.3. Job ID, Run ID, and Attempt ID
 
-Giả sử:
+Example:
 
 ~~~text
 jobId = daily-payments
@@ -284,9 +284,9 @@ partitionId = 3
 attemptId = 2
 ~~~
 
-Khóa này phân biệt retry của một partition với lần backfill khác. Nếu cùng job chạy lại để sửa dữ liệu tháng trước, nên dùng run/snapshot/version rõ ràng. Không dùng duy nhất ngày hiện tại làm định danh nếu có thể chạy nhiều lần trong một ngày.
+This key distinguishes a partition retry from a separate backfill run. If the same job is rerun to fix last month's data, use distinct run/snapshot/version identifiers. Do not rely solely on the current date as an identifier if multiple runs can occur in a single day.
 
-## 6. Quan hệ giữa ba phạm vi state
+## 6. Relationships Among the Three State Scopes
 
 ~~~mermaid
 flowchart TD
@@ -300,37 +300,37 @@ flowchart TD
     C --> F["Job COMPLETED"]
 ~~~
 
-Cấu trúc quan hệ cần được thiết kế theo **hợp đồng và ranh giới bền vững**:
+Relationships should be designed around **contracts and durability boundaries**:
 
-- `keyState` là đầu vào để tính summary; nó có thể được tái dựng từ log nếu lưu đủ sự kiện.
-- `stageState` cho biết operator/task đã hoàn thành tới đâu, kết quả đã ghi ở đâu và lỗi gì xảy ra.
-- `jobState` điều phối sự phụ thuộc giữa các stage và quyết định kết quả tổng thể có thể công bố không.
+- `keyState` feeds summary computation; it can be rebuilt from logs if sufficient events are retained.
+- `stageState` tells where an operator/task stands, where its outputs were written, and what errors occurred.
+- `jobState` coordinates cross-stage dependencies and decides whether overall results may be published.
 
-Không bắt buộc cả ba phải lưu trong cùng database. Điều quan trọng là biết **điểm nhất quán**: metadata của job có thể nói `COMPLETED` khi đầu ra nào, phiên bản nào đã được commit.
+All three do not have to live in the same database. What matters is knowing the **consistency point**: job metadata can declare `COMPLETED` only when specific outputs and versions are known to be committed.
 
-### 6.1. Bản đồ phân quyền ghi
+### 6.1. Write Ownership Map
 
-| State | Thành phần nên có quyền ghi | Để tránh |
+| State | Component That Should Hold Write Authority | To Prevent |
 | --- | --- | --- |
-| Keyed aggregate | Operator/key owner hoặc transaction có concurrency control | Hai worker cùng cộng một sự kiện hai lần |
-| Stage progress | Task/coordinator với `attemptId` và version | Attempt cũ ghi đè tiến độ mới |
-| Job status | Orchestrator/coordinator điều phối run | Một worker tự đánh dấu toàn job thành công |
-| Audit/quarantine | Nhánh xử lý lỗi với quyền phù hợp | Mất chứng cứ do lỗi sink phụ |
-| Output manifest | Thành phần commit/publish | Công bố kết quả chưa đầy đủ hoặc trộn hai run |
+| Keyed aggregate | Key/partition owner or concurrency-controlled transaction | Two workers adding the same event twice |
+| Stage progress | Task/coordinator with `attemptId` and version | Stale attempt overwriting newer progress |
+| Job status | Orchestrator/coordinator managing the run | A single worker marking the entire job successful |
+| Audit/quarantine | Error branch with appropriate permissions | Losing evidence due to auxiliary sink failures |
+| Output manifest | Commit/publish component | Publishing incomplete outputs or mixing two runs |
 
-Trong batch có thể có một coordinator duy nhất; trong hệ phân tán cần cơ chế **fencing token, optimistic locking hoặc version check** để một worker đã hết quyền không ghi đè trạng thái hiện tại.
+In batch, there may be a single coordinator; in distributed systems, **fencing tokens, optimistic locking, or version checks** are needed so a deposed worker cannot overwrite current state.
 
-## 7. Ví dụ Java 17: mô hình ba phạm vi trong bộ nhớ
+## 7. Java 17 Example: In-Memory Three-Scope Model
 
-Ví dụ này minh họa một batch nhỏ được xử lý trong RAM. Nó **chưa kết nối sink bền vững**, vì vậy khi tính xong chỉ trả `READY_TO_COMMIT`, không báo `COMPLETED`.
+This example illustrates a small batch processed in RAM. It **is not wired to a durable sink**, so upon finishing computation it returns `READY_TO_COMMIT` rather than `COMPLETED`.
 
-Hợp đồng của mẫu:
+Sample contract:
 
-- Các bản ghi đã được parse, schema hợp lệ, `amount` là USD decimal chính xác với scale thống nhất.
-- `eventId` duy nhất cho một sự kiện. Nếu cùng ID và payload khác, coi là xung đột.
-- Dùng cùng key `(customerId,currency)` để tổng hợp; không cộng khác currency.
-- `eventTime` là `Instant`; thông tin `latestEventTime` chỉ là trạng thái bổ sung theo key.
-- Dòng dữ liệu trong `List` có thứ tự nhưng không suy nghĩa thời gian nghiệp vụ từ vị trí phần tử.
+- Records are already parsed, schema-valid, with `amount` as exact USD decimals at uniform scale.
+- `eventId` is unique per event. Same ID with a different payload is a conflict.
+- Aggregate under `(customerId,currency)`; never sum across currencies.
+- `eventTime` is an `Instant`; `latestEventTime` is auxiliary per-key state.
+- Items in the `List` have an order, but business time is never inferred from list position.
 
 ~~~java
 import java.math.BigDecimal;
@@ -479,7 +479,7 @@ public class ThreeScopeStateExample {
             computeInMemory("run-2026-11-29", rows);
 
         System.out.println(snapshot.status());
-        // READY_TO_COMMIT (chưa có durable sink)
+        // READY_TO_COMMIT (no durable sink yet)
 
         System.out.println(snapshot.byKey().get(
             new GroupKey("A", "USD")).total()); // 15.00
@@ -502,90 +502,90 @@ public class ThreeScopeStateExample {
 }
 ~~~
 
-### 7.1. Những điểm mẫu minh họa
+### 7.1. What the Sample Demonstrates
 
-- **State theo khóa**: `Map<GroupKey, KeyState>` giữ count, total và latestEventTime cho mỗi nhóm.
-- **State theo stage**: `Map<Stage, StageState>` ghi số bản ghi vào/ra/bị loại và kết quả tính toán logic.
-- **State theo job**: `JobSnapshot` chứa `runId`, các state con và `READY_TO_COMMIT`.
-- **Dedup trước aggregate**: `firstByEvent` chặn `e-2` phát lại; payload khác cùng ID sẽ làm fail-fast.
-- **Số học**: `BigDecimal` dùng để cộng số thập phân; `Math.addExact` dùng ở bộ đếm cập nhật.
-- **Kiểu immutable**: `record` và `Map.copyOf` tạo snapshot khó bị sửa tình cờ; bản thân map đầu vào vẫn là dữ liệu RAM.
-- **Stream API**: tổng hợp các `KeyState` để đối soát count và total.
+- **Per-key state:** `Map<GroupKey, KeyState>` holds count, total, and latestEventTime per group.
+- **Per-stage state:** `Map<Stage, StageState>` records input/output/discarded counts and logical calculation status.
+- **Job state:** `JobSnapshot` holds `runId`, sub-states, and `READY_TO_COMMIT`.
+- **Dedup before aggregate:** `firstByEvent` blocks the replayed `e-2`; differing payloads with the same ID fail fast.
+- **Arithmetic:** `BigDecimal` adds decimal amounts; `Math.addExact` updates counters.
+- **Immutability:** `record` and `Map.copyOf` create a snapshot safe from accidental mutation, though the underlying inputs remain in RAM.
+- **Stream API:** aggregates `KeyState` entries to reconcile counts and totals.
 
-Mã chỉ trình diễn nhánh đầu vào hợp lệ và duplicate chính xác. Nếu `validate` hoặc kiểm tra conflict ném ngoại lệ, hàm **không trả về JobSnapshot thành công**. Hệ thống sản xuất cần tạo bản ghi lỗi, trạng thái stage `FAILED` hoặc tuyến quarantine, tùy hợp đồng.
+The code only exercises valid inputs and exact duplicates. If `validate` or the conflict check throws, the method **does not return a successful JobSnapshot**. Production systems must emit error records, set stage status to `FAILED`, or route to quarantine depending on the contract.
 
-### 7.2. Vì sao stage `SUCCEEDED` vẫn chưa phải job `COMPLETED`?
+### 7.2. Why Stage `SUCCEEDED` Is Still Not Job `COMPLETED`
 
-Trong ví dụ, stage `AGGREGATE` đã tính xong các summary **trong RAM**. Nhưng chương trình chưa thực hiện:
+In the example, `AGGREGATE` finished computing summaries **in RAM**. However, the program has not yet:
 
-- Ghi summary vào database hoặc object store.
-- Ghi audit của duplicate và conflict nếu cần.
-- Tạo output manifest.
-- Commit tiến độ đọc nguồn.
-- Xác minh số bản ghi và tổng tiền đã được ghi bền vững.
+- Persisted summaries to a database or object store.
+- Persisted duplicate and conflict audit records if required.
+- Produced an output manifest.
+- Committed source read progress.
+- Verified that record counts and monetary totals were durably persisted.
 
-Vì vậy trạng thái cao nhất hợp lệ của job là `READY_TO_COMMIT`. Trong một pipeline thực, `SINK` hoặc `PUBLISH` sẽ có state riêng; coordinator chuyển job sang `COMPLETED` **chỉ khi toàn bộ điều kiện hoàn thành đã thỏa**.
+Hence the highest valid job status is `READY_TO_COMMIT`. In a real pipeline, `SINK` or `PUBLISH` maintains its own state; the coordinator transitions the job to `COMPLETED` **only once all completion criteria are satisfied**.
 
-### 7.3. Điểm mở rộng cho dữ liệu lớn
+### 7.3. Scaling Out for Large Datasets
 
-Ví dụ dùng `List` và `HashMap`, nên giữ toàn bộ đầu vào/dedup key trong bộ nhớ. Với hàng triệu key hoặc luồng vô hạn:
+The example uses `List` and `HashMap`, keeping all inputs and dedup keys in memory. With millions of keys or unbounded streams:
 
-- Đọc theo batch/cursor thay vì giữ toàn bộ `List`.
-- Dùng state store hoặc database để lưu keyed state.
-- Dùng TTL/window cho state có thời hạn, nhưng không đánh đổi tính đúng đắn một cách âm thầm.
-- Định nghĩa unique constraint hoặc dedup state theo phạm vi replay.
-- Lưu stage/job metadata trong hệ có thể khôi phục.
-- Kiểm tra hiệu năng và giới hạn bộ nhớ của state theo số key/cửa sổ.
+- Read via batches/cursors rather than holding an entire `List`.
+- Use a state store or database to persist keyed state.
+- Apply TTL/windows for time-bounded state without silently sacrificing correctness.
+- Define unique constraints or dedup state aligned with the replay scope.
+- Persist stage/job metadata in a recoverable store.
+- Benchmark performance and memory bounds relative to key/window counts.
 
-## 8. Tính nhất quán khi một record tác động nhiều phạm vi state
+## 8. Consistency When One Record Affects Multiple State Scopes
 
-Một sự kiện hợp lệ thường có ít nhất ba tác động:
+A single valid event typically has at least three effects:
 
-1. Cập nhật `KeyState(customerId,currency)`.
-2. Tăng bộ đếm `StageState(AGGREGATE)` và ghi tiến độ partition.
-3. Tham gia điều kiện giúp job hoàn tất.
+1. Updating `KeyState(customerId,currency)`.
+2. Incrementing `StageState(AGGREGATE)` counters and recording partition progress.
+3. Contributing toward the job's completion condition.
 
-Nếu hệ thống chỉ lưu thành công một phần, các trạng thái **lệch nhau**. Ví dụ: tổng tiền A đã tăng 5.00 USD nhưng offset của `e-2` chưa commit. Sau restart, broker phát lại `e-2`; nếu không có dedup/idempotency, tổng sẽ tăng thêm 5.00.
+If the system persists only part of these updates, the states **diverge**. For example, customer A's total increased by 5.00 USD while `e-2`'s offset was not committed. After a restart, the broker replays `e-2`; without dedup/idempotency, the total increases by another 5.00.
 
-### 8.1. Ba ranh giới cần phân biệt
+### 8.1. Three Boundaries to Distinguish
 
-| Ranh giới | Câu hỏi | Cách tiếp cận |
+| Boundary | Question | Approach |
 | --- | --- | --- |
-| **Atomicity trong state store** | Cập nhật keyed state + local progress có nguyên tử không? | Transaction hoặc snapshot/checkpoint của framework, theo phạm vi cam kết |
-| **Atomicity giữa state và sink** | State đã tăng nhưng output chưa ghi? | Transaction end-to-end nếu hỗ trợ, outbox, idempotent upsert, giao thức commit |
-| **Atomicity giữa nhiều sink** | Aggregate thành công nhưng audit/quarantine thất bại? | Staging/manifest, outbox, retry có idempotency hoặc bù trừ có kiểm soát |
+| **Atomicity inside state store** | Are keyed state updates and local progress atomic? | Transactions or framework snapshots/checkpoints per commit scope |
+| **Atomicity between state and sink** | Did state increment while output was not written? | End-to-end transactions if supported, outbox, idempotent upserts, commit protocols |
+| **Atomicity across multiple sinks** | Did aggregate succeed while audit/quarantine failed? | Staging/manifests, outbox, idempotent retries, or controlled compensation |
 
-“Exactly-once” không nên được suy ra chỉ từ tên tính năng của broker. Cần xác định **phạm vi end-to-end** bao gồm source, state, sink và external side effects. Có thể đạt hiệu ứng một lần thông qua at-least-once delivery cộng với sink idempotent và điều kiện cập nhật được kiểm soát.
+"Exactly-once" should never be assumed solely from a broker feature name. Define the **end-to-end scope** spanning sources, state, sinks, and external side effects. Effectively-once semantics can be achieved via at-least-once delivery paired with idempotent sinks and controlled conditional updates.
 
-### 8.2. Crash timeline
+### 8.2. Crash Timeline
 
 ~~~text
-t0  Consumer đọc event e-2 ở offset 100
-t1  Dedup xác nhận chưa xử lý
-t2  KeyState[A] cộng 5.00
-t3  Sink ghi summary thành công
-t4  Worker crash trước khi commit offset 100
-t5  Consumer replay event e-2
+t0  Consumer reads event e-2 at offset 100
+t1  Dedup confirms not yet processed
+t2  KeyState[A] adds 5.00
+t3  Sink writes summary successfully
+t4  Worker crashes before committing offset 100
+t5  Consumer replays event e-2
 ~~~
 
-Nếu state t2 chưa được checkpoint nhưng sink t3 đã ghi, replay có thể dẫn đến ghi trùng hoặc ghi đè không mong muốn. Một giao thức an toàn phải quy định cách liên kết state/checkpoint/sink và xử lý lại t5.
+If state at t2 was not checkpointed yet sink at t3 wrote, replay can cause duplicate writes or unintended overwrites. A safe protocol must define how state, checkpoints, and sinks tie together and how t5 re-executes.
 
-Nếu sink ghi **aggregate snapshot với khóa `(runId,groupKey)`** qua upsert idempotent, replay cùng state có thể ghi lại cùng giá trị. Nhưng nếu sink thực hiện `balance = balance + 5.00` mỗi lần retry mà không có idempotency key/transaction, tổng sẽ bị nhân đôi.
+If the sink writes an **aggregate snapshot keyed by `(runId,groupKey)`** via idempotent upsert, replaying the same state writes the same value. If instead the sink executes `balance = balance + 5.00` on every retry without an idempotency key or transaction, the sum doubles.
 
-### 8.3. Không dùng bộ đếm vận hành thay cho sự thật nghiệp vụ
+### 8.3. Never Substitute Operational Counters for Business Truth
 
-Metric `attempts_processed_total` có thể tăng mỗi lần retry. Trong khi đó:
+A metric like `attempts_processed_total` increases on every retry. By contrast:
 
-- `unique_events_applied` phải phản ánh số sự kiện logic đã thực sự ảnh hưởng keyed state.
-- `records_read` có thể đếm lần xuất hiện nguồn hoặc số lần đọc; phải công bố cách đếm.
-- `stage_output_committed` chỉ tăng hoặc được suy ra từ output đã commit.
-- `job_status` phải dựa trên trạng thái bền vững, không dựa trên metric có thể bị reset khi restart.
+- `unique_events_applied` must reflect logical events that actually mutated keyed state.
+- `records_read` may count source arrivals or read attempts; document the definition.
+- `stage_output_committed` increments only from, or is derived from, committed outputs.
+- `job_status` must rely on durable state, not metrics that reset on restart.
 
-## 9. Retry, idempotency và các phiên bản trạng thái
+## 9. Retries, Idempotency, and State Versioning
 
-### 9.1. Attempt không phải một run mới
+### 9.1. An Attempt Is Not a New Run
 
-Một stage có thể retry nhiều lần trong cùng `runId`. Thông tin cần giữ:
+A stage may retry multiple times within the same `runId`. Information to retain:
 
 ~~~text
 jobId: daily-payments
@@ -598,11 +598,11 @@ policyVersion: v1
 status: RUNNING
 ~~~
 
-Khi attempt 2 thất bại, attempt 3 không được ghi nhầm tiến độ cũ như tiến độ mới. Cần kiểm soát version/lease/fencing token; nếu worker cũ vẫn đang chạy, không cho nó commit sau khi coordinator giao nhiệm vụ cho worker mới.
+When attempt 2 fails, attempt 3 must not overwrite newer progress with stale progress. Enforce version/lease/fencing tokens; if an old worker is still alive, prevent it from committing after the coordinator reassigns the task to a new worker.
 
-### 9.2. Optimistic concurrency cho trạng thái nghiệp vụ
+### 9.2. Optimistic Concurrency for Business State
 
-Một bản ghi state trong database có thể mang `version` tăng dần. Ý tưởng SQL:
+A state row in a database can carry a monotonically increasing `version`. SQL concept:
 
 ~~~sql
 UPDATE customer_state
@@ -613,80 +613,80 @@ WHERE customer_id = :customer_id
   AND version = :expected_version;
 ~~~
 
-Nếu cập nhật 0 dòng vì version thay đổi, worker cần đọc lại state và tính lại theo chính sách, không tự ghi đè bản mới. Mẫu này chỉ minh họa; còn cần transaction, kiểm tra row count, xử lý insert lần đầu, duplicate ID và uniqueness.
+If 0 rows are updated because the version changed, the worker must re-read state and recompute per policy rather than blindly overwriting the newer row. This snippet is illustrative only; you still need transactions, row-count checks, initial-insert handling, duplicate-ID protection, and uniqueness constraints.
 
-**Không được tự đồng nhất `version` của DB row với `revision` nghiệp vụ.** Row version có thể tăng do nhiều cập nhật metadata; revision nghiệp vụ phải theo hợp đồng nguồn.
+**Never equate a DB row's `version` with business `revision`.** Row versions increment on metadata updates; business revisions must follow the source contract.
 
-### 9.3. Version hóa state khi thay logic
+### 9.3. Versioning State When Logic Changes
 
-Thay đổi quy tắc từ `groupKey=(customerId,currency)` sang `(customerId,currency,businessDate)` làm thay đổi **miền khóa**. State cũ không thể được hiểu như state mới bằng cách đổi tên trường. Cần:
+Changing a rule from `groupKey=(customerId,currency)` to `(customerId,currency,businessDate)` changes the **key domain**. Old state cannot be reinterpreted as new state merely by renaming fields. You must:
 
-1. Định danh `stateSchemaVersion` và `aggregationPolicyVersion`.
-2. Xác định cách backfill hoặc migrate keyed state.
-3. Dự kiến thay đổi partition/repartition và TTL.
-4. Xử lý checkpoint cũ và khả năng rollback.
-5. Đối soát số key, count, tổng tiền trước/sau trên phạm vi tương đương.
+1. Identify `stateSchemaVersion` and `aggregationPolicyVersion`.
+2. Define how to backfill or migrate keyed state.
+3. Plan for partition/repartition and TTL changes.
+4. Handle legacy checkpoints and rollback paths.
+5. Reconcile key counts, record counts, and totals before and after across an equivalent scope.
 
-Tương tự, đổi timezone hoặc quy tắc Unicode sẽ làm bản ghi rơi vào group/window khác. Thay đổi logic phải được coi là thay đổi **hợp đồng trạng thái**, không chỉ một dòng code.
+Similarly, changing timezones or Unicode normalization rules moves records into different groups/windows. Logic changes must be treated as **state contract changes**, not single-line code tweaks.
 
-## 10. Batch: snapshot, stage checkpoint và job completion
+## 10. Batch: Snapshots, Stage Checkpoints, and Job Completion
 
-Batch có phạm vi hữu hạn. Một job thường biết điểm bắt đầu và kết thúc:
+Batch has a bounded scope. A job typically knows its start and end:
 
 ~~~text
-inputSnapshot = s3://.../manifest-42 hoặc databaseSnapshotId
-sourceRange = fileId + row ranges, hoặc query với snapshot
+inputSnapshot = s3://.../manifest-42 or databaseSnapshotId
+sourceRange = fileId + row ranges, or query with snapshot
 runId = job-2026-11-29
 outputVersion = v42
 ~~~
 
-Quy trình tham khảo:
+Reference workflow:
 
 ~~~mermaid
 flowchart TD
-    A["CREATED: định danh run"] --> B["VALIDATE INPUT: cố định snapshot"]
+    A["CREATED: identify run"] --> B["VALIDATE INPUT: pin snapshot"]
     B --> C["RUNNING: stages + per-key summaries"]
-    C --> D["READY_TO_COMMIT: đối soát"]
+    C --> D["READY_TO_COMMIT: reconcile"]
     D --> E["COMMITTING: durable sink/manifest"]
-    E -->|Xác minh thành công| F["COMPLETED"]
-    B -->|Lỗi| G["FAILED / chờ xử lý"]
-    C -->|Lỗi| G
-    D -->|Sai đối soát| G
-    E -->|Lỗi commit| H["RETRY / recovery"]
+    E -->|Verification passed| F["COMPLETED"]
+    B -->|Error| G["FAILED / awaiting action"]
+    C -->|Error| G
+    D -->|Reconciliation mismatch| G
+    E -->|Commit error| H["RETRY / recovery"]
     H --> E
 ~~~
 
-### 10.1. Stage checkpoint trong batch
+### 10.1. Stage Checkpoints in Batch
 
-Nếu input chia thành 20 partition, có thể ghi dấu tiến độ theo từng partition để retry đúng phần bị lỗi. Nhưng checkpoint phải chứa đủ để nhận ra output đã ghi trước đó. Ví dụ:
+If input is split into 20 partitions, progress can be recorded per partition so only failed partitions retry. However, checkpoints must capture enough to recognize previously written outputs. For example:
 
 - `inputSnapshotId`.
 - `stageId`, `partitionId`, `attemptId`.
 - `lastDurableSourcePosition`.
-- `partialOutputManifest` hoặc transaction ID.
-- `stagePolicyVersion` và checksum kết quả nếu cần.
+- `partialOutputManifest` or transaction ID.
+- `stagePolicyVersion` and result checksums if needed.
 
-Chỉ lưu “đã đọc tới dòng 10000” mà không biết kết quả các dòng trước đã commit hay chưa có thể gây mất bản ghi hoặc nhân đôi khi chạy lại.
+Recording only "read up to row 10000" without knowing whether earlier rows' outputs committed can drop or double-count records on rerun.
 
-### 10.2. Đầu ra nhiều file và publish atomic
+### 10.2. Multi-File Outputs and Atomic Publishing
 
-Nếu stage `AGGREGATE` tạo hàng trăm file partition, không nên công bố từng file như một báo cáo hoàn chỉnh khi các file còn lại chưa có. Có thể ghi vào **thư mục staging có runId** và công bố một manifest/snapshot marker chỉ sau khi mọi file bắt buộc đã tồn tại và được kiểm tra.
+If stage `AGGREGATE` produces hundreds of partition files, do not expose individual files as a complete report while other files are still missing. Write into a **`runId`-scoped staging directory** and publish a manifest/snapshot marker only after every required file exists and passes validation.
 
-Hành vi atomic của rename/manifest/object store khác nhau tùy hệ thống, nên phải kiểm tra **tính chất thực tế của storage**. Không mặc định việc đổi tên thư mục qua nhiều hệ thống luôn là giao dịch nguyên tử.
+Rename/manifest/object-store atomicity varies across storage systems, so verify the **actual guarantees of your storage layer**. Never assume directory renames across systems are atomic transactions.
 
-### 10.3. Bản ghi lỗi và job có thể hoàn tất không?
+### 10.3. Error Records and Whether a Job Can Complete
 
-Một job có 10 bản ghi invalid trên 1 triệu record có thể vẫn `COMPLETED` **nếu hợp đồng cho phép hoàn thành với quarantine** và mọi bản ghi invalid đã được ghi an toàn, tỷ lệ lỗi nằm trong ngưỡng quy định.
+A job with 10 invalid records out of 1 million can still reach `COMPLETED` **if the contract permits completion with quarantine**, all invalid records were safely persisted, and the error rate stays within threshold.
 
-Nếu hợp đồng yêu cầu không có lỗi dữ liệu, cùng 10 bản ghi đó buộc job thất bại hoặc chờ sửa. **Trạng thái job** phải phản ánh tiêu chí hoàn thành được công bố, không chỉ có/không có bất kỳ log lỗi nào.
+If the contract demands zero data errors, those same 10 records must fail the job or pause for remediation. **Job status** must reflect published completion criteria, not simply the presence or absence of any error log.
 
-## 11. Streaming: keyed state, watermark và tiến độ không có điểm kết thúc
+## 11. Streaming: Keyed State, Watermarks, and Unbounded Progress
 
-Streaming thường xử lý nguồn không giới hạn. Một job `RUNNING` có thể là bình thường, miễn lag/checkpoint/watermark ở mức chấp nhận. Không nên dùng `COMPLETED` như trạng thái mặc định của luồng đang hoạt động.
+Streaming normally processes unbounded sources. A `RUNNING` job is healthy as long as lag, checkpoints, and watermarks stay within acceptable bounds. Do not treat `COMPLETED` as the default status of an active stream.
 
-### 11.1. State theo key và cửa sổ event time
+### 11.1. Per-Key State and Event-Time Windows
 
-Ví dụ tổng thanh toán theo `(customerId,currency,windowStart)` trong mỗi cửa sổ 5 phút:
+Example payment totals by `(customerId,currency,windowStart)` in 5-minute windows:
 
 ~~~text
 window = [10:00, 10:05)
@@ -694,26 +694,26 @@ keyState[A, USD, 10:00] = {count:2, sum:15.00}
 keyState[B, USD, 10:00] = {count:1, sum:7.50}
 ~~~
 
-Nếu e-2 xảy ra lúc 10:04:59 nhưng tới worker lúc 10:07, nó vẫn thuộc cửa sổ 10:00 theo **event time**. Việc nó có được xử lý vào kết quả hay không phụ thuộc watermark và allowed lateness. Một job có thể đã công bố kết quả tạm và cần phát correction/retraction khi late event hợp lệ đến.
+If e-2 occurred at 10:04:59 but reaches the worker at 10:07, it still belongs to the 10:00 window by **event time**. Whether it updates the result depends on the watermark and allowed lateness. A job may have emitted a provisional result and need to emit a correction/retraction when a valid late event arrives.
 
-Khi cửa sổ kết thúc, state có thể được giải phóng theo policy. Tuy nhiên nếu **replay** từ trước khi state bị xóa, cần cơ chế xác định đã xử lý sự kiện nào; TTL của window state không tự thay thế dedup/unique constraint.
+Once a window closes, state can be freed per policy. However, if **replaying** from before state eviction, you need a way to identify already-processed events; window-state TTL does not replace dedup/unique constraints.
 
-### 11.2. Stage progress trong streaming
+### 11.2. Stage Progress in Streaming
 
-Một stage có thể theo dõi:
+A stage can track:
 
-- Offset đã đọc và offset đã commit theo partition.
-- Watermark/event-time progress.
-- Số records đang chờ xử lý, inflight requests.
-- Last successful checkpoint ID và thời gian checkpoint.
-- Bytes state và thời gian restore sau restart.
-- Lag, throughput, lỗi deserialize, timeout và side-output/quarantine.
+- Read offsets and committed offsets per partition.
+- Watermark / event-time progress.
+- Queued records and in-flight requests.
+- Last successful checkpoint ID and checkpoint duration.
+- State bytes and restore duration after restart.
+- Lag, throughput, deserialization errors, timeouts, and side-outputs/quarantine.
 
-Với nguồn không có thứ tự toàn cục, **không lấy offset lớn nhất của các partition** làm tiến độ chung có ý nghĩa. Cần đánh giá tiến độ theo từng partition và cơ chế watermark của nền tảng.
+For sources without a global order, **do not take the maximum offset across partitions** as meaningful overall progress. Evaluate progress per partition alongside the platform's watermark mechanism.
 
-### 11.3. Job-wide health khác job completion
+### 11.3. Job-Wide Health Differs from Job Completion
 
-Một job streaming có thể có:
+A streaming job might report:
 
 ~~~text
 jobStatus = RUNNING
@@ -723,216 +723,216 @@ lastCheckpoint = cp-101
 watermarkLag = 2 minutes
 ~~~
 
-`RUNNING` mô tả vòng đời; `DEGRADED` mô tả chất lượng vận hành. Gộp cả hai thành một trường `status` duy nhất có thể làm mất thông tin cần cho alert và tự động khôi phục.
+`RUNNING` describes lifecycle; `DEGRADED` describes operational health. Collapsing both into a single `status` field loses signals needed for alerting and automated recovery.
 
-Nếu hệ thống có yêu cầu xử lý một snapshot hữu hạn từ broker đến offset mục tiêu, job có thể `COMPLETED` khi **toàn bộ ranh giới được công bố đã xử lý và commit**, không cần giả định topic đã ngừng phát dữ liệu mới.
+If a system is instructed to process a bounded snapshot from a broker up to target offsets, the job can reach `COMPLETED` once **the entire declared boundary has been processed and committed**, without assuming the topic stopped receiving new events.
 
-### 11.4. Backpressure và phân chia tải
+### 11.4. Backpressure and Load Distribution
 
-Một hot key có thể khiến một partition luôn tụt lag, dù stage tổng thể có nhiều worker. Tăng số worker không tự khắc phục nếu mọi event của cùng key vẫn phải xử lý trên một owner.
+A hot key can cause one partition to lag perpetually even when the stage overall has many workers. Adding workers will not fix it if all events for that key must still run on a single owner.
 
-Cần đo:
+Monitor:
 
 - `active_keys`, `state_bytes`, `per_partition_lag`.
 - `checkpoint_duration`, `restore_duration`.
-- `processing_latency_p95`, queue depth, bộ nhớ và GC.
-- Phân phối sự kiện theo key, hot-key share.
+- `processing_latency_p95`, queue depth, memory, and GC.
+- Event distribution by key and hot-key share.
 
-Khi có backpressure, không được đánh dấu offset đã xử lý chỉ vì bản ghi đã được đưa vào buffer mà chưa hoàn tất đầu ra bền vững theo hợp đồng.
+Under backpressure, never mark an offset processed merely because a record entered a buffer before reaching durable output per contract.
 
-## 12. State phân tán và những lỗi thường gặp
+## 12. Distributed State and Common Pitfalls
 
-### 12.1. Hai worker cùng sửa một key
+### 12.1. Two Workers Modifying One Key
 
-Nếu hai worker đọc `sum=10`, mỗi worker cộng thêm 5 rồi cùng ghi `sum=15`, kết quả đúng phải là `20` nhưng trạng thái cuối chỉ là `15`. Đây là **lost update**.
+If two workers read `sum=10`, each adds 5, and both write `sum=15`, the true result should be `20`, yet the final state is `15`. This is a **lost update**.
 
-Giải pháp tùy nền tảng:
+Solutions depend on the platform:
 
-- Mọi sự kiện của một key đi về cùng partition/key owner.
-- Dùng cập nhật nguyên tử/transaction.
-- Dùng compare-and-swap hoặc optimistic locking với version.
-- Thiết kế phép hợp nhất partial có tính kết hợp, với idempotency rõ ràng.
+- Route all events for a key to the same partition/key owner.
+- Use atomic updates/transactions.
+- Use compare-and-swap or optimistic locking with versions.
+- Design associative partial merges paired with explicit idempotency.
 
-Không nên coi `ConcurrentHashMap` là giải pháp end-to-end cho nhiều JVM hoặc nhiều node. Nó chỉ cung cấp tính chất đồng thời **trong một tiến trình** theo API.
+Do not treat `ConcurrentHashMap` as an end-to-end solution across multiple JVMs or nodes. Its concurrency guarantees apply **within a single process** per its API.
 
-### 12.2. Chỉ giữ state trong RAM
+### 12.2. Keeping State Only in RAM
 
-Một `HashMap` có thể mất khi process crash. Nếu source có thể replay và phép xử lý xác định, có thể tái dựng state. Nhưng nếu sink đã ghi một phần hoặc nguồn hết retention, replay không còn đủ; cần checkpoint/snapshot/changelog và giao thức sink thích hợp.
+A `HashMap` is lost if the process crashes. If the source can replay and processing is deterministic, state can be rebuilt. However, if the sink already wrote partially or source retention expired, replay is insufficient; you need checkpoints/snapshots/changelogs and an appropriate sink protocol.
 
-### 12.3. Đánh dấu stage thành công trước khi ghi đầu ra
+### 12.3. Marking a Stage Succeeded Before Writing Outputs
 
-Stage tính xong nhưng output chưa durable; coordinator nhảy sang stage tiếp theo sẽ đọc thiếu hoặc lấy dữ liệu chưa commit. Phải định nghĩa `SUCCEEDED` rõ cho từng stage và lưu output reference.
+The stage finishes computing while outputs are not yet durable; the coordinator advances to the next stage, which then reads missing or uncommitted data. Define `SUCCEEDED` clearly per stage and persist output references.
 
-### 12.4. Chỉ nhìn job status để đánh giá chất lượng
+### 12.4. Evaluating Quality Only by Job Status
 
-Một job `RUNNING` có thể đang tụt lag nhiều giờ, state store sắp đầy hoặc retry liên tục. Cần health metrics và alert riêng. Một job `COMPLETED` vẫn có thể cần kiểm tra kết quả dữ liệu nếu tiêu chí đối soát bị định nghĩa thiếu; phải giám sát cả data quality.
+A `RUNNING` job may be hours behind in lag, nearing state-store exhaustion, or retrying endlessly. Separate health metrics and alerts are required. A `COMPLETED` job may still need data-quality verification if reconciliation criteria were underspecified; monitor data quality as well.
 
-### 12.5. Gộp state theo khóa với state theo công đoạn
+### 12.5. Mixing Per-Key State and Per-Stage State
 
-Dùng một `Map<String,Object>` chung chứa `customerId`, `stageStatus` và `runId` dễ dẫn đến collision namespace, thay đổi schema khó kiểm soát và sai vòng đời. Hãy dùng kiểu dữ liệu có cấu trúc và store/namespace tách biệt.
+Using a single `Map<String,Object>` holding `customerId`, `stageStatus`, and `runId` invites namespace collisions, unmanageable schema evolution, and mismatched lifecycles. Use structured types and separated stores/namespaces.
 
-### 12.6. Không có phiên bản khi thay đổi quy tắc
+### 12.6. Missing Versioning When Rules Change
 
-Đổi chuẩn hóa `customerId`, policy dedup, timezone hoặc schema state nhưng khôi phục checkpoint cũ không tương thích có thể làm gộp sai key hoặc mất state. Cần đánh giá migration và khả năng rollback trước deploy.
+Changing `customerId` normalization, dedup policies, timezones, or state schemas and then restoring an incompatible old checkpoint can misgroup keys or corrupt state. Assess migrations and rollback paths before deploying.
 
-### 12.7. Bỏ qua bản ghi xóa và correction
+### 12.7. Ignoring Deletes and Corrections
 
-Với latest-state theo `orderId`, một sự kiện DELETE revision mới nhất có thể là trạng thái hiện hành. Nếu lọc DELETE trước khi chọn latest, state cũ có thể bị “hồi sinh”. Với aggregate, event refund/correction thường cần phép trừ hoặc retract có idempotency, không phải cứ cộng amount dương.
+For latest-state by `orderId`, a DELETE event at the newest revision may be the active state. Filtering out DELETE before selecting latest can "resurrect" stale state. For aggregates, refunds/corrections typically require idempotent subtraction or retraction rather than blindly adding positive amounts.
 
-## 13. Thiết kế quan sát và đối soát ba phạm vi
+## 13. Designing Observability and Reconciliation Across Three Scopes
 
-### 13.1. Bất biến theo khóa
+### 13.1. Per-Key Invariants
 
-Nếu mỗi sự kiện hợp lệ sau dedup thuộc đúng một nhóm:
+If every valid post-dedup event belongs to exactly one group:
 
 \[
 \sum_{k} count(k)=N_{\mathrm{uniqueAcceptedEvents}}.
 \]
 
-Nếu cùng currency và không có thao tác điều chỉnh đặc biệt:
+With uniform currency and no special adjustments:
 
 \[
 \sum_{k} sumAmount(k)
 = \sum_{e\in UniqueAcceptedEvents} amount(e).
 \]
 
-Trong ví dụ: `2+1=3` và `15.00+7.50=22.50`. Với hopping windows, một record có thể thuộc nhiều cửa sổ nên tổng count các nhóm/window có thể lớn hơn số event gốc; phải đối soát theo **số lần gán vào cửa sổ**.
+In the example: `2+1=3` and `15.00+7.50=22.50`. With hopping windows, one record can belong to multiple windows, so summed group/window counts exceed the source event count; reconcile against **window assignment counts**.
 
-### 13.2. Bất biến theo stage
+### 13.2. Per-Stage Invariants
 
-Nếu `DEDUP` phân loại mọi input thành unique hoặc exact duplicate (không có conflict/invalid):
+If `DEDUP` classifies every input as either unique or an exact duplicate (with no conflicts/invalids):
 
 \[
 N_{\mathrm{dedupInput}} =
 N_{\mathrm{uniqueOutput}} + N_{\mathrm{duplicates}}.
 \]
 
-Nếu stage `VALIDATE` có ba nhánh `VALID`, `REJECTED`, `REVIEW`, thì tổng các nhánh bằng input **chỉ khi** nhánh loại trừ nhau và bản ghi được tính một lần theo vị trí nguồn. Retry không được làm metric logic tăng sai.
+If `VALIDATE` has three branches `VALID`, `REJECTED`, `REVIEW`, their sum equals input **only when** branches are mutually exclusive and each record is counted once per source position. Retries must not inflate logical metrics.
 
-Với một stage phân tán, số record committed giữa các partition phải được suy ra từ dữ liệu/manifest/tiến độ **đã công nhận**, không chỉ tổng số lần attempt gọi xử lý.
+For a distributed stage, committed record counts across partitions must be derived from **acknowledged** data/manifests/progress—not raw attempt invocation counts.
 
-### 13.3. Bất biến theo job
+### 13.3. Job-Wide Invariants
 
-Một job `COMPLETED` phải có:
+A `COMPLETED` job must have:
 
-- `inputSnapshotId` hoặc ranh giới nguồn xác định.
-- `outputManifestId` hoặc dữ liệu đích đã xác nhận.
-- Bộ policy/schema/state version tương ứng.
-- Tất cả stage bắt buộc đạt điều kiện hoàn tất.
-- Không còn pending output không được giải thích.
-- Báo cáo đối soát và các trường hợp ngoại lệ đã được xử lý theo ngưỡng hợp đồng.
+- A defined `inputSnapshotId` or source boundary.
+- A confirmed `outputManifestId` or destination data.
+- Corresponding policy/schema/state versions.
+- All required stages meeting completion criteria.
+- No unexplained pending outputs.
+- Reconciliation reports and exception counts handled within contracted thresholds.
 
-Nếu thiếu một thành phần bắt buộc, trạng thái phù hợp có thể là `RUNNING`, `COMMITTING`, `FAILED` hoặc `PARTIAL`, **không âm thầm là `COMPLETED`**.
+If any required component is missing, the appropriate state is `RUNNING`, `COMMITTING`, `FAILED`, or `PARTIAL`—**never silently `COMPLETED`**.
 
-### 13.4. Metric khuyến nghị
+### 13.4. Recommended Metrics
 
-| Phạm vi | Metric |
+| Scope | Metrics |
 | --- | --- |
 | Per-key | `active_key_count`, `state_bytes`, `key_updates`, `late_updates`, `state_evictions` |
 | Per-stage | `stage_input`, `stage_output`, `stage_rejected`, `stage_retries`, `stage_latency`, `partition_lag` |
 | Per-job | `job_elapsed_time`, `job_status`, `last_checkpoint_age`, `commit_success`, `reconciliation_errors` |
 | Across scopes | `dedup_unique_count`, `sum_by_currency`, `failed_commits`, `policy_version_mismatch` |
 
-Tránh dùng raw `customerId` làm nhãn metric cho mọi key nếu cardinality rất cao; điều này có thể làm hệ thống giám sát quá tải và lộ thông tin nhạy cảm. Nên dùng bucket, histogram, top hot keys có phân quyền hoặc truy vấn điều tra riêng.
+Avoid using raw `customerId` as a metric label for every key when cardinality is high; this can overload monitoring systems and leak sensitive data. Use buckets, histograms, access-controlled top hot keys, or separate investigation queries.
 
-## 14. Kiểm thử hành vi state và phục hồi
+## 14. Testing State Behavior and Recovery
 
-Bộ test cần kiểm tra **giá trị, chuyển trạng thái và khả năng replay**, không chỉ việc code chạy không ném ngoại lệ.
+Test suites must verify **values, state transitions, and replayability**, not merely that code runs without throwing exceptions.
 
-| Ca | Dữ liệu/tình huống | Kết quả kỳ vọng |
+| Case | Data / Scenario | Expected Result |
 | --- | --- | --- |
-| T01 | Một sự kiện hợp lệ | KeyState count=1; stage counts đúng |
-| T02 | Hai sự kiện khác ID cùng khóa A | KeyState[A] count=2 và sum chính xác |
-| T03 | Cùng ID, cùng payload bị phát lại | Không cộng trùng; `DEDUP.discarded=1` |
-| T04 | Cùng ID nhưng amount khác | Phát hiện conflict, không âm thầm cộng |
-| T05 | Mẫu 4 lần xuất hiện ở mục 1 | Unique=3, A=15.00, B=7.50, total=22.50 |
-| T06 | `AGGREGATE` tính xong nhưng chưa có sink | Job chỉ `READY_TO_COMMIT`, chưa `COMPLETED` |
-| T07 | SINK timeout sau khi key state đã cập nhật | Retry/rollback hoặc idempotent commit; không nhân đôi tiền |
-| T08 | Crash sau ghi sink, trước commit offset | Replay không tạo double count hoặc duplicate output |
-| T09 | Stage có 8 partition, 1 partition lỗi | Stage/job không `COMPLETED` |
-| T10 | Attempt cũ hoàn tất sau khi worker mới nhận quyền | Fencing/version ngăn ghi đè |
-| T11 | Hai worker cập nhật cùng key | Không lost update |
-| T12 | Input sai schema hoặc thiếu ID | Error/quarantine theo hợp đồng, không tạo key giả |
-| T13 | Key thay đổi Unicode NFC/NFD | State theo canonical key đã công bố |
-| T14 | Có USD và EUR | Không cộng chung aggregate amount |
-| T15 | Stream vô hạn đang hoạt động bình thường | Job `RUNNING` với health/checkpoint bình thường |
-| T16 | Late event vào cửa sổ chưa đóng | State cập nhật theo watermark/allowed lateness |
-| T17 | Late event sau TTL | Correction/side output theo chính sách, không mất im lặng |
-| T18 | Thay aggregation key giữa hai version | Có migration/backfill và kiểm tra state cũ |
-| T19 | Backfill cùng snapshot nhưng runId khác | Lịch sử run giữ được, không ghi đè mơ hồ |
-| T20 | Job cho phép quarantine 10 record | `COMPLETED` chỉ nếu các ngoại lệ đã ghi an toàn và nằm trong ngưỡng |
-| T21 | Job bị cancel khi đang commit | Có quy trình khôi phục và phân biệt output đã commit/chưa commit |
-| T22 | State store tăng số key đột biến | Alert cardinality/backpressure, không crash âm thầm |
-| T23 | Chuyển phiên bản schema state khi restore | Bị chặn hoặc migrate có kiểm soát |
-| T24 | Sai quy tắc cộng count trong retry | Đối soát số sự kiện logic phát hiện chênh lệch |
+| T01 | Single valid event | KeyState count=1; stage counts accurate |
+| T02 | Two distinct IDs for same key A | KeyState[A] count=2 and exact sum |
+| T03 | Same ID, same payload replayed | No double-count; `DEDUP.discarded=1` |
+| T04 | Same ID with different amount | Conflict detected, not silently added |
+| T05 | 4-arrival sample from section 1 | Unique=3, A=15.00, B=7.50, total=22.50 |
+| T06 | `AGGREGATE` finished without sink | Job is only `READY_TO_COMMIT`, not `COMPLETED` |
+| T07 | SINK timeout after key state updated | Retry/rollback or idempotent commit; no doubled money |
+| T08 | Crash after sink write, before offset commit | Replay produces no double count or duplicate output |
+| T09 | Stage has 8 partitions, 1 fails | Stage/job not `COMPLETED` |
+| T10 | Old attempt finishes after new worker takes over | Fencing/version prevents overwrite |
+| T11 | Two workers update same key | No lost update |
+| T12 | Invalid schema or missing ID | Error/quarantine per contract, no bogus key created |
+| T13 | Key differs in Unicode NFC/NFD | State follows published canonical key |
+| T14 | Mix of USD and EUR | Aggregate amounts never summed together |
+| T15 | Unbounded stream running normally | Job stays `RUNNING` with healthy metrics/checkpoints |
+| T16 | Late event into unclosed window | State updated per watermark/allowed lateness |
+| T17 | Late event past TTL | Handled per correction/side-output policy, not silently dropped |
+| T18 | Aggregation key changes between versions | Migration/backfill and legacy state checks exist |
+| T19 | Backfill on same snapshot with different runId | Run history preserved without ambiguous overwrites |
+| T20 | Job allows up to 10 quarantined records | `COMPLETED` only if exceptions are safely persisted and within limit |
+| T21 | Job cancelled while committing | Recovery procedure distinguishes committed vs uncommitted outputs |
+| T22 | Sudden spike in state store keys | Cardinality/backpressure alerts trigger instead of silent crash |
+| T23 | State schema version changes on restore | Blocked or migrated under control |
+| T24 | Broken count rule during retry | Logical event reconciliation catches mismatch |
 
-### 14.1. Kiểm thử máy trạng thái
+### 14.1. Testing the State Machine
 
-Ngoài test dữ liệu, nên kiểm thử:
+Beyond data tests, verify:
 
-- Không chuyển trực tiếp từ `CREATED` sang `COMPLETED` nếu chưa đủ điều kiện.
-- Không chuyển từ `FAILED` sang `SUCCEEDED` bằng cách sửa attempt cũ; retry phải có attempt mới.
-- Không cho một worker stage tự gán job `COMPLETED` khi có sink chưa xác nhận.
-- Một event `COMMIT_SUCCEEDED` lặp lại không sinh hai lần publish cùng output version.
-- Nếu output manifest không khớp số partition, coordinator từ chối hoàn tất.
-- Khôi phục checkpoint dẫn tới cùng state khi replay theo một policy tương thích.
+- No direct transition from `CREATED` to `COMPLETED` before criteria are met.
+- No transition from `FAILED` to `SUCCEEDED` by mutating an old attempt; retries must create a new attempt.
+- A stage worker cannot mark the job `COMPLETED` while a sink remains unconfirmed.
+- Repeated `COMMIT_SUCCEEDED` events do not publish the same output version twice.
+- If the output manifest does not match the partition count, the coordinator rejects completion.
+- Restoring a checkpoint leads to identical state upon replay under a compatible policy.
 
-## 15. Tình huống thực hành: trạng thái qua pipeline thanh toán
+## 15. Practical Scenario: State Across a Payment Pipeline
 
-Một hệ thống DATA_PROCESSING nhận tệp batch lịch sử và luồng sự kiện giao dịch mới. Các bước là:
+A DATA_PROCESSING system ingests historical batch files and a live stream of transaction events. The stages are:
 
 ~~~text
 READ → NORMALIZE → VALIDATE → DEDUP → AGGREGATE_BY_CUSTOMER_DAY → WRITE_REPORT
 ~~~
 
-Mỗi bản ghi có `eventId`, `customerId`, `currency`, `amount`, `eventTime`, `schemaVersion`. Có sự kiện bị phát lại và giao dịch hoàn tiền. Báo cáo yêu cầu tổng doanh thu theo khách hàng/ngày kinh doanh ở `Asia/Ho_Chi_Minh`; nguồn có thể đến muộn tới 10 phút.
+Each record has `eventId`, `customerId`, `currency`, `amount`, `eventTime`, and `schemaVersion`. Replays and refunds occur. Reports require total revenue per customer/business day in `Asia/Ho_Chi_Minh`; sources can arrive up to 10 minutes late.
 
-**Yêu cầu thiết kế:**
+**Design requirements:**
 
-1. Xác định keyed state cho `(customerId,currency,businessDate)`, bao gồm count/sum và cơ chế áp dụng correction/refund.
-2. Xác định dedup state theo `eventId`, TTL/retention phù hợp thời gian replay, cách phát hiện conflict cùng ID.
-3. Thiết kế `StageState` cho mỗi stage và partition với `input`, `output`, `rejected`, `attemptId`, `checkpointRef`.
-4. Thiết kế `JobState` cho batch theo `jobId,runId,inputSnapshotId,outputManifestId` và quy tắc `COMPLETED`.
-5. Giải thích trạng thái nào mất khi JVM crash và trạng thái nào phải phục hồi từ checkpoint/event log/DB.
-6. Đặt chính sách event time, watermark, late event, window state TTL và cập nhật báo cáo đã công bố.
-7. Thử crash sau khi ghi báo cáo nhưng trước commit offset, và crash sau khi lưu stage metadata nhưng trước khi ghi sink.
-8. Đối soát số event đọc/unique/quarantine và tổng tiền trước/sau nhóm; tách tiền theo currency.
-9. Thử thay đổi timezone từ UTC sang giờ Việt Nam và giải thích migration/backfill cần thiết.
-10. Đề xuất metric/dashboard cho job health, stage latency, số active key, checkpoint age và lỗi commit.
+1. Define keyed state for `(customerId,currency,businessDate)`, including count/sum and refund/correction application.
+2. Define dedup state by `eventId`, TTL/retention matching the replay window, and same-ID conflict detection.
+3. Design `StageState` per stage and partition with `input`, `output`, `rejected`, `attemptId`, `checkpointRef`.
+4. Design batch `JobState` using `jobId,runId,inputSnapshotId,outputManifestId` and `COMPLETED` rules.
+5. Explain which states are lost on a JVM crash and which must recover from checkpoints/event logs/DB.
+6. Specify policies for event time, watermarks, late events, window state TTL, and updating published reports.
+7. Trace a crash after writing the report but before committing offsets, and a crash after saving stage metadata but before writing to the sink.
+8. Reconcile read/unique/quarantined event counts and totals before/after grouping; keep amounts separated by currency.
+9. Evaluate switching the timezone from UTC to Vietnam time and explain required migrations/backfills.
+10. Propose metrics/dashboards for job health, stage latency, active keys, checkpoint age, and commit errors.
 
-**Gợi ý trả lời:**
+**Answer hints:**
 
-- KeyState phải dùng khóa bao gồm currency và businessDate theo timezone cố định.
-- Dedup phải xác định event identity, không bỏ thông điệp refund chỉ vì cùng `orderId`.
-- Per-stage state phải gắn `attemptId`, `partitionId` và output ref để tránh attempt cũ ghi đè.
-- Job hoàn tất khi mọi đầu ra bắt buộc đã commit và đối soát, không phải ngay khi `AGGREGATE` hết phần tử.
-- Window state có thể cần correction/retraction cho late event; không được âm thầm bỏ khi đã vượt TTL.
-- Chính sách retry/idempotency phải áp dụng từ source tới state và sink, không dừng ở Java `HashMap`.
+- KeyState must include currency and businessDate under a fixed timezone.
+- Dedup must rely on event identity, never dropping refund messages merely because they share an `orderId`.
+- Per-stage state must carry `attemptId`, `partitionId`, and output references so stale attempts cannot overwrite.
+- The job completes only when all required outputs are committed and reconciled—not merely when `AGGREGATE` exhausts items.
+- Window state may need corrections/retractions for late events; never silently drop events past TTL.
+- Retry/idempotency must span from source through state to sink, not stop at a Java `HashMap`.
 
-### 15.1. Bài tập nhỏ với mã Java
+### 15.1. Mini Java Coding Exercises
 
-Từ ví dụ `ThreeScopeStateExample`:
+Starting from `ThreeScopeStateExample`:
 
-1. Thêm một bản ghi `e-4` của khách A, amount `2.50`: kiểm tra A có count 3, sum `17.50`; toàn bộ sum thành `25.00`.
-2. Thêm bản sao `e-4` đúng payload: tổng không đổi, số duplicate tăng 1.
-3. Thêm `e-4` nhưng amount `9.00`: hàm phải phát hiện conflict thay vì cộng.
-4. Tạo `FakeSink` có thể thất bại ở lần ghi thứ hai; thử bảo đảm job không `COMPLETED` trước khi sink bền vững.
-5. Thiết kế `RunMetadata` có `outputVersion`, `snapshotId` và checkpoint ID, rồi chứng minh retry có thể kiểm tra idempotency.
+1. Add record `e-4` for customer A, amount `2.50`: verify A has count 3, sum `17.50`; overall sum becomes `25.00`.
+2. Add an exact duplicate of `e-4`: total stays unchanged, duplicate count increases by 1.
+3. Add `e-4` with amount `9.00`: the function must detect a conflict instead of adding.
+4. Build a `FakeSink` that fails on the second write; ensure the job never reaches `COMPLETED` until the sink succeeds durably.
+5. Design `RunMetadata` with `outputVersion`, `snapshotId`, and checkpoint ID, then demonstrate how retries verify idempotency.
 
-## 16. Checklist trước khi đưa processing state vào vận hành
+## 16. Pre-Production Checklist for Processing State
 
-- [ ] Đã phân biệt rõ trạng thái **theo key**, **theo stage/partition/attempt** và **theo job/run**.
-- [ ] Mỗi phạm vi state có định danh, schema/version, chủ sở hữu và vòng đời rõ ràng.
-- [ ] Khóa group/state được chuẩn hóa, có currency/window/tenant khi cần và kiểm soát collision.
-- [ ] Cập nhật keyed state được bảo vệ khỏi duplicate, lost update và event đến muộn.
-- [ ] Có chiến lược lưu bền vững, checkpoint/changelog/snapshot và restore cho từng state.
-- [ ] Stage status có điều kiện `SUCCEEDED`, không chỉ là tính xong trong bộ nhớ.
-- [ ] Stage phân tán có progress/manifest theo partition và lịch sử attempt.
-- [ ] Job chỉ `COMPLETED` khi output và ngoại lệ bắt buộc đã commit, đối soát và công bố đúng version.
-- [ ] Retry, rollback, crash recovery và idempotent sink đã có kịch bản kiểm thử.
-- [ ] Với streaming, đã xác định event time, watermark, allowed lateness, TTL, backpressure và health.
-- [ ] Có kế hoạch state schema migration, repartition và backfill khi đổi quy tắc.
-- [ ] Đã kiểm chứng bất biến record count, sum/currency và điều kiện hoàn thành.
-- [ ] Metric tránh cardinality quá cao, có dashboard per-key/per-stage/per-job và phân quyền truy vết.
+- [ ] Clearly separated **per-key**, **per-stage/partition/attempt**, and **job/run** state.
+- [ ] Every state scope has explicit identifiers, schema/version, owner, and lifecycle.
+- [ ] Group/state keys are normalized, include currency/window/tenant where needed, and guard against collisions.
+- [ ] Keyed state updates are protected against duplicates, lost updates, and late events.
+- [ ] Durability, checkpoint/changelog/snapshot, and recovery strategies exist for every state.
+- [ ] Stage `SUCCEEDED` reflects durable completion criteria, not just in-memory computation.
+- [ ] Distributed stages track per-partition progress/manifests and attempt history.
+- [ ] Job reaches `COMPLETED` only when required outputs and exceptions are committed, reconciled, and published under the right version.
+- [ ] Retries, rollbacks, crash recovery, and idempotent sinks have test scenarios.
+- [ ] For streaming, event time, watermarks, allowed lateness, TTL, backpressure, and health are defined.
+- [ ] State schema migration, repartitioning, and backfill plans exist for rule changes.
+- [ ] Verified record count invariants, per-currency sums, and completion conditions.
+- [ ] Metrics avoid high cardinality, with dashboards per-key/per-stage/per-job and access-controlled tracing.
 
-**Kết luận:** Trạng thái theo khóa trả lời **“đang tích lũy gì cho thực thể hoặc cửa sổ này?”**; trạng thái theo công đoạn trả lời **“bước xử lý nào đã làm gì, ở partition và attempt nào?”**; trạng thái toàn bộ công việc trả lời **“lần chạy này đã hoàn tất và công bố an toàn hay chưa?”**. Trong DATA_PROCESSING, kết hợp đúng ba phạm vi state với Java Collections và Stream API, cơ chế dedup, checkpoint, xử lý window, idempotency và đối soát giúp pipeline batch, streaming và phân tán có thể phục hồi mà không đánh đổi tính đúng đắn dữ liệu.
+**Conclusion:** Per-key state answers **"what is being accumulated for this entity or window?"**; per-stage state answers **"what has each step done, in which partition and attempt?"**; job-wide state answers **"has this run finished and published safely?"**. In DATA_PROCESSING, properly combining these three state scopes with Java Collections and the Stream API, deduplication, checkpointing, window handling, idempotency, and reconciliation makes batch, streaming, and distributed pipelines recoverable without trading away data correctness.

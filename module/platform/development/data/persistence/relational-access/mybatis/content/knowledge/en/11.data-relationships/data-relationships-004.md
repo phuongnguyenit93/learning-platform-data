@@ -1,12 +1,12 @@
-# Truyền khóa đơn hoặc khóa ghép vào truy vấn con
+# Passing Single or Composite Keys to Child Queries
 
-Khi `association` hoặc `collection` dùng thuộc tính `select`, MyBatis lấy giá trị từ hàng kết quả cha để làm tham số cho một statement khác. Với khóa đơn, `column` chỉ nhãn cột cần đọc. Với khóa ghép, `column` có thể mô tả cách đưa nhiều cột vào những thuộc tính tham số của truy vấn con.
+When `association` or `collection` uses the `select` attribute, MyBatis reads values from the parent result row to supply parameters to another statement. With a single key, `column` names the column label to read. With a composite key, `column` can describe how to pass multiple columns into the child query's parameter properties.
 
-Bài này thuộc chương **Quan hệ dữ liệu** của module **MYBATIS**. Trọng tâm là truyền đúng dữ liệu từ ResultSet cha sang SQL con, phân biệt nhãn cột với tên tham số, giữ đủ các thành phần khóa và kiểm chứng kết quả bằng dữ liệu có thể làm lộ việc ghép nhầm quan hệ.
+This lesson belongs to the **Data Relationships** chapter of the **MYBATIS** module. The focus is on passing the right data from the parent ResultSet to the child SQL, distinguishing column labels from parameter names, keeping all key components intact, and verifying results with data capable of exposing mismatched relationship joins.
 
-## 1. Truy vấn con nhận dữ liệu từ đâu?
+## 1. Where Does the Child Query Receive Data From?
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```xml
 <collection property="orders"
@@ -14,80 +14,80 @@ Ví dụ khái niệm:
             select="selectOrders"/>
 ```
 
-Luồng xử lý:
+Processing flow:
 
 ```text
-Truy vấn cha trả một hàng
+Parent query returns a row
            |
            v
-Đọc cột có nhãn customer_id
+Read column labeled customer_id
            |
            v
-Chuẩn bị tham số cho statement selectOrders
+Prepare parameters for statement selectOrders
            |
            v
-Thực thi SQL con hoặc đăng ký việc nạp lazy
+Execute child SQL or register lazy loading
            |
            v
-Gán các kết quả con vào orders
+Assign child results to orders
 ```
 
-`column` không phải tên thuộc tính Java của đối tượng cha và không phải một biểu thức SQL được MyBatis chạy thêm. Nó chỉ ra dữ liệu lấy từ kết quả của truy vấn cha để chuẩn bị tham số.
+`column` is not a Java property name on the parent object and not a SQL expression re-run by MyBatis. It specifies data taken from the parent query's result to prepare parameters.
 
-Đối tượng cha có thuộc tính `id` nhưng SQL trả `c.id AS customer_id` thì cấu hình nguồn vẫn phải nhắc tới nhãn `customer_id` phù hợp.
+If the parent object has property `id` while the SQL returns `c.id AS customer_id`, the source configuration must still reference the matching `customer_id` label.
 
-## 2. Khóa đơn và khóa ghép khác nhau ở hợp đồng tham số
+## 2. Single Keys and Composite Keys Differ in Parameter Contract
 
-### Khóa đơn
+### Single Key
 
 ```xml
 column="tenant_id"
 ```
 
-Nếu statement con nhận một giá trị `Long`, MyBatis có thể đọc cột `tenant_id` để tạo tham số đơn ấy.
+If the child statement takes a single `Long` value, MyBatis can read the `tenant_id` column to supply that single parameter.
 
-### Khóa ghép
+### Composite Key
 
 ```xml
 column="{tenantId=tenant_id,customerId=customer_id}"
 ```
 
-Cú pháp trong dấu ngoặc nhọn mô tả các cặp:
+The syntax inside curly braces describes pairs:
 
 ```text
-thuộc tính tham số = nhãn cột nguồn
+parameter property = source column label
 ```
 
-Tương ứng:
+Correspondingly:
 
-| Phía trái | Phía phải | Ý nghĩa |
+| Left side | Right side | Meaning |
 | --- | --- | --- |
-| `tenantId` | `tenant_id` | Gán giá trị cột `tenant_id` vào tham số `tenantId` |
-| `customerId` | `customer_id` | Gán giá trị cột `customer_id` vào tham số `customerId` |
+| `tenantId` | `tenant_id` | Assigns the value of column `tenant_id` to parameter `tenantId` |
+| `customerId` | `customer_id` | Assigns the value of column `customer_id` to parameter `customerId` |
 
-Sau đó SQL con có thể dùng:
+The child SQL can then use:
 
 ```sql
 WHERE tenant_id = #{tenantId}
   AND customer_id = #{customerId}
 ```
 
-Dấu `=` trong chuỗi `column` không phải điều kiện join SQL. Nó mô tả việc chuẩn bị tham số Java cho statement khác.
+The `=` sign inside the `column` string is not a SQL join condition. It describes how Java parameters are prepared for the other statement.
 
-## 3. Ví dụ có cả khóa đơn và khóa ghép
+## 3. Example with Both Single and Composite Keys
 
-Ta có nhiều tenant. Mỗi tenant có nhiều khách hàng; ID khách hàng chỉ duy nhất trong tenant. Mỗi khách hàng có nhiều đơn.
+Suppose we have multiple tenants. Each tenant has many customers; customer IDs are unique only within a tenant. Each customer has many orders.
 
 ```text
 CustomerDetail
 ├── tenantId
 ├── customerId
 ├── name
-├── tenant          nạp bằng khóa đơn tenant_id
-└── orders          nạp bằng cặp tenant_id + customer_id
+├── tenant          loaded via single key tenant_id
+└── orders          loaded via pair tenant_id + customer_id
 ```
 
-Nếu chỉ dùng `customer_id` để lấy đơn, hai tenant có cùng mã khách hàng có thể bị trộn dữ liệu. Khóa ghép không chỉ là một chi tiết cú pháp; nó mô tả đủ định danh của quan hệ.
+If you only use `customer_id` to fetch orders, two tenants with the same customer ID could have their data mixed together. The composite key is not merely a syntactic detail; it expresses the complete identity of the relationship.
 
 ### 3.1. Schema
 
@@ -119,23 +119,23 @@ CREATE INDEX idx_order_customer
     ON purchase_order(tenant_id, customer_id);
 ```
 
-### 3.2. Dữ liệu phân biệt tenant
+### 3.2. Tenant-Distinguishing Data
 
 ```sql
 INSERT INTO tenant (id, name)
-VALUES (1, 'Cửa hàng A');
+VALUES (1, 'Store A');
 
 INSERT INTO tenant (id, name)
-VALUES (2, 'Cửa hàng B');
+VALUES (2, 'Store B');
 
 INSERT INTO customer (tenant_id, id, name)
-VALUES (1, 101, 'Linh tại A');
+VALUES (1, 101, 'Linh at A');
 
 INSERT INTO customer (tenant_id, id, name)
-VALUES (1, 102, 'An tại A');
+VALUES (1, 102, 'An at A');
 
 INSERT INTO customer (tenant_id, id, name)
-VALUES (2, 101, 'Linh tại B');
+VALUES (2, 101, 'Linh at B');
 
 INSERT INTO purchase_order (
     tenant_id, id, customer_id, total_amount
@@ -148,9 +148,9 @@ INSERT INTO purchase_order (
 VALUES (2, 1001, 101, 900.00);
 ```
 
-Cả hai tenant đều có khách hàng `101` và đơn `1001`, nhưng số tiền khác nhau. Dữ liệu này giúp phát hiện SQL con bỏ quên điều kiện tenant, thay vì để một fixture có ID duy nhất toàn hệ thống che lỗi.
+Both tenants have customer `101` and order `1001`, but with different amounts. This data helps catch a child SQL statement that omits the tenant condition, instead of letting a fixture with globally unique IDs hide the bug.
 
-## 4. Các JavaBean dùng trong ví dụ
+## 4. JavaBeans Used in the Example
 
 ### 4.1. Tenant
 
@@ -182,7 +182,7 @@ public class TenantView {
 }
 ```
 
-### 4.2. Đơn hàng
+### 4.2. Order
 
 ```java
 package com.example.customer;
@@ -214,7 +214,7 @@ public class OrderSummary {
 }
 ```
 
-### 4.3. Khách hàng
+### 4.3. Customer
 
 ```java
 package com.example.customer;
@@ -274,9 +274,9 @@ public class CustomerDetail {
 }
 ```
 
-Trong ví dụ, khóa cha dùng các kiểu bao để giá trị chưa có hoặc bị thiếu không tự biến thành số không. Collection được khởi tạo để có thể biểu diễn khách hàng chưa có đơn bằng một danh sách rỗng.
+In this example, parent keys use wrapper types so missing or absent values do not turn into zero. The collection is initialized so a customer without orders can be represented by an empty list.
 
-## 5. Mapper hoàn chỉnh: truyền một khóa và một cặp khóa
+## 5. Complete Mapper: Passing a Single Key and a Key Pair
 
 Interface:
 
@@ -364,39 +364,39 @@ XML:
 </mapper>
 ```
 
-Hai statement con được gọi theo ID từ resultMap. Không bắt buộc phải tạo thêm phương thức interface chỉ để MyBatis tham chiếu chúng trong cấu hình này.
+Both child statements are invoked by ID from the resultMap. It is not mandatory to add interface methods just for MyBatis to reference them in this configuration.
 
-### Đường đi của khóa đơn
+### Path of the Single Key
 
-Với `selectTenant`:
+For `selectTenant`:
 
 ```text
-Cột tenant_id ở hàng cha
-        -> một giá trị Long
-        -> parameterType của selectTenant
-        -> điều kiện WHERE id = #{id}
+Column tenant_id in parent row
+        -> a Long value
+        -> parameterType of selectTenant
+        -> condition WHERE id = #{id}
 ```
 
-Với tham số scalar có TypeHandler phù hợp, placeholder dùng chính giá trị scalar đó. Tên `id` trong placeholder không phải một thuộc tính cần tìm trên đối tượng `Long`.
+With a scalar parameter that has an appropriate TypeHandler, the placeholder uses that scalar value directly. The name `id` in the placeholder is not a property looked up on the `Long` object.
 
-### Đường đi của khóa ghép
+### Path of the Composite Key
 
-Với `selectOrders`:
+For `selectOrders`:
 
 ```text
-Cột tenant_id    -> key tenantId trong Map tham số
-Cột customer_id  -> key customerId trong Map tham số
+Column tenant_id    -> key tenantId in parameter Map
+Column customer_id  -> key customerId in parameter Map
                           |
                           v
                 WHERE tenant_id = #{tenantId}
                   AND customer_id = #{customerId}
 ```
 
-Statement con khai báo `parameterType="map"` để mô tả rõ ngữ cảnh nhận hai giá trị trong ví dụ.
+The child statement declares `parameterType="map"` to explicitly indicate the context receiving two values in the example.
 
-## 6. Khi muốn dùng tên tham số rõ ràng cho cả khóa đơn
+## 6. When You Want Explicit Parameter Names Even for a Single Key
 
-Nếu muốn truy vấn tenant nhận một ngữ cảnh có key `tenantId` thay vì scalar, cũng có thể dùng dạng nhiều cột với chỉ một cặp:
+If you want the tenant query to receive a context with key `tenantId` instead of a scalar, you can also use the multi-column syntax with just one pair:
 
 ```xml
 <association property="tenant"
@@ -415,18 +415,18 @@ Nếu muốn truy vấn tenant nhận một ngữ cảnh có key `tenantId` thay
 </select>
 ```
 
-Hai cách đều có thể phù hợp, nhưng hợp đồng phải nhất quán:
+Either approach can be appropriate, but the contract must stay consistent:
 
-| Cách chuẩn bị | Hình dạng tham số dự kiến |
+| Preparation style | Expected parameter shape |
 | --- | --- |
-| `column="tenant_id"` với kiểu scalar phù hợp | Một giá trị đơn |
-| `column="{tenantId=tenant_id}"` với kiểu Map/bean phù hợp | Một đối tượng có key/thuộc tính `tenantId` |
+| `column="tenant_id"` with an appropriate scalar type | A single value |
+| `column="{tenantId=tenant_id}"` with an appropriate Map/bean type | An object having key/property `tenantId` |
 
-Không chọn `parameterType` một cách ngẫu nhiên chỉ để statement parse được. Hãy xác định rõ truy vấn con nhận một scalar hay một đối tượng mang nhiều thuộc tính.
+Do not pick `parameterType` arbitrarily just so the statement parses. Decide explicitly whether the child query receives a scalar or an object carrying multiple properties.
 
-## 7. Dùng DTO cho khóa ghép thay cho Map
+## 7. Using a DTO for a Composite Key Instead of a Map
 
-Một DTO giúp mô tả kiểu của từng thành phần khóa:
+A DTO documents the type of each key component:
 
 ```java
 package com.example.customer;
@@ -456,7 +456,7 @@ public class CustomerKey {
 }
 ```
 
-Collection có thể tham chiếu một statement khác:
+The collection can reference another statement:
 
 ```xml
 <collection property="orders"
@@ -465,7 +465,7 @@ Collection có thể tham chiếu một statement khác:
             fetchType="eager"/>
 ```
 
-Statement con:
+Child statement:
 
 ```xml
 <select id="selectOrdersByKey"
@@ -479,21 +479,21 @@ Statement con:
 </select>
 ```
 
-MyBatis có thể tạo đối tượng tham số phù hợp rồi gán các giá trị theo tên thuộc tính ở phía trái của chuỗi `column`.
+MyBatis can instantiate the appropriate parameter object and assign values according to the property names on the left-hand side of the `column` string.
 
-Với cơ chế chuẩn bị composite parameter như ví dụ, hãy dùng một kiểu có thể được ObjectFactory tạo và có các thuộc tính nhận giá trị phù hợp. Đừng thay DTO bằng một record hoặc một kiểu bất biến không có đường khởi tạo tương ứng rồi mặc định nó vẫn được điền như JavaBean.
+With this composite parameter preparation mechanism, use a type that can be instantiated by `ObjectFactory` and has matching writable properties. Do not replace the DTO with a record or an immutable type lacking a matching construction path and expect it to still be populated like a JavaBean.
 
-Lợi ích của DTO:
+Benefits of a DTO:
 
-- Tên thuộc tính thể hiện hợp đồng rõ hơn key chuỗi tùy ý.
-- Kiểu `Long` của từng thành phần có thể được dùng khi đọc dữ liệu.
-- Có thể tái sử dụng ở những lời gọi trực tiếp cần cùng định danh.
+- Property names express the contract more clearly than arbitrary string keys.
+- Each component's `Long` type is preserved when reading data.
+- It can be reused in direct calls needing the same identifier.
 
-Map vẫn phù hợp với cấu hình nhỏ hoặc khi không cần tạo thêm kiểu riêng. Chọn theo độ rõ của hợp đồng, không chỉ theo số dòng mã ít hơn.
+A Map remains suitable for small configurations or when a dedicated type is unnecessary. Choose based on contract clarity rather than just fewer lines of code.
 
-## 8. Tên nguồn là nhãn cột, không phải biểu thức SQL
+## 8. Source Names Are Column Labels, Not SQL Expressions
 
-Trong truy vấn cha:
+In the parent query:
 
 ```sql
 SELECT c.tenant_id AS tenant_id,
@@ -501,76 +501,76 @@ SELECT c.tenant_id AS tenant_id,
 FROM customer c;
 ```
 
-cấu hình đúng theo các nhãn đã trả là:
+the configuration matching the returned labels is:
 
 ```xml
 column="{tenantId=tenant_id,customerId=customer_id}"
 ```
 
-Không dùng:
+Do not use:
 
 ```xml
 column="{tenantId=c.tenant_id,customerId=c.id}"
 ```
 
-với ý định tham chiếu lại biểu thức SQL. MyBatis đọc từ ResultSet, không gửi hai biểu thức `c.tenant_id`, `c.id` đó thành một truy vấn mới.
+intending to re-reference SQL expressions. MyBatis reads from the ResultSet; it does not send those two expressions `c.tenant_id` and `c.id` into a new query.
 
-Cũng không dùng tên thuộc tính Java của đối tượng cha ở phía nguồn nếu SQL không có nhãn tương ứng.
+Nor should you use Java property names of the parent object on the source side if the SQL has no matching label.
 
-Nếu đổi alias `customer_id` thành `customer_key`, cần cập nhật mọi nơi đọc nhãn ấy, gồm mapping thuộc tính cha và cấu hình truyền khóa con. SQL có thể vẫn chạy dù đường truyền khóa đã bị lệch.
+If you rename alias `customer_id` to `customer_key`, you must update every place reading that label, including parent property mappings and child key-passing configurations. The SQL might still run even after key passing has gone out of sync.
 
-`mapUnderscoreToCamelCase` không tự viết lại các cặp trong thuộc tính `column` tường minh. Hãy giữ tên tham số và tên cột rõ ràng ở đúng hai phía.
+`mapUnderscoreToCamelCase` does not automatically rewrite pairs inside an explicit `column` attribute. Keep parameter names and column names explicit on both sides.
 
-## 9. `@Param` của phương thức cha không tự truyền sang statement con
+## 9. Parent Method `@Param` Does Not Automatically Propagate to Child Statements
 
-Phương thức gốc có:
+The root method has:
 
 ```java
 List<CustomerDetail> findByTenant(@Param("tenantId") Long tenantId);
 ```
 
-Tên `tenantId` này phục vụ statement `findByTenant`.
+This `tenantId` name serves the `findByTenant` statement.
 
-Nested select không mặc định nhận nguyên bộ đối số của phương thức cha. Nó chuẩn bị tham số từ hàng ResultSet theo cấu hình `column`.
+Nested select does not receive the parent method's full argument set by default. It prepares parameters from the ResultSet row according to the `column` configuration.
 
-Vì vậy, dù phương thức cha có đúng tenant trong đầu vào, query cha vẫn phải trả cột cần thiết nếu nested select dùng cột đó để chuẩn bị khóa.
+Therefore, even though the parent method already receives the tenant in its input, the parent query must still return the needed column if the nested select uses that column to prepare keys.
 
-Tương tự, tên phía trái trong:
+Similarly, the left-hand names in:
 
 ```xml
 column="{tenantId=tenant_id,customerId=customer_id}"
 ```
 
-là tên mà statement con sử dụng. Chúng không được sinh ra chỉ vì một phương thức interface nào đó có `@Param` giống tên.
+are the names used by the child statement. They are not generated just because some interface method happens to have a `@Param` with the same name.
 
-Nếu statement con được gọi qua Mapper trực tiếp ở nơi khác, hãy giữ hợp đồng gọi trực tiếp nhất quán với ngữ cảnh mà nested select chuẩn bị. Đặc biệt, một lời gọi trực tiếp có thể dùng Map/DTO hoặc tham số đặt tên, trong khi nested select gọi statement theo ID mà không đi qua cùng bước xử lý annotation trên phương thức đó.
+If the child statement is also called directly via a Mapper elsewhere, keep the direct-call contract consistent with the context prepared by the nested select. In particular, a direct call may use a Map/DTO or named parameters, whereas a nested select invokes the statement by ID without going through the same method-annotation processing step.
 
-## 10. Xử lý thành phần khóa `NULL`
+## 10. Handling `NULL` Key Components
 
-### 10.1. Khóa đơn null
+### 10.1. Null Single Key
 
-Khi giá trị khóa đơn nguồn là SQL `NULL`, MyBatis không có một khóa có giá trị để nạp quan hệ theo đường đó; nested query có thể được bỏ qua theo cơ chế chuẩn bị tham số.
+When a single source key value is SQL `NULL`, MyBatis has no non-null key to load the relationship along that path; the nested query may be skipped depending on parameter preparation.
 
-Hình dạng cuối cùng của thuộc tính còn phụ thuộc mô hình và mapping: một association có thể giữ `null`, còn collection đã được khởi tạo có thể giữ rỗng. Hãy kiểm thử đúng hợp đồng bạn muốn trả.
+The final shape of the property also depends on the model and mapping: an association may stay `null`, while an initialized collection may stay empty. Test the exact contract you intend to return.
 
-### 10.2. Khóa ghép không được xem là hợp lệ chỉ vì có một phần
+### 10.2. A Composite Key Must Not Be Treated as Valid When Only Partial
 
-Với composite parameter, không nên giả định MyBatis chỉ gọi truy vấn con khi **mọi** thành phần đều khác null. Cơ chế chuẩn bị tham số có thể giữ một đối tượng tham số khi đã có ít nhất một giá trị nguồn, dù thành phần khác null.
+With composite parameters, do not assume MyBatis only invokes the child query when **all** components are non-null. Parameter preparation may retain a parameter object whenever at least one source value is present, even if another component is null.
 
-Ví dụ:
+For example:
 
 ```text
 tenantId = null
 customerId = 101
 ```
 
-không phải một khóa đầy đủ trong schema mẫu. Nếu đây là quan hệ bắt buộc, projection và dữ liệu phải bảo đảm đủ cả hai giá trị.
+is not a complete key in the sample schema. If this is a required relationship, the projection and data must guarantee both values are present.
 
-Các khóa của bảng mẫu đều `NOT NULL`, nên query cha trực tiếp từ bảng customer có nguồn đầy đủ. Nếu khóa đến từ `LEFT JOIN` hoặc biểu thức tùy chọn, cần thiết kế rõ ý nghĩa của trường hợp thiếu một phần.
+The keys in the sample tables are all `NOT NULL`, so a parent query directly on the customer table has complete sources. If a key comes from a `LEFT JOIN` or an optional expression, explicitly design the semantics for a partially missing key.
 
-### 10.3. Không bỏ điều kiện khóa bằng SQL động
+### 10.3. Do Not Drop Key Conditions with Dynamic SQL
 
-Một cách viết nguy hiểm về tính đúng đắn là:
+A dangerous pattern for correctness is:
 
 ```xml
 WHERE customer_id = #{customerId}
@@ -579,83 +579,83 @@ WHERE customer_id = #{customerId}
 </if>
 ```
 
-Nếu tenant bị thiếu do lỗi projection, query bỗng mở rộng sang nhiều tenant.
+If tenant is missing due to a projection bug, the query suddenly widens across multiple tenants.
 
-Trong một quan hệ định danh bằng cặp khóa bắt buộc, hãy giữ đủ các điều kiện:
+In a relationship identified by a mandatory key pair, keep all required conditions:
 
 ```sql
 WHERE tenant_id = #{tenantId}
   AND customer_id = #{customerId}
 ```
 
-và xác định chính sách phát hiện đầu vào/nguồn không hợp lệ. Không dùng việc thiếu một phần khóa như tín hiệu tự động bỏ ràng buộc truy vấn.
+and define a policy for detecting invalid inputs/sources. Do not treat a missing key part as an automatic signal to drop a query constraint.
 
-Các kiểu bao trong DTO khóa giúp không nhầm một thành phần chưa được gán với giá trị `0` hợp lệ hoặc một giá trị mặc định khác.
+Using wrapper types in key DTOs prevents confusing an unassigned component with a valid `0` or another default value.
 
-## 11. Khóa ghép phải đầy đủ ở cả schema, SQL và mapping
+## 11. Composite Keys Must Be Complete Across Schema, SQL, and Mapping
 
-Tính đúng đắn cần được duy trì đồng thời:
+Correctness must be maintained simultaneously:
 
 ```text
 Schema:
     PRIMARY KEY (tenant_id, id)
     FOREIGN KEY (tenant_id, customer_id)
 
-Projection cha:
-    có tenant_id và customer_id
+Parent projection:
+    includes tenant_id and customer_id
 
-Chuỗi column:
-    truyền cả tenantId và customerId
+column string:
+    passes both tenantId and customerId
 
-SQL con:
-    lọc theo cả tenant_id và customer_id
+Child SQL:
+    filters by both tenant_id and customer_id
 ```
 
-Nếu một tầng bỏ một thành phần, các tầng còn lại không tự sửa được.
+If any layer drops a component, the remaining layers cannot fix it automatically.
 
-Ví dụ, truyền đúng Map có hai key nhưng SQL con chỉ có:
+For instance, passing a Map with both keys while the child SQL only has:
 
 ```sql
 WHERE customer_id = #{customerId}
 ```
 
-thì tenant trong Map không được sử dụng. Mapper có thể chạy thành công nhưng trả đơn của nhiều khách hàng khác nhau về cùng collection.
+means the tenant in the Map goes unused. The Mapper may run without error while returning orders from different customers into the same collection.
 
-Ngược lại, SQL con có đủ placeholder nhưng query cha không trả đúng cột nguồn vẫn có thể nhận tham số thiếu hoặc sai.
+Conversely, child SQL with all placeholders can still receive missing or wrong parameters if the parent query fails to return the right source columns.
 
-Đừng ghép khóa thành một chuỗi như `1:101` chỉ để truyền qua một cột nếu hai thành phần có kiểu và ý nghĩa riêng. Cú pháp composite column giữ hợp đồng rõ hơn, tránh phải tự tách và ép kiểu không cần thiết.
+Do not concatenate keys into a single string like `1:101` just to pass them through one column when the two components have distinct types and meanings. Composite column syntax keeps the contract clearer and avoids unnecessary splitting and casting.
 
-## 12. Chi phí truy vấn, cache và lazy loading
+## 12. Query Cost, Caching, and Lazy Loading
 
-Truyền khóa đúng không đồng nghĩa cách đọc đã tối ưu.
+Passing keys accurately does not mean the read path is optimal.
 
-Với nhiều khách hàng, nested query đơn hàng có thể tạo một truy vấn cho mỗi khách hàng. Quan hệ tenant có thể dùng lại cùng khóa trong một phiên, nhưng số lần thực thi thực tế còn phụ thuộc cache, cấu hình và vòng đời phiên.
+With many customers, the nested order query can emit one query per customer. The tenant relationship may reuse the same key within a session, but actual execution counts depend on caching, configuration, and session lifecycle.
 
-Không dùng cache như một lý do bỏ kiểm tra N+1. Cần quan sát các khóa phân biệt và cả trạng thái cache lạnh khi đánh giá đường đọc.
+Do not use caching as an excuse to skip checking for N+1. Observe distinct keys and cold-cache behavior when evaluating a read path.
 
-Nếu đặt `fetchType="lazy"`, tham số được chuẩn bị cho quan hệ vẫn cần đúng. Lazy loading chỉ thay thời điểm nạp; nó không bổ sung một thành phần khóa bị thiếu và không tự gom các khóa thành một câu `IN`.
+If `fetchType="lazy"` is set, the parameters prepared for the relationship still must be right. Lazy loading only changes when loading happens; it does not supply a missing key component and does not automatically group keys into an `IN` clause.
 
-Với dữ liệu nhiều, cân nhắc:
+For larger datasets, consider:
 
-- JOIN có mapping định danh phù hợp.
-- Lấy trang cha rồi nạp con theo lô.
-- Chỉ lấy một projection tổng hợp nếu không cần toàn bộ collection.
+- A JOIN with appropriate identity mappings.
+- Fetching a parent page and batch-loading children.
+- Fetching only an aggregate projection if the full collection is not needed.
 
-Nếu nạp theo lô trong mô hình khóa ghép, vẫn phải giữ đúng cặp. Một danh sách `customer_id` không kèm tenant có thể làm mất định danh mà cấu hình nested select đang bảo vệ.
+When batch-loading in a composite-key model, you must still preserve key pairs. A list of `customer_id` values without tenants can lose the identity protection that the nested select configuration provides.
 
-## 13. Phạm vi phiên và giao dịch
+## 13. Session Scope and Transactions
 
-Với eager loading, các query con được thực thi trong luồng nạp kết quả theo cấu hình. Với lazy loading, việc truy cập sau đó có thể cần tài nguyên phiên và cơ chế tích hợp phù hợp.
+With eager loading, child queries execute during the result-loading flow according to configuration. With lazy loading, subsequent access may require session resources and appropriate integration mechanisms.
 
-Khi dùng `SqlSession` trực tiếp, không đóng phiên rồi mặc định mọi quan hệ lazy chưa đọc vẫn có thể được nạp đúng ở bất kỳ đâu.
+When using `SqlSession` directly, do not close the session and assume unread lazy relationships can still load properly anywhere.
 
-Trong Spring Boot, Mapper cần tham gia đúng DataSource và transaction manager. Nếu nhiều query phải nhìn một trạng thái dữ liệu nhất quán, hãy xét ranh giới giao dịch và mức cô lập theo yêu cầu nghiệp vụ.
+In Spring Boot, Mappers must participate in the right DataSource and transaction manager. If multiple queries must observe a consistent data state, evaluate transaction boundaries and isolation levels according to business requirements.
 
-Cũng không nên chia sẻ một `SqlSession` thủ công giữa nhiều luồng để nạp các quan hệ song song. Vòng đời phiên cần được quản lý theo mô hình sử dụng MyBatis phù hợp.
+Nor should a manual `SqlSession` be shared across multiple threads to load relationships in parallel. Session lifecycles must be managed according to the appropriate MyBatis usage model.
 
-## 14. Kiểm thử bằng dữ liệu trùng ID giữa các phạm vi
+## 14. Testing with Colliding IDs Across Scopes
 
-Với fixture mẫu, phần xác nhận JUnit có thể là:
+With the sample fixture, JUnit assertions can be:
 
 ```java
 List<CustomerDetail> tenantA = mapper.findByTenant(1L);
@@ -665,7 +665,7 @@ CustomerDetail linhA = tenantA.get(0);
 assertEquals(Long.valueOf(1L), linhA.getTenantId());
 assertEquals(Long.valueOf(101L), linhA.getCustomerId());
 assertEquals(Long.valueOf(1L), linhA.getTenant().getId());
-assertEquals("Cửa hàng A", linhA.getTenant().getName());
+assertEquals("Store A", linhA.getTenant().getName());
 assertEquals(1, linhA.getOrders().size());
 assertEquals(
     0,
@@ -690,68 +690,68 @@ assertEquals(
 );
 ```
 
-Đoạn kiểm tra cần Mapper thật, fixture, JUnit, `BigDecimal` và vòng đời `SqlSession` hoặc ngữ cảnh Spring đã thiết lập. Việc kiểm tra theo vị trí dựa trên `ORDER BY c.id`.
+This test requires a real Mapper, the fixture, JUnit, `BigDecimal`, and an established `SqlSession` lifecycle or Spring context. Positional assertions rely on `ORDER BY c.id`.
 
-Chỉ kiểm tra `customerId == 101` hoặc `orderId == 1001` sẽ không đủ trong fixture này vì cả hai tenant đều có cùng những giá trị đó. Số tiền và tenant giúp xác nhận đúng quan hệ.
+Checking only `customerId == 101` or `orderId == 1001` would be insufficient in this fixture because both tenants share those values. The amounts and tenant verify the right relationship.
 
-Các ca nên thêm khi ứng dụng sử dụng:
+Additional cases worth adding as the application grows:
 
-- Query cha không có kết quả.
-- Khóa đơn trỏ tới quan hệ tùy chọn không hiện diện.
-- Một thành phần khóa ghép bị null do projection tùy chọn.
-- Alias cột nguồn được đổi có chủ đích.
-- Map và DTO khóa cho cùng một query, nếu cả hai cách được hỗ trợ.
-- Truy cập lazy trong phạm vi phiên phù hợp.
-- Số truy vấn theo số khóa phân biệt khi đánh giá hiệu năng.
+- Parent query returns no results.
+- Single key points to an absent optional relationship.
+- One composite key component is null due to an optional projection.
+- A source column alias is intentionally renamed.
+- Both Map and key DTO for the same query, if both are supported.
+- Lazy access within an appropriate session scope.
+- Query counts per distinct key when evaluating performance.
 
-Mock Mapper không chứng minh chuỗi `column` đã truyền đúng tham số. Kiểm thử tích hợp cần đi qua ResultSet cha và statement con thật.
+Mocking a Mapper does not prove the `column` string passes the right parameters. Integration tests must run through a real parent ResultSet and child statement.
 
-## 15. Các lỗi thường gặp
+## 15. Common Pitfalls
 
-| Hiện tượng | Cần kiểm tra |
+| Symptom | What to check |
 | --- | --- |
-| Query con không được nạp dù có quan hệ | Cột nguồn có giá trị không, alias có khớp không, fetch type và thời điểm truy cập |
-| Query con báo thiếu tham số | Tên phía trái trong composite column, parameterType và placeholder |
-| Nạp nhầm dữ liệu tenant khác | Có truyền và sử dụng đủ các thành phần khóa không? |
-| SQL có tên `c.id` nhưng MyBatis không đọc được nguồn | Phải dùng nhãn ResultSet, không dùng biểu thức bảng SQL trong chuỗi column |
-| DTO khóa không tạo hoặc không điền được | Constructor, setter và kiểu thuộc tính có phù hợp cơ chế tạo tham số không? |
-| Một phần khóa null làm query trả dữ liệu quá rộng | SQL động đang bỏ điều kiện bắt buộc |
-| Đổi tên `@Param` cha nhưng query con vẫn sai | Nested select có hợp đồng tham số riêng từ `column` |
-| Đọc một danh sách gây nhiều query | N+1 từ nested select; cần đánh giá chiến lược đọc |
+| Child query does not load even though the relationship exists | Does the source column have a value, do aliases match, fetch type, and timing of access |
+| Child query reports missing parameter | Left-hand names in composite column, parameterType, and placeholders |
+| Loads data from another tenant by mistake | Are all key components passed and used? |
+| SQL uses `c.id` but MyBatis fails to read source | Must use ResultSet labels, not SQL table expressions in the column string |
+| Key DTO cannot be created or populated | Do constructors, setters, and property types match parameter creation? |
+| Partial null key makes query return overly broad data | Dynamic SQL is dropping a mandatory condition |
+| Renamed parent `@Param` yet child query stays broken | Nested select has its own parameter contract from `column` |
+| Reading a list triggers many queries | N+1 from nested select; read strategy needs evaluation |
 
-Khi chẩn đoán, viết ra hai thứ riêng biệt:
+When diagnosing, write down two things separately:
 
 ```text
-Giá trị hàng cha:
+Parent row values:
     tenant_id = 1
     customer_id = 101
 
-Tham số query con mong đợi:
+Expected child query parameters:
     tenantId = 1
     customerId = 101
 ```
 
-Sau đó đối chiếu SQL con có thực sự dùng cả hai hay không. Không sửa cache hoặc TypeHandler trước khi biết đường truyền khóa đã đúng.
+Then verify whether the child SQL actually uses both. Do not tweak caches or TypeHandlers before knowing the key-passing path is right.
 
-## 16. Bài thực hành
+## 16. Practice Exercises
 
-1. Tạo schema và dữ liệu có ID khách hàng trùng giữa hai tenant.
-2. Nạp tenant bằng khóa đơn từ cột `tenant_id`.
-3. Nạp collection đơn bằng Map chứa cặp `tenantId`, `customerId`.
-4. Chuyển truy vấn đơn sang DTO `CustomerKey`, giữ kết quả không đổi.
-5. Cố ý bỏ điều kiện tenant trong một bản thử để giải thích dữ liệu sai sẽ xuất hiện như thế nào.
-6. Đổi một alias nguồn, cập nhật mapping và kiểm thử tương ứng.
-7. Ghi lại số query khi đọc nhiều khách hàng và đề xuất cách nạp theo lô nếu cần.
+1. Create the schema and data with colliding customer IDs between two tenants.
+2. Load the tenant using a single key from the `tenant_id` column.
+3. Load the orders collection using a Map containing `tenantId` and `customerId`.
+4. Switch the orders query to the `CustomerKey` DTO while keeping results unchanged.
+5. Intentionally omit the tenant condition in a trial run to explain how incorrect data surfaces.
+6. Rename a source alias and update the mapping and tests accordingly.
+7. Record query counts when reading multiple customers and propose a batch-loading approach if needed.
 
-Bạn hoàn thành bài khi phân biệt được cột nguồn, tên thuộc tính tham số, kiểu đối tượng tham số và điều kiện SQL sử dụng khóa.
+You have completed this lesson when you can distinguish source columns, parameter property names, parameter object types, and the SQL conditions that consume the keys.
 
-## 17. Các điểm cần ghi nhớ
+## 17. Key Takeaways
 
-- `column` của nested select đọc từ kết quả cha để chuẩn bị tham số cho statement con.
-- Với khóa ghép, dùng dạng `{tênThamSố=nhãnCột,...}` và giữ đủ các thành phần định danh.
-- Map hoặc DTO khóa cần phù hợp với `parameterType` và placeholder của query con.
-- Tên nguồn là nhãn ResultSet, không phải biểu thức SQL hay tên thuộc tính Java bất kỳ.
-- `@Param` của phương thức cha không tự truyền nguyên bộ đầu vào sang nested query.
-- Một phần khóa null không được biến thành lý do bỏ điều kiện bắt buộc.
-- Truyền khóa đúng vẫn cần kiểm soát N+1, vòng đời phiên và giao dịch.
-- Kiểm thử nên có ID trùng giữa các phạm vi để phát hiện việc thiếu thành phần khóa.
+- Nested select's `column` reads from the parent result to prepare parameters for the child statement.
+- For composite keys, use `{paramName=columnLabel,...}` and keep all identifying components intact.
+- Parameter Maps or key DTOs must match the child query's `parameterType` and placeholders.
+- Source names are ResultSet labels, not SQL expressions or arbitrary Java property names.
+- A parent method's `@Param` does not automatically forward the entire input to nested queries.
+- A partially null key must not become an excuse to drop mandatory conditions.
+- Passing keys accurately still requires controlling N+1, session lifecycles, and transactions.
+- Tests should include colliding IDs across scopes to detect missing key components.

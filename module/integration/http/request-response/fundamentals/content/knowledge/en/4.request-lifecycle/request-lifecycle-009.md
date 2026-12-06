@@ -1,100 +1,100 @@
-# Yêu cầu đi qua nhiều trung gian và ranh giới từng kết nối
+# Requests Passing Through Multiple Intermediaries and Per-Connection Boundaries
 
-Khi ứng dụng gọi `https://api.example.com/v1/orders`, ta thường nói ngắn gọn rằng **client gửi request đến server và nhận response**. Nhưng trong hệ thống thực tế, request có thể đi qua **forward proxy, CDN, WAF, load balancer, reverse proxy, API gateway** rồi mới đến ứng dụng. Mỗi thành phần có thể xác thực, phân tích, cache, chuyển tiếp, tạo lỗi hoặc kết thúc request ngay tại chỗ. Đặc biệt, **một chuỗi HTTP request–response ở tầng nghiệp vụ không đồng nghĩa một kết nối TCP hoặc QUIC chạy xuyên suốt từ client đến ứng dụng cuối**.
+When an application calls `https://api.example.com/v1/orders`, we often say briefly that **the client sends a request to the server and receives a response**. Yet in real-world systems, a request can traverse a **forward proxy, CDN, WAF, load balancer, reverse proxy, and API gateway** before reaching the application. Each component can authenticate, inspect, cache, forward, generate an error, or terminate the request on the spot. In particular, **one business-layer HTTP request–response chain does not mean a single TCP or QUIC connection runs end-to-end from the client to the final application**.
 
-Bài học này thuộc chương **Hành trình yêu cầu** của module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Nội dung tập trung vào cách một HTTP request–response đi qua nhiều hop, mối quan hệ giữa URL, method, status code, headers, body, HTTP version và những **ranh giới kết nối**. Từ đó, bạn sẽ phân biệt chính xác cache, redirect, content negotiation, lỗi truyền tải và nguồn phát sinh HTTP response trong kiến trúc nhiều trung gian.
+This lesson belongs to the **Request Lifecycle** chapter of module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. It focuses on how an HTTP request–response traverses multiple hops, the relationships among URLs, methods, status codes, headers, bodies, HTTP versions, and **connection boundaries**. From there, you will accurately distinguish caching, redirects, content negotiation, transport errors, and the origin of HTTP responses in multi-intermediary architectures.
 
-Sau bài này, bạn cần có thể:
+After this lesson, you should be able to:
 
-- Vẽ một luồng **client → proxy/CDN/WAF/gateway → origin**, phân biệt **hop** với **connection** và **HTTP exchange**.
-- Giải thích trường hợp **HTTPS/TLS kết thúc tại edge**, khi nào upstream được mã hóa lại và vì sao TLS client–edge không chứng minh TLS end-to-end đến application.
-- Phân biệt **end-to-end fields** với **hop-by-hop fields**, xử lý `Connection`, `Host`, `:authority`, `Via` và các forwarded headers.
-- Nhận diện **forward proxy, CONNECT tunnel, reverse proxy, load balancer, API gateway**, cache hit và redirect.
-- Giải thích HTTP/3 ở client–edge nhưng HTTP/2 hoặc HTTP/1.1 ở edge–origin; framing và pooling có thể khác tại từng hop.
-- Chẩn đoán nguồn của `407`, `421`, `502`, `503`, `504` và những lỗi **chưa hề có HTTP status**.
-- Dùng log, request ID, distributed tracing và `curl` để xác định request dừng ở hop nào trước khi quyết định retry.
+- Sketch a flow **client → proxy/CDN/WAF/gateway → origin**, distinguishing a **hop** from a **connection** and an **HTTP exchange**.
+- Explain cases where **HTTPS/TLS terminates at the edge**, when upstream is re-encrypted, and why client–edge TLS does not prove end-to-end TLS to the application.
+- Distinguish **end-to-end fields** from **hop-by-hop fields**, handling `Connection`, `Host`, `:authority`, `Via`, and forwarded headers.
+- Identify **forward proxies, CONNECT tunnels, reverse proxies, load balancers, API gateways**, cache hits, and redirects.
+- Explain HTTP/3 on client–edge alongside HTTP/2 or HTTP/1.1 on edge–origin; framing and pooling can differ at each hop.
+- Diagnose the source of `407`, `421`, `502`, `503`, `504`, and errors that **never produced an HTTP status**.
+- Use logs, request IDs, distributed tracing, and `curl` to identify which hop stopped a request before deciding to retry.
 
-## 1. Cùng một URL có thể đi qua nhiều hop
+## 1. The same URL can pass through multiple hops
 
-Giả sử ứng dụng gọi:
+Suppose an application calls:
 
 ```text
 GET https://api.example.com/v1/catalog?lang=vi
 Accept: application/json
 ```
 
-Một kiến trúc phổ biến có thể gồm:
+A common architecture may include:
 
 ```mermaid
 flowchart LR
     C["Client / browser"] -->|"Hop A: HTTPS, h3/QUIC"| E["CDN + WAF / edge"]
     E -->|"Hop B: HTTPS, h2/TCP"| G["API gateway / load balancer"]
-    G -->|"Hop C: HTTP/1.1 hoặc h2"| S["Application server"]
+    G -->|"Hop C: HTTP/1.1 or h2"| S["Application server"]
     S --> DB[("Database")]
-    E -. "Cache hit: response tại edge" .-> C
+    E -. "Cache hit: response at edge" .-> C
 ```
 
-Trong sơ đồ:
+In the diagram:
 
-1. **Client–edge** là một đường kết nối/transport với TLS và HTTP version được chọn cho hop đó.
-2. **Edge–gateway** có thể là **một connection khác**, với IP, TCP/QUIC, TLS session và HTTP version riêng.
-3. **Gateway–application** tiếp tục có connection khác, thậm chí không dùng TLS nếu chính sách nội bộ cho phép và môi trường bảo vệ phù hợp.
-4. **Database query** không phải một hop HTTP bắt buộc; nó là công việc backend do handler/service thực hiện.
-5. Khi **CDN cache hit**, edge có thể trả response mà **không tạo request mới tới gateway/app**.
-6. Nếu WAF hoặc gateway từ chối request, HTTP status nhận được ở client có thể do **trung gian** tạo chứ không phải controller.
+1. **Client–edge** is one connection/transport channel with TLS and an HTTP version chosen for that hop.
+2. **Edge–gateway** can be a **different connection**, with its own IP, TCP/QUIC, TLS session, and HTTP version.
+3. **Gateway–application** uses yet another connection, possibly even without TLS if internal policy permits and the environment is appropriately protected.
+4. **Database queries** are not mandatory HTTP hops; they are backend work performed by the handler/service.
+5. On a **CDN cache hit**, the edge can return a response **without issuing a new request to the gateway/app**.
+6. If the WAF or gateway rejects the request, the HTTP status the client receives is produced by an **intermediary**, not the controller.
 
-**Hop** trong bài này chỉ chặng truyền thông giữa hai thành phần liền kề. Một hop có thể có một **connection được giữ lâu và tái sử dụng cho nhiều requests**, hoặc có nhiều connections từ một pool. Một HTTP exchange ở client có thể kích hoạt các exchange khác nhau tại các hop upstream; quan hệ không nhất thiết 1:1 vì cache, retry, redirect nội bộ, request collapsing và fan-out.
+**Hop** in this lesson refers to a communication segment between two adjacent components. A hop may have a **long-lived connection reused across many requests**, or multiple connections from a pool. One client-side HTTP exchange can trigger different exchanges at upstream hops; the ratio is not necessarily 1:1 due to caching, retries, internal redirects, request collapsing, and fan-out.
 
-### 1.1. Bốn khái niệm phải tách riêng
+### 1.1. Four concepts to keep separate
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Origin logic** | Bộ ba scheme–host–port xác định đích HTTP của URL. | `https://api.example.com:443` |
-| **HTTP hop** | Chặng giao tiếp giữa các thành phần liên tiếp trong chuỗi. | Client → edge |
-| **Transport connection** | TCP hoặc QUIC connection giữa các endpoint vận chuyển. | TCP/TLS từ gateway đến app |
-| **HTTP exchange** | Một request và response gắn với ý nghĩa HTTP ở từng điểm xử lý. | `GET /v1/catalog`, response `200` |
+| **Logical origin** | The scheme–host–port tuple identifying the URL's HTTP target. | `https://api.example.com:443` |
+| **HTTP hop** | Communication leg between consecutive components in the chain. | Client → edge |
+| **Transport connection** | TCP or QUIC connection between transport endpoints. | TCP/TLS from gateway to app |
+| **HTTP exchange** | One request and response bound to HTTP semantics at a processing point. | `GET /v1/catalog`, response `200` |
 
-Path `/v1/catalog` và query `lang=vi` không làm origin khác đi. Ngược lại, đổi scheme, hostname hoặc port có thể đổi origin và điều kiện lựa chọn connection. **IP đích trên wire có thể là IP proxy hoặc CDN edge**, không nhất thiết là IP của application server.
+Path `/v1/catalog` and query `lang=vi` do not alter the origin. Conversely, changing scheme, hostname, or port can change the origin and connection selection conditions. **The destination IP on the wire may be a proxy or CDN edge IP**, not necessarily the application server's IP.
 
-**Địa chỉ `203.0.113.10`, `203.0.113.20` và `198.51.100.10` trong những ví dụ dưới đây là dải IP dành cho tài liệu, không phải hệ thống thực.**
+**Addresses `203.0.113.10`, `203.0.113.20`, and `198.51.100.10` in the examples below belong to documentation IP ranges, not real systems.**
 
-### 1.2. Không được suy “cứ có request là app nhận được”
+### 1.2. Never assume “every request reaches the app”
 
-Khi client thấy `HTTP 200`, có thể:
+When a client sees `HTTP 200`, it could be:
 
-- CDN trả cached representation mà backend không nhận request lần này.
-- API gateway xử lý một endpoint cục bộ như health check.
-- Reverse proxy trả static file và không đi vào app.
-- Application handler thật sự xử lý và tạo response.
+- The CDN returned a cached representation without the backend receiving a request this time.
+- The API gateway handled a local endpoint such as a health check.
+- The reverse proxy served a static file and never entered the app.
+- The application handler actually processed and built the response.
 
-Khi client thấy `403`, `429` hay `503`, response cũng có thể đến từ **WAF, rate limiter hoặc load balancer** trước app. Vì vậy muốn tìm nguyên nhân phải hỏi **hop nào thực sự nhận request và hop nào tạo response**.
+When a client sees `403`, `429`, or `503`, the response can likewise come from a **WAF, rate limiter, or load balancer** in front of the app. Therefore, to find the cause, ask **which hop actually received the request and which hop generated the response**.
 
-## 2. Trung gian HTTP gồm những loại nào?
+## 2. What types of HTTP intermediaries exist?
 
-Các thành phần dưới đây thường xuất hiện cùng nhau, nhưng không nên dùng các tên như đồng nghĩa.
+The components below often appear together, yet their names should not be used interchangeably.
 
-| Thành phần | Đặc trưng | Có thể đọc/chỉnh HTTP message? | Có thể trả response tại chỗ? |
+| Component | Defining characteristic | Can read/modify HTTP messages? | Can return responses directly? |
 | --- | --- | --- | --- |
-| **Forward proxy** | Client chủ động cấu hình để ra Internet qua một đại diện. | Có với HTTP ở proxy; HTTPS qua CONNECT tunnel thường không thấy nội dung TLS nếu không can thiệp TLS. | Có, ví dụ proxy auth hoặc policy. |
-| **Reverse proxy** | Đứng trước một hoặc nhiều origin; client thường coi là endpoint của dịch vụ. | Có khi proxy kết thúc HTTP/TLS tại hop. | Có, ví dụ cache, redirect, gateway error. |
-| **CDN edge** | Phân phối nội dung gần người dùng, tối ưu cache/routing. | Thường có tại HTTP layer khi được cấu hình làm edge HTTPS endpoint. | Có, nhất là cache hit/error. |
-| **WAF** | Kiểm tra lưu lượng theo rule bảo mật. | Có khi là thành phần xử lý request HTTP ở edge. | Có, thường trả block/challenge theo chính sách. |
-| **Layer-4 load balancer** | Chuyển tiếp theo IP/port và transport, có thể là TCP/UDP proxy hoặc packet forwarder. | Không nhất thiết đọc HTTP headers/body. | Thường tạo lỗi/tín hiệu ở transport hơn là HTTP response. |
-| **Layer-7 load balancer / API gateway** | Route theo host/path/method, auth, quota, rewrite, upstream pools. | Có. | Có. |
-| **Service mesh sidecar / ingress** | Thêm lớp routing, mTLS, retry/telemetry giữa services. | Có thể xử lý HTTP nếu thiết lập tại L7, hoặc vận chuyển L4. | Có, tùy proxy/mesh. |
-| **Origin application server** | Handler/controller và service nghiệp vụ. | Có. | Có. |
+| **Forward proxy** | Explicitly configured by client as an intermediary to reach the Internet. | Yes for plain HTTP at proxy; HTTPS via CONNECT tunnel normally hides TLS content unless TLS interception is used. | Yes, e.g., proxy auth or policy. |
+| **Reverse proxy** | Stands in front of one or more origins; clients usually treat it as the service endpoint. | Yes when terminating HTTP/TLS at the hop. | Yes, e.g., cache, redirects, gateway errors. |
+| **CDN edge** | Distributes content near users, optimizing caching/routing. | Often at the HTTP layer when configured as the edge HTTPS endpoint. | Yes, especially cache hits/errors. |
+| **WAF** | Inspects traffic against security rules. | Yes when acting as an edge HTTP request-processing component. | Yes, typically returning block/challenge responses per policy. |
+| **Layer-4 load balancer** | Forwards by IP/port and transport; may be a TCP/UDP proxy or packet forwarder. | Does not necessarily inspect HTTP headers/bodies. | More likely to generate transport errors/signals than HTTP responses. |
+| **Layer-7 load balancer / API gateway** | Routes by host/path/method, auth, quotas, rewrites, upstream pools. | Yes. | Yes. |
+| **Service mesh sidecar / ingress** | Adds routing, mTLS, retries/telemetry between services. | Can process HTTP if set up at L7, or transport at L4. | Yes, depending on proxy/mesh. |
+| **Origin application server** | Handler/controller and business service. | Yes. | Yes. |
 
-**Layer 4 vs Layer 7:** một L4 packet forwarder không tự có khả năng sửa `Host` hay cache HTTP response. Nhưng một L4 **TCP proxy** vẫn có thể tạo ranh giới connection riêng (client–LB và LB–server), dù nó không parse HTTP. Do đó **“load balancer” không đủ để kết luận TLS kết thúc hay kết nối có xuyên suốt**; cần biết chế độ cụ thể.
+**Layer 4 vs Layer 7:** an L4 packet forwarder cannot modify `Host` or cache HTTP responses on its own. However, an L4 **TCP proxy** can still create separate connection boundaries (client–LB and LB–server), even without parsing HTTP. Thus **“load balancer” alone is not enough to conclude TLS termination or an end-to-end connection**; you need to know the exact mode.
 
-### 2.1. Forward proxy: đại diện do client chọn
+### 2.1. Forward proxy: an agent chosen by the client
 
-Client trong mạng doanh nghiệp có thể cấu hình forward proxy:
+A client in a corporate network may configure a forward proxy:
 
 ```text
-Client  ── TCP tới proxy.internal:3128 ──> Forward proxy ──> Internet / origin
+Client  ── TCP to proxy.internal:3128 ──> Forward proxy ──> Internet / origin
 ```
 
-Với **HTTP (không TLS)** qua proxy HTTP/1.1, request-target có thể là **absolute-form**:
+For **HTTP (no TLS)** through an HTTP/1.1 proxy, the request-target may use **absolute-form**:
 
 ```http
 GET http://example.com/products?limit=5 HTTP/1.1
@@ -103,35 +103,35 @@ Accept: application/json
 
 ```
 
-Proxy dùng URL và policy để chọn origin và chuyển request. Đây khác với request trực tiếp đến origin thường dùng **origin-form** như `GET /products?limit=5 HTTP/1.1`. Client không thể giả định request line có định dạng giống nhau ở cả hai trường hợp.
+The proxy uses the URL and policy to pick the origin and forward the request. This differs from requests directly to an origin, which typically use **origin-form** such as `GET /products?limit=5 HTTP/1.1`. Clients cannot assume the request-line has the exact same format in both cases.
 
-Proxy có thể yêu cầu **proxy authentication** và trả `407 Proxy Authentication Required` với `Proxy-Authenticate`. Đây **khác** `401 Unauthorized` và `WWW-Authenticate` dùng cho authentication của tài nguyên HTTP theo ngữ nghĩa.
+The proxy may require **proxy authentication** and return `407 Proxy Authentication Required` with `Proxy-Authenticate`. This **differs from** `401 Unauthorized` and `WWW-Authenticate`, which semantically apply to HTTP resource authentication.
 
-### 2.2. Reverse proxy: đại diện phía server
+### 2.2. Reverse proxy: an agent on the server side
 
-Với reverse proxy, client thường không cấu hình “sử dụng proxy”; nó gọi URL dịch vụ như bình thường:
+With a reverse proxy, the client normally does not configure “use a proxy”; it calls the service URL as usual:
 
 ```text
 Client → https://api.example.com → Reverse proxy → app-node-2:8080
 ```
 
-Proxy có thể định tuyến request theo `Host`/`:authority`, path, API version, cookie hoặc trạng thái upstream. App server thấy request đã được proxy chuyển tiếp, không nhất thiết thấy TCP peer là IP client thật.
+The proxy can route requests by `Host`/`:authority`, path, API version, cookies, or upstream health. The app server sees the request forwarded by the proxy, not necessarily a TCP peer matching the real client IP.
 
-Các hành động của reverse proxy có thể gồm:
+Actions a reverse proxy may perform include:
 
-- **TLS termination** và tùy chọn tạo TLS connection mới đến upstream.
-- **Load balancing** và connection pooling tới app instances.
-- **Path rewrite** (ví dụ bỏ `/api` prefix) khi cấu hình.
-- **Caching**, response compression và cache revalidation.
-- **Rate limiting**, authentication hoặc WAF policy.
-- **Timeouts/retries** ở hop upstream theo điều kiện an toàn.
-- **Response rewriting**, thêm các headers như cache/security/correlation metadata.
+- **TLS termination** and optionally opening new TLS connections to upstream.
+- **Load balancing** and connection pooling to app instances.
+- **Path rewriting** (e.g., stripping an `/api` prefix) when configured.
+- **Caching**, response compression, and cache revalidation.
+- **Rate limiting**, authentication, or WAF policies.
+- **Timeouts/retries** on upstream hops under safe conditions.
+- **Response rewriting**, adding headers such as caching, security, or correlation metadata.
 
-Khi proxy rewrite path hoặc headers, request mà controller nhìn thấy **có thể khác byte request client đã tạo**, dù ý định HTTP vẫn cần được bảo toàn theo hợp đồng dịch vụ.
+When a proxy rewrites paths or headers, the request seen by the controller **may differ from the bytes the client created**, though HTTP intent should still be preserved per the service contract.
 
-### 2.3. CONNECT tunnel không giống reverse proxy giải mã HTTP
+### 2.3. A CONNECT tunnel is not an HTTP-decrypting reverse proxy
 
-Với HTTPS qua HTTP/1.1 forward proxy, client thường gửi:
+For HTTPS through an HTTP/1.1 forward proxy, the client typically sends:
 
 ```http
 CONNECT api.example.com:443 HTTP/1.1
@@ -139,7 +139,7 @@ Host: api.example.com:443
 
 ```
 
-Khi proxy cho phép và hoàn tất tunnel, nó trả một **2xx response cho CONNECT** (thường `200 Connection Established`), sau đó chuyển byte hai chiều. **TLS handshake với HTTPS origin** diễn ra qua tunnel. Trong mô hình tunnel thuần, proxy không thấy nội dung HTTP được TLS mã hóa bên trong (nhưng vẫn có metadata mạng/CONNECT).
+When the proxy allows and completes the tunnel, it returns a **2xx response to CONNECT** (usually `200 Connection Established`), then relays bytes bidirectionally. The **TLS handshake with the HTTPS origin** takes place through the tunnel. In a pure tunnel model, the proxy cannot see the TLS-encrypted HTTP content inside (though network/CONNECT metadata remains visible).
 
 ```mermaid
 sequenceDiagram
@@ -147,37 +147,38 @@ sequenceDiagram
     participant P as Forward proxy
     participant O as HTTPS origin
     C->>P: CONNECT api.example.com:443
-    P->>O: Thiết lập kết nối tới origin
+    P->>O: Establish connection to origin
     P-->>C: 200 Connection Established
-    Note over C,O: Kênh byte xuyên tunnel
-    C->>O: TLS handshake qua tunnel
-    O-->>C: TLS handshake, chứng chỉ
-    C->>O: HTTP request bên trong TLS
-    O-->>C: HTTP response bên trong TLS
+    Note over C,O: Byte channel through tunnel
+    C->>O: TLS handshake through tunnel
+    O-->>C: TLS handshake, certificate
+    C->>O: HTTP request inside TLS
+    O-->>C: HTTP response inside TLS
 ```
 
-**`200` cho CONNECT chỉ cho biết tunnel được thiết lập theo cơ chế proxy**, không phải `200 OK` của `GET /v1/orders` bên trong HTTPS. Nếu tổ chức dùng **TLS inspection / interception proxy**, thiết bị có thể kết thúc TLS client và tạo TLS upstream khác; khi ấy mô hình không còn là tunnel TLS xuyên proxy thuần, và phải xem chính sách trust/certificate được quản trị.
+**`200` for CONNECT only indicates the tunnel was established under proxy mechanics**, not `200 OK` for `GET /v1/orders` inside HTTPS. If an organization uses a **TLS inspection / interception proxy**, the appliance terminates client TLS and initiates a separate upstream TLS session; in that case it is no longer a pure pass-through TLS tunnel, and managed trust/certificate policies apply.
 
-Với HTTP/2 và các cơ chế proxy mới, CONNECT có biểu diễn và multiplexing khác theo giao thức; không lấy status-line văn bản trên làm “raw bytes” của HTTP/2/3.
-## 3. Mỗi hop có kết nối, TLS và HTTP version riêng
+With HTTP/2 and newer proxy mechanisms, CONNECT has different protocol representations and multiplexing; do not treat the text status-line above as “raw bytes” for HTTP/2/3.
 
-Một **reverse proxy xử lý HTTP ở tầng ứng dụng** thường nhận một HTTP exchange trên **downstream connection**, rồi tạo một exchange tương ứng trên **upstream connection** của nó. Hai connection này độc lập về lifecycle và không bắt buộc cùng transport hay HTTP version.
+## 3. Each hop has its own connection, TLS, and HTTP version
 
-Ví dụ:
+An **application-layer L7 reverse proxy** normally receives an HTTP exchange on a **downstream connection**, then creates a corresponding exchange on its **upstream connection**. These two connections have independent lifecycles and do not have to share transport or HTTP version.
 
-| Thuộc tính | Hop A: Client → CDN edge | Hop B: CDN → Gateway | Hop C: Gateway → App |
+Example:
+
+| Attribute | Hop A: Client → CDN edge | Hop B: CDN → Gateway | Hop C: Gateway → App |
 | --- | --- | --- | --- |
 | Transport | **QUIC/UDP:443** | **TCP:443** | **TCP:8080** |
 | HTTP version | **HTTP/3** (`h3`) | **HTTP/2** (`h2`) | **HTTP/1.1** |
-| TLS | TLS 1.3 tích hợp trong QUIC | TLS trên TCP | Không TLS trong ví dụ nội bộ |
-| Endpoint đích | Edge IP của CDN | Gateway upstream IP | App instance IP |
-| Cơ chế message framing | HEADERS/DATA trên QUIC stream | HTTP/2 frames trên TCP | HTTP/1.1 request-line/headers/body |
-| Reuse | QUIC connection/streams phía client | Pool h2 của CDN | Pool HTTP/1.1 của gateway |
-| Ai giữ connection? | Client và CDN | CDN và gateway | Gateway và app |
+| TLS | TLS 1.3 integrated into QUIC | TLS over TCP | No TLS in this internal example |
+| Target endpoint | CDN edge IP | Gateway upstream IP | App instance IP |
+| Message framing | HEADERS/DATA on QUIC stream | HTTP/2 frames over TCP | HTTP/1.1 request-line/headers/body |
+| Reuse | Client-side QUIC connection/streams | CDN h2 pool | Gateway HTTP/1.1 pool |
+| Who holds connection? | Client and CDN | CDN and gateway | Gateway and app |
 
-**Cả ba hop vẫn có thể phục vụ cùng một HTTPS URL logic**, nhưng **không có một TCP connection từ client tới app** trong cấu hình đó. Trong mô hình này, client thậm chí không dùng TCP ở hop đầu. HTTP/3 qua QUIC **không thể được biến đổi nguyên vẹn ở mức frame thành HTTP/2 qua TCP**: proxy phải hiểu các thông điệp HTTP, rồi biểu diễn lại đúng framing của hop tiếp theo.
+**All three hops can serve the same logical HTTPS URL**, yet **there is no single TCP connection from client to app** in that setup. Here, the client does not even use TCP on the first hop. HTTP/3 over QUIC **cannot be transformed raw frame-for-frame into HTTP/2 over TCP**: the proxy must understand the HTTP messages and re-encode them into the next hop's framing.
 
-Sơ đồ sau phân biệt **HTTP exchange logic** với **transport connections**:
+The diagram below distinguishes the **logical HTTP exchange** from **transport connections**:
 
 ```mermaid
 sequenceDiagram
@@ -194,86 +195,86 @@ sequenceDiagram
     A-->>G: HTTP/1.1 200 + JSON
     G-->>E: h2 :status 200 + DATA
     E-->>C: h3 :status 200 + DATA
-    Note over C,A: Mỗi hop xác định ranh giới response riêng
+    Note over C,A: Each hop defines its own response boundary
 ```
 
-**Lưu ý:** Một **L4 forwarder thực sự chuyển tiếp packet** có thể không phải điểm kết thúc HTTP hoặc TCP; không được lấy sơ đồ L7 trên gán cho mọi thiết bị mạng. Nếu muốn xác định ranh giới, hãy tìm chế độ packet forwarding, TCP proxy, TLS passthrough, TLS termination hoặc HTTP reverse proxy cụ thể.
+**Note:** A true **L4 packet forwarder** might not terminate HTTP or TCP; do not apply the L7 diagram above to every network device. To identify boundaries, check whether the mode is packet forwarding, TCP proxy, TLS passthrough, TLS termination, or HTTP reverse proxy.
 
-### 3.1. TLS termination và TLS re-encryption
+### 3.1. TLS termination and TLS re-encryption
 
-Khi client gửi `https://api.example.com` tới CDN:
+When a client sends `https://api.example.com` to a CDN:
 
-1. **Client–edge:** client thiết lập TLS với edge và kiểm tra chứng chỉ được chấp nhận cho hostname `api.example.com`.
-2. **Edge đọc HTTP:** trong vai trò TLS endpoint, edge có thể giải mã và áp các chính sách L7 như cache, WAF, routing.
-3. **Edge–gateway:** có thể dùng một TLS connection **mới** với danh tính upstream, SNI, ALPN và trust policy riêng.
-4. **Gateway–app:** có thể là plaintext HTTP trong một mạng được quản trị phù hợp, hoặc TLS/mTLS riêng.
+1. **Client–edge:** the client establishes TLS with the edge and validates an accepted certificate for hostname `api.example.com`.
+2. **Edge reads HTTP:** as the TLS endpoint, the edge can decrypt and enforce L7 policies like caching, WAF, and routing.
+3. **Edge–gateway:** can use a **new** TLS connection with its own upstream identity, SNI, ALPN, and trust policy.
+4. **Gateway–app:** may be plaintext HTTP inside an appropriately governed network, or use its own TLS/mTLS.
 
-Vì thế:
+Therefore:
 
-- **TLS giữa client và edge không đồng nghĩa TLS xuyên suốt tới app**. Đây là bảo mật theo từng hop trừ khi giao thức ứng dụng sử dụng thêm mã hóa end-to-end cho nội dung.
-- **“Re-encryption” không có nghĩa cùng một TLS session được tiếp tục**. Edge giải mã thông điệp được phép, sau đó gửi qua TLS session mới ở upstream.
-- Chứng chỉ `api.example.com` mà browser kiểm tra **khác** danh tính TLS của `gateway.internal` hay `app.internal` nếu upstream dùng tên và trust profile khác.
-- **mTLS** có thể được áp riêng cho edge–gateway/gateway–app; app không nên coi một header client tự đặt là bằng chứng mTLS.
+- **TLS between client and edge does not mean end-to-end TLS to the app**. It is hop-by-hop security unless the application protocol adds end-to-end content encryption.
+- **“Re-encryption” does not mean the same TLS session continues**. The edge decrypts permitted messages, then sends them over a fresh upstream TLS session.
+- The `api.example.com` certificate verified by the browser **differs** from the TLS identity of `gateway.internal` or `app.internal` when upstream uses different names and trust profiles.
+- **mTLS** can be applied separately on edge–gateway/gateway–app; the app must not treat a client-supplied header as proof of mTLS.
 
-Một trung gian **TLS passthrough** có thể chuyển dữ liệu TLS mà không nhìn được HTTP content, trong khi TLS-terminating reverse proxy có thể đọc và tạo response HTTP. Hai chế độ có ảnh hưởng lớn tới WAF, cache, tracing và policy.
+A **TLS passthrough** intermediary forwards TLS traffic without seeing HTTP content, whereas a TLS-terminating reverse proxy can read and generate HTTP responses. These two modes strongly impact WAF, caching, tracing, and policies.
 
-### 3.2. SNI, Host/:authority và địa chỉ IP không phải một thứ
+### 3.2. SNI, Host/:authority, and IP address are not the same thing
 
-Với một URL `https://api.example.com/v1/catalog`:
+For URL `https://api.example.com/v1/catalog`:
 
-| Trường dữ liệu | Ví dụ | Sử dụng tại đâu? |
+| Field | Example | Where is it used? |
 | --- | --- | --- |
-| **DNS lookup / IP đích** | `203.0.113.10` | Chọn endpoint mạng cho connection. |
-| **TLS SNI** | `api.example.com` | TLS endpoint chọn cấu hình/chứng chỉ phù hợp (khi được gửi). |
-| **HTTP/1.1 `Host`** | `Host: api.example.com` | Chọn HTTP authority/virtual host ở hop HTTP/1.1. |
-| **HTTP/2/3 `:authority`** | `:authority: api.example.com` | Biểu diễn authority trong request pseudo-headers. |
-| **Request path** | `/v1/catalog` | Router ứng dụng hoặc reverse proxy quyết định endpoint. |
+| **DNS lookup / target IP** | `203.0.113.10` | Selects the network endpoint for the connection. |
+| **TLS SNI** | `api.example.com` | TLS endpoint picks matching certificate/config (when sent). |
+| **HTTP/1.1 `Host`** | `Host: api.example.com` | Selects HTTP authority/virtual host on an HTTP/1.1 hop. |
+| **HTTP/2/3 `:authority`** | `:authority: api.example.com` | Represents authority in request pseudo-headers. |
+| **Request path** | `/v1/catalog` | Application router or reverse proxy selects endpoint. |
 
-Một IP có thể phục vụ nhiều origins. Proxy có thể kết nối upstream qua một IP/private hostname nhưng cần chuyển HTTP authority đúng để ứng dụng route hợp lệ; cách làm **phụ thuộc cấu hình và hợp đồng**.
+One IP can serve multiple origins. A proxy can connect upstream via an IP/private hostname while still forwarding the right HTTP authority so the app routes cleanly; how this works **depends on config and contract**.
 
-**Kiểm tra TLS hostname không được thay bằng việc “DNS đã trỏ đúng IP”.** SNI giúp chọn chứng chỉ, còn client kiểm tra danh tính theo HTTPS origin/đích kết nối đã được định nghĩa trong chính sách TLS. Nếu proxy thay `Host`/`:authority` hoặc origin đích sai, server có thể route nhầm tenant, trả `404`, `421 Misdirected Request` hoặc lỗi khác.
+**TLS hostname verification must not be replaced by “DNS pointed to the right IP”.** SNI helps pick a certificate, while the client verifies identity against the HTTPS origin/connection target defined in TLS policy. If a proxy rewrites `Host`/`:authority` or picks the wrong target origin, the server may route to the wrong tenant, return `404`, `421 Misdirected Request`, or fail.
 
-### 3.3. Một hop kết thúc response không có nghĩa mọi hop đóng connection
+### 3.3. One hop finishing a response does not mean all hops close connections
 
-Giả sử edge trả xong response `200` trên stream HTTP/3. QUIC connection phía client–edge có thể vẫn mở để dùng cho các requests tiếp theo. Đồng thời:
+Suppose the edge finishes returning a `200` response on an HTTP/3 stream. The client–edge QUIC connection can remain open for later requests. Simultaneously:
 
-- Edge–gateway TCP/TLS connection có thể vẫn mở trong upstream pool.
-- Gateway–app HTTP/1.1 connection có thể được reuse khi đã đọc đủ response và policy cho phép.
-- Gateway có thể đóng upstream connection do idle timeout, trong khi client–edge QUIC connection vẫn sống.
-- Một upstream có thể trả `Connection: close` khiến gateway đóng **hop đó**, không bắt buộc client–edge đóng.
+- The edge–gateway TCP/TLS connection can stay open in the upstream pool.
+- The gateway–app HTTP/1.1 connection can be reused if the full response was read and policy permits.
+- The gateway may close an upstream connection due to idle timeout while the client–edge QUIC connection remains alive.
+- An upstream may return `Connection: close`, making the gateway close **that hop**, without forcing client–edge to close.
 
-Mỗi hop có **pool, max connection age, idle timeout, flow control, keep-alive và lỗi** riêng. Tìm một HTTP status cuối ở client không cho biết các upstream sockets đã đóng hay vẫn được reuse.
+Each hop has its own **pool, max connection age, idle timeout, flow control, keep-alive, and errors**. Seeing a final HTTP status on the client does not tell you whether upstream sockets closed or were reused.
 
-### 3.4. Connection reuse và multiplexing không giữ nguyên qua từng hop
+### 3.4. Connection reuse and multiplexing are not preserved across hops
 
-Một connection HTTP/3 từ client tới edge có thể chở **nhiều QUIC streams** đồng thời. Edge có thể gom hoặc phân tán chúng thành:
+One HTTP/3 connection from client to edge can carry **multiple concurrent QUIC streams**. The edge can consolidate or fan them out into:
 
-- Một số HTTP/2 streams trên một upstream TCP connection.
-- Nhiều HTTP/1.1 connections đang phục vụ riêng từng request.
-- Không có upstream request nào, nếu edge trả cache hit hoặc block.
+- Several HTTP/2 streams on one upstream TCP connection.
+- Multiple HTTP/1.1 connections each serving one request.
+- Zero upstream requests, if the edge returns a cache hit or block.
 
-Do đó **ba requests trên một HTTP/3 connection không nhất thiết là ba requests trên một HTTP/1.1 socket** phía backend. Khi đo connection count/active streams hoặc khi debug pool exhaustion, cần đo **từng hop**.
+Thus **three requests on one HTTP/3 connection do not equal three requests on one HTTP/1.1 socket** at the backend. When measuring connection counts/active streams or debugging pool exhaustion, measure **per hop**.
 
-## 4. End-to-end semantics và hop-by-hop metadata
+## 4. End-to-end semantics and hop-by-hop metadata
 
-Nhiệm vụ của một HTTP intermediary là giữ ngữ nghĩa cần thiết của thông điệp, đồng thời xử lý những fields/thuộc tính chỉ áp dụng cho **kết nối hiện tại**. Sự khác biệt này đặc biệt quan trọng khi một request đi qua nhiều HTTP versions.
+An HTTP intermediary's job is to preserve essential message semantics while handling fields/properties that apply only to the **current connection**. This distinction becomes vital when a request crosses multiple HTTP versions.
 
-### 4.1. End-to-end nghĩa là gì?
+### 4.1. What does end-to-end mean?
 
-Những thông tin như `:method`/method, request target, response status, `Content-Type`, `Accept`, `ETag`, `Cache-Control` và semantics của body thường vẫn cần được truyền/diễn giải xuyên các hop HTTP, **trừ khi proxy có quyền thay đổi theo hợp đồng hoặc chính sách**.
+Information such as `:method`/method, request target, response status, `Content-Type`, `Accept`, `ETag`, `Cache-Control`, and body semantics normally must be preserved/interpreted across HTTP hops, **unless a proxy is authorized to alter them by contract or policy**.
 
-Tuy nhiên **end-to-end không có nghĩa tất cả byte header và framing bất biến**:
+However, **end-to-end does not mean all header bytes and framing stay immutable**:
 
-- Proxy HTTP/1.1 → HTTP/2 cần đổi **request-line/`Host`** thành pseudo-headers và binary frames.
-- Proxy có thể áp content coding, cache, header policy hoặc rewrite theo cấu hình, khi đó phải điều chỉnh metadata tương ứng.
-- Response status và body có thể được proxy **tạo mới** vì cache hit, redirect, auth hoặc upstream error.
-- Những field như `Via` được intermediary thêm để phản ánh việc chuyển tiếp.
+- An HTTP/1.1 → HTTP/2 proxy must convert **request-line/`Host`** into pseudo-headers and binary frames.
+- A proxy may apply content coding, caching, header policies, or rewrites per configuration, updating related metadata accordingly.
+- Response status and body can be **newly generated** by a proxy due to a cache hit, redirect, auth, or upstream error.
+- Fields like `Via` are added by intermediaries to reflect forwarding.
 
-Cần phân biệt **ngữ nghĩa HTTP của exchange** và **biểu diễn bằng bytes/frames trên từng connection**.
+Distinguish **the HTTP semantics of the exchange** from **the byte/frame representation on each connection**.
 
-### 4.2. Hop-by-hop fields trong HTTP/1.1
+### 4.2. Hop-by-hop fields in HTTP/1.1
 
-Một ví dụ HTTP/1.1 có thể chứa:
+An HTTP/1.1 message might contain:
 
 ```http
 GET /v1/catalog HTTP/1.1
@@ -283,24 +284,24 @@ Connection: keep-alive, X-Hop-Token
 X-Hop-Token: internal-value
 ```
 
-Trong HTTP/1.1, `Connection` là một field **connection-specific** và có thể **liệt kê tên các fields được chỉ định chỉ áp dụng cho connection hiện tại**. Intermediary khi forward cần xử lý `Connection` và **loại những fields được nêu ra** cùng các connection-specific fields liên quan theo giao thức, thay vì chuyển chúng nguyên xi tới hop kế tiếp. `X-Hop-Token` trong ví dụ chỉ minh họa một field do client đặt; **không sử dụng như thông tin bảo mật đáng tin cậy**.
+In HTTP/1.1, `Connection` is a **connection-specific** field that can **list names of fields designated to apply only to the current connection**. When forwarding, an intermediary must process `Connection` and **strip those named fields** along with related connection-specific fields per protocol rules, rather than forwarding them verbatim to the next hop. `X-Hop-Token` in the example merely illustrates a client-set field; **never use it as trusted security info**.
 
-Những tên thường thấy mang ngữ nghĩa hop-local hoặc bị hạn chế:
+Common names carrying hop-local semantics or restrictions:
 
-| Trường | Ý nghĩa/điều cần nhớ |
+| Field | Meaning / point to remember |
 | --- | --- |
-| `Connection` | HTTP/1.1 connection control, liệt kê connection options; không đưa nguyên sang HTTP/2/3. |
-| `Keep-Alive` | Thông tin persistence theo triển khai/HTTP/1.1; không được lẫn với TCP keepalive. |
-| `Proxy-Connection` | Field không chuẩn hóa phổ biến ở một số proxy legacy; không dựa vào nó làm contract. |
-| `Transfer-Encoding` | Framing transfer ở HTTP/1.1; intermediary có thể phải decode/re-frame, không chuyển nguyên chunk delimiters vào HTTP/2/3. |
-| `Upgrade` | Nằm trong cơ chế nâng cấp giao thức HTTP/1.1 cụ thể; không thay bằng ALPN h2/h3 trên connection đang tồn tại. |
-| `TE` | Khai báo về transfer codings/trailers theo quy tắc; có ngoại lệ hạn chế `TE: trailers` trong HTTP/2. |
+| `Connection` | HTTP/1.1 connection control listing connection options; never forward verbatim to HTTP/2/3. |
+| `Keep-Alive` | Implementation/HTTP/1.1 persistence hint; never confuse with TCP keepalive. |
+| `Proxy-Connection` | Non-standard field seen in some legacy proxies; do not rely on it as a contract. |
+| `Transfer-Encoding` | HTTP/1.1 transfer framing; intermediaries may decode/re-frame and must not forward raw chunk delimiters into HTTP/2/3. |
+| `Upgrade` | Part of specific HTTP/1.1 protocol upgrade mechanisms; does not switch to ALPN h2/h3 on an existing connection. |
+| `TE` | Declares transfer codings/trailers per rules; has a narrow exception `TE: trailers` in HTTP/2. |
 
-**HTTP/2 và HTTP/3 không cho phép chuyển nguyên `Connection` và nhiều connection-specific fields của HTTP/1.1.** Chúng dùng cơ chế binary framing và stream termination riêng. Intermediary phải tuân thủ quy tắc chuyển đổi và ngăn các field lỗi tạo khác biệt parsing giữa hops.
+**HTTP/2 and HTTP/3 forbid forwarding `Connection` and many HTTP/1.1 connection-specific fields verbatim.** They use their own binary framing and stream termination. Intermediaries must enforce translation rules and prevent malformed fields from creating parsing discrepancies across hops.
 
-### 4.3. Vì sao không chuyển nguyên `Transfer-Encoding: chunked` sang HTTP/2?
+### 4.3. Why not forward `Transfer-Encoding: chunked` verbatim to HTTP/2?
 
-Một HTTP/1.1 server có thể truyền response theo chunked:
+An HTTP/1.1 server might stream a chunked response:
 
 ```http
 HTTP/1.1 200 OK
@@ -313,29 +314,30 @@ hello
 
 ```
 
-Khi một L7 proxy chuyển message sang HTTP/2:
+When an L7 proxy translates the message to HTTP/2:
 
-1. Nó **parse** HTTP/1.1 chunked framing đúng quy tắc.
-2. Nó chuyển **content bytes** vào các **HTTP/2 DATA frames**; có thể dùng HEADERS và trailing HEADERS nếu thích hợp.
-3. Nó kết thúc stream bằng `END_STREAM` khi cần.
-4. Nó **không gửi raw chunk size lines** như `5` và `0` thành nội dung ứng dụng, và không giữ `Transfer-Encoding: chunked` như một header HTTP/2.
+1. It **parses** the HTTP/1.1 chunked framing per protocol rules.
+2. It places **content bytes** into **HTTP/2 DATA frames**; it may emit HEADERS and trailing HEADERS if applicable.
+3. It ends the stream with `END_STREAM` when complete.
+4. It **never sends raw chunk size lines** such as `5` and `0` as application content, and never keeps `Transfer-Encoding: chunked` as an HTTP/2 header.
 
-Tương tự, chuyển từ HTTP/2/3 về HTTP/1.1 đòi hỏi proxy chọn framing HTTP/1.1 phù hợp (`Content-Length` hợp lệ, chunked hoặc cơ chế khác theo chuẩn), chứ không đơn giản serialize binary frames thành chuỗi tùy tiện.
+Likewise, translating from HTTP/2/3 back to HTTP/1.1 requires the proxy to pick valid HTTP/1.1 framing (valid `Content-Length`, chunked, or another compliant option), rather than arbitrarily stringifying binary frames.
 
-### 4.4. `Content-Length` và sự nhất quán giữa hops
+### 4.4. `Content-Length` and cross-hop consistency
 
-`Content-Length`, khi được dùng hợp lệ, đếm **byte content** được trao đổi, không phải kích thước TCP packet, không đếm TLS overhead và không tương đương số ký tự Unicode.
+`Content-Length`, when validly used, counts exchanged **content bytes**, not TCP packet sizes, not TLS overhead, and not Unicode character counts.
 
-Intermediary có thể nén/giải nén, buffer/stream hoặc đổi framing. Khi body bytes bị biến đổi, `Content-Length` phải **được loại hoặc cập nhật đúng** theo representation sau biến đổi; không giữ độ dài cũ. Với HTTP/2/3, dù stream end đánh dấu kết thúc, `Content-Length` nếu hiện diện vẫn phải nhất quán với content thực.
+Intermediaries may compress/decompress, buffer/stream, or change framing. Whenever body bytes are transformed, `Content-Length` must **be removed or updated accurately** for the transformed representation; never keep a stale length. In HTTP/2/3, even though stream end marks completion, any `Content-Length` present must still match the actual content.
 
-Việc client và proxy không thống nhất cách đọc `Content-Length`/`Transfer-Encoding` là rủi ro lớn, có thể gây desynchronization hoặc HTTP request smuggling. Không cố “hỗ trợ càng nhiều định dạng lỗi càng tốt”; proxy và server cần parser nghiêm ngặt, giới hạn input và thống nhất ranh giới message.
-## 5. Thông tin client và URL thật khi đi qua proxy
+Disagreements between client and proxy over `Content-Length`/`Transfer-Encoding` pose a major risk of desynchronization or HTTP request smuggling. Never try to “be lenient on malformed messages”; proxies and servers require strict parsers, input limits, and consistent message boundaries.
 
-Một application server sau reverse proxy thường thấy **socket peer là proxy**, không phải địa chỉ IP người dùng cuối. Nó cũng có thể thấy scheme HTTP nội bộ mặc dù client ban đầu dùng HTTPS tới edge. Để truyền bối cảnh ban đầu, proxy có thể sử dụng các forwarded headers — nhưng **đây là dữ liệu cần kiểm soát nguồn tin cậy**, không phải bằng chứng bảo mật có sẵn.
+## 5. Real client info and URL when behind a proxy
 
-### 5.1. `Forwarded` và nhóm `X-Forwarded-*`
+An application server behind a reverse proxy usually sees the **socket peer as the proxy**, not the end user's IP address. It may also see an internal HTTP scheme even though the client initially used HTTPS to the edge. To convey the original context, proxies can use forwarded headers — but **this is data requiring trust-source controls**, not automatic security proof.
 
-Một HTTP request từ edge tới app có thể chứa:
+### 5.1. `Forwarded` and the `X-Forwarded-*` family
+
+An HTTP request from edge to app might include:
 
 ```http
 GET /v1/orders HTTP/1.1
@@ -348,90 +350,90 @@ X-Request-ID: req-7a1
 
 ```
 
-Giá trị trên chỉ là **ví dụ**, không phải một trace thật. Cần hiểu từng trường:
+These values are **illustrative only**, not a live trace. Understand each field:
 
-| Field | Ý định thường gặp | Điều phải kiểm tra |
+| Field | Common intent | What must be verified |
 | --- | --- | --- |
-| `Forwarded` | Field chuẩn hóa mô tả `for`, `by`, `host`, `proto` qua proxy hops. | Chuỗi proxies đáng tin, cú pháp và giới hạn của field. |
-| `X-Forwarded-For` | Danh sách địa chỉ ở các hop trước; các proxy có thể thêm địa chỉ mới. | Vị trí hop đáng tin, cách proxy thêm/ghi đè, spoofing. |
-| `X-Forwarded-Proto` | Scheme mà client đã dùng ở hop đầu đáng tin. | Chỉ tin khi proxy tin cậy kiểm soát giá trị. |
-| `X-Forwarded-Host` | Host/authority trước một lần rewrite bởi proxy. | Host validation để tránh poisoning hoặc redirect sai. |
-| `X-Real-IP` | Field không chuẩn hóa thường dùng để truyền một địa chỉ client. | Chính sách và nguồn tin cậy của reverse proxy. |
-| `X-Request-ID` | Correlation ID để tra log qua các hop. | Định dạng, độ dài, uniqueness, khả năng client tự đặt. |
+| `Forwarded` | Standardized field describing `for`, `by`, `host`, `proto` across proxy hops. | Trusted proxy chain, syntax, and field limits. |
+| `X-Forwarded-For` | List of addresses at preceding hops; proxies may append addresses. | Trusted hop position, how proxies append/overwrite, spoofing. |
+| `X-Forwarded-Proto` | Scheme used by client at the first trusted hop. | Trust only when controlled by trusted proxies. |
+| `X-Forwarded-Host` | Host/authority before a proxy rewrite. | Host validation to prevent poisoning or bad redirects. |
+| `X-Real-IP` | Non-standard field often carrying one client address. | Reverse proxy policy and trust source. |
+| `X-Request-ID` | Correlation ID for tracing logs across hops. | Format, length, uniqueness, whether client can spoof it. |
 
-**Không có quy tắc “phần tử đầu tiên của X-Forwarded-For luôn là IP client thật” đúng cho mọi hệ thống.** Client ác ý có thể gửi header `X-Forwarded-For` giả trước khi tới proxy. Nếu edge chỉ append mà backend tin phần đầu tiên một cách mù quáng, hệ thống có thể bị giả IP để vượt rate limit hoặc audit sai.
+**There is no rule that “the first item in X-Forwarded-For is always the real client IP” across all architectures.** A malicious client can send a fake `X-Forwarded-For` header before reaching the proxy. If the edge merely appends and the backend blindly trusts the first entry, attackers can spoof IPs to bypass rate limits or corrupt audit trails.
 
-Cấu hình an toàn cần xác định:
+Safe configuration requires defining:
 
-1. **Những proxy nào là trusted** (IP/range, network identity hoặc cơ chế đáng tin tương đương).
-2. **Proxy đầu tiên trong trust boundary** sẽ xóa/ghi đè các forwarded headers mà client không được phép cung cấp, hoặc chuẩn hóa theo chính sách.
-3. Các proxy tiếp theo thêm thông tin bằng **quy ước nhất quán** và bảo toàn tính xác thực của chuỗi hop.
-4. Backend chọn giá trị client IP/scheme/host **theo cấu hình trusted proxy hops**, không phải chỉ vì header tồn tại.
-5. Giới hạn kích thước/định dạng để tránh header bloat và injection.
+1. **Which proxies are trusted** (by IP/range, network identity, or equivalent trust mechanism).
+2. **The first proxy at the trust boundary** strips or overwrites untrusted client-supplied forwarded headers, or normalizes them per policy.
+3. Subsequent proxies append info using **consistent conventions** preserving hop-chain integrity.
+4. The backend picks client IP/scheme/host **according to configured trusted proxy hops**, not merely because a header exists.
+5. Size/format limits to prevent header bloat and injection.
 
-### 5.2. Vì sao ứng dụng tạo sai redirect sau proxy?
+### 5.2. Why do applications generate wrong redirects behind a proxy?
 
-Giả sử browser gửi:
+Suppose a browser requests:
 
 ```text
 https://shop.example.com/login
 ```
 
-Edge kết thúc TLS, sau đó forward nội bộ:
+The edge terminates TLS, then forwards internally:
 
 ```text
 Edge → http://app.internal:8080/login
 ```
 
-Nếu framework của app dựa vào **socket scheme nội bộ `http`** để tạo absolute redirect, nó có thể sinh:
+If the app's framework inspects the **internal socket scheme `http`** to build an absolute redirect, it may emit:
 
 ```http
 HTTP/1.1 302 Found
 Location: http://shop.example.com/login
 ```
 
-Đây có thể là redirect sai mong muốn vì client ban đầu dùng HTTPS. Một giải pháp là cấu hình framework nhận biết **trusted forwarded scheme/host** từ reverse proxy và tạo URL theo origin public đã được kiểm tra. **Không được sửa bằng cách tin vô điều kiện mọi `X-Forwarded-Proto` hoặc `X-Forwarded-Host` mà client gửi.**
+This can be an unintended redirect because the client originally used HTTPS. One solution is configuring the framework to recognize the **trusted forwarded scheme/host** from the reverse proxy and generate URLs using the validated public origin. **Never fix this by blindly trusting every client-sent `X-Forwarded-Proto` or `X-Forwarded-Host`.**
 
-Các lỗi cùng họ còn gồm:
+Related bugs in the same family include:
 
-- Cookie thiếu thuộc tính `Secure` vì app hiểu nhầm request là HTTP.
-- Redirect sang hostname nội bộ như `app.internal` do chọn sai authority.
-- Tạo link/hypermedia với port 8080 thay vì port public 443.
-- Xác định client IP sai khi rate limiting, audit hoặc phát hiện gian lận.
-- Phân tách tenant dựa trên host không được validate, gây truy cập dữ liệu chéo.
+- Cookies missing the `Secure` attribute because the app mistakenly thinks the request is HTTP.
+- Redirects pointing to an internal hostname like `app.internal` due to picking the wrong authority.
+- Generated links/hypermedia using port 8080 instead of public port 443.
+- Wrong client IP identified during rate limiting, auditing, or fraud detection.
+- Tenant isolation relying on an unvalidated host string, risking cross-tenant data access.
 
-### 5.3. `Host` và `:authority` phải được xử lý nghiêm ngặt
+### 5.3. `Host` and `:authority` must be handled strictly
 
-HTTP/1.1 dùng `Host`; HTTP/2 và HTTP/3 dùng `:authority` và pseudo-headers cho request target. Khi gateway chuyển giao thức, nó phải giữ ngữ nghĩa đích đúng và không chuyển tiếp các trường mâu thuẫn một cách mù quáng.
+HTTP/1.1 uses `Host`; HTTP/2 and HTTP/3 use `:authority` and pseudo-headers for the request target. When a gateway translates protocols, it must preserve the true target semantics and avoid blindly forwarding conflicting fields.
 
-Một app có nhiều tenants dựa trên hostname cần:
+A host-based multi-tenant app needs:
 
-- Danh sách host/origin được phục vụ hoặc chính sách xác nhận authority tương đương.
-- Phân tách tenant theo **danh tính đã xác thực và ràng buộc nghiệp vụ**, không chỉ dựa vào một chuỗi host tự khai.
-- Phân biệt TLS SNI, HTTP authority, upstream Host rewrite và tên server nội bộ.
-- Kiểm tra đầu vào path/URL được chuẩn hóa giữa edge và app.
+- An allowlist of served hosts/origins or equivalent authority-validation policy.
+- Tenant isolation based on **authenticated identity and business bindings**, not solely a self-declared host string.
+- Clear separation of TLS SNI, HTTP authority, upstream Host rewrites, and internal server names.
+- Consistent path/URL normalization between edge and app.
 
-Nếu một server nhận request cho authority không phù hợp với connection mà nó chấp nhận, `421 Misdirected Request` có thể liên quan. Status này **không phải** bằng chứng TCP/TLS hỏng; có thể là vấn đề routing, connection coalescing hoặc authority.
+If a server receives a request for an authority incompatible with the connection it accepted, `421 Misdirected Request` may apply. This status **is not** proof of broken TCP/TLS; it can stem from routing, connection coalescing, or authority issues.
 
-### 5.4. `Via` và các dấu vết trung gian
+### 5.4. `Via` and intermediary traces
 
-Các HTTP proxies có thể dùng `Via` để chỉ ra giao thức/đường chuyển tiếp, ví dụ biểu diễn minh họa:
+HTTP proxies may use `Via` to record forwarding protocols/paths, e.g., illustrative format:
 
 ```http
 Via: 1.1 edge.example.net, 2 gateway.example.net
 ```
 
-Field `Via` có ích khi kiểm tra hops và tránh vòng lặp forwarding, nhưng **không phải bằng chứng không thể giả mạo** và có thể bị kiểm soát/ẩn theo chính sách bảo mật. Một số hệ thống còn cung cấp header `Server-Timing`, `X-Request-ID` hoặc metadata riêng; không nên lấy một header không có chuẩn xác thực làm nguồn duy nhất để quyết định quyền truy cập.
+`Via` helps inspect hops and avoid forwarding loops, yet **it is not unforgeable security proof** and may be hidden/filtered by security policy. Some systems also add `Server-Timing`, `X-Request-ID`, or custom metadata; never rely on an unauthenticated header as the sole basis for access-control decisions.
 
-**Không phải mọi proxy được nhìn thấy trong công cụ mạng đều buộc hiển thị đầy đủ danh tính nội bộ trong response.** Việc quan sát đường đi nên kết hợp access log, trace và cấu hình ở những hop mà bạn có quyền truy cập.
+**Not every proxy visible in network tooling must expose its full internal identity in responses.** Observing the path should combine access logs, traces, and configs at hops you are authorized to inspect.
 
-## 6. Cache và redirect có thể cắt ngắn hoặc mở rộng hành trình
+## 6. Caching and redirects can shorten or lengthen the journey
 
-Với nhiều trung gian, một lần gọi HTTP từ client không nhất thiết tương ứng một lần gọi origin. Cache và redirect tạo khác biệt về **số hop**, **số exchange** và **phần nào thực sự sinh response**.
+With multiple intermediaries, one HTTP call from a client does not necessarily mean one call to the origin. Caching and redirects alter **hop counts**, **exchange counts**, and **which component actually generates the response**.
 
-### 6.1. Cache hit tại CDN: có response nhưng không có origin request
+### 6.1. Cache hit at CDN: a response with no origin request
 
-Giả sử client gọi:
+Suppose a client calls:
 
 ```http
 GET /v1/catalog?lang=vi HTTP/1.1
@@ -440,7 +442,7 @@ Accept: application/json
 Accept-Encoding: gzip
 ```
 
-Edge có cached representation còn fresh và được phép phục vụ. Khi đó:
+The edge holds a fresh cached representation permitted to be served. Then:
 
 ```mermaid
 sequenceDiagram
@@ -450,23 +452,23 @@ sequenceDiagram
     C->>E: GET /v1/catalog?lang=vi
     E->>E: Lookup cache key / freshness / Vary
     E-->>C: 200 OK + cached JSON
-    Note over E,O: Không tạo origin request mới trong cache hit này
+    Note over E,O: No new origin request on this cache hit
 ```
 
-Các tiêu chí có thể ảnh hưởng cache key và việc phục vụ:
+Criteria affecting the cache key and eligibility include:
 
-- URL (scheme/authority/path/query tùy cache policy).
-- Request method; GET/HEAD là trường hợp phổ biến có semantics cache liên quan.
-- Response `Cache-Control`, freshness, authorization-related rules và cache implementation.
-- `Vary` để phân biệt representation theo headers như `Accept-Encoding`, `Accept-Language`.
-- Cookie, authentication và chính sách CDN dành cho nội dung cá nhân.
-- `ETag` và `Last-Modified` khi cần revalidation.
+- URL (scheme/authority/path/query per cache policy).
+- Request method; GET/HEAD are the common cases with caching semantics.
+- Response `Cache-Control`, freshness, authorization-related rules, and cache implementation.
+- `Vary` to separate representations by headers like `Accept-Encoding`, `Accept-Language`.
+- Cookies, authentication, and CDN policies for personalized content.
+- `ETag` and `Last-Modified` when revalidation is needed.
 
-**Không tự cache response chứa dữ liệu cá nhân chỉ vì thấy `200 OK`.** `Cache-Control: private` hạn chế shared caching; `no-store` chỉ đạo không lưu theo ngữ nghĩa HTTP; các điều kiện của response có authorization hoặc những field liên quan có quy tắc riêng. Chính sách cache phải được kiểm tra theo chuẩn và hợp đồng bảo mật của API.
+**Never cache responses containing personal data just because you saw `200 OK`.** `Cache-Control: private` restricts shared caching; `no-store` forbids storage per HTTP semantics; responses with authorization or related fields have strict rules. Cache policies must be verified against standards and the API's security contract.
 
-### 6.2. Revalidation: edge có thể tự gọi origin
+### 6.2. Revalidation: the edge can call the origin itself
 
-Khi cached representation đã stale nhưng còn validator, edge có thể gửi conditional request upstream:
+When a cached representation is stale yet retains a validator, the edge can send a conditional request upstream:
 
 ```mermaid
 sequenceDiagram
@@ -474,32 +476,32 @@ sequenceDiagram
     participant E as CDN cache
     participant O as Origin
     C->>E: GET /v1/catalog
-    E->>E: Cache stale, có ETag "v7"
+    E->>E: Cache stale, has ETag "v7"
     E->>O: GET /v1/catalog + If-None-Match: "v7"
     O-->>E: 304 Not Modified + metadata
-    E->>E: Cập nhật metadata, dùng cached representation
-    E-->>C: 200 OK + representation từ cache
+    E->>E: Update metadata, use cached representation
+    E-->>C: 200 OK + representation from cache
 ```
 
-Trong ví dụ này, **origin trả `304` cho CDN**, nhưng **client có thể nhận `200` với representation** từ cache. Vì vậy status ở client **không nhất thiết trùng status ở upstream hop**. Trong một trường hợp khác, client trực tiếp gửi conditional request và nhận `304` theo semantics áp dụng.
+In this example, **the origin returned `304` to the CDN**, while **the client can receive `200` with the representation** from cache. Hence the client's status **need not match the upstream hop's status**. In another scenario, the client directly sends a conditional request and receives `304` per applicable semantics.
 
-Một số headers liên quan cache/diagnostics:
+Caching/diagnostic headers:
 
-| Header | Đọc như thế nào? |
+| Header | How to read it? |
 | --- | --- |
-| `Cache-Control` | Chính sách freshness, lưu trữ, revalidation và phạm vi cache. |
-| `ETag` | Validator để kiểm tra representation có thay đổi không. |
-| `Last-Modified` | Validator dựa trên thời điểm chỉnh sửa khi phù hợp. |
-| `Vary` | Request headers ảnh hưởng lựa chọn cached representation. |
-| `Age` | Thông tin tuổi ước tính của response qua cache theo quy tắc HTTP; không phải thời gian xử lý backend. |
-| `Cache-Status` | Khi proxy/cache triển khai, có thể cung cấp metadata về hit/miss/forwarding; cú pháp/giá trị tùy các cache thành phần. |
-| `Via` | Dấu vết chuyển tiếp ở HTTP proxies, không phải chỉ báo cache hit tự thân. |
+| `Cache-Control` | Policy for freshness, storage, revalidation, and cache scope. |
+| `ETag` | Validator to check whether the representation changed. |
+| `Last-Modified` | Modification-time validator where applicable. |
+| `Vary` | Request headers affecting selection of a cached representation. |
+| `Age` | Estimated age of the response in cache per HTTP rules; not backend processing time. |
+| `Cache-Status` | When implemented by proxy/cache, provides hit/miss/forwarding metadata; syntax/values depend on cache components. |
+| `Via` | HTTP proxy forwarding trail, not a cache-hit indicator by itself. |
 
-Đừng xem `X-Cache: HIT` hay header riêng của nhà cung cấp là chuẩn chung bắt buộc; dùng nó khi có tài liệu hệ thống cụ thể.
+Do not treat `X-Cache: HIT` or vendor-specific headers as universal mandatory standards; interpret them using system-specific documentation.
 
-### 6.3. Redirect tới URL khác không phải route nội bộ
+### 6.3. Redirect to another URL is not internal routing
 
-Một edge có thể trả:
+An edge may return:
 
 ```http
 HTTP/1.1 308 Permanent Redirect
@@ -507,35 +509,36 @@ Location: https://www.example.com/v1/catalog
 Content-Length: 0
 ```
 
-Client quyết định có theo redirect và phát request **mới** tới URL trong `Location`. Nếu origin đổi từ `api.example.com` sang `www.example.com`, có thể phải mở connection mới và xác thực hostname mới. Ngay cả khi CDN phục vụ cả hai hostname trên cùng IP, **không tự kết luận connection reuse hoặc coalescing luôn hợp lệ**.
+The client decides whether to follow the redirect and send a **new** request to the URL in `Location`. If the origin changes from `api.example.com` to `www.example.com`, it may need to open a new connection and validate the new hostname. Even if the CDN serves both hostnames on the same IP, **do not assume connection reuse or coalescing is always valid**.
 
-**Internal rewrite/route:** proxy đổi đường upstream hoặc path trước khi forward **trong cùng chuỗi xử lý**; client không nhận một status redirect chỉ vì proxy chọn app khác.
+**Internal rewrite/route:** the proxy modifies the upstream route or path before forwarding **within the same processing chain**; the client does not receive a redirect status just because the proxy picked another app.
 
-**HTTP redirect:** client **nhận `3xx + Location`** và có thể tạo exchange mới. Quy tắc giữ/chuyển method phụ thuộc status:
+**HTTP redirect:** the client **receives `3xx + Location`** and may start a new exchange. Rules for keeping/converting the method depend on the status:
 
-- `307`/`308` giữ method/body theo ngữ nghĩa redirect.
-- `303` thường khiến client dùng GET trong trường hợp liên quan.
-- `301`/`302` có lịch sử chuyển POST thành GET ở một số client; không coi mọi redirect là tương đương.
+- `307`/`308` preserve method/body per redirect semantics.
+- `303` typically causes the client to use GET in the corresponding case.
+- `301`/`302` have a history of converting POST to GET in some clients; do not treat all redirects as identical.
 
-Khi redirect sang origin khác, không forward `Authorization`/Cookie hoặc dữ liệu nhạy cảm sang đích mới một cách mù quáng.
+When redirecting to a different origin, never blindly forward `Authorization`/Cookies or sensitive data to the new target.
 
-### 6.4. Content negotiation có thể diễn ra tại edge hoặc origin
+### 6.4. Content negotiation can occur at the edge or origin
 
-Client gửi `Accept: application/json` và `Accept-Encoding: gzip, br`. Proxy hoặc origin có thể chọn representation/coding phù hợp. Nếu edge nén response thay origin, phải cập nhật `Content-Encoding`, byte length/framing, cache variants và metadata có liên quan. HTTP/2/HTTP/3 **HPACK/QPACK nén headers** không giống content coding như gzip/br.
+The client sends `Accept: application/json` and `Accept-Encoding: gzip, br`. Either the proxy or origin can select a matching representation/coding. If the edge compresses the response on the origin's behalf, it must update `Content-Encoding`, byte length/framing, cache variants, and related metadata. HTTP/2/HTTP/3 **HPACK/QPACK header compression** is different from content codings like gzip/br.
 
-Nếu origin trả `406 Not Acceptable` vì không có representation đáp ứng `Accept`, đó là **HTTP response** chứ không phải bằng chứng network path hỏng. Tương tự, `415 Unsupported Media Type` liên quan nội dung request không được chấp nhận; proxy có thể kiểm tra và trả lỗi sớm nếu policy yêu cầu.
-## 7. Request body và response body đi qua từng ranh giới
+If the origin returns `406 Not Acceptable` because no representation satisfies `Accept`, that is an **HTTP response**, not proof of a broken network path. Likewise, `415 Unsupported Media Type` concerns unsupported request content; a proxy may inspect and reject early if policy demands.
 
-Intermediary L7 có thể đọc request **sớm từ headers**, quyết định có forward không, rồi gửi body theo một trong hai mô hình:
+## 7. Request and response bodies crossing boundaries
 
-- **Buffering:** proxy đọc một phần hoặc toàn bộ body trước khi chuyển tiếp; giúp kiểm tra kích thước/chính sách, điều tiết upstream, nhưng tăng bộ nhớ/disk và latency.
-- **Streaming:** proxy forward dữ liệu khi nhận; giúp giảm độ trễ và bộ nhớ với payload lớn, nhưng phải quản lý backpressure, hủy giữa chừng và lỗi upstream.
+An L7 intermediary can inspect a request **as soon as headers arrive**, decide whether to forward, and then handle the body using one of two models:
 
-Hai mô hình không loại trừ nhau: proxy có thể buffer một lượng giới hạn rồi streaming, hoặc buffer requests nhưng stream responses.
+- **Buffering:** the proxy reads part or all of the body before forwarding; helps enforce size/policy checks and shield upstream, at the cost of memory/disk and latency.
+- **Streaming:** the proxy forwards data as it arrives; reduces latency and memory for large payloads, while requiring backpressure, mid-stream cancellation, and upstream error handling.
 
-### 7.1. Body không giữ nguyên ranh giới packet/chunk qua các hop
+The two models are not mutually exclusive: a proxy might buffer up to a limit and then stream, or buffer requests while streaming responses.
 
-Giả sử client upload JSON trên HTTP/3:
+### 7.1. Bodies do not preserve packet/chunk boundaries across hops
+
+Suppose a client uploads JSON over HTTP/3:
 
 ```text
 Client → Edge:
@@ -548,55 +551,55 @@ Gateway → App:
   HTTP/1.1 POST /v1/orders + Content-Length: N + N body bytes
 ```
 
-Request vẫn có method/path/content semantics tương ứng, nhưng **`DATA` frames, stream IDs, QUIC packet numbers, TCP segments và ranh giới chunk không giữ nguyên**. Proxy có thể thay cách chia nhỏ khi truyền; app không được suy “một lần đọc = một message/chunk client gửi”.
+The request keeps its method/path/content semantics, yet **`DATA` frames, stream IDs, QUIC packet numbers, TCP segments, and chunk boundaries are not preserved**. Proxies can re-split payloads in transit; the app must never assume “one read = one client message/chunk”.
 
-Trong một hop HTTP/1.1, `Transfer-Encoding: chunked` giúp đánh dấu body khi độ dài chưa biết; trong HTTP/2/3, framing được quyết định bởi frames và stream end. Nếu proxy giải nén hoặc biến đổi content vì một chức năng được cho phép, nó phải xử lý lại `Content-Encoding` và `Content-Length`/stream termination tương ứng.
+On an HTTP/1.1 hop, `Transfer-Encoding: chunked` delimits a body of unknown length; on HTTP/2/3, framing is defined by frames and stream termination. If a proxy decompresses or transforms content for an authorized feature, it must update `Content-Encoding` and `Content-Length`/stream termination accordingly.
 
-### 7.2. Backpressure có thể đi ngược qua các hop
+### 7.2. Backpressure can propagate backward across hops
 
-Giả sử app đang ghi file lên ổ đĩa chậm:
+Suppose an app writes an upload to a slow disk:
 
-1. App đọc request body chậm.
-2. Flow control/socket buffering của gateway–app làm gateway khó đẩy dữ liệu tiếp.
-3. Gateway giảm tốc đọc từ edge; edge có thể phải giữ buffer hoặc giảm tốc nhận từ client.
-4. Cuối cùng client có thể bị chặn khi upload dù network từ client tới edge không có packet loss.
+1. The app reads the request body slowly.
+2. Gateway–app flow control/socket buffering slows down the gateway pushing data.
+3. The gateway slows reading from the edge; the edge may fill buffers or throttle reading from the client.
+4. Eventually the client stalls while uploading even though the client–edge network has zero packet loss.
 
 ```mermaid
 flowchart LR
-    C["Client upload"] -->|"gửi nhanh"| E["Edge proxy"]
+    C["Client upload"] -->|"fast send"| E["Edge proxy"]
     E -->|"backpressure"| G["Gateway"]
-    G -->|"app đọc chậm"| A["Application"]
+    G -->|"app reads slowly"| A["Application"]
     A --> D[("Disk / database")]
-    A -. "áp lực tài nguyên" .-> G
-    G -. "giảm tốc / buffer" .-> E
-    E -. "giảm tốc gửi" .-> C
+    A -. "resource pressure" .-> G
+    G -. "slow down / buffer" .-> E
+    E -. "throttle sending" .-> C
 ```
 
-Đó là lý do phân tích **upload timeout** cần xem tốc độ đọc downstream, kích thước buffers, flow control, disk/DB và cấu hình proxy; không thể quy tất cả cho TCP connection đầu tiên.
+That is why investigating an **upload timeout** requires inspecting downstream read speed, buffer sizes, flow control, disk/DB, and proxy configs — you cannot blame everything on the first TCP connection.
 
-### 7.3. Response có thể bị cắt sau khi client đã thấy status
+### 7.3. A response can be truncated after the client already saw the status
 
-Ví dụ:
+Example:
 
 ```text
-App → Gateway: 200 OK, Content-Length: 100000, gửi 40000 byte
+App → Gateway: 200 OK, Content-Length: 100000, sent 40000 bytes
 App → Gateway: upstream connection reset
-Gateway → Edge: đã forward headers 200 + 40000 byte
-Edge → Client: nhận 200 nhưng body chỉ 40000/100000 byte
+Gateway → Edge: already forwarded 200 headers + 40000 bytes
+Edge → Client: received 200, yet body has only 40000/100000 bytes
 ```
 
-Nếu gateway đã chuyển **final response headers** cho client/edge, nó **không phải lúc nào cũng còn khả năng đổi status thành `502`** hợp lệ. Nó có thể phải đóng/reset downstream stream. Do đó:
+Once the gateway has forwarded **final response headers** to the client/edge, it **cannot always validly change the status to `502`**. It may have to close/reset the downstream stream. Therefore:
 
-- **`200 OK` không chứng minh đã nhận đủ body.**
-- Lỗi thực tế có thể là **truncated response** hoặc stream reset, không phải HTTP status mới.
-- Client phải đọc tới end marker phù hợp (`Content-Length`, chunked termination, `END_STREAM`, QUIC FIN) và kiểm tra độ dài nếu có.
-- Chẩn đoán cần biết hop nào đã nhận/gửi bao nhiêu byte, upstream reset ở đâu.
+- **`200 OK` does not prove the full body was received.**
+- The actual error may be a **truncated response** or stream reset, rather than a new HTTP status.
+- The client must read until the proper end marker (`Content-Length`, chunked termination, `END_STREAM`, QUIC FIN) and verify length if declared.
+- Diagnosis requires knowing which hop sent/received how many bytes and where the upstream reset happened.
 
-Với streaming response như SSE, việc một response tồn tại lâu chưa hoàn tất là bình thường; phân biệt **luồng được thiết kế mở** với **response download hữu hạn bị cắt**.
+For streaming responses like SSE, staying open long-term without finishing is normal; distinguish **intentionally open streams** from **truncated finite downloads**.
 
-### 7.4. `Expect: 100-continue` qua intermediaries
+### 7.4. `Expect: 100-continue` across intermediaries
 
-Một HTTP/1.1 client upload body lớn có thể gửi `Expect: 100-continue` và đợi `100 Continue` trước khi truyền body. Một proxy/gateway cũng có thể tham gia xử lý trạng thái 1xx tùy vai trò và quy tắc:
+An HTTP/1.1 client uploading a large body can send `Expect: 100-continue` and wait for `100 Continue` before sending the body. A proxy/gateway may also participate in handling 1xx states depending on its role and rules:
 
 ```mermaid
 sequenceDiagram
@@ -604,77 +607,77 @@ sequenceDiagram
     participant P as Proxy / gateway
     participant O as Origin
     C->>P: POST headers + Expect: 100-continue
-    P->>O: Forward headers nếu policy cho phép
-    O-->>P: 100 Continue (có thể)
-    P-->>C: 100 Continue theo cách xử lý phù hợp
+    P->>O: Forward headers if policy allows
+    O-->>P: 100 Continue (possibly)
+    P-->>C: 100 Continue per appropriate handling
     C->>P: Request body
     P->>O: Forward body
     O-->>P: 201 Created (final response)
     P-->>C: 201 Created
 ```
 
-Đây là **một nhánh minh họa**, không phải mọi proxy đều forward `100` nguyên vẹn hoặc chỉ gửi `100` sau khi origin gửi. Một thành phần có thể từ chối sớm bằng `401`/`413` hoặc một final response khác. **`100` không phải kết quả nghiệp vụ**; client vẫn cần final response.
+This is **one illustrative branch**; not every proxy forwards `100` verbatim or waits for the origin before replying `100`. A component may reject early with `401`/`413` or another final response. **`100` is not a business outcome**; the client still needs the final response.
 
-### 7.5. Trailers, informational responses và stream completion
+### 7.5. Trailers, informational responses, and stream completion
 
-HTTP/1.1 chunked có thể mang trailer fields sau chunk cuối; HTTP/2/3 dùng trailing HEADERS trong stream khi phù hợp. Intermediary có thể không hỗ trợ mọi trailer, hoặc có policy lọc các fields; **đừng thiết kế một quy trình an toàn dựa trên trailer chưa được toàn bộ chuỗi proxies hỗ trợ**.
+HTTP/1.1 chunked can carry trailer fields after the final chunk; HTTP/2/3 uses trailing HEADERS on the stream where applicable. Intermediaries may not support all trailers or may strip fields by policy; **do not design a critical workflow around trailers unless every proxy in the chain supports them**.
 
-`103 Early Hints` có thể đến trước final response, ví dụ edge hoặc origin muốn client preload tài nguyên liên quan. Khi client nhận `103`, nó **chưa hoàn tất HTTP exchange**. Tương tự, `100` không phải final response.
+`103 Early Hints` can arrive before the final response, e.g., when edge or origin tells the client to preload related resources. Receiving `103` **does not finish the HTTP exchange**. Similarly, `100` is not a final response.
 
-## 8. Lỗi ở hop nào: phân biệt status HTTP với lỗi kết nối
+## 8. Which hop failed: distinguishing HTTP statuses from connection errors
 
-Một chuỗi nhiều trung gian tạo nhiều điểm có thể lỗi. Phải hỏi **lỗi xảy ra trước khi có HTTP response, hay một intermediary đã tạo final response?**
+A multi-intermediary chain introduces many failure points. Always ask: **did the failure occur before an HTTP response existed, or did an intermediary generate a final response?**
 
-| Quan sát ở client | Tầng/hop cần điều tra | Không được kết luận vội |
+| Client observation | Layer/hop to investigate | What not to jump to concluding |
 | --- | --- | --- |
-| DNS không tìm được `api.example.com` | Resolver, DNS cache, endpoint selection | Origin đã trả `404` |
-| TLS handshake/certificate error với edge | Client–edge TLS/hostname/trust | App controller đã chạy |
-| QUIC timeout nhưng HTTP/2 fallback hoạt động | Client–edge UDP/QUIC, firewall, network policy | Toàn bộ API đã hỏng |
-| `407 Proxy Authentication Required` | Forward proxy và proxy credentials | Origin yêu cầu `401` |
-| `400 Bad Request` khi gửi headers không hợp lệ | Parser của edge/gateway/app | Business service đã xử lý |
-| `413 Content Too Large` | Request size limit tại edge/proxy/app | Body đã được app nhận đủ |
-| `421 Misdirected Request` | Authority/routing/coalescing trên connection | URL luôn là 404 |
-| `429 Too Many Requests` | Rate limit tại CDN/gateway/app | Bất kỳ request nào cũng nên retry ngay |
-| `502 Bad Gateway` | Proxy/gateway có lỗi hoặc response upstream không hợp lệ | App nhất thiết tự trả `502` |
-| `503 Service Unavailable` | Edge/gateway/origin overload, maintenance, không có healthy backend | Chắc chắn do code controller |
-| `504 Gateway Timeout` | Một gateway chờ upstream vượt giới hạn | Client timeout không có HTTP response cũng là 504 |
-| `200` rồi stream reset/body thiếu | Upstream/downstream truyền body hoặc framing | File/response đã hoàn chỉnh |
-| `304 Not Modified` | Cache validation | HTTP transport thất bại |
+| DNS cannot find `api.example.com` | Resolver, DNS cache, endpoint selection | Origin returned `404` |
+| TLS handshake/certificate error with edge | Client–edge TLS/hostname/trust | App controller ran |
+| QUIC times out while HTTP/2 fallback works | Client–edge UDP/QUIC, firewall, network policy | Entire API is down |
+| `407 Proxy Authentication Required` | Forward proxy and proxy credentials | Origin requires `401` |
+| `400 Bad Request` on invalid headers | Edge/gateway/app parser | Business service processed it |
+| `413 Content Too Large` | Request size limit at edge/proxy/app | App received the full body |
+| `421 Misdirected Request` | Authority/routing/coalescing on connection | URL is always 404 |
+| `429 Too Many Requests` | Rate limit at CDN/gateway/app | Every request should retry immediately |
+| `502 Bad Gateway` | Proxy/gateway error or invalid upstream response | App itself returned `502` |
+| `503 Service Unavailable` | Edge/gateway/origin overload, maintenance, no healthy backends | Definitely caused by controller code |
+| `504 Gateway Timeout` | A gateway timed out waiting on upstream | Client timeout without an HTTP response is also a 504 |
+| `200` followed by stream reset/missing body | Upstream/downstream body transmission or framing | File/response is complete |
+| `304 Not Modified` | Cache validation | HTTP transport failed |
 
-**`502`, `503` và `504` có ngữ nghĩa khác nhau:**
+**`502`, `503`, and `504` carry different semantics:**
 
-- **`502 Bad Gateway`:** gateway/proxy nhận được một phản hồi không hợp lệ hoặc gặp vấn đề khi đóng vai gateway đối với upstream theo ngữ nghĩa HTTP.
-- **`503 Service Unavailable`:** dịch vụ tạm thời không thể xử lý (quá tải/bảo trì hoặc lý do tương đương); có thể được một lớp proxy tạo khi không có upstream khả dụng.
-- **`504 Gateway Timeout`:** gateway/proxy không nhận được phản hồi kịp thời từ upstream khi cần thiết.
+- **`502 Bad Gateway`:** the gateway/proxy received an invalid response or encountered a gateway error toward upstream per HTTP semantics.
+- **`503 Service Unavailable`:** the service is temporarily unable to handle the request (overload/maintenance or equivalent); a proxy layer can generate it when no healthy upstream exists.
+- **`504 Gateway Timeout`:** the gateway/proxy did not receive a timely response from upstream when needed.
 
-Các triển khai có thể có cách ánh xạ lỗi upstream khác nhau; một upstream TCP reset có thể thành `502` nếu proxy chưa gửi headers, hoặc thành **downstream reset** nếu headers đã được forward. **Status ở client không chứng minh status ở origin giống hệt.**
+Implementations map upstream errors differently; an upstream TCP reset may become `502` if the proxy has not sent headers yet, or a **downstream reset** if headers were already forwarded. **The status at the client does not prove the origin returned the exact same status.**
 
-### 8.1. Một timeout có thể xảy ra ở nhiều vị trí
+### 8.1. A timeout can happen at multiple places
 
 ```text
-Client timeout:            10 giây
-Edge → Gateway timeout:     8 giây
-Gateway → App timeout:      5 giây
-App → DB timeout:           3 giây
+Client timeout:            10 seconds
+Edge → Gateway timeout:     8 seconds
+Gateway → App timeout:      5 seconds
+App → DB timeout:           3 seconds
 ```
 
-Các số liệu chỉ minh họa. Khi app–DB quá hạn, app có thể trả lỗi HTTP hoặc hủy request; gateway có thể tự timeout trước hoặc sau app; edge có thể trả `502`/`504`/`503` theo cấu hình; client cũng có thể dừng chờ **trước khi nhận bất kỳ response** nào.
+Numbers are illustrative. When app–DB times out, the app may return an HTTP error or abort; the gateway may time out before or after the app; the edge may return `502`/`504`/`503` per config; and the client may give up **before receiving any response**.
 
-Đừng suy mọi timeout là HTTP `504`. Nếu client-side deadline hết trước khi có response, **không có status HTTP do server tạo để đọc**. Khi proxy chủ động tạo `504`, đó mới là một HTTP response hợp lệ theo status.
+Never assume every timeout is HTTP `504`. If a client-side deadline expires before a response arrives, **there is no server-generated HTTP status to read**. Only when a proxy actively generates `504` is it a valid HTTP response status.
 
-### 8.2. Retry tại nhiều hop có thể làm tăng tải ngoài dự kiến
+### 8.2. Retrying at multiple hops can amplify load unexpectedly
 
-Giả sử:
+Suppose:
 
-- Client thử lại một GET tối đa **2 lần** sau lần gọi đầu.
-- Edge được phép thử lại request upstream tối đa **2 lần** sau lần đầu.
-- Gateway cũng thử upstream tối đa **2 lần** sau lần đầu.
+- Client retries a GET up to **2 times** after the initial call.
+- Edge is allowed to retry the upstream request up to **2 times** after the initial attempt.
+- Gateway also retries upstream up to **2 times** after the initial attempt.
 
-Trong trường hợp xấu nhất của ví dụ này, một ý định GET ở client có thể tạo **3 × 3 × 3 = 27 nỗ lực upstream** nếu mỗi lớp thực hiện đầy đủ số lần thử của mình. Đây là một minh họa về **retry amplification** — không phải công thức cố định cho mọi hệ thống.
+In the worst case of this example, one client GET intent can trigger **3 × 3 × 3 = 27 upstream attempts** if every layer exhausts its retries. This illustrates **retry amplification** — not a fixed formula for all systems.
 
-Chính sách production nên giới hạn **retry budget tổng, deadline, exponential backoff với jitter, số hop retry, loại lỗi và method**; không đơn giản bật retry ở mọi layer.
+Production policies should enforce **an overall retry budget, deadlines, exponential backoff with jitter, limits on which hops retry, error types, and HTTP methods**; never blindly enable retries at every layer.
 
-Với **POST/ PATCH thay đổi trạng thái**, rủi ro nghiêm trọng hơn:
+For state-changing **POST/PATCH**, the risk is even higher:
 
 ```mermaid
 sequenceDiagram
@@ -683,115 +686,116 @@ sequenceDiagram
     participant A as Application
     C->>G: POST /payments (Idempotency-Key: pay-42)
     G->>A: Forward POST
-    A->>A: Có thể đã commit giao dịch
-    A--xG: Mất response / upstream reset
-    Note over G,C: Gateway không biết chắc request đã được xử lý
-    G->>A: Retry chỉ nếu hợp đồng API cho phép
-    A-->>G: Kết quả từ idempotency store nếu được hỗ trợ
+    A->>A: Transaction may already have committed
+    A--xG: Lost response / upstream reset
+    Note over G,C: Gateway unsure if request was processed
+    G->>A: Retry only if API contract allows
+    A-->>G: Result from idempotency store if supported
     G-->>C: Response
 ```
 
-**Thêm `Idempotency-Key` ở một hop không tự tạo “exactly once”.** Server cần triển khai kho khóa/cơ chế atomic, phạm vi/TTL, xử lý concurrent duplicate và định nghĩa khi request body khác nhau nhưng dùng cùng key. Một proxy cũng cần bảo đảm chính sách retry không trái hợp đồng API. Khi không có idempotency, có thể phải trả lỗi cho caller và cung cấp cách truy vấn trạng thái.
+**Adding `Idempotency-Key` at one hop does not magically create “exactly once”.** The server must implement an atomic key store/mechanism, scope/TTL, concurrent duplicate handling, and rules for mismatched bodies reusing the same key. A proxy must also ensure its retry policy does not violate the API contract. Without idempotency, it may be safer to return an error to the caller and provide a status query.
 
-### 8.3. Một số mã không chuẩn của proxy
+### 8.3. Certain non-standard proxy codes
 
-Một số reverse proxies ghi một mã **`499`** trong **access log nội bộ** để biểu thị client đóng connection trước khi server/proxy hoàn thành. Đây **không phải HTTP status chuẩn phổ quát** và cũng không nhất thiết được gửi tới client. Không dùng mã log riêng của nhà cung cấp như một quy tắc HTTP chung.
+Some reverse proxies record **`499`** in **internal access logs** to indicate the client closed the connection before the server/proxy finished. This is **not a universal standard HTTP status** and is not necessarily sent to the client. Never treat vendor-specific log codes as general HTTP rules.
 
-Tương tự, một số platform ghi status từ **upstream** và status gửi **downstream** ở hai trường log khác nhau. Luôn xem ngữ cảnh và tên trường trước khi kết luận server nào đã phát response.
-## 9. Ranh giới tin cậy: dữ liệu nào đi qua proxy có thể sử dụng?
+Likewise, some platforms log **upstream** status and **downstream** status in two separate fields. Always check context and field names before concluding which server issued the response.
 
-Mọi HTTP request đều có thể chứa dữ liệu do **client tự gửi**, do **intermediary đáng tin** thêm vào, hoặc do một hop khác tạo ra. Không nên xem một header có mặt trong application là bằng chứng rằng giá trị đó đã được xác thực.
+## 9. Trust boundaries: which data passing through proxies can be used?
 
-### 9.1. Thiết lập trusted proxy boundary
+Every HTTP request may carry data sent by the **client itself**, added by a **trusted intermediary**, or inserted at another hop. Presence of a header inside the application is never proof that its value was authenticated.
 
-Một mô hình điển hình:
+### 9.1. Establishing a trusted proxy boundary
+
+A typical model:
 
 ```text
 Internet client (untrusted)
-  → Trusted ingress / edge (TLS endpoint, lọc headers không đáng tin)
-  → Trusted gateway (bổ sung forwarding context theo chính sách)
-  → Application (chỉ tin chuỗi proxies được cấu hình)
+  → Trusted ingress / edge (TLS endpoint, strips untrusted headers)
+  → Trusted gateway (adds forwarding context per policy)
+  → Application (trusts only configured proxy chain)
 ```
 
-Quy tắc thực hành:
+Practical rules:
 
-1. Xác định những proxy có thể tin cậy bằng địa chỉ/identity, route và cơ chế kiểm soát kết nối.
-2. Tại **trust boundary đầu tiên**, xóa hoặc ghi đè các forwarded headers không đáng tin do client tự cung cấp.
-3. Các hops sau phải tuân cùng chính sách append/overwrite, giới hạn độ dài và cú pháp.
-4. Backend chỉ dùng `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto` và `X-Forwarded-Host` nếu đã xác minh đúng nguồn tin cậy.
-5. Nếu edge xác thực người dùng và truyền identity cho app, cần xác thực **chính hop edge–app** và bảo vệ tính toàn vẹn của assertion; không chấp nhận một header `X-User-ID` tự khai từ Internet.
+1. Identify trusted proxies via IP/identity, routing, and connection controls.
+2. At the **first trust boundary**, strip or overwrite untrusted forwarded headers supplied by the client.
+3. Subsequent hops must follow the same append/overwrite policy, length limits, and syntax rules.
+4. The backend uses `Forwarded`, `X-Forwarded-For`, `X-Forwarded-Proto`, and `X-Forwarded-Host` only after verifying the trusted source.
+5. If the edge authenticates the user and passes identity to the app, authenticate the **edge–app hop itself** and protect the assertion's integrity; never accept a self-declared `X-User-ID` header from the Internet.
 
-Không có quy tắc “địa chỉ đầu tiên trong `X-Forwarded-For` chắc chắn là client IP” phù hợp mọi kiến trúc. Cấu hình sai có thể khiến rate limit, audit và phân quyền bị ảnh hưởng bởi IP giả.
+There is no universal rule that “the first address in `X-Forwarded-For` is definitely the client IP”. Misconfiguration lets spoofed IPs bypass rate limits, auditing, and authorization.
 
-### 9.2. Bất nhất parsing giữa proxy và app
+### 9.2. Parsing discrepancies between proxy and app
 
-Các nhóm vấn đề cần phòng ngừa khi request đi qua nhiều HTTP parsers:
+Classes of pitfalls to prevent when requests traverse multiple HTTP parsers:
 
-- **Message framing:** từ chối `Content-Length`/`Transfer-Encoding` mâu thuẫn, field duplicate bất thường hoặc cấu trúc bị parser của hai hop hiểu khác nhau.
-- **Path normalization:** thống nhất percent-decoding, dấu gạch chéo, dot segments, Unicode và case sensitivity giữa edge, router và app.
-- **Authority/hostname:** chỉ chấp nhận host/origin được phục vụ; không xây link hoặc chọn tenant từ chuỗi host chưa validate.
-- **Content transformation:** nén/giải nén phải làm đồng bộ `Content-Encoding`, `Content-Length`, cache validators và giới hạn nội dung.
-- **Protocol translation:** HTTP/1.1 hop-by-hop fields không được mang sang HTTP/2/3 như end-to-end fields; HTTP/2/3 frames bất hợp lệ không được diễn dịch lỏng lẻo thành request khác.
-- **Resource limits:** giới hạn header size, body size, read timeout, JSON depth và số requests/streams hợp lý.
+- **Message framing:** reject conflicting `Content-Length`/`Transfer-Encoding`, suspicious duplicate fields, or structures parsed differently by two hops.
+- **Path normalization:** align percent-decoding, slashes, dot segments, Unicode, and case sensitivity across edge, router, and app.
+- **Authority/hostname:** accept only served hosts/origins; never build links or pick tenants from unvalidated host strings.
+- **Content transformation:** compression/decompression must keep `Content-Encoding`, `Content-Length`, cache validators, and payload limits consistent.
+- **Protocol translation:** HTTP/1.1 hop-by-hop fields must not leak into HTTP/2/3 as end-to-end fields; invalid HTTP/2/3 frames must not be loosely coerced into another request.
+- **Resource limits:** enforce sensible limits on header size, body size, read timeouts, JSON depth, and request/stream counts.
 
-Sự khác biệt về framing có thể dẫn tới **request desynchronization/request smuggling**; đây là lý do cần parser nghiêm ngặt và cấu hình thống nhất, không phải lý do cố xử lý mọi message bất hợp lệ.
+Framing discrepancies can lead to **request desynchronization / request smuggling**; that is why strict parsers and aligned configs are mandatory, rather than trying to accept malformed messages.
 
-### 9.3. TLS và bí mật qua nhiều hops
+### 9.3. TLS and secrets across multiple hops
 
-TLS bảo vệ dữ liệu **trong phạm vi connection TLS đó**. Khi edge kết thúc HTTPS rồi forward HTTP plaintext tới backend, bảo mật trên client–edge không tự chứng minh dữ liệu được mã hóa trên edge–backend.
+TLS protects data **within that TLS connection**. When the edge terminates HTTPS and forwards plaintext HTTP to the backend, client–edge security does not prove edge–backend traffic is encrypted.
 
-Cần xác định rõ:
+Explicitly verify:
 
-- Hop nào dùng **TLS hoặc mTLS**, danh tính máy chủ/client, trust store và hostname validation.
-- Thành phần nào có thể **đọc HTTP headers và body**.
-- Proxy có log `Authorization`, `Cookie`, token, thông tin cá nhân hoặc payment data không.
-- Credentials có được forward đúng nguồn nhận không, đặc biệt khi redirect hay route sang service khác.
-- Khi certificate/key rotation, connection cũ có được draining theo policy cần thiết không.
+- Which hops use **TLS or mTLS**, server/client identities, trust stores, and hostname validation.
+- Which components can **read HTTP headers and bodies**.
+- Whether proxies log `Authorization`, `Cookie`, tokens, personal info, or payment data.
+- Whether credentials are forwarded only to intended recipients, especially on redirects or cross-service routes.
+- During certificate/key rotation, whether old connections are drained per required policy.
 
-`Content-Encoding: gzip` là **nén**, không phải mã hóa bảo mật. Nếu cần bí mật **ngay cả trước những intermediaries có quyền đọc HTTP**, phải cân nhắc thêm bảo vệ dữ liệu ở tầng ứng dụng.
+`Content-Encoding: gzip` is **compression**, not security encryption. If confidentiality is required **even against intermediaries permitted to read HTTP**, consider application-layer payload protection.
 
-### 9.4. CORS, WAF, auth và proxy auth khác nhau
+### 9.4. CORS, WAF, auth, and proxy auth differ
 
-**CORS** kiểm soát khi nào browser cho JavaScript đọc response cross-origin, không thay thế authentication/authorization trên server. **WAF** có thể chặn request tại edge; `403` từ WAF không chứng minh controller đã chạy. `407` liên quan quyền dùng forward proxy, khác `401` ở HTTP resource. Một gateway kiểm tra token hợp lệ không tự đảm bảo user có quyền với **đơn hàng cụ thể**; service vẫn cần authorization ở phạm vi nghiệp vụ.
+**CORS** controls when browsers let JavaScript read cross-origin responses; it does not replace server authentication/authorization. **WAF** can block requests at the edge; a `403` from a WAF does not prove a controller ran. `407` relates to forward proxy access, distinct from `401` on an HTTP resource. A gateway validating a token does not automatically ensure the user owns **a specific order**; the service still needs business-level authorization.
 
-## 10. Tracing và log: xác định hop nào tạo response
+## 10. Tracing and logs: pinpointing which hop generated the response
 
-Một hệ thống nhiều trung gian nên có khả năng theo dõi một request logic qua **nhiều downstream/upstream exchanges**, kể cả cache hit, retry, redirect và timeout.
+A multi-intermediary system should be able to correlate one logical request across **multiple downstream/upstream exchanges**, including cache hits, retries, redirects, and timeouts.
 
-### 10.1. Những trường quan sát hữu ích
+### 10.1. Useful observability fields
 
-| Field hoặc nhóm metric | Đo điều gì? |
+| Field or metric group | What does it measure? |
 | --- | --- |
-| Request ID, trace ID, span ID | Ghép events thuộc một lời gọi hoặc những downstream attempts liên quan |
-| Method, route template, scheme, authority | Định vị API mà không cần log raw PII trong URL/query |
-| Downstream protocol/ALPN | Client đến edge bằng `h3`, `h2` hay HTTP/1.1 |
-| Upstream protocol/route | Edge gọi gateway/app bằng giao thức nào và instance nào |
-| Downstream status | Status thực trả cho hop gọi |
-| Upstream status | Status nhận từ hop kế tiếp khi có |
-| Cache status | HIT, MISS, revalidation hoặc policy tương ứng |
-| Connection lifecycle | New/reused, pool wait, stream ID khi có, FIN/RST/GOAWAY |
+| Request ID, trace ID, span ID | Correlates events belonging to one call or related downstream attempts |
+| Method, route template, scheme, authority | Identifies the API without logging raw PII in URL/query |
+| Downstream protocol/ALPN | Whether client reached edge via `h3`, `h2`, or HTTP/1.1 |
+| Upstream protocol/route | Which protocol and instance edge used to call gateway/app |
+| Downstream status | Actual status returned to the calling hop |
+| Upstream status | Status received from the next hop if called |
+| Cache status | HIT, MISS, revalidation, or applicable policy |
+| Connection lifecycle | New/reused, pool wait, stream ID when applicable, FIN/RST/GOAWAY |
 | Latency | Connect, upstream acquisition, headers/TTFB, body completion |
-| Byte counts | Bao nhiêu body bytes đã đọc/gửi và có truncated stream không |
-| Retry attempts | Có thử lại upstream không, số lần và lý do |
+| Byte counts | How many body bytes were read/sent and whether the stream truncated |
+| Retry attempts | Whether upstream was retried, count, and reason |
 
-Đây là ý nghĩa cần ghi nhận, **không phải bộ tên field chuẩn bắt buộc** cho mọi gateway.
+These represent what to record, **not a mandatory standard set of field names** for every gateway.
 
-Ví dụ: edge dùng cached representation nhưng phải revalidate với origin:
+Example: edge uses a cached representation after revalidating with the origin:
 
 ```text
 edge downstream_status=200 cache=REVALIDATED
 origin upstream_status=304 etag="catalog-v7"
 ```
 
-**`200` ở client và `304` ở origin không mâu thuẫn**: edge dùng cached content sau revalidation rồi trả full representation cho client.
+**`200` at the client and `304` at the origin do not contradict**: the edge served cached content after revalidation and returned a full representation to the client.
 
-### 10.2. `traceparent` không phải bằng chứng authentication
+### 10.2. `traceparent` is not proof of authentication
 
-Các services có thể truyền `traceparent`/`tracestate` để nối spans, nhưng trace IDs từ client là **input không tin cậy**. Hãy kiểm tra format/size, quyết định trust boundary và có thể tạo trace context mới khi cần. `baggage` không nên chứa secrets hoặc thông tin người dùng không phù hợp với chính sách.
+Services can propagate `traceparent`/`tracestate` to link spans, yet client-supplied trace IDs are **untrusted input**. Validate format/size, enforce trust boundaries, and generate new trace context when necessary. `baggage` should not carry secrets or user data violating policy.
 
-Correlation ID hỗ trợ debug, nhưng **không thay thế identity của user, certificate hoặc API authorization**. Một retry, cache revalidation hoặc fan-out có thể tạo nhiều spans; không kỳ vọng mỗi request người dùng tương ứng chính xác một upstream request.
+Correlation IDs aid debugging, yet **never replace user identity, certificates, or API authorization**. A retry, cache revalidation, or fan-out can produce multiple spans; do not expect a strict 1:1 ratio between user requests and upstream requests.
 
-### 10.3. Hai timeline minh họa
+### 10.3. Two illustrative timelines
 
 **Cache HIT:**
 
@@ -801,11 +805,11 @@ Edge    t=10ms   ingress h3
 Edge    t=11ms   cache=HIT
 Edge    t=23ms   response 200 + cached body
 Client  t=27ms   body complete
-Gateway          không có exchange mới
-App              không có request mới
+Gateway          no new exchange
+App              no new request
 ```
 
-**Cache MISS, các connection độc lập:**
+**Cache MISS, independent connections:**
 
 ```text
 Edge      ingress=h3, downstream_connection=QUIC-1
@@ -817,31 +821,32 @@ Edge      upstream_status=200, downstream_status=200
 Client    status=200, body complete
 ```
 
-Các dấu thời gian có thể dùng clock/baseline khác nhau. Khi so latency giữa hops cần log/trace được tương quan và phân biệt mốc **tích lũy** với thời lượng **từng chặng**, tránh cộng các thời gian bị chồng lấp.
+Timestamps may come from different clocks/baselines. Comparing latency across hops requires correlated logs/traces and separating **cumulative** milestones from **per-hop** durations without adding overlapping intervals.
 
-### 10.4. Khi client nhận `504`, tìm nguyên nhân theo thứ tự
+### 10.4. When the client gets `504`, trace root cause in order
 
-1. Client ghi **response status/headers**, URL cuối, request ID và thời gian chờ.
-2. Edge có thấy request không? Nó **tự tạo `504`** hay nhận upstream response?
-3. Gateway chọn upstream nào, có connect/read timeout, pool wait hoặc reset không?
-4. App có parse và route request không; service có gọi DB/payment gateway chậm không?
-5. Nếu request có thay đổi trạng thái, app đã commit chưa, dù client đã timeout?
-6. Response đã gửi tới đâu; có downstream reset sau khi headers được forward không?
+1. Client records **response status/headers**, final URL, request ID, and wait duration.
+2. Did the edge see the request? Did it **generate `504` itself** or receive an upstream response?
+3. Which upstream did the gateway choose; were there connect/read timeouts, pool waits, or resets?
+4. Did the app parse and route the request; did the service make a slow DB/payment gateway call?
+5. If the request mutates state, did the app commit even though the client timed out?
+6. How far did the response travel; was there a downstream reset after headers were forwarded?
 
-Đừng suy `504` chắc chắn có trong log của origin. Một gateway có thể tạo `504` mà app chỉ nhìn thấy request đang chạy hoặc không nhìn thấy gì.
-## 11. Thực hành với curl: nhìn ra proxy, redirect và các hop
+Never assume `504` must appear in the origin's logs. A gateway can generate `504` while the app sees an in-flight request or nothing at all.
 
-Dùng `curl` để quan sát request headers, response headers, HTTP version và dấu vết proxy. Các ví dụ dùng `example.com` làm tên miền tài liệu; HTTP version, chính sách cache và headers thực tế có thể thay đổi tùy thời điểm, mạng và server. **Không nên kết luận đường đi bên trong CDN chỉ từ một kết quả curl**.
+## 11. Hands-on with curl: spotting proxies, redirects, and hops
 
-### 11.1. Quan sát request–response trực tiếp
+Use `curl` to inspect request headers, response headers, HTTP version, and proxy indicators. Examples use `example.com` as a documentation domain; actual HTTP version, cache policies, and headers vary by time, network, and server. **Never infer internal CDN topology from a single curl run.**
+
+### 11.1. Observing direct request–response
 
 **Linux/macOS:**
 
 ```bash
-# Verbose: kết nối, TLS/ALPN, request và response headers
+# Verbose: connection, TLS/ALPN, request and response headers
 curl -v https://example.com/
 
-# Xem final status, protocol, remote endpoint và mốc thời gian
+# View final status, protocol, remote endpoint, and timing milestones
 curl -sS -o /dev/null \
   -w 'status=%{http_code} http=%{http_version} remote_ip=%{remote_ip} remote_port=%{remote_port} connect=%{time_connect} first_byte=%{time_starttransfer} total=%{time_total}\n' \
   https://example.com/
@@ -855,85 +860,86 @@ curl.exe -v https://example.com/
 curl.exe -sS -o NUL -w 'status=%{http_code} http=%{http_version} remote_ip=%{remote_ip} remote_port=%{remote_port} connect=%{time_connect} first_byte=%{time_starttransfer} total=%{time_total}\n' https://example.com/
 ```
 
-Đọc output theo thứ tự:
+Read output in order:
 
-1. Xem có **proxy environment/config** được dùng không; khi có proxy, `remote_ip` có thể là IP proxy.
-2. Đọc thông tin **DNS/connect**, TLS handshake và ALPN. `HTTP/2` hoặc `HTTP/3` trong output dễ đọc không phải raw status-line trên wire.
-3. Xác định **final response status** và các headers như `Via`, `Age`, `Cache-Control`, `Location`, `Cache-Status` nếu chúng có.
-4. Xem **body đã truyền hoàn tất chưa**; `curl` có thể hiển thị HTTP status nhưng exit code khác 0 khi network/stream lỗi.
-5. `time_connect`, `time_starttransfer` và `time_total` là **mốc tích lũy** theo định nghĩa curl, không phải ba số liệu độc lập để cộng lại.
+1. Check if **proxy environment/config** is active; with a proxy, `remote_ip` may be the proxy IP.
+2. Read **DNS/connect**, TLS handshake, and ALPN info. Readable `HTTP/2` or `HTTP/3` lines in output are not raw wire status-lines.
+3. Identify the **final response status** and headers such as `Via`, `Age`, `Cache-Control`, `Location`, `Cache-Status` if present.
+4. Verify **body transfer completed**; `curl` can display an HTTP status while exiting non-zero on network/stream errors.
+5. `time_connect`, `time_starttransfer`, and `time_total` are **cumulative milestones** per curl's definition, not three independent numbers to add.
 
-**Không suy HTTPS luôn dùng TCP**: HTTP/3, nếu client và endpoint hỗ trợ, dùng QUIC/UDP. Nếu muốn quan sát HTTP/3 cần bản build curl có HTTP3 và server hỗ trợ; dùng `curl --version` và verbose log để xác minh.
+**Never assume HTTPS always uses TCP**: HTTP/3, when supported by client and endpoint, uses QUIC/UDP. Observing HTTP/3 requires a curl build with HTTP3 and a supporting server; verify with `curl --version` and verbose logs.
 
-### 11.2. Thử forward proxy khi có một proxy lab
+### 11.2. Testing a forward proxy when running a proxy lab
 
-Các ví dụ sau giả định bạn **đã vận hành một HTTP forward proxy hợp lệ tại `127.0.0.1:3128`**. Nếu không có proxy local, kết nối thất bại là kết quả đúng; không suy domain public gặp vấn đề.
+The following examples assume you **already run a valid HTTP forward proxy at `127.0.0.1:3128`**. Without a local proxy, connection failure is the expected outcome; do not assume the public domain has an issue.
 
 ```bash
-# HTTPS qua HTTP forward proxy; curl thường dùng CONNECT tunnel
+# HTTPS through an HTTP forward proxy; curl usually uses a CONNECT tunnel
 curl -v --proxy http://127.0.0.1:3128 https://example.com/
 
-# HTTP request đi qua proxy; so sánh request-target trong verbose log
+# Plain HTTP request through proxy; compare request-target in verbose output
 curl -v --proxy http://127.0.0.1:3128 http://example.com/
 ```
 
-Khi thử HTTPS qua HTTP/1.1 forward proxy thuần:
+When testing HTTPS through a standard HTTP/1.1 forward proxy:
 
-- Client trước tiên kết nối tới **proxy**.
-- Client gửi `CONNECT example.com:443`.
-- Proxy có thể trả `200 Connection Established` nếu mở được tunnel.
-- Sau đó client trao đổi TLS và gửi GET **bên trong tunnel**.
-- HTTP status `200` của CONNECT **khác** HTTP status của GET.
+- The client first connects to the **proxy**.
+- The client sends `CONNECT example.com:443`.
+- The proxy may return `200 Connection Established` if it opens the tunnel.
+- Afterward, the client runs TLS and sends GET **inside the tunnel**.
+- CONNECT's HTTP `200` status **differs** from GET's HTTP status.
 
-Khi proxy yêu cầu xác thực, có thể gặp `407 Proxy Authentication Required`. **Không đưa proxy password, bearer token hoặc cookie vào command line/log có thể bị người khác đọc**. Chỉ thử proxy/endpoint mà bạn được phép truy cập.
+If the proxy requires authentication, `407 Proxy Authentication Required` may appear. **Never put proxy passwords, bearer tokens, or cookies on command lines/logs readable by others**. Only test proxies/endpoints you are authorized to access.
 
-Để so sánh trực tiếp và có proxy, kiểm tra cấu hình `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY` hoặc policy của môi trường. Khi được phép bỏ qua proxy, curl có tùy chọn `--noproxy` để lựa chọn bypass theo hostname; đừng dùng bypass nhằm vượt kiểm soát an ninh của tổ chức.
+To compare direct versus proxied traffic, inspect `HTTP_PROXY`, `HTTPS_PROXY`, `NO_PROXY`, or environment policies. When permitted to bypass a proxy, curl has `--noproxy` to select hostnames; never use bypasses to circumvent organizational security controls.
 
-### 11.3. Phân biệt redirect và một lần proxy forwarding
+### 11.3. Distinguishing redirects from proxy forwarding
 
 ```bash
-# Quan sát response đầu, không tự theo redirect
+# Observe initial response without auto-following redirects
 curl -v https://example.com/
 
-# Tự theo redirect theo chính sách curl, quan sát các hop HTTP mới
+# Auto-follow redirects per curl policy, observing new HTTP hops
 curl -v -L --max-redirs 5 https://example.com/
 
-# In URL cuối và số redirect
+# Print final URL and redirect count
 curl -sS -L --max-redirs 5 -o /dev/null \
   -w 'status=%{http_code} final_url=%{url_effective} redirects=%{num_redirects}\n' \
   https://example.com/
 ```
 
-**`-L` cho phép curl follow redirects**; không nên tự động dùng trên request thay đổi trạng thái nếu chưa hiểu method/body và chính sách `301`/`302`/`303`/`307`/`308`. Nếu có redirect sang origin khác, hãy kiểm tra credentials và cookie policies của client để tránh chuyển bí mật sai đích.
+**`-L` lets curl follow redirects**; avoid using it automatically on state-changing requests without understanding method/body behavior and `301`/`302`/`303`/`307`/`308` policies. When redirecting to another origin, check the client's credentials and cookie policies so secrets are not leaked to unintended targets.
 
-Khi proxy **rewrite path nội bộ** hoặc chuyển request tới app khác mà không gửi `3xx + Location`, curl **không thấy một HTTP redirect mới**, dù chuỗi hop nội bộ đã thay đổi.
+When a proxy **rewrites a path internally** or routes to a different app without sending `3xx + Location`, curl **sees no new HTTP redirect**, even though internal hops changed.
 
-### 11.4. Quan sát cache và conditional requests
+### 11.4. Observing caching and conditional requests
 
-Khi endpoint được phép kiểm thử và công bố ETag, có thể thử:
+When testing an authorized endpoint that publishes an ETag, you can try:
 
 ```bash
-# Xem cache metadata/ETag; response có thể khác theo môi trường
+# Inspect cache metadata/ETag; response varies by environment
 curl -i https://example.com/
 
-# Ví dụ gửi conditional request với ETag giả định
+# Example conditional request with a hypothetical ETag
 curl -i -H 'If-None-Match: "catalog-v7"' https://example.com/
 ```
 
-ETag trong ví dụ **chỉ minh họa**; không kỳ vọng `example.com` trả `304`. Để lab đúng, sử dụng ETag **thực tế mà server trả về**, với endpoint có policy cho phép revalidation. Nếu có cache/CDN, đừng chỉ đọc `Age` hoặc một header `X-Cache` để kết luận origin đã được gọi; đối chiếu cache log và origin trace.
+The ETag in the example is **illustrative only**; do not expect `example.com` to return `304`. For a proper lab, use an **actual ETag returned by the server** on an endpoint whose policy permits revalidation. With a cache/CDN, never rely solely on `Age` or an `X-Cache` header to conclude the origin was called; cross-check cache logs and origin traces.
 
-### 11.5. Lưu ý khi dùng verbose hoặc packet capture
+### 11.5. Notes when using verbose output or packet capture
 
-- `curl -v` có thể tiết lộ `Authorization`, `Cookie`, query có PII, proxy credentials và endpoint nội bộ; **ẩn dữ liệu nhạy cảm trước khi chia sẻ**.
-- Với HTTPS qua một CONNECT tunnel không bị TLS interception, proxy nhìn thấy CONNECT endpoint nhưng không tự đọc được nội dung HTTPS đã mã hóa.
-- Với HTTP/2/3, curl hiển thị nội dung HTTP dễ đọc; raw frames/QUIC packets **không phải** những dòng status/header text như HTTP/1.1.
-- Capture ở máy client có thể chỉ thấy connection **client–edge**; để hiểu hop edge–gateway, cần telemetry/capture ở edge hoặc upstream tương ứng và quyền truy cập hợp pháp.
-- **Không thấy một request ở origin** có thể vì cache hit, WAF block, lỗi trước hop đó, sampling/mất log hoặc route khác; cần thêm bằng chứng.
-## 12. Thực hành Java HttpClient: proxy và redirect không phải một việc
+- `curl -v` can expose `Authorization`, `Cookie`, query PII, proxy credentials, and internal endpoints; **redact sensitive data before sharing**.
+- With HTTPS through a CONNECT tunnel without TLS interception, the proxy sees the CONNECT target but cannot read the encrypted HTTPS payload directly.
+- With HTTP/2/3, curl prints readable HTTP text; raw frames/QUIC packets are **not** HTTP/1.1-style text status/header lines.
+- Captures on the client machine only see the **client–edge** connection; understanding edge–gateway requires telemetry/captures at the edge or upstream with proper access permissions.
+- **Not seeing a request at the origin** may be due to a cache hit, WAF block, error at an earlier hop, log sampling/loss, or a different route; gather further evidence.
 
-Java 11+ có `java.net.http.HttpClient` với HTTP/1.1 và HTTP/2. Ví dụ sau ghi **status, HTTP version, URI cuối, Via, Age** và lịch sử redirects mà client theo. Nó không tự cho biết CDN đã dùng transport nào ở các hop nội bộ.
+## 12. Hands-on Java HttpClient: proxy and redirect are not the same thing
 
-### 12.1. Dùng một HttpClient và theo redirect có kiểm soát
+Java 11+ includes `java.net.http.HttpClient` supporting HTTP/1.1 and HTTP/2. The example below logs **status, HTTP version, final URI, Via, Age**, and redirect history followed by the client. It cannot reveal which internal transport a CDN used on upstream hops.
+
+### 12.1. Using one HttpClient and following redirects safely
 
 ```java
 import java.net.URI;
@@ -979,18 +985,18 @@ public class MultiHopHttpClientDemo {
 }
 ```
 
-**Diễn giải:**
+**Explanation:**
 
-- `followRedirects(NORMAL)` chọn chính sách Java HttpClient để theo một số redirects; redirect là **HTTP exchange mới**, không phải một hop proxy nội bộ.
-- `response.uri()` là URI liên quan response cuối; `previousResponse()` có thể giúp xem các response trước trong chuỗi redirect.
-- `version(HTTP_2)` là ưu tiên HTTP/2, không bảo đảm server sử dụng h2; xem `response.version()`.
-- `Via` và `Age` có thể không tồn tại; **vắng mặt không chứng minh không có proxy/cache**.
-- `BodyHandlers.ofString()` đọc hết body trong trường hợp thành công và phù hợp body nhỏ; file lớn nên dùng file/streaming handler.
-- Java HttpClient trong ví dụ không phải công cụ nhìn xuyên qua TLS-terminating CDN để biết edge–gateway dùng h2 hay h1. Muốn thấy hop đó cần logs hoặc trace từ edge/gateway.
+- `followRedirects(NORMAL)` sets Java HttpClient's policy to follow certain redirects; a redirect is a **new HTTP exchange**, not an internal proxy hop.
+- `response.uri()` is the URI of the final response; `previousResponse()` inspects earlier responses in the redirect chain.
+- `version(HTTP_2)` prefers HTTP/2 without guaranteeing the server uses h2; inspect `response.version()`.
+- `Via` and `Age` may be absent; **their absence does not prove no proxy/cache exists**.
+- `BodyHandlers.ofString()` reads the full body on success and suits small bodies; large files should use file/streaming handlers.
+- Java HttpClient in this example cannot see through a TLS-terminating CDN to learn whether edge–gateway used h2 or h1. Seeing that hop requires edge/gateway logs or traces.
 
-### 12.2. Cấu hình một forward proxy để thử nghiệm
+### 12.2. Configuring a forward proxy for testing
 
-**Chỉ khi bạn đang vận hành HTTP forward proxy tại `127.0.0.1:3128`** và được phép dùng nó, đoạn snippet sau tạo client đi qua proxy:
+**Only when you are running an HTTP forward proxy at `127.0.0.1:3128`** and authorized to use it, the following snippet builds a proxied client:
 
 ```java
 import java.net.InetSocketAddress;
@@ -1004,17 +1010,17 @@ HttpClient viaProxy = HttpClient.newBuilder()
         .build();
 ```
 
-Đây là **snippet** được đặt trong một phạm vi Java hợp lệ, không phải class độc lập. Nó không khởi chạy proxy và không cung cấp credentials. Khi gọi HTTPS URL qua HTTP proxy, client thường cần một **CONNECT tunnel**; nếu proxy không có thật hoặc từ chối, việc kết nối sẽ thất bại.
+This is a **snippet** to place inside a valid Java scope, not a standalone class. It does not start a proxy or supply credentials. Calling an HTTPS URL via an HTTP proxy typically requires a **CONNECT tunnel**; if no proxy exists or it rejects, connecting will fail.
 
-**Không tự tắt TLS certificate verification chỉ để thử proxy**. Với môi trường có proxy bắt buộc, dùng chính sách/`ProxySelector` do hệ thống quản trị cung cấp và không bypass kiểm soát truy cập.
+**Never disable TLS certificate verification just to test a proxy**. In environments requiring a proxy, use the `ProxySelector`/policy provided by administrators without bypassing access controls.
 
-### 12.3. Lỗi proxy có thể là HTTP response hoặc exception
+### 12.3. Proxy errors can be HTTP responses or exceptions
 
-Khi forward proxy trả `407` hoặc gateway trả `503`, Java HTTP client có thể có `HttpResponse` chứa status. Ngược lại, không phân giải được proxy, kết nối bị từ chối, CONNECT không thành công hoặc TLS error có thể tạo exception; **không được tự gán mọi exception thành HTTP `500`**.
+When a forward proxy returns `407` or a gateway returns `503`, Java HTTP Client can return an `HttpResponse` holding that status. Conversely, unresolvable proxies, refused connections, failed CONNECTs, or TLS errors throw exceptions; **never map every exception to HTTP `500`**.
 
-## 13. Case study: cùng một URL, các kết quả khác nhau tại các hop
+## 13. Case study: same URL, different outcomes across hops
 
-Xét kiến trúc giả định:
+Consider a hypothetical architecture:
 
 ```text
 Client
@@ -1024,22 +1030,22 @@ Client
                  └─ Database
 ```
 
-### 13.1. Case A — Cache hit tại edge
+### 13.1. Case A — Cache hit at edge
 
-Giả sử `GET /v1/catalog` là tài nguyên công khai, được cấu hình cache phù hợp. Client gọi:
+Suppose `GET /v1/catalog` is a public resource configured as appropriately cacheable. Client calls:
 
 ```text
 Client: GET /v1/catalog, h3
 CDN edge: cache HIT, response 200 + cached JSON
-Gateway: không có exchange mới
-Application: không có request mới tương ứng
+Gateway: no new exchange
+Application: no new corresponding request
 ```
 
-**Kết luận:** Client nhận `200` dù app không thấy request mới là điều có thể đúng. Không suy một endpoint chứa dữ liệu khách hàng được phép shared-cache; cache policy phải xét `Cache-Control`, `Vary`, authentication và phạm vi bảo mật.
+**Conclusion:** A client receiving `200` while the app sees no new request can be completely correct. Do not assume an endpoint with customer data is eligible for shared caching; cache policies must evaluate `Cache-Control`, `Vary`, authentication, and security scope.
 
-### 13.2. Case B — Cache miss; edge đổi giao thức
+### 13.2. Case B — Cache miss; edge changes protocol
 
-Edge không có cached response, nên forward:
+Edge lacks a cached response, so it forwards:
 
 ```mermaid
 sequenceDiagram
@@ -1054,34 +1060,34 @@ sequenceDiagram
     A-->>G: HTTP/1.1 200 + JSON
     G-->>E: h2 :status 200 + DATA
     E-->>C: h3 :status 200 + DATA
-    Note over C,A: Không tồn tại một TCP socket từ client tới app
+    Note over C,A: No single TCP socket exists from client to app
 ```
 
-**Kết luận:** Client quan sát `h3` không nghĩa app hỗ trợ h3; gateway có thể dùng h1. Ba exchanges trên một connection QUIC client–edge không đồng nghĩa chúng sử dụng cùng upstream TCP socket tại gateway–app.
+**Conclusion:** The client observing `h3` does not mean the app supports h3; the gateway may use h1. Three exchanges on one client–edge QUIC connection do not mean they used the same upstream TCP socket at gateway–app.
 
-### 13.3. Case C — POST đã commit nhưng gateway timeout
+### 13.3. Case C — POST committed yet gateway timed out
 
 ```text
 Client → Edge:       POST /v1/orders, request ID=req-42
 Edge → Gateway:      Forward POST
 Gateway → App:       Forward POST
 App → Database:      COMMIT order #43
-Gateway:             Đợi app response quá hạn
+Gateway:             Timed out waiting for app response
 Gateway → Edge:      504 Gateway Timeout
 Edge → Client:       504 Gateway Timeout
 ```
 
-**Kết luận:**
+**Conclusions:**
 
-1. `504` do gateway tạo không chứng minh app đã rollback hoặc tự tạo cùng status.
-2. POST có thể đã hoàn thành thay đổi trạng thái trước khi client nhận `504`.
-3. Retry cần idempotency contract hoặc truy vấn trạng thái nghiệp vụ, không chỉ dựa vào lỗi transport.
-4. Phải tra request ID/trace qua gateway và app để tìm mốc commit.
-5. Nếu headers `200` đã được forward rồi mới xảy ra lỗi, downstream có thể chỉ nhận **truncated response/reset** thay vì `504` mới.
+1. `504` generated by the gateway does not prove the app rolled back or generated that status itself.
+2. POST may have finished mutating state before the client got `504`.
+3. Retries require an idempotency contract or business state lookup, not just reacting to transport errors.
+4. Trace request ID across gateway and app to locate the commit point.
+5. If `200` headers were already forwarded before the error, downstream might receive a **truncated response/reset** instead of a fresh `504`.
 
-### 13.4. Case D — App tạo redirect sang HTTP do trusted proxy sai
+### 13.4. Case D — App emits HTTP redirect due to misconfigured trusted proxy
 
-Client gọi `https://shop.example.com/login`. Edge kết thúc TLS rồi gọi app bằng HTTP nội bộ. App suy scheme public từ kết nối nội bộ và trả:
+Client calls `https://shop.example.com/login`. Edge terminates TLS and calls app over internal HTTP. App infers public scheme from the internal connection and returns:
 
 ```http
 HTTP/1.1 302 Found
@@ -1089,87 +1095,88 @@ Location: http://shop.example.com/login
 Content-Length: 0
 ```
 
-**Kết luận:** Đây có thể là lỗi cấu hình public origin/trusted forwarded scheme. Cần cấu hình proxy và framework để dùng **thông tin từ trust boundary được kiểm soát**, không tin vô điều kiện `X-Forwarded-Proto` do client bất kỳ tự cung cấp.
-## 14. Câu hỏi tự kiểm tra
+**Conclusion:** This can stem from misconfigured public origin / trusted forwarded scheme. Configure proxy and framework to rely on **controlled trust-boundary information**, never unconditionally trusting arbitrary client-sent `X-Forwarded-Proto`.
 
-### Câu 1. “Client gọi HTTPS nên chắc chắn TCP/TLS connection kéo dài đến application server.”
+## 14. Self-check questions
 
-**Đáp án:** Sai. HTTP/3 có thể dùng **QUIC/UDP** tại client–edge; reverse proxy có thể kết thúc TLS và dùng **một connection khác** đến gateway/app. Trong mô hình nhiều hop L7, mỗi hop có TLS, transport và HTTP version riêng. TLS client–edge không tự chứng minh TLS end-to-end đến app.
+### Question 1. “Client calls HTTPS, so the TCP/TLS connection definitely extends all the way to the application server.”
 
-### Câu 2. “Client thấy `HTTP/3 200` nghĩa là database và application đều hiểu HTTP/3.”
+**Answer:** False. HTTP/3 may use **QUIC/UDP** at client–edge; reverse proxies can terminate TLS and open a **separate connection** to gateway/app. In multi-hop L7 setups, each hop has its own TLS, transport, and HTTP version. Client–edge TLS alone does not prove end-to-end TLS to the app.
 
-**Đáp án:** Sai. Client chỉ quan sát HTTP version trên hop mà client trực tiếp trao đổi. Edge có thể nói HTTP/3 với client, HTTP/2 với gateway và HTTP/1.1 với app. Database không phải một HTTP hop bắt buộc.
+### Question 2. “Client sees `HTTP/3 200`, meaning database and application both speak HTTP/3.”
 
-### Câu 3. “Proxy gửi `200 Connection Established` cho CONNECT, vậy GET bên trong HTTPS đã thành công.”
+**Answer:** False. The client only observes the HTTP version on the hop it speaks to directly. Edge can speak HTTP/3 with the client, HTTP/2 with the gateway, and HTTP/1.1 with the app. Databases are not required HTTP hops.
 
-**Đáp án:** Sai. `200` của CONNECT chỉ nói **tunnel được thiết lập**; sau đó còn TLS handshake và HTTP request–response qua tunnel. GET có thể trả `404`, `503` hoặc lỗi khác, hoặc TLS có thể thất bại.
+### Question 3. “Proxy sent `200 Connection Established` for CONNECT, so the GET inside HTTPS already succeeded.”
 
-### Câu 4. “Backend thấy `X-Forwarded-For: 1.2.3.4`, vậy chắc chắn client thật dùng IP đó.”
+**Answer:** False. CONNECT's `200` only means **the tunnel was established**; TLS handshake and HTTP request–response still follow inside the tunnel. GET can still return `404`, `503`, or errors, or TLS can fail.
 
-**Đáp án:** Sai. Header có thể bị client giả. Chỉ diễn giải forwarded headers theo **trusted proxy configuration**; ingress cần xóa/ghi đè hoặc chuẩn hóa dữ liệu từ vùng không đáng tin.
+### Question 4. “Backend sees `X-Forwarded-For: 1.2.3.4`, so the real client definitely used that IP.”
 
-### Câu 5. “CDN trả `200` trong khi origin trả `304` là lỗi gateway.”
+**Answer:** False. Clients can forge that header. Interpret forwarded headers strictly per **trusted proxy configuration**; ingress must strip/overwrite or normalize untrusted input.
 
-**Đáp án:** Không nhất thiết. CDN có thể revalidate bằng `If-None-Match`, nhận `304 Not Modified` rồi gửi cached representation đầy đủ cho client với `200 OK`. Cần xem cache key, validators và log từng hop.
+### Question 5. “CDN returned `200` while origin returned `304`, so the gateway has a bug.”
 
-### Câu 6. “Gateway timeout là HTTP `504` do application đã tạo.”
+**Answer:** Not necessarily. The CDN can revalidate using `If-None-Match`, receive `304 Not Modified`, and serve the full cached representation to the client with `200 OK`. Check cache keys, validators, and per-hop logs.
 
-**Đáp án:** Sai. `504 Gateway Timeout` thường do **một thành phần gateway/proxy** tạo khi upstream không phản hồi đúng hạn. Application có thể vẫn đang xử lý hoặc đã commit. Ngược lại, client timeout trước khi có response có thể **không có HTTP status** nào.
+### Question 6. “Gateway timeout is an HTTP `504` generated by the application.”
 
-### Câu 7. “Có thể forward nguyên `Transfer-Encoding: chunked` từ HTTP/1.1 sang HTTP/2.”
+**Answer:** False. `504 Gateway Timeout` is typically generated by a **gateway/proxy component** when upstream fails to respond in time. The application may still be processing or already committed. Conversely, a client timing out before any response arrives may have **no HTTP status** at all.
 
-**Đáp án:** Sai. Proxy L7 phải parse chunked framing, lấy content bytes rồi tạo HTTP/2 `DATA` frames và stream termination phù hợp. `Transfer-Encoding: chunked` không được gửi như header HTTP/2 thông thường.
+### Question 7. “You can forward `Transfer-Encoding: chunked` verbatim from HTTP/1.1 to HTTP/2.”
 
-### Câu 8. “Proxy `Connection: close` đồng nghĩa mọi kết nối trong chuỗi client–edge–app phải đóng.”
+**Answer:** False. An L7 proxy must parse chunked framing, extract content bytes, and build proper HTTP/2 `DATA` frames and stream termination. `Transfer-Encoding: chunked` must not be sent as a normal HTTP/2 header.
 
-**Đáp án:** Sai. `Connection: close` trong HTTP/1.1 áp dụng cho **kết nối/hop tương ứng**, không bắt buộc đóng mọi downstream/upstream connections khác. HTTP/2/3 dùng cơ chế GOAWAY, stream reset hoặc connection close riêng.
+### Question 8. “A proxy `Connection: close` means every connection in client–edge–app must close.”
 
-### Câu 9. “`307 Temporary Redirect` và internal path rewrite là một việc.”
+**Answer:** False. HTTP/1.1 `Connection: close` applies to **that specific connection/hop**, not forcing all other downstream/upstream connections closed. HTTP/2/3 have their own GOAWAY, stream reset, and connection close mechanisms.
 
-**Đáp án:** Sai. HTTP redirect trả `3xx + Location` để **client có thể gửi request mới**. Internal rewrite thay đổi cách proxy route request **mà không bắt buộc client nhận một redirect response**. Quy tắc method/body khi follow redirect phụ thuộc mã status.
+### Question 9. “`307 Temporary Redirect` and internal path rewriting are the same thing.”
 
-### Câu 10. “Client nhận `200 OK` thì response chắc chắn đầy đủ.”
+**Answer:** False. An HTTP redirect returns `3xx + Location` so **the client can send a new request**. Internal rewriting changes how the proxy routes the request **without necessarily sending a redirect response to the client**. Method/body preservation rules on redirect depend on the status code.
 
-**Đáp án:** Sai. Có thể đã nhận headers nhưng body bị ngắt giữa chừng. Client cần đọc tới **message/stream end hợp lệ**, kiểm tra Content-Length khi có và xử lý transport errors. Nếu headers đã forward, gateway không phải lúc nào cũng đổi status được sau khi body lỗi.
+### Question 10. “Client receives `200 OK`, so the response is definitely complete.”
 
-### Câu 11. “POST bị reset ở gateway nghĩa là server chắc chắn chưa xử lý gì, nên retry tùy ý.”
+**Answer:** False. Headers can arrive before the body drops mid-stream. The client must read until a **valid message/stream end**, check Content-Length if present, and handle transport errors. If headers were already forwarded, a gateway cannot always change status after a body failure.
 
-**Đáp án:** Sai. App có thể đã commit nhưng response không quay về được. Với POST/PATCH, retry cần **idempotency contract được server hỗ trợ**, transaction ID hoặc endpoint truy vấn trạng thái; bật retry ở nhiều tầng còn có thể gây **retry amplification**.
+### Question 11. “POST got reset at the gateway, meaning the server definitely processed nothing, so retry freely.”
 
-### Câu 12. “Chỉ nhìn thấy một `Via` header là đủ chứng minh toàn bộ chuỗi hop và danh tính mọi proxy.”
+**Answer:** False. The app may have committed while the response could not return. For POST/PATCH, retries need a **server-supported idempotency contract**, transaction ID, or status lookup endpoint; enabling retries at multiple layers can also cause **retry amplification**.
 
-**Đáp án:** Sai. `Via` hỗ trợ đọc đường đi HTTP nhưng không phải bằng chứng bảo mật tuyệt đối hoặc bản kê đầy đủ mọi thiết bị L4/L7. Cần kết hợp log/tracing từ những thành phần được phép quan sát.
+### Question 12. “Seeing a single `Via` header is enough to prove the entire hop chain and every proxy identity.”
 
-## 15. Checklist đọc request–response nhiều trung gian
+**Answer:** False. `Via` helps read the HTTP path, yet is neither absolute security proof nor an exhaustive inventory of every L4/L7 appliance. Combine authorized logs/tracing from relevant components.
 
-Khi một API có lỗi hoặc chậm, hãy phân tích theo thứ tự:
+## 15. Checklist for reading multi-intermediary request–responses
 
-1. **URL/origin:** scheme, host, port, method, path/query của request đầu; có redirect hoặc rewrite nào không?
-2. **Client network path:** DNS, proxy đã cấu hình, TLS tunnel, HTTP version, remote IP có phải proxy/CDN không?
-3. **Các hop L4/L7:** thành phần nào là TCP proxy, TLS passthrough, TLS termination, HTTP reverse proxy hoặc CDN cache?
-4. **Ranh giới connection:** mỗi hop có TCP hay QUIC, TLS/mTLS, ALPN, connection reuse/idle timeout/GOAWAY riêng không?
-5. **Authority và trust:** `Host`/`:authority`, SNI, `Forwarded`/`X-Forwarded-*` có được xác thực theo nguồn proxy đáng tin không?
-6. **Request framing:** header/body đã được parse đúng? `Content-Length`/`Transfer-Encoding` có bất nhất? HTTP/2/3 được chuyển đổi an toàn không?
-7. **Cache và policy:** cache HIT/MISS/revalidation, WAF block, authentication, rate limit hoặc redirect có cắt ngắn/đổi hành trình không?
-8. **Origin reachability:** gateway đã forward chưa? Upstream instance nào nhận được, handler/service/DB có thực thi không?
-9. **Nguồn status:** downstream status khác upstream status không? `407`, `421`, `502`, `503`, `504` do ai tạo?
-10. **Response completion:** client đã nhận đủ body hay chỉ thấy headers? Có reset, Content-Length mismatch hoặc stream bị hủy không?
-11. **Retries:** những hop nào retry, method nào, deadline/backoff/idempotency có hợp lệ và thống nhất không?
-12. **Dấu vết:** request ID/trace ID, connection/protocol, byte counts, thời gian từng hop và log đã ẩn dữ liệu nhạy cảm chưa?
+When an API fails or is slow, analyze in order:
 
-Đừng sửa timeout, retry hay cache policy chỉ dựa trên một HTTP status từ client. Thường cần biết **status được tạo ở đâu**, upstream request đã tới đâu và **connection nào thực sự bị lỗi**.
+1. **URL/origin:** scheme, host, port, method, path/query of the initial request; any redirects or rewrites?
+2. **Client network path:** DNS, configured proxies, TLS tunnels, HTTP version, is remote IP a proxy/CDN?
+3. **L4/L7 hops:** which components act as TCP proxies, TLS passthrough, TLS termination, HTTP reverse proxies, or CDN caches?
+4. **Connection boundaries:** does each hop have its own TCP or QUIC, TLS/mTLS, ALPN, reuse/idle timeout/GOAWAY?
+5. **Authority and trust:** are `Host`/`:authority`, SNI, and `Forwarded`/`X-Forwarded-*` validated against trusted proxy sources?
+6. **Request framing:** were headers/body parsed strictly; any `Content-Length`/`Transfer-Encoding` conflicts; is HTTP/2/3 translated safely?
+7. **Caching and policies:** did cache HIT/MISS/revalidation, WAF block, authentication, rate limiting, or redirects cut short or alter the path?
+8. **Origin reachability:** did the gateway forward; which upstream instance received it; did handler/service/DB run?
+9. **Status origin:** does downstream status differ from upstream status; who generated `407`, `421`, `502`, `503`, `504`?
+10. **Response completion:** did the client get the full body or only headers; were there resets, Content-Length mismatches, or canceled streams?
+11. **Retries:** which hops retry, for which methods, and are deadlines/backoff/idempotency valid and aligned?
+12. **Traces:** request ID/trace ID, connection/protocol, byte counts, per-hop timings, and have secrets been redacted from logs?
 
-## 16. Những điều cần nhớ
+Never tune timeouts, retries, or cache policies based solely on one client-side HTTP status. Usually you must know **where the status originated**, how far the upstream request traveled, and **which connection actually failed**.
 
-1. **Một URL không đồng nghĩa một kết nối xuyên suốt.** Client có thể nói HTTP/3 với CDN, CDN nói HTTP/2 với gateway và gateway nói HTTP/1.1 với app.
-2. **Forward proxy và reverse proxy khác vai trò.** HTTPS qua CONNECT tunnel thuần khác TLS-terminating proxy có quyền đọc HTTP content.
-3. **TLS bảo vệ theo phạm vi từng connection.** TLS termination và re-encryption tạo các ranh giới bảo mật độc lập; SNI, IP và HTTP authority không thay thế nhau.
-4. **Hop-by-hop fields không được chuyển tiếp như end-to-end fields.** `Connection`, `Transfer-Encoding`, chunked framing và h2/h3 binary framing đòi hỏi chuyển đổi đúng quy tắc.
-5. **Forwarded headers chỉ đáng tin theo trust boundary.** Một `X-Forwarded-For`, `X-Forwarded-Proto` hoặc `X-Forwarded-Host` tự nó không xác thực client IP, scheme hoặc hostname.
-6. **Cache, WAF, gateway và redirect thay đổi hành trình request.** CDN cache hit có thể không gọi origin; `304` từ upstream có thể dẫn tới `200` xuống client; redirect tạo request mới.
-7. **Response và connection lifetime khác nhau trên từng hop.** Client nhận status chưa chắc đã đọc hết body; upstream reset sau headers có thể tạo truncated response thay vì status lỗi mới.
-8. **HTTP status và transport failure cần phân biệt.** `407` thuộc proxy auth, `421` có thể liên quan authority, `502`/`503`/`504` thường có vai trò gateway, còn TLS/QUIC/connect errors có thể chưa có HTTP response.
-9. **Retry xuyên nhiều trung gian phải có ngân sách và idempotency.** Một POST timeout không chứng minh backend chưa commit.
-10. **Đọc trace theo từng hop** — protocol, connection, upstream/downstream status, cache, bytes và request ID — mới xác định được nơi cần sửa.
+## 16. Key takeaways
 
-Khi đã phân biệt **HTTP exchange logic**, **các intermediary**, **trust boundary** và **từng TCP/QUIC connection độc lập**, bạn sẽ giải thích đúng vì sao client nhận một response khác origin, vì sao cùng URL có thể qua nhiều HTTP versions, và cách chẩn đoán cache, redirect, content negotiation hoặc lỗi truyền tải mà không đánh đồng chúng với một kết nối client–server duy nhất.
+1. **One URL does not mean one end-to-end connection.** A client can speak HTTP/3 to CDN, CDN speaks HTTP/2 to gateway, and gateway speaks HTTP/1.1 to app.
+2. **Forward proxies and reverse proxies serve different roles.** HTTPS over a pure CONNECT tunnel differs from a TLS-terminating proxy permitted to read HTTP content.
+3. **TLS protects within each connection's scope.** TLS termination and re-encryption create separate security boundaries; SNI, IP, and HTTP authority do not replace each other.
+4. **Hop-by-hop fields must not be forwarded as end-to-end fields.** `Connection`, `Transfer-Encoding`, chunked framing, and h2/h3 binary framing require compliant translation.
+5. **Forwarded headers are trustworthy only per trust boundaries.** `X-Forwarded-For`, `X-Forwarded-Proto`, or `X-Forwarded-Host` alone does not verify client IP, scheme, or hostname.
+6. **Caches, WAFs, gateways, and redirects reshape the request journey.** CDN cache hits can skip the origin; upstream `304` can yield downstream `200`; redirects trigger new requests.
+7. **Response and connection lifetimes differ per hop.** Client receiving status does not mean full body read; upstream resets after headers can produce truncated responses instead of a new error status.
+8. **Distinguish HTTP statuses from transport failures.** `407` belongs to proxy auth, `421` can relate to authority, `502`/`503`/`504` often involve gateways, while TLS/QUIC/connect errors may have no HTTP response.
+9. **Retries across intermediaries require budgets and idempotency.** A POST timeout does not prove the backend did not commit.
+10. **Reading traces per hop** — protocol, connection, upstream/downstream statuses, cache, bytes, and request IDs — pinpoints what actually needs fixing.
+
+Once you separate the **logical HTTP exchange**, **intermediaries**, **trust boundaries**, and **independent TCP/QUIC connections**, you can accurately explain why a client receives a response different from the origin's, why one URL traverses multiple HTTP versions, and how to diagnose caching, redirects, content negotiation, or transport failures without conflating them with a single client–server socket.

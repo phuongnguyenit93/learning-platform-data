@@ -1,39 +1,39 @@
-# Khử trùng bằng event ID và lưu dấu xử lý bền vững
+# Deduplication by Event ID and Durable Processing Markers
 
-Kafka consumer thường phải chấp nhận khả năng một record được giao lại. Ví dụ, consumer đã cập nhật database thành công nhưng process dừng trước khi commit offset; khi khởi động lại, Kafka giao record đó lần nữa. Nếu ứng dụng thực hiện side effect mà không kiểm tra, đơn hàng có thể bị cộng tiền hai lần, số dư bị cập nhật lặp hoặc một thông báo bị gửi nhiều lần.
+Kafka consumers must typically accept the possibility that a record is redelivered. For example, a consumer might update the database successfully and then stop before committing the offset; upon restart, Kafka delivers that record again. If the application applies side effects without checking, an order might be credited twice, a balance updated repeatedly, or a notification sent multiple times.
 
-Một cách phổ biến để xử lý là **khử trùng bằng event ID** và lưu dấu đã xử lý trong một kho bền vững. Consumer kiểm tra event ID trước khi áp dụng nghiệp vụ. Việc ghi dấu và cập nhật dữ liệu nghiệp vụ phải nằm trong cùng transaction của database để không tạo ra trạng thái “đã đánh dấu nhưng chưa xử lý” hoặc “đã xử lý nhưng không có dấu”.
+A common approach is **deduplication by event ID** and storing processed markers in a durable store. The consumer checks the event ID before applying business logic. Writing the marker and updating business data must share the same database transaction so you never end up in a state of "marked as processed but not yet processed" or "processed without a marker".
 
-## 1. Vì sao Kafka có thể giao lại cùng một event?
+## 1. Why can Kafka redeliver the same event?
 
-Kafka lưu record trong partition và theo dõi tiến độ consumer group bằng committed offset. Việc xử lý record và commit offset là hai thao tác riêng biệt nếu ứng dụng ghi kết quả sang database bên ngoài Kafka.
+Kafka stores records in partitions and tracks consumer group progress with committed offsets. Processing records and committing offsets are two separate operations when an application writes results to a database outside Kafka.
 
-Một luồng xử lý điển hình:
+A typical processing flow:
 
-1. Consumer đọc record tại offset 120.
-2. Ứng dụng cập nhật database thành công.
-3. Process dừng trước khi commit offset 121.
-4. Consumer khởi động lại và đọc lại offset 120.
-5. Ứng dụng nhận cùng event lần thứ hai.
+1. Consumer reads a record at offset 120.
+2. Application updates the database successfully.
+3. Process stops before committing offset 121.
+4. Consumer restarts and re-reads offset 120.
+5. Application receives the same event a second time.
 
-Đây là tình huống thường gặp trong ngữ nghĩa **at-least-once**: ứng dụng ưu tiên không bỏ qua record, nên có thể xử lý lại khi chưa chắc tiến độ đã được commit. Consumer cần chuẩn bị cho duplicate thay vì giả định mỗi record chỉ đến đúng một lần.
+This is common under **at-least-once** semantics: the application prioritizes not skipping records, so it may reprocess when unsure whether progress was committed. Consumers must prepare for duplicates rather than assuming each record arrives exactly once.
 
-Những nguyên nhân khác cũng có thể tạo duplicate:
+Other causes can also produce duplicates:
 
-- Producer gửi lại cùng một event do retry ở tầng ứng dụng.
-- Một event được publish lại trong quy trình phục hồi hoặc replay.
-- Consumer group reset offset về vị trí cũ.
-- Rebalance khiến record chưa commit được giao cho member mới.
-- Một pipeline trung gian phát lại record sang topic khác.
-- Hệ thống nguồn gửi lại cùng thông điệp vì không nhận được phản hồi.
+- Producer resending the same event due to application-layer retries.
+- An event being republished during a recovery or replay procedure.
+- A consumer group resetting offsets back to an earlier position.
+- A rebalance causing uncommitted records to be assigned to a new member.
+- An intermediate pipeline re-emitting records to another topic.
+- A source system resending the same message after failing to receive a response.
 
-Idempotent producer giúp tránh duplicate do retry trong phạm vi producer session và cơ chế Kafka hỗ trợ, nhưng không loại bỏ mọi lần gửi độc lập cùng một event. Deduplication ở consumer vẫn cần thiết khi side effect phải an toàn trước replay hoặc duplicate từ nguồn khác.
+An idempotent producer prevents duplicates from retries within the supported producer session and Kafka mechanisms, but does not eliminate all independent sends of the same event. Consumer-side deduplication remains essential when side effects must be safe against replays or duplicates from other sources.
 
-## 2. Event ID là gì và nên tạo ở đâu?
+## 2. What is an Event ID and where should it be generated?
 
-`eventId` là định danh ổn định của một sự kiện nghiệp vụ cụ thể. Mỗi sự kiện mới có ID riêng; khi cùng sự kiện được retry hoặc phát lại, ID phải được giữ nguyên.
+`eventId` is the stable identifier of a specific business event. Each new event gets its own ID; when the same event is retried or replayed, the ID must remain unchanged.
 
-Ví dụ payload:
+Payload example:
 
 ```json
 {
@@ -46,24 +46,24 @@ Ví dụ payload:
 }
 ```
 
-Event ID có thể là UUID, ULID hoặc định danh do hệ thống nguồn cấp. Điều quan trọng là ID phải ổn định và duy nhất trong phạm vi đã quy định.
+An Event ID can be a UUID, ULID, or source-assigned identifier. What matters is that the ID is stable and unique within the defined scope.
 
-Các nguyên tắc thiết kế:
+Design principles:
 
-- Sinh ID tại nơi tạo ra sự kiện nghiệp vụ, không sinh lại mỗi lần consumer nhận record.
-- Giữ nguyên ID khi producer retry hoặc ứng dụng phát lại cùng event.
-- Nếu ID chỉ duy nhất trong một nguồn, lưu cả `eventSource` hoặc tenant trong khóa deduplication.
-- Không dùng Kafka offset làm event ID: offset chỉ có ý nghĩa trong một partition và thay đổi khi event được publish sang topic/partition khác.
-- Không dùng correlation ID thay event ID. Correlation ID nhóm nhiều event trong một quy trình; event ID nhận diện một event riêng lẻ.
-- Không dựa hoàn toàn vào header tùy ý nếu payload không có định danh bền vững hoặc header có thể bị thay đổi trong pipeline.
+- Generate the ID where the business event is created, not each time a consumer receives the record.
+- Keep the ID unchanged during producer retries or application replays of the same event.
+- If the ID is unique only within one source, include `eventSource` or tenant in the deduplication key.
+- Do not use Kafka offsets as event IDs: offsets are meaningful only within one partition and change when events are published to another topic/partition.
+- Do not use correlation IDs in place of event IDs. A correlation ID groups multiple events in a workflow; an event ID identifies a single individual event.
+- Do not rely solely on arbitrary headers if the payload lacks a durable identifier or headers might be altered in pipelines.
 
-Nếu producer tạo event ID mới mỗi lần retry cùng một thao tác nghiệp vụ, consumer không thể nhận ra đó là cùng sự kiện. Vì vậy, event ID phải được tạo và lưu cùng bản ghi nghiệp vụ nguồn trước khi publish, hoặc được tạo theo một khóa nghiệp vụ ổn định có quy tắc rõ ràng.
+If a producer generates a new event ID on every retry of the same business operation, consumers cannot recognize it as the same event. Therefore, the event ID must be created and persisted alongside the source business record before publishing, or derived deterministically from a stable business key with clear rules.
 
-## 3. Bảng inbox/processed events để lưu dấu bền vững
+## 3. Inbox/processed events table for durable markers
 
-Consumer có thể lưu event ID đã xử lý trong một bảng database. Mẫu thường dùng được gọi là **Inbox Pattern** hoặc processed-message table.
+Consumers can store processed event IDs in a database table. This common pattern is called the **Inbox Pattern** or processed-message table.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -76,35 +76,35 @@ CREATE TABLE processed_events (
 );
 ```
 
-Các cột có ý nghĩa:
+Column meanings:
 
-| Cột | Mục đích |
+| Column | Purpose |
 |---|---|
-| `consumer_name` | Tên logic ổn định của handler hoặc projection cần deduplicate |
-| `event_source` | Nguồn phát event, dùng khi event ID không duy nhất toàn hệ thống |
-| `event_id` | Định danh của sự kiện |
-| `payload_hash` | Hash payload chuẩn hóa để phát hiện cùng ID nhưng nội dung khác |
-| `processed_at` | Thời điểm dấu xử lý được commit |
+| `consumer_name` | Stable logical name of the handler or projection needing deduplication |
+| `event_source` | Event emission source, used when event IDs are not globally unique |
+| `event_id` | Identifier of the event |
+| `payload_hash` | Canonicalized payload hash to detect same ID with different content |
+| `processed_at` | Timestamp when the processing marker was committed |
 
-Khóa chính bảo đảm cùng một event chỉ được ghi dấu một lần cho một consumer logic. Dùng `consumer_name` giúp hai ứng dụng độc lập có thể xử lý cùng event theo mục đích riêng. Nếu dùng Kafka group ID làm namespace, cần cân nhắc việc đổi group ID hoặc tạo group replay mới: tên group mới có thể làm cùng event được xử lý lại theo namespace mới.
+The primary key guarantees that the same event is marked only once per logical consumer. Using `consumer_name` allows two independent applications to process the same event for their respective purposes. If using the Kafka group ID as a namespace, consider the impact of renaming the group ID or creating a new replay group: a new group name may cause the same event to be reprocessed under the new namespace.
 
-Nếu event ID duy nhất toàn hệ thống, có thể bỏ `event_source`; nếu một consumer xử lý nhiều projection độc lập, mỗi projection nên có namespace riêng. Thiết kế khóa phải phản ánh phạm vi “chỉ xử lý một lần” của nghiệp vụ.
+If event IDs are globally unique, `event_source` may be omitted; if one consumer maintains multiple independent projections, each projection should have its own namespace. Key design must reflect the business's "process once" boundary.
 
-## 4. Ghi dấu và cập nhật nghiệp vụ trong cùng transaction
+## 4. Writing the marker and updating business state in the same transaction
 
-Quy tắc quan trọng nhất là **insert processed marker và thay đổi dữ liệu nghiệp vụ phải commit hoặc rollback cùng nhau**.
+The most important rule is that **inserting the processed marker and updating business data must commit or roll back together**.
 
-Luồng đúng:
+Correct flow:
 
-1. Bắt đầu transaction database.
-2. Thử insert `(consumer_name, event_source, event_id)` vào bảng `processed_events`.
-3. Nếu insert thành công, áp dụng thay đổi nghiệp vụ trong cùng transaction.
-4. Commit transaction database.
-5. Chỉ sau khi transaction database thành công, mới commit Kafka offset.
+1. Start the database transaction.
+2. Attempt to insert `(consumer_name, event_source, event_id)` into `processed_events`.
+3. If the insert succeeds, apply business changes in the same transaction.
+4. Commit the database transaction.
+5. Only after the database transaction succeeds, commit the Kafka offset.
 
-Nếu insert gặp khóa trùng, event đã được xử lý trước đó. Consumer có thể bỏ qua side effect nghiệp vụ và trả về thành công để tiến offset, sau khi xác minh bản ghi trùng là cùng event.
+If the insert hits a duplicate key, the event was processed previously. The consumer can skip the business side effect and return success to advance the offset, after verifying the duplicate record matches the same event.
 
-Ví dụ SQL PostgreSQL:
+PostgreSQL SQL example:
 
 ```sql
 INSERT INTO processed_events (
@@ -116,24 +116,24 @@ VALUES (
 ON CONFLICT (consumer_name, event_source, event_id) DO NOTHING;
 ```
 
-Ứng dụng kiểm tra số dòng được insert:
+The application inspects the number of inserted rows:
 
-- `1`: event ID mới; tiếp tục cập nhật nghiệp vụ.
-- `0`: khóa đã tồn tại; không áp dụng lại side effect.
+- `1`: new event ID; proceed to update business state.
+- `0`: key already exists; do not reapply the side effect.
 
-Với PostgreSQL, `ON CONFLICT DO NOTHING` giúp xử lý race giữa hai consumer cùng thử insert một event ID. Unique constraint là hàng rào cuối cùng; không chỉ dùng câu `SELECT` trước rồi mới `INSERT`, vì hai transaction có thể cùng đọc thấy chưa tồn tại và cùng tiếp tục xử lý.
+With PostgreSQL, `ON CONFLICT DO NOTHING` handles races between two consumers trying to insert the same event ID simultaneously. The unique constraint is the final barrier; never rely solely on a `SELECT` before `INSERT`, because two transactions could both read absence and both proceed to process.
 
-### Vì sao phải cùng transaction?
+### Why must they share the same transaction?
 
-Nếu commit dấu xử lý trước rồi mới cập nhật nghiệp vụ, process có thể dừng ở giữa. Lần nhận lại, consumer thấy marker và bỏ qua event, trong khi dữ liệu nghiệp vụ chưa từng được cập nhật.
+If you commit the processing marker first and update business state later, the process might stop in between. On redelivery, the consumer sees the marker and skips the event, while business data was never updated.
 
-Nếu cập nhật nghiệp vụ trước rồi commit dấu sau bằng transaction riêng, process có thể dừng giữa hai bước. Lần nhận lại, consumer không thấy marker và áp dụng nghiệp vụ lần nữa.
+If you update business state first and commit the marker later in a separate transaction, the process might stop between the two steps. On redelivery, the consumer does not see the marker and applies the business logic a second time.
 
-Khi marker và nghiệp vụ nằm trong cùng transaction, database bảo đảm cả hai cùng xuất hiện hoặc cùng rollback.
+When the marker and business state share a single transaction, the database guarantees that both appear or both roll back together.
 
-## 5. Ví dụ Java: deduplication với JDBC
+## 5. Java example: deduplication with JDBC
 
-Ví dụ sau dùng PostgreSQL và `JdbcTemplate`. Phần insert marker và cập nhật đơn hàng chạy trong cùng transaction Spring.
+The following example uses PostgreSQL and `JdbcTemplate`. Inserting the marker and updating the order run inside the same Spring transaction.
 
 ```java
 public enum ProcessingResult {
@@ -142,7 +142,7 @@ public enum ProcessingResult {
 }
 ```
 
-Service xử lý:
+Processing service:
 
 ```java
 @Service
@@ -207,17 +207,17 @@ public class PaymentEventHandler {
         }
     }
 
-    // canonicalPayload() và sha256() là helper do ứng dụng triển khai.
+    // canonicalPayload() and sha256() are helpers implemented by the application.
 }
 ```
 
-Đây là ví dụ minh họa; `PaymentAuthorized`, `canonicalPayload()` và `sha256()` do ứng dụng định nghĩa. Payload hash nên được tính từ biểu diễn chuẩn hóa của nội dung nghiệp vụ, không phụ thuộc thứ tự field JSON hoặc metadata thay đổi như timestamp gửi lại.
+This is an illustrative example; `PaymentAuthorized`, `canonicalPayload()`, and `sha256()` are defined by the application. The payload hash should be computed from a canonical representation of the business content, independent of JSON field ordering or changing metadata such as resend timestamps.
 
-Nếu event ID đã tồn tại nhưng payload hash khác, không nên im lặng xem đó là duplicate hợp lệ. Đây có thể là lỗi producer tái sử dụng ID, dữ liệu bị biến đổi hoặc vấn đề bảo mật. Ghi nhận lỗi và chuyển sang quy trình điều tra/DLQ phù hợp.
+If the event ID already exists with a different payload hash, do not silently treat it as a valid duplicate. This could indicate a producer bug reusing IDs, data corruption, or a security issue. Log the error and route to an appropriate investigation/DLQ workflow.
 
-## 6. Consumer chỉ commit offset sau khi transaction database hoàn tất
+## 6. Consumer commits offset only after database transaction completes
 
-Ví dụ consumer Java xử lý từng record đồng bộ:
+Java consumer example processing each record synchronously:
 
 ```java
 props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
@@ -232,7 +232,7 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
         for (ConsumerRecord<String, String> record : records) {
             PaymentAuthorized event = deserialize(record.value());
 
-            // Proxy Spring hoàn tất DB transaction trước khi method trả về.
+            // Spring proxy completes the DB transaction before the method returns.
             handler.handle(event);
 
             TopicPartition tp =
@@ -244,104 +244,104 @@ try (KafkaConsumer<String, String> consumer = new KafkaConsumer<>(props)) {
 }
 ```
 
-Trong ví dụ này, `handler` phải là Spring bean được inject qua proxy để `@Transactional` thực sự có hiệu lực. Không gọi method transactional bằng self-invocation trong cùng object nếu cơ chế proxy của ứng dụng không intercept lời gọi đó. `deserialize()` và `running` là phần ứng dụng tự triển khai.
+In this example, `handler` must be a Spring bean injected through a proxy so `@Transactional` actually takes effect. Do not invoke the transactional method via self-invocation inside the same object if the application's proxy mechanism does not intercept that call. `deserialize()` and `running` are implemented by the application.
 
-Thứ tự là DB commit trước, Kafka offset commit sau. Nếu DB transaction rollback, exception phải thoát ra để ứng dụng không commit offset. Nếu DB commit thành công nhưng `commitSync()` thất bại hoặc process dừng, Kafka có thể giao lại record; bảng `processed_events` nhận diện duplicate và ngăn cập nhật nghiệp vụ lần hai.
+The order is DB commit first, Kafka offset commit second. If the DB transaction rolls back, the exception must propagate out so the application does not commit the offset. If the DB commit succeeds but `commitSync()` fails or the process stops, Kafka may redeliver the record; the `processed_events` table detects the duplicate and prevents a second business update.
 
-Ví dụ commit từng record đơn giản và dễ hiểu nhưng có thể giảm throughput. Với batch, chỉ commit offset kế tiếp sau dãy record liên tục đã xử lý thành công ở từng partition. Nếu record giữa batch lỗi, không commit vượt qua record lỗi.
+Committing per record is simple and clear, though it can reduce throughput. With batches, commit only the next offset after a contiguous sequence of successfully processed records per partition. If a record mid-batch fails, do not commit past the failing record.
 
-## 7. Crash matrix: điều gì xảy ra nếu process dừng?
+## 7. Crash matrix: what happens if the process stops?
 
-| Thời điểm process dừng | Marker DB | Thay đổi nghiệp vụ | Kafka offset | Lần chạy lại |
+| When process stops | DB marker | Business change | Kafka offset | Next run |
 |---|---|---|---|---|
-| Trước transaction DB | Chưa có | Chưa có | Chưa commit | Đọc lại và xử lý bình thường |
-| Sau insert marker nhưng trước DB commit | Transaction rollback | Transaction rollback | Chưa commit | Đọc lại; marker chưa tồn tại nên xử lý lại |
-| Sau DB commit, trước offset commit | Đã có | Đã có | Chưa commit | Đọc lại; dedup phát hiện duplicate và bỏ qua side effect |
-| Sau offset commit | Đã có | Đã có | Đã commit | Tiếp tục record kế tiếp |
+| Before DB transaction | Absent | Absent | Uncommitted | Re-reads and processes normally |
+| After marker insert but before DB commit | Transaction rolled back | Transaction rolled back | Uncommitted | Re-reads; marker absent so reprocesses |
+| After DB commit, before offset commit | Present | Present | Uncommitted | Re-reads; dedup detects duplicate and skips side effect |
+| After offset commit | Present | Present | Committed | Continues with next record |
 
-Thiết kế này tạo ra khả năng xử lý lại an toàn khi DB đã commit nhưng offset chưa commit. Nó không tạo transaction phân tán giữa Kafka và database; thay vào đó, nó tận dụng at-least-once delivery cùng database transaction và deduplication.
+This design enables safe reprocessing when the DB committed but the offset did not. It does not create a distributed transaction between Kafka and the database; instead, it leverages at-least-once delivery alongside database transactions and deduplication.
 
-Trường hợp nguy hiểm là commit Kafka offset trước khi DB transaction hoàn tất. Nếu offset đã tiến nhưng DB rollback hoặc process dừng trước khi ghi nghiệp vụ, record sẽ không được giao lại theo offset đã commit và side effect bị mất. Vì vậy, với mô hình này luôn phải commit database trước, offset sau.
+The dangerous case is committing the Kafka offset before the DB transaction finishes. If the offset advances while the DB rolls back or the process stops before writing business data, the record will not be redelivered from the committed offset and the side effect is lost. Therefore, with this model always commit the database first and the offset afterward.
 
-## 8. Vì sao phải phát hiện cùng event ID nhưng payload khác?
+## 8. Why detect same event ID with different payload?
 
-Giả sử event `evt-100` lần đầu có nội dung `amount=100000`, nhưng lần sau producer gửi cùng event ID với `amount=900000`. Nếu consumer chỉ kiểm tra event ID rồi bỏ qua, nó sẽ che giấu lỗi dữ liệu nghiêm trọng.
+Suppose event `evt-100` first carried `amount=100000`, and later a producer sends the same event ID with `amount=900000`. If the consumer merely checks the event ID and skips it, a serious data error is masked.
 
-Lưu `payload_hash` cho phép phân biệt:
+Storing `payload_hash` distinguishes:
 
-- Cùng event ID, cùng payload hash: duplicate hợp lệ, có thể bỏ qua.
-- Cùng event ID, khác payload hash: vi phạm hợp đồng định danh, cần cảnh báo và điều tra.
+- Same event ID, same payload hash: valid duplicate, safe to skip.
+- Same event ID, different payload hash: identifier contract violation, requiring alert and investigation.
 
-Hash phải được tính từ dữ liệu ổn định. Nếu JSON serializer đổi thứ tự field hoặc thêm metadata không ảnh hưởng nghiệp vụ, hash bytes thô có thể khác dù event có cùng nội dung. Có thể canonicalize JSON, hash các trường nghiệp vụ đã chuẩn hóa hoặc dùng schema-aware canonical representation.
+The hash must be computed from stable data. If a JSON serializer reorders fields or adds non-business metadata, raw byte hashes may differ even when event content is identical. Canonicalize JSON, hash normalized business fields, or use a schema-aware canonical representation.
 
-Không nên lưu dữ liệu nhạy cảm nguyên văn trong bảng dedup chỉ để so sánh. Hash không thay thế mã hóa dữ liệu và vẫn có thể làm lộ thông tin đối với giá trị có không gian tìm kiếm nhỏ; áp dụng chính sách bảo vệ dữ liệu của hệ thống.
+Avoid storing raw sensitive data in the dedup table solely for comparison. Hashing does not replace encryption and can leak information for small value spaces; apply your system's data protection policies.
 
-## 9. Khử trùng khi nhiều consumer xử lý đồng thời
+## 9. Deduplication when multiple consumers process concurrently
 
-Trong một consumer group, một partition tại một thời điểm chỉ được gán cho một member, nhưng duplicate vẫn có thể xuất hiện do replay, producer retry ở tầng ứng dụng, nhiều topic hoặc nhiều pipeline. Hai consumer khác nhau cũng có thể nhận cùng event ID nếu cùng event được publish vào hai partition/topic.
+Within a consumer group, a partition is assigned to at most one member at a time, yet duplicates can still occur due to replays, application-level producer retries, multiple topics, or multiple pipelines. Two different consumers can also receive the same event ID if the same event was published to two partitions/topics.
 
-Unique constraint trong database bảo vệ trước race đồng thời. Hai transaction cùng insert một khóa dedup sẽ được database tuần tự hóa theo unique index; chỉ một transaction insert thành công. Transaction còn lại thấy conflict và không áp dụng side effect lần hai.
+A database unique constraint protects against concurrent races. Two transactions attempting to insert the same dedup key are serialized by the database on the unique index; only one transaction inserts successfully. The other sees the conflict and does not apply the side effect twice.
 
-Không dùng quy trình chỉ đọc trước:
+Do not use a read-first workflow:
 
 ```sql
 SELECT 1 FROM processed_events WHERE event_id = :event_id;
--- Nếu không có row thì mới INSERT và cập nhật nghiệp vụ.
+-- If no row exists, then INSERT and update business state.
 ```
 
-Hai consumer có thể cùng chạy `SELECT` trước khi một bên insert. Cả hai đều thấy chưa có row và cùng thực hiện nghiệp vụ. Unique constraint phải là hàng rào cuối cùng và thao tác insert marker phải xảy ra trước side effect trong cùng transaction.
+Two consumers could both run `SELECT` before either inserts. Both would see no row and both would execute the business logic. The unique constraint must be the final barrier, and inserting the marker must occur before side effects within the same transaction.
 
-## 10. Deduplication với side effect bên ngoài database
+## 10. Deduplication with side effects outside the database
 
-Transaction database chỉ bảo vệ những thao tác tham gia cùng transaction đó. Nếu consumer gọi HTTP API, gửi email, trừ tiền qua payment gateway hoặc publish sang một hệ thống khác, database không thể tự rollback side effect bên ngoài.
+A database transaction protects only operations participating in that transaction. If a consumer calls an HTTP API, sends an email, charges a payment gateway, or publishes to another system, the database cannot roll back external side effects.
 
-Ví dụ không an toàn:
+Unsafe example:
 
-1. Gọi payment API thành công.
-2. Ghi processed marker vào database.
-3. Database transaction thất bại.
-4. Kafka giao lại event và consumer gọi payment API lần nữa.
+1. Call payment API successfully.
+2. Write processed marker to database.
+3. Database transaction fails.
+4. Kafka redelivers the event and the consumer calls the payment API again.
 
-Các cách xử lý:
+Solutions:
 
-- **Idempotency key ở API đích:** gửi `eventId` làm idempotency key nếu nhà cung cấp hỗ trợ và bảo đảm cùng key trả về cùng kết quả.
-- **Transactional outbox:** trong transaction DB, ghi processed marker, cập nhật nghiệp vụ và tạo một outbox command. Một dispatcher riêng gửi command ra ngoài; dispatcher có thể retry và cần idempotency ở đích.
-- **Inbox ở dịch vụ nhận:** nếu hệ thống đích do mình quản lý, nó lưu event/command ID và side effect trong transaction riêng.
-- **Saga và reconciliation:** với quy trình nhiều hệ thống không có transaction chung, theo dõi trạng thái, retry có kiểm soát và có bước bù/đối soát.
+- **Idempotency key on target API:** pass `eventId` as an idempotency key if supported by the provider, ensuring the same key returns the same result.
+- **Transactional outbox:** within the DB transaction, write the processed marker, update business state, and insert an outbox command. A separate dispatcher sends the command externally; the dispatcher may retry and needs target-side idempotency.
+- **Inbox on the receiving service:** if you control the target system, it persists the event/command ID and side effect in its own transaction.
+- **Saga and reconciliation:** for multi-system workflows without a shared transaction, track states, use bounded retries, and include compensation/reconciliation steps.
 
-Không giữ transaction database mở trong lúc chờ HTTP call dài chỉ để hy vọng tạo được tính nguyên tử. Điều đó giữ lock lâu, tăng contention và vẫn không thể rollback một side effect đã xảy ra ở hệ thống ngoài.
+Do not keep a database transaction open while waiting on long HTTP calls hoping for atomicity. That holds locks longer, increases contention, and still cannot roll back an external side effect that already happened.
 
-## 11. Inbox và Transactional Outbox phối hợp với nhau
+## 11. Combining Inbox and Transactional Outbox
 
-Inbox giúp consumer nhận diện event đã xử lý; outbox giúp một dịch vụ phát hành event/command ra ngoài một cách bền vững cùng với thay đổi database.
+Inbox helps consumers detect already-processed events; outbox helps a service durably emit outgoing events/commands alongside database changes.
 
-Ví dụ dịch vụ Order nhận `PaymentAuthorized`:
+Example Order service receiving `PaymentAuthorized`:
 
-1. Mở transaction database.
-2. Insert event ID vào inbox.
-3. Cập nhật trạng thái đơn hàng.
-4. Insert `OrderPaid` vào bảng outbox.
+1. Open database transaction.
+2. Insert event ID into inbox.
+3. Update order status.
+4. Insert `OrderPaid` into outbox table.
 5. Commit database transaction.
-6. Commit Kafka offset sau khi transaction database hoàn tất.
-7. Outbox publisher đọc row chưa gửi và publish sang Kafka; sau khi nhận xác nhận, đánh dấu row đã gửi theo quy trình retry an toàn.
+6. Commit Kafka offset after the database transaction finishes.
+7. Outbox publisher reads unsent rows and publishes to Kafka; after acknowledgment, marks rows sent using a safe retry flow.
 
-Outbox publisher có thể publish cùng một event nhiều lần nếu broker đã nhận nhưng publisher dừng trước khi đánh dấu row đã gửi. Consumer nhận downstream vẫn cần dedup bằng event ID. Inbox/outbox hỗ trợ giao nhận đáng tin cậy theo từng ranh giới hệ thống; chúng không tự tạo exactly-once xuyên mọi database, Kafka và HTTP service.
+The outbox publisher may publish the same event multiple times if the broker received it but the publisher stopped before marking the row sent. Downstream consumers still need deduplication by event ID. Inbox/outbox support reliable delivery per system boundary; they do not automatically make every database, Kafka cluster, and HTTP service globally exactly-once.
 
-## 12. Phân biệt deduplication, idempotency và Kafka exactly-once
+## 12. Distinguishing deduplication, idempotency, and Kafka exactly-once
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 |---|---|---|
-| Deduplication | Nhận diện và bỏ qua cùng một event đã được xử lý | Unique key `(consumer_name, event_id)` |
-| Idempotent operation | Thực hiện lại cùng thao tác không làm thay đổi kết quả cuối | Upsert trạng thái theo event version hoặc API có idempotency key |
-| Idempotent producer | Kafka broker nhận diện retry của cùng producer sequence để tránh duplicate do retry | `enable.idempotence=true` |
-| Kafka transaction / exactly-once trong Kafka | Kết hợp output Kafka và input offsets trong một transaction Kafka | Consume-transform-produce với `sendOffsetsToTransaction()` |
-| Exactly-once với database/API ngoài Kafka | Cần phối hợp transaction hoặc giao thức riêng tại các hệ thống liên quan | Inbox/outbox, unique constraint, idempotency key, saga |
+| Deduplication | Detecting and skipping an already-processed event | Unique key `(consumer_name, event_id)` |
+| Idempotent operation | Repeating the same operation leaves the final result unchanged | Upsert state by event version or API with idempotency key |
+| Idempotent producer | Kafka broker recognizes retries of the same producer sequence to avoid retry duplicates | `enable.idempotence=true` |
+| Kafka transaction / exactly-once in Kafka | Combining Kafka outputs and input offsets in a single Kafka transaction | Consume-transform-produce with `sendOffsetsToTransaction()` |
+| Exactly-once with external DB/API | Requires separate coordination or protocols across participating systems | Inbox/outbox, unique constraint, idempotency key, saga |
 
-Không nên quảng cáo bảng dedup như bảo đảm exactly-once cho mọi side effect. Nó bảo vệ đúng phạm vi mà transaction database bao phủ. Một API ngoài không hỗ trợ idempotency vẫn có thể nhận hai lần yêu cầu nếu consumer dừng ở thời điểm không xác định.
+Do not advertise a dedup table as an exactly-once guarantee for all side effects. It protects exactly the scope covered by the database transaction. An external API lacking idempotency can still receive two requests if a consumer stops at an uncertain moment.
 
-## 13. Spring Kafka: listener gọi transactional service
+## 13. Spring Kafka: listener calling a transactional service
 
-Một cấu hình cơ bản dùng manual database transaction và để listener container quản lý offset:
+A basic configuration using manual database transactions while letting the listener container manage offsets:
 
 ```yaml
 spring:
@@ -352,7 +352,7 @@ spring:
       ack-mode: record
 ```
 
-Listener gọi service transactional:
+Listener invoking the transactional service:
 
 ```java
 @Component
@@ -368,103 +368,103 @@ public class PaymentListener {
     public void listen(ConsumerRecord<String, String> record) {
         PaymentAuthorized event = deserialize(record.value());
 
-        // Method trả về sau khi DB transaction commit.
+        // Method returns after the DB transaction commits.
         handler.handle(event);
     }
 }
 ```
 
-Với `AckMode.RECORD`, listener container commit offset sau khi listener xử lý thành công record theo cơ chế container. Nếu `handler.handle()` ném exception, listener không được xem là thành công; error handler/retry configuration quyết định việc retry, recover hoặc chuyển DLQ. Cần cấu hình error handler sao cho offset không bị commit trước khi lỗi được xử lý theo chính sách mong muốn.
+With `AckMode.RECORD`, the listener container commits the offset after the listener processes the record successfully per container mechanics. If `handler.handle()` throws an exception, the listener is not considered successful; error handler/retry configuration governs retrying, recovering, or routing to a DLQ. Configure the error handler so offsets do not commit before errors are handled per the desired policy.
 
-Đừng bật Kafka transaction manager và giả định nó tự kết hợp nguyên tử với database transaction. Nếu cần đồng bộ hai resource, phải thiết kế thứ tự commit, recovery hoặc outbox/inbox; transaction manager riêng của Kafka và database không tự trở thành một distributed transaction chung.
+Do not enable a Kafka transaction manager assuming it automatically merges atomically with a database transaction. When synchronizing two resources, explicitly design commit ordering, recovery, or outbox/inbox; separate Kafka and database transaction managers do not automatically form one shared distributed transaction.
 
-## 14. Dùng `@Transactional` đúng cách
+## 14. Using `@Transactional` properly
 
-Một số điểm cần chú ý với Spring:
+Key points in Spring:
 
-- Method transactional nên được gọi qua Spring proxy, thường từ một bean khác.
-- Mặc định, runtime exception làm transaction rollback; checked exception cần cấu hình `rollbackFor` nếu muốn rollback.
-- Không bắt exception rồi nuốt lỗi bên trong service trước khi transaction interceptor biết có lỗi, trừ khi chủ động đánh dấu rollback-only.
-- Chỉ trả về listener sau khi transaction database đã commit.
-- Không acknowledge hoặc commit offset trước khi service transactional hoàn tất.
-- Nếu một batch xử lý nhiều event, cần quyết định transaction theo từng record hay toàn batch và bảo đảm offset tương ứng không vượt qua record lỗi.
+- Transactional methods should be called through a Spring proxy, usually from another bean.
+- By default, runtime exceptions roll back transactions; checked exceptions require configuring `rollbackFor` if rollback is desired.
+- Do not catch and swallow exceptions inside the service before the transaction interceptor knows an error occurred, unless explicitly marking rollback-only.
+- Return from the listener only after the database transaction has committed.
+- Do not acknowledge or commit offsets before the transactional service completes.
+- If a batch processes multiple events, decide whether transactions are per-record or per-batch and ensure offsets never advance past failing records.
 
-Ví dụ nếu cần rollback cả checked exception:
+Example if checked exceptions must also roll back:
 
 ```java
 @Transactional(rollbackFor = Exception.class)
 public ProcessingResult handle(PaymentAuthorized event) throws Exception {
-    // Insert marker và cập nhật business state.
+    // Insert marker and update business state.
 }
 ```
 
-Chọn transaction boundary theo kích thước nghiệp vụ. Transaction quá lớn làm lock lâu; transaction quá nhỏ có thể khiến một event cần nhiều bảng được cập nhật không nguyên tử.
+Size transaction boundaries to business scope. Overly large transactions hold locks too long; overly small transactions can leave multi-table updates for a single event non-atomic.
 
-## 15. Thời gian lưu dedup marker và replay
+## 15. Dedup marker retention and replay
 
-Processed marker phải được giữ lâu ít nhất bằng khoảng thời gian hệ thống có thể nhận lại event. Nếu xóa marker sau 7 ngày nhưng operator có thể reset offset và replay dữ liệu 30 ngày, event cũ có thể được áp dụng lần nữa.
+Processed markers must be retained at least as long as the system might redeliver an event. If markers are deleted after 7 days while operators can reset offsets and replay 30 days of data, old events may be reapplied.
 
-Khi thiết kế retention cho bảng dedup, cân nhắc:
+When designing retention for the dedup table, consider:
 
-- Retention của Kafka topic và khả năng replay từ backup/archive.
-- Thời gian tối đa của retry ở producer, retry topic và DLQ.
-- Quy trình vận hành reset offset hoặc backfill.
-- Yêu cầu audit và thời gian lưu dữ liệu nghiệp vụ.
-- Dung lượng bảng, index và chiến lược partition/archive database.
-- Quy định bảo vệ dữ liệu và yêu cầu xóa dữ liệu cá nhân.
+- Kafka topic retention and ability to replay from backups/archives.
+- Maximum duration of producer retries, retry topics, and DLQs.
+- Operational procedures for offset resets or backfills.
+- Audit requirements and business data retention periods.
+- Table size, index overhead, and database partitioning/archiving strategies.
+- Data protection regulations and personal data erasure requirements.
 
-Nếu event có thể được replay vô thời hạn, cần lưu dấu dedup vô thời hạn hoặc có một cơ chế snapshot/checkpoint và version nghiệp vụ đủ mạnh để ngăn áp dụng lại. Xóa marker là một quyết định nghiệp vụ, không chỉ là tối ưu dung lượng.
+If events can be replayed indefinitely, either keep dedup markers indefinitely or use a snapshot/checkpoint and business version mechanism strong enough to prevent reapplication. Deleting markers is a business decision, not just storage optimization.
 
-## 16. Quan sát và vận hành deduplication
+## 16. Observing and operating deduplication
 
-Nên theo dõi:
+Monitor:
 
-| Metric/log | Ý nghĩa |
+| Metric/log | Meaning |
 |---|---|
-| `events_processed_total` | Số event mới được xử lý thành công |
-| `events_duplicate_total` | Số event bị bỏ qua do đã có marker |
-| `event_id_payload_conflict_total` | Cùng event ID nhưng payload hash khác |
-| `inbox_insert_latency` | Thời gian ghi marker/kiểm tra unique constraint |
-| `db_transaction_failure_total` | Transaction ghi marker hoặc business state thất bại |
-| `consumer_commit_failure_total` | DB có thể đã commit nhưng offset commit thất bại, dẫn đến replay |
-| `inbox_table_rows` | Tốc độ tăng trưởng và dung lượng processed marker |
+| `events_processed_total` | Count of new events processed successfully |
+| `events_duplicate_total` | Count of events skipped because a marker already existed |
+| `event_id_payload_conflict_total` | Same event ID with a different payload hash |
+| `inbox_insert_latency` | Time to insert marker / check unique constraint |
+| `db_transaction_failure_total` | Transactions failing while writing marker or business state |
+| `consumer_commit_failure_total` | DB may have committed while offset commit failed, leading to replay |
+| `inbox_table_rows` | Growth rate and volume of processed markers |
 
-Log nên có `eventId`, `eventSource`, `consumerName`, topic, partition, offset và kết quả `PROCESSED`/`DUPLICATE`. Tránh ghi payload nhạy cảm vào log.
+Logs should include `eventId`, `eventSource`, `consumerName`, topic, partition, offset, and outcome `PROCESSED`/`DUPLICATE`. Avoid logging sensitive payloads.
 
-Tỷ lệ duplicate tăng đột biến có thể là dấu hiệu rebalance thường xuyên, producer retry ở tầng ứng dụng, consumer commit thất bại, replay đang chạy hoặc upstream phát lại event. Duplicate không nhất thiết là lỗi, nhưng cần quan sát để phân biệt hoạt động bình thường với sự cố.
+A spike in duplicate rate can signal frequent rebalances, application-layer producer retries, consumer commit failures, an active replay, or upstream event re-emission. Duplicates are not necessarily errors, but must be monitored to distinguish normal operation from incidents.
 
-## 17. Lỗi thường gặp
+## 17. Common issues
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Cùng event bị áp dụng nghiệp vụ hai lần | Chỉ kiểm tra trong memory hoặc không lưu event ID bền vững | Dùng unique constraint trong database và transaction chung với business update |
-| Marker tồn tại nhưng business state chưa cập nhật | Commit marker trước side effect hoặc transaction boundary tách rời | Đặt marker và business update trong cùng transaction |
-| Business state đã cập nhật nhưng marker không có | Business update commit trước marker trong transaction riêng | Gộp hai thao tác vào cùng DB transaction |
-| Hai consumer cùng xử lý một event | Dùng `SELECT` trước `INSERT` mà không có unique constraint | Dùng unique key và atomic insert/upsert |
-| Cùng event ID nhưng nội dung khác | Producer tái sử dụng ID hoặc event bị biến đổi | Lưu payload hash, báo conflict và điều tra; không coi là duplicate bình thường |
-| Duplicate xuất hiện sau replay dài ngày | Dedup marker đã bị xóa trước replay horizon | Kéo dài retention hoặc dùng checkpoint/version nghiệp vụ |
-| Email/API vẫn bị gọi hai lần | Side effect nằm ngoài transaction DB | Dùng idempotency key ở đích hoặc outbox/inbox và reconciliation |
-| Offset commit thành công trước DB | Auto commit hoặc acknowledge quá sớm | Tắt auto commit, chỉ commit sau khi DB transaction hoàn tất |
-| Bảng processed events tăng quá nhanh | Không có retention/archive phù hợp hoặc namespace quá rộng | Thiết kế retention theo replay horizon và partition/archive bảng |
+| Same event applied twice to business state | Checking only in memory or not persisting event ID durably | Use a unique constraint in database and share a transaction with business updates |
+| Marker exists but business state not updated | Marker committed before side effect or split transaction boundaries | Place marker and business update in the same transaction |
+| Business state updated but marker missing | Business update committed before marker in a separate transaction | Combine both operations into the same DB transaction |
+| Two consumers process the same event | Using `SELECT` before `INSERT` without a unique constraint | Use a unique key and atomic insert/upsert |
+| Same event ID with different content | Producer reusing IDs or event mutated | Store payload hash, raise conflict alert, and investigate; do not treat as normal duplicate |
+| Duplicates appear after long-range replay | Dedup marker deleted before replay horizon | Extend retention or use business checkpoints/versions |
+| Email/API still called twice | Side effect sits outside DB transaction | Use target-side idempotency key or outbox/inbox and reconciliation |
+| Offset commits before DB | Auto commit or premature acknowledgment | Disable auto commit; commit only after DB transaction completes |
+| Processed events table grows too fast | No proper retention/archiving or overly broad namespace | Design retention around replay horizon and partition/archive table |
 
-## 18. Checklist thiết kế production
+## 18. Production design checklist
 
-- Mỗi event có `eventId` ổn định và không đổi khi retry/replay.
-- Xác định rõ phạm vi duy nhất của event ID; bổ sung source/tenant nếu cần.
-- Namespace dedup theo consumer logic/projection, không dùng một marker chung cho mọi ứng dụng.
-- Có unique constraint trên khóa deduplication.
-- Insert marker và cập nhật business state trong cùng database transaction.
-- Xử lý cùng ID nhưng payload khác như lỗi dữ liệu, có hash/canonicalization phù hợp.
-- Commit Kafka offset sau khi DB transaction hoàn tất.
-- Tắt auto commit nếu ứng dụng cần kiểm soát thứ tự DB commit/offset commit.
-- Làm side effect bên ngoài database idempotent hoặc đưa qua outbox.
-- Không nhầm producer idempotence/Kafka transaction với dedup side effect ở database.
-- Giữ marker ít nhất bằng replay/retry horizon hoặc có cơ chế version/checkpoint thay thế.
-- Theo dõi duplicate rate, payload conflict, DB failure và commit failure.
-- Kiểm thử các crash window: trước DB commit, sau DB commit trước offset commit và khi hai consumer xử lý cùng ID.
+- Every event has a stable `eventId` unchanged across retries/replays.
+- Define the uniqueness scope of event IDs; include source/tenant if needed.
+- Namespace dedup per logical consumer/projection rather than sharing one global marker across all apps.
+- Enforce a unique constraint on the deduplication key.
+- Insert the marker and update business state in the same database transaction.
+- Treat same ID with different payload as a data error using proper hashing/canonicalization.
+- Commit Kafka offsets after the DB transaction finishes.
+- Disable auto commit if the application must control DB commit / offset commit ordering.
+- Make side effects outside the database idempotent or route them through an outbox.
+- Do not confuse producer idempotence/Kafka transactions with database side-effect dedup.
+- Retain markers for at least the replay/retry horizon or provide replacement version/checkpoint mechanisms.
+- Monitor duplicate rates, payload conflicts, DB failures, and commit failures.
+- Test crash windows: before DB commit, after DB commit before offset commit, and concurrent processing of the same ID.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-Event ID nhận diện một sự kiện cụ thể và phải giữ nguyên qua retry/replay. Consumer lưu dấu đã xử lý bằng bảng inbox/processed events có unique constraint. Insert marker và cập nhật dữ liệu nghiệp vụ phải nằm trong cùng transaction database; sau khi transaction thành công mới commit Kafka offset.
+An event ID identifies a specific event and must stay intact across retries/replays. Consumers record processed markers in an inbox/processed-events table backed by a unique constraint. Inserting the marker and updating business data must belong to the same database transaction; commit Kafka offsets only after the transaction succeeds.
 
-Nếu process dừng sau DB commit nhưng trước offset commit, Kafka có thể giao lại event. Marker bền vững giúp consumer nhận diện duplicate và bỏ qua side effect lần hai. Với side effect ngoài database, cần idempotency key ở hệ thống đích hoặc transactional outbox/inbox. Deduplication tạo khả năng xử lý at-least-once an toàn trong phạm vi được bảo vệ; nó không tự biến toàn bộ pipeline đa hệ thống thành exactly-once.
+If the process stops after the DB commit but before the offset commit, Kafka may redeliver the event. Durable markers let consumers detect the duplicate and skip the second side effect. For side effects outside the database, target-side idempotency keys or transactional outbox/inbox are required. Deduplication enables safe at-least-once processing within the protected scope; it does not automatically turn an entire multi-system pipeline into exactly-once.

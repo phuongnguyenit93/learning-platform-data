@@ -1,17 +1,17 @@
-# Nhận dữ liệu bằng @Payload và tham số DTO
+# Receiving Data with @Payload and DTO Parameters
 
-Trong Spring RSocket, một method được đánh dấu `@MessageMapping` có thể nhận trực tiếp phần data của request thông qua tham số `@Payload`. Tham số này có thể là kiểu đơn giản như `String`, `byte[]`, hoặc một DTO Java như `CreateOrderRequest`. Spring dùng các encoder/decoder trong `RSocketStrategies` để chuyển đổi byte của payload thành kiểu tham số mà handler khai báo.
+In Spring RSocket, a method annotated with `@MessageMapping` can directly receive the data portion of a request through a `@Payload` parameter. This parameter can be a simple type like `String`, `byte[]`, or a Java DTO such as `CreateOrderRequest`. Spring uses encoders/decoders in `RSocketStrategies` to convert the payload bytes into the parameter type declared by the handler.
 
-Điều này giúp handler tập trung vào dữ liệu nghiệp vụ thay vì tự đọc từng byte. Để binding hoạt động đúng, client và server cần thống nhất data MIME type và có codec hỗ trợ kiểu dữ liệu tương ứng. Route của request và metadata vẫn là những thành phần riêng; chúng không tự động trở thành thuộc tính của DTO.
+This allows the handler to focus on business data rather than manually reading bytes. For binding to work properly, client and server must agree on the data MIME type and have codecs that support the corresponding data types. The request route and metadata remain separate components; they do not automatically become properties of the DTO.
 
-## 1. `@Payload` nhận phần data của RSocket message
+## 1. `@Payload` Receives the Data Part of an RSocket Message
 
-Một RSocket `Payload` có hai vùng chính:
+An RSocket `Payload` has two main regions:
 
-- **Data**: nội dung chính mà ứng dụng muốn xử lý, chẳng hạn chuỗi, JSON hoặc dữ liệu nhị phân.
-- **Metadata**: thông tin bổ sung như route, tracing hoặc thông tin xác thực.
+- **Data**: the primary content the application wants to process, such as strings, JSON, or binary data.
+- **Metadata**: supplemental information such as route, tracing, or authentication details.
 
-Trong Spring Messaging, `@Payload` đánh dấu tham số method được bind từ phần data. Ví dụ:
+In Spring Messaging, `@Payload` marks a method parameter to be bound from the data portion. Example:
 
 ```java
 import org.springframework.messaging.handler.annotation.MessageMapping;
@@ -24,18 +24,18 @@ public class GreetingController {
 
     @MessageMapping("greeting")
     public Mono<String> greet(@Payload String name) {
-        return Mono.just("Xin chào " + name);
+        return Mono.just("Hello " + name);
     }
 }
 ```
 
-Khi client gửi data là chuỗi, Spring giải mã data thành `String` rồi truyền vào `greet`. `@Payload` làm rõ nguồn dữ liệu của tham số. Với handler có nhiều tham số, nên đánh dấu rõ tham số nào là body, tham số nào là header hoặc route variable.
+When the client sends string data, Spring decodes the data into a `String` and passes it to `greet`. `@Payload` clarifies the source of the parameter's data. For handlers with multiple parameters, explicitly mark which parameter is the body, which is a header, and which is a route variable.
 
-Không nhầm `@Payload` với `@RequestBody` của Spring MVC/WebFlux. RSocket không nhận HTTP request body theo cách của controller HTTP; method handler nhận message RSocket và phần data của message đó.
+Do not confuse `@Payload` with `@RequestBody` from Spring MVC/WebFlux. RSocket does not receive HTTP request bodies the way HTTP controllers do; the handler method receives an RSocket message and the data portion of that message.
 
-## 2. Nhận DTO thay vì tự phân tích chuỗi
+## 2. Receiving DTOs Instead of Parsing Strings Manually
 
-Với dữ liệu có nhiều trường, hãy định nghĩa DTO thể hiện hợp đồng request. Ví dụ yêu cầu tạo đơn hàng:
+For multi-field data, define a DTO representing the request contract. For example, an order creation request:
 
 ```java
 public record CreateOrderRequest(
@@ -45,7 +45,7 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Handler nhận DTO bằng `@Payload`:
+The handler receives the DTO with `@Payload`:
 
 ```java
 @Controller
@@ -65,21 +65,21 @@ public class OrderController {
 }
 ```
 
-Khi request tới route `orders.create`, Spring chọn handler theo route, giải mã data thành `CreateOrderRequest`, rồi gọi method. Handler không cần tự đọc JSON hay gọi `ObjectMapper` trong trường hợp codec đã được cấu hình.
+When a request arrives on the `orders.create` route, Spring selects the handler by route, decodes the data into `CreateOrderRequest`, and invokes the method. The handler does not need to read raw JSON or call `ObjectMapper` directly when codecs are configured.
 
-DTO nên mô tả dữ liệu mà client được phép gửi. Không dùng trực tiếp entity database làm request DTO vì entity có thể chứa trường nội bộ, trạng thái do server quản lý hoặc quan hệ không nên nhận từ client.
+DTOs should describe only the data that the client is allowed to send. Do not use database entities directly as request DTOs because entities may contain internal fields, server-managed states, or relationships that should not be accepted from clients.
 
-## 3. Data MIME type và codec quyết định cách chuyển đổi DTO
+## 3. Data MIME Type and Codecs Determine DTO Conversion
 
-RSocket truyền data dưới dạng byte. Data MIME type được khai báo trong quá trình `SETUP`; codec dùng thông tin đó để chọn cách encode/decode. Ví dụ:
+RSocket transmits data as bytes. The data MIME type is declared during `SETUP`; codecs use that information to choose how to encode/decode. For example:
 
-| Data MIME type | Nội dung | Kiểu Java thường dùng |
+| Data MIME type | Content | Typical Java types |
 |---|---|---|
-| `text/plain` | Văn bản UTF-8 | `String` |
-| `application/json` | JSON | DTO, record, map hoặc collection |
-| MIME type nhị phân riêng | Byte theo schema đã thống nhất | `byte[]`, `ByteBuffer` hoặc kiểu được codec hỗ trợ |
+| `text/plain` | UTF-8 text | `String` |
+| `application/json` | JSON | DTO, record, map, or collection |
+| Custom binary MIME type | Bytes according to an agreed schema | `byte[]`, `ByteBuffer`, or codec-supported types |
 
-Với Spring Boot, starter RSocket tích hợp hệ thống codec của Spring. Khi dùng DTO JSON, bảo đảm Jackson JSON encoder/decoder có trong `RSocketStrategies` và client khai báo data MIME type phù hợp. Trong ví dụ dưới đây, client đặt MIME type là JSON:
+With Spring Boot, the RSocket starter integrates Spring's codec system. When using JSON DTOs, ensure Jackson JSON encoders/decoders are present in `RSocketStrategies` and the client declares the appropriate data MIME type. In the example below, the client sets the MIME type to JSON:
 
 ```java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -90,17 +90,17 @@ Mono<OrderView> response = RSocketRequester.builder()
     .tcp("localhost", 7000)
     .flatMap(requester -> requester
         .route("orders.create")
-        .data(new CreateOrderRequest("customer-01", 2, "Giao buổi chiều"))
+        .data(new CreateOrderRequest("customer-01", 2, "Deliver in the afternoon"))
         .retrieveMono(OrderView.class));
 ```
 
-Client encode DTO thành JSON bytes; server decode bytes thành DTO tham số của handler. Response cũng được encode/decode theo codec và data MIME type đã thống nhất.
+The client encodes the DTO into JSON bytes; the server decodes the bytes into the handler's DTO parameter. The response is also encoded/decoded according to the agreed codec and data MIME type.
 
-Nếu ứng dụng cần codec riêng, có thể đăng ký encoder/decoder trong `RSocketStrategies`. Ví dụ, khi dùng một định dạng nhị phân riêng, cả client lẫn server phải có codec tương thích. Chỉ khai báo một MIME type mà không có codec giải mã tương ứng sẽ không đủ để Spring tạo DTO.
+If the application needs a custom codec, encoders/decoders can be registered in `RSocketStrategies`. For instance, when using a custom binary format, both client and server must have compatible codecs. Simply declaring a MIME type without a corresponding decoder is not enough for Spring to construct the DTO.
 
-## 4. Ví dụ đầy đủ request-response với DTO
+## 4. Complete Request-Response Example with DTOs
 
-Khai báo request và response:
+Declare the request and response:
 
 ```java
 public record CreateOrderRequest(
@@ -116,7 +116,7 @@ public record OrderView(
 ) {}
 ```
 
-Handler phía server:
+Server-side handler:
 
 ```java
 @Controller
@@ -136,20 +136,20 @@ public class OrderController {
 }
 ```
 
-Client gửi DTO và nhận response DTO:
+Client sends the DTO and receives the response DTO:
 
 ```java
 Mono<OrderView> created = requester
     .route("orders.create")
-    .data(new CreateOrderRequest("customer-01", 2, "Giao buổi chiều"))
+    .data(new CreateOrderRequest("customer-01", 2, "Deliver in the afternoon"))
     .retrieveMono(OrderView.class);
 ```
 
-Với `request-response`, handler thường trả về một `Mono<OrderView>`. Spring subscribe và chuyển kết quả reactive thành payload phản hồi theo lifecycle của RSocket. Client khai báo `OrderView.class` để giải mã payload phản hồi thành kiểu mong muốn.
+With `request-response`, the handler typically returns a `Mono<OrderView>`. Spring subscribes and converts the reactive result into a response payload following the RSocket lifecycle. The client specifies `OrderView.class` to decode the response payload into the expected type.
 
-## 5. Nhận DTO kèm validation
+## 5. Receiving DTOs with Validation
 
-DTO là ranh giới dữ liệu từ client vào server, vì vậy cần kiểm tra dữ liệu trước khi gọi service nghiệp vụ. Có thể dùng Jakarta Bean Validation với `@Valid` và các constraint:
+DTOs are the boundary for data entering the server from clients, so data must be validated before calling business services. Jakarta Bean Validation can be used with `@Valid` and constraints:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -162,7 +162,7 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Đánh dấu tham số bằng `@Valid`:
+Annotate the parameter with `@Valid`:
 
 ```java
 import jakarta.validation.Valid;
@@ -177,28 +177,28 @@ public Mono<OrderView> create(
 }
 ```
 
-Để sử dụng các constraint trong Spring Boot, thêm dependency validation nếu dự án chưa có:
+To use validation constraints in Spring Boot, add the validation dependency if the project does not already have it:
 
 ```kotlin
 implementation("org.springframework.boot:spring-boot-starter-validation")
 ```
 
-`@NotBlank` yêu cầu `customerId` có nội dung; `@Positive` yêu cầu `quantity` lớn hơn 0. Validation cần được kích hoạt và cấu hình trong ứng dụng. Khi dữ liệu không hợp lệ, Spring phát sinh lỗi validation; hãy ánh xạ lỗi đó thành hợp đồng lỗi mà client có thể hiểu, thay vì để client phụ thuộc vào stack trace hoặc thông điệp exception nội bộ.
+`@NotBlank` requires `customerId` to have non-whitespace content; `@Positive` requires `quantity` to be greater than 0. Validation must be enabled and configured in the application. When data is invalid, Spring raises a validation error; map that error into an error contract the client can understand, rather than letting the client depend on stack traces or internal exception messages.
 
-Validation cấu trúc không thay thế kiểm tra nghiệp vụ. Ví dụ, `quantity` có thể là số dương nhưng vẫn vượt giới hạn tồn kho. Điều kiện đó cần được kiểm tra trong service nghiệp vụ.
+Structural validation does not replace business checks. For example, `quantity` might be a positive number yet still exceed inventory limits. Such conditions must be checked in the business service.
 
-## 6. Phân biệt DTO payload với route và metadata
+## 6. Distinguishing DTO Payload from Route and Metadata
 
-Một request RSocket có thể mang đồng thời route, data và metadata. Mỗi phần phục vụ mục đích khác nhau:
+An RSocket request can simultaneously carry route, data, and metadata. Each serves a distinct purpose:
 
-| Thành phần | Ví dụ | Cách nhận trong handler |
+| Component | Example | How to receive in handler |
 |---|---|---|
-| Route | `orders.create` | Chọn method qua `@MessageMapping` |
+| Route | `orders.create` | Select method via `@MessageMapping` |
 | Data payload | `customerId`, `quantity`, `note` | `@Payload CreateOrderRequest` |
-| Route variable | `orderId` trong route pattern | `@DestinationVariable` |
-| Metadata/header | correlation ID, tenant context hoặc thông tin đã được trích xuất | `@Header` |
+| Route variable | `orderId` in route pattern | `@DestinationVariable` |
+| Metadata/header | correlation ID, tenant context, or extracted info | `@Header` |
 
-Ví dụ route variable và DTO cùng xuất hiện trong một handler:
+Example of route variable and DTO appearing together in a handler:
 
 ```java
 @MessageMapping("orders.{orderId}.notes.add")
@@ -209,13 +209,13 @@ public Mono<OrderView> addNote(
 }
 ```
 
-Trong ví dụ, `orderId` đến từ route; nội dung ghi chú đến từ data payload. Không cần lặp `orderId` trong DTO nếu route đã là nguồn định danh của thao tác và hợp đồng không yêu cầu trường đó.
+In this example, `orderId` comes from the route; the note content comes from the data payload. There is no need to duplicate `orderId` inside the DTO if the route is already the identifier source for the operation and the contract does not require that field.
 
-Nếu cần nhận metadata tùy chỉnh bằng `@Header`, metadata phải được gửi đúng định dạng và được `MetadataExtractor` ánh xạ thành header của Spring Message. `@Payload` không tự giải mã metadata và cũng không tự lấy route.
+If custom metadata needs to be received via `@Header`, the metadata must be sent in the proper format and mapped by `MetadataExtractor` into Spring Message headers. `@Payload` does not automatically decode metadata or extract the route.
 
-## 7. Nhận DTO và header trong cùng một method
+## 7. Receiving a DTO and Header in the Same Method
 
-Một handler có thể nhận DTO và metadata đã được trích xuất:
+A handler can receive both a DTO and extracted metadata:
 
 ```java
 @MessageMapping("orders.find")
@@ -229,13 +229,13 @@ public Mono<OrderView> find(
 }
 ```
 
-`FindOrderRequest` được giải mã từ data. `correlationId` đến từ metadata đã ánh xạ vào header. Để ví dụ hoạt động, cấu hình `RSocketStrategies`/`MetadataExtractor` ở server để trích xuất metadata MIME type tương ứng thành key `correlationId`, và client gửi đúng loại metadata đó.
+`FindOrderRequest` is decoded from data. `correlationId` comes from metadata mapped to headers. For this example to work, configure `RSocketStrategies`/`MetadataExtractor` on the server to extract the corresponding metadata MIME type into the `correlationId` key, and have the client send that metadata type.
 
-Không đưa token, secret hoặc thông tin nhạy cảm vào DTO chỉ vì handler đang nhận được payload. Thông tin xác thực nên đi qua cơ chế bảo mật và metadata được kiểm tra riêng; server không được tin các trường như `role`, `isAdmin` hoặc `tenantId` do client tự khai báo.
+Do not place tokens, secrets, or sensitive information into the DTO just because the handler already receives a payload. Authentication data should go through security mechanisms and separately verified metadata; the server must not trust self-declared fields like `role`, `isAdmin`, or `tenantId` from the client.
 
-## 8. Nhận dữ liệu trong request-stream và request-channel
+## 8. Receiving Data in Request-Stream and Request-Channel
 
-`@Payload` không chỉ dùng cho một object đơn. Với request-stream, client gửi một payload ban đầu và handler có thể trả một `Flux` kết quả:
+`@Payload` is not limited to a single object. With request-stream, the client sends one initial payload and the handler can return a `Flux` of results:
 
 ```java
 @MessageMapping("orders.search")
@@ -244,7 +244,7 @@ public Flux<OrderView> search(@Payload OrderSearchRequest request) {
 }
 ```
 
-Với request-channel, đầu vào là một luồng DTO. Handler nhận `Flux<ClientEvent>` và có thể trả về một luồng acknowledgement:
+With request-channel, the input is a stream of DTOs. The handler receives `Flux<ClientEvent>` and can return a stream of acknowledgements:
 
 ```java
 @MessageMapping("events.ingest")
@@ -254,9 +254,9 @@ public Flux<EventAck> ingest(@Payload Flux<ClientEvent> events) {
 }
 ```
 
-`concatMap` xử lý từng event theo thứ tự và chỉ chuyển sang event tiếp theo khi publisher con hoàn tất. Nếu cần throughput cao hơn và chấp nhận xử lý song song, có thể chọn `flatMap` với concurrency được giới hạn. Việc chọn operator phải phản ánh yêu cầu thứ tự và tải của service.
+`concatMap` processes each event sequentially and moves to the next event only after the inner publisher completes. If higher throughput is needed and parallel processing is acceptable, `flatMap` with bounded concurrency can be chosen. Operator choice must reflect ordering requirements and service load.
 
-Client có thể gửi channel bằng `RSocketRequester`:
+The client can send a channel using `RSocketRequester`:
 
 ```java
 Flux<EventAck> acknowledgements = requester
@@ -268,36 +268,36 @@ Flux<EventAck> acknowledgements = requester
     .retrieveFlux(EventAck.class);
 ```
 
-Với stream/channel, lỗi có thể kết thúc toàn bộ tương tác. Nếu mỗi DTO có thể được xử lý độc lập và stream cần tiếp tục sau lỗi của một phần tử, hãy biểu diễn kết quả từng phần tử bằng một response envelope có trường trạng thái/lỗi.
+With stream/channel, an error can terminate the entire interaction. If each DTO can be processed independently and the stream needs to continue after a single item fails, represent each item's outcome with a response envelope containing status/error fields.
 
-## 9. Xử lý payload không hợp lệ và lỗi decode
+## 9. Handling Invalid Payloads and Decode Errors
 
-Không phải mọi lỗi đều đến từ logic handler. Một số lỗi xuất hiện trước khi method được gọi:
+Not all errors originate inside handler logic. Some errors occur before the method is even invoked:
 
-- Data MIME type không được hỗ trợ.
-- JSON sai cú pháp hoặc không thể chuyển thành DTO.
-- Trường bắt buộc có kiểu dữ liệu không tương thích, ví dụ gửi chuỗi vào trường số.
-- Payload rỗng trong khi handler yêu cầu một DTO.
-- Metadata không đúng định dạng hoặc route không khớp handler.
+- Unsupported data MIME type.
+- Malformed JSON or data that cannot be converted to the DTO.
+- Incompatible field types for required fields, such as sending a string for a numeric field.
+- Empty payload when the handler requires a DTO.
+- Malformed metadata or a route that does not match any handler.
 
-Những lỗi decode có thể phát sinh trước khi handler được gọi, do đó không thể trông chờ một `try/catch` đặt bên trong method xử lý DTO để bắt tất cả. Hãy kiểm tra MIME type và codec, cấu hình xử lý lỗi tập trung phù hợp với phiên bản Spring đang dùng, và không để lộ chi tiết parser nội bộ cho client.
+Decode errors can arise before the handler is called, so you cannot rely on a `try/catch` inside the DTO handler method to catch all of them. Check MIME types and codecs, configure centralized error handling appropriate to your Spring version, and do not expose internal parser details to clients.
 
-Với lỗi nghiệp vụ phát sinh trong handler, có thể dùng `@MessageExceptionHandler` để ánh xạ exception sang payload lỗi có cấu trúc:
+For business errors raised inside the handler, `@MessageExceptionHandler` can be used to map exceptions to structured error payloads:
 
 ```java
 public record ApiError(String code, String message) {}
 
 @MessageExceptionHandler(OrderNotFoundException.class)
 public ApiError handleNotFound(OrderNotFoundException ex) {
-    return new ApiError("ORDER_NOT_FOUND", "Không tìm thấy đơn hàng");
+    return new ApiError("ORDER_NOT_FOUND", "Order not found");
 }
 ```
 
-Client nên xử lý mã lỗi ổn định như `ORDER_NOT_FOUND`, không phân tích chuỗi exception hoặc stack trace.
+Clients should handle stable error codes like `ORDER_NOT_FOUND`, rather than parsing exception strings or stack traces.
 
-## 10. Kiểm thử binding DTO
+## 10. Testing DTO Binding
 
-Nên kiểm tra ít nhất ba điều: route gọi đúng handler, data được decode thành đúng DTO và kết quả trả về có đúng kiểu. Có thể dùng `RSocketRequester` trong integration test và `StepVerifier` để kiểm tra reactive result:
+At least three things should be verified: the route calls the right handler, the data is decoded into the right DTO, and the returned result has the expected type. `RSocketRequester` can be used in integration tests with `StepVerifier` to assert reactive results:
 
 ```java
 StepVerifier.create(
@@ -312,33 +312,33 @@ StepVerifier.create(
     .verifyComplete();
 ```
 
-Ngoài trường hợp hợp lệ, hãy kiểm thử JSON sai định dạng, thiếu trường bắt buộc, giá trị vi phạm validation, MIME type không khớp và metadata thiếu. Với request-channel, kiểm tra thứ tự xử lý, hành vi khi một event lỗi và việc stream hoàn tất hoặc kết thúc lỗi đúng contract.
+Beyond valid cases, test malformed JSON, missing required fields, values violating validation, mismatched MIME types, and missing metadata. For request-channel, test processing order, behavior when an event errors, and whether the stream completes or errors according to contract.
 
-## 11. Những lỗi thường gặp khi dùng @Payload và DTO
+## 11. Common Mistakes When Using @Payload and DTOs
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | How to fix |
 |---|---|---|
-| Handler không được gọi | Route không khớp `@MessageMapping` | Kiểm tra routing metadata và tên route |
-| DTO không decode được | MIME type hoặc codec không tương thích | Thống nhất data MIME type và đăng ký encoder/decoder |
-| DTO nhận giá trị null hoặc mặc định | JSON field không khớp tên/property hoặc cấu hình Jackson | Kiểm tra JSON, record component và Jackson configuration |
-| `@Header` không có giá trị | Metadata chưa được trích xuất thành message header | Cấu hình `MetadataExtractor` và MIME type metadata |
-| Validation không chạy | Thiếu validation starter hoặc chưa kích hoạt validation | Thêm `spring-boot-starter-validation` và `@Valid` |
-| Payload lớn gây lỗi | Vượt giới hạn inbound payload hoặc giới hạn codec | Kiểm tra max inbound payload và cân nhắc stream/chunk ở tầng ứng dụng |
-| Client nhận lỗi decode | Data không khớp schema DTO | Kiểm tra version schema và hợp đồng request |
+| Handler is not called | Route does not match `@MessageMapping` | Check routing metadata and route name |
+| DTO cannot be decoded | Incompatible MIME type or codec | Align data MIME type and register encoder/decoder |
+| DTO receives null or default values | JSON field name/property mismatch or Jackson configuration | Check JSON, record components, and Jackson configuration |
+| `@Header` has no value | Metadata has not been extracted into message headers | Configure `MetadataExtractor` and metadata MIME type |
+| Validation does not run | Missing validation starter or validation not enabled | Add `spring-boot-starter-validation` and `@Valid` |
+| Large payload causes error | Exceeds inbound payload limit or codec limit | Check max inbound payload and consider streaming/chunking at application level |
+| Client gets decode error | Data does not match DTO schema | Check schema version and request contract |
 
-Khi debug, hãy kiểm tra theo thứ tự: kết nối/SETUP, route metadata, data MIME type, codec, JSON/schema, validation, rồi mới tới logic service. Cách này giúp xác định lỗi xảy ra trước hay sau khi Spring gọi handler.
+When debugging, inspect in order: connection/SETUP, route metadata, data MIME type, codec, JSON/schema, validation, and then service logic. This helps pinpoint whether the error occurs before or after Spring invokes the handler.
 
-## 12. Checklist thiết kế handler nhận DTO
+## 12. Checklist for Designing DTO-Receiving Handlers
 
-- [ ] Method có `@MessageMapping` với route rõ ràng.
-- [ ] Tham số data được đánh dấu `@Payload` để thể hiện nguồn dữ liệu.
-- [ ] DTO chỉ chứa các trường client được phép gửi.
-- [ ] Client và server thống nhất data MIME type.
-- [ ] `RSocketStrategies` có encoder/decoder hỗ trợ kiểu DTO.
-- [ ] Dùng `@Valid` và Jakarta Validation cho dữ liệu đầu vào cần kiểm tra cấu trúc.
-- [ ] Route variable, metadata/header và data payload được xử lý riêng.
-- [ ] Không tin trường phân quyền hoặc tenant do client tự khai báo.
-- [ ] Lỗi decode, validation và nghiệp vụ có cách phản hồi phù hợp.
-- [ ] Có integration test cho request hợp lệ, payload sai định dạng và lỗi validation.
+- [ ] Method has `@MessageMapping` with a clear route.
+- [ ] Data parameter is marked with `@Payload` to clarify the data source.
+- [ ] DTO contains only fields the client is permitted to send.
+- [ ] Client and server agree on the data MIME type.
+- [ ] `RSocketStrategies` includes encoders/decoders supporting the DTO type.
+- [ ] Use `@Valid` and Jakarta Validation for input data requiring structural checks.
+- [ ] Route variables, metadata/headers, and data payloads are handled separately.
+- [ ] Do not trust self-declared authorization or tenant fields from the client.
+- [ ] Decode, validation, and business errors have appropriate response handling.
+- [ ] Integration tests exist for valid requests, malformed payloads, and validation errors.
 
-`@Payload` giúp Spring chuyển phần data của RSocket message thành tham số Java mà handler có thể sử dụng trực tiếp. DTO tạo ra hợp đồng request rõ ràng, dễ kiểm tra và dễ thay đổi theo phiên bản. Khi data MIME type, codec và metadata được cấu hình đúng, cùng một cách binding có thể dùng cho request-response, request-stream và request-channel mà vẫn giữ ranh giới rõ ràng giữa dữ liệu nghiệp vụ, route và ngữ cảnh kết nối.
+`@Payload` lets Spring convert the data portion of an RSocket message into Java parameters that handlers can use directly. DTOs establish a clear request contract that is easy to test and evolve across versions. When data MIME types, codecs, and metadata are properly configured, the same binding approach works across request-response, request-stream, and request-channel while maintaining a clean boundary between business data, routes, and connection context.

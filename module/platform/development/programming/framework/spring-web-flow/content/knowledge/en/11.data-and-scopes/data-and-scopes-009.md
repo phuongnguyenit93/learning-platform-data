@@ -1,130 +1,130 @@
-# Chọn scope theo thời gian sống và quyền sử dụng dữ liệu
+# Choosing Scopes Based on Data Lifetime and Access Scope
 
-## 1. Chọn scope bắt đầu từ vòng đời và người sở hữu dữ liệu
+## 1. Start Scope Selection from Lifetime and Data Ownership
 
-Trong Spring Web Flow, một hành trình có thể đi qua nhiều state và nhiều HTTP request. Dữ liệu được nhập ở màn hình đầu có thể còn cần ở màn hình xác nhận; một thông báo chỉ cần hiển thị ở màn hình kế tiếp; một giá trị khác chỉ có ý nghĩa trong lúc xử lý một request. Nếu đặt tất cả dữ liệu vào cùng một nơi, flow dễ giữ dữ liệu quá lâu, làm rò rỉ trạng thái giữa các hành trình hoặc khiến dữ liệu biến mất trước khi cần dùng.
+In Spring Web Flow, a journey can pass through many states and HTTP requests. Data entered on the first screen may still be needed on the confirmation screen; a notification only needs to display on the next screen; another value is meaningful only while processing a single request. Putting all data in the same place causes flows to retain data too long, leak state across journeys, or lose data before it is needed.
 
-Spring Web Flow cung cấp các scope để giới hạn vòng đời và phạm vi truy cập của dữ liệu trong một flow execution. Các scope thường dùng gồm:
+Spring Web Flow provides scopes to bound the lifetime and visibility of data inside a flow execution. Commonly used scopes include:
 
-- `requestScope`: dữ liệu chỉ cần trong request đang xử lý.
-- `flashScope`: dữ liệu ngắn hạn cần chuyển tới view-state kế tiếp.
-- `viewScope`: dữ liệu chỉ thuộc một view-state.
-- `flowScope`: dữ liệu thuộc toàn bộ một flow execution.
-- `conversationScope`: dữ liệu dùng chung trong một conversation, bao gồm flow cha và các subflow của conversation đó.
+- `requestScope`: data needed only within the request currently being processed.
+- `flashScope`: short-lived data carried forward to the next view-state.
+- `viewScope`: data belonging only to a single view-state.
+- `flowScope`: data belonging to an entire flow execution.
+- `conversationScope`: shared data within a conversation, including the parent flow and its subflows.
 
-Bài học này thuộc chương **Dữ liệu và scope** của module **SPRING_WEB_FLOW**. Mục tiêu là chọn scope theo thời gian sống và quyền sử dụng dữ liệu khi thiết kế hành trình nhiều bước bằng state, event, transition và subflow. Việc chọn đúng scope hỗ trợ form binding, validation, tích hợp Spring MVC, kiểm thử và phục hồi flow khi có lỗi.
+This lesson belongs to the **Data and Scopes** chapter of the **SPRING_WEB_FLOW** module. The goal is choosing scopes based on data lifetime and access rights when designing multi-step journeys with states, events, transitions, and subflows. Proper scope selection supports form binding, validation, Spring MVC integration, testing, and error recovery.
 
-Hãy bắt đầu bằng hai câu hỏi:
+Start with two questions:
 
-1. **Dữ liệu cần tồn tại đến khi nào?** Một request, một view-state, toàn bộ flow hay cả conversation?
-2. **Ai cần truy cập dữ liệu đó?** Chỉ xử lý hiện tại, một màn hình, flow hiện tại hay flow cha cùng subflow?
+1. **Until when must the data exist?** One request, one view-state, the whole flow, or the whole conversation?
+2. **Who needs access to that data?** Only the current handler, one screen, the current flow, or parent flow plus subflows?
 
-Chọn scope hẹp nhất đáp ứng được cả hai yêu cầu. Dữ liệu cần tồn tại lâu hơn hoặc được chia sẻ rộng hơn phải có lý do nghiệp vụ rõ ràng.
+Pick the narrowest scope that satisfies both requirements. Keeping data alive longer or sharing it more widely must have an explicit business justification.
 
-## 2. Vòng đời và phạm vi truy cập của từng scope
+## 2. Lifecycle and Reach of Each Scope
 
-### 2.1. requestScope — trong một HTTP request
+### 2.1. `requestScope` — Within a Single HTTP Request
 
-`requestScope` tồn tại trong thời gian xử lý một HTTP request. Khi request kết thúc, dữ liệu trong scope này không được giữ lại để dùng ở request tiếp theo.
+`requestScope` exists while processing a single HTTP request. When the request ends, data in this scope is not kept for the next request.
 
-Dùng scope này cho dữ liệu tạm chỉ phục vụ lần xử lý hiện tại, chẳng hạn:
+Use this scope for temporary data serving only the current processing turn, such as:
 
-- Giá trị trung gian được tính trong một action.
-- Thông tin chẩn đoán hoặc kết quả phụ trợ chỉ dùng trong request.
-- Dữ liệu tạm để chuẩn bị nội dung phản hồi hiện tại.
+- Intermediate values computed inside an action.
+- Diagnostic info or auxiliary results used solely within the request.
+- Temporary data preparing the current response content.
 
-Không đặt bản nháp biểu mẫu cần đi qua nhiều màn hình vào `requestScope`. Mỗi lần người dùng bấm nút, trình duyệt thường gửi một request mới; dữ liệu chỉ có trong request trước sẽ không còn ở request sau nếu không được lưu vào scope có vòng đời dài hơn hoặc kho dữ liệu phù hợp.
+Never put a form draft that crosses multiple screens into `requestScope`. Each button click typically sends a new browser request; data stored only in the previous request will vanish in the next unless placed in a longer-lived scope or suitable data store.
 
-### 2.2. flashScope — chuyển dữ liệu ngắn hạn tới view-state
+### 2.2. `flashScope` — Short-Lived Transfer to a View-State
 
-`flashScope` dùng để chuyển dữ liệu ngắn hạn tới view-state kế tiếp. Dữ liệu trong scope này được làm sạch khi flow đi vào một view-state, vì vậy nó phù hợp với thông tin chỉ cần hiển thị một lần hoặc trong một lần chuyển màn hình.
+`flashScope` carries short-lived data forward to the next view-state. Data in this scope is cleared once the flow enters and renders a view-state, making it fit for messages displayed once or across one screen transition.
 
-Ví dụ:
+Examples:
 
-- Thông báo “Đã lưu bản nháp”.
-- Thông tin kết quả của một action cần hiển thị ngay sau action đó.
-- Cảnh báo ngắn gọn sau khi xử lý một event.
+- A "Draft saved" message.
+- Action result details displayed immediately after that action.
+- Brief warnings after handling an event.
 
-Không dùng `flashScope` để giữ dữ liệu biểu mẫu qua nhiều bước. Nếu người dùng cần quay lại màn hình trước và tiếp tục chỉnh sửa bản nháp, dữ liệu đó cần ở `viewScope` hoặc `flowScope` tùy phạm vi.
+Never use `flashScope` to retain form data across multiple steps. If the user needs to return to an earlier screen and continue editing the draft, that data belongs in `viewScope` or `flowScope` depending on reach.
 
-### 2.3. viewScope — trong một view-state
+### 2.3. `viewScope` — Within a Single View-State
 
-`viewScope` được tạo khi flow đi vào một view-state và được kết thúc khi flow rời view-state đó. Dữ liệu phù hợp là dữ liệu gắn với một màn hình cụ thể, chẳng hạn:
+`viewScope` is created when the flow enters a view-state and terminated when the flow leaves that view-state. Suitable data belongs strictly to one screen, such as:
 
-- Bộ lọc hoặc lựa chọn tạm của màn hình tìm kiếm.
-- Dữ liệu phụ trợ chỉ phục vụ một trang.
-- Trạng thái hiển thị hoặc mô hình biểu mẫu không cần dùng sau khi rời màn hình.
+- Filters or temporary selections on a search screen.
+- Supporting data serving only one page.
+- Display state or form models unneeded once leaving the screen.
 
-Nếu flow rời view-state rồi quay lại, không nên giả định dữ liệu cũ trong `viewScope` vẫn còn. Khi dữ liệu cần được giữ qua nhiều màn hình, hãy dùng `flowScope` hoặc lưu vào nguồn dữ liệu bền vững.
+If the flow leaves a view-state and later returns, never assume old `viewScope` data still exists. When data must survive across multiple screens, use `flowScope` or save it to durable storage.
 
-### 2.4. flowScope — trong một flow execution
+### 2.4. `flowScope` — Within a Single Flow Execution
 
-`flowScope` tồn tại từ khi một flow execution bắt đầu đến khi flow kết thúc. Đây là lựa chọn thường dùng cho dữ liệu nghiệp vụ tạm thời được tích lũy qua nhiều bước, ví dụ:
+`flowScope` exists from when a flow execution starts until the flow ends. It is the usual choice for temporary business data accumulated over multiple steps, for example:
 
-- Bản nháp đặt chỗ.
-- Thông tin người nhận và địa chỉ giao hàng trong quy trình checkout.
-- Kết quả lựa chọn sản phẩm trước khi xác nhận.
-- Các giá trị cần có ở nhiều view-state của cùng một flow.
+- A booking draft.
+- Recipient details and shipping address in a checkout workflow.
+- Product selection choices before confirmation.
+- Values needed across multiple view-states of the same flow.
 
-Mỗi flow execution có `flowScope` riêng. Hai người dùng chạy cùng flow definition, hoặc một người dùng mở hai tab tạo hai execution độc lập, không nên dùng chung bản nháp của nhau.
+Each flow execution has its own `flowScope`. Two users running the same flow definition, or one user opening two tabs creating two independent executions, must not share each other's drafts.
 
-Flow scope không phải kho lưu trữ lâu dài. Khi flow kết thúc, scope này kết thúc. Nếu đơn hàng đã xác nhận cần được truy xuất ở lần đăng nhập sau, hãy lưu nó qua repository hoặc dịch vụ nghiệp vụ.
+Flow scope is not long-term storage. When the flow ends, this scope ends. If a confirmed order must remain retrievable in a later login, save it through a repository or business service.
 
-### 2.5. conversationScope — trong conversation cấp cao nhất
+### 2.5. `conversationScope` — Within the Top-Level Conversation
 
-`conversationScope` tồn tại trong thời gian conversation cấp cao nhất của Web Flow. Flow cha và các subflow thuộc cùng conversation có thể dùng chung dữ liệu ở scope này.
+`conversationScope` lives for the duration of Web Flow's top-level conversation. The parent flow and subflows belonging to the same conversation can share data in this scope.
 
-Scope này phù hợp khi một giá trị thực sự cần được chia sẻ giữa nhiều flow trong cùng hành trình, ví dụ:
+This scope fits when a value genuinely needs to be shared among multiple flows in one journey, for example:
 
-- Mã định danh hành trình cần dùng ở flow cha và subflow.
-- Kết quả đã được chọn trong một subflow và còn cần cho bước tiếp theo của flow cha.
-- Thông tin điều phối tạm thời được nhiều phần của cùng conversation sử dụng.
+- A journey identifier needed by both parent flow and subflows.
+- A result selected in a subflow and needed in subsequent parent flow steps.
+- Temporary coordination info used across parts of the same conversation.
 
-`conversationScope` rộng hơn `flowScope`. Vì vậy, không đưa mọi dữ liệu vào đây chỉ để tránh truyền tham số. Dữ liệu không cần chia sẻ giữa flow cha và subflow nên ở `flowScope` hoặc scope hẹp hơn. Khi flow cấp cao nhất kết thúc, conversation kết thúc và dữ liệu tạm trong conversation scope cũng hết vòng đời.
+`conversationScope` is broader than `flowScope`. Therefore, never dump all data here just to avoid passing parameters. Data that does not need to be shared between parent and child flows belongs in `flowScope` or a narrower scope. When the top-level flow ends, the conversation ends and temporary data in conversation scope reaches the end of its lifecycle.
 
-## 3. Bảng so sánh để chọn nhanh
+## 3. Quick-Selection Comparison Table
 
-| Scope | Vòng đời | Phạm vi sử dụng phù hợp | Ví dụ |
+| Scope | Lifetime | Suitable usage scope | Example |
 | --- | --- | --- | --- |
-| `requestScope` | Một HTTP request | Lần xử lý hiện tại | Kết quả phụ trợ của action |
-| `flashScope` | Chuyển tiếp ngắn tới view-state kế tiếp | Thông báo ngắn hạn | “Đã lưu thành công” |
-| `viewScope` | Một view-state | Một màn hình | Bộ lọc tìm kiếm của trang |
-| `flowScope` | Một flow execution | Các bước trong cùng flow | Bản nháp checkout |
-| `conversationScope` | Conversation cấp cao nhất | Flow cha và các subflow cùng conversation | Mã tham chiếu hành trình |
+| `requestScope` | One HTTP request | Current processing turn | Auxiliary action result |
+| `flashScope` | Short carry-over to the next view-state | Short-term notice | "Saved successfully" |
+| `viewScope` | One view-state | One screen | Page search filters |
+| `flowScope` | One flow execution | Steps within the same flow | Checkout draft |
+| `conversationScope` | Top-level conversation | Parent flow and subflows in the same conversation | Journey reference ID |
 
-Có thể dùng quy tắc lựa chọn sau:
+You can follow this decision rule:
 
 ~~~mermaid
 flowchart TD
-    A["Có dữ liệu cần lưu trong flow?"] --> B{"Chỉ cần trong request hiện tại?"}
-    B -- "Có" --> C["requestScope"]
-    B -- "Không" --> D{"Chỉ cần chuyển tới view-state kế tiếp?"}
-    D -- "Có" --> E["flashScope"]
-    D -- "Không" --> F{"Chỉ thuộc một view-state?"}
-    F -- "Có" --> G["viewScope"]
-    F -- "Không" --> H{"Nhiều flow trong cùng conversation cùng cần?"}
-    H -- "Có" --> I["conversationScope"]
-    H -- "Không" --> J["flowScope"]
+    A["Need to store data in flow?"] --> B{"Needed only in current request?"}
+    B -- "Yes" --> C["requestScope"]
+    B -- "No" --> D{"Only passed to next view-state?"}
+    D -- "Yes" --> E["flashScope"]
+    D -- "No" --> F{"Belongs to a single view-state?"}
+    F -- "Yes" --> G["viewScope"]
+    F -- "No" --> H{"Needed by multiple flows in same conversation?"}
+    H -- "Yes" --> I["conversationScope"]
+    H -- "No" --> J["flowScope"]
 ~~~
 
-Nếu dữ liệu cần tồn tại sau khi flow kết thúc, câu trả lời không phải là chọn scope rộng hơn. Hãy lưu dữ liệu vào cơ sở dữ liệu hoặc dịch vụ lưu trữ có vòng đời phù hợp.
+If data must outlive the flow, the answer is not picking a broader scope. Persist the data in a database or storage service with the proper lifecycle.
 
-## 4. Ví dụ: quy trình đặt chỗ nhiều bước
+## 4. Example: Multi-Step Booking Process
 
-Giả sử một flow đặt chỗ gồm các bước nhập thông tin hành khách, chọn dịch vụ, xem lại và xác nhận. Bản nháp cần được giữ khi người dùng chuyển qua lại giữa các màn hình. Một thông báo xác nhận chỉ cần hiển thị ở trang kết quả. Bộ lọc tìm kiếm chỉ cần trong màn hình chọn dịch vụ.
+Suppose a booking flow includes entering passenger details, selecting services, reviewing, and confirming. The draft must persist as the user moves back and forth between screens. A confirmation notice only needs to appear on the result page. Search filters are only needed on the service-selection screen.
 
-Có thể phân chia như sau:
+Data can be partitioned like this:
 
-| Dữ liệu | Scope hoặc nơi lưu | Lý do |
+| Data | Scope or storage | Reason |
 | --- | --- | --- |
-| `bookingDraft` | `flowScope` | Cần qua nhiều view-state trong cùng flow |
-| Bộ lọc tạm trên trang chọn dịch vụ | `viewScope` | Chỉ có ý nghĩa ở màn hình đó |
-| Thông báo “Đã lưu bản nháp” | `flashScope` | Chỉ cần hiển thị ở view-state kế tiếp |
-| Kết quả tính toán chỉ dùng trong request | `requestScope` | Không cần giữ sau request |
-| Mã hành trình được flow cha và subflow cùng dùng | `conversationScope` | Nhiều flow trong cùng conversation cần truy cập |
-| Bản đặt chỗ đã xác nhận | Repository/cơ sở dữ liệu | Phải tồn tại sau khi flow kết thúc |
+| `bookingDraft` | `flowScope` | Must cross multiple view-states in the same flow |
+| Temporary filters on service selection page | `viewScope` | Meaningful only on that screen |
+| "Draft saved" notice | `flashScope` | Only needs to display on the next view-state |
+| Calculation result used only in one request | `requestScope` | No need to keep after request |
+| Journey ID shared by parent flow and subflows | `conversationScope` | Multiple flows in the same conversation need access |
+| Confirmed booking record | Repository/database | Must outlive the flow |
 
-Ví dụ flow XML rút gọn:
+Abbreviated flow XML example:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -155,130 +155,129 @@ Ví dụ flow XML rút gọn:
 </flow>
 ~~~
 
-Trong ví dụ, `bookingDraft` được tạo khi flow bắt đầu và đặt vào `flowScope`. Các view-state có thể tiếp tục sử dụng bản nháp đó. Khi người dùng quay từ `review` về `passenger`, dữ liệu vẫn thuộc cùng flow execution nên không bị mất chỉ vì đã rời một view-state.
+In this example, `bookingDraft` is created when the flow starts and placed in `flowScope`. View-states continue using that draft. When the user goes back from `review` to `passenger`, the data still belongs to the same flow execution, so leaving a view-state does not lose it.
 
-Nếu chỉ đặt `bookingDraft` trong `viewScope` của `passenger`, dữ liệu có thể không còn khi flow rời màn hình đó. Nếu đặt nó trong `requestScope`, dữ liệu không còn sau request đầu tiên. Cả hai đều không đáp ứng vòng đời của bản nháp nhiều bước.
+If `bookingDraft` were placed only in `passenger`'s `viewScope`, the data would disappear once leaving that screen. If placed in `requestScope`, it would vanish after the first request. Neither fits the lifecycle of a multi-step draft.
 
-## 5. Chia sẻ dữ liệu giữa flow cha và subflow
+## 5. Sharing Data Between Parent Flow and Subflow
 
-Subflow thường đại diện cho một phần hành trình có thể tái sử dụng, ví dụ chọn địa chỉ, xác minh thông tin hoặc chọn phương thức giao hàng. Khi thiết kế dữ liệu cho subflow, cần phân biệt dữ liệu thuộc riêng subflow với dữ liệu thuộc toàn bộ conversation.
+Subflows typically represent reusable parts of a journey, such as address selection, verification, or shipping method selection. When designing data for a subflow, separate data private to the subflow from data belonging to the whole conversation.
 
-- Dữ liệu chỉ phục vụ các state bên trong subflow nên thuộc `flowScope` của subflow.
-- Dữ liệu flow cha cần nhận lại nên được truyền vào hoặc trả ra qua input/output mapping phù hợp.
-- Dữ liệu thực sự cần được cả flow cha và subflow truy cập trong suốt conversation có thể đặt trong `conversationScope`.
+- Data serving only states inside the subflow belongs in the subflow's `flowScope`.
+- Data the parent flow must receive should pass in or out through appropriate input/output mappings.
+- Data genuinely needed by both parent flow and subflows throughout the conversation can go in `conversationScope`.
 
-Ví dụ, flow checkout có `bookingDraft` trong flow scope. Nó gọi subflow chọn địa chỉ. Subflow nhận mã khách hàng làm input và trả về địa chỉ đã chọn. Flow cha gán kết quả vào `bookingDraft.address`. Cách này thể hiện rõ dữ liệu nào thuộc trách nhiệm của subflow và dữ liệu nào được flow cha sở hữu.
+For example, a checkout flow keeps `bookingDraft` in flow scope and invokes an address selection subflow. The subflow accepts customer ID as input and returns the selected address. The parent flow assigns the result to `bookingDraft.address`. This clearly delineates which data belongs to the subflow versus the parent flow.
 
-Không nên chuyển toàn bộ đối tượng lớn vào conversation scope chỉ để tránh khai báo input/output mapping. Truyền dữ liệu tường minh giúp subflow dễ kiểm thử, tái sử dụng và ít phụ thuộc vào cấu trúc bên trong của flow cha.
+Do not move large objects into conversation scope merely to avoid declaring input/output mappings. Explicit data transfer makes subflows easier to test, reuse, and decouple from the parent flow's internal structure.
 
-## 6. Scope quyết định vòng đời, không quyết định quyền được phép xem dữ liệu
+## 6. Scopes Determine Lifetime, Not Permission to View Data
 
-Một nhầm lẫn nguy hiểm là cho rằng dữ liệu nằm trong `flowScope` hoặc `conversationScope` thì chỉ người dùng hợp lệ mới có thể truy cập. Scope xác định nơi dữ liệu được giữ và thời gian dữ liệu tồn tại; nó **không thay thế cơ chế xác thực và phân quyền**.
+A dangerous misconception is assuming that data in `flowScope` or `conversationScope` can only be accessed by an authorized user. Scopes determine where data is held and how long it lives; they **do not replace authentication and authorization**.
 
-Ví dụ, một flow có thể giữ `customerId` trong `flowScope`. Điều đó không chứng minh người đang gửi request có quyền xem hoặc sửa dữ liệu của khách hàng đó. Trước khi đọc hoặc cập nhật dữ liệu nghiệp vụ, service vẫn phải xác thực người dùng và kiểm tra quyền sở hữu tài nguyên.
+For example, a flow might keep `customerId` in `flowScope`. That does not prove the request sender is permitted to view or edit that customer's data. Before reading or updating business records, the service must still authenticate the user and verify resource ownership.
 
-Nên áp dụng các nguyên tắc sau:
+Apply these principles:
 
-- Lấy danh tính người dùng từ cơ chế xác thực của ứng dụng, không tin một `userId` do trình duyệt tự gửi lên.
-- Kiểm tra quyền truy cập tại service hoặc tầng nghiệp vụ mỗi khi đọc, sửa, xác nhận hay hủy dữ liệu.
-- Kiểm tra người dùng hiện tại có quyền thao tác trên booking/order được tham chiếu hay không.
-- Không xem flow execution key, conversation ID hoặc tên scope là bằng chứng phân quyền.
-- Không đưa mật khẩu, access token, bí mật tích hợp hoặc dữ liệu thanh toán nhạy cảm vào scope chỉ để tiện truy cập.
-- Chỉ lưu dữ liệu tối thiểu cần thiết trong flow state; dữ liệu nhạy cảm hoặc lớn nên được quản lý ở nơi phù hợp và chỉ tham chiếu bằng ID.
+- Obtain user identity from the application's authentication layer, never trusting a browser-submitted `userId`.
+- Enforce access checks in the service or business layer on every read, edit, confirmation, or cancellation.
+- Verify the current user is permitted to act on the referenced booking/order.
+- Never treat a flow execution key, conversation ID, or scope name as proof of authorization.
+- Never put passwords, access tokens, integration secrets, or sensitive payment data into scopes just for convenience.
+- Store only minimal necessary data in flow state; manage sensitive or bulky data elsewhere and reference it by ID.
 
-Có thể phân biệt ba khái niệm:
+Three concepts can be separated:
 
-| Khái niệm | Câu hỏi nó trả lời | Cơ chế |
+| Concept | Question it answers | Mechanism |
 | --- | --- | --- |
-| Vòng đời | Dữ liệu tồn tại bao lâu? | Scope |
-| Phạm vi truy cập trong flow | Phần nào của flow cần dữ liệu? | Scope, input/output mapping |
-| Quyền nghiệp vụ | Người dùng hiện tại có được thao tác không? | Authentication, authorization, kiểm tra quyền sở hữu |
+| Lifetime | How long does data live? | Scope |
+| Access scope inside flow | Which parts of the flow need the data? | Scope, input/output mapping |
+| Business authorization | Is the current user permitted to act? | Authentication, authorization, ownership checks |
 
-Nếu một subflow có thể truy cập `conversationScope`, điều đó chỉ có nghĩa subflow thuộc cùng conversation có thể dùng dữ liệu ở đó. Service vẫn cần kiểm tra quyền người dùng trước khi thực hiện hành động có ảnh hưởng đến dữ liệu thật.
+If a subflow can access `conversationScope`, that only means subflows in the same conversation can read data placed there. Services must still verify user permissions before executing actions affecting real records.
 
-## 7. Phân biệt scope của Web Flow với scope của Spring bean
+## 7. Distinguishing Web Flow Scopes from Spring Bean Scopes
 
-Tên gọi có thể gây nhầm lẫn. Scope của Spring Web Flow dùng để quản lý dữ liệu của một flow execution hoặc conversation. Scope của Spring bean xác định vòng đời instance bean do container quản lý.
+Names can cause confusion. Spring Web Flow scopes manage data of a flow execution or conversation. Spring bean scopes define the lifecycle of container-managed bean instances.
 
-| Khái niệm | Ví dụ | Mục đích |
+| Concept | Example | Purpose |
 | --- | --- | --- |
-| Web Flow `flowScope` | `flowScope.bookingDraft` | Giữ dữ liệu của một flow execution |
-| Web Flow `conversationScope` | `conversationScope.journeyId` | Chia sẻ dữ liệu trong một conversation |
-| Spring bean `singleton` | `@Service BookingService` | Một instance bean trong một ApplicationContext |
-| Spring bean `request` | Bean được khai báo request-scoped | Một instance trong HTTP request |
-| Spring bean `session` | Bean được khai báo session-scoped | Một instance trong HTTP session |
+| Web Flow `flowScope` | `flowScope.bookingDraft` | Hold data for one flow execution |
+| Web Flow `conversationScope` | `conversationScope.journeyId` | Share data within one conversation |
+| Spring bean `singleton` | `@Service BookingService` | One bean instance per `ApplicationContext` |
+| Spring bean `request` | Request-scoped bean declaration | One instance per HTTP request |
+| Spring bean `session` | Session-scoped bean declaration | One instance per HTTP session |
 
-Một service singleton có thể được nhiều flow execution gọi đồng thời. Vì vậy, service không nên giữ bản nháp hiện tại của người dùng trong field mutable. Hãy truyền bản nháp vào phương thức hoặc lưu nó trong scope phù hợp của flow.
+A singleton service can be called concurrently by many flow executions. Therefore, a service must never store a user's current draft in a mutable field. Pass the draft as a method parameter or keep it in the appropriate flow scope.
 
-HTTP session cũng không đồng nghĩa với `conversationScope`. Một session có thể chứa nhiều flow execution, chẳng hạn khi người dùng mở nhiều tab. Mỗi execution cần có trạng thái riêng; conversation scope là phạm vi dữ liệu của một conversation Web Flow cụ thể, có thể chia sẻ với các subflow của nó.
+Likewise, `HttpSession` is not synonymous with `conversationScope`. One session can hold multiple flow executions, such as when a user opens multiple tabs. Each execution needs isolated state; conversation scope is the data boundary of one specific Web Flow conversation shared with its subflows.
 
-## 8. Những sai lầm thường gặp khi chọn scope
+## 8. Common Mistakes When Choosing Scopes
 
-| Sai lầm | Hậu quả | Cách sửa |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Đặt bản nháp nhiều bước trong `requestScope` | Dữ liệu mất ở request tiếp theo | Dùng `flowScope` |
-| Đặt thông báo một lần trong `flowScope` | Thông báo cũ có thể còn lâu hơn cần thiết | Dùng `flashScope` |
-| Đặt dữ liệu chỉ phục vụ một trang trong `conversationScope` | Dữ liệu tồn tại và được chia sẻ rộng hơn cần thiết | Dùng `viewScope` |
-| Dùng `conversationScope` thay cho input/output mapping | Subflow phụ thuộc ngầm vào dữ liệu của flow cha | Truyền dữ liệu tường minh; chỉ chia sẻ conversation khi có lý do |
-| Lưu dữ liệu nghiệp vụ lâu dài trong `flowScope` | Dữ liệu biến mất khi flow kết thúc | Lưu qua repository hoặc dịch vụ dữ liệu |
-| Tin scope là cơ chế phân quyền | Người dùng có thể thao tác tài nguyên không thuộc quyền của họ nếu service không kiểm tra | Kiểm tra danh tính và quyền sở hữu ở tầng nghiệp vụ |
-| Dùng field mutable trong service singleton để giữ dữ liệu hiện tại | Các request hoặc flow có thể ghi đè dữ liệu của nhau | Truyền dữ liệu qua tham số hoặc scope riêng của execution |
+| Placing a multi-step draft in `requestScope` | Data vanishes on the next request | Use `flowScope` |
+| Placing a one-time notice in `flowScope` | Old notice lingers longer than needed | Use `flashScope` |
+| Placing single-page data in `conversationScope` | Data lives and shares more widely than needed | Use `viewScope` |
+| Using `conversationScope` instead of input/output mapping | Subflow secretly depends on parent flow data | Pass data explicitly; share conversation only with clear justification |
+| Storing long-term business records in `flowScope` | Data disappears when flow finishes | Save via repository or data service |
+| Treating scopes as authorization mechanisms | Users can act on resources they do not own if services skip checks | Verify identity and ownership in the business layer |
+| Using mutable fields on singleton services for current data | Concurrent requests or flows overwrite each other | Pass data via parameters or execution-specific scopes |
 
-## 9. Kiểm thử vòng đời và quyền truy cập
+## 9. Testing Lifecycle and Access Control
 
-Kiểm thử scope cần xác nhận dữ liệu còn tồn tại đúng thời điểm và không thể được sử dụng sai phạm vi.
+Scope tests must verify that data survives for the right window and cannot be misused outside its boundaries.
 
-### 9.1. Kiểm thử vòng đời
+### 9.1. Lifecycle Tests
 
-- Ghi dữ liệu vào `requestScope`, kết thúc request và xác nhận request sau không phụ thuộc giá trị cũ.
-- Ghi thông báo vào `flashScope`, đi vào view-state kế tiếp và xác nhận thông báo được dùng đúng một lần theo vòng đời flash.
-- Ghi dữ liệu vào `viewScope`, rời view-state và xác nhận dữ liệu của view không còn được giả định là tồn tại.
-- Ghi bản nháp vào `flowScope`, đi qua nhiều transition và xác nhận dữ liệu vẫn còn cho đến khi flow kết thúc.
-- Ghi giá trị vào `conversationScope`, gọi subflow và xác nhận các flow thuộc cùng conversation có thể dùng giá trị đó; kết thúc flow cấp cao nhất và xác nhận conversation kết thúc.
+- Write data to `requestScope`, finish the request, and verify the next request does not rely on the old value.
+- Write a message to `flashScope`, enter the next view-state, and verify the message displays once per flash lifecycle.
+- Write data to `viewScope`, leave the view-state, and verify view data is no longer assumed to exist.
+- Write a draft to `flowScope`, cross multiple transitions, and verify data remains until the flow ends.
+- Write a value to `conversationScope`, call a subflow, and verify flows in the same conversation can read it; end the top-level flow and verify the conversation ends.
 
-### 9.2. Kiểm thử cô lập nhiều execution
+### 9.2. Multi-Execution Isolation Tests
 
-Khởi chạy hai flow execution từ cùng một flow definition. Gán hai bản nháp khác nhau, sau đó gửi event và chuyển state xen kẽ. Mỗi execution phải tiếp tục với đúng bản nháp của nó.
+Start two flow executions from the same flow definition. Assign two distinct drafts, then interleave events and state transitions. Each execution must proceed with its own draft.
 
-Bổ sung tình huống cùng một người dùng mở hai tab. Nếu hai tab đại diện cho hai execution độc lập, dữ liệu tạm của tab này không được ghi đè dữ liệu của tab kia.
+Also test one user opening two tabs. When two tabs represent two independent executions, temporary data in one tab must never overwrite data in the other.
 
-### 9.3. Kiểm thử phân quyền
+### 9.3. Authorization Tests
 
-Tạo người dùng A và B cùng truy cập một flow. Xác nhận:
+Have users A and B access the same flow. Verify:
 
-- A chỉ đọc hoặc cập nhật booking mà A được phép thao tác.
-- B không thể dùng ID hoặc execution key của A để truy cập dữ liệu của A.
-- Thay đổi `customerId` trong dữ liệu đầu vào không vượt qua kiểm tra quyền sở hữu.
-- Subflow không bỏ qua kiểm tra phân quyền chỉ vì dữ liệu nằm trong `conversationScope`.
+- A can read or update only bookings A is allowed to access.
+- B cannot use A's ID or execution key to access A's data.
+- Tampering with `customerId` in input data cannot bypass ownership checks.
+- Subflows do not skip authorization checks just because data resides in `conversationScope`.
 
-### 9.4. Kiểm thử phục hồi
+### 9.4. Recovery Tests
 
-Kiểm tra hành vi khi session hết hạn, flow execution không còn tồn tại hoặc người dùng gửi lại một event cũ. Flow nên đưa ra thông báo có kiểm soát và hướng bắt đầu lại phù hợp. Không nên khôi phục một bản nháp nhạy cảm chỉ dựa trên dữ liệu do trình duyệt gửi lên.
+Test behavior when the session expires, the flow execution no longer exists, or the user replays an old event. The flow should show a controlled message and provide a clean restart path. Never recover a sensitive draft solely from browser-submitted data.
 
-## 10. Quy trình quyết định trước khi thêm một biến vào flow
+## 10. Decision Process Before Adding a Variable to a Flow
 
-Trước khi thêm biến hoặc đối tượng vào flow, hãy đi theo các bước sau:
+Before adding a variable or object to a flow, follow these steps:
 
-1. **Xác định người sở hữu dữ liệu.** Dữ liệu thuộc một request, một màn hình, một flow execution, một conversation hay là dữ liệu nghiệp vụ bền vững?
-2. **Xác định thời điểm cuối cùng cần dùng.** Sau request, sau view-state, sau flow hay sau khi conversation kết thúc?
-3. **Xác định những thành phần cần truy cập.** Chỉ action hiện tại, view hiện tại, các state trong flow hay cả subflow?
-4. **Chọn scope hẹp nhất.** Chỉ mở rộng phạm vi khi có yêu cầu chia sẻ cụ thể.
-5. **Kiểm tra quyền nghiệp vụ.** Xác định service nào chịu trách nhiệm kiểm tra người dùng và quyền sở hữu.
-6. **Đánh giá dữ liệu được giữ.** Loại bỏ bí mật, dữ liệu quá lớn và dữ liệu có thể truy vấn lại khi không cần thiết.
-7. **Viết kiểm thử.** Kiểm tra vòng đời, cô lập nhiều execution, subflow và quyền truy cập.
+1. **Identify the data owner.** Does the data belong to one request, one screen, one flow execution, one conversation, or durable business storage?
+2. **Identify the final moment it is needed.** After the request, after the view-state, after the flow, or after the conversation ends?
+3. **Identify which components need access.** Only the current action, current view, states within the flow, or subflows too?
+4. **Pick the narrowest scope.** Widen visibility only when there is an explicit sharing requirement.
+5. **Check business authorization.** Identify which service enforces user identity and ownership checks.
+6. **Audit stored data.** Strip secrets, oversized objects, and data that can be re-queried instead of cached.
+7. **Write tests.** Verify lifecycle, multi-execution isolation, subflows, and access control.
 
-Ví dụ, bản nháp đặt chỗ được giữ trong `flowScope`; bộ lọc của màn hình chọn dịch vụ ở `viewScope`; thông báo kết quả ở `flashScope`; mã hành trình chia sẻ giữa flow cha và subflow ở `conversationScope`; bản đặt chỗ đã xác nhận được lưu qua repository. Service kiểm tra người dùng hiện tại có quyền thao tác trên bản đặt chỗ trước khi cập nhật.
+For example, the booking draft lives in `flowScope`; service-screen filters live in `viewScope`; result notices live in `flashScope`; the journey ID shared by parent and subflows lives in `conversationScope`; and the confirmed booking is persisted via a repository. The service verifies the current user is permitted to modify the booking before saving.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-- Dữ liệu chỉ dùng trong một request nên đặt ở đâu? `requestScope`.
-- Thông báo cần hiển thị ở view-state kế tiếp nên đặt ở đâu? `flashScope`.
-- Bộ lọc chỉ phục vụ một màn hình nên đặt ở đâu? `viewScope`.
-- Bản nháp cần đi qua nhiều state của cùng flow nên đặt ở đâu? Thường là `flowScope`.
-- Dữ liệu được flow cha và subflow cùng sử dụng trong một conversation nên đặt ở đâu? `conversationScope`, nếu dữ liệu thực sự có vòng đời và phạm vi chia sẻ như vậy.
-- Flow scope có đảm bảo người dùng sở hữu dữ liệu không? Không. Service phải kiểm tra quyền và quyền sở hữu.
-- Đơn hàng đã xác nhận có nên chỉ lưu trong flow scope không? Không. Cần lưu qua kho dữ liệu bền vững.
-- Hai execution có nên dùng chung bản nháp chỉ vì chúng chạy cùng flow definition không? Không. Mỗi execution phải giữ trạng thái riêng.
+- Where should data used only in a single request go? `requestScope`.
+- Where should a notification displayed on the next view-state go? `flashScope`.
+- Where should a filter serving only one screen go? `viewScope`.
+- Where should a draft crossing multiple states of the same flow go? Usually `flowScope`.
+- Where should data used by both parent flow and subflows in one conversation go? `conversationScope`, if its lifetime and sharing boundaries truly match.
+- Does flow scope guarantee the user owns the data? No. The service must verify permissions and ownership.
+- Should a confirmed order be stored only in flow scope? No. Persist it in durable storage.
+- Should two executions share a draft just because they run the same flow definition? No. Each execution must isolate its state.
 
-Chọn scope đúng giúp flow giữ dữ liệu vừa đủ lâu và chỉ trong phạm vi cần thiết. Kết hợp scope với kiểm tra quyền ở tầng nghiệp vụ giúp Spring Web Flow hỗ trợ các hành trình nhiều bước an toàn, dễ kiểm thử và dễ phục hồi hơn.
-
+Choosing the right scope keeps flow data alive just long enough and only within the needed reach. Pairing scopes with business-layer authorization lets Spring Web Flow support multi-step journeys that are safer, easier to test, and easier to recover.

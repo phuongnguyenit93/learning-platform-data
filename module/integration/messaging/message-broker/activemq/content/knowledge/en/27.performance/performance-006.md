@@ -1,35 +1,35 @@
-# Đo chi phí journal, đĩa, mạng, CPU, heap và GC
+# Measuring Journal, Disk, Network, CPU, Heap, and GC Overhead
 
-> **Chương:** Hiệu năng  
-> **Mô-đun:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — tìm hiểu Apache ActiveMQ Classic và Artemis trong giao tiếp bất đồng bộ bằng queue, topic, routing và JMS; thực hành producer/consumer Java, acknowledgment, transaction, redelivery, DLQ, bảo mật và vận hành broker đáng tin cậy.  
-> **Mục tiêu:** Xây phép đo có thể lặp lại để biết mỗi message tiêu tốn bao nhiêu thời gian, I/O, CPU, bộ nhớ và băng thông; tìm đúng nút nghẽn ở journal, disk, network, CPU, heap hoặc GC; đọc số liệu đúng ở cả Artemis và Classic mà không đánh đổi durability chỉ để có benchmark đẹp.
+> **Chapter:** Performance  
+> **Module:** `INTEGRATION_MESSAGING_MESSAGE_BROKER_ACTIVEMQ` — exploring Apache ActiveMQ Classic and Artemis for asynchronous communication with queues, topics, routing, and JMS; hands-on Java producer/consumer, acknowledgments, transactions, redelivery, DLQ, security, and reliable broker operations.  
+> **Objective:** Build repeatable measurements to determine how much time, I/O, CPU, memory, and bandwidth each message consumes; pinpoint the true bottleneck across journal, disk, network, CPU, heap, or GC; and interpret metrics accurately on both Artemis and Classic without trading durability just for prettier benchmarks.
 
-## 1. Định nghĩa chi phí trước khi tối ưu
+## 1. Define Costs Before Optimizing
 
-Một con số `messages/s` không đủ để kết luận broker có hiệu năng tốt. Broker có thể đạt throughput cao nhờ gom nhiều message vào một transaction lớn, nhưng p99 commit latency tăng; hoặc consumer ACK nhanh nhưng queue age vẫn tăng vì producer gửi nhanh hơn năng lực xử lý.
+A single `messages/s` figure is insufficient to conclude a broker performs well. A broker may achieve high throughput by batching many messages into a large transaction while p99 commit latency spikes; or consumers may ACK quickly while queue age still rises because producers outpace processing capacity.
 
-Với `N` message được xử lý trong `T` giây, ghi tối thiểu:
+For `N` messages processed over `T` seconds, record at minimum:
 
-- **Throughput:** `N / T` message/giây.
-- **Payload throughput:** `N × payloadBytes / T` byte/giây.
+- **Throughput:** `N / T` messages/second.
+- **Payload throughput:** `N × payloadBytes / T` bytes/second.
 - **CPU cost/message:** `delta process CPU seconds / N`.
-- **Disk write amplification (ước lượng):** `delta physical bytes written / (N × payloadBytes)`.
+- **Disk write amplification (estimate):** `delta physical bytes written / (N × payloadBytes)`.
 
-Chỉ số cuối dùng để so sánh tương đối. Physical bytes written còn gồm journal record, metadata, transaction, ACK, index, compaction, paging, log và ghi nền của hệ điều hành; nó không phải hệ số cố định của broker.
+The last metric is for relative comparison. Physical bytes written also include journal records, metadata, transactions, ACKs, indexes, compaction, paging, logs, and OS background writes; it is not a fixed broker constant.
 
-### 1.1. Bộ chỉ số phải đo cùng nhau
+### 1.1. Metric Groups That Must Be Measured Together
 
-| Nhóm | Chỉ số | Câu hỏi |
+| Group | Metrics | Question |
 | --- | --- | --- |
-| Ứng dụng/JMS | `send()` p50/p95/p99, `commit()` p50/p95/p99 | Client chờ broker bao lâu? |
-| Messaging | Enqueue/s, ACK/s, queue depth, queue age, delivering/in-flight, redelivery | Broker đang xử lý hay đang tích lũy backlog? |
-| Journal/disk | IOPS, read/write throughput, await, queue depth, bytes written | Storage có theo kịp journal sync và ACK không? |
-| Network | RTT, throughput, retransmit, packet drop, socket queue | Client–broker có bị giới hạn bởi round trip không? |
-| CPU | Process CPU, system CPU, run queue, context switches, cycles/message | CPU bão hòa hay đang chờ I/O? |
-| Heap/GC | Heap after GC, allocation rate, pause p95/p99, promotion, full GC | Broker cấp phát quá nhiều hoặc bị dừng bởi GC? |
-| Native memory | Direct buffers, Netty allocator, thread stacks, RSS | JVM heap ổn nhưng process/container vẫn thiếu RAM? |
+| Application/JMS | `send()` p50/p95/p99, `commit()` p50/p95/p99 | How long does the client wait on the broker? |
+| Messaging | Enqueue/s, ACK/s, queue depth, queue age, delivering/in-flight, redelivery | Is the broker keeping up or building backlog? |
+| Journal/disk | IOPS, read/write throughput, await, queue depth, bytes written | Is storage keeping up with journal syncs and ACKs? |
+| Network | RTT, throughput, retransmits, packet drops, socket queues | Is client–broker traffic round-trip bound? |
+| CPU | Process CPU, system CPU, run queue, context switches, cycles/message | Is CPU saturated or waiting on I/O? |
+| Heap/GC | Heap after GC, allocation rate, pause p95/p99, promotion, full GC | Is the broker over-allocating or stalling in GC? |
+| Native memory | Direct buffers, Netty allocator, thread stacks, RSS | Is the process/container running out of RAM despite steady JVM heap? |
 
-**Phải phân biệt latency của từng lớp.** Trong transacted producer, `send()` có thể chỉ đưa message vào buffer phía client; `commit()` mới là điểm client chờ xác nhận transaction. Chỉ đo `send()` có thể khiến ta tưởng broker ghi bền rất nhanh trong khi chi phí journal sync nằm ở commit.
+**Distinguish per-layer latencies.** In a transacted producer, `send()` may only buffer the message client-side; `commit()` is where the client waits for transaction confirmation. Measuring only `send()` can create the illusion of ultra-fast durable writes when the real journal sync cost sits in `commit()`.
 
 ```mermaid
 flowchart LR
@@ -43,79 +43,79 @@ flowchart LR
     A --> J
 ```
 
-Một persistent message có thể tạo nhiều journal records: lưu message, cập nhật queue reference, transaction commit và ACK khi consumer hoàn tất. Chi tiết phụ thuộc broker version, delivery mode, transaction mode, persistence adapter và batching. Không lấy payload size làm đại diện cho bytes journal thực tế.
+One persistent message can generate multiple journal records: storing the message, updating queue references, committing the transaction, and recording the ACK when the consumer finishes. Exact details depend on broker version, delivery mode, transaction mode, persistence adapter, and batching. Never treat payload size as representative of actual journal bytes.
 
-## 2. Thiết kế benchmark có thể tái lập
+## 2. Designing a Reproducible Benchmark
 
-Trước khi chạy, ghi một phiếu thử nghiệm:
+Before running, fill out a test sheet:
 
-| Biến phải cố định | Giá trị cần ghi |
+| Variable to Fix | Values to Record |
 | --- | --- |
 | Broker | Artemis/Classic, version, broker config hash |
 | JVM | Vendor/version, heap flags, GC, JFR/GC logging |
-| Client | JMS namespace, client version, host và JVM flags |
-| Hạ tầng | CPU/vCPU, RAM, disk/volume, filesystem, network, cloud/AZ |
+| Client | JMS namespace, client version, host, and JVM flags |
+| Infrastructure | CPU/vCPU, RAM, disk/volume, filesystem, network, cloud/AZ |
 | Message | Payload 256 B / 1 KiB / 16 KiB / 256 KiB, headers, properties |
-| Delivery | PERSISTENT hay NON_PERSISTENT, TTL, priority |
-| Transaction | Transacted hay auto-ack, batch size, XA hay local |
-| Topology | Queue/topic, số producer/consumer, prefetch/window |
+| Delivery | PERSISTENT vs NON_PERSISTENT, TTL, priority |
+| Transaction | Transacted vs auto-ack, batch size, XA vs local |
+| Topology | Queue/topic, producer/consumer counts, prefetch/window |
 | Security | Authentication, authorization, TLS, cipher |
-| Workload | Warm-up, thời gian đo, producer rate, burst, consumer delay |
+| Workload | Warm-up, measurement window, producer rate, bursts, consumer delay |
 
-**Ma trận tối thiểu:**
+**Minimum matrix:**
 
-1. **Persistent producer-only:** gửi vào queue chưa có consumer, để backlog tăng có kiểm soát; đo journal append/sync và producer commit.
-2. **Persistent consumer-only:** tạo backlog trước rồi drain; đo đọc store, dispatch, ACK và cập nhật journal.
-3. **Steady state:** producer và consumer chạy đồng thời, ACK/s gần enqueue/s; đo latency ổn định và utilization.
-4. **Non-persistent đối chứng:** cùng payload/batch/concurrency nhưng delivery mode NON_PERSISTENT; dùng để ước lượng chi phí durability, không thay cấu hình production nếu nghiệp vụ cần persistent.
-5. **Payload sweep:** lặp nhiều message sizes để thấy overhead cố định/message và chi phí theo byte.
-6. **Batch sweep:** thử transaction batch 1, 10, 100, 500; đo throughput và p99 commit latency cùng lúc.
+1. **Persistent producer-only:** send to a queue with no consumer, letting backlog grow in a controlled manner; measure journal append/sync and producer commit.
+2. **Persistent consumer-only:** pre-seed backlog and drain; measure store reads, dispatch, ACK, and journal updates.
+3. **Steady state:** producer and consumer run concurrently, ACK/s close to enqueue/s; measure steady latency and resource utilization.
+4. **Non-persistent control:** same payload/batch/concurrency with NON_PERSISTENT delivery mode; used to estimate durability cost, not to replace production config when persistence is required.
+5. **Payload sweep:** repeat across multiple message sizes to separate fixed per-message overhead from per-byte cost.
+6. **Batch sweep:** test transaction batches 1, 10, 100, 500; measure throughput and commit p99 latency together.
 
-**Chỉ thay một biến mỗi lượt.** Nếu cùng lúc đổi journal type, batch, consumer count, prefetch, TLS và heap, ta không biết biến nào tạo ra kết quả.
+**Change only one variable per run.** Changing journal type, batch size, consumer count, prefetch, TLS, and heap simultaneously makes attribution impossible.
 
-### 2.1. Quy trình đo một lượt
+### 2.1. Single-Run Measurement Procedure
 
-- Khởi động broker/client; chờ warm-up (JIT, cache, file allocation, connection pool).
-- Ghi baseline OS, JVM và broker metrics trong 1–2 phút khi chưa có tải.
-- Chạy workload cố định; loại warm-up khỏi thống kê chính.
-- Thu latency histogram, không chỉ log trung bình.
-- Ghi broker counters ở đầu/cuối cửa sổ; tính throughput từ delta.
-- Chụp disk/network/CPU/GC trong cùng cửa sổ workload.
-- Drain backlog và xác nhận queue depth/delivering về trạng thái dự kiến.
-- Lặp ít nhất ba lần; báo median và độ biến thiên.
-- Khi đổi một tham số, giữ nguyên các điều kiện còn lại.
+- Start broker/client; wait for warm-up (JIT, caches, file preallocation, connection pools).
+- Capture 1–2 minutes of idle OS, JVM, and broker baseline metrics.
+- Run the fixed workload; exclude warm-up from main statistics.
+- Collect latency histograms, not just mean logs.
+- Snapshot broker counters at the start/end of the window; compute throughput from deltas.
+- Capture disk/network/CPU/GC over the same workload window.
+- Drain backlog and verify queue depth/delivering counts return to expected state.
+- Repeat at least three times; report median and variance.
+- When changing one parameter, keep all other conditions invariant.
 
-Không chạy benchmark I/O phá hoại trên volume chứa journal thật. Nếu cần đo giới hạn thiết bị bằng `fio`, dùng volume lab riêng; công cụ này tự tạo I/O và sẽ tranh IOPS với broker nếu chạy cùng disk.
+Never run destructive I/O benchmarks on a volume holding a live journal. If measuring raw device limits with `fio`, use a separate lab volume; the tool generates its own I/O and will contend for IOPS with the broker on the same disk.
 
-## 3. Journal: đo đúng chi phí durability
+## 3. Journal: Measuring Durability Cost Properly
 
-### 3.1. Artemis file journal là append-only
+### 3.1. Artemis File Journal Is Append-Only
 
-Artemis mặc định dùng file journal cho persistence. Journal gồm các file kích thước cố định; broker append record khi thêm, cập nhật hoặc xóa message. Khi file đầy, broker chuyển sang file tiếp theo. Garbage collection và compaction thu hồi file/không gian khi record cũ không còn cần thiết.
+Artemis defaults to a file journal for persistence. The journal consists of fixed-size files; the broker appends records when adding, updating, or deleting messages. When a file fills, the broker advances to the next file. Garbage collection and compaction reclaim space/files once old records are no longer needed.
 
-Ba hệ quả khi đo:
+Three measurement implications:
 
-- **Disk usage không đồng nghĩa dữ liệu sống:** journal files được pre-create/pad và tái sử dụng; kích thước thư mục không thể hiện trực tiếp số message còn tồn tại.
-- **Write throughput không chỉ là payload bytes:** journal còn chứa record metadata, transaction, ACK, index và compaction.
-- **Disk dùng chung làm mất lợi thế append-only:** journal, database, paging và large messages cùng ghi trên một volume có thể tranh chấp I/O.
+- **Disk usage does not equal live data:** journal files are pre-created/padded and reused; directory size does not directly reflect surviving message count.
+- **Write throughput is not just payload bytes:** the journal also stores record metadata, transactions, ACKs, indexes, and compaction writes.
+- **Shared disks negate append-only benefits:** journal, database, paging, and large messages writing to the same volume contend for I/O.
 
-Artemis hỗ trợ ba loại journal:
+Artemis supports three journal types:
 
-| Loại | Cơ chế | Phù hợp |
+| Type | Mechanism | Best For |
 | --- | --- | --- |
-| `NIO` | Java NIO | Baseline đa nền tảng |
-| `ASYNCIO` | Linux native asynchronous I/O, cần `libaio` | Linux phù hợp; thường scale I/O tốt |
-| `MAPPED` | Memory-mapped file và OS page cache | Cần đánh giá kỹ durability và page cache |
+| `NIO` | Java NIO | Cross-platform baseline |
+| `ASYNCIO` | Linux native asynchronous I/O, requires `libaio` | Supported Linux environments; often scales I/O well |
+| `MAPPED` | Memory-mapped files and OS page cache | Requires careful evaluation of durability and page cache |
 
-Nếu chọn ASYNCIO nhưng môi trường thiếu điều kiện Linux/libaio/filesystem, Artemis có thể fallback về NIO. **Ghi nhận journal type thực tế trong startup log**, không chỉ đọc XML rồi giả định broker đang dùng AIO.
+If `ASYNCIO` is configured on a host lacking Linux/libaio/filesystem support, Artemis can fall back to `NIO`. **Verify the actual journal type in startup logs**, rather than reading XML and assuming AIO is active.
 
-### 3.2. Artemis: baseline giữ durability
+### 3.2. Artemis: Baseline Preserving Durability
 
-Đoạn dưới đây đặt bên trong `<core>` **đã có** của `broker.xml` trên broker lab:
+The snippet below goes inside the **existing `<core>`** of `broker.xml` on a lab broker:
 
 ```xml
 <core>
-    <!-- Các cấu hình acceptor, address, security hiện có giữ nguyên. -->
+    <!-- Keep existing acceptor, address, and security configs intact. -->
 
     <journal-type>ASYNCIO</journal-type>
     <journal-directory>/var/lib/artemis/data/journal</journal-directory>
@@ -127,37 +127,37 @@ Nếu chọn ASYNCIO nhưng môi trường thiếu điều kiện Linux/libaio/f
     <journal-sync-non-transactional>true</journal-sync-non-transactional>
     <journal-datasync>true</journal-datasync>
 
-    <!-- Giá trị baseline cho ASYNCIO; không sao chép sang NIO máy móc. -->
+    <!-- Baseline values for ASYNCIO; do not copy blindly to NIO. -->
     <journal-buffer-timeout>500000</journal-buffer-timeout>
     <journal-max-io>500</journal-max-io>
 </core>
 ```
 
-Đây là **trích đoạn để gộp**, không tạo thêm `<core>`. Các đường dẫn là ví dụ; production cần volume/mount riêng và quyền filesystem phù hợp.
+This is a **fragment to merge**, do not create a second `<core>`. Paths are illustrative; production needs dedicated volumes/mounts and proper filesystem permissions.
 
-- `journal-sync-transactional=true`: flush transaction data tại commit/prepare/rollback. Đổi thành `false` có thể tăng throughput nhưng thay đổi bảo đảm khi sự cố.
-- `journal-sync-non-transactional=true`: đồng bộ persistent send/ACK non-transactional theo chính sách journal. Đổi thành `false` có thể mất durable message khi broker/máy gặp lỗi.
-- `journal-datasync=true`: dùng cơ chế đồng bộ dữ liệu xuống filesystem, đặc biệt quan trọng với NIO/MAPPED để hướng tới durability khi mất điện. Tắt nó dựa nhiều hơn vào OS page cache.
-- `journal-buffer-timeout` tính bằng nanosecond. Với ASYNCIO, `500000` tương đương 0,5 ms; tăng timeout có thể gom nhiều write và tăng throughput, đổi lại commit latency có thể tăng.
-- `journal-max-io` giới hạn write request được xếp chờ. Mặc định thường là 500 với ASYNCIO và **1 với NIO**. Không thay tham số này khi dùng NIO.
-- `journal-min-files` đặt số file tối thiểu pre-create; `journal-pool-files` đặt mức pool khi reclaim. Chọn theo dữ liệu bền vững và tốc độ ghi, không lấy con số tùy ý.
+- `journal-sync-transactional=true`: flushes transaction data on commit/prepare/rollback. Setting `false` may raise throughput but alters crash guarantees.
+- `journal-sync-non-transactional=true`: syncs non-transacted persistent sends/ACKs per journal policy. Setting `false` risks losing durable messages on broker/host failure.
+- `journal-datasync=true`: enforces filesystem data sync, especially critical for NIO/MAPPED to aim for power-loss durability. Disabling relies more heavily on OS page cache.
+- `journal-buffer-timeout` is in nanoseconds. With ASYNCIO, `500000` equals 0.5 ms; raising the timeout can coalesce more writes and boost throughput at the expense of higher commit latency.
+- `journal-max-io` limits queued write requests. Defaults are typically 500 for ASYNCIO and **1 for NIO**. Do not copy 500 to NIO.
+- `journal-min-files` sets minimum pre-created files; `journal-pool-files` sets the reclaim pool size. Size these from durable data volume and write rates rather than arbitrary guesses.
 
-**Không dùng `journal-sync-transactional=false` hoặc `journal-datasync=false` như “tối ưu miễn phí”.** Chỉ thử trên môi trường chấp nhận mức RPO/durability thấp hơn, có kế hoạch khôi phục và được phê duyệt.
+**Do not treat `journal-sync-transactional=false` or `journal-datasync=false` as a "free optimization."** Test them only where reduced RPO/durability is explicitly acceptable, with an approved recovery plan.
 
-### 3.3. So sánh NIO và ASYNCIO có kiểm soát
+### 3.3. Controlled NIO vs. ASYNCIO Comparison
 
-| Lượt | journal type | journal max I/O | Cần xác minh |
+| Run | Journal Type | `journal-max-io` | What to Verify |
 | --- | --- | --- | --- |
-| A | `NIO` | Giữ mặc định 1 | NIO thực sự được dùng, sync latency và throughput |
-| B | `ASYNCIO` | Giữ mặc định 500 trước | libaio có sẵn, broker xác nhận AIO, disk/CPU/commit p99 |
+| A | `NIO` | Keep default 1 | NIO actually used, sync latency, and throughput |
+| B | `ASYNCIO` | Keep default 500 initially | `libaio` available, broker confirms AIO, disk/CPU/commit p99 |
 
-Chạy trên cùng máy, volume, message size, batch, producer/consumer và sync semantics. Không kết luận ASYNCIO luôn nhanh hơn: SSD/NVMe, filesystem, kernel, VM hypervisor, storage network và cấu hình flush có thể làm kết quả khác nhau. Nếu ASYNCIO fallback về NIO, phép so sánh A/B không hợp lệ.
+Run on the same host, volume, message size, batch, producer/consumer counts, and sync semantics. Never assume ASYNCIO is always faster: SSD/NVMe hardware, filesystem, kernel, VM hypervisor, network storage, and flush behavior can shift results. If ASYNCIO falls back to NIO, the A/B comparison is invalid.
 
-### 3.4. Classic: KahaDB journal và disk sync strategy
+### 3.4. Classic: KahaDB Journal and Disk Sync Strategy
 
-ActiveMQ Classic dùng KahaDB làm persistence adapter phổ biến. KahaDB có journal dữ liệu và index; journal sync strategy ảnh hưởng trực tiếp đến trade-off độ bền/throughput.
+ActiveMQ Classic commonly uses KahaDB as its persistence adapter. KahaDB maintains a data journal and index; the journal disk sync strategy directly governs the durability/throughput trade-off.
 
-Ví dụ baseline trong `<broker>` hiện có của `activemq.xml`:
+Baseline example inside existing `<broker>` in `activemq.xml`:
 
 ```xml
 <persistenceAdapter>
@@ -168,31 +168,31 @@ Ví dụ baseline trong `<broker>` hiện có của `activemq.xml`:
 </persistenceAdapter>
 ```
 
-`journalDiskSyncStrategy` trong các phiên bản Classic hỗ trợ thuộc tính này có các lựa chọn:
+On Classic versions supporting `journalDiskSyncStrategy`, options include:
 
-| Strategy | Hành vi | Đánh đổi |
+| Strategy | Behavior | Trade-off |
 | --- | --- | --- |
-| `always` | Sync sau mỗi journal write | An toàn nhất trong ba lựa chọn, thường chậm nhất |
-| `periodic` | Sync theo chu kỳ nếu có write và khi journal rollover | Tăng throughput; write chưa sync có thể mất khi broker/máy hỏng |
-| `never` | Không chủ động gọi sync | Có thể nhanh hơn nhưng rủi ro mất dữ liệu cao nhất |
+| `always` | Syncs after every journal write | Safest of the three, typically slowest |
+| `periodic` | Syncs periodically if writes occurred and on journal rollover | Higher throughput; unsynced writes can be lost on broker/host failure |
+| `never` | Does not actively invoke sync | Potentially faster, highest data-loss risk |
 
-Với `periodic`, `journalDiskSyncInterval` mặc định khoảng 1000 ms theo tài liệu KahaDB. Đây không phải cam kết mọi message chỉ có thể mất đúng tối đa một giây trong mọi loại sự cố; cần xem OS, thiết bị và thời điểm crash. `never` không phù hợp với queue cần durability production.
+With `periodic`, `journalDiskSyncInterval` defaults to ~1000 ms per KahaDB documentation. This is not a hard guarantee that at most one second of messages can be lost across all crash modes; OS, device caches, and crash timing matter. `never` is unsuitable for production queues requiring durability.
 
-Không dùng `enableJournalDiskSyncs` trong cấu hình mới nếu version đã hỗ trợ `journalDiskSyncStrategy`; thuộc tính cũ đã deprecated từ Classic 5.14.0.
+Do not use `enableJournalDiskSyncs` in new configs if your version supports `journalDiskSyncStrategy`; the older attribute has been deprecated since Classic 5.14.0.
 
-### 3.5. Đọc kết quả journal
+### 3.5. Interpreting Journal Results
 
-- `commit()` p95 tăng, disk await tăng, CPU còn dư: nghi storage sync/queue depth.
-- `commit()` p95 tăng, disk latency ổn định nhưng network RTT tăng: nghi network round trip hoặc broker/client backpressure.
-- Throughput tăng khi batch tăng nhưng p99 commit tăng: chi phí round trip chia cho nhiều message, đổi lại batch chờ lâu hơn và transaction lớn hơn.
-- Journal directory tăng nhanh nhưng queue depth ổn định: xem ACK journal, compaction, file pool và workload nền; không kết luận ngay có message leak.
-- NIO/AIO thay đổi throughput nhưng CPU tăng mạnh: kiểm tra process CPU và system CPU để xem chi phí I/O completion, copy hoặc kernel path.
+- `commit()` p95 rises, disk await rises, CPU has headroom: suspect storage sync/queue depth.
+- `commit()` p95 rises, disk latency steady, network RTT rises: suspect network round trips or broker/client backpressure.
+- Throughput increases with batch size while commit p99 rises: round-trip cost is amortized across more messages, traded for longer batch wait and larger transactions.
+- Journal directory grows rapidly while queue depth is steady: inspect ACK journal records, compaction, file pool, and background activity; do not immediately assume a message leak.
+- NIO/AIO change alters throughput alongside sharp CPU rise: inspect process CPU and system CPU for I/O completion, copying, or kernel path overhead.
 
-## 4. Đo đĩa: IOPS, throughput, latency và queue depth
+## 4. Measuring Disk: IOPS, Throughput, Latency, and Queue Depth
 
-### 4.1. Map directory tới đúng thiết bị
+### 4.1. Map Directories to Exact Block Devices
 
-Xác định journal, paging, large messages, KahaDB và filesystem nằm trên thiết bị nào:
+Identify which block devices back journal, paging, large messages, KahaDB, and filesystems:
 
 ```bash
 lsblk -o NAME,TYPE,SIZE,ROTA,MOUNTPOINTS
@@ -200,160 +200,160 @@ df -hT /var/lib/artemis/data/journal
 findmnt /var/lib/artemis/data/journal
 ```
 
-Nếu journal và paging cùng volume, burst backlog có thể làm paging I/O tranh với journal sync. Với workload persistent, nên đo riêng volume journal; paging và large-message directories nên tách volume nếu workload/hạ tầng cho phép.
+If journal and paging share a volume, burst backlogs can cause paging I/O to contend with journal syncs. For persistent workloads, measure the journal volume separately; isolate paging and large-message directories onto separate volumes when infrastructure permits.
 
-### 4.2. Lệnh đo Linux
+### 4.2. Linux Measurement Commands
 
 ```bash
-# Theo dõi từng block device mỗi giây
+# Monitor each block device every second
 iostat -xz 1
 
-# I/O gắn với tiến trình broker
+# I/O attributed to the broker process
 pidstat -d -p "$BROKER_PID" 1
 
-# Tổng quan memory, run queue và swap
+# Overview of memory, run queue, and swap
 vmstat 1
 
-# Disk utilization theo thiết bị
+# Per-device disk utilization
 sar -d 1
 ```
 
-| Trường iostat | Ý nghĩa | Cách diễn giải |
+| `iostat` Field | Meaning | Interpretation |
 | --- | --- | --- |
-| `r/s`, `w/s` | Read/write requests mỗi giây | IOPS theo thiết bị |
-| `rkB/s`, `wkB/s` | Throughput đọc/ghi | Có đạt giới hạn băng thông không? |
-| `await` | Thời gian trung bình request chờ và phục vụ (ms) | Tăng cùng commit p99 thường là dấu hiệu storage latency |
-| `aqu-sz` | Độ dài queue I/O trung bình | Request đang xếp chờ thiết bị |
-| `%util` | Thời gian thiết bị có I/O outstanding | Hữu ích nhưng không phải thước đo bão hòa duy nhất trên NVMe/RAID |
+| `r/s`, `w/s` | Read/write requests per second | Device IOPS |
+| `rkB/s`, `wkB/s` | Read/write throughput | Is bandwidth hitting device limits? |
+| `await` | Average request wait + service time (ms) | Rising alongside commit p99 usually signals storage latency |
+| `aqu-sz` | Average I/O queue length | Requests queued at the device |
+| `%util` | Percentage of time device had outstanding I/O | Useful, but not the sole saturation indicator on NVMe/RAID |
 
-**Không đọc `%util=100%` như quy luật duy nhất cho mọi SSD/NVMe.** Thiết bị nhiều queue có thể xử lý song song; xem thêm await, aqu-sz, IOPS, throughput và application latency.
+**Do not treat `%util=100%` as a universal saturation rule for all SSDs/NVMe drives.** Multi-queue devices execute requests in parallel; examine `await`, `aqu-sz`, IOPS, throughput, and application latency together.
 
-`pidstat -d` cho thấy tiến trình broker đọc/ghi bao nhiêu, nhưng OS page cache và writeback có thể khiến bytes ghi vật lý xuất hiện trễ hoặc không hoàn toàn gắn với PID ở đúng giây quan sát. Để so sánh, lấy delta thiết bị trước/sau cùng cửa sổ workload và giữ ổn định hoạt động nền.
+`pidstat -d` reports broker process reads/writes, though OS page cache and writeback can delay physical disk writes or decouple them from the PID in the exact second observed. For comparisons, take device deltas over the exact workload window while holding background activity steady.
 
-### 4.3. Kích thước journal không phải bytes thực sự ghi
+### 4.3. Journal Size Is Not Bytes Actually Written
 
-Artemis pre-create journal files; KahaDB cũng quản lý data logs và index. Do đó:
+Artemis pre-creates journal files; KahaDB also manages data logs and indexes. Consequently:
 
-- `du -sh journal/` có thể phản ánh file preallocation/pool hơn là số message sống.
-- `df -h` phản ánh không gian filesystem đã dùng, không phản ánh tốc độ ghi.
-- `wkB/s` đo thiết bị trong cửa sổ, không cho biết riêng byte payload.
-- Compaction, file rollover, index update, page store và ACK làm write amplification thay đổi theo giai đoạn.
+- `du -sh journal/` may reflect file preallocation/pooling rather than live messages.
+- `df -h` shows filesystem space used, not write rate.
+- `wkB/s` measures device writes in the window, not payload bytes alone.
+- Compaction, file rollover, index updates, page stores, and ACKs cause write amplification to vary over phases.
 
-Cách so sánh có ích: ghi số message đã commit, tổng payload byte, bytes ghi thiết bị trong cửa sổ, IOPS, await, commit p95/p99. Lặp lại và ghi trạng thái queue/journal trước khi đo.
+Useful comparison practice: record committed messages, total payload bytes, device bytes written in the window, IOPS, `await`, and commit p95/p99. Repeat runs and record pre-run queue/journal state.
 
-## 5. Đo mạng: throughput, RTT, retransmit và round trip JMS
+## 5. Measuring Network: Throughput, RTT, Retransmits, and JMS Round Trips
 
-### 5.1. Các phần tạo nên chi phí mạng
+### 5.1. Contributors to Network Cost
 
-Mỗi message có payload, JMS headers/properties, protocol framing và TLS record; kích thước trên wire lớn hơn payload thô. Ngoài ra còn có:
+Every message carries payload, JMS headers/properties, protocol framing, and TLS records; wire size exceeds raw payload. Additionally there is:
 
-- Producer send/commit request và response.
-- Consumer dispatch, ACK/commit.
-- Heartbeat, reconnect, topology và security handshake.
-- Replication traffic giữa HA primary/backup hoặc cluster forwarding.
-- TLS encryption/decryption và context switch của Netty/event loop.
+- Producer send/commit requests and responses.
+- Consumer dispatch and ACK/commit traffic.
+- Heartbeats, reconnects, topology updates, and security handshakes.
+- Replication traffic between HA primary/backup or cluster forwarding.
+- TLS encryption/decryption and Netty/event-loop context switches.
 
-Nếu producer và broker ở khác AZ/data center, RTT tăng có thể khiến transaction nhỏ bị giới hạn bởi round trip. Batching giảm số lần commit round trip trên mỗi message, nhưng làm transaction lớn hơn và latency chờ batch tăng.
+If producers and the broker sit in different AZs or data centers, higher RTT can leave small transactions round-trip bound. Batching lowers commit round trips per message at the expense of larger transactions and higher batch-wait latency.
 
-### 5.2. Đo Linux
+### 5.2. Linux Measurements
 
 ```bash
-# NIC throughput, TCP retransmit và lỗi
+# NIC throughput, TCP retransmits, and errors
 sar -n DEV,TCP,ETCP 1
 
-# Byte/error/drop counters của interface
+# Interface byte/error/drop counters
 ip -s link
 
-# RTT cơ bản tới broker
+# Basic RTT to broker
 ping -c 20 broker.internal.example
 
-# TCP state/RTT/retransmission của socket
+# Socket TCP state/RTT/retransmissions
 ss -ti dst broker.internal.example
 ```
 
-`ping` là chỉ báo RTT ICMP, không nhất thiết giống RTT TCP/TLS/JMS. Kết hợp `ss -ti`, broker/client logs và `send()/commit()` latency. Nếu retransmit/drop tăng đồng thời, kiểm tra NIC, MTU, route, firewall, congestion và network virtualization.
+`ping` measures ICMP RTT, which does not necessarily equal TCP/TLS/JMS RTT. Combine `ss -ti`, broker/client logs, and `send()/commit()` latency. If retransmits/drops climb concurrently, inspect NIC, MTU, routing, firewalls, congestion, and network virtualization.
 
-### 5.3. Bandwidth-delay product (BDP)
+### 5.3. Bandwidth-Delay Product (BDP)
 
-Một ước lượng lượng dữ liệu cần “đang bay” để tận dụng link:
+An estimate of "in-flight" data needed to fill a link:
 
-`BDP = bandwidth (byte/s) × RTT (s)`
+`BDP = bandwidth (bytes/s) × RTT (s)`
 
-Ví dụ link 1 Gbit/s tương đương khoảng 125 MB/s, RTT 20 ms:
+For example, a 1 Gbit/s link (~125 MB/s) at 20 ms RTT:
 
 `BDP ≈ 125 × 0.020 = 2.5 MB`
 
-Đây là ước lượng lý thuyết, không phải giá trị nên đặt ngay cho socket buffer. Artemis transport mặc định thường có TCP send/receive buffer 32 KiB; tài liệu khuyến nghị điều chỉnh theo băng thông và RTT, nhưng Linux hiện đại có TCP autotuning. Ghi lại giá trị thực trước khi thay buffer, vì đặt thủ công sai có thể vô hiệu lợi ích autotuning.
+This is a theoretical estimate, not a value to blindly force onto socket buffers. Artemis transports often default to 32 KiB TCP send/receive buffers; docs suggest tuning for bandwidth and RTT, yet modern Linux performs TCP autotuning. Measure baseline values before overriding buffers, as misconfigured manual settings can disable autotuning benefits.
 
-**Không tăng TCP buffer chỉ vì throughput thấp.** Nếu disk journal đã bão hòa, buffer lớn hơn chỉ làm thêm dữ liệu chờ trong socket/Netty.
+**Do not raise TCP buffers simply because throughput is low.** If the disk journal is saturated, larger buffers merely queue more data inside sockets/Netty.
 
-### 5.4. So sánh network path
+### 5.4. Comparing Network Paths
 
-Giữ cùng broker, queue, payload, persistence, batch và số producer; chạy hai trường hợp:
+Hold broker, queue, payload, persistence, batch, and producer count constant across two cases:
 
-- Client và broker cùng host/loopback.
-- Client ở host khác qua đúng route production-like.
+- Client and broker on the same host/loopback.
+- Client on a separate host over a production-like network path.
 
-Nếu loopback nhanh nhưng remote chậm, xem RTT, TLS, NIC và network congestion. Nếu cả hai đều chậm, nghi broker journal, CPU hoặc client serialization. Khi test TLS, so sánh có/không TLS **trên lab** và giữ cipher/certificate giống nhau; không tắt TLS trên production để lấy benchmark.
+If loopback is fast while remote is slow, examine RTT, TLS, NICs, and network congestion. If both are slow, suspect broker journal, CPU, or client serialization. When testing TLS, compare with/without TLS **in the lab** using identical ciphers/certificates; never disable TLS in production to take benchmarks.
 
-## 6. CPU: phân biệt broker bận với broker đang chờ
+## 6. CPU: Separating Busy Brokers from Waiting Brokers
 
-### 6.1. Đo process và từng core
+### 6.1. Measuring Process and Per-Core Usage
 
 ```bash
-# CPU, memory, disk I/O và context switch theo PID
+# CPU, memory, disk I/O, and context switches by PID
 pidstat -u -r -d -w -p "$BROKER_PID" 1
 
-# CPU từng core và run queue
+# Per-core CPU and run queue
 mpstat -P ALL 1
 
-# Threads của process
+# Process threads
 top -H -p "$BROKER_PID"
 
-# Counters CPU trong một khoảng 60 giây
+# CPU hardware/software counters over 60 seconds
 perf stat -p "$BROKER_PID" \
   -e task-clock,cycles,instructions,context-switches,cache-misses \
   -- sleep 60
 ```
 
-`perf` có thể cần quyền kernel/perf phù hợp; không tự thay đổi policy bảo mật máy chủ chỉ để chạy benchmark.
+`perf` may require appropriate kernel/perf privileges; never alter server security policies solely to run a benchmark.
 
-### 6.2. Đọc CPU theo dấu hiệu
+### 6.2. Reading CPU Symptoms
 
-| Quan sát | Giả thuyết | Phép kiểm chứng |
+| Observation | Hypothesis | Verification Test |
 | --- | --- | --- |
-| Process CPU gần hết quota, disk/network còn dư | Serialization, routing, security, protocol, GC hoặc thread contention | JFR CPU profile, perf, thread dump |
-| System CPU cao, process CPU không cao | Kernel I/O, networking, softirq, filesystem | mpstat, sar network, disk metrics |
-| `commit()` p99 cao, disk await cao, CPU còn dư | Broker đang chờ storage sync | iostat, journal type, sync strategy |
-| `commit()` p99 cao, RTT cao | Network round trip/packet retransmit | ss -ti, sar TCP |
-| CPU tăng nhưng ACK/s không tăng khi tăng consumers | Contention, context switch, downstream lock | pidstat -w, DB pool, per-consumer metrics |
-| Một core bão hòa, các core khác rảnh | Hot event loop, lock hoặc xử lý tuần tự | top -H, JFR, perf top |
+| Process CPU near quota, disk/network idle | Serialization, routing, security, protocol, GC, or thread contention | JFR CPU profile, `perf`, thread dumps |
+| High system CPU, modest process CPU | Kernel I/O, networking, softirq, filesystem | `mpstat`, `sar` network, disk metrics |
+| High `commit()` p99, high disk `await`, idle CPU | Broker waiting on storage sync | `iostat`, journal type, sync strategy |
+| High `commit()` p99, high RTT | Network round trips / packet retransmits | `ss -ti`, `sar` TCP |
+| CPU climbs while ACK/s stalls as consumers scale | Contention, context switches, downstream lock | `pidstat -w`, DB pool, per-consumer metrics |
+| One core saturated while other cores idle | Hot event loop, lock, or serialized execution | `top -H`, JFR, `perf top` |
 
-### 6.3. CPU cost/message
+### 6.3. CPU Cost per Message
 
-Nếu OS cung cấp process CPU time, lấy chênh lệch CPU seconds trong cùng khoảng đo rồi chia cho số message đã ACK. Ví dụ process dùng 24 CPU-seconds để hoàn tất 120.000 message:
+If the OS reports process CPU time, divide the delta CPU seconds over the measurement window by ACKed messages. For example, 24 CPU-seconds to complete 120,000 messages:
 
 `CPU/message = 24 / 120000 = 0.0002 CPU-second`
 
-Tức khoảng **0,2 ms CPU trên mỗi message**; không đồng nghĩa wall-clock latency 0,2 ms. Phải đo cả broker và client; nếu chỉ đo broker mà producer/consumer chạy chung máy, attribution có thể sai.
+That is ~**0.2 ms CPU per message**; it does not equal 0.2 ms wall-clock latency. Measure both broker and client; if producer/consumer share the broker host, attribution can be skewed.
 
-## 7. Heap, native memory và GC
+## 7. Heap, Native Memory, and GC
 
-### 7.1. Heap không phải toàn bộ RAM broker
+### 7.1. Heap Is Not All of Broker RAM
 
-JVM process có nhiều vùng bộ nhớ:
+A JVM process uses several memory regions:
 
 - **Java heap:** message objects, routing metadata, collections, temporary objects.
-- **Direct/native buffers:** Netty, socket buffers, native AIO và thư viện hệ thống.
-- **Metaspace/code cache/thread stacks:** class metadata, JIT code, thread stack.
-- **OS page cache:** filesystem cache của journal/page files; không nằm trong Java heap nhưng vẫn dùng RAM máy.
-- **Container/cgroup overhead:** memory accounting có thể tính page cache/direct memory vào limit container.
+- **Direct/native buffers:** Netty, socket buffers, native AIO, and system libraries.
+- **Metaspace/code cache/thread stacks:** class metadata, JIT compiled code, thread stacks.
+- **OS page cache:** filesystem cache for journal/page files; outside Java heap yet still consumes machine RAM.
+- **Container/cgroup accounting:** container limits may charge page cache and direct memory against the cgroup limit.
 
-`-Xmx` không được bằng toàn bộ RAM node. Broker cần khoảng trống cho OS page cache, direct memory, native libraries, thread stacks và hệ điều hành.
+`-Xmx` must never equal total node RAM. Leave headroom for OS page cache, direct memory, native libraries, thread stacks, and the OS itself.
 
-### 7.2. JVM flags để đo GC
+### 7.2. JVM Flags for Measuring GC
 
-Trên JDK 17, bật unified GC/safepoint logging bằng:
+On JDK 17, enable unified GC/safepoint logging:
 
 ```bash
 -Xms4g
@@ -361,46 +361,46 @@ Trên JDK 17, bật unified GC/safepoint logging bằng:
 -Xlog:gc*,safepoint:file=/var/log/artemis/gc-%t.log:time,uptime,level,tags:filecount=5,filesize=20M
 ```
 
-`-Xms`/`-Xmx` trong ví dụ bằng nhau để tránh heap resize trong phép đo; `4g` chỉ là giá trị minh họa, phải sizing theo workload và RAM thực. Không áp dụng nguyên xi lên máy/container nhỏ.
+`-Xms`/`-Xmx` are set equal in this example to prevent heap resizing during measurements; `4g` is illustrative—size for your actual workload and RAM. Never copy blindly to smaller machines/containers.
 
-Đọc:
+Inspect:
 
-- GC pause p50/p95/p99 và tổng thời gian ứng dụng bị dừng.
-- Allocation rate (bytes/s) và promotion rate.
-- Old generation/live heap sau các chu kỳ GC.
-- Số lần concurrent/full GC, thời gian safepoint.
-- Heap tăng liên tục sau khi tải kết thúc hay giảm về mức ổn định.
+- GC pause p50/p95/p99 and total stop-the-world time.
+- Allocation rate (bytes/s) and promotion rate.
+- Old generation / live heap after GC cycles.
+- Concurrent/full GC counts and safepoint durations.
+- Whether heap continues climbing after load stops or returns to a steady baseline.
 
-**Heap cao chưa chắc là leak:** JVM có thể giữ heap đã commit để tái sử dụng. Dấu hiệu đáng điều tra là live data sau GC tăng qua nhiều chu kỳ khi workload/queue depth không tăng, hoặc old generation không trở về baseline.
+**High heap is not automatically a leak:** the JVM may retain committed heap for reuse. Investigate when post-GC live data climbs over multiple cycles while workload and queue depth stay flat, or when old generation never returns to baseline.
 
-### 7.3. Công cụ JDK 17
+### 7.3. JDK 17 Diagnostic Tools
 
 ```bash
-# PID Java broker
+# Java broker PID
 jcmd -l
 
 # Heap summary
 jcmd "$BROKER_PID" GC.heap_info
 
-# JFR profile trong 5 phút
+# 5-minute JFR profile
 jcmd "$BROKER_PID" JFR.start \
   name=broker-perf settings=profile duration=5m \
   filename=/tmp/broker-perf.jfr
 ```
 
-Có thể mở `broker-perf.jfr` bằng Java Mission Control để xem CPU hotspots, allocation, GC, thread contention, socket/I/O events tùy JFR event configuration.
+Open `broker-perf.jfr` in Java Mission Control to inspect CPU hotspots, allocations, GC, thread contention, and socket/I/O events depending on JFR configuration.
 
-Nếu cần Native Memory Tracking, phải khởi động JVM với `-XX:NativeMemoryTracking=summary` (hoặc detail); sau đó mới dùng:
+For Native Memory Tracking, start the JVM with `-XX:NativeMemoryTracking=summary` (or `detail`), then query:
 
 ```bash
 jcmd "$BROKER_PID" VM.native_memory summary
 ```
 
-NMT có overhead và không bật ngược được cho JVM đã chạy. Heap dump/GC full có thể tạo pause và tốn disk; chỉ thực hiện khi có kế hoạch, không đưa vào vòng benchmark throughput thông thường.
+NMT incurs overhead and cannot be enabled retroactively on a running JVM. Heap dumps and forced full GCs cause pauses and consume disk; run them only deliberately, never inside routine throughput benchmarks.
 
-### 7.4. Artemis metrics cho JVM và broker
+### 7.4. Artemis Metrics for JVM and Broker
 
-Artemis có Micrometer integration. Trong `<metrics>` **hiện có** của `broker.xml`, có thể bật nhóm metric bổ sung:
+Artemis integrates with Micrometer. Inside the **existing `<metrics>`** block of `broker.xml`, enable additional metric groups:
 
 ```xml
 <metrics>
@@ -413,42 +413,42 @@ Artemis có Micrometer integration. Trong `<metrics>` **hiện có** của `brok
 </metrics>
 ```
 
-Đây là block cấu hình metrics trong `<core>` hiện có; không tạo block `<metrics>` thứ hai. Một số nhóm như JVM GC, threads, Netty pool, file descriptors và processor bị tắt mặc định. Metrics broker/queue tiêu biểu:
+This block sits inside the existing `<core>`; do not create a second `<metrics>` block. Several groups—JVM GC, threads, Netty pool, file descriptors, and processor—are disabled by default. Key broker/queue metrics:
 
-| Metric | Phạm vi | Dùng để đọc |
+| Metric | Scope | What to Read |
 | --- | --- | --- |
-| `artemis.connection.count` | Broker | Connection hiện tại |
-| `artemis.disk.store.usage` | Broker | Dung lượng store sử dụng |
-| `artemis.address.memory.usage` | Address | Memory usage theo address |
+| `artemis.connection.count` | Broker | Current connections |
+| `artemis.disk.store.usage` | Broker | Store space used |
+| `artemis.address.memory.usage` | Address | Per-address memory usage |
 | `message.count` | Queue | Backlog |
-| `persistent.size` | Queue | Dung lượng persistent message |
-| `delivering.message.count` | Queue | Message đang delivering |
-| `messages.added` | Queue | Tổng message được thêm |
-| `messages.acknowledged` | Queue | Tổng message được ACK |
-| `consumer.count` | Queue | Consumer hiện tại |
-| JVM GC/memory gauges | JVM | Heap/memory pools, GC pause/allocation theo registry |
+| `persistent.size` | Queue | Persistent message bytes |
+| `delivering.message.count` | Queue | Messages currently delivering |
+| `messages.added` | Queue | Total messages added |
+| `messages.acknowledged` | Queue | Total messages ACKed |
+| `consumer.count` | Queue | Current consumers |
+| JVM GC/memory gauges | JVM | Heap/memory pools, GC pauses/allocations per registry |
 
-Tên series cuối cùng phụ thuộc Micrometer registry/exporter và cách chuẩn hóa metric name. **Artemis không tự biến LoggingMetricsPlugin thành Prometheus endpoint.** Plugin mặc định ghi log hoặc lưu in-memory dùng demo/test; muốn scrape production cần `ActiveMQMetricsPlugin` tạo `MeterRegistry` phù hợp.
+Exact time-series names depend on the Micrometer registry/exporter and naming normalization. **Artemis does not automatically turn `LoggingMetricsPlugin` into a Prometheus endpoint.** Default plugins log or store in-memory for demos/tests; production scraping requires an `ActiveMQMetricsPlugin` producing the target `MeterRegistry`.
 
-### 7.5. Classic: đối chiếu JMX và JVM
+### 7.5. Classic: Correlating JMX and JVM
 
-Classic cung cấp JMX MBeans để xem broker/destination:
+Classic exposes JMX MBeans for broker/destination inspection:
 
-| MBean scope | Thuộc tính hữu ích |
+| MBean Scope | Useful Attributes |
 | --- | --- |
 | Broker | `MemoryPercentUsage`, `StorePercentUsage`, `TempPercentUsage`, `CurrentConnectionsCount`, `TotalEnqueueCount`, `TotalDequeueCount` |
 | Destination | `EnqueueCount`, `DequeueCount`, `DispatchCount`, `InFlightCount`, `QueueSize`, `AverageEnqueueTime`, `MemoryPercentUsage` |
-| Persistence adapter | `Size`, `Transactions` tùy adapter/version |
+| Persistence adapter | `Size`, `Transactions` depending on adapter/version |
 
-Classic JMX giúp nhìn resource pressure và queue behavior, nhưng không cung cấp mọi chỉ số disk syscall latency hay GC pause. Ghép JMX với OS `iostat`/`pidstat` và JDK GC/JFR. Không bật remote JMX thiếu authentication/TLS chỉ để thu số liệu.
+Classic JMX reveals resource pressure and queue behavior, yet lacks disk syscall latencies or detailed GC pauses. Combine JMX with OS `iostat`/`pidstat` and JDK GC/JFR. Never enable unauthenticated/plaintext remote JMX just to collect numbers.
 
-## 8. Mã Java/JMS tạo workload đo được
+## 8. Java/JMS Code for Generating Measurable Workloads
 
-Ví dụ dùng **Java 17, Jakarta JMS và Artemis client**. Mục đích là giữ ổn định payload, delivery mode, transaction batch; đo riêng `send()` và `commit()` ở producer, ACK commit ở consumer.
+This example uses **Java 17, Jakarta JMS, and the Artemis client**. It holds payload, delivery mode, and transaction batch steady while measuring `send()` and `commit()` separately on the producer, and ACK commits on the consumer.
 
-### 8.1. Queue lab
+### 8.1. Lab Queue
 
-Trong phần `<addresses>` đã tồn tại của Artemis `broker.xml`, provision queue ANYCAST durable:
+Inside the existing `<addresses>` section of Artemis `broker.xml`, provision a durable ANYCAST queue:
 
 ```xml
 <addresses>
@@ -462,7 +462,7 @@ Trong phần `<addresses>` đã tồn tại của Artemis `broker.xml`, provisio
 </addresses>
 ```
 
-Đây là trích đoạn để gộp; không tạo `<addresses>` thứ hai. Dùng broker lab có persistence bật. Đảm bảo user có quyền SEND/CONSUME và queue không chứa dữ liệu nghiệp vụ. Khi so sánh nhiều lượt, drain queue trước hoặc dùng destination riêng cho mỗi lượt.
+This is a fragment to merge; do not create a second `<addresses>`. Use a lab broker with persistence enabled. Ensure the user has SEND/CONSUME permissions and the queue holds no business data. Between comparison runs, drain the queue first or use a dedicated destination per run.
 
 ### 8.2. Maven
 
@@ -502,11 +502,11 @@ Trong phần `<addresses>` đã tồn tại của Artemis `broker.xml`, provisio
 </project>
 ```
 
-`2.38.0` là phiên bản cố định cho ví dụ; chọn client tương thích broker version đang vận hành. Client dùng `jakarta.jms`, không trộn với `javax.jms` của ActiveMQ Classic 5.x.
+`2.38.0` is pinned for this example; pick a client compatible with your running broker version. This client uses `jakarta.jms`—do not mix with ActiveMQ Classic 5.x `javax.jms`.
 
 ### 8.3. `JournalBench.java`
 
-Tạo `src/main/java/example/messaging/JournalBench.java`:
+Create `src/main/java/example/messaging/JournalBench.java`:
 
 ```java
 package example.messaging;
@@ -688,7 +688,7 @@ public final class JournalBench {
 
                     byte[] buffer = new byte[8192];
                     while (bytesMessage.readBytes(buffer) != -1) {
-                        // Đọc hết body để bao gồm chi phí materialization.
+                        // Drain entire body to include materialization cost.
                     }
 
                     received++;
@@ -752,75 +752,75 @@ public final class JournalBench {
 }
 ```
 
-### 8.4. Code đo gì và không đo gì?
+### 8.4. What the Code Measures and Does Not Measure
 
-- `send()` latency trong transaction **không phải** thời gian journal durable cho từng message; các send có thể được client gom trước khi commit.
-- `commit()` latency đo thời gian hoàn tất batch ở góc nhìn client, gồm network, broker processing và persistence/ACK theo semantics provider.
-- `send()` throughput ở code bao gồm cả thời gian commit cuối cùng; payload MiB/s dùng payload thô, không phải bytes trên wire hoặc bytes journal.
-- Consumer drain đọc hết `BytesMessage` rồi commit theo batch. ACK/s tính theo số message consumer nhận và commit, không phải tốc độ `receive()` đơn thuần.
-- `System.nanoTime()` chỉ dùng đo duration trong cùng JVM; không so timestamp monotonic giữa hai máy.
-- Code giữ sample array trong heap, phù hợp lab có giới hạn `count`. Benchmark dài nên thay bằng histogram bounded (ví dụ HdrHistogram/Micrometer) để không tự làm méo heap/GC.
-- Mỗi producer/consumer process dùng một JMSContext transacted; muốn nhiều producer/consumer, chạy nhiều process hoặc mở rộng code có Session riêng cho mỗi worker. Không chia sẻ một JMSContext cho nhiều thread.
-- Nếu commit ném exception do network/failover, kết quả transaction có thể không rõ; đây là benchmark lab không có business side effect. Ứng dụng thật cần stable eventId và idempotency.
+- `send()` latency inside a transaction is **not** durable journal write time per message; sends may be buffered client-side until commit.
+- `commit()` latency measures batch completion time from the client's perspective, covering network, broker processing, and persistence/ACK per provider semantics.
+- `send()` throughput in this code includes the final commit duration; payload MiB/s uses raw payload, not wire bytes or journal bytes.
+- Consumer `drain` reads the full `BytesMessage` and commits in batches. `ackRate` is computed from consumer-received-and-committed messages, not raw `receive()` speed.
+- `System.nanoTime()` is strictly for durations within the same JVM; never compare monotonic timestamps across machines.
+- The code stores sample arrays on the heap, suitable for bounded lab `count` values. Longer benchmarks should use a bounded histogram (e.g., HdrHistogram/Micrometer) so measurement does not distort heap/GC.
+- Each producer/consumer process uses one transacted `JMSContext`; for multiple workers, run multiple processes or extend the code with a separate Session per worker. Never share one `JMSContext` across threads.
+- If `commit` throws due to network/failover, transaction outcome can be indeterminate; this lab benchmark has no business side effects. Real applications require stable `eventId`s and idempotency.
 
-## 9. Chạy workload và thu số liệu đồng bộ
+## 9. Running Workloads and Collecting Synchronized Metrics
 
-### 9.1. Chuẩn bị môi trường
+### 9.1. Environment Preparation
 
-Đặt environment `BROKER_USER`, `BROKER_PASSWORD` và `BROKER_URL` cho broker lab. Đảm bảo queue `lab.performance.messages` rỗng trước lượt mới hoặc dùng queue riêng. Ví dụ broker URL:
+Set `BROKER_USER`, `BROKER_PASSWORD`, and `BROKER_URL` for your lab broker. Ensure `lab.performance.messages` is empty before each new run or use a separate queue. Example broker URL:
 
 ```text
 tcp://127.0.0.1:61616
 ```
 
-Build project:
+Build the project:
 
 ```bash
 mvn -q package
 ```
 
-Lệnh build ở đây là hướng dẫn người học chạy project benchmark mẫu; **không phải báo cáo rằng worker đã build/test trong repository bài học**.
+Build commands here are instructions for learners running the sample benchmark project; **this does not claim the sample project was built/tested inside the lesson repository**.
 
-### 9.2. Lượt A — persistent producer-only
+### 9.2. Run A — Persistent Producer-Only
 
 ```bash
 mvn -q exec:java -Dexec.mainClass=example.messaging.JournalBench -Dexec.args="send 100000 1024 100 persistent"
 ```
 
-Ghi producer throughput và payload MiB/s; `send()`/`commit()` p50/p95/p99; disk write IOPS/throughput/await; broker `messages.added` delta, queue persistent size và disk store usage. Consumer chưa chạy nên queue backlog tăng; không để volume đầy.
+Record producer throughput and payload MiB/s; `send()`/`commit()` p50/p95/p99; disk write IOPS/throughput/await; broker `messages.added` delta, queue persistent size, and disk store usage. No consumer is running so queue backlog grows; do not let the volume fill up.
 
-### 9.3. Lượt B — drain persistent queue
+### 9.3. Run B — Drain Persistent Queue
 
 ```bash
 mvn -q exec:java -Dexec.mainClass=example.messaging.JournalBench -Dexec.args="drain 100000 100"
 ```
 
-Ghi ACK/s, consumer commit p95/p99, disk read/write, CPU và queue delivering/message count. Sau drain, xác nhận queue còn 0 message theo trạng thái lab, không có consumer khác hoặc scheduled messages.
+Record ACK/s, consumer commit p95/p99, disk reads/writes, CPU, and queue delivering/message counts. After draining, confirm the queue has 0 messages in the lab state with no competing consumers or scheduled messages.
 
-### 9.4. Lượt C — non-persistent đối chứng
+### 9.4. Run C — Non-Persistent Control
 
-Dùng queue lab trống và chạy cùng payload/batch:
+Use an empty lab queue with the same payload/batch:
 
 ```bash
 mvn -q exec:java -Dexec.mainClass=example.messaging.JournalBench -Dexec.args="send 100000 1024 100 nonpersistent"
 ```
 
-Chênh lệch persistent/non-persistent giúp thấy chi phí persistence trong workload đó. **Không coi kết quả non-persistent là hiệu năng tương đương durability.** Ghi rõ delivery mode, transaction và queue state trong báo cáo.
+The persistent vs. non-persistent delta reveals durability overhead for that workload. **Never report non-persistent results as equivalent durability performance.** State delivery mode, transactions, and queue state in the report.
 
-### 9.5. Lượt D — batch sweep
+### 9.5. Run D — Batch Sweep
 
-Lặp persistent workload với batch `1`, `10`, `100`, `500`; giữ count/payload/producer/volume cố định:
+Repeat the persistent workload with batches `1`, `10`, `100`, `500`, keeping count/payload/producer/volume fixed:
 
-| Batch | msg/s | send p95 | commit p95 | commit p99 | disk await | CPU/msg | Ghi chú |
+| Batch | msg/s | send p95 | commit p95 | commit p99 | disk await | CPU/msg | Notes |
 | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- |
-| 1 | — | — | — | — | — | — | Một transaction mỗi message |
+| 1 | — | — | — | — | — | — | One transaction per message |
 | 10 | — | — | — | — | — | — | |
 | 100 | — | — | — | — | — | — | |
 | 500 | — | — | — | — | — | — | |
 
-Batch lớn có thể tăng throughput vì chia chi phí round trip/sync cho nhiều message; nhưng transaction lớn làm tăng thời gian chờ, kích thước rollback và cửa sổ redelivery. Chọn batch theo **p99/SLO và recovery**, không theo msg/s tối đa.
+Larger batches can raise throughput by amortizing round trips/syncs across many messages, but larger transactions increase wait time, rollback scope, and redelivery windows. Choose batch size by **p99/SLO and recovery**, not peak msg/s.
 
-### 9.6. Thu đồng thời broker, OS và JVM
+### 9.6. Concurrent Broker, OS, and JVM Collection
 
 ```text
 Broker:
@@ -839,142 +839,142 @@ JVM:
   JFR recording
 ```
 
-Đồng bộ timestamp của các công cụ bằng cùng clock/timezone; ghi mốc start/end từng lượt. Nếu broker chạy container, lấy PID/metrics trong đúng host/cgroup namespace và đo disk volume bên dưới container, không chỉ filesystem overlay.
+Synchronize timestamps across tools using the same clock/timezone; log start/end marks for each run. If the broker runs in a container, capture PID/metrics in the proper host/cgroup namespace and measure the underlying disk volume rather than just the container overlay filesystem.
 
-## 10. Đọc kết quả bằng tương quan
+## 10. Interpreting Results by Correlation
 
-| Triệu chứng | Khả năng cao | Kiểm tra tiếp |
+| Symptom | Likely Cause | Next Check |
 | --- | --- | --- |
-| Commit p99 tăng cùng `await` và `aqu-sz` | Journal disk latency/queue depth | Volume riêng, sync strategy, journal type, storage QoS |
-| Commit p99 tăng nhưng disk ổn, RTT/retransmit tăng | Network round trip hoặc packet loss | `ss -ti`, `sar -n TCP,ETCP`, route client/broker |
-| CPU broker gần 100%, disk/network còn dư | Routing/serialization/security/GC/lock contention | JFR CPU profile, `perf`, thread dump |
-| CPU thấp, disk await cao | Broker chờ journal/paging I/O | `iostat`, queue depth, volume contention |
-| Heap sau GC tăng liên tục và GC pause tăng | Retained objects/leak hoặc backlog lớn trong memory | JFR allocation, heap histogram có kiểm soát, queue memory/paging |
-| Heap ổn nhưng RSS/container memory cao | Direct buffers, Netty, thread stacks, page cache/native | NMT, Netty pool metrics, cgroup memory |
-| Producer throughput cao nhưng queue age tăng | Consumer ACK rate thấp hơn enqueue | `messages.added` vs `messages.acknowledged`, consumer processing, prefetch |
-| Batch tăng làm throughput tăng nhưng p99 commit xấu | Transaction batching đổi latency/throughput | Chọn batch theo SLO, không lấy peak msg/s |
-| Directory journal tăng nhưng device writes không cao | Preallocation/pool/compaction hoặc quan sát sai volume | `df`, `du`, file pool và block-device counters |
-| Disk/network/CPU đều thấp nhưng send bị block | Flow control/quota/producer window hoặc broker resource limits | Artemis address-full policy, Classic producer flow control, quota/logs |
+| Commit p99 climbs with `await` and `aqu-sz` | Journal disk latency / queue depth | Dedicated volume, sync strategy, journal type, storage QoS |
+| Commit p99 climbs while disk stays steady, RTT/retransmits rise | Network round trip or packet loss | `ss -ti`, `sar -n TCP,ETCP`, client/broker network path |
+| Broker CPU near 100%, disk/network have headroom | Routing/serialization/security/GC/lock contention | JFR CPU profile, `perf`, thread dumps |
+| Low CPU, high disk `await` | Broker waiting on journal/paging I/O | `iostat`, queue depth, volume contention |
+| Post-GC heap and GC pauses keep rising | Retained objects/leak or large in-memory backlog | JFR allocations, controlled heap histogram, queue memory/paging |
+| Heap steady while RSS/container memory climbs | Direct buffers, Netty, thread stacks, page cache/native | NMT, Netty pool metrics, cgroup memory |
+| High producer throughput while queue age climbs | Consumer ACK rate slower than enqueue | `messages.added` vs `messages.acknowledged`, consumer handler, prefetch |
+| Larger batch boosts throughput yet hurts commit p99 | Transaction batching latency/throughput trade-off | Pick batch by SLO, not peak msg/s |
+| Journal directory grows while device writes stay modest | Preallocation/pooling/compaction or wrong volume observed | `df`, `du`, file pool, and block-device counters |
+| Disk/network/CPU all low yet sends block | Flow control/quotas/producer window or broker limits | Artemis address-full policy, Classic producer flow control, quotas/logs |
 
-### 10.1. Ví dụ tính CPU cost/message và disk amplification
+### 10.1. Example Calculation of CPU Cost/Message and Disk Amplification
 
-Một lượt chạy 120.000 message payload 1 KiB trong 30 giây:
+A run processes 120,000 messages of 1 KiB payload over 30 seconds:
 
-- Throughput: `120000 / 30 = 4000 message/s`.
-- Payload throughput: `120000 × 1024 / 30` ≈ **3,91 MiB/s**.
-- Process CPU tăng 18 giây: `18 / 120000` = **0,15 ms CPU/message**.
-- Thiết bị ghi tăng 180 MiB: `180 / (120000 KiB)` ≈ **1,54 byte disk ghi cho mỗi byte payload**.
+- Throughput: `120000 / 30 = 4000 messages/s`.
+- Payload throughput: `120000 × 1024 / 30` ≈ **3.91 MiB/s**.
+- Process CPU increased by 18 seconds: `18 / 120000` = **0.15 ms CPU/message**.
+- Block device wrote 180 MiB: `180 / (120000 KiB)` ≈ **1.54 disk bytes written per payload byte**.
 
-Các số này chỉ là ví dụ cách tính; disk amplification phụ thuộc metadata, ACK, compaction, filesystem và workload nền. Báo cáo phải ghi rõ cửa sổ đo, device, process, queue, delivery mode và batch.
+These numbers illustrate the calculation method only; disk amplification varies with metadata, ACKs, compaction, filesystem, and background load. Reports must state window, device, process, queue, delivery mode, and batch size.
 
-## 11. Những thay đổi thường làm benchmark sai
+## 11. Changes That Commonly Invalidate Benchmarks
 
-1. **Tắt durability để tăng tốc:** kết quả không còn đại diện persistent messaging. Giữ sync semantics như production khi so cấu hình.
-2. **Producer send async nhưng so với producer sync:** send latency không còn cùng ý nghĩa. Ghi rõ send mode và commit/ack guarantee.
-3. **Chạy disk benchmark cùng volume journal:** hai workload tranh I/O, làm kết quả không đại diện broker độc lập.
-4. **Đo `du` rồi kết luận journal chứa từng ấy message:** journal preallocation/pool và compaction làm phép suy luận sai.
-5. **Chỉ nhìn CPU toàn máy:** một core/event loop có thể bão hòa khi tổng CPU còn thấp.
-6. **Chỉ nhìn heap:** bỏ sót direct memory, Netty buffers, native AIO và OS page cache.
-7. **Chỉ nhìn average latency:** tail latency p99 có thể vi phạm SLA dù average đẹp.
-8. **Không drain queue giữa các lượt:** lượt sau bị trộn backlog và disk state của lượt trước.
-9. **Thay nhiều biến cùng lúc:** không thể quy nguyên nhân cho journal, batch, prefetch hay network.
-10. **Dùng broker load test cùng business traffic:** số liệu nhiễu và có thể làm đầy disk/queue.
-11. **Tắt security/TLS để benchmark production-like:** kết quả không phản ánh CPU/network cost thật và làm sai mô hình bảo mật.
-12. **Chỉ so persistent và non-persistent bằng msg/s:** phải so thêm p99 commit, disk writes, queue durability và failure guarantees.
+1. **Disabling durability for speed:** results no longer represent persistent messaging. Keep production-matching sync semantics when comparing configs.
+2. **Comparing async producer sends against sync sends:** `send()` latencies no longer mean the same thing. Document send mode and commit/ACK guarantees.
+3. **Running disk benchmarks on the journal volume:** both workloads contend for I/O, distorting broker numbers.
+4. **Running `du` and concluding the journal holds that many messages:** journal preallocation/pooling and compaction break that assumption.
+5. **Looking only at total machine CPU:** one core/event loop can be 100% saturated while aggregate CPU looks low.
+6. **Looking only at heap:** misses direct memory, Netty buffers, native AIO, and OS page cache.
+7. **Reporting only average latency:** p99 tail latency can violate SLAs behind a clean average.
+8. **Failing to drain queues between runs:** subsequent runs inherit stale backlog and disk state.
+9. **Changing multiple variables at once:** makes it impossible to attribute differences to journal, batch, prefetch, or network.
+10. **Load-testing on a broker shared with business traffic:** introduces noise and risks filling disk/queues.
+11. **Disabling security/TLS for production-like benchmarks:** underreports true CPU/network cost and breaks the security model.
+12. **Comparing persistent vs. non-persistent by msg/s alone:** must also compare commit p99, disk writes, queue durability, and failure guarantees.
 
-## 12. Bài tập kiểm chứng
+## 12. Verification Exercises
 
-### Bài tập A — Journal sync là bottleneck?
+### Exercise A — Is Journal Sync the Bottleneck?
 
-Persistent producer có `commit p99=80 ms`, disk await 60 ms, CPU broker 25%, RTT 2 ms. Consumer không chạy.
+A persistent producer reports `commit p99=80 ms`, disk `await` 60 ms, broker CPU 25%, RTT 2 ms. No consumer is running.
 
-**Yêu cầu:** Nêu giả thuyết ưu tiên và ba số đo tiếp theo cần thu.
+**Task:** State your primary hypothesis and the next three measurements to collect.
 
-*Định hướng:* Storage/journal sync là nghi vấn chính. Đo IOPS, `aqu-sz`, write throughput theo đúng volume; xác minh journal type, sync flags và tiến trình khác tranh disk không.
+*Guidance:* Storage/journal sync is the prime suspect. Collect IOPS, `aqu-sz`, and write throughput on the exact volume; verify journal type, sync flags, and whether other processes contend for the disk.
 
-### Bài tập B — Batch 1 hay batch 100?
+### Exercise B — Batch 1 or Batch 100?
 
-Batch 1 đạt 1.000 msg/s với commit p99 4 ms; batch 100 đạt 9.000 msg/s nhưng commit p99 75 ms.
+Batch 1 yields 1,000 msg/s with commit p99 = 4 ms; batch 100 yields 9,000 msg/s with commit p99 = 75 ms.
 
-**Yêu cầu:** Chọn batch theo hai SLO khác nhau và nêu rủi ro transaction lớn.
+**Task:** Pick batch sizes for two different SLOs and identify large-transaction risks.
 
-*Định hướng:* Nếu cần latency thấp, batch 1 hoặc nhỏ có thể phù hợp; nếu throughput ưu tiên và 75 ms nằm trong SLA, batch 100 có thể chấp nhận. Đánh giá rollback/redelivery, memory in-flight và recovery.
+*Guidance:* When low latency matters, batch 1 or a small batch fits better; when throughput dominates and 75 ms fits the SLA, batch 100 is viable. Evaluate rollback/redelivery scope, in-flight memory, and recovery time.
 
-### Bài tập C — CPU thấp nhưng throughput thấp
+### Exercise C — Low CPU Yet Low Throughput
 
-Broker CPU 20%, disk await 3 ms, network RTT 90 ms, client và broker khác vùng địa lý.
+Broker CPU 20%, disk `await` 3 ms, network RTT 90 ms, client and broker in different geographic regions.
 
-**Yêu cầu:** Vì sao thêm CPU không giúp nhiều? Thử nghiệm nào phân biệt network và broker?
+**Task:** Why won't adding CPU help much? Which experiment separates network from broker limits?
 
-*Định hướng:* Round trip/RTT có thể giới hạn transaction nhỏ. Chạy cùng workload loopback và remote, đo commit p95, retransmit, socket RTT; thử batch sweep có kiểm soát.
+*Guidance:* Round-trip/RTT overhead can limit small transactions. Run identical workloads over loopback vs. remote path, measure commit p95, retransmits, and socket RTT; run a controlled batch sweep.
 
-### Bài tập D — Heap tăng hay page cache tăng?
+### Exercise D — Heap Growth or Page Cache Growth?
 
-Process RSS tăng 3 GiB nhưng Java heap after GC chỉ tăng 100 MiB; host Cached tăng 2 GiB.
+Process RSS grew by 3 GiB while post-GC Java heap grew by only 100 MiB; host `Cached` grew by 2 GiB.
 
-**Yêu cầu:** Có thể kết luận heap leak không? Cần đo gì?
+**Task:** Can you conclude there is a heap leak? What must you measure?
 
-*Định hướng:* Chưa thể. Kiểm tra direct/native memory, Netty allocator, NMT (nếu bật), page cache/cgroup; xem GC live set và JFR allocation.
+*Guidance:* Not yet. Check direct/native memory, Netty allocator, NMT (if enabled), and page cache/cgroup accounting; inspect GC live sets and JFR allocations.
 
-### Bài tập E — Artemis AIO không nhanh hơn NIO
+### Exercise E — Artemis AIO No Faster Than NIO
 
-Cấu hình `journal-type=ASYNCIO` nhưng log cho biết fallback NIO; `journal-max-io=500` vẫn có trong XML.
+Configured `journal-type=ASYNCIO`, but logs show fallback to NIO; `journal-max-io=500` remains in XML.
 
-**Yêu cầu:** Vì sao benchmark không phải AIO? Sửa phép thử thế nào?
+**Task:** Why is this benchmark not testing AIO? How should you fix the experiment?
 
-*Định hướng:* Môi trường thiếu Linux/libaio/điều kiện filesystem nên broker fallback. Xác minh log và cài đúng dependency trên lab hoặc chạy NIO baseline; không dùng `journal-max-io=500` cho NIO.
+*Guidance:* The host lacked Linux/`libaio`/filesystem prerequisites so the broker fell back. Inspect logs and install proper lab dependencies or run a proper NIO baseline; never leave `journal-max-io=500` for NIO.
 
-### Bài tập F — Classic KahaDB periodic sync
+### Exercise F — Classic KahaDB Periodic Sync
 
-KahaDB chuyển `journalDiskSyncStrategy` từ `always` sang `periodic`, throughput tăng 2 lần. Đúng lúc mất điện có một số message cuối không tồn tại sau restart.
+KahaDB switches `journalDiskSyncStrategy` from `always` to `periodic` and throughput doubles. During a power outage, the last several messages vanish after restart.
 
-**Yêu cầu:** Vì sao kết quả không bất thường? Cần ghi gì khi báo cáo?
+**Task:** Why is this outcome unsurprising? What must the report disclose?
 
-*Định hướng:* Periodic sync có thể để lại writes chưa flush; throughput tăng nhờ giảm sync. Ghi strategy, interval, delivery mode, transaction semantics và mức RPO đã chấp nhận; không gọi hai cấu hình tương đương durability.
+*Guidance:* Periodic sync leaves recent writes unflushed; throughput rose by skipping syncs. Document strategy, interval, delivery mode, transaction semantics, and accepted RPO; never claim equivalent durability.
 
-### Bài tập G — Disk amplification
+### Exercise G — Disk Amplification
 
-Payload tổng 500 MiB, volume journal ghi 1,4 GiB trong cửa sổ đo, consumer ACK toàn bộ message.
+Total payload 500 MiB, journal volume wrote 1.4 GiB during the measurement window, consumers ACKed all messages.
 
-**Yêu cầu:** Tính tỷ lệ ghi/payload và giải thích vì sao không thể gán toàn bộ 1,4 GiB cho message body.
+**Task:** Compute the write/payload ratio and explain why the full 1.4 GiB cannot be attributed to message bodies alone.
 
-*Định hướng:* Khoảng 2,8×. Bao gồm journal records, metadata, transaction, ACK, index, compaction và writeback; cần workload nền và delta thiết bị để ước lượng.
+*Guidance:* ~2.8x. Includes journal records, metadata, transactions, ACKs, indexes, compaction, and writeback; isolate background load and use device deltas to estimate cleanly.
 
-### Bài tập H — Viết báo cáo benchmark
+### Exercise H — Writing a Benchmark Report
 
-So sánh Artemis NIO và ASYNCIO trên cùng thiết bị với persistent message, batch 100, payload 1 KiB. Thu throughput, commit p95/p99, IOPS, await, CPU/message, heap after GC và ACK/s.
+Compare Artemis NIO vs. ASYNCIO on the same device with persistent messages, batch 100, and 1 KiB payload. Capture throughput, commit p95/p99, IOPS, `await`, CPU/message, post-GC heap, and ACK/s.
 
-**Yêu cầu:** Viết kết luận gồm bottleneck, mức cải thiện, đánh đổi latency/durability và cấu hình đề xuất.
+**Task:** Write a conclusion covering bottlenecks, speedup, latency/durability trade-offs, and the recommended config.
 
-*Định hướng:* Chỉ kết luận nếu broker xác nhận journal type thật, sync semantics giống nhau, workload và baseline tương đương; chọn cấu hình đạt SLO/reliability, không chỉ cấu hình có msg/s cao nhất.
+*Guidance:* Conclude only after confirming actual journal type in logs, matching sync semantics, and equivalent workloads/baselines; pick the configuration meeting SLO/reliability, not just peak msg/s.
 
-## 13. Checklist báo cáo đo hiệu năng
+## 13. Performance Measurement Report Checklist
 
-- [ ] Broker/client version, JVM, OS/kernel và hardware được ghi rõ.
-- [ ] Journal type/persistence adapter, sync strategy và durability mode được ghi rõ.
-- [ ] Payload size, message rate, transaction batch, consumer count và prefetch/window cố định.
-- [ ] Có warm-up, thời gian đo, số lần lặp và queue baseline.
-- [ ] Có throughput, payload MiB/s, p50/p95/p99 send/commit/ACK.
-- [ ] Có disk IOPS/throughput/await/queue depth và volume chính xác.
-- [ ] Có RTT, NIC throughput, retransmit/drop và TLS mode.
-- [ ] Có process CPU, system CPU, CPU/message và context switch.
-- [ ] Có heap after GC, allocation, GC pause, direct/native memory và cgroup usage.
-- [ ] Có broker metrics messages.added, messages.acknowledged, queue depth, delivering, paging/store usage.
-- [ ] Có ghi nhận lỗi, redelivery, DLQ và trạng thái queue sau khi drain.
-- [ ] Có giải thích trade-off reliability/SLO và lý do chọn cấu hình.
+- [ ] Broker/client versions, JVM, OS/kernel, and hardware documented.
+- [ ] Journal type/persistence adapter, sync strategy, and durability mode documented.
+- [ ] Payload size, message rate, transaction batch, consumer count, and prefetch/window fixed.
+- [ ] Warm-up, measurement window, repetition count, and queue baseline recorded.
+- [ ] Throughput, payload MiB/s, and p50/p95/p99 send/commit/ACK latencies reported.
+- [ ] Disk IOPS/throughput/await/queue depth collected on the exact backing volume.
+- [ ] RTT, NIC throughput, retransmits/drops, and TLS mode recorded.
+- [ ] Process CPU, system CPU, CPU/message, and context switches recorded.
+- [ ] Post-GC heap, allocation rate, GC pauses, direct/native memory, and cgroup usage recorded.
+- [ ] Broker metrics `messages.added`, `messages.acknowledged`, queue depth, delivering, and paging/store usage recorded.
+- [ ] Errors, redeliveries, DLQ counts, and post-drain queue state documented.
+- [ ] Reliability/SLO trade-offs and configuration selection rationale explained.
 
-## 14. Tài liệu tham khảo chính thức
+## 14. Official References
 
-1. Apache ActiveMQ Artemis — [Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): journal, batching, JMS, transport, heap, anti-patterns.
-2. Apache ActiveMQ Artemis — [Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): file journal, NIO/ASYNCIO/MAPPED, sync semantics, journal files và JDBC store.
-3. Apache ActiveMQ Artemis — [Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): Micrometer plugin, broker/queue/JVM metrics và exporter integration.
-4. Apache ActiveMQ Artemis — [Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): address memory limits, global max size và address-full policy.
-5. Apache ActiveMQ Artemis — [Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): TCP send/receive buffers, bandwidth-delay product và transport options.
-6. Apache ActiveMQ Classic — [Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): persistent/async publishing, prefetch, optimized ACK và file persistence.
-7. Apache ActiveMQ Classic — [KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): journal files, `journalDiskSyncStrategy`, index và preallocation.
-8. Apache ActiveMQ Classic — [JMX](https://activemq.apache.org/components/classic/documentation/jmx): Broker/Destination MBeans và resource metrics.
-9. Oracle — [Java 17 java command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): unified logging và GC log syntax.
-10. Oracle — [Java 17 jcmd command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `JFR.start`, heap/native memory và diagnostic commands.
-11. Linux sysstat — [iostat manual](https://man7.org/linux/man-pages/man1/iostat.1.html), [pidstat manual](https://man7.org/linux/man-pages/man1/pidstat.1.html), [sar manual](https://man7.org/linux/man-pages/man1/sar.1.html): disk, process và network measurements.
+1. Apache ActiveMQ Artemis — [Performance Tuning](https://artemis.apache.org/components/artemis/documentation/latest/perf-tuning.html): journal, batching, JMS, transport, heap, and anti-patterns.
+2. Apache ActiveMQ Artemis — [Persistence](https://artemis.apache.org/components/artemis/documentation/latest/persistence.html): file journal, NIO/ASYNCIO/MAPPED, sync semantics, journal files, and JDBC store.
+3. Apache ActiveMQ Artemis — [Metrics](https://artemis.apache.org/components/artemis/documentation/latest/metrics.html): Micrometer plugin, broker/queue/JVM metrics, and exporter integration.
+4. Apache ActiveMQ Artemis — [Paging](https://artemis.apache.org/components/artemis/documentation/latest/paging.html): address memory limits, global max size, and address-full policies.
+5. Apache ActiveMQ Artemis — [Configuring Transports](https://artemis.apache.org/components/artemis/documentation/latest/configuring-transports.html): TCP send/receive buffers, bandwidth-delay product, and transport options.
+6. Apache ActiveMQ Classic — [Performance Tuning](https://activemq.apache.org/components/classic/documentation/performance-tuning): persistent/async publishing, prefetch, optimized ACK, and file persistence.
+7. Apache ActiveMQ Classic — [KahaDB](https://activemq.apache.org/components/classic/documentation/kahadb): journal files, `journalDiskSyncStrategy`, index, and preallocation.
+8. Apache ActiveMQ Classic — [JMX](https://activemq.apache.org/components/classic/documentation/jmx): Broker/Destination MBeans and resource metrics.
+9. Oracle — [Java 17 java command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/java.html): unified logging and GC log syntax.
+10. Oracle — [Java 17 jcmd command](https://docs.oracle.com/en/java/javase/17/docs/specs/man/jcmd.html): `JFR.start`, heap/native memory, and diagnostic commands.
+11. Linux sysstat — [iostat manual](https://man7.org/linux/man-pages/man1/iostat.1.html), [pidstat manual](https://man7.org/linux/man-pages/man1/pidstat.1.html), [sar manual](https://man7.org/linux/man-pages/man1/sar.1.html): disk, process, and network measurements.
 
-> **Ghi nhớ:** Đo hiệu năng broker là phép đo **end-to-end có đối chứng**. Journal sync, disk latency, network RTT, CPU, heap, native memory và GC tác động lẫn nhau; không thể kết luận từ một con số throughput. Giữ durability và workload cố định, thu p95/p99 cùng IOPS/await/retransmit/CPU/GC, rồi chỉ thay một biến mỗi lần. Cấu hình tốt là cấu hình đạt SLA với **bảo đảm message và khả năng phục hồi mà nghiệp vụ yêu cầu**, không phải cấu hình benchmark có số msg/s cao nhất.
+> **Remember:** Broker performance measurement is a **controlled end-to-end measurement**. Journal sync, disk latency, network RTT, CPU, heap, native memory, and GC interact continuously; you cannot draw conclusions from a single throughput figure. Hold durability and workload constant, collect p95/p99 alongside IOPS/await/retransmits/CPU/GC, and change only one variable at a time. A good configuration is one that meets SLAs with the **message guarantees and recoverability required by the business**, not the benchmark configuration with the highest `msg/s`.

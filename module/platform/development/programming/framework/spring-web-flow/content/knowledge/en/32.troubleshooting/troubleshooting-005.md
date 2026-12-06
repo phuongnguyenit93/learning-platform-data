@@ -1,53 +1,53 @@
-# Dữ liệu mất do chọn sai scope hoặc sai tên biến
+# Data Loss Due to Wrong Scope or Mismatched Variable Names
 
-Một biểu mẫu nhiều bước có thể hiển thị dữ liệu đúng ở màn đầu nhưng lại trống khi chuyển sang màn tiếp theo, quay lại chỉnh sửa hoặc gửi request Ajax. Trong Spring Web Flow, nguyên nhân thường thuộc một trong hai nhóm: **dữ liệu được lưu trong scope có vòng đời ngắn hơn nhu cầu**, hoặc **view, model, binder và expression đang tham chiếu những tên khác nhau**.
+A multi-step form can display data properly on the first screen yet turn blank when advancing to the next step, navigating back to edit, or firing an Ajax request. In Spring Web Flow, the cause usually falls into one of two groups: **data is stored in a scope with a shorter lifetime than needed**, or **views, models, binders, and expressions reference different names**.
 
-Ví dụ, flow đăng ký khóa học có các bước **nhập thông tin → tìm và chọn khóa học → xem lại → xác nhận**. Nếu bản nháp nằm trong `viewScope` của màn nhập thông tin, nó có thể không còn khi flow sang màn tìm khóa học. Nếu biến được khai báo tên `registrationDraft` nhưng JSP lại bind vào `registration`, form có thể không đọc hoặc cập nhật đúng object. Nếu `on-render` tạo lại object mỗi lần render, dữ liệu vừa nhập có thể bị ghi đè ngay khi validation thất bại.
+For example, a course registration flow has steps **enter details → search and select course → review → confirm**. If the draft sits in the `viewScope` of the details screen, it disappears when the flow moves to the course-search screen. If a variable is declared as `registrationDraft` while the JSP binds to `registration`, the form fails to read or update the right object. If `on-render` recreates the object on every render, newly entered data gets wiped right when validation fails.
 
-Bài này thuộc chương **Chẩn đoán lỗi** của module **SPRING_WEB_FLOW**. Mục tiêu là tìm nguyên nhân theo vòng đời dữ liệu thay vì sửa ngẫu nhiên tên biến hoặc chuyển mọi thứ vào HTTP session. Nội dung kết nối với state, event, transition, form binding, validation, scope, Spring MVC, subflow, Ajax và phục hồi flow execution.
+This lesson belongs to the **Troubleshooting** chapter of the **SPRING_WEB_FLOW** module. The goal is to trace root causes along data lifetimes rather than randomly renaming variables or dumping everything into the HTTP session. It connects states, events, transitions, form binding, validation, scopes, Spring MVC, subflows, Ajax, and flow execution restoration.
 
-Sau bài học, bạn có thể xác định thời điểm dữ liệu mất; chọn scope phù hợp; đối chiếu tên biến giữa XML, Java và view; phát hiện object bị khởi tạo lại; phân biệt lỗi scope với lỗi binding, execution URL và output subflow; đồng thời viết test để chứng minh vòng đời dữ liệu.
+After this lesson, you will be able to pinpoint when data disappears; choose the right scope; cross-check variable names across XML, Java, and views; detect objects being re-initialized; separate scope bugs from binding, execution URL, and subflow output bugs; and write tests proving data lifetimes.
 
-## 1. Bắt đầu từ triệu chứng, không đoán ngay scope
+## 1. Start from the Symptom, Do Not Guess Scope Immediately
 
-Cùng một triệu chứng “form bị mất dữ liệu” có thể đến từ nhiều tầng. Trước khi sửa, hãy ghi lại **giá trị cuối cùng còn đúng ở đâu** và **request/state đầu tiên cho thấy giá trị sai**.
+The single symptom "the form lost data" can come from several layers. Before editing anything, record **where the value was last valid** and **the first request/state showing the wrong value**.
 
-| Triệu chứng | Nhóm nguyên nhân cần kiểm tra đầu tiên |
+| Symptom | Primary Cause Group to Check First |
 | --- | --- |
-| Dữ liệu mất ngay khi submit form | Tên path/property sai, field không được gửi, binder không cho phép, conversion lỗi |
-| Dữ liệu mất sau khi chuyển sang view-state khác | Dữ liệu đặt trong `viewScope` hoặc `requestScope` nhưng cần qua nhiều state |
-| Dữ liệu mất sau một lần render lại cùng màn | Object bị tạo lại trong `on-render`, request gửi sai execution, binding không chạy |
-| Dữ liệu mất khi quay lại màn trước | View-local variable được tạo mới khi re-enter state; dữ liệu chưa được copy sang flow scope |
-| Dữ liệu mất sau khi mở URL mới | Request đã launch flow execution mới thay vì resume execution hiện tại |
-| Dữ liệu mất khi flow cha nhận kết quả flow con | Chưa khai báo output ở end-state hoặc parent đọc sai event attribute |
-| Chỉ một vài field bị mất | Binder whitelist, tên property, kiểu dữ liệu hoặc HTML form field |
-| Chỉ mất trong Ajax | Client dùng execution URL cũ, response đến sai thứ tự, renderer không trả action URL mới |
-| Chỉ mất ở tab khác | Hai tab dùng execution khác nhau hoặc cùng execution/snapshot ngoài dự kiến |
-| Mất sau timeout/khởi động lại | Dữ liệu chỉ nằm trong execution/session đã hết hạn, chưa có bản nháp bền vững |
+| Data lost immediately upon form submit | Wrong path/property name, field not submitted, binder whitelist, conversion error |
+| Data lost after moving to another `view-state` | Data placed in `viewScope` or `requestScope` when needed across multiple states |
+| Data lost after re-rendering the same screen | Object recreated in `on-render`, request hit wrong execution, binding did not run |
+| Data lost when returning to a previous screen | View-local variable recreated upon re-entering state; data not copied to flow scope |
+| Data lost after opening a new URL | Request launched a new flow execution instead of resuming the current execution |
+| Data lost when parent flow receives child flow result | Output not declared on `end-state` or parent reads wrong event attribute |
+| Only a few fields are lost | Binder whitelist, property names, data types, or HTML form field setup |
+| Lost only in Ajax requests | Client sends stale execution URL, responses arrive out of order, renderer omits new action URL |
+| Lost only across browser tabs | Tabs use separate executions or unexpectedly collide on the same execution/snapshot |
+| Lost after timeout/restart | Data lived only in an expired execution/session without persistent draft storage |
 
-Một quy tắc hữu ích: **xác định ranh giới đầu tiên mà giá trị biến mất**. Nếu object vẫn đúng trước transition nhưng sai sau khi sang state, hãy kiểm tra scope và hành động khởi tạo. Nếu object sai ngay sau binding, hãy kiểm tra tên property, binder và dữ liệu request trước khi thay scope.
+A useful rule: **identify the first boundary where the value disappears**. If the object is still intact before a transition yet gone after entering the next state, inspect scopes and initialization actions. If the object is wrong immediately after binding, check property names, the binder, and request payloads before changing scopes.
 
-## 2. Hiểu đúng các scope trước khi sửa lỗi
+## 2. Understand Scopes Properly Before Fixing Anything
 
-Spring Web Flow cung cấp nhiều phạm vi dữ liệu. Chúng không thể thay thế tùy ý cho nhau.
+Spring Web Flow provides several data scopes. They are not arbitrarily interchangeable.
 
-| Scope | Vòng đời khái niệm | Dữ liệu phù hợp |
+| Scope | Conceptual Lifetime | Appropriate Data |
 | --- | --- | --- |
-| `requestScope` | Một lần xử lý request | Giá trị tạm để xử lý event hiện tại |
-| `flashScope` | Ngắn hạn quanh transition/render kế tiếp theo cơ chế Web Flow | Thông báo vừa phát sinh, dữ liệu chuyển tiếp ngắn |
-| `viewScope` | Một lần vào và tương tác với một `view-state` | Bộ lọc, trang phân trang, dữ liệu chỉ dùng để render màn hiện tại |
-| `flowScope` | Suốt một flow execution | Bản nháp cần qua nhiều view-state |
-| `conversationScope` | Phạm vi conversation, có thể chia sẻ trong cấu trúc flow cha/con | Dữ liệu thật sự cần dùng chung giữa các flow liên quan |
-| HTTP session | Vòng đời phiên HTTP, rộng hơn một flow execution | Security/session context và dữ liệu cấp phiên có chủ đích |
-| Database | Độc lập với request, view, flow và session | Đơn đăng ký đã commit, bản nháp cần khôi phục lâu dài |
+| `requestScope` | Single request processing cycle | Temporary values for handling the current event |
+| `flashScope` | Short-lived across the next transition/render in Web Flow | Newly generated messages, short-lived transition handoff data |
+| `viewScope` | One entry into and interaction within a single `view-state` | Filters, pagination state, data used solely to render the current screen |
+| `flowScope` | Throughout a single flow execution | Drafts spanning multiple `view-state` steps |
+| `conversationScope` | Conversation scope, shared across parent/child flow structure | Data genuinely shared across related flows |
+| HTTP session | HTTP session lifetime, broader than a single flow execution | Security/session context and intentional session-level state |
+| Database | Independent of requests, views, flows, and sessions | Committed registrations, long-lived recoverable drafts |
 
-`requestScope` không phù hợp để giữ tên/email qua request tiếp theo. `viewScope` không phù hợp để giữ bản nháp cần xuất hiện ở nhiều view-state. `flowScope` là lựa chọn tự nhiên cho dữ liệu của một wizard. `conversationScope` có thể hữu ích với flow cha/con, nhưng cần xác định rõ dữ liệu nào thực sự được chia sẻ.
+`requestScope` cannot hold a name or email across the next request. `viewScope` cannot keep a draft needed across multiple `view-state` steps. `flowScope` is the natural choice for a wizard's data. `conversationScope` helps with parent/child flows, provided you explicitly define what is shared.
 
-**HTTP session không đồng nghĩa với flow scope.** Session có thể tồn tại lâu hơn nhiều execution; đặt một biến tên cố định như `sessionMap.registration` có thể khiến hai tab ghi đè dữ liệu của nhau. Hãy ưu tiên scope Web Flow cho dữ liệu thuộc một execution, và chỉ dùng session khi yêu cầu thực sự thuộc cấp phiên.
+**HTTP session is not synonymous with flow scope.** A session outlives individual executions; storing a fixed attribute like `sessionMap.registration` lets two browser tabs overwrite each other's data. Prefer Web Flow scopes for execution-scoped data, and reserve session storage for truly session-level state.
 
-## 3. Xác định vòng đời mà dữ liệu cần có
+## 3. Map Out the Lifetime Data Actually Needs
 
-Trước khi chọn scope, hãy viết rõ dữ liệu cần tồn tại qua những mốc nào.
+Before picking a scope, map which milestones the data must survive.
 
 ```mermaid
 stateDiagram-v2
@@ -63,24 +63,24 @@ stateDiagram-v2
     completed --> [*]
 ```
 
-| Dữ liệu | Nhập ở đâu? | Cần dùng ở đâu? | Scope/lưu trữ |
+| Data | Where Entered? | Where Needed? | Scope / Storage |
 | --- | --- | --- | --- |
 | `fullName`, `email` | `enterDetails` | `chooseCourse`, `review`, `confirmRegistration` | `flowScope` |
-| `keyword`, `pageIndex` | `chooseCourse` | Chỉ màn tìm kiếm; có thể giữ lại nếu UX yêu cầu | `viewScope` hoặc một phần `flowScope` |
-| `searchResults` | Service tìm kiếm | Chỉ render `chooseCourse` | `viewScope`, thường có thể truy vấn lại |
+| `keyword`, `pageIndex` | `chooseCourse` | Search screen only; optionally preserved if UX requires | `viewScope` or part of `flowScope` |
+| `searchResults` | Search service | Only rendering `chooseCourse` | `viewScope`, typically re-queryable |
 | `selectedCourseId` | `chooseCourse` | `review`, `confirmRegistration` | `flowScope` |
-| `validationMessage` | Request/state hiện tại | Render thông báo tương ứng | Message context/flash hoặc view phù hợp |
-| `registrationId` sau commit | Service | Trang kết quả, tra cứu sau flow | Database |
+| `validationMessage` | Current request/state | Render corresponding feedback | Message context/flash or target view |
+| `registrationId` after commit | Service | Result page, post-flow lookup | Database |
 
-Nếu một giá trị cần qua nhiều view-state, đừng đặt nó trong view scope của state đầu tiên. Nếu dữ liệu chỉ dùng để render một bảng trong một màn, đừng giữ cả bảng lớn trong flow scope nếu có thể truy vấn lại.
+If a value must cross multiple `view-state` steps, never put it in the first state's view scope. Conversely, if data only renders a table on one screen, avoid storing large result lists in flow scope when they can be re-queried.
 
-## 4. Lỗi phổ biến: đặt bản nháp nhiều bước trong viewScope
+## 4. Common Bug: Placing a Multi-Step Draft in viewScope
 
-### Triệu chứng
+### Symptom
 
-Người dùng nhập tên và email ở `enterDetails`, bấm Tiếp tục sang `review`, nhưng màn review hiển thị các trường trống.
+The user enters name and email in `enterDetails`, clicks Continue to `review`, and the review screen shows empty fields.
 
-Cấu hình dễ mắc lỗi:
+Bug-prone configuration:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -99,11 +99,11 @@ Cấu hình dễ mắc lỗi:
 </flow>
 ```
 
-Biến `registration` được khai báo bên trong `view-state` nên thuộc view scope của `enterDetails`. Khi flow rời state này, view scope đó không còn là nơi lưu trữ cho màn review. View review cố đọc object của màn trước có thể nhận null, giá trị mặc định hoặc lỗi expression.
+Because `registration` is declared inside `view-state`, it belongs to `enterDetails`'s view scope. Once the flow leaves that state, that view scope is no longer available to `review`. A review view trying to read the previous screen's object receives null, default values, or an expression error.
 
-### Cách sửa
+### Fix
 
-Nếu bản nháp cần sống qua nhiều state, khai báo biến ở cấp flow:
+If the draft must live across multiple states, declare the variable at the flow level:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -126,11 +126,11 @@ Nếu bản nháp cần sống qua nhiều state, khai báo biến ở cấp flo
 </flow>
 ```
 
-Biến cấp flow thuộc flow scope, do đó có thể được dùng ở cả hai view-state trong cùng execution. Không sửa bằng cách chuyển mọi biến sang session; điều đó khiến dữ liệu tồn tại quá lâu và có thể trộn giữa các execution.
+A flow-level variable lives in flow scope, so both `view-state` steps share it within the execution. Do not fix this by moving everything to HTTP session; that keeps data alive too long and risks mixing executions.
 
-## 5. Lỗi ngược lại: giữ dữ liệu chỉ dùng trong một màn quá lâu
+## 5. The Opposite Bug: Keeping Single-Screen Data Around Too Long
 
-Một màn tìm khóa học có thể khai báo `filter` và `results` trong view scope:
+A course-search screen can declare `filter` and `results` in view scope:
 
 ```xml
 <view-state id="chooseCourse"
@@ -149,7 +149,7 @@ Một màn tìm khóa học có thể khai báo `filter` và `results` trong vie
 </view-state>
 ```
 
-Nếu `filter` chỉ dùng cho tìm kiếm và phân trang trong màn này, view scope là phù hợp. Nhưng khi người dùng chọn khóa học, chỉ `selectedCourseId` cần được chuyển sang flow scope:
+If `filter` only serves searching and paging on this screen, view scope fits well. When the user selects a course, only `selectedCourseId` needs to move into flow scope:
 
 ```xml
 <transition on="choose" to="review"
@@ -159,35 +159,35 @@ Nếu `filter` chỉ dùng cho tìm kiếm và phân trang trong màn này, view
 </transition>
 ```
 
-Nếu review cần cả từ khóa đã dùng để tìm, hãy chuyển riêng thuộc tính đó sang một biến flow scope. Đừng chuyển toàn bộ danh sách kết quả vào flow scope chỉ để giữ một ID.
+If `review` also needs the search keyword, copy that single property into a flow-scope variable. Never dump the whole search result list into flow scope just to carry one ID.
 
-## 6. Đối chiếu tên biến ở mọi tầng
+## 6. Cross-Checking Variable Names Across Every Layer
 
-Một lỗi rất phổ biến là mỗi tầng dùng một tên khác nhau:
+A very common failure is using a different name at each layer:
 
-| Tầng | Ví dụ tên |
+| Layer | Example Name |
 | --- | --- |
-| Biến khai báo trong XML | `registrationDraft` |
-| Model của view-state | `registration` |
+| Variable declared in XML | `registrationDraft` |
+| `view-state` model | `registration` |
 | Spring Form Tags | `modelAttribute="registration"` |
-| Property trong form | `path="emailAddress"` |
+| Form field path | `path="emailAddress"` |
 | JavaBean | `getEmail()` / `setEmail()` |
-| Expression trong action | `registrationDraft.email` |
+| Action expression | `registrationDraft.email` |
 
-Nếu biến khai báo là `registrationDraft`, view-state phải trỏ tới đúng biến đó. Nếu JavaBean có property `email`, form phải bind đúng `email`. Tên biến và tên property là hai cấp khác nhau.
+If the declared variable is `registrationDraft`, `view-state` must point to that exact variable. If the JavaBean exposes property `email`, the form must bind `email`. Variable names and property names live at two different levels.
 
-### Bảng đối chiếu mẫu đúng
+### Consistent Reference Table
 
-| Thành phần | Tên thống nhất |
+| Component | Consistent Name |
 | --- | --- |
 | `<var name="registrationDraft" .../>` | `registrationDraft` |
 | `model="registrationDraft"` | `registrationDraft` |
 | `modelAttribute="registrationDraft"` | `registrationDraft` |
 | `path="email"` | Property `email` |
-| JavaBean | `getEmail()` và `setEmail(...)` |
-| EL/XML | `registrationDraft.email` hoặc scope-qualified tương ứng |
+| JavaBean | `getEmail()` and `setEmail(...)` |
+| EL/XML | `registrationDraft.email` or appropriately scope-qualified |
 
-Ví dụ:
+Example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -219,7 +219,7 @@ JSP:
     <form:input path="fullName"/>
     <form:input path="email"/>
     <form:errors path="email"/>
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
+    <button type="submit" name="_eventId_next">Continue</button>
 </form:form>
 ```
 
@@ -242,13 +242,13 @@ public class RegistrationDraft implements Serializable {
 }
 ```
 
-Ở đây `registrationDraft` là object model; `email` là property của object đó. Chúng không cần trùng tên, nhưng từng tham chiếu phải đúng cấp.
+Here `registrationDraft` is the model object; `email` is a property of that object. They do not need identical names, yet every reference at each layer must match.
 
-## 7. Kiểm tra JavaBean property và binder
+## 7. Checking JavaBean Properties and the Binder
 
-Ngay cả khi tên model đúng, dữ liệu vẫn có thể không được cập nhật nếu JavaBean không cung cấp property mà form yêu cầu.
+Even with the right model name, data still fails to update if the JavaBean does not expose the property requested by the form.
 
-Ví dụ lỗi:
+Broken example:
 
 ```java
 public class RegistrationDraft {
@@ -258,13 +258,13 @@ public class RegistrationDraft {
         return email;
     }
 
-    // Thiếu setEmail(...)
+    // Missing setEmail(...)
 }
 ```
 
-Form có `path="email"` nhưng object không có setter có thể gây lỗi binding hoặc không cập nhật được giá trị như mong đợi, tùy cơ chế binding. Với mutable form model, hãy cung cấp getter/setter phù hợp hoặc dùng kiểu dữ liệu binding được hỗ trợ rõ ràng.
+A form using `path="email"` on an object missing a setter can cause binding errors or silently fail to update the value depending on the binding mechanism. For mutable form models, provide matching getters/setters or use an explicitly supported binding type.
 
-Binder whitelist cũng có thể loại bỏ field:
+A binder whitelist can also drop fields:
 
 ```xml
 <view-state id="enterDetails"
@@ -277,23 +277,23 @@ Binder whitelist cũng có thể loại bỏ field:
 </view-state>
 ```
 
-Nếu form gửi thêm `phoneNumber` nhưng binder không khai báo property này, nó không được bind theo whitelist đã cấu hình. Đối chiếu:
+If the form also submits `phoneNumber` without declaring it in `<binder>`, it is ignored per the whitelist. Check:
 
-1. `model` có đúng tên object không?
-2. `modelAttribute` trong JSP có trùng với tên model không?
-3. `path` có đúng property JavaBean không?
-4. Binder có cho phép property đó không?
-5. JavaBean có getter/setter và kiểu dữ liệu phù hợp không?
-6. Request có thực sự gửi field đó không?
-7. Có lỗi conversion/validation trong binding result không?
+1. Does `model` match the variable name?
+2. Does `modelAttribute` in the JSP match the model name?
+3. Does `path` match a JavaBean property?
+4. Does `<binder>` allow that property?
+5. Does the JavaBean have matching getter/setter and compatible type?
+6. Did the request actually submit that field?
+7. Are there conversion/validation errors in the binding result?
 
-Trình duyệt không gửi một số control trong form, chẳng hạn input có thuộc tính `disabled`. Input `readonly` thường vẫn được gửi. Checkbox không được chọn thường không gửi giá trị. Vì vậy hãy kiểm tra **Network request payload** trước khi sửa scope hoặc JavaBean.
+Browsers omit certain form controls on submit, such as `disabled` inputs (`readonly` inputs usually submit, while unchecked checkboxes usually send no value). Always inspect the **Network request payload** before altering scopes or JavaBeans.
 
-## 8. Sai tên trong expression và scope shadowing
+## 8. Wrong Names in Expressions and Scope Shadowing
 
-Tên biến trong expression cần khớp với tên được khai báo. Khi có biến trùng tên ở nhiều scope, hãy dùng scope qualifier rõ ràng.
+Variable names in expressions must match declared names. When variables share names across scopes, use explicit scope qualifiers.
 
-Ví dụ có hai biến cùng tên `filter`:
+Example with two `filter` variables:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -307,14 +307,14 @@ Ví dụ có hai biến cùng tên `filter`:
 </flow>
 ```
 
-Cấu hình này gây khó đọc và dễ tham chiếu nhầm object. Nên đặt tên khác nhau, ví dụ `savedFilter` và `viewFilter`. Nếu cần truy cập rõ scope, dùng biểu thức scope-qualified phù hợp:
+This configuration hurts readability and invites referencing the wrong object. Prefer distinct names like `savedFilter` and `viewFilter`. When explicitly accessing scopes, use scope-qualified expressions:
 
 ```xml
 <set name="flowScope.savedFilter.keyword"
      value="viewScope.viewFilter.keyword"/>
 ```
 
-Không phụ thuộc vào quy tắc phân giải tên không-qualified khi có shadowing. Khi log hoặc debug, ghi rõ scope cùng tên biến:
+Do not rely on unqualified lookup rules when shadowing exists. When logging or debugging, write the scope alongside the variable name:
 
 ```text
 flowScope.registrationDraft.email
@@ -322,13 +322,13 @@ viewScope.courseFilter.keyword
 viewScope.searchResults
 ```
 
-Cú pháp biểu thức chi tiết phụ thuộc expression language/cấu hình của ứng dụng. Các ví dụ XML dùng cú pháp Spring Web Flow/EL thông dụng; kiểm tra parser và phiên bản trước khi áp dụng.
+Exact expression syntax depends on your application's EL/parser setup. The XML snippets follow standard Spring Web Flow/EL syntax; verify your parser and version before applying.
 
-## 9. Object bị khởi tạo lại trong on-entry hoặc on-render
+## 9. Object Re-Initialized in `on-entry` or `on-render`
 
-Một lỗi khác không liên quan trực tiếp tới khai báo scope: object nằm đúng scope nhưng bị **ghi đè bằng instance mới**.
+Another failure unrelated to scope placement: the object sits in the right scope yet gets **overwritten with a fresh instance**.
 
-### Khởi tạo lại flow draft khi vào state
+### Re-Initializing the Flow Draft on State Entry
 
 ```xml
 <view-state id="review" view="registration/review">
@@ -339,9 +339,9 @@ Một lỗi khác không liên quan trực tiếp tới khai báo scope: object 
 </view-state>
 ```
 
-Mỗi lần vào `review`, biểu thức có thể thay object flow scope bằng một draft mới. Nếu người dùng quay lại review, dữ liệu trước đó có thể mất. Hãy tạo draft một lần ở cấp flow hoặc khởi tạo có điều kiện, không gán lại mỗi lần vào màn.
+Every time `review` is entered, this expression replaces the flow-scope object with a blank draft. If the user returns to review, prior data disappears. Create the draft once at flow level or initialize conditionally—never unconditionally on screen entry.
 
-### Gán lại model trong on-render
+### Reassigning the Model in `on-render`
 
 ```xml
 <view-state id="enterDetails"
@@ -354,16 +354,16 @@ Mỗi lần vào `review`, biểu thức có thể thay object flow scope bằng
 </view-state>
 ```
 
-`on-render` có thể chạy nhiều lần, bao gồm khi render lại sau validation hoặc request Ajax. Nếu mỗi lần render đều tạo draft mới, dữ liệu người dùng vừa nhập có thể bị xóa.
+`on-render` runs repeatedly, including re-renders after validation errors or Ajax updates. Recreating the draft on every render wipes out what the user just submitted.
 
-Nên phân biệt:
+Keep responsibilities distinct:
 
-- Tạo model: thực hiện một lần ở thời điểm phù hợp với vòng đời flow.
-- Nạp dữ liệu tham chiếu để render: có thể thực hiện trong `on-entry` hoặc `on-render`, tùy tần suất mong muốn.
-- Cập nhật model từ form: để binding xử lý theo transition.
-- Ghi nghiệp vụ: thực hiện trong action/service có kiểm soát, không đặt trong hook render.
+- Creating the model: once at the appropriate flow lifecycle point.
+- Loading reference data for rendering: suitable for `on-entry` or `on-render` depending on refresh needs.
+- Updating the model from form input: handled by binding on transitions.
+- Business writes: inside controlled actions/services, never inside render hooks.
 
-Ví dụ an toàn hơn:
+Safer example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -382,11 +382,11 @@ Ví dụ an toàn hơn:
 </flow>
 ```
 
-Ở đây `registrationDraft` không bị tạo lại; `countries` là dữ liệu tham chiếu phục vụ view và có thể nạp lại.
+Here `registrationDraft` is never overwritten; `countries` is reference data for rendering and can safely reload.
 
-## 10. Transition không bind hoặc không validate như dự định
+## 10. Transition Does Not Bind or Validate as Intended
 
-Một form có thể hiển thị dữ liệu người dùng nhập nhưng object server vẫn giữ giá trị cũ. Hãy kiểm tra thuộc tính của transition:
+A form may show user input while the server object keeps stale values. Inspect the transition's attributes:
 
 ```xml
 <transition on="back"
@@ -395,13 +395,13 @@ Một form có thể hiển thị dữ liệu người dùng nhập nhưng objec
             validate="false"/>
 ```
 
-- `bind="false"`: không bind các field request vào model cho transition này.
-- `validate="false"`: không chạy validation model theo transition này.
-- Hai thuộc tính có tác dụng khác nhau; tắt validation không đồng nghĩa tắt binding.
+- `bind="false"`: skips binding request fields into the model on this transition.
+- `validate="false"`: skips model validation on this transition.
+- The two attributes are independent; disabling validation does not disable binding.
 
-Nếu nút **Quay lại** dùng `bind="false"`, những thay đổi chưa được bind ở form hiện tại có thể không được giữ. Đó có thể là chính sách mong muốn để rời màn lỗi, nhưng nếu UX cần giữ dữ liệu nhập dở thì phải thiết kế binding phù hợp và xử lý conversion error.
+If a **Back** button sets `bind="false"`, unsaved edits on the current screen are not stored. That may be intentional when escaping an invalid screen, whereas if UX requires keeping partial edits, design binding appropriately and handle conversion errors.
 
-Ngược lại, nếu event tìm kiếm không cần validate toàn bộ model, có thể vẫn bind bộ lọc nhưng tắt validation bắt buộc của bước cuối:
+Conversely, if a search event should not trigger final-step validation, keep binding enabled for the filter while skipping validation:
 
 ```xml
 <transition on="search"
@@ -413,11 +413,11 @@ Ngược lại, nếu event tìm kiếm không cần validate toàn bộ model, 
 </transition>
 ```
 
-Đừng đặt `bind="false"` cho mọi event rồi thắc mắc vì sao model không thay đổi. Hãy kiểm tra event cụ thể đã được bind hay chưa.
+Do not put `bind="false"` on every event and wonder why the model stays unchanged. Verify binding settings on the exact event fired.
 
-## 11. Tên model trong JSP, Facelets và view resolver
+## 11. Model Names in JSP, Facelets, and View Resolvers
 
-### JSP với Spring Form Tags
+### JSP with Spring Form Tags
 
 ```jsp
 <form:form modelAttribute="registrationDraft"
@@ -427,38 +427,38 @@ Ngược lại, nếu event tìm kiếm không cần validate toàn bộ model, 
 </form:form>
 ```
 
-`modelAttribute` phải trỏ tới object mà view thực sự nhận được. Nếu XML dùng `model="booking"` nhưng JSP dùng `modelAttribute="registrationDraft"`, cần đồng bộ lại.
+`modelAttribute` must point to the object the view actually receives. If XML sets `model="booking"` while JSP uses `modelAttribute="registrationDraft"`, align them.
 
 ### Facelets/JSF
 
-Trong JSF, EL thường dùng `#{registrationDraft.email}`. Nhưng khả năng expose biến Web Flow vào JSF EL phụ thuộc Spring Faces/JSF integration. Đừng sao chép nguyên tên `modelAttribute` của JSP sang JSF mà không kiểm tra EL resolver và lifecycle.
+In JSF, EL typically writes `#{registrationDraft.email}`. How Web Flow variables are exposed to JSF EL depends on Spring Faces/JSF integration. Never copy JSP `modelAttribute` assumptions blindly into JSF without checking the EL resolver and lifecycle.
 
-### View resolver
+### View Resolver
 
-Một view có thể được render đúng template nhưng thiếu model attribute do resolver/adapter không expose biến theo cách bạn nghĩ. Khi gặp lỗi:
+A view may render the right template while missing a model attribute because the resolver/adapter does not expose variables as expected. When debugging:
 
-- Kiểm tra view-state `model`.
-- Kiểm tra biến có tồn tại trong scope tại thời điểm render.
-- Kiểm tra adapter có đưa model vào view không.
-- Kiểm tra chính xác tên biến trong JSP/Facelets.
-- Dùng test HTTP/render hoặc debugger để xác nhận model thực tế, thay vì đoán từ tên file view.
+- Check `view-state`'s `model`.
+- Confirm the variable exists in scope at render time.
+- Confirm the adapter passes the model into the view.
+- Verify the exact variable name in JSP/Facelets.
+- Use HTTP/render tests or a debugger to verify the actual model rather than guessing from view filenames.
 
-## 12. Dữ liệu mất sau khi mở flow execution mới
+## 12. Data Lost After Launching a New Flow Execution
 
-Một form dùng URL bắt đầu flow thay vì URL execution có thể tạo một hành trình mới.
+A form posting to the flow's launch URL instead of its execution URL starts a brand-new journey.
 
-Ví dụ không phù hợp cho form tiếp tục flow:
+Incorrect pattern for continuing a flow:
 
 ```jsp
 <form action="/registration" method="post">
     <input name="email">
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
+    <button type="submit" name="_eventId_next">Continue</button>
 </form>
 ```
 
-Nếu `/registration` là URL khởi động flow, request có thể khởi chạy execution mới thay vì resume execution hiện tại. Bản nháp cũ vẫn ở execution cũ, còn màn hình mới hiển thị object mới.
+If `/registration` is the flow launch URL, submitting starts a fresh execution rather than resuming the current one. The old draft remains in the abandoned execution while the screen displays a fresh empty object.
 
-Dùng URL do Web Flow cung cấp trong view:
+Always use the URL provided by Web Flow in views:
 
 ```jsp
 <form action="${flowExecutionUrl}" method="post">
@@ -466,7 +466,7 @@ Dùng URL do Web Flow cung cấp trong view:
 </form>
 ```
 
-Khi dùng Spring Form Tags:
+With Spring Form Tags:
 
 ```jsp
 <form:form modelAttribute="registrationDraft"
@@ -476,15 +476,15 @@ Khi dùng Spring Form Tags:
 </form:form>
 ```
 
-Không tự ghép `?execution=...` hoặc lưu execution key cũ vào JavaScript dài hạn. Sau mỗi lần render, dùng URL hiện tại do Web Flow cung cấp.
+Never hardcode `?execution=...` or cache an old execution key in long-lived JavaScript. After every render, use the latest URL provided by Web Flow.
 
-Dấu hiệu nhận biết execution mới: Network cho thấy POST tới URL khởi động flow; log cho thấy execution mới được launch; flow scope trở về giá trị khởi tạo; URL response chứa execution key khác; dữ liệu cũ vẫn còn trong execution cũ nhưng trang mới không thấy. Nếu cần khôi phục, dùng draft ID bền vững, kiểm tra quyền và nạp lại dữ liệu từ storage.
+Clues of an unintended new execution: Network shows POST to the flow entry URL; logs show a new execution launching; flow scope resets to initial values; the response URL holds a different execution key; old data still exists in the previous execution yet disappears from the new screen. If recovery is required, use a persistent draft ID, verify permissions, and reload from storage.
 
-## 13. Subflow: dữ liệu con không tự động xuất hiện trong flow cha
+## 13. Subflows: Child Data Does Not Automatically Appear in Parent Flow
 
-Khi flow cha gọi flow con, mỗi flow có context và flow scope riêng. Nếu child có `flowScope.paymentResult`, parent không nên truy cập trực tiếp biến nội bộ đó sau khi child kết thúc.
+When a parent flow invokes a subflow, each maintains its own context and flow scope. If the child sets `flowScope.paymentResult`, the parent cannot read that internal variable directly after the child ends.
 
-Child phải công bố output ở end-state:
+The child must expose output on its `end-state`:
 
 ```xml
 <end-state id="approved">
@@ -493,7 +493,7 @@ Child phải công bố output ở end-state:
 </end-state>
 ```
 
-Parent đọc output từ event kết quả:
+The parent reads the output from the resulting event:
 
 ```xml
 <subflow-state id="payment" subflow="payment">
@@ -506,48 +506,48 @@ Parent đọc output từ event kết quả:
 </subflow-state>
 ```
 
-Nếu dữ liệu mất sau khi child kết thúc, kiểm tra:
+If data disappears after a subflow ends, check:
 
-1. Child có thật sự tới end-state `approved` không?
-2. End-state có khai báo `<output>` đúng tên không?
-3. Parent transition `on` có trùng ID end-state không?
-4. Parent có đọc đúng `currentEvent.attributes.paymentReference` không?
-5. Parent có lưu output vào scope của chính nó nếu state sau còn cần không?
+1. Did the child actually reach `end-state` `approved`?
+2. Does that `end-state` declare `<output>` with the exact name?
+3. Does the parent transition `on` match the child's `end-state` ID?
+4. Does the parent read `currentEvent.attributes.paymentReference` accurately?
+5. Does the parent store the output into its own scope if later states need it?
 
-Input cũng phải khớp tên giữa child `<input>` và parent mapping. Không giả định mọi biến trong flow scope của child tự động được merge vào parent.
+Inputs must likewise match between child `<input>` and parent mapping. Never assume child flow-scope variables automatically merge into the parent.
 
-## 14. Ajax, browser Back và nhiều tab
+## 14. Ajax, Browser Back, and Multiple Tabs
 
-### Ajax request
+### Ajax Requests
 
-Nếu Ajax gửi request tới URL execution cũ, request có thể resume snapshot không còn hợp lệ hoặc tác động lên execution khác. Kiểm tra form action/URL Ajax có phải `flowExecutionUrl` hiện tại không; request có đúng event và CSRF token không; response có redirect instruction hoặc trang login/error thay vì fragment không; client có thay action URL sau khi render/transition không; có hai request đồng thời cùng cập nhật một execution không.
+If Ajax posts to a stale execution URL, it can hit an invalid snapshot or mutate another execution. Verify that the form action/Ajax URL matches the current `flowExecutionUrl`; that the request sends the right event and CSRF token; whether the response returns a redirect instruction or login/error page instead of a fragment; whether client code updates the action URL after renders/transitions; and whether concurrent requests mutate one execution simultaneously.
 
-Ajax chỉ thay cách gửi/nhận và render; nó không thay đổi vòng đời scope của Web Flow.
+Ajax changes transport and rendering only; it does not alter Web Flow scope lifetimes.
 
 ### Browser Back
 
-Nút Back của browser có thể hiển thị HTML cache hoặc dùng execution URL/snapshot cũ. Điều đó không chứng minh dữ liệu trong scope hiện tại vẫn tồn tại. Thiết kế event `edit`/`back` rõ ràng trong flow, và xử lý execution hết hạn bằng thông báo hoặc khôi phục draft có kiểm tra quyền.
+Browser Back may display cached HTML or submit an old execution URL/snapshot. That does not prove data still lives in active scope. Model explicit `edit`/`back` events in the flow, and handle expired executions via clear messaging or authorized draft recovery.
 
-### Nhiều tab
+### Multiple Tabs
 
-Nếu mỗi tab khởi chạy execution riêng, mỗi execution có flow scope riêng. Nếu nhân đôi một tab đang chạy và giữ nguyên execution URL, hai tab có thể cùng tác động lên execution/snapshot liên quan. Không dùng một session attribute tên cố định để chứa bản nháp của mọi tab. Nếu yêu cầu cho phép nhiều tab chỉnh sửa cùng một bản nháp, cần draft ID, version/concurrency control và chính sách ghi đè rõ ràng.
+When each tab starts its own execution, each has an isolated flow scope. If a user duplicates an active tab with the same execution URL, both tabs can act on the same execution/snapshots. Never store drafts for all tabs under a single fixed session attribute. If multi-tab editing of a shared draft is required, design a persistent draft ID, version/concurrency control, and explicit overwrite rules.
 
-## 15. Các dấu hiệu binding/conversion thường bị hiểu nhầm là mất scope
+## 15. Binding/Conversion Symptoms Often Mistaken for Scope Loss
 
-| Triệu chứng | Kiểm tra |
+| Symptom | Check |
 | --- | --- |
-| Chỉ field kiểu số bị mất | Chuỗi request có chuyển được sang `int`, `long`, `BigDecimal` không? |
-| Field nested không cập nhật | Property path như `address.postalCode` có object `address` và setter hợp lệ không? |
-| Chỉ field không có trong binder bị bỏ qua | Binder có whitelist field đó không? |
-| Input bị disable không được gửi | HTML `disabled` làm control không tham gia form submission |
-| Giá trị checkbox unchecked không xuất hiện | Hành vi HTML checkbox và marker của Spring Form Tags |
-| Validation lỗi rồi quay lại giá trị cũ | Binding có chạy không; có action nào tạo lại object không? |
-| Property có getter nhưng thiếu setter | Binding không thể cập nhật theo cách mutable bean thông thường |
-| Tên `emailAddress` và `email` không khớp | Đối chiếu path với JavaBean property |
-| Giá trị bị trim/normalize | Kiểm tra converter, formatter hoặc setter có biến đổi dữ liệu không |
-| Chỉ Ajax mất field | Kiểm tra FormData, submitter, tên event và request payload |
+| Only numeric fields disappear | Can the request string convert to `int`, `long`, or `BigDecimal`? |
+| Nested field fails to update | Does a path like `address.postalCode` have a non-null `address` and valid setter? |
+| Only fields omitted from `<binder>` are skipped | Does `<binder>` whitelist that field? |
+| Disabled input is missing | HTML `disabled` excludes controls from form submission |
+| Unchecked checkbox value absent | HTML checkbox semantics and Spring Form Tag hidden markers |
+| Validation fails and reverts to old value | Did binding run; did an action recreate the object? |
+| Property has getter but no setter | Standard mutable-bean binding cannot update it |
+| `emailAddress` vs. `email` mismatch | Match `path` against JavaBean properties |
+| Value gets trimmed/normalized | Check whether a converter, formatter, or setter transforms data |
+| Field lost only in Ajax | Inspect `FormData`, submitter, event name, and request payload |
 
-Ví dụ conversion lỗi:
+Conversion error example:
 
 ```java
 public class BookingDraft {
@@ -560,60 +560,60 @@ public class BookingDraft {
 }
 ```
 
-Nếu request gửi `seats=abc`, lỗi conversion có thể khiến binding result chứa lỗi và model không nhận giá trị như mong đợi. Đây không phải bằng chứng `flowScope` bị xóa. Hiển thị lỗi đúng field, sửa input và không ghi đè object bằng instance mới trong lúc render lỗi.
+If the request submits `seats=abc`, a conversion error records a field error in binding results and leaves the model property unchanged. That is not evidence that `flowScope` was cleared. Render field errors accurately, fix the input, and avoid overwriting the object during error re-renders.
 
-## 16. Quy trình chẩn đoán theo từng điểm kiểm tra
+## 16. Checkpoint-by-Checkpoint Diagnostic Process
 
-Khi nhận báo cáo “dữ liệu biến mất”, đi theo thứ tự sau:
+When investigating a "data disappeared" report, follow this order:
 
 ```mermaid
 flowchart TD
-    A["Ghi lại state, event và field bị mất"] --> B{"Request có gửi field?"}
-    B -->|Không| C["Kiểm tra HTML form, disabled, name, FormData"]
-    B -->|Có| D{"Binding có cập nhật model?"}
-    D -->|Không| E["Kiểm tra model name, path, binder, setter, conversion"]
-    D -->|Có| F{"Sau transition còn đúng?"}
-    F -->|Không| G["Kiểm tra scope và state lifecycle"]
-    F -->|Có| H{"Sau render lại bị mất?"}
-    H -->|Có| I["Kiểm tra on-entry/on-render có ghi đè"]
-    H -->|Không| J{"Có resume đúng execution?"}
-    J -->|Không| K["Dùng flowExecutionUrl, kiểm tra execution key"]
-    J -->|Có| L{"Qua subflow?"}
-    L -->|Có| M["Kiểm tra end-state output và currentEvent.attributes"]
-    L -->|Không| N["Kiểm tra view resolver, EL và client response"]
+    A["Record state, event, and missing field"] --> B{"Did request send the field?"}
+    B -->|No| C["Check HTML form, disabled, name, FormData"]
+    B -->|Yes| D{"Did binding update model?"}
+    D -->|No| E["Check model name, path, binder, setter, conversion"]
+    D -->|Yes| F{"Still valid after transition?"}
+    F -->|No| G["Check scope and state lifecycle"]
+    F -->|Yes| H{"Lost after re-render?"}
+    H -->|Yes| I["Check on-entry/on-render overwrites"]
+    H -->|No| J{"Resuming right execution?"}
+    J -->|No| K["Use flowExecutionUrl, check execution key"]
+    J -->|Yes| L{"Through a subflow?"}
+    L -->|Yes| M["Check end-state output and currentEvent.attributes"]
+    L -->|No| N["Check view resolver, EL, and client response"]
 ```
 
-### Bước 1: chụp trạng thái trước và sau event
+### Step 1: Capture State Before and After the Event
 
-Ghi nhận flow ID và execution hiện tại; state ID trước/sau event; event được gửi; tên biến, scope và giá trị cần theo dõi; request payload và response; action/hook nào đã chạy. Không log password, access token, dữ liệu thanh toán nhạy cảm hoặc toàn bộ execution token ở môi trường không an toàn.
+Record the flow ID and active execution; state IDs before/after the event; fired event; variable name, scope, and tracked value; request payload and response; and which actions/hooks ran. Never log passwords, access tokens, sensitive payment details, or full execution tokens in insecure environments.
 
-### Bước 2: kiểm tra request payload
+### Step 2: Inspect the Request Payload
 
-Trong Network, xác minh field có được gửi. Nếu không, sửa HTML/JavaScript hoặc cách render form trước khi sửa XML scope.
+In Network tools, confirm the field was transmitted. If not, fix HTML/JavaScript or form rendering before touching XML scopes.
 
-### Bước 3: kiểm tra model ngay sau binding
+### Step 3: Inspect the Model Immediately After Binding
 
-Dùng debugger hoặc test flow để kiểm tra property sau khi Web Flow bind. Nếu giá trị chưa cập nhật, xem model name, binder, JavaBean và conversion error.
+Use a debugger or flow test to check the property right after Web Flow binds it. If unchanged, inspect model name, binder, JavaBean, and conversion errors.
 
-### Bước 4: kiểm tra sau transition
+### Step 4: Inspect After the Transition
 
-Nếu model đúng trước transition nhưng sai ở state tiếp theo, kiểm tra biến nằm trong scope nào, transition có rời state không và có action nào ghi đè.
+If the model is intact before the transition yet wrong in the next state, check which scope holds the variable, whether the transition left the state, and whether any action overwrote it.
 
-### Bước 5: kiểm tra lần render kế tiếp
+### Step 5: Inspect the Next Render
 
-Tìm `<set>`, `<evaluate result="...">`, `on-entry`, `on-render`, action và listener có thể tạo instance mới hoặc reset property.
+Look for `<set>`, `<evaluate result="...">`, `on-entry`, `on-render`, actions, and listeners that might instantiate a fresh object or reset properties.
 
-### Bước 6: xác nhận execution
+### Step 6: Verify the Execution
 
-So sánh URL form với `flowExecutionUrl`, xác nhận request resume execution đúng. Nếu execution hết hạn, khởi động lại/khôi phục draft theo quy trình có kiểm tra quyền.
+Compare the form URL against `flowExecutionUrl` and confirm the request resumes the intended execution. If expired, restart or recover drafts through authorized workflows.
 
-### Bước 7: kiểm tra ranh giới subflow/view
+### Step 7: Check Subflow/View Boundaries
 
-Nếu qua subflow, kiểm tra input/output/outcome. Nếu render JSF/JSP, kiểm tra view resolver và tên model mà template thực sự nhận.
+Across a subflow, inspect inputs, outputs, and outcomes. In JSP/JSF rendering, check the view resolver and the model name the template actually receives.
 
-## 17. Ví dụ hoàn chỉnh: sửa flow đăng ký mất dữ liệu
+## 17. Complete Example: Fixing a Registration Flow Losing Data
 
-### Cấu hình có lỗi
+### Broken Configuration
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -635,9 +635,9 @@ Nếu qua subflow, kiểm tra input/output/outcome. Nếu render JSF/JSP, kiểm
 </flow>
 ```
 
-Có hai vấn đề: `draft` khai báo trong view-state `details` nên chỉ thuộc view scope của màn đó; `on-render` của `review` lại tạo draft mới trong flow scope, không phải object đã bind ở màn đầu.
+Two bugs exist: `draft` is declared inside `view-state` `details`, so it only lives in that screen's view scope; `on-render` in `review` creates a fresh draft in flow scope instead of reading the object bound on the first screen.
 
-### Cấu hình đã sửa
+### Fixed Configuration
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -670,9 +670,9 @@ Có hai vấn đề: `draft` khai báo trong view-state `details` nên chỉ thu
 </flow>
 ```
 
-Bản sửa đặt draft ở flow scope, bỏ hành động tạo lại draft khi render review và để action submit dùng cùng object đã bind. Trong ứng dụng thật, cần khai báo service outcome, validator, exception handling và transaction phù hợp.
+The fix places `draft` in flow scope, removes draft recreation from `review`'s `on-render`, and passes the bound object into `submit`. In a real application, also define service outcomes, validators, exception handling, and transactions appropriately.
 
-JSP phải dùng cùng tên model:
+JSP must use the same model name:
 
 ```jsp
 <%@ taglib prefix="form" uri="http://www.springframework.org/tags/form" %>
@@ -684,38 +684,38 @@ JSP phải dùng cùng tên model:
     <form:errors path="fullName"/>
     <form:input path="email"/>
     <form:errors path="email"/>
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
+    <button type="submit" name="_eventId_next">Continue</button>
 </form:form>
 ```
 
-Ở đây XML root `<var name="draft">`, view-state `model="draft"`, JSP `modelAttribute="draft"`; property `fullName`/`email` phải tồn tại trong JavaBean; action dùng `flowExecutionUrl` để tiếp tục execution hiện tại.
+Here XML root declares `<var name="draft">`, `view-state` sets `model="draft"`, and JSP sets `modelAttribute="draft"`; properties `fullName`/`email` must exist on the JavaBean; and `action` uses `flowExecutionUrl` to resume the active execution.
 
-## 18. Kiểm thử để ngăn lỗi scope và tên biến tái xuất hiện
+## 18. Testing to Prevent Scope and Variable Name Bugs from Returning
 
-Một bộ test cần xác nhận cả **giá trị** và **thời điểm** giá trị còn tồn tại.
+A test suite must verify both **values** and **how long** those values persist.
 
-| ID | Kịch bản | Kỳ vọng |
+| ID | Scenario | Expectation |
 | --- | --- | --- |
-| T1 | Bắt đầu flow | Draft flow scope được tạo một lần |
-| T2 | Submit form hợp lệ | Property được bind vào đúng model |
-| T3 | Submit field không có trong binder | Field không được cập nhật trái phép |
-| T4 | Submit sai kiểu dữ liệu | Binding error đúng field, không giả thành scope bị mất |
-| T5 | Validation thất bại | Draft đã bind không bị khởi tạo lại khi render lỗi |
-| T6 | Chuyển sang view-state khác | Dữ liệu cần qua bước vẫn còn trong flow scope |
-| T7 | Dữ liệu chỉ trong view scope | Không được giả định còn sau khi rời state |
-| T8 | Quay lại view-state | View-local variable được tạo theo vòng đời mới |
-| T9 | Event dùng `bind="false"` | Request field không cập nhật model |
-| T10 | Event dùng `validate="false"` | Binding vẫn có thể chạy nếu `bind="true"` |
-| T11 | Render lại cùng state | `on-render` không reset draft |
-| T12 | Mở URL flow mới | Execution mới không nhận draft cũ nếu chưa khôi phục |
-| T13 | Resume bằng flowExecutionUrl | Cùng execution tiếp tục đúng dữ liệu |
-| T14 | Subflow kết thúc | Parent nhận output được khai báo |
-| T15 | Output bị thiếu | Parent phát hiện contract lỗi |
-| T16 | Hai execution độc lập | Không lẫn dữ liệu |
-| T17 | Execution hết hạn | Hướng dẫn bắt đầu lại/khôi phục, không dùng state cũ |
-| T18 | Refresh browser sau confirm | Không tạo đăng ký trùng |
+| T1 | Start flow | Flow-scope draft is created once |
+| T2 | Submit valid form | Properties bind onto the right model |
+| T3 | Submit field excluded from binder | Field is not unexpectedly updated |
+| T4 | Submit invalid data type | Field binding error recorded, not misread as lost scope |
+| T5 | Validation fails | Already-bound draft is not reset when re-rendering errors |
+| T6 | Transition to another `view-state` | Cross-step data remains in flow scope |
+| T7 | View-scope-only data | Not assumed to survive leaving the state |
+| T8 | Re-enter a `view-state` | View-local variables follow a fresh lifecycle |
+| T9 | Event with `bind="false"` | Request fields do not update the model |
+| T10 | Event with `validate="false"` | Binding can still run if `bind="true"` |
+| T11 | Re-render same state | `on-render` does not reset the draft |
+| T12 | Open flow launch URL | New execution does not inherit old draft unless restored |
+| T13 | Resume via `flowExecutionUrl` | Same execution continues with intact data |
+| T14 | Subflow completes | Parent receives declared outputs |
+| T15 | Missing output | Parent detects broken contract |
+| T16 | Two independent executions | No data leakage between executions |
+| T17 | Expired execution | Prompts restart/recovery rather than using stale state |
+| T18 | Browser refresh after confirm | Does not create duplicate registration |
 
-Pseudocode kiểm thử:
+Test pseudocode:
 
 ```text
 startFlow("registration")
@@ -739,32 +739,32 @@ submit("confirm")
   -> assertRegistrationCreatedExactlyOnce()
 ```
 
-Đây là pseudocode mô tả assertion, không phải API test chạy trực tiếp. Có thể dùng Spring Web Flow test support để start flow, phát event và kiểm tra scope; dùng mock service để xác nhận số lần gọi. Binding/view model và HTML action URL cần test HTTP hoặc trình duyệt để xác minh toàn bộ tích hợp.
+This is illustrative assertion pseudocode, not a directly runnable test API. Use Spring Web Flow test support to start flows, signal events, and inspect scopes, alongside mock services to verify invocation counts. Model binding/views and HTML action URLs require HTTP or browser tests to verify end-to-end wiring.
 
-### Test phát hiện on-render ghi đè
+### Test to Catch `on-render` Overwrites
 
-Tạo draft, submit một field, làm validation thất bại rồi assert giá trị đã bind vẫn còn trong model. Đồng thời đếm số lần `newDraft()` được gọi. Nếu method chạy lại mỗi lần render, test sẽ bắt được việc object bị thay thế.
+Create a draft, submit a field, trigger a validation failure, and assert the bound value remains on the model. Also assert how many times `newDraft()` was called. If the method executes on every render, the test catches the object replacement immediately.
 
-### Test tên biến không khớp
+### Test to Catch Mismatched Variable Names
 
-Đưa các tên model vào một bảng kiểm tra trong test hoặc integration fixture: tên `<var>`, `model`, `modelAttribute`, `path` và JavaBean property. Một test render JSP có thể phát hiện lỗi `modelAttribute` trước khi người dùng gặp lỗi ở trình duyệt.
+Maintain a consistency check across your tests or integration fixtures covering `<var>`, `model`, `modelAttribute`, `path`, and JavaBean properties. A JSP rendering test catches `modelAttribute` mismatches before users hit them in the browser.
 
-## 19. Checklist chẩn đoán nhanh
+## 19. Quick Diagnostic Checklist
 
-- [ ] Xác định đúng state và event tại thời điểm dữ liệu mất.
-- [ ] Kiểm tra request có thực sự gửi field đó.
-- [ ] Đối chiếu tên biến `<var>`, thuộc tính `model`, `modelAttribute` và expression.
-- [ ] Đối chiếu `path` với JavaBean property/getter/setter.
-- [ ] Kiểm tra binder whitelist có cho phép property không.
-- [ ] Đọc binding/conversion errors trước khi kết luận scope bị mất.
-- [ ] Chọn scope theo vòng đời: request, view, flow, conversation hoặc storage bền vững.
-- [ ] Kiểm tra `<var>` được khai báo ở root flow hay trong view-state.
-- [ ] Tìm mọi `<set>`, `<evaluate result>`, `on-entry`, `on-render` có thể ghi đè object.
-- [ ] Kiểm tra `bind="false"` và `validate="false"` riêng biệt.
-- [ ] Xác minh form/Ajax dùng `flowExecutionUrl` của execution hiện tại.
-- [ ] Nếu qua subflow, kiểm tra input, end-state output và `currentEvent.attributes`.
-- [ ] Không dựa vào browser Back, cache hoặc session attribute chung để giữ bản nháp.
-- [ ] Có test cho chuyển state, quay lại, validation lỗi, Ajax, nhiều tab và execution hết hạn.
-- [ ] Service kiểm tra lại quyền/dữ liệu và bảo vệ transaction/idempotency khi ghi.
+- [ ] Identify the exact state and event where data disappears.
+- [ ] Verify the request actually transmitted the field.
+- [ ] Cross-check `<var>`, `model`, `modelAttribute`, and expression names.
+- [ ] Cross-check `path` against JavaBean properties/getters/setters.
+- [ ] Verify the binder whitelist permits the property.
+- [ ] Inspect binding/conversion errors before blaming scope loss.
+- [ ] Pick scopes by lifetime: request, view, flow, conversation, or persistent storage.
+- [ ] Check whether `<var>` is declared at the root flow or inside a `view-state`.
+- [ ] Search for any `<set>`, `<evaluate result>`, `on-entry`, or `on-render` that might overwrite the object.
+- [ ] Check `bind="false"` and `validate="false"` independently.
+- [ ] Confirm forms/Ajax use the current execution's `flowExecutionUrl`.
+- [ ] If crossing a subflow, inspect inputs, `end-state` outputs, and `currentEvent.attributes`.
+- [ ] Do not rely on browser Back, cache, or shared session attributes to preserve drafts.
+- [ ] Maintain tests for state transitions, navigating back, validation failures, Ajax, multiple tabs, and expired executions.
+- [ ] Re-check authorization/input in services and guard writes with transactions and idempotency.
 
-**Kết luận:** khi dữ liệu biến mất trong Spring Web Flow, hãy lần theo **request → binding → model → scope → transition → render → execution**. Chọn scope theo vòng đời thật sự của dữ liệu; dùng tên biến/property nhất quán ở XML, Java và view; tránh khởi tạo lại bản nháp trong các hook render; và chỉ chuyển dữ liệu cần thiết qua ranh giới state/subflow. Cách chẩn đoán theo từng điểm như vậy giúp sửa đúng nguyên nhân, đồng thời giữ flow nhiều bước dễ hiểu và dễ kiểm thử.
+**Conclusion:** When data disappears in Spring Web Flow, trace **request → binding → model → scope → transition → render → execution**. Choose scopes based on actual data lifetimes; keep variable and property names consistent across XML, Java, and views; avoid re-creating drafts in render hooks; and pass only necessary data across state/subflow boundaries. Following these checkpoints isolates the exact cause while keeping multi-step flows predictable and easy to test.

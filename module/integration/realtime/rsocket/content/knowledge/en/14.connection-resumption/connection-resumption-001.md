@@ -1,60 +1,60 @@
-# Phân biệt reconnect, retry, resubscribe và resume
+# Distinguishing reconnect, retry, resubscribe, and resume
 
-Trong một ứng dụng realtime, kết nối mạng có thể bị ngắt trong khi client đang chờ một response hoặc nhận một luồng sự kiện. Khi kết nối trở lại, ứng dụng cần quyết định phải tạo phiên mới, gửi lại request, đăng ký lại luồng dữ liệu hay khôi phục chính phiên RSocket cũ.
+In a realtime application, a network connection can drop while the client is waiting for a response or receiving an event stream. When connectivity returns, the application needs to decide whether to create a new session, resend the request, re-register the data stream, or restore the existing RSocket session itself.
 
-Bốn thao tác này có liên quan nhưng giải quyết những vấn đề khác nhau:
+These four operations are related, yet they solve different problems:
 
-- **Reconnect** mở lại kết nối transport. Nếu client tạo một phiên RSocket mới bằng `SETUP`, trạng thái của phiên cũ không tự được khôi phục.
-- **Retry** thực hiện lại một thao tác hoặc request sau khi thất bại.
-- **Resubscribe** đăng ký lại một luồng dữ liệu ở tầng ứng dụng, thường tạo một stream RSocket mới.
-- **Resume** dùng cơ chế của giao thức RSocket để nối lại một phiên đã bị gián đoạn và tiếp tục trao đổi dựa trên trạng thái frame được lưu giữ.
+- **Reconnect** reopens the transport connection. If the client creates a new RSocket session via `SETUP`, the previous session's state is not automatically restored.
+- **Retry** re-executes an operation or request after a failure.
+- **Resubscribe** re-subscribes to a data stream at the application layer, typically creating a new RSocket stream.
+- **Resume** uses the RSocket protocol's mechanism to reattach an interrupted session and continue exchanging frames based on retained frame state.
 
-Phân biệt đúng các khái niệm giúp tránh gửi lặp thao tác ghi, bỏ sót sự kiện hoặc cho rằng một kết nối mới đã tự khôi phục mọi subscription đang chạy.
+Distinguishing these concepts accurately helps avoid sending duplicate write operations, missing events, or assuming that a new connection automatically restores every running subscription.
 
-## 1. Bốn khái niệm giải quyết bốn việc khác nhau
+## 1. Four concepts solving four different tasks
 
-Giả sử client đang theo dõi trạng thái giao hàng của đơn `ORD-1002`. Client đã thiết lập RSocket session, gửi một request lấy trạng thái ban đầu và mở một request-stream để nhận các sự kiện tiếp theo. Nếu Wi-Fi mất kết nối, có thể cần nhiều hành động ở các tầng khác nhau.
+Suppose a client is tracking the delivery status of order `ORD-1002`. The client has established an RSocket session, sent a request to fetch the initial status, and opened a request-stream to receive subsequent events. If Wi-Fi disconnects, multiple actions may be required at different layers.
 
-| Khái niệm | Hành động chính | Tạo stream mới? | Giữ phiên RSocket cũ? | Ví dụ |
+| Concept | Primary action | Creates a new stream? | Keeps the old RSocket session? | Example |
 |---|---|---:|---:|---|
-| Reconnect | Mở lại transport và thiết lập kết nối | Tùy cách kết nối | Không nếu dùng `SETUP` mới; có nếu reconnect để `RESUME` | Kết nối lại server sau khi socket bị đóng |
-| Retry | Gửi lại một thao tác thất bại | Thường có request stream mới | Có thể dùng session hiện tại hoặc session mới | Gửi lại truy vấn trạng thái sau timeout |
-| Resubscribe | Đăng ký lại một luồng ở tầng ứng dụng | Có | Không cần giữ session cũ | Mở lại `orders.events` từ sequence đã xử lý |
-| Resume | Tiếp tục session theo giao thức RSocket | Không tạo lại các tương tác như một phiên mới | Có, nếu server khôi phục được session | Tiếp tục các stream đang hoạt động sau khi transport bị gián đoạn |
+| Reconnect | Reopens the transport and establishes a connection | Depends on how it connects | No if using a new `SETUP`; yes if reconnecting to `RESUME` | Reconnecting to the server after the socket is closed |
+| Retry | Resends a failed operation | Usually has a new request stream | Can use the current session or a new session | Resending a status query after a timeout |
+| Resubscribe | Re-subscribes to a stream at the application layer | Yes | Does not require keeping the old session | Reopening `orders.events` from the last processed sequence |
+| Resume | Continues a session per the RSocket protocol | Does not recreate interactions as a new session | Yes, if the server can restore the session | Continuing active streams after a transport interruption |
 
-Reconnect là thao tác ở tầng kết nối. Retry và resubscribe là quyết định của ứng dụng hoặc reactive pipeline. Resume là khả năng của giao thức và implementation RSocket. Một ứng dụng có thể kết hợp chúng: thử resume trước; nếu server từ chối resume, tạo session mới rồi resubscribe các luồng cần thiết và retry những request còn an toàn.
+Reconnect is an operation at the connection layer. Retry and resubscribe are decisions made by the application or reactive pipeline. Resume is a capability of the RSocket protocol and implementation. An application can combine them: attempt resume first; if the server rejects resume, create a new session, then resubscribe to the required streams and retry any requests that are safe to repeat.
 
-## 2. Reconnect: mở lại kết nối transport
+## 2. Reconnect: reopening the transport connection
 
-Reconnect có nghĩa là client thiết lập lại kết nối mạng tới server sau khi kết nối trước đó bị đóng hoặc không còn sử dụng được. Với RSocket, cần phân biệt hai kết quả có thể xảy ra sau khi transport được mở lại.
+Reconnect means the client re-establishes a network connection to the server after the previous connection closed or became unusable. With RSocket, it is important to distinguish two possible outcomes after the transport is reopened.
 
-**Tạo một phiên RSocket mới:** client kết nối TCP hoặc WebSocket rồi gửi `SETUP`. Server tạo session mới. Các stream, demand, request đang chờ và trạng thái nội bộ của session trước không tự xuất hiện trong session mới. Ứng dụng phải chủ động khởi tạo lại các thao tác cần thiết.
+**Creating a new RSocket session:** the client connects over TCP or WebSocket and sends `SETUP`. The server creates a new session. Streams, demand, pending requests, and internal state from the previous session do not automatically appear in the new session. The application must actively re-initialize any necessary operations.
 
-**Mở transport để resume phiên cũ:** client tạo một kết nối transport mới nhưng dùng frame `RESUME` để yêu cầu server gắn kết nối đó với session đã tồn tại. Đây vẫn là một lần reconnect ở tầng transport, nhưng kết quả là tiếp tục session cũ thay vì tạo session mới bằng `SETUP`.
+**Opening a transport to resume the old session:** the client creates a new transport connection but sends a `RESUME` frame to ask the server to attach that connection to an existing session. This is still a reconnect at the transport layer, but the result is continuing the old session instead of creating a new one with `SETUP`.
 
 ```mermaid
 flowchart TD
-    A[Transport bị ngắt] --> B[Client mở transport mới]
-    B --> C{Có dùng RSocket resume?}
-    C -->|Không| D[Gửi SETUP]
-    D --> E[Session mới]
-    E --> F[Ứng dụng khởi tạo lại request và subscription]
-    C -->|Có| G[Gửi RESUME]
-    G --> H{Server còn trạng thái session?}
-    H -->|Có| I[RESUME_OK và tiếp tục session cũ]
-    H -->|Không| J[Resume bị từ chối]
+    A[Transport interrupted] --> B[Client opens new transport]
+    B --> C{Use RSocket resume?}
+    C -->|No| D[Send SETUP]
+    D --> E[New session]
+    E --> F[Application re-initializes requests and subscriptions]
+    C -->|Yes| G[Send RESUME]
+    G --> H{Server still holds session state?}
+    H -->|Yes| I[RESUME_OK and continue old session]
+    H -->|No| J[Resume rejected]
     J --> E
 ```
 
-Reconnect không tự nói lên rằng request trước đã được server xử lý hay chưa. Nếu kết nối bị mất ngay sau khi client gửi lệnh thanh toán, server có thể đã xử lý lệnh nhưng response chưa tới client. Tạo kết nối mới không giải quyết được sự không chắc chắn này; ứng dụng cần truy vấn trạng thái hoặc dùng idempotency key trước khi gửi lại thao tác có tác dụng phụ.
+Reconnect by itself does not indicate whether the previous request was already processed by the server. If the connection drops right after the client sends a payment command, the server may have processed the command while the response never reached the client. Creating a new connection does not resolve this uncertainty; the application needs to query the status or use an idempotency key before resending an operation with side effects.
 
-## 3. Retry: thực hiện lại request
+## 3. Retry: re-executing a request
 
-Retry là gửi lại một thao tác khi lần thực hiện trước kết thúc bằng lỗi hoặc timeout. Trong RSocket, mỗi lần retry request thường tạo một tương tác mới với stream ID mới. Retry có thể xảy ra trên session đang hoạt động hoặc sau khi client đã reconnect.
+Retry means resending an operation when the previous attempt ended in an error or timeout. In RSocket, each request retry typically creates a new interaction with a new stream ID. Retry can happen on the active session or after the client has reconnected.
 
-Retry phù hợp với những thao tác có thể thực hiện lặp an toàn, chẳng hạn truy vấn trạng thái đơn hàng. Với thao tác ghi, cần xác định rõ tính idempotent hoặc dùng một khóa idempotency do client tạo và server lưu để nhận diện lần gửi trùng.
+Retry is suitable for operations that can be safely repeated, such as querying order status. For write operations, you must clearly establish idempotency or use a client-generated and server-stored idempotency key to detect duplicate submissions.
 
-Ví dụ dùng Reactor để retry một request-response khi gặp lỗi tạm thời:
+Example using Reactor to retry a request-response on transient errors:
 
 ```java
 import java.time.Duration;
@@ -72,30 +72,30 @@ Mono<OrderStatus> status = Mono.defer(() ->
     );
 ```
 
-`isTransientFailure` là hàm phân loại lỗi do ứng dụng định nghĩa. Ví dụ, có thể cho phép retry một số lỗi transport tạm thời, nhưng không retry lỗi validation, lỗi phân quyền hoặc lỗi nghiệp vụ không thể tự hết. `Mono.defer` tạo publisher request khi có subscription; mỗi lần retry sẽ đăng ký lại publisher và phát request mới.
+`isTransientFailure` is an application-defined error classifier function. For example, it may allow retrying certain transient transport errors, while not retrying validation errors, authorization errors, or business errors that cannot resolve on their own. `Mono.defer` creates the request publisher upon subscription; each retry re-subscribes to the publisher and issues a new request.
 
-Backoff làm khoảng chờ tăng dần giữa các lần thử. Có thể thêm jitter để nhiều client không đồng loạt gửi lại request cùng lúc. Luôn giới hạn số lần retry và đặt timeout tổng thể cho thao tác. Retry vô hạn có thể làm tăng tải đúng lúc server đang gặp sự cố.
+Backoff progressively increases the wait interval between attempts. Jitter can be added so multiple clients do not resend requests simultaneously. Always cap the retry count and set an overall timeout for the operation. Unbounded retries can increase load precisely when the server is experiencing an outage.
 
-### Timeout không chứng minh request chưa được xử lý
+### A timeout does not prove the request was not processed
 
-Khi client timeout, có hai khả năng: server chưa nhận hoặc chưa xử lý request; hoặc server đã xử lý xong nhưng response bị trễ hay thất lạc do kết nối bị ngắt. Nếu client gửi lại một thao tác không idempotent, nghiệp vụ có thể xảy ra hai lần.
+When a client times out, there are two possibilities: either the server never received or has not yet processed the request; or the server finished processing it, but the response was delayed or lost due to a dropped connection. If the client resends a non-idempotent operation, the business action may happen twice.
 
-Với thao tác ghi, một hợp đồng idempotency thường có các bước:
+For write operations, an idempotency contract typically involves these steps:
 
-1. Client tạo `idempotencyKey` duy nhất cho ý định nghiệp vụ.
-2. Client gửi key cùng request.
-3. Server lưu key và kết quả xử lý một cách nhất quán với thao tác nghiệp vụ.
-4. Nếu nhận lại cùng key, server trả kết quả đã lưu hoặc trạng thái hiện tại thay vì thực hiện tác dụng phụ lần nữa.
+1. The client generates a unique `idempotencyKey` for the business intent.
+2. The client sends the key along with the request.
+3. The server persists the key and processing result consistently with the business operation.
+4. If the same key is received again, the server returns the stored result or current status instead of performing the side effect a second time.
 
-Retry là chính sách ở tầng ứng dụng. RSocket không tự bảo đảm request được thực hiện đúng một lần chỉ vì client dùng resume hoặc reconnect.
+Retry is an application-layer policy. RSocket does not automatically guarantee a request is executed exactly once simply because the client uses resume or reconnect.
 
-## 4. Resubscribe: đăng ký lại một luồng dữ liệu
+## 4. Resubscribe: re-registering a data stream
 
-Resubscribe xảy ra khi client đăng ký lại một publisher hoặc route stream sau khi subscription trước đã kết thúc. Với RSocket, client thường gửi một request-stream mới, do đó server tạo một stream mới. Resubscribe không tự khôi phục stream ID, demand hay vị trí dữ liệu của subscription cũ.
+Resubscribe occurs when the client re-subscribes to a publisher or stream route after the previous subscription has terminated. With RSocket, the client typically sends a new request-stream, so the server creates a new stream. Resubscribe does not automatically restore the stream ID, demand, or data position of the old subscription.
 
-Nếu server chỉ phát dữ liệu mới kể từ lúc đăng ký, client có thể bỏ lỡ những sự kiện phát sinh trong thời gian mất kết nối. Nếu server phát lại toàn bộ lịch sử, client có thể nhận trùng các sự kiện đã xử lý. Để tránh mất hoặc xử lý trùng, hợp đồng stream nên có sequence number, offset hoặc cursor.
+If the server only emits new data from the moment of subscription, the client may miss events that occurred during the disconnection. If the server replays the entire history, the client may receive duplicate events it has already processed. To avoid losing or double-processing events, the stream contract should include a sequence number, offset, or cursor.
 
-Ví dụ request đăng ký lại từ sequence cuối cùng đã xử lý:
+Example request to resubscribe from the last processed sequence:
 
 ```java
 public record EventsRequest(String orderId, long afterSequence) {
@@ -105,7 +105,7 @@ public record OrderEvent(long sequence, String status) {
 }
 ```
 
-Client có thể mở stream mới với cursor đã lưu:
+The client can open a new stream with the saved cursor:
 
 ```java
 Flux<OrderEvent> subscribeFrom(long lastProcessedSequence) {
@@ -115,77 +115,77 @@ Flux<OrderEvent> subscribeFrom(long lastProcessedSequence) {
 }
 ```
 
-Server cần thực hiện đúng hợp đồng `afterSequence`: chỉ phát các sự kiện có sequence lớn hơn cursor, theo thứ tự xác định, và phải giữ lịch sử đủ lâu để đáp ứng yêu cầu. Nếu cursor đã quá cũ, server cần trả lỗi hoặc yêu cầu client thực hiện đồng bộ trạng thái đầy đủ trước khi đăng ký tiếp.
+The server must honor the `afterSequence` contract: emit only events with a sequence greater than the cursor, in a deterministic order, and retain history long enough to satisfy requests. If the cursor is too old, the server needs to return an error or instruct the client to perform a full state synchronization before continuing to subscribe.
 
-Trong hệ thống thực, cursor cuối cùng đã xử lý nên được lưu bền vững. Chỉ cập nhật cursor sau khi xử lý nghiệp vụ thành công. Nếu cập nhật cursor trước khi ghi nhận kết quả xử lý, sự cố có thể khiến client bỏ qua một sự kiện chưa được áp dụng. Nếu xử lý xong nhưng chưa lưu cursor, sự kiện có thể được phát lại; handler nên idempotent hoặc có cơ chế chống trùng.
+In a real system, the last processed cursor should be persisted durably. Only update the cursor after business processing succeeds. Updating the cursor before recording the processing result can cause a failure to skip an unapplied event. Conversely, if processing completes before saving the cursor, the event may be redelivered; the handler should be idempotent or have deduplication in place.
 
-Resubscribe hữu ích khi ứng dụng có thể khôi phục luồng từ nguồn dữ liệu nghiệp vụ như event log, database hoặc message broker. Nó là lựa chọn phù hợp ngay cả khi implementation RSocket không hỗ trợ resume, hoặc khi ứng dụng muốn khôi phục trên một session RSocket hoàn toàn mới.
+Resubscribe is useful when the application can recover the stream from a business data source such as an event log, database, or message broker. It is a viable option even when the RSocket implementation does not support resume, or when the application wants to recover over a completely new RSocket session.
 
-## 5. Resume: khôi phục session theo giao thức RSocket
+## 5. Resume: restoring a session via the RSocket protocol
 
-RSocket resume cho phép client tiếp tục một session đã được thiết lập trước đó sau khi transport bị gián đoạn. Thay vì gửi `SETUP` để tạo session mới, client mở một transport mới và gửi frame `RESUME` với thông tin nhận diện session cùng vị trí frame mà hai bên đã trao đổi. Server kiểm tra xem session và dữ liệu cần thiết còn được giữ hay không.
+RSocket resume allows a client to continue a previously established session after a transport interruption. Instead of sending `SETUP` to create a new session, the client opens a new transport and sends a `RESUME` frame containing session identification information along with the frame positions exchanged by both sides. The server checks whether the session and required data are still retained.
 
-Nếu server chấp nhận, nó gửi `RESUME_OK`. Hai bên tiếp tục trên session cũ và có thể trao đổi lại các frame chưa được xác nhận theo cơ chế resume của giao thức. Những stream đang hoạt động có thể tiếp tục mà không cần ứng dụng tạo lại từng request-stream như khi bắt đầu session mới.
+If the server accepts, it sends `RESUME_OK`. Both sides continue on the old session and can re-exchange unacknowledged frames according to the protocol's resume mechanism. Active streams can continue without the application having to recreate each request-stream as it would when starting a new session.
 
 ```mermaid
 sequenceDiagram
     participant C as RSocket Client
     participant S as RSocket Server
-    C->>S: SETUP (resume được bật, token)
-    Note over C,S: Session và trạng thái frame được lưu
+    C->>S: SETUP (resume enabled, token)
+    Note over C,S: Session and frame state are stored
     C->>S: REQUEST_STREAM (Stream 1)
     S-->>C: PAYLOAD (Stream 1)
-    Note over C,S: Transport bị ngắt
-    C->>S: Mở transport mới
-    C->>S: RESUME (token và vị trí frame)
-    alt Session còn được giữ
+    Note over C,S: Transport interrupted
+    C->>S: Open new transport
+    C->>S: RESUME (token and frame positions)
+    alt Session still retained
         S-->>C: RESUME_OK
-        Note over C,S: Tiếp tục session cũ và phát lại frame còn thiếu
-        S-->>C: PAYLOAD tiếp theo (Stream 1)
-    else Session không còn hợp lệ
+        Note over C,S: Continue old session and replay missing frames
+        S-->>C: Next PAYLOAD (Stream 1)
+    else Session no longer valid
         S-->>C: ERROR REJECTED_RESUME
-        Note over C,S: Ứng dụng cần tạo session mới và phục hồi ở tầng ứng dụng
+        Note over C,S: Application must create a new session and recover at the application layer
     end
 ```
 
-Resume cần sự hỗ trợ của cả client và server. Trong quá trình setup ban đầu, client bật khả năng resume và cung cấp resume token. Implementation phải lưu trạng thái phiên và các frame cần thiết để có thể phát lại sau khi kết nối được khôi phục. Khi transport mất, client giữ token và trạng thái vị trí frame; sau đó gửi `RESUME` trên transport mới.
+Resume requires support from both the client and the server. During initial setup, the client enables resume capability and provides a resume token. The implementation must retain session state and the necessary frames so they can be replayed after connectivity is restored. When the transport drops, the client keeps the token and frame position state; it then sends `RESUME` over the new transport.
 
-Resume là cơ chế ở tầng giao thức, không phải cách phát lại toàn bộ lịch sử nghiệp vụ. Nó có thể khôi phục việc truyền các frame còn nằm trong vùng lưu trữ của session, nhưng không thay thế event store, database hay chính sách xử lý trùng của ứng dụng. Nếu server đã loại bỏ trạng thái phiên hoặc buffer không còn đủ dữ liệu để tiếp tục, resume có thể bị từ chối.
+Resume is a protocol-layer mechanism, not a way to replay full business history. It can recover the transmission of frames still present in the session's storage area, but it does not replace an event store, database, or the application's deduplication policy. If the server has already evicted the session state or the buffer no longer holds enough data to continue, resume may be rejected.
 
-## 6. Điều kiện và giới hạn của resume
+## 6. Conditions and limitations of resume
 
-Để resume hoạt động, hệ thống cần đáp ứng các điều kiện sau:
+For resume to work, the system must satisfy the following conditions:
 
-- Client và server đều hỗ trợ RSocket resume và đã bật cấu hình tương ứng.
-- Resume token nhận diện đúng session cũ và được bảo vệ khỏi bị lộ hoặc sử dụng sai mục đích.
-- Server giữ trạng thái session, vị trí frame và dữ liệu replay trong khoảng thời gian cần thiết.
-- Kết nối mới tới đúng server hoặc cụm server có thể truy cập trạng thái session đó.
-- Thời gian gián đoạn không vượt quá thời gian lưu session và buffer của implementation.
+- Both client and server support RSocket resume and have the corresponding configuration enabled.
+- The resume token accurately identifies the old session and is protected against exposure or misuse.
+- The server retains session state, frame positions, and replay data for the required duration.
+- The new connection reaches the right server or a server cluster that can access that session state.
+- The interruption duration does not exceed the implementation's session retention window and buffer capacity.
 
-Trong môi trường nhiều instance, cần bảo đảm request resume được định tuyến tới node có trạng thái session hoặc trạng thái đó được chia sẻ theo cơ chế mà implementation hỗ trợ. Nếu load balancer chuyển client sang một node khác không có session cũ, resume có thể bị từ chối dù transport mới vẫn mở bình thường.
+In a multi-instance environment, you must ensure that the resume request is routed to the node holding the session state, or that the state is shared using a mechanism supported by the implementation. If a load balancer routes the client to a different node that lacks the old session, resume may be rejected even though the new transport opens normally.
 
-Resume cũng có chi phí bộ nhớ và lưu trữ. Buffer càng lớn hoặc thời gian giữ session càng dài thì khả năng chịu gián đoạn có thể tăng, nhưng tài nguyên dành cho mỗi kết nối cũng tăng. Cần đặt giới hạn cho số session, kích thước buffer và thời gian giữ trạng thái, rồi kiểm thử dưới tải thực tế.
+Resume also incurs memory and storage overhead. Larger buffers or longer session retention windows can improve tolerance to interruptions, but they also increase the resources required per connection. You should set limits on session count, buffer size, and state retention time, and test under realistic load.
 
-Resume không bảo đảm exactly-once cho tác dụng phụ nghiệp vụ. Frame có thể được truyền lại khi hai bên chưa thống nhất được vị trí đã nhận. Ứng dụng vẫn phải thiết kế handler idempotent, correlation ID hoặc sequence number cho các thao tác có tác dụng phụ.
+Resume does not guarantee exactly-once execution for business side effects. Frames can be retransmitted when the two sides have not yet agreed on the received position. The application must still design idempotent handlers, correlation IDs, or sequence numbers for operations with side effects.
 
-Nếu server từ chối resume, ví dụ trả mã `REJECTED_RESUME`, client cần chuyển sang quy trình phục hồi ở tầng ứng dụng: tạo session mới bằng `SETUP`, resubscribe các stream từ cursor bền vững và chỉ retry các request an toàn.
+If the server rejects resume—for example by returning `REJECTED_RESUME`—the client must fall back to application-layer recovery: create a new session via `SETUP`, resubscribe to streams from a durable cursor, and retry only safe requests.
 
-## 7. Kết hợp resume, reconnect, retry và resubscribe
+## 7. Combining resume, reconnect, retry, and resubscribe
 
-Một chiến lược phục hồi thường có nhiều bước. Ví dụ client đang theo dõi đơn hàng và có một truy vấn chưa nhận được response khi mạng bị mất:
+A recovery strategy often involves multiple steps. For example, suppose a client is tracking an order and has a pending query whose response has not arrived when the network drops:
 
-1. Phát hiện transport đã đóng hoặc không còn phản hồi.
-2. Thử mở transport mới và resume session cũ nếu tính năng này đã được cấu hình.
-3. Nếu `RESUME_OK`, tiếp tục session và các stream được giao thức khôi phục. Kiểm tra kết quả của request đang chờ trước khi tự gửi lại.
-4. Nếu resume bị từ chối hoặc không được hỗ trợ, thiết lập session mới bằng `SETUP`.
-5. Resubscribe luồng sự kiện từ sequence cuối cùng đã xử lý thành công.
-6. Retry request còn cần thiết, sau khi xác định thao tác an toàn và có idempotency phù hợp.
+1. Detect that the transport has closed or become unresponsive.
+2. Attempt to open a new transport and resume the old session if this feature is configured.
+3. If `RESUME_OK`, continue the session and the protocol-restored streams. Check the outcome of the pending request before resending it on your own.
+4. If resume is rejected or unsupported, establish a new session via `SETUP`.
+5. Resubscribe to the event stream from the last successfully processed sequence.
+6. Retry any requests that are still needed, after verifying that the operation is safe and has proper idempotency.
 
-Không phải ứng dụng nào cũng cần đủ bốn cơ chế. Một client chỉ truy vấn dữ liệu ngắn hạn có thể chỉ cần reconnect và retry có giới hạn. Một dashboard nhận sự kiện liên tục có thể dùng reconnect cộng resubscribe với cursor. Một phiên tương tác lâu dài cần duy trì nhiều stream đang chạy có thể hưởng lợi từ resume nếu hạ tầng và implementation hỗ trợ.
+Not every application needs all four mechanisms. A client performing only short-lived data queries may just need reconnect and bounded retry. A dashboard receiving continuous events can use reconnect plus cursor-based resubscribe. A long-lived interactive session maintaining multiple running streams can benefit from resume if the infrastructure and implementation support it.
 
-## 8. Ví dụ resubscribe có cursor với Reactor
+## 8. Cursor-based resubscribe example with Reactor
 
-Ví dụ sau minh họa cách ứng dụng đăng ký lại một luồng sự kiện từ sequence cuối cùng đã xử lý. `lastProcessedSequence` trong ví dụ là biến trong bộ nhớ để minh họa; ứng dụng thực tế nên lưu cursor bền vững cùng với kết quả xử lý.
+The following example illustrates how an application resubscribes to an event stream from the last processed sequence. `lastProcessedSequence` in this example is an in-memory variable for illustration; a real application should persist the cursor durably alongside the processing result.
 
 ```java
 import java.time.Duration;
@@ -213,44 +213,44 @@ Mono<Void> consumeEvents = Flux.defer(() ->
     );
 ```
 
-`process(event)` là hàm reactive của ứng dụng và chỉ hoàn tất khi sự kiện đã được xử lý thành công. `concatMap` xử lý tuần tự để cursor không vượt trước một sự kiện chưa hoàn tất. Khi lỗi tạm thời làm publisher kết thúc, `retryWhen` đăng ký lại pipeline; `Flux.defer` đọc cursor mới nhất và tạo request-stream mới từ vị trí đó.
+`process(event)` is an application reactive function that completes only when the event has been processed successfully. `concatMap` processes sequentially so the cursor never advances ahead of an incomplete event. When a transient error terminates the publisher, `retryWhen` re-subscribes to the pipeline; `Flux.defer` reads the latest cursor and creates a new request-stream from that position.
 
-Để dùng trong production, cần lưu cursor bền vững sau khi xử lý sự kiện trong một giao dịch hoặc cơ chế nhất quán tương đương. Nếu tác dụng phụ và cursor không thể commit nguyên tử, handler phải chấp nhận khả năng sự kiện được phát lại và xử lý idempotent. Cũng cần xử lý trường hợp server không còn lịch sử tại cursor được yêu cầu.
+For production use, persist the cursor after event processing within a transaction or an equivalent consistency mechanism. If side effects and the cursor cannot be committed atomically, the handler must tolerate redelivered events and process them idempotently. You also need to handle the case where the server no longer retains history at the requested cursor.
 
-## 9. So sánh theo tình huống thực tế
+## 9. Comparison by real-world scenario
 
-| Tình huống | Cơ chế phù hợp | Lý do |
+| Scenario | Suitable mechanism | Reason |
 |---|---|---|
-| Một request-response đọc trạng thái thất bại vì lỗi mạng tạm thời | Retry, có thể cần reconnect trước | Thực hiện lại truy vấn nếu thao tác an toàn |
-| Một request tạo thanh toán timeout | Tra cứu trạng thái và idempotency trước khi retry | Không biết server đã xử lý lần đầu hay chưa |
-| Một subscription bị đóng khi session mới được tạo | Resubscribe | Tạo stream mới và phục hồi từ cursor nghiệp vụ |
-| Mạng chập chờn trong khi nhiều stream đang hoạt động | Resume nếu hai bên hỗ trợ | Tiếp tục session và trạng thái frame cũ |
-| Resume bị từ chối do session hết hạn | Reconnect bằng SETUP rồi resubscribe | Session cũ không còn khả năng khôi phục |
-| Client khởi động lại sau nhiều giờ | Reconnect và resubscribe từ cursor bền vững | Resume session có thể đã hết thời gian lưu |
+| A read-status request-response fails due to a transient network error | Retry, possibly after reconnecting first | Repeat the query if the operation is safe |
+| A payment-creation request times out | Look up status and use idempotency before retrying | Unknown whether the server processed the first attempt |
+| A subscription is closed when a new session is created | Resubscribe | Create a new stream and recover from the business cursor |
+| Intermittent network while multiple streams are active | Resume if supported by both sides | Continue the old session and frame state |
+| Resume is rejected because the session expired | Reconnect with `SETUP` then resubscribe | The old session can no longer be restored |
+| Client restarts after several hours | Reconnect and resubscribe from durable cursor | The resume session retention period has likely expired |
 
-## 10. Kiểm thử và quan sát khả năng phục hồi
+## 10. Testing and observing recovery capabilities
 
-Không nên chỉ kiểm thử trường hợp server tắt rồi bật lại. Cần kiểm tra các điểm ngắt khác nhau vì chúng có thể tạo ra trạng thái không chắc chắn khác nhau.
+Do not test only the case where the server is shut down and restarted. You need to test different interruption points because they produce different states of uncertainty.
 
-Các kịch bản nên có:
+Scenarios to include:
 
-- **Mất transport trước khi request được gửi:** client reconnect; request chưa gửi có thể được phát sau khi session sẵn sàng.
-- **Mất transport sau khi server nhận request nhưng trước khi response tới client:** kiểm tra khả năng xử lý request đã hoàn tất nhưng response bị mất; retry phải an toàn.
-- **Mất transport giữa một request-stream:** nếu resume thành công, kiểm tra stream tiếp tục; nếu tạo session mới, kiểm tra resubscribe từ cursor không mất hoặc xử lý trùng dữ liệu ngoài hợp đồng.
-- **Resume token không hợp lệ hoặc session hết hạn:** xác nhận server từ chối resume và client chuyển sang setup mới.
-- **Node server thay đổi sau reconnect:** kiểm tra load balancer có định tuyến tới nơi lưu session hoặc resume bị từ chối có kiểm soát.
-- **Nhiều client cùng reconnect:** xác nhận backoff và jitter tránh tạo đợt tải đột biến.
+- **Transport lost before the request is sent:** client reconnects; unsent requests can be dispatched once the session is ready.
+- **Transport lost after the server receives the request but before the response reaches the client:** verify handling of an already-completed request whose response was lost; retry must be safe.
+- **Transport lost mid-request-stream:** if resume succeeds, verify the stream continues; if a new session is created, verify cursor-based resubscribe neither drops nor duplicates data outside the contract.
+- **Invalid resume token or expired session:** confirm the server rejects resume and the client transitions to a new setup.
+- **Server node changes after reconnect:** verify whether the load balancer routes to the node holding the session or whether resume is rejected in a controlled manner.
+- **Multiple clients reconnecting simultaneously:** confirm backoff and jitter prevent traffic spikes.
 
-Nên ghi nhận các chỉ số như số lần reconnect, số lần retry theo route, số lần resubscribe, số lần resume thành công/thất bại, thời gian phục hồi, số frame replay và số sự kiện trùng hoặc bị bỏ lỡ theo cursor. Những số liệu này giúp phân biệt lỗi transport với lỗi hợp đồng dữ liệu và lỗi xử lý nghiệp vụ.
+Record metrics such as reconnect count, retry count per route, resubscribe count, resume success/failure counts, recovery duration, replayed frame count, and duplicate or missed events per cursor. These figures help distinguish transport failures from data-contract bugs and business-processing errors.
 
-## 11. Quy tắc chọn cơ chế
+## 11. Rules for choosing a mechanism
 
-Khi thiết kế phục hồi, hãy lần lượt trả lời các câu hỏi:
+When designing recovery, answer these questions in order:
 
-1. Kết nối transport còn dùng được không? Nếu không, cần reconnect.
-2. Có thể tiếp tục đúng session cũ không? Nếu resume được hỗ trợ và trạng thái còn lưu, thử resume.
-3. Request nào cần thực hiện lại? Chỉ retry khi thao tác an toàn hoặc có idempotency.
-4. Stream nào cần đăng ký lại? Resubscribe từ cursor đã xử lý bền vững.
-5. Nếu không thể resume, dữ liệu nghiệp vụ có nguồn replay không? Nếu không, cần đồng bộ snapshot mới trước khi tiếp tục nhận sự kiện.
+1. Is the transport connection still usable? If not, you need to reconnect.
+2. Can you continue the exact old session? If resume is supported and state is still retained, try resume.
+3. Which requests need to be re-executed? Retry only when the operation is safe or idempotent.
+4. Which streams need to be re-registered? Resubscribe from a durably processed cursor.
+5. If resume is impossible, does the business data have a replay source? If not, synchronize a fresh snapshot before continuing to receive events.
 
-Reconnect khôi phục đường truyền. Retry lặp lại một thao tác. Resubscribe tạo lại một đăng ký stream ở tầng ứng dụng. Resume tiếp tục session RSocket cũ bằng trạng thái giao thức được lưu giữ. Kết hợp đúng các cơ chế này giúp ứng dụng phục hồi có kiểm soát khi mạng không ổn định.
+Reconnect restores the communication link. Retry repeats an operation. Resubscribe recreates a stream subscription at the application layer. Resume continues the old RSocket session using retained protocol state. Combining these mechanisms properly helps the application recover in a controlled manner when the network is unstable.

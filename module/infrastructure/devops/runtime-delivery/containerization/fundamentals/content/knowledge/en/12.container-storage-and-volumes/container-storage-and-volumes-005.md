@@ -1,51 +1,51 @@
-# Bind mount thư mục host và lựa chọn đường dẫn an toàn
+# Bind Mounting Host Directories and Choosing Safe Paths
 
-Bind mount cho phép gắn một file hoặc thư mục có sẵn trên máy host vào một đường dẫn bên trong container. Ứng dụng trong container đọc và ghi trực tiếp trên dữ liệu ở đường dẫn nguồn của host, vì vậy thay đổi có thể xuất hiện ngay ở cả hai phía. Cơ chế này hữu ích khi phát triển ứng dụng, chia sẻ cấu hình, truy cập dữ liệu đầu vào hoặc ghi kết quả ra thư mục host. Tuy nhiên, bind mount cũng trao cho container quyền truy cập vào một phần filesystem của host; chọn sai đường dẫn hoặc cấp quyền ghi quá rộng có thể làm hỏng dữ liệu hoặc lộ thông tin nhạy cảm.
+Bind mounts allow you to attach an existing file or directory on the host machine to a path inside a container. The application in the container reads and writes directly against the data at the host's source path, so changes can appear immediately on both sides. This mechanism is useful during application development, sharing configuration, accessing input data, or writing results to a host directory. However, bind mounts also grant the container access to a portion of the host filesystem; choosing the wrong path or granting overly broad write permissions can corrupt data or expose sensitive information.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này giải thích cách bind mount hoạt động, cách chọn source path an toàn, cách phân biệt cú pháp --mount và -v, quản lý quyền truy cập, cấu hình Docker Compose và xử lý khác biệt giữa Docker Engine, Docker Desktop cùng remote daemon.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, as well as managing networking, storage, resources, security, and deployment lifecycles. This lesson explains how bind mounts work, how to choose safe source paths, how to distinguish `--mount` and `-v` syntax, manage permissions, configure Docker Compose, and handle differences across Docker Engine, Docker Desktop, and remote daemons.
 
-## 1. Bind mount là gì?
+## 1. What is a bind mount?
 
-Bind mount gắn một đường dẫn cụ thể trên host vào một đường dẫn trong container. Đường dẫn host được gọi là **source**, còn đường dẫn bên trong container là **target** hoặc **destination**.
+A bind mount attaches a specific path on the host to a path inside the container. The host path is called the **source**, and the path inside the container is called the **target** or **destination**.
 
 ~~~text
-Máy host
+Host machine
 +-------------------------------------+
 | /srv/app-data                       |
-|   uploads/                           |
-|   reports/                           |
-|   config.yml                         |
+|   uploads/                          |
+|   reports/                          |
+|   config.yml                        |
 +------------------|------------------+
                    |
                    | bind mount
                    v
 Container
 +-------------------------------------+
-| /app/data                            |
-|   uploads/                           |
-|   reports/                           |
-|   config.yml                         |
-|                                      |
-| Ứng dụng đọc/ghi tại /app/data       |
+| /app/data                           |
+|   uploads/                          |
+|   reports/                          |
+|   config.yml                        |
+|                                     |
+| Application reads/writes /app/data  |
 +-------------------------------------+
 ~~~
 
-Ví dụ, thư mục /srv/app-data trên host được gắn vào /app/data trong container. Khi ứng dụng tạo file /app/data/result.json, file thực tế xuất hiện tại /srv/app-data/result.json trên host.
+For example, the `/srv/app-data` directory on the host is attached to `/app/data` inside the container. When the application creates `/app/data/result.json`, the file actually appears at `/srv/app-data/result.json` on the host.
 
-Đặc điểm của bind mount:
+Characteristics of a bind mount:
 
-- Source là đường dẫn cụ thể trên filesystem của host.
-- Dữ liệu không được sao chép vào writable layer của container.
-- Thay đổi từ host và container được phản ánh trên cùng dữ liệu.
-- Dữ liệu ở source vẫn tồn tại khi container bị xóa.
-- Container có thể sửa hoặc xóa dữ liệu host nếu mount có quyền ghi và user trong container được host filesystem cho phép.
-- Mount có thể là read-write hoặc read-only.
+- The source is a specific path on the host filesystem.
+- Data is not copied into the container's writable layer.
+- Changes from the host and container are reflected on the same data.
+- Data at the source persists when the container is removed.
+- The container can modify or delete host data if the mount is writable and the container user is permitted by the host filesystem.
+- The mount can be read-write or read-only.
 
-Bind mount khác với Docker volume. Volume được Docker quản lý trong vùng lưu trữ của Docker và có vòng đời độc lập với một đường dẫn dự án cụ thể. Bind mount phù hợp khi cần truy cập trực tiếp một thư mục hoặc file đã tồn tại trên host, chẳng hạn source code, cấu hình hoặc dữ liệu trao đổi với công cụ bên ngoài.
+A bind mount differs from a Docker volume. Volumes are managed by Docker within Docker's storage area and have a lifecycle independent of a specific project path. Bind mounts are suitable when you need direct access to an existing directory or file on the host, such as source code, configuration, or data exchanged with external tools.
 
-## 2. Phân biệt source path và target path
+## 2. Distinguishing source path and target path
 
-Trong lệnh Docker, thứ tự của hai đường dẫn rất quan trọng:
+In a Docker command, the order of the two paths is very important:
 
 ~~~bash
 docker run --rm \
@@ -54,23 +54,23 @@ docker run --rm \
   ls -la /app/data
 ~~~
 
-- **source=/srv/app-data** là đường dẫn trên host mà Docker daemon có thể truy cập.
-- **target=/app/data** là đường dẫn bên trong container.
-- **type=bind** yêu cầu Docker gắn trực tiếp source path vào target path.
+- **source=/srv/app-data** is the path on the host accessible to the Docker daemon.
+- **target=/app/data** is the path inside the container.
+- **type=bind** instructs Docker to attach the source path directly to the target path.
 
-Target thường là đường dẫn tuyệt đối trong container. Chọn target theo cấu trúc ứng dụng, ví dụ /app/data cho dữ liệu, /app/config cho cấu hình hoặc /workspace cho source code.
+The target is typically an absolute path inside the container. Choose the target according to the application's structure, such as `/app/data` for data, `/app/config` for configuration, or `/workspace` for source code.
 
-Không nên dùng cùng một thư mục host cho nhiều loại dữ liệu không liên quan. Tách riêng thư mục cấu hình, dữ liệu đầu vào, kết quả và log giúp giới hạn quyền truy cập và giảm nguy cơ một tiến trình ghi nhầm vào dữ liệu khác.
+Do not use the same host directory for multiple unrelated types of data. Separating configuration, input data, output results, and logs helps limit access permissions and reduces the risk of one process accidentally overwriting another's data.
 
-## 3. Dùng --mount để khai báo bind mount rõ ràng
+## 3. Using --mount to declare bind mounts explicitly
 
-Docker hỗ trợ cú pháp mount tường minh:
+Docker supports explicit mount syntax:
 
 ~~~text
 --mount type=bind,source=HOST_PATH,target=CONTAINER_PATH
 ~~~
 
-Ví dụ gắn thư mục dữ liệu:
+Example attaching a data directory:
 
 ~~~bash
 docker run --rm \
@@ -78,7 +78,7 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Gắn thư mục cấu hình chỉ đọc:
+Attaching a configuration directory read-only:
 
 ~~~bash
 docker run --rm \
@@ -86,7 +86,7 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Gắn một file cấu hình:
+Attaching a single configuration file:
 
 ~~~bash
 docker run --rm \
@@ -94,24 +94,24 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Ưu điểm của --mount:
+Advantages of `--mount`:
 
-- Chỉ rõ loại mount, source và target.
-- Dễ đọc khi lệnh có nhiều tùy chọn.
-- Báo lỗi nếu source path không tồn tại, giúp phát hiện lỗi đường dẫn sớm.
-- Có thể khai báo thuộc tính như readonly và bind propagation.
+- Explicitly states mount type, source, and target.
+- Easy to read when commands have many options.
+- Fails with an error if the source path does not exist, catching path mistakes early.
+- Can declare attributes such as `readonly` and bind propagation.
 
-Với bind mount, Docker không tự tạo source path bị thiếu khi dùng --mount. Hãy tạo thư mục hoặc file trên host trước khi chạy container. Hành vi này giúp tránh vô tình gắn nhầm một thư mục rỗng do sai tên đường dẫn.
+With bind mounts, Docker does not automatically create a missing source path when using `--mount`. Create the directory or file on the host before running the container. This behavior helps avoid accidentally attaching an empty directory due to a misspelled path name.
 
-## 4. Dùng cú pháp -v và hiểu khác biệt khi source chưa tồn tại
+## 4. Using -v syntax and understanding the difference when source does not exist
 
-Cú pháp ngắn:
+Short syntax:
 
 ~~~text
 -v HOST_PATH:CONTAINER_PATH[:OPTIONS]
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~bash
 docker run --rm \
@@ -119,7 +119,7 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Gắn read-only:
+Attaching read-only:
 
 ~~~bash
 docker run --rm \
@@ -127,16 +127,16 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Điểm khác biệt quan trọng là cách xử lý source path không tồn tại:
+An important difference is how nonexistent source paths are handled:
 
-| Trường hợp | --mount type=bind | -v |
+| Case | --mount type=bind | -v |
 |---|---|---|
-| Source path đã tồn tại | Gắn source vào target | Gắn source vào target |
-| Source path không tồn tại | Báo lỗi | Thường tạo một thư mục trên host tại source path |
-| Thuộc tính read-only | Dùng readonly | Dùng hậu tố :ro |
-| Khả năng đọc cú pháp | Tường minh, dễ mở rộng | Ngắn gọn, nhưng dễ nhầm thứ tự và dấu phân cách |
+| Source path exists | Attaches source to target | Attaches source to target |
+| Source path does not exist | Fails with error | Typically creates a directory on the host at the source path |
+| Read-only attribute | Uses `readonly` | Uses `:ro` suffix |
+| Syntax readability | Explicit, easy to extend | Concise, but easy to confuse order and separators |
 
-Ví dụ sau có thể tạo ra thư mục ngoài ý muốn:
+The following example can create an unintended directory:
 
 ~~~bash
 docker run --rm \
@@ -144,11 +144,11 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Nếu đường dẫn /srv/app-confgi bị gõ sai, Docker có thể tạo thư mục mới thay vì báo lỗi. Ứng dụng có thể khởi động với cấu hình rỗng hoặc ghi dữ liệu vào sai vị trí. Với đường dẫn quan trọng, nên kiểm tra source trước và ưu tiên --mount để lỗi được phát hiện ngay.
+If the path `/srv/app-confgi` is mistyped, Docker can create a new directory instead of raising an error. The application may start with an empty configuration or write data to the wrong location. For important paths, verify the source beforehand and prefer `--mount` so errors are caught immediately.
 
-## 5. Chọn đường dẫn host an toàn
+## 5. Choosing safe host paths
 
-Source path cần được chọn có chủ đích. Nên tạo một thư mục riêng cho ứng dụng hoặc dự án, ví dụ:
+The source path should be chosen deliberately. Create a dedicated directory for the application or project, for example:
 
 ~~~text
 /srv/my-app/
@@ -158,18 +158,18 @@ Source path cần được chọn có chủ đích. Nên tạo một thư mục 
   logs/
 ~~~
 
-Các nguyên tắc lựa chọn:
+Selection principles:
 
-1. Dùng đường dẫn tuyệt đối để tránh phụ thuộc working directory của shell hoặc công cụ chạy Docker.
-2. Dùng thư mục chuyên biệt cho đúng ứng dụng và đúng mục đích.
-3. Chỉ mount thư mục con cần thiết, không mount toàn bộ filesystem hoặc thư mục home nếu không có lý do rõ ràng.
-4. Xác nhận source path tồn tại và đúng kiểu file/thư mục trước khi chạy.
-5. Kiểm tra symlink và canonical path để chắc chắn đường dẫn thực tế vẫn nằm trong vùng dữ liệu được phép.
-6. Chọn read-only nếu container chỉ cần đọc.
-7. Không mount file chứa credential, SSH private key, Docker config hoặc dữ liệu cá nhân vào container nếu ứng dụng không thực sự cần.
-8. Không dùng thư mục dùng chung có quyền ghi rộng cho nhiều ứng dụng không liên quan.
+1. Use absolute paths to avoid depending on the working directory of the shell or tool running Docker.
+2. Use dedicated directories for the exact application and exact purpose.
+3. Only mount the necessary subdirectory; do not mount the entire filesystem or home directory without a clear reason.
+4. Confirm the source path exists and is the right type (file/directory) before running.
+5. Check symlinks and canonical paths to ensure the actual path remains within the permitted data area.
+6. Choose read-only if the container only needs to read.
+7. Do not mount files containing credentials, SSH private keys, Docker configs, or personal data into a container unless the application genuinely requires them.
+8. Do not use a shared directory with broad write permissions for multiple unrelated applications.
 
-Trên Linux, có thể chuẩn hóa đường dẫn và kiểm tra:
+On Linux, you can canonicalize and verify paths:
 
 ~~~bash
 mkdir -p /srv/my-app/data
@@ -177,13 +177,13 @@ realpath /srv/my-app/data
 test -d /srv/my-app/data
 ~~~
 
-Nếu source path được tạo từ biến hoặc dữ liệu đầu vào, không nối chuỗi tùy tiện rồi mount. Hãy kiểm tra đường dẫn sau khi chuẩn hóa và xác nhận nó nằm trong thư mục gốc được cho phép. Việc kiểm tra chuỗi bắt đầu bằng một prefix đơn giản không đủ để chống path traversal hoặc symlink trỏ ra ngoài vùng dữ liệu.
+If a source path is constructed from variables or input data, do not arbitrarily concatenate strings and mount them. Validate the path after canonicalization and confirm it falls inside the permitted root directory. Simply checking whether a string starts with a prefix is insufficient to prevent path traversal or symlinks pointing outside the data area.
 
-Tránh dùng các source path rộng như /, /etc, /var/run, /root hoặc toàn bộ thư mục người dùng. Mount các vùng này có thể làm lộ cấu hình hệ thống, credential, socket quản trị hoặc cho phép container sửa đổi host.
+Avoid broad source paths such as `/`, `/etc`, `/var/run`, `/root`, or entire user home directories. Mounting these areas can expose system configuration, credentials, or administrative sockets, or allow the container to modify the host.
 
-## 6. Đường dẫn tương đối và đường dẫn tuyệt đối
+## 6. Relative paths and absolute paths
 
-Đường dẫn tương đối phụ thuộc thư mục làm việc tại thời điểm gọi Docker CLI. Ví dụ:
+Relative paths depend on the working directory at the time the Docker CLI is invoked. Example:
 
 ~~~bash
 docker run --rm \
@@ -191,7 +191,7 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Để lệnh dễ tái lập, nên chuyển source thành đường dẫn tuyệt đối:
+For reproducible commands, convert the source to an absolute path:
 
 ~~~bash
 SOURCE_PATH="$(cd ./data && pwd)"
@@ -200,9 +200,9 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Ví dụ trên dành cho shell kiểu POSIX và giả định thư mục data đã tồn tại. Trong script, hãy xác thực biến SOURCE_PATH trước khi dùng, đặc biệt khi đường dẫn được truyền từ tham số hoặc pipeline.
+The example above is for POSIX-style shells and assumes the `data` directory already exists. In scripts, validate the `SOURCE_PATH` variable before using it, especially when paths are passed from parameters or pipelines.
 
-Đường dẫn có dấu cách cần được quote để shell truyền thành một đối số:
+Paths containing spaces must be quoted so the shell passes them as a single argument:
 
 ~~~bash
 SOURCE_PATH="/srv/my app/data"
@@ -211,13 +211,13 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Không bỏ dấu quote khi source path chứa khoảng trắng. Cũng cần chú ý cú pháp mount dùng dấu phẩy để phân tách thuộc tính; tránh dùng tên đường dẫn chứa dấu phẩy trong chuỗi mount nếu không có cơ chế escape được hỗ trợ.
+Do not omit quotes when the source path contains whitespace. Also note that the mount syntax uses commas to separate attributes; avoid path names containing commas inside mount strings unless a supported escaping mechanism is available.
 
-## 7. Chọn đúng kiểu source: file hay thư mục
+## 7. Choosing the right source type: file vs. directory
 
-Bind mount có thể gắn một file hoặc một thư mục. Kiểu source phải khớp với cách ứng dụng sử dụng target.
+A bind mount can attach a single file or a directory. The source type must match how the application uses the target.
 
-Gắn thư mục:
+Attaching a directory:
 
 ~~~bash
 docker run --rm \
@@ -225,7 +225,7 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Gắn file:
+Attaching a file:
 
 ~~~bash
 docker run --rm \
@@ -233,15 +233,15 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Nếu ứng dụng cần một file cấu hình nhưng source path vô tình là thư mục, hoặc ngược lại, container có thể không khởi động hoặc không đọc được dữ liệu như mong muốn. Hãy kiểm tra bằng test -f hoặc test -d trên host trước khi chạy.
+If the application expects a configuration file but the source path is accidentally a directory, or vice versa, the container may fail to start or fail to read data as intended. Check with `test -f` or `test -d` on the host before running.
 
-Với file mount, file nguồn phải tồn tại. Dùng --mount giúp Docker báo lỗi nếu file thiếu thay vì âm thầm tạo một thư mục cùng tên như cách -v có thể làm với source chưa tồn tại.
+For file mounts, the source file must exist. Using `--mount` lets Docker fail if the file is missing rather than silently creating a directory of the same name as `-v` can do with a nonexistent source.
 
-## 8. Mount che khuất nội dung có sẵn trong image
+## 8. Mounts obscure existing contents in the image
 
-Khi bind mount vào một target đã có nội dung trong image, nội dung ở target bị che khuất trong thời gian mount hoạt động. Docker không hợp nhất hai thư mục.
+When bind mounting onto a target that already has contents in the image, the contents at the target are obscured while the mount is active. Docker does not merge the two directories.
 
-Ví dụ image chứa:
+For example, the image contains:
 
 ~~~text
 /app/
@@ -251,7 +251,7 @@ Ví dụ image chứa:
     index.html
 ~~~
 
-Nếu gắn thư mục host rỗng vào /app/config, file defaults.yml trong image sẽ không còn nhìn thấy tại đường dẫn đó khi container chạy:
+If an empty host directory is attached to `/app/config`, `defaults.yml` in the image will no longer be visible at that path while the container runs:
 
 ~~~bash
 docker run --rm \
@@ -259,15 +259,15 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Điều này có thể khiến ứng dụng báo thiếu cấu hình dù file đã được đóng gói trong image. Hãy kiểm tra nội dung source trước khi mount và chọn target dành riêng cho dữ liệu ngoài image, chẳng hạn /app/runtime-config hoặc /data.
+This can cause the application to report missing configuration even though the file was packaged in the image. Inspect source contents before mounting and choose targets dedicated to external data, such as `/app/runtime-config` or `/data`.
 
-Khi container bị xóa hoặc chạy lại mà không có bind mount đó, nội dung gốc của image lại xuất hiện. Bind mount không xóa nội dung image; nó chỉ che khuất nội dung tại target trong namespace của container.
+When the container is removed or run again without that bind mount, the original image contents reappear. A bind mount does not delete image contents; it only obscures contents at the target within the container's namespace.
 
-## 9. Quyền đọc/ghi của bind mount
+## 9. Read/write permissions on bind mounts
 
-Bind mount mặc định là read-write. Nếu tiến trình trong container có quyền ghi trên source path, nó có thể tạo, sửa hoặc xóa file host.
+Bind mounts are read-write by default. If a process in the container has write permissions on the source path, it can create, modify, or delete host files.
 
-Với cấu hình chỉ cần đọc, dùng read-only:
+For configuration that only needs to be read, use read-only:
 
 ~~~bash
 docker run --rm \
@@ -275,17 +275,17 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Read-only mount ngăn tiến trình trong container ghi qua mount đó. Nó không làm toàn bộ filesystem của container thành read-only và không ngăn tiến trình trên host thay đổi source path.
+A read-only mount prevents container processes from writing through that mount. It does not make the entire container filesystem read-only, nor does it prevent host processes from modifying the source path.
 
-Nếu cần khóa filesystem gốc của container, Docker có tùy chọn riêng như --read-only; đó là chính sách khác với thuộc tính readonly của bind mount. Ứng dụng có thể cần tmpfs hoặc volume riêng cho các thư mục tạm và dữ liệu runtime.
+If you need to lock down the container's root filesystem, Docker has a separate option such as `--read-only`; that is a different policy from the `readonly` attribute of a bind mount. The application may need tmpfs or separate volumes for temporary directories and runtime data.
 
-Không cấp quyền ghi chỉ vì ứng dụng có thể cần ghi log. Hãy xác định chính xác thư mục nào cần ghi, tách nó khỏi cấu hình và source code, rồi mount writable riêng.
+Do not grant write permissions just because an application might need to write logs. Identify exactly which directory needs writes, separate it from configuration and source code, and mount it writable separately.
 
-## 10. UID/GID và quyền sở hữu file trên host
+## 10. UID/GID and file ownership on the host
 
-Trên Linux, quyền truy cập file được kiểm tra dựa trên UID, GID và permission của filesystem. UID trong container có thể khác UID của người dùng sở hữu thư mục trên host. Kết quả thường gặp là ứng dụng đọc được nhưng không ghi được, hoặc file được tạo ra thuộc UID không mong muốn.
+On Linux, file access is checked based on UID, GID, and filesystem permissions. The UID inside the container may differ from the UID of the user who owns the directory on the host. Common outcomes are the application being able to read but not write, or created files belonging to an unexpected UID.
 
-Kiểm tra quyền trên host:
+Check permissions on the host:
 
 ~~~bash
 id
@@ -293,7 +293,7 @@ ls -ld /srv/my-app/data
 stat -c '%u:%g %a %n' /srv/my-app/data
 ~~~
 
-Chạy container bằng UID/GID phù hợp với thư mục host:
+Run the container using a UID/GID matching the host directory:
 
 ~~~bash
 docker run --rm \
@@ -302,15 +302,15 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Đây là ví dụ cho Linux khi user hiện tại có quyền phù hợp với thư mục. Trong thực tế, ứng dụng có thể cần một UID chuyên biệt; nên tạo ownership và permission theo chính sách của host thay vì luôn chạy container bằng root.
+This is an example for Linux when the current user has appropriate permissions on the directory. In practice, an application may need a dedicated UID; create ownership and permissions according to host policy rather than always running containers as root.
 
-Một số môi trường dùng rootless Docker hoặc user namespace remapping. Khi đó UID/GID bên trong container được ánh xạ sang UID/GID khác trên host. Không giả định UID 0 trong container luôn tương ứng với root của host hoặc có toàn quyền trên mọi source path.
+Some environments use rootless Docker or user namespace remapping. In those cases, UID/GID inside the container are mapped to different UID/GIDs on the host. Do not assume UID 0 inside the container always corresponds to host root or has full access to every source path.
 
-Trên macOS và Windows với Docker Desktop, filesystem của host được chia sẻ qua lớp ảo hóa; quy tắc ownership và hiệu năng có thể khác Linux Engine thuần. Hãy thử đọc/ghi trên đúng nền tảng triển khai và tránh khắc phục lỗi permission bằng cách mở quyền 777 trên thư mục nhạy cảm.
+On macOS and Windows with Docker Desktop, the host filesystem is shared through a virtualization layer; ownership rules and performance may differ from native Linux Engine. Test read/write on the actual deployment platform and avoid fixing permission errors by setting `777` permissions on sensitive directories.
 
-## 11. Bind mount chỉ đọc và cấu hình bảo vệ
+## 11. Read-only bind mounts and protective configuration
 
-Với file cấu hình, chứng chỉ công khai hoặc dữ liệu đầu vào không được phép thay đổi, dùng read-only:
+For configuration files, public certificates, or input data that must not be modified, use read-only:
 
 ~~~bash
 docker run --rm \
@@ -318,7 +318,7 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Với dữ liệu đầu ra, mount đúng thư mục cần ghi:
+For output data, mount only the exact directory needing writes:
 
 ~~~bash
 docker run --rm \
@@ -326,7 +326,7 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Nếu ứng dụng cần cả cấu hình và dữ liệu, tách thành hai mount:
+If the application needs both configuration and data, split them into two mounts:
 
 ~~~bash
 docker run --rm \
@@ -335,13 +335,13 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Cách này giúp giới hạn vùng có thể ghi và làm rõ dữ liệu nào cần backup. Tránh mount cả /srv/my-app vào một target nếu container chỉ cần đọc config và ghi data.
+This approach limits the writable area and clarifies which data needs to be backed up. Avoid mounting all of `/srv/my-app` to a single target if the container only needs to read config and write data.
 
-## 12. Bind mount trong Docker Compose
+## 12. Bind mounts in Docker Compose
 
-Compose hỗ trợ khai báo bind mount ở dạng ngắn hoặc dài. Dạng dài dễ đọc và có thể cấu hình thêm thuộc tính.
+Compose supports declaring bind mounts in short or long syntax. The long syntax is easier to read and allows configuring additional attributes.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 services:
@@ -361,76 +361,76 @@ services:
           create_host_path: false
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- **source:** đường dẫn trên host.
-- **target:** vị trí trong container.
-- **read_only:** chỉ cho phép đọc mount.
-- **create_host_path: false:** yêu cầu source path tồn tại, tránh tạo nhầm thư mục khi đường dẫn bị sai.
+- **source:** path on the host.
+- **target:** location inside the container.
+- **read_only:** allows read-only access to the mount.
+- **create_host_path: false:** requires the source path to exist, preventing accidental directory creation when the path is wrong.
 
-Đường dẫn tương đối trong Compose được phân giải theo thư mục gốc của Compose project, thường dựa trên vị trí file Compose đầu tiên được dùng để cấu hình project. Khi có nhiều file Compose hoặc chạy từ thư mục khác, hãy kiểm tra đường dẫn đã được Compose phân giải như mong muốn.
+Relative paths in Compose are resolved relative to the root directory of the Compose project, typically based on the location of the first Compose file used to configure the project. When using multiple Compose files or running from another directory, verify that paths are resolved by Compose as intended.
 
-Kiểm tra cấu hình đã render:
+Check the rendered configuration:
 
 ~~~bash
 docker compose config
 ~~~
 
-Sau đó tạo hoặc cập nhật container:
+Then create or update containers:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Không dùng đường dẫn host tùy tiện trong file Compose chia sẻ giữa nhiều máy nếu mỗi môi trường có filesystem khác nhau. Có thể dùng biến môi trường cho root path, nhưng cần kiểm tra giá trị và tránh cho phép người dùng không tin cậy điều khiển source path.
+Do not hardcode arbitrary host paths in Compose files shared across machines if each environment has a different filesystem layout. You can use environment variables for the root path, but validate values and avoid allowing untrusted users to control the source path.
 
-## 13. Bind mount trên Docker Desktop và remote Docker daemon
+## 13. Bind mounts on Docker Desktop and remote Docker daemons
 
-Docker CLI gửi yêu cầu đến Docker daemon. Với Docker Engine chạy trực tiếp trên Linux, source path được hiểu trên host chạy daemon. Với Docker Desktop, daemon thường chạy trong môi trường Linux ảo hóa và Desktop cung cấp cơ chế chia sẻ đường dẫn từ máy người dùng.
+The Docker CLI sends requests to the Docker daemon. With Docker Engine running directly on Linux, source paths are interpreted on the host running the daemon. With Docker Desktop, the daemon typically runs inside a virtualized Linux environment and Desktop provides a mechanism to share paths from the user's machine.
 
-Vì vậy:
+Therefore:
 
-- Trên Docker Desktop, source path phải thuộc vùng filesystem được Desktop chia sẻ theo cấu hình hiện tại.
-- Trên Docker Engine từ xa, source path phải tồn tại trên máy chạy daemon, không phải chỉ trên máy đang mở terminal.
-- Khi dùng Docker context trỏ đến remote host, bind mount không tự upload thư mục local lên server.
-- Nếu remote daemon không có đường dẫn đó, lệnh mount sẽ thất bại hoặc tham chiếu sai dữ liệu trên remote host.
+- On Docker Desktop, the source path must belong to a filesystem area shared by Desktop under the current settings.
+- On a remote Docker Engine, the source path must exist on the machine running the daemon, not merely on the machine where the terminal is open.
+- When using a Docker context pointing to a remote host, bind mounting does not automatically upload local directories to the server.
+- If the remote daemon lacks that path, the mount command will fail or reference the wrong data on the remote host.
 
-Ví dụ khi Docker CLI đang dùng remote context:
+Example when the Docker CLI is using a remote context:
 
 ~~~bash
 docker context show
 docker context ls
 ~~~
 
-Kiểm tra context trước khi mount để xác định host thực sự nhận yêu cầu. Nếu cần đưa file từ máy local đến remote host, hãy dùng quy trình đồng bộ hoặc triển khai artifact riêng; bind mount không thay thế việc truyền file.
+Check the context before mounting to determine which host actually receives the request. If you need to move files from your local machine to a remote host, use a dedicated sync or artifact deployment process; bind mounts do not replace file transfer.
 
-## 14. Đường dẫn trên Windows và PowerShell
+## 14. Paths on Windows and PowerShell
 
-Trên Windows, đường dẫn host thường có dạng ổ đĩa, ví dụ C:\work\project\data. Docker Desktop hỗ trợ chia sẻ đường dẫn Windows vào container Linux theo cấu hình Desktop.
+On Windows, host paths typically use drive letters, e.g., `C:\work\project\data`. Docker Desktop supports sharing Windows paths into Linux containers according to Desktop settings.
 
-Trong PowerShell, nên resolve đường dẫn trước:
+In PowerShell, resolve the path first:
 
 ~~~powershell
 $sourcePath = (Resolve-Path .\data).Path
 docker run --rm --mount "type=bind,source=$sourcePath,target=/app/data" alpine:3.20 ls -la /app/data
 ~~~
 
-Resolve-Path yêu cầu đường dẫn tồn tại. Nếu thư mục chưa có, tạo trước:
+`Resolve-Path` requires the path to exist. If the directory does not exist yet, create it first:
 
 ~~~powershell
 New-Item -ItemType Directory -Force -Path .\data | Out-Null
 $sourcePath = (Resolve-Path .\data).Path
 ~~~
 
-Đường dẫn có dấu cách cần được đặt trong chuỗi có quote để PowerShell truyền đúng thành một đối số. Với Docker Desktop, kiểm tra ổ đĩa/thư mục có được chia sẻ và tài khoản có quyền truy cập hay không.
+Paths with spaces must be placed inside a quoted string so PowerShell passes them correctly as a single argument. With Docker Desktop, check whether the drive/directory is shared and whether the account has access.
 
-Trên Windows, cú pháp -v có thể gây nhầm lẫn vì dấu hai chấm trong ký tự ổ đĩa cũng là dấu phân cách của volume syntax. Dùng --mount với source và target tường minh thường dễ đọc hơn.
+On Windows, `-v` syntax can be confusing because the colon in a drive letter is also the delimiter in volume syntax. Using `--mount` with explicit source and target is generally easier to read.
 
-## 15. Bind mount và SELinux
+## 15. Bind mounts and SELinux
 
-Trên host Linux bật SELinux ở chế độ enforcing, permission Unix thông thường có thể chưa đủ để container truy cập source path. Nhãn SELinux của thư mục host cũng phải cho phép container truy cập.
+On Linux hosts with SELinux enabled in enforcing mode, standard Unix permissions alone may not be enough for a container to access a source path. The SELinux label of the host directory must also permit container access.
 
-Docker hỗ trợ tùy chọn relabel trong cú pháp -v trên các môi trường phù hợp:
+Docker supports relabeling options in `-v` syntax on compatible environments:
 
 ~~~bash
 docker run --rm \
@@ -438,28 +438,28 @@ docker run --rm \
   my-app:1.0
 ~~~
 
-Hai hậu tố thường gặp:
+Two common suffixes:
 
-- **z:** gắn nhãn cho phép nhiều container chia sẻ nội dung theo chính sách phù hợp.
-- **Z:** gắn nhãn riêng tư cho container, không dành cho chia sẻ giữa nhiều container.
+- **z:** applies a label allowing multiple containers to share the content under appropriate policy.
+- **Z:** applies a private label for the container, not meant for sharing across multiple containers.
 
-Relabel có thể thay đổi nhãn SELinux trên source path của host. Chỉ dùng khi hiểu tác động và thư mục được phép relabel; không áp dụng tùy tiện cho thư mục hệ thống hoặc dữ liệu được quản lý bởi dịch vụ khác.
+Relabeling can alter SELinux labels on the host's source path. Only use it when you understand the impact and the directory is permitted to be relabeled; do not apply it indiscriminately to system directories or data managed by other services.
 
-Nếu gặp lỗi permission trên host bật SELinux, kiểm tra audit log và label trước khi tắt SELinux hoặc mở quyền filesystem quá rộng. Cách xử lý cụ thể phụ thuộc policy của hệ điều hành và phiên bản Docker.
+If you encounter permission errors on a host with SELinux enabled, check audit logs and labels before disabling SELinux or opening filesystem permissions too broadly. Exact handling depends on the OS policy and Docker version.
 
-## 16. Bind propagation khi cần mount lồng nhau
+## 16. Bind propagation when nested mounts are needed
 
-Thông thường bind mount dùng propagation riêng tư. Nếu một workload cần nhìn thấy các mount mới được tạo bên trong một mount point hoặc cần chia sẻ sự kiện mount giữa host và container, có thể cần cấu hình bind propagation.
+Normally bind mounts use private propagation. If a workload needs to see new mounts created inside a mount point or needs to share mount events between the host and container, you may need to configure bind propagation.
 
-Các chế độ thường gặp gồm:
+Common modes include:
 
-- **private:** không truyền sự kiện mount sang phía còn lại.
-- **rprivate:** private đệ quy cho các mount con.
-- **shared:** cho phép truyền sự kiện mount giữa các mount peer.
-- **rshared:** shared đệ quy.
-- **slave/rslave:** nhận sự kiện từ phía master nhưng không truyền ngược theo cùng cách.
+- **private:** does not propagate mount events to the other side.
+- **rprivate:** recursive private for submounts.
+- **shared:** allows propagating mount events between peer mounts.
+- **rshared:** recursive shared.
+- **slave/rslave:** receives events from the master side without propagating them back the same way.
 
-Ví dụ cú pháp với -v:
+Example syntax with `-v`:
 
 ~~~bash
 docker run --rm \
@@ -467,63 +467,63 @@ docker run --rm \
   mount-aware-app:1.0
 ~~~
 
-Bind propagation là chủ đề nâng cao, thường liên quan hệ thống quản lý mount, storage plugin hoặc workload cần mount filesystem bên trong container. Không bật shared/rshared chỉ để sửa lỗi đọc/ghi thông thường. Hãy dùng propagation hẹp nhất đáp ứng yêu cầu và xác minh trên Linux host vì hỗ trợ khác nhau theo nền tảng.
+Bind propagation is an advanced topic, usually tied to mount management systems, storage plugins, or workloads needing to mount filesystems inside a container. Do not enable `shared`/`rshared` just to fix ordinary read/write errors. Use the narrowest propagation that satisfies requirements and verify on a Linux host because support varies by platform.
 
-## 17. Rủi ro khi mount đường dẫn nhạy cảm
+## 17. Risks of mounting sensitive paths
 
-Bind mount có thể mở rộng quyền của container sang host. Một số ví dụ cần đặc biệt thận trọng:
+Bind mounts can extend a container's reach into the host. Some examples require special caution:
 
-| Source path | Rủi ro |
+| Source Path | Risk |
 |---|---|
-| Toàn bộ filesystem / | Container có thể đọc hoặc sửa nhiều vùng của host nếu quyền cho phép |
-| Thư mục home người dùng | Có thể lộ SSH key, cloud credential, browser data hoặc file cá nhân |
-| /etc | Có thể lộ hoặc sửa cấu hình hệ thống |
-| /var/run/docker.sock | Có thể cho phép điều khiển Docker daemon và tạo container có quyền rất cao |
-| Thư mục chứa secret | Credential có thể bị đọc hoặc sao chép vào log/image |
-| Thư mục dữ liệu dùng chung | Một container lỗi có thể sửa hoặc xóa dữ liệu của ứng dụng khác |
+| Entire `/` filesystem | Container can read or modify many host areas if permissions allow |
+| User home directory | Can expose SSH keys, cloud credentials, browser data, or personal files |
+| `/etc` | Can expose or modify system configuration |
+| `/var/run/docker.sock` | Can allow controlling the Docker daemon and creating highly privileged containers |
+| Directory containing secrets | Credentials can be read or copied into logs/images |
+| Shared data directory | A buggy container can modify or delete another application's data |
 
-Không mount Docker socket vào container trừ khi ứng dụng thực sự cần quyền điều khiển daemon và rủi ro đã được chấp nhận. Quyền truy cập Docker daemon thường tương đương quyền quản trị rất cao trên host.
+Do not mount the Docker socket into a container unless the application genuinely requires daemon control and the risk has been accepted. Access to the Docker daemon is generally equivalent to very high administrative privileges on the host.
 
-Áp dụng nguyên tắc quyền tối thiểu:
+Apply the principle of least privilege:
 
-1. Chỉ mount đúng thư mục hoặc file cần thiết.
-2. Ưu tiên read-only.
-3. Chạy ứng dụng bằng UID/GID không đặc quyền khi có thể.
-4. Không mount thư mục chứa nhiều bí mật hơn nhu cầu.
-5. Tách source path theo ứng dụng và môi trường.
-6. Hạn chế quyền truy cập host filesystem của tài khoản chạy Docker.
-7. Kiểm tra cấu hình mount trước khi chạy container production.
+1. Only mount the exact directory or file needed.
+2. Prefer read-only.
+3. Run the application with a non-privileged UID/GID when possible.
+4. Do not mount a directory containing more secrets than needed.
+5. Separate source paths by application and environment.
+6. Restrict host filesystem access of the account running Docker.
+7. Inspect mount configurations before running production containers.
 
-## 18. Backup và vòng đời dữ liệu
+## 18. Backups and data lifecycle
 
-Bind mount không do Docker quản lý như volume. Host filesystem là nơi lưu trữ dữ liệu gốc; việc xóa container không tự xóa source path. Tuy nhiên, ứng dụng trong container có thể xóa hoặc ghi đè dữ liệu trên source nếu mount writable.
+Bind mounts are not managed by Docker like volumes. The host filesystem is the underlying storage; removing a container does not automatically delete the source path. However, an application inside the container can delete or overwrite data at the source if the mount is writable.
 
-Trước khi dùng bind mount cho dữ liệu quan trọng:
+Before using a bind mount for important data:
 
-- Xác định ai sở hữu thư mục và ai được phép ghi.
-- Thiết lập backup và retention ở cấp host hoặc hệ thống lưu trữ.
-- Kiểm tra khả năng khôi phục, không chỉ việc backup đã chạy.
-- Không dùng cùng một thư mục làm source cho nhiều môi trường nếu dữ liệu cần tách biệt.
-- Cân nhắc volume hoặc storage chuyên dụng nếu cần quản lý lifecycle và backup qua Docker tooling.
+- Identify who owns the directory and who is permitted to write.
+- Set up backups and retention at the host or storage system level.
+- Test recovery capability, not just whether backups ran.
+- Do not use the same directory as a source for multiple environments if data needs isolation.
+- Consider volumes or dedicated storage if you need lifecycle and backup management through Docker tooling.
 
-Container có thể bị recreate mà dữ liệu bind mount vẫn còn trên host. Đây là ưu điểm khi triển khai lại ứng dụng, nhưng cũng có nghĩa việc xóa container không phải thao tác xóa dữ liệu. Nếu cần dọn dữ liệu, thực hiện riêng theo chính sách lưu trữ và xác minh đúng source path trước khi xóa.
+Containers can be recreated while bind mount data remains on the host. This is an advantage when redeploying applications, but it also means removing a container is not a data deletion operation. If data needs to be cleaned up, do so separately according to storage policy and verify the exact source path before deleting.
 
-## 19. Chẩn đoán lỗi bind mount
+## 19. Troubleshooting bind mount errors
 
-Khi mount không hoạt động như mong đợi, kiểm tra theo thứ tự:
+When a mount does not behave as expected, check in order:
 
-1. Docker CLI đang kết nối đúng daemon/context chưa?
-2. Source path có tồn tại trên máy chạy daemon không?
-3. Source là file hay thư mục, có khớp yêu cầu của ứng dụng không?
-4. Target path trong container có đúng không?
-5. Source có bị che khuất bởi symlink hoặc đường dẫn khác không?
-6. Mount có đang read-only ngoài dự kiến không?
-7. UID/GID của tiến trình có quyền đọc/ghi không?
-8. SELinux hoặc cơ chế bảo mật host có chặn truy cập không?
-9. Docker Desktop có chia sẻ source path không?
-10. Ứng dụng có đang ghi vào đúng target path không?
+1. Is the Docker CLI connected to the right daemon/context?
+2. Does the source path exist on the machine running the daemon?
+3. Is the source a file or directory, matching the application's expectations?
+4. Is the target path inside the container correct?
+5. Is the source obscured by a symlink or another path?
+6. Is the mount unexpectedly read-only?
+7. Does the process UID/GID have read/write permissions?
+8. Is SELinux or a host security mechanism blocking access?
+9. Is Docker Desktop sharing the source path?
+10. Is the application writing to the right target path?
 
-Lệnh kiểm tra:
+Inspection commands:
 
 ~~~bash
 docker inspect --format '{{json .Mounts}}' my-container
@@ -531,7 +531,7 @@ docker exec my-container id
 docker exec my-container ls -ld /app/data
 ~~~
 
-Trên host Linux:
+On a Linux host:
 
 ~~~bash
 realpath /srv/my-app/data
@@ -539,23 +539,23 @@ stat -c '%u:%g %a %n' /srv/my-app/data
 findmnt /srv/my-app/data
 ~~~
 
-Một số lỗi phổ biến:
+Common errors:
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| bind source path does not exist | Source path chưa tạo hoặc sai đường dẫn | Tạo đúng path, resolve lại rồi dùng --mount |
-| Ứng dụng thấy thư mục rỗng | Mount che khuất nội dung image hoặc source rỗng | Kiểm tra nội dung source và target |
-| Permission denied | UID/GID, mode, ACL hoặc SELinux không cho phép | Kiểm tra user trong container và quyền host |
-| File tạo ra thuộc UID lạ | Container chạy bằng UID khác host | Cấu hình UID/GID phù hợp hoặc ownership |
-| Mount nhầm thư mục | Working directory hoặc biến path sai | Dùng absolute path và kiểm tra realpath |
-| Không thấy file local trên remote daemon | Source được tìm trên remote host | Đồng bộ file đến host daemon hoặc dùng artifact |
-| Docker Desktop báo path sharing | Thư mục/ổ đĩa chưa được chia sẻ | Kiểm tra cài đặt file sharing và quyền host |
-| Read-only filesystem | Mount được khai báo readonly | Xác định mount cần ghi hay không; chỉ bỏ readonly khi có lý do |
-| SELinux chặn truy cập | Label không phù hợp | Kiểm tra audit log và relabel đúng phạm vi |
+| `bind source path does not exist` | Source path not created yet or wrong path | Create the right path, resolve it, and use `--mount` |
+| Application sees an empty directory | Mount obscures image contents or source is empty | Check source contents and target |
+| Permission denied | UID/GID, mode, ACL, or SELinux disallows access | Check container user and host permissions |
+| Created files belong to an unfamiliar UID | Container runs under a different UID than host | Configure matching UID/GID or ownership |
+| Wrong directory mounted | Wrong working directory or path variable | Use absolute paths and check `realpath` |
+| Local files missing on remote daemon | Source is looked up on the remote host | Sync files to the daemon host or use artifacts |
+| Docker Desktop reports path sharing error | Directory/drive not shared yet | Check file sharing settings and host permissions |
+| Read-only filesystem | Mount is declared `readonly` | Determine if mount needs writes; only remove `readonly` with reason |
+| SELinux blocks access | Incompatible label | Check audit logs and relabel within appropriate scope |
 
-## 20. Thực hành bind mount an toàn
+## 20. Practicing safe bind mounts
 
-### Bước 1: Tạo thư mục dữ liệu riêng trên host
+### Step 1: Create a dedicated data directory on the host
 
 Linux/macOS:
 
@@ -573,7 +573,7 @@ Set-Content -Path .\lab-data\input.txt -Value "created on host"
 $sourcePath = (Resolve-Path .\lab-data).Path
 ~~~
 
-### Bước 2: Gắn thư mục vào container
+### Step 2: Attach the directory to a container
 
 Linux/macOS:
 
@@ -590,7 +590,7 @@ PowerShell:
 docker run --rm --mount "type=bind,source=$sourcePath,target=/data" alpine:3.20 ls -la /data
 ~~~
 
-### Bước 3: Kiểm tra thay đổi từ container
+### Step 3: Verify changes from the container
 
 ~~~bash
 docker run --rm \
@@ -599,15 +599,15 @@ docker run --rm \
   sh -c 'echo written-from-container > /data/output.txt'
 ~~~
 
-Kiểm tra trên host:
+Check on the host:
 
 ~~~bash
 cat "$SOURCE_PATH/output.txt"
 ~~~
 
-File output.txt xuất hiện trên host vì container ghi trực tiếp vào source path đã mount.
+`output.txt` appears on the host because the container wrote directly into the mounted source path.
 
-### Bước 4: Thử read-only
+### Step 4: Test read-only
 
 ~~~bash
 docker run --rm \
@@ -616,37 +616,37 @@ docker run --rm \
   sh -c 'cat /data/input.txt; touch /data/should-fail.txt'
 ~~~
 
-Lệnh touch cần thất bại vì mount chỉ đọc. Nếu ứng dụng không cần ghi vào source, read-only giúp giới hạn tác động của container.
+The `touch` command should fail because the mount is read-only. If an application does not need to write to the source, read-only limits the container's impact.
 
-### Bước 5: Xác minh dữ liệu và dọn dẹp
+### Step 5: Verify data and clean up
 
-Kiểm tra file trên host rồi xóa thư mục lab khi không còn cần:
+Check files on the host, then remove the lab directory when no longer needed:
 
 ~~~bash
 rm -rf "$SOURCE_PATH"
 ~~~
 
-Chỉ chạy lệnh xóa sau khi đã xác nhận SOURCE_PATH trỏ đúng thư mục lab vừa tạo. Không thay biến đường dẫn bằng một giá trị chưa kiểm tra.
+Only run the delete command after confirming `SOURCE_PATH` points to the exact lab directory just created. Do not substitute an unverified value for the path variable.
 
-## 21. Checklist trước khi đưa bind mount vào production
+## 21. Checklist before using bind mounts in production
 
-Trước khi triển khai, xác nhận:
+Before deploying, confirm:
 
-- Source path là đường dẫn tuyệt đối, tồn tại trên host chạy Docker daemon.
-- Đường dẫn đã được chuẩn hóa và nằm trong vùng dữ liệu được phép.
-- Source đúng kiểu file hoặc thư mục.
-- Chỉ mount vùng dữ liệu nhỏ nhất cần thiết.
-- Target path không vô tình che khuất file bắt buộc có trong image.
-- Mount read-only nếu ứng dụng chỉ cần đọc.
-- UID/GID và permission phù hợp với user chạy trong container.
-- SELinux label và Docker Desktop file sharing được cấu hình đúng nếu nền tảng yêu cầu.
-- Không mount toàn bộ host filesystem, home, thư mục secret hoặc Docker socket tùy tiện.
-- Compose dùng source path rõ ràng và create_host_path phù hợp.
-- Docker context/remote daemon đã được xác nhận.
-- Dữ liệu có backup và quy trình restore.
-- Quyền ghi và quyền xóa trên source được giới hạn theo nhu cầu ứng dụng.
-- Cấu hình mount được inspect và lưu trong quy trình triển khai có thể tái lập.
+- The source path is an absolute path and exists on the host running the Docker daemon.
+- The path has been canonicalized and falls within the permitted data area.
+- The source matches the required type (file or directory).
+- Only the smallest necessary data area is mounted.
+- The target path does not accidentally obscure mandatory files in the image.
+- The mount is read-only if the application only needs to read.
+- UID/GID and permissions match the user running inside the container.
+- SELinux labels and Docker Desktop file sharing are properly configured if required by the platform.
+- Full host filesystems, home directories, secret directories, or the Docker socket are not mounted arbitrarily.
+- Compose uses explicit source paths and appropriate `create_host_path` settings.
+- The Docker context/remote daemon has been confirmed.
+- Data has backups and a restore procedure.
+- Write and delete permissions on the source are restricted to application needs.
+- Mount configurations are inspected and stored in reproducible deployment workflows.
 
-## Kết luận
+## Conclusion
 
-Bind mount kết nối trực tiếp file hoặc thư mục trên host với một target trong container. Nó phù hợp để chia sẻ source code, cấu hình và dữ liệu đầu vào/đầu ra, nhưng cũng cho phép container tác động đến filesystem host theo quyền được cấp. Dùng đường dẫn tuyệt đối đã xác minh, ưu tiên --mount để phát hiện source path thiếu, chọn read-only khi có thể, quản lý UID/GID và chỉ mount đúng thư mục cần thiết. Khi dùng Compose, Docker Desktop hoặc remote daemon, luôn xác định source path thuộc máy nào và cách nền tảng chia sẻ filesystem. Chọn đường dẫn hẹp, quyền tối thiểu và backup rõ ràng giúp bind mount an toàn, dễ kiểm tra và có thể vận hành lâu dài.
+A bind mount directly connects a file or directory on the host to a target inside a container. It is suitable for sharing source code, configuration, and input/output data, while also allowing the container to affect the host filesystem according to granted permissions. Use verified absolute paths, prefer `--mount` to catch missing source paths, choose read-only when possible, manage UID/GID, and mount only the exact directories needed. When using Compose, Docker Desktop, or a remote daemon, always identify which machine owns the source path and how the platform shares filesystems. Narrow path selection, least privilege, and clear backups keep bind mounts safe, inspectable, and operable long-term.

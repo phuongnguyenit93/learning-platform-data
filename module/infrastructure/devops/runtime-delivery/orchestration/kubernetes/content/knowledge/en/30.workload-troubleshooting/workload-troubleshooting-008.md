@@ -1,65 +1,65 @@
-# Deployment không tiến triển hoặc có Pod cũ không kết thúc
+# Deployment Not Progressing or Old Pods Failing to Terminate
 
-Trong Kubernetes, **Deployment** mô tả trạng thái mong muốn của ứng dụng; Deployment controller điều phối các **ReplicaSet**, còn ReplicaSet duy trì số **Pod** tương ứng. Khi thay đổi image, cấu hình Pod template hoặc chạy `kubectl rollout restart`, Kubernetes cố gắng đưa workload sang phiên bản mới theo chiến lược cập nhật. Một rollout chậm có thể là cơ chế bảo vệ tính sẵn sàng, nhưng cũng có thể phản ánh lỗi tạo Pod, lập lịch, khởi động, probe hoặc kết thúc Pod.
+In Kubernetes, a **Deployment** declares the desired state of an application; the Deployment controller orchestrates **ReplicaSets**, and each ReplicaSet maintains the corresponding number of **Pods**. When updating an image, changing the Pod template, or running `kubectl rollout restart`, Kubernetes works to transition the workload to the new version per its update strategy. A slow rollout may be an intentional safeguard for availability, or it may indicate errors in Pod creation, scheduling, startup, probes, or Pod termination.
 
-Bài này thuộc phần **Chẩn đoán workload** trong hành trình vận hành Kubernetes: từ Pod, Deployment và Service đến networking, lưu trữ, scheduling, RBAC và autoscaling. Mục tiêu là dựa trên **trạng thái mong muốn so với trạng thái thực tế** để xác định nơi rollout bị chặn, sửa đúng nguyên nhân và kiểm tra lại một cách an toàn.
+This lesson belongs to the **Workload Troubleshooting** section of the Kubernetes operations path: spanning Pods, Deployments, and Services through networking, storage, scheduling, RBAC, and autoscaling. The goal is to compare **desired state vs. observed state** to locate where the rollout is blocked, fix the real cause, and verify safely.
 
-## 1. Nhận diện chính xác hiện tượng
+## 1. Identifying the Symptom Accurately
 
-Hai biểu hiện thường bị gộp làm một nhưng cần xử lý khác nhau:
+Two symptoms are often lumped together yet require different handling:
 
-| Biểu hiện | Điều đang xảy ra | Bằng chứng nên kiểm tra |
+| Symptom | What Is Happening | Evidence to Inspect |
 | --- | --- | --- |
-| Deployment chưa hoàn tất rollout | ReplicaSet mới chưa đạt đủ số Pod đã cập nhật và **Available** theo yêu cầu | `kubectl rollout status`, `kubectl describe deployment`, Pod mới, event |
-| Pod cũ vẫn `Running` và ReplicaSet cũ còn `DESIRED > 0` | Controller có thể đang **giữ Pod cũ để bảo đảm khả dụng** vì Pod mới chưa sẵn sàng | Số replica của ReplicaSet cũ/mới, `maxSurge`, `maxUnavailable`, readiness |
-| ReplicaSet cũ đã giảm `DESIRED` về `0`, Pod cũ vẫn `Terminating` | Pod đã được yêu cầu xóa nhưng quá trình termination chưa hoàn tất | `deletionTimestamp`, `finalizers`, event, node/kubelet, vòng đời tiến trình |
-| Pod mang nhãn ứng dụng vẫn chạy nhưng không thuộc ReplicaSet của Deployment | Pod có thể thuộc workload khác, là Pod tạo thủ công hoặc bị orphan | `metadata.ownerReferences`, tên ReplicaSet, selector thực tế |
+| Deployment rollout has not completed | New ReplicaSet has not reached enough updated and **Available** Pods as required | `kubectl rollout status`, `kubectl describe deployment`, new Pods, events |
+| Old Pods stay `Running` and old ReplicaSet keeps `DESIRED > 0` | Controller may be **keeping old Pods to preserve availability** because new Pods are not ready | Old/new ReplicaSet replica counts, `maxSurge`, `maxUnavailable`, readiness |
+| Old ReplicaSet scaled `DESIRED` to `0`, yet old Pods stay `Terminating` | Deletion was requested, but termination has not completed | `deletionTimestamp`, `finalizers`, events, node/kubelet, process lifecycle |
+| Pods carrying the app label still run without belonging to the Deployment's ReplicaSet | Pods may belong to another workload, be manually created, or be orphaned | `metadata.ownerReferences`, ReplicaSet names, actual selector |
 
-**Lưu ý:** ReplicaSet cũ còn tồn tại dưới dạng đối tượng với `DESIRED=0` thường là bình thường vì Deployment giữ lịch sử phiên bản để rollback. Không xóa ReplicaSet chỉ vì nó xuất hiện trong `kubectl get rs`. Trạng thái hiển thị `Terminating` của Pod là thông tin từ quá trình xóa (thường có `deletionTimestamp`), không phải một `status.phase` độc lập của Kubernetes.
+**Note:** Retaining old ReplicaSets with `DESIRED=0` is normal because Deployments keep revision history for rollbacks. Do not delete an old ReplicaSet merely because it shows up in `kubectl get rs`. A Pod's displayed `Terminating` status reflects ongoing deletion (usually with `deletionTimestamp`), not a distinct Kubernetes `status.phase`.
 
-### Cơ chế RollingUpdate ảnh hưởng đến Pod cũ
+### How RollingUpdate Strategy Affects Old Pods
 
-Deployment mặc định dùng chiến lược `RollingUpdate`:
+By default, a Deployment uses the `RollingUpdate` strategy:
 
-- `maxSurge`: số Pod được phép tạo **vượt** số replica mong muốn trong quá trình cập nhật; phần trăm được làm tròn lên.
-- `maxUnavailable`: số Pod tối đa có thể **không sẵn sàng** trong quá trình cập nhật; phần trăm được làm tròn xuống.
-- `minReadySeconds`: thời gian Pod phải duy trì trạng thái Ready liên tục trước khi được tính là Available.
-- `progressDeadlineSeconds`: thời hạn để controller nhận thấy tiến triển; khi quá hạn có thể ghi điều kiện `Progressing=False` với reason `ProgressDeadlineExceeded`. Nó **không tự rollback** hay tự ngừng controller thử điều phối.
+- `maxSurge`: how many Pods may be created **above** desired replicas during an update; percentages round up.
+- `maxUnavailable`: maximum Pods allowed to be **unavailable** during an update; percentages round down.
+- `minReadySeconds`: how long a Pod must stay continuously Ready before counting as Available.
+- `progressDeadlineSeconds`: deadline for the controller to observe progress; exceeding it records `Progressing=False` with reason `ProgressDeadlineExceeded`. It **does not auto-rollback** or stop the controller from reconciling.
 
-Ví dụ `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`: khi rollout, số Pod có thể tăng lên 4, nhưng phải giữ đủ 3 Pod khả dụng. Nếu Pod mới liên tục `Pending` hoặc `Ready=False`, controller có thể tiếp tục giữ cả 3 Pod cũ. Đây là lý do quan trọng khiến một Deployment nhìn như “không chịu xóa Pod cũ”.
+For example, with `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`: during rollout, total Pods can rise to 4, while at least 3 Pods must remain available. If the new Pod stays `Pending` or `Ready=False`, the controller may retain all 3 old Pods. This is a primary reason a Deployment looks like it is "refusing to delete old Pods".
 
-Đừng đánh đồng thời hạn `--timeout=60s` của lệnh `kubectl rollout status` với `progressDeadlineSeconds` bên trong Deployment: một giá trị là thời gian chờ của **client**, giá trị kia là điều kiện tiến triển do **controller** theo dõi. Với Deployment đã `paused`, controller không áp dụng kiểm tra quá hạn tiến triển trong thời gian tạm dừng.
+Do not conflate the client timeout `--timeout=60s` on `kubectl rollout status` with `progressDeadlineSeconds` inside the Deployment: one is a **client** wait timeout, while the other is a progress condition tracked by the **controller**. When a Deployment is `paused`, the controller suspends progress deadline checks while paused.
 
-## 2. Quy trình chẩn đoán từ trên xuống
+## 2. Top-Down Diagnostic Workflow
 
-Giả sử namespace là `demo`, Deployment là `web`; thay bằng giá trị thực trong cluster:
+Assume namespace `demo` and Deployment `web`; substitute real names from your cluster:
 
 ```bash
 NS=demo
 DEP=web
 
-# 1) Xem mục tiêu, trạng thái rollout và cấu hình chi phối cập nhật.
+# 1) Check targets, rollout status, and update settings.
 kubectl -n "$NS" get deployment "$DEP" -o wide
 kubectl -n "$NS" rollout status deployment/"$DEP" --timeout=60s
 kubectl -n "$NS" describe deployment "$DEP"
 kubectl -n "$NS" get deployment "$DEP" -o yaml
 
-# 2) Đọc selector từ Deployment; không đoán selector theo tên workload.
+# 2) Read selector from Deployment; never guess selector from workload name.
 kubectl -n "$NS" get deployment "$DEP" -o jsonpath='{.spec.selector.matchLabels}{"\n"}'
 
-# 3) So sánh ReplicaSet mới/cũ và Pod, kiểm tra owner cùng nhãn.
+# 3) Compare new/old ReplicaSets and Pods, check owners and labels.
 kubectl -n "$NS" get replicasets -o wide
 kubectl -n "$NS" get pods -o wide --show-labels
 kubectl -n "$NS" get events --sort-by=.lastTimestamp
 
-# 4) Chọn đúng một Pod mới bị lỗi và một Pod cũ còn tồn tại để điều tra.
-kubectl -n "$NS" describe pod <pod-moi>
-kubectl -n "$NS" get pod <pod-cu> -o yaml
+# 4) Pick one failing new Pod and one remaining old Pod to inspect.
+kubectl -n "$NS" describe pod <new-pod>
+kubectl -n "$NS" get pod <old-pod> -o yaml
 ```
 
-Trong ví dụ lệnh, `<pod-moi>` và `<pod-cu>` là chỗ cần thay bằng tên thực tế; không nhập nguyên dấu `< >` vào shell. Để lọc chỉ workload cần điều tra, lấy **đúng selector** từ `.spec.selector` (bao gồm `matchExpressions` nếu có), rồi sử dụng `kubectl get pod -l 'app=web'` khi selector thực tế tương đương `app=web`. Danh sách toàn namespace hữu ích để thấy Pod phụ thuộc và tránh nhầm Pod có nhãn giống nhau.
+In the commands above, `<new-pod>` and `<old-pod>` are placeholders for actual names; do not type `< >` literally into the shell. To filter strictly to the target workload, read the **exact selector** from `.spec.selector` (including `matchExpressions` if present), then run `kubectl get pod -l 'app=web'` when the actual selector matches `app=web`. A namespace-wide list helps reveal auxiliary Pods and avoid confusing similarly labeled Pods.
 
-Nếu chưa có quyền xem đối tượng, kiểm tra quyền RBAC của chính người vận hành trước:
+If you lack permission to view objects, check your own RBAC permissions first:
 
 ```bash
 kubectl auth can-i get deployments -n demo
@@ -67,21 +67,21 @@ kubectl auth can-i list pods -n demo
 kubectl auth can-i get events -n demo
 ```
 
-Không kết luận “không có Pod/event” khi lệnh thực tế trả `Forbidden`.
+Never conclude "there are no Pods/events" when commands actually return `Forbidden`.
 
-### Những chỉ số quan trọng trong Deployment
+### Key Deployment Fields to Check
 
-| Thuộc tính | Ý nghĩa khi chẩn đoán |
+| Attribute | Diagnostic Meaning |
 | --- | --- |
-| `metadata.generation` và `status.observedGeneration` | Nếu `observedGeneration` nhỏ hơn `generation`, controller chưa ghi nhận bản spec mới; trạng thái đang xem có thể còn cũ |
-| `spec.replicas` | Số Pod mong muốn hiện tại; có thể chịu tác động của HPA hoặc công cụ quản lý cấu hình |
-| `status.updatedReplicas` | Số Pod thuộc template mới |
-| `status.readyReplicas` / `status.availableReplicas` | Số Pod Ready / Available; `minReadySeconds` có thể khiến hai số khác nhau |
-| `status.unavailableReplicas` | Phần replica mong muốn chưa Available |
-| `status.conditions` | `Progressing`, `Available`, `ReplicaFailure` cùng `reason` và `message` giúp xác định nút thắt |
-| `spec.paused` | Nếu `true`, rollout đang tạm dừng; phải quyết định thời điểm `resume` |
+| `metadata.generation` and `status.observedGeneration` | If `observedGeneration` lags behind `generation`, the controller has not processed the new spec yet; displayed status may be stale |
+| `spec.replicas` | Current desired Pod count; may be adjusted by HPA or config management tools |
+| `status.updatedReplicas` | Number of Pods running the new template |
+| `status.readyReplicas` / `status.availableReplicas` | Ready / Available Pods; `minReadySeconds` can cause these two numbers to differ |
+| `status.unavailableReplicas` | Desired replicas not yet Available |
+| `status.conditions` | `Progressing`, `Available`, `ReplicaFailure` with `reason` and `message` pinpoint the bottleneck |
+| `spec.paused` | If `true`, the rollout is paused; decide when to `resume` |
 
-Kiểm tra điều kiện mà không phải đọc toàn bộ YAML:
+Inspect conditions without dumping all YAML:
 
 ```bash
 kubectl -n "$NS" get deployment "$DEP" \
@@ -89,110 +89,110 @@ kubectl -n "$NS" get deployment "$DEP" \
 kubectl -n "$NS" rollout history deployment/"$DEP"
 ```
 
-`Available=True` **không đồng nghĩa** bản cập nhật mới đã hoàn tất: Deployment vẫn có thể đang phục vụ bằng Pod cũ. Luôn đối chiếu `updatedReplicas`, `availableReplicas`, ReplicaSet cũ và kết quả `rollout status`.
+`Available=True` **does not mean** the new update finished: the Deployment could still be serving entirely with old Pods. Always cross-check `updatedReplicas`, `availableReplicas`, old ReplicaSets, and `rollout status`.
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ```mermaid
 flowchart TD
-    A[Deployment rollout chưa hoàn tất] --> B{ReplicaSet mới tạo được Pod?}
-    B -->|Không| C[Kiểm tra FailedCreate, quota, admission, replica, pause]
-    B -->|Có| D{Pod mới có Available?}
-    D -->|Không| E[Đọc Pod conditions, events, logs, probes và scheduling]
-    D -->|Có| F{Pod cũ còn tồn tại?}
-    F -->|ReplicaSet cũ vẫn cần replica| G[Đối chiếu strategy và mức khả dụng]
-    F -->|Pod đang Terminating| H[Kiểm tra finalizer, shutdown và node]
-    F -->|Không| I[Kiểm tra trạng thái rollout hoàn tất]
-    C --> J[Sửa nguyên nhân rồi quan sát reconcile]
+    A[Deployment rollout incomplete] --> B{Did new ReplicaSet create Pods?}
+    B -->|No| C[Check FailedCreate, quota, admission, replicas, pause]
+    B -->|Yes| D{Are new Pods Available?}
+    D -->|No| E[Read Pod conditions, events, logs, probes, and scheduling]
+    D -->|Yes| F{Do old Pods still exist?}
+    F -->|Old ReplicaSet still needs replicas| G[Compare strategy and availability budget]
+    F -->|Pods stuck Terminating| H[Check finalizers, shutdown, and node]
+    F -->|No| I[Verify rollout completion criteria]
+    C --> J[Fix cause and observe reconcile]
     E --> J
     G --> J
     H --> J
     J --> A
 ```
 
-## 3. Khi Pod mới không được tạo hoặc không được lập lịch
+## 3. When New Pods Are Not Created or Not Scheduled
 
-Deployment có thể báo `ReplicaFailure=True` với reason như `FailedCreate`; hoặc ReplicaSet mới được tạo nhưng Pod mắc kẹt ở `Pending`.
+The Deployment may report `ReplicaFailure=True` with a reason like `FailedCreate`, or the new ReplicaSet is created while its Pods stall in `Pending`.
 
-| Dấu hiệu / event thường gặp | Nguyên nhân cần xác minh | Hướng xử lý |
+| Common Symptom / Event | Cause to Verify | Remediation Direction |
 | --- | --- | --- |
-| `FailedCreate`, `exceeded quota` | Namespace vượt `ResourceQuota` về Pod/CPU/memory | `kubectl describe resourcequota -n <ns>`; giảm yêu cầu tài nguyên hợp lý hoặc bổ sung quota qua quy trình vận hành |
-| `FailedCreate`, lỗi admission | Validating/mutating webhook, policy hoặc cấu hình Pod không hợp lệ | Đọc message ReplicaSet/event và sửa manifest theo policy; kiểm tra webhook nếu được giao quyền |
-| `FailedScheduling: Insufficient cpu/memory` | Node không đủ tài nguyên theo **requests** | Kiểm tra requests/limits, capacity/allocatable và node; tăng capacity hoặc điều chỉnh yêu cầu có kiểm chứng |
-| `untolerated taint`, `node affinity`, `pod affinity/anti-affinity` | Constraints không có node phù hợp | So sánh `nodeSelector`, affinity, tolerations, topology spread và nhãn/taint node |
-| `unbound immediate PersistentVolumeClaims` | PVC chưa được bind hoặc lớp lưu trữ không cấp volume | Xem `kubectl describe pvc`, StorageClass, PV và CSI event |
-| Pod không có dù `replicas > 0` | Deployment `paused`, selector/cấu hình không phù hợp, controller chưa quan sát spec | Xem `spec.paused`, generations, conditions và `kubectl describe rs` |
+| `FailedCreate`, `exceeded quota` | Namespace exceeds `ResourceQuota` for Pods/CPU/memory | `kubectl describe resourcequota -n <ns>`; reduce requests reasonably or increase quota via ops workflow |
+| `FailedCreate`, admission error | Validating/mutating webhook, policy, or invalid Pod spec | Read ReplicaSet/event message and fix manifest per policy; check webhooks if authorized |
+| `FailedScheduling: Insufficient cpu/memory` | Nodes lack resources matching **requests** | Check requests/limits, capacity/allocatable, and nodes; add capacity or adjust verified requests |
+| `untolerated taint`, `node affinity`, `pod affinity/anti-affinity` | Constraints match no eligible nodes | Compare `nodeSelector`, affinity, tolerations, topology spread, and node labels/taints |
+| `unbound immediate PersistentVolumeClaims` | PVC is unbound or storage tier cannot provision | Inspect `kubectl describe pvc`, StorageClass, PV, and CSI events |
+| No Pods despite `replicas > 0` | Deployment `paused`, mismatched selector/config, controller lagging spec | Check `spec.paused`, generations, conditions, and `kubectl describe rs` |
 
-Lệnh kiểm tra theo nhánh:
+Branch-specific checks:
 
 ```bash
-kubectl -n "$NS" describe replicaset <replicaset-moi>
-kubectl -n "$NS" describe pod <pod-pending>
+kubectl -n "$NS" describe replicaset <new-replicaset>
+kubectl -n "$NS" describe pod <pending-pod>
 kubectl -n "$NS" get resourcequota,limitrange
 kubectl -n "$NS" get pvc
 kubectl get nodes -o wide
-kubectl describe node <node-phu-hop>
+kubectl describe node <eligible-node>
 kubectl -n "$NS" get hpa
 ```
 
-`kubectl top nodes` và `kubectl top pods -n "$NS"` (khi Metrics Server hoạt động) giúp quan sát mức sử dụng, nhưng scheduler quyết định chủ yếu bằng **requests và allocatable**, không chỉ CPU/RAM đang dùng. Nếu Deployment bị HPA quản lý, kiểm tra giá trị replicas thực tế và mục tiêu HPA trước khi scale thủ công: autoscaler có thể điều chỉnh lại.
+`kubectl top nodes` and `kubectl top pods -n "$NS"` (when Metrics Server is running) show live utilization, yet the scheduler decides primarily using **requests and allocatable**, not current CPU/RAM usage. If an HPA manages the Deployment, verify live replicas and HPA targets before scaling manually: the autoscaler may overwrite manual changes.
 
-Ví dụ cụ thể: Deployment có 3 replica, `maxSurge: 1`, `maxUnavailable: 0`. Pod mới yêu cầu thêm `500m` CPU nhưng mọi node đều thiếu CPU có thể cấp phát. Pod mới `Pending`; 3 Pod cũ vẫn chạy vì controller phải duy trì tối thiểu 3 Pod Available. Cách xử lý ưu tiên là tạo khả năng lập lịch cho Pod mới. Chỉ cân nhắc tăng `maxUnavailable` sau khi xác nhận hệ thống chấp nhận giảm số instance phục vụ trong thời gian rollout.
+Concrete example: a Deployment has 3 replicas, `maxSurge: 1`, `maxUnavailable: 0`. The new Pod requests an extra `500m` CPU, but all nodes lack allocatable CPU headroom. The new Pod stays `Pending`; the 3 old Pods keep running because the controller must preserve at least 3 Available Pods. The priority fix is enabling the new Pod to schedule. Only consider raising `maxUnavailable` after confirming the system tolerates fewer serving instances during rollout.
 
-## 4. Khi Pod mới đã chạy nhưng không Available
+## 4. When New Pods Run Yet Are Not Available
 
-Pod `Running` chưa chắc `Ready`. Readiness probe thất bại có thể giữ rollout đứng yên dù tiến trình ứng dụng vẫn hoạt động.
+A `Running` Pod is not automatically `Ready`. Failing readiness probes can freeze a rollout even while the application process stays alive.
 
 ```bash
-kubectl -n "$NS" describe pod <pod-moi>
-kubectl -n "$NS" logs <pod-moi> -c <container-name> --tail=200
-kubectl -n "$NS" logs <pod-moi> -c <container-name> --previous --tail=200
-kubectl -n "$NS" get pod <pod-moi> -o jsonpath='{.status.containerStatuses}{"\n"}'
+kubectl -n "$NS" describe pod <new-pod>
+kubectl -n "$NS" logs <new-pod> -c <container-name> --tail=200
+kubectl -n "$NS" logs <new-pod> -c <container-name> --previous --tail=200
+kubectl -n "$NS" get pod <new-pod> -o jsonpath='{.status.containerStatuses}{"\n"}'
 ```
 
-`--previous` đặc biệt hữu ích khi container vừa restart; có thể không có log trước đó nếu container chưa từng restart. Nếu Pod có nhiều container, chọn đúng `-c` vì init container, sidecar và container chính có thể mang các lỗi khác nhau.
+`--previous` is especially helpful right after a container restarts; no prior log exists if the container never restarted. For multi-container Pods, specify the exact `-c` because init containers, sidecars, and main containers can fail differently.
 
-| Trạng thái | Kiểm tra và biện pháp |
+| State | Checks and Actions |
 | --- | --- |
-| `ImagePullBackOff` / `ErrImagePull` | Image/tag, registry endpoint, credentials của `imagePullSecrets`, quyền truy cập registry, DNS/proxy/network egress của node |
-| `CrashLoopBackOff` | Exit code, log lần chạy trước, command/args, environment, ConfigMap/Secret, OOMKilled, startup/liveness probe |
-| `Running` nhưng `Ready=False` | `readinessProbe` gọi đúng path/port chưa, app đã mở cổng chưa, phụ thuộc DB/DNS/Service/NetworkPolicy có hoạt động không |
-| Pod Ready rồi lại NotReady | CPU/memory pressure, lỗi phụ thuộc, probe quá nhạy, GC pause hoặc lỗi ứng dụng không ổn định |
-| `ContainerCreating` kéo dài | Mount volume, CSI, image pull, CNI hoặc trạng thái node; message/event sẽ chỉ điểm cụ thể |
+| `ImagePullBackOff` / `ErrImagePull` | Image/tag, registry endpoint, `imagePullSecrets` credentials, registry permissions, node DNS/proxy/egress |
+| `CrashLoopBackOff` | Exit code, previous logs, command/args, environment, ConfigMap/Secret, OOMKilled, startup/liveness probes |
+| `Running` but `Ready=False` | Does `readinessProbe` hit the right path/port, is the app listening, are DB/DNS/Service/NetworkPolicy dependencies working? |
+| Pod flaps Ready then NotReady | CPU/memory pressure, dependency errors, overly strict probe, GC pauses, or unstable app bugs |
+| Prolonged `ContainerCreating` | Volume mount, CSI, image pull, CNI, or node state; message/events pinpoint the stage |
 
-**Phân biệt probe:** readiness quyết định Pod có được nhận traffic qua Service và được tính Ready hay không; liveness có thể kích hoạt restart container; startup probe giúp ứng dụng khởi động chậm tránh bị liveness xử lý quá sớm. Đừng xóa probe để “ép rollout xanh”; hãy sửa health endpoint hoặc các tham số `initialDelaySeconds`, `timeoutSeconds`, `periodSeconds`, `failureThreshold` dựa trên thời gian khởi động quan sát được.
+**Distinguishing probes:** readiness governs whether the Pod receives Service traffic and counts as Ready; liveness can trigger container restarts; startup probe protects slow-starting apps from premature liveness kills. Do not delete probes to "force a green rollout"; fix the health endpoint or `initialDelaySeconds`, `timeoutSeconds`, `periodSeconds`, and `failureThreshold` based on observed boot timing.
 
-Nếu health endpoint phụ thuộc vào database hoặc API bên ngoài, lỗi network/DNS/NetworkPolicy cũng có thể là nguyên nhân thực sự. Dùng log ứng dụng, event và các lệnh kiểm tra kết nối được phép trong môi trường để phân biệt lỗi app và lỗi hạ tầng.
+If a health endpoint depends on a database or external API, network/DNS/NetworkPolicy errors may be the true cause. Use app logs, events, and permitted connectivity checks to separate app bugs from infrastructure issues.
 
-## 5. Khi Pod cũ không kết thúc
+## 5. When Old Pods Do Not Terminate
 
-Trước hết xác định **Pod cũ còn được ReplicaSet mong muốn duy trì hay đã nhận yêu cầu xóa**.
+First determine whether **the ReplicaSet still wants to keep the old Pod or a deletion request has already been issued**.
 
 ```bash
 kubectl -n "$NS" get replicasets -o wide
-kubectl -n "$NS" get pod <pod-cu> \
+kubectl -n "$NS" get pod <old-pod> \
   -o jsonpath='{.metadata.name}{" owner="}{.metadata.ownerReferences[*].name}{" deleting="}{.metadata.deletionTimestamp}{" finalizers="}{.metadata.finalizers}{"\n"}'
-kubectl -n "$NS" describe pod <pod-cu>
-kubectl -n "$NS" get pod <pod-cu> -o yaml
+kubectl -n "$NS" describe pod <old-pod>
+kubectl -n "$NS" get pod <old-pod> -o yaml
 ```
 
-### Trường hợp A: Pod cũ vẫn Running, chưa được yêu cầu xóa
+### Case A: Old Pod Still Running, Not Yet Marked for Deletion
 
-Nếu ReplicaSet cũ vẫn có `DESIRED > 0`, việc giữ Pod cũ có thể hoàn toàn phù hợp `maxUnavailable` và mức Available của phiên bản mới. Ưu tiên sửa Pod mới, khắc phục capacity hoặc cấu hình update strategy, rồi để controller tự thu hẹp ReplicaSet cũ. Không nên xóa Pod cũ thủ công khi chưa hiểu availability budget và nguyên nhân Pod mới chưa sẵn sàng.
+If the old ReplicaSet still has `DESIRED > 0`, retaining old Pods may strictly obey `maxUnavailable` while new Pods are not yet available. Prioritize fixing the new Pods, resolving capacity, or tuning the update strategy, then let the controller scale down the old ReplicaSet automatically. Do not manually delete old Pods without understanding the availability budget and why new Pods are unready.
 
-Nếu Pod cũ không có owner tương ứng ReplicaSet đang được Deployment quản lý, kiểm tra ownerReferences và lịch sử tạo Pod. Đối tượng “trông giống Pod cũ” có thể không thuộc rollout hiện tại; cần xử lý theo đúng controller sở hữu nó.
+If the old Pod's `ownerReferences` do not point to a ReplicaSet managed by this Deployment, inspect `ownerReferences` and Pod creation history. An object that "looks like an old Pod" may not belong to the active rollout; handle it via its actual owning controller.
 
-### Trường hợp B: Pod cũ đang Terminating quá lâu
+### Case B: Old Pod Stuck in Terminating Too Long
 
-Khi Pod bị xóa, API đánh dấu `deletionTimestamp`, kubelet trên node xử lý vòng đời termination: chạy hook `preStop` nếu cấu hình, gửi tín hiệu dừng cho container, chờ trong `terminationGracePeriodSeconds`, rồi buộc dừng nếu còn chạy. Một số môi trường cần thêm thời gian để tháo volume, dọn networking hoặc hoàn thành các bước cleanup. Kiểm tra:
+When a Pod is deleted, the API sets `deletionTimestamp`, and kubelet on the node runs the termination sequence: executing any `preStop` hook, sending the stop signal to containers, waiting up to `terminationGracePeriodSeconds`, and forcefully killing anything still running. Some environments need extra time to detach volumes, tear down networking, or finish cleanup. Inspect:
 
-1. **Thời điểm xóa và grace period:** `deletionTimestamp`, `terminationGracePeriodSeconds`, event Pod và thời gian `Terminating` thực tế.
-2. **Ứng dụng và hook `preStop`:** có treo khi drain kết nối, flush công việc hoặc gọi dependency không phản hồi không; hook tiêu tốn thời gian trong ngân sách termination.
-3. **`metadata.finalizers`:** nếu có, tài nguyên có thể đang chờ một controller hoàn thành cleanup. Xác minh chủ sở hữu finalizer và log/controller có trách nhiệm.
-4. **Node/kubelet:** `kubectl get node`, `kubectl describe node` có báo `NotReady`, unreachable, pressure hoặc mất kết nối không. Một Pod trên node mất liên lạc có thể tồn tại lâu trong API ngay cả khi controller đã yêu cầu xóa.
-5. **Volume và CSI:** event có lỗi unmount/detach hoặc storage driver không phản hồi không; đặc biệt quan trọng với ứng dụng ghi dữ liệu.
+1. **Deletion timestamp and grace period:** `deletionTimestamp`, `terminationGracePeriodSeconds`, Pod events, and actual elapsed `Terminating` time.
+2. **Application and `preStop` hook:** is it hanging while draining connections, flushing work, or calling an unresponsive dependency? The hook consumes time from the termination budget.
+3. **`metadata.finalizers`:** if non-empty, the resource may be waiting on a controller to complete cleanup. Identify the finalizer's owner and inspect that controller's logs/health.
+4. **Node/kubelet:** check `kubectl get node` and `kubectl describe node` for `NotReady`, unreachable, resource pressure, or lost connection. A Pod on an unreachable node can linger in the API long after deletion was requested.
+5. **Volumes and CSI:** check events for unmount/detach failures or an unresponsive storage driver, especially critical for stateful/writing workloads.
 
-Ví dụ cấu hình rollout và ngân sách thời gian shutdown cho một ứng dụng web:
+Example rollout and shutdown budget configuration for a web app:
 
 ```yaml
 apiVersion: apps/v1
@@ -230,44 +230,44 @@ spec:
             timeoutSeconds: 2
 ```
 
-Manifest chỉ minh họa quan hệ giữa `maxSurge`, `maxUnavailable`, `minReadySeconds`, deadline và Pod termination; cần điều chỉnh image, probe và thời gian shutdown theo ứng dụng thực. Việc nâng `terminationGracePeriodSeconds` **không** chữa được một `preStop` bị treo vô hạn hoặc node không phản hồi; phải xác định nguyên nhân trước.
+This manifest illustrates how `maxSurge`, `maxUnavailable`, `minReadySeconds`, deadlines, and Pod termination interact; adapt image, probe, and shutdown timings to your actual app. Raising `terminationGracePeriodSeconds` **does not** fix a `preStop` hook hung forever or an unresponsive node; diagnose the root cause first.
 
-### Khi nào mới cân nhắc force delete?
+### When Should Force Deletion Even Be Considered?
 
-`kubectl delete pod <pod> --force --grace-period=0` là **biện pháp cuối cùng**. API server có thể xóa đối tượng Pod mà **không bảo đảm** tiến trình trên node mất kết nối đã dừng. Với workload có ghi dữ liệu, giữ lock hoặc không cho phép hai tiến trình cùng hoạt động, hậu quả có thể là hai bản ứng dụng chạy đồng thời và làm hỏng trạng thái. Tương tự, tự ý xóa `finalizers` có thể bỏ qua cleanup cần thiết. Chỉ thực hiện sau khi xác minh node/tiến trình, ảnh hưởng dữ liệu, người chịu trách nhiệm cleanup và phương án phục hồi.
+`kubectl delete pod <pod> --force --grace-period=0` is a **last resort**. The API server can remove the Pod object **without guaranteeing** the process on a disconnected node has stopped. For workloads writing data, holding locks, or forbidding split-brain execution, two instances can end up running concurrently and corrupting state. Similarly, removing `finalizers` manually skips required cleanup. Only consider this after verifying node/process status, data impact, cleanup ownership, and recovery plans.
 
-**PDB không phải lời giải mặc định:** `PodDisruptionBudget` giới hạn các yêu cầu eviction tự nguyện qua Eviction API, nhưng rollout do Deployment/ReplicaSet điều phối không bị PDB chặn trực tiếp theo cách một lệnh `kubectl drain` có thể bị chặn. Khi thấy Pod cũ còn lại, hãy kiểm tra rollout strategy và readiness trước; chỉ phân tích PDB nếu thao tác liên quan eviction/drain.
+**PDB is not the default culprit:** a `PodDisruptionBudget` constrains voluntary evictions through the Eviction API, whereas Deployment/ReplicaSet rollouts are not blocked directly by PDBs the way `kubectl drain` can be blocked. When old Pods linger, check rollout strategy and readiness first; examine PDBs only when eviction/drain is involved.
 
-## 6. Sửa nguyên nhân và chọn hành động phục hồi
+## 6. Fixing Root Cause and Choosing Recovery Actions
 
-| Tình huống đã xác minh | Hành động phù hợp | Điều cần cân nhắc |
+| Verified Situation | Appropriate Action | Considerations |
 | --- | --- | --- |
-| Manifest mới có lỗi image, port, probe hoặc environment | Sửa cấu hình tại nguồn triển khai (GitOps/CI/CD/Helm), áp dụng lại và theo dõi ReplicaSet mới | Tránh chỉnh tay live object nếu hệ thống quản lý sẽ ghi đè |
-| Phiên bản mới lỗi và cần quay về bản đã hoạt động | Kiểm tra `rollout history`, rồi dùng `kubectl rollout undo deployment/<name>` khi revision cũ còn khả dụng | Xác minh tương thích DB/schema và trạng thái ứng dụng trước rollback |
-| Không đủ khả năng lập lịch do `maxSurge` | Tăng capacity, giảm request hợp lý hoặc cân nhắc `maxUnavailable` phù hợp SLO | Tăng `maxUnavailable` có thể giảm số replica phục vụ trong thời gian cập nhật |
-| Deployment bị `paused` theo chủ ý | Sau khi kiểm tra thay đổi, `kubectl rollout resume deployment/<name>` | Xác nhận đúng Deployment và lý do pause trước khi resume |
-| Pod cũ kẹt graceful shutdown | Sửa handler SIGTERM, hook, grace period hoặc sự cố node/storage | Theo dõi lưu lượng và giao dịch đang xử lý; tránh force delete ngay |
-| HPA liên tục thay đổi replicas | Xem HPA target, metrics và sự kiện scale cùng thời điểm rollout | Manual scale có thể bị HPA hoặc GitOps ghi đè |
+| New manifest has wrong image, port, probe, or env | Fix configuration at deployment source (GitOps/CI/CD/Helm), reapply, and watch new ReplicaSet | Avoid manual live-object edits if a reconciliation tool will overwrite them |
+| New version is broken and must revert | Check `rollout history`, then use `kubectl rollout undo deployment/<name>` if old revision remains valid | Verify DB/schema compatibility and app state before rolling back |
+| Scheduling headroom insufficient for `maxSurge` | Add capacity, trim justified requests, or consider `maxUnavailable` aligned with SLO | Raising `maxUnavailable` reduces serving replicas during updates |
+| Deployment intentionally `paused` | After inspecting changes, run `kubectl rollout resume deployment/<name>` | Confirm right Deployment and pause reason before resuming |
+| Old Pod stuck during graceful shutdown | Fix SIGTERM handling, hooks, grace period, or node/storage issue | Monitor live traffic and in-flight transactions; avoid immediate force delete |
+| HPA continuously changes replicas | Inspect HPA targets, metrics, and scale events during rollout | Manual scaling may be overwritten by HPA or GitOps |
 
-Một số thao tác hay dùng khi đã có căn cứ:
+Common evidence-backed commands:
 
 ```bash
-# Chỉ xem revision và nội dung thay đổi trước khi quyết định rollback.
+# Inspect revisions and details before deciding on rollback.
 kubectl -n "$NS" rollout history deployment/"$DEP"
 kubectl -n "$NS" rollout history deployment/"$DEP" --revision=2
 
-# Chỉ dùng nếu đã xác minh revision trước là phương án phục hồi an toàn.
+# Use only after confirming the previous revision is a safe recovery target.
 kubectl -n "$NS" rollout undo deployment/"$DEP"
 
-# Chỉ resume khi Deployment đang paused và việc tiếp tục là chủ ý.
+# Resume only when the Deployment is paused and continuing is intentional.
 kubectl -n "$NS" rollout resume deployment/"$DEP"
 ```
 
-Đừng xóa ngẫu nhiên các Pod mới để “ép” controller thử lại nếu cấu hình gốc vẫn lỗi: ReplicaSet sẽ tạo lại Pod theo cùng template và lỗi có thể lặp vô hạn. Đồng thời tránh thay `maxUnavailable` hay scale xuống 0 để làm sạch Pod cũ mà chưa tính tác động đến khả dụng.
+Do not randomly delete new Pods to "force" the controller to retry if the underlying template is still broken: the ReplicaSet will recreate Pods from the same template in an endless loop. Likewise, avoid altering `maxUnavailable` or scaling to 0 to clear old Pods without evaluating availability impact.
 
-## 7. Xác minh đã khôi phục trạng thái mong muốn
+## 7. Verifying Desired State Has Been Restored
 
-Sau khi sửa, theo dõi cho đến khi controller quan sát generation hiện tại và rollout hoàn tất:
+After fixing, observe until the controller reconciles the current generation and finishes the rollout:
 
 ```bash
 kubectl -n "$NS" rollout status deployment/"$DEP" --timeout=5m
@@ -277,49 +277,49 @@ kubectl -n "$NS" get pods -o wide
 kubectl -n "$NS" describe deployment "$DEP"
 ```
 
-Tiêu chí hoàn tất thông thường:
+Typical completion criteria:
 
-1. `status.observedGeneration` đã bắt kịp `metadata.generation`, Deployment không bị pause ngoài dự kiến.
-2. `updatedReplicas` đạt số replicas mong muốn; số Pod Ready/Available đáp ứng yêu cầu, có tính đến `minReadySeconds`.
-3. ReplicaSet cũ đã về `DESIRED=0` (trừ khi có rollout/scale mới đang diễn ra), không còn Pod cũ bị kẹt `Terminating`.
-4. Service vẫn có endpoint sẵn sàng, người dùng truy cập được và chỉ số lỗi/latency của ứng dụng không xấu đi.
-5. Các event lỗi mới dừng xuất hiện; cảnh báo rollout, capacity, probe và node được xử lý hoặc ghi nhận có chủ sở hữu.
+1. `status.observedGeneration` has caught up to `metadata.generation`, and the Deployment is not unexpectedly paused.
+2. `updatedReplicas` equals desired replicas; Ready/Available Pods meet targets, factoring in `minReadySeconds`.
+3. Old ReplicaSets are down to `DESIRED=0` (unless a newer rollout/scale is underway), with no old Pods stuck `Terminating`.
+4. Services still have ready endpoints, users can reach the app, and error/latency metrics have not degraded.
+5. New error events have stopped appearing; rollout, capacity, probe, and node alerts are resolved or assigned to an owner.
 
-Với ứng dụng cần kiểm chứng end-to-end, hãy kiểm tra thêm luồng thực tế thông qua Service/Ingress và metric ứng dụng, vì `rollout status` thành công chỉ xác nhận điều kiện ở phía Kubernetes, không bảo đảm mọi chức năng kinh doanh đều đúng.
+For end-to-end validation, test live traffic through the Service/Ingress and inspect app metrics, since a successful `rollout status` only confirms Kubernetes-level conditions, not business logic correctness.
 
-## 8. Tình huống thực hành
+## 8. Practice Scenario
 
-**Bối cảnh:** Deployment `checkout` có `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`. Sau khi đổi image, `kubectl rollout status` báo chờ; có 3 Pod phiên bản cũ `Running`, 1 Pod mới `Pending`.
+**Context:** Deployment `checkout` has `replicas: 3`, `maxSurge: 1`, `maxUnavailable: 0`. After an image update, `kubectl rollout status` hangs; 3 old-version Pods remain `Running`, and 1 new Pod is `Pending`.
 
-**Dấu vết:** `kubectl describe pod <pod-moi>` ghi `FailedScheduling: 0/3 nodes are available: 3 Insufficient cpu`. ReplicaSet mới có `DESIRED=1, READY=0`; ReplicaSet cũ có `DESIRED=3, READY=3`.
+**Clues:** `kubectl describe pod <new-pod>` logs `FailedScheduling: 0/3 nodes are available: 3 Insufficient cpu`. The new ReplicaSet shows `DESIRED=1, READY=0`; the old ReplicaSet shows `DESIRED=3, READY=3`.
 
-**Phân tích:** Không có bằng chứng Pod cũ bị treo khi terminate. Pod mới không thể được lập lịch; với `maxUnavailable: 0`, controller giữ Pod cũ để tránh giảm số instance phục vụ.
+**Analysis:** There is no evidence old Pods are hung terminating. The new Pod cannot be scheduled; with `maxUnavailable: 0`, the controller preserves the old Pods to avoid reducing serving instances.
 
-**Khắc phục:** Xác minh CPU requests, node allocatable và sức chứa autoscaler. Bổ sung node hoặc chỉnh requests nếu workload có dữ liệu đo lường đủ tin cậy; tiếp tục quan sát Pod mới chuyển `Pending → Running → Ready → Available`. Khi đủ availability, controller mới lần lượt giảm ReplicaSet cũ. Nếu buộc phải triển khai trong capacity hạn chế, chỉ thay `maxUnavailable` sau khi nhóm vận hành chấp nhận khoảng giảm khả dụng theo SLO.
+**Remediation:** Check CPU requests, node allocatable, and autoscaler capacity. Add nodes or adjust requests if backed by trustworthy measurements; then watch the new Pod transition `Pending → Running → Ready → Available`. Once availability is met, the controller progressively scales down the old ReplicaSet. If deploying under tight capacity is unavoidable, adjust `maxUnavailable` only after operations accepts the temporary availability reduction per SLO.
 
-**Kết quả cần thu được:** rollout status thành công, `updatedReplicas=3`, Pod mới đáp ứng probe, ReplicaSet cũ `DESIRED=0`, không có Pod `Terminating` kéo dài và request qua Service vẫn thành công.
+**Expected outcome:** rollout status succeeds, `updatedReplicas=3`, new Pods pass probes, old ReplicaSet reaches `DESIRED=0`, no Pods linger in `Terminating`, and Service requests succeed.
 
-## 9. Ngăn sự cố tái diễn
+## 9. Preventing Recurrence
 
-- Đặt **resource requests** dựa trên mức sử dụng đo được; thử rollout với capacity dự phòng đủ cho `maxSurge`, tính cả affinity/topology và PVC.
-- Thiết kế readiness/startup/liveness probe phản ánh đúng hành vi ứng dụng; kiểm tra timeouts theo thời gian khởi động thật.
-- Ứng dụng phải xử lý `SIGTERM` và drain kết nối/công việc có giới hạn thời gian; đo thời gian shutdown để đặt grace period phù hợp.
-- Cấu hình `progressDeadlineSeconds` lớn hơn `minReadySeconds` và đủ cho thời gian startup hợp lý; theo dõi cảnh báo `ProgressDeadlineExceeded` và tình trạng Pod `Terminating` kéo dài.
-- Giữ bản triển khai có thể rollback, quản lý cấu hình qua nguồn chuẩn và triển khai từng bước khi rủi ro cao.
-- Quan sát cùng lúc Deployment conditions, ReplicaSet, Pod events, node, PVC, Service endpoints và metrics: một triệu chứng ở Deployment thường bắt nguồn từ tầng thấp hơn.
+- Set **resource requests** from measured utilization; test rollouts with spare capacity covering `maxSurge`, accounting for affinity/topology and PVCs.
+- Design readiness/startup/liveness probes to reflect real app behavior; calibrate timeouts against measured boot times.
+- Handle `SIGTERM` in the app to drain connections/work within bounded time; measure shutdown duration to size grace periods properly.
+- Set `progressDeadlineSeconds` higher than `minReadySeconds` and long enough for valid startup; alert on `ProgressDeadlineExceeded` and prolonged `Terminating` Pods.
+- Keep deployments rollback-ready, manage configs via a single source of truth, and use staged rollouts for high-risk changes.
+- Watch Deployment conditions, ReplicaSets, Pod events, nodes, PVCs, Service endpoints, and metrics together: a Deployment-level symptom often originates at a lower layer.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao ba Pod cũ có thể vẫn `Running` trong khi một Pod mới đã được tạo nhưng còn `Pending` với `maxUnavailable: 0`?
-2. Dựa vào hai dữ kiện nào để phân biệt Pod cũ đang được ReplicaSet giữ lại và Pod đã nhận yêu cầu xóa nhưng kẹt `Terminating`?
-3. `ProgressDeadlineExceeded` có tự rollback không? `--timeout` của `kubectl rollout status` có cùng chức năng không?
-4. Vì sao force delete trên node `NotReady` có thể nguy hiểm với ứng dụng ghi dữ liệu?
-5. Ngoài `kubectl rollout status` thành công, cần xác minh điều gì về Service và trải nghiệm người dùng?
+1. Why can three old Pods stay `Running` while one new Pod is created yet stays `Pending` under `maxUnavailable: 0`?
+2. Which two pieces of metadata/state distinguish an old Pod retained by a ReplicaSet from a Pod requested for deletion yet stuck `Terminating`?
+3. Does `ProgressDeadlineExceeded` trigger an automatic rollback? Does `--timeout` on `kubectl rollout status` serve the same function?
+4. Why can force-deleting a Pod on a `NotReady` node be dangerous for stateful/writing workloads?
+5. Beyond a successful `kubectl rollout status`, what must be verified on the Service and user experience?
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): chiến lược RollingUpdate, điều kiện tiến triển, rollback.
-- [Kubernetes — Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): trạng thái Pod, termination, tín hiệu dừng và grace period.
-- [Kubernetes — Debug running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): sự kiện, logs và chẩn đoán container.
-- [Kubernetes — Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/): node selector, affinity và ràng buộc scheduling.
-- [Kubernetes — Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): phân biệt disruption tự nguyện, PDB và rollout do controller quản lý.
+- [Kubernetes — Deployments](https://kubernetes.io/docs/concepts/workloads/controllers/deployment/): RollingUpdate strategy, progress conditions, rollback.
+- [Kubernetes — Pod lifecycle](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/): Pod states, termination, stop signals, and grace periods.
+- [Kubernetes — Debug running Pods](https://kubernetes.io/docs/tasks/debug/debug-application/debug-running-pod/): events, logs, and container troubleshooting.
+- [Kubernetes — Assigning Pods to Nodes](https://kubernetes.io/docs/concepts/scheduling-eviction/assign-pod-node/): node selectors, affinity, and scheduling constraints.
+- [Kubernetes — Disruptions](https://kubernetes.io/docs/concepts/workloads/pods/disruptions/): distinguishing voluntary disruptions, PDBs, and controller-managed rollouts.

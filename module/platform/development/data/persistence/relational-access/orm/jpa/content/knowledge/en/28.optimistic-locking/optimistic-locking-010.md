@@ -1,71 +1,71 @@
-# Truyền phiên bản qua biên ứng dụng để phát hiện dữ liệu cũ
+# Passing Versions Across Application Boundaries to Detect Stale Data
 
-Một ứng dụng JPA thường có nhiều người dùng, nhiều request HTTP và nhiều giao dịch cùng thao tác trên một bản ghi. Người dùng A mở màn hình sửa đơn hàng, để đó vài phút; trong lúc ấy người dùng B cập nhật cùng đơn. Nếu A bấm **Lưu** với dữ liệu đã đọc từ trước, hệ thống cần biết đây là một thao tác dựa trên **phiên bản cũ** (*stale data*) để không âm thầm ghi đè thay đổi của B.
+A JPA application typically has multiple users, HTTP requests, and transactions operating concurrently on the same record. User A opens an order-editing screen and leaves it open for a few minutes; meanwhile User B updates the same order. When A clicks **Save** with data read earlier, the system needs to know this is an operation based on a **stale version** (*stale data*) so it does not silently overwrite B's change.
 
-JPA cung cấp **optimistic locking** thông qua `@Version`. Nhưng HTTP request, giao diện web và mobile app không sống trong cùng một persistence context: từ lúc đọc dữ liệu đến lúc gửi bản sửa có thể cách nhau nhiều giây hoặc nhiều giờ. Vì thế, version phải được đưa **qua biên ứng dụng** như một phần của hợp đồng đọc/ghi.
+JPA provides **optimistic locking** through `@Version`. However, HTTP requests, web interfaces, and mobile apps do not live inside the same persistence context: seconds or hours can pass between reading data and submitting an edit. Therefore, the version must travel **across application boundaries** as part of the read/write contract.
 
-Có hai thiết kế phổ biến:
+There are two common designs:
 
-- Trả trường `version` trong **DTO phản hồi** rồi nhận `expectedVersion` trong request cập nhật.
-- Trả HTTP **`ETag`** rồi yêu cầu client gửi **`If-Match`** khi `PUT`/`PATCH`/`DELETE`.
+- Return a `version` field in the **response DTO** and accept `expectedVersion` in the update request.
+- Return an HTTP **`ETag`** and require the client to send **`If-Match`** on `PUT`/`PATCH`/`DELETE`.
 
-Ở cả hai cách, backend **không được chỉ tin phiên bản do client khai**. Backend phải đọc entity hiện tại, áp dụng kiểm tra version thích hợp và để JPA thực hiện kiểm tra optimistic locking khi flush/commit. Version không thay thế authorization, transaction hay validation.
+In either approach, the backend **must not trust a client-supplied version blindly**. The backend must read the current entity, apply the appropriate version check, and let JPA perform optimistic locking on flush/commit. Version never replaces authorization, transactions, or validation.
 
-Ví dụ ngắn:
+Brief example:
 
 ```json
 // GET /api/orders/100
 {
   "id": 100,
   "status": "NEW",
-  "note": "Giao buổi sáng",
+  "note": "Deliver in the morning",
   "version": 7
 }
 ```
 
-Sau khi người dùng sửa ghi chú:
+After the user edits the note:
 
 ```json
 // PATCH /api/orders/100
 {
-  "note": "Giao sau 15:00",
+  "note": "Deliver after 15:00",
   "expectedVersion": 7
 }
 ```
 
-Nếu database đang ở version 8, API cần báo **conflict** thay vì ghi đè dựa trên version 7.
+If the database is already at version 8, the API must report **conflict** instead of overwriting based on version 7.
 
-> **Tư tưởng chính:** `@Version` bảo vệ **giao dịch ở tầng persistence**; còn `expectedVersion` hoặc `If-Match` bảo vệ **ý định sửa dữ liệu đã quan sát ở một thời điểm trước đó**. Khi kết hợp đúng, ứng dụng có thể báo rõ “dữ liệu đã thay đổi, hãy tải lại hoặc giải quyết xung đột”, thay vì tạo lost update.
+> **Core idea:** `@Version` protects **transactions at the persistence layer**; `expectedVersion` or `If-Match` protects **the intent to edit data observed at an earlier point in time**. Combined properly, the application can clearly report "the data has changed, please reload or resolve the conflict" instead of causing a lost update.
 
-Bài học thuộc chương **Khóa lạc quan** của module **Data Persistence Relational Access ORM JPA**. Các ví dụ dùng Jakarta Persistence, Spring transaction/REST khi cần và Java 17+ cho `record`; nguyên lý chung áp dụng cả cho ứng dụng không dùng Spring.
+This lesson belongs to the **Optimistic Locking** chapter of the **Data Persistence Relational Access ORM JPA** module. Examples use Jakarta Persistence, Spring transactions/REST where needed, and Java 17+ for `record`; the general principles apply equally to non-Spring applications.
 
 ---
 
-## 1. Bài toán chỉnh sửa dữ liệu qua nhiều request
+## 1. The Multi-Request Data Editing Problem
 
-Giả sử PurchaseOrder#100 có:
+Suppose `PurchaseOrder#100` has:
 
 ```text
 id      = 100
 status  = NEW
-note    = "Giao buổi sáng"
+note    = "Deliver in the morning"
 version = 7
 ```
 
-Hai người dùng:
+Two users:
 
-1. A mở màn hình chi tiết và nhận version 7.
-2. B cũng mở màn hình và nhận version 7.
-3. B sửa ghi chú, lưu thành công; version tăng thành 8.
-4. A lưu form cũ, vẫn đang mang version 7.
-5. Backend phải từ chối hoặc yêu cầu A xử lý xung đột.
+1. A opens the detail screen and receives version 7.
+2. B also opens the screen and receives version 7.
+3. B edits the note and saves successfully; version increases to 8.
+4. A saves the stale form, still carrying version 7.
+5. The backend must reject or ask A to resolve the conflict.
 
-Dòng thời gian:
+Timeline:
 
 ```mermaid
 sequenceDiagram
-    participant A as Người dùng A
-    participant B as Người dùng B
+    participant A as User A
+    participant B as User B
     participant API as HTTP API
     participant DB as Database
     A->>API: GET /orders/100
@@ -83,33 +83,33 @@ sequenceDiagram
     API-->>A: 409 Conflict / stale data
 ```
 
-Nếu server chỉ nhận dữ liệu mới mà không nhận version, A có thể ghi đè note của B dù không hề thấy thay đổi vừa xảy ra.
+If the server accepts only the new data without receiving a version, A can overwrite B's note without ever having seen the intervening change.
 
-## 2. Hai loại “dữ liệu cũ” cần phân biệt
+## 2. Two Kinds of "Stale Data" to Distinguish
 
 **Stale edit / stale form**
 
-Client mở form ở version 7; khi lưu, database đã sang version 8. Ngay cả khi transaction xử lý request A được mở **sau khi B đã commit**, A vẫn đang gửi một quyết định dựa trên dữ liệu cũ.
+The client opened a form at version 7; by the time it saves, the database has moved to version 8. Even if the transaction handling A's request begins **after B committed**, A is still submitting a decision based on stale data.
 
 **Concurrent transaction conflict**
 
-Hai transaction cùng đọc version 7, cùng sửa entity. Một transaction ghi trước và tăng version; giao dịch còn lại phát hiện conflict trong flush/commit.
+Two transactions concurrently read version 7 and both modify the entity. One transaction writes first and increments the version; the other detects the conflict during flush/commit.
 
-Chỉ có `@Version` ở entity **không phải lúc nào cũng đủ** để phát hiện stale form:
+Having `@Version` on the entity alone **is not always enough** to detect stale forms:
 
 ```text
 10:00  A GET version 7
 10:01  B UPDATE → version 8
-10:05  A PATCH note mới
+10:05  A PATCH new note
 10:05  Server find() → entity version 8
-10:05  Server sửa entity version 8 và commit
+10:05  Server updates entity version 8 and commits
 ```
 
-Nếu A không truyền version 7, server chỉ thấy một entity mới nhất (version 8) và có thể cập nhật thành công. Điều đó đúng ở mức transaction lúc 10:05, nhưng **không bảo vệ ý định sửa dựa trên snapshot lúc 10:00**.
+If A does not pass version 7, the server sees only the latest entity (version 8) and may update successfully. That is valid at the 10:05 transaction level, yet **fails to protect editing intent based on the 10:00 snapshot**.
 
-Vì vậy, ứng dụng cần **truyền phiên bản client đã quan sát**, không chỉ gắn annotation ở entity.
+Therefore, the application must **pass the version observed by the client**, not rely solely on an entity annotation.
 
-## 3. Optimistic locking ở tầng JPA hoạt động ra sao?
+## 3. How Does Optimistic Locking Work at the JPA Layer?
 
 Entity:
 
@@ -140,7 +140,7 @@ public class PurchaseOrder {
 }
 ```
 
-Một SQL UPDATE mà JPA provider **có thể** tạo:
+A SQL UPDATE that the JPA provider **might** generate:
 
 ```sql
 UPDATE purchase_orders
@@ -150,48 +150,48 @@ WHERE id = 100
   AND version = 7;
 ```
 
-Nếu database không còn row thỏa `id=100 AND version=7`, provider phát hiện bản ghi đang managed đã lỗi thời và có thể ném `OptimisticLockException`. Trong Spring, lỗi có thể được dịch sang một exception thuộc họ `OptimisticLockingFailureException`.
+If the database no longer has a row matching `id=100 AND version=7`, the provider detects that the managed record is stale and may throw `OptimisticLockException`. In Spring, the error may be translated into an exception in the `OptimisticLockingFailureException` hierarchy.
 
-**Đây là SQL minh họa**, không phải câu SQL cố định của mọi JPA provider. Điểm quan trọng là cơ chế kiểm tra revision và tăng version khi cập nhật managed entity.
+**This is illustrative SQL**, not a fixed statement across every JPA provider. What matters is the mechanism of checking the revision and incrementing version when updating a managed entity.
 
-### Ba thành phần cần đúng
+### Three Components That Must Be Right
 
-- Entity có `@Version` được map hợp lệ.
-- Giao dịch thực hiện sửa dữ liệu qua lifecycle mà provider quản lý.
-- Các đường ghi khác không phá chính sách versioning (bulk JPQL/Criteria, native SQL, trigger, stored procedure).
+- Entity has `@Version` validly mapped.
+- Transactions modify data through provider-managed lifecycle operations.
+- Other write paths do not break the versioning policy (bulk JPQL/Criteria, native SQL, triggers, stored procedures).
 
-Nếu một writer ngoài JPA thay database nhưng không cập nhật version nhất quán, cơ chế phát hiện xung đột có thể mất hiệu lực.
+If a writer outside JPA modifies the database without consistently updating the version, conflict detection can lose effectiveness.
 
-## 4. Kiểu version nên dùng
+## 4. Which Version Type Should Be Used?
 
-Với bài toán truyền version qua API, `Long` thường đơn giản:
+For passing versions across APIs, `Long` is usually straightforward:
 
 ```java
 @Version
 private Long version;
 ```
 
-Ưu điểm:
+Advantages:
 
-- So sánh chính xác, không có vấn đề timezone.
-- JSON number/opaque ETag đều dễ biểu diễn.
-- Có trong danh sách kiểu version chuẩn từ các thế hệ JPA cũ.
-- Dễ xây điều kiện `WHERE version = :expectedVersion` trong trường hợp cần compare-and-set.
+- Exact comparison, free of timezone issues.
+- Easy to represent as JSON numbers or opaque ETags.
+- Included in standard version types since older JPA generations.
+- Easy to write `WHERE version = :expectedVersion` conditions when compare-and-set is needed.
 
-Các kiểu phiên bản được phép có thay đổi theo spec:
+Allowed version types vary across specification versions:
 
-| Đặc tả | Những kiểu version portable |
+| Specification | Portable Version Types |
 |---|---|
 | JPA 2.2, Jakarta Persistence 3.0–3.1 | `short/Short`, `int/Integer`, `long/Long`, `java.sql.Timestamp` |
-| Jakarta Persistence 3.2 | Các kiểu trên, thêm `java.time.Instant`, `java.time.LocalDateTime` |
+| Jakarta Persistence 3.2 | The types above, plus `java.time.Instant`, `java.time.LocalDateTime` |
 
-Có thể dùng timestamp version nếu runtime/spec và database hỗ trợ, nhưng phải bảo toàn precision/timezone khi chuyển qua JSON hoặc ETag. Không dùng một timestamp bị làm tròn đến giây làm expectedVersion nếu database so sánh tới microsecond.
+Timestamp versions can be used if supported by the runtime/spec and database, provided precision and timezone are preserved when serialized through JSON or ETags. Never use a timestamp truncated to seconds as `expectedVersion` if the database compares down to microseconds.
 
-**Version là concurrency token, không phải nhất thiết là thời gian hiển thị.** Có thể lưu `updatedAt` riêng cho UX.
+**A version is a concurrency token, not necessarily a display timestamp.** Keep `updatedAt` separately for UX.
 
-## 5. Mô hình ví dụ xuyên suốt
+## 5. Running Example Model
 
-Ta định nghĩa một entity đặt hàng:
+Let us define a purchase order entity:
 
 ```java
 import jakarta.persistence.*;
@@ -258,7 +258,7 @@ public enum OrderStatus {
 }
 ```
 
-DDL minh họa:
+Illustrative DDL:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -271,15 +271,15 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Các câu DDL và Java generation strategy cần điều chỉnh cho database/dialect đích. Trong bài, mặc định `version` do **JPA provider** quản lý, không do business method tăng trực tiếp.
+DDL and Java ID generation strategies should be adapted to the target database/dialect. Throughout this lesson, `version` is assumed to be managed by the **JPA provider**, not incremented directly by business methods.
 
-### Vì sao `tenantId` có mặt?
+### Why Is `tenantId` Included?
 
-Cập nhật theo ID mà bỏ tenant/authorization có thể sửa dữ liệu của người dùng khác. Version chỉ kiểm tra **revision**, không kiểm tra **quyền truy cập**. Mọi command thực tế cần scope đọc/ghi phù hợp.
+Updating strictly by ID while omitting tenant/authorization checks can modify another user's data. Version checks **revision only**, not **access permissions**. Every real command requires proper read/write scoping.
 
-## 6. “Biên ứng dụng” là gì?
+## 6. What Is an "Application Boundary"?
 
-Một hệ thống nhiều tầng:
+A layered system:
 
 ```text
 Browser / Mobile client
@@ -288,7 +288,7 @@ Browser / Mobile client
       v
 REST Controller / API Gateway
       |
-      | DTO / Command chứa expectedVersion
+      | DTO / Command carrying expectedVersion
       v
 Application Service
       |
@@ -301,22 +301,22 @@ Repository / EntityManager
 Database
 ```
 
-Version có thể băng qua:
+The version traverses:
 
 1. Database → JPA managed entity.
 2. Entity → read DTO.
 3. Read DTO → HTTP response.
-4. Client lưu lại token version của snapshot đã thấy.
-5. Client → write DTO/HTTP If-Match.
+4. Client stores the version token of the snapshot it saw.
+5. Client → write DTO / HTTP `If-Match`.
 6. Controller → service command.
-7. Service đối chiếu expectedVersion với current version.
-8. JPA xác nhận optimistic lock lần cuối ở flush/commit.
+7. Service compares `expectedVersion` against current version.
+8. JPA performs final optimistic lock verification on flush/commit.
 
-**Không đưa managed entity trực tiếp qua HTTP** rồi cho client quyết định toàn bộ fields sẽ được merge. DTO giúp kiểm soát input, output, version và quyền độc lập.
+**Never expose managed entities directly over HTTP** letting the client dictate every field to merge. DTOs allow independent control over inputs, outputs, versions, and permissions.
 
-## 7. Thiết kế read DTO mang version
+## 7. Designing a Read DTO Carrying Version
 
-Ví dụ DTO phản hồi:
+Response DTO example:
 
 ```java
 import java.time.Instant;
@@ -330,7 +330,7 @@ public record OrderEditView(
 ) {}
 ```
 
-Khi đọc entity:
+When reading the entity:
 
 ```java
 private static OrderEditView toEditView(PurchaseOrder order) {
@@ -344,29 +344,29 @@ private static OrderEditView toEditView(PurchaseOrder order) {
 }
 ```
 
-JSON có thể là:
+JSON might look like:
 
 ```json
 {
   "id": 100,
   "status": "NEW",
-  "note": "Giao buổi sáng",
+  "note": "Deliver in the morning",
   "updatedAt": "2026-04-10T09:00:00Z",
   "version": 7
 }
 ```
 
-**Version được trả vì client sẽ thực hiện thao tác ghi sau đó.** Nếu một endpoint chỉ đọc và không có workflow chỉnh sửa, không nhất thiết phải công khai version.
+**Version is returned because the client will perform a subsequent write.** If an endpoint is read-only with no editing workflow, exposing version is not strictly required.
 
-Không lầm:
+Do not confuse:
 
-- `id` = định danh đơn hàng.
-- `updatedAt` = thời gian dùng cho UI/audit.
-- `version` = revision để kiểm tra optimistic concurrency.
+- `id` = order identifier.
+- `updatedAt` = timestamp for UI/audit.
+- `version` = revision for optimistic concurrency checking.
 
-## 8. DTO yêu cầu cập nhật: dùng tên `expectedVersion`
+## 8. Update Request DTO: Use the Name `expectedVersion`
 
-Một command:
+A command:
 
 ```java
 import jakarta.validation.constraints.NotBlank;
@@ -378,53 +378,53 @@ public record ChangeOrderNoteRequest(
 ) {}
 ```
 
-Đặt tên `expectedVersion` giúp làm rõ:
+Naming it `expectedVersion` makes clear:
 
-- Client **không yêu cầu server đặt version bằng 7**.
-- Client nói “tôi đã đọc version 7, chỉ sửa nếu điều này vẫn đúng”.
-- Version mới được provider sinh sau khi UPDATE thành công.
+- The client is **not asking the server to set version to 7**.
+- The client says "I read version 7; update only if this still holds."
+- The new version is generated by the provider after a successful UPDATE.
 
-Không xây API kiểu:
+Do not design APIs like:
 
 ```json
 {
   "id": 100,
-  "note": "Giao sau 15:00",
+  "note": "Deliver after 15:00",
   "version": 999
 }
 ```
 
-rồi blindly copy cả `version=999` vào managed entity. Version phải do provider quản lý.
+and blindly copy `version=999` onto the managed entity. Version must be provider-managed.
 
-### Why not `newVersion`?
+### Why Not `newVersion`?
 
-Tên `newVersion` gợi ý client quyết định revision tương lai. Tên `expectedVersion`/`baseVersion`/`ifVersion` thường rõ hơn.
+The name `newVersion` suggests the client decides the future revision. Names like `expectedVersion`, `baseVersion`, or `ifVersion` are usually clearer.
 
-## 9. Quy trình đọc–sửa–lưu
+## 9. The Read–Edit–Save Workflow
 
-Một workflow đúng:
+A proper workflow:
 
 ```mermaid
 flowchart TD
-    A[GET tài nguyên] --> B[Server trả DTO + version hiện tại]
-    B --> C[Client lưu bản nháp + expectedVersion]
-    C --> D[PATCH/PUT chứa expectedVersion]
+    A[GET resource] --> B[Server returns DTO + current version]
+    B --> C[Client saves draft + expectedVersion]
+    C --> D[PATCH/PUT carrying expectedVersion]
     D --> E[Authorization + input validation]
     E --> F[Load current managed entity]
     F --> G{currentVersion == expectedVersion?}
-    G -->|Không| H[409 Conflict / stale edit]
-    G -->|Có| I[Áp business operation lên entity]
-    I --> J[JPA flush và kiểm tra @Version]
+    G -->|No| H[409 Conflict / stale edit]
+    G -->|Yes| I[Apply business operation to entity]
+    I --> J[JPA flush and check @Version]
     J --> K{Optimistic conflict?}
-    K -->|Có| L[Rollback + báo conflict]
-    K -->|Không| M[Commit + trả version mới]
+    K -->|Yes| L[Rollback + report conflict]
+    K -->|No| M[Commit + return new version]
 ```
 
-Điểm dễ bị bỏ qua: **Bước kiểm tra currentVersion trong service và bước kiểm tra @Version ở tầng database là hai lớp khác nhau**, không nên bỏ một lớp nếu API muốn bảo vệ cả stale edit lẫn concurrent update.
+Often overlooked point: **checking `currentVersion` in the service and checking `@Version` at the database layer are two distinct layers**; neither should be omitted if the API aims to guard against both stale edits and concurrent updates.
 
-## 10. Ví dụ service cập nhật với version từ DTO
+## 10. Example Service Updating with Version from DTO
 
-Dùng EntityManager trong một Spring service. Mỗi command nhận tenant đáng tin cậy từ tầng authentication, thay vì chấp nhận tenant tùy ý từ body.
+Using `EntityManager` inside a Spring service. Each command receives a trusted tenant from the authentication layer rather than accepting an arbitrary tenant from the request body.
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -471,8 +471,8 @@ public class OrderApplicationService {
 
         order.changeNote(request.note(), clock.instant());
 
-        // Tùy nhu cầu: ép optimistic check xảy ra trước
-        // khi tạo DTO phản hồi ngay trong method.
+        // Optional as needed: force optimistic check
+        // before building the response DTO inside the method.
         em.flush();
 
         return toView(order);
@@ -509,7 +509,7 @@ public class OrderApplicationService {
 }
 ```
 
-Exception nghiệp vụ:
+Business exception:
 
 ```java
 public class StaleOrderException extends RuntimeException {
@@ -520,21 +520,21 @@ public class StaleOrderException extends RuntimeException {
 }
 ```
 
-### Cần hiểu đúng đoạn code
+### Understanding This Code Properly
 
-- `findVisibleOrder(...)` ràng buộc **ID và tenant** ngay trong query.
-- `Objects.equals` so sánh nullable wrappers an toàn; bản request phải được validate để expectedVersion khác null.
-- `changeNote(...)` sửa business fields nhưng **không sửa version**.
-- `em.flush()` khiến provider gửi SQL và thực hiện optimistic check; **không commit transaction**.
-- Transaction vẫn có thể thất bại ở commit do nguyên nhân khác.
-- Spring transaction interceptor chỉ commit sau khi transactional method hoàn tất qua proxy.
-- Exception được để lan ra ngoài transaction boundary để rollback phù hợp.
+- `findVisibleOrder(...)` enforces **ID and tenant** directly in the query.
+- `Objects.equals` safely compares nullable wrappers; the request itself must be validated so `expectedVersion` is non-null.
+- `changeNote(...)` modifies business fields without **modifying version**.
+- `em.flush()` makes the provider emit SQL and run the optimistic check; **it does not commit the transaction**.
+- The transaction can still fail at commit for other reasons.
+- The Spring transaction interceptor commits only after the transactional method finishes through the proxy.
+- Exceptions propagate outside the transaction boundary so rollback executes properly.
 
-Nếu có chính sách phân quyền chi tiết hơn tenant, phải kiểm tra quyền người dùng trong service/domain tương ứng. Không dùng một query filter tenant làm cơ chế authorization đầy đủ trong mọi ứng dụng.
+If authorization rules go beyond tenant scoping, enforce user permissions in the service/domain accordingly. Do not treat a tenant query filter as full authorization in every application.
 
-## 11. Vì sao không chỉ so sánh expectedVersion rồi `save()`?
+## 11. Why Not Merely Compare `expectedVersion` and Call `save()`?
 
-Một anti-pattern:
+An anti-pattern:
 
 ```java
 PurchaseOrder current = repository.findById(id)
@@ -542,18 +542,18 @@ PurchaseOrder current = repository.findById(id)
 
 if (Objects.equals(
         current.getVersion(), expectedVersion)) {
-    // "Phiên bản khớp, vậy chắc chắn không ai đổi nữa."
+    // "Version matched, so surely nobody else changed it."
 }
 
 current.changeNote(newNote, Instant.now());
 repository.save(current);
 ```
 
-So sánh ở thời điểm đọc chỉ phản ánh một **thời điểm**. Một transaction khác có thể commit **sau so sánh, trước flush**.
+A read-time comparison reflects only a single **point in time**. Another transaction can commit **after the comparison and before flush**.
 
-Nếu entity có `@Version` và ghi qua managed lifecycle, provider sẽ thực hiện check cuối tại database. Vì thế không nên tự viết SQL UPDATE chỉ theo ID rồi tin vào đoạn `if` trước đó.
+When the entity has `@Version` and writes go through the managed lifecycle, the provider performs the final check at the database. Therefore do not hand-write a SQL UPDATE filtering only by ID while trusting an earlier Java `if`.
 
-### Timeline race
+### Race Timeline
 
 ```text
 T1: SELECT version=7
@@ -561,32 +561,32 @@ T1: if (expectedVersion==7) → true
 
 T2: UPDATE ... WHERE version=7 → version=8, commit
 
-T1: cố UPDATE ... WHERE version=7
+T1: attempts UPDATE ... WHERE version=7
     → 0 rows / OptimisticLockException
 ```
 
-Trong trường hợp này, kiểm tra Java cho T1 **đã qua**, nhưng JPA optimistic locking vẫn phát hiện T2 cập nhật trước.
+Here, T1's Java check **passed**, yet JPA optimistic locking still detects that T2 updated first.
 
-Đây là lý do quan trọng để giữ cả **compare-before-edit** và **@Version-at-flush**.
+This is the key reason to keep both **compare-before-edit** and **`@Version`-at-flush**.
 
-## 12. Vì sao `em.flush()` không phải `commit()`?
+## 12. Why `em.flush()` Is Not `commit()`
 
-`flush()` đồng bộ các thay đổi của persistence context xuống database trong transaction đang mở. Nó giúp buộc phát hiện nhiều lỗi sớm hơn, bao gồm optimistic version conflicts, nhưng:
+`flush()` synchronizes persistence context changes to the database within an active transaction. It helps surface many errors earlier, including optimistic version conflicts, yet:
 
-- Không làm transaction trở thành committed.
-- Không bảo đảm dữ liệu đã bền vững.
-- Không tự đảm bảo hệ thống khác có thể nhìn thấy thay đổi.
-- Có thể flush **nhiều entity đang managed**, không chỉ Order đang sửa.
-- Một số lỗi có thể phát sinh thêm ở commit.
-- Exception ở transaction hoặc commit cần được xử lý ở boundary thích hợp.
+- It does not commit the transaction.
+- It does not guarantee durability.
+- It does not make changes visible to other transactions on its own.
+- It may flush **multiple managed entities**, not only the Order being edited.
+- Additional errors can still occur at commit.
+- Transaction or commit exceptions must be handled at the appropriate boundary.
 
-Với service trả DTO có version mới, `em.flush()` có thể giúp entity được cập nhật revision trước khi map kết quả. Với những chiến lược **database-generated version**, cần kiểm tra cách provider refresh/generated value.
+For services returning a DTO with the new version, `em.flush()` helps populate the entity's updated revision before mapping the result. With **database-generated version** strategies, verify how the provider refreshes generated values.
 
-Không nên gửi HTTP success chỉ vì một lệnh flush đã chạy, trước khi transaction thực sự commit thành công.
+Never return HTTP success merely because `flush` ran, before the transaction actually commits.
 
-## 13. Response sau cập nhật nên chứa gì?
+## 13. What Should the Post-Update Response Contain?
 
-Một response thành công:
+A successful response:
 
 ```http
 HTTP/1.1 200 OK
@@ -595,21 +595,21 @@ Content-Type: application/json
 {
   "id": 100,
   "status": "NEW",
-  "note": "Giao sau 15:00",
+  "note": "Deliver after 15:00",
   "updatedAt": "2026-04-10T09:10:00Z",
   "version": 8
 }
 ```
 
-Client phải thay version đang lưu bằng version mới.
+The client must replace its stored version with the new version.
 
-Nếu operation không trả body, có thể trả `204 No Content`; nhưng khi client còn tiếp tục chỉnh sửa, server nên cung cấp cách lấy version mới, ví dụ ETag response header hoặc GET lại tài nguyên.
+If the operation returns no body, it can return `204 No Content`; however, if the client continues editing, the server should provide a way to obtain the new version, such as an `ETag` response header or re-GETting the resource.
 
-**Không giữ expectedVersion=7** cho lần cập nhật kế tiếp sau khi đã lưu thành công và nhận version 8. Khi client vẫn gửi version 7, nó sẽ tự tạo conflict với chính bản sửa của mình.
+**Do not keep `expectedVersion=7`** for the next update after saving successfully and receiving version 8. If the client keeps sending version 7, it creates a conflict against its own edit.
 
-## 14. Xử lý stale version bằng HTTP 409 Conflict
+## 14. Handling Stale Versions with HTTP 409 Conflict
 
-Với API dùng trường `expectedVersion` trong JSON, một phản hồi thường gặp:
+For APIs carrying `expectedVersion` in JSON, a typical response is:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -617,100 +617,100 @@ Content-Type: application/json
 
 {
   "code": "STALE_ORDER",
-  "message": "Đơn hàng đã được thay đổi. Hãy tải lại dữ liệu.",
+  "message": "Order has been modified. Please reload the data.",
   "resourceId": 100
 }
 ```
 
-`409 Conflict` thường phù hợp khi business operation xung đột với trạng thái hiện tại của resource và không dùng một HTTP conditional header.
+`409 Conflict` generally fits when a business operation conflicts with the resource's current state without using an HTTP conditional header.
 
-Không nên trả `500 Internal Server Error` cho một conflict concurrency được dự kiến trong nghiệp vụ; đó là tình huống hợp lệ cần client xử lý.
+Never return `500 Internal Server Error` for an anticipated concurrency conflict; it is a normal client-handled outcome.
 
-### Không tiết lộ version/current data ngoài quyền xem
+### Do Not Disclose Version or Current Data Beyond Access Rights
 
-Nếu một user không có quyền truy cập Order#100, error response không nên tiết lộ:
+If a user lacks access to `Order#100`, the error response must not reveal:
 
-- Có hay không order này trong tenant khác.
-- Version hiện tại.
-- Nội dung ghi chú mới.
-- Tên người vừa sửa.
+- Whether that order exists in another tenant.
+- Its current version.
+- New note contents.
+- Who modified it last.
 
-Authorization/visibility phải được đánh giá trước khi quyết định trả thông tin stale chi tiết.
+Evaluate authorization and visibility before deciding to return detailed stale information.
 
-## 15. Giao diện người dùng nên xử lý 409 như thế nào?
+## 15. How Should the UI Handle 409?
 
-Một UX thực tế:
+A practical UX:
 
-1. Giữ bản nháp user đang nhập, **không xóa form**.
-2. Hiển thị thông báo “Dữ liệu đã thay đổi từ lúc bạn mở màn hình”.
-3. Cho người dùng tải bản mới từ server.
-4. So sánh các trường bị thay đổi nếu hệ thống hỗ trợ.
-5. Cho chọn giữ bản hiện tại, áp một số thay đổi của mình hoặc sửa lại.
-6. Gửi request mới với version của bản **đã được người dùng xem/xác nhận**.
+1. Keep the user's in-progress draft; **do not wipe the form**.
+2. Display a message: "Data changed since you opened this screen."
+3. Let the user fetch the latest version from the server.
+4. Show changed fields side by side if supported.
+5. Let them keep the current version, apply some of their changes, or re-edit.
+6. Submit a new request carrying the version of the record **the user actually viewed and confirmed**.
 
-Không tự động:
+Never automate:
 
 ```text
-Nhận 409 → GET version mới → đổi expectedVersion →
-PATCH lại bản nháp cũ → không hỏi người dùng
+Receive 409 → GET new version → swap expectedVersion →
+re-PATCH old draft → without asking the user
 ```
 
-vì cách đó có thể ghi đè thay đổi của người khác, vô hiệu hóa mục tiêu ngăn stale edit.
+because doing so can erase someone else's changes, defeating stale-edit prevention.
 
-**Một retry mù quáng bằng version mới không phải giải quyết optimistic conflict.**
+**A blind retry with the new version is not conflict resolution.**
 
-## 16. Ba chiến lược xử lý conflict
+## 16. Three Conflict-Handling Strategies
 
-| Chiến lược | Mô tả | Khi nào phù hợp |
+| Strategy | Description | When Appropriate |
 |---|---|---|
-| **Reject and refresh** | Báo stale, yêu cầu tải lại | Form đơn giản, dữ liệu quan trọng |
-| **Manual merge** | So sánh current và draft, cho user quyết định | Chỉnh sửa văn bản, nhiều trường |
-| **Automatic merge có kiểm soát** | Chỉ hợp nhất thay đổi độc lập với quy tắc domain rõ | Tính năng collaborative hoặc command commutative |
+| **Reject and refresh** | Report stale, ask to reload | Simple forms, critical data |
+| **Manual merge** | Compare current and draft, let user decide | Document editing, multi-field forms |
+| **Controlled automatic merge** | Merge only independent changes under strict domain rules | Collaborative features or commutative commands |
 
-Nếu hai người chỉnh hai trường độc lập, automatic merge đôi khi hợp lý; nhưng phải chứng minh merge policy không vi phạm invariants.
+If two users edit independent fields, automatic merging can sometimes make sense; yet you must verify the merge policy preserves invariants.
 
-Ví dụ:
+For example:
 
-- A đổi shippingAddress.
-- B đổi internalNote.
-- Server có thể merge nếu version mới được đọc, cả hai trường độc lập và user/API contract cho phép.
+- A modifies `shippingAddress`.
+- B modifies `internalNote`.
+- Server can merge if the fresh version is read, both fields are independent, and user/API contracts allow it.
 
-Nhưng:
+However:
 
-- A đổi tổng tiền.
-- B đổi trạng thái thanh toán.
+- A modifies total amount.
+- B modifies payment status.
 
-Không thể mặc định hai thay đổi này độc lập.
+You cannot assume these two changes are independent.
 
-## 17. Dữ liệu server nên trả thêm khi conflict?
+## 17. What Extra Data Should the Server Return on Conflict?
 
-Một số API trả:
+Some APIs return:
 
 ```json
 {
   "code": "STALE_ORDER",
-  "message": "Dữ liệu đã được cập nhật",
+  "message": "Data has been updated",
   "clientVersion": 7,
   "currentVersion": 8
 }
 ```
 
-Có thể thêm `currentVersion` nếu client **được phép xem** resource. Nhưng response chỉ chứa version không đủ cho người dùng quyết định merge; client có thể gọi GET mới.
+`currentVersion` can be included if the client **is authorized to view** the resource. Even then, version numbers alone are not enough for manual merging; the client can issue a fresh GET.
 
-Không nhất thiết gửi toàn bộ current entity trong error vì:
+Avoid embedding the entire current entity in error responses because:
 
-- Có thể lộ dữ liệu nhạy cảm.
-- Response lỗi trở nên phức tạp.
-- Bản mới có thể lại thay đổi sau đó.
-- Có thể phá hợp đồng caching/ETag.
+- It can leak sensitive data.
+- Error schemas become complex.
+- The new version might already change again afterward.
+- It can complicate caching/ETag contracts.
 
-Một API có thể chỉ trả code ổn định và link/resource ID để GET lại theo quyền hiện tại.
+An API may simply return a stable error code and link/resource ID to GET again under current permissions.
 
 ---
 
-## 18. HTTP ETag: một cách truyền phiên bản chuẩn ở biên REST
+## 18. HTTP ETag: A Standard Way to Pass Versions at the REST Boundary
 
-HTTP có cơ chế **entity tags** để điều kiện hóa request. Server có thể trả:
+HTTP defines **entity tags** for conditional requests. A server can return:
 
 ```http
 GET /api/orders/100
@@ -722,11 +722,11 @@ ETag: "order-100-v7"
 {
   "id": 100,
   "status": "NEW",
-  "note": "Giao buổi sáng"
+  "note": "Deliver in the morning"
 }
 ```
 
-Khi client sửa:
+When the client updates:
 
 ```http
 PATCH /api/orders/100
@@ -734,13 +734,13 @@ If-Match: "order-100-v7"
 Content-Type: application/json
 
 {
-  "note": "Giao sau 15:00"
+  "note": "Deliver after 15:00"
 }
 ```
 
-Server thực thi request chỉ khi precondition `If-Match` phù hợp với **current representation validator** của resource.
+The server executes the request only when the `If-Match` precondition matches the resource's **current representation validator**.
 
-Nếu resource đã đổi:
+If the resource changed:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -748,55 +748,55 @@ Content-Type: application/json
 
 {
   "code": "PRECONDITION_FAILED",
-  "message": "Tài nguyên đã thay đổi từ lần đọc trước"
+  "message": "Resource has changed since last read"
 }
 ```
 
-**`ETag` không phải JPA annotation.** Nó là HTTP representation validator. Một API có thể xây ETag dựa trên `@Version` khi chính sách cập nhật version bao phủ toàn bộ thay đổi của representation.
+**`ETag` is not a JPA annotation.** It is an HTTP representation validator. An API can construct ETags from `@Version` when the versioning policy covers all changes to that representation.
 
-## 19. `If-Match` và `If-None-Match` không giống nhau
+## 19. `If-Match` and `If-None-Match` Are Not the Same
 
-Hai HTTP headers thường bị nhầm:
+Two commonly confused HTTP headers:
 
-| Header | Ý nghĩa thường gặp | Use case |
+| Header | Typical Meaning | Use Case |
 |---|---|---|
-| `If-Match` | Chỉ thực hiện nếu current validator phù hợp | Chống ghi đè dữ liệu cũ khi PUT/PATCH/DELETE |
-| `If-None-Match` | Chỉ thực hiện nếu current validator **không phù hợp** | Cache revalidation GET, conditional create |
+| `If-Match` | Execute only if current validator matches | Prevent overwriting stale data on `PUT`/`PATCH`/`DELETE` |
+| `If-None-Match` | Execute only if current validator **does not match** | Cache revalidation on `GET`, conditional create |
 
-Đối với cập nhật dựa trên version đã đọc, header chính là:
+For updates based on a read version, the primary header is:
 
 ```http
 If-Match: "order-100-v7"
 ```
 
-Một GET có `If-None-Match` có thể nhận `304 Not Modified` nếu representation chưa đổi; đây là **cache validation**, không phải bằng chứng “client được quyền ghi”.
+A `GET` with `If-None-Match` may receive `304 Not Modified` if the representation has not changed; that is **cache validation**, not proof that "the client holds a write lock."
 
-Đừng dùng kết quả GET 304 làm thay thế cho điều kiện If-Match trên request ghi sau đó.
+Never use a `304` GET result as a substitute for `If-Match` on a subsequent write request.
 
-## 20. Mã HTTP thường dùng
+## 20. Common HTTP Status Codes
 
-| Tình huống | Mã phổ biến |
+| Scenario | Common Status |
 |---|---:|
-| GET thành công | `200 OK` |
-| PATCH/PUT thành công có body | `200 OK` |
-| UPDATE thành công không có body | `204 No Content` |
-| JSON expectedVersion bị stale, không dùng HTTP precondition | `409 Conflict` |
-| `If-Match` không khớp theo HTTP precondition | `412 Precondition Failed` |
-| API bắt buộc conditional request nhưng client không gửi điều kiện | `428 Precondition Required` |
-| Body/header không hợp lệ về cú pháp | `400 Bad Request` |
-| Resource không tồn tại/không thể nhìn thấy theo chính sách | `404 Not Found` hoặc cơ chế access control tương ứng |
-| Không có quyền | `403 Forbidden` khi chính sách cho phép tiết lộ |
-| Input vi phạm ràng buộc nghiệp vụ | `400/422/409` tùy contract |
+| Successful GET | `200 OK` |
+| Successful PATCH/PUT with body | `200 OK` |
+| Successful UPDATE without body | `204 No Content` |
+| JSON `expectedVersion` is stale, no HTTP precondition used | `409 Conflict` |
+| `If-Match` fails HTTP precondition | `412 Precondition Failed` |
+| API requires conditional request but client omitted precondition | `428 Precondition Required` |
+| Syntactically invalid body/header | `400 Bad Request` |
+| Resource missing / not visible per policy | `404 Not Found` or matching access-control mechanism |
+| Unauthorized / forbidden | `403 Forbidden` when policy allows disclosure |
+| Input violates business rules | `400`/`422`/`409` per contract |
 
-Không đưa mọi optimistic lock failure vào `500`. Nhưng cũng không kết luận mọi `PersistenceException` đều là stale data: constraint violation, connection error và transaction failure có cách xử lý khác.
+Do not map every optimistic lock failure to `500`. Equally, do not assume every `PersistenceException` is stale data: constraint violations, connection errors, and transaction failures require different handling.
 
-## 21. 409 và 412 khác nhau ở đâu?
+## 21. Where Do 409 and 412 Differ?
 
-**409 Conflict** thường mô tả conflict với trạng thái resource ở mức ứng dụng, đặc biệt khi client gửi `expectedVersion` trong JSON body.
+**409 Conflict** typically describes an application-level conflict with resource state, especially when clients pass `expectedVersion` in the JSON body.
 
-**412 Precondition Failed** có semantics chính thức của HTTP: request chứa điều kiện như `If-Match` nhưng điều kiện không thỏa.
+**412 Precondition Failed** has formal HTTP semantics: the request supplied a precondition such as `If-Match`, and that condition failed.
 
-Ví dụ:
+Example:
 
 ```http
 PATCH /api/orders/100
@@ -805,22 +805,22 @@ If-Match: "order-100-v7"
 
 Current ETag = `"order-100-v8"` ⇒ `412`.
 
-Nếu API **không** dùng HTTP precondition mà chỉ nhận JSON expectedVersion và conflict ⇒ `409` là lựa chọn thông dụng.
+If the API **does not** use HTTP preconditions and accepts only JSON `expectedVersion` on conflict ⇒ `409` is the common choice.
 
-Không có quy tắc “mọi optimistic locking exception luôn phải trả 409” bất kể request đã dùng If-Match hay chưa. Hãy chọn theo contract REST và semantics của precondition.
+There is no universal rule saying "every optimistic locking exception must always return 409" regardless of whether `If-Match` was used. Choose according to your REST contract and precondition semantics.
 
-## 22. 428 Precondition Required khi cần bắt buộc gửi version
+## 22. 428 Precondition Required When Version Must Be Mandatory
 
-Nếu API có chính sách “mọi thao tác cập nhật phải là conditional write”:
+If an API enforces "all updates must be conditional writes":
 
 ```http
 PATCH /api/orders/100
 Content-Type: application/json
 
-{"note":"Giao sau 15:00"}
+{"note":"Deliver after 15:00"}
 ```
 
-không chứa `If-Match`, server có thể trả:
+without `If-Match`, the server can return:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -828,17 +828,17 @@ Content-Type: application/json
 
 {
   "code": "PRECONDITION_REQUIRED",
-  "message": "Hãy tải resource và gửi If-Match hợp lệ"
+  "message": "Fetch the resource and send a valid If-Match"
 }
 ```
 
-Một API chỉ dùng `expectedVersion` trong JSON có thể trả 400 khi thiếu field bắt buộc. `428` đặc biệt phù hợp với thiết kế HTTP conditional request.
+An API relying solely on JSON `expectedVersion` can return `400` when the required field is omitted. `428` specifically matches HTTP conditional request design.
 
-Không nên tự động mặc định expectedVersion bằng version hiện tại khi request thiếu precondition. Làm vậy sẽ chuyển thao tác stale thành blind overwrite.
+Never silently default `expectedVersion` to the current database version when a precondition is missing. Doing so converts stale edits into blind overwrites.
 
-## 23. Strong ETag và weak ETag
+## 23. Strong ETag and Weak ETag
 
-HTTP ETag có hai dạng:
+HTTP ETags come in two forms:
 
 **Strong:**
 
@@ -852,138 +852,138 @@ ETag: "order-100-v7"
 ETag: W/"order-100-v7"
 ```
 
-Đối với **`If-Match`**, HTTP sử dụng **strong comparison**. Một weak ETag không thỏa strong comparison chỉ vì phần opaque tag text giống nhau.
+For **`If-Match`**, HTTP mandates **strong comparison**. A weak ETag fails strong comparison even if its opaque tag text matches.
 
-Vì vậy, khi chọn ETag làm cơ chế cập nhật có điều kiện:
+Therefore, when using ETag for conditional updates:
 
-- Sử dụng **strong ETag** phù hợp representation semantics.
-- Không dùng `W/"..."` cho If-Match rồi coi tương đương tag strong.
-- Không cắt bỏ chữ `W/` tùy tiện trong parser.
-- Không thay HTTP ETag bằng chuỗi “version=7” không theo cú pháp entity-tag.
+- Use a **strong ETag** matching representation semantics.
+- Do not send `W/"..."` in `If-Match` expecting it to match strong tags.
+- Do not strip the `W/` prefix arbitrarily inside parsers.
+- Do not replace HTTP ETags with invalid syntax like unquoted `"version=7"`.
 
-Nếu muốn hỗ trợ caching GET và conditional writes bằng cùng một ETag, phải thiết kế validator phù hợp cả hai use cases.
+If supporting both `GET` caching and conditional writes with the same ETag, design a validator valid for both use cases.
 
-## 24. Có thể dùng `@Version` để tạo strong ETag không?
+## 24. Can `@Version` Be Used to Build a Strong ETag?
 
-**Có điều kiện.**
+**Conditionally, yes.**
 
-Một entity version có thể làm ETag nếu mọi thay đổi liên quan đến **representation** của resource đều làm ETag thay đổi phù hợp, và chính sách biểu diễn không khiến hai response khác nhau đáng kể chia sẻ cùng một strong validator.
+An entity version can serve as an ETag if every change affecting the resource's **representation** updates the ETag appropriately, and representation rules never allow two materially distinct responses to share the same strong validator.
 
-Ví dụ JSON của order chứa:
+For example, order JSON contains:
 
 ```json
 {
   "id": 100,
   "status": "NEW",
-  "note": "Giao buổi sáng",
+  "note": "Deliver in the morning",
   "version": 7
 }
 ```
 
-Nếu `status`, `note` và mọi field có trong representation chỉ thay đổi qua một cơ chế đảm bảo tăng root Order.version, tag như `"order-100-v7"` có thể là một lựa chọn.
+If `status`, `note`, and every field in the representation change only through mechanisms guaranteed to increment root `Order.version`, a tag like `"order-100-v7"` is a viable option.
 
-**Nhưng nếu response cũng chứa:**
+**However, if the response also contains:**
 
 ```json
 {
   "id": 100,
   "version": 7,
   "customerName": "An",
-  "latestShipment": "Đang giao"
+  "latestShipment": "In transit"
 }
 ```
 
-mà Customer/Shipment được cập nhật **không làm Order.version tăng**, JSON representation có thể đổi trong khi ETag vẫn `"order-100-v7"`. Khi đó tag không còn biểu diễn đầy đủ sự thay đổi của representation theo strong validator semantics.
+and Customer/Shipment updates **without incrementing `Order.version`**, the JSON representation can change while the ETag stays `"order-100-v7"`. The tag then ceases to accurately reflect representation changes under strong-validator semantics.
 
-Các giải pháp:
+Solutions:
 
-- Thiết kế resource representation chỉ bao gồm state được root version bao phủ.
-- Tạo ETag từ hash của representation thực tế đã chuẩn hóa.
-- Tổng hợp những version liên quan và đảm bảo thay đổi representation được phản ánh.
-- Dùng validator riêng cho read representation và cơ chế expectedVersion cho write aggregate.
-- Không gắn nhãn “strong” chỉ vì token không có tiền tố `W/`; semantics mới quyết định hợp lệ.
+- Keep resource representations scoped strictly to state covered by the root version.
+- Compute the ETag from a hash of the canonicalized actual representation.
+- Combine relevant component versions so every representation change is reflected.
+- Use a separate validator for read representations alongside `expectedVersion` for aggregate writes.
+- Do not label a tag "strong" merely by omitting `W/`; semantics determine validity.
 
-**Một JPA entity version không tự động là strong ETag cho mọi JSON view.**
+**A JPA entity version is not automatically a valid strong ETag for every JSON view.**
 
-## 25. ETag không phải authorization token
+## 25. An ETag Is Not an Authorization Token
 
-Client có thể thấy:
-
-```http
-ETag: "order-100-v7"
-```
-
-Nhưng điều đó không chứng minh client:
-
-- Được quyền cập nhật Order#100.
-- Thuộc tenant sở hữu order.
-- Được quyền đổi status từ NEW sang PAID.
-- Có quyền truy cập các dữ liệu nhạy cảm khác.
-- Được dùng một cursor/version của người khác.
-
-**Version và ETag chỉ xác định trạng thái**, không cấp quyền.
-
-Ở mọi request ghi, server vẫn phải xác thực user/tenant và kiểm tra domain authorization. Không nhận `tenantId` từ body rồi tin đó là tenant của caller.
-
-## 26. Cấu trúc ETag và quyền tiết lộ thông tin
-
-Một ETag đơn giản:
+A client may observe:
 
 ```http
 ETag: "order-100-v7"
 ```
 
-có thể tiết lộ ID và số version. Nhiều API chấp nhận điều này, nhưng nếu chính sách yêu cầu token khó suy đoán, có thể dùng opaque token được ký/hash tùy thiết kế.
+Yet that does not prove the client:
 
-Không nên nghĩ:
+- Is authorized to update `Order#100`.
+- Belongs to the owning tenant.
+- Is allowed to transition status from `NEW` to `PAID`.
+- Has access to other sensitive data.
+- Is allowed to use another user's cursor/version.
 
-- “Base64 là bảo mật.”
-- “ETag không đoán được thì khỏi kiểm tra quyền.”
-- “ETag chữ ký hợp lệ nghĩa client còn quyền”.
+**Version and ETag identify state only**; they grant no permissions.
 
-ETag dù opaque vẫn **không thay thế** authorization. Nếu sign token, phải xác định vòng đời key, expiry/versioning nếu phù hợp, và xử lý replay/concurrency.
+On every write request, the server must still authenticate the user/tenant and verify domain authorization. Never accept `tenantId` from the request body and trust it as the caller's tenant.
 
-## 27. HTTP If-Match có thể là danh sách tag
+## 26. ETag Structure and Information Disclosure
 
-HTTP cho phép If-Match có nhiều entity tags hoặc wildcard:
+A simple ETag:
+
+```http
+ETag: "order-100-v7"
+```
+
+exposes the ID and version number. Many APIs accept this, yet if policy requires unguessable tokens, an opaque signed/hashed token can be designed.
+
+Avoid misconceptions like:
+
+- "Base64 is security."
+- "If an ETag isn't guessable, we can skip authorization."
+- "A validly signed ETag means the client still has permissions."
+
+Even an opaque ETag **never replaces** authorization. If signing tokens, define key lifecycle, expiration/versioning if applicable, and replay/concurrency handling.
+
+## 27. HTTP `If-Match` Can Be a List of Tags
+
+HTTP permits `If-Match` with multiple entity tags or a wildcard:
 
 ```http
 If-Match: "order-100-v7", "order-100-v8"
 ```
 
-Hoặc:
+Or:
 
 ```http
 If-Match: *
 ```
 
-Ngữ nghĩa:
+Semantics:
 
-- Danh sách: precondition có thể thỏa nếu **ít nhất một strong ETag** phù hợp current validator.
-- `*`: yêu cầu tài nguyên đích có current representation phù hợp về tồn tại, **không phải** yêu cầu exact version.
+- List: the precondition passes if **at least one strong ETag** matches the current validator.
+- `*`: requires the target resource to have any current representation (existence check), **not** a specific exact version.
 
-Nếu API của bạn bắt buộc *exact revision token* để tránh stale edits, phải quyết định contract có chấp nhận nhiều tags/`*` hay không, và tránh parser tự ý “bắt số version đầu tiên”.
+If your API mandates an *exact revision token* to guard against stale edits, define in your contract whether tag lists/`*` are accepted, and avoid parsers that silently "grab the first version number."
 
-Một ví dụ học tập có thể giới hạn **chỉ một strong tag** trong endpoint, nhưng khi đó phải ghi rõ đó là **hợp đồng con của API** và xử lý các trường hợp HTTP precondition khác đúng chính sách; không trình bày parser đơn giản như HTTP parser tổng quát.
+A learning example may restrict an endpoint to **a single strong tag**, provided it documents that restriction as a **subset API contract** and handles other HTTP preconditions per policy rather than presenting a toy parser as a general HTTP parser.
 
-## 28. Điều gì xảy ra nếu resource chưa tồn tại?
+## 28. What Happens If the Resource No Longer Exists?
 
-Khi client gửi:
+When a client sends:
 
 ```http
 PATCH /api/orders/100
 If-Match: "order-100-v7"
 ```
 
-nhưng resource đã bị xóa, có thể không có current representation để tag khớp. Với HTTP conditional semantics, `If-Match` không thỏa; response có thể là 412 theo cách xử lý precondition thích hợp. API cũng phải xác định behavior cho resource không nhìn thấy vì authorization.
+but the resource was deleted, there is no current representation for the tag to match. Under HTTP conditional semantics, `If-Match` fails; the response may be `412` depending on precondition handling. The API must also specify behavior for resources invisible due to authorization.
 
-**Đừng tiết lộ sự tồn tại của resource thuộc tenant khác** qua sự khác biệt lỗi một cách vô tình. Chính sách access control và semantics HTTP cần được thiết kế cùng nhau.
+**Never accidentally disclose the existence of another tenant's resource** through divergent error responses. Access control policy and HTTP semantics must be designed together.
 
 ---
 
-## 29. REST Controller cho JSON expectedVersion
+## 29. REST Controller for JSON `expectedVersion`
 
-Một controller Spring đơn giản:
+A simple Spring controller:
 
 ```java
 import jakarta.validation.Valid;
@@ -1025,22 +1025,22 @@ public class OrderController {
 }
 ```
 
-`TenantContext` là adapter **giả định** do ứng dụng triển khai, lấy tenant từ identity/security context đã xác thực. Nó không phải interface chuẩn JPA/Spring có sẵn trong mọi dự án.
+`TenantContext` is an **assumed** application adapter obtaining the tenant from the authenticated identity/security context. It is not a built-in standard JPA/Spring interface.
 
-Controller không tự nhận `tenantId` từ request body như một nguồn sự thật.
+The controller never reads `tenantId` from the request body as a source of truth.
 
-### Transaction nên nằm ở đâu?
+### Where Should the Transaction Live?
 
-- Controller xử lý HTTP, mapping và security context.
-- Application service sở hữu transaction, domain changes và precondition.
-- Repository/EntityManager thực hiện persistence.
-- Error handler biến conflict thành HTTP response **sau khi transaction rollback**.
+- Controller handles HTTP, mapping, and security context.
+- Application service owns transactions, domain mutations, and preconditions.
+- Repository/`EntityManager` handles persistence.
+- Error handler translates conflicts into HTTP responses **after transaction rollback**.
 
-Không đặt logic persist/commit trực tiếp khắp các controller chỉ để giảm số class.
+Do not scatter persistence/commit logic directly inside controllers just to reduce class count.
 
-## 30. Xử lý exception bên ngoài transaction
+## 30. Handling Exceptions Outside the Transaction
 
-Khi request stale trước khi sửa entity, ta ném:
+When a request is stale before entity mutation, we throw:
 
 ```java
 throw new StaleOrderException(
@@ -1048,19 +1048,19 @@ throw new StaleOrderException(
 );
 ```
 
-Và khi xung đột do race tại flush/commit, provider có thể ném:
+And when a race causes conflict at flush/commit, the provider may throw:
 
 ```java
 jakarta.persistence.OptimisticLockException
 ```
 
-hoặc Spring dịch sang:
+or Spring translates it to:
 
 ```java
 org.springframework.dao.OptimisticLockingFailureException
 ```
 
-Một `@RestControllerAdvice`:
+A `@RestControllerAdvice`:
 
 ```java
 import jakarta.persistence.OptimisticLockException;
@@ -1083,7 +1083,7 @@ public class ConflictHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ErrorBody(
                 "STALE_ORDER",
-                "Dữ liệu đã thay đổi. Hãy tải lại."
+                "Data has changed. Please reload."
             ));
     }
 
@@ -1096,21 +1096,21 @@ public class ConflictHandler {
         return ResponseEntity.status(HttpStatus.CONFLICT)
             .body(new ErrorBody(
                 "OPTIMISTIC_LOCK_CONFLICT",
-                "Có cập nhật đồng thời. Vui lòng thử lại sau khi tải lại."
+                "Concurrent update detected. Please reload and try again."
             ));
     }
 }
 ```
 
-Cấu trúc xử lý exception cụ thể phụ thuộc phiên bản Spring/provider và exception wrapping. Trong ứng dụng thực tế, cần kiểm tra translation chain, transactional proxy và mapping handler.
+Exact exception handling depends on Spring/provider versions and exception wrapping. In real applications, verify translation chains, transactional proxies, and handler mappings.
 
-**Tại sao error handler nằm ngoài transactional method?**
+**Why does the error handler sit outside the transactional method?**
 
-Khi `OptimisticLockException` xảy ra, transaction có thể đã rollback-only/aborted. Catch nó ở service rồi tiếp tục sửa/commit trong cùng transaction là nguy hiểm. Để transaction boundary xử lý rollback trước khi biến lỗi thành response thường rõ ràng hơn.
+Once `OptimisticLockException` occurs, the transaction may already be rollback-only/aborted. Catching it inside the service and trying to continue editing/committing in that transaction is dangerous. Letting the transaction boundary complete rollback before converting errors into responses is much cleaner.
 
-## 31. Khi nào trả 412 thay vì 409 trong controller?
+## 31. When to Return 412 Instead of 409 in the Controller?
 
-Nếu endpoint dùng HTTP `If-Match`, có thể định nghĩa exception nghiệp vụ riêng:
+If an endpoint uses HTTP `If-Match`, define a dedicated domain exception:
 
 ```java
 public class PreconditionFailedException
@@ -1129,20 +1129,20 @@ Error handler:
 public ErrorBody preconditionFailed() {
     return new ErrorBody(
         "PRECONDITION_FAILED",
-        "Tài nguyên đã thay đổi. Hãy tải lại."
+        "Resource has changed. Please reload."
     );
 }
 ```
 
-Đoạn trên đặt trong controller advice giả định có `ErrorBody` và imports tương ứng.
+The snippet above sits inside a controller advice assuming `ErrorBody` and corresponding imports exist.
 
-Nếu request có If-Match mà database phát hiện optimistic conflict **sau** khi server đã kiểm tra precondition, cần map lỗi theo semantics của HTTP conditional request và kiến trúc hiện tại. Phần lớn API chọn 412 cho thao tác dựa trên If-Match bị stale; 409 vẫn phù hợp với conflict domain độc lập với precondition.
+If a request carried `If-Match` and the database detected an optimistic conflict **after** the server passed the precondition check, map the error according to HTTP conditional semantics and your architecture. Most APIs use `412` for stale `If-Match` operations, while `409` remains suitable for precondition-independent domain conflicts.
 
-**Không dùng một HTTP status duy nhất cho mọi loại lỗi bất kể cơ chế API.**
+**Never force a single HTTP status for every conflict regardless of the API contract.**
 
-## 32. Ví dụ tạo ETag khi GET
+## 32. Example: Generating ETag on GET
 
-Một Spring REST controller có thể tạo tag từ view nếu đã bảo đảm mọi thay đổi representation đều đổi version:
+A Spring REST controller can build a tag from the view when all representation changes increment the version:
 
 ```java
 @GetMapping("/{id}/edit-view")
@@ -1162,32 +1162,32 @@ public ResponseEntity<OrderEditView> getEditView(
 }
 ```
 
-Spring ResponseEntity hỗ trợ đặt ETag; ví dụ dùng giá trị đã có dấu ngoặc kép theo cú pháp HTTP.
+Spring `ResponseEntity` supports setting ETag; the example uses a quoted string following HTTP syntax.
 
-**Đây là mẫu mã hóa tag cho một representation chỉ phụ thuộc version của Order.** Nếu view còn chứa thông tin Customer, Shipping hay dữ liệu aggregate từ nơi khác, phải xem lại strong ETag như phần 24.
+**This tag format suits a representation depending solely on Order's version.** If the view also includes Customer, Shipping, or external aggregate fields, revisit strong ETag rules from section 24.
 
-### GET 200 với version và ETag
+### GET 200 Returning Both Version and ETag
 
-Có thể trả **cả hai**:
+You can return **both**:
 
-- `version` trong DTO tiện làm expectedVersion ở JSON command.
-- `ETag` tiện dùng với HTTP If-Match.
+- `version` in the DTO for JSON `expectedVersion` commands.
+- `ETag` for HTTP `If-Match`.
 
-Nhưng nếu API hỗ trợ cả hai cơ chế ghi, phải xác định cơ chế nào là nguồn precondition và làm gì khi chúng mâu thuẫn. Đừng nhận một expectedVersion=7 trong body và If-Match v8 rồi âm thầm chọn một giá trị.
+However, if an API supports both write mechanisms, define which one is authoritative and what happens if they disagree. Do not accept `expectedVersion=7` in the body alongside `If-Match` v8 and silently pick one.
 
-## 33. Controller xử lý If-Match: tách parse khỏi business service
+## 33. Controller Handling `If-Match`: Separate Parsing from Business Service
 
-Ví dụ hợp đồng endpoint:
+Endpoint contract example:
 
 ```http
 PATCH /api/orders/100/note
 If-Match: "order-100-v7"
 Content-Type: application/json
 
-{"note":"Giao sau 15:00"}
+{"note":"Deliver after 15:00"}
 ```
 
-Trong controller:
+Inside the controller:
 
 ```java
 @PatchMapping("/{id}/note")
@@ -1218,71 +1218,71 @@ public ResponseEntity<OrderEditView> updateWithIfMatch(
 }
 ```
 
-Ở đây:
+Here:
 
-- `ChangeNoteOnlyBody` là DTO có field `note`.
-- `etagService` là **thành phần ứng dụng giả định** cần triển khai để parse/validate/format đúng contract.
-- `requireSingleStrongOrderTag` chỉ chấp nhận một tag strong theo hợp đồng endpoint, không phải parser toàn bộ trường hợp If-Match của HTTP.
-- Nếu client gửi `If-Match` không khớp, service báo precondition failure hoặc stale conflict theo chính sách.
-- Cần validate `body.note()` và quyền cập nhật.
+- `ChangeNoteOnlyBody` is a DTO holding field `note`.
+- `etagService` is an **assumed application component** implemented to parse/validate/format per contract.
+- `requireSingleStrongOrderTag` accepts only a single strong tag under the endpoint's contract, not a full general-purpose HTTP `If-Match` parser.
+- If the client sends a non-matching `If-Match`, the service raises precondition failure or stale conflict per policy.
+- Validate `body.note()` and update permissions.
 
-Đây là mẫu **phân tách trách nhiệm**, không phải một đoạn copy-paste độc lập có thể chạy nếu chưa có các lớp liên quan.
+This illustrates **separation of responsibilities**, not a standalone copy-paste snippet without its supporting classes.
 
-### Vì sao không parse bằng `split("-")`?
+### Why Not Parse Using `split("-")`?
 
-Một ETag có thể chứa các ký tự được HTTP cho phép, phiên bản format thay đổi, hoặc có nhiều tags. Parser “cắt dấu gạch nối” rất dễ tạo lỗi. Hãy có định dạng versioned rõ ràng và parser dành riêng có kiểm tra cú pháp, prefix resource, kiểu số, overflow và tag loại weak.
+An ETag may contain various HTTP-permitted characters, format revisions, or multiple tags. A naive hyphen-splitting parser breaks easily. Use a clearly versioned format and a dedicated parser checking syntax, resource prefix, numeric parsing, overflow, and weak tags.
 
-Đừng lấy ETag của Order#100 rồi dùng cho Order#200 chỉ vì cùng version=7. Token cần gắn đúng resource/representation.
+Never take an ETag from `Order#100` and accept it for `Order#200` just because both happen to have `version=7`. Tokens must be bound to the exact resource/representation.
 
-## 34. If-Match với body version: tránh hợp đồng mơ hồ
+## 34. `If-Match` Alongside Body Version: Avoid Ambiguous Contracts
 
-Giả sử client gửi:
+Suppose a client sends:
 
 ```http
 If-Match: "order-100-v8"
 Content-Type: application/json
 
 {
-  "note": "Giao sau 15:00",
+  "note": "Deliver after 15:00",
   "expectedVersion": 7
 }
 ```
 
-Có ba hướng thiết kế:
+Three design options exist:
 
-1. **Chỉ chấp nhận If-Match**: không có expectedVersion trong body.
-2. **Chỉ chấp nhận expectedVersion**: không sử dụng If-Match làm write precondition.
-3. **Cho phép cả hai nhưng bắt buộc khớp**: nếu không, từ chối request.
+1. **Accept `If-Match` only**: omit `expectedVersion` from the body.
+2. **Accept `expectedVersion` only**: do not use `If-Match` as write precondition.
+3. **Allow both but require exact agreement**: otherwise reject the request.
 
-Hướng nào cũng có thể có lý do, nhưng phải tài liệu hóa rõ. Không âm thầm ưu tiên If-Match trong endpoint A và body version trong endpoint B.
+Any choice can be justified, provided it is clearly documented. Never silently favor `If-Match` on endpoint A and body version on endpoint B.
 
-Càng ít nguồn phiên bản cần giữ đồng bộ, càng ít bug.
+The fewer version sources needing synchronization, the fewer bugs arise.
 
-## 35. Client state: lưu version cùng snapshot
+## 35. Client State: Store Version Together with the Snapshot
 
-Trong frontend:
-
-```text
-orderDraft = {
-  id: 100,
-  note: "Giao buổi sáng",
-  baseVersion: 7
-}
-```
-
-Khi user sửa field note:
+In the frontend:
 
 ```text
 orderDraft = {
   id: 100,
-  note: "Giao sau 15:00",
+  note: "Deliver in the morning",
   baseVersion: 7
 }
 ```
 
-**Không tăng baseVersion khi người dùng gõ**. Version phải phản ánh snapshot server mà form đang dựa vào.
+When the user edits the `note` field:
 
-Sau PATCH thành công:
+```text
+orderDraft = {
+  id: 100,
+  note: "Deliver after 15:00",
+  baseVersion: 7
+}
+```
+
+**Never increment `baseVersion` while the user types.** The version must reflect the server snapshot the form is based upon.
+
+After a successful PATCH:
 
 ```text
 serverResponse.version = 8
@@ -1291,67 +1291,67 @@ orderDraft.baseVersion = 8
 orderDraft.note = serverResponse.note
 ```
 
-Nếu bị 409/412:
+On 409/412:
 
-- Giữ bản nháp.
-- Không thay version bằng v8 rồi gửi lại ngay.
-- GET bản mới và đưa ra conflict resolution UX.
-- Chỉ tạo command mới với v8 khi người dùng hoặc merge policy đã chấp nhận cập nhật dựa trên dữ liệu mới.
+- Keep the draft.
+- Do not swap the version to v8 and immediately resend.
+- GET the new record and present conflict resolution UX.
+- Issue a new command with v8 only after the user or merge policy approves changes against the fresh data.
 
-## 36. Multiple tabs và offline clients
+## 36. Multiple Tabs and Offline Clients
 
-Version đặc biệt quan trọng khi:
+Versions matter especially when:
 
-- Người dùng mở hai tab cùng một bản ghi.
-- Mobile app làm việc khi mạng chập chờn.
-- Người dùng mở form lâu rồi quay lại.
-- Một background job thay đổi dữ liệu.
-- Các microservices cùng ghi vào một database.
-- Người dùng A sửa từ laptop, B sửa từ điện thoại.
+- A user opens two browser tabs on the same record.
+- A mobile app operates over flaky networks.
+- A user leaves a form open for a long time before returning.
+- A background job updates the record.
+- Microservices write to a shared database.
+- User A edits from a laptop while B edits from a phone.
 
-Ví dụ tab 1 lưu thành công v8; tab 2 vẫn giữ v7. Khi tab 2 gửi PATCH, server từ chối. Không cần chia sẻ Java transaction hay persistence context giữa hai tabs.
+For example, tab 1 saves v8 while tab 2 still holds v7. When tab 2 submits PATCH, the server rejects it—without needing to share a Java transaction or persistence context across tabs.
 
-**Không dựa vào “form chỉ tồn tại vài giây” để bỏ expectedVersion.** Cả hai request có thể rất gần nhau mà vẫn có xung đột.
+**Never omit `expectedVersion` assuming "the form stays open only a few seconds."** Two requests can be milliseconds apart and still collide.
 
-## 37. Tại sao không mở database transaction suốt phiên chỉnh sửa?
+## 37. Why Not Hold a Database Transaction Open for the Entire Editing Session?
 
-Một thiết kế sai:
+A flawed design:
 
 ```text
 GET edit form
   BEGIN transaction
-  giữ EntityManager và DB locks mở 10 phút
+  hold EntityManager and DB locks open for 10 minutes
 PATCH form
   COMMIT
 ```
 
-Giữ transaction dài qua nhiều HTTP requests gây:
+Holding long transactions across multiple HTTP requests causes:
 
-- Giữ connection/locks lâu.
-- Tăng contention.
-- Dễ hết timeout.
-- Khó scale nhiều người dùng.
-- Lỗi phân tán/session recovery phức tạp.
+- Long-lived connections and lock retention.
+- Increased contention.
+- Frequent timeouts.
+- Poor scalability across users.
+- Complex distributed/session recovery failures.
 
-Thiết kế đúng thường là:
+The proper design is typically:
 
 ```text
-Request GET:
-  transaction ngắn → trả DTO + version → đóng
+GET request:
+  short transaction → return DTO + version → close
 
-Thời gian user chỉnh:
-  không có DB transaction dài
+User editing time:
+  no long DB transaction held
 
-Request PATCH:
-  transaction mới → kiểm expectedVersion
-  → cập nhật managed entity → commit hoặc rollback
+PATCH request:
+  new transaction → check expectedVersion
+  → update managed entity → commit or roll back
 ```
 
-Đây là cách optimistic concurrency phù hợp cho **long-running business conversation** với nhiều request, nhưng không giữ long-running physical transaction.
+This is optimistic concurrency fitted to a **long-running business conversation** spanning multiple requests, without holding long-running physical transactions.
 
-## 38. @Version và @UpdateTimestamp khác nhau
+## 38. `@Version` and `@UpdateTimestamp` Serve Different Purposes
 
-Một entity:
+An entity:
 
 ```java
 @Version
@@ -1360,63 +1360,63 @@ private Long version;
 private Instant updatedAt;
 ```
 
-có hai nhiệm vụ rõ ràng:
+assigns two distinct roles:
 
-- `version` dùng cho optimistic locking.
-- `updatedAt` dùng cho audit/hiển thị.
+- `version` handles optimistic locking.
+- `updatedAt` handles auditing and display.
 
-Một provider như Hibernate có annotation `@UpdateTimestamp` cho audit field, nhưng nó **không thay thế `@Version`** trừ khi field được mapping với semantics version phù hợp.
+A provider such as Hibernate offers `@UpdateTimestamp` for audit columns, yet it **does not replace `@Version`** unless mapped with appropriate version semantics.
 
-Không so sánh client `updatedAt` đã format đến phút:
+Never compare a client `updatedAt` formatted to minutes:
 
 ```text
 "2026-04-10 09:10"
 ```
 
-như một version nếu DB lưu microseconds và nhiều updates có thể xảy ra trong cùng phút.
+as a version when the DB stores microseconds and multiple updates can occur within the same minute.
 
-**Số phiên bản chính xác dễ bảo toàn qua API hơn chuỗi thời gian hiển thị.**
+**An exact version number preserves fidelity across APIs better than formatted display timestamps.**
 
-## 39. Dữ liệu bị stale do persistence context, không chỉ do client
+## 39. Stale Data Inside the Persistence Context, Not Just from Clients
 
-Ngoài stale edit ở HTTP boundary, có stale data trong JPA persistence context.
+Besides stale edits across HTTP boundaries, stale data can occur inside a JPA persistence context.
 
-Giả sử:
+Suppose:
 
 ```java
 PurchaseOrder order =
     em.find(PurchaseOrder.class, 100L);
 
-// Trong cùng transaction có bulk JPQL hoặc native SQL
-// cập nhật row 100 ở database.
+// Within the same transaction, bulk JPQL or native SQL
+// updates row 100 in the database.
 ```
 
-Sau bulk update, `order.getVersion()` có thể vẫn là version cũ trong Java, vì bulk DML không tự cập nhật mọi managed entity instance.
+After the bulk update, `order.getVersion()` may still hold the old version in Java because bulk DML does not automatically update all managed entity instances.
 
-Nếu server dùng version từ một object stale như currentVersion để kiểm tra request, có thể kết luận sai.
+If the server reads `currentVersion` from that stale object to validate a request, it can draw the wrong conclusion.
 
-Giải pháp tùy workflow:
+Workflow solutions:
 
-- Tránh trộn bulk DML và managed entity state trên cùng row.
-- Flush pending changes trước bulk.
-- Refresh/reload/clear với nhận thức về pending changes.
-- Đảm bảo mọi write path cùng chính sách version.
-- Dùng query/load phù hợp vào thời điểm transaction cần dữ liệu.
+- Avoid mixing bulk DML and managed entity state for the same row.
+- Flush pending changes before bulk statements.
+- Refresh/reload/clear while accounting for pending changes.
+- Ensure all write paths follow the same version policy.
+- Query/load cleanly when the transaction needs current data.
 
-Không tưởng `find()` lần thứ hai trong cùng EntityManager luôn query DB lại; first-level cache có thể trả cùng instance.
+Never assume a second `find()` inside the same `EntityManager` always hits the database; the first-level cache may return the same instance.
 
-## 40. Mỗi transaction vẫn có thể bị optimistic conflict
+## 40. Every Transaction Can Still Hit an Optimistic Conflict
 
-Ngay cả khi request gửi expectedVersion đúng và service tải managed entity phiên bản mới nhất, giao dịch khác vẫn có thể ghi trước khi service commit.
+Even when a request sends the valid `expectedVersion` and the service loads the latest managed entity, another transaction can still write before the service commits.
 
-Với hai requests:
+With two concurrent requests:
 
 ```text
 Request A: expectedVersion=7
 Request B: expectedVersion=7
 
-A read current v7
-B read current v7
+A reads current v7
+B reads current v7
 
 A changes note
 B changes note
@@ -1425,15 +1425,15 @@ A UPDATE ... WHERE version=7 → v8
 B UPDATE ... WHERE version=7 → 0 rows → conflict
 ```
 
-Nếu chỉ có Java `if (version == expectedVersion)` rồi SQL UPDATE theo ID, cả hai request có thể vượt qua kiểm tra và lần cuối ghi đè lần trước.
+If there were only a Java `if (version == expectedVersion)` followed by a SQL UPDATE filtered solely by ID, both requests could pass the check and the second would overwrite the first.
 
-**Giữ kiểm tra version trong WHERE ở database** thông qua managed JPA `@Version` hoặc compare-and-set SQL được thiết kế tường minh.
+**Keep version verification inside the database WHERE clause** via managed JPA `@Version` or explicit compare-and-set SQL.
 
 ---
 
-## 41. Cập nhật trực tiếp bằng JPQL bulk UPDATE: trường hợp đặc biệt
+## 41. Direct Updates via JPQL Bulk UPDATE: A Special Case
 
-Một số service cần tránh tải entity vì update rất đơn giản. Có thể dùng compare-and-set với numeric version:
+Some services want to avoid loading an entity for a very simple update. You can use compare-and-set with a numeric version:
 
 ```java
 @Modifying
@@ -1455,7 +1455,7 @@ int changeNoteIfVersion(
 );
 ```
 
-Ý tưởng SQL:
+SQL idea:
 
 ```sql
 UPDATE purchase_orders
@@ -1467,38 +1467,38 @@ UPDATE purchase_orders
    AND version = ?;
 ```
 
-Kết quả:
+Outcome:
 
-- `affectedRows == 1`: một row thỏa precondition đã được cập nhật.
-- `affectedRows == 0`: không tìm thấy row, không có quyền theo tenant hoặc version sai.
-- `affectedRows > 1`: bất thường nếu ID là primary key; cần điều tra.
+- `affectedRows == 1`: one row matching the precondition was updated.
+- `affectedRows == 0`: row missing, wrong tenant, or wrong version.
+- `affectedRows > 1`: abnormal if ID is primary key; investigate.
 
-**Quan trọng:** Đây là **JPQL bulk DML**, không phải automatic optimistic locking của managed entity. Code phải tự bảo đảm điều kiện version, version increment, audit, validation và cache synchronization. Cách này chỉ minh họa numeric version; không áp `version + 1` cho temporal version.
+**Important:** This is **JPQL bulk DML**, not automatic optimistic locking of managed entities. Code must manually enforce version predicates, version increment, auditing, validation, and cache synchronization. This applies only to numeric versions; do not apply `version + 1` to temporal versions.
 
-## 42. Bulk UPDATE không phát sinh entity lifecycle callbacks
+## 42. Bulk UPDATE Does Not Fire Entity Lifecycle Callbacks
 
-Khi dùng:
+When using:
 
 ```java
 em.createQuery("update PurchaseOrder o set ...")
     .executeUpdate();
 ```
 
-hoặc `CriteriaUpdate`:
+or `CriteriaUpdate`:
 
-- JPA không tải/sửa từng managed entity.
-- `@PreUpdate`/`@PostUpdate` không chạy cho từng row theo lifecycle.
-- `@Version` không tự được tăng/check như dirty checking.
-- Managed entities đang nạp có thể stale.
-- Spring Data `@Modifying` có thể hỗ trợ flush/clear flags nhưng không tự biến bulk update thành entity lifecycle.
+- JPA does not load or mutate individual managed entities.
+- `@PreUpdate`/`@PostUpdate` lifecycle callbacks do not run per row.
+- `@Version` is not automatically incremented or checked via dirty checking.
+- Already loaded managed entities can become stale.
+- Spring Data `@Modifying` supports flush/clear flags, yet does not turn bulk updates into managed entity lifecycles.
 
-Nếu domain method `markPaid()` kiểm tra order đang NEW, một JPQL bulk update chỉ đổi status mà không có predicate tương ứng có thể cho phép trạng thái sai.
+If domain method `markPaid()` verifies the order is `NEW`, a JPQL bulk update modifying status without that predicate can permit illegal states.
 
-**CAS bulk update** hữu ích cho command đơn giản, nhưng phải đưa mọi precondition nghiệp vụ vào WHERE và có chính sách audit/concurrency phù hợp.
+**CAS bulk updates** work well for simple commands, provided every domain precondition sits in `WHERE` and auditing/concurrency policies match.
 
-## 43. Không tự động coi affectedRows=0 là version mismatch
+## 43. Do Not Automatically Treat `affectedRows=0` as Version Mismatch
 
-Trong câu:
+In the statement:
 
 ```sql
 UPDATE purchase_orders
@@ -1508,21 +1508,21 @@ WHERE id = ?
   AND version = ?;
 ```
 
-`0 rows` có thể do:
+`0 rows` may mean:
 
-- ID không tồn tại.
-- ID có tồn tại nhưng thuộc tenant khác.
-- Resource bị soft-deleted và query có filter.
-- Version không khớp.
-- Một predicate trạng thái khác không thỏa.
+- ID does not exist.
+- ID exists under another tenant.
+- Resource was soft-deleted and filtered out.
+- Version mismatched.
+- Another status predicate failed.
 
-**Không dùng count=0 để tiết lộ tài nguyên tenant khác.**
+**Do not use `count=0` to disclose resources of another tenant.**
 
-Ứng dụng có thể chọn một thông điệp chung kiểu “không thể cập nhật theo precondition”, hoặc truy vấn lại có ràng buộc security để phân biệt not-found với stale khi được phép.
+The application can either return a generic message like "could not update under precondition" or run a security-scoped follow-up query to distinguish not-found from stale when permitted.
 
-## 44. Khi viết CAS bằng CriteriaUpdate
+## 44. Writing CAS with `CriteriaUpdate`
 
-Ví dụ:
+Example:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1549,58 +1549,58 @@ update.where(
 int count = em.createQuery(update).executeUpdate();
 ```
 
-Ví dụ này chỉ áp dụng khi `version` là numeric type tương thích. Truy vấn phải chạy trong write transaction và kiểm tra `count`.
+This applies only when `version` is a compatible numeric type. Execute inside a write transaction and inspect `count`.
 
-So với managed entity:
+Compared to managed entities:
 
-| Tiêu chí | Managed @Version | Bulk compare-and-set |
+| Criterion | Managed `@Version` | Bulk Compare-and-Set |
 |---|---|---|
-| Tải entity trước khi sửa | Thường có | Không nhất thiết |
-| Domain methods/callbacks | Có thể dùng | Bị bỏ qua |
-| Version check | Provider quản lý | Query tự viết |
-| Version increment | Provider quản lý | Query tự viết |
-| Persistence context | Đồng bộ cho managed entity theo lifecycle | Có thể stale |
-| Điều kiện nghiệp vụ phức tạp | Dễ diễn đạt trong domain | Phải đưa đủ vào query |
-| Phù hợp | CRUD/domain aggregate | Conditional set-based command đơn giản |
+| Load entity before updating | Usually yes | Not strictly required |
+| Domain methods / callbacks | Supported | Bypassed |
+| Version check | Provider-managed | Manually written in query |
+| Version increment | Provider-managed | Manually written in query |
+| Persistence context | Lifecycle-synchronized for managed entities | Can become stale |
+| Complex business rules | Easy to express in domain model | Must all live inside query |
+| Best suited for | CRUD / domain aggregates | Simple conditional set-based commands |
 
-Không chọn bulk CAS chỉ vì ít dòng Java hơn nếu correctness dựa vào domain logic của entity.
+Do not pick bulk CAS solely to write fewer lines of Java if correctness relies on entity domain logic.
 
-## 45. Khi update có nhiều trường và invariants
+## 45. Updates Involving Multiple Fields and Invariants
 
-Một request gửi:
+A request arrives:
 
 ```json
 {
   "status": "PAID",
-  "note": "Đã thanh toán",
+  "note": "Payment received",
   "expectedVersion": 7
 }
 ```
 
-Domain có thể yêu cầu:
+Domain rules may require:
 
-- Chỉ NEW → PAID.
-- Không thể trả PAID khi chưa xác nhận payment.
-- User phải có quyền.
-- Ghi audit hoặc phát domain event.
-- Cập nhật những entity khác trong cùng transaction.
+- Only `NEW` → `PAID`.
+- Never mark `PAID` before payment verification.
+- User must hold permission.
+- Record an audit log or emit a domain event.
+- Update other entities in the same transaction.
 
-Trong trường hợp này, đọc managed entity, kiểm expectedVersion, áp domain method và để JPA `@Version` xử lý thường an toàn hơn một bulk UPDATE viết rời rạc.
+In such cases, loading the managed entity, checking `expectedVersion`, invoking domain methods, and letting JPA `@Version` guard the write is usually safer than scattered bulk UPDATEs.
 
-**Version là một điều kiện cần cho chống ghi đè, không thay thế các business invariants.**
+**Version is necessary to prevent overwrites, not a replacement for business invariants.**
 
-## 46. Truyền version khi xóa entity
+## 46. Passing Version When Deleting an Entity
 
-Nếu client đã xem một order version 7 rồi bấm Delete, tài nguyên có thể đã thay đổi thành version 8. Xóa không có precondition có thể xóa những dữ liệu user chưa từng thấy.
+If a client viewed an order at version 7 and clicked Delete, the resource may already have moved to version 8. Deleting without a precondition risks deleting data the user never saw.
 
-Với HTTP:
+With HTTP:
 
 ```http
 DELETE /api/orders/100
 If-Match: "order-100-v7"
 ```
 
-Hoặc JSON command nội bộ:
+Or internal JSON command:
 
 ```java
 public record DeleteOrderCommand(
@@ -1608,7 +1608,7 @@ public record DeleteOrderCommand(
 ) {}
 ```
 
-Một service dùng managed lifecycle:
+Service using managed lifecycle:
 
 ```java
 @Transactional
@@ -1629,14 +1629,14 @@ public void deleteOrder(
 
     em.remove(order);
 
-    // @Version/lifecycle/FK constraints vẫn phải
-    // được giải quyết khi flush/commit.
+    // @Version, lifecycle callbacks, and FK constraints
+    // still execute at flush/commit.
 }
 ```
 
-`findVisibleOrder` và `validateDeletionAllowed` là helpers của service cần triển khai thật.
+`findVisibleOrder` and `validateDeletionAllowed` are service helpers requiring concrete implementation.
 
-Nếu dùng JPQL bulk DELETE:
+If using JPQL bulk DELETE:
 
 ```jpql
 DELETE FROM PurchaseOrder o
@@ -1645,25 +1645,25 @@ WHERE o.id = :id
   AND o.version = :expectedVersion
 ```
 
-cần nhớ bulk DELETE bỏ qua JPA cascade/remove callbacks và không tự quản lý child entities như `em.remove()`. FK constraint có thể chặn.
+remember that bulk DELETE bypasses JPA cascade/remove callbacks and does not automatically remove child entities like `em.remove()`. Foreign key constraints may reject it.
 
-## 47. Soft delete với expectedVersion
+## 47. Soft Delete with `expectedVersion`
 
-Thay vì xóa vật lý, nhiều hệ thống dùng:
+Instead of physical deletion, many systems use:
 
 ```java
 private Instant deletedAt;
 ```
 
-Khi user gửi command xóa:
+When a user sends a delete command:
 
-1. Đọc managed entity theo ID và tenant.
-2. Kiểm expectedVersion.
-3. Áp method domain như `order.softDelete(now)`.
-4. Flush để JPA cập nhật version.
-5. Trả 204 hoặc DTO/version mới theo contract.
+1. Load managed entity by ID and tenant.
+2. Check `expectedVersion`.
+3. Call domain method such as `order.softDelete(now)`.
+4. Flush so JPA updates the version.
+5. Return `204` or new DTO/version per contract.
 
-Nếu dùng CAS:
+If using CAS:
 
 ```sql
 UPDATE purchase_orders
@@ -1675,13 +1675,13 @@ WHERE id = :id
   AND deleted_at IS NULL;
 ```
 
-Phải kiểm tra số rows và không lầm 0 row thành “stale” trong mọi trường hợp: resource có thể đã được soft-delete.
+Check row counts and avoid assuming `0 rows` always means "stale": the resource may already have been soft-deleted.
 
-Soft delete cũng cần query/read filters và chính sách quyền truy cập nhất quán.
+Soft delete also requires consistent read query filters and authorization checks.
 
-## 48. Cập nhật bản ghi con có làm root version tăng không?
+## 48. Does Updating a Child Record Increment the Root Version?
 
-Giả sử:
+Suppose:
 
 ```text
 Order#100 version=7
@@ -1689,29 +1689,29 @@ Order#100 version=7
   └── Line#2 quantity=1
 ```
 
-Một request sửa OrderLine#1:
+A request modifies `OrderLine#1`:
 
 ```java
 line.changeQuantity(3);
 ```
 
-Nếu OrderLine là entity riêng, **không mặc định** điều đó khiến `PurchaseOrder.version` tăng. Có thể root Order vẫn version 7.
+If `OrderLine` is a separate entity, that **does not by default** increment `PurchaseOrder.version`. Root Order may remain at version 7.
 
-Nếu GET detail có ETag từ Order.version nhưng chứa Lines, representation có thể đổi mà ETag không đổi.
+If GET detail derives its ETag solely from `Order.version` while including Lines, the representation can change without the ETag changing.
 
-Giải pháp tùy domain:
+Domain-dependent solutions:
 
-- Nếu Order và Lines là một aggregate cần một revision thống nhất, sửa thông qua root và bảo đảm root version tăng khi có child changes, chẳng hạn strategy dùng `OPTIMISTIC_FORCE_INCREMENT` khi thật sự cần.
-- Dùng version riêng cho từng Line nếu thao tác independent theo Line.
-- Xây ETag từ nhiều phiên bản của những dữ liệu được đại diện.
-- Hoặc dùng hash của representation cho HTTP cache validation.
-- Không gắn strong ETag một root version lên mọi view chứa child data nếu child thay độc lập.
+- If Order and Lines form one aggregate needing a unified revision, mutate through the root and ensure root version increments on child changes—for example using `OPTIMISTIC_FORCE_INCREMENT` when genuinely needed.
+- Version each Line individually if Line edits are independent.
+- Build the ETag from all versions represented in the view.
+- Or hash the representation for HTTP cache validation.
+- Never attach a single root-version strong ETag to views containing child data if child records change independently.
 
-**Chọn ranh giới version theo ranh giới nghiệp vụ**, không chỉ theo số lượng entity classes.
+**Choose version boundaries around business aggregate boundaries**, not merely entity class boundaries.
 
-## 49. `OPTIMISTIC_FORCE_INCREMENT` có thể giúp khi sửa aggregate
+## 49. `OPTIMISTIC_FORCE_INCREMENT` Can Help When Modifying Aggregates
 
-JPA hỗ trợ:
+JPA supports:
 
 ```java
 em.lock(
@@ -1720,46 +1720,46 @@ em.lock(
 );
 ```
 
-Khi phù hợp, lock mode này yêu cầu tăng version của managed entity theo semantics optimistic locking, kể cả khi business operation chủ yếu sửa entities liên quan.
+Where appropriate, this lock mode requests incrementing the managed entity's version under optimistic locking semantics, even when the business operation primarily updates related entities.
 
-Tuy nhiên:
+However:
 
-- Transaction phải phù hợp.
-- Timing/tác động cụ thể phụ thuộc provider và mapping.
-- Không phải mọi thay đổi child tự động gọi force increment.
-- Nếu ứng dụng cần cập nhật root version khi sửa child, phải có thiết kế **chủ động**.
-- Không gọi force increment bừa cho mọi GET vì nó là hành vi ghi revision.
+- An active supporting transaction is required.
+- Exact timing and effects depend on provider and mapping.
+- Not every child change automatically invokes force increment.
+- If updating root version on child edits is required, design it **explicitly**.
+- Never call force increment casually on GET requests, since it triggers a version write.
 
-Khi dùng ETag cho aggregate, nên tích hợp việc tăng root version vào một domain operation được sở hữu bởi service/aggregate, và kiểm tra qua integration tests.
+When using aggregate ETags, fold root version increments into domain operations owned by the service/aggregate and verify with integration tests.
 
-## 50. Multiple resources: một version không bảo vệ mọi thứ
+## 50. Multiple Resources: One Version Does Not Protect Everything
 
-Một thao tác:
+An operation:
 
 ```text
-"Thanh toán đơn hàng"
-  1. Đổi PurchaseOrder.status
-  2. Trừ Inventory.stock
-  3. Ghi Payment
+"Pay for order"
+  1. Change PurchaseOrder.status
+  2. Deduct Inventory.stock
+  3. Record Payment
 ```
 
-Nhận `expectedVersion` của PurchaseOrder chỉ chứng minh client đã đọc đúng revision của Order. Nó không chứng minh stock còn đủ hoặc Payment chưa tồn tại.
+Receiving `PurchaseOrder`'s `expectedVersion` proves only that the client read the current Order revision. It does not prove stock suffices or Payment does not yet exist.
 
-Những invariants khác cần:
+Other invariants require:
 
-- Conditional UPDATE stock with `stock >= quantity`.
-- Unique constraint/idempotency key cho Payment.
-- Transaction boundary và ràng buộc DB.
-- Version/locking thích hợp cho Inventory nếu dùng managed entity.
-- Xử lý distributed side effects/saga nếu vượt một database transaction.
+- Conditional stock UPDATE with `stock >= quantity`.
+- Unique constraint / idempotency key for Payment.
+- Proper transaction boundaries and DB constraints.
+- Suitable versioning/locking on Inventory if using managed entities.
+- Distributed side-effect handling / saga if spanning beyond one DB transaction.
 
-**Optimistic version ở một entity không phải một global transaction token.**
+**Optimistic version on one entity is not a global transaction token.**
 
 ---
 
-## 51. DTO mapping: không cho client ghi vào @Version
+## 51. DTO Mapping: Never Let Clients Write into `@Version`
 
-Sai:
+Incorrect:
 
 ```java
 public void copyRequestToEntity(
@@ -1768,13 +1768,13 @@ public void copyRequestToEntity(
 
     order.setStatus(request.status());
     order.setNote(request.note());
-    order.setVersion(request.version()); // Không nên.
+    order.setVersion(request.version()); // Do not do this.
 }
 ```
 
-Việc copy cả version từ body vào managed entity có thể phá provider-managed version state và concurrency semantics.
+Copying the request body's version onto a managed entity can break provider-managed version state and concurrency semantics.
 
-Đúng:
+Correct:
 
 ```java
 if (!Objects.equals(
@@ -1786,11 +1786,11 @@ if (!Objects.equals(
 order.changeNote(request.note(), clock.instant());
 ```
 
-**Version chỉ dùng để so sánh**, không được map thành một business field mới cần persist.
+**Version is for comparison only**, never mapped as an updatable business field to persist.
 
-Với MapStruct/ModelMapper hoặc framework mapping tự động, cần loại trừ `id`/`tenantId`/`version` và những field không được phép sửa.
+With MapStruct, ModelMapper, or automated mappers, exclude `id`, `tenantId`, `version`, and non-editable fields.
 
-## 52. Vì sao tránh merge một entity được dựng từ JSON?
+## 52. Why Avoid Merging an Entity Constructed from JSON?
 
 Anti-pattern:
 
@@ -1803,27 +1803,27 @@ public PurchaseOrder update(
 }
 ```
 
-Vấn đề:
+Problems:
 
-- Client gửi entity representation không đáng tin cậy.
-- Có thể ghi đè field client không được sửa.
-- Có thể vô tình thay tenant, association, nullable fields.
-- Detached/missing version semantics khó kiểm soát.
-- Merge có behavior với những fields vắng mặt khác PATCH semantics.
-- Managed entity có thể đã tồn tại trong persistence context với state khác.
-- Mass assignment/security vulnerabilities có thể xuất hiện.
+- The client sends an untrusted entity representation.
+- Uneditable fields may get overwritten.
+- Tenant, associations, and nullable fields can be altered unintentionally.
+- Detached/missing version semantics are hard to control.
+- `merge` semantics on absent fields differ from HTTP `PATCH`.
+- The managed entity may already sit in the persistence context with different state.
+- Mass assignment / security vulnerabilities can arise.
 
-Dù JPA `merge()` có cơ chế kiểm tra version cho versioned detached entities, **không nên coi merge một object deserialized từ HTTP là thiết kế API đúng**.
+Even though JPA `merge()` performs version checks on versioned detached entities, **merging an HTTP-deserialized object is not good API design**.
 
-Thay bằng:
+Instead:
 
-1. DTO/command whitelist.
-2. Load managed entity theo ID và quyền.
-3. So sánh expectedVersion.
-4. Áp domain operation lên các fields được phép.
-5. Để provider kiểm soát version lúc flush/commit.
+1. Whitelist fields via DTO/command.
+2. Load the managed entity by ID and permissions.
+3. Compare `expectedVersion`.
+4. Apply domain operations to allowed fields.
+5. Let the provider handle `@Version` at flush/commit.
 
-## 53. DTO “đọc để sửa” khác DTO “viết”
+## 53. "Read-for-Edit" DTOs Differ from "Write" DTOs
 
 Read DTO:
 
@@ -1846,42 +1846,42 @@ public record ChangeOrderNoteRequest(
 ) {}
 ```
 
-Không bắt write DTO phải chứa mọi field của read DTO. Ví dụ PATCH note chỉ cần note và expectedVersion.
+Do not force write DTOs to mirror every field in read DTOs. For instance, PATCHing a note needs only `note` and `expectedVersion`.
 
-Ưu điểm:
+Benefits:
 
-- Không vô tình đặt `status` thành NULL khi client không gửi.
-- Không mở quyền sửa `updatedAt`.
-- Không cho client quyết định ID/tenant/version.
-- Khi thêm field chỉ đọc trong response, không làm nó tự trở thành field có thể sửa.
+- Avoids accidentally nulling `status` when omitted by the client.
+- Prevents exposing `updatedAt` to client edits.
+- Prevents clients from altering ID/tenant/version.
+- Adding read-only fields to responses never silently makes them writable.
 
-Phân tách DTO là một phần của chiến lược bảo vệ stale updates và domain invariants.
+DTO separation is part of protecting against stale updates and enforcing domain invariants.
 
-## 54. PATCH và PUT: tác động đến xung đột
+## 54. `PATCH` and `PUT`: Impact on Conflicts
 
-**PATCH** thường diễn tả thay đổi một phần:
+**`PATCH`** typically expresses partial modification:
 
 ```json
 {
-  "note": "Giao sau 15:00",
+  "note": "Deliver after 15:00",
   "expectedVersion": 7
 }
 ```
 
-**PUT** thường diễn tả thay thế representation theo hợp đồng endpoint. Khi PUT chứa một snapshot cũ, nguy cơ ghi đè nhiều fields càng rõ.
+**`PUT`** typically expresses replacing the representation per endpoint contract. When `PUT` carries a stale snapshot, the risk of clobbering multiple fields is even clearer.
 
-Dù dùng PATCH hay PUT:
+Whether using `PATCH` or `PUT`:
 
-- Nếu resource có thể bị đồng thời sửa, cần concurrency precondition.
-- Không tự tăng version ở client.
-- Không bỏ check vì “chỉ thay một field”.
-- Nếu PATCH được thiết kế với thao tác cộng dồn/increment có tính giao hoán, policy retry có thể khác, nhưng vẫn cần idempotency và invariants.
+- If the resource can be concurrently modified, require a concurrency precondition.
+- Never increment versions on the client.
+- Never skip checks because "only one field changed."
+- If a `PATCH` expresses commutative increment operations, retry policies may differ, yet idempotency and invariants remain essential.
 
-Không quyết định xử lý conflict chỉ dựa trên HTTP verb; nó phụ thuộc ý nghĩa command.
+Never decide conflict handling purely from the HTTP verb; base it on command semantics.
 
-## 55. Increment operation và idempotency khác stale form
+## 55. Increment Operations and Idempotency Differ from Stale Forms
 
-Giả sử API nhận:
+Suppose an API accepts:
 
 ```json
 {
@@ -1889,29 +1889,29 @@ Giả sử API nhận:
 }
 ```
 
-Đây là **command tăng** điểm, không phải đặt điểm thành một giá trị đã tính ở client.
+This is a **command to add** points, not to set points to a client-computed total.
 
-Nếu yêu cầu “cộng 10 đúng một lần”, cần idempotency key để tránh request retry hai lần và một chiến lược atomic update phù hợp.
+If the rule is "add 10 once," an idempotency key prevents duplicate retries and an appropriate atomic update strategy applies.
 
-Version check có thể giúp phát hiện ghi đồng thời, nhưng **không tự ngăn duplicate command** khi client không nhận response và gửi lại.
+Version checks help detect concurrent writes, yet **do not prevent duplicate commands** when a client misses a response and retries.
 
-Tương tự:
+Similarly:
 
-- `SET stock = 5` dựa trên version đã xem → cần stale protection.
-- `DECREMENT stock by 1 if stock > 0` → cần atomic conditional update và idempotency tùy use case.
+- `SET stock = 5` from an observed version → needs stale protection.
+- `DECREMENT stock by 1 if stock > 0` → needs atomic conditional update and idempotency depending on use case.
 
-Không dùng version để thay thế **idempotency key** hoặc unique business operation ID.
+Never substitute version for an **idempotency key** or unique business operation ID.
 
-## 56. Timestamp version qua JSON: nguy cơ làm mất precision
+## 56. Timestamp Versions Over JSON: Risk of Losing Precision
 
-Nếu ứng dụng dùng:
+If an app uses:
 
 ```java
 @Version
 private Instant revisionInstant;
 ```
 
-và JSON trả:
+and JSON returns:
 
 ```json
 {
@@ -1919,49 +1919,49 @@ và JSON trả:
 }
 ```
 
-nhưng DB lưu:
+while the DB stores:
 
 ```text
 2026-04-10 09:00:00.123456
 ```
 
-thì client có thể mất phần microseconds. Khi gửi lại, so sánh exact timestamp sai mặc dù không có update mới.
+the client can lose fractional microseconds. When echoed back, exact timestamp comparison fails even when no new update occurred.
 
-Cách làm:
+Practices:
 
-- Bảo toàn precision và chuẩn serialization nếu dùng temporal version.
-- Không dùng `updatedAt` đã format theo UI làm version.
-- Có thể chọn ETag opaque do server tạo từ giá trị version canonical.
-- Đảm bảo JPA provider/database round-trip temporal values nhất quán.
-- Cân nhắc Long version cho API có nhiều ngôn ngữ/nền tảng client.
+- Preserve full precision and standardized serialization if using temporal versions.
+- Never reuse UI-formatted `updatedAt` as version.
+- Optionally emit an opaque server-generated ETag derived from the canonical version value.
+- Verify JPA provider and database round-trip temporal values consistently.
+- Prefer `Long` versions for APIs consumed across diverse languages/platforms.
 
-Một timestamp ở múi giờ khác nhưng cùng Instant phải được chuẩn hóa đúng nếu dùng as concurrency token.
+Two timestamps in different zones representing the same `Instant` must canonicalize cleanly if used as concurrency tokens.
 
-## 57. JSON number và version Long qua JavaScript
+## 57. JSON Numbers and `Long` Versions in JavaScript
 
-Một lưu ý liên nền tảng:
+A cross-platform note:
 
-Java `long` có thể chứa giá trị lớn hơn phạm vi integer chính xác của JavaScript `Number`. JavaScript chỉ biểu diễn chính xác mọi số nguyên trong khoảng an toàn tới `Number.MAX_SAFE_INTEGER`.
+Java `long` can exceed the exact integer range of JavaScript `Number`. JavaScript represents every integer accurately only up to `Number.MAX_SAFE_INTEGER`.
 
-Ví dụ Long version cực lớn:
+For example, a very large `Long` version:
 
 ```text
 9007199254740993
 ```
 
-có thể bị làm tròn nếu parse thành JavaScript Number.
+can be rounded when parsed into a JavaScript `Number`.
 
-Với version counters thông thường, khó đạt số lớn như thế cho một row. Nhưng nếu API muốn đúng về mặt protocol với toàn bộ Long range:
+Ordinary per-row version counters rarely reach that magnitude. Yet if an API requires exact protocol fidelity across the full `Long` range:
 
-- Có thể encode version thành **string** trong DTO.
-- Hoặc dùng HTTP ETag opaque.
-- Hoặc có giới hạn/schema/contract rõ ràng cho numeric values.
+- Encode `version` as a **string** in DTOs.
+- Or use opaque HTTP ETags.
+- Or define explicit bounds/contracts on numeric values.
 
-Không dựa vào numeric JSON parse mặc định nếu correctness của token có thể bị ảnh hưởng bởi rounding.
+Never rely blindly on numeric JSON parsing if rounding could invalidate token equality.
 
-## 58. Nếu dùng UUID revision do ứng dụng tạo?
+## 58. What About Application-Generated UUID Revisions?
 
-Một token mới mỗi lần cập nhật có thể được lưu trong một trường khác:
+Generating a new token per update can be stored in a separate column:
 
 ```java
 private UUID businessRevisionToken;
@@ -1970,18 +1970,18 @@ private UUID businessRevisionToken;
 private Long version;
 ```
 
-Nhưng:
+However:
 
-- `businessRevisionToken` **không phải một kiểu @Version portable**.
-- Nếu muốn nó bảo vệ stale writes, phải có atomic CAS/DB constraints tương ứng.
-- Nếu dùng cả token và Long, phải quyết định chúng thay đổi đồng bộ thế nào.
-- Đừng tạo hai nguồn concurrency truth độc lập nếu không có lý do.
+- `businessRevisionToken` **is not a portable `@Version` type**.
+- Using it to guard stale writes requires explicit atomic CAS / DB constraints.
+- Maintaining both token and `Long` requires synchronizing their updates.
+- Do not maintain two independent sources of concurrency truth without clear reason.
 
-Đơn giản nhất là dùng chính `@Version Long` trong contract của resource hoặc một ETag có thể suy ra nhất quán từ version.
+The simplest approach is exposing `@Version Long` in the resource contract or an ETag derived consistently from that version.
 
-## 59. Conditional request chỉ bảo vệ khi các writer tuân thủ
+## 59. Conditional Requests Protect Only When All Writers Comply
 
-Một API dùng If-Match đúng có thể vẫn gặp lost update nếu có writer khác:
+An API enforcing `If-Match` correctly can still suffer lost updates if another writer runs:
 
 ```sql
 UPDATE purchase_orders
@@ -1989,109 +1989,109 @@ SET note = 'Changed by batch'
 WHERE id = 100;
 ```
 
-không tăng version.
+without incrementing the version.
 
-Trường hợp:
+Scenario:
 
-1. Client GET version 7.
-2. Batch thay note nhưng vẫn giữ version 7.
-3. Client PATCH If-Match v7.
-4. Server thấy version vẫn 7 và cho phép ghi.
+1. Client GETs version 7.
+2. Batch updates note while leaving version at 7.
+3. Client PATCHes with `If-Match` v7.
+4. Server sees version still at 7 and permits the write.
 
-Như vậy concurrency token không phản ánh thay đổi ở database.
+Thus the concurrency token fails to reflect database changes.
 
-Phải điều tra các write paths:
+Audit all write paths:
 
 - Hibernate dirty checking.
-- Spring Data `@Modifying` query.
+- Spring Data `@Modifying` queries.
 - `CriteriaUpdate`.
 - Native SQL.
-- Stored procedure.
-- Database trigger.
-- Data migration/batch import.
-- Service khác dùng JDBC.
+- Stored procedures.
+- Database triggers.
+- Data migrations / batch imports.
+- Other services using JDBC.
 
-**Mọi writer tác động lên resource được version bảo vệ phải tuân một chính sách versioning nhất quán.**
+**Every writer mutating a version-protected resource must obey one consistent versioning policy.**
 
-## 60. Caching và ETag không thay optimistic locking
+## 60. Caching and ETags Do Not Replace Optimistic Locking
 
-Một reverse proxy có thể cache GET response với ETag. Browser dùng `If-None-Match` để kiểm tra cache.
+A reverse proxy may cache a GET response carrying an ETag. Browsers send `If-None-Match` to revalidate cache entries.
 
-Nhưng khi PATCH/PUT:
+Yet on `PATCH`/`PUT`:
 
-- Version hiện tại vẫn phải được đánh giá ở authoritative store.
-- Cache có thể chưa được invalidated.
-- Nếu dùng stale ETag từ cache, server cần từ chối bằng 412.
-- 304 response của GET chỉ là kết quả cache validation theo thời điểm xử lý, không khóa tài nguyên cho request ghi sau đó.
+- Current version must still be checked against the authoritative store.
+- Caches may not have been invalidated yet.
+- If a client uses a stale ETag from cache, the server must reject it with `412`.
+- A `304` GET response indicates cache validity at that instant, never a write lock for future requests.
 
-Không để HTTP cache quyết định optimistic concurrency độc lập với database state.
+Never let HTTP caches decide optimistic concurrency independently of database state.
 
-## 61. Race giữa GET và PATCH là bình thường
+## 61. Races Between GET and PATCH Are Normal
 
-Không thể bảo đảm:
+You cannot guarantee:
 
 ```text
 GET version=7 → PATCH version=7
 ```
 
-luôn thành công, vì có thể có writer khác giữa hai request.
+will always succeed, because another writer may intervene between the two requests.
 
-Đó **không phải lỗi của optimistic locking**. Đây chính là trạng thái công cụ được thiết kế để phát hiện.
+That is **not a failure of optimistic locking**. It is precisely the condition optimistic locking exists to detect.
 
-Một API tốt cần:
+A sound API should:
 
-- Trả conflict có thể hiểu.
-- Không biến conflict thành lỗi server không rõ nghĩa.
-- Không silently overwrite.
-- Cho client đường phục hồi rõ ràng.
-- Đo tỷ lệ conflict để xem UX/workflow có cần cải tiến.
+- Return an understandable conflict response.
+- Never disguise conflicts as opaque server errors.
+- Never silently overwrite.
+- Offer a clear recovery path to clients.
+- Measure conflict rates to spot UX/workflow issues.
 
-Nếu tần suất xung đột quá cao, có thể cần thiết kế lại aggregate boundaries, workflow hoặc locking strategy, không chỉ tăng số retry.
+If conflict frequency is excessive, redesign aggregate boundaries, workflows, or locking strategies instead of merely increasing retries.
 
 ---
 
-## 62. Test stale form: giao dịch B commit trước request A
+## 62. Testing Stale Forms: Transaction B Commits Before Request A
 
-Đây là test quan trọng vì nó chứng minh vì sao `@Version` **một mình** không đủ ở biên HTTP.
+This is a critical test because it demonstrates why `@Version` **alone** is insufficient at the HTTP boundary.
 
-Chuẩn bị:
+Setup:
 
 ```text
 Order#100 version=7
 ```
 
-Bước test:
+Test steps:
 
-1. GET Order#100 → read DTO version 7.
-2. Mở một transaction khác, đổi note qua JPA, commit → version 8.
-3. Gửi PATCH từ DTO cũ với expectedVersion=7.
-4. Kỳ vọng response 409 (hoặc 412 nếu dùng If-Match).
-5. GET lại → note của B được giữ, version 8.
-6. Không có UPDATE từ stale request A.
+1. GET `Order#100` → returns DTO with version 7.
+2. Open another transaction, update the note via JPA, commit → version 8.
+3. Send PATCH using the stale DTO carrying `expectedVersion=7`.
+4. Assert response is `409` (or `412` if using `If-Match`).
+5. Re-GET → B's note is intact, version is 8.
+6. Confirm stale request A produced no UPDATE.
 
-Nếu service chỉ đọc version 8 và thay note mà **không so sánh expectedVersion**, test này có thể thất bại dù entity được annotate `@Version`.
+If the service simply loads version 8 and updates the note **without comparing `expectedVersion`**, this test fails even when the entity is annotated with `@Version`.
 
-## 63. Test concurrency thực sự: hai transaction cùng đọc một version
+## 63. Testing Real Concurrency: Two Transactions Reading the Same Version
 
-Một test khác:
+Another test:
 
 ```text
-T1 read v7
-T2 read v7
-T1 change note and commit → v8
-T2 change note and flush/commit → conflict
+T1 reads v7
+T2 reads v7
+T1 updates note and commits → v8
+T2 updates note and flushes/commits → conflict
 ```
 
-Cần hai EntityManager/persistence contexts độc lập.
+Two independent `EntityManager`/persistence contexts are needed.
 
-Ví dụ khung logic:
+Logic outline:
 
 ```java
 EntityManager em1 = emf.createEntityManager();
 EntityManager em2 = emf.createEntityManager();
 
 try {
-    // Dùng resource-local transactions cho ví dụ.
+    // Using resource-local transactions for illustration.
     em1.getTransaction().begin();
     em2.getTransaction().begin();
 
@@ -2106,8 +2106,8 @@ try {
 
     second.changeNote("From B", Instant.now());
 
-    // Kỳ vọng optimistic conflict khi flush/commit,
-    // nếu hai transactions đều đã đọc cùng version.
+    // Expect optimistic conflict at flush/commit,
+    // given both transactions read the same version.
     em2.getTransaction().commit();
 
 } finally {
@@ -2122,102 +2122,102 @@ try {
 }
 ```
 
-Đây là **pseudocode Java có chủ đích minh họa**, không phải một JUnit test hoàn chỉnh. Cần tạo entity test, orchestrate concurrency, assertions và tránh tình huống DB lock chặn cả hai transactions trong môi trường cụ thể.
+This is **deliberately simplified illustrative Java pseudocode**, not a complete JUnit test. Real tests need fixture creation, concurrency orchestration, assertions, and awareness of DB lock behavior that might block concurrent updates depending on isolation settings.
 
-Cũng nên test conflict tại commit vì provider có thể trì hoãn SQL tới flush/commit.
+Also test conflicts surfacing at commit, since providers may defer SQL until flush/commit.
 
-## 64. Test không đủ nếu chỉ so sánh version trong Java
+## 64. Testing Only Version Comparisons in Java Is Insufficient
 
-Một unit test:
+A unit test:
 
 ```java
 assertEquals(7L, order.getVersion());
 ```
 
-không chứng minh database optimistic locking.
+does not verify database optimistic locking.
 
-Cần integration test kiểm tra:
+Integration tests are needed to check:
 
-- Version thực sự tăng sau update.
-- SQL UPDATE có điều kiện version cũ hoặc semantics tương đương.
-- Transaction thứ hai bị từ chối khi stale.
-- Rollback không làm ghi dữ liệu trái dự kiến.
-- Các write paths khác cũng cập nhật version.
-- Nếu dùng temporal version, precision không làm mất conflict.
-- Nếu dùng ETag, HTTP precondition mapping chính xác.
+- Version actually increments after an update.
+- SQL UPDATE includes the old version predicate or equivalent semantics.
+- A second stale transaction is rejected.
+- Rollback prevents unintended persisted writes.
+- Other write paths also advance version.
+- Precision does not drop conflicts when using temporal versions.
+- HTTP precondition status mapping is accurate when using ETags.
 
-Unit test của helper compareVersion có ích, nhưng **không thay thế integration test với database thật**.
+Unit tests for a `compareVersion` helper are useful, yet **never replace integration tests against a real database**.
 
-## 65. Test HTTP ETag/If-Match
+## 65. Testing HTTP `ETag`/`If-Match`
 
-Ví dụ checklist:
+Example checklist:
 
 **A. GET**
 
-- Trả `ETag` đúng cấu trúc và representation.
-- Nếu resource thay đổi, ETag đổi.
-- Nếu có nhiều representations (ngôn ngữ, media type, embeds), validator phù hợp từng biến thể.
+- Returns `ETag` matching format and representation.
+- Changing the resource changes the ETag.
+- When multiple representations exist (language, media type, embeds), validators match each variant.
 
-**B. PATCH đúng If-Match**
+**B. PATCH with Matching `If-Match`**
 
-- Request có tag hiện tại.
-- Update thành công.
-- Trả ETag mới nếu contract quy định.
+- Request carries current tag.
+- Update succeeds.
+- Returns updated ETag per contract.
 
-**C. PATCH If-Match stale**
+**C. PATCH with Stale `If-Match`**
 
-- Request có tag cũ.
-- Trả 412.
-- Không ghi đè dữ liệu.
+- Request carries old tag.
+- Returns `412`.
+- Data is not overwritten.
 
-**D. Thiếu header**
+**D. Missing Header**
 
-- Trả 428 khi API yêu cầu conditional requests.
+- Returns `428` when the API mandates conditional requests.
 
-**E. Weak tag**
+**E. Weak Tag**
 
-- `W/"..."` không được coi là match theo strong comparison của If-Match.
+- `W/"..."` does not match under `If-Match` strong comparison.
 
-**F. Nhiều tags và wildcard**
+**F. Multiple Tags and Wildcard**
 
-- Được xử lý theo HTTP semantics hoặc theo hợp đồng API đã tài liệu hóa rõ ràng, không bị parser bỏ qua âm thầm.
+- Handled per HTTP semantics or documented subset contract, not silently mangled by parsers.
 
-**G. Sai resource**
+**G. Wrong Resource**
 
-- ETag Order#100 không được áp cho Order#200 chỉ vì hai record cùng version.
+- `Order#100`'s ETag cannot update `Order#200` just because both share the same version.
 
-**H. Tenant**
+**H. Tenant Isolation**
 
-- Không thể dùng ETag của tenant khác để đọc/ghi resource không có quyền.
+- Another tenant's ETag cannot read or update unauthorized resources.
 
-## 66. Test xung đột trên các fields độc lập
+## 66. Testing Conflicts on Independent Fields
 
-Giả sử entity có hai fields:
+Suppose an entity has two fields:
 
 ```text
 note
 shippingAddress
 ```
 
-T1 sửa note, T2 sửa shippingAddress dựa trên cùng version.
+T1 updates `note`, while T2 updates `shippingAddress` from the same base version.
 
-Với **row-level @Version**, thông thường một writer thành công, writer còn lại conflict vì cả hai sửa cùng entity revision.
+With **row-level `@Version`**, one writer typically succeeds while the other conflicts because both modify the same entity revision.
 
-Điều này có thể tạo **false conflict ở góc nhìn người dùng**, vì hai fields độc lập. Nhưng đó là lựa chọn thiết kế bảo vệ toàn entity.
+This can feel like a **false conflict from the user's view**, since the fields are independent. Yet it is the trade-off of entity-wide protection.
 
-Các hướng xử lý:
+Ways to handle it:
 
-- Chấp nhận conflict và cho merge thủ công.
-- Thiết kế automatic field-level merge với quy tắc rõ.
-- Tách các fields thành entities/aggregates độc lập nếu domain phù hợp.
-- Có optimistic locking riêng theo subresource.
-- Không bỏ @Version chỉ để tránh conflict nếu điều đó có thể gây lost update.
+- Accept the conflict and offer manual merge.
+- Implement explicit rule-based field-level merging.
+- Split independent fields into separate entities/aggregates when domain modeling justifies it.
+- Apply separate optimistic locking per subresource.
+- Never drop `@Version` solely to reduce conflicts if doing so reintroduces lost updates.
 
-Version granularity phải khớp concurrency granularity mà nghiệp vụ muốn.
+Version granularity must align with the concurrency granularity your business requires.
 
-## 67. Audit log khi phát hiện stale update
+## 67. Audit Logging When Stale Updates Are Detected
 
-Một event audit có thể ghi:
+An audit event can record:
 
 ```json
 {
@@ -2229,144 +2229,144 @@ Một event audit có thể ghi:
 }
 ```
 
-Nhưng:
+However:
 
-- Không ghi toàn bộ payload chứa thông tin nhạy cảm.
-- Không dùng version làm dữ liệu bảo mật.
-- Không log ETag chứa token bí mật nếu đã thiết kế như vậy.
-- Không log tenant/user trái chính sách privacy.
-- Tránh lưu request body đầy đủ khi chứa dữ liệu cá nhân.
-- Không nhầm event “stale edit rejected” với một business transaction đã commit.
+- Never log entire payloads containing sensitive data.
+- Never treat version numbers as security secrets.
+- Never log ETags containing secret signed tokens if designed that way.
+- Never log tenant/user identifiers contrary to privacy policy.
+- Avoid storing full request bodies containing personal data.
+- Never confuse `"stale edit rejected"` events with committed business transactions.
 
-Observability giúp phát hiện endpoints có nhiều conflict và UX thường xuyên mở form quá lâu.
+Observability exposes conflict-heavy endpoints and screens where users keep forms open too long.
 
-## 68. Không gửi thông báo thành công trước commit
+## 68. Never Send Success Notifications Before Commit
 
-Một bẫy trong service kết hợp message broker:
+A common trap in services integrated with message brokers:
 
 ```java
 @Transactional
 public void updateOrder(...) {
     order.changeNote(...);
     eventPublisher.publish("ORDER_UPDATED");
-    // Sau đó transaction bị OptimisticLockException ở commit.
+    // Later the transaction hits OptimisticLockException at commit.
 }
 ```
 
-Nếu event được publish ra hệ thống ngoài trước commit, client/service khác có thể nhận “ORDER_UPDATED” dù database đã rollback.
+If an event publishes externally before commit, downstream consumers receive `"ORDER_UPDATED"` even though the database rolled back.
 
-Các giải pháp:
+Solutions:
 
-- Transactional outbox trong cùng DB transaction.
-- After-commit callbacks khi phù hợp, hiểu giới hạn delivery.
-- Messaging/saga design thích hợp.
-- Không gửi event mang trạng thái mới chưa được commit.
+- Transactional outbox inside the same DB transaction.
+- After-commit callbacks where appropriate, understanding delivery guarantees.
+- Proper messaging/saga architecture.
+- Never broadcast uncommitted state transitions.
 
-Optimistic locking bảo vệ database update; nó không tự rollback một email, HTTP call hoặc message đã gửi ra hệ thống ngoài.
+Optimistic locking protects database updates; it cannot roll back an email, HTTP call, or broker message already dispatched externally.
 
-## 69. Retry: khi nào có thể tự động?
+## 69. Retries: When Can They Be Automatic?
 
-Một retry có thể phù hợp cho operation:
-
-```text
-"Đánh dấu đã xem" nếu có policy idempotent
-```
-
-và service có thể đọc lại current state rồi áp command không làm mất ý định người khác.
-
-Nhưng retry **không phù hợp mặc định** cho form edit:
+An automatic retry may fit an operation like:
 
 ```text
-"Đặt note thành nội dung người dùng đã nhập
-dựa trên bản v7"
+"Mark as viewed" with an idempotent policy
 ```
 
-vì tự động đổi expectedVersion sang v8 rồi gửi lại có thể ghi đè B.
+where the service can reload current state and reapply the command without overriding another user's intent.
 
-Quy tắc:
+However, automatic retry is **not appropriate by default** for form edits:
 
-1. Phân biệt transient infrastructure errors với **business stale conflict**.
-2. Chỉ retry business conflict khi domain policy xác nhận có thể merge/tái áp command.
-3. Bắt đầu transaction mới.
-4. Giới hạn số retries/backoff.
-5. Duy trì idempotency đối với side effects.
-6. Không giữ managed entity của transaction đã rollback để retry.
+```text
+"Set note to user-entered text
+based on v7"
+```
 
-**Không giải quyết stale edit bằng vòng while retry vô hạn.**
+because automatically swapping `expectedVersion` to v8 and retrying would overwrite B.
 
-## 70. Một ví dụ UX manual merge
+Rules:
 
-Giả sử:
+1. Distinguish transient infrastructure errors from **stale business conflicts**.
+2. Retry business conflicts only when domain rules confirm safe merging/reapplication.
+3. Start a new transaction.
+4. Limit retries and apply backoff.
+5. Preserve idempotency for side effects.
+6. Never reuse a managed entity from a rolled-back transaction to retry.
+
+**Never "solve" stale edits with an infinite retry while loop.**
+
+## 70. A Manual Merge UX Example
+
+Suppose:
 
 ```text
 Base v7:
-  note = "Giao buổi sáng"
+  note = "Deliver in the morning"
   address = "A"
 
 User A draft:
-  note = "Giao sau 15:00"
+  note = "Deliver after 15:00"
   address = "A"
 
 Current server v8:
-  note = "Giao buổi sáng"
+  note = "Deliver in the morning"
   address = "B"
 ```
 
-Có thể hiển thị:
+The UI can show:
 
 ```text
-Phiên bản hiện tại đã thay đổi.
+The current version has changed.
 
-                 Bạn đang sửa        Dữ liệu mới nhất
-Ghi chú           Giao sau 15:00     Giao buổi sáng
-Địa chỉ           A                  B
+                 Your Draft          Latest Data
+Note             Deliver after 15:00 Deliver in the morning
+Address          A                   B
 
-[Giữ bản hiện tại] [Áp ghi chú của tôi] [Hủy]
+[Keep Current] [Apply My Note] [Cancel]
 ```
 
-Nếu user chọn áp ghi chú của mình trên current v8, server dùng command mới với expectedVersion=8, vẫn có thể gặp conflict khác nếu version tiếp tục đổi.
+If the user chooses to apply their note atop v8, the server submits a new command with `expectedVersion=8`—which could still hit another conflict if the version advances again.
 
-**Manual merge là một quyết định mới dựa trên state mới**, khác với retry tự động của stale payload.
+**Manual merge is a fresh decision grounded in fresh state**, distinct from automatically retrying stale payloads.
 
-## 71. Nếu hai người sửa cùng text field
+## 71. When Two Users Edit the Same Text Field
 
 Base v7:
 
 ```text
-note = "Giao buổi sáng"
+note = "Deliver in the morning"
 ```
 
-A draft:
+A's draft:
 
 ```text
-note = "Giao sau 15:00"
+note = "Deliver after 15:00"
 ```
 
-B current v8:
+B's current v8:
 
 ```text
-note = "Giao tại cửa sau"
+note = "Deliver at back door"
 ```
 
-Ở đây hai người sửa cùng field. Hệ thống không thể tự biết đâu là giá trị đúng.
+Here both edited the same field. The system cannot guess which value is right.
 
-Một API chỉ có expectedVersion nên từ chối ghi của A; UI có thể cung cấp bản diff để người dùng lựa chọn. Với tài liệu collaborative real-time, có thể dùng OT/CRDT hoặc mô hình cộng tác khác, nhưng đó là bài toán vượt ra khỏi optimistic locking đơn giản.
+An `expectedVersion`-based API should reject A's write; the UI can present a diff so the user decides. For real-time collaborative document editing, OT/CRDT or specialized collaboration models apply, reaching beyond basic optimistic locking.
 
-**Version phát hiện conflict, không tự giải quyết ý nghĩa conflict.**
+**Versions detect conflicts; they do not resolve domain meaning on their own.**
 
 ---
 
-## 72. Kiến trúc microservices và biên ứng dụng
+## 72. Microservices Architecture and Application Boundaries
 
-Ví dụ:
+Example:
 
 ```text
 Order Service → REST client → Inventory Service
 ```
 
-Một Order.version không tự kiểm tra Inventory.version. Nếu hai services đều có tài nguyên cần bảo vệ, mỗi service phải quản lý precondition của tài nguyên mình sở hữu.
+`Order.version` does not verify `Inventory.version`. When multiple services own resources needing protection, each service enforces preconditions for the resources it owns.
 
-Khi dùng event:
+When emitting events:
 
 ```json
 {
@@ -2376,119 +2376,119 @@ Khi dùng event:
 }
 ```
 
-Version trong event có thể giúp consumer nhận biết thứ tự/version của Order, nhưng không tự bảo đảm delivery đúng thứ tự, exactly-once processing hoặc distributed transaction.
+Versions inside events help consumers identify ordering/revision of an Order, yet do not automatically guarantee ordered delivery, exactly-once processing, or distributed transactions.
 
-Có thể cần:
+You may need:
 
-- Event IDs và idempotent consumers.
-- Sequence/order per aggregate.
+- Event IDs and idempotent consumers.
+- Per-aggregate sequencing/ordering.
 - Transactional outbox.
-- Conflict resolution cho eventual consistency.
-- Không để một service tự sửa version database của service khác.
+- Conflict resolution for eventual consistency.
+- Never letting one service arbitrarily overwrite another service's DB version.
 
-## 73. Version trong thông điệp sự kiện khác expectedVersion HTTP
+## 73. Version in Event Payloads Differs from HTTP `expectedVersion`
 
-Phân biệt:
+Distinguish:
 
-- `expectedVersion` ở request: **điều kiện tiên quyết** cho một ghi mới.
-- `newVersion` ở response/event: revision **sau** thao tác thành công.
-- `eventSequence`: số thứ tự sự kiện, có thể hoặc không trùng entity version.
-- `ETag`: representation validator theo HTTP.
-- `updatedAt`: thời điểm phục vụ audit/UX.
+- `expectedVersion` on requests: **precondition** for a new write.
+- `newVersion` on responses/events: revision **after** a successful operation.
+- `eventSequence`: event sequence number, which may or may not equal entity version.
+- `ETag`: HTTP representation validator.
+- `updatedAt`: timestamp for auditing/UX.
 
-Một event consumer không nên dùng `orderVersion=8` trong event để trực tiếp set `@Version` của managed entity Order ở service khác.
+An event consumer should never take `orderVersion=8` from an event and directly set `@Version` on its own service's managed Order entity.
 
-## 74. Ảnh hưởng của database isolation
+## 74. Impact of Database Isolation
 
-Optimistic locking không đòi hỏi giữ row lock trong toàn thời gian user sửa form.
+Optimistic locking avoids holding row locks across the entire time a user edits a form.
 
-Tuy nhiên, transaction isolation ảnh hưởng:
+Still, transaction isolation affects:
 
-- Những rows được đọc ở thời điểm nào.
-- Có thể nhìn thấy các commits khác trong transaction hay không.
-- Có phát sinh lock wait/deadlock/serialization failure hay không.
-- Cách UPDATE được thực thi dưới MVCC.
+- Which rows are visible at read time.
+- Whether concurrent commits are visible inside a transaction.
+- Whether lock waits, deadlocks, or serialization failures arise.
+- How `UPDATE` statements execute under MVCC.
 
-Không suy rằng mọi transaction isolation level đều cho cùng kết quả timing khi hai transactions đồng thời UPDATE cùng một row.
+Do not assume every isolation level exhibits identical timing when two transactions concurrently UPDATE the same row.
 
-Quan trọng là **version checking tại authoritative DB** và cách service xử lý failure. Nếu nghiệp vụ cần snapshot tuyệt đối giữa nhiều entities, @Version của một root không tự đảm bảo multi-row invariant.
+What matters is **version verification at the authoritative DB** and how the service handles failures. If domain rules require a strict multi-entity snapshot, `@Version` on one root alone does not automatically guarantee multi-row invariants.
 
-## 75. Trường hợp update không làm đổi dữ liệu thực tế
+## 75. Updates Changing No Actual Data
 
-Nếu user gửi note đúng bằng giá trị hiện tại, provider có thể không coi entity là dirty, nên version **không tăng**.
+If a user sends a note identical to the current value, the provider may not treat the entity as dirty, leaving version **unchanged**.
 
-Ví dụ:
+Example:
 
 ```java
 order.changeNote(order.getNote(), now);
 ```
 
-Trong model của bài, `changeNote` còn cập nhật `updatedAt`, nên có thể vẫn phát sinh UPDATE. Nếu chỉ set cùng giá trị ở một field mà không thay field nào khác, provider có thể không gửi UPDATE.
+In our model, `changeNote` also updates `updatedAt`, so an UPDATE still runs. Updating only one field to the exact same value with no other dirty fields might skip the UPDATE altogether.
 
-Hãy định nghĩa contract:
+Define the contract clearly:
 
-- Một PATCH idempotent no-op có cần tăng revision không?
-- Có cần audit event cho mọi request kể cả không đổi?
-- Có cần If-Match vẫn thỏa ngay cả khi operation không có side effects?
-- Có muốn return 200/204 với version không đổi không?
+- Must a no-op idempotent PATCH increment revision?
+- Should every request emit an audit event even on no-ops?
+- Should `If-Match` still pass if an operation has no side effects?
+- Should `200`/`204` return the unchanged version?
 
-**@Version tăng theo persistence update semantics**, không nhất thiết là bộ đếm số HTTP requests.
+**`@Version` increments under persistence update semantics**, not necessarily as an HTTP request counter.
 
-## 76. Database-generated version và ETag
+## 76. Database-Generated Versions and ETags
 
-Một số hệ thống dùng trigger hoặc cơ chế database-generated version.
+Some systems rely on database triggers or database-generated versioning.
 
-Ví dụ khái quát:
+Conceptual example:
 
 ```sql
 -- Database-side version update strategy,
--- không nhất thiết trùng cách JPA tự generate.
+-- not necessarily identical to JPA's built-in generation.
 ```
 
-Khi version do DB sinh:
+When versions are DB-generated:
 
-- Provider phải biết cách lấy giá trị mới.
-- Read DTO/ETag phải sử dụng **giá trị version đã được đồng bộ**.
-- Không tạo ETag dựa trên một Java field cũ chưa refresh.
-- Một số annotation cho database generation là provider-specific.
-- Chạy integration tests xem version mới xuất hiện trước khi tạo response.
+- The provider must retrieve the newly generated value.
+- Read DTOs / ETags must use the **synchronized version value**.
+- Never construct an ETag from an unrefreshed stale Java field.
+- Annotations for database generation are often provider-specific.
+- Run integration tests confirming the new version is populated before building responses.
 
-Với managed numeric @Version chuẩn, provider thường quản lý increment và state. Đừng chuyển sang DB trigger tạo version nếu không hiểu tương tác với provider.
+With standard managed numeric `@Version`, the provider typically manages increments and state. Do not introduce DB triggers to maintain versions without understanding provider interaction.
 
-## 77. Các lỗi API thường gặp
+## 77. Common API Mistakes
 
-| Hiện tượng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Remedy |
 |---|---|---|
-| A ghi đè B dù entity có @Version | A không gửi phiên bản đã đọc; server load state mới rồi cập nhật | Đưa expectedVersion hoặc If-Match qua biên |
-| Server kiểm version trước, vẫn lost update | Cập nhật SQL chỉ theo ID, không check ở DB | Giữ JPA @Version hoặc atomic CAS |
-| Client gửi version mới do tự cộng 1 | Client hiểu sai quyền sở hữu revision | Chỉ gửi expectedVersion cũ |
-| PUT body bind toàn entity | Mass assignment và merge dữ liệu cũ | Dùng command DTO whitelist |
-| Version lúc PATCH luôn null | Read DTO không trả hoặc client không giữ | Đồng bộ read/write contract |
-| Response thành công trả version cũ | DTO map trước flush/generated value chưa đồng bộ | Flush/refresh theo provider, transaction boundary đúng |
-| PATCH 409 rồi UI xóa draft | UX không giữ thay đổi | Giữ draft và hỗ trợ refresh/merge |
-| UI tự GET rồi retry v8 | Vượt optimistic precondition của user | Yêu cầu user/merge policy xác nhận |
-| OptimisticLockException thành 500 | Thiếu exception mapping | Map domain conflict phù hợp, rollback |
-| Catch exception rồi commit lại | Transaction rollback-only/aborted | Rollback, transaction mới khi cần |
-| ETag v7 dùng cho representation thay từ Customer | Root version không bao phủ toàn view | Thiết kế validator đủ toàn representation |
-| Weak ETag được dùng trong If-Match | Nhầm strong vs weak comparison | Dùng strong ETag phù hợp |
-| Thiếu If-Match nhưng server tự dùng current version | Blind overwrite | Trả 428/400 theo API contract |
-| If-Match không khớp nhưng trả 409 trong mọi trường hợp | Không áp HTTP precondition semantics | Thường dùng 412 cho failed If-Match |
-| Header chứa nhiều tags bị parse sai | Parser tự cắt chuỗi đơn giản | Dùng parser đúng contract hoặc giới hạn hợp lệ rõ |
-| Cross-tenant update có version đúng | Version không là authorization | Kiểm tra tenant/role trong query/service |
-| Client dùng version làm security token | Hiểu sai chức năng | Auth độc lập |
-| Bulk @Modifying không tăng version | Bypass JPA lifecycle | CAS tường minh hoặc managed entity |
-| Native procedure thay row nhưng version không đổi | Writer không tuân version policy | Đồng bộ mọi write paths |
-| Timestamp version làm tròn khi JSON | Precision/zone mismatch | Preserve exact value hoặc dùng Long |
-| Long JSON bị làm tròn trong JS | Số vượt safe integer | Dùng string/opaque ETag khi cần |
-| Cùng version nhưng data con thay | Root không versioned theo child changes | Thiết kế aggregate version/ETag |
-| ETag tag resource A dùng được cho B | Validator không gắn resource identity | Scope token theo resource |
-| Count affected=0 lộ dữ liệu tenant khác | Error quá chi tiết | Security-aware error handling |
-| PATCH no-op không tăng version | Entity không dirty | Định nghĩa no-op contract |
-| Cache GET trả stale ETag | Cache invalidation/trust boundary | Authoritative DB check khi ghi |
-| Retry vô hạn sau conflict | Không có merge policy và backoff | Thử lại chỉ khi domain cho phép |
-| HTTP success nhưng transaction rollback sau đó | Thực hiện side effect trước commit | Hoãn publish, dùng outbox |
+| A overwrites B despite `@Version` | A omitted read version; server loaded fresh state and updated | Pass `expectedVersion` or `If-Match` across boundary |
+| Server checked version first, yet lost update still happened | SQL UPDATE filtered only by ID without DB version check | Keep JPA `@Version` or atomic CAS |
+| Client increments version by +1 before sending | Client misunderstood revision ownership | Send the previously observed `expectedVersion` |
+| PUT body binds straight to entity | Mass assignment and merging stale data | Use whitelisted command DTOs |
+| Version on PATCH is always null | Read DTO omitted it or client dropped it | Align read/write contracts |
+| Success response returns old version | DTO mapped before flush/generated value sync | Flush/refresh per provider; proper TX boundary |
+| UI wipes user's draft on 409 | Poor conflict UX | Preserve draft and offer refresh/merge |
+| UI auto-GETs and retries with v8 | Overrides user optimistic precondition | Ask user or enforce explicit merge policy |
+| `OptimisticLockException` turns into 500 | Missing exception mapping | Map domain conflict cleanly; roll back |
+| Catch exception and keep committing | Transaction rollback-only/aborted | Roll back; use new TX if appropriate |
+| ETag v7 used even after Customer data changed | Root version did not cover entire view | Design validators spanning full representation |
+| Weak ETag passed in `If-Match` | Confusing weak vs strong comparison | Use strong ETags appropriately |
+| Missing `If-Match` defaulted to current version | Blind overwrite | Return `428`/`400` per API contract |
+| `If-Match` mismatch always returns 409 | Ignoring HTTP precondition semantics | Typically use `412` for failed `If-Match` |
+| Multi-tag header misparsed | Naive string-splitting parser | Use compliant parser or strict subset contract |
+| Cross-tenant update succeeds when version matches | Version is not authorization | Enforce tenant/role checks in query/service |
+| Client treats version as security token | Misunderstood role | Implement independent authentication/authorization |
+| Bulk `@Modifying` skips version increment | Bypasses JPA lifecycle | Use explicit CAS or managed entities |
+| Native procedure updates row without bumping version | Writer violates version policy | Align all write paths |
+| Timestamp version rounded in JSON | Precision/timezone mismatch | Preserve full precision or use `Long` |
+| `Long` rounded in JavaScript JSON | Value exceeds safe integer | Serialize as string / opaque ETag if needed |
+| Version unchanged while child data changed | Root unversioned for child edits | Design aggregate version / composite ETag |
+| Resource A's ETag accepted for resource B | Validator omitted resource identity | Bind token to resource identity |
+| `affected=0` exposes cross-tenant resource | Overly specific error message | Use security-aware error handling |
+| No-op PATCH leaves version unchanged | Entity not dirty | Define explicit no-op contract |
+| Cached GET serves stale ETag | Cache invalidation / trust boundary | Enforce authoritative DB check on write |
+| Infinite retries after conflict | No merge policy or backoff | Retry only when domain permits |
+| HTTP returns success yet transaction later rolls back | External side effect ran before commit | Defer publishing; use transactional outbox |
 
-## 78. Bài tập 1: @Version nhưng không truyền expectedVersion
+## 78. Exercise 1: `@Version` Without Passing `expectedVersion`
 
 API:
 
@@ -2500,13 +2500,13 @@ public void update(Long id, String note) {
 }
 ```
 
-**Câu hỏi:** Tại sao A có thể ghi đè B dù @Version tồn tại?
+**Question:** Why can A overwrite B even though `@Version` exists?
 
-**Trả lời:** Nếu B commit trước khi request A bắt đầu, A tải version mới nhất và JPA không biết A đang sửa dựa trên bản v7 cũ. Cần nhận expectedVersion và so sánh với version đã tải trước khi sửa.
+**Answer:** If B commits before A's request begins, A loads the latest version and JPA has no idea A's edit was based on stale v7. Accept `expectedVersion` and compare it against the loaded version before mutating.
 
-## 79. Bài tập 2: Race sau khi so sánh
+## 79. Exercise 2: Race After Comparison
 
-Service kiểm:
+Service checks:
 
 ```java
 if (order.getVersion().equals(expectedVersion)) {
@@ -2514,13 +2514,13 @@ if (order.getVersion().equals(expectedVersion)) {
 }
 ```
 
-Trong thời gian giữa if và commit, B cập nhật.
+Between `if` and commit, B updates.
 
-**Trả lời:** Không thể bảo đảm chỉ bằng if. JPA @Version phải kiểm tra revision tại database khi flush/commit; nếu không dùng lifecycle, cần CAS SQL có WHERE version.
+**Answer:** A Java `if` alone cannot prevent the race. JPA `@Version` must validate the revision at database flush/commit; without managed lifecycle, use CAS SQL with `WHERE version`.
 
-## 80. Bài tập 3: Chọn HTTP status
+## 80. Exercise 3: Choosing the HTTP Status
 
-Client PATCH có:
+Client PATCH includes:
 
 ```http
 If-Match: "order-100-v7"
@@ -2528,35 +2528,35 @@ If-Match: "order-100-v7"
 
 Current ETag = v8.
 
-**Đáp án:** `412 Precondition Failed` phù hợp với HTTP conditional request.
+**Answer:** `412 Precondition Failed` matches HTTP conditional requests.
 
-Nếu thay vào đó API dùng JSON expectedVersion và không có If-Match, `409 Conflict` thường phù hợp.
+If instead the API uses JSON `expectedVersion` without `If-Match`, `409 Conflict` is standard.
 
-## 81. Bài tập 4: Vì sao cần 428?
+## 81. Exercise 4: Why Is 428 Needed?
 
-API bắt buộc mọi PATCH có If-Match nhưng request không gửi header.
+API mandates `If-Match` on every PATCH, yet a request arrives without the header.
 
-**Đáp án:** `428 Precondition Required` giúp thể hiện server yêu cầu điều kiện cập nhật. Không tự giả định version hiện tại để cập nhật mù.
+**Answer:** `428 Precondition Required` clearly signals the server demands an update precondition. Never assume the current version for a blind overwrite.
 
-## 82. Bài tập 5: Client tự tăng version
+## 82. Exercise 5: Client Pre-Incrementing Version
 
-Client nhận version 7 và gửi:
+Client received version 7 and submits:
 
 ```json
 {"note":"Changed","expectedVersion":8}
 ```
 
-dù server chưa xác nhận update nào.
+even though the server confirmed no update yet.
 
-**Đáp án:** Sai. expectedVersion phải là **version đã quan sát** (7). Server/provider mới quyết định version tiếp theo khi ghi thành công.
+**Answer:** Wrong. `expectedVersion` must be the **observed version** (7). Only the server/provider decides the next version upon successful persistence.
 
-## 83. Bài tập 6: ETag chứa dữ liệu con
+## 83. Exercise 6: ETag Including Child Data
 
-Order.version=7, nhưng Customer.name đổi và Order detail JSON đổi theo.
+`Order.version=7`, yet `Customer.name` changes and Order detail JSON changes along with it.
 
-**Đáp án:** ETag chỉ dựa trên Order.version không còn là strong validator đáng tin cậy cho representation chứa Customer.name nếu thay đổi Customer không làm version Order đổi. Cần thiết kế validator bao phủ representation hoặc tách view.
+**Answer:** An ETag derived solely from `Order.version` is no longer a reliable strong validator for a representation containing `Customer.name` if Customer updates leave Order's version unchanged. Design a validator covering the whole representation or split views.
 
-## 84. Bài tập 7: Catch optimistic exception
+## 84. Exercise 7: Catching Optimistic Exceptions
 
 ```java
 @Transactional
@@ -2570,116 +2570,116 @@ public boolean save(...) {
 }
 ```
 
-**Vấn đề:** transaction có thể rollback-only/aborted. Trả false trong transactional method rồi để proxy commit có thể dẫn đến lỗi khác. Hãy để exception đi qua transaction boundary hoặc quản lý rollback tường minh, rồi map response ngoài transaction.
+**Issue:** the transaction may already be rollback-only/aborted. Returning `false` inside a transactional method and letting the proxy commit can cause secondary failures. Let the exception propagate out of the transaction boundary or handle rollback explicitly, mapping the response outside the transaction.
 
-## 85. Bài tập 8: Khác nhau giữa DELETE và bulk DELETE
+## 85. Exercise 8: Difference Between `DELETE` and Bulk `DELETE`
 
-Một delete endpoint cần @PreRemove callbacks và cascade children.
+A delete endpoint requires `@PreRemove` callbacks and child cascading.
 
-**Đáp án:** Load managed entity, check expectedVersion, gọi `em.remove(entity)`. Không thay bằng JPQL bulk DELETE chỉ theo ID/version vì bulk DELETE không chạy JPA cascade/callback từng entity.
+**Answer:** Load the managed entity, verify `expectedVersion`, and call `em.remove(entity)`. Do not replace with a JPQL bulk `DELETE` by ID/version, as bulk deletes bypass per-entity JPA cascades and callbacks.
 
-## 86. Bài tập 9: Nhiều tab
+## 86. Exercise 9: Multiple Tabs
 
-Tab 1 lưu version 8, tab 2 vẫn gửi 7.
+Tab 1 saves version 8, while tab 2 still sends 7.
 
-**Đáp án:** Từ chối stale edit; giữ bản nháp tab 2; GET bản mới và yêu cầu merge/confirm nếu cần.
+**Answer:** Reject the stale edit; preserve tab 2's draft; GET the new version and prompt for merge/confirmation if needed.
 
-## 87. Bài tập 10: Version ở root và child
+## 87. Exercise 10: Version on Root vs Child
 
-Một line item đổi, Order.version không đổi.
+A line item changes without advancing `Order.version`.
 
-**Đáp án:** Không giả định root version bao phủ mọi child update. Xác định aggregate concurrency: sửa qua root với increment policy, dùng child version hoặc composite validator thích hợp.
+**Answer:** Do not assume root version automatically tracks all child edits. Define aggregate concurrency clearly: mutate through the root with an increment policy, version children, or construct composite validators as needed.
 
-## 88. Checklist triển khai API chống stale edit
+## 88. Checklist for Implementing Anti-Stale-Edit APIs
 
-**Ở entity:**
+**At the entity:**
 
-- Có đúng một `@Version` được map hợp lệ.
-- Business code không tự set hoặc tăng version.
-- Mọi write paths quan trọng đều tuân version policy.
-- Không nhầm `updatedAt` với version.
+- Exactly one `@Version` validly mapped.
+- Business code never sets or manually increments version.
+- Every critical write path obeys the version policy.
+- `updatedAt` is never confused with version.
 
-**Ở DTO:**
+**At the DTO:**
 
-- Read response có version/ETag khi client sẽ cập nhật.
-- Write request có expectedVersion hoặc If-Match.
-- DTO không cho bind ID/tenant/version thành các fields sửa tùy ý.
-- Không làm mất timestamp precision/Long integer accuracy khi dùng token.
+- Read responses include version/ETag whenever clients may update.
+- Write requests require `expectedVersion` or `If-Match`.
+- DTOs disallow binding ID/tenant/version as arbitrary editable fields.
+- Timestamp precision / `Long` accuracy preserved for tokens.
 
-**Ở service:**
+**At the service:**
 
-- Xác minh tenant/authorization.
-- Load managed entity thích hợp.
-- So sánh expectedVersion.
-- Áp domain operation.
-- Giữ @Version check tại flush/commit.
-- Không catch optimistic failure rồi tiếp tục transaction lỗi.
-- Không auto retry stale form nếu không có merge policy.
+- Verify tenant and authorization.
+- Load the appropriate managed entity.
+- Compare `expectedVersion`.
+- Invoke domain operations.
+- Retain `@Version` verification at flush/commit.
+- Never catch optimistic failures to continue a broken transaction.
+- Never auto-retry stale forms without a clear merge policy.
 
-**Ở HTTP:**
+**At HTTP:**
 
-- 409 cho business stale conflict theo contract JSON version.
-- 412 cho If-Match precondition failed.
-- 428 khi API bắt buộc conditional request nhưng thiếu.
-- Strong ETag phải phù hợp representation, không phải chỉ tên gọi.
-- Client không dùng ETag như quyền truy cập.
+- `409` for business stale conflicts under JSON version contracts.
+- `412` for failed `If-Match` preconditions.
+- `428` when required conditional request headers are missing.
+- Strong ETags accurately cover the representation, not just in name.
+- Clients never treat ETags as access credentials.
 
-**Ở UI:**
+**At the UI:**
 
-- Lưu base version cùng draft.
-- Sau save thành công cập nhật version mới.
-- Sau conflict giữ bản nháp, hỗ trợ tải lại/merge.
-- Không retry mù với version mới.
+- Store base version alongside drafts.
+- Update stored version after successful saves.
+- Preserve drafts on conflict and support reload/merge.
+- Never blindly retry with the fresh version.
 
-**Ở test:**
+**In tests:**
 
-- Stale form sau khi người khác đã commit.
-- Race giữa hai transactions đọc cùng version.
-- Xung đột trong flush/commit được rollback.
-- Body/If-Match mismatch.
-- Cross-tenant authorization.
-- Child/bulk/native write path version consistency.
-- Response/ETag version đúng sau commit.
-- Timestamp/serialization nếu không dùng Long.
+- Stale form submitted after another commit.
+- Race between two transactions reading the same version.
+- Flush/commit conflicts roll back cleanly.
+- Body/`If-Match` mismatches.
+- Cross-tenant authorization checks.
+- Child/bulk/native write-path version consistency.
+- Accurate response/ETag versions after commit.
+- Temporal precision / JSON serialization when not using `Long`.
 
-## 89. Sơ đồ quyết định sử dụng version ở biên
+## 89. Decision Flowchart for Passing Versions Across Boundaries
 
 ```mermaid
 flowchart TD
-    A[Client đọc resource] --> B[Trả DTO version hoặc ETag]
-    B --> C[Client tạo bản nháp]
-    C --> D{API dùng cơ chế nào?}
-    D -->|expectedVersion trong body| E[PATCH với expectedVersion]
-    D -->|HTTP conditional| F[PATCH với If-Match]
-    E --> G[Auth và load entity]
+    A[Client reads resource] --> B[Return DTO version or ETag]
+    B --> C[Client prepares draft]
+    C --> D{Which API mechanism?}
+    D -->|expectedVersion in body| E[PATCH with expectedVersion]
+    D -->|HTTP conditional| F[PATCH with If-Match]
+    E --> G[Auth and load entity]
     F --> G
-    G --> H{Version/precondition phù hợp?}
-    H -->|Không| I[409 hoặc 412 theo contract]
-    H -->|Có| J[Áp domain changes]
+    G --> H{Version/precondition matches?}
+    H -->|No| I[409 or 412 per contract]
+    H -->|Yes| J[Apply domain changes]
     J --> K[Flush / @Version DB check]
-    K --> L{Conflict hoặc lỗi transaction?}
-    L -->|Có| M[Rollback + map error]
-    L -->|Không| N[Commit]
-    N --> O[Trả DTO/ETag mới]
-    I --> P[Giữ draft + refresh + merge]
+    K --> L{Conflict or transaction error?}
+    L -->|Yes| M[Rollback + map error]
+    L -->|No| N[Commit]
+    N --> O[Return new DTO/ETag]
+    I --> P[Keep draft + refresh + merge]
     M --> P
 ```
 
-## 90. Tổng kết
+## 90. Summary
 
-Truyền version qua biên ứng dụng giải quyết một bài toán mà chỉ riêng `@Version` bên trong một transaction không giải quyết hết: **người dùng chỉnh sửa từ một snapshot cũ trong khi dữ liệu đã thay đổi giữa các HTTP requests**.
+Passing versions across application boundaries solves a problem that `@Version` inside a single transaction alone cannot cover completely: **a user submitting edits from a stale snapshot after data changed between HTTP requests**.
 
-Mẫu DTO:
+DTO pattern:
 
 ```json
-// Response GET
-{"id":100,"note":"Giao buổi sáng","version":7}
+// GET Response
+{"id":100,"note":"Deliver in the morning","version":7}
 
-// Request PATCH
-{"note":"Giao sau 15:00","expectedVersion":7}
+// PATCH Request
+{"note":"Deliver after 15:00","expectedVersion":7}
 ```
 
-Mẫu HTTP:
+HTTP pattern:
 
 ```http
 GET /api/orders/100
@@ -2689,7 +2689,7 @@ PATCH /api/orders/100
 If-Match: "order-100-v7"
 ```
 
-Mẫu service:
+Service pattern:
 
 ```java
 PurchaseOrder order = findAuthorizedOrder(id, tenantId);
@@ -2702,20 +2702,20 @@ if (!Objects.equals(
 
 order.changeNote(newNote, clock.instant());
 
-em.flush(); // JPA @Version kiểm tra conflict ở DB.
+em.flush(); // JPA @Version checks conflicts at the DB.
 ```
 
-Và các nguyên tắc quan trọng:
+Key principles:
 
-1. **@Version bảo vệ vòng đời persistence; expectedVersion/If-Match bảo vệ ý định sửa dựa trên bản đã đọc.**
-2. **Version là điều kiện tiên quyết, không phải giá trị do client được quyền đặt** cho entity.
-3. **So sánh ở Java chưa đủ để tránh race**; optimistic version check phải diễn ra khi ghi DB.
-4. **409 và 412 khác nhau về ngữ nghĩa**: stale JSON command thường 409, failed HTTP If-Match thường 412; thiếu required precondition có thể 428.
-5. **Strong ETag phải phản ánh representation**, không mặc định dùng Order.version cho view có dữ liệu từ nhiều entities thay đổi độc lập.
-6. **Version không cấp quyền truy cập**; mỗi request phải kiểm tra tenant, role và business authorization.
-7. **Bulk/native/stored procedure writes cần version policy riêng**, không tự thừa hưởng lifecycle callbacks và optimistic locking.
-8. **UI cần giữ bản nháp và giải quyết conflict có chủ đích**, không tự tăng expectedVersion hoặc retry mù.
-9. **Temporal/JSON serialization phải bảo toàn exact token** nếu không dùng Long.
-10. **Kiểm thử cả stale form lẫn giao dịch cạnh tranh thật**, cộng với HTTP precondition semantics và consistency của các write paths.
+1. **`@Version` guards the persistence lifecycle; `expectedVersion`/`If-Match` guards editing intent based on what was read.**
+2. **Version is a precondition, not a client-writable field** on entities.
+3. **Java comparisons alone do not eliminate races**; optimistic version checks must occur on DB write.
+4. **409 and 412 differ in semantics**: stale JSON commands typically use 409, failed HTTP `If-Match` typically uses 412, and missing required preconditions can use 428.
+5. **Strong ETags must cover the full representation**; do not blindly derive ETags solely from `Order.version` when views embed independently changing entities.
+6. **Versions do not grant permissions**; every request must enforce tenant, role, and business authorization.
+7. **Bulk, native SQL, and stored-procedure writes require explicit version policies**, as they do not inherit entity lifecycle callbacks or automatic optimistic locking.
+8. **UIs must preserve drafts and resolve conflicts intentionally**, never incrementing `expectedVersion` or retrying blindly.
+9. **Temporal/JSON serialization must preserve exact token fidelity** when not using `Long`.
+10. **Test both stale forms and genuine concurrent transactions**, along with HTTP precondition semantics and consistency across all write paths.
 
-Thiết kế đúng luồng truyền phiên bản giúp ứng dụng **phát hiện dữ liệu cũ một cách có thể dự đoán**, xử lý xung đột minh bạch và tránh ghi đè những thay đổi mà người dùng chưa từng thấy, trong khi vẫn giữ transaction ngắn và không cần khóa database suốt thời gian chỉnh sửa form.
+Designing the version-passing flow carefully allows applications to **detect stale data predictably**, surface conflicts transparently, and avoid overwriting changes users never saw—all while keeping database transactions short and avoiding locks held across form-editing sessions.

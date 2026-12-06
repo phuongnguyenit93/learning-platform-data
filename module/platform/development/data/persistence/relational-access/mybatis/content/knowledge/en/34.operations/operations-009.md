@@ -1,81 +1,81 @@
-# Lập quy trình xử lý cache cũ, thiếu kết nối và timeout
+# Building a Runbook for Stale Cache, Connection Exhaustion, and Timeouts
 
-Ba sự cố dễ bị nhầm với nhau trong ứng dụng MyBatis là trả dữ liệu cũ, không lấy được connection và truy vấn hết thời gian chờ. Chúng còn có thể nối tiếp thành một chuỗi: xóa cache diện rộng làm database nhận thêm tải, connection bị giữ lâu, rồi request bắt đầu timeout.
+Three incidents easily confused in MyBatis applications are returning stale data, failing to acquire a connection, and query timeouts. They can also cascade into a chain: clearing caches broadly sends extra load to the database, connections stay held longer, and requests begin timing out.
 
-Một quy trình vận hành cần giúp người xử lý xác định đúng giai đoạn lỗi, thu đủ bằng chứng, chọn một biện pháp có phạm vi rõ và xác minh rằng cả dữ liệu lẫn tài nguyên đã phục hồi. “Restart xong hết lỗi” chưa giải thích nguyên nhân và chưa chứng minh vấn đề không tái xuất hiện.
+An operational runbook must help responders pinpoint the failing stage, gather sufficient evidence, take a clearly scoped action, and verify that both data and resources have recovered. "Restarted and errors went away" neither explains the root cause nor proves the issue will not return.
 
-Bài học thuộc chương **Vận hành** của **MYBATIS**, xây dựng một runbook cho ba nhánh sự cố, có xét vòng đời `SqlSession`, cache, transaction, pool, JDBC driver và tích hợp Spring Boot.
+This lesson belongs to the **Operations** chapter of **MYBATIS**, building a runbook for all three incident branches while accounting for `SqlSession` lifecycles, caching, transactions, pools, JDBC drivers, and Spring Boot integration.
 
-## 1. Chuẩn bị thông tin trước khi có sự cố
+## 1. Prepare Baseline Information Before an Incident Occurs
 
-Runbook nên có các thông tin đã xác định sẵn:
+A runbook should capture pre-defined details:
 
-| Thông tin | Nội dung cần ghi |
+| Information | What to Record |
 |---|---|
-| Phạm vi ứng dụng | Service, môi trường, instance và release |
-| Đường dữ liệu | Datasource, factory, database, schema, primary/replica nếu có |
-| Ngưỡng vận hành | Latency mục tiêu, timeout, tải bình thường và ngân sách connection |
-| Chính sách cache | L1/L2, provider, nguồn ghi, độ mới được chấp nhận |
-| Đường chẩn đoán | Dashboard, trace, logger statement và thông tin phiên bản driver |
-| Biện pháp có thể dùng | Giới hạn tải, bỏ qua cache có kiểm soát, cấu hình pool/timeout, xử lý query |
-| Điều kiện kết thúc | Dữ liệu đúng, tài nguyên ổn định và tỷ lệ lỗi trở về mức chấp nhận |
+| Application scope | Service, environment, instances, and release |
+| Data path | Datasource, factory, database, schema, primary/replica if any |
+| Operational thresholds | Target latency, timeouts, normal load, and connection budget |
+| Cache policy | L1/L2, provider, write sources, acceptable staleness |
+| Diagnostic paths | Dashboards, traces, statement loggers, and driver version details |
+| Available mitigations | Load shedding, controlled cache bypass, pool/timeout config, query handling |
+| Exit criteria | Accurate data, stable resources, and error rates back within acceptable bounds |
 
-Những thông tin này giúp tránh việc trong lúc sự cố mới phải đoán mapper đang dùng factory nào hoặc cache có chia sẻ giữa các instance không.
+This information avoids having to guess during an incident which factory a mapper uses or whether caches are shared across instances.
 
-Một thay đổi vận hành cần ghi lại thời điểm, phạm vi, giá trị trước/sau và kết quả quan sát. Thay nhiều thông số cùng lúc làm mất khả năng biết yếu tố nào có tác dụng.
+Every operational change must log its timestamp, scope, before/after values, and observed outcome. Changing multiple parameters at once destroys the ability to tell which factor worked.
 
-## 2. Phân loại theo giai đoạn, không chỉ theo chữ timeout
+## 2. Triage by Stage, Not Only by the Word "Timeout"
 
 ```mermaid
 flowchart TD
-    A[Phát hiện kết quả cũ hoặc lỗi request] --> B{Kết quả sai độ mới?}
-    B -->|Có| C[So sánh phiên bản dữ liệu và đường đọc]
-    B -->|Không| D{Đã lấy được connection?}
-    D -->|Chưa| E[Điều tra pool, mở kết nối và datasource]
-    D -->|Rồi| F{Đang chờ execute, khóa, mạng hay đọc kết quả?}
-    F --> G[Điều tra timeout theo đúng giai đoạn]
-    C --> H[Kiểm tra cache, transaction và replica]
-    E --> I[Giảm áp lực và tìm nơi giữ connection]
-    G --> J[Xác định câu lệnh và kết quả transaction]
+    A[Stale result or request failure detected] --> B{Result freshness wrong?}
+    B -->|Yes| C[Compare data versions and read path]
+    B -->|No| D{Connection acquired?}
+    D -->|No| E[Investigate pool, connection opening, and datasource]
+    D -->|Yes| F{Waiting on execute, lock, network, or result reading?}
+    F --> G[Investigate timeout at exact stage]
+    C --> H[Check cache, transaction, and replica]
+    E --> I[Reduce pressure and locate where connections are held]
+    G --> J[Identify statement and transaction outcome]
 ```
 
-Một exception ngoài cùng có thể bọc nhiều nguyên nhân. Đọc chuỗi cause, SQLState, mã lỗi driver và thông tin pool nếu có.
+An outermost exception can wrap multiple causes. Read the cause chain, SQLState, driver error codes, and pool details if available.
 
-### Những phân biệt quan trọng
+### Critical Distinctions
 
-| Triệu chứng | Không được tự kết luận |
+| Symptom | Do Not Automatically Conclude |
 |---|---|
-| Không lấy được connection trong thời gian cấu hình | Chưa đủ để nói driver hỏng hoặc cần tăng pool |
-| Request timeout | Chưa biết SQL đã bị hủy hoặc transaction đã rollback |
-| Database có giá trị mới nhưng API trả cũ | Chưa biết cache MyBatis là tầng gây ra; có thể là transaction, replica hoặc cache khác |
-| Có log Parameters | Chưa chứng minh batch đã flush hoặc transaction đã commit |
-| Không có log SQL mới | Có thể là cache hit, sai logger hoặc chưa tới JDBC |
+| Failed to borrow connection within configured wait | Insufficient to blame a broken driver or demand a larger pool |
+| Request timed out | Does not prove SQL was canceled or the transaction rolled back |
+| Database holds new value while API returns old value | Does not prove MyBatis cache caused it; could be transaction, replica, or another cache |
+| Parameters log present | Does not prove batch flushed or transaction committed |
+| No new SQL logs | Could be a cache hit, wrong logger, or execution never reached JDBC |
 
-## 3. Bộ bằng chứng tối thiểu cho mọi nhánh
+## 3. Minimum Evidence Pack for Every Branch
 
-Thu thập trong phạm vi cần thiết:
+Collect within the necessary scope:
 
-- Thời điểm bắt đầu và khoảng thời gian bị ảnh hưởng.
-- Trace hoặc diagnostic ID, instance và release xử lý.
-- Statement ID và datasource/factory thực tế.
-- Loại thao tác: đọc, ghi, batch hay cursor.
-- Exception gốc, SQLState và mã vendor khi có.
-- Mức tải, tỷ lệ lỗi, latency và trạng thái pool cùng thời điểm.
-- Những thay đổi gần nhất: release, migration, cache, driver, pool hoặc nguồn tải.
+- Onset time and impacted time window.
+- Trace or diagnostic ID, handling instance, and release.
+- Statement ID and actual datasource/factory.
+- Operation type: read, write, batch, or cursor.
+- Root exception, SQLState, and vendor code where available.
+- Concurrent load, error rate, latency, and pool state.
+- Recent changes: releases, migrations, caches, drivers, pools, or traffic sources.
 
-Với dữ liệu cũ, thêm version hoặc giá trị đối chiếu đủ để xác định độ mới. Với lỗi ghi, thêm khóa nghiệp vụ hoặc ID công việc dùng để kiểm tra trạng thái sau lỗi.
+For stale data, add record version or comparison values sufficient to confirm freshness. For write failures, add business keys or job IDs used to inspect post-failure state.
 
-Không mặc định bật TRACE cho toàn bộ mapper. SQL log có thể chứa tham số và dữ liệu kết quả; nếu cần, bật đúng statement và khôi phục sau khi lấy đủ bằng chứng.
+Do not enable TRACE across all mappers by default. SQL logs can contain parameters and result data; if needed, enable only the targeted statement and restore once evidence is captured.
 
-## 4. Runbook A: ứng dụng trả dữ liệu cũ
+## 4. Runbook A: Application Returns Stale Data
 
-### A1. Xác minh có thật sự cùng một dữ liệu không
+### A1. Confirm It Is Truly the Same Data
 
-Đối chiếu ID, tenant, bộ lọc, nguồn dữ liệu và quyền đọc. Trước khi gọi là stale, cần loại trừ việc request đang đọc nhầm tenant, nhầm schema hoặc một bản ghi khác có mã hiển thị tương tự.
+Compare IDs, tenant, filters, data source, and read permissions. Before calling it stale, rule out requests reading the wrong tenant, wrong schema, or a different record with a similar display code.
 
-Nếu hệ thống có version của bản ghi, so sánh version đáng tin cậy thay vì chỉ nhìn timestamp giữa các máy. Đồng hồ và cách cập nhật thời gian có thể khác nhau.
+If the system versions records, compare reliable versions rather than relying solely on timestamps across machines. Clocks and update semantics can differ.
 
-Ví dụ câu đọc đối chiếu:
+Example verification read:
 
 ```sql
 SELECT id, tenant_id, display_name, version
@@ -84,209 +84,209 @@ WHERE tenant_id = ?
   AND id = ?;
 ```
 
-Đường đối chiếu phải đọc đúng nguồn có thẩm quyền theo kiến trúc. Đọc từ một replica khác không đủ để chứng minh primary và API đang mâu thuẫn.
+The verification path must read the authoritative source per architecture. Reading from another replica is insufficient to prove primary and API disagree.
 
-### A2. Xác minh write đã hoàn tất ở phạm vi nào
+### A2. Verify How Far the Write Progressed
 
-Kiểm tra transaction đã commit bình thường chưa, hay mới flush, mới trả khỏi mapper hoặc sau đó bị rollback.
+Check whether the transaction committed normally, or only flushed, returned from the mapper, or rolled back afterward.
 
-Nếu lỗi kết nối xuất hiện gần commit, không tự suy ra dữ liệu chắc chắn chưa được ghi. Đối chiếu trạng thái bằng khóa công việc hoặc khóa nghiệp vụ trước khi retry thao tác ghi.
+If connection errors occurred near commit, do not assume data was definitely not written. Cross-check state via job key or business key before retrying writes.
 
-### A3. Xác định tầng nào có thể trả giá trị cũ
+### A3. Identify Which Layer May Return Stale Values
 
-| Tầng | Dấu hiệu và cách khoanh vùng |
+| Layer | Symptoms and Scoping |
 |---|---|
-| Local cache của `SqlSession` | Lặp lại trong cùng session/transaction không tạo JDBC query mới |
-| Cache cấp hai MyBatis | Session mới vẫn dùng kết quả namespace đã cache |
-| Cache ứng dụng hoặc HTTP | Mapper có thể không được gọi ở request đang xem |
-| Database replica | SQL chạy thật nhưng nguồn đọc chưa thấy commit từ writer |
-| Snapshot transaction | Cùng transaction có thể tiếp tục thấy phiên bản theo mức cô lập |
-| Sai routing/key | Cùng truy vấn bề ngoài nhưng nguồn dữ liệu hoặc ngữ cảnh khác |
+| `SqlSession` local cache | Repeated calls inside the same session/transaction issue no new JDBC query |
+| MyBatis second-level cache | Fresh sessions still serve cached namespace results |
+| Application or HTTP cache | The mapper may not even be invoked for the observed request |
+| Database replica | SQL actually executes, but the read source has not yet seen the writer's commit |
+| Snapshot transaction | The same transaction may continue seeing a snapshot per isolation level |
+| Wrong routing/key | Identical-looking query, yet different datasource or context |
 
-Không dùng việc tắt một cache làm bằng chứng rằng mọi tầng cache còn lại đã được bỏ qua.
+Do not use disabling one cache as proof that all remaining cache layers were bypassed.
 
-### A4. Kiểm tra local cache và L2 đúng cách
+### A4. Inspect Local Cache and L2 Properly
 
-Các điểm cần nhớ:
-
-```text
-SqlSession.clearCache(): xóa local cache của session đó.
-useCache=false: điều khiển sử dụng cache cấp hai của statement.
-localCacheScope=STATEMENT: giới hạn tái sử dụng local cache theo statement.
-```
-
-`useCache=false` không tự làm local cache mất hiệu lực. Một đường đọc cần đối chiếu độ mới nên được thiết kế với session và transaction phù hợp; không tự mở thêm session trong một transaction đang chạy rồi coi đó là cùng một ngữ cảnh đọc.
-
-Với L2, kiểm tra:
-
-- Writer và reader có dùng cùng phạm vi cache không?
-- Một namespace khác có ghi vào bảng mà truy vấn đang đọc không?
-- Có writer bằng JDBC trực tiếp, job hoặc ứng dụng khác không?
-- Có nhiều instance dùng các cache bộ nhớ riêng không?
-- Cache key có thể hiện tenant hoặc ngữ cảnh dữ liệu không?
-- Một reader cũ có thể công bố lại dữ liệu cũ sau invalidation không?
-
-MyBatis không tự xây dựng đồ thị phụ thuộc bảng xuyên mọi namespace và mọi ứng dụng.
-
-### A5. Chọn biện pháp tạm thời có phạm vi rõ
-
-Tùy cơ chế đã triển khai, có thể:
-
-- Bỏ qua cache cho đường đọc cụ thể trong phạm vi cần đối chiếu.
-- Làm hết hiệu lực entry nếu provider hỗ trợ thao tác đúng key.
-- Làm hết hiệu lực cache namespace liên quan nếu đó là phạm vi thực tế có thể kiểm soát.
-- Chuyển một đường đọc sang nguồn có thẩm quyền khi kiến trúc đã hỗ trợ và cho phép.
-- Giảm hoặc tạm dừng nguồn cập nhật gây lệch trong lúc sửa cơ chế đồng bộ theo thiết kế.
-
-Trước khi clear namespace hoặc nhiều instance, ước lượng tải cache miss sẽ dồn xuống database. Một lần clear diện rộng có thể làm phát sinh sự cố pool và timeout mới.
-
-Clear cache chỉ là biện pháp xử lý trạng thái hiện tại. Nếu nguồn cập nhật ngoài phạm vi vẫn không phát invalidation, dữ liệu cũ sẽ tái xuất hiện.
-
-### A6. Xác minh phục hồi
-
-Dùng một thay đổi kiểm thử có kiểm soát hoặc một cập nhật thực tế đã biết trạng thái để kiểm tra:
-
-1. Commit được xác nhận ở nguồn ghi.
-2. Reader cần phục vụ nhận đúng version theo hợp đồng.
-3. Các instance liên quan đều có hành vi phù hợp.
-4. Ghi rồi rollback không công bố dữ liệu chưa commit.
-5. Không có đợt tăng cache miss gây quá tải kéo dài.
-
-Nếu dùng khoảng hết hạn, đo thời gian từ cập nhật đến khi nhìn thấy giá trị mới. Không coi `flushInterval` của MyBatis là một cam kết tự động về độ mới tối đa của toàn hệ thống.
-
-## 5. Runbook B: thiếu connection hoặc chờ pool quá lâu
-
-### B1. Phân biệt chờ pool với mở kết nối
-
-Hai lỗi khác nhau:
+Key points to remember:
 
 ```text
-Không mượn được connection sẵn có trong thời gian chờ của pool.
+SqlSession.clearCache(): clears local cache of that session.
+useCache=false: controls use of second-level cache for the statement.
+localCacheScope=STATEMENT: limits local cache reuse to statement scope.
 ```
 
-và:
+`useCache=false` does not disable the local cache by itself. A read path needing freshness verification should be designed with an appropriate session and transaction; do not open an extra session inside an active transaction and treat it as the same read context.
+
+For L2, check:
+
+- Do writers and readers share the same cache scope?
+- Does another namespace write to the table being queried?
+- Are there writers using direct JDBC, background jobs, or other applications?
+- Do multiple instances maintain separate in-memory caches?
+- Do cache keys reflect tenant or data context?
+- Can an older reader repopulate stale data after invalidation?
+
+MyBatis does not automatically build a table dependency graph across all namespaces and all applications.
+
+### A5. Select a Clearly Scoped Temporary Mitigation
+
+Depending on implemented mechanisms, you may:
+
+- Bypass cache for the specific read path within verification scope.
+- Invalidate the specific entry if the provider supports targeted key operations.
+- Invalidate the relevant namespace cache if that is a controllable scope.
+- Route a read path to the authoritative source when architecture supports and allows it.
+- Throttle or pause the diverging write source while fixing the sync mechanism as designed.
+
+Before clearing a namespace or multiple instances, estimate the cache-miss load hitting the database. A broad clear can trigger a new pool and timeout incident.
+
+Clearing caches only addresses current state. If external writers still omit invalidation, stale data will reappear.
+
+### A6. Verify Recovery
+
+Use a controlled test update or an actual update with known state to verify:
+
+1. Commit is confirmed at the write source.
+2. Readers serving traffic receive the right version per contract.
+3. All involved instances behave consistently.
+4. Writing and rolling back does not publish uncommitted data.
+5. No sustained cache-miss spike overloads the database.
+
+If relying on expiration intervals, measure time from update until the new value becomes visible. Do not treat MyBatis `flushInterval` as an automatic guarantee of system-wide maximum staleness.
+
+## 5. Runbook B: Connection Exhaustion or Long Pool Waits
+
+### B1. Distinguish Waiting on Pool from Opening Connections
+
+Two distinct failures:
 
 ```text
-Pool hoặc driver không mở được connection mới tới database.
+Unable to borrow an available connection within the pool wait timeout.
 ```
 
-Nhánh thứ hai có thể liên quan mạng, xác thực, TLS, server hoặc giới hạn connection. Nhánh thứ nhất có thể do mọi connection đang bị giữ lâu, tải tăng hoặc connection không được trả lại.
+and:
 
-### B2. Quan sát các chỉ số cùng thời điểm
+```text
+Pool or driver cannot open a new connection to the database.
+```
 
-| Chỉ số | Cách diễn giải |
+The second branch can involve network, authentication, TLS, server health, or connection limits. The first can stem from all connections being held long, load spikes, or connections not being returned.
+
+### B2. Observe Concurrent Metrics
+
+| Metric | Interpretation |
 |---|---|
-| Active/leased connection | Connection đang được mượn; không có nghĩa tất cả đều đang chạy SQL |
-| Idle connection | Connection sẵn sàng cho mượn trong pool |
-| Pending/waiting | Số luồng hoặc yêu cầu đang chờ mượn |
-| Acquisition time | Thời gian chờ mượn connection |
-| Usage/hold time | Thời gian một connection bị giữ trước khi trả |
-| Connection creation failures | Khả năng mở thêm kết nối có vấn đề |
-| Database session/lock state | Server đang bận SQL, chờ khóa hay idle trong transaction |
+| Active/leased connections | Connections currently borrowed; does not mean all are running SQL |
+| Idle connections | Connections available to borrow in the pool |
+| Pending/waiting | Threads or requests waiting to borrow |
+| Acquisition time | Wait time to borrow a connection |
+| Usage/hold time | How long a connection is held before return |
+| Connection creation failures | Problems opening additional connections |
+| Database session/lock state | Server busy on SQL, waiting on locks, or idle in transaction |
 
-Mẫu `active` chạm trần, `idle=0`, `pending` tăng là dấu hiệu bão hòa, chưa đủ để xác định nguyên nhân gốc.
+The pattern `active` at ceiling, `idle=0`, `pending` rising signals saturation, not yet the root cause.
 
-### B3. Tìm ai đang giữ connection
+### B3. Find Who Is Holding Connections
 
-Liên hệ trace, thread và session database nếu hệ thống hỗ trợ. Các nguyên nhân thường cần kiểm tra:
+Correlate traces, threads, and database sessions if supported. Common causes to check:
 
-- Query chậm hoặc bị chặn bởi lock.
-- Transaction quá dài.
-- Batch lớn hoặc commit chậm.
-- Cursor/stream còn đang được tiêu thụ.
-- Mã tự quản lý session hoặc resource không đóng đúng vòng đời.
-- Sau khi đã lấy connection, service tiếp tục chờ một API ngoài trong transaction.
+- Slow queries or queries blocked on locks.
+- Overly long transactions.
+- Large batches or slow commits.
+- Cursors/streams still being consumed.
+- Manual session/resource management failing to close on proper lifecycle paths.
+- Services waiting on external APIs inside a transaction after acquiring a connection.
 
-Leak detection nếu đã được cấu hình có thể chỉ ra một connection bị giữ lâu. Một cảnh báo như vậy không tự chứng minh có leak vĩnh viễn; transaction hợp lệ nhưng quá dài cũng có thể kích hoạt nó.
+Configured leak detection can flag long-held connections. Such a warning does not automatically prove a permanent leak; a legitimate but overly long transaction can trigger it too.
 
-### B4. Ước lượng nhu cầu từ thời gian giữ connection
+### B4. Estimate Demand from Connection Hold Time
 
-Một ước lượng trung bình theo quan hệ hàng đợi:
-
-```text
-Số connection đang bị giữ trung bình
-≈ số lượt cần connection mỗi giây × thời gian giữ trung bình mỗi lượt
-```
-
-Ví dụ giả định:
+An average estimate using queueing relationships:
 
 ```text
-100 lượt/giây × 0,08 giây = khoảng 8 connection trung bình.
-100 lượt/giây × 0,8 giây  = khoảng 80 connection trung bình.
+Average connections held
+≈ connection acquisitions per second × average hold time per use
 ```
 
-Đây không phải công thức chọn pool size chỉ bằng trung bình; vẫn cần xét độ biến thiên, mức đồng thời và năng lực database. Nó cho thấy một transaction chậm hơn có thể làm pool cạn mà lưu lượng không tăng.
-
-Dùng thời gian giữ connection cho phép tính này, không thay bằng toàn bộ request time nếu request có nhiều giai đoạn chưa sử dụng database.
-
-### B5. Giảm áp lực trước khi tăng pool
-
-Các biện pháp theo nguyên nhân có thể gồm:
-
-- Giới hạn số công việc nền hoặc writer chạy đồng thời.
-- Tạm giảm nguồn tải không cần thiết theo cơ chế vận hành có sẵn.
-- Chia nhỏ phạm vi transaction hoặc batch khi đúng hợp đồng nghiệp vụ.
-- Kết thúc query gây tắc theo cơ chế quản trị database và hiểu rõ transaction liên quan.
-- Sửa việc giữ connection trong lúc chờ công việc ngoài database.
-- Sửa vòng đời cursor, session hoặc resource bị giữ sai.
-
-Không tự tăng pool trên mọi replica chỉ vì thấy pending. Ngân sách tổng phải xét toàn bộ instance, job và nhu cầu vận hành:
+Hypothetical example:
 
 ```text
-Tổng giới hạn pool của các instance
-+ connection của job và dịch vụ khác
-+ phần dành cho vận hành
-phải nằm trong ngân sách connection được database hỗ trợ cho workload.
+100 acquisitions/sec × 0.08 s = ~8 connections on average.
+100 acquisitions/sec × 0.80 s = ~80 connections on average.
 ```
 
-Ngân sách đó còn chịu giới hạn CPU, I/O và khả năng phục vụ truy vấn, không chỉ con số connection tối đa mà server cho phép mở.
+This is not a formula to size pools by averages alone; variance, concurrency, and database capacity still apply. It shows how a slower transaction can exhaust the pool without any traffic increase.
 
-Autoscaling ứng dụng cũng làm tăng tổng connection tiềm năng nếu mỗi instance có pool riêng.
+Use connection hold time in this calculation, not total request duration if requests spend significant phases outside database usage.
 
-### B6. Xác minh phục hồi
+### B5. Relieve Pressure Before Expanding the Pool
 
-Theo dõi trong một khoảng tải đại diện:
+Cause-matched actions may include:
 
-- Pending và acquisition latency trở về mức mục tiêu.
-- Connection được trả lại sau transaction hoặc sau khi tiêu thụ cursor.
-- Thời gian giữ connection không tiếp tục tăng.
-- Database không bị đẩy vào quá tải nặng hơn.
-- Tỷ lệ timeout giảm mà không chỉ do request bị loại ở tầng khác.
+- Limiting concurrency of background jobs or writers.
+- Temporarily shedding non-essential traffic via existing operational controls.
+- Splitting transaction or batch scopes where business contracts allow.
+- Terminating blocking queries per database administration procedures and understanding transaction impact.
+- Fixing connection retention during non-database work.
+- Fixing improper cursor, session, or resource lifecycles.
 
-Nếu chỉ restart làm các connection biến mất nhưng mẫu giữ lâu vẫn còn, sự cố chưa được xử lý tận gốc.
+Do not automatically raise pool limits across all replicas just because pending appears. Total budget must account for all instances, jobs, and operational needs:
 
-## 6. Runbook C: timeout
+```text
+Sum of pool limits across instances
++ connections from jobs and other services
++ operational reserve
+must fit within the connection budget supported by the database for the workload.
+```
 
-### C1. Xác định loại timeout
+That budget is also constrained by CPU, I/O, and query-serving capacity, not just the server's max-connections setting.
 
-| Loại timeout | Giai đoạn liên quan | Điều chưa được bảo đảm khi timeout xảy ra |
+Application autoscaling also increases potential total connections when each instance holds its own pool.
+
+### B6. Verify Recovery
+
+Observe over a representative load window:
+
+- Pending and acquisition latency return to target levels.
+- Connections return after transactions or cursor consumption.
+- Connection hold times stop climbing.
+- Database is not pushed into worse overload.
+- Timeout rate drops without simply rejecting requests at another layer.
+
+If a restart clears connections while the long-hold pattern persists, the incident has not been resolved at its root.
+
+## 6. Runbook C: Timeouts
+
+### C1. Identify Timeout Type
+
+| Timeout Type | Related Stage | What Remains Unconfirmed When Triggered |
 |---|---|---|
-| Chờ connection từ pool | Mượn tài nguyên | Không nói được mọi thao tác trước đó trong request có bị hoàn tác không |
-| Mở connection/login | Kết nối và xác thực | Chưa phải bằng chứng lỗi SQL mapper |
-| Statement/query | Thực thi JDBC theo hỗ trợ của driver | Không tự chứng minh mọi công việc server đã dừng tức thời |
-| Lock timeout | Chờ khóa ở database | Cần kiểm tra trạng thái transaction và thao tác khác trong transaction |
-| Socket/read timeout | Giao tiếp hoặc đọc dữ liệu | Có thể chưa biết server đã thực hiện ghi đến đâu |
-| Transaction timeout | Ngân sách transaction theo cơ chế tích hợp | Không phải lúc nào cũng là ngắt tức thời mọi mã Java |
-| Deadline request/job | Toàn bộ thao tác ở tầng gọi | JDBC và transaction không tự bị hủy chỉ vì client đã bỏ chờ |
+| Pool connection wait | Borrowing resources | Cannot tell if earlier operations in the request were reverted |
+| Connection open/login | Connecting and authenticating | Not yet proof of a mapper SQL bug |
+| Statement/query | JDBC execution per driver support | Does not guarantee server work stopped immediately |
+| Lock timeout | Waiting for locks on database | Must check transaction state and other work inside it |
+| Socket/read timeout | Communication or data reading | May not know how far server writes progressed |
+| Transaction timeout | Transaction budget per integration | Not always immediate interruption of all Java code |
+| Request/job deadline | Overall operation at caller layer | JDBC and transactions do not cancel automatically just because caller stopped waiting |
 
-Đơn vị cấu hình cũng khác nhau giữa thành phần. Không so hai giá trị số khi chưa biết chúng là giây hay mili giây.
+Configuration units also differ across components. Do not compare two numbers without knowing whether they are seconds or milliseconds.
 
-### C2. Lập timeline thay vì chỉ nhìn tổng thời gian
+### C2. Build a Timeline Instead of Looking Only at Total Time
 
-Một request có thể đi qua:
+A request may traverse:
 
 ```text
-Chờ xử lý -> chờ connection -> prepare/bind -> execute/chờ lock
--> đọc kết quả -> mapping -> công việc ngoài database -> trả response
+Queue wait -> connection wait -> prepare/bind -> execute/lock wait
+-> result read -> mapping -> non-database work -> return response
 ```
 
-Nếu phần lớn thời gian là chờ connection, tăng timeout statement không giải quyết được nút thắt đó. Nếu query thực thi nhanh nhưng đọc một result set lớn rất lâu, chỉ xem kế hoạch bắt đầu query có thể bỏ qua phần đọc và mapping.
+If most time goes to connection wait, raising statement timeout will not resolve that bottleneck. If the query executes fast yet reading a large result set takes long, inspecting only query startup plans misses fetch and mapping.
 
-Liên hệ các mốc theo cùng trace, instance và statement. Tránh ghép hai dòng log từ request khác nhau thành một timeline giả.
+Link milestones by the same trace, instance, and statement. Avoid stitching log lines from different requests into a false timeline.
 
-### C3. Kiểm tra timeout MyBatis ở đúng phạm vi
+### C3. Check MyBatis Timeouts at the Right Scope
 
-Ví dụ cấu hình Spring Boot:
+Spring Boot configuration example:
 
 ```yaml
 mybatis:
@@ -299,14 +299,14 @@ spring:
       connection-timeout: 2000
 ```
 
-Trong ví dụ:
+In this example:
 
-- `default-statement-timeout` của MyBatis là số giây cho timeout statement theo cơ chế JDBC.
-- `connection-timeout` của Hikari là thời gian chờ mượn connection, tính bằng mili giây.
+- MyBatis `default-statement-timeout` is in seconds for statement timeouts via JDBC.
+- Hikari `connection-timeout` is connection borrow wait in milliseconds.
 
-Các giá trị chỉ minh họa sự khác nhau về phạm vi và đơn vị, không phải cấu hình đề xuất cho mọi ứng dụng.
+Values illustrate differences in scope and units only, not recommended defaults for every application.
 
-Một statement có thể khai báo riêng:
+A statement can declare its own setting:
 
 ```xml
 <select id="findRecentOrders"
@@ -320,143 +320,143 @@ Một statement có thể khai báo riêng:
 </select>
 ```
 
-SQL dùng `LIMIT` là ví dụ cho dialect hỗ trợ. `timeout="3"` là timeout statement tính bằng giây, không phải giới hạn ba giây cho toàn bộ endpoint.
+SQL using `LIMIT` is an example for dialects supporting it. `timeout="3"` is a statement timeout in seconds, not a three-second cap on the entire endpoint.
 
-Transaction có thể áp dụng thêm thời gian còn lại lên statement theo cơ chế tích hợp. Driver quyết định cách hỗ trợ `Statement.setQueryTimeout`; cần kiểm chứng hành vi hủy và đọc kết quả với driver đang chạy.
+Transactions may also apply remaining time onto statements via the integration mechanism. The driver governs how `Statement.setQueryTimeout` behaves; verify cancellation and result-reading behavior with the running driver.
 
-### C4. Phân biệt truy vấn chậm với truy vấn bị chặn
+### C4. Distinguish Slow Queries from Blocked Queries
 
-Kiểm tra:
+Check:
 
-- Query đang dùng CPU/I/O hay chờ lock?
-- Có transaction khác giữ khóa lâu không?
-- Execution plan có scan, sort hoặc join lớn không?
-- Số hàng và cột tải có vượt nhu cầu không?
-- Batch hoặc generated keys có làm một lần thực thi dài không?
-- Có thay đổi dữ liệu, thống kê hoặc index gần thời điểm lỗi không?
+- Is the query consuming CPU/I/O or waiting on locks?
+- Is another transaction holding locks for long?
+- Does the execution plan perform large scans, sorts, or joins?
+- Are more rows and columns fetched than needed?
+- Do batches or generated keys lengthen single executions?
+- Were there recent data, statistics, or index changes around onset?
 
-Với lock wait, chỉ tối ưu câu select đang chờ có thể không xử lý được transaction đang giữ khóa. Cần xác định cả phía chặn và phía bị chặn.
+For lock waits, optimizing the waiting select alone may not address the lock-holding transaction. Identify both blocker and blocked sides.
 
-### C5. Đặt ngân sách timeout theo đường gọi
+### C5. Budget Timeouts Along the Call Path
 
-Nếu endpoint có deadline ngắn, không hợp lý khi mỗi một trong nhiều truy vấn tuần tự đều được chờ gần bằng toàn bộ deadline đó.
+If an endpoint has a short deadline, it makes no sense for each of several sequential queries to wait nearly the entire deadline.
 
-Thiết kế ngân sách cần để lại thời gian cho:
+Budgeting must leave time for:
 
-- Chờ connection trong mức cho phép.
-- Các statement thực tế cần chạy.
-- Đọc và ánh xạ dữ liệu.
-- Rollback, đóng resource và trả phản hồi.
-- Các công việc ngoài database có liên quan.
+- Acceptable connection wait.
+- Actual statements needing execution.
+- Reading and mapping data.
+- Rollback, resource closure, and returning responses.
+- Related non-database work.
 
-Không tăng tất cả timeout để làm tỷ lệ lỗi trông thấp hơn. Request có thể giữ connection và khóa lâu hơn, làm các request khác chờ nhiều hơn.
+Do not raise all timeouts merely to make error rates look lower. Requests can hold connections and locks longer, forcing other requests to wait even more.
 
-### C6. Xác minh công việc đã dừng hoặc đã hoàn tất
+### C6. Verify Whether Work Stopped or Completed
 
-Khi caller timeout, kiểm tra query còn chạy trên database không và transaction đã được hoàn tất thế nào. Cơ chế cancel phụ thuộc driver và hệ quản trị; đóng một kết nối hoặc kết thúc một session cũng có ảnh hưởng transaction cần hiểu rõ.
+When a caller times out, check whether the query is still running on the database and how the transaction concluded. Cancellation depends on driver and database engine; closing a connection or terminating a session also carries transactional effects that must be understood.
 
-Đặc biệt với thao tác ghi, nếu không biết commit đã diễn ra hay chưa, đối chiếu trạng thái theo khóa nghiệp vụ hoặc ID công việc trước khi phát lại.
+Especially for writes, if commit status is unknown, reconcile state by business key or job ID before replaying.
 
-## 7. Quy tắc retry cho cả ba nhánh
+## 7. Retry Rules Across All Three Branches
 
-| Tình huống | Cách suy nghĩ về retry |
+| Situation | How to Think About Retries |
 |---|---|
-| Cache trả dữ liệu cũ | Retry cùng đường cache có thể tiếp tục trả dữ liệu cũ; cần xử lý đường đọc hoặc invalidation |
-| Pool đang cạn | Retry ngay làm hàng đợi tăng; cần giới hạn đồng thời và backoff có giới hạn nếu được thiết kế |
-| Deadlock hoặc lỗi transaction đã bị rollback theo cơ chế database | Có thể thiết kế retry toàn đơn vị transaction khi mọi hiệu ứng liên quan phù hợp |
-| Timeout hoặc mất kết nối gần một thao tác ghi | Kết quả có thể chưa xác định; cần đối chiếu trạng thái và tính idempotent |
-| Lỗi SQL, mapping hoặc dữ liệu không hợp lệ | Retry không sửa được nguyên nhân |
+| Cache returns stale data | Retrying the same cached path can keep returning stale data; fix read path or invalidation |
+| Pool exhausted | Immediate retries worsen queues; use concurrency limits and bounded backoff if designed |
+| Deadlock or transaction rolled back by DB mechanism | Can design full-transaction-unit retries when all side effects allow |
+| Timeout or connection drop near a write | Outcome may be undetermined; reconcile state and ensure idempotency |
+| SQL, mapping, or invalid-data errors | Retries will not fix the cause |
 
-Một chính sách retry cần có số lần tối đa, giới hạn tổng thời gian và cách giãn nhịp phù hợp. Không retry vô hạn trong khi caller đã hết deadline.
+A retry policy needs max attempts, total time cap, and proper pacing. Do not retry indefinitely after the caller's deadline has expired.
 
-Với batch, update count hoặc một lỗi giữa nhóm không tự cho biết toàn bộ công việc bền vững ra sao. Phải xét transaction nào đã commit và checkpoint nào đã được ghi.
+With batches, an update count or mid-group error does not explain overall durability. Account for which transactions committed and which checkpoints were recorded.
 
-Nếu transaction có tác động ngoài database, không giả định chạy lại transaction sẽ không lặp tác động đó. Tính idempotent và cách phối hợp hiệu ứng là một phần của thiết kế retry, không phải một tùy chọn chỉ của MyBatis.
+If transactions trigger effects outside the database, do not assume re-running the transaction avoids repeating those effects. Idempotency and side-effect coordination belong in retry design, not as a MyBatis-only toggle.
 
-## 8. Tránh chuỗi xử lý làm sự cố lan rộng
+## 8. Prevent Mitigations from Amplifying Incidents
 
-Một chuỗi thường gặp:
+A common cascade:
 
 ```mermaid
 flowchart LR
-    A[Xóa cache diện rộng] --> B[Cache miss tăng mạnh]
-    B --> C[Database nhận nhiều query hơn]
-    C --> D[Connection giữ lâu và pool cạn]
-    D --> E[Timeout tăng]
-    E --> F[Retry đồng loạt]
+    A[Broad cache clear] --> B[Cache misses surge]
+    B --> C[Database receives more queries]
+    C --> D[Connections held long and pool exhausts]
+    D --> E[Timeouts rise]
+    E --> F[Synchronized retries]
     F --> C
 ```
 
-Để ngắt chuỗi, có thể cần giảm nguồn tải hoặc giới hạn đồng thời trước khi thực hiện invalidation lớn. Nếu có cơ chế nạp cache trước, giới hạn tốc độ theo năng lực database thay vì tạo một đợt query đồng thời mới.
+To break the chain, shed traffic or cap concurrency before performing large invalidations. If pre-warming caches, rate-limit to database capacity rather than triggering a fresh burst of concurrent queries.
 
-Tương tự, tăng pool trong khi database đã quá tải có thể đưa thêm nhiều query vào hệ đang chậm. Tăng timeout trong khi pool cạn có thể làm luồng chờ lâu hơn. Mỗi thay đổi phải gắn với nút thắt đã được quan sát.
+Similarly, expanding pools while the database is already overloaded pushes more queries onto a slow system. Raising timeouts while pools are exhausted keeps threads waiting longer. Every action must match the observed bottleneck.
 
-## 9. Ghi nhận sự cố bằng một mẫu ngắn
+## 9. Record Incidents with a Concise Template
 
-Một mẫu có thể dùng trực tiếp trong hồ sơ vận hành:
+A template usable directly in operational records:
 
 ```text
-Phạm vi:
-- Môi trường / instance / release:
+Scope:
+- Environment / instance / release:
 - Datasource / factory / database:
-- Statement hoặc nhóm thao tác:
+- Statement or operation group:
 
-Triệu chứng:
-- Bắt đầu quan sát:
-- Dữ liệu cũ, thiếu connection hay timeout ở giai đoạn nào:
-- Tải và mức ảnh hưởng:
+Symptoms:
+- First observed:
+- Stale data, connection exhaustion, or timeout at which stage:
+- Load and impact level:
 
-Bằng chứng:
-- Trace hoặc diagnostic ID:
-- Exception gốc / SQLState / mã vendor:
-- Version dữ liệu đối chiếu, nếu có:
+Evidence:
+- Trace or diagnostic ID:
+- Root exception / SQLState / vendor code:
+- Comparison data version, if applicable:
 - Pool active / idle / pending / hold time:
-- Trạng thái query, lock và transaction:
+- Query, lock, and transaction state:
 
-Biện pháp:
-- Thời điểm và phạm vi:
-- Giá trị hoặc trạng thái trước / sau:
-- Kết quả quan sát:
-- Cách khôi phục cấu hình tạm:
+Actions:
+- Timestamp and scope:
+- Values or state before / after:
+- Observed outcome:
+- How temporary settings will be restored:
 
-Xác minh:
-- Dữ liệu và transaction:
-- Tài nguyên, latency và tỷ lệ lỗi:
-- Công việc ghi cần đối chiếu hoặc tiếp tục:
-- Nguyên nhân cần sửa dài hạn:
+Verification:
+- Data and transactions:
+- Resources, latency, and error rates:
+- Write jobs requiring reconciliation or resumption:
+- Long-term cause to fix:
 ```
 
-Mẫu này giữ bằng chứng và hành động tách biệt. Một giả thuyết như “có thể leak” không nên được ghi như nguyên nhân đã xác nhận nếu mới chỉ thấy pool đầy.
+This template keeps evidence and actions separate. Hypotheses like "possible leak" should not be recorded as confirmed causes if you have only observed a full pool.
 
-## 10. Chuẩn bị phép diễn tập trước khi áp dụng lên lưu lượng thật
+## 10. Prepare Drills Before Using Runbooks on Live Traffic
 
-Trong môi trường kiểm thử phù hợp, có thể diễn tập:
+In an appropriate test environment, rehearse:
 
-### Cache cũ
+### Stale Cache
 
-Đọc để tạo cache, ghi qua đúng phạm vi, ghi qua một nguồn ngoài phạm vi, rồi kiểm tra reader theo hợp đồng. Xác nhận `clearCache`, bỏ qua L2 và kết thúc transaction có tác động khác nhau.
+Read to populate cache, write within scope, write from an out-of-scope source, then verify readers per contract. Confirm `clearCache`, L2 bypass, and transaction completion have distinct effects.
 
-### Pool cạn
+### Pool Exhaustion
 
-Giữ một số connection trong một tác vụ kiểm thử có kiểm soát, tạo yêu cầu chờ rồi xác nhận acquisition timeout và metric. Sau khi giải phóng, kiểm tra pool phục hồi và các resource được đóng đúng.
+Hold several connections in a controlled test task, generate waiting requests, and confirm acquisition timeouts and metrics. After releasing, confirm pool recovery and proper resource closure.
 
-### Timeout
+### Timeouts
 
-Tạo một truy vấn hoặc lock wait trong môi trường dành cho thử nghiệm, kiểm tra exception, cancellation và kết quả transaction. Với ghi, xác nhận cách đối chiếu trạng thái và retry không tạo dữ liệu trùng.
+Create a slow query or lock wait in a test environment; verify exceptions, cancellation, and transaction outcome. For writes, verify state reconciliation and that retries do not create duplicate data.
 
-Không dùng thời gian ngủ rất ngắn làm bằng chứng duy nhất cho một lịch đồng thời. Dùng điểm đồng bộ hoặc cơ chế điều khiển test để biết connection, lock hoặc reader đang ở trạng thái nào.
+Do not rely on very short sleep intervals as sole proof of concurrent schedules. Use synchronization points or test controls to know the exact state of connections, locks, or readers.
 
-Các phép thử với database và driver đích đặc biệt quan trọng cho cancellation, socket timeout, batch và generated keys. Mock mapper không kiểm tra được những hành vi đó.
+Tests against the target database and driver are especially vital for cancellation, socket timeouts, batches, and generated keys. Mock mappers cannot test those behaviors.
 
-## 11. Điều kiện đóng sự cố
+## 11. Incident Closure Criteria
 
-Chỉ kết thúc khi đã có bằng chứng phù hợp với nhánh sự cố:
+Close only once evidence aligns with the incident branch:
 
-- Dữ liệu trả về đáp ứng hợp đồng độ mới và các thao tác ghi không còn trạng thái chưa xác định cần xử lý.
-- Pool có thể cấp và thu hồi connection ổn định dưới tải đại diện.
-- Timeout và latency trở về ngưỡng vận hành đã xác định.
-- Không có query hoặc transaction bị bỏ quên đang giữ tài nguyên.
-- Những mức log, feature flag hoặc cấu hình tạm được khôi phục hoặc chuyển thành thay đổi có chủ đích.
-- Nguyên nhân đã được xác nhận hoặc phần còn chưa biết được ghi rõ cùng việc cần làm tiếp.
+- Returned data meets freshness contracts and write operations leave no undetermined states needing handling.
+- The pool grants and reclaims connections stably under representative load.
+- Timeouts and latency return to defined operational thresholds.
+- No orphaned queries or transactions remain holding resources.
+- Temporary log levels, feature flags, or configurations are restored or converted into intentional changes.
+- Root cause is confirmed, or remaining unknowns are explicitly recorded with follow-up tasks.
 
-Một quy trình tốt không chọn sẵn “xóa cache”, “tăng pool” hay “tăng timeout” làm câu trả lời. Nó giúp xác định dữ liệu đang cũ ở tầng nào, connection bị giữ ở đâu và thời gian bị tiêu tốn trong giai đoạn nào, rồi chọn biện pháp đúng với bằng chứng đó.
+A good runbook never pre-selects "clear cache," "increase pool," or "raise timeout" as the default answer. It helps locate which layer serves stale data, where connections are held, and which stage consumes time, then applies an action backed by that evidence.

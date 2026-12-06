@@ -1,17 +1,17 @@
-# Durable subscription, shared subscription và nhận diện client theo khả năng provider
+# Durable Subscriptions, Shared Subscriptions, and Client Identity by Provider Capability
 
-> **Chương:** Spring JMS  
-> **Bối cảnh:** Spring Boot 3.x/Spring Framework 6.x, Jakarta Messaging (`jakarta.jms`), ActiveMQ Artemis và ActiveMQ Classic.  
-> **Mục tiêu:** Phân biệt *durable*, *shared*, *non-shared* trên **topic**, thiết kế định danh subscription đúng, cấu hình `DefaultJmsListenerContainerFactory`/`@JmsListener` và kiểm tra khả năng **JMS provider** trước khi mở rộng nhiều consumer/replica.
+> **Chapter:** Spring JMS  
+> **Context:** Spring Boot 3.x / Spring Framework 6.x, Jakarta Messaging (`jakarta.jms`), ActiveMQ Artemis, and ActiveMQ Classic.  
+> **Goal:** Distinguish *durable*, *shared*, and *non-shared* on **topics**, design proper subscription identities, configure `DefaultJmsListenerContainerFactory` / `@JmsListener`, and verify **JMS provider** capabilities before scaling multiple consumers/replicas.
 
-## 1. Một thay đổi concurrency có thể biến “một lần xử lý” thành “mỗi replica một lần xử lý”
+## 1. A Concurrency Change Can Turn "Process Once" Into "Process Once Per Replica"
 
-Service `billing-projection` cần nhận sự kiện `OrderPlaced` từ topic `orders.events`, kể cả lúc service tắt để triển khai. Có hai yêu cầu riêng biệt:
+Service `billing-projection` needs to receive `OrderPlaced` events from topic `orders.events`, even while the service is down for deployment. There are two distinct requirements:
 
-1. **Durable:** khi không có consumer hoạt động, subscription vẫn giữ backlog để service nhận lại sau khi online.
-2. **Shared:** nhiều consumer cùng tham gia **một subscription**, mỗi message của subscription chỉ được giao cho **một** consumer tại một thời điểm, thay vì mỗi instance nhận một bản sao.
+1. **Durable:** when no consumer is active, the subscription retains the backlog so the service receives missed messages once back online.
+2. **Shared:** multiple consumers join **one subscription**, so each message in that subscription is delivered to **one** consumer at a time rather than giving every instance its own copy.
 
-Một cấu hình sai rất phổ biến:
+A very common misconfiguration:
 
 ```text
 orders.events (topic)
@@ -23,9 +23,9 @@ orders.events (topic)
    +-- durable subscription billing-pod-C -> consumer C
 ```
 
-Cả A/B/C đều là subscription riêng; mỗi message được gửi tới **mỗi subscription**. Nếu mục tiêu là ba replica **cùng chia tải một luồng xử lý**, kết quả này tạo xử lý nghiệp vụ lặp ba lần, cho dù `@JmsListener` và code của chúng giống nhau.
+A/B/C are separate subscriptions; every message is delivered to **each subscription**. If the goal is three replicas **load-sharing one processing stream**, this duplicates business processing three times, even though their `@JmsListener` and code are identical.
 
-Cấu trúc mong muốn khi provider hỗ trợ shared durable:
+Desired topology when the provider supports shared durable subscriptions:
 
 ```text
 orders.events (topic)
@@ -36,59 +36,59 @@ orders.events (topic)
            +-- consumer B (replica 2)
            +-- consumer C (replica 3)
 
-Mỗi event thuộc subscription được phân phối tới một consumer;
-ACK/commit và redelivery quyết định vòng đời sau đó.
+Each event belonging to the subscription is dispatched to one consumer;
+ACK/commit and redelivery govern its subsequent lifecycle.
 ```
 
-**Durable trả lời “có giữ dữ liệu khi offline không?”; shared trả lời “các consumer có cùng một subscription hay không?”** Không nên dùng hai tính từ thay thế nhau.
+**Durable answers "is data retained while offline?"; shared answers "do consumers share a single subscription?"** Never use the two adjectives interchangeably.
 
-## 2. Ma trận bốn mô hình topic subscription
+## 2. Matrix of the Four Topic Subscription Models
 
-| Mô hình | Subscription tồn tại khi mọi consumer offline? | Có nhiều consumer hoạt động trên **một subscription**? | Ý nghĩa |
+| Model | Does subscription survive when all consumers are offline? | Can multiple consumers be active on **one subscription**? | Meaning |
 | --- | --- | --- | --- |
-| Non-durable, non-shared | Không giữ backlog offline | Không | Consumer riêng chỉ nhận lúc đang hoạt động |
-| **Durable, non-shared** | **Có** | **Không** | Một consumer hoạt động cho định danh subscription; phù hợp một logical subscriber |
-| Non-durable, shared | Không giữ backlog offline | **Có** nếu JMS 2.0 provider hỗ trợ | Chia tải khi có consumer; không phải hàng đợi chờ offline |
-| **Durable, shared** | **Có** | **Có** nếu JMS 2.0 provider hỗ trợ | Chia tải một backlog subscription, vẫn giữ dữ liệu khi không có consumer |
+| Non-durable, non-shared | Does not retain offline backlog | No | Single consumer receives only while active |
+| **Durable, non-shared** | **Yes** | **No** | One active consumer for that subscription identity; fits one logical subscriber |
+| Non-durable, shared | Does not retain offline backlog | **Yes** if JMS 2.0 provider supports it | Load-shares while consumers are online; not an offline holding queue |
+| **Durable, shared** | **Yes** | **Yes** if JMS 2.0 provider supports it | Load-shares one backlog subscription while retaining data when no consumer is connected |
 
-### 2.1. Điều kiện bắt buộc: phải là topic domain
+### 2.1. Prerequisite: Must Be in the Topic Domain
 
-JMS durable/shared subscription là khái niệm của **topic** (publish/subscribe). Trong Spring JMS, đặt:
+JMS durable/shared subscriptions are a **topic** (publish/subscribe) concept. In Spring JMS, set:
 
 ```java
 factory.setPubSubDomain(true);
 ```
 
-Mặc định Spring JMS nhiều trường hợp dùng queue domain; nếu quên `pubSubDomain=true`, `destination="orders.events"` có thể được diễn giải như **Queue**, không phải Topic. Lúc đó hai consumer cạnh tranh trên queue, nhưng bài test “chạy được” **không chứng minh durable topic subscription đã được tạo**.
+Spring JMS often defaults to the queue domain; if you forget `pubSubDomain=true`, `destination="orders.events"` may be interpreted as a **Queue**, not a Topic. In that case two consumers compete on a queue, so a "working" test **does not prove a durable topic subscription was created**.
 
-Với Artemis, topic JMS được ánh xạ vào **MULTICAST address** và subscription queue phù hợp. JMS Queue công việc thường gắn với **ANYCAST queue**. Không đánh giá chỉ qua tên `orders.events`: kiểm tra routing type/queue/subscription thực sự trên broker.
+In Artemis, JMS topics map to a **MULTICAST address** and corresponding subscription queues. JMS work queues typically map to **ANYCAST queues**. Do not judge by the name `orders.events` alone: inspect the actual routing type, queues, and subscriptions on the broker.
 
-### 2.2. Shared không có nghĩa broadcast đến mọi replica
+### 2.2. Shared Does Not Mean Broadcast to Every Replica
 
-Ở một **shared** subscription, nhiều consumer chia một luồng message của subscription. Nếu cần cả hệ thống **billing** và **analytics** đều nhận một bản sao event, phải tạo **hai subscription khác tên**:
+Within a **shared** subscription, multiple consumers split one subscription's message stream. If both **billing** and **analytics** must receive their own copy of every event, create **two differently named subscriptions**:
 
 ```text
 orders.events
-  +-- shared durable "billing-v1"   -> billing replicas chia tải
-  +-- shared durable "analytics-v1" -> analytics replicas chia tải
+  +-- shared durable "billing-v1"   -> billing replicas share load
+  +-- shared durable "analytics-v1" -> analytics replicas share load
 
-Mỗi subscription nhận một bản sao logic của event.
-Trong mỗi subscription, mỗi lần giao thuộc về một consumer.
+Each subscription receives a logical copy of the event.
+Within each subscription, each delivery goes to one consumer.
 ```
 
-**Một lần giao** không phải bảo đảm **xử lý nghiệp vụ đúng một lần**: consumer crash/ACK không chắc chắn có thể khiến event redeliver đến consumer khác trong cùng shared subscription. Luôn dùng `eventId`/idempotency khi có side effect.
+**Single delivery** does not guarantee **exactly-once business processing**: consumer crashes or uncertain ACKs can cause redelivery to another consumer in the same shared subscription. Always enforce `eventId`/idempotency when side effects exist.
 
-## 3. Định danh durable subscription: `clientId`, `subscription name` và phạm vi provider
+## 3. Durable Subscription Identity: `clientId`, `subscription name`, and Provider Scope
 
-### 3.1. Durable non-shared: danh tính phải ổn định qua restart
+### 3.1. Durable Non-Shared: Identity Must Remain Stable Across Restarts
 
-Trong mô hình JMS truyền thống, durable subscription được nhận diện bằng bộ:
+In the classic JMS model, a durable subscription is identified by the pair:
 
 ```text
 JMS client identifier + durable subscription name
 ```
 
-Ví dụ:
+For example:
 
 ```text
 clientId           = billing-service-eu
@@ -96,73 +96,73 @@ subscriptionName   = billing-orders-v1
 topic              = orders.events
 ```
 
-Khi service dừng rồi chạy lại với **đúng danh tính subscription** và broker vẫn giữ state, backlog được giao tiếp. Nếu đổi `clientId` hoặc `subscriptionName`, provider có thể tạo subscription **mới**; backlog của subscription cũ vẫn nằm lại, dù destination vẫn đúng tên.
+When the service stops and restarts with **the exact same subscription identity** and the broker retains state, backlog delivery resumes. Changing `clientId` or `subscriptionName` causes the provider to create a **new** subscription; the old subscription's backlog sits untouched even though the destination name is unchanged.
 
-`clientId` còn có ràng buộc quan trọng: trong các provider/JMS mode áp dụng uniqueness, **không thể đồng thời dùng cùng client identifier trên nhiều connection đang hoạt động**. Vì vậy ba pod cùng cấu hình một `clientId` cố định để chạy **non-shared** durable listener có thể gặp lỗi client ID duplicate hoặc tranh chấp subscription, thay vì mở rộng được throughput.
+`clientId` also carries a key constraint: in providers/JMS modes enforcing uniqueness, **the same client identifier cannot be active concurrently on multiple connections**. Thus, three pods sharing one fixed `clientId` for a **non-shared** durable listener will hit duplicate client ID errors or subscription conflicts instead of scaling throughput.
 
-Với **non-shared durable**:
+For **non-shared durable**:
 
-- Giữ `clientId` và `subscription` ổn định giữa các lần restart của cùng một logical consumer.
-- Chỉ cho **một consumer đang hoạt động** trên durable subscription đó.
-- Nếu muốn active–standby, chỉ kích hoạt một bên theo cơ chế điều phối phù hợp; đừng dùng `concurrency=3` rồi kỳ vọng broker tự biến thành shared.
-- Không đặt tên subscription theo pod UID hoặc timestamp nếu cần khôi phục backlog cũ.
+- Keep `clientId` and `subscription` stable across restarts of the same logical consumer.
+- Allow **only one active consumer** on that durable subscription.
+- For active–standby, ensure only one side activates via proper coordination; never set `concurrency=3` expecting the broker to turn it into shared.
+- Never include pod UIDs or timestamps in the subscription name if you need to recover prior backlogs.
 
-### 3.2. Shared durable: cẩn trọng với `clientId` trên nhiều replica
+### 3.2. Shared Durable: Be Careful with `clientId` Across Replicas
 
-JMS 2.0 bổ sung API tạo **shared durable consumer**. Trong mô hình nhiều connection/replica muốn dùng **một shared subscription**, phương án dễ vận hành là:
+JMS 2.0 introduced APIs for **shared durable consumers**. When multiple connections/replicas want to share **one subscription**, the cleanest operational setup is:
 
-- Dùng **cùng topic và subscription name** cho các replica.
-- Không tự đặt `clientId` khác nhau theo từng pod **nếu mục tiêu là cùng một subscription**: client ID khác nhau có thể tạo các durable subscription khác nhau.
-- Không cố cấu hình **cùng clientId** cho nhiều connection đồng thời nếu provider ràng buộc client ID phải duy nhất.
-- Dựa vào kiểu shared durable **không có explicit client ID** khi được provider/broker hỗ trợ; kiểm tra chính xác identity thực tế trong broker console và thử nhiều process.
+- Use the **same topic and subscription name** across replicas.
+- Do not assign per-pod distinct `clientId` values **if the goal is one shared subscription**: distinct client IDs can create separate durable subscriptions.
+- Do not force the **same `clientId`** across concurrent connections if the provider enforces client ID uniqueness.
+- Rely on **shared durable without an explicit client ID** when supported by your provider/broker; inspect the actual identity in the broker console and test with multiple processes.
 
-Lưu ý: quy tắc định danh subscription không có client ID, cách tạo durable queue và hỗ trợ multi-connection là **điểm phải thử trên đúng provider/protocol/version**. Không coi chỉ một câu `setSubscriptionShared(true)` là bằng chứng ba pod đã dùng chung backlog.
+Note: rules for subscriptions without a client ID, durable queue creation, and multi-connection support **must be verified on your exact provider, protocol, and version**. Never treat `setSubscriptionShared(true)` alone as proof that three pods share one backlog.
 
-### 3.3. Subscription name là định danh lâu dài, không chỉ là một “consumer label”
+### 3.3. Subscription Name Is a Long-Lived Contract, Not Just a "Consumer Label"
 
-Ví dụ đổi tên:
+Suppose you rename:
 
 ```text
 Release v1: subscription="billing-orders-v1"
 Release v2: subscription="billing-orders-v2"
 ```
 
-Có thể xảy ra:
+What can happen:
 
-1. Subscription cũ `billing-orders-v1` còn tồn tại, giữ message chưa ACK.
-2. Subscription mới `billing-orders-v2` bắt đầu theo thời điểm tạo và có backlog riêng.
-3. Trong giai đoạn song song, mỗi subscription nhận bản sao mới.
-4. Sau khi xóa pod v1, broker có thể vẫn giữ durable queue cũ.
+1. The old subscription `billing-orders-v1` remains on the broker holding unacked messages.
+2. The new subscription `billing-orders-v2` starts from its creation time with its own backlog.
+3. During parallel rollout, both subscriptions receive new copies.
+4. After removing v1 pods, the broker may still retain the old durable queue.
 
-Muốn thay subscription name/selector/topic, phải lập **kế hoạch migration**: quyết định drain backlog cũ, giai đoạn dual-run và thời điểm unsubscribe/delete subscription cũ. Xóa durable subscription để “dọn” có thể **mất message chưa xử lý**.
+To change a subscription name, selector, or topic, design a **migration plan**: decide how to drain the old backlog, any dual-run window, and when to unsubscribe/delete the old subscription. Unsubscribing a durable subscription just to "clean up" can **drop unprocessed messages**.
 
-### 3.4. Các thuộc tính cấu thành contract
+### 3.4. Attributes Forming the Contract
 
-| Thành phần | Vì sao cần ổn định? | Hậu quả nếu thay không kiểm soát |
+| Attribute | Why Stability Matters | Consequence of Uncontrolled Change |
 | --- | --- | --- |
-| `topic`/destination | Quy định nguồn message subscription nhận | Đọc sai luồng hoặc tạo subscription khác |
-| `subscriptionName` | Định danh subscription theo JMS | Backlog cũ không còn được đọc bởi deployment mới |
-| `clientId` nếu áp dụng | Phần định danh durable/non-shared; phải quản lý uniqueness | Duplicate client ID, tạo subscription riêng hoặc lỗi kết nối |
-| `messageSelector` | Quyết định message nào được subscription nhận | Thay selector có thể gây lỗi/recreate/mất backlog tùy provider |
-| `noLocal` (nếu dùng) | Lọc message phát từ connection có liên quan | Thay semantics của subscription |
-| `durable/shared` | Quy định retention và concurrency | Đổi mode có thể không tương thích subscription đã tồn tại |
-| Broker identity/namespace | Subscription thuộc broker hoặc topology cụ thể | Đổi cluster/tenant có thể là một subscription khác |
+| `topic`/destination | Defines the message stream the subscription receives | Reads wrong stream or creates a new subscription |
+| `subscriptionName` | JMS subscription identifier | Old backlog is no longer read by the new deployment |
+| `clientId` (when used) | Part of durable/non-shared identity; must manage uniqueness | Duplicate client ID, separate subscriptions, or connection error |
+| `messageSelector` | Controls which messages enter the subscription | Changing selector may error, recreate, or lose backlog depending on provider |
+| `noLocal` (if used) | Filters messages published on the same connection | Alters subscription semantics |
+| `durable/shared` | Governs retention and concurrency | Changing mode may conflict with an existing subscription |
+| Broker identity/namespace | Subscription belongs to a specific broker/topology | Changing cluster/tenant creates a separate subscription |
 
-Một subscription hiện hữu được tạo với selector/topic khác không phải lúc nào cũng có thể “thay tại chỗ” khi consumer đang chạy. Một số provider từ chối; những đường thay thế/recreate có thể bỏ backlog. **Không đổi selector trong rollout mà chưa kiểm chứng cách provider xử lý subscription đã tồn tại.**
+An existing subscription created with a different selector/topic cannot always be "updated in place" while consumers run. Some providers reject the change; others replace/recreate it and drop backlog. **Never change a selector in a rollout without verifying how your provider handles pre-existing subscriptions.**
 
-## 4. Phần nào là JMS chuẩn, phần nào là extension của broker?
+## 4. What Is Standard JMS vs. a Broker Extension?
 
-### 4.1. Chuẩn JMS 1.1 so với JMS 2.0/Jakarta Messaging
+### 4.1. JMS 1.1 Standard vs. JMS 2.0 / Jakarta Messaging
 
-API durable truyền thống:
+Classic durable API:
 
 ```java
-// Kiểu API JMS 1.1: durable, non-shared.
+// JMS 1.1 style API: durable, non-shared.
 TopicSubscriber sub =
         session.createDurableSubscriber(topic, "billing-orders-v1");
 ```
 
-Mô hình JMS 2.0:
+JMS 2.0 model:
 
 ```java
 // JMS 2.0: durable non-shared.
@@ -178,73 +178,73 @@ MessageConsumer sharedDurable =
         session.createSharedDurableConsumer(topic, "billing-shared-v1");
 ```
 
-Các fragment trên dùng biến `session` và `topic` đã được tạo phù hợp, chỉ minh họa tên API. Với Spring Boot 3.x, import chuẩn thuộc `jakarta.jms`; với JMS 2.0 cũ thuộc `javax.jms`. Tránh trộn client `javax` với interface `jakarta` vì tên class nhìn tương tự nhưng kiểu Java khác.
+These fragments assume properly initialized `session` and `topic` variables and illustrate API names only. On Spring Boot 3.x, standard imports live under `jakarta.jms`; older JMS 2.0 uses `javax.jms`. Avoid mixing `javax` clients with `jakarta` interfaces—their class names look similar yet are distinct Java types.
 
-**Không phải provider nào có `ConnectionFactory` mang tên ActiveMQ cũng hỗ trợ API `createSharedDurableConsumer`.** Nhiều deployment ActiveMQ Classic 5.x tập trung vào JMS 1.1; Spring đặt `subscriptionShared=true` không thể tự bổ sung giao thức và khả năng server còn thiếu.
+**Not every `ConnectionFactory` named ActiveMQ supports `createSharedDurableConsumer`.** Many ActiveMQ Classic 5.x deployments target JMS 1.1; setting `subscriptionShared=true` in Spring cannot conjure missing protocol and server capabilities.
 
-### 4.2. Ma trận chọn provider
+### 4.2. Provider Selection Matrix
 
-| Stack | Mô hình durable non-shared | Shared durable | Phải xác minh |
+| Stack | Durable Non-Shared | Shared Durable | Must Verify |
 | --- | --- | --- | --- |
-| Spring Boot 3.x + Artemis Jakarta JMS client + Artemis broker | Có, với cấu hình đúng | **Có khi client/broker hỗ trợ JMS 2.0 shared APIs** | Version Artemis, client artifact `jakarta.jms`, subscription queue |
-| Spring Framework 6.x + Apache Qpid JMS **phiên bản Jakarta-compatible** + Artemis AMQP 1.0 | Theo JMS provider | Theo mức hỗ trợ JMS 2.0/Jakarta provider | Mapping AMQP link/terminus, shared identity, durable semantics |
-| ActiveMQ Classic 5.x client/broker thông dụng (JMS 1.1) | Có | **Không giả định hỗ trợ** | Kiểm tra API thực tế; không chỉ nhìn JAR tên ActiveMQ |
-| ActiveMQ Classic 6.x và các tổ hợp client/broker mới | Theo version | **Cần xác minh tính năng thực tế** | Namespace Jakarta, broker capability, tests nhiều consumer |
+| Spring Boot 3.x + Artemis Jakarta JMS client + Artemis broker | Yes, with proper config | **Yes when client/broker support JMS 2.0 shared APIs** | Artemis version, `jakarta.jms` client artifact, subscription queues |
+| Spring Framework 6.x + **Jakarta-compatible** Apache Qpid JMS + Artemis AMQP 1.0 | Per JMS provider | Per JMS 2.0/Jakarta provider support | AMQP link/terminus mapping, shared identity, durable semantics |
+| Common ActiveMQ Classic 5.x client/broker (JMS 1.1) | Yes | **Do not assume supported** | Check actual API; do not judge merely by an ActiveMQ JAR name |
+| ActiveMQ Classic 6.x and newer client/broker combinations | Per version | **Must verify actual feature support** | Jakarta namespace, broker capabilities, multi-consumer tests |
 
-Dù hai provider đều implement `jakarta.jms.ConnectionFactory`, behavior của shared durable subscription khi reconnect, tạo subscription không client ID, selector, session transaction và listener concurrency **vẫn phải được xác nhận bằng integration test**.
+Even when two providers both implement `jakarta.jms.ConnectionFactory`, shared durable behavior across reconnects, client-ID-less subscriptions, selectors, session transactions, and listener concurrency **must still be verified via integration tests**.
 
-### 4.3. Broker Artemis không đồng nghĩa mọi client đều có cùng JMS capabilities
+### 4.3. Artemis Broker Does Not Mean Every Client Has Identical JMS Capabilities
 
-Artemis có thể hỗ trợ nhiều wire protocol: Core, AMQP 1.0, OpenWire, STOMP, MQTT. Khi Spring JMS dùng:
+Artemis supports multiple wire protocols: Core, AMQP 1.0, OpenWire, STOMP, MQTT. When Spring JMS uses:
 
-- **Artemis native JMS client**: thường nói **Artemis Core protocol**.
-- **Qpid JMS provider**: nói **AMQP 1.0**.
-- **ActiveMQ Classic JMS client**: thường nói **OpenWire**.
+- **Artemis native JMS client**: typically speaks **Artemis Core protocol**.
+- **Qpid JMS provider**: speaks **AMQP 1.0**.
+- **ActiveMQ Classic JMS client**: typically speaks **OpenWire**.
 
-Shared durable ở phía Spring chỉ hoạt động nếu **JMS provider triển khai API cần thiết** và broker/protocol **có cách biểu diễn subscription tương thích**. Broker hỗ trợ MULTICAST không tự khiến một JMS 1.1 client hiểu JMS 2.0 shared subscription.
+Shared durable on the Spring side works only if **the JMS provider implements the required API** and the broker/protocol **has a compatible representation for the subscription**. Broker support for MULTICAST does not make a JMS 1.1 client understand JMS 2.0 shared subscriptions.
 
-## 5. Cấu hình Artemis broker: address MULTICAST cho topic
+## 5. Artemis Broker Setup: MULTICAST Address for Topics
 
-Để tập trung vào subscription, provision topic address riêng trong Artemis `broker.xml`:
+To isolate subscriptions, provision a dedicated topic address in Artemis `broker.xml`:
 
 ```xml
-<!-- Fragment bên trong <addresses> của broker.xml -->
+<!-- Fragment inside <addresses> of broker.xml -->
 <address name="orders.events">
     <multicast/>
 </address>
 ```
 
-Đây là **địa chỉ multicast**, không phải queue ANYCAST đặt tên `orders.events`. Khi tạo durable subscription qua Artemis JMS provider, broker có thể tạo **queue bền vững liên quan tới subscription** với tên nội bộ theo quy tắc provider và cách nhận diện client. Không tự viết giả định về tên queue vật lý trong business code; hãy đọc console/management để xác định:
+This is a **multicast address**, not an ANYCAST queue named `orders.events`. When creating durable subscriptions through the Artemis JMS provider, the broker creates **durable queues bound to the subscription** with internal names governed by provider rules and client identity. Do not hardcode assumptions about internal physical queue names in business code; inspect the console/management API to verify:
 
 - Address: `orders.events`.
 - Routing type: `MULTICAST`.
-- Subscription queue(s) đã tạo.
+- Created subscription queue(s).
 - `durable`, consumer count, message count, delivering count.
-- Định danh và selector của từng subscription.
+- Each subscription's identity and selector.
 
-Bảo mật của broker có thể yêu cầu quyền **create durable queue**, `consume`, hoặc `delete durable queue` khi unsubscribe. Trong môi trường production, không cấp quyền tạo/xóa vô hạn cho mọi service nếu chỉ cần consume một subscription đã provision.
+Broker security may require **create durable queue**, `consume`, or `delete durable queue` (when unsubscribing) permissions. In production, do not grant unrestricted queue create/delete rights to every service that only needs to consume a pre-provisioned subscription.
 
-### 5.1. Thứ tự quan trọng khi kiểm thử offline retention
+### 5.1. Order Matters When Testing Offline Retention
 
 ```text
-(1) Start subscriber lần đầu: broker tạo durable subscription.
-(2) Đóng subscriber/connection nhưng KHÔNG unsubscribe.
-(3) Publish event A, B khi subscriber offline.
-(4) Start lại bằng đúng subscription identity.
-(5) Nhận và commit A, B.
+(1) Start subscriber the first time: broker creates the durable subscription.
+(2) Close subscriber/connection WITHOUT unsubscribing.
+(3) Publish events A, B while subscriber is offline.
+(4) Restart using the exact same subscription identity.
+(5) Receive and commit A, B.
 ```
 
-Nếu publish ở bước (3) **trước khi subscription được tạo lần đầu**, không thể dựa vào cơ chế durable để “truy xuất các message lịch sử chưa từng có subscription”. Durable lưu cho một subscription **đã được tạo**; nó không biến topic thành event log có replay từ đầu tùy ý.
+If step (3) publishes **before the subscription was created for the first time**, durability cannot "retrieve historical messages from before the subscription existed." Durable retention keeps messages for an **already-established** subscription; it does not turn a topic into an arbitrarily replayable event log.
 
-Để kiểm tra sống qua restart **broker**, còn cần delivery mode persistent, storage/HA đúng và transaction commit được xác nhận. Chỉ test ứng dụng dừng/bật mà broker vẫn chạy **chưa chứng minh** dữ liệu sống qua crash broker.
+To test survival across a **broker** restart, you also need persistent delivery mode, proper storage/HA, and confirmed transaction commits. Stopping and restarting only the app while the broker stays up **does not prove** data survives a broker crash.
 
-## 6. Spring JMS: một durable **non-shared** subscription có định danh rõ ràng
+## 6. Spring JMS: A Clearly Identified Durable **Non-Shared** Subscription
 
-Ví dụ Spring Boot 3.x và Spring Framework 6.x, client Artemis Jakarta và broker ngoài. Spring quản lý `JMS ConnectionFactory` qua `spring-boot-starter-artemis`; logic listener chỉ khai báo subscription.
+Example using Spring Boot 3.x, Spring Framework 6.x, Artemis Jakarta client, and an external broker. Spring manages the `JMS ConnectionFactory` via `spring-boot-starter-artemis`; listener code simply declares the subscription.
 
-### 6.1. Maven và cấu hình kết nối
+### 6.1. Maven and Connection Config
 
-Nếu project đã dùng Spring Boot BOM/parent:
+Assuming the project uses the Spring Boot BOM/parent:
 
 ```xml
 <dependencies>
@@ -260,7 +260,7 @@ Nếu project đã dùng Spring Boot BOM/parent:
 </dependencies>
 ```
 
-`application.yml` cho **external broker**:
+`application.yml` for an **external broker**:
 
 ```yaml
 spring:
@@ -271,9 +271,9 @@ spring:
     password: ${ARTEMIS_PASSWORD}
 ```
 
-Dùng URL/DNS/secret thực tế của lab. Trong container, `localhost` là container ứng dụng, **không mặc nhiên** là broker container.
+Use your lab's actual URL/DNS/secrets. Inside a container, `localhost` refers to the app container itself, **not** automatically the broker container.
 
-### 6.2. Factory cho non-shared durable topic
+### 6.2. Factory for Non-Shared Durable Topic
 
 ```java
 package example.jms;
@@ -296,8 +296,8 @@ public class NonSharedDurableJmsConfig {
         DefaultJmsListenerContainerFactory factory =
                 new DefaultJmsListenerContainerFactory();
 
-        // Giữ các tùy chọn do Spring Boot quản lý: converter, QoS,
-        // ErrorHandler/transaction nếu đã cấu hình trong Boot.
+        // Keep Spring Boot-managed options: converter, QoS,
+        // ErrorHandler/transaction if configured in Boot.
         configurer.configure(factory, connectionFactory);
 
         factory.setPubSubDomain(true);
@@ -306,18 +306,18 @@ public class NonSharedDurableJmsConfig {
         factory.setClientId("billing-service-eu");
         factory.setConcurrency("1");
 
-        // JMS transaction để ACK chỉ sau khi listener hoàn tất.
+        // JMS transaction so ACK occurs only after listener completes.
         factory.setSessionTransacted(true);
         return factory;
     }
 }
 ```
 
-`DefaultJmsListenerContainerFactoryConfigurer` thuộc Spring Boot auto-configuration của nhánh ví dụ. Nếu dự án dùng Spring thuần, có thể cấu hình factory bằng các setter tương đương mà không dùng configurer của Boot.
+`DefaultJmsListenerContainerFactoryConfigurer` comes from Spring Boot auto-configuration in this stack. In plain Spring without Boot, configure the factory with equivalent setters without Boot's configurer.
 
-**Ràng buộc:** `clientId="billing-service-eu"` phải **ổn định**, và chỉ một logical consumer/connection dùng định danh ấy tại một thời điểm. Không deploy ba replicas cùng factory này rồi set `concurrency="3"` để biến non-shared durable thành shared; đó là một mô hình khác.
+**Constraint:** `clientId="billing-service-eu"` must be **stable**, and only one logical consumer/connection may hold that identity at a time. Never deploy three replicas with this factory and set `concurrency="3"` trying to turn non-shared durable into shared; that is a different model.
 
-### 6.3. Listener nhận message
+### 6.3. Listener Receiving Messages
 
 ```java
 package example.jms;
@@ -334,34 +334,34 @@ public class BillingDurableListener {
         containerFactory = "nonSharedDurableTopicFactory"
     )
     public void handle(String json) {
-        // Parse/validate JSON, xử lý nghiệp vụ idempotent.
-        // Nếu ném exception với session transacted,
-        // container có thể rollback và broker redeliver.
+        // Parse/validate JSON, execute idempotent business logic.
+        // If an exception is thrown with a transacted session,
+        // the container can roll back and the broker redelivers.
         System.out.println("Billing event: " + json);
     }
 }
 ```
 
-Cần `@EnableJms` trên một `@Configuration`/Spring Boot application nếu chưa được kích hoạt; Boot hỗ trợ JMS infrastructure nhưng không nên giả định listener annotation luôn được đăng ký khi config chưa bật.
+Include `@EnableJms` on a `@Configuration`/Spring Boot application class if not already enabled; Boot supports JMS infrastructure, yet do not assume listener annotations are registered if config is disabled.
 
-`@JmsListener.subscription` chính là subscription name, **không phải queue name**. `destination` phải là Topic vì factory đã `setPubSubDomain(true)`.
+`@JmsListener.subscription` is the subscription name, **not a queue name**. `destination` must be a Topic because the factory sets `setPubSubDomain(true)`.
 
-**Không chạy đồng thời non-shared và shared listener cho cùng business requirement trừ khi đang thử có chủ đích.** Hai subscription khác tên trên một topic đều nhận message — dễ gây double processing nếu cùng cập nhật DB.
+**Do not run non-shared and shared listeners simultaneously for the same business requirement unless testing deliberately.** Two differently named subscriptions on one topic both receive every message—causing double processing if both update the same DB.
 
-### 6.4. Lưu ý khi dùng connection cache
+### 6.4. Notes on Connection Caching
 
-Spring Boot có thể wrap provider `ConnectionFactory` bằng `CachingConnectionFactory` hoặc sử dụng cấu hình pooling, tùy version/properties. Client ID là thuộc tính ở **connection level**, trong khi một số factory có thể cache/reuse kết nối. Khi có **nhiều durable non-shared listeners với clientID khác nhau**:
+Spring Boot may wrap the provider `ConnectionFactory` in `CachingConnectionFactory` or configure pooling depending on version/properties. Client ID is a **connection-level** attribute, while some factories cache/reuse connections. When running **multiple non-shared durable listeners with distinct client IDs**:
 
-- Không giả định mọi listener có thể chia một physical JMS connection mà vẫn tự đặt hai client IDs khác nhau.
-- Cần cấu hình/bean ConnectionFactory hoặc listener container tương ứng để kiểm soát ownership và clientId.
-- Kiểm tra broker console: client ID thực tế, connection count và subscription identity.
-- Đừng dùng một `setClientId` chung trên tất cả factory cho nhiều ứng dụng độc lập, trừ khi đó là mô hình single-active được điều phối.
+- Do not assume multiple listeners can share a single physical JMS connection while asserting two different client IDs.
+- Configure dedicated `ConnectionFactory` beans or listener container settings to isolate ownership and `clientId`.
+- Inspect the broker console: actual client IDs, connection counts, and subscription identities.
+- Never put one shared `setClientId` across factories for independent apps, unless implementing a coordinated single-active pattern.
 
-## 7. Spring JMS: **shared durable** cho nhiều consumer và replica
+## 7. Spring JMS: **Shared Durable** for Multiple Consumers and Replicas
 
-Dùng provider hỗ trợ JMS 2.0/Jakarta shared durable. Cấu hình khác biệt là `subscriptionShared=true`, `subscriptionDurable=true` và **không ép clientId theo từng replica**.
+Requires a provider supporting JMS 2.0 / Jakarta shared durable subscriptions. The key differences are `subscriptionShared=true`, `subscriptionDurable=true`, and **not pinning a unique clientId per replica**.
 
-### 7.1. Factory shared durable
+### 7.1. Shared Durable Factory
 
 ```java
 package example.jms;
@@ -389,10 +389,10 @@ public class SharedDurableJmsConfig {
         factory.setSubscriptionDurable(true);
         factory.setSubscriptionShared(true);
 
-        // Không setClientId khác nhau theo POD_NAME:
-        // mục tiêu là cùng shared durable subscription.
-        // Để provider/broker tạo shared identity không client ID
-        // khi tổ hợp phiên bản hỗ trợ.
+        // Do not set distinct clientId per POD_NAME:
+        // the goal is a single shared durable subscription.
+        // Let provider/broker create a client-ID-less shared identity
+        // when the version combination supports it.
         factory.setConcurrency("2");
         factory.setSessionTransacted(true);
         return factory;
@@ -400,11 +400,11 @@ public class SharedDurableJmsConfig {
 }
 ```
 
-`setConcurrency("2")` yêu cầu container tạo hai consumer đồng thời cho một listener endpoint; nhiều instance ứng dụng còn có thể tăng tổng số consumer. Điều đó **chỉ hợp lệ** nếu provider hỗ trợ nhiều consumer trên shared durable subscription; nếu không, khởi động listener có thể lỗi.
+`setConcurrency("2")` asks the container to run two concurrent consumers for one listener endpoint; multiple app instances increase total consumers further. This is **valid only** if the provider supports multiple consumers on a shared durable subscription; otherwise listener startup will fail.
 
-Từ Spring `DefaultMessageListenerContainer`, shared durable subscription gắn với **cấu hình subscription + provider**, không phải một flag phía broker tự động phát sinh dù dùng nhầm queue domain.
+In Spring's `DefaultMessageListenerContainer`, shared durable subscriptions are tied to **subscription configuration + provider**, not a broker-side flag that magically activates even if you accidentally leave it in the queue domain.
 
-### 7.2. Listener dùng tên subscription cố định giữa các replica
+### 7.2. Listener Using a Fixed Subscription Name Across Replicas
 
 ```java
 package example.jms;
@@ -430,47 +430,47 @@ public class SharedBillingListener {
 }
 ```
 
-Khi triển khai nhiều replicas:
+When deploying multiple replicas:
 
 ```text
 Replica A: subscription="billing-shared-v1"
 Replica B: subscription="billing-shared-v1"
 Replica C: subscription="billing-shared-v1"
 
-Không dùng:
+Do NOT use:
 Replica A: subscription="billing-shared-pod-A"
 Replica B: subscription="billing-shared-pod-B"
 Replica C: subscription="billing-shared-pod-C"
 ```
 
-Nhóm thứ hai tạo **các subscription riêng**, mỗi nhóm nhận bản sao của event. Tên subscription là **tên logic của nhóm consumer**, không phải instance ID.
+The second group creates **separate subscriptions**, each receiving a copy of every event. The subscription name is the **logical name of the consumer group**, not an instance ID.
 
-### 7.3. Shared durable và việc đặt client ID
+### 7.3. Shared Durable and Client ID Placement
 
-Trong nhiều runtime, JMS client ID cần duy nhất trên từng active connection. Vì vậy:
+In many runtimes, a JMS client ID must be unique across active connections. Therefore:
 
-- Một shared durable subscription **không client ID** là lựa chọn tự nhiên khi muốn nhiều replica cùng truy cập một subscription chung, nếu provider hỗ trợ.
-- Nếu mỗi replica có một clientID riêng, **đừng mặc định** chúng vẫn tham gia một subscription cùng identity chỉ vì cùng `subscriptionName`.
-- Nếu cả ba replica cố dùng cùng clientID, provider có thể từ chối do trùng client ID, bất kể `subscriptionShared=true`.
-- Luôn **kiểm tra queue/subscription count trên broker**: nếu có ba durable queue thay vì một, bạn đang nhân bản luồng event.
+- A shared durable subscription **without a client ID** is the natural choice when multiple replicas share one subscription, if supported by the provider.
+- If each replica gets its own distinct client ID, **do not assume** they still join the same subscription identity just because `subscriptionName` matches.
+- If all three replicas try to share the same client ID, the provider may reject connections for duplicate client ID regardless of `subscriptionShared=true`.
+- Always **verify the queue/subscription count on the broker**: if three durable queues appear instead of one, you are duplicating the event stream.
 
-Nếu tổ hợp provider/version **đòi hỏi client ID** cho loại subscription mà dự án đang dùng hoặc không hỗ trợ shared durable không client ID, hãy **fail fast** và chọn phương án tương thích. Không lặng lẽ fallback sang non-shared durable.
+If your provider/version **mandates a client ID** for the subscription type you use or lacks client-ID-less shared durable support, **fail fast** and choose a compatible design. Never silently fall back to non-shared durable.
 
-### 7.4. Lưu ý về tiêu thụ song song và thứ tự
+### 7.4. Parallel Consumption and Ordering Notes
 
-Shared durable giúp tăng concurrency nhưng **không bảo đảm thứ tự xử lý toàn cục** giữa các consumer. Ví dụ:
+Shared durable improves concurrency, yet **does not guarantee global processing order** across consumers. For example:
 
 ```text
-M1 -> consumer A (gọi DB chậm)
-M2 -> consumer B (xử lý nhanh)
-M2 commit trước M1
+M1 -> consumer A (slow DB call)
+M2 -> consumer B (fast processing)
+M2 commits before M1
 ```
 
-Nếu order event cần theo thứ tự `orderId`, cân nhắc message grouping/partition strategy và idempotency ở business layer; không chỉ giảm `max-concurrency` rồi khẳng định mọi event across cluster giữ thứ tự trong mọi lỗi/reconnect.
+If order events must stay ordered per `orderId`, consider message grouping/partitioning strategies and business-layer idempotency; never merely lower `max-concurrency` and claim all events across a cluster stay ordered across failures and reconnects.
 
-## 8. Producer topic: phát message persistent và theo dõi `eventId`
+## 8. Topic Producer: Sending Persistent Messages and Tracking `eventId`
 
-Cả non-shared durable và shared durable đều là **consumer-side subscription choices**. Publisher không cần biết số consumer, nhưng phải gửi tới **Topic** và có delivery mode phù hợp nếu muốn dữ liệu tồn tại qua broker restart.
+Both non-shared durable and shared durable are **consumer-side subscription choices**. The publisher need not know how many consumers exist, yet must send to a **Topic** with an appropriate delivery mode if messages must survive broker restarts.
 
 ```java
 package example.jms;
@@ -489,7 +489,7 @@ public class TopicProducerConfig {
         JmsTemplate template = new JmsTemplate(connectionFactory);
         template.setPubSubDomain(true);
 
-        // Bật explicit QoS để delivery mode được áp dụng khi send.
+        // Enable explicit QoS so delivery mode is applied on send.
         template.setExplicitQosEnabled(true);
         template.setDeliveryMode(DeliveryMode.PERSISTENT);
         return template;
@@ -535,57 +535,57 @@ public class OrderEventPublisher {
 }
 ```
 
-Đây là ví dụ **lab** với `orderId` giả định chỉ chứa ký tự an toàn; production phải serialize JSON bằng thư viện (Jackson) để tránh lỗi escaping/injection và validate schema. `eventId` dùng đối chiếu redelivery/dedup, không thay `JMSMessageID` của provider.
+This is a **lab** example assuming safe characters in `orderId`; production must serialize JSON with a library (Jackson) to prevent escaping/injection bugs and validate schemas. `eventId` tracks redelivery/deduplication rather than replacing the provider's `JMSMessageID`.
 
-**PERSISTENT không tự bảo đảm exactly-once:** có thể producer mất phản hồi `send/commit`, retry tạo event trùng; consumer có thể xử lý DB xong nhưng JMS ACK thất bại. Thiết kế idempotency vẫn bắt buộc.
+**PERSISTENT does not automatically guarantee exactly-once:** a producer may lose the `send/commit` response and retry, creating a duplicate event; a consumer may update the DB before JMS ACK fails. Idempotent design remains mandatory.
 
-## 9. Lab: chứng minh ba semantics khác nhau bằng một topic
+## 9. Lab: Proving Three Semantics on One Topic
 
-Chạy trên **Artemis broker riêng** đã provision address `orders.events` MULTICAST, Spring Boot 3.x/Artemis Jakarta JMS client phù hợp. Dùng **mỗi kịch bản một subscription name mới** để không làm bẩn kết quả từ bài test trước. Không chạy đồng thời các listener của những ví dụ production khác lên cùng topic khi đo.
+Run against an **isolated Artemis broker** with MULTICAST address `orders.events` provisioned and a compatible Spring Boot 3.x / Artemis Jakarta JMS client. Use a **fresh subscription name per scenario** so prior tests do not pollute results. Do not run listeners from other production examples on the same topic while measuring.
 
-### 9.1. Test A — non-shared durable giữ message lúc offline
+### 9.1. Test A — Non-Shared Durable Retains Messages Offline
 
-1. Start app với `nonSharedDurableTopicFactory`, `clientId=billing-service-eu`, `subscription=billing-orders-v1`.
-2. Kiểm tra broker đã tạo durable subscription.
-3. Stop **listener container/app**, **không unsubscribe**.
-4. Publish hai event `A`, `B` khi subscriber offline; producer gửi persistent.
-5. Khởi động lại app với **đúng client ID, subscription name và topic**.
-6. Xác minh đã nhận A/B và commit thành công.
+1. Start the app with `nonSharedDurableTopicFactory`, `clientId=billing-service-eu`, `subscription=billing-orders-v1`.
+2. Confirm on the broker that the durable subscription exists.
+3. Stop the **listener container/app** **without unsubscribing**.
+4. Publish events `A` and `B` while the subscriber is offline; producer sends persistent messages.
+5. Restart the app with **the exact same client ID, subscription name, and topic**.
+6. Verify `A` and `B` are received and committed.
 
-Kỳ vọng: A/B được đưa vào backlog durable subscription khi consumer offline rồi được phát lại khi online. Nếu test không nhận, kiểm tra subscription đã **được tạo từ trước** bước publish và broker đang sử dụng đúng destination/routing.
+Expected: `A` and `B` buffer in the durable subscription while offline and are delivered upon reconnect. If missing, check that the subscription was **created before** publishing and the broker uses matching destination/routing.
 
-### 9.2. Test B — shared durable chia tải, không broadcast trong nhóm
+### 9.2. Test B — Shared Durable Splits Load Without Intra-Group Broadcast
 
-1. Start hai app instances (hoặc hai listener consumers) cùng `subscription=billing-shared-v1`, shared durable = true, không đặt clientId xung đột.
-2. Kiểm tra broker chỉ có **một durable subscription logic** với hai consumers hoạt động.
-3. Publish 100 event có `eventId` khác nhau.
-4. Ghi lại cặp `eventId, consumerInstance` ở cả hai instances và số commit.
-5. Hợp nhất tập ID đã xử lý; với lab không có lỗi/retry, kỳ vọng **100 event độc nhất**, không phải 200.
-6. Stop cả hai; publish thêm 10 event; start lại hai app cùng identity; kiểm tra 10 event đó được xử lý.
+1. Start two app instances (or two listener consumers) sharing `subscription=billing-shared-v1`, `subscriptionShared=true`, without conflicting client IDs.
+2. Confirm on the broker there is **one logical durable subscription** with two active consumers.
+3. Publish 100 events with distinct `eventId` values.
+4. Record `(eventId, consumerInstance)` pairs across both instances and commit counts.
+5. Merge the processed ID sets; with no errors/retries in the lab, expect **100 unique events**, not 200.
+6. Stop both instances; publish 10 more events; restart both apps with the same identity; confirm those 10 events are processed.
 
-Không yêu cầu phân phối **50/50** giữa hai consumer — broker scheduling/credit/prefetch và tốc độ handler có thể lệch nhau. Kết luận đúng là **một subscription được chia tải**, không phải bảo đảm round-robin tuyệt đối.
+Do not expect a strict **50/50** split between the two consumers—broker scheduling/credits/prefetch and handler speed can skew distribution. The valid conclusion is **one subscription load-shared**, not guaranteed round-robin.
 
-### 9.3. Test C — hai durable subscription khác tên đều nhận bản sao
+### 9.3. Test C — Two Differently Named Durable Subscriptions Both Receive Copies
 
-1. Tạo subscription `billing-v1` và `analytics-v1` trên `orders.events`.
-2. Start một consumer cho mỗi subscription.
-3. Publish một event `E1`.
-4. Kỳ vọng cả billing và analytics đều nhận `E1` (mỗi subscription một bản sao).
-5. So sánh với test B: hai shared consumers **trong cùng subscription** không tương đương hai subscription khác nhau.
+1. Create subscriptions `billing-v1` and `analytics-v1` on `orders.events`.
+2. Start one consumer per subscription.
+3. Publish one event `E1`.
+4. Expect both billing and analytics to receive `E1` (one copy per subscription).
+5. Contrast with Test B: two shared consumers **within one subscription** are not the same as two distinct subscriptions.
 
-### 9.4. Test D — provider không hỗ trợ shared durable
+### 9.4. Test D — Provider Without Shared Durable Support
 
-Chuyển qua provider/client không triển khai JMS 2.0 shared durable, nhưng giữ `subscriptionShared=true`:
+Switch to a provider/client lacking JMS 2.0 shared durable support while keeping `subscriptionShared=true`:
 
-- Khởi động listener có thể thất bại khi container cố tạo shared consumer.
-- Một lỗi như `UnsupportedOperationException`, `JMSException` hoặc provider-specific exception phải được ghi nhận **như không tương thích**, không xử lý bằng cách đổi lại `pubSubDomain=false`.
-- Nếu code tự fallback, test phải xác minh fallback đã được **phê duyệt về semantics**; tốt hơn là fail startup với thông báo rõ: “shared durable topic subscription required”.
+- Listener startup should fail when the container tries to create a shared consumer.
+- An error such as `UnsupportedOperationException`, `JMSException`, or a provider-specific exception must be treated **as incompatibility**, not fixed by flipping `pubSubDomain=false`.
+- If code falls back, tests must verify that the fallback semantics are **explicitly approved**; failing startup clearly with "shared durable topic subscription required" is preferable.
 
-Đây là **test contract/provider**, không phải một test “thử chạy đến khi hết lỗi”.
+This is a **contract/provider test**, not a "keep tweaking until errors stop" test.
 
-## 10. Lập trình một consumer JMS trực tiếp để kiểm tra khả năng provider
+## 10. Writing a Direct JMS Consumer to Probe Provider Capability
 
-Spring che giấu lời gọi tạo consumer ở bên dưới listener container. Khi cần xác định provider có hỗ trợ shared durable hay không, có thể viết phép thử API ngắn, độc lập với Spring:
+Spring hides consumer creation inside the listener container. When checking whether a provider supports shared durable subscriptions, you can write a short Spring-independent API probe:
 
 ```java
 import jakarta.jms.Connection;
@@ -603,7 +603,7 @@ public final class SharedDurableCapabilityProbe {
                     false, Session.CLIENT_ACKNOWLEDGE);
             Topic topic = session.createTopic("orders.events");
 
-            // API Jakarta Messaging/JMS 2.0:
+            // Jakarta Messaging / JMS 2.0 API:
             MessageConsumer consumer =
                     session.createSharedDurableConsumer(
                             topic, "capability-probe-v1");
@@ -618,172 +618,172 @@ public final class SharedDurableCapabilityProbe {
             }
 
             consumer.close();
-            // Không unsubscribe: để lại subscription durable cố ý
-            // chỉ cho lab kiểm tra offline retention; dọn bằng
-            // quy trình cleanup riêng sau test.
+            // Do not unsubscribe: intentionally leave the durable subscription
+            // only in the lab to inspect offline retention; clean up via a
+            // separate cleanup step after testing.
         }
     }
 }
 ```
 
-Ví dụ này **chỉ chứng minh client có thể gọi API tạo shared durable consumer và broker chấp nhận**, chưa chứng minh nhiều connection cùng dùng chung backlog. Để kiểm chứng shared thực sự, chạy đồng thời **hai connection** dùng cùng subscription name và so sánh tập `eventId`, số subscription queues trên broker.
+This example **only proves the client can invoke the shared durable consumer API and the broker accepts it**; it does not yet prove multiple connections share one backlog. To verify true sharing, run **two concurrent connections** using the same subscription name and compare `eventId` sets and subscription queue counts on the broker.
 
-**Cẩn trọng:** nếu giữ tên `capability-probe-v1` giữa nhiều test hoặc thay selector/topic, có thể gây xung đột durable subscription tồn tại từ lần trước. Dùng namespace lab/unique test ID và dọn subscription bằng operation có quyền sau khi chắc chắn không còn backlog cần giữ.
+**Caution:** reusing `capability-probe-v1` across tests while changing selectors or topics can clash with the leftover durable subscription. Use a lab namespace / unique test ID and clean up subscriptions via an authorized operation once no backlog needs to be kept.
 
-### 10.1. Probe về unique client ID
+### 10.1. Probe for Unique Client ID
 
-Đối với durable non-shared, thử hai JMS connections đồng thời với cùng `setClientID("billing-service-eu")` trên provider:
+For non-shared durable, try two concurrent JMS connections with the same `setClientID("billing-service-eu")` against the provider:
 
 ```java
-// Pseudocode: chỉ thực hiện trong LAB.
+// Pseudocode: run in LAB only.
 Connection c1 = factory.createConnection();
 c1.setClientID("billing-service-eu");
 
 Connection c2 = factory.createConnection();
-c2.setClientID("billing-service-eu"); // thường bị provider từ chối
+c2.setClientID("billing-service-eu"); // typically rejected by provider
 ```
 
-Mục tiêu là hiểu ràng buộc **client identifier uniqueness**, không tạo cách “giành” active durable subscriber bằng cách retry liên tục. Trong Spring, container quản lý connection nên lỗi có thể xuất hiện khi listener khởi động, không nhất thiết ngay trong constructor factory.
+The goal is verifying the **client identifier uniqueness** rule, not writing a retry loop to "steal" the active durable subscriber. In Spring, the container manages connections so the error can surface during listener startup rather than factory construction.
 
-## 11. Spring listener concurrency, session và ACK khi shared
+## 11. Spring Listener Concurrency, Sessions, and ACK When Shared
 
-### 11.1. `subscriptionShared=true` không phải tính năng cân bằng tải Spring tự tạo
+### 11.1. `subscriptionShared=true` Is Not Spring-Side Load Balancing
 
-Spring chỉ yêu cầu JMS provider tạo shared consumer theo cấu hình. Chính broker/protocol quyết định dispatch và xử lý redelivery. Nếu provider không hỗ trợ, tăng `factory.setConcurrency("2-8")` cũng không tạo shared durable subscription hợp lệ.
+Spring simply asks the JMS provider to create a shared consumer per configuration. The broker/protocol handles dispatch and redelivery. If the provider lacks support, raising `factory.setConcurrency("2-8")` still will not produce a valid shared durable subscription.
 
-| Cấu hình | Tác động | Điều không được suy |
+| Setting | Effect | Do Not Infer |
 | --- | --- | --- |
-| `pubSubDomain=true` | Destination là Topic | Tự động durable |
-| `subscriptionDurable=true` | Yêu cầu durable subscription | Tự động shared |
-| `subscriptionShared=true` | Yêu cầu shared subscription | Provider nào cũng hỗ trợ |
-| `subscription="billing-shared-v1"` | Chỉ ra subscription name | Tự động tránh trùng tên với app khác |
-| `setClientId(...)` | Cấu hình client ID trên connection | Cho phép nhiều connection dùng chung một ID |
-| `concurrency="2"` | Container yêu cầu hai consumers/threads | Bảo đảm event chia đều hoặc xử lý đúng một lần |
-| `sessionTransacted=true` | JMS transaction local cho listener | Atomically commit cả DB ngoài JMS |
+| `pubSubDomain=true` | Destination is a Topic | Automatically durable |
+| `subscriptionDurable=true` | Requests durable subscription | Automatically shared |
+| `subscriptionShared=true` | Requests shared subscription | Supported by every provider |
+| `subscription="billing-shared-v1"` | Sets subscription name | Automatically avoids collisions with other apps |
+| `setClientId(...)` | Sets client ID on connection | Allows multiple connections to share one ID |
+| `concurrency="2"` | Container requests two consumers/threads | Guarantees even split or exactly-once processing |
+| `sessionTransacted=true` | Local JMS transaction for listener | Atomically commits external DB alongside JMS |
 
-### 11.2. Transaction và redelivery trong shared durable
+### 11.2. Transactions and Redelivery in Shared Durable
 
-Giả sử `M1` đến consumer A:
+Suppose `M1` reaches consumer A:
 
 ```text
 Broker -> shared durable "billing-shared-v1"
         -> consumer A: M1
-A: cập nhật DB
-A: crash trước JMS commit
-Broker: M1 chưa ACK/commit -> redelivery theo policy
-        -> consumer B: có thể nhận M1
+A: updates DB
+A: crashes before JMS commit
+Broker: M1 unacked/uncommitted -> redelivery per policy
+        -> consumer B: may receive M1
 ```
 
-Dù subscription shared, JMS local transaction không tự gộp DB transaction. Nếu DB đã commit và M1 redeliver sang B, B cần tra cứu `eventId` để tránh side effect trùng.
+Even with a shared subscription, a local JMS transaction does not encompass DB transactions. If DB committed and `M1` redelivers to B, B must check `eventId` to avoid duplicate side effects.
 
-Với Spring `@JmsListener` và `setSessionTransacted(true)`, listener ném exception thường khiến container rollback JMS session để broker retry theo policy. **Đừng bắt exception rồi return bình thường** nếu nghiệp vụ chưa hoàn tất; container có thể commit/ACK. Nếu cần DLQ/quarantine, cấu hình retry/redelivery của broker và phân loại lỗi có kiểm soát.
+With Spring `@JmsListener` and `setSessionTransacted(true)`, a listener throwing an exception causes the container to roll back the JMS session so the broker retries per policy. **Never catch an exception and return normally** if business work failed; the container may commit/ACK. For DLQ/quarantine, configure broker retry/redelivery and classify errors explicitly.
 
-### 11.3. Thứ tự, slow consumer và backlog
+### 11.3. Ordering, Slow Consumers, and Backlogs
 
-- Shared subscription xử lý song song có thể **đảo thứ tự hoàn tất** giữa consumer.
-- Một consumer chậm có thể giữ message in-flight; những consumer khác tiếp tục.
-- Khi **mọi consumer shared durable offline**, backlog tiếp tục tích tụ và có thể gây **paging** trên Artemis.
-- Nếu một deployment tạo **subscription riêng per-pod**, lượng backlog và journal/page references tăng theo số subscription, không phải chỉ tăng concurrency.
-- Khi thu hồi consumer, `close` không đồng nghĩa unsubscribe/delete durable subscription; backlog còn lại vẫn cần owner vận hành.
+- Parallel shared-subscription consumption can **reorder completions** across consumers.
+- One slow consumer can hold messages in flight while others continue.
+- When **all shared durable consumers go offline**, backlog accumulates and can trigger **paging** in Artemis.
+- If a deployment accidentally creates **one subscription per pod**, backlog and journal/page references multiply by subscription count rather than just adding consumers.
+- Closing a consumer (`close`) does not unsubscribe/delete a durable subscription; remaining backlogs still need operational ownership.
 
-## 12. Lỗi thực tế và cách xác định đúng tầng
+## 12. Real-World Failures and Pinpointing the Right Layer
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| Test chạy như queue nhưng không có durable subscription | Quên `pubSubDomain=true` | Kiểm tra destination object và MULTICAST/queue trên broker |
-| Mọi pod nhận cùng event | Mỗi pod tạo subscription riêng, clientID/subName khác | Broker console: số durable queues/subscriptions |
-| Replica thứ hai không start listener | Non-shared durable hoặc duplicate `clientId` | Provider exception, active connections/consumer count |
-| Dừng app rồi publish; start lại không nhận | Subscription chưa tạo trước đó, đổi clientID/name, non-durable | So sánh identity trước/sau restart |
-| Shared durable chạy trên Artemis native nhưng lỗi qua Classic client | Client/provider không hỗ trợ JMS 2.0 shared API | Provider dependency, namespace, protocol, capability probe |
-| Đổi selector làm app fail khởi động | Subscription cũ có selector/topic khác, không thể thay động | Broker subscription metadata, migration plan |
-| Queue “mất” sau chuyển broker | Subscription thuộc broker/topology cũ | HA/migration, persistence và broker identity |
-| Backlog tăng dù worker chạy | Consumer xử lý chậm, rollback/redelivery, paging hoặc lỗi không ACK | Queue metrics, consumer count, DLQ, transaction logs |
-| Không thấy `@JmsListener` được chạy | `@EnableJms` thiếu, container không start, connection error | Listener registration, startup/health logs |
-| Cấu hình Boot bị bỏ qua | Tự tạo `ConnectionFactory` hoặc sai active profile | Bean actual type, profile, URL không log secret |
-| Một message xử lý hai lần | Redelivery sau lỗi ACK/JMS commit, producer duplicate | Business `eventId`, idempotency DB |
+| Test runs like a queue with no durable subscription | Forgot `pubSubDomain=true` | Check destination object and MULTICAST/queues on broker |
+| Every pod receives the same event | Each pod creates its own subscription with distinct clientID/subName | Broker console: count durable queues/subscriptions |
+| Second replica fails to start listener | Non-shared durable or duplicate `clientId` | Provider exception, active connections/consumer count |
+| Stopped app, published, restarted yet missed events | Subscription did not exist beforehand, changed clientID/name, or non-durable | Compare identity before/after restart |
+| Shared durable works on Artemis native yet fails on Classic client | Client/provider lacks JMS 2.0 shared API | Provider dependency, namespace, protocol, capability probe |
+| Changing selector fails app startup | Existing subscription has a different selector/topic and cannot be mutated dynamically | Broker subscription metadata, migration plan |
+| Queue "disappeared" after switching brokers | Subscription lived on the old broker/topology | HA/migration, persistence, broker identity |
+| Backlog grows while workers run | Slow consumer, rollback/redelivery, paging, or unacked failures | Queue metrics, consumer count, DLQ, transaction logs |
+| `@JmsListener` never runs | Missing `@EnableJms`, container not started, connection error | Listener registration, startup/health logs |
+| Boot properties ignored | Custom `ConnectionFactory` bean or wrong active profile | Actual bean types, profile, URL (without logging secrets) |
+| One message processed twice | Redelivery after ACK/JMS commit failure, or producer duplicate | Business `eventId`, DB idempotency |
 
-### 12.1. Đặc biệt tránh “fix” lỗi bằng cách đổi sang queue domain
+### 12.1. Especially Avoid "Fixing" Failures by Switching to the Queue Domain
 
-Nếu topic shared durable không hoạt động vì provider thiếu API, đổi `setPubSubDomain(false)` có thể khiến listener hoạt động trên **một queue khác cùng tên**. Nó làm mất tính chất topic broadcast tới **các logical subscription khác**, không phải cách sửa tương đương.
+If a shared durable topic fails because the provider lacks the API, changing `setPubSubDomain(false)` may make the listener appear to run on **a separate queue of the same name**. That destroys topic broadcast to **other logical subscriptions** and is not an equivalent fix.
 
-Phương án hợp lệ cần được thiết kế: nâng provider/broker, dùng Artemis JMS native phù hợp hoặc **tạo một subscription consumer bridge** đưa message topic vào một queue công việc được quản lý riêng. Đây là thay đổi kiến trúc, không phải chỉ đổi một boolean.
+Proper solutions must be designed: upgrade the provider/broker, use a compatible Artemis native JMS setup, or **build a subscription consumer bridge** forwarding topic events into a separately managed work queue. That is an architectural change, not flipping a boolean.
 
-## 13. Khi migration giữa Classic và Artemis
+## 13. Migrating Between Classic and Artemis
 
-### 13.1. Migration phải xét cả namespace và feature set
+### 13.1. Migration Must Account for Both Namespace and Feature Set
 
-- **ActiveMQ Classic 5.x** chủ yếu chạy JMS 1.1 trong nhiều deployment Java cũ (`javax.jms`). Durable non-shared là mô hình thường gặp; không mặc nhiên có `createSharedDurableConsumer`.
-- **Spring Boot 3.x** sử dụng Jakarta Messaging (`jakarta.jms`), nên không thể dùng trực tiếp một client chỉ implement `javax.jms`.
-- **Artemis Jakarta JMS client** cung cấp JMS API phù hợp trong tổ hợp version hỗ trợ shared durable.
-- Dùng Classic OpenWire client trỏ Artemis broker không tự chuyển client đó thành Artemis Core JMS provider có đầy đủ shared subscription semantics.
+- **ActiveMQ Classic 5.x** primarily runs JMS 1.1 in older Java deployments (`javax.jms`). Durable non-shared is common; `createSharedDurableConsumer` cannot be assumed.
+- **Spring Boot 3.x** uses Jakarta Messaging (`jakarta.jms`), so a `javax.jms`-only client cannot be used directly.
+- **Artemis Jakarta JMS client** provides the matching JMS API with shared durable support in compatible versions.
+- Pointing a Classic OpenWire client at an Artemis broker does not give that client full Artemis Core JMS shared-subscription semantics.
 
-Một kế hoạch migration cần trả lời:
+A migration plan must answer:
 
-1. Subscription cũ mang identity gì (`clientId + subscriptionName`)?
-2. Backlog của subscription cũ nằm trên broker/store nào?
-3. Sau cutover, subscription mới bắt đầu tại thời điểm nào; có cần replay backlog không?
-4. Shared durable có được hỗ trợ bởi **client và broker** đích không?
-5. Có thay selector/topic/clientID/durable flag hoặc số replica đồng thời không?
-6. Cách tránh double processing trong giai đoạn dual-run?
-7. Khi nào mới được unsubscribe/delete subscription cũ?
+1. What identity does the old subscription carry (`clientId + subscriptionName`)?
+2. Which broker/store holds the old subscription's backlog?
+3. After cutover, at what point does the new subscription start; is backlog replay needed?
+4. Is shared durable supported by the target **client and broker**?
+5. Are selector, topic, clientID, durable flag, or concurrent replica count changing?
+6. How is double processing prevented during dual-run?
+7. When is it safe to unsubscribe/delete the old subscription?
 
-**Không mount store KahaDB của Classic vào Artemis** để chuyển backlog subscription; hai sản phẩm dùng hệ lưu trữ khác. Cần quy trình migration/replay có kiểm tra event ID.
+**Never mount Classic's KahaDB store onto Artemis** to move subscription backlogs; the two brokers use completely different storage formats. Plan a migration/replay process guarded by event IDs.
 
-### 13.2. Khi provider chỉ có non-shared durable
+### 13.2. When the Provider Only Offers Non-Shared Durable
 
-Nếu yêu cầu là **một logical subscription** nhưng muốn scale nhiều workers, có thể dùng:
+If you need **one logical subscription** yet must scale across multiple workers, you can use:
 
 ```text
-Topic -> một durable non-shared consumer/bridge
-      -> queue công việc chung -> nhiều workers
+Topic -> single durable non-shared consumer/bridge
+      -> shared work queue -> multiple workers
 ```
 
-Trade-off: bridge thành thành phần cần quản lý throughput, persistence, transaction và failover. Đây là **phương án kiến trúc** khi shared durable không sẵn có, không phải triển khai mặc định bằng `@JmsListener`. Cần tránh cửa sổ “đã ACK topic nhưng chưa gửi vào queue”; dùng transaction cùng broker khi thích hợp hoặc outbox/reliable forwarding.
+Trade-off: the bridge becomes a component whose throughput, persistence, transactions, and failover you must manage. This is an **architectural option** when shared durable is unavailable, not `@JmsListener`'s default behavior. Avoid the window where a topic message is ACKed before entering the work queue; use a same-broker transaction when supported or an outbox/reliable forwarding pattern.
 
-## 14. Checklist nghiệm thu
+## 14. Acceptance Checklist
 
-- [ ] Đã xác định ứng dụng nhận **Topic**, và `pubSubDomain=true`.
-- [ ] Mục đích đã rõ: durable giữ offline backlog; shared cho phép nhiều active consumers cùng một subscription.
-- [ ] `@JmsListener.subscription` có tên logic ổn định, không dựa vào pod UID.
-- [ ] Với durable non-shared, clientID/subscription name ổn định qua restart và **chỉ một consumer active**.
-- [ ] Với shared durable multi-replica, không vô tình tạo clientID khác nhau khiến mỗi replica có subscription riêng.
-- [ ] Không cố dùng cùng clientID trên các active connections nếu provider yêu cầu uniqueness.
-- [ ] Kiểm tra **JMS provider version**, `javax`/`jakarta` namespace và hỗ trợ `createSharedDurableConsumer`.
-- [ ] Broker Artemis có MULTICAST address, subscription queues và quyền phù hợp.
-- [ ] Đã tạo durable subscription **trước** giai đoạn publish offline cần retention.
-- [ ] Không nhầm nhiều shared consumers với nhiều subscriptions độc lập.
-- [ ] Có test hai active consumer, đo **tập eventId**, không đòi chia đều 50/50.
-- [ ] Có test stop-all/publish/start-all, xác minh backlog được nhận đúng.
-- [ ] Đã kiểm thử ném exception/crash để hiểu rollback/redelivery giữa các consumer.
-- [ ] Listener có JMS transaction/ACK rõ ràng và business idempotency.
-- [ ] Thay selector, subscription name hoặc clientID có runbook migration backlog.
-- [ ] Không unsubscribe durable subscription chỉ để “dọn” mà chưa kiểm tra pending messages.
-- [ ] Nếu migration Classic ↔ Artemis, đối chiếu client API, wire protocol và store riêng.
+- [ ] Confirmed the app consumes a **Topic**, with `pubSubDomain=true`.
+- [ ] Clarified intent: durable retains offline backlog; shared lets multiple active consumers share one subscription.
+- [ ] `@JmsListener.subscription` uses a stable logical name, not a pod UID.
+- [ ] For non-shared durable, clientID/subscription name stay stable across restarts and **only one consumer is active**.
+- [ ] For multi-replica shared durable, distinct clientIDs are not inadvertently created per replica.
+- [ ] Avoided sharing the same clientID across active connections when the provider requires uniqueness.
+- [ ] Verified **JMS provider version**, `javax`/`jakarta` namespace, and `createSharedDurableConsumer` support.
+- [ ] Artemis broker has MULTICAST address, subscription queues, and proper permissions.
+- [ ] Durable subscription is created **before** any offline publish window requiring retention.
+- [ ] Did not confuse multiple shared consumers with multiple independent subscriptions.
+- [ ] Tested two active consumers checking the **`eventId` set**, without demanding an exact 50/50 split.
+- [ ] Tested stop-all/publish/start-all and confirmed the offline backlog was received properly.
+- [ ] Tested throwing exceptions/crashes to observe rollback/redelivery across consumers.
+- [ ] Listeners have explicit JMS transactions/ACK and business idempotency.
+- [ ] Changing selector, subscription name, or clientID has a backlog migration runbook.
+- [ ] Never unsubscribe durable subscriptions just to "clean up" without checking pending messages.
+- [ ] When migrating Classic ↔ Artemis, reconciled client API, wire protocol, and storage separately.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Tại sao ba replica dùng ba `subscriptionName` khác nhau trên cùng topic đều có thể nhận cùng một event?
-2. Durable non-shared và shared durable khác nhau ở hai trục nào?
-3. Vì sao `concurrency="3"` không tự hợp pháp hóa một non-shared durable subscription?
-4. Với hai Spring Boot replicas, đặt `clientId=pod-1` và `clientId=pod-2` nhưng cùng `subscriptionName` có chắc chắn tạo một shared durable subscription không?
-5. Tại sao một client chỉ hỗ trợ JMS 1.1 không thể được Spring “nâng cấp” thành shared durable bằng `setSubscriptionShared(true)`?
-6. Nếu publish event khi durable subscription chưa được tạo lần đầu, có được broker giữ message cho subscription tương lai không?
-7. Vì sao `pubSubDomain=true` là điều kiện cốt lõi?
-8. Shared durable có bảo đảm đúng một lần xử lý business khi consumer A crash sau DB commit, trước JMS commit không?
-9. Đổi selector trên durable subscription đang có backlog có thể làm thay đổi điều gì?
-10. Trường hợp nào bạn nên tách topic subscription và queue công việc qua một bridge?
+1. Why might three replicas using three different `subscriptionName` values on the same topic each receive the same event?
+2. Along which two axes do durable non-shared and shared durable differ?
+3. Why does `concurrency="3"` not make a non-shared durable subscription valid for three concurrent consumers?
+4. With two Spring Boot replicas setting `clientId=pod-1` and `clientId=pod-2` alongside the same `subscriptionName`, are they guaranteed to form one shared durable subscription?
+5. Why can't Spring "upgrade" a JMS 1.1-only client into shared durable via `setSubscriptionShared(true)`?
+6. If an event is published before a durable subscription has ever been created, will the broker retain it for that future subscription?
+7. Why is `pubSubDomain=true` essential?
+8. Does shared durable guarantee exactly-once business processing if consumer A crashes after DB commit and before JMS commit?
+9. What can changing the selector on a durable subscription with existing backlog cause?
+10. When should you separate a topic subscription from a work queue via a bridge?
 
-**Gợi ý:** (1) đó là các subscription độc lập, mỗi subscription có bản sao; (2) giữ backlog offline và chia active consumers; (3) API non-shared chỉ có một active consumer; (4) không, clientID có thể là phần identity; (5) thiếu API/capability của provider; (6) không, subscription cần được tạo từ trước; (7) để tạo topic subscriber chứ không phải queue consumer; (8) không, còn redelivery/idempotency; (9) provider có thể reject/recreate hoặc thay tập message, cần migration; (10) khi provider không hỗ trợ shared durable nhưng cần chia tải nhiều workers.
+**Hints:** (1) they are independent subscriptions, each getting a copy; (2) offline backlog retention and sharing active consumers; (3) the non-shared API permits only one active consumer; (4) no, clientID can be part of subscription identity; (5) missing provider API/capability; (6) no, the subscription must be created beforehand; (7) to create a topic subscriber rather than a queue consumer; (8) no, redelivery/idempotency still applies; (9) provider may reject/recreate or alter matching messages, requiring migration; (10) when the provider lacks shared durable yet multiple workers must share load.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Spring Framework — JMS Annotated Endpoint Methods](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener`, `subscription` và cấu hình listener container.
-- [Spring Framework — JMS Listener Container Features](https://docs.spring.io/spring-framework/reference/integration/jms/using.html): durable subscribers, shared subscriptions, transaction và lifecycle.
-- [Spring API — DefaultJmsListenerContainerFactory](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/config/DefaultJmsListenerContainerFactory.html): các setter của listener container factory.
-- [Jakarta Messaging API — Session](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session): durable/shared consumers và `unsubscribe`.
-- [Apache ActiveMQ Artemis — JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS/Jakarta client và durable subscriptions.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): multicast address, queue và topic subscription.
-- [Apache ActiveMQ Classic — How do Durable Subscribers Work](https://activemq.apache.org/components/classic/documentation/how-do-durable-subscribers-work): durable non-shared model trong Classic.
-- [Spring Boot — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): Artemis starter và auto-configuration.
+- [Spring Framework — JMS Annotated Endpoint Methods](https://docs.spring.io/spring-framework/reference/integration/jms/annotated.html): `@JmsListener`, `subscription`, and listener container configuration.
+- [Spring Framework — JMS Listener Container Features](https://docs.spring.io/spring-framework/reference/integration/jms/using.html): durable subscribers, shared subscriptions, transactions, and lifecycle.
+- [Spring API — DefaultJmsListenerContainerFactory](https://docs.spring.io/spring-framework/docs/current/javadoc-api/org/springframework/jms/config/DefaultJmsListenerContainerFactory.html): listener container factory setters.
+- [Jakarta Messaging API — Session](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session): durable/shared consumers and `unsubscribe`.
+- [Apache ActiveMQ Artemis — JMS](https://artemis.apache.org/components/artemis/documentation/latest/using-jms.html): JMS/Jakarta client and durable subscriptions.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): multicast addresses, queues, and topic subscriptions.
+- [Apache ActiveMQ Classic — How do Durable Subscribers Work](https://activemq.apache.org/components/classic/documentation/how-do-durable-subscribers-work): Classic's durable non-shared model.
+- [Spring Boot — JMS Messaging](https://docs.spring.io/spring-boot/reference/messaging/jms.html): Artemis starter and auto-configuration.
 
-> **Ghi nhớ:** **Durable** giữ trạng thái subscription và backlog khi consumer offline; **shared** cho phép nhiều consumer chia **cùng một subscription**; `clientId` và `subscriptionName` quyết định identity, không phải nhãn trang trí. Trong Spring JMS, phải cấu hình **Topic + subscriptionDurable + subscriptionShared** đúng mục tiêu, rồi xác nhận provider hỗ trợ API, broker có **một hay nhiều subscription queue**, kiểm chứng offline backlog và idempotency khi redelivery.
+> **Takeaway:** **Durable** retains subscription state and backlog while consumers are offline; **shared** lets multiple consumers share **one subscription**; `clientId` and `subscriptionName` define identity rather than cosmetic labels. In Spring JMS, configure **Topic + subscriptionDurable + subscriptionShared** to match your intent, then verify provider API support, **one vs. multiple subscription queues** on the broker, offline backlog delivery, and idempotency under redelivery.

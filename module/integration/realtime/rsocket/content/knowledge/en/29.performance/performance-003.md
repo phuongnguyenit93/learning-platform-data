@@ -1,102 +1,102 @@
-# So sánh TCP với WebSocket trong cùng điều kiện tải
+# Comparing TCP and WebSocket Under Identical Load Conditions
 
-RSocket có thể chạy trên TCP hoặc WebSocket. Khi so sánh hiệu năng, cần hiểu đây là hai transport của cùng giao thức RSocket: RSocket qua TCP dùng kết nối TCP trực tiếp; RSocket qua WebSocket đóng RSocket frame trong WebSocket binary message, và WebSocket vẫn chạy trên TCP. Vì vậy phép đo thực chất là so sánh chi phí của hai cách vận chuyển RSocket trên cùng nền TCP, không phải so sánh TCP với một giao thức không dùng TCP.
+RSocket can run over TCP or WebSocket. When comparing performance, understand that these are two transports for the same RSocket protocol: RSocket over TCP uses a direct TCP connection; RSocket over WebSocket wraps RSocket frames inside WebSocket binary messages, and WebSocket still runs over TCP. Thus the measurement actually compares the cost of two ways of transporting RSocket over the same TCP foundation, not TCP versus a non-TCP protocol.
 
-TCP thường có ít lớp đóng gói hơn và phù hợp với giao tiếp service-to-service trong môi trường kiểm soát được. WebSocket thêm framing và handshake HTTP Upgrade, nhưng hỗ trợ trình duyệt, dễ đi qua hạ tầng HTTP và thường thuận tiện hơn ở mạng doanh nghiệp. Chênh lệch hiệu năng thực tế phụ thuộc kích thước payload, tần suất message, TLS, proxy, số kết nối, backpressure và chi phí xử lý nghiệp vụ.
+TCP generally has fewer encapsulation layers and fits service-to-service communication in controlled environments. WebSocket adds framing and an HTTP Upgrade handshake, but supports browsers, traverses HTTP infrastructure easily, and is often more convenient in enterprise networks. The actual performance difference depends on payload size, message frequency, TLS, proxies, connection count, backpressure, and business processing cost.
 
-Muốn kết luận transport nào nhanh hơn, phải chạy cùng một ứng dụng RSocket, cùng payload, cùng interaction model, cùng tải và cùng điều kiện mạng. Không thể lấy một lần đo TCP ở LAN so với một lần đo WebSocket qua reverse proxy rồi quy toàn bộ chênh lệch cho transport.
+To conclude which transport is faster, you must run the same RSocket application, same payloads, same interaction model, same load, and same network conditions. You cannot take one TCP measurement on a LAN versus a WebSocket measurement through a reverse proxy and attribute the entire difference to transport.
 
-## 1. Phân biệt hai transport
+## 1. Distinguishing the Two Transports
 
-Trong bài này, TCP có nghĩa là RSocket TCP transport; WebSocket có nghĩa là RSocket WebSocket transport. Cả hai đều vận chuyển RSocket frame và hỗ trợ các interaction model của RSocket như request-response, fire-and-forget, request-stream và request-channel.
+In this lesson, TCP means the RSocket TCP transport; WebSocket means the RSocket WebSocket transport. Both carry RSocket frames and support RSocket interaction models such as request-response, fire-and-forget, request-stream, and request-channel.
 
 ~~~mermaid
 flowchart TD
-    APP[Ứng dụng RSocket]
+    APP[RSocket application]
     APP --> FRAME[RSocket frame]
     FRAME --> TCP[RSocket TCP transport]
     FRAME --> WS[RSocket WebSocket transport]
     TCP --> TCPSTACK[TCP socket]
     WS --> WSFRAME[WebSocket binary frame]
     WSFRAME --> TCPSTACK
-    TCPSTACK --> NETWORK[Mạng IP]
+    TCPSTACK --> NETWORK[IP network]
 ~~~
 
-| Đặc điểm | RSocket qua TCP | RSocket qua WebSocket |
+| Characteristic | RSocket over TCP | RSocket over WebSocket |
 |---|---|---|
-| Lớp vận chuyển | TCP trực tiếp | WebSocket trên TCP |
-| Đóng gói | RSocket frame với length prefix của transport | RSocket frame nằm trong WebSocket binary message |
-| Thiết lập kết nối | Mở TCP socket, sau đó RSocket SETUP | TCP (và TLS nếu dùng WSS), HTTP Upgrade, sau đó RSocket SETUP |
-| Overhead mỗi frame | RSocket framing và TCP/IP | RSocket framing, WebSocket framing và TCP/IP |
-| Browser | Trình duyệt web không cung cấp raw TCP socket API cho JavaScript | Có API WebSocket tích hợp |
-| Proxy/hạ tầng HTTP | Cần cho phép cổng TCP tương ứng | Thường tận dụng reverse proxy và cổng HTTPS |
-| Trường hợp phổ biến | Service-to-service, ứng dụng JVM/native | Browser-to-service, ứng dụng cần tương thích hạ tầng Web |
+| Transport layer | Direct TCP | WebSocket over TCP |
+| Encapsulation | RSocket frame with transport length prefix | RSocket frame inside a WebSocket binary message |
+| Connection setup | Open TCP socket, then RSocket SETUP | TCP (and TLS if using WSS), HTTP Upgrade, then RSocket SETUP |
+| Per-frame overhead | RSocket framing and TCP/IP | RSocket framing, WebSocket framing, and TCP/IP |
+| Browser | Web browsers do not expose raw TCP socket APIs to JavaScript | Built-in WebSocket API available |
+| Proxies/HTTP infrastructure | Must allow the corresponding TCP port | Commonly reuses reverse proxies and HTTPS ports |
+| Common use cases | Service-to-service, JVM/native apps | Browser-to-service, apps needing web infrastructure compatibility |
 
-WebSocket không thay thế TCP ở tầng mạng. Nó bổ sung quy tắc message framing và handshake trên kết nối TCP. Khi RSocket chạy qua WebSocket, các interaction semantics của RSocket vẫn được giữ nguyên; transport chỉ thay đổi cách frame đi qua mạng.
+WebSocket does not replace TCP at the network layer. It adds message framing rules and a handshake on top of a TCP connection. When RSocket runs over WebSocket, RSocket interaction semantics remain unchanged; the transport only changes how frames travel across the network.
 
-## 2. Overhead của framing và handshake
+## 2. Framing and Handshake Overhead
 
-RSocket TCP transport dùng length prefix 3 byte để phân định frame trên TCP byte stream. WebSocket cũng cần header cho mỗi message. Header WebSocket có 2 byte cơ bản; payload từ 126 đến 65.535 byte cần thêm 2 byte độ dài, còn payload từ 65.536 byte cần thêm 8 byte độ dài. Frame do client gửi lên server phải có masking key 4 byte theo WebSocket protocol; frame server gửi xuống client không cần mask.
+RSocket TCP transport uses a 3-byte length prefix to delimit frames over a TCP byte stream. WebSocket also requires a header per message. A WebSocket header has 2 base bytes; payloads from 126 to 65,535 bytes require 2 additional length bytes, while payloads of 65,536 bytes or more require 8 additional length bytes. Frames sent from client to server must carry a 4-byte masking key per the WebSocket protocol; frames sent from server to client do not need masking.
 
-Nếu mỗi RSocket frame tương ứng một WebSocket binary message, overhead framing có thể ước tính như sau:
+If each RSocket frame corresponds to one WebSocket binary message, framing overhead can be estimated as follows:
 
-| Payload của WebSocket message | WebSocket client → server | WebSocket server → client | RSocket TCP |
+| WebSocket message payload | WebSocket client → server | WebSocket server → client | RSocket TCP |
 |---|---:|---:|---:|
-| 0–125 byte | 6 byte | 2 byte | 3 byte mỗi frame |
-| 126–65.535 byte | 8 byte | 4 byte | 3 byte mỗi frame |
-| Từ 65.536 byte | 14 byte | 10 byte | 3 byte mỗi frame |
+| 0–125 bytes | 6 bytes | 2 bytes | 3 bytes per frame |
+| 126–65,535 bytes | 8 bytes | 4 bytes | 3 bytes per frame |
+| 65,536 bytes and above | 14 bytes | 10 bytes | 3 bytes per frame |
 
-Với một request-response gồm một frame nhỏ theo mỗi chiều, phần framing WebSocket tăng khoảng 2 byte so với hai length prefix TCP; ở nhóm payload trung bình tăng khoảng 6 byte và ở nhóm rất lớn tăng khoảng 18 byte. Đây chỉ là phép tính header, chưa gồm TLS, TCP/IP, batching, fragmentation hoặc chi tiết implementation. Với luồng chỉ phát từ server về client, WebSocket frame không có masking key nên chênh lệch khác với chiều client-to-server.
+For a request-response consisting of one small frame in each direction, WebSocket framing adds about 2 bytes compared to two TCP length prefixes; in the medium payload tier it adds about 6 bytes, and in the very large tier about 18 bytes. This covers header math only, excluding TLS, TCP/IP, batching, fragmentation, or implementation details. For server-to-client-only streams, WebSocket frames carry no masking key, so the difference differs from the client-to-server direction.
 
-Tỷ lệ overhead dễ thấy hơn khi payload rất nhỏ và message được gửi với tần suất cao. Khi payload lớn, số byte framing chiếm tỷ lệ nhỏ hơn tổng dữ liệu.
+The overhead ratio is more noticeable when payloads are very small and messages are sent at high frequency. With large payloads, framing bytes make up a smaller fraction of total data.
 
-WebSocket còn có HTTP Upgrade handshake khi thiết lập kết nối. Đây là chi phí khởi tạo, không phải header HTTP được gửi lại cho từng RSocket payload. Khi đo steady-state throughput hoặc latency của message sau khi kết nối đã mở, không được cộng lại toàn bộ chi phí Upgrade cho mỗi request.
+WebSocket also incurs an HTTP Upgrade handshake when establishing a connection. This is a one-time setup cost, not an HTTP header resent for every RSocket payload. When measuring steady-state throughput or message latency after connections are open, do not add the full Upgrade cost to every request.
 
-Nếu dùng WSS, TLS handshake và mã hóa cũng phát sinh chi phí. TCP có thể chạy plain TCP hoặc TCP được bảo vệ bằng TLS; so sánh công bằng cần đặt hai bên trong cùng chế độ bảo mật:
+If WSS is used, TLS handshake and encryption also incur cost. TCP can run as plain TCP or TLS-protected TCP; a fair comparison must place both sides in the same security mode:
 
-- Plain TCP so với WebSocket không TLS chỉ phù hợp cho phép đo nội bộ trong môi trường kiểm soát.
-- TCP/TLS so với WSS là phép so sánh phù hợp hơn cho triển khai production có mã hóa.
-- Không so sánh TCP plain với WSS rồi kết luận WebSocket chậm chỉ vì chi phí TLS.
+- Plain TCP vs. unencrypted WebSocket is only suitable for internal measurements in a controlled environment.
+- TCP/TLS vs. WSS is the more appropriate comparison for encrypted production deployments.
+- Do not compare plain TCP against WSS and conclude WebSocket is slow purely because of TLS cost.
 
-## 3. Những yếu tố quyết định kết quả
+## 3. Factors That Determine the Outcome
 
-Overhead transport chỉ là một phần của tổng thời gian xử lý. Các yếu tố sau có thể lớn hơn chênh lệch framing:
+Transport overhead is only part of total processing time. The following factors can outweigh framing differences:
 
-- **Payload size:** message vài chục byte nhạy với overhead framing hơn message hàng trăm kilobyte.
-- **Message rate:** số message mỗi giây càng cao thì chi phí encode, decode, callback và scheduling càng đáng kể.
-- **TLS:** mã hóa, giải mã, session resumption và cấu hình cipher ảnh hưởng CPU và latency.
-- **Proxy/load balancer:** WebSocket đi qua reverse proxy có thể thêm hop, buffering, timeout và giới hạn connection.
-- **Số kết nối đồng thời:** ảnh hưởng bộ nhớ socket, event loop, keepalive và scheduler.
-- **Backpressure:** demand khác nhau làm số payload được gửi và hàng đợi khác nhau.
-- **Interaction model:** request-response đo round-trip; request-stream và channel còn có chi phí duy trì stream và điều tiết hai chiều.
-- **Serialization và nghiệp vụ:** JSON/CBOR, codec, database hoặc xử lý business có thể che khuất chênh lệch transport.
+- **Payload size:** messages of tens of bytes are more sensitive to framing overhead than messages of hundreds of kilobytes.
+- **Message rate:** higher messages per second increase the significance of encode, decode, callback, and scheduling costs.
+- **TLS:** encryption, decryption, session resumption, and cipher configuration affect CPU and latency.
+- **Proxies/load balancers:** WebSocket passing through a reverse proxy can add hops, buffering, timeouts, and connection limits.
+- **Concurrent connection count:** affects socket memory, event loops, keepalives, and schedulers.
+- **Backpressure:** differing demand changes emitted payload counts and queues.
+- **Interaction model:** request-response measures round-trip; request-stream and channel also incur stream maintenance and bidirectional throttling costs.
+- **Serialization and business logic:** JSON/CBOR, codecs, databases, or business processing can mask transport differences.
 
-Do đó, không có một tỷ lệ cố định để nói WebSocket chậm hơn TCP bao nhiêu phần trăm. Cần đo trên topology và workload mà hệ thống thực sự sử dụng.
+Therefore, there is no fixed percentage stating how much slower WebSocket is than TCP. You must measure on the topology and workload the system actually uses.
 
-## 4. Thiết kế phép thử công bằng
+## 4. Designing a Fair Test
 
-Mục tiêu là thay đổi duy nhất transport, giữ nguyên các yếu tố còn lại. Dùng cùng mã handler, DTO, codec, route, logic xử lý và cấu hình RSocket ở cả hai lượt thử.
+The objective is to change only the transport while keeping all other variables identical. Use the same handler code, DTOs, codec, routes, processing logic, and RSocket configuration across both test runs.
 
-| Yếu tố | Điều kiện cần giữ giống nhau |
+| Factor | Condition to keep identical |
 |---|---|
-| Ứng dụng server | Cùng phiên bản binary, handler và cấu hình JVM |
-| Client/load generator | Cùng máy hoặc cùng nhóm máy, cùng phiên bản thư viện |
-| RSocket | Cùng version, MIME type, route và interaction model |
-| Payload | Cùng dữ liệu, kích thước, schema và thứ tự |
-| Serialization | Cùng codec và cấu hình compression |
-| Tải | Cùng số client, concurrency, request rate và demand |
-| Network | Cùng vùng mạng, RTT, băng thông và packet loss |
-| Security | Cùng chính sách TLS, certificate và cipher khi so sánh production |
-| Runtime | Cùng CPU/memory limit, JVM flags, GC và socket options |
-| Đo lường | Cùng cách ghi latency, throughput, error và tài nguyên |
+| Server application | Same binary version, handlers, and JVM configuration |
+| Client/load generator | Same machine or machine group, same library versions |
+| RSocket | Same version, MIME types, routes, and interaction model |
+| Payload | Same data, sizes, schema, and ordering |
+| Serialization | Same codec and compression settings |
+| Load | Same client count, concurrency, request rate, and demand |
+| Network | Same network zone, RTT, bandwidth, and packet loss |
+| Security | Same TLS policy, certificates, and ciphers for production comparisons |
+| Runtime | Same CPU/memory limits, JVM flags, GC, and socket options |
+| Measurement | Same way of recording latency, throughput, errors, and resources |
 
-Nếu WebSocket đi qua reverse proxy còn TCP kết nối trực tiếp, hãy coi đó là hai topology triển khai khác nhau. Có thể đo cả hai vì đó là đường đi production, nhưng phải ghi rõ proxy là một biến bổ sung, không quy toàn bộ khác biệt cho framing WebSocket.
+If WebSocket traverses a reverse proxy while TCP connects directly, treat them as two different deployment topologies. You can measure both since that reflects the production path, but explicitly note the proxy as an additional variable rather than attributing the entire difference to WebSocket framing.
 
-## 5. Chạy cùng handler trên hai transport
+## 5. Running the Same Handler Over Both Transports
 
-Một cách dễ kiểm soát là đóng gói cùng ứng dụng server thành hai profile hoặc hai instance. Cả hai instance dùng cùng handler và service; chỉ thay transport, port và endpoint.
+An easily controlled approach is packaging the same server application into two profiles or two instances. Both instances use the same handlers and services; only transport, port, and endpoint change.
 
-Ví dụ cấu hình TCP:
+Example TCP configuration:
 
 ~~~yaml
 spring:
@@ -106,7 +106,7 @@ spring:
       port: 7000
 ~~~
 
-Ví dụ cấu hình WebSocket:
+Example WebSocket configuration:
 
 ~~~yaml
 spring:
@@ -117,9 +117,9 @@ spring:
       mapping-path: /rsocket
 ~~~
 
-Các thuộc tính trên minh họa cấu hình Spring Boot; cần xác nhận tên thuộc tính và hỗ trợ transport theo phiên bản Spring Boot đang dùng. Chạy từng profile trong điều kiện tài nguyên tương đương. Nếu chạy đồng thời trên cùng host, tránh để hai instance tranh CPU hoặc bộ nhớ làm sai kết quả; có thể chạy tuần tự hoặc dùng hai môi trường được cân bằng cấu hình.
+These properties illustrate Spring Boot configuration; verify exact property names and transport support for your Spring Boot version. Run each profile under equivalent resource allocations. If running concurrently on the same host, prevent the two instances from contending for CPU or memory and skewing results; run sequentially or use two identically provisioned environments.
 
-Client chỉ thay endpoint kết nối. Với các phiên bản Spring Framework có API connectTcp và connectWebSocket, có thể tạo hai requester như sau:
+The client changes only the connection endpoint. On Spring Framework versions providing `connectTcp` and `connectWebSocket` APIs, two requesters can be created as follows:
 
 ~~~java
 import java.net.URI;
@@ -137,75 +137,75 @@ Mono<RSocketRequester> websocketRequester =
         );
 ~~~
 
-API kết nối có thể khác giữa các phiên bản Spring Framework; hãy dùng phương thức tương ứng trong phiên bản dự án. Điều cần giữ nguyên là requester sau khi kết nối phải gọi cùng route và cùng payload.
+Connection APIs can vary across Spring Framework versions; use the corresponding method in your project's version. What must stay constant is that once connected, the requester invokes the same routes and payloads.
 
-## 6. Dùng cùng interaction model
+## 6. Using the Same Interaction Model
 
-Không nên benchmark TCP bằng request-response nhưng benchmark WebSocket bằng request-stream. Hai interaction model có đặc điểm tải và chi phí khác nhau.
+Do not benchmark TCP with request-response while benchmarking WebSocket with request-stream. The two interaction models have different load characteristics and costs.
 
-| Interaction | Chỉ số chính | Điều cần giữ giống nhau |
+| Interaction | Primary metrics | Aspects to keep identical |
 |---|---|---|
-| Request-response | Round-trip latency, successful requests/s | Cùng payload request/response và cùng xử lý server |
-| Fire-and-forget | Payload gửi/s, payload xử lý/s, backlog và lỗi | Cùng tốc độ phát và cách xác nhận phía server |
-| Request-stream | Thời gian tới event đầu tiên, event/s, inter-arrival latency | Cùng tốc độ nguồn, demand và thời lượng stream |
-| Request-channel | Throughput hai chiều, latency response, backlog | Cùng publisher hai phía, demand và concurrency |
+| Request-response | Round-trip latency, successful requests/s | Same request/response payloads and same server processing |
+| Fire-and-forget | Payloads sent/s, payloads processed/s, backlog, and errors | Same emit rate and server-side confirmation method |
+| Request-stream | Time to first event, events/s, inter-arrival latency | Same source rate, demand, and stream duration |
+| Request-channel | Bidirectional throughput, response latency, backlog | Same publishers on both sides, demand, and concurrency |
 
-Fire-and-forget không có response payload để đo round-trip latency. Nếu cần biết server đã xử lý tới đâu, hãy dùng metric/counter phía server hoặc thiết kế một phép thử riêng có acknowledgment. Không suy ra số message được xử lý chỉ từ số lần client gọi API gửi.
+Fire-and-forget has no response payload for measuring round-trip latency. To know how far server processing has progressed, use server-side metrics/counters or design a dedicated test with acknowledgements. Do not infer processed message counts solely from how many times the client called the send API.
 
-Với request-stream và request-channel, giữ nguyên request(n) hoặc batch demand. Nếu một bên yêu cầu 1.000 phần tử mỗi lần còn bên kia chỉ yêu cầu 1 phần tử, phép đo sẽ phản ánh khác biệt backpressure chứ không còn chỉ phản ánh transport.
+With request-stream and request-channel, keep `request(n)` or batch demand identical. If one side requests 1,000 items per batch while the other requests 1 item at a time, the test reflects backpressure differences rather than transport alone.
 
-## 7. Ma trận payload và concurrency
+## 7. Payload and Concurrency Matrix
 
-Một payload size duy nhất không đủ để đánh giá transport. Nên thử nhiều nhóm kích thước:
+A single payload size is insufficient to evaluate transports. Test multiple size tiers:
 
-| Nhóm | Kích thước gợi ý | Điều muốn quan sát |
-|---|---:|---|
-| Rất nhỏ | 32–128 byte | Framing, scheduling và chi phí mỗi message |
-| Nhỏ | 256 byte–1 KiB | Workload event hoặc command ngắn |
-| Trung bình | 4–16 KiB | Payload nghiệp vụ thông thường |
-| Lớn | 64–256 KiB | Throughput, copy buffer và fragmentation |
-| Rất lớn | 512 KiB–1 MiB | Buffering, memory pressure và giới hạn frame |
-
-Các kích thước chỉ là điểm bắt đầu. Cần chọn theo payload thật và giới hạn frame của hệ thống. Nếu RSocket fragmentation được bật, giữ cùng fragment size và chính sách fragmentation ở cả hai transport.
-
-Tăng tải theo các bậc có kiểm soát, chẳng hạn 50, 100, 250 rồi 500 kết nối đồng thời, hoặc chọn mức phù hợp với giới hạn của môi trường. Ở mỗi bậc, giữ cùng request rate hoặc concurrency và chạy đủ lâu để đo steady-state. Không so một transport ở tải thấp với transport kia ở sát ngưỡng bão hòa.
-
-## 8. Quy trình benchmark theo từng lượt
-
-Một lượt đo nên có các pha tách biệt:
-
-1. **Khởi động:** start server, chờ health check và tạo kết nối.
-2. **Warm-up:** gửi tải đại diện để JIT, class loading, connection pool và cache ổn định.
-3. **Steady-state:** phát tải theo profile cố định và thu thập số liệu.
-4. **Cooldown:** ngừng tải, chờ queue và resource ổn định.
-5. **Lặp lại:** chạy nhiều lần và đổi thứ tự TCP/WebSocket để giảm ảnh hưởng do nhiệt độ CPU, cache hoặc tải nền.
-
-Đo thời gian thiết lập kết nối riêng với latency của request sau khi kết nối đã mở. Đối với WebSocket, ghi nhận TCP connect, TLS handshake (nếu có), HTTP Upgrade và RSocket SETUP. Đối với TCP, ghi nhận TCP connect, TLS handshake (nếu có) và RSocket SETUP.
-
-Nếu mục tiêu là đo steady-state, loại bỏ thời gian warm-up và setup khỏi thống kê request latency. Nếu mục tiêu là trải nghiệm mở màn hình hoặc reconnect, báo cáo riêng thời gian cold start và reconnect.
-
-## 9. Các chỉ số phải thu thập
-
-| Chỉ số | Cách hiểu | Ý nghĩa |
+| Tier | Suggested size | What to observe |
 |---|---|---|
-| p50 latency | Phân vị 50 của round trip | Trải nghiệm điển hình |
-| p95 latency | Phân vị 95 | Độ trễ ở phần lớn request |
-| p99 latency | Phân vị 99 | Tail latency khi tải cao |
-| Throughput | Request hoặc payload xử lý thành công mỗi giây | Năng lực xử lý |
-| Error/timeout rate | Tỷ lệ lỗi và timeout | Độ ổn định ở mức tải |
-| CPU | CPU server và client | Chi phí xử lý transport và application |
-| Heap/direct memory | Bộ nhớ heap và off-heap | Áp lực buffer và connection |
-| GC pause | Số lần và thời gian pause | Ảnh hưởng tới tail latency |
-| Network bytes | Byte gửi/nhận và bytes trên mỗi payload | Overhead vận chuyển |
-| Connection setup | Thời gian mở phiên hoàn chỉnh | Chi phí cold start |
-| Reconnect time | Thời gian phục hồi sau mất kết nối | Độ bền khi có sự cố |
-| Backlog/queue | Số message chờ xử lý | Dấu hiệu consumer không theo kịp |
+| Very small | 32–128 bytes | Framing, scheduling, and per-message cost |
+| Small | 256 bytes–1 KiB | Event or short command workloads |
+| Medium | 4–16 KiB | Typical business payloads |
+| Large | 64–256 KiB | Throughput, buffer copying, and fragmentation |
+| Very large | 512 KiB–1 MiB | Buffering, memory pressure, and frame limits |
 
-Đo latency bằng đồng hồ monotonic trong cùng tiến trình load generator, ví dụ System.nanoTime() để tính round-trip duration. Không gửi giá trị nanoTime qua mạng hoặc so timestamp monotonic giữa hai máy. Nếu đo one-way latency, cần đồng bộ clock và ghi nhận sai số đồng hồ.
+These sizes are starting points. Choose based on real payloads and system frame limits. If RSocket fragmentation is enabled, keep the same fragment size and fragmentation policy across both transports.
 
-## 10. Ghi latency bằng Micrometer
+Increase load in controlled steps, such as 50, 100, 250, then 500 concurrent connections, or choose levels matching environment limits. At each step, maintain the same request rate or concurrency and run long enough to measure steady state. Do not compare one transport at low load against the other near saturation.
 
-Có thể gắn Timer vào cùng phương thức gọi request-response để ghi nhận round-trip latency. Timer và cách lấy percentile phải được cấu hình giống nhau cho hai requester:
+## 8. Benchmark Procedure per Run
+
+A measurement run should have distinct phases:
+
+1. **Startup:** start server, wait for health check, and establish connections.
+2. **Warm-up:** send representative load so JIT, class loading, connection pools, and caches stabilize.
+3. **Steady-state:** drive load under a fixed profile and collect metrics.
+4. **Cooldown:** stop load, wait for queues and resources to settle.
+5. **Repeat:** run multiple iterations and alternate TCP/WebSocket order to reduce bias from CPU thermals, caches, or background load.
+
+Measure connection setup time separately from request latency on already-open connections. For WebSocket, capture TCP connect, TLS handshake (if enabled), HTTP Upgrade, and RSocket SETUP. For TCP, capture TCP connect, TLS handshake (if enabled), and RSocket SETUP.
+
+If the objective is measuring steady-state, exclude warm-up and setup times from request latency statistics. If the objective is screen-open experience or reconnect behavior, report cold start and reconnect times separately.
+
+## 9. Metrics That Must Be Collected
+
+| Metric | Interpretation | Significance |
+|---|---|---|
+| p50 latency | 50th percentile of round trip | Typical experience |
+| p95 latency | 95th percentile | Latency for most requests |
+| p99 latency | 99th percentile | Tail latency under high load |
+| Throughput | Requests or payloads handled successfully per second | Processing capacity |
+| Error/timeout rate | Percentage of errors and timeouts | Stability at load level |
+| CPU | Server and client CPU | Transport and application processing cost |
+| Heap/direct memory | Heap and off-heap memory | Buffer and connection pressure |
+| GC pauses | Pause count and duration | Impact on tail latency |
+| Network bytes | Bytes sent/received and bytes per payload | Transport overhead |
+| Connection setup | Time to establish full session | Cold start cost |
+| Reconnect time | Recovery time after disconnect | Resilience under failures |
+| Backlog/queue | Messages waiting for processing | Sign of consumer falling behind |
+
+Measure latency with a monotonic clock inside the same load-generator process, e.g., `System.nanoTime()` to compute round-trip duration. Do not send `nanoTime` values across the network or compare monotonic timestamps between two machines. If measuring one-way latency, synchronize clocks and account for clock skew.
+
+## 10. Recording Latency with Micrometer
+
+You can attach a `Timer` to the same request-response call method to record round-trip latency. The `Timer` and percentile configuration must be identical for both requesters:
 
 ~~~java
 import java.util.concurrent.TimeUnit;
@@ -232,47 +232,47 @@ public Mono<BenchReply> measureRequestResponse(
 }
 ~~~
 
-Đây là phép đo latency ở phía client, bao gồm thời gian gửi request, xử lý server và nhận response. Nó không tách riêng thời gian transport khỏi thời gian xử lý nghiệp vụ. Muốn phân tích sâu hơn, cần span/metric phía server và tracing instrumentation.
+This is a client-side latency measurement, covering request send, server processing, and response receipt. It does not separate transport time from business processing time. Deeper analysis requires server-side spans/metrics and tracing instrumentation.
 
-Chỉ ghi Timer khi một subscription thực sự chạy; Mono.defer bảo đảm thời điểm bắt đầu được lấy cho từng subscription. Cần phân biệt success, error, timeout và cancellation bằng counter hoặc tag có cardinality thấp. Không dùng request ID làm metric tag.
+Record the `Timer` only when a subscription actually runs; `Mono.defer` ensures the start timestamp is captured per subscription. Distinguish success, error, timeout, and cancellation via counters or low-cardinality tags. Do not use request ID as a metric tag.
 
-## 11. Tránh benchmark bị sai lệch
+## 11. Avoiding Benchmark Bias
 
-Các lỗi thường làm kết quả không thể so sánh:
+Common mistakes that render results incomparable:
 
-- **Khác payload:** JSON ở một bên, binary ở bên kia làm thay đổi serialization và kích thước.
-- **Khác tải:** số client, concurrency hoặc request rate không giống nhau.
-- **Khác TLS:** một bên mã hóa, bên kia không mã hóa.
-- **Khác topology:** WebSocket qua proxy nhưng TCP đi trực tiếp.
-- **Không warm-up:** đo thời gian JIT hoặc class loading như thể đó là chi phí transport.
-- **Chỉ nhìn average:** trung bình có thể che p99 tăng mạnh.
-- **Closed-loop không kiểm soát:** client gửi request tiếp theo sau khi request trước hoàn tất; khi server chậm, tốc độ phát tự giảm và có thể che hiện tượng quá tải (coordinated omission).
-- **Load generator quá yếu:** CPU hoặc event loop phía client bão hòa trước server.
-- **Chỉ đo phía client:** không biết server đã xử lý hết fire-and-forget hay còn backlog.
-- **Chạy hai lượt trong điều kiện nền khác nhau:** cache, CPU frequency và workload khác làm sai kết quả.
+- **Different payloads:** JSON on one side and binary on the other alters serialization and size.
+- **Different load:** client count, concurrency, or request rate do not match.
+- **Different TLS:** one side encrypted, the other unencrypted.
+- **Different topology:** WebSocket via a proxy while TCP connects directly.
+- **No warm-up:** measuring JIT or class-loading time as transport cost.
+- **Looking only at average:** the average can hide a sharp p99 jump.
+- **Uncontrolled closed-loop:** clients send the next request after the previous completes; when the server slows, send rate drops and can mask overload (coordinated omission).
+- **Underpowered load generator:** client-side CPU or event loop saturates before the server.
+- **Measuring only on the client:** missing whether the server finished processing fire-and-forget or accumulated a backlog.
+- **Running two rounds under different background conditions:** differing caches, CPU frequencies, and background workloads skew results.
 
-Nếu muốn đánh giá khả năng chịu tải ở mức arrival rate cố định, dùng load generator có thể phát theo lịch độc lập với response và ghi nhận cả request bị trễ. Nếu dùng concurrency-based load, báo rõ đây là closed-loop test và không diễn giải kết quả như arrival-rate benchmark.
+To evaluate capacity at a fixed arrival rate, use a load generator that emits on a schedule independent of responses and accounts for delayed requests. If using concurrency-based load, clearly report it as a closed-loop test and do not interpret results as an arrival-rate benchmark.
 
-## 12. Đọc kết quả theo loại workload
+## 12. Interpreting Results by Workload Type
 
-Không có kết quả benchmark chung đúng cho mọi hệ thống. Có thể diễn giải theo các mẫu sau:
+No single benchmark result holds true for every system. Results can be interpreted using patterns like these:
 
-| Quan sát | Cách hiểu có thể có | Việc cần kiểm tra |
+| Observation | Possible interpretation | What to verify |
 |---|---|---|
-| TCP tốt hơn rõ ở payload nhỏ, message rate cao | WebSocket framing và xử lý message tạo overhead tương đối lớn hơn | Byte/message, CPU client/server, số message/s |
-| Chênh lệch rất nhỏ ở payload lớn | Chi phí payload và mạng chiếm phần lớn | Network throughput, copy buffer, fragmentation |
-| WebSocket chậm hơn nhiều chỉ khi qua proxy | Proxy, TLS termination hoặc buffering có thể là yếu tố chính | Đo WebSocket trực tiếp và qua proxy riêng |
-| p50 gần nhau nhưng p99 WebSocket cao | Tail latency có thể do event loop, proxy, queue hoặc GC | Queue depth, scheduler, GC và proxy metrics |
-| Throughput tương đương nhưng CPU WebSocket cao hơn | Framing/masking hoặc implementation path có chi phí CPU | CPU profile, bytes/frame, allocation |
-| TCP setup nhanh hơn nhưng steady-state tương đương | Khác biệt nằm chủ yếu ở thiết lập transport | Đo connect, TLS, Upgrade và SETUP riêng |
+| TCP clearly better at small payloads, high message rate | WebSocket framing and per-message handling add relatively higher overhead | Bytes/message, client/server CPU, messages/s |
+| Minimal difference at large payloads | Payload and network costs dominate | Network throughput, buffer copies, fragmentation |
+| WebSocket much slower only through proxy | Proxy, TLS termination, or buffering may be the main factor | Measure WebSocket directly and through proxy separately |
+| p50 similar but WebSocket p99 higher | Tail latency may stem from event loop, proxy, queues, or GC | Queue depth, scheduler, GC, and proxy metrics |
+| Similar throughput but higher WebSocket CPU | Framing/masking or implementation path has CPU cost | CPU profile, bytes/frame, allocations |
+| TCP setup faster but steady-state equivalent | Difference lies mainly in transport establishment | Measure connect, TLS, Upgrade, and SETUP separately |
 
-Các diễn giải trên là giả thuyết để điều tra, không phải kết luận tự động. Chỉ số cần được đối chiếu với CPU profile, network counters và topology thực tế.
+These interpretations are investigative hypotheses, not automatic conclusions. Metrics must be cross-checked against CPU profiles, network counters, and actual topology.
 
-## 13. Ví dụ bảng báo cáo kết quả
+## 13. Example Results Report Table
 
-Không điền số liệu minh họa như thể đó là kết quả thật. Sau khi chạy benchmark, ghi dữ liệu đo được theo cùng một mẫu:
+Do not fill in illustrative numbers as though they were real results. After running the benchmark, record measured data using the same template:
 
-| Transport | Payload | Concurrency | Throughput | p50 | p95 | p99 | CPU server | Error rate |
+| Transport | Payload | Concurrency | Throughput | p50 | p95 | p99 | Server CPU | Error rate |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
 | RSocket TCP | 128 B | ... | ... | ... | ... | ... | ... | ... |
 | RSocket WebSocket | 128 B | ... | ... | ... | ... | ... | ... | ... |
@@ -281,51 +281,51 @@ Không điền số liệu minh họa như thể đó là kết quả thật. Sa
 | RSocket TCP | 64 KiB | ... | ... | ... | ... | ... | ... | ... |
 | RSocket WebSocket | 64 KiB | ... | ... | ... | ... | ... | ... | ... |
 
-Mỗi báo cáo cần ghi thêm:
+Each report should also record:
 
-- Phiên bản RSocket, Spring, Netty, JVM và hệ điều hành.
-- CPU, RAM, container quota và vị trí client/server.
-- TLS, cipher, certificate, proxy và compression.
-- Warm-up duration, measurement duration và số lần lặp.
-- Interaction model, payload schema, codec, fragmentation và demand.
-- Cách tạo tải: fixed arrival rate hay concurrency-based.
-- Số lỗi, timeout, reconnect và backlog trong từng lượt.
+- RSocket, Spring, Netty, JVM, and operating system versions.
+- CPU, RAM, container quotas, and client/server placement.
+- TLS, ciphers, certificates, proxies, and compression.
+- Warm-up duration, measurement duration, and iteration count.
+- Interaction model, payload schema, codec, fragmentation, and demand.
+- Load generation mode: fixed arrival rate or concurrency-based.
+- Errors, timeouts, reconnects, and backlog during each run.
 
-So sánh chênh lệch phần trăm chỉ sau khi có nhiều lượt chạy ổn định. Nên báo cáo median giữa các lần chạy và khoảng biến thiên; không chọn riêng lượt tốt nhất.
+Compare percentage differences only after multiple stable runs. Report the median across runs and variance; do not cherry-pick the single best run.
 
-## 14. Chọn TCP hay WebSocket cho RSocket
+## 14. Choosing TCP or WebSocket for RSocket
 
-| Nhu cầu | Lựa chọn thường phù hợp | Lý do |
+| Requirement | Usually suitable choice | Reason |
 |---|---|---|
-| Service-to-service trong mạng nội bộ, kiểm soát cổng và client | TCP | Ít lớp framing hơn, đường đi trực tiếp |
-| Ứng dụng JavaScript chạy trong browser | WebSocket | Browser có WebSocket API; không có raw TCP socket API thông thường |
-| Môi trường chỉ cho phép lưu lượng qua HTTPS/reverse proxy | WebSocket/WSS | Dễ tích hợp với hạ tầng web đã có |
-| Kết nối native qua mạng nội bộ có chính sách riêng | TCP hoặc TCP/TLS | Có thể tối ưu trực tiếp socket và mạng |
-| Cần benchmark đường đi thực tế qua proxy | WebSocket | Đo được cả chi phí transport và hạ tầng triển khai |
+| Service-to-service on internal network, controlled ports and clients | TCP | Fewer framing layers, direct path |
+| JavaScript apps running in a browser | WebSocket | Browsers provide a WebSocket API; no standard raw TCP socket API |
+| Environments allowing traffic only over HTTPS/reverse proxies | WebSocket/WSS | Integrates cleanly with existing web infrastructure |
+| Native connections over internal network with custom policies | TCP or TCP/TLS | Enables direct socket and network tuning |
+| Benchmarking real path through a proxy | WebSocket | Measures both transport and deployment infrastructure cost |
 
-Nếu một hệ thống có cả browser client và service JVM, có thể dùng WebSocket cho browser và TCP cho service-to-service. Hai nhóm client vẫn dùng cùng route contract và message schema; cần bảo đảm server expose đúng endpoint và chính sách bảo mật cho từng transport.
+If a system has both browser clients and JVM services, you can use WebSocket for browsers and TCP for service-to-service. Both client groups still share the same route contracts and message schemas; ensure the server exposes the proper endpoints and security policies for each transport.
 
-Không chọn WebSocket chỉ vì nó dùng cổng HTTPS, cũng không chọn TCP chỉ vì benchmark local nhanh hơn. Quyết định cần cân bằng latency, throughput, CPU, khả năng đi qua mạng, hỗ trợ client, TLS, vận hành và chi phí kết nối.
+Do not pick WebSocket solely because it uses the HTTPS port, and do not pick TCP solely because a local benchmark was faster. The decision should balance latency, throughput, CPU, network traversal, client support, TLS, operations, and connection cost.
 
-## 15. Checklist trước khi công bố kết quả
+## 15. Pre-Publication Checklist
 
-Trước khi kết luận TCP hay WebSocket phù hợp hơn, xác nhận:
+Before concluding whether TCP or WebSocket fits better, confirm:
 
-- Hai lượt thử dùng cùng handler, route, DTO, codec và interaction model.
-- Payload size, concurrency, arrival rate và demand giống nhau.
-- TLS được bật/tắt giống nhau; WSS được so với TCP/TLS khi đánh giá production.
-- Đã tách thời gian connection setup khỏi steady-state latency.
-- Đã đo p50, p95, p99, throughput, error rate và CPU.
-- Đã kiểm tra bộ nhớ, GC, network bytes và backlog.
-- Load generator không phải bottleneck.
-- Đã chạy nhiều lần, đổi thứ tự transport và ghi điều kiện môi trường.
-- Proxy và network path được ghi rõ.
-- Không biến một kết quả local thành kết luận cho mọi deployment.
+- Both runs used identical handlers, routes, DTOs, codecs, and interaction models.
+- Payload sizes, concurrency, arrival rate, and demand matched.
+- TLS was enabled/disabled identically; WSS was compared against TCP/TLS when evaluating production.
+- Connection setup time was separated from steady-state latency.
+- p50, p95, p99, throughput, error rate, and CPU were measured.
+- Memory, GC, network bytes, and backlog were checked.
+- Load generator was not the bottleneck.
+- Multiple runs were executed, transport order alternated, and environment conditions recorded.
+- Proxies and network paths were explicitly documented.
+- A local result was not generalized into a rule for every deployment.
 
-## 16. Kết luận
+## 16. Conclusion
 
-RSocket TCP transport thường có đường vận chuyển đơn giản hơn vì không cần WebSocket framing. RSocket WebSocket transport thêm binary frame header, masking ở chiều client-to-server và HTTP Upgrade khi mở kết nối, nhưng vẫn chạy trên TCP và đem lại khả năng tương thích với trình duyệt cùng hạ tầng web.
+RSocket TCP transport generally has a simpler transport path because it avoids WebSocket framing. RSocket WebSocket transport adds binary frame headers, client-to-server masking, and an HTTP Upgrade on connection open, yet still runs over TCP and provides compatibility with browsers and web infrastructure.
 
-Khác biệt steady-state thường dễ quan sát hơn với payload nhỏ và message rate cao; với payload lớn hoặc workload bị chi phối bởi xử lý nghiệp vụ, chênh lệch có thể nhỏ. TLS, proxy, backpressure, số kết nối và cấu hình runtime có thể thay đổi kết quả đáng kể.
+Steady-state differences are typically easier to observe with small payloads and high message rates; with large payloads or workloads dominated by business processing, differences may be small. TLS, proxies, backpressure, connection counts, and runtime configuration can change results substantially.
 
-Hãy giữ mọi yếu tố giống nhau và thay đổi riêng transport. Đo setup riêng, warm-up trước khi đo, dùng cùng tải và báo cáo percentile cùng throughput, CPU, memory và error rate. Chỉ dữ liệu thu được từ môi trường triển khai mục tiêu mới đủ cơ sở để chọn TCP hay WebSocket cho hệ thống RSocket.
+Hold everything else constant and vary only the transport. Measure setup separately, warm up before measuring, apply identical loads, and report percentiles alongside throughput, CPU, memory, and error rates. Only data gathered from your target deployment environment provides a solid basis for choosing TCP or WebSocket for an RSocket system.

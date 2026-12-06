@@ -1,17 +1,17 @@
-# Các lỗi thiết kế khi dùng GET để thay đổi dữ liệu hoặc POST cho mọi thao tác
+# Design Pitfalls When Using GET to Mutate Data or POST for Every Operation
 
-Một API có thể “chạy được” khi mọi endpoint đều nhận HTTP request và trả JSON, nhưng vẫn là một **hợp đồng giao tiếp nguy hiểm hoặc khó tích hợp** nếu dùng phương thức HTTP sai ý nghĩa. Hai lỗi thường gặp nhất là:
+An API can "work" when every endpoint accepts HTTP requests and returns JSON, yet still be a **dangerous or hard-to-integrate communication contract** if it misuses HTTP method semantics. The two most common mistakes are:
 
-1. Dùng `GET` để **thực hiện thay đổi nghiệp vụ**, chẳng hạn xóa đơn, trừ tiền, xác nhận giao hàng hoặc gửi email.
-2. Dùng `POST` cho **mọi thao tác**, kể cả tra cứu một đối tượng hay liệt kê dữ liệu, khiến các hệ thống tích hợp không tận dụng được ngữ nghĩa chuẩn của HTTP.
+1. Using `GET` to **perform business mutations**, such as deleting orders, charging money, confirming deliveries, or sending emails.
+2. Using `POST` for **every operation**, including looking up an object or listing data, preventing integrated systems from leveraging standard HTTP semantics.
 
-Vấn đề không nằm ở “đẹp hay xấu” của URL. HTTP method là tín hiệu cho client, thư viện HTTP, trình duyệt, proxy, cache, hệ thống giám sát và những bên trung gian biết **request có được phép chỉ đọc, có thể gọi lại an toàn, có cần chống trùng và có thể cache hay không**.
+The issue is not about whether a URL looks "pretty or ugly." The HTTP method is a signal telling clients, HTTP libraries, browsers, proxies, caches, monitoring systems, and intermediaries **whether a request may be treated as read-only, safely retried, needs deduplication, and can be cached**.
 
-Bài học này thuộc phần **Ngữ nghĩa phương thức HTTP và thao tác tài nguyên**. Mục tiêu là nhận diện thiết kế sai, giải thích hậu quả ở tầng mạng và nghiệp vụ, rồi lựa chọn phương thức phù hợp với tài nguyên và nhu cầu tích hợp. Các ví dụ dựa trên API bán hàng, đặt chỗ và đơn hàng, nhưng nguyên tắc áp dụng rộng cho hệ thống nội bộ lẫn API đối tác.
+This lesson belongs to **HTTP Method Semantics and Resource Operations**. Its goal is to recognize flawed designs, explain consequences at the network and business layers, and choose methods matching resources and integration needs. Examples draw from sales, reservation, and order APIs, yet the principles apply broadly to internal systems and partner APIs alike.
 
-## 1. HTTP method là một phần của hợp đồng, không chỉ là cú pháp
+## 1. HTTP Methods Are Part of the Contract, Not Just Syntax
 
-Xét hai yêu cầu trông giống nhau về URL:
+Consider two requests with identical-looking URLs:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
@@ -25,17 +25,17 @@ Host: api.example.com
 Authorization: Bearer <access-token>
 ~~~
 
-Cùng chỉ tới một đơn hàng, nhưng **ý định tương tác khác hẳn**: `GET` đề nghị đọc biểu diễn; `DELETE` đề nghị gỡ liên kết của tài nguyên tại URI đích theo hợp đồng. Việc `DELETE` có được phép thực thi trên đơn hàng hay không còn phụ thuộc vòng đời và quy tắc nghiệp vụ.
+Both point to the same order, yet **the interaction intent is completely different**: `GET` requests reading a representation; `DELETE` requests removing the resource's association at the target URI per contract. Whether `DELETE` is permitted on an order depends on lifecycle and business rules.
 
-Nếu thay bằng:
+If replaced with:
 
 ~~~http
 GET /v1/orders/ord_517?delete=true HTTP/1.1
 ~~~
 
-API đã đánh tráo ngữ nghĩa: thành phần bên ngoài có quyền hiểu đây là một thao tác **an toàn để đọc**, trong khi server lại định xóa dữ liệu.
+the API has swapped semantics: external components are entitled to treat this as a **safe read operation**, while the server intends to delete data.
 
-Tương tự, nếu một API chỉ công bố:
+Similarly, if an API only publishes:
 
 ~~~text
 POST /v1/api
@@ -48,71 +48,71 @@ POST /v1/api
 body: {"action":"listOrders","status":"confirmed"}
 ~~~
 
-thì **method và URI không còn giúp client nhận ra tác vụ**. Có thể vẫn triển khai được như một RPC endpoint có chủ đích, nhưng phải tự mô tả nhiều đặc tính mà một API tài nguyên có thể biểu đạt bằng HTTP sẵn có.
+then **method and URI no longer help clients recognize the task**. It can still be implemented as an intentional RPC endpoint, yet it must self-describe many properties that a resource-oriented API expresses out of the box via HTTP.
 
-### Bảng ngữ nghĩa cơ bản
+### Basic semantics table
 
-| Phương thức | Mục đích thường gặp | Safe? | Idempotent theo ngữ nghĩa HTTP? |
+| Method | Common Purpose | Safe? | Idempotent per HTTP Semantics? |
 | --- | --- | --- | --- |
-| `GET` | Đọc tài nguyên hoặc danh sách | Có | Có |
-| `HEAD` | Đọc metadata như GET nhưng không nhận response body | Có | Có |
-| `OPTIONS` | Hỏi các lựa chọn giao tiếp được hỗ trợ | Có | Có |
-| `POST` | Gửi biểu diễn để tài nguyên đích xử lý; thường dùng để tạo | Không được bảo đảm | Không mặc định |
-| `PUT` | Tạo/thay thế trạng thái tài nguyên tại URI xác định | Không | Có |
-| `PATCH` | Áp dụng thay đổi một phần theo định dạng patch | Không | Không mặc định |
-| `DELETE` | Yêu cầu gỡ liên kết tài nguyên tại URI đích | Không | Có |
+| `GET` | Read a resource or list | Yes | Yes |
+| `HEAD` | Read metadata like GET without receiving a response body | Yes | Yes |
+| `OPTIONS` | Query supported communication options | Yes | Yes |
+| `POST` | Submit representation for target resource to process; often used to create | Not guaranteed | Not by default |
+| `PUT` | Create/replace resource state at a defined URI | No | Yes |
+| `PATCH` | Apply partial modifications per patch format | No | Not by default |
+| `DELETE` | Request removing resource association at target URI | No | Yes |
 
-`TRACE` cũng được HTTP phân loại là safe/idempotent, nhưng thường bị vô hiệu hóa vì cân nhắc bảo mật và không phải phương thức tiêu biểu để thiết kế API tích hợp.
+`TRACE` is also classified by HTTP as safe/idempotent, yet is usually disabled for security reasons and is not a typical method for designing integration APIs.
 
-**Safe** và **idempotent** là hai đặc tính khác nhau; không được dùng thay thế cho nhau. Phần tiếp theo làm rõ sự khác biệt, vì đây là gốc của cả hai lỗi thiết kế.
+**Safe** and **idempotent** are two distinct properties; never use them interchangeably. The next sections clarify the difference, as this lies at the root of both design mistakes.
 
-## 2. Safe không có nghĩa server tuyệt đối không ghi bất cứ thứ gì
+## 2. Safe Does Not Mean the Server Writes Absolutely Nothing
 
-Một phương thức **safe** biểu thị rằng client **không yêu cầu và không chịu trách nhiệm cho thay đổi trạng thái nghiệp vụ** như tác dụng dự kiến của request.
+A **safe** method indicates that the client **does not request and bears no responsibility for business state changes** as the intended effect of the request.
 
-Ví dụ một `GET` hợp lệ:
+Example of a valid `GET`:
 
 ~~~http
 GET /v1/products/sku_17 HTTP/1.1
 Accept: application/json
 ~~~
 
-Server có thể vẫn thực hiện việc nội bộ như:
+The server may still perform internal work such as:
 
-- Ghi access log, metric hoặc trace.
-- Cập nhật bộ đếm phục vụ vận hành.
-- Làm ấm cache hoặc làm mới một bản cache.
-- Tự động xử lý công việc duy trì hệ thống độc lập với ý định của client.
+- Writing access logs, metrics, or traces.
+- Updating operational counters.
+- Warming or refreshing a cache entry.
+- Automatically handling system maintenance work independent of client intent.
 
-Những tác động phụ không phải thay đổi nghiệp vụ mà client yêu cầu. Điều cốt lõi là **gửi lại GET không được cố tình tạo đơn hàng, chuyển tiền, xóa tài nguyên, cấp quyền hoặc gửi lệnh tác động ra thế giới bên ngoài**.
+Those side effects are not business changes requested by the client. The key point is that **resending GET must not intentionally create orders, transfer funds, delete resources, grant permissions, or send commands affecting the outside world**.
 
-### Ví dụ sai: GET xóa tài nguyên
+### Bad example: GET deletes a resource
 
 ~~~http
 GET /v1/orders/ord_517/delete HTTP/1.1
 ~~~
 
-Mặc dù URL chứa động từ `delete`, **HTTP method vẫn là GET**. Với client và nhiều thành phần trung gian, request này mang ngữ nghĩa đọc an toàn. Nếu handler thực sự xóa đơn, thiết kế đã vi phạm cam kết đó.
+Even though the URL contains the verb `delete`, **the HTTP method is still GET**. To clients and intermediaries, this request carries safe read semantics. If the handler actually deletes the order, the design violates that commitment.
 
-### Ví dụ sai: GET khởi tạo giao dịch thanh toán
+### Bad example: GET initiates a payment transaction
 
 ~~~http
 GET /v1/payments/pay_88/capture HTTP/1.1
 ~~~
 
-Giao dịch capture tiền là hiệu ứng nghiệp vụ quan trọng. Không nên đặt ở GET vì một lần truy cập hoặc quét liên kết có thể gây hiệu ứng không mong muốn.
+Capturing funds is a critical business effect. Never place it behind GET because a single visit or link scan can trigger unwanted consequences.
 
-### Trường hợp dễ nhầm: GET tạo một bản ghi thống kê
+### Easily confused case: GET creates a statistics record
 
-Nếu khi đọc sản phẩm, server tăng `viewCount` để thống kê, đây có thể là hệ quả vận hành của hoạt động đọc. Nhưng nếu `viewCount` trực tiếp làm thay đổi **hạn mức người dùng, phí phải trả, quyền truy cập hoặc trạng thái hoàn thành bài học**, thì thay đổi đã trở thành nghiệp vụ đáng kể. Cần đánh giá lại hợp đồng hoặc tách thao tác ghi nhận ra một request không safe.
+If when reading a product, the server increments `viewCount` for analytics, that can be an operational consequence of reading. Yet if `viewCount` directly changes **user quotas, payable fees, access permissions, or lesson completion status**, the change has become a significant business mutation. Re-evaluate the contract or separate recording into a non-safe request.
 
-Quy tắc thực hành: hãy hỏi **“Một hệ thống tự động có thể gọi đường dẫn này để xem trước, lập chỉ mục hoặc kiểm tra cache mà không gây quyết định nghiệp vụ mới không?”**. Nếu câu trả lời là không, endpoint đó không nên triển khai hành động bằng `GET`.
+Practical rule: ask **"Can an automated system call this path to preview, index, or validate a cache without triggering a new business decision?"** If the answer is no, that endpoint must not implement the action with `GET`.
 
-## 3. Idempotency là gì và khác safe ở đâu?
+## 3. What Is Idempotency and How Does It Differ from Safe?
 
-Một thao tác **idempotent** khi nhiều lần gửi **cùng một yêu cầu** có hiệu ứng dự kiến đối với trạng thái server tương đương với gửi một lần. Điều này **không có nghĩa mọi response phải giống nhau**, hoặc server không ghi log các request.
+An operation is **idempotent** when sending **the same request** multiple times has an intended effect on server state equivalent to sending it once. This **does not mean every response must match**, or that the server skips logging requests.
 
-Ví dụ:
+Example:
 
 ~~~http
 PUT /v1/users/usr_17/preferences HTTP/1.1
@@ -124,15 +124,15 @@ Content-Type: application/json
 }
 ~~~
 
-Nếu API định nghĩa `PUT` thay thế biểu diễn tùy chọn này, gửi lại cùng nội dung sẽ hướng tài nguyên về cùng trạng thái mục tiêu. Vì vậy `PUT` là idempotent theo ý nghĩa HTTP.
+If the API defines `PUT` as replacing this preference representation, resending the same content drives the resource to the same target state. Thus `PUT` is idempotent per HTTP semantics.
 
 ~~~http
 DELETE /v1/saved-searches/ss_91 HTTP/1.1
 ~~~
 
-`DELETE` cũng idempotent về hiệu ứng: gửi lại không nên tạo ra tác dụng xóa thêm các tài nguyên khác. Lần đầu có thể trả `204 No Content`; lần sau có thể trả `404 Not Found`. **Khác response code không làm mất đặc tính idempotent**.
+`DELETE` is also idempotent in effect: resending must not delete additional resources. The first call may return `204 No Content`; subsequent calls may return `404 Not Found`. **Different response codes do not break idempotency.**
 
-Ngược lại, request:
+Conversely, the request:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -146,90 +146,90 @@ Content-Type: application/json
 }
 ~~~
 
-có thể tạo một đơn hàng mới **mỗi lần gọi** nếu backend không có cơ chế chống trùng. Do đó `POST` **không mặc định** idempotent, mặc dù một API cụ thể hoàn toàn có thể làm nó idempotent theo cơ chế ứng dụng.
+can create a new order **on every call** if the backend lacks duplicate prevention. Therefore `POST` is **not by default** idempotent, though a specific API can certainly make it idempotent via application mechanisms.
 
-### Safe so với idempotent
+### Safe vs. idempotent
 
-| Yêu cầu | Safe | Idempotent | Giải thích |
+| Request | Safe | Idempotent | Explanation |
 | --- | --- | --- | --- |
-| `GET /orders/ord_517` | Có | Có | Chỉ đọc |
-| `DELETE /saved-searches/ss_91` | Không | Có | Xóa có tác động, nhưng gửi lặp không xóa thêm đối tượng khác |
-| `PUT /preferences` với cùng body | Không | Có | Ghi một trạng thái đích nhất định |
-| `PATCH /counter` “tăng thêm 1” | Không | Không mặc định | Gửi hai lần có thể tăng 2 |
-| `PATCH /preferences` “đặt language=vi” | Không | Có thể được thiết kế idempotent | Phụ thuộc cú pháp và cách server áp dụng |
-| `POST /orders` tạo mới | Không | Không mặc định | Gửi lặp có thể tạo nhiều đơn |
+| `GET /orders/ord_517` | Yes | Yes | Read-only |
+| `DELETE /saved-searches/ss_91` | No | Yes | Deletion has an effect, yet repeating does not delete other objects |
+| `PUT /preferences` with same body | No | Yes | Writes a specific target state |
+| `PATCH /counter` "increment by 1" | No | Not by default | Sending twice can add 2 |
+| `PATCH /preferences` "set language=vi" | No | Can be designed idempotent | Depends on syntax and server application |
+| `POST /orders` create new | No | Not by default | Repeating can create multiple orders |
 
-**Cẩn trọng:** tính idempotent ở tầng HTTP không tự giải quyết mọi lỗi cạnh tranh. Một `PUT` với điều kiện `If-Match` có thể trả `412 Precondition Failed` ở lần lặp sau khi phiên bản đã đổi. Đặc tính ngữ nghĩa về hiệu ứng vẫn cần được phân biệt với việc mỗi response có thành công hay không.
+**Caution:** HTTP-level idempotency does not solve all concurrency bugs on its own. A `PUT` with an `If-Match` precondition can return `412 Precondition Failed` on retry once the version changes. Semantic effect properties must be distinguished from whether every response succeeds.
 
-## 4. Vì sao GET thay đổi dữ liệu đặc biệt nguy hiểm?
+## 4. Why Is Mutating GET Especially Dangerous?
 
-Một request `GET` có thể được tạo hoặc gửi lại bởi nhiều thành phần mà **người dùng không chủ ý ra lệnh thực thi nghiệp vụ**.
+A `GET` request can be generated or resent by many components without **the user intentionally commanding a business action**.
 
 ~~~mermaid
 flowchart TD
-    U["Người dùng mở trang chứa liên kết"] --> B["Trình duyệt / ứng dụng"]
+    U["User opens a page containing a link"] --> B["Browser / application"]
     B --> P["Link preview / prefetch / crawler"]
     B --> C["Cache / proxy / monitoring"]
     P --> G["GET /orders/ord_517/cancel"]
     C --> G
-    G --> X["Handler sai: đổi trạng thái đơn"]
-    X --> Y["Hủy đơn ngoài ý muốn"]
+    G --> X["Bad handler: changes order status"]
+    X --> Y["Unintended order cancellation"]
 ~~~
 
-Tùy môi trường, các bên có thể gửi GET cho mục đích:
+Depending on the environment, parties may send GET for:
 
-- **Link preview:** ứng dụng chat lấy metadata của URL trước khi người nhận mở.
-- **Prefetch hoặc prerender:** trình duyệt/framework tải trước một trang hoặc tài nguyên có thể được truy cập.
-- **Crawler và indexer:** hệ thống lập chỉ mục theo các liên kết đã tìm thấy.
-- **Health check hoặc monitoring:** hệ thống vận hành thử gọi URL để xem tính sẵn sàng.
-- **Cache validation hoặc reload:** thư viện/proxy kiểm tra tài nguyên nhiều lần.
-- **Retry:** client hoặc tầng mạng có thể gửi lại yêu cầu đọc idempotent sau lỗi tạm thời.
+- **Link previews:** chat apps fetch URL metadata before the recipient opens it.
+- **Prefetch or prerender:** browsers/frameworks preload a page or resource likely to be visited.
+- **Crawlers and indexers:** indexing systems follow discovered links.
+- **Health checks or monitoring:** ops systems test-call URLs to check availability.
+- **Cache validation or reload:** libraries/proxies check resources multiple times.
+- **Retries:** clients or network layers resend idempotent read requests after transient errors.
 
-Không phải mọi thành phần đều luôn tự động gọi mọi GET; rủi ro ở đây là **giao thức cho phép và hệ sinh thái thường giả định GET là an toàn**. Thiết kế một GET gây tác động sẽ khiến hành vi ngoài ý muốn trở nên khả thi.
+Not every component always calls every GET automatically; the risk is that **the protocol permits it and the ecosystem routinely assumes GET is safe**. Designing a side-effecting GET makes unintended behavior possible.
 
-### Kịch bản: đường dẫn “hủy đơn” trong email
+### Scenario: "cancel order" link in an email
 
-Giả sử email gửi đến nhân viên chứa liên kết:
+Suppose an email sent to staff contains the link:
 
 ~~~text
 https://api.example.com/v1/orders/ord_517/cancel
 ~~~
 
-Nếu mở URL bằng GET trực tiếp hủy đơn, một hệ thống quét liên kết để kiểm tra bảo mật hoặc hiển thị preview có thể vô tình kích hoạt thao tác. Dùng thêm query `?confirm=true` **không sửa được vấn đề**: method vẫn là GET và query chỉ là dữ liệu.
+If opening the URL via GET directly cancels the order, a security link scanner or preview renderer can accidentally trigger the action. Adding `?confirm=true` **does not fix the problem**: the method is still GET and the query is just data.
 
-Cách thiết kế an toàn hơn:
+A safer design:
 
-1. `GET /orders/ord_517` hoặc trang xem trước chỉ **đọc trạng thái và điều kiện hủy**.
-2. Người dùng thực hiện một hành động rõ ràng trên giao diện.
-3. Client gửi một request không safe, ví dụ `POST` tạo **cancellation request** hoặc một thao tác `PATCH` hợp lệ.
-4. Backend kiểm tra token, quyền, trạng thái, idempotency và trả kết quả có ý nghĩa.
+1. `GET /orders/ord_517` or a preview page only **reads status and cancellation eligibility**.
+2. The user performs an explicit action in the UI.
+3. The client sends a non-safe request, e.g., `POST` creating a **cancellation request** or a valid `PATCH` operation.
+4. The backend validates tokens, permissions, status, idempotency, and returns a meaningful outcome.
 
-Một trang HTML có thể dùng GET để **hiển thị biểu mẫu xác nhận**, nhưng request thay đổi nghiệp vụ phải là phương thức phù hợp riêng.
+An HTML page can use GET to **render a confirmation form**, yet the business-mutating request must be its own appropriate method.
 
-## 5. GET có hiệu ứng ghi còn làm phức tạp bảo mật
+## 5. Mutating GET Also Complicates Security
 
-Vấn đề không chỉ là crawler. Nếu dùng cookie tự động gắn khi duyệt, một liên kết hoặc tài nguyên được nhúng ở trang khác có thể tạo request tới một endpoint GET gây thay đổi trạng thái, tùy chính sách cookie, browser và bảo vệ CSRF được áp dụng.
+The problem is not just crawlers. When cookies attach automatically during browsing, a link or embedded resource on another page can trigger requests to a state-changing GET endpoint, depending on cookie policies, browsers, and CSRF protections applied.
 
-Ví dụ endpoint sai:
+Bad endpoint example:
 
 ~~~http
 GET /v1/accounts/me/change-email?to=other@example.com HTTP/1.1
 Cookie: session=<session-cookie>
 ~~~
 
-Cập nhật email là hành vi ghi và cần **xác thực, phân quyền, kiểm tra lại danh tính khi thích hợp và chống CSRF ở ngữ cảnh dùng cookie**. Chuyển sang `POST` không tự động ngăn CSRF; API dùng cookie vẫn cần cơ chế bảo vệ phù hợp (ví dụ CSRF token, kiểm tra Origin/Referer khi phù hợp và chính sách SameSite). Nhưng dùng GET cho thay đổi nghiệp vụ **mâu thuẫn với nguyên tắc safe**, làm một lớp phòng vệ quan trọng không còn phù hợp.
+Updating an email is a write action requiring **authentication, authorization, re-authentication when appropriate, and CSRF defense in cookie contexts**. Switching to `POST` does not automatically stop CSRF; cookie-based APIs still need appropriate protections (such as CSRF tokens, Origin/Referer checks where appropriate, and SameSite policies). Yet using GET for business mutations **contradicts the safety principle**, rendering an important defense layer ineffective.
 
-Những điểm cần nhớ:
+Key points to remember:
 
-- **Không coi việc biết URL hoặc ID là quyền thao tác**: luôn kiểm tra quyền đối với tài nguyên cụ thể.
-- **GET không phải nơi truyền token bí mật qua query**: URL dễ xuất hiện trong log, lịch sử và những lớp trung gian.
-- **Không dùng GET để “chạy lệnh nhưng giấu trong path”**: tên endpoint không thay đổi ý nghĩa của method.
-- **Bảo vệ chống CSRF cần xét cơ chế xác thực**: cookie khác bearer token gửi trong header; không suy ra một endpoint đã an toàn chỉ vì đổi phương thức.
-- **Kiểm soát tác dụng sau retry**: thao tác thanh toán, email, giữ chỗ và xuất hàng cần nhận diện yêu cầu ghi trùng.
+- **Never treat knowing a URL or ID as permission to act**: always check permission on the specific resource.
+- **GET is not a place to pass secret tokens in query parameters**: URLs easily show up in logs, history, and intermediaries.
+- **Never use GET to "run commands hidden in the path"**: the endpoint name does not alter the method's meaning.
+- **CSRF defense must consider the auth scheme**: cookies differ from bearer tokens sent in headers; do not assume an endpoint is secure merely by changing methods.
+- **Control post-retry effects**: payments, emails, reservations, and shipments must detect duplicate write requests.
 
-## 6. Dùng POST cho mọi thao tác làm mất những khả năng gì?
+## 6. What Capabilities Are Lost by Using POST for Everything?
 
-Hãy xem một API kiểu “tất cả dùng POST”:
+Look at an "everything uses POST" API:
 
 ~~~http
 POST /v1/execute HTTP/1.1
@@ -241,25 +241,25 @@ Content-Type: application/json
 }
 ~~~
 
-Nó **có thể hoạt động đúng về mặt kỹ thuật**. Nhưng vì URL và method không phản ánh rõ tài nguyên và ý định, client và các thành phần trung gian mất nhiều thông tin hữu ích.
+It **can function technically**. Yet because URL and method fail to reflect resource and intent, clients and intermediaries lose useful signals.
 
-| Vấn đề | Khi dùng đúng method và URI tài nguyên | Khi dồn mọi thứ vào POST |
+| Concern | With Proper Methods and Resource URIs | With Everything Funneled Into POST |
 | --- | --- | --- |
-| Đọc tài nguyên | `GET /orders/{id}` rõ ràng | Phải parse body `action=getOrder` |
-| Cache HTTP | GET/HEAD có mô hình cache được hỗ trợ rộng rãi theo quy tắc cache | POST cũng có khả năng cache trong những điều kiện HTTP cụ thể, nhưng hỗ trợ và cấu hình phổ biến hạn chế hơn |
-| Retry | GET/HEAD/PUT/DELETE có ngữ nghĩa idempotent | POST không mặc định idempotent, cần quy tắc bổ sung cho từng action |
-| Monitoring | Dễ phân nhóm theo method và route | Một route chung che khuất loại nghiệp vụ |
-| Phân quyền | Có thể gắn policy theo route, method và tài nguyên | Gateway thường phải hiểu body hoặc đẩy toàn bộ logic về backend |
-| API documentation | Phân biệt tài nguyên và thao tác dễ hơn | Phải tự mô tả dispatcher và biến thể body |
-| Công cụ HTTP | Browser, proxy và SDK có sẵn các quy tắc GET, cache, conditional request | Muốn dùng các khả năng tương đương thường cần thiết kế thêm |
-| Tính tương thích | Thêm trường tùy chọn hoặc endpoint mới dễ phân lập ảnh hưởng | Thay đổi dispatcher có thể ảnh hưởng nhiều action trên cùng endpoint |
-| Lỗi | Status và route biểu thị tình huống rõ hơn | Dễ hình thành mẫu `200` với `success=false` cho mọi trường hợp |
+| Reading resources | `GET /orders/{id}` is clear | Must parse body `action=getOrder` |
+| HTTP caching | GET/HEAD have widely supported cache models per caching rules | POST can also be cached under specific HTTP conditions, yet common support and configuration are far more limited |
+| Retries | GET/HEAD/PUT/DELETE have idempotent semantics | POST is not idempotent by default; needs extra rules per action |
+| Monitoring | Easy to group by method and route | A single route hides operation types |
+| Authorization | Policies attach cleanly by route, method, and resource | Gateways must inspect bodies or push all logic to backend |
+| API documentation | Easier to distinguish resources and operations | Must custom-document dispatcher and body variants |
+| HTTP tooling | Browsers, proxies, and SDKs have built-in GET, cache, conditional request rules | Equivalent features usually require custom engineering |
+| Compatibility | Adding optional fields or new endpoints isolates impact | Changing dispatcher can affect many actions on one endpoint |
+| Errors | Status codes and routes express situations clearly | Prone to `200` with `success=false` patterns everywhere |
 
-**Không nên khẳng định POST “không bao giờ cache được”.** HTTP có cơ chế cho phép cache một số response POST khi có metadata phù hợp và điều kiện cụ thể; song trong API thông thường, `GET` vẫn là lựa chọn dễ sử dụng và có khả năng tương tác tốt nhất cho việc **truy xuất tài nguyên**.
+**Do not claim POST "can never be cached."** HTTP has mechanisms permitting caching certain POST responses when proper metadata and specific conditions hold; however, in typical APIs, `GET` remains the easiest and most interoperable choice for **retrieving resources**.
 
-### Cùng một thao tác đọc có thể viết rõ ràng hơn
+### The same read operation can be written more clearly
 
-Thay vì:
+Instead of:
 
 ~~~http
 POST /v1/execute HTTP/1.1
@@ -268,27 +268,27 @@ Content-Type: application/json
 {"action":"getOrder","orderId":"ord_517"}
 ~~~
 
-nên có thể dùng:
+you can use:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
 Accept: application/json
 ~~~
 
-Với tập hợp:
+For collections:
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=20 HTTP/1.1
 Accept: application/json
 ~~~
 
-Tên tài nguyên, bộ lọc và method đã đủ để người đọc hiểu ý định mà không cần xem body JSON của một dispatcher.
+Resource name, filters, and method suffice for readers to grasp intent without inspecting a dispatcher's JSON body.
 
-### Dùng POST cho mọi thao tác tạo lỗ hổng quan sát vận hành
+### Using POST for everything creates operational observability gaps
 
-Nếu tất cả request đều là `POST /v1/execute`, dashboard “latency theo endpoint” có thể trộn một truy vấn nhanh với một thao tác tạo hóa đơn chậm. Đội vận hành phải dựa vào trường `action` trong body hoặc metadata tùy biến, việc này có thể tăng rủi ro log thông tin nhạy cảm và làm chính sách API gateway phức tạp hơn.
+If every request is `POST /v1/execute`, a "latency by endpoint" dashboard mixes fast lookups with slow invoice-generation tasks. Operations teams have to rely on the `action` field in the body or custom metadata, increasing the risk of logging sensitive data and complicating API gateway policies.
 
-Thay vào đó, đặt route theo tài nguyên và method giúp phân tách:
+Instead, organizing routes by resource and method separates them cleanly:
 
 ~~~text
 GET    /v1/orders/{orderId}
@@ -298,13 +298,13 @@ PATCH  /v1/orders/{orderId}
 DELETE /v1/saved-searches/{searchId}
 ~~~
 
-Hệ thống vẫn cần trace, metric và error code; method/URI **không thay thế observability**, nhưng cung cấp cấu trúc có ích để tổ chức nó.
+Systems still need traces, metrics, and error codes; methods/URIs **do not replace observability**, yet provide a helpful structure for organizing it.
 
-## 7. Khi nào POST là lựa chọn đúng?
+## 7. When Is POST the Right Choice?
 
-Tránh “POST cho mọi việc” không có nghĩa tránh POST. Phương thức này phù hợp khi yêu cầu tài nguyên đích **xử lý biểu diễn theo ngữ nghĩa do chính tài nguyên đó định nghĩa**, đặc biệt với tạo mới và thao tác nghiệp vụ.
+Avoiding "POST for everything" does not mean avoiding POST. This method fits when asking the target resource to **process a representation per semantics defined by that resource itself**, especially for creation and business actions.
 
-### Tạo một phần tử trong tập hợp
+### Creating an item in a collection
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -330,11 +330,11 @@ Content-Type: application/json
 }
 ~~~
 
-`201 Created` và `Location` giúp client xác định tài nguyên mới. Nếu request xử lý bất đồng bộ và chưa tạo ra kết quả cuối, `202 Accepted` cùng URI theo dõi tác vụ có thể phù hợp hơn.
+`201 Created` and `Location` help the client locate the new resource. If the request processes asynchronously without yet producing a final result, `202 Accepted` with a task-tracking URI may be better.
 
-### Một lệnh nghiệp vụ có ngữ nghĩa rõ
+### A business command with clear semantics
 
-Ví dụ một API đã chọn mô hình **lệnh xác nhận** thay vì cập nhật trực tiếp trường `status`:
+Suppose an API chose a **confirmation request** model instead of directly editing the `status` field:
 
 ~~~http
 POST /v1/orders/ord_517/confirmation-requests HTTP/1.1
@@ -355,11 +355,11 @@ Content-Type: application/json
 }
 ~~~
 
-Ở đây một **yêu cầu xác nhận** có ID và vòng đời riêng; POST tạo tài nguyên yêu cầu là tự nhiên. Nếu việc xác nhận chỉ là thao tác tức thời không cần đối tượng yêu cầu riêng, API có thể chọn một endpoint lệnh rõ ràng như `POST /orders/{id}:confirm` theo quy ước công bố, hoặc cập nhật trạng thái qua `PATCH` có kiểm tra điều kiện. Điều quan trọng là **mô hình nghiệp vụ phải rõ**, không phải tránh từ “confirm” bằng mọi giá.
+Here a **confirmation request** has its own ID and lifecycle; POST creating the request resource is natural. If confirmation is an immediate operation needing no separate request object, the API can choose an explicit command endpoint like `POST /orders/{id}:confirm` per published convention, or update state via `PATCH` with precondition checks. What matters is **a clear business model**, not avoiding the word "confirm" at all costs.
 
-### Truy vấn phức tạp không gói được vào query string
+### Complex queries that do not fit into a query string
 
-Đôi khi client cần gửi một bộ lọc rất lớn hoặc dữ liệu tìm kiếm phức tạp:
+Sometimes clients need to submit very large filter trees or complex search inputs:
 
 ~~~http
 POST /v1/orders/search HTTP/1.1
@@ -379,25 +379,25 @@ Content-Type: application/json
 }
 ~~~
 
-Đây là trường hợp POST **có thể hợp lý** với một operation đọc phức tạp nếu hợp đồng công bố rõ **không có hiệu ứng nghiệp vụ ghi**. Tuy nhiên, nó vẫn không biến POST thành phương thức safe theo ngữ nghĩa HTTP cho các thành phần trung gian. Những công cụ ngoài ứng dụng không thể tự suy ra từ method rằng đây là truy vấn chỉ đọc, và HTTP caching tiêu chuẩn có thể khó tận dụng.
+This is where POST **can be reasonable** for a complex read operation if the contract explicitly states **zero business write effects**. However, it still does not make POST a safe method under HTTP semantics for intermediaries. Tools outside the app cannot infer from the method that this is a read-only query, and standard HTTP caching may be hard to utilize.
 
-Các hướng thay thế tùy nhu cầu:
+Alternatives depending on needs:
 
-- Dùng `GET /orders` với các query parameter đủ ngắn và rõ, nếu bộ lọc thông thường.
-- Dùng `POST /order-search-jobs` để tạo **tài nguyên tác vụ tìm kiếm** khi xử lý lâu và có thể tra cứu kết quả.
-- Dùng POST có schema truy vấn rõ khi bộ lọc thực sự phức tạp, đồng thời tài liệu hóa timeout, tính an toàn nghiệp vụ, idempotency và cách phân trang.
+- Use `GET /orders` with short, clear query parameters for ordinary filters.
+- Use `POST /order-search-jobs` to create a **search job resource** when processing takes long and results can be queried.
+- Use POST with a well-defined query schema when filters are genuinely complex, while documenting timeouts, business safety, idempotency, and pagination.
 
-**Đừng đưa JSON body vào GET rồi kỳ vọng mọi client/proxy/server hiểu như nhau.** Content trong GET không có ngữ nghĩa chung được xác định để thay đổi đối tượng truy xuất; phụ thuộc vào GET body có thể làm giảm tính tương tác và gây rủi ro ở một số thành phần trung gian.
+**Never put a JSON body in GET expecting all clients/proxies/servers to understand it identically.** Content in GET has no universally defined semantics to alter the retrieved target; relying on GET bodies reduces interoperability and creates risks across intermediaries.
 
-### API RPC thực sự
+### True RPC APIs
 
-Một giao thức RPC qua HTTP có thể dùng POST nhất quán cho các lệnh/gọi hàm. Đây là **lựa chọn kiến trúc có chủ đích**, không tự động là “sai” nếu hệ thống hiểu và chấp nhận đánh đổi. Vấn đề là công bố API giống API tài nguyên thông thường nhưng lại dùng `POST /execute` cho mọi thứ mà không định nghĩa rõ ngữ nghĩa, retry, error handling và các ràng buộc vận hành. Với RPC, những điều đó phải được thiết kế trong hợp đồng RPC.
+An RPC protocol over HTTP can consistently use POST for function/command calls. This is an **intentional architectural choice**, not automatically "wrong" if the system understands and accepts the trade-offs. The issue is advertising an API as resource-oriented while dumping everything into `POST /execute` without clear semantics, retries, error handling, and operational constraints. With RPC, all of those must be designed inside the RPC contract.
 
-## 8. Chọn PUT, PATCH và DELETE theo ý nghĩa thay đổi
+## 8. Choosing PUT, PATCH, and DELETE by Mutation Meaning
 
-Không phải thao tác ghi nào cũng nên chuyển từ GET sang POST. Khi tài nguyên được nhận diện rõ, có thể dùng các method khác để diễn đạt ý định chính xác hơn.
+Not every write operation should switch from GET to POST. When resources are clearly identified, other methods express intent more accurately.
 
-### PUT: thiết lập trạng thái tại URI đã biết
+### PUT: setting state at a known URI
 
 ~~~http
 PUT /v1/users/usr_17/preferences HTTP/1.1
@@ -409,9 +409,9 @@ Content-Type: application/json
 }
 ~~~
 
-Ví dụ API định nghĩa `PUT` để thay thế toàn bộ biểu diễn có thể ghi của preferences. `PUT` có tính idempotent theo ngữ nghĩa: gửi lại cùng dữ liệu hướng tài nguyên về cùng trạng thái. Hợp đồng cần định nghĩa rõ trường nào có thể ghi, xử lý trường thiếu và việc tạo tài nguyên mới tại URI đích có được cho phép hay không.
+For example, the API defines `PUT` to replace the entire writable representation of preferences. `PUT` is semantically idempotent: resending the same data drives the resource to the same state. The contract must define which fields are writable, how missing fields are handled, and whether creating a new resource at the target URI is allowed.
 
-### PATCH: cập nhật một phần
+### PATCH: partial update
 
 ~~~http
 PATCH /v1/orders/ord_517 HTTP/1.1
@@ -419,15 +419,15 @@ Content-Type: application/merge-patch+json
 If-Match: "order-8"
 
 {
-  "deliveryNote":"Giao sau 17 giờ"
+  "deliveryNote":"Deliver after 5 PM"
 }
 ~~~
 
-JSON Merge Patch có quy tắc riêng đối với `null`, mảng và giá trị không có mặt; không nên coi nó giống mọi dạng PATCH. `If-Match` có thể giúp tránh ghi đè thay đổi đồng thời khi API hỗ trợ ETag; nếu phiên bản đã đổi, server có thể trả `412 Precondition Failed`.
+JSON Merge Patch has specific rules for `null`, arrays, and omitted values; do not equate it with all PATCH forms. `If-Match` helps prevent overwriting concurrent changes when the API supports ETag; if version changed, the server can return `412 Precondition Failed`.
 
-**PATCH không mặc định idempotent.** Ví dụ một patch theo kiểu “tăng số lượng thêm 1” gửi hai lần sẽ có hiệu ứng khác gửi một lần. Cần xét **định dạng patch và ngữ nghĩa nghiệp vụ thực tế**.
+**PATCH is not idempotent by default.** For example, a patch like "increment quantity by 1" sent twice produces a different effect than sent once. Evaluate **patch format and actual business semantics**.
 
-### DELETE: xóa/gỡ một tài nguyên khi được phép
+### DELETE: removing a resource when permitted
 
 ~~~http
 DELETE /v1/saved-searches/ss_91 HTTP/1.1
@@ -438,42 +438,42 @@ Authorization: Bearer <access-token>
 HTTP/1.1 204 No Content
 ~~~
 
-`DELETE` là yêu cầu gỡ liên kết của tài nguyên tại URI đích theo ngữ nghĩa HTTP; nó **không bắt buộc backend phải xóa cứng một bản ghi vật lý**. API có thể dùng xóa mềm, lưu lịch sử hoặc áp dụng quy tắc lưu trữ. Nếu một đơn hàng không được xóa vì nghĩa vụ kế toán, không nên mở `DELETE /orders/{id}` chỉ để “đủ CRUD”. Chọn thao tác nghiệp vụ như hủy đơn, đồng thời bảo toàn lịch sử theo yêu cầu.
+`DELETE` requests removing the resource's association at the target URI per HTTP semantics; it **does not compel the backend to hard-delete a physical record**. APIs can use soft deletes, retain history, or apply retention rules. If an order cannot be deleted due to accounting obligations, never expose `DELETE /orders/{id}` just to "complete CRUD." Choose business operations like order cancellation while preserving required history.
 
-### So sánh nhanh việc ghi
+### Quick write comparison
 
-| Ý định | Phương thức thường phù hợp | Cần công bố thêm |
+| Intent | Usually Suitable Method | What Else Must Be Published |
 | --- | --- | --- |
-| Tạo đơn mới, ID do server cấp | `POST /orders` | Idempotency, `Location`, kiểm tra trùng |
-| Thiết lập preference tại một URI cố định | `PUT /users/{id}/preferences` | Quy tắc thay thế, trường chỉ đọc, phiên bản |
-| Đổi ghi chú giao hàng | `PATCH /orders/{id}` | Patch format, quyền sửa, ETag, xung đột |
-| Xóa bộ lọc đã lưu | `DELETE /saved-searches/{id}` | Xóa mềm/cứng, quyền, lỗi khi không tồn tại |
-| Gửi yêu cầu hủy có vòng đời | `POST /orders/{id}/cancellations` | Trạng thái yêu cầu, retry, theo dõi |
-| Đọc trạng thái đơn | `GET /orders/{id}` | Quyền đọc, cache, ETag |
+| Create new order, server-assigned ID | `POST /orders` | Idempotency, `Location`, duplicate checks |
+| Set preferences at a fixed URI | `PUT /users/{id}/preferences` | Replacement rules, read-only fields, versioning |
+| Edit delivery note | `PATCH /orders/{id}` | Patch format, edit permissions, ETag, conflicts |
+| Delete saved filter | `DELETE /saved-searches/{id}` | Soft/hard delete, permissions, absent-resource errors |
+| Submit cancellation request with lifecycle | `POST /orders/{id}/cancellations` | Request states, retries, tracking |
+| Read order status | `GET /orders/{id}` | Read permissions, caching, ETag |
 
-Không phải REST API nào cũng bắt buộc hỗ trợ đủ cả bốn phương thức ghi. Quyền và vòng đời nghiệp vụ quyết định thao tác nào thực sự tồn tại.
+Not every REST API must support all four write methods. Permissions and business lifecycles determine which operations truly exist.
 
-## 9. GET thay đổi dữ liệu gây ra lỗi cache và prefetch như thế nào?
+## 9. How Mutating GET Causes Cache and Prefetch Bugs
 
-Các cache và nhiều thư viện dùng các quy tắc HTTP để quyết định khi nào có thể lưu, làm mới và sử dụng lại response. GET/HEAD thường là nền tảng cho các luồng đọc dữ liệu.
+Caches and many libraries rely on HTTP rules to decide when responses may be stored, refreshed, and reused. GET/HEAD are typically the foundation of data-read flows.
 
-Nếu thiết kế:
+If designed as:
 
 ~~~http
 GET /v1/inventory/reserve?sku=SKU-RED-01&quantity=1 HTTP/1.1
 ~~~
 
-và server thực sự **giữ một đơn vị tồn kho**, có thể xuất hiện các hành vi sai:
+and the server actually **reserves one unit of inventory**, broken behaviors can emerge:
 
-- Một lượt prefetch làm phát sinh giữ hàng không do người dùng quyết định.
-- Một lần GET lặp làm giữ thêm hàng.
-- Một cache phục vụ phản hồi GET cũ, trong khi client tưởng lần này đã giữ hàng mới.
-- Một hệ thống giám sát gọi endpoint để “kiểm tra hoạt động”, vô tình làm cạn tồn kho.
-- Một request được retry như tác vụ đọc nhưng lại tạo hiệu ứng ghi mới.
+- A prefetch triggers stock reservations the user never decided on.
+- A repeated GET reserves additional stock.
+- A cache serves a stale GET response while the client thinks a new reservation succeeded.
+- A monitoring system calls the endpoint as a "health check," accidentally draining inventory.
+- A request retried as a read operation creates a new write effect.
 
-Vấn đề không được giải quyết chỉ bằng `Cache-Control: no-store`. Header cache có thể hạn chế lưu response nhưng **không làm GET trở thành phương thức ghi phù hợp**, và không ngăn crawler, prefetch hoặc retry tự gọi endpoint.
+The problem is not solved merely by `Cache-Control: no-store`. Cache headers may restrict storing responses yet **do not make GET an appropriate write method**, and do not stop crawlers, prefetchers, or retries from automatically calling the endpoint.
 
-### Thiết kế lại dưới dạng tài nguyên giữ chỗ
+### Redesign as a reservation resource
 
 ~~~http
 POST /v1/inventory-reservations HTTP/1.1
@@ -500,19 +500,19 @@ Content-Type: application/json
 }
 ~~~
 
-Hợp đồng nêu rõ đây là **tài nguyên reservation có vòng đời**: tạo, hết hạn, giải phóng và đối soát. Client có URI để đọc trạng thái khi không biết request tạo có thành công không. `Idempotency-Key` chỉ có hiệu lực nếu server thực sự triển khai quy tắc lưu khóa và chống trùng.
+The contract clearly specifies this is a **reservation resource with a lifecycle**: creation, expiration, release, and reconciliation. The client gets a URI to read status when unsure whether creation succeeded. `Idempotency-Key` only works if the server actually implements key storage and duplicate prevention.
 
-Một điểm đáng chú ý là **GET đọc reservation** lại hoàn toàn hợp lý:
+Notably, **GET to read the reservation** is completely valid:
 
 ~~~http
 GET /v1/inventory-reservations/res_88 HTTP/1.1
 ~~~
 
-Điểm phân biệt không phải từ “reservation”, mà là **method và hiệu ứng yêu cầu**: đọc trạng thái hiện có khác với việc tạo một lần giữ hàng mới.
+The distinction does not come from the word "reservation," but from **the method and requested effect**: reading existing state differs from creating a new stock reservation.
 
-## 10. POST cho mọi thao tác làm phức tạp retry và chống trùng
+## 10. POST for Everything Complicates Retries and Deduplication
 
-Giả sử một hệ thống có endpoint:
+Suppose a system has an endpoint:
 
 ~~~http
 POST /v1/execute HTTP/1.1
@@ -521,7 +521,7 @@ Content-Type: application/json
 {"action":"getOrder","orderId":"ord_517"}
 ~~~
 
-và một request khác:
+and another request:
 
 ~~~http
 POST /v1/execute HTTP/1.1
@@ -530,19 +530,19 @@ Content-Type: application/json
 {"action":"capturePayment","paymentId":"pay_93"}
 ~~~
 
-Từ bên ngoài, **cả hai đều là POST**. Một proxy hoặc HTTP client tổng quát không thể dựa vào method để biết request đầu chỉ đọc còn request sau có thể trừ tiền. Nếu thiết lập “retry tất cả POST khi timeout”, request thanh toán có thể bị thực thi lặp. Nếu cấm retry mọi POST, thao tác truy vấn lại mất khả năng phục hồi thông dụng.
+From the outside, **both are POST**. A generic proxy or HTTP client cannot tell from the method that the first is read-only while the second can charge money. If configured to "retry all POSTs on timeout," payment requests may execute twice. If forbidding retries on all POSTs, query operations lose ordinary resilience.
 
-Với API tài nguyên, method không giải quyết toàn bộ nhưng tạo ra tín hiệu đúng:
+With a resource-oriented API, the method does not solve everything yet gives the right signal:
 
 ~~~text
-GET  /v1/orders/ord_517             → thao tác đọc
-POST /v1/payment-captures             → tạo lệnh/đối tượng capture
-GET  /v1/payment-captures/{captureId} → tra cứu kết quả
+GET  /v1/orders/ord_517             → read operation
+POST /v1/payment-captures             → create capture command/object
+GET  /v1/payment-captures/{captureId} → look up outcome
 ~~~
 
-Khi thanh toán bị timeout, client vẫn cần **ID giao dịch hoặc idempotency key** để đối soát. Dùng POST ở đây là đúng, nhưng **POST không có cơ chế chống trùng tự động**.
+When a payment times out, the client still needs **a transaction ID or idempotency key** to reconcile. Using POST here is right, yet **POST has no automatic deduplication**.
 
-### Kịch bản mất response sau commit
+### Scenario of response lost after commit
 
 ~~~mermaid
 sequenceDiagram
@@ -551,23 +551,23 @@ sequenceDiagram
     participant P as Payment API
     participant D as Data store
     C->>G: POST /payment-captures + Idempotency-Key
-    G->>P: Chuyển tiếp request
-    P->>D: Ghi nhận capture cap_81
-    D-->>P: Commit thành công
+    G->>P: Forward request
+    P->>D: Record capture cap_81
+    D-->>P: Commit succeeded
     Note over G: Upstream timeout
     G-->>C: 504 Gateway Timeout
-    P--xG: 201 Created đến quá muộn
-    C->>G: Retry cùng key, cùng payload
-    G->>P: Chuyển tiếp
-    P-->>G: Trả kết quả capture cap_81 đã ghi
-    G-->>C: Kết quả tương ứng
+    P--xG: 201 Created arrived too late
+    C->>G: Retry same key, same payload
+    G->>P: Forward
+    P-->>G: Return recorded capture cap_81 result
+    G-->>C: Corresponding result
 ~~~
 
-`504` **không chứng minh capture chưa được thực hiện**. Vì vậy, hợp đồng cần quy định thời hạn lưu idempotency key, phạm vi duy nhất, kết quả khi cùng key/cùng payload, lỗi khi cùng key/khác payload, và cách tra cứu giao dịch. Đây là bảo đảm ở **ứng dụng**, không phải thuộc tính mặc định của HTTP POST.
+`504` **does not prove capture never ran**. Thus the contract must specify idempotency key retention, uniqueness scope, same-key/same-payload outcomes, same-key/different-payload errors, and transaction lookup. These are **application-level** guarantees, not default properties of HTTP POST.
 
-## 11. Chọn method đúng hỗ trợ mã lỗi rõ ràng hơn
+## 11. Choosing the Right Method Supports Clearer Error Codes
 
-Một kiểu API “POST cho mọi việc” thường trả:
+A "POST for everything" API often returns:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -579,7 +579,7 @@ Content-Type: application/json
 }
 ~~~
 
-Cách này khiến client HTTP, hệ thống giám sát và cơ chế retry dễ coi request thành công dù thao tác thực tế thất bại. Nếu truy vấn đơn `ord_unknown`, hợp đồng thường rõ hơn khi dùng:
+This causes HTTP clients, monitoring, and retry mechanisms to treat requests as successful even when the actual operation failed. When querying order `ord_unknown`, the contract is usually clearer using:
 
 ~~~http
 GET /v1/orders/ord_unknown HTTP/1.1
@@ -598,30 +598,30 @@ Content-Type: application/problem+json
 }
 ~~~
 
-`application/problem+json` là một mô hình biểu diễn lỗi HTTP có cấu trúc; `code` là trường mở rộng của ứng dụng minh họa.
+`application/problem+json` is a structured HTTP error representation model; `code` is an illustrative application extension field.
 
-Các mã lỗi cần được phân biệt theo hợp đồng:
+Error codes must be distinguished per contract:
 
-| Tình huống | Mã HTTP thường phù hợp | Lưu ý |
+| Scenario | Usually Suitable HTTP Code | Notes |
 | --- | --- | --- |
-| Phương thức không được hỗ trợ tại tài nguyên | `405 Method Not Allowed` | Phản hồi `405` **phải** có `Allow` liệt kê các method được hỗ trợ theo giao thức |
-| Không có token hợp lệ | `401 Unauthorized` | Không nhầm với `403` |
-| Có token nhưng không đủ quyền trên đối tượng | `403 Forbidden` hoặc `404` theo chính sách | Không để lộ dữ liệu tenant khác |
-| URI tài nguyên không tồn tại | `404 Not Found` | Phân biệt với tập hợp rỗng |
-| Body hoặc query sai cú pháp | `400 Bad Request` | Cung cấp lỗi có cấu trúc |
-| Nội dung hợp cú pháp nhưng vi phạm quy tắc đã công bố | `422 Unprocessable Content` hoặc `400` theo quy ước | Nhất quán giữa các endpoint |
-| Xung đột trạng thái khi ghi | `409 Conflict` | Ví dụ hủy đơn đã hoàn tất |
-| `If-Match` không thỏa | `412 Precondition Failed` | Hỗ trợ optimistic concurrency khi áp dụng |
-| Vượt giới hạn | `429 Too Many Requests` | Có thể kèm `Retry-After` |
-| Hệ thống hoặc upstream tạm lỗi | `503` hoặc `502`/`504` theo nguồn lỗi | Retry an toàn, có giới hạn |
+| Method not supported on resource | `405 Method Not Allowed` | `405` responses **must** include `Allow` listing supported methods per protocol |
+| No valid token | `401 Unauthorized` | Do not confuse with `403` |
+| Valid token yet insufficient object permission | `403 Forbidden` or `404` per policy | Never leak another tenant's data |
+| Resource URI does not exist | `404 Not Found` | Distinguish from an empty collection |
+| Malformed body or query syntax | `400 Bad Request` | Provide structured error |
+| Syntactically valid content violating published rules | `422 Unprocessable Content` or `400` per convention | Consistent across endpoints |
+| Write state conflict | `409 Conflict` | E.g., cancelling a completed order |
+| `If-Match` unsatisfied | `412 Precondition Failed` | Supports optimistic concurrency where applicable |
+| Limit exceeded | `429 Too Many Requests` | May include `Retry-After` |
+| System or upstream temporarily failing | `503` or `502`/`504` by error source | Safe, bounded retries |
 
-### Ví dụ `405` minh bạch
+### Transparent `405` example
 
 ~~~http
 GET /v1/orders/ord_517/cancellations HTTP/1.1
 ~~~
 
-Nếu API chỉ cho phép tạo và không cho liệt kê qua URI đó, có thể trả:
+If the API only allows creation and disallows listing via that URI, it can return:
 
 ~~~http
 HTTP/1.1 405 Method Not Allowed
@@ -635,42 +635,42 @@ Content-Type: application/problem+json
 }
 ~~~
 
-Danh sách `Allow` phải phản ánh các phương thức thực sự được hỗ trợ. Nếu URI hỗ trợ GET, HEAD thường có ý nghĩa liên quan theo HTTP, nhưng chi tiết cần theo implementation và hợp đồng. Không nên gửi `405` khi thực ra path không tồn tại hoặc không được công bố theo chính sách API; xác thực, che giấu tài nguyên và việc công bố method cần nhất quán.
+The `Allow` list must reflect methods actually supported. If a URI supports GET, HEAD typically has related semantics per HTTP, though details follow implementation and contract. Do not send `405` when the path actually does not exist or is undisclosed by API policy; authentication, resource hiding, and method advertisement must align.
 
-## 12. Không nhầm GET với HEAD, OPTIONS và các cơ chế tự động
+## 12. Do Not Confuse GET with HEAD, OPTIONS, and Automated Mechanisms
 
-HTTP có những phương thức thường được tạo ra bởi công cụ hoặc thành phần trung gian:
+HTTP has methods often generated by tools or intermediaries:
 
-- **`HEAD`:** giống mục đích đọc của GET nhưng phản hồi không có body; hữu ích để lấy metadata.
-- **`OPTIONS`:** hỏi khả năng giao tiếp với tài nguyên, cũng được browser dùng trong nhiều tình huống CORS preflight.
-- **`GET`:** được hệ sinh thái xem là thao tác safe và có tính idempotent.
+- **`HEAD`:** same read purpose as GET yet response has no body; useful for fetching metadata.
+- **`OPTIONS`:** queries resource communication capabilities; also used by browsers in many CORS preflight situations.
+- **`GET`:** treated by the ecosystem as a safe and idempotent operation.
 
-Nếu ứng dụng đặt thay đổi nghiệp vụ trong một GET handler, việc framework “dùng chung logic” cho HEAD hoặc cache revalidation có thể tạo ra hành vi không mong muốn nếu triển khai không cẩn thận. Thông thường **HEAD không được tạo hiệu ứng ghi mà GET không được phép tạo**. Một preflight OPTIONS của browser cũng không nên kích hoạt nghiệp vụ chỉ vì nó đến cùng path.
+If an app puts business mutations inside a GET handler, frameworks "sharing logic" for HEAD or cache revalidation can produce unintended behavior if implemented carelessly. Normally **HEAD must not cause write effects that GET is forbidden from causing**. A browser OPTIONS preflight must likewise never trigger business logic just because it hits the same path.
 
-### Không dùng “GET để logout” như tác vụ có hiệu ứng nghiệp vụ
+### Do not use "GET to logout" as a side-effecting task
 
-Một link `GET /logout` thường xuất hiện ở web app cũ. Nhưng việc kết thúc phiên có tác động đến trạng thái xác thực, và truy cập liên kết qua prefetch/link preview có thể tạo hiệu ứng bất ngờ. Trong thiết kế API, có thể mô hình hóa việc thu hồi phiên qua một thao tác không safe, ví dụ `DELETE /sessions/current` khi phù hợp contract, hoặc `POST /logout` theo thiết kế web được bảo vệ CSRF đầy đủ. Đồng thời nên đảm bảo phiên bị thu hồi theo chính sách an toàn.
+A `GET /logout` link often appeared in legacy web apps. Yet ending a session alters authentication state, and visiting the link via prefetch/link preview can cause unexpected effects. In API design, model session revocation via a non-safe operation, such as `DELETE /sessions/current` when matching the contract, or `POST /logout` in web designs with full CSRF protection. Also ensure the session is revoked per security policy.
 
-## 13. Bảng sửa các mẫu API thiết kế sai thường gặp
+## 13. Table for Fixing Common Bad API Design Patterns
 
-| Thiết kế ban đầu | Lỗi chính | Thiết kế lại thường hợp lý |
+| Initial Design | Main Flaw | Usually Better Redesign |
 | --- | --- | --- |
-| `GET /deleteOrder?id=ord_517` | GET tạo hiệu ứng xóa | `DELETE /orders/ord_517` **chỉ khi nghiệp vụ cho phép xóa**; hoặc `POST /orders/ord_517/cancellations` để yêu cầu hủy |
-| `GET /sendInvoice?orderId=ord_517` | GET gửi email/chứng từ | `POST /invoice-deliveries` hoặc thao tác phát hành có trạng thái |
-| `GET /pay?amount=100000` | GET phát sinh thanh toán | `POST /payments` với nhận diện chống trùng và đối soát |
-| `GET /users/usr_17/enable` | GET đổi quyền/trạng thái | `PATCH /users/usr_17` theo quy tắc quyền, hoặc yêu cầu kích hoạt riêng |
-| `POST /getOrder` | POST dùng cho truy vấn đơn giản | `GET /orders/{orderId}` |
-| `POST /listProducts` | POST dùng cho liệt kê không phức tạp | `GET /products?limit=...&cursor=...` |
-| `POST /updatePreferences` | Không rõ thay thế hay sửa một phần | `PUT /users/{id}/preferences` hoặc `PATCH` theo schema |
-| `POST /deleteFavorite` | Thao tác xóa không biểu đạt tài nguyên | `DELETE /favorites/{favoriteId}` nếu có ID ổn định |
-| `POST /execute` + `action=createOrder` | Dispatcher che dấu tài nguyên | `POST /orders` |
-| `POST /execute` + `action=searchComplex` | Có thể hợp lý nhưng thiếu hợp đồng rõ | `POST /orders/search` có schema/giới hạn, hoặc tài nguyên `search-jobs` nếu dài |
+| `GET /deleteOrder?id=ord_517` | GET causes delete effect | `DELETE /orders/ord_517` **only if business allows deletion**; or `POST /orders/ord_517/cancellations` to request cancellation |
+| `GET /sendInvoice?orderId=ord_517` | GET sends emails/documents | `POST /invoice-deliveries` or stateful issuance operation |
+| `GET /pay?amount=100000` | GET triggers payment | `POST /payments` with deduplication and reconciliation |
+| `GET /users/usr_17/enable` | GET changes permissions/status | `PATCH /users/usr_17` per permission rules, or separate activation request |
+| `POST /getOrder` | POST used for simple lookup | `GET /orders/{orderId}` |
+| `POST /listProducts` | POST used for simple listing | `GET /products?limit=...&cursor=...` |
+| `POST /updatePreferences` | Unclear whether replace or partial update | `PUT /users/{id}/preferences` or `PATCH` per schema |
+| `POST /deleteFavorite` | Deletion does not express the resource | `DELETE /favorites/{favoriteId}` if stable ID exists |
+| `POST /execute` + `action=createOrder` | Dispatcher hides the resource | `POST /orders` |
+| `POST /execute` + `action=searchComplex` | Possibly reasonable yet lacks clear contract | `POST /orders/search` with schema/limits, or `search-jobs` resource if long |
 
-Các đường dẫn ở cột cuối là **phương án thiết kế**, không phải quy tắc áp dụng máy móc. Một API có thể có chính sách khác về hủy, xóa mềm, tác vụ bất đồng bộ, quyền và định danh tài nguyên.
+Paths in the right column are **design options**, not mechanical rules. An API may have different policies for cancellations, soft deletes, async jobs, permissions, and resource identifiers.
 
-### Quy tắc nhất quán khi đặt tên
+### Consistent naming rules
 
-Nên đặt **danh từ cho tài nguyên** và dùng method để mô tả thao tác:
+Use **nouns for resources** and let the method describe the operation:
 
 ~~~text
 GET    /v1/orders/{orderId}
@@ -681,11 +681,11 @@ GET    /v1/cancellation-requests/{requestId}
 POST   /v1/cancellation-requests
 ~~~
 
-Dùng động từ trong URI không tự làm API sai, nhưng endpoint kiểu `GET /doSomething` có rủi ro đặc biệt nếu tác vụ không safe. Điều cần kiểm chứng là **ngữ nghĩa thực tế mà HTTP method truyền tải**.
+Using verbs in URIs does not automatically make an API wrong, yet endpoints like `GET /doSomething` carry special risk if the task is unsafe. What must be verified is **the actual semantics conveyed by the HTTP method**.
 
-## 14. Lựa chọn method còn liên quan đến cache và phiên bản
+## 14. Method Choice Also Affects Caching and Versioning
 
-Một API dùng GET đúng ngữ nghĩa có thể dùng những cơ chế HTTP để tối ưu đọc:
+An API using GET with proper semantics can use HTTP mechanisms to optimize reads:
 
 ~~~http
 GET /v1/products/sku_17 HTTP/1.1
@@ -693,7 +693,7 @@ Accept: application/json
 If-None-Match: "product-7"
 ~~~
 
-Nếu biểu diễn chưa đổi và các điều kiện thích hợp:
+If the representation has not changed and conditions hold:
 
 ~~~http
 HTTP/1.1 304 Not Modified
@@ -701,140 +701,140 @@ ETag: "product-7"
 Cache-Control: private, max-age=60
 ~~~
 
-`304` không có body; client dùng bản biểu diễn đã lưu phù hợp. `ETag` và conditional request có thể giảm băng thông, nhưng chính sách cache phải được thiết kế theo dữ liệu và quyền truy cập. Không tùy tiện áp dụng cache chia sẻ cho thông tin đơn hàng/thanh toán theo tenant.
+`304` has no body; the client uses its valid stored representation. `ETag` and conditional requests reduce bandwidth, yet cache policies must fit data sensitivity and access control. Never arbitrarily apply shared caching to per-tenant order/payment details.
 
-Dùng `POST /execute` cho thao tác đọc khiến cơ chế conditional GET thông thường khó áp dụng một cách tự nhiên. Nếu hệ thống thực sự cần tốc độ và khả năng cache cho truy vấn thường xuyên, nên đánh giá lại mô hình tài nguyên và cách truy cập.
+Using `POST /execute` for reads makes standard conditional GET hard to apply naturally. If a system genuinely needs speed and caching for frequent queries, re-evaluate the resource model and access pattern.
 
-### Phương thức và tương thích client cũ
+### Methods and legacy client compatibility
 
-Khi chuyển API cũ từ `POST /getOrder` sang `GET /orders/{id}`, **không được giả định client đối tác sẽ tự đổi method**. Đây là một thay đổi hợp đồng có thể phá tương thích. Cần kế hoạch:
+When migrating an old API from `POST /getOrder` to `GET /orders/{id}`, **never assume partner clients will switch methods automatically**. This is a potentially breaking contract change. Plan:
 
-1. Công bố endpoint mới cùng định nghĩa schema, lỗi, bảo mật và cache.
-2. Đảm bảo endpoint mới trả cùng đối tượng nghiệp vụ/ID chuẩn.
-3. Cho phép một giai đoạn chạy song song nếu cần và được phép.
-4. Đo lượng client còn dùng endpoint cũ, thông báo deprecation và thời hạn ngừng.
-5. Kiểm thử redirect/alias cẩn thận vì không phải mọi chuyển đổi từ POST sang GET đều có thể thực hiện bằng redirect tùy ý.
-6. Chỉ ngừng endpoint cũ khi các hợp đồng và bên tích hợp đã có kế hoạch chuyển đổi.
+1. Publish the new endpoint with schema, error, security, and cache definitions.
+2. Ensure the new endpoint returns the same business objects/canonical IDs.
+3. Allow a parallel-run period if needed and permitted.
+4. Measure clients still calling the old endpoint; announce deprecation and sunset dates.
+5. Test redirects/aliases carefully, as not every POST-to-GET conversion works via arbitrary redirects.
+6. Retire the old endpoint only once contracts and integrators have migration plans.
 
-Mục tiêu là cải thiện HTTP semantics **mà không tạo sự cố diện rộng cho client đang hoạt động**.
+The goal is improving HTTP semantics **without causing widespread outages for live clients**.
 
-## 15. Cách đánh giá một endpoint có đang dùng đúng method hay không
+## 15. How to Evaluate Whether an Endpoint Uses the Right Method
 
-Có thể dùng quy trình quyết định:
+A decision flow can be used:
 
 ~~~mermaid
 flowchart TD
-    A["Một nhu cầu tích hợp"] --> B{"Client chỉ cần đọc dữ liệu<br/>và không yêu cầu tác động nghiệp vụ?"}
-    B -->|"Có"| C["GET; HEAD nếu chỉ cần metadata"]
-    B -->|"Không"| D{"Client muốn tạo yêu cầu/tài nguyên<br/>trong tập hợp?"}
-    D -->|"Có"| E["POST lên tập hợp"]
-    D -->|"Không"| F{"Client đặt/thay thế<br/>toàn bộ trạng thái tại URI biết trước?"}
-    F -->|"Có"| G["PUT theo hợp đồng"]
-    F -->|"Không"| H{"Client cập nhật<br/>một phần tài nguyên?"}
-    H -->|"Có"| I["PATCH với patch format rõ"]
-    H -->|"Không"| J{"Client yêu cầu gỡ tài nguyên?"}
-    J -->|"Có"| K["DELETE nếu nghiệp vụ cho phép"]
-    J -->|"Không"| L["Xem lại mô hình lệnh, tác vụ<br/>hoặc tài nguyên nghiệp vụ; có thể dùng POST"]
+    A["An integration need"] --> B{"Does client only need to read data<br/>and request no business effects?"}
+    B -->|"Yes"| C["GET; HEAD if only metadata needed"]
+    B -->|"No"| D{"Does client want to create a request/resource<br/>in a collection?"}
+    D -->|"Yes"| E["POST to collection"]
+    D -->|"No"| F{"Does client set/replace<br/>full state at a known URI?"}
+    F -->|"Yes"| G["PUT per contract"]
+    F -->|"No"| H{"Does client update<br/>part of a resource?"}
+    H -->|"Yes"| I["PATCH with clear patch format"]
+    H -->|"No"| J{"Does client request removing a resource?"}
+    J -->|"Yes"| K["DELETE if business permits"]
+    J -->|"No"| L["Review command, job,<br/>or business resource model; may use POST"]
 ~~~
 
-Đây là **quy trình gợi ý**, không phải bộ quy tắc quyết định tự động. Ví dụ server cho phép tạo tại URI do client chọn thì `PUT` có thể phù hợp; tác vụ chỉ đọc với bộ lọc rất phức tạp đôi khi vẫn dùng `POST`; hành động hủy có quy trình phê duyệt nên mô hình hóa thành tài nguyên yêu cầu thay vì xóa trực tiếp.
+This is a **suggested flow**, not an automatic decision rulebook. For example, if the server allows creation at a client-chosen URI, `PUT` can fit; a read-only task with massive filters still sometimes uses `POST`; a cancellation with an approval workflow should be modeled as a request resource rather than direct deletion.
 
-Trước khi công bố method, hãy trả lời lần lượt:
+Before publishing a method, answer in order:
 
-1. **Ý định nghiệp vụ có thay đổi dữ liệu không?** Nếu có, loại trừ GET/HEAD.
-2. **Có một tài nguyên được nhận diện hay một yêu cầu có vòng đời riêng không?** Nếu có, mô hình hóa ID và URI ổn định.
-3. **Nếu gửi lặp, hiệu ứng có bị nhân lên không?** Phân tích idempotency và nhu cầu idempotency key.
-4. **Nếu mất response sau khi server commit thì sao?** Cần endpoint tra cứu hoặc đối soát.
-5. **Cache/prefetch có thể tạo side effect không?** Endpoint đọc phải thực sự safe.
-6. **Khách hàng có thể dùng thư viện HTTP chuẩn và SDK phổ biến không?** Cân nhắc khả năng tương tác qua proxy/gateway.
-7. **Mã lỗi có phân biệt sai yêu cầu, thiếu quyền, xung đột và lỗi tạm thời không?**
-8. **Những client cũ có bị phá hợp đồng nếu đổi method/URI không?**
+1. **Does the business intent modify data?** If yes, exclude GET/HEAD.
+2. **Is there an identifiable resource or a request with its own lifecycle?** If yes, model stable IDs and URIs.
+3. **If resent, do effects multiply?** Analyze idempotency and idempotency-key needs.
+4. **What if the response is lost after server commit?** Need a lookup or reconciliation endpoint.
+5. **Can cache/prefetch trigger side effects?** Read endpoints must truly be safe.
+6. **Can consumers use standard HTTP libraries and common SDKs?** Consider interoperability through proxies/gateways.
+7. **Do error codes distinguish bad input, lack of permission, conflict, and transient failures?**
+8. **Will existing clients break contracts if methods/URIs change?**
 
-## 16. Kiểm thử phương thức HTTP và chống hiệu ứng ngoài ý muốn
+## 16. Testing HTTP Methods and Preventing Unintended Effects
 
-Một bài test chỉ xác nhận “endpoint trả `200`” là chưa đủ. Đặc biệt với thao tác ghi nhạy cảm, phải kiểm tra **trạng thái trước/sau request** và **số lần thực thi hiệu ứng nghiệp vụ**.
+A test confirming only "endpoint returns `200`" is insufficient. Especially for sensitive write operations, check **pre/post-request state** and **execution count of business effects**.
 
-| Kịch bản kiểm thử | Hành động | Kỳ vọng |
+| Test Scenario | Action | Expectation |
 | --- | --- | --- |
-| GET tài nguyên nhiều lần | Gửi cùng GET 5 lần | Không tạo thay đổi nghiệp vụ do client yêu cầu |
-| Prefetch/link preview | Một hệ thống thứ ba truy cập URL đọc | Không hủy, gửi email, trừ tiền hoặc tạo giao dịch |
-| HEAD tài nguyên | Gửi HEAD phù hợp | Không có response body, không thay đổi nghiệp vụ |
-| GET với `?delete=true` | Gọi vào endpoint đọc | Không được dùng query để kích hoạt hành động ghi |
-| POST tạo mới sau timeout | Server commit rồi client mất response | Retry cùng idempotency key không tạo tài nguyên trùng theo hợp đồng |
-| PUT cùng biểu diễn | Gửi cùng PUT nhiều lần | Trạng thái mục tiêu ổn định |
-| PATCH dạng tăng số lượng | Gửi lặp request | Đánh giá rõ tính không idempotent và cơ chế bảo vệ |
-| DELETE gửi lặp | Gửi DELETE hai lần | Không tạo tác động xóa thêm; response có thể khác |
-| Unsupported method | Gửi method không hỗ trợ | `405` và `Allow` phù hợp khi tài nguyên tồn tại theo chính sách |
-| Gateway retry | Cho upstream timeout ở attempt đầu | Không nhân đôi thanh toán/đơn hàng |
-| Auth và tenant | Dùng token không đủ quyền | Không tác động lên tài nguyên người khác |
-| Cache validation | Gửi `If-None-Match` vào GET | `304`/`200` nhất quán, không side effect |
-| Browser CORS | Browser gửi OPTIONS preflight | Không kích hoạt nghiệp vụ, cấu hình CORS chính xác |
+| GET resource multiple times | Send identical GET 5 times | Causes zero client-requested business changes |
+| Prefetch/link preview | Third-party system visits read URL | Does not cancel, email, charge, or create transactions |
+| HEAD resource | Send appropriate HEAD | No response body, no business change |
+| GET with `?delete=true` | Call read endpoint | Query must not trigger write action |
+| POST create after timeout | Server commits yet client loses response | Retry with same idempotency key creates no duplicate resource per contract |
+| PUT same representation | Send identical PUT multiple times | Target state remains stable |
+| Increment-style PATCH | Repeat request | Clearly evaluate non-idempotency and safeguards |
+| Repeated DELETE | Send DELETE twice | Creates no extra deletion effect; response may differ |
+| Unsupported method | Send unsupported method | Appropriate `405` and `Allow` when resource exists per policy |
+| Gateway retry | Simulate upstream timeout on first attempt | Does not double-charge/duplicate orders |
+| Auth and tenant | Use token lacking permission | Never affects another user's resource |
+| Cache validation | Send `If-None-Match` on GET | Consistent `304`/`200`, no side effects |
+| Browser CORS | Browser sends OPTIONS preflight | Triggers no business logic; accurate CORS config |
 
-Nên triển khai kiểm thử end-to-end qua gateway/proxy thực tế, vì chỉ kiểm tra handler không phát hiện được cấu hình retry, cache hoặc request rewrite ở tầng trung gian.
+Run end-to-end tests through actual gateways/proxies, because handler-only unit tests miss retry, cache, or request-rewrite configs in intermediary layers.
 
-### Phân biệt retry “đúng request” và retry “ý định mới”
+### Distinguishing retrying "the same request" from retrying "a new intent"
 
-Hai request có body giống nhau **không nhất thiết là một ý định nghiệp vụ**. Ví dụ khách thật sự muốn đặt hai đơn hàng cùng sản phẩm, chúng có thể có body giống hệt nhưng cần hai đơn. Idempotency key giúp phân biệt **retry của cùng một ý định** với **một ý định tạo mới**, nếu được cấp và quản lý đúng.
+Two requests with identical bodies are **not necessarily one business intent**. For example, a customer genuinely wanting to place two separate orders for the same product sends identical bodies yet needs two orders. An idempotency key distinguishes **a retry of the same intent** from **a new creation intent**, when issued and managed properly.
 
-Ngược lại, cùng idempotency key nhưng body khác nên được xử lý như **lỗi không nhất quán** theo hợp đồng, không im lặng lấy dữ liệu của lần cũ hoặc tạo giao dịch khác.
+Conversely, the same idempotency key with a different body must be handled as an **inconsistency error** per contract, never silently reusing the prior call's data or creating another transaction.
 
-## 17. Những câu hỏi tự luyện
+## 17. Practice Questions
 
-**Tình huống A — liên kết kích hoạt hành động**
+**Scenario A — Action-triggering link**
 
-Một email thông báo có liên kết `GET /v1/orders/ord_517/approve`. Hệ thống xem trước link truy cập URL và đơn hàng được duyệt trước khi nhân viên đọc email. Sai ở đâu?
+A notification email contains `GET /v1/orders/ord_517/approve`. A link-preview system fetches the URL and the order gets approved before staff even read the email. What went wrong?
 
-**Gợi ý:** Endpoint đã dùng GET cho hành động không safe. Hãy tách bước đọc/xem trước với request xác nhận có chủ đích bằng phương thức ghi, kiểm tra quyền, chống CSRF nếu dùng cookie và ghi nhận idempotency theo nghiệp vụ.
+**Hint:** The endpoint used GET for an unsafe action. Separate the read/preview step from an intentional confirmation request using a write method, check permissions, defend against CSRF if using cookies, and enforce business idempotency.
 
-**Tình huống B — không phải cứ thay GET bằng POST là xong**
+**Scenario B — Merely swapping GET for POST is not enough**
 
-Hệ thống sửa endpoint xóa đơn từ `GET /deleteOrder?id=...` thành `POST /deleteOrder`. Vậy thiết kế đã hoàn hảo chưa?
+A system changes an order-deletion endpoint from `GET /deleteOrder?id=...` to `POST /deleteOrder`. Is the design now ideal?
 
-**Gợi ý:** Ít nhất đã tránh một vi phạm GET safety. Nhưng còn phải làm rõ **xóa hay hủy**, trạng thái đơn nào cho phép, quyền, kết quả khi gửi lặp, URL/ID để đối soát và có nên dùng `DELETE /orders/{id}` hoặc tài nguyên yêu cầu hủy không.
+**Hint:** At least it avoids a GET safety violation. Yet it still must clarify **delete vs. cancel**, allowed order states, permissions, repeated-submission outcomes, URL/ID for reconciliation, and whether `DELETE /orders/{id}` or a cancellation request resource should be used.
 
-**Tình huống C — POST để đọc thông tin**
+**Scenario C — POST to read data**
 
-Một API cho tra cứu đơn bằng `POST /execute` với `{"action":"getOrder","id":"ord_517"}`. Tác hại đáng cân nhắc là gì?
+An API handles order lookups via `POST /execute` with `{"action":"getOrder","id":"ord_517"}`. What drawbacks are worth considering?
 
-**Gợi ý:** Khó dùng conditional GET và cache tự nhiên, proxy không thể phân loại thao tác đọc dựa vào method, telemetry theo route bị gộp và chính sách retry trở nên tùy biến. Một `GET /orders/{id}` thường đơn giản hơn.
+**Hint:** Hard to leverage conditional GET and natural caching, proxies cannot classify reads by method, route telemetry gets lumped together, and retry policies become bespoke. A `GET /orders/{id}` is usually simpler.
 
-**Tình huống D — POST có nhất thiết không được retry?**
+**Scenario D — Must POST never be retried?**
 
-Client gửi `POST /payments`, server đã trừ tiền nhưng response bị mất. API có idempotency key ổn định, lưu kết quả cùng key và có endpoint đối soát. Có thể gửi lại không?
+A client sends `POST /payments`; the server charges money yet the response is lost. The API has a stable idempotency key, stores outcomes by key, and has a reconciliation endpoint. Can it be resent?
 
-**Gợi ý:** Có thể retry **cùng key, cùng payload** theo quy tắc đã công bố, trong giới hạn thời gian và chính sách lỗi. POST không mặc định idempotent, nhưng API có thể thiết kế cơ chế làm retry an toàn.
+**Hint:** It can retry **same key, same payload** per published rules, within time windows and error policies. POST is not idempotent by default, yet APIs can design mechanisms making retries safe.
 
-**Tình huống E — DELETE idempotent nhưng lần hai trả 404**
+**Scenario E — Idempotent DELETE yet second call returns 404**
 
-Client xóa `/saved-searches/ss_91`, lần đầu nhận `204`, lần hai nhận `404`. Có phải server vi phạm idempotency không?
+A client deletes `/saved-searches/ss_91`, receiving `204` first and `404` second. Did the server violate idempotency?
 
-**Gợi ý:** Không nhất thiết. Tính idempotent xét hiệu ứng dự kiến trên trạng thái tài nguyên, không yêu cầu response code giống nhau.
+**Hint:** Not necessarily. Idempotency evaluates intended effect on resource state, not requiring identical response codes.
 
-**Tình huống F — tìm kiếm rất phức tạp**
+**Scenario F — Very complex search**
 
-Một client cần tìm hàng triệu giao dịch theo cây điều kiện dài hàng chục KB. GET với query dài không thực tế. Có bắt buộc ép sang GET để “đúng REST” không?
+A client needs to search millions of transactions with a condition tree tens of KB long. GET with long query strings is impractical. Must it be forced into GET to be "proper REST"?
 
-**Gợi ý:** Không. POST cho một operation tìm kiếm được định nghĩa rõ hoặc tạo tài nguyên tác vụ tìm kiếm có thể phù hợp. Hợp đồng cần nêu ngữ nghĩa chỉ đọc ở mức nghiệp vụ, giới hạn, phân trang, timeout, retry và sự đánh đổi về cache HTTP.
+**Hint:** No. POST for a well-defined search operation or creating a search-job resource can be appropriate. The contract needs to state business-level read-only semantics, limits, pagination, timeouts, retries, and HTTP caching trade-offs.
 
-## 18. Checklist đánh giá API trước khi triển khai
+## 18. Pre-Deployment API Review Checklist
 
-- [ ] Không có `GET`/`HEAD` nào cố tình tạo, sửa, xóa, thanh toán, cấp quyền hoặc gửi lệnh nghiệp vụ.
-- [ ] Endpoint đọc có đường dẫn/tài nguyên rõ và dùng `GET` khi phù hợp; không dồn mọi truy vấn đơn giản vào `POST /execute`.
-- [ ] Phân biệt **safe** và **idempotent**; không đồng nhất “response giống nhau” với tính idempotent.
-- [ ] `POST` được dùng có chủ đích cho tạo tài nguyên, tác vụ/lệnh hoặc truy vấn phức tạp khi có lý do.
-- [ ] `PUT`/`PATCH`/`DELETE` được lựa chọn theo ngữ nghĩa cập nhật và vòng đời nghiệp vụ, không chỉ theo tên endpoint.
-- [ ] Có phân quyền theo tài nguyên, tenant và thao tác; không dựa vào việc người gọi biết URL.
-- [ ] Có chống CSRF phù hợp nếu dùng cookie cho thao tác ghi; không coi đổi method là biện pháp duy nhất.
-- [ ] POST tạo dữ liệu hoặc thao tác nhạy cảm có cơ chế chống trùng/đối soát khi timeout.
-- [ ] Retry ở client/gateway/mesh có giới hạn và không tự nhân đôi hiệu ứng nghiệp vụ.
-- [ ] Response có status code, `Location`, ETag và schema lỗi đúng theo hành vi đã công bố.
-- [ ] Method không hỗ trợ được xử lý đúng, bao gồm `405`/`Allow` khi phù hợp.
-- [ ] Cache/prefetch/conditional request không kích hoạt thay đổi dữ liệu ngoài ý muốn.
-- [ ] Có kế hoạch phiên bản và chuyển đổi khi sửa các endpoint method sai đã được client sử dụng.
-- [ ] Đã kiểm thử lặp request, mất response sau commit, cache/proxy retry và quyền truy cập khác tenant.
+- [ ] No `GET`/`HEAD` intentionally creates, edits, deletes, charges, grants permissions, or sends business commands.
+- [ ] Read endpoints have clear resource paths and use `GET` where suitable; simple queries are not dumped into `POST /execute`.
+- [ ] Distinguished **safe** and **idempotent**; did not equate "identical responses" with idempotency.
+- [ ] `POST` is used intentionally for creating resources, jobs/commands, or complex queries with clear justification.
+- [ ] `PUT`/`PATCH`/`DELETE` are chosen by update semantics and business lifecycle, not just endpoint names.
+- [ ] Authorization is enforced per resource, tenant, and operation; never relying on the caller knowing the URL.
+- [ ] Proper CSRF defense exists if cookies are used for writes; changing methods is not treated as the sole safeguard.
+- [ ] Data-creating POSTs or sensitive actions have deduplication/reconciliation on timeout.
+- [ ] Retries across client/gateway/mesh are bounded and do not multiply business effects.
+- [ ] Responses have status codes, `Location`, ETags, and error schemas matching published behavior.
+- [ ] Unsupported methods are handled properly, including `405`/`Allow` where appropriate.
+- [ ] Cache/prefetch/conditional requests never trigger unintended data modifications.
+- [ ] Versioning and migration plans exist when fixing mis-methoded endpoints already used by clients.
+- [ ] Tested repeated requests, post-commit lost responses, cache/proxy retries, and cross-tenant access permissions.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`GET` là lời hứa đọc an toàn, không phải một cách tiện lợi để chạy lệnh.** Một GET cố tình thay đổi nghiệp vụ có thể bị gọi bởi crawler, prefetch, cache validation, monitoring hoặc retry mà không có ý định hành động của người dùng. **`POST` cho mọi thao tác cũng làm mất thông tin ngữ nghĩa quan trọng**: client, proxy và công cụ HTTP khó biết đâu là đọc, đâu là ghi, có thể retry thế nào và cache ở đâu.
+**`GET` is a safe-read promise, not a convenient way to run commands.** A GET that intentionally alters business state can be invoked by crawlers, prefetchers, cache validation, monitoring, or retries without user intent to act. **`POST` for everything also throws away vital semantic signals**: clients, proxies, and HTTP tools struggle to know which calls are reads, which are writes, how to retry, and what to cache.
 
-Thiết kế API tích hợp bền vững bắt đầu bằng **tài nguyên và ý định nghiệp vụ**, sau đó chọn **GET/HEAD cho đọc**, **POST cho tạo/yêu cầu xử lý khi phù hợp**, **PUT/PATCH cho cập nhật** và **DELETE cho gỡ tài nguyên được phép**. Khi bổ sung idempotency, phân quyền, mã lỗi, cache và cơ chế đối soát sau timeout, HTTP method thực sự trở thành một phần hữu ích của hợp đồng giao tiếp giữa các hệ thống.
+Resilient integration API design starts with **resources and business intent**, then chooses **GET/HEAD for reads**, **POST for creation/processing requests where appropriate**, **PUT/PATCH for updates**, and **DELETE for removing permitted resources**. When complemented by idempotency, authorization, error codes, caching, and post-timeout reconciliation, HTTP methods truly become a useful part of the communication contract between systems.

@@ -1,12 +1,12 @@
-# Quy tắc trích dẫn tên bảng hoặc cột theo hệ quản trị
+# Table and Column Quoting Rules by Database Engine
 
-Tên bảng, cột, schema và alias là identifier của SQL. Khi tên trùng từ khóa, có ký tự đặc biệt hoặc được tạo với quy tắc hoa thường đặc biệt, SQL cần dùng dấu trích dẫn identifier đúng với hệ quản trị.
+Table names, column names, schemas, and aliases are SQL identifiers. When a name collides with a keyword, contains special characters, or was created with special casing rules, SQL must use identifier quoting appropriate for the database management system.
 
-Trong MyBatis, điều này vẫn là trách nhiệm của SQL được khai báo trong mapper. `#{...}` bind giá trị dữ liệu, không thay thế tên bảng/cột. Một cách quote đúng cho PostgreSQL có thể mang ý nghĩa khác trong MySQL hoặc phụ thuộc thiết lập phiên làm việc ở SQL Server.
+In MyBatis, this remains the responsibility of the SQL declared in the mapper. `#{...}` binds data values, not table/column names. Quoting that works in PostgreSQL can mean something else in MySQL or depend on session settings in SQL Server.
 
-## 1. Identifier khác giá trị chuỗi
+## 1. Identifiers Differ from String Literals
 
-So sánh:
+Compare:
 
 ```sql
 SELECT name
@@ -14,12 +14,12 @@ FROM product
 WHERE status = 'PAID';
 ```
 
-Ở đây:
+Here:
 
-- `name`, `product`, `status` là identifier.
-- `'PAID'` là literal chuỗi.
+- `name`, `product`, `status` are identifiers.
+- `'PAID'` is a string literal.
 
-Trong mapper, giá trị động nên được bind:
+In a mapper, dynamic values should be bound:
 
 ```sql
 SELECT name
@@ -27,29 +27,29 @@ FROM product
 WHERE status = #{status};
 ```
 
-Dấu nháy đơn không phải cách quote tên cột thông thường:
+Single quotes are not standard column-name quoting:
 
 ```sql
 SELECT 'name'
 FROM product;
 ```
 
-Truy vấn này trả một giá trị chuỗi `name` cho các hàng, không đọc cột `name`. Nó có thể chạy mà không báo lỗi, nên kiểm thử chỉ xác nhận SQL không lỗi sẽ bỏ sót vấn đề.
+This query returns a string value `name` for every row rather than reading the `name` column. It can execute without errors, so tests that only check SQL runs without failure will miss the bug.
 
-## 2. Bảng quy tắc thông dụng
+## 2. Common Rules Table
 
-| Hệ quản trị | Dấu quote identifier thường dùng | Điểm cần chú ý |
+| Database Engine | Typical Identifier Quoting | Points to Note |
 |---|---|---|
-| PostgreSQL | Dấu nháy kép: `"name"` | Tên không quote được chuẩn hóa về chữ thường; tên quote giữ cách viết |
-| MySQL | Backtick | Dấu nháy kép mang nghĩa identifier khi bật chế độ `ANSI_QUOTES`; không mặc định giống PostgreSQL |
-| SQL Server | Ngoặc vuông hoặc nháy kép | Nháy kép phụ thuộc `QUOTED_IDENTIFIER`; tính phân biệt hoa thường còn liên quan collation |
-| Oracle | Dấu nháy kép: `"name"` | Tên không quote được chuẩn hóa theo quy tắc chữ hoa; tên quote cần được tham chiếu đúng |
+| PostgreSQL | Double quotes: `"name"` | Unquoted names fold to lowercase; quoted names preserve exact casing |
+| MySQL | Backticks | Double quotes mean identifiers only when `ANSI_QUOTES` mode is enabled; not identical to PostgreSQL by default |
+| SQL Server | Square brackets or double quotes | Double quotes depend on `QUOTED_IDENTIFIER`; case sensitivity also depends on collation |
+| Oracle | Double quotes: `"name"` | Unquoted names fold according to uppercase rules; quoted names must be referenced accurately |
 
-Các hệ quản trị còn có khác biệt theo cấu hình, phiên bản, loại đối tượng và driver. Quy tắc cần được xác minh theo môi trường mà ứng dụng hỗ trợ, đặc biệt khi dự án tạo schema ở một môi trường rồi triển khai sang môi trường khác.
+Database engines also differ by configuration, version, object kind, and driver. Rules must be verified in the environments the application supports, especially when a project creates a schema in one environment and deploys to another.
 
-## 3. PostgreSQL: tên không quote và tên quote có thể khác nhau
+## 3. PostgreSQL: Unquoted and Quoted Names Can Differ
 
-Ví dụ tạo bảng không quote:
+Example unquoted table creation:
 
 ```sql
 CREATE TABLE Product (
@@ -58,9 +58,9 @@ CREATE TABLE Product (
 );
 ```
 
-Trong PostgreSQL, các tên không quote được chuẩn hóa về chữ thường. Các tham chiếu không quote phù hợp vẫn tìm tới đối tượng theo quy tắc đó.
+In PostgreSQL, unquoted names are folded to lowercase. Matching unquoted references still resolve to the object under that rule.
 
-Nếu tạo bảng bằng quote:
+If the table is created with quotes:
 
 ```sql
 CREATE TABLE "Product" (
@@ -69,66 +69,66 @@ CREATE TABLE "Product" (
 );
 ```
 
-thì cách viết đã quote là một phần định danh. Truy vấn cần tương ứng:
+then the quoted casing becomes part of the identifier. Queries must match:
 
 ```sql
 SELECT "Id", "DisplayName"
 FROM "Product";
 ```
 
-`FROM product` và `FROM "Product"` không mặc định cùng trỏ tới một bảng. Thêm dấu quote vào SQL có thể đổi đối tượng được tham chiếu, không chỉ làm câu SQL “chặt chẽ hơn”.
+`FROM product` and `FROM "Product"` do not default to pointing to the same table. Adding quotes in SQL can change which object is referenced, rather than merely making SQL "stricter."
 
-Với dự án mới, một quy ước như `product`, `display_name` không quote thường dễ dùng hơn việc tạo tên pha hoa-thường phải quote ở mọi nơi.
+For new projects, an unquoted convention like `product` and `display_name` is usually easier to work with than creating mixed-case names that must be quoted everywhere.
 
-## 4. MySQL: dùng backtick và kiểm tra SQL mode
+## 4. MySQL: Use Backticks and Check SQL Mode
 
-Cú pháp thông dụng:
+Common syntax:
 
 ```sql
 SELECT `Id`, `User`
 FROM `Order`;
 ```
 
-Backtick dùng cho identifier. Dấu nháy đơn vẫn dành cho literal giá trị.
+Backticks are for identifiers. Single quotes remain for value literals.
 
-Khi không bật `ANSI_QUOTES`, dấu nháy kép có thể mang nghĩa chuỗi trong các vị trí cho phép chuỗi. Vì vậy, một biểu thức như:
+When `ANSI_QUOTES` is off, double quotes can mean string literals wherever strings are allowed. Thus, an expression like:
 
 ```sql
 SELECT "Id"
 FROM `Order`;
 ```
 
-có thể trả literal `Id`, thay vì đọc cột như người quen PostgreSQL kỳ vọng.
+can return the literal `Id`, instead of reading the column as someone used to PostgreSQL might expect.
 
-Nếu dự án bật `ANSI_QUOTES`, nháy kép được xử lý theo quy tắc identifier tương ứng. Không thay đổi SQL mode mà không xét những câu SQL khác đang dùng nháy kép để biểu đạt chuỗi. Bind giá trị bằng `#{...}` giúp tránh phụ thuộc không cần thiết vào cách viết literal.
+If the project enables `ANSI_QUOTES`, double quotes are handled according to the corresponding identifier rules. Do not change SQL mode without reviewing other SQL queries that use double quotes to express string literals. Binding values with `#{...}` helps avoid unnecessary dependence on literal quoting style.
 
-Tính phân biệt hoa thường của tên bảng MySQL còn chịu ảnh hưởng môi trường và cấu hình như `lower_case_table_names`. Không lấy việc một tên khác hoa thường vẫn chạy trên máy phát triển làm bảo đảm nó sẽ chạy giống trên mọi máy chủ.
+Case sensitivity of MySQL table names is also affected by the environment and settings such as `lower_case_table_names`. Do not take the fact that a differently cased name runs on a development machine as proof it will behave identically on every server.
 
-## 5. SQL Server: ngoặc vuông và QUOTED_IDENTIFIER
+## 5. SQL Server: Square Brackets and QUOTED_IDENTIFIER
 
-Dạng ngoặc vuông:
+Square-bracket form:
 
 ```sql
 SELECT [Id], [User]
 FROM [Order];
 ```
 
-Dạng nháy kép có thể dùng khi thiết lập `QUOTED_IDENTIFIER` phù hợp:
+Double-quoted form can be used when `QUOTED_IDENTIFIER` is set appropriately:
 
 ```sql
 SELECT "Id", "User"
 FROM "Order";
 ```
 
-Ngoặc vuông là lựa chọn phổ biến cho SQL Server và không phụ thuộc vào việc dùng nháy kép theo cùng cách đó.
+Square brackets are the common choice for SQL Server and do not depend on double-quote handling in the same way.
 
-Tuy nhiên, quote không tự làm mọi tên trở nên phân biệt hoa thường như mô hình của PostgreSQL. Collation và quy tắc của hệ quản trị vẫn ảnh hưởng việc so sánh identifier.
+However, quoting does not automatically make all names case-sensitive like PostgreSQL's model. Collation and engine rules still govern identifier comparison.
 
-Không suy ra rằng `[Customer]` và `[customer]` luôn là hai bảng khác nhau chỉ vì dấu quote đã giữ cách viết trong văn bản SQL.
+Do not deduce that `[Customer]` and `[customer]` are always two distinct tables simply because quoting preserves casing in SQL text.
 
-## 6. Oracle: tên không quote thường dùng quy tắc chữ hoa
+## 6. Oracle: Unquoted Names Typically Follow Uppercase Rules
 
-Ví dụ tạo không quote:
+Unquoted creation example:
 
 ```sql
 CREATE TABLE product (
@@ -137,9 +137,9 @@ CREATE TABLE product (
 );
 ```
 
-Oracle áp dụng quy tắc chuẩn hóa tên không quote. Tham chiếu không quote tương ứng vẫn hoạt động theo quy tắc này.
+Oracle applies normalization rules to unquoted names. Matching unquoted references continue to work under this rule.
 
-Nếu cố ý tạo tên quote chữ thường hoặc pha hoa-thường:
+If you intentionally create a quoted lowercase or mixed-case name:
 
 ```sql
 CREATE TABLE "Product" (
@@ -148,18 +148,18 @@ CREATE TABLE "Product" (
 );
 ```
 
-thì truy vấn phải dùng tên quote đúng:
+then queries must use the exact quoted name:
 
 ```sql
 SELECT "Id", "DisplayName"
 FROM "Product";
 ```
 
-Một SQL quote tên chữ thường không tự tương đương với DDL không quote trước đó. Khi chuyển một schema sang Oracle, cần kiểm tra cách migration thực sự tạo đối tượng, không chỉ chuyển dấu quote trong mapper.
+SQL quoting a lowercase name is not automatically equivalent to prior unquoted DDL. When migrating a schema to Oracle, verify how migrations actually create objects, not just quote delimiters in mappers.
 
-## 7. Quote từng thành phần của tên đầy đủ
+## 7. Quote Each Component of a Qualified Name
 
-Tên có schema gồm nhiều identifier:
+Schema-qualified names consist of multiple identifiers:
 
 ```sql
 -- PostgreSQL
@@ -179,13 +179,13 @@ SELECT o.[Id]
 FROM [sales].[Order] o;
 ```
 
-`"public.Order"` là một identifier có dấu chấm bên trong, không mặc định là schema `public` cộng bảng `Order`. Tương tự, `[sales.Order]` khác với `[sales].[Order]`.
+`"public.Order"` is a single identifier containing a dot, not automatically schema `public` plus table `Order`. Likewise, `[sales.Order]` differs from `[sales].[Order]`.
 
-Nếu cần dựng tên đầy đủ từ cấu hình, hãy quản lý các thành phần schema/table riêng theo hợp đồng đã kiểm soát. Không parse một chuỗi SQL tùy ý chỉ bằng cách tách dấu chấm rồi cho rằng nó luôn là cấu trúc identifier đơn giản.
+If you need to build qualified names from configuration, manage schema and table components separately under a controlled contract. Do not parse an arbitrary SQL string simply by splitting on dots assuming it is always a simple identifier structure.
 
-## 8. Ví dụ MyBatis cho schema cũ có tên cần quote
+## 8. MyBatis Example for a Legacy Schema Requiring Quotes
 
-Giả sử ứng dụng phải truy cập bảng cũ có tên `Order`, với các cột `Id` và `User`. Schema đã được tạo tương ứng trên từng hệ quản trị; đây không phải khuyến nghị đặt tên mới như vậy.
+Suppose the application must access a legacy table named `Order` with columns `Id` and `User`. The schema has been created accordingly on each database engine; this is not a recommendation for naming new objects this way.
 
 Model:
 
@@ -226,7 +226,7 @@ public interface LegacyOrderMapper {
 }
 ```
 
-Mapper XML có các biến thể `databaseId`:
+Mapper XML with `databaseId` variants:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -277,36 +277,36 @@ Mapper XML có các biến thể `databaseId`:
 </mapper>
 ```
 
-Ví dụ yêu cầu provider ánh xạ database ID thành đúng `postgresql`, `mysql`, `sqlserver`, `oracle`. Không có fallback chung vì cách tham chiếu identifier cũ ở đây được khai báo theo từng vendor.
+The example requires the provider to map database IDs to exact strings `postgresql`, `mysql`, `sqlserver`, `oracle`. There is no generic fallback because legacy identifier referencing is declared per vendor here.
 
-Cùng một phương thức Java nhận ID và trả `LegacyOrderRow`; sự khác biệt dấu quote nằm ở SQL. Result map dùng các alias ổn định để không phụ thuộc trực tiếp vào tên cột cũ.
+The same Java method takes an ID and returns `LegacyOrderRow`; quoting differences live in SQL. The result map uses stable aliases to avoid directly depending on legacy column names.
 
-## 9. Alias cũng là identifier
+## 9. Aliases Are Also Identifiers
 
-Alias cột ảnh hưởng label mà JDBC trả về và label MyBatis sử dụng khi ánh xạ.
+Column aliases affect the labels JDBC returns and the labels MyBatis uses during mapping.
 
-Ví dụ:
+Example:
 
 ```sql
 SELECT display_name AS owner_name
 FROM customer;
 ```
 
-Với result map:
+With a result map:
 
 ```xml
 <result property="ownerName" column="owner_name"/>
 ```
 
-Quy ước alias đơn giản giúp mapping rõ ràng. Nếu cố ý dùng alias có quote và hoa-thường đặc biệt, cần kiểm tra label thực tế của driver.
+Simple alias conventions keep mapping clear. If you intentionally use quoted aliases with special casing, check the actual labels returned by the driver.
 
-MyBatis có những bước đối chiếu tên không phân biệt hoa thường trong ánh xạ bean thông thường, nên không nên kết luận mọi alias bị chuẩn hóa đều làm bean mapping lỗi. Nhưng với kết quả map, code tự đọc label hoặc xử lý phụ thuộc chính xác tên khóa, khác biệt label có thể thấy trực tiếp.
+MyBatis includes case-insensitive name matching steps in normal bean mapping, so you should not conclude every normalized alias breaks bean mapping. However, for map results, code reading labels directly, or logic depending on exact key names, label differences show up immediately.
 
-`mapUnderscoreToCamelCase` chỉ liên quan ánh xạ tên kết quả sang thuộc tính trong những trường hợp phù hợp. Nó không đổi tên bảng trong database, không sửa dấu quote và không làm một bảng `"Product"` trở thành `product`.
+`mapUnderscoreToCamelCase` only relates to mapping result names to properties in applicable cases. It does not change table names in the database, fix quoting, or turn a `"Product"` table into `product`.
 
-## 10. #{...} không dùng cho tên bảng/cột
+## 10. #{...} Is Not for Table or Column Names
 
-Ví dụ không thể dùng như mong muốn:
+Example that will not work as intended:
 
 ```xml
 <select id="findDynamic" resultType="map">
@@ -315,23 +315,23 @@ Ví dụ không thể dùng như mong muốn:
 </select>
 ```
 
-Placeholder JDBC biểu đạt giá trị. Nó không trở thành một identifier được parser SQL chấp nhận như tên bảng hoặc tên cột động.
+JDBC placeholders represent values. They do not become identifiers accepted by the SQL parser as dynamic table or column names.
 
-Đổi sang `${tableName}` chỉ thực hiện thay thế văn bản. Nếu lấy trực tiếp tên từ request, ứng dụng đã mở một đường ghép SQL ngoài ý muốn.
+Switching to `${tableName}` performs plain text substitution. Taking names directly from requests opens an unintended SQL-splicing path.
 
-Nếu tên động thật sự cần thiết, nên ánh xạ một lựa chọn nghiệp vụ vào tập tên đã kiểm soát. Ví dụ khóa `daily` chọn đúng một bảng báo cáo cho phép, không nhận một chuỗi SQL tùy ý làm tên bảng.
+If dynamic names are genuinely necessary, map a business choice to a controlled set of names. For example, key `daily` selects a single allowed reporting table rather than accepting an arbitrary SQL string as a table name.
 
-Dấu quote không thay thế kiểm tra quyền truy cập hoặc danh sách cho phép. Một identifier được quote đúng cú pháp vẫn có thể là một bảng mà người gọi không được phép đọc.
+Quoting does not replace access checks or allowlists. A syntactically valid quoted identifier can still refer to a table the caller is not permitted to read.
 
-## 11. Với sort động, ưu tiên nhánh SQL đã biết
+## 11. For Dynamic Sorting, Prefer Known SQL Branches
 
-Không đưa trực tiếp chuỗi sort của client vào:
+Do not pass client sort strings directly into:
 
 ```sql
 ORDER BY ${sortExpression}
 ```
 
-Có thể dùng lựa chọn có giới hạn:
+Use constrained selection:
 
 ```xml
 ORDER BY
@@ -356,32 +356,32 @@ ORDER BY
 </choose>
 ```
 
-Đây là đoạn SQL động cho bảng có các cột thông thường tương ứng. Các tham số cần được mapper nhận đúng tên; tầng nhận request nên xử lý lựa chọn không hợp lệ theo hợp đồng API.
+This is a dynamic SQL snippet for a table with corresponding standard columns. Parameters must be received by the mapper under the expected names; the request-handling layer should handle invalid selections per the API contract.
 
-Nếu tên cột cần quote theo vendor, các nhánh phải dùng tên tĩnh đúng phương ngữ hoặc được tổ chức trong statement theo `databaseId`. Không dùng giá trị dữ liệu để thay cho keyword `ASC`/`DESC` bằng `#{...}`.
+If column names need vendor-specific quoting, branches must use static dialect-appropriate names or be organized in statements by `databaseId`. Do not use data values via `#{...}` to substitute `ASC`/`DESC` keywords.
 
-## 12. Escape ký tự kết thúc identifier
+## 12. Escaping Identifier Closing Delimiters
 
-Một identifier có chứa chính ký tự quote cần được escape theo hệ quản trị. Ví dụ minh họa:
+An identifier containing the quote character itself must be escaped per database engine. Illustrative examples:
 
 ```sql
--- PostgreSQL/Oracle: tên cột có ký tự nháy kép a"b.
+-- PostgreSQL/Oracle: column name containing double quote a"b.
 SELECT "a""b" FROM example_table;
 
--- MySQL: tên cột có ký tự backtick a`b.
+-- MySQL: column name containing backtick a`b.
 SELECT `a``b` FROM example_table;
 
--- SQL Server: tên cột có ký tự đóng ngoặc vuông a]b.
+-- SQL Server: column name containing closing bracket a]b.
 SELECT [a]]b] FROM example_table;
 ```
 
-Điều này giải thích vì sao một hàm chung kiểu “thêm dấu quote vào hai đầu chuỗi” chưa đủ để xử lý mọi identifier. Cũng không được dùng quy tắc escape literal chuỗi để thay thế quy tắc escape identifier.
+This explains why a generic helper like "wrap the string in quotes on both ends" is insufficient for arbitrary identifiers. Nor may string-literal escaping rules replace identifier escaping rules.
 
-Trong dự án mới, tránh tạo tên có ký tự như vậy nếu không có lý do đặc biệt. Với schema cũ bắt buộc hỗ trợ, hãy giữ tên ở cấu hình/metadata được kiểm soát và có kiểm thử riêng.
+In new projects, avoid creating names with such characters without a special reason. For legacy schemas that must be supported, keep names in controlled configuration/metadata and test them explicitly.
 
-## 13. JDBC metadata hỗ trợ chẩn đoán
+## 13. JDBC Metadata Helps with Diagnostics
 
-Có thể xem thông tin do driver cung cấp:
+You can inspect information supplied by the driver:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
@@ -400,76 +400,76 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Các kiểu JDBC thuộc `java.sql`; datasource cần được cấu hình trước. Theo hợp đồng JDBC, một quote string chỉ chứa khoảng trắng có thể biểu đạt không hỗ trợ quote identifier theo cách đó, nên không mặc định mọi chuỗi trả về đều là delimiter dùng được.
+JDBC types belong to `java.sql`; the data source must be configured beforehand. Per the JDBC contract, a quote string containing only whitespace can indicate identifier quoting is not supported that way, so do not assume every returned string is a usable delimiter.
 
-Metadata có ích nhưng không phải một bộ chuyển phương ngữ SQL hoàn chỉnh. Nó không tự kiểm tra whitelist, không tách tên schema/table cho ứng dụng và không làm mọi khác biệt về SQL mode/collation biến mất.
+Metadata is helpful, but it is not a complete SQL dialect translator. It does not perform allowlist checks, split schema/table names for the application, or eliminate SQL mode/collation differences.
 
-Nếu tự xây lớp dựng SQL theo metadata, cần xác định rõ những database, driver và kiểu identifier được hỗ trợ, cùng cách escape từng thành phần. Không biến một tiện ích quote nhỏ thành cơ chế nhận SQL tự do.
+If building an SQL construction layer driven by metadata, clearly define which databases, drivers, and identifier kinds are supported, along with component-level escaping rules. Do not turn a small quoting helper into a mechanism that accepts free-form SQL.
 
-## 14. DDL và mapper phải cùng hợp đồng tên
+## 14. DDL and Mappers Must Share the Same Name Contract
 
-Khi migration tạo một tên quote, mọi truy vấn liên quan phải biết chính xác tên đó. Khi đổi cách đặt tên, cần xem cả:
+When a migration creates a quoted name, every related query must know that exact name. When changing naming, check all of:
 
-- Mapper XML và SQL trong annotation.
-- Script migration và dữ liệu khởi tạo.
-- SQL của tác vụ nền hoặc công cụ báo cáo.
-- Trigger, view và stored procedure liên quan.
-- Công cụ tạo schema hoặc sinh code.
+- Mapper XML and annotation SQL.
+- Migration scripts and seed data.
+- Background job SQL or reporting tools.
+- Related triggers, views, and stored procedures.
+- Schema-generation or code-generation tools.
 
-Một lỗi phổ biến là migration tạo bảng không quote nhưng mapper quote lại tên pha hoa-thường. Một lỗi khác là migration trên máy phát triển dùng cấu hình MySQL khác máy triển khai, khiến khác biệt tên bảng chỉ lộ ra sau khi đóng gói.
+A common mistake is a migration creating an unquoted table while the mapper quotes a mixed-case name. Another mistake is running migrations locally with a different MySQL configuration than deployment, causing table-name mismatches to surface only after packaging.
 
-Đổi tên hay đổi cách quote có thể là thay đổi schema thật. Không xem việc thêm/bỏ quote là refactor văn bản luôn giữ nguyên hành vi.
+Changing names or quoting can be an actual schema change. Do not treat adding or removing quotes as a behavior-preserving text refactor.
 
-## 15. Quy ước tên giúp giảm khác biệt vendor
+## 15. Naming Conventions That Reduce Vendor Differences
 
-Với schema mới, có thể chọn một quy ước đơn giản:
+For new schemas, you can adopt a simple convention:
 
-- Tên chữ cái Latin thường và dấu gạch dưới.
-- Không chứa khoảng trắng hoặc ký tự quote.
-- Tránh những từ khóa dễ xung đột của các vendor được hỗ trợ.
-- Độ dài tên nằm trong giới hạn của các phiên bản mục tiêu.
-- Alias cột nhất quán với result mapping.
+- Lowercase Latin letters and underscores.
+- No spaces or quote characters.
+- Avoid words likely to conflict with keywords across supported vendors.
+- Keep name lengths within limits of target versions.
+- Keep column aliases consistent with result mapping.
 
-Dùng `order_header`, `owner_name`, `created_at` thường dễ phối hợp hơn những tên như `Order`, `User` hoặc tên có khoảng trắng. Tuy nhiên, không có quy ước hình thức nào tự chứng minh một từ không là keyword ở mọi phiên bản; việc bổ sung tên trong migration vẫn cần kiểm tra với phạm vi database dự án hỗ trợ.
+Using `order_header`, `owner_name`, and `created_at` is usually easier to coordinate than names like `Order`, `User`, or names with spaces. However, no formal convention by itself guarantees a word is not a keyword in every version; adding names in migrations still needs checking against the project's supported databases.
 
-Tên không quote có thể được lưu khác hoa-thường giữa PostgreSQL và Oracle, nhưng SQL không quote có thể vẫn tham chiếu đúng theo quy tắc của từng bên. Code introspection đọc raw metadata cần biết điều này, không so sánh chuỗi theo giả định một kiểu chữ duy nhất.
+Unquoted names may be stored in different cases between PostgreSQL and Oracle, while unquoted SQL can still resolve accurately under each side's rules. Introspection code reading raw metadata must account for this rather than comparing strings assuming one casing style.
 
-## 16. Kiểm thử trên các môi trường thực sự được hỗ trợ
+## 16. Testing in Actually Supported Environments
 
-Một ma trận nên bao gồm:
+A matrix should cover:
 
-| Trường hợp | Điều cần xác minh |
+| Case | What to Verify |
 |---|---|
-| Tên không quote | DDL và DML tham chiếu nhất quán |
-| Tên quote pha hoa-thường | Đúng bảng/cột được truy cập |
-| Tên trùng keyword của vendor | Câu SQL quote đúng và trả dữ liệu thật |
-| Alias | Result map và các khóa map nhận đúng label mong muốn |
-| Schema/table đầy đủ | Quote riêng từng thành phần |
-| MySQL SQL mode | Nháy kép/backtick có ý nghĩa đúng với cấu hình triển khai |
-| SQL Server QUOTED_IDENTIFIER/collation | Không dựa nhầm vào quy tắc của hệ khác |
-| Identifier động được cho phép | Chỉ chọn trong tập hợp hợp lệ và đúng quyền |
-| Chuỗi đầu vào không hợp lệ | Không trở thành đoạn SQL tự do |
+| Unquoted names | DDL and DML reference consistently |
+| Quoted mixed-case names | Correct table/column is accessed |
+| Names matching vendor keywords | SQL quotes properly and returns real data |
+| Aliases | Result maps and map keys receive expected labels |
+| Schema/table qualified names | Each component is quoted separately |
+| MySQL SQL mode | Double quotes/backticks mean what deployment expects |
+| SQL Server QUOTED_IDENTIFIER/collation | Do not rely mistakenly on another engine's rules |
+| Allowed dynamic identifiers | Selected strictly from valid set with proper permissions |
+| Invalid input strings | Never become free-form SQL fragments |
 
-Hãy kiểm tra giá trị thật, không chỉ việc query chạy không lỗi. Ví dụ khi cần đọc ID 10, assertion phải nhận số 10, không phải literal `Id` do quote sai.
+Verify actual values, not just that queries run without error. For instance, when reading ID 10, assertions must receive the number 10, not the string literal `Id` from bad quoting.
 
-Một database in-memory ở chế độ tương thích không thay thế đầy đủ việc kiểm tra tên, SQL mode, collation và JDBC metadata của database mục tiêu. Các ca kiểm tra nhỏ với schema giống migration triển khai thường phát hiện được sai lệch này sớm.
+An in-memory database in compatibility mode does not fully substitute for checking names, SQL modes, collations, and JDBC metadata on target databases. Small tests with schemas matching deployment migrations catch these discrepancies early.
 
-## 17. Chẩn đoán lỗi tên bảng/cột
+## 17. Diagnosing Table/Column Name Errors
 
-Khi gặp lỗi không tìm thấy đối tượng hoặc cột, kiểm tra theo thứ tự:
+When encountering missing-object or missing-column errors, check in order:
 
-1. Datasource/database/schema đang truy cập có đúng không?
-2. Migration đã tạo đối tượng chưa?
-3. Tên thực tế trong metadata là gì, có được tạo bằng quote không?
-4. SQL runtime dùng dấu quote và hoa-thường nào?
-5. Có quote nhầm cả `schema.table` thành một identifier không?
-6. Alias được JDBC trả về có đúng với mapping/code đọc kết quả không?
-7. Database ID đã chọn đúng biến thể statement chưa?
+1. Is the target data source/database/schema right?
+2. Did migrations create the object?
+3. What is the actual name in metadata, and was it created quoted?
+4. What quotes and casing does runtime SQL use?
+5. Was an entire `schema.table` mistakenly quoted as a single identifier?
+6. Do aliases returned by JDBC match mappings or result-reading code?
+7. Did the database ID select the right statement variant?
 
-Không chỉ thêm quote vào mọi tên khi chưa biết tên đối tượng thực tế. Việc đó có thể đổi một tham chiếu đúng theo quy tắc chuẩn hóa thành một tham chiếu tới tên khác không tồn tại.
+Do not blindly add quotes to every name before knowing the actual object name. Doing so can turn a valid normalized reference into a reference to a different, nonexistent name.
 
-## 18. Nguyên tắc áp dụng
+## 18. Implementation Principles
 
-Dùng dấu quote identifier đúng phương ngữ và phù hợp với cách schema đã được tạo. Giữ literal/giá trị ở cơ chế bind `#{...}`, còn tên bảng/cột động phải được chọn từ cấu trúc đã kiểm soát.
+Use identifier quoting matching the dialect and the way the schema was created. Keep literals/values in `#{...}` bindings, while dynamic table/column names must be chosen from controlled structures.
 
-Trong MyBatis đa hệ quản trị, alias ổn định và statement theo `databaseId` giúp cô lập khác biệt cần thiết. Kết hợp quy ước đặt tên, migration nhất quán và kiểm thử dữ liệu thật sẽ giảm lỗi do quote hoặc hoa-thường mà không phải dựa vào suy đoán từ môi trường phát triển.
+In multi-vendor MyBatis setups, stable aliases and `databaseId` statements isolate necessary differences. Combining naming conventions, consistent migrations, and real-data testing reduces quoting and casing bugs without relying on assumptions from a development environment.

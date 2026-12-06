@@ -1,76 +1,76 @@
-# Điều tra volume không có dữ liệu hoặc ứng dụng bị từ chối quyền ghi
+# Investigating Empty Volumes or Permission-Denied Write Errors
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt tình huống **volume thực sự rỗng**, **ứng dụng ghi sai đường dẫn**, **dữ liệu bị mount che khuất**, **Compose chọn nhầm volume/project/daemon**, **không có persistence** và **ứng dụng không đủ quyền ghi**.
-- Hiểu sự khác nhau giữa **named volume**, **anonymous volume**, **bind mount**, **tmpfs** và writable layer của container, đặc biệt khi container được recreate.
-- Đọc mô hình sau nội suy bằng `docker compose config`, liệt kê container và volumes đúng project, rồi kiểm tra `Type`, `Source`, `Destination`, `RW` trong `docker inspect .Mounts` để xác nhận mount **thực tế**.
-- Dùng `docker compose logs`, `ps`, `exec`, `id`, `ls -ldn`, `stat` khi có và phép thử ghi **không phá dữ liệu** để phân biệt `EACCES`, `EPERM`, `EROFS`, `ENOSPC`, `EDQUOT`.
-- Điều tra **UID/GID**, nhóm bổ sung, mode bits, quyền đi qua thư mục cha, ACL, SELinux, rootless Docker, `userns-remap`, quyền host/VM và chế độ mount chỉ đọc.
-- Tái hiện ba tình huống trong lab Alpine + Docker Compose: named volume lưu dữ liệu qua recreate, user không được ghi thư mục sở hữu bởi root, và bind mount `read_only` không thể ghi.
-- Sửa lỗi đúng phạm vi: sửa mount target/source, khai báo named volume ổn định, chuẩn bị thư mục ứng dụng có owner phù hợp, phân quyền tối thiểu và khởi động lại/recreate khi cấu hình thay đổi.
-- Áp dụng runbook bảo toàn dữ liệu: xác định project/context, thu thập bằng chứng, backup trước khi thay mount/owner, thử sửa trên môi trường cô lập, xác minh và chuẩn bị rollback.
-- Nhận biết những trường hợp đặc thù với PostgreSQL, Redis, Docker Desktop/WSL 2 và Docker daemon từ xa, không áp dụng một lệnh `chown` hoặc `down -v` cho mọi tình huống.
+- Distinguish **a genuinely empty volume**, **the application writing to the wrong path**, **data masked by a mount**, **Compose selecting the wrong volume/project/daemon**, **no persistence**, and **insufficient write permissions**.
+- Understand the differences among **named volumes**, **anonymous volumes**, **bind mounts**, **tmpfs**, and the container's **writable layer**, especially across container recreates.
+- Read the interpolated model via `docker compose config`, list containers and volumes for the right project, and inspect `Type`, `Source`, `Destination`, and `RW` in `docker inspect .Mounts` to verify **actual** mounts.
+- Use `docker compose logs`, `ps`, `exec`, `id`, `ls -ldn`, `stat` (when available), and **non-destructive** write checks to distinguish `EACCES`, `EPERM`, `EROFS`, `ENOSPC`, and `EDQUOT`.
+- Investigate **UID/GID**, supplementary groups, mode bits, parent-directory traversal permissions, ACLs, SELinux, rootless Docker, `userns-remap`, host/VM permissions, and read-only mount settings.
+- Reproduce three scenarios in an Alpine + Docker Compose lab: a named volume persisting data across recreate, a non-root user blocked from writing to a root-owned directory, and a `read_only` bind mount rejecting writes.
+- Apply properly scoped fixes: align mount target/source, declare stable named volumes, provision application directories with appropriate ownership, grant least-privilege permissions, and restart/recreate when config changes.
+- Follow a data-preserving runbook: verify project/context, gather evidence, back up before changing mounts or ownership, test fixes in isolation, verify, and prepare rollback.
+- Recognize special considerations for PostgreSQL, Redis, Docker Desktop/WSL 2, and remote Docker daemons without reaching for a blanket `chown` or `down -v`.
 
-Bài thuộc chương **Quan sát và chẩn đoán**, module **DEVOPS_DOCKER_COMPOSE**. Module hướng dẫn dùng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo, xử lý phụ thuộc, secrets, dữ liệu bền vững và sự cố runtime.
+This lesson belongs to the **Observability and Diagnostics** chapter in **DEVOPS_DOCKER_COMPOSE**. The module teaches how to use Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; stand up reproducible dev or integration-testing stacks; and handle dependencies, secrets, persistent data, and runtime incidents.
 
-Với dữ liệu bền vững, một chẩn đoán sai có thể nguy hiểm hơn lỗi ban đầu. Nếu ứng dụng báo “không thấy dữ liệu”, **đừng vội chạy `down -v` để tạo lại database**; nếu báo “Permission denied”, **đừng vội `chmod -R 777` hoặc chạy container `privileged`**. Hãy xác minh đang nhìn đúng nguồn dữ liệu và đúng danh tính tiến trình trước.
+With persistent data, a wrong diagnosis can be more dangerous than the original error. If an app says "data missing," **do not immediately run `down -v` to recreate the database**; if it reports "Permission denied," **do not immediately run `chmod -R 777` or run containers `privileged`**. Verify you are looking at the right data source and the right process identity first.
 
-## 1. Bắt đầu bằng phân loại triệu chứng
+## 1. Start by Classifying the Symptom
 
-Hai câu báo lỗi có vẻ giống nhau nhưng dẫn tới những nhánh điều tra khác nhau:
+Two similar-looking error reports lead down very different diagnostic paths:
 
 ```text
-"Tôi không thấy dữ liệu / thư mục trống"
+"I see no data / directory is empty"
           |
-          +-- Docker có mount không?
+          +-- Does Docker have a mount?
           |        |
-          |        +-- Không -> dữ liệu có thể nằm trong writable layer
+          |        +-- No -> data may live in the writable layer
           |        |
-          |        +-- Có -> kiểm tra Type, Source, Destination, project, context
+          |        +-- Yes -> check Type, Source, Destination, project, context
           |
-          +-- App có thật sự ghi vào mount target không?
+          +-- Is the app actually writing to the mount target?
           |
-          +-- Named volume nào đang được gắn? Có đổi project name không?
+          +-- Which named volume is attached? Did the project name change?
           |
-          +-- Bind source có đúng thư mục host không?
+          +-- Does the bind source point to the right host directory?
           |
-          +-- Data bị che bởi mount, chưa được flush, hay ở volume khác?
+          +-- Is data masked by a mount, unflushed, or in another volume?
 
 
-"Không ghi được / Permission denied / Read-only file system"
+"Cannot write / Permission denied / Read-only file system"
           |
-          +-- Mount có read_only=true / RW=false không?
+          +-- Is the mount read_only=true / RW=false?
           |
-          +-- User process là UID:GID nào?
+          +-- What UID:GID is the process running as?
           |
-          +-- Owner, group, mode, ACL, SELinux của target?
+          +-- Owner, group, mode, ACL, SELinux on target?
           |
-          +-- User namespace, rootless, Docker Desktop, remote host?
+          +-- User namespaces, rootless, Docker Desktop, remote host?
           |
-          +-- Disk/inodes/quota đã đầy chưa?
+          +-- Are disk/inodes/quota full?
           |
-          +-- App đang viết vào mount hay vào root filesystem chỉ đọc?
+          +-- Is the app writing to the mount or to a read-only root filesystem?
 ```
 
-### 1.1. Bảng nhận diện lỗi ban đầu
+### 1.1. Initial Error Recognition Table
 
-| Biểu hiện | Không được suy luận vội | Bằng chứng cần tìm |
+| Symptom | Do Not Jump to Concluding | Evidence to Gather |
 | --- | --- | --- |
-| `ls /data` cho thư mục rỗng | “Docker đã xóa dữ liệu.” | Source và target có đúng; volume có tên gì; data nằm ở volume/project cũ không. |
-| Sau `up --force-recreate` mất file | “Volume mất persistence.” | File nằm trong mount hay writable layer; có anonymous volume hay không. |
-| `Permission denied` khi tạo file | “Cứ chạy container root là được.” | UID/GID, directory mode/ACL, security labels, ownership của host source. |
-| `Read-only file system` | “Owner chưa đúng.” | `Mounts[].RW=false`, `read_only: true` ở service, rootfs policy. |
-| `No space left on device` | “Ứng dụng chưa được cấp quyền.” | Host/VM disk free, inodes, volume quota, writable layer/logs. |
-| Có file trong image nhưng mount xong mất file | “Build image không copy file.” | Mount đã che các file tại đúng target; named volume có copy-up hay `nocopy`. |
-| Dữ liệu xuất hiện trong container nhưng không thấy ở host | “Docker sync bị lỗi.” | Named volume nằm trong Docker-managed storage, không phải `./data`; hoặc app ghi sai path. |
-| PostgreSQL/Redis start với database trống | “Hệ quản trị tự reset.” | Image version, `PGDATA`/Redis `dir`, project volume, init/bootstrap semantics. |
+| `ls /data` shows an empty directory | "Docker deleted the data." | Are source and target right; what is the volume name; is data in an older volume/project? |
+| Files disappear after `up --force-recreate` | "Volumes lost persistence." | Were files inside a mount or the writable layer; was an anonymous volume used? |
+| `Permission denied` creating a file | "Just run the container as root." | UID/GID, directory mode/ACLs, security labels, host source ownership. |
+| `Read-only file system` | "Wrong owner." | `Mounts[].RW=false`, service-level `read_only: true`, rootfs policy. |
+| `No space left on device` | "App lacks permissions." | Host/VM free disk, inodes, volume quota, writable layer/logs. |
+| Image had files, yet mounting hides them | "Image build forgot to copy files." | Mount masked existing files at that target; named volume copy-up vs. `nocopy`. |
+| Data visible in container yet missing on host | "Docker sync is broken." | Named volume lives in Docker-managed storage, not `./data`; or app writes to another path. |
+| PostgreSQL/Redis starts with an empty database | "The database wiped itself." | Image version, `PGDATA`/Redis `dir`, project volume, init/bootstrap semantics. |
 
-**Quy tắc:** thu thập bằng chứng theo hướng **read-only trước**, sau đó mới chọn bước sửa. Nếu dữ liệu production có giá trị, cần biết cách backup/snapshot trước mọi thử nghiệm có thể thay đổi nội dung hoặc ownership.
+**Rule:** Collect **read-only evidence first**, then select a fix. If production data has value, ensure a backup/snapshot strategy is in place before any change that modifies contents or ownership.
 
-### 1.2. Các lớp có thể gây ra cùng một triệu chứng
+### 1.2. Layers That Can Produce the Same Symptom
 
 ```text
 Compose YAML / profile / -f / project name
@@ -87,24 +87,24 @@ Mount metadata   UID/GID         Read-only / userns / LSM
 Filesystem (host path / Docker volume / tmpfs)
                   |
                   v
-Ứng dụng: thật sự ghi path nào? flush/commit lúc nào?
+Application: which path does it write? when does it flush/commit?
 ```
 
-Một `docker compose config --quiet` thành công chỉ chứng minh mô hình cấu hình có thể được Compose resolve và validate ở mức tĩnh. Nó **không chứng minh** file trong volume có tồn tại, process có quyền ghi, storage còn chỗ, SELinux cho phép hay database đã commit dữ liệu.
+A passing `docker compose config --quiet` proves only that the configuration model resolves and validates statically. It **does not prove** files inside the volume exist, the process has write permission, storage has free space, SELinux permits access, or the database committed data.
 
-## 2. Năm nơi một file có thể đang tồn tại
+## 2. Five Places a File Might Actually Reside
 
-Trước khi tìm file “bị mất”, phải xác định **kiểu lưu trữ**.
+Before hunting for "lost" files, determine the **storage type**.
 
-| Kiểu | Cú pháp Compose ví dụ | File ở đâu? | Vòng đời/đặc trưng |
+| Type | Compose Syntax Example | Where Are Files Stored? | Lifecycle / Characteristics |
 | --- | --- | --- | --- |
-| **Named volume** | `app_data:/data` | Volume Docker quản lý, thường có tên project-scoped. | Bền qua recreate/`down` thông thường; cần đúng volume name/daemon. |
-| **Anonymous volume** | `- /data` | Docker volume có ID/tên phát sinh. | Có thể còn sau remove; nhưng không có tên ổn định để `up` mới tự gắn lại. |
-| **Bind mount** | `./host-data:/data` | Thư mục/tệp trên **Docker daemon host**. | Phụ thuộc host path, permission và platform sharing. |
-| **tmpfs** | `type: tmpfs; target: /run/cache` | Memory-backed mount trong runtime hỗ trợ. | Tạm thời, không dùng để giữ dữ liệu sau stop/recreate. |
-| **Writable layer** | Không mount tại path ghi. | Lớp filesystem ghi của **container hiện tại**. | Tồn tại khi container đó tồn tại; mất khi container được xóa/recreate. |
+| **Named volume** | `app_data:/data` | Docker-managed volume, typically project-scoped name. | Survives recreate/default `down`; requires matching volume name/daemon. |
+| **Anonymous volume** | `- /data` | Docker volume with an auto-generated ID/name. | May survive removal, yet has no stable name for a new `up` to reattach automatically. |
+| **Bind mount** | `./host-data:/data` | Directory/file on the **Docker daemon host**. | Depends on host path, permissions, and platform file sharing. |
+| **tmpfs** | `type: tmpfs; target: /run/cache` | Memory-backed mount where supported by runtime. | Ephemeral; never for keeping data across stop/recreate. |
+| **Writable layer** | No mount at the write path. | Writable filesystem layer of the **current container**. | Lives only with that container; lost when removed/recreated. |
 
-### 2.1. Named volume không phải thư mục `./data`
+### 2.1. A Named Volume Is Not the `./data` Directory
 
 ```yaml
 services:
@@ -117,9 +117,9 @@ volumes:
   app_data:
 ```
 
-`app_data` là **logical volume name** trong Compose. Trên Docker Engine thông thường, tên thực tế có thể giống `tenproject_app_data`, trừ khi dùng `name`/`external` để điều khiển. Nó **không** tạo thư mục `./app_data` hay `./data` trong repository.
+`app_data` is a **logical volume name** in Compose. On a standard Docker Engine, the real name might look like `projectname_app_data`, unless controlled via `name` or `external`. It **does not** create a `./app_data` or `./data` directory in your repository.
 
-Muốn lưu tại host path của repository, cần **bind mount**:
+To store files at a repository host path, use a **bind mount**:
 
 ```yaml
 services:
@@ -133,9 +133,9 @@ services:
           create_host_path: false
 ```
 
-Hai cấu hình có thể cho ứng dụng thấy cùng path `/data` **nhưng dữ liệu nằm ở hai nguồn hoàn toàn khác nhau**.
+Both configurations can present `/data` to the app **while storing data in completely different places**.
 
-### 2.2. Anonymous volume dễ gây hiểu nhầm
+### 2.2. Anonymous Volumes Easily Cause Confusion
 
 ```yaml
 services:
@@ -145,29 +145,29 @@ services:
       - /data
 ```
 
-Không có phần source trước `:/data`. Docker tạo một **anonymous volume** và container có thể ghi dữ liệu vào đó.
+There is no source before `:/data`. Docker creates an **anonymous volume**, and the container can write to it.
 
-Khi chạy `docker compose down`, anonymous volumes mặc định **không bị xóa** nhưng cũng **không được tự động nối lại** khi `up` tạo container mới. Vì thế ứng dụng nhìn như “mất dữ liệu” trong khi dữ liệu cũ có thể vẫn còn trong một volume không có tên ổn định.
+When running `docker compose down`, anonymous volumes are **not deleted by default**, yet they are **not automatically reattached** when a fresh `up` creates a new container. Thus the app appears to have "lost data" while old data sits inside an unnamed/generated volume.
 
-**Không chạy `docker volume prune` ngay lúc này.** Trước tiên kiểm tra mounts/volumes của container cũ nếu còn, xem tên volume qua `docker volume ls` và metadata/backup. Với dữ liệu cần bền vững, chuyển sang named volume hoặc bind mount có đường dẫn rõ ràng theo kế hoạch di chuyển dữ liệu.
+**Do not run `docker volume prune` at this point.** First inspect mounts/volumes of the old container if still present, list volumes with `docker volume ls`, and check metadata/backups. For data meant to persist, migrate to a named volume or explicit bind mount with a planned data-migration path.
 
-### 2.3. Writable layer không bền qua recreate
+### 2.3. The Writable Layer Does Not Survive Recreate
 
-Nếu ứng dụng ghi `/app/uploads/image.png` nhưng bạn mount volume ở `/data`, dữ liệu thực tế đang nằm trong writable layer **ngoài mount**. `docker compose restart` container cũ có thể giữ file, nhưng `docker compose up --force-recreate` tạo container mới có writable layer mới và file biến mất.
+If the app writes to `/app/uploads/image.png` while your volume mounts `/data`, files land in the container's writable layer **outside the mount**. `docker compose restart` on the old container keeps those files, whereas `docker compose up --force-recreate` builds a new container with a blank writable layer and the files vanish.
 
-Cách sửa là đổi đường dẫn ứng dụng để ghi trong mount **hoặc** gắn volume đúng tại đường dẫn ứng dụng sử dụng. **Trước khi đổi mount target, phải sao lưu dữ liệu còn ở writable layer/container cũ**, nếu không việc mount mới có thể che file cũ, và khi remove container thì mất luôn.
+The fix is changing the app write path to live inside the mount **or** mounting the volume at the path the app uses. **Before changing the mount target, back up any data still in the old container's writable layer**, otherwise the new mount masks old files and container removal deletes them.
 
-### 2.4. tmpfs và secrets/configs không phải nơi lưu dữ liệu bền vững
+### 2.4. `tmpfs`, `secrets`, and `configs` Are Not Persistent Data Stores
 
-`tmpfs` chỉ dùng cho dữ liệu tạm như cache hoặc file runtime không cần tồn tại sau container lifecycle. Mount file qua Compose `secrets` hoặc `configs` phục vụ **cấp dữ liệu cấu hình/bí mật**, không được coi như một volume dữ liệu ứng dụng có thể cập nhật tùy ý; file secret/config thường xuất hiện read-only và có giới hạn quyền/UID/GID tùy platform.
+`tmpfs` is only for transient data like caches or runtime files not needed across container lifecycles. Mounting files via Compose `secrets` or `configs` serves **configuration/secret injection**, not an arbitrary writable application data volume; secret/config files commonly appear read-only with platform-specific permissions and UID/GID constraints.
 
-Nếu ứng dụng cố ghi “session” vào `/run/secrets` hoặc “database.sqlite” vào thư mục config đã mount chỉ đọc, lỗi quyền là hành vi kỳ vọng; sửa **đường dẫn ghi** hoặc thiết kế storage khác, không cấp quyền ghi cho secret.
+If an app tries writing "sessions" into `/run/secrets` or "database.sqlite" into a read-only mounted config directory, permission errors are expected behavior; fix the **write path** or storage design rather than granting write access to secrets.
 
-## 3. Mount masking và copy-up: file không tự biến mất
+## 3. Mount Masking and Copy-Up: Files Do Not Vanish on Their Own
 
-### 3.1. Bind mount che dữ liệu của image
+### 3.1. Bind Mounts Mask Image Contents
 
-Giả sử image có:
+Suppose an image contains:
 
 ```text
 /app/
@@ -177,7 +177,7 @@ Giả sử image có:
     └── index.html
 ```
 
-Và Compose:
+And Compose specifies:
 
 ```yaml
 services:
@@ -187,27 +187,27 @@ services:
       - ./empty-static:/app/static
 ```
 
-Nếu `./empty-static` trên host rỗng, container sẽ nhìn thấy `/app/static` **rỗng** mặc dù image đã chứa `index.html` tại path đó. Nội dung image bị **che bởi bind mount**. Không có thao tác sao chép mặc định từ image sang bind source.
+If `./empty-static` on the host is empty, the container sees `/app/static` as **empty**, even though the image shipped `index.html` at that path. Image contents are **masked by the bind mount**. There is no default copying from the image into the bind source.
 
-Hình dung:
+Visualization:
 
 ```text
 Image layer:
-  /app/static/index.html     <- có file
+  /app/static/index.html     <- file exists
 
-Bind source host:
-  ./empty-static/            <- rỗng
+Host bind source:
+  ./empty-static/            <- empty
 
-Container sau mount:
-  /app/static/               <- nhìn thấy host directory rỗng
-  /app/static/index.html     <- không thấy qua path đang mount
+Container after mount:
+  /app/static/               <- sees empty host directory
+  /app/static/index.html     <- hidden beneath the mount path
 ```
 
-**Khắc phục:** dùng đúng host source có data, hoặc không mount phủ thư mục chứa file cần dùng; nếu cần khôi phục file từ image, tạo **container riêng không có mount** rồi kiểm tra/sao chép có kiểm soát trước khi thay cấu hình. Không xóa volume/host directory chỉ để “hiện lại” file image.
+**Remediation:** Use a host source containing the data, or avoid mounting over directories holding required image files; to extract files from the image, start a **separate container without that mount** and copy/inspect in a controlled manner before updating configs. Never delete a volume or host directory just to "reveal" image files.
 
-### 3.2. Named volume rỗng có cơ chế copy-up mặc định
+### 3.2. Empty Named Volumes Have Default Copy-Up
 
-Khác bind mount: nếu Docker mount một **named volume rỗng** lên một thư mục trong image đã có dữ liệu, Docker thường **sao chép nội dung thư mục image vào volume** lúc tạo/gắn ban đầu.
+Unlike bind mounts, when Docker mounts an **empty named volume** onto an image directory that already contains files, Docker normally **copies the image directory's contents into the volume** upon initial creation/attachment.
 
 ```yaml
 services:
@@ -222,14 +222,14 @@ volumes:
   web_assets:
 ```
 
-Tuy nhiên:
+However:
 
-- **Volume không rỗng** sẽ che dữ liệu image ở target; Docker không tự đồng bộ thay đổi mới từ image.
-- Cơ chế sao chép chỉ áp dụng khi khởi tạo volume rỗng theo semantics volume, **không phải migration/versioning**.
-- Nếu source image tại target cũng không có dữ liệu, volume vẫn có thể rỗng.
-- Nếu khai báo `volume.nocopy: true`, Docker **không** sao chép dữ liệu image sang empty volume lúc mount.
+- A **non-empty volume** masks image files at the target; Docker does not automatically sync newer files from updated images.
+- Copy-up occurs only when initializing an empty volume per volume semantics, **not as a migration or versioning mechanism**.
+- If the image target itself is empty, the volume stays empty.
+- If `volume.nocopy: true` is declared, Docker **does not** copy image contents into the empty volume on mount.
 
-Ví dụ long syntax:
+Long-syntax example:
 
 ```yaml
 services:
@@ -246,26 +246,26 @@ volumes:
   web_assets:
 ```
 
-Không sử dụng `nocopy` khi đang mong copy dữ liệu mặc định từ image. Đồng thời **không dựa vào copy-up** để cập nhật data khi triển khai image mới lên volume đã có dữ liệu.
+Do not set `nocopy` if you expect default image copy-up. At the same time, **never rely on copy-up** to update assets when deploying a newer image over an already populated volume.
 
-### 3.3. Không sửa lỗi bằng cách xóa named volume
+### 3.3. Never Fix This by Deleting a Named Volume
 
-Nếu image v2 có `/app/static/new.html` nhưng volume `web_assets` vẫn chứa file v1, xóa volume rồi chạy lại có thể khiến v2 file xuất hiện — **nhưng cũng làm mất dữ liệu người dùng** trong volume.
+If image v2 adds `/app/static/new.html` while volume `web_assets` still holds v1 files, deleting the volume and restarting may make v2 files appear—**at the cost of destroying user data** inside the volume.
 
-Cách đúng là xác định file nào **read-only image assets** và file nào **user-generated**, sau đó:
+The right approach separates **read-only image assets** from **user-generated files**, then:
 
-1. Backup volume hiện tại.
-2. Xem diff giữa image mới và data đang có.
-3. Di chuyển dữ liệu qua quy trình migration/sync có kiểm soát, với quyền ghi phù hợp.
-4. Không mount user-data volume phủ thư mục static assets của image nếu hai nguồn không có cùng lifecycle.
+1. Back up the current volume.
+2. Diff the new image against existing data.
+3. Migrate/sync data through a controlled script with appropriate write permissions.
+4. Avoid mounting a user-data volume over an image's static assets directory when the two lifecycles differ.
 
-Nguồn: [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) và [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/).
+Sources: [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) and [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/).
 
-## 4. Một runbook chỉ-đọc trước khi thay đổi dữ liệu
+## 4. A Read-Only Runbook Before Modifying Data
 
-### 4.1. Xác nhận Docker daemon, project và bộ file
+### 4.1. Confirm Docker Daemon, Project, and File Set
 
-Trong thư mục chứa Compose project:
+From the directory containing the Compose project:
 
 ```bash
 docker context show
@@ -276,39 +276,39 @@ docker compose config --volumes
 docker compose ps -a
 ```
 
-Ghi chú:
+Notes:
 
-- `docker context show` cho biết đang điều khiển **Docker daemon nào**.
-- `docker compose config` cho thấy model sau khi merge các file `-f`, nội suy biến và chuẩn hóa cấu hình.
-- `docker compose ps -a` cho thấy containers đang chạy/đã dừng của project hiện tại.
-- `docker compose config --volumes` liệt kê logical volume names, **không** bảo đảm volumes có dữ liệu hay được app ghi đúng.
-- Nếu dùng `-p`, `-f`, `--env-file`, profile hoặc `COMPOSE_PROJECT_NAME`, phải **dùng cùng bộ đầu vào ở mọi lệnh điều tra**.
+- `docker context show` reveals **which Docker daemon** you are controlling.
+- `docker compose config` shows the model after merging `-f` files, interpolating variables, and normalizing config.
+- `docker compose ps -a` shows running and stopped containers for the current project.
+- `docker compose config --volumes` lists logical volume names; it **does not** guarantee volumes contain data or that the app writes to them properly.
+- If `-p`, `-f`, `--env-file`, profiles, or `COMPOSE_PROJECT_NAME` are used, pass the **exact same inputs to every diagnostic command**.
 
-Lỗi phổ biến: developer chạy `docker compose -p app-dev up`, nhưng khi kiểm tra lại gọi `docker compose ps` không có `-p`. Compose đang nhìn một **project khác**; volume có thể không hề mất.
+Common mistake: a developer runs `docker compose -p app-dev up`, then checks with `docker compose ps` omitting `-p`. Compose is looking at a **different project**; the volume may not be missing at all.
 
-### 4.2. Đọc logs trước để xác định lỗi thật
+### 4.2. Read Logs First to Identify the Real Error
 
 ```bash
 docker compose logs --no-color --tail=100 app
 docker compose ps -a
 ```
 
-`app` là tên service minh họa; thay bằng tên thực trong project của bạn.
+`app` is an illustrative service name; substitute the actual service in your project.
 
-Tìm tín hiệu:
+Look for signals:
 
 - `Permission denied`, `EACCES`, `EPERM`.
 - `Read-only file system`, `EROFS`.
 - `No space left on device`, `ENOSPC`; quota `EDQUOT`.
 - `Cannot create directory`, `open() failed`, `mkdir failed`.
-- `Database directory is not empty` hoặc `initdb`/permission failure.
-- Ứng dụng thông báo đường dẫn thực mà nó muốn ghi, ví dụ `/srv/app/uploads` trong khi Compose chỉ mount `/data`.
+- `Database directory is not empty` or `initdb`/permission failures.
+- Application messages revealing the real path it tried to write, e.g., `/srv/app/uploads` while Compose mounted only `/data`.
 
-**Không công bố log chứa password, connection strings hoặc PII.** Với production, lưu bằng chứng theo quyền truy cập/retention của tổ chức và lọc/redact trước khi chia sẻ.
+**Never publish logs containing passwords, connection strings, or PII.** In production, store evidence under organizational access/retention rules and scrub/redact before sharing.
 
-### 4.3. Đọc mount thực tế từ một container
+### 4.3. Inspect Actual Mounts on a Container
 
-Trên Bash Linux/macOS/WSL, với service `app` **chỉ có một container đang chạy**:
+On Linux/macOS/WSL Bash, when service `app` has **only a single container running**:
 
 ```bash
 cid="$(docker compose ps -q app)"
@@ -318,32 +318,32 @@ docker inspect \
   "$cid"
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `Type=volume`: Docker-managed named/anonymous volume.
-- `Type=bind`: source host path.
-- `Type=tmpfs`: dữ liệu tạm.
-- `Source`: nguồn thực Docker Engine gắn (đường dẫn host hoặc storage path); với named volume, xem thêm `Name` nếu cần.
-- `Destination`: target trong container — **ứng dụng phải ghi vào chính path hoặc thư mục con của nó**.
-- `RW=true/false`: mount có được gắn read-write không; **RW=true chưa chứng minh process đủ quyền Unix/ACL/SELinux**.
+- `Type=volume`: Docker-managed named or anonymous volume.
+- `Type=bind`: Host source path.
+- `Type=tmpfs`: Ephemeral storage.
+- `Source`: Real source attached by Docker Engine (host path or storage path); for named volumes, also check `Name` when needed.
+- `Destination`: Target inside the container — **the application must write to this path or a subdirectory beneath it**.
+- `RW=true/false`: Whether the mount is read-write; **`RW=true` does not prove the process holds Unix/ACL/SELinux permissions**.
 
-Lệnh trên chỉ phù hợp singleton vì nếu `app` có nhiều replicas, `docker compose ps -q app` có thể trả **nhiều ID**. Phải lặp/inspect từng container thay vì ghép danh sách thành một ID duy nhất. Trên Windows PowerShell, có thể lưu ID riêng:
+The command above suits singletons only, because if `app` has multiple replicas, `docker compose ps -q app` returns **multiple IDs**. Loop over and inspect each container individually rather than passing multiple IDs as one string. On Windows PowerShell:
 
 ```powershell
 $cid = docker compose ps -q app
 docker inspect --format '{{json .Mounts}}' $cid
 ```
 
-Không chỉnh `Mountpoint` trực tiếp dưới Docker root directory. Metadata giúp bạn xác định nguồn; thao tác sửa dữ liệu nên dùng container/volume driver và quy trình backup phù hợp.
+Never modify `Mountpoint` directly underneath the Docker data-root directory. Metadata tells you where data lives; modify data using containers/volume drivers and proper backup procedures.
 
-### 4.4. Kiểm tra đúng tên named volume
+### 4.4. Verify the Exact Named Volume Name
 
 ```bash
 docker compose volumes
 docker volume ls
 ```
 
-Trên một Docker Engine thông thường, nếu project tên `myapp` và logical volume `db_data`, Docker có thể tạo tên thực `myapp_db_data`. Nhưng nếu YAML có:
+On a standard Docker Engine, if the project is `myapp` and logical volume is `db_data`, Docker typically creates `myapp_db_data`. However, if YAML specifies:
 
 ```yaml
 volumes:
@@ -351,7 +351,7 @@ volumes:
     name: shared-database-data
 ```
 
-thì tên thực là `shared-database-data`, không có prefix project. Hoặc nếu:
+the real name is `shared-database-data`, without a project prefix. Or if:
 
 ```yaml
 volumes:
@@ -359,44 +359,44 @@ volumes:
     external: true
 ```
 
-thì Docker Compose tìm volume đã tồn tại; **không** tự tạo external volume bị thiếu. External volume cũng **không bị Compose xóa bằng `down -v`** theo semantics external.
+Compose looks up an existing volume and **does not** create a missing external volume. External volumes are also **not deleted by Compose on `down -v`** per external semantics.
 
-Dùng tên thực vừa xác nhận:
+Use the verified real name:
 
 ```bash
-docker volume inspect <TEN_VOLUME_THUC_TE>
+docker volume inspect <ACTUAL_VOLUME_NAME>
 ```
 
-Trong ví dụ trên, `<TEN_VOLUME_THUC_TE>` là placeholder để người học thay bằng tên từ `docker compose volumes`, **không** nhập nguyên dấu `< >` vào shell. Kiểm tra `Name`, `Driver`, `Labels`, `Mountpoint` và các mount options nếu có. `docker volume inspect` **không** trả lại danh sách file đang tồn tại bên trong volume.
+Here `<ACTUAL_VOLUME_NAME>` is a placeholder to replace with the name from `docker compose volumes`—**do not** type literal `< >` characters in the shell. Check `Name`, `Driver`, `Labels`, `Mountpoint`, and mount options if present. `docker volume inspect` **does not** list files stored inside the volume.
 
-### 4.5. Kiểm tra container từ bên trong mà không ghi file
+### 4.5. Inspect Inside the Container Without Writing Files
 
-Nếu image có shell:
+If the image includes a shell:
 
 ```bash
 docker compose exec -T app sh -c 'id; umask; ls -ldn /data; ls -la /data'
 ```
 
-Với Linux image có công cụ `stat`:
+With Linux images that have `stat`:
 
 ```bash
 docker compose exec -T app sh -c 'stat -c "%u:%g %a %n" /data'
 ```
 
-Ghi nhận:
+Note:
 
-- UID, primary GID, supplementary groups của **process được exec**.
-- Owner UID/GID/mode của target và **các thư mục cha**.
-- App có thật sự ghi vào `/data` không, hay dùng path khác qua biến môi trường?
-- File có nhìn thấy trong container khác cùng volume không?
+- UID, primary GID, and supplementary groups of the **exec'd process**.
+- Owner UID/GID/mode of the target and **its parent directories**.
+- Whether the app actually writes to `/data`, or uses another path from environment variables.
+- Whether files appear inside another container sharing the same volume.
 
-**Cẩn trọng:** `docker compose exec` mặc định chạy với user được cấu hình cho container, nhưng application process có thể tự drop privileges sau startup. Vì vậy `id` của một shell debug chưa chắc là UID của process thực đang ghi file. Nếu nghi ngờ, đọc `/proc/<pid>/status` khi có quyền hoặc xem process tree/entrypoint.
+**Caution:** `docker compose exec` defaults to the container's configured user, yet the application process may drop privileges after startup. Thus `id` in a debug shell may not match the UID of the actual file-writing process. When in doubt, inspect `/proc/<pid>/status` if permitted or check the process tree/entrypoint.
 
-Các image `distroless` có thể không có `sh`, `ls` hay `stat`. Khi đó không nên sửa image production chỉ để thêm shell; sử dụng `docker inspect`, ứng dụng diagnostic endpoint hoặc **helper container đọc volume trên môi trường đã được cho phép**.
+`distroless` images often lack `sh`, `ls`, and `stat`. Do not modify production images just to inject a shell; rely on `docker inspect`, application diagnostic endpoints, or an **authorized read-only helper container**.
 
-### 4.6. Kiểm tra đường dẫn thực mà ứng dụng ghi
+### 4.6. Verify the Exact Path the Application Writes To
 
-Ví dụ Compose:
+Example Compose:
 
 ```yaml
 services:
@@ -411,51 +411,51 @@ volumes:
   uploads:
 ```
 
-Nếu code dùng `UPLOAD_DIR=/srv/app/uploads`, file được ghi **ngoài mount** `/data`. Đây là lỗi đường dẫn, không phải lỗi volume chưa cấp quyền.
+If code uses `UPLOAD_DIR=/srv/app/uploads`, files are written **outside the `/data` mount**. This is a path mismatch, not a volume permission error.
 
-Hai hướng khắc phục tương đương về mục tiêu nhưng khác vận hành:
+Two functionally equivalent fixes with different operational impacts:
 
-1. Đổi `UPLOAD_DIR=/data`, nếu ứng dụng cho phép.
-2. Hoặc mount `uploads` đúng tại `/srv/app/uploads`.
+1. Change `UPLOAD_DIR=/data`, if the app supports it.
+2. Or mount `uploads` at `/srv/app/uploads`.
 
-**Trước khi đổi mount**, kiểm tra và backup file trong container cũ nếu đã phát sinh data; mount mới có thể che file và recreate có thể xóa writable layer cũ.
+**Before changing the mount**, inspect and back up any files already written inside the old container; a new mount masks old files and recreation destroys the old writable layer.
 
-## 5. Điều tra quyền ghi: đừng chỉ nhìn `chmod`
+## 5. Investigating Write Permissions: Look Beyond `chmod`
 
-Khi `Mounts[].RW=true` mà ứng dụng vẫn nhận `Permission denied`, filesystem có thể đang áp dụng nhiều lớp kiểm soát khác nhau.
+When `Mounts[].RW=true` yet the app gets `Permission denied`, multiple filesystem access-control layers may be involved.
 
-### 5.1. UID, GID và quyền đi qua thư mục
+### 5.1. UID, GID, and Directory Traversal Permissions
 
-Trên Linux, file ownership được lưu bằng **UID/GID dạng số**, không phải bằng username hiển thị trong `/etc/passwd` của container. Ví dụ:
+On Linux, file ownership is stored as **numeric UID/GID**, not usernames from the container's `/etc/passwd`. Example:
 
 ```text
-Process app:
+App process:
   uid=10001 gid=10001
 
 Volume mount /data:
   drwxr-xr-x root root
 
-Quyền tại /data:
+Permissions on /data:
   owner(root): rwx
   group(root): r-x
   other:       r-x
 
-UID 10001 không thuộc root -> có thể đọc/liệt kê nếu được phép,
-nhưng không được tạo file mới trực tiếp trong /data.
+UID 10001 is not root -> can read/list if permitted,
+but cannot create new files directly in /data.
 ```
 
-Ba nhóm permission của thư mục:
+Three directory permission bits:
 
-- `r`: đọc danh sách tên entries trong directory, tùy quyền traverse.
-- `w`: tạo/xóa/đổi tên entries trong directory **khi đồng thời có quyền `x` thích hợp**.
-- `x`: đi vào/traverse thư mục; nếu thiếu `x` ở **bất kỳ thư mục cha nào**, mở một file bên dưới vẫn có thể thất bại.
-- **Quyền của file đã có** khác quyền tạo file mới trong directory: mở để ghi một file cần write permission phù hợp trên file, còn tạo file mới cần quyền trên parent directory.
+- `r`: list entry names inside the directory, subject to traversal.
+- `w`: create/delete/rename entries inside the directory **only together with appropriate `x` permission**.
+- `x`: enter/traverse the directory; missing `x` on **any parent directory** causes opening a file underneath to fail.
+- **Permissions on an existing file** differ from permissions to create a new file in a directory: opening an existing file to write requires write permission on the file, whereas creating a new file requires write+execute permission on its parent directory.
 
-Một file có mode `0666` nhưng parent directory không có `x` phù hợp vẫn có thể không mở được. Ngược lại, thư mục `0777` là cấu hình quá rộng trong phần lớn môi trường; không dùng làm giải pháp mặc định.
+A file with mode `0666` under a parent directory lacking `x` can still fail to open. Conversely, mode `0777` on a directory is overly broad in almost all environments; never use it as a default fix.
 
-### 5.2. Xem user trong Compose, Docker Engine và process
+### 5.2. Inspecting User in Compose, Docker Engine, and Process
 
-Trong Compose:
+In Compose:
 
 ```yaml
 services:
@@ -469,53 +469,53 @@ volumes:
   app_data:
 ```
 
-Trước tiên:
+First:
 
 ```bash
 docker compose config
 docker compose ps -a
 ```
 
-Nếu container có shell:
+If the container has a shell:
 
 ```bash
 docker compose exec -T api sh -c 'id; ls -ldn / /data; umask'
 ```
 
-Nếu cần xem thông tin Linux process chính:
+To inspect the main Linux process details:
 
 ```bash
 docker compose exec -T api sh -c 'grep -E "^(Name|Uid|Gid|Groups):" /proc/1/status'
 ```
 
-**Giới hạn:** PID 1 có thể là init wrapper, supervisor hoặc parent process chạy với UID khác process ghi file. Ứng dụng cũng có thể drop privileges sau khi start. Khi nghi ngờ, xác định PID thực từ `docker compose top` hoặc process instrumentation rồi kiểm tra UID/GID của **đúng tiến trình**.
+**Limitation:** PID 1 may be an init wrapper, supervisor, or parent process running with a different UID than the file-writing worker. Apps can also drop privileges after startup. When uncertain, find the real PID via `docker compose top` or process tooling and check **that specific process's** UID/GID.
 
-Trên host Linux native, kiểm tra host source:
+On a native Linux host, inspect the host source:
 
 ```bash
 ls -ldn ./host-data
 stat -c '%u:%g %a %n' ./host-data
 ```
 
-`stat -c` là cú pháp GNU/Linux; trên macOS/BSD dùng cú pháp phù hợp hệ điều hành hoặc `ls -ldn`. Với Docker Desktop, host uid/gid/mode báo từ filesystem có thể không ánh xạ 1:1 sang Linux VM.
+`stat -c` is GNU/Linux syntax; on macOS/BSD use OS-appropriate flags or `ls -ldn`. On Docker Desktop, host uid/gid/mode reported by the host filesystem may not map 1:1 into the Linux VM.
 
-### 5.3. Kiểm tra từng thư mục cha
+### 5.3. Check Every Parent Directory
 
-Giả sử ứng dụng muốn tạo:
+Suppose the app wants to create:
 
 ```text
 /data/uploads/2026/11/photo.jpg
 ```
 
-Cần phân biệt:
+Check separately:
 
-- `/data` có phải mount target thật không?
-- `uploads` và các thư mục con có tồn tại không?
-- Tiến trình có quyền traverse các directory `/data`, `/data/uploads`, `.../2026`, `.../11` không?
-- Có quyền tạo entry ở **thư mục cha chứa file** không?
-- File đích đã có nhưng thuộc UID/GID khác và không cho ghi hay chưa?
+- Is `/data` the real mount target?
+- Do `uploads` and its subdirectories exist?
+- Can the process traverse `/data`, `/data/uploads`, `.../2026`, `.../11`?
+- Does it have permission to create an entry in the **parent directory holding the file**?
+- Does the target file already exist under a different UID/GID without write permission?
 
-Trên image có công cụ phù hợp:
+On images with the right utilities:
 
 ```bash
 docker compose exec -T api sh -c '
@@ -524,23 +524,23 @@ docker compose exec -T api sh -c '
 '
 ```
 
-Không thể kết luận chỉ từ mode của `/data` nếu lỗi xảy ra trong một thư mục con có owner khác. Trên Linux có `namei -l`, nó có thể hiển thị quyền của từng thành phần path; không giả định image tối giản đã cài công cụ này.
+You cannot judge solely from `/data`'s mode if the failure happens inside a subdirectory owned by another UID. Linux provides `namei -l` to display permissions along every path component; do not assume minimal images include it.
 
-### 5.4. ACL có thể thay đổi kết quả dù mode bits có vẻ đúng
+### 5.4. ACLs Can Alter Outcomes Even When Mode Bits Look Right
 
-Nếu filesystem host dùng POSIX ACL, các quyền được cấp qua ACL và ACL mask có thể ảnh hưởng quyền effective của user/group. Trên Linux host có công cụ:
+If the host filesystem uses POSIX ACLs, granted ACL entries and ACL masks affect effective user/group permissions. On a Linux host with the tool installed:
 
 ```bash
 getfacl -p ./host-data
 ```
 
-Chỉ chạy khi đã có `getfacl` và có quyền đọc metadata. Nếu chưa cài, không nên thay quyền/tắt ACL chỉ để thực hiện chẩn đoán. Với NFS/CIFS/SMB, quyền còn phụ thuộc server ACL, mount options và identity mapping.
+Run only if `getfacl` is already present and you are authorized to read metadata. Do not change permissions or strip ACLs merely to diagnose. On NFS/CIFS/SMB, access also depends on server ACLs, mount options, and identity mapping.
 
-### 5.5. SELinux: có quyền Unix vẫn bị từ chối
+### 5.5. SELinux: Denied Despite Valid Unix Permissions
 
-Trên Linux host có SELinux enforcing, bind mount có thể không truy cập được vì **nhãn bảo mật (security context)** không phù hợp, ngay cả khi mode `0775` và UID/GID trông đúng.
+On Linux hosts running SELinux in enforcing mode, bind mounts can fail due to mismatched **security contexts (labels)** even when mode `0775` and UID/GID look right.
 
-Trong Compose short syntax có tùy chọn:
+Compose short syntax supports:
 
 ```yaml
 services:
@@ -550,30 +550,30 @@ services:
       - "./host-data:/data:z"
 ```
 
-- `:z`: relabel nội dung bind source theo cách cho phép **chia sẻ** giữa nhiều container theo semantics SELinux tương ứng.
-- `:Z`: nhãn **private** dành cho container trong phạm vi hỗ trợ, có thể khiến container khác không còn truy cập được cùng dữ liệu.
-- Với long syntax trên Compose hỗ trợ, có thể dùng `bind.selinux: z` hoặc `Z`.
+- `:z`: relabels bind-source content to be **shared** across multiple containers per SELinux semantics.
+- `:Z`: applies a **private** container label where supported, which can block other containers from accessing the same data.
+- In long syntax on supporting Compose versions, `bind.selinux: z` or `Z` can be used.
 
-**Cảnh báo:** relabel thay đổi nhãn trên **host path**. Không dùng `:Z`/`:z` bừa bãi cho thư mục hệ thống, home directory, shared production data hoặc những file ứng dụng host cũng cần truy cập. Kiểm tra SELinux audit logs/`ls -Z` và chính sách tổ chức trước khi áp dụng. Tùy chọn này không có ý nghĩa khi platform không dùng SELinux và có các giới hạn theo Docker backend.
+**Warning:** relabeling modifies labels on the **host path**. Never apply `:Z`/`:z` indiscriminately to system directories, home directories, shared production data, or files host processes also need to read. Inspect SELinux audit logs / `ls -Z` and organizational policy before applying. These options have no effect on non-SELinux platforms and depend on the Docker backend.
 
-### 5.6. Rootless Docker và `userns-remap`
+### 5.6. Rootless Docker and `userns-remap`
 
-Một UID hiển thị là `0` hay `10001` trong container **không nhất thiết trùng** UID trên Docker host.
+A UID appearing as `0` or `10001` inside a container **does not necessarily match** that UID on the Docker host.
 
-- `userns-remap` có thể ánh xạ UID 0 trong container thành một UID cao trong dải subordinate của host.
-- Rootless Docker có cơ chế ánh xạ khác: container UID 0 thường tương ứng host user chạy rootless daemon, các UID không phải 0 có thể ánh xạ sang subordinate IDs.
-- Quyền trên bind source phải được đánh giá theo **mapping thực tế**, không chỉ chạy `chown 10001:10001` trên host theo trực giác.
-- Docker Desktop/WSL 2 có thêm lớp filesystem sharing và NTFS/VM semantics.
+- `userns-remap` maps container UID 0 to a high subordinate UID on the host.
+- Rootless Docker maps differently: container UID 0 typically corresponds to the host user running the rootless daemon, while non-zero UIDs map into subordinate ID ranges.
+- Permissions on bind sources must be evaluated using the **actual mapping**, not by guessing `chown 10001:10001` on the host.
+- Docker Desktop/WSL 2 adds another layer of filesystem sharing and NTFS/VM semantics.
 
-Chạy `chown -R` trên một thư mục host khi chưa biết UID mapping có thể làm **hỏng quyền của ứng dụng khác** hoặc ảnh hưởng hàng triệu file. Với hệ thống có user namespace/remote volume driver, hãy dùng quy trình provisioning quyền được thiết kế riêng cho backend.
+Running `chown -R` on a host directory without knowing the UID mapping can **break another application's permissions** or alter millions of files. On systems with user namespaces or remote volume drivers, use the permission provisioning workflow designed for that backend.
 
-Nguồn: [Docker Docs — User namespace remapping](https://docs.docker.com/engine/security/userns-remap/) và [Rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping).
+Sources: [Docker Docs — User namespace remapping](https://docs.docker.com/engine/security/userns-remap/) and [Rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping).
 
-### 5.7. `read_only` của mount khác `read_only` của root filesystem
+### 5.7. Mount `read_only` Differs from Root Filesystem `read_only`
 
-Hai cấu hình nhìn giống nhưng phạm vi khác nhau.
+Two configurations look similar yet differ in scope.
 
-**A. Mount riêng bị read-only:**
+**A. Specific mount is read-only:**
 
 ```yaml
 services:
@@ -589,9 +589,9 @@ volumes:
   app_data:
 ```
 
-`/data` không thể ghi qua mount này, dù container process là root. `docker inspect` thường cho `Mounts[].RW=false`.
+`/data` cannot be written through this mount, even when the container process runs as root. `docker inspect` typically shows `Mounts[].RW=false`.
 
-**B. Root filesystem của container bị read-only:**
+**B. Container's root filesystem is read-only:**
 
 ```yaml
 services:
@@ -608,35 +608,35 @@ volumes:
   app_data:
 ```
 
-Ở B, writable layer/rootfs của container bị đặt read-only, **nhưng mount `/data` có thể vẫn ghi được** nếu được cấu hình read-write và permissions cho phép. Do đó phải đọc **cả** `HostConfig.ReadonlyRootfs` **và** `Mounts[].RW`, không suy từ một field ra toàn bộ.
+In B, the container's rootfs/writable layer is read-only, **yet `/data` remains writable** if configured read-write and permissions allow. Therefore always inspect **both** `HostConfig.ReadonlyRootfs` **and** `Mounts[].RW`, never inferring the whole picture from one field.
 
-### 5.8. Phân biệt errno trước khi sửa
+### 5.8. Distinguish `errno` Before Fixing
 
-| Tín hiệu thường gặp | Nghĩa chính | Nhánh xử lý ưu tiên |
+| Common Signal | Core Meaning | Priority Investigation Branch |
 | --- | --- | --- |
-| `EACCES` / `Permission denied` | Quyền truy cập file/directory không cho phép, có thể do mode/ACL/LSM. | UID/GID, parent traverse, ACL, SELinux. |
-| `EPERM` / `Operation not permitted` | Thao tác bị cấm bởi policy/capability/immutable flags/mapping, tùy syscall. | Xem thao tác cụ thể, capabilities, security context, filesystem. |
-| `EROFS` / `Read-only file system` | Target đang thuộc filesystem/mount chỉ đọc. | `read_only`, `Mounts[].RW`, rootfs, storage backend. |
-| `ENOSPC` / `No space left on device` | Hết blocks hoặc inodes, tùy filesystem. | Disk free/inodes, Docker VM/host/volume, logs. |
-| `EDQUOT` / `Disk quota exceeded` | Quota người dùng/project/filesystem đã chạm giới hạn. | Quota của storage backend, không `chmod`. |
-| `ENOENT` / `No such file or directory` | Parent path hoặc mount source/target kỳ vọng không tồn tại. | Đường dẫn, type file/directory, path resolution, startup. |
+| `EACCES` / `Permission denied` | File/directory access denied due to mode/ACL/LSM. | UID/GID, parent traversal, ACLs, SELinux. |
+| `EPERM` / `Operation not permitted` | Operation forbidden by policy/capability/immutable flags/mapping, depending on syscall. | Exact operation, capabilities, security context, filesystem. |
+| `EROFS` / `Read-only file system` | Target resides on a read-only filesystem/mount. | `read_only`, `Mounts[].RW`, rootfs, storage backend. |
+| `ENOSPC` / `No space left on device` | Out of blocks or inodes, depending on filesystem. | Free disk/inodes, Docker VM/host/volume, logs. |
+| `EDQUOT` / `Disk quota exceeded` | User/project/filesystem quota reached. | Storage backend quota, not `chmod`. |
+| `ENOENT` / `No such file or directory` | Parent path or expected mount source/target missing. | Paths, file/directory type, path resolution, startup. |
 
-Thông điệp lỗi có thể được ứng dụng gói lại; hãy lấy **path, syscall, errno và thời điểm** nếu log có. Một lỗi `EROFS` không thể chữa bằng `chown`; một lỗi `ENOSPC` không được chữa bằng `chmod 777`.
+Applications can wrap error messages; extract **path, syscall, errno, and timestamp** if logged. `EROFS` cannot be fixed with `chown`; `ENOSPC` cannot be fixed with `chmod 777`.
 
-## 6. Bài thực hành: ba service để phân biệt persistence và quyền ghi
+## 6. Hands-On Lab: Three Services Separating Persistence and Write Permissions
 
-Lab dùng `alpine:3.20` và hai named volumes **chỉ phục vụ học tập**. Không có database, credential, network port hoặc mount hệ thống nhạy cảm. Ba services:
+The lab uses `alpine:3.20` and two **learning-only** named volumes. There are no databases, credentials, network ports, or sensitive host mounts. Three services:
 
-1. `named_probe`: ghi file trong named volume và file tạm ngoài mount, rồi recreate container để kiểm tra persistence.
-2. `uid_probe`: chạy UID `10001` với named volume có directory thuộc root; thử ghi và chuẩn bị một thư mục con có ownership thích hợp.
-3. `readonly_probe`: bind mount một thư mục host với `read_only: true`, chứng minh lỗi ghi khác với Unix permissions.
+1. `named_probe`: writes a file inside a named volume and a temporary file outside any mount, then recreates the container to test persistence.
+2. `uid_probe`: runs as UID `10001` with a named volume whose root directory is owned by root; tests writing and prepares a subdirectory with proper ownership.
+3. `readonly_probe`: bind-mounts a host directory with `read_only: true`, demonstrating a write failure distinct from Unix permissions.
 
-### 6.1. Điều kiện và cấu trúc
+### 6.1. Prerequisites and Structure
 
-- Docker Engine/Desktop chạy Linux containers, Compose plugin hoạt động.
-- Có thể tải `alpine:3.20`.
-- Thực hiện trong thư mục riêng, trên Docker context dành cho **lab**, không phải host dữ liệu thật.
-- Không dùng `docker volume prune`, `system prune` hoặc thay ownership của Docker root directory.
+- Docker Engine/Desktop running Linux containers, working Compose plugin.
+- Ability to pull `alpine:3.20`.
+- Run in an isolated directory on a **lab** Docker context, not a host holding real data.
+- Never run `docker volume prune`, `system prune`, or alter ownership of the Docker data-root directory.
 
 ```text
 storage-diagnostics-lab/
@@ -645,21 +645,21 @@ storage-diagnostics-lab/
     └── reference.txt
 ```
 
-Tạo thư mục và một file mẫu không nhạy cảm trên Bash:
+Create the directory and a non-sensitive sample file in Bash:
 
 ```bash
 mkdir -p host-data
 printf '%s\n' 'read-only sample' > host-data/reference.txt
 ```
 
-Trên Windows PowerShell:
+On Windows PowerShell:
 
 ```powershell
 New-Item -ItemType Directory -Force host-data | Out-Null
 Set-Content -Path host-data/reference.txt -Value 'read-only sample'
 ```
 
-### 6.2. Tệp `compose.yaml` của lab
+### 6.2. Lab `compose.yaml`
 
 ```yaml
 name: storage-diagnostics-lab
@@ -694,20 +694,20 @@ volumes:
   restricted_data:
 ```
 
-**Vì sao chọn như vậy?**
+**Why is it designed this way?**
 
-- `named_probe` và `uid_probe` có **hai named volumes khác nhau**, không đụng nhau.
-- `uid_probe` chạy non-root (`10001:10001`), là tình huống phổ biến ở image ứng dụng hiện đại.
-- `readonly_probe` không thể ghi vào bind mount, kể cả khi chạy root, vì mount **read-only**.
-- `create_host_path: false` khiến Compose fail sớm nếu `./host-data` bị thiếu; không âm thầm tạo thư mục nhầm.
-- `sleep 3600` chỉ giữ process hoạt động để học dùng `exec`. Hết thời gian này container có thể exit; nếu vậy dùng `docker compose up -d` để bắt đầu lại phiên lab.
-- Không dùng `container_name` hay các đường dẫn host như `/var/lib/docker`; lab không can thiệp dữ liệu các project khác.
+- `named_probe` and `uid_probe` use **two separate named volumes** so they do not interfere.
+- `uid_probe` runs non-root (`10001:10001`), common in modern application images.
+- `readonly_probe` cannot write to its bind mount even as root because the mount is **read-only**.
+- `create_host_path: false` makes Compose fail fast if `./host-data` is missing rather than silently creating a stray directory.
+- `sleep 3600` merely keeps the process alive for `exec` exercises. After an hour the containers exit; run `docker compose up -d` to resume the lab session.
+- Avoids `container_name` or host paths like `/var/lib/docker`; the lab touches no other projects' data.
 
-**Caveat về UID:** Docker-managed volume mới tạo trong lab Linux thông thường có root directory không cho UID `10001` ghi trực tiếp. Trên một backend/volume driver đã được tùy biến quyền hoặc có copy-up từ image khác, kết quả có thể khác; **hãy đọc `id`/`ls -ldn` trước khi kết luận**, không giả định quyền luôn giống nhau trên mọi platform.
+**UID Caveat:** Newly created Docker-managed volumes in standard Linux labs have a root directory not directly writable by UID `10001`. On customized volume backends/drivers or images with copy-up, permissions may differ; **always read `id`/`ls -ldn` before concluding**, rather than assuming identical permissions on every platform.
 
-### 6.3. Bước 1 — Kiểm tra mô hình và chạy lab
+### 6.3. Step 1 — Validate Model and Start Lab
 
-Trong thư mục `storage-diagnostics-lab`:
+From `storage-diagnostics-lab`:
 
 ```bash
 docker context show
@@ -720,13 +720,13 @@ docker compose up -d
 docker compose ps
 ```
 
-Kỳ vọng có ba services `named_probe`, `uid_probe` và `readonly_probe` cùng hai named volumes `evidence_data`, `restricted_data`.
+Expect three services `named_probe`, `uid_probe`, and `readonly_probe`, plus two named volumes `evidence_data` and `restricted_data`.
 
-Với lỗi khi start, dùng `docker compose logs --tail=60 <service>` và `docker compose ps -a`. Không chạy `down -v` để “reset” trước khi hiểu lỗi mount.
+If startup fails, inspect `docker compose logs --tail=60 <service>` and `docker compose ps -a`. Never run `down -v` to "reset" before understanding the mount error.
 
-### 6.4. Bước 2 — Xem mount metadata trước mọi thử nghiệm ghi
+### 6.4. Step 2 — Inspect Mount Metadata Before Any Write Tests
 
-Đối với singleton `named_probe`:
+For singleton `named_probe`:
 
 ```bash
 named_id="$(docker compose ps -q named_probe)"
@@ -736,9 +736,9 @@ docker inspect \
   "$named_id"
 ```
 
-Kỳ vọng một `volume` tại `Destination=/data` và `RW=true`.
+Expect a `volume` at `Destination=/data` with `RW=true`.
 
-Đối với `readonly_probe`:
+For `readonly_probe`:
 
 ```bash
 readonly_id="$(docker compose ps -q readonly_probe)"
@@ -748,11 +748,11 @@ docker inspect \
   "$readonly_id"
 ```
 
-Kỳ vọng `Type=bind`, `Destination=/mnt/input` và `RW=false`. `Source` trỏ tới thư mục `host-data` đã resolve trên Docker host/backend, không phải named volume.
+Expect `Type=bind`, `Destination=/mnt/input`, and `RW=false`. `Source` points to the resolved `host-data` directory on the Docker host/backend, not a named volume.
 
-### 6.5. Bước 3 — Một file bền vững và một file không bền
+### 6.5. Step 3 — One Persistent File and One Ephemeral File
 
-Chỉ với lab disposable:
+In this disposable lab only:
 
 ```bash
 docker compose exec -T named_probe sh -c '
@@ -762,18 +762,18 @@ docker compose exec -T named_probe sh -c '
 '
 ```
 
-Kỳ vọng cả hai file tồn tại **trong container hiện tại**. Nhưng nguồn lưu khác nhau:
+Expect both files to exist **in the current container**. Their storage locations differ:
 
-- `/data/persist.txt` nằm trong named volume `evidence_data`.
-- `/tmp/ephemeral.txt` nằm trong writable layer của container `named_probe` (không có mount cho `/tmp` trong lab).
+- `/data/persist.txt` resides in named volume `evidence_data`.
+- `/tmp/ephemeral.txt` resides in `named_probe`'s writable layer (there is no mount on `/tmp` in the lab).
 
-Bây giờ recreate **chỉ** `named_probe`:
+Now recreate **only** `named_probe`:
 
 ```bash
 docker compose up -d --force-recreate named_probe
 ```
 
-Đọc lại:
+Check again:
 
 ```bash
 docker compose exec -T named_probe sh -c '
@@ -791,18 +791,18 @@ docker compose exec -T named_probe sh -c '
 '
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 VOLUME_PERSISTED
 EPHEMERAL_GONE
 ```
 
-Kết quả minh họa: **không phải mọi dữ liệu “trong container” đều được lưu vào volume**. `restart` trên container cũ và `recreate` có semantics khác về writable layer. Không dùng `--force-recreate` trên project dữ liệu thật nếu chưa hiểu việc dữ liệu nằm ngoài mounts.
+This illustrates: **not all data "inside the container" lives in a volume**. `restart` on an existing container and `recreate` have different writable-layer semantics. Never run `--force-recreate` on real data projects until you verify no needed data sits outside mounts.
 
-### 6.6. Bước 4 — Tái hiện lỗi UID/GID
+### 6.6. Step 4 — Reproduce the UID/GID Error
 
-Trong lab Linux thông thường, thử:
+In a standard Linux lab, try:
 
 ```bash
 docker compose exec -T uid_probe sh -c '
@@ -812,13 +812,13 @@ docker compose exec -T uid_probe sh -c '
 '
 ```
 
-Kỳ vọng UID `10001` và lỗi ghi vào `/work` vì thư mục root của named volume không thuộc UID này và không có quyền write cho group/other.
+Expect UID `10001` and a write failure in `/work` because the named volume's root directory is not owned by this UID and lacks group/other write bits.
 
-**Nếu test ghi thành công**, backend của bạn có permission khác mặc định; hãy kiểm tra owner/mode và không ghi nhận sai rằng test bắt buộc phải thất bại. Mục tiêu học là dùng `id` + `ls -ldn` + mount metadata để **giải thích kết quả thật**.
+**If the write succeeds**, your backend has non-default permissions; inspect owner/mode rather than falsely claiming the test must fail. The learning goal is using `id` + `ls -ldn` + mount metadata to **explain observed reality**.
 
-### 6.7. Bước 5 — Chuẩn bị thư mục con có quyền tối thiểu
+### 6.7. Step 5 — Provision a Subdirectory with Least-Privilege Permissions
 
-Với **đúng volume mới của lab**, có thể thực hiện một lần bằng user root **chỉ trong container lab**:
+On this **fresh lab volume only**, run a one-time setup as root **inside the lab container**:
 
 ```bash
 docker compose exec -T -u 0:0 uid_probe sh -c '
@@ -829,7 +829,7 @@ docker compose exec -T -u 0:0 uid_probe sh -c '
 '
 ```
 
-Sau đó chạy lại bằng user ứng dụng `10001`:
+Then run again as application user `10001`:
 
 ```bash
 docker compose exec -T uid_probe sh -c '
@@ -839,24 +839,24 @@ docker compose exec -T uid_probe sh -c '
 '
 ```
 
-Kỳ vọng:
+Expected:
 
 ```text
 write-ok
 ```
 
-Tại sao chuẩn bị **thư mục con `/work/app`** thay vì `chmod 777 /work`?
+Why provision a **subdirectory `/work/app`** instead of `chmod 777 /work`?
 
-- Chỉ trao quyền ở **đúng đường dẫn ứng dụng cần ghi**.
-- Không mở quyền cho mọi user/container.
-- Không thay ownership hàng loạt của mọi file hiện có.
-- Dễ kiểm tra và rollback trên một lab/volume có phạm vi rõ.
+- Grants write access only at **the exact path the app needs**.
+- Avoids opening permissions to every user and container.
+- Avoids recursively altering ownership across existing files.
+- Easy to audit and roll back within a well-scoped lab/volume.
 
-**Không mang nguyên `chown 10001:10001` sang production** nếu chưa xác định UID/GID, image behavior, backup, volume driver, namespace mapping và những process khác dùng cùng volume. Trên rootless/userns/remote volume driver, cả lệnh chạy dưới container root có thể không đủ quyền hoặc có semantics khác.
+**Do not blindly copy `chown 10001:10001` to production** without verifying UID/GID, image behavior, backups, volume drivers, namespace mappings, and other processes sharing that volume. On rootless, userns, or remote volume drivers, even commands run as container root may lack rights or behave differently.
 
-### 6.8. Bước 6 — Tái hiện mount read-only
+### 6.8. Step 6 — Reproduce a Read-Only Mount
 
-Thử đọc trước:
+Read first:
 
 ```bash
 docker compose exec -T readonly_probe sh -c '
@@ -866,9 +866,9 @@ docker compose exec -T readonly_probe sh -c '
 '
 ```
 
-Kỳ vọng thấy dòng `read-only sample`.
+Expect `read-only sample`.
 
-Sau đó cố gắng ghi **một file mới chỉ trong lab**:
+Next attempt writing **a new file in the lab only**:
 
 ```bash
 docker compose exec -T readonly_probe sh -c '
@@ -876,59 +876,59 @@ docker compose exec -T readonly_probe sh -c '
 '
 ```
 
-Kỳ vọng command **trả exit code khác 0**, thông điệp có thể là `Read-only file system`. Đây là hiệu ứng của `read_only: true` ở mount; `chown` hay `chmod` không thể biến mount read-only thành read-write.
+Expect a **non-zero exit code**, with a message like `Read-only file system`. This is enforced by `read_only: true` on the mount; `chown` or `chmod` cannot make a read-only mount writable.
 
-**Cách sửa đúng** nếu app thật sự cần tạo data là thiết kế một **writable target khác** hoặc thay mount policy theo quy trình phê duyệt. Trong lab, có thể sửa `read_only: true` thành `false` rồi `docker compose up -d --force-recreate readonly_probe`, nhưng chỉ làm khi host source đúng và chính sách cho phép app ghi lên host.
+**The proper fix** when an app genuinely needs to write is configuring a **separate writable target** or updating the mount policy after review. In the lab, you could change `read_only: true` to `false` and run `docker compose up -d --force-recreate readonly_probe`, but only when the host source is right and policy allows writing to the host.
 
-### 6.9. Bước 7 — Kiểm tra named volume thực tế
+### 6.9. Step 7 — Inspect Actual Named Volumes
 
 ```bash
 docker compose volumes
 docker volume ls
 ```
 
-Chú ý tên thực `storage-diagnostics-lab_evidence_data` và `storage-diagnostics-lab_restricted_data` theo cách đặt tên mặc định thông thường; nếu environment/override dùng `name`/`external`, hãy lấy **tên thực** từ output thay vì hardcode.
+Note the real names `storage-diagnostics-lab_evidence_data` and `storage-diagnostics-lab_restricted_data` under default naming; if environments or overrides specify `name`/`external`, take the **actual name** from output instead of hardcoding.
 
-Để xem metadata volume:
+To inspect volume metadata:
 
 ```bash
 docker volume inspect storage-diagnostics-lab_evidence_data
 ```
 
-**Lệnh cuối chỉ đúng với Compose project name mặc định và volume chưa bị custom name.** Nếu tên khác, thay bằng tên thực. Dữ liệu `persist.txt` phải được xác minh trong container `named_probe` tại `/data`; `docker volume inspect` không liệt kê file contents.
+**That last command works only with the default Compose project name and uncustomized volume names.** If different, substitute the real name. `persist.txt` must be verified inside `named_probe` at `/data`; `docker volume inspect` does not list file contents.
 
-### 6.10. Bước 8 — Dọn lab có kiểm soát
+### 6.10. Step 8 — Controlled Lab Cleanup
 
-Giữ dữ liệu lab để quay lại học:
+Keep lab data for later review:
 
 ```bash
 docker compose down
 ```
 
-`down` mặc định giữ named volumes; lần `up` sau có thể đọc lại `/data/persist.txt`, nếu project/context/volume name không đổi.
+`down` preserves named volumes by default; a later `up` can still read `/data/persist.txt` as long as project, context, and volume names stay unchanged.
 
-**Chỉ khi chủ động muốn xóa dữ liệu của đúng lab disposable**, sau khi xác minh không dùng chung Docker context/project với dữ liệu cần giữ:
+**Only when you intentionally want to delete data for this disposable lab**, after confirming you do not share a Docker context/project with important data:
 
 ```bash
-# CẢNH BÁO: xóa named volumes của project lab.
+# WARNING: deletes the lab project's named volumes.
 docker compose down -v
 ```
 
-Đây là bước **xóa dữ liệu** không phải bước chẩn đoán. Tuyệt đối không dùng `down -v`, `docker volume prune` hoặc `docker system prune --volumes` trên Docker daemon chứa dữ liệu quan trọng mà chưa được xác định rõ phạm vi và có phương án backup.
+This is a **data-deletion step**, not a diagnostic step. Never run `down -v`, `docker volume prune`, or `docker system prune --volumes` on a Docker daemon holding valuable data without verified scope and backups.
 
-## 7. Bind mount “rỗng”: kiểm tra source path, type và host thực
+## 7. "Empty" Bind Mounts: Checking Source Path, Type, and Real Host
 
-### 7.1. Hai cú pháp trông giống nhau nhưng khác semantics
+### 7.1. Two Similar Syntaxes with Different Semantics
 
 ```yaml
 services:
-  # Named volume — Docker quản lý:
+  # Named volume — Docker-managed:
   app_named:
     image: alpine:3.20
     volumes:
       - app_data:/data
 
-  # Bind mount — path tương đối trên host:
+  # Bind mount — relative path on host:
   app_bind:
     image: alpine:3.20
     volumes:
@@ -938,26 +938,26 @@ volumes:
   app_data:
 ```
 
-Trong ví dụ:
+In this example:
 
-- `app_data:/data` là named volume.
-- `./app-data:/data` là bind mount.
-- Thêm `./` trước tên source làm thay đổi **loại mount**, không phải đổi tên một volume.
+- `app_data:/data` is a named volume.
+- `./app-data:/data` is a bind mount.
+- Prepending `./` to the source name changes **the mount type**, not the name of a volume.
 
-Trên Compose với local runtime, relative host paths được resolve theo quy tắc Compose file/project directory và bộ file `-f` đang dùng. Với nhiều file override, cần kiểm tra model được resolve thay vì suy ra từ vị trí của terminal hiện tại.
+With a local Compose runtime, relative host paths resolve according to Compose file/project directory rules and the active `-f` set. With multiple override files, inspect the resolved model rather than guessing from the terminal's current directory.
 
-### 7.2. Đừng để Compose tự tạo source path sai kiểu
+### 7.2. Do Not Let Compose Create a Wrong-Typed Source Path
 
-Cú pháp ngắn có hành vi tương thích cũ: khi bind source host path chưa tồn tại, Docker Compose có thể tự tạo **thư mục**. Ví dụ:
+Short syntax retains legacy compatibility behavior: when a bind source host path does not exist, Docker Compose can auto-create a **directory**. Example:
 
 ```yaml
 volumes:
   - ./config/app.conf:/etc/app/app.conf
 ```
 
-Nếu `./config/app.conf` chưa tồn tại, một **directory tên `app.conf`** có thể được tạo trên host, khiến mount file-to-file thất bại với lỗi kiểu `not a directory` hoặc app đọc path không đúng.
+If `./config/app.conf` does not exist yet, a **directory named `app.conf`** can be created on the host, making the file-to-file mount fail with `not a directory` or causing the app to read the wrong path.
 
-Dùng long syntax để fail-fast:
+Use long syntax to fail fast:
 
 ```yaml
 services:
@@ -972,25 +972,25 @@ services:
           create_host_path: false
 ```
 
-**Yêu cầu:** host source phải có đúng kiểu (file nếu target file, directory nếu target directory) và tồn tại trước khi `up`. Bổ sung `create_host_path: false` không sửa ownership hoặc tự cấp file content; nó chỉ tránh tạo thư mục ngoài ý muốn.
+**Requirement:** The host source must match the target type (file for file, directory for directory) and exist prior to `up`. Setting `create_host_path: false` does not fix ownership or supply file contents; it simply prevents unintended directory creation.
 
-### 7.3. Remote Docker daemon và Docker Desktop/WSL
+### 7.3. Remote Docker Daemons and Docker Desktop/WSL
 
-- **Remote Docker Engine**: bind source thuộc filesystem của **máy chạy daemon**, không tự sao chép từ laptop đang dùng CLI.
-- **Docker Desktop**: Engine chạy trong Linux VM/backend và Desktop có cơ chế chia sẻ host paths; host file permissions và đồng bộ có thể khác native Linux.
-- **WSL 2**: đường dẫn trong Linux distro so với `/mnt/c/...` có semantics quyền và performance khác nhau; xem backend và vị trí chạy Compose CLI.
-- **Rootless/userns-remap**: UID/GID ánh xạ từ container sang host, nên không suy luận theo UID ở laptop nếu daemon và host khác.
-- **Network filesystem (NFS/SMB/CIFS)**: có thể chịu server-side ACL, mount options, UID mapping và quyền từ remote storage; sửa mode trong container có thể không hiệu lực.
+- **Remote Docker Engine**: bind sources reside on the **daemon machine's filesystem**, not automatically copied from the CLI laptop.
+- **Docker Desktop**: Engine runs inside a Linux VM/backend, with Desktop managing host path sharing; host permissions and sync can differ from native Linux.
+- **WSL 2**: paths inside a Linux distro vs. `/mnt/c/...` have different permission semantics and performance; verify your backend and where Compose runs.
+- **Rootless/`userns-remap`**: UID/GID maps between container and host, so do not assume laptop UIDs match daemon host UIDs.
+- **Network filesystems (NFS/SMB/CIFS)**: subject to server-side ACLs, mount options, UID mapping, and remote permissions; changing modes inside the container may have no effect.
 
-Nếu code dùng bind mount để phát triển, một số editor save bằng **atomic rename** có thể làm container gắn single-file mount tiếp tục nhìn thấy inode cũ. Đây không phải volume mất dữ liệu; phải kiểm tra source/target và lifecycle mount, rồi recreate service nếu cần theo kế hoạch.
+When bind-mounting code during development, editors that save via **atomic rename** can leave a container holding a single-file bind mount pointing at the stale inode. That is not a lost volume; inspect source/target and mount lifecycle, then recreate the service cleanly if needed.
 
-## 8. Khi dữ liệu PostgreSQL hoặc Redis có vẻ “biến mất”
+## 8. When PostgreSQL or Redis Data Appears to "Vanish"
 
-Với database thật, không nên dừng ở việc `ls` thấy thư mục trống. Phải kiểm tra **đường dẫn dữ liệu của ứng dụng**, version image, cơ chế persistence, trạng thái schema và Docker volume thực.
+For real databases, do not stop at `ls` showing an empty folder. Check **the application's data directory**, image version, persistence settings, schema state, and live Docker volume.
 
-### 8.1. PostgreSQL: chọn đúng `PGDATA` và image major version
+### 8.1. PostgreSQL: Match `PGDATA` and Image Major Version
 
-Ví dụ PostgreSQL Official Image **tag 16**:
+Example with PostgreSQL Official Image **tag 16**:
 
 ```yaml
 services:
@@ -1013,34 +1013,34 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Đây là **mẫu cấu hình**, cần tạo secret file thực theo chính sách của môi trường trước khi chạy. Với tag PostgreSQL 16, `/var/lib/postgresql/data` là đường dẫn dữ liệu mặc định thường dùng. **Không suy luận rằng mọi major version image PostgreSQL có cùng layout `PGDATA`**; kiểm tra tài liệu của tag đang chạy trước khi đổi mount.
+This is a **configuration sample**; provision a real secret file per environment policy before running. On PostgreSQL tag 16, `/var/lib/postgresql/data` is the standard default data path. **Never assume every PostgreSQL major image version shares the same `PGDATA` layout**; check the documentation for the tag you run before changing mounts.
 
-Khi project start lên với database trống, điều tra theo thứ tự:
+When a project starts up with an empty database, investigate in order:
 
-1. Xác nhận Docker context, project name và top-level `volumes.pg_data` có giống lượt chạy trước.
-2. Xác nhận `Destination` mount từ `docker inspect .Mounts` trùng thư mục `PGDATA` **thực tế**.
-3. Kiểm tra `docker compose logs --tail=100 db`: có log khởi tạo cluster mới (`initdb`) hay log mở cluster cũ?
-4. Dùng client SQL có xác thực phù hợp để kiểm tra **đúng database/schema**, không chỉ nhìn filesystem. Có thể ứng dụng đang kết nối một DB name khác trên cùng cluster.
-5. Xem có đổi image major version, `PGDATA`, `user`, volume driver hoặc mount target hay không.
-6. Nếu nghi startup đã init cluster mới trên volume khác, **không chép đè hoặc xóa cluster cũ**; xác định volume cũ và lập phương án backup/restore/upgrade nhất quán.
+1. Confirm Docker context, project name, and top-level `volumes.pg_data` match the previous run.
+2. Confirm `Destination` in `docker inspect .Mounts` matches the **actual** `PGDATA` directory.
+3. Inspect `docker compose logs --tail=100 db`: did it log initializing a fresh cluster (`initdb`) or opening an existing cluster?
+4. Connect with an authenticated SQL client to check **the exact database and schema**, not just the filesystem. The app might be querying another DB name on the same cluster.
+5. Check whether major image version, `PGDATA`, `user`, volume driver, or mount target changed.
+6. If startup appears to have initialized a new cluster on a different volume, **never overwrite or delete the old cluster**; locate the old volume and plan a consistent backup/restore/upgrade.
 
-**Điểm cần nhớ:** Các script trong `/docker-entrypoint-initdb.d` của official PostgreSQL image chỉ chạy khi data directory **chưa được khởi tạo**. Đổi một file `init.sql` rồi gọi `docker compose restart db` không phải migration. Ngược lại, thấy entrypoint thực thi init scripts lần nữa là tín hiệu cần kiểm tra **có phải đang gắn một data directory mới/trống hay không**.
+**Key point:** Scripts in `/docker-entrypoint-initdb.d` of the official PostgreSQL image run only when the data directory is **uninitialized**. Editing `init.sql` and running `docker compose restart db` is not a migration. Conversely, seeing the entrypoint execute init scripts again is a strong hint that it is **mounting a brand-new or empty data directory**.
 
-### 8.2. PostgreSQL: permission denied có thể do owner và thư mục dữ liệu
+### 8.2. PostgreSQL: Permission Denied Can Stem from Ownership and Data Directories
 
-Nếu log PostgreSQL báo không thể tạo/đọc `PG_VERSION`, tạo WAL hoặc mở data directory:
+If PostgreSQL logs errors creating/reading `PG_VERSION`, writing WAL, or opening the data directory:
 
-- Kiểm tra `HostConfig.User`/entrypoint: image official có thể khởi động ban đầu với root rồi drop privileges sang user `postgres`; đừng giả định PID 1 UID phản ánh toàn bộ thời gian runtime.
-- Kiểm tra quyền của chính `PGDATA`, các thư mục cha và mount metadata.
-- Nếu dùng bind mount vào thư mục host do root hoặc user khác sở hữu, cần điều phối owner/mode theo UID/GID của process PostgreSQL **và user namespace thực tế**.
-- Nếu mount `read_only: true`, PostgreSQL không thể ghi WAL/data; cần mount writable đúng thiết kế.
-- Nếu Docker Desktop/remote driver hoặc SELinux có policy riêng, không tự `chown -R` khi chưa backup và xác định mapping.
+- Check `HostConfig.User`/entrypoint: official images often start as root and drop privileges to `postgres`; do not assume PID 1's UID stays identical throughout runtime.
+- Check permissions on `PGDATA` itself, parent directories, and mount metadata.
+- If bind-mounting a host directory owned by root or another user, align owner/mode with the PostgreSQL process UID/GID **and active user namespace**.
+- If mounted `read_only: true`, PostgreSQL cannot write WAL or data; fix the mount to be writable as designed.
+- If Docker Desktop, remote drivers, or SELinux enforce policies, never run `chown -R` without a backup and confirmed mapping.
 
-**Không tự sửa data directory bằng `chmod -R 777`, `rm -rf`, `chown -R` hoặc copy file cluster giữa máy trong lúc PostgreSQL đang chạy**. Database cần phương án backup/snapshot/restore nhất quán, và filesystem permission là một phần của an toàn dữ liệu.
+**Never alter a live database directory with `chmod -R 777`, `rm -rf`, `chown -R`, or raw file copies across hosts while PostgreSQL is running.** Databases require consistent backup/snapshot/restore procedures, and filesystem permissions are part of data integrity.
 
-### 8.3. Redis: mount đúng `dir` chưa đủ bảo đảm persistence
+### 8.3. Redis: Mounting `dir` Alone Does Not Guarantee Persistence
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -1059,15 +1059,15 @@ volumes:
   redis_data:
 ```
 
-Với cấu hình này, Redis AOF được bật và dữ liệu persistence dùng thư mục `/data` theo tham số nêu rõ. Nhưng nếu Redis chạy:
+Here Redis AOF is enabled and persistence writes into `/data` as specified. Yet if Redis runs:
 
 ```text
 redis-server --save "" --appendonly no
 ```
 
-thì bạn đã **tắt RDB snapshot và AOF persistence**; Redis có thể chấp nhận `SET`, trả `GET` trong RAM, nhưng không có gì bảo đảm key tồn tại sau restart/recreate, dù volume `/data` được gắn đúng.
+then **both RDB snapshots and AOF persistence are disabled**; Redis accepts `SET` and answers `GET` from RAM, with zero guarantee keys survive restart or recreate even with `/data` mounted right.
 
-Điều tra:
+Investigate:
 
 ```bash
 docker compose exec -T cache redis-cli PING
@@ -1077,36 +1077,36 @@ docker compose exec -T cache redis-cli CONFIG GET save
 docker compose logs --tail=100 cache
 ```
 
-`CONFIG GET` có thể bị hạn chế quyền bởi Redis ACL trong môi trường thật. `PING` thành công **không chứng minh persistence**. Cần xem lỗi ghi RDB/AOF, trạng thái persistence thích hợp và kiểm tra sau restart/recreate trên bản dữ liệu thử nghiệm.
+`CONFIG GET` may be restricted by Redis ACLs in real environments. A successful `PING` **does not prove persistence**. Inspect RDB/AOF write errors, persistence configuration, and verify across restart/recreate on test data.
 
-**Không đổi `appendonly`, `save` hoặc data directory của Redis production mà chưa đánh giá format, recovery, disk, backup và sự nhất quán.**
+**Never change `appendonly`, `save`, or `dir` on production Redis without evaluating file format, recovery, disk, backups, and consistency.**
 
-### 8.4. Một lưu ý về hai container cùng volume
+### 8.4. Note on Two Containers Sharing One Volume
 
-Docker cho phép mount một volume vào nhiều containers, nhưng điều đó **không** có nghĩa nhiều tiến trình database độc lập có thể ghi cùng data directory một cách an toàn.
+Docker lets you mount one volume into multiple containers, yet that **does not** mean independent database processes can safely write to the same data directory.
 
-- Hai ứng dụng chỉ đọc chung assets có thể có nhu cầu chia sẻ volume hợp lý.
-- Hai PostgreSQL instances độc lập cùng ghi một data directory là thiết kế **nguy hiểm**.
-- Hai writers tạo file trùng tên có thể race/lost updates nếu ứng dụng không có khóa/quy trình đồng bộ.
-- Nếu service dùng `--scale`, mỗi replica có thể nhận cùng named volume; cần xác minh model dữ liệu trước khi scale.
+- Multiple apps reading shared static assets can validly share a volume.
+- Two independent PostgreSQL instances writing one data directory is a **dangerous** design.
+- Concurrent writers creating identically named files can race or lose updates without locking/coordination.
+- If a service uses `--scale`, every replica can receive the same named volume; verify your data model before scaling.
 
-Lỗi dữ liệu “lúc thấy lúc không” đôi khi là **race/replication/consistency** của ứng dụng, không phải Docker mount biến mất.
+"Sometimes present, sometimes missing" data is occasionally an application **race/replication/consistency** bug rather than a disappearing Docker mount.
 
-## 9. Kiểm tra disk, inodes, quota và trạng thái filesystem
+## 9. Checking Disk, Inodes, Quotas, and Filesystem State
 
-Không phải mọi lỗi tạo file đều là `EACCES`. Một container có quyền ghi đúng vẫn có thể thất bại nếu storage hết chỗ.
+Not every file-creation failure is `EACCES`. A container with full write permissions still fails when storage runs out.
 
-### 9.1. `ENOSPC` khác `EACCES`
+### 9.1. `ENOSPC` Differs from `EACCES`
 
-| Error | Điều thường xảy ra | Cần kiểm tra |
+| Error | Common Cause | What to Check |
 | --- | --- | --- |
-| `EACCES` | User/group/ACL/SELinux từ chối truy cập. | UID/GID, mode/ACL/label. |
-| `EROFS` | Mount/filesystem đang read-only. | Mount `RW`, rootfs policy, tình trạng remount do lỗi I/O. |
-| `ENOSPC` | Không còn block hoặc inode phù hợp. | `df -h`, `df -i` ở filesystem đích; Docker VM/host disk. |
-| `EDQUOT` | Vượt quota filesystem/user/project. | Storage driver/quota/user, không phải chmod. |
-| `EIO` | Lỗi I/O storage. | Host/daemon/volume driver/kernel logs và backup. |
+| `EACCES` | User/group/ACL/SELinux denied access. | UID/GID, mode/ACL/labels. |
+| `EROFS` | Mount or filesystem is read-only. | Mount `RW`, rootfs policy, remount-RO due to I/O errors. |
+| `ENOSPC` | Out of free blocks or inodes. | `df -h`, `df -i` on target filesystem; Docker VM/host disk. |
+| `EDQUOT` | Filesystem/user/project quota exceeded. | Storage driver/quota/user, not `chmod`. |
+| `EIO` | Storage I/O error. | Host/daemon/volume driver/kernel logs and backups. |
 
-Trên container Linux có lệnh tương ứng:
+On a Linux container with the required utilities:
 
 ```bash
 docker compose exec -T app sh -c '
@@ -1115,9 +1115,9 @@ docker compose exec -T app sh -c '
 '
 ```
 
-Các image tối giản có thể thiếu `df` hoặc không cung cấp thống kê inode đầy đủ. Với bind mounts, filesystem có thể là host NFS/CIFS/SMB. Với Docker Desktop, Docker VM disk image có thể đầy dù hệ điều hành host báo còn dung lượng ở một volume khác.
+Minimal images may omit `df` or full inode reporting. For bind mounts, the filesystem might be host NFS/CIFS/SMB. On Docker Desktop, the Docker VM disk image can fill up even while the host OS reports free space on another drive.
 
-### 9.2. Không dùng `docker system df` làm báo cáo dung lượng riêng một volume
+### 9.2. Do Not Use `docker system df` as a Single-Volume Capacity Report
 
 ```bash
 docker system df
@@ -1125,197 +1125,197 @@ docker system df -v
 docker compose volumes
 ```
 
-- `docker system df -v` báo dung lượng Docker-managed assets của **toàn daemon**, không phải tất cả dữ liệu riêng của project.
-- Image layers có thể được chia sẻ giữa nhiều containers/projects.
-- Bind mount nằm ở host source path; không mặc định được tính như Docker-managed named volume.
-- Database WAL, AOF, logs, bind mount files và tmpfs có lifecycle/quota khác nhau.
+- `docker system df -v` reports Docker-managed assets across the **entire daemon**, not isolated project data.
+- Image layers can be shared across containers and projects.
+- Bind mounts live at host source paths and are not counted as Docker-managed named volumes.
+- Database WAL, AOF, logs, bind mount files, and tmpfs have separate lifecycles and quotas.
 
-`docker volume inspect` cho metadata như volume name, driver, labels và mountpoint; không tự thống kê số file/dung lượng logic. Dung lượng phải được đo qua filesystem/driver phù hợp, có quyền và tránh thao tác có thể gây tải I/O quá lớn trên production.
+`docker volume inspect` reports metadata such as volume name, driver, labels, and mountpoint; it does not count files or logical size. Measure usage with filesystem/driver-appropriate tools with proper authorization, avoiding heavy I/O scans on production.
 
-### 9.3. Read-only sau lỗi filesystem
+### 9.3. Read-Only Remount After Filesystem Errors
 
-Một số filesystem có thể bị remount **read-only** khi gặp lỗi I/O hoặc policy của host. Khi đó file permission trước đây hợp lệ vẫn không giúp process ghi được. Trong môi trường được phép, kiểm tra host/kernel log và mount state theo quy trình vận hành.
+Some filesystems automatically remount **read-only** upon I/O errors or host policies. Previously valid file permissions will no longer allow writes. Where authorized, inspect host/kernel logs and mount state per operational procedures.
 
-**Không cố ép remount writeable hay tiếp tục ghi lên storage đang lỗi** nếu chưa đánh giá nguy cơ mất dữ liệu. Ưu tiên backup, cô lập lỗi và làm việc với quản trị host/storage.
+**Never force a writable remount or keep writing to failing storage** without assessing data-loss risk. Prioritize backups, isolate the fault, and coordinate with host/storage administrators.
 
-## 10. Runbook khắc phục an toàn cho môi trường đang có dữ liệu
+## 10. Safe Remediation Runbook for Environments Holding Data
 
-Mục tiêu không chỉ là làm lệnh `touch` thành công, mà là **khôi phục ứng dụng sử dụng đúng dữ liệu, đúng quyền và không làm mất dữ liệu cũ**.
+The goal is not merely making `touch` succeed, but **restoring the application to use the right data with the right permissions and zero data loss**.
 
-### Giai đoạn A — Giữ hiện trạng và thu thập bằng chứng
+### Phase A — Preserve State and Collect Evidence
 
-1. Ghi Docker context, project, Compose files/profiles và thời điểm lỗi.
-2. Xác định service, container ID, image digest/tag, UID/GID và mount metadata.
-3. Chụp `docker compose ps -a`, `logs --tail` có redaction và `config` liên quan (cẩn thận biến môi trường nhạy cảm).
-4. Liệt kê logical/physical volumes và đọc `docker volume inspect`.
-5. Xem app path/DB name/Redis `dir` và content tại target chỉ theo cách **read-only**.
-6. Xác định dữ liệu nào thực sự còn trong old volume, bind source hoặc writable layer.
+1. Record Docker context, project, Compose files/profiles, and failure timestamp.
+2. Identify service, container ID, image digest/tag, UID/GID, and mount metadata.
+3. Capture `docker compose ps -a`, redacted `logs --tail`, and relevant `config` (mind sensitive env vars).
+4. List logical/physical volumes and inspect `docker volume inspect`.
+5. Inspect app write paths, DB name, Redis `dir`, and target contents strictly **read-only**.
+6. Determine where real data currently lives: old volume, bind source, or writable layer.
 
-**Đừng xóa/recreate container cũ trước khi đã quyết định cần thu hồi dữ liệu trong writable layer hay không.** Đừng đổi Docker context giữa các bước rồi suy luận có cùng nguồn.
+**Never delete or recreate the old container until you have decided whether writable-layer data needs recovery.** Never switch Docker contexts mid-investigation and assume you are looking at the same store.
 
-### Giai đoạn B — Bảo vệ dữ liệu trước khi sửa
+### Phase B — Protect Data Before Making Changes
 
-Nếu cần đổi mount target, owner, data directory hoặc image version:
+Before changing mount targets, ownership, data directories, or image versions:
 
-- Xác định kiểu dữ liệu và yêu cầu consistency.
-- Với PostgreSQL, ưu tiên logical/physical backup hợp lệ (`pg_dump`/`pg_basebackup` hoặc snapshot đã được phối hợp với DB), không mặc định `tar` data directory của database **đang hoạt động** rồi coi đó là backup nhất quán.
-- Với Redis, đánh giá RDB/AOF, lệnh tạo snapshot và cơ chế backup theo policy, không sao chép nóng thư mục AOF bất kỳ mà không bảo đảm consistency.
-- Với file uploads/assets, lập bản sao có ACL, owner và metadata theo yêu cầu; cân nhắc dừng writer trong thời gian copy.
-- Thử restore trên môi trường tách biệt trước khi thay production.
-- Nếu volume đang chứa dữ liệu của nhiều services, phối hợp owner để tránh ảnh hưởng chéo.
+- Identify data type and consistency requirements.
+- For PostgreSQL, prefer valid logical/physical backups (`pg_dump`/`pg_basebackup` or DB-coordinated snapshots); never `tar` an **active** database data directory and assume it is a consistent backup.
+- For Redis, evaluate RDB/AOF, snapshot commands, and policy backups; never hot-copy an AOF folder without consistency guarantees.
+- For uploads/assets, copy preserving ACLs, ownership, and metadata as needed; consider pausing writers during copy.
+- Test restoration in an isolated environment before touching production.
+- If multiple services share a volume, coordinate with owners to avoid cross-impact.
 
-Một lệnh sao chép có thể hữu ích **trước khi container cũ bị xóa**, ví dụ dạng minh họa:
+A copy command that can help **before an old container is removed** (illustrative):
 
 ```bash
 docker cp <CONTAINER_ID>:/app/uploads ./recovery/uploads
 ```
 
-**Cẩn trọng:** câu trên chỉ đúng nếu target thực sự còn dữ liệu tại path và đích `./recovery` đủ dung lượng/quyền, và không bảo đảm tính nhất quán của database đang ghi. `<CONTAINER_ID>` là placeholder, không nhập nguyên dấu `< >`; tuyệt đối tránh xuất dữ liệu nhạy cảm vào thư mục không được bảo vệ.
+**Caution:** This works only if data truly sits at that container path, `./recovery` has space and permissions, and it does not guarantee consistency for an active database. `<CONTAINER_ID>` is a placeholder—omit `< >`; never extract sensitive data into an unprotected folder.
 
-### Giai đoạn C — Chọn sửa lỗi nhỏ nhất
+### Phase C — Pick the Minimal Fix
 
-| Nguyên nhân đã xác minh | Sửa theo hướng | Không làm |
+| Verified Root Cause | Recommended Fix | Never Do |
 | --- | --- | --- |
-| App ghi sai path | Đổi cấu hình app hoặc target mount cho khớp. | Đổi mount khi chưa sao lưu writable layer cũ. |
-| Nhầm Compose project/volume | Chọn lại đúng context/project/volume, hoặc migration có kiểm soát. | Xóa volume “rỗng” vì tưởng cái cũ đã mất. |
-| Bind source sai/không tồn tại | Tạo đúng file/dir nguồn, dùng long syntax `create_host_path: false`. | Để short syntax tự tạo directory sai kiểu. |
-| App UID không sở hữu path cần ghi | Provision thư mục app với owner/mode tối thiểu đúng mapping. | `chmod -R 777` hoặc `chown -R` toàn volume khi chưa backup. |
-| Read-only mount nhưng app cần write | Đổi đúng mount policy và recreate sau review, hoặc dùng writable data path riêng. | Cấp `privileged: true` để “vượt quyền”. |
-| SELinux deny | Kiểm tra audit/labels, dùng relabel/policy đúng host path sau review. | `:Z` lên host system/shared data không kiểm soát. |
-| Rootless/userns mapping | Dựa trên mapping thật và volume driver, chuẩn bị quyền đúng backend. | Đoán host UID bằng UID trong container. |
-| Disk/inode/quota đầy | Xác định dung lượng và ownership, mở rộng hoặc cleanup đã được phê duyệt. | `docker system prune --volumes` bừa bãi. |
-| DB init trên volume mới | Xác định old cluster, backup/restore/upgrade theo DB. | Copy đè file DB sống hoặc reset volume. |
-| Redis không bật persistence | Thiết kế/áp dụng persistence + backup theo Redis. | Kết luận Docker volume mất data chỉ từ `GET` sau restart. |
+| App writes to wrong path | Align app config or mount target. | Swap mounts before backing up old writable layer. |
+| Wrong Compose project/volume | Switch back to right context/project/volume, or perform controlled migration. | Delete an "empty" volume thinking the old one vanished. |
+| Bind source wrong/missing | Create the right source file/dir; use long syntax `create_host_path: false`. | Let short syntax auto-create a wrong-typed directory. |
+| App UID does not own write path | Provision app subdirectory with least-privilege owner/mode matching mapping. | `chmod -R 777` or `chown -R` whole volume without backup. |
+| Read-only mount yet app needs writes | Update mount policy and recreate after review, or provide separate writable data path. | Grant `privileged: true` to "bypass permissions." |
+| SELinux denial | Inspect audit/labels; apply scoped relabel/policy after review. | Uncontrolled `:Z` on host system/shared data. |
+| Rootless/userns mapping | Provision backend permissions based on real UID mapping and volume driver. | Guess host UID from container UID. |
+| Disk/inode/quota full | Check usage and ownership; expand or run approved cleanup. | Reckless `docker system prune --volumes`. |
+| DB initialized on new volume | Locate old cluster; follow DB backup/restore/upgrade. | Overwrite live DB files or reset volumes. |
+| Redis persistence disabled | Configure persistence + backups per Redis design. | Claim Docker volumes lost data solely from `GET` after restart. |
 
-### Giai đoạn D — Kiểm chứng và rollback
+### Phase D — Verify and Plan Rollback
 
-Sau sửa:
+After fixing:
 
-1. `docker compose config --quiet` với đúng bộ `-f`/`-p`/context.
-2. `docker compose up -d` để áp dụng cấu hình; nếu thay mount cần container recreate.
-3. Kiểm tra `docker inspect .Mounts` và `ReadOnlyRootfs` trên container **mới**.
-4. Kiểm tra user process thực, parent directory ownership/ACL/SELinux.
-5. Dùng một phép thử ghi **không phá dữ liệu** vào thư mục được phép; tránh đè file tên thật.
-6. Xác minh app-level read-back, DB query hoặc Redis persistence theo thiết kế.
-7. Kiểm tra logs, healthcheck và restart loops.
-8. Đối chiếu số lượng/độ nguyên vẹn của dữ liệu với backup/kỳ vọng.
-9. Ghi lại config change, người phê duyệt, cách rollback và tiêu chí đóng incident.
+1. `docker compose config --quiet` with the exact `-f`/`-p`/context.
+2. `docker compose up -d` to apply config; mount changes require container recreation.
+3. Inspect `docker inspect .Mounts` and `ReadonlyRootfs` on the **new** container.
+4. Verify live process user and parent directory ownership/ACL/SELinux.
+5. Run a **non-destructive** write test in an authorized path; avoid overwriting real files.
+6. Verify app-level read-back, DB queries, or Redis persistence as designed.
+7. Monitor logs, healthchecks, and restart loops.
+8. Reconcile data counts/integrity against backups/expectations.
+9. Document the config change, approver, rollback steps, and closure criteria.
 
-Nếu thất bại, rollback **cấu hình và quyền có kiểm soát** dựa trên bản sao/backup, không tự tạo lại volume đang chứa dữ liệu quan trọng.
+If verification fails, roll back **configuration and permissions in a controlled way** using your backup/copy; never recreate a volume holding valuable data.
 
-## 11. Những lỗi vận hành dễ làm mất dấu vết
+## 11. Operational Mistakes That Erase Forensic Traces
 
-### 11.1. `down -v` không phải lệnh “làm mới container”
+### 11.1. `down -v` Is Not a "Refresh Container" Command
 
-Theo Docker Docs, `docker compose down` mặc định dừng/gỡ containers và networks của project, **giữ named volumes**. `docker compose down -v` có thể **xóa named volumes khai báo trong Compose và anonymous volumes gắn với containers**. External volumes không do Compose quản lý nên không bị xóa theo logic external.
+Per Docker Docs, `docker compose down` stops and removes project containers and networks by default while **keeping named volumes**. `docker compose down -v` **deletes Compose-declared named volumes and anonymous volumes attached to containers**. External volumes are not managed by Compose and are skipped per external semantics.
 
-Với dữ liệu bền vững:
+With persistent data:
 
-- `restart`: restart process/container cũ, không thay volume mapping.
-- `up --force-recreate`: tạo container mới theo cấu hình, giữ named volumes trừ khi có thao tác xóa/đổi mapping, nhưng **writable layer cũ bị mất khi container cũ bị gỡ**.
-- `down` rồi `up`: named volume được giữ nếu cùng tên/project/context; anonymous volume cũ không tự gắn lại như named volume.
-- `down -v`: hành động có thể **xóa dữ liệu**, không phải debug vô hại.
+- `restart`: restarts the old process/container without changing volume mappings.
+- `up --force-recreate`: builds a fresh container from config and keeps named volumes unless mappings changed/deleted, yet **the old writable layer is lost when the old container is removed**.
+- `down` then `up`: named volumes remain if name, project, and context stay the same; old anonymous volumes do not automatically reattach like named volumes.
+- `down -v`: **destructive data deletion**, not harmless debugging.
 
-### 11.2. `docker volume prune` không biết dữ liệu nào quan trọng
+### 11.2. `docker volume prune` Does Not Know Which Data Matters
 
-`docker volume prune` là lệnh thu gom volume không còn được container sử dụng theo policy/version/options. Nó **không hiểu** rằng một database volume đang được giữ để restore vào ngày mai. Các tùy chọn như `--all` có thể thay đổi phạm vi volumes bị xóa.
+`docker volume prune` removes volumes unused by containers according to policy/version/options. It **has no idea** that an unattached database volume is being held for tomorrow's restore. Flags like `--all` expand which volumes get removed.
 
-Vì vậy khi đang điều tra “volume rỗng”, lệnh prune có thể phá mất chính nguồn cũ bạn muốn tìm. Chỉ cleanup sau khi xác định **ownership, backup và retention policy**, không sử dụng prune để che lỗi cấu hình.
+Running prune while investigating an "empty volume" can wipe out the exact old source you were trying to locate. Clean up only after verifying **ownership, backups, and retention policies**; never use prune to paper over config errors.
 
-### 11.3. `docker compose run` và container one-off
+### 11.3. `docker compose run` and One-Off Containers
 
-Một `docker compose run --rm app` tạo **one-off container**; nó kế thừa cấu hình volumes của service nhưng có vòng đời riêng. Nếu ứng dụng ghi vào writable layer của one-off rồi container bị gỡ bởi `--rm`, file biến mất. Nếu ghi vào named volume được mount, dữ liệu còn theo volume lifecycle.
+`docker compose run --rm app` creates a **one-off container**; it inherits the service's volume configuration yet has an independent lifecycle. If the app writes into the one-off container's writable layer and `--rm` removes it, the file vanishes. If it writes into a mounted named volume, data follows the volume's lifecycle.
 
-Khi điều tra, phải biết file được tạo trong container service `up`, một container `run`, hay một container khác trên Docker daemon; không chỉ tìm theo tên service.
+During investigation, determine whether a file was created by an `up` service container, a `run` container, or another container on the Docker daemon—never search by service name alone.
 
-### 11.4. Không dùng privileged/root như bước khắc phục đầu tiên
+### 11.4. Never Use `privileged` or Root as a First Resort
 
-Nếu app chỉ cần ghi một thư mục `/data/uploads`, chạy `privileged: true` hoặc `user: "0:0"` dài hạn để tránh lỗi quyền làm tăng quyền truy cập và có thể che nguyên nhân: mount wrong target, SELinux deny, rootless mapping hoặc storage read-only.
+If an app merely needs to write to `/data/uploads`, running `privileged: true` or `user: "0:0"` permanently widens privileges and masks the real cause: wrong mount target, SELinux denial, rootless mapping, or read-only storage.
 
-Dùng user không đặc quyền và thư mục đúng owner/mode. Với database image có entrypoint xử lý permission, tìm hiểu cơ chế chính thức của **image đang dùng**; thay `user` có thể khiến startup script không thể điều chỉnh quyền hoặc chạy sai.
+Use an unprivileged user and properly owned/modeled directories. For database images whose entrypoints manage permissions, study the official mechanism of **the image you run**; overriding `user` can prevent startup scripts from adjusting permissions or break initialization.
 
-## 12. Bảng chẩn đoán tổng hợp
+## 12. Comprehensive Diagnostic Matrix
 
-| Triệu chứng | Nguyên nhân hay gặp | Bằng chứng ưu tiên | Hướng xử lý |
+| Symptom | Common Cause | Priority Evidence | Resolution Direction |
 | --- | --- | --- | --- |
-| Sau recreate file trong `/tmp` biến mất | File nằm writable layer, không có mount. | `inspect .Mounts` không có target `/tmp`. | Dùng named volume/bind đúng path nếu cần persistence. |
-| `/data` trống dù container image có file | Bind mount che image contents. | `Mounts[].Type=bind`, host source rỗng. | Kiểm tra đúng source; không mount đè image assets cần dùng. |
-| Volume mới không copy file từ image | `volume.nocopy: true` hoặc image target vốn rỗng. | Resolved config và nội dung image. | Dùng copy-up/migration phù hợp, không xóa data tùy tiện. |
-| Image mới có config/assets nhưng volume vẫn giữ bản cũ | Nonempty volume che files từ image mới. | Volume có data cũ, mount target trùng image path. | Migration/update có backup, tách user data khỏi image assets. |
-| Data “mất” sau đổi `-p` | Compose tạo project-scoped volume khác. | `docker compose volumes` và Docker context/project name. | Trở lại project cũ hoặc migrate data có kiểm soát. |
-| Data “mất” sau đổi Docker context | CLI đang nhìn daemon khác. | `docker context show` và `docker volume ls`. | Chọn đúng daemon, không tạo/xóa dữ liệu nhầm. |
-| Data không còn sau `down`/`up` với `- /data` | Anonymous volume cũ không được tự gắn lại. | `Mounts[].Name` cũ, list volumes. | Xác định old volume, chuyển sang named volume trước. |
-| Host `./data` rỗng dù app có data | App dùng named volume hoặc ghi path khác. | `Mounts Type/Source/Destination`. | Dùng đúng loại mount, kiểm tra app write path. |
-| App báo `Permission denied`, RW=true | UID/GID/ACL/SELinux/parent permissions từ chối. | `id`, `ls -ldn`, ACL/labels. | Sửa quyền nhỏ nhất theo user mapping thực. |
-| App báo `Read-only file system` | Mount/rootfs read-only hoặc filesystem bị remount RO. | `Mounts[].RW`, `ReadonlyRootfs`, host logs. | Chọn writable target hoặc sửa root cause storage. |
-| App chạy root vẫn bị EACCES trên bind | Rootless/userns, ACL/SELinux/remote storage policy. | Docker security info, host mapping, audit logs. | Sửa mapping/host policy theo backend, không privileged bừa. |
-| App ghi sai file vì thiếu source config | Short syntax tạo **directory** ở path tên `.conf`. | `ls -ld` source trên host, `docker inspect` lỗi mount. | Tạo đúng file, dùng `create_host_path: false`. |
-| App báo `ENOSPC` | Hết disk/inodes tại filesystem, VM disk hoặc quota. | `df -h`, `df -i`, storage driver metrics. | Dọn/expand theo policy; không chmod. |
-| PostgreSQL start với cluster mới | Sai `PGDATA`/mount/project hoặc volume mới. | DB logs initdb, mount target, actual PGDATA. | Tìm old volume, backup/restore/upgrade. |
-| PostgreSQL `Permission denied` tạo WAL | PGDATA owner/permissions/read-only/SELinux. | Logs, UID postgres, mount target, ACL. | Theo quy trình image và DB backup, không `chown -R` tùy tiện. |
-| Redis `SET` thành công nhưng restart mất key | RDB/AOF không bật hoặc chưa ghi bền vững. | `CONFIG GET save/appendonly/dir`, logs. | Thiết kế persistence, verify sau restart. |
-| Hai replicas ghi cùng directory bị hỏng data | Không có concurrency protocol, scale stateful sai. | Mounts cùng source, app/database logs. | Cô lập writes hoặc dùng replication/locking đúng loại DB. |
-| Docker Desktop ghi được nhưng Linux CI bị EACCES | Host/VM filesharing, UID/GID, SELinux/mount khác. | So sánh backend, process UID, host dir perms. | Provision quyền portable, không hardcode host UID. |
-| Chạy `config --quiet` thành công nhưng app vẫn lỗi | Static model validation không chứng minh runtime/permissions. | `docker inspect`, `exec`, logs, app-level check. | Tiếp tục điều tra runtime, không dừng ở syntax. |
-| `docker system df` có dung lượng lớn nhưng không thấy trong project | Daemon-wide images/volumes/build cache/logs. | `docker system df -v`, ownership/labels. | Tách project resources, không dọn đại trà. |
+| File in `/tmp` vanishes after recreate | File was in writable layer, unmounted. | `inspect .Mounts` lacks `/tmp`. | Mount a named volume or bind at the right path if persistence is needed. |
+| `/data` empty despite files in image | Bind mount masked image contents. | `Mounts[].Type=bind`, empty host source. | Fix source; avoid masking needed image assets. |
+| New volume lacks files from image | `volume.nocopy: true` or image path was empty. | Resolved config and image contents. | Use copy-up/migration properly; do not wipe data. |
+| New image has assets yet volume keeps old files | Non-empty volume masks new image files. | Volume holds old data at matching target. | Migrate/update with backup; separate user data from image assets. |
+| Data "lost" after changing `-p` | Compose created a different project-scoped volume. | `docker compose volumes`, context/project name. | Return to original project or migrate data cleanly. |
+| Data "lost" after switching Docker context | CLI is querying another daemon. | `docker context show`, `docker volume ls`. | Switch back to the right daemon; avoid creating/deleting wrong data. |
+| Data gone after `down`/`up` with `- /data` | Old anonymous volume did not reattach. | Old `Mounts[].Name`, volume list. | Locate old volume; convert to named volume first. |
+| Host `./data` empty while app has data | App uses named volume or another path. | `Mounts` Type/Source/Destination. | Choose intended mount type; check app write path. |
+| App reports `Permission denied`, `RW=true` | UID/GID/ACL/SELinux/parent permissions deny write. | `id`, `ls -ldn`, ACLs/labels. | Set least-privilege permissions per real user mapping. |
+| App reports `Read-only file system` | Mount/rootfs is read-only or filesystem remounted RO. | `Mounts[].RW`, `ReadonlyRootfs`, host logs. | Use a writable target or fix underlying storage fault. |
+| App running as root still hits `EACCES` on bind | Rootless/userns, ACL/SELinux/remote storage policy. | Docker security info, host mapping, audit logs. | Fix backend mapping/host policy; never `privileged`. |
+| App writes wrong type due to missing config file | Short syntax created a **directory** named `.conf`. | `ls -ld` host source, `docker inspect` mount error. | Create real file; use `create_host_path: false`. |
+| App reports `ENOSPC` | Out of disk/inodes on filesystem, VM disk, or quota. | `df -h`, `df -i`, storage metrics. | Clean up/expand per policy; never `chmod`. |
+| PostgreSQL starts with fresh cluster | Wrong `PGDATA`/mount/project or fresh volume. | DB logs (`initdb`), mount target, real `PGDATA`. | Locate old volume; backup/restore/upgrade. |
+| PostgreSQL `Permission denied` creating WAL | `PGDATA` owner/perms/read-only/SELinux. | Logs, `postgres` UID, mount target, ACLs. | Follow image & DB backup workflow; avoid blind `chown -R`. |
+| Redis `SET` succeeds yet keys vanish on restart | RDB/AOF disabled or not persisted cleanly. | `CONFIG GET save/appendonly/dir`, logs. | Design persistence; verify across restarts. |
+| Two replicas writing same directory corrupt data | No concurrency control; stateful scaling flaw. | Shared mount source, app/DB logs. | Isolate writes or use DB-appropriate replication/locking. |
+| Works on Docker Desktop, `EACCES` in Linux CI | Different host/VM filesharing, UID/GID, SELinux/mounts. | Compare backends, process UID, host dir perms. | Provision portable permissions; never hardcode host UIDs. |
+| `config --quiet` succeeds yet app still fails | Static model check cannot prove runtime/permissions. | `docker inspect`, `exec`, logs, app checks. | Continue runtime investigation; do not stop at syntax. |
+| `docker system df` large yet unseen in project | Daemon-wide images/volumes/build cache/logs. | `docker system df -v`, ownership/labels. | Isolate project resources; avoid blanket pruning. |
 
-## 13. Tình huống thực tế: suy luận từ bằng chứng
+## 13. Real-World Cases: Evidence-Based Reasoning
 
-### 13.1. Case A — Ảnh upload biến mất sau deploy
+### 13.1. Case A — Uploaded Images Vanish After Deploy
 
-**Bối cảnh:** service `api` nhận upload vào `/srv/app/uploads`. Compose khai báo `uploads:/data`. Sau build image mới và `up -d`, file không còn.
+**Context:** Service `api` saves uploads to `/srv/app/uploads`. Compose declares `uploads:/data`. After building a new image and running `up -d`, files are gone.
 
-**Giả thuyết đúng:** file có thể đã được ghi trong writable layer tại `/srv/app/uploads`, không nằm trong mount `/data`. Recreate container xóa layer cũ.
+**Right hypothesis:** Files were likely written into the writable layer at `/srv/app/uploads`, outside the `/data` mount. Recreating the container deleted the old layer.
 
-**Cách điều tra:** đọc app config/write path, `docker inspect .Mounts` của container hiện có và còn lưu bằng chứng của container cũ hay không.
+**How to investigate:** Check app config/write path, `docker inspect .Mounts` of the live container, and whether the old container is still around for recovery.
 
-**Sửa:** backup uploads từ container cũ nếu còn, rồi đổi write path hoặc mount target. Kiểm thử một file upload giả, recreate, xác minh lại. Đừng xóa volume `uploads` vì đó không phải nguồn gây mất file.
+**Fix:** Back up uploads from the old container if still present, then align the write path or mount target. Test a dummy upload, recreate, and re-verify. Do not delete the `uploads` volume, as it was not the cause.
 
-### 13.2. Case B — PostgreSQL “trống” sau đổi branch
+### 13.2. Case B — PostgreSQL "Empty" After Switching Branches
 
-**Bối cảnh:** developer từng dùng `docker compose -p app-v1 up`, sang branch khác chạy `docker compose -p app-v2 up` và chỉ thấy database mới.
+**Context:** A developer ran `docker compose -p app-v1 up`, switched branches and ran `docker compose -p app-v2 up`, and sees only a blank database.
 
-**Giả thuyết:** hai project names tạo named volumes khác nhau, ví dụ `app-v1_pg_data` và `app-v2_pg_data`. Volume cũ **có thể vẫn còn**.
+**Hypothesis:** Different project names produce distinct named volumes, e.g., `app-v1_pg_data` and `app-v2_pg_data`. The old volume **may still exist**.
 
-**Cách điều tra:** `docker context show`, `docker compose -p app-v1 volumes`, `docker compose -p app-v2 volumes` và `docker volume ls`; kiểm tra Docker logs của DB mới có initdb.
+**How to investigate:** `docker context show`, `docker compose -p app-v1 volumes`, `docker compose -p app-v2 volumes`, and `docker volume ls`; check new DB logs for `initdb`.
 
-**Sửa:** chọn đúng project hoặc plan chuyển/restore database. Không đổi volume name trỏ tới cluster cũ nếu đang chạy đồng thời hoặc chưa đánh giá version/schema.
+**Fix:** Select the right project or plan a database migration/restore. Do not point both projects at the same cluster concurrently or mix incompatible versions/schemas.
 
-### 13.3. Case C — Non-root app không thể ghi named volume
+### 13.3. Case C — Non-Root App Cannot Write to a Named Volume
 
-**Bối cảnh:** service dùng `user: "10001:10001"`, mount `cache_data:/var/cache/app`, log `EACCES` khi tạo file.
+**Context:** A service uses `user: "10001:10001"`, mounts `cache_data:/var/cache/app`, and logs `EACCES` creating files.
 
-**Giả thuyết:** thư mục root của volume thuộc root với mode không cho UID10001 ghi. `RW=true` chỉ cho biết mount được phép ghi ở mức mount, không phải Linux process được quyền.
+**Hypothesis:** The volume's root directory is owned by root without write permissions for UID 10001. `RW=true` means the mount allows writes at the mount layer, not that the Linux process has directory permissions.
 
-**Cách điều tra:** `id` của process, `ls -ldn` trên mount và parent dirs, inspect mount. Kiểm tra rootless/SELinux nếu mode phù hợp nhưng vẫn denied.
+**How to investigate:** Process `id`, `ls -ldn` on mount and parent dirs, inspect mounts. Check rootless/SELinux if mode looks fine yet writes still fail.
 
-**Sửa:** provision một thư mục `/var/cache/app/runtime` có owner và mode phù hợp trong volume, đặt app dùng đúng path; kiểm tra lại bằng non-root. Không chạy container với `privileged`.
+**Fix:** Provision `/var/cache/app/runtime` inside the volume with matching owner and mode, configure the app to write there, and retest as non-root. Never switch to `privileged`.
 
-### 13.4. Case D — Nginx thấy thư mục static trống
+### 13.4. Case D — Nginx Sees an Empty Static Directory
 
-**Bối cảnh:** image đã chứa `/usr/share/nginx/html/index.html`; Compose lại bind `./site:/usr/share/nginx/html` với `./site` rỗng.
+**Context:** The image shipped `/usr/share/nginx/html/index.html`; Compose bind-mounted `./site:/usr/share/nginx/html` where `./site` is empty.
 
-**Giả thuyết:** bind mount che file static của image.
+**Hypothesis:** The bind mount masked the image's static files.
 
-**Cách điều tra:** đọc `Mounts[].Type=bind`/`Source` và directory host, kiểm tra image từ container **không có bind** trên môi trường thử nếu cần.
+**How to investigate:** Check `Mounts[].Type=bind`/`Source` and host directory; if needed, inspect the image in a temporary container **without the bind** in a test environment.
 
-**Sửa:** đưa đúng static assets vào `./site`, hoặc bỏ bind mount nếu muốn dùng assets từ image. Không xóa thư mục host vì nghĩ Docker “cache sai” khi chưa biết nguồn dữ liệu.
+**Fix:** Populate `./site` with the static assets, or remove the bind mount to serve the image's built-in assets. Never delete the host folder thinking Docker "cached wrong" before checking data origins.
 
-### 13.5. Case E — Redis còn volume nhưng không lưu key
+### 13.5. Case E — Redis Has a Volume Yet Drops Keys
 
-**Bối cảnh:** Redis có named volume `redis_data:/data` nhưng command chạy `--save "" --appendonly no`. Sau recreate, key biến mất.
+**Context:** Redis mounts named volume `redis_data:/data`, yet its command passes `--save "" --appendonly no`. After recreate, keys are gone.
 
-**Giả thuyết:** Redis chỉ giữ dữ liệu trong RAM; volume tồn tại nhưng Redis không cấu hình ghi RDB/AOF.
+**Hypothesis:** Redis held data only in RAM; the volume exists, yet Redis was configured not to write RDB or AOF files.
 
-**Cách điều tra:** xem `CONFIG GET save`, `appendonly`, `dir`, logs, kiểm tra target mount.
+**How to investigate:** Check `CONFIG GET save`, `appendonly`, `dir`, logs, and target mount.
 
-**Sửa:** chọn persistence phù hợp với RPO/RTO, kiểm thử backup/restore và load, không coi `volumes` tự khiến mọi ứng dụng tự ghi disk.
+**Fix:** Choose persistence aligned with RPO/RTO, test backup/restore and load, and never assume `volumes` forces every app to write to disk.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-### Câu 1 — Vì sao không thấy file trong thư mục host?
+### Question 1 — Why Are Files Missing from the Host Directory?
 
-Compose có:
+Compose has:
 
 ```yaml
 volumes:
@@ -1325,126 +1325,126 @@ volumes:
   uploads:
 ```
 
-Bạn kiểm tra `./uploads` trên host và thấy trống.
+You check `./uploads` on the host and find it empty.
 
-**Đáp án:** Đây là **named volume** tên logic `uploads`, không phải bind mount thư mục `./uploads`. Kiểm tra `docker compose volumes` và `docker inspect .Mounts` để biết volume thực tế nằm ở đâu. Nếu muốn host folder, dùng source dạng `./uploads` có kiểm soát.
+**Answer:** `uploads` is a logical **named volume**, not a `./uploads` host bind mount. Check `docker compose volumes` and `docker inspect .Mounts` to see where the volume resides. For a host directory, intentionally configure a `./uploads` bind mount.
 
-### Câu 2 — Recreate container và mất file
+### Question 2 — Recreate Container and Lose File
 
-Ứng dụng ghi `/app/cache/state.json`. Compose chỉ mount `app_data:/data`. Sau `up --force-recreate`, file biến mất.
+The app writes `/app/cache/state.json`. Compose mounts only `app_data:/data`. After `up --force-recreate`, the file vanishes.
 
-**Đáp án:** File nằm ngoài `/data`, có thể ở writable layer của container cũ. Recreate thay layer, nên file không còn trong container mới. Cần backup nếu container cũ còn, sau đó sửa path ứng dụng hoặc target mount; không xóa volume `app_data`.
+**Answer:** The file lived outside `/data`, likely in the old container's writable layer. Recreation replaced the layer. Back up from the old container if still present, then align the app write path or mount target; do not delete `app_data`.
 
-### Câu 3 — Named volume rỗng có luôn rỗng không?
+### Question 3 — Are Empty Named Volumes Always Empty?
 
-Image có sẵn `/app/static/index.html`. Mount một named volume hoàn toàn mới vào `/app/static`.
+An image contains `/app/static/index.html`. You mount a brand-new named volume at `/app/static`.
 
-**Đáp án:** Mặc định Docker **có thể sao chép nội dung sẵn có trong image vào empty volume** lúc mount. Với bind mount, không có copy-up như vậy. Nếu `volume.nocopy: true`, hoặc image target không có file, volume có thể rỗng. Nonempty volume che nội dung image.
+**Answer:** By default, Docker **copies existing image contents into an empty named volume** on mount. Bind mounts have no such copy-up. If `volume.nocopy: true` is set, or the image target is empty, the volume stays empty. A non-empty volume masks image contents.
 
-### Câu 4 — Vì sao image mới không làm volume có file mới?
+### Question 4 — Why Doesn't a New Image Update Files in a Volume?
 
-Image v2 thêm `new.html` dưới `/app/static`, nhưng mounted named volume có các file cũ của v1.
+Image v2 adds `new.html` under `/app/static`, yet the mounted named volume still holds v1's files.
 
-**Đáp án:** Docker không tự đồng bộ image với **nonempty volume**. Mount che nội dung image; cần migration/sync có backup và phân định image assets với user data, không xóa volume tùy tiện.
+**Answer:** Docker does not sync updated images into a **non-empty volume**. The mount masks new image files; run a backed-up migration/sync and separate image assets from user data rather than deleting the volume recklessly.
 
-### Câu 5 — `RW=true` nhưng non-root ghi thất bại
+### Question 5 — `RW=true` Yet Non-Root Write Fails
 
-`docker inspect` cho `RW=true` trên `/data`; app chạy `uid=10001`, target có `drwxr-xr-x root root`.
+`docker inspect` reports `RW=true` on `/data`; the app runs as `uid=10001`, and the target has `drwxr-xr-x root root`.
 
-**Đáp án:** `RW=true` chỉ cho phép ghi ở mức mount. UID10001 không phải owner/group có write permission trên directory, nên không thể tạo file. Chuẩn bị đúng owner/mode cho thư mục ứng dụng; kiểm tra user namespaces nếu cần. Không dùng `chmod 777` làm mặc định.
+**Answer:** `RW=true` grants read-write access at the mount level only. UID 10001 lacks owner/group write permissions on the directory and cannot create files. Provision proper owner/mode on the app's directory, checking user namespaces if applicable. Never default to `chmod 777`.
 
-### Câu 6 — Root vẫn bị `Read-only file system`
+### Question 6 — Root Still Hits `Read-only file system`
 
-Service chạy `user: "0:0"`, mount data có `read_only: true`. App không ghi được.
+A service runs as `user: "0:0"` with `read_only: true` on its data mount. The app cannot write.
 
-**Đáp án:** Read-only mount tạo `EROFS` độc lập với Linux owner. Cần sửa cấu hình mount/writable target đúng chính sách và recreate; không thể giải quyết bằng `chown`.
+**Answer:** A read-only mount raises `EROFS` regardless of Linux ownership. Update the mount config or provide a separate writable target per policy and recreate; `chown` cannot solve it.
 
-### Câu 7 — Lệnh `down` nào có thể làm mất database?
+### Question 7 — Which `down` Command Can Wipe the Database?
 
-Bạn muốn dừng stack PostgreSQL rồi chạy lại giữ named volume.
+You want to stop a PostgreSQL stack and restart it later while keeping the named volume.
 
-**Đáp án:** `docker compose down` mặc định giữ named volume; `docker compose down -v` **có thể xóa** named volumes của project và anonymous volumes gắn với containers. Dùng cùng context/project/volume và tuyệt đối không dùng `-v` nếu dữ liệu cần giữ.
+**Answer:** Default `docker compose down` preserves named volumes; `docker compose down -v` **deletes** project named volumes and attached anonymous volumes. Keep the same context/project/volume and never pass `-v` when preserving data.
 
-### Câu 8 — Database trống sau đổi project name
+### Question 8 — Database Empty After Changing Project Name
 
-Lần trước chạy `-p shop-dev`, lần này chạy `-p shop-test`; PostgreSQL tạo database mới.
+Previously you ran `-p shop-dev`, now you ran `-p shop-test`; PostgreSQL creates a brand-new database.
 
-**Đáp án:** Project-scoped volumes thường có tên khác nhau, ví dụ `shop-dev_pg_data` và `shop-test_pg_data`. Database cũ có thể vẫn tồn tại. Điều tra `docker volume ls`/`docker compose volumes` đúng project và context; không chạy prune.
+**Answer:** Project-scoped volumes get different names, e.g., `shop-dev_pg_data` and `shop-test_pg_data`. The old database likely still exists. Inspect `docker volume ls`/`docker compose volumes` for the right project and context; do not run `prune`.
 
-### Câu 9 — File `.conf` trở thành thư mục
+### Question 9 — `.conf` File Became a Directory
 
-Bạn mount `./config/app.conf:/etc/app/app.conf` bằng short syntax, nhưng host source `app.conf` chưa tồn tại.
+You mount `./config/app.conf:/etc/app/app.conf` with short syntax while host source `app.conf` did not yet exist.
 
-**Đáp án:** Short syntax có thể tự tạo một **directory** tên `app.conf`, gây lỗi file-to-file mount hoặc ứng dụng đọc sai. Tạo file thật trước và dùng long syntax `bind.create_host_path: false` để fail-fast.
+**Answer:** Short syntax can auto-create a **directory** named `app.conf`, causing file-to-file mount errors or app read failures. Create the real file first and use long syntax `bind.create_host_path: false` to fail fast.
 
-### Câu 10 — Chọn lỗi để kiểm tra
+### Question 10 — Choosing What Error to Investigate
 
-Log chứa `No space left on device` trong khi UID/GID/mode đều đúng.
+Logs show `No space left on device` even though UID/GID and mode bits are all right.
 
-**Đáp án:** Ưu tiên kiểm tra disk blocks, inodes, quota và Docker VM/host filesystem tại mount target; không `chmod`. Chỉ cleanup data đã được xác nhận ownership và có backup.
+**Answer:** Prioritize checking disk blocks, inodes, quotas, and Docker VM/host filesystems at the mount target; never `chmod`. Clean up only data with verified ownership and backups.
 
-### Câu 11 — Redis có volume nhưng mất dữ liệu
+### Question 11 — Redis Has a Volume Yet Loses Data
 
-Redis chạy `--save "" --appendonly no` và volume `redis_data:/data`, sau recreate key không còn.
+Redis runs `--save "" --appendonly no` with `redis_data:/data`; after recreate, keys are gone.
 
-**Đáp án:** Redis không bật cơ chế lưu RDB/AOF, nên key có thể chỉ tồn tại trong RAM. Volume đúng không đủ: cần app tự ghi dữ liệu vào mount theo cơ chế persistence phù hợp.
+**Answer:** Redis has neither RDB nor AOF persistence enabled, keeping keys in RAM only. A correct volume mount is not enough: the app itself must write persistent data to the mount.
 
-### Câu 12 — SELinux và user namespace
+### Question 12 — SELinux and User Namespaces
 
-Trên Linux host SELinux enforcing, app có đúng UID/GID và mode nhưng `EACCES`. Một hệ khác chạy rootless Docker cũng có lỗi tương tự.
+On an SELinux-enforcing Linux host, an app has matching UID/GID and modes yet receives `EACCES`. Another system running rootless Docker hits a similar error.
 
-**Đáp án:** Điều tra **security label** và `userns/rootless UID mapping` trước khi đổi owner. Với SELinux, xem audit/labels và chính sách `:z`/`:Z` nếu phù hợp; với userns, UID trong container không nhất thiết là host UID. Không áp dụng một `chown -R` chung cho mọi host.
+**Answer:** Investigate **security labels** and `userns/rootless UID mapping` before changing ownership. Under SELinux, check audit logs/labels and scoped `:z`/`:Z` policy; under userns, container UIDs need not match host UIDs. Never apply a blanket `chown -R` across hosts.
 
-### Câu 13 — Chọn giải pháp đúng cho API upload
+### Question 13 — Picking the Right Fix for API Uploads
 
-API cần ghi `/srv/app/uploads`, image có file static trong `/srv/app/static`. Developer định mount cùng một empty bind directory lên `/srv/app` để “cho app ghi được”.
+API needs to write `/srv/app/uploads`, while the image holds static files in `/srv/app/static`. A developer proposes mounting an empty bind directory over `/srv/app` to "let the app write."
 
-**Đáp án:** Mount đè `/srv/app` sẽ che code/static files của image, có thể khiến ứng dụng không khởi động. Chỉ mount đúng thư mục writable `/srv/app/uploads` và chuẩn bị quyền riêng; tránh mount phủ cả codebase khi không cần.
+**Answer:** Mounting over `/srv/app` masks the image's code and static files, likely breaking startup. Mount only the writable directory `/srv/app/uploads` with proper permissions; avoid masking the whole codebase needlessly.
 
-### Câu 14 — Kiểm tra sau khi sửa
+### Question 14 — Verifying After a Fix
 
-Sau khi đổi Compose YAML từ `read_only: true` thành `false`, bạn gọi `docker compose restart api` rồi thấy mount vẫn `RW=false`.
+After changing `read_only: true` to `false` in Compose YAML, you run `docker compose restart api` and see the mount is still `RW=false`.
 
-**Đáp án:** `restart` khởi động lại container hiện có và không bảo đảm áp dụng thay đổi cấu hình mount. Dùng `docker compose up -d` để Compose recreate khi phát hiện cấu hình đổi hoặc recreate có chủ đích trên môi trường phù hợp, rồi kiểm tra `docker inspect .Mounts` của container mới.
+**Answer:** `restart` restarts the existing container without applying updated mount definitions. Run `docker compose up -d` so Compose recreates on config change (or deliberately recreate in an appropriate environment), then verify `docker inspect .Mounts` on the new container.
 
-### Câu 15 — Một named volume được nhiều database replicas dùng chung
+### Question 15 — One Named Volume Shared by Multiple Database Replicas
 
-Bạn scale `db` lên ba container, cả ba mount `pg_data:/var/lib/postgresql/data` để “tăng hiệu năng”.
+You scale `db` to three containers, all mounting `pg_data:/var/lib/postgresql/data` to "boost performance."
 
-**Đáp án:** Cách này có thể phá tính nhất quán database. Named volume có thể được mount ở nhiều containers nhưng **không** cung cấp cơ chế multi-writer an toàn cho PostgreSQL. Cần kiến trúc replication/leader và dữ liệu riêng đúng theo database, không scale stateful bằng cách đơn thuần tăng replicas.
+**Answer:** This risks corrupting database consistency. Named volumes can attach to multiple containers yet **do not** provide safe multi-writer coordination for PostgreSQL. Use proper database replication/leader architectures and per-instance storage rather than scaling stateful DBs by simply adding replicas.
 
-### Checklist hoàn thành bài
+### Lesson Completion Checklist
 
-- Tôi biết file nằm trong **named, anonymous, bind, tmpfs** hay writable layer.
-- Tôi xác nhận Docker context, project name và các file Compose trước khi kiểm tra dữ liệu.
-- Tôi hiểu mount có thể **che file trong image**, và empty named volume có copy-up mặc định trong điều kiện phù hợp.
-- Tôi biết dùng `docker compose config`, `ps`, `logs`, `volumes`, `docker volume inspect` và `docker inspect .Mounts`.
-- Tôi xác định chính xác app đang viết **đường dẫn nào**, không đoán theo tên volume.
-- Tôi phân biệt `RW=true` với quyền **UID/GID, groups, mode, ACL, SELinux** của process.
-- Tôi nhận ra `read_only` của mount khác `read_only` của root filesystem.
-- Tôi biết rootless Docker và `userns-remap` có thể làm UID bên trong khác host.
-- Tôi biết xử lý `EACCES`, `EPERM`, `EROFS`, `ENOSPC` và `EDQUOT` theo nguyên nhân khác nhau.
-- Tôi đã hiểu lab ba service và cách tạo permission chỉ trên **thư mục con cần ghi**.
-- Tôi biết với PostgreSQL/Redis cần kiểm tra **data directory, image tag và persistence của ứng dụng**, không chỉ mount.
-- Tôi không chạy `down -v`, `volume prune`, `chmod 777`, `chown -R` tùy tiện.
-- Tôi luôn ưu tiên **bằng chứng, backup, kiểm tra lại và rollback** trước mọi thao tác có nguy cơ mất dữ liệu.
+- I know whether a file lives in a **named volume, anonymous volume, bind mount, tmpfs**, or writable layer.
+- I verify Docker context, project name, and Compose files before investigating data.
+- I understand mounts can **mask image files**, and empty named volumes copy up by default under appropriate conditions.
+- I know how to use `docker compose config`, `ps`, `logs`, `volumes`, `docker volume inspect`, and `docker inspect .Mounts`.
+- I verify the exact **path the app writes to** instead of guessing from volume names.
+- I distinguish `RW=true` from process **UID/GID, groups, mode, ACLs, and SELinux** permissions.
+- I recognize mount `read_only` differs from root-filesystem `read_only`.
+- I know rootless Docker and `userns-remap` can make container UIDs differ from host UIDs.
+- I handle `EACCES`, `EPERM`, `EROFS`, `ENOSPC`, and `EDQUOT` according to their distinct causes.
+- I understand the three-service lab and provisioning permissions only on **the needed subdirectory**.
+- I know PostgreSQL/Redis require checking **data directories, image tags, and app persistence**, not just mounts.
+- I never run `down -v`, `volume prune`, `chmod 777`, or `chown -R` recklessly.
+- I always prioritize **evidence, backups, re-verification, and rollback** before any data-risking action.
 
-## 15. Tài liệu tham khảo
+## 15. References
 
-- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) — bind mount che dữ liệu image, read-only, remote daemon host path và autocreate thư mục.
-- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/) — copy-up empty volume, `volume-nocopy`, named/anonymous volume và persistence.
-- [Docker Docs — Compose container specification: volumes](https://docs.docker.com/reference/compose-file/container-spec/#volumes) — short/long syntax, `read_only`, `bind.create_host_path`, `bind.selinux`, `volume.nocopy` và `subpath`.
-- [Docker Docs — Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) — top-level names, `external`, labels và volume scope.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — mô hình đã resolve khi dùng `-f`, project/env inputs.
-- [Docker Docs — docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/) — trạng thái container theo project.
-- [Docker Docs — docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/) — logs theo service/replica để tìm đường dẫn và errno.
-- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/) — runtime `Mounts`, `HostConfig` và trạng thái.
+- [Docker Docs — Bind mounts](https://docs.docker.com/engine/storage/bind-mounts/) — bind mounts masking image data, read-only, remote daemon host paths, and auto-directory creation.
+- [Docker Docs — Volumes](https://docs.docker.com/engine/storage/volumes/) — copy-up on empty volumes, `volume-nocopy`, named/anonymous volumes, and persistence.
+- [Docker Docs — Compose container specification: volumes](https://docs.docker.com/reference/compose-file/container-spec/#volumes) — short/long syntax, `read_only`, `bind.create_host_path`, `bind.selinux`, `volume.nocopy`, and `subpath`.
+- [Docker Docs — Compose volumes](https://docs.docker.com/reference/compose-file/volumes/) — top-level names, `external`, labels, and volume scope.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — resolved model when using `-f`, project/env inputs.
+- [Docker Docs — docker compose ps](https://docs.docker.com/reference/cli/docker/compose/ps/) — container state by project.
+- [Docker Docs — docker compose logs](https://docs.docker.com/reference/cli/docker/compose/logs/) — per-service/replica logs to find paths and errno.
+- [Docker Docs — docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/) — runtime `Mounts`, `HostConfig`, and state.
 - [Docker Docs — docker volume inspect](https://docs.docker.com/reference/cli/docker/volume/inspect/) — volume metadata, driver, labels, mountpoint.
-- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — khác nhau giữa `down`, `down -v` và external volumes.
-- [Docker Docs — Pruning unused objects](https://docs.docker.com/engine/manage-resources/pruning/) — rủi ro của lệnh `volume prune` và phạm vi cleanup.
-- [Docker Docs — User namespace remapping](https://docs.docker.com/engine/security/userns-remap/) — UID/GID ánh xạ và permission của host mounts.
-- [Docker Docs — Rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/) — mapping trong rootless vs `userns-remap`.
-- [Docker Docs — Storage drivers and filesystem](https://docs.docker.com/engine/storage/drivers/) — writable layer, image layers và storage backends.
-- [Docker Docs — PostgreSQL guide](https://docs.docker.com/guides/postgresql/) và [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres) — PGDATA, init scripts và named volume đúng đường dẫn image.
-- [Redis — Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) — RDB/AOF, restore và giới hạn của chỉ lưu dữ liệu trong RAM.
-- [Docker Docs — Docker Desktop File Sharing](https://docs.docker.com/desktop/settings-and-maintenance/settings/) — chia sẻ host filesystem vào Linux VM/backend và cấu hình Desktop.
+- [Docker Docs — docker compose down](https://docs.docker.com/reference/cli/docker/compose/down/) — difference between `down`, `down -v`, and external volumes.
+- [Docker Docs — Pruning unused objects](https://docs.docker.com/engine/manage-resources/pruning/) — risks of `volume prune` and cleanup scope.
+- [Docker Docs — User namespace remapping](https://docs.docker.com/engine/security/userns-remap/) — UID/GID mapping and host mount permissions.
+- [Docker Docs — Rootless UID/GID mapping](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/) — mapping in rootless vs. `userns-remap`.
+- [Docker Docs — Storage drivers and filesystem](https://docs.docker.com/engine/storage/drivers/) — writable layer, image layers, and storage backends.
+- [Docker Docs — PostgreSQL guide](https://docs.docker.com/guides/postgresql/) and [PostgreSQL Docker Official Image](https://hub.docker.com/_/postgres) — `PGDATA`, init scripts, and matching named volumes to image paths.
+- [Redis — Persistence](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) — RDB/AOF, restore, and limits of RAM-only storage.
+- [Docker Docs — Docker Desktop File Sharing](https://docs.docker.com/desktop/settings-and-maintenance/settings/) — host filesystem sharing into the Linux VM/backend and Desktop settings.

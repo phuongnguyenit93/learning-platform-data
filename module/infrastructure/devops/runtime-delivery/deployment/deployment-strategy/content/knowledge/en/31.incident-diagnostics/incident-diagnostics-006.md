@@ -1,261 +1,261 @@
-# Chẩn đoán lỗi chỉ xảy ra khi hai phiên bản cùng chạy
+# Diagnosing Bugs That Only Occur When Two Versions Run Simultaneously
 
-> **Chương:** Sự cố và chẩn đoán  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Incident and Diagnostics  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing deployment strategies Recreate, Rolling Update, Blue-Green, and Canary by downtime requirements, resources, and risk level. Learners practice traffic shifting, health checks, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Nhận diện lỗi do version skew khi phiên bản cũ và mới cùng hoạt động trong một rollout.
-2. Phân biệt lỗi riêng của candidate với lỗi chỉ xuất hiện khi hai phiên bản tương tác.
-3. Dựng lại topology, release timeline và các cặp version thực sự tham gia vào request hoặc event.
-4. Dùng log, metric, trace, deployment event và dữ liệu để khoanh vùng nguyên nhân.
-5. Kiểm tra tương thích giữa application version, database schema, event schema, cache, session và protocol.
-6. Tái hiện lỗi bằng hai artifact digest, cấu hình và dữ liệu đã pin.
-7. Chọn cách giảm ảnh hưởng: pause rollout, giảm traffic candidate, tắt feature, drain connection hoặc rollback có kiểm soát.
-8. Phân biệt rollback code với phục hồi dữ liệu và side effect đã phát sinh.
-9. Xây dựng test matrix cho các trạng thái mixed-version trước khi phát hành.
-10. Viết incident report và điều kiện tiếp tục rollout dựa trên bằng chứng.
+1. Identify version-skew bugs when old and new versions operate concurrently during a rollout.
+2. Distinguish candidate-specific defects from bugs that only appear when two versions interact.
+3. Reconstruct topology, release timelines, and exact version pairs participating in a request or event.
+4. Use logs, metrics, traces, deployment events, and data to isolate root causes.
+5. Verify compatibility across application versions, database schemas, event schemas, caches, sessions, and protocols.
+6. Reproduce bugs using pinned dual artifact digests, configurations, and data.
+7. Choose impact mitigations: pause rollout, reduce candidate traffic, disable features, drain connections, or perform a controlled rollback.
+8. Distinguish code rollback from recovering written data and emitted side effects.
+9. Build a test matrix for mixed-version states prior to release.
+10. Write an incident report and evidence-based criteria to resume the rollout.
 
-## 1. Vì sao lỗi mixed-version khó chẩn đoán?
+## 1. Why Are Mixed-Version Bugs Hard to Diagnose?
 
-Trong Rolling Update, Canary hoặc Blue-Green có traffic overlap, phiên bản cũ và mới có thể cùng phục vụ trong một khoảng thời gian. Một request có thể đi qua API v2, gọi worker v1, đọc cache do v1 ghi và truy cập database đã được migration một phần.
+During Rolling Update, Canary, or Blue-Green with traffic overlap, old and new versions can serve concurrently for a period. A single request may traverse API v2, invoke worker v1, read cache written by v1, and query a partially migrated database.
 
-Mỗi thành phần có thể hoạt động tốt khi được kiểm tra riêng, nhưng tổ hợp giữa chúng lại không tương thích.
+Each component may work fine when tested in isolation, yet their combination becomes incompatible.
 
-Ví dụ:
+Examples:
 
-- API v2 thêm field mới vào message nhưng worker v1 không hiểu field hoặc enum mới.
-- API v2 ghi session theo format mới, request tiếp theo được route sang API v1 và không deserialize được.
-- Worker v2 ghi dữ liệu theo schema mới trong khi API v1 vẫn đọc theo giả định cũ.
-- Candidate và stable dùng hai cách tạo cache key khác nhau, khiến cache miss tăng hoặc dữ liệu cũ bị đọc nhầm.
-- Hai phiên bản cùng xử lý một event trong thời gian retry/redelivery và tạo side effect trùng.
-- Một protocol thay đổi nhưng connection cũ vẫn tồn tại sau khi route đã chuyển.
+- API v2 adds a new field to a message, yet worker v1 does not understand the new field or enum.
+- API v2 writes sessions in a new format; the next request routes to API v1, which fails to deserialize it.
+- Worker v2 writes data in a new schema while API v1 still reads under old assumptions.
+- Candidate and stable generate cache keys differently, spiking cache misses or reading stale data.
+- Both versions process the same event during retry/redelivery and produce duplicate side effects.
+- A protocol changes while old connections remain open after routing shifts.
 
-Các lỗi này thường có một số đặc điểm:
+These bugs typically share several traits:
 
-- Chỉ xuất hiện khi cả hai version đang hoạt động.
-- Tỷ lệ lỗi thay đổi theo traffic share hoặc số instance của từng version.
-- Một request thành công khi được xử lý hoàn toàn bởi một version nhưng thất bại khi đi qua hai version.
-- Lỗi tăng sau một migration, config change hoặc feature flag.
-- Rollback image làm lỗi biến mất ở request mới nhưng dữ liệu đã ghi vẫn còn vấn đề.
-- Lỗi xuất hiện không đều do session affinity, connection reuse, retry hoặc timing.
+- They appear only while both versions are active.
+- Error rates shift with traffic share or replica counts of each version.
+- A request succeeds when handled end-to-end by one version, yet fails when crossing both versions.
+- Errors rise after a migration, config change, or feature flag change.
+- Rolling back the image stops errors on new requests, yet already written data remains problematic.
+- Errors appear intermittently due to session affinity, connection reuse, retries, or timing.
 
-**Điểm cốt lõi khi chẩn đoán là tìm được cặp version và trạng thái dữ liệu đã cùng tham gia vào thao tác lỗi.** Chỉ nhìn phiên bản candidate hoặc trạng thái Pod Ready thường không đủ.
+**The key diagnostic insight is finding the exact version pair and data state that co-participated in the failing operation.** Checking only the candidate version or Pod Ready status is rarely enough.
 
-## 2. Version skew là gì?
+## 2. What Is Version Skew?
 
-Version skew là tình trạng các thành phần giao tiếp với nhau đang chạy các phiên bản khác nhau hoặc đang hiểu contract theo các phiên bản khác nhau.
+Version skew occurs when communicating components run different versions or interpret contracts according to different versions.
 
-Version skew không chỉ là API v1 và API v2. Nó có thể nằm giữa:
+Version skew is not limited to API v1 and API v2. It can exist between:
 
-- API và background worker.
-- Producer và consumer của message.
-- Application và database schema.
-- Application và cache format.
-- Service và client SDK.
-- Control plane và data plane.
-- Agent trên node và server điều khiển.
-- Function version và event source mapping.
-- Service mesh sidecar và application container.
-- Scheduled job và API đang phục vụ dữ liệu do job tạo.
+- APIs and background workers.
+- Message producers and consumers.
+- Application and database schema.
+- Application and cache format.
+- Service and client SDKs.
+- Control plane and data plane.
+- Node agents and control servers.
+- Function versions and event source mappings.
+- Service mesh sidecars and application containers.
+- Scheduled jobs and APIs serving job-created data.
 
-### 2.1. Các kiểu coexistence
+### 2.1. Coexistence Patterns
 
-| Kiểu coexistence | Ví dụ | Rủi ro chính |
+| Coexistence Pattern | Example | Primary Risk |
 |---|---|---|
-| Cùng service, nhiều replica version | API v1 và v2 cùng sau một Service | Request được xử lý bởi version khác nhau |
-| Nhiều service phụ thuộc chéo | API v2 gọi worker/API v1 | Contract giữa service không tương thích |
-| Producer/consumer khác version | Producer v2, consumer v1 | Event/schema hoặc ordering không tương thích |
-| App/schema khác phase | App v1 chạy trên schema đã expand | Code cũ giả định schema cũ |
-| Session/cache khác format | v2 ghi format mới, v1 đọc lại | Deserialize, cache key hoặc stale data |
-| Connection kéo dài qua release | HTTP/2, WebSocket, gRPC | Connection cũ tiếp tục dùng protocol/backend cũ |
-| Controller và workload lệch revision | Route mới, Pod cũ hoặc ngược lại | Traffic đi tới backend ngoài dự kiến |
+| Same service, multiple replica versions | API v1 and v2 behind one Service | Requests handled by differing versions |
+| Cross-dependent services | API v2 calls worker/API v1 | Incompatible inter-service contracts |
+| Differing producer/consumer versions | Producer v2, consumer v1 | Incompatible events/schemas or ordering |
+| App/schema phase mismatch | App v1 runs on expanded schema | Old code assumes old schema |
+| Differing session/cache formats | v2 writes new format, v1 reads it | Deserialization, cache key, or stale data issues |
+| Long-lived connections across releases | HTTP/2, WebSockets, gRPC | Old connections keep using old protocol/backend |
+| Controller and workload revision skew | New route, old Pods or vice versa | Traffic reaches unintended backends |
 
-### 2.2. Mixed-version không mặc định là lỗi
+### 2.2. Mixed-Version Is Not Inherently an Error
 
-Mixed-version là trạng thái thường có chủ đích trong rollout. Nó an toàn nếu các version tương thích trong khoảng thời gian coexistence đã thiết kế.
+Mixed-version execution is usually an intentional state during rollouts. It is safe when versions remain compatible across the designed coexistence window.
 
-Không cần mọi version hỗ trợ mọi version trong lịch sử. Cần xác định chính xác những tổ hợp có thể cùng tồn tại trong rollout và rollback window.
+Every version does not need to support every historical version. Precisely define which combinations can coexist during the rollout and rollback windows.
 
-### 2.3. Compatibility matrix
+### 2.3. Compatibility Matrix
 
-Một ma trận đơn giản cho ứng dụng và database:
+A simple matrix for application and database:
 
-| Application | Schema cũ | Schema đã expand | Schema đã contract |
+| Application | Old Schema | Expanded Schema | Contracted Schema |
 |---|---:|---:|---:|
-| v1 | Đã kiểm thử | Phải kiểm thử | Thường không tương thích nếu v1 còn dùng field đã xóa |
-| v2 | Chỉ nếu hỗ trợ ngược | Đã kiểm thử | Chỉ sau khi mọi consumer cũ đã rời đi |
+| v1 | Tested | Must be tested | Usually incompatible if v1 uses removed fields |
+| v2 | Only if backward-compatible | Tested | Only after all old consumers are gone |
 
-Một ma trận khác cho producer/consumer:
+Another matrix for producer/consumer:
 
 | Producer | Consumer v1 | Consumer v2 |
 |---|---:|---:|
-| v1 event | Baseline | Phải kiểm thử |
-| v2 event | Phải tương thích trong giai đoạn overlap | Baseline |
+| v1 event | Baseline | Must be tested |
+| v2 event | Must be compatible during overlap | Baseline |
 
-Không đánh dấu một ô là tương thích chỉ vì service khởi động được. Cần test contract, dữ liệu và side effect thực tế.
+Do not mark a cell compatible just because the service boots. Test contracts, data, and actual side effects.
 
-## 3. Những điều kiện thường tạo ra lỗi chỉ khi hai version cùng chạy
+## 3. Conditions That Commonly Trigger Mixed-Version Failures
 
-### 3.1. Thay đổi database schema không theo expand-contract
+### 3.1. Database Schema Changes Without Expand-Contract
 
-Ví dụ v2 đổi tên column từ display_name sang full_name và bắt đầu ghi column mới. Nếu migration drop display_name trước khi tất cả Pod v1 ngừng hoạt động, v1 có thể lỗi ngay khi query.
+For instance, v2 renames column `display_name` to `full_name` and starts writing the new column. If the migration drops `display_name` before all v1 Pods stop running, v1 can fail immediately on queries.
 
-Một migration an toàn thường chia thành các giai đoạn:
+A safe migration typically splits into phases:
 
-1. **Expand:** thêm column/table/index mới mà code cũ vẫn hoạt động.
-2. **Compatible application release:** deploy code có thể đọc dữ liệu cũ và mới.
-3. **Backfill:** chuyển dữ liệu có checkpoint và kiểm tra.
-4. **Switch writes:** chuyển writer sang format mới khi mọi consumer cần thiết đã tương thích.
-5. **Contract:** chỉ xóa field cũ sau khi không còn version nào phụ thuộc và rollback window đã đóng.
+1. **Expand:** add new columns/tables/indexes while old code keeps working.
+2. **Compatible application release:** deploy code capable of reading old and new data.
+3. **Backfill:** migrate data with checkpoints and verification.
+4. **Switch writes:** move writers to the new format once all required consumers are compatible.
+5. **Contract:** drop old fields only after zero dependent versions remain and the rollback window has closed.
 
-### 3.2. Event schema thay đổi
+### 3.2. Event Schema Changes
 
-Producer v2 có thể:
-- Thêm field bắt buộc.
-- Đổi tên field.
-- Đổi kiểu dữ liệu.
-- Thay enum.
-- Đổi semantics của field hiện có.
-- Thay partition key.
-- Thay thứ tự hoặc grouping event.
+Producer v2 might:
+- Add a required field.
+- Rename a field.
+- Change a data type.
+- Change enums.
+- Alter semantics of an existing field.
+- Change partition keys.
+- Alter event ordering or grouping.
 
-Consumer v1 có thể từ chối payload, diễn giải sai giá trị hoặc xử lý theo default không an toàn.
+Consumer v1 may reject payloads, misinterpret values, or process unsafe defaults.
 
-Ưu tiên thay đổi additive và có quy tắc tương thích rõ. Consumer nên xử lý unknown field theo contract; producer không nên gửi giá trị mới mà consumer cũ không thể xử lý an toàn nếu chưa có rollout plan.
+Prefer additive changes with explicit compatibility rules. Consumers should handle unknown fields per contract; producers must not emit new values that old consumers cannot handle safely without a rollout plan.
 
-### 3.3. Cache key và serialized value
+### 3.3. Cache Keys and Serialized Values
 
-Một version có thể đổi:
-- Prefix cache key.
-- Serialization format.
+A version may change:
+- Cache key prefixes.
+- Serialization formats.
 - Compression.
-- TTL.
-- Invalidation rule.
-- Ý nghĩa của giá trị cached.
+- TTLs.
+- Invalidation rules.
+- Meaning of cached values.
 
-Nếu v2 ghi value mới dưới key cũ, v1 có thể deserialize sai. Nếu v1 và v2 dùng key khác nhau, cache hit rate có thể giảm mạnh và tạo tải lên database.
+If v2 writes a new value under an old key, v1 may fail deserialization. If v1 and v2 use different keys, cache hit rates can plummet and overload the database.
 
-Kiểm tra cả cache key lẫn value format. Cache không phải nơi lưu state duy nhất nếu rollback cần đọc lại dữ liệu.
+Inspect both cache keys and value formats. Cache must not serve as the sole state store if rollback requires re-reading data.
 
-### 3.4. Session và token
+### 3.4. Sessions and Tokens
 
-Session có thể được lưu trong Redis, database, cookie hoặc token ký. Một version mới có thể thay:
+Sessions may live in Redis, databases, cookies, or signed tokens. A new version may change:
 - Session serialization.
-- Claim name/type.
+- Claim names/types.
 - Token audience/issuer.
-- Encryption/signing key.
+- Encryption/signing keys.
 - Expiration semantics.
 - Cookie name/domain/path.
 - CSRF state.
 
-Một user có thể gửi request đầu tiên tới v2, nhận cookie mới, rồi request tiếp theo được route tới v1. Nếu v1 không đọc được session đó, lỗi chỉ xuất hiện ở mixed-version.
+A user might send a first request to v2, receive a new cookie, and have the next request routed to v1. If v1 cannot parse that session, errors appear only in mixed-version mode.
 
-Cần có compatibility window cho session/token hoặc một cơ chế versioned session migration. Không ghi token/secret vào log để chẩn đoán.
+Maintain a compatibility window for sessions/tokens or a versioned session migration mechanism. Never log tokens/secrets for diagnostics.
 
-### 3.5. API và network protocol
+### 3.5. APIs and Network Protocols
 
-Các thay đổi dễ gây version skew:
-- REST response field hoặc status semantics.
-- gRPC/protobuf contract.
-- GraphQL schema.
-- Header hoặc content type.
-- TLS/cipher requirement.
+Changes prone to version skew:
+- REST response fields or status semantics.
+- gRPC/protobuf contracts.
+- GraphQL schemas.
+- Headers or content types.
+- TLS/cipher requirements.
 - Compression.
-- WebSocket message format.
-- Retry/idempotency header.
-- Pagination/cursor format.
+- WebSocket message formats.
+- Retry/idempotency headers.
+- Pagination/cursor formats.
 
-Một request có thể thành công qua một backend nhưng thất bại khi client hoặc upstream dùng behavior chỉ được hỗ trợ ở version mới.
+A request can succeed via one backend yet fail when a client or upstream relies on behavior supported only in the new version.
 
-### 3.6. Feature flag và configuration drift
+### 3.6. Feature Flags and Configuration Drift
 
-Stable và candidate có thể chạy cùng image family nhưng khác config/feature flag. Nếu config thay đổi đồng thời với release, nguyên nhân không còn là code version đơn thuần.
+Stable and candidate may share an image family while differing in config/feature flags. If config changes concurrently with a release, the cause is no longer code version alone.
 
-Ví dụ:
-- v1 bật feature flag đọc cache cũ.
-- v2 bật flag ghi cache mới.
-- Flag được bật toàn cục trước khi v1 ngừng chạy.
-- Request đi qua hai version cho kết quả không nhất quán.
+Example:
+- v1 enables a flag reading old cache.
+- v2 enables a flag writing new cache.
+- The flag flips globally before v1 stops running.
+- Requests spanning both versions yield inconsistent results.
 
-Ghi lại config revision và flag evaluation theo request. Không kết luận do image khi chưa so sánh config đang thực sự được áp dụng.
+Record config revisions and flag evaluations per request. Never blame an image before comparing live applied configurations.
 
-### 3.7. Background worker và API không cùng nhịp
+### 3.7. Background Workers and APIs Out of Sync
 
-API v2 có thể tạo job payload mới trong khi worker v1 vẫn đọc queue. Hoặc worker v2 ghi kết quả mới trong khi API v1 đọc dữ liệu cũ.
+API v2 may enqueue new job payloads while worker v1 still consumes the queue. Or worker v2 writes new results while API v1 reads old data.
 
-Cần xác định:
-- Producer nào tạo message.
-- Consumer version nào nhận message.
-- Queue/partition/consumer group nào.
-- Retry và redelivery có xảy ra không.
-- Message được acknowledge lúc nào.
-- Có thể replay an toàn không.
+Determine:
+- Which producer created the message.
+- Which consumer version received it.
+- Which queue/partition/consumer group handled it.
+- Whether retries and redeliveries occurred.
+- When messages are acknowledged.
+- Whether safe replay is possible.
 
-## 4. Triệu chứng giúp nhận diện lỗi mixed-version
+## 4. Symptoms That Identify Mixed-Version Bugs
 
-| Triệu chứng | Giả thuyết cần kiểm tra | Bằng chứng quan trọng |
+| Symptom | Hypothesis to Test | Key Evidence |
 |---|---|---|
-| 5xx chỉ tăng khi rollout overlap | Một version không tương thích với version kia | Error theo version pair và trace |
-| Request đầu thành công, request sau lỗi | Session/cookie/token format | Session version và route history |
-| API thành công nhưng worker thất bại | Producer/consumer schema mismatch | Event schema, consumer log, DLQ |
-| Cache miss tăng mạnh | Cache key/version khác nhau | Cache key namespace, hit rate |
-| DB error sau migration | Old app gặp schema mới hoặc contract quá sớm | Migration timeline, query error |
-| Lỗi chỉ ở một số Pod | Config/image drift hoặc một instance chưa hội tụ | Pod digest, config revision |
-| Lỗi theo tenant hoặc cohort | Data shape, routing affinity, feature flag | Tenant cohort và data distribution |
-| Lỗi chỉ với connection lâu | Connection reuse hoặc protocol/session state | Connection age, backend version |
-| Duplicate transaction/event | Retry, redelivery hoặc mixed consumer ownership | Idempotency key, event history |
-| Rollback xong vẫn lỗi dữ liệu | Candidate đã ghi state không tương thích | Data audit, schema/value version |
+| 5xx rises only during rollout overlap | One version is incompatible with the other | Errors by version pair and traces |
+| First request succeeds, next fails | Session/cookie/token format mismatch | Session version and route history |
+| API succeeds yet workers fail | Producer/consumer schema mismatch | Event schemas, consumer logs, DLQ |
+| Cache misses spike sharply | Differing cache keys/versions | Cache key namespaces, hit rates |
+| DB errors after migration | Old app hits new schema or early contract | Migration timeline, query errors |
+| Errors on only some Pods | Config/image drift or unconverged instances | Pod digests, config revisions |
+| Errors by tenant or cohort | Data shapes, routing affinity, feature flags | Tenant cohorts and data distribution |
+| Errors only on long connections | Connection reuse or protocol/session state | Connection age, backend versions |
+| Duplicate transactions/events | Retries, redelivery, or mixed consumer ownership | Idempotency keys, event history |
+| Data errors persist after rollback | Candidate wrote incompatible state | Data audit, schema/value versions |
 
-Các triệu chứng là điểm bắt đầu, không phải kết luận. Ví dụ 5xx tăng trong rollout cũng có thể do candidate capacity thấp, database saturation hoặc route propagation delay.
+Symptoms are starting points, not conclusions. For instance, rising 5xx during a rollout can also stem from low candidate capacity, database saturation, or route propagation delays.
 
-## 5. Bảo toàn bằng chứng khi sự cố đang diễn ra
+## 5. Preserving Evidence While an Incident Is Active
 
-Khi phát hiện lỗi, cần tránh làm mất trạng thái giúp xác định nguyên nhân.
+When errors surface, avoid destroying state needed to establish root cause.
 
-Trước khi thay đổi thêm:
-- Ghi release ID, commit SHA và image digest của stable/candidate.
-- Ghi thời điểm bắt đầu rollout và từng lần đổi traffic weight.
-- Chụp trạng thái Pod/ReplicaSet/Service/EndpointSlice hoặc revision route.
-- Ghi config revision và feature flag state.
-- Lưu log, metric, trace và event liên quan.
-- Ghi schema/migration version hiện tại.
-- Ghi queue lag, retry, DLQ và consumer assignment nếu có.
-- Ghi thao tác thủ công hoặc automation đã chạy.
-- Bảo toàn dữ liệu test/request sample đã được khử dữ liệu.
+Before making further changes:
+- Record release IDs, commit SHAs, and image digests for stable/candidate.
+- Record rollout start time and each traffic weight change.
+- Snapshot Pod/ReplicaSet/Service/EndpointSlice or route revision states.
+- Record config revisions and feature flag states.
+- Save relevant logs, metrics, traces, and events.
+- Record current schema/migration versions.
+- Record queue lag, retries, DLQ, and consumer assignments if applicable.
+- Log all manual or automated actions run.
+- Preserve sanitized test/request samples.
 
-Không xóa candidate, Pod hoặc event evidence ngay khi thấy lỗi. Nếu cần giảm blast radius, thực hiện mitigation có kiểm soát và ghi lại thời điểm/thay đổi.
+Do not delete candidate workloads, Pods, or event evidence immediately upon seeing errors. If blast radius must be reduced, apply controlled mitigation and log timestamps/changes.
 
-## 6. Quy trình chẩn đoán có thứ tự
+## 6. Ordered Diagnostic Procedure
 
-### Bước 1 — Xác định ảnh hưởng và bảo vệ người dùng
+### Step 1 — Assess Impact and Protect Users
 
-Trả lời:
-- Lỗi ảnh hưởng endpoint, tenant, region hoặc event nào?
-- Tỷ lệ lỗi và latency thay đổi bao nhiêu so với baseline?
-- Có mất dữ liệu, duplicate side effect hoặc lỗi bảo mật không?
-- Rollout đang ở stage nào?
-- Candidate đang nhận bao nhiêu traffic thực tế?
-- Stable còn đủ capacity nếu candidate bị loại không?
+Answer:
+- Which endpoints, tenants, regions, or events are affected?
+- How much did error rates and latencies shift from baseline?
+- Is there data loss, duplicate side effects, or security impact?
+- What stage is the rollout in?
+- How much actual traffic is the candidate receiving?
+- Does stable have enough capacity if candidate is removed?
 
-Nếu có nguy cơ mất dữ liệu, duplicate payment hoặc authorization bypass, ưu tiên containment theo incident policy. Không tiếp tục tăng exposure trong lúc chưa rõ tác động.
+If data loss, duplicate payments, or authorization bypass is at risk, prioritize containment per incident policy. Do not ramp exposure while impacts remain unclear.
 
-### Bước 2 — Pause promotion
+### Step 2 — Pause Promotion
 
-Khi có tín hiệu bất thường:
-- Dừng tăng replica/traffic weight.
-- Giữ release ID và candidate digest.
-- Kiểm tra route/alias đã hội tụ chưa.
-- Xác định request mới có tiếp tục vào candidate không.
-- Không xóa candidate trước khi thu thập bằng chứng.
+On anomalous signals:
+- Stop increasing replicas/traffic weight.
+- Retain release IDs and candidate digests.
+- Check whether routes/aliases have converged.
+- Determine whether new requests continue reaching the candidate.
+- Do not delete candidate workloads before gathering evidence.
 
-Pause là trạng thái điều tra. Nếu hard guardrail vi phạm, chuyển sang rollback/containment theo runbook.
+Pause is an investigation state. If hard guardrails fail, escalate to rollback/containment per runbook.
 
-### Bước 3 — Lập version topology
+### Step 3 — Map Version Topology
 
-Vẽ đường đi của một request/event lỗi:
+Diagram the path of a failing request/event:
 
 ```mermaid
 flowchart LR
@@ -271,49 +271,49 @@ flowchart LR
     A2 --> R
 ```
 
-Sơ đồ cần phản ánh topology thực tế. Ghi rõ request nào đi tới version nào, component nào tạo dữ liệu và component nào đọc dữ liệu đó.
+The diagram must reflect actual topology. Note which requests reach which version, which components create data, and which read that data.
 
-Lập bảng:
+Build a table:
 
-| Thành phần | Version stable | Version candidate | Revision/config | Trạng thái |
+| Component | Stable Version | Candidate Version | Revision/Config | Status |
 |---|---|---|---|---|
-| API | v1 / digest A | v2 / digest B | config cũ/mới | Ready/serving |
+| API | v1 / digest A | v2 / digest B | old/new config | Ready/serving |
 | Worker | v1 | v2 | consumer group | Active/lag |
 | Database | Schema N | Schema N+1 | migration ID | Expand/contract |
-| Gateway | Route revision R1 | Weight revision R2 | 90/10 | Programmed? |
+| Gateway | Route rev R1 | Weight rev R2 | 90/10 | Programmed? |
 | Cache | Format C1 | Format C2 | namespace/key | Shared/separate |
 
-Nếu một component không có version label, lấy từ build metadata, image digest, deployment revision hoặc release manifest.
+If a component lacks a version label, pull it from build metadata, image digests, deployment revisions, or release manifests.
 
-### Bước 4 — Tái dựng timeline
+### Step 4 — Reconstruct the Timeline
 
-Tạo timeline theo cùng timezone:
+Build a timeline in a single timezone:
 
-| Thời điểm | Sự kiện | Bằng chứng |
+| Time | Event | Evidence |
 |---|---|---|
-| T0 | Stable baseline bắt đầu | Dashboard/log |
-| T1 | Candidate deploy | Release event |
+| T0 | Stable baseline starts | Dashboard/logs |
+| T1 | Candidate deploys | Release events |
 | T2 | Candidate Ready | Pod/revision status |
-| T3 | Traffic bắt đầu chuyển | Route event |
-| T4 | Migration/config/flag đổi | Change log |
-| T5 | Lỗi đầu tiên | Trace/error log |
+| T3 | Traffic starts shifting | Route events |
+| T4 | Migration/config/flag changes | Change log |
+| T5 | First error | Traces/error logs |
 | T6 | Pause/rollback | Operator action |
-| T7 | Lỗi giảm hoặc còn tồn tại | Metrics/data check |
+| T7 | Errors drop or persist | Metrics/data check |
 
-Tìm mối quan hệ giữa lỗi và thời điểm:
-- Candidate bắt đầu Ready.
-- Traffic overlap bắt đầu.
-- Traffic weight thay đổi.
-- Schema migration chạy.
-- Config/secret/feature flag đổi.
-- Worker mới bắt đầu consume.
-- Connection cũ hết hạn/drain.
+Correlate errors against timing of:
+- Candidate becoming Ready.
+- Traffic overlap starting.
+- Traffic weight changes.
+- Schema migrations running.
+- Config/secret/feature flag changes.
+- New workers starting consumption.
+- Old connections expiring/draining.
 
-Nếu nhiều thay đổi xảy ra cùng lúc, không kết luận một thay đổi là nguyên nhân duy nhất khi chưa tách được.
+If multiple changes happen together, never conclude one change is the sole cause until isolated.
 
-### Bước 5 — Phân loại lỗi theo cặp version
+### Step 5 — Classify Errors by Version Pair
 
-Không chỉ lọc theo candidate. Xác định các cặp tương tác:
+Do not filter only by candidate. Identify interacting pairs:
 
 - API v1 → DB schema N+1.
 - API v2 → DB schema N+1.
@@ -321,87 +321,87 @@ Không chỉ lọc theo candidate. Xác định các cặp tương tác:
 - Producer v1 → Consumer v2.
 - Session v2 → API v1.
 - Cache writer v2 → Cache reader v1.
-- Gateway route R2 → Pod còn image v1.
+- Gateway route R2 → Pod still on image v1.
 
-Tìm một request/operation đại diện và ghi lại toàn bộ cặp version của nó.
+Pick a representative failing request/operation and record its complete chain of version pairs.
 
-### Bước 6 — So sánh cùng input qua hai version
+### Step 6 — Compare Identical Inputs Across Both Versions
 
-Nếu có thể replay an toàn:
-- Dùng cùng request/input đã khử dữ liệu.
-- Chạy trên isolated environment hoặc read-only/shadow path.
-- So response, side effect, query và event output.
-- Giữ cùng config, dataset và dependency revision.
-- Không chạy replay hai lần lên production side effect nếu chưa có idempotency.
+Where safe to replay:
+- Use identical sanitized requests/inputs.
+- Run in an isolated environment or read-only/shadow path.
+- Compare responses, side effects, queries, and event outputs.
+- Keep configs, datasets, and dependency revisions identical.
+- Never replay twice onto production side effects without idempotency.
 
-Nếu candidate và stable cho kết quả khác, phân biệt:
-- Khác biệt được mong đợi do feature.
-- Contract không tương thích.
-- Regression chỉ trong một version.
-- Regression chỉ khi dữ liệu do version kia tạo ra.
+If candidate and stable yield different results, distinguish:
+- Expected differences from new features.
+- Incompatible contracts.
+- Regressions isolated to one version.
+- Regressions triggered only on data written by the other version.
 
-### Bước 7 — Xác minh giả thuyết bằng thử nghiệm nhỏ
+### Step 7 — Verify Hypotheses with Small Experiments
 
-Mỗi giả thuyết cần:
-- Dấu hiệu ủng hộ.
-- Bằng chứng phản bác.
-- Test có thể tái hiện.
-- Thay đổi tối thiểu để cô lập.
-- Điều kiện dừng.
+Each hypothesis needs:
+- Supporting signs.
+- Counter-evidence.
+- Reproducible test.
+- Minimal isolating change.
+- Stopping condition.
 
-Ví dụ: nếu nghi session format, tạo session bằng v2 rồi đọc bằng v1 trong môi trường test. Không cần thay routing toàn production để kiểm tra giả thuyết này.
+For example, if suspecting session format, create a session with v2 and read it with v1 in a test environment. You do not need to alter production routing to validate this hypothesis.
 
-## 7. Dùng log, metric và trace để tìm version pair
+## 7. Using Logs, Metrics, and Traces to Find Version Pairs
 
-### 7.1. Metadata tối thiểu
+### 7.1. Minimum Metadata
 
-Gắn metadata có cardinality hợp lý:
-- service.
-- environment.
-- release ID.
-- application version.
-- image digest rút gọn hoặc artifact identifier.
-- config revision.
-- route/traffic track.
-- region/cluster.
-- schema/event version khi có ý nghĩa.
+Attach reasonable-cardinality metadata:
+- `service`
+- `environment`
+- `release_id`
+- application version
+- shortened image digest or artifact identifier
+- config revision
+- route/traffic track
+- region/cluster
+- schema/event version where meaningful
 
-Không đưa raw user ID, access token, session cookie hoặc payload nhạy cảm vào metric label.
+Do not put raw user IDs, access tokens, session cookies, or sensitive payloads in metric labels.
 
-### 7.2. Request/trace correlation
+### 7.2. Request/Trace Correlation
 
-Một trace nên thể hiện:
-- Gateway chọn backend/version nào.
-- API version xử lý request.
-- Downstream service version.
-- Database/schema revision nếu được instrument.
-- Cache operation và key namespace/version.
-- Event ID và producer version.
-- Worker version xử lý event.
-- Retry/attempt và correlation ID.
+A trace should capture:
+- Which backend/version the gateway selected.
+- API version handling the request.
+- Downstream service versions.
+- Database/schema revision if instrumented.
+- Cache operations and key namespaces/versions.
+- Event IDs and producer versions.
+- Worker version processing events.
+- Retries/attempts and correlation IDs.
 
-Trace context cần được truyền xuyên qua HTTP, message headers và worker nếu hệ thống hỗ trợ.
+Propagate trace context across HTTP, message headers, and workers where supported.
 
-### 7.3. Metric cần tách stable và candidate
+### 7.3. Metrics Separated by Stable and Candidate
 
-Theo dõi riêng:
+Track independently:
 - Request rate.
 - Error rate.
 - p50/p95/p99 latency.
-- Timeout/retry.
+- Timeouts/retries.
 - CPU/memory/concurrency.
 - Connection pool saturation.
 - Cache hit/miss.
-- Database query/lock/connection.
-- Queue age/lag/retry/DLQ.
+- Database queries/locks/connections.
+- Queue age/lag/retries/DLQ.
 - Business success/failure.
 - Actual traffic share.
 
-Một metric tổng toàn service có thể che lỗi candidate nếu candidate chỉ nhận 5% traffic. Ngược lại, candidate có thể ổn nhưng shared dependency bị quá tải vì hai version cùng tạo connection pool.
+Service-wide metrics can hide candidate bugs when candidate receives only 5% traffic. Conversely, the candidate itself may look fine while shared dependencies saturate because both versions spin up connection pools.
 
-### 7.4. Log lỗi cần có context
+### 7.4. Error Logs Need Context
 
-Một log hữu ích ghi:
+Useful logs record:
 - Timestamp.
 - Release/version.
 - Operation name.
@@ -409,209 +409,209 @@ Một log hữu ích ghi:
 - Dependency/endpoint.
 - Retry attempt.
 - Correlation/trace ID.
-- Schema/protocol version nếu có.
+- Schema/protocol version if applicable.
 
-Không log nội dung bí mật để dễ debug. Dùng identifier an toàn và truy vấn dữ liệu đã kiểm soát.
+Never log secrets for debugging convenience. Use safe identifiers and query controlled datasets.
 
-## 8. Chẩn đoán theo từng lớp tương thích
+## 8. Layer-by-Layer Compatibility Diagnostics
 
-### 8.1. Application-to-application API
+### 8.1. Application-to-Application APIs
 
-Kiểm tra:
-- OpenAPI/protobuf/GraphQL schema.
-- Required/optional field.
-- Nullability và default.
+Check:
+- OpenAPI/protobuf/GraphQL schemas.
+- Required/optional fields.
+- Nullability and defaults.
 - Enum additions/removals.
 - HTTP status semantics.
-- Error response shape.
-- Header/content type.
-- Pagination/cursor.
-- Idempotency contract.
+- Error response shapes.
+- Headers/content types.
+- Pagination/cursors.
+- Idempotency contracts.
 - Timeout/retry semantics.
 
-Lỗi thường gặp là một bên thay đổi semantics nhưng giữ nguyên field name/type, khiến contract test hình thức vẫn pass trong khi business behavior khác.
+A frequent bug occurs when one side changes semantics while keeping field names/types intact, allowing formal contract tests to pass while business behavior breaks.
 
-### 8.2. Producer/consumer event
+### 8.2. Producer/Consumer Events
 
-Kiểm tra:
-- Schema ID/version trong message.
+Check:
+- Schema ID/version in messages.
 - Producer image/version.
-- Consumer version và subscription.
-- Partition key và ordering.
-- Batch size.
-- Retry/ack/visibility timeout.
-- Dead-letter queue.
+- Consumer version and subscription.
+- Partition keys and ordering.
+- Batch sizes.
+- Retry/ack/visibility timeouts.
+- Dead-letter queues.
 - Duplicate detection.
 - Unknown field/enum handling.
 - Event replay compatibility.
 
-Một consumer v1 có thể xử lý event v2 nhưng bỏ qua field quan trọng và tạo dữ liệu sai mà không phát sinh exception. Vì vậy cần kiểm tra business invariant, không chỉ error log.
+Consumer v1 might process a v2 event, silently drop an important field, and write corrupt data without throwing exceptions. Always verify business invariants, not just error logs.
 
-### 8.3. Application/database
+### 8.3. Application/Database
 
-Kiểm tra:
+Check:
 - Schema migration timeline.
-- Query và column/table đã đổi.
-- Default/nullability.
-- Index/constraint.
+- Queries and modified columns/tables.
+- Defaults/nullability.
+- Indexes/constraints.
 - Transaction isolation.
-- Lock duration.
-- Stored procedure/view.
+- Lock durations.
+- Stored procedures/views.
 - Backfill progress.
-- Data format và encoding.
+- Data formats and encodings.
 - Reader/writer compatibility.
 
-Nếu v2 ghi dữ liệu mà v1 không đọc được, rollback code không đủ. Cần xác định record bị ảnh hưởng và lựa chọn migration/forward fix/compensation.
+If v2 writes data that v1 cannot read, rolling back code is insufficient. Identify affected records and choose forward migration, forward-fix, or compensation.
 
-### 8.4. Cache/session
+### 8.4. Cache/Sessions
 
-Kiểm tra:
-- Key prefix và namespace.
-- Serialization format.
-- TTL và invalidation.
+Check:
+- Key prefixes and namespaces.
+- Serialization formats.
+- TTLs and invalidation.
 - Cache warm-up.
-- Session/token version.
+- Session/token versions.
 - Signing/encryption key rotation.
-- Sticky session và client reconnect.
-- Shared cache state do version nào tạo.
+- Sticky sessions and client reconnects.
+- Which version created shared cache state.
 
-Nếu cần thay format, dùng versioned key hoặc dual-read/dual-write có thời hạn. Đặt điều kiện dọn format cũ sau khi không còn consumer cần nó.
+When changing formats, use versioned keys or time-boxed dual-read/dual-write. Set clear criteria to retire the old format once no consumers need it.
 
-### 8.5. Network/protocol/connection
+### 8.5. Network/Protocols/Connections
 
-Kiểm tra:
-- Connection age và backend selection.
+Check:
+- Connection age and backend selection.
 - HTTP keep-alive/HTTP2.
-- WebSocket/gRPC stream.
-- TLS/certificate.
+- WebSocket/gRPC streams.
+- TLS/certificates.
 - Protocol negotiation.
 - Graceful shutdown/GOAWAY.
 - Connection draining.
-- Retry khi backend bị rút.
+- Retries when backends are removed.
 - DNS/endpoint propagation.
 
-Đổi route weight không nhất thiết di chuyển connection đang mở. Một số lỗi chỉ hết sau khi connection cũ drain hoặc client reconnect.
+Changing route weights does not necessarily migrate open connections. Some errors clear only after old connections drain or clients reconnect.
 
-### 8.6. Configuration/secret/feature flag
+### 8.6. Configuration/Secrets/Feature Flags
 
-Kiểm tra:
-- Config revision trên từng Pod.
-- Secret version/reference.
-- Feature flag evaluation.
-- Default value và fallback.
-- Environment variable.
+Check:
+- Config revisions per Pod.
+- Secret versions/references.
+- Feature flag evaluations.
+- Default values and fallbacks.
+- Environment variables.
 - Config refresh/reload behavior.
-- Permission/IAM của candidate.
-- Thời điểm rollout config so với image.
+- Candidate permissions/IAM.
+- Config rollout timing relative to image rollout.
 
-Đừng giả định mọi Pod cùng namespace đã nhận config mới cùng lúc. Ghi nhận config thực tế tại process nếu ứng dụng có thể expose revision an toàn.
+Do not assume every Pod in the same namespace received new config simultaneously. Expose config revisions safely from running processes where possible.
 
-## 9. Các mẫu lỗi thường gặp và cách xác nhận
+## 9. Common Failure Patterns and Verification Methods
 
-### 9.1. API v2 ghi dữ liệu, API v1 không đọc được
+### 9.1. API v2 Writes Data, API v1 Cannot Read It
 
-**Triệu chứng:** một số request đọc record vừa cập nhật bị lỗi hoặc trả field thiếu.
+**Symptom:** some read requests on recently updated records error out or miss fields.
 
-**Giả thuyết:** v2 thay format hoặc invariant của record; request tiếp theo được route về v1.
+**Hypothesis:** v2 altered record format or invariants; subsequent read requests routed to v1.
 
-**Xác minh:**
-1. Lấy record ID đã lỗi.
-2. Xác định version ghi record.
-3. Xác định version đọc record.
-4. So schema/data representation.
-5. Replay trên fixture đã clone.
-6. Kiểm tra có record nào khác bị ảnh hưởng.
+**Verification:**
+1. Capture the failing record ID.
+2. Identify the version that wrote the record.
+3. Identify the version that read the record.
+4. Compare schemas/data representations.
+5. Replay against cloned fixtures.
+6. Check how many other records are affected.
 
-**Mitigation:** giảm/đóng traffic candidate, dừng ghi format mới hoặc bật dual-write/compatibility fix. Không xóa dữ liệu mới nếu chưa biết có thể phục hồi hay không.
+**Mitigation:** reduce/cut candidate traffic, stop writing the new format, or deploy dual-write/compatibility fixes. Never delete new data before confirming recovery paths.
 
-### 9.2. Producer v2 gửi message khiến worker v1 lỗi
+### 9.2. Producer v2 Emits Messages That Break Worker v1
 
-**Triệu chứng:** queue lag và DLQ tăng sau khi candidate producer nhận traffic.
+**Symptom:** queue lag and DLQ rise once the candidate producer receives traffic.
 
-**Xác minh:**
+**Verification:**
 - Event schema/version.
-- Message mẫu đã khử dữ liệu.
-- Consumer log và attempt count.
+- Sanitized sample messages.
+- Consumer logs and attempt counts.
 - Unknown field/enum handling.
 - Batch failure semantics.
 
-**Mitigation:** chuyển producer về payload tương thích, route message cohort tới consumer tương thích hoặc giữ message trong DLQ/retry theo runbook. Không purge queue để làm dashboard xanh.
+**Mitigation:** revert producer to compatible payloads, route the message cohort to compatible consumers, or retain messages in DLQ/retry per runbook. Never purge queues just to turn dashboards green.
 
-### 9.3. Session được tạo ở v2 nhưng v1 từ chối
+### 9.3. Sessions Created on v2 Are Rejected by v1
 
-**Triệu chứng:** user đăng nhập thành công rồi request kế tiếp nhận 401/500 tùy backend.
+**Symptom:** users log in successfully, then receive 401/500 on the next request depending on backend.
 
-**Xác minh:**
-- Route/backend của từng request.
-- Cookie/session version.
-- Token issuer/audience/claim.
+**Verification:**
+- Route/backend of each request.
+- Cookie/session versions.
+- Token issuer/audience/claims.
 - Key rotation timeline.
 - Session store serialization.
 
-**Mitigation:** duy trì dual-read, session migration hoặc affinity tạm thời nếu phù hợp. Không kéo dài affinity để che lỗi compatibility vô thời hạn.
+**Mitigation:** maintain dual-read, session migration, or temporary affinity where appropriate. Do not extend affinity indefinitely to mask compatibility defects.
 
-### 9.4. Cache miss tăng khi rollout
+### 9.4. Cache Misses Spike During Rollout
 
-**Triệu chứng:** latency và database load tăng khi v2 bắt đầu nhận traffic.
+**Symptom:** latency and database load rise when v2 begins taking traffic.
 
-**Xác minh:**
-- Cache hit/miss theo version.
-- Key prefix.
-- TTL.
-- Warm-up.
-- Cache value format.
+**Verification:**
+- Cache hit/miss by version.
+- Key prefixes.
+- TTLs.
+- Warm-up behavior.
+- Cache value formats.
 - Invalidation volume.
 
-**Mitigation:** khôi phục key compatibility hoặc warm cache có giới hạn. Theo dõi database headroom để tránh cache miss tạo sự cố thứ cấp.
+**Mitigation:** restore key compatibility or perform bounded cache warm-up. Monitor database headroom so cache misses do not trigger a secondary outage.
 
-### 9.5. Lỗi chỉ xuất hiện trên một số connection
+### 9.5. Errors Appear Only on Certain Connections
 
-**Triệu chứng:** request mới qua candidate ổn, connection lâu hoặc gRPC stream bị lỗi.
+**Symptom:** fresh requests to candidate succeed, while long connections or gRPC streams fail.
 
-**Xác minh:**
+**Verification:**
 - Connection age.
-- Backend/version được chọn khi mở connection.
+- Backend/version selected when opening the connection.
 - Protocol negotiation.
 - Graceful shutdown.
 - Proxy/gateway route propagation.
 - Client retry/reconnect.
 
-**Mitigation:** drain connection theo protocol, gửi GOAWAY/close khi hỗ trợ và quan sát reconnect. Không cắt connection hàng loạt nếu chưa đánh giá tác động.
+**Mitigation:** drain connections cleanly per protocol, emit GOAWAY/close where supported, and monitor reconnects. Avoid severing all connections at once without assessing impact.
 
-### 9.6. Duplicate event hoặc transaction
+### 9.6. Duplicate Events or Transactions
 
-**Triệu chứng:** số side effect tăng hơn số logical event, thường trong giai đoạn rollout hoặc retry.
+**Symptom:** side effects outnumber logical events, typically during rollouts or retries.
 
-**Xác minh:**
-- Idempotency key.
-- Event ID.
-- Delivery attempt.
-- Producer version.
-- Consumer group/partition.
-- Transaction commit và ack order.
-- Hai consumer có cùng xử lý một logical input không.
+**Verification:**
+- Idempotency keys.
+- Event IDs.
+- Delivery attempts.
+- Producer versions.
+- Consumer groups/partitions.
+- Transaction commit and ack ordering.
+- Whether two consumers processed the same logical input.
 
-**Mitigation:** dừng nguồn duplicate, giữ event evidence và thực hiện deduplication/compensation. Không giả định rollback worker sẽ xóa side effect đã commit.
+**Mitigation:** stop the duplicate source, preserve event evidence, and execute deduplication/compensation. Do not assume rolling back workers erases committed side effects.
 
-## 10. Kubernetes: thu thập trạng thái version đang chạy
+## 10. Kubernetes: Inspecting Running Version States
 
-Các lệnh sau là ví dụ read-only để kiểm tra rollout. Thay namespace, label và resource theo môi trường.
+The following commands are read-only rollout checks. Substitute namespace, labels, and resources for your environment.
 
-### 10.1. Xem Pod theo version label
+### 10.1. Viewing Pods by Version Label
 
 ```bash
 kubectl get pods -n production -l app=catalog-api -L version,track -o wide
 ```
 
-Kiểm tra:
-- Pod nào thuộc stable/candidate.
-- Image/version.
-- Node và restart count.
+Check:
+- Which Pods belong to stable/candidate.
+- Images/versions.
+- Nodes and restart counts.
 - Ready status.
-- Pod mới nhưng chưa nhận traffic.
-- Pod cũ vẫn tồn tại sau route switch.
+- New Pods not yet receiving traffic.
+- Old Pods still present after route switches.
 
-### 10.2. Xem Deployment và ReplicaSet
+### 10.2. Viewing Deployments and ReplicaSets
 
 ```bash
 kubectl get deployment,replicaset -n production -l app=catalog-api
@@ -619,514 +619,513 @@ kubectl rollout status deployment/catalog-api -n production
 kubectl rollout history deployment/catalog-api -n production
 ```
 
-Rollout status cho biết controller progress, không chứng minh application compatibility hoặc business health.
+Rollout status shows controller progress, not application compatibility or business health.
 
-### 10.3. Xem endpoint thực tế
+### 10.3. Viewing Actual Endpoints
 
 ```bash
 kubectl get service catalog-api -n production -o yaml
 kubectl get endpointslices -n production -l kubernetes.io/service-name=catalog-api -o yaml
 ```
 
-Đối chiếu selector và endpoint address với Pod stable/candidate. Đừng suy ra traffic split chỉ từ số replica.
+Match selectors and endpoint addresses against stable/candidate Pods. Never infer traffic split solely from replica counts.
 
-### 10.4. Xem log theo Pod/version
+### 10.4. Viewing Logs by Pod/Version
 
 ```bash
 kubectl logs -n production deployment/catalog-api --all-pods=true --since=20m
 kubectl describe pod catalog-api-xxxxx -n production
 ```
 
-Khi cần so sánh, lấy log riêng từng Pod hoặc dùng log platform filter theo version/release ID. Tránh gộp log hai version rồi mất context.
+When comparing versions, fetch logs per Pod or filter in your log platform by version/release ID. Avoid mixing logs from both versions and losing context.
 
-### 10.5. Kiểm tra image digest đang chạy
+### 10.5. Checking Running Image Digests
 
 ```bash
 kubectl get pods -n production -l app=catalog-api -o wide
 kubectl describe pod catalog-api-xxxxx -n production
 ```
 
-Trong Pod status, đối chiếu imageID với release manifest và digest đã được phê duyệt. Image tag giống nhau không chứng minh digest giống nhau.
+In Pod status, match `imageID` against the release manifest and approved digest. Identical image tags do not prove identical digests.
 
-## 11. Dựng lại lỗi mixed-version trong môi trường kiểm thử
+## 11. Reproducing Mixed-Version Bugs in Test Environments
 
-Một reproduction hữu ích phải tái tạo được cả hai version và dependency state, không chỉ chạy candidate đơn lẻ.
+A useful reproduction recreates both versions and dependency states rather than running the candidate alone.
 
-### 11.1. Pin đầu vào
+### 11.1. Pin Inputs
 
-Ghi:
+Record:
 - Stable image digest.
 - Candidate image digest.
-- Config revision cho mỗi version.
+- Config revision per version.
 - Database engine/schema version.
 - Event schema version.
 - Cache/session format.
 - Gateway/controller version.
-- Traffic profile và seed.
-- Feature flag state.
-- Dataset fixture và run ID.
+- Traffic profile and seed.
+- Feature flag states.
+- Dataset fixture and run ID.
 
-### 11.2. Ma trận reproduction
+### 11.2. Reproduction Matrix
 
-| Thử nghiệm | API | Worker | Schema | Mục tiêu |
+| Experiment | API | Worker | Schema | Goal |
 |---|---|---|---|---|
 | A | v1 | v1 | N | Baseline |
 | B | v2 | v2 | N+1 | Candidate baseline |
 | C | v1 | v2 | N+1 | Consumer/reader compatibility |
 | D | v2 | v1 | N+1 | Producer/old consumer compatibility |
 | E | v1 + v2 | v1 + v2 | N+1 | Mixed-version coexistence |
-| F | v1 | v1 | N+1 sau candidate writes | Rollback compatibility |
+| F | v1 | v1 | N+1 after candidate writes | Rollback compatibility |
 
-Không cần mọi tổ hợp nếu topology không cho phép; hãy ghi rõ tổ hợp thực tế và lý do loại bỏ tổ hợp khác.
+Not every combination is needed if topology forbids it; document active combinations and why others were excluded.
 
-### 11.3. Reproduce với dữ liệu đại diện
+### 11.3. Reproducing with Representative Data
 
-Fixture nên bao gồm:
-- Record cũ chưa được backfill.
-- Record đã được v2 ghi.
-- Null/missing field.
-- Enum/field mới.
-- Boundary value.
-- Record lớn hoặc hiếm.
-- Event retry/redelivery.
-- Session cũ và session mới.
+Fixtures should cover:
+- Old un-backfilled records.
+- Records written by v2.
+- Null/missing fields.
+- New enums/fields.
+- Boundary values.
+- Large or rare records.
+- Event retries/redeliveries.
+- Old and new sessions.
 
-Dùng dữ liệu tổng hợp hoặc đã khử định danh. Không replay side effect production trực tiếp.
+Use synthetic or anonymized data. Never replay production side effects directly.
 
-### 11.4. Replay và shadow mode
+### 11.4. Replay and Shadow Mode
 
-Shadow mode cho phép candidate nhận bản sao request/event nhưng không publish side effect. So sánh:
-- Response/status.
-- Business result.
-- Query shape.
-- Event output.
-- Latency/resource.
-- Error class.
+Shadow mode lets the candidate receive copies of requests/events without emitting side effects. Compare:
+- Responses/statuses.
+- Business results.
+- Query shapes.
+- Event outputs.
+- Latency/resources.
+- Error classes.
 
-Nếu shadow candidate vẫn truy cập dependency production, phải bảo đảm read-only hoặc cô lập write path. Một shadow request có thể tạo side effect nếu ứng dụng không có chế độ dry-run thực sự.
+If the shadow candidate still accesses production dependencies, ensure read-only isolation or write-path fencing. A shadow request can cause real side effects unless the app enforces true dry-run mode.
 
-## 12. Mitigation trong lúc rollout
+## 12. Mitigation During Rollout
 
-Chọn mitigation theo lớp gây lỗi và khả năng đảo ngược.
+Choose mitigation by offending layer and reversibility.
 
-| Hành động | Khi phù hợp | Kiểm tra trước khi làm |
+| Action | When Appropriate | Check Before Acting |
 |---|---|---|
-| Pause rollout | Cần giữ topology để điều tra | Xác nhận controller/automation không tự tiếp tục |
-| Giảm candidate weight | Lỗi theo traffic candidate | Route đã hội tụ và stable đủ capacity |
-| Route candidate về 0 | Hard guardrail vi phạm | Connection cũ, sticky session và retry |
-| Disable feature flag | Lỗi ở feature path mới | Flag scope và fallback tương thích |
-| Dừng producer mới | Event payload gây lỗi consumer cũ | Queue backlog và message đã publish |
-| Dừng consumer candidate | Duplicate hoặc xử lý sai | Ownership, in-flight message và ack |
-| Forward fix | State đã đổi và rollback code không an toàn | Compatibility matrix và test |
-| Rollback image | Version cũ đọc được state hiện tại | Schema/data/event compatibility |
-| Drain connection | Lỗi protocol trên connection cũ | Graceful drain và client reconnect |
+| Pause rollout | Need to preserve topology to investigate | Confirm controllers/automation won't auto-resume |
+| Reduce candidate weight | Errors scale with candidate traffic | Routes converged and stable has capacity |
+| Route candidate to 0 | Hard guardrails breached | Old connections, sticky sessions, and retries |
+| Disable feature flag | Bug sits in new feature path | Flag scope and compatible fallback |
+| Stop new producer | Event payloads break old consumers | Queue backlog and already-published messages |
+| Stop candidate consumer | Duplicates or misprocessing | Ownership, in-flight messages, and acks |
+| Forward fix | State changed and code rollback is unsafe | Compatibility matrix and tests |
+| Roll back image | Old version can read current state | Schema/data/event compatibility |
+| Drain connections | Protocol errors on old connections | Graceful drain and client reconnect |
 
-### 12.1. Pause không phải rollback
+### 12.1. Pause Is Not Rollback
 
-Pause giữ nguyên trạng thái hiện tại để chẩn đoán. Rollback thay đổi trạng thái release. Khi cần bằng chứng về version pair, pause có thể giúp giữ topology; khi lỗi đang gây tác động lớn, giảm exposure hoặc rollback có thể cần ưu tiên.
+Pause freezes current state for diagnostics. Rollback changes release state. When version-pair evidence is needed, pausing preserves topology; when errors cause heavy impact, reducing exposure or rolling back may take priority.
 
-### 12.2. Rollback theo từng lớp
+### 12.2. Layer-by-Layer Rollback
 
-Có thể rollback:
-- Traffic route.
-- Application image.
-- Worker version.
-- Feature flag.
-- Config revision.
-- Database migration (nếu migration có rollback thực sự an toàn).
-- Event producer schema.
+You can roll back:
+- Traffic routes.
+- Application images.
+- Worker versions.
+- Feature flags.
+- Config revisions.
+- Database migrations (only if genuinely safely reversible).
+- Event producer schemas.
 
-Không phải lớp nào cũng có thể đảo ngược. Nếu v2 đã ghi dữ liệu mới, có thể cần forward migration hoặc compensation thay vì rollback schema.
+Not every layer is reversible. If v2 wrote new data, you may need forward migrations or compensation instead of schema rollback.
 
-### 12.3. Đừng rollback về version cũ không còn tương thích
+### 12.3. Do Not Roll Back to an Incompatible Old Version
 
-Nếu candidate đã ghi format mới, route toàn bộ traffic về v1 có thể làm lỗi tăng hơn. Trước rollback, kiểm tra:
-- Version cũ đọc được state mới không?
-- Có thể dừng writer mới không?
-- Có thể dual-read/convert không?
-- Có cần forward fix để mọi version đọc được không?
-- Có cần replay hoặc compensation cho event/transaction không?
+If the candidate wrote a new format, shifting all traffic back to v1 can worsen failures. Before rolling back, check:
+- Can the old version read new state?
+- Can new writers be stopped?
+- Can dual-read/conversion be used?
+- Is a forward fix needed so all versions read cleanly?
+- Are event/transaction replays or compensations needed?
 
-## 13. Kiểm tra nguyên nhân phụ: capacity và routing
+## 13. Checking Secondary Causes: Capacity and Routing
 
-Không phải mọi lỗi trong giai đoạn mixed-version đều do contract.
+Not every mixed-version rollout failure is a contract bug.
 
 ### 13.1. Capacity
 
-Hai version cùng chạy có thể:
-- Tăng tổng connection pool.
-- Tăng memory/CPU do duplicate instances.
-- Tạo cache warm-up storm.
-- Gọi dependency hai lần trong shadow mode.
-- Làm HPA scale ngoài dự kiến.
-- Tạo queue consumer concurrency vượt capacity.
+Two running versions concurrently can:
+- Double total connection pools.
+- Raise memory/CPU due to duplicate instances.
+- Trigger cache warm-up storms.
+- Double-hit dependencies in shadow mode.
+- Trigger unexpected HPA scaling.
+- Push queue consumer concurrency past capacity.
 
-So sánh tổng load của stable + candidate với baseline. Kiểm tra dependency saturation trước khi quy lỗi cho code.
+Compare combined stable + candidate load against baseline. Check dependency saturation before blaming code.
 
 ### 13.2. Routing
 
-Kiểm tra:
-- Configured weight và observed request share.
-- Sticky session/cookie.
+Check:
+- Configured weights vs. observed request shares.
+- Sticky sessions/cookies.
 - HTTP keep-alive/HTTP2.
-- Retry có chuyển backend không.
+- Whether retries switch backends.
 - Gateway propagation.
-- EndpointSlice và readiness.
-- DNS/cache TTL.
+- EndpointSlice and readiness.
+- DNS/cache TTLs.
 - Connection draining.
 
-Nếu một user được route luân phiên giữa hai version, lỗi có thể xuất hiện ở sequence request chứ không phải từng request độc lập.
+If a user alternates between two versions, failures may occur across request sequences rather than single requests.
 
-### 13.3. Config và secret
+### 13.3. Config and Secrets
 
-So sánh config thực tế giữa Pod:
-- ConfigMap/secret reference.
-- Secret version.
-- Environment variable.
-- Feature flag.
-- Runtime setting.
-- Certificate/trust bundle.
-- External endpoint.
+Compare live configs across Pods:
+- ConfigMap/secret references.
+- Secret versions.
+- Environment variables.
+- Feature flags.
+- Runtime settings.
+- Certificates/trust bundles.
+- External endpoints.
 
-Một config rollout độc lập có thể tạo mixed config ngay cả khi image digest giống nhau.
+An independent config rollout can create mixed config even when image digests match.
 
-## 14. Guardrails và điều kiện tiếp tục rollout
+## 14. Guardrails and Criteria to Resume Rollout
 
-Trước khi resume:
-- Nguyên nhân đã được xác định hoặc phạm vi rủi ro đã được containment.
-- Compatibility matrix có bằng chứng cho các version pair còn coexist.
-- Error/latency theo version trở về guardrail.
-- Business invariant và data integrity đạt.
-- Queue lag/retry/DLQ ổn định.
-- Stable có đủ capacity khi rollback.
-- Route và config revision đã hội tụ.
-- Rollback/forward recovery đã được xác nhận.
-- Owner và người phê duyệt đồng ý tiếp tục.
+Before resuming:
+- Root cause is identified or risk scope is contained.
+- Compatibility matrix proves support for remaining coexisting version pairs.
+- Per-version errors/latency return within guardrails.
+- Business invariants and data integrity pass.
+- Queue lag/retries/DLQ are stable.
+- Stable retains sufficient capacity for rollback.
+- Routes and config revisions have converged.
+- Rollback/forward recovery is verified.
+- Owners and approvers agree to proceed.
 
-Không tiếp tục chỉ vì tổng error rate đã giảm khi candidate weight về 0. Cần hiểu tại sao lỗi xảy ra và bảo đảm bước promotion tiếp theo không tái tạo cùng điều kiện.
+Do not resume merely because overall error rate dropped when candidate weight hit 0. Understand why the bug occurred and ensure the next promotion step will not recreate the same conditions.
 
-## 15. Ví dụ incident: Catalog API v1 và v2 cùng chạy
+## 15. Incident Example: Catalog API v1 and v2 Coexisting
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Catalog API có ba replica v1. Release v2 thêm field normalized_name để cải thiện tìm kiếm. Migration thêm field mới và candidate bắt đầu ghi field này. Gateway chia 90% request cho v1 và 10% cho v2.
+Catalog API runs three v1 replicas. Release v2 adds `normalized_name` to improve search. The migration adds the new field and the candidate starts writing it. Gateway splits 90% to v1 and 10% to v2.
 
-Sau vài phút:
-- Một số request detail trả 500.
-- Candidate metrics nhìn bình thường.
-- Stable error rate tăng nhẹ.
-- Cache miss tăng.
-- Không phải mọi product đều lỗi.
+After a few minutes:
+- Some detail requests return 500.
+- Candidate metrics look normal.
+- Stable error rate rises slightly.
+- Cache misses rise.
+- Not all products fail.
 
-### 15.2. Giả thuyết ban đầu
+### 15.2. Initial Hypotheses
 
-v2 ghi dữ liệu mới, sau đó request đọc record được route về v1. v1 giả định field cũ luôn có giá trị hoặc deserialize record theo model cũ.
+v2 writes new data, then read requests for those records route to v1. v1 assumes an old field is always populated or deserializes records under the old model.
 
-Một giả thuyết khác là v2 đổi cache key và khiến cache miss tăng. Hai giả thuyết có thể cùng đúng.
+Another hypothesis is v2 changed cache keys, spiking cache misses. Both hypotheses can be true simultaneously.
 
-### 15.3. Bằng chứng cần thu
+### 15.3. Evidence to Collect
 
-1. Trace của request detail bị lỗi.
-2. Pod/version xử lý request ghi product.
-3. Pod/version xử lý request đọc product.
-4. Product record và schema state.
-5. Cache key namespace và hit/miss theo version.
-6. Migration event và backfill progress.
-7. Gateway route weight và observed request share.
+1. Traces of failing detail requests.
+2. Pod/version handling product write requests.
+3. Pod/version handling product read requests.
+4. Product records and schema state.
+5. Cache key namespaces and hit/miss by version.
+6. Migration events and backfill progress.
+7. Gateway route weights and observed request shares.
 
 ### 15.4. Reproduction
 
-Trong lab:
-- Tạo schema N+1.
-- Deploy v1 và v2 cùng lúc.
-- Gửi update qua v2.
-- Gửi read request qua v1.
-- So sánh response và query.
-- Tắt cache để phân biệt lỗi DB với lỗi cache.
-- Chạy lại sau khi v1 có dual-read compatibility.
+In lab:
+- Create schema N+1.
+- Deploy v1 and v2 concurrently.
+- Send an update via v2.
+- Send a read via v1.
+- Compare responses and queries.
+- Disable cache to separate DB errors from cache errors.
+- Re-test once v1 has dual-read compatibility.
 
-Nếu lỗi biến mất khi v1 đọc được record mới, giả thuyết compatibility được củng cố. Nếu chỉ biến mất khi cache tắt, tiếp tục kiểm tra cache format/invalidation.
+If errors disappear when v1 reads new records cleanly, the compatibility hypothesis strengthens. If they vanish only when cache is off, inspect cache format/invalidation further.
 
-### 15.5. Mitigation và recovery
+### 15.5. Mitigation and Recovery
 
 - Pause promotion.
-- Giảm hoặc tắt traffic v2 nếu stable đọc được state hiện tại.
-- Nếu v1 không đọc được dữ liệu v2 đã ghi, không rollback image một cách mù quáng.
-- Có thể deploy compatibility patch cho v1 hoặc forward fix để cả hai version đọc được dữ liệu.
-- Chỉ tiếp tục tăng traffic khi data correctness, cache behavior và business metric đạt.
-- Hoãn contract migration tới khi không còn version cũ phụ thuộc.
+- Reduce or disable v2 traffic if stable can read current state.
+- If v1 cannot read v2-written data, do not blindly roll back the image.
+- Deploy a compatibility patch to v1 or a forward fix so both versions read cleanly.
+- Resume traffic ramping only once data correctness, cache behavior, and business metrics pass.
+- Defer contract migration until zero old dependent versions remain.
 
-### 15.6. Bài học
+### 15.6. Takeaways
 
-Candidate có thể đạt readiness và health check riêng nhưng vẫn không tương thích với stable. Health check cần bổ sung compatibility test và mixed-version integration test trước promotion.
+A candidate can pass isolated readiness and health checks yet remain incompatible with stable. Health gates must include compatibility tests and mixed-version integration tests prior to promotion.
 
-## 16. Phòng ngừa lỗi mixed-version trong thiết kế release
+## 16. Preventing Mixed-Version Bugs in Release Design
 
-### 16.1. Compatibility-first deployment
+### 16.1. Compatibility-First Deployment
 
-Thiết kế thứ tự phát hành:
-1. Mở rộng schema/protocol theo hướng backward-compatible.
-2. Phát hành version đọc được cả format cũ và mới.
-3. Chuyển writer/traffic theo bước.
-4. Chờ mọi consumer cũ rời khỏi hệ thống.
-5. Backfill và xác minh dữ liệu.
-6. Contract field/protocol cũ sau rollback window.
+Design release sequencing:
+1. Extend schemas/protocols backward-compatibly.
+2. Release versions reading both old and new formats.
+3. Shift writers/traffic in steps.
+4. Wait for all old consumers to exit the system.
+5. Backfill and verify data.
+6. Contract old fields/protocols after the rollback window.
 
-### 16.2. Expand-contract
+### 16.2. Expand-Contract
 
-Không gộp add/rename/drop thành một migration duy nhất nếu old/new app cần coexist.
+Do not combine add/rename/drop into one migration if old/new apps must coexist.
 
-Ví dụ đổi column:
-- Release A: thêm full_name, code đọc display_name hoặc full_name.
-- Backfill: copy dữ liệu cũ sang full_name.
-- Release B: ghi cả hai hoặc chuyển writer theo policy.
-- Sau khi không còn app cũ: chỉ đọc/ghi full_name.
-- Release C: xóa display_name.
+Column change example:
+- Release A: add `full_name`; code reads `display_name` or `full_name`.
+- Backfill: copy old values to `full_name`.
+- Release B: dual-write or switch writer per policy.
+- Once zero old apps remain: read/write `full_name` exclusively.
+- Release C: drop `display_name`.
 
-Mỗi bước cần có compatibility test với app version thực tế.
+Each step requires compatibility tests against real application versions.
 
-### 16.3. Contract testing
+### 16.3. Contract Testing
 
-Contract test kiểm tra producer/consumer theo schema và semantics. Nên có:
-- Provider contract.
-- Consumer contract.
-- Backward compatibility check.
-- Forward compatibility check khi cần.
+Contract tests verify producers/consumers against schemas and semantics. Include:
+- Provider contracts.
+- Consumer contracts.
+- Backward compatibility checks.
+- Forward compatibility checks when needed.
 - Event schema compatibility.
 - API error/field semantics.
 - Session/cache serialization tests.
 - Migration compatibility tests.
 
-Contract test không thay thế end-to-end test cho connection, retry và timing nhưng giúp phát hiện nhiều mismatch trước release.
+Contract tests do not replace end-to-end tests for connections, retries, and timing, but catch many mismatches pre-release.
 
-### 16.4. Feature flags
+### 16.4. Feature Flags
 
-Feature flag có thể tách deploy code khỏi activation. Tuy nhiên:
-- Flag cần default an toàn.
-- Cả stable và candidate phải xử lý được trạng thái flag trong rollout.
-- Flag targeting cần deterministic nếu muốn cohort ổn định.
-- Không bật flag làm schema incompatible với version cũ.
-- Có owner và expiry để dọn flag.
-- Log flag revision/evaluation an toàn.
+Feature flags decouple code deployment from activation. However:
+- Flags need safe defaults.
+- Both stable and candidate must handle flag states during rollouts.
+- Flag targeting must be deterministic for stable cohorts.
+- Never flip a flag making schema incompatible with old versions.
+- Assign owners and expiry dates to clean up flags.
+- Log flag revisions/evaluations safely.
 
-### 16.5. Drain và version retirement
+### 16.5. Drain and Version Retirement
 
-Trước khi contract:
-- Xác nhận không còn Pod/instance cũ.
-- Xác nhận connection cũ đã drain.
-- Xác nhận queue backlog do consumer cũ tạo đã xử lý.
-- Xác nhận scheduled job cũ không còn chạy.
-- Xác nhận rollback window đã đóng.
-- Kiểm tra mọi region/cluster.
-- Ghi evidence version retirement.
+Before contracting:
+- Confirm zero old Pods/instances remain.
+- Confirm old connections have drained.
+- Confirm queue backlogs from old consumers are processed.
+- Confirm old scheduled jobs no longer run.
+- Confirm the rollback window has closed.
+- Check all regions/clusters.
+- Record version retirement evidence.
 
-Không chỉ dựa vào Deployment desired replicas bằng 0. Có thể còn job, function invocation, connection hoặc consumer ở nơi khác.
+Do not rely solely on Deployment desired replicas = 0. Jobs, function invocations, connections, or consumers may linger elsewhere.
 
-## 17. Decision matrix: chọn hành động theo loại lỗi
+## 17. Decision Matrix: Choosing Actions by Failure Type
 
-| Bằng chứng | Hành động ưu tiên | Điều kiện |
+| Evidence | Priority Action | Condition |
 |---|---|---|
-| Candidate lỗi độc lập, stable khỏe | Giảm candidate về 0 hoặc rollback | Stable tương thích với state hiện tại |
-| Lỗi chỉ khi v2 ghi, v1 đọc | Dừng writer mới và forward compatibility fix | Đánh giá record đã ghi |
-| Producer v2 gây consumer v1 lỗi | Dừng/đổi producer payload hoặc route event | Giữ message và xử lý backlog |
-| Session v2 không đọc được ở v1 | Dual-read/migrate session hoặc affinity có thời hạn | Không làm giảm security |
-| Cache key mismatch | Compatibility namespace/warm-up | Đảm bảo không stale/poison |
-| Dependency saturation do hai version | Giảm concurrency/instances, capacity tune | Giữ headroom rollback |
-| Route chưa hội tụ | Chờ và xác minh data plane | Không tăng weight thêm |
-| Config revision khác nhau | Đồng bộ config có kiểm soát | Không rotate secret gây outage |
-| Data đã ghi không thể rollback | Forward fix/compensation | Có owner dữ liệu và audit |
+| Candidate fails alone, stable healthy | Cut candidate to 0 or roll back | Stable compatible with current state |
+| Fails only when v2 writes, v1 reads | Stop new writer and forward-compat fix | Assess already-written records |
+| Producer v2 breaks consumer v1 | Stop/revert producer payload or route events | Preserve messages and process backlog |
+| Session v2 unreadable on v1 | Dual-read/migrate sessions or bounded affinity | Without weakening security |
+| Cache key mismatch | Compatibility namespace/warm-up | Prevent stale/poisoned reads |
+| Dependency saturation from two versions | Cap concurrency/instances, tune capacity | Preserve rollback headroom |
+| Route unconverged | Wait and verify data plane | Do not raise weight further |
+| Differing config revisions | Sync config cleanly | Avoid secret rotations causing outages |
+| Written data cannot be rolled back | Forward fix/compensation | Clear data owner and audit |
 
-## 18. Runbook chẩn đoán nhanh
+## 18. Quick Diagnostic Runbook
 
-### 18.1. Trong 5 phút đầu
+### 18.1. First 5 Minutes
 
-1. Dừng promotion.
-2. Xác nhận mức ảnh hưởng và hard guardrail.
-3. Ghi release ID, digest và traffic weight.
-4. Lấy version/config revision của từng backend.
-5. Lưu trace và log của một lỗi đại diện.
-6. Kiểm tra database migration, event producer/consumer và feature flag.
-7. Kiểm tra stable capacity và rollback safety.
+1. Stop promotion.
+2. Confirm impact scope and hard guardrails.
+3. Record release IDs, digests, and traffic weights.
+4. Grab versions/config revisions of each backend.
+5. Save traces and logs for a representative error.
+6. Check database migrations, event producers/consumers, and feature flags.
+7. Check stable capacity and rollback safety.
 
-### 18.2. Trong giai đoạn khoanh vùng
+### 18.2. Isolation Phase
 
-1. Vẽ version topology.
-2. Tạo timeline deployment/config/data.
-3. Tìm version pair trong trace.
-4. So sánh cùng input trên stable/candidate nếu replay an toàn.
-5. Kiểm tra schema, event, session, cache và protocol.
-6. Kiểm tra capacity/routing để loại trừ nguyên nhân phụ.
-7. Reproduce trong lab với digest và fixture đã pin.
+1. Diagram version topology.
+2. Build deployment/config/data timeline.
+3. Identify version pairs in traces.
+4. Compare identical inputs on stable/candidate if replay is safe.
+5. Check schemas, events, sessions, caches, and protocols.
+6. Check capacity/routing to rule out secondary causes.
+7. Reproduce in lab with pinned digests and fixtures.
 
-### 18.3. Trước khi khôi phục rollout
+### 18.3. Before Resuming Rollout
 
-1. Chọn mitigation hoặc forward fix.
-2. Xác minh data compatibility sau thay đổi.
-3. Kiểm tra actual traffic share và route convergence.
-4. Kiểm tra business invariant và error/latency.
-5. Xác định version cũ nào còn tồn tại ở mọi region/worker.
-6. Ghi điều kiện resume và người phê duyệt.
-7. Theo dõi sau promotion từng bước.
+1. Choose mitigation or forward fix.
+2. Verify data compatibility after changes.
+3. Check actual traffic share and route convergence.
+4. Check business invariants and error/latency.
+5. Verify which old versions remain in any region/worker.
+6. Record resume criteria and approvers.
+7. Monitor closely during incremental promotion.
 
-## 19. Những sai lầm thường gặp
+## 19. Common Mistakes
 
-1. **Chỉ xem log candidate.** Lỗi có thể do stable đọc dữ liệu candidate ghi; truy vết cả writer và reader.
-2. **Kết luận do candidate vì lỗi xuất hiện sau deploy.** Migration, config hoặc route cũng có thể đổi; dựng timeline.
-3. **Chỉ nhìn Pod Ready.** Readiness không chứng minh mixed-version compatibility; thêm contract và integration gate.
-4. **Rollback image ngay lập tức.** Dữ liệu mới có thể không tương thích với version cũ; kiểm tra state trước.
-5. **Chỉ xem tổng error rate.** Candidate nhận ít traffic nên lỗi bị che; tách metric theo version.
-6. **Bỏ qua worker/queue.** API có thể khỏe nhưng consumer cũ lỗi; truy version producer và consumer.
-7. **Không kiểm tra session affinity.** Lỗi theo chuỗi request có thể bị che bởi route ngẫu nhiên; ghi backend theo request.
-8. **Không kiểm tra connection cũ.** Route mới không chuyển connection đang mở; kiểm tra age/drain.
-9. **Gộp code và schema change không có compatibility window.** Old app gặp schema mới; dùng expand-contract.
-10. **Dùng event field mới như bắt buộc ngay lập tức.** Consumer cũ không hiểu; rollout consumer trước hoặc giữ payload tương thích.
-11. **Đổi cache key/value cùng lúc.** Cache miss hoặc deserialize lỗi; version hóa key/value và có migration.
-12. **Bật feature flag toàn cục giữa rollout.** Stable không hỗ trợ code path mới; kiểm tra cả hai version trước activation.
-13. **Replay request lên production không idempotent.** Tạo duplicate side effect; dùng shadow/read-only hoặc fixture riêng.
-14. **Xóa Pod/event để dọn lỗi trước khi thu bằng chứng.** Mất timeline và trạng thái; bảo toàn evidence.
-15. **Chỉ dùng rollback route để tuyên bố đã phục hồi.** In-flight connection và dữ liệu vẫn tồn tại; kiểm tra actual state.
-16. **Không đo queue lag và DLQ.** Lỗi consumer có thể tích lũy sau khi traffic API đã ổn; theo dõi backlog.
-17. **Không tính tổng capacity stable + candidate.** Hai version tạo connection/resource vượt dependency limit; capacity plan cả overlap.
-18. **Contract schema trước khi rollback window đóng.** Không còn đường quay lại; chờ version cũ và connection cũ retire.
-19. **Không ghi release/config/schema revision trong incident.** Không tái hiện được; lưu Run/Release Manifest.
-20. **Resume rollout khi telemetry thiếu.** Không có bằng chứng an toàn; đánh dấu inconclusive và khôi phục observability trước.
+1. **Checking only candidate logs.** Failures may come from stable reading candidate-written data; trace both writers and readers.
+2. **Blaming candidate because errors started post-deploy.** Migrations, configs, or routes may have changed too; build a timeline.
+3. **Looking only at Pod Ready.** Readiness does not prove mixed-version compatibility; add contract and integration gates.
+4. **Rolling back images immediately.** New data may be incompatible with old versions; inspect state first.
+5. **Watching only aggregate error rate.** Low candidate traffic masks failures; split metrics by version.
+6. **Ignoring workers/queues.** APIs may look healthy while old consumers fail; track producer and consumer versions.
+7. **Skipping session affinity checks.** Sequential request failures can be hidden by random routing; log backend per request.
+8. **Ignoring old connections.** New routes do not move open connections; check age/drain.
+9. **Combining code and schema changes without a compatibility window.** Old apps hit new schemas; use expand-contract.
+10. **Making new event fields immediately required.** Old consumers break; roll out consumers first or keep payloads compatible.
+11. **Changing cache keys and values simultaneously.** Causes cache misses or deserialization errors; version keys/values and migrate.
+12. **Flipping global feature flags mid-rollout.** Stable lacks new code paths; verify both versions before activation.
+13. **Replaying non-idempotent requests to production.** Creates duplicate side effects; use isolated shadows/read-only or separate fixtures.
+14. **Deleting Pods/events to clear errors before collecting evidence.** Destroys timelines and state; preserve evidence.
+15. **Declaring recovery on route rollback alone.** In-flight connections and data persist; verify actual state.
+16. **Ignoring queue lag and DLQ.** Consumer failures accumulate after API traffic stabilizes; monitor backlogs.
+17. **Failing to budget combined stable + candidate capacity.** Both versions exhaust dependency limits; plan capacity for overlap.
+18. **Contracting schemas before the rollback window closes.** Eliminates rollback options; wait for old versions and connections to retire.
+19. **Failing to record release/config/schema revisions during incidents.** Prevents reproduction; save a Run/Release Manifest.
+20. **Resuming rollout with missing telemetry.** Lacks safety proof; mark inconclusive and restore observability first.
 
-## 20. Checklist incident mixed-version
+## 20. Mixed-Version Incident Checklist
 
-| Hạng mục | Câu hỏi | Bằng chứng |
+| Item | Question | Evidence |
 |---|---|---|
-| Impact | Endpoint/tenant/region/event nào bị ảnh hưởng? | Incident scope |
-| Release identity | Stable/candidate digest và release ID? | Release manifest |
-| Topology | Những version pair nào cùng tương tác? | Version map |
-| Timeline | Traffic, migration, config và flag đổi lúc nào? | Event timeline |
-| Routing | Configured và observed traffic share? | Gateway metrics |
-| Runtime | Pod/instance nào đang Ready/serving? | Runtime inventory |
-| API contract | Request/response/error semantics có tương thích? | Contract trace |
-| Database | Schema/data format phase nào? | Migration record |
-| Events | Producer/consumer version, retry và DLQ? | Message metadata |
-| Cache/session | Key/value/session format có chung? | Cache/session diagnostics |
-| Connections | Có connection cũ hoặc stream dài? | Connection telemetry |
-| Capacity | Tổng load stable + candidate có vượt giới hạn? | Saturation metrics |
-| Reproduction | Có thể tái hiện bằng digest/fixture đã pin? | Reproduction report |
-| Mitigation | Pause, route, flag, drain hay rollback? | Action log |
-| Data recovery | Có record/event/transaction cần compensation? | Data audit |
-| Resume gate | Compatibility và SLO đã đạt? | Gate evidence |
-| Prevention | Cần test/migration/policy nào bổ sung? | Follow-up actions |
+| Impact | Which endpoints/tenants/regions/events are affected? | Incident scope |
+| Release identity | Stable/candidate digests and release IDs? | Release manifest |
+| Topology | Which version pairs interact? | Version map |
+| Timeline | When did traffic, migrations, configs, and flags change? | Event timeline |
+| Routing | Configured vs. observed traffic share? | Gateway metrics |
+| Runtime | Which Pods/instances are Ready/serving? | Runtime inventory |
+| API contract | Are request/response/error semantics compatible? | Contract traces |
+| Database | What phase is schema/data format in? | Migration record |
+| Events | Producer/consumer versions, retries, and DLQ? | Message metadata |
+| Cache/session | Are key/value/session formats shared? | Cache/session diagnostics |
+| Connections | Are old connections or long streams open? | Connection telemetry |
+| Capacity | Does combined stable + candidate load exceed limits? | Saturation metrics |
+| Reproduction | Reproducible with pinned digests/fixtures? | Reproduction report |
+| Mitigation | Pause, route, flag, drain, or rollback? | Action log |
+| Data recovery | Do records/events/transactions need compensation? | Data audit |
+| Resume gate | Do compatibility and SLOs pass? | Gate evidence |
+| Prevention | What tests/migrations/policies must be added? | Follow-up actions |
 
-## 21. Bài tập thực hành
+## 21. Practice Exercises
 
-### Bài 1 — API v2 ghi dữ liệu, API v1 đọc lỗi
+### Exercise 1 — API v2 Writes Data, API v1 Errors on Read
 
-**Thiết lập:**
-- API v1 và v2 cùng chạy sau một Service.
-- Database đã expand thêm field mới.
-- v2 ghi field mới.
-- v1 vẫn dùng model cũ.
+**Setup:**
+- API v1 and v2 run behind one Service.
+- Database expanded with a new field.
+- v2 writes the new field.
+- v1 still uses the old model.
 
-**Yêu cầu:**
-1. Tạo một record bằng v2.
-2. Gửi read request qua v1.
-3. Ghi trace cho writer và reader.
-4. Xác định data contract không tương thích.
-5. Đề xuất forward fix hoặc dual-read.
-6. Chứng minh v1 và v2 cùng đọc được dữ liệu trong rollback window.
+**Tasks:**
+1. Create a record via v2.
+2. Send a read request via v1.
+3. Capture traces for writer and reader.
+4. Identify the incompatible data contract.
+5. Propose a forward fix or dual-read.
+6. Prove v1 and v2 both read cleanly throughout the rollback window.
 
-### Bài 2 — Producer/consumer lệch version
+### Exercise 2 — Producer/Consumer Version Skew
 
-**Thiết lập:**
-- Producer v2 thêm field vào event.
-- Worker v1 xử lý queue.
-- Queue có retry và DLQ.
+**Setup:**
+- Producer v2 adds a field to events.
+- Worker v1 processes the queue.
+- Queue has retries and a DLQ.
 
-**Yêu cầu:**
-1. Gửi event mới.
-2. Quan sát worker v1.
-3. Kiểm tra retry, queue lag và DLQ.
-4. Cập nhật worker theo thứ tự tương thích.
-5. Replay message trong môi trường lab.
-6. Chứng minh idempotency không tạo duplicate.
+**Tasks:**
+1. Emit a new event.
+2. Observe worker v1.
+3. Inspect retries, queue lag, and DLQ.
+4. Update workers in compatible order.
+5. Replay messages in a lab environment.
+6. Verify idempotency prevents duplicates.
 
-### Bài 3 — Session format mismatch
+### Exercise 3 — Session Format Mismatch
 
-**Thiết lập:**
-- Login request đi tới v2.
-- Request tiếp theo có thể tới v1.
-- Session store được chia sẻ.
+**Setup:**
+- Login requests reach v2.
+- Subsequent requests may reach v1.
+- Session store is shared.
 
-**Yêu cầu:**
-1. Tạo session bằng v2.
-2. Route read request sang v1.
-3. Quan sát deserialize/auth error.
-4. Thử dual-read hoặc session migration.
-5. Kiểm tra cookie/token không bị lộ trong log.
-6. Xác định thời điểm có thể retire v1.
+**Tasks:**
+1. Create a session on v2.
+2. Route read requests to v1.
+3. Observe deserialization/auth errors.
+4. Test dual-read or session migration.
+5. Verify cookies/tokens do not leak into logs.
+6. Determine when v1 can be retired.
 
-### Bài 4 — Connection cũ sau traffic shift
+### Exercise 4 — Old Connections After Traffic Shift
 
-**Thiết lập:**
-- HTTP/2 hoặc gRPC client mở connection lâu.
-- Gateway chuyển weight sang candidate.
-- Một số connection cũ vẫn giữ backend.
+**Setup:**
+- HTTP/2 or gRPC clients hold long-lived connections.
+- Gateway shifts weight to candidate.
+- Some old connections remain bound to old backends.
 
-**Yêu cầu:**
-1. Ghi backend/version khi connection được thiết lập.
-2. Thay route weight.
-3. Quan sát request mới và request trên connection cũ.
-4. Thực hiện graceful drain.
-5. Kiểm tra reconnect và error rate.
-6. Xác nhận không còn connection thuộc version đã retire.
+**Tasks:**
+1. Log backend/version at connection setup.
+2. Shift route weight.
+3. Observe new requests vs. requests on old connections.
+4. Execute graceful drain.
+5. Check reconnects and error rate.
+6. Confirm zero connections remain on retired versions.
 
-### Bài 5 — Chọn rollback hay forward fix
+### Exercise 5 — Choosing Rollback vs. Forward Fix
 
-**Thiết lập:**
-- Candidate đã ghi dữ liệu format mới.
-- Version cũ không đọc được một số record.
-- Candidate có regression ở một endpoint.
+**Setup:**
+- Candidate wrote data in a new format.
+- Old version cannot read some records.
+- Candidate has a regression on one endpoint.
 
-**Yêu cầu:**
-1. Xác định phạm vi record bị ảnh hưởng.
-2. Đánh giá rollback image có an toàn không.
-3. So sánh route rollback, compatibility patch và forward fix.
-4. Đề xuất compensation nếu có side effect.
-5. Xây dựng gate trước khi tiếp tục promotion.
+**Tasks:**
+1. Scope the affected records.
+2. Assess whether image rollback is safe.
+3. Compare route rollback, compatibility patch, and forward fix.
+4. Propose compensation if side effects occurred.
+5. Define gates before resuming promotion.
 
-## 22. Câu hỏi tự kiểm tra
+## 22. Self-Check Questions
 
-**Câu 1.** Vì sao lỗi mixed-version có thể không xuất hiện khi test candidate độc lập?
+**Question 1.** Why might mixed-version bugs fail to appear when testing the candidate alone?
 
-*Gợi ý trả lời:* Candidate có thể tương thích với schema/event mới nhưng không tương thích với dữ liệu hoặc consumer do version cũ tạo ra. Lỗi chỉ xuất hiện khi hai version tương tác.
+*Answer hint:* The candidate may be compatible with the new schema/events yet incompatible with data or consumers created by the old version. Bugs appear only when the two versions interact.
 
-**Câu 2.** Version skew khác với lỗi riêng của candidate thế nào?
+**Question 2.** How does version skew differ from a candidate-only defect?
 
-*Gợi ý trả lời:* Lỗi riêng của candidate xảy ra ngay cả khi candidate chạy độc lập. Version skew cần một tổ hợp version hoặc state do version khác tạo ra.
+*Answer hint:* A candidate-only defect occurs even when running the candidate in isolation. Version skew requires a combination of versions or state produced by another version.
 
-**Câu 3.** Vì sao cần xác định cả writer version và reader version?
+**Question 3.** Why must both writer version and reader version be identified?
 
-*Gợi ý trả lời:* Writer có thể tạo data format mới; reader version cũ có thể không hiểu. Chỉ nhìn version trả response lỗi sẽ bỏ qua nguồn dữ liệu.
+*Answer hint:* The writer may produce a new data format that an old reader version fails to parse. Looking only at the version returning the error misses the data source.
 
-**Câu 4.** Expand-contract giúp giảm lỗi gì?
+**Question 4.** What failures does expand-contract reduce?
 
-*Gợi ý trả lời:* Giữ schema tương thích trong giai đoạn app cũ và mới cùng chạy, sau đó mới loại bỏ field/protocol cũ khi không còn consumer phụ thuộc.
+*Answer hint:* It keeps schemas compatible while old and new apps coexist, removing old fields/protocols only after zero dependent consumers remain.
 
-**Câu 5.** Route weight về 0 có lập tức kết thúc mọi request candidate không?
+**Question 5.** Does setting route weight to 0 immediately end all candidate requests?
 
-*Gợi ý trả lời:* Không. Connection/stream đang mở, sticky session hoặc retry có thể còn dùng backend cũ; cần kiểm tra propagation và drain.
+*Answer hint:* No. Open connections/streams, sticky sessions, or retries may still reach the old backend; verify propagation and drain.
 
-**Câu 6.** Vì sao rollback image có thể làm sự cố dữ liệu nặng hơn?
+**Question 6.** Why can rolling back an image worsen a data incident?
 
-*Gợi ý trả lời:* Version cũ có thể không đọc được dữ liệu candidate đã ghi. Cần xác minh compatibility hoặc dùng forward fix/compensation.
+*Answer hint:* The old version may be unable to read data written by the candidate. Verify compatibility first or use forward fixes/compensation.
 
-**Câu 7.** Khi nào nên dùng shadow traffic?
+**Question 7.** When should shadow traffic be used?
 
-*Gợi ý trả lời:* Khi muốn so sánh candidate mà không đưa response hoặc side effect của nó tới user. Cần bảo đảm write path được cô lập hoặc dry-run thật sự.
+*Answer hint:* When comparing a candidate without exposing its responses or side effects to users. Ensure write paths are isolated or genuinely dry-run.
 
-**Câu 8.** Điều kiện tối thiểu để resume rollout là gì?
+**Question 8.** What are the minimum criteria to resume a rollout?
 
-*Gợi ý trả lời:* Compatibility của version pair còn coexist được chứng minh, health/business guardrail đạt, route/config hội tụ, dữ liệu an toàn và rollback/forward recovery có kế hoạch.
+*Answer hint:* Compatibility of remaining coexisting version pairs is proven, health/business guardrails pass, routes/configs converge, data is safe, and a rollback/forward recovery plan exists.
 
-## Kết luận
+## Conclusion
 
-Lỗi chỉ xuất hiện khi hai phiên bản cùng chạy thường bắt nguồn từ một contract hoặc trạng thái dùng chung: database schema, event payload, cache/session format, API protocol, configuration, feature flag hoặc connection lifecycle. Chẩn đoán cần tái dựng topology và timeline, xác định writer/reader version, so sánh metric theo version và trace xuyên qua các dependency.
+Bugs that occur only when two versions run simultaneously typically stem from a shared contract or state: database schema, event payloads, cache/session formats, API protocols, configuration, feature flags, or connection lifecycles. Diagnosis requires reconstructing topology and timeline, identifying writer/reader versions, separating metrics by version, and tracing across dependencies.
 
-Hãy pause promotion khi có tín hiệu bất thường, bảo toàn bằng chứng và tái hiện bằng artifact digest cùng dữ liệu đã pin. Chọn mitigation dựa trên state thực tế: giảm exposure, sửa compatibility, drain connection, rollback code hoặc forward-fix dữ liệu. Chỉ resume khi các version còn coexist đã được kiểm thử, business invariant đạt và đường phục hồi rõ ràng. Phòng ngừa tốt nhất là thiết kế expand-contract, contract testing và compatibility matrix trước khi bắt đầu rollout.
-
+Pause promotion on anomalous signals, preserve evidence, and reproduce using pinned artifact digests and data. Choose mitigation based on live state: reduce exposure, fix compatibility, drain connections, roll back code, or forward-fix data. Resume only once coexisting versions are tested, business invariants hold, and recovery paths are clear. The strongest prevention is designing expand-contract migrations, contract testing, and compatibility matrices before starting the rollout.

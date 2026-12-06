@@ -1,105 +1,105 @@
-# Đảm bảo tài liệu, ví dụ và triển khai khớp nhau qua CI
+# Keeping Documentation, Examples, and Implementation Aligned via CI
 
-Trong module **INTEGRATION_API_REST**, một REST API chỉ dễ tích hợp khi tài liệu mô tả đúng những gì server thực sự nhận và trả về. URI, phương thức HTTP, mã trạng thái, schema dữ liệu, phân trang, cache, idempotency, xác thực và xử lý lỗi đều là một phần của **hợp đồng API**. Nếu tài liệu nói `GET /v1/books/42` trả `200` với thuộc tính `title` nhưng ứng dụng trả `200` với `name`, client vẫn hỏng dù server biên dịch và triển khai thành công.
+In the **INTEGRATION_API_REST** module, a REST API is easy to integrate only when its documentation accurately describes what the server actually accepts and returns. URIs, HTTP methods, status codes, data schemas, pagination, caching, idempotency, authentication, and error handling are all part of the **API contract**. If the documentation states that `GET /v1/books/42` returns `200` with a `title` property while the application returns `200` with `name`, clients break even though the server compiles and deploys cleanly.
 
-Bài này hướng dẫn biến tài liệu API, ví dụ request/response và hành vi triển khai thành các **đối tượng có thể kiểm tra tự động trong Continuous Integration (CI)**. Trọng tâm là xác định nguồn dữ liệu chuẩn, thiết kế các lớp kiểm tra có khả năng phát hiện sai lệch, xử lý thay đổi phá vỡ tương thích và đưa tài liệu được kiểm chứng vào cùng quy trình phát hành phần mềm Java/Spring.
+This lesson shows how to turn API documentation, request/response examples, and implementation behavior into **artifacts that can be automatically verified in Continuous Integration (CI)**. The focus is on establishing an authoritative source of truth, designing verification layers capable of catching drift, handling breaking compatibility changes, and bringing verified documentation into the same Java/Spring software release pipeline.
 
-## 1. Mục tiêu và tiêu chí thành công
+## 1. Objectives and Success Criteria
 
-Sau khi học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt sai lệch giữa **đặc tả (contract)**, **ví dụ (examples)**, **tài liệu trình bày (documentation)** và **triển khai chạy thực tế (runtime behavior)**.
-2. Tổ chức kho mã để OpenAPI và ví dụ có chủ sở hữu rõ ràng, tránh duy trì nhiều bản nội dung thủ công.
-3. Viết kiểm thử dùng cùng một ví dụ từ OpenAPI để đối chiếu với phản hồi thực tế của ứng dụng Spring.
-4. Thiết kế pipeline CI kiểm tra cú pháp OpenAPI, hành vi endpoint, tài liệu được dựng và tính tương thích trước khi cho phép merge.
-5. Điều tra một lần CI thất bại, xác định cần sửa hợp đồng, code hay ví dụ và tránh việc sửa kỳ vọng kiểm thử chỉ để làm pipeline xanh.
+1. Distinguish drift among **specification (contract)**, **examples**, **rendered documentation**, and **live runtime behavior**.
+2. Structure a repository so OpenAPI and examples have clear ownership without maintaining multiple manual copies.
+3. Write tests that load examples directly from OpenAPI to verify actual Spring application responses.
+4. Design a CI pipeline checking OpenAPI syntax, endpoint behavior, built documentation, and compatibility before permitting merges.
+5. Investigate CI failures, determine whether to fix the contract, code, or example, and avoid weakening test assertions merely to make the pipeline green.
 
-**Định nghĩa hoàn thành:** với mỗi hành vi API được công bố, CI phải có bằng chứng tương ứng rằng (a) hợp đồng hợp lệ, (b) ví dụ đúng cấu trúc và đúng ngữ nghĩa, (c) triển khai đáp ứng những trường hợp đã cam kết, và (d) trang tài liệu được phát hành lấy từ đúng phiên bản hợp đồng đã kiểm tra.
+**Definition of done:** for every published API behavior, CI must produce matching evidence that (a) the contract is valid, (b) examples are structurally and semantically valid, (c) the implementation satisfies committed cases, and (d) the published documentation site builds from the exact tested contract revision.
 
-## 2. Vì sao có thể lệch dù unit test vẫn xanh?
+## 2. Why Can Drift Happen Even When Unit Tests Pass?
 
-Một unit test chỉ xác nhận điều người viết test đã mã hóa. Nếu cả controller và unit test cùng đổi `title` thành `name` mà OpenAPI và tài liệu client vẫn công bố `title`, test có thể xanh trong khi tích hợp thực tế bị phá vỡ.
+A unit test verifies only what the test author encoded. If both a controller and its unit test rename `title` to `name` while OpenAPI and client docs still publish `title`, tests pass while live integrations break.
 
-| Dạng sai lệch | Biểu hiện | Cổng CI nên phát hiện |
+| Drift type | Symptom | CI gate that should catch it |
 | --- | --- | --- |
-| **Endpoint** | OpenAPI ghi `GET /v1/books/{bookId}` nhưng server đổi thành `GET /v1/items/{id}` | Kiểm thử request/response dựa trên OpenAPI; phát hiện route không tồn tại |
-| **Schema / serialization** | Tài liệu yêu cầu `id` kiểu số; server trả chuỗi hoặc thiếu `title` | JSON Schema / OpenAPI response validator và kiểm thử dữ liệu |
-| **Status / media type** | Tài liệu ghi `404 application/problem+json`, server trả `200` hoặc HTML | Kiểm thử mã trạng thái, `Content-Type` và cấu trúc lỗi |
-| **Ví dụ lỗi thời** | Ví dụ trong hướng dẫn dùng thuộc tính đã bỏ | Nạp ví dụ từ cùng nguồn chuẩn, đối chiếu với schema và phản hồi ứng dụng |
-| **Quy tắc vận hành** | Tài liệu hứa `Idempotency-Key` chống tạo trùng; code không bảo đảm | Kiểm thử hành vi gửi lặp và điều kiện đồng thời, không chỉ kiểm tra schema |
-| **Bản phát hành** | Site tài liệu bản mới trong khi production vẫn chạy bản cũ | Gắn version/revision của tài liệu, OpenAPI và ứng dụng trong release |
+| **Endpoint** | OpenAPI lists `GET /v1/books/{bookId}` while server changed to `GET /v1/items/{id}` | Request/response tests driven by OpenAPI; detects missing routes |
+| **Schema / serialization** | Docs require numeric `id`; server returns string or omits `title` | JSON Schema / OpenAPI response validator and data tests |
+| **Status / media type** | Docs state `404 application/problem+json`; server returns `200` or HTML | Assertions on status code, `Content-Type`, and error structure |
+| **Stale examples** | Guide examples use a removed property | Load examples from the same authoritative source; check against schema and app response |
+| **Operational rules** | Docs promise `Idempotency-Key` prevents duplicates; code does not enforce it | Replay and concurrency behavior tests, not just schema checks |
+| **Release version** | Docs site shows the new version while production still runs the old one | Stamp version/revision across docs, OpenAPI, and app in releases |
 
-Có ba lớp kiểm tra khác nhau:
+There are three distinct verification layers:
 
-- **Kiểm tra tĩnh:** đặc tả đúng cú pháp, có quy tắc đặt tên, định nghĩa status, schema và security hợp lệ.
-- **Kiểm tra hợp đồng động:** request thật gửi tới ứng dụng và response thật được so với OpenAPI; cần kiểm tra cả trường hợp thành công lẫn lỗi.
-- **Kiểm tra ngữ nghĩa:** ví dụ và quy tắc nghiệp vụ đúng, chẳng hạn cursor phân trang không lặp bản ghi, `ETag` dùng đúng với `304`, retry cùng idempotency key không tạo hai đơn hàng. OpenAPI đơn thuần không thể chứng minh toàn bộ các quy tắc này.
+- **Static checks:** valid spec syntax, naming rules, declared statuses, schemas, and security definitions.
+- **Dynamic contract checks:** live requests hit the application and real responses are compared against OpenAPI, covering both success and error cases.
+- **Semantic checks:** examples and business rules hold—for example, cursor pagination does not duplicate records, `ETag` works properly with `304`, and retrying the same idempotency key does not create two orders. OpenAPI alone cannot prove all of these rules.
 
-## 3. Xác định nguồn dữ liệu chuẩn
+## 3. Establishing the Authoritative Source of Truth
 
-Có hai chiến lược phổ biến:
+Two common strategies exist:
 
-| Chiến lược | Nguồn chuẩn | Cách chống sai lệch |
+| Strategy | Authoritative source | How drift is prevented |
 | --- | --- | --- |
-| **Contract-first** | File OpenAPI được review trong git | Sinh tài liệu từ OpenAPI; validate mọi response của triển khai theo đặc tả; có thể sinh interface/SDK |
-| **Code-first** | Annotation/controller hoặc metadata trong code | Sinh OpenAPI trong build; so sánh với bản đã công bố và snapshot của phiên bản trước; kiểm tra ví dụ và tài liệu theo bản sinh ra |
+| **Contract-first** | OpenAPI file reviewed in Git | Generate docs from OpenAPI; validate every implementation response against the spec; optionally generate interfaces/SDKs |
+| **Code-first** | Annotations/controllers or metadata in code | Generate OpenAPI during build; diff against published baseline and prior snapshots; validate examples and docs against generated output |
 
-Chọn **một** chiến lược làm đường đi chính. Ví dụ xuyên suốt bài này dùng **contract-first**: `api/openapi.yaml` là bản hợp đồng được review, phản hồi mẫu nằm trong chính OpenAPI, website tài liệu được dựng từ OpenAPI, còn test dùng phản hồi mẫu đó để kiểm chứng Spring controller. Không sao chép và chỉnh độc lập cùng một JSON response ở bốn nơi.
+Pick **one** strategy as the primary path. Throughout this lesson we use **contract-first**: `api/openapi.yaml` is the reviewed contract, sample responses live inside OpenAPI itself, the documentation site builds from OpenAPI, and tests read those sample responses to verify the Spring controller. Never copy and independently edit the same JSON response in four separate places.
 
-Cấu trúc tham khảo:
+Reference layout:
 
 ```text
 project/
 ├── api/
-│   └── openapi.yaml                 # Hợp đồng được review
+│   └── openapi.yaml                 # Reviewed contract
 ├── src/
 │   ├── main/java/.../BookController.java
 │   └── test/java/.../BookContractTest.java
 ├── docs/
-│   └── integration-guide.md         # Giải thích luồng; dẫn tới API reference
-├── package.json                      # Lệnh lint và build tài liệu
-├── package-lock.json                 # Khóa phiên bản công cụ Node
-├── pom.xml                           # Kiểm thử Java và các dependency đã pin
+│   └── integration-guide.md         # Explains flows; links to API reference
+├── package.json                      # Lint and doc-build scripts
+├── package-lock.json                 # Locks Node tool versions
+├── pom.xml                           # Java tests and pinned dependencies
 ├── mvnw
 └── .github/workflows/api-ci.yml
 ```
 
-Với nội dung giải thích dài hoặc quy trình nghiệp vụ phải viết thủ công, dùng đường dẫn/đoạn dữ liệu tham chiếu tới OpenAPI đã kiểm tra; nếu buộc phải nhúng ví dụ request/response trong Markdown, cần công cụ trích xuất và kiểm tra đoạn đó trong CI. Tài liệu được sinh tự động giảm công việc đồng bộ nhưng không thay thế phần giải thích ngữ nghĩa.
+For long-form explanations or manually authored business workflows, reference tested OpenAPI paths/snippets; if embedding HTTP examples directly in Markdown is unavoidable, use tooling to extract and validate them in CI. Generated docs cut down synchronization work, yet never replace prose explaining semantics.
 
-## 4. Thiết kế pipeline theo bằng chứng
+## 4. Designing an Evidence-Based Pipeline
 
 ```mermaid
 flowchart TD
-    A[Pull request: code + OpenAPI + docs] --> B[Lint và parse OpenAPI]
-    B --> C[Kiểm tra schema và ví dụ]
+    A[Pull request: code + OpenAPI + docs] --> B[Lint and parse OpenAPI]
+    B --> C[Validate schemas and examples]
     C --> D[Build, unit tests, contract tests]
-    D --> E[Kiểm tra tương thích với phiên bản đã phát hành]
-    E --> F[Build tài liệu từ cùng OpenAPI]
-    F --> G[Kiểm tra link, công bố artifact đã version hóa]
-    G --> H[Review và merge]
-    H --> I[Phát hành ứng dụng + đúng artifact tài liệu]
-    I --> J[Smoke test sau triển khai]
+    D --> E[Check compatibility against released version]
+    E --> F[Build docs from the same OpenAPI]
+    F --> G[Check links, publish versioned artifact]
+    G --> H[Review and merge]
+    H --> I[Deploy app + matching docs artifact]
+    I --> J[Post-deployment smoke tests]
 ```
 
-Mỗi cổng cần một đầu vào rõ ràng, cách chạy lặp lại được và dấu hiệu thất bại có thể hành động:
+Every gate needs clear inputs, reproducible execution, and actionable failure signals:
 
-| Cổng | Đầu vào | Khi nào fail? |
+| Gate | Inputs | When does it fail? |
 | --- | --- | --- |
-| 1. Lint/parse | `api/openapi.yaml` | YAML sai, `$ref` không resolve, thiếu mô tả/status theo quy tắc dự án |
-| 2. Example/schema | Các `example` và `schema` trong OpenAPI | Ví dụ thiếu trường bắt buộc, sai kiểu, vi phạm enum hoặc format |
-| 3. Runtime contract | Server được khởi động trong test, OpenAPI | Path, method, status, header, content type hoặc body không khớp |
-| 4. Semantic test | Quy tắc nghiệp vụ đã công bố | Retry không idempotent, phân trang mất bản ghi, cache trả sai, scope không được kiểm tra |
-| 5. Compatibility diff | OpenAPI phiên bản đang công bố và bản mới | Đổi gây phá vỡ theo chính sách tương thích mà chưa có kế hoạch version/migration |
-| 6. Docs build | Chính OpenAPI đã qua test và trang hướng dẫn | Không dựng được trang, tham chiếu hỏng, nội dung đòi file không tồn tại |
-| 7. Post-deploy | Bản chạy ở staging/production và release metadata | Bản thực tế chưa sẵn sàng hoặc khác version hợp đồng/tài liệu đã phát hành |
+| 1. Lint/parse | `api/openapi.yaml` | Invalid YAML, unresolved `$ref`, missing descriptions/statuses per project rules |
+| 2. Example/schema | `example` and `schema` in OpenAPI | Example misses required fields, wrong type, violates enum or format |
+| 3. Runtime contract | Application server started in tests, OpenAPI | Path, method, status, headers, content type, or body mismatch |
+| 4. Semantic tests | Published business rules | Non-idempotent retries, pagination drops records, stale caches, missing scope checks |
+| 5. Compatibility diff | Currently published OpenAPI vs. candidate | Breaking change under compatibility policy lacking version/migration plan |
+| 6. Docs build | The exact tested OpenAPI and guide pages | Site fails to build, broken references, missing files |
+| 7. Post-deploy | Staging/production deployment and release metadata | Live instance unhealthy or running a version differing from published docs/contract |
 
-**Thứ tự có chủ ý:** kiểm tra rẻ, tĩnh chạy trước; test tích hợp chạy sau. Merge phải bị chặn nếu cổng bắt buộc fail. Khi triển khai theo nhiều môi trường, so sánh với **bản hợp đồng đang phục vụ client**, không chỉ với commit mới nhất trên nhánh mặc định.
+**Ordering is deliberate:** fast, cheap static checks run first; integration tests run later. Merges must be blocked if any required gate fails. When deploying across multiple environments, compare against **the contract currently serving clients**, not just the latest commit on the default branch.
 
-## 5. Ví dụ xuyên suốt: hợp đồng OpenAPI
+## 5. Running Example: OpenAPI Contract
 
-Giả sử dịch vụ thư viện công bố `GET /v1/books/{bookId}`. Sách có `id` và `title`; sách không tồn tại trả `404` theo định dạng Problem Details (RFC 9457).
+Suppose a library service exposes `GET /v1/books/{bookId}`. Books have `id` and `title`; missing books return `404` formatted as Problem Details (RFC 9457).
 
-Đặt nội dung minh họa sau tại `api/openapi.yaml` trong dự án thực hành:
+Place this illustrative content at `api/openapi.yaml` in the practice project:
 
 ```yaml
 openapi: 3.0.3
@@ -112,27 +112,27 @@ paths:
   /v1/books/{bookId}:
     get:
       operationId: getBook
-      summary: Lấy thông tin một sách
+      summary: Get book information
       parameters:
         - name: bookId
           in: path
           required: true
-          description: Mã sách
+          description: Book identifier
           schema:
             type: integer
             format: int64
       responses:
         '200':
-          description: Tìm thấy sách
+          description: Book found
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Book'
               example:
                 id: 42
-                title: REST thực chiến
+                title: REST in Practice
         '404':
-          description: Không tìm thấy sách
+          description: Book not found
           content:
             application/problem+json:
               schema:
@@ -141,7 +141,7 @@ paths:
                 type: about:blank
                 title: Book not found
                 status: 404
-                detail: Không tìm thấy sách 999
+                detail: Book not found 999
 components:
   schemas:
     Book:
@@ -170,18 +170,18 @@ components:
           type: string
 ```
 
-Các điểm đáng chú ý:
+Notable points:
 
-- `operationId` là tên ổn định khi sinh client; sửa tên cũng có thể ảnh hưởng SDK dù HTTP path giữ nguyên.
-- `required` và `additionalProperties: false` giúp phát hiện response thiếu trường hoặc trả thuộc tính ngoài hợp đồng. Khi muốn client chịu được việc thêm trường, hãy quyết định chính sách tiến hóa schema trước khi siết quy tắc.
-- Ví dụ phản hồi nằm ngay cạnh `schema` và `response` tương ứng. CI phải kiểm tra ví dụ **phù hợp schema**, vì OpenAPI cho phép viết ví dụ sai mà YAML vẫn parse thành công.
-- `404` dùng `application/problem+json`. Không thể thay bằng `200` chứa `{"error":"not found"}` mà vẫn coi là tương thích.
+- `operationId` provides a stable name for client generation; renaming it can break SDKs even when the HTTP path stays unchanged.
+- `required` and `additionalProperties: false` help catch responses missing fields or leaking uncontracted attributes. If clients must tolerate newly added fields, define your schema evolution policy before tightening this constraint.
+- Response examples sit right alongside the corresponding `schema` and `response`. CI must verify examples **conform to schemas**, because OpenAPI allows invalid examples inside valid YAML.
+- `404` uses `application/problem+json`. You cannot swap it for `200` containing `{"error":"not found"}` and claim compatibility.
 
-Trong hệ thống thật, còn phải khai báo chính xác `401`, `403`, `400`, `429` và các header như `Retry-After`, `ETag` hay `Cache-Control` khi endpoint có các hành vi đó. Không thêm status giả chỉ để đạt checklist; hãy mô tả hành vi đã được thiết kế và kiểm thử.
+In real systems, also accurately declare `401`, `403`, `400`, `429`, and headers like `Retry-After`, `ETag`, or `Cache-Control` when endpoints support them. Never invent fake statuses merely to satisfy a checklist; document behaviors that are designed and tested.
 
-## 6. Triển khai Spring và kiểm tra ví dụ
+## 6. Spring Implementation and Example Verification
 
-Controller minh họa dưới đây sử dụng Spring Framework 6 / Spring Boot 3 và Java 17 trở lên:
+The illustrative controller below uses Spring Framework 6 / Spring Boot 3 and Java 17 or newer:
 
 ```java
 import org.springframework.http.HttpStatus;
@@ -200,12 +200,12 @@ class BookController {
     ResponseEntity<?> getBook(@PathVariable long bookId) {
         if (bookId == 42L) {
             return ResponseEntity.ok(
-                new BookDto(42L, "REST thực chiến")
+                new BookDto(42L, "REST in Practice")
             );
         }
 
         ProblemDetail error = ProblemDetail.forStatusAndDetail(
-            HttpStatus.NOT_FOUND, "Không tìm thấy sách " + bookId
+            HttpStatus.NOT_FOUND, "Book not found " + bookId
         );
         error.setTitle("Book not found");
 
@@ -218,11 +218,11 @@ class BookController {
 }
 ```
 
-Mẫu code minh họa dữ liệu cố định để có kết quả xác định; khi dùng database, test nên tạo fixture thay vì phụ thuộc vào thứ tự bản ghi hoặc dữ liệu của môi trường chia sẻ. Nếu API áp dụng validation cho `bookId` hoặc trả mã `400` khi chuỗi không thể chuyển thành số, bổ sung response đó vào hợp đồng và test của endpoint.
+This snippet uses hardcoded fixture data for deterministic output; when backed by a database, tests should seed fixtures rather than relying on row order or shared environment state. If the API applies validation to `bookId` or returns `400` when a non-numeric string is passed, add that response to both the endpoint contract and tests.
 
-**Điểm mấu chốt:** không nên viết chuỗi kỳ vọng `{"id":42,"title":"REST thực chiến"}` lần thứ hai trong test. Đọc chính `example` của bản OpenAPI đã review, rồi so với response của ứng dụng.
+**Key idea:** never hardcode the expected string `{"id":42,"title":"REST in Practice"}` a second time inside the test. Read the `example` directly from the reviewed OpenAPI spec and assert against the application's live response.
 
-Ví dụ với JUnit 5, Spring MockMvc, Jackson và `io.swagger.parser.v3:swagger-parser` (khóa phiên bản dependency trong `pom.xml`):
+Example using JUnit 5, Spring MockMvc, Jackson, and `io.swagger.parser.v3:swagger-parser` (pin dependency versions in `pom.xml`):
 
 ```java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -248,13 +248,13 @@ class BookContractTest {
 
     private Object documentedExample(String code, String mediaType) {
         OpenAPI api = new OpenAPIV3Parser().read("api/openapi.yaml");
-        assertNotNull(api, "Không đọc được api/openapi.yaml");
+        assertNotNull(api, "Failed to read api/openapi.yaml");
 
         Object example = api.getPaths()
             .get("/v1/books/{bookId}").getGet()
             .getResponses().get(code)
             .getContent().get(mediaType).getExample();
-        assertNotNull(example, "Thiếu example cho HTTP " + code);
+        assertNotNull(example, "Missing example for HTTP " + code);
         return example;
     }
 
@@ -288,15 +288,15 @@ class BookContractTest {
 }
 ```
 
-Ở test `200`, chế độ so sánh JSON *strict* kiểm tra cấu trúc kỳ vọng, giúp phát hiện việc vô tình đổi tên hoặc thêm trường. Ở `404`, chế độ *lenient* chấp nhận trường `instance` nếu framework tự bổ sung; vẫn kiểm tra các trường trong ví dụ. Với dữ liệu thay đổi theo request (timestamp, trace ID, URL), dùng matcher cho **định dạng và tính chất** thay vì ghi cứng một giá trị ngẫu nhiên.
+In the `200` test, *strict* JSON matching enforces the exact expected shape, catching accidental field renames or extra properties. In `404`, *lenient* matching tolerates an `instance` property if the framework appends one, while still checking all example fields. For per-request dynamic values (timestamps, trace IDs, URLs), assert **formats and invariants** rather than hardcoding random values.
 
-Test này minh họa **đồng bộ ví dụ và hành vi ở hai tình huống cụ thể**; nó chưa chứng minh mọi response đều tuân schema OpenAPI. Trong một dự án thật, thêm bộ kiểm tra request/response theo OpenAPI (chẳng hạn một OpenAPI validator tích hợp MockMvc/RestAssured hoặc kiểm thử contract against running service), chạy với các mẫu dữ liệu gồm success, validation error, authorization error, null/optional fields và boundary values. Validator cần xem được path, query, body, status, media type và headers; chỉ kiểm tra JSON body là chưa đủ.
+This test demonstrates **example-to-behavior synchronization on two specific cases**; it does not yet prove every response obeys the OpenAPI schema. In a real project, add OpenAPI request/response validation (e.g., an OpenAPI validator integrated with MockMvc/RestAssured or contract tests against a running service), exercising success cases, validation errors, authorization errors, null/optional fields, and boundary values. Validators must inspect paths, queries, bodies, statuses, media types, and headers—checking JSON bodies alone is insufficient.
 
-Để kiểm chứng ví dụ độc lập với controller, thêm một test/CI script duyệt từng `MediaType.example` hoặc `MediaType.examples[*].value` trong OpenAPI, rồi validate dữ liệu theo schema tương ứng (bao gồm `$ref`, `required`, `enum` và giới hạn). Parser mở được YAML chỉ xác nhận **hợp lệ về cấu trúc**, không tự động xác nhận ý nghĩa mọi example.
+To verify examples independently of controllers, add a test/CI script iterating over every `MediaType.example` or `MediaType.examples[*].value` in OpenAPI and validating it against its schema (including `$ref`, `required`, `enum`, and constraints). A parser opening YAML only confirms **structural validity**, not that every example satisfies its schema.
 
-## 7. Biến kiểm tra thành cổng CI
+## 7. Turning Checks into CI Gates
 
-Một cách triển khai đơn giản là dùng Redocly CLI cho lint và dựng tài liệu, dùng Maven cho kiểm thử Java. Cài Redocly CLI làm *dev dependency* với phiên bản cụ thể và commit `package-lock.json` để `npm ci` lặp lại đúng phiên bản. Khai báo scripts trong `package.json`:
+A straightforward setup uses Redocly CLI for linting and doc builds, and Maven for Java tests. Install Redocly CLI as a *dev dependency* with an exact version and commit `package-lock.json` so `npm ci` reproduces that exact version. Declare scripts in `package.json`:
 
 ```json
 {
@@ -308,9 +308,9 @@ Một cách triển khai đơn giản là dùng Redocly CLI cho lint và dựng 
 }
 ```
 
-Đồng thời, `pom.xml` cần các dependency test của Spring Boot, thư viện đọc OpenAPI dùng ở trên và cơ chế để `mvn verify` chạy các bài kiểm thử contract. Nếu test đặt tên `*IT` và chạy qua Maven Failsafe, cấu hình plugin chạy ở pha `integration-test` và `verify`; nếu đặt tên `*Test` như ví dụ, Surefire thông thường sẽ chạy. Hãy pin phiên bản plugin phù hợp với BOM của dự án.
+Simultaneously, `pom.xml` needs Spring Boot test dependencies, the OpenAPI parser library used above, and configuration so `mvn verify` runs the contract tests. If tests are named `*IT` and run via Maven Failsafe, bind the plugin to `integration-test` and `verify`; if named `*Test` as in the example, Surefire runs them normally. Pin plugin versions compatible with your project's BOM.
 
-Workflow tham khảo tại `.github/workflows/api-ci.yml`:
+Reference workflow at `.github/workflows/api-ci.yml`:
 
 ```yaml
 name: REST API contract and docs
@@ -340,21 +340,21 @@ jobs:
           node-version: '22'
           cache: npm
 
-      - name: Cài công cụ tài liệu đúng phiên bản đã khóa
+      - name: Install locked documentation tools
         run: npm ci
 
-      - name: Kiểm tra OpenAPI
+      - name: Lint OpenAPI
         run: npm run api:lint
 
-      - name: Build và chạy unit/contract tests
+      - name: Build and run unit/contract tests
         run: ./mvnw -B -ntp verify
 
-      - name: Tạo API reference từ bản OpenAPI đã kiểm tra
+      - name: Build API reference from verified OpenAPI
         run: |
           mkdir -p build/docs
           npm run docs:build
 
-      - name: Lưu tài liệu đã kiểm tra
+      - name: Upload verified documentation
         uses: actions/upload-artifact@v4
         with:
           name: api-reference
@@ -362,128 +362,128 @@ jobs:
           if-no-files-found: error
 ```
 
-Đây là **khung CI minh họa**, cần ghép với ứng dụng Spring, `pom.xml` và `package-lock.json` thực tế. Tác dụng của từng bước:
+This is an **illustrative CI skeleton** that must be paired with the real Spring app, `pom.xml`, and `package-lock.json`. Purpose of each step:
 
-1. `npm ci` dùng lockfile và thất bại khi package/lock lệch nhau; tránh việc lần chạy sau vô tình dùng bản validator khác.
-2. `api:lint` phát hiện vấn đề OpenAPI theo ruleset. Nên bổ sung ruleset nội bộ để bắt buộc `operationId`, security schemes, mô tả lỗi và naming convention.
-3. `mvn verify` chạy test trực tiếp đối chiếu response thực tế với example ở cùng `api/openapi.yaml`. Cần thêm test schema và ngữ nghĩa để bao phủ những phần contract khác.
-4. `docs:build` tạo tài liệu từ **cùng file OpenAPI** đã được lint và dùng ở test; không duy trì riêng một bản Swagger/OpenAPI cho website.
-5. Artifact được tạo trong CI là đối tượng có thể đưa sang bước phát hành. Khi publish, nên gắn git SHA, service version và version của OpenAPI để người dùng biết tài liệu mô tả bản nào.
+1. `npm ci` honors the lockfile and fails if `package.json`/lockfile diverge, preventing future runs from silently pulling a different validator version.
+2. `api:lint` detects OpenAPI issues against a ruleset. Add custom rules requiring `operationId`, security schemes, error descriptions, and naming conventions.
+3. `mvn verify` runs tests comparing live responses directly against examples in the same `api/openapi.yaml`. Add schema and semantic tests to cover the rest of the contract.
+4. `docs:build` generates documentation from the **exact OpenAPI file** linted and tested; never maintain a separate Swagger/OpenAPI copy for the website.
+5. Artifacts built in CI become promotable release objects. When publishing, attach git SHA, service version, and OpenAPI version so readers know which release the docs describe.
 
-Trong repository có nhiều module Maven hoặc frontend riêng, đặt `working-directory`/đường dẫn `-f` phù hợp. Với API được xác thực, tạo identity test với scope tối thiểu trong môi trường thử nghiệm; không đặt token thật vào OpenAPI example, Markdown, log hay artifact.
+In multi-module Maven repositories or separate frontend setups, set `working-directory` or `-f` paths accordingly. For authenticated APIs, create least-privileged test identities in the test environment; never put real tokens into OpenAPI examples, Markdown, logs, or artifacts.
 
-**Hai cổng quan trọng cần thêm vào pipeline production:** (a) một bước duyệt/validate **tất cả** example theo schema; (b) một bước **compatibility diff** so OpenAPI thay đổi với bản công bố gần nhất. Hai cổng này không được thực thi chỉ bằng workflow tối giản phía trên; phải tích hợp công cụ hoặc test riêng và đánh dấu là required check.
+**Two critical gates to add for production pipelines:** (a) a step iterating/validating **all** examples against schemas; (b) a **compatibility diff** step comparing the changed OpenAPI against the latest published version. These two gates are not enforced by the minimal workflow above alone; integrate dedicated tools or tests and mark them as required checks.
 
-## 8. Kiểm tra tương thích khi hợp đồng thay đổi
+## 8. Checking Compatibility When Contracts Change
 
-Giả sử `GET /v1/books/{bookId}` đang trả:
+Suppose `GET /v1/books/{bookId}` returns:
 
 ```json
-{"id":42,"title":"REST thực chiến"}
+{"id":42,"title":"REST in Practice"}
 ```
 
-Một PR đổi `title` thành `name`. Controller và test cùng thay đổi có thể vẫn xanh; nhưng client cũ đang đọc `title` sẽ gặp lỗi. So sánh OpenAPI của PR với **bản đã phát hành** để phát hiện thay đổi phá vỡ tương thích.
+A PR renames `title` to `name`. Updating both the controller and unit test keeps tests green, yet existing clients reading `title` break. Diff the PR's OpenAPI spec against the **published baseline** to catch breaking changes.
 
-| Thay đổi | Đánh giá ban đầu | Cách xử lý |
+| Change | Initial assessment | Handling |
 | --- | --- | --- |
-| Xóa path, method, response code hoặc thuộc tính response cần thiết | Thường phá vỡ client | Cần version mới hoặc giai đoạn deprecation/migration |
-| Biến thuộc tính response tùy chọn thành bắt buộc | Cần xét khả năng deserialization của client | Chạy kiểm thử client và xem chính sách tương thích |
-| Thêm thuộc tính response | Thường tương thích với client bỏ qua trường lạ, nhưng có ngoại lệ | Xác nhận cách sinh SDK/JSON parser của client; test với consumer quan trọng |
-| Đổi kiểu dữ liệu, media type, cơ chế auth hoặc ý nghĩa mã lỗi | Có khả năng phá vỡ | Đánh giá contract diff và migration |
-| Thêm tham số request bắt buộc | Phá vỡ request cũ | Cung cấp default, giai đoạn chuyển đổi hoặc endpoint phiên bản mới |
-| Thêm response `429` theo rate limit mới | Có thể thay đổi hành vi client | Công bố `Retry-After`, test retry/backoff và thông báo rollout |
+| Remove path, method, response code, or required response property | Usually breaks clients | Requires a new version or deprecation/migration period |
+| Turn optional response property into required | Check client deserialization tolerance | Run client tests and consult compatibility policy |
+| Add response property | Usually compatible with clients ignoring unknown fields, with exceptions | Check client SDK/JSON parser behavior; test key consumers |
+| Change data type, media type, auth mechanism, or error code semantics | Potentially breaking | Run contract diff and migration review |
+| Add required request parameter | Breaks old requests | Provide a default, transition period, or new endpoint version |
+| Add `429` response for new rate limit | May alter client behavior | Document `Retry-After`, test retry/backoff, and announce rollout |
 
-Một công cụ OpenAPI diff giúp phân loại thay đổi, nhưng phân loại **không thay thế quyết định của nhóm**: thay đổi mô tả có thể không phá kỹ thuật, còn đổi ý nghĩa trường vẫn có thể phá dù schema giữ nguyên. Nên kết hợp diff, test của consumer/Pact khi phù hợp, quy tắc versioning và review có chủ sở hữu.
+An OpenAPI diff tool classifies changes, yet classification **does not replace team judgment**: editing a description is technically non-breaking, whereas altering a field's meaning breaks clients even when schemas stay identical. Combine diffs, consumer/Pact tests where appropriate, versioning rules, and owned reviews.
 
-Nếu chấp nhận breaking change có chủ đích, cần lưu lý do, phiên bản áp dụng, kế hoạch chuyển đổi, thời điểm xóa phiên bản cũ và đường dẫn tài liệu migration. Không tắt check toàn cục hoặc cập nhật snapshot vô điều kiện chỉ để PR được merge.
+When accepting an intentional breaking change, record the rationale, target version, migration plan, retirement date for the old version, and migration guide link. Never disable checks globally or blindly overwrite snapshots just to merge a PR.
 
-## 9. Các hành vi REST cần kiểm thử ngoài schema
+## 9. REST Behaviors to Test Beyond Schemas
 
-Schema chỉ mô tả hình dạng dữ liệu. Với REST API, một tài liệu đáng tin còn phải được đối chiếu ở những hành vi sau:
+Schemas describe only data shape. For REST APIs, trustworthy documentation must also be verified against these behaviors:
 
-| Chủ đề | Ví dụ lời hứa trong tài liệu | Kiểm tra CI cần thực hiện |
+| Topic | Example promise in docs | CI checks to implement |
 | --- | --- | --- |
-| Phân trang | `limit`, `cursor`, thứ tự và `nextCursor` | Gọi nhiều trang, không mất/lặp bản ghi, xử lý cursor hết hạn và giới hạn kích thước |
-| Cache | `ETag` và `If-None-Match` | Cùng phiên bản trả `304` không body khi điều kiện thỏa; thay đổi dữ liệu làm ETag đổi |
-| Idempotency | Retry `POST` với cùng `Idempotency-Key` | Hai lần gửi cùng khóa + payload chỉ tạo một resource; khóa trùng nhưng payload khác xử lý theo hợp đồng |
-| Xác thực | Thiếu token trả `401`, thiếu quyền trả `403` | Test từng scope/role, header `WWW-Authenticate` khi áp dụng và tránh rò dữ liệu |
-| Lỗi chuẩn hóa | `application/problem+json` | Kiểm tra status HTTP khớp `status` trong body, mã lỗi ổn định, không lộ stack trace |
-| Rate limit/retry | `429` với `Retry-After` | Test header, retry có backoff và giới hạn tổng số lần thử |
-| Versioning/deprecation | Sunset hoặc deprecation được công bố | Test vẫn phục vụ bản cũ trong thời gian chuyển đổi và tài liệu đúng version |
+| Pagination | `limit`, `cursor`, sort order, and `nextCursor` | Fetch multiple pages, zero dropped/duplicated records, handle expired cursors and size bounds |
+| Caching | `ETag` and `If-None-Match` | Same version returns bodyless `304` when precondition holds; data mutations change ETag |
+| Idempotency | Retry `POST` with same `Idempotency-Key` | Two requests with same key + payload create only one resource; reused key with different payload follows contract |
+| Authentication | Missing token returns `401`, missing permission returns `403` | Test every scope/role, `WWW-Authenticate` header when applicable, zero data leaks |
+| Standardized errors | `application/problem+json` | Assert HTTP status matches body `status`, stable error codes, zero leaked stack traces |
+| Rate limits/retries | `429` with `Retry-After` | Assert header, backoff retries, and bounded max attempts |
+| Versioning/deprecation | Announced sunset or deprecation | Verify old version keeps working during transition and docs match versions |
 
-Dùng test data xác định, clock có thể kiểm soát và môi trường cô lập. Để kiểm tra race condition của idempotency, phải có test gửi đồng thời, vì test tuần tự không phát hiện mọi lỗi.
+Use deterministic test data, controllable clocks, and isolated environments. To catch idempotency race conditions, write concurrent-request tests, since sequential tests miss concurrency bugs.
 
-## 10. Từ PR đến production: giữ đúng phiên bản
+## 10. From PR to Production: Keeping Versions Synchronized
 
-CI xanh ở commit A chưa tự bảo đảm tài liệu đang hiển thị cho người dùng khớp binary chạy production ở commit B. Vì thế cần có một **dấu vết phát hành**:
+Green CI on commit A does not automatically ensure the docs shown to users match the binary running in production from commit B. Maintain a **release provenance trail**:
 
-- Build ứng dụng và API reference từ cùng git SHA hoặc cùng build pipeline.
-- Ghi rõ `serviceVersion`, `openapiVersion` và `gitSha` trong metadata nội bộ của artifact/release. Không phụ thuộc riêng vào phiên bản trong `info.version` nếu nhiều bản build cùng thay đổi bản patch.
-- Publish tài liệu theo version, ví dụ `/docs/api/v1/`, và giữ trang của các phiên bản server còn phục vụ; tránh thay nội dung “latest” trước khi rollout tương ứng.
-- Khi deploy staging, chạy smoke test trên URL thật của môi trường đó: health/readiness, request 200/404, content type, auth và vài endpoint quan trọng. Dùng API tester/validator để kiểm tra phản hồi thực tế so với contract của **cùng release**.
-- Trong canary/rolling deployment, chấp nhận có nhiều bản server đồng thời. Contract chung cần tương thích trong giai đoạn chuyển tiếp; không quảng bá tính năng mới cho toàn bộ client trước khi mọi instance hỗ trợ.
-- Sau release, giám sát lỗi `4xx/5xx` bất thường, schema drift (nếu có runtime validator) và phản hồi từ consumer. CI không thay thế theo dõi production.
+- Build the application and API reference from the same git SHA or unified build pipeline.
+- Record `serviceVersion`, `openapiVersion`, and `gitSha` in internal release/artifact metadata. Do not rely solely on `info.version` if multiple builds occur across patch changes.
+- Publish versioned docs, e.g., `/docs/api/v1/`, and retain pages for every server version still in service; avoid updating "latest" docs ahead of the matching rollout.
+- On staging deployments, run smoke tests against the real staging URL: health/readiness, 200/404 requests, content types, auth, and key endpoints. Run an API tester/validator verifying live responses against the contract of **that same release**.
+- During canary/rolling deployments, expect multiple server versions concurrently. Shared contracts must remain compatible during transition; never advertise new features to all clients until every instance supports them.
+- Post-release, monitor abnormal `4xx/5xx` spikes, schema drift (if using runtime validators), and consumer feedback. CI never replaces production observability.
 
-Mối quan hệ có thể ghi dưới dạng:
+The relationship can be captured as:
 
 ```text
 commit SHA
    ├── app artifact / image digest
    ├── api/openapi.yaml (contract)
-   ├── API reference đã build
-   └── kết quả contract + semantic + compatibility tests
+   ├── built API reference
+   └── contract + semantic + compatibility test results
 ```
 
-Nếu tài liệu và ứng dụng được deploy độc lập, bước phát hành tài liệu nên đọc metadata của **phiên bản ứng dụng đang chạy** và chọn đúng artifact. Không suy từ “nhánh main hiện tại” rằng production đã cập nhật xong.
+If docs and the application deploy independently, the docs publishing step should read metadata from **the currently running application version** and select the matching artifact. Never infer from "current main branch" that production has finished updating.
 
-## 11. Điều tra pipeline đỏ: sửa đúng nguồn
+## 11. Investigating a Red Pipeline: Fix the True Source
 
-Một tình huống thường gặp:
+A common scenario:
 
-1. Dev đổi DTO từ `title` sang `name`, build Java thành công.
-2. Test `successMatchesPublishedExample` fail do OpenAPI vẫn yêu cầu `title`. Đây là tín hiệu tích cực: CI bắt được thay đổi mà client sẽ thấy.
-3. Nhóm xác minh ý định. Nếu thay đổi vô tình, khôi phục `title` trong response. Nếu thay đổi có chủ đích, kiểm tra mức phá vỡ tương thích, quyết định phiên bản/migration và cập nhật đầy đủ hợp đồng, client test, tài liệu.
-4. Chạy lại lint, example/schema tests, runtime contract, compatibility diff và build docs. Xem diff đầu ra để chắc rằng lỗi được sửa tại nguồn.
-5. Chỉ merge khi check bắt buộc xanh hoặc ngoại lệ được review với phạm vi/hạn dùng rõ ràng.
+1. A developer renames `title` to `name` in a DTO; the Java build compiles cleanly.
+2. `successMatchesPublishedExample` fails because OpenAPI still expects `title`. This is a positive signal: CI caught a client-visible change.
+3. The team checks intent. If unintentional, restore `title` in the response. If intentional, evaluate breaking compatibility, decide versioning/migration, and update the contract, client tests, and documentation together.
+4. Re-run linting, example/schema tests, runtime contract tests, compatibility diff, and docs build. Inspect output diffs to ensure the root cause is fixed at the source.
+5. Merge only once required checks pass or a scoped, time-bound exception is reviewed.
 
-Dùng các nguyên tắc chẩn đoán:
+Diagnostic guidelines:
 
-| Dấu hiệu | Nguyên nhân có thể | Bước kiểm tra |
+| Symptom | Possible cause | Next check |
 | --- | --- | --- |
-| Lint fail ở `$ref` | Schema đổi tên hoặc path sai | Xem đường dẫn và vị trí tham chiếu trong OpenAPI |
-| Example/schema fail | Example thiếu trường hoặc type sai | Đối chiếu `required`, enum, numeric/string format |
-| Runtime trả `404` thay `200` | Route lệch, fixture không có, auth chặn request | Xem method/path, dữ liệu test và middleware |
-| Contract fail vì header | Content negotiation, cache, CORS hoặc error handler thay đổi | Đối chiếu request `Accept` và header response |
-| Docs build xanh nhưng link hỏng | Đường dẫn liên kết thủ công không được kiểm tra | Thêm link checker hoặc test route của site |
-| Diff báo breaking change | Schema, status, auth hoặc endpoint bị thay đổi | Đối chiếu baseline đã phát hành, không tự động bỏ qua |
+| Lint fails on `$ref` | Renamed schema or wrong path | Inspect reference path and target location in OpenAPI |
+| Example/schema fails | Example missing field or wrong type | Compare against `required`, enum, and numeric/string formats |
+| Runtime returns `404` instead of `200` | Route mismatch, missing fixture, auth blocking request | Inspect method/path, test seed data, and middleware |
+| Contract fails on headers | Content negotiation, caching, CORS, or error handler changed | Compare request `Accept` and response headers |
+| Docs build passes yet links break | Hand-written relative links unchecked | Add a link checker or site route test |
+| Diff flags breaking change | Schema, status, auth, or endpoint altered | Compare against published baseline; never ignore automatically |
 
-Không “fix” test bằng cách thay expected JSON bằng response hiện tại trước khi xác định rằng response đó đúng theo hợp đồng. Không xóa example hoặc nới schema vô điều kiện; chúng là cam kết công khai với client.
+Never "fix" tests by replacing expected JSON with the current broken response before confirming that response is contractually right. Never delete examples or loosen schemas unconditionally; they are public commitments to clients.
 
-## 12. Checklist triển khai cho một API thật
+## 12. Implementation Checklist for a Real API
 
-Trước khi coi pipeline đã bảo vệ tài liệu và hành vi, nhóm có thể kiểm tra:
+Before considering a pipeline protective of documentation and behavior, verify:
 
-- [ ] Có một nguồn chuẩn được review cho path, method, request, response, status, auth, headers và version.
-- [ ] Tất cả `$ref` resolve; OpenAPI lint và ruleset bắt buộc chạy trong PR.
-- [ ] Ví dụ request/response được validate theo schema và có trường hợp thực thi tương ứng.
-- [ ] Contract tests thực sự gửi request qua tầng HTTP/MVC, xác minh status, media type, body và header; có dữ liệu thành công, lỗi và boundary.
-- [ ] Các cam kết không thể mô tả bằng schema như phân trang, cache, idempotency và phân quyền có semantic tests.
-- [ ] Có compatibility diff với contract đang phục vụ client, với chính sách đánh giá breaking changes.
-- [ ] Docs build từ đúng contract đã được test, có kiểm tra liên kết/đoạn code thủ công nếu có.
-- [ ] Toolchain và test data có thể tái lập, không cần secret production.
-- [ ] Build artifact, tài liệu và OpenAPI gắn chung release identifier; post-deploy smoke test xác nhận version tương ứng.
-- [ ] Branch protection chỉ cho merge khi check bắt buộc đã thành công.
+- [ ] A single reviewed authoritative source exists for paths, methods, requests, responses, statuses, auth, headers, and versions.
+- [ ] All `$ref`s resolve; OpenAPI linting and mandatory rulesets run on PRs.
+- [ ] Request/response examples are validated against schemas and backed by matching executable tests.
+- [ ] Contract tests send real requests through the HTTP/MVC layer, verifying statuses, media types, bodies, and headers across success, error, and boundary cases.
+- [ ] Promises beyond schemas—pagination, caching, idempotency, authorization—have dedicated semantic tests.
+- [ ] Compatibility diff compares against the live client-facing contract under an explicit breaking-change policy.
+- [ ] Docs build from the exact tested contract, including link/snippet checks for any manual prose.
+- [ ] Toolchains and test data are reproducible without production secrets.
+- [ ] Build artifacts, documentation, and OpenAPI share a release identifier; post-deploy smoke tests confirm matching versions.
+- [ ] Branch protection blocks merging unless required checks pass.
 
-**Bài thực hành gợi ý:** tạo endpoint `GET /v1/books/{bookId}` và pipeline mẫu. Sau đó cố ý đổi `title` thành `name` trong controller nhưng giữ OpenAPI cũ; xác nhận contract test đỏ. Đổi `200` thành `204` và xem cổng nào phát hiện. Cuối cùng thay cả OpenAPI lẫn controller, chạy compatibility diff với bản phát hành cũ và giải thích vì sao tất cả unit test xanh vẫn chưa đủ để cho phép phát hành.
+**Suggested hands-on lab:** create `GET /v1/books/{bookId}` and the sample pipeline. Intentionally rename `title` to `name` in the controller while keeping the old OpenAPI spec; verify the contract test turns red. Change `200` to `204` and observe which gate catches it. Finally, update both OpenAPI and the controller, run a compatibility diff against the prior release, and explain why all-green unit tests alone are never sufficient to ship.
 
-## 13. Câu hỏi ôn tập
+## 13. Review Questions
 
-1. Vì sao “OpenAPI lint thành công” chưa chứng minh server tuân thủ hợp đồng?
-2. Khi OpenAPI, ví dụ và controller bất đồng, nên dùng điều gì để xác định thay đổi nào là đúng?
-3. Tại sao cần kiểm tra `Content-Type` và mã HTTP bên cạnh JSON body?
-4. Test so sánh response với `example` đã bảo đảm toàn bộ schema chưa? Cần bổ sung gì?
-5. Vì sao compatibility diff cần so với contract đang phát hành thay vì chỉ so với commit liền trước?
-6. Cách nào bảo đảm website tài liệu “latest” không quảng bá tính năng mà production chưa hỗ trợ?
-7. Nêu một hành vi idempotency hoặc cache có thể sai dù schema của tất cả response đều hợp lệ.
+1. Why does "OpenAPI lint passed" fail to prove the server honors the contract?
+2. When OpenAPI, examples, and the controller disagree, what determines which change is authoritative?
+3. Why assert `Content-Type` and HTTP status codes alongside JSON bodies?
+4. Does comparing a response against an `example` validate the entire schema? What else must be added?
+5. Why should compatibility diffs compare against the published contract rather than only the immediately preceding commit?
+6. How do you ensure the "latest" documentation website never advertises features production does not yet support?
+7. Give an example of idempotency or caching behavior that can be broken even when every response passes schema validation.
 
-**Ghi nhớ:** tài liệu đáng tin cậy phải trở thành một phần của build và release. Lint bảo vệ đặc tả, schema/exemplar tests bảo vệ ví dụ, contract và semantic tests bảo vệ hành vi triển khai, còn versioning và smoke test bảo vệ sự đồng bộ sau khi phát hành. Chỉ khi các bằng chứng này cùng liên kết đến một phiên bản cụ thể, client mới có thể dựa vào tài liệu để tích hợp ổn định.
+**Key takeaway:** Reliable documentation must become an integral part of building and releasing software. Linting protects the specification, schema/example tests protect samples, contract and semantic tests protect runtime behavior, and versioning with smoke tests preserves alignment post-release. Only when all of this evidence links to one specific release version can clients depend on your documentation for stable integrations.

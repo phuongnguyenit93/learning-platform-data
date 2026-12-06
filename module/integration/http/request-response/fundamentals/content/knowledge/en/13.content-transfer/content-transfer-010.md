@@ -1,36 +1,36 @@
-# Đọc toàn bộ, đọc từng phần và truyền theo dòng (streaming)
+# Reading All at Once, Reading Incrementally, and Line-Oriented Streaming
 
-## 1. Bài toán: cùng một HTTP response, ba cách tiêu thụ dữ liệu
+## 1. The problem: one HTTP response, three ways to consume data
 
-Giả sử hệ thống thương mại điện tử cung cấp báo cáo trạng thái đơn hàng tại `/v1/orders/export`. Một lần gọi có thể chỉ trả 15 đơn hoặc tới vài triệu đơn. Client cần quyết định **khi nào nhận dữ liệu, giữ bao nhiêu dữ liệu trong bộ nhớ và khi nào xử lý được bản ghi đầu tiên**.
+Suppose an e-commerce system provides an order status report at `/v1/orders/export`. One call may return only 15 orders or up to millions of orders. The client must decide **when to receive data, how much data to keep in memory, and when the first record can be processed**.
 
-Ba cách nhìn phổ biến:
+Three common perspectives:
 
-1. **Đọc toàn bộ** (*read all / buffered*): tải hết response body, rồi parse và xử lý.
-2. **Đọc từng phần** (*incremental / chunk-by-chunk*): nhận các buffer bytes khi chúng đến, giải mã/parse tăng dần thay vì giữ toàn bộ body.
-3. **Truyền theo dòng** (*line-oriented streaming*): giao thức ứng dụng quy ước mỗi dòng là một bản ghi, chẳng hạn NDJSON; client ghép đủ **dòng logic** rồi xử lý ngay.
+1. **Read all** (*read all / buffered*): download the entire response body, then parse and process.
+2. **Read incrementally** (*incremental / chunk-by-chunk*): receive byte buffers as they arrive, decoding/parsing progressively instead of holding the whole body.
+3. **Line-oriented streaming**: an application-level protocol specifies each line is a record, such as NDJSON; the client assembles each complete **logical line** and processes it immediately.
 
-Ba phương án không loại trừ nhau. Một chương trình có thể **đọc bytes theo từng buffer** và đồng thời **xử lý lần lượt từng dòng NDJSON**. Một browser cũng có thể dùng HTTP streaming ở tầng mạng nhưng API gọi `response.json()` lại **đợi toàn bộ JSON document** trước khi trả object.
+The three approaches are not mutually exclusive. A program can **read bytes buffer by buffer** while simultaneously **processing NDJSON lines one by one**. A browser may also use HTTP streaming at the network layer while an API call to `response.json()` still **waits for the entire JSON document** before returning an object.
 
-> **Nguyên tắc chính:** HTTP cung cấp một **luồng content bytes theo thứ tự**, còn *cách ứng dụng chia content thành bản ghi* là trách nhiệm của media type và hợp đồng API. Ranh giới của HTTP chunk, HTTP/2 DATA frame, TCP segment, `InputStream.read()` hoặc `ReadableStream.read()` **không phải** ranh giới bản ghi.
+> **Core principle:** HTTP delivers an **ordered stream of content bytes**, whereas *how the application splits content into records* is the responsibility of the media type and API contract. Boundaries of an HTTP chunk, HTTP/2 DATA frame, TCP segment, `InputStream.read()`, or `ReadableStream.read()` are **not** record boundaries.
 
-Bài thuộc chương **Truyền nội dung** trong module `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS`. Phạm vi module là hiểu hành trình HTTP request–response qua URL, method, status code, header, body, phiên bản giao thức và kết nối; thực hành cache, redirect, content negotiation và xử lý lỗi truyền tải đúng ngữ nghĩa.
+This lesson belongs to the **Content Transfer** chapter in the `INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS` module. The module's scope is understanding the HTTP request–response journey across URLs, methods, status codes, headers, bodies, protocol versions, and connections; practicing caching, redirects, content negotiation, and semantically sound transport error handling.
 
-### Kết quả học tập
+### Learning outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Chọn giữa đọc toàn bộ, đọc bytes tăng dần và stream theo dòng tùy kích thước payload, độ trễ, format, bộ nhớ và độ phức tạp.
-- Phân biệt **HTTP message end**, **chunk/frame/buffer boundary** và **business record end**.
-- Xử lý UTF-8 bị cắt giữa hai buffers, CRLF, dòng cuối không có newline và giới hạn độ dài dòng.
-- Tạo/đọc NDJSON và phân biệt NDJSON với JSON array, CSV nhiều dòng và SSE.
-- Dùng Java `HttpClient`, `InputStream`, `BufferedReader`, JDK `HttpServer`, JavaScript `fetch`/`ReadableStream` và `curl` để thử các cách đọc.
-- Giải thích backpressure, flush, timeout, cancellation, lỗi truncated stream và độ an toàn khi retry.
-- Hiểu vai trò của `Content-Length`, chunked, kết thúc stream HTTP/2–3, `Content-Encoding`, cache và redirects.
+- Choose among reading all, reading bytes incrementally, and line streaming based on payload size, latency, format, memory, and complexity.
+- Distinguish **HTTP message end**, **chunk/frame/buffer boundary**, and **business record end**.
+- Handle UTF-8 split across two buffers, CRLF, final lines lacking a newline, and line length limits.
+- Produce/consume NDJSON and distinguish NDJSON from JSON arrays, multi-line CSV, and SSE.
+- Use Java `HttpClient`, `InputStream`, `BufferedReader`, JDK `HttpServer`, JavaScript `fetch`/`ReadableStream`, and `curl` to test consumption modes.
+- Explain backpressure, flushing, timeouts, cancellation, truncated-stream errors, and retry safety.
+- Understand the roles of `Content-Length`, chunked, HTTP/2–3 stream termination, `Content-Encoding`, caching, and redirects.
 
-## 2. Cơ chế HTTP framing khác cách application tiêu thụ body
+## 2. HTTP framing mechanisms differ from how applications consume bodies
 
-Một response HTTP/1.1 minh họa:
+An illustrative HTTP/1.1 response:
 
 ```http
 HTTP/1.1 200 OK
@@ -38,12 +38,12 @@ Content-Type: application/x-ndjson; charset=utf-8
 Transfer-Encoding: chunked
 Cache-Control: no-store
 
-[các HTTP chunks chứa nội dung NDJSON]
+[HTTP chunks containing NDJSON content]
 ```
 
-Phần trong ngoặc là **chú thích**, không phải message chunked hợp lệ ở mức wire. HTTP chunked thực sự cần size hệ 16, CRLF, chunk-data và last chunk. Mục đích của header `Transfer-Encoding: chunked` là báo **cách phân định body trong HTTP/1.1**, không phải tuyên bố mỗi chunk mang một đơn hàng.
+The bracketed part is a **comment**, not a wire-valid chunked message. Real HTTP chunked requires hex sizes, CRLFs, chunk-data, and a last chunk. The purpose of `Transfer-Encoding: chunked` is to state **how the body is delimited in HTTP/1.1**, not to claim each chunk carries one order.
 
-Phần content mà ứng dụng muốn nhận có thể là:
+The content the application wants to receive might be:
 
 ```text
 {"id":"O-501","status":"created"}
@@ -51,7 +51,7 @@ Phần content mà ứng dụng muốn nhận có thể là:
 {"id":"O-503","status":"pending"}
 ```
 
-Giả sử trên đường truyền, HTTP stack chia dữ liệu thành các buffers:
+Suppose along the wire, the HTTP stack splits data into buffers:
 
 ```text
 Buffer A: {"id":"O-501","sta
@@ -59,22 +59,22 @@ Buffer B: tus":"created"}\n{"id":"O-502",
 Buffer C: "status":"paid"}\n{"id":"O-503","status":"pending"}\n
 ```
 
-**Ba buffers không tương đương ba records.** Record `O-501` bị chia qua A/B; record `O-502` bị chia qua B/C; buffer C còn chứa một record khác.
+**Three buffers do not equal three records.** Record `O-501` is split across A/B; record `O-502` is split across B/C; buffer C also carries another record.
 
-### Bốn ranh giới độc lập
+### Four independent boundaries
 
-| Ranh giới | Ai định nghĩa? | Ví dụ dấu kết thúc | Có trùng record không? |
+| Boundary | Who defines it? | Example termination marker | Matches a record? |
 |---|---|---|---|
-| Kết thúc HTTP message | HTTP framing theo version/method/status | CL đủ N byte; H1 last chunk; H2 END_STREAM | Không bắt buộc |
-| Chunk/frame/buffer giao nhận | HTTP stack, transport, API đọc | H1 chunk; H2 DATA frame; `read()` trả N byte | Không |
-| Kết thúc dòng text | Quy tắc format / line parser | LF, CRLF theo hợp đồng | Có thể, nếu format là line-delimited |
-| Kết thúc bản ghi nghiệp vụ | Media type và contract | Một NDJSON line; SSE event separator; length-prefix | Tùy format |
+| HTTP message end | HTTP framing per version/method/status | CL exact N bytes; H1 last chunk; H2 END_STREAM | Not necessarily |
+| Delivery chunk/frame/buffer | HTTP stack, transport, read API | H1 chunk; H2 DATA frame; `read()` returns N bytes | No |
+| Text line end | Format rules / line parser | LF, CRLF per contract | Maybe, if format is line-delimited |
+| Business record end | Media type and contract | One NDJSON line; SSE event separator; length-prefix | Format-dependent |
 
-**Đọc từng buffer** là kỹ thuật I/O. **Truyền theo dòng** là lựa chọn định dạng/contract ứng dụng. Một hệ thống có thể làm một trong hai, cả hai hoặc không cái nào.
+**Reading buffer by buffer** is an I/O technique. **Line-oriented streaming** is an application format/contract choice. A system can do either, both, or neither.
 
-## 3. Phương án A — đọc toàn bộ response rồi mới xử lý
+## 3. Option A — read the entire response before processing
 
-Trong JavaScript:
+In JavaScript:
 
 ```javascript
 async function fetchAllProducts() {
@@ -82,12 +82,12 @@ async function fetchAllProducts() {
   if (!response.ok) {
     throw new Error("HTTP " + response.status);
   }
-  const products = await response.json(); // Đọc và parse cả JSON document.
+  const products = await response.json(); // Reads and parses whole JSON document.
   return products;
 }
 ```
 
-Trong Java:
+In Java:
 
 ```java
 HttpResponse<String> response = client.send(
@@ -96,32 +96,32 @@ if (response.statusCode() != 200) {
     throw new IllegalStateException("HTTP " + response.statusCode());
 }
 String jsonDocument = response.body();
-// Parse cả document bằng JSON library theo contract.
+// Parse entire document using JSON library per contract.
 ```
 
-Đoạn Java là **mảnh code**, giả định `client` và `request` đã được tạo. `BodyHandlers.ofString()` có thể buffer body để tạo String; nếu sau đó parse thành object tree, chương trình còn giữ cả text và object trong bộ nhớ.
+The Java snippet is a **code fragment**, assuming `client` and `request` are already constructed. `BodyHandlers.ofString()` can buffer the body to create a String; if subsequently parsed into an object tree, the program retains both text and objects in memory.
 
-### Ưu điểm
+### Advantages
 
-- Logic **đơn giản**: đã có toàn bộ body mới parse/validate.
-- Dễ làm việc với **một JSON array/document hoàn chỉnh** có cấu trúc lồng nhau.
-- Có thể xác thực một checksum, chữ ký hoặc tính toàn vẹn **của toàn bộ tài liệu** trước khi quyết định commit.
-- Tiện dùng SDK, REST client, JSON parser ở chế độ document.
+- **Simple** logic: parse/validate only after having the whole body.
+- Easy to work with a **complete nested JSON array/document**.
+- Can verify a checksum, signature, or integrity **of the entire document** before deciding to commit.
+- Convenient with SDKs, REST clients, and document-mode JSON parsers.
 
-### Nhược điểm
+### Disadvantages
 
-- RAM tăng theo kích thước body và các bản sao trong chuỗi/object tree.
-- Với báo cáo rất lớn, có nguy cơ `OutOfMemoryError`, GC pressure hoặc tab browser mất phản hồi.
-- Không xử lý được bản ghi đầu tiên cho đến khi body hoàn tất và parser trả kết quả.
-- Một response stream lâu dài (như SSE) có thể **không bao giờ hoàn tất** để `response.text()` trả kết quả bình thường.
+- RAM grows with body size and string/object-tree copies.
+- For very large reports, risks `OutOfMemoryError`, GC pressure, or unresponsive browser tabs.
+- Cannot process the first record until the body finishes and the parser returns.
+- A long-lived stream response (like SSE) may **never finish** for `response.text()` to return normally.
 
-### Khi nào nên dùng?
+### When should it be used?
 
-Payload **nhỏ hoặc có giới hạn rõ ràng**, cần xử lý một tài liệu JSON toàn khối, và việc giữ dữ liệu trong RAM là chấp nhận được. “Nhỏ” không có ngưỡng chung; phải tính tới số requests đồng thời, số copies, decoded size và cấu trúc object.
+Payloads that are **small or strictly bounded**, requiring processing a single whole JSON document, where holding data in RAM is acceptable. "Small" has no universal threshold; account for concurrent requests, copies, decoded size, and object structure.
 
-## 4. Phương án B — đọc từng phần như một luồng bytes
+## 4. Option B — read incrementally as a byte stream
 
-Thay vì buffer toàn bộ body, client lấy từng `byte[]` / `Uint8Array`:
+Instead of buffering the whole body, the client consumes `byte[]` / `Uint8Array` slices:
 
 ```text
 HTTP response stream:
@@ -132,27 +132,27 @@ HTTP response stream:
   end / error / cancellation
 ```
 
-**Các con số là minh họa**, không phải kích thước mà server hay giao thức cam kết. Cùng một response có thể được chia khác nhau tùy OS, TLS, HTTP stack, network latency và consumer speed.
+**Numbers are illustrative**, not sizes promised by the server or protocol. The same response may be split differently depending on OS, TLS, HTTP stack, network latency, and consumer speed.
 
-### Điều được cải thiện
+### What improves
 
-- Có thể xử lý, ghi ra file hoặc chuyển tiếp dữ liệu **ngay khi có bytes**.
-- Dùng bộ nhớ có thể gần như cố định nếu thuật toán không tích lũy toàn bộ content.
-- Phù hợp download file lớn, kiểm tra incremental hash, record parser theo dòng, multipart decoder và proxy streaming.
-- Có thể hủy giữa chừng theo timeout, lỗi validation, giới hạn dung lượng hoặc yêu cầu người dùng.
+- Can process, write to disk, or forward data **as soon as bytes arrive**.
+- Memory usage can stay nearly constant if the algorithm does not accumulate all content.
+- Well suited for large file downloads, incremental hashing, line-based record parsers, multipart decoders, and proxy streaming.
+- Can cancel mid-way on timeout, validation error, size limit, or user request.
 
-### Điều trở nên khó hơn
+### What gets harder
 
-- Một token JSON, một Unicode code point hoặc một record có thể bị chia giữa các lần đọc.
-- Cần giữ **trạng thái parser** qua các buffers.
-- Không được xử lý quá nhiều records đồng thời nếu nguồn đến nhanh hơn nơi lưu trữ.
-- Phải quan sát **EOF hợp lệ hay lỗi**, xử lý content coding, buffer còn dư, body bị cắt và cleanup connection.
+- A JSON token, Unicode code point, or record can be split across reads.
+- Must maintain **parser state** across buffers.
+- Must not process too many concurrent records if the source outpaces storage.
+- Must monitor **valid EOF vs. error**, handle content coding, trailing leftover buffers, truncated bodies, and connection cleanup.
 
-**Đọc từng phần không có nghĩa tự động nhanh hơn:** nếu ứng dụng chờ đủ toàn bộ bytes rồi mới xử lý, chỉ đổi cách đọc mà không đổi thuật toán có thể không mang lại lợi ích về độ trễ nghiệp vụ.
+**Reading incrementally does not automatically mean faster:** if the application waits for all bytes before acting anyway, changing only how bytes are read may bring no business-latency gain.
 
-## 5. Phương án C — stream theo dòng: NDJSON/JSON Lines
+## 5. Option C — line-oriented streaming: NDJSON/JSON Lines
 
-**NDJSON** (*Newline Delimited JSON*) quy ước mỗi dòng là **một JSON text hợp lệ**, thường dùng newline LF để phân tách records:
+**NDJSON** (*Newline Delimited JSON*) specifies each line is **one valid JSON text**, typically using LF newlines to separate records:
 
 ```text
 {"id":"O-501","status":"created"}
@@ -160,11 +160,11 @@ HTTP response stream:
 {"id":"O-503","status":"pending"}
 ```
 
-Một response có thể khai báo media type `application/x-ndjson` theo quy ước hệ thống; MIME type này khá phổ biến nhưng **không nên suy rằng mọi API gọi là NDJSON đều dùng chính xác cùng charset, empty-line và error conventions**. Hợp đồng cần nói rõ format, newline, encoding, handling của record cuối, giới hạn kích thước và quy tắc lỗi.
+A response may declare media type `application/x-ndjson` by system convention; this MIME type is common, yet **never assume every API called NDJSON shares the exact same charset, empty-line, and error conventions**. The contract must explicitly specify format, newline, encoding, final-record handling, size limits, and error rules.
 
-### NDJSON khác một JSON array
+### NDJSON differs from a JSON array
 
-Một JSON document dạng array:
+An array-shaped JSON document:
 
 ```json
 [
@@ -173,76 +173,76 @@ Một JSON document dạng array:
 ]
 ```
 
-Một JSON array là **một tài liệu JSON**; parser toàn khối thường cần đọc qua dấu `]` để chắc chắn document hoàn chỉnh. NDJSON có thể phát và parse từng object **ngay khi dòng đầu kết thúc**, không cần chờ toàn bộ report.
+A JSON array is **one JSON document**; a whole-document parser normally must read past `]` to confirm the document is complete. NDJSON can emit and parse each object **as soon as the first line ends**, without waiting for the entire report.
 
-| Tiêu chí | JSON array | NDJSON |
+| Criterion | JSON array | NDJSON |
 |---|---|---|
-| Top-level format | Một JSON document chứa array | Nhiều JSON texts, thường một record mỗi dòng |
-| Có thể parse từng record sớm? | Có nếu dùng streaming JSON parser phức tạp hơn | Dễ, nếu đã ghép đủ một dòng |
-| Ranh giới record | Phân tích cú pháp JSON | Newline theo contract |
-| Có cần đóng dấu `]` cuối? | Có đối với array hợp lệ | Không; cần message end hoặc end marker theo contract |
-| Một record có thể chứa newline trong chuỗi? | Có newline **escaped** trong JSON string | Cũng có thể dùng `\\n` escaped; **raw literal LF trong JSON string là không hợp lệ** |
-| Hợp với dữ liệu hữu hạn/lâu dài? | Thường hữu hạn | Có thể stream nhiều records hoặc lâu dài |
+| Top-level format | One JSON document containing an array | Multiple JSON texts, typically one record per line |
+| Can parse records early? | Yes, using a more complex streaming JSON parser | Easy, once one complete line is assembled |
+| Record boundary | JSON syntax parsing | Newline per contract |
+| Requires closing `]` at end? | Yes for valid arrays | No; needs message end or contract end marker |
+| Can a record contain newlines inside strings? | Yes, **escaped** newlines inside JSON strings | Also can use escaped `\\n`; **raw literal LF in JSON strings is invalid** |
+| Suits finite / long-lived data? | Usually finite | Can stream many records or stay open long-term |
 
-**Đừng gọi `response.json()` trực tiếp trên nhiều dòng NDJSON như một JSON document.** Hai JSON objects nằm cạnh nhau phân cách bằng newline không tự trở thành một JSON value hợp lệ. Phải parse **mỗi dòng** (hoặc dùng NDJSON parser).
+**Never call `response.json()` directly on multiple NDJSON lines as one JSON document.** Two JSON objects side by side separated by a newline do not automatically form one valid JSON value. You must parse **each line** (or use an NDJSON parser).
 
-## 6. Độ trễ: time-to-first-record khác time-to-complete
+## 6. Latency: time-to-first-record differs from time-to-complete
 
-Giả sử server tạo 1.000 đơn hàng trong 5 giây:
+Suppose the server generates 1,000 orders over 5 seconds:
 
 ```mermaid
 sequenceDiagram
     participant S as Server
     participant H as HTTP stack/gateway
     participant C as Client
-    S->>H: Headers 200, application/x-ndjson
+    S->>H: 200 headers, application/x-ndjson
     H-->>C: Headers
     S->>H: Record #1 + LF
-    H-->>C: Bytes đến
-    Note over C: Nếu stream theo dòng, có thể xử lý #1
+    H-->>C: Bytes arrive
+    Note over C: If streaming by line, can process #1
     S->>H: Record #2 + LF
-    H-->>C: Bytes đến
-    Note over C: Tiếp tục xử lý #2
+    H-->>C: Bytes arrive
+    Note over C: Continue processing #2
     S->>H: ... Record #1000 + LF
-    H-->>C: Bytes đến
-    S->>H: Hoàn thành response
+    H-->>C: Bytes arrive
+    S->>H: Complete response
     H-->>C: HTTP message/stream end
-    Note over C: Biết toàn response đã hoàn tất theo framing
+    Note over C: Knows entire response succeeded per framing
 ```
 
-| Metric | Đọc toàn bộ | Đọc và parse theo dòng |
+| Metric | Read all | Read and parse by line |
 |---|---|---|
-| Time to headers | Tương tự nếu cùng đường truyền | Tương tự |
-| Time to first record xử lý được | Thường đợi toàn response | Có thể ngay khi dòng đầu tới |
-| Time to complete | Phụ thuộc server/network/parser | Vẫn cần end-of-stream để biết đủ toàn bộ |
-| RAM cho body | Thường O(total body) | Có thể O(max line size + buffers) |
-| Độ phức tạp ứng dụng | Thấp | Cao hơn: parser state, retry, partial result |
+| Time to headers | Similar over same link | Similar |
+| Time to first processable record | Usually waits for full response | Potentially right when first line arrives |
+| Time to complete | Depends on server/network/parser | Still needs end-of-stream to know everything arrived |
+| RAM for body | Typically O(total body) | Potentially O(max line size + buffers) |
+| Application complexity | Low | Higher: parser state, retries, partial results |
 
-**Các khoảng thời gian chỉ là hành vi khả dĩ**, không cam kết từng LF lập tức xuất hiện ở browser: buffering của compressor, HTTP stack, proxy hoặc network có thể làm nhiều dòng tới cùng lúc.
+**Timings represent possible behavior**, not a promise every LF arrives immediately at the browser: compressor buffering, HTTP stacks, proxies, or the network can batch multiple lines together.
 
-## 7. Vì sao một lần `read()` không phải một record?
+## 7. Why isn't one `read()` call one record?
 
-Một Java `InputStream.read(buffer)` trả **số bytes đã đọc lần này**. Nó không nói:
+Java's `InputStream.read(buffer)` returns **the number of bytes read this time**. It does not say:
 
-- “Đây là một HTTP chunk hoàn chỉnh.”
-- “Đây là một JSON object.”
-- “Đây là một dòng.”
-- “Đây là toàn bộ dữ liệu hiện có ở origin.”
+- "This is a complete HTTP chunk."
+- "This is one JSON object."
+- "This is one line."
+- "This is all data currently available at the origin."
 
-Ví dụ content có hai dòng:
+For example, content with two lines:
 
 ```text
 {"id":1}\n{"id":2}\n
 ```
 
-Nó có thể đến qua các buffers:
+It might arrive across buffers as:
 
 ```text
 read #1: {"id":1}\n{"i
 read #2: d":2}\n
 ```
 
-Hoặc:
+Or:
 
 ```text
 read #1: {"id":
@@ -250,28 +250,28 @@ read #2: 1}
 read #3: \n{"id":2}\n
 ```
 
-**Cùng một content, cách chia read khác nhau.** Parser theo dòng phải nối bytes/characters còn dư và chỉ phát record khi gặp **dấu phân cách logic**.
+**Same content, different read splits.** A line-oriented parser must concatenate leftover bytes/characters and emit a record only when encountering the **logical delimiter**.
 
-### Một record có thể lớn hơn buffer
+### A record can be larger than the buffer
 
-Nếu line dài 100 KB còn buffer `read()` dài 4 KB, parser cần tiếp tục đọc nhiều lần và giữ phần chưa đủ dòng. Nhưng **không để line buffer tăng vô hạn**: giới hạn `maxLineBytes` hoặc `maxLineChars` theo hợp đồng, báo lỗi nếu vượt.
+If a line is 100 KB while the `read()` buffer is 4 KB, the parser must keep reading across iterations and hold the incomplete line. Yet **never let the line buffer grow unbounded**: enforce `maxLineBytes` or `maxLineChars` per contract and error if exceeded.
 
-### Một buffer chứa nhiều records
+### One buffer can contain many records
 
-Nếu `read()` trả 16 KB chứa 200 dòng NDJSON ngắn, parser có thể phát 200 records ngay trong cùng lượt đọc. Không bỏ qua những dòng nằm sau newline đầu tiên.
+If `read()` returns 16 KB holding 200 short NDJSON lines, the parser can emit 200 records in that single read. Never drop lines appearing after the first newline.
 
-## 8. UTF-8 có thể bị chia giữa hai buffers: lỗi rất dễ gặp
+## 8. UTF-8 split across two buffers: a very common bug
 
-Ký tự tiếng Việt hoặc emoji có nhiều byte UTF-8. Ví dụ `ổ` chiếm **3 byte UTF-8**, emoji `😊` chiếm **4 byte UTF-8**. HTTP buffer có thể kết thúc giữa các bytes của ký tự.
+Vietnamese characters or emojis have multiple UTF-8 bytes. For example, `ổ` takes **3 UTF-8 bytes**, and emoji `😊` takes **4 UTF-8 bytes**. An HTTP buffer can end right in the middle of a character's bytes.
 
-Nếu JavaScript làm:
+If JavaScript does:
 
 ```javascript
-// Sai trong trường hợp UTF-8 code point bị chia giữa hai buffers:
+// Wrong when a UTF-8 code point is split across two buffers:
 const textPart = new TextDecoder("utf-8").decode(uint8Array);
 ```
 
-thì mỗi lần decode độc lập có thể thay ký tự dang dở bằng replacement character. **Đúng** là giữ decoder state qua các buffers:
+each independent decode can replace incomplete trailing/leading bytes with replacement characters. **Right** is preserving decoder state across buffers:
 
 ```javascript
 const decoder = new TextDecoder("utf-8", { fatal: true });
@@ -279,62 +279,62 @@ let text = "";
 for (const bytes of byteBuffers) {
   text += decoder.decode(bytes, { stream: true });
 }
-text += decoder.decode(); // Flush decoder tại end-of-stream.
+text += decoder.decode(); // Flush decoder at end-of-stream.
 ```
 
-`byteBuffers` là biến dữ liệu minh họa giả sử đã có. Đây là **mẫu hoạt động của decoder**, chưa xử lý newline, giới hạn bộ nhớ hoặc HTTP errors.
+`byteBuffers` is an illustrative data variable assumed available. This is a **decoder pattern**; it does not yet handle newlines, memory bounds, or HTTP errors.
 
-### UTF-16 string cũng không bằng UTF-8 byte length
+### UTF-16 strings also do not equal UTF-8 byte length
 
-Không suy từ `String.length()` trong Java hoặc `string.length` trong JavaScript để quyết định `Content-Length` hay giới hạn số bytes của line. JavaScript/Java thường đếm UTF-16 code units, không phải bytes UTF-8.
+Do not derive `Content-Length` or line byte limits from `String.length()` in Java or `string.length` in JavaScript. JavaScript/Java generally count UTF-16 code units, not UTF-8 bytes.
 
-**Một byte-oriented line parser** có thể tìm LF byte `0x0A` trước rồi decode trọn line bằng UTF-8 decoder strict; cách này giúp dễ đặt giới hạn byte và tránh tách code point giữa các buffers. Với NDJSON, ký tự LF phân tách dòng là một byte ASCII rõ ràng trong UTF-8.
+**A byte-oriented line parser** can scan for LF byte `0x0A` first and then decode the complete line using a strict UTF-8 decoder; this makes byte limits easy and avoids splitting code points across buffers. In NDJSON, the line-separating LF is an unambiguous single ASCII byte in UTF-8.
 
-## 9. Dòng kết thúc bằng LF, CRLF hay EOF?
+## 9. Do lines end with LF, CRLF, or EOF?
 
-Một streaming API phải có quy ước về dấu phân cách:
+A streaming API must specify a delimiter convention:
 
-| Dạng | Bytes | Cách xử lý |
+| Form | Bytes | Handling |
 |---|---|---|
-| LF | `\\n` / byte 0x0A | Thường dùng với NDJSON |
-| CRLF | `\\r\\n` / bytes 0x0D 0x0A | Có thể được line reader hỗ trợ, nếu hợp đồng cho phép |
-| Dòng rỗng | LF ngay sau LF hoặc CRLF liên tiếp | Skip/error/heartbeat tùy format, **không tự suy** |
-| Dòng cuối không kết thúc bằng newline | EOF sau một JSON text | Chỉ chấp nhận nếu contract cho phép; phải kiểm tra HTTP completeness |
-| UTF-8 BOM đầu stream | Bytes EF BB BF | Hợp đồng cần quy định; không mặc định mọi parser cho phép |
+| LF | `\\n` / byte 0x0A | Commonly used with NDJSON |
+| CRLF | `\\r\\n` / bytes 0x0D 0x0A | May be supported by line readers if contract permits |
+| Empty line | LF right after LF, or consecutive CRLF | Skip/error/heartbeat per format; **do not guess** |
+| Final line lacking newline | EOF after a JSON text | Accept only if contract permits; must verify HTTP completeness |
+| Leading UTF-8 BOM | Bytes EF BB BF | Contract must define; never assume every parser allows it |
 
-Trong nhiều API NDJSON, **LF** được xem là dấu phân cách record; CRLF có thể được chấp nhận theo parser nhưng cần rõ ràng. Dòng rỗng có thể được bỏ qua hoặc xem là lỗi tùy protocol. **Không tái sử dụng parser NDJSON cho SSE**, vì SSE dùng nhiều dòng để tạo **một event** và **dòng trống** mới là dấu phân cách event.
+In many NDJSON APIs, **LF** is the record separator; CRLF may be accepted by parsers yet should be explicit. Empty lines may be ignored or treated as errors depending on protocol. **Never reuse an NDJSON parser for SSE**, because SSE uses multiple lines to form **one event** and uses a **blank line** as the event separator.
 
-### EOF không phải dấu newline thứ hai
+### EOF is not a second newline
 
-Nếu HTTP stream kết thúc hợp lệ ngay sau một JSON text chưa có LF, có hai lựa chọn thiết kế:
+If an HTTP stream ends validly right after a JSON text with no trailing LF, there are two design choices:
 
-1. **Chấp nhận** final record ở EOF nếu hợp đồng cho phép và JSON parser xác nhận cú pháp.
-2. **Từ chối** vì mỗi record phải có LF và thiếu LF cuối nghĩa stream incomplete theo contract.
+1. **Accept** the final record at EOF if the contract permits and the JSON parser confirms valid syntax.
+2. **Reject** because every record requires LF and missing a final LF means an incomplete stream per contract.
 
-Không có câu trả lời duy nhất cho mọi line-delimited format. **Phải tách “HTTP framing hoàn tất” khỏi “hợp đồng bản ghi hoàn tất”.**
+No single answer applies to all line-delimited formats. **Separate "HTTP framing complete" from "record contract complete."**
 
-## 10. Stream theo dòng có phù hợp CSV, SSE và JSON array không?
+## 10. Does line-oriented streaming fit CSV, SSE, and JSON arrays?
 
 ### NDJSON / JSON Lines
 
-Mỗi dòng có một JSON value. Nếu writer chọn object một dòng, client nhận một record/dòng sau khi parse. Chuỗi JSON có newline logic phải được escape bằng `\\n`, không chứa raw LF.
+Each line holds one JSON value. When the writer puts one object per line, the client gets one record per line after parsing. JSON strings containing logical newlines must escape them as `\\n`, never raw literal LF.
 
 ### CSV
 
-**Không phải lúc nào một physical line là một CSV record.** CSV hỗ trợ field được quote chứa newline; record có thể kéo dài qua nhiều dòng vật lý:
+**A physical line is not always a CSV record.** CSV supports quoted fields containing newlines; a record can span multiple physical lines:
 
 ```text
 id,description
-1,"Dòng thứ nhất
-dòng thứ hai"
-2,"Một dòng"
+1,"First line
+second line"
+2,"One line"
 ```
 
-Một parser CSV đúng cần theo dõi trạng thái quote/escape, không đơn giản lấy `BufferedReader.readLine()` rồi coi từng dòng là một record CSV hoàn chỉnh.
+A proper CSV parser must track quote/escape state rather than calling `BufferedReader.readLine()` and treating each line as a complete CSV record.
 
 ### SSE — Server-Sent Events
 
-`text/event-stream` dùng định dạng:
+`text/event-stream` uses the format:
 
 ```text
 event: order.updated
@@ -348,66 +348,66 @@ data: {"id":"O-502","status":"shipped"}
 
 ```
 
-Với SSE, một **event** có thể có nhiều dòng `data:`, `id:`, `event:`, `retry:`; **dòng trống** mới có ý nghĩa kết thúc nhóm event. Các dòng bắt đầu bằng `:` thường là comments/heartbeats. Browser `EventSource` có sẵn parser SSE và cơ chế reconnect, khác NDJSON client tự viết.
+In SSE, a single **event** can have multiple `data:`, `id:`, `event:`, and `retry:` lines; a **blank line** terminates the event block. Lines starting with `:` are usually comments/heartbeats. Browser `EventSource` provides an SSE parser and reconnection logic, unlike custom NDJSON clients.
 
 ### JSON array document
 
-Một JSON array có thể được parse tăng dần bằng **streaming JSON parser** hỗ trợ state/grammar JSON, nhưng không thể chỉ split theo newline. JSON có thể có whitespace/newline trong nhiều vị trí, object lồng nhau và dấu phẩy.
+A JSON array can be parsed incrementally using a **streaming JSON parser** aware of JSON state/grammar, yet cannot be split solely by newlines. JSON allows whitespace/newlines in many places, nested objects, and commas.
 
-**Chọn parser theo media type/hợp đồng**, không phải theo thói quen “đọc từng dòng” cho mọi định dạng text.
+**Pick the parser per media type/contract**, not out of a habit of "reading line by line" for every text format.
 
-## 11. So sánh quyết định kiến trúc
+## 11. Comparing architectural decisions
 
-| Yêu cầu | Đọc toàn bộ | Incremental bytes | NDJSON line streaming |
+| Requirement | Read all | Incremental bytes | NDJSON line streaming |
 |---|---|---|---|
-| API trả JSON nhỏ | **Ưu tiên đơn giản** | Có thể nhưng phức tạp không cần thiết | Không cần đổi format |
-| File PDF/video lớn | Tốn RAM nếu giữ toàn bộ | **Rất phù hợp** để ghi file | Không thích hợp |
-| Báo cáo nhiều record JSON | Có thể rất tốn RAM | Nền tảng để parser tăng dần | **Phù hợp** nếu API hỗ trợ NDJSON |
-| UI cập nhật khi từng kết quả đến | Chờ toàn bộ | Cần thêm parser record | Có thể cập nhật từng line |
-| SSE lâu dài | Không phù hợp đợi toàn bộ | Có thể xây parser SSE | SSE khác NDJSON, dùng parser riêng |
-| Hash/digest toàn file | Có thể hash sau khi tải | Hash dần khi nhận bytes | Không buộc theo dòng |
-| JSON object/array lồng nhau | Thuận tiện | Cần streaming JSON parser | Không thể đổi thành NDJSON nếu contract là JSON document |
-| Cần kiểm tra toàn vẹn trước commit | Thuận tiện | Có thể spool/hash rồi commit cuối | Cần staged results/rollback hoặc marker tổng kết |
-| Muốn giới hạn RAM | Khó hơn | **Tốt nếu buffer bounded** | **Tốt nếu max line bounded** |
+| API returning small JSON | **Prefer simplicity** | Possible yet needless complexity | No need to change format |
+| Large PDF/video file | Wastes RAM if buffered whole | **Very suitable** to write to file | Unsuitable |
+| Report with many JSON records | Can consume huge RAM | Foundation for incremental parser | **Suitable** if API supports NDJSON |
+| UI updating as results arrive | Waits for whole response | Needs extra record parser | Can update line by line |
+| Long-lived SSE | Unsuited to waiting for all | Can build SSE parser | SSE differs from NDJSON; use dedicated parser |
+| Whole-file hash/digest | Can hash after download | Hash incrementally as bytes arrive | Not tied to lines |
+| Nested JSON object/array | Convenient | Needs streaming JSON parser | Cannot turn into NDJSON if contract is JSON document |
+| Need integrity check before commit | Convenient | Spool/hash then commit at end | Needs staged results/rollback or summary marker |
+| Want bounded RAM | Harder | **Good if buffers bounded** | **Good if max line bounded** |
 
-**Hãy chọn ở hai tầng độc lập:** cách lấy bytes (**buffer all** hay **incremental**) và cách parse representation (**JSON document**, **NDJSON**, **CSV**, **SSE**, **multipart**...). Không cần thay đổi endpoint thành NDJSON nếu chỉ muốn download một file lớn theo luồng.
+**Make choices at two independent layers:** how bytes are fetched (**buffer all** vs. **incremental**) and how representations are parsed (**JSON document**, **NDJSON**, **CSV**, **SSE**, **multipart**...). You do not need to convert an endpoint to NDJSON just to stream-download a large file.
 
-## 12. HTTP/1.1: Content-Length, chunked và close-delimited có ảnh hưởng gì?
+## 12. HTTP/1.1: how do Content-Length, chunked, and close-delimited affect this?
 
-HTTP framing quyết định **message boundary**, không quyết định ứng dụng phải buffer hay stream:
+HTTP framing determines **message boundaries**, not whether the application must buffer or stream:
 
-| Response HTTP/1.1 | Message kết thúc khi nào? | Có thể đọc tăng dần không? |
+| HTTP/1.1 response | When does the message end? | Can it be read incrementally? |
 |---|---|---|
-| `Content-Length: N` hợp lệ | Đọc đúng N byte content | **Có**, đọc 4 KB mỗi lần chẳng hạn |
-| `Transfer-Encoding: chunked` | Last chunk size 0 và trailer section kết thúc | **Có**, HTTP library dechunk khi nhận |
-| Response close-delimited | Connection đóng | **Có**, nhưng khó biết body nghiệp vụ bị cắt cụt nếu thiếu kiểm chứng độc lập |
-| HEAD, `1xx`, `204`, `304` | Kết thúc ở headers | **Không có body** để stream |
-| `205` | Không tạo content, zero length theo quy tắc | Không có nội dung nghiệp vụ để stream |
-| `2xx` của CONNECT H1 | Chuyển sang tunnel sau headers | Byte sau đó không phải HTTP response body thông thường |
+| Valid `Content-Length: N` | Read exact N content bytes | **Yes**, e.g., reading 4 KB at a time |
+| `Transfer-Encoding: chunked` | Zero-sized last chunk and trailer termination | **Yes**, HTTP library dechunks on receive |
+| Close-delimited response | Connection closes | **Yes**, yet hard to detect truncated business body without independent verification |
+| HEAD, `1xx`, `204`, `304` | Ends at headers | **No body** to stream |
+| `205` | Generates no content, zero length per rules | No business content to stream |
+| H1 `2xx` to CONNECT | Switches to tunnel after headers | Subsequent bytes are not an ordinary HTTP response body |
 
-### Chunked không bắt buộc để streaming
+### Chunked is not required for streaming
 
-**Sai:** “Muốn client stream thì response bắt buộc dùng `Transfer-Encoding: chunked`.”
+**Wrong:** "For a client to stream, the response must use `Transfer-Encoding: chunked`."
 
-**Đúng:** nếu server biết chính xác tổng byte count, nó vẫn có thể phát dần bytes trong response có `Content-Length`; client vẫn đọc qua nhiều lần `read()`. H1 chunked là một lựa chọn khi tổng body length chưa biết trước.
+**Right:** if the server knows the exact total byte count, it can still emit bytes incrementally in a `Content-Length` response; the client still reads across multiple `read()` calls. H1 chunked is an option when total body length is unknown upfront.
 
-### Ví dụ chunked wire vs NDJSON lines
+### Chunked wire vs. NDJSON lines example
 
-Giả sử có hai dòng:
+Suppose there are two lines:
 
 ```text
 {"id":1}\n{"id":2}\n
 ```
 
-Server có thể đóng content thành một chunk, hai chunk, hoặc ba chunk tùy HTTP stack. **Chia hai records không có nghĩa phải tạo hai HTTP chunks.**
+The server can pack the content into one chunk, two chunks, or three chunks depending on the HTTP stack. **Having two records does not mean two HTTP chunks must be produced.**
 
-### Trong HTTP/2/3
+### In HTTP/2/3
 
-H2/H3 không dùng H1 chunked. DATA frames và stream end đảm nhiệm framing; streaming application vẫn hoạt động bình thường, và một DATA frame không tương đương một NDJSON line.
+H2/H3 do not use H1 chunked. DATA frames and stream end handle framing; streaming applications still work normally, and one DATA frame does not equal one NDJSON line.
 
-## 13. HTTP/2 và HTTP/3: streaming không phụ thuộc chunked
+## 13. HTTP/2 and HTTP/3: streaming does not depend on chunked
 
-Với HTTP/2, một request/response dùng **stream** riêng và trao đổi HEADERS/DATA frames. Với HTTP/3, HTTP message được gửi trên **QUIC request stream**. Một HTTP response có thể truyền DATA từng phần, sau đó báo stream end hợp lệ.
+In HTTP/2, each request/response uses its own **stream** exchanging HEADERS/DATA frames. In HTTP/3, HTTP messages travel on a **QUIC request stream**. An HTTP response can send DATA incrementally and then signal a valid stream end.
 
 ```mermaid
 sequenceDiagram
@@ -415,32 +415,32 @@ sequenceDiagram
     participant S as HTTP/2 server
     C->>S: HEADERS :method=GET, :path=/v1/orders/export, END_STREAM
     S-->>C: HEADERS :status=200, content-type=application/x-ndjson
-    S-->>C: DATA: bytes phần 1
-    Note over C: Có thể chưa đủ dòng NDJSON
-    S-->>C: DATA: bytes phần 2
-    Note over C: Ghép đủ dòng, xử lý record
-    S-->>C: DATA: bytes cuối + END_STREAM
-    Note over C: HTTP stream kết thúc hợp lệ
+    S-->>C: DATA: bytes part 1
+    Note over C: May not yet have a full NDJSON line
+    S-->>C: DATA: bytes part 2
+    Note over C: Line completed, process record
+    S-->>C: DATA: final bytes + END_STREAM
+    Note over C: HTTP stream ended validly
 ```
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Cách đánh dấu body end thông thường | CL/chunked/close theo quy tắc | Stream end/`END_STREAM` | QUIC stream end hợp lệ |
-| Có `Transfer-Encoding: chunked`? | Có trong trường hợp phù hợp | **Không** | **Không** |
-| Client incremental read? | Có | Có | Có |
-| Hỗ trợ multiplex nhiều requests trên một connection? | Không theo cơ chế H2/H3 | Có | Có |
-| Có `Content-Encoding: gzip/br`? | Có | Có | Có |
-| Có thể nhận nửa dòng NDJSON trong một buffer? | Có | Có | Có |
+| Typical body-end signal | CL/chunked/close per rules | Stream end/`END_STREAM` | Valid QUIC stream end |
+| Has `Transfer-Encoding: chunked`? | Yes when applicable | **No** | **No** |
+| Client incremental reads? | Yes | Yes | Yes |
+| Supports multiplexing requests on one connection? | Not in H2/H3 style | Yes | Yes |
+| Has `Content-Encoding: gzip/br`? | Yes | Yes | Yes |
+| Can receive half an NDJSON line in one buffer? | Yes | Yes | Yes |
 
-**Không nhầm DATA frame với NDJSON line.** H2/H3 stream framing giúp HTTP stack biết byte nào thuộc response; parser ứng dụng vẫn phải ghép bytes theo dấu phân cách nội dung. Một gateway chuyển HTTP/2 sang H1 có thể **reframe** thành chunked, nhưng không được giữ `Transfer-Encoding: chunked` trong message H2/H3.
+**Do not confuse DATA frames with NDJSON lines.** H2/H3 stream framing tells the HTTP stack which bytes belong to the response; the application parser still reassembles bytes by content delimiters. A gateway translating HTTP/2 to H1 can **reframe** to chunked, yet must never keep `Transfer-Encoding: chunked` in H2/H3 messages.
 
-### Head-of-line blocking và ứng dụng
+### Head-of-line blocking and applications
 
-HTTP/2 multiplex streams trên một TCP connection; các luồng có thể còn chịu ảnh hưởng khi TCP mất gói. HTTP/3 dựa trên QUIC và có cơ chế giảm head-of-line blocking giữa các streams ở tầng transport. **Điều này không biến mỗi Data frame thành một record và không làm mất nhu cầu backpressure, giới hạn hay timeout trong parser ứng dụng.**
+HTTP/2 multiplexes streams over a single TCP connection; streams can still experience delays upon TCP packet loss. HTTP/3 uses QUIC, reducing inter-stream head-of-line blocking at the transport layer. **Neither turns a DATA frame into a record nor removes the need for backpressure, limits, or timeouts in application parsers.**
 
-## 14. Java HttpClient: đọc toàn bộ bằng `BodyHandlers.ofString()`
+## 14. Java HttpClient: reading all with `BodyHandlers.ofString()`
 
-Đây là một chương trình Java 11+ độc lập gọi endpoint trả JSON array nhỏ:
+This is a standalone Java 11+ program calling an endpoint that returns a small JSON array:
 
 ```java
 import java.net.URI;
@@ -471,23 +471,23 @@ public class ReadAllJsonDemo {
         }
         System.out.println("Body characters: " + response.body().length());
         System.out.println(response.body());
-        // Parse cả JSON document theo schema bằng JSON library khi cần.
+        // Parse full JSON document per schema using JSON library when needed.
     }
 }
 ```
 
-**Điều cần hiểu:**
+**Things to understand:**
 
-- `send(...)` với `ofString()` trả kết quả sau khi body handler đã xử lý xong body.
-- `response.body().length()` đếm **UTF-16 code units**, không phải HTTP content bytes.
-- `ofString()` không tự parse JSON thành business objects; nó trả một `String`.
-- Với body lớn hoặc vô hạn, handler đọc toàn bộ có thể chiếm quá nhiều RAM hoặc **không hoàn thành**.
+- `send(...)` with `ofString()` returns only after the body handler finishes processing the body.
+- `response.body().length()` counts **UTF-16 code units**, not HTTP content bytes.
+- `ofString()` does not parse JSON into business objects; it returns a `String`.
+- For huge or unbounded bodies, whole-body handlers can exhaust RAM or **never complete**.
 
-Đối với JSON document nhỏ, cách này thường **đơn giản và phù hợp**. Đối với nhiều triệu records, cần cân nhắc stream hoặc paginated API.
+For small JSON documents, this approach is usually **simple and suitable**. For millions of records, consider streaming or a paginated API.
 
-## 15. Java HttpClient: đọc dần bytes qua `ofInputStream()`
+## 15. Java HttpClient: reading bytes incrementally via `ofInputStream()`
 
-Một API download file lớn không cần lưu toàn bộ body trong RAM. Java 11+ có thể chọn `BodyHandlers.ofInputStream()` để lấy luồng response và ghi ra file:
+An API downloading a large file does not need to keep the entire body in RAM. Java 11+ can use `BodyHandlers.ofInputStream()` to read the response stream and write to a file:
 
 ```java
 import java.io.InputStream;
@@ -516,13 +516,13 @@ public class StreamDownloadDemo {
             request, HttpResponse.BodyHandlers.ofInputStream());
         if (response.statusCode() != 200) {
             try (InputStream ignored = response.body()) {
-                // Đóng luồng lỗi để giải phóng resource.
+                // Close error stream to release resources.
             }
             throw new IllegalStateException(
                 "HTTP " + response.statusCode());
         }
 
-        Path output = Path.of("download.part"); // File thực hành tạm.
+        Path output = Path.of("download.part"); // Temporary practice file.
         long received = 0;
         try (InputStream body = response.body();
              OutputStream out = Files.newOutputStream(output)) {
@@ -537,25 +537,25 @@ public class StreamDownloadDemo {
             }
         }
         System.out.println("Received bytes: " + received);
-        // Chỉ đổi tên .part thành file chính sau khi kiểm tra
-        // checksum/length/version theo contract.
+        // Only rename .part to final file after verifying
+        // checksum/length/version per contract.
     }
 }
 ```
 
-### Điểm mạnh và giới hạn
+### Strengths and limitations
 
-- Luồng có **buffer cố định** 8 KiB; body không cần nằm toàn bộ trong RAM.
-- `read(buffer)` có thể trả **ít hơn 8192 byte**; xử lý đúng `count`.
-- `count == -1` là end của luồng đã được HTTP stack trình bày, cần phân biệt kết thúc hợp lệ với exception.
-- Lỗi I/O hoặc vượt giới hạn khiến chương trình **không được coi file đã hoàn tất**. Giữ file `.part` để xử lý/cleanup theo policy.
-- Khi body có content coding được HTTP client tự giải mã, số byte ứng dụng ghi có thể là **decoded**; không tự so nó với `Content-Length` của encoded representation nếu chưa xác định tầng API trả bytes.
+- The stream uses a **fixed buffer** of 8 KiB; the body never has to sit wholly in RAM.
+- `read(buffer)` may return **fewer than 8192 bytes**; handle `count` properly.
+- `count == -1` marks end of the stream exposed by the HTTP stack; distinguish valid completion from exceptions.
+- I/O errors or exceeded limits mean the program **must not treat the file as complete**. Handle `.part` cleanup per policy.
+- If the HTTP client automatically decoded content coding, the written byte count may be **decoded**; never compare it directly against an encoded `Content-Length` without knowing which layer the API delivers.
 
-**Lưu ý production:** sau khi lỗi, phải xóa/quarantine file tạm theo policy, không công bố partial file như bản hoàn chỉnh; giới hạn trên file, timeout, kiểm tra MIME/checksum/ETag và chống path traversal khi lấy tên file từ header. Đoạn demo không tự động xử lý toàn bộ nghiệp vụ đó.
+**Production note:** upon failure, delete or quarantine temporary files per policy rather than publishing partial files as complete; enforce upper bounds, timeouts, MIME/checksum/ETag checks, and path-traversal protection when taking filenames from headers. The demo does not handle all of that automatically.
 
-## 16. Java: đọc NDJSON bằng `BufferedReader.readLine()`
+## 16. Java: reading NDJSON with `BufferedReader.readLine()`
 
-Với stream **UTF-8 NDJSON**, Java có thể kết hợp `ofInputStream()` và `InputStreamReader`:
+For **UTF-8 NDJSON** streams, Java can pair `ofInputStream()` with `InputStreamReader`:
 
 ```java
 import java.io.BufferedReader;
@@ -592,10 +592,10 @@ public class NdjsonLinesDemo {
                 String line;
                 long recordCount = 0;
                 while ((line = reader.readLine()) != null) {
-                    if (line.isEmpty()) continue; // Chỉ khi contract cho phép.
+                    if (line.isEmpty()) continue; // Only if contract allows.
                     recordCount++;
                     System.out.println("Record " + recordCount + ": " + line);
-                    // Parse mỗi line bằng JSON library và validate schema.
+                    // Parse each line with JSON library and validate schema.
                 }
             }
         }
@@ -603,36 +603,36 @@ public class NdjsonLinesDemo {
 }
 ```
 
-### `readLine()` giúp và không giúp điều gì?
+### What does `readLine()` help with and not help with?
 
-**Nó giúp**:
+**It helps with**:
 
-- Ghép ký tự qua các buffers mà `InputStreamReader` giải mã.
-- Đọc một dòng text qua LF, CR hoặc CRLF theo quy tắc `BufferedReader`.
-- Tránh phải tự giữ bytes qua từng lần `read()` trong ví dụ nhỏ.
+- Reassembling characters across buffers decoded by `InputStreamReader`.
+- Reading a text line delimited by LF, CR, or CRLF per `BufferedReader` rules.
+- Avoiding manual byte buffering across `read()` calls in small examples.
 
-**Nó không giúp**:
+**It does not help with**:
 
-- Giới hạn số byte/ký tự của **một dòng cực dài** trước khi tạo String.
-- Phân biệt các kiểu encoding lỗi nghiêm ngặt nếu bạn cần UTF-8 decoder cấu hình `REPORT`.
-- Xác định NDJSON line đó có JSON hợp lệ hoặc schema đúng hay không.
-- Biết stream bị server đóng sớm **nhưng framing close-delimited vẫn hoàn tất**, hoặc thiếu bản ghi nghiệp vụ.
-- Bảo đảm một physical CSV line tương đương một CSV record.
+- Capping bytes/characters of **an extremely long line** before allocating a String.
+- Enforcing strict encoding failure policies if you need a UTF-8 decoder configured with `REPORT`.
+- Verifying whether an NDJSON line is valid JSON or schema-compliant.
+- Knowing whether the stream closed prematurely **yet close-delimited framing completed**, or business records are missing.
+- Guaranteeing one physical CSV line equals one CSV record.
 
-Vì vậy ví dụ này **chỉ phù hợp nguồn dữ liệu tin cậy hoặc payload đã giới hạn**. Với input không tin cậy, cần parser bounded ở mức byte, giới hạn tổng body, timeout và chính sách lỗi.
+Thus this example **fits trusted sources or already-bounded payloads**. For untrusted input, use a byte-level bounded parser, total body caps, timeouts, and error policies.
 
-## 17. Java: parser NDJSON có giới hạn byte và decode UTF-8 nghiêm ngặt
+## 17. Java: byte-bounded NDJSON parser with strict UTF-8 decoding
 
-Đoạn sau là một **mẫu parser streaming tự chứa** dành cho nội dung NDJSON UTF-8, nhận `InputStream` đã được HTTP stack gỡ transfer framing. Nó không tự parse JSON schema; nó phát **mỗi dòng** cho callback.
+The snippet below is a **self-contained streaming parser sample** for UTF-8 NDJSON content, taking an `InputStream` already stripped of transfer framing by the HTTP stack. It does not parse JSON schemas itself; it emits **each line** to a callback.
 
-### Hợp đồng của parser
+### Parser contract
 
-- Byte phân cách là LF `0x0A`; nếu có CR ngay trước LF, bỏ một CR để hỗ trợ CRLF.
-- Bỏ dòng rỗng theo **quy ước minh họa** (có thể đổi thành lỗi).
-- Chấp nhận dòng cuối không LF nếu HTTP stream **kết thúc bình thường** theo tầng bên dưới.
-- Giới hạn tổng content **20 MiB** và độ dài mỗi line **64 KiB**, tính theo bytes.
-- Dùng decoder UTF-8 với hành vi **báo lỗi** khi gặp malformed bytes.
-- Không giả định HTTP chunk/buffer có ý nghĩa bản ghi.
+- Delimiter byte is LF `0x0A`; if CR immediately precedes LF, strip one CR to support CRLF.
+- Skips empty lines by **illustrative convention** (can be changed to error).
+- Accepts a final line without LF if the underlying HTTP stream **ends cleanly**.
+- Caps total content at **20 MiB** and per-line length at **64 KiB**, measured in bytes.
+- Uses a UTF-8 decoder configured to **report** malformed bytes.
+- Never assumes HTTP chunks/buffers carry record meaning.
 
 ```java
 import java.io.ByteArrayOutputStream;
@@ -679,7 +679,7 @@ public class BoundedNdjsonReader {
             }
         }
 
-        // Nếu hợp đồng chấp nhận JSON cuối không kèm LF:
+        // If contract accepts final JSON without trailing LF:
         if (line.size() > 0) {
             String last = decodeLine(line.toByteArray());
             if (!last.isEmpty()) {
@@ -693,7 +693,7 @@ public class BoundedNdjsonReader {
     private static String decodeLine(byte[] raw) throws IOException {
         int len = raw.length;
         if (len > 0 && raw[len - 1] == 0x0D) {
-            len--; // CR trước LF hoặc EOF.
+            len--; // CR before LF or EOF.
         }
         try {
             return StandardCharsets.UTF_8.newDecoder()
@@ -708,7 +708,7 @@ public class BoundedNdjsonReader {
 }
 ```
 
-Sử dụng với Java HttpClient:
+Usage with Java HttpClient:
 
 ```java
 HttpResponse<InputStream> response = client.send(
@@ -718,24 +718,24 @@ try (InputStream body = response.body()) {
         throw new IllegalStateException("HTTP " + response.statusCode());
     }
     long records = BoundedNdjsonReader.readLines(body, line -> {
-        // JSON library: parse và validate đúng một JSON text.
+        // JSON library: parse and validate exactly one JSON text.
         System.out.println(line);
     });
     System.out.println("Records: " + records);
 }
 ```
 
-Đây là **mảnh code sử dụng** với `client`, `request` đã khởi tạo. `Consumer.accept` có thể ném unchecked exception; ứng dụng phải coi lỗi xử lý bản ghi là lỗi của operation và **dừng/đóng luồng đúng cách**. Trong môi trường production, chỉ tăng bộ đếm sau khi record **được xác nhận xử lý thành công** theo thiết kế.
+This is a **usage fragment** assuming `client` and `request` are already initialized. `Consumer.accept` may throw unchecked exceptions; applications must treat record-processing errors as operation failures and **stop/close the stream properly**. In production, increment the counter only after the record is **confirmed successfully processed** per design.
 
-### Vì sao cách này an toàn hơn `readLine()` không giới hạn?
+### Why is this safer than unbounded `readLine()`?
 
-Một dòng dài bất thường bị từ chối khi đạt giới hạn bytes, **trước khi** chương trình phải tạo một String khổng lồ. Parser không decode riêng từng buffer, nên không làm hỏng một ký tự UTF-8 bị chia giữa buffers. Nó phân biệt **dòng logic** với lần nhận byte.
+An abnormally long line is rejected when it hits the byte limit, **before** the program allocates a giant String. The parser does not decode individual buffers separately, so a UTF-8 character split across buffers is never corrupted. It separates **logical lines** from byte read chunks.
 
-**Những giới hạn còn lại:** ví dụ chưa parse JSON, chưa có checksum/end marker, không kiểm tra tổng số records kỳ vọng, không thực hiện resume/retry, không giới hạn thời gian trực tiếp và không giải `Content-Encoding`. Phải tích hợp cùng HTTP client và hợp đồng ứng dụng đầy đủ.
+**Remaining limitations:** the example does not parse JSON, has no checksum/end marker, does not check expected record count, does not resume/retry, does not directly enforce time limits, and does not decode `Content-Encoding`. Integrate with full HTTP client controls and application contracts.
 
-## 18. Java HttpClient `BodyHandlers.ofLines()` và các dạng stream khác
+## 18. Java HttpClient `BodyHandlers.ofLines()` and other stream forms
 
-Java HttpClient có handler chuyên dụng để lấy **stream các dòng text**:
+Java HttpClient provides a dedicated handler for obtaining a **stream of text lines**:
 
 ```java
 HttpResponse<java.util.stream.Stream<String>> response =
@@ -747,28 +747,28 @@ try (java.util.stream.Stream<String> lines = response.body()) {
             "HTTP " + response.statusCode());
     }
     lines.forEach(line -> {
-        // Line-oriented logic; parser JSON/schema nếu NDJSON.
+        // Line-oriented logic; JSON/schema parser if NDJSON.
         System.out.println(line);
     });
 }
 ```
 
-**Đây là mảnh code** dùng biến `client`/`request` đã tạo. Handler dòng có thể tiện cho dữ liệu text, nhưng **không tự biến dòng thành NDJSON object hoặc xử lý backpressure nghiệp vụ thay ứng dụng**. Nếu cần giới hạn byte mỗi dòng trước cấp phát, kiểm soát charset decoder đặc biệt hay truyền binary, nên chọn `ofInputStream()` và parser phù hợp.
+**This is a code fragment** using pre-created `client`/`request` variables. The line handler can be convenient for text data, yet **does not turn lines into NDJSON objects or manage business backpressure for the app**. When you need per-line byte caps before allocation, specialized charset decoder error handling, or binary data, pick `ofInputStream()` with a custom parser.
 
 ### `BodyHandlers.ofPublisher()`
 
-Một phương án khác là nhận body dưới dạng `Flow.Publisher<List<ByteBuffer>>` để tiêu thụ theo cơ chế **Reactive Streams-style demand**. Phương án này phù hợp một số pipeline reactive hoặc integration framework, nhưng phức tạp hơn:
+Another option is receiving the body as `Flow.Publisher<List<ByteBuffer>>` to consume with **Reactive Streams-style demand**. This suits certain reactive pipelines or integration frameworks, though it is more complex:
 
-- Subscriber phải yêu cầu số items và xử lý `onNext/onError/onComplete` đúng hợp đồng.
-- Mỗi `ByteBuffer` **không phải một record**.
-- Cancellation và publisher/subscriber lifecycle phải rõ ràng.
-- Cần giới hạn số records đang xử lý và chiến lược giao cho downstream.
+- Subscribers must request item counts and follow `onNext/onError/onComplete` contract rules.
+- Each `ByteBuffer` is **not a record**.
+- Cancellation and publisher/subscriber lifecycles must be explicit.
+- Requires bounding in-flight records and a downstream delivery strategy.
 
-Không phải ứng dụng nào cũng cần publisher: `ofInputStream()` cùng vòng đọc tuần tự có thể đã đủ để tránh buffer toàn body.
+Not every app needs a publisher: `ofInputStream()` with a sequential read loop is often enough to avoid buffering the whole body.
 
-## 19. Java HttpServer: phát JSON, NDJSON và SSE trên localhost
+## 19. Java HttpServer: serving JSON, NDJSON, and SSE on localhost
 
-Để thực hành, tạo JDK HTTP server lắng nghe **loopback** `127.0.0.1:8100` với bốn routes: `/json` trả JSON array ngắn, `/file` trả bytes giả lập tệp, `/ndjson` stream từng dòng NDJSON, `/events` gửi SSE.
+For practice, create a JDK HTTP server listening on **loopback** `127.0.0.1:8100` with four routes: `/json` returns a short JSON array, `/file` returns simulated file bytes, `/ndjson` streams NDJSON lines, and `/events` sends SSE.
 
 ```java
 import com.sun.net.httpserver.HttpExchange;
@@ -819,7 +819,7 @@ public class StreamingDemoServer {
 
     private static void file(HttpExchange ex) throws IOException {
         if (!allowGet(ex)) return;
-        // Nội dung giả để thử download tăng dần, không phải file thật.
+        // Dummy content to test incremental download, not a real file.
         byte[] bytes = new byte[16 * 1024];
         for (int i = 0; i < bytes.length; i++) {
             bytes[i] = (byte) (i % 251);
@@ -851,10 +851,10 @@ public class StreamingDemoServer {
             ex.getResponseHeaders().set(
                 "Content-Type", "application/x-ndjson; charset=utf-8");
             ex.getResponseHeaders().set("Cache-Control", "no-store");
-            // JDK HttpServer: 0 = chunked H1; chưa biết total length.
+            // JDK HttpServer: 0 = H1 chunked; total length unknown.
             ex.sendResponseHeaders(200, 0);
             try (OutputStream out = ex.getResponseBody()) {
-                // Cắt cố ý giữa UTF-8 bytes của ký tự 'ả'.
+                // Intentionally split inside the UTF-8 bytes of 'ả'.
                 out.write(bytes, 0, split);
                 out.flush();
                 sleepBriefly();
@@ -903,59 +903,59 @@ public class StreamingDemoServer {
 }
 ```
 
-### Ba điểm cần nhìn thấy
+### Three things to notice
 
-1. `/json` có body **JSON document** và CL cố định, thuận tiện `response.json()`.
-2. `/ndjson` gửi content ở hai lần `write()`, **cố tình chia giữa các byte của ký tự `ả`**. Client phải ghép/giải mã UTF-8 đúng, rồi parse **ba dòng NDJSON**.
-3. `/events` gửi **hai SSE events** với một comment heartbeat, **không** phải ba NDJSON records. Browser `EventSource` là lựa chọn phù hợp khi ứng dụng cần SSE.
+1. `/json` has a **JSON document** body and fixed CL, convenient for `response.json()`.
+2. `/ndjson` sends content across two `write()` calls, **deliberately splitting between the bytes of `ả`**. The client must reassemble/decode UTF-8 properly and then parse **three NDJSON lines**.
+3. `/events` sends **two SSE events** with a heartbeat comment, **not** three NDJSON records. Browser `EventSource` is the right choice when the application needs SSE.
 
-**Không được suy từ hai lần `out.write()` rằng HTTP stack sẽ tạo đúng hai HTTP chunks hoặc client sẽ nhận hai lần read tương ứng.** Chunk/frame boundaries, buffering và flush phụ thuộc implementation.
+**Never infer from two `out.write()` calls that the HTTP stack will emit exact two HTTP chunks or the client will see two corresponding reads.** Chunk/frame boundaries, buffering, and flushing depend on implementation.
 
-### Giới hạn của server thử nghiệm
+### Limitations of the test server
 
-Server dùng nội dung giả và chỉ lắng nghe loopback, không có TLS, xác thực, concurrency strategy, quotas hoặc shutdown mềm. `Thread.sleep()` chỉ minh họa khoảng cách thời gian; không nên khóa thread server dài hạn trong hệ thống nhiều client. Với SSE production, thường cần stream sống lâu, keep-alive, reconnect, authorization và connection limits.
+The server uses dummy data and binds only to loopback, lacking TLS, authentication, concurrency strategy, quotas, or graceful shutdown. `Thread.sleep()` merely illustrates a time gap; never block server threads long-term in multi-client systems. Production SSE usually requires long-lived streams, keep-alives, reconnects, authorization, and connection limits.
 
-## 20. Chạy thử Java server và quan sát bằng curl
+## 20. Running the Java server and observing with curl
 
-Lưu thành `StreamingDemoServer.java` trong môi trường học riêng:
+Save as `StreamingDemoServer.java` in your separate learning environment:
 
 ```bash
 javac --add-modules jdk.httpserver StreamingDemoServer.java
 java --add-modules jdk.httpserver StreamingDemoServer
 ```
 
-Ở terminal khác:
+In another terminal:
 
 ```bash
-# Một JSON document toàn bộ:
+# Single complete JSON document:
 curl --http1.1 -i http://127.0.0.1:8100/json
 
-# NDJSON: -N / --no-buffer giúp curl không buffer output stdout:
+# NDJSON: -N / --no-buffer prevents curl from buffering stdout:
 curl --http1.1 -N -i http://127.0.0.1:8100/ndjson
 
-# SSE: nhận các dòng event và heartbeat:
+# SSE: receive event lines and heartbeat:
 curl --http1.1 -N -i http://127.0.0.1:8100/events
 
-# Quan sát headers và connection:
+# Inspect headers and connection:
 curl --http1.1 -v -N http://127.0.0.1:8100/ndjson
 ```
 
-PowerShell 5.1 có thể dùng `curl` làm alias của `Invoke-WebRequest`. Để dùng đúng curl đã cài:
+PowerShell 5.1 may alias `curl` to `Invoke-WebRequest`. To run the installed curl binary:
 
 ```powershell
 curl.exe --http1.1 -N -i http://127.0.0.1:8100/ndjson
 curl.exe --http1.1 -N -i http://127.0.0.1:8100/events
 ```
 
-**`curl -N` không buộc server, proxy hoặc mạng phải flush mỗi record ngay lập tức.** Nó chủ yếu tắt buffering của **curl output**. Với ứng dụng thực, cần kiểm tra cả server flush, content coding, reverse proxy buffering và network.
+**`curl -N` does not force the server, proxy, or network to flush each record immediately.** It mainly disables **curl's own output** buffering. In real apps, inspect server flushing, content coding, reverse proxy buffering, and network behavior.
 
-### Vì sao không so số dòng với số chunks?
+### Why not compare line counts with chunk counts?
 
-`curl` thường đã gỡ H1 chunked khi hiển thị content. Nếu dùng `--raw` để nhìn chunk framing trong môi trường test, hãy hiểu đó là **byte HTTP transfer coding**, không phải JSON/NDJSON đã parse. Tránh in raw binary/gzip lên terminal và không đưa credential vào trace `-v` công khai.
+`curl` usually removes H1 chunking before displaying content. If you use `--raw` to see chunk framing in a test environment, remember those are **HTTP transfer coding bytes**, not parsed JSON/NDJSON. Avoid printing raw binary/gzip to the terminal and never include credentials in public `-v` traces.
 
-## 21. Browser Fetch: xử lý NDJSON theo dòng qua `ReadableStream`
+## 21. Browser Fetch: processing NDJSON line by line via `ReadableStream`
 
-Trong browser hiện đại, `fetch()` cho phép đọc response body từ `response.body.getReader()`. Ví dụ dưới **ghép dần UTF-8 text** và chỉ parse khi đủ một dòng NDJSON:
+In modern browsers, `fetch()` allows reading the response body from `response.body.getReader()`. The example below **incrementally decodes UTF-8 text** and parses only when a full NDJSON line arrives:
 
 ```javascript
 async function consumeNdjson(url, onRecord, signal) {
@@ -984,9 +984,9 @@ async function consumeNdjson(url, onRecord, signal) {
     if (line.length > MAX_PENDING_CHARS) {
       throw new Error("NDJSON line too long");
     }
-    if (line === "") return; // Chỉ nếu contract cho phép dòng rỗng.
+    if (line === "") return; // Only if contract allows empty lines.
     const record = JSON.parse(line);
-    await onRecord(record);  // Chờ downstream xử lý: backpressure.
+    await onRecord(record);  // Wait for downstream processing: backpressure.
     records++;
   }
 
@@ -999,7 +999,7 @@ async function consumeNdjson(url, onRecord, signal) {
         throw new Error("Stream too large");
       }
 
-      // Giữ decoder state nếu UTF-8 code point bị chia giữa buffers.
+      // Preserve decoder state if UTF-8 code point is split across buffers.
       pending += decoder.decode(value, { stream: true });
       let newline;
       while ((newline = pending.indexOf("\n")) !== -1) {
@@ -1014,14 +1014,14 @@ async function consumeNdjson(url, onRecord, signal) {
 
     pending += decoder.decode(); // Flush UTF-8 decoder.
     if (pending !== "") {
-      await emit(pending); // Hợp đồng ví dụ chấp nhận EOF không LF.
+      await emit(pending); // Example contract accepts EOF without LF.
     }
     return records;
   } catch (error) {
     try {
       await reader.cancel(error);
     } catch {
-      // Giữ lỗi gốc của stream/parse.
+      // Preserve original stream/parse error.
     }
     throw error;
   } finally {
@@ -1029,40 +1029,40 @@ async function consumeNdjson(url, onRecord, signal) {
   }
 }
 
-// Ví dụ gọi trong một event handler/async context:
+// Example call inside an event handler / async context:
 const controller = new AbortController();
 consumeNdjson("/ndjson", async record => {
   console.log("Record:", record.id);
 }, controller.signal).catch(console.error);
 
-// Khi người dùng hủy, gọi controller.abort() trong event handler.
+// When user cancels, call controller.abort() in an event handler.
 ```
 
-### Đúng ở những điểm nào?
+### What does this get right?
 
-1. **Không parse mỗi `Uint8Array` như JSON**: giữ `pending` giữa các lần đọc.
-2. **Không decode mỗi buffer độc lập**: `TextDecoder(..., {stream:true})` giữ bytes UTF-8 chưa đầy đủ.
-3. **Không mất dòng trong cùng buffer**: vòng `while` xử lý mọi LF đã nhận.
-4. **Hỗ trợ CRLF**: bỏ một CR cuối dòng khi có.
-5. **Có giới hạn**: tổng bytes và chiều dài dòng, không để một record cực lớn tăng RAM vô hạn.
-6. **Có backpressure mức ứng dụng**: `await onRecord(record)` làm parser chờ downstream trước khi gọi `reader.read()` tiếp.
-7. **Có hủy/cleanup**: `AbortController`, `reader.cancel()` khi lỗi và `releaseLock()`.
+1. **Does not parse each `Uint8Array` as JSON**: keeps `pending` across reads.
+2. **Does not decode each buffer independently**: `TextDecoder(..., {stream:true})` retains incomplete UTF-8 bytes.
+3. **Does not drop lines in the same buffer**: the `while` loop processes every LF received.
+4. **Supports CRLF**: trims one trailing CR when present.
+5. **Enforces limits**: total bytes and line length, preventing an oversized record from growing RAM indefinitely.
+6. **Applies application-level backpressure**: `await onRecord(record)` makes the parser wait for downstream before calling `reader.read()` again.
+7. **Handles cancellation/cleanup**: `AbortController`, `reader.cancel()` on error, and `releaseLock()`.
 
-### Giới hạn phải hiểu rõ
+### Limitations to understand clearly
 
-- `MAX_TOTAL_BYTES` đếm bytes mà **Fetch stream trả cho JavaScript**; browser có thể đã tự giải `Content-Encoding`. Nó **không nhất thiết là bytes gzip/br trên mạng**.
-- `MAX_PENDING_CHARS` giới hạn **UTF-16 code units**, không phải UTF-8 bytes. Muốn policy dựa trên byte length từng line chính xác, triển khai bounded byte parser hoặc dùng `TextEncoder` với giới hạn phù hợp.
-- Parser chỉ xử lý cú pháp JSON cho mỗi dòng; production cần **validate schema, business status, tổng records, retry/cancel policy**.
-- Nếu callback `onRecord` có side effect không idempotent, cần thiết kế duplicate handling; `await` không tự bảo đảm “exactly once”.
-- Một response `200` có thể kết thúc sớm theo close-delimited H1 mà tầng HTTP không biết thiếu records; cần kiểm chứng mức nghiệp vụ độc lập.
+- `MAX_TOTAL_BYTES` counts bytes **delivered by the Fetch stream to JavaScript**; the browser may already have decoded `Content-Encoding`. It does **not necessarily equal gzip/br bytes on the network**.
+- `MAX_PENDING_CHARS` caps **UTF-16 code units**, not UTF-8 bytes. For exact byte-length per-line policies, implement a bounded byte parser or use `TextEncoder` with appropriate limits.
+- The parser only validates JSON syntax per line; production needs **schema validation, business status, total record checks, and retry/cancel policies**.
+- If callback `onRecord` has non-idempotent side effects, design duplicate handling; `await` does not guarantee "exactly once."
+- A `200` response may end early under H1 close-delimited where the HTTP layer cannot detect missing records; verify independently at the business layer.
 
-### Cảnh báo về `AbortController`
+### Warning on `AbortController`
 
-Khi hủy, các thao tác đọc có thể reject bằng lỗi abort; đó là một trạng thái hủy **có chủ đích**, không tự động là HTTP `500`. Nếu user đã hủy, tránh tiếp tục lưu/tích lũy records như thể stream hoàn chỉnh.
+Upon cancellation, reads may reject with an abort error; that is an **intentional cancellation** state, not automatically HTTP `500`. If the user canceled, avoid persisting or accumulating records as if the stream were complete.
 
-## 22. Browser SSE: dùng `EventSource` thay vì split từng newline
+## 22. Browser SSE: use `EventSource` instead of splitting newlines manually
 
-Nếu API thực sự dùng SSE, browser có parser thích hợp:
+If the API actually uses SSE, the browser has an appropriate built-in parser:
 
 ```javascript
 const source = new EventSource("/events");
@@ -1076,64 +1076,64 @@ source.onerror = () => {
   console.warn("SSE disconnected; browser may reconnect");
 };
 
-// Khi rời trang hoặc không cần theo dõi nữa:
+// When leaving the page or no longer tracking:
 // source.close();
 ```
 
-### SSE khác NDJSON thế nào?
+### How does SSE differ from NDJSON?
 
-| Tiêu chí | NDJSON | SSE |
+| Criterion | NDJSON | SSE |
 |---|---|---|
-| Media type thường dùng | `application/x-ndjson` | `text/event-stream` |
-| Đơn vị record/event | Một JSON text / dòng | Một nhóm fields kết thúc bằng dòng trống |
-| Dữ liệu một event nhiều dòng? | JSON literal newline phải escape | Có thể có nhiều dòng `data:` |
-| Browser API sẵn có | Có thể dùng `fetch()` và parser NDJSON | `EventSource` |
-| Reconnect tự động | Ứng dụng tự thiết kế | EventSource có cơ chế reconnect |
-| Resume token | Contract riêng (cursor/ID) | Có trường `id` và `Last-Event-ID` theo quy tắc SSE |
-| Kết thúc response | HTTP end theo framing | HTTP end có thể kích hoạt reconnect tùy client |
+| Common media type | `application/x-ndjson` | `text/event-stream` |
+| Record/event unit | One JSON text / line | A group of fields ending with a blank line |
+| Multi-line data in one event? | Literal JSON newlines must be escaped | Can have multiple `data:` lines |
+| Built-in browser API | Can use `fetch()` with NDJSON parser | `EventSource` |
+| Automatic reconnect | Application designs itself | EventSource has built-in reconnect |
+| Resume token | Custom contract (cursor/ID) | Has `id` field and `Last-Event-ID` per SSE rules |
+| Response termination | HTTP end per framing | HTTP end may trigger reconnect depending on client |
 
-**SSE vẫn là HTTP response content**, không phải WebSocket. Phần data là text; một SSE event có thể chứa JSON string để handler parse. EventSource thường dùng GET; việc gửi custom authorization headers không tiện như `fetch` và cần thiết kế authentication/CORS phù hợp.
+**SSE is still HTTP response content**, not WebSocket. Its data is text; an SSE event can hold a JSON string for the handler to parse. EventSource typically uses GET; sending custom authorization headers is less convenient than `fetch` and requires suitable authentication/CORS design.
 
-### Demo server kết thúc sau hai events
+### Demo server closes after two events
 
-Ví dụ JDK server mục 19 cố tình đóng `/events` sau hai events. **EventSource có thể tự reconnect** nếu trang còn lắng nghe; điều đó là hành vi của SSE client, không phải server gửi mãi. Với demo, hãy gọi `source.close()` sau khi đã quan sát đủ dữ liệu để tránh lặp requests.
+The JDK server example in section 19 intentionally closes `/events` after two events. **EventSource may automatically reconnect** if the page keeps listening; that is SSE client behavior, not the server sending forever. In the demo, call `source.close()` once you have observed enough data to prevent repeated requests.
 
-## 23. Backpressure: khi downstream chậm hơn upstream
+## 23. Backpressure: when downstream is slower than upstream
 
-Một stream không giúp tiết kiệm RAM nếu ứng dụng vẫn nhận và tích lũy dữ liệu vô hạn. **Backpressure** là cơ chế khiến phía upstream **chậm lại** hoặc dừng đưa thêm dữ liệu khi downstream chưa theo kịp.
+A stream does not save RAM if the application keeps receiving and queuing data endlessly. **Backpressure** is the mechanism that causes upstream to **slow down** or pause sending more data when downstream cannot keep up.
 
 ```mermaid
 flowchart LR
-    A["HTTP server phát records"] --> B["Network / HTTP stack"]
-    B --> C["Client parser NDJSON"]
+    A["HTTP server emits records"] --> B["Network / HTTP stack"]
+    B --> C["Client NDJSON parser"]
     C --> D["Validate record"]
     D --> E["Database / UI"]
-    E -. "Chậm / queue đầy" .-> D
-    D -. "Chờ trước record tiếp" .-> C
-    C -. "Giảm demand/read rate" .-> B
+    E -. "Slow / queue full" .-> D
+    D -. "Wait before next record" .-> C
+    C -. "Reduce demand/read rate" .-> B
 ```
 
-### Ví dụ
+### Example
 
-Server phát 10.000 records/giây, database chỉ ghi được 1.000 records/giây. Nếu parser nhận mọi record rồi đưa ngay vào **unbounded queue**, queue tăng khoảng 9.000 records/giây, cuối cùng có thể làm cạn RAM.
+The server emits 10,000 records/second, while the database can only write 1,000 records/second. If the parser reads every record and pushes it into an **unbounded queue**, the queue grows by ~9,000 records/second and can eventually exhaust RAM.
 
-Các chiến lược:
+Strategies:
 
-- **Synchronous/await downstream**: xử lý và xác nhận record trước khi đọc record tiếp theo.
-- **Bounded queue**: giới hạn số record đang đợi; block/throttle khi đầy.
-- **Reactive demand**: subscriber yêu cầu thêm items theo khả năng xử lý.
-- **Batch có giới hạn**: ghi 100–500 records/batch tùy benchmark, không tích toàn bộ báo cáo.
-- **Rate limit và circuit breaker** ở nguồn hoặc gateway khi hệ thống downstream quá tải.
+- **Synchronous/await downstream**: process and acknowledge each record before reading the next.
+- **Bounded queue**: cap queued records; block/throttle when full.
+- **Reactive demand**: subscriber requests more items per processing capacity.
+- **Bounded batches**: write 100–500 records/batch per benchmarks, rather than accumulating the entire report.
+- **Rate limits and circuit breakers** at the source or gateway when downstream overloads.
 
-**Lưu ý:** `await onRecord(...)` là backpressure **ở mức ứng dụng JS**; việc nó tác động tới TCP receive window, H2/H3 flow control hoặc upstream server còn phụ thuộc browser, HTTP stack và buffering ở các hop. Không được hứa mỗi record khiến server lập tức chờ đúng một record.
+**Note:** `await onRecord(...)` provides backpressure **at the JS application layer**; whether it propagates to TCP receive windows, H2/H3 flow control, or the upstream server still depends on browser, HTTP stack, and hop buffering. Never promise that one record makes the server immediately wait for exact one record.
 
-### Không dùng `flush()` như “bảo đảm giao hàng”
+### Do not treat `flush()` as a "delivery guarantee"
 
-Server gọi `OutputStream.flush()` có thể đẩy dữ liệu khỏi buffer đang quản lý, nhưng **không bảo đảm** client đã nhận, parse hoặc commit record. Ghi nhận hoàn tất nghiệp vụ cần ACK/cursor/transaction theo hợp đồng nếu có.
+A server calling `OutputStream.flush()` may push data out of its managed buffer, yet **does not guarantee** the client received, parsed, or committed the record. Recording business completion requires ACKs/cursors/transactions per contract if needed.
 
-## 24. Streaming và nén gzip/br: nội dung đến nhanh hay chậm?
+## 24. Streaming and gzip/br compression: does content arrive faster or slower?
 
-Một response có thể vừa dùng content compression vừa stream:
+A response can use both content compression and streaming:
 
 ```http
 HTTP/1.1 200 OK
@@ -1141,38 +1141,38 @@ Content-Type: application/x-ndjson
 Content-Encoding: gzip
 Transfer-Encoding: chunked
 
-[các HTTP chunks chứa bytes của gzip stream]
+[HTTP chunks containing gzip stream bytes]
 ```
 
-Đây là **sơ đồ**, không phải raw chunked message. Thứ tự xử lý bên nhận:
+This is a **diagram**, not a raw chunked message. Receiver processing order:
 
 ```mermaid
 flowchart LR
     A["H1 chunked gzip bytes"] --> B["HTTP dechunk"]
     B --> C["Gzip content decoder"]
-    C --> D["UTF-8 decoder có state"]
+    C --> D["Stateful UTF-8 decoder"]
     D --> E["Line splitter"]
     E --> F["NDJSON JSON/schema parser"]
 ```
 
-Nén có thể giảm bandwidth nhưng **tăng buffering và thời gian tới record đầu tiên**:
+Compression can reduce bandwidth yet **increase buffering and time to first record**:
 
-- Compressor có thể giữ bytes để nén hiệu quả.
-- Decompressor có thể cần thêm encoded bytes mới tạo được một phần text.
-- Proxy/CDN có thể buffer để chuyển coding hoặc tính Content-Length.
-- Một HTTP chunk có thể chứa **mảnh gzip stream** không giải nén độc lập.
+- The compressor may hold bytes to compress efficiently.
+- The decompressor may need additional encoded bytes before producing text output.
+- Proxies/CDNs may buffer to switch codings or compute Content-Length.
+- An HTTP chunk can contain a **fragment of a gzip stream** that cannot decompress on its own.
 
-Với SSE hoặc NDJSON real-time, cần benchmark **time to first record**, không chỉ tổng encoded bytes. Đôi khi tắt compression hoặc chọn flush policy/quality thấp hơn phù hợp hơn.
+For real-time SSE or NDJSON, benchmark **time to first record**, not just total encoded bytes. Sometimes disabling compression or choosing a lower quality / aggressive flush policy works better.
 
-### An toàn giải nén
+### Decompression safety
 
-Đặt giới hạn **compressed bytes, decoded bytes, tỉ lệ giãn nở, thời gian CPU và memory**. Một body gzip nhỏ có thể giải ra hàng GB, và một line NDJSON rất dài sau giải nén vẫn cần giới hạn riêng.
+Cap **compressed bytes, decoded bytes, expansion ratio, CPU time, and memory**. A small gzip body can expand to GBs, and a very long NDJSON line after decompression still requires its own limit.
 
-## 25. Cache, ETag và content negotiation khi stream
+## 25. Caching, ETag, and content negotiation when streaming
 
-Streaming không vô hiệu hóa ngữ nghĩa HTTP cache, nhưng **response sống lâu hoặc cá nhân hóa** thường cần chính sách rõ ràng.
+Streaming does not disable HTTP caching semantics, though **long-lived or personalized responses** usually need explicit policies.
 
-### Báo cáo riêng tư
+### Private report
 
 ```http
 HTTP/1.1 200 OK
@@ -1180,78 +1180,78 @@ Content-Type: application/x-ndjson; charset=utf-8
 Cache-Control: no-store
 Transfer-Encoding: chunked
 
-[dữ liệu riêng tư, chia dòng theo contract]
+[private data, line-delimited per contract]
 ```
 
-Chỉ là ví dụ sơ đồ. `Cache-Control: no-store` yêu cầu cache không lưu theo semantics HTTP. Nếu nội dung chỉ phục vụ một người dùng, còn cần **authentication và authorization**; no-store không thay phân quyền.
+Illustrative diagram only. `Cache-Control: no-store` instructs caches not to store per HTTP semantics. If content is for a single user, **authentication and authorization** are still needed; no-store does not replace access control.
 
-### Representation có thể cache
+### Cacheable representations
 
-Một tài nguyên tĩnh hoặc snapshot báo cáo có thể sử dụng `ETag`, `Last-Modified`, `Cache-Control` và validators thích hợp. Cache phải biết **đã nhận response hoàn chỉnh** theo framing/truncation rules, không lưu một stream bị đứt thành tài nguyên hoàn tất.
+A static resource or report snapshot can use `ETag`, `Last-Modified`, `Cache-Control`, and appropriate validators. Caches must verify **the complete response was received** per framing/truncation rules, never storing a broken stream as a complete resource.
 
 ### Content negotiation
 
-`Accept: application/json` hoặc `Accept: application/x-ndjson` có thể khiến server chọn **format khác nhau** cho cùng URI nếu API hỗ trợ. Khi selection phụ thuộc `Accept`, cache cần xem `Vary: Accept` theo quy tắc. `Accept-Encoding: gzip, br` lại chọn **content coding**, không quyết định bản ghi NDJSON hay JSON array.
+`Accept: application/json` or `Accept: application/x-ndjson` can cause the server to select **different formats** for the same URI if supported by the API. When selection depends on `Accept`, caches must respect `Vary: Accept` per rules. `Accept-Encoding: gzip, br` negotiates **content coding**, not NDJSON records vs. JSON arrays.
 
-| Field | Mục đích | Không có nghĩa |
+| Field | Purpose | Does not mean |
 |---|---|---|
-| `Content-Type` | Media type: JSON/NDJSON/SSE/... | Số dòng sẽ đến |
-| `Accept` | Client muốn media type nào | Client muốn gzip/chunked |
-| `Content-Encoding` | gzip/br đã áp dụng lên representation | Một gzip block bằng một record |
-| `Accept-Encoding` | Content codings client chấp nhận | Tự động gửi request body nén |
-| `Transfer-Encoding` | Framing H1, ví dụ chunked | Media type là NDJSON |
-| `ETag` | Validator representation | Bảo đảm record đã commit |
-| `Cache-Control` | Chính sách caching | Điều khiển line boundary |
+| `Content-Type` | Media type: JSON/NDJSON/SSE/... | How many lines will arrive |
+| `Accept` | Which media type client wants | Client wants gzip/chunked |
+| `Content-Encoding` | gzip/br applied to representation | One gzip block equals one record |
+| `Accept-Encoding` | Content codings client accepts | Automatically sending compressed request body |
+| `Transfer-Encoding` | H1 framing, e.g., chunked | Media type is NDJSON |
+| `ETag` | Representation validator | Guarantees records committed |
+| `Cache-Control` | Caching policy | Controls line boundaries |
 
-## 26. Redirect, HEAD, 204, 304: không phải request nào cũng có stream để đọc
+## 26. Redirects, HEAD, 204, 304: not every request has a stream to read
 
-**Phải đọc method và status trước khi bắt đầu parser dòng.**
+**Read method and status before starting a line parser.**
 
-| Tình huống | Body content | Cách xử lý |
+| Case | Body content | Handling |
 |---|---|---|
-| `GET 200` với NDJSON | Có thể có | Bắt đầu NDJSON parser sau kiểm tra media type |
-| `HEAD 200` | **Không có** | Đọc headers; không chờ NDJSON lines |
-| `204 No Content` | **Không có** | Thành công nhưng không parse body |
-| `205 Reset Content` | Không tạo content | Zero-length theo quy tắc |
-| `304 Not Modified` | **Không có** | Dùng cached representation khi hợp lệ |
-| `1xx Informational` | **Không có** | Response tạm, còn final response |
-| `2xx CONNECT` truyền thống H1 | Không có HTTP response body thông thường | Byte tiếp theo là tunnel |
-| `307 Temporary Redirect` | Có thể có body giải thích | Nếu theo redirect, tạo request mới theo semantics |
-| `401/403/429/500` | Tùy method/status, thường có thể có error body | Không đưa JSON error vào NDJSON stream như record bình thường |
+| `GET 200` with NDJSON | May exist | Start NDJSON parser after checking media type |
+| `HEAD 200` | **None** | Read headers; do not wait for NDJSON lines |
+| `204 No Content` | **None** | Success yet do not parse body |
+| `205 Reset Content` | Generates no content | Zero-length per rules |
+| `304 Not Modified` | **None** | Use cached representation when valid |
+| `1xx Informational` | **None** | Provisional response; final response follows |
+| Traditional H1 `2xx CONNECT` | No ordinary HTTP response body | Subsequent bytes are tunnel |
+| `307 Temporary Redirect` | May have explanatory body | If following redirect, create new request per semantics |
+| `401/403/429/500` | Depends on method/status; often has error body | Never feed JSON error into NDJSON stream as a normal record |
 
-**Một redirect là một response riêng.** Client tự theo redirect có thể chỉ expose final response; với streaming có credential hoặc body request không thể gửi lại, cần xét chính sách redirect và origin. `307/308` giữ method/body theo semantics; `303` thường dẫn tới GET cho resource khác. `304` **không phải redirect**.
+**A redirect is a separate response.** A client auto-following redirects may only expose the final response; with streaming carrying credentials or non-replayable request bodies, check redirect and origin policies. `307/308` preserve method/body per semantics; `303` typically leads to GET for another resource. `304` is **not a redirect**.
 
-### HEAD metadata không phải 1 dòng NDJSON
+### HEAD metadata is not 1 NDJSON line
 
-Response HEAD có thể gửi `Content-Length` mô tả hypothetical GET. **Không được đọc số bytes ấy như body HEAD**. Với `304`, CL nếu có cũng mô tả hypothetical `200` content length, không phải body `304`.
+A HEAD response can send `Content-Length` describing a hypothetical GET. **Never read that many bytes as a HEAD body**. On `304`, CL if present also describes a hypothetical `200` content length, not a `304` body.
 
-### Kiểm tra media type trước khi stream
+### Check media type before streaming
 
-Đừng tự đoán từ URL `/export` rằng body chắc chắn NDJSON. Nếu server trả `text/html` error page hoặc `application/problem+json` mô tả lỗi, line parser NDJSON phải từ chối hoặc xử lý theo error contract khác.
+Never assume from URL `/export` that the body is definitely NDJSON. If the server returns a `text/html` error page or `application/problem+json` error payload, the NDJSON line parser must refuse it or route to a different error contract.
 
-## 27. Truncated stream, partial results và kiểm chứng kết thúc nghiệp vụ
+## 27. Truncated streams, partial results, and verifying business completion
 
-Giả sử server định gửi **1.000 records**. Client đã xử lý 600 dòng rồi kết nối lỗi.
+Suppose the server intends to send **1,000 records**. The client processed 600 lines and then the connection fails.
 
-| Framing / tình huống | HTTP layer biết gì? | Ứng dụng biết gì? |
+| Framing / scenario | What does the HTTP layer know? | What does the application know? |
 |---|---|---|
-| CL=100.000, EOF sau 60.000 bytes | **Incomplete body** | Có 600 records, **chưa hoàn tất** |
-| H1 chunked, mất kết nối trước last chunk | **Incomplete message** | Các records đã nhận chỉ là một phần |
-| HTTP/2 reset stream trước END_STREAM | **Stream error** | Không xác nhận stream hoàn tất |
-| Close-delimited H1, server đóng sau record 600 | Có thể kết thúc theo framing | **Không biết thiếu 400 records** nếu không có hợp đồng bổ sung |
-| NDJSON hoàn tất HTTP nhưng JSON dòng cuối sai | HTTP có thể đã hoàn tất | Content/record parser báo lỗi |
+| CL=100,000, EOF after 60,000 bytes | **Incomplete body** | Has 600 records, **incomplete** |
+| H1 chunked, disconnect before last chunk | **Incomplete message** | Received records are only partial |
+| HTTP/2 stream reset before END_STREAM | **Stream error** | Stream completion not confirmed |
+| H1 close-delimited, server closes after record 600 | May finish per framing | **Does not know 400 records are missing** without extra contract |
+| NDJSON HTTP-complete yet last JSON line invalid | HTTP may have completed | Content/record parser reports error |
 
-### Vấn đề side effect
+### Side-effect concerns
 
-Nếu mỗi dòng được dùng để **tạo/ghi đơn hàng** trong database ngay khi đến, xử lý 600 dòng rồi lỗi sẽ để lại **partial state**. Cần thiết kế giao dịch hoặc tiến trình nhập:
+If each line immediately **creates/writes an order** in the database upon arrival, failing after 600 lines leaves **partial state**. Design the import/transaction flow accordingly:
 
-- **Staging**: ghi vào bảng tạm/transactional batch rồi chỉ công bố khi stream hoàn tất và kiểm chứng đủ.
-- **Idempotent upsert**: record có ID duy nhất, retry có thể lặp mà không tạo bản ghi trùng.
-- **Cursor/checkpoint**: ghi nhận vị trí đã commit để resume từ điểm hợp lệ.
-- **End marker**: sender gửi một record tổng kết với count/checksum/version và client xác minh.
-- **Compensation**: nếu không thể dùng transaction dài, có quy trình rollback/đánh dấu import incomplete.
+- **Staging**: write to a staging table/transactional batch and publish only after stream completion and full checks pass.
+- **Idempotent upsert**: records carry unique IDs so retries can repeat without creating duplicates.
+- **Cursor/checkpoint**: record committed position to resume from a valid point.
+- **End marker**: sender emits a summary record with count/checksum/version and client verifies it.
+- **Compensation**: if a long transaction is impractical, provide rollback or mark import incomplete.
 
-Ví dụ contract NDJSON có footer:
+NDJSON contract example with a footer:
 
 ```text
 {"type":"record","id":"O-501","status":"paid"}
@@ -1259,369 +1259,369 @@ Ví dụ contract NDJSON có footer:
 {"type":"end","count":2}
 ```
 
-Ở đây end marker **là giao ước ứng dụng**, không phải last chunk của HTTP. Nếu stream kết thúc thiếu `{"type":"end","count":2}`, client có thể nhận ra **business protocol chưa hoàn tất** dù HTTP close-delimited chỉ nhìn thấy EOF.
+Here the end marker is **an application convention**, not the HTTP last chunk. If the stream ends missing `{"type":"end","count":2}`, the client can recognize the **business protocol is incomplete** even if HTTP close-delimited only saw EOF.
 
-**Ghi nhớ:** end marker cũng cần kiểm tra số records/checksum/version phù hợp, không chỉ “nhìn thấy dòng có type=end” là mặc định dữ liệu không bị sửa đổi.
+**Remember:** end markers must also verify record count/checksum/version as appropriate, not merely accept "saw a line with type=end" as proof data is untampered.
 
-## 28. Retry, duplicate records và exactly-once
+## 28. Retries, duplicate records, and exactly-once
 
-Streaming không tự cung cấp bảo đảm “exactly once”. Khi mạng ngắt:
+Streaming does not inherently provide "exactly once" guarantees. When the network drops:
 
-1. Client không biết records cuối đã được server phát nhưng chưa nhận hay chưa.
-2. Một số records có thể đã được ứng dụng xử lý nhưng ACK/checkpoint chưa ghi.
-3. Nếu kết nối mới bắt đầu stream lại từ đầu, client có thể nhận **duplicate records**.
-4. Nếu request là POST có side effect, timeout không chứng minh server chưa commit.
+1. The client does not know whether final records were emitted by the server yet unreceived.
+2. Some records may have been processed by the app before the ACK/checkpoint persisted.
+3. If a new connection restarts the stream from the beginning, the client may receive **duplicate records**.
+4. If the request is a side-effecting POST, a timeout does not prove the server did not commit.
 
-### Các chiến lược theo contract
+### Strategies per contract
 
-| Chiến lược | Khi phù hợp | Rủi ro cần quản lý |
+| Strategy | When suitable | Risks to manage |
 |---|---|---|
-| Restart GET từ đầu | Stream nhỏ/idempotent đọc dữ liệu | Có thể xử lý records trùng |
-| Cursor-based resume | API cung cấp snapshot/cursor ổn định | Cursor hết hạn, dữ liệu thay đổi |
-| Sequence number/record ID | NDJSON/SSE event có ID | Cần dedup và persist checkpoint |
-| Conditional request với ETag | Snapshot tài nguyên cần phiên bản nhất quán | Validator đổi giữa lần tải |
-| Idempotency key | POST/ghi dữ liệu khi server hỗ trợ | TTL/scope/hợp đồng idempotency |
-| Transaction/staging | Import cần toàn bộ hoặc không gì | Chi phí transaction, rollback và tài nguyên |
+| Restart GET from beginning | Small/idempotent data reads | May re-process duplicate records |
+| Cursor-based resume | API provides stable snapshot/cursor | Cursor expiration, underlying data mutation |
+| Sequence number/record ID | NDJSON/SSE events carry IDs | Needs deduplication and persisted checkpoints |
+| Conditional request with ETag | Resource snapshot requires consistent version | Validator changes between fetches |
+| Idempotency key | POST/write when server supports it | TTL/scope/idempotency contract |
+| Transaction/staging | Import requires all-or-nothing | Transaction duration/locks and resources |
 
-**Không tự suy rằng đã đọc 600 dòng thì retry nên gửi `Range: bytes=600-...`.** `Range` dùng **byte offsets của selected representation**, không phải số dòng. Byte offset còn bị ảnh hưởng bởi UTF-8, content coding gzip/br, metadata NDJSON và thay đổi tài nguyên.
+**Never assume that having read 600 lines means retrying with `Range: bytes=600-...`.** `Range` uses **byte offsets of the selected representation**, not line counts. Byte offsets are also affected by UTF-8, gzip/br content coding, NDJSON formatting, and resource updates.
 
-## 29. Range requests và pagination khác continuous streaming
+## 29. Range requests and pagination vs. continuous streaming
 
-Ba kiểu đọc dữ liệu lớn có mục đích khác nhau:
+Three ways to read large datasets serve different goals:
 
-| Kiểu | Client yêu cầu | Cách chia | Phù hợp |
+| Style | Client requests | How it splits | Best for |
 |---|---|---|---|
-| **HTTP streaming** | Một response được giữ mở để gửi content tăng dần | HTTP bytes, parser theo format | Báo cáo lớn, event flow |
-| **Pagination/cursor** | Nhiều HTTP requests, mỗi request lấy một trang | Business page/cursor rõ ràng | Danh sách lớn, retry/quản lý progress dễ |
-| **Byte Range** | GET với `Range: bytes=M-N` | Dải bytes của selected representation | Download file/resume nhị phân |
+| **HTTP streaming** | One response kept open to send content incrementally | HTTP bytes, format-specific parser | Large reports, event flows |
+| **Pagination/cursor** | Multiple HTTP requests, each fetching one page | Explicit business page/cursor | Large lists, easy retry/progress tracking |
+| **Byte Range** | GET with `Range: bytes=M-N` | Byte range of selected representation | Binary file downloads/resumes |
 
-### Pagination có thể hợp lý hơn NDJSON streaming
+### Pagination can be better than NDJSON streaming
 
-Với API danh sách có 10 triệu sản phẩm, pagination:
+For a list API with 10 million products, pagination:
 
-- Có boundary nghiệp vụ rõ qua `limit/nextCursor`.
-- Dễ quản lý rate limit, snapshot và retriable pages.
-- Có thể cache/truy vấn từng trang theo hợp đồng.
-- Không giữ một response hoặc connection quá lâu.
+- Has clear business boundaries via `limit/nextCursor`.
+- Makes rate limiting, snapshotting, and retriable pages easy.
+- Can cache/query individual pages per contract.
+- Avoids holding a single response or connection open for a long time.
 
 NDJSON streaming:
 
-- Phát records nhanh khi backend có thể scan/produce dần.
-- Tránh overhead nhiều requests.
-- Cần quản lý connection dài, partial failure, checkpoint, backpressure và progress.
+- Delivers records quickly when the backend can scan/produce incrementally.
+- Avoids multi-request overhead.
+- Requires managing long connections, partial failures, checkpoints, backpressure, and progress.
 
-**Không có lựa chọn tốt nhất cho mọi tình huống.** Với một file PDF lớn, incremental download/Range thường hợp lý; với dữ liệu bảng thay đổi liên tục, cursor pagination hoặc event stream có thể hợp hơn.
+**No single choice fits every scenario.** For a large PDF, incremental download/Range works well; for continuously changing tabular data, cursor pagination or an event stream may fit better.
 
 ### Range + Content-Encoding
 
-Byte Range áp dụng lên **selected encoded representation**. Nếu response gzip, offset byte trong gzip stream không trùng byte trong JSON/NDJSON sau giải nén. Không dùng offset text đã parse để resume raw gzip bytes tùy tiện. Khi tải tiếp, kiểm tra `206 Partial Content`, `Content-Range`, validator và phiên bản tài nguyên.
+Byte Ranges apply to the **selected encoded representation**. If a response is gzipped, byte offsets in the gzip stream do not match bytes in decompressed JSON/NDJSON. Never use parsed text offsets to arbitrarily resume raw gzip bytes. When resuming, verify `206 Partial Content`, `Content-Range`, validators, and resource version.
 
-## 30. Bảo mật và giới hạn tài nguyên cho streaming
+## 30. Security and resource limits for streaming
 
-Streaming có thể cải thiện memory footprint, nhưng **một stream không giới hạn** có thể tiêu tốn tài nguyên lâu dài hoặc biến thành kênh đưa dữ liệu không tin cậy vào ứng dụng.
+Streaming can lower memory footprint, yet **an unbounded stream** can tie up resources long-term or become a channel feeding untrusted data into the app.
 
-| Rủi ro | Biện pháp giảm thiểu |
+| Risk | Mitigation |
 |---|---|
-| Một dòng NDJSON cực lớn không có LF | Giới hạn **max line bytes/chars**, từ chối khi vượt |
-| Stream không kết thúc | Deadline, idle timeout, cancellation và maximum duration |
-| Gửi quá nhiều records | Max records, quotas, backpressure và rate limits |
-| JSON quá sâu/field rất lớn | Schema limits, depth limits, parser limits |
-| Gzip/br nhỏ nhưng giải nén khổng lồ | Giới hạn encoded + decoded bytes, CPU/time và tỉ lệ mở rộng |
-| Tài nguyên chứa dữ liệu riêng tư | Authentication/authorization, không log raw content, cache policy thích hợp |
-| Client disconnect giữa lúc server gửi | Xử lý IOException/cancel và giải phóng stream/DB cursor |
-| App xử lý record trước khi xác nhận stream hoàn tất | Staging, checkpoints, idempotency và business end marker |
-| Proxy buffering toàn response | Cấu hình streaming theo reverse proxy cụ thể, quan sát TTFB/time-to-first-record |
-| SSE reconnect nhanh liên tục | Retry policy, event IDs, dedup, connection quotas |
-| UTF-8 invalid hoặc nội dung không đúng media type | Decoder strict, JSON/schema validator, error handling |
-| Log raw Authorization/Cookie/record | Redaction, giảm dữ liệu nhạy cảm, giới hạn retention |
+| Giant NDJSON line without LF | Cap **max line bytes/chars**; reject when exceeded |
+| Unending stream | Deadlines, idle timeouts, cancellation, and maximum duration |
+| Excessive record count | Max records, quotas, backpressure, and rate limits |
+| Deeply nested JSON / huge fields | Schema limits, depth limits, parser limits |
+| Small gzip/br expanding enormously | Cap encoded + decoded bytes, CPU/time, and expansion ratio |
+| Resource holds private data | Authentication/authorization, no raw content in logs, proper cache policy |
+| Client disconnects mid-send | Handle IOException/cancel and release stream/DB cursors |
+| App processes records before confirming stream end | Staging, checkpoints, idempotency, and business end marker |
+| Proxy buffers entire response | Configure streaming per reverse proxy; monitor TTFB/time-to-first-record |
+| Rapid repeated SSE reconnects | Retry backoff, event IDs, dedup, connection quotas |
+| Invalid UTF-8 or wrong media type | Strict decoder, JSON/schema validator, error handling |
+| Logging raw Authorization/Cookie/records | Redaction, data minimization, retention limits |
 
-### Tính giới hạn đúng tầng
+### Enforcing limits at the right layer
 
-Giả sử API cho phép **2 MiB encoded gzip** nhưng sau giải nén có thể tới **200 MiB**. Nếu app giới hạn chỉ 2 MiB ở HTTP ingress, nó vẫn có thể tiêu thụ 200 MiB memory/CPU khi decode rồi đưa vào line parser. Cần đặt **cả encoded limit, decoded limit và per-record limit**.
+Suppose an API allows **2 MiB encoded gzip**, which decompresses to **200 MiB**. If the app caps only 2 MiB at HTTP ingress, it can still burn 200 MiB of memory/CPU during decoding and line parsing. Set **encoded limits, decoded limits, and per-record limits**.
 
-### Tránh giữ connection không cần thiết
+### Avoid holding connections unnecessarily
 
-Khi client dừng xử lý giữa stream, hãy **hủy hoặc đóng body stream** theo API của HTTP library. Không để một `InputStream` mở vô hạn hoặc trả connection bị lỗi/framing chưa hoàn chỉnh về pool. HTTP stack sẽ quyết định connection nào có thể tái sử dụng sau khi đã hủy hợp lệ.
+When the client stops processing mid-stream, **cancel or close the body stream** per the HTTP library's API. Never leave an `InputStream` dangling open or return an errored/unframed connection to a pool. The HTTP stack determines which connections are safe to reuse after clean cancellation.
 
-## 31. Chẩn đoán streaming: khi client “không thấy dòng nào”
+## 31. Troubleshooting streaming: when the client "sees no lines"
 
-Một lỗi thực tế là server “đã gọi `write()`” nhưng browser chỉ hiển thị kết quả sau nhiều giây.
+A real-world bug is when the server "called `write()`" yet the browser renders results only seconds later.
 
-### Quy trình kiểm tra
+### Investigation workflow
 
 ```mermaid
 flowchart TD
-    A["Client không thấy record đầu hoặc body bị lỗi"] --> B["Xác minh HTTP method, status và media type"]
-    B --> C{"Response có body không?"}
-    C -- "Không: HEAD/204/304..." --> D["Không dùng line parser; đọc metadata/status"]
-    C -- "Có" --> E["Kiểm tra Content-Encoding / decoder"]
-    E --> F["Kiểm tra framing: CL/chunked/stream end"]
-    F --> G["Kiểm tra network/DevTools và curl -N"]
-    G --> H{"Bytes đã đến client API?"}
-    H -- "Không" --> I["Xem server buffering, compressor, proxy, TLS/flow control"]
-    H -- "Có" --> J["Kiểm tra UTF-8 decode state, newline/record parser"]
-    J --> K["Kiểm tra callback chậm, backpressure, max line/bytes"]
-    K --> L["Xác minh EOF, end marker, count và business result"]
+    A["Client sees no first record or body fails"] --> B["Verify HTTP method, status, and media type"]
+    B --> C{"Response has a body?"}
+    C -- "No: HEAD/204/304..." --> D["Do not use line parser; read metadata/status"]
+    C -- "Yes" --> E["Check Content-Encoding / decoder"]
+    E --> F["Check framing: CL/chunked/stream end"]
+    F --> G["Check network/DevTools and curl -N"]
+    G --> H{"Did bytes reach the client API?"}
+    H -- "No" --> I["Inspect server buffering, compressor, proxy, TLS/flow control"]
+    H -- "Yes" --> J["Check UTF-8 decode state, newline/record parser"]
+    J --> K["Check slow callbacks, backpressure, max line/bytes"]
+    K --> L["Verify EOF, end marker, count, and business outcome"]
 ```
 
-### Bảng triệu chứng thường gặp
+### Common symptom table
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| `response.json()` đợi mãi | Response là stream NDJSON/SSE lâu dài, không phải JSON document hoàn chỉnh | Dùng parser phù hợp; kiểm tra media type |
-| Parse JSON lỗi ở đầu buffer thứ hai | Đã parse từng buffer thay vì ghép đủ dòng | Line accumulator + streaming decoder |
-| Ký tự tiếng Việt thành `�` | UTF-8 bị chia và decode độc lập | Decoder giữ state hoặc parse line bytes rồi decode |
-| Nhận 100 dòng trong một lần read | Nhiều lines nằm trong một buffer | Vòng xử lý mọi newline |
-| Line dài 10 MB làm hết RAM | Không có giới hạn line | Bounded parser và max total |
-| `curl -N` vẫn thấy dữ liệu dồn cục | Server/compressor/proxy/network đang buffer | Kiểm tra từng hop, flush strategy |
-| NDJSON parser gặp `Unexpected token <` | Server trả HTML error page | Kiểm tra status/Content-Type trước parse |
-| Browser `fetch` text sai sau gzip | Đã double decode hoặc content coding không đúng | Xem Content-Encoding và client auto-decompression |
-| Record cuối không có LF | Hợp đồng không quy định rõ EOF final record | Chốt policy chấp nhận/từ chối |
-| SSE nhận duplicate event sau reconnect | Client/server replay event; chưa dedup theo ID | Last-Event-ID, checkpoint |
-| HTTP 200 rồi connection reset | Body chưa hoàn chỉnh / network error | Không commit full report |
-| HTTP 200, EOF, chỉ 600/1000 records | H1 close-delimited không phát hiện thiếu nghiệp vụ | Count/end marker/checksum |
-| Download file ghi đúng số byte nhưng checksum sai | Bytes hoặc representation version không đúng | Kiểm tra validator và checksum |
-| Client hủy nhưng server vẫn chạy query | Cancellation không lan qua downstream | Handle disconnect/cancel server side |
+| `response.json()` hangs forever | Response is a long-lived NDJSON/SSE stream, not a complete JSON document | Use suitable parser; check media type |
+| JSON parse fails at start of second buffer | Parsed each buffer instead of assembling full lines | Line accumulator + streaming decoder |
+| Vietnamese characters turn into `�` | UTF-8 split and decoded independently | Stateful decoder or decode whole line bytes |
+| Received 100 lines in one read | Multiple lines landed in one buffer | Loop over every newline |
+| 10 MB line exhausts RAM | Missing line size limit | Bounded parser and max total |
+| `curl -N` still shows batched bursts | Server/compressor/proxy/network is buffering | Inspect each hop and flush strategy |
+| NDJSON parser hits `Unexpected token <` | Server returned an HTML error page | Check status/Content-Type before parsing |
+| Browser `fetch` text garbled after gzip | Double-decoded or wrong content coding | Inspect Content-Encoding and client auto-decompression |
+| Final record has no LF | Contract unclear on EOF final record | Finalize accept/reject policy |
+| SSE receives duplicate events after reconnect | Client/server replayed events without ID dedup | Last-Event-ID, checkpoints |
+| HTTP 200 then connection reset | Incomplete body / network error | Do not commit full report |
+| HTTP 200, EOF, only 600/1000 records | H1 close-delimited does not detect business shortage | Count/end marker/checksum |
+| Downloaded file has right byte count yet bad checksum | Wrong bytes or wrong representation version | Check validator and checksum |
+| Client cancels yet server keeps running query | Cancellation did not propagate downstream | Handle server-side disconnect/cancel |
 
-### Phân biệt “không có dữ liệu mới” và “stream đã hoàn tất”
+### Distinguishing "no new data yet" from "stream finished"
 
-Khi chưa thấy byte mới trong 5 giây, có thể:
+When no new bytes appear for 5 seconds, it could mean:
 
-- Server đang xử lý, chưa có record.
-- Proxy/compressor đang buffer.
-- Client đã nhận bytes nhưng **chưa có LF** để phát record.
-- Downstream xử lý chậm/backpressure.
-- Connection lỗi hoặc timeout.
+- The server is still computing and has no record yet.
+- A proxy/compressor is buffering.
+- The client received bytes yet **has not seen LF** to emit a record.
+- Downstream is slow / applying backpressure.
+- The connection failed or timed out.
 
-**Im lặng không phải EOF.** Timeout là điều kiện vận hành cần xử lý, không phải dấu message end hợp lệ. Heartbeat (như comment SSE) có thể cho biết connection vẫn hoạt động, nhưng không chứng minh đã có đủ records nghiệp vụ.
+**Silence is not EOF.** Timeouts are operational conditions to handle, not valid message-end signals. Heartbeats (like SSE comments) show the connection is alive, yet do not prove all business records have arrived.
 
-## 32. Monitoring: các chỉ số nên đo khi chọn phương án đọc
+## 32. Monitoring: metrics to measure when choosing a read strategy
 
-| Metric | Ý nghĩa | Dùng để quyết định |
+| Metric | Meaning | Used to decide |
 |---|---|---|
-| `content_bytes_received` | Byte content mà API đọc được ở tầng đã xác định | Throughput và giới hạn |
-| `decoded_bytes_received` | Bytes sau Content-Encoding decoding | Decompression limits |
-| `records_received` | Số dòng/event được parse hợp lệ | Progress |
-| `records_committed` | Số business records đã được lưu/áp dụng | Tiến độ nghiệp vụ |
-| `time_to_headers` | Thời gian tới headers | Backend latency |
-| `time_to_first_byte` | Thời gian tới bytes đầu (định nghĩa theo tool) | Streaming/network start |
-| `time_to_first_record` | Thời gian tới dòng/event hoàn chỉnh | User-visible latency |
-| `stream_total_duration` | Thời gian toàn stream | Timeout và resource scheduling |
-| `line_max_bytes` | Độ dài dòng lớn nhất | Bounded parser configuration |
-| `queue_depth` | Số records chờ downstream | Backpressure |
-| `stream_cancel_count` | Số lần user/app hủy | UX và cost control |
-| `stream_truncation_count` | Lỗi thiếu CL/chunk end/reset | Độ tin cậy truyền tải |
-| `business_end_marker_missing` | Thiếu footer/count/checksum theo contract | Độ đầy đủ dữ liệu |
+| `content_bytes_received` | Content bytes read by the API at the specified layer | Throughput and limits |
+| `decoded_bytes_received` | Bytes after Content-Encoding decoding | Decompression limits |
+| `records_received` | Number of validly parsed lines/events | Progress |
+| `records_committed` | Number of business records persisted/applied | Business progress |
+| `time_to_headers` | Time until headers arrive | Backend latency |
+| `time_to_first_byte` | Time until first bytes (per tool definition) | Streaming/network start |
+| `time_to_first_record` | Time until first complete line/event | User-visible latency |
+| `stream_total_duration` | Duration of entire stream | Timeouts and resource scheduling |
+| `line_max_bytes` | Largest line length | Bounded parser sizing |
+| `queue_depth` | Records waiting downstream | Backpressure |
+| `stream_cancel_count` | User/app cancellations | UX and cost control |
+| `stream_truncation_count` | Missing CL/chunk end/reset errors | Transport reliability |
+| `business_end_marker_missing` | Missing footer/count/checksum per contract | Data completeness |
 
-**Ghi nhãn chính xác:** `content_bytes_received` có thể là bytes gzip còn `decoded_bytes_received` là UTF-8 JSON bytes. Đừng gộp cả hai thành `response_size`. Metric theo route/HTTP version/hop/client version giúp phân biệt bottleneck origin, gateway và client.
+**Label precisely:** `content_bytes_received` may be gzip bytes while `decoded_bytes_received` is UTF-8 JSON bytes. Never merge both into `response_size`. Metrics sliced by route/HTTP version/hop/client version isolate origin, gateway, and client bottlenecks.
 
-### Một bài toán hiệu năng
+### A performance thought experiment
 
-Với một báo cáo 50 MB:
+For a 50 MB report:
 
-- Đọc toàn bộ rồi parse JSON array: có thể tiêu thụ **nhiều hơn 50 MB RAM** do text object và JSON tree.
-- Stream 4 KiB buffer rồi ghi file: memory cho I/O có thể **gần cố định**, nhưng tổng đĩa vẫn 50 MB.
-- Stream NDJSON: memory có thể O(max record size + buffer + queue) **nếu có giới hạn thật**.
+- Read all then parse JSON array: can consume **far more than 50 MB RAM** due to string objects and JSON tree.
+- Stream 4 KiB buffers to disk: I/O memory can stay **nearly constant**, while disk usage is still 50 MB.
+- Stream NDJSON: memory can stay O(max record size + buffer + queue) **when genuine limits exist**.
 
-Đây là mô hình định tính, không phải benchmark. Heap thực tế còn phụ thuộc serializer, encoding, copies, concurrency và GC.
+This is a qualitative model, not a benchmark. Actual heap usage also depends on serializer, encoding, copies, concurrency, and GC.
 
-## 33. Những hiểu lầm dễ dẫn tới lỗi
+## 33. Misconceptions that easily lead to bugs
 
-| Nhận định | Đúng/sai | Giải thích |
+| Claim | True/False | Explanation |
 |---|---|---|
-| “Một `read()` luôn là một record.” | **Sai** | Buffer boundaries không có ý nghĩa record |
-| “HTTP chunked nghĩa là NDJSON.” | **Sai** | Chunked chỉ là transfer framing H1 |
-| “Không có chunked thì không stream được.” | **Sai** | CL response cũng có thể gửi bytes tăng dần |
-| “HTTP/2 vẫn có chunk-size 0.” | **Sai** | H2 có stream end/END_STREAM |
-| “Một TCP packet chứa đúng một JSON object.” | **Sai** | TCP là byte stream |
-| “Mỗi dòng CSV là một record.” | **Sai** | CSV quoted field có thể chứa newline |
-| “Mỗi dòng SSE là một event.” | **Sai** | Event kết thúc tại dòng trống; data có thể nhiều dòng |
-| “`response.json()` xử lý NDJSON vô hạn tốt.” | **Sai** | NDJSON là nhiều JSON texts, cần parser riêng |
-| “TextDecoder có thể tạo mới mỗi buffer.” | **Sai** khi split UTF-8 | Cần giữ decoder state |
-| “Đọc dòng là tự động giới hạn RAM.” | **Sai** | Một dòng có thể rất dài, queue có thể vô hạn |
-| “Thấy status 200 nghĩa đủ mọi records.” | **Sai** | Body có thể lỗi/truncated sau headers |
-| “Connection close lúc nào cũng chứng minh report hoàn chỉnh.” | **Sai** | Close-delimited không xác minh business completeness |
-| “Một callback async chậm không cần backpressure.” | **Sai** | Có nguy cơ unbounded queue/memory |
-| “Gọi `flush()` tức là client đã commit.” | **Sai** | Flush không phải ACK nghiệp vụ |
-| “Dòng cuối không có LF lúc nào cũng sai.” | **Không cố định** | Tùy contract final record ở EOF |
-| “Mọi JSON array có thể split theo newline.” | **Sai** | Cần streaming JSON parser theo grammar |
-| “SSE reconnect đảm bảo exactly-once.” | **Sai** | Event IDs/dedup và state vẫn cần |
-| “Range: bytes=600 nghĩa resume từ record #600.” | **Sai** | Range theo bytes representation, không records |
-| “Nén gzip làm client đọc một record mỗi gzip block.” | **Sai** | Content coding không định nghĩa record boundary |
-| “Streaming luôn nhanh hơn đọc toàn bộ.” | **Sai** | Có tradeoff, tùy payload/format/backpressure |
+| "One `read()` is always one record." | **False** | Buffer boundaries carry no record meaning |
+| "HTTP chunked means NDJSON." | **False** | Chunked is solely H1 transfer framing |
+| "Without chunked, streaming is impossible." | **False** | CL responses can also send bytes incrementally |
+| "HTTP/2 still has chunk-size 0." | **False** | H2 uses stream end/END_STREAM |
+| "One TCP packet holds exact one JSON object." | **False** | TCP is a byte stream |
+| "Every CSV line is one record." | **False** | Quoted CSV fields can contain newlines |
+| "Every SSE line is one event." | **False** | Events end at blank lines; data can span lines |
+| "`response.json()` handles infinite NDJSON fine." | **False** | NDJSON is multiple JSON texts; needs a dedicated parser |
+| "A fresh TextDecoder can be created per buffer." | **False** on split UTF-8 | Must keep decoder state |
+| "Reading line by line automatically bounds RAM." | **False** | One line can be huge, or queues unbounded |
+| "Seeing status 200 means all records arrived." | **False** | Body can fail/truncate after headers |
+| "Connection close always proves the report is complete." | **False** | Close-delimited does not verify business completeness |
+| "A slow async callback needs no backpressure." | **False** | Risks unbounded queues/memory |
+| "Calling `flush()` means the client committed." | **False** | Flush is not a business ACK |
+| "A final line without LF is always wrong." | **Not fixed** | Depends on contract for final record at EOF |
+| "Any JSON array can be split on newlines." | **False** | Needs a grammar-aware streaming JSON parser |
+| "SSE reconnect guarantees exactly-once." | **False** | Event IDs/dedup and state are still needed |
+| "`Range: bytes=600` resumes from record #600." | **False** | Range uses representation bytes, not records |
+| "Gzip compression lets clients read one record per gzip block." | **False** | Content coding defines no record boundaries |
+| "Streaming is always faster than reading all." | **False** | Involves trade-offs depending on payload/format/backpressure |
 
-## 34. Bài tập thực hành và đáp án gợi ý
+## 34. Practice exercises and suggested answers
 
-### Bài 1 — chọn giải pháp
+### Exercise 1 — choosing an approach
 
-Endpoint trả một JSON object 1 KB và client chỉ cần hiển thị khi tải xong. Nên đọc toàn bộ hay tự viết NDJSON parser?
+An endpoint returns a 1 KB JSON object and the client only displays it once downloaded. Should you read all at once or write an NDJSON parser?
 
-**Đáp án:** Đọc toàn bộ thường đơn giản và hợp lý hơn; không cần đổi protocol thành NDJSON.
+**Answer:** Reading all at once is simpler and more sensible; no need to change the protocol to NDJSON.
 
-### Bài 2 — download 4 GB
+### Exercise 2 — 4 GB download
 
-Client muốn tải file 4 GB nhưng JVM có heap 512 MB. `BodyHandlers.ofByteArray()` có phù hợp không?
+A client wants to download a 4 GB file while the JVM has a 512 MB heap. Is `BodyHandlers.ofByteArray()` suitable?
 
-**Đáp án:** Không. Dùng `ofInputStream()` hoặc pipeline streaming ghi file theo buffers bounded, checksum và cleanup partial file.
+**Answer:** No. Use `ofInputStream()` or a streaming pipeline writing to disk with bounded buffers, checksums, and partial-file cleanup.
 
-### Bài 3 — hai records, ba buffers
+### Exercise 3 — two records, three buffers
 
-NDJSON có 2 lines nhưng HTTP client gọi `read()` ba lần. Số business records là mấy?
+NDJSON has 2 lines yet the HTTP client called `read()` three times. How many business records are there?
 
-**Đáp án:** 2 nếu mỗi dòng theo contract là một JSON record; số lần read không liên quan.
+**Answer:** 2, if each line per contract is one JSON record; the number of read calls is irrelevant.
 
-### Bài 4 — một buffer, năm lines
+### Exercise 4 — one buffer, five lines
 
-Một lần read trả 5 NDJSON lines hoàn chỉnh. Parser có nên chỉ lấy line đầu?
+A single read returns 5 complete NDJSON lines. Should the parser take only the first line?
 
-**Đáp án:** Không. Phải parse **tất cả** lines có trong buffer và giữ phần còn dư chưa có LF.
+**Answer:** No. Must parse **all** lines present in the buffer and retain any remainder lacking LF.
 
-### Bài 5 — UTF-8 split
+### Exercise 5 — UTF-8 split
 
-Ký tự `ổ` bị chia thành 1 byte cuối buffer A và 2 bytes đầu buffer B. Hai lần tạo `new TextDecoder().decode(...)` riêng rẽ có đúng không?
+The character `ổ` is split into 1 byte at the end of buffer A and 2 bytes at the start of buffer B. Are two independent `new TextDecoder().decode(...)` calls correct?
 
-**Đáp án:** Không. Dùng decoder state với `{stream:true}` hoặc ghép đủ line bytes trước khi decode.
+**Answer:** No. Keep decoder state with `{stream:true}` or assemble complete line bytes before decoding.
 
-### Bài 6 — dòng cuối không LF
+### Exercise 6 — final line without LF
 
-HTTP stream kết thúc hợp lệ với một JSON object chưa có newline. Có thể chấp nhận không?
+An HTTP stream ends validly with a JSON object lacking a trailing newline. Can it be accepted?
 
-**Đáp án:** Tùy contract; nếu chấp nhận final record ở EOF thì parse/validate nó. Nếu bắt buộc LF mỗi dòng, báo incomplete record.
+**Answer:** Depends on contract; if accepting final record at EOF, parse/validate it. If LF is mandatory on every line, report an incomplete record.
 
-### Bài 7 — CSV
+### Exercise 7 — CSV
 
-CSV record có `description` quote chứa một newline. `BufferedReader.readLine()` có luôn trả một CSV record?
+A quoted CSV `description` field contains a newline. Does `BufferedReader.readLine()` always return one CSV record?
 
-**Đáp án:** Không. CSV parser phải hiểu quote state và có thể ghép nhiều physical lines.
+**Answer:** No. A CSV parser must track quote state and may join multiple physical lines.
 
-### Bài 8 — SSE
+### Exercise 8 — SSE
 
-SSE có các dòng `event:`, `id:`, hai dòng `data:`, sau đó dòng trống. Có mấy SSE events?
+SSE has `event:`, `id:`, two `data:` lines, and then a blank line. How many SSE events is that?
 
-**Đáp án:** Một event, với dữ liệu đã ghép theo quy tắc SSE.
+**Answer:** One event, with data concatenated per SSE rules.
 
-### Bài 9 — streaming không chunked
+### Exercise 9 — non-chunked streaming
 
-Server trả H1 `Content-Length: 1000000`, gửi 4 KB mỗi lần. Client có thể xử lý bytes tăng dần không?
+Server returns H1 `Content-Length: 1000000`, sending 4 KB at a time. Can the client process bytes incrementally?
 
-**Đáp án:** Có. Content-Length xác định total body length nhưng không buộc server/client buffer toàn bộ trước khi đọc.
+**Answer:** Yes. Content-Length specifies total body length yet does not force server or client to buffer everything before reading.
 
-### Bài 10 — chunked thiếu last chunk
+### Exercise 10 — chunked missing last chunk
 
-Client đã parse 200 NDJSON records nhưng response chunked ngắt trước last chunk. Có thể coi full report hoàn chỉnh?
+Client already parsed 200 NDJSON records, yet the chunked response disconnects before the last chunk. Can the full report be treated as complete?
 
-**Đáp án:** Không. HTTP message chưa hoàn chỉnh; 200 records chỉ là partial results.
+**Answer:** No. The HTTP message is incomplete; those 200 records are only partial results.
 
-### Bài 11 — close-delimited
+### Exercise 11 — close-delimited
 
-H1 response không CL/TE, sender định tạo 1.000 records nhưng đóng connection sau 600. HTTP parser có biết thiếu 400 records không?
+H1 response without CL/TE; sender meant to generate 1,000 records yet closed the connection after 600. Can the HTTP parser tell 400 records are missing?
 
-**Đáp án:** Không chỉ dựa vào framing. Cần total count, end marker hoặc checksum/hợp đồng ứng dụng.
+**Answer:** Not from framing alone. Needs total count, end marker, or checksum/application contract.
 
-### Bài 12 — browser NDJSON
+### Exercise 12 — browser NDJSON
 
-Vì sao `await response.json()` thường thất bại nếu response chứa ba JSON objects ngăn bởi LF?
+Why does `await response.json()` typically fail when a response contains three JSON objects separated by LF?
 
-**Đáp án:** Đó là ba JSON texts, không phải một JSON document hợp lệ. Phải parse từng dòng theo NDJSON contract.
+**Answer:** Those are three separate JSON texts, not one valid JSON document. Must parse line by line per NDJSON contract.
 
-### Bài 13 — browser auto decompress
+### Exercise 13 — browser auto-decompression
 
-Response H1 có `Content-Encoding: gzip` và `Transfer-Encoding: chunked`. `fetch().body.getReader()` có trả chunk-size lines không?
+An H1 response has `Content-Encoding: gzip` and `Transfer-Encoding: chunked`. Does `fetch().body.getReader()` return chunk-size lines?
 
-**Đáp án:** Không theo contract của Fetch; browser HTTP stack gỡ transfer framing và thường tự decode content. JS nhận buffers của content đã xử lý, không phải H1 chunk metadata.
+**Answer:** Not under Fetch's contract; the browser HTTP stack removes transfer framing and typically auto-decodes content. JS receives buffers of processed content, not H1 chunk metadata.
 
-### Bài 14 — backpressure
+### Exercise 14 — backpressure
 
-Server phát 10.000 records/s, DB xử lý 1.000 records/s. App đưa mọi record vào queue không giới hạn. Có nguy cơ gì?
+Server emits 10,000 records/s while DB handles 1,000 records/s. App pushes every record into an unbounded queue. What is the risk?
 
-**Đáp án:** Queue tăng ~9.000 records/s, RAM tăng và có thể outage; dùng bounded queue, demand, await hoặc batching/rate limits.
+**Answer:** Queue grows ~9,000 records/s, RAM climbs, risking an outage; use a bounded queue, demand, await, or batching/rate limits.
 
-### Bài 15 — 204
+### Exercise 15 — 204
 
-POST trả `204 No Content`. Client có nên chờ dòng `{"success":true}` để xác nhận xong?
+POST returns `204 No Content`. Should the client wait for `{"success":true}` to confirm completion?
 
-**Đáp án:** Không. 204 không có content; thành công theo HTTP semantics và hợp đồng nghiệp vụ không đòi parse body.
+**Answer:** No. 204 has no content; success per HTTP semantics and business contract requires no body parsing.
 
-### Bài 16 — lỗi sau headers
+### Exercise 16 — error after headers
 
-Server đã gửi `200 OK` rồi mất kết nối giữa content. Có thể gửi lại status `500` trong cùng response không?
+Server already sent `200 OK` and then lost connection mid-content. Can it resend status `500` within the same response?
 
-**Đáp án:** Không dễ/không thể thay status line đã gửi; stream phải báo lỗi/hủy theo giao thức, log và không tự coi body hoàn tất.
+**Answer:** It cannot easily/validly alter an already-sent status line; the stream must error/cancel per protocol, log it, and not treat the body as complete.
 
-### Bài 17 — resume
+### Exercise 17 — resume
 
-Client đã parse 600 NDJSON lines. Dùng `Range: bytes=600-` để resume từ record tiếp được không?
+Client already parsed 600 NDJSON lines. Can it send `Range: bytes=600-` to resume from the next record?
 
-**Đáp án:** Không. Range theo byte offset của selected representation; cần cursor/record ID/checkpoint theo contract hoặc offset byte được xác minh.
+**Answer:** No. Range uses byte offsets of the selected representation; needs contract cursor/record ID/checkpoint or verified byte offsets.
 
-### Bài 18 — stream hết, thiếu footer
+### Exercise 18 — stream finished, missing footer
 
-Một close-delimited NDJSON response đã kết thúc theo EOF nhưng thiếu `{"type":"end","count":1000}`. Có công bố báo cáo hoàn chỉnh không?
+A close-delimited NDJSON response finished via EOF yet is missing `{"type":"end","count":1000}`. Should the report be published as complete?
 
-**Đáp án:** Không nếu contract yêu cầu footer. EOF theo HTTP framing không thay business completeness signal.
+**Answer:** No if the contract requires the footer. HTTP-framing EOF does not replace the business completeness signal.
 
-### Bài 19 — security
+### Exercise 19 — security
 
-Request gzip nhỏ giải ra 200 MB NDJSON. Giới hạn Content-Length 1 MB có đủ không?
+A small gzip request expands to 200 MB of NDJSON. Is a 1 MB Content-Length limit sufficient?
 
-**Đáp án:** Không. Cần giới hạn decoded bytes, per-line size, records, CPU/time và memory.
+**Answer:** No. Must cap decoded bytes, per-line size, records, CPU/time, and memory.
 
-### Bài 20 — parse callback
+### Exercise 20 — parse callback
 
-Consumer gọi `onRecord()` bất đồng bộ mà không chờ, tiếp tục đọc liên tục. Điều gì có thể xảy ra?
+Consumer invokes `onRecord()` asynchronously without awaiting and keeps reading non-stop. What can happen?
 
-**Đáp án:** Tồn đọng task/queue và RAM; dùng `await onRecord()` hoặc queue có giới hạn, chính sách lỗi và cancellation.
+**Answer:** Task/queue buildup and RAM exhaustion; use `await onRecord()` or a bounded queue with error and cancellation policies.
 
-### Bài 21 — HTTP/3
+### Exercise 21 — HTTP/3
 
-Response HTTP/3 có DATA trên QUIC stream. Có cần đợi H1 last chunk size 0?
+An HTTP/3 response sends DATA over a QUIC stream. Must it wait for an H1 zero-sized last chunk?
 
-**Đáp án:** Không. HTTP/3 có stream framing và kết thúc stream hợp lệ, không dùng chunked.
+**Answer:** No. HTTP/3 has stream framing and valid stream termination, not chunked.
 
-### Bài 22 — client cancel
+### Exercise 22 — client cancel
 
-Người dùng đóng trang giữa stream. Server có nên tiếp tục giữ database cursor/tạo report vô hạn?
+User closes the page mid-stream. Should the server keep holding the database cursor / generating the report indefinitely?
 
-**Đáp án:** Không. Xử lý disconnect/cancellation, giải phóng resource, dừng tác vụ hoặc đưa sang background job theo thiết kế được phép.
+**Answer:** No. Handle disconnect/cancellation, release resources, stop the task, or offload to a background job if permitted by design.
 
-### Bài 23 — hiệu năng
+### Exercise 23 — performance
 
-Một hệ thống muốn giảm thời gian tới record đầu, nhưng sau khi bật Brotli quality cao hơn, tất cả records đến dồn cục. Cần xem gì?
+A system wants lower time to first record, yet after turning up Brotli quality, all records arrive in bursts. What should be inspected?
 
-**Đáp án:** Encoder buffering/flush policy, proxy buffering, TTFB/time-to-first-record, network và client parser; không chỉ tổng bytes.
+**Answer:** Encoder buffering/flush policy, proxy buffering, TTFB/time-to-first-record, network, and client parser; not total bytes alone.
 
-### Bài 24 — cache
+### Exercise 24 — caching
 
-Một API trả NDJSON cá nhân hóa, client tải từng dòng. `Transfer-Encoding: chunked` có tự làm response không cacheable không?
+An API returns personalized NDJSON consumed line by line. Does `Transfer-Encoding: chunked` itself make the response uncacheable?
 
-**Đáp án:** Không. Chunked là framing. Caching phụ thuộc method/status/Cache-Control/auth/private data và các quy tắc HTTP cache. API riêng tư nên có policy phù hợp như `no-store` khi cần.
+**Answer:** No. Chunked is framing. Caching depends on method/status/Cache-Control/auth/private data and HTTP caching rules. Private APIs should apply policies such as `no-store` when needed.
 
-## 35. Checklist chọn cách đọc và triển khai streaming đúng
+## 35. Checklist for choosing a read mode and implementing streaming properly
 
-1. **Format:** endpoint trả JSON document, NDJSON, CSV, SSE hay binary? Đã kiểm tra `Content-Type` chưa?
-2. **Kích thước:** body nhỏ có thể đọc toàn bộ; body lớn có cần incremental/pagination không?
-3. **Mục tiêu độ trễ:** cần time-to-first-record hay chỉ time-to-complete?
-4. **HTTP version:** H1 CL/chunked/close hay H2/H3 stream framing? Có gateway chuyển version không?
-5. **No-body cases:** HEAD/1xx/204/304/205/CONNECT đã được xử lý trước parser chưa?
-6. **Byte buffers:** có coi mọi `read()` là tùy ý số byte, không đồng nhất chunk với record không?
-7. **UTF-8:** decoder có giữ state qua buffers hoặc decode line bytes hoàn chỉnh?
-8. **Delimiter:** có hợp đồng LF/CRLF, dòng cuối EOF, empty lines, BOM rõ ràng?
-9. **NDJSON:** mỗi line có một JSON text hợp lệ và được schema-validate?
-10. **CSV/SSE:** có dùng parser format-specific thay vì split newline một cách máy móc?
-11. **Size limits:** có giới hạn tổng bytes, max line, max records, JSON depth, decoded bytes?
-12. **Streaming handler:** có tránh `ofByteArray()`/`response.json()` khi body rất lớn hoặc lâu dài?
-13. **Backpressure:** callback/database/UI chậm có khiến nguồn dừng/giảm demand hoặc queue bounded?
-14. **Flush/buffering:** đã đo proxy/CDN/compressor/client buffering, không hứa mỗi write tới ngay?
-15. **Content coding:** gzip/br được decode đúng thứ tự, không giải nén lặp?
-16. **Cancellation:** user cancel/timeout/error có đóng stream và giải phóng tài nguyên?
-17. **Framing completeness:** H1 đủ CL/last chunk, H2/H3 stream end hợp lệ, không reset?
-18. **Business completeness:** end marker, count/checksum/version có được kiểm tra khi cần?
-19. **Partial state:** dữ liệu xử lý sớm có staged/rollback/idempotent upsert khi stream lỗi?
-20. **Retry:** có cursor/sequence ID/checkpoint; không suy byte Range từ số record?
-21. **Cache/validator:** ETag/Vary/Cache-Control có phản ánh selected representation và privacy?
-22. **Redirect:** có xử lý mỗi response riêng và bảo vệ credentials qua origin mới?
-23. **Observability:** log time-to-first-record, content/decoded bytes, queue depth, abort và truncated errors?
-24. **Security:** có chặn decompression bomb, dòng quá dài, JSON xấu và record rò rỉ trong log?
-25. **Tests:** đã thử chia UTF-8 giữa buffers, nhiều dòng một buffer, LF cuối thiếu, CRLF, 0 record, EOF sớm và cancel?
+1. **Format:** Does the endpoint return a JSON document, NDJSON, CSV, SSE, or binary? Did you check `Content-Type`?
+2. **Size:** Small bodies can be read whole; do large bodies need incremental reading or pagination?
+3. **Latency target:** Do you need time-to-first-record or only time-to-complete?
+4. **HTTP version:** H1 CL/chunked/close or H2/H3 stream framing? Is a gateway translating versions?
+5. **No-body cases:** Are HEAD/1xx/204/304/205/CONNECT handled before the parser?
+6. **Byte buffers:** Do you treat every `read()` as arbitrary byte counts, never equating chunks with records?
+7. **UTF-8:** Does the decoder preserve state across buffers or decode complete line bytes?
+8. **Delimiters:** Are LF/CRLF, final line at EOF, empty lines, and BOM contracts explicit?
+9. **NDJSON:** Is each line one valid JSON text and schema-validated?
+10. **CSV/SSE:** Are format-specific parsers used instead of blindly splitting on newlines?
+11. **Size limits:** Are total bytes, max line, max records, JSON depth, and decoded bytes capped?
+12. **Streaming handler:** Are `ofByteArray()`/`response.json()` avoided for huge or long-lived bodies?
+13. **Backpressure:** Does a slow callback/DB/UI slow/pause source demand or bound the queue?
+14. **Flushing/buffering:** Did you measure proxy/CDN/compressor/client buffering without promising every write arrives immediately?
+15. **Content coding:** Are gzip/br decoded in exact order without double-decompression?
+16. **Cancellation:** Do user cancel/timeout/error close streams and release resources?
+17. **Framing completeness:** H1 full CL/last chunk, H2/H3 valid stream end, no reset?
+18. **Business completeness:** Are end markers, counts/checksums/versions checked when required?
+19. **Partial state:** Is early-processed data staged/rolled back/idempotently upserted if stream fails?
+20. **Retry:** Are cursors/sequence IDs/checkpoints used rather than guessing byte Range from record count?
+21. **Cache/validator:** Do ETag/Vary/Cache-Control reflect selected representation and privacy?
+22. **Redirects:** Is each response handled separately with credentials protected across new origins?
+23. **Observability:** Are time-to-first-record, content/decoded bytes, queue depth, aborts, and truncation errors logged?
+24. **Security:** Are decompression bombs, oversized lines, bad JSON, and record leaks in logs prevented?
+25. **Tests:** Have you tested UTF-8 split across buffers, multiple lines per buffer, missing final LF, CRLF, 0 records, premature EOF, and cancel?
 
-**Điểm cần ghi nhớ:** **đọc toàn bộ** phù hợp JSON nhỏ và xử lý đơn giản; **đọc từng phần** phù hợp file lớn và I/O tăng dần; **stream theo dòng** phù hợp NDJSON hoặc các format có quy ước record boundary rõ ràng. Một HTTP chunk, DATA frame hoặc `read()` **không tương đương** một dòng hay một bản ghi. Để streaming thực sự bền vững, hãy dùng decoder UTF-8 có trạng thái, parser bounded, backpressure, timeout/cancellation, kiểm tra HTTP stream end và tín hiệu hoàn tất nghiệp vụ độc lập khi cần. Không xử lý partial results như toàn bộ dữ liệu nếu chưa có bằng chứng phù hợp.
+**Key takeaway:** **reading all at once** fits small JSON and simple processing; **reading incrementally** fits large files and progressive I/O; **line-oriented streaming** fits NDJSON or formats with clear record-boundary conventions. An HTTP chunk, DATA frame, or `read()` **is not equivalent** to a line or a record. For truly resilient streaming, use stateful UTF-8 decoders, bounded parsers, backpressure, timeouts/cancellation, HTTP stream-end verification, and independent business-completion signals when needed. Never treat partial results as the complete dataset without solid evidence.

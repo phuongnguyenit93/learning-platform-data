@@ -1,12 +1,12 @@
-# Vòng đời listener container, pause, resume và graceful shutdown
+# Listener Container Lifecycle, Pause, Resume, and Graceful Shutdown
 
-Trong Spring Kafka, một listener không chỉ là phương thức được gọi khi có record. Spring tạo và quản lý một listener container đứng giữa Kafka Consumer và phương thức xử lý của ứng dụng. Container tạo consumer, subscribe topic, tham gia consumer group, poll dữ liệu, gọi listener, quản lý offset, xử lý rebalance và đóng consumer khi ứng dụng dừng.
+In Spring Kafka, a listener is not just a method called when a record arrives. Spring creates and manages a listener container that sits between the Kafka Consumer and the application's handler method. The container creates the consumer, subscribes to topics, joins the consumer group, polls data, invokes the listener, manages offsets, handles rebalances, and closes the consumer when the application stops.
 
-Hiểu vòng đời container giúp ứng dụng chủ động dừng nhận dữ liệu khi cần bảo trì, tạm ngưng một topic hoặc partition khi downstream quá tải, tiếp tục xử lý sau khi hệ thống phục hồi và shutdown có kiểm soát khi deploy. Các thao tác pause/resume/stop phải được phân biệt rõ: pause giữ consumer trong group và tạm ngưng fetch; stop đóng consumer và rời group; shutdown của cả ứng dụng còn phải phối hợp với listener đang xử lý và các dependency như database/API.
+Understanding container lifecycle allows an application to stop receiving data proactively for maintenance, pause a topic or partition when downstream systems overload, resume processing after recovery, and shut down gracefully during deployments. Pause/resume/stop operations must be clearly distinguished: pausing keeps the consumer in the group while suspending fetches; stopping closes the consumer and leaves the group; shutting down the entire application must also coordinate with in-flight listeners and dependencies like databases or APIs.
 
-## 1. Listener container nằm ở đâu trong Spring Kafka?
+## 1. Where Does the Listener Container Sit in Spring Kafka?
 
-Với annotation @KafkaListener, Spring Kafka đăng ký endpoint và tạo container tương ứng. Container sở hữu Kafka Consumer và điều phối việc poll record rồi gọi listener method.
+With the @KafkaListener annotation, Spring Kafka registers an endpoint and creates a corresponding container. The container owns the Kafka Consumer and coordinates polling records and invoking the listener method.
 
 ~~~mermaid
 flowchart TD
@@ -19,32 +19,32 @@ flowchart TD
     G --> H[Database / API]
 ~~~
 
-Các thành phần chính:
+Main components:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| @KafkaListener | Khai báo endpoint, topic, group ID, concurrency và listener method |
-| KafkaListenerEndpointRegistry | Lưu và quản lý các container được tạo từ @KafkaListener |
-| MessageListenerContainer | Giao diện điều khiển lifecycle, pause/resume và trạng thái container |
-| KafkaMessageListenerContainer | Container dùng một Kafka Consumer |
-| ConcurrentMessageListenerContainer | Container cha tạo và điều phối nhiều child container/consumer |
-| ConsumerFactory | Tạo Kafka Consumer với cấu hình bootstrap, deserializer, group và security |
-| ContainerProperties | Cấu hình poll timeout, ack mode, shutdown timeout và hành vi container |
+| @KafkaListener | Declares the endpoint, topics, group ID, concurrency, and listener method |
+| KafkaListenerEndpointRegistry | Stores and manages containers created from @KafkaListener |
+| MessageListenerContainer | Interface controlling lifecycle, pause/resume, and container state |
+| KafkaMessageListenerContainer | Container running a single Kafka Consumer |
+| ConcurrentMessageListenerContainer | Parent container creating and coordinating multiple child containers/consumers |
+| ConsumerFactory | Creates Kafka Consumers configured with bootstrap servers, deserializers, group, and security |
+| ContainerProperties | Configures poll timeout, ack mode, shutdown timeout, and container behavior |
 
-Khi dùng concurrency lớn hơn một, ConcurrentMessageListenerContainer quản lý nhiều consumer instance. Mỗi child container có consumer và thread riêng; các consumer cùng tham gia group và chia partition theo assignment của Kafka.
+When concurrency is greater than one, ConcurrentMessageListenerContainer manages multiple consumer instances. Each child container has its own consumer and thread; consumers join the same group and share partitions per Kafka assignments.
 
-## 2. Vòng đời của listener container
+## 2. Listener Container Lifecycle
 
-Một container thường trải qua các trạng thái và hoạt động sau:
+A container typically transitions through these states and activities:
 
-1. **Created:** Spring tạo endpoint/container từ cấu hình listener.
-2. **Started:** container tạo consumer, subscribe/assign và bắt đầu poll.
-3. **Assigned:** consumer tham gia group và nhận partition assignment.
-4. **Running:** container poll record và gọi listener theo ack mode.
-5. **Paused:** container tạm dừng fetch từ một hoặc nhiều partition nhưng vẫn duy trì vòng poll cần thiết.
-6. **Resumed:** container tiếp tục fetch sau khi được resume.
-7. **Stopping:** container ngừng nhận công việc mới, hoàn tất phần đang chạy theo lifecycle và đóng consumer.
-8. **Stopped:** consumer đã đóng; khi start lại, container tham gia group và có thể nhận assignment mới.
+1. **Created:** Spring creates the endpoint/container from listener configuration.
+2. **Started:** container creates the consumer, subscribes/assigns, and starts polling.
+3. **Assigned:** consumer joins the group and receives partition assignments.
+4. **Running:** container polls records and invokes the listener per ack mode.
+5. **Paused:** container temporarily stops fetching from one or more partitions while maintaining necessary poll loops.
+6. **Resumed:** container resumes fetching once resumed.
+7. **Stopping:** container stops accepting new work, drains in-flight work per lifecycle rules, and closes the consumer.
+8. **Stopped:** consumer is closed; when started again, the container rejoins the group and may receive new assignments.
 
 ~~~mermaid
 stateDiagram-v2
@@ -58,15 +58,15 @@ stateDiagram-v2
     Stopped --> Running: start again
 ~~~
 
-Pause không phải một trạng thái đóng container. Container vẫn tồn tại, vẫn giữ consumer và membership trong group. Stop mới kết thúc consumer lifecycle; khi consumer rời group, Kafka có thể rebalance và giao partition cho member khác.
+Paused is not a closed container state. The container still exists, keeping its consumer and group membership. Stopping is what ends the consumer lifecycle; when the consumer leaves the group, Kafka may rebalance and reassign partitions to other members.
 
-## 3. Container được quản lý bởi Spring như thế nào?
+## 3. How Containers Are Managed by Spring
 
-Listener container triển khai lifecycle của Spring, bao gồm SmartLifecycle. Điều này cho phép Spring ApplicationContext tự start container khi ứng dụng khởi động và stop container khi context đóng.
+Listener containers implement Spring lifecycle interfaces, including SmartLifecycle. This enables the Spring ApplicationContext to start containers automatically on startup and stop them when the context closes.
 
-### Tự động khởi động
+### Automatic Startup
 
-Ví dụ:
+Example:
 
 ~~~java
 @KafkaListener(
@@ -81,7 +81,7 @@ public void onOrderCreated(OrderCreated event) {
 }
 ~~~
 
-autoStartup mặc định thường là true. Có thể đặt false để Spring đăng ký container nhưng chưa tự chạy; ứng dụng sẽ gọi start khi điều kiện vận hành đã sẵn sàng.
+autoStartup defaults to true. You can set it to false so Spring registers the container without starting it immediately; the application calls start once operational preconditions are met.
 
 ~~~java
 @KafkaListener(
@@ -95,9 +95,9 @@ public void onOrderCreated(OrderCreated event) {
 }
 ~~~
 
-### Quản lý container bằng KafkaListenerEndpointRegistry
+### Managing Containers via KafkaListenerEndpointRegistry
 
-Container được tạo bởi @KafkaListener thường được tra cứu qua KafkaListenerEndpointRegistry. Registry quản lý các endpoint container và cung cấp API để start/stop từng listener.
+Containers created by @KafkaListener are normally looked up via KafkaListenerEndpointRegistry. The registry manages endpoint containers and exposes APIs to start/stop individual listeners.
 
 ~~~java
 @Service
@@ -137,17 +137,17 @@ public class ListenerLifecycleService {
 }
 ~~~
 
-Không phải mọi container đều nằm trong registry. Container được tạo thủ công như một bean từ ConcurrentKafkaListenerContainerFactory có thể được inject và điều khiển trực tiếp. Với listener annotation, dùng registry là cách thông thường.
+Not every container lives in the registry. Containers declared manually as beans from ConcurrentKafkaListenerContainerFactory can be injected and controlled directly. For annotation-driven listeners, using the registry is standard.
 
-### Lifecycle phase và thứ tự shutdown
+### Lifecycle Phase and Shutdown Ordering
 
-SmartLifecycle có phase để phối hợp thứ tự start/stop giữa các thành phần Spring. Thành phần có phase cao hơn thường được start muộn hơn và stop sớm hơn. Khi listener cần database hoặc HTTP client để hoàn tất record, cần thiết kế thứ tự dừng sao cho listener được dừng trước khi các dependency đó bị đóng.
+SmartLifecycle uses phases to coordinate start/stop order across Spring components. Components with higher phase values start later and stop earlier. When listeners rely on databases or HTTP clients to finish records, configure stop ordering so listeners stop before those dependencies close.
 
-Không nên đóng connection pool hoặc client downstream trước khi container đã dừng và listener đang chạy đã hoàn tất. Có thể dùng lifecycle phase hoặc một shutdown coordinator của ứng dụng để điều phối thứ tự rõ ràng.
+Do not close connection pools or downstream clients before containers stop and active listeners finish. Use lifecycle phases or an application shutdown coordinator to enforce clear ordering.
 
-## 4. Pause và resume toàn listener container
+## 4. Pausing and Resuming an Entire Listener Container
 
-Pause tạm dừng việc fetch record từ Kafka cho container. Resume yêu cầu container tiếp tục fetch.
+Pausing suspends fetching records from Kafka for the container. Resuming instructs the container to fetch again.
 
 ~~~java
 MessageListenerContainer container =
@@ -158,27 +158,27 @@ if (container == null) {
 }
 
 container.pause();
-// ... thực hiện bảo trì hoặc chờ downstream phục hồi ...
+// ... perform maintenance or wait for downstream recovery ...
 container.resume();
 ~~~
 
-API container được thiết kế để có thể yêu cầu pause/resume từ thread ứng dụng. Container sẽ áp dụng thao tác lên Kafka Consumer ở consumer thread phù hợp; không lấy KafkaConsumer bên trong container rồi gọi pause/resume trực tiếp từ thread khác.
+Container APIs are designed so pause/resume can be requested from application threads. The container applies the operation to the Kafka Consumer on the appropriate consumer thread; never extract the internal KafkaConsumer and call pause/resume directly from other threads.
 
-### Pause không đóng consumer và không rời group
+### Pausing Does Not Close the Consumer or Leave the Group
 
-Khi container được pause:
+When a container is paused:
 
-- Consumer không fetch thêm record từ partition đã pause.
-- Container vẫn tiếp tục poll theo cơ chế cần thiết để duy trì membership và heartbeat.
-- Consumer vẫn thuộc group; partition chưa bị giao cho member khác chỉ vì pause.
-- Record mới tiếp tục được broker lưu trong topic, consumer sẽ đọc sau khi resume.
-- Consumer lag có thể tăng trong thời gian pause.
+- The consumer fetches no more records from paused partitions.
+- The container continues polling as needed to maintain group membership and heartbeats.
+- The consumer remains in the group; partitions are not reassigned to other members solely due to pausing.
+- Brokers continue storing new records in the topic, which the consumer reads after resuming.
+- Consumer lag may grow while paused.
 
-Điểm này làm pause phù hợp cho bảo trì ngắn, backpressure hoặc chờ downstream phục hồi. Nếu dừng container, consumer đóng và rời group; Kafka có thể rebalance partition sang member khác.
+This makes pause well-suited for brief maintenance, backpressure, or waiting on downstream recovery. Stopping the container closes the consumer and leaves the group, allowing Kafka to rebalance partitions to other members.
 
-### Kiểm tra pause đã được áp dụng
+### Checking Whether Pause Took Effect
 
-Pause request và trạng thái consumer thực tế không nhất thiết thay đổi cùng thời điểm:
+Pause requests and actual consumer state do not necessarily change at the exact same instant:
 
 ~~~java
 container.pause();
@@ -187,14 +187,14 @@ boolean pauseRequested = container.isPauseRequested();
 boolean consumerPaused = container.isConsumerPaused();
 ~~~
 
-- isPauseRequested() cho biết container đã nhận yêu cầu pause.
-- isConsumerPaused() cho biết consumer thread đã áp dụng pause.
+- isPauseRequested() indicates the container received the pause request.
+- isConsumerPaused() indicates the consumer thread has applied the pause.
 
-Với concurrent container, trạng thái cha phản ánh trạng thái điều phối của các child; cần quan sát thêm log/event của container nếu muốn chẩn đoán một child cụ thể. Không coi pause request là bằng chứng rằng mọi partition đã dừng fetch ngay tại dòng code tiếp theo.
+With concurrent containers, the parent state reflects coordination across children; inspect container logs/events if diagnosing an individual child. Do not treat a pause request as proof that every partition stopped fetching on the very next line of code.
 
-## 5. Pause theo từng partition
+## 5. Pausing Individual Partitions
 
-Đôi khi chỉ một partition bị lỗi dữ liệu, downstream theo một tenant bị nghẽn hoặc một partition cần được bảo trì. Dừng cả listener container có thể làm gián đoạn các partition khác đang xử lý bình thường. Spring Kafka hỗ trợ pause/resume theo TopicPartition:
+Sometimes only one partition has corrupt data, a single tenant's downstream is backed up, or one partition needs maintenance. Stopping the entire listener container disrupts other healthy partitions. Spring Kafka supports pausing/resuming by TopicPartition:
 
 ~~~java
 TopicPartition partition =
@@ -205,68 +205,68 @@ MessageListenerContainer container =
 
 container.pausePartition(partition);
 
-// Sau khi điều kiện đã được khắc phục:
+// Once the issue is resolved:
 container.resumePartition(partition);
 ~~~
 
-Các API trạng thái tương ứng có thể dùng để kiểm tra yêu cầu và trạng thái pause của partition:
+Corresponding status APIs check partition pause requests and state:
 
 ~~~java
 boolean requested = container.isPartitionPauseRequested(partition);
 boolean paused = container.isPartitionPaused(partition);
 ~~~
 
-Partition phải thuộc assignment của container để consumer thực hiện pause trên partition đó. Với concurrent container, partition cụ thể được một child consumer sở hữu; container cha điều phối yêu cầu tới child phù hợp. Nếu assignment thay đổi do rebalance, ứng dụng cần kiểm tra lại partition owner và chính sách pause sau khi partition được giao lại.
+The partition must belong to the container's assignment for the consumer to pause it. In a concurrent container, a specific partition is owned by one child consumer; the parent container routes the request to the right child. If assignments change during a rebalance, re-check partition ownership and pause policy after reassignment.
 
-Không nên lưu giả định rằng partition luôn thuộc một consumer/thread cố định. Kafka có thể chuyển partition sang child khác hoặc instance khác sau rebalance.
+Never assume a partition remains pinned to a fixed consumer/thread forever. Kafka can move partitions to another child or another instance after rebalances.
 
-### Khi nào nên pause toàn container, khi nào pause partition?
+### When to Pause the Whole Container vs. Specific Partitions?
 
-| Tình huống | Cách phù hợp |
+| Situation | Appropriate Approach |
 |---|---|
-| Database dùng chung đang quá tải, mọi record đều bị ảnh hưởng | Pause toàn container hoặc điều chỉnh concurrency/backpressure |
-| Một partition có poison record cần điều tra | Pause partition đó nếu muốn giữ các partition khác tiếp tục |
-| Bảo trì toàn bộ service hoặc chuẩn bị shutdown | Pause toàn container rồi stop theo kế hoạch |
-| Một tenant/aggregate có lỗi nhưng các tenant khác vẫn chạy | Cân nhắc partition pause nếu key/partitioning cho phép cô lập |
-| Cần deploy phiên bản mới và rời group | Stop container có kiểm soát, không chỉ pause |
+| Shared database overloaded; all records affected | Pause the whole container or tune concurrency/backpressure |
+| One partition has a poison record needing investigation | Pause that partition to keep other partitions moving |
+| Full service maintenance or preparing for shutdown | Pause the whole container then stop per plan |
+| One tenant/aggregate failing while others run normally | Consider partition pause if keys/partitioning isolate it |
+| Deploying a new version and leaving the group | Stop the container cleanly, do not just pause |
 
-## 6. Pause và poll: vì sao consumer vẫn sống?
+## 6. Pause and Poll: Why Does the Consumer Stay Alive?
 
-Kafka Consumer cần tiếp tục gọi poll để duy trì hoạt động group protocol. Khi pause qua container, Spring Kafka gọi các thao tác consumer ở đúng thread và tiếp tục vòng poll, nhưng không lấy thêm record từ partition đã pause.
+Kafka Consumers must keep calling poll to sustain the group protocol. When paused through the container, Spring Kafka invokes consumer operations on the right thread and continues the poll loop without fetching new records from paused partitions.
 
-Điều này khác với việc ứng dụng tự sleep consumer thread hoặc chặn thread quá lâu. Nếu listener thread không quay lại poll trong khoảng thời gian vượt max.poll.interval.ms, consumer có thể bị xem là không còn tiến triển và group sẽ rebalance. Pause container không phải là lời giải cho listener method bị block vô hạn; nó chỉ kiểm soát việc fetch record giữa các lần poll.
+This differs from sleeping the consumer thread or blocking it for long periods. If the listener thread fails to return to poll within max.poll.interval.ms, the consumer can be considered stalled and trigger a group rebalance. Pausing the container is not a cure for infinitely blocking listener methods; it only controls record fetching between polls.
 
-Nếu downstream chậm:
+When downstream slows down:
 
-1. Đo thời gian xử lý record và thời gian poll.
-2. Dùng pause để ngừng fetch thêm khi cần backpressure.
-3. Đảm bảo listener hiện tại có thể kết thúc trong giới hạn thời gian.
-4. Giám sát lag và tình trạng group.
-5. Resume khi downstream đủ khả năng nhận thêm công việc.
+1. Measure record processing time and poll intervals.
+2. Use pause to stop fetching more records when backpressure is needed.
+3. Ensure in-flight listener calls can finish within timeout bounds.
+4. Monitor lag and group health.
+5. Resume once downstream has capacity for more work.
 
-Không dùng pause/resume như một cơ chế thay thế timeout, circuit breaker hoặc giới hạn hàng đợi nội bộ.
+Do not use pause/resume as a substitute for timeouts, circuit breakers, or bounded internal queues.
 
-## 7. pauseImmediate và record đang nằm trong poll batch
+## 7. pauseImmediate and Records Already in a Poll Batch
 
-Một lần poll có thể trả về nhiều record. Theo hành vi mặc định, yêu cầu pause thường có hiệu lực sau khi container xử lý xong các record đã nhận trong poll trước đó. Điều này có nghĩa sau khi gọi pause, listener có thể vẫn xử lý một số record đã được poll và đang chờ trong batch.
+A single poll can return multiple records. By default, a pause request normally takes effect after the container finishes processing records already fetched in the previous poll. This means after calling pause, the listener may still process remaining buffered records from that poll batch.
 
-Spring Kafka từ phiên bản 2.9 hỗ trợ thuộc tính pauseImmediate. Khi bật, container áp dụng pause sau record hiện tại thay vì chờ xử lý hết các record còn lại từ poll trước. Các record chưa xử lý trong batch vẫn cần được giữ lại để xử lý sau khi resume; pause không được hiểu là xóa hoặc bỏ qua chúng.
+Starting in Spring Kafka 2.9, ContainerProperties supports pauseImmediate. When enabled, the container applies the pause after the current record rather than waiting for all remaining records from the previous poll. Unprocessed records from that batch are retained to be processed after resuming; pausing does not mean dropping or skipping them.
 
 ~~~java
 factory.getContainerProperties().setPauseImmediate(true);
 ~~~
 
-Hãy cân nhắc:
+Considerations:
 
-- pauseImmediate=false: có thể hoàn tất phần còn lại của poll batch trước khi pause; phù hợp khi muốn giảm số lần gián đoạn giữa batch.
-- pauseImmediate=true: phản ứng nhanh hơn với pause request; hữu ích khi cần dừng sớm do backpressure hoặc bảo trì.
-- Với batch listener, một batch được giao như một đơn vị; hành vi dừng giữa các record phụ thuộc listener/container mode và phiên bản. Cần kiểm thử đúng loại listener đang dùng.
+- pauseImmediate=false: completes the rest of the poll batch before pausing; useful for minimizing mid-batch interruptions.
+- pauseImmediate=true: reacts faster to pause requests; useful when quick backpressure or maintenance stops are needed.
+- For batch listeners, a batch is delivered as one unit; stopping mid-record depends on listener/container mode and version. Test with your exact listener type.
 
-Pause không hủy một record mà listener đã bắt đầu xử lý. Nếu cần hủy công việc đang chạy, ứng dụng phải có cơ chế cancellation riêng và bảo đảm side effect/offset không bị ghi nhận sai.
+Pausing does not cancel a record that the listener has already started processing. If in-flight work must be canceled, implement application-level cancellation and ensure side effects and offsets are not recorded inaccurately.
 
-## 8. Cấu hình container factory
+## 8. Configuring Container Factories
 
-Container factory định nghĩa cấu hình chung cho listener được tạo từ annotation. Ví dụ:
+The container factory defines shared settings for annotation-driven listeners. Example:
 
 ~~~java
 @Bean
@@ -289,47 +289,47 @@ ordersKafkaListenerContainerFactory(
 }
 ~~~
 
-Các thuộc tính trong ví dụ:
+Properties in the example:
 
-| Thuộc tính | Mục đích |
+| Property | Purpose |
 |---|---|
-| concurrency | Số child consumer container được tạo |
-| pollTimeout | Thời gian chờ của một lần poll |
-| ackMode | Thời điểm container commit offset sau xử lý |
-| shutdownTimeout | Thời gian container chờ khi đóng consumer |
-| pauseImmediate | Áp dụng pause sau record hiện tại thay vì chờ hết poll batch |
+| concurrency | Number of child consumer containers created |
+| pollTimeout | Wait timeout for a single poll |
+| ackMode | When the container commits offsets after processing |
+| shutdownTimeout | How long the container waits when closing consumers |
+| pauseImmediate | Apply pause after the current record instead of finishing the poll batch |
 
-Giá trị cấu hình cần dựa trên thời gian xử lý thực tế và SLO. Không tăng shutdown timeout vô hạn để che listener bị treo; cần có timeout cho database/API và giới hạn thời gian xử lý record.
+Base values on actual processing times and SLOs. Never inflate shutdown timeout indefinitely to mask hung listeners; configure database/API timeouts and bound record processing duration.
 
-## 9. Graceful shutdown là gì?
+## 9. What Is Graceful Shutdown?
 
-Graceful shutdown là quá trình dừng service sao cho listener có cơ hội hoàn tất công việc đang xử lý, offset được ghi nhận theo đúng semantics và consumer đóng sạch. Mục tiêu là giảm số record phải giao lại, tránh side effect trùng và tránh mất dữ liệu do commit sai.
+Graceful shutdown is stopping a service so listeners have a chance to finish in-flight work, offsets commit per intended semantics, and consumers close cleanly. The goal is minimizing redeliveries, avoiding duplicate side effects, and preventing data loss from wrong commits.
 
-Một shutdown đột ngột có thể xảy ra khi:
+Abrupt shutdowns happen when:
 
-- JVM bị kill ngay lập tức.
-- Container runtime hết thời gian termination grace period.
-- Pod bị xóa cưỡng bức.
-- Process crash do lỗi bộ nhớ hoặc lỗi native.
-- Listener bị block và không kết thúc trước shutdown deadline.
+- The JVM is killed immediately.
+- The container runtime's termination grace period expires.
+- A Pod is force-deleted.
+- The process crashes due to out-of-memory or native errors.
+- A listener blocks and does not finish before the shutdown deadline.
 
-Kafka giữ record trong topic theo retention; nếu consumer chưa commit offset sau khi xử lý, record thường sẽ được giao lại khi group tiếp tục. Vì vậy, shutdown không nên commit offset của công việc chưa hoàn tất chỉ để làm group trông như đã xử lý xong.
+Kafka retains records in topics per retention; if a consumer stops before committing offsets for processed work, records are normally redelivered when the group resumes. Therefore, shutdown must never commit offsets for unfinished work just to make the group look caught up.
 
-### Trình tự shutdown khuyến nghị
+### Recommended Shutdown Sequence
 
-1. Đưa instance ra khỏi trạng thái nhận request mới nếu service còn phục vụ HTTP/API.
-2. Ngừng nhận command mới hoặc ngừng tạo công việc mới vào listener nội bộ.
-3. Có thể pause listener để ngăn fetch thêm record và cho phép backlog nằm lại trong Kafka.
-4. Chờ listener đang xử lý hoàn tất trong giới hạn timeout.
-5. Stop container và chờ callback xác nhận consumer đã đóng.
-6. Sau khi listener dừng, đóng database pool, HTTP client và các dependency khác.
-7. Kết thúc process trước khi orchestration buộc kill.
+1. Take the instance out of receiving new traffic if the service also serves HTTP/APIs.
+2. Stop accepting new commands or enqueuing new internal listener work.
+3. Optionally pause listeners to stop fetching new records while backlog stays in Kafka.
+4. Wait for in-flight listener work to complete within a bounded timeout.
+5. Stop containers and wait for callbacks confirming consumers have closed.
+6. After listeners stop, close database pools, HTTP clients, and other dependencies.
+7. Exit the process before orchestration forces a kill.
 
-Pause là bước tùy theo yêu cầu: nếu muốn listener xử lý hết batch hiện tại rồi dừng, có thể gọi stop trực tiếp theo lifecycle; nếu muốn tạo một khoảng drain có kiểm soát trước khi stop, pause trước rồi chờ công việc hiện tại hoàn tất.
+Pausing is optional depending on requirements: to let listeners finish the current batch and stop, lifecycle stop suffices; to provide a controlled drain window before stopping, pause first and wait for in-flight work to finish.
 
-## 10. Dừng container có callback
+## 10. Stopping Containers with a Callback
 
-MessageListenerContainer hỗ trợ stop với callback để biết khi container đã dừng. Đây là cách hữu ích khi shutdown coordinator cần chờ listener kết thúc trước khi đóng dependency.
+MessageListenerContainer supports stop with a callback to signal when the container has stopped. This helps when a shutdown coordinator must wait for listeners to finish before closing dependencies.
 
 ~~~java
 public void stopListenerAndNotify() {
@@ -348,40 +348,40 @@ public void stopListenerAndNotify() {
 }
 ~~~
 
-shutdownSignal là completion primitive do ứng dụng quản lý, ví dụ CompletableFuture. Callback chỉ báo container đã hoàn tất stop; không dùng callback để giả định mọi nghiệp vụ trong hệ thống khác cũng đã hoàn tất nếu chúng không nằm trong listener lifecycle.
+shutdownSignal is an application-managed completion primitive such as CompletableFuture. The callback only confirms the container finished stopping; do not treat it as proof that work in external systems finished if those operations fall outside listener lifecycle.
 
-Nếu gọi stop từ listener thread hoặc một callback đang được thực thi bởi chính container, cần tránh chờ đồng bộ theo cách gây deadlock. Điều phối shutdown từ thread quản lý ứng dụng và không block consumer thread chờ chính nó dừng.
+If calling stop from a listener thread or a callback running on the container itself, avoid blocking synchronously in a way that deadlocks. Coordinate shutdown from an application management thread and never block a consumer thread waiting for itself to stop.
 
-## 11. Offset và acknowledgment khi shutdown
+## 11. Offsets and Acknowledgments During Shutdown
 
-Offset commit phụ thuộc AckMode, transaction và việc listener đã hoàn tất hay chưa.
+Offset commits depend on AckMode, transactions, and whether the listener finished.
 
-| Ack mode | Hành vi liên quan shutdown |
+| Ack Mode | Shutdown-Related Behavior |
 |---|---|
-| RECORD | Offset record được commit sau khi listener xử lý thành công theo container policy |
-| BATCH | Offset được commit sau khi các record của poll batch xử lý thành công |
-| MANUAL | Ứng dụng phải acknowledge đúng thời điểm sau khi side effect hoàn tất |
-| MANUAL_IMMEDIATE | Acknowledge có thể yêu cầu commit ngay theo consumer-thread/container semantics |
-| Transactional listener | Offset được đưa vào Kafka transaction theo cấu hình transaction; transaction phải commit thành công |
+| RECORD | Record offset commits after the listener succeeds per container policy |
+| BATCH | Offsets commit once all records in the poll batch finish successfully |
+| MANUAL | Application must acknowledge at the right point after side effects complete |
+| MANUAL_IMMEDIATE | Acknowledge can trigger immediate commit per consumer-thread/container semantics |
+| Transactional listener | Offsets enter the Kafka transaction per transaction config; transaction must commit |
 
-Nếu listener chưa hoàn tất và offset chưa commit, lần chạy sau có thể nhận lại record. Đây là hành vi an toàn của at-least-once nếu consumer idempotent. Nếu database đã cập nhật nhưng offset chưa commit, inbox/unique constraint phải ngăn side effect bị áp dụng hai lần.
+If a listener has not finished and offsets remain uncommitted, the next run can re-receive the record. This is safe at-least-once behavior when consumers are idempotent. If a database updated yet offsets did not commit, inbox/unique constraints must prevent applying side effects twice.
 
-Không commit offset trước khi side effect hoàn tất chỉ để giảm thời gian shutdown. Làm vậy biến shutdown thành cửa sổ mất xử lý.
+Never commit offsets before side effects complete just to speed up shutdown. Doing so turns shutdown into a data-loss window.
 
-### Xử lý bất đồng bộ
+### Asynchronous Processing
 
-Nếu listener gửi record sang worker pool rồi trả về ngay, container có thể xem listener method đã hoàn tất và commit offset trong khi tác vụ thực tế vẫn đang chạy. Với xử lý bất đồng bộ, cần thiết kế acknowledgment và tracking công việc để offset chỉ tiến qua các record đã hoàn tất liên tục theo từng partition.
+If a listener hands a record off to a worker pool and returns right away, the container may treat the listener method as finished and commit the offset while the actual work is still running. With asynchronous processing, design acknowledgment and work tracking so offsets advance only past contiguous completed records per partition.
 
-Khi shutdown:
+During shutdown:
 
-- Ngừng submit tác vụ mới.
-- Chờ worker pool drain trong timeout giới hạn.
-- Chỉ acknowledge các record đã hoàn tất.
-- Nếu hết timeout, để record chưa hoàn tất được replay và bảo vệ side effect bằng idempotency.
+- Stop submitting new tasks.
+- Drain the worker pool within a bounded timeout.
+- Acknowledge only completed records.
+- If the timeout expires, allow unfinished records to replay and guard side effects with idempotency.
 
-## 12. Spring Boot và cấu hình shutdown
+## 12. Spring Boot and Shutdown Configuration
 
-Spring Boot quản lý ApplicationContext shutdown và các SmartLifecycle bean. Khi nhận tín hiệu dừng hợp lệ, Spring gọi lifecycle stop theo phase. Có thể bật graceful shutdown cho web server để ngừng nhận request mới và chờ request đang chạy:
+Spring Boot manages ApplicationContext shutdown and SmartLifecycle beans. Upon receiving a valid stop signal, Spring stops lifecycle beans by phase. You can enable graceful shutdown for the web server to reject new requests and wait for active ones:
 
 ~~~yaml
 server:
@@ -396,15 +396,15 @@ spring:
       concurrency: 3
 ~~~
 
-server.shutdown: graceful điều khiển web server, không tự đảm bảo toàn bộ Kafka listener và downstream đã drain theo chính sách nghiệp vụ. timeout-per-shutdown-phase giới hạn thời gian Spring chờ từng lifecycle phase; cần phối hợp với shutdown timeout của Kafka container và orchestration termination grace period.
+server.shutdown: graceful controls the web server and does not automatically ensure every Kafka listener and downstream dependency drains per business policy. timeout-per-shutdown-phase bounds how long Spring waits per lifecycle phase; align it with Kafka container shutdown timeouts and orchestration termination grace periods.
 
-Ví dụ nếu listener có thể xử lý một record tối đa 8 giây, container có nhiều child và downstream cần thêm thời gian đóng, hãy đặt ngân sách shutdown đủ lớn cho drain và close, đồng thời đặt timeout nghiệp vụ hữu hạn. Không lấy một con số cố định áp dụng cho mọi service.
+For example, if a listener can take up to 8 seconds per record, the container runs several children, and downstream clients need time to close, size the shutdown budget for drain and close while keeping business timeouts bounded. Never copy one fixed number blindly across all services.
 
-## 13. Graceful shutdown trong Kubernetes
+## 13. Graceful Shutdown in Kubernetes
 
-Khi chạy trong Kubernetes, thời gian dừng thực tế bị giới hạn bởi terminationGracePeriodSeconds. Sau khi Pod nhận tín hiệu terminate, kubelet có thể chạy preStop hook, gửi SIGTERM và sau thời hạn sẽ gửi SIGKILL nếu process chưa thoát.
+In Kubernetes, total shutdown time is bounded by terminationGracePeriodSeconds. After a Pod enters termination, kubelet may run a preStop hook, send SIGTERM, and send SIGKILL once the grace period expires if the process has not exited.
 
-Ví dụ Deployment:
+Deployment example:
 
 ~~~yaml
 spec:
@@ -418,47 +418,47 @@ spec:
             command: ["/bin/sh", "-c", "sleep 5"]
 ~~~
 
-Sleep chỉ là ví dụ về khoảng thời gian orchestration trước khi gửi tín hiệu tiếp theo; production nên dùng readiness/endpoint hoặc hook có chủ đích để ngừng traffic và drain. Không dựa vào sleep đơn thuần để chứng minh listener đã pause hoặc hoàn tất.
+Sleep only illustrates an orchestration pause before subsequent signals; production setups should use readiness/endpoints or deliberate hooks to stop traffic and drain. Do not rely on sleep alone to assume listeners paused or finished.
 
-Thời gian Kubernetes phải lớn hơn tổng ngân sách cần cho:
+The Kubernetes grace period must exceed the total budget required to:
 
-- Ngừng nhận request mới và cập nhật readiness.
-- Drain listener/record đang xử lý.
-- Đóng Kafka consumer và các dependency.
-- Biên độ dự phòng cho scheduler, GC và network.
+- Stop receiving new requests and update readiness.
+- Drain in-flight listeners/records.
+- Close Kafka consumers and dependencies.
+- Leave margin for scheduling, GC, and network delays.
 
-Nếu terminationGracePeriodSeconds ngắn hơn thời gian container cần, Pod có thể bị kill giữa lúc xử lý; record chưa commit sẽ được giao lại. Điều này cần được dự liệu bằng idempotent consumer.
+If terminationGracePeriodSeconds is shorter than the container needs, the Pod may be killed mid-processing; uncommitted records will be redelivered. Plan for this with idempotent consumers.
 
-## 14. Pause để backpressure và bảo trì
+## 14. Pausing for Backpressure and Maintenance
 
-Pause có thể được dùng khi hệ thống phía sau không còn đủ năng lực nhận thêm công việc:
+Pausing can be used when downstream systems lack capacity for additional work:
 
 ~~~mermaid
 flowchart TD
-    A[Downstream latency/error tăng] --> B[Đánh giá backlog và in-flight work]
-    B --> C[Pause listener/container hoặc partition]
-    C --> D[Kafka tiếp tục giữ record]
-    D --> E[Khắc phục database/API]
-    E --> F[Kiểm tra capacity và consumer health]
+    A[Downstream latency/errors rise] --> B[Assess backlog and in-flight work]
+    B --> C[Pause listener/container or partition]
+    C --> D[Kafka retains incoming records]
+    D --> E[Remediate database/API]
+    E --> F[Verify capacity and consumer health]
     F --> G[Resume container/partition]
-    G --> H[Theo dõi lag giảm và throughput ổn định]
+    G --> H[Monitor lag drain and steady throughput]
 ~~~
 
-Khi pause dài:
+During extended pauses:
 
-- Theo dõi consumer lag và retention headroom.
-- Bảo đảm group vẫn hoạt động và container tiếp tục poll.
-- Không để dữ liệu tồn tại lâu hơn retention nếu cần xử lý đầy đủ.
-- Đặt cảnh báo khi pause vượt thời gian dự kiến.
-- Có người hoặc automation chịu trách nhiệm resume sau khi điều kiện phục hồi.
+- Monitor consumer lag and retention headroom.
+- Ensure the group stays healthy and containers keep polling.
+- Do not pause longer than topic retention if full processing is required.
+- Set alerts when a pause exceeds expected duration.
+- Assign an owner or automation to resume once conditions recover.
 
-Nếu consumer bị pause lâu hơn retention, record cũ có thể bị xóa trước khi được đọc. Pause không kéo dài retention và không tạo bản sao dữ liệu.
+If a consumer stays paused longer than topic retention, older records can expire before being read. Pausing does not extend retention or create duplicate storage.
 
-## 15. Pause/resume bằng actuator hoặc API vận hành
+## 15. Pause/Resume via Actuator or Operational APIs
 
-Một ứng dụng có thể cung cấp endpoint nội bộ hoặc lệnh vận hành để pause/resume listener. Nếu tạo REST endpoint, cần bảo vệ bằng authentication, authorization và audit; không để người dùng bên ngoài tùy ý dừng consumer.
+An application can expose internal endpoints or operational commands to pause/resume listeners. When creating REST endpoints, protect them with authentication, authorization, and auditing; never let external users stop consumers freely.
 
-Ví dụ service layer:
+Service-layer example:
 
 ~~~java
 @Service
@@ -502,30 +502,30 @@ public class KafkaListenerOperations {
 }
 ~~~
 
-ListenerStatus là DTO do ứng dụng định nghĩa. Endpoint vận hành nên trả về trạng thái yêu cầu và trạng thái đã áp dụng riêng biệt, vì pause/resume có thể cần một khoảng thời gian mới được thực hiện trên consumer thread.
+ListenerStatus is an application-defined DTO. Operational endpoints should return requested status and applied status separately because pause/resume can take a brief moment to execute on the consumer thread.
 
-Không nên để endpoint pause/resume nhận tùy ý topic/partition mà không kiểm tra allowlist. Ghi audit ai yêu cầu, listener nào, lý do, thời điểm và kết quả.
+Do not let pause/resume endpoints accept arbitrary topics/partitions without an allowlist check. Audit who requested the action, which listener, the reason, timestamp, and outcome.
 
-## 16. Theo dõi lifecycle và tình trạng listener
+## 16. Monitoring Lifecycle and Listener Health
 
-Những tín hiệu cần theo dõi:
+Signals to monitor:
 
-| Tín hiệu | Ý nghĩa |
+| Signal | Meaning |
 |---|---|
-| Container running/stopped | Listener có đang hoạt động không |
-| Pause requested / consumer paused | Yêu cầu pause đã được áp dụng chưa |
-| Assigned partitions | Container đang sở hữu partition nào |
-| Consumer lag | Backlog tăng hay giảm |
-| Record processing duration | Listener có bị chậm hoặc block không |
-| Poll interval / max poll violations | Consumer có nguy cơ rời group do xử lý quá lâu không |
-| Rebalance count/duration | Membership có thay đổi liên tục không |
-| Commit success/failure | Tiến độ group có được lưu không |
-| Shutdown duration | Container có dừng trong ngân sách không |
-| In-flight work at shutdown | Có record đang xử lý khi nhận tín hiệu dừng không |
+| Container running/stopped | Whether the listener is active |
+| Pause requested / consumer paused | Whether pause requests have taken effect |
+| Assigned partitions | Which partitions the container currently owns |
+| Consumer lag | Whether backlog is growing or shrinking |
+| Record processing duration | Whether the listener is slow or blocked |
+| Poll interval / max poll violations | Whether consumers risk eviction from taking too long |
+| Rebalance count/duration | Whether group membership is churning |
+| Commit success/failure | Whether group progress is being saved |
+| Shutdown duration | Whether containers stop within budget |
+| In-flight work at shutdown | Whether records are active when stop signals arrive |
 
-Spring Kafka phát các application event liên quan đến container/consumer lifecycle và idle state tùy phiên bản. Có thể dùng event listener để ghi log hoặc cập nhật trạng thái vận hành; không dùng event bất đồng bộ làm cơ chế duy nhất để bảo đảm commit offset hoặc hoàn tất side effect.
+Spring Kafka publishes application events for container/consumer lifecycles and idle states depending on version. You can use event listeners for logging or operational state updates; never rely solely on async events to guarantee offset commits or side-effect completion.
 
-Ví dụ quan sát idle event:
+Example observing idle events:
 
 ~~~java
 @Component
@@ -541,86 +541,86 @@ public class KafkaContainerEvents {
 }
 ~~~
 
-Idle event chỉ nói container không nhận record trong khoảng thời gian cấu hình; nó không chứng minh consumer đã pause hoặc group bị lỗi. Cần đối chiếu assignment, lag và trạng thái broker.
+An idle event only indicates the container received no records within the configured idle interval; it does not prove the consumer is paused or the group is broken. Correlate with assignments, lag, and broker state.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Gọi pause nhưng listener vẫn xử lý vài record | Các record đã được poll trước khi pause có hiệu lực | Cân nhắc pauseImmediate, hiểu poll batch và chờ trạng thái consumer paused |
-| Gọi resume nhưng chưa thấy record | Consumer chưa áp dụng resume, partition chưa có dữ liệu hoặc group đang rebalance | Kiểm tra trạng thái container, assignment, lag và poll |
-| Pause toàn container làm mọi partition ngừng | Pause áp dụng cho tất cả child/partition của listener | Dùng pausePartition nếu chỉ cần cô lập một partition |
-| Stop làm group rebalance | Consumer đóng và rời group | Đây là hành vi bình thường; dùng pause nếu chỉ muốn tạm dừng fetch |
-| Consumer bị loại khỏi group khi listener xử lý lâu | Poll thread không gọi poll kịp max.poll.interval.ms | Giảm thời gian xử lý, chia batch hoặc thiết kế async có kiểm soát |
-| Shutdown hết timeout rồi Pod bị kill | Listener/downstream bị treo hoặc grace period quá ngắn | Đặt timeout nghiệp vụ, tăng ngân sách hợp lý, kiểm tra in-flight work |
-| Record được giao lại sau restart | Offset chưa commit trước khi process dừng | Thiết kế at-least-once và idempotent side effect |
-| Offset commit nhưng side effect chưa hoàn tất | Ack/commit quá sớm hoặc async listener trả về trước worker | Điều chỉnh ack/transaction và theo dõi công việc thực tế |
-| Pause partition không có tác dụng | Partition không thuộc assignment của container hoặc assignment đã đổi | Kiểm tra owner và yêu cầu pause sau rebalance |
+| Called pause yet listener still processes a few records | Records were already polled before pause took effect | Consider pauseImmediate, understand poll batches, and wait for consumer paused state |
+| Called resume yet no records appear | Consumer has not applied resume, partition is empty, or group is rebalancing | Check container status, assignments, lag, and polling |
+| Pausing container stops every partition | Pause applies to all children/partitions of the listener | Use pausePartition when isolating a single partition |
+| Stopping triggers a group rebalance | Consumer closes and leaves the group | Expected behavior; use pause if only suspending fetches |
+| Consumer evicted during slow processing | Poll thread missed max.poll.interval.ms | Reduce processing time, split batches, or use controlled async |
+| Shutdown times out and Pod is killed | Hung listener/downstream or short grace period | Configure business timeouts, size shutdown budgets properly, inspect in-flight work |
+| Records redelivered after restart | Offsets were not committed before stopping | Design at-least-once and idempotent side effects |
+| Offsets committed before side effects finished | Ack/commit too early or async listener returned before worker | Adjust ack/transaction settings and track actual work |
+| Partition pause has no effect | Partition not in container assignment or assignment shifted | Check owner and re-apply pause after rebalance |
 
-## 18. Runbook bảo trì listener
+## 18. Listener Maintenance Runbook
 
-Một quy trình bảo trì ngắn có thể thực hiện như sau:
+A short maintenance procedure can follow these steps:
 
-1. Xác định listener ID, consumer group và các partition đang được giao.
-2. Kiểm tra consumer lag, record đang xử lý và downstream health.
-3. Đánh dấu instance không nhận request mới nếu cần.
-4. Gọi pause toàn container hoặc partition theo phạm vi bảo trì.
-5. Xác minh pause request và trạng thái consumer paused.
-6. Thực hiện bảo trì database/API hoặc thay đổi cấu hình.
-7. Kiểm tra dependency phục hồi và khả năng xử lý backlog.
-8. Gọi resume.
-9. Theo dõi lag, throughput, commit và rebalance cho tới khi ổn định.
-10. Ghi lại thời gian pause, lý do, người thực hiện và kết quả.
+1. Identify listener ID, consumer group, and assigned partitions.
+2. Inspect consumer lag, active processing, and downstream health.
+3. Mark the instance out of service for new requests if needed.
+4. Pause the container or specific partitions per maintenance scope.
+5. Verify pause requested and consumer paused states.
+6. Perform database/API maintenance or configuration updates.
+7. Verify dependencies have recovered and can handle backlog.
+8. Call resume.
+9. Monitor lag, throughput, commits, and rebalances until stable.
+10. Record pause duration, reason, operator, and outcome.
 
-Nếu mục tiêu là deploy phiên bản mới, sau khi drain và stop container, để ApplicationContext khởi động lại listener theo cấu hình mới. Không giữ consumer paused vô thời hạn rồi cho rằng service đã được deploy xong.
+If deploying a new version, after draining and stopping containers, let ApplicationContext restart listeners with the new configuration. Never leave consumers paused indefinitely and assume a deployment completed cleanly.
 
-## 19. Bài thực hành: pause, resume và graceful shutdown
+## 19. Lab: Pause, Resume, and Graceful Shutdown
 
-Tạo Spring Boot service với @KafkaListener trên topic orders.events, concurrency bằng hai và group ID riêng trong môi trường lab.
+Create a Spring Boot service with a @KafkaListener on topic orders.events, concurrency two, and a dedicated group ID in a lab environment.
 
-1. Khởi động ứng dụng và xác minh hai consumer instance được tạo.
-2. Dùng Kafka CLI xem member/partition assignment của group.
-3. Gọi registry để pause listener; xác minh pause requested rồi consumer paused.
-4. Gửi thêm record trong lúc pause và xác minh backlog tăng nhưng listener không fetch record mới.
-5. Resume listener và quan sát lag giảm.
-6. Pause một partition, gửi record vào nhiều partition và xác minh các partition khác vẫn xử lý.
-7. Bật pauseImmediate và so sánh số record đang được xử lý sau khi gửi pause request.
-8. Gọi stop với callback; xác minh callback chỉ chạy sau khi container đã dừng.
-9. Dừng ứng dụng khi một record đang xử lý; thử crash trước commit trong lab và xác minh record được giao lại.
-10. Bật inbox/idempotency ở database và lặp lại thử nghiệm để xác minh side effect không bị nhân đôi.
-11. Mô phỏng downstream timeout và đo thời gian shutdown so với ngân sách lifecycle/Kubernetes.
+1. Start the application and verify two consumer instances are created.
+2. Use the Kafka CLI to inspect group members and partition assignments.
+3. Use the registry to pause the listener; confirm pause requested and then consumer paused.
+4. Send additional records while paused and confirm backlog grows while the listener fetches no new records.
+5. Resume the listener and observe lag draining.
+6. Pause one partition, send records across multiple partitions, and confirm other partitions keep processing.
+7. Enable pauseImmediate and compare how many records process after requesting pause.
+8. Call stop with a callback; confirm the callback executes only after the container stops.
+9. Stop the application mid-record; test crashing before commit in the lab and verify redelivery.
+10. Enable database inbox/idempotency and repeat the test to confirm side effects do not duplicate.
+11. Simulate downstream timeouts and measure shutdown duration against lifecycle/Kubernetes budgets.
 
-Chỉ thử nghiệm trên môi trường lab. Không pause hoặc stop consumer production khi chưa xác định tác động tới lag, retention, SLA và các member còn lại trong group.
+Test only in lab environments. Never pause or stop production consumers without confirming impact on lag, retention, SLAs, and remaining group members.
 
-## 20. Checklist triển khai
+## 20. Implementation Checklist
 
-- Đặt ID rõ ràng cho mỗi @KafkaListener cần điều khiển riêng.
-- Dùng KafkaListenerEndpointRegistry để điều khiển listener được tạo từ annotation.
-- Phân biệt pause/resume với start/stop.
-- Kiểm tra trạng thái pause request và consumer paused.
-- Dùng pausePartition khi chỉ cần cô lập partition và theo dõi rebalance.
-- Hiểu các record đã được poll có thể tiếp tục được xử lý sau pause request.
-- Chỉ bật pauseImmediate khi semantics phù hợp với record/batch listener và đã kiểm thử.
-- Đặt timeout hữu hạn cho listener và downstream.
-- Chọn AckMode/transaction phù hợp; không commit offset trước side effect.
-- Đảm bảo consumer idempotent để chịu record được giao lại sau crash.
-- Đặt shutdownTimeout và Spring lifecycle timeout theo ngân sách xử lý thực tế.
-- Đặt Kubernetes terminationGracePeriodSeconds đủ cho drain và close.
-- Đóng listener trước khi đóng database pool hoặc HTTP client mà listener cần.
-- Bảo vệ endpoint vận hành pause/resume và ghi audit.
-- Theo dõi lag, rebalance, commit, pause duration và shutdown duration.
+- Assign explicit IDs to every @KafkaListener needing individual control.
+- Use KafkaListenerEndpointRegistry to control annotation-driven listeners.
+- Distinguish pause/resume from start/stop.
+- Verify both pause requested and consumer paused states.
+- Use pausePartition when isolating individual partitions and track rebalances.
+- Understand that already-polled records can still process after a pause request.
+- Enable pauseImmediate only when semantics fit record/batch listeners and after testing.
+- Enforce bounded timeouts on listeners and downstream calls.
+- Choose AckMode/transactions carefully; never commit offsets before side effects.
+- Ensure consumers are idempotent to handle redelivery after crashes.
+- Size shutdownTimeout and Spring lifecycle timeouts to real processing budgets.
+- Size Kubernetes terminationGracePeriodSeconds to cover drain and close.
+- Stop listeners before closing database pools or HTTP clients they depend on.
+- Secure pause/resume operational endpoints and log audits.
+- Monitor lag, rebalances, commits, pause duration, and shutdown duration.
 
-## 21. Những nhầm lẫn thường gặp
+## 21. Common Misconceptions
 
-- **Pause giống stop:** pause giữ consumer trong group; stop đóng consumer và có thể kích hoạt rebalance.
-- **Pause dừng heartbeat:** container vẫn poll để duy trì group membership trong lúc paused.
-- **Pause có hiệu lực ngay lập tức:** các record đã được poll có thể vẫn được xử lý; pauseImmediate thay đổi thời điểm pause có hiệu lực.
-- **Resume tạo consumer mới:** resume tiếp tục consumer đang tồn tại; start mới khởi động lifecycle của container đã stopped.
-- **Pause partition luôn giữ owner cố định:** rebalance có thể chuyển partition sang consumer khác.
-- **Stop bảo đảm mọi record đã xử lý:** record chưa commit có thể được giao lại.
-- **Graceful shutdown bảo đảm exactly-once:** nó chỉ điều phối lifecycle; idempotency/transaction vẫn cần để xử lý cửa sổ lỗi.
-- **Tăng shutdown timeout sửa listener bị treo:** cần timeout cho downstream và giới hạn xử lý, không chỉ kéo dài thời gian chờ.
-- **Spring Boot graceful web shutdown tự dừng Kafka theo đúng nghiệp vụ:** web server và Kafka listener là hai lifecycle cần phối hợp.
-- **Pause lâu không ảnh hưởng dữ liệu:** retention vẫn tiếp tục; record có thể hết hạn trước khi consumer resume.
+- **Pause equals stop:** pausing keeps consumers in the group; stopping closes consumers and can trigger rebalances.
+- **Pause stops heartbeats:** containers keep polling to preserve group membership while paused.
+- **Pause takes effect instantaneously:** already-polled records may continue processing; pauseImmediate alters when pause takes effect.
+- **Resume creates a new consumer:** resume continues the existing consumer; start initializes the lifecycle of a stopped container.
+- **Partition pause keeps a permanent owner:** rebalances can move partitions to another consumer.
+- **Stop guarantees all records finished:** uncommitted records can be redelivered.
+- **Graceful shutdown guarantees exactly-once:** it only coordinates lifecycle; idempotency/transactions are still needed for failure windows.
+- **Raising shutdown timeout fixes hung listeners:** configure downstream timeouts and processing bounds rather than simply extending waits.
+- **Spring Boot graceful web shutdown automatically stops Kafka per business needs:** web server and Kafka listeners are separate lifecycles that must be coordinated.
+- **Long pauses do not affect data:** topic retention still runs; records can expire before the consumer resumes.
 
-Spring Kafka listener container là nơi quản lý consumer lifecycle, polling, assignment, acknowledgment và shutdown. Pause/resume phù hợp để điều tiết fetch mà vẫn giữ membership; pause theo partition giúp giới hạn phạm vi gián đoạn; stop kết thúc consumer và cho phép group rebalance. Một graceful shutdown đúng cần drain công việc, commit offset theo kết quả thực tế, đóng container trước dependency và dự trù thời gian orchestration. Khi vẫn có khả năng crash hoặc timeout, consumer phải idempotent để record được giao lại mà không tạo side effect trùng.
+Spring Kafka listener containers govern consumer lifecycles, polling, assignments, acknowledgments, and shutdown. Pause/resume throttles fetching while retaining group membership; per-partition pauses limit disruption scope; stopping terminates consumers and allows group rebalances. Proper graceful shutdown drains in-flight work, commits offsets based on real outcomes, closes containers before dependencies, and reserves sufficient orchestration time. Whenever crashes or timeouts remain possible, consumers must be idempotent so redelivered records do not duplicate side effects.

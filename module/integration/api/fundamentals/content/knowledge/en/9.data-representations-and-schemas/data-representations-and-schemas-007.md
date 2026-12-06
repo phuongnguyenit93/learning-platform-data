@@ -1,8 +1,8 @@
-# Quy ước đặt tên trường và giữ nhất quán trong toàn bộ API
+# Field Naming Conventions and Maintaining Consistency Across the Entire API
 
-## 1. Tên trường là một phần của hợp đồng, không chỉ là sở thích viết code
+## 1. Field Names Are Part of the Contract, Not Just Coding Style
 
-Hai hệ thống có thể hiểu cùng một ý nghĩa nghiệp vụ nhưng vẫn tích hợp lỗi chỉ vì dùng những tên trường khác nhau. Ví dụ, hệ thống A gửi:
+Two systems can agree on the exact same business meaning and still fail to integrate simply because they use different field names. For example, system A sends:
 
 ~~~json
 {
@@ -12,7 +12,7 @@ Hai hệ thống có thể hiểu cùng một ý nghĩa nghiệp vụ nhưng v�
 }
 ~~~
 
-Trong khi hệ thống B chờ:
+While system B expects:
 
 ~~~json
 {
@@ -22,9 +22,9 @@ Trong khi hệ thống B chờ:
 }
 ~~~
 
-Với con người, hai object này khá dễ đối chiếu. Nhưng với JSON và nhiều thư viện deserialize, **orderId** và **order_id** là **hai tên thuộc tính khác nhau**. Nếu phía B chỉ chờ **order_id** thì giá trị **orderId** từ A không tự được gán vào trường đó.
+To a human reader, these two objects are easy to match. Yet to JSON and many deserialization libraries, **orderId** and **order_id** are **two distinct property names**. If side B only expects **order_id**, the value of **orderId** from A will not automatically populate that field.
 
-Rủi ro còn lớn hơn khi một API dùng nhiều kiểu đặt tên trong cùng hợp đồng:
+The risk grows even larger when an API mixes multiple naming styles within the same contract:
 
 ~~~json
 {
@@ -36,25 +36,25 @@ Rủi ro còn lớn hơn khi một API dùng nhiều kiểu đặt tên trong c�
 }
 ~~~
 
-Client phải ghi nhớ ngoại lệ cho từng trường. SDK có thể sinh ra các tên property khác nhau; người bảo trì dễ phát sinh bug khi thêm endpoint; đối tác có thể gửi sai key mà không nhận ra. Tệ hơn, **TotalAmount** chưa nói đó là tiền gì, đơn vị đồng hay xu, số nguyên hay số thập phân.
+Clients must memorize per-field exceptions. SDKs may generate inconsistent property names; maintainers easily introduce bugs when adding endpoints; partners can send wrong keys without noticing. Worse, **TotalAmount** does not indicate what currency it is, whether it is in major or minor units, or whether it is an integer or decimal.
 
-Trong chương **Biểu diễn dữ liệu và hợp đồng schema** thuộc **INTEGRATION_API_FUNDAMENTALS**, đặt tên trường cần được xem là một quyết định **thiết kế hợp đồng giao tiếp giữa các hệ thống**. Quyết định này liên quan trực tiếp tới mô hình request-response, HTTP, dữ liệu trao đổi, lỗi, phiên bản, khả năng tương thích, bảo mật và hiệu năng vận hành.
+In the chapter **Data Representations and Schema Contracts** of **INTEGRATION_API_FUNDAMENTALS**, field naming must be treated as a **communication contract design decision between systems**. This decision directly affects request-response models, HTTP, exchanged data, errors, versioning, compatibility, security, and operational performance.
 
-**Sau bài học, người học cần có khả năng:**
+**After this lesson, learners should be able to:**
 
-1. Lựa chọn quy ước đặt tên cho JSON, URI, query parameter và HTTP header mà không trộn lẫn quy tắc của từng lớp.
-2. Định nghĩa tên dựa vào **ngữ nghĩa nghiệp vụ**, kiểu dữ liệu, đơn vị, mối quan hệ và phạm vi định danh.
-3. Giữ nhất quán cùng một khái niệm qua request, response, danh sách, bộ lọc, sự kiện và tài liệu schema.
-4. Dùng OpenAPI/JSON Schema, công cụ serialize và contract test để phát hiện tên trường sai.
-5. Đánh giá một việc đổi tên là thay đổi tương thích hay **breaking change** và lập kế hoạch chuyển đổi có kiểm soát.
+1. Choose naming conventions for JSON, URIs, query parameters, and HTTP headers without mixing rules across layers.
+2. Define names based on **business semantics**, data types, units, relationships, and identifier scopes.
+3. Keep the same concept consistent across requests, responses, lists, filters, events, and schema documentation.
+4. Use OpenAPI/JSON Schema, serialization tools, and contract tests to detect misnamed fields.
+5. Evaluate whether renaming is a compatible change or a **breaking change** and plan controlled migrations.
 
-> **Nguyên tắc trung tâm:** Một tên trường tốt phải **ổn định, nhất quán, có thể hiểu đúng và phản ánh chính xác ý nghĩa dữ liệu**. Chọn camelCase hay snake_case là cần thiết, nhưng chỉ giải quyết một phần nhỏ của bài toán.
+> **Core principle:** A good field name must be **stable, consistent, unambiguous, and accurately reflect data meaning**. Picking camelCase or snake_case is necessary, but it only solves a small part of the problem.
 
-## 2. Những điều JSON bảo đảm và những điều JSON không quyết định
+## 2. What JSON Guarantees and What JSON Leaves Undecided
 
-### 2.1. Tên thuộc tính JSON là chuỗi và có phân biệt ký tự
+### 2.1. JSON Property Names Are Case-Sensitive Strings
 
-Trong JSON object, tên member là các chuỗi. Những key sau **không phải một key chung**:
+In a JSON object, member names are strings. The following keys **are not one shared key**:
 
 ~~~json
 {
@@ -65,13 +65,13 @@ Trong JSON object, tên member là các chuỗi. Những key sau **không phải
 }
 ~~~
 
-Dù giá trị ở ví dụ khác nhau chỉ để minh họa, các tên này độc lập về mặt cú pháp JSON. JSON không tự có quy tắc chuẩn hóa tên từ **OrderId** sang **orderId**. Những thư viện có chế độ map tên không phân biệt hoa/thường hay tự chuyển snake_case là **tính năng của thư viện/cấu hình**, không phải ngữ nghĩa mặc định của JSON.
+Even though the example values differ merely for illustration, these names are syntactically independent in JSON. JSON has no built-in rule normalizing **OrderId** to **orderId**. Libraries offering case-insensitive mapping or automatic snake_case conversion are **library/configuration features**, not default JSON semantics.
 
-**JSON không bắt buộc camelCase, snake_case hay PascalCase.** Do đó, nhóm API phải tự công bố quy ước và tuân theo nó.
+**JSON does not mandate camelCase, snake_case, or PascalCase.** Therefore, the API team must publish its own convention and adhere to it.
 
-### 2.2. Tránh các member name trùng hệt nhau
+### 2.2. Avoid Duplicate Member Names
 
-Một payload như sau không nên được coi là hợp đồng hợp lệ:
+A payload like the following should never be considered a valid contract:
 
 ~~~text
 {
@@ -80,13 +80,13 @@ Một payload như sau không nên được coi là hợp đồng hợp lệ:
 }
 ~~~
 
-Trong chuẩn JSON, tên member của object **SHOULD** là duy nhất; khi trùng nhau, các implementation có thể xử lý khác nhau: chỉ lấy giá trị cuối, giá trị đầu, báo lỗi hoặc giữ nhiều cặp. Kết quả tích hợp vì thế không đáng tin.
+In the JSON specification, object member names **SHOULD** be unique; when duplicated, implementations behave differently: taking the last value, taking the first value, raising an error, or retaining multiple pairs. Integration outcomes become unreliable.
 
-**Chính sách khuyến nghị:** Không tạo JSON có key trùng; nếu parser hỗ trợ phát hiện trùng key, cân nhắc từ chối request mơ hồ trước khi xử lý nghiệp vụ. Điều này đặc biệt quan trọng với các trường như **amount**, **role**, **isAdmin**, **tenantId** hoặc **id** vì các lớp gateway và backend có thể đọc ra giá trị khác nhau.
+**Recommended policy:** Never emit JSON with duplicate keys; if the parser supports duplicate-key detection, consider rejecting ambiguous requests before business processing. This is especially critical for fields like **amount**, **role**, **isAdmin**, **tenantId**, or **id**, where gateways and backends might read different values.
 
-### 2.3. Thứ tự field không định nghĩa ý nghĩa nghiệp vụ
+### 2.3. Field Order Does Not Define Business Meaning
 
-Hai object sau có cùng cặp tên–giá trị về mặt dữ liệu:
+The two objects below carry the exact same name–value pairs semantically:
 
 ~~~json
 {"id":"ord_42","status":"PAID"}
@@ -96,38 +96,38 @@ Hai object sau có cùng cặp tên–giá trị về mặt dữ liệu:
 {"status":"PAID","id":"ord_42"}
 ~~~
 
-Không thiết kế client dựa vào việc **id luôn xuất hiện trước status**. Theo mô hình JSON, object là tập các cặp tên–giá trị không có thứ tự ngữ nghĩa bắt buộc; thư viện serialize có thể thay đổi thứ tự xuất hiện.
+Never design clients assuming **id always precedes status**. In the JSON data model, an object is an unordered set of name–value pairs; serialization libraries can reorder keys.
 
-Nếu thông điệp cần thứ tự, dùng **array** hoặc một cấu trúc có ràng buộc thứ tự rõ ràng. Không sử dụng thứ tự property làm cách xác định schema hoặc version.
+If a message requires ordering, use an **array** or a structure with explicit ordering constraints. Never use property order to identify schemas or versions.
 
-## 3. Chọn một quy ước theo từng bề mặt hợp đồng
+## 3. Pick One Convention Per Contract Surface
 
-Một hệ thống có thể dùng quy ước khác nhau **giữa các lớp** mà vẫn nhất quán. Điều cần tránh là trộn nhiều quy ước vô tình trong **cùng một lớp**.
+A system can use different conventions **across layers** while remaining consistent. What must be avoided is accidentally mixing conventions within **the same layer**.
 
-Bảng sau là **một bộ quy ước thiết kế ví dụ**, không phải quy định bắt buộc của HTTP/JSON:
+The table below is **one example set of design conventions**, not a mandatory HTTP/JSON specification rule:
 
-| Bề mặt | Quy ước ví dụ | Mẫu nên dùng | Điều cần lưu ý |
+| Surface | Example convention | Recommended pattern | Notes |
 | --- | --- | --- | --- |
-| **JSON property** | lowerCamelCase | **orderId**, **createdAt**, **totalMinorUnits** | Dùng một quy tắc xuyên mọi object JSON |
-| **Query parameter** | lowerCamelCase | **pageSize**, **createdFrom**, **sortBy** | Phân biệt tên query với path; công bố cách parse |
-| **Path resource** | Danh từ, thường dùng số nhiều; kebab-case khi nhiều từ | **/order-items**, **/payment-methods** | URI không phải JSON property; cố định cấu trúc và ký tự |
-| **Path parameter** trong OpenAPI | lowerCamelCase | **{orderId}**, **{customerId}** | Tên placeholder là một phần tài liệu/công cụ; vị trí URI mới quyết định đường dẫn |
-| **HTTP header** | Tên trường chuẩn hoặc tên được công bố | **Content-Type**, **Idempotency-Key**, **traceparent** | Tên HTTP header **không phân biệt hoa/thường**; không áp quy tắc JSON vào tên chuẩn |
-| **Enum value** dạng string | Một kiểu duy nhất theo domain | **PENDING**, **PAID**, **CANCELLED** | Giá trị enum trên wire có phân biệt hoa/thường và ảnh hưởng tương thích |
-| **Problem Details extension** | lowerCamelCase | **requestId**, **errors**, **fieldPath** | Thành phần chuẩn vẫn giữ tên chuẩn như **type**, **title** |
-| **Database column** | Có thể snake_case nội bộ | **created_at**, **order_id** | Không cần bắt DB dùng trùng tên JSON; phải có mapping rõ |
+| **JSON property** | lowerCamelCase | **orderId**, **createdAt**, **totalMinorUnits** | Use one rule across all JSON objects |
+| **Query parameter** | lowerCamelCase | **pageSize**, **createdFrom**, **sortBy** | Distinguish query names from paths; publish parsing rules |
+| **Resource path** | Nouns, usually plural; kebab-case for multi-word | **/order-items**, **/payment-methods** | URIs are not JSON properties; keep structure and characters fixed |
+| **Path parameter** in OpenAPI | lowerCamelCase | **{orderId}**, **{customerId}** | Placeholder names serve docs/tooling; URI position defines routing |
+| **HTTP header** | Standard field names or published names | **Content-Type**, **Idempotency-Key**, **traceparent** | HTTP header names are **case-insensitive**; do not force JSON rules onto standard names |
+| **String enum value** | Single domain-wide style | **PENDING**, **PAID**, **CANCELLED** | Wire enum values are case-sensitive and affect compatibility |
+| **Problem Details extension** | lowerCamelCase | **requestId**, **errors**, **fieldPath** | Standard members keep standard names like **type**, **title** |
+| **Database column** | Internal snake_case allowed | **created_at**, **order_id** | DB does not need to match JSON names; explicit mapping is required |
 
-Nếu tổ chức đã dùng **snake_case nhất quán trên wire**, không cần đổi sang camelCase chỉ vì ví dụ trong bài dùng camelCase. Hãy chọn quy ước phù hợp hệ sinh thái hiện tại, tài liệu hóa và duy trì.
+If an organization already uses **snake_case consistently on the wire**, do not switch to camelCase merely because examples in this lesson use camelCase. Choose a convention fitting the existing ecosystem, document it, and enforce it.
 
-### 3.1. Không đổi tên chỉ để giống ngôn ngữ lập trình
+### 3.1. Do Not Rename Just to Match a Programming Language
 
-Một Java service có property **externalOrderId** và một Python worker có biến **external_order_id**. Hai biến có thể cùng biểu diễn field JSON **externalOrderId** trên wire nếu serializer được cấu hình rõ ràng.
+A Java service has property **externalOrderId** and a Python worker has variable **external_order_id**. Both variables can represent the exact same JSON wire field **externalOrderId** when serializers are explicitly configured.
 
-Không để naming policy mặc định của từng thư viện quyết định public contract. **Wire name** là hợp đồng công khai; **code property** và **DB column** là chi tiết triển khai có thể khác.
+Never let a library's default naming policy dictate the public contract. **Wire name** is the public contract; **code property** and **DB column** are implementation details that can differ.
 
-### 3.2. Acronym phải có quy tắc cụ thể
+### 3.2. Acronyms Must Follow Specific Rules
 
-Các tên dễ không nhất quán:
+Names prone to inconsistency:
 
 ~~~text
 userID       vs userId
@@ -137,19 +137,19 @@ URL          vs url
 SKU          vs sku
 ~~~
 
-Nếu chọn lowerCamelCase, một chính sách có thể là:
+If choosing lowerCamelCase, one policy could be:
 
 - **userId**, **orderId**, **externalOrderId**.
 - **httpStatus**, **apiKey**, **callbackUrl**.
-- **sku**, **skuId** nếu đó thực sự là một định danh khác với mã SKU.
+- **sku**, **skuId** if it genuinely identifies something distinct from the SKU code.
 
-Đây chỉ là **quy tắc của dự án**, không phải chuẩn JSON. Quan trọng là các tên được ghi trong từ điển dữ liệu, code generator và linter đều thống nhất. Đừng tạo cả **userID** và **userId** trong cùng API để diễn đạt cùng một khái niệm.
+These are **project conventions**, not JSON standards. What matters is that names in the data dictionary, code generators, and linters stay aligned. Never create both **userID** and **userId** in the same API for the same concept.
 
-## 4. Bắt đầu bằng từ điển nghiệp vụ, không bắt đầu bằng chữ hoa/chữ thường
+## 4. Start with a Business Glossary, Not Letter Casing
 
-Casing không sửa được những tên **mơ hồ về nghĩa**.
+Casing cannot fix names that are **semantically ambiguous**.
 
-Ví dụ một hệ thống đơn hàng sử dụng ba tên sau:
+For example, an order system uses three names:
 
 ~~~text
 total
@@ -157,38 +157,38 @@ amount
 price
 ~~~
 
-Nếu không giải thích, client không biết **total** có bao gồm thuế/giảm giá hay không, **amount** tính bằng đơn vị gì, **price** là đơn giá hay tổng giá.
+Without explanation, clients cannot tell whether **total** includes tax/discounts, what unit **amount** uses, or whether **price** is unit price or line total.
 
-Trước khi khóa schema, nên lập một **từ điển dữ liệu dùng chung**:
+Before locking schemas, establish a **shared data dictionary**:
 
-| Khái niệm | Tên trên wire | Kiểu/định dạng | Ý nghĩa và phạm vi |
+| Concept | Wire name | Type/format | Meaning and scope |
 | --- | --- | --- | --- |
-| Định danh đơn nội bộ dịch vụ | **id** trong object Order | string | Định danh opaque do Order API cấp |
-| Mã đơn của đối tác | **externalOrderId** | string | Được đối tác cấp; duy nhất trong phạm vi tenant theo hợp đồng |
-| Định danh khách hàng | **customerId** | string | Tham chiếu đến customer thuộc phạm vi được phép |
-| Trạng thái đơn | **status** | enum string | Tập trạng thái đã công bố |
-| Tổng tiền theo đơn vị nhỏ nhất | **totalMinorUnits** | decimal-integer string | Số đơn vị tiền nhỏ nhất theo currency, không phải số thực |
-| Đơn vị tiền | **currency** | string | Mã tiền theo quy tắc công bố, ví dụ **VND** |
-| Thời điểm tạo | **createdAt** | RFC 3339 date-time string | Thời điểm hệ thống tạo bản ghi |
-| Thời điểm cập nhật | **updatedAt** | RFC 3339 date-time string | Thời điểm bản ghi được cập nhật theo chính sách |
-| Số dòng hàng | **itemCount** | nonnegative integer | Số phần tử/dòng nghiệp vụ được định nghĩa, không mặc định luôn bằng độ dài mảng trả về nếu có phân trang |
-| Danh sách dòng hàng | **items** | array | Các dòng hàng nằm trong biểu diễn đơn |
+| Service-internal order ID | **id** inside Order object | string | Opaque identifier issued by Order API |
+| Partner's order code | **externalOrderId** | string | Partner-issued; unique per tenant under contract |
+| Customer identifier | **customerId** | string | References customer within authorized scope |
+| Order status | **status** | enum string | Published status set |
+| Total in minor currency units | **totalMinorUnits** | decimal-integer string | Count of smallest currency units per currency, not floating-point |
+| Currency | **currency** | string | Currency code per published rule, e.g., **VND** |
+| Creation time | **createdAt** | RFC 3339 date-time string | Timestamp when the system created the record |
+| Update time | **updatedAt** | RFC 3339 date-time string | Timestamp when the record was updated per policy |
+| Line item count | **itemCount** | nonnegative integer | Defined business count of items/lines, not blindly assumed equal to returned page array length |
+| Line item list | **items** | array | Order lines included in the order representation |
 
-Từ điển không chỉ ghi tên và kiểu. Nó còn phải nói **nguồn sự thật**, **tính bắt buộc**, **null/missing**, **đơn vị**, **khả năng ghi/sửa**, **bảo mật**, **giới hạn** và **vòng đời phiên bản** khi cần.
+The dictionary records more than names and types. It must also document **source of truth**, **requiredness**, **null/missing**, **units**, **mutability**, **security**, **limits**, and **version lifecycle** where needed.
 
-### 4.1. Tránh đồng âm khác nghĩa giữa các dịch vụ
+### 4.1. Avoid Homonyms Across Services
 
-Trong Order API, **status** có thể là **PAID**. Trong Export Job API, **status** hoặc **state** có thể là **RUNNING**. Việc hai object khác domain có cùng tên **status** không tự gây sai; điều nguy hiểm là hai nơi cùng nói về *trạng thái đơn* nhưng một nơi dùng **orderState**, nơi khác dùng **status** với tập giá trị hoặc ý nghĩa không khớp.
+In the Order API, **status** might be **PAID**. In the Export Job API, **status** or **state** might be **RUNNING**. Having two different domains use **status** is not inherently wrong; the danger is when two places both refer to *order status* while one uses **orderState** and the other uses **status** with mismatched values or meanings.
 
-Một quy tắc hữu ích:
+A useful rule:
 
-> **Cùng domain + cùng khái niệm + cùng biểu diễn → cùng tên.** Khác domain hoặc khác ngữ nghĩa → đặt tên đủ rõ để tránh giả định sai.
+> **Same domain + same concept + same representation → same name.** Different domain or different semantics → name clearly enough to prevent wrong assumptions.
 
-## 5. Tên định danh: id, orderId, externalOrderId và tham chiếu
+## 5. Identifier Names: id, orderId, externalOrderId, and References
 
-### 5.1. Khi nào dùng id, khi nào dùng tên có ngữ cảnh?
+### 5.1. When to Use id vs a Contextual Name?
 
-Ở **bên trong object Order**, field **id** thường đã có đủ ngữ cảnh:
+**Inside an Order object**, the field **id** usually has sufficient context:
 
 ~~~json
 {
@@ -198,7 +198,7 @@ Một quy tắc hữu ích:
 }
 ~~~
 
-Trong một event hoặc object chứa nhiều loại ID, dùng tên có ngữ cảnh rõ:
+Inside an event or an object holding multiple ID kinds, use clear contextual names:
 
 ~~~json
 {
@@ -208,13 +208,13 @@ Trong một event hoặc object chứa nhiều loại ID, dùng tên có ngữ c
 }
 ~~~
 
-Nếu event dùng ba field **id**, **id2**, **reference**, bên nhận sẽ khó biết mối quan hệ giữa các thực thể.
+If an event used **id**, **id2**, and **reference**, the receiver would struggle to tell relationships between entities.
 
-**Không bắt buộc mọi object root phải dùng field id**. Một hệ thống có thể quy định field **orderId** ngay trong Order. Điều quan trọng là chọn **một quy tắc cho cùng loại tài nguyên**, áp dụng nhất quán qua GET, POST response, event và docs.
+**Not every root object is forced to use `id`.** A system may standardize on **orderId** inside Order itself. What matters is choosing **one rule per resource type** and applying it consistently across GET, POST responses, events, and docs.
 
-### 5.2. ID là opaque string nếu hợp đồng xác định vậy
+### 5.2. IDs Are Opaque Strings When Specified by the Contract
 
-Một ID như:
+An ID such as:
 
 ~~~json
 {
@@ -222,52 +222,52 @@ Một ID như:
 }
 ~~~
 
-không nên bị tự ép thành số. Việc ép số có thể bỏ mất số 0 đầu hoặc gây mất chính xác trên JavaScript Number nếu giá trị rất lớn.
+must never be automatically coerced to a number. Coercing to a number can strip leading zeros or lose precision on JavaScript `Number` for very large values.
 
-Nếu hợp đồng công bố **string**, client phải bảo toàn chính xác chuỗi, kể cả chữ hoa/thường, dấu gạch hoặc số 0 đầu nếu hợp lệ. Không suy luận rằng hai ID có cùng phần số sẽ trỏ tới cùng tài nguyên.
+If the contract publishes **string**, clients must preserve the exact string—including casing, hyphens, and valid leading zeros. Never assume two IDs with the same numeric portion point to the same resource.
 
-### 5.3. Phạm vi duy nhất phải được ghi rõ
+### 5.3. Uniqueness Scope Must Be Documented
 
-Các trường sau có thể hoàn toàn hợp lệ khi có các phạm vi khác nhau:
+All of the following can be completely valid with different scopes:
 
-- **id** là duy nhất trong hệ thống Order API.
-- **externalOrderId** chỉ duy nhất theo **tenantId + partnerId**.
-- **sku** là mã hàng trong một catalog/tenant.
-- **operationId** nhận diện một ý định xử lý, không nhất thiết bằng ID tài nguyên được tạo.
+- **id** is unique within the Order API system.
+- **externalOrderId** is unique only within **tenantId + partnerId**.
+- **sku** is a product code within a catalog/tenant.
+- **operationId** identifies a processing intent, not necessarily equal to the created resource's ID.
 
-Tên trường không tự bảo đảm duy nhất. Hợp đồng phải ghi phạm vi uniqueness và xử lý xung đột **409 Conflict** hoặc kết quả idempotent khi phát lại cùng ý định.
+A field name does not guarantee uniqueness by itself. The contract must state uniqueness scope and conflict handling (**409 Conflict** or idempotent result when replaying the same intent).
 
-### 5.4. Tránh tên có ý nghĩa không thống nhất
+### 5.4. Avoid Names with Inconsistent Meanings
 
 ~~~text
-customer         <-- Object hay ID?
-customerKey      <-- Khóa nào? Có phải khóa bảo mật?
-customerCode     <-- Mã nghiệp vụ hay định danh kỹ thuật?
-customerUuid     <-- Bắt buộc UUID hay chỉ là tên cũ?
-customerId       <-- Tham chiếu định danh khách hàng (rõ hơn trong nhiều trường hợp)
+customer         <-- Object or ID?
+customerKey      <-- Which key? Is it a security key?
+customerCode     <-- Business code or technical identifier?
+customerUuid     <-- Strictly UUID or just an old name?
+customerId       <-- Customer identifier reference (clearer in many cases)
 ~~~
 
-Nếu **customer** chứa object lồng nhau, tên **customer** có thể phù hợp. Nếu chứa string ID, dùng **customerId** giúp schema dễ hiểu. Đừng gắn hậu tố kỹ thuật **Uuid** nếu contract không muốn ràng buộc định dạng UUID trong tương lai.
+If **customer** holds a nested object, naming it **customer** can fit. If it holds a string ID, **customerId** makes the schema clearer. Do not attach technical suffixes like **Uuid** if the contract does not want to lock itself to UUID format in the future.
 
-## 6. Tên boolean: mô tả điều kiện đúng/sai một cách kiểm thử được
+## 6. Boolean Names: Expressing Testable True/False Conditions
 
-Một cờ boolean nên trả lời một câu hỏi xác định.
+A boolean flag should answer a specific yes/no question.
 
-| Tên thiếu rõ ràng | Tên rõ hơn theo ngữ nghĩa | Câu hỏi |
+| Ambiguous name | Semantically clearer name | Question |
 | --- | --- | --- |
-| **active** | **isActive** hoặc **active** theo một quy ước duy nhất | Tài nguyên đang hoạt động? |
-| **deleted** | **isDeleted** | Đã bị đánh dấu xóa? |
-| **permission** | **canCancel** hoặc một mô hình quyền rõ ràng | Người gọi hiện có quyền hủy? |
-| **items** khi chỉ chứa boolean | **hasItems** | Có dòng hàng nào không? |
-| **default** | **isDefault** | Đây là phương thức mặc định? |
+| **active** | **isActive** or **active** per a single convention | Is the resource active? |
+| **deleted** | **isDeleted** | Has it been marked deleted? |
+| **permission** | **canCancel** or an explicit permission model | Does the caller currently have permission to cancel? |
+| **items** when holding only boolean | **hasItems** | Are there any items? |
+| **default** | **isDefault** | Is this the default method? |
 
-Có hai phong cách hợp lý: **isActive** hoặc **active**. Không nhất thiết phải thêm **is** cho mọi boolean. Nhưng nếu dự án đã chọn **isX/hasX/canX** để thể hiện mệnh đề boolean, cần dùng thống nhất.
+Two styles are both reasonable: **isActive** or **active**. Adding **is** to every boolean is not mandatory. However, if a project adopts **isX/hasX/canX** for boolean predicates, apply it consistently.
 
-### 6.1. Tránh phủ định kép
+### 6.1. Avoid Double Negatives
 
-Các tên như **isNotDisabled**, **noAccess**, **disableAutoCancel** dễ làm client hiểu sai giá trị **false**.
+Names like **isNotDisabled**, **noAccess**, and **disableAutoCancel** make `false` easy to misread.
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -275,9 +275,9 @@ Ví dụ:
 }
 ~~~
 
-Giá trị này đòi hỏi suy luận “không phải không bị vô hiệu hóa”. Nên cân nhắc **isEnabled** hoặc **isDisabled** với ý nghĩa thật rõ. Nếu hai trạng thái không phải phủ định nhau hoàn toàn (ví dụ **PENDING**, **SUSPENDED**, **DELETED**), có thể dùng enum **status** thay vì nhiều cờ mâu thuẫn.
+This value forces readers to reason through "not not disabled." Consider **isEnabled** or **isDisabled** with crisp semantics. If states are not pure opposites (for example **PENDING**, **SUSPENDED**, **DELETED**), use a **status** enum instead of contradictory flags.
 
-### 6.2. Boolean không thay thế mô hình trạng thái phức tạp
+### 6.2. Booleans Do Not Replace Complex State Models
 
 ~~~json
 {
@@ -287,25 +287,25 @@ Giá trị này đòi hỏi suy luận “không phải không bị vô hiệu h
 }
 ~~~
 
-Các cờ không nhất thiết sai, nhưng câu hỏi “đơn đang ở trạng thái nào?” sẽ khó trả lời nếu chúng không có bất biến nghiệp vụ. Một enum **status** cùng các sự kiện/thuộc tính bổ sung có thể rõ hơn. Không tự gộp các trạng thái độc lập thành một enum duy nhất nếu nghiệp vụ cho phép nhiều trạng thái song song.
+Flags are not inherently wrong, yet "what state is the order in?" becomes hard to answer without business invariants. A **status** enum alongside supporting events/attributes can be clearer. Never collapse independent states into a single enum if business rules allow parallel states.
 
-## 7. Tên thời gian: phân biệt thời điểm, ngày, khoảng thời gian và thời lượng
+## 7. Time Names: Distinguishing Instants, Dates, Ranges, and Durations
 
-Các tên **date**, **time**, **timestamp**, **created**, **duration** chưa đủ nếu không xác định kiểu giá trị.
+Names like **date**, **time**, **timestamp**, **created**, and **duration** are insufficient without specifying value semantics.
 
-| Ý nghĩa | Tên đề xuất theo quy ước ví dụ | Biểu diễn |
+| Meaning | Suggested name per example convention | Representation |
 | --- | --- | --- |
-| Thời điểm tạo | **createdAt** | RFC 3339 date-time, có offset hoặc UTC |
-| Thời điểm cập nhật | **updatedAt** | RFC 3339 date-time |
-| Thời điểm thanh toán | **paidAt** | RFC 3339 date-time hoặc null/omitted theo contract |
-| Ngày giao theo lịch | **deliveryDate** | Ngày địa phương **YYYY-MM-DD** |
-| Thời điểm bắt đầu khoảng lọc | **createdFrom** | RFC 3339 date-time |
-| Thời điểm kết thúc khoảng lọc | **createdTo** | RFC 3339 date-time |
-| Thời lượng chờ tính bằng mili-giây | **timeoutMs** | Số nguyên không âm |
-| Thời lượng job chạy | **durationMs** | Số nguyên không âm |
-| Múi giờ vận hành | **timeZone** | Quy ước nhận diện múi giờ, ví dụ **Asia/Ho_Chi_Minh** |
+| Creation instant | **createdAt** | RFC 3339 date-time, with offset or UTC |
+| Update instant | **updatedAt** | RFC 3339 date-time |
+| Payment instant | **paidAt** | RFC 3339 date-time or null/omitted per contract |
+| Calendar delivery date | **deliveryDate** | Local calendar date **YYYY-MM-DD** |
+| Filter range start | **createdFrom** | RFC 3339 date-time |
+| Filter range end | **createdTo** | RFC 3339 date-time |
+| Wait timeout in milliseconds | **timeoutMs** | Non-negative integer |
+| Job execution duration | **durationMs** | Non-negative integer |
+| Operating time zone | **timeZone** | Time zone identifier convention, e.g., **Asia/Ho_Chi_Minh** |
 
-### 7.1. Hậu tố At chỉ nên dùng cho thời điểm
+### 7.1. The At Suffix Should Only Be Used for Instants in Time
 
 ~~~json
 {
@@ -315,11 +315,11 @@ Các tên **date**, **time**, **timestamp**, **created**, **duration** chưa đ�
 }
 ~~~
 
-**createdAt** là một thời điểm xác định; **deliveryDate** là ngày theo lịch, chưa có giờ hay múi giờ; **timeoutMs** là độ dài khoảng thời gian, không phải thời điểm.
+**createdAt** is a specific instant; **deliveryDate** is a calendar date with no time or time zone; **timeoutMs** is a time duration, not an instant.
 
-Không đặt **deliveryDateAt** hoặc **createdDuration** nếu không có ý nghĩa. Không dùng **createdAt** với giá trị số Unix epoch mà không công bố kiểu/đơn vị, vì client có thể hiểu giây thành mili-giây.
+Never name fields **deliveryDateAt** or **createdDuration** if meaningless. Never use **createdAt** with a numeric Unix epoch without publishing its type and unit, because clients may confuse seconds with milliseconds.
 
-### 7.2. Tên không thay thế định dạng và timezone
+### 7.2. Names Do Not Replace Format and Time Zone Rules
 
 ~~~json
 {
@@ -327,32 +327,32 @@ Không đặt **deliveryDateAt** hoặc **createdDuration** nếu không có ý 
 }
 ~~~
 
-Tên **createdAt** không tự buộc mọi client hiểu timezone. Hợp đồng phải chỉ rõ:
+The name **createdAt** does not automatically enforce time zone understanding across clients. The contract must state:
 
-- Chuỗi timestamp theo RFC 3339 hay một dạng cụ thể khác.
-- Có bắt buộc offset/timezone hay thống nhất UTC không.
-- Độ chính xác phần giây và cách làm tròn.
-- Thứ tự và ranh giới khoảng lọc, ví dụ **createdAt >= from** và **createdAt < to**.
+- Whether timestamps use RFC 3339 strings or another specific form.
+- Whether offsets/time zones are required or UTC is standardized.
+- Sub-second precision and rounding behavior.
+- Ordering and range boundaries, e.g., **createdAt >= from** and **createdAt < to**.
 
-Ví dụ lưu sự kiện ở UTC nhưng hiển thị ngày giao theo múi giờ địa phương. Nếu API dùng cùng tên **date** cho cả hai, lỗi lệch ngày dễ xảy ra vào thời điểm gần nửa đêm hoặc khi đổi múi giờ.
+For instance, events may be stored in UTC while delivery dates are displayed in local time. If an API uses **date** for both, off-by-one-day bugs easily happen near midnight or across time zone switches.
 
-### 7.3. Cặp từ from/to hay start/end?
+### 7.3. From/To or Start/End Pairs?
 
-Chọn một cặp có nghĩa rõ. Ví dụ API dùng **createdFrom** và **createdTo** với quy tắc:
+Pick one clear pair. For instance, an API uses **createdFrom** and **createdTo** with the rule:
 
 ~~~text
 createdFrom <= createdAt < createdTo
 ~~~
 
-Các tên **from** và **to** không tự chỉ rõ cận bao gồm hay loại trừ. Hợp đồng cần ghi ranh giới; nếu một API dùng **startAt/endAt** trong body nhưng **fromDate/toDate** trong query, phải giải thích quan hệ hoặc cân nhắc thống nhất.
+The words **from** and **to** do not by themselves state whether bounds are inclusive or exclusive. The contract must specify boundaries; if an API uses **startAt/endAt** in bodies yet **fromDate/toDate** in queries, explain their relationship or consider unifying them.
 
-## 8. Tên tiền và số lượng: làm rõ đơn vị, kiểu và độ chính xác
+## 8. Money and Quantity Names: Clarifying Units, Types, and Precision
 
-Đặt tên **amount** hoặc **price** thường là chưa đủ để tránh lỗi tài chính.
+Simply naming fields **amount** or **price** rarely prevents financial bugs.
 
-### 8.1. Một số tiền phải có đơn vị và semantics
+### 8.1. A Monetary Amount Needs Units and Semantics
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -363,13 +363,13 @@ Ví dụ:
 }
 ~~~
 
-Các giá trị **totalMinorUnits**, **taxMinorUnits** và **discountMinorUnits** dùng **chuỗi số nguyên thập phân** trong hợp đồng ví dụ để bảo toàn độ chính xác khi một hệ thống sử dụng runtime có giới hạn số nguyên JSON. Cần công bố thêm cách xác định đơn vị nhỏ nhất theo **currency**, ý nghĩa từng tổng, dấu âm có hợp lệ không và trường nào đã tính thuế/giảm giá.
+The values **totalMinorUnits**, **taxMinorUnits**, and **discountMinorUnits** use **decimal-integer strings** in this example contract to preserve precision across runtimes with JSON integer limits. Publish how minor units map to **currency**, what each total means, whether negative signs are allowed, and which fields already include tax or discounts.
 
-Không gắn hậu tố **MinorUnits** rồi cho rằng tất cả loại tiền có cùng số chữ số phần thập phân. Quy tắc đơn vị tùy loại tiền và hợp đồng; dữ liệu thực cần được kiểm chứng.
+Never slap on **MinorUnits** and assume every currency has the same number of decimal digits. Unit rules depend on the currency and contract; real data must be verified.
 
-### 8.2. Nếu dùng số thập phân, tên và schema phải nêu rõ
+### 8.2. When Using Decimals, Name and Schema Must State It Clearly
 
-Một hợp đồng khác có thể dùng:
+Another contract might use:
 
 ~~~json
 {
@@ -378,24 +378,24 @@ Một hợp đồng khác có thể dùng:
 }
 ~~~
 
-**amountDecimal** ở ví dụ là chuỗi thập phân chính xác; không phải JSON number. Nếu hệ thống dùng JSON number, phải nêu rõ miền giá trị, precision/scale, làm tròn và đường truyền qua các runtime. Tên trường giúp gợi ý, **schema và mô tả mới là nguồn xác định kiểu**.
+**amountDecimal** here is an exact decimal string, not a JSON number. If a system uses JSON numbers, specify value domain, precision/scale, rounding, and behavior across runtimes. Field names give hints; **the schema and specification are what define types**.
 
-### 8.3. Quy ước hậu tố đơn vị
+### 8.3. Unit Suffix Conventions
 
-| Tên mơ hồ | Tên rõ hơn | Điều cần ghi trong schema |
+| Ambiguous name | Clearer name | What to specify in the schema |
 | --- | --- | --- |
-| **duration** | **durationMs** | Mili-giây, nguyên không âm |
-| **size** | **sizeBytes** | Byte, giới hạn tối đa |
-| **weight** | **weightGrams** | Gram, độ chính xác đo |
-| **distance** | **distanceMeters** | Mét, số nguyên hay decimal |
-| **discount** | **discountMinorUnits** hoặc **discountPercent** | Tiền cố định hay tỷ lệ |
-| **quantity** | **quantity** cùng unit/sku rõ ràng | Số đơn vị sản phẩm; có cho phép phân số không |
+| **duration** | **durationMs** | Milliseconds, non-negative integer |
+| **size** | **sizeBytes** | Bytes, maximum limit |
+| **weight** | **weightGrams** | Grams, measurement precision |
+| **distance** | **distanceMeters** | Meters, integer or decimal |
+| **discount** | **discountMinorUnits** or **discountPercent** | Fixed monetary amount vs percentage |
+| **quantity** | **quantity** with clear unit/sku | Product count; whether fractions are allowed |
 
-Đừng tự thêm hậu tố đơn vị cho những biến mà ý nghĩa đã hoàn toàn cố định bởi domain và schema nếu khiến tên dài vô ích; nhưng với dữ liệu dễ nhầm **giây/mili-giây**, **byte/KiB**, **tiền chính/phụ**, hậu tố giúp giảm lỗi nghiêm trọng.
+Do not tack unit suffixes onto variables whose meaning is already fixed by domain and schema if it just makes names pointlessly verbose; however, for data easily confused like **seconds/milliseconds**, **bytes/KiB**, or **major/minor currency units**, suffixes prevent severe bugs.
 
-## 9. Tên enum, mã trạng thái và khả năng mở rộng
+## 9. Enum Names, Status Codes, and Extensibility
 
-Một field có enum thường gồm **tên property** và **tập giá trị**:
+An enum field typically involves a **property name** and a **value set**:
 
 ~~~json
 {
@@ -405,9 +405,9 @@ Một field có enum thường gồm **tên property** và **tập giá trị**:
 }
 ~~~
 
-Đây là chính sách enum ví dụ chọn **UPPER_SNAKE_CASE**. Một dự án dùng **paid** hay **bank_transfer** cũng có thể hợp lý; điều kiện là **đồng bộ toàn hệ thống**.
+This example enum policy uses **UPPER_SNAKE_CASE**. A project choosing **paid** or **bank_transfer** can also be reasonable, provided it is **consistent system-wide**.
 
-### 9.1. Không dùng một tên status cho nhiều nghĩa trong cùng object
+### 9.1. Do Not Reuse One Status Name for Different Meanings in the Same Object
 
 ~~~json
 {
@@ -416,9 +416,9 @@ Một field có enum thường gồm **tên property** và **tập giá trị**:
 }
 ~~~
 
-**status** có thể được hợp đồng định nghĩa là trạng thái đơn tổng quát; **fulfillmentStatus** là trạng thái giao hàng. Nếu cả hai field có tập giá trị/nguồn sự thật khác nhau, cần nêu rõ sự khác biệt và quan hệ giữa chúng.
+**status** may be defined by the contract as overall order status; **fulfillmentStatus** is shipping/fulfillment status. If both fields have distinct value sets and sources of truth, document their distinction and relationship.
 
-Một cấu trúc khác có thể rõ hơn:
+An alternative structure can be clearer:
 
 ~~~json
 {
@@ -431,11 +431,11 @@ Một cấu trúc khác có thể rõ hơn:
 }
 ~~~
 
-Trong các object con, **status** lại có đủ ngữ cảnh. Hai mẫu đều có ưu/nhược điểm; chọn theo nhu cầu client, độ sâu JSON và mô hình domain.
+Inside sub-objects, **status** again has clear context. Both patterns have trade-offs; choose based on client needs, JSON nesting depth, and domain model.
 
-### 9.2. Giá trị enum là một phần của hợp đồng
+### 9.2. Enum Values Are Part of the Contract
 
-Các giá trị sau khác nhau:
+These values are distinct:
 
 ~~~text
 PAID
@@ -444,17 +444,17 @@ paid
 payment_completed
 ~~~
 
-Không đổi **PAID** sang **paid** chỉ vì chỉnh format của property. Client có thể dùng switch/case so khớp chính xác.
+Never change **PAID** to **paid** just to match property casing. Clients may run exact switch/case matching.
 
-Khi thêm một enum value mới, một số client cũ có thể:
+When adding a new enum value, older clients may:
 
-- Từ chối deserialize vì enum không nhận giá trị mới.
-- Rơi vào nhánh mặc định và hiển thị sai.
-- Bỏ qua hoặc map thành unknown tùy SDK.
+- Fail deserialization because the enum rejects the new value.
+- Fall into a default branch and display the wrong state.
+- Ignore or map to unknown depending on the SDK.
 
-Vì vậy, **thêm enum value** cũng cần đánh giá tương thích; định nghĩa chiến lược **UNKNOWN**, **OTHER** hoặc xử lý giá trị chưa biết nếu thực sự phù hợp và được công bố ngay từ đầu. Không tự thêm sentinel mà không xác định tác động tới logic nghiệp vụ.
+Therefore, **adding an enum value** requires compatibility evaluation; define **UNKNOWN**, **OTHER**, or unknown-value handling strategies from the start if appropriate and published. Never silently add sentinel values without evaluating business impact.
 
-### 9.3. Mã nghiệp vụ khác thông báo hiển thị
+### 9.3. Business Codes Differ from Display Messages
 
 ~~~json
 {
@@ -463,11 +463,11 @@ Vì vậy, **thêm enum value** cũng cần đánh giá tương thích; định 
 }
 ~~~
 
-Client nên xử lý bằng **status** ổn định, không dựa vào chuỗi tiếng Việt của **statusMessage**. Thông điệp hiển thị có thể được địa phương hóa, nhưng mã và ngữ nghĩa phải ổn định.
+Clients should branch on stable **status**, not rely on the Vietnamese string in **statusMessage**. Display messages can be localized, whereas codes and semantics must stay stable.
 
-## 10. Tên object lồng nhau, danh sách và quan hệ
+## 10. Nested Object, List, and Relationship Names
 
-Một cấu trúc danh sách có thể là:
+A list structure might look like:
 
 ~~~json
 {
@@ -491,21 +491,21 @@ Một cấu trúc danh sách có thể là:
 }
 ~~~
 
-### 10.1. Danh sách thường dùng danh từ số nhiều
+### 10.1. Lists Usually Use Plural Nouns
 
-**items**, **addresses**, **attachments**, **events** thường rõ hơn **itemList**, **addressArray**, **eventRecords** nếu giá trị là array. Nhưng có những danh từ không đổi hình thức số nhiều hoặc một loại collection đặc thù; không áp dụng biến đổi tiếng Anh một cách máy móc.
+**items**, **addresses**, **attachments**, and **events** are usually clearer than **itemList**, **addressArray**, or **eventRecords** when the value is an array. Still, some nouns have irregular plurals or represent specialized collections; do not apply English pluralization mechanically.
 
-Dữ liệu array cần schema:
+Array data needs a schema covering:
 
-- **minItems/maxItems** nếu có ràng buộc.
-- Phần tử có phải object, string hay ID?
-- Có cho phép phần tử trùng không?
-- Thứ tự phần tử có quan trọng không?
-- Danh sách vắng mặt khác gì danh sách rỗng?
+- **minItems/maxItems** if bounded.
+- Whether elements are objects, strings, or IDs.
+- Whether duplicate elements are permitted.
+- Whether element order matters.
+- How an absent list differs from an empty list.
 
-### 10.2. Mối quan hệ: object hay ID?
+### 10.2. Relationships: Object or ID?
 
-Hai mô hình khác nhau:
+Two different models:
 
 ~~~json
 {
@@ -517,16 +517,16 @@ Hai mô hình khác nhau:
 {
   "customer": {
     "id": "cus_8",
-    "displayName": "Công ty A"
+    "displayName": "Company A"
   }
 }
 ~~~
 
-Nếu trả object đầy đủ, tên **customer** có thể hợp lý; nếu chỉ trả ID, **customerId** rõ hơn. Không cùng một field **customer** khi thì string, khi thì object tùy endpoint mà không có mô tả phiên bản/schema tương ứng: client phải đoán kiểu và khó sinh SDK.
+If returning a full object, **customer** makes sense; if returning only an ID, **customerId** is clearer. Never make the same **customer** field a string on one endpoint and an object on another without corresponding schema/version definitions: clients end up guessing types and SDK generation breaks.
 
-Nếu hỗ trợ **expand/include**, hợp đồng nên nêu rõ trường nào luôn có, trường nào được mở rộng và có dùng field khác (**customerDetails**) để tránh đổi kiểu giữa các request hay không.
+If supporting **expand/include**, the contract should state which fields are always present, which are expanded, and whether a separate field (**customerDetails**) is used to avoid changing types across requests.
 
-### 10.3. Đừng trộn số đếm với phần tử trả về
+### 10.3. Do Not Mix Counts with Returned Elements
 
 ~~~json
 {
@@ -538,17 +538,17 @@ Nếu hỗ trợ **expand/include**, hợp đồng nên nêu rõ trường nào 
 }
 ~~~
 
-**totalItemCount** có thể là tổng số phần tử khớp bộ lọc; **pageItemCount** là số được trả trên trang hiện tại. Nếu chỉ dùng **count**, client khó biết con số thuộc phạm vi nào.
+**totalItemCount** may be the total items matching the filter; **pageItemCount** is the number returned on the current page. If you only name it **count**, clients cannot tell which scope the number represents.
 
-Nếu total count là **ước lượng**, hãy nói rõ (ví dụ **estimatedTotalItemCount**) hoặc dùng metadata thể hiện phương pháp tính. Tên tốt giúp gợi ý nhưng không thay thế tài liệu về độ chính xác và hiệu năng truy vấn.
+If the total count is an **estimate**, say so explicitly (e.g., **estimatedTotalItemCount**) or use metadata indicating the calculation method. Good names provide hints, but never replace documentation on accuracy and query cost.
 
-## 11. Nhất quán giữa request tạo, response đọc và thao tác cập nhật
+## 11. Consistency Across Create Requests, Read Responses, and Update Operations
 
-Một API có thể có nhiều schema cho **tạo**, **đọc**, **cập nhật** một tài nguyên. Không cần ép tất cả schema giống hệt nhau, nhưng các field cùng nghĩa nên giữ cùng tên.
+An API may have distinct schemas for **creating**, **reading**, and **updating** a resource. You do not need to force every schema to look identical, but fields sharing the same meaning should keep the same name.
 
-### 11.1. Ví dụ một ý định dữ liệu xuyên suốt
+### 11.1. Example of One Data Intent End-to-End
 
-**POST tạo đơn:**
+**POST create order:**
 
 ~~~json
 {
@@ -560,7 +560,7 @@ Một API có thể có nhiều schema cho **tạo**, **đọc**, **cập nhật
 }
 ~~~
 
-**GET đơn sau khi được tạo:**
+**GET order after creation:**
 
 ~~~json
 {
@@ -578,33 +578,33 @@ Một API có thể có nhiều schema cho **tạo**, **đọc**, **cập nhật
 }
 ~~~
 
-**PATCH ghi chú đơn:**
+**PATCH order note:**
 
 ~~~http
 PATCH /v1/orders/ord_42 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "order-v2"
 
-{"note":"Giao buổi sáng"}
+{"note":"Deliver in the morning"}
 ~~~
 
-Những field như **id**, **status**, **createdAt** có thể **chỉ đọc, do server quản lý**. Không yêu cầu client tự gửi chúng lúc tạo đơn chỉ để request/response có cùng danh sách field.
+Fields such as **id**, **status**, and **createdAt** can be **read-only and server-managed**. Do not require clients to send them on order creation just to make request and response share an identical field list.
 
-### 11.2. Tên giống nhau không bảo đảm cùng quyền ghi
+### 11.2. Same Name Does Not Guarantee Same Write Permissions
 
-Hợp đồng phải xác định trường nào:
+The contract must specify which fields are:
 
-- **required** trong request tạo.
-- **optional** hoặc chỉ hiện diện trong response.
-- **readOnly** do server tạo.
-- **writeOnly** nếu dữ liệu nhạy cảm chỉ được nhận vào.
-- Có thể cập nhật bằng PATCH/PUT, và được cập nhật ở trạng thái nào.
+- **required** in a create request.
+- **optional** or present only in responses.
+- **readOnly** generated by the server.
+- **writeOnly** when sensitive data is accepted on input only.
+- Updatable via PATCH/PUT, and in which resource states.
 
-Ví dụ server nên quyết định **createdAt**; đừng cho phép client thay timestamp hệ thống chỉ vì field này tồn tại trong response.
+For instance, the server should set **createdAt**; never allow clients to alter system timestamps simply because the field appears in responses.
 
-### 11.3. PATCH và JSON Pointer phụ thuộc chính xác tên field
+### 11.3. PATCH and JSON Pointer Depend on Exact Field Names
 
-Với **JSON Patch**:
+With **JSON Patch**:
 
 ~~~json
 [
@@ -616,13 +616,13 @@ Với **JSON Patch**:
 ]
 ~~~
 
-**path** là JSON Pointer và phải trỏ tới tên field thực trên wire. Đổi **shippingAddress** thành **shipping_address** làm path cũ không còn trỏ đúng chỗ. Với **JSON Merge Patch**, key trong patch cũng là tên member thực, nên đổi tên field có thể đổi cả ý nghĩa cập nhật.
+**path** is a JSON Pointer and must target the exact wire field name. Changing **shippingAddress** to **shipping_address** breaks old paths. With **JSON Merge Patch**, keys in the patch are also actual member names, so renaming fields alters update semantics.
 
-Đặc biệt, hành vi của **trường thiếu**, **null** và **chuỗi rỗng** trong PATCH cần được mô tả theo media type; không thể dựa vào tên field để đoán. Trong JSON Merge Patch, **null** là chỉ thị xóa member theo quy tắc merge patch; API cần xem xét cách biểu diễn các giá trị null nghiệp vụ.
+Specifically, the behavior of **missing fields**, **null**, and **empty strings** in PATCH must be documented per media type; you cannot guess from field names. In JSON Merge Patch, **null** is a member-deletion directive per merge patch rules; APIs must plan how business null values are represented.
 
-## 12. Tên trường trong query, filter, sorting và pagination
+## 12. Field Names in Queries, Filters, Sorting, and Pagination
 
-Một client có thể gọi:
+A client might call:
 
 ~~~http
 GET /v1/orders?customerId=cus_8&createdFrom=2026-11-01T00%3A00%3A00Z&pageSize=50&sort=createdAt:desc HTTP/1.1
@@ -631,47 +631,47 @@ Accept: application/json
 
 ~~~
 
-Một chính sách thống nhất có thể quy định:
+A unified policy might specify:
 
-| Vai trò | Tên | Ý nghĩa |
+| Role | Name | Meaning |
 | --- | --- | --- |
-| Lọc theo khách hàng | **customerId** | Cùng định danh customerId trong JSON |
-| Lọc thời gian bắt đầu | **createdFrom** | Cận dưới thời điểm createdAt |
-| Lọc thời gian kết thúc | **createdTo** | Cận trên thời điểm createdAt |
-| Số kết quả mỗi trang | **pageSize** | Số phần tử yêu cầu, có giới hạn |
-| Token trang kế tiếp | **pageToken** | Giá trị opaque do server tạo |
-| Chọn thứ tự | **sort** | Theo cú pháp đã công bố, ví dụ createdAt:desc |
-| Chọn field trong response | **fields** | Danh sách tên field chuẩn, nếu API hỗ trợ |
+| Filter by customer | **customerId** | Same `customerId` identifier as in JSON |
+| Filter start time | **createdFrom** | Lower bound of `createdAt` |
+| Filter end time | **createdTo** | Upper bound of `createdAt` |
+| Results per page | **pageSize** | Requested element count, bounded |
+| Next page token | **pageToken** | Server-issued opaque value |
+| Select ordering | **sort** | Per published syntax, e.g., `createdAt:desc` |
+| Select response fields | **fields** | List of canonical field names, if supported by API |
 
-Tên query parameter **không tự được chuyển đổi theo quy tắc của JSON property**. Nếu client gửi **customer_id**, server không bắt buộc hiểu đó là **customerId**. Với query, việc so khớp tên tham số và ý nghĩa được quyết định bởi hợp đồng/API implementation; không dựa vào việc HTTP header field name không phân biệt hoa/thường.
+Query parameter names **are not automatically transformed by JSON property rules**. If a client sends **customer_id**, the server is not required to treat it as **customerId**. For queries, parameter matching and meaning are governed by the API contract/implementation; do not rely on HTTP header case-insensitivity rules.
 
-### 12.1. Bộ lọc dùng tên miền dữ liệu
+### 12.1. Filters Should Use Domain Data Names
 
-Nếu thuộc tính trong response là **createdAt** thì filter **createdFrom/createdTo** có thể dễ hiểu hơn **timeBegin/timeEnd** ở một endpoint và **dateMin/dateMax** ở endpoint khác. Nếu API chọn cú pháp lọc như:
+If the response property is **createdAt**, filters **createdFrom/createdTo** are clearer than **timeBegin/timeEnd** on one endpoint and **dateMin/dateMax** on another. If an API adopts a filter syntax like:
 
 ~~~text
 filter[createdAt][gte]=...
 filter[createdAt][lt]=...
 ~~~
 
-thì cần công bố cú pháp, percent encoding và quy tắc ranh giới. Không nên đồng thời hỗ trợ ba dạng khác nhau chỉ vì từng nhóm phát triển quen một dạng.
+then publish its syntax, percent-encoding, and boundary rules. Never simultaneously support three different filter syntaxes merely because different teams preferred different styles.
 
-### 12.2. Tính phân biệt hoa/thường của đường dẫn và query
+### 12.2. Case Sensitivity of Paths and Queries
 
-Trong URI, tên scheme và host có quy tắc không phân biệt hoa/thường, nhưng **path và query không nên bị client tùy tiện đổi chữ hoa/thường** vì cách diễn giải phụ thuộc endpoint/ứng dụng và chuẩn hóa URI liên quan.
+In URIs, scheme and host have case-insensitive rules, whereas **paths and queries must not be arbitrarily re-cased by clients** because interpretation depends on the endpoint/application and URI normalization rules.
 
-Ví dụ:
+Example:
 
 ~~~text
 /v1/order-items?customerId=cus_8
 /v1/Order-Items?CustomerID=cus_8
 ~~~
 
-Không thể coi hai URL chắc chắn tương đương. Hãy copy đúng spelling trong hợp đồng OpenAPI và test. Với path parameter, giá trị ID cũng cần bảo toàn chính xác, không tự lowercase toàn bộ URI.
+You cannot assume the two URLs are equivalent. Copy the exact spelling from the OpenAPI contract and tests. For path parameters, preserve ID values verbatim; never lowercase the entire URI.
 
-### 12.3. Cẩn thận với page token và field selection
+### 12.3. Watch Out for Page Tokens and Field Selection
 
-Cursor/page token thường là chuỗi opaque. Không đặt tên **offset** nếu dữ liệu thực sự là cursor không thể diễn giải như một số dòng bỏ qua. Nếu dùng:
+Cursors/page tokens are usually opaque strings. Never name a parameter **offset** if the value is actually a cursor that cannot be interpreted as a skipped row count. When returning:
 
 ~~~json
 {
@@ -681,13 +681,13 @@ Cursor/page token thường là chuỗi opaque. Không đặt tên **offset** n�
 }
 ~~~
 
-thì query nên dùng tên có quan hệ rõ ràng, chẳng hạn **pageToken**, và giải thích **nextPageToken** được đưa vào query như thế nào.
+the query should use a clearly related name such as **pageToken**, and document how **nextPageToken** is passed into the query.
 
-Nếu API hỗ trợ **fields=id,status**, các tên được chọn phải là **tên wire chính thức**; không cho phép tên cột DB hoặc bí danh code riêng của từng runtime nếu không có quy tắc ánh xạ.
+If an API supports **fields=id,status**, selectable names must be **official wire names**; never accept database column names or runtime-specific aliases without explicit mapping rules.
 
-## 13. Tên HTTP header khác tên JSON property
+## 13. HTTP Header Names Differ from JSON Property Names
 
-HTTP header fields là một không gian tên khác. Đừng đổi các tên chuẩn thành camelCase chỉ để giống JSON.
+HTTP header fields occupy a different namespace. Do not turn standard header names into camelCase just to resemble JSON.
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -701,7 +701,7 @@ traceparent: 00-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-bbbbbbbbbbbbbbbb-01
 {"externalOrderId":"partner-a-order-001"}
 ~~~
 
-### 13.1. Header name không phân biệt hoa/thường
+### 13.1. Header Names Are Case-Insensitive
 
 ~~~text
 Content-Type
@@ -709,31 +709,31 @@ content-type
 CONTENT-TYPE
 ~~~
 
-Đây là cùng một **tên HTTP header field** theo semantics HTTP. Ngược lại, JSON property **createdAt** và **CreatedAt** không tự tương đương.
+These are the exact same **HTTP header field name** under HTTP semantics. Conversely, JSON properties **createdAt** and **CreatedAt** are not automatically equivalent.
 
-Tránh thiết kế code dựa trên chữ hoa/thường của header, hoặc cố giữ một kiểu viết header cụ thể qua HTTP/2 (nơi tên field được truyền bằng chữ thường trong header block).
+Avoid writing code that relies on specific header casing, or trying to preserve specific casing across HTTP/2 (where header field names are transmitted lowercase in header blocks).
 
-### 13.2. Header chuẩn, header quy ước và property nghiệp vụ
+### 13.2. Standard Headers, Contract Headers, and Business Properties
 
-| Trường | Vị trí | Ý nghĩa |
+| Field | Location | Meaning |
 | --- | --- | --- |
-| **Content-Type** | HTTP header | Media type của nội dung request/response |
-| **Authorization** | HTTP header | Thông tin chứng thực |
-| **If-Match** | HTTP header | Điều kiện cập nhật theo entity tag |
-| **Idempotency-Key** | HTTP header theo hợp đồng | Nhận diện cùng một ý định xử lý khi dịch vụ hỗ trợ |
-| **traceparent** | HTTP tracing header | Liên kết trace phân tán theo quy tắc tương ứng |
-| **externalOrderId** | JSON body | Mã đơn do đối tác cung cấp |
-| **id** | JSON resource | ID tài nguyên do API cấp |
+| **Content-Type** | HTTP header | Media type of request/response content |
+| **Authorization** | HTTP header | Authentication credentials |
+| **If-Match** | HTTP header | Conditional update against entity tag |
+| **Idempotency-Key** | HTTP header per contract | Identifies the same processing intent when supported |
+| **traceparent** | HTTP tracing header | Links distributed traces per tracing specification |
+| **externalOrderId** | JSON body | Partner-supplied order code |
+| **id** | JSON resource | API-issued resource ID |
 
-Không tự biến **Idempotency-Key** thành **idempotencyKey** trong JSON body rồi mặc định hai cách có nghĩa tương đương. Nếu API hỗ trợ cả hai, cần ghi rõ nguồn nào có ưu tiên, làm gì khi giá trị khác nhau và cách kiểm thử.
+Do not turn **Idempotency-Key** into **idempotencyKey** inside the JSON body and assume both are equivalent. If an API supports both, document which takes precedence, what happens when values conflict, and how it is tested.
 
-### 13.3. Không tạo header tùy ý khi đã có semantics chuẩn
+### 13.3. Do Not Invent Custom Headers When Standard Semantics Exist
 
-Nếu HTTP đã có **If-Match** và **ETag** cho cập nhật có điều kiện, cân nhắc dùng cơ chế chuẩn thay vì phát minh **X-Expected-Version** mà không có lý do. Các header tùy biến vẫn có chỗ dùng, nhưng phải công bố tên, giá trị, giới hạn và yêu cầu bảo mật.
+If HTTP already provides **If-Match** and **ETag** for conditional updates, prefer standard mechanisms over inventing **X-Expected-Version** without good reason. Custom headers have their place, but their names, values, limits, and security rules must be published.
 
-## 14. Tên lỗi, metadata và JSON Pointer phải thống nhất
+## 14. Error Names, Metadata, and JSON Pointers Must Be Consistent
 
-Một API thường cần cấu trúc lỗi có thể dùng bằng máy, ví dụ theo **Problem Details**:
+An API typically needs machine-readable error structures, such as **Problem Details**:
 
 ~~~http
 HTTP/1.1 422 Unprocessable Content
@@ -742,7 +742,7 @@ X-Request-Id: req-42
 
 {
   "type": "https://api.example.test/problems/validation",
-  "title": "Dữ liệu không hợp lệ",
+  "title": "Invalid input data",
   "status": 422,
   "code": "VALIDATION_FAILED",
   "requestId": "req-42",
@@ -750,19 +750,19 @@ X-Request-Id: req-42
     {
       "path": "/items/0/quantity",
       "code": "MIN_VALUE",
-      "message": "quantity phải lớn hơn hoặc bằng 1."
+      "message": "quantity must be greater than or equal to 1."
     }
   ]
 }
 ~~~
 
-**type**, **title** và **status** thuộc từ vựng chuẩn của Problem Details; **code**, **requestId**, **errors** là extension members theo hợp đồng ví dụ. Đừng đổi tên extension thành **error_code** ở endpoint này và **errorCode** ở endpoint khác nếu cùng một cấu trúc lỗi.
+**type**, **title**, and **status** belong to the standard Problem Details vocabulary; **code**, **requestId**, and **errors** are extension members in this example contract. Never rename an extension to **error_code** on one endpoint and **errorCode** on another within the same error format.
 
-**errors[].path** phải dùng tên JSON thực trên wire, không dùng tên biến Java hoặc cột SQL. Nếu field request là **items**, lỗi phải chỉ **/items/0/quantity**, không phải **/order_lines/0/qty** chỉ vì DB có tên như vậy.
+**errors[].path** must use actual wire JSON names, not Java field names or SQL columns. If the request field is **items**, the error must point to **/items/0/quantity**, never **/order_lines/0/qty** just because the DB uses those names.
 
-### 14.1. Thống nhất mã lỗi với tên trường
+### 14.1. Align Error Codes with Field Names
 
-Ví dụ mã:
+Example codes:
 
 ~~~text
 MALFORMED_JSON
@@ -771,24 +771,24 @@ EXTERNAL_ORDER_ID_ALREADY_EXISTS
 QUANTITY_OUT_OF_RANGE
 ~~~
 
-Đây là một bộ mã minh họa. Mã lỗi cần **ổn định**, có nghĩa cụ thể và không phụ thuộc bản dịch thông điệp hiển thị. Tên field trong mã lỗi không bắt buộc theo camelCase, nhưng phải thống nhất quy ước enum/error code của API.
+This is an illustrative code set. Error codes must be **stable**, carry specific meaning, and not depend on localized display messages. Field names inside error codes do not have to be camelCase, yet they must follow the API's enum/error code convention consistently.
 
-### 14.2. Không dùng label hiển thị làm key logic
+### 14.2. Never Use Display Labels as Logic Keys
 
 ~~~json
 {
   "code": "QUANTITY_OUT_OF_RANGE",
-  "message": "Số lượng vượt phạm vi cho phép."
+  "message": "Quantity exceeds allowed range."
 }
 ~~~
 
-Client xử lý **code**, không phân tích chữ “vượt phạm vi” trong **message**. Thông báo có thể được dịch mà không phải là một thay đổi breaking của mã lỗi.
+Clients process **code**, not text matching on `"exceeds allowed range"` inside **message**. Messages can be translated without creating a breaking change to error codes.
 
-## 15. Khai báo quy ước bằng OpenAPI 3.1 và JSON Schema
+## 15. Declaring Conventions with OpenAPI 3.1 and JSON Schema
 
-Một cách giảm sai lệch là định nghĩa các khái niệm dùng chung trong **components.schemas** và tham chiếu lại ở request/response thay vì tự nhập tên và kiểu ở nhiều chỗ.
+One way to minimize drift is defining shared concepts under **components.schemas** and referencing them across requests/responses rather than retyping names and types everywhere.
 
-Ví dụ **OpenAPI 3.1** rút gọn:
+Abbreviated **OpenAPI 3.1** example:
 
 ~~~yaml
 openapi: 3.1.0
@@ -798,7 +798,7 @@ info:
 paths:
   /v1/orders:
     post:
-      summary: Tạo một đơn hàng
+      summary: Create an order
       parameters:
         - name: Idempotency-Key
           in: header
@@ -814,10 +814,10 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đã tạo đơn hàng.
+          description: Order created.
           headers:
             Location:
-              description: URI của đơn hàng mới.
+              description: URI of the new order.
               schema:
                 type: string
           content:
@@ -825,14 +825,14 @@ paths:
               schema:
                 $ref: '#/components/schemas/Order'
         '422':
-          description: Dữ liệu đầu vào không hợp lệ.
+          description: Invalid input data.
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
   /v1/orders/{orderId}:
     get:
-      summary: Tra cứu đơn hàng
+      summary: Look up an order
       parameters:
         - name: orderId
           in: path
@@ -841,13 +841,13 @@ paths:
             type: string
       responses:
         '200':
-          description: Đơn hàng.
+          description: Order.
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/Order'
         '404':
-          description: Không tìm thấy đơn hàng.
+          description: Order not found.
 components:
   schemas:
     OrderItem:
@@ -869,7 +869,7 @@ components:
         externalOrderId:
           type: string
           minLength: 1
-          description: Mã đơn của đối tác, duy nhất trong phạm vi tenant theo hợp đồng.
+          description: Partner order code, unique per tenant under the contract.
         customerId:
           type: string
           minLength: 1
@@ -881,7 +881,7 @@ components:
         note:
           type: [string, 'null']
           description: >
-            Có thể thiếu hoặc null; ngữ nghĩa null phải được nghiệp vụ công bố.
+            May be omitted or null; null semantics must be published by business rules.
     Order:
       type: object
       required:
@@ -919,8 +919,8 @@ components:
           type: string
           pattern: '^-?[0-9]+$'
           description: >
-            Chuỗi số nguyên thập phân theo đơn vị tiền nhỏ nhất;
-            quy tắc dấu và mức lớn được định nghĩa ở hợp đồng nghiệp vụ.
+            Decimal integer string in minor currency units;
+            sign rules and upper bounds are defined in the business contract.
         createdAt:
           type: string
           format: date-time
@@ -956,40 +956,40 @@ components:
                 type: string
 ~~~
 
-### 15.1. Những quyết định naming thể hiện rõ
+### 15.1. Naming Decisions Made Explicit
 
-- JSON dùng **lowerCamelCase**: **externalOrderId**, **customerId**, **totalMinorUnits**, **createdAt**.
-- Path parameter có tên **orderId** trong URI template và khai báo parameter.
-- Header dùng **Idempotency-Key**, không bị ép thành camelCase.
-- Các kiểu dùng lại **OrderItem** tránh mỗi endpoint tự chọn **quantity/qty/count** khác nhau.
-- **CreateOrderRequest** tách khỏi **Order**: không buộc client gửi **id/status/timestamp** do server quản lý.
-- Enum **CREATED/PAID/CANCELLED** có tập giá trị được công bố.
-- **note** minh họa optional và nillable trong JSON Schema của OpenAPI 3.1; ngữ nghĩa thiếu/null phải được tài liệu hóa.
-- **totalMinorUnits** nói rõ tên, kiểu chuỗi, định dạng số và quy tắc đơn vị; không dựa vào tên một mình.
+- JSON uses **lowerCamelCase**: **externalOrderId**, **customerId**, **totalMinorUnits**, **createdAt**.
+- Path parameter is named **orderId** in both the URI template and parameter declaration.
+- Header uses **Idempotency-Key**, not forced into camelCase.
+- Reusing **OrderItem** avoids endpoints picking different names like **quantity/qty/count**.
+- **CreateOrderRequest** is separated from **Order**: does not force clients to send server-managed **id/status/timestamp**.
+- Enum **CREATED/PAID/CANCELLED** has a published value set.
+- **note** illustrates optional and nullable in OpenAPI 3.1 JSON Schema; missing/null semantics must be documented.
+- **totalMinorUnits** explicitly states its name, string type, numeric pattern, and unit rules rather than relying on the name alone.
 
-### 15.2. Những điều schema không tự giải quyết
+### 15.2. What Schemas Do Not Automatically Resolve
 
-OpenAPI/JSON Schema có thể mô tả tên, kiểu, required, giới hạn và một số quy tắc cấu trúc. Nhưng vẫn cần:
+OpenAPI/JSON Schema can express names, types, requiredness, bounds, and some structural rules. You still must clarify:
 
-- Ai sở hữu **externalOrderId**, uniqueness theo tenant và cách xử lý trùng?
-- **status** được thay đổi bởi thao tác nào, có chuyển trạng thái không hợp lệ không?
-- **totalMinorUnits** đã bao gồm thuế, phí, giảm giá chưa?
-- **createdAt** có chính sách precision/timezone cụ thể nào?
-- Thiếu/null/note rỗng khi tạo và cập nhật khác nhau ra sao?
-- API có thể thêm field hoặc enum value mới mà client cũ vẫn xử lý không?
-- Các trường nhạy cảm, quyền theo tenant, quota và thông tin lỗi được xử lý thế nào?
+- Who owns **externalOrderId**, uniqueness per tenant, and duplicate handling?
+- Which operations change **status**, and which state transitions are invalid?
+- Does **totalMinorUnits** include taxes, fees, and discounts?
+- Which precision/timezone policy applies to **createdAt**?
+- How do absent, `null`, and empty `note` differ across create and update?
+- Can the API add fields or enum values while old clients continue working?
+- How are sensitive fields, tenant permissions, quotas, and error details governed?
 
-Việc có schema hợp lệ không thay thế **hợp đồng nghiệp vụ và vận hành**.
+Having a valid schema does not replace **business and operational contracts**.
 
-### 15.3. Dùng type/format đúng thay vì dựa vào hậu tố tên
+### 15.3. Use Proper Type/Format Instead of Relying on Name Suffixes
 
-Một trường tên **createdAt** nhưng schema là **integer** sẽ khiến client phải đoán đơn vị Unix timestamp. Một trường tên **quantity** nhưng schema là string tự do sẽ thiếu kiểm soát miền số.
+A field named **createdAt** with schema **integer** forces clients to guess Unix timestamp units. A field named **quantity** with an unrestricted **string** schema lacks numeric bounds.
 
-**Tên, schema, ví dụ và dữ liệu thật phải cùng một ý nghĩa.** Nếu chúng mâu thuẫn, các nhóm có thể chọn một nguồn khác nhau và tích hợp lỗi.
+**Name, schema, examples, and actual data must share one meaning.** If they contradict one another, teams will pick different sources and integrations will fail.
 
-## 16. Mapping giữa ngôn ngữ lập trình và tên trên wire
+## 16. Mapping Between Programming Languages and Wire Names
 
-Tính nhất quán trên wire không có nghĩa toàn bộ code nội bộ phải dùng cùng một kiểu chữ.
+Consistency on the wire does not mean all internal code must use the same casing.
 
 ### 16.1. TypeScript
 
@@ -1017,11 +1017,11 @@ const response = {
 };
 ~~~
 
-**TypeScript interface chỉ kiểm tra tại thời điểm biên dịch**, không tự validate JSON nhận qua mạng ở runtime. Client vẫn cần xử lý giá trị/field thiếu, sai kiểu và enum value chưa biết theo hợp đồng.
+**TypeScript interfaces are compile-time checks only**; they do not validate JSON received over the network at runtime. Clients must still handle missing fields/values, wrong types, and unknown enum values per the contract.
 
 ### 16.2. Go
 
-Go thường dùng tên trường exported theo PascalCase nhưng có **JSON struct tag** để giữ wire name:
+Go typically uses PascalCase for exported struct fields while using **JSON struct tags** to preserve wire names:
 
 ~~~go
 type OrderDTO struct {
@@ -1034,7 +1034,7 @@ type OrderDTO struct {
 }
 ~~~
 
-Ở đây **ExternalOrderID** là tên trong code Go, còn tên JSON xuất ra là **externalOrderId**. Không đưa chính sách chữ hoa/chữ thường Go thành public wire contract chỉ vì không khai báo tag.
+Here **ExternalOrderID** is the Go identifier, while the emitted JSON field name is **externalOrderId**. Never let Go's export capitalization become the public wire contract just because a tag was omitted.
 
 ### 16.3. Java/Jackson
 
@@ -1046,15 +1046,15 @@ public class OrderDto {
     @com.fasterxml.jackson.annotation.JsonProperty("totalMinorUnits")
     private String totalMinorUnits;
 
-    // Getter/setter và các field khác theo triển khai.
+    // Getters/setters and other fields per implementation.
 }
 ~~~
 
-**@JsonProperty** giúp biểu diễn tên JSON rõ ràng; nếu dùng naming strategy tự động (ví dụ snake_case), cần bảo đảm không bị đổi tên ngoài ý muốn. Các annotation và thư viện cụ thể phụ thuộc framework/phiên bản; đây chỉ là ví dụ mapping.
+**@JsonProperty** makes JSON names explicit; if using an automatic naming strategy (such as snake_case), ensure it does not unexpectedly rename fields. Specific annotations and libraries depend on framework/version; this is only a mapping example.
 
 ### 16.4. Python
 
-Trong Python, property nội bộ có thể là **external_order_id**, nhưng khi encode/decode JSON công khai, phải giữ đúng **externalOrderId**:
+In Python, internal attributes might be **external_order_id**, yet when encoding/decoding public JSON, preserve **externalOrderId**:
 
 ~~~python
 internal_order = {
@@ -1068,18 +1068,18 @@ wire_order = {
 }
 ~~~
 
-Đừng tự giả định serializer Python biết mapping này nếu chưa cấu hình alias hoặc transformation. Cần kiểm thử cả chiều đọc và chiều ghi.
+Never assume a Python serializer knows this mapping without configuring aliases or transformations. Test both read and write directions.
 
-### 16.5. Cẩn thận khi công cụ tự chuyển snake_case/camelCase
+### 16.5. Be Careful with Automatic snake_case/camelCase Converters
 
-Một client có thể bật chế độ tự convert key:
+A client might enable automatic key conversion:
 
 ~~~text
 order_id  -> orderId
 created_at -> createdAt
 ~~~
 
-Nhưng một số tên không ánh xạ một-một:
+However, some names do not map one-to-one:
 
 ~~~text
 URLId   -> urlId? uRLId?
@@ -1087,13 +1087,13 @@ api_key -> apiKey
 IPv6Address -> ipv6Address? iPv6Address?
 ~~~
 
-Và còn các tên có **dấu gạch ngang, chữ số, Unicode, acronym**. Cách an toàn là để **OpenAPI/schema là nguồn hợp đồng**, dùng mapping explicit khi cần và kiểm thử JSON thực tế từ nhiều runtime.
+And there are names with **hyphens, digits, Unicode, and acronyms**. The safe approach is making **OpenAPI/schema the contract source**, using explicit mappings where needed, and testing real JSON across runtimes.
 
-## 17. Những ranh giới dễ làm mất tính nhất quán
+## 17. Boundaries Where Consistency Easily Breaks Down
 
-### 17.1. REST JSON và event/queue message
+### 17.1. REST JSON vs Event/Queue Messages
 
-Một API có thể trả:
+An API might return:
 
 ~~~json
 {
@@ -1102,7 +1102,7 @@ Một API có thể trả:
 }
 ~~~
 
-Nhưng producer event lại gửi:
+While an event producer emits:
 
 ~~~json
 {
@@ -1111,39 +1111,39 @@ Nhưng producer event lại gửi:
 }
 ~~~
 
-Nếu hai payload ở **hai hợp đồng riêng**, việc khác naming policy có thể được cho phép, nhưng adapter phải map chính xác và tránh mơ hồ. Nếu tổ chức muốn thống nhất xuyên HTTP và event, nên dùng cùng tên domain khi cùng nghĩa và chia sẻ schema/contract testing.
+If both payloads belong to **two separate contracts**, differing naming policies may be acceptable, provided adapters map accurately without ambiguity. If an organization aims to unify across HTTP and events, share the same domain names for the same meanings along with shared schemas and contract testing.
 
-Sự kiện cần field riêng cho **eventId**, **occurredAt**, **eventType**, **resourceId** hoặc **orderId** theo semantics được công bố. Không dùng **createdAt** của Order để thay luôn **occurredAt** của event; hai thời điểm có thể khác nhau.
+Events need dedicated fields for **eventId**, **occurredAt**, **eventType**, and **resourceId** or **orderId** per published semantics. Never reuse Order's **createdAt** as the event's **occurredAt**; the two instants can differ.
 
-### 17.2. Database column không phải API field
+### 17.2. Database Columns Are Not API Fields
 
 ~~~text
 DB: order_id, created_at, total_minor_units
 API: id, createdAt, totalMinorUnits
 ~~~
 
-Mapping như trên có thể hợp lý nếu **id trong context Order** đã là ID của đơn và contract được giữ ổn định. Đừng serialize trực tiếp một ORM entity ra API nếu việc đổi tên cột DB vô tình đổi cả public response.
+This mapping can make sense when **id in the Order context** already identifies the order and the contract remains stable. Never serialize an ORM entity directly to the API such that renaming a DB column accidentally alters public responses.
 
-### 17.3. Webhook, CSV, XML và form
+### 17.3. Webhooks, CSV, XML, and Forms
 
-Một đối tác nhập từ CSV có thể dùng cột **Order ID**, XML dùng **OrderID**, trong khi JSON API dùng **orderId**. Các format có quy tắc tên khác nhau; cần có **tài liệu mapping** và thử round-trip để không mất dữ liệu. Không ép các format có ngôn ngữ/scheme khác nhau phải dùng cùng cú pháp nếu điều đó không phù hợp.
+A partner importing from CSV might use column **Order ID**, XML might use **OrderID**, while the JSON API uses **orderId**. Different formats have different naming conventions; maintain **mapping documentation** and run round-trip tests to prevent data loss. Do not force formats with different syntax rules to adopt identical syntax if it does not fit.
 
-### 17.4. Client mobile và code generator
+### 17.4. Mobile Clients and Code Generators
 
-SDK sinh tự động có thể đổi property names thành tên hợp lệ trong ngôn ngữ đích, thêm escaping hoặc hậu tố khi gặp reserved keywords. Vì vậy:
+Generated SDKs may rename properties to valid identifiers in the target language, adding escaping or suffixes for reserved keywords. Therefore:
 
-- Dùng tên ổn định, dễ sinh code và tránh keyword khó dùng nếu có thể.
-- Kiểm tra tên field **trên wire**, không chỉ xem property trong SDK.
-- Khi đổi tên, cập nhật cả generated SDK, ví dụ và contract test.
-- Không coi việc SDK biên dịch thành công là đủ; phải thực hiện serialize/deserialize với payload thật.
+- Choose stable, generator-friendly names and avoid awkward reserved keywords when possible.
+- Verify field names **on the wire**, not just property names inside the SDK.
+- When renaming, update generated SDKs, examples, and contract tests together.
+- Compiling an SDK cleanly is not enough; serialize/deserialize actual payloads.
 
-## 18. Tính bảo mật của tên trường và dữ liệu đi kèm
+## 18. Security Aspects of Field Names and Associated Data
 
-Tên field không phải một cơ chế phân quyền. Một API có tên rõ ràng vẫn có thể lộ hoặc cho ghi dữ liệu nhạy cảm nếu không kiểm soát.
+Field names are not an authorization mechanism. An API with clear names can still leak or allow writes to sensitive data if unguarded.
 
-### 18.1. Tránh expose field nội bộ qua tự động serialize
+### 18.1. Avoid Exposing Internal Fields via Auto-Serialization
 
-Ví dụ object nội bộ có:
+Suppose an internal object has:
 
 ~~~text
 tenantId
@@ -1153,27 +1153,27 @@ passwordHash
 paymentProviderSecret
 ~~~
 
-Không nên trả toàn bộ chỉ vì ORM serializer tự xuất mọi property. Cần dùng DTO/schema công khai, danh sách field được phép xuất, kiểm tra quyền theo tenant/tài nguyên và quy tắc che dữ liệu.
+Never return all fields just because an ORM serializer outputs every property. Use public DTOs/schemas, an allowlist of exportable fields, tenant/resource permission checks, and masking rules.
 
-Đặc biệt, nếu client gửi **isAdmin: true** hoặc **status: "PAID"**, server không nên tự gán vào entity chỉ vì tên và kiểu hợp lệ. Đó là rủi ro **mass assignment/over-posting**; cần tách input fields khỏi server-managed fields.
+Specifically, if a client sends **isAdmin: true** or **status: "PAID"**, the server must not bind it to the entity merely because the name and type match. That is a **mass assignment / over-posting** vulnerability; separate input fields from server-managed fields.
 
-### 18.2. Dùng tên rõ để tránh nhầm ID thuộc tenant khác
+### 18.2. Use Clear Names to Avoid Confusing IDs Across Tenants
 
-Một hệ thống có thể có **userId**, **ownerId**, **createdByUserId**, **customerId**. Không dùng tên **id** ở mọi cấp rồi bỏ qua scope. Backend vẫn phải kiểm tra các tham chiếu thuộc quyền của người gọi, kể cả khi tên và kiểu đúng.
+A system may have **userId**, **ownerId**, **createdByUserId**, and **customerId**. Do not use **id** everywhere and skip scope checks. The backend must still verify references belong to the caller's authorized scope even when names and types are valid.
 
-### 18.3. Không đưa tên trường nhạy cảm và giá trị vào log không kiểm soát
+### 18.3. Keep Sensitive Field Names and Values Out of Uncontrolled Logs
 
-Lỗi validation có thể nhắc tới **/paymentCardNumber** hoặc **/accessToken**. Đường dẫn field trong error body đôi khi hữu ích, nhưng không nên echo **giá trị thật** hoặc full request body. Tên trường/metadata cho debug phải phù hợp chính sách bảo mật và mức nhạy cảm.
+Validation errors might mention **/paymentCardNumber** or **/accessToken**. Field paths in error bodies can be helpful, yet never echo **actual values** or full request bodies. Debug field names and metadata must align with security policies and sensitivity levels.
 
-### 18.4. Unicode và tên dễ gây nhầm lẫn
+### 18.4. Unicode and Confusable Names
 
-JSON cho phép tên trường là chuỗi Unicode, nhưng với API công khai nên cân nhắc **tập ký tự cho tên field** đơn giản, dễ nhập và dễ phân biệt. Ký tự Unicode trông gần giống nhau (homoglyph), dạng chuẩn hóa khác nhau hoặc chữ có dấu trong key có thể làm việc debug khó khăn.
+JSON allows Unicode strings as field names, yet for public APIs consider a simple, easy-to-type, unambiguous **character set for field names**. Visually similar Unicode characters (homoglyphs), differing normalization forms, or accented characters in keys complicate debugging.
 
-Điều này **không có nghĩa dữ liệu tiếng Việt không được dùng**: giá trị của **displayName**, **note**, **address** vẫn có thể chứa Unicode. Quy ước tên property và chính sách giá trị text là hai vấn đề khác nhau.
+This **does not mean Vietnamese text cannot be used as data**: values in **displayName**, **note**, and **address** can certainly contain Unicode. Property naming conventions and text-value policies are two separate concerns.
 
-## 19. Đổi tên một field là thay đổi hợp đồng
+## 19. Renaming a Field Is a Contract Change
 
-Giả sử API v1 trả:
+Suppose API v1 returns:
 
 ~~~json
 {
@@ -1181,7 +1181,7 @@ Giả sử API v1 trả:
 }
 ~~~
 
-Nhóm muốn chuyển sang camelCase:
+The team wants to switch to camelCase:
 
 ~~~json
 {
@@ -1189,42 +1189,42 @@ Nhóm muốn chuyển sang camelCase:
 }
 ~~~
 
-Ở mức JSON, **customer_id** và **customerId** là hai key khác nhau. Với client cũ chờ **customer_id**, việc thay đột ngột có thể làm mất dữ liệu, lỗi deserialize hoặc đi vào nhánh mặc định.
+At the JSON level, **customer_id** and **customerId** are two distinct keys. For old clients expecting **customer_id**, a sudden switch causes missing data, deserialization failures, or fallback bugs.
 
-**Đây thường là breaking change**, dù kiểu dữ liệu và giá trị giữ nguyên.
+**This is usually a breaking change**, even though the data type and value stay unchanged.
 
-### 19.1. Những thay đổi có thể phá vỡ client
+### 19.1. Changes That Can Break Clients
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| **created_at** → **createdAt** | Client cũ không tìm thấy field |
-| **userID** → **userId** | Case-sensitive JSON không ánh xạ |
-| **amount** → **amountMinorUnits** | Vừa đổi tên vừa có thể đổi nghĩa/đơn vị |
-| **id** → **orderId** | SDK/JSON Patch/field selector cũ hỏng |
-| **status: "paid"** → **status: "PAID"** | Enum value đổi chính tả |
-| **customerId: string** → **customerId: object** | Đổi kiểu, parser cũ sai |
-| **createdAt: string** → **createdAt: integer** | Đổi định dạng thời gian |
-| **note: null** → bỏ field | Client phụ thuộc sự hiện diện |
-| **itemCount** đổi từ tổng kết quả sang số phần tử trang | Không đổi tên nhưng đã đổi **ngữ nghĩa**, cũng là breaking |
-| Query **pageSize** → **limit** | Request client cũ không còn hiệu lực |
-| Error field **errors[].path** → **fieldName** | Client hiển thị validation sai |
+| **created_at** → **createdAt** | Old clients cannot find the field |
+| **userID** → **userId** | Case-sensitive JSON fails to map |
+| **amount** → **amountMinorUnits** | Renames and may change meaning/units |
+| **id** → **orderId** | Breaks old SDKs, JSON Patch, and field selectors |
+| **status: "paid"** → **status: "PAID"** | Enum value spelling changed |
+| **customerId: string** → **customerId: object** | Type change breaks old parsers |
+| **createdAt: string** → **createdAt: integer** | Timestamp format changed |
+| **note: null** → field omitted | Clients relying on presence fail |
+| **itemCount** changed from total results to page element count | Name unchanged, **semantics** changed — still breaking |
+| Query **pageSize** → **limit** | Old client requests stop working |
+| Error field **errors[].path** → **fieldName** | Clients fail to display validation errors |
 
-**Breaking change không nhất thiết là đổi kiểu.** Chỉ đổi ý nghĩa một field mà giữ nguyên tên có thể nguy hiểm hơn vì client vẫn deserialize thành công nhưng tính toán sai.
+**Breaking changes are not limited to type changes.** Changing a field's meaning while keeping its name can be even more dangerous because clients still deserialize successfully and compute wrong numbers.
 
-### 19.2. Mẫu chuyển đổi có kiểm soát
+### 19.2. Controlled Migration Pattern
 
-Một kế hoạch phổ biến:
+A common plan:
 
-1. **Chốt tên canonical mới** và lý do đổi.
-2. **Kiểm kê clients** đang dùng tên cũ (SDK, batch job, webhook, ứng dụng mobile).
-3. **Công bố giai đoạn tương thích** nếu có thể: server nhận tên cũ trong một khoảng hoặc cung cấp API version mới.
-4. **Nếu tạm trả cả hai field**, định nghĩa chúng cùng giá trị, field nào là canonical và khi nào xóa field cũ.
-5. **Nếu client gửi cả tên cũ và tên mới**, quy định từ chối khi giá trị mâu thuẫn hoặc một chính sách ưu tiên rõ ràng, không âm thầm chọn ngẫu nhiên.
-6. **Cập nhật OpenAPI, docs, SDK và ví dụ**; đánh dấu deprecated với field cũ khi phù hợp.
-7. **Đo traffic sử dụng field cũ** nếu việc đo được thực hiện an toàn và đúng quyền riêng tư.
-8. **Thử contract trên client cũ/mới**, thông báo mốc ngừng hỗ trợ và chỉ sau đó loại bỏ field cũ.
+1. **Lock the new canonical name** and rationale for change.
+2. **Inventory clients** using the old name (SDKs, batch jobs, webhooks, mobile apps).
+3. **Publish a compatibility window** if feasible: server accepts the old name temporarily or provides a new API version.
+4. **If temporarily returning both fields**, guarantee identical values, declare which is canonical, and set a sunset date for the old field.
+5. **If a client sends both old and new names**, reject conflicting values or define an explicit precedence policy—never pick arbitrarily.
+6. **Update OpenAPI, docs, SDKs, and examples**; mark the old field deprecated where appropriate.
+7. **Measure traffic using the old field** if telemetry can be gathered safely and privacy-compliantly.
+8. **Run contract tests across old and new clients**, announce end-of-support milestones, and only then remove the old field.
 
-Ví dụ response trong giai đoạn quá độ:
+Example response during a transition period:
 
 ~~~json
 {
@@ -1233,9 +1233,9 @@ Ví dụ response trong giai đoạn quá độ:
 }
 ~~~
 
-Đây chỉ là **kỹ thuật migration tạm thời**, không nên coi là thiết kế chuẩn dài hạn. Việc trả song song có thể gây ambiguity, tăng payload và gây khó khăn với những công cụ strict schema. Không bắt buộc dùng song song nếu lựa chọn API version mới an toàn hơn.
+This is strictly a **temporary migration technique**, not a long-term standard design. Returning duplicates introduces ambiguity, bloats payloads, and complicates strict schema tooling. It is not mandatory if releasing a new API version is safer.
 
-### 19.3. Request có hai tên khác nhau cần quy tắc xung đột
+### 19.3. Requests Containing Both Names Need Conflict Rules
 
 ~~~json
 {
@@ -1244,119 +1244,119 @@ Ví dụ response trong giai đoạn quá độ:
 }
 ~~~
 
-Nếu server chỉ lấy giá trị xuất hiện sau hoặc tùy thứ tự parser, nó có thể làm sai nghiệp vụ và bảo mật. Hợp đồng migration nên **từ chối request mâu thuẫn** với lỗi rõ ràng hoặc dùng một chính sách xác định có tài liệu, đồng thời kiểm tra quyền trên giá trị được chọn.
+If the server simply keeps whichever appeared later or relies on parser order, it can corrupt business data and security checks. Migration contracts should **reject conflicting requests** with a clear error or apply a documented deterministic rule while still authorizing the chosen value.
 
-### 19.4. Đánh dấu deprecated không đủ nếu chưa có migration
+### 19.4. Marking deprecated Is Not Enough Without a Migration Plan
 
-OpenAPI có thể dùng **deprecated: true** cho property tương ứng để cảnh báo công cụ và người đọc. Nhưng flag này không tự thay đổi runtime, không tự cảnh báo mọi client và không bảo đảm có lộ trình nâng cấp. Cần tài liệu, truyền thông, kiểm thử và deadline cụ thể.
+OpenAPI provides **deprecated: true** on properties to warn tooling and readers. That flag does not alter runtime behavior, notify every client automatically, or guarantee an upgrade path. Concrete documentation, communication, testing, and deadlines are required.
 
-## 20. Quản trị naming convention ở quy mô nhiều nhóm API
+## 20. Governing Naming Conventions Across Multiple API Teams
 
-Một quy ước chỉ tồn tại trong một trang Wiki sẽ dễ bị bỏ quên. Muốn giữ nhất quán lâu dài, nên đưa naming vào **quy trình thiết kế và kiểm tra hợp đồng**.
+A convention living solely on a wiki page is easily forgotten. To keep consistency long-term, embed naming into **contract design and verification workflows**.
 
-### 20.1. Một “nguồn sự thật” về tên
+### 20.1. One "Source of Truth" for Names
 
-Có thể kết hợp:
+Combine:
 
-- **Style guide API**: casing, acronym, ID/time/units, enum, URL/query/header, lỗi và versioning.
-- **Domain glossary**: từ điển các khái niệm như customer, buyer, payer, owner, order, payment.
-- **OpenAPI/JSON Schema**: tên field chính xác, required, type, format, constraints, ví dụ.
-- **Contract tests**: xác nhận payload thực khớp tên/kiểu/semantics, không chỉ tên trong docs.
-- **Governance/review**: ai chịu trách nhiệm duyệt khái niệm mới, thay đổi tên và deprecation.
+- **API style guide:** casing, acronyms, ID/time/units, enums, URL/query/headers, errors, and versioning.
+- **Domain glossary:** definitions of concepts such as customer, buyer, payer, owner, order, payment.
+- **OpenAPI/JSON Schema:** exact field names, requiredness, types, formats, constraints, examples.
+- **Contract tests:** verify actual payloads match names/types/semantics, not just docs.
+- **Governance/review:** owners responsible for approving new concepts, renames, and deprecations.
 
-Không nhất thiết phải có một “siêu schema” cho mọi domain. Dùng **shared components** khi chúng thực sự có cùng ý nghĩa và vòng đời; tránh tái sử dụng một kiểu **status** chung nếu mỗi domain có tập trạng thái khác nhau.
+You do not need one "mega-schema" across all domains. Reuse **shared components** when they genuinely share meaning and lifecycle; avoid reusing a generic **status** type if each domain has distinct states.
 
-### 20.2. Kiểm tra tự động có thể phát hiện điều gì?
+### 20.2. What Can Automated Checks Catch?
 
-Một linter OpenAPI có thể được cấu hình để cảnh báo:
+An OpenAPI linter can be configured to flag:
 
 ~~~text
-- JSON property không theo camelCase.
-- Property kết thúc bằng "ID" thay vì "Id" theo chính sách dự án.
-- Các tên không khuyến nghị: data, info, value, flag, amount không có ngữ cảnh.
-- Thiếu example/description cho trường tiền/thời gian/ID.
-- Response dùng "created_at" trong khi cùng resource dùng "createdAt".
-- Query parameter lẫn snake_case và camelCase trong cùng API.
-- Enum value không theo style đã chọn.
-- Property đổi tên hoặc bị xóa so với phiên bản hợp đồng trước.
+- JSON property not in camelCase.
+- Property ending in "ID" instead of "Id" per project policy.
+- Discouraged names: data, info, value, flag, contextless amount.
+- Missing example/description on money/time/ID fields.
+- Response using "created_at" while same resource uses "createdAt".
+- Query parameters mixing snake_case and camelCase in one API.
+- Enum values not following the chosen style.
+- Properties renamed or removed compared to the previous contract version.
 ~~~
 
-**Đây là các loại rule gợi ý**, không phải mọi linter tự có sẵn các rule đó. Một số cần viết rule tùy biến hoặc kiểm tra diff schema.
+**These are suggested rule types**; not every linter includes them out of the box. Some require custom rules or schema diff checks.
 
-Linter tìm được lỗi hình thức, nhưng khó quyết định liệu **totalAmount** đã bao gồm thuế hoặc **customerId** có đúng phạm vi tenant. Phần này cần **review nghiệp vụ**.
+Linters catch syntactic violations, yet cannot decide whether **totalAmount** includes tax or **customerId** matches tenant scope. That requires **business review**.
 
-### 20.3. Quy trình review một field mới
+### 20.3. Review Process for a New Field
 
-Hãy hỏi:
+Ask:
 
-1. Field đại diện khái niệm nào và vì sao chưa có trong glossary?
-2. Có field tương đương ở endpoint/event khác không? Nếu có, nên tái dùng tên nào?
-3. Tên có mô tả đủ **loại dữ liệu, đơn vị, domain và phạm vi ID** không?
-4. Có dấu hiệu quá phụ thuộc vào tên cột DB hoặc tên class nội bộ không?
-5. Schema/required/null/default và enum value đã rõ chưa?
-6. Field là do client nhập hay server quản lý, có quyền nào kiểm soát?
-7. Thêm/đổi field ảnh hưởng client cũ thế nào?
-8. Có thể kiểm thử input, output, error path và query filter dùng cùng tên không?
+1. Which concept does the field represent, and why is it not in the glossary yet?
+2. Does an equivalent field exist in another endpoint/event? If so, which name should be reused?
+3. Does the name sufficiently convey **data type, unit, domain, and ID scope**?
+4. Does it show over-reliance on DB column names or internal class names?
+5. Are schema, requiredness, nullability, defaults, and enum values clear?
+6. Is the field client-supplied or server-managed, and what authorization applies?
+7. How does adding/changing the field impact existing clients?
+8. Can inputs, outputs, error paths, and query filters all be tested using the same name?
 
-## 21. Ma trận kiểm thử tên trường và khả năng tương thích
+## 21. Field Naming and Compatibility Test Matrix
 
-Giả sử contract chọn **camelCase** cho JSON và query, enum dùng **UPPER_SNAKE_CASE**, tên chuẩn là **externalOrderId**, **customerId**, **totalMinorUnits**, **createdAt**. Kiểm thử trên **dữ liệu wire thật**, không chỉ trên DTO nội bộ.
+Suppose a contract chooses **camelCase** for JSON and queries, **UPPER_SNAKE_CASE** for enums, and canonical names **externalOrderId**, **customerId**, **totalMinorUnits**, **createdAt**. Test against **real wire payloads**, not just internal DTOs.
 
-| # | Trường hợp | Kỳ vọng kiểm chứng |
+| # | Case | Verification expectation |
 | --- | --- | --- |
-| 1 | POST với **externalOrderId** đúng tên | Được parse và validate theo schema |
-| 2 | POST với **external_order_id** nhưng không có externalOrderId | Không âm thầm map nếu hợp đồng không cho alias |
-| 3 | POST chứa cả externalOrderId và external_order_id | Chính sách unknown/alias rõ ràng; không tạo trùng |
-| 4 | POST chứa cùng key JSON hai lần | Parser/server xử lý theo chính sách an toàn, tránh ambiguity |
-| 5 | externalOrderId có số 0 đầu | Chuỗi được bảo toàn |
-| 6 | externalOrderId là số thay vì string | Bị từ chối nếu schema yêu cầu string |
-| 7 | GET Order response dùng **id** | Client đọc được ID và theo Location |
-| 8 | Event chứa **orderId** | Tham chiếu đúng Order.id đã công bố |
-| 9 | Field **status** nhận giá trị PAID | SDK nhận enum đúng spelling |
-| 10 | Enum value mới chưa biết | Client có hành vi fallback/versioning phù hợp |
-| 11 | Response createdAt có offset/timezone hợp lệ | Client parse thời điểm đúng |
-| 12 | createdAt chứa giá trị không đúng format | Validation theo contract phát hiện lỗi |
-| 13 | totalMinorUnits là chuỗi số nguyên lớn | Không mất chính xác khi qua JavaScript |
-| 14 | totalMinorUnits có dấu/leading zeros ngoài policy | Được chấp nhận hoặc từ chối đúng quy tắc đã công bố |
-| 15 | durationMs = 1000 | Client hiểu là 1000 mili-giây, không phải giây |
-| 16 | **items: []** | Phân biệt danh sách rỗng và thiếu field theo schema |
-| 17 | **note** thiếu, null, rỗng | Hành vi create/PATCH rõ, không tự gộp |
-| 18 | PATCH JSON Pointer đến **/shippingAddress/recipientName** | Server dùng đúng tên/path trên wire |
-| 19 | GET filter **customerId=...** | Query được hiểu đúng trong phạm vi tenant |
-| 20 | GET filter **CustomerID=...** | Chính sách tên query được tuân thủ, không dựa vào tự đổi case |
-| 21 | GET có **pageSize/pageToken** | Không nhầm cursor với offset |
-| 22 | JSON property name Unicode/homoglyph | Validation chống key mơ hồ theo chính sách |
-| 23 | HTTP header **content-type** viết chữ thường | Được hiểu như Content-Type theo HTTP |
-| 24 | Error **errors[].path** | Trỏ đúng tên request JSON, không trỏ tên DB |
-| 25 | DTO Java/Go/Python serialize Order | Tạo đúng wire keys đã công bố |
-| 26 | Deserialize response với field mới tùy chọn | Client cũ theo chính sách có thể xử lý |
-| 27 | Đổi **created_at** thành **createdAt** trên API version mới | Client cũ không bị đổi âm thầm |
-| 28 | Giai đoạn chuyển tiếp gửi cả tên cũ/mới với giá trị khác nhau | Server áp dụng chính sách xung đột rõ, không tùy thứ tự parser |
-| 29 | Client gửi trường **isAdmin** không được phép | Không bị gán vào entity; kiểm tra chống over-posting |
-| 30 | API cho truy vấn operation/customerId của tenant khác | Quyền truy cập vẫn bị kiểm tra |
-| 31 | Field selector dùng tên JSON chuẩn | Không vô tình chấp nhận tên cột DB hoặc field bí mật |
-| 32 | Webhook/event map JSON qua adapter | round-trip ID/time/enum/money không đổi nghĩa |
+| 1 | POST with exact **externalOrderId** name | Parsed and validated against schema |
+| 2 | POST with **external_order_id** and no externalOrderId | Not silently mapped unless contract permits aliases |
+| 3 | POST containing both externalOrderId and external_order_id | Clear unknown/alias policy; no duplicates created |
+| 4 | POST containing duplicate JSON key | Parser/server handles safely per policy, avoiding ambiguity |
+| 5 | externalOrderId with leading zeros | String preserved verbatim |
+| 6 | externalOrderId as number instead of string | Rejected if schema requires string |
+| 7 | GET Order response uses **id** | Client reads ID and follows Location |
+| 8 | Event contains **orderId** | References published `Order.id` accurately |
+| 9 | Field **status** receives PAID | SDK parses enum spelling cleanly |
+| 10 | New unknown enum value | Client applies appropriate fallback/versioning behavior |
+| 11 | Response createdAt has valid offset/timezone | Client parses instant accurately |
+| 12 | createdAt contains invalid format value | Contract validation detects error |
+| 13 | totalMinorUnits is a large integer string | No precision loss through JavaScript |
+| 14 | totalMinorUnits has signs/leading zeros outside policy | Accepted or rejected per published rules |
+| 15 | durationMs = 1000 | Client interprets as 1000 milliseconds, not seconds |
+| 16 | **items: []** | Distinguishes empty list from missing field per schema |
+| 17 | **note** omitted, null, empty | Clear create/PATCH behavior without conflation |
+| 18 | PATCH JSON Pointer targeting **/shippingAddress/recipientName** | Server uses exact wire name/path |
+| 19 | GET filter **customerId=...** | Query interpreted accurately within tenant scope |
+| 20 | GET filter **CustomerID=...** | Query naming policy enforced, not relying on auto-casing |
+| 21 | GET with **pageSize/pageToken** | Never confuses cursor with offset |
+| 22 | Unicode/homoglyph JSON property name | Validation blocks ambiguous keys per policy |
+| 23 | HTTP header **content-type** in lowercase | Interpreted as `Content-Type` per HTTP |
+| 24 | Error **errors[].path** | Points to exact request JSON name, not DB name |
+| 25 | Java/Go/Python DTO serializes Order | Emits exact published wire keys |
+| 26 | Deserialize response with new optional field | Old clients per policy continue working |
+| 27 | Change **created_at** to **createdAt** in new API version | Old clients are not silently broken |
+| 28 | Transition period sends both old/new names with differing values | Server enforces deterministic conflict policy, not parser order |
+| 29 | Client sends disallowed **isAdmin** field | Not bound to entity; over-posting protection verified |
+| 30 | API queries another tenant's operation/customerId | Authorization is still enforced |
+| 31 | Field selector uses canonical JSON names | Never accidentally accepts DB column names or secret fields |
+| 32 | Webhook/event maps JSON through adapter | Round-trip preserves ID/time/enum/money meaning |
 
-Các bài thử cần **kiểm tra cả giá trị và kiểu**, không chỉ key có tồn tại. Đặc biệt, tên **amountDecimal** có thể đúng chính tả nhưng giá trị đã bị làm tròn ở một adapter; đây vẫn là lỗi hợp đồng.
+Tests must **verify both values and types**, not only key presence. In particular, **amountDecimal** might be spelled right while rounded incorrectly in an adapter—that is still a contract bug.
 
-### 21.1. Contract test từ OpenAPI
+### 21.1. Contract Tests from OpenAPI
 
-Một kiểm thử tự động có thể:
+An automated test suite can:
 
-1. Đọc schema đã phát hành cho endpoint.
-2. Gọi API thử nghiệm bằng các request hợp lệ.
-3. Kiểm tra response JSON có đúng tên, kiểu, required field và enum.
-4. Chạy negative tests với key sai case hoặc kiểu sai.
-5. So sánh schema với bản phát hành trước để phát hiện đổi tên, xóa property, thay required/enum.
-6. Thử trên client các runtime liên quan và xác minh serialization.
+1. Load the published schema for an endpoint.
+2. Invoke the test API with valid requests.
+3. Verify response JSON has exact names, types, required fields, and enums.
+4. Run negative tests with mis-cased keys or wrong types.
+5. Diff schemas against previous releases to catch renames, removed properties, and required/enum changes.
+6. Test across relevant client runtimes and verify serialization.
 
-Không phải công cụ kiểm thử nào cũng tự kiểm tra ý nghĩa tiền, thời gian hoặc uniqueness theo tenant; cần bổ sung assertion nghiệp vụ và test đối soát.
+Not every test tool automatically verifies money semantics, timestamps, or per-tenant uniqueness; add business assertions and reconciliation tests.
 
-## 22. Bài tập tình huống: đồng bộ đơn hàng giữa ba hệ thống
+## 22. Case Study Exercise: Syncing Orders Across Three Systems
 
-**Bối cảnh:** Nền tảng A cung cấp đơn hàng qua API JSON, hệ thống ERP B nhận dữ liệu và ứng dụng vận chuyển C cần thông tin giao hàng.
+**Context:** Platform A exposes orders over a JSON API, ERP system B ingests the data, and shipping app C needs delivery details.
 
-A trả:
+A returns:
 
 ~~~json
 {
@@ -1372,78 +1372,78 @@ A trả:
 }
 ~~~
 
-B lưu các field theo cột **order_id**, **created_at**, **total_minor_units**. C chờ **orderId**, **createdAt** và **recipientName** trong một webhook.
+B stores fields in columns **order_id**, **created_at**, and **total_minor_units**. C expects **orderId**, **createdAt**, and **recipientName** in a webhook.
 
-### 22.1. Những câu hỏi cần làm rõ
+### 22.1. Questions to Clarify
 
-1. **id** của Order ở A có thể ánh xạ thành **orderId** ở event C không? Cần giữ quan hệ nào?
-2. Nếu B dùng cột **created_at**, có cần đổi tên JSON public của A thành **created_at** không?
-3. **externalOrderId = POS-000042** có thể ép thành số 42 để lưu không?
-4. Trường **totalMinorUnits** có cần giữ kiểu chuỗi qua JavaScript/ERP không? Phải công bố điều gì về currency?
-5. **recipientName** đang nằm trong **shippingAddress**. Event gửi sang C nên dùng cấu trúc lồng hay field phẳng? Cần xác nhận mapping nào?
-6. Nếu A muốn đổi **shippingAddress** thành **deliveryAddress**, vì sao có thể làm hỏng JSON Patch, webhook hoặc SDK?
-7. Nếu server nhận cả **recipient_name** và **recipientName**, cần xử lý khi hai giá trị không khớp ra sao?
-8. Cần kiểm thử điều gì để bảo đảm adapter không làm lệch timestamp, tên field và kiểu?
+1. Can A's Order **id** map to **orderId** in C's event? What relationship must be preserved?
+2. If B uses column **created_at**, should A's public JSON be renamed to **created_at**?
+3. Can **externalOrderId = POS-000042** be coerced to integer 42 for storage?
+4. Does **totalMinorUnits** need to remain a string through JavaScript/ERP? What must be published about currency?
+5. **recipientName** sits inside **shippingAddress**. Should the event sent to C use a nested structure or flat field? Which mapping must be confirmed?
+6. If A wants to rename **shippingAddress** to **deliveryAddress**, why could this break JSON Patch, webhooks, or SDKs?
+7. If the server receives both **recipient_name** and **recipientName**, how should mismatched values be handled?
+8. What should be tested to ensure adapters do not skew timestamps, field names, or types?
 
-### 22.2. Một mapping có kiểm soát
+### 22.2. A Controlled Mapping
 
-| Khái niệm | A — JSON Order | B — DB nội bộ | C — Webhook |
+| Concept | A — JSON Order | B — Internal DB | C — Webhook |
 | --- | --- | --- | --- |
-| ID đơn | **id** | **order_id** | **orderId** |
-| Mã đơn nguồn | **externalOrderId** | **external_order_id** | Chỉ gửi nếu C cần và có quyền |
-| Thời điểm tạo | **createdAt** | **created_at** | **createdAt** |
-| Tổng tiền | **totalMinorUnits** | **total_minor_units** | Chỉ gửi nếu C cần và hiểu đơn vị |
-| Người nhận | **shippingAddress.recipientName** | **recipient_name** | **recipientName** theo contract C |
-| Mã quốc gia | **shippingAddress.countryCode** | **country_code** | **countryCode** |
+| Order ID | **id** | **order_id** | **orderId** |
+| Source order code | **externalOrderId** | **external_order_id** | Send only if C needs it and is authorized |
+| Creation time | **createdAt** | **created_at** | **createdAt** |
+| Total amount | **totalMinorUnits** | **total_minor_units** | Send only if C needs it and understands units |
+| Recipient | **shippingAddress.recipientName** | **recipient_name** | **recipientName** per C's contract |
+| Country code | **shippingAddress.countryCode** | **country_code** | **countryCode** |
 
-Bảng này cho thấy **naming khác giữa các hệ thống không nhất thiết sai** khi có adapter và schema mapping rõ. Nhưng trong từng contract phải thống nhất **ngữ nghĩa, kiểu và phạm vi**. Không lấy tên DB nội bộ làm bằng chứng public JSON cũng phải dùng snake_case, và không đổi tên trong event nếu bên nhận chưa xác nhận.
+This table demonstrates that **different naming across systems is not inherently wrong** when backed by explicit adapters and schema mappings. Yet within each contract, **semantics, types, and scope** must remain consistent. Never treat internal DB names as justification for forcing public JSON to use snake_case, and never rename event fields without the receiver's confirmation.
 
-### 22.3. Hướng giải quyết
+### 22.3. Resolution Approach
 
-- A giữ **Order.id** trên wire của A; adapter công bố mapping **Order.id → Event.orderId**.
-- B lưu schema DB riêng nhưng không dùng tên cột để suy ra public JSON.
-- ID luôn được bảo toàn dạng string, kể cả số 0 đầu.
-- Timestamp được giữ dưới dạng mốc thời gian có timezone rõ, không chuyển sang ngày địa phương mà không được yêu cầu.
-- Số tiền giữ đúng đơn vị và độ chính xác; nếu C không cần thì **không gửi thừa dữ liệu**.
-- Với field lồng nhau, chọn mapping phẳng/lồng theo hợp đồng C, ghi rõ đường nguồn và kiểm thử.
-- Với thay đổi tên field, chuẩn bị versioning/migration thay vì sửa âm thầm.
+- A keeps **Order.id** on A's wire; the adapter publishes the mapping **Order.id → Event.orderId**.
+- B maintains its own DB schema without letting column names dictate public JSON.
+- IDs are always preserved as strings, including leading zeros.
+- Timestamps are preserved as timezone-explicit instants, never shifted to local dates unrequested.
+- Monetary amounts preserve units and precision; if C does not need them, **do not overshare unnecessary data**.
+- For nested fields, choose flat vs nested mapping per C's contract, document source paths, and test.
+- For field renames, prepare versioning/migration instead of silent edits.
 
-## 23. Checklist rà soát trước khi khóa schema API
+## 23. Review Checklist Before Locking an API Schema
 
-Trước khi phát hành một schema, hãy xác nhận:
+Before releasing a schema, verify:
 
-1. **Quy ước wire name:** JSON camelCase/snake_case, acronym, số và ký tự được phép đã thống nhất?
-2. **Từ điển nghiệp vụ:** các khái niệm lặp lại giữa các endpoint có cùng nghĩa/tên?
-3. **ID và phạm vi:** id, orderId, externalOrderId có định nghĩa rõ nguồn cấp, uniqueness và kiểu?
-4. **Object và quan hệ:** field kết thúc Id thật sự là ID, field object có tên/kiểu nhất quán?
-5. **Boolean:** tên phản ánh mệnh đề đúng/sai, tránh phủ định kép?
-6. **Enum:** property name, value casing, trạng thái mới, mã lỗi và unknown value có quy ước?
-7. **Time:** phân biệt date, datetime, duration, offset/timezone và precision?
-8. **Đơn vị:** tiền, kích thước, thời lượng, khối lượng có tên và kiểu đủ rõ?
-9. **Array/count:** số nhiều, min/max, thứ tự và tổng kết quả có nghĩa chính xác?
-10. **Missing/null/empty:** hợp đồng phân biệt trạng thái của trường, nhất là PATCH?
-11. **Request/response:** field cùng nghĩa giữ cùng tên, server-managed field không bị client over-post?
-12. **Query/filter/sort:** tên query có quan hệ rõ với field JSON, dùng đúng percent encoding?
-13. **HTTP header:** giữ semantics và quy tắc case-insensitive của header chuẩn, không nhầm với JSON?
-14. **Error schema:** code, requestId, errors[].path có một cấu trúc chung và chỉ đúng tên wire?
-15. **OpenAPI:** schema, ví dụ, required, format, enum và mô tả nghiệp vụ có nhất quán?
-16. **Runtime mapping:** Java/Go/Python/TypeScript serialize/deserialize đúng tên, không dựa vào may mắn của auto naming?
-17. **Bảo mật:** không expose field nội bộ, không tin tenantId/isAdmin do client gửi, không rò rỉ giá trị trong lỗi/log?
-18. **Compatibility:** có kiểm tra field rename, casing, type, enum, alias và migration plan?
-19. **Contract tests:** chạy positive/negative/round-trip và so sánh schema qua các phiên bản?
-20. **Governance:** có chủ sở hữu từ điển dữ liệu và quy trình duyệt tên field mới?
+1. **Wire naming convention:** JSON camelCase/snake_case, acronyms, digits, and allowed characters are agreed upon?
+2. **Business glossary:** recurring concepts across endpoints share exact meanings and names?
+3. **IDs and scope:** `id`, `orderId`, `externalOrderId` have clear issuer, uniqueness, and types?
+4. **Objects and relationships:** fields ending in `Id` are genuinely IDs; object fields have consistent names/types?
+5. **Booleans:** names express true/false predicates without double negatives?
+6. **Enums:** property names, value casing, new states, error codes, and unknown values have conventions?
+7. **Time:** dates, datetimes, durations, offsets/time zones, and precision are distinguished?
+8. **Units:** money, size, duration, and weight have clear names and types?
+9. **Arrays/counts:** plurals, min/max, ordering, and total counts have exact meanings?
+10. **Missing/null/empty:** the contract distinguishes field states, especially for PATCH?
+11. **Request/response:** fields with identical meaning keep identical names; server-managed fields cannot be over-posted?
+12. **Query/filter/sort:** query names clearly relate to JSON fields and use proper percent-encoding?
+13. **HTTP headers:** standard header semantics and case-insensitivity are preserved, never confused with JSON?
+14. **Error schema:** `code`, `requestId`, and `errors[].path` share one common structure and point to exact wire names?
+15. **OpenAPI:** schemas, examples, required, format, enum, and business descriptions align?
+16. **Runtime mapping:** Java/Go/Python/TypeScript serialize/deserialize exact names rather than relying on auto-naming luck?
+17. **Security:** internal fields are not exposed, client-supplied `tenantId`/`isAdmin` are not trusted, and values do not leak in errors/logs?
+18. **Compatibility:** field renames, casing, types, enums, aliases, and migration plans are checked?
+19. **Contract tests:** positive/negative/round-trip tests and cross-version schema diffs run?
+20. **Governance:** there is a data dictionary owner and review process for new field names?
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **Tên trường JSON là một phần của hợp đồng public.** **orderId**, **order_id** và **OrderID** không tự tương đương; không để serializer tự đổi naming ngoài kiểm soát.
-- **Chọn một quy ước ổn định theo bề mặt**: JSON, query, URI path, header và enum có thể có quy tắc riêng, nhưng không trộn vô tình trong cùng bề mặt.
-- **Ngữ nghĩa quan trọng hơn casing**: ID, tiền, thời gian, boolean, trạng thái, danh sách và số đếm phải được đặt tên rõ phạm vi, đơn vị và ý nghĩa.
-- **Cùng domain/cùng khái niệm nên có cùng tên xuyên request-response-event**, trừ khi hợp đồng bên ngoài cần mapping rõ ràng.
-- **Tên, kiểu dữ liệu, schema, ví dụ và implementation phải khớp nhau**. Một property tên đẹp nhưng sai kiểu/đơn vị vẫn là lỗi hợp đồng.
-- **Đổi tên hoặc đổi nghĩa field có thể là breaking change**, kể cả khi giá trị vẫn trông giống nhau. Phải đánh giá SDK, query, JSON Patch, webhook, enum và error path.
-- **Dùng OpenAPI, từ điển dữ liệu, mapping explicit, lint và contract tests** để giữ nhất quán lâu dài.
-- **Không quên bảo mật và độ tin cậy**: tên trường không thay phân quyền, validation, idempotency hay khả năng chống mất chính xác khi qua nhiều runtime.
+- **JSON field names are part of the public contract.** **orderId**, **order_id**, and **OrderID** are not automatically equivalent; never let serializers alter naming uncontrollably.
+- **Pick one stable convention per surface:** JSON, queries, URI paths, headers, and enums can have separate rules, but never mix them accidentally within the same surface.
+- **Semantics matter more than casing:** IDs, money, time, booleans, statuses, lists, and counts must be named with clear scope, units, and meaning.
+- **Same domain/concept should keep the same name across request-response-event**, unless an external contract requires explicit mapping.
+- **Names, data types, schemas, examples, and implementations must match.** A nicely named property with the wrong type or unit is still a contract bug.
+- **Renaming or altering a field's meaning can be a breaking change**, even when values look unchanged. Evaluate SDKs, queries, JSON Patch, webhooks, enums, and error paths.
+- **Use OpenAPI, a data dictionary, explicit mappings, linting, and contract tests** to maintain long-term consistency.
+- **Do not forget security and reliability:** field names never replace authorization, validation, idempotency, or protection against precision loss across runtimes.
 
-**Tài liệu tham khảo:** [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259), [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0), [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339), [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457), [RFC 6901 — JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901), [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902) và [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396).
+**References:** [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259), [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0), [RFC 3339 — Date and Time on the Internet](https://www.rfc-editor.org/rfc/rfc3339), [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110), [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457), [RFC 6901 — JSON Pointer](https://www.rfc-editor.org/rfc/rfc6901), [RFC 6902 — JSON Patch](https://www.rfc-editor.org/rfc/rfc6902), and [RFC 7396 — JSON Merge Patch](https://www.rfc-editor.org/rfc/rfc7396).
 
-Đặt tên trường một cách nhất quán giúp **hợp đồng API trở nên có thể dự đoán, có thể kiểm thử và dễ phát triển**. Đây là một trong những khoản đầu tư nhỏ về thiết kế ban đầu nhưng giảm đáng kể chi phí tích hợp, xử lý lỗi và thay đổi phiên bản về lâu dài.
+Consistent field naming makes **an API contract predictable, testable, and easy to evolve**. It is a small upfront design investment that significantly lowers integration, debugging, and versioning costs over the long run.

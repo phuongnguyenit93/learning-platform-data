@@ -1,19 +1,19 @@
-# `basic.publish` và các tham số `exchange`, `routing key`, `properties`, `body`
+# `basic.publish` and the `exchange`, `routing key`, `properties`, `body` Parameters
 
-Trong hệ thống nhắn tin bất đồng bộ, publisher không gọi trực tiếp một phương thức Java trên consumer. Publisher gửi một **message** tới RabbitMQ; broker dựa vào **exchange**, **routing key** và **binding** để chọn queue, rồi consumer nhận delivery từ queue đó. Đối với AMQP 0-9-1, thao tác gửi cơ bản là **`basic.publish`**.
+In an asynchronous messaging system, a publisher does not directly invoke a Java method on a consumer. The publisher sends a **message** to RabbitMQ; the broker relies on the **exchange**, **routing key**, and **bindings** to select queues, and then consumers receive deliveries from those queues. For AMQP 0-9-1, the fundamental sending operation is **`basic.publish`**.
 
-Bài thuộc chương **Gửi thông điệp** của module `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ`. Nội dung tập trung vào ý nghĩa chính xác của các thành phần trong một lần publish, cách dùng RabbitMQ Java Client và Spring AMQP, và những điều phải bổ sung để có publisher confirm, xử lý message không route được, consumer acknowledgement, retry, dead-letter và vận hành ổn định.
+This lesson belongs to the **Message Publishing** chapter of the `INTEGRATION_MESSAGING_MESSAGE_BROKER_RABBITMQ` module. The content focuses on the exact meaning of each component in a publish call, how to use the RabbitMQ Java Client and Spring AMQP, and what must be added to achieve publisher confirms, unroutable message handling, consumer acknowledgements, retries, dead-lettering, and stable operations.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích đường đi từ `basic.publish` tới exchange, binding, queue và consumer.
-- Phân biệt các tham số của **lệnh AMQP** với **properties/body** đi kèm message.
-- Chọn exchange và routing key phù hợp với `direct`, `topic`, `fanout` và default exchange.
-- Đặt `contentType`, `contentEncoding`, `deliveryMode`, `messageId`, headers và body đúng hợp đồng dữ liệu.
-- Dùng `mandatory` cùng publisher confirms/returns để nhận biết các trạng thái publish; tránh nhầm confirm với consumer ACK.
-- Chẩn đoán lỗi `404 NOT_FOUND`, `NO_ROUTE`, queue không nhận message, kết quả không chắc chắn và giới hạn tải.
+- Explain the path from `basic.publish` to exchanges, bindings, queues, and consumers.
+- Distinguish **AMQP method** parameters from the **properties/body** accompanying a message.
+- Choose exchanges and routing keys suited to `direct`, `topic`, `fanout`, and the default exchange.
+- Set `contentType`, `contentEncoding`, `deliveryMode`, `messageId`, headers, and body according to the data contract.
+- Use `mandatory` together with publisher confirms/returns to observe publish outcomes; avoid confusing confirms with consumer ACKs.
+- Diagnose `404 NOT_FOUND` errors, `NO_ROUTE`, queues not receiving messages, uncertain outcomes, and load limits.
 
-## 1. Một lần publish thực sự đi qua những đâu?
+## 1. Where does a publish call actually go?
 
 ```mermaid
 flowchart LR
@@ -22,36 +22,36 @@ flowchart LR
     E -->|"binding: orders.*"| Q2["audit.orders / queue"]
     Q1 --> C1["Billing consumer"]
     Q2 --> C2["Audit consumer"]
-    E -.->|"unroutable: mandatory return hoặc drop/AE"| U["Nhánh không có queue phù hợp"]
+    E -.->|"unroutable: mandatory return or drop/AE"| U["Branch with no matching queue"]
 ```
 
-Trong sơ đồ, publisher gửi sự kiện `orders.created` đến `orders.events`. Nếu hai binding được tạo như trên, **cả hai queue đều có thể nhận một bản message**; mỗi queue và nhóm consumer của nó có trạng thái ACK riêng. Việc có hai queue đích không có nghĩa có hai lần gọi `basic.publish`.
+In the diagram, the publisher sends the `orders.created` event to `orders.events`. If two bindings are created as shown above, **both queues can receive a copy of the message**; each queue and its consumer group have their own ACK state. Having two destination queues does not mean two `basic.publish` calls were made.
 
-Các vai trò không được nhầm lẫn:
+Roles that must not be confused:
 
-| Thành phần | Vai trò | Không phải |
+| Component | Role | Not |
 | --- | --- | --- |
-| **Publisher** | Tạo payload, đặt metadata, gửi tới broker | Nơi quyết định consumer nào xử lý |
-| **Exchange** | Chọn queue đích theo loại exchange và các binding | Kho chứa message để consumer đọc trực tiếp |
-| **Routing key** | Chuỗi định tuyến đi kèm publish | Tên queue bắt buộc, trừ trường hợp đặc biệt của default exchange |
-| **Binding** | Quy tắc nối exchange với queue hoặc exchange khác | Một consumer hay một lần ACK |
-| **Queue** | Nhận message đã được route, lưu/giao theo loại queue | Tự đọc JSON và kiểm tra schema nghiệp vụ |
-| **Consumer** | Nhận delivery, xử lý và ACK/NACK theo quy tắc | Bên tạo publisher confirm |
+| **Publisher** | Creates payload, sets metadata, sends to broker | The component that decides which consumer processes it |
+| **Exchange** | Selects destination queues based on exchange type and bindings | A message store for consumers to read directly |
+| **Routing key** | Routing string attached to publish | A mandatory queue name, except for the special case of the default exchange |
+| **Binding** | Rule connecting an exchange to a queue or another exchange | A consumer or an ACK |
+| **Queue** | Receives routed messages, stores/delivers according to queue type | Something that parses JSON and validates business schemas on its own |
+| **Consumer** | Receives deliveries, processes them, and ACKs/NACKs according to rules | The side that generates publisher confirms |
 
-Một message có thể được route tới **nhiều queue**, nhưng nhiều consumer cùng một queue là mô hình chia việc: một delivery được giao cho một consumer tại một thời điểm; khi chưa ACK hoặc kết nối lỗi, message có thể được giao lại. Do đó, **routing, publish confirmation và consumer acknowledgement** là ba vấn đề khác nhau.
+One message can be routed to **multiple queues**, whereas multiple consumers on the same queue follow a work-sharing model: a delivery is handed to one consumer at a time; if not ACKed or if the connection fails, the message may be redelivered. Therefore, **routing, publish confirmation, and consumer acknowledgement** are three distinct concerns.
 
-## 2. `basic.publish` ở mức AMQP 0-9-1
+## 2. `basic.publish` at the AMQP 0-9-1 level
 
-Ở cấp phương thức AMQP, `basic.publish` mang các trường chính:
+At the AMQP method level, `basic.publish` carries the main fields:
 
-| Trường phương thức | Kiểu/giá trị | Ý nghĩa |
+| Method field | Type/value | Meaning |
 | --- | --- | --- |
-| `exchange` | Tên exchange, có thể là chuỗi rỗng `""` | Exchange mà message được gửi tới |
-| `routing-key` | Chuỗi routing key | Giá trị để exchange so khớp các binding |
-| `mandatory` | Boolean | Yêu cầu broker **trả lại** message không được route tới queue, theo quy tắc định tuyến |
-| `immediate` | Boolean trong đặc tả AMQP 0-9-1 | RabbitMQ **không hỗ trợ** chế độ immediate; không sử dụng |
+| `exchange` | Exchange name, can be the empty string `""` | The exchange to which the message is sent |
+| `routing-key` | Routing key string | Value used by the exchange to match bindings |
+| `mandatory` | Boolean | Asks the broker to **return** a message that is not routed to any queue, according to routing rules |
+| `immediate` | Boolean in AMQP 0-9-1 specification | RabbitMQ **does not support** immediate mode; do not use |
 
-**`properties` và `body` không phải hai trường nằm trong chính method frame của `basic.publish`.** Chúng được truyền trong phần **content header** và **content body frames** đi theo message. Khi lập trình, RabbitMQ Java Client gom chúng vào tham số của hàm `basicPublish(...)` để API dễ sử dụng.
+**`properties` and `body` are not fields inside the `basic.publish` method frame itself.** They are transmitted in the **content header** and **content body frames** that follow the message. In programming, the RabbitMQ Java Client groups them into the parameters of `basicPublish(...)` for API convenience.
 
 ```mermaid
 sequenceDiagram
@@ -62,40 +62,40 @@ sequenceDiagram
     P->>R: basic.publish(exchange, routingKey, mandatory)
     P->>R: Content header: basic properties + body size
     P->>R: Content body frame(s): byte[] payload
-    R->>R: Exchange áp dụng bindings
-    R->>Q: Route khi khớp
-    R-->>P: Publisher confirm (nếu bật)
+    R->>R: Exchange applies bindings
+    R->>Q: Routes when matched
+    R-->>P: Publisher confirm (if enabled)
     Q->>C: basic.deliver + body + properties
-    C-->>R: basic.ack / basic.nack theo cách xử lý
+    C-->>R: basic.ack / basic.nack based on processing
 ```
 
-Sơ đồ là đường đi thành công mang tính logic, **không mô tả đầy đủ mọi frame** và không có nghĩa hai chiều confirm/consumer ACK liên kết một-một. Trên mạng, body lớn có thể được chia thành nhiều frame theo `frame-max`; các frame thuộc **một lần publish** vẫn tạo thành một message. Sau khi gọi API publish, client không mặc nhiên nhận một kết quả “message đã vào queue” nếu chưa bật và xử lý cơ chế quan sát tương ứng.
+The diagram shows a logical happy path; it **does not depict every frame** and does not mean the confirm and consumer ACK flows have a one-to-one coupling. On the wire, a large body may be split into multiple frames according to `frame-max`; the frames belonging to **one publish call** still form a single message. After calling the publish API, the client does not automatically receive a "message entered the queue" result unless the corresponding observation mechanisms are enabled and handled.
 
-### Hàm trong RabbitMQ Java Client
+### Method in RabbitMQ Java Client
 
-Một overload phổ biến:
+A common overload:
 
 ```java
-// Các biến exchange, routingKey, mandatory, props, body đã được chuẩn bị.
+// Variables exchange, routingKey, mandatory, props, and body are already prepared.
 channel.basicPublish(exchange, routingKey, mandatory, props, body);
 ```
 
-Trong API Java:
+In the Java API:
 
-- `exchange` và `routingKey` là **tham số định tuyến**.
-- `mandatory` quy định cách broker xử lý message **không có queue đích sau routing**.
-- `props` là **basic properties/headers**; có thể là `null` khi không cần metadata, nhưng production nên quy định rõ các trường quan trọng.
-- `body` là **byte array do publisher đã serialize**, không phải object Java được broker tự chuyển đổi.
+- `exchange` and `routingKey` are **routing parameters**.
+- `mandatory` specifies how the broker handles a message **with no destination queue after routing**.
+- `props` holds **basic properties/headers**; it can be `null` when no metadata is needed, though production should explicitly specify important fields.
+- `body` is a **byte array already serialized by the publisher**, not a Java object automatically converted by the broker.
 
-Không dùng overload `immediate=true` kiểu cũ để yêu cầu giao thẳng cho consumer online. RabbitMQ không hỗ trợ immediate publishing; dùng kiểu queue, TTL, back-pressure và logic nghiệp vụ phù hợp thay vì cố bật tính năng không được hỗ trợ.
+Do not use the legacy `immediate=true` overload to demand direct delivery to an online consumer. RabbitMQ does not support immediate publishing; use appropriate queue types, TTL, back-pressure, and business logic instead of trying to enable an unsupported feature.
 
-## 3. Tham số `exchange`: gửi đến đâu?
+## 3. The `exchange` parameter: where to send?
 
-`exchange` là tên của exchange **trong vhost của AMQP connection hiện tại**. Cùng một tên exchange ở hai vhost khác nhau là hai tài nguyên độc lập.
+`exchange` is the name of the exchange **within the current AMQP connection's vhost**. The same exchange name in two different vhosts refers to two independent resources.
 
-### 3.1. Gửi tới một exchange có tên
+### 3.1. Sending to a named exchange
 
-Giả sử topology được khai báo:
+Suppose the topology is declared as:
 
 ```text
 exchange:    orders.events     type=topic
@@ -104,49 +104,49 @@ binding:     orders.events --[orders.created]--> billing.orders
 publish:     exchange="orders.events", routingKey="orders.created"
 ```
 
-`orders.events` phải tồn tại, đúng vhost, có loại exchange/binding phù hợp và publisher phải có quyền cần thiết. Nếu publish tới **exchange không tồn tại**, broker thường đóng **channel** với lỗi `404 NOT_FOUND`; đây **không phải** trường hợp unroutable thông thường mà `mandatory` giải quyết.
+`orders.events` must exist, be in the right vhost, have the appropriate exchange type/bindings, and the publisher must have the required permissions. If publishing to a **non-existent exchange**, the broker typically closes the **channel** with error `404 NOT_FOUND`; this is **not** the normal unroutable case handled by `mandatory`.
 
-Không thể suy ra tên exchange dựa trên tên queue. Exchange `orders.events` có thể route tới nhiều queue, và một queue có thể nhận message từ nhiều exchange qua các binding khác nhau.
+You cannot infer the exchange name from the queue name. The `orders.events` exchange can route to multiple queues, and one queue can receive messages from multiple exchanges through different bindings.
 
-### 3.2. Default exchange: chuỗi tên rỗng
+### 3.2. Default exchange: the empty string name
 
-RabbitMQ có **default exchange** là direct exchange được định danh bằng tên rỗng `""`. Mỗi queue được tạo trong một vhost có binding mặc định theo **tên queue**. Vì vậy, có thể publish trực tiếp tới queue bằng:
+RabbitMQ provides a **default exchange**, which is a direct exchange identified by the empty name `""`. Each queue created in a vhost has a default binding keyed by the **queue name**. Therefore, you can publish directly to a queue with:
 
 ```java
 channel.basicPublish(
         "",                 // Default exchange
-        "billing.orders",   // Routing key bằng đúng tên queue
+        "billing.orders",   // Routing key equals the exact queue name
         true,               // mandatory
         properties,
         body);
 ```
 
-Điều này **không biến `routingKey` thành “tên queue” trong mọi trường hợp**. Nó chỉ đúng với binding mặc định của default exchange. Khi publisher gửi vào một topic/direct/fanout exchange có tên, routing key được diễn giải theo binding của exchange đó.
+This **does not turn `routingKey` into a "queue name" in all cases**. It only applies to the default binding of the default exchange. When a publisher sends to a named topic/direct/fanout exchange, the routing key is interpreted according to that exchange's bindings.
 
-Nếu default exchange không tìm thấy queue mang tên đúng với routing key, message là **unroutable**; với `mandatory=true` broker có thể trả `basic.return`. Không cần và không thể khai báo lại default exchange theo cách thông thường.
+If the default exchange finds no queue whose name matches the routing key, the message is **unroutable**; with `mandatory=true`, the broker can send `basic.return`. You do not need to and cannot redeclare the default exchange in the usual way.
 
-### 3.3. Không nên tự ý khai báo exchange có tên dành riêng
+### 3.3. Avoid arbitrarily declaring exchanges with reserved names
 
-RabbitMQ cung cấp các exchange dựng sẵn với tiền tố `amq.`; một số tên được dành riêng cho broker. Dùng tên ứng dụng rõ ràng như `orders.events`, `payments.commands` hoặc namespace được nhóm vận hành phê duyệt, tránh trùng tên có quy tắc đặc biệt.
+RabbitMQ provides built-in exchanges prefixed with `amq.`; certain names are reserved for the broker. Use clear application names such as `orders.events`, `payments.commands`, or a namespace approved by the operations team, avoiding collisions with names that have special rules.
 
-## 4. `routing key`: một chuỗi, nhiều cách hiểu
+## 4. `routing key`: one string, multiple interpretations
 
-Routing key là chuỗi publisher gửi cùng lệnh publish. **Loại exchange quyết định cách diễn giải**:
+The routing key is the string sent by the publisher along with the publish command. **The exchange type determines how it is interpreted**:
 
-| Exchange type | Ví dụ publish | Binding ví dụ | Message có khớp không? |
+| Exchange type | Example publish | Example binding | Does the message match? |
 | --- | --- | --- | --- |
-| **Direct** | `orders.created` | `orders.created` | Có, so khớp chính xác |
-| **Direct** | `orders.created.eu` | `orders.created` | Không |
-| **Topic** | `orders.created` | `orders.*` | Có; `*` khớp đúng một từ giữa dấu chấm |
-| **Topic** | `orders.created.eu` | `orders.#` | Có; `#` khớp không hoặc nhiều từ |
-| **Topic** | `orders.created.eu` | `orders.*` | Không; có hai từ sau `orders` |
-| **Fanout** | Bất kỳ chuỗi | Bất kỳ binding tới queue | Exchange fanout không lọc theo routing key |
-| **Headers** | Bất kỳ chuỗi | Binding arguments trên headers | Quyết định theo điều kiện headers, không chỉ routing key |
-| **Default exchange** | `billing.orders` | Queue tên `billing.orders` | Có khi queue đó tồn tại trong vhost |
+| **Direct** | `orders.created` | `orders.created` | Yes, exact match |
+| **Direct** | `orders.created.eu` | `orders.created` | No |
+| **Topic** | `orders.created` | `orders.*` | Yes; `*` matches exactly one dot-separated word |
+| **Topic** | `orders.created.eu` | `orders.#` | Yes; `#` matches zero or more words |
+| **Topic** | `orders.created.eu` | `orders.*` | No; there are two words after `orders` |
+| **Fanout** | Any string | Any binding to a queue | Fanout exchange does not filter by routing key |
+| **Headers** | Any string | Binding arguments on headers | Decided by header conditions, not only routing key |
+| **Default exchange** | `billing.orders` | Queue named `billing.orders` | Yes, when that queue exists in the vhost |
 
-Với **topic exchange**, cần thiết kế quy ước routing key ổn định, ví dụ `orders.created`, `orders.cancelled`, `payments.completed`. Một dấu chấm thừa hoặc sai cấp có thể làm message không đến queue dự kiến.
+With a **topic exchange**, design a stable routing key convention, such as `orders.created`, `orders.cancelled`, `payments.completed`. An extra dot or wrong hierarchy level can prevent messages from reaching the intended queue.
 
-Ví dụ:
+Example:
 
 ```text
 Exchange orders.events (topic)
@@ -161,34 +161,34 @@ Publish "orders.created.eu"
   => analytics.orders
 
 Publish "payments.completed"
-  => không queue nào qua các binding trên
+  => no queues via the bindings above
 ```
 
-**Chú ý:** bảng và ví dụ giả định chỉ có các binding đã nêu. Thêm binding mới, alternate exchange hay một tầng exchange-to-exchange sẽ làm tập queue đích thay đổi. Đừng chỉ xem một binding riêng lẻ khi chẩn đoán thông điệp “mất”.
+**Note:** The table and example assume only the listed bindings exist. Adding new bindings, an alternate exchange, or an exchange-to-exchange layer changes the set of destination queues. Do not inspect only a single binding in isolation when diagnosing "missing" messages.
 
-### Routing key không phải chỗ cất dữ liệu nhạy cảm
+### Routing keys are not for storing sensitive data
 
-Tên routing key có thể xuất hiện trong log, công cụ quản trị, trường returned message và thông tin vận hành. Tránh gắn email, JWT, địa chỉ hoặc token vào `routingKey`. Nếu cần phân vùng theo tenant hoặc ID, cân nhắc ranh giới vhost, chính sách quyền và khả năng dữ liệu bị liên kết/tái định danh.
+Routing key names can appear in logs, management tools, returned message fields, and operational telemetry. Avoid embedding emails, JWTs, addresses, or tokens in `routingKey`. If partitioning by tenant or ID is needed, consider vhost boundaries, permission policies, and the risk of data linkage/re-identification.
 
-## 5. `properties`: metadata gắn với message
+## 5. `properties`: metadata attached to the message
 
-Trong AMQP 0-9-1, `BasicProperties` chứa các thuộc tính chuẩn và bảng `headers` do ứng dụng định nghĩa. Chúng đi cùng message đến consumer (theo semantics của broker và các cơ chế bổ sung); **RabbitMQ không tự đọc JSON trong body để tạo properties tương ứng**.
+In AMQP 0-9-1, `BasicProperties` contains standard attributes and an application-defined `headers` table. They travel with the message to the consumer (according to broker semantics and supplementary mechanisms); **RabbitMQ does not parse JSON inside the body to populate corresponding properties**.
 
-| Property | Ví dụ | Vai trò thực tế | Giới hạn cần nhớ |
+| Property | Example | Practical role | Limits to remember |
 | --- | --- | --- | --- |
-| `contentType` | `application/json` | Gợi ý định dạng payload | Không chứng minh body thực sự là JSON hợp lệ |
-| `contentEncoding` | `UTF-8` | Convention về cách biểu diễn byte | Không tự encode/giải nén; các client phải thống nhất cách hiểu |
-| `deliveryMode` | `2` | Chỉ thị message persistent | Cần kết hợp queue/dữ liệu và confirms, không bảo đảm exactly-once |
-| `messageId` | `evt-123` | ID ổn định của một event | Broker không tự deduplicate theo ID này |
-| `correlationId` | ID ngẫu nhiên | Liên kết request/reply hoặc truy vết | Không dùng access token/PII làm correlation ID |
-| `replyTo` | `reply.billing` | Địa chỉ nhận phản hồi trong RPC-style messaging | Consumer chỉ phản hồi nếu ứng dụng được thiết kế như vậy |
-| `type` | `orders.created` | Loại sự kiện do ứng dụng quy ước | Không tự chuyển thành routing key |
-| `timestamp` | Thời điểm event | Metadata thời gian | Không thay thế đồng hồ/timestamp nghiệp vụ đã chuẩn hóa |
-| `expiration` | `"30000"` | TTL tính theo mili-giây ở per-message TTL của RabbitMQ | Không phải scheduler đảm bảo giao đúng sau 30 giây |
-| `priority` | `5` | Mức ưu tiên khi loại queue/cấu hình hỗ trợ | Không làm mọi queue tự trở thành priority queue |
-| `headers` | `schema-version: 1` | Metadata tùy biến | Không nhúng mật khẩu, token hoặc payload nhạy cảm |
+| `contentType` | `application/json` | Payload format hint | Does not prove the body is actually valid JSON |
+| `contentEncoding` | `UTF-8` | Convention for byte representation | Does not auto-encode/decompress; clients must agree on interpretation |
+| `deliveryMode` | `2` | Indicates a persistent message | Must be combined with queue/storage and confirms; does not guarantee exactly-once |
+| `messageId` | `evt-123` | Stable ID of an event | The broker does not automatically deduplicate by this ID |
+| `correlationId` | Random ID | Links request/reply or tracing | Do not use access tokens/PII as a correlation ID |
+| `replyTo` | `reply.billing` | Reply destination address in RPC-style messaging | Consumers only reply if the application is designed to do so |
+| `type` | `orders.created` | Application-defined event type | Does not automatically become the routing key |
+| `timestamp` | Event timestamp | Time metadata | Does not replace standardized business clocks/timestamps |
+| `expiration` | `"30000"` | TTL in milliseconds for RabbitMQ per-message TTL | Not a scheduler guaranteeing delivery after exactly 30 seconds |
+| `priority` | `5` | Priority level when supported by queue type/configuration | Does not automatically turn every queue into a priority queue |
+| `headers` | `schema-version: 1` | Custom metadata | Do not embed passwords, tokens, or sensitive payloads |
 
-### Ví dụ properties cho một event JSON
+### Example properties for a JSON event
 
 ```java
 AMQP.BasicProperties properties = new AMQP.BasicProperties.Builder()
@@ -202,29 +202,29 @@ AMQP.BasicProperties properties = new AMQP.BasicProperties.Builder()
         .build();
 ```
 
-**`messageId` là một quy ước nghiệp vụ.** Nếu publisher retry một event vì chưa nhận được confirm, cần giữ cùng event ID qua các lần retry để consumer nhận biết trùng. Sinh message ID mới **cho mỗi lần thử** khiến việc deduplicate khó hơn.
+**`messageId` is a business convention.** If a publisher retries an event because it has not received a confirm, it must keep the same event ID across retries so the consumer can detect duplicates. Generating a new message ID **for each attempt** makes deduplication harder.
 
-### `headers` khác `routingKey` và `contentType`
+### `headers` differ from `routingKey` and `contentType`
 
-Các header như `schema-version` do ứng dụng tự đặt không phải trường chuẩn `contentType`; routing bằng **headers exchange** có thể xem xét một số header theo binding arguments. Với direct/topic/fanout thông thường, thêm header `region=apac` **không làm thay đổi routing** trừ khi cấu hình exchange hoặc plugin cụ thể sử dụng nó.
+Application-defined headers such as `schema-version` are not the standard `contentType` field; routing via a **headers exchange** can evaluate certain headers based on binding arguments. For standard direct/topic/fanout exchanges, adding a header like `region=apac` **does not affect routing** unless a specific exchange configuration or plugin uses it.
 
-### `expiration`, priority và persistent message
+### `expiration`, priority, and persistent messages
 
-**Per-message TTL** thường được đặt bằng chuỗi số mili-giây, ví dụ `expiration("30000")`. Nó giới hạn tuổi message theo ngữ nghĩa RabbitMQ queue, có thể dẫn đến expiry/dead-letter khi có policy phù hợp; **không phải delay 30 giây rồi tự publish lại**. Với delayed processing, cần thiết kế retry/delay và dead-letter phù hợp.
+**Per-message TTL** is typically set as a millisecond numeric string, e.g., `expiration("30000")`. It bounds message age under RabbitMQ queue semantics and may lead to expiry/dead-lettering when an appropriate policy exists; it is **not a 30-second delay that automatically republishes**. For delayed processing, design appropriate retry/delay and dead-letter mechanisms.
 
-`deliveryMode=2` thường dùng cho message cần persistent storage; cùng với **durable queue**, publisher confirm và loại queue thích hợp mới đáp ứng tốt hơn mục tiêu tránh mất dữ liệu. **Quorum queue** có replication/đồng thuận riêng và chi phí riêng; property persistent không tự biến classic queue thành quorum queue.
+`deliveryMode=2` is typically used for messages requiring persistent storage; combined with **durable queues**, publisher confirms, and an appropriate queue type, it better meets data-loss prevention goals. **Quorum queues** have their own replication/consensus behavior and overhead; the persistent property alone does not turn a classic queue into a quorum queue.
 
-## 6. `body`: dữ liệu thật được gửi dưới dạng `byte[]`
+## 6. `body`: actual data sent as `byte[]`
 
-RabbitMQ không nhận trực tiếp POJO Java qua wire. Ứng dụng cần **serialize** object thành byte, rồi consumer deserialize theo contract. Hai phía phải thống nhất:
+RabbitMQ does not accept Java POJOs directly over the wire. The application must **serialize** objects into bytes, and the consumer deserializes them according to the contract. Both sides must agree on:
 
-- Định dạng: JSON, plain text, Avro, Protobuf hoặc binary riêng.
-- Charset: ví dụ JSON UTF-8; không dựa vào default charset của JVM.
-- Schema/version: tên event, những field bắt buộc, kiểu, giá trị null/default và chiến lược nâng cấp.
-- Giới hạn: kích thước body, độ sâu JSON, payload sau giải nén, memory downstream.
-- Bảo mật: tối thiểu hóa PII/bí mật, TLS, quyền, log/tracing và DLQ.
+- Format: JSON, plain text, Avro, Protobuf, or custom binary.
+- Charset: e.g., UTF-8 for JSON; do not rely on the JVM default charset.
+- Schema/version: event name, required fields, types, null/default values, and upgrade strategy.
+- Limits: body size, JSON depth, decompressed payload size, downstream memory.
+- Security: minimizing PII/secrets, TLS, permissions, logging/tracing, and DLQ.
 
-Ví dụ JSON:
+JSON example:
 
 ```json
 {
@@ -240,47 +240,47 @@ Ví dụ JSON:
 }
 ```
 
-Publisher dùng Jackson `ObjectMapper.writeValueAsBytes(...)` hoặc một serializer phù hợp, hoặc chủ động `getBytes(StandardCharsets.UTF_8)` nếu đã có JSON hợp lệ. **Đặt `contentType=application/json` không làm chuỗi bất kỳ trở thành JSON hợp lệ**. Nếu mã hóa/nén, phải cập nhật contract và metadata để consumer giải mã đúng thứ tự.
+The publisher uses Jackson `ObjectMapper.writeValueAsBytes(...)` or an appropriate serializer, or explicitly calls `getBytes(StandardCharsets.UTF_8)` if it already has valid JSON. **Setting `contentType=application/json` does not make an arbitrary string valid JSON**. If encrypting or compressing, update the contract and metadata so the consumer decodes in the right order.
 
-Tránh:
+Avoid:
 
 ```java
-byte[] body = object.toString().getBytes(); // Có thể không phải JSON; charset ngầm.
+byte[] body = object.toString().getBytes(); // Might not be JSON; implicit charset.
 ```
 
-Hãy dùng serializer được kiểm thử, kiểm tra size trước khi publish và **không log toàn bộ body** khi có dữ liệu nhạy cảm. Với payload lớn, có thể lưu file/object trong storage phù hợp rồi gửi **tham chiếu + checksum + quyền truy cập** thay vì đưa toàn bộ nội dung qua queue.
+Use a tested serializer, check size before publishing, and **do not log the entire body** when sensitive data is present. For large payloads, store the file/object in appropriate storage and send a **reference + checksum + access control** instead of pushing the entire content through the queue.
 
-## 7. `mandatory` và hành vi khi không có queue đích
+## 7. `mandatory` and behavior when there is no destination queue
 
-Đây là điểm dễ hiểu nhầm khi mới dùng `basic.publish`: **exchange có tồn tại không đồng nghĩa message được queue nào nhận**.
+This is a common point of confusion when first using `basic.publish`: **the existence of an exchange does not mean any queue received the message**.
 
-Giả sử publisher gửi `payments.completed` tới topic exchange `orders.events`, nhưng các binding chỉ nhận `orders.#`.
+Suppose a publisher sends `payments.completed` to the topic exchange `orders.events`, but the bindings only accept `orders.#`.
 
-| Tình huống | Kết quả routing | Điều publisher có thể thấy |
+| Scenario | Routing outcome | What the publisher may observe |
 | --- | --- | --- |
-| Có ít nhất một queue đích | Message được route vào queue theo quy tắc broker | Publisher confirms nếu bật; không có `basic.return` vì unroutable |
-| Không có queue đích, `mandatory=false` | Message có thể bị loại bỏ nếu không có đường đi thay thế | Publish vẫn có thể được broker confirm thành công; không mặc định có lỗi cho caller |
-| Không có queue đích, `mandatory=true` | Broker trả message về publisher qua `basic.return` | Return listener/callback nhận mã, text, routing data, properties và body |
-| Exchange tên không tồn tại | Lệnh publish không hợp lệ | Broker thường đóng channel bằng `404 NOT_FOUND`, không phải return `NO_ROUTE` bình thường |
-| Exchange cấu hình alternate exchange (AE) | Broker có thể thử route qua AE | Kết quả return còn phụ thuộc message cuối cùng có được route tới queue qua AE hay không |
+| At least one destination queue | Message is routed into queues per broker rules | Publisher confirms if enabled; no `basic.return` for unroutable |
+| No destination queue, `mandatory=false` | Message may be dropped if no alternate path exists | Publish may still be confirmed successfully by the broker; no error raised to caller by default |
+| No destination queue, `mandatory=true` | Broker returns the message to the publisher via `basic.return` | Return listener/callback receives code, text, routing data, properties, and body |
+| Exchange name does not exist | Invalid publish command | Broker usually closes the channel with `404 NOT_FOUND`, not a normal `NO_ROUTE` return |
+| Exchange configured with alternate exchange (AE) | Broker may try routing via AE | Whether a return occurs depends on whether the message is ultimately routed to a queue via AE |
 
-Một return thông thường có mã như `312 NO_ROUTE` khi message không tìm được queue đích. **`basic.return` không phải publisher `basic.nack`**: một publish unroutable có thể nhận **return** rồi vẫn được broker gửi **publisher confirm ACK**. Vì vậy, với requirement “message chắc chắn đã được định tuyến tới queue”, cần đánh giá cả **return** lẫn **confirm**.
+A typical return carries a code such as `312 NO_ROUTE` when the message finds no destination queue. **`basic.return` is not a publisher `basic.nack`**: an unroutable publish can receive a **return** and still be sent a **publisher confirm ACK** by the broker. Therefore, when the requirement is "the message was definitely routed to a queue," evaluate both **returns** and **confirms**.
 
 ```mermaid
 sequenceDiagram
     participant P as Publisher
     participant E as Exchange
-    P->>E: basic.publish(mandatory=true, key không khớp)
-    E->>E: Không có queue nào nhận
+    P->>E: basic.publish(mandatory=true, unmatched key)
+    E->>E: No queue receives it
     E-->>P: basic.return(312 NO_ROUTE, properties, body)
-    E-->>P: basic.ack publisher confirm nếu đã bật và xử lý thành công
+    E-->>P: basic.ack publisher confirm if enabled and handled successfully
 ```
 
-Sơ đồ là thứ tự thông điệp liên quan trên kênh publisher cho tình huống minh họa; code thực tế cần đăng ký callback trước khi publish và xử lý kết quả bất đồng bộ. **Không coi một confirm ACK là xác nhận consumer đã đọc message**.
+The diagram shows the sequence of relevant messages on the publisher channel for the illustrative case; real code must register callbacks before publishing and handle results asynchronously. **Do not treat a confirm ACK as confirmation that a consumer has read the message.**
 
-## 8. Ví dụ RabbitMQ Java Client: publish JSON có confirm và return
+## 8. RabbitMQ Java Client example: publishing JSON with confirm and return
 
-Đoạn dưới đây tạo topology demo để có một queue nhận `orders.created`, sau đó gửi message JSON UTF-8. Ví dụ sử dụng RabbitMQ Java Client; chạy trong vhost thử nghiệm với quyền phù hợp. Các tên exchange/queue và credentials cần điều chỉnh khi dùng thật.
+The snippet below creates a demo topology with a queue receiving `orders.created`, then sends a UTF-8 JSON message. The example uses the RabbitMQ Java Client; run it in a test vhost with appropriate permissions. Exchange/queue names and credentials must be adjusted for real use.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -297,7 +297,7 @@ public class ReliableBasicPublishDemo {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
         factory.setHost("localhost");
-        // Trong hệ thống thực: cấu hình vhost, user riêng và TLS phù hợp.
+        // In real systems: configure vhost, dedicated user, and appropriate TLS.
 
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
@@ -313,13 +313,13 @@ public class ReliableBasicPublishDemo {
             channel.addReturnListener((replyCode, replyText, returnedExchange,
                                        returnedKey, returnedProps, returnedBody) -> {
                 returned.set(true);
-                // Chỉ log metadata không nhạy cảm; không in returnedBody.
+                // Log only non-sensitive metadata; do not print returnedBody.
                 System.err.println("Unroutable publish: " + replyCode
                         + " " + replyText + " exchange=" + returnedExchange
                         + " routingKey=" + returnedKey);
             });
 
-            channel.confirmSelect(); // Bật publisher confirms cho channel.
+            channel.confirmSelect(); // Enable publisher confirms for the channel.
 
             String json = """
                     {"eventId":"evt-123","eventType":"orders.created",
@@ -351,20 +351,20 @@ public class ReliableBasicPublishDemo {
 }
 ```
 
-Đoạn code dùng **Java text blocks (Java 15+)**; với phiên bản Java cũ, thay `"""..."""` bằng chuỗi JSON thông thường. API `addReturnListener` và cấu hình confirm cần phù hợp version RabbitMQ Java Client đang dùng.
+The code uses **Java text blocks (Java 15+)**; on older Java versions, replace `"""..."""` with a standard JSON string. The `addReturnListener` API and confirm configuration must match the RabbitMQ Java Client version in use.
 
-**Các điểm quan trọng của ví dụ:**
+**Key takeaways from the example:**
 
-1. `exchangeDeclare` và `queueDeclare` ở đây chỉ để tạo topology demo. Trong production, có thể quản lý topology tập trung và chỉ publish/kiểm tra queue đã provision.
-2. `channel.confirmSelect()` bật confirm **trước** khi publish. `waitForConfirmsOrDie` chỉ minh họa đồng bộ đơn giản, không phù hợp throughput cao vì chờ theo từng batch/mỗi publish.
-3. `mandatory=true` yêu cầu broker trả message nếu cuối cùng không được route đến queue, còn return listener tiếp nhận thông tin đó. Nếu không xử lý return, vẫn có thể đánh dấu publish sai là “thành công”.
-4. `deliveryMode(2)`, durable queue và confirm là các phần của bảo đảm phía broker; **không chứng minh Billing consumer đã commit DB**.
-5. `messageId("evt-123")` chỉ minh họa. Với retry production, phải giữ ID **ổn định theo event**, không dùng ngẫu nhiên mới cho mọi lần gửi lại.
-6. Một lỗi mạng có thể khiến producer **không biết kết quả** dù broker đã nhận message. Không đồng nhất “không nhận được confirm” với “message chắc chắn chưa được gửi”.
+1. `exchangeDeclare` and `queueDeclare` here only create the demo topology. In production, topology can be managed centrally, with the publisher only publishing/verifying provisioned queues.
+2. `channel.confirmSelect()` enables confirms **before** publishing. `waitForConfirmsOrDie` only demonstrates simple synchronous waiting and is unsuitable for high throughput because it waits per batch/publish.
+3. `mandatory=true` asks the broker to return the message if it ultimately fails to route to a queue, and the return listener receives that information. Without handling returns, an invalid publish can still be marked as "successful."
+4. `deliveryMode(2)`, durable queues, and confirms are part of broker-side guarantees; **they do not prove the Billing consumer committed to its DB**.
+5. `messageId("evt-123")` is illustrative. For production retries, keep the ID **stable per event**, not randomly regenerated on every resend.
+6. A network failure can leave the producer **uncertain of the outcome** even if the broker already received the message. Do not equate "no confirm received" with "the message was definitely not sent."
 
-### Publish tới default exchange với Java Client
+### Publishing to the default exchange with Java Client
 
-Khi thật sự muốn định tuyến bằng đúng tên queue:
+When you genuinely want to route by exact queue name:
 
 ```java
 channel.basicPublish(
@@ -375,16 +375,16 @@ channel.basicPublish(
         body);
 ```
 
-Nếu queue chưa tồn tại, `mandatory=true` giúp producer quan sát việc message không route được; nó **không tự tạo queue**. Nên phân biệt lỗi **khai báo topology** với lỗi **không có binding**.
+If the queue does not exist yet, `mandatory=true` helps the producer observe that the message is unroutable; it **does not auto-create the queue**. Distinguish **topology declaration** errors from **missing binding** errors.
 
-## 9. Spring AMQP: `send` và `convertAndSend`
+## 9. Spring AMQP: `send` and `convertAndSend`
 
-Spring AMQP thường sử dụng `RabbitTemplate`. Hai nhóm API đáng phân biệt:
+Spring AMQP commonly uses `RabbitTemplate`. Two API groups are worth distinguishing:
 
-- `send(exchange, routingKey, Message)`: gửi **body byte[] và MessageProperties đã tạo**; phù hợp khi publisher tự kiểm soát chính xác dữ liệu và metadata.
-- `convertAndSend(exchange, routingKey, Object)`: dùng `MessageConverter` để chuyển object thành Message trước khi publish; kết quả `contentType`, headers và format tùy converter.
+- `send(exchange, routingKey, Message)`: sends **already-constructed `byte[]` body and `MessageProperties`**; suitable when the publisher directly controls exact data and metadata.
+- `convertAndSend(exchange, routingKey, Object)`: uses a `MessageConverter` to turn an object into a `Message` before publishing; the resulting `contentType`, headers, and format depend on the converter.
 
-### 9.1. Khai báo exchange, queue và binding
+### 9.1. Declaring exchange, queue, and binding
 
 ```java
 import org.springframework.amqp.core.Binding;
@@ -416,9 +416,9 @@ class OrderPublishingTopology {
 }
 ```
 
-Khi `RabbitAdmin` hoặc cơ chế tự khai báo phù hợp được bật, Spring dùng những bean này để khai báo topology. Nếu nhiều service cùng khai báo tài nguyên có tên giống nhau nhưng `durable`/type/arguments khác nhau, RabbitMQ có thể trả `406 PRECONDITION_FAILED` và đóng channel. Hãy xác định rõ **quyền sở hữu topology**, không coi `basic.publish` là thao tác khai báo queue.
+When `RabbitAdmin` or an appropriate auto-declaration mechanism is enabled, Spring uses these beans to declare the topology. If multiple services declare resources with the same name but different `durable`/type/arguments, RabbitMQ may return `406 PRECONDITION_FAILED` and close the channel. Define clear **topology ownership**, and do not treat `basic.publish` as a queue declaration operation.
 
-### 9.2. Publisher chủ động tạo byte và properties
+### 9.2. Publisher explicitly building bytes and properties
 
 ```java
 import java.nio.charset.StandardCharsets;
@@ -455,9 +455,9 @@ public class OrderEventPublisher {
 }
 ```
 
-Tham số `validatedJson` ở đây phải là JSON đã được serialize/validate bởi ứng dụng. `RabbitTemplate.send(...)` sẽ gửi những byte đã có; nó **không parse lại JSON để bảo đảm schema đúng**. `CorrelationData` giúp ứng dụng liên kết callback confirm với một lần publish; nó không tự động deduplicate hoặc thay thế lưu trạng thái event/outbox.
+The `validatedJson` parameter here must be JSON already serialized/validated by the application. `RabbitTemplate.send(...)` sends the provided bytes; it **does not re-parse JSON to guarantee schema correctness**. `CorrelationData` helps the application correlate confirm callbacks with a publish; it does not automatically deduplicate or replace storing event/outbox state.
 
-### 9.3. Cấu hình confirms, returns và mandatory
+### 9.3. Configuring confirms, returns, and mandatory
 
 ```yaml
 spring:
@@ -469,108 +469,108 @@ spring:
       mandatory: true
 ```
 
-Đây là ví dụ thuộc tính Spring Boot phổ biến; cần đối chiếu phiên bản Spring Boot/Spring AMQP đang sử dụng. Trong production, bổ sung user/vhost/TLS/secret và chính sách network phù hợp.
+This is a common Spring Boot property example; cross-check against the Spring Boot/Spring AMQP version in use. In production, add user/vhost/TLS/secrets and appropriate network policies.
 
-Một `RabbitTemplate` có thể được cấu hình callbacks:
+A `RabbitTemplate` can be configured with callbacks:
 
 ```java
-// Gắn callbacks trong bước cấu hình RabbitTemplate, trước khi bắt đầu publish.
+// Attach callbacks during RabbitTemplate configuration, before publishing begins.
 rabbitTemplate.setConfirmCallback((correlationData, ack, cause) -> {
-    // Đối chiếu ack/nack với eventId/outbox, xử lý kết quả.
-    // Không coi ack này là consumer đã xử lý xong.
+    // Match ack/nack against eventId/outbox and handle the outcome.
+    // Do not treat this ack as consumer processing completion.
 });
 
 rabbitTemplate.setReturnsCallback(returned -> {
     // returned.getReplyCode(), getReplyText(), getExchange(), getRoutingKey()
-    // Message có thể chứa body nhạy cảm: không dump returned.getMessage().
-    // Đánh dấu lỗi routing; kiểm tra exchange, binding, vhost và quyền.
+    // Message may contain a sensitive body: do not dump returned.getMessage().
+    // Flag routing error; inspect exchange, binding, vhost, and permissions.
 });
 ```
 
-Callbacks trên cần được kết nối vào **đúng instance `RabbitTemplate`** được ứng dụng dùng và quản lý một cách thread-safe, có xử lý lỗi/bất đồng bộ phù hợp. Nếu cần bảo đảm theo từng event, lưu trạng thái gửi/outbox bền vững và ghép kết quả confirm/return theo correlation ID; **không chỉ ghi log rồi coi nghiệp vụ đã hoàn tất**.
+These callbacks must be wired onto the **exact `RabbitTemplate` instance** used by the application and managed in a thread-safe manner with proper error/asynchronous handling. If per-event guarantees are needed, store send/outbox state durably and match confirm/return outcomes by correlation ID; **do not merely log and treat the business operation as complete**.
 
-Với `convertAndSend`, hãy lựa chọn `Jackson2JsonMessageConverter` hoặc converter phù hợp với thư viện/version và DTO của dự án, sau đó xác minh byte và metadata thực nhận ở consumer. Đừng trông chờ converter mặc định luôn tạo JSON UTF-8 chỉ vì object là POJO.
+With `convertAndSend`, select `Jackson2JsonMessageConverter` or an appropriate converter for your library/version and DTOs, then verify the actual bytes and metadata received by the consumer. Do not expect the default converter to always produce UTF-8 JSON just because the object is a POJO.
 
-## 10. Publisher confirms, consumer acknowledgements và retry: ba lớp khác nhau
+## 10. Publisher confirms, consumer acknowledgements, and retries: three distinct layers
 
-| Cơ chế | Tín hiệu đi theo chiều nào? | Trả lời được câu hỏi gì? | Không trả lời được gì? |
+| Mechanism | Signal direction | What question does it answer? | What does it NOT answer? |
 | --- | --- | --- | --- |
-| `basic.publish` | Publisher → broker | Publisher đã phát lệnh gửi vào channel | Broker có chắc đã tiếp nhận/lưu/route không? |
-| `basic.return` | Broker → publisher khi `mandatory` và không route được | Có ít nhất một trường hợp message không đến queue đích | Consumer đã xử lý hay chưa |
-| Publisher `basic.ack`/`basic.nack` (confirm mode) | Broker → publisher | Broker xác nhận/xử lý lỗi publish theo semantics RabbitMQ | Business transaction của consumer |
-| Consumer `basic.deliver` | Broker → consumer | Một delivery được gửi cho consumer | Nghiệp vụ đã commit |
-| Consumer `basic.ack` | Consumer → broker | Delivery trên queue/channel đó được xác nhận xử lý | Publisher ở đâu hay queue khác đã ACK |
-| Consumer `basic.nack`/`basic.reject` | Consumer → broker | Consumer từ chối và chọn requeue hay không | Message luôn được lưu vào DLQ nếu chưa cấu hình DLX |
+| `basic.publish` | Publisher → broker | Did the publisher issue the send command onto the channel? | Did the broker definitely receive/store/route it? |
+| `basic.return` | Broker → publisher when `mandatory` and unroutable | Was there a case where the message reached no destination queue? | Whether a consumer has processed it |
+| Publisher `basic.ack`/`basic.nack` (confirm mode) | Broker → publisher | Did the broker confirm/fail the publish per RabbitMQ semantics? | Consumer's business transaction |
+| Consumer `basic.deliver` | Broker → consumer | Was a delivery sent to a consumer? | Whether the business logic committed |
+| Consumer `basic.ack` | Consumer → broker | Was the delivery on that queue/channel acknowledged as processed? | Where the publisher is or whether other queues ACKed |
+| Consumer `basic.nack`/`basic.reject` | Consumer → broker | Did the consumer reject and choose whether to requeue? | That the message is always saved to a DLQ if no DLX is configured |
 
-### Tình huống kết quả không chắc chắn
+### Uncertain outcome scenario
 
-Giả sử `Order Service` gọi `basic.publish` và broker nhận event, nhưng **TCP đứt trước khi confirm quay về client**. Publisher chỉ biết nó **chưa quan sát được confirm**; không thể kết luận chắc message chưa được lưu. Nếu ứng dụng retry ngay với event ID mới, Billing có thể tạo hóa đơn hai lần.
+Suppose `Order Service` calls `basic.publish` and the broker receives the event, but **TCP drops before the confirm returns to the client**. The publisher only knows it **has not observed a confirm**; it cannot conclude for sure that the message was not stored. If the application immediately retries with a new event ID, Billing may create the invoice twice.
 
-Một thiết kế tin cậy thường bao gồm:
+A reliable design typically includes:
 
-1. **Event ID ổn định** và contract payload rõ ràng.
-2. **Outbox** để ghi event cần phát cùng transaction tạo dữ liệu nghiệp vụ, sau đó publisher đọc và publish.
-3. **Publisher confirm/return** để ghi nhận trạng thái đã xác nhận, lỗi routing và kết quả chưa chắc chắn.
-4. **Retry có backoff và giới hạn**, tránh vòng lặp nóng khi broker/network hoặc permission gặp lỗi.
-5. **Consumer idempotent**, lưu dấu event đã xử lý cùng transaction nghiệp vụ và ACK sau khi kết quả cần thiết đã commit.
-6. **DLX/DLQ** cho lỗi không thể xử lý, cấu hình rành mạch theo queue; bảo vệ dữ liệu trong DLQ và quy trình replay.
+1. **Stable Event ID** and clear payload contract.
+2. **Outbox** to record events to emit in the same transaction as business data, after which a publisher reads and publishes them.
+3. **Publisher confirms/returns** to record confirmed states, routing failures, and uncertain outcomes.
+4. **Bounded retries with backoff**, avoiding tight loops when broker/network or permissions fail.
+5. **Idempotent consumers**, recording processed event markers in the same business transaction and ACKing after required results commit.
+6. **DLX/DLQ** for unprocessable failures, clearly configured per queue; protecting DLQ data and replay procedures.
 
-Chưa có cơ chế nào trong số này **tự tạo exactly-once end-to-end** giữa RabbitMQ và database của consumer. Khi ứng dụng dùng lại event ID và đối soát idempotency đúng, rủi ro side effect trùng được giảm đáng kể.
+None of these mechanisms **alone creates end-to-end exactly-once** between RabbitMQ and the consumer's database. When the application reuses the event ID and enforces idempotency properly, the risk of duplicate side effects drops significantly.
 
-## 11. Những lỗi thường gặp với `basic.publish`
+## 11. Common errors with `basic.publish`
 
-| Triệu chứng | Nguyên nhân đáng kiểm tra | Bước xử lý |
+| Symptom | Cause worth checking | Resolution steps |
 | --- | --- | --- |
-| `404 NOT_FOUND - no exchange ...` | Publish vào exchange chưa tồn tại hoặc sai vhost/tên | Kiểm tra tên exchange, vhost, provisioning và thời điểm khởi tạo; mở channel mới sau khi sửa |
-| `406 PRECONDITION_FAILED` khi ứng dụng khởi động | Khai báo lại queue/exchange với thuộc tính khác | So sánh topology và code khai báo, không retry vô hạn |
-| Publisher không thấy exception nhưng queue rỗng | Binding không khớp, routing key sai, hoặc consumer ACK nhanh | Kiểm tra topology, mandatory return, metrics publish/deliver/ack |
-| `basic.return(312 NO_ROUTE)` | Exchange có nhưng không route được tới queue nào | Kiểm tra binding, routing key, alternate exchange và vhost |
-| Confirm ACK thành công mà nghiệp vụ không chạy | Confirm không phải consumer ACK; có thể message unroutable | Kiểm tra returns và luồng consumer/DLQ |
-| Gửi message bị chặn/lâu bất thường | Broker memory/disk alarm hoặc connection blocked/flow control | Kiểm tra alarm, backlog, queue policy, throughput, resource limits |
-| Payload JSON không parse được | `body` hoặc `contentType/contentEncoding` không khớp contract | Kiểm tra serializer, UTF-8, schema version, nén và giới hạn byte |
-| Consumer xử lý trùng event | Publisher retry thiếu confirm hoặc delivery bị redeliver | Event ID ổn định, consumer idempotent, ACK đúng thời điểm |
-| Message vào DLQ | Lỗi ở queue/consumer như reject, TTL, giới hạn delivery | Đọc chính sách DLX và nguyên nhân; không quy mọi DLQ cho publish |
-| Publish thất bại sau failover | Connection/channel mất, queue hoặc quorum chưa sẵn sàng | Kiểm tra reconnect, topology, quorum majority, xác nhận publish chưa rõ kết quả |
+| `404 NOT_FOUND - no exchange ...` | Publishing to a non-existent exchange or wrong vhost/name | Check exchange name, vhost, provisioning, and creation timing; open a new channel after fixing |
+| `406 PRECONDITION_FAILED` on app startup | Redeclaring queue/exchange with different attributes | Compare topology and declaration code; do not retry infinitely |
+| Publisher sees no exception, but queue is empty | Unmatched binding, wrong routing key, or fast consumer ACK | Check topology, mandatory returns, publish/deliver/ack metrics |
+| `basic.return(312 NO_ROUTE)` | Exchange exists, but cannot route to any queue | Check bindings, routing key, alternate exchange, and vhost |
+| Confirm ACK succeeds, yet business logic does not run | Confirm is not consumer ACK; message may be unroutable | Inspect returns and the consumer/DLQ flow |
+| Publishing blocked/abnormally slow | Broker memory/disk alarm or connection blocked/flow control | Check alarms, backlog, queue policies, throughput, resource limits |
+| JSON payload fails to parse | `body` or `contentType/contentEncoding` mismatches contract | Check serializer, UTF-8, schema version, compression, and byte limits |
+| Consumer processes duplicate events | Publisher retried without confirm or delivery was redelivered | Stable event ID, idempotent consumer, ACK at the right time |
+| Message lands in DLQ | Queue/consumer error such as reject, TTL, delivery limit | Read DLX policy and cause; do not blame every DLQ entry on publish |
+| Publish fails after failover | Connection/channel lost, queue or quorum not yet ready | Check reconnect, topology, quorum majority, reconcile uncertain publishes |
 
-**Không nhầm `channel.close` với `connection.close`.** Publish vào exchange không tồn tại có thể làm channel bị đóng (`404`), trong khi những channel khác trên cùng connection vẫn có thể hoạt động. Mất TCP/TLS hoặc broker node dừng làm mọi channel phụ thuộc connection đó mất liên lạc. Sau khi channel đã đóng, không retry publish trên chính channel ấy; mở mới sau khi giải quyết nguyên nhân.
+**Do not confuse `channel.close` with `connection.close`.** Publishing to a non-existent exchange can close the channel (`404`), while other channels on the same connection can still operate. Losing TCP/TLS or a broker node stopping disconnects all channels on that connection. Once a channel is closed, do not retry publishing on that same channel; open a new one after resolving the root cause.
 
-## 12. Giám sát đường gửi message và khắc phục sự cố
+## 12. Monitoring the message publishing path and troubleshooting
 
-Trên node RabbitMQ có CLI và quyền tương ứng, các lệnh sau giúp quan sát tài nguyên và trạng thái:
+On a RabbitMQ node with CLI and appropriate permissions, the following commands help observe resources and state:
 
 ```bash
-# Xem exchange / loại exchange trong vhost mặc định.
+# View exchanges / exchange types in the default vhost.
 rabbitmqctl list_exchanges -p / name type durable
 
-# Kiểm tra source exchange, queue đích và routing key ở bindings.
+# Inspect source exchange, destination queue, and routing key in bindings.
 rabbitmqctl list_bindings -p / source_name destination_name destination_kind routing_key
 
-# Kiểm tra queue đã tồn tại, backlog và consumer chưa.
+# Check whether queues exist, backlog, and consumers.
 rabbitmqctl list_queues -p / name messages_ready messages_unacknowledged consumers
 
-# Quan sát connection khi publisher có lỗi mạng/flow control.
+# Observe connections when publishers hit network/flow control errors.
 rabbitmqctl list_connections name state channels
 
-# Sức khỏe node/cluster.
+# Node/cluster health.
 rabbitmq-diagnostics status
 rabbitmqctl cluster_status
 ```
 
-Tên cột/CLI có thể khác theo RabbitMQ release. Trong production, nên quan sát **publish rate**, **return rate**, confirm latency/nack, queue ingress, `messages_ready`, `messages_unacknowledged`, consumer count, memory/disk alarms và connection state bằng hệ thống metrics phù hợp (Management/Prometheus nếu có).
+Column names/CLI flags may vary by RabbitMQ release. In production, observe **publish rate**, **return rate**, confirm latency/nacks, queue ingress, `messages_ready`, `messages_unacknowledged`, consumer count, memory/disk alarms, and connection state using an appropriate metrics system (Management/Prometheus if available).
 
-### Runbook từ publisher đến consumer
+### Publisher-to-consumer runbook
 
-1. **Chụp context publish an toàn:** event ID, exchange, routing key, vhost, kích thước body, content type, thời điểm gửi và mã lỗi. Không dump token, PII hoặc toàn bộ body.
-2. **Kiểm tra exchange tồn tại:** đúng tên, type, quyền publish và vhost. Nếu `404`, sửa resource trước khi retry.
-3. **Duyệt binding:** với direct/topic/fanout, tính chính xác routing key nào khớp và queue nào phải nhận. Đối với E2E binding, theo dõi đến queue cuối.
-4. **Phân loại return/confirm:** return cho biết unroutable, confirm phản ánh kết quả broker; đừng chỉ dựa vào một trong hai.
-5. **Kiểm tra queue/consumer:** queue có đang tích message, consumer online, prefetch/ACK phù hợp, DLX có hoạt động, message có expired không.
-6. **Xem trạng thái node và queue:** disk/memory alarm, network/TLS, quorum majority, reconnect và khả năng lưu message.
-7. **Thử end-to-end an toàn:** gửi message với event ID duy nhất trên môi trường thử nghiệm hoặc một luồng được kiểm soát, xác minh queue đích, return/confirm và consumer ACK. Không gửi payload nhạy cảm tới queue test thiếu quyền.
+1. **Capture publish context safely:** event ID, exchange, routing key, vhost, body size, content type, send timestamp, and error code. Do not dump tokens, PII, or the entire body.
+2. **Verify exchange existence:** exact name, type, publish permissions, and vhost. If `404`, fix the resource before retrying.
+3. **Walk bindings:** for direct/topic/fanout, compute exactly which routing keys match and which queues should receive. For E2E bindings, trace to the final queue.
+4. **Classify return/confirm:** return indicates unroutable, confirm reflects broker handling; do not rely on only one of them.
+5. **Inspect queue/consumer:** is the queue accumulating messages, are consumers online, are prefetch/ACK configured properly, is DLX active, did messages expire?
+6. **Check node and queue health:** disk/memory alarms, network/TLS, quorum majority, reconnects, and message storage capability.
+7. **Run a safe end-to-end test:** send a message with a unique event ID in a test environment or controlled flow; verify destination queue, return/confirm, and consumer ACK. Do not send sensitive payloads to an under-privileged test queue.
 
-### Chẩn đoán một routing key với binding thực tế
+### Diagnosing a routing key against actual bindings
 
-Giả sử `orders.events` là topic exchange:
+Suppose `orders.events` is a topic exchange:
 
 ```text
 binding -> billing.orders   key=orders.created
@@ -578,74 +578,74 @@ binding -> audit.orders     key=orders.*
 binding -> analytics.orders key=orders.#
 ```
 
-Khi publish `orders.created.eu`, chỉ `analytics.orders` khớp trong topology này. Nếu Billing báo mất sự kiện, cần hỏi: **yêu cầu của Billing có thực sự bao gồm event khu vực (`orders.created.eu`) không?** Nếu có, thay đổi hợp đồng routing/binding có kiểm soát; **tăng số Billing consumers không sửa được việc binding không khớp**.
+When publishing `orders.created.eu`, only `analytics.orders` matches in this topology. If Billing reports missing events, ask: **does Billing's requirement actually include regional events (`orders.created.eu`)?** If so, change the routing/binding contract in a controlled manner; **adding more Billing consumers will not fix a mismatched binding**.
 
-## 13. Bảo mật, giới hạn tải và vận hành an toàn
+## 13. Security, load limits, and safe operations
 
-**Bảo mật ở publisher:**
+**Publisher security:**
 
-- Dùng tài khoản RabbitMQ riêng có quyền `write` phù hợp trên exchange, và quyền khai báo topology chỉ khi ứng dụng thật sự sở hữu tài nguyên.
-- Dùng TLS xác minh certificate và hostname, quản lý credentials qua cơ chế secret của môi trường; không hardcode mật khẩu vào code/log.
-- Chỉ đưa dữ liệu cần thiết vào body, tránh token/PII trong routing key, headers, `correlationId` hoặc `messageId`.
-- Khi cần giữ nội dung bí mật với trung gian lưu chuyển, dùng mã hóa payload ở ứng dụng và quản lý khóa phù hợp; TLS chỉ bảo vệ các chặng mạng đã được cấu hình.
+- Use a dedicated RabbitMQ account with appropriate `write` permission on the exchange, and topology declaration permission only when the application genuinely owns those resources.
+- Use TLS with certificate and hostname verification, manage credentials via the environment's secret mechanism; never hardcode passwords in code/logs.
+- Put only necessary data in the body; avoid tokens/PII in routing keys, headers, `correlationId`, or `messageId`.
+- When content must remain confidential from transport intermediaries, use application-level payload encryption with proper key management; TLS only protects configured network hops.
 
-**Giới hạn tải:**
+**Load limits:**
 
-- Giới hạn kích thước payload, số publish đồng thời và số message đang chờ confirm; tránh giữ vô hạn trong bộ nhớ producer.
-- Xử lý `connection.blocked`/flow control khi broker memory hoặc disk alarm; một lời gọi publish không bị lỗi ngay không đồng nghĩa broker không quá tải.
-- Dùng batching hoặc asynchronous confirms khi có nhu cầu throughput lớn và thư viện hỗ trợ, nhưng phải giữ mapping giữa confirm sequence và event ID.
-- Chọn loại queue phù hợp (classic/quorum), chính sách message TTL/length, consumer prefetch, retry/DLX và năng lực downstream để tránh backlog tăng không giới hạn.
+- Limit payload size, concurrent publishes, and messages awaiting confirm; avoid unbounded retention in producer memory.
+- Handle `connection.blocked`/flow control when broker memory or disk alarms fire; a publish call that does not fail immediately does not mean the broker is not overloaded.
+- Use batching or asynchronous confirms when high throughput is needed and supported by the library, while maintaining the mapping between confirm sequence and event ID.
+- Choose the right queue type (classic/quorum), message TTL/length policies, consumer prefetch, retry/DLX, and downstream capacity to prevent unbounded backlog growth.
 
-**Vận hành cluster:**
+**Cluster operations:**
 
-- Một connection client gắn với một node RabbitMQ tại một thời điểm. Node ngừng hoạt động khiến connection đó mất; reconnect tới node khác không tự bảo đảm mọi message chưa confirm đã thất bại hoặc đã lưu.
-- Quorum queue cần đa số thành viên khả dụng để duy trì các thao tác cần quorum; kết nối AMQP thành công không bảo đảm mọi quorum queue đều đang có khả năng phục vụ.
-- Publisher confirms và message persistence cần đánh giá cùng trạng thái cluster, thay vì dựa vào việc có ba node mà kết luận mọi message đã có ba bản sao.
+- A client connection attaches to one RabbitMQ node at a time. That node going down drops the connection; reconnecting to another node does not guarantee whether unconfirmed messages failed or were stored.
+- Quorum queues require a majority of members available to sustain quorum operations; a successful AMQP connection does not guarantee every quorum queue is currently able to serve.
+- Publisher confirms and message persistence must be evaluated alongside cluster state, rather than assuming three nodes automatically mean every message has three replicas.
 
-## 14. Bài tập thực hành từng bước
+## 14. Step-by-step hands-on labs
 
-**Lab 1 — Publish thành công qua topic exchange**
+**Lab 1 — Successful publish through a topic exchange**
 
-1. Tạo topic exchange `orders.events` và durable queue `billing.orders` trong vhost lab.
-2. Bind `billing.orders` bằng key `orders.created`.
-3. Publish JSON UTF-8 với `exchange=orders.events`, `routingKey=orders.created`, `contentType=application/json`, `deliveryMode=2`.
-4. Bật confirms và xử lý returns; xác nhận broker đã nhận/routing theo các tín hiệu quan sát được.
-5. Tạo consumer nhận message và chỉ ACK sau khi validate/ghi kết quả; theo dõi `ready` và `unacknowledged`.
+1. Create a topic exchange `orders.events` and durable queue `billing.orders` in the lab vhost.
+2. Bind `billing.orders` with key `orders.created`.
+3. Publish UTF-8 JSON with `exchange=orders.events`, `routingKey=orders.created`, `contentType=application/json`, `deliveryMode=2`.
+4. Enable confirms and handle returns; verify broker acceptance/routing via observed signals.
+5. Create a consumer to receive the message and ACK only after validating/persisting the result; monitor `ready` and `unacknowledged`.
 
-**Lab 2 — Routing key không khớp**
+**Lab 2 — Unmatched routing key**
 
-1. Giữ nguyên binding chỉ nhận `orders.created`.
-2. Publish `orders.cancelled` với `mandatory=true` và return listener.
-3. Quan sát `basic.return`; phân biệt nó với publisher confirm ACK.
-4. Thêm binding phù hợp rồi thử lại, kiểm tra queue nhận message.
+1. Keep the binding accepting only `orders.created`.
+2. Publish `orders.cancelled` with `mandatory=true` and a return listener.
+3. Observe `basic.return`; distinguish it from publisher confirm ACK.
+4. Add an appropriate binding and retry; verify the queue receives the message.
 
-**Lab 3 — Exchange không tồn tại**
+**Lab 3 — Non-existent exchange**
 
-1. Trên một channel **thử nghiệm riêng**, publish tới `orders.missing`.
-2. Quan sát channel shutdown/`404 NOT_FOUND` ở broker và client.
-3. Sửa tên exchange hoặc tạo exchange đúng trước khi mở channel mới; không lặp thao tác sai trên channel đã đóng.
+1. On a **dedicated test** channel, publish to `orders.missing`.
+2. Observe channel shutdown/`404 NOT_FOUND` on the broker and client.
+3. Fix the exchange name or create the right exchange before opening a new channel; do not repeat the failing operation on the closed channel.
 
-**Lab 4 — Kết quả không chắc chắn khi mất connection**
+**Lab 4 — Uncertain outcome on connection loss**
 
-Giả lập tình huống publisher gửi nhưng không quan sát được confirm do ngắt network. Thiết kế bảng trạng thái event/outbox, giữ `eventId` cố định khi retry và chứng minh consumer idempotent không tạo hóa đơn hai lần. Đây là bài kiểm tra nghiệp vụ, **không thể chứng minh đúng chỉ bằng việc đếm số callback confirm**.
+Simulate a scenario where the publisher sends a message but does not observe a confirm due to network interruption. Design an event/outbox status table, keep `eventId` fixed on retry, and prove the idempotent consumer does not create duplicate invoices. This is a business test and **cannot be proven correct merely by counting confirm callbacks**.
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-check questions
 
-1. Trong AMQP 0-9-1, `basic.publish` mang những trường method nào? `properties` và `body` được truyền ở phần nào của message?
-2. Vì sao `exchange=""` có thể route bằng tên queue, nhưng `exchange="orders.events"` không bắt buộc `routingKey` bằng tên queue?
-3. Với topic exchange, `orders.*` và `orders.#` khác nhau khi gặp `orders.created.eu` như thế nào?
-4. Nếu message vào topic exchange tồn tại nhưng không có binding khớp, điều gì xảy ra với `mandatory=false` và `mandatory=true`?
-5. Vì sao `basic.return(312 NO_ROUTE)` và publisher confirm ACK có thể xuất hiện cho cùng một lần publish?
-6. Property `deliveryMode=2` có tự đảm bảo message được lưu và consumer xử lý đúng một lần không?
-7. Tại sao `contentType=application/json` không làm `body` trở thành JSON và `messageId` không tự chống trùng?
-8. Trong Spring AMQP, `send` khác `convertAndSend` ở đâu? Converter ảnh hưởng metadata/payload ra sao?
-9. Nếu publish tới exchange chưa tồn tại và broker đóng channel, có thể tiếp tục publish trên channel đó không?
-10. Mất confirm sau khi gửi có phải bằng chứng broker chưa nhận message? Producer/consumer cần thiết kế gì để retry an toàn?
-11. Publisher confirm, consumer ACK và DLX giải quyết những giai đoạn khác nhau ra sao?
-12. Khi memory/disk alarm tăng hoặc quorum queue không có đa số thành viên, việc `basic.publish` có thể chịu ảnh hưởng gì?
+1. In AMQP 0-9-1, what method fields does `basic.publish` carry? In which parts of the message are `properties` and `body` transmitted?
+2. Why can `exchange=""` route by queue name, while `exchange="orders.events"` does not require `routingKey` to equal the queue name?
+3. With a topic exchange, how do `orders.*` and `orders.#` differ when given `orders.created.eu`?
+4. If a message enters an existing topic exchange with no matching binding, what happens with `mandatory=false` and `mandatory=true`?
+5. Why can `basic.return(312 NO_ROUTE)` and a publisher confirm ACK both appear for the same publish?
+6. Does `deliveryMode=2` by itself guarantee the message is stored and processed exactly once by a consumer?
+7. Why does `contentType=application/json` not turn `body` into JSON, and why does `messageId` not automatically deduplicate?
+8. In Spring AMQP, how does `send` differ from `convertAndSend`? How do converters affect metadata/payload?
+9. If publishing to a non-existent exchange causes the broker to close the channel, can you keep publishing on that channel?
+10. Is losing a confirm after sending proof that the broker did not receive the message? What must producer/consumer design include to retry safely?
+11. How do publisher confirms, consumer ACKs, and DLX address different stages?
+12. When memory/disk alarms rise or a quorum queue lacks a majority of members, how can `basic.publish` be affected?
 
-## 16. Ghi nhớ
+## 16. Remember
 
-**`basic.publish` gửi một message vào exchange được chọn bằng `exchange`, cung cấp `routing key` cho quy tắc định tuyến, mang `properties` mô tả metadata và `body` là byte đã được ứng dụng serialize.** Mỗi binding của exchange có thể đưa message tới một hoặc nhiều queue; queue và consumer xử lý delivery/ACK ở các bước sau. `mandatory` cùng `basic.return` giúp phát hiện không có queue đích; publisher confirms giúp xác nhận kết quả xử lý publish ở broker; **cả hai không thay thế consumer ACK hay kết quả giao dịch nghiệp vụ**.
+**`basic.publish` sends a message to the exchange selected by `exchange`, provides a `routing key` for routing rules, carries `properties` describing metadata, and carries `body` as application-serialized bytes.** Each exchange binding can deliver the message to one or more queues; queues and consumers handle delivery/ACK in subsequent steps. `mandatory` with `basic.return` helps detect missing destination queues; publisher confirms verify broker publish handling; **neither replaces consumer ACK or business transaction outcomes**.
 
-Để gửi message tin cậy bằng RabbitMQ Java Client hoặc Spring AMQP, hãy quản lý topology và vhost rõ ràng, thống nhất content type/encoding/schema, sử dụng confirm + return, giữ event ID ổn định khi retry, làm consumer idempotent và giám sát queue/cluster. Phân biệt đúng **gửi**, **định tuyến**, **lưu/giao** và **xử lý xong** là nền tảng của một hệ thống nhắn tin bất đồng bộ đáng tin cậy.
+To publish messages reliably with the RabbitMQ Java Client or Spring AMQP, manage topology and vhosts clearly, standardize content type/encoding/schema, use confirms + returns, keep event IDs stable on retries, make consumers idempotent, and monitor queues/clusters. Properly distinguishing **sending**, **routing**, **storing/delivering**, and **completing processing** is the foundation of a reliable asynchronous messaging system.

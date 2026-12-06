@@ -1,74 +1,74 @@
-# Quản lý đối tượng con bằng cascade và orphanRemoval đúng phạm vi
+# Managing Child Entities with Properly Scoped cascade and orphanRemoval
 
-Trong JPA, thao tác với một thực thể thường kéo theo thay đổi ở những thực thể có quan hệ với nó. Ví dụ, một đơn hàng có nhiều dòng hàng: khi tạo đơn hàng, hệ thống cần lưu các dòng; khi bỏ một dòng khỏi đơn, hệ thống phải quyết định xóa bản ghi dòng hàng, giữ lại nó, hay gán nó sang đơn khác. Hai cơ chế thường được sử dụng là **cascade** và **`orphanRemoval`**.
+In JPA, operating on one entity often entails changes to related entities. For example, an order has multiple order lines: when creating an order, the system needs to save its lines; when removing a line from an order, the system must decide whether to delete the line record, keep it, or reassign it to another order. Two mechanisms commonly used for this are **cascade** and **`orphanRemoval`**.
 
-Sử dụng sai hai cơ chế này có thể gây mất dữ liệu ngoài ý muốn, đặc biệt khi các entity cùng tham chiếu đến một đối tượng dùng chung. Vì vậy, câu hỏi đầu tiên không phải “cần thêm annotation nào?”, mà là **thực thể nào thật sự sở hữu vòng đời của thực thể con?**
+Misusing these two mechanisms can cause unintended data loss, especially when multiple entities reference a shared object. Therefore, the first question is not "which annotation should I add?", but **which entity actually owns the lifecycle of the child entity?**
 
-Bài thực hành này xây dựng aggregate **`PurchaseOrder` – `OrderLine`** với JPA/Hibernate, áp dụng cascade và `orphanRemoval` đúng phạm vi, xử lý cập nhật qua Service có transaction và chỉ ra những thiết kế cần tránh.
+This hands-on guide builds the **`PurchaseOrder` – `OrderLine`** aggregate with JPA/Hibernate, applies `cascade` and `orphanRemoval` within the proper scope, handles updates through a transactional Service, and highlights designs to avoid.
 
-## 1. Xác định ranh giới sở hữu trước khi ánh xạ
+## 1. Define Ownership Boundaries Before Mapping
 
-Xét một hệ thống bán hàng có:
+Consider a sales system with:
 
-- `PurchaseOrder`: đơn hàng, có ID, trạng thái và phiên bản.
-- `OrderLine`: dòng hàng, có mã SKU tại thời điểm đặt, số lượng, đơn giá; chỉ tồn tại trong một đơn hàng.
-- `Product`: sản phẩm trong danh mục, có thể được nhiều đơn hàng sử dụng.
-- `Customer`: khách hàng có thể sở hữu nhiều đơn hàng.
+- `PurchaseOrder`: an order, with an ID, status, and version.
+- `OrderLine`: an order line, with SKU at order time, quantity, and unit price; it exists only within a single order.
+- `Product`: a product in the catalog, which can be used by many orders.
+- `Customer`: a customer who can own many orders.
 
-Quan hệ vòng đời phù hợp là:
+The appropriate lifecycle relationships are:
 
 ```text
-Customer (tồn tại độc lập)
+Customer (exists independently)
    |
    +-------> PurchaseOrder (aggregate root)
                |
-               +-------> OrderLine A (thuộc riêng một đơn)
+               +-------> OrderLine A (exclusively belongs to one order)
                |
-               +-------> OrderLine B (thuộc riêng một đơn)
+               +-------> OrderLine B (exclusively belongs to one order)
 
-Product (dữ liệu dùng chung, không thuộc vòng đời PurchaseOrder)
+Product (shared data, outside PurchaseOrder's lifecycle)
 ```
 
-**`OrderLine` là đối tượng con thuộc quyền quản lý độc quyền của `PurchaseOrder`.** Khi đơn hàng mất đi, các dòng hàng của nó cũng mất đi. Khi một dòng không còn thuộc đơn hàng nào, thường không có lý do nghiệp vụ để giữ bản ghi dòng đó.
+**`OrderLine` is a child entity under the exclusive ownership of `PurchaseOrder`.** When an order ceases to exist, its lines cease to exist as well. When a line no longer belongs to any order, there is usually no business reason to keep that line record.
 
-Ngược lại, `Product` hay `Customer` không được xóa chỉ vì một đơn hàng bị xóa. Đây là ranh giới quan trọng để quyết định nơi đặt `cascade`.
+Conversely, `Product` or `Customer` must not be deleted simply because an order is deleted. This is the critical boundary for deciding where to place `cascade`.
 
-| Quan hệ | Ai quản lý vòng đời? | Cascade xóa? | `orphanRemoval`? |
+| Relationship | Who manages the lifecycle? | Cascade delete? | `orphanRemoval`? |
 |---|---|---|---|
-| `PurchaseOrder → OrderLine` | `PurchaseOrder` quản lý riêng từng `OrderLine` | Có thể dùng, phù hợp quan hệ sở hữu độc quyền | Có thể dùng |
-| `OrderLine → Product` | `Product` tồn tại độc lập | **Không** | Không |
-| `PurchaseOrder → Customer` | `Customer` tồn tại độc lập | **Không** | Không |
-| `Student ↔ Course` (nhiều-nhiều) | Mỗi bên tồn tại độc lập | Không cascade xóa entity bên kia | Không dùng |
+| `PurchaseOrder → OrderLine` | `PurchaseOrder` exclusively manages each `OrderLine` | Can be used; fits exclusive ownership | Can be used |
+| `OrderLine → Product` | `Product` exists independently | **No** | No |
+| `PurchaseOrder → Customer` | `Customer` exists independently | **No** | No |
+| `Student ↔ Course` (many-to-many) | Each side exists independently | Do not cascade delete the other side's entity | Do not use |
 
-Một tiêu chí thực tế: **Nếu bỏ liên kết với đối tượng cha thì đối tượng con có còn ý nghĩa và có thể được thực thể khác sử dụng hay không?** Nếu có, thường không nên dùng `orphanRemoval=true` và không nên cascade thao tác xóa từ cha sang con.
+A practical rule of thumb: **If the link to the parent object is removed, does the child object still have meaning and can it be referenced by another entity?** If yes, you generally should not use `orphanRemoval=true` and should not cascade delete operations from parent to child.
 
-## 2. Phân biệt cascade và orphanRemoval
+## 2. Distinguishing cascade and orphanRemoval
 
-### 2.1. Cascade lan truyền thao tác của EntityManager
+### 2.1. Cascade Propagates EntityManager Operations
 
-`cascade` chỉ định những thao tác JPA thực hiện trên entity cha cần được lan truyền đến entity liên quan.
+`cascade` specifies which JPA operations executed on the parent entity should propagate to associated entities.
 
-| `CascadeType` | Thao tác được lan truyền | Tình huống sử dụng |
+| `CascadeType` | Propagated Operation | Use Case |
 |---|---|---|
-| `PERSIST` | `persist(parent)` lan tới đối tượng con mới | Tạo đơn và các dòng trong một lần lưu |
-| `MERGE` | `merge(parent)` lan tới đối tượng con | Gộp trạng thái detached; phải kiểm soát nguồn dữ liệu |
-| `REMOVE` | `remove(parent)` lan tới đối tượng con | Xóa cha thì xóa con thuộc sở hữu riêng |
-| `REFRESH` | `refresh(parent)` lan tới con | Làm mới trạng thái đã quản lý |
-| `DETACH` | `detach(parent)` lan tới con | Tách cả đồ thị entity khỏi persistence context |
-| `ALL` | Tất cả các thao tác trên | Chỉ nên dùng khi con thật sự thuộc vòng đời của cha |
+| `PERSIST` | `persist(parent)` propagates to new child objects | Create an order and its lines in a single save |
+| `MERGE` | `merge(parent)` propagates to child objects | Merge detached state; data sources must be controlled |
+| `REMOVE` | `remove(parent)` propagates to child objects | Deleting the parent deletes exclusively owned children |
+| `REFRESH` | `refresh(parent)` propagates to children | Refresh managed state |
+| `DETACH` | `detach(parent)` propagates to children | Detach the entire entity graph from the persistence context |
+| `ALL` | All of the operations above | Use only when children truly belong to the parent's lifecycle |
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "purchaseOrder", cascade = CascadeType.PERSIST)
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Khi `entityManager.persist(order)`, các `OrderLine` mới được liên kết sẽ được persist theo. Tuy nhiên, **`PERSIST` không có nghĩa là “xóa một phần tử khỏi danh sách thì xóa dòng trong database”**.
+When `entityManager.persist(order)` is called, newly associated `OrderLine` instances are persisted along with it. However, **`PERSIST` does not mean "removing an element from the list deletes the row from the database"**.
 
-### 2.2. orphanRemoval xử lý đối tượng con bị tách khỏi quan hệ sở hữu
+### 2.2. orphanRemoval Handles Child Objects Removed from an Ownership Relationship
 
-`orphanRemoval=true` dành cho quan hệ `@OneToOne` hoặc `@OneToMany` có sở hữu vòng đời. Khi một entity con đã được lưu bị loại khỏi quan hệ với cha, provider sẽ lập lịch xóa entity con tại thời điểm đồng bộ persistence context với database.
+`orphanRemoval=true` is designed for `@OneToOne` or `@OneToMany` relationships with lifecycle ownership. When a persisted child entity is removed from its relationship with the parent, the provider schedules deletion of the child entity when the persistence context is synchronized with the database.
 
 ```java
 @OneToMany(
@@ -79,33 +79,33 @@ Khi `entityManager.persist(order)`, các `OrderLine` mới được liên kết 
 private List<OrderLine> lines = new ArrayList<>();
 ```
 
-Ví dụ hành vi:
+Example behavior:
 
 ```java
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, 10L);
 OrderLine oldLine = order.getLines().get(0);
 order.removeLine(oldLine.getId());
-// Khi flush/commit: dòng đã bị tách khỏi order được DELETE.
+// At flush/commit: the line detached from order is DELETED.
 ```
 
-So sánh hai cơ chế:
+Comparison of the two mechanisms:
 
-| Tình huống | Chỉ có `cascade=REMOVE` | Có `orphanRemoval=true` |
+| Scenario | `cascade=REMOVE` only | With `orphanRemoval=true` |
 |---|---|---|
-| Xóa entity cha bằng `EntityManager.remove(parent)` | Lan truyền xóa tới con | Con phụ thuộc cũng được xóa |
-| Xóa một phần tử khỏi collection nhưng giữ cha | Không tự động có nghĩa là xóa entity con | Con bị tách được xóa |
-| Tạo cha mới cùng các con mới | Cần `PERSIST` hoặc `ALL` | `orphanRemoval` tự nó không persist con |
-| Tham chiếu đến entity dùng chung | Có nguy cơ xóa nhầm dữ liệu dùng chung | Không phù hợp với quan hệ chia sẻ |
+| Delete parent entity via `EntityManager.remove(parent)` | Propagates delete to children | Dependent children are also deleted |
+| Remove an element from collection while keeping parent | Does not automatically mean deleting the child entity | The detached child is deleted |
+| Create a new parent along with new children | Requires `PERSIST` or `ALL` | `orphanRemoval` by itself does not persist children |
+| Reference to a shared entity | Risks accidentally deleting shared data | Unsuitable for shared relationships |
 
-Đối với một aggregate mà các con hoàn toàn thuộc quyền sở hữu cha, kết hợp `cascade=ALL` và `orphanRemoval=true` thường thuận tiện. Với vòng đời phức tạp, hãy liệt kê chính xác `CascadeType` cần thiết thay vì mặc định `ALL`.
+For an aggregate whose children belong completely to the parent's ownership, combining `cascade=ALL` with `orphanRemoval=true` is often convenient. For more complex lifecycles, list the exact `CascadeType` values needed rather than defaulting to `ALL`.
 
-> `orphanRemoval` **không phải** cơ chế garbage collection cho mọi entity không còn được Java tham chiếu. Nó hoạt động trên thay đổi quan hệ JPA đã được quản lý, theo các quy tắc của mapping và persistence context.
+> `orphanRemoval` is **not** a garbage collection mechanism for every entity no longer referenced in Java. It acts on changes to managed JPA relationships according to the mapping and persistence context rules.
 
-## 3. Thực hành: Thiết kế entity PurchaseOrder – OrderLine
+## 3. Hands-On: Designing the PurchaseOrder – OrderLine Entities
 
-Ví dụ dùng API `jakarta.persistence` (Spring Boot 3+, Jakarta Persistence 3). Các getter đặt theo JavaBean thông thường; mẫu tập trung vào quản lý vòng đời và có thể bổ sung validation/domain rules theo ứng dụng.
+The example uses the `jakarta.persistence` API (Spring Boot 3+, Jakarta Persistence 3). Getters follow standard JavaBean conventions; the sample focuses on lifecycle management and can be extended with application-specific validation and domain rules.
 
-### 3.1. Aggregate root PurchaseOrder
+### 3.1. Aggregate Root PurchaseOrder
 
 ```java
 import jakarta.persistence.CascadeType;
@@ -210,15 +210,15 @@ public class PurchaseOrder {
 }
 ```
 
-Các đặc điểm đáng chú ý:
+Notable design characteristics:
 
-1. **`PurchaseOrder` là cổng chỉnh sửa collection.** Caller không lấy `getLines()` rồi tự `clear()` hoặc `add()`.
-2. Các thao tác `addLine`, `removeLine` và `changeQuantity` thực thi quy tắc trạng thái đơn hàng ở cùng một nơi.
-3. `removeLine` chỉ tìm trong collection **của chính đơn hàng hiện tại**. Không thể dùng một `lineId` thuộc đơn khác để xóa ngang phạm vi.
-4. Với entity mới chưa được persist, `id` của `OrderLine` có thể là `null`. Ví dụ `removeLine(id)` hướng tới dòng đã có ID; muốn xóa một dòng vừa thêm trong bộ nhớ thì có thể bổ sung lệnh riêng dựa trên một định danh nghiệp vụ ổn định.
-5. Collection dùng `List`, tránh việc đưa một entity transient vào `Set` với `equals/hashCode` dựa trên ID chưa được cấp.
+1. **`PurchaseOrder` is the gateway for modifying the collection.** Callers cannot grab `getLines()` and directly call `clear()` or `add()`.
+2. `addLine`, `removeLine`, and `changeQuantity` enforce the order status rule in a single place.
+3. `removeLine` searches only within **the current order's own collection**. A `lineId` belonging to another order cannot be used to delete across aggregate boundaries.
+4. For newly created entities not yet persisted, `OrderLine`'s `id` may be `null`. The `removeLine(id)` example targets lines that already have an ID; to remove an unsaved line added in memory, you can add a dedicated command based on a stable business identifier.
+5. The collection uses `List`, avoiding placing a transient entity into a `Set` whose `equals/hashCode` relies on an unassigned ID.
 
-### 3.2. Entity con OrderLine và owning side
+### 3.2. Child Entity OrderLine and the Owning Side
 
 ```java
 import jakarta.persistence.Column;
@@ -304,14 +304,14 @@ public class OrderLine {
 }
 ```
 
-Với ánh xạ hai chiều:
+With bidirectional mapping:
 
-- `OrderLine.purchaseOrder`, được khai báo bằng `@ManyToOne` và `@JoinColumn`, là **owning side** trực tiếp quản lý khóa ngoại `purchase_order_id`.
-- `PurchaseOrder.lines` có `mappedBy="purchaseOrder"` là **inverse side**, biểu diễn collection con.
-- Mỗi thao tác phải giữ hai phía nhất quán **trong bộ nhớ**, vì chỉ thay đổi một bên khiến code nghiệp vụ thấy dữ liệu sai và SQL có thể không đúng ý định.
-- `nullable=false` thể hiện quy tắc dòng hàng còn tồn tại phải thuộc một đơn hàng. Khi `removeLine` tách quan hệ, `orphanRemoval` sẽ xóa hàng con ở flush/commit; không kỳ vọng giữ một hàng với `purchase_order_id=NULL`.
+- `OrderLine.purchaseOrder`, declared with `@ManyToOne` and `@JoinColumn`, is the **owning side** directly managing the `purchase_order_id` foreign key.
+- `PurchaseOrder.lines`, configured with `mappedBy="purchaseOrder"`, is the **inverse side** representing the child collection.
+- Every operation must keep both sides consistent **in memory**, because updating only one side causes business code to observe inconsistent data and may produce unintended SQL.
+- `nullable=false` expresses the rule that any surviving order line must belong to an order. When `removeLine` breaks the association, `orphanRemoval` deletes the child row at flush/commit; we do not expect to keep a row with `purchase_order_id=NULL`.
 
-Ví dụ cố ý lưu `productSku` và `unitPrice` như **snapshot** thay vì cascade tới entity `Product`. Nếu thay bằng:
+The example intentionally stores `productSku` and `unitPrice` as a **snapshot** rather than cascading to a `Product` entity. If you instead map:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -319,11 +319,11 @@ Ví dụ cố ý lưu `productSku` và `unitPrice` như **snapshot** thay vì ca
 private Product product;
 ```
 
-thì **không thêm `cascade=REMOVE` hoặc `cascade=ALL`** vào quan hệ tới `Product`: một dòng đơn hàng bị xóa không được làm mất sản phẩm trong danh mục.
+then **do not add `cascade=REMOVE` or `cascade=ALL`** to the relationship with `Product`: deleting an order line must never delete a product from the catalog.
 
-## 4. Repository và Service: Chỉnh sửa thông qua aggregate root
+## 4. Repository and Service: Modifying Through the Aggregate Root
 
-Repository của aggregate root là điểm truy cập chính:
+The aggregate root's repository is the primary entry point:
 
 ```java
 import org.springframework.data.jpa.repository.JpaRepository;
@@ -333,9 +333,9 @@ public interface PurchaseOrderRepository
 }
 ```
 
-Trong nghiệp vụ cơ bản, không nhất thiết phải cung cấp endpoint xóa `OrderLineRepository.deleteById(lineId)`. Làm vậy có thể bỏ qua kiểm tra trạng thái đơn, quyền sở hữu và đồng bộ collection của root.
+In basic business logic, there is no need to expose a delete endpoint using `OrderLineRepository.deleteById(lineId)`. Doing so can bypass order status checks, ownership verification, and synchronization of the root's collection.
 
-### 4.1. Tạo đơn mới cùng các dòng hàng
+### 4.1. Creating a New Order Along with Its Lines
 
 ```java
 import java.math.BigDecimal;
@@ -364,21 +364,21 @@ public class PurchaseOrderService {
                         int quantity, BigDecimal unitPrice) {
         PurchaseOrder order = requiredOrder(orderId);
         order.addLine(sku, quantity, unitPrice);
-        // Entity managed: JPA theo dõi collection mới và PERSIST con.
+        // Managed entity: JPA tracks the updated collection and PERSISTs the child.
     }
 
     @Transactional
     public void changeQuantity(Long orderId, Long lineId, int quantity) {
         PurchaseOrder order = requiredOrder(orderId);
         order.changeQuantity(lineId, quantity);
-        // Dirty checking UPDATE OrderLine tương ứng.
+        // Dirty checking UPDATEs the corresponding OrderLine.
     }
 
     @Transactional
     public void removeLine(Long orderId, Long lineId) {
         PurchaseOrder order = requiredOrder(orderId);
         order.removeLine(lineId);
-        // orphanRemoval lập lịch DELETE OrderLine tương ứng.
+        // orphanRemoval schedules DELETE for the corresponding OrderLine.
     }
 
     private PurchaseOrder requiredOrder(Long orderId) {
@@ -388,15 +388,15 @@ public class PurchaseOrderService {
 }
 ```
 
-Các exception `PurchaseOrderNotFoundException` và `OrderLineNotFoundException` là lỗi nghiệp vụ tùy hệ thống; chúng có thể được ánh xạ thành HTTP `404`. Khi API thao tác dòng theo `/orders/{orderId}/lines/{lineId}`, cần kiểm tra rằng dòng đó thật sự thuộc đơn hàng được chỉ định.
+`PurchaseOrderNotFoundException` and `OrderLineNotFoundException` are domain exceptions specific to your system; they can be mapped to HTTP `404`. When an API manipulates a line via `/orders/{orderId}/lines/{lineId}`, verify that the line truly belongs to the specified order.
 
-**Không cần gọi `orders.save(order)` sau mỗi thay đổi của một entity managed** đang ở trong transaction; JPA sẽ dùng dirty checking khi flush/commit. Ngược lại, khi tạo aggregate mới bằng `save(order)`, cascade persist sẽ lưu các dòng mới cùng đơn hàng.
+**You do not need to call `orders.save(order)` after every mutation on a managed entity** inside a transaction; JPA uses dirty checking on flush/commit. Conversely, when creating a new aggregate with `save(order)`, cascade persist saves the new lines together with the order.
 
-Với `FetchType.LAZY` mặc định của `@OneToMany`, truy cập `getLines()` trong transaction sẽ khởi tạo collection khi cần. Với đường đọc có nhiều đơn hàng, có thể dùng DTO projection, `@EntityGraph` hoặc fetch join phù hợp để tránh N+1; không chuyển toàn bộ collection thành `EAGER` chỉ để tiện cập nhật.
+With `@OneToMany`'s default `FetchType.LAZY`, accessing `getLines()` inside a transaction initializes the collection on demand. For read paths loading many orders, use DTO projections, `@EntityGraph`, or an appropriate fetch join to avoid N+1 queries; do not switch the whole collection to `EAGER` just for convenience when updating.
 
-### 4.2. Kỳ vọng các câu lệnh SQL
+### 4.2. Expected SQL Statements
 
-Khi tạo đơn có hai dòng hàng:
+When creating an order with two lines:
 
 ```sql
 INSERT INTO purchase_orders (status, version) VALUES ('DRAFT', 0);
@@ -408,50 +408,50 @@ INSERT INTO purchase_order_lines
 VALUES (?, 'PEN-BLUE', 3, 12.50);
 ```
 
-Khi xóa một dòng khỏi collection bằng `removeLine`:
+When removing a line from the collection via `removeLine`:
 
 ```sql
 DELETE FROM purchase_order_lines
 WHERE id = ?;
 ```
 
-Đây là minh họa ý nghĩa của câu lệnh, **không phải cam kết SQL nguyên văn** của mọi JPA provider: thứ tự flush, câu lệnh cụ thể và điều kiện khóa phiên bản phụ thuộc mapping, chiến lược sinh ID và Hibernate/provider đang dùng.
+This illustrates the intended semantics of the statements, **not a verbatim SQL guarantee** across every JPA provider: flush ordering, exact SQL syntax, and version predicates depend on the mapping, ID generation strategy, and Hibernate/provider in use.
 
-## 5. Thao tác thêm, sửa, bỏ con: Khác nhau thế nào?
+## 5. Adding, Updating, and Removing Children: How Do They Differ?
 
-| Ý định từ người dùng | Thao tác trên root | Kỳ vọng |
+| User Intent | Operation on Root | Expectation |
 |---|---|---|
-| Thêm dòng mới | `order.addLine(...)` | `INSERT` dòng mới khi flush, nhờ `PERSIST` |
-| Đổi số lượng dòng hiện có | `order.changeQuantity(lineId, ...)` | `UPDATE` chính dòng đó |
-| Bỏ dòng khỏi đơn | `order.removeLine(lineId)` | `DELETE` dòng bị loại, nhờ `orphanRemoval` |
-| Xóa toàn bộ đơn | `repository.delete(order)` | Xóa đơn cùng các dòng thuộc sở hữu riêng |
-| Chuyển dòng sang đơn khác | Không hỗ trợ như thao tác thông thường | Xác định nghiệp vụ và chiến lược chuyển riêng |
+| Add a new line | `order.addLine(...)` | `INSERT` new line on flush, via `PERSIST` |
+| Change quantity of existing line | `order.changeQuantity(lineId, ...)` | `UPDATE` that specific line |
+| Remove a line from the order | `order.removeLine(lineId)` | `DELETE` the removed line, via `orphanRemoval` |
+| Delete the entire order | `repository.delete(order)` | Delete the order and all exclusively owned lines |
+| Move a line to another order | Not supported as a standard operation | Define explicit business semantics and transfer strategy |
 
-Với dữ liệu mới chưa persist, đừng dựa vào việc xóa orphan để “dọn” đối tượng chưa được lưu. JPA định nghĩa `orphanRemoval` chủ yếu cho entity con đã được quản lý; xử lý object mới, detached hoặc đã bị remove có những giới hạn khác. Nếu tạo rồi bỏ một dòng ngay trong bộ nhớ trước lần persist đầu tiên, việc không thêm nó vào collection cuối cùng đã đủ để không tạo bản ghi.
+For new, unpersisted data, do not rely on orphan removal to "clean up" objects that were never saved. JPA defines `orphanRemoval` primarily for managed child entities; handling new, detached, or already removed objects has different constraints. If you create and then discard a line in memory before the first persist, simply not keeping it in the final collection is enough so no row is created.
 
-### 5.1. Vì sao không thay toàn bộ danh sách từ request?
+### 5.1. Why Not Replace the Entire List Directly from the Request?
 
-Một anti-pattern rất phổ biến:
+A very common anti-pattern:
 
 ```java
-// KHÔNG NÊN làm trực tiếp với request JSON từ client.
+// DO NOT do this directly with client JSON requests.
 order.setLines(request.getLines());
 orders.save(order);
 ```
 
-Nếu request chỉ gửi một phần danh sách, các dòng không được gửi có thể bị hiểu là đã bị bỏ, gây xóa hàng loạt khi `orphanRemoval=true`. Thay thế collection do Hibernate đang theo dõi bằng một collection mới còn có thể làm phát sinh lỗi quản lý orphan hoặc trạng thái không nhất quán, tùy mapping/provider.
+If the request only sends a partial list, omitted lines can be interpreted as removed, triggering mass deletions when `orphanRemoval=true`. Replacing the Hibernate-tracked collection with a brand new collection instance can also cause orphan management errors or inconsistent state, depending on mapping and provider.
 
-Nên thiết kế **lệnh có ý nghĩa nghiệp vụ rõ ràng**:
+Design **commands with clear business intent** instead:
 
 ```text
-POST   /orders/{orderId}/lines           thêm dòng
-PATCH  /orders/{orderId}/lines/{lineId}  đổi số lượng
-DELETE /orders/{orderId}/lines/{lineId}  bỏ một dòng
+POST   /orders/{orderId}/lines           add a line
+PATCH  /orders/{orderId}/lines/{lineId}  change quantity
+DELETE /orders/{orderId}/lines/{lineId}  remove a line
 ```
 
-Nếu thật sự cần endpoint **thay thế toàn bộ danh sách**, hãy nêu rõ đó là *full replacement*, xác minh quyền sở hữu tất cả ID, so sánh danh sách ID cũ–mới trong một transaction và quyết định rõ dòng nào **update**, dòng nào **insert**, dòng nào **delete**. Đừng coi sự thiếu vắng một phần tử trong payload dạng PATCH là lệnh xóa.
+If you genuinely need an endpoint to **replace the entire list**, state explicitly that it is a *full replacement*, verify ownership of all IDs, diff the old vs. new ID lists inside a single transaction, and explicitly determine which lines to **update**, **insert**, or **delete**. Never treat the absence of an item in a PATCH-style payload as a delete command.
 
-### 5.2. Vì sao không trực tiếp xóa child qua bulk query?
+### 5.2. Why Not Delete Children Directly via a Bulk Query?
 
 ```java
 @Modifying
@@ -459,21 +459,21 @@ Nếu thật sự cần endpoint **thay thế toàn bộ danh sách**, hãy nêu
 int deleteAllLinesByOrderId(Long orderId);
 ```
 
-JPQL bulk delete và nhiều phương thức như `deleteAllInBatch` tác động trực tiếp lên database, **bỏ qua hành vi vòng đời của từng entity managed**, các callback và cascade ở mức entity. Persistence context có thể vẫn chứa dữ liệu cũ nếu query được gọi sau khi entity đã được tải. Với aggregate đang quản lý, ưu tiên sửa collection có kiểm soát trong transaction; chỉ dùng bulk query khi đã chấp nhận và thiết kế riêng tác động lên entity state, callbacks và cache.
+JPQL bulk deletes and methods like `deleteAllInBatch` operate directly against the database, **bypassing per-entity managed lifecycle behavior**, callbacks, and entity-level cascades. The persistence context may still hold stale entities if the query is invoked after entities were loaded. For managed aggregates, prefer modifying the collection in a controlled manner within a transaction; use bulk queries only when you have explicitly accounted for and designed around their effects on entity state, callbacks, and caching.
 
-## 6. Ranh giới an toàn khi con là dữ liệu dùng chung
+## 6. Safety Boundaries When a Child Is Shared Data
 
-Giả sử bổ sung quan hệ `OrderLine → Product`. Một sản phẩm được dùng trong nhiều đơn. Mapping sau rất nguy hiểm:
+Suppose you add an `OrderLine → Product` relationship. One product is referenced by many orders. The following mapping is very dangerous:
 
 ```java
-// SAI với Product là entity dùng chung.
+// WRONG when Product is a shared entity.
 @ManyToOne(cascade = CascadeType.ALL)
 private Product product;
 ```
 
-Khi xóa một `OrderLine`, cascade remove có thể cố xóa `Product`; kết quả là lỗi ràng buộc khóa ngoại hoặc mất dữ liệu nếu schema không bảo vệ.
+When an `OrderLine` is deleted, cascade remove may attempt to delete `Product`; the result is either a foreign key constraint violation or data loss if the schema does not guard against it.
 
-Mapping phù hợp:
+Appropriate mapping:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY, optional = false)
@@ -481,55 +481,55 @@ Mapping phù hợp:
 private Product product;
 ```
 
-Các lưu ý bổ sung:
+Additional considerations:
 
-- Với `@ManyToMany`, xóa một phần tử khỏi quan hệ thường chỉ phải xóa **bản ghi liên kết** trong join table. Không cascade `REMOVE` sang entity bên kia nếu nó được chia sẻ.
-- Nếu một dòng hàng được chuyển từ đơn A sang B, `orphanRemoval` trên A có thể đánh dấu xóa dòng đó. Chuyển quyền sở hữu ngay trong một flush có thể tạo ra hành vi khó đoán; hãy định nghĩa lệnh chuyển rõ ràng (ví dụ tạo dòng mới ở B và bỏ dòng ở A) hoặc chọn mô hình mà child có vòng đời độc lập nếu nghiệp vụ thật sự cho phép chuyển.
-- Với một entity chia sẻ có thể được “gỡ liên kết” nhưng vẫn phải tồn tại, hãy dùng quan hệ bình thường **không `orphanRemoval`**. Quyết định xóa entity chia sẻ phải nằm trong nghiệp vụ riêng của entity đó.
-- `@OneToOne(orphanRemoval=true)` phù hợp với đối tượng phụ thuộc độc quyền như một bản cấu hình riêng cho đúng một aggregate; vẫn cần kiểm tra yêu cầu vòng đời trước khi dùng.
+- With `@ManyToMany`, removing an element from the association should normally delete only the **link row** in the join table. Do not cascade `REMOVE` to the entity on the other side if it is shared.
+- If an order line is moved from order A to order B, `orphanRemoval` on A may mark that line for deletion. Transferring ownership within a single flush can yield unpredictable behavior; define an explicit transfer command (for example, creating a new line on B and removing the line on A) or choose a model where the child has an independent lifecycle if business rules genuinely allow moving lines.
+- For a shared entity that can be "unlinked" yet must continue to exist, use a normal relationship **without `orphanRemoval`**. The decision to delete the shared entity should live in that entity's own business workflow.
+- `@OneToOne(orphanRemoval=true)` fits exclusively dependent objects such as a configuration record belonging solely to one aggregate; still verify lifecycle requirements before enabling it.
 
-## 7. Quan hệ hai chiều: luôn cập nhật cả hai phía
+## 7. Bidirectional Relationships: Always Update Both Sides
 
-Trong mô hình JPA hai chiều, `mappedBy` không có nghĩa là collection bên cha không quan trọng. Ngược lại, collection quyết định orphan nào bị loại khỏi aggregate, còn field bên con giữ khóa ngoại.
+In a bidirectional JPA model, `mappedBy` does not mean the parent-side collection is unimportant. On the contrary, the collection determines which orphans are removed from the aggregate, while the field on the child holds the foreign key.
 
-Những cách viết dễ gây sai:
+Error-prone patterns:
 
 ```java
-// Chỉ thêm bên cha, không set owning side:
+// Adding only on the parent side without setting the owning side:
 order.getMutableLines().add(line);
 
-// Chỉ đặt FK bên con về null, không cập nhật collection:
+// Setting only the child FK to null without updating the collection:
 line.setPurchaseOrder(null);
 
-// Chỉ xóa bằng repository con, collection managed của cha còn tham chiếu:
+// Deleting only via child repository while parent's managed collection still holds a reference:
 orderLineRepository.delete(line);
 ```
 
-Với ví dụ đã xây dựng, các helper của `PurchaseOrder` thao tác theo cặp:
+In the design built above, `PurchaseOrder`'s helpers update both sides in pairs:
 
 ```java
-// Khi thêm:
+// When adding:
 line.attachTo(order);
 lines.add(line);
 
-// Khi bỏ:
+// When removing:
 lines.remove(line);
 line.detachFromOrder();
 ```
 
-Đừng đưa public setter cho `purchaseOrder` hoặc collection mutable ra ngoài aggregate nếu nghiệp vụ yêu cầu đi qua root. Điều này cũng giúp kiểm tra quyền sở hữu, trạng thái đơn và các bất biến như “không cho sửa đơn đã CONFIRMED” ở một nơi.
+Do not expose public setters for `purchaseOrder` or a mutable collection outside the aggregate if business rules require going through the root. This also centralizes ownership checks, order status validation, and invariants like "disallow edits on CONFIRMED orders".
 
-Một vấn đề khác là `equals/hashCode`: nếu chúng chỉ dựa trên ID phát sinh từ database, hai entity mới đều có `id=null` có thể bị xem là bằng nhau, hoặc hash code thay đổi sau khi persist. Với tập `Set`, đây là nguồn gây thiếu phần tử và hành vi orphan khó hiểu. Mẫu sử dụng `List` và xác định phần tử cần xóa bằng ID đã tồn tại giúp giảm lỗi này.
+Another issue is `equals/hashCode`: if implemented solely using a database-generated ID, two new entities with `id=null` may be considered equal, or their hash code may change after persisting. With a `Set`, this is a common source of missing elements and confusing orphan behavior. Using a `List` and identifying elements to remove by an already assigned ID reduces this class of bugs.
 
-## 8. Transaction, phiên bản và cập nhật đồng thời
+## 8. Transactions, Versioning, and Concurrent Updates
 
-`@Transactional` phải bao trùm quá trình tải aggregate, kiểm tra nghiệp vụ, thay đổi collection và flush/commit. Nếu thao tác trên collection lazy ngoài transaction, bạn có thể gặp lỗi `LazyInitializationException` trong Hibernate.
+`@Transactional` must span loading the aggregate, checking business rules, mutating the collection, and flushing/committing. Accessing a lazy collection outside a transaction in Hibernate can trigger a `LazyInitializationException`.
 
-### 8.1. @Version trên root có đủ bảo vệ mọi thay đổi child?
+### 8.1. Is @Version on the Root Enough to Protect Every Child Change?
 
-`PurchaseOrder` có `@Version`, nhưng khi chỉ đổi các trường của `OrderLine`, **không thể giả định mọi JPA provider đều tăng version của `PurchaseOrder`**. Đặc biệt, thay đổi trường scalar của child không nhất thiết làm thay đổi row của root. Ngay cả cập nhật collection, việc root là phía `mappedBy` cũng ảnh hưởng thời điểm/provider tăng version.
+`PurchaseOrder` has `@Version`, but when only fields of `OrderLine` are modified, **you cannot assume every JPA provider increments `PurchaseOrder`'s version**. In particular, modifying a scalar field on a child does not necessarily modify the root row. Even when modifying the collection, the fact that the root is the `mappedBy` side affects if and when a provider bumps the version.
 
-Nếu quy tắc nghiệp vụ là **mọi thao tác với dòng hàng đều phải làm tăng version của toàn đơn**, có thể khóa optimistic theo root trong Service:
+If the business rule is that **any change to order lines must increment the version of the whole order**, you can apply optimistic locking to the root in the Service:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -549,19 +549,19 @@ private void requireExpectedVersion(
 }
 ```
 
-Gọi `requireExpectedVersion(order, request.expectedVersion())` **trong transaction trước khi sửa child**. `OPTIMISTIC_FORCE_INCREMENT` yêu cầu provider kiểm tra và tăng phiên bản của entity root; nếu một transaction khác ghi root trước, transaction hiện tại phải thất bại thay vì âm thầm chấp nhận thay đổi. Mức khóa này làm giảm khả năng hai người sửa hai dòng khác nhau của cùng đơn cùng thành công, nên chỉ dùng khi cần quy tắc “phiên bản toàn đơn”.
+Call `requireExpectedVersion(order, request.expectedVersion())` **inside the transaction before modifying children**. `OPTIMISTIC_FORCE_INCREMENT` instructs the provider to verify and increment the root entity's version; if another transaction modifies the root first, the current transaction will fail instead of silently accepting the change. This lock level reduces concurrency when two users edit different lines of the same order simultaneously, so use it only when you actually require an "order-wide version" invariant.
 
-Nếu nghiệp vụ cho phép cập nhật từng dòng độc lập, có thể dùng `@Version` riêng trên `OrderLine` và hợp đồng version riêng cho từng dòng. Khi đó phải xác định những bất biến cấp đơn nào vẫn cần đồng bộ bằng khóa hoặc điều kiện khác (ví dụ tổng giá trị, tồn kho, trạng thái CONFIRMED).
+If business rules allow independent updates per line, you can put a dedicated `@Version` on `OrderLine` and expose a per-line version contract. In that case, identify which order-level invariants still require synchronization via locks or other conditions (e.g., total amount, inventory, CONFIRMED status).
 
-### 8.2. Phân biệt không tồn tại và xung đột
+### 8.2. Distinguishing Not Found from Conflict
 
-Với `DELETE /orders/10/lines/99`, phải kiểm tra trong phạm vi `Order 10`. Nếu dòng 99 không thuộc Order 10, phản hồi có thể là `404` theo hợp đồng API. Nếu client gửi phiên bản đơn đã cũ, hợp đồng có thể trả `409 Conflict` hoặc `412 Precondition Failed` khi sử dụng HTTP `If-Match`.
+For `DELETE /orders/10/lines/99`, look up within the scope of `Order 10`. If line 99 does not belong to Order 10, the API contract can respond with `404`. If the client sends an outdated order version, the contract can return `409 Conflict` or `412 Precondition Failed` when using HTTP `If-Match`.
 
-Lỗi optimistic locking cũng có thể xuất hiện tại flush/commit sau khi Service đã tìm thấy entity. Không nên bắt toàn bộ lỗi rồi tự động tải lại aggregate và ghi tiếp: điều đó có thể làm mất chỉnh sửa của transaction khác. Với conflict, caller cần xem bản hiện tại và quyết định có áp dụng lại lệnh hay không.
+Optimistic locking errors can also surface at flush/commit after the Service has already loaded the entity. Do not blindly catch all such errors to automatically reload the aggregate and retry writing: doing so can overwrite edits made by another transaction. On conflict, the caller needs to inspect the current version and decide whether to reapply the command.
 
-## 9. Cân nhắc giữa orphanRemoval và ràng buộc khóa ngoại DB
+## 9. Considering orphanRemoval vs. Database Foreign Key Constraints
 
-Một schema minh họa:
+An illustrative schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -582,77 +582,77 @@ CREATE TABLE purchase_order_lines (
 );
 ```
 
-Kiểu DDL/syntax chính xác thay đổi theo hệ quản trị DB; mục đích là biểu diễn FK bắt buộc và ràng buộc dữ liệu.
+Exact DDL types/syntax vary by DBMS; the goal is to express a mandatory foreign key and data integrity constraints.
 
-**`orphanRemoval` hoạt động ở tầng ORM:** khi một dòng bị loại khỏi collection của entity cha đang được quản lý, JPA phát lệnh xóa dòng.
+**`orphanRemoval` operates at the ORM layer:** when a line is removed from a managed parent entity's collection, JPA issues a delete statement for that line.
 
-**`ON DELETE CASCADE` hoạt động ở database:** khi bản ghi cha bị xóa trực tiếp, DB tự xóa các dòng con theo FK. Nó không thay thế `orphanRemoval` cho tình huống “giữ cha, xóa một dòng”. Hai cơ chế có thể cùng tồn tại nhưng cần thiết kế phù hợp để tránh xung đột giữa trạng thái persistence context và xóa ngoài ORM.
+**`ON DELETE CASCADE` operates at the database layer:** when a parent row is deleted directly, the DB automatically deletes child rows via the FK. It does not replace `orphanRemoval` for the "keep parent, delete one line" case. Both mechanisms can coexist, but they require careful design to avoid conflicts between persistence context state and out-of-band deletions outside the ORM.
 
-Nếu cho phép trực tiếp xóa record bằng SQL/bulk delete hoặc qua các dịch vụ khác, những đường đó không tự áp dụng lifecycle/callback của JPA. Cần thống nhất đâu là đường ghi chính và liệu có cần cơ chế bảo vệ tại database cho mọi đường ghi không.
+If direct record deletion via SQL/bulk delete or other services is allowed, those paths do not automatically invoke JPA lifecycle/callbacks. Teams must align on the primary write path and whether database-level safeguards are needed across all write paths.
 
-## 10. Những lỗi phổ biến và cách sửa
+## 10. Common Mistakes and How to Fix Them
 
-### Lỗi 1: Cascade ALL tới mọi quan hệ
+### Mistake 1: Cascade ALL on Every Relationship
 
-**Sai:** thêm `cascade=ALL` cho `@ManyToOne Product`, `Customer` hoặc `@ManyToMany Tag` vì muốn gọi một lệnh `save()` duy nhất.
+**Wrong:** adding `cascade=ALL` to `@ManyToOne Product`, `Customer`, or `@ManyToMany Tag` just to make a single `save()` call persist everything.
 
-**Sửa:** cascade theo **quyền sở hữu vòng đời**. Entity chia sẻ được tải/tham chiếu riêng; chỉ con thuộc độc quyền root mới nhận cascade remove.
+**Fix:** cascade according to **lifecycle ownership**. Shared entities are loaded/referenced separately; only children exclusively owned by the root receive cascade remove.
 
-### Lỗi 2: Bật orphanRemoval cho collection được chia sẻ
+### Mistake 2: Enabling orphanRemoval on a Shared Collection
 
-**Sai:** xóa một association phải chỉ xóa row liên kết, nhưng `orphanRemoval` lại có ý nghĩa xóa chính entity con.
+**Wrong:** removing an association should delete only the link row, yet `orphanRemoval` implies deleting the child entity itself.
 
-**Sửa:** dùng join table hoặc cập nhật FK thích hợp khi tách association; chỉ xóa entity qua nghiệp vụ riêng.
+**Fix:** use a join table or update the FK appropriately when unlinking an association; delete shared entities only through their own dedicated workflow.
 
-### Lỗi 3: Chỉ sửa một phía của quan hệ hai chiều
+### Mistake 3: Updating Only One Side of a Bidirectional Relationship
 
-**Sai:** `order.lines.add(line)` mà `line.purchaseOrder` vẫn null, hoặc xóa collection mà tham chiếu ngược không thay đổi.
+**Wrong:** calling `order.lines.add(line)` while `line.purchaseOrder` remains null, or clearing the collection without updating the back-reference.
 
-**Sửa:** dùng `addLine` / `removeLine` của aggregate root để duy trì hai phía nhất quán.
+**Fix:** use `addLine` / `removeLine` on the aggregate root to keep both sides consistent.
 
-### Lỗi 4: Bind trực tiếp request JSON vào entity rồi merge
+### Mistake 4: Binding Request JSON Directly into the Entity and Merging
 
-**Sai:** nhận request chứa danh sách con chưa đầy đủ và thay thế luôn collection entity managed. Với `orphanRemoval`, các dòng “không hiện diện” có thể bị xóa.
+**Wrong:** receiving a request with a partial child list and replacing the managed entity's collection directly. With `orphanRemoval`, "missing" lines can be deleted.
 
-**Sửa:** dùng DTO và lệnh cụ thể `add`, `changeQuantity`, `remove`. Nếu replace toàn bộ, thực hiện diff theo ID và xác nhận semantics của replace.
+**Fix:** use DTOs and explicit commands (`add`, `changeQuantity`, `remove`). If performing a full replacement, diff by ID and confirm replacement semantics.
 
-### Lỗi 5: Dùng bulk delete mà kỳ vọng cascade JPA
+### Mistake 5: Using Bulk Delete While Expecting JPA Cascades
 
-**Sai:** gọi bulk JPQL query hoặc `deleteAllInBatch` nhưng trông đợi `@PreRemove`, orphan removal hay cascade cho từng object.
+**Wrong:** executing a bulk JPQL query or `deleteAllInBatch` while expecting `@PreRemove`, orphan removal, or per-object cascades to fire.
 
-**Sửa:** chọn đường xóa qua EntityManager đối với aggregate có lifecycle; dùng bulk delete khi đã quản lý tác động của nó lên callbacks, version và persistence context.
+**Fix:** delete via the EntityManager for aggregates with lifecycle behavior; use bulk deletes only when you have explicitly handled their impact on callbacks, versions, and the persistence context.
 
-### Lỗi 6: Tách child khỏi cha rồi “gắn lại” cha khác trong cùng flush
+### Mistake 6: Detaching a Child from One Parent and "Reattaching" It to Another in the Same Flush
 
-**Sai:** coi child orphan như entity độc lập có thể chuyển tự do. Orphan removal có thể đã lập lịch xóa.
+**Wrong:** treating an orphaned child as an independent entity that can be freely moved around. Orphan removal may already have scheduled it for deletion.
 
-**Sửa:** làm rõ có cho phép chuyển quyền sở hữu hay không. Nếu không, tạo dòng mới cho cha mới và xóa dòng cũ theo một lệnh nghiệp vụ; nếu có, cân nhắc mô hình không dùng orphan removal.
+**Fix:** clarify whether ownership transfer is allowed. If not, create a new line on the new parent and remove the old line in a single business command; if allowed, consider a model without orphan removal.
 
-### Lỗi 7: Tin rằng chỉ @Version của cha bảo vệ mọi trường của con
+### Mistake 7: Assuming Root @Version Alone Protects All Child Fields
 
-**Sai:** hai transaction sửa những child khác nhau mà chỉ nhìn version của cha, trong khi provider không tăng version cha cho các sửa đổi đó.
+**Wrong:** two transactions modify different children while relying solely on the parent's version, even though the provider does not increment the parent version for those edits.
 
-**Sửa:** định nghĩa mức xung đột mong muốn: khóa optimistic cưỡng bức trên root cho toàn aggregate, hoặc version/điều kiện ghi riêng cho từng child.
+**Fix:** define the desired conflict granularity: forced optimistic locking on the root for the whole aggregate, or separate versions/write conditions per child.
 
-## 11. Gợi ý kiểm chứng bằng integration test
+## 11. Verification with Integration Tests
 
-Với JPA, các tình huống quan trọng cần chạy trên database thật hoặc môi trường test có mapping và transaction tương đương sản phẩm. Những trường hợp mang tính hành vi gồm:
+For JPA, critical scenarios must run against a real database or a test environment with mappings and transactions matching production. Key behavioral test cases include:
 
-| Kịch bản | Dữ liệu đầu | Kỳ vọng sau commit |
+| Scenario | Initial Data | Expectation After Commit |
 |---|---|---|
-| Tạo đơn có 2 dòng | Đơn chưa tồn tại | 1 đơn, 2 dòng cùng FK tới đơn |
-| Thêm dòng | Đơn DRAFT có 2 dòng | 3 dòng; không sửa dòng cũ |
-| Đổi số lượng | Đơn DRAFT có dòng ID 5 | Dòng 5 được `UPDATE`, không bị delete/insert lại |
-| Bỏ một dòng | Đơn DRAFT có ID 5 và 6 | ID 5 bị xóa; ID 6 còn, FK không đổi |
-| Xóa đơn | Đơn có các dòng riêng | Đơn và toàn bộ dòng thuộc đơn bị xóa; Product/Customer còn |
-| Bỏ dòng thuộc đơn khác | Order 10 không sở hữu line 99 | Từ chối; line 99 và đơn sở hữu không đổi |
-| Đơn đã CONFIRMED | Collection có dữ liệu | Không thêm/sửa/bỏ dòng; transaction không ghi thay đổi |
-| Hai transaction sửa cùng aggregate | Hai transaction độc lập đọc một version | Theo chính sách optimistic lock, không chấp nhận ghi đè lặng lẽ |
+| Create order with 2 lines | Order does not exist | 1 order, 2 lines with FK pointing to the order |
+| Add a line | DRAFT order with 2 lines | 3 lines; existing lines unmodified |
+| Change quantity | DRAFT order with line ID 5 | Line 5 is `UPDATE`d, not deleted and re-inserted |
+| Remove a line | DRAFT order with IDs 5 and 6 | ID 5 deleted; ID 6 remains with unchanged FK |
+| Delete order | Order with owned lines | Order and all its lines deleted; Product/Customer remain |
+| Remove line belonging to another order | Order 10 does not own line 99 | Rejected; line 99 and its owning order unchanged |
+| CONFIRMED order | Collection has data | Cannot add/update/remove lines; transaction writes no changes |
+| Two transactions editing the same aggregate | Two independent transactions read the same version | Per optimistic locking policy, silent overwrite is rejected |
 
-Để quan sát hành vi `orphanRemoval`, cần **flush và clear persistence context** rồi truy vấn lại, thay vì chỉ xem collection trong bộ nhớ:
+To verify `orphanRemoval` behavior, you must **flush and clear the persistence context** and then query again, rather than inspecting only the in-memory collection:
 
 ```java
-// Minh họa trong một transaction kiểm thử.
+// Illustrative check inside a test transaction.
 PurchaseOrder order = entityManager.find(PurchaseOrder.class, orderId);
 Long lineToRemove = order.getLines().get(0).getId();
 
@@ -664,20 +664,20 @@ OrderLine removed = entityManager.find(OrderLine.class, lineToRemove);
 assert removed == null;
 ```
 
-Trong kiểm thử thực tế, dùng assertion của JUnit/AssertJ thay cho Java `assert` nếu runtime có thể tắt assertion. Đừng chỉ kiểm tra rằng dòng biến mất khỏi `getLines()`: điều đó chưa chứng minh database đã xóa nó.
+In real tests, use JUnit/AssertJ assertions rather than Java `assert`, since assertions may be disabled at runtime. Do not check only that the line disappeared from `getLines()`: that alone does not prove the database deleted it.
 
-Đối với test song song, phải tạo hai transaction và persistence context độc lập, phối hợp thứ tự đọc/ghi để mô phỏng race. Gọi hai lần update tuần tự trong cùng một transaction không chứng minh được optimistic locking.
+For concurrency tests, create two independent transactions and persistence contexts, coordinating read/write ordering to simulate a race condition. Running two sequential updates within the same transaction does not prove optimistic locking works.
 
-## 12. Quy trình ra quyết định cho dự án thật
+## 12. Decision Workflow for Real Projects
 
-Khi chuẩn bị thêm cascade hoặc `orphanRemoval` cho một quan hệ, thực hiện theo thứ tự:
+Before adding `cascade` or `orphanRemoval` to a relationship, work through these steps in order:
 
-1. Xác định **aggregate root** và đối tượng con có vòng đời phụ thuộc thật sự.
-2. Phân biệt entity **được sở hữu độc quyền** với entity **được chia sẻ**; đặt cascade remove/orphan removal chỉ trong phạm vi phù hợp.
-3. Chọn ánh xạ `@OneToMany`/`@ManyToOne` và owning side quản lý FK; viết helper đồng bộ cả hai phía.
-4. Khóa thay đổi collection sau các method nghiệp vụ của root; Service tải root và thay đổi trong `@Transactional`.
-5. Xác định API đang thực hiện **thêm**, **sửa**, **bỏ** hay **thay thế toàn bộ**; không suy ra lệnh xóa từ payload thiếu trường.
-6. Chọn chính sách concurrency: version cho từng child hay version toàn aggregate, sau đó bảo vệ đường ghi tương ứng.
-7. Kiểm chứng sau flush/commit rằng chỉ đúng các dòng con cần thay đổi đã bị tác động và dữ liệu dùng chung vẫn nguyên vẹn.
+1. Identify the **aggregate root** and which child objects genuinely have dependent lifecycles.
+2. Distinguish **exclusively owned** entities from **shared** entities; apply cascade remove/orphan removal only within the proper scope.
+3. Choose `@OneToMany`/`@ManyToOne` mappings and the owning side managing the FK; write helper methods to keep both sides synchronized.
+4. Encapsulate collection mutations behind domain methods on the root; have the Service load the root and modify it inside `@Transactional`.
+5. Clarify whether an API endpoint performs **add**, **update**, **remove**, or **full replace**; never infer delete commands from omitted fields in a payload.
+6. Decide on the concurrency policy: per-child versioning or aggregate-wide versioning, and guard the corresponding write paths.
+7. Verify after flush/commit that only the intended child rows were affected and shared data remains intact.
 
-Trong thực hành JPA, **cascade điều khiển sự lan truyền của thao tác persistence; `orphanRemoval` điều khiển việc xóa con bị tách khỏi quan hệ sở hữu**. Cả hai chỉ an toàn khi mô hình quan hệ phản ánh đúng quyền quản lý vòng đời, các thao tác đi qua aggregate root và mỗi thay đổi có phạm vi rõ ràng. Khi đó việc lưu một đơn hàng cùng các dòng hay bỏ riêng một dòng sẽ trở thành hành vi có thể dự đoán, bảo trì và kiểm soát dữ liệu.
+In practical JPA development, **cascade governs propagation of persistence operations; `orphanRemoval` governs deletion of children detached from an ownership relationship**. Both are safe only when the relational mapping reflects true lifecycle ownership, operations go through the aggregate root, and each mutation has a clear scope. Under those conditions, saving an order along with its lines or removing a single line becomes predictable, maintainable, and data-safe behavior.

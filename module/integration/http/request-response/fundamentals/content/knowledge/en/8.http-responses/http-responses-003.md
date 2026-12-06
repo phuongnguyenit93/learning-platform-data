@@ -1,14 +1,14 @@
-# Dòng trạng thái HTTP/1.1 và vai trò giới hạn của cụm mô tả
+# The HTTP/1.1 Status Line and the Limited Role of the Reason Phrase
 
-Trong giao tiếp client–server qua HTTP, một phản hồi không chỉ có body JSON hay HTML. Ở **HTTP/1.1**, server bắt đầu mỗi phản hồi bằng một **dòng trạng thái** (*status line*) để báo phiên bản HTTP dùng trong thông điệp và mã trạng thái của request. Dòng này còn có một phần văn bản gọi là **cụm mô tả** (*reason phrase*), chẳng hạn `OK` hoặc `Not Found`. Cụm mô tả giúp con người đọc log, nhưng **không quyết định ngữ nghĩa của phản hồi**: client phải căn cứ vào **mã trạng thái số**.
+In client–server communication over HTTP, a response is more than just a JSON or HTML body. In **HTTP/1.1**, the server starts each response with a **status line** that reports the HTTP version used in the message and the request's status code. This line also contains a textual part called the **reason phrase**, such as `OK` or `Not Found`. The reason phrase helps humans read logs, but it **does not define the response's semantics**: clients must rely on the **numeric status code**.
 
-Đây là một mảnh ghép quan trọng của hành trình HTTP request–response: URL và method cho biết client muốn làm gì; status code cho biết kết quả theo ngữ nghĩa HTTP; headers hướng dẫn cache, redirect, thương lượng nội dung và cách xử lý content; body mang dữ liệu nếu có. Đọc sai dòng trạng thái có thể khiến ứng dụng nhầm lỗi thành công, bỏ qua redirect hoặc báo lỗi truyền tải không chính xác.
+This is a crucial piece of the HTTP request–response journey: the URL and method tell the server what the client wants to do; the status code reports the outcome in HTTP semantics; headers guide caching, redirects, content negotiation, and content processing; and the body carries data if present. Misreading the status line can cause an application to mistake errors for success, miss redirects, or misclassify transport failures.
 
-Sau bài này, bạn có thể tự phân tích dòng trạng thái HTTP/1.1 ở mức cú pháp, phân biệt status code với reason phrase, đọc trace có nhiều phản hồi tạm thời, và hiểu vì sao HTTP/2/HTTP/3 không dùng dòng trạng thái dạng văn bản này trên đường truyền.
+After this lesson, you will be able to parse the HTTP/1.1 status line at the syntax level, distinguish the status code from the reason phrase, read traces containing multiple interim responses, and understand why HTTP/2 and HTTP/3 do not send this textual status line on the wire.
 
-## 1. Dòng trạng thái nằm ở đâu trong response?
+## 1. Where Does the Status Line Appear in a Response?
 
-Ví dụ một request và response HTTP/1.1:
+Example of an HTTP/1.1 request and response:
 
 ```http
 GET /v1/products/42 HTTP/1.1
@@ -23,49 +23,49 @@ Connection: close
 {"id":42,"name":"Keyboard"}
 ```
 
-Trong đoạn trên:
+In this snippet:
 
-- `GET /v1/products/42 HTTP/1.1` là **request line**, thuộc thông điệp client gửi.
-- `HTTP/1.1 200 OK` là **status line**, mở đầu phản hồi server gửi.
-- `Content-Type` và `Cache-Control` là **response headers**; chúng không nằm trong dòng trạng thái.
-- Dòng trống kết thúc phần header; chuỗi JSON phía sau là **response content/body**.
+- `GET /v1/products/42 HTTP/1.1` is the **request line**, belonging to the message sent by the client.
+- `HTTP/1.1 200 OK` is the **status line**, starting the response sent by the server.
+- `Content-Type` and `Cache-Control` are **response headers**; they are not inside the status line.
+- The blank line terminates the header section; the JSON after it is the **response content/body**.
 
-Trong HTTP/1.1, thông điệp phản hồi có cấu trúc khái quát:
+In HTTP/1.1, a response message has the general structure:
 
 ```text
 HTTP/1.1 200 OK\r\n       ← status line
 Content-Type: application/json\r\n
 Cache-Control: no-store\r\n   ← header fields
 Connection: close\r\n
-\r\n                       ← kết thúc phần header
-{"ok":true}                 ← response body (nếu có)
+\r\n                       ← end of header section
+{"ok":true}                 ← response body (if present)
 ```
 
-Ký hiệu `\r\n` là cặp byte **CRLF** (carriage return + line feed), dấu kết thúc dòng theo cú pháp HTTP/1.1. Trong log hoặc DevTools, công cụ có thể hiển thị xuống dòng thông thường thay vì viết nguyên hai ký tự `\r`, `\n` như ví dụ.
+The notation `\r\n` represents the two-byte **CRLF** (carriage return + line feed) sequence, the line terminator in HTTP/1.1 syntax. In logs or DevTools, tools may display regular line breaks rather than printing literal `\r`, `\n` characters as shown here.
 
-**Đừng nhầm request line với status line.** Request line có thứ tự `METHOD SP request-target SP HTTP-version`, còn status line có thứ tự `HTTP-version SP status-code SP reason-phrase`. Cả hai cùng có thể chứa `HTTP/1.1` nhưng ở vị trí khác nhau.
+**Do not confuse the request line with the status line.** The request line follows `METHOD SP request-target SP HTTP-version`, whereas the status line follows `HTTP-version SP status-code SP reason-phrase`. Both can contain `HTTP/1.1`, but in different positions.
 
-## 2. Cú pháp chính xác của status line trong HTTP/1.1
+## 2. Exact Syntax of the Status Line in HTTP/1.1
 
-Có thể mô tả dòng trạng thái theo ngữ pháp HTTP như sau:
+The status line can be described using HTTP grammar as:
 
 ```abnf
 status-line   = HTTP-version SP status-code SP [ reason-phrase ]
 status-code   = 3DIGIT
 ```
 
-Dấu `CRLF` kết thúc dòng trạng thái sau các thành phần này. Trong đó:
+A `CRLF` terminates the status line after these components. Specifically:
 
-| Thành phần | Ý nghĩa | Ví dụ |
+| Component | Meaning | Example |
 |---|---|---|
-| `HTTP-version` | Phiên bản HTTP của thông điệp phản hồi | `HTTP/1.1` |
-| `SP` thứ nhất | Một dấu cách ASCII (byte `0x20`) phân cách version và code | Dấu cách giữa `HTTP/1.1` và `200` |
-| `status-code` | Chính xác ba chữ số thập phân | `200`, `301`, `404`, `503` |
-| `SP` thứ hai | Dấu cách sau mã trạng thái | Dấu cách sau `404` |
-| `reason-phrase` | Văn bản mô tả tùy chọn phục vụ con người | `OK`, `Not Found`, hoặc để trống |
-| `CRLF` | Kết thúc dòng | Byte `0x0D 0x0A` |
+| `HTTP-version` | HTTP version of the response message | `HTTP/1.1` |
+| First `SP` | Single ASCII space (byte `0x20`) separating version and code | The space between `HTTP/1.1` and `200` |
+| `status-code` | Exactly three decimal digits | `200`, `301`, `404`, `503` |
+| Second `SP` | Space after the status code | The space after `404` |
+| `reason-phrase` | Optional descriptive text for human readers | `OK`, `Not Found`, or empty |
+| `CRLF` | Line terminator | Bytes `0x0D 0x0A` |
 
-Ví dụ nhìn theo từng đoạn:
+Segment-by-segment breakdown:
 
 ```text
 HTTP/1.1 404 Not Found\r\n
@@ -73,74 +73,74 @@ HTTP/1.1 404 Not Found\r\n
 version  code reason phrase
 ```
 
-### 2.1. Cụm mô tả có thể hoàn toàn rỗng
+### 2.1. The Reason Phrase Can Be Completely Empty
 
-Ở HTTP/1.1, **dấu cách sau status code vẫn thuộc cú pháp bắt buộc**, nhưng nội dung của reason phrase là **tùy chọn**:
+In HTTP/1.1, **the space after the status code is still syntactically required**, while the content of the reason phrase is **optional**:
 
 ```text
 HTTP/1.1 204 \r\n
              ^
-             SP vẫn có; reason phrase trống
+             SP is still present; reason phrase is empty
 ```
 
-Trong nhiều công cụ hiển thị, dấu cách cuối dòng không nhìn thấy rõ. Đừng kết luận cú pháp sai chỉ vì log không hiện chữ `No Content`. Ngược lại, chuỗi `HTTP/1.1 204` **không có dấu cách thứ hai** không khớp đúng mẫu status line nghiêm ngặt, dù một số bộ phân tích tương thích có thể xử lý linh hoạt.
+In many display tools, trailing spaces on a line are not obvious. Do not conclude the syntax is invalid just because a log omits the text `No Content`. Conversely, `HTTP/1.1 204` **without the second space** does not strictly match the status-line grammar, even though some lenient parsers tolerate it.
 
-Reason phrase có thể chứa khoảng trắng và ký tự văn bản được giao thức cho phép; vì vậy việc chỉ `split(" ")` rồi giả định reason phrase luôn là “từ thứ ba” sẽ sai với `Not Found`, `Service Unavailable` hay cụm chứa nhiều khoảng trắng. Cũng không nên giả định mã hóa ngôn ngữ của reason phrase là UTF-8.
+The reason phrase may contain spaces and protocol-allowed text characters; therefore, simply calling `split(" ")` and assuming the reason phrase is always "the third word" will break on `Not Found`, `Service Unavailable`, or phrases with multiple spaces. Likewise, do not assume the reason phrase is UTF-8 encoded.
 
-### 2.2. Những điều dòng trạng thái *không* nói lên
+### 2.2. What the Status Line Does *Not* Tell You
 
-Nhìn riêng `HTTP/1.1 200 OK`, bạn **chưa biết**:
+Looking at `HTTP/1.1 200 OK` alone, you **do not yet know**:
 
-- Body là JSON, HTML, file nhị phân hay không có content; phải đọc `Content-Type`, method và quy tắc nội dung của status.
-- Response có thể lưu cache hay không; phải đọc các trường như `Cache-Control`, `ETag`, `Vary` và xét ngữ cảnh request.
-- Server có đang yêu cầu chuyển hướng hay không nếu chưa đọc mã 3xx và `Location`.
-- Kết nối có giữ để tái sử dụng hay không; cần đọc framing, headers liên quan và trạng thái kết nối.
-- Toàn bộ body đã đến đủ hay chưa; status line có thể đã đến trong khi truyền content bị ngắt giữa chừng.
+- Whether the body is JSON, HTML, a binary file, or absent; you must read `Content-Type`, the method, and the status's content rules.
+- Whether the response can be cached; you must read fields like `Cache-Control`, `ETag`, and `Vary`, and evaluate the request context.
+- Whether the server is requesting a redirect unless you inspect 3xx codes and `Location`.
+- Whether the connection stays open for reuse; you need framing, related headers, and connection state.
+- Whether the entire body has arrived; the status line can arrive even if content transmission drops mid-way.
 
-Phiên bản `HTTP/1.1` trong status line là **phiên bản giao thức ở tầng thông điệp này**, không phải phiên bản TLS, không chứng minh dùng HTTPS, và không chứng minh toàn bộ chuỗi CDN → proxy → server đều dùng HTTP/1.1.
+The `HTTP/1.1` version in the status line is the **protocol version at this message hop**, not the TLS version, does not prove HTTPS is in use, and does not prove the entire CDN → proxy → server chain uses HTTP/1.1.
 
-## 3. Mã trạng thái số mới là phần quyết định ngữ nghĩa
+## 3. The Numeric Status Code Defines Semantics
 
-HTTP status code có ba chữ số. **Chữ số đầu** xếp kết quả vào nhóm:
+An HTTP status code has three digits. **The first digit** places the outcome into a class:
 
-| Nhóm | Ý nghĩa | Ví dụ |
+| Class | Meaning | Examples |
 |---|---|---|
-| `1xx` | Thông tin tạm thời, thường xuất hiện trước final response | `100 Continue`, `103 Early Hints` |
-| `2xx` | Thành công theo ý nghĩa của mã cụ thể | `200 OK`, `201 Created`, `204 No Content` |
-| `3xx` | Redirect hoặc kết quả liên quan đến cache/điều kiện | `301 Moved Permanently`, `304 Not Modified`, `307 Temporary Redirect` |
-| `4xx` | Request không thể được đáp ứng do vấn đề phía client hoặc ngữ cảnh request | `400 Bad Request`, `401 Unauthorized`, `404 Not Found` |
-| `5xx` | Server hoặc một tầng trung gian không thể hoàn thành request | `500 Internal Server Error`, `502 Bad Gateway`, `503 Service Unavailable` |
+| `1xx` | Interim information, typically preceding a final response | `100 Continue`, `103 Early Hints` |
+| `2xx` | Success according to the specific code's meaning | `200 OK`, `201 Created`, `204 No Content` |
+| `3xx` | Redirection or cache/conditional outcome | `301 Moved Permanently`, `304 Not Modified`, `307 Temporary Redirect` |
+| `4xx` | Request cannot be fulfilled due to a client-side issue or request context | `400 Bad Request`, `401 Unauthorized`, `404 Not Found` |
+| `5xx` | Server or intermediary failed to fulfill the request | `500 Internal Server Error`, `502 Bad Gateway`, `503 Service Unavailable` |
 
-Trong phạm vi các mã trạng thái được HTTP định nghĩa, ý nghĩa của `404` không thay đổi chỉ vì server đặt reason phrase là `OK`. Tương tự, `200` vẫn có nghĩa thành công theo ngữ nghĩa HTTP dù reason phrase bị đặt thành `Not Found`.
+Within HTTP-defined status codes, the meaning of `404` does not change merely because a server puts `OK` as the reason phrase. Likewise, `200` still means HTTP success even if the reason phrase is set to `Not Found`.
 
-Ví dụ cố ý đặt reason phrase “không khớp” để kiểm tra cách đọc:
+Examples intentionally using "mismatched" reason phrases to test interpretation:
 
-| Status line nhận được | Kết luận dựa trên code | Không nên kết luận |
+| Received status line | Conclusion based on code | Do NOT conclude |
 |---|---|---|
-| `HTTP/1.1 200 OK` | `200` — thành công | “Chắc chắn body là JSON hợp lệ” |
-| `HTTP/1.1 200 Not Found` | Vẫn là `200` | “Request nhận `404`” |
-| `HTTP/1.1 404 Everything Fine` | `404` — tài nguyên đích không tìm thấy/theo chính sách | “Request thành công vì có chữ Fine” |
-| `HTTP/1.1 503 Back Soon` | `503` — dịch vụ hiện không sẵn sàng | “Retry ngay và vô hạn vì phrase bảo Soon” |
-| `HTTP/1.1 204 ` | `204` — thành công, không có response content | “Response sai vì thiếu chữ No Content” |
+| `HTTP/1.1 200 OK` | `200` — success | "The body is definitely valid JSON" |
+| `HTTP/1.1 200 Not Found` | Still `200` | "The request received `404`" |
+| `HTTP/1.1 404 Everything Fine` | `404` — target resource not found/per policy | "The request succeeded because it says Fine" |
+| `HTTP/1.1 503 Back Soon` | `503` — service currently unavailable | "Retry immediately and infinitely because the phrase says Soon" |
+| `HTTP/1.1 204 ` | `204` — success, no response content | "Invalid response because No Content text is missing" |
 
-Các reason phrase bất thường ở bảng trên chỉ dùng **minh họa nguyên tắc**; thực tế nên dùng cụm quen thuộc hoặc để trống để log dễ đọc. Ngay cả khi cụm mô tả có vẻ đúng, **hành động của client vẫn phải dựa vào status code và những thông tin cần thiết khác**.
+The unusual reason phrases in the table only **illustrate the principle**; in practice, use familiar phrases or leave them empty so logs stay readable. Even when the descriptive phrase looks accurate, **client behavior must still rely on the status code and other required information**.
 
-### 3.1. Không gộp mọi 2xx, 3xx hoặc 4xx vào một hành vi
+### 3.1. Do Not Collapse All 2xx, 3xx, or 4xx Codes Into One Behavior
 
-Chữ số đầu giúp phân nhóm, còn **toàn bộ ba chữ số** quyết định ngữ nghĩa cụ thể:
+The first digit classifies the group, while **all three digits** define the exact semantics:
 
-- `200` có thể có representation, còn `204` không có response content.
-- `201` báo tạo tài nguyên; `202` chỉ báo request đã được chấp nhận để xử lý, **chưa bảo đảm công việc đã hoàn tất**.
-- `301`/`302` và `307`/`308` có khác biệt về xử lý method khi redirect.
-- `304` là tín hiệu dùng lại representation đã cache, không phải yêu cầu đi tới một URL mới.
-- `401` liên quan đến xác thực; `403` thể hiện việc từ chối đáp ứng.
-- `502`/`504` thường liên quan proxy hoặc gateway, trong khi lỗi kết nối trước khi nhận được status line **không phải** một mã HTTP do client tự gán.
+- `200` may have a representation, whereas `204` has no response content.
+- `201` reports resource creation; `202` only reports that the request was accepted for processing, **not guaranteeing the job has finished**.
+- `301`/`302` and `307`/`308` differ in method preservation during redirects.
+- `304` signals reusing a cached representation, not navigating to a new URL.
+- `401` relates to authentication; `403` expresses refusal to fulfill.
+- `502`/`504` typically involve proxies or gateways, whereas a connection error before receiving a status line is **not** an HTTP code synthesized by the client.
 
-Reason phrase không cung cấp ngoại lệ nào cho các quy tắc này.
+Reason phrases provide no exceptions to any of these rules.
 
-## 4. Vai trò giới hạn của reason phrase
+## 4. The Limited Role of the Reason Phrase
 
-Trong HTTP/1.1, reason phrase là phần văn bản ngắn sau status code. Các server thường dùng cụm tiếng Anh quen thuộc, ví dụ:
+In HTTP/1.1, the reason phrase is the short text following the status code. Servers typically use familiar English phrases, for example:
 
 ```text
 HTTP/1.1 200 OK
@@ -150,37 +150,37 @@ HTTP/1.1 404 Not Found
 HTTP/1.1 500 Internal Server Error
 ```
 
-Tuy nhiên, reason phrase chỉ nhằm **giúp con người nhận biết ngắn gọn trạng thái**. Nó không phải định danh ổn định để hệ thống xử lý nghiệp vụ. Giao thức không yêu cầu client diễn giải reason phrase để xác định kết quả.
+However, the reason phrase only serves to **give humans a brief visual cue of the status**. It is not a stable identifier for business processing. The protocol does not require clients to interpret the reason phrase to determine the outcome.
 
-### 4.1. Vì sao không nên dựa vào reason phrase?
+### 4.1. Why You Should Not Rely on the Reason Phrase
 
-**Reason phrase không bắt buộc có nội dung.** Dòng `HTTP/1.1 200 ` với phrase rỗng vẫn có thể hợp lệ. Ứng dụng phụ thuộc vào `OK` sẽ bỏ sót phản hồi thành công này.
+**The reason phrase is not required to contain text.** A line like `HTTP/1.1 200 ` with an empty phrase can still be valid. An application depending on `OK` will miss this successful response.
 
-**Reason phrase không có giá trị chuẩn hóa bắt buộc.** Hai server, proxy hoặc thư viện có thể hiển thị `200 OK`, `200 Success` hoặc `200 `. Một server còn có thể dùng phrase gây hiểu nhầm; status code vẫn giữ nguyên.
+**The reason phrase has no mandatory standardized text.** Two servers, proxies, or libraries might show `200 OK`, `200 Success`, or `200 `. A server can even emit a misleading phrase; the status code remains unchanged.
 
-**Reason phrase có thể thay đổi khi qua trung gian.** Proxy hoặc cổng kết nối có thể tạo response của chính nó, chuyển đổi cú pháp hay ghi lại phần mô tả. Muốn biết kết quả HTTP ở client, cần mã được nhận tại client, không suy đoán từ câu chữ ghi ở một tầng khác.
+**The reason phrase can change across intermediaries.** A proxy or gateway may generate its own response, translate message syntax, or rewrite the descriptive text. To know the HTTP result at the client, inspect the code received at the client rather than guessing from wording logged at another tier.
 
-**Reason phrase không phải thông điệp lỗi chi tiết.** Không dùng câu `Not Found` để giải thích “thiếu tham số nào”, “quyền nào bị từ chối”, hay “nên retry sau bao lâu”. Hãy dùng headers thích hợp và, khi có, body lỗi có cấu trúc.
+**The reason phrase is not a detailed error message.** Do not use `Not Found` to explain "which parameter is missing," "which permission was denied," or "how long to wait before retrying." Use appropriate headers and, when available, a structured error body.
 
-**Reason phrase có thể không tồn tại trong giao thức đang dùng.** HTTP/2 và HTTP/3 chuyển status bằng `:status` và không truyền reason phrase. Nếu logic cần tìm chữ `OK`, nó không có cơ sở khi đổi phiên bản.
+**The reason phrase may not exist in the protocol in use.** HTTP/2 and HTTP/3 convey the status using `:status` and do not transmit a reason phrase. Logic looking for the string `OK` breaks when the protocol version changes.
 
-### 4.2. Ví dụ cách kiểm tra sai và đúng
+### 4.2. Wrong vs. Right Check Examples
 
-Giả sử một chương trình nhận response có mã `404` nhưng reason phrase `All Good`.
+Suppose a program receives a response with code `404` and reason phrase `All Good`.
 
-**Sai:**
+**Wrong:**
 
 ```java
-// Pseudocode minh họa cách xử lý sai:
+// Pseudocode illustrating incorrect handling:
 if (reasonPhrase.equals("All Good") || reasonPhrase.equals("OK")) {
     showSuccess();
 }
 ```
 
-**Đúng về nguyên tắc:**
+**Correct in principle:**
 
 ```java
-// statusCode là số lấy từ HTTP client:
+// statusCode is the integer returned by the HTTP client:
 if (statusCode >= 200 && statusCode < 300) {
     handleSuccessfulHttpResponse();
 } else if (statusCode == 404) {
@@ -190,11 +190,11 @@ if (statusCode >= 200 && statusCode < 300) {
 }
 ```
 
-Đoạn thứ hai mới chỉ minh họa cách **ra quyết định bằng status code**. Khi triển khai thực tế, vẫn cần xét riêng `204`, `304`, `HEAD`, redirect, `Content-Type` và trường hợp body bị lỗi trong lúc truyền. Nên dùng loại dữ liệu status code do thư viện cung cấp thay vì tự cắt chuỗi phản hồi từ socket.
+The second snippet only illustrates **branching on the status code**. In real implementations, you must also handle `204`, `304`, `HEAD`, redirects, `Content-Type`, and mid-transfer body errors explicitly. Use the status code type provided by your HTTP library rather than splitting raw response strings off a socket yourself.
 
-## 5. Phân biệt reason phrase với headers và body
+## 5. Distinguishing the Reason Phrase from Headers and Body
 
-Cả ba đều có thể chứa từ ngữ dễ hiểu, nhưng vai trò khác nhau:
+All three can contain readable words, yet their roles differ:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -207,21 +207,21 @@ Connection: close
   "type": "about:blank",
   "title": "Too Many Requests",
   "status": 429,
-  "detail": "Đã vượt giới hạn yêu cầu."
+  "detail": "Request limit exceeded."
 }
 ```
 
-| Vị trí | Dữ liệu | Vai trò |
+| Location | Data | Role |
 |---|---|---|
-| Status line | `429` | Mã trạng thái HTTP: client đang bị giới hạn tần suất request |
-| Status line | `Too Many Requests` | Reason phrase để người đọc hiểu nhanh; không quyết định xử lý |
-| Header | `Retry-After: 120` | Gợi ý chờ **120 giây** trước khi thử lại |
-| Header | `Content-Type: application/problem+json` | Kiểu dữ liệu representation của response |
-| Body | `detail` | Giải thích cụ thể cho ứng dụng/người dùng |
+| Status line | `429` | HTTP status code: the client is being rate-limited |
+| Status line | `Too Many Requests` | Reason phrase for quick human reading; does not drive logic |
+| Header | `Retry-After: 120` | Suggests waiting **120 seconds** before retrying |
+| Header | `Content-Type: application/problem+json` | Media type of the response representation |
+| Body | `detail` | Specific explanation for the application/user |
 
-Nếu chỉ muốn biết response thuộc tình huống rate limit, hãy kiểm tra mã `429`. Nếu muốn biết khoảng trì hoãn được gợi ý, đọc `Retry-After`. Nếu muốn thông báo rõ hơn, parse body theo `Content-Type` và schema đã thống nhất. **Không cố đưa toàn bộ thông tin nghiệp vụ vào reason phrase.**
+If you only need to know whether the response is a rate-limit situation, check code `429`. To know the suggested delay, read `Retry-After`. For a richer message, parse the body according to `Content-Type` and the agreed schema. **Do not try to pack business details into the reason phrase.**
 
-Trường hợp không có body cũng thường gặp:
+Responses without a body are also common:
 
 ```http
 HTTP/1.1 204 No Content
@@ -229,15 +229,15 @@ Cache-Control: no-store
 
 ```
 
-`204` là thành công và không có response content, không phải “server quên gửi JSON”. Nếu status line chỉ ghi `HTTP/1.1 204 `, kết luận này vẫn giữ nguyên.
+`204` means success with no response content, not "the server forgot to send JSON." Even if the status line reads `HTTP/1.1 204 `, this conclusion holds.
 
-## 6. Một request có thể có nhiều status line
+## 6. A Single Request Can Have Multiple Status Lines
 
-Khi đọc log, thấy nhiều dòng mở đầu bằng `HTTP/1.1` **không nhất thiết** là protocol error. Một server có thể gửi các **informational responses** trước phản hồi cuối cùng.
+When reading logs, seeing multiple lines beginning with `HTTP/1.1` is **not necessarily** a protocol error. A server can emit **informational responses** before the final response.
 
-### 6.1. Ví dụ `100 Continue` rồi `201 Created`
+### 6.1. Example: `100 Continue` Followed by `201 Created`
 
-Client chuẩn bị upload nội dung lớn và dùng `Expect: 100-continue`:
+The client prepares to upload large content and sends `Expect: 100-continue`:
 
 ```http
 POST /files HTTP/1.1
@@ -248,14 +248,14 @@ Expect: 100-continue
 
 ```
 
-Server có thể trả sớm:
+The server can reply early:
 
 ```http
 HTTP/1.1 100 Continue
 
 ```
 
-Sau khi client gửi request body và server xử lý, phản hồi cuối cùng là:
+After the client sends the request body and the server processes it, the final response is:
 
 ```http
 HTTP/1.1 201 Created
@@ -264,9 +264,9 @@ Content-Length: 0
 
 ```
 
-Ở đây `100 Continue` và `201 Created` là **hai status lines của cùng một request** trong hai giai đoạn khác nhau. `100` không có response body và chưa kết luận upload thành công; `201` mới báo tài nguyên đã được tạo.
+Here, `100 Continue` and `201 Created` are **two status lines for the same request** at different stages. `100` has no response body and does not mean the upload succeeded; `201` reports that the resource was created.
 
-### 6.2. Ví dụ `103 Early Hints` rồi `200 OK`
+### 6.2. Example: `103 Early Hints` Followed by `200 OK`
 
 ```http
 HTTP/1.1 103 Early Hints
@@ -276,16 +276,16 @@ HTTP/1.1 200 OK
 Content-Type: text/html; charset=utf-8
 Connection: close
 
-<!doctype html><html><body>Trang đã tải</body></html>
+<!doctype html><html><body>Page loaded</body></html>
 ```
 
-`103` chứa gợi ý giúp client chuẩn bị tài nguyên sớm; `200` mới quyết định kết quả cuối. Các dòng status đều có reason phrase riêng, nhưng client vẫn phải đọc các mã số. Status code `1xx` thông thường không có body.
+`103` carries hints helping the client prepare subresources early; `200` determines the final outcome. Each status line has its own reason phrase, yet the client must still evaluate the numeric codes. Ordinary `1xx` status codes carry no body.
 
-**Ngoại lệ quan trọng:** `101 Switching Protocols` đánh dấu việc server đồng ý chuyển giao thức (chẳng hạn upgrade HTTP/1.1 sang WebSocket). Sau handshake hợp lệ, kết nối chuyển sang giao thức khác thay vì chờ một final HTTP response thông thường.
+**Important exception:** `101 Switching Protocols` marks the server's agreement to switch protocols (for example, upgrading HTTP/1.1 to WebSocket). After a valid handshake, the connection transitions to the other protocol instead of awaiting a conventional final HTTP response.
 
-### 6.3. Redirect tạo request mới
+### 6.3. Redirects Create New Requests
 
-Khác với informational response, `302 Found` là **phản hồi cuối cùng của request hiện tại**:
+Unlike informational responses, `302 Found` is the **final response of the current request**:
 
 ```text
 Request #1: GET /old
@@ -296,67 +296,67 @@ Request #2: GET /new
 Response #2: HTTP/1.1 200 OK
 ```
 
-Nếu HTTP client tự theo redirect, log có thể hiện hai status lines này liền nhau. Chúng thuộc **hai request**, không phải một cặp `1xx` và final của cùng request. Với các redirect khác nhau, việc giữ hay đổi method phụ thuộc mã 3xx cụ thể và hành vi client; không suy luận từ reason phrase `Found` hay `Moved Permanently`.
+If the HTTP client follows redirects automatically, logs may show these two status lines back-to-back. They belong to **two separate requests**, not a `1xx` + final pair for the same request. Across different redirect codes, whether the method is preserved or changed depends on the specific 3xx code and client behavior—never infer it from words like `Found` or `Moved Permanently`.
 
-## 7. HTTP/2 và HTTP/3 không gửi reason phrase trên wire
+## 7. HTTP/2 and HTTP/3 Do Not Send Reason Phrases on the Wire
 
-Status line là đặc trưng của cú pháp thông điệp HTTP/1.x. Trong HTTP/2 và HTTP/3, các thông điệp được mã hóa bằng frame và header fields; status được mang trong **pseudo-header `:status`**, không có `HTTP/1.1 200 OK` dạng dòng văn bản.
+The status line is specific to HTTP/1.x message syntax. In HTTP/2 and HTTP/3, messages are encoded using frames and header fields; the status is carried in the **`:status` pseudo-header**, with no textual `HTTP/1.1 200 OK` line on the wire.
 
-| Khía cạnh | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Aspect | HTTP/1.1 | HTTP/2 | HTTP/3 |
 |---|---|---|---|
-| Truyền status | Status line: `HTTP/1.1 200 OK` | `:status: 200` trong HEADERS | `:status: 200` trong HEADERS |
-| Reason phrase | Có vị trí tùy chọn sau status code | **Không có** | **Không có** |
-| Cách kết thúc phần header | Dòng trống sau các header lines | Framing của giao thức | Framing trên QUIC stream |
-| Nơi tìm response content | Phần sau header theo quy tắc message framing HTTP/1.1 | DATA frames trên stream | DATA frames trên stream |
+| Carrying status | Status line: `HTTP/1.1 200 OK` | `:status: 200` in HEADERS | `:status: 200` in HEADERS |
+| Reason phrase | Optional slot after status code | **None** | **None** |
+| Ending header block | Blank line after header lines | Protocol framing | Framing on QUIC stream |
+| Where to find response content | After headers per HTTP/1.1 message framing rules | DATA frames on stream | DATA frames on stream |
 
-Ví dụ minh họa **dạng logic**, không phải byte trên đường truyền:
+**Logical** illustration (not actual wire bytes):
 
 ```text
 HTTP/1.1:
 HTTP/1.1 404 Not Found
 Content-Type: application/json
 
-HTTP/2 hoặc HTTP/3:
+HTTP/2 or HTTP/3:
 :status: 404
 content-type: application/json
 ```
 
-Nếu DevTools hoặc thư viện hiển thị `HTTP/2 200`, đó có thể là **dòng tóm tắt do công cụ tạo** cho người đọc, chứ không phải status line theo cú pháp HTTP/1.1 thực sự đi trên mạng. Thiết kế client dùng `statusCode()` sẽ phù hợp hơn qua nhiều phiên bản; thiết kế dựa vào `OK` hoặc `Not Found` trong reason phrase sẽ không tương thích.
+If DevTools or a library displays `HTTP/2 200`, that may be a **summary line generated by the tool** for human readers, not an HTTP/1.1-style status line actually sent on the network. Client designs built around `statusCode()` work cleanly across versions; designs relying on `OK` or `Not Found` in a reason phrase are incompatible.
 
-Khi debug qua reverse proxy hoặc CDN, client có thể dùng HTTP/2 còn upstream về origin dùng HTTP/1.1. Vì vậy muốn xác định cú pháp status line thực tế, cần xem **đúng chặng giao thức** đang quan sát.
+When debugging through a reverse proxy or CDN, the client may speak HTTP/2 while the upstream leg to the origin speaks HTTP/1.1. Therefore, to determine the actual status-line syntax, inspect **the exact protocol hop** you are observing.
 
-## 8. Đọc status line bằng công cụ
+## 8. Reading the Status Line with Tools
 
-### 8.1. Quan sát với curl
+### 8.1. Observing with curl
 
-Có thể dùng một URL công khai hoặc endpoint thử nghiệm do bạn kiểm soát:
+You can use a public URL or a test endpoint you control:
 
 ```bash
-# Yêu cầu HTTP/1.1 (qua TLS nếu dùng https) và in response headers + body.
+# Request HTTP/1.1 (over TLS if using https) and print response headers + body.
 curl --http1.1 -i https://example.org/
 
-# Chỉ yêu cầu HEAD và hiển thị response headers.
+# Request HEAD only and display response headers.
 curl --http1.1 -I https://example.org/
 
-# Quan sát chi tiết request, response và tình trạng kết nối.
+# Observe request, response, and connection details.
 curl --http1.1 -v https://example.org/
 
-# Giữ nguyên redirect 3xx để quan sát phản hồi của request hiện tại.
+# Keep 3xx redirects unfollowed to inspect the current request's response.
 curl --http1.1 -i https://example.org/some-path
 
-# Chỉ khi muốn đi tiếp các redirect mới bật -L.
+# Enable -L only when you want to follow redirects.
 curl --http1.1 -v -L https://example.org/some-path
 ```
 
-Với `-i`, curl thường in status line của HTTP/1.1 rồi các headers và body. Với `-I`, curl **gửi method HEAD**, nên response có thể khác một request GET. Với `-v`, các dòng bắt đầu bằng `<` trong trace phản ánh dữ liệu response nhìn từ curl; các dòng `>` là request. `--http1.1` giúp tránh nhầm biểu diễn HTTP/2 hoặc HTTP/3 nhưng không bảo đảm mọi proxy trung gian đều dùng HTTP/1.1.
+With `-i`, curl typically prints the HTTP/1.1 status line followed by headers and body. With `-I`, curl **sends the HEAD method**, so the response may differ from a GET request. With `-v`, lines starting with `<` reflect response data seen by curl; lines starting with `>` are the request. `--http1.1` avoids confusion with HTTP/2 or HTTP/3 representations, though it does not guarantee every intermediary proxy uses HTTP/1.1.
 
-Nếu dùng proxy HTTPS, trace đôi khi có status của **CONNECT** thiết lập tunnel (chẳng hạn `HTTP/1.1 200 Connection established`) trước response của endpoint thực tế. Đây là **trao đổi HTTP riêng với proxy**, không được coi là kết quả ứng dụng của `GET` phía sau. Tương tự, `-L` có thể làm xuất hiện status của nhiều redirect hop.
+When using an HTTPS proxy, traces sometimes include a **CONNECT** tunnel-setup status (such as `HTTP/1.1 200 Connection established`) before the target endpoint's response. That is a **separate HTTP exchange with the proxy** and must not be mistaken for the application result of the subsequent `GET`. Likewise, `-L` can produce status lines from multiple redirect hops.
 
-Không nên sao chép nguyên log verbose có `Authorization`, `Cookie` hoặc token lên nơi công khai.
+Do not paste raw verbose logs containing `Authorization`, `Cookie`, or tokens into public channels.
 
-### 8.2. Đọc mã và phiên bản bằng Java 11+
+### 8.2. Reading Code and Version in Java 11+
 
-Java `HttpClient` cho phép đọc **status code dạng số** và **phiên bản HTTP**, mà không yêu cầu tách status line hay reason phrase:
+Java's `HttpClient` lets you read the **numeric status code** and **HTTP version** without needing to split a status line or reason phrase:
 
 ```java
 import java.net.URI;
@@ -384,46 +384,46 @@ public class InspectResponseStatus {
         System.out.println("HTTP status code: " + code);
 
         if (code >= 200 && code < 300) {
-            System.out.println("Nhóm thành công.");
+            System.out.println("Success class.");
         } else if (code >= 300 && code < 400) {
-            System.out.println("Nhóm 3xx; kiểm tra Location hoặc cache.");
+            System.out.println("3xx class; check Location or cache.");
         } else if (code >= 400) {
-            System.out.println("Nhóm lỗi HTTP.");
+            System.out.println("HTTP error class.");
         }
 
         System.out.println("Location: " + response.headers()
-                .firstValue("Location").orElse("(không có)"));
+                .firstValue("Location").orElse("(none)"));
     }
 }
 ```
 
-`response.version()` cho biết phiên bản của response do client thực sự sử dụng; cấu hình `HTTP_1_1` ở request biểu thị lựa chọn mong muốn, còn kết quả cuối cần được xác nhận từ thư viện. `response.statusCode()` mới là căn cứ để xử lý. API `java.net.http.HttpResponse` **không cung cấp reason phrase làm thông tin bắt buộc để ứng dụng suy luận kết quả**.
+`response.version()` reports the HTTP version actually used for the response; setting `HTTP_1_1` on the builder expresses a preference, while the final version is confirmed by the library. `response.statusCode()` is the basis for logic. The `java.net.http.HttpResponse` API **does not expose the reason phrase as required data for application outcome inference**.
 
-Trong ví dụ này, body được bỏ qua có chủ ý; nếu muốn đọc JSON, file hoặc một stream lớn, cần chọn `BodyHandler` phù hợp, xem `Content-Type` và xử lý lỗi truyền tải. Endpoint này chỉ phục vụ minh họa quan sát status; không bảo đảm sẽ có redirect hoặc mã lỗi cụ thể.
+In this example, the body is intentionally discarded; if you need to read JSON, files, or large streams, choose an appropriate `BodyHandler`, verify `Content-Type`, and handle transport errors. This endpoint is only for demonstrating status inspection; there is no guarantee of observing a specific redirect or error code.
 
-## 9. Phân tích lỗi cú pháp và lỗi truyền tải
+## 9. Analyzing Syntax Errors and Transport Errors
 
-Nếu xây một parser HTTP/1.1 hoặc đọc bản ghi wire, cần phân biệt **status line sai cú pháp**, **status code báo lỗi** và **lỗi kết nối khi chưa nhận được response**.
+If you build an HTTP/1.1 parser or read raw wire captures, distinguish **malformed status lines**, **error status codes**, and **connection errors before receiving a response**.
 
-| Dòng/vấn đề quan sát được | Cách hiểu |
+| Observed line/issue | Interpretation |
 |---|---|
-| `HTTP/1.1 404 Not Found` | Cú pháp status line hợp lệ; mã HTTP là `404` |
-| `HTTP/1.1 404 All good` | Reason phrase khác thường, nhưng mã vẫn là `404` |
-| `HTTP/1.1 200 ` | Reason phrase rỗng; phù hợp mẫu status line |
-| `HTTP/1.1 20 OK` | Không phù hợp yêu cầu **ba chữ số** của status code |
-| `HTTP/1.1 OK` | Thiếu status code ba chữ số và dấu phân cách đúng |
-| Kết nối bị ngắt trước status line | Không có HTTP status code đáng tin cậy để phân loại |
-| Nhận `HTTP/1.1 200 OK` rồi thiếu một phần body | Đã nhận status code, nhưng **response content chưa hoàn chỉnh** |
+| `HTTP/1.1 404 Not Found` | Valid status-line syntax; HTTP code is `404` |
+| `HTTP/1.1 404 All good` | Unusual reason phrase, but code is still `404` |
+| `HTTP/1.1 200 ` | Empty reason phrase; matches status-line grammar |
+| `HTTP/1.1 20 OK` | Fails the **three-digit** status-code requirement |
+| `HTTP/1.1 OK` | Missing three-digit status code and proper delimiter |
+| Connection dropped before status line | No reliable HTTP status code exists to classify |
+| Received `HTTP/1.1 200 OK`, then part of body missing | Status code received, but **response content is incomplete** |
 
-Khi tự đọc byte từ socket HTTP/1.1, parser phải xác định chính xác ranh giới `CRLF`, giới hạn kích thước dòng/header và quy tắc framing của response. Không nên nhận dữ liệu tùy ý rồi dùng `split(" ")` như một parser HTTP hoàn chỉnh: reason phrase có thể nhiều từ, có thể rỗng, hoặc chứa ký tự không phải một dấu cách thông thường. Cũng không sử dụng reason phrase hay header chưa được kiểm soát để dựng phản hồi, vì ký tự xuống dòng trong dữ liệu không tin cậy có thể phá cấu trúc thông điệp.
+When reading raw bytes off an HTTP/1.1 socket, the parser must accurately locate `CRLF` boundaries, enforce line/header size limits, and follow response framing rules. Never accept arbitrary input and use `split(" ")` as a complete HTTP parser: reason phrases can span multiple words, be empty, or contain non-space characters. Also never interpolate untrusted reason phrases or headers when constructing responses, as newline characters in untrusted data can corrupt message structure.
 
-**Status-line có lỗi cú pháp không đồng nghĩa server đã trả `500`.** Nếu parser không thể đọc phản hồi, ứng dụng có thể nhận exception/protocol error; chỉ báo HTTP status khi thực sự nhận và giải mã được status. Ngược lại, nhận được mã `503` là một **HTTP response thực sự** từ server hay tầng trung gian, không phải timeout tự động sinh ra ở client.
+**A syntactically invalid status line does not mean the server returned `500`.** If the parser cannot read the response, the application should receive an exception/protocol error; only report an HTTP status when one was actually received and decoded. Conversely, receiving `503` is a **real HTTP response** from the server or an intermediary, not a client-synthesized timeout.
 
-## 10. Bài tập tự kiểm tra
+## 10. Self-Check Exercises
 
-Đọc từng tình huống và xác định phần nào thực sự quyết định xử lý:
+Read each scenario and identify what actually governs processing:
 
-**Tình huống A**
+**Scenario A**
 
 ```http
 HTTP/1.1 200 Service Unavailable
@@ -433,7 +433,7 @@ Connection: close
 {"ok":true}
 ```
 
-**Tình huống B**
+**Scenario B**
 
 ```http
 HTTP/1.1 404 OK
@@ -443,7 +443,7 @@ Connection: close
 Resource not found
 ```
 
-**Tình huống C**
+**Scenario C**
 
 ```http
 HTTP/1.1 103 Early Hints
@@ -454,7 +454,7 @@ Content-Length: 0
 
 ```
 
-**Tình huống D**
+**Scenario D**
 
 ```http
 HTTP/1.1 302 Found
@@ -463,30 +463,30 @@ Content-Length: 0
 
 ```
 
-**Tình huống E**
+**Scenario E**
 
 ```text
 :status: 204
 cache-control: no-store
 ```
 
-**Đáp án và giải thích:**
+**Answers and explanations:**
 
-1. **A:** `200` là status code; dù phrase ghi `Service Unavailable`, client nhận một phản hồi thuộc nhóm `2xx`. Nếu payload thật mang lỗi nghiệp vụ, đó là vấn đề contract của API, không thể sửa bằng cách đọc reason phrase.
-2. **B:** `404` là mã HTTP báo không tìm thấy; `OK` chỉ là phrase và không làm mã thành `200`.
-3. **C:** `103` là phản hồi tạm thời không có body; `500` là final response quyết định kết quả request.
-4. **D:** `302` là phản hồi cuối cùng của request hiện tại. `Location` cho biết URI mà client có thể chuyển tới bằng request mới; chữ `Found` không định nghĩa quy tắc redirect.
-5. **E:** Đây là kiểu thể hiện logic của header `:status` trong HTTP/2/HTTP/3, không phải HTTP/1.1 status line và không có reason phrase. `204` báo thành công và không có response content.
+1. **A:** `200` is the status code; despite the phrase `Service Unavailable`, the client received a `2xx` response. If the payload actually carried a business error, that would be an API contract issue, not something fixed by reading the reason phrase.
+2. **B:** `404` is the HTTP code indicating not found; `OK` is merely the phrase and does not turn the status into `200`.
+3. **C:** `103` is an informational response with no body; `500` is the final response determining the request's outcome.
+4. **D:** `302` is the final response of the current request. `Location` indicates the URI the client may navigate to with a new request; the word `Found` does not define redirect rules.
+5. **E:** This is the logical representation of the `:status` header in HTTP/2/HTTP/3, not an HTTP/1.1 status line, and has no reason phrase. `204` reports success with no response content.
 
-## 11. Checklist khi đọc status line HTTP/1.1
+## 11. Checklist When Reading an HTTP/1.1 Status Line
 
-1. **Tìm đúng message:** đang đọc response của request nào, trên hop nào, có proxy hoặc redirect không?
-2. **Tách đúng các trường:** HTTP-version, dấu cách, ba chữ số status code, dấu cách, reason phrase tùy chọn và CRLF.
-3. **Dùng mã số để quyết định:** xét toàn bộ ba chữ số, không so sánh chữ `OK`, `Found` hay `Error`.
-4. **Kiểm tra có phản hồi trung gian không:** `100`/`103` có thể đi trước final; `101` có luồng upgrade đặc biệt.
-5. **Đọc headers liên quan:** `Location` cho redirect, `Retry-After` cho trì hoãn, `Content-Type` cho body, `Cache-Control`/`ETag` cho cache.
-6. **Xác định body có được phép tồn tại không:** ví dụ `204`, `304` và response cho `HEAD` không có response content theo quy tắc giao thức.
-7. **Kiểm tra truyền tải đã hoàn tất chưa:** nhận status line không đồng nghĩa nhận đủ body; lỗi DNS/TLS/timeout trước response không có status code.
-8. **Xác nhận phiên bản:** HTTP/2/HTTP/3 dùng `:status`, không có reason phrase trên wire.
+1. **Locate the right message:** which request's response are you reading, on which hop, and are there proxies or redirects?
+2. **Parse fields properly:** HTTP-version, space, three-digit status code, space, optional reason phrase, and CRLF.
+3. **Decide using the numeric code:** inspect all three digits; never compare words like `OK`, `Found`, or `Error`.
+4. **Check for interim responses:** `100`/`103` can precede the final response; `101` follows a special upgrade flow.
+5. **Read relevant headers:** `Location` for redirects, `Retry-After` for backoff, `Content-Type` for body, `Cache-Control`/`ETag` for caching.
+6. **Verify whether a body is permitted:** for example, `204`, `304`, and `HEAD` responses have no response content per protocol rules.
+7. **Verify transfer completion:** receiving the status line does not mean the full body arrived; DNS/TLS/timeouts before a response carry no status code.
+8. **Check the protocol version:** HTTP/2/HTTP/3 use `:status` and carry no reason phrase on the wire.
 
-**Ghi nhớ:** trong HTTP/1.1, status line có cấu trúc **phiên bản + mã số + cụm mô tả tùy chọn**, ngăn cách bằng dấu cách và kết thúc bằng CRLF. Mã số thể hiện kết quả theo ngữ nghĩa HTTP; reason phrase chỉ hỗ trợ người đọc và có thể bị thay đổi hoặc bỏ trống. Client xử lý đúng phải dựa vào **status code, headers, body và ngữ cảnh request/kết nối**, chứ không dựa vào câu chữ phía sau mã trạng thái.
+**Remember:** in HTTP/1.1, the status line has the structure **version + numeric code + optional descriptive phrase**, separated by spaces and terminated by CRLF. The numeric code expresses the outcome in HTTP semantics; the reason phrase only assists human readers and may be altered or omitted. A well-behaved client must rely on **status code, headers, body, and request/connection context**—never on the wording trailing the status code.

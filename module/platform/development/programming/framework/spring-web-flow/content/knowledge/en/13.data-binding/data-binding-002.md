@@ -1,10 +1,10 @@
-# Khai báo input theo tên, kiểu và tính bắt buộc
+# Declaring inputs by name, type, and requiredness
 
-## 1. Vì sao flow phải công bố hợp đồng đầu vào?
+## 1. Why must a flow declare an input contract?
 
-Trong **Spring Web Flow**, một hành trình nhiều bước có thể bắt đầu từ liên kết trong ứng dụng, một lời gọi `FlowExecutor` hoặc một `subflow-state` của flow cha. Dù bắt đầu bằng cách nào, flow vẫn cần biết dữ liệu nào được cung cấp khi khởi chạy, kiểu dữ liệu mong đợi và giá trị nào không thể thiếu.
+In **Spring Web Flow**, a multi-step journey can start from an in-app link, a `FlowExecutor` call, or a parent flow's `subflow-state`. Regardless of how it starts, the flow needs to know what data is supplied on launch, the expected data types, and which values cannot be missing.
 
-Ví dụ, flow `checkout` phải nhận `orderId` để lấy đơn hàng; flow `inviteMember` cần `teamId` và có thể nhận thêm `campaign` để phân tích nguồn truy cập. Thay vì mỗi state tự đọc tham số HTTP, flow khai báo hợp đồng ngay trong định nghĩa XML:
+For example, a `checkout` flow must receive `orderId` to load an order; an `inviteMember` flow needs `teamId` and may also receive `campaign` to track traffic sources. Instead of having each state read HTTP parameters directly, the flow declares its contract right in the XML definition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -31,18 +31,18 @@ Ví dụ, flow `checkout` phải nhận `orderId` để lấy đơn hàng; flow 
 </flow>
 ```
 
-Ở đây:
+Here:
 
-- `orderId` là input **bắt buộc**, được chuyển sang kiểu `long` trước khi sử dụng trong `on-start`.
-- `campaign` là input **tùy chọn**; flow vẫn có thể khởi chạy khi không có giá trị này.
-- `orderService.loadForCheckout(orderId)` là thao tác nghiệp vụ dùng input đã được ánh xạ. Service vẫn phải kiểm tra đơn hàng tồn tại và người dùng có quyền truy cập.
-- `reviewOrder` và các transition là phần điều hướng tiếp theo; chúng không chịu trách nhiệm tự khai báo lại `orderId`.
+- `orderId` is a **required** input, converted to `long` before being used in `on-start`.
+- `campaign` is an **optional** input; the flow can still launch when this value is absent.
+- `orderService.loadForCheckout(orderId)` is a business operation using the mapped input. The service must still verify that the order exists and that the user has permission to access it.
+- `reviewOrder` and its transitions handle subsequent navigation; they are not responsible for re-declaring `orderId`.
 
-Đây là **input mapping lúc flow bắt đầu**, khác với việc bind các trường của form về model khi người dùng nhấn Submit ở một `view-state`. Hai cơ chế có thể cùng xuất hiện trong một flow, nhưng có thời điểm và mục đích khác nhau.
+This is **input mapping when the flow starts**, which differs from binding form fields to a model when the user clicks Submit on a `view-state`. Both mechanisms can appear in the same flow, but they operate at different times and for different purposes.
 
-## 2. Cú pháp và ý nghĩa của từng thuộc tính
+## 2. Syntax and meaning of each attribute
 
-Trong định nghĩa flow, đặt các phần tử `<input />` trực tiếp dưới `<flow>`, cùng cấp với `<on-start>` và các state. Ví dụ đầy đủ bốn thuộc tính (các thuộc tính ngoài `name` có thể lược bỏ khi không cần):
+In a flow definition, place `<input />` elements directly under `<flow>`, at the same level as `<on-start>` and the states. A full example with all four attributes (attributes other than `name` can be omitted when not needed):
 
 ```xml
 <input name="orderId"
@@ -51,32 +51,32 @@ Trong định nghĩa flow, đặt các phần tử `<input />` trực tiếp dư
        value="flowScope.orderId" />
 ```
 
-| Thuộc tính | Chức năng | Ví dụ | Khi không khai báo |
+| Attribute | Function | Example | When omitted |
 |---|---|---|---|
-| `name` | Tên input được lấy từ bản đồ dữ liệu đầu vào của flow | `name="orderId"` | Phải chỉ rõ tên input |
-| `type` | Kiểu Java mong đợi; hệ thống thử chuyển kiểu khi nguồn không cùng kiểu | `type="long"`, `type="java.lang.String"` | Dùng thông tin kiểu có thể suy ra từ đích, nếu có |
-| `required` | Yêu cầu giá trị nguồn không được `null` hoặc rỗng | `required="true"` | Mặc định là `false` |
-| `value` | Biểu thức **đích** để ghi giá trị sau ánh xạ | `value="flowScope.checkoutId"` | Mặc định ghi vào `flowScope` theo chính `name` |
+| `name` | Input name read from the flow's input attribute map | `name="orderId"` | Input name must be specified |
+| `type` | Expected Java type; the engine attempts conversion if the source has a different type | `type="long"`, `type="java.lang.String"` | Uses type information inferred from the target, if available |
+| `required` | Requires the source value not to be `null` or empty | `required="true"` | Defaults to `false` |
+| `value` | **Target** expression where the mapped value is written | `value="flowScope.checkoutId"` | Defaults to writing into `flowScope` under `name` |
 
-**Chỉ định `name` không đồng nghĩa giá trị phải có.** Khai báo `<input name="orderId" />` mô tả một input tên `orderId`, nhưng chưa bắt buộc caller phải gửi. Muốn fail khi thiếu, viết rõ `required="true"`.
+**Specifying `name` does not mean the value is guaranteed to be present.** Declaring `<input name="orderId" />` describes an input named `orderId`, but does not require the caller to send it. To fail when missing, explicitly write `required="true"`.
 
-Tương tự, `type="long"` chỉ điều khiển kiểu và chuyển đổi, không bảo đảm giá trị đó là mã đơn hàng hợp lệ, thuộc người dùng hiện tại hay nằm trong phạm vi được phép. Kiểm tra nghiệp vụ phải được thực hiện riêng.
+Similarly, `type="long"` only controls typing and conversion; it does not guarantee that the value is a valid order ID, belongs to the current user, or lies within an allowed range. Business checks must be performed separately.
 
-### 2.1. Khai báo tối thiểu chỉ có `name`
+### 2.1. Minimal declaration with `name` only
 
 ```xml
 <input name="hotelId" />
 ```
 
-Giả sử engine nhận input map là `{"hotelId": "42"}`. Giá trị sẽ được đưa vào `flowScope.hotelId` và có thể được dùng bằng biểu thức `hotelId` trong flow. Vì không có `type`, không nên mặc định giá trị là số nguyên: nếu nguồn đưa vào là chuỗi thì flow có thể giữ chuỗi.
+Suppose the engine receives the input map `{"hotelId": "42"}`. The value will be placed in `flowScope.hotelId` and can be referenced by the expression `hotelId` inside the flow. Because there is no `type`, do not assume the value is an integer: if the source supplies a string, the flow may keep it as a string.
 
-### 2.2. Kèm `type` để khai báo kiểu mong muốn
+### 2.2. Including `type` to declare the expected type
 
 ```xml
 <input name="hotelId" type="long" required="true" />
 ```
 
-Nếu caller cung cấp chuỗi `"42"`, Web Flow sẽ cố chuyển sang kiểu `long` theo cấu hình type conversion đang dùng. Kết quả hợp lệ có thể được truyền vào action:
+If the caller passes the string `"42"`, Web Flow attempts to convert it to `long` using the active type conversion configuration. The valid result can be passed into an action:
 
 ```xml
 <on-start>
@@ -85,20 +85,20 @@ Nếu caller cung cấp chuỗi `"42"`, Web Flow sẽ cố chuyển sang kiểu 
 </on-start>
 ```
 
-Các kiểu thường gặp gồm `long`, `int`, `boolean` hoặc tên class đầy đủ như `java.lang.Long`, `java.lang.String`. Với enum hoặc kiểu domain riêng, cần bảo đảm converter tương ứng đã được cấu hình; không giả định chuỗi HTTP nào cũng có thể ánh xạ thành object tùy ý.
+Common types include `long`, `int`, `boolean`, or fully qualified class names like `java.lang.Long` and `java.lang.String`. For enums or custom domain types, make sure a matching converter is registered; do not assume any HTTP string can automatically be mapped to an arbitrary object.
 
-### 2.3. Kèm `required` để xác nhận sự hiện diện
+### 2.3. Including `required` to enforce presence
 
 ```xml
 <input name="accountId" type="long" required="true" />
 <input name="returnTo" type="java.lang.String" required="false" />
 ```
 
-Khi `accountId` không được cung cấp hoặc là giá trị rỗng, **input mapping không thành công**, thường được báo bằng `FlowInputMappingException`. Khả năng khởi chạy flow dừng trước logic của state. Khi `returnTo` vắng mặt, việc kiểm tra bắt buộc không chặn flow; tuy nhiên code sử dụng `returnTo` vẫn phải chấp nhận tình huống không có giá trị.
+When `accountId` is not supplied or has an empty value, **input mapping fails**, typically reported via `FlowInputMappingException`. Flow startup stops before any state logic runs. When `returnTo` is absent, the requiredness check does not block the flow; however, code using `returnTo` must still handle the case where no value is present.
 
-`required` kiểm tra nguồn ở giai đoạn ánh xạ, không phải bộ luật validation tổng quát. Những yêu cầu như `accountId > 0`, domain email hợp lệ hoặc giá trị phải nằm trong một tập cho phép không được giải quyết chỉ bằng `required="true"`.
+`required` checks the source during mapping, not as a general validation suite. Rules such as `accountId > 0`, a valid email domain, or membership in an allowed set are not solved solely by `required="true"`.
 
-### 2.4. Kèm `value` để đổi đích lưu dữ liệu
+### 2.4. Including `value` to change the storage target
 
 ```xml
 <input name="orderId"
@@ -107,39 +107,39 @@ Khi `accountId` không được cung cấp hoặc là giá trị rỗng, **input
        required="true" />
 ```
 
-Caller vẫn gửi input dưới **khóa `orderId`**, nhưng sau ánh xạ giá trị sẽ được ghi vào **`flowScope.checkoutOrderId`**. Flow có thể tham chiếu bằng `checkoutOrderId` hoặc `flowScope.checkoutOrderId`.
+The caller still sends the input under **key `orderId`**, but after mapping the value is written to **`flowScope.checkoutOrderId`**. The flow can reference it as `checkoutOrderId` or `flowScope.checkoutOrderId`.
 
-`value` là biểu thức **đích nhận giá trị**, không phải giá trị mặc định và cũng không phải biểu thức nguồn để đọc HTTP parameter. Trường hợp chỉ cần lưu trùng tên, `<input name="orderId" />` ngắn gọn và dễ đọc hơn.
+`value` is a **target expression receiving the value**, not a default value and not a source expression for reading an HTTP parameter. When you just want to store it under the same name, `<input name="orderId" />` is shorter and easier to read.
 
-Nếu `value` ghi vào một thuộc tính của object, ví dụ `flowScope.criteria.hotelId`, object `criteria` phải tồn tại và có property phù hợp tại thời điểm mapping. Khi target có kiểu đã xác định, Web Flow có thể dùng kiểu đó để chuyển đổi, ngay cả khi không ghi rõ `type`.
+If `value` writes to an object property, such as `flowScope.criteria.hotelId`, the `criteria` object must already exist and expose the matching property at mapping time. When the target has a known type, Web Flow can use that type for conversion even if `type` is not specified explicitly.
 
-## 3. Input đi qua những bước nào trước khi flow bắt đầu?
+## 3. What steps does an input go through before a flow starts?
 
 ```mermaid
 flowchart TD
-    A["Caller: HTTP request / FlowExecutor / flow cha"] --> B["Input map: các cặp name → value"]
-    B --> C["Đọc các khai báo input của flow"]
-    C --> D{"Có input required bị thiếu/rỗng?"}
-    D -- "Có" --> E["Lỗi input mapping"]
-    D -- "Không" --> F["Ánh xạ và chuyển kiểu nếu cần"]
-    F --> G{"Chuyển kiểu / ghi vào đích thành công?"}
-    G -- "Không" --> E
-    G -- "Có" --> H["flowScope / đích value"]
-    H --> I["on-start và state khởi đầu"]
+    A["Caller: HTTP request / FlowExecutor / parent flow"] --> B["Input map: name → value pairs"]
+    B --> C["Read the flow's input declarations"]
+    C --> D{"Any required input missing/empty?"}
+    D -- "Yes" --> E["Input mapping error"]
+    D -- "No" --> F["Map and convert type if needed"]
+    F --> G{"Type conversion / target write succeeded?"}
+    G -- "No" --> E
+    G -- "Yes" --> H["flowScope / value target"]
+    H --> I["on-start and start state"]
 ```
 
-Các bước cốt lõi:
+Core steps:
 
-1. **Caller tạo input map.** Với `FlowExecutor.launchExecution`, map là đối số Java được truyền vào; với MVC, `FlowHandlerAdapter` có thể xây map từ tham số request; với subflow, flow cha dùng `<input>` trong `<subflow-state>` để truyền dữ liệu.
-2. **Web Flow đọc hợp đồng của flow đích.** Tên input trong map phải khớp `name` đã khai báo để có thể ánh xạ vào đúng biến.
-3. **Web Flow kiểm tra bắt buộc và chuyển kiểu.** Input sai kiểu hoặc vi phạm `required` có thể dẫn tới lỗi mapping.
-4. **Giá trị được lưu ở đích.** Mặc định là `flowScope.<name>`, còn `value` cho phép chỉ rõ biểu thức đích khác.
-5. **Flow xử lý `on-start` và chuyển tới state ban đầu.** Action có thể dùng input đã được ánh xạ cho nghiệp vụ.
+1. **The caller builds the input map.** With `FlowExecutor.launchExecution`, the map is a Java argument passed in; with MVC, `FlowHandlerAdapter` can build the map from request parameters; with a subflow, the parent flow uses `<input>` inside `<subflow-state>` to pass data.
+2. **Web Flow reads the target flow's contract.** Keys in the input map must match a declared `name` in order to be mapped into the corresponding variable.
+3. **Web Flow checks requiredness and converts types.** Wrong-type inputs or `required` violations can trigger a mapping error.
+4. **Values are stored at the target.** By default this is `flowScope.<name>`, while `value` lets you specify another target expression.
+5. **The flow runs `on-start` and enters the start state.** Actions can use the mapped inputs for business logic.
 
-Ví dụ cụ thể:
+Concrete example:
 
 ```text
-Input map đến checkout:
+Input map arriving at checkout:
     orderId = "42"
     campaign = "spring-sale"
 
@@ -147,33 +147,33 @@ Flow declarations:
     <input name="orderId" type="long" required="true" />
     <input name="campaign" type="java.lang.String" />
 
-Sau mapping:
-    flowScope.orderId  → 42 (kiểu số)
-    flowScope.campaign → "spring-sale" (chuỗi)
+After mapping:
+    flowScope.orderId  → 42 (numeric type)
+    flowScope.campaign → "spring-sale" (string)
 
 on-start:
     orderService.loadForCheckout(orderId)
 ```
 
-Không nên đọc lại `requestParameters.orderId` trong các request tiếp theo rồi coi đó là input khởi tạo. Một flow execution có thể sống qua nhiều lần Submit, và URL của các request tiếp tục không cần lặp lại tham số khởi tạo. `flowScope` là nơi duy trì dữ liệu trong vòng đời flow session thích hợp.
+Do not re-read `requestParameters.orderId` on subsequent requests and treat it as the startup input. A flow execution can live across many form submissions, and subsequent request URLs do not need to repeat startup parameters. `flowScope` is the right place to retain data across the flow session lifecycle.
 
-## 4. Nguồn input khi khởi chạy từ Spring MVC
+## 4. Input sources when launching from Spring MVC
 
-### 4.1. Tham số URL ở đầu flow
+### 4.1. URL parameters at flow entry
 
-Một liên kết có thể dẫn vào flow:
+A link can lead into a flow:
 
 ```text
 GET /checkout?orderId=42&campaign=spring-sale
 ```
 
-Trong tích hợp Spring MVC Servlet điển hình của Web Flow 2.5, `FlowHandlerAdapter` mặc định cung cấp các request parameters làm execution input khi `FlowHandler` không tự cung cấp map. Vì vậy `orderId=42` có thể được đưa vào `<input name="orderId" type="long" required="true" />` và chuyển kiểu. Đường dẫn `/checkout` chỉ là minh họa; flow ID thực tế được xác định bởi `FlowHandlerMapping`, registry và URL mapping của ứng dụng.
+In a typical Spring MVC Servlet integration of Web Flow 2.5, `FlowHandlerAdapter` supplies request parameters as execution input by default when `FlowHandler` does not provide a custom map. Thus `orderId=42` can be fed into `<input name="orderId" type="long" required="true" />` and converted. The `/checkout` path is only illustrative; the actual flow ID is determined by `FlowHandlerMapping`, the registry, and the application's URL mappings.
 
-**Không đồng nhất tên HTTP parameter với tên biến Java của controller.** Điều quan trọng là **khóa trong input map** mà adapter đưa cho flow. Ở ứng dụng có `FlowHandler` tùy chỉnh, map có thể được lọc, đổi tên hoặc khởi tạo từ dữ liệu server; không thể đoán input map chỉ từ URL.
+**Do not equate HTTP parameter names with controller Java variables.** What matters is the **key in the input map** that the adapter passes to the flow. In an application with a custom `FlowHandler`, the map can be filtered, renamed, or populated from server-side data; you cannot infer the input map from the URL alone.
 
-### 4.2. Giới hạn và chuẩn hóa đầu vào bằng `FlowHandler`
+### 4.2. Restricting and normalizing inputs with `FlowHandler`
 
-Khi muốn chỉ truyền một tập dữ liệu được phép, có thể override `createExecutionInputMap` của `AbstractFlowHandler`. Ví dụ cho nhánh 2.5.x (Servlet `javax.servlet`):
+When you want to pass only an allowed subset of data, you can override `createExecutionInputMap` in `AbstractFlowHandler`. Example for the 2.5.x branch (Servlet `javax.servlet`):
 
 ```java
 package com.example.checkout.web;
@@ -194,7 +194,7 @@ public final class CheckoutFlowHandler extends AbstractFlowHandler {
 
         String orderId = request.getParameter("orderId");
         if (orderId != null) {
-            input.put("orderId", orderId); // Web Flow chuyển sang long
+            input.put("orderId", orderId); // Web Flow converts to long
         }
 
         String campaign = request.getParameter("campaign");
@@ -206,13 +206,13 @@ public final class CheckoutFlowHandler extends AbstractFlowHandler {
 }
 ```
 
-Đoạn trên là ví dụ tạo input map, cần được đăng ký thành `FlowHandler` cho flow `checkout` theo cấu hình MVC của ứng dụng. Nó không tự thay thế tất cả cấu hình `FlowHandlerMapping`/`FlowHandlerAdapter`. Nếu `orderId` không có, handler không thêm khóa; `required="true"` trong XML đảm nhiệm việc phát hiện thiếu. Khi có `"abc"`, handler vẫn chuyển chuỗi vào map và việc đổi sang `long` sẽ thất bại ở input mapping.
+The snippet above is an example of building an input map and must be registered as the `FlowHandler` for the `checkout` flow according to the application's MVC configuration. It does not by itself replace all `FlowHandlerMapping`/`FlowHandlerAdapter` setup. If `orderId` is absent, the handler omits the key; `required="true"` in XML takes care of detecting the missing input. When `"abc"` is passed, the handler still places the string into the map, and conversion to `long` fails during input mapping.
 
-Trong hệ thống dùng phiên bản Servlet/Jakarta khác, cần thay package `javax.servlet` theo dependency thực tế; các ví dụ cú pháp XML vẫn phải theo phiên bản Spring Web Flow mà dự án đang sử dụng.
+In systems using a different Servlet/Jakarta version, replace the `javax.servlet` package to match your actual dependency; XML syntax examples must likewise match the Spring Web Flow version used by your project.
 
-### 4.3. Khởi chạy qua `FlowExecutor` trực tiếp
+### 4.3. Launching directly via `FlowExecutor`
 
-API `FlowExecutor` có thao tác:
+The `FlowExecutor` API provides the operation:
 
 ```java
 FlowExecutionResult launchExecution(
@@ -221,7 +221,7 @@ FlowExecutionResult launchExecution(
         ExternalContext context);
 ```
 
-Ví dụ mã từ một caller đã có `flowExecutor` và `externalContext` phù hợp:
+Code example from a caller that already has a `flowExecutor` and an appropriate `externalContext`:
 
 ```java
 MutableAttributeMap<Object> input = new LocalAttributeMap<>();
@@ -232,15 +232,15 @@ FlowExecutionResult result =
         flowExecutor.launchExecution("checkout", input, externalContext);
 ```
 
-Khác với HTTP query string, input có thể là Java object đã đúng kiểu từ đầu, giúp tránh thao tác parse không cần thiết. Dù vậy, việc đúng kiểu không thay thế bước xác thực và kiểm tra quyền sở hữu đơn hàng.
+Unlike an HTTP query string, the input can already be properly typed Java objects from the start, avoiding unnecessary parsing. Even so, having the right type does not replace authentication and order ownership checks.
 
-## 5. Truyền input giữa flow cha và subflow
+## 5. Passing inputs between parent flow and subflow
 
-**Khai báo input của flow đích** và **truyền input từ flow cha** là hai chỗ khác nhau. Giả sử flow cha `checkout` gọi subflow `payment`.
+**Declaring the target flow's inputs** and **passing inputs from the parent flow** are two separate places. Suppose a parent flow `checkout` calls a subflow `payment`.
 
-### 5.1. Flow cha cung cấp input
+### 5.1. Parent flow supplies the input
 
-Trong flow cha:
+In the parent flow:
 
 ```xml
 <subflow-state id="takePayment" subflow="payment">
@@ -252,11 +252,11 @@ Trong flow cha:
 </subflow-state>
 ```
 
-Ở **`<subflow-state>`**, `value` là biểu thức **nguồn** chạy trong ngữ cảnh flow cha để tạo input map cho subflow. `name="orderId"` và `name="currency"` là tên khóa gửi sang flow con. Có thể viết `<input name="orderId" />` nếu muốn lấy biến cùng tên đang thấy được ở flow cha.
+Inside **`<subflow-state>`**, `value` is a **source** expression evaluated in the parent flow's context to build the subflow's input map. `name="orderId"` and `name="currency"` are the key names sent to the subflow. You can write `<input name="orderId" />` if you want to pull a variable of the same name visible in the parent flow.
 
-### 5.2. Flow con công bố hợp đồng input
+### 5.2. Subflow declares its input contract
 
-Ở đầu định nghĩa flow `payment`:
+At the top of the `payment` flow definition:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -283,9 +283,9 @@ Trong flow cha:
 </flow>
 ```
 
-Đây là bộ khung minh họa cho việc truyền input; trong ứng dụng thật, event `submit` cần chạy thanh toán và xác nhận kết quả qua action/service trước khi chuyển sang `paid`.
+This is a skeleton illustrating input passing; in a real application, the `submit` event should process payment and verify the outcome via an action/service before transitioning to `paid`.
 
-Flow con chỉ cần biết hợp đồng `orderId` và `currency`. Nó không cần đọc `flowScope.order` của cha hay phụ thuộc trực tiếp vào state nội bộ của `checkout`.
+The subflow only needs to know the `orderId` and `currency` contract. It does not need to read the parent's `flowScope.order` or depend directly on `checkout`'s internal state.
 
 ```text
 checkout.flowScope.order.id = 42
@@ -304,127 +304,127 @@ payment.flowScope.orderId = 42
 payment on-start → enterPayment
 ```
 
-Bảng phân biệt hai ngữ cảnh giúp tránh lỗi hay gặp:
+This comparison table distinguishes the two contexts to prevent a common mistake:
 
-| Đặt `<input>` ở đâu? | `name` là gì? | `value` nghĩa là gì? |
+| Where is `<input>` placed? | What is `name`? | What does `value` mean? |
 |---|---|---|
-| Trực tiếp dưới `<flow>` | Khóa cần đọc từ input map **của flow được chạy** | Đích ghi sau mapping trong flow đó |
-| Bên trong `<subflow-state>` | Khóa cần gửi sang input map **của subflow** | Nguồn dữ liệu/biểu thức lấy từ flow cha |
+| Directly under `<flow>` | Key to read from the **started flow's** input map | Target to write to after mapping inside that flow |
+| Inside `<subflow-state>` | Key to send into the **subflow's** input map | Data source/expression evaluated from the parent flow |
 
-Không kỳ vọng `flowScope` của flow con tự động chứa mọi dữ liệu của flow cha. Chỉ truyền các giá trị cần thiết cho hợp đồng con. Nếu flow con phải trả kết quả, khai báo `<output>` tại `<end-state>` của nó và xử lý outcome/output tại flow cha; đó là chiều ngược với input.
+Do not expect the subflow's `flowScope` to automatically contain all of the parent flow's data. Pass only the values required by the subflow contract. If the subflow must return a result, declare `<output>` in its `<end-state>` and handle the outcome/output in the parent flow; that is the reverse direction of input.
 
-## 6. Khi nào `required` và `type` báo lỗi?
+## 6. When do `required` and `type` raise errors?
 
-Xét:
+Consider:
 
 ```xml
 <input name="orderId" type="long" required="true" />
 <input name="campaign" type="java.lang.String" required="false" />
 ```
 
-| Giá trị `orderId` trong input map | Kết quả kỳ vọng | Nguyên nhân |
+| Value of `orderId` in input map | Expected result | Reason |
 |---|---|---|
-| Không có khóa `orderId` | Không qua kiểm tra required | Thiếu giá trị bắt buộc |
-| `orderId = null` | Không qua kiểm tra required | Giá trị bắt buộc bị null |
-| `orderId = ""` | Không qua kiểm tra required | Chuỗi rỗng |
-| `orderId = "42"` | Thành công nếu converter hoạt động bình thường | Chuỗi chuyển được sang số |
-| `orderId = 42L` | Thành công với kiểu tương thích | Giá trị đã là kiểu số |
-| `orderId = "abc"` | Lỗi chuyển kiểu | Không thể parse thành `long` |
-| `orderId = "0"` | Có thể qua required và chuyển kiểu | Chưa có quy tắc nghiệp vụ yêu cầu ID dương |
+| No `orderId` key | Fails required check | Missing required value |
+| `orderId = null` | Fails required check | Required value is null |
+| `orderId = ""` | Fails required check | Empty string |
+| `orderId = "42"` | Succeeds if converter works normally | String converts to number |
+| `orderId = 42L` | Succeeds with compatible type | Value is already numeric |
+| `orderId = "abc"` | Type conversion error | Cannot parse as `long` |
+| `orderId = "0"` | May pass required and type conversion | No business rule requiring positive ID yet |
 
-Với input tùy chọn `campaign`, việc không cung cấp giá trị **không tự gây lỗi required**. Nếu caller đưa vào một giá trị không chuyển đổi được sang `type` đã khai báo, mapping vẫn có thể lỗi dù input là tùy chọn.
+For the optional input `campaign`, omitting the value **does not cause a required error**. If the caller supplies a value that cannot be converted to the declared `type`, mapping can still fail even though the input is optional.
 
-Trong Web Flow 2.5.x, một thất bại ở giai đoạn ánh xạ input có thể phát sinh `org.springframework.webflow.engine.FlowInputMappingException`. API này có thể cung cấp `MappingResults` để phân biệt lỗi required, lỗi đọc/ghi biểu thức và lỗi type conversion. Ứng dụng cần định nghĩa cách hiển thị hoặc xử lý lỗi phù hợp với đường khởi chạy; không tự giả định framework luôn trả HTTP 400 hoặc đưa lỗi này vào validation messages của view đang mở.
+In Web Flow 2.5.x, a failure during input mapping can raise `org.springframework.webflow.engine.FlowInputMappingException`. This API can provide `MappingResults` to distinguish required errors, expression read/write errors, and type conversion errors. The application must define how to display or handle the error appropriately for the entry path; do not assume the framework always returns HTTP 400 or adds this error to the open view's validation messages.
 
-Một trường hợp quan trọng nữa: chuỗi chỉ có dấu cách, ký tự Unicode khó nhận biết hoặc các định dạng số theo locale có thể cần chuẩn hóa, kiểm thử riêng. `required` không nên được xem là bộ lọc dữ liệu đầu vào toàn diện.
+Another important case: whitespace-only strings, tricky Unicode characters, or locale-specific number formats may need separate normalization and testing. `required` should not be treated as a comprehensive input sanitizer.
 
-## 7. Input mapping khác form binding và validation ở view-state
+## 7. Input mapping vs. form binding and validation in view-state
 
-Từ "data binding" thường dùng cho cả hai chiều dữ liệu, nhưng cần phân biệt rõ:
+The term "data binding" is often used for both data directions, but you should distinguish them clearly:
 
-| Tiêu chí | Flow input mapping | View-state form binding |
+| Criterion | Flow input mapping | View-state form binding |
 |---|---|---|
-| Thời điểm | Khi flow hoặc subflow **khởi chạy** | Khi người dùng **submit** một view-state |
-| Nguồn | Execution input map từ caller | Request parameters từ form postback |
-| Khai báo chính | `<input name="..." type="..." required="..." />` | `<view-state model="...">`, binding và validation của form |
-| Đích | `flowScope` hoặc biểu thức `value` | Property của model trong view-state |
-| Lỗi thường gặp | Thiếu input, sai kiểu, sai biểu thức đích | Sai định dạng trường, lỗi validator, binding failures |
-| Hành vi xử lý | Có thể không khởi chạy được flow | Thường render lại view để người dùng sửa form |
+| Timing | When a flow or subflow **launches** | When a user **submits** a view-state |
+| Source | Execution input map from caller | Request parameters from form postback |
+| Primary declaration | `<input name="..." type="..." required="..." />` | `<view-state model="...">`, form binding and validation |
+| Target | `flowScope` or `value` expression | Properties of the model in the view-state |
+| Common errors | Missing input, wrong type, invalid target expression | Field format errors, validator errors, binding failures |
+| Handling behavior | Flow may fail to launch | Usually re-renders the view so the user can fix the form |
 
-Ví dụ, `orderId` trong URL `/checkout?orderId=42` được khai báo bằng `<input>`. Còn `shippingAddress.street` người dùng nhập ở màn hình `reviewOrder` là trường của form model. Khai báo `required="true"` trên `orderId` **không tự buộc** trường `shippingAddress.street` phải có giá trị. Với form, dùng validation riêng như Bean Validation, Spring Validator hay các phương thức `validate<stateId>` theo cấu hình Web Flow.
+For example, `orderId` in `/checkout?orderId=42` is declared with `<input>`. Meanwhile, `shippingAddress.street` entered by the user on the `reviewOrder` screen is a field on the form model. Declaring `required="true"` on `orderId` **does not enforce** that `shippingAddress.street` has a value. For forms, use dedicated validation such as Bean Validation, Spring Validator, or `validate<stateId>` methods as configured in Web Flow.
 
-Một cách thiết kế dễ kiểm thử là khai báo input tối thiểu ở biên flow, sau đó chuyển thành một domain model hoặc command object rõ ràng. Đừng trộn việc đọc input khởi tạo với logic xử lý event `submit` của form.
+A testable design pattern is to declare minimal inputs at the flow boundary, then resolve them into a clear domain model or command object. Do not mix reading startup inputs with handling form `submit` event logic.
 
-## 8. Thiết kế hợp đồng input an toàn và dễ bảo trì
+## 8. Designing safe and maintainable input contracts
 
-### 8.1. Đặt tên rõ nghĩa và giữ ổn định
+### 8.1. Choose clear names and keep them stable
 
-Tên input là một phần hợp đồng giữa caller và flow. `orderId` rõ nghĩa hơn `id` khi hệ thống có nhiều loại ID. Đổi tên từ `orderId` thành `checkoutId` đòi hỏi cập nhật tất cả nguồn tạo map, bao gồm URL, `FlowHandler`, API launcher và các `subflow-state` đang gọi.
+Input names are part of the contract between caller and flow. `orderId` is clearer than `id` when a system has many types of IDs. Renaming `orderId` to `checkoutId` requires updating every source that builds the map, including URLs, `FlowHandler`, launcher API calls, and calling `subflow-state` definitions.
 
-Đừng âm thầm cho phép caller đưa cùng dữ liệu dưới nhiều tên khó kiểm soát. Nếu cần tương thích ngược, hãy thực hiện bước chuẩn hóa có chủ đích ở boundary và có kiểm thử.
+Do not silently accept the same data under multiple uncontrolled aliases. If backward compatibility is needed, perform an intentional normalization step at the boundary with tests.
 
-### 8.2. Chọn kiểu biểu diễn phù hợp với hợp đồng
+### 8.2. Choose a representation type that fits the contract
 
-Dùng `long` hoặc `java.lang.Long` cho ID dạng số khi đúng loại; `java.lang.String` cho mã định danh dạng chuỗi cần giữ số 0 ở đầu; enum hoặc domain type khi có converter ổn định. Đừng bắt `orderCode="000123"` thành số nếu các số 0 ban đầu mang ý nghĩa.
+Use `long` or `java.lang.Long` for numeric IDs when appropriate; `java.lang.String` for string identifiers that must preserve leading zeros; enums or domain types when a reliable converter exists. Do not force `orderCode="000123"` into a number if leading zeros are meaningful.
 
-`type` không biến một chuỗi bất kỳ thành object nghiệp vụ đã được kiểm chứng. Với input phức tạp từ trình duyệt, thường an toàn hơn khi truyền ID hoặc command nhỏ rồi tải entity thông qua service có kiểm tra quyền.
+`type` does not turn an arbitrary string into a verified business object. For complex inputs from a browser, it is usually safer to pass an ID or a small command object and load the entity through a service that performs authorization checks.
 
-### 8.3. Bắt buộc chỉ những gì flow cần
+### 8.3. Require only what the flow truly needs
 
-Dùng `required="true"` cho dữ liệu thiếu thì flow không thể thực hiện chức năng cốt lõi, chẳng hạn `orderId` ở bước thanh toán. Dùng `required="false"` cho dữ liệu hỗ trợ có thể bỏ qua như `campaign`. Khi thiếu dữ liệu tùy chọn, hãy có cách xử lý `null` rõ ràng ở service hoặc action được gọi.
+Use `required="true"` for data without which the flow cannot perform its core function, such as `orderId` in checkout. Use `required="false"` for optional supporting data like `campaign`. When optional data is absent, handle `null` explicitly in the called service or action.
 
-Đặc biệt, không dùng input map để truyền trực tiếp thông tin bí mật, token thanh toán hoặc object mang quyền truy cập mà chưa kiểm soát nguồn gốc. URL và log HTTP có thể lưu lại tham số truy vấn.
+In particular, never use the input map to pass secrets, payment tokens, or privilege-bearing objects without verifying their origin. URLs and HTTP logs can retain query parameters.
 
-### 8.4. Áp dụng bảo mật ở tầng nghiệp vụ
+### 8.4. Enforce security in the business layer
 
-Khai báo:
+Declaring:
 
 ```xml
 <input name="orderId" type="long" required="true" />
 ```
 
-**không chứng minh** caller được phép đọc hay thanh toán đơn hàng. Hãy để service hoặc security policy kiểm tra identity của người dùng hiện tại so với quyền trên đơn hàng, ngay cả khi `orderId` đã chuyển sang số thành công. Tương tự, `required="true"` không thể ngăn người dùng tự đổi `orderId=42` thành `orderId=43` trong URL.
+**does not prove** the caller is allowed to view or pay for the order. Let the service or security policy check the current user's identity against permissions on the order, even after `orderId` has been converted to a number. Likewise, `required="true"` cannot stop a user from changing `orderId=42` to `orderId=43` in the URL.
 
-## 9. Checklist thực hành và kịch bản kiểm thử
+## 9. Practical checklist and test scenarios
 
-Cho một flow `checkout` nhận `orderId` bắt buộc và `campaign` tùy chọn, kiểm tra những tình huống sau:
+For a `checkout` flow that takes a required `orderId` and an optional `campaign`, test the following scenarios:
 
-1. **Đầu vào hợp lệ:** Khởi chạy với `orderId="42"`, xác nhận `on-start` nhận đúng giá trị đã chuyển đổi và flow tới `reviewOrder`.
-2. **Thiếu bắt buộc:** Khởi chạy chỉ có `campaign="mail"`, xác nhận phát sinh lỗi input mapping trước khi tạo đơn/xử lý nghiệp vụ.
-3. **Sai kiểu:** Gửi `orderId="XYZ"`, xác nhận không gọi service xử lý đơn hàng bằng một ID không hợp lệ.
-4. **Input tùy chọn vắng mặt:** Chỉ gửi `orderId="42"`, xác nhận flow vẫn hoạt động và phần xử lý `campaign` không phụ thuộc vào giá trị bắt buộc phải tồn tại.
-5. **Giá trị hợp kiểu nhưng sai nghiệp vụ:** Gửi `orderId="-1"` hoặc ID không thuộc người dùng hiện tại, xác nhận service từ chối bằng rule nghiệp vụ hoặc bảo mật phù hợp.
-6. **Subflow:** Gọi `payment` từ `checkout`, kiểm tra hai input `orderId`, `currency` đến flow con đúng kiểu và đúng tên.
-7. **Đổi tên input:** Cố ý đổi khóa tại caller thành `purchaseId` nhưng giữ hợp đồng `orderId`, xác nhận test phát hiện sự không tương thích.
-8. **Flow tiếp tục sau submit:** Xác nhận không cần gửi lại `orderId` như một input **khởi tạo mới** mỗi lần chuyển state; dữ liệu vẫn được sử dụng qua scope phù hợp.
+1. **Valid input:** Launch with `orderId="42"`, verify `on-start` receives the converted value and the flow reaches `reviewOrder`.
+2. **Missing required input:** Launch with only `campaign="mail"`, verify an input mapping error occurs before creating an order or running business logic.
+3. **Wrong type:** Send `orderId="XYZ"`, verify the order service is not called with an invalid ID.
+4. **Absent optional input:** Send only `orderId="42"`, verify the flow still runs and `campaign` handling does not assume the value must exist.
+5. **Valid type, invalid business value:** Send `orderId="-1"` or an ID belonging to another user, verify the service rejects it via the appropriate business or security rule.
+6. **Subflow:** Call `payment` from `checkout`, verify both `orderId` and `currency` arrive at the subflow with the right types and names.
+7. **Input rename:** Intentionally change the caller's key to `purchaseId` while keeping the `orderId` contract, verify a test catches the mismatch.
+8. **Flow continues after submit:** Verify there is no need to resend `orderId` as a **new startup input** on each state transition; the data remains usable through the appropriate scope.
 
-Một ma trận test ngắn giúp rà soát:
+A short test matrix for review:
 
-| Ca kiểm thử | Input `orderId` | Input `campaign` | Kỳ vọng chính |
+| Test case | Input `orderId` | Input `campaign` | Primary expectation |
 |---|---|---|---|
-| A | `"42"` | `"email"` | Mapping thành công |
-| B | `"42"` | Không có | Không lỗi required |
-| C | Không có | `"email"` | Lỗi required |
-| D | `""` | Không có | Lỗi required |
-| E | `"abc"` | Không có | Lỗi type conversion |
-| F | `"99999"` | Không có | Mapping có thể thành công; service phải kiểm tra quyền/tồn tại |
+| A | `"42"` | `"email"` | Mapping succeeds |
+| B | `"42"` | Absent | No required error |
+| C | Absent | `"email"` | Required error |
+| D | `""` | Absent | Required error |
+| E | `"abc"` | Absent | Type conversion error |
+| F | `"99999"` | Absent | Mapping may succeed; service must check permission/existence |
 
-Khi nhận lỗi, hãy kiểm tra **map thực tế** được đưa vào `FlowExecutor`, thuộc tính `name` trong flow XML, kiểu dữ liệu Java, converter và `value` (nếu có). Nếu input đến từ một subflow, kiểm tra cả `<input>` bên flow cha lẫn khai báo tương ứng bên flow con.
+When an error occurs, inspect the **actual map** passed to `FlowExecutor`, the `name` attribute in the flow XML, the Java types, converters, and `value` (if any). If the input comes from a subflow, check both `<input>` in the parent flow and the matching declaration in the subflow.
 
-## 10. Tổng kết kiến thức cốt lõi
+## 10. Core summary
 
-Một flow nên công bố input bằng `<input>` để caller biết chính xác **đang truyền gì** và flow biết **cần nhận gì**. Ghi nhớ bốn thuộc tính:
+A flow should declare its inputs with `<input>` so the caller knows exactly **what it is passing** and the flow knows **what it expects to receive**. Remember the four attributes:
 
-- **`name`:** xác định khóa input cần đọc từ caller.
-- **`type`:** xác định kiểu Java đích và cách hệ thống thử chuyển đổi.
-- **`required`:** kiểm soát dữ liệu có được phép thiếu/rỗng khi khởi chạy flow hay không.
-- **`value`:** trong khai báo đầu flow là nơi ghi giá trị; trong `subflow-state` là biểu thức nguồn do flow cha truyền đi.
+- **`name`:** specifies the input key to read from the caller.
+- **`type`:** specifies the target Java type and how the engine attempts conversion.
+- **`required`:** controls whether the data may be missing/empty when the flow launches.
+- **`value`:** at the top of a flow, where to write the value; inside `subflow-state`, the source expression passed by the parent flow.
 
-Khai báo input hợp lý giúp flow độc lập với cách khởi chạy, giảm logic lặp trong controller và làm hành trình state/event/transition/subflow dễ hiểu hơn. Tuy nhiên, **type conversion, required checking, form validation và authorization là bốn mối quan tâm khác nhau**: phối hợp đúng vị trí mới tạo được flow nhiều bước ổn định.
+Well-designed input declarations decouple a flow from how it is launched, reduce repetitive controller logic, and make the state/event/transition/subflow journey easier to understand. However, **type conversion, required checking, form validation, and authorization are four distinct concerns**: coordinating them in the right layers is what produces a reliable multi-step flow.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow Reference – Defining Flows, Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html) – `name`, `type`, `value`, `required`, subflow input.
-- [Spring Web Flow Reference – Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/spring-mvc.html) – `FlowHandler` và việc cung cấp execution input.
-- [FlowExecutor API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/executor/FlowExecutor.html) – chữ ký `launchExecution`.
-- [FlowInputMappingException API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/FlowInputMappingException.html) – exception khi input mapping thất bại.
+- [Spring Web Flow Reference – Spring MVC Integration](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/spring-mvc.html) – `FlowHandler` and providing execution input.
+- [FlowExecutor API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/executor/FlowExecutor.html) – `launchExecution` signature.
+- [FlowInputMappingException API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/engine/FlowInputMappingException.html) – exception thrown when input mapping fails.

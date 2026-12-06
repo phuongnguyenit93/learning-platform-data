@@ -1,61 +1,61 @@
-# Khóa hoặc điều phối các lần triển khai cùng tác động một phạm vi
+# Locking or Coordinating Deployments Affecting the Same Scope
 
-> **Chương:** CI/CD và GitOps  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** CI/CD and GitOps  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — compare Recreate, Rolling Update, Blue-Green, and Canary deployment strategies by downtime requirements, resources, and risk levels. Learners practice traffic shifting, health checks, release observation, data compatibility assurance, and rollback on Kubernetes or the cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Giải thích vì sao hai pipeline cùng thay đổi một service, cluster, database hoặc traffic route có thể gây xung đột.
-2. Xác định phạm vi cần điều phối và chọn lock granularity phù hợp.
-3. Phân biệt mutex/exclusive lock, queue tuần tự, lease, optimistic concurrency và single-writer model.
-4. Thiết kế lock có owner, TTL, heartbeat, fencing token, timeout và cơ chế giải phóng an toàn.
-5. Phát hiện stale lock, split-brain, deadlock, pipeline bị treo và thao tác từ kênh ngoài pipeline.
-6. Phối hợp CI/CD với GitOps reconciler để tránh nhiều writer cùng sửa desired state.
-7. Điều phối migration database, rollout service, traffic shift và thay đổi shared dependency.
-8. Thiết kế thứ tự triển khai khi một release cần nhiều scope và có dependency.
-9. Xử lý cancellation, retry, rollback và emergency deployment mà không để release cũ ghi đè release mới.
-10. Xây dựng metrics, audit trail, runbook và bài thực hành kiểm tra concurrency.
+1. Explain why two pipelines concurrently modifying a service, cluster, database, or traffic route can cause conflicts.
+2. Identify the scope requiring coordination and choose an appropriate lock granularity.
+3. Distinguish mutex/exclusive locks, sequential queues, leases, optimistic concurrency, and single-writer models.
+4. Design locks with owners, TTLs, heartbeats, fencing tokens, timeouts, and safe release mechanisms.
+5. Detect stale locks, split-brain, deadlocks, hung pipelines, and out-of-band actions outside pipelines.
+6. Coordinate CI/CD with GitOps reconcilers to avoid multiple writers editing desired state simultaneously.
+7. Coordinate database migrations, service rollouts, traffic shifts, and shared dependency changes.
+8. Design deployment ordering when a release requires multiple scopes and has dependencies.
+9. Handle cancellations, retries, rollbacks, and emergency deployments without allowing old releases to overwrite new ones.
+10. Build metrics, audit trails, runbooks, and hands-on exercises to test concurrency.
 
-## 1. Vì sao phải khóa hoặc điều phối deployment?
+## 1. Why Lock or Coordinate Deployments?
 
-Trong một hệ thống có nhiều team và pipeline, các lần triển khai có thể được kích hoạt gần như đồng thời:
+In a system with multiple teams and pipelines, deployments can be triggered nearly simultaneously:
 
-- Một pipeline cập nhật Catalog API.
-- Pipeline khác thay ConfigMap của cùng service.
-- Một GitOps controller đang reconcile manifest production.
-- Một job database chạy migration trên schema dùng chung.
-- Một release khác chuyển traffic giữa stable và candidate.
-- Một thao tác thủ công được thực hiện trong lúc pipeline vẫn chạy.
+- One pipeline updates Catalog API.
+- Another pipeline modifies a ConfigMap for the same service.
+- A GitOps controller is reconciling production manifests.
+- A database job runs a migration on a shared schema.
+- Another release shifts traffic between stable and candidate.
+- A manual operation is executed while a pipeline is still running.
 
-Nếu các thay đổi tác động tới cùng một tài nguyên hoặc cùng một phạm vi, chúng có thể ghi đè trạng thái của nhau hoặc tạo ra một trạng thái trung gian không hợp lệ.
+If changes affect the same resource or scope, they can overwrite each other's state or produce an invalid intermediate state.
 
-Ví dụ, pipeline A triển khai image v12 và đặt replica count thành 6. Pipeline B triển khai cấu hình v13 và cập nhật cùng Pod template. Nếu cả hai cùng sửa một Deployment, thứ tự ghi và reconcile có thể làm một thay đổi mất đi hoặc rollout chạy với tổ hợp image/config chưa được kiểm thử.
+For instance, pipeline A deploys image v12 and sets the replica count to 6. Pipeline B deploys config v13 and updates the same Pod template. If both modify one Deployment, write and reconciliation ordering could drop one change or run a rollout with an untested image/config combination.
 
-Một ví dụ nghiêm trọng hơn là hai pipeline cùng chạy migration trên một database. Chúng có thể tranh lock, làm tăng tải, chạy DDL theo thứ tự sai hoặc khiến ứng dụng quan sát schema ở trạng thái chuyển tiếp.
+A more severe example is two pipelines running migrations on the same database simultaneously. They can contend for locks, increase load, execute DDL out of order, or cause applications to observe schemas in a transitional state.
 
-**Khóa deployment nhằm điều phối quyền thay đổi một phạm vi tại một thời điểm.** Mục tiêu là bảo đảm thay đổi được thực hiện theo thứ tự có thể dự đoán, kiểm tra được và có thể phục hồi.
+**Deployment locking coordinates write authority over one scope at a time.** The goal is to ensure changes occur in a predictable, verifiable, and recoverable order.
 
-Không phải mọi pipeline đều cần một global lock. Điều quan trọng là xác định tài nguyên nào thực sự xung đột, ai là writer có thẩm quyền và điểm nào trong quy trình phải được bảo vệ.
+Not every pipeline needs a global lock. What matters is identifying which resources truly conflict, who the authoritative writer is, and which points in the workflow must be protected.
 
-## 2. Xác định phạm vi cần điều phối
+## 2. Identifying the Scope Requiring Coordination
 
-### 2.1. Deployment scope là gì?
+### 2.1. What Is a Deployment Scope?
 
-Deployment scope là tập hợp tài nguyên hoặc trạng thái mà một lần triển khai có thể thay đổi và có thể xung đột với lần triển khai khác.
+A deployment scope is the set of resources or states that a deployment can alter and that may conflict with another deployment.
 
-Một scope có thể là:
+A scope can be:
 
-- Một service trong một environment.
-- Một Deployment hoặc StatefulSet trong một namespace.
-- Một cluster hoặc region.
-- Một database/schema dùng chung.
-- Một gateway/Ingress hoặc traffic routing rule.
-- Một nhóm feature flags hoặc configuration bundle.
-- Một tập tài nguyên được cập nhật cùng nhau trong một release.
+- One service in one environment.
+- One Deployment or StatefulSet in one namespace.
+- One cluster or region.
+- One shared database/schema.
+- One gateway/Ingress or traffic routing rule.
+- One group of feature flags or configuration bundle.
+- A set of resources updated together in a single release.
 
-Ví dụ scope key:
+Example scope keys:
 
 ```text
 production/cluster-a/namespace-catalog/service-catalog-api
@@ -64,176 +64,176 @@ production/region-ap-southeast-1/traffic/catalog-api
 production/feature-flags/checkout
 ```
 
-Scope key phải ổn định và được tạo từ danh tính tài nguyên chuẩn hóa. Không dùng tên hiển thị tùy ý có thể thay đổi theo pipeline.
+Scope keys must be stable and constructed from normalized resource identities. Do not use arbitrary display names that can change across pipelines.
 
-### 2.2. Khóa quá rộng và khóa quá hẹp
+### 2.2. Overly Broad vs. Overly Narrow Locks
 
-| Granularity | Ưu điểm | Rủi ro |
+| Granularity | Advantages | Risks |
 |---|---|---|
-| Global production lock | Dễ hiểu, tránh hầu hết xung đột | Chặn các service độc lập, giảm throughput |
-| Cluster lock | Bảo vệ thay đổi cấp cluster | Có thể chặn các namespace/service không liên quan |
-| Namespace lock | Giảm xung đột trong namespace | Vẫn khóa quá rộng nếu nhiều service độc lập |
-| Service lock | Điều phối release của một service | Không bảo vệ database hoặc gateway dùng chung |
-| Resource lock | Tăng concurrency cho tài nguyên độc lập | Phải nhận diện chính xác mọi dependency |
-| Shared dependency lock | Bảo vệ database/gateway/queue dùng chung | Cần phối hợp nhiều service consumer |
+| Global production lock | Easy to understand, avoids most conflicts | Blocks independent services, reduces throughput |
+| Cluster lock | Protects cluster-level changes | Can block unrelated namespaces/services |
+| Namespace lock | Reduces conflicts within a namespace | Still overly broad if multiple independent services exist |
+| Service lock | Coordinates releases for one service | Does not protect shared databases or gateways |
+| Resource lock | Increases concurrency for independent resources | Must accurately identify all dependencies |
+| Shared dependency lock | Protects shared databases/gateways/queues | Requires coordinating multiple consumer services |
 
-Khóa quá rộng làm pipeline phải chờ dù không có xung đột. Khóa quá hẹp bỏ sót shared dependency và tạo cảm giác an toàn giả.
+Overly broad locks force pipelines to wait even with no conflict. Overly narrow locks miss shared dependencies and create a false sense of safety.
 
-### 2.3. Lập conflict map
+### 2.3. Building a Conflict Map
 
-Trước khi chọn scope, liệt kê tài nguyên mà release có thể thay đổi:
+Before choosing scopes, list resources a release may modify:
 
-| Thay đổi | Tài nguyên trực tiếp | Shared dependency có thể bị ảnh hưởng |
+| Change | Direct Resources | Shared Dependencies Potentially Affected |
 |---|---|---|
-| Deploy image service | Deployment/Pods của service | Database, cache, queue |
-| Thay ConfigMap | ConfigMap và Pod template | Tất cả Pod đọc config đó |
-| Migration schema | Database/schema/table | Mọi service/worker đọc ghi schema |
-| Traffic shift | Ingress/Gateway/Service mesh route | Stable và candidate cùng nhận traffic |
-| Xoay credential | Secret/credential provider | Connection pool và mọi consumer |
-| Thay cluster policy | Cluster-scoped object | Nhiều namespace/service |
+| Deploy service image | Service Deployment/Pods | Database, cache, queue |
+| Change ConfigMap | ConfigMap and Pod template | All Pods reading that config |
+| Schema migration | Database/schema/tables | All services/workers reading/writing the schema |
+| Traffic shift | Ingress/Gateway/Service mesh routes | Stable and candidate both receiving traffic |
+| Credential rotation | Secret/credential provider | Connection pools and all consumers |
+| Cluster policy change | Cluster-scoped objects | Multiple namespaces/services |
 
-Scope cần bao phủ tài nguyên thực sự bị thay đổi và những thao tác không thể chạy đồng thời an toàn.
+The scope should cover directly modified resources as well as operations that cannot safely run concurrently.
 
-### 2.4. Lock scope và rollout scope có thể khác nhau
+### 2.4. Lock Scope and Rollout Scope Can Differ
 
-Một Canary có thể chỉ mở 5% traffic, nhưng nó vẫn thay đổi shared database hoặc gateway route. Vì vậy, lock scope không nhất thiết bằng tỷ lệ traffic hoặc nhóm Pod được triển khai.
+A Canary may open only 5% traffic, yet still modify a shared database or gateway route. Therefore, lock scope does not necessarily equal traffic percentage or deployed Pod group.
 
-Ngược lại, hai service có thể chạy rollout cùng lúc nếu chúng dùng tài nguyên độc lập và dependency đã được thiết kế để tương thích.
+Conversely, two services can roll out concurrently if they use independent resources and dependencies are designed for compatibility.
 
-Đừng suy luận rằng mỗi pipeline triển khai một service thì không thể xung đột. Xung đột thường nằm ở database, config, secret, routing hoặc cluster resource dùng chung.
+Do not assume that because each pipeline deploys a different service they cannot conflict. Conflicts frequently occur in shared databases, configs, secrets, routing, or cluster resources.
 
-## 3. Các cơ chế điều phối phổ biến
+## 3. Common Coordination Mechanisms
 
-### 3.1. Exclusive lock / mutex
+### 3.1. Exclusive Lock / Mutex
 
-Mutex bảo đảm chỉ một owner được phép giữ quyền thay đổi một scope tại một thời điểm.
+A mutex guarantees that only one owner holds authority to modify a scope at a time.
 
-Luồng cơ bản:
+Basic flow:
 
-1. Pipeline yêu cầu lock theo scope key.
-2. Lock manager xác minh scope chưa có owner hợp lệ.
-3. Một pipeline nhận lock và token sở hữu.
-4. Pipeline thực hiện các bước thay đổi được bảo vệ.
-5. Pipeline giải phóng lock sau khi hoàn tất hoặc thất bại.
-6. Pipeline khác chờ hoặc nhận kết quả lock đang bận.
+1. Pipeline requests a lock by scope key.
+2. Lock manager verifies the scope has no valid owner.
+3. One pipeline receives the lock and an ownership token.
+4. Pipeline executes protected changes.
+5. Pipeline releases the lock upon completion or failure.
+6. Other pipelines wait or receive a lock-busy result.
 
-Ưu điểm là mô hình đơn giản và dễ giải thích. Hạn chế là pipeline có thể chờ lâu và lock bị giữ quá hạn nếu owner chết mà không giải phóng.
+The advantage is a simple, explainable model. The limitation is that pipelines may wait a long time and locks can be held past due if the owner dies without releasing.
 
-### 3.2. Queue tuần tự
+### 3.2. Sequential Queue
 
-Queue nhận các yêu cầu deployment và thực hiện theo thứ tự được xác định.
+A queue accepts deployment requests and executes them in a defined order.
 
-Có thể dùng:
+Options include:
 
-- FIFO theo thời điểm yêu cầu.
-- Priority queue cho emergency fix.
-- Merge queue cho thay đổi Git.
-- Queue theo service/environment.
-- Queue có coalescing để bỏ qua release trung gian đã lỗi thời.
+- FIFO by request time.
+- Priority queue for emergency fixes.
+- Merge queue for Git changes.
+- Per-service/environment queue.
+- Queue with coalescing to skip outdated intermediate releases.
 
-Queue giúp tránh nhiều pipeline cùng chạy trên một scope. Tuy nhiên, queue không tự bảo vệ tài nguyên nếu có một đường thay đổi khác bỏ qua queue.
+Queues prevent multiple pipelines from running concurrently on a scope. However, queues do not protect resources if another path bypasses the queue.
 
-### 3.3. Lease có thời hạn
+### 3.3. Time-Bounded Lease
 
-Lease là quyền sở hữu tạm thời có thời hạn. Owner phải gia hạn định kỳ để tiếp tục giữ quyền.
+A lease is temporary time-bounded ownership. The owner must renew periodically to keep holding authority.
 
-Một lease thường có:
+A lease typically includes:
 
 - Scope key.
 - Owner identity.
-- Lease ID hoặc generation.
-- Thời điểm acquire.
-- Thời điểm hết hạn.
-- Thời điểm gia hạn gần nhất.
-- Fencing token hoặc generation tăng dần nếu hệ thống hỗ trợ.
-- Trạng thái và audit metadata.
+- Lease ID or generation.
+- Acquisition timestamp.
+- Expiration timestamp.
+- Last renewal timestamp.
+- Fencing token or monotonically increasing generation if supported.
+- Status and audit metadata.
 
-Lease phù hợp với pipeline dài vì lock có thể tự hết hạn khi owner mất khả năng gia hạn. Tuy nhiên, chỉ có TTL chưa đủ để ngăn một owner cũ tiếp tục ghi sau khi lease đã hết hạn.
+Leases suit long-running pipelines because locks can auto-expire when an owner loses the ability to renew. However, a TTL alone cannot stop a stale owner from writing after the lease expires.
 
-### 3.4. Optimistic concurrency
+### 3.4. Optimistic Concurrency
 
-Optimistic concurrency không giữ lock trong toàn bộ thời gian. Writer đọc revision hiện tại, chuẩn bị thay đổi và chỉ commit nếu revision chưa bị thay đổi bởi writer khác.
+Optimistic concurrency does not hold a lock for the entire duration. A writer reads the current revision, prepares changes, and commits only if the revision has not been changed by another writer.
 
-Ví dụ:
+For example:
 
-- Đọc resourceVersion hoặc Git commit SHA.
-- Tạo patch dựa trên revision đó.
-- Commit với điều kiện revision vẫn khớp.
-- Nếu có conflict, đọc lại state và tính toán lại thay đổi.
+- Read `resourceVersion` or Git commit SHA.
+- Create a patch based on that revision.
+- Commit conditionally if the revision still matches.
+- On conflict, re-read state and recompute changes.
 
-Cơ chế này phù hợp với cập nhật ngắn, có thể retry và không cần giữ quyền độc quyền lâu. Nó không thay thế lock cho chuỗi thao tác nhiều bước có side effect không thể đảo ngược.
+This mechanism suits short, retryable updates that do not require long exclusive ownership. It does not replace locks for multi-step operations with irreversible side effects.
 
-### 3.5. Single-writer model
+### 3.5. Single-Writer Model
 
-Single-writer nghĩa là một hệ thống hoặc controller được chỉ định làm writer có thẩm quyền cho một phạm vi. Các actor khác chỉ gửi desired change tới writer đó.
+Single-writer means one designated system or controller serves as the authoritative writer for a scope. Other actors only submit desired changes to that writer.
 
-Ví dụ:
+For example:
 
-- Developer tạo pull request.
-- Merge queue tuần tự hóa thay đổi.
-- GitOps controller duy nhất reconcile cluster.
-- Pipeline không chạy lệnh apply trực tiếp song song với controller.
-- Thay đổi ngoài GitOps được thực hiện qua quy trình break-glass có audit.
+- Developers open pull requests.
+- A merge queue serializes changes.
+- A single GitOps controller reconciles the cluster.
+- Pipelines do not run direct apply commands concurrently with the controller.
+- Out-of-GitOps changes occur via an audited break-glass procedure.
 
-Single-writer giảm số nơi có thể ghi desired state. Nó không tự giải quyết các tác động runtime tới database hoặc dependency ngoài phạm vi controller.
+Single-writer reduces places able to write desired state. It does not automatically resolve runtime effects on databases or dependencies outside the controller's scope.
 
-### 3.6. So sánh nhanh
+### 3.6. Quick Comparison
 
-| Cơ chế | Bảo vệ điều gì? | Khi phù hợp |
+| Mechanism | What Does It Protect? | When Appropriate |
 |---|---|---|
-| Mutex | Một owner thay đổi scope tại một thời điểm | Release cùng service/resource có chuỗi thao tác dài |
-| Queue | Thứ tự thực hiện nhiều yêu cầu | Nhiều pipeline cùng chờ một environment |
-| Lease | Quyền sở hữu tạm thời có renew/expiry | Pipeline dài hoặc coordinator phân tán |
-| Optimistic concurrency | Không ghi nếu state đã đổi | Cập nhật ngắn dựa trên revision |
-| Single writer | Một nguồn có thẩm quyền ghi desired state | GitOps và controller-driven deployment |
+| Mutex | One owner modifies a scope at a time | Same-service/resource releases with long operation chains |
+| Queue | Execution order across multiple requests | Multiple pipelines waiting on one environment |
+| Lease | Temporary ownership with renew/expiry | Long pipelines or distributed coordinators |
+| Optimistic concurrency | Rejects writes if state changed | Short revision-based updates |
+| Single writer | One authoritative source writes desired state | GitOps and controller-driven deployments |
 
-Một hệ thống có thể kết hợp các cơ chế: queue chọn thứ tự, lease cấp quyền thực thi, fencing token chặn owner cũ và optimistic concurrency bảo vệ từng lần ghi.
+A system can combine mechanisms: a queue selects ordering, a lease grants execution authority, fencing tokens block stale owners, and optimistic concurrency protects individual writes.
 
-## 4. Thiết kế lock an toàn trong môi trường phân tán
+## 4. Designing Safe Locks in Distributed Environments
 
-### 4.1. Vì sao distributed lock khó hơn mutex trong một process?
+### 4.1. Why Are Distributed Locks Harder Than Single-Process Mutexes?
 
-Trong một process đơn, mutex được quản lý bởi runtime và owner không thể tiếp tục chạy ở một máy khác sau khi process kết thúc.
+In a single process, mutexes are managed by the runtime and an owner cannot continue executing on another machine after the process exits.
 
-Trong hệ thống phân tán:
+In distributed systems:
 
-- Pipeline có thể bị pause lâu do network hoặc runner suspension.
-- Lock manager có thể mất kết nối.
-- Một worker có thể không nhận được thông báo lease đã hết hạn.
-- Hai coordinator có thể quan sát trạng thái khác nhau trong một khoảng thời gian.
-- Request acquire/release có thể timeout dù server đã xử lý.
-- Một pipeline cũ có thể tiếp tục chạy sau khi pipeline mới đã nhận lease.
+- A pipeline can pause indefinitely due to networking or runner suspension.
+- The lock manager can lose connectivity.
+- A worker may not receive notification that its lease expired.
+- Two coordinators may observe different states temporarily.
+- Acquire/release requests may time out even though the server processed them.
+- An old pipeline can resume running after a new pipeline has acquired the lease.
 
-Vì vậy, distributed lock cần định danh owner, thời hạn, thao tác compare-and-set và cơ chế ngăn stale owner ghi tiếp.
+Hence, distributed locks need owner identity, expiration, compare-and-set operations, and mechanisms preventing stale owners from writing further.
 
-### 4.2. Lease TTL và heartbeat
+### 4.2. Lease TTL and Heartbeat
 
-Ví dụ một lease có TTL 60 giây, owner gia hạn mỗi 20 giây. Nếu owner không gia hạn, lease có thể được cấp cho pipeline khác sau khi hết hạn.
+For example, a lease with a 60-second TTL where the owner renews every 20 seconds. If the owner fails to renew, the lease can be granted to another pipeline after expiration.
 
-Các giá trị chỉ là ví dụ. TTL cần xét:
+Values are examples only. TTL must consider:
 
-- Thời gian pause tối đa của runner.
-- Độ trễ network.
-- Thời gian xử lý request tới lock manager.
-- Khả năng gia hạn khi hệ thống quá tải.
-- Mức độ nghiêm trọng nếu lock bị thu hồi sớm.
-- Thời gian phát hiện owner đã chết.
+- Maximum runner pause duration.
+- Network latency.
+- Request processing time to the lock manager.
+- Ability to renew under system overload.
+- Severity if the lock is reclaimed prematurely.
+- Time to detect a dead owner.
 
-TTL quá ngắn làm lease hết hạn nhầm khi pipeline vẫn hoạt động. TTL quá dài làm scope bị khóa lâu khi owner thực sự đã chết.
+Too short a TTL causes false expirations while the pipeline is active. Too long a TTL leaves the scope locked when the owner is truly dead.
 
-### 4.3. Fencing token
+### 4.3. Fencing Token
 
-Một lease hết hạn không thể buộc process cũ dừng ngay. Ví dụ:
+An expired lease cannot force an old process to stop immediately. For example:
 
-1. Pipeline A nhận lease generation 41.
-2. A bị pause do runner/network.
-3. Lease A hết hạn.
-4. Pipeline B nhận lease generation 42.
-5. A hoạt động trở lại và cố ghi thay đổi.
+1. Pipeline A acquires lease generation 41.
+2. A pauses due to runner/network issues.
+3. A's lease expires.
+4. Pipeline B acquires lease generation 42.
+5. A resumes and attempts to write changes.
 
-Nếu hệ thống chỉ kiểm tra owner lúc acquire, A có thể ghi sau B. Fencing token là số generation tăng đơn điệu được cấp mỗi lần quyền sở hữu thay đổi. Tài nguyên được bảo vệ phải từ chối thao tác mang token cũ hơn token đã chấp nhận.
+If the system checks ownership only at acquire time, A could write after B. A fencing token is a monotonically increasing generation number issued each time ownership changes. Protected resources must reject operations carrying a token older than the already-accepted token.
 
-Ví dụ logic:
+Example logic:
 
 ```text
 if incoming_fencing_token < resource.last_accepted_token:
@@ -243,64 +243,64 @@ else:
     resource.last_accepted_token = incoming_fencing_token
 ```
 
-Fencing chỉ có hiệu lực nếu mọi thao tác ghi quan trọng đi qua resource/gateway có kiểm tra token. Một token nằm trong log nhưng không được downstream kiểm tra không ngăn stale writer.
+Fencing is effective only if all critical writes pass through a resource/gateway that validates the token. A token merely logged and never checked downstream does not stop stale writers.
 
-### 4.4. Compare-and-set và ownership check
+### 4.4. Compare-and-Set and Ownership Checks
 
-Khi acquire/renew/release, dùng thao tác có điều kiện:
+For acquire/renew/release, use conditional operations:
 
-- Acquire chỉ khi lock chưa tồn tại hoặc lease đã hết hạn theo policy.
-- Renew chỉ khi owner ID và generation vẫn khớp.
-- Release chỉ khi owner ID và generation vẫn khớp.
-- Không xóa lock chỉ dựa trên scope key.
-- Không cho pipeline khác release lock của owner hiện tại.
+- Acquire only if no lock exists or the lease has expired per policy.
+- Renew only if owner ID and generation still match.
+- Release only if owner ID and generation still match.
+- Never delete a lock solely by scope key.
+- Never allow another pipeline to release the current owner's lock.
 
-Nếu pipeline A timeout khi acquire, nó cần đọc lại trạng thái trước khi retry để tránh hiểu nhầm request trước chưa thành công.
+If pipeline A times out during acquire, it must re-read state before retrying to avoid falsely assuming the previous request failed.
 
-### 4.5. Lock timeout và fail-closed
+### 4.5. Lock Timeouts and Fail-Closed
 
-Nếu lock manager không thể xác nhận quyền sở hữu, pipeline không nên tiếp tục mutation trong scope được bảo vệ.
+If the lock manager cannot confirm ownership, the pipeline should not proceed with mutations inside the protected scope.
 
-Một policy có thể:
+A policy can:
 
-- Chờ trong giới hạn.
-- Retry với exponential backoff và jitter.
-- Hủy hoặc đưa request về queue.
-- Escalate khi quá thời gian.
-- Fail closed đối với production/destructive change.
+- Wait within bounds.
+- Retry with exponential backoff and jitter.
+- Cancel or re-queue the request.
+- Escalate upon timeout.
+- Fail closed for production/destructive changes.
 
-Không chuyển sang best effort deploy khi không lấy được lock trừ khi đây là một quy trình emergency riêng đã được phê duyệt.
+Do not fall back to best-effort deploys when failing to acquire a lock unless it is a separate, approved emergency procedure.
 
-## 5. Tránh stale lock, deadlock và split-brain
+## 5. Avoiding Stale Locks, Deadlocks, and Split-Brain
 
-### 5.1. Stale lock
+### 5.1. Stale Locks
 
-Stale lock xuất hiện khi owner đã chết hoặc không còn khả năng thực hiện nhưng lock vẫn được giữ.
+Stale locks occur when an owner dies or can no longer proceed while the lock remains held.
 
-Cách xử lý:
+Remediation:
 
-- Dùng lease TTL.
-- Có heartbeat và last-renew timestamp.
-- Hiển thị owner, pipeline URL, release ID và thời điểm acquire.
-- Chỉ reclaim sau khi kiểm tra lease expiry theo quy tắc nhất quán.
-- Ghi audit event khi reclaim.
-- Dùng fencing token để chặn owner cũ.
-- Không xóa lock thủ công nếu chưa biết owner còn hoạt động hay không.
+- Use lease TTLs.
+- Maintain heartbeats and last-renew timestamps.
+- Display owner, pipeline URL, release ID, and acquisition time.
+- Reclaim only after checking lease expiry under consistent rules.
+- Log an audit event upon reclaim.
+- Use fencing tokens to block old owners.
+- Do not delete locks manually without verifying whether the owner is still active.
 
-### 5.2. Deadlock khi khóa nhiều scope
+### 5.2. Deadlocks When Locking Multiple Scopes
 
-Giả sử pipeline A khóa database rồi chờ service. Pipeline B khóa service rồi chờ database. Cả hai giữ một phần lock và chờ nhau.
+Suppose pipeline A locks the database and waits for the service. Pipeline B locks the service and waits for the database. Both hold one lock and wait on each other.
 
-Các biện pháp:
+Countermeasures:
 
-1. Sắp xếp scope key theo thứ tự chuẩn và luôn acquire cùng thứ tự.
-2. Hoặc yêu cầu coordinator cấp tất cả lock như một thao tác nguyên tử.
-3. Nếu không lấy được lock tiếp theo, release lock đã có rồi retry toàn bộ.
-4. Đặt acquisition timeout.
-5. Không giữ lock trong lúc chờ người duyệt hoặc chờ deployment window quá dài.
-6. Ghi lock dependency để phát hiện vòng chờ.
+1. Sort scope keys in a canonical order and always acquire in the same order.
+2. Or ask the coordinator to grant all locks as an atomic operation.
+3. If the next lock cannot be acquired, release held locks and retry the whole set.
+4. Set acquisition timeouts.
+5. Do not hold locks while waiting on human approvals or long deployment windows.
+6. Record lock dependencies to detect wait cycles.
 
-Ví dụ thứ tự chuẩn:
+Example canonical order:
 
 ```text
 1. production/cluster-a
@@ -309,204 +309,204 @@ Ví dụ thứ tự chuẩn:
 4. production/traffic/catalog-api
 ```
 
-Thứ tự phải được định nghĩa nhất quán trong mọi pipeline.
+The order must be defined consistently across every pipeline.
 
-### 5.3. Split-brain
+### 5.3. Split-Brain
 
-Split-brain xảy ra khi hai actor tin rằng mình đang có quyền sở hữu cùng một scope. Có thể do lock service không nhất quán, lease expiry, network partition hoặc cơ chế failover sai.
+Split-brain happens when two actors believe they own the same scope. Causes include an inconsistent lock service, lease expiration, network partitions, or flawed failover mechanisms.
 
-Giảm rủi ro bằng:
+Reduce risk via:
 
-- Lock store có consistency phù hợp cho compare-and-set.
-- Owner identity và generation duy nhất.
-- Fencing token được kiểm tra ở resource đích.
-- Không cho deploy khi mất kết nối lock manager.
-- Theo dõi duplicate owner và lease transition.
-- Diễn tập failover, pause runner và network partition.
+- A lock store with appropriate consistency for compare-and-set.
+- Unique owner identities and generations.
+- Fencing tokens validated at target resources.
+- Blocking deploys when disconnected from the lock manager.
+- Monitoring duplicate owners and lease transitions.
+- Rehearsing failovers, runner pauses, and network partitions.
 
-Không tuyên bố lock an toàn chỉ vì có Redis key với TTL. Cần xác định consistency, failover semantics và downstream enforcement.
+Do not claim a lock is safe just because it uses a Redis key with a TTL. Verify consistency, failover semantics, and downstream enforcement.
 
-## 6. Chọn thời điểm acquire và release lock
+## 6. Choosing When to Acquire and Release Locks
 
-### 6.1. Không khóa quá sớm
+### 6.1. Do Not Lock Too Early
 
-Nếu acquire lock trước khi build, test hoặc chờ approval, pipeline có thể giữ scope trong thời gian dài dù chưa thay đổi tài nguyên.
+If a lock is acquired before building, testing, or waiting for approvals, the pipeline may hold the scope for a long time without mutating resources.
 
-Các bước thường có thể chạy song song trước khi acquire:
+Steps that can typically run in parallel before acquiring:
 
-- Build artifact immutable.
-- Unit test.
+- Build immutable artifact.
+- Unit tests.
 - Static analysis.
-- Security scan.
-- Tạo manifest diff.
-- Chuẩn bị release plan.
-- Thu thập approval cho một scope/digest đã cố định.
+- Security scans.
+- Generate manifest diff.
+- Prepare release plan.
+- Gather approvals for a fixed scope/digest.
 
-Trước khi mutation bắt đầu, pipeline acquire lock và xác minh release vẫn đúng revision, approval còn hiệu lực và evidence chưa stale.
+Before mutation starts, the pipeline acquires the lock and verifies the release still matches the revision, approvals remain valid, and evidence is not stale.
 
-### 6.2. Không release quá sớm
+### 6.2. Do Not Release Too Early
 
-Nếu release lock ngay sau apply, nhưng rollout, traffic shift hoặc migration vẫn đang diễn ra, pipeline khác có thể bắt đầu một thay đổi xung đột.
+If the lock is released immediately after apply, while rollout, traffic shifting, or migration is still underway, another pipeline might start a conflicting change.
 
-Lock nên được giữ qua các giai đoạn cần tính tuần tự:
+The lock should be held through stages requiring serialization:
 
-- Apply thay đổi được bảo vệ.
-- Chờ rollout hoặc migration đạt điều kiện.
-- Kiểm tra health/guardrail.
-- Promotion traffic nếu cùng scope.
-- Hoàn tất hoặc rollback về trạng thái đã xác định.
+- Applying protected changes.
+- Waiting for rollout or migration criteria.
+- Checking health/guardrails.
+- Traffic promotion if within the same scope.
+- Completion or rollback to a defined state.
 
-Tuy nhiên, không nhất thiết giữ exclusive lock trong toàn bộ cửa sổ quan sát dài nếu candidate đang chạy ổn định và thay đổi khác có thể an toàn. Khi đó có thể dùng release coordinator với trạng thái reservation/active rollout, hoặc khóa riêng thao tác promotion. Phải xác định rõ những thao tác nào được phép chạy song song trong giai đoạn observe.
+However, holding an exclusive lock across an entire long observation window is not always necessary if the candidate is running steadily and other changes can be safe. In that case, a release coordinator with a reservation/active rollout state can be used, or promotion operations locked separately. Clearly define which operations may run concurrently during observation.
 
-### 6.3. Lock lifetime theo stage
+### 6.3. Lock Lifetime by Stage
 
-| Stage | Cần lock? | Lý do |
+| Stage | Need Lock? | Reason |
 |---|---|---|
-| Build/test | Thường không | Chưa mutate production scope |
-| Approval wait | Thường không giữ exclusive lock | Tránh khóa tài nguyên khi chờ người |
-| Preflight production | Có thể acquire ngắn | Kiểm tra state không bị thay đổi trước mutation |
-| Apply manifest | Có | Tránh concurrent writer |
-| Database migration | Có lock database/schema riêng | Tuần tự hóa DDL/backfill có xung đột |
-| Rollout health check | Tùy scope/policy | Có thể giữ active rollout reservation |
-| Traffic promotion | Có nếu cùng route/scope | Tránh hai release cùng thay routing |
-| Long observation | Có thể dùng reservation hoặc coordinator state | Không giữ lock cứng không cần thiết |
-| Contract/destructive change | Có, thường là lock chặt | Ngăn consumer/release khác tạo dependency |
-| Cleanup | Khóa scope bị cleanup tác động | Tránh xóa tài nguyên release mới |
+| Build/test | Usually no | Not mutating production scope yet |
+| Approval wait | Usually do not hold exclusive lock | Avoid blocking scope while waiting for humans |
+| Production preflight | Short acquisition possible | Verify state was not altered prior to mutation |
+| Apply manifest | Yes | Prevent concurrent writers |
+| Database migration | Dedicated database/schema lock | Serialize conflicting DDL/backfills |
+| Rollout health check | Depends on scope/policy | May hold an active rollout reservation |
+| Traffic promotion | Yes if sharing route/scope | Prevent two releases changing routing simultaneously |
+| Long observation | Can use reservation or coordinator state | Avoid holding hard locks unnecessarily |
+| Contract/destructive change | Yes, usually strict lock | Prevent other consumers/releases from creating dependencies |
+| Cleanup | Lock scope affected by cleanup | Avoid deleting resources of a newer release |
 
-### 6.4. Release trong finally/cleanup
+### 6.4. Release in Finally/Cleanup
 
-Pipeline cần có cơ chế release lock khi:
+Pipelines must release locks on:
 
-- Thành công.
-- Thất bại.
-- Bị hủy.
-- Hết deadline.
-- Runner bị terminate.
-- Lease mất hiệu lực.
+- Success.
+- Failure.
+- Cancellation.
+- Deadline expiration.
+- Runner termination.
+- Lease invalidation.
 
-Dùng cleanup/finally trong workflow để release nếu owner/generation vẫn khớp. Nếu process bị kill và không chạy cleanup, TTL/lease expiry là lớp phục hồi bổ sung.
+Use cleanup/finally blocks in workflows to release if owner/generation still match. If a process is killed and skips cleanup, TTL/lease expiry acts as a secondary recovery layer.
 
-Không release lock nếu pipeline không còn chứng minh mình là owner. Nếu lease đã được cấp cho owner mới, thao tác release cũ phải bị từ chối.
+Do not release a lock if the pipeline can no longer prove ownership. If the lease has already passed to a new owner, the old release attempt must be rejected.
 
-## 7. Điều phối nhiều pipeline trong CI/CD
+## 7. Coordinating Multiple Pipelines in CI/CD
 
-### 7.1. Concurrency group
+### 7.1. Concurrency Groups
 
-Nhiều CI/CD platform có cơ chế concurrency group hoặc environment lock. Ý tưởng là mọi job cùng một key được tuần tự hóa hoặc chỉ một job được chạy.
+Many CI/CD platforms provide concurrency groups or environment locks. The idea is that all jobs sharing a key are serialized or only one job runs.
 
-Ví dụ khóa theo service/environment:
+Example lock by service/environment:
 
 ```text
 concurrency_key = "deploy:production:catalog-api"
 ```
 
-Pipeline cho Catalog API production dùng cùng key sẽ không chạy mutation đồng thời. Pipeline cho Billing API có key khác nên có thể chạy song song nếu không dùng chung scope xung đột.
+Pipelines for Catalog API production sharing the key will not run mutations concurrently. Billing API pipelines have a different key and can run in parallel unless sharing a conflicting dependency scope.
 
-Tên cấu hình và semantics khác nhau theo CI provider. Cần xác minh:
+Configuration names and semantics vary by CI provider. Verify:
 
-- Job mới chờ hay hủy job cũ?
-- Có FIFO không?
-- Có cho phép nhiều pending job?
-- Lock có tồn tại qua runner restart không?
-- Lock bao phủ toàn job hay chỉ một stage?
-- Cancellation có chạy cleanup không?
-- Scope key có áp dụng cho mọi repository/team không?
+- Do new jobs wait or cancel old jobs?
+- Is it FIFO?
+- Are multiple pending jobs allowed?
+- Does the lock survive runner restarts?
+- Does the lock cover the entire job or only one stage?
+- Does cancellation execute cleanup?
+- Do scope keys apply across all repositories/teams?
 
-### 7.2. Cancel-in-progress có thể nguy hiểm
+### 7.2. Cancel-in-Progress Can Be Dangerous
 
-Một số hệ thống cho phép job mới hủy job đang chạy trong cùng concurrency group. Điều này hữu ích cho build/test hoặc preview environment, nhưng có thể nguy hiểm nếu job cũ đang:
+Some systems let new jobs cancel running jobs in the same concurrency group. This is helpful for build/test or preview environments, but can be dangerous if the old job is:
 
-- Chạy migration.
-- Thực hiện traffic shift.
-- Drain connection.
-- Cập nhật shared secret.
-- Thay đổi resource theo nhiều bước.
-- Đang phục hồi sau một lần deploy lỗi.
+- Running a migration.
+- Executing a traffic shift.
+- Draining connections.
+- Rotating shared secrets.
+- Modifying resources in multiple steps.
+- Recovering from a failed deploy.
 
-Không hủy một deployment đang mutation chỉ vì có commit mới hơn. Cần cho job cũ dừng an toàn, xác định trạng thái thực tế và chuyển ownership có kiểm soát.
+Do not cancel a mutating deployment merely because a newer commit arrived. Allow the old job to stop safely, determine actual state, and hand off ownership cleanly.
 
-### 7.3. Queue và coalescing
+### 7.3. Queues and Coalescing
 
-Nếu có nhiều commit liên tiếp cho cùng service, không phải lúc nào cũng cần triển khai mọi commit trung gian.
+If multiple consecutive commits arrive for the same service, deploying every intermediate commit is not always necessary.
 
-Có thể coalesce pending request:
+Pending requests can be coalesced:
 
-- Giữ job đang chạy tới điểm an toàn.
-- Bỏ qua pending release đã superseded.
-- Chọn release mới nhất đã build/test đầy đủ.
-- Giữ lại lịch sử request và lý do bỏ qua.
-- Không gộp hai migration hoặc side effect nếu thứ tự nghiệp vụ bắt buộc.
+- Let the running job reach a safe point.
+- Skip superseded pending releases.
+- Pick the latest release that has been fully built/tested.
+- Keep request history and skip reasons.
+- Do not merge two migrations or side effects if business ordering is mandatory.
 
-Coalescing không đồng nghĩa xóa commit hay bỏ qua migration cần thiết. Release manifest phải xác định state đích và các migration phụ thuộc.
+Coalescing does not mean deleting commits or skipping necessary migrations. The release manifest must specify the target state and dependent migrations.
 
-## 8. GitOps: một nguồn desired state, một writer có thẩm quyền
+## 8. GitOps: One Desired-State Source, One Authoritative Writer
 
-### 8.1. GitOps reconcile hoạt động như thế nào?
+### 8.1. How Does GitOps Reconciliation Work?
 
-Trong GitOps, repository lưu desired state. Controller theo dõi repository và reconcile cluster để đưa actual state gần desired state.
+In GitOps, a repository stores desired state. A controller watches the repository and reconciles the cluster to bring actual state closer to desired state.
 
-Một pipeline có thể tạo pull request hoặc commit thay đổi manifest. GitOps controller sau đó apply trạng thái đã merge.
+A pipeline can open a pull request or commit manifest changes. The GitOps controller then applies the merged state.
 
-Điều này tạo ra một mô hình điều phối tốt nếu:
+This yields a strong coordination model if:
 
-- Có một nguồn desired state có thẩm quyền.
-- Thay đổi được review và merge theo thứ tự.
-- Controller là writer chính cho các resource trong scope.
-- Các thao tác thủ công không tạo drift ngoài quy trình.
-- Release được theo dõi tới khi controller sync và health đạt.
+- There is one authoritative desired-state source.
+- Changes are reviewed and merged in order.
+- The controller is the primary writer for resources in scope.
+- Manual operations do not introduce out-of-process drift.
+- Releases are tracked until controller sync and health pass.
 
-### 8.2. Git merge tuần tự chưa đủ cho mọi runtime conflict
+### 8.2. Sequential Git Merges Are Not Enough for Every Runtime Conflict
 
-Hai pull request có thể merge tuần tự nhưng hai rollout vẫn có thể overlap nếu controller reconcile nhanh và release đầu chưa hoàn tất health/promotion.
+Two pull requests can merge sequentially while two rollouts still overlap if the controller reconciles quickly and the first release has not finished health/promotion checks.
 
-Ví dụ:
+For example:
 
-1. Commit A cập nhật image v12.
-2. Controller bắt đầu rollout v12.
-3. Commit B cập nhật config hoặc image v13.
-4. Controller tiếp tục reconcile desired state mới.
-5. Rollout v12 có thể bị superseded khi chưa hoàn tất quan sát.
+1. Commit A updates image v12.
+2. Controller starts rolling out v12.
+3. Commit B updates config or image v13.
+4. Controller proceeds to reconcile the new desired state.
+5. Rollout v12 can be superseded before observation completes.
 
-Nếu quy trình yêu cầu v12 phải qua Canary gate trước khi v13 được promotion, cần release coordinator hoặc merge/promotion gate giữ thứ tự qua toàn bộ lifecycle cần thiết.
+If workflow policy requires v12 to clear Canary gates before v13 is promoted, a release coordinator or merge/promotion gate must preserve ordering across the full required lifecycle.
 
-### 8.3. Tránh hai writer cùng quản lý một resource
+### 8.3. Avoiding Two Writers Managing the Same Resource
 
-Không nên để:
+Avoid having:
 
-- GitOps controller quản lý Deployment.
-- Pipeline khác chạy lệnh apply trực tiếp cùng Deployment.
-- Một operator khác sửa cùng field mà không có field ownership rõ ràng.
-- Người vận hành sửa trực tiếp production rồi GitOps lập tức revert hoặc ghi đè.
+- A GitOps controller managing a Deployment.
+- Another pipeline running direct apply commands on the same Deployment.
+- Another operator modifying the same fields without clear field ownership.
+- Operators editing production directly and GitOps immediately reverting or overwriting it.
 
-Chọn một writer có thẩm quyền cho mỗi field/resource. Nếu cần emergency manual change, ghi nhận change, cập nhật source of truth và reconcile lại theo quy trình.
+Choose one authoritative writer per field/resource. If emergency manual changes are needed, record the change, update the source of truth, and reconcile per procedure.
 
-### 8.4. Merge queue và promotion queue
+### 8.4. Merge Queues and Promotion Queues
 
-Có thể dùng:
+You can use:
 
-- Pull request review để xác nhận change.
-- Merge queue để tuần tự hóa cập nhật repository.
-- Release queue để tuần tự hóa promotion.
-- GitOps controller để apply desired state.
-- Health gate để quyết định có được merge/promote revision kế tiếp không.
+- Pull request reviews to validate changes.
+- Merge queues to serialize repository updates.
+- Release queues to serialize promotions.
+- GitOps controllers to apply desired state.
+- Health gates to decide whether the next revision may merge/promote.
 
-Merge queue kiểm soát thứ tự thay đổi Git; release queue kiểm soát thứ tự tác động runtime. Hai queue giải quyết hai vấn đề liên quan nhưng khác nhau.
+A merge queue controls the order of Git changes; a release queue controls the order of runtime effects. The two queues solve related but distinct problems.
 
-## 9. Kubernetes Lease và optimistic concurrency
+## 9. Kubernetes Leases and Optimistic Concurrency
 
 ### 9.1. Lease API
 
-Kubernetes cung cấp resource Lease trong API group coordination.k8s.io, thường được dùng cho leader election và coordination.
+Kubernetes provides the `Lease` resource in the `coordination.k8s.io` API group, often used for leader election and coordination.
 
-Các field quan trọng gồm:
+Important fields include:
 
-- holderIdentity: identity của holder.
-- leaseDurationSeconds: thời lượng lease.
-- acquireTime: thời điểm acquire.
-- renewTime: lần renew gần nhất.
-- leaseTransitions: số lần chuyển holder.
+- `holderIdentity`: identity of the holder.
+- `leaseDurationSeconds`: duration of the lease.
+- `acquireTime`: acquisition timestamp.
+- `renewTime`: last renewal timestamp.
+- `leaseTransitions`: number of holder handoffs.
 
-Ví dụ object minh họa:
+Illustrative object example:
 
 ```yaml
 apiVersion: coordination.k8s.io/v1
@@ -522,111 +522,111 @@ spec:
   leaseTransitions: 7
 ```
 
-Đây là ví dụ minh họa trạng thái Lease. Một coordinator cần quản lý cập nhật bằng API, resourceVersion và quy tắc ownership; không nên copy timestamp/generation tĩnh này vào manifest và xem như lock hoạt động.
+This is an illustrative Lease state example. A coordinator must manage updates via API, `resourceVersion`, and ownership rules; do not copy static timestamps/generations into manifests and treat them as working locks.
 
-Lease API không tự cung cấp fencing token cho mọi resource được bảo vệ. Nếu cần ngăn stale owner ghi, coordinator phải cấp generation tăng đơn điệu và resource/gateway đích phải kiểm tra token đó.
+The Lease API does not inherently supply fencing tokens for all protected resources. If stale owners must be blocked from writing, the coordinator must issue monotonically increasing generations and target resources/gateways must validate that token.
 
-### 9.2. ResourceVersion và compare-and-set
+### 9.2. ResourceVersion and Compare-and-Set
 
-Kubernetes API sử dụng resourceVersion để hỗ trợ optimistic concurrency. Khi cập nhật object, client dựa trên revision đã đọc; nếu object bị thay đổi bởi writer khác, update có thể bị conflict và cần đọc lại.
+The Kubernetes API uses `resourceVersion` to support optimistic concurrency. When updating an object, clients base updates on the read revision; if the object was modified by another writer, the update can conflict and require re-reading.
 
-Điều này giúp tránh lost update ở cấp object. Nó không tự tuần tự hóa toàn bộ quy trình gồm nhiều object, database migration, traffic shift và health gate.
+This prevents lost updates at the object level. It does not automatically serialize an entire multi-object workflow involving database migrations, traffic shifts, and health gates.
 
-### 9.3. RBAC và namespace
+### 9.3. RBAC and Namespaces
 
-Nếu dùng Lease để điều phối:
+If using Leases for coordination:
 
-- Chỉ coordinator/service account được tạo, đọc và cập nhật Lease liên quan.
-- Không cấp quyền ghi Lease cho mọi workload.
-- Chuẩn hóa tên scope và namespace.
-- Không cho pipeline tự thay holderIdentity để chiếm quyền.
-- Audit acquire, renew, takeover và release.
-- Có policy cleanup Lease cũ nhưng không xóa Lease đang còn hiệu lực.
+- Only the coordinator/service account may create, read, and update relevant Leases.
+- Do not grant Lease write access to all workloads.
+- Standardize scope names and namespaces.
+- Do not let pipelines arbitrarily overwrite `holderIdentity` to seize ownership.
+- Audit acquire, renew, takeover, and release events.
+- Have a cleanup policy for old Leases without deleting still-valid Leases.
 
-### 9.4. Khi nào nên dùng external coordinator?
+### 9.4. When to Use an External Coordinator?
 
-Nếu release cần khóa nhiều cluster, database, cloud resource hoặc nhiều GitOps controller, một Kubernetes Lease trong một cluster có thể không đủ làm nguồn điều phối toàn cục.
+If a release must lock multiple clusters, databases, cloud resources, or multiple GitOps controllers, a Kubernetes Lease in a single cluster may be insufficient as a global coordination source.
 
-Có thể dùng release orchestration service hoặc lock store có consistency và durability phù hợp. Dù chọn công cụ nào, cần giữ cùng nguyên tắc: scope chuẩn, owner, lease, generation/fencing, audit và downstream enforcement.
+A release orchestration service or lock store with appropriate consistency and durability can be used. Regardless of tooling, maintain the same principles: normalized scopes, owners, leases, generations/fencing, auditing, and downstream enforcement.
 
-## 10. Điều phối database migration và shared dependency
+## 10. Coordinating Database Migrations and Shared Dependencies
 
-### 10.1. Vì sao migration cần lock riêng?
+### 10.1. Why Do Migrations Need Dedicated Locks?
 
-Một service lock không bảo vệ database nếu nhiều service cùng chạy migration trên một schema.
+A service lock does not protect a database if multiple services run migrations on one schema.
 
-Database migration có thể:
+Database migrations can:
 
-- Tạo hoặc drop index.
-- Thêm/drop column.
-- Thay đổi constraint.
-- Backfill dữ liệu lớn.
-- Chuyển dữ liệu giữa bảng.
-- Thay stored procedure hoặc view.
-- Thay đổi transaction/locking behavior.
+- Create or drop indexes.
+- Add/drop columns.
+- Modify constraints.
+- Backfill large datasets.
+- Move data across tables.
+- Alter stored procedures or views.
+- Change transaction/locking behavior.
 
-Các thao tác này có thể xung đột hoặc tạo tải đáng kể dù pipeline triển khai service khác nhau.
+These operations can conflict or create substantial load even when pipelines deploy different services.
 
-### 10.2. Migration lock
+### 10.2. Migration Locks
 
-Migration framework thường có migration history table hoặc cơ chế lock riêng. Một số database hỗ trợ advisory lock. Cần xác minh semantics của tool/engine:
+Migration frameworks typically have a migration history table or dedicated locking mechanism. Some databases support advisory locks. Verify tool/engine semantics:
 
-- Lock có theo database/schema hay theo migration set?
-- Lock có tự hết khi connection/process chết?
-- Có thể có hai migration runner cùng lúc không?
-- Migration có transaction hay không?
-- DDL nào không thể chạy trong transaction?
-- Lock timeout và retry behavior là gì?
+- Is the lock scoped to database/schema or migration set?
+- Does the lock expire automatically if the connection/process dies?
+- Can two migration runners execute concurrently?
+- Are migrations transactional or non-transactional?
+- Which DDL cannot run inside a transaction?
+- What are the lock timeout and retry behaviors?
 
-Không dùng lock pipeline thay cho migration lock nếu có thể có người chạy migration từ một đường khác.
+Do not rely on a pipeline lock instead of a migration lock if someone could run migrations through another path.
 
-### 10.3. Phối hợp app release với migration
+### 10.3. Coordinating App Releases with Migrations
 
-Một release có thể gồm:
+A release may include:
 
 1. Acquire service scope.
 2. Acquire database/schema scope.
 3. Apply expand migration.
-4. Deploy app tương thích.
-5. Backfill theo job riêng có checkpoint.
-6. Kiểm tra data correctness.
-7. Mở traffic/promotion.
-8. Giữ schema cũ trong rollback window.
-9. Contract sau khi đủ điều kiện và approval riêng.
+4. Deploy compatible app.
+5. Backfill via a separate checkpointed job.
+6. Verify data correctness.
+7. Open traffic/promotion.
+8. Keep old schema during the rollback window.
+9. Contract after criteria and separate approval are met.
 
-Không nhất thiết giữ database lock độc quyền suốt toàn bộ rollback window. Sau khi DDL hoàn tất, database có thể được dùng bình thường nếu schema tương thích. Cần phân biệt lock cho DDL/migration với release reservation cho các bước promotion.
+An exclusive database lock does not necessarily need to be held for the entire rollback window. Once DDL completes, the database can operate normally if schemas are compatible. Distinguish locks for DDL/migrations from release reservations for promotion steps.
 
-### 10.4. Shared dependency khác
+### 10.4. Other Shared Dependencies
 
-Áp dụng cùng cách nghĩ với:
+Apply the same thinking to:
 
-- Message broker topic/schema.
-- Shared cache namespace.
-- API gateway route.
-- TLS certificate/secret.
-- Service mesh policy.
-- Cluster-wide CRD/operator.
-- DNS record.
-- Feature flag namespace.
+- Message broker topics/schemas.
+- Shared cache namespaces.
+- API gateway routes.
+- TLS certificates/secrets.
+- Service mesh policies.
+- Cluster-wide CRDs/operators.
+- DNS records.
+- Feature flag namespaces.
 
-Scope phải bao phủ dependency được thay đổi và consumer có thể bị ảnh hưởng.
+Scopes must cover modified dependencies and potentially impacted consumers.
 
-## 11. Điều phối nhiều scope và dependency graph
+## 11. Coordinating Multiple Scopes and Dependency Graphs
 
-### 11.1. Một release có thể cần nhiều lock
+### 11.1. One Release May Need Multiple Locks
 
-Ví dụ release Checkout API có thể cần:
+For example, a Checkout API release may require:
 
-- production/cluster-a/namespace-checkout
-- production/database/checkout-schema
-- production/gateway/checkout-route
-- production/secrets/payment-credentials
+- `production/cluster-a/namespace-checkout`
+- `production/database/checkout-schema`
+- `production/gateway/checkout-route`
+- `production/secrets/payment-credentials`
 
-Nếu các lock được lấy rời rạc, pipeline có thể giữ một phần và chờ phần còn lại. Dùng thứ tự chuẩn hoặc coordinator có khả năng acquire một tập scope.
+If locks are acquired piecemeal, a pipeline can hold some while waiting for others. Use canonical ordering or a coordinator capable of acquiring a set of scopes.
 
-### 11.2. Dependency graph
+### 11.2. Dependency Graphs
 
-Biểu diễn quan hệ phụ thuộc:
+Represent dependency relationships:
 
 ```mermaid
 flowchart TD
@@ -637,11 +637,11 @@ flowchart TD
     E --> F[Contract old schema]
 ```
 
-Các bước có thể chạy song song nếu độc lập. Các bước có dependency cần được sắp thứ tự. Lock không thay thế dependency graph; nó chỉ ngăn một số hoạt động đồng thời.
+Independent steps can run in parallel. Dependent steps must be ordered. Locks do not replace dependency graphs; they merely prevent certain concurrent activities.
 
-### 11.3. Deterministic lock ordering
+### 11.3. Deterministic Lock Ordering
 
-Nếu nhiều release cần database và service lock, tất cả phải lấy theo cùng một thứ tự. Ví dụ:
+If multiple releases need database and service locks, all must acquire them in the same order. For example:
 
 1. Organization/environment scope.
 2. Cluster/region scope.
@@ -649,39 +649,39 @@ Nếu nhiều release cần database và service lock, tất cả phải lấy t
 4. Service scope.
 5. Traffic route scope.
 
-Định nghĩa một canonical ordering trong coordinator. Không để mỗi pipeline tự sắp thứ tự theo cách khác.
+Define a canonical ordering in the coordinator. Do not allow each pipeline to order locks differently.
 
-### 11.4. Ưu tiên và fairness
+### 11.4. Priority and Fairness
 
-Nếu một release dài liên tục giữ scope, các release khác có thể chờ vô hạn. Cần policy:
+If a long release continuously holds a scope, other releases could wait indefinitely. Policies are needed:
 
-- FIFO hoặc weighted fairness.
-- Priority cho emergency fix.
-- Giới hạn thời gian chờ.
-- Giới hạn thời gian giữ lease.
-- Thông báo queue age.
-- Cơ chế hủy pending release đã superseded.
-- Tránh emergency priority làm starvation mọi release thường xuyên.
+- FIFO or weighted fairness.
+- Priority for emergency fixes.
+- Maximum wait time limits.
+- Maximum lease hold limits.
+- Queue age alerts.
+- Mechanism to cancel superseded pending releases.
+- Preventing emergency priority from starving regular releases indefinitely.
 
-Emergency priority không được bỏ qua compatibility hoặc safety check. Nó chỉ thay đổi thứ tự chờ và yêu cầu approval theo quy trình khẩn cấp.
+Emergency priority must not bypass compatibility or safety checks. It only changes queue ordering and requires emergency-process approval.
 
-## 12. Pipeline điều phối mẫu
+## 12. Sample Orchestration Pipeline
 
-### 12.1. Luồng tổng quát
+### 12.1. Overall Flow
 
-1. Build artifact immutable và chạy test.
-2. Tạo release manifest gồm digest, config revision và scope set.
-3. Phân loại risk và hoàn tất approval cần thiết.
-4. Xác định tất cả scope xung đột.
-5. Acquire lock/lease theo canonical order.
-6. Xác minh owner/generation và desired state chưa bị thay đổi.
-7. Thực hiện mutation.
-8. Theo dõi rollout, migration và health gate.
-9. Ghi deployment result và trạng thái thực tế.
-10. Release lock/reservation đúng ownership.
-11. Nếu thất bại, thực hiện rollback/forward recovery theo plan trước khi cho release tiếp theo vào scope.
+1. Build immutable artifact and run tests.
+2. Create release manifest containing digest, config revision, and scope set.
+3. Classify risk and complete required approvals.
+4. Identify all conflicting scopes.
+5. Acquire locks/leases in canonical order.
+6. Verify owner/generation and that desired state has not changed.
+7. Execute mutations.
+8. Monitor rollout, migration, and health gates.
+9. Record deployment results and actual state.
+10. Release locks/reservations with verified ownership.
+11. On failure, execute rollback/forward recovery per plan before admitting the next release to the scope.
 
-### 12.2. Pseudocode acquire/renew/release
+### 12.2. Acquire/Renew/Release Pseudocode
 
 ```text
 release = load_immutable_release_manifest()
@@ -716,287 +716,286 @@ finally:
         release_if_still_owned(lease)
 ```
 
-Đây là pseudocode mô tả policy. Implementation cần xử lý lỗi khi acquire scope thứ hai thất bại: release các lease đã lấy rồi retry toàn bộ theo backoff. Không tiếp tục mutation khi chỉ có một phần scope được bảo vệ.
+This is pseudocode illustrating policy. Implementations must handle failures when acquiring a second scope fails: release already-held leases and retry the full set with backoff. Do not proceed with mutations when only a subset of scopes is protected.
 
-### 12.3. Xử lý mất lease giữa chừng
+### 12.3. Handling Mid-Flight Lease Loss
 
-Nếu heartbeat thất bại hoặc coordinator xác nhận lease đã mất:
+If heartbeats fail or the coordinator confirms the lease is lost:
 
-- Ngừng bắt đầu mutation mới.
-- Không tiếp tục traffic promotion.
-- Kiểm tra fencing generation.
-- Chuyển pipeline sang trạng thái ownership-lost.
-- Ghi trạng thái mutation đã hoàn tất/chưa hoàn tất.
-- Chỉ resume khi acquire quyền mới và kiểm tra actual state.
-- Không giả định job có thể tiếp tục từ dòng lệnh kế tiếp.
+- Stop initiating new mutations.
+- Do not proceed with traffic promotions.
+- Check fencing generation.
+- Transition the pipeline to an `ownership-lost` state.
+- Record completed vs. incomplete mutations.
+- Resume only after acquiring new authority and verifying actual state.
+- Do not assume the job can continue from the next line.
 
-Với một DDL đã commit hoặc side effect không thể hủy, cần ghi lại trạng thái và dùng recovery plan. Không cố rollback tự động khi chưa biết tác động đã xảy ra.
+For committed DDL or irreversible side effects, record state and follow the recovery plan. Do not attempt automatic rollbacks before knowing which effects occurred.
 
-## 13. Rollback, cancellation và release mới hơn
+## 13. Rollback, Cancellation, and Newer Releases
 
-### 13.1. Rollback cũng cần được điều phối
+### 13.1. Rollback Must Also Be Coordinated
 
-Rollback thay đổi cùng scope như deploy. Nếu pipeline cũ rollback trong lúc pipeline mới đang triển khai, trạng thái có thể bị ghi đè qua lại.
+Rollback modifies the same scope as deploy. If an older pipeline rolls back while a newer pipeline deploys, states can overwrite back and forth.
 
-Quy trình:
+Procedure:
 
-1. Dừng promotion của release đang lỗi.
-2. Xác định release nào hiện là owner và actual state.
-3. Acquire hoặc giữ lock scope theo policy.
-4. Kiểm tra release mới hơn có được áp dụng hay chưa.
-5. Rollback về revision được chọn hoặc thực hiện forward fix.
-6. Xác minh health và data compatibility.
-7. Ghi rollback event và release lineage.
-8. Chỉ release lock khi scope ở trạng thái được xác nhận.
+1. Stop promotion of the failing release.
+2. Determine which release is currently the owner and actual state.
+3. Acquire or hold the scope lock per policy.
+4. Check whether a newer release has already been applied.
+5. Roll back to the chosen revision or execute a forward fix.
+6. Verify health and data compatibility.
+7. Record rollback event and release lineage.
+8. Release the lock only when the scope is in a verified state.
 
-Không để job rollback dùng manifest cũ ghi đè một release mới hơn đã được phê duyệt.
+Do not let a rollback job using an old manifest overwrite an approved newer release.
 
-### 13.2. Cancellation không đồng nghĩa mutation chưa xảy ra
+### 13.2. Cancellation Does Not Mean No Mutation Occurred
 
-Pipeline bị cancel có thể đã:
+A canceled pipeline may already have:
 
-- Apply một phần manifest.
-- Tạo migration.
-- Thay traffic weight.
-- Rotate một phần credential.
-- Drain một số Pod.
-- Cập nhật feature flag.
+- Applied partial manifests.
+- Created a migration.
+- Changed traffic weights.
+- Rotated part of a credential.
+- Drained some Pods.
+- Updated feature flags.
 
-Khi cancel, cần kiểm tra trạng thái thực tế trước khi nhường scope. Đừng chỉ đánh dấu job cancelled rồi xóa lock ngay.
+Upon cancellation, check actual state before yielding the scope. Never simply mark the job canceled and delete the lock immediately.
 
-### 13.3. Superseded release
+### 13.3. Superseded Releases
 
-Nếu release R2 thay thế R1 trong queue:
+If release R2 supersedes R1 in the queue:
 
-- Nếu R1 chưa mutation, có thể hủy và đánh dấu superseded.
-- Nếu R1 đang mutation, cho tới điểm an toàn rồi dừng hoặc hoàn tất recovery.
-- Nếu R1 đã promote một phần, R2 phải dựa trên actual state và dependency của R1.
-- Không xóa evidence/audit của R1.
-- Ghi quan hệ supersedes để truy vết.
+- If R1 has not mutated yet, it can be canceled and marked superseded.
+- If R1 is mid-mutation, allow it to reach a safe point and then stop or finish recovery.
+- If R1 partially promoted, R2 must build on R1's actual state and dependencies.
+- Do not delete R1's evidence/audits.
+- Record the `supersedes` relationship for traceability.
 
-### 13.4. Rollback có thể cần priority cao
+### 13.4. Rollback May Need High Priority
 
-Một incident có thể yêu cầu rollback trước release đang chờ. Queue có thể cho phép priority emergency, nhưng phải kiểm tra:
+An incident may require rolling back ahead of queued releases. The queue can permit emergency priority, provided checks verify:
 
-- Lock owner hiện tại.
-- Có đang ở giữa thao tác không thể ngắt không.
-- Rollback target có tương thích với state hiện tại không.
-- Có cần dừng writer hoặc drain traffic trước không.
-- Người có thẩm quyền đã phê duyệt emergency action chưa.
+- Current lock owner.
+- Whether an uninterruptible operation is underway.
+- Whether the rollback target is compatible with current state.
+- Whether writers must be stopped or traffic drained first.
+- Whether an authorized person approved the emergency action.
 
-Không chiếm lock bằng cách xóa owner record đang còn hiệu lực.
+Never seize a lock by deleting an active owner record.
 
-## 14. Observability và audit cho deployment coordination
+## 14. Observability and Auditing for Deployment Coordination
 
-Theo dõi trạng thái lock và queue như một phần của hệ thống triển khai:
+Track lock and queue state as part of the deployment system:
 
-| Metric/event | Ý nghĩa |
+| Metric/Event | Meaning |
 |---|---|
-| Active locks by scope | Scope nào đang bị khóa |
-| Lock wait duration | Pipeline phải chờ bao lâu |
-| Lease renew success/failure | Owner có duy trì lease được không |
-| Lease expiry/takeover count | Số lần lease hết hạn hoặc đổi owner |
-| Duplicate owner attempt | Nhiều actor cùng yêu cầu một scope |
-| Fencing rejection count | Ghi bị từ chối do token cũ |
-| Queue depth/age | Số request và tuổi request đang chờ |
-| Lock hold duration | Thời gian giữ lock |
-| Lock acquisition timeout | Pipeline không lấy được lock |
-| Ownership lost | Pipeline mất quyền trong lúc chạy |
-| Deployment overlap prevented | Số lần coordinator chặn xung đột |
-| Reconcile lag | Desired state chưa converge |
-| Rollout superseded count | Release bị thay thế khi đang chờ/chạy |
-| Manual override count | Số thao tác ngoài luồng chuẩn |
+| Active locks by scope | Which scopes are currently locked |
+| Lock wait duration | How long pipelines wait |
+| Lease renew success/failure | Whether owners maintain leases |
+| Lease expiry/takeover count | How often leases expire or switch owners |
+| Duplicate owner attempt | Multiple actors requesting the same scope |
+| Fencing rejection count | Writes rejected due to stale tokens |
+| Queue depth/age | Number and age of waiting requests |
+| Lock hold duration | How long locks are held |
+| Lock acquisition timeout | Pipelines failing to acquire locks |
+| Ownership lost | Pipelines losing authority mid-run |
+| Deployment overlap prevented | Number of times the coordinator blocked conflicts |
+| Reconcile lag | Desired state not yet converged |
+| Rollout superseded count | Releases superseded while waiting/running |
+| Manual override count | Operations outside standard flows |
 
-### 14.1. Audit record
+### 14.1. Audit Records
 
-Mỗi lock event nên lưu:
+Every lock event should record:
 
 - Scope key.
-- Owner identity và pipeline/run ID.
-- Release ID và artifact digest.
+- Owner identity and pipeline/run ID.
+- Release ID and artifact digest.
 - Acquire/renew/release/expire/reclaim event.
 - Lease generation/fencing token.
 - Timestamp.
-- Kết quả và lý do.
-- Resource revision trước/sau.
-- Approval/change/incident ID nếu có.
+- Result and reason.
+- Before/after resource revision.
+- Approval/change/incident ID if applicable.
 
-Không lưu secret hoặc token xác thực. Owner identity nên là service identity hoặc pipeline identity có thể truy vết.
+Do not store secrets or authentication tokens. Owner identity should be a traceable service or pipeline identity.
 
-### 14.2. Alert
+### 14.2. Alerts
 
-Cảnh báo khi:
+Alert when:
 
-- Lock bị giữ quá thời gian policy.
-- Lease renew failure liên tiếp.
-- Có duplicate owner.
-- Pipeline mất lease trong khi đang mutation.
-- Queue age vượt SLA.
-- Stale lock reclaim xảy ra thường xuyên.
-- GitOps drift kéo dài.
-- Có thao tác production ngoài coordinator.
-- Rollback hoặc migration bị block bởi lock không rõ owner.
+- Locks are held beyond policy thresholds.
+- Consecutive lease renewal failures occur.
+- Duplicate owners are detected.
+- A pipeline loses its lease during mutations.
+- Queue age exceeds SLA.
+- Stale lock reclaims occur frequently.
+- GitOps drift persists.
+- Production operations occur outside the coordinator.
+- Rollbacks or migrations are blocked by locks with unknown owners.
 
-### 14.3. Dashboard theo scope
+### 14.3. Scope-Based Dashboard
 
-Một dashboard tốt cần trả lời:
+A good dashboard should answer:
 
-- Scope đang bị khóa là gì?
-- Ai đang giữ?
-- Release nào đang chạy?
-- Đã ở stage nào?
-- Lease còn hiệu lực bao lâu?
-- Các release nào đang chờ?
-- Có emergency request không?
-- Actual state có khớp desired state không?
-- Có thể hủy an toàn hay cần recovery?
+- Which scopes are locked?
+- Who holds them?
+- Which release is running?
+- Which stage is it in?
+- How long is the lease still valid?
+- Which releases are waiting?
+- Are there emergency requests?
+- Does actual state match desired state?
+- Is it safe to cancel or is recovery required?
 
-## 15. Ví dụ thực hành: hai pipeline cùng cập nhật Catalog API
+## 15. Practical Example: Two Pipelines Simultaneously Updating Catalog API
 
-### 15.1. Bối cảnh
+### 15.1. Context
 
-Production có:
+Production contains:
 
-- Catalog API Deployment trong namespace catalog.
-- ConfigMap dùng chung cho 5 Pod.
-- Database catalog được dùng bởi API và worker.
-- Gateway route cho stable/candidate.
-- GitOps controller reconcile Deployment và ConfigMap.
+- Catalog API Deployment in the `catalog` namespace.
+- Shared ConfigMap across 5 Pods.
+- Catalog database used by the API and workers.
+- Gateway route for stable/candidate.
+- GitOps controller reconciling the Deployment and ConfigMap.
 
-Hai pipeline bắt đầu gần như cùng lúc:
+Two pipelines start nearly simultaneously:
 
-- **Pipeline A:** phát hành image v12 và thay đổi ConfigMap timeout.
-- **Pipeline B:** cập nhật ConfigMap log level và tăng Canary traffic lên 25%.
-- Một migration job khác đang tạo index trong database.
+- **Pipeline A:** releases image v12 and changes the ConfigMap timeout.
+- **Pipeline B:** updates the ConfigMap log level and increases Canary traffic to 25%.
+- Another migration job is creating an index in the database.
 
-### 15.2. Xác định conflict
+### 15.2. Identifying Conflicts
 
-| Tài nguyên | Pipeline A | Pipeline B | Migration |
+| Resource | Pipeline A | Pipeline B | Migration |
 |---|---|---|---|
-| Catalog API Deployment | Ghi image | Có thể ảnh hưởng qua promotion | — |
-| ConfigMap | Ghi timeout | Ghi log level | — |
-| Gateway route | — | Ghi traffic weight | — |
-| Catalog database | Dùng runtime | Dùng runtime | DDL/index |
-| Git desired state | Sửa manifest | Sửa manifest | Có thể không liên quan |
+| Catalog API Deployment | Writes image | Potentially affected via promotion | — |
+| ConfigMap | Writes timeout | Writes log level | — |
+| Gateway route | — | Writes traffic weight | — |
+| Catalog database | Runtime usage | Runtime usage | DDL/index |
+| Git desired state | Edits manifest | Edits manifest | Possibly unrelated |
 
-Nếu A và B cùng ghi ConfigMap, một patch có thể ghi đè field hoặc revision của bên kia tùy cách update. Nếu B mở traffic trước khi A rollout xong, candidate/stable có thể chạy với config chưa đồng nhất.
+If A and B both write to the ConfigMap, one patch can overwrite the other's field or revision depending on update method. If B opens traffic before A's rollout finishes, candidate/stable may run with inconsistent configurations.
 
-### 15.3. Thiết kế điều phối
+### 15.3. Coordination Design
 
-- Service scope production/catalog-api tuần tự hóa image/config rollout.
-- Config scope production/config/catalog-api bảo vệ revision dùng chung.
-- Traffic scope production/gateway/catalog-api bảo vệ promotion.
-- Database scope production/database/catalog chỉ khóa DDL/migration có xung đột.
-- GitOps là writer duy nhất cho Deployment/ConfigMap; pipeline tạo PR/commit thay vì apply trực tiếp.
-- Release coordinator giữ active rollout reservation cho tới khi health/promotion gate kết thúc.
-- Migration runner dùng database migration lock riêng.
+- Service scope `production/catalog-api` serializes image/config rollouts.
+- Config scope `production/config/catalog-api` protects the shared revision.
+- Traffic scope `production/gateway/catalog-api` protects promotion.
+- Database scope `production/database/catalog` locks only conflicting DDL/migrations.
+- GitOps is the sole writer for Deployment/ConfigMap; pipelines open PRs/commits instead of applying directly.
+- Release coordinator holds an active rollout reservation until health/promotion gates conclude.
+- Migration runner uses a dedicated database migration lock.
 
-### 15.4. Thứ tự xử lý
+### 15.4. Processing Order
 
-1. Cả hai pipeline build/test song song.
-2. Pipeline A vào queue service/config scope trước.
-3. A merge desired state qua merge queue; GitOps reconcile image v12 và config revision mới.
-4. A chờ rollout Ready và health gate.
-5. Nếu A cần Canary, A giữ traffic reservation khi mở các bước promotion.
-6. Pipeline B chờ tới khi scope được giải phóng hoặc coordinator cho phép stage độc lập.
-7. Migration runner acquire database scope và kiểm tra app compatibility trước khi chạy DDL.
-8. Sau khi migration hoàn tất, release phụ thuộc có thể tiếp tục.
-9. Mọi bước ghi nhận release/config/database revision để đối chiếu.
+1. Both pipelines build/test in parallel.
+2. Pipeline A enters the service/config scope queue first.
+3. A merges desired state via the merge queue; GitOps reconciles image v12 and the new config revision.
+4. A waits for rollout Ready and health gates.
+5. If A requires Canary, A holds the traffic reservation during promotion steps.
+6. Pipeline B waits until the scope is released or the coordinator allows independent stages.
+7. The migration runner acquires the database scope and verifies app compatibility before running DDL.
+8. Once the migration completes, dependent releases can proceed.
+9. Every step records release/config/database revisions for reconciliation.
 
-Nếu B chỉ đổi log level và policy cho phép update dynamic độc lập, có thể tách log-level scope khỏi rollout scope. Tuy nhiên, nếu ConfigMap được đọc như một snapshot chung hoặc Pod template checksum thay đổi, nó vẫn có thể kích hoạt rollout và phải được điều phối như thay đổi service.
+If B only changes log levels and policy permits independent dynamic updates, the log-level scope can be separated from the rollout scope. However, if the ConfigMap is read as a shared snapshot or Pod template checksums change, it will still trigger a rollout and must be coordinated as a service change.
 
-### 15.5. Khi A mất runner giữa chừng
+### 15.5. When A Loses Its Runner Mid-Flight
 
-- Lease A hết hạn sau khi không renew.
-- Coordinator kiểm tra generation và cấp lease mới cho pipeline recovery.
-- Pipeline B không được tiếp tục chỉ vì lock đã hết hạn; cần kiểm tra actual Deployment, ConfigMap, Git revision và rollout state.
-- Nếu A đã apply image nhưng chưa xong health gate, recovery quyết định tiếp tục health check, rollback hoặc supersede.
-- Fencing token/generation mới ngăn A cũ ghi tiếp nếu nó hoạt động trở lại và mọi write path đều kiểm tra token.
+- A's lease expires after failing to renew.
+- The coordinator checks generation and grants a new lease to the recovery pipeline.
+- Pipeline B must not proceed simply because the lock expired; actual Deployment, ConfigMap, Git revision, and rollout state must be inspected.
+- If A already applied the image but had not finished health gates, recovery decides whether to continue health checks, roll back, or supersede.
+- The new fencing token/generation blocks the old A from writing further if it recovers, provided all write paths check the token.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-1. **Một global lock cho mọi production service.** Giảm concurrency không cần thiết; chọn scope theo conflict map.
-2. **Khóa theo service nhưng quên database dùng chung.** Hai service vẫn có thể chạy migration xung đột; tạo database/schema scope riêng.
-3. **Chỉ dùng CI concurrency group nhưng có đường deploy ngoài CI.** Thao tác thủ công hoặc GitOps vẫn ghi song song; thống nhất writer và kiểm soát mọi entry point.
-4. **Lease TTL hết nhưng owner cũ vẫn chạy.** Có thể stale write; dùng fencing token và kiểm tra ở resource đích.
-5. **Release lock theo scope key mà không kiểm tra owner.** Có thể xóa lock của pipeline khác; compare owner ID và generation.
-6. **Acquire nhiều lock theo thứ tự tùy ý.** Tạo deadlock; dùng canonical ordering hoặc atomic acquire.
-7. **Giữ lock trong lúc chờ approval.** Pipeline chờ người làm tắc scope; hoàn tất approval trước khi acquire exclusive lock.
-8. **Release lock ngay sau apply.** Rollout/traffic shift vẫn đang diễn ra; giữ reservation qua stage có xung đột.
-9. **Cancel-in-progress cho job đang migration.** Có thể dừng giữa side effect; dùng graceful cancellation và recovery state.
-10. **Hai writer cùng sửa resource GitOps quản lý.** Controller và pipeline ghi đè nhau; dùng single-writer.
-11. **Cho rằng Git merge queue đảm bảo runtime rollout tuần tự.** Commit có thể merge trong lúc rollout cũ chưa xong; cần release/promotion coordinator.
-12. **Xóa stale lock thủ công khi chưa xác minh.** Owner có thể còn hoạt động; kiểm tra lease/generation và audit trước reclaim.
-13. **Không có queue fairness.** Release thường có thể chờ vô hạn; định nghĩa FIFO/priority và queue SLA.
-14. **Emergency bypass không ghi audit.** Không thể truy vết thay đổi; gắn incident, scope và người có quyền.
-15. **Rollback không acquire lock.** Rollback và deploy mới có thể ghi đè nhau; điều phối rollback như một mutation.
-16. **Pipeline timeout nhưng không biết mutation đã xảy ra chưa.** Retry có thể lặp side effect; dùng idempotency và actual-state reconciliation.
-17. **Không quan sát lock owner/age.** Pipeline treo khó điều tra; hiển thị owner, release, stage và lease expiry.
-18. **Coi lock là thay thế compatibility.** Tuần tự hóa không làm schema/protocol tương thích; vẫn cần expand-contract và version skew policy.
+1. **One global lock for all production services.** Unnecessarily reduces concurrency; choose scopes based on a conflict map.
+2. **Locking by service but forgetting shared databases.** Two services can still run conflicting migrations; create dedicated database/schema scopes.
+3. **Using only CI concurrency groups when deploy paths exist outside CI.** Manual changes or GitOps still write concurrently; unify writers and govern all entry points.
+4. **Lease TTL expires while the old owner still runs.** Can cause stale writes; use fencing tokens and verify at target resources.
+5. **Releasing a lock by scope key without verifying owner.** Can delete another pipeline's lock; compare owner ID and generation.
+6. **Acquiring multiple locks in arbitrary order.** Causes deadlocks; use canonical ordering or atomic acquisition.
+7. **Holding locks while waiting for approvals.** Human wait times block the scope; complete approvals before acquiring exclusive locks.
+8. **Releasing locks immediately after apply.** Rollout/traffic shifts are still underway; hold reservations across conflicting stages.
+9. **Cancel-in-progress for jobs running migrations.** Can halt mid-side-effect; use graceful cancellation and state recovery.
+10. **Two writers editing resources managed by GitOps.** Controller and pipeline overwrite each other; use single-writer.
+11. **Assuming a Git merge queue guarantees sequential runtime rollouts.** Commits can merge while an older rollout is still running; use a release/promotion coordinator.
+12. **Manually deleting stale locks without verification.** Owners might still be active; inspect leases/generations and audit before reclaiming.
+13. **Lacking queue fairness.** Regular releases can wait indefinitely; define FIFO/priority and queue SLAs.
+14. **Emergency bypasses without audit trails.** Changes become untraceable; attach incidents, scopes, and authorized actors.
+15. **Rolling back without acquiring locks.** Rollbacks and new deploys can overwrite each other; coordinate rollbacks like mutations.
+16. **Pipeline times out without knowing whether mutation occurred.** Retries can duplicate side effects; use idempotency and actual-state reconciliation.
+17. **Not observing lock owner/age.** Hung pipelines are hard to debug; expose owners, releases, stages, and lease expiries.
+18. **Treating locks as a substitute for compatibility.** Serialization does not make schemas/protocols compatible; expand-contract and version skew policies are still needed.
 
-## 17. Checklist thiết kế deployment coordination
+## 17. Deployment Coordination Design Checklist
 
-| Hạng mục | Câu hỏi kiểm tra | Bằng chứng |
+| Item | Verification Question | Evidence |
 |---|---|---|
-| Conflict map | Đã liệt kê resource và shared dependency? | Scope inventory |
-| Scope granularity | Lock có đủ hẹp nhưng bao phủ xung đột? | Scope design |
-| Canonical key | Mọi pipeline tạo cùng key cho cùng resource? | Key specification |
-| Coordination mode | Mutex, queue, lease hay optimistic concurrency? | Architecture decision |
-| Owner identity | Có release/pipeline/run ID duy nhất? | Lock metadata |
-| TTL/heartbeat | Lease có TTL và renew policy? | Coordinator config |
-| Fencing | Stale owner có bị downstream từ chối? | Fencing test |
-| CAS | Acquire/renew/release có kiểm tra owner/generation? | Concurrency test |
-| Timeout | Có acquisition timeout và fail-closed? | Pipeline policy |
-| Multi-lock | Có canonical ordering hoặc atomic acquire? | Lock-order spec |
-| GitOps writer | Có một writer có thẩm quyền cho resource? | GitOps ownership map |
-| Database lock | Migration có lock riêng? | Migration tool config |
-| Queue policy | Có fairness, priority và supersede? | Queue policy |
-| Cancellation | Có xử lý mutation đã xảy ra? | Recovery runbook |
-| Rollback | Rollback cũng được điều phối? | Rollback test |
-| Observability | Có lock age, owner, queue và renew metrics? | Dashboard/alerts |
-| Audit | Acquire/release/reclaim có event record? | Audit log |
-| Emergency | Bypass có scope, authority và incident ID? | Break-glass policy |
-| Rehearsal | Đã thử hai pipeline cùng scope và runner mất kết nối? | Concurrency test report |
+| Conflict map | Are resources and shared dependencies listed? | Scope inventory |
+| Scope granularity | Are locks narrow enough yet cover conflicts? | Scope design |
+| Canonical keys | Do all pipelines build the same key for the same resource? | Key specification |
+| Coordination mode | Mutex, queue, lease, or optimistic concurrency? | Architecture decision |
+| Owner identity | Are release/pipeline/run IDs unique? | Lock metadata |
+| TTL/heartbeat | Do leases have TTL and renewal policies? | Coordinator config |
+| Fencing | Are stale owners rejected downstream? | Fencing test |
+| CAS | Do acquire/renew/release check owner/generation? | Concurrency test |
+| Timeouts | Are acquisition timeouts and fail-closed configured? | Pipeline policy |
+| Multi-lock | Is there canonical ordering or atomic acquisition? | Lock-order spec |
+| GitOps writer | Is there one authoritative writer per resource? | GitOps ownership map |
+| Database lock | Do migrations have dedicated locks? | Migration tool config |
+| Queue policy | Are fairness, priority, and supersession defined? | Queue policy |
+| Cancellation | Are already-occurred mutations handled? | Recovery runbook |
+| Rollback | Are rollbacks also coordinated? | Rollback test |
+| Observability | Are lock age, owner, queue, and renew metrics tracked? | Dashboards/alerts |
+| Audit | Are acquire/release/reclaim events recorded? | Audit log |
+| Emergency | Do bypasses have scopes, authority, and incident IDs? | Break-glass policy |
+| Rehearsal | Have two concurrent same-scope pipelines and runner disconnect been tested? | Concurrency test report |
 
-## 18. Câu hỏi tự kiểm tra
+## 18. Self-Check Questions
 
-**Câu 1.** Vì sao hai pipeline triển khai hai service khác nhau vẫn có thể xung đột?
+**Question 1.** Why can two pipelines deploying two different services still conflict?
 
-*Gợi ý trả lời:* Chúng có thể cùng thay đổi database, gateway, ConfigMap, Secret, queue, cluster policy hoặc shared dependency.
+*Answer hint:* They may both alter shared databases, gateways, ConfigMaps, Secrets, queues, cluster policies, or shared dependencies.
 
-**Câu 2.** Khi nào nên dùng service lock và khi nào cần database lock riêng?
+**Question 2.** When should a service lock be used versus a dedicated database lock?
 
-*Gợi ý trả lời:* Service lock điều phối thay đổi service. Database lock cần thiết khi nhiều service hoặc migration runner cùng thay đổi schema/database dùng chung.
+*Answer hint:* Service locks coordinate service changes. Database locks are needed when multiple services or migration runners alter a shared schema/database.
 
-**Câu 3.** Lease TTL có tự ngăn pipeline cũ tiếp tục ghi sau khi hết hạn không?
+**Question 3.** Does a lease TTL alone prevent an old pipeline from continuing to write after expiration?
 
-*Gợi ý trả lời:* Không. Owner cũ có thể hoạt động trở lại. Cần fencing token/generation được resource đích kiểm tra hoặc một cơ chế tương đương.
+*Answer hint:* No. The old owner can resume. A fencing token/generation checked by the target resource or an equivalent mechanism is required.
 
-**Câu 4.** Vì sao cần canonical ordering khi acquire nhiều lock?
+**Question 4.** Why is canonical ordering needed when acquiring multiple locks?
 
-*Gợi ý trả lời:* Để các pipeline không giữ lock theo thứ tự ngược nhau và chờ nhau vô hạn, gây deadlock.
+*Answer hint:* So pipelines do not hold locks in reverse orders and wait on each other indefinitely, causing deadlocks.
 
-**Câu 5.** GitOps merge queue và release queue khác nhau thế nào?
+**Question 5.** How do a GitOps merge queue and a release queue differ?
 
-*Gợi ý trả lời:* Merge queue tuần tự hóa thay đổi trong repository. Release queue tuần tự hóa tác động runtime qua rollout, health gate và promotion.
+*Answer hint:* A merge queue serializes changes in the repository. A release queue serializes runtime effects across rollouts, health gates, and promotions.
 
-**Câu 6.** Có nên giữ exclusive lock trong toàn bộ rollback window?
+**Question 6.** Should an exclusive lock be held for the entire rollback window?
 
-*Gợi ý trả lời:* Thường không cần nếu các thay đổi khác có thể chạy an toàn. Có thể giữ reservation hoặc điều phối riêng stage promotion; phải định nghĩa rõ thao tác nào vẫn xung đột.
+*Answer hint:* Usually not if other changes can run safely. A reservation can be held or promotion stages coordinated separately; clearly define which operations still conflict.
 
-**Câu 7.** Pipeline bị cancel sau khi apply một phần thì có thể release lock ngay không?
+**Question 7.** If a pipeline is canceled after partial apply, can the lock be released immediately?
 
-*Gợi ý trả lời:* Không mặc định. Cần xác định actual state, side effect và recovery; chỉ nhường scope khi trạng thái đã được ghi nhận và an toàn.
+*Answer hint:* Not by default. Actual state, side effects, and recovery must be assessed; yield the scope only when state is recorded and safe.
 
-**Câu 8.** Vì sao rollback cũng phải qua coordination?
+**Question 8.** Why must rollbacks also go through coordination?
 
-*Gợi ý trả lời:* Rollback là một mutation trên cùng scope và có thể ghi đè release mới hơn. Cần xác minh owner, actual state và rollback target trước khi thực hiện.
+*Answer hint:* Rollback is a mutation on the same scope and can overwrite a newer release. Owner, actual state, and rollback target must be verified prior to execution.
 
-## Kết luận
+## Conclusion
 
-Điều phối deployment bắt đầu bằng việc xác định chính xác những tài nguyên có thể xung đột. Chọn lock scope theo service, cluster, database, traffic route hoặc shared dependency; dùng mutex/queue/lease khi cần tuần tự hóa, optimistic concurrency cho cập nhật ngắn và single-writer cho desired state GitOps.
+Deployment coordination begins with accurately identifying potentially conflicting resources. Choose lock scopes by service, cluster, database, traffic route, or shared dependency; use mutexes/queues/leases when serialization is needed, optimistic concurrency for short updates, and single-writer for GitOps desired state.
 
-Một distributed lock cần owner identity, TTL, heartbeat, compare-and-set và fencing để ngăn stale owner. Với nhiều scope, dùng canonical ordering hoặc atomic acquisition để tránh deadlock. GitOps merge queue không tự bảo đảm rollout runtime tuần tự; migration database cần lock riêng; rollback và cancellation cũng phải kiểm tra actual state trước khi nhường quyền.
+A distributed lock requires owner identity, TTL, heartbeat, compare-and-set, and fencing to block stale owners. Across multiple scopes, use canonical ordering or atomic acquisition to prevent deadlocks. A GitOps merge queue does not guarantee sequential runtime rollouts; database migrations need dedicated locks; rollbacks and cancellations must also check actual state before yielding authority.
 
-Giữ lock qua các thao tác thực sự xung đột, giải phóng khi owner/generation còn hợp lệ và quan sát lock age, queue, renew, takeover cùng audit trail. Khi lock service không thể xác nhận quyền sở hữu, dừng mutation production theo policy. Điều phối tốt giúp nhiều team triển khai song song ở những phạm vi độc lập trong khi các thay đổi dùng chung tài nguyên vẫn diễn ra theo thứ tự có thể kiểm soát.
-
+Hold locks across truly conflicting operations, release when owner/generation remain valid, and observe lock age, queues, renewals, takeovers, and audit trails. When the lock service cannot confirm ownership, halt production mutations per policy. Sound coordination lets multiple teams deploy concurrently across independent scopes while changes to shared resources proceed in controlled order.

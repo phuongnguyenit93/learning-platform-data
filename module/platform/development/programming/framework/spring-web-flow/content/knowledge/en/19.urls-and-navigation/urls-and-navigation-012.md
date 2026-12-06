@@ -1,34 +1,34 @@
-# Kiểm tra redirect với yêu cầu thông thường và yêu cầu Ajax
+# Testing Redirects with Standard Requests and Ajax Requests
 
-Trong chương **URL và điều hướng**, bài này hướng dẫn kiểm tra cách Spring Web Flow chuyển hướng sau khi nhận một request thông thường và một request Ajax. Cả hai loại request đều có thể gửi event để tiếp tục flow, nhưng cách trình duyệt xử lý phản hồi khác nhau. Nếu dùng cùng một kiểu redirect cho cả hai mà không xét cơ chế Ajax, ứng dụng có thể cập nhật nhầm một vùng HTML, không đổi URL trên thanh địa chỉ hoặc điều hướng không đúng flow execution.
+In the **URLs and Navigation** chapter, this lesson explains how to test Spring Web Flow redirects after receiving a standard request versus an Ajax request. Both types of requests can send events to resume a flow, yet the browser handles the responses differently. Applying the same redirect style to both without accounting for the Ajax mechanism can cause the application to inject an entire page into an HTML fragment, fail to update the address bar URL, or lose track of the flow execution.
 
-Module **SPRING_WEB_FLOW** mô hình hóa hành trình web nhiều bước bằng state, event, transition và subflow; đồng thời tích hợp flow execution với Spring MVC. Vì vậy, cần kiểm tra cả phản hồi HTTP, URL đích, flow execution key và hành vi phía trình duyệt.
+The **SPRING_WEB_FLOW** module models multi-step web journeys using states, events, transitions, and subflows while integrating flow executions with Spring MVC. Therefore, you must verify HTTP responses, target URLs, flow execution keys, and browser-side behavior together.
 
-## 1. Redirect giải quyết vấn đề gì?
+## 1. What Problem Does a Redirect Solve?
 
-Redirect yêu cầu trình duyệt thực hiện một request mới đến URL khác. Trong ứng dụng web, cách dùng phổ biến là Post/Redirect/Get (PRG): trình duyệt gửi POST để xử lý form, server trả redirect, rồi trình duyệt gửi GET đến URL hiển thị kết quả. Khi người dùng refresh trang kết quả, trình duyệt không gửi lại POST vừa tạo dữ liệu.
+A redirect instructs the browser to make a new request to another URL. In web applications, the standard pattern is Post/Redirect/Get (PRG): the browser sends a POST to process a form, the server returns a redirect, and the browser sends a GET to the URL displaying the result. When the user refreshes the result page, the browser does not resend the POST that created the data.
 
-Với Spring Web Flow, redirect còn giúp trình duyệt tiếp tục đúng flow execution sau khi một event làm thay đổi trạng thái. URL thực thi flow thường mang execution key do SWF quản lý. Luôn dùng URL do flow cung cấp để gửi event tiếp theo, tránh tự tạo hoặc ghép key bằng chuỗi cố định.
+With Spring Web Flow, redirects also help the browser continue the exact flow execution after an event mutates state. Flow execution URLs typically carry an SWF-managed execution key. Always use the URL supplied by the flow to send the next event rather than fabricating or concatenating keys with fixed strings.
 
-Redirect khác với render view:
+Redirecting differs from rendering a view:
 
-| Hành vi | Điều xảy ra | Khi phù hợp |
+| Behavior | What happens | When appropriate |
 |---|---|---|
-| Render view | Server trả nội dung HTML hoặc fragment trong response hiện tại. | Hiển thị state hiện tại hoặc cập nhật một phần trang. |
-| Redirect | Server yêu cầu client tạo request mới đến URL đích. | PRG, rời flow, hoặc chuyển sang URL khác. |
-| Forward nội bộ | Server chuyển xử lý trong cùng request theo cơ chế web container/MVC. | Điều phối nội bộ khi không cần browser đổi URL. |
+| Render view | Server returns HTML content or a fragment in the current response. | Displaying current state or updating part of a page. |
+| Redirect | Server tells client to issue a new request to the target URL. | PRG, leaving the flow, or moving to another URL. |
+| Internal forward | Server transfers processing within the same request via web container/MVC. | Internal routing when the browser URL does not need to change. |
 
-Trong flow, một transition sang state khác không nhất thiết có nghĩa ứng dụng phải điều hướng ra một URL ngoài. SWF quản lý state và execution URL. Chỉ dùng external redirect khi thực sự muốn trình duyệt rời flow hoặc mở một URL bên ngoài.
+Inside a flow, transitioning to another state does not automatically mean the application must navigate to an external URL. SWF manages states and execution URLs. Use external redirects only when you genuinely want the browser to leave the flow or open an external URL.
 
-## 2. Phân biệt điều hướng bên trong flow và external redirect
+## 2. Distinguishing In-Flow Navigation and External Redirects
 
-Có hai tình huống dễ bị nhầm:
+Two situations are easily confused:
 
-**Chuyển state trong cùng flow:** transition chuyển từ `edit` sang `review`, hoặc từ `review` sang `completed`. Flow execution vẫn thuộc cùng flow; SWF tiếp tục quản lý state và execution key. Trình duyệt có thể nhận redirect nội bộ theo cơ chế PRG của adapter để tải lại URL thực thi flow.
+**Transitioning states within the same flow:** a transition moves from `edit` to `review`, or from `review` to `completed`. The flow execution still belongs to the same flow; SWF continues managing states and execution keys. The browser may receive an internal redirect via the adapter's PRG mechanism to reload the flow execution URL.
 
-**Rời flow bằng external redirect:** end-state hoặc view selection yêu cầu chuyển trình duyệt đến một URL khác, ví dụ trang cảm ơn của ứng dụng hoặc trang thanh toán do nhà cung cấp lưu trữ. URL đích có thể nằm trong ứng dụng hoặc ở domain khác.
+**Leaving the flow via external redirect:** an `end-state` or view selector instructs the browser to navigate to another URL, such as the application's thank-you page or a provider-hosted payment page. The destination URL can live inside the same application or on another domain.
 
-Ví dụ một flow xác nhận đơn hàng rồi chuyển ra trang kết quả trong cùng ứng dụng:
+Example of a flow that confirms an order and moves to a result page within the same application:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -48,48 +48,48 @@ Ví dụ một flow xác nhận đơn hàng rồi chuyển ra trang kết quả 
 </flow>
 ```
 
-`externalRedirect:contextRelative:` yêu cầu chuyển hướng đến đường dẫn tương đối với context của ứng dụng. Nếu cần redirect đến domain khác, hãy dùng URL đích được cấu hình và kiểm soát ở server. Không lấy tùy ý tham số `returnUrl` từ người dùng rồi đưa thẳng vào redirect vì có thể tạo open redirect.
+`externalRedirect:contextRelative:` requests redirecting to a path relative to the application's context path. If redirecting to another domain, use a destination URL configured and controlled on the server. Never take an arbitrary `returnUrl` parameter from users and pass it straight into a redirect, as that creates an open redirect vulnerability.
 
-Khi chỉ chuyển từ state này sang state khác, giữ điều hướng trong flow và dùng `${flowExecutionUrl}` của view. Không chuyển sang URL bắt đầu flow mới nếu mục tiêu chỉ là tiếp tục execution hiện tại.
+When simply moving from one state to another, keep navigation inside the flow and use the view's `${flowExecutionUrl}`. Do not jump to a new flow launch URL when the goal is simply to resume the current execution.
 
-## 3. Request thông thường: PRG và Location header
+## 3. Standard Requests: PRG and the `Location` Header
 
-Request thông thường thường được trình duyệt gửi bằng form HTML. Ví dụ, người dùng xác nhận đơn từ màn hình review:
+Standard requests are typically submitted by the browser via HTML forms. For example, the user confirms an order from the review screen:
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
-    <!-- Các trường và CSRF token do ứng dụng cung cấp -->
-    <button type="submit" name="_eventId_confirm">Xác nhận</button>
+    <!-- Application-supplied fields and CSRF token -->
+    <button type="submit" name="_eventId_confirm">Confirm</button>
 </form>
 ```
 
-`_eventId_confirm` khớp với transition `on="confirm"`. Sau khi xử lý event, server có thể trả redirect để trình duyệt tải URL tiếp theo. Với PRG, phản hồi redirect thường là 302 hoặc 303 tùy cấu hình và phiên bản framework; hãy kiểm tra status thực tế của ứng dụng thay vì mặc định rằng mọi redirect đều dùng cùng một mã.
+`_eventId_confirm` matches the `on="confirm"` transition. After processing the event, the server can return a redirect so the browser loads the next URL. With PRG, the redirect response is commonly 302 or 303 depending on configuration and framework version; check your application's actual status code instead of assuming every redirect uses the same code.
 
-Khi kiểm tra request thường, cần xác minh:
+When verifying standard requests, check:
 
-1. POST được gửi đến đúng `flowExecutionUrl` và chứa event ID đúng.
-2. Server trả status redirect phù hợp và có header `Location` hợp lệ.
-3. Trình duyệt gửi request GET tiếp theo đến URL trong `Location`.
-4. URL trên thanh địa chỉ được cập nhật và hiển thị state/view mong đợi.
-5. Flow execution tiếp tục đúng execution; không khởi tạo một flow mới ngoài ý muốn.
-6. Dữ liệu cần chuyển qua redirect được đặt trong flash scope hoặc cơ chế output tương ứng, không dựa vào request scope đã kết thúc.
+1. The POST targets the exact `flowExecutionUrl` and includes the right event ID.
+2. The server returns an appropriate redirect status and a valid `Location` header.
+3. The browser sends the follow-up GET request to the URL in `Location`.
+4. The address bar URL updates and the expected state/view renders.
+5. The flow execution continues the exact execution rather than unexpectedly launching a new flow.
+6. Data carried across the redirect is stored in flash scope or the appropriate output mechanism, not left in an ended request scope.
 
-Có thể dùng flash scope để hiển thị thông báo một lần sau redirect. Không lưu object lớn hoặc dữ liệu nhạy cảm vào flash scope; chỉ chuyển thông tin cần cho lần hiển thị tiếp theo.
+You can use flash scope to display a one-time message after a redirect. Never store large objects or sensitive data in flash scope; carry only the information needed for the next render.
 
-## 4. Request Ajax: redirect không đồng nghĩa với điều hướng toàn trang
+## 4. Ajax Requests: Redirects Do Not Automatically Equal Full-Page Navigation
 
-A request Ajax thường được gửi bằng `XMLHttpRequest` hoặc `fetch`. Trình duyệt nhận response trong JavaScript thay vì điều hướng tài liệu hiện tại. Nếu server trả HTTP 302 cho một request XHR, trình duyệt có thể tự theo redirect ở tầng XHR, nhưng URL trên thanh địa chỉ và tài liệu đang mở không nhất thiết thay đổi. JavaScript thường chỉ nhận nội dung response cuối cùng.
+An Ajax request is typically sent with `XMLHttpRequest` or `fetch`. The browser receives the response in JavaScript rather than navigating the current document. If the server returns HTTP 302 to an XHR request, the browser may follow the redirect transparently at the XHR layer, yet the address bar URL and current document do not necessarily change. JavaScript normally receives only the final response body.
 
-Vì vậy, không thể suy luận rằng “server đã trả 302” thì người dùng đã được điều hướng. Cần phân biệt hai mục tiêu:
+Therefore, you cannot conclude that because “the server returned 302,” the user was navigated. Distinguish two goals:
 
-- **Cập nhật một phần giao diện:** server trả fragment hoặc response Ajax phù hợp; JavaScript thay vùng giao diện cần thiết. URL trang có thể giữ nguyên.
-- **Điều hướng trình duyệt đến URL khác:** server và Ajax client phải có giao thức redirect dành cho Ajax. Client nhận tín hiệu redirect rồi thực hiện điều hướng cấp trang, ví dụ cập nhật `window.location` theo cơ chế thư viện đang dùng.
+- **Updating part of the UI:** the server returns a fragment or compatible Ajax response; JavaScript replaces the target UI region. The page URL can stay unchanged.
+- **Navigating the browser to another URL:** the server and Ajax client must share an Ajax redirect protocol. The client receives the redirect signal and performs a page-level navigation, such as updating `window.location` per the library mechanism in use.
 
-Spring Web Flow tích hợp cơ chế `AjaxHandler` để nhận diện request Ajax và gửi phản hồi phù hợp. Khi dùng Spring JavaScript, `SpringJavascriptAjaxHandler` phối hợp với client để xử lý redirect và lỗi Ajax. Hãy dùng handler và client tương thích với phiên bản SWF/Spring đang chạy; không tự đoán một response header hay format JSON rồi kỳ vọng thư viện hiểu được.
+Spring Web Flow integrates an `AjaxHandler` mechanism to detect Ajax requests and emit appropriate responses. When using Spring JavaScript, `SpringJavascriptAjaxHandler` coordinates with the client to handle redirects and Ajax errors. Use a handler and client compatible with your SWF/Spring version; never invent a custom response header or JSON format expecting the library to understand it automatically.
 
-## 5. Cấu hình AjaxHandler với FlowHandlerAdapter
+## 5. Configuring `AjaxHandler` with `FlowHandlerAdapter`
 
-Trong cấu hình Spring MVC, `FlowHandlerAdapter` kết nối request với `FlowExecutor`. Với ứng dụng sử dụng Spring JavaScript, có thể cấu hình Ajax handler tương ứng:
+In Spring MVC configuration, `FlowHandlerAdapter` connects requests to `FlowExecutor`. For applications using Spring JavaScript, configure the corresponding Ajax handler:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -112,70 +112,70 @@ public class FlowMvcConfiguration {
 }
 ```
 
-Đây là ví dụ cấu hình khi ứng dụng chủ động dùng Spring JavaScript Ajax handler. Nếu ứng dụng đã có bean `FlowHandlerAdapter` do cấu hình khác tạo ra, hãy chỉnh bean hiện hữu thay vì đăng ký adapter thứ hai. API và cách auto-configure có thể khác theo phiên bản; đối chiếu Javadoc của đúng phiên bản Spring Web Flow đang dùng trước khi sao chép cấu hình.
+This example illustrates configuring an application intentionally using the Spring JavaScript Ajax handler. If the application already has a `FlowHandlerAdapter` bean created elsewhere, modify the existing bean instead of registering a second adapter. APIs and auto-configuration options may vary by version; check the Javadoc of your exact Spring Web Flow version before copying configuration.
 
-`setSaveOutputToFlashScopeOnRedirect(true)` hỗ trợ giữ output của flow qua redirect theo cơ chế adapter. Chỉ bật khi ứng dụng cần chuyển output như thông báo hoặc dữ liệu kết quả đến request tiếp theo; tránh xem flash scope là kho lưu trạng thái dài hạn.
+`setSaveOutputToFlashScopeOnRedirect(true)` helps preserve flow outputs across redirects per the adapter's mechanism. Enable it only when the application needs to pass outputs such as notices or outcome data to the next request; avoid treating flash scope as long-term state storage.
 
-## 6. Gửi event Ajax và render fragment
+## 6. Sending Ajax Events and Rendering Fragments
 
-Khi mục tiêu là cập nhật một phần màn hình, client gửi request Ajax đến execution URL và yêu cầu render phần view cần thay đổi. View-state có thể khai báo nội dung phù hợp với cơ chế Ajax của giao diện; ví dụ dưới đây minh họa form có vùng kết quả được cập nhật bởi JavaScript:
+When the goal is updating part of a screen, the client sends an Ajax request to the execution URL asking to render the view portion that needs updating. A `view-state` can declare content suited to the UI's Ajax mechanism; the example below illustrates a form with a results container updated by JavaScript:
 
 ```html
 <form id="searchForm" method="post" action="${flowExecutionUrl}">
     <input name="keyword" type="search">
-    <button type="submit" name="_eventId_search">Tìm kiếm</button>
+    <button type="submit" name="_eventId_search">Search</button>
 </form>
 
 <div id="searchResults">
-    <!-- Kết quả tìm kiếm được render bởi view -->
+    <!-- Search results rendered by the view -->
 </div>
 ```
 
-JavaScript gửi form theo cơ chế Ajax của thư viện đang dùng, rồi thay nội dung `searchResults` bằng fragment response. Khi response là fragment, không được thay cả document hoặc cố đưa fragment vào thanh địa chỉ.
+JavaScript submits the form using the library's Ajax mechanism and replaces the contents of `searchResults` with the fragment response. When the response is a fragment, do not replace the entire document or try to push the fragment into the address bar.
 
-Nếu event làm flow kết thúc hoặc cần chuyển sang một URL ngoài, response Ajax phải được xử lý như redirect điều hướng. Không cố chèn HTML của trang đích vào `searchResults`, vì trang đích có thể chứa layout đầy đủ, script và tài nguyên không phù hợp để nhúng.
+If an event ends the flow or needs to move to an external URL, the Ajax response must be handled as a navigation redirect. Never inject the destination page's full HTML into `searchResults`, because the destination page may contain a full layout, scripts, and assets unsuitable for embedding.
 
-## 7. Chọn đúng hành vi cho từng loại request
+## 7. Choosing the Right Behavior for Each Request Type
 
-| Tình huống | Request thường | Request Ajax |
+| Scenario | Standard Request | Ajax Request |
 |---|---|---|
-| Validation lỗi ở cùng view-state | Render lại view với lỗi và dữ liệu người dùng đã nhập. | Trả fragment/thông báo lỗi để cập nhật vùng form. |
-| Chuyển sang state tiếp theo trong flow | Theo redirect/PRG hoặc cơ chế execution URL của SWF. | Cập nhật fragment nếu vẫn ở trong trải nghiệm Ajax; nếu cần đổi trang, dùng Ajax redirect signal. |
-| Kết thúc flow và về trang cảm ơn | Redirect trình duyệt đến URL đích. | Phát tín hiệu redirect cho client để điều hướng toàn trang. |
-| Lỗi quyền hoặc lỗi nghiệp vụ | Trả view lỗi hoặc redirect theo chính sách. | Trả lỗi Ajax có status/format phù hợp hoặc tín hiệu điều hướng lỗi được client hỗ trợ. |
-| Cập nhật danh sách trong cùng màn hình | Render lại view đầy đủ nếu phù hợp. | Render fragment và thay vùng danh sách. |
+| Validation error in same `view-state` | Re-render view with errors and user-entered values. | Return fragment/error notice to update the form region. |
+| Transition to next state in flow | Follow SWF redirect/PRG or execution URL mechanism. | Update fragment if staying inside Ajax experience; if changing page, use Ajax redirect signal. |
+| Flow terminates to thank-you page | Redirect browser to target URL. | Emit redirect signal to client for full-page navigation. |
+| Authorization or business error | Return error view or redirect per policy. | Return Ajax error with appropriate status/format or client-supported error navigation signal. |
+| Refresh list inside same screen | Re-render full view if appropriate. | Render fragment and replace list region. |
 
-Không dùng redirect chỉ để cập nhật một phần giao diện nếu fragment response giải quyết được yêu cầu. Ngược lại, không trả fragment khi flow đã kết thúc và người dùng cần rời khỏi trang hiện tại.
+Do not issue a redirect just to update part of the UI when a fragment response solves the requirement. Conversely, do not return a fragment when the flow has terminated and the user must leave the current page.
 
-## 8. Kiểm tra response trong trình duyệt
+## 8. Inspecting Responses in the Browser
 
-DevTools Network là nơi nhanh nhất để xác định redirect đã xảy ra ở tầng HTTP hay đã điều hướng tài liệu:
+DevTools Network is the fastest place to verify whether a redirect happened at the HTTP layer or actually navigated the document:
 
-1. Bật Preserve log để giữ lại chuỗi request trước và sau redirect.
-2. Gửi form bằng request thường; kiểm tra request method, status, `Location` và request GET tiếp theo.
-3. Gửi cùng event bằng Ajax; kiểm tra request có dấu hiệu Ajax, response status, headers và body.
-4. Xác nhận JavaScript có nhận diện redirect signal và thực hiện điều hướng cấp trang khi cần.
-5. Kiểm tra URL trên thanh địa chỉ, DOM được cập nhật và state của flow sau phản hồi.
-6. Kiểm tra cookie/session, CSRF token và flow execution key có được gửi cùng request tiếp theo.
+1. Enable Preserve log to retain the request chain before and after redirects.
+2. Submit the form via a standard request; inspect request method, status, `Location`, and the follow-up GET request.
+3. Submit the same event via Ajax; inspect Ajax request markers, response status, headers, and body.
+4. Confirm JavaScript detects the redirect signal and performs page-level navigation when needed.
+5. Verify the address bar URL, updated DOM, and flow state after the response.
+6. Verify cookies/session, CSRF token, and flow execution key are sent on the next request.
 
-Các dấu hiệu thường gặp:
+Common observations:
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Likely thing to check |
 |---|---|
-| Request thường trả 302/303 nhưng không có GET tiếp theo | Trình duyệt bị chặn, Location không hợp lệ hoặc request bị hủy. |
-| Ajax trả 302 nhưng URL thanh địa chỉ không đổi | XHR đã theo redirect ở tầng request; client chưa thực hiện top-level navigation. |
-| Ajax trả fragment nhưng toàn trang bị thay thế | JavaScript đang xử lý response như redirect hoặc nhắm sai vùng DOM. |
-| Redirect quay về URL flow cũ | Event không được nhận, flow key sai hoặc transition chưa chạy như dự kiến. |
-| Redirect lặp liên tục | URL đích lại kích hoạt điều kiện redirect, session/authentication hoặc mapping sai. |
-| Sau redirect mất thông báo | Output chưa được lưu qua flash scope hoặc thông báo được đọc sai thời điểm. |
+| Standard request returns 302/303 with no follow-up GET | Browser blocked, invalid `Location`, or request cancelled. |
+| Ajax returns 302 yet address bar URL stays unchanged | XHR followed redirect at the request layer; client did not perform top-level navigation. |
+| Ajax returns fragment yet entire page is replaced | JavaScript treated response as redirect or targeted wrong DOM container. |
+| Redirect loops back to old flow URL | Event not recognized, wrong flow key, or transition did not fire as expected. |
+| Continuous redirect loop | Target URL re-triggers redirect condition, or session/auth/mapping misconfigured. |
+| Notice lost after redirect | Output not saved via flash scope or notice read at wrong time. |
 
-## 9. Kiểm thử request thường và Ajax
+## 9. Testing Standard Requests and Ajax Requests
 
-Viết test riêng cho hai loại request vì cùng một transition có thể tạo phản hồi khác nhau tùy cách request được gửi.
+Write separate tests for both request types because the same transition can produce different responses depending on how the request is sent.
 
-### 9.1. Kiểm thử request thông thường
+### 9.1. Testing standard requests
 
-Với MockMvc hoặc kiểm thử tích hợp tương đương, gửi POST đến execution URL cùng event parameter và xác nhận redirect:
+With `MockMvc` or equivalent integration tests, send a POST to the execution URL with the event parameter and verify the redirect:
 
 ```java
 mvc.perform(post(flowExecutionUrl)
@@ -185,11 +185,11 @@ mvc.perform(post(flowExecutionUrl)
     .andExpect(header().exists("Location"));
 ```
 
-`flowExecutionUrl` phải được lấy từ response hoặc fixture của lần khởi tạo flow trong test, không hardcode execution key. Nếu cần kiểm tra PRG đầy đủ, tiếp tục GET URL trong `Location` và xác nhận view/state đích.
+`flowExecutionUrl` must be obtained from the response or fixture of launching the flow in the test; never hardcode execution keys. To test full PRG, follow up with a GET to the URL in `Location` and assert the target view/state.
 
-### 9.2. Kiểm thử request Ajax
+### 9.2. Testing Ajax requests
 
-Gửi request có dấu hiệu Ajax theo cơ chế mà `AjaxHandler` đang nhận diện. Với cấu hình phổ biến dựa trên XMLHttpRequest, có thể bắt đầu bằng header `X-Requested-With: XMLHttpRequest`; kiểm tra cấu hình thực tế vì client hoặc handler tùy phiên bản có thể dùng thêm quy ước riêng.
+Send a request carrying the Ajax marker recognized by your configured `AjaxHandler`. For common `XMLHttpRequest`-based configurations, you can start with the `X-Requested-With: XMLHttpRequest` header; verify your actual configuration because clients or handlers in different versions may use additional conventions.
 
 ```java
 mvc.perform(post(flowExecutionUrl)
@@ -199,71 +199,71 @@ mvc.perform(post(flowExecutionUrl)
     .andReturn();
 ```
 
-Không nên chỉ assert rằng response Ajax có status 302. Hãy xác minh Ajax handler trả đúng tín hiệu mà client đang dùng hiểu được, rồi dùng kiểm thử trình duyệt hoặc JavaScript integration test để chứng minh URL tài liệu thực sự thay đổi khi cần điều hướng.
+Do not only assert that an Ajax response has status 302. Verify the Ajax handler returns the exact signal expected by your client, then use browser tests or JavaScript integration tests to prove the document URL actually changes when navigation is required.
 
-### 9.3. Ma trận test tối thiểu
+### 9.3. Minimum test matrix
 
-| Test case | Kiểm tra chính |
+| Test case | Primary check |
 |---|---|
-| POST thường với event hợp lệ | Redirect có Location và GET tiếp theo hiển thị state đúng. |
-| POST Ajax với event hợp lệ nhưng vẫn ở flow | Fragment response cập nhật đúng vùng giao diện. |
-| POST Ajax làm kết thúc flow | Client nhận redirect signal và điều hướng trang. |
-| Ajax validation lỗi | Lỗi được hiển thị tại form; không điều hướng ngoài ý muốn. |
-| Ajax bị từ chối quyền | Response lỗi phù hợp; không trả fragment chứa dữ liệu nhạy cảm. |
-| Request thiếu CSRF token | Bị từ chối theo chính sách bảo mật. |
-| Session hết hạn | Client xử lý authentication/session expiry rõ ràng; không lặp redirect vô hạn. |
-| Flow execution key không hợp lệ | Trả lỗi phù hợp và không chuyển nhầm sang execution khác. |
+| Standard POST with valid event | Redirect has `Location` and follow-up GET displays right state. |
+| Ajax POST with valid event staying in flow | Fragment response updates the intended UI region. |
+| Ajax POST terminating the flow | Client receives redirect signal and navigates the page. |
+| Ajax validation error | Errors render on the form; no unintended navigation. |
+| Ajax authorization denied | Appropriate error response; never return fragments containing sensitive data. |
+| Request missing CSRF token | Rejected per security policy. |
+| Expired session | Client handles authentication/session expiry cleanly; no infinite redirect loop. |
+| Invalid flow execution key | Returns appropriate error without misrouting to another execution. |
 
-## 10. Bảo mật URL redirect
+## 10. Securing Redirect URLs
 
-Redirect URL có thể đến từ cấu hình server, kết quả flow hoặc input người dùng. Không dùng URL tùy ý do client gửi lên làm đích redirect. Nếu nghiệp vụ cần tham số quay lại, hãy:
+Redirect URLs can come from server configuration, flow outcomes, or user input. Never use an arbitrary client-supplied URL as a redirect target. If business rules require a return parameter:
 
-- Chỉ cho phép đường dẫn tương đối trong ứng dụng hoặc domain nằm trong allow-list.
-- Chuẩn hóa và kiểm tra URL trước khi dùng; từ chối scheme nguy hiểm hoặc URL có host ngoài danh sách.
-- Không đưa token, session ID hoặc dữ liệu nhạy cảm vào query string.
-- Giữ CSRF protection cho các request thay đổi trạng thái, kể cả Ajax.
-- Không coi flow execution key là cơ chế xác thực hoặc phân quyền.
+- Allow only application-relative paths or domains on an explicit allowlist.
+- Normalize and validate URLs before use; reject dangerous schemes or hosts outside the list.
+- Never place tokens, session IDs, or sensitive data into query strings.
+- Keep CSRF protection enabled for state-changing requests, including Ajax.
+- Never treat a flow execution key as an authentication or authorization mechanism.
 
-Khi redirect đến hệ thống ngoài như cổng thanh toán, dùng URL callback/return URL đã cấu hình ở server và xác minh chữ ký/trạng thái giao dịch qua kênh server-to-server theo thiết kế tích hợp. Không tin một redirect về trình duyệt như bằng chứng thanh toán thành công.
+When redirecting to external systems like payment gateways, use server-configured callback/return URLs and verify transaction signatures/statuses over a server-to-server channel per integration design. Never trust a browser redirect back from a gateway as proof of payment success.
 
-## 11. Xử lý lỗi và session trong redirect
+## 11. Handling Errors and Sessions During Redirects
 
-Redirect có thể xảy ra khi flow kết thúc, người dùng cần đăng nhập lại hoặc session đã hết hạn. Cần phân biệt lỗi nghiệp vụ, lỗi xác thực và lỗi flow execution:
+Redirects can occur when a flow terminates, the user needs to re-authenticate, or the session expires. Distinguish business errors, authentication errors, and flow execution errors:
 
-- **Lỗi nghiệp vụ:** có thể hiển thị view lỗi hoặc quay về state cho phép sửa dữ liệu.
-- **Chưa đăng nhập hoặc hết phiên:** Spring Security có thể redirect đến trang đăng nhập với request thường; Ajax client cần nhận biết session hết hạn và điều hướng theo giao thức Ajax đã cấu hình.
-- **Không có quyền:** trả phản hồi từ chối phù hợp; không redirect đến trang thành công.
-- **Flow key không hợp lệ hoặc execution đã kết thúc:** hướng dẫn bắt đầu flow mới nếu nghiệp vụ cho phép; không tự đoán execution key khác.
-- **Lỗi server:** trả lỗi 5xx hoặc view lỗi chung theo cấu hình; không giả mạo response thành redirect thành công.
+- **Business error:** can render an error view or return to a state allowing data correction.
+- **Unauthenticated or expired session:** Spring Security may redirect to the login page for standard requests; Ajax clients must detect session expiry and navigate according to the configured Ajax protocol.
+- **Unauthorized:** return an appropriate denial response; never redirect to a success page.
+- **Invalid flow key or ended execution:** guide the user to start a new flow if business rules permit; never guess another execution key.
+- **Server error:** return a 5xx status or generic error view per configuration; never spoof a response into a success redirect.
 
-Không lưu toàn bộ flow execution vào URL. SWF sử dụng execution key để định vị execution, còn trạng thái được quản lý qua repository/session theo cấu hình. Khi triển khai nhiều instance, cần bảo đảm session hoặc execution repository được chia sẻ/định tuyến phù hợp.
+Never store the entire flow execution in the URL. SWF uses the execution key to locate the execution, while state is managed in the repository/session per configuration. In multi-instance deployments, ensure sessions or execution repositories are shared or routed consistently.
 
-## 12. Lỗi thường gặp và cách chẩn đoán
+## 12. Common Errors and How to Diagnose Them
 
-| Hiện tượng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| Request thường POST lại khi refresh | Không có PRG sau xử lý event hoặc form action không đúng execution URL. | Kiểm tra redirect và GET tiếp theo. |
-| Ajax nhận HTML trang đích nhưng không điều hướng | Client chỉ đọc body của XHR; không xử lý redirect signal. | Cấu hình AjaxHandler và client tương thích. |
-| Ajax redirect làm mất trạng thái flow | Request tiếp theo thiếu execution URL/key hoặc session cookie. | Dùng URL do SWF tạo và giữ cookie/session. |
-| Fragment response hiển thị cả layout | View trả toàn bộ template thay vì fragment phù hợp. | Tách fragment và render đúng vùng. |
-| Redirect đến host lạ | Đích lấy từ input không được kiểm soát. | Dùng URL allow-list và kiểm tra server-side. |
-| Thông báo biến mất sau redirect | Flash output không được lưu hoặc bị tiêu thụ quá sớm. | Kiểm tra flash scope và adapter configuration. |
-| Ajax không được nhận diện | Header hoặc cấu hình AjaxHandler không khớp client. | Kiểm tra request headers và handler thực tế. |
+| Standard request re-POSTs on refresh | Missing PRG after event handling or form action skips execution URL. | Check redirect and follow-up GET. |
+| Ajax receives target page HTML without navigating | Client only reads XHR body and ignores redirect signal. | Configure compatible `AjaxHandler` and client. |
+| Ajax redirect loses flow state | Next request lacks execution URL/key or session cookie. | Use SWF-generated URL and preserve cookies/session. |
+| Fragment response renders full layout | View renders entire template instead of target fragment. | Extract fragment and render only the target region. |
+| Redirects to unknown host | Destination taken from unvalidated input. | Enforce URL allowlist and server-side checks. |
+| Notice disappears after redirect | Flash output not saved or consumed too early. | Check flash scope and adapter configuration. |
+| Ajax request not recognized | Headers or `AjaxHandler` configuration mismatch client. | Inspect request headers and actual handler. |
 
-## 13. Checklist triển khai
+## 13. Implementation Checklist
 
-- [ ] Form thường POST đến `${flowExecutionUrl}` và gửi đúng `_eventId_...`.
-- [ ] Request thay đổi dữ liệu có PRG/redirect phù hợp.
-- [ ] Internal transition tiếp tục đúng flow execution; external redirect chỉ dùng khi cần rời flow.
-- [ ] `Location` của request thường trỏ đến URL hợp lệ trong ứng dụng hoặc đích được cho phép.
-- [ ] Ajax request được nhận diện bởi AjaxHandler tương thích với client.
-- [ ] Ajax fragment response chỉ cập nhật vùng giao diện dự kiến.
-- [ ] Ajax redirect signal được client xử lý thành điều hướng cấp trang.
-- [ ] Flash scope chỉ chứa dữ liệu ngắn hạn cần qua redirect.
-- [ ] CSRF, session, authentication và authorization vẫn được áp dụng cho Ajax.
-- [ ] Không tin redirect từ cổng thanh toán là xác nhận giao dịch.
-- [ ] Có test riêng cho request thường, Ajax, lỗi validation, hết phiên và flow key không hợp lệ.
+- [ ] Standard forms POST to `${flowExecutionUrl}` and send the proper `_eventId_...`.
+- [ ] Data-modifying requests use proper PRG/redirects.
+- [ ] Internal transitions resume the exact flow execution; external redirects are used only to leave the flow.
+- [ ] `Location` on standard requests points to a valid in-app URL or an allowed target.
+- [ ] Ajax requests are recognized by an `AjaxHandler` compatible with the client.
+- [ ] Ajax fragment responses update only the intended UI region.
+- [ ] Ajax redirect signals are handled by the client as page-level navigation.
+- [ ] Flash scope contains only short-lived data needed across a redirect.
+- [ ] CSRF, session, authentication, and authorization remain enforced for Ajax.
+- [ ] Redirects returning from payment gateways are never trusted as transaction confirmation.
+- [ ] Dedicated tests exist for standard requests, Ajax, validation errors, session expiry, and invalid flow keys.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Với request thông thường, redirect thường tạo chuỗi POST-Redirect-GET và cập nhật URL trên thanh địa chỉ. Với Ajax, response được JavaScript xử lý nên HTTP redirect không tự động đồng nghĩa với điều hướng toàn trang; ứng dụng cần dùng AjaxHandler và client tương thích để phân biệt fragment update với redirect signal. Khi kiểm tra, hãy theo dõi status, Location, response body, execution key, session và hành vi thực tế của trình duyệt. Thiết kế rõ hai đường đi này giúp Spring Web Flow vừa giữ được PRG cho form thông thường vừa cập nhật giao diện Ajax đúng cách.
+For standard requests, redirects typically create a POST-Redirect-Get sequence and update the address bar URL. For Ajax, responses are handled by JavaScript, so an HTTP redirect does not automatically trigger full-page navigation; applications need a compatible `AjaxHandler` and client to separate fragment updates from redirect signals. When testing, trace status codes, `Location`, response bodies, execution keys, sessions, and real browser behavior. Designing both paths explicitly allows Spring Web Flow to preserve PRG for standard forms while updating Ajax interfaces cleanly.

@@ -1,18 +1,18 @@
-# Thay đổi số consumer và quan sát partition assignment
+# Scaling Consumers and Observing Partition Assignment
 
-Trong Kafka, một consumer group có thể gồm nhiều consumer instance cùng đọc một topic. Kafka phân phối partition cho các member trong group; khi số instance thay đổi, group thực hiện rebalance để tạo assignment mới. Bài thực hành này giúp người học tự chạy nhiều consumer dùng chung `group.id`, tăng và giảm số instance, quan sát partition được giao cho từng instance và hiểu giới hạn song song do số partition quyết định.
+In Kafka, a consumer group can consist of multiple consumer instances reading the same topic. Kafka distributes partitions among members in the group; when the number of instances changes, the group performs a rebalance to establish a new assignment. This hands-on lab guides you through running multiple consumers sharing a `group.id`, scaling the number of instances up and down, observing which partitions are assigned to each instance, and understanding the parallelism limit determined by the partition count.
 
-## 1. Mục tiêu và mô hình thực hành
+## 1. Objectives and Lab Model
 
-Sau bài thực hành, người học có thể:
+After completing this lab, you will be able to:
 
-- Tạo topic có nhiều partition và chạy nhiều consumer instance thuộc cùng một group.
-- Quan sát `onPartitionsRevoked()` và `onPartitionsAssigned()` khi group rebalance.
-- Giải thích quan hệ giữa số partition, số consumer đang hoạt động và consumer không được giao partition.
-- Phân biệt mở rộng số process với tăng `concurrency` của một Spring Kafka listener.
-- Kiểm tra assignment, committed offset và lag bằng Kafka CLI.
+- Create a multi-partition topic and run multiple consumer instances belonging to the same group.
+- Observe `onPartitionsRevoked()` and `onPartitionsAssigned()` when the group rebalances.
+- Explain the relationship between partition count, active consumers, and unassigned consumers.
+- Distinguish between scaling process counts and increasing `concurrency` on a Spring Kafka listener.
+- Inspect assignments, committed offsets, and lag using Kafka CLI.
 
-Mô hình sử dụng một topic có sáu partition và một consumer group. Mỗi process chạy chương trình quan sát là một consumer instance độc lập. Tất cả instance trong cùng một lần thử phải dùng chung `group.id`, nhưng có `client.id` riêng để nhận diện log.
+The model uses a topic with six partitions and a single consumer group. Each process running the observer program acts as an independent consumer instance. All instances in the same test run must share the same `group.id` while using distinct `client.id` values to distinguish them in logs.
 
 ```mermaid
 flowchart TB
@@ -28,13 +28,13 @@ flowchart TB
     C3 --> P5[Partition 5]
 ```
 
-Sơ đồ minh họa một assignment cân bằng khi có ba consumer và sáu partition. Partition cụ thể được giao cho từng member phụ thuộc partition assignor và trạng thái group tại thời điểm rebalance; không nên dựa vào sơ đồ để giả định trước số partition ID của từng process.
+The diagram illustrates a balanced assignment with three consumers and six partitions. The specific partitions assigned to each member depend on the partition assignor and group state at rebalance time; do not rely on the diagram to assume specific partition IDs for each process.
 
-## 2. Chuẩn bị topic có sáu partition
+## 2. Prepare a Topic with Six Partitions
 
-Khởi động Kafka broker ở môi trường thực hành. Với cụm local chỉ có một broker, đặt replication factor bằng `1`; ở cụm nhiều broker, chọn replication factor phù hợp với cấu hình và chính sách của cụm.
+Start the Kafka broker in your lab environment. For a local single-broker cluster, set the replication factor to `1`; in a multi-broker cluster, choose a replication factor matching your cluster configuration and policy.
 
-Tạo topic:
+Create the topic:
 
 ```bash
 bin/kafka-topics.sh \
@@ -45,21 +45,21 @@ bin/kafka-topics.sh \
   --replication-factor 1
 ```
 
-Trên Windows, script thường nằm trong `bin\windows` và có đuôi `.bat`:
+On Windows, scripts are typically located in `bin\windows` with a `.bat` extension:
 
 ```powershell
 bin\windows\kafka-topics.bat --bootstrap-server localhost:9092 --create --if-not-exists --topic consumer-scale-lab --partitions 6 --replication-factor 1
 ```
 
-Xác nhận topic có đúng sáu partition:
+Confirm the topic has exactly six partitions:
 
 ```bash
 bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic consumer-scale-lab
 ```
 
-Kết quả cần có các dòng `Partition: 0` đến `Partition: 5`. Assignment có thể được tạo ngay cả khi topic chưa có bản ghi, vì consumer group phân phối partition dựa trên metadata của topic.
+The output should contain lines from `Partition: 0` to `Partition: 5`. Assignments can be created even when the topic has no records, because a consumer group distributes partitions based on topic metadata.
 
-Có thể mở một terminal khác để gửi dữ liệu thử:
+You can open another terminal to send test data:
 
 ```bash
 bin/kafka-console-producer.sh \
@@ -67,11 +67,11 @@ bin/kafka-console-producer.sh \
   --topic consumer-scale-lab
 ```
 
-Nhập nhiều dòng như `order-001`, `order-002`, `order-003` rồi nhấn Enter. Gửi đủ dữ liệu để các consumer có bản ghi đọc và quan sát log xử lý. Việc phân phối partition cho consumer vẫn có thể quan sát ngay cả khi topic rỗng.
+Enter several lines such as `order-001`, `order-002`, `order-003` and press Enter. Send enough data so the consumers have records to read and you can observe processing logs. Partition distribution across consumers can still be observed even when the topic is empty.
 
-## 3. Tạo consumer quan sát assignment
+## 3. Create an Assignment Observer Consumer
 
-Thêm dependency `kafka-clients` tương thích với Kafka client mà dự án đang dùng. Ví dụ dưới đây là một chương trình Java độc lập. Chương trình nhận bốn tham số theo thứ tự: bootstrap servers, topic, group ID và client ID. Mỗi lần chạy chương trình sẽ tạo một consumer instance.
+Add a `kafka-clients` dependency compatible with the Kafka client version your project uses. The example below is a standalone Java program. It accepts four arguments in order: bootstrap servers, topic, group ID, and client ID. Each execution of the program creates one consumer instance.
 
 ```java
 import org.apache.kafka.clients.consumer.ConsumerConfig;
@@ -156,7 +156,7 @@ public class PartitionAssignmentObserver {
                             record.value());
                 }
 
-                // Chỉ commit sau khi đã xử lý xong batch vừa poll.
+                // Commit only after finishing processing the polled batch.
                 if (!records.isEmpty()) {
                     consumer.commitSync();
                 }
@@ -181,69 +181,69 @@ public class PartitionAssignmentObserver {
 }
 ```
 
-Các điểm cần chú ý trong chương trình:
+Key points in the program:
 
-- `subscribe()` đăng ký topic để Kafka quản lý membership và assignment của consumer group. `assign()` là cơ chế gán partition thủ công, không dùng cho bài thực hành này.
-- `onPartitionsRevoked()` được gọi khi consumer chuẩn bị nhường các partition trong một đợt rebalance. `onPartitionsAssigned()` cho biết những partition được giao sau đó.
-- `client.id` giúp nhận diện process trong log và metric; `group.id` mới quyết định các consumer có cùng tham gia một group hay không.
-- `enable.auto.commit=false` và `commitSync()` sau khi xử lý batch giúp ví dụ thể hiện rõ thời điểm commit. Trong ứng dụng thật, cần thiết kế xử lý idempotent vì rebalance hoặc lỗi giữa lúc xử lý và commit vẫn có thể khiến bản ghi được đọc lại.
-- Shutdown hook gọi `wakeup()` để đánh thức `poll()` và cho consumer đóng có kiểm soát. Chỉ thread đang sở hữu consumer mới gọi các thao tác thông thường trên consumer; `wakeup()` là ngoại lệ được thiết kế để đánh thức từ thread khác.
+- `subscribe()` registers the topic so Kafka manages consumer group membership and assignment. `assign()` is manual partition assignment and is not used in this lab.
+- `onPartitionsRevoked()` is called when the consumer is about to give up partitions during a rebalance. `onPartitionsAssigned()` reports the partitions assigned afterward.
+- `client.id` identifies the process in logs and metrics; `group.id` is what determines whether consumers join the same group.
+- `enable.auto.commit=false` and `commitSync()` after batch processing make the commit point explicit in this example. In real applications, idempotent handling is needed because a rebalance or failure between processing and committing can still cause records to be re-read.
+- The shutdown hook calls `wakeup()` to interrupt `poll()` and allow a controlled consumer close. Only the thread owning the consumer should invoke regular consumer operations; `wakeup()` is the exception designed to wake the consumer from another thread.
 
-Nếu chạy trong cụm có TLS/SASL, bổ sung cấu hình bảo mật và credential qua secret hoặc biến môi trường. Không đưa mật khẩu vào source code hoặc dòng lệnh được lưu trong lịch sử shell.
+If running on a cluster with TLS/SASL, add security configurations and credentials via secrets or environment variables. Do not put passwords in source code or command lines saved in shell history.
 
-## 4. Chạy một, hai rồi ba consumer
+## 4. Run One, Two, and Then Three Consumers
 
-Đóng gói chương trình thành một ứng dụng có thể chạy bằng `java -jar partition-observer.jar`. Mỗi lệnh sau chạy trong một terminal riêng. Dùng cùng topic và group ID, đồng thời đặt client ID khác nhau.
+Package the program into a runnable JAR such as `partition-observer.jar`. Run each command below in a separate terminal. Use the same topic and group ID, while setting different client IDs.
 
-**Thử nghiệm A — một consumer:**
+**Test A — one consumer:**
 
 ```bash
 java -jar partition-observer.jar localhost:9092 consumer-scale-lab scale-lab-v1 observer-1
 ```
 
-Chờ dòng `ASSIGNED`. Với một consumer trong group và topic có sáu partition, consumer đó nhận cả sáu partition.
+Wait for the `ASSIGNED` line. With one consumer in the group and a six-partition topic, that consumer receives all six partitions.
 
-**Thử nghiệm B — thêm consumer thứ hai:**
+**Test B — add a second consumer:**
 
-Mở terminal thứ hai và chạy:
+Open a second terminal and run:
 
 ```bash
 java -jar partition-observer.jar localhost:9092 consumer-scale-lab scale-lab-v1 observer-2
 ```
 
-Quan sát cả hai terminal. Group sẽ rebalance: assignment cũ bị thu hồi và assignment mới được công bố. Với một topic có sáu partition và hai consumer, các assignor thông dụng phân phối cân bằng, thường là ba partition mỗi consumer. Không giả định consumer nào sẽ nhận partition ID nào.
+Watch both terminals. The group rebalances: the old assignment is revoked and a new assignment is published. With a six-partition topic and two consumers, common assignors distribute evenly, typically three partitions per consumer. Do not assume which consumer will receive which partition IDs.
 
-**Thử nghiệm C — thêm consumer thứ ba:**
+**Test C — add a third consumer:**
 
 ```bash
 java -jar partition-observer.jar localhost:9092 consumer-scale-lab scale-lab-v1 observer-3
 ```
 
-Sau rebalance, ba consumer có thể chia sáu partition thành hai partition mỗi consumer. Ghi lại danh sách `ASSIGNED` của từng terminal.
+After the rebalance, three consumers can divide the six partitions into two partitions each. Record the `ASSIGNED` list from each terminal.
 
-**Thử nghiệm D — tăng lên bảy consumer:**
+**Test D — scale up to seven consumers:**
 
-Mở thêm bốn terminal với các client ID `observer-4` đến `observer-7`, vẫn giữ group ID `scale-lab-v1`. Chỉ có sáu partition nên tối đa sáu consumer được giao partition tại một thời điểm; ít nhất một consumer sẽ không có partition để đọc. Consumer không có assignment vẫn có thể ở trạng thái thành viên của group và chờ lần rebalance tiếp theo.
+Open four more terminals with client IDs `observer-4` through `observer-7`, keeping group ID `scale-lab-v1`. Because there are only six partitions, at most six consumers can be assigned partitions at one time; at least one consumer will have no partitions to read. An unassigned consumer can remain a member of the group and wait for the next rebalance.
 
-## 5. Giảm số consumer và quan sát rebalance
+## 5. Scale Down Consumers and Observe Rebalance
 
-Giảm số consumer bằng cách nhấn `Ctrl+C` ở một terminal. Chương trình đóng consumer có kiểm soát; các partition đã giao cho member rời group sẽ được phân phối lại cho các member còn lại.
+Reduce the consumer count by pressing `Ctrl+C` in one terminal. The program closes the consumer gracefully; the partitions previously assigned to the departing member are redistributed among the remaining members.
 
-Lặp lại với các quy mô khác nhau và ghi kết quả vào bảng:
+Repeat at different scales and record the results in the table:
 
-| Số partition | Số consumer trong group | Số consumer có thể nhận partition | Kết quả cần quan sát |
+| Partitions | Consumers in group | Consumers that can receive partitions | Expected observation |
 | ---: | ---: | ---: | --- |
-| 6 | 1 | 1 | Một consumer nhận cả sáu partition |
-| 6 | 2 | Tối đa 2 | Partition được chia giữa hai member |
-| 6 | 3 | Tối đa 3 | Có thể chia hai partition cho mỗi member |
-| 6 | 6 | Tối đa 6 | Mỗi member có thể nhận một partition |
-| 6 | 7 | Tối đa 6 | Có ít nhất một member không được giao partition |
+| 6 | 1 | 1 | One consumer receives all six partitions |
+| 6 | 2 | Up to 2 | Partitions are split between two members |
+| 6 | 3 | Up to 3 | Can split two partitions per member |
+| 6 | 6 | Up to 6 | Each member can receive one partition |
+| 6 | 7 | Up to 6 | At least one member receives no partitions |
 
-Số partition được giao phải cộng lại thành sáu. Assignment cụ thể phụ thuộc assignor, số topic mà group đăng ký, thời điểm member tham gia/rời group và metadata của cụm. Khi dừng process đột ngột, broker có thể cần chờ heartbeat hoặc session timeout trước khi loại member; do đó thời gian rebalance có thể dài hơn so với đóng consumer có kiểm soát.
+The assigned partitions must sum to six. Specific assignments depend on the assignor, the topics subscribed by the group, timing of member joins/leaves, and cluster metadata. When a process terminates abruptly, the broker may have to wait for heartbeat or session timeouts before removing the member; therefore, rebalance duration can be longer than a controlled consumer close.
 
-## 6. Kiểm tra group bằng Kafka CLI
+## 6. Inspect the Group Using Kafka CLI
 
-Trong khi các consumer đang chạy, mở terminal khác và mô tả group:
+While the consumers are running, open another terminal and describe the group:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -252,9 +252,9 @@ bin/kafka-consumer-groups.sh \
   --group scale-lab-v1
 ```
 
-Lệnh cho biết topic, partition, committed offset, log end offset, lag và consumer ID được broker ghi nhận cho assignment hiện tại. Tùy phiên bản Kafka và trạng thái group, một số cột có thể hiển thị `-` khi chưa có committed offset hoặc member chưa có assignment.
+The command reports topic, partition, committed offset, log end offset, lag, and consumer ID recorded by the broker for the current assignment. Depending on the Kafka version and group state, some columns may show `-` when no offset has been committed or a member has no assignment.
 
-Có thể xem trạng thái group:
+You can inspect the group state:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -264,22 +264,22 @@ bin/kafka-consumer-groups.sh \
   --state
 ```
 
-Đối chiếu kết quả CLI với log `ASSIGNED` ở từng terminal. Nếu group có bảy member nhưng topic chỉ có sáu partition, một member có thể không xuất hiện với partition được giao. Dùng `--members --verbose` nếu phiên bản Kafka hỗ trợ để xem thông tin member và assignment chi tiết.
+Compare the CLI output with the `ASSIGNED` logs in each terminal. When the group has seven members for a six-partition topic, one member may appear without an assigned partition. Use `--members --verbose` if your Kafka version supports it to view detailed member and assignment info.
 
-Trên Windows, dùng `bin\windows\kafka-consumer-groups.bat` thay cho script `.sh`.
+On Windows, use `bin\windows\kafka-consumer-groups.bat` instead of the `.sh` script.
 
-## 7. Thử thay đổi partition assignor
+## 7. Experiment with Changing the Partition Assignor
 
-Partition assignor quyết định cách chia partition giữa các consumer member. Một số assignor phổ biến:
+The partition assignor determines how partitions are divided among consumer members. Common assignors include:
 
-| Assignor | Đặc điểm |
+| Assignor | Characteristics |
 | --- | --- |
-| `RangeAssignor` | Chia các partition liên tiếp trong từng topic cho consumer; với nhiều topic, phân phối có thể lệch tổng thể giữa member |
-| `RoundRobinAssignor` | Lần lượt phân phối partition của các topic cho member đủ điều kiện |
-| `StickyAssignor` | Cố gắng giữ assignment cũ khi có thể, giảm số partition phải chuyển giữa các member |
-| `CooperativeStickyAssignor` | Duy trì tính ổn định của sticky assignment và hỗ trợ rebalance hợp tác, thu hồi partition theo từng bước |
+| `RangeAssignor` | Assigns consecutive partitions per topic to consumers; across multiple topics, overall distribution can be skewed among members |
+| `RoundRobinAssignor` | Distributes partitions across subscribed topics one by one in turn among eligible members |
+| `StickyAssignor` | Attempts to preserve existing assignments where possible, minimizing partition movement between members |
+| `CooperativeStickyAssignor` | Maintains sticky assignment stability while supporting cooperative rebalancing, revoking partitions incrementally |
 
-Để so sánh, có thể cấu hình `partition.assignment.strategy` trong `Properties` của chương trình. Ví dụ dùng `RoundRobinAssignor`:
+To compare, configure `partition.assignment.strategy` in the program's `Properties`. For example, using `RoundRobinAssignor`:
 
 ```java
 properties.put(
@@ -287,13 +287,13 @@ properties.put(
         "org.apache.kafka.clients.consumer.RoundRobinAssignor");
 ```
 
-Tất cả consumer trong cùng group cần có cấu hình assignor tương thích. Khi đổi chiến lược cho bài thử nghiệm, hãy dừng toàn bộ member, cập nhật cấu hình cho tất cả instance rồi khởi động lại cùng một cấu hình. Không thay assignor tùy tiện trên một member đang chạy vì khác biệt cấu hình có thể làm quá trình chuyển đổi group thất bại hoặc không diễn ra như mong muốn. Khả năng sử dụng cooperative assignor phụ thuộc phiên bản Kafka client và broker.
+All consumers in the same group must have compatible assignor configurations. When switching strategies for an experiment, stop all members, update the configuration across all instances, and restart them with the unified configuration. Do not arbitrarily change the assignor on a single running member, as mismatched configurations can cause group transitions to fail or behave unexpectedly. Availability of cooperative assignors depends on the Kafka client and broker versions.
 
-Với một topic duy nhất có sáu partition, `RangeAssignor` và `RoundRobinAssignor` có thể tạo kết quả phân bố số lượng tương tự. Để thấy khác biệt rõ hơn, hãy tạo thêm topic thứ hai với số partition khác nhau, cho cùng group đăng ký cả hai topic rồi so sánh assignment theo từng topic và tổng số partition trên mỗi member.
+With a single topic of six partitions, `RangeAssignor` and `RoundRobinAssignor` may produce similar count distributions. To see the difference more clearly, create a second topic with a different partition count, subscribe the same group to both topics, and compare per-topic assignments and total partitions per member.
 
-## 8. Liên hệ với Spring Kafka
+## 8. Connection to Spring Kafka
 
-Trong ứng dụng Spring Kafka, thuộc tính `concurrency` của `@KafkaListener` quyết định số consumer container/consumer instance được tạo cho listener trong một application instance. Ví dụ:
+In a Spring Kafka application, the `concurrency` attribute on `@KafkaListener` controls how many consumer containers/consumer instances are created for that listener within a single application instance. For example:
 
 ```yaml
 spring:
@@ -327,34 +327,34 @@ public class OrderProjectionListener {
 }
 ```
 
-Có thể tăng `concurrency` hoặc tăng số replica của ứng dụng. Nếu mỗi replica chạy hai consumer và có ba replica cùng `group.id`, group có sáu consumer instance. Với topic sáu partition, tối đa sáu instance có thể nhận partition; tăng thêm instance không làm tăng số partition được xử lý song song. Nếu các replica vô tình dùng group ID khác nhau, mỗi group sẽ nhận một bản sao luồng dữ liệu theo cơ chế riêng của group, dẫn đến hành vi khác với scale-out một group.
+You can scale by increasing `concurrency` or by increasing the number of application replicas. If each replica runs two consumers and there are three replicas with the same `group.id`, the group has six consumer instances. With a six-partition topic, up to six instances can receive partitions; adding more instances will not increase the number of partitions processed in parallel. If replicas accidentally use different group IDs, each group receives its own copy of the data stream according to group semantics, leading to behavior different from scaling out a single group.
 
-Khi dùng Spring Kafka, hãy kiểm tra log assignment của Kafka client và cấu hình logging phù hợp. Nếu cần quan sát callback ở tầng container, có thể cấu hình `ConsumerAwareRebalanceListener` trên `ConcurrentKafkaListenerContainerFactory`; callback này hữu ích để ghi log revoke/assign và hoàn tất công việc cần thiết trước khi partition được chuyển giao.
+When using Spring Kafka, inspect the Kafka client assignment logs and configure logging appropriately. If you need callbacks at the container layer, configure a `ConsumerAwareRebalanceListener` on `ConcurrentKafkaListenerContainerFactory`; this callback is useful for logging revokes/assigns and completing any work needed before partitions are handed over.
 
-## 9. Câu hỏi phân tích và lỗi thường gặp
+## 9. Analysis Questions and Common Issues
 
-**Vì sao tăng số consumer từ sáu lên tám không làm tăng throughput tương ứng?** Vì topic chỉ có sáu partition. Một partition trong cùng group chỉ được giao cho tối đa một consumer member tại một thời điểm; hai member còn lại không có partition để xử lý. Muốn tăng mức song song vượt giới hạn này cần đánh giá việc tăng số partition và tác động đến key ordering, dữ liệu hiện có, tải broker cùng khả năng xử lý của hệ thống đích.
+**Why doesn't increasing consumers from six to eight increase throughput proportionally?** Because the topic only has six partitions. Within a single group, one partition can be assigned to at most one consumer member at a time; the remaining two members have no partitions to process. Increasing parallelism beyond this limit requires evaluating a partition count increase and its impact on key ordering, existing data, broker load, and downstream capacity.
 
-**Vì sao log có `REVOKED` rồi mới có `ASSIGNED`?** Group đang chuyển assignment. Consumer nhường partition cũ và nhận assignment mới sau khi coordinator hoàn tất giai đoạn rebalance tương ứng. Với cooperative assignor, việc thu hồi có thể diễn ra theo từng phần thay vì thu hồi toàn bộ partition trong một lần.
+**Why do logs show `REVOKED` followed by `ASSIGNED`?** The group is transitioning assignments. Consumers give up old partitions and receive new assignments after the coordinator completes the corresponding rebalance phase. With a cooperative assignor, revocation can happen incrementally rather than revoking all partitions at once.
 
-**Vì sao hai process không chia partition cho nhau?** Kiểm tra chúng có cùng `group.id`, cùng subscribe đúng topic, kết nối cùng cluster và không vô tình dùng `assign()` hay group ID riêng. Kiểm tra trạng thái member bằng `kafka-consumer-groups --describe --group ... --members --verbose` nếu phiên bản hỗ trợ.
+**Why aren't two processes sharing partitions?** Verify that they share the same `group.id`, subscribe to the right topic, connect to the same cluster, and are not accidentally using `assign()` or distinct group IDs. Check member state with `kafka-consumer-groups --describe --group ... --members --verbose` if supported by your version.
 
-**Vì sao consumer mới không đọc lại từ đầu?** `auto.offset.reset=earliest` chỉ áp dụng khi group chưa có committed offset hợp lệ. Nếu group đã commit offset, consumer tiếp tục từ offset đã commit. Dùng group ID mới cho lần thử độc lập hoặc dừng toàn bộ group trước khi thực hiện quy trình reset offset có kiểm soát.
+**Why doesn't a new consumer read from the beginning?** `auto.offset.reset=earliest` only applies when the group has no valid committed offset. If the group has already committed offsets, the consumer resumes from the committed offset. Use a new group ID for an independent run or stop the entire group before performing a controlled offset reset procedure.
 
-**Vì sao partition vẫn chưa được phân phối lại sau khi tắt process?** Nếu process bị kill hoặc máy bị mất kết nối, broker phải phát hiện member không còn hoạt động dựa trên heartbeat và timeout. Kiểm tra `session.timeout.ms`, trạng thái group và log broker trước khi kết luận assignment bị kẹt.
+**Why aren't partitions reassigned immediately after killing a process?** If a process is killed or loses connectivity, the broker must detect that the member is inactive based on heartbeats and timeouts. Check `session.timeout.ms`, group state, and broker logs before concluding an assignment is stuck.
 
-**Vì sao có thể thấy bản ghi được xử lý lại sau rebalance?** Nếu ứng dụng xử lý bản ghi nhưng chưa commit offset trước khi partition bị thu hồi, consumer mới có thể đọc lại từ committed offset cũ. Thiết kế handler idempotent, chọn commit strategy phù hợp và tránh để xử lý kéo dài vượt `max.poll.interval.ms`.
+**Why might records be reprocessed after a rebalance?** If the application processes a record without committing the offset before the partition is revoked, the new consumer may re-read from the older committed offset. Design idempotent handlers, choose an appropriate commit strategy, and avoid processing delays exceeding `max.poll.interval.ms`.
 
-## 10. Checklist và kết quả cần nộp
+## 10. Checklist and Deliverables
 
-- [ ] Tạo topic `consumer-scale-lab` với sáu partition và xác nhận bằng `kafka-topics --describe`.
-- [ ] Chạy một consumer, ghi lại sáu partition được giao.
-- [ ] Tăng lên hai và ba consumer cùng `group.id`; ghi lại callback revoke/assign.
-- [ ] Tăng lên bảy consumer và xác định member không có partition.
-- [ ] Giảm số consumer bằng cách đóng process có kiểm soát và quan sát assignment mới.
-- [ ] Đối chiếu log của từng process với kết quả `kafka-consumer-groups --describe`.
-- [ ] Thử ít nhất một assignor khác với cấu hình đồng nhất trên toàn group.
-- [ ] Thử cấu hình `concurrency` của Spring Kafka và giải thích tổng số consumer instance.
-- [ ] Ghi nhận số partition, số member, assignment, thời gian rebalance và lag cho từng lần thử.
+- [ ] Created topic `consumer-scale-lab` with six partitions and verified via `kafka-topics --describe`.
+- [ ] Ran one consumer and recorded all six assigned partitions.
+- [ ] Scaled to two and three consumers with the same `group.id`; recorded revoke/assign callbacks.
+- [ ] Scaled to seven consumers and identified the unassigned member.
+- [ ] Scaled down consumers via controlled process shutdown and observed new assignments.
+- [ ] Cross-checked each process's logs with `kafka-consumer-groups --describe` output.
+- [ ] Tested at least one alternative assignor configured uniformly across the group.
+- [ ] Tested Spring Kafka `concurrency` configuration and explained total consumer instance count.
+- [ ] Recorded partition count, member count, assignment, rebalance duration, and lag for each trial.
 
-Báo cáo thực hành nên có bảng kết quả cho các quy mô 1, 2, 3, 6 và 7 consumer; ảnh hoặc log `ASSIGNED`/`REVOKED`; kết quả CLI; cùng phần giải thích giới hạn song song. Sau khi hoàn tất, dừng các consumer, xác nhận group không còn member hoạt động và xóa topic thử nghiệm nếu môi trường không còn cần dùng.
+Your lab report should include a results table for 1, 2, 3, 6, and 7 consumers; screenshots or logs of `ASSIGNED`/`REVOKED`; CLI outputs; and an explanation of parallelism limits. Once finished, stop all consumers, verify the group has no active members, and delete the test topic if the environment no longer needs it.

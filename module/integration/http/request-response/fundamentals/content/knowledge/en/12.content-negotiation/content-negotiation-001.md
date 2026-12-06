@@ -1,95 +1,95 @@
-# Thương lượng nội dung (content negotiation) và nhu cầu nhiều biểu diễn
+# Content Negotiation and the Need for Multiple Representations
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích vì sao **một tài nguyên HTTP** có thể có **nhiều biểu diễn** khác nhau mà vẫn dùng cùng một URI.
-- Phân biệt tài nguyên, biểu diễn, định dạng dữ liệu, ngôn ngữ và cách mã hóa nội dung.
-- Đọc các header yêu cầu thương lượng (`Accept`, `Accept-Language`, `Accept-Encoding`) và các header mô tả biểu diễn được chọn (`Content-Type`, `Content-Language`, `Content-Encoding`).
-- Hiểu cách server lựa chọn biểu diễn, cách client kiểm chứng kết quả và ý nghĩa của `406 Not Acceptable`, `415 Unsupported Media Type`.
-- Nhận biết vai trò của `Vary` đối với cache khi nhiều biến thể có cùng URI.
+- Explain why **an HTTP resource** can have **multiple different representations** while still using the same URI.
+- Distinguish between resource, representation, data format, language, and content encoding.
+- Read negotiation request headers (`Accept`, `Accept-Language`, `Accept-Encoding`) and headers describing the selected representation (`Content-Type`, `Content-Language`, `Content-Encoding`).
+- Understand how the server selects a representation, how the client verifies the result, and the meanings of `406 Not Acceptable` and `415 Unsupported Media Type`.
+- Recognize the role of `Vary` for caching when multiple variants share the same URI.
 
-Bài viết nằm trong hành trình **HTTP request–response**: client gửi yêu cầu, server lựa chọn cách trả lời, rồi client diễn giải response dựa trên status code, header và body. Thương lượng nội dung là một phần của việc chọn **body phản hồi phù hợp** trong hành trình đó.
+This article is part of the **HTTP request–response** journey: the client sends a request, the server chooses how to reply, and then the client interprets the response based on status code, headers, and body. Content negotiation is part of choosing the **appropriate response body** in that journey.
 
-## 1. Vì sao cần nhiều biểu diễn?
+## 1. Why Are Multiple Representations Needed?
 
-Giả sử hệ thống có một bài học tại:
+Suppose a system has a lesson at:
 
 `https://learn.example.test/lessons/42`
 
-Cùng bài học số 42 có thể được sử dụng theo những cách khác nhau:
+The same lesson 42 can be used in different ways:
 
-- **Trình duyệt** cần HTML để hiển thị trang.
-- **Ứng dụng di động** cần JSON để lấy dữ liệu và tự dựng giao diện.
-- **Người dùng Việt Nam** muốn nội dung tiếng Việt, còn người dùng khác muốn tiếng Anh.
-- **Client có hỗ trợ nén** muốn nhận dữ liệu đã nén để giảm dung lượng truyền tải.
+- **A browser** needs HTML to display the page.
+- **A mobile app** needs JSON to retrieve data and build its own UI.
+- **Vietnamese users** want Vietnamese content, while other users want English.
+- **Clients supporting compression** want to receive compressed data to reduce transfer size.
 
-Tất cả các yêu cầu trên đều có thể liên quan đến **cùng một tài nguyên logic**: bài học số 42. Điểm khác nhau là **biểu diễn của tài nguyên** mà client nhận được.
+All of the requests above can relate to the **same logical resource**: lesson 42. The difference is the **representation of the resource** that the client receives.
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Resource (tài nguyên)** | Thực thể hoặc thông tin được nhận diện bằng URI; không đồng nhất với một tệp hay một chuỗi byte cụ thể | Bài học số 42 |
-| **Representation (biểu diễn)** | Dữ liệu cùng metadata thể hiện trạng thái của tài nguyên ở một thời điểm | Nội dung bài học dạng JSON tiếng Việt |
-| **Media type** | Kiểu định dạng của dữ liệu biểu diễn | `application/json`, `text/html` |
-| **Language** | Ngôn ngữ của nội dung hướng tới người đọc | `vi`, `en` |
-| **Content coding** | Cách mã hóa/nén dữ liệu biểu diễn khi truyền | `gzip`, `br`, hoặc không mã hóa |
-| **Variant (biến thể)** | Một lựa chọn biểu diễn cụ thể trong số các khả năng server cung cấp | HTML tiếng Anh, JSON tiếng Việt |
+| **Resource** | Entity or information identified by a URI; not identical to a specific file or byte sequence | Lesson 42 |
+| **Representation** | Data along with metadata expressing the state of a resource at a point in time | Lesson content in Vietnamese JSON |
+| **Media type** | Data format type of the representation | `application/json`, `text/html` |
+| **Language** | Language of the content intended for the reader | `vi`, `en` |
+| **Content coding** | How the representation data is encoded/compressed during transmission | `gzip`, `br`, or uncompressed |
+| **Variant** | A specific representation choice among the options provided by the server | English HTML, Vietnamese JSON |
 
-Ví dụ, server có thể chuẩn bị những biến thể sau cho **cùng URI**:
+For example, the server can prepare the following variants for the **same URI**:
 
-| Biến thể | Media type | Ngôn ngữ | Mục đích |
+| Variant | Media type | Language | Purpose |
 | --- | --- | --- | --- |
-| A | `text/html` | `vi` | Trang tiếng Việt trên trình duyệt |
-| B | `text/html` | `en` | Trang tiếng Anh trên trình duyệt |
-| C | `application/json` | `vi` | Dữ liệu cho ứng dụng dùng tiếng Việt |
-| D | `application/json` | `en` | Dữ liệu cho ứng dụng dùng tiếng Anh |
+| A | `text/html` | `vi` | Vietnamese page in the browser |
+| B | `text/html` | `en` | English page in the browser |
+| C | `application/json` | `vi` | Data for an app using Vietnamese |
+| D | `application/json` | `en` | Data for an app using English |
 
-Mỗi biến thể còn có thể được gửi ở dạng không nén hoặc nén `gzip`, nếu server có hỗ trợ. **Nhiều biểu diễn không có nghĩa là nhiều tài nguyên**: nội dung, cách trình bày, ngôn ngữ hoặc cách mã hóa có thể khác nhau trong khi danh tính tài nguyên vẫn như cũ.
+Each variant can also be sent uncompressed or `gzip`-compressed, if supported by the server. **Multiple representations do not mean multiple resources**: content, presentation, language, or encoding can differ while the resource identity remains the same.
 
-Tài nguyên cũng **không bắt buộc** phải có nhiều biểu diễn. Một API chỉ cung cấp JSON vẫn có thể dùng HTTP hoàn toàn hợp lệ. Thương lượng nội dung hữu ích khi server thực sự có các lựa chọn để đáp ứng nhiều loại client.
+A resource is also **not required** to have multiple representations. An API that only provides JSON can still use HTTP completely validly. Content negotiation is useful when the server actually has choices to serve multiple types of clients.
 
-## 2. Content negotiation là gì?
+## 2. What Is Content Negotiation?
 
-**Content negotiation (thương lượng nội dung)** là cơ chế dùng thông tin trong HTTP request và khả năng của server để chọn một biểu diễn thích hợp cho HTTP response. Trường hợp phổ biến nhất là server đọc các header thể hiện sở thích của client rồi chọn response.
+**Content negotiation** is the mechanism that uses information in an HTTP request and the server's capabilities to select an appropriate representation for an HTTP response. The most common case is the server reading headers expressing the client's preferences and then choosing a response.
 
-Ý tưởng là:
+The idea is:
 
-1. Client cho biết nó **có thể nhận** những định dạng, ngôn ngữ hoặc cách mã hóa nào, có thể kèm mức ưu tiên.
-2. Server so sánh các yêu cầu đó với **các biểu diễn thực sự có sẵn** và chính sách của ứng dụng.
-3. Server gửi một response với **biểu diễn đã chọn**, hoặc phản hồi phù hợp khi không thể đáp ứng yêu cầu.
+1. The client indicates which formats, languages, or encodings it **can receive**, possibly along with priority levels.
+2. The server compares those preferences with **actually available representations** and application policies.
+3. The server sends a response with the **selected representation**, or an appropriate response when the request cannot be satisfied.
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant S as HTTP Server
     C->>S: GET /lessons/42 + Accept / Accept-Language
-    Note over S: Xét các biến thể có sẵn<br/>và mức ưu tiên của client
+    Note over S: Evaluate available variants<br/>and client preferences
     S-->>C: 200 OK + Content-Type / Content-Language + body
-    Note over C: Đọc metadata của response<br/>rồi xử lý body đúng định dạng
+    Note over C: Read response metadata<br/>and process body in the right format
 ```
 
-Điều quan trọng: **`Accept` là điều client mong muốn; `Content-Type` là định dạng server thực tế đã gửi.** Client luôn phải đọc response thay vì giả định rằng server chắc chắn chọn đúng lựa chọn ưu tiên nhất.
+The important point: **`Accept` is what the client wants; `Content-Type` is the format the server actually sent.** The client must always read the response instead of assuming the server definitely chose the highest-priority option.
 
-### Phân biệt hướng yêu cầu và hướng phản hồi
+### Distinguishing Request Direction and Response Direction
 
-| Header | Bên gửi thông thường | Câu hỏi mà header trả lời |
+| Header | Typical Sender | Question the Header Answers |
 | --- | --- | --- |
-| `Accept` | Client trong request | Tôi nhận được loại media nào? |
-| `Accept-Language` | Client trong request | Tôi ưu tiên nội dung ở ngôn ngữ nào? |
-| `Accept-Encoding` | Client trong request | Tôi hiểu những content coding nào? |
-| `Content-Type` | Server trong response | Body này thực tế có media type gì? |
-| `Content-Language` | Server trong response | Nội dung này hướng tới người đọc ngôn ngữ nào? |
-| `Content-Encoding` | Server trong response | Dữ liệu biểu diễn đã được mã hóa/nén bằng cách nào? |
-| `Vary` | Server trong response | Những request header nào đã ảnh hưởng đến việc chọn biểu diễn, để cache phân biệt? |
+| `Accept` | Client in request | Which media types can I receive? |
+| `Accept-Language` | Client in request | Which language do I prefer for the content? |
+| `Accept-Encoding` | Client in request | Which content codings do I understand? |
+| `Content-Type` | Server in response | What media type does this body actually have? |
+| `Content-Language` | Server in response | Which language audience is this content intended for? |
+| `Content-Encoding` | Server in response | How has the representation data been encoded/compressed? |
+| `Vary` | Server in response | Which request headers influenced representation selection, so caches can distinguish them? |
 
-Những header `Content-*` cũng có thể xuất hiện trong **request có body**, để mô tả dữ liệu client gửi lên. Chúng không phải là các header chỉ dành riêng cho response.
+The `Content-*` headers can also appear in a **request with a body**, to describe the data the client is sending up. They are not response-only headers.
 
-## 3. Đọc một lượt thương lượng request–response
+## 3. Reading a Request–Response Negotiation Round
 
-Ví dụ dưới đây dùng một **server giả định** tại `learn.example.test`; đây là thông điệp HTTP minh họa, không phải endpoint công khai để gọi trực tiếp.
+The example below uses a **hypothetical server** at `learn.example.test`; these are illustrative HTTP messages, not a public endpoint to call directly.
 
-Client muốn JSON, ưu tiên tiếng Việt và yêu cầu nội dung chưa nén:
+The client wants JSON, prefers Vietnamese, and requests uncompressed content:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -99,7 +99,7 @@ Accept-Language: vi, en;q=0.7
 Accept-Encoding: identity
 ```
 
-Server có JSON tiếng Việt nên chọn biến thể đó:
+The server has Vietnamese JSON so it chooses that variant:
 
 ```http
 HTTP/1.1 200 OK
@@ -114,15 +114,15 @@ Vary: Accept, Accept-Language, Accept-Encoding
 }
 ```
 
-Đọc response theo thứ tự:
+Reading the response in order:
 
-- `200 OK`: yêu cầu đã được xử lý thành công.
-- `Content-Type: application/json`: body là JSON, ứng dụng cần phân tích dữ liệu theo JSON.
-- `Content-Language: vi`: biểu diễn này có nội dung tiếng Việt.
-- `Vary: Accept, Accept-Language, Accept-Encoding`: với server giả định này, lựa chọn biến thể có thể phụ thuộc vào cả ba request header; cache cần xét chúng trước khi dùng lại response.
-- Không có `Content-Encoding`: ví dụ này gửi JSON không nén theo lựa chọn `identity`.
+- `200 OK`: the request was processed successfully.
+- `Content-Type: application/json`: the body is JSON; the application needs to parse the data as JSON.
+- `Content-Language: vi`: this representation contains Vietnamese content.
+- `Vary: Accept, Accept-Language, Accept-Encoding`: for this hypothetical server, variant selection may depend on all three request headers; caches need to check them before reusing the response.
+- No `Content-Encoding`: this example sends uncompressed JSON according to the `identity` choice.
 
-Một client khác yêu cầu HTML tiếng Anh qua **cùng URI**:
+Another client requests English HTML via the **same URI**:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -132,7 +132,7 @@ Accept-Language: en
 Accept-Encoding: identity
 ```
 
-Server có thể trả:
+The server might return:
 
 ```http
 HTTP/1.1 200 OK
@@ -147,54 +147,54 @@ Vary: Accept, Accept-Language, Accept-Encoding
 </html>
 ```
 
-**URI và HTTP method không đổi**, nhưng response body khác do header thương lượng khác. Ví dụ trình bày dưới dạng thông điệp HTTP/1.1 dễ đọc; trong HTTP/2 và HTTP/3, header và nội dung được truyền bằng cơ chế framing riêng, còn ý nghĩa thương lượng vẫn tương tự.
+**The URI and HTTP method do not change**, but the response body differs due to different negotiation headers. The example is presented as readable HTTP/1.1 messages; in HTTP/2 and HTTP/3, headers and content are transmitted using their own framing mechanisms, while the negotiation semantics remain similar.
 
-## 4. Ba chiều thương lượng phổ biến
+## 4. Three Common Dimensions of Negotiation
 
-### 4.1. Định dạng nội dung với `Accept`
+### 4.1. Content Format with `Accept`
 
-`Accept` khai báo các media type mà client chấp nhận trong response.
+`Accept` declares the media types that the client accepts in the response.
 
 ```http
 Accept: application/json
 ```
 
-Client chỉ công bố khả năng nhận JSON. Nếu client chấp nhận nhiều lựa chọn:
+The client only announces the ability to receive JSON. If the client accepts multiple options:
 
 ```http
 Accept: application/json;q=1.0, text/html;q=0.7, */*;q=0.1
 ```
 
-- `application/json;q=1.0`: JSON được ưu tiên cao.
-- `text/html;q=0.7`: HTML cũng được chấp nhận nhưng ưu tiên thấp hơn.
-- `*/*;q=0.1`: chấp nhận các media type khác với ưu tiên thấp.
-- Có thể dùng mẫu như `text/*` để chỉ một nhóm media type.
+- `application/json;q=1.0`: JSON has high priority.
+- `text/html;q=0.7`: HTML is also accepted but with lower priority.
+- `*/*;q=0.1`: accepts other media types with low priority.
+- Patterns like `text/*` can be used to indicate a group of media types.
 
-Giá trị **`q` (quality value)** nằm từ `0` đến `1`; nếu không ghi `q` thì mặc định là `1`. `q=0` nghĩa là loại đó **không được chấp nhận** theo phạm vi khớp của nó. Độ cụ thể của mẫu media type cũng ảnh hưởng đến cách xác định ưu tiên: không thể chỉ lấy tất cả mục, sắp theo `q` rồi bỏ qua `text/*` và các mục cụ thể hơn.
+The **`q` (quality value)** ranges from `0` to `1`; if `q` is omitted, the default is `1`. `q=0` means that type is **not acceptable** within its matching scope. Specificity of the media type pattern also affects how priority is determined: you cannot simply take all items, sort by `q`, and ignore `text/*` and more specific items.
 
-**Lưu ý:** `q` thể hiện sở thích của client, không phải mệnh lệnh buộc server chọn đúng một biểu diễn. Server còn xét các biến thể có sẵn, khả năng tạo dữ liệu, chính sách ứng dụng và các yếu tố triển khai. Nếu request không có `Accept`, không nên tự suy rằng client chỉ nhận JSON hoặc chỉ nhận HTML; theo ngữ nghĩa HTTP, client không nêu giới hạn media type qua header đó.
+**Note:** `q` expresses client preference, not a command forcing the server to choose one exact representation. The server also considers available variants, data generation capabilities, application policies, and implementation factors. If a request lacks `Accept`, you should not automatically infer that the client only accepts JSON or only HTML; under HTTP semantics, the client has not stated any media type restriction via that header.
 
-### 4.2. Ngôn ngữ với `Accept-Language`
+### 4.2. Language with `Accept-Language`
 
 ```http
 Accept-Language: vi-VN, vi;q=0.9, en;q=0.5
 ```
 
-Client ưu tiên tiếng Việt theo vùng `vi-VN`, sau đó là tiếng Việt nói chung, rồi tiếng Anh. Server có thể dùng đối sánh thẻ ngôn ngữ và các quy tắc fallback của ứng dụng để chọn nội dung phù hợp. `Content-Language` mô tả ngôn ngữ của biểu diễn được gửi, ví dụ:
+The client prefers regional Vietnamese `vi-VN`, followed by Vietnamese in general, then English. The server can use language tag matching and application fallback rules to select appropriate content. `Content-Language` describes the language of the sent representation, for example:
 
 ```http
 Content-Language: vi
 ```
 
-Không được hiểu `Accept-Language` là chỉ dẫn dịch tự động: server phải **có hoặc tạo được** nội dung tương ứng. Một request ưu tiên `ja` vẫn có thể nhận response tiếng Việt hoặc tiếng Anh theo chính sách fallback; client không được mặc định rằng ngôn ngữ gửi đến luôn được thỏa mãn. Đối với giao diện cần ngôn ngữ ổn định, hệ thống có thể kết hợp lựa chọn ngôn ngữ tường minh từ người dùng (ví dụ đường dẫn `/vi/...`) với thương lượng HTTP.
+`Accept-Language` must not be understood as an automatic translation instruction: the server must **already have or be able to generate** the corresponding content. A request preferring `ja` can still receive a Vietnamese or English response according to fallback policy; the client must not assume the sent language will always be satisfied. For interfaces needing a stable language, the system can combine explicit user language selection (e.g., `/vi/...` paths) with HTTP negotiation.
 
-### 4.3. Cách mã hóa/nén với `Accept-Encoding`
+### 4.3. Encoding/Compression with `Accept-Encoding`
 
 ```http
 Accept-Encoding: br, gzip;q=0.8, identity;q=0.5
 ```
 
-Client hiểu Brotli (`br`), gzip, và cả dữ liệu chưa nén (`identity`). Nếu server chọn gzip thì response có:
+The client understands Brotli (`br`), gzip, and uncompressed data (`identity`). If the server chooses gzip, the response has:
 
 ```http
 HTTP/1.1 200 OK
@@ -202,63 +202,63 @@ Content-Type: application/json
 Content-Encoding: gzip
 Vary: Accept-Encoding
 
-[body là các byte đã nén gzip]
+[body is gzip-compressed bytes]
 ```
 
-Trong ví dụ này, body **không còn là JSON dạng văn bản có thể đọc trực tiếp trên đường truyền**; client giải mã gzip rồi mới phân tích JSON. `Content-Type` vẫn nói về media type của nội dung sau khi giải mã content coding.
+In this example, the body is **no longer plain-text JSON readable directly on the wire**; the client decodes gzip before parsing JSON. `Content-Type` still refers to the media type of the content after decoding the content coding.
 
-Cần phân biệt:
+Distinguish between:
 
-- **`Content-Type`**: dữ liệu có định dạng gì (ví dụ JSON, HTML).
-- **`Content-Encoding`**: dữ liệu biểu diễn được nén/mã hóa nội dung như thế nào (ví dụ gzip).
-- **`Transfer-Encoding`**: cơ chế truyền/framing của thông điệp trong HTTP/1.1, chẳng hạn `chunked`; nó không thay thế `Content-Encoding`.
+- **`Content-Type`**: what format the data is in (e.g., JSON, HTML).
+- **`Content-Encoding`**: how the representation data is compressed/encoded (e.g., gzip).
+- **`Transfer-Encoding`**: the transport/framing mechanism of the message in HTTP/1.1, such as `chunked`; it does not replace `Content-Encoding`.
 
-Không phải cứ có `Accept-Encoding: gzip` là server nhất thiết phải nén: lựa chọn thực tế còn phụ thuộc kích thước, loại dữ liệu, cấu hình và khả năng server. Nếu thiếu `Accept-Encoding`, đừng suy đơn giản rằng client chỉ hỗ trợ `identity`; quy tắc HTTP về việc chấp nhận content coding khi header vắng mặt cần được áp dụng đúng. Với client hoặc thư viện cụ thể, hãy kiểm tra cách chúng tự động giải nén trước khi tự xử lý body.
+Just having `Accept-Encoding: gzip` does not mean the server must compress: the actual choice also depends on size, data type, configuration, and server capability. If `Accept-Encoding` is missing, do not simply infer that the client only supports `identity`; HTTP rules regarding content coding acceptance when the header is absent should be applied properly. For a specific client or library, check how it automatically decompresses before manually processing the body.
 
-## 5. Server lựa chọn biểu diễn như thế nào?
+## 5. How Does the Server Select a Representation?
 
-HTTP định nghĩa ý nghĩa của các trường thương lượng; **không bắt mọi server dùng một thuật toán xếp hạng duy nhất**. Một quy trình triển khai đơn giản có thể là:
+HTTP defines the meaning of negotiation fields; **it does not require every server to use a single ranking algorithm**. A simple implementation flow might be:
 
-1. **Xác định tài nguyên** từ URI và method, ví dụ `GET /lessons/42`.
-2. **Liệt kê biến thể có thể cung cấp**: JSON/HTML, tiếng Việt/tiếng Anh, có hoặc không nén.
-3. **Đọc các sở thích** trong `Accept`, `Accept-Language` và `Accept-Encoding`; xét `q`, wildcard, mức cụ thể và khả năng tương thích.
-4. **Chọn biến thể** theo hợp đồng API và chính sách fallback; khi các lựa chọn tương đương, server có thể áp dụng thứ tự ưu tiên riêng.
-5. **Trả metadata chính xác** của biến thể đã chọn và `Vary` tương ứng với những request header thực sự quyết định lựa chọn đó.
-6. **Xử lý trường hợp không có lựa chọn phù hợp** bằng một response thích hợp.
+1. **Identify the resource** from URI and method, e.g., `GET /lessons/42`.
+2. **List available variants**: JSON/HTML, Vietnamese/English, compressed or uncompressed.
+3. **Read preferences** in `Accept`, `Accept-Language`, and `Accept-Encoding`; consider `q`, wildcards, specificity, and compatibility.
+4. **Select a variant** according to the API contract and fallback policy; when options are tied, the server can apply its own priority order.
+5. **Return accurate metadata** for the chosen variant and `Vary` corresponding to the request headers that actually determined that choice.
+6. **Handle the case where no suitable option exists** with an appropriate response.
 
-Ví dụ server hỗ trợ bốn biến thể A–D ở mục 1. Client yêu cầu:
+For example, the server supports the four variants A–D from section 1. The client requests:
 
 ```http
 Accept: application/json;q=0.9, text/html;q=0.5
 Accept-Language: vi;q=0.9, en;q=0.4
 ```
 
-Nếu JSON tiếng Việt có sẵn, server **có lý do để ưu tiên** biến thể C. Tuy nhiên, không nên coi phép nhân các giá trị `q` giữa nhiều header là công thức chuẩn bắt buộc của HTTP: cách kết hợp sở thích và lựa chọn biến thể là quyết định của triển khai.
+If Vietnamese JSON is available, the server **has reason to prefer** variant C. However, multiplying `q` values across multiple headers should not be treated as a mandatory HTTP standard formula: how preferences are combined and variants selected is an implementation decision.
 
-### Proactive và reactive negotiation
+### Proactive and Reactive Negotiation
 
-Có hai cách tổ chức thương lượng thường gặp trong lý thuyết HTTP:
+There are two common ways to organize negotiation in HTTP theory:
 
-| Cơ chế | Cách thực hiện | Điểm cần chú ý |
+| Mechanism | How It Works | Points to Note |
 | --- | --- | --- |
-| **Proactive / server-driven** | Client gửi thông tin sở thích; server tự chọn một biểu diễn và trả response | Thường dùng với `Accept*`; phải xử lý cache đúng bằng `Vary` |
-| **Reactive / agent-driven** | Server cho client biết các lựa chọn; client chọn và gửi yêu cầu tiếp theo | Có thể dùng trang/liên kết liệt kê phiên bản, hoặc `300 Multiple Choices` trong một số thiết kế; không có một cách trình bày lựa chọn được triển khai thống nhất ở mọi client |
+| **Proactive / server-driven** | Client sends preference information; server selects one representation itself and returns the response | Commonly used with `Accept*`; must handle caching properly with `Vary` |
+| **Reactive / agent-driven** | Server informs client of the options; client chooses and sends a subsequent request | Can use a page/links listing versions, or `300 Multiple Choices` in some designs; there is no single presentation of choices implemented uniformly across all clients |
 
-Một ứng dụng cũng có thể cung cấp URI riêng như `/lessons/42.json` hoặc `/vi/lessons/42`. Đây là cách **chọn biểu diễn tường minh qua URI**, có thể bổ sung cho thương lượng bằng header; thiết kế nào phù hợp tùy nhu cầu điều hướng, bookmark, cache và hợp đồng API.
+An application can also provide dedicated URIs such as `/lessons/42.json` or `/vi/lessons/42`. This is **explicit representation selection via URI**, which can supplement header-based negotiation; which design fits best depends on navigation, bookmarking, caching, and API contract needs.
 
-## 6. Khi nào gặp 200, 406, 415?
+## 6. When Do You Encounter 200, 406, 415?
 
-Ba mã trạng thái này dễ gây nhầm lẫn trong bài toán định dạng:
+These three status codes are easy to confuse in formatting scenarios:
 
-| Tình huống | Kết quả điển hình | Giải thích |
+| Situation | Typical Result | Explanation |
 | --- | --- | --- |
-| `GET` gửi `Accept: application/json` và server có JSON | `200 OK` | Có biểu diễn đáp ứng yêu cầu |
-| `GET` chỉ chấp nhận XML nhưng server chỉ có JSON/HTML | Có thể là `406 Not Acceptable` | Server không có biểu diễn được coi là chấp nhận theo yêu cầu |
-| `POST` gửi body XML nhưng endpoint chỉ nhận JSON | `415 Unsupported Media Type` | **Định dạng dữ liệu request** không được endpoint hỗ trợ |
-| `GET` ưu tiên tiếng Nhật nhưng server chỉ có tiếng Việt | Có thể trả `200` với ngôn ngữ fallback | Sở thích ngôn ngữ không đảm bảo có đúng bản dịch |
-| URI tài nguyên không tồn tại | `404 Not Found` | Lỗi xác định tài nguyên, không phải lỗi thương lượng biểu diễn |
+| `GET` sends `Accept: application/json` and server has JSON | `200 OK` | A representation satisfying the request exists |
+| `GET` only accepts XML but server only has JSON/HTML | Possibly `406 Not Acceptable` | Server has no representation considered acceptable per the request |
+| `POST` sends XML body but endpoint only accepts JSON | `415 Unsupported Media Type` | **The request data format** is not supported by the endpoint |
+| `GET` prefers Japanese but server only has Vietnamese | May return `200` with a fallback language | Language preference does not guarantee a matching translation exists |
+| Resource URI does not exist | `404 Not Found` | Resource identification error, not a representation negotiation error |
 
-Ví dụ client yêu cầu response XML:
+For example, the client requests an XML response:
 
 ```http
 GET /lessons/42 HTTP/1.1
@@ -266,7 +266,7 @@ Host: learn.example.test
 Accept: application/xml
 ```
 
-Nếu server không hỗ trợ XML, server **có thể** trả:
+If the server does not support XML, the server **can** return:
 
 ```http
 HTTP/1.1 406 Not Acceptable
@@ -275,9 +275,9 @@ Content-Type: application/problem+json
 {"title":"Not Acceptable","detail":"No XML representation is available."}
 ```
 
-`406` là tín hiệu liên quan đến **biểu diễn phản hồi**. Theo ngữ nghĩa HTTP, server trong một số trường hợp cũng có thể bỏ qua sở thích trong `Accept` và gửi một biểu diễn mặc định; hợp đồng của từng API nên quy định rõ hành vi. Phần body lỗi minh họa ở trên không nhất thiết phải có định dạng mà client đã yêu cầu, vì mục đích của response là báo lỗi không thể chọn biểu diễn phù hợp.
+`406` is a signal related to the **response representation**. Under HTTP semantics, a server in some cases may also ignore preferences in `Accept` and send a default representation; each API's contract should clearly specify the behavior. The illustrative error body above does not necessarily have to be in the format the client requested, because the purpose of the response is to report an error that a suitable representation could not be chosen.
 
-Ngược lại, khi client **gửi dữ liệu lên**:
+Conversely, when the client **sends data up**:
 
 ```http
 POST /lessons HTTP/1.1
@@ -288,99 +288,99 @@ Accept: application/json
 <lesson><title>HTTP</title></lesson>
 ```
 
-Nếu endpoint chỉ xử lý JSON làm request body, server có thể trả `415 Unsupported Media Type`. `Accept: application/json` chỉ nói rằng client muốn **response** JSON; nó không khiến body XML của **request** trở thành JSON.
+If the endpoint only processes JSON as a request body, the server may return `415 Unsupported Media Type`. `Accept: application/json` only says the client wants a JSON **response**; it does not turn the **request**'s XML body into JSON.
 
-**Quy tắc ghi nhớ:** `Accept` liên quan điều client muốn **nhận về**; `Content-Type` trong request mô tả điều client **gửi lên**. Vì vậy `406` và `415` thường xử lý hai hướng khác nhau của cùng cuộc giao tiếp HTTP.
+**Rule of thumb:** `Accept` relates to what the client wants to **receive back**; `Content-Type` in a request describes what the client **sends up**. Therefore `406` and `415` typically handle two different directions of the same HTTP communication.
 
-## 7. `Vary`: điều kiện bắt buộc nghĩ đến khi có cache
+## 7. `Vary`: A Mandatory Consideration When Caching Is Involved
 
-Thương lượng làm xuất hiện một thách thức: **cùng URI** có thể trả **body khác nhau**. Cache HTTP cần biết khi nào một response đã lưu có thể dùng lại cho request mới.
+Negotiation introduces a challenge: the **same URI** can return **different bodies**. HTTP caches need to know when a stored response can be reused for a new request.
 
-Giả sử:
+Suppose:
 
-1. Client A gọi `GET /lessons/42` với `Accept: application/json` và nhận JSON.
-2. Một cache chung lưu response đó.
-3. Client B gọi cùng URI với `Accept: text/html`.
+1. Client A calls `GET /lessons/42` with `Accept: application/json` and receives JSON.
+2. A shared cache stores that response.
+3. Client B calls the same URI with `Accept: text/html`.
 
-Nếu cache chỉ xét URI mà không xét các yếu tố đã ảnh hưởng đến lựa chọn biểu diễn, B có thể nhận nhầm JSON. Server cần gửi `Vary` phù hợp, chẳng hạn:
+If the cache only checks the URI without considering the factors that influenced representation selection, B might mistakenly receive JSON. The server needs to send an appropriate `Vary`, such as:
 
 ```http
 Vary: Accept, Accept-Language, Accept-Encoding
 ```
 
-Điều này báo rằng cache phải so sánh các request header được nêu khi quyết định dùng lại response đã lưu. Khi server chỉ thay đổi biểu diễn theo `Accept-Encoding`, một ví dụ tối giản sẽ là `Vary: Accept-Encoding`. Chỉ đưa vào `Vary` những trường thực sự ảnh hưởng đến lựa chọn, vì thêm quá nhiều chiều biến thể làm giảm hiệu quả cache.
+This indicates that the cache must compare the listed request headers when deciding whether to reuse the stored response. When a server only varies representation by `Accept-Encoding`, a minimal example would be `Vary: Accept-Encoding`. Only include in `Vary` fields that actually affect selection, because adding too many variance dimensions reduces cache efficiency.
 
-`Vary` **không tự cho phép cache lưu mọi response**: khả năng lưu trữ và tái sử dụng vẫn chịu sự chi phối của method, status code, `Cache-Control` và các quy tắc caching HTTP khác.
+`Vary` **does not by itself allow a cache to store every response**: storability and reusability remain governed by method, status code, `Cache-Control`, and other HTTP caching rules.
 
-## 8. Thực hành đọc và kiểm tra
+## 8. Reading and Testing Practice
 
-Giả sử bạn đang phát triển server giả định tại `https://learn.example.test`, có thể quan sát cách nó xử lý những request sau bằng `curl`:
+Suppose you are developing a hypothetical server at `https://learn.example.test`; you can observe how it handles the following requests using `curl`:
 
 ```bash
-# Yêu cầu JSON tiếng Việt
+# Request Vietnamese JSON
 curl -i \
   -H 'Accept: application/json' \
   -H 'Accept-Language: vi' \
   https://learn.example.test/lessons/42
 
-# Cùng URI, yêu cầu HTML tiếng Anh
+# Same URI, request English HTML
 curl -i \
   -H 'Accept: text/html' \
   -H 'Accept-Language: en' \
   https://learn.example.test/lessons/42
 
-# Thử một media type không được server hỗ trợ
+# Try a media type not supported by the server
 curl -i \
   -H 'Accept: application/xml' \
   https://learn.example.test/lessons/42
 
-# Cho phép nén gzip; --compressed để curl xử lý giải nén
+# Allow gzip compression; --compressed lets curl handle decompression
 curl -i --compressed \
   -H 'Accept-Encoding: gzip' \
   https://learn.example.test/lessons/42
 ```
 
-Đây là **lệnh kiểm thử mẫu** cho endpoint do bạn tự triển khai; tên miền `example.test` không đại diện cho dịch vụ đang chạy.
+These are **sample test commands** for an endpoint you implement yourself; the domain `example.test` does not represent a live running service.
 
-Khi kiểm tra, hãy nhìn **đồng thời** status code, request header, response header và body. Một bảng kiểm thử tối thiểu:
+When testing, look at the status code, request headers, response headers, and body **simultaneously**. A minimal test checklist:
 
-| Thay đổi trong request | Quan sát cần xác nhận |
+| Change in Request | Observation to Confirm |
 | --- | --- |
-| Đổi `Accept` từ JSON sang HTML | `Content-Type` và cú pháp body có thay đổi đúng không? |
-| Đổi `Accept-Language` từ `vi` sang `en` | `Content-Language` và nội dung hiển thị có đồng nhất không? |
-| Thử `Accept-Encoding: gzip` | Nếu server nén, có `Content-Encoding: gzip` và client giải nén được không? |
-| Gửi một media type không được hỗ trợ | Server có tuân thủ hành vi được công bố trong hợp đồng API không? |
-| Gọi lặp lại qua cache với các header khác nhau | Response có đúng biến thể và `Vary` tương ứng không? |
+| Change `Accept` from JSON to HTML | Do `Content-Type` and body syntax change properly? |
+| Change `Accept-Language` from `vi` to `en` | Are `Content-Language` and displayed content consistent? |
+| Try `Accept-Encoding: gzip` | If the server compresses, is `Content-Encoding: gzip` present and can the client decompress it? |
+| Send an unsupported media type | Does the server follow the behavior published in the API contract? |
+| Call repeatedly through cache with different headers | Does the response have the right variant and corresponding `Vary`? |
 
-Có thể thử thêm `Accept: application/json;q=0, text/html;q=1` để bảo đảm server không chọn JSON chỉ vì thứ tự hoặc vì đó là định dạng mặc định. Khi đánh giá kết quả, hãy nhớ server được phép có chính sách fallback, nên bài kiểm thử phải dựa trên hợp đồng thực tế của hệ thống.
+You can also try `Accept: application/json;q=0, text/html;q=1` to ensure the server does not choose JSON solely because of order or because it is the default format. When evaluating results, remember that a server is allowed to have a fallback policy, so tests must be based on the system's actual contract.
 
-## 9. Các nhầm lẫn phổ biến
+## 9. Common Misconceptions
 
-**“Một URL chỉ có một response body.”** Không đúng. URI nhận diện tài nguyên; biểu diễn phụ thuộc vào trạng thái hiện tại và có thể phụ thuộc vào yêu cầu thương lượng. Body còn có thể khác nhau theo thời gian ngay cả khi các header không đổi.
+**"One URL only has one response body."** Incorrect. A URI identifies a resource; the representation depends on current state and can depend on negotiation requests. The body can also differ over time even when headers remain unchanged.
 
-**“Có `Accept: application/json` thì response chắc chắn là JSON.”** Không chắc. Server cần có hỗ trợ và có thể có hành vi fallback hoặc trả lỗi. Client nên đọc `Content-Type`, status code và xử lý bất tương thích một cách chủ động.
+**"Having `Accept: application/json` guarantees the response is JSON."** Not certain. The server needs to support it and may have fallback behavior or return an error. Clients should read `Content-Type`, status code, and handle mismatches proactively.
 
-**“`Content-Type` và `Content-Encoding` đều là định dạng.”** Chúng phục vụ hai lớp khác nhau: JSON/HTML là media type; gzip/Brotli là content coding. Nén không biến JSON thành một media type mới.
+**"`Content-Type` and `Content-Encoding` are both formats."** They serve two different layers: JSON/HTML are media types; gzip/Brotli are content codings. Compression does not turn JSON into a new media type.
 
-**“`Accept-Language` tự tạo bản dịch.”** Không. Header chỉ nêu lựa chọn của client; nguồn dữ liệu và logic dịch/biên soạn phải có ở ứng dụng.
+**"`Accept-Language` automatically generates translations."** No. The header only states the client's preference; the data source and translation/authoring logic must exist in the application.
 
-**“Chỉ cần sửa body, không cần sửa header.”** Dễ làm client parse sai dữ liệu hoặc cache trả sai biến thể. `Content-Type`, `Content-Language`, `Content-Encoding` và `Vary` cần phản ánh đúng lựa chọn của server.
+**"Just changing the body is enough, no need to update headers."** This easily causes clients to parse data incorrectly or caches to return the wrong variant. `Content-Type`, `Content-Language`, `Content-Encoding`, and `Vary` must accurately reflect the server's choice.
 
-**“Thương lượng qua header thay thế được mọi URL tường minh.”** Không luôn đúng. Hệ thống có thể ưu tiên URI riêng cho phiên bản ngôn ngữ, tài liệu có bookmark, SEO hoặc hợp đồng tích hợp cần ổn định.
+**"Header-based negotiation replaces all explicit URLs."** Not always true. Systems may prefer separate URIs for language versions, bookmarkable documents, SEO, or integration contracts requiring stability.
 
-**“Content negotiation chỉ dùng cho GET.”** Không đúng. Request của nhiều method có thể khai báo `Accept` cho **response**; riêng request có body còn dùng `Content-Type` để mô tả payload gửi lên. Tuy nhiên GET là ví dụ dễ thấy nhất vì nó thường truy xuất biểu diễn của tài nguyên.
+**"Content negotiation is only used for GET."** Incorrect. Requests with many methods can declare `Accept` for the **response**; requests with a body also use `Content-Type` to describe the uploaded payload. However, GET is the most visible example because it typically retrieves a resource's representation.
 
-## 10. Tự kiểm tra hiểu bài
+## 10. Self-Check Questions
 
-1. Với cùng `GET /lessons/42`, vì sao một trình duyệt có thể nhận HTML còn một ứng dụng di động nhận JSON?
-2. Header nào mô tả **khả năng chấp nhận JSON** của client? Header nào mô tả **response thực tế là JSON**?
-3. Khi client gửi `Accept-Language: vi, en;q=0.6`, thông tin nào là sở thích và thông tin nào vẫn do server quyết định?
-4. Nếu response có `Content-Type: application/json` và `Content-Encoding: gzip`, ứng dụng cần thực hiện những bước nào để lấy đối tượng JSON?
-5. Vì sao cache dùng chung URI cần quan tâm `Vary: Accept`? Điều gì xảy ra nếu server trả biến thể theo `Accept` nhưng không khai báo cho cache?
-6. Trường hợp nào liên quan đến `406`, trường hợp nào liên quan đến `415`?
+1. For the same `GET /lessons/42`, why might a browser receive HTML while a mobile app receives JSON?
+2. Which header describes the client's **ability to accept JSON**? Which header describes that the **actual response is JSON**?
+3. When a client sends `Accept-Language: vi, en;q=0.6`, which information is a preference and which is still decided by the server?
+4. If a response has `Content-Type: application/json` and `Content-Encoding: gzip`, what steps must the application perform to obtain the JSON object?
+5. Why does a cache using a shared URI need to care about `Vary: Accept`? What happens if a server returns variants based on `Accept` without declaring it to the cache?
+6. Which case relates to `406`, and which case relates to `415`?
 
-## Kết luận
+## Conclusion
 
-Trong HTTP request–response, **tài nguyên** là thứ client muốn tương tác, còn **biểu diễn** là dữ liệu cụ thể server gửi để thể hiện tài nguyên đó. Content negotiation giúp cùng một tài nguyên phục vụ các client khác nhau về **media type**, **ngôn ngữ** và **content coding**. Client nêu sở thích qua các trường `Accept*`, server quyết định biến thể dựa trên khả năng thực tế, phản hồi bằng metadata `Content-*` chính xác, và khai báo `Vary` khi lựa chọn ảnh hưởng đến việc dùng lại response qua cache.
+In HTTP request–response, the **resource** is what the client wants to interact with, while the **representation** is the concrete data the server sends to depict that resource. Content negotiation allows the same resource to serve different clients in terms of **media type**, **language**, and **content coding**. The client states preferences via `Accept*` fields, the server decides the variant based on actual capabilities, responds with accurate `Content-*` metadata, and declares `Vary` when the choice affects response reuse via cache.
 
-Khi thiết kế hoặc debug một API, hãy xem request và response như **một cặp**: header yêu cầu, status code, header mô tả, body thực tế và hành vi cache phải nhất quán với nhau.
+When designing or debugging an API, treat request and response as **a pair**: request headers, status code, descriptive headers, actual body, and cache behavior must all be consistent with one another.

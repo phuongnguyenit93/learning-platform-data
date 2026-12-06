@@ -1,61 +1,61 @@
-# Phân biệt null, thiếu trường, chuỗi rỗng và giá trị mặc định
+# Distinguishing Null, Missing Fields, Empty Strings, and Default Values
 
-## 1. Vì sao phải phân biệt ngay từ mô hình dữ liệu?
+## 1. Why Distinguish Them Directly in the Data Model?
 
-Trong **DATA_PROCESSING**, một pipeline có thể chuẩn hóa dữ liệu, lọc, biến đổi, join, gom nhóm và tổng hợp qua Java Collections, Stream API hoặc các hệ thống batch, streaming và phân tán. Nếu ngay từ bước đọc dữ liệu, pipeline coi **thiếu trường**, **null**, **chuỗi rỗng** và **giá trị mặc định** là một, các phép toán tiếp theo có thể chạy đúng cú pháp nhưng tạo ra thông tin sai.
+In **DATA_PROCESSING**, a pipeline may normalize, filter, transform, join, group, and aggregate data using Java Collections, the Stream API, or batch, streaming, and distributed systems. If right from the ingestion step a pipeline treats **missing fields**, **null**, **empty strings**, and **default values** as identical, subsequent operations can run without syntax errors yet produce false information.
 
-Giả sử mỗi đơn hàng có trường `region` (mã khu vực):
+Suppose each order has a `region` field:
 
-| Trường hợp | JSON nhận được | Ý nghĩa ở tầng dữ liệu nguồn |
+| Case | JSON received | Meaning at the source data layer |
 | --- | --- | --- |
-| **Thiếu trường** (missing/absent) | `{"orderId":"DH01"}` | Không tồn tại khóa `region` trong object |
-| **Null tường minh** (explicit null) | `{"orderId":"DH01","region":null}` | Khóa `region` có mặt, giá trị là JSON null |
-| **Chuỗi rỗng** (empty string) | `{"orderId":"DH01","region":""}` | Khóa có mặt, giá trị kiểu string dài 0 ký tự |
-| **Giá trị mặc định** (default) | Không có ký hiệu JSON riêng | Hệ thống chủ động điền giá trị theo quy tắc đã chốt |
+| **Missing/absent field** | `{"orderId":"DH01"}` | Key `region` does not exist in the object |
+| **Explicit null** | `{"orderId":"DH01","region":null}` | Key `region` is present, value is JSON null |
+| **Empty string** | `{"orderId":"DH01","region":""}` | Key is present, string value of length 0 |
+| **Default value** | No dedicated JSON notation | System deliberately fills a value per agreed rules |
 
-Ví dụ, hợp đồng cho phép điền `region = "UNKNOWN"` **chỉ khi trường bị thiếu**. Khi đó JSON ban đầu vẫn là *missing*, còn bản ghi sau biến đổi có `region = "UNKNOWN"` cùng `defaultApplied = true`. Nếu nguồn gửi tường minh `"UNKNOWN"` thì `defaultApplied = false`: hai bản ghi có cùng giá trị cuối nhưng nguồn gốc và chất lượng dữ liệu khác nhau.
+For example, if the contract allows filling `region = "UNKNOWN"` **only when the field is missing**, then the initial JSON remains *missing*, while the transformed record carries `region = "UNKNOWN"` with `defaultApplied = true`. If the source explicitly sent `"UNKNOWN"`, then `defaultApplied = false`: the two records end up with the same value, yet differ in origin and data quality.
 
-Ngoài ra:
+Additionally:
 
-- Chuỗi `"   "` chứa ba dấu cách; **chưa phải** chuỗi rỗng. Sau chuẩn hóa `strip()`, chuỗi đó mới trở thành rỗng.
-- Số `0`, boolean `false`, mảng `[]` và object `{}` đều là giá trị hiện diện. Không được coi chúng là thiếu trường hoặc null.
-- Một số hệ thống dùng từ “rỗng” cho cả null và chuỗi rỗng. Trong **hợp đồng dữ liệu**, phải ghi bằng trạng thái chính xác, tránh dùng từ chung chung.
+- The string `"   "` contains three spaces; it is **not yet** an empty string. Only after normalization via `strip()` does it become empty.
+- The number `0`, boolean `false`, array `[]`, and object `{}` are all present values. Never treat them as missing fields or null.
+- Some systems loosely say "empty" for both null and empty string. In a **data contract**, state exact classifications to avoid ambiguity.
 
-**Nguyên tắc nền tảng:** xác định trạng thái thô trước, sau đó mới kiểm tra kiểu, chuẩn hóa, áp dụng mặc định và quyết định đưa bản ghi vào bước tổng hợp nào.
+**Foundational principle:** determine the raw presence/state first, then validate types, normalize, apply defaults, and decide which aggregation steps receive the record.
 
-## 2. Cùng một trạng thái đầu vào có thể mang ý nghĩa khác nhau theo ngữ cảnh
+## 2. The Same Input State Can Mean Different Things by Context
 
-### 2.1. CREATE và PATCH
+### 2.1. CREATE and PATCH
 
-Giả sử API quản lý khách hàng nhận trường `addressLine2`:
+Suppose a customer management API accepts an `addressLine2` field:
 
-| Dữ liệu gửi lên | Trong CREATE | Trong PATCH cập nhật từng phần |
+| Input sent | In CREATE | In partial-update PATCH |
 | --- | --- | --- |
-| Không gửi khóa | Có thể dùng mặc định hoặc giữ trạng thái chưa xác định theo hợp đồng | Thường là **giữ nguyên** giá trị hiện tại |
-| Gửi `null` | Có thể cho phép giá trị không xác định hoặc từ chối | Có thể mang nghĩa **xóa** giá trị hiện tại nếu hợp đồng cho phép |
-| Gửi `""` | Có thể lưu rỗng hoặc từ chối | Có thể đặt thành rỗng hoặc từ chối; không tự xem là CLEAR |
-| Gửi chuỗi bình thường | Kiểm tra rồi lưu | Kiểm tra rồi cập nhật |
+| Key omitted | May apply default or remain unspecified per contract | Usually **keep** current value unchanged |
+| `null` sent | May permit unspecified value or reject | May mean **clear** current value if contract allows |
+| `""` sent | May store empty or reject | May set to empty or reject; do not assume CLEAR |
+| Normal string sent | Validate then store | Validate then update |
 
-Ý nghĩa cụ thể phải được nhóm nghiệp vụ thống nhất. Bảng trên là một **quy ước minh họa**, không phải quy tắc mặc định của mọi REST API.
+Exact semantics must be agreed upon by the business team. The table above is an **illustrative convention**, not a universal default for every REST API.
 
-Nếu decoder chuyển cả “không gửi khóa” và “gửi null” thành một biến Java `String value = null`, dịch vụ PATCH không còn biết người dùng muốn **giữ nguyên** hay **xóa** dữ liệu. Đây là vấn đề thiết kế mô hình dữ liệu, không phải lỗi riêng của JSON.
+If a decoder maps both "key omitted" and "`null` sent" into a single Java variable `String value = null`, the PATCH service can no longer tell whether the user intended to **keep** or **clear** the data. This is a data modeling issue, not a flaw specific to JSON.
 
-### 2.2. Dữ liệu phục vụ báo cáo
+### 2.2. Data for Reporting
 
-Một yêu cầu “Tính tỷ lệ đơn hàng đã có khu vực hợp lệ” cần phân biệt:
+A requirement to "Calculate the percentage of orders with a valid region" must distinguish:
 
-- **Thiếu trường:** có thể do hệ thống nguồn chưa triển khai trường hoặc thiếu thông tin khi gửi.
-- **Null tường minh:** nguồn chủ động gửi trạng thái chưa có giá trị, hoặc vi phạm hợp đồng không-null.
-- **Chuỗi rỗng / chỉ có khoảng trắng:** có trường kiểu string nhưng nội dung chưa hợp lệ theo danh mục.
-- **Giá trị mặc định:** do pipeline tự bổ sung để vận hành tiếp; không được ghi nhận như thông tin do người dùng xác nhận.
+- **Missing field:** perhaps the source system has not rolled out the field yet or omitted it when sending.
+- **Explicit null:** source intentionally sent an unset state, or violated a non-null contract.
+- **Empty / whitespace-only string:** string field is present, yet content is invalid against the catalog.
+- **Default value:** added by the pipeline to keep processing; must not be counted as user-confirmed information.
 
-Nếu bỏ hết các dòng “không có khu vực” rồi chỉ chia số mã hợp lệ cho số dòng còn lại, tỷ lệ chất lượng dữ liệu có thể bị thổi phồng. Phải chốt rõ **mẫu số** là toàn bộ đơn tiếp nhận hay chỉ đơn đủ điều kiện theo hợp đồng nghiệp vụ.
+If you drop all "region-less" rows and divide valid codes by remaining rows, data quality metrics become inflated. Explicitly fix whether the **denominator** is all received orders or only eligible orders per business contract.
 
-## 3. Trạng thái được biểu diễn thế nào ở từng tầng?
+## 3. How Are States Represented at Each Layer?
 
-### JSON và Java Map
+### JSON and Java Map
 
-Trong JSON, sự hiện diện của khóa có thể kiểm tra riêng với giá trị. Java `Map` phản ánh được khác biệt này:
+In JSON, key presence can be checked separately from value. Java `Map` reflects this distinction:
 
 ~~~java
 import java.util.HashMap;
@@ -69,31 +69,31 @@ System.out.println(sentNull.get("region"));         // null
 
 Map<String, Object> absent = new HashMap<>();
 System.out.println(absent.containsKey("region"));   // false
-System.out.println(absent.get("region"));           // cũng null
+System.out.println(absent.get("region"));           // also null
 ~~~
 
-Chỉ dùng `map.get("region") == null` sẽ **gộp missing và explicit null**. Cần kết hợp `containsKey` với phép kiểm tra giá trị.
+Checking only `map.get("region") == null` **merges missing and explicit null**. Combine `containsKey` with value inspection.
 
-Nếu ánh xạ trực tiếp sang:
+If mapped directly to:
 
 ~~~java
 record OrderInput(String region) {}
 ~~~
 
-thì một thuộc tính kiểu `String` có thể biểu diễn `null` và `""`, nhưng **không tự cho biết khóa có được gửi hay không**. Một số thư viện JSON ánh xạ cả JSON thiếu khóa và JSON null vào cùng giá trị Java null nếu không có cấu hình giữ thông tin hiện diện. `Optional<String>` đơn lẻ cũng thường không đủ nếu cả hai trạng thái đều thành `Optional.empty()`.
+then a `String` property can represent `null` and `""`, yet **does not by itself tell whether the key was sent**. Some JSON libraries map both missing keys and JSON null to the same Java `null` unless configured to track presence. A bare `Optional<String>` is likewise often insufficient if both states map to `Optional.empty()`.
 
-### SQL, CSV và dữ liệu có schema
+### SQL, CSV, and Schema-Driven Data
 
-| Nơi lưu / định dạng | Điểm cần nhớ |
+| Storage / format | Key points to remember |
 | --- | --- |
-| JSON object | Missing, null, chuỗi rỗng là các trạng thái khác nhau |
-| Java `Map` | `containsKey` giữ được sự hiện diện của khóa |
-| Java field `String` | Không tự lưu thông tin khóa ban đầu có hiện diện |
-| SQL cột cố định | Có thể phân biệt SQL NULL và chuỗi rỗng tùy hệ quản trị; không tự phục hồi missing của JSON đã bị chuyển thành NULL |
-| CSV | Ô trống, cột thiếu và token biểu diễn null phụ thuộc vào schema và cách cấu hình parser |
-| Avro, Protobuf và schema có presence | Khả năng theo dõi hiện diện phụ thuộc cách khai báo kiểu/field và phiên bản schema |
+| JSON object | Missing, null, and empty string are distinct states |
+| Java `Map` | `containsKey` preserves key presence |
+| Java `String` field | Does not automatically record original key presence |
+| Fixed SQL columns | May distinguish SQL NULL and empty string depending on DBMS; cannot recover JSON missing once stored as NULL |
+| CSV | Blank cells, missing columns, and null tokens depend on schema and parser settings |
+| Avro, Protobuf, schemas with presence | Presence tracking depends on field/type declarations and schema version |
 
-Trong SQL, thông thường `COUNT(*)` đếm tất cả các dòng, còn `COUNT(region)` bỏ qua SQL NULL:
+In SQL, `COUNT(*)` normally counts all rows, whereas `COUNT(region)` skips SQL NULL:
 
 ~~~sql
 SELECT
@@ -104,26 +104,26 @@ SELECT
 FROM orders;
 ~~~
 
-Truy vấn này **không nhận biết** một JSON ban đầu bị thiếu khóa sau khi trạng thái đó đã bị lưu dưới dạng SQL NULL. Nếu cần phân biệt cho audit, phải lưu thêm metadata như `region_presence`, bản ghi nguồn hoặc một cấu trúc có thể giữ trạng thái hiện diện. Cách xử lý chuỗi rỗng của SQL có khác biệt giữa các hệ quản trị, cần xác nhận trên hệ thống đích.
+This query **cannot detect** an originally missing JSON key once it has been stored as SQL NULL. If needed for audit, store extra metadata like `region_presence`, the raw record, or a structure preserving presence. SQL empty-string behavior varies across DBMSs and must be verified on the target engine.
 
-## 4. Viết hợp đồng cho từng trường dữ liệu
+## 4. Writing a Contract for Each Data Field
 
-Trước khi lập trình quy tắc mặc định, hãy định nghĩa **hành vi cụ thể**:
+Before coding default rules, define **concrete behavior**:
 
-| Nội dung | Câu hỏi để chốt | Ví dụ cho `region` |
+| Item | Questions to settle | Example for `region` |
 | --- | --- | --- |
-| Bắt buộc hiện diện | CREATE hoặc event snapshot có phải gửi khóa? | Bắt buộc gửi hoặc có chính sách mặc định được duyệt |
-| Có cho phép null? | Null tường minh là hợp lệ, lệnh xóa hay lỗi? | CREATE: từ chối; PATCH: CLEAR chỉ khi cho phép |
-| Có cho phép chuỗi rỗng? | `""` là giá trị nghiệp vụ hay đầu vào sai? | Không phải mã khu vực hợp lệ |
-| Xử lý khoảng trắng | Chuỗi toàn khoảng trắng có được chấp nhận? | Tách riêng lỗi WHITESPACE_ONLY; strip khi chuẩn hóa |
-| Điều kiện mặc định | Chỉ khi missing, khi null, hay cả hai? | Ví dụ chỉ cho missing -> UNKNOWN |
-| Loại và miền giá trị | Chuỗi nào thuộc danh mục được chấp nhận? | HCM, HN và mã theo bảng danh mục có phiên bản |
-| Cách xử lý lỗi | Reject, quarantine, hay chấp nhận có cảnh báo? | Cách ly trường sai kiểu/null/empty theo chính sách |
-| Truy vết | Có lưu trạng thái ban đầu và phiên bản luật không? | raw_presence, default_applied, contract_version |
+| Required presence | Must CREATE or snapshot events send the key? | Required, or approved default policy exists |
+| Null allowed? | Is explicit null valid, a clear command, or an error? | CREATE: reject; PATCH: CLEAR only when permitted |
+| Empty string allowed? | Is `""` a valid business value or invalid input? | Not a valid region code |
+| Whitespace handling | Are whitespace-only strings accepted? | Separate `WHITESPACE_ONLY` error; strip on normalize |
+| Defaulting condition | Only on missing, on null, or both? | E.g. only on missing → `UNKNOWN` |
+| Type and domain | Which strings belong to the accepted catalog? | HCM, HN, and codes per versioned reference table |
+| Error handling | Reject, quarantine, or accept with warning? | Quarantine wrong type/null/empty per policy |
+| Lineage | Store original state and rule version? | `raw_presence`, `default_applied`, `contract_version` |
 
-**Mặc định không phải một giá trị “vô hại”.** Nếu mã vùng thiếu được điền thành một khu vực thật, thống kê giao hàng của khu vực đó sẽ tăng sai. Nếu nghiệp vụ cho phép điền `UNKNOWN` để tiếp tục xử lý, phải xác định đây là **nhóm chưa rõ khu vực**, không tự gộp với mã vùng hợp lệ.
+**A default is not a "harmless" value.** If missing region codes are filled with a real region, delivery stats for that region inflate falsely. If the business allows filling `UNKNOWN` to continue processing, treat it as an **unknown-region bucket**, never merging it into valid region codes.
 
-Một cách tổ chức là tách các dữ liệu:
+One clean organization separates the fields:
 
 ~~~json
 {
@@ -136,11 +136,11 @@ Một cách tổ chức là tách các dữ liệu:
 }
 ~~~
 
-Đây là **bản ghi sau biến đổi**, không phải JSON gốc. Nếu chính sách không cho phép mặc định region thì phải từ chối/cách ly thay vì sinh chuỗi UNKNOWN.
+This is a **post-transformation record**, not raw JSON. If policy forbids defaulting `region`, reject/quarantine instead of generating `UNKNOWN`.
 
-## 5. Phân loại trước, mặc định hóa sau: ví dụ Java 17
+## 5. Classify First, Default Later: Java 17 Example
 
-Ví dụ dùng `Map<String, Object>` đã được tạo từ bộ parse JSON và giữ đúng sự hiện diện khóa. Ta định nghĩa ba trạng thái **missing, explicit null, present string**; chuỗi present được phân loại thêm thành chuỗi rỗng, toàn khoảng trắng hoặc có nội dung.
+This example uses a `Map<String, Object>` produced by a JSON parser that preserves key presence. We define three states—**missing, explicit null, present string**—and further classify present strings into empty, whitespace-only, or non-empty value.
 
 ~~~java
 import java.util.*;
@@ -192,7 +192,7 @@ public final class RegionFieldExample {
         return Classification.VALUE;
     }
 
-    // Chính sách minh họa: CHỈ missing được mặc định thành UNKNOWN.
+    // Illustrative policy: ONLY missing defaults to UNKNOWN.
     public static NormalizedRegion normalizeForCreate(StringField field) {
         Classification source = classify(field);
         if (source == Classification.MISSING) {
@@ -203,7 +203,7 @@ public final class RegionFieldExample {
         }
         String code = ((Present) field).raw()
                 .strip().toUpperCase(Locale.ROOT);
-        // Trong thực tế, cần kiểm tra code với danh mục mã vùng.
+        // In production, validate code against the region catalog.
         return new NormalizedRegion(code, false, source);
     }
 
@@ -234,41 +234,41 @@ public final class RegionFieldExample {
 }
 ~~~
 
-Trong năm bản ghi mẫu, mỗi loại phân loại có đúng **một bản ghi**. Bản ghi missing thành `UNKNOWN` với `defaultApplied = true` theo chính sách ví dụ; chuỗi `" hcm "` thành `HCM` với `defaultApplied = false`. Nếu giá trị không phải string, mã ném lỗi rõ ràng thay vì tự ép thành chuỗi hoặc đặt default.
+Among the five sample records, each classification has **one record**. The missing record becomes `UNKNOWN` with `defaultApplied = true` per the example policy; `" hcm "` becomes `HCM` with `defaultApplied = false`. If a value is not a string, the code throws an explicit error rather than coercing it to a string or applying a default.
 
-Lưu ý `Map.of("region", null)` **không hợp lệ** trong Java: `Map.of` không nhận key/value null, nên đoạn mã cố ý dùng `HashMap`. Cũng không nên dùng `map.getOrDefault("region", "UNKNOWN")` như giải pháp tổng quát: phương thức này trả mặc định khi khóa **không có mapping**, còn khóa hiện diện với giá trị null vẫn cho ra null; nó không lưu thông tin nguồn gốc.
+Note that `Map.of("region", null)` is **invalid** in Java: `Map.of` rejects null keys/values, so the snippet intentionally uses `HashMap`. Likewise, avoid `map.getOrDefault("region", "UNKNOWN")` as a general solution: it returns the default only when the key has **no mapping**, whereas a present key mapped to null still returns null; and it preserves no origin tracking.
 
-### Hợp đồng UPDATE/PATCH khác với CREATE
+### UPDATE/PATCH Contracts Differ from CREATE
 
-Khi PATCH, có thể dùng kiểu lệnh `Keep` / `Clear` / `Set(code)` thay vì chỉ có `Optional<String>`:
+For PATCH, you can use a command type `Keep` / `Clear` / `Set(code)` instead of a plain `Optional<String>`:
 
-| Đầu vào PATCH | Lệnh sau decode | Ý nghĩa |
+| PATCH input | Decoded command | Meaning |
 | --- | --- | --- |
-| Thiếu trường | KEEP | Không thay đổi region |
-| Null tường minh | CLEAR hoặc ERROR | Chỉ xóa khi nghiệp vụ cho phép |
-| Chuỗi rỗng / chỉ khoảng trắng | ERROR | Không chấp nhận mã vùng rỗng |
-| Chuỗi `" hcm "` | SET("HCM") | Chuẩn hóa và cập nhật nếu mã hợp lệ |
+| Missing field | KEEP | Leave `region` unchanged |
+| Explicit null | CLEAR or ERROR | Clear only when business rules permit |
+| Empty / whitespace-only string | ERROR | Empty region codes not accepted |
+| String `" hcm "` | SET("HCM") | Normalize and update if code is valid |
 
-Nếu sử dụng `Optional.empty()` cho cả KEEP và CLEAR, việc cập nhật streaming hoặc database sẽ mất ý nghĩa. Trạng thái lệnh phải được giải quyết **trước khi** thực hiện thao tác ghi.
+Using `Optional.empty()` for both KEEP and CLEAR makes streaming or database updates ambiguous. Command intent must be resolved **before** performing any write operation.
 
-## 6. Tác động tới lọc, join, groupBy và tổng hợp
+## 6. Impact on Filtering, Joins, GroupBy, and Aggregation
 
-### Lọc
+### Filtering
 
-Biểu thức `region != null` chưa loại được `""` hay `"   "`. Ngược lại, gọi `strip()` mà chưa kiểm tra null có thể gây lỗi. Một số API như `Stream.ofNullable()` hoặc `filter(Objects::nonNull)` làm các giá trị null biến mất khỏi luồng xử lý; điều đó có thể phù hợp với một phép tính nhưng **không phù hợp** nếu đang đo tỷ lệ bản ghi null trong dữ liệu nguồn.
+The check `region != null` does not filter out `""` or `"   "`. Conversely, calling `strip()` before checking null throws an exception. APIs like `Stream.ofNullable()` or `filter(Objects::nonNull)` drop nulls from the stream; while appropriate for certain calculations, that is **inappropriate** when measuring the rate of null records in source data.
 
-### Join
+### Joins
 
-Trước khi join theo region, phải xác định khóa thiếu/rỗng có được phép tham gia không. SQL `NULL = NULL` không trả TRUE, nên inner join bằng `=` thường không khớp các dòng NULL. Trong khi đó, một chuỗi rỗng có thể được so như một giá trị string, dẫn tới nối nhầm nếu bảng danh mục chứa khóa trống. Nếu mặc định hóa tất cả trường không hợp lệ thành UNKNOWN, nhiều nguyên nhân khác nhau sẽ bị gom vào cùng một khóa, gây mất khả năng giải thích.
+Before joining on `region`, decide whether missing/empty keys may participate. In SQL, `NULL = NULL` does not evaluate to TRUE, so inner joins using `=` typically exclude NULL rows. Meanwhile, an empty string may compare as an ordinary string value, causing false matches if a lookup table contains a blank key. If all invalid fields are defaulted to `UNKNOWN`, different root causes collapse into one key and lose explainability.
 
-### GroupBy và thống kê
+### GroupBy and Statistics
 
-Cần tách **số liệu trạng thái thô** khỏi **số liệu sau chuẩn hóa**. Giả sử sáu đơn có:
+Separate **raw state metrics** from **post-normalization metrics**. Suppose six orders have:
 
 - MISSING: 1; EXPLICIT_NULL: 1; EMPTY: 1.
 - WHITESPACE_ONLY: 1; VALUE: 2.
 
-Khi đó tổng số bản ghi nhận được là:
+Then total received records is:
 
 \[
 N_{\text{received}}
@@ -277,48 +277,48 @@ N_{\text{received}}
 = 6
 \]
 
-Nếu bản ghi missing được mặc định thành UNKNOWN, số trạng thái thô MISSING vẫn phải bằng 1. Không được “chỉnh” số liệu chất lượng đầu vào sau khi bổ sung giá trị. Tỷ lệ mã vùng hợp lệ phải kiểm tra thêm với danh mục: **VALUE** chỉ có nghĩa string có nội dung, chưa chứng minh có mã vùng đúng nghiệp vụ.
+If the missing record is defaulted to `UNKNOWN`, the raw MISSING count must still equal 1. Never "rewrite" input quality metrics after applying defaults. Valid-region rates must also check against the catalog: **VALUE** merely means a non-empty string, not a business-valid region code.
 
-Với số hoặc boolean, tương tự: `quantity = 0` có thể là giá trị hợp lệ; `isConfirmed = false` cũng hợp lệ. Không tự động dùng giá trị mặc định cho `0` và `false` như thể chúng là “không có dữ liệu”.
+Similarly for numbers or booleans: `quantity = 0` can be a valid value; `isConfirmed = false` is also valid. Never automatically apply defaults to `0` and `false` as though they meant "no data".
 
-## 7. Batch, streaming và xử lý phân tán
+## 7. Batch, Streaming, and Distributed Processing
 
-**Batch:** Đọc cùng snapshot, cùng phiên bản schema và cùng chính sách missing/null/default sẽ giúp chạy lại cho kết quả tương đương. Khi thay quy tắc mặc định từ UNKNOWN sang cách ly lỗi, phải xem đó là thay đổi hợp đồng; lưu `contract_version`, số lượng từng loại lỗi và danh mục mã tham chiếu. Với CSV, cần kiểm tra cấu hình parser trước khi import vì giá trị ô trống và cột thiếu có thể đã bị gộp.
+**Batch:** Reading the same snapshot, schema version, and missing/null/default policy ensures reproducible re-runs. Changing a default rule from `UNKNOWN` to quarantine is a contract change; record `contract_version`, counts per error type, and reference catalogs. For CSV, verify parser settings before importing, since blank cells and missing columns may already have been conflated.
 
-**Streaming:** Phân biệt sự kiện **snapshot đầy đủ** với sự kiện **cập nhật một phần**. Với PATCH event, thiếu khóa có thể là giữ state hiện tại, còn null tường minh có thể là yêu cầu xóa. Cần lưu state theo khóa đơn, phiên bản sự kiện và thứ tự cập nhật có thẩm quyền; retry không được áp dụng lại biến đổi khiến giá trị trở về mặc định sai quy tắc. Sự kiện đính chính đến muộn làm đổi region có thể yêu cầu trừ một đơn khỏi nhóm cũ và cộng vào nhóm mới, tùy cửa sổ thời gian và chính sách cập nhật đã chốt.
+**Streaming:** Distinguish **full snapshot** events from **partial update** events. In a PATCH event, an omitted key may mean retain current state, while an explicit null may mean delete. Persist state by order key, event version, and authoritative update order; retries must not re-run transformations that incorrectly revert values to defaults. Late corrections changing `region` may require subtracting an order from its old group and adding it to the new group, depending on time windows and update policies.
 
-**Phân tán:** Mọi partition cần cùng cách phân loại và chuẩn hóa; nếu task A coi chuỗi rỗng là null nhưng task B giữ chuỗi rỗng, tổng hợp theo khu vực có thể lệch. Khi có backpressure, retry hoặc bản ghi lỗi, phải ghi rõ cách quarantine và số lượng accepted/rejected/defaulted, tránh làm thay đổi mẫu số một cách âm thầm. Dedupe theo khóa sự kiện và kiểm tra tổng số đếm trước/sau giúp phát hiện mất hay trùng dữ liệu.
+**Distributed:** All partitions must classify and normalize identically; if task A treats empty strings as null while task B preserves empty strings, regional totals will diverge. When backpressure, retries, or error records occur, specify quarantine handling and accepted/rejected/defaulted counts so denominators do not shift silently. Deduplication by event key and pre/post count checks help catch lost or duplicated data.
 
-Mỗi mô hình thực thi có cơ chế khác nhau để duy trì trạng thái, xử lý thời gian sự kiện, cửa sổ, lỗi và điều tiết tải; nhưng tất cả phải tôn trọng **cùng ngữ nghĩa trường dữ liệu**.
+Each execution model uses different mechanisms for state, event time, windows, errors, and backpressure; all must honor the **exact same field semantics**.
 
-## 8. Kịch bản kiểm thử và bất biến
+## 8. Test Scenarios and Invariants
 
-| Trường hợp | Kết quả cần kiểm chứng |
+| Case | Outcome to verify |
 | --- | --- |
-| JSON không có `region` | MISSING; nếu có default được duyệt thì giữ dấu vết |
-| JSON có `"region": null` | EXPLICIT_NULL; không tự coi là missing |
-| JSON có `"region": ""` | EMPTY; không tự đổi sang null |
-| JSON có `"region": "   "` | WHITESPACE_ONLY ở trạng thái thô |
-| JSON có `"region": " hcm "` | VALUE; chuẩn hóa thành HCM nếu được phép |
-| JSON có `"region": 123` | Lỗi kiểu dữ liệu, không tự ép hoặc mặc định |
-| JSON có `"region": "UNKNOWN"` | Giá trị gửi trực tiếp; `defaultApplied = false` |
-| Missing với chính sách default | Đầu ra được gán giá trị với `defaultApplied = true` và rule version |
-| PATCH thiếu trường | Giữ nguyên dữ liệu cũ |
-| PATCH null | Xóa hoặc báo lỗi theo hợp đồng, không coi như KEEP |
-| `quantity = 0` hoặc `isConfirmed = false` | Giữ giá trị hợp lệ, không áp mặc định |
-| Chạy lại cùng snapshot và contract | Trạng thái thô, số default/reject và KPI tương đương |
-| Xử lý song song hoặc đổi thứ tự đầu vào | Tổng phân loại thô và chỉ số nghiệp vụ không đổi |
-| Gửi lại cùng sự kiện trong stream | Không tạo bản ghi hoặc số đếm trùng |
+| JSON without `region` | `MISSING`; if an approved default applies, preserve lineage |
+| JSON with `"region": null` | `EXPLICIT_NULL`; not treated as missing |
+| JSON with `"region": ""` | `EMPTY`; not converted to null |
+| JSON with `"region": "   "` | `WHITESPACE_ONLY` in raw state |
+| JSON with `"region": " hcm "` | `VALUE`; normalized to `HCM` if permitted |
+| JSON with `"region": 123` | Type error, not coerced or defaulted |
+| JSON with `"region": "UNKNOWN"` | Source-sent value; `defaultApplied = false` |
+| Missing with default policy | Output assigned default with `defaultApplied = true` and rule version |
+| PATCH with missing field | Retains previous data |
+| PATCH with null | Clears or errors per contract, not treated as KEEP |
+| `quantity = 0` or `isConfirmed = false` | Kept as valid values, no default applied |
+| Re-run same snapshot and contract | Raw states, default/reject counts, and KPIs match |
+| Parallel execution or reordered inputs | Raw classification totals and business metrics unchanged |
+| Redeliver same event in stream | No duplicate records or counts |
 
-Các **bất biến** đáng đưa vào kiểm chứng:
+Useful **invariants** to assert:
 
-1. Mỗi bản ghi được phân đúng một trạng thái thô (có thể tách VALUE thành chuỗi whitespace-only và chuỗi có nội dung).
-2. Tổng số bản ghi theo các nhóm trạng thái thô bằng số bản ghi đã nhận sau quy tắc khử trùng nguồn.
-3. `defaultApplied = true` chỉ khi một quy tắc mặc định thực sự chạy. Giá trị do nguồn gửi trùng với default vẫn là giá trị nguồn.
-4. Lỗi kiểu, lỗi miền giá trị, null không hợp lệ và chuỗi rỗng không được âm thầm đổi thành giá trị nghiệp vụ hợp lệ.
-5. Không áp dụng quy tắc mặc định của CREATE vào sự kiện PATCH thiếu trường.
-6. Cùng dữ liệu nguồn và cùng phiên bản hợp đồng cho kết quả tương đương khi chạy lại, kể cả khi thay thứ tự thực thi.
+1. Every record is assigned to exactly one raw state (optionally splitting `VALUE` into whitespace-only vs. non-empty content).
+2. Sum of records across raw state buckets equals total received records after source deduplication rules.
+3. `defaultApplied = true` only when a default rule actually executed. A source-sent value matching the default remains a source value.
+4. Type errors, domain errors, invalid nulls, and empty strings are never silently converted into valid business values.
+5. CREATE default rules are never applied to PATCH events with omitted fields.
+6. Identical source data and contract version yield equivalent results on re-run, even under reordered execution.
 
-**Bài tự kiểm tra.** Với CREATE JSON `{"quantity":0,"note":"","region":null}` và trường `language` không được gửi, giả sử hợp đồng: quantity là số không âm; note cho phép chuỗi rỗng; region bắt buộc không-null; language được mặc định thành `"vi"` nếu thiếu. Kết quả: **quantity = 0** và **note = ""** hợp lệ; **language = "vi"** kèm dấu vết mặc định; còn **region** bị từ chối. Không được tự chuyển region thành UNKNOWN khi hợp đồng chỉ định mặc định cho language.
+**Self-check.** Given CREATE JSON `{"quantity":0,"note":"","region":null}` with field `language` omitted, suppose the contract states: `quantity` is a non-negative integer; `note` allows empty strings; `region` is required non-null; `language` defaults to `"vi"` when missing. Result: **`quantity = 0`** and **`note = ""`** are valid; **`language = "vi"`** with default lineage; **`region`** is rejected. Never turn `region` into `UNKNOWN` when the contract only specifies a default for `language`.
 
-Để thiết kế mô hình dữ liệu chính xác, hãy chốt **trường có mặt hay không, giá trị null hoặc rỗng có được chấp nhận, giá trị mặc định áp dụng khi nào, và dấu vết cần lưu là gì**. Khi các câu hỏi ấy được trả lời trước lúc triển khai, pipeline chuẩn hóa, lọc, biến đổi, join và tổng hợp có thể bảo toàn ý nghĩa dữ liệu và kiểm chứng kết quả nhất quán trên batch, streaming và hệ thống phân tán.
+To design an accurate data model, lock down **whether a field is present, whether null or empty is accepted, when defaults apply, and what audit trail must be stored**. Once those questions are answered prior to implementation, normalization, filtering, transformation, join, and aggregation pipelines preserve data meaning and verify results consistently across batch, streaming, and distributed systems.

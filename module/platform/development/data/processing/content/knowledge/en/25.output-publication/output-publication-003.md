@@ -1,24 +1,24 @@
-# Chọn ranh giới công bố theo bản ghi, khối hoặc toàn công việc
+# Choosing Publication Boundaries by Record, Chunk, or Full Job
 
-> **Chương:** Công bố đầu ra  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Output Publication  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API; distinguishing batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **ranh giới xử lý** (processing boundary), **ranh giới ghi bền vững** (durability boundary), **ranh giới commit** và **ranh giới công bố** (visibility/publication boundary).
-2. Mô tả tác động của việc công bố **theo từng bản ghi**, **theo khối/chunk**, hoặc **một lần cho toàn công việc/job/run** tới độ trễ, tính toàn vẹn kết quả, khả năng kiểm chứng, retry và chi phí.
-3. Chọn ranh giới công bố phù hợp với **output contract**: event log append-only, materialized upsert, file partitions, snapshot toàn kỳ, dashboard tạm thời hoặc báo cáo kế toán phải đủ nguồn.
-4. Giải thích tại sao **ghi một tệp**, **đóng một chunk**, **commit một DB transaction**, **ACK một offset** và **publish một manifest** không tự tương đương với nhau.
-5. Thiết kế cơ chế **staging → validate → commit → publish** cùng **runId/source cut/rule version/output revision**, kiểm soát duplicate attempts và kết quả một phần sau crash.
-6. Viết ví dụ **Java 17 chạy độc lập** mô phỏng ngắt khi đã xử lý bốn bản ghi, so sánh dữ liệu người đọc thấy tại ba ranh giới và xác minh replay an toàn.
-7. Nhận biết những khác biệt khi pipeline dùng **batch, micro-batch, event-time windows, incremental CDC, distributed workers, multi-sink publication** hoặc có late events/corrections.
-8. Xây dựng test, metric và quy trình đối soát theo **số bản ghi, số nhóm, tổng tiền, phiên bản, tính đầy đủ nguồn và ranh giới được phép quan sát**.
+1. Distinguish **processing boundary**, **durability boundary**, **commit boundary**, and **visibility/publication boundary**.
+2. Describe the impact of publishing **per record**, **per chunk**, or **once per job/run** on latency, result integrity, verifiability, retries, and cost.
+3. Choose a publication boundary matching the **output contract**: append-only event log, materialized upsert, file partitions, full-period snapshot, provisional dashboard, or source-complete accounting report.
+4. Explain why **writing a file**, **closing a chunk**, **committing a DB transaction**, **ACKing an offset**, and **publishing a manifest** are not automatically equivalent.
+5. Design a **staging -> validate -> commit -> publish** flow with **runId/source cut/rule version/output revision**, controlling duplicate attempts and partial results after crashes.
+6. Write a **standalone Java 17** example simulating an interruption after processing four records, comparing what readers observe at the three boundaries and verifying safe replay.
+7. Recognize differences when pipelines use **batch, micro-batch, event-time windows, incremental CDC, distributed workers, multi-sink publication**, or encounter late events/corrections.
+8. Build tests, metrics, and reconciliation procedures by **record count, group count, total amount, version, source completeness, and allowed observation boundary**.
 
-## 2. Bài toán: kết quả đúng nhưng bị nhìn thấy quá sớm
+## 2. The Problem: Accurate Results Exposed Too Early
 
-Một pipeline đọc sự kiện thanh toán từ một snapshot bất biến, thực hiện:
+A pipeline reads payment events from an immutable snapshot and performs:
 
 ~~~text
 Source → validate → normalize → filter CAPTURED → dedup
@@ -26,9 +26,9 @@ Source → validate → normalize → filter CAPTURED → dedup
        → sum/count → publish output
 ~~~
 
-Giả sử tập nguồn có **9 bản ghi**, trong đó **8 CAPTURED** hợp lệ và **1 FAILED** bị loại khỏi KPI đã thu:
+Suppose the source set has **9 records**, of which **8 CAPTURED** are valid and **1 FAILED** is excluded from the captured KPI:
 
-| Vị trí nguồn | eventId | accountId | Trạng thái | amountVnd | Phút UTC |
+| Source Position | eventId | accountId | Status | amountVnd | UTC Minute |
 | ---: | --- | --- | --- | ---: | --- |
 | 0 | E01 | A | CAPTURED | 100000 | 10:00 |
 | 1 | E02 | B | CAPTURED | 70000 | 10:00 |
@@ -40,9 +40,9 @@ Giả sử tập nguồn có **9 bản ghi**, trong đó **8 CAPTURED** hợp l�
 | 7 | E08 | A | CAPTURED | 20000 | 10:01 |
 | 8 | E09 | B | CAPTURED | 5000 | 10:01 |
 
-Tất cả event times thuộc ngày **29/11/2026 UTC**. `eventId` là duy nhất trong snapshot ví dụ; nếu nguồn thực có delivery lặp, cần **dedup trước khi tính đóng góp hoặc tại sink bằng identity bền vững**. `FAILED` không phải một khoản tiền bị xóa âm: theo hợp đồng minh họa, nó không tham gia KPI CAPTURED.
+All event times fall on **2026-11-29 UTC**. `eventId` is unique in this sample snapshot; if real sources have duplicate deliveries, **deduplicate before summing contributions or at the sink via durable identity**. `FAILED` is not a negative deduction: under this illustrative contract, it does not participate in the CAPTURED KPI.
 
-Kết quả **cuối cùng khi nguồn đã đầy đủ**:
+**Final result when the source is complete**:
 
 | GroupKey | count | totalVnd |
 | --- | ---: | ---: |
@@ -50,13 +50,13 @@ Kết quả **cuối cùng khi nguồn đã đầy đủ**:
 | B / 10:00 | 2 | 110000 |
 | A / 10:01 | 2 | 50000 |
 | B / 10:01 | 2 | 15000 |
-| **Toàn kỳ** | **8** | **325000** |
+| **Full period** | **8** | **325000** |
 
-Bất biến nguồn:
+Source invariant:
 
 \[
 9\ \text{source records}
-=8\ \text{CAPTURED hợp lệ}+1\ \text{FAILED}.
+=8\ \text{valid CAPTURED}+1\ \text{FAILED}.
 \]
 
 \[
@@ -64,51 +64,51 @@ Bất biến nguồn:
 =325000\ \mathrm{VND}.
 \]
 
-Hãy xét một lỗi **sau khi xử lý xong vị trí nguồn 0–3**, trước vị trí 4. Khi đó trong bộ nhớ đã có **4 CAPTURED**, tổng **260000 VND**. Có thể người tiêu dùng báo cáo đã nhìn thấy:
+Consider a failure **after processing source positions 0–3**, before position 4. At that moment memory holds **4 CAPTURED**, totaling **260000 VND**. Report consumers may have already observed:
 
-- **Công bố theo bản ghi:** 4 bản ghi, 260000 VND.
-- **Công bố theo khối 3 bản ghi nguồn:** chỉ khối đầu tiên (vị trí 0–2), 3 CAPTURED, 220000 VND; vị trí 3 chưa thuộc khối hoàn tất.
-- **Công bố toàn job:** chưa có snapshot cuối được công bố từ run này, nên **không có dữ liệu mới của run**; nếu đã có snapshot phiên bản trước, người đọc vẫn thấy phiên bản trước.
+- **Per-record publication:** 4 records, 260000 VND.
+- **Per-3-source-record chunk publication:** only the first chunk (positions 0–2), 3 CAPTURED, 220000 VND; position 3 is not yet in a completed chunk.
+- **Full-job publication:** no final snapshot has been published from this run yet, so **no new run data is visible**; if a previous snapshot version existed, readers continue seeing that previous version.
 
-Ba trạng thái này không nhất thiết là lỗi. Điều quyết định là **người đọc có được thông báo rõ dữ liệu đang PARTIAL/PROVISIONAL hay được phép coi là FINAL hay không**.
+None of these three states is inherently an error. What decides correctness is **whether readers are explicitly informed that data is PARTIAL/PROVISIONAL or are led to treat it as FINAL**.
 
-## 3. Bốn ranh giới không được đánh đồng
+## 3. Four Boundaries That Must Not Be Equated
 
-### 3.1. Xử lý xong một bản ghi
+### 3.1. Processing Completion of a Record
 
-*Processing completion* có thể chỉ nghĩa handler đã tính toán xong trong heap:
+*Processing completion* may merely mean a handler finished computing in heap:
 
 ~~~java
 Summary next = add(summary, payment);
 ~~~
 
-Nếu JVM crash trước khi ghi trạng thái bền vững, kết quả có thể mất. `map/filter/reduce` chạy xong không đồng nghĩa output đã đến sink.
+If the JVM crashes before durable state persistence, the result can be lost. `map/filter/reduce` finishing does not mean output has reached the sink.
 
-### 3.2. Ghi bền vững
+### 3.2. Durable Write
 
-*Durability* nghĩa là dữ liệu đã được lưu theo các cam kết của hệ thống lưu trữ và có thể phục hồi theo fault model đã định. Ví dụ:
+*Durability* means data is stored according to the storage system's guarantees and can recover under the defined fault model. For example:
 
-- Database transaction đã commit bền vững theo cấu hình DB.
-- Object đã được lưu và xác minh thành công trong object store.
-- Changelog/state checkpoint được ghi bền vững.
-- Tệp/manifest được flush/sync theo protocol và loại storage phù hợp.
+- Database transaction has durably committed per DB configuration.
+- Object has been stored and verified in an object store.
+- Changelog/state checkpoint is durably written.
+- File/manifest has been flushed/synced per the protocol and storage type.
 
-**Ghi vào buffer, gọi `write()` thành công hoặc thấy tệp trong thư mục không tự bảo đảm sống sót sau mất điện.** Phải dùng contract của filesystem/object store/DB cụ thể.
+**Writing to a buffer, calling `write()` successfully, or seeing a file in a directory does not guarantee survival across power loss.** Use the contract of your specific filesystem, object store, or DB.
 
 ### 3.3. Commit
 
-*Commit* là việc chấp nhận một kết quả/attempt/transaction vào lịch sử hợp lệ. Có thể là:
+*Commit* is the acceptance of a result/attempt/transaction into valid history. It may be:
 
-- Commit transaction một hàng hoặc nhiều hàng trong DB.
-- Chốt một partition attempt làm **winner**, loại attempts còn lại.
-- Commit checkpoint gồm source position và keyed state.
-- Chốt một output manifest/run version.
+- Committing a single-row or multi-row DB transaction.
+- Locking in one partition attempt as the **winner**, discarding other attempts.
+- Committing a checkpoint combining source position and keyed state.
+- Finalizing an output manifest/run version.
 
-Commit của một thành phần **không tự bao phủ thành phần khác**. Ví dụ database đã commit nhưng nguồn chưa được ACK; khi replay phải giữ output idempotent. Một `Map.copyOf` không phải commit bền vững.
+Committing one component **does not automatically cover another**. For example, the database committed while the source has not been ACKed; replays must keep output idempotent. A `Map.copyOf` is not a durable commit.
 
-### 3.4. Công bố
+### 3.4. Publication
 
-*Publication/visibility* là thời điểm **consumer được phép nhìn thấy và sử dụng** một output như một phần của contract. Một số hệ có dữ liệu lưu ở staging từ lâu trước khi publish.
+*Publication/visibility* is the moment **consumers are allowed to see and use** an output as part of the contract. Some systems store data in staging long before publishing.
 
 ~~~mermaid
 flowchart LR
@@ -120,13 +120,13 @@ flowchart LR
     U --> R["Consumer / dashboard / API"]
 ~~~
 
-Các bước có thể được gộp ở một transaction đơn giản, nhưng không được **mặc định** rằng đã ghi staging tức là đã công bố. Thiết kế cần chỉ rõ đường người đọc sử dụng và các chỉ số `IN_PROGRESS / PARTIAL / FINALIZED / SUPERSEDED`.
+Steps may be combined in a simple transaction, but never **assume** writing staging equals publishing. The design must specify the reader path and flags such as `IN_PROGRESS / PARTIAL / FINALIZED / SUPERSEDED`.
 
-## 4. Ba lựa chọn ranh giới công bố
+## 4. Three Publication Boundary Choices
 
-### 4.1. Công bố theo bản ghi (record-level)
+### 4.1. Per-Record Publication (Record-Level)
 
-Mỗi record hợp lệ được publish ngay sau khi effect của nó được commit an toàn:
+Each valid record is published immediately after its effect is safely committed:
 
 ~~~text
 E01 commit/publish
@@ -136,24 +136,24 @@ E04 commit/publish
 ...
 ~~~
 
-Phù hợp khi:
+Suitable when:
 
-- Consumer chấp nhận **dữ liệu tăng dần** hoặc luôn hiểu đầu ra là event stream/changelog.
-- Mỗi record có **ID ổn định**, apply có idempotency.
-- Các record tương đối độc lập, hoặc transaction của từng record được bảo đảm.
-- Yêu cầu độ trễ thấp, gần real time.
+- Consumers accept **incremental data** or naturally view output as an event stream/changelog.
+- Each record has a **stable ID** and application is idempotent.
+- Records are relatively independent, or per-record transactions suffice.
+- Low latency, near real-time visibility is required.
 
-Đánh đổi:
+Trade-offs:
 
-- Độc giả có thể nhìn thấy **một phần của ngày hoặc một phần của nhóm**.
-- Nhiều transactions/requests nhỏ, chi phí overhead cao.
-- Các update nhiều hàng cần cơ chế riêng để tránh snapshot nửa cập nhật.
-- “Record đã thấy” **không** bảo đảm “toàn nguồn đã được xử lý”.
-- Nếu ghi sớm một bản tổng tạm, phải dùng versioned upsert hoặc delta có change ID; không cộng các **tổng thay thế** như khoản mới.
+- Readers can observe **part of a day or part of a group**.
+- Many small transactions/requests incur high overhead.
+- Multi-row updates need special mechanisms to avoid half-updated snapshots.
+- "Record seen" **does not** guarantee "entire source processed".
+- If emitting early provisional totals, use versioned upserts or deltas with change IDs; never sum **replacement totals** as new amounts.
 
-### 4.2. Công bố theo khối (chunk/micro-batch/partition)
+### 4.2. Per-Chunk Publication (Chunk / Micro-Batch / Partition)
 
-Gộp nhiều source records hoặc nhiều output records thành một đơn vị **hoàn tất** rồi cho consumer nhìn thấy cùng nhau:
+Group multiple source records or output records into one **complete** unit and expose them to consumers together:
 
 ~~~text
 source records 0..2 → chunk 0 commit/publish
@@ -161,27 +161,27 @@ source records 3..5 → chunk 1 commit/publish
 source records 6..8 → chunk 2 commit/publish
 ~~~
 
-Phù hợp khi:
+Suitable when:
 
-- Cần giảm overhead ghi/commit.
-- Consumer chấp nhận kết quả **tăng theo chunk**.
-- Một chunk có thể được ghi/commit bằng transaction hoặc **một object bất biến + publish marker**.
-- Retry theo chunk có **định danh và commit winner**.
+- Write/commit overhead needs reduction.
+- Consumers accept results **growing by chunk**.
+- A chunk can be written/committed via a transaction or **one immutable object + publish marker**.
+- Chunk retries carry an **identity and winning commit**.
 
-Nhưng chunk là khái niệm phải chốt bằng contract:
+However, "chunk" must be pinned down in the contract:
 
-- **Chunk nguồn**: tập bản ghi theo source partition và source range.
-- **Chunk output**: một file/DB transaction với số dòng theo batch writer.
-- **Micro-batch theo thời gian xử lý**: các event được gom theo tick/size.
-- **Window theo event time**: tất cả event liên quan một khoảng thời gian nghiệp vụ.
+- **Source chunk**: a set of records by source partition and source range.
+- **Output chunk**: a file/DB transaction sized by the batch writer.
+- **Processing-time micro-batch**: events grouped by tick/size.
+- **Event-time window**: all events belonging to a business time interval.
 
-Chúng **không tương đương**. Một micro-batch có thể chứa nhiều event-time windows; một window có thể nhận dữ liệu từ nhiều micro-batches.
+These **are not equivalent**. One micro-batch can span multiple event-time windows; one window can receive data from multiple micro-batches.
 
-Nếu một chunk được ghi thành **nhiều lệnh không nằm trong cùng transaction**, nó **không tự có công bố nguyên khối**. Consumer có thể thấy phần đầu của chunk nếu được phép đọc trực tiếp từ những hàng đã commit riêng.
+If a chunk is written using **multiple statements outside one transaction**, it **has no atomic chunk publication**. Consumers can see the beginning of a chunk if allowed to read individually committed rows directly.
 
-### 4.3. Công bố toàn công việc (job/run-level)
+### 4.3. Full-Job Publication (Job/Run-Level)
 
-Toàn bộ job xuất dữ liệu vào **staging**, kiểm tra đủ mọi partition và bất biến, rồi công bố **một version/manifest**:
+The entire job writes data into **staging**, verifies all partitions and invariants, and then publishes **one version/manifest**:
 
 ~~~text
 Run R42:
@@ -193,80 +193,80 @@ Run R42:
     publish manifest R42
 ~~~
 
-Phù hợp khi:
+Suitable when:
 
-- Báo cáo ngày/tháng, snapshot kế toán, bảng sự thật toàn kỳ.
-- Consumer yêu cầu **một bộ dữ liệu hoàn chỉnh, không nửa kỳ**.
-- Có thể chấp nhận độ trễ chờ job hoàn tất.
-- Cần thay thế atomically một báo cáo cũ bằng **một phiên bản mới**.
+- Daily/monthly reports, accounting snapshots, full-period fact tables.
+- Consumers require a **complete dataset, never half a period**.
+- Latency waiting for job completion is acceptable.
+- An old report must be replaced atomically with **a new version**.
 
-Đánh đổi:
+Trade-offs:
 
-- Output mới chưa thấy trước khi job kết thúc.
-- Nếu một partition rất chậm, toàn bộ job bị chặn.
-- Staging giữ bytes/trạng thái tới lúc commit, cần ngân sách lưu trữ và dọn dẹp.
-- Nếu không có cơ chế publish atomic thực tế, đổi nhãn `FINAL` sau khi nhiều bảng đã lộ dữ liệu từ trước **không thể xóa được cửa sổ đọc dở**.
+- New output is invisible until the job finishes.
+- If one partition is very slow, the entire job is blocked.
+- Staging holds bytes/state until commit, requiring storage budget and cleanup.
+- Without a real atomic publish mechanism, flipping a `FINAL` label after tables have already leaked partial data **cannot erase the dirty-read window**.
 
-**Kỹ thuật thường dùng:** ghi một số lượng part files bất biến và làm **một thao tác thay con trỏ/manifest version** mà mọi readers tuân theo. Atomicity ở cấp publication pointer khác với việc mọi part file được ghi trong cùng một filesystem transaction.
+**Common technique:** write immutable part files and execute **a single pointer/manifest version swap** respected by all readers. Atomicity at the publication pointer level differs from writing every part file inside one filesystem transaction.
 
-## 5. Bảng so sánh để chọn ranh giới
+## 5. Comparison Table for Selecting a Boundary
 
-| Tiêu chí | Theo bản ghi | Theo khối | Toàn job |
+| Criterion | Per Record | Per Chunk | Full Job |
 | --- | --- | --- | --- |
-| Độ trễ dữ liệu mới | Thấp | Trung bình, theo kích thước/tần suất chunk | Chờ đủ job |
-| Kết quả người đọc thấy khi crash giữa job | Phần đã commit | Các chunk đã commit | Snapshot trước hoặc chưa có run mới |
-| Atomicity cần chứng minh | Từng effect/record | Từng chunk | Một tập toàn run nhìn thấy |
-| Đối soát trước khi nhìn thấy | Theo record, thường chưa đủ toàn kỳ | Theo chunk, chưa chắc đủ toàn nguồn | Có thể đối soát đủ run trước publish |
-| Overhead requests/commits | Cao nếu mỗi record một request | Giảm nhờ batching | Stage + một lần publish metadata |
-| Khả năng rollback kết quả đã thấy | Cần retraction/correction | Cần thay chunk/revision | Thay/revert manifest version |
+| Latency of new data | Low | Medium, by chunk size/frequency | Wait for full job |
+| What readers see on mid-job crash | Committed portion | Committed chunks | Previous snapshot or no new run |
+| Atomicity to prove | Per effect/record | Per chunk | Whole run set visible together |
+| Pre-visibility reconciliation | Per record, usually insufficient for full period | Per chunk, not necessarily whole source | Can reconcile entire run before publish |
+| Request/commit overhead | High if one request per record | Reduced via batching | Stage + single metadata publish |
+| Rollback of visible results | Requires retraction/correction | Requires replacing chunk/revision | Swap/revert manifest version |
 | Retry identity | Event/operation ID | Run + source partition + chunk ID | Run/version + commit manifest |
-| Phù hợp consumer | Stream/changelog | Incremental downstream | Snapshot/report nguyên vẹn |
-| Late events/corrections | Delta/upsert rõ | Chunks bổ sung/correction | Recompute hoặc snapshot version mới |
-| Backpressure | Giới hạn số write in-flight | Bounded chunk queues | Giới hạn staging/task slots |
-| Nhược điểm chính | Đọc nhầm partial thành final | Chunk không đồng nghĩa toàn kỳ | Latency và straggler |
+| Suitable consumers | Stream/changelog | Incremental downstream | Intact snapshot/report |
+| Late events/corrections | Explicit delta/upsert | Supplemental/correction chunks | Recompute or new snapshot version |
+| Backpressure | Limit in-flight writes | Bounded chunk queues | Limit staging/task slots |
+| Main drawback | Mistaking partial for final | Chunk does not mean full period | Latency and stragglers |
 
-Một **file 10 GB** chưa chắc là một chunk có thể commit nguyên tử trên storage; một **DB transaction** có thể chứa 1000 records và cho atomic visibility trong DB nhưng không atomic trên một hệ phân tán ngoài DB. Luôn đo/kiểm chứng **contract của sink**.
+A **10 GB file** is not automatically an atomically committable chunk on storage; a **DB transaction** can hold 1000 records for atomic DB visibility yet is not atomic across a distributed system outside the DB. Always measure/verify the **sink's contract**.
 
-## 6. Chọn theo yêu cầu người dùng kết quả
+## 6. Choosing Based on Consumer Requirements
 
-### 6.1. Đầu ra là event log hay bảng tổng hợp?
+### 6.1. Is Output an Event Log or a Summary Table?
 
-- **Event log append-only:** record-level thường tự nhiên. Mỗi event có ID ổn định; consumer tự duy trì watermark/cut nếu cần tổng toàn kỳ.
-- **Bảng KPI tăng dần:** per-key upsert sau mỗi event hoặc chunk, kèm `outputRevision`/`isFinal` và source progress.
-- **Báo cáo tài chính cuối ngày:** thường cần job-level snapshot, tránh để người dùng tải báo cáo thiếu một phần nguồn.
-- **Bảng enrichment tạm:** chunk publication có thể phù hợp nếu downstream chấp nhận lỗ hổng có báo trạng thái và tham chiếu nguồn.
-- **Dashboard thời gian thực:** record/chunk publication với thông báo provisional và chính sách late correction.
-- **Dữ liệu machine learning cho một lần training:** snapshot/run-level giúp tái lập feature set và tránh train trên nửa tập.
+- **Append-only event log:** record-level is often natural. Each event has a stable ID; consumers maintain their own watermarks/cuts if full-period totals are needed.
+- **Incremental KPI table:** per-key upsert per event or chunk, carrying `outputRevision`/`isFinal` and source progress.
+- **End-of-day financial report:** typically needs job-level snapshots so users never download reports missing part of the source.
+- **Provisional enrichment table:** chunk publication may fit if downstream tolerates gaps flagged with status and source references.
+- **Real-time dashboard:** record/chunk publication with provisional indicators and late-correction policies.
+- **Machine learning dataset for one training run:** snapshot/run-level ensures reproducible feature sets and avoids training on half a dataset.
 
-Không có một ranh giới “nhanh và đúng cho tất cả”. Yêu cầu **completeness, freshness, consistency, latency và fault tolerance** quyết định trước.
+There is no single "fast and right for everything" boundary. Requirements for **completeness, freshness, consistency, latency, and fault tolerance** decide first.
 
-### 6.2. Phép toán có độc lập giữa bản ghi không?
+### 6.2. Are Operations Independent Across Records?
 
-Một phép `map/filter` thuần có thể publish per-record với identity ổn định. Nhưng:
+A pure `map/filter` can publish per-record with stable identity. However:
 
-- **Group-by sum/count:** mỗi input góp vào một accumulator; snapshot giữa chừng là *partial aggregate*.
-- **Top-K:** một item mới có thể thay đổi toàn bộ danh sách top; output record cũ có thể cần retract.
-- **Join:** một event có thể chưa đủ hai phía để quyết định match; cần pending state và lateness policy.
-- **Session window:** event muộn có thể **gộp hai session đã publish**.
-- **CDC UPDATE chuyển key:** phải rút khỏi group cũ và cộng vào group mới; công bố từng hàng riêng có thể tạo **trạng thái nửa correction**.
-- **Global sort:** chỉ nối từng chunk đã sort không tạo thứ tự toàn cục.
+- **Group-by sum/count:** each input feeds an accumulator; intermediate snapshots are *partial aggregates*.
+- **Top-K:** one new item can reshuffle the entire top list; previously emitted records may need retraction.
+- **Join:** an event may lack its matching counterpart yet; requires pending state and lateness policy.
+- **Session window:** a late event can **merge two already-published sessions**.
+- **CDC UPDATE changing keys:** must retract from the old group and add to the new group; publishing rows individually can create **half-corrected state**.
+- **Global sort:** simply concatenating individually sorted chunks does not yield global order.
 
-Khi phép toán **không hoàn chỉnh tại record/chunk**, công bố sớm vẫn có thể đúng **nếu output contract là changelog/provisional**, nhưng sai nếu được quảng bá như một snapshot final không thể thay đổi.
+When operations are **incomplete at the record/chunk level**, early publication can still be valid **if the output contract is a changelog/provisional view**, but wrong if advertised as an immutable final snapshot.
 
-### 6.3. Bốn câu hỏi trước khi chọn
+### 6.3. Four Questions Before Choosing
 
-1. **Consumer cần thấy bao sớm?** Sớm nhất từng event, chờ vài giây, hay chỉ lúc đủ dữ liệu?
-2. **Consumer có chấp nhận partial không?** Nếu có, phải đọc được trạng thái, source cut và revision.
-3. **Đơn vị có thể commit an toàn là gì?** Một record, một transaction chunk, một immutable partition file hay một atomic manifest pointer?
-4. **Sau crash/retry/correction, làm sao thu hồi hoặc thay dữ liệu đã thấy?** Identity/idempotency, tombstone, versioned upsert, retract hoặc snapshot replacement.
+1. **How soon must consumers see data?** Immediately per event, within a few seconds, or only when data is complete?
+2. **Do consumers accept partials?** If yes, they must read status, source cut, and revision.
+3. **What is the safely committable unit?** A record, a transactional chunk, an immutable partition file, or an atomic manifest pointer?
+4. **After a crash/retry/correction, how is visible data retracted or replaced?** Identity/idempotency, tombstones, versioned upserts, retractions, or snapshot replacement.
 
-Nếu không trả lời được câu 4, việc chọn record-level publication chỉ vì latency thấp là rất rủi ro với KPI tiền tệ.
+If you cannot answer question 4, picking record-level publication solely for low latency is very risky for monetary KPIs.
 
-## 7. Ranh giới công bố và tiến trình nguồn
+## 7. Publication Boundaries and Source Progress
 
-### 7.1. ACK/offset không phải nhãn FINAL
+### 7.1. ACK/Offset Is Not a FINAL Label
 
-Trong một nguồn at-least-once, ACK/commit source progress phải dựa trên **điểm đã xử lý an toàn theo contract**. Ranh giới công bố có thể là **sau đó**:
+In an at-least-once source, ACK/committing source progress must be tied to the **point safely processed per contract**. The publication boundary may come **afterward**:
 
 ~~~text
 Read source chunk
@@ -277,13 +277,13 @@ After all chunks:
 Validate and publish manifest R42
 ~~~
 
-Với một run-level snapshot, việc đã checkpoint các chunks vào staging **không có nghĩa dữ liệu đã lộ cho consumer**. Nó chỉ giúp job phục hồi mà không phải tính lại mọi thứ.
+In a run-level snapshot, checkpointing chunks into staging **does not mean data is exposed to consumers**. It only lets the job recover without recomputing everything.
 
-Nếu source ACK trước khi có dữ liệu bền vững đủ tái lập phần việc, crash có thể làm mất đóng góp. Nếu sink đã commit nhưng source chưa ACK, replay có thể gửi lại: cần **idempotency** ở record/chunk/manifest.
+If the source is ACKed before durable state exists to reconstruct the work, a crash can lose contributions. If the sink commits while the source is not yet ACKed, replays can redeliver: you need **idempotency** at the record/chunk/manifest level.
 
-### 7.2. Offset theo partition và lỗ hổng xử lý
+### 7.2. Per-Partition Offsets and Processing Gaps
 
-Giả sử offsets 10,11,12 cùng source partition:
+Suppose offsets 10, 11, 12 belong to the same source partition:
 
 ~~~text
 10: processed and safely staged
@@ -291,78 +291,77 @@ Giả sử offsets 10,11,12 cùng source partition:
 12: processed and safely staged
 ~~~
 
-Không được commit một **next offset** ngầm nói rằng tất cả qua 12 đã hoàn tất nếu 11 còn lỗ hổng. Khi xử lý nhiều task bất đồng bộ, cần theo dõi **highest contiguous completed position**, hoặc dùng checkpoint/state progress chính thức của engine.
+Do not commit a **next offset** implying everything through 12 is complete while 11 has a gap. When processing asynchronously across tasks, track the **highest contiguous completed position**, or use the engine's official checkpoint/state progress.
 
-Với job có nhiều partitions, phải chốt một **vector of source positions/snapshot identity** và kiểm tra completeness trước publication; một số offset duy nhất không đại diện mọi partition.
+For multi-partition jobs, pin a **vector of source positions/snapshot identity** and check completeness before publication; a single offset does not represent all partitions.
 
-### 7.3. Tiến trình xử lý không phải tính đầy đủ của kết quả
+### 7.3. Processing Progress Is Not Result Completeness
 
-Các trạng thái nên được tách rõ:
+States should be kept distinct:
 
-| Trạng thái | Cái gì đã hoàn tất? | Có được consumer coi là báo cáo cuối? |
+| State | What Has Completed? | May Consumers Treat It as Final Report? |
 | --- | --- | --- |
-| `RECEIVED` | Đã nhận input | Không |
-| `PROCESSED` | Handler đã tính trong worker | Không |
-| `STAGED` | Đã lưu tạm, có thể khôi phục theo contract | Không |
-| `PARTIAL_PUBLISHED` | Một phần được nhìn thấy có đánh dấu | Không |
-| `VALIDATED` | Đã kiểm tra invariant trong phạm vi định nghĩa | Chưa, nếu chưa commit/publication |
-| `COMMITTED` | Kết quả/attempt được chấp nhận | Chỉ khi publication contract cho phép |
-| `PUBLISHED` | Consumer được đọc version hợp lệ | Có, nếu version là final |
-| `SUPERSEDED` | Có version mới thay thế | Không dùng như version mới nhất |
+| `RECEIVED` | Input received | No |
+| `PROCESSED` | Handler computed in worker | No |
+| `STAGED` | Saved temporarily, recoverable per contract | No |
+| `PARTIAL_PUBLISHED` | A portion made visible with markers | No |
+| `VALIDATED` | Invariants checked within defined scope | Not yet, if uncommitted/unpublished |
+| `COMMITTED` | Result/attempt accepted | Only if publication contract allows |
+| `PUBLISHED` | Consumers may read valid version | Yes, if version is final |
+| `SUPERSEDED` | Replaced by a newer version | Do not use as latest version |
 
-**Metadata phải nói rõ ranh giới và phiên bản**. Nếu dashboard thiếu `PARTIAL/FINAL`, người dùng dễ hiểu **260000 VND đã nhìn thấy** là doanh thu cuối ngày trong khi nguồn đúng phải là **325000 VND**.
+**Metadata must declare boundaries and versions.** If a dashboard lacks `PARTIAL/FINAL`, users easily mistake **260000 VND observed so far** for end-of-day revenue when the true source total is **325000 VND**.
 
+## 8. Designing Commits and Publications for the Chosen Unit
 
-## 8. Thiết kế commit và publication theo đơn vị được chọn
+### 8.1. Contract of a Publication Unit
 
-### 8.1. Contract của một đơn vị công bố
-
-Dù chọn record, chunk hay job, một đơn vị output nên có metadata:
+Whether record, chunk, or job, an output unit should carry metadata:
 
 ~~~text
 publicationUnit:
-    publicationId       # ID ổn định qua retry
-    runId / sourceCut    # nguồn mà kết quả đại diện
+    publicationId       # Stable ID across retries
+    runId / sourceCut    # Source that the result represents
     schemaVersion
     ruleVersion
     referenceVersion
     outputMode           # append / delta / upsert / snapshot
     status               # STAGED / COMMITTED / PUBLISHED / SUPERSEDED
-    completeness         # PARTIAL / FINAL; phạm vi dữ liệu đã bao phủ
+    completeness         # PARTIAL / FINAL; covered data scope
     rowCount / groupCount
-    sumVnd / checksum    # chỉ khi phù hợp contract
+    sumVnd / checksum    # only when matching contract
     sourcePartition/range
     outputRevision
-    committedAt          # metadata phục vụ audit, không phải event time
+    committedAt          # metadata for audit, not event time
 ~~~
 
-Chỉ có `rowCount` hoặc `checksum` riêng lẻ không chứng minh nghiệp vụ đúng; cần biết **rowCount của tập nào** và có đủ input partitions/validations không.
+`rowCount` or `checksum` alone does not prove business correctness; you need to know **rowCount of which set** and whether all input partitions/validations passed.
 
-### 8.2. Record-level: ledger theo event/operation ID
+### 8.2. Record-Level: Ledger by Event/Operation ID
 
-Một hệ record-level có thể ghi canonical event vào bảng có `UNIQUE(sourceNamespace,eventId)`. Nếu replay cùng eventId, insert lặp không thêm bản ghi mới. Nếu payload khác cùng ID, cần báo conflict hoặc business revision policy.
+A record-level system can write canonical events into a table with `UNIQUE(sourceNamespace,eventId)`. On replay of the same eventId, repeated inserts add no new record. If the payload differs under the same ID, raise a conflict or apply the business revision policy.
 
-Nếu đồng thời cộng vào materialized sum/count, ghi **event ledger và aggregate update trong cùng transaction** hoặc chọn cách **recompute aggregate từ canonical events**. Nếu hai việc commit tách nhau, crash sau ledger trước aggregate có thể làm mất đóng góp khi replay; crash sau aggregate trước ledger có thể cộng hai lần.
+If also adding into materialized sums/counts, write the **event ledger and aggregate update in the same transaction**, or **recompute aggregates from canonical events**. If the two commits are separate, crashing after the ledger and before the aggregate can lose contributions on replay; crashing after the aggregate and before the ledger can double-count.
 
-Từng record đã publish không làm một snapshot **toàn kỳ** tự hoàn chỉnh. Consumer cần biết watermark/source cut và có thể phải chờ tín hiệu hoàn tất.
+Individually published records do not make a **full-period** snapshot automatically complete. Consumers need watermark/source cut visibility and may need to wait for a completion signal.
 
-### 8.3. Chunk-level: commit nguyên khối là yêu cầu phải chứng minh
+### 8.3. Chunk-Level: Atomic Commit Must Be Proven
 
-Hai cách thường gặp:
+Two common approaches:
 
-- **Database transaction:** tất cả rows thuộc chunk được ghi trong một transaction; chỉ sau COMMIT chúng mới lộ ra theo isolation của DB.
-- **Object storage/files:** ghi chunk vào một object key bất biến trong staging, xác minh hash/size rồi xuất **commit marker** hoặc thêm object đó vào manifest mà consumer tuân theo.
+- **Database transaction:** all rows belonging to the chunk are written in one transaction; only after COMMIT do they become visible per DB isolation.
+- **Object storage/files:** write the chunk to an immutable staging object key, verify hash/size, then emit a **commit marker** or add that object to the consumer-obeyed manifest.
 
-Nếu batch writer chia một chunk 1000 rows thành 10 requests và mỗi request tự commit, người đọc có thể thấy 100 rows đầu trước khi đủ 1000. Khi đó “chunk 1000 records” chỉ là **đơn vị buffer**, không phải **ranh giới publication**.
+If a batch writer splits a 1000-row chunk into 10 auto-committing requests, readers can observe the first 100 rows before all 1000 arrive. In that case a "1000-record chunk" is merely a **buffer unit**, not a **publication boundary**.
 
-Một chunk có thể chứa 0 CAPTURED sau filter; vẫn cần đánh dấu nguồn chunk **đã xử lý hợp lệ** để completeness manifest không tưởng nhầm thiếu input.
+A chunk may yield 0 CAPTURED records after filtering; you must still mark that source chunk as **validly processed** so the completeness manifest does not mistake it for missing input.
 
-### 8.4. Job-level: atomic switch của snapshot pointer
+### 8.4. Job-Level: Atomic Switch of a Snapshot Pointer
 
-Một mô hình snapshot:
+A snapshot model:
 
 ~~~text
-Published pointer -> R41 (report hôm qua)
+Published pointer -> R41 (yesterday's report)
 
 Run R42:
     stage R42/part-000
@@ -373,50 +372,50 @@ Run R42:
     atomically switch published pointer R41 -> R42
 
 Reader:
-    lấy pointer một lần -> dùng cùng manifest/parts của version đó
+    read pointer once -> use manifest/parts of that same version
 ~~~
 
-Điều kiện quan trọng:
+Critical conditions:
 
-- Mọi part mà manifest tham chiếu đã tồn tại và có thể đọc theo storage contract.
-- Manifest bất biến sau commit hoặc có version/hash cố định.
-- Thay pointer phải có atomic/conditional update (ví dụ transaction hoặc compare-and-swap) theo storage được dùng.
-- Reader phải **pin version** cho một phiên đọc; nếu giữa hai queries reader tự lấy pointer mới, một màn hình có thể trộn R41/R42.
-- Retry R42 với một attempt khác không được thay nội dung đã commit một cách lặng lẽ.
-- Sau fail/cancel, cần garbage collection staging **chỉ khi** chắc chắn nó không còn được manifest/reader nào tham chiếu.
+- Every part referenced by the manifest already exists and is readable per storage contract.
+- The manifest is immutable after commit or carries a fixed version/hash.
+- Switching the pointer uses an atomic/conditional update (e.g., transaction or compare-and-swap) supported by storage.
+- Readers must **pin a version** for a read session; if a reader re-fetches the pointer between two queries, one screen can mix R41/R42.
+- Retrying R42 with another attempt must never silently alter committed contents.
+- After failure/cancellation, garbage-collect staging **only when** guaranteed no manifest or reader still references it.
 
-Một `ATOMIC_MOVE` ở filesystem có hỗ trợ có thể giúp đổi **một đường dẫn**, không tạo transaction trên nhiều files, không bảo đảm cross-volume và không thay thế protocol durability/consumer caching. Một atomic pointer trong RAM Java cũng **không phải** metadata bền vững của cluster.
+An `ATOMIC_MOVE` on a supporting filesystem can swap **a single path**; it does not create a multi-file transaction, does not guarantee cross-volume behavior, and does not replace durability or consumer-caching protocols. An atomic pointer in Java RAM is likewise **not** durable cluster metadata.
 
-### 8.5. Reader contract quyết định atomicity thực sự
+### 8.5. Consumer Contracts Determine True Atomicity
 
-Việc ghi staging và manifest đúng vẫn vô ích nếu consumer:
+Writing staging and manifests properly is useless if consumers:
 
-- Quét trực tiếp cả thư mục staging.
-- Duyệt bucket và lấy mọi part có tên mới nhất mà không qua manifest.
-- Đọc một nửa R41, giữa chừng đổi sang R42.
-- Xem `PARTIAL_PUBLISHED` như `FINAL`.
-- Cộng hai output snapshots R41 và R42 như hai lô giao dịch độc lập.
-- Cache pointer quá lâu mà không có freshness/version SLA.
+- Scan the entire staging directory directly.
+- List the bucket and grab every part with the newest name, bypassing the manifest.
+- Read half of R41 and switch mid-way to R42.
+- Treat `PARTIAL_PUBLISHED` as `FINAL`.
+- Sum two output snapshots R41 and R42 as independent transaction batches.
+- Cache the pointer too long without a freshness/version SLA.
 
-**Nguyên tắc:** thiết kế **người ghi và người đọc cùng một giao thức**. Publication boundary là thuộc tính của *đường nhìn dữ liệu*, không phải chỉ của writer.
+**Principle:** design **writers and readers around the same protocol**. A publication boundary is a property of the *data observation path*, not solely of the writer.
 
-## 9. Java 17: mô phỏng ba ranh giới và phục hồi sau ngắt
+## 9. Java 17: Simulating Three Boundaries and Recovery After Interruption
 
-### 9.1. Phạm vi và giả định mô phỏng
+### 9.1. Simulation Scope and Assumptions
 
-Chương trình `PublicationBoundaryExample.java` chạy trong **một JVM**, sử dụng Java 17 `record`, `Map`, `List` và Stream API. Nó mô phỏng:
+`PublicationBoundaryExample.java` runs in **a single JVM**, using Java 17 `record`, `Map`, `List`, and the Stream API. It simulates:
 
-1. Input snapshot có **9 records**, 8 CAPTURED duy nhất, tổng đúng **325000 VND**.
-2. Cả ba cách công bố xử lý **cùng bốn bản ghi nguồn đầu tiên** rồi giả lập crash.
-3. Một **RecordPublisher** lưu từng CAPTURED dưới `eventId`, tránh thêm lại khi replay.
-4. Một **ChunkPublisher** chỉ publish **khối đủ 3 bản ghi nguồn**, chunk ID ổn định và idempotent.
-5. Một **JobPublisher** không publish R42 trước khi nhận đủ nguồn; lúc hoàn tất, chuyển **một atomic reference** tới snapshot R42.
-6. Sau “restart” mô phỏng, đọc lại **toàn bộ 9 source records** để kiểm tra replay không nhân output.
-7. Đối soát count/sum từng GroupKey và toàn bộ.
+1. An input snapshot of **9 records**, 8 unique CAPTURED, exact total **325000 VND**.
+2. All three publication modes process **the same first four source records** and then simulate a crash.
+3. A **RecordPublisher** stores each CAPTURED record under `eventId`, preventing re-addition on replay.
+4. A **ChunkPublisher** publishes only **complete chunks of 3 source records**, with stable idempotent chunk IDs.
+5. A **JobPublisher** does not publish R42 until all source records arrive; on completion, it flips **an atomic reference** to the R42 snapshot.
+6. After simulated "restart", **all 9 source records** are replayed from the beginning to verify replay does not multiply output.
+7. Count/sum are reconciled per GroupKey and overall.
 
-Điều chương trình **không chứng minh**: lưu bền vững khi JVM chết thật, database transactions, atomic file rename, multi-process concurrency, network shuffle, offset/checkpoint hay hiệu ứng exactly-once trên sink thực. Các publisher là **mô hình in-memory về visibility**; production phải hiện thực đúng contract DB/object store/engine.
+What the program **does not prove**: survival across a real JVM crash, database transactions, atomic file renames, multi-process concurrency, network shuffles, offsets/checkpoints, or exactly-once effects on real sinks. The publishers are **in-memory visibility models**; production must implement real DB/object-store/engine contracts.
 
-### 9.2. Code đầy đủ
+### 9.2. Complete Code
 
 ~~~java
 import java.time.Instant;
@@ -518,7 +517,7 @@ public class PublicationBoundaryExample {
         }
     }
 
-    // Mỗi CAPTURED đã hoàn tất được công bố riêng.
+    // Each completed CAPTURED event is published individually.
     static final class RecordPublisher {
         private final Map<String, Event> committed =
             new LinkedHashMap<>();
@@ -547,8 +546,8 @@ public class PublicationBoundaryExample {
         }
     }
 
-    // Một part được công bố nếu đã xử lý ĐỦ
-    // ba source records (không phải ba CAPTURED).
+    // A part is published once ALL three source records
+    // (not three CAPTURED records) are processed.
     static final class ChunkPublisher {
         private final int chunkSize;
         private final Map<Integer, List<Event>> committedParts =
@@ -581,7 +580,7 @@ public class PublicationBoundaryExample {
         }
 
         void processPrefix(List<Event> source, int count) {
-            // Các chunks đã ĐẦY mới có thể publish.
+            // Only FULL chunks can publish.
             for (int from = 0;
                     from + chunkSize <= count;
                     from += chunkSize) {
@@ -591,8 +590,8 @@ public class PublicationBoundaryExample {
                 );
             }
 
-            // Chunk cuối không đủ size chỉ được chốt
-            // khi biết CHẮC source đã kết thúc.
+            // A partial trailing chunk is finalized ONLY
+            // when we KNOW FOR SURE the source has ended.
             if (count == source.size()
                     && count % chunkSize != 0) {
                 int start =
@@ -625,7 +624,7 @@ public class PublicationBoundaryExample {
         }
     }
 
-    // Công bố một pointer tới snapshot hoàn chỉnh.
+    // Publishes one pointer to the complete snapshot.
     static final class JobPublisher {
         private final AtomicReference<PublishedSnapshot>
             current = new AtomicReference<>(
@@ -635,8 +634,8 @@ public class PublicationBoundaryExample {
             );
 
         void processPrefix(List<Event> source, int count) {
-            // Các rows đã tính trước thời điểm này
-            // vẫn là staging, CHƯA công bố.
+            // Rows computed before this point remain
+            // in staging, NOT YET published.
             if (count != source.size()) {
                 return;
             }
@@ -651,7 +650,7 @@ public class PublicationBoundaryExample {
                         "Published version conflict"
                     );
                 }
-                return; // replay cùng run, no-op
+                return; // replay of same run, no-op
             }
 
             current.set(new PublishedSnapshot(
@@ -710,7 +709,7 @@ public class PublicationBoundaryExample {
 
         int crashCut = 4;
 
-        // Lần 1: đã đọc/xử lý 4 source records.
+        // Pass 1: read/processed first 4 source records.
         records.processPrefix(input, crashCut);
         chunks.processPrefix(input, crashCut);
         job.processPrefix(input, crashCut);
@@ -729,8 +728,8 @@ public class PublicationBoundaryExample {
             "JOB partialVersion=" + job.version()
         );
 
-        // Giả lập restart: các committed outputs còn đó
-        // và nguồn được replay lại từ đầu.
+        // Simulate restart: committed outputs remain intact
+        // and the source is replayed from the start.
         records.processPrefix(input, input.size());
         chunks.processPrefix(input, input.size());
         job.processPrefix(input, input.size());
@@ -803,14 +802,14 @@ public class PublicationBoundaryExample {
 }
 ~~~
 
-Lưu thành `PublicationBoundaryExample.java`, có thể biên dịch và chạy trên **Java 17**:
+Save as `PublicationBoundaryExample.java`, compile and run on **Java 17**:
 
 ~~~text
 javac PublicationBoundaryExample.java
 java PublicationBoundaryExample
 ~~~
 
-Kết quả **dự kiến**:
+**Expected** output:
 
 ~~~text
 CRASH_CUT processedSource=4
@@ -831,61 +830,60 @@ B@2026-11-29T10:01:00Z count=2 sumVnd=15000
 RECONCILIATION=PASS
 ~~~
 
-### 9.3. Vì sao 4 bản ghi đã xử lý nhưng chỉ 3 bản ghi được công bố theo chunk?
+### 9.3. Why Were 4 Records Processed Yet Only 3 Published by Chunk?
 
-`ChunkPublisher(3)` công bố theo **khối ba bản ghi nguồn**:
+`ChunkPublisher(3)` publishes in **chunks of three source records**:
 
-- Khối 0: E01, E02, E03; đủ 3 rows nguồn, đóng góp **220000 VND**.
-- E04 là bản ghi đầu của khối 1; chưa đủ 3 rows nguồn nên **chưa publish** tại crash cut.
-- Sau khi replay đủ 9 rows, khối 1 chứa E04, E05 FAILED, E06; nó hợp lệ dù chỉ có **2 CAPTURED**.
-- Khối 2 chứa E07, E08, E09; đủ 3 CAPTURED.
+- Chunk 0: E01, E02, E03; complete 3 source rows, contributing **220000 VND**.
+- E04 is the first record of chunk 1; since 3 source rows have not been reached, it is **not published** at the crash cut.
+- After replaying all 9 rows, chunk 1 holds E04, E05 FAILED, E06; it is valid despite having only **2 CAPTURED**.
+- Chunk 2 holds E07, E08, E09; 3 CAPTURED.
 
-Định nghĩa này đặc biệt quan trọng: **chunk size tính trên source rows**, không phải số CAPTURED còn lại sau filter. Một chunk không có output CAPTURED vẫn phải có dấu hiệu **đã xử lý nguồn** để kiểm chứng completeness.
+This definition is crucial: **chunk size is measured on source rows**, not on the remaining CAPTURED count after filtering. A chunk with zero CAPTURED outputs still needs a marker indicating **source processed** to verify completeness.
 
-### 9.4. Vì sao record-level không cộng trùng sau replay?
+### 9.4. Why Does Record-Level Not Double-Count After Replay?
 
-`RecordPublisher` lưu canonical events theo `eventId` và dùng `putIfAbsent`. E01..E04 đã ghi ở lần trước, khi replay từ đầu chỉ gặp lại cùng ID/payload nên không thêm bản thứ hai. E06..E09 được thêm trong lần xử lý tiếp theo.
+`RecordPublisher` stores canonical events by `eventId` using `putIfAbsent`. E01..E04 were already written in the previous pass, so replaying from the start sees identical IDs/payloads and adds no second copy. E06..E09 are added on the next pass.
 
-Trong sản phẩm thật, một `LinkedHashMap` trên heap **không bền vững** qua crash JVM. Cần một event ledger/DB hoặc state store có unique constraint và transaction/restore tương thích. Demo này giữ object publisher sống qua “tạo lần xử lý thứ hai” để mô phỏng một sink bên ngoài.
+In real production, a heap `LinkedHashMap` is **not durable** across JVM crashes. You need an event ledger/DB or state store with unique constraints and compatible transactions/restoration. This demo keeps the publisher object alive across a "second processing pass" to simulate an external sink.
 
-### 9.5. Vì sao chunk-level không cộng trùng sau replay?
+### 9.5. Why Does Chunk-Level Not Double-Count After Replay?
 
-Mỗi chunk được định danh bằng `chunkId` và có danh sách canonical rows bất biến. Lần retry cùng source snapshot tạo cùng nội dung chunk, `putIfAbsent` coi là no-op. Nếu cùng chunk ID nhưng nội dung khác, chương trình fail thay vì im lặng ghi đè.
+Each chunk is identified by `chunkId` and holds an immutable list of canonical rows. Retrying the same source snapshot yields the same chunk content, so `putIfAbsent` is a no-op. If the same chunk ID has different content, the program fails rather than silently overwriting.
 
-Trong hệ thật cần key đủ phạm vi, ví dụ `(runId, sourcePartitionId, chunkRange, ruleVersion)`; riêng `chunkId=0` không đủ khi có nhiều partitions/runs. Cũng cần commit winner/fencing cho **hai attempts đồng thời**, không chỉ một map trong một luồng.
+In real systems, keys need full scope such as `(runId, sourcePartitionId, chunkRange, ruleVersion)`; bare `chunkId=0` is insufficient across multiple partitions/runs. You also need winner commits/fencing for **concurrent attempts**, not just a single-threaded map.
 
-### 9.6. Vì sao job-level không xuất hiện trước khi đủ nguồn?
+### 9.6. Why Does Job-Level Not Appear Before Complete Source?
 
-`JobPublisher` chỉ chuyển pointer tới R42 khi số source records đã xử lý bằng kích thước nguồn đã biết. Trong ví dụ source là `List.of` hữu hạn nên việc “đủ nguồn” dễ kiểm tra.
+`JobPublisher` flips the pointer to R42 only when processed source records equal the known source size. In the example, the source is a finite `List.of`, making "complete source" trivial to check.
 
-Trong production, phải dựa vào **manifest/source cut, tập partitions expected, row counts, rule/version validations và commit status**. Không chỉ tin số records do một worker đếm được, bởi worker có thể chưa hề thấy một partition bị mất. `AtomicReference` chỉ là atomic pointer **trong một JVM**, không phải publication pointer bền vững của object store/database.
+In production, rely on **manifests/source cuts, expected partition sets, row counts, rule/version validations, and commit status**. Never trust just a record count tallied by one worker, since that worker may never have seen a missing partition. `AtomicReference` is only an atomic pointer **inside one JVM**, not a durable publication pointer on object storage or a database.
 
-### 9.7. Phép so sánh về tính đúng, không phải benchmark hiệu năng
+### 9.7. A Correctness Comparison, Not a Performance Benchmark
 
-Ba cách cùng đạt **8 CAPTURED/325000 VND** khi replay hoàn tất. Nhưng từ đó **không thể suy** chúng có cùng latency, throughput, RAM, độ tin cậy hoặc chi phí trên storage thực.
+All three modes reach **8 CAPTURED / 325000 VND** once replay completes. From this you **cannot infer** they share the same latency, throughput, RAM, reliability, or real storage cost.
 
-Nếu run bị ngắt ở vị trí 4 và **không bao giờ hoàn tất**, record/chunk publisher có thể tiếp tục để lộ partial results (theo contract), trong khi job publisher không lộ R42. Nếu đã có một snapshot R41, job-level reader có thể vẫn dùng **R41 hoàn chỉnh** thay vì thấy “0 doanh thu”. Con số 0 trong chương trình chỉ có nghĩa **không có rows mới của R42 đang được publish trong mô phỏng**.
+If a run stops at position 4 and **never completes**, record/chunk publishers may continue exposing partial results (per contract), while the job publisher never exposes R42. If a prior snapshot R41 existed, job-level readers can keep using **complete R41** instead of seeing "0 revenue". The 0 in the program merely means **no new R42 rows are published in the simulation**.
 
+## 10. Proving Completeness Before Full-Job Publication
 
-## 10. Chứng minh tính đầy đủ trước khi công bố toàn công việc
+### 10.1. An Empty Queue Does Not Mean the Source Is Complete
 
-### 10.1. Queue trống không có nghĩa nguồn đã đầy đủ
+A worker reporting an empty work queue does not prove:
 
-Một worker báo hết công việc trong queue chưa chứng minh:
+- All source partitions were discovered and assigned.
+- All source offsets up to the cutoff were processed.
+- No chunks or task attempts are currently retrying.
+- No valid events sit in a durable retry topic.
+- No source files were omitted from the manifest.
+- No quarantined records await investigation or lack an explicit policy.
+- No business revisions are still pending update.
 
-- Tất cả source partitions đã được khám phá và phân công.
-- Tất cả source offsets đến điểm chốt đã được xử lý.
-- Không có chunk hoặc task attempt đang retry.
-- Không còn event hợp lệ ở durable retry topic.
-- Không có file nguồn bị bỏ sót trong manifest.
-- Không còn record bị quarantine cần điều tra hoặc có chính sách rõ.
-- Không có business revision chưa được cập nhật.
+To publish **job-level final**, you need a **source cut** and corresponding completeness evidence—never rely on "workers stopped".
 
-Để publish **job-level final**, cần một **source cut** và bằng chứng đầy đủ tương ứng, không dựa trên cảm giác “worker đã dừng”.
+### 10.2. Batch Sources with Snapshots and Manifests
 
-### 10.2. Nguồn batch có snapshot và manifest
-
-Ví dụ metadata của một run:
+Example metadata for a run:
 
 ~~~yaml
 runId: R42
@@ -898,7 +896,7 @@ expectedSourceRows: 9000000
 outputMode: snapshot-replacement
 ~~~
 
-Mỗi worker gửi kết quả kiểm chứng:
+Each worker reports verification results:
 
 ~~~text
 partition=part-0001
@@ -911,21 +909,21 @@ outputUri=staging/R42/P1-A3
 outputHash=...
 ~~~
 
-Nếu policy phân nhóm records vào các nhánh **loại trừ nhau và đầy đủ**, phải có:
+If policy classifies records into **mutually exclusive and exhaustive** branches, we must have:
 
 \[
 rowsRead=rowsAccepted+rowsFiltered+rowsQuarantined.
 \]
 
-Với `3\,000\,000` bản ghi: \(2\,935\,000+64\,000+1\,000=3\,000\,000\).
+With `3\,000\,000` records: \(2\,935\,000+64\,000+1\,000=3\,000\,000\).
 
-Không suy `outputRows=rowsAccepted` khi phép join/`flatMap` có thể sinh nhiều rows từ một input hoặc phép aggregation gom nhiều input về một output.
+Do not assume `outputRows=rowsAccepted` when joins/`flatMap` can emit multiple rows per input or aggregations collapse many inputs into one output.
 
-Một job được coi đủ khi **tập logical input partitions** hoàn tất theo source manifest, mỗi partition chỉ có **một attempt hợp lệ được chọn**, và các bất biến đầu vào/đầu ra khớp.
+A job is considered complete when the **set of logical input partitions** finishes per source manifest, each partition has **one winning valid attempt**, and input/output invariants match.
 
-### 10.3. Streaming có source cut nhưng không có “hết nguồn” vĩnh viễn
+### 10.3. Streaming Has Source Cuts Without a Permanent "End of Source"
 
-Trong streaming, một snapshot có thể chốt theo mốc:
+In streaming, a snapshot can be pinned at a milestone:
 
 ~~~text
 checkpoint C42
@@ -935,42 +933,42 @@ checkpoint C42
     ruleVersion v5
 ~~~
 
-Đây là mô hình minh họa. **Final theo source cut C42** không đồng nghĩa final cho mọi events sẽ đến sau. Cũng không đồng nghĩa final theo một cửa sổ event time nếu dữ liệu có lateness/correction.
+This is an illustrative model. **Final at source cut C42** does not mean final for all future events. Nor does it mean final for an event-time window if data has lateness/corrections.
 
-Cần phân biệt:
+Distinguish:
 
-1. **Đầy đủ source cut:** mọi input đến các offsets/manifest đã chốt.
-2. **Đầy đủ cửa sổ:** thỏa window trigger, watermark và late policy.
-3. **Đầy đủ kỳ báo cáo:** thỏa reporting contract về mọi nguồn, business revisions và sự kiện điều chỉnh.
+1. **Source cut completeness:** all inputs up to the pinned offsets/manifest.
+2. **Window completeness:** satisfies window trigger, watermark, and late policy.
+3. **Reporting period completeness:** satisfies reporting contract across all sources, business revisions, and adjustment events.
 
-### 10.4. Dedup, business revision và output cardinality
+### 10.4. Dedup, Business Revisions, and Output Cardinality
 
-Một `eventId` có thể được giao lại nhiều lần nhưng chỉ tạo **một effect**. Trong CDC, hai events với cùng paymentId nhưng revision khác nhau có thể là một business correction hợp lệ; phải rút before và cộng after, không đếm hai snapshots như hai khoản thu.
+One `eventId` may be delivered multiple times yet produce **one effect**. In CDC, two events with the same paymentId but different revisions can be a valid business correction; you must retract before and add after, never counting two snapshots as two revenue amounts.
 
-Nếu 1 fact join với 3 dimension rows hợp lệ, có thể sinh 3 output rows. Nếu hợp đồng yêu cầu join 1:1, đây có thể là **lỗi nhân bản**. Chỉ so tổng row count hoặc byte size không đủ; phải đối soát **grain và tính duy nhất theo khóa**.
+If 1 fact joins 3 valid dimension rows, it may produce 3 output rows. If the contract calls for a 1:1 join, this could be a **duplication bug**. Checking only total row count or byte size is insufficient; reconcile **grain and key uniqueness**.
 
-## 11. Công bố qua database, file và object storage
+## 11. Publishing via Databases, Files, and Object Storage
 
-### 11.1. Database transaction định nghĩa atomicity trong DB
+### 11.1. Database Transactions Define Atomicity Inside the DB
 
-Một chunk có thể được ghi trong một transaction:
+A chunk can be written inside one transaction:
 
 ~~~sql
--- Pseudocode: cú pháp upsert/lock tùy DB.
+-- Pseudocode: upsert/lock syntax depends on DBMS.
 BEGIN TRANSACTION;
 
 -- Validate unique(run_id, chunk_id, logical_record_id).
--- Insert/upsert mọi row thuộc chunk.
--- Check constraints và metadata trong phạm vi DB.
+-- Insert/upsert all rows belonging to the chunk.
+-- Check constraints and metadata within DB scope.
 
 COMMIT;
 ~~~
 
-Nếu một writer thực tế chia chunk thành 10 HTTP requests mà mỗi request tự commit, **chunk không còn là một đơn vị publication atomic**, dù chương trình chỉ gọi nó là “batch 1000 records”.
+If a real writer splits the chunk into 10 auto-committing HTTP requests, **the chunk is no longer an atomic publication unit**, even if the code calls it a "1000-record batch".
 
-Với snapshot toàn job, có thể **stage toàn bộ rows** dưới `run_id=R42`, validate đầy đủ, rồi cập nhật **một active version pointer** trong DB transaction. Reader lấy `active_run_id` một lần và dùng chính version ấy cho toàn báo cáo.
+For a full-job snapshot, you can **stage all rows** under `run_id=R42`, validate thoroughly, and then update **one active version pointer** inside a DB transaction. Readers fetch `active_run_id` once and use that version for the entire report.
 
-### 11.2. Schema tối giản cho versioned report
+### 11.2. Minimal Schema for Versioned Reports
 
 ~~~sql
 CREATE TABLE report_versions (
@@ -1013,9 +1011,9 @@ Reader:
   SELECT rows WHERE run_id = pinned_run_id
 ~~~
 
-Thao tác chuyển con trỏ cần **compare-and-set/transaction** trong DB thực để tránh hai publishers cạnh tranh. Một constraint trên `run_id` **không tự chứng minh** có đủ mọi partitions hay đúng tiền.
+Switching the pointer needs **compare-and-set/transaction** in a real DB to avoid two competing publishers. A constraint on `run_id` **does not automatically prove** all partitions are present or totals are right.
 
-### 11.3. File và object store: staging và immutable manifest
+### 11.3. Files and Object Stores: Staging and Immutable Manifests
 
 ~~~text
 staging/R42/part-0000.tmp
@@ -1028,39 +1026,39 @@ write manifest-R42.json
 atomically/conditionally publish active-manifest -> R42
 ~~~
 
-Reader **không** quét staging hoặc lấy mọi file mang tiền tố R42. Nó phải đọc manifest **đã commit**, dùng đúng các URI/bytes/revisions được tham chiếu.
+Readers **must not** scan staging or grab every file prefixed R42. They must read the **committed** manifest and use only the URIs/bytes/revisions it references.
 
-`Files.move(..., ATOMIC_MOVE)` chỉ có tác dụng trong điều kiện filesystem/provider hỗ trợ cho **một thao tác move**, không tạo transaction nhiều files hay bảo đảm durability đa hệ thống. Trên object store, rename có thể là copy+delete; vì vậy thường dùng **immutable objects + conditional manifest/pointer publish** theo consistency contract của provider.
+`Files.move(..., ATOMIC_MOVE)` works only under filesystem/provider conditions for **a single move operation**; it does not create a multi-file transaction or guarantee cross-system durability. On object stores, rename may be copy+delete; hence **immutable objects + conditional manifest/pointer publish** per provider consistency contracts is standard.
 
-### 11.4. Directory listing không phải tín hiệu hoàn tất
+### 11.4. Directory Listing Is Not a Completion Signal
 
-Một consumer chỉ thấy:
+A consumer seeing only:
 
 ~~~text
 R42/part-0000.csv
 R42/part-0001.csv
 ~~~
 
-Không thể suy từ đó rằng job đã đủ ba parts. Một worker có thể đang chạy chậm hoặc chết trước khi ghi part thứ ba. Ngay cả nếu directory listing luôn nhất quán, danh sách có hai files **không chứng minh** expected count là hai.
+cannot infer the job only had two parts—or that three parts are complete. A worker may be running slow or crashed before writing the third part. Even with strongly consistent directory listings, listing two files **does not prove** the expected count is two.
 
-Manifest cần metadata như **expected parts, winning attempts, hashes, source cut, rule/schema/reference versions, validation status, output revision**. “Thư mục đã im lặng 30 giây” không phải commit protocol an toàn.
+The manifest needs metadata such as **expected parts, winning attempts, hashes, source cut, rule/schema/reference versions, validation status, and output revision**. "The directory has been quiet for 30 seconds" is not a safe commit protocol.
 
-### 11.5. Nhiều sink không chia sẻ transaction
+### 11.5. Multiple Sinks Do Not Share a Transaction
 
-Nếu job ghi đồng thời data lake, database và HTTP notification, một DB transaction không bao phủ các hệ còn lại. Có thể cần:
+If a job writes simultaneously to a data lake, a database, and an HTTP notification, one DB transaction does not cover the other systems. You may need:
 
-- **Outbox/inbox với idempotent consumers** cho event thông báo.
-- **Versioned outputs ở mỗi sink** và metadata để consumer đọc cùng epoch.
-- **Transactional sink** trong phạm vi engine/DB hỗ trợ.
-- **Compensating changes** hoặc reconciliation khi không có transaction chung.
+- **Outbox/inbox with idempotent consumers** for notification events.
+- **Versioned outputs at each sink** and metadata so consumers read the same epoch.
+- **Transactional sinks** within engine/DB-supported scopes.
+- **Compensating changes** or reconciliation when no shared transaction exists.
 
-Không hứa “atomic publication tới mọi consumer ở mọi hệ” trừ khi đã định nghĩa và kiểm chứng transaction/visibility protocol cấp hệ thống.
+Never promise "atomic publication to every consumer across every system" unless a system-wide transaction/visibility protocol is defined and verified.
 
-## 12. Batch, micro-batch và cửa sổ sự kiện
+## 12. Batch, Micro-Batch, and Event-Time Windows
 
-### 12.1. Batch snapshot có nguồn hữu hạn
+### 12.1. Batch Snapshots Have Finite Sources
 
-Trong batch, một cách tổ chức hợp lý:
+In batch, a sensible organization:
 
 ~~~mermaid
 flowchart TD
@@ -1074,17 +1072,17 @@ flowchart TD
     H --> I["Reader sees complete snapshot"]
 ~~~
 
-Nếu 2/3 partitions đã stage đúng, worker có thể chỉ tính lại partition thứ ba, **không cần lộ hai parts đầu cho consumer**. Staging phục vụ khôi phục nội bộ; publication boundary phục vụ tính nhất quán của người đọc.
+If 2/3 partitions staged properly, a worker can recompute just the third partition **without exposing the first two parts to consumers**. Staging serves internal recovery; the publication boundary serves reader consistency.
 
-### 12.2. Micro-batch không phải event-time window
+### 12.2. Micro-Batches Are Not Event-Time Windows
 
-Một micro-batch 5 giây có thể chứa events thuộc 10:00, 10:01 và 10:04 UTC do input đến sai thứ tự. Công bố micro-batch hoàn tất chỉ nói **những deliveries trong lô này** đã được commit, không bảo đảm tất cả records của cửa sổ 10:00 đã đến.
+A 5-second micro-batch may contain events from 10:00, 10:01, and 10:04 UTC due to out-of-order arrivals. Publishing a completed micro-batch states only that **deliveries in this batch** have committed; it does not guarantee all records for the 10:00 window have arrived.
 
-Một cửa sổ event time có thể nhận dữ liệu từ **nhiều micro-batches** và có thể thay đổi vì late events. Nếu consumer yêu cầu KPI final theo phút, phải dựa trên window trigger/allowed lateness và correction policy.
+An event-time window can receive data across **multiple micro-batches** and change due to late events. If consumers require final per-minute KPIs, rely on window triggers, allowed lateness, and correction policies.
 
-### 12.3. Incremental aggregate theo revision
+### 12.3. Incremental Aggregates by Revision
 
-Một bảng báo cáo có thể công bố sớm:
+A report table may publish early:
 
 ~~~text
 revision R1: A/day total=100000 status=PROVISIONAL
@@ -1092,9 +1090,9 @@ revision R2: A/day total=150000 status=PROVISIONAL
 revision R3: A/day total=200000 status=FINAL
 ~~~
 
-Đây là **ba giá trị tổng thay thế**, không phải ba khoản thu để cộng thành 450000. Reader phải lấy revision phù hợp và pin snapshot nếu cần nhất quán giữa các nhóm.
+These are **three replacement total values**, not three revenue entries to sum to 450000. Readers must take the appropriate revision and pin snapshots if cross-group consistency is needed.
 
-Ngược lại, nếu xuất **delta**:
+Conversely, if emitting **deltas**:
 
 ~~~text
 changeId C01: A/day delta=+100000
@@ -1102,59 +1100,58 @@ changeId C02: A/day delta= +50000
 changeId C03: A/day delta= +50000
 ~~~
 
-reader phải áp dụng mỗi change ID **tối đa một lần**. Output mode phải rõ: **snapshot/upsert** hay **delta/changelog**, không tự trộn.
+readers must apply each change ID **at most once**. The output mode must be explicit—**snapshot/upsert** vs. **delta/changelog**—never mixed implicitly.
 
-### 12.4. Event time, watermark và công bố final
+### 12.4. Event Time, Watermarks, and Final Publication
 
-E03 xảy ra lúc 10:00:20 UTC, dù được nhận vào lúc 10:03 vẫn thuộc minuteStartUtc=10:00. Watermark hỗ trợ tiến triển event time nhưng **không chứng minh tuyệt đối không còn late events**.
+E03 occurred at 10:00:20 UTC; even if ingested at 10:03, it belongs to `minuteStartUtc=10:00`. Watermarks assist event-time progression but **do not prove zero late events remain**.
 
-Một output có thể **final tại checkpoint C42** nhưng bị **supersede khi có correction hợp lệ** theo contract. Vì vậy `FINAL` phải đi kèm phạm vi source cut/window policy/revision chứ không ngầm có nghĩa “không bao giờ sửa lại”.
+An output may be **final at checkpoint C42** yet be **superseded by a valid correction** under the contract. Therefore `FINAL` must accompany source cut, window policy, and revision scope rather than implicitly promising "never amended".
 
-### 12.5. Session window có thể làm đổi group identity
+### 12.5. Session Windows Can Alter Group Identity
 
-Một event muộn có thể nối hai session cũ thành một session mới, tùy inactivity-gap policy. Nếu các session cũ đã publish, phải **retract/supersede** chúng và **upsert phiên hợp nhất**. Nếu chỉ append thêm session mới, consumer có thể đếm cả hai cũ lẫn mới.
+A late event can merge two old sessions into a single new session depending on the inactivity-gap policy. If old sessions were already published, you must **retract/supersede** them and **upsert the merged session**. Simply appending the new session causes consumers to count both old and new.
 
-Khi yêu cầu báo cáo không có provisional sessions, có thể hoãn publication tới thời điểm hoàn tất đủ theo policy; nếu cần dashboard nhanh, chọn **versioned incremental publication** và chấp nhận corrections.
+When reporting forbids provisional sessions, delay publication until completeness thresholds are met per policy; if a fast dashboard is needed, choose **versioned incremental publication** and accept corrections.
 
+## 13. CDC UPDATE/DELETE and Business Change Boundaries
 
-## 13. CDC UPDATE/DELETE và ranh giới của một thay đổi nghiệp vụ
+### 13.1. One Business Change Can Modify Two GroupKeys
 
-### 13.1. Một business change có thể sửa hai GroupKeys
-
-Payment P1 ở revision 1 thuộc **A/10:00, 50000 VND**. Revision 2 chuyển thành **B/10:01, 80000 VND**:
+Payment P1 at revision 1 belongs to **A/10:00, 50000 VND**. Revision 2 moves it to **B/10:01, 80000 VND**:
 
 ~~~text
-Rút from A@10:00:
+Retract from A@10:00:
     count -= 1
     sum   -= 50000
 
-Áp dụng to B@10:01:
+Apply to B@10:01:
     count += 1
     sum   += 80000
 ~~~
 
-Nếu công bố hai rows độc lập, reader có thể thấy **A đã trừ nhưng B chưa được cộng**. Điều này có thể chấp nhận ở một **changelog có revision/commit group**, nhưng sai khi người đọc được hứa một snapshot luôn nhất quán. Publication unit lúc này phải bao **đủ thay đổi của một business operation**, hoặc reader phải tái tạo bản chốt theo commit marker.
+If published as two independent rows, readers can see **A subtracted while B is not yet added**. This may be acceptable in a **changelog with revision/commit groups**, but wrong when readers are promised always-consistent snapshots. The publication unit must encompass **the full changes of one business operation**, or readers must materialize snapshots at commit markers.
 
-### 13.2. Logical record có thể gồm nhiều physical rows
+### 13.2. One Logical Record May Span Multiple Physical Rows
 
-“Công bố theo bản ghi” phải xác định **bản ghi logic**. Một nghiệp vụ chuyển tiền có thể phát sinh hai bút toán debit/credit. Một event CDC UPDATE có thể sinh retract-before và apply-after. Không được công bố từng dòng vật lý như hai transaction độc lập nếu hợp đồng yêu cầu **hai vế cùng tồn tại**.
+"Per-record publication" must define the **logical record**. A funds transfer generates two debit/credit postings. A CDC UPDATE event generates retract-before and apply-after. Never publish individual physical rows as separate transactions if the contract requires **both sides to coexist**.
 
-Nếu database hỗ trợ, có thể dùng một transaction cho tất cả rows của logical event. Với changelog, có thể dùng một `changeGroupId` và commit marker để consumer chỉ coi group là hoàn chỉnh khi tất cả parts có mặt.
+If the database supports it, use one transaction for all rows of the logical event. With changelogs, use a `changeGroupId` and commit marker so consumers accept the group only when all parts are present.
 
-### 13.3. Định danh theo đúng đơn vị
+### 13.3. Identifiers Scoped to the Right Unit
 
-| Định danh | Phạm vi | Công dụng |
+| Identifier | Scope | Purpose |
 | --- | --- | --- |
-| `eventId` | Một sự kiện canonical | Dedupe delivery lặp |
-| `paymentId + businessRevision` | Một business state/change | Ordering của UPDATE/DELETE |
-| `GroupKey + outputRevision` | Một phiên bản tổng hợp | Upsert/retract |
-| `runId + sourcePartitionId` | Một logical input part | Chọn đúng một result |
-| `runId + sourcePartitionId + attemptId` | Một lần xử lý cụ thể | Audit/fencing retry |
-| `manifestVersion` | Một snapshot đã công bố | Reader pin version/rollback |
+| `eventId` | One canonical event | Deduplicate repeated deliveries |
+| `paymentId + businessRevision` | One business state/change | Order UPDATE/DELETE |
+| `GroupKey + outputRevision` | One aggregate version | Upsert/retract |
+| `runId + sourcePartitionId` | One logical input part | Select exactly one result |
+| `runId + sourcePartitionId + attemptId` | One execution attempt | Audit/retry fencing |
+| `manifestVersion` | One published snapshot | Reader version pinning/rollback |
 
-Nếu dùng `accountId + minute` làm dedup key cho **từng khoản thu**, hai giao dịch thật cùng group có thể bị loại nhầm. Nếu tạo UUID mới mỗi lần retry cùng một delta, sink khó nhận ra duplicate effect.
+Using `accountId + minute` as a dedup key for **individual payments** wrongly drops two legitimate transactions in the same group. Generating a fresh UUID on every retry of the same delta prevents sinks from recognizing duplicate effects.
 
-### 13.4. Snapshot replacement khác changelog
+### 13.4. Snapshot Replacement vs. Changelog
 
 **Snapshot replacement:**
 
@@ -1163,23 +1160,23 @@ R41: A=50000, B=0
 R42: A=0, B=80000
 ~~~
 
-Reader chỉ dùng **R42**, không cộng R41 vào R42.
+Readers use **R42 only**, never adding R41 to R42.
 
 **Changelog:**
 
 ~~~text
 C101: A delta=-50000
 C102: B delta=+80000
-commitGroup=G42: cả hai changes được chốt
+commitGroup=G42: both changes committed
 ~~~
 
-Reader phải áp dụng mỗi `changeId` đúng một lần và tuân `commitGroup` nếu cần snapshot nhất quán tức thời. Hai HTTP requests gửi theo thứ tự không tự tạo transaction giữa hai rows.
+Readers must apply each `changeId` exactly once and obey `commitGroup` if instantaneous snapshot consistency is needed. Two sequential HTTP requests do not automatically form a transaction across two rows.
 
-## 14. Phân tán, retry và stale publisher
+## 14. Distributed Execution, Retries, and Stale Publishers
 
-### 14.1. Hai attempts của một source partition
+### 14.1. Two Attempts of One Source Partition
 
-Khi coordinator timeout, attempt A có thể còn chạy lúc attempt B được sinh ra:
+On coordinator timeout, attempt A may still be running when attempt B launches:
 
 ~~~text
 Attempt A:
@@ -1188,66 +1185,66 @@ Attempt A:
 
 Attempt B:
     part-002 -> staging/R42/part-002-B
-    coordinator nhận success
+    coordinator receives success
 ~~~
 
-Nếu reducer gộp **cả hai** như hai nguồn khác nhau, count/sum bị **nhân đôi**. Cần chọn một `commit winner`/fencing và manifest chỉ tham chiếu một output của logical source partition.
+If a reducer merges **both** as separate inputs, counts/sums **double**. Pick one `commit winner` with fencing, and ensure the manifest references only one output per logical source partition.
 
-### 14.2. Partition, worker và output part là các đơn vị khác nhau
+### 14.2. Partitions, Workers, and Output Parts Are Different Units
 
-Một run có thể có 100 input partitions, 8 workers, 25 output files sau compaction và **một manifest cuối**. Thay số workers không được làm đổi identity nguồn hoặc tạo hai bản kết quả cuối cho cùng partition. Compaction/merge cần giữ count/sum và grain đúng.
+A run may have 100 input partitions, 8 workers, 25 output files after compaction, and **one final manifest**. Changing worker counts must not alter source identity or create two final outputs for the same partition. Compaction/merging must preserve counts/sums and grain.
 
-### 14.3. Straggler và hot key
+### 14.3. Stragglers and Hot Keys
 
-Nếu 99/100 partitions đã xong còn một partition nóng cần 30 phút:
+If 99/100 partitions finish while one hot partition takes 30 minutes:
 
-- **Job-level:** hoãn publish tới khi partition cuối đủ theo contract.
-- **Chunk-level:** có thể để consumer thấy 99/100 phần đã chốt, phải gắn `PARTIAL`.
-- **Record-level:** stream vẫn phát được, nhưng toàn kỳ chưa thể ghi `FINAL`.
+- **Job-level:** delay publish until the last partition meets the contract.
+- **Chunk-level:** let consumers see 99/100 finalized chunks, explicitly marked `PARTIAL`.
+- **Record-level:** the stream keeps emitting, yet the full period cannot be marked `FINAL`.
 
-Nhiều workers không chắc tăng tốc một hot key có yêu cầu single-owner/DB row lock. Có thể pre-aggregate/two-stage merge nếu giữ đúng dedup và associative combine.
+Adding workers does not automatically speed up a hot key requiring single-owner/DB row locks. Two-stage pre-aggregation/merge can help if it preserves dedup and associative combination.
 
-### 14.4. Rebalance và fencing
+### 14.4. Rebalance and Fencing
 
-Worker X có thể mất quyền sở hữu, worker Y restore state và tiếp tục. Nếu X tỉnh dậy sau timeout rồi ghi output, nó có thể overwrite version mới. Cần:
+Worker X may lose ownership while worker Y restores state and continues. If X wakes up after a timeout and writes output, it can overwrite newer versions. You need:
 
-1. Ownership epoch/fencing token.
-2. Sink conditional write hoặc commit winner theo epoch.
-3. State/source offsets/timers khôi phục nhất quán.
-4. Writer cũ bị từ chối hoặc staging của nó không được manifest tham chiếu.
-5. Đối soát theo source partitions và output revisions.
+1. Ownership epoch/fencing tokens.
+2. Sink conditional writes or epoch-checked commit winners.
+3. Consistent restoration of state/source offsets/timers.
+4. Stale writers rejected or excluded from manifests.
+5. Reconciliation against source partitions and output revisions.
 
-`synchronized` trong JVM X **không** ngăn JVM Y ghi cùng sink.
+`synchronized` inside JVM X **does not** stop JVM Y from writing to the same sink.
 
-### 14.5. Data locality, residency và quyền đọc
+### 14.5. Data Locality, Residency, and Read Permissions
 
-Manifest chỉ nên tham chiếu output parts bền vững, có thể đọc bởi consumer được chỉ định, với ACL/encryption/retention tương thích. Nếu các parts ở nhiều vùng, publication còn cần xét network cost, consistency và data residency. Không ghi payload tài chính nhạy cảm vào logs chỉ để debug.
+Manifests should reference only durable output parts readable by designated consumers, with compatible ACLs, encryption, and retention. Across regions, publication must also consider network cost, consistency, and data residency. Never log sensitive financial payloads solely for debugging.
 
-## 15. Đánh đổi latency, chi phí và bộ nhớ
+## 15. Trade-offs in Latency, Cost, and Memory
 
-### 15.1. Đếm số lần công bố không đồng nghĩa đếm bytes đã ghi
+### 15.1. Counting Publications Is Not Counting Bytes Written
 
-Gọi \(N\) là số source rows, \(C\) là chunk size. Số chunks một partition có \(N_p\) records là:
+Let \(N\) be source rows and \(C\) be chunk size. Chunks for a partition with \(N_p\) records:
 
 \[
 chunks_p=\left\lceil\frac{N_p}{C}\right\rceil.
 \]
 
-- Record-level có thể cần gần số output records lần commit/publication.
-- Chunk-level có thể giảm số commits xuống gần số chunks.
-- Job-level vẫn phải **ghi tất cả parts ở staging**, nhưng có thể chỉ cần **một active-pointer switch** để publish một version.
+- Record-level can require roughly output-record-count commits/publications.
+- Chunk-level reduces commits to roughly the number of chunks.
+- Job-level still must **write all parts in staging**, yet may need only **one active-pointer switch** to publish a version.
 
-**Không được suy job-level ghi O(1) bytes** — chỉ *publication metadata update* có thể nhỏ.
+**Do not infer job-level writes O(1) bytes**—only the *publication metadata update* can be small.
 
-### 15.2. Chunk quá nhỏ hoặc quá lớn
+### 15.2. Chunks Too Small or Too Large
 
-Một triệu rows, nếu mỗi row một DB transaction thì overhead lớn. Chunk 1000 rows có thể giảm số transactions xuống khoảng 1000 nếu một chunk thật sự được commit trong một transaction.
+With one million rows, one DB transaction per row carries heavy overhead. 1000-row chunks cut transactions to around 1000 if each chunk truly commits in one transaction.
 
-Chunk quá lớn có thể giữ lock, memory hoặc WAL quá lâu, gây timeout, GC, replay tốn kém. Chọn theo benchmark **per-chunk latency, peak RAM, lock wait, WAL/IOPS, sink QPS và p99**, không mặc định lớn hơn là tốt.
+Oversized chunks hold locks, memory, or WAL too long, causing timeouts, GC stalls, and costly replays. Size chunks by benchmarking **per-chunk latency, peak RAM, lock wait, WAL/IOPS, sink QPS, and p99**, never assuming bigger is better.
 
-### 15.3. Job-level không yêu cầu giữ cả job trong heap
+### 15.3. Job-Level Does Not Require Holding the Whole Job in Heap
 
-Có thể stream input, ghi partials vào disk/object storage/DB staging, giữ metadata và aggregate state có cận. Ngân sách khái niệm:
+You can stream inputs, write partials to disk/object storage/DB staging, and keep bounded metadata and aggregate state. Conceptual budget:
 
 \[
 M\approx M_\text{runtime}
@@ -1257,262 +1254,261 @@ M\approx M_\text{runtime}
 +M_\text{inflight queue}.
 \]
 
-Queue giới hạn số records **không giới hạn số bytes** nếu payload không có cận kích thước; cần limits cho record size, bytes in flight, tasks/concurrency và staging storage.
+Bounding queues by record count **does not bound bytes** if payloads are unbounded; enforce limits on record size, in-flight bytes, task concurrency, and staging storage.
 
-### 15.4. Backpressure vẫn cần ở mọi ranh giới
+### 15.4. Backpressure Is Needed at Every Boundary
 
-Nguồn tạo 12000 events/s nhưng sink chỉ commit 9000 events/s. Backlog tăng:
+Suppose source produces 12000 events/s while sink commits only 9000 events/s. Backlog grows by:
 
 \[
 12000-9000=3000\ \text{events/s},
 \]
 
-tức **180000 events trong một phút** nếu điều kiện không đổi. Tăng chunk hoặc chuyển toàn job **không tự làm tăng sink throughput**. Phải dùng bounded queues, pause/pull nguồn, durable broker/spool, batch I/O, retries có backoff+jitter và đo source lag/retention.
+meaning **180000 events in one minute** under steady load. Increasing chunk size or switching to full-job **does not increase sink throughput**. Use bounded queues, source pause/pull, durable brokers/spools, batched I/O, retries with backoff+jitter, and monitor source lag/retention.
 
-Không được bỏ event CAPTURED hợp lệ rồi công bố báo cáo thiếu như FINAL.
+Never drop valid CAPTURED events and then publish an incomplete report as FINAL.
 
-### 15.5. Giữ snapshot cũ khi run mới thất bại
+### 15.5. Keeping the Old Snapshot When a New Run Fails
 
-Với job-level, nếu R42 fail, **R41 vẫn có thể là snapshot active**. Điều này tốt cho consistency nhưng có rủi ro **freshness**: dashboard phải hiển thị rõ version/as-of time, không ngầm giả R41 là dữ liệu của R42. Staging R42 cần cleanup có điều kiện, không xóa parts còn được retry/manifest/reader tham chiếu.
+With job-level publication, if R42 fails, **R41 can remain the active snapshot**. This protects consistency at the cost of **freshness**: dashboards must display version/as-of time clearly instead of implicitly pretending R41 is R42's data. R42 staging cleanup must be conditional, never deleting parts still referenced by retries, manifests, or readers.
 
+## 16. Choosing Boundaries by Output Contract
 
-## 16. Chọn ranh giới theo hợp đồng đầu ra
-
-### 16.1. Cây quyết định
+### 16.1. Decision Tree
 
 ~~~mermaid
 flowchart TD
-    A["Chốt output contract"] --> B{"Consumer chấp nhận partial?"}
-    B -->|Không| C["Snapshot toàn job/kỳ hoặc transaction đủ phạm vi"]
-    B -->|Có| D{"Cần latency gần mỗi event?"}
-    D -->|Có| E["Record-level + stable ID + revision"]
-    D -->|Không| F["Chunk-level + atomic chunk commit"]
+    A["Pin output contract"] --> B{"Consumer accepts partials?"}
+    B -->|No| C["Full-job/period snapshot or full-scope transaction"]
+    B -->|Yes| D{"Needs near per-event latency?"}
+    D -->|Yes| E["Record-level + stable ID + revision"]
+    D -->|No| F["Chunk-level + atomic chunk commit"]
     C --> G["Staging + validate + active pointer"]
     E --> H["Idempotent upsert/changelog"]
     F --> I["Chunk ID + winner + completeness"]
-    G --> J["Inject crash, replay và đối soát"]
+    G --> J["Inject crashes, replay, and reconcile"]
     H --> J
     I --> J
-    J --> K{"Correctness, latency, cost đạt?"}
-    K -->|Không| L["Điều chỉnh boundary/contract/sink"]
-    K -->|Có| M["Canary rollout + monitoring"]
+    J --> K{"Correctness, latency, cost met?"}
+    K -->|No| L["Adjust boundary/contract/sink"]
+    K -->|Yes| M["Canary rollout + monitoring"]
 ~~~
 
-Đầu tiên phải hỏi **consumer được phép nhìn thấy gì**, sau đó mới chọn cách flush/chia tasks. Với một business change cần hai hàng nhất quán, “record-level” có thể phải là **logical transaction**, không phải từng dòng vật lý.
+First ask **what consumers are allowed to observe**, then decide how to flush/partition tasks. When a business change spans two consistent rows, "record-level" may mean a **logical transaction**, not individual physical rows.
 
-### 16.2. Ma trận lựa chọn
+### 16.2. Selection Matrix
 
-| Kịch bản | Ranh giới thường nên đánh giá trước | Kiểm chứng bắt buộc |
+| Scenario | Boundary to Evaluate First | Mandatory Verification |
 | --- | --- | --- |
-| Canonical append event có stable eventId | Bản ghi | Unique ID, replay và durable commit |
-| Dashboard thời gian thực chấp nhận số tạm | Bản ghi/khối | Provisional/final, upsert/retract |
-| Sink yêu cầu batch writes, consumer chấp nhận partial | Khối | Atomic chunk commit, chunk identity |
-| Báo cáo doanh thu cuối ngày | Toàn job | Source cut, all parts, reconciliation |
-| Feature export cho một lần train ML | Toàn job | Immutable snapshot và manifest |
-| CDC UPDATE đổi từ A sang B | Transaction/commit group | Two-key consistency |
-| Session window có early results | Changelog bản ghi/khối | Retract/supersede sessions |
-| HTTP notification theo event | Logical record | Idempotency key, unknown commit |
-| Multi-sink release | Versioned publication protocol | Consistency/failure behavior giữa sinks |
-| Xuất file lớn, cần resume từ chunks | Chunk staging + job-level publish | Không lộ staging làm final |
+| Canonical append events with stable eventId | Record | Unique ID, replay, and durable commit |
+| Real-time dashboard accepting provisional numbers | Record/Chunk | Provisional/final, upsert/retract |
+| Sink requires batch writes, consumer accepts partials | Chunk | Atomic chunk commit, chunk identity |
+| End-of-day revenue report | Full job | Source cut, all parts, reconciliation |
+| Feature export for an ML training run | Full job | Immutable snapshot and manifest |
+| CDC UPDATE moving from A to B | Transaction/commit group | Two-key consistency |
+| Session window with early results | Record/chunk changelog | Retract/supersede sessions |
+| Per-event HTTP notification | Logical record | Idempotency key, unknown commit |
+| Multi-sink release | Versioned publication protocol | Cross-sink consistency/failure behavior |
+| Large file export needing chunk resume | Chunk staging + job-level publish | Never expose staging as final |
 
-**Có thể kết hợp nhiều ranh giới**: xử lý/checkpoint **theo chunk** để tiết kiệm thời gian phục hồi, nhưng **chỉ công bố toàn job**. Không có mâu thuẫn vì **durability/progress boundary** khác **visibility boundary**.
+**Boundaries can be combined**: process/checkpoint **by chunk** to save recovery time, while **publishing only at full job**. There is no conflict because the **durability/progress boundary** differs from the **visibility boundary**.
 
-### 16.3. Quy trình triển khai từng bước
+### 16.3. Step-by-Step Implementation Process
 
-1. **Xác định người đọc và output mode:** append, delta, upsert, snapshot; partial có được phép không?
-2. **Chốt grain và nguồn:** eventId, business revision, GroupKey, event time, currency và source cut.
-3. **Tạo oracle tuần tự:** đối soát count/sum từng group trước khi song song hóa.
-4. **Chọn logical publication unit:** record, chunk hoặc run; identity và scope rõ ràng.
-5. **Thiết kế staging:** không để reader nhìn nhầm dữ liệu chưa publish.
-6. **Thiết kế atomic commit theo sink:** transaction, immutable parts/manifest, conditional pointer, fencing.
-7. **Thiết kế retries:** duplicate event/attempt không được nhân effect; timeout sau commit không làm hỏng output.
-8. **Định nghĩa completeness:** expected logical partitions, source positions, counts/checksums và error routing.
-9. **Xử lý stateful corrections:** UPDATE/DELETE, late event, window/session merge.
-10. **Định nghĩa reader contract:** pin version, không quét staging, xử lý PROVISIONAL/FINAL.
-11. **Đặt ngân sách tài nguyên:** in-flight bytes, chunk size, staging retention, sink QPS, source lag.
-12. **Inject lỗi và canary:** crash trước/sau commit, missing parts, stale writers, checksum mismatch; chỉ publish khi validation đạt.
+1. **Identify readers and output mode:** append, delta, upsert, snapshot; are partials permitted?
+2. **Pin grain and source:** eventId, business revision, GroupKey, event time, currency, and source cut.
+3. **Build sequential oracle:** reconcile per-group counts/sums before parallelizing.
+4. **Choose logical publication unit:** record, chunk, or run; explicit identity and scope.
+5. **Design staging:** prevent readers from accidentally seeing unpublished data.
+6. **Design sink-matched atomic commits:** transactions, immutable parts/manifests, conditional pointers, fencing.
+7. **Design retries:** duplicate events/attempts must not multiply effects; post-commit timeouts must not corrupt output.
+8. **Define completeness:** expected logical partitions, source positions, counts/checksums, and error routing.
+9. **Handle stateful corrections:** UPDATE/DELETE, late events, window/session merges.
+10. **Define reader contract:** pin version, never scan staging, respect PROVISIONAL/FINAL.
+11. **Set resource budgets:** in-flight bytes, chunk size, staging retention, sink QPS, source lag.
+12. **Inject failures and canary:** crashes before/after commit, missing parts, stale writers, checksum mismatches; publish only when validation passes.
 
-## 17. Kiểm thử, bất biến và observability
+## 17. Testing, Invariants, and Observability
 
-### 17.1. Những bất biến cần giữ
+### 17.1. Invariants to Uphold
 
-**Bất biến 1 — Đúng nguồn:** `9 source records = 8 CAPTURED + 1 FAILED` trong dữ liệu mẫu.
+**Invariant 1 — Source accuracy:** `9 source records = 8 CAPTURED + 1 FAILED` in the sample dataset.
 
-**Bất biến 2 — Đúng tổng:**
+**Invariant 2 — Total accuracy:**
 
 \[
 \sum_{\text{canonical CAPTURED}}amountVnd
 =\sum_{\text{final groups}}totalVnd=325000.
 \]
 
-**Bất biến 3 — Đúng từng khóa:** A/10:00=(2,150000), B/10:00=(2,110000), A/10:01=(2,50000), B/10:01=(2,15000). Chỉ kiểm grand total có thể bỏ sót chuyển nhầm giữa các group.
+**Invariant 3 — Per-key accuracy:** A/10:00=(2,150000), B/10:00=(2,110000), A/10:01=(2,50000), B/10:01=(2,15000). Checking only grand totals can miss misrouting between groups.
 
-**Bất biến 4 — Partial không giả final:** output theo record/chunk giữa job phải được gắn phạm vi/source cut/status phù hợp.
+**Invariant 4 — Partials do not masquerade as final:** mid-job record/chunk outputs must carry scope/source cut/status markers.
 
-**Bất biến 5 — Record replay idempotent:** cùng eventId/payload không sinh thêm effect.
+**Invariant 5 — Idempotent record replay:** same eventId/payload produces no extra effect.
 
-**Bất biến 6 — Chunk replay idempotent:** cùng logical chunk chỉ một committed result trong một run.
+**Invariant 6 — Idempotent chunk replay:** same logical chunk has at most one committed result in a run.
 
-**Bất biến 7 — Job snapshot nhất quán:** reader pin một run/version; không trộn rows R41 và R42 trong một logical read.
+**Invariant 7 — Consistent job snapshot:** readers pin one run/version; never mix R41 and R42 rows in one logical read.
 
-**Bất biến 8 — Complete source:** không publish full run nếu thiếu expected source partitions/offsets hoặc có validation failure ngoài policy.
+**Invariant 8 — Complete source:** never publish a full run if expected source partitions/offsets are missing or out-of-policy validation failures exist.
 
-**Bất biến 9 — Source/state/sink recoverable:** crash sau sink trước ACK không double-apply; crash trước durable stage không mất event sau replay.
+**Invariant 9 — Recoverable source/state/sink:** crash after sink before ACK does not double-apply; crash before durable stage loses no event after replay.
 
-**Bất biến 10 — Output mode đúng:** các snapshots không được cộng như deltas, deltas cần unique change IDs.
+**Invariant 10 — Proper output mode:** snapshots are not summed like deltas; deltas carry unique change IDs.
 
-**Bất biến 11 — Corrections đúng:** UPDATE/DELETE/rút thêm theo revision và ranh giới nhất quán.
+**Invariant 11 — Valid corrections:** UPDATE/DELETE/retractions obey revisions and consistent boundaries.
 
-**Bất biến 12 — Event time ổn định:** retry không tự chuyển event sang window processing time.
+**Invariant 12 — Stable event time:** retries do not shift events into processing-time windows.
 
-**Bất biến 13 — Retention đủ:** nguồn, dedup ledger, checkpoint, staging và active/rollback versions được giữ theo RTO/replay policy.
+**Invariant 13 — Adequate retention:** sources, dedup ledgers, checkpoints, staging, and active/rollback versions are retained per RTO/replay policy.
 
-**Bất biến 14 — Bounded resources:** buffers, in-flight chunks, staging bytes, sink calls và source lag có ngưỡng rõ.
+**Invariant 14 — Bounded resources:** buffers, in-flight chunks, staging bytes, sink calls, and source lag have explicit limits.
 
-### 17.2. Ma trận kiểm thử
+### 17.2. Test Matrix
 
-| Kịch bản | Kỳ vọng | Lỗi cần bắt |
+| Case | Expectation | Bug to Catch |
 | --- | --- | --- |
-| Crash sau bốn source records | Record visible 4/260000 | Thiếu record đã commit |
-| Cùng cut, chunk size 3 | Chunk visible 3/220000 | Lộ chunk chưa đầy |
-| Cùng cut, toàn run | R42 chưa visible | Publish quá sớm |
-| Replay record từ đầu | Final 8/325000 | Double record effect |
-| Replay chunk từ đầu | Final 8/325000, 3 chunks | Double partial output |
-| Replay toàn run | Một R42, final 8/325000 | Trùng version |
-| Chunk chứa FAILED | Chunk nguồn vẫn hoàn tất | Nhầm chunk size theo CAPTURED |
-| Source thiếu một partition | Không publish final | False completeness |
-| Hai attempts cùng input partition | Một commit winner | Merge gấp đôi |
-| One-to-many join | Fan-out theo contract | Nhân bản fact ngoài ý muốn |
-| Timeout sau sink commit | Retry không thêm effect | Unknown commit |
-| Crash sau staging trước pointer | Active version cũ | Reader quét staging |
-| Pointer đã commit, client timeout | Retry no-op/conditional | Ghi trùng version |
-| Reader nhiều queries giữa lúc publish | Một pinned run | Version skew |
-| Snapshot revision R2 sau R1 | Thay thế, không cộng | Double-reporting |
-| CDC đổi A thành B | Nhất quán theo revision | Half-correction |
-| Late event thuộc window cũ | Upsert/retract đúng policy | Group sai theo processing time |
-| Session merge | Supersede phiên cũ | Đếm cả cũ và mới |
-| Rebalance old/new writer | Epoch/fencing hợp lệ | Stale overwrite |
-| Nhiều chunks in-flight | Memory/bytes có cận | OOM |
-| Sink chậm hơn nguồn | Backpressure và lag quan sát | Backlog vô hạn |
-| Part file hỏng checksum | Không publish final | Manifest trỏ output lỗi |
-| Staging cleanup | Không xóa part đang dùng | Reader lỗi sau publish |
-| FINAL nhưng không rõ source cut | Từ chối/cảnh báo | Không audit được |
+| Crash after four source records | Record visible 4/260000 | Missing committed records |
+| Same cut, chunk size 3 | Chunk visible 3/220000 | Incomplete chunk exposed |
+| Same cut, full run | R42 not yet visible | Premature publication |
+| Replay record from start | Final 8/325000 | Double record effect |
+| Replay chunk from start | Final 8/325000, 3 chunks | Double partial output |
+| Replay full run | Single R42, final 8/325000 | Duplicate versions |
+| Chunk containing FAILED | Source chunk still completes | Confusing chunk size with CAPTURED count |
+| Source missing one partition | Do not publish final | False completeness |
+| Two attempts for same input partition | One winning commit | Double merge |
+| One-to-many join | Fan-out per contract | Unintended fact duplication |
+| Timeout after sink commit | Retry adds no effect | Unknown commit |
+| Crash after staging before pointer | Old active version | Reader scanning staging |
+| Pointer committed, client timeout | Retry no-op/conditional | Duplicate version write |
+| Multi-query reader during publish | Single pinned run | Version skew |
+| Snapshot revision R2 after R1 | Replace, do not sum | Double-reporting |
+| CDC moves A to B | Consistent by revision | Half-correction |
+| Late event in old window | Upsert/retract per policy | Wrongly grouped by processing time |
+| Session merge | Supersede old sessions | Counting both old and new |
+| Rebalance old/new writer | Valid epoch/fencing | Stale overwrite |
+| Many chunks in-flight | Bounded memory/bytes | OOM |
+| Sink slower than source | Observable backpressure and lag | Unbounded backlog |
+| Part file checksum failure | Do not publish final | Manifest pointing to bad output |
+| Staging cleanup | Does not delete active parts | Reader fails post-publish |
+| FINAL without clear source cut | Reject/warn | Unauditable |
 
-### 17.3. Quy trình kiểm thử có tiêm lỗi
+### 17.3. Fault-Injection Testing Procedure
 
-1. Pin snapshot `S1` chứa chín records, cùng schema/rule/reference version.
-2. Tạo oracle tuần tự từ canonical events.
-3. Với từng publication mode, inject crash sau số source records **0, 2, 4, 8, 9**.
-4. Kiểm tra **visible rows và status trước retry**.
-5. Reprocess cùng source snapshot nhiều lần; không nhân output.
-6. Inject timeout sau durable sink write nhưng trước ACK; idempotency giữ count/sum.
-7. Cho hai task attempts cùng input part chạy song song; chỉ một attempt thắng.
-8. Làm thiếu một part hoặc sai checksum; toàn job không chuyển active pointer.
-9. Inject CDC correction đổi hai groups, kiểm tra commit/retract/revision.
-10. Cho reader pin R41 trong lúc publisher chuyển R42; reader không được trộn hai versions.
-11. Rebalance keyed owner; verify fencing và checkpoint/source positions.
-12. Đo latency, resource, lag và đối soát theo eventId/GroupKey/outputVersion trước go-live.
+1. Pin snapshot `S1` containing nine records, along with schema/rule/reference versions.
+2. Generate sequential oracle from canonical events.
+3. For each publication mode, inject crashes after **0, 2, 4, 8, 9** source records.
+4. Inspect **visible rows and status before retrying**.
+5. Reprocess the same source snapshot multiple times; output must not multiply.
+6. Inject timeouts after durable sink writes but before ACK; idempotency preserves count/sum.
+7. Run two task attempts for the same input part concurrently; only one attempt wins.
+8. Omit a part or corrupt a checksum; the job must not flip the active pointer.
+9. Inject a CDC correction shifting two groups; verify commit/retract/revision.
+10. Have a reader pin R41 while the publisher flips to R42; the reader must not mix both versions.
+11. Rebalance keyed owners; verify fencing and checkpoint/source positions.
+12. Measure latency, resources, lag, and reconcile by eventId/GroupKey/outputVersion before go-live.
 
-**Stress test không chứng minh atomicity bằng cách “không thấy lỗi”.** Cần chủ động tạo lỗi tại các ranh giới **durable write → validation → commit → visible pointer → ACK**.
+**Stress tests do not prove atomicity merely by "seeing no errors".** Actively inject faults across **durable write -> validation -> commit -> visible pointer -> ACK**.
 
-### 17.4. Metrics vận hành
+### 17.4. Operational Metrics
 
-| Metric | Dùng để biết |
+| Metric | What It Reveals |
 | --- | --- |
-| `records_in/accepted/filtered/quarantined` | Phạm vi input/routing |
-| `expected_partitions/committed_partitions` | Run đã đầy đủ chưa |
-| `source_cut / output_revision` | Report đại diện dữ liệu nào |
-| `staging_bytes/staging_age` | Chi phí và rác staging |
-| `published_run_id/published_at` | Version active và độ mới |
-| `publication_status/completeness` | PARTIAL hay FINAL |
-| `record_commit_latency` | Độ trễ record-level |
-| `chunk_commit_duration/chunk_size` | Hiệu năng chunk-level |
-| `job_end_to_publish_latency` | Validation và release delay |
-| `manifest_validation_failures` | Part thiếu/hỏng |
-| `duplicate_attempts/fencing_rejections` | Retry/ownership |
-| `dedup_hits/business_revision_conflicts` | Replay/corrections |
-| `sink_timeout_after_write` | Ambiguous result |
+| `records_in/accepted/filtered/quarantined` | Input/routing scope |
+| `expected_partitions/committed_partitions` | Whether the run is complete |
+| `source_cut / output_revision` | Which data the report represents |
+| `staging_bytes/staging_age` | Staging cost and leftover garbage |
+| `published_run_id/published_at` | Active version and freshness |
+| `publication_status/completeness` | PARTIAL vs. FINAL |
+| `record_commit_latency` | Record-level latency |
+| `chunk_commit_duration/chunk_size` | Chunk-level performance |
+| `job_end_to_publish_latency` | Validation and release delay |
+| `manifest_validation_failures` | Missing/corrupt parts |
+| `duplicate_attempts/fencing_rejections` | Retries/ownership |
+| `dedup_hits/business_revision_conflicts` | Replays/corrections |
+| `sink_timeout_after_write` | Ambiguous outcomes |
 | `source_lag/queue_bytes/inflight_chunks` | Backpressure |
 | `heap_peak/RSS/GC/spill_bytes` | Resource budget |
-| `reconciliation_mismatch_by_group` | Sai KPI không ném exception |
-| `reader_version_skew` | Đọc lẫn phiên bản |
+| `reconciliation_mismatch_by_group` | Silent KPI mismatches |
+| `reader_version_skew` | Mixed-version reads |
 
-Không ghi toàn bộ payload thanh toán vào logs nếu không cần; chỉ lưu ID đã bảo vệ, run/partition/attempt/offset và metadata hỗ trợ kiểm chứng theo chính sách truy cập.
+Do not log full payment payloads unnecessarily; log only protected IDs, run/partition/attempt/offset, and verification metadata under access controls.
 
-## 18. Bài tập vận dụng và tổng kết
+## 18. Practice Exercises and Summary
 
-**Bài 1 — Crash cut.** Đã xử lý E01=100000, E02=70000, E03=50000, E04=40000 rồi crash. Record-level đã công bố bao nhiêu?
+**Exercise 1 — Crash cut.** Processed E01=100000, E02=70000, E03=50000, E04=40000, then crashed. How much has record-level published?
 
-**Đáp án:** 4 CAPTURED, **260000 VND**, giả sử mỗi effect record đã commit và output visible.
+**Answer:** 4 CAPTURED, **260000 VND**, assuming each effect record committed and became visible.
 
-**Bài 2 — Chunk size.** Vẫn crash sau E04, chunk size=3 source records. Chunk-level đã công bố bao nhiêu?
+**Exercise 2 — Chunk size.** Same crash after E04, chunk size=3 source records. How much has chunk-level published?
 
-**Đáp án:** Chỉ chunk đầu E01–E03: 3 CAPTURED, **220000 VND**. E04 thuộc chunk chưa hoàn tất.
+**Answer:** Only the first chunk E01–E03: 3 CAPTURED, **220000 VND**. E04 belongs to an incomplete chunk.
 
-**Bài 3 — Toàn job.** R42 cần đủ 9 source records, crash ở vị trí 4. Được xem R42 là FINAL chưa?
+**Exercise 3 — Full job.** R42 requires all 9 source records, crashing at position 4. Can R42 be treated as FINAL?
 
-**Đáp án:** Chưa. Reader vẫn thấy R41 hoặc chưa có snapshot mới của run R42.
+**Answer:** No. Readers still see R41 or no new snapshot from run R42.
 
-**Bài 4 — Một phần nguồn.** 9/10 expected source partitions đã xong, một worker mất heartbeat. Có được công bố full job không?
+**Exercise 4 — Partial source.** 9/10 expected source partitions finished; one worker lost its heartbeat. May the full job publish?
 
-**Đáp án:** Không. Phải hoàn tất/khôi phục partition còn thiếu hoặc theo chính sách báo cáo partial có đánh dấu rõ.
+**Answer:** No. You must complete/recover the missing partition or follow an explicitly labeled partial-reporting policy.
 
-**Bài 5 — Duplicate attempts.** Hai workers đều ghi output của part-002 sau retry. Reducer gộp cả hai có hợp lệ không?
+**Exercise 5 — Duplicate attempts.** Two workers both write output for part-002 after a retry. Is a reducer summing both valid?
 
-**Đáp án:** Không. Phải chọn **một committed attempt** cho một logical source partition.
+**Answer:** No. You must choose **one committed attempt** per logical source partition.
 
-**Bài 6 — Snapshot vs delta.** Dashboard có ba tổng A/day R1=100000, R2=150000, R3=200000. Có cộng ra 450000 không?
+**Exercise 6 — Snapshot vs delta.** A dashboard holds three A/day totals R1=100000, R2=150000, R3=200000. Should they be summed to 450000?
 
-**Đáp án:** Không khi đó là **tổng thay thế**; chọn revision hợp lệ mới nhất, ví dụ 200000.
+**Answer:** Not when they are **replacement totals**; select the latest valid revision, e.g., 200000.
 
-**Bài 7 — Delta retry.** ChangeId C01 mang +100000 gửi hai lần. Consumer nên áp dụng mấy lần?
+**Exercise 7 — Delta retry.** ChangeId C01 carrying +100000 is sent twice. How many times should the consumer apply it?
 
-**Đáp án:** Một lần theo idempotency ledger, không cộng thành 200000.
+**Answer:** Once via an idempotency ledger, not summing to 200000.
 
-**Bài 8 — Atomic chunk.** 1000 rows ghi bằng 10 requests autocommit. Có atomic publication cho cả chunk không?
+**Exercise 8 — Atomic chunk.** 1000 rows written across 10 auto-committing requests. Is there atomic publication for the whole chunk?
 
-**Đáp án:** Không. Reader có thể nhìn thấy phần đầu trước khi 1000 rows hoàn tất.
+**Answer:** No. Readers can see the initial rows before all 1000 complete.
 
-**Bài 9 — Directory listing.** Folder có 2 files, liệu đủ chứng minh đó là toàn bộ output của run?
+**Exercise 9 — Directory listing.** A folder contains 2 files; is that enough to prove it holds the run's full output?
 
-**Đáp án:** Không. Cần expected parts và manifest/commit marker, validation.
+**Answer:** No. You need expected parts, a manifest/commit marker, and validation.
 
-**Bài 10 — Pin version.** Reader lấy R41 cho query A nhưng lấy lại R42 cho query B. Nguy cơ gì?
+**Exercise 10 — Pinning versions.** A reader fetches R41 for query A, then re-fetches R42 for query B. What is the risk?
 
-**Đáp án:** **Version skew**. Cần pin một run cho toàn logical report read.
+**Answer:** **Version skew**. Pin one run for the entire logical report read.
 
-**Bài 11 — CDC.** P1 từ A/10:00 50000 chuyển sang B/10:01 80000. Nếu chỉ rút khỏi A rồi crash, hậu quả?
+**Exercise 11 — CDC.** P1 moves from A/10:00 50000 to B/10:01 80000. If it crashes right after retracting from A, what happens?
 
-**Đáp án:** Reader thấy trạng thái **nửa cập nhật**; cần transaction/changelog commit group/versioned snapshot.
+**Answer:** Readers see a **half-updated** state; you need a transaction, changelog commit group, or versioned snapshot.
 
-**Bài 12 — Window time.** Event xảy ra 10:00 nhưng nằm trong micro-batch chạy lúc 10:03. Nhóm nào đúng?
+**Exercise 12 — Window time.** An event occurred at 10:00 but ran in a micro-batch at 10:03. Which group is right?
 
-**Đáp án:** 10:00 nếu KPI nhóm theo event time. Micro-batch không thay đổi event time.
+**Answer:** 10:00 if the KPI groups by event time. Micro-batches do not alter event time.
 
-**Bài 13 — Session merge.** Event muộn gộp hai phiên đã publish. Có thể giữ hai phiên cũ cùng phiên mới như final không?
+**Exercise 13 — Session merge.** A late event merges two previously published sessions. Can the two old sessions and the new one all remain as final?
 
-**Đáp án:** Không nếu yêu cầu tập phiên cuối đúng. Cần retract/supersede phiên cũ.
+**Answer:** Not if the contract requires the true final session set. You must retract/supersede the old sessions.
 
-**Bài 14 — Atomic move.** `ATOMIC_MOVE` một file có tự commit atomically 20 files và DB rows không?
+**Exercise 14 — Atomic move.** Does `ATOMIC_MOVE` on one file automatically commit 20 files and DB rows atomically?
 
-**Đáp án:** Không. Một move có phạm vi/điều kiện của filesystem, không là transaction nhiều hệ.
+**Answer:** No. A move is scoped to filesystem rules, not a cross-system transaction.
 
-**Bài 15 — Backpressure.** Nguồn 12000 events/s, sink 9000 events/s. Backlog tăng bao nhiêu sau 60 giây?
+**Exercise 15 — Backpressure.** Source emits 12000 events/s, sink commits 9000 events/s. How large does the backlog grow after 60 seconds?
 
-**Đáp án:** **180000 events** nếu tải và năng lực không đổi.
+**Answer:** **180000 events** if load and capacity stay constant.
 
-**Bài 16 — Staging.** Chunk outputs đã được ghi nhưng job validation fail. Có được reader quét staging để làm báo cáo FINAL?
+**Exercise 16 — Staging.** Chunk outputs were written, yet job validation failed. May readers scan staging to build a FINAL report?
 
-**Đáp án:** Không. Ranh giới công bố chưa đạt; phải giữ version active trước đó.
+**Answer:** No. The publication boundary was not reached; retain the previous active version.
 
-**Bài 17 — Đúng theo khóa.** A đúng 200000, B đúng 125000. Nếu kết quả A=190000, B=135000, grand total vẫn 325000. Có đạt không?
+**Exercise 17 — Per-key accuracy.** A should be 200000 and B should be 125000. If results give A=190000, B=135000, the grand total is still 325000. Does it pass?
 
-**Đáp án:** Không. Có lỗi **phân nhóm**. Phải so từng GroupKey và input identities.
+**Answer:** No. There is a **grouping** bug. Compare each GroupKey and input identity.
 
-**Bài 18 — Kết hợp boundary.** Báo cáo quyết toán cuối ngày cần snapshot đầy đủ, nhưng worker muốn checkpoint mỗi 10000 records. Có mâu thuẫn không?
+**Exercise 18 — Combining boundaries.** End-of-day settlement requires a full snapshot, while workers want to checkpoint every 10000 records. Is there a conflict?
 
-**Đáp án:** Không. Có thể **checkpoint/stage theo chunk**, nhưng **công bố toàn job** sau validation.
+**Answer:** No. You can **checkpoint/stage by chunk** while **publishing by full job** after validation.
 
 ---
 
-**Ghi nhớ:** **Ranh giới công bố** là thời điểm **người đọc được phép sử dụng một kết quả**, không đồng nghĩa code đã xử lý xong, buffer đã flush hay offset đã ACK. Chọn **bản ghi** khi dữ liệu tăng dần được chấp nhận và có ID/idempotency; chọn **khối** khi chấp nhận partial theo chunk và có atomic chunk commit; chọn **toàn công việc** khi cần snapshot hoàn chỉnh theo **source cut → staging → validation → commit winner → manifest/version pointer → publication**. Dù chọn cách nào, phải xử lý replay, UPDATE/DELETE, late events, distributed ownership, backpressure và đối soát để dữ liệu **nhìn thấy được là đúng theo contract**.
+**Remember:** **Publication boundary** is the moment **readers are allowed to use a result**—not when code finishes computing, buffers flush, or offsets ACK. Choose **per-record** when incremental data is accepted and ID/idempotency exists; choose **per-chunk** when chunk-level partials are accepted and atomic chunk commits exist; choose **full-job** when complete snapshots are required via **source cut -> staging -> validation -> commit winner -> manifest/version pointer -> publication**. Whichever you choose, handle replays, UPDATE/DELETE, late events, distributed ownership, backpressure, and reconciliation so **visible data is accurate per contract**.

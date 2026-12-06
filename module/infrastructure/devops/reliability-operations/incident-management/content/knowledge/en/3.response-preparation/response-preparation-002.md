@@ -1,157 +1,157 @@
-# Xác định dịch vụ trọng yếu, hành trình người dùng và phụ thuộc
+# Identifying Critical Services, User Journeys, and Dependencies
 
-> **Chương:** Chuẩn bị ứng phó  
-> **Học phần:** DEVOPS_INCIDENT_MANAGEMENT — Quản lý sự cố dịch vụ
+> **Chapter:** Response Preparation  
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT — Service Incident Management
 
-Khi hệ thống báo 500 lỗi HTTP, 2.000 message tồn trong queue hay một node CPU 95%, câu hỏi quan trọng với người chỉ huy sự cố không phải “thành phần nào đỏ trên dashboard?” mà là **“người dùng đang không làm được việc gì, mức ảnh hưởng đến đâu, và những dịch vụ nào phải hoạt động để khôi phục việc đó?”**
+When a system reports 500 HTTP errors, 2,000 messages backed up in a queue, or a node at 95% CPU, the critical question for the Incident Commander is not "which component is red on the dashboard?" but **"what are users unable to do, how broad is the impact, and which services must work to restore that capability?"**
 
-Xác định **dịch vụ trọng yếu**, **hành trình người dùng** (user journey) và **phụ thuộc hệ thống** là bước chuẩn bị để đội DevOps/SRE có thể phát hiện sự cố, phân cấp ảnh hưởng, huy động đúng đội dưới sự điều phối của Incident Commander (IC), ưu tiên giảm thiểu và xác nhận khôi phục dựa trên kết quả thực tế. Bản đồ này còn giúp truyền thông nhất quán, viết postmortem không đổ lỗi, cải tiến runbook và thiết kế diễn tập có giá trị.
+Identifying **critical services**, **user journeys**, and **system dependencies** is the preparation step that enables a DevOps/SRE team to detect incidents, triage impact, mobilize the right teams under Incident Commander (IC) coordination, prioritize mitigation, and verify recovery based on real outcomes. This map also supports consistent communication, blameless postmortems, runbook improvements, and meaningful drills.
 
-**Kết quả học tập:** Sau bài học, người học có thể:
+**Learning outcomes:** After this lesson, learners will be able to:
 
-1. Phân biệt độ trọng yếu *của dịch vụ* với mức nghiêm trọng *của một sự cố đang diễn ra*.
-2. Lựa chọn các hành trình người dùng có ảnh hưởng lớn, mô tả điểm bắt đầu, kết quả thành công và các bước bắt buộc.
-3. Liên kết hành trình với dịch vụ/thành phần và dựng bản đồ phụ thuộc ở cả tầng nghiệp vụ lẫn kỹ thuật.
-4. Phân tích đường đi trọng yếu, điểm lỗi đơn (single point of failure), phụ thuộc dùng chung, lỗi dây chuyền và phương án giảm thiểu.
-5. Chọn tín hiệu quan sát để phát hiện, đánh giá mức ảnh hưởng và xác nhận đã khôi phục từ góc nhìn người dùng.
-6. Duy trì bản đồ như một công cụ vận hành sống, được kiểm thử trong diễn tập và sau sự cố.
+1. Distinguish service criticality *as a property of the service* from severity *of an ongoing incident*.
+2. Select high-impact user journeys and describe their starting point, success criteria, and mandatory steps.
+3. Link journeys to services/components and build dependency maps at both business and technical layers.
+4. Analyze critical paths, single points of failure, shared dependencies, cascading failures, and mitigation options.
+5. Choose observability signals to detect issues, assess impact, and verify recovery from the user's perspective.
+6. Maintain the map as a living operational tool, tested in drills and updated after incidents.
 
-## 1. Ba góc nhìn bổ sung cho nhau
+## 1. Three Complementary Perspectives
 
-| Góc nhìn | Đơn vị quan sát | Câu hỏi cần trả lời | Ví dụ |
+| Perspective | Unit of observation | Question to answer | Example |
 | --- | --- | --- | --- |
-| **Dịch vụ trọng yếu** | Dịch vụ/năng lực nghiệp vụ | Nếu bị gián đoạn, hậu quả và mức ưu tiên chuẩn bị là gì? | Thanh toán, xác thực, xử lý đơn hàng |
-| **Hành trình người dùng** | Chuỗi thao tác để đạt một kết quả | Người dùng có làm xong việc quan trọng không? | Chọn hàng → xác nhận → thanh toán → nhận mã đơn |
-| **Phụ thuộc** | Quan hệ gọi, dữ liệu, hạ tầng, bên thứ ba | Hỏng ở đâu có thể khiến hành trình thất bại hoặc suy giảm? | Checkout phụ thuộc Payment Adapter, Inventory, cơ sở dữ liệu |
+| **Critical service** | Service / business capability | If disrupted, what are the consequences and preparation priority? | Payments, authentication, order processing |
+| **User journey** | Sequence of actions to achieve an outcome | Can users complete important tasks? | Select items → confirm → pay → receive order ID |
+| **Dependency** | Call, data, infrastructure, or third-party relationships | Where could a failure cause the journey to fail or degrade? | Checkout depends on Payment Adapter, Inventory, database |
 
-Ba góc nhìn phải được nối với nhau. **Dịch vụ** cho biết ai có trách nhiệm vận hành; **hành trình** cho biết điều gì có ý nghĩa với người dùng; **phụ thuộc** cho biết phạm vi điều tra, lan truyền lỗi và thứ tự khôi phục.
+The three perspectives must be connected. **Services** tell you who holds operational accountability; **journeys** tell you what matters to users; **dependencies** tell you investigation scope, failure propagation, and recovery order.
 
-Một dashboard “mọi pod đều Running” vẫn có thể đi cùng thất bại nghiệp vụ: thanh toán đã được ngân hàng ghi nhận nhưng hệ thống không tạo đơn, hoặc đơn được tạo nhưng người dùng không thấy thông báo xác nhận. Ngược lại, một worker gửi email bị lỗi có thể không ngăn khách hàng hoàn tất mua hàng ngay lúc đó, nhưng gây hậu quả đáng kể nếu email chứa mã xác thực bắt buộc. **Tính trọng yếu phụ thuộc vai trò của thành phần trong từng hành trình và bối cảnh sử dụng.**
+A dashboard showing "every pod is Running" can still coexist with a business failure: payment was captured by the bank, yet the system failed to create an order, or an order was created without the user seeing a confirmation notice. Conversely, a failing email worker might not block a customer from completing a purchase right away, but causes severe consequences if the email contains a mandatory verification code. **Criticality depends on a component's role in each journey and usage context.**
 
-### Thuật ngữ cần phân biệt
+### Terms to Distinguish
 
-- **Business capability (năng lực nghiệp vụ):** Tổ chức cần có khả năng gì, chẳng hạn “thu tiền”, “xác thực khách hàng”.
-- **Service (dịch vụ):** Hệ thống/đội vận hành cung cấp một chức năng xác định, có tín hiệu sức khỏe và đầu mối trách nhiệm.
-- **User journey (hành trình người dùng):** Chuỗi bước một nhóm người dùng thực hiện để đạt kết quả có giá trị; có thể vượt qua nhiều dịch vụ.
-- **Critical path (đường đi trọng yếu):** Các bước và phụ thuộc **bắt buộc** để hành trình đạt tiêu chí thành công trong ngữ cảnh xét đến. Không đồng nghĩa “đường chạy chậm nhất” theo nghĩa thuật toán.
-- **Dependency (phụ thuộc):** Quan hệ mà kết quả hoặc chất lượng của một thành phần chịu ảnh hưởng từ thành phần khác; có thể đồng bộ, bất đồng bộ, dữ liệu, điều khiển hoặc tổ chức.
-- **Blast radius (phạm vi ảnh hưởng):** Tập người dùng, hành trình, dịch vụ hoặc vùng triển khai có thể bị tác động bởi một lỗi hoặc thay đổi.
-- **SLI/SLO:** Chỉ số chất lượng đo được và mục tiêu chất lượng của dịch vụ/hành trình; dùng để phát hiện suy giảm và đánh giá khôi phục.
+- **Business capability:** What capability the organization needs, such as "collect payment" or "authenticate customers".
+- **Service:** A system/operations team delivering a defined function, with health signals and an accountable owner.
+- **User journey:** A sequence of steps a user group performs to achieve a valuable outcome; it may span multiple services.
+- **Critical path:** The **mandatory** steps and dependencies required for a journey to meet its success criteria in the given context. Not synonymous with the "slowest path" in an algorithmic sense.
+- **Dependency:** A relationship where one component's outcome or quality is affected by another component; it can be synchronous, asynchronous, data-based, control-plane, or organizational.
+- **Blast radius:** The set of users, journeys, services, or deployment regions that may be affected by a failure or change.
+- **SLI/SLO:** Measurable quality indicators and quality targets of a service/journey; used to detect degradation and evaluate recovery.
 
-## 2. Xác định dịch vụ trọng yếu từ tác động thật
+## 2. Identifying Critical Services from Real Impact
 
-### 2.1. Bắt đầu từ kết quả kinh doanh và người dùng
+### 2.1. Start from Business and User Outcomes
 
-Không nên bắt đầu bằng danh sách máy chủ rồi gắn nhãn “critical” theo cảm giác. Hãy làm việc với đại diện sản phẩm/nghiệp vụ, hỗ trợ khách hàng, kỹ thuật, bảo mật và vận hành để trả lời:
+Do not start with a server list and label things "critical" by gut feel. Work with product/business representatives, customer support, engineering, security, and operations to answer:
 
-- Những việc gì **người dùng phải hoàn thành** để sản phẩm tạo ra giá trị? Đăng nhập, gửi đơn, thanh toán, truy cập dữ liệu, nhận kết quả xét duyệt…?
-- Những hành trình nào có số người dùng lớn, giá trị giao dịch cao hoặc liên quan an toàn, quyền truy cập hay nghĩa vụ pháp lý?
-- Gián đoạn kéo dài **5 phút, 30 phút, 4 giờ, 1 ngày** gây hậu quả gì? Khác nhau thế nào theo giờ cao điểm, ngày lễ và thị trường?
-- Nếu hành trình lỗi, có **đường thay thế an toàn** không? Người dùng có thể thử lại? Có rủi ro ghi nhận hai lần, mất dữ liệu, sai trạng thái không?
-- Dịch vụ nào là điều kiện cần của **nhiều hành trình** hoặc là phụ thuộc dùng chung cho phần lớn nền tảng?
+- What tasks **must users complete** for the product to deliver value? Login, order submission, payment, data access, approval results...?
+- Which journeys have large user counts, high transaction values, or involve safety, access control, or legal obligations?
+- What are the consequences of a disruption lasting **5 minutes, 30 minutes, 4 hours, or 1 day**? How does this vary by peak hours, holidays, and markets?
+- If a journey fails, is there a **safe alternative path**? Can users retry? Is there risk of double charging, data loss, or inconsistent state?
+- Which services are prerequisites for **multiple journeys** or act as shared dependencies across most of the platform?
 
-Nên thu thập cả dữ liệu định lượng (lưu lượng, giao dịch, doanh thu ảnh hưởng, số người dùng, sự cố quá khứ) lẫn định tính (nghĩa vụ hợp đồng, an toàn, danh tiếng, hậu quả mất dữ liệu). Không quy mọi tác động thành doanh thu: dịch vụ khôi phục mật khẩu, gửi cảnh báo bảo mật hoặc tiếp nhận dữ liệu pháp lý có thể quan trọng dù lưu lượng thấp.
+Collect both quantitative data (traffic, transactions, affected revenue, user counts, past incidents) and qualitative data (contractual obligations, safety, reputation, data-loss consequences). Do not reduce all impact to revenue: password recovery, security alerting, or legal data ingestion services can be critical despite low traffic.
 
-### 2.2. Xây dựng tiêu chí đánh giá
+### 2.2. Building Evaluation Criteria
 
-Một khung xem xét đơn giản:
+A simple review framework:
 
-| Tiêu chí | Gợi ý đánh giá | Dấu hiệu rủi ro cao |
+| Criterion | Evaluation prompt | High-risk indicator |
 | --- | --- | --- |
-| Tác động trực tiếp đến người dùng | Bao nhiêu người không thể hoàn thành việc quan trọng? | Hành trình lõi bị chặn hoặc giao dịch thất bại diện rộng |
-| Tác động nghiệp vụ | Doanh thu, đơn hàng, năng suất, niềm tin khách hàng | Mất giao dịch hoặc ngừng hoạt động then chốt |
-| Dữ liệu và tuân thủ | Mất toàn vẹn dữ liệu, quyền riêng tư, nghĩa vụ pháp lý | Ghi nhận sai, mất dữ liệu, rủi ro bảo mật nghiêm trọng |
-| Thời gian chịu gián đoạn | Bao lâu tác động trở nên khó chấp nhận? | Phải khôi phục rất nhanh, không có cách làm thủ công |
-| Phụ thuộc dây chuyền | Có bao nhiêu dịch vụ/hành trình dựa vào nó? | Nút dùng chung gây ảnh hưởng nhiều vùng hoặc đội |
-| Khả năng thay thế/giảm thiểu | Có fallback, giới hạn chức năng, retry an toàn? | Không có thay thế, khôi phục phức tạp |
-| Thời điểm và nhóm người dùng | Giờ cao điểm, sự kiện bán hàng, khách hàng đặc biệt | Mức ảnh hưởng tăng mạnh theo thời gian |
+| Direct user impact | How many people cannot complete an important task? | Core journey blocked or widespread transaction failures |
+| Business impact | Revenue, orders, productivity, customer trust | Lost transactions or disruption to key operations |
+| Data and compliance | Loss of data integrity, privacy, legal obligations | Corrupted records, data loss, serious security risk |
+| Disruption tolerance | How quickly does the impact become unacceptable? | Requires very fast recovery, no manual workaround |
+| Cascading dependencies | How many services/journeys rely on it? | Shared node impacting multiple regions or teams |
+| Substitutability / mitigation | Are there fallbacks, feature degradation, safe retries? | No substitute, complex recovery |
+| Timing and user segment | Peak hours, sales events, special customers | Impact escalates sharply over time |
 
-Nhóm nên xác định thang phân loại dùng chung, **có ví dụ biên và người phê duyệt**. Ví dụ minh họa:
+Teams should define a shared classification scale, **with boundary examples and approvers**. Illustrative example:
 
-| Nhóm mức trọng yếu | Ý nghĩa theo tác động dự kiến | Hướng chuẩn bị |
+| Criticality tier | Meaning by expected impact | Preparation guidance |
 | --- | --- | --- |
-| **C1 — Rất trọng yếu** | Mất chức năng cốt lõi, gây rủi ro dữ liệu/an toàn lớn hoặc lan truyền rộng; thời gian gián đoạn chấp nhận rất ngắn | Giám sát từ góc nhìn người dùng; trực và leo thang phù hợp; runbook, fallback, diễn tập định kỳ |
-| **C2 — Trọng yếu** | Ảnh hưởng đáng kể tới người dùng hoặc vận hành nhưng có phương án tạm thời/khung chịu gián đoạn dài hơn | SLI/alert, người xử lý, phương án giảm ảnh hưởng, kiểm thử phụ thuộc |
-| **C3 — Hỗ trợ** | Tác động giới hạn, có thể trì hoãn hoặc xử lý thủ công trong thời hạn xác định | Đầu mối xử lý, giám sát phù hợp, kênh hỗ trợ và hướng dẫn xử lý |
+| **C1 — Mission Critical** | Loss of core functionality, major data/safety risk, or wide propagation; very short tolerable downtime | User-perspective monitoring; appropriate on-call and escalation; runbooks, fallbacks, regular drills |
+| **C2 — Critical** | Significant impact on users or operations, but workarounds/longer disruption windows exist | SLIs/alerts, responders, impact-mitigation plans, dependency testing |
+| **C3 — Supporting** | Limited impact, can be deferred or handled manually within a defined timeframe | Point of contact, appropriate monitoring, support channel, and handling guide |
 
-Đây là **nhóm phân loại ví dụ** cho việc chuẩn bị, không phải định nghĩa tiêu chuẩn chung. Một tổ chức có thể dùng Tier 0/1/2 hoặc nhãn khác; phải giải thích rõ chính sách. **Không gán mức incident tự động từ C1/C2/C3.** Một dịch vụ C1 lỗi ở một tài khoản thử nghiệm có thể ít nghiêm trọng hơn sự cố C2 làm gián đoạn hàng triệu người dùng.
+These are **example tiers** for preparation, not universal standard definitions. An organization may use Tier 0/1/2 or other labels; the policy must be explained clearly. **Do not auto-assign incident severity from C1/C2/C3.** A C1 service failing on a test account may be less severe than a C2 incident disrupting millions of users.
 
-### 2.3. Cách ra quyết định khi tiêu chí mâu thuẫn
+### 2.3. Making Decisions When Criteria Conflict
 
-Ví dụ, Notification Worker có lưu lượng thấp nhưng gửi mã OTP bắt buộc cho đăng nhập. Nếu không gửi được OTP, hành trình đăng nhập cho người dùng mới có thể bị chặn hoàn toàn: nó có thể là **phụ thuộc trọng yếu của hành trình đăng nhập**, dù không phải dịch vụ giao dịch cốt lõi.
+For example, a Notification Worker has low traffic but sends mandatory OTP codes for login. If OTP delivery fails, the login journey for new users may be completely blocked: it can be a **critical dependency of the login journey**, even though it is not a core transaction service.
 
-Ngược lại, hệ thống gợi ý sản phẩm có lưu lượng rất cao nhưng nếu lỗi có thể ẩn module gợi ý, người dùng vẫn mua hàng bình thường. Thành phần này có thể quan trọng ở khía cạnh doanh thu dài hạn nhưng **không nằm trên đường bắt buộc để hoàn tất đơn** nếu fallback thực sự hoạt động.
+Conversely, a product recommendation system has very high traffic, but if it fails, the recommendation module can be hidden and users can still purchase normally. This component may matter for long-term revenue, yet it is **not on the mandatory path to complete an order** if the fallback actually works.
 
-Khi còn tranh luận, tổ chức một buổi xem xét với bằng chứng, ghi **lý do và giả định** thay vì tính điểm thập phân tạo cảm giác chính xác giả. Nếu dùng thang điểm, nêu rõ trọng số, nguồn dữ liệu và trường hợp phải ưu tiên ngoại lệ (an toàn, dữ liệu, pháp lý).
+When disagreements persist, hold an evidence-based review session and record **reasons and assumptions** rather than computing decimal scores that create false precision. If a scoring scale is used, specify weights, data sources, and override rules for exceptions (safety, data, legal).
 
-### 2.4. RTO/RPO, SLO và mức trọng yếu khác nhau ra sao?
+### 2.4. How RTO/RPO, SLO, and Criticality Differ
 
-- **SLO (Service Level Objective):** Mục tiêu chất lượng đo bằng SLI trong cửa sổ thời gian, ví dụ “ít nhất 99,9% yêu cầu checkout hợp lệ thành công trong 30 ngày”. Nó hỗ trợ theo dõi chất lượng và rủi ro vi phạm mục tiêu.
-- **RTO (Recovery Time Objective):** Mục tiêu thời gian khôi phục sau gián đoạn theo kịch bản đã định nghĩa, thường dùng trong kế hoạch liên tục kinh doanh/khôi phục thảm họa.
-- **RPO (Recovery Point Objective):** Mức mất dữ liệu theo thời gian có thể chấp nhận trong kịch bản khôi phục dữ liệu, ví dụ tối đa 5 phút dữ liệu.
-- **Criticality:** Độ quan trọng và mức ưu tiên đầu tư để chuẩn bị; được suy ra từ tác động, không phải một ngưỡng giám sát cụ thể.
-- **Incident severity:** Mức nghiêm trọng được phân cấp **theo sự cố đang xảy ra**, dựa trên ảnh hưởng hiện tại, tốc độ lan rộng và quy định tổ chức.
+- **SLO (Service Level Objective):** A quality target measured by an SLI over a time window, e.g., "at least 99.9% of valid checkout requests succeed over 30 days". It supports tracking quality and risk of breaching targets.
+- **RTO (Recovery Time Objective):** The target recovery time after disruption under a defined scenario, commonly used in business continuity / disaster recovery planning.
+- **RPO (Recovery Point Objective):** The acceptable level of data loss measured in time during a data recovery scenario, e.g., up to 5 minutes of data.
+- **Criticality:** Importance level and investment priority for preparation; derived from impact, not a specific monitoring threshold.
+- **Incident severity:** Urgency/impact tier classified **for an ongoing incident**, based on current impact, spread rate, and organizational rules.
 
-Ví dụ, một dịch vụ C1 có SLO 99,95% nhưng RTO theo kịch bản mất vùng là 1 giờ và RPO là 5 phút; ba con số trả lời các câu hỏi khác nhau. Không suy ra RTO chỉ từ SLO hoặc dùng RPO như “độ trễ chấp nhận được” của người dùng.
+For example, a C1 service has a 99.95% SLO, but an RTO of 1 hour and RPO of 5 minutes for a region-loss scenario; these three numbers answer different questions. Do not derive RTO solely from SLO or treat RPO as "acceptable user latency".
 
-## 3. Lập bản đồ hành trình người dùng
+## 3. Mapping User Journeys
 
-### 3.1. Chọn hành trình dựa trên mục tiêu thành công
+### 3.1. Selecting Journeys Based on Success Goals
 
-Hành trình nên có **chủ thể**, **điểm khởi đầu**, **điểm hoàn tất**, **điều kiện thành công** và **hậu quả khi không thành công**. Tránh mô tả “người dùng gọi API X” nếu người dùng thực tế quan tâm “đơn hàng được xác nhận và không bị thu tiền hai lần”.
+A journey should specify **actor**, **starting point**, **completion point**, **success criteria**, and **consequences of failure**. Avoid describing it as "user calls API X" when the user actually cares about "the order is confirmed and I am not double-charged".
 
-Một số mẫu hành trình:
+Some journey patterns:
 
-| Người dùng/đối tượng | Điểm bắt đầu | Thành công nhìn từ bên ngoài | Hỏng có ý nghĩa |
+| User / actor | Starting point | Externally visible success | Meaningful failure |
 | --- | --- | --- | --- |
-| Khách mua hàng | Chọn “Đặt hàng” | Đơn có mã và trạng thái xác nhận chính xác, không tính tiền trùng | Không đặt được, tiền đã trừ nhưng đơn chưa có, tạo đơn trùng |
-| Người dùng đăng nhập | Nhập thông tin hoặc xác thực SSO | Nhận phiên hợp lệ, vào được chức năng được phép | Không vào được, cấp quyền sai hoặc mắc vòng lặp xác thực |
-| Đối tác gửi dữ liệu | Gửi payload và nhận xác nhận | Dữ liệu được tiếp nhận, xử lý và tra cứu theo cam kết | ACK thành công nhưng dữ liệu thất lạc, xử lý sai thứ tự |
-| Nhân viên hỗ trợ | Tra cứu đơn hàng | Thấy trạng thái đúng, đủ thông tin xử lý | Dữ liệu quá cũ dẫn đến hướng dẫn sai |
+| Buyer | Click "Place Order" | Order has a valid ID and accurate confirmation status, no duplicate charge | Unable to order, money deducted without order, duplicate orders created |
+| Logging-in user | Enter credentials or SSO auth | Receives valid session, can access permitted features | Cannot log in, wrong permissions granted, or stuck in auth loop |
+| Data-sending partner | Send payload and receive ACK | Data ingested, processed, and queryable per commitment | Success ACK returned but data lost or processed out of order |
+| Support agent | Look up an order | Sees accurate status and enough info to assist | Stale data leads to wrong guidance |
 
-Phải phân biệt **thành công tạm thời** (HTTP 202 Accepted, message đã đưa vào queue) với **thành công cuối cùng** (đơn được ghi nhận, tiền được đối soát, tác vụ bất đồng bộ hoàn tất). Chọn tiêu chí phù hợp cam kết với người dùng: với quy trình xử lý nền, có thể cần hai SLI cho **tiếp nhận** và **hoàn tất trong thời hạn**.
+Distinguish **provisional success** (HTTP 202 Accepted, message enqueued) from **final success** (order persisted, payment reconciled, async job completed). Choose criteria matching user commitments: background workflows may require two SLIs for **acceptance** and **on-time completion**.
 
-### 3.2. Phân rã một hành trình thành bước quan sát được
+### 3.2. Decomposing a Journey into Observable Steps
 
-Ví dụ hành trình “Khách mua hàng hoàn tất thanh toán”:
+Example journey "Buyer completes payment":
 
-1. Khách mở giỏ hàng và nhấn **Đặt hàng**.
-2. Hệ thống xác định phiên/quyền; khách có thể đi theo luồng guest nếu chính sách cho phép.
-3. Checkout kiểm tra giá, hạn mức và tình trạng tồn kho.
-4. Payment Adapter yêu cầu nhà cung cấp thanh toán chấp thuận giao dịch.
-5. Dịch vụ đơn hàng ghi nhận trạng thái nhất quán, trả **mã đơn** cho khách.
-6. Sự kiện đơn hàng được phát, dịch vụ thông báo gửi email/SMS; đây có thể là bước **không chặn** phản hồi mua hàng nhưng có thời hạn hoàn tất riêng.
+1. Buyer opens cart and clicks **Place Order**.
+2. System validates session/permissions; buyer may follow a guest flow if policy allows.
+3. Checkout checks pricing, limits, and inventory availability.
+4. Payment Adapter requests transaction authorization from the payment provider.
+5. Order service persists consistent state and returns an **order ID** to the buyer.
+6. Order event is emitted, and notification service sends email/SMS; this may be a **non-blocking** step for purchase confirmation, though it has its own completion deadline.
 
-**Điểm kiểm soát chất lượng:** Bước 4 thành công nhưng bước 5 thất bại có thể tạo tình huống đã trừ tiền nhưng không thấy đơn. Vì vậy cần định nghĩa cơ chế idempotency, reconciliation và kịch bản bù trừ (compensation) ở mức thiết kế; trong ứng phó sự cố, không tự động retry thu tiền khi chưa kiểm tra trạng thái thật.
+**Quality checkpoint:** Step 4 succeeding while Step 5 fails can leave money deducted with no order visible. Therefore, design must define idempotency, reconciliation, and compensation scenarios; during incident response, never blindly retry charging before checking actual state.
 
-### 3.3. Phân biệt bước bắt buộc và bước có thể suy giảm
+### 3.3. Distinguishing Mandatory Steps from Degradable Steps
 
-| Bước | Bắt buộc để xác nhận mua hàng? | Khi lỗi có thể làm gì? | Kiểm tra khôi phục |
+| Step | Mandatory to confirm purchase? | What can be done on failure? | Recovery verification |
 | --- | --- | --- | --- |
-| Xác thực theo chính sách | Có cho khách đăng nhập; có thể khác cho guest | Chuyển luồng guest nếu sản phẩm và chính sách cho phép | Tạo phiên hợp lệ, không cấp quyền sai |
-| Kiểm tra tồn kho | Có với hàng hữu hạn | Chặn tạo đơn nếu không xác định được tồn kho; không đoán số lượng | Không bán vượt mức và trạng thái nhất quán |
-| Thu tiền/ủy quyền giao dịch | Có với phương thức trả trước | Chuyển phương thức hợp lệ được cho phép hoặc dừng giao dịch | Giao dịch được ghi nhận đúng một lần |
-| Lưu đơn hàng | Có | Không trả “thành công” khi chưa có cam kết trạng thái | Truy vấn được mã đơn và trạng thái đúng |
-| Gửi email xác nhận | Có thể không chặn việc tạo đơn | Đưa vào hàng đợi retry có kiểm soát, hiển thị xác nhận trên màn hình | Thông báo hoàn tất trong hạn đã cam kết |
-| Gợi ý sản phẩm | Không | Ẩn gợi ý, dùng dữ liệu dự phòng nếu an toàn | Trang chính vẫn cho phép mua hàng |
+| Auth per policy | Yes for logged-in users; may differ for guests | Switch to guest flow if product and policy allow | Valid session created, no wrong permissions granted |
+| Inventory check | Yes for finite goods | Block order creation if inventory cannot be verified; do not guess stock | No overselling and consistent state |
+| Payment capture / authorization | Yes for prepaid methods | Switch to an allowed valid method or halt transaction | Transaction recorded exactly once |
+| Persist order | Yes | Do not return "success" without state commitment | Order ID queryable with correct status |
+| Send confirmation email | May not block order creation | Enqueue for controlled retry, display confirmation on screen | Notifications complete within committed deadline |
+| Product recommendations | No | Hide recommendations, use safe fallback data | Main page still allows purchasing |
 
-Tính “bắt buộc” là **theo hành trình và chính sách**, không phải thuộc tính cố định của một dịch vụ. Cần ghi những nhánh điều kiện như trả trước/trả sau, guest/đăng nhập, từng khu vực hoặc từng phương thức thanh toán.
+Being "mandatory" is **per journey and policy**, not a fixed property of a service. Record conditional branches such as prepaid/postpaid, guest/logged-in, by region, or by payment method.
 
-### 3.4. Mẫu mô tả hành trình
+### 3.4. Journey Description Template
 
 ~~~yaml
-# Vi du du lieu minh hoa, khong phai schema cua mot cong cu cu the
+# Illustrative example data, not a schema for any specific tool
 journey_id: purchase-paid-order
-name: Khach mua hang tao don tra truoc
+name: Buyer creates a prepaid order
 persona: buyer
-entry_point: nut Dat hang tren web va ung dung
+entry_point: Place Order button on web and mobile app
 success_criteria:
-  - nhan duoc ma don hop le
-  - trang thai thanh toan va don hang nhat quan
-  - khong bi thu tien hai lan
+  - receives a valid order ID
+  - payment and order states are consistent
+  - not charged twice
 outcome_sli:
   name: valid_paid_orders_completed
-  description: ty le giao dich hop le hoan tat dung va khong trung lap
+  description: ratio of valid transactions completed accurately without duplication
 owner_group: commerce-product
 criticality: C1
 mandatory_steps:
@@ -176,28 +176,28 @@ known_risks:
 last_validated_on: "2026-11-20"
 ~~~
 
-Khi dùng bản mẫu, cần liên kết nó tới các dịch vụ, SLI, runbook và kênh liên hệ thực có; không đặt token truy cập hay dữ liệu cá nhân vào tài liệu.
+When using the template, link it to real services, SLIs, runbooks, and contact channels; do not put access tokens or personal data into documentation.
 
-## 4. Kết nối hành trình với đồ thị phụ thuộc
+## 4. Connecting Journeys to Dependency Graphs
 
-### 4.1. Đọc đúng chiều phụ thuộc
+### 4.1. Reading Dependency Direction Correctly
 
-Nếu **A gọi hoặc cần B** để hoàn thành chức năng, nói “**A phụ thuộc B**”. Khi B lỗi, A có nguy cơ lỗi hoặc suy giảm. Với đồ thị có hướng A → B, mũi tên biểu thị bên sử dụng → bên cung cấp.
+If **A calls or needs B** to complete its function, say "**A depends on B**". When B fails, A is at risk of failing or degrading. In a directed graph A → B, the arrow points from consumer → provider.
 
-- **Downstream của A:** Những thành phần A sử dụng, ví dụ Checkout → Payment Adapter.
-- **Upstream của B:** Những thành phần dùng B, ví dụ Checkout là upstream của Payment Adapter.
-- **Tầng trải nghiệm:** Web/mobile, API gateway, edge, CDN, các luồng người dùng.
-- **Tầng ứng dụng và dữ liệu:** API, job, queue, cache, database, dịch vụ đồng bộ trạng thái.
-- **Tầng nền tảng:** DNS, mạng, container orchestration, secrets, identity/permission, kiểm soát cấu hình.
-- **Phụ thuộc ngoài tổ chức:** PSP, nhà cung cấp SMS, dịch vụ xác thực, hệ thống đối tác.
+- **Downstream of A:** Components that A uses, e.g., Checkout → Payment Adapter.
+- **Upstream of B:** Components that use B, e.g., Checkout is upstream of Payment Adapter.
+- **Experience layer:** Web/mobile, API gateway, edge, CDN, user flows.
+- **Application and data layer:** APIs, jobs, queues, caches, databases, state-sync services.
+- **Platform layer:** DNS, networking, container orchestration, secrets, identity/permissions, configuration control.
+- **External dependencies:** PSPs, SMS providers, auth services, partner systems.
 
-Một thành phần “hỗ trợ” ở tầng kỹ thuật có thể tạo **blast radius lớn** nếu là phụ thuộc chung của nhiều hành trình. DNS, certificate, identity provider hoặc điều khiển traffic có thể cần mức chuẩn bị cao dù người dùng không gọi trực tiếp.
+A "supporting" component at the technical layer can create a **large blast radius** if it is a shared dependency for multiple journeys. DNS, certificates, identity providers, or traffic control may require high preparation even when users do not call them directly.
 
-### 4.2. Sơ đồ ví dụ cho hành trình mua hàng
+### 4.2. Example Diagram for the Purchase Journey
 
 ~~~mermaid
 flowchart LR
-    BUYER["Khách mua hàng"] --> WEB["Web / Mobile"]
+    BUYER["Buyer"] --> WEB["Web / Mobile"]
     WEB --> EDGE["Edge / API Gateway"]
     EDGE --> CHECKOUT["Checkout API"]
     CHECKOUT --> ID["Identity"]
@@ -208,318 +208,318 @@ flowchart LR
     CHECKOUT --> EVENT["Order Event Bus"]
     EVENT --> EMAIL["Notification Worker"]
     EMAIL --> MAIL["Email Provider"]
-    CHECKOUT -. "tùy chọn" .-> REC["Recommendation"]
+    CHECKOUT -. "optional" .-> REC["Recommendation"]
 ~~~
 
-Sơ đồ trên thể hiện **phụ thuộc logic**; không khẳng định mọi lời gọi xảy ra tuần tự, cũng không khẳng định thứ tự phát sự kiện so với commit dữ liệu. Thực tế, cần chỉ rõ ràng buộc transaction/outbox, hành vi retry và cơ chế đảm bảo không xử lý trùng. Với người dùng guest, nhánh Identity có thể không bắt buộc; với trả sau, Payment Provider có thể không nằm trên đường xác nhận đơn. Vì vậy phải duy trì sơ đồ **theo các nhánh hành trình có ý nghĩa**, không dựa duy nhất vào ảnh chụp một trace.
+The diagram shows **logical dependencies**; it does not assert that all calls happen sequentially, nor does it specify event emission order relative to data commits. In practice, transaction/outbox constraints, retry behavior, and deduplication mechanisms must be specified. For guest users, the Identity branch may be optional; for postpaid orders, the Payment Provider may not lie on the order-confirmation path. Therefore, maintain diagrams **for meaningful journey variants**, rather than relying solely on a single trace snapshot.
 
-### 4.3. Ghi loại phụ thuộc và cách nó thất bại
+### 4.3. Recording Dependency Types and Failure Modes
 
-| Loại | Ví dụ | Tác động hỏng đặc trưng | Tín hiệu cần quan sát |
+| Type | Example | Characteristic failure impact | Signals to observe |
 | --- | --- | --- | --- |
-| **Đồng bộ (sync)** | Checkout gọi Inventory qua HTTP | Timeout/5xx có thể chặn ngay request và tăng latency | Tỷ lệ lỗi, latency, timeout, retry, saturation |
-| **Bất đồng bộ (async)** | Order Event → Notification Worker | Luồng chính có thể thành công nhưng queue tăng, thông báo trễ/mất | Queue age, backlog, consumer lag, DLQ, tỷ lệ hoàn tất |
-| **Dữ liệu** | Order Service dùng Order DB | Lỗi commit, đọc dữ liệu cũ hoặc không thể truy vấn | Tỷ lệ giao dịch DB lỗi, replication lag, tính toàn vẹn dữ liệu |
-| **Điều khiển** | DNS, config service, secret manager | Instance đang chạy có thể ổn nhưng instance mới không khởi tạo được; lỗi bùng khi deploy | DNS error, config fetch error, restart/readiness |
-| **Dùng chung** | Gateway, cache, cluster, mạng | Một thay đổi có thể tác động nhiều dịch vụ cùng lúc | Lỗi tương quan theo vùng/cluster và lưu lượng |
-| **Bên thứ ba** | Payment Provider | Thất bại ngoài quyền kiểm soát trực tiếp của đội nội bộ | Tỷ lệ chấp thuận theo provider, mã lỗi, latency, trạng thái đối tác |
-| **Tổ chức/vận hành** | Quyền deploy, người duyệt, lịch trực, vendor support | Không thể rollback hoặc kéo người xử lý dù kỹ thuật có phương án | Quyền truy cập được thử, kênh liên hệ còn hiệu lực |
+| **Synchronous (sync)** | Checkout calls Inventory over HTTP | Timeouts/5xx can immediately block requests and raise latency | Error rate, latency, timeouts, retries, saturation |
+| **Asynchronous (async)** | Order Event → Notification Worker | Main flow may succeed while queues grow and notifications are delayed/lost | Queue age, backlog, consumer lag, DLQ, completion rate |
+| **Data** | Order Service uses Order DB | Commit errors, stale reads, or inability to query | DB transaction error rate, replication lag, data integrity |
+| **Control plane** | DNS, config service, secret manager | Running instances may stay healthy while new instances fail to start; failures spike on deploy | DNS errors, config fetch errors, restarts/readiness |
+| **Shared** | Gateway, cache, cluster, network | One change can affect multiple services simultaneously | Correlated errors across region/cluster and traffic |
+| **Third-party** | Payment Provider | Failures outside internal team's direct control | Approval rate per provider, error codes, latency, partner status |
+| **Organizational / operational** | Deploy permissions, approvers, on-call schedules, vendor support | Cannot roll back or mobilize responders despite technical options | Tested access permissions, active contact channels |
 
-Các mối liên hệ cần được ghi **mức quan trọng, môi trường/vùng, chiều phụ thuộc, cơ chế timeout/retry/fallback, đội sở hữu và bằng chứng kiểm chứng**. Đặc biệt phân biệt **phụ thuộc khi phục vụ traffic** với **phụ thuộc khi triển khai/khởi động/khôi phục**: việc mất control plane có thể chỉ biểu hiện khi autoscale hoặc restart.
+Relationships should record **criticality, environment/region, dependency direction, timeout/retry/fallback mechanisms, owning team, and verification evidence**. Specifically distinguish **traffic-serving dependencies** from **deployment/startup/recovery dependencies**: a control plane outage may only surface during autoscale or restart.
 
-### 4.4. Bản đồ hành trình và đồ thị kỹ thuật không phải một
+### 4.4. Journey Maps and Technical Graphs Are Not the Same
 
-Một đồ thị gọi dịch vụ có thể cho thấy Checkout gọi Recommendation, nhưng không nói Recommendation có cần thiết để **tạo đơn** hay không. Ngược lại, hành trình có thể chứa bước xác nhận của khách hàng phụ thuộc vào email hoặc thao tác thủ công mà distributed trace không thể quan sát hết.
+A service call graph may show Checkout calling Recommendation, without indicating whether Recommendation is required to **create an order**. Conversely, a journey may include a customer confirmation step depending on email or manual action that distributed traces cannot fully observe.
 
-Để tránh hiểu sai, nên có bảng liên kết **Journey → Step → Service → Dependency → Failure impact**. Đồ thị cho đường lan truyền kỹ thuật; bảng cung cấp ngữ nghĩa nghiệp vụ và hậu quả người dùng.
+To prevent misinterpretation, maintain a linking table: **Journey → Step → Service → Dependency → Failure impact**. The graph shows technical propagation paths; the table supplies business semantics and user consequences.
 
-## 5. Thu thập và kiểm chứng phụ thuộc
+## 5. Gathering and Verifying Dependencies
 
-Không nên tin hoàn toàn một sơ đồ do đội kiến trúc viết từ nhiều tháng trước. Dùng nhiều nguồn và xác minh chéo:
+Do not fully trust a diagram written by an architecture team months ago. Use multiple sources and cross-verify:
 
-1. **Top-down từ hành trình:** Cùng product owner đi theo luồng thành công/thất bại, ghi từng bước và các nhánh điều kiện.
-2. **Từ runtime và telemetry:** Xem distributed tracing, service mesh, API gateway access log, message broker, metric, log tương quan để biết các lời gọi thực tế.
-3. **Từ cấu hình và mã nguồn:** Kiểm tra API clients, environment variables, endpoints, job definitions, queue subscriptions, migrations và tài nguyên cloud được cấp quyền.
-4. **Từ nền tảng và tài sản:** Liên kết database, DNS, certificate, load balancer, cluster, cloud region, secrets/identity và nhà cung cấp ngoài.
-5. **Xác nhận với owner:** Hỏi chuyện gì xảy ra nếu phụ thuộc chậm, lỗi hoàn toàn, trả dữ liệu sai hoặc chỉ mất ở một vùng.
-6. **Kiểm thử giả thuyết an toàn:** Dùng staging, fault injection có kiểm soát, game day hoặc bằng chứng incident trước đó để kiểm tra fallback và blast radius.
+1. **Top-down from journeys:** Walk through success/failure flows with the product owner, recording each step and conditional branch.
+2. **From runtime and telemetry:** Inspect distributed tracing, service mesh, API gateway access logs, message brokers, metrics, and correlated logs to see actual calls.
+3. **From config and source code:** Check API clients, environment variables, endpoints, job definitions, queue subscriptions, migrations, and provisioned cloud permissions.
+4. **From platform and assets:** Link databases, DNS, certificates, load balancers, clusters, cloud regions, secrets/identity, and external providers.
+5. **Confirm with owners:** Ask what happens if the dependency is slow, completely down, returns bad data, or fails in only one region.
+6. **Safely test hypotheses:** Use staging, controlled fault injection, game days, or evidence from past incidents to verify fallbacks and blast radius.
 
-Traces có thể **không nhìn thấy** phụ thuộc qua batch job, kênh webhook, DNS, chia sẻ dữ liệu, code path hiếm hoặc các lỗi xảy ra trước khi trace được tạo. Ngược lại, một cạnh xuất hiện trong trace **không chứng minh đó là phụ thuộc bắt buộc của hành trình**. Cần kết hợp dữ liệu hệ thống với phân tích tác động.
+Traces may **miss** dependencies via batch jobs, webhooks, DNS, shared databases, rare code paths, or failures occurring before a trace is started. Conversely, an edge appearing in a trace **does not prove it is a mandatory journey dependency**. Combine system data with impact analysis.
 
-### 5.1. Ma trận chứng cứ của một quan hệ phụ thuộc
+### 5.1. Evidence Matrix for a Dependency Relationship
 
-| Trường | Ví dụ minh họa | Câu hỏi xác minh |
+| Field | Illustrative example | Verification question |
 | --- | --- | --- |
-| Bên sử dụng → bên cung cấp | checkout-api → payment-adapter | Có đúng chiều gọi không? |
-| Hành trình liên quan | purchase-paid-order | Có nhánh nào bỏ qua lời gọi này không? |
-| Loại/khoảng thời gian | Sync, tại bước authorize-payment | Chậm 3 giây ảnh hưởng thế nào? |
-| Mức bắt buộc | Bắt buộc với thanh toán trả trước | Có fallback được phép không? |
-| Chế độ lỗi | Timeout, 429, từ chối giao dịch, phản hồi không rõ | Cách phân biệt lỗi kỹ thuật và từ chối hợp lệ? |
-| Hành vi ứng dụng | Timeout 2 giây, tối đa 1 retry theo chính sách | Retry có idempotent? Có khuếch đại tải? |
-| Đội sở hữu | payments-reliability | Ai có quyền đổi cấu hình và liên hệ PSP? |
-| Nguồn chứng cứ | Trace sản xuất + runbook + xác nhận owner | Lần cuối kiểm tra khi nào? |
-| Hướng giảm thiểu | Chuyển PSP nếu được phép, ngừng phương thức lỗi | Ai quyết định và chỉ số nào xác nhận an toàn? |
+| Consumer → provider | checkout-api → payment-adapter | Is the call direction accurate? |
+| Related journey | purchase-paid-order | Are there branches that skip this call? |
+| Type / timing | Sync, at authorize-payment step | What is the impact of a 3-second delay? |
+| Mandatory level | Mandatory for prepaid payments | Is an approved fallback available? |
+| Failure mode | Timeout, 429, payment decline, ambiguous response | How to distinguish technical failure from valid decline? |
+| Application behavior | 2s timeout, max 1 retry per policy | Is retry idempotent? Does it amplify load? |
+| Owning team | payments-reliability | Who has permission to change config and contact PSP? |
+| Evidence source | Prod trace + runbook + owner confirmation | When was it last checked? |
+| Mitigation direction | Switch PSP if permitted, disable failing method | Who decides and which metrics confirm safety? |
 
-Nên đánh dấu quan hệ **đã kiểm chứng / suy đoán hợp lý / chưa rõ** cùng ngày kiểm chứng. Đưa những cạnh chưa rõ có khả năng gây hậu quả lớn vào danh sách nghiên cứu hoặc diễn tập, thay vì mặc nhiên coi là đúng.
+Label relationships as **verified / plausible inference / unknown** along with the verification date. Put high-consequence unknown edges on a research or drill backlog rather than assuming they are correct.
 
-### 5.2. Phụ thuộc đa vùng, tenant và phiên bản
+### 5.2. Multi-Region, Tenant, and Version Dependencies
 
-Một dịch vụ có thể hoạt động tốt ở vùng A nhưng phụ thuộc cơ sở dữ liệu ở vùng B; hoặc 5% người dùng dùng một provider khác. Khi phân tích blast radius, xét các chiều:
+A service may work fine in Region A while depending on a database in Region B; or 5% of users may use a different provider. When analyzing blast radius, examine these dimensions:
 
-- **Vùng và khu vực địa lý:** Region/AZ, đường mạng, DNS routing và replication.
-- **Nhóm người dùng:** Miễn phí/doanh nghiệp, quốc gia, thiết bị, phiên bản ứng dụng.
-- **Cách triển khai:** Canary, rollout theo phần trăm, feature flag, phiên bản API.
-- **Dữ liệu:** Partition, shard, tenant, kho khóa mã hóa và cơ chế đồng bộ.
-- **Thời gian:** Batch theo giờ, peak traffic, TTL cache, thời gian tích tụ backlog.
+- **Regions and geography:** Region/AZ, network paths, DNS routing, and replication.
+- **User segments:** Free/enterprise, country, device, app version.
+- **Deployment mode:** Canary, percentage rollout, feature flags, API versions.
+- **Data:** Partitions, shards, tenants, encryption key stores, and sync mechanisms.
+- **Time:** Hourly batches, peak traffic, cache TTLs, backlog accumulation time.
 
-Hai biểu đồ có cùng tỷ lệ lỗi tổng thể có thể phản ánh tác động rất khác nếu một lỗi chỉ xảy ra với khách hàng trả phí hoặc với lệnh thanh toán có giá trị cao. Dùng phân đoạn SLI phù hợp, nhưng tránh gắn dữ liệu cá nhân nhận dạng vào dashboard hay báo cáo sự cố.
+Two charts with the same aggregate error rate can reflect vastly different impacts if a bug hits only paying customers or high-value payment orders. Use appropriate SLI segmentation, while avoiding personally identifiable data in dashboards or incident reports.
 
-## 6. Từ bản đồ phụ thuộc đến ưu tiên ứng phó
+## 6. From Dependency Maps to Response Prioritization
 
-### 6.1. Phân tích đường đi và phạm vi ảnh hưởng
+### 6.1. Path and Blast-Radius Analysis
 
-Với một lỗi tại node X:
+For a failure at node X:
 
-1. Tìm **những dịch vụ phụ thuộc trực tiếp và gián tiếp vào X**.
-2. Xem những hành trình nào sử dụng các dịch vụ đó, và X có **bắt buộc** ở các nhánh đang lỗi không.
-3. Xác định phạm vi thực tế: tỷ lệ request lỗi, nhóm người dùng, vùng, thời gian, giao dịch bị treo hoặc dữ liệu chưa nhất quán.
-4. Xem có fallback nào đang hoạt động, hậu quả phát sinh sau khi fallback được bật và những hạn chế của phương án đó.
-5. Liên hệ owner của dịch vụ đang ảnh hưởng và owner của các phụ thuộc có tín hiệu lỗi; IC điều phối nếu vượt ranh giới một đội.
+1. Find **services that directly and indirectly depend on X**.
+2. Check which journeys use those services, and whether X is **mandatory** in the failing branches.
+3. Determine actual scope: failure rate, user segments, regions, duration, stuck transactions, or inconsistent data.
+4. Check whether any fallback is active, side effects triggered after fallback activation, and its limitations.
+5. Contact owners of affected services and owners of dependencies showing error signals; IC coordinates if it crosses team boundaries.
 
-Ví dụ, một DNS resolver dùng chung có thể làm lỗi cả Login và Checkout dù hai dịch vụ không gọi nhau. Việc thấy hai đội báo động đồng thời là **dấu hiệu tìm nguyên nhân chung**, không phải bằng chứng dịch vụ Login gây hỏng Checkout.
+For example, a shared DNS resolver can break both Login and Checkout even though neither service calls the other. Seeing two teams page simultaneously is a **clue to look for a common cause**, not proof that Login broke Checkout.
 
-### 6.2. Những cơ chế làm lỗi lan rộng
+### 6.2. Failure Amplification Mechanisms
 
-| Cơ chế | Diễn biến | Phòng ngừa/giảm thiểu tham khảo |
+| Mechanism | Progression | Reference prevention / mitigation |
 | --- | --- | --- |
-| **Retry storm** | Downstream chậm, upstream retry đồng loạt làm downstream quá tải hơn | Exponential backoff có jitter, giới hạn retry, deadline toàn yêu cầu |
-| **Cạn tài nguyên chung** | Connection pool/worker đầy, dịch vụ không liên quan cùng lỗi | Bulkhead, giới hạn đồng thời, rate limit, quota |
-| **Cascade timeout** | Một lời gọi chậm chiếm thread và làm các lời gọi khác đợi | Timeout phù hợp, circuit breaker, degrade an toàn |
-| **Queue backlog** | Worker giảm tốc độ, thời gian hoàn tất tăng dù API tiếp nhận vẫn 202 | Đo tuổi message, scale consumer có giới hạn, DLQ, replay có kiểm soát |
-| **Thứ tự sự kiện sai** | Retry/trễ khiến trạng thái ghi không theo trình tự dự kiến | Idempotency, version/sequence, reconciliation |
-| **Control plane failure** | Deploy/scale/restart không thành công, lỗi bùng khi thay đổi | Cấu hình dự phòng, chạy dựa trên trạng thái đã kiểm chứng khi phù hợp |
-| **Phụ thuộc vendor** | PSP/SMS/SSO lỗi theo vùng hoặc nhà cung cấp | Theo dõi theo provider, phương án dự phòng có kiểm thử và quyền phê duyệt |
+| **Retry storm** | Downstream slows, upstream retries simultaneously and overloads downstream further | Exponential backoff with jitter, retry limits, end-to-end deadlines |
+| **Shared resource exhaustion** | Connection pools/workers fill up, unrelated services fail together | Bulkheads, concurrency limits, rate limits, quotas |
+| **Cascade timeout** | One slow call ties up threads and makes other calls wait | Appropriate timeouts, circuit breakers, safe degradation |
+| **Queue backlog** | Workers slow down, completion time rises even though API still returns 202 | Measure message age, bounded consumer scaling, DLQ, controlled replay |
+| **Out-of-order events** | Retries/delays cause state writes out of expected sequence | Idempotency, versioning/sequence numbers, reconciliation |
+| **Control plane failure** | Deploys/scales/restarts fail, errors surge during changes | Fallback configs, operating on last-known-good state when appropriate |
+| **Vendor dependency** | PSP/SMS/SSO fails by region or provider | Per-provider monitoring, tested backup plans with approval authority |
 
-Một phương án fallback **không luôn an toàn**. Bỏ bước kiểm tra tồn kho hoặc xác thực để “cho hệ thống chạy” có thể tạo sai lệch dữ liệu hoặc rủi ro bảo mật nghiêm trọng. Đánh giá tính đúng đắn, an toàn và quyền quyết định trước khi đưa fallback vào runbook.
+A fallback plan is **not always safe**. Skipping inventory checks or authentication just to "keep the system running" can cause data corruption or severe security risks. Evaluate correctness, safety, and decision authority before putting a fallback into a runbook.
 
-### 6.3. Sự cố hiện tại có thể không khớp mức trọng yếu dự kiến
+### 6.3. An Ongoing Incident May Not Match Expected Criticality
 
-Giả sử Checkout là C1 nhưng chỉ 0,1% yêu cầu ở một vùng thử nghiệm lỗi, trong khi công cụ trích xuất hóa đơn C2 bị ngừng hoàn toàn vào hạn chốt sổ, khiến nhiều doanh nghiệp không hoàn thành nghĩa vụ. Đội ứng phó phải **đánh giá severity theo dữ liệu hiện tại và quy tắc tổ chức**, có thể cập nhật mức độ khi tác động tăng/giảm.
+Suppose Checkout is C1, but only 0.1% of requests in a test region fail, while a C2 invoice extraction tool goes completely down on a financial close deadline, blocking many businesses from meeting obligations. Responders must **assess severity from current data and organizational rules**, updating the level as impact grows or shrinks.
 
-Criticality giúp quyết định **đầu tư giám sát, trực, phương án khôi phục và diễn tập từ trước**; bản đồ journey và dependency giúp **phân cấp đúng khi sự cố xảy ra**.
+Criticality guides **upfront investment in monitoring, on-call, recovery plans, and drills**; journey and dependency maps enable **accurate triage when an incident happens**.
 
-## 7. Chọn SLI và cảnh báo gắn với hành trình
+## 7. Selecting Journey-Aligned SLIs and Alerts
 
-Nếu chỉ đo CPU và trạng thái pod, đội vận hành có thể bỏ sót những lỗi người dùng thật đang gặp. Nên kết hợp:
+Measuring only CPU and pod status can blind operations teams to real user failures. Combine:
 
-- **SLI kết quả:** Tỷ lệ người dùng hoàn tất checkout hợp lệ, số đơn được tạo chính xác, tỷ lệ đăng nhập hợp lệ thành công.
-- **SLI thời gian:** Latency toàn hành trình và percentile phù hợp, thời gian hoàn tất job/notification bất đồng bộ.
-- **SLI tính đúng đắn:** Tỷ lệ lệch trạng thái thanh toán–đơn hàng, giao dịch trùng, dữ liệu sai hoặc mất.
-- **SLI theo phân đoạn:** Region, tenant class, phương thức thanh toán, phiên bản ứng dụng.
-- **Tín hiệu phụ thuộc:** Tỷ lệ lỗi/timeout theo downstream, queue age, DB latency/replication lag, trạng thái vendor.
-- **Kiểm thử chủ động (synthetic):** Giao dịch thử an toàn từ điểm nhìn người dùng, có kiểm soát tránh tính tiền hoặc tạo tác động thực không mong muốn.
+- **Outcome SLIs:** Valid checkout completion rate, accurate orders created, valid login success rate.
+- **Latency SLIs:** End-to-end journey latency at appropriate percentiles, async job/notification completion time.
+- **Correctness SLIs:** Payment–order state mismatch rate, duplicate transactions, corrupted or lost data.
+- **Segmented SLIs:** Region, tenant class, payment method, app version.
+- **Dependency signals:** Per-downstream error/timeout rate, queue age, DB latency/replication lag, vendor status.
+- **Active checks (synthetic):** Safe test transactions from a user vantage point, controlled to avoid real charges or unintended side effects.
 
-### 7.1. Mẫu định nghĩa một chỉ số
+### 7.1. Sample Metric Definition
 
-Ví dụ SLI “tỷ lệ hoàn tất đơn trả trước hợp lệ”:
+Example SLI "valid prepaid order completion rate":
 
 \[
 \text{Journey success rate}
-= \frac{\text{số hành trình hợp lệ hoàn tất đúng}}
-{\text{tổng số hành trình hợp lệ bắt đầu}}
+= \frac{\text{valid journeys completed accurately}}
+{\text{total valid journeys started}}
 \]
 
-**Cần thống nhất trước**:
+**Must agree upfront on**:
 
-1. Điều kiện một hành trình “bắt đầu”: click của người dùng, lần gửi yêu cầu đầu tiên hay transaction ID? Nếu một người nhấn lại nhiều lần, đếm thế nào?
-2. Tiêu chí “hợp lệ”: Loại yêu cầu lỗi do input người dùng, giao dịch gian lận bị từ chối hợp lệ hoặc người dùng tự hủy có được loại khỏi mẫu số không?
-3. “Hoàn tất đúng”: Đơn được commit, thanh toán nhất quán, không tạo trùng và có trạng thái hiển thị phù hợp.
-4. Cửa sổ quan sát: Giao dịch bất đồng bộ có thể hoàn tất sau vài phút; đo theo cohort và deadline nghiệp vụ.
-5. Khả năng đo: Event có thể thất lạc hay ghi trùng không? Dữ liệu client/server có đối chiếu được không?
+1. What counts as a journey "starting": user click, first request sent, or transaction ID? If someone clicks multiple times, how is it counted?
+2. Criteria for "valid": Are requests failing due to invalid user input, legitimate fraud declines, or user cancellations excluded from the denominator?
+3. "Completed accurately": Order committed, payment consistent, no duplicates, and proper status displayed.
+4. Observation window: Async transactions may complete minutes later; measure by cohort and business deadline.
+5. Measurability: Can events be dropped or duplicated? Can client and server data be reconciled?
 
-**Đo sai mẫu số tạo kết luận sai.** Nếu chỉ tính HTTP 200 từ Checkout, một giao dịch đã thu tiền nhưng không có đơn có thể bị đếm “thành công”. Nếu đo chỉ bằng request đi vào backend, lỗi CDN chặn người dùng trước đó có thể biến mất khỏi số liệu.
+**Measuring the wrong denominator leads to wrong conclusions.** Counting only HTTP 200 from Checkout could count a transaction that took money without creating an order as a "success". Measuring only requests reaching the backend misses CDN failures blocking users beforehand.
 
-### 7.2. Từ phát hiện đến xác nhận khôi phục
+### 7.2. From Detection to Recovery Verification
 
-| Giai đoạn | Cần quan sát | Cách sử dụng |
+| Phase | What to observe | How to use it |
 | --- | --- | --- |
-| Phát hiện | Journey success rate giảm, latency tăng, synthetic test thất bại | Kích hoạt xem xét sự cố |
-| Xác định phạm vi | Phân đoạn theo người dùng/vùng/phiên bản, volume ảnh hưởng | Phân cấp severity theo chính sách và cập nhật IC |
-| Khoanh vùng | Trace, error codes, saturation, queue age, phụ thuộc ngoài | Xây giả thuyết có chứng cứ và huy động đúng owner |
-| Giảm thiểu | Tỷ lệ lỗi sau rollback/circuit breaker, tải chuyển vùng, tính đúng đắn dữ liệu | Kiểm chứng biện pháp có hiệu quả và an toàn |
-| Xác nhận khôi phục | Journey thành công lại, giao dịch cũ được đối soát, backlog giảm về mức bình thường | Chỉ tuyên bố khôi phục khi có bằng chứng end-to-end |
-| Sau sự cố | Bản đồ còn đúng không, bước kiểm tra nào thiếu, cảnh báo có đến đúng người | Cập nhật runbook, SLI, sơ đồ và diễn tập |
+| Detection | Journey success rate drops, latency spikes, synthetic tests fail | Trigger incident review |
+| Scoping | Segments by user/region/version, affected volume | Triage severity per policy and update IC |
+| Isolation | Traces, error codes, saturation, queue age, external dependencies | Build evidence-based hypotheses and engage right owners |
+| Mitigation | Error rate after rollback/circuit breaker, shifted region load, data correctness | Verify mitigation effectiveness and safety |
+| Recovery verification | Journey succeeds again, old transactions reconciled, backlog returns to normal | Declare recovery only with end-to-end evidence |
+| Post-incident | Is the map still accurate, which checks were missing, did alerts reach the right people | Update runbooks, SLIs, diagrams, and drills |
 
-Một đồ thị error rate xanh lại chưa đủ: cần kiểm tra backlog, giao dịch pending, trạng thái dữ liệu và từng phân đoạn bị ảnh hưởng. Nếu phát hiện thiệt hại dữ liệu hoặc tiền, quy trình đối soát có thể kéo dài sau khi đường phục vụ traffic đã ổn định.
+A green error-rate graph is not enough: check backlogs, pending transactions, data state, and every affected segment. If data or financial discrepancies occurred, reconciliation workflows may continue after traffic-serving paths stabilize.
 
-## 8. Tài liệu vận hành tối thiểu để dùng trong incident
+## 8. Minimum Operational Documentation for Incidents
 
-Đối với mỗi hành trình trọng yếu, tạo một **journey card** ngắn, có liên kết đến hồ sơ dịch vụ và runbook. Nên chứa:
+For each critical journey, create a concise **journey card** linking to service profiles and runbooks. It should contain:
 
-| Nhóm thông tin | Nội dung tối thiểu |
+| Information group | Minimum content |
 | --- | --- |
-| Mục tiêu | Người dùng nào, làm việc gì, tiêu chí thành công |
-| Trọng yếu | Criticality, lý do, hậu quả khi thất bại, khung thời gian nhạy cảm |
-| Đường bắt buộc | Bước bắt buộc và dịch vụ phụ trách theo từng biến thể |
-| Phụ thuộc lớn | Hệ thống dùng chung, third-party, dữ liệu, sự kiện bất đồng bộ |
-| Quan sát | SLI hành trình, dashboard, synthetic test, cảnh báo phụ thuộc |
-| Ứng phó | Tuyến trực, owner, kênh liên hệ liên đội, runbook khởi đầu |
-| Giảm thiểu | Fallback đã kiểm thử, giới hạn, người có thẩm quyền quyết định |
-| Xác nhận khôi phục | Kiểm tra end-to-end, kiểm tra dữ liệu/batch/backlog còn tồn |
-| Độ tin cậy | Nguồn chứng cứ, ngày kiểm chứng, thay đổi kiến trúc gần đây |
+| Goal | Which user, doing what, success criteria |
+| Criticality | Criticality, rationale, failure consequences, sensitive timeframes |
+| Mandatory path | Mandatory steps and accountable services per variant |
+| Major dependencies | Shared systems, third parties, data, async events |
+| Observability | Journey SLIs, dashboards, synthetic tests, dependency alerts |
+| Response | On-call routes, owners, cross-team contacts, starting runbook |
+| Mitigation | Tested fallbacks, constraints, decision-making authority |
+| Recovery verification | End-to-end checks, remaining data/batch/backlog checks |
+| Confidence | Evidence sources, verification date, recent architecture changes |
 
-**Ví dụ journey card rút gọn:**
+**Example abbreviated journey card:**
 
-| Thuộc tính | Hành trình “Thanh toán đơn trả trước” |
+| Attribute | Journey "Pay for a prepaid order" |
 | --- | --- |
-| Kết quả thành công | Khách có một mã đơn hợp lệ và một kết quả thanh toán nhất quán |
-| Nhóm ảnh hưởng | Khách mua trả trước ở các vùng đang triển khai |
-| Đường bắt buộc | Edge → Checkout → Inventory/Payment Adapter → Order Store |
-| Đường bổ trợ | Order Event → Notification; Recommendation tùy chọn |
-| Chỉ số chính | Tỷ lệ hoàn tất đơn đúng, p95 end-to-end, số giao dịch thanh toán–đơn hàng lệch trạng thái |
-| Cảnh báo phụ | PSP approval/timeout, DB commit error, event backlog |
-| Giảm thiểu | Ẩn tính năng bổ trợ; chuyển provider khi quy trình cho phép; đối soát trước khi retry giao dịch |
-| Khôi phục | Giao dịch mẫu hoàn tất; số liệu journey về mức mục tiêu; pending được xử lý; không có thu tiền trùng |
+| Success outcome | Buyer has one valid order ID and one consistent payment outcome |
+| Affected group | Prepaid buyers across deployed regions |
+| Mandatory path | Edge → Checkout → Inventory/Payment Adapter → Order Store |
+| Supporting path | Order Event → Notification; optional Recommendation |
+| Key metrics | Accurate order completion rate, end-to-end p95, payment–order mismatch count |
+| Supporting alerts | PSP approval/timeout, DB commit errors, event backlog |
+| Mitigation | Hide supporting features; switch provider when policy permits; reconcile before retrying transactions |
+| Recovery | Sample transactions succeed; journey metrics return to target; pending items handled; no double charges |
 
-Lưu card ở nguồn dễ tìm từ dashboard, alert và runbook. Nếu tổ chức đã có service catalog, dùng liên kết tới danh mục để xác định owner và lịch trực; không tạo nguồn owner thứ hai dễ sai lệch. Chỉ định nhóm chịu trách nhiệm **duy trì hành trình**, có thể khác với owner của từng dịch vụ trên đường đi.
+Store the card somewhere easy to open from dashboards, alerts, and runbooks. If the organization already has a service catalog, link to the catalog for owners and on-call schedules; do not create a second owner source that easily drifts out of sync. Designate a group accountable for **maintaining the journey**, which may differ from individual service owners along the path.
 
-## 9. Tình huống ứng phó minh họa
+## 9. Illustrative Response Scenario
 
-### 9.1. Kịch bản
+### 9.1. Scenario
 
-Lúc 09:05 trong sự kiện bán hàng, dashboard tổng thể cho thấy CPU và pod đều bình thường, nhưng tỷ lệ hoàn tất đơn hàng giảm từ 98% xuống 67%. Traces chỉ ra lời gọi Payment Adapter có timeout tăng; cùng lúc queue gửi email tích tụ. Một nhóm kết luận “Notification gây nghẽn” vì queue có số lượng lớn; nhóm khác cho rằng “Payment Provider đang lỗi”.
+At 09:05 during a sales event, the overall dashboard shows normal CPU and pods, yet order completion rate drops from 98% to 67%. Traces show increasing timeouts calling Payment Adapter; simultaneously, the email queue backs up. One group concludes "Notification is causing the bottleneck" due to the large queue size; another claims "Payment Provider is down".
 
-Áp dụng bản đồ đã chuẩn bị:
+Applying the prepared map:
 
-1. **Xác định ảnh hưởng:** Đo journey success theo phương thức thanh toán, region, nhóm khách hàng và thời gian bắt đầu. Kiểm tra lỗi từ client, không chỉ backend.
-2. **Xác định đường bắt buộc:** Payment Adapter là bước bắt buộc của đơn trả trước trong kịch bản; Notification là bước bất đồng bộ. Email backlog có thể là hậu quả chung hoặc sự cố riêng, chưa phải nguyên nhân được chứng minh.
-3. **Khoanh vùng:** Đối chiếu trace payment với mã lỗi và status của provider, kiểm tra saturation/retry, idempotency và số giao dịch đã được provider chấp thuận nhưng đơn chưa ghi.
-4. **Điều phối:** Theo chính sách severity, huy động IC nếu phạm vi lớn; IC phân công người điều tra payment, người đo ảnh hưởng khách hàng, người theo dõi tính toàn vẹn dữ liệu và người phụ trách truyền thông.
-5. **Giảm thiểu an toàn:** Đánh giá phương án ngừng phương thức thanh toán lỗi hoặc chuyển provider đã được kiểm thử; không retry hàng loạt các giao dịch có trạng thái chưa rõ.
-6. **Truyền thông:** Báo rõ hành trình nào bị ảnh hưởng, khoảng thời gian và phương án tạm thời; không khẳng định nguyên nhân gốc khi chưa đủ bằng chứng.
-7. **Khôi phục:** Kiểm thử đơn trả trước end-to-end, theo dõi thành công theo phân đoạn, xác minh không thu tiền trùng và đối soát các giao dịch pending; xử lý backlog thông báo theo cam kết riêng.
-8. **Cải tiến:** Trong postmortem không đổ lỗi, ghi lại cạnh phụ thuộc chưa rõ, điểm observability thiếu, cơ chế retry gây tải, cách runbook hỗ trợ hoặc cản trở và hành động có người phụ trách.
+1. **Determine impact:** Measure journey success by payment method, region, customer segment, and start time. Check client-side errors, not just backend.
+2. **Identify the mandatory path:** Payment Adapter is a mandatory step for prepaid orders in this scenario; Notification is asynchronous. The email backlog may be a shared symptom or a separate incident, not yet a proven root cause.
+3. **Isolate:** Correlate payment traces with error codes and provider status; check saturation/retries, idempotency, and transactions approved by the provider where orders were not persisted.
+4. **Coordinate:** Per severity policy, mobilize an IC if scope is large; the IC assigns someone to investigate payments, someone to measure customer impact, someone to track data integrity, and someone to handle communications.
+5. **Safe mitigation:** Evaluate disabling the failing payment method or switching to a tested backup provider; do not bulk-retry transactions with unknown status.
+6. **Communicate:** Clearly state which journey is affected, timeframe, and workarounds; do not assert root cause without sufficient evidence.
+7. **Recover:** Run end-to-end prepaid order tests, monitor success by segment, verify no duplicate charges, and reconcile pending transactions; drain notification backlog per its own commitment.
+8. **Improve:** In a blameless postmortem, document unclear dependency edges, observability gaps, load-amplifying retries, how runbooks helped or hindered, and assign owned action items.
 
-### 9.2. Ví dụ cách phát biểu trạng thái
+### 9.2. Sample Status Statements
 
-**Thông tin ban đầu:** “Từ khoảng 09:05, một phần khách hàng dùng thanh toán trả trước không thể hoàn tất đặt hàng. Chúng tôi đang xác minh phạm vi theo phương thức thanh toán và kiểm tra trạng thái các giao dịch có kết quả chưa rõ. Nhóm ứng phó đang áp dụng biện pháp giảm ảnh hưởng.”
+**Initial update:** "Since approximately 09:05, a portion of customers using prepaid payments have been unable to complete order placement. We are verifying the scope by payment method and checking the status of transactions with uncertain outcomes. The response team is applying impact-mitigation measures."
 
-**Thông tin khôi phục:** “Tỷ lệ hoàn tất đơn trả trước đã trở lại mức mục tiêu trong thời gian theo dõi, giao dịch kiểm thử hoạt động và chưa ghi nhận lỗi mới ở các phân đoạn trước đó bị ảnh hưởng. Các giao dịch pending vẫn được đối soát riêng; chúng tôi sẽ tiếp tục cập nhật cho các trường hợp cần xử lý.”
+**Recovery update:** "Prepaid order completion rates have returned to target levels during the monitoring window, test transactions are working, and no new errors are observed in previously affected segments. Pending transactions are still being reconciled separately; we will continue updating affected cases."
 
-Thông tin này tập trung vào **trải nghiệm người dùng, mức độ chắc chắn và việc còn lại**; không cần suy đoán thủ phạm kỹ thuật hoặc cá nhân.
+This communication focuses on **user experience, certainty level, and remaining work**; there is no need to speculate on technical culprits or individuals.
 
-## 10. Quy trình triển khai trong đội DevOps/SRE
+## 10. Implementation Workflow in a DevOps/SRE Team
 
-### Giai đoạn A — Chọn phạm vi có tác động
+### Phase A — Scope High-Impact Areas
 
-Liệt kê hành trình quan trọng cùng product/business owner. Lấy dữ liệu lỗi và sự cố gần đây, giờ cao điểm, nhóm khách hàng nhạy cảm, nghĩa vụ pháp lý. Chọn trước **3–5 hành trình quan trọng nhất** để làm mẫu, không cố vẽ mọi ngóc ngách ngay từ đầu.
+List critical journeys with the product/business owner. Pull data on recent errors and incidents, peak hours, sensitive customer groups, and legal obligations. Pick the **top 3–5 most critical journeys** first as a template rather than trying to map every corner upfront.
 
-**Đầu ra:** Danh sách journey có chủ thể, tiêu chí hoàn tất, hậu quả khi hỏng và lý do ưu tiên.
+**Output:** Journey list with actors, completion criteria, failure consequences, and prioritization rationale.
 
-### Giai đoạn B — Đi từ hành trình xuống kỹ thuật
+### Phase B — Work Top-Down from Journey to Tech
 
-Trong workshop có product, developer, SRE và hỗ trợ:
+In a workshop with product, developers, SRE, and support:
 
-1. Vẽ các bước nghiệp vụ và nhánh quan trọng.
-2. Gán dịch vụ/thành phần triển khai cho mỗi bước.
-3. Đánh dấu bước bắt buộc, bước có thể suy giảm, trạng thái bất đồng bộ và kết quả cuối cùng.
-4. Bổ sung phụ thuộc nền tảng, dữ liệu, vùng và nhà cung cấp ngoài.
-5. Thu thập owner, runbook, SLI và dashboard liên quan.
+1. Draw business steps and key branches.
+2. Assign deployed services/components to each step.
+3. Mark mandatory steps, degradable steps, async states, and final outcomes.
+4. Add platform, data, regional, and external vendor dependencies.
+5. Gather relevant owners, runbooks, SLIs, and dashboards.
 
-**Đầu ra:** Journey map, dependency graph và ma trận journey-step-service.
+**Output:** Journey map, dependency graph, and journey-step-service matrix.
 
-### Giai đoạn C — Đối chiếu với hệ thống thật
+### Phase C — Cross-Check Against the Live System
 
-So sánh sơ đồ với trace, log, queue subscriptions, cấu hình deploy và sơ đồ cloud. Kiểm tra các nhánh ít chạy như provider dự phòng, đăng nhập guest, failover region, retry và replay. Đánh dấu quan hệ chưa xác nhận, người nhận nghiên cứu và hạn xử lý.
+Compare diagrams with traces, logs, queue subscriptions, deployment configs, and cloud diagrams. Inspect rarely used paths such as backup providers, guest login, region failover, retries, and replays. Flag unverified relationships with an owner and due date.
 
-**Đầu ra:** Bản đồ kèm mức độ tin cậy của từng cạnh, không đánh đồng bản vẽ với thực tế.
+**Output:** Map annotated with confidence levels per edge, avoiding equating drawings with reality.
 
-### Giai đoạn D — Gắn với ứng phó
+### Phase D — Connect to Response
 
-Đặt dashboard theo hành trình, cảnh báo trên SLI kết quả và tín hiệu phụ thuộc, liên kết lịch trực và runbook. Xác định ngưỡng cần gọi IC theo **mức ảnh hưởng của incident**; lập danh sách giảm thiểu được chấp thuận và bước khôi phục có thể kiểm thử.
+Build journey-oriented dashboards, alerts on outcome SLIs and dependency signals, and link on-call schedules and runbooks. Define thresholds for paging an IC based on **incident impact**; compile approved mitigations and testable recovery steps.
 
-**Đầu ra:** Journey card có thể mở ngay từ alert/incident ticket.
+**Output:** Journey cards openable directly from alerts/incident tickets.
 
-### Giai đoạn E — Diễn tập và cập nhật
+### Phase E — Drill and Update
 
-Thực hiện tabletop hoặc game day có kiểm soát: giả lập PSP timeout, DNS lỗi cục bộ, consumer dừng xử lý, database lag hoặc mất vùng. Người tham gia phải giải thích:
+Run controlled tabletops or game days: simulate PSP timeouts, localized DNS failures, stalled consumers, database lag, or region loss. Participants must explain:
 
-- Hành trình nào bị ảnh hưởng ngay, hành trình nào bị ảnh hưởng sau độ trễ?
-- Phụ thuộc nào là bắt buộc, phụ thuộc nào có thể suy giảm an toàn?
-- Tín hiệu nào xác định được phạm vi người dùng thực tế?
-- Khi nào cần kích hoạt Incident Command và kéo thêm các owner?
-- Điều kiện khôi phục gồm những gì ngoài việc hết alert?
+- Which journeys are affected immediately, and which after a delay?
+- Which dependencies are mandatory, and which can degrade safely?
+- Which signals determine actual user scope?
+- When to activate Incident Command and pull in additional owners?
+- What recovery criteria apply beyond alerts clearing?
 
-**Đầu ra:** Ghi nhận khoảng trống, cập nhật runbook/cảnh báo/sơ đồ, thử lại những đường ứng phó thất bại.
+**Output:** Documented gaps, updated runbooks/alerts/diagrams, and re-tested failed response paths.
 
-### Giai đoạn F — Duy trì qua thay đổi
+### Phase F — Maintain Through Change
 
-Thêm bước rà soát journey/dependency khi thay đổi API, tách dịch vụ, chuyển provider, thêm region, bật feature flag, sửa phương thức thanh toán hoặc thay đổi luồng nghiệp vụ. Sau incident, so sánh điều đội **tưởng** sẽ xảy ra với điều **thực tế** đã xảy ra. Đánh dấu vòng đời và ngày xác minh; tránh để một sơ đồ cũ trở thành “sự thật” không ai kiểm tra.
+Add a journey/dependency review step when changing APIs, splitting services, switching providers, adding regions, toggling feature flags, modifying payment methods, or altering business flows. After an incident, compare what the team **expected** to happen with what **actually** happened. Record lifecycle and verification dates; avoid letting an old diagram stand as unchecked "truth".
 
-## 11. Chỉ số đánh giá chất lượng bản đồ chuẩn bị ứng phó
+## 11. Metrics for Measuring Readiness Map Quality
 
-| Chỉ số | Cách tính hoặc kiểm thử | Ý nghĩa |
+| Metric | Calculation or test method | Meaning |
 | --- | --- | --- |
-| Độ phủ journey trọng yếu | Số journey ưu tiên đã có tiêu chí thành công và owner / tổng journey ưu tiên | Có định nghĩa được trải nghiệm cần bảo vệ không? |
-| Độ phủ đường bắt buộc | Số journey đã xác nhận bước bắt buộc, nhánh chính, phụ thuộc và fallback / tổng journey ưu tiên | Có hiểu điều kiện tạo giá trị không? |
-| Độ phủ SLI kết quả | Số journey trọng yếu đo được kết quả cuối cùng / tổng journey trọng yếu | Có nhìn thấy lỗi mà người dùng đang gặp không? |
-| Độ phủ phụ thuộc kiểm chứng | Số cạnh quan trọng có nguồn chứng cứ mới và owner / tổng cạnh quan trọng | Có thể tin đồ thị đến đâu? |
-| Độ phủ kiểm tra khôi phục | Số journey có bài kiểm tra end-to-end và tiêu chí dữ liệu / tổng journey ưu tiên | Có thể tuyên bố khôi phục có căn cứ không? |
-| Chất lượng diễn tập | Tỷ lệ tình huống mô phỏng đội tìm đúng owner, đường bắt buộc và kênh giảm thiểu theo mục tiêu | Bản đồ dùng được trong áp lực thực tế không? |
-| Sai lệch trong incident | Số lần thiếu cạnh phụ thuộc hoặc nhầm nhánh làm chậm đánh giá / số incident đã rà soát | Cần ưu tiên cải thiện chỗ nào? |
+| Critical journey coverage | Priority journeys with success criteria and owners / total priority journeys | Have the experiences to protect been defined? |
+| Mandatory path coverage | Journeys with confirmed mandatory steps, key branches, dependencies, and fallbacks / total priority journeys | Are value-delivery conditions understood? |
+| Outcome SLI coverage | Critical journeys with measurable final outcomes / total critical journeys | Can user-facing failures be seen? |
+| Verified dependency coverage | Critical edges with recent evidence and owners / total critical edges | How trustworthy is the graph? |
+| Recovery check coverage | Priority journeys with end-to-end tests and data criteria / total priority journeys | Can recovery be declared with evidence? |
+| Drill quality | Rate of simulated scenarios where teams find the right owners, mandatory paths, and mitigation channels on target | Is the map usable under real pressure? |
+| Discrepancy rate in incidents | Incidents delayed by missing dependency edges or wrong branches / reviewed incidents | Where should improvements be prioritized? |
 
-Đặt ngưỡng theo thực tế tổ chức và ưu tiên cải thiện các khoảng trống có hậu quả lớn. “100% sơ đồ đã vẽ” không có nhiều ý nghĩa nếu không định tuyến được người xử lý hoặc không phát hiện hành trình thực tế đang thất bại.
+Set thresholds based on organizational reality and prioritize high-consequence gaps. "100% diagrams drawn" means little if they cannot route responders or detect failing user journeys.
 
-## 12. Sai lầm thường gặp và cách sửa
+## 12. Common Mistakes and How to Fix Them
 
-1. **Gắn “critical” cho mọi thành phần production.** Kết quả là thiếu ưu tiên đầu tư. Cần phân loại dựa trên hành trình, hậu quả và khả năng thay thế, kèm lý do.
-2. **Nhầm độ trọng yếu với severity.** Mức C1 dùng để chuẩn bị; incident severity phải đánh giá từ tác động đang xảy ra và chính sách phân cấp.
-3. **Chỉ vẽ API call và bỏ qua dữ liệu, queue, vendor, DNS hoặc thao tác thủ công.** Dùng kiểm chứng đa nguồn và kịch bản lỗi để mở rộng đồ thị.
-4. **Đánh đồng HTTP 200 với hoàn tất nghiệp vụ.** Định nghĩa SLI từ kết quả cuối cùng, độ trễ và tính đúng đắn của dữ liệu.
-5. **Coi mọi cạnh trong trace là bắt buộc.** Gắn loại bước, điều kiện và fallback theo từng hành trình.
-6. **Bỏ qua nhánh ít dùng.** Những nhánh như provider dự phòng, guest, failover region thường chỉ lỗi khi cần nhất; phải kiểm thử có kiểm soát.
-7. **Retry vô hạn khi downstream chậm.** Có thể làm sự cố lan rộng; cần deadline, backoff, giới hạn tải và cơ chế idempotency.
-8. **Chỉ kiểm tra dịch vụ xanh sau rollback.** Phải kiểm tra trải nghiệm người dùng, giao dịch pending, queue và trạng thái dữ liệu.
-9. **Không phân công người cập nhật journey map.** Thiết kế thay đổi nhưng sơ đồ không đổi; gắn việc cập nhật vào quy trình thay đổi và postmortem.
-10. **Suy đoán nguyên nhân từ tương quan.** Hai lỗi cùng thời điểm có thể do phụ thuộc chung; cần trace, metrics, diễn biến thời gian và phép kiểm chứng giả thuyết.
+1. **Tagging every production component "critical".** Result: lack of investment prioritization. Classify based on journeys, consequences, and substitutability, with rationale.
+2. **Confusing criticality with severity.** C1 guides preparation; incident severity must be assessed from ongoing impact and triage policy.
+3. **Drawing only API calls and ignoring data, queues, vendors, DNS, or manual steps.** Use multi-source verification and failure scenarios to expand the graph.
+4. **Equating HTTP 200 with business completion.** Define SLIs from final outcomes, latency, and data correctness.
+5. **Treating every edge in a trace as mandatory.** Label step types, conditions, and fallbacks per journey.
+6. **Ignoring rarely used branches.** Paths like backup providers, guest flows, or region failovers often break when needed most; test them under control.
+7. **Unbounded retries when downstream is slow.** Can amplify failures; use deadlines, backoff, load limits, and idempotency.
+8. **Checking only green service status after rollback.** Check user experience, pending transactions, queues, and data state.
+9. **Assigning no one to update journey maps.** Architecture changes while diagrams stay frozen; tie updates to change workflows and postmortems.
+10. **Inferring causality from correlation.** Two simultaneous failures may stem from a shared dependency; use traces, metrics, timelines, and hypothesis testing.
 
-## 13. Bài tập thực hành
+## 13. Practical Exercise
 
-**Bối cảnh:** Một sản phẩm đặt lịch khám có các thành phần: Web, Identity, Appointment API, Slot Database, Payment Adapter, nhà cung cấp thanh toán, Notification Worker, SMS Provider và Recommendation. Người dùng phải đăng nhập để đặt lịch; có thể chọn trả trước hoặc thanh toán tại cơ sở. Khi đặt lịch xong, hệ thống hiển thị mã lịch hẹn; SMS được gửi bất đồng bộ. Có ba sự kiện:
+**Context:** A medical appointment booking product has these components: Web, Identity, Appointment API, Slot Database, Payment Adapter, payment provider, Notification Worker, SMS Provider, and Recommendation. Users must log in to book; they can choose prepaid or pay-at-clinic. Once booked, the system displays an appointment code; SMS is sent asynchronously. Three events occur:
 
-- **A:** Identity lỗi trên một vùng, 35% người dùng không đăng nhập được.
-- **B:** SMS Provider không nhận message trong 45 phút, nhưng mã lịch hẹn vẫn được hiển thị sau khi lưu dữ liệu.
-- **C:** Payment Adapter timeout với một phương thức trả trước; có một số giao dịch đã được provider chấp thuận nhưng chưa rõ Appointment API có ghi lịch thành công hay không.
+- **A:** Identity fails in one region; 35% of users cannot log in.
+- **B:** SMS Provider rejects messages for 45 minutes, though the appointment code still displays after data is saved.
+- **C:** Payment Adapter times out on one prepaid method; some transactions were approved by the provider, but it is unclear whether Appointment API saved the booking.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Vẽ hai journey: **đặt lịch trả trước** và **đặt lịch trả tại cơ sở**. Xác định thành công cuối cùng, đường bắt buộc, các bước bất đồng bộ và những nhánh không cần Payment Adapter.
-2. Phân loại sơ bộ mức trọng yếu của Identity, Appointment API, Slot Database, Payment Adapter, Notification Worker và Recommendation; với mỗi mức phải nêu lý do và điều kiện có thể làm đánh giá thay đổi.
-3. Vẽ đồ thị phụ thuộc và ghi chiều mũi tên theo quy tắc **bên dùng → bên cung cấp**. Thêm phụ thuộc nền tảng dùng chung mà nhóm cần kiểm tra.
-4. Với sự kiện A/B/C, nêu hành trình chịu ảnh hưởng, nhóm người dùng, dữ liệu cần thu thập để đánh giá severity và phương án giảm thiểu an toàn.
-5. Đề xuất ít nhất ba SLI theo **kết quả người dùng**, một SLI cho xử lý bất đồng bộ và hai phép kiểm tra **khôi phục** (bao gồm tính đúng đắn).
-6. Chỉ ra vì sao **không được tự động retry thanh toán** trong sự kiện C khi trạng thái giao dịch chưa rõ; đề xuất cách đối soát và phòng ngừa xử lý trùng.
-7. Viết một thông điệp cập nhật trạng thái không đổ lỗi, thể hiện rõ điều đã biết, điều chưa chắc chắn và công việc đang làm.
+1. Draw two journeys: **prepaid booking** and **pay-at-clinic booking**. Identify final success, mandatory paths, async steps, and branches not needing Payment Adapter.
+2. Provisionally classify the criticality of Identity, Appointment API, Slot Database, Payment Adapter, Notification Worker, and Recommendation; for each tier, state the rationale and conditions that could alter the rating.
+3. Draw the dependency graph with arrow direction following **consumer → provider**. Add shared platform dependencies the team should inspect.
+4. For events A/B/C, state affected journeys, user groups, data needed to assess severity, and safe mitigation options.
+5. Propose at least three **user-outcome** SLIs, one SLI for async processing, and two **recovery** checks (including correctness).
+6. Explain why **payments must not be automatically retried** in event C while transaction state is unclear; propose reconciliation and duplicate-prevention measures.
+7. Write a blameless status update clearly distinguishing what is known, what is uncertain, and ongoing actions.
 
-**Gợi ý tự đối chiếu:**
+**Self-check hints:**
 
-- Identity là phụ thuộc bắt buộc trong cả hai journey theo chính sách bài tập. Payment Adapter chỉ bắt buộc cho nhánh trả trước. Recommendation không phải đường bắt buộc để đặt lịch.
-- SMS Provider không làm thất bại việc **đặt lịch ngay lúc đó** nếu mã đã lưu/hiển thị, nhưng cần đo thời gian gửi SMS và đánh giá nghĩa vụ liên lạc; hậu quả có thể tăng theo thời gian.
-- Trạng thái “đã chấp thuận thanh toán nhưng lịch chưa rõ” là rủi ro **nhất quán dữ liệu và giao dịch trùng**, cần reconciliation/idempotency trước khi retry.
-- Nếu Identity hỏng trên một vùng, độ trọng yếu của dịch vụ không tự quyết định severity; tỷ lệ người dùng thật chịu ảnh hưởng, thời gian và fallback mới là đầu vào đánh giá.
+- Identity is a mandatory dependency in both journeys per the exercise policy. Payment Adapter is mandatory only for the prepaid branch. Recommendation is not on the mandatory path to book.
+- SMS Provider does not block **booking at that moment** if the code is already saved/displayed, though SMS delivery time and communication obligations must be measured; consequences may grow over time.
+- "Payment approved but booking status unclear" is a **data consistency and duplicate transaction** risk requiring reconciliation/idempotency before retrying.
+- If Identity fails in one region, service criticality alone does not dictate severity; actual percentage of affected users, duration, and fallbacks are the inputs for assessment.
 
-## 14. Checklist sẵn sàng cho một hành trình trọng yếu
+## 14. Readiness Checklist for a Critical Journey
 
-- [ ] Có **persona, điểm bắt đầu, kết quả thành công**, thời hạn và nhánh hành trình quan trọng.
-- [ ] Có **lý do ưu tiên/criticality** dựa trên tác động người dùng, dữ liệu, kinh doanh và nghĩa vụ.
-- [ ] Mỗi bước đã phân biệt **bắt buộc, tùy chọn, bất đồng bộ** và fallback được chấp thuận.
-- [ ] Có đồ thị dependency với chiều đúng, bao gồm **dịch vụ, dữ liệu, nền tảng, vùng và vendor** quan trọng.
-- [ ] Có bằng chứng cho các cạnh quan trọng; **những chỗ chưa xác minh** được đánh dấu.
-- [ ] Có liên kết owner, on-call, nhóm hỗ trợ và runbook của các dịch vụ trên đường đi.
-- [ ] Có SLI **kết quả người dùng** và tín hiệu kỹ thuật đủ để phát hiện, xác định phạm vi, tìm nguyên nhân.
-- [ ] Có cách kiểm tra **tính đúng đắn dữ liệu**, idempotency, backlog và giao dịch pending sau giảm thiểu.
-- [ ] Có phương án **giảm thiểu an toàn**, giới hạn và người có thẩm quyền quyết định.
-- [ ] Có hướng dẫn khi nào kích hoạt **Incident Command** và cách cập nhật thông tin ảnh hưởng.
-- [ ] Đã kiểm thử qua diễn tập/tabletop; có ngày kiểm chứng, người phụ trách và quy trình cập nhật sau thay đổi.
+- [ ] Has **persona, starting point, success outcome**, deadlines, and key journey variants.
+- [ ] Has **prioritization/criticality rationale** based on user, data, business impact, and obligations.
+- [ ] Every step distinguishes **mandatory, optional, async**, and approved fallbacks.
+- [ ] Has a dependency graph with correct direction, covering key **services, data, platform, regions, and vendors**.
+- [ ] Has evidence for critical edges; **unverified areas** are flagged.
+- [ ] Links to owners, on-call routes, supporting teams, and runbooks for services along the path.
+- [ ] Has **user-outcome** SLIs and technical signals sufficient for detection, scoping, and root-cause search.
+- [ ] Has ways to verify **data correctness**, idempotency, backlogs, and pending transactions post-mitigation.
+- [ ] Has **safe mitigation** plans, limits, and authorized decision-makers.
+- [ ] Has guidance on when to activate **Incident Command** and how to communicate impact updates.
+- [ ] Tested via drills/tabletops; has verification date, maintainer, and post-change update process.
 
-**Ghi nhớ:** Một hành trình trọng yếu chỉ được coi là sẵn sàng ứng phó khi đội có thể lần từ **triệu chứng của người dùng → bước hành trình → dịch vụ và phụ thuộc → người có thể xử lý → biện pháp giảm thiểu → bằng chứng khôi phục**. Chính chuỗi liên kết này giúp quản lý sự cố có cơ sở, tránh suy đoán và liên tục cải thiện sau mỗi lần diễn tập hoặc incident.
+**Key takeaway:** A critical journey is considered response-ready only when the team can trace from **user symptom → journey step → services and dependencies → capable responders → mitigation measures → recovery evidence**. This chain makes incident management evidence-based, avoids guesswork, and drives continuous improvement after every drill or incident.

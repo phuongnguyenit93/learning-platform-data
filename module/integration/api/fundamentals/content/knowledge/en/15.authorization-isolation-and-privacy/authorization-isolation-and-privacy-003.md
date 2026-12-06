@@ -1,8 +1,8 @@
-# Ngăn truy cập tài nguyên của người khác khi biết định danh
+# Preventing Access to Others' Resources When Identifiers Are Known
 
-## 1. Biết mã tài nguyên không đồng nghĩa có quyền truy cập
+## 1. Knowing a Resource Identifier Does Not Grant Access
 
-Một hệ thống giao vận cho phép đối tác theo dõi kiện hàng:
+A shipping platform lets partners track shipments:
 
 ```http
 GET /v1/shipments/SHP-9027 HTTP/1.1
@@ -11,28 +11,28 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Đối tác A được phép xem kiện `SHP-9027`. Đối tác B vô tình biết mã kiện qua một email được chuyển tiếp, liên kết cũ hoặc log của hệ thống tích hợp. Nếu B thay mã trong URL rồi đọc được dữ liệu kiện của A, hệ thống có lỗi **phân quyền ở mức đối tượng** (*Broken Object Level Authorization – BOLA*), thường còn được gọi trong nhiều trường hợp là **IDOR** (*Insecure Direct Object Reference*).
+Partner A is permitted to view shipment `SHP-9027`. Partner B accidentally learns the shipment ID via a forwarded email, an old link, or an integration log. If B swaps the ID in the URL and reads A's shipment data, the system has an **object-level authorization flaw** (*Broken Object Level Authorization – BOLA*), often referred to in many contexts as **IDOR** (*Insecure Direct Object Reference*).
 
-Vấn đề **không nằm ở việc mã `SHP-9027` dễ đoán hay khó đoán**. Ngay cả khi ID là UUID dài, nó có thể xuất hiện trong URL, thông báo, log, sự kiện, nội dung chia sẻ hoặc bị lộ ngoài ý muốn. **Mọi request truy cập một đối tượng đều phải được phân quyền dựa trên danh tính người gọi, hành động được yêu cầu, đối tượng cụ thể và ngữ cảnh.**
+The problem **is not whether `SHP-9027` is easy or hard to guess**. Even if an ID is a long UUID, it can appear in URLs, notifications, logs, events, shared content, or be exposed unintentionally. **Every request accessing an object must be authorized based on the caller's identity, requested action, specific object, and context.**
 
-Trong chương **Phân quyền, cô lập dữ liệu và quyền riêng tư**, đây là một quy tắc nền tảng của thiết kế API như hợp đồng giữa các hệ thống: phía cung cấp không chỉ công bố phương thức, URI và schema mà còn phải xác định **ai được phép đọc/sửa/xóa tài nguyên nào**, kể cả khi phía gọi đã có token hợp lệ và biết đúng định danh.
+In the **Authorization, Data Isolation, and Privacy** chapter, this is a foundational rule of treating APIs as inter-system contracts: providers must publish not only methods, URIs, and schemas, but also **who may read/edit/delete which resources**, even when a caller already holds a valid token and knows the exact identifier.
 
-> **Nguyên tắc cốt lõi:** *ID giúp tìm đúng đối tượng; quyết định phân quyền xác định người gọi có được thao tác lên đối tượng đó hay không.* Hai bước này không thay thế nhau.
+> **Core principle:** *An ID locates the object; the authorization decision determines whether the caller may operate on it.* Neither replaces the other.
 
-### 1.1. Bốn câu hỏi phải tách biệt
+### 1.1. Four Questions That Must Be Kept Separate
 
-| Câu hỏi | Ví dụ | Nếu chỉ kiểm tra câu hỏi này |
+| Question | Example | If Only This Question Is Checked |
 | --- | --- | --- |
-| **Bên gọi là ai?** | Token hợp lệ của `partner-B` | Chỉ biết danh tính; chưa biết quyền trên kiện A |
-| **Họ có quyền thực hiện loại hành động này?** | Có scope `shipments:read` | Scope chung chưa xác định kiện cụ thể có thuộc quyền |
-| **Đối tượng nào được yêu cầu?** | `shipmentId = SHP-9027` | ID đúng cú pháp và tồn tại không chứng minh quyền |
-| **Quan hệ/ngữ cảnh có cho phép không?** | Kiện thuộc tenant A, carrier được phân công | Đây là nơi cần quyết định object-level authorization |
+| **Who is calling?** | Valid token for `partner-B` | Identifies caller only; says nothing about permission on A's shipment |
+| **May they perform this action type?** | Has scope `shipments:read` | Broad scope does not establish ownership of a specific shipment |
+| **Which object is requested?** | `shipmentId = SHP-9027` | Syntactically valid, existing ID proves no permission |
+| **Do relationships/context allow it?** | Shipment belongs to Tenant A, assigned carrier | This is where object-level authorization is decided |
 
-Xác thực (*authentication*) trả lời **ai**; phân quyền (*authorization*) trả lời **được làm gì với cái gì**. Phân quyền có thể dựa vào role, scope, quan hệ, trạng thái tài nguyên, tenant, thời gian và chính sách nghiệp vụ. HTTPS bảo vệ kênh truyền, **không tự quyết định quyền đối tượng**.
+*Authentication* answers **who**; *authorization* answers **what can be done to what**. Authorization can depend on roles, scopes, relationships, resource state, tenant, time, and business policy. HTTPS protects the transport channel; **it does not decide object permissions**.
 
-## 2. Ví dụ dữ liệu và chính sách phân quyền xuyên suốt bài
+## 2. Running Data and Authorization Policy Example
 
-Giả sử Logistics API cung cấp tài nguyên:
+Suppose the Logistics API exposes:
 
 ```text
 GET    /v1/shipments/{shipmentId}
@@ -43,38 +43,38 @@ GET    /v1/shipments/{shipmentId}/documents/{documentId}
 POST   /v1/orders/{orderId}/shipments
 ```
 
-Trong ví dụ, hệ thống có hai **tenant** (khách hàng tổ chức), các tài khoản và các carrier (đơn vị vận chuyển). Đây là dữ liệu giả định:
+In this example, the system has two **tenants** (organizational customers), accounts, and carriers. Hypothetical data:
 
-| Tài nguyên | Tenant sở hữu | Carrier đang được giao | Trạng thái |
+| Resource | Owning Tenant | Assigned Carrier | Status |
 | --- | --- | --- | --- |
 | `SHP-9027` | `TENANT-A` | `CAR-17` | `IN_TRANSIT` |
 | `SHP-9028` | `TENANT-A` | `CAR-18` | `PENDING` |
 | `SHP-8120` | `TENANT-B` | `CAR-91` | `DELIVERED` |
-| `DOC-77` | Tài liệu của `SHP-9027` | Theo quyền tài liệu | Nhãn giao hàng |
+| `DOC-77` | Document of `SHP-9027` | Per document policy | Shipping label |
 
-Các principal minh họa:
+Illustrative principals:
 
-| Principal | Danh tính đã được xác minh | Vai trò/quyền dự kiến |
+| Principal | Verified Identity | Intended Role / Permissions |
 | --- | --- | --- |
-| `user-a` | Người dùng tenant A | Xem các kiện của A được chính sách cho phép |
-| `carrier-17-app` | Ứng dụng carrier 17 | Chỉ xem/cập nhật những kiện được giao cho `CAR-17` theo quyền cụ thể |
-| `user-b` | Người dùng tenant B | Không đọc/sửa kiện A |
-| `support-agent` | Nhân viên hỗ trợ nội bộ | Chỉ thao tác theo nghiệp vụ hỗ trợ đã ủy quyền và có audit |
+| `user-a` | Tenant A user | View A's shipments permitted by policy |
+| `carrier-17-app` | Carrier 17 application | View/update only shipments assigned to `CAR-17` per specific permissions |
+| `user-b` | Tenant B user | Cannot read/edit A's shipments |
+| `support-agent` | Internal support agent | Act only under authorized support workflow with auditing |
 
-Một quy tắc ví dụ:
+Example policy rules:
 
-- Người dùng tenant A có thể đọc những kiện thuộc tenant A **nếu vai trò và chính sách nội bộ cho phép**; không mặc nhiên mọi nhân viên A đều xem mọi kiện.
-- Carrier chỉ đọc các kiện **đang được phân công** và chỉ sửa các trường/trạng thái được cấp quyền; không nhận quyền xóa vì có quyền đọc.
-- Người dùng tenant B không được biết thông tin của kiện tenant A.
-- Quyền của nhân viên hỗ trợ cần điều kiện cụ thể, phạm vi thao tác, thời hạn và ghi nhận lý do; không được có đường tắt “nội bộ thì bỏ kiểm tra”.
+- Tenant A users may read shipments belonging to Tenant A **if their role and internal policy allow it**; not every Tenant A employee sees every shipment by default.
+- Carriers may read only **currently assigned** shipments and update only granted fields/states; read permission does not grant delete permission.
+- Tenant B users must not learn information about Tenant A shipments.
+- Support agents require specific conditions, operation scopes, expiration, and recorded reasons; there must be no “internal bypass.”
 
-Chính sách cụ thể do sản phẩm định nghĩa. **Quan hệ tenant, carrier và quyền từng tài nguyên không phải cú pháp HTTP chuẩn**, nhưng khi đã công bố thành API contract thì phải được bảo vệ nhất quán.
+Specific policies are defined by the product. **Tenant, carrier, and per-resource relationships are not standard HTTP syntax**, yet once published as an API contract they must be enforced consistently.
 
-## 3. BOLA/IDOR xảy ra ở đâu trong vòng đời request?
+## 3. Where Does BOLA/IDOR Happen in the Request Lifecycle?
 
-### 3.1. Anti-pattern: tìm theo ID rồi tin token hợp lệ là đủ
+### 3.1. Anti-Pattern: Look Up by ID and Assume a Valid Token Is Enough
 
-Mã giả **có lỗi**:
+**Flawed** pseudocode:
 
 ```text
 function getShipment(request):
@@ -89,35 +89,35 @@ function getShipment(request):
     return 200 with shipment
 ```
 
-Trong code trên, token của `user-b` cũng có thể đọc `SHP-9027` vì **không có bước xác minh quyền trên chính kiện đang được đọc**. Đây là vấn đề ngay cả khi:
+Here, `user-b`'s token can read `SHP-9027` because **there is no permission check on the shipment itself**. This fails even if:
 
-- `shipmentId` là UUID không thể đoán dễ dàng.
-- Client gọi qua HTTPS.
-- API gateway đã xác minh chữ ký JWT.
-- Token có scope tổng quát `shipments:read`.
-- Bên gọi chỉ có quyền `read` chứ không có quyền `write`.
+- `shipmentId` is a hard-to-guess UUID.
+- The client connects over HTTPS.
+- The API gateway verified the JWT signature.
+- The token has a broad `shipments:read` scope.
+- The caller only has `read` rather than `write` access.
 
-Một scope nói “client có thể dùng chức năng đọc shipment” **không có nghĩa** “client được đọc mọi shipment”.
+A scope saying “the client may use the shipment-reading capability” **does not mean** “the client may read every shipment.”
 
-### 3.2. Quy trình đúng về mặt khái niệm
+### 3.2. Conceptually Sound Flow
 
 ```mermaid
 flowchart TD
-    A["Request: GET /shipments/{id}"] --> B{"Xác thực người gọi?"}
-    B -->|Không| E1["401 hoặc kết quả xác thực phù hợp"]
-    B -->|Có| C["Principal đáng tin: id, tenant, role/scope"]
-    C --> D["Tra cứu đối tượng trong phạm vi được phép"]
-    D --> E{"Chính sách cho phép read trên đối tượng?"}
-    E -->|Không| E2["403 hoặc 404 theo chính sách che giấu"]
-    E -->|Có| F["Chọn những trường được phép công bố"]
-    F --> G["200 + biểu diễn và metadata phù hợp"]
+    A["Request: GET /shipments/{id}"] --> B{"Caller authenticated?"}
+    B -->|No| E1["401 or appropriate auth response"]
+    B -->|Yes| C["Trusted principal: id, tenant, role/scope"]
+    C --> D["Look up object within permitted scope"]
+    D --> E{"Policy allows read on object?"}
+    E -->|No| E2["403 or 404 per concealment policy"]
+    E -->|Yes| F["Select fields permitted for disclosure"]
+    F --> G["200 + appropriate representation and metadata"]
 ```
 
-Điểm quan trọng là **policy được thực thi phía server**, không dựa vào nút giao diện đã ẩn hoặc route guard ở frontend. Thực tế, tra cứu và kiểm tra quyền có thể được kết hợp trong truy vấn giới hạn theo principal để tránh nạp dữ liệu không được phép hoặc mắc lỗi quên kiểm tra.
+Crucially, **policy is enforced server-side**, never relying on hidden UI buttons or frontend route guards. In practice, lookup and permission checks can be combined into a principal-scoped query to avoid loading unauthorized data or forgetting checks.
 
-### 3.3. Một quyết định phân quyền có nhiều chiều
+### 3.3. An Authorization Decision Is Multi-Dimensional
 
-Có thể diễn đạt logic:
+The logic can be expressed as:
 
 \[
 \mathrm{Allow}(p,a,r,c)
@@ -127,15 +127,15 @@ Có thể diễn đạt logic:
 \land \mathrm{ApplicablePolicy}(r,c)
 \]
 
-Trong đó `p` là principal đã xác thực, `a` là hành động như read/update/delete, `r` là tài nguyên cụ thể, `c` là ngữ cảnh như tenant, trạng thái, carrier hoặc nhiệm vụ hỗ trợ. Công thức là **mô hình tư duy**, không phải một thuật toán phải dùng nguyên văn.
+Where `p` is the authenticated principal, `a` is the action such as read/update/delete, `r` is the specific resource, and `c` is context such as tenant, status, carrier, or support assignment. This formula is a **mental model**, not a literal algorithm to copy verbatim.
 
-**Default deny:** khi không đủ thông tin để chứng minh quyền được cấp, không nên mặc định cho qua. Một lỗi truy vấn policy, dữ liệu quan hệ thiếu hoặc cơ chế phân quyền tạm không khả dụng không được bị chuyển thành “allow”.
+**Default deny:** when information is insufficient to prove permission was granted, never default to allowing. A policy query error, missing relationship data, or temporarily unavailable authorization mechanism must never degrade into “allow.”
 
-## 4. Định danh không phải bí mật hay vé vào cửa
+## 4. Identifiers Are Not Secrets or Entry Tickets
 
-### 4.1. Không dùng độ khó đoán của ID thay cho authorization
+### 4.1. Do Not Substitute ID Unpredictability for Authorization
 
-So sánh:
+Compare:
 
 ```text
 /v1/shipments/9027
@@ -143,77 +143,77 @@ So sánh:
 /v1/shipments/8f2dd4bd-c707-4028-a5f2-120cc778b173
 ```
 
-ID dài/ngẫu nhiên có thể giảm khả năng một người tự đoán ID tiếp theo, nhưng **không chứng minh quyền** khi ID đã bị chia sẻ. Cả ba URI đều phải được kiểm tra cùng chính sách khi đại diện cho tài nguyên được bảo vệ.
+Long/random IDs reduce the odds of someone guessing the next ID, yet **prove zero permission** once an ID is shared. All three URIs must enforce the same policy when representing protected resources.
 
-Đối với ID opaque, client **không nên phân tích tiền tố hoặc chuỗi con để suy tenant, shard hoặc quyền**. Nếu API cần cung cấp trạng thái hoặc loại tài nguyên, hãy công bố trường dữ liệu có ngữ nghĩa riêng theo phạm vi quyền thích hợp.
+For opaque IDs, clients **should not parse prefixes or substrings to infer tenant, shard, or permissions**. If an API needs to expose status or resource type, publish dedicated semantic fields under proper permission scopes.
 
-### 4.2. Biết ID có thể là hành vi bình thường
+### 4.2. Knowing an ID Is Normal Behavior
 
-ID xuất hiện trong response, link, webhook, thông báo đơn hàng, log có kiểm soát hoặc bản xuất dữ liệu. Một đối tác có thể có ID cũ sau khi hợp đồng vận chuyển kết thúc. **Hệ thống vẫn phải từ chối truy cập nếu quyền hiện tại không còn**, không xem việc “được biết ID từ trước” là giấy phép vĩnh viễn.
+IDs appear in responses, links, webhooks, order notifications, controlled logs, and data exports. A partner may retain an old ID after a shipping contract ends. **The system must still deny access if current permissions no longer hold**, never treating “previously knew the ID” as a permanent license.
 
-Đây cũng là lý do không nên coi “giấu ID trong giao diện” hoặc “chỉ trả ID khó đoán” là giải pháp cho BOLA/IDOR.
+This is why “hiding IDs in the UI” or “returning hard-to-guess IDs” is not a solution to BOLA/IDOR.
 
-### 4.3. Signed URL và capability URL là trường hợp riêng
+### 4.3. Signed URLs and Capability URLs Are a Special Case
 
-Một URL tải tài liệu có **chữ ký hoặc token năng lực** có thể được thiết kế sao cho **quyền truy cập nằm trong chính URL**. Khi đó, **URL đầy đủ trở thành một bearer credential có thời hạn**, khác với URI định danh thông thường.
+A document download URL carrying a **signature or capability token** may be designed so **access authority resides inside the URL itself**. In that case, **the full URL becomes a time-limited bearer credential**, distinct from a regular identifier URI.
 
-Ví dụ:
+For example:
 
 ```text
 GET https://files.example.test/download/OBJ-77?signature=<opaque-signed-value>&expires=...
 ```
 
-Nếu dịch vụ chủ ý dùng signed URL, cần giới hạn phạm vi đối tượng, quyền hành động, thời hạn hiệu lực, bảo vệ chữ ký và kế hoạch thu hồi nếu cần. Không log/chia sẻ URL như đường dẫn công khai vô hại. **Không suy ra rằng mọi `/documents/{id}` đều là signed URL**, và không dùng signed URL dài hạn để né toàn bộ quản trị quyền của API nghiệp vụ.
+If a service intentionally uses signed URLs, restrict object scope, permitted actions, expiration, signature protection, and revocation plans where needed. Never log or share the URL like a harmless public link. **Do not assume every `/documents/{id}` is a signed URL**, and do not use long-lived signed URLs to bypass business API authorization governance.
 
-## 5. Cô lập tenant: lọc phạm vi tin cậy ở mỗi lần truy cập
+## 5. Tenant Isolation: Filter by Trusted Scope on Every Access
 
-### 5.1. Sai lầm: tin `tenantId` do client tự truyền
+### 5.1. Mistake: Trusting a Client-Supplied `tenantId`
 
-Ví dụ có rủi ro:
+Risky example:
 
 ```http
 GET /v1/shipments/SHP-9027?tenantId=TENANT-A HTTP/1.1
 Host: logistics.example.test
-Authorization: Bearer <token-cua-user-b>
+Authorization: Bearer <user-b-token>
 ```
 
-Nếu backend lấy `tenantId` trong query làm bằng chứng quyền, `user-b` có thể chọn một tenant khác. **Query, path và body do caller kiểm soát không phải nguồn tin cậy để xác nhận tenant được phép truy cập.**
+If the backend takes `tenantId` from the query string as proof of authority, `user-b` can pick any tenant. **Caller-controlled query parameters, paths, and bodies are never trusted sources for confirming authorized tenants.**
 
-Chính sách phù hợp:
+Appropriate policy:
 
-1. Xác thực token/phiên hoặc workload identity và trích xuất principal đáng tin.
-2. Xác minh tenant đang hoạt động và quan hệ membership/ủy quyền của principal theo server-side policy.
-3. Nếu API cho phép chọn `tenantId` trong request, kiểm tra **tenant được chọn thuộc tập tenant mà principal được phép hành động**.
-4. Thực thi lọc theo tenant **và các quan hệ đối tượng** ở mọi lần truy vấn.
-5. Không lộ đối tượng thuộc tenant khác trong body, count, link, search result hoặc metadata.
+1. Authenticate the token/session or workload identity and extract a trusted principal.
+2. Verify the active tenant and the principal's membership/delegation via server-side policy.
+3. If the API allows selecting `tenantId` in a request, confirm **the chosen tenant belongs to the set the principal may act in**.
+4. Enforce filtering by tenant **and object relationships** on every query.
+5. Never expose objects from other tenants in bodies, counts, links, search results, or metadata.
 
-### 5.2. Scoping ở tầng truy vấn
+### 5.2. Query-Layer Scoping
 
-Một truy vấn **thiếu điều kiện quyền** có rủi ro:
+A query **missing permission predicates** is risky:
 
 ```sql
--- Chỉ lọc bằng ID, không có điều kiện tenant/quyền.
+-- Filters only by ID; lacks tenant/permission conditions.
 SELECT id, tenant_id, status, recipient_name
 FROM shipments
 WHERE id = :shipment_id;
 ```
 
-Ở API mà mọi shipment đều thuộc tenant và caller chỉ được xem phạm vi tenant hiện tại, có thể **bổ sung điều kiện tin cậy**:
+In an API where every shipment belongs to a tenant and callers see only their active tenant, **add a trusted predicate**:
 
 ```sql
--- Mã minh họa, không phải chính sách chung cho mọi role.
+-- Illustrative code, not a universal policy for all roles.
 SELECT id, tenant_id, status, recipient_name
 FROM shipments
 WHERE id = :shipment_id
   AND tenant_id = :authorized_tenant_id;
 ```
 
-Trong đó `authorized_tenant_id` **phải đến từ identity/policy đã xác minh**, không lấy trực tiếp từ tham số người dùng rồi gắn vào biến này.
+Here `authorized_tenant_id` **must come from verified identity/policy**, never directly from user parameters.
 
-Nhưng ngay cả truy vấn trên **chưa đủ** nếu trong cùng tenant có phân quyền theo người dùng hoặc nhóm. Ví dụ một carrier chỉ được xem các kiện đã được giao cho mình:
+Even this query is **insufficient** if permissions within a tenant vary by user or team. For example, a carrier may view only shipments assigned to them:
 
 ```sql
--- Điều kiện ví dụ: carrier đã xác minh và được cấp quyền đọc.
+-- Example predicate: verified carrier granted read access.
 SELECT s.id, s.tenant_id, s.status, s.recipient_name
 FROM shipments AS s
 WHERE s.id = :shipment_id
@@ -227,46 +227,46 @@ WHERE s.id = :shipment_id
   );
 ```
 
-**Không lấy `carrier_id` từ request rồi coi như danh tính đã xác minh.** Nếu principal là carrier, policy có thể ánh xạ nó đến `verified_carrier_id`. Nếu principal là người dùng tenant, cần nhánh quyền/membership riêng; không áp đặt cùng một SQL cho mọi vai trò.
+**Never take `carrier_id` from the request and treat it as a verified identity.** If the principal is a carrier, policy maps it to `verified_carrier_id`. If the principal is a tenant user, a separate permission/membership branch is needed; do not force one SQL pattern onto every role.
 
-### 5.3. Scoping tại API và tầng dữ liệu
+### 5.3. Scoping Across API and Data Layers
 
-Một số cách triển khai có thể bổ trợ nhau:
+Complementary controls across layers:
 
-| Lớp | Kiểm soát | Giới hạn |
+| Layer | Control | Limitation |
 | --- | --- | --- |
-| API/controller | Bắt buộc identity và action policy | Có thể bị bỏ qua nếu route mới không dùng middleware |
-| Service/domain | Kiểm tra quan hệ principal–resource, trạng thái | Phải thống nhất trên nhiều đường dẫn/operation |
-| Repository/ORM | Mặc định scope query theo tenant và quyền | Dễ bị bypass nếu có raw query hoặc admin path |
-| Database Row-Level Security (nếu có) | Hạn chế các hàng có thể truy cập theo context DB | Cần cấu hình trusted context, role và kiểm thử đường truy cập |
-| API gateway | Xác thực và policy ở mức route/client | Thường không có đủ trạng thái/quan hệ để quyết định quyền từng đối tượng |
+| API/controller | Enforce identity and action policy | Can be missed if new routes skip middleware |
+| Service/domain | Check principal–resource relationships, state | Must stay consistent across multiple paths/operations |
+| Repository/ORM | Default query scoping by tenant and permissions | Easily bypassed by raw SQL or admin paths |
+| Database Row-Level Security (if available) | Restrict accessible rows per DB context | Requires trusted context setup, roles, and access-path testing |
+| API gateway | Route/client authentication and coarse policy | Usually lacks state/relationships for per-object decisions |
 
-**Defense in depth** giúp giảm một lỗi đơn lẻ thành rò rỉ hàng loạt, nhưng **không thay thế định nghĩa policy rõ ràng**. Nếu API và DB áp dụng hai chính sách mâu thuẫn hoặc bỏ qua ngữ cảnh tenant ở một chỗ, vẫn có thể có lỗi.
+**Defense in depth** prevents a single mistake from turning into a mass leak, yet **does not replace clear policy definitions**. If the API and DB enforce conflicting policies or omit tenant context somewhere, bugs still happen.
 
-## 6. Không chỉ GET: quyền phải được kiểm tra theo hành động
+## 6. Not Just GET: Permissions Must Be Checked per Action
 
-Một principal được đọc kiện **không mặc nhiên** có quyền sửa, hủy, gán carrier, tải tài liệu hoặc thay chủ sở hữu. Phân quyền theo đối tượng phải bao trùm **mọi phương thức và hành động** mà API hỗ trợ.
+A principal allowed to read a shipment does **not automatically** have permission to edit, cancel, assign a carrier, download documents, or change ownership. Object-level authorization must cover **every HTTP method and action** supported by the API.
 
-| Yêu cầu | Quyết định phải xét |
+| Request | Decision to Evaluate |
 | --- | --- |
-| `GET /shipments/SHP-9027` | Caller có quyền đọc dữ liệu kiện này không? |
-| `HEAD /shipments/SHP-9027` | Có được nhận metadata/tín hiệu tồn tại của kiện không? |
-| `PATCH /shipments/SHP-9027` | Có quyền cập nhật kiện, trường và trạng thái được yêu cầu không? |
-| `DELETE /shipments/SHP-9027` | Có quyền xóa/hủy theo nghiệp vụ tại thời điểm này không? |
-| `GET /shipments/SHP-9027/documents/DOC-77` | Có quyền đọc **cả tài liệu và quan hệ tài liệu–kiện** không? |
-| `POST /orders/ORD-5831/shipments` | Có quyền tạo kiện cho **đơn đó**, thuộc tenant/đối tác đó không? |
-| `POST /shipments/SHP-9027:assign` | Có quyền phân công carrier và chọn carrier đích không? |
-| `GET /shipments?status=IN_TRANSIT` | Mọi phần tử trong collection đều thuộc phạm vi có thể đọc không? |
+| `GET /shipments/SHP-9027` | May the caller read this shipment's data? |
+| `HEAD /shipments/SHP-9027` | May they receive metadata or existence signals for this shipment? |
+| `PATCH /shipments/SHP-9027` | May they update this shipment, the requested fields, and state? |
+| `DELETE /shipments/SHP-9027` | May they delete/cancel under business rules right now? |
+| `GET /shipments/SHP-9027/documents/DOC-77` | May they read **both the document and the document–shipment link**? |
+| `POST /orders/ORD-5831/shipments` | May they create a shipment for **that order** in that tenant/partner scope? |
+| `POST /shipments/SHP-9027:assign` | May they assign carriers and choose the target carrier? |
+| `GET /shipments?status=IN_TRANSIT` | Are all items in the collection within readable scope? |
 
-### 6.1. Đọc được không có nghĩa sửa được
+### 6.1. Reading Does Not Imply Writing
 
-`carrier-17-app` có thể được phép xem `recipientName` và trạng thái của kiện `SHP-9027` để giao hàng, nhưng chỉ được cập nhật các trạng thái `PICKED_UP` hoặc `DELIVERED` theo chu trình nghiệp vụ. Nó không được thay `tenantId`, `declaredValue` hay người nhận bằng một `PATCH` tùy ý.
+`carrier-17-app` may be allowed to read `recipientName` and status on `SHP-9027` to deliver it, yet only allowed to update status to `PICKED_UP` or `DELIVERED` along the workflow. It must not change `tenantId`, `declaredValue`, or the recipient via an arbitrary `PATCH`.
 
-**Object-level authorization** quyết định quyền trên đối tượng. **Property-level authorization** quyết định caller được đọc/sửa những trường nào trong đối tượng đó. Cả hai cần thiết: cho phép đọc kiện nhưng lộ thông tin thanh toán không cần thiết vẫn là vi phạm quyền riêng tư.
+**Object-level authorization** governs access to the object. **Property-level authorization** governs which fields on that object the caller may read or edit. Both are needed: permitting a read while leaking unnecessary payment info still violates privacy.
 
-### 6.2. Quyền trong body và quan hệ tham chiếu
+### 6.2. Permissions on Body Fields and Referenced Relationships
 
-Ví dụ:
+Example:
 
 ```http
 POST /v1/orders/ORD-5831/shipments HTTP/1.1
@@ -281,17 +281,17 @@ Content-Type: application/json
 }
 ```
 
-Server phải kiểm tra caller có quyền tạo giao cho **`ORD-5831`**, có quyền sử dụng carrier `CAR-17` và địa chỉ `ADDR-81`, đồng thời các quan hệ hợp lệ. Chỉ kiểm tra `orderId` trong path mà bỏ qua những ID trong body là chưa đủ.
+The server must check that the caller is permitted to create a shipment for **`ORD-5831`**, is allowed to use carrier `CAR-17` and address `ADDR-81`, and that the relationships are valid. Checking only `orderId` in the path while ignoring IDs in the body is insufficient.
 
-Một lỗi phổ biến là **mass assignment/over-posting**: server bind mọi field từ JSON trực tiếp vào đối tượng dữ liệu, khiến client có thể tự gửi `ownerId`, `tenantId` hoặc `isAdmin` để thay đổi quyền/sở hữu. Cần dùng **allowlist trường được phép ghi**, kiểm tra quyền cấp trường và không cho client quyết định các thuộc tính sở hữu do server quản lý.
+A common flaw is **mass assignment/over-posting**: the server binds every JSON field straight into a data model, letting clients pass `ownerId`, `tenantId`, or `isAdmin` to alter permissions or ownership. Use **writable field allowlists**, enforce field-level checks, and prevent clients from setting server-managed ownership attributes.
 
-### 6.3. Một endpoint hành động có thể nhắm tới hai đối tượng
+### 6.3. An Action Endpoint Can Target Two Objects
 
-Ví dụ `POST /shipments/{id}:transfer` với `targetCarrierId` trong body không chỉ liên quan đến kiện nguồn. Policy cần xét người ra lệnh, kiện hiện tại, carrier đang giữ và carrier sẽ nhận. Nếu chỉ xác minh “caller có quyền sửa kiện” mà không kiểm tra **đích chuyển**, có thể cho chuyển dữ liệu sang tổ chức không được phép.
+For example, `POST /shipments/{id}:transfer` with `targetCarrierId` in the body involves more than the source shipment. Policy must consider the initiator, current shipment, holding carrier, and receiving carrier. Checking only “may the caller edit the shipment” without verifying the **transfer target** can expose data to an unauthorized organization.
 
-## 7. Nested URI không thay thế kiểm tra quan hệ cha–con
+## 7. Nested URIs Do Not Replace Parent–Child Relationship Checks
 
-Một endpoint lồng:
+A nested endpoint:
 
 ```http
 GET /v1/orders/ORD-5831/shipments/SHP-9027 HTTP/1.1
@@ -299,22 +299,22 @@ Host: logistics.example.test
 Authorization: Bearer <access-token>
 ```
 
-đưa ra **hai định danh**. Server cần bảo đảm:
+carries **two identifiers**. The server must guarantee:
 
-1. Caller có quyền xem đơn `ORD-5831` theo chính sách áp dụng cho endpoint.
-2. `SHP-9027` thực sự thuộc hoặc liên kết với đúng đơn `ORD-5831`.
-3. Caller có quyền đọc **kiện cụ thể** và những trường được trả.
+1. The caller is allowed to view order `ORD-5831` under the endpoint's policy.
+2. `SHP-9027` actually belongs to or links to order `ORD-5831`.
+3. The caller is allowed to read **that specific shipment** and the returned fields.
 
-Một implementation sai có thể chỉ lấy `shipmentId`:
+A buggy implementation might fetch only by `shipmentId`:
 
 ```text
-shipment = findById(shipmentId) // bỏ qua orderId trong URL
+shipment = findById(shipmentId) // ignores orderId in URL
 return shipment
 ```
 
-Khi ấy, một người dùng có thể thay `shipmentId` trong URL cha mà mình được phép đọc để yêu cầu một kiện không thuộc đơn đó. **Đường dẫn nhìn có vẻ đã scope theo cha, nhưng backend chưa thực thi quan hệ.**
+A user can then swap `shipmentId` inside a parent URL they are allowed to read to pull a shipment from another order. **The path looks parent-scoped, yet the backend never enforced the relationship.**
 
-Một truy vấn theo policy minh họa:
+Illustrative policy-scoped query:
 
 ```sql
 SELECT s.id, s.order_id, s.status
@@ -323,80 +323,80 @@ JOIN orders AS o ON o.id = s.order_id
 WHERE s.id = :shipment_id
   AND o.id = :order_id
   AND o.tenant_id = :authorized_tenant_id
-  -- Cần thêm policy người dùng/carrier/đối tượng tương ứng.
+  -- Additional user/carrier/object policy predicates required.
 ;
 ```
 
-Đây là ý tưởng kiểm tra **quan hệ và tenant**, không phải một lời hứa truy vấn này đủ cho mọi API. Với quan hệ nhiều–nhiều, cần kiểm tra bảng liên kết/membership thực tế thay vì giả định một khóa ngoại đơn.
+This illustrates **relationship and tenant** enforcement, not a promise that this query alone suffices for every API. For many-to-many relationships, check the actual join/membership table instead of assuming a single foreign key.
 
-## 8. Collection, tìm kiếm và phân trang cũng có thể làm lộ dữ liệu
+## 8. Collections, Search, and Pagination Can Also Leak Data
 
-Chỉ bảo vệ `GET /shipments/{id}` là chưa đủ. Dữ liệu của tenant khác có thể xuất hiện qua:
+Protecting `GET /shipments/{id}` alone is not enough. Other tenants' data can surface through:
 
-- `GET /shipments` hoặc các collection theo khách, carrier, đơn hàng.
-- `GET /shipments?trackingCode=...`, tìm kiếm toàn văn hoặc lọc theo trạng thái.
-- `totalCount`, facet, thống kê, autocomplete, danh sách ID và link gợi ý.
-- Cursor phân trang, bản xuất CSV, batch API và các endpoint báo cáo.
-- Cơ chế subscribe webhook hoặc event stream.
+- `GET /shipments` or collections scoped by customer, carrier, or order.
+- `GET /shipments?trackingCode=...`, full-text search, or status filters.
+- `totalCount`, facets, statistics, autocomplete, ID lists, and suggested links.
+- Pagination cursors, CSV exports, batch APIs, and reporting endpoints.
+- Webhook subscriptions or event streams.
 
-### 8.1. Thứ tự hợp lý về ngữ nghĩa
+### 8.1. Semantically Sound Order of Operations
 
-Với một request liệt kê:
+For a list request:
 
 ```http
 GET /v1/shipments?status=IN_TRANSIT&limit=20 HTTP/1.1
 Host: logistics.example.test
-Authorization: Bearer <token-cua-carrier-17>
+Authorization: Bearer <carrier-17-token>
 ```
 
-Ngữ nghĩa công khai phải tương đương:
+Public semantics must match:
 
 ```text
-AllowedShipments = những kiện carrier-17 được phép đọc
+AllowedShipments = shipments carrier-17 is permitted to read
 Filtered         = AllowedShipments ∩ (status = IN_TRANSIT)
-Ordered          = sort(Filtered, quy tắc đã công bố)
+Ordered          = sort(Filtered, published rules)
 Page             = paginate(Ordered, limit, cursor)
 ```
 
-Không được chọn 20 kiện từ **tất cả tenant trước**, rồi chỉ loại các kiện không có quyền và trả `hasMore`/`totalCount` tính theo toàn hệ thống. Cách đó có thể tiết lộ quy mô dữ liệu và làm sai ngữ nghĩa phân trang. Implementation có thể tối ưu thứ tự thực thi, nhưng **kết quả quan sát được** phải chỉ phản ánh tập dữ liệu được phép.
+Never fetch 20 shipments across **all tenants first**, strip out unauthorized items, and return system-wide `hasMore`/`totalCount`. That leaks data volume and breaks pagination semantics. Implementations may optimize execution order, provided **observable output** reflects only the authorized dataset.
 
-### 8.2. Cursor phải gắn với phạm vi quyền
+### 8.2. Cursors Must Bind to the Permission Scope
 
-Cursor là dữ liệu client gửi lại để lấy trang tiếp theo. Nếu cursor chứa offset/khóa nội bộ hoặc mã trạng thái, **client không được tự sửa nó để chuyển phạm vi**. Server cần kiểm tra token cursor, các điều kiện query, sort, tenant và principal/permission context phù hợp.
+A cursor is data the client sends back to fetch the next page. If the cursor encodes offsets, internal keys, or filter states, **the client must not be able to tamper with it to switch scopes**. The server must verify the cursor token, query conditions, sort, tenant, and principal/permission context.
 
-Khi quyền bị thu hồi giữa hai trang, không được cho trang tiếp tiếp tục trả dữ liệu từng được phép chỉ vì cursor được tạo trước đó. Hợp đồng cần mô tả thời hạn cursor, cách phát hiện cursor hết hạn/không hợp lệ và mức nhất quán snapshot. **Một snapshot cũ không phải giấy phép vượt quyền hiện tại.**
+If permissions are revoked between pages, the next page must not keep returning previously permitted data merely because the cursor was created earlier. The contract should specify cursor lifetime, invalidation/expiration detection, and snapshot consistency. **A stale snapshot is not a pass to bypass current permissions.**
 
-### 8.3. Không tiết lộ qua số đếm, facet và lỗi
+### 8.3. Do Not Leak Through Counts, Facets, or Errors
 
-Nếu `user-b` không có quyền xem `SHP-9027`, thì:
+If `user-b` has no permission to view `SHP-9027`, then:
 
 ```text
 GET /v1/shipments?trackingCode=SHP-9027
 ```
 
-không được trả dữ liệu của kiện A. Tùy hợp đồng, kết quả có thể là collection rỗng `200 {"data": []}`; endpoint lấy chi tiết có thể trả `404` để tránh xác nhận sự tồn tại. **Count, suggest, facet và metadata phải tuân cùng phạm vi quyền**, kể cả khi body chính đã lọc đúng.
+must not return Tenant A's shipment data. Depending on the contract, the result may be an empty collection `200 {"data": []}`; a detail endpoint may return `404` to avoid confirming existence. **Counts, suggestions, facets, and metadata must enforce the same permission scope**, even when the main body filters properly.
 
-## 9. Phản hồi 401, 403 hay 404 khi caller biết ID của người khác?
+## 9. Return `401`, `403`, or `404` When a Caller Knows Someone Else's ID?
 
-HTTP status có thể làm lộ thông tin nếu dùng thiếu nhất quán. Cần phân biệt:
+HTTP status codes can leak information if used inconsistently. Distinguish:
 
-| Tình huống | Phản hồi có thể phù hợp | Diễn giải |
+| Scenario | Potentially Appropriate Response | Interpretation |
 | --- | --- | --- |
-| Không gửi credential hoặc credential không hợp lệ | `401 Unauthorized` với challenge phù hợp | Chưa được xác thực hợp lệ |
-| Đã xác thực nhưng không có quyền với đối tượng | `403 Forbidden` | Từ chối thao tác cho principal này |
-| Muốn không tiết lộ đối tượng có tồn tại với principal này | `404 Not Found` | API có thể **che giấu** sự tồn tại của tài nguyên bị cấm |
-| ID đúng cú pháp nhưng tài nguyên không tồn tại | `404 Not Found` | Không có representation phù hợp ở URI |
-| Tài nguyên từng tồn tại nhưng đã bị loại bỏ lâu dài, và được phép tiết lộ | `410 Gone` trong điều kiện thích hợp | Không tự dùng để tiết lộ lịch sử của đối tượng không có quyền |
-| Có quyền đọc nhưng không có quyền xóa | `403` hoặc `404` theo chính sách che giấu | Phải kiểm tra **hành động**, không chỉ quyền đọc |
+| Missing or invalid credentials | `401 Unauthorized` with proper challenge | Not validly authenticated |
+| Authenticated, lacks permission on the object | `403 Forbidden` | Action denied for this principal |
+| Want to conceal whether object exists from this principal | `404 Not Found` | API may **hide** existence of forbidden resources |
+| Valid ID syntax, resource does not exist | `404 Not Found` | No representation at this URI |
+| Resource once existed, permanently removed, and safe to disclose | `410 Gone` under appropriate conditions | Do not use to disclose history of unauthorized objects |
+| Has read permission, lacks delete permission | `403` or `404` per concealment policy | Must check **action**, not just read permission |
 
-**`404` không chứng minh “ID chưa từng tồn tại”**. API có thể chủ ý trả cùng một kết quả cho tài nguyên không tồn tại và tài nguyên không được phép xem, nhằm hạn chế khả năng dò sự tồn tại.
+**`404` does not prove “the ID has never existed.”** An API may intentionally return the same response for nonexistent resources and forbidden resources to curb existence probing.
 
-### 9.1. Ví dụ response che giấu
+### 9.1. Example Concealment Response
 
 ```http
 GET /v1/shipments/SHP-9027 HTTP/1.1
 Host: logistics.example.test
-Authorization: Bearer <token-cua-user-b>
+Authorization: Bearer <user-b-token>
 ```
 
 ```http
@@ -412,34 +412,34 @@ Cache-Control: no-store
 }
 ```
 
-Response trên là **quy ước minh họa** cho một tài nguyên không được phép tiết lộ. Không nên trả:
+This is an **illustrative convention** for a resource that must not be disclosed. Never return:
 
 ```json
 {
   "code": "ACCESS_DENIED",
-  "detail": "Shipment SHP-9027 thuộc TENANT-A, còn bạn là TENANT-B"
+  "detail": "Shipment SHP-9027 belongs to TENANT-A, while you are TENANT-B"
 }
 ```
 
-vì nó trực tiếp tiết lộ mối quan hệ tenant/đối tượng mà hệ thống muốn bảo vệ. Kết hợp status, body, header và hành vi cache phải nhất quán, tránh một code path khác xác nhận tài nguyên tồn tại dù route chính đã trả `404`.
+because it directly leaks the tenant/object relationship you want to protect. Status, body, headers, and caching must stay consistent so another code path does not confirm existence after the main route returned `404`.
 
-### 9.2. Không kỳ vọng che giấu tuyệt đối chỉ bằng status
+### 9.2. Do Not Expect Perfect Concealment from Status Alone
 
-Hai endpoint trả cùng `404` nhưng **độ trễ, kích thước response, metadata hoặc hành vi redirect** quá khác có thể vẫn tạo tín hiệu về sự tồn tại tài nguyên. Cần kiểm thử side channel theo rủi ro và tránh thông tin nhạy cảm trong response/log; tuy nhiên, không nên hứa “chỉ cần đổi 403 thành 404 là hoàn toàn không thể suy ra gì”.
+Two endpoints returning identical `404` codes whose **latency, response size, metadata, or redirect behavior** differ noticeably can still leak resource existence. Test side channels according to risk and keep sensitive details out of responses/logs, while never promising “switching 403 to 404 makes inference impossible.”
 
-Ngoài ra, 404 có thể được cache trong một số ngữ cảnh theo ngữ nghĩa HTTP. Với tài nguyên nhạy cảm và phản hồi phụ thuộc quyền, có thể chọn `Cache-Control: no-store` như ví dụ để tránh lưu/tái sử dụng ngoài dự kiến.
+Also, `404` responses can be cached under HTTP semantics in some contexts. For sensitive resources and permission-dependent responses, `Cache-Control: no-store` as shown helps avoid unintended storage or reuse.
 
-### 9.3. Xác thực không đúng không phải 404 tùy tiện
+### 9.3. Bad Authentication Is Not an Arbitrary `404`
 
-Nếu thiếu token hoặc token không hợp lệ trên một API yêu cầu xác thực, `401` cùng `WWW-Authenticate` thích hợp thường là tín hiệu đúng. Việc che giấu đối tượng khi caller **đã xác thực** nhưng không có quyền là một quyết định khác. Đừng làm mọi loại thất bại thành `404` nếu điều đó phá hợp đồng xác thực và khiến consumer không biết phải xin token mới.
+If a token is missing or invalid on an authenticated API, `401` with an appropriate `WWW-Authenticate` header is usually the right signal. Concealing an object when an **authenticated** caller lacks permission is a separate decision. Do not turn every failure into `404` if that breaks the auth contract and prevents consumers from knowing when to refresh credentials.
 
-## 10. Tránh rò rỉ ở response, trường dữ liệu và liên kết
+## 10. Prevent Leaks in Responses, Fields, and Links
 
-### 10.1. Chỉ trả trường cần thiết cho chủ thể được phép
+### 10.1. Return Only Fields Necessary for the Authorized Subject
 
-Ngay cả khi `carrier-17-app` được đọc `SHP-9027`, không có nghĩa ứng dụng này cần thấy **địa chỉ thanh toán, thông tin thẻ, ghi chú hỗ trợ nội bộ hoặc lịch sử của người nhận**. Hợp đồng nên có biểu diễn phù hợp từng vai trò/ngữ cảnh và loại trừ các trường nhạy cảm.
+Even when `carrier-17-app` may read `SHP-9027`, it does not need **billing addresses, card details, internal support notes, or recipient history**. Contracts should tailor representations to each role/context and exclude sensitive fields.
 
-Ví dụ một response tối giản:
+Example minimal response:
 
 ```http
 HTTP/1.1 200 OK
@@ -454,52 +454,52 @@ Cache-Control: private, no-store
 }
 ```
 
-**Không gửi toàn bộ object từ database rồi dựa vào UI để ẩn field**. Server phải giới hạn dữ liệu trước khi serialize, kể cả nested objects, relationship expansion, debug fields và dữ liệu được cung cấp qua những endpoint phụ.
+**Never send full database objects and rely on the UI to hide fields.** The server must filter data prior to serialization, including nested objects, expanded relationships, debug fields, and secondary endpoints.
 
-### 10.2. ETag và 304 vẫn phải kiểm tra quyền
+### 10.2. `ETag` and `304` Still Require Authorization
 
-Client có thể gửi:
+A client may send:
 
 ```http
 GET /v1/shipments/SHP-9027 HTTP/1.1
 Host: logistics.example.test
-Authorization: Bearer <token-cua-carrier-17>
+Authorization: Bearer <carrier-17-token>
 If-None-Match: "shipment-rev-4"
 ```
 
-Nếu carrier đã bị hủy phân công sau khi có ETag này, server **không được trả `304 Not Modified` như thể quyền vẫn còn** để client dùng bản cache có dữ liệu nhạy cảm. Conditional request và cache validator áp dụng **sau khi xử lý quyền truy cập hiện tại**, và ETag cần tương ứng với biểu diễn người gọi được phép nhận.
+If the carrier was unassigned after obtaining that ETag, the server **must not return `304 Not Modified` as if access still stood**, letting the client keep using cached sensitive data. Conditional requests and cache validators apply **after checking current access permissions**, and ETags should reflect the representation the caller is allowed to see.
 
-Một tài nguyên có thể có biểu diễn khác nhau theo quyền; chỉ dùng một ETag toàn cục mà không xét representation và cache context có thể gây rò rỉ hoặc lỗi cập nhật.
+A resource may have distinct representations per permission level; using a single global ETag without considering representation and cache context can cause leaks or update errors.
 
-### 10.3. Tài liệu, ảnh và URL tải xuống
+### 10.3. Documents, Images, and Download URLs
 
-Một endpoint `GET /shipments/SHP-9027/documents/DOC-77` phải xác minh:
+An endpoint `GET /shipments/SHP-9027/documents/DOC-77` must verify:
 
-- Tài liệu `DOC-77` thực sự được gắn với `SHP-9027`.
-- Caller có quyền đọc kiện và **loại tài liệu** tương ứng.
-- Dữ liệu hoặc signed URL không bị đưa vào public cache hoặc log ngoài chính sách.
-- Nếu quyền bị thu hồi, cơ chế cấp signed URL mới không tiếp tục cho truy cập; với URL đã cấp còn hiệu lực, cần đánh giá rủi ro TTL và khả năng vô hiệu hóa.
+- Document `DOC-77` is genuinely attached to `SHP-9027`.
+- The caller has permission to read both the shipment and **the document type**.
+- Data or signed URLs are not exposed in public caches or out-of-policy logs.
+- When permissions are revoked, no new signed URLs are issued; for already-issued valid URLs, assess TTL risk and invalidation capabilities.
 
-**Tài liệu là một tài nguyên cần phân quyền**, không phải một đường dẫn tệp có thể tải tự do vì biết tên file.
+**A document is an authorized resource**, not a file path anyone can download once they know the filename.
 
-## 11. Cập nhật, xóa và thay đổi quyền phải an toàn dưới xử lý đồng thời
+## 11. Updates, Deletes, and Permission Changes Must Be Safe Under Concurrency
 
-### 11.1. Kiểm tra quyền rồi ghi sau có thể xuất hiện race
+### 11.1. Check-Then-Write Can Introduce Races
 
-Giả sử:
+Suppose:
 
-1. `carrier-17-app` được phép cập nhật `SHP-9027` vì đang được phân công.
-2. API kiểm tra quyền và thấy `CAR-17` đang phụ trách.
-3. Một giao dịch khác chuyển kiện sang `CAR-18`.
-4. Request cũ tiếp tục ghi trạng thái giao hàng.
+1. `carrier-17-app` is allowed to update `SHP-9027` while assigned.
+2. The API checks permissions and sees `CAR-17` is assigned.
+3. Another transaction reassigns the shipment to `CAR-18`.
+4. The first request proceeds to write delivery status.
 
-Nếu không bảo vệ điều kiện ở thời điểm ghi, service có thể cho carrier cũ sửa kiện sau khi quyền đã bị thu hồi.
+Without write-time guards, the service can let the old carrier update the shipment after losing permission.
 
-Đối với bất biến có thể thay đổi, cần dùng transaction, kiểm tra điều kiện tại điểm ghi hoặc mô hình nhất quán phù hợp. Ví dụ SQL khái niệm:
+For mutable invariants, use transactions, write-time conditional checks, or an appropriate consistency model. Conceptual SQL:
 
 ```sql
--- Ví dụ chỉ dành cho caller là carrier đã xác thực;
--- cần kiểm tra thêm action policy, trạng thái chuyển đổi hợp lệ.
+-- Example only for an authenticated carrier caller;
+-- also check action policy and valid state transitions.
 UPDATE shipments
 SET status = :new_status
 WHERE id = :shipment_id
@@ -508,11 +508,11 @@ WHERE id = :shipment_id
   AND status = :expected_status;
 ```
 
-Ứng dụng cần xác nhận **số hàng thực sự được cập nhật**, phân biệt không tồn tại/không đủ quyền/xung đột theo chính sách, và bảo đảm thay đổi quan hệ/phân công không thể vượt kiểm soát đồng thời. Query trên **không phải** giải pháp đầy đủ nếu quyền còn phụ thuộc membership, các bảng quan hệ khác hoặc trạng thái phân công trong service riêng.
+The application must verify **affected row count**, distinguish missing/unauthorized/conflict per policy, and prevent assignment changes from slipping past concurrency controls. This query alone is **not** sufficient if permissions also depend on memberships, other relation tables, or assignments in another service.
 
-### 11.2. `If-Match` bảo vệ phiên bản, không tự tạo quyền
+### 11.2. `If-Match` Protects Versions, Not Authorization
 
-Một client đọc được ETag và gửi:
+A client reads an ETag and sends:
 
 ```http
 PATCH /v1/shipments/SHP-9027 HTTP/1.1
@@ -524,123 +524,123 @@ Content-Type: application/merge-patch+json
 {"status": "DELIVERED"}
 ```
 
-`If-Match` giúp tránh ghi đè phiên bản dữ liệu không còn khớp, thường trả `412 Precondition Failed` khi điều kiện không thỏa. Nhưng **có ETag không chứng minh được quyền hiện tại**, và caller biết ETag của một shipment khác vẫn không được sửa nó. Phải kiểm tra cả action, resource và phiên bản.
+`If-Match` prevents overwriting a stale version, usually returning `412 Precondition Failed` on mismatch. Yet **having an ETag proves no current permission**, and a caller knowing another shipment's ETag still cannot edit it. Always check action, resource, and version together.
 
-### 11.3. Không dùng retry hay idempotency key để bỏ qua quyền mới
+### 11.3. Never Use Retries or Idempotency Keys to Bypass New Permissions
 
-Một yêu cầu `POST` trước đó được phép nhưng response mất. Khi client retry với cùng `Idempotency-Key`, server cần đối chiếu ý định/kết quả theo hợp đồng, **không xem key là credential thay thế quyền**. Key có thể được scope theo principal, tenant và operation để tránh người khác dùng trùng key lấy kết quả đã ghi.
+A prior `POST` succeeded, but the response was lost. When the client retries with the same `Idempotency-Key`, the server reconciles intent/result per contract—**never treating the key as a credential replacing authorization**. Keys can be scoped by principal, tenant, and operation so another caller reusing the same key cannot retrieve recorded results.
 
-Nếu quyền đã bị thu hồi, việc có trả lại kết quả của request cũ hay từ chối chi tiết nhạy cảm phải được định nghĩa cẩn thận: không để kho dữ liệu idempotency trở thành đường truy cập vòng qua authorization.
+If permission has since been revoked, whether to replay the prior response or withhold sensitive details must be carefully defined: never let an idempotency store become a backdoor around authorization.
 
-## 12. Ủy quyền giữa service và rủi ro “confused deputy”
+## 12. Service-to-Service Delegation and the “Confused Deputy” Risk
 
-Một kiến trúc thường gồm:
+A typical architecture includes:
 
 ```mermaid
 flowchart LR
-    U["Client / đối tác"] --> G["API Gateway"]
+    U["Client / Partner"] --> G["API Gateway"]
     G --> S["Shipments Service"]
     S --> D["Documents Service"]
     S --> O["Orders Service"]
-    G -. "Principal đã xác thực" .-> S
-    S -. "Ngữ cảnh quyền đã kiểm tra" .-> D
+    G -. "Authenticated principal" .-> S
+    S -. "Verified permission context" .-> D
 ```
 
-Gateway có thể xác thực token, nhưng downstream vẫn cần biết **yêu cầu đang phục vụ ai và được phép làm gì**. Nếu `Shipments Service` dùng credential quản trị của chính mình để tải **bất kỳ** `DOC-77` từ `Documents Service` theo ID do client đưa, nó có thể bị biến thành một *confused deputy*: một dịch vụ có quyền rộng vô tình hành động thay caller không có quyền.
+The gateway can validate tokens, yet downstream services still need to know **whom the request serves and what is permitted**. If `Shipments Service` uses its own admin credentials to fetch **any** `DOC-77` from `Documents Service` using a client-supplied ID, it becomes a *confused deputy*: a privileged service tricked into acting for an unprivileged caller.
 
-Các cách bảo vệ:
+Mitigations:
 
-- **Truyền ngữ cảnh danh tính đã xác minh** qua kênh tin cậy; không chấp nhận client tự gán header như `X-User-Id`/`X-Tenant-Id`.
-- **Kiểm tra quyền ở service thực sự sở hữu tài nguyên**, hoặc có một policy decision/authorization service nhất quán và được thực thi ở mọi đường truy cập.
-- Giới hạn service credential ở phạm vi tối thiểu; không dùng token nội bộ có quyền rộng làm lý do bỏ qua quyền người dùng cuối.
-- Khi có ủy quyền giữa service, dùng cơ chế delegation/token exchange hoặc signed assertions phù hợp với kiến trúc, có kiểm tra audience/scope và thời hạn.
-- Ghi lại **caller gốc và service trung gian** để audit, tránh ghi nhận mọi thao tác như do một service account chung thực hiện.
+- **Propagate verified identity context** over trusted channels; never accept client-forged headers like `X-User-Id`/`X-Tenant-Id`.
+- **Enforce authorization in the resource-owning service**, or via a consistent policy decision/authorization service applied on every access path.
+- Scope service credentials to least privilege; never use broad internal tokens to skip end-user checks.
+- When delegating across services, use token exchange/delegation or signed assertions suited to the architecture, verifying audience/scope and expiration.
+- Log **both original caller and intermediary service** for audit, rather than attributing every action to a generic service account.
 
-**Header chỉ đáng tin vì ranh giới kiểm soát và xác minh nguồn**, không vì tên header bắt đầu bằng `X-Verified-`. Nếu backend có thể bị gọi trực tiếp từ Internet, những header đó có thể bị giả mạo.
+**Headers are trustworthy only because of boundary controls and source verification**, not because their name starts with `X-Verified-`. If the backend is directly reachable from the Internet, those headers can be spoofed.
 
-## 13. Trường hợp hợp lệ: chia sẻ, chuyển giao và hỗ trợ liên tenant
+## 13. Valid Cases: Cross-Tenant Sharing, Handoffs, and Support
 
-Cô lập dữ liệu **không có nghĩa cấm mọi tương tác giữa tenant**. Hệ thống vận chuyển có thể cần chia sẻ một kiện với carrier, khách nhận, đối tác bảo hiểm hoặc nhóm hỗ trợ. Khi ấy, phải mô hình hóa **quan hệ được cấp quyền rõ ràng**.
+Data isolation **does not forbid all cross-tenant interaction**. A logistics platform may share a shipment with a carrier, recipient, insurance partner, or support team. In those cases, model **explicitly authorized relationships**.
 
-| Trường hợp | Ví dụ chính sách hợp lệ | Điều kiện cần bảo vệ |
+| Case | Example Valid Policy | Conditions to Protect |
 | --- | --- | --- |
-| Carrier được giao kiện | `CAR-17` đọc trạng thái/địa chỉ giao cần thiết | Phân công còn hiệu lực, giới hạn trường và hành động |
-| Khách nhận xem tracking | Link/token được cấp riêng với quyền đọc hạn chế | Không lộ tài liệu nội bộ, TTL/thu hồi khi cần |
-| Chuyển carrier | Người có quyền điều phối chuyển từ `CAR-17` sang `CAR-18` | Thu hồi quyền cũ, cấp quyền mới, xử lý race |
-| Nhân viên hỗ trợ | Truy cập có lý do, scope, thời hạn | Audit, phê duyệt và giám sát theo rủi ro |
-| Tổng hợp báo cáo nhiều tenant | Dịch vụ báo cáo được ủy quyền với dữ liệu đủ điều kiện | Không lộ dữ liệu hàng-level hoặc thông tin tái nhận diện ngoài mục đích |
+| Assigned carrier | `CAR-17` reads status/delivery address as needed | Active assignment, restricted fields and actions |
+| Recipient tracking | Dedicated link/token with limited read access | Hide internal docs, TTL/revocation as needed |
+| Carrier handoff | Authorized dispatcher switches `CAR-17` to `CAR-18` | Revoke old access, grant new access, handle races |
+| Support agent | Access with reason, scope, and expiration | Audit, approval, and risk-based monitoring |
+| Multi-tenant reporting | Authorized reporting service on qualifying data | No row-level or re-identifiable leaks beyond purpose |
 
-Đặc biệt, một API có thể cho một principal tham gia **nhiều tenant**; lúc đó chỉ dựa vào một claim `tenantId` cố định trong token có thể không đủ. Phải xác định **tenant đang được chọn và quyền trên từng tenant** từ nguồn tin cậy. Ngược lại, token dành cho tenant A không tự có quyền với tenant B chỉ vì client gửi `tenantId=B`.
+In particular, an API may let a principal belong to **multiple tenants**; relying on a single fixed `tenantId` claim in a token may be insufficient. Determine the **selected active tenant and per-tenant permissions** from a trusted source. Conversely, a token issued for Tenant A never automatically grants access to Tenant B just because the client sends `tenantId=B`.
 
-**Quyền có vòng đời.** Membership bị xóa, đơn thay người phụ trách, hợp đồng đối tác hết hạn hoặc người dùng bị khóa đều phải ảnh hưởng đến quyết định truy cập theo mô hình nhất quán đã công bố.
+**Permissions have a lifecycle.** Removed memberships, reassigned orders, expired partner contracts, and suspended users must all affect access decisions consistently per the published model.
 
-## 14. Kiểm thử chống BOLA/IDOR theo ma trận principal–resource–action
+## 14. Testing Against BOLA/IDOR with a Principal–Resource–Action Matrix
 
-### 14.1. Không chỉ test một người dùng hợp lệ
+### 14.1. Do Not Test Only One Valid User
 
-Một bài test `GET /shipments/SHP-9027 -> 200` khi dùng token của tenant A chỉ chứng minh **happy path**. Cần test **negative authorization** với người dùng/đối tác khác và từng loại thao tác.
+A test `GET /shipments/SHP-9027 -> 200` with Tenant A's token proves only the **happy path**. Run **negative authorization** tests across other users/partners and every operation type.
 
-| Mã test | Principal | Tài nguyên/hành động | Kỳ vọng |
+| Test ID | Principal | Resource / Action | Expected Outcome |
 | --- | --- | --- | --- |
-| A01 | `user-a` được phép | Đọc `SHP-9027` | `200` và chỉ những trường được phép |
-| A02 | `user-b` tenant B | Đọc `SHP-9027` | `403`/`404` theo chính sách; không lộ dữ liệu |
-| A03 | `carrier-17-app` | Đọc kiện đang được giao `SHP-9027` | Thành công trong phạm vi quyền đọc |
-| A04 | `carrier-17-app` | Đọc `SHP-9028` giao cho carrier khác | Từ chối, dù cùng tenant |
-| A05 | `carrier-17-app` | `PATCH` trường không được phép sửa | Từ chối; dữ liệu giữ nguyên |
-| A06 | `user-a` chỉ có quyền đọc | `DELETE /shipments/SHP-9027` | Từ chối; không thay trạng thái |
-| A07 | Không có token | Đọc shipment yêu cầu xác thực | `401`/challenge phù hợp |
-| A08 | Token hợp lệ nhưng scope thiếu | Đọc/cập nhật theo action bị cấm | Từ chối theo chính sách |
-| A09 | `user-b` | `GET /shipments?trackingCode=SHP-9027` | Không có dữ liệu ngoài quyền; count/facet không lộ |
-| A10 | `user-b` | `HEAD /shipments/SHP-9027` | Không lộ metadata tồn tại ngoài quyền |
-| A11 | `user-b` | `GET /orders/ORD-5831/shipments/SHP-9027` | Không vượt quyền dù biết cả hai ID |
-| A12 | Caller có quyền đơn khác | Gửi `orderId` hoặc `pickupAddressId` của A trong body | Từ chối tham chiếu không có quyền |
-| A13 | Caller hợp lệ | Gửi `tenantId` khác trong query/body | Không chuyển quyền dựa vào input |
-| A14 | Caller hợp lệ | Gửi `ownerId`/`isAdmin` trong PATCH | Không cho sửa trường quyền sở hữu bị cấm |
-| A15 | Carrier cũ đã bị thu hồi phân công | Đọc/update kiện qua ID đã lưu | Từ chối theo quyền hiện tại |
-| A16 | Carrier mới được phân công | Đọc/update đúng phạm vi được cấp | Thành công theo chính sách mới |
-| A17 | Caller nhận ETag trước khi bị thu hồi quyền | GET có `If-None-Match` | Không trả `304` để bỏ qua kiểm tra quyền |
-| A18 | Caller nhận cursor trước khi bị thu hồi quyền | Trang kế tiếp | Không trả dữ liệu ngoài quyền hiện tại |
-| A19 | `user-b` | Dùng lại idempotency key của `user-a` | Không nhận kết quả/secret của A |
-| A20 | Caller không có quyền tài liệu | Tải `DOC-77` qua route/download | Từ chối hoặc không cấp URL truy cập |
-| A21 | Caller có quyền read nhưng không có quyền subscribe | Đăng ký webhook cho shipment của người khác | Từ chối; không gửi sự kiện nhạy cảm |
-| A22 | Support agent không có nhiệm vụ hợp lệ | Truy cập cross-tenant | Từ chối; không có “đường tắt nội bộ” |
-| A23 | Dịch vụ trung gian với token service rộng | Đọc tài liệu theo ID caller không có quyền | Không dùng service credential để bypass quyền caller |
-| A24 | Caller đang ghi khi quyền bị thu hồi | PATCH cạnh tranh với transfer | Không ghi vượt quyền sau khi chính sách không còn thỏa |
+| A01 | Authorized `user-a` | Read `SHP-9027` | `200` and permitted fields only |
+| A02 | `user-b` (Tenant B) | Read `SHP-9027` | `403`/`404` per policy; no data leaked |
+| A03 | `carrier-17-app` | Read assigned `SHP-9027` | Succeeds within read scope |
+| A04 | `carrier-17-app` | Read `SHP-9028` assigned to another carrier | Denied, even in same tenant |
+| A05 | `carrier-17-app` | `PATCH` disallowed field | Denied; data unchanged |
+| A06 | Read-only `user-a` | `DELETE /shipments/SHP-9027` | Denied; state unchanged |
+| A07 | No token | Read protected shipment | `401` / proper challenge |
+| A08 | Valid token, missing scope | Read/update forbidden action | Denied per policy |
+| A09 | `user-b` | `GET /shipments?trackingCode=SHP-9027` | No unauthorized data; counts/facets leak nothing |
+| A10 | `user-b` | `HEAD /shipments/SHP-9027` | No leaked existence metadata |
+| A11 | `user-b` | `GET /orders/ORD-5831/shipments/SHP-9027` | No privilege bypass even knowing both IDs |
+| A12 | Caller owning another order | Pass A's `orderId` or `pickupAddressId` in body | Reject unauthorized reference |
+| A13 | Valid caller | Pass another `tenantId` in query/body | Never switches authority based on input |
+| A14 | Valid caller | Pass `ownerId`/`isAdmin` in PATCH | Blocks editing forbidden ownership fields |
+| A15 | Former carrier after unassignment | Read/update via saved ID | Denied under current permissions |
+| A16 | Newly assigned carrier | Read/update within granted scope | Succeeds under new policy |
+| A17 | Caller got ETag before revocation | GET with `If-None-Match` | Must not return `304` bypassing checks |
+| A18 | Caller got cursor before revocation | Next page | Never returns newly unauthorized items |
+| A19 | `user-b` | Reuse `user-a`'s idempotency key | Never receives A's result or secrets |
+| A20 | Caller without document access | Download `DOC-77` via route/download | Denied or no URL issued |
+| A21 | Read-only caller lacking subscribe right | Subscribe webhook to another's shipment | Denied; no sensitive events sent |
+| A22 | Support agent without valid assignment | Cross-tenant access | Denied; no “internal shortcut” |
+| A23 | Intermediary service with broad token | Read doc by ID caller lacks access to | Service credentials never bypass caller checks |
+| A24 | Caller writing as access is revoked | PATCH racing with transfer | Never writes after policy ceases to hold |
 
-**Chỉ tiêu kiểm thử không dừng ở status:** còn phải xác nhận không có dữ liệu nhạy cảm trong body, header, error details, log được chia sẻ, count, cache và webhook; không có tác dụng phụ cập nhật/xóa trái quyền.
+**Verification goes beyond status codes:** also verify no sensitive data appears in bodies, headers, error details, shared logs, counts, caches, or webhooks, and that no unauthorized updates/deletes occurred.
 
-### 14.2. Ví dụ kịch bản tự động
+### 14.2. Automated Scenario Examples
 
 ```gherkin
-Feature: Cô lập truy cập kiện hàng theo tenant và carrier
+Feature: Isolate shipment access by tenant and carrier
 
-  Scenario: Người dùng tenant B biết ID kiện của tenant A
-    Given shipment SHP-9027 thuộc TENANT-A
-    And user-b đã được xác thực thuộc TENANT-B
-    When user-b gọi GET /v1/shipments/SHP-9027
-    Then API trả 404 theo chính sách che giấu của ví dụ
-    And response không chứa tên tenant A hay dữ liệu shipment
+  Scenario: Tenant B user knows Tenant A shipment ID
+    Given shipment SHP-9027 belongs to TENANT-A
+    And user-b is authenticated in TENANT-B
+    When user-b calls GET /v1/shipments/SHP-9027
+    Then the API returns 404 per the example concealment policy
+    And the response contains neither Tenant A's name nor shipment data
 
-  Scenario: Carrier biết ID nhưng không được phân công
-    Given shipment SHP-9028 được giao cho CAR-18
-    And carrier-17-app đã xác thực thành công
-    When carrier-17-app gọi PATCH /v1/shipments/SHP-9028
-    Then API từ chối cập nhật
-    And dữ liệu và trạng thái shipment SHP-9028 không thay đổi
+  Scenario: Carrier knows ID but is not assigned
+    Given shipment SHP-9028 is assigned to CAR-18
+    And carrier-17-app is authenticated successfully
+    When carrier-17-app calls PATCH /v1/shipments/SHP-9028
+    Then the API rejects the update
+    And shipment SHP-9028 data and status remain unchanged
 
-  Scenario: Phân quyền của carrier bị thu hồi
-    Given CAR-17 đã được phép đọc SHP-9027
-    And API chuyển phân công SHP-9027 sang CAR-18
-    When carrier-17-app gọi lại GET /v1/shipments/SHP-9027
-    Then API từ chối theo quyền hiện tại
-    And không trả 304 chỉ vì client còn ETag cũ
+  Scenario: Carrier assignment is revoked
+    Given CAR-17 was permitted to read SHP-9027
+    And the API reassigns SHP-9027 to CAR-18
+    When carrier-17-app calls GET /v1/shipments/SHP-9027 again
+    Then the API denies access per current permissions
+    And does not return 304 just because the client holds an old ETag
 ```
 
-**Dữ liệu nền phải được kiểm soát:** token nào thuộc tenant nào, kiện nào gắn carrier nào, ai có quyền đọc/sửa, trạng thái chuyển giao và mức quyền trên tài liệu. Nếu không cố định điều kiện kiểm thử, test có thể pass sai hoặc chập chờn vì assignment thay đổi.
+**Test fixtures must be tightly controlled:** which tokens belong to which tenants, which shipments belong to which carriers, who can read/edit, transfer states, and document permissions. Uncontrolled fixtures cause false passes or flaky tests as assignments change.
 
-### 14.3. Test mỗi đường truy cập, không chỉ endpoint chính
+### 14.3. Test Every Access Path, Not Only the Main Endpoint
 
-Đối với cùng một shipment, hãy kiểm tra:
+For the same shipment, check:
 
 ```text
 GET /v1/shipments/{id}
@@ -653,58 +653,58 @@ PATCH /v1/shipments/{id}
 DELETE /v1/shipments/{id}
 ```
 
-Ngoài ra, kiểm tra search, export/report, batch, webhook, file storage và các đường nội bộ có thể được gọi trực tiếp. Một route được bảo vệ tốt **không chứng minh các route khác cũng đúng**.
+Also test search, exports/reports, batches, webhooks, file storage, and directly reachable internal routes. One well-protected route **does not prove other routes are safe**.
 
-## 15. Lỗi thiết kế phổ biến và cách sửa
+## 15. Common Design Flaws and Fixes
 
-| Thiết kế có vấn đề | Vì sao sai | Cách bảo vệ |
+| Problematic Design | Why It Fails | Protection |
 | --- | --- | --- |
-| Chỉ dùng UUID khó đoán | ID có thể bị biết từ nơi khác | Kiểm tra quyền trên từng đối tượng |
-| Chỉ xác thực JWT, không kiểm tra tài nguyên | Token hợp lệ không cấp quyền mọi ID | Scope + tenant + quan hệ + action policy |
-| Tin `tenantId`/`ownerId` gửi trong body | Caller tự chọn phạm vi quyền | Lấy identity từ nguồn tin cậy; xác minh quan hệ |
-| Controller gọi `findById(id)` rồi trả thẳng | Thiếu scoping hoặc policy | Query/policy giới hạn theo principal |
-| Phân quyền ở frontend | API có thể bị gọi trực tiếp | Bắt buộc thực thi phía server |
-| Kiểm tra quyền ở GET nhưng bỏ PATCH/DELETE | Biết ID có thể gây thay đổi trái phép | Kiểm tra theo action trên từng request |
-| Nested route chỉ dùng ID con | Bỏ qua quan hệ cha–con | Kiểm tra cả hai ID và quan hệ thực |
-| Trao quyền chỉ vì đối tượng cùng tenant | Trong tenant có thể còn role/assignment | Kiểm tra thêm membership và quyền cụ thể |
-| Lọc kết quả sau khi phân trang | Count, số trang, hasMore có thể lộ dữ liệu | Tập kết quả theo quyền trước khi phân trang theo ngữ nghĩa |
-| Gửi mọi field rồi ẩn ở UI | Dữ liệu đã đi tới caller | Projection/field-level authorization trên server |
-| Trả 404 nhưng khác body cho tài nguyên tồn tại bị cấm | Có thể tiết lộ sự tồn tại | Thiết kế lỗi che giấu nhất quán |
-| Dùng ETag/cursor/idempotency key như vé vào cửa | Metadata không phải authorization | Kiểm tra quyền hiện tại trước khi dùng |
-| Ký URL tải file rất lâu, không quản lý thu hồi | Link có thể bị chuyển tiếp | Scope, TTL, bảo vệ URL và quy tắc thu hồi |
-| Chỉ kiểm tra quyền một lần trước khi ghi | Quyền có thể đổi trong lúc xử lý | Bảo vệ bất biến tại điểm ghi |
-| Tin header danh tính do client gửi | Có thể bị giả mạo | Xác minh/ghi đè ở trust boundary |
+| Relying on unpredictable UUIDs | IDs leak elsewhere | Check permission on every object |
+| Validating JWT only, skipping resource check | Valid token does not authorize every ID | Scope + tenant + relationship + action policy |
+| Trusting `tenantId`/`ownerId` in body | Caller chooses their own scope | Derive identity from trusted source; verify relationships |
+| Controller calls `findById(id)` and returns directly | Missing scoping or policy | Principal-scoped queries/policies |
+| Frontend-only authorization | APIs can be called directly | Mandatory server-side enforcement |
+| Checking GET but omitting PATCH/DELETE | Knowing an ID enables unauthorized edits | Per-action checks on every request |
+| Nested route uses only child ID | Ignores parent–child link | Check both IDs and actual relationship |
+| Granting access just for sharing a tenant | Roles/assignments may restrict within tenant | Check membership and specific permissions |
+| Filtering results after pagination | Counts, page totals, hasMore leak data | Scope result set prior to pagination semantically |
+| Sending all fields and hiding in UI | Data already reached the caller | Server-side projection/field-level authorization |
+| Returning `404` with differing bodies for forbidden resources | Reveals existence | Consistent concealment error design |
+| Using ETag/cursor/idempotency key as an entry pass | Metadata is not authorization | Re-verify current permissions before use |
+| Long-lived signed download URLs with no revocation | Links can be forwarded | Scope, TTL, URL protection, and revocation rules |
+| Checking permission once before write | Permissions can change mid-flight | Protect invariants at write time |
+| Trusting client-sent identity headers | Easily forged | Verify/overwrite at trust boundary |
 
-## 16. Tương thích và vận hành khi siết phân quyền
+## 16. Compatibility and Operations When Tightening Authorization
 
-Phân quyền đúng là yêu cầu bảo mật, nhưng thay đổi chính sách vẫn tác động tới API consumer:
+Proper authorization is a security requirement, yet policy changes still affect API consumers:
 
-- Một client từng dựa vào việc đọc mọi kiện của tenant nhưng nay chỉ được xem kiện được giao có thể nhận thêm `403`/`404`.
-- Token mới cần scope cụ thể hơn; những ứng dụng cũ phải xin quyền phù hợp thay vì dùng key quá rộng.
-- Endpoint export hoặc report có thể giảm tổng số bản ghi vì đã scope đúng.
-- Cursor/cache cũ có thể không còn hợp lệ khi thay đổi tenant hoặc quyền.
-- Quy tắc staff/support cross-tenant có thể yêu cầu luồng phê duyệt và audit mới.
+- A client used to reading all tenant shipments that is now restricted to assigned ones may see more `403`/`404` responses.
+- New tokens need narrower scopes; legacy apps must request proper permissions instead of holding overly broad keys.
+- Export or report endpoints may return fewer records once properly scoped.
+- Old cursors/caches may stop working across tenant or permission changes.
+- Cross-tenant staff/support rules may require new approval and audit flows.
 
-**Không trì hoãn vá lỗ hổng nghiêm trọng chỉ để giữ hành vi cho phép trái quyền**, nhưng cần quản lý thay đổi như một thay đổi hợp đồng: thông báo consumer bị ảnh hưởng theo cách không tiết lộ dữ liệu, cung cấp mã lỗi và đường nâng cấp quyền hợp lệ, kiểm thử hồi quy và theo dõi kết quả sau khi triển khai.
+**Never delay fixing a critical vulnerability just to preserve unauthorized access**, yet manage the rollout like a contract change: notify affected consumers without leaking data, supply clear error codes and valid upgrade paths, run regression tests, and monitor post-release metrics.
 
-### 16.1. Quan sát để phát hiện sai lệch mà không lộ dữ liệu
+### 16.1. Observing Deviations Without Leaking Data
 
-Có thể đo:
+Useful signals:
 
-| Tín hiệu | Mục đích |
+| Signal | Purpose |
 | --- | --- |
-| Số request bị từ chối theo endpoint và action | Phát hiện đường truy cập bị lạm dụng hoặc cấu hình quyền sai |
-| Mã lỗi `403`/`404` theo principal class | Phân biệt sự cố tích hợp và thử truy cập sai phạm vi |
-| Số lần thay đổi membership/assignment | Đối chiếu thời điểm cấp/thu hồi quyền |
-| Số dữ liệu xuất ra theo tenant trong phạm vi được phép | Phát hiện export vượt phạm vi dự kiến |
-| Tác vụ hỗ trợ truy cập cross-tenant | Kiểm tra lý do, phê duyệt, thời hạn và audit |
-| Cache hit, cursor fail, stale permission | Phát hiện đường vòng qua state/caching |
+| Denied request count per endpoint and action | Spot abused paths or misconfigured permissions |
+| `403`/`404` counts by principal class | Separate integration issues from out-of-scope probing |
+| Membership/assignment change counts | Correlate permission grants/revocations |
+| Exported volume per tenant within allowed scope | Catch oversized exports |
+| Cross-tenant support actions | Verify reasons, approvals, durations, and audits |
+| Cache hits, cursor failures, stale permissions | Spot state/caching bypasses |
 
-Log cần lưu request/correlation ID, principal đã xác minh, hành động, quyết định allow/deny và mã chính sách theo mức an toàn. **Không lưu token nguyên văn, không ghi dữ liệu nhạy cảm không cần thiết hoặc tạo dashboard tiết lộ đối tượng của tenant khác.** Thông tin quan sát cũng phải có phân quyền và thời hạn lưu.
+Logs should capture request/correlation ID, verified principal, action, allow/deny decision, and policy code at safe detail levels. **Never log raw tokens, unnecessary sensitive data, or build dashboards exposing other tenants' objects.** Observability data itself needs access controls and retention limits.
 
-## 17. Bài tập tình huống: một ID xuất hiện ở nhiều nơi
+## 17. Case Study: One ID Appearing in Multiple Places
 
-Một ứng dụng quản lý đơn của hai công ty sử dụng:
+A two-company order platform uses:
 
 ```text
 TENANT-A:
@@ -713,10 +713,10 @@ TENANT-A:
   Document DOC-77
 
 TENANT-B:
-  User user-b với token hợp lệ
+  User user-b with valid token
 ```
 
-API công bố:
+Exposed API:
 
 ```text
 GET   /v1/orders/{orderId}
@@ -726,39 +726,39 @@ PATCH /v1/shipments/{shipmentId}
 GET   /v1/shipments?orderId={orderId}
 ```
 
-`user-b` biết cả ba ID do nhận nhầm email từ một nhân viên của A.
+`user-b` learns all three IDs after being mistakenly CC'd on an email from a Tenant A employee.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Vì sao token `shipments:read` của B chưa đủ để đọc `SHP-9027`?
-2. Nếu `user-b` gửi `?tenantId=TENANT-A` hoặc `ownerId=TENANT-A`, server phải xử lý ra sao?
-3. Khi dùng nested URI `/orders/ORD-5831/shipments/SHP-9027`, server phải kiểm tra những quan hệ nào?
-4. `GET /shipments?orderId=ORD-5831` có được trả `totalCount=1` dù không trả body chi tiết không?
-5. Nếu B biết `ETag` hoặc cursor của A, có được tải nội dung cũ hoặc trang tiếp theo không?
-6. Nếu A chia sẻ một signed URL có thời hạn của tài liệu, URL đó khác gì với chỉ biết `documentId`? Cần quản lý nguy cơ nào?
-7. Nếu carrier A đang được giao bị thu hồi quyền trong lúc thực hiện `PATCH`, cách nào giúp ngăn cập nhật trái quyền?
-8. Nếu một nhân viên hỗ trợ thật sự cần xem kiện A, cần mô tả quyền hợp lệ như thế nào mà không tạo một lối tắt vô điều kiện?
+1. Why is B's `shipments:read` token not enough to read `SHP-9027`?
+2. If `user-b` sends `?tenantId=TENANT-A` or `ownerId=TENANT-A`, how must the server respond?
+3. On nested URI `/orders/ORD-5831/shipments/SHP-9027`, what relationships must the server check?
+4. Can `GET /shipments?orderId=ORD-5831` return `totalCount=1` even if it omits item details?
+5. If B learns an `ETag` or cursor from A, can they retrieve cached content or the next page?
+6. If A shares a time-limited signed URL for a document, how does that differ from knowing `documentId`? What risks need managing?
+7. If an assigned carrier has access revoked mid-`PATCH`, what prevents the unauthorized update?
+8. If a support agent genuinely needs to view A's shipment, how should valid access be modeled without an unconditional shortcut?
 
-**Gợi ý phân tích:** ID là locator, không phải quyền; scope là quyền ở loại hành động nhưng không thay thế object authorization; tenant và các quan hệ phải đến từ danh tính/policy đã xác minh; filter/cursor/count/ETag và file đều phải tuân cùng ranh giới; nếu dùng signed URL như credential riêng cần TTL/scope/thu hồi; cập nhật cần bảo vệ trạng thái phân công tại điểm ghi; quyền hỗ trợ phải rõ phạm vi, thời hạn và audit.
+**Analysis hints:** IDs are locators, not permissions; scopes govern action classes rather than replacing object authorization; tenants and relationships must come from verified identity/policy; filters, cursors, counts, ETags, and files must all obey the same boundary; signed URLs acting as standalone credentials require TTL, scope, and revocation; updates must guard assignment state at write time; support access needs explicit scope, expiration, and audit.
 
-## 18. Checklist trước khi công bố API có định danh tài nguyên
+## 18. Checklist Before Publishing APIs with Resource Identifiers
 
-1. **Đã định nghĩa principal rõ ràng:** người dùng, ứng dụng, carrier, service account và cách ánh xạ từ credential tới danh tính đáng tin.
-2. **Đã định nghĩa action:** read, list, create, update, delete, transfer, download, subscribe, export không mặc định cùng quyền.
-3. **Đã định nghĩa quan hệ đối tượng:** tenant, owner, membership, assignment, trạng thái và những chính sách chia sẻ hợp lệ.
-4. **Mọi ID đều được kiểm tra:** trong path, query, body, link, nested route, batch, webhook và file access.
-5. **Không tin phạm vi do caller khai:** tenant/owner/role từ client không tự tạo quyền; có kiểm tra với identity/policy của server.
-6. **Các truy vấn được scope nhất quán:** single lookup, collection, search, count, facets, cursor và báo cáo.
-7. **Đúng phân quyền cấp trường:** không đọc/ghi thuộc tính ngoài nhu cầu; không mass assign các trường sở hữu.
-8. **Đúng ranh giới cache/metadata:** ETag, `304`, shared cache, signed URL, cursor, idempotency key không được bypass quyền.
-9. **Đúng phân quyền liên service:** gateway chỉ chuyển ngữ cảnh đã xác minh; downstream không tin header giả và không dùng quyền service để hành động trái quyền caller.
-10. **Có xử lý quyền thay đổi:** thu hồi, chuyển giao, hết hạn membership và race condition tại điểm ghi.
-11. **Phản hồi từ chối có chủ đích:** `401`/`403`/`404` rõ, nhất quán, không tiết lộ đối tượng không được phép xem.
-12. **Có negative contract tests:** nhiều principal, tenant, action, ID và trạng thái; xác minh không có dữ liệu hoặc tác dụng phụ trái quyền.
-13. **Có quan sát, audit và kế hoạch tương thích:** không log secret, kiểm soát dữ liệu của hệ thống giám sát và đánh giá ảnh hưởng khi siết policy.
+1. **Principals clearly defined:** users, apps, carriers, service accounts, and how credentials map to trusted identities.
+2. **Actions clearly defined:** read, list, create, update, delete, transfer, download, subscribe, and export do not share permissions by default.
+3. **Object relationships clearly defined:** tenant, owner, membership, assignment, state, and valid sharing policies.
+4. **Every ID checked:** in paths, queries, bodies, links, nested routes, batches, webhooks, and file access.
+5. **Caller-declared scopes never trusted:** client-supplied tenant/owner/role do not grant access; verified against server identity/policy.
+6. **Queries scoped consistently:** single lookup, collection, search, count, facets, cursor, and reports.
+7. **Proper field-level authorization:** do not read/write attributes beyond need; prevent mass assignment of ownership fields.
+8. **Proper cache/metadata boundaries:** ETags, `304`, shared caches, signed URLs, cursors, and idempotency keys never bypass permissions.
+9. **Proper inter-service authorization:** gateway forwards only verified context; downstream rejects forged headers and never uses service privileges to act outside caller authority.
+10. **Permission changes handled:** revocation, transfer, membership expiration, and write-time race conditions.
+11. **Intentional denial responses:** `401`/`403`/`404` clear, consistent, and never disclosing concealed objects.
+12. **Negative contract tests in place:** multiple principals, tenants, actions, IDs, and states; verify zero unauthorized data or side effects.
+13. **Observability, audit, and compatibility plans:** never log secrets, govern monitoring data, and assess policy-tightening impact.
 
-## 19. Tổng kết
+## 19. Summary
 
-**Ngăn truy cập tài nguyên của người khác khi biết định danh** là bài toán **phân quyền ở mức đối tượng**, không phải bài toán làm ID khó đoán. Một token hợp lệ, một scope chung, một URL lồng đẹp hoặc một kênh HTTPS an toàn đều **không đủ** để cấp quyền trên một đơn hàng, kiện giao hoặc tài liệu cụ thể.
+**Preventing access to others' resources when identifiers are known** is an **object-level authorization** problem, not a problem of making IDs hard to guess. A valid token, a general scope, a tidy nested URL, or a secure HTTPS channel are all **insufficient** to authorize access to a specific order, shipment, or document.
 
-API cần thực thi **deny-by-default**, xác minh principal và action, ràng buộc tài nguyên với tenant/quan hệ thực sự, lọc dữ liệu và trường được phép trả, rồi bảo vệ mọi đường truy cập phụ như collection, cursor, cache, file, webhook và service downstream. Quyền cần được đánh giá lại khi trạng thái thay đổi, nhất là tại thời điểm ghi. Khi những cam kết này được thể hiện trong hợp đồng lỗi và kiểm thử âm tính, các hệ thống có thể tích hợp qua ID và URI ổn định mà vẫn cô lập dữ liệu và bảo vệ quyền riêng tư đúng cách.
+APIs must enforce **deny-by-default**, verify principal and action, bind resources to real tenants and relationships, filter returned data and fields, and protect secondary paths such as collections, cursors, caches, files, webhooks, and downstream services. Permissions must be re-evaluated as state changes, especially at write time. When these commitments are reflected in error contracts and negative tests, systems can integrate via stable IDs and URIs while isolating data and protecting privacy properly.

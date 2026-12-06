@@ -1,27 +1,27 @@
-# Phân biệt thuộc tính bắt buộc, thuộc tính tùy chọn và giá trị mặc định
+# Distinguishing Required Attributes, Optional Attributes, and Default Values
 
-Khi viết cấu hình Terraform bằng HCL, có những giá trị người dùng phải cung cấp, có giá trị có thể bỏ qua và có giá trị chỉ xuất hiện sau khi provider đọc hoặc tạo tài nguyên. Hiểu đúng các trường hợp này giúp thiết kế module dễ sử dụng, tránh lỗi khi lập kế hoạch và dự đoán được Terraform sẽ gửi gì tới nền tảng đích.
+When writing Terraform configurations in HCL, some values must be provided by users, some can be omitted, and some appear only after a provider reads or creates a resource. Understanding these cases helps design user-friendly modules, avoid planning errors, and predict what Terraform will send to the target platform.
 
-Ba khái niệm thường gặp nằm ở các lớp khác nhau. Schema của resource hoặc data source do provider định nghĩa quy định một đối số là bắt buộc, tùy chọn hay được tính toán. Khai báo `variable` quy định người gọi module có phải truyền giá trị hay không và có giá trị mặc định nào được dùng. Kiểu `object` có thể đánh dấu từng thuộc tính là tùy chọn bằng hàm `optional()`. Các quy tắc này phối hợp với nhau nhưng không thay thế cho nhau.
+These three common concepts live at different layers. The resource or data source schema defined by the provider determines whether an argument is required, optional, or computed. A `variable` declaration determines whether a module caller must supply a value and what default value is used. An `object` type can mark individual attributes as optional via the `optional()` function. These rules work together, without replacing one another.
 
-## 1. Thuộc tính bắt buộc và tùy chọn trong schema của provider
+## 1. Required and Optional Attributes in a Provider Schema
 
-HCL cho phép viết thuộc tính theo dạng `tên = biểu_thức`, nhưng việc thuộc tính nào được chấp nhận và có bắt buộc hay không do schema của resource hoặc data source quyết định. Schema này thuộc về provider. Terraform kiểm tra cấu hình theo schema khi khởi tạo, validate và lập plan.
+HCL lets you write attributes as `name = expression`, but which attributes are accepted and whether they are mandatory is determined by the resource or data source schema. That schema belongs to the provider. Terraform checks configurations against the schema during initialization, validation, and planning.
 
-Các provider thường mô tả thuộc tính theo những trạng thái sau:
+Providers commonly classify attributes into these states:
 
-| Trạng thái trong schema | Ý nghĩa | Cách sử dụng |
+| Schema state | Meaning | Usage |
 |---|---|---|
-| Required | Người cấu hình phải cung cấp giá trị | Bỏ qua thuộc tính sẽ gây lỗi cấu hình hoặc plan |
-| Optional | Người cấu hình có thể cung cấp hoặc bỏ qua | Khi bỏ qua, provider xử lý theo schema và API của dịch vụ |
-| Computed | Provider đọc hoặc tạo giá trị | Thường chỉ đọc; không thể gán giá trị trong cấu hình |
-| Optional và Computed | Có thể cấu hình giá trị; nếu bỏ qua, provider có thể tự xác định | Phù hợp với thuộc tính vừa có thể ghi đè vừa có giá trị do nền tảng cung cấp |
+| Required | The configuration author must provide a value | Omitting the attribute causes a configuration or plan error |
+| Optional | The configuration author can provide or omit it | When omitted, the provider handles it per the service's schema and API |
+| Computed | The provider reads or generates the value | Usually read-only; cannot be assigned in configuration |
+| Optional and Computed | Can be configured; if omitted, the provider can determine it automatically | Fits attributes that can either be overridden or populated by the platform |
 
-`Required`, `Optional` và `Computed` là đặc tính schema của provider, không phải từ khóa HCL mà người dùng tự thêm vào từng resource. Vì vậy, cần tra tài liệu của đúng resource và phiên bản provider đang dùng để biết một đối số có bắt buộc hay không.
+`Required`, `Optional`, and `Computed` are provider schema characteristics, not HCL keywords that users add to each resource. Always consult documentation for the exact resource and provider version in use to know whether an argument is required.
 
-### Ví dụ với resource AWS
+### Example with an AWS Resource
 
-Trong resource `aws_instance`, các đối số như `ami` và `instance_type` cần được cấu hình để xác định máy ảo cần tạo. `tags` là đối số có thể bỏ qua. Một thuộc tính như `id` được provider cung cấp sau khi tài nguyên được tạo và là giá trị computed.
+In `aws_instance`, arguments like `ami` and `instance_type` must be configured to specify the VM to create. `tags` is an optional argument. An attribute like `id` is populated by the provider after the resource is created and is a computed value.
 
 ```hcl
 resource "aws_instance" "web" {
@@ -32,25 +32,25 @@ resource "aws_instance" "web" {
 }
 
 output "instance_id" {
-  description = "ID của EC2 instance được tạo"
+  description = "ID of the created EC2 instance"
   value       = aws_instance.web.id
 }
 ```
 
-Trong ví dụ, `ami` và `instance_type` được gán rõ ràng. `tags` có thể nhận map rỗng nếu không cần gắn thẻ. `aws_instance.web.id` không phải đầu vào cần người dùng đoán trước; provider trả về giá trị này khi có thông tin từ tài nguyên thực tế.
+In this example, `ami` and `instance_type` are assigned explicitly. `tags` can receive an empty map if no tags are needed. `aws_instance.web.id` is not an input users guess ahead of time; the provider returns this value once information from the real resource is available.
 
-Một số resource còn có thuộc tính vừa optional vừa computed. Chẳng hạn, provider có thể cho phép người dùng chỉ định một giá trị, nhưng nếu không chỉ định thì đọc giá trị hiện có hoặc để dịch vụ tự chọn. Hành vi cụ thể phụ thuộc schema và cách triển khai của provider; không nên suy ra rằng mọi thuộc tính optional đều có giá trị mặc định giống nhau.
+Some resources also have attributes that are both optional and computed. For example, a provider may allow users to specify a value, or if omitted, read the existing value or let the service pick one. Exact behavior depends on the provider's schema and implementation; do not assume every optional attribute shares the same default behavior.
 
-## 2. Đối số bắt buộc trong cấu hình resource
+## 2. Required Arguments in Resource Configurations
 
-Đối số required phải được khai báo và có giá trị phù hợp với schema. Giá trị có thể là hằng số, biến đầu vào, local value hoặc biểu thức tham chiếu tới tài nguyên khác. Giá trị thực tế đôi khi chưa biết tại thời điểm plan, chẳng hạn khi tham chiếu ID của một resource sẽ được tạo; Terraform vẫn có thể lập kế hoạch và xác định giá trị đó trong quá trình apply.
+Required arguments must be declared and have a value compatible with the schema. The value may be a constant, input variable, local value, or an expression referencing another resource. Sometimes the concrete value is unknown at plan time—such as referencing the ID of a resource about to be created; Terraform can still plan and resolve that value during apply.
 
-Ví dụ, module tạo EC2 có thể khai báo biến AMI không có `default`:
+For instance, an EC2 module might declare an AMI variable without a `default`:
 
 ```hcl
 variable "ami_id" {
   type        = string
-  description = "AMI ID dùng để tạo EC2 instance"
+  description = "AMI ID used to create the EC2 instance"
 }
 
 resource "aws_instance" "web" {
@@ -59,15 +59,15 @@ resource "aws_instance" "web" {
 }
 ```
 
-Người gọi module phải cung cấp `ami_id`. Nếu không có giá trị qua file biến, tham số dòng lệnh, biến môi trường hoặc lời gọi module, Terraform báo thiếu giá trị cho biến đầu vào. Nếu resource không nhận được một đối số required hợp lệ, Terraform cũng không thể tạo plan đúng.
+Module callers must provide `ami_id`. Without a value from a variable file, CLI flag, environment variable, or module call, Terraform reports a missing input variable value. If a resource does not receive a valid required argument, Terraform cannot generate a valid plan either.
 
-Không nên nhầm việc một biểu thức được viết trong resource với việc giá trị đã được người dùng cung cấp. Ví dụ `ami = var.ami_id` chỉ là tham chiếu; nếu biến `ami_id` chưa có giá trị, đối số required vẫn chưa được đáp ứng.
+Do not confuse writing an expression on a resource with a value actually having been supplied by the user. For example, `ami = var.ami_id` is only a reference; if `ami_id` has no value, the required argument is still unsatisfied.
 
-## 3. Đối số tùy chọn trong resource
+## 3. Optional Arguments in Resources
 
-Đối số optional có thể được bỏ qua. Khi đó provider có thể dùng giá trị mặc định do provider định nghĩa, để dịch vụ đích áp dụng hành vi mặc định, đọc giá trị hiện có hoặc không gửi thuộc tính đó trong yêu cầu API. Những hành vi này khác nhau giữa các provider và từng resource.
+Optional arguments can be omitted. In that case, the provider may use a provider-defined default, let the target service apply default behavior, read the existing value, or omit the attribute from the API request. These behaviors differ across providers and resources.
 
-Ví dụ, `tags` trong resource `aws_instance` có thể được lược bỏ khi module không cần gắn thẻ:
+For example, `tags` on `aws_instance` can be omitted when a module needs no tags:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -76,9 +76,9 @@ resource "aws_instance" "web" {
 }
 ```
 
-Việc bỏ qua `tags` không có nghĩa Terraform tự tạo một map chứa các thẻ cụ thể. Nó có nghĩa cấu hình không đặt đối số đó; provider xử lý theo schema và API tương ứng.
+Omitting `tags` does not mean Terraform automatically creates a map with specific tags. It means the configuration leaves that argument unset; the provider handles it according to its schema and API.
 
-Nếu muốn hành vi có thể đọc và review rõ ràng, có thể khai báo giá trị tường minh:
+If you want behavior to be explicit for reading and review, declare the value explicitly:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -88,32 +88,32 @@ resource "aws_instance" "web" {
 }
 ```
 
-Giá trị tường minh có thể giúp nhóm thể hiện ý định, nhưng cũng cần hiểu cách provider xử lý giá trị rỗng. Với các thuộc tính có ảnh hưởng đến bảo mật, mạng, mã hóa, sao lưu hoặc chi phí, nên kiểm tra tài liệu provider và plan thay vì dựa vào một mặc định chưa được xác minh.
+Explicit values help teams express intent, though you should still understand how the provider handles empty values. For attributes affecting security, networking, encryption, backups, or cost, inspect provider documentation and the plan instead of relying on unverified defaults.
 
-## 4. Giá trị mặc định của biến đầu vào
+## 4. Default Values on Input Variables
 
-Trong Terraform, `default` của một khai báo `variable` quyết định điều gì xảy ra khi người gọi không cung cấp biến đó. Nếu không khai báo `default`, biến là bắt buộc ở giao diện module. Nếu có `default`, người gọi có thể bỏ qua biến và Terraform dùng giá trị mặc định.
+In Terraform, `default` on a `variable` declaration determines what happens when a caller omits that variable. Without `default`, the variable is required on the module interface. With `default`, callers can omit the variable and Terraform uses the default value.
 
 ```hcl
 variable "ami_id" {
   type        = string
-  description = "AMI ID cần triển khai"
+  description = "AMI ID to deploy"
 }
 
 variable "instance_type" {
   type        = string
-  description = "Loại EC2 instance"
+  description = "EC2 instance type"
   default     = "t3.micro"
 }
 
 variable "tags" {
   type        = map(string)
-  description = "Các thẻ dùng chung cho tài nguyên"
+  description = "Shared tags for resources"
   default     = {}
 }
 ```
 
-Ở đây, `ami_id` là đầu vào bắt buộc. `instance_type` và `tags` có giá trị mặc định nên người gọi không cần truyền. Có thể sử dụng các biến này trong resource:
+Here, `ami_id` is a required input. `instance_type` and `tags` have default values so callers do not need to pass them. These variables can be used in a resource:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -123,11 +123,11 @@ resource "aws_instance" "web" {
 }
 ```
 
-Lưu ý rằng `instance_type` trong schema resource vẫn là đối số cần cấu hình. Giá trị mặc định của biến giúp module tự cung cấp giá trị cho đối số đó. Đây là hai lớp khác nhau: biến có thể tùy chọn đối với người gọi module, trong khi đối số resource vẫn cần được gán.
+Note that `instance_type` in the resource schema is still an argument that must be configured. The variable's default lets the module supply a value for that argument automatically. These are two distinct layers: a variable can be optional to the module caller while the resource argument still must be assigned.
 
-Người gọi có thể ghi đè giá trị mặc định bằng cách cung cấp biến qua `terraform.tfvars`, file `*.auto.tfvars`, tham số `-var`, `-var-file`, biến môi trường `TF_VAR_name` hoặc lời gọi module. Cần chọn một cách cấp biến nhất quán cho từng môi trường và tránh để các nguồn giá trị xung đột khó truy vết.
+Callers can override default values by passing variables via `terraform.tfvars`, `*.auto.tfvars` files, `-var`, `-var-file`, `TF_VAR_name` environment variables, or module calls. Choose one consistent method per environment and avoid conflicting value sources that are hard to trace.
 
-Ví dụ file `terraform.tfvars`:
+Example `terraform.tfvars` file:
 
 ```hcl
 ami_id        = "ami-0123456789abcdef0"
@@ -139,15 +139,15 @@ tags = {
 }
 ```
 
-Trong trường hợp này, `instance_type` dùng `t3.small` thay cho mặc định `t3.micro`; `ami_id` được cung cấp vì biến này không có mặc định.
+In this case, `instance_type` uses `t3.small` instead of the default `t3.micro`; `ami_id` is supplied because it has no default.
 
-## 5. Giá trị mặc định của thuộc tính object
+## 5. Default Values on Object Attributes
 
-Một biến có thể là object gồm nhiều thuộc tính. Từ Terraform 1.3, kiểu object hỗ trợ `optional()` để cho phép người gọi bỏ qua từng thuộc tính riêng lẻ. Có thể cung cấp giá trị mặc định thứ hai cho `optional()`.
+A variable can be an object with multiple attributes. Starting in Terraform 1.3, object types support `optional()` so callers can omit individual attributes. You can pass a default value as the second argument to `optional()`.
 
 ```hcl
 variable "instance_config" {
-  description = "Cấu hình EC2 instance"
+  description = "EC2 instance configuration"
 
   type = object({
     ami_id        = string
@@ -158,9 +158,9 @@ variable "instance_config" {
 }
 ```
 
-Trong object trên, `ami_id` là thuộc tính bắt buộc vì không dùng `optional()`. Ba thuộc tính còn lại có thể được bỏ qua; Terraform điền giá trị mặc định đã khai báo khi chuyển đổi đầu vào sang kiểu object.
+In the object above, `ami_id` is a required attribute because it does not use `optional()`. The other three attributes can be omitted; Terraform fills in the declared defaults when converting the input to the object type.
 
-Người gọi module có thể truyền:
+A module caller can pass:
 
 ```hcl
 instance_config = {
@@ -168,7 +168,7 @@ instance_config = {
 }
 ```
 
-Giá trị sau khi được chuẩn hóa theo kiểu object sẽ có `instance_type = "t3.micro"`, `monitoring = false` và `tags = {}`. Resource có thể dùng trực tiếp các thuộc tính đó:
+After normalization to the object type, the value has `instance_type = "t3.micro"`, `monitoring = false`, and `tags = {}`. The resource can reference these attributes directly:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -179,24 +179,24 @@ resource "aws_instance" "web" {
 }
 ```
 
-Nếu dùng `optional(string)` mà không truyền đối số mặc định thứ hai, thuộc tính tùy chọn nhận giá trị `null` khi bị bỏ qua. Nếu dùng `optional(string, "t3.micro")`, Terraform thay giá trị bị thiếu hoặc `null` bằng mặc định không-null đã khai báo. Cách này hữu ích khi thiết kế object có nhiều thuộc tính nhưng muốn người gọi chỉ phải khai báo các giá trị thực sự cần thiết.
+If you use `optional(string)` without a second default argument, the optional attribute receives `null` when omitted. If you use `optional(string, "t3.micro")`, Terraform replaces missing or `null` values with the declared non-null default. This is useful when designing objects with many attributes while letting callers specify only what they actually need.
 
-Không nên đánh dấu tất cả thuộc tính là optional. Những thông tin cốt lõi như định danh tài nguyên, vùng triển khai hoặc cấu hình bảo mật cần thiết nên tiếp tục là bắt buộc nếu module không thể hoạt động an toàn khi thiếu chúng.
+Do not mark every attribute as optional. Core details such as resource identifiers, deployment regions, or essential security settings should remain required if the module cannot operate safely without them.
 
-## 6. Phân biệt default của biến và default của provider
+## 6. Distinguishing Variable Defaults from Provider Defaults
 
-Hai loại mặc định thường bị nhầm lẫn:
+Two kinds of defaults are frequently confused:
 
-| Nơi khai báo | Phạm vi tác động | Ai quyết định giá trị |
+| Declaration location | Scope of effect | Who determines the value |
 |---|---|---|
-| `default` trong `variable` | Giá trị đầu vào của module | Người viết module |
-| Đối số thứ hai của `optional()` | Thuộc tính bị thiếu hoặc null trong object type | Người viết kiểu dữ liệu của module |
-| Mặc định trong schema provider | Đối số resource hoặc data source bị bỏ qua | Nhà phát triển provider |
-| Mặc định của dịch vụ đích | Hành vi API khi provider không gửi giá trị | Nền tảng đích |
+| `default` in `variable` | Module input value | Module author |
+| Second argument of `optional()` | Missing or null attribute in an object type | Author of the module's data type |
+| Default in provider schema | Omitted resource or data source argument | Provider developer |
+| Target service default | API behavior when provider sends no value | Target platform |
 
-Terraform không có cú pháp `default` chung để đặt một giá trị mặc định cho mọi đối số resource. Một block resource chỉ chấp nhận những đối số có trong schema provider. Nếu viết `default = "..."` bên trong resource mà schema không định nghĩa đối số tên `default`, Terraform báo `Unsupported argument`.
+Terraform has no universal `default` keyword inside resource blocks to set a default for arbitrary resource arguments. A resource block only accepts arguments defined in the provider schema. Writing `default = "..."` inside a resource when the schema defines no argument named `default` causes Terraform to report `Unsupported argument`.
 
-Ví dụ hợp lệ là khai báo mặc định ở biến rồi gán biến vào resource:
+The valid approach is declaring a default on a variable and assigning that variable to the resource:
 
 ```hcl
 variable "instance_type" {
@@ -210,13 +210,13 @@ resource "aws_instance" "web" {
 }
 ```
 
-Nếu provider tài liệu hóa một mặc định cho đối số optional, có thể bỏ qua đối số đó để provider áp dụng quy tắc của nó. Tuy nhiên, giá trị mặc định có thể thay đổi theo phiên bản provider hoặc dịch vụ. Với cấu hình cần tính lặp lại giữa môi trường, hãy cân nhắc đặt giá trị tường minh trong module khi điều đó phù hợp với mục tiêu thiết kế.
+If a provider documents a default for an optional argument, you can omit that argument to let the provider apply its rule. However, defaults can change across provider or service versions. For configurations needing repeatability across environments, consider setting explicit values in the module when that fits your design goals.
 
-## 7. Giá trị null, giá trị bị thiếu và giá trị chưa biết
+## 7. Null Values, Missing Values, and Unknown Values
 
-`null` trong Terraform biểu thị việc không có giá trị cho một đối số hoặc thuộc tính. Khi dùng trong đối số resource, `null` thường có tác dụng tương đương bỏ qua đối số. Nếu đối số đó là required, kết quả có thể là lỗi vì Terraform không có giá trị bắt buộc để gửi cho provider.
+`null` in Terraform represents the absence of a value for an argument or attribute. When passed to a resource argument, `null` generally acts like omitting the argument. If that argument is required, the result may be an error because Terraform has no required value to send to the provider.
 
-Ví dụ:
+Example:
 
 ```hcl
 variable "description" {
@@ -230,27 +230,27 @@ resource "example_service" "app" {
 }
 ```
 
-Đoạn resource trên chỉ hợp lệ nếu schema của `example_service` cho phép bỏ qua `description` hoặc nhận `null`. Nếu `description` là required, cần cung cấp giá trị không-null. `example_service` ở đây là tên minh họa; hãy thay bằng resource thực tế của provider đang dùng.
+The resource block above is valid only if `example_service`'s schema allows omitting `description` or accepts `null`. If `description` is required, a non-null value must be supplied. `example_service` here is an illustrative name; replace it with an actual resource from your provider.
 
-Đối với biến đầu vào, thuộc tính `nullable` kiểm soát việc có chấp nhận giá trị `null` hay không. Mặc định `nullable` là `true`. Đặt `nullable = false` khi module yêu cầu người gọi cung cấp giá trị không-null:
+For input variables, the `nullable` attribute controls whether `null` is accepted. By default, `nullable` is `true`. Set `nullable = false` when a module requires callers to supply a non-null value:
 
 ```hcl
 variable "environment" {
   type        = string
-  description = "Tên môi trường triển khai"
+  description = "Deployment environment name"
   nullable    = false
 }
 ```
 
-Giá trị bị thiếu và giá trị `null` không hoàn toàn giống nhau. Nếu biến có `default`, việc không cung cấp biến sẽ khiến Terraform dùng mặc định. Nếu biến được cung cấp rõ ràng là `null` và cho phép null, giá trị null được giữ lại ở biến thông thường; với object attribute dùng `optional(type, default_non_null)`, giá trị null được thay bằng mặc định của thuộc tính đó.
+A missing value and a `null` value are not completely identical. If a variable has a `default`, omitting the variable causes Terraform to use the default. If a variable is explicitly given `null` and allows null, `null` is preserved on regular variables; for object attributes using `optional(type, default_non_null)`, `null` is replaced by that attribute's default.
 
-Một trạng thái khác là giá trị chưa biết tại thời điểm plan, thường được hiển thị là `(known after apply)`. Ví dụ, ID của một resource mới chỉ có sau khi provider tạo tài nguyên. Giá trị chưa biết không phải `null` và cũng không có nghĩa là người dùng bỏ qua thuộc tính; Terraform sẽ xác định nó trong quá trình apply hoặc refresh.
+Another state is an unknown value at plan time, typically displayed as `(known after apply)`. For example, the ID of a new resource exists only after the provider creates the resource. An unknown value is not `null`, nor does it mean the user omitted the attribute; Terraform resolves it during apply or refresh.
 
-## 8. Thuộc tính computed và output
+## 8. Computed Attributes and Outputs
 
-Computed là giá trị provider trả về từ API hoặc xác định trong quá trình đọc, tạo hay cập nhật tài nguyên. Người cấu hình thường không gán trực tiếp computed attribute. Thay vào đó, có thể tham chiếu nó trong output hoặc trong resource khác.
+Computed attributes are values returned by the provider from an API or determined while reading, creating, or updating a resource. Configuration authors normally do not assign computed attributes directly. Instead, they reference them in outputs or other resources.
 
-Ví dụ:
+Example:
 
 ```hcl
 resource "aws_instance" "web" {
@@ -259,54 +259,54 @@ resource "aws_instance" "web" {
 }
 
 output "instance_id" {
-  description = "Định danh instance do AWS trả về"
+  description = "Instance identifier returned by AWS"
   value       = aws_instance.web.id
 }
 ```
 
-Trước khi tạo tài nguyên, giá trị `aws_instance.web.id` có thể chưa biết. Terraform vẫn có thể lập kế hoạch vì biết biểu thức sẽ lấy giá trị từ resource sau khi apply. Sau khi provider tạo tài nguyên và trả kết quả, output có thể được đọc bằng `terraform output instance_id`.
+Before creating the resource, `aws_instance.web.id` may be unknown. Terraform can still plan because it knows the expression will read the value from the resource after apply. Once the provider creates the resource and returns the result, the output can be inspected with `terraform output instance_id`.
 
-Đừng gán một giá trị tùy ý vào thuộc tính computed chỉ vì nó xuất hiện trong kết quả `terraform show`. Cần kiểm tra tài liệu provider để phân biệt đối số cấu hình với thuộc tính chỉ đọc. Nếu cố gán thuộc tính chỉ đọc, Terraform thường báo lỗi đối số không được hỗ trợ hoặc cấu hình không hợp lệ.
+Do not assign arbitrary values to computed attributes just because they appear in `terraform show` output. Check provider documentation to distinguish configurable arguments from read-only attributes. Attempting to assign a read-only attribute usually causes Terraform to report an unsupported argument or invalid configuration error.
 
-## 9. Cách Terraform xử lý các trường hợp trong plan
+## 9. How Terraform Handles These Cases in a Plan
 
-Plan giúp xác minh cách giá trị đầu vào và schema phối hợp trước khi thay đổi hạ tầng. Khi đọc plan, chú ý:
+Planning verifies how input values and schemas interact before modifying infrastructure. When reading a plan, check:
 
-- Đối số required đã có giá trị chưa; giá trị có phải là null hoặc chưa biết hay không.
-- Đối số optional bị bỏ qua hay được đặt rõ ràng; provider sẽ áp dụng hành vi nào.
-- Giá trị default đến từ biến, object type, provider hay dịch vụ đích.
-- Thuộc tính computed nào chỉ biết sau apply.
-- Thay đổi default có làm nhiều resource thay đổi hoặc bị thay thế không.
+- Whether required arguments have values, or whether any are null or unknown.
+- Whether optional arguments are omitted or explicitly set, and what behavior the provider will apply.
+- Whether defaults come from variables, object types, the provider, or the target service.
+- Which computed attributes are only known after apply.
+- Whether changing a default modifies or replaces multiple resources.
 
-Một thay đổi mặc định trong module có thể tác động tới tất cả người gọi đang bỏ qua biến đó. Ví dụ, đổi `instance_type` mặc định từ `t3.micro` sang `t3.small` có thể làm nhiều môi trường thay đổi cấu hình máy ảo dù file gọi module không đổi. Vì vậy, thay đổi default cần được review như thay đổi hành vi của giao diện module.
+A default change inside a module can affect every caller omitting that variable. For example, changing default `instance_type` from `t3.micro` to `t3.small` can alter VM sizing across multiple environments even when caller files stay untouched. Treat default changes like behavioral changes to the module's interface during review.
 
-Trong quy trình CI/CD, nên lưu lại plan đã review và đảm bảo apply sử dụng đúng plan đó. Nếu cấu hình, biến, state hoặc provider thay đổi sau khi plan được tạo, hãy tạo plan mới và review lại. Không suy luận tác động chỉ từ diff HCL; plan cho thấy cách Terraform kết hợp cấu hình với state và schema provider.
+In CI/CD workflows, save the reviewed plan and ensure `apply` uses that exact plan. If configuration, variables, state, or providers change after the plan is generated, create a new plan and review it again. Do not infer impact solely from HCL diffs; the plan shows how Terraform combines configuration with state and provider schemas.
 
-## 10. Lỗi thường gặp và cách xử lý
+## 10. Common Errors and Troubleshooting
 
-| Lỗi hoặc tình huống | Nguyên nhân thường gặp | Cách xử lý |
+| Error or scenario | Common cause | Resolution |
 |---|---|---|
-| Thiếu required argument | Bỏ qua đối số mà schema resource yêu cầu | Bổ sung giá trị hoặc tham chiếu biến đã được cấp |
-| No value for required variable | Biến không có `default` nhưng người gọi không truyền | Cấp biến qua tfvars, CLI, môi trường hoặc module call |
-| Unsupported argument | Đặt tên thuộc tính không có trong schema hoặc dùng nhầm `default` trong resource | Kiểm tra đúng loại resource, tên đối số và phiên bản provider |
-| Incorrect attribute value type | Giá trị không tương thích với kiểu đã khai báo | Chỉnh kiểu, cấu trúc object hoặc chuyển đổi có chủ đích |
-| Giá trị null không hợp lệ | Đối số required nhận null hoặc biến đặt `nullable = false` | Cung cấp giá trị không-null và xác định nguồn cấp giá trị |
-| Kết quả hiện `(known after apply)` | Provider chỉ có thể xác định giá trị sau khi tạo hoặc đọc tài nguyên | Đây là trạng thái bình thường; kiểm tra lại output sau apply |
-| Thay đổi mặc định làm plan thay đổi nhiều resource | Nhiều nơi đang dựa vào cùng một default | Đánh giá phạm vi ảnh hưởng, truyền giá trị tường minh nếu cần và review plan |
+| Missing required argument | Omitted an argument required by the resource schema | Add a value or reference a populated variable |
+| No value for required variable | Variable has no `default` and caller did not pass one | Supply the variable via tfvars, CLI, environment, or module call |
+| Unsupported argument | Attribute name does not exist in schema, or `default` misused inside resource | Check resource type, argument name, and provider version |
+| Incorrect attribute value type | Value is incompatible with declared type | Fix type, object structure, or convert intentionally |
+| Invalid null value | Required argument received null, or variable has `nullable = false` | Supply a non-null value and verify the value source |
+| Result shows `(known after apply)` | Provider can only determine value after creating or reading resource | This is normal; check output after apply |
+| Changing a default alters many resources in plan | Multiple callers rely on the same default | Assess blast radius, pass explicit values if needed, and review plan |
 
-Khi thiết kế module, hãy để các đầu vào cốt lõi là required, cung cấp default cho những lựa chọn có giá trị chuẩn ổn định, và dùng `optional()` cho các trường trong object mà người gọi có thể bỏ qua. Mô tả rõ ý nghĩa, đơn vị và giới hạn của từng biến; dùng `validation` để kiểm tra điều kiện đầu vào; không đặt bí mật làm giá trị mặc định hoặc ghi bí mật trong file biến được commit.
+When designing modules, keep core inputs required, provide defaults for stable standard options, and use `optional()` on object fields that callers can omit. Document each variable's purpose, units, and limits; use `validation` to check input constraints; never put secrets in defaults or committed variable files.
 
-## 11. Quy trình kiểm tra một thuộc tính
+## 11. Workflow for Inspecting an Attribute
 
-Khi gặp một thuộc tính chưa rõ là bắt buộc hay tùy chọn, có thể kiểm tra theo trình tự:
+When unsure whether an attribute is required or optional, check in this order:
 
-1. Xác định thuộc tính thuộc biến đầu vào, object type, resource hay data source.
-2. Nếu thuộc resource hoặc data source, đọc schema trong tài liệu của đúng provider và phiên bản đang khóa.
-3. Nếu thuộc biến, kiểm tra có `default` hay không; nếu thuộc object, kiểm tra thuộc tính có dùng `optional()` hay không.
-4. Xác định ý nghĩa của `null`, giá trị rỗng và giá trị chưa biết trong ngữ cảnh đó.
-5. Chạy `terraform fmt -check`, `terraform validate` và `terraform plan` để kiểm tra cấu hình cùng tác động dự kiến.
-6. Review plan, đặc biệt khi thay đổi default hoặc bỏ một thuộc tính trước đây được đặt tường minh.
+1. Determine whether the attribute belongs to an input variable, object type, resource, or data source.
+2. If it belongs to a resource or data source, read the schema in documentation for the exact provider and locked version.
+3. If it belongs to a variable, check whether it has a `default`; if it belongs to an object, check whether it uses `optional()`.
+4. Clarify the meaning of `null`, empty values, and unknown values in that context.
+5. Run `terraform fmt -check`, `terraform validate`, and `terraform plan` to verify the configuration and expected impact.
+6. Review the plan, especially when changing a default or removing an attribute that was previously set explicitly.
 
-Ví dụ, khi muốn cho phép module tạo EC2 mà không bắt người gọi chọn loại instance mỗi lần, có thể đặt default ở biến `instance_type`. Nếu muốn một object cấu hình có nhiều thuộc tính tùy chọn, có thể dùng `optional()` với giá trị mặc định rõ ràng. Nếu muốn provider tự xác định một thuộc tính, hãy xác minh schema có đánh dấu optional/computed và hiểu hành vi khi bỏ qua. Mỗi lựa chọn nên thể hiện đúng trách nhiệm của lớp cấu hình đang thiết kế.
+For example, if you want a module to create EC2 instances without forcing callers to pick an instance type every time, set a default on `instance_type`. If you want a configuration object with several optional fields, use `optional()` with explicit defaults. If you want the provider to determine an attribute automatically, verify that the schema marks it optional/computed and understand what happens when it is omitted. Every choice should reflect the responsibilities of the configuration layer being designed.
 
-Phân biệt đúng required, optional, computed và default giúp module Terraform có giao diện dễ hiểu, plan dễ dự đoán và thay đổi ít bất ngờ hơn. Người viết cấu hình cần biết giá trị nào phải cung cấp, giá trị nào có thể lược bỏ, ai chịu trách nhiệm tạo giá trị mặc định và thời điểm nào provider mới trả về kết quả.
+Properly distinguishing required, optional, computed, and default values keeps Terraform module interfaces clear, plans predictable, and changes less surprising. Configuration authors should know which values must be supplied, which can be omitted, who is responsible for defaults, and when the provider returns computed results.

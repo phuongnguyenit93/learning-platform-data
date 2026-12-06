@@ -1,16 +1,16 @@
-# Nhận diện trạng thái tải và khởi tạo có chủ đích trong Hibernate
+# Identifying Load State and Intentional Initialization in Hibernate
 
-Khi Hibernate trả về một entity, không phải mọi association, collection hoặc thuộc tính lazy đều đã được tải từ database. Một object có thể đang **managed** trong persistence context nhưng vẫn chứa proxy chưa khởi tạo hoặc collection chưa được nạp. Vì vậy, khi cần biết dữ liệu nào đã sẵn sàng và khi nào nên tải phần còn thiếu, ứng dụng cần phân biệt ba trạng thái:
+When Hibernate returns an entity, not every association, collection, or lazy attribute has necessarily been loaded from the database. An object can be **managed** in the persistence context while still holding uninitialized proxies or unloaded collections. Therefore, when you need to know which data is ready and when to load missing parts, the application must distinguish three states:
 
-- **Managed:** entity thuộc persistence context và được Hibernate theo dõi.
-- **Loaded/initialized:** entity, proxy, collection hoặc thuộc tính cụ thể đã có dữ liệu cần thiết trong bộ nhớ.
-- **Detached:** object không còn được persistence context quản lý; những phần lazy chưa tải có thể không còn khả năng tải tiếp.
+- **Managed:** the entity belongs to the persistence context and is tracked by Hibernate.
+- **Loaded/initialized:** the entity, proxy, collection, or specific attribute already holds the needed data in memory.
+- **Detached:** the object is no longer managed by the persistence context; unloaded lazy parts may no longer be able to load.
 
-Bài này giải thích cách **nhận diện trạng thái tải** bằng JPA và Hibernate, cách **khởi tạo có chủ đích** bằng API phù hợp, và cách chọn fetch plan để dữ liệu được tải đúng nơi cần dùng. Nội dung áp dụng cho Hibernate ORM 6.x và Jakarta Persistence. Một số API kiểm tra trạng thái thuộc Hibernate-specific; nếu cần code portable giữa JPA providers, hãy ưu tiên API chuẩn.
+This lesson explains how to **identify load state** using JPA and Hibernate, how to **intentionally initialize** using the right APIs, and how to choose a fetch plan so data is loaded where needed. The content applies to Hibernate ORM 6.x and Jakarta Persistence. Some state-checking APIs are Hibernate-specific; if you need code portable across JPA providers, prefer standard APIs.
 
-## 1. Vì sao phải nhận diện trạng thái tải?
+## 1. Why Identify Load State?
 
-Giả sử một đơn hàng có khách hàng và nhiều dòng hàng:
+Suppose an order has a customer and multiple order items:
 
 ~~~java
 PurchaseOrder order =
@@ -20,45 +20,45 @@ Customer customer = order.getCustomer();
 List<OrderItem> items = order.getItems();
 ~~~
 
-Nếu các association được ánh xạ LAZY, khi find hoàn tất:
+If the associations are mapped LAZY, when `find` completes:
 
-- `order` có thể là entity managed đã tải.
-- `customer` có thể là proxy/reference chưa khởi tạo.
-- `items` có thể là persistent collection wrapper chưa tải nội dung.
-- Một số basic attributes cũng có thể chưa được tải nếu dùng lazy attribute loading với bytecode enhancement.
+- `order` may be a loaded managed entity.
+- `customer` may be an uninitialized proxy/reference.
+- `items` may be a persistent collection wrapper that has not loaded its contents.
+- Some basic attributes may also remain unloaded if using lazy attribute loading with bytecode enhancement.
 
-Việc có một Java reference không chứng minh dữ liệu đích đã được đọc từ DB. Nếu code gọi `customer.getName()` hoặc lặp qua `items`, Hibernate có thể phát SQL để khởi tạo phần tương ứng.
+Having a Java reference does not prove the target data has been read from the DB. If code calls `customer.getName()` or loops through `items`, Hibernate may emit SQL to initialize the corresponding part.
 
 ~~~mermaid
 flowchart TD
-    A["Entity được tải"] --> B["Entity managed"]
-    B --> C["Association to-one"]
+    A["Entity is loaded"] --> B["Managed entity"]
+    B --> C["To-one association"]
     B --> D["Collection"]
     B --> E["Basic lazy attribute"]
-    C --> F["Proxy/reference có thể chưa initialized"]
-    D --> G["PersistentCollection có thể chưa initialized"]
-    E --> H["Field có thể chưa loaded"]
-    F --> I["Kiểm tra trạng thái"]
+    C --> F["Proxy/reference may be uninitialized"]
+    D --> G["PersistentCollection may be uninitialized"]
+    E --> H["Field may not be loaded"]
+    F --> I["Check state"]
     G --> I
     H --> I
-    I --> J["Chọn fetch plan hoặc initialize"]
+    I --> J["Choose fetch plan or initialize"]
 ~~~
 
-Nhận diện trạng thái hữu ích khi:
+Identifying state is useful when:
 
-- Chuẩn bị serialize dữ liệu hoặc dựng DTO mà không muốn vô tình phát thêm SQL.
-- Debug N+1 query và xác định association nào bị khởi tạo trong vòng lặp.
-- Xử lý entity trước khi đóng transaction/session.
-- Viết logging, audit hoặc mapper không được phép truy cập lazy state tùy tiện.
-- Tối ưu một use case chỉ cần một phần object graph.
+- Preparing to serialize data or build a DTO without wanting to inadvertently emit extra SQL.
+- Debugging N+1 queries and pinpointing which association is initialized inside a loop.
+- Processing an entity before closing a transaction/session.
+- Writing logging, audit, or mappers that must not arbitrarily access lazy state.
+- Optimizing a use case that only needs part of an object graph.
 
-**Managed không đồng nghĩa loaded toàn bộ.** Một entity có thể managed trong khi các association lazy vẫn chưa khởi tạo.
+**Managed does not mean fully loaded.** An entity can be managed while its lazy associations remain uninitialized.
 
-## 2. Proxy, persistent collection và lazy attribute khác nhau thế nào?
+## 2. How Do Proxies, Persistent Collections, and Lazy Attributes Differ?
 
-### 2.1. Proxy cho association to-one
+### 2.1. Proxies for To-One Associations
 
-Với quan hệ `@ManyToOne(fetch = LAZY)` hoặc một số mapping `@OneToOne`, Hibernate có thể trả về một proxy đại diện cho entity đích. Proxy giữ định danh và có thể trì hoãn việc đọc các thuộc tính khác tới lúc cần.
+For `@ManyToOne(fetch = LAZY)` or certain `@OneToOne` mappings, Hibernate can return a proxy representing the target entity. The proxy holds the identifier and can defer reading other attributes until needed.
 
 ~~~java
 @ManyToOne(fetch = FetchType.LAZY)
@@ -66,24 +66,24 @@ Với quan hệ `@ManyToOne(fetch = LAZY)` hoặc một số mapping `@OneToOne`
 private Customer customer;
 ~~~
 
-Sau khi tải `PurchaseOrder`, `getCustomer()` có thể trả một reference mà chưa đọc hàng `customers` tương ứng. Truy cập ID thường không cần khởi tạo proxy vì ID đã biết từ khóa ngoại; truy cập `getName()` thường cần tải target.
+After loading `PurchaseOrder`, `getCustomer()` can return a reference without reading the corresponding `customers` row yet. Accessing the ID usually does not require initializing the proxy because the ID is known from the foreign key; accessing `getName()` usually requires loading the target.
 
-Không nên dùng `customer == null` để kết luận proxy đã được khởi tạo. Một proxy chưa khởi tạo vẫn là một object khác null. Nếu FK là null thì association có thể thực sự null; đó là trạng thái khác.
+Do not use `customer == null` to conclude a proxy is initialized. An uninitialized proxy is still a non-null object. If the FK is null, the association can genuinely be null; that is a different state.
 
-### 2.2. Persistent collection cho to-many
+### 2.2. Persistent Collections for To-Many
 
-Với `@OneToMany` hoặc `@ManyToMany`, Hibernate thường dùng một collection wrapper như `PersistentBag`, `PersistentSet` hoặc implementation tương ứng. Wrapper có thể tồn tại trong Java trước khi các phần tử được tải.
+For `@OneToMany` or `@ManyToMany`, Hibernate typically uses a collection wrapper such as `PersistentBag`, `PersistentSet`, or a corresponding implementation. The wrapper can exist in Java before elements are loaded.
 
 ~~~java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
 private List<OrderItem> items = new ArrayList<>();
 ~~~
 
-`order.getItems()` có thể trả wrapper chưa khởi tạo. Các thao tác như `size()`, `iterator()`, `contains()` hoặc truy cập phần tử có thể kích hoạt tải collection, tùy operation, extra-lazy behavior và mapping. Đừng giả định mọi method trên collection đều có cùng chi phí SQL.
+`order.getItems()` may return an uninitialized wrapper. Operations such as `size()`, `iterator()`, `contains()`, or accessing elements can trigger collection loading, depending on the operation, extra-lazy behavior, and mapping. Do not assume every method on a collection has the same SQL cost.
 
-### 2.3. Lazy basic attribute với bytecode enhancement
+### 2.3. Lazy Basic Attributes with Bytecode Enhancement
 
-Một thuộc tính scalar cũng có thể được tải trễ khi mapping và enhancement hỗ trợ:
+A scalar attribute can also be lazy-loaded when supported by mapping and enhancement:
 
 ~~~java
 @Basic(fetch = FetchType.LAZY)
@@ -91,11 +91,11 @@ Một thuộc tính scalar cũng có thể được tải trễ khi mapping và 
 private String longDescription;
 ~~~
 
-Đối với basic attributes, Hibernate thường cần bytecode enhancement để intercept việc truy cập field và tải lazy group tương ứng. Cơ chế này khác proxy entity và khác persistent collection. Vì vậy, kiểm tra một entity proxy đã initialized không đủ để kết luận mọi basic lazy attributes đã loaded.
+For basic attributes, Hibernate typically needs bytecode enhancement to intercept field access and load the corresponding lazy group. This mechanism differs from entity proxies and from persistent collections. Therefore, checking that an entity proxy is initialized is not enough to conclude all basic lazy attributes are loaded.
 
-## 3. Kiểm tra trạng thái bằng JPA portable API
+## 3. Checking State with Portable JPA APIs
 
-Nếu muốn code ít phụ thuộc Hibernate, dùng `PersistenceUnitUtil` từ `EntityManagerFactory`.
+If you want code less coupled to Hibernate, use `PersistenceUnitUtil` from `EntityManagerFactory`.
 
 ~~~java
 import jakarta.persistence.EntityManagerFactory;
@@ -118,7 +118,7 @@ public class LoadStateInspector {
 }
 ~~~
 
-Hoặc lấy tiện ích trực tiếp:
+Or obtain the utility directly:
 
 ~~~java
 PersistenceUnitUtil util =
@@ -131,29 +131,29 @@ boolean itemsLoaded = util.isLoaded(order, "items");
 
 ### 3.1. `isLoaded(entity)`
 
-`isLoaded(entity)` kiểm tra trạng thái loaded của entity theo hợp đồng JPA. Cách diễn giải phải gắn với các thuộc tính bắt buộc eager theo mapping và fetch plan. Nó không phải lệnh “đảm bảo tất cả association trong toàn bộ object graph đã được tải”.
+`isLoaded(entity)` checks the entity's loaded state per the JPA contract. Interpretation must align with attributes required to be eager by the mapping and fetch plan. It is not a command saying "ensure every association across the entire object graph is loaded."
 
-Một entity có thể được xem là loaded trong khi association LAZY chưa được khởi tạo. Do đó, nếu mục tiêu là kiểm tra `customer` hoặc `items`, dùng overload theo tên thuộc tính.
+An entity can be considered loaded while LAZY associations remain uninitialized. Thus, if the goal is to check `customer` or `items`, use the overload taking the attribute name.
 
 ### 3.2. `isLoaded(entity, attributeName)`
 
-Overload theo thuộc tính cho biết trạng thái loaded của attribute cụ thể theo semantics của JPA:
+The attribute overload reports the loaded state of a specific attribute per JPA semantics:
 
 ~~~java
 if (util.isLoaded(order, "customer")) {
-    // Attribute customer đã được load theo trạng thái JPA.
+    // Attribute customer is loaded per JPA state.
 } else {
-    // Chưa được load; không truy cập getter chỉ để kiểm tra.
+    // Not loaded; do not access the getter just to check.
 }
 ~~~
 
-Tên thuộc tính là **tên field/property Java trong mapping**, không phải tên cột SQL. Ví dụ dùng `"customer"` thay vì `"customer_id"`.
+The attribute name is **the Java field/property name in the mapping**, not the SQL column name. For example, use `"customer"` rather than `"customer_id"`.
 
-Kiểm tra trạng thái không nên làm phát sinh việc khởi tạo association chỉ để xem nó đã khởi tạo hay chưa. Đây là lý do nên dùng API kiểm tra thay vì gọi getter rồi suy luận từ object trả về.
+Checking state should not cause an association to initialize merely to inspect whether it has initialized. This is why you should use inspection APIs rather than calling getters and inferring from the returned object.
 
 ### 3.3. `PersistenceUtil`
 
-Jakarta Persistence cũng có `Persistence.getPersistenceUtil()` để lấy tiện ích kiểm tra load state dùng chung:
+Jakarta Persistence also has `Persistence.getPersistenceUtil()` to obtain a shared load-state checking utility:
 
 ~~~java
 import jakarta.persistence.Persistence;
@@ -163,15 +163,15 @@ PersistenceUtil util = Persistence.getPersistenceUtil();
 boolean loaded = util.isLoaded(order, "items");
 ~~~
 
-`PersistenceUnitUtil` lấy từ factory cụ thể; `PersistenceUtil` là tiện ích chuẩn chung. Khi ứng dụng có nhiều persistence unit hoặc provider, cần dùng đúng factory/persistence unit để tránh kiểm tra nhầm context.
+`PersistenceUnitUtil` comes from a specific factory; `PersistenceUtil` is a general standard utility. When an application has multiple persistence units or providers, use the right factory/persistence unit to avoid checking against the wrong context.
 
-### 3.4. Portable API không cung cấp mọi chi tiết nội bộ
+### 3.4. Portable APIs Do Not Expose All Internal Details
 
-JPA tập trung vào việc attribute/entity đã loaded theo contract. Nó không cung cấp toàn bộ thông tin về proxy implementation, collection wrapper, dirty tracker hoặc lazy group nội bộ. Nếu cần những thông tin đó để debug Hibernate, có thể dùng Hibernate API.
+JPA focuses on whether an attribute/entity is loaded per the contract. It does not expose full details on proxy implementations, collection wrappers, dirty trackers, or internal lazy groups. If you need those details for Hibernate debugging, you can use Hibernate APIs.
 
-## 4. Kiểm tra trạng thái bằng Hibernate API
+## 4. Checking State with Hibernate APIs
 
-Hibernate cung cấp class tiện ích `org.hibernate.Hibernate`. Các phương thức thường dùng trong Hibernate 6.x gồm `isInitialized`, `initialize`, `isPropertyInitialized` và `unproxy`.
+Hibernate provides the `org.hibernate.Hibernate` utility class. Commonly used methods in Hibernate 6.x include `isInitialized`, `initialize`, `isPropertyInitialized`, and `unproxy`.
 
 ~~~java
 import org.hibernate.Hibernate;
@@ -179,7 +179,7 @@ import org.hibernate.Hibernate;
 
 ### 4.1. `Hibernate.isInitialized(Object)`
 
-Phương thức này kiểm tra proxy hoặc persistent collection đã được khởi tạo chưa:
+This method checks whether a proxy or persistent collection has been initialized:
 
 ~~~java
 boolean customerInitialized =
@@ -189,59 +189,59 @@ boolean itemsInitialized =
         Hibernate.isInitialized(order.getItems());
 ~~~
 
-Cách đọc kết quả:
+How to read the result:
 
-- `false`: proxy/collection vẫn chưa initialized.
-- `true`: proxy/collection đã initialized hoặc object không cần khởi tạo theo cơ chế đó.
+- `false`: the proxy/collection is still uninitialized.
+- `true`: the proxy/collection is initialized or the object does not require initialization via that mechanism.
 
-Đây là Hibernate-specific API, hữu ích khi code biết chắc đang chạy với Hibernate. Với association to-one, truyền proxy/reference; với to-many, truyền persistent collection wrapper.
+This is a Hibernate-specific API, useful when code is known to run on Hibernate. For to-one associations, pass the proxy/reference; for to-many, pass the persistent collection wrapper.
 
-Không nên gọi `Hibernate.initialize()` rồi mới `isInitialized()` nếu mục đích chỉ là kiểm tra. `initialize()` có thể phát SQL và thay đổi trạng thái tải.
+Do not call `Hibernate.initialize()` before `isInitialized()` if the goal is solely to check. `initialize()` can emit SQL and change the load state.
 
 ### 4.2. `Hibernate.isPropertyInitialized(entity, propertyName)`
 
-Với enhanced lazy attributes, cần kiểm tra thuộc tính cụ thể:
+For enhanced lazy attributes, check the specific attribute:
 
 ~~~java
 boolean descriptionLoaded =
         Hibernate.isPropertyInitialized(product, "longDescription");
 ~~~
 
-Phương thức này kiểm tra property đã được khởi tạo hay chưa theo cơ chế Hibernate. Nó đặc biệt hữu ích khi dùng bytecode-enhanced lazy attribute loading, nơi entity object có thể đã loaded nhưng một basic field vẫn chưa được tải.
+This method checks whether a property has been initialized per Hibernate's mechanism. It is especially useful when using bytecode-enhanced lazy attribute loading, where the entity object itself may be loaded while a basic field remains unloaded.
 
-Tên property là tên thuộc tính entity. Đây là API Hibernate-specific; nếu code cần chạy trên provider khác, ưu tiên `PersistenceUnitUtil.isLoaded(entity, attributeName)` và xác nhận provider hỗ trợ mapping tương ứng.
+The property name is the entity attribute name. This is a Hibernate-specific API; if code must run across other providers, prefer `PersistenceUnitUtil.isLoaded(entity, attributeName)` and verify provider support for the mapping.
 
-### 4.3. Kiểm tra managed state khác loaded state
+### 4.3. Checking Managed State Differs from Loaded State
 
-Hibernate/JPA cũng có API kiểm tra entity có thuộc persistence context hay không:
+Hibernate/JPA also has an API to check whether an entity belongs to the persistence context:
 
 ~~~java
 boolean managed = entityManager.contains(order);
 ~~~
 
-`contains()` trả lời entity có managed trong EntityManager hiện tại không, không trả lời association đã loaded hay chưa.
+`contains()` answers whether the entity is managed in the current EntityManager, not whether associations are loaded.
 
-| Câu hỏi | API phù hợp |
+| Question | Appropriate API |
 | --- | --- |
-| Entity có managed trong EntityManager này không? | `EntityManager.contains(entity)` |
-| Entity/attribute đã loaded theo JPA chưa? | `PersistenceUnitUtil.isLoaded(...)` |
-| Proxy/collection Hibernate đã initialized chưa? | `Hibernate.isInitialized(...)` |
-| Property lazy cụ thể đã initialized chưa? | `Hibernate.isPropertyInitialized(...)` |
+| Is the entity managed in this EntityManager? | `EntityManager.contains(entity)` |
+| Is the entity/attribute loaded per JPA? | `PersistenceUnitUtil.isLoaded(...)` |
+| Is the Hibernate proxy/collection initialized? | `Hibernate.isInitialized(...)` |
+| Is a specific lazy property initialized? | `Hibernate.isPropertyInitialized(...)` |
 
-Một entity detached có thể vẫn là object Java với mọi field đã tải; `contains()` trả false nhưng dữ liệu vẫn có sẵn. Ngược lại, entity managed có thể có proxy/collection chưa initialized.
+A detached entity can still be a Java object with all fields loaded; `contains()` returns false yet the data is available. Conversely, a managed entity can have uninitialized proxies/collections.
 
-## 5. Khởi tạo có chủ đích bằng `Hibernate.initialize()`
+## 5. Intentional Initialization with `Hibernate.initialize()`
 
-Nếu code thực sự cần một proxy hoặc collection trước khi Session đóng, Hibernate cung cấp:
+If code genuinely needs a proxy or collection before the Session closes, Hibernate provides:
 
 ~~~java
 Hibernate.initialize(order.getCustomer());
 Hibernate.initialize(order.getItems());
 ~~~
 
-`initialize()` yêu cầu Hibernate khởi tạo proxy hoặc persistent collection nếu chúng chưa được khởi tạo. Nếu object đã initialized, thao tác thường không cần tải lại.
+`initialize()` asks Hibernate to initialize the proxy or persistent collection if not yet initialized. If the object is already initialized, the operation typically does not reload.
 
-### 5.1. Khởi tạo trong transaction đang mở
+### 5.1. Initializing Inside an Open Transaction
 
 ~~~java
 @Transactional(readOnly = true)
@@ -260,59 +260,59 @@ public OrderDetails loadDetails(long orderId) {
 }
 ~~~
 
-`OrderDetails`, `OrderNotFoundException` và `from()` là thành phần domain/API minh họa. Các imports Spring/JPA/Hibernate cần được thêm theo ứng dụng.
+`OrderDetails`, `OrderNotFoundException`, and `from()` are illustrative domain/API components. Spring/JPA/Hibernate imports should be added per the application.
 
-Điểm quan trọng: **khởi tạo phải xảy ra khi persistence context còn hoạt động**. Nếu proxy chưa initialized và Session đã đóng, Hibernate không còn context/connection phù hợp để tải dữ liệu và có thể ném `LazyInitializationException`.
+Key point: **initialization must happen while the persistence context is active**. If the proxy is uninitialized and the Session has closed, Hibernate no longer has an appropriate context/connection to load data and can throw `LazyInitializationException`.
 
-### 5.2. `initialize()` không tải đệ quy toàn bộ graph
+### 5.2. `initialize()` Does Not Recursively Load the Entire Graph
 
-Giả sử `order` có `items`, và mỗi item có `product` LAZY. Gọi:
+Suppose `order` has `items`, and each item has a LAZY `product`. Calling:
 
 ~~~java
 Hibernate.initialize(order.getItems());
 ~~~
 
-chỉ đảm bảo collection `items` được khởi tạo. Nó **không cam kết** tất cả `item.getProduct()`, `product.getCategory()` hay các association lồng nhau đều được tải. Nếu code sau đó truy cập các quan hệ lồng nhau, chúng vẫn có thể phát SQL hoặc lỗi sau khi Session đóng.
+only guarantees the `items` collection is initialized. It **does not guarantee** that every `item.getProduct()`, `product.getCategory()`, or nested association is loaded. If code later accesses nested relationships, they can still emit SQL or fail after the Session closes.
 
-Hãy kiểm tra từng attribute cần thiết và thiết kế fetch plan cho graph mong muốn. Không dùng một lệnh initialize như thể nó tải toàn bộ cây entity.
+Check every needed attribute and design a fetch plan for the desired graph. Do not treat a single initialize call as loading the whole entity tree.
 
-### 5.3. Collection có thể rất lớn
+### 5.3. Collections Can Be Very Large
 
-`Hibernate.initialize(order.getItems())` tải toàn bộ collection theo mapping. Nếu order có hàng trăm nghìn item, đây có thể là thao tác tốn memory/DB. Trước khi initialize, hãy hỏi:
+`Hibernate.initialize(order.getItems())` loads the entire collection per the mapping. If an order has hundreds of thousands of items, this can be expensive in memory/DB. Before initializing, ask:
 
-- Use case có thực sự cần toàn bộ phần tử không?
-- Có thể dùng query phân trang/projection thay vì collection không?
-- Có thể lọc theo điều kiện ở DB không?
-- Collection có được batch fetch hay cache phù hợp không?
+- Does the use case really need all elements?
+- Can a paginated/projection query be used instead of a collection?
+- Can filtering be done in the DB?
+- Is the collection appropriately batch-fetched or cached?
 
-Khởi tạo có chủ đích nghĩa là **chỉ tải dữ liệu mà caller thật sự cần**, không phải khởi tạo mọi thứ cho tiện.
+Intentional initialization means **loading only the data the caller genuinely needs**, not initializing everything out of convenience.
 
-## 6. Unproxy và truy cập lớp entity thực
+## 6. Unproxy and Accessing the Real Entity Class
 
-Với proxy to-one, đôi khi code cần lấy entity đích thực thay vì proxy wrapper. Hibernate cung cấp:
+For to-one proxies, code sometimes needs the real target entity rather than the proxy wrapper. Hibernate provides:
 
 ~~~java
 Customer customer =
         Hibernate.unproxy(order.getCustomer(), Customer.class);
 ~~~
 
-`unproxy()` trả về object đã được unproxy; nếu proxy chưa initialized, thao tác có thể cần khởi tạo nó và phát SQL. Nếu target không tồn tại hoặc proxy không tương thích kiểu, có thể phát sinh exception.
+`unproxy()` returns the unproxied object; if the proxy is uninitialized, the operation may need to initialize it and emit SQL. If the target does not exist or the proxy type is incompatible, an exception may occur.
 
-Không nên gọi `unproxy()` chỉ để log class name hay so sánh object. Nếu chỉ cần kiểm tra đã initialized hay chưa, dùng `Hibernate.isInitialized()`. Nếu chỉ cần ID, đọc identifier qua mapping/proxy theo cách phù hợp mà không tải toàn bộ target.
+Do not call `unproxy()` merely to log the class name or compare objects. If you only need to check whether it is initialized, use `Hibernate.isInitialized()`. If you only need the ID, read the identifier via mapping/proxy appropriately without loading the entire target.
 
-### 6.1. Proxy class không nhất thiết bằng entity class
+### 6.1. Proxy Class Does Not Necessarily Equal Entity Class
 
-Với proxy subclass, `object.getClass()` có thể trả về class proxy thay vì class entity thực. Không nên dùng phép so sánh class trực tiếp như cách nhận diện loaded state. Nếu cần type thật, dùng API Hibernate phù hợp và hiểu rằng một số cách lấy class thực có thể initialize proxy.
+With subclass proxies, `object.getClass()` can return the proxy class rather than the real entity class. Do not use direct class comparison as a way to detect loaded state. If the real type is needed, use the appropriate Hibernate API and understand that some ways of obtaining the real class can initialize the proxy.
 
-### 6.2. `unproxy()` không thay thế fetch plan
+### 6.2. `unproxy()` Does Not Replace a Fetch Plan
 
-Nếu một API cần customer name, tốt hơn là query DTO hoặc fetch join customer ngay từ đầu. Unproxy là thao tác xử lý object graph đã có, không phải chiến lược tổng quát để tối ưu số SQL.
+If an API needs customer name, it is better to query a DTO or fetch join customer upfront. Unproxy is an operation on an existing object graph, not a general strategy for optimizing SQL counts.
 
-## 7. Khởi tạo bằng fetch join hoặc EntityGraph
+## 7. Initializing via Fetch Join or EntityGraph
 
-Nếu biết trước dữ liệu nào cần, hãy định nghĩa fetch plan tại query. Cách này thường rõ ràng hơn việc tải root rồi gọi nhiều `Hibernate.initialize()` rải rác.
+If the needed data is known ahead of time, define the fetch plan in the query. This is usually cleaner than loading the root and scattering `Hibernate.initialize()` calls.
 
-### 7.1. Fetch join
+### 7.1. Fetch Join
 
 ~~~java
 PurchaseOrder order = entityManager.createQuery(
@@ -326,7 +326,7 @@ PurchaseOrder order = entityManager.createQuery(
     .getSingleResult();
 ~~~
 
-Một query có thể lấy customer và items cùng order. Tuy nhiên, fetch join collection làm result set có nhiều dòng lặp root; không kết hợp tùy tiện nhiều collection lớn hoặc pagination.
+One query can retrieve customer and items with order. However, collection fetch joins cause the result set to have repeated root rows; do not arbitrarily combine multiple large collections or pagination.
 
 ### 7.2. EntityGraph
 
@@ -340,11 +340,11 @@ Một query có thể lấy customer và items cùng order. Tuy nhiên, fetch jo
     }
 )
 public class PurchaseOrder {
-    // Các field và mapping còn lại.
+    // Remaining fields and mappings.
 }
 ~~~
 
-Dùng graph:
+Using the graph:
 
 ~~~java
 EntityGraph<?> graph =
@@ -357,11 +357,11 @@ PurchaseOrder order = entityManager.find(
 );
 ~~~
 
-EntityGraph mô tả attribute cần được fetch theo use case. Provider có thể dùng JOIN hoặc SELECT; graph không bắt buộc một câu SQL duy nhất. Nếu graph có collection lớn, vẫn phải xem result set và query plan.
+EntityGraph describes the attributes to fetch per use case. The provider may use JOIN or SELECT; a graph does not force a single SQL statement. If the graph has large collections, still inspect the result set and query plan.
 
-### 7.3. DTO projection
+### 7.3. DTO Projection
 
-Nếu caller chỉ cần tên khách hàng và số dòng hàng, có thể query DTO:
+If the caller only needs customer name and line item count, query a DTO:
 
 ~~~java
 public record OrderSummary(
@@ -384,11 +384,11 @@ List<OrderSummary> summaries = entityManager.createQuery(
     .getResultList();
 ~~~
 
-`com.example.api.OrderSummary` là package minh họa. Projection tránh việc tạo managed entity graph lớn khi chỉ cần dữ liệu đọc. Nó cũng tránh phụ thuộc vào lazy initialization sau khi transaction kết thúc.
+`com.example.api.OrderSummary` is an illustrative package. Projections avoid creating a large managed entity graph when only read data is needed. They also avoid relying on lazy initialization after the transaction ends.
 
-## 8. Nhận diện trạng thái trong mapper, serializer và logging
+## 8. Identifying State in Mappers, Serializers, and Logging
 
-Một mapper có thể vô tình kích hoạt lazy loading:
+A mapper can inadvertently trigger lazy loading:
 
 ~~~java
 public OrderDto toDto(PurchaseOrder order) {
@@ -400,11 +400,11 @@ public OrderDto toDto(PurchaseOrder order) {
 }
 ~~~
 
-Code này đọc customer name và items size. Nếu association chưa initialized, mapper có thể phát SQL. Nếu Session đã đóng, có thể lỗi. Nếu mapper chạy trong vòng lặp cho nhiều orders, có thể tạo N+1.
+This code reads customer name and items size. If the associations are uninitialized, the mapper can emit SQL. If the Session is closed, it can fail. If the mapper runs in a loop over many orders, it can create N+1.
 
-### 8.1. Kiểm tra trước khi truy cập
+### 8.1. Check Before Accessing
 
-Với Hibernate:
+With Hibernate:
 
 ~~~java
 boolean customerLoaded =
@@ -420,9 +420,9 @@ if (!customerLoaded || !itemsLoaded) {
 }
 ~~~
 
-Đây là cách fail-fast trong mapper nếu hợp đồng yêu cầu graph phải được tải trước. Không nên tự động initialize trong mapper dùng chung, vì nó che giấu query phát sinh và khiến cùng một mapper có chi phí DB khó dự đoán.
+This is a fail-fast approach inside a mapper if the contract requires the graph to be pre-fetched. Do not automatically initialize inside shared mappers, as it hides generated queries and gives the same mapper unpredictable DB costs.
 
-Với JPA portable:
+With portable JPA:
 
 ~~~java
 PersistenceUnitUtil util =
@@ -434,181 +434,181 @@ if (!util.isLoaded(order, "customer")
 }
 ~~~
 
-Kiểm tra chỉ phù hợp khi mapper có quyền truy cập utility và attribute name chính xác. Có thể thiết kế DTO query riêng để không cần kiểm tra runtime ở mọi call site.
+Checking is only practical when the mapper has access to the utility and exact attribute names. You can design dedicated DTO queries so runtime checks are unnecessary at every call site.
 
-### 8.2. Không gọi getter để “thử xem đã load chưa”
+### 8.2. Do Not Call Getters to "Test Whether Loaded"
 
-Đoạn sau có thể tự khởi tạo proxy:
+The following can initialize the proxy itself:
 
 ~~~java
 Object customer = order.getCustomer();
 String name = order.getCustomer().getName();
 ~~~
 
-Dòng đầu chỉ lấy reference; dòng sau có thể tải target. Nếu mục tiêu chỉ là quan sát, dùng API `isLoaded`/`isInitialized`, không gọi getter thuộc tính thực để kiểm tra.
+The first line only gets the reference; the second can load the target. If the goal is merely observation, use `isLoaded`/`isInitialized` APIs rather than calling real property getters to check.
 
-### 8.3. JSON serialization có thể kích hoạt tải ngoài dự kiến
+### 8.3. JSON Serialization Can Trigger Unexpected Loads
 
-Nếu trả entity trực tiếp qua REST, serializer có thể gọi getter trên association và vô tình kích hoạt lazy loading. Hậu quả gồm N+1, vòng tham chiếu vô hạn, dữ liệu quá lớn hoặc `LazyInitializationException`.
+If returning an entity directly over REST, the serializer can invoke getters on associations and inadvertently trigger lazy loading. Consequences include N+1, infinite reference loops, oversized payloads, or `LazyInitializationException`.
 
-Cách tốt hơn:
+A better approach:
 
-1. Xác định JSON contract bằng DTO.
-2. Query/fetch dữ liệu DTO cần trong transaction.
-3. Trả DTO sau khi transaction kết thúc.
-4. Không để serializer tùy ý duyệt entity graph.
+1. Define the JSON contract with a DTO.
+2. Query/fetch the data the DTO needs inside the transaction.
+3. Return the DTO after the transaction finishes.
+4. Do not let the serializer arbitrarily traverse the entity graph.
 
-## 9. Trạng thái tải và vòng đời Session
+## 9. Load State and Session Lifecycle
 
-### 9.1. Managed entity, detached entity và initialized proxy
+### 9.1. Managed Entities, Detached Entities, and Initialized Proxies
 
-| Tình trạng | `EntityManager.contains(entity)` | Association lazy có thể tải thêm? |
+| Condition | `EntityManager.contains(entity)` | Can lazy associations load further? |
 | --- | --- | --- |
-| Managed, association chưa initialized | true | Có, khi context còn hoạt động |
-| Managed, association initialized | true | Dữ liệu association đã có; association lồng nhau vẫn có thể lazy |
-| Detached, association đã initialized | false | Dữ liệu đã tải vẫn có thể đọc từ object |
-| Detached, association chưa initialized | false | Thường không thể tải; có thể ném `LazyInitializationException` |
-| Entity mới/transient | false | Không có persistence context quản lý để tải association |
+| Managed, association uninitialized | true | Yes, while context is active |
+| Managed, association initialized | true | Association data is present; nested associations may still be lazy |
+| Detached, association initialized | false | Loaded data can still be read from the object |
+| Detached, association uninitialized | false | Usually cannot load; may throw `LazyInitializationException` |
+| New/transient entity | false | No managing persistence context to load associations |
 
-Một entity detached không tự trở thành managed khi gọi getter. Việc có thể đọc field đã tải không có nghĩa Hibernate vẫn theo dõi thay đổi.
+A detached entity does not automatically become managed when calling getters. Being able to read loaded fields does not mean Hibernate still tracks changes.
 
-### 9.2. Kiểm tra sau khi Session đóng
+### 9.2. Checking After the Session Closes
 
-Có thể kiểm tra trạng thái bằng Hibernate API ngay cả khi Session đã đóng:
+State can be checked with Hibernate APIs even after the Session closes:
 
 ~~~java
 boolean initialized =
         Hibernate.isInitialized(detachedOrder.getItems());
 ~~~
 
-Nếu kết quả false, đừng gọi `Hibernate.initialize()` ở ngoài Session và mong nó tự mở kết nối. Hãy mở transaction/context mới, tải lại entity theo fetch plan hoặc lấy DTO mới.
+If the result is false, do not call `Hibernate.initialize()` outside the Session expecting it to open a connection by itself. Open a new transaction/context, reload the entity with a fetch plan, or fetch a fresh DTO.
 
-### 9.3. Không giữ Session chỉ để tránh lỗi lazy
+### 9.3. Do Not Keep a Session Open Just to Avoid Lazy Errors
 
-Open Session in View có thể giữ persistence context mở tới giai đoạn render response, nhưng nó cũng cho phép SQL phát sinh ngoài service transaction dự kiến và dễ tạo N+1. Không nên xem đây là giải pháp thay thế fetch plan. Định nghĩa dữ liệu cần trong transaction/use case thường dễ kiểm soát hơn.
+Open Session in View can keep the persistence context open through the response rendering phase, yet it also allows SQL outside the intended service transaction and easily causes N+1. It should not be seen as a substitute for fetch plans. Defining needed data within the transaction/use case is usually easier to control.
 
-## 10. Khởi tạo có chủ đích trong các tình huống cụ thể
+## 10. Intentional Initialization in Specific Scenarios
 
-### Tình huống A — Tạo DTO cần một to-one
+### Scenario A — Building a DTO Needing a To-One
 
-Nếu chỉ cần tên khách hàng, dùng fetch join hoặc query DTO. `Hibernate.initialize(order.getCustomer())` có thể phù hợp trong service nhỏ khi entity đã tải và caller thực sự cần target, nhưng query plan thường rõ hơn.
+If only customer name is needed, use fetch join or a DTO query. `Hibernate.initialize(order.getCustomer())` may fit in a small service when the entity is already loaded and the caller truly needs the target, though a query plan is usually clearer.
 
-### Tình huống B — Export cần toàn bộ collection
+### Scenario B — Export Needing an Entire Collection
 
-Nếu collection có kích thước vừa phải và nghiệp vụ thật sự cần toàn bộ, initialize trong transaction rồi map DTO. Nếu rất lớn, dùng query riêng có pagination/stream hoặc batch processing; không tải một collection khổng lồ chỉ để serialize.
+If the collection is moderate in size and business rules truly require all of it, initialize within the transaction and map to DTO. If very large, use a separate paginated/streaming query or batch processing; do not load a huge collection just to serialize.
 
-### Tình huống C — Mapper dùng chung không được phát SQL
+### Scenario C — Shared Mapper Must Not Emit SQL
 
-Kiểm tra `Hibernate.isInitialized()` hoặc JPA `isLoaded()` trước khi đọc association. Nếu graph không đủ, fail-fast hoặc gọi một query service có fetch plan rõ ràng. Đừng để mapper tự quyết định query.
+Check `Hibernate.isInitialized()` or JPA `isLoaded()` before reading associations. If the graph is insufficient, fail-fast or call a query service with a clear fetch plan. Do not let the mapper decide queries itself.
 
-### Tình huống D — Debug N+1
+### Scenario D — Debugging N+1
 
-Log trạng thái trước và sau vòng lặp, kết hợp Hibernate SQL logging/statistics. Ví dụ:
+Log state before and after the loop, combined with Hibernate SQL logging/statistics. Example:
 
 ~~~java
 log.debug("items initialized before mapping: {}",
         Hibernate.isInitialized(order.getItems()));
 ~~~
 
-Không log trực tiếp `order.getItems()` bằng `toString()` nếu implementation có thể duyệt collection và kích hoạt tải.
+Do not directly log `order.getItems()` via `toString()` if the implementation can iterate the collection and trigger loading.
 
-### Tình huống E — Entity detached từ cache/application layer
+### Scenario E — Detached Entities from Caches/Application Layer
 
-Không lưu entity proxy chưa initialized vào application cache rồi mong Session cũ tồn tại. Cache DTO hoặc immutable read model; nếu cần entity, tải lại bằng persistence context mới với fetch plan cụ thể.
+Do not store entities with uninitialized proxies in an application cache expecting the old Session to survive. Cache DTOs or immutable read models; if an entity is needed, reload it via a fresh persistence context with a specific fetch plan.
 
-## 11. Các lỗi thường gặp
+## 11. Common Errors
 
-| Hiện tượng | Nguyên nhân | Cách xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| `contains(entity)` true nhưng getter association phát SQL | Managed không có nghĩa mọi association đã loaded | Dùng `isLoaded`/`isInitialized` và fetch plan |
-| `getAssociation() != null` nhưng chưa có dữ liệu target | Proxy chưa initialized vẫn khác null | Dùng `Hibernate.isInitialized()` |
-| `isLoaded(entity)` true nhưng collection vẫn lazy | Entity-level loaded không đồng nghĩa toàn graph loaded | Kiểm tra attribute cụ thể |
-| `Hibernate.initialize()` sau khi Session đóng bị lỗi | Không còn persistence context để tải | Khởi tạo trong transaction hoặc reload |
-| Initialize một collection làm memory tăng mạnh | Toàn bộ phần tử bị tải | Pagination/projection/query riêng |
-| Initialize collection nhưng association lồng nhau vẫn lazy | `initialize()` không đệ quy toàn graph | Fetch graph cụ thể hoặc initialize thuộc tính cần |
-| DTO mapper tạo N+1 | Getter trong mapper truy cập proxy từng entity | Fetch join, batch hoặc DTO query |
-| JSON serialization gây LazyInitializationException | Serializer truy cập lazy state ngoài Session | Trả DTO |
-| `getClass()` trả proxy class | Proxy subclass/bytecode enhancement | Dùng API Hibernate phù hợp nếu cần type thật |
-| Basic lazy field đã loaded ngoài ý muốn | Enhancement/lazy group/fetch access | Kiểm tra enhancer và `isPropertyInitialized` |
-| `unproxy()` phát SQL | Unproxy cần khởi tạo target | Dùng fetch plan nếu biết trước dữ liệu cần |
+| `contains(entity)` true, yet association getter emits SQL | Managed does not mean all associations are loaded | Use `isLoaded`/`isInitialized` and fetch plans |
+| `getAssociation() != null`, yet no target data | Uninitialized proxy is still non-null | Use `Hibernate.isInitialized()` |
+| `isLoaded(entity)` true, yet collection still lazy | Entity-level loaded does not mean whole graph loaded | Check specific attributes |
+| `Hibernate.initialize()` fails after Session closes | No persistence context remaining to load | Initialize inside transaction or reload |
+| Initializing a collection causes memory spike | All elements loaded | Pagination/projection/separate query |
+| Collection initialized, yet nested associations still lazy | `initialize()` is not recursive across the graph | Fetch specific graph or initialize needed attributes |
+| DTO mapper causes N+1 | Getters in mapper access proxies per entity | Fetch join, batch, or DTO query |
+| JSON serialization causes LazyInitializationException | Serializer accesses lazy state outside Session | Return DTO |
+| `getClass()` returns proxy class | Proxy subclass / bytecode enhancement | Use appropriate Hibernate API if real type needed |
+| Basic lazy field loaded unexpectedly | Enhancer/lazy group/fetch access | Check enhancer and `isPropertyInitialized` |
+| `unproxy()` emits SQL | Unproxy needs to initialize target | Use fetch plan if needed data is known ahead |
 
-## 12. Đo lường việc tải có chủ đích
+## 12. Measuring Intentional Loading
 
-Khi điều tra fetch behavior, có thể bật SQL logging Hibernate 6 trong môi trường phát triển:
+When investigating fetch behavior, enable Hibernate 6 SQL logging in development:
 
 ~~~properties
-# Cấu hình logger qua Logback/Log4j/framework:
+# Configure loggers via Logback/Log4j/framework:
 # org.hibernate.SQL = DEBUG
 # org.hibernate.orm.jdbc.bind = TRACE
 ~~~
 
-Logger `org.hibernate.SQL` hiển thị SQL; `org.hibernate.orm.jdbc.bind` có thể hiển thị bind parameters khi TRACE. Không bật bind trace rộng rãi trong production nếu dữ liệu có thông tin cá nhân hoặc bí mật.
+The `org.hibernate.SQL` logger displays SQL; `org.hibernate.orm.jdbc.bind` can display bind parameters at TRACE. Do not enable bind tracing broadly in production if data contains personal or confidential information.
 
-Hibernate statistics cũng có thể hữu ích:
+Hibernate statistics can also help:
 
 ~~~properties
 hibernate.generate_statistics=true
 ~~~
 
-Theo dõi:
+Monitor:
 
-- Số entity fetch và collection fetch.
-- Số query trên một use case.
-- Cache hit/miss.
-- Thời gian query và thời gian xử lý.
-- Số dòng result set, kích thước collection.
-- Trạng thái loaded trước/sau đoạn code cần điều tra.
+- Entity fetch and collection fetch counts.
+- Queries per use case.
+- Cache hits/misses.
+- Query duration and processing time.
+- Result set row counts and collection sizes.
+- Loaded state before/after the code block under investigation.
 
-Một query count thấp không luôn đồng nghĩa nhanh: JOIN lớn có thể trả nhiều dòng lặp. Ngược lại, một số SELECT nhỏ được batch có thể phù hợp hơn. Kết hợp log ORM với execution plan và monitoring DBMS.
+A low query count does not always mean fast: a large JOIN can return many duplicate rows. Conversely, a few batched small SELECTs may be better suited. Combine ORM logs with execution plans and DBMS monitoring.
 
-## 13. Bảng chọn API phù hợp
+## 13. Choosing the Appropriate API
 
-| Mục tiêu | Lựa chọn |
+| Goal | Choice |
 | --- | --- |
-| Code portable, kiểm tra attribute đã loaded | `PersistenceUnitUtil.isLoaded(entity, "attribute")` |
-| Code portable, kiểm tra entity loaded | `PersistenceUnitUtil.isLoaded(entity)` |
-| Kiểm tra entity managed trong context hiện tại | `EntityManager.contains(entity)` |
-| Kiểm tra Hibernate proxy/collection initialized | `Hibernate.isInitialized(value)` |
-| Kiểm tra lazy property với Hibernate enhancement | `Hibernate.isPropertyInitialized(entity, "property")` |
-| Chủ động tải proxy/collection khi Session còn mở | `Hibernate.initialize(value)` |
-| Lấy entity target thay proxy | `Hibernate.unproxy(value, EntityClass.class)` |
-| Biết trước graph cần tải | Fetch join hoặc JPA EntityGraph |
-| Chỉ cần một số field cho response | DTO projection |
-| Nhiều proxy/collection lazy cần tải theo nhóm | Hibernate batch fetching |
+| Portable code, check if attribute is loaded | `PersistenceUnitUtil.isLoaded(entity, "attribute")` |
+| Portable code, check if entity is loaded | `PersistenceUnitUtil.isLoaded(entity)` |
+| Check if entity is managed in current context | `EntityManager.contains(entity)` |
+| Check if Hibernate proxy/collection is initialized | `Hibernate.isInitialized(value)` |
+| Check lazy property with Hibernate enhancement | `Hibernate.isPropertyInitialized(entity, "property")` |
+| Actively load proxy/collection while Session is open | `Hibernate.initialize(value)` |
+| Retrieve target entity instead of proxy | `Hibernate.unproxy(value, EntityClass.class)` |
+| Graph to load is known upfront | Fetch join or JPA EntityGraph |
+| Only a few fields needed for response | DTO projection |
+| Many lazy proxies/collections need group loading | Hibernate batch fetching |
 
-## 14. Quy trình xử lý an toàn
+## 14. Safe Handling Workflow
 
-1. **Xác định object/attribute cần dữ liệu.** Entity root, to-one, collection hay basic lazy property?
-2. **Kiểm tra trạng thái đúng cấp.** Dùng JPA `isLoaded` cho portability, Hibernate `isInitialized`/`isPropertyInitialized` cho chi tiết provider.
-3. **Không truy cập getter chỉ để kiểm tra.** Getter có thể khởi tạo proxy và phát SQL.
-4. **Nếu biết trước nhu cầu, định nghĩa fetch plan ở query.** Fetch join, EntityGraph hoặc DTO projection.
-5. **Nếu cần khởi tạo thủ công, thực hiện trong transaction/session đang hoạt động.** Dùng `Hibernate.initialize()` có chủ đích.
-6. **Chỉ tải phần cần thiết.** Tránh initialize collection lớn hoặc toàn bộ graph.
-7. **Map sang DTO trước khi đóng persistence context.** Đừng để serializer/mapper phát SQL bất ngờ.
-8. **Nếu object đã detached và lazy state chưa tải, mở context mới và reload.** Không cố dùng Session cũ.
-9. **Đo SQL và memory.** Kiểm tra N+1, row multiplication và query plan.
-10. **Giữ fetch plan theo use case.** Không biến một nhu cầu của màn hình thành EAGER toàn cục.
+1. **Identify which object/attribute needs data.** Root entity, to-one, collection, or basic lazy property?
+2. **Check state at the right level.** Use JPA `isLoaded` for portability, Hibernate `isInitialized`/`isPropertyInitialized` for provider specifics.
+3. **Do not access getters merely to check.** Getters can initialize proxies and emit SQL.
+4. **If needs are known upfront, define the fetch plan in the query.** Fetch join, EntityGraph, or DTO projection.
+5. **If manual initialization is needed, do it inside an active transaction/session.** Use `Hibernate.initialize()` intentionally.
+6. **Load only what is needed.** Avoid initializing large collections or entire graphs.
+7. **Map to DTOs before closing the persistence context.** Do not let serializers/mappers emit unexpected SQL.
+8. **If an object is already detached and lazy state is unloaded, open a new context and reload.** Do not try to use the old Session.
+9. **Measure SQL and memory.** Check for N+1, row multiplication, and query plans.
+10. **Keep fetch plans scoped to the use case.** Do not turn one screen's requirement into global EAGER.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-1. Một entity `PurchaseOrder` managed có `customer` proxy chưa initialized. `EntityManager.contains(order)` trả lời câu hỏi nào? Có cho biết customer đã loaded không?
-2. Vì sao `order.getCustomer() != null` không chứng minh hàng customer đã được tải?
-3. Khi nào dùng `PersistenceUnitUtil.isLoaded(order, "customer")` thay cho `Hibernate.isInitialized(order.getCustomer())`?
-4. `Hibernate.initialize(order.getItems())` có đảm bảo mọi `item.getProduct()` cũng initialized không?
-5. Vì sao gọi `Hibernate.initialize()` sau khi Session đóng không thể tự tải proxy chưa initialized?
-6. Một DTO mapper lặp qua 100 orders rồi gọi `getCustomer().getName()`. Có thể phát sinh vấn đề gì? Cách chọn fetch plan?
-7. Khi cần kiểm tra lazy basic property `longDescription`, Hibernate API nào phù hợp?
-8. Nếu chỉ cần customer name, vì sao DTO projection hoặc fetch join thường rõ ràng hơn gọi `unproxy()`?
-9. `isLoaded(entity)` có nghĩa tất cả association trong toàn bộ graph đã tải không?
-10. Vì sao không nên trả entity có proxy/collection lazy trực tiếp qua JSON serializer?
+1. A managed `PurchaseOrder` entity has an uninitialized `customer` proxy. Which question does `EntityManager.contains(order)` answer? Does it tell you whether customer is loaded?
+2. Why does `order.getCustomer() != null` not prove the customer row has been loaded?
+3. When should you use `PersistenceUnitUtil.isLoaded(order, "customer")` instead of `Hibernate.isInitialized(order.getCustomer())`?
+4. Does `Hibernate.initialize(order.getItems())` guarantee every `item.getProduct()` is also initialized?
+5. Why can calling `Hibernate.initialize()` after the Session closes not load an uninitialized proxy by itself?
+6. A DTO mapper iterates 100 orders and calls `getCustomer().getName()`. What problem can arise? How do you choose a fetch plan?
+7. When needing to check the lazy basic property `longDescription`, which Hibernate API fits?
+8. If only the customer name is needed, why is a DTO projection or fetch join usually clearer than calling `unproxy()`?
+9. Does `isLoaded(entity)` mean every association across the entire graph is loaded?
+10. Why should entities with lazy proxies/collections not be returned directly through a JSON serializer?
 
-**Gợi ý:** (1) contains kiểm tra managed state, không kiểm tra loaded association; (2) proxy khác null dù chưa tải; (3) JPA portable API so với Hibernate-specific API; (4) không, initialize chỉ bảo đảm collection được tải; (5) không còn persistence context/Session; (6) N+1 hoặc lazy exception; (7) `Hibernate.isPropertyInitialized`; (8) fetch plan định nghĩa nhu cầu trước; (9) không; (10) serializer có thể vô tình kích hoạt SQL hoặc truy cập sau khi context đóng.
+**Hints:** (1) `contains` checks managed state, not loaded associations; (2) a proxy is non-null even when unloaded; (3) portable JPA API vs. Hibernate-specific API; (4) no, `initialize` only guarantees the collection is loaded; (5) no persistence context/Session remains; (6) N+1 or lazy exception; (7) `Hibernate.isPropertyInitialized`; (8) fetch plans define needs upfront; (9) no; (10) serializers can inadvertently trigger SQL or access state after the context closes.
 
-## 16. Tài liệu tham khảo
+## 16. References
 
-- [Hibernate ORM 6.6 User Guide – Fetching](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching): proxy, lazy fetching, batch fetching và các chiến lược tải.
-- [Hibernate ORM 6.6 Javadocs – Hibernate](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Hibernate.html): `isInitialized`, `initialize`, `isPropertyInitialized` và `unproxy`.
-- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `PersistenceUnitUtil`, `PersistenceUtil`, load state và `EntityManager`.
-- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): chọn user guide/Javadocs theo đúng phiên bản runtime.
+- [Hibernate ORM 6.6 User Guide – Fetching](https://docs.hibernate.org/orm/6.6/userguide/html_single/Hibernate_User_Guide.html#fetching): proxies, lazy fetching, batch fetching, and fetching strategies.
+- [Hibernate ORM 6.6 Javadocs – Hibernate](https://docs.hibernate.org/orm/6.6/javadocs/org/hibernate/Hibernate.html): `isInitialized`, `initialize`, `isPropertyInitialized`, and `unproxy`.
+- [Jakarta Persistence Specification](https://jakarta.ee/specifications/persistence/): `PersistenceUnitUtil`, `PersistenceUtil`, load state, and `EntityManager`.
+- [Hibernate ORM Documentation](https://hibernate.org/orm/documentation/): select user guide/Javadocs matching your exact runtime version.
 
-**Nguyên tắc cần nhớ:** managed state, loaded state và initialized state trả lời các câu hỏi khác nhau. Dùng JPA `isLoaded` khi cần tính portable; dùng Hibernate `isInitialized` hoặc `isPropertyInitialized` khi cần quan sát proxy, collection và lazy attribute cụ thể. Khi đã biết dữ liệu cần, ưu tiên fetch plan rõ ràng; chỉ gọi `Hibernate.initialize()` trong Session đang hoạt động và cho đúng phần dữ liệu cần dùng.
+**Key principle to remember:** managed state, loaded state, and initialized state answer different questions. Use JPA `isLoaded` when portability is needed; use Hibernate `isInitialized` or `isPropertyInitialized` when observing specific proxies, collections, and lazy attributes. When needed data is known upfront, prefer an explicit fetch plan; only call `Hibernate.initialize()` inside an active Session and for the exact data required.

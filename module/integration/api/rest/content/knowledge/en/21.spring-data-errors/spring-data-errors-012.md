@@ -1,29 +1,29 @@
-# Kiểm soát trường Jackson được đọc, ghi và tránh mass assignment
+# Controlling Read and Write Jackson Fields and Preventing Mass Assignment
 
-## 1. Bài toán và mục tiêu
+## 1. Problem and Objectives
 
-Trong module **INTEGRATION_API_REST**, một endpoint có resource, URI, HTTP method, status và JSON schema hợp lệ vẫn có thể gây sự cố nếu server **cho client thay đổi những thuộc tính mà client không có quyền kiểm soát**. Với Java/Spring MVC, Jackson biến request JSON thành Java object và biến Java object thành response JSON. Khi kết hợp tính năng binding thuận tiện với JPA entity nhiều field, hệ thống dễ mắc **mass assignment** (còn gọi là *over-posting*).
+In the **INTEGRATION_API_REST** module, an endpoint with valid resources, URIs, HTTP methods, statuses, and JSON schemas can still suffer vulnerabilities if the server **lets clients modify properties they are not authorized to control**. With Java/Spring MVC, Jackson turns request JSON into Java objects and Java objects into response JSON. Combining convenient binding with multi-field JPA entities easily leads to **mass assignment** (also called *over-posting*).
 
-Tình huống xuyên suốt: hệ thống SaaS có member với các thuộc tính **id, tenantId, displayName, bio, role, active, creditLimit, passwordHash, revision**. Người dùng chỉ được sửa **displayName** và **bio** tại endpoint cập nhật hồ sơ. Kẻ tấn công thử thêm **role: "ADMIN"** hoặc **tenantId** trong JSON, mong server lưu cả những field ngoài phạm vi được phép.
+Running scenario: a SaaS system has members with properties **id, tenantId, displayName, bio, role, active, creditLimit, passwordHash, revision**. Users are only allowed to edit **displayName** and **bio** on the profile update endpoint. An attacker adds **role: "ADMIN"** or **tenantId** to the JSON, hoping the server persists those out-of-scope fields.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt Jackson **đọc JSON/deserialization** với **ghi JSON/serialization**.
-- Hiểu **@JsonProperty(access)**, **@JsonIgnore**, **@JsonIgnoreProperties**, **@JsonView** và giới hạn bảo mật của chúng.
-- Dùng request/response DTO theo **allowlist**, không bind trực tiếp entity.
-- Tách validation khỏi **quyền theo object, tenant và field**.
-- Chặn over-posting ở object lồng nhau, association, collection và PATCH.
-- Ánh xạ lỗi HTTP đúng, viết OpenAPI 3.1 và kiểm thử điều thật sự lưu vào DB.
+- Distinguish Jackson **JSON reading/deserialization** from **JSON writing/serialization**.
+- Understand **`@JsonProperty(access)`**, **`@JsonIgnore`**, **`@JsonIgnoreProperties`**, **`@JsonView`**, and their security limits.
+- Use **allowlist** request/response DTOs instead of binding directly to entities.
+- Separate validation from **object-level, tenant-level, and field-level permissions**.
+- Prevent over-posting in nested objects, associations, collections, and PATCH.
+- Map HTTP errors properly, write OpenAPI 3.1, and test what actually gets stored in the DB.
 
-**Bất biến:** request có thể đến từ người dùng hợp lệ nhưng mọi field trong request vẫn là **dữ liệu không tin cậy**. Một tên thuộc tính hợp lệ về JSON không cấp quyền được cập nhật thuộc tính đó.
+**Invariant:** requests may come from valid users, yet every field in a request remains **untrusted data**. A JSON property name being valid does not grant permission to update that property.
 
-## 2. Jackson đọc và ghi theo chiều nào?
+## 2. Which Direction Do Jackson Read and Write Go?
 
-**Read** theo Jackson là *deserialize JSON vào Java object*, không phải HTTP GET hay SELECT DB. **Write** là *serialize Java object ra JSON*, không phải HTTP POST/PUT hay UPDATE DB.
+In Jackson terminology, **Read** means *deserializing JSON into a Java object*, not HTTP GET or DB SELECT. **Write** means *serializing a Java object out to JSON*, not HTTP POST/PUT or DB UPDATE.
 
 ~~~mermaid
 flowchart LR
-    C[JSON request từ client] --> J[Jackson deserialize/read]
+    C[JSON request from client] --> J[Jackson deserialize/read]
     J --> DTO[Request DTO]
     DTO --> V[Validate + authorize]
     V --> S[Domain service]
@@ -33,19 +33,19 @@ flowchart LR
     O --> C
 ~~~
 
-| Công đoạn | Vai trò | Không tự thực hiện |
+| Stage | Role | Does Not Perform by Itself |
 | --- | --- | --- |
-| **Jackson deserialize** | Ánh xạ JSON → request DTO | Xác minh tenant, field-level permission |
-| **Bean Validation** | @NotBlank, @Size, cấu trúc cơ bản | Kiểm tra người gọi có quyền |
-| **Service authorization** | Kiểm tra principal, tenant, target và operation | Tự bảo đảm DB atomicity nếu bỏ transaction |
-| **Persistence** | Ghi các field hợp lệ vào DB trong transaction | Kiểm soát contract JSON nếu bind entity trực tiếp |
-| **Jackson serialize** | Response DTO → JSON | Bảo đảm dữ liệu bí mật đã được chọn lọc trước đó |
+| **Jackson deserialize** | Maps JSON → request DTO | Tenant verification, field-level permissions |
+| **Bean Validation** | `@NotBlank`, `@Size`, basic structure | Checking caller authorization |
+| **Service authorization** | Verifies principal, tenant, target, and operation | DB atomicity if transactions are omitted |
+| **Persistence** | Writes valid fields to DB inside transaction | Controlling JSON contract if entity is bound directly |
+| **Jackson serialize** | Response DTO → JSON | Ensuring secrets were already filtered beforehand |
 
-Annotation Jackson điều khiển hướng binding của một **logical property** trong ngữ cảnh ObjectMapper. Chúng không thay quyền nghiệp vụ, DB constraint, transaction hoặc kiểm soát output theo phân quyền.
+Jackson annotations control the binding direction of a **logical property** within an `ObjectMapper` context. They do not replace business permissions, DB constraints, transactions, or role-based output control.
 
-## 3. Mass assignment: từ JSON hợp lệ đến thay đổi trái quyền
+## 3. Mass Assignment: From Valid JSON to Unauthorized Changes
 
-Ví dụ entity nội bộ:
+Example internal entity:
 
 ~~~java
 @Entity
@@ -68,7 +68,7 @@ public class MemberEntity {
 }
 ~~~
 
-**Anti-pattern, chỉ để nhận diện lỗi:**
+**Anti-pattern, shown only to recognize the flaw:**
 
 ~~~java
 @PutMapping("/api/v1/members/{id}/profile")
@@ -81,7 +81,7 @@ public MemberEntity unsafeUpdate(
 }
 ~~~
 
-Client có thể gửi:
+A client can send:
 
 ~~~http
 PUT /api/v1/members/11111111-1111-4111-8111-111111111111/profile HTTP/1.1
@@ -90,7 +90,7 @@ Content-Type: application/json
 
 {
   "displayName": "An",
-  "bio": "Giới thiệu mới",
+  "bio": "New bio",
   "role": "ADMIN",
   "active": true,
   "creditLimit": 999999999,
@@ -98,18 +98,18 @@ Content-Type: application/json
 }
 ~~~
 
-Tùy entity, accessor, constructor, ObjectMapper và JPA save/merge, những thuộc tính **ngoài ý định** có thể được deserialize rồi persist. Ngay cả khi implementation hiện tại tình cờ không ghi được một field, việc bind entity vẫn dễ trở nên nguy hiểm khi thêm property hoặc cấu hình mới.
+Depending on the entity, accessors, constructors, ObjectMapper, and JPA save/merge, **unintended properties** can be deserialized and persisted. Even if the current implementation happens not to write a particular field, binding entities remains fragile whenever new properties or settings are added.
 
-Phân biệt hai lỗi:
+Distinguish two flaws:
 
-- **Mass assignment:** caller chỉnh sửa **trường không được phép** như role, active, creditLimit.
-- **BOLA/IDOR:** caller chỉnh sửa **đối tượng không được phép** bằng cách đổi member ID hoặc tenant ID.
+- **Mass assignment:** caller modifies **unauthorized fields** such as role, active, creditLimit.
+- **BOLA/IDOR:** caller modifies an **unauthorized object** by changing the member ID or tenant ID.
 
-**Chặn role trong JSON không thay kiểm tra quyền trên ID đích. Kiểm tra ID đích không thay kiểm soát từng field được phép sửa.**
+**Blocking `role` in JSON does not replace checking permissions on the target ID. Checking the target ID does not replace controlling which individual fields may be edited.**
 
-## 4. Thiết kế hai DTO theo hợp đồng, không theo entity
+## 4. Designing Separate DTOs by Contract, Not by Entity
 
-### 4.1. Request DTO chỉ chứa các field người dùng được sửa
+### 4.1. Request DTO Contains Only Editable Fields
 
 ~~~java
 public record UpdateMemberProfileRequest(
@@ -118,7 +118,7 @@ public record UpdateMemberProfileRequest(
 ) {}
 ~~~
 
-Một request hợp lệ:
+A valid request:
 
 ~~~http
 PUT /api/v1/members/11111111-1111-4111-8111-111111111111/profile HTTP/1.1
@@ -127,13 +127,13 @@ Content-Type: application/json
 
 {
   "displayName": "An Nguyễn",
-  "bio": "Lập trình viên Java"
+  "bio": "Java Developer"
 }
 ~~~
 
-Không có **role, tenantId, active, creditLimit, passwordHash** trong request DTO. Khi entity thêm field mới, contract input **không tự mở rộng**.
+There is no **role, tenantId, active, creditLimit, or passwordHash** in the request DTO. When the entity gains a new column, the input contract **does not expand automatically**.
 
-### 4.2. Response DTO chỉ công bố dữ liệu được phép thấy
+### 4.2. Response DTO Exposes Only Permitted Data
 
 ~~~java
 public record MemberProfileResponse(
@@ -152,34 +152,34 @@ Cache-Control: private, no-store
 {
   "id": "11111111-1111-4111-8111-111111111111",
   "displayName": "An Nguyễn",
-  "bio": "Lập trình viên Java",
+  "bio": "Java Developer",
   "updatedAt": "2026-11-18T10:00:00Z"
 }
 ~~~
 
-**Không trả entity trực tiếp** để Jackson quyết định mọi field nào được lộ. Response DTO là hợp đồng public; JPA entity chứa nhiều thứ chỉ dành cho persistence/domain.
+**Never return entities directly** and let Jackson decide every exposed field. Response DTOs are public contracts; JPA entities carry internals meant strictly for persistence/domain logic.
 
-| Cách làm | Đánh giá |
+| Approach | Assessment |
 | --- | --- |
-| **Request DTO allowlist** | Dễ kiểm tra input, field-level validation rõ |
-| **Response DTO allowlist** | Giảm rủi ro vô tình xuất lộ dữ liệu mới |
-| **Entity cho request/response** | Ít code lúc đầu, nhưng over-posting, lazy proxies, output leak |
-| **Một DTO dùng mọi operation** | Dễ nhầm required, null và quyền giữa create/update/response |
+| **Allowlist Request DTO** | Easy input validation, clear field-level rules |
+| **Allowlist Response DTO** | Reduces accidental exposure of newly added data |
+| **Entity for request/response** | Less code initially, but risks over-posting, lazy proxies, and output leaks |
+| **One DTO for every operation** | Easy to confuse required, null, and permissions across create/update/response |
 
-Với endpoint chỉ cập nhật hai field, **hai setter tường minh** thường minh bạch và dễ audit hơn generic mapper sao chép hàng chục trường.
+For an endpoint updating only two fields, **two explicit setters** are more transparent and auditable than a generic mapper copying dozens of fields.
 
-## 5. @JsonProperty(access): READ_ONLY, WRITE_ONLY và READ_WRITE
+## 5. `@JsonProperty(access)`: READ_ONLY, WRITE_ONLY, and READ_WRITE
 
-Jackson cung cấp các chế độ truy cập:
+Jackson offers these access modes:
 
-| Chế độ | JSON request → Java | Java → JSON response |
+| Mode | JSON Request → Java | Java → JSON Response |
 | --- | --- | --- |
-| **AUTO** | Theo accessor/visibility | Theo accessor/visibility |
-| **READ_ONLY** | Không deserialize field này | Serialize field này |
-| **WRITE_ONLY** | Deserialize field này | Không serialize field này |
+| **AUTO** | Per accessor/visibility | Per accessor/visibility |
+| **READ_ONLY** | Do not deserialize this field | Serialize this field |
+| **WRITE_ONLY** | Deserialize this field | Do not serialize this field |
 | **READ_WRITE** | Deserialize | Serialize |
 
-Ví dụ **minh họa hướng**, không khuyến nghị dùng một DTO đa mục đích cho toàn bộ nghiệp vụ:
+Example **illustrating direction**, not recommending a single multi-purpose DTO for all business flows:
 
 ~~~java
 public record AccessDirectionExample(
@@ -194,15 +194,15 @@ public record AccessDirectionExample(
 ) {}
 ~~~
 
-- **id** có thể xuất hiện trong output nhưng Jackson không nhận giá trị field này từ request.
-- **temporarySecret** có thể nhận từ request nhưng không xuất trong output của ObjectMapper.
-- **displayName** đi được cả hai chiều.
+- **id** can appear in output, yet Jackson ignores its value from requests.
+- **temporarySecret** can arrive in requests, yet is omitted from ObjectMapper output.
+- **displayName** flows in both directions.
 
-**Quan trọng:** READ_ONLY có thể làm client gửi id nhưng Jackson **bỏ qua** thay vì trả lỗi. Nếu API muốn trả **400 cho field không được phép**, cần strict binding/validation và test hành vi; annotation READ_ONLY tự nó chưa phải chính sách từ chối.
+**Important:** `READ_ONLY` may let clients send `id` while Jackson **silently ignores it** rather than returning an error. If the API wants **400 for disallowed fields**, configure strict binding/validation and test behavior; `READ_ONLY` alone is not a rejection policy.
 
-WRITE_ONLY đối với password/secret **không** thay cho hash, storage encryption, permission và việc không log raw request. Nếu response DTO không có secret thì còn an toàn hơn.
+`WRITE_ONLY` on passwords/secrets **does not** replace hashing, storage encryption, permissions, or omitting raw requests from logs. Leaving secrets out of response DTOs altogether is safer still.
 
-### 5.1. @JsonIgnore và @JsonIgnoreProperties
+### 5.1. `@JsonIgnore` and `@JsonIgnoreProperties`
 
 ~~~java
 public class InternalExample {
@@ -213,7 +213,7 @@ public class InternalExample {
 }
 ~~~
 
-**@JsonIgnore** thường ẩn một logical property ở cả hai chiều. Với phối hợp field/getter/setter/creator, annotation trên một phần accessor có thể tạo tình huống tinh tế; hãy test bằng ObjectMapper thực tế.
+**`@JsonIgnore`** generally hides a logical property in both directions. When mixing fields, getters, setters, and creators, annotating only part of the accessors can create subtle interactions; test with your actual `ObjectMapper`.
 
 ~~~java
 @JsonIgnoreProperties(
@@ -226,34 +226,34 @@ public class ReadOnlyExample {
 }
 ~~~
 
-**allowGetters = true** cho phép xuất getter của property bị ignore, cho hiệu ứng hướng **read-only theo Jackson**; **allowSetters = true** cho phép input setter dù property bị ignore khi serialize. Các annotation này có thể hữu dụng nhưng khó review hơn hai DTO riêng khi quyền input/output khác nhiều.
+**`allowGetters = true`** allows serializing the getter of an ignored property, giving a **Jackson read-only** effect; **`allowSetters = true`** allows setter input while hiding it during serialization. These annotations work, though separate DTOs are easier to review when input and output permissions diverge substantially.
 
-**@JsonIgnoreProperties(ignoreUnknown = true)** cho phép bỏ qua property không được nhận diện. Nó hỗ trợ tolerance với một số client/nguồn JSON, nhưng cũng làm payload **role** lạ biến mất âm thầm. Với request nhạy cảm, thường nên từ chối unknown fields, không dùng ignoreUnknown làm biện pháp bảo mật.
+**`@JsonIgnoreProperties(ignoreUnknown = true)`** silently drops unrecognized properties. It helps tolerate certain clients/JSON sources, yet also silently discards an unexpected **`role`** property. On sensitive endpoints, rejecting unknown fields is generally better than relying on `ignoreUnknown` as a security control.
 
-### 5.2. Những annotation dễ bị hiểu sai
+### 5.2. Easily Misunderstood Annotations
 
-- **@JsonInclude(NON_NULL)** thay cách ghi field null ra JSON, **không** chặn input.
-- **@JsonView** giúp chia view khi serialize/deserialize; cấu hình view/default inclusion sai có thể làm rò field. Không nên dùng làm ranh giới phân quyền chính.
-- **@JsonAlias** mở rộng các tên JSON được nhận khi deserialize; có thể tăng bề mặt đầu vào.
-- **@JsonAnySetter** nhận property lạ vào map; nếu dùng cần giới hạn key, value, số lượng và quyền.
-- **@JsonProperty(access=READ_ONLY)** chỉ tác động JSON binding, không ngăn service/persistence tự cập nhật entity từ nguồn khác.
+- **`@JsonInclude(NON_NULL)`** changes how null fields are written to JSON; it **does not** restrict input.
+- **`@JsonView`** splits views during serialization/deserialization; misconfigured views or default inclusion can leak fields. Never use it as a primary authorization boundary.
+- **`@JsonAlias`** adds accepted JSON property names during deserialization; can widen the input surface.
+- **`@JsonAnySetter`** captures unknown properties into a map; if used, bound keys, values, counts, and permissions.
+- **`@JsonProperty(access=READ_ONLY)`** affects JSON binding only; it does not stop services/persistence from updating entities from other sources.
 
-## 6. Spring MVC: @RequestBody khác @ModelAttribute
+## 6. Spring MVC: `@RequestBody` Differs from `@ModelAttribute`
 
-| Đầu vào | Cơ chế Spring | Cần giới hạn bằng |
+| Input | Spring Mechanism | Must Be Restricted Using |
 | --- | --- | --- |
-| **@RequestBody** JSON | HttpMessageConverter/Jackson | DTO, ObjectMapper, validation, service authorization |
-| **@ModelAttribute** form/query | WebDataBinder/BeanWrapper | Allowed fields, DTO, validation, authorization |
-| **@PathVariable/@RequestParam** | ConversionService | Type checking và quyền trên target |
-| Multipart part JSON | Converter của part | DTO/schema riêng, quota và authorization |
+| **@RequestBody** JSON | HttpMessageConverter/Jackson | DTOs, ObjectMapper, validation, service authorization |
+| **@ModelAttribute** form/query | WebDataBinder/BeanWrapper | Allowed fields, DTOs, validation, authorization |
+| **@PathVariable/@RequestParam** | ConversionService | Type checking and target authorization |
+| Multipart JSON part | Part's converter | Separate DTO/schema, quotas, and authorization |
 
-**WebDataBinder#setAllowedFields** chủ yếu kiểm soát binding qua DataBinder (chẳng hạn @ModelAttribute). **@InitBinder allowedFields không phải bộ lọc JSON được Jackson deserialize qua @RequestBody.** Không coi việc thêm @InitBinder vào controller là đã khóa tất cả input fields của JSON.
+**`WebDataBinder#setAllowedFields`** mainly governs DataBinder binding (such as `@ModelAttribute`). **`@InitBinder` `allowedFields` does not filter JSON deserialized by Jackson via `@RequestBody`.** Never assume adding `@InitBinder` to a controller locks down JSON body fields.
 
-### 6.1. Unknown field và ignored field phải được phân biệt
+### 6.1. Unknown Fields and Ignored Fields Must Be Distinguished
 
-Spring Boot có thể cấu hình Jackson bỏ qua unknown properties mặc định. Nếu contract công bố object đóng, cần thực thi policy rõ ràng.
+Spring Boot may configure Jackson to ignore unknown properties by default. If your contract specifies closed objects, enforce an explicit policy.
 
-Ví dụ cấu hình toàn ứng dụng:
+Application-wide configuration example:
 
 ~~~yaml
 spring:
@@ -262,7 +262,7 @@ spring:
       fail-on-unknown-properties: true
 ~~~
 
-Hoặc customizer:
+Or a customizer:
 
 ~~~java
 @Bean
@@ -272,13 +272,13 @@ Jackson2ObjectMapperBuilderCustomizer strictJson() {
 }
 ~~~
 
-**Đây là cấu hình minh họa**, cần test và đánh giá tương thích khi bật toàn bộ ứng dụng. Property **được cố ý ignore** có thể chịu **FAIL_ON_IGNORED_PROPERTIES** và cơ chế annotation khác, không phải lúc nào cũng bị bắt bởi FAIL_ON_UNKNOWN_PROPERTIES. Viết test riêng cho trường **id, role, tenantId** để chứng minh API từ chối hay bỏ qua theo contract, không đoán.
+**This is an illustrative configuration**; test and evaluate compatibility before enabling application-wide. Properties **explicitly ignored** can be governed by **`FAIL_ON_IGNORED_PROPERTIES`** and other annotation rules, not always caught by `FAIL_ON_UNKNOWN_PROPERTIES`. Write dedicated tests sending **`id, role, tenantId`** to prove the API rejects or ignores them per contract rather than guessing.
 
-### 6.2. Jackson coercion và kiểu JSON
+### 6.2. Jackson Coercion and JSON Types
 
-Một số cấu hình cho phép chuyển string thành số/boolean, đọc enum từ tên alias hoặc xử lý empty string đặc biệt. Đối với field liên quan quyền/tài chính, cần test payload sai kiểu, null, array/object bất ngờ, và cấu hình coercion theo phiên bản thư viện. **@NotNull không đủ chứng minh JSON ban đầu thuộc đúng type**.
+Some settings coerce strings to numbers/booleans, read enums from aliases, or handle empty strings specially. For security- or finance-sensitive fields, test wrong-type payloads, nulls, unexpected arrays/objects, and coercion rules for your library version. **`@NotNull` does not prove the original JSON had the right type**.
 
-## 7. Controller, domain service và mapping tường minh
+## 7. Controller, Domain Service, and Explicit Mapping
 
 ~~~java
 @RestController
@@ -307,7 +307,7 @@ public class MemberProfileController {
 }
 ~~~
 
-Service phải lấy tenant từ **principal đã được xác minh**, không từ input body:
+The service must derive the tenant from the **verified principal**, never from the request body:
 
 ~~~java
 @Service
@@ -334,7 +334,7 @@ public class MemberProfileService {
 
         access.requireCanEditProfile(principal, member);
 
-        // Allowlist rõ: chỉ cập nhật hai field này.
+        // Explicit allowlist: update only these two fields.
         member.setDisplayName(body.displayName());
         member.setBio(body.bio());
 
@@ -345,24 +345,24 @@ public class MemberProfileService {
 }
 ~~~
 
-**Các class MemberRepository/AccessPolicy/MemberNotVisibleException cần được định nghĩa ở ứng dụng thật; code là skeleton, không phải project compile độc lập.** Nếu **updatedAt** chỉ đổi nhờ DB trigger khi flush, phải refresh hoặc chọn thời điểm ứng dụng quản lý để không trả timestamp cũ. Spring transaction thường commit trước khi controller nhận kết quả từ service proxy; mọi lỗi commit cần được xử lý thích hợp.
+**`MemberRepository`/`AccessPolicy`/`MemberNotVisibleException` must be defined in the real application; this code is a skeleton, not a standalone compiling project.** If **`updatedAt`** is updated solely by a DB trigger on flush, refresh or manage timestamps in the application so stale timestamps are not returned. Spring transactions typically commit before the controller receives the result from the service proxy; handle commit errors properly.
 
-### 7.1. Vì sao generic mapper dễ gây lỗi?
+### 7.1. Why Are Generic Mappers Prone to Bugs?
 
 ~~~java
-// Không dùng kiểu sao chép rộng từ untrusted input vào entity:
+// Never copy broadly from untrusted input onto an entity:
 BeanUtils.copyProperties(request, memberEntity);
 ~~~
 
-Nếu developer thêm field mới trùng tên vào DTO/entity, câu copy có thể tự ghi trường trước đây bị cấm. **MapStruct** hỗ trợ mapping có kiểm soát nhưng phải review annotation, generated code và chính sách target properties. Với hai field hồ sơ, setter tường minh là lựa chọn dễ kiểm chứng.
+If a developer adds a matching field name to both DTO and entity, a broad copy can start overwriting a previously protected field. **MapStruct** supports controlled mapping, yet requires reviewing annotations, generated code, and target property policies. For two profile fields, explicit setters are easiest to audit.
 
-### 7.2. Endpoint quản trị phải riêng
+### 7.2. Admin Endpoints Must Be Separate
 
-Nếu admin được phép thay role, dùng endpoint như **PATCH /api/v1/admin/members/{id}/role**, DTO chỉ có field role và service kiểm tra scope/role/tenant tương ứng. Prefix **/admin** không tự cấp quyền; không tin cờ **isAdmin** do client gửi. Ghi audit ai đổi vai trò nào, ở tenant nào, và cân nhắc optimistic concurrency/idempotency theo quy tắc nghiệp vụ.
+If admins are permitted to change roles, use a dedicated endpoint such as **`PATCH /api/v1/admin/members/{id}/role`** with a DTO containing only `role` and service checks on scope/role/tenant. An `/admin` path prefix does not grant authorization by itself; never trust a client-supplied **`isAdmin`** flag. Audit who changed which role in which tenant, and consider optimistic concurrency/idempotency per business rules.
 
-## 8. Mass assignment qua nested object và association
+## 8. Mass Assignment via Nested Objects and Associations
 
-Một request top-level có DTO đúng vẫn có thể nguy hiểm nếu field con bind thẳng entity hoặc chấp nhận ID của người khác:
+Even a top-level request with a clean DTO can be dangerous if child fields bind directly to entities or accept someone else's IDs:
 
 ~~~json
 {
@@ -375,13 +375,13 @@ Một request top-level có DTO đúng vẫn có thể nguy hiểm nếu field c
 }
 ~~~
 
-**Không bao giờ attach/save nguyên graph entity từ JSON.** Nếu client chọn addressId, service phải kiểm tra **addressId + parent member ID + tenantId**; một UUID hợp lệ không chứng minh quyền sử dụng association. Mỗi object con cần DTO allowlist, ràng buộc field-level authorization, maxItems/độ sâu/body size. Với JPA, đặc biệt cẩn trọng cascade MERGE/ALL trên entity graph được tạo từ dữ liệu không tin cậy.
+**Never attach/save an entire entity graph deserialized from JSON.** If a client chooses an `addressId`, the service must verify **`addressId + parent member ID + tenantId`**; a valid UUID does not prove permission to use that association. Every nested object requires an allowlist DTO, field-level authorization, and `maxItems`/depth/body-size limits. With JPA, be especially careful with `MERGE`/`ALL` cascades on entity graphs built from untrusted data.
 
-Những flag như ownerId, tenantId, isPrimary, priceCalculated phải do service xác định hoặc qua **operation riêng** có quyền tương ứng. Kiểm quyền một lần cho object cha chưa đủ nếu nested reference trỏ sang tenant khác.
+Flags like `ownerId`, `tenantId`, `isPrimary`, and `priceCalculated` must be determined by the service or via a **dedicated operation** with appropriate permissions. Checking permission once on the parent object is insufficient if a nested reference points to another tenant.
 
-## 9. PUT/PATCH: missing, null và giá trị cụ thể
+## 9. PUT/PATCH: Missing, Null, and Explicit Values
 
-Ba body sau không có cùng ý nghĩa:
+These three bodies have different meanings:
 
 ~~~json
 {}
@@ -392,14 +392,14 @@ Ba body sau không có cùng ý nghĩa:
 ~~~
 
 ~~~json
-{"bio":"Đã cập nhật"}
+{"bio":"Updated"}
 ~~~
 
-Một **String bio** trong DTO thường không phân biệt được **field vắng mặt** và **explicit null** sau Jackson binding.
+A **`String bio`** field in a DTO usually cannot distinguish an **absent field** from an **explicit null** after Jackson binding.
 
-- Với **PUT**, hợp đồng phải quy định nếu bio vắng mặt thì được xóa, giữ hay bị từ chối. Service ví dụ ở mục 7 chọn **gán null** khi bio không được gửi.
-- Với **application/merge-patch+json (RFC 7396)**, **vắng mặt** nghĩa là giữ nguyên; **null** nghĩa là **loại bỏ member** của JSON object đích.
-- Với **application/json-patch+json (RFC 6902)**, request gồm các operation; **remove** xóa field, **replace** có thể ghi null nếu schema cho phép.
+- With **PUT**, the contract must specify whether an omitted `bio` clears it, keeps it, or is rejected. The example service in Section 7 **sets null** when `bio` is omitted.
+- With **`application/merge-patch+json` (RFC 7396)**, **absent** means keep unchanged; **null** means **remove the member** from the target JSON object.
+- With **`application/json-patch+json` (RFC 6902)**, requests contain operations; **remove** deletes a field, **replace** can write null if allowed by schema.
 
 ~~~http
 PATCH /api/v1/members/11111111-1111-4111-8111-111111111111/profile HTTP/1.1
@@ -410,7 +410,7 @@ If-Match: "member-profile-r12"
 {"bio":null}
 ~~~
 
-Không merge JSON Patch/Merge Patch trực tiếp vào **MemberEntity**, vì client có thể gửi role hoặc đường dẫn tới nested object nhạy cảm. Có thể nhận **JsonNode** để giữ được dấu hiệu field có mặt và kiểm allowlist:
+Never merge JSON Patch/Merge Patch directly into **`MemberEntity`**, as clients could supply `role` or paths into sensitive nested objects. You can accept a **`JsonNode`** to preserve presence vs null and enforce an allowlist:
 
 ~~~java
 private static final Set<String> PATCHABLE =
@@ -429,36 +429,36 @@ void checkPatchFields(JsonNode patch) {
 }
 ~~~
 
-Đây **chỉ là bước kiểm tên**. Sau đó phải validate type/null/độ dài, quyền từng field và tính nguyên tử. JSON Patch cần allowlist cả **operation, path, from và value**; kiểm JSON Pointer lồng nhau. Khi dùng If-Match chống lost update, DB cần **@Version hoặc UPDATE WHERE revision=?**, không chỉ check ETag rồi ghi vô điều kiện.
+This is **only the name check**. Afterward, validate type/null/length, per-field permissions, and atomicity. JSON Patch must allowlist **`op`, `path`, `from`, and `value`**, checking nested JSON Pointers. When using `If-Match` against lost updates, the DB still needs **`@Version` or `UPDATE WHERE revision=?`**, not just checking the ETag before an unconditional write.
 
-## 10. Validation không thay authorization
+## 10. Validation Does Not Replace Authorization
 
-**@Valid @RequestBody** kích hoạt Bean Validation với cấu hình phù hợp, nhưng annotation trên DTO chỉ kiểm dữ liệu, không cấp quyền.
+**`@Valid @RequestBody`** triggers Bean Validation when properly configured, yet DTO annotations validate data only—they never grant authorization.
 
-- **@NotBlank** chặn null, empty, string toàn khoảng trắng.
-- **@Size(max=500)** cho phép null nhưng giới hạn độ dài string khi có giá trị.
-- **@Email** kiểm hình thức email, không xác minh caller sở hữu email.
-- **@Positive/@Min** kiểm số, không xác nhận quyền sửa hạn mức tiền.
-- **@NotNull** kiểm Java value sau binding, không luôn chứng minh JSON gốc đúng kiểu khi có Jackson coercion.
-- **record immutable** vẫn deserialize field có trong constructor; nếu đưa role vào record request, immutable không giúp chặn role.
+- **`@NotBlank`** blocks null, empty, and whitespace-only strings.
+- **`@Size(max=500)`** allows null while capping length when present.
+- **`@Email`** checks email syntax, not whether the caller owns the email.
+- **`@Positive`/`@Min`** checks numbers, not permission to modify a credit limit.
+- **`@NotNull`** checks the bound Java value and does not always prove the raw JSON had the right type if Jackson coercion is enabled.
+- **Immutable records** still deserialize every field in their constructor; if you put `role` in a request record, immutability does not block `role`.
 
-Một payload hợp schema vẫn có thể bị **403/404** khi target thuộc tenant khác, **409** khi state cấm update hoặc **412** khi If-Match không khớp. Không gộp các lỗi đó thành 400.
+A schema-valid payload can still yield **403/404** when the target belongs to another tenant, **409** when state forbids editing, or **412** when `If-Match` fails. Do not collapse those into 400.
 
-## 11. Lỗi HTTP và Problem Details
+## 11. HTTP Errors and Problem Details
 
-| Điều kiện | HTTP status |
+| Condition | HTTP Status |
 | --- | --- |
-| JSON sai cú pháp, sai kiểu, field lạ bị cấm | **400 Bad Request** |
-| displayName không đạt validation | **400** hoặc 422 theo contract |
-| Không có credential hợp lệ | **401 Unauthorized** |
-| Không đủ quyền theo user/tenant | **403** hoặc 404 theo privacy policy |
-| Member không tồn tại trong scope | **404 Not Found** |
-| Trạng thái nghiệp vụ ngăn chỉnh sửa | **409 Conflict** |
-| If-Match không thỏa | **412 Precondition Failed** |
-| Thiếu If-Match khi bắt buộc | **428 Precondition Required** |
-| DB timeout/sự cố hệ thống | **5xx** phù hợp, không giả dạng 400/412 |
+| Invalid JSON syntax, wrong type, disallowed extra field | **400 Bad Request** |
+| `displayName` fails validation | **400** or 422 per contract |
+| Missing valid credentials | **401 Unauthorized** |
+| Insufficient user/tenant permission | **403**, or 404 per privacy policy |
+| Member does not exist in scope | **404 Not Found** |
+| Business state blocks modification | **409 Conflict** |
+| `If-Match` unsatisfied | **412 Precondition Failed** |
+| Missing required `If-Match` | **428 Precondition Required** |
+| DB timeout/system failure | Appropriate **5xx**, never disguised as 400/412 |
 
-Lỗi có cấu trúc theo **RFC 9457**:
+Structured error per **RFC 9457**:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -471,12 +471,12 @@ Cache-Control: no-store
   "status": 400,
   "code": "FIELD_NOT_ALLOWED",
   "violations": [
-    {"field": "role", "message": "Trường nằm ngoài hợp đồng profile"}
+    {"field": "role", "message": "Field is outside the profile contract"}
   ]
 }
 ~~~
 
-Không echo raw value của password, token, rejected secret hay payload cá nhân trong lỗi. Với lỗi Bean Validation, Spring hỗ trợ **ProblemDetail**:
+Never echo raw passwords, tokens, rejected secrets, or personal payloads in errors. For Bean Validation errors, Spring supports **`ProblemDetail`**:
 
 ~~~java
 @RestControllerAdvice
@@ -493,9 +493,9 @@ public class ApiErrorAdvice {
 }
 ~~~
 
-Ứng dụng thật cần thêm mapping cho **HttpMessageNotReadableException**, unknown/ignored field, domain errors và security filter. **@RestControllerAdvice không tự xử lý mọi 401/403 ở Spring Security filter hoặc gateway**. Cần cùng error policy trên mọi tầng.
+Real apps also need mappings for **`HttpMessageNotReadableException`**, unknown/ignored fields, domain errors, and security filters. **`@RestControllerAdvice` does not automatically handle all 401/403 errors from Spring Security filters or gateways**. Apply the same error policy across every layer.
 
-## 12. OpenAPI 3.1: tách request và response schema
+## 12. OpenAPI 3.1: Separate Request and Response Schemas
 
 ~~~yaml
 openapi: 3.1.0
@@ -514,14 +514,14 @@ paths:
       security: [{ bearerAuth: [] }]
       responses:
         '200':
-          description: Hồ sơ được phép đọc
+          description: Accessible profile
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProfileResponse'
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền }
-        '404': { description: Không tìm thấy }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Not found }
     put:
       operationId: replaceProfile
       security: [{ bearerAuth: [] }]
@@ -533,21 +533,21 @@ paths:
               $ref: '#/components/schemas/UpdateProfileRequest'
       responses:
         '200':
-          description: Đã cập nhật
+          description: Updated
           content:
             application/json:
               schema:
                 $ref: '#/components/schemas/ProfileResponse'
         '400':
-          description: JSON sai hoặc field ngoài hợp đồng
+          description: Malformed JSON or out-of-contract field
           content:
             application/problem+json:
               schema:
                 $ref: '#/components/schemas/ApiProblem'
-        '401': { description: Chưa xác thực }
-        '403': { description: Không có quyền }
-        '404': { description: Không tìm thấy }
-        '409': { description: Xung đột nghiệp vụ }
+        '401': { description: Unauthenticated }
+        '403': { description: Forbidden }
+        '404': { description: Not found }
+        '409': { description: Business conflict }
 components:
   securitySchemes:
     bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }
@@ -587,32 +587,32 @@ components:
               message: { type: string }
 ~~~
 
-**OpenAPI readOnly/writeOnly là metadata hợp đồng, không tự cấu hình Jackson hay authorization.** **additionalProperties: false** cũng không tự khiến Spring từ chối field lạ nếu runtime đang ignore unknown properties.
+**OpenAPI `readOnly`/`writeOnly` are contract metadata; they do not configure Jackson or authorization.** **`additionalProperties: false`** also does not make Spring reject unknown fields if the runtime is ignoring unknown properties.
 
-**Chú ý:** OpenAPI **minLength: 1** không cấm string chỉ có khoảng trắng, còn Java **@NotBlank** cấm. Nếu cần hợp đồng khớp tuyệt đối, thêm ràng buộc phù hợp hoặc schema validation đã được test; đừng coi chúng tương đương.
+**Note:** OpenAPI **`minLength: 1`** does not forbid whitespace-only strings, whereas Java **`@NotBlank`** does. If exact parity is required, add matching constraints or tested schema validation; do not assume they are equivalent.
 
-## 13. Ma trận kiểm thử chống mass assignment
+## 13. Anti-Mass-Assignment Test Matrix
 
-| ID | Test | Kỳ vọng |
+| ID | Test | Expected Outcome |
 | --- | --- | --- |
-| M01 | PUT displayName/bio hợp lệ | 200, chỉ hai field được sửa |
-| M02 | Gửi role=ADMIN | 400 và DB role giữ nguyên |
-| M03 | Gửi tenantId giả | 400, tenantId không đổi |
-| M04 | Gửi active/creditLimit | 400, protected fields giữ nguyên |
-| M05 | Gửi passwordHash hoặc id trong body | Không bind, không log secret |
-| M06 | JSON sai cú pháp, sai kiểu hoặc unknown key | 400 theo strict contract |
-| M07 | displayName null/blank/quá 120 ký tự | 400 |
-| M08 | bio null hoặc không gửi | Đúng semantics PUT đã công bố |
-| M09 | Tenant A sửa member B | 403/404, DB không đổi |
-| M10 | User edit profile nhưng không được edit role | Không leo thang quyền |
-| M11 | Nested address/ownerId trái tenant | Từ chối, kiểm từng association |
-| M12 | PATCH /role hoặc Merge Patch role | Từ chối theo allowlist |
-| M13 | @JsonProperty READ_ONLY/WRITE_ONLY | Binding/serialization đúng cấu hình |
-| M14 | Response không lộ tenantId, role, passwordHash | Đúng DTO allowlist |
-| M15 | Entity thêm field mới | Không tự mở input/output |
-| M16 | Error/log/trace | Không lộ token, plaintext secret |
+| M01 | PUT valid displayName/bio | 200, only those two fields modified |
+| M02 | Send `role=ADMIN` | 400 and DB role remains unchanged |
+| M03 | Send spoofed `tenantId` | 400, tenantId unchanged |
+| M04 | Send `active`/`creditLimit` | 400, protected fields unchanged |
+| M05 | Send `passwordHash` or `id` in body | Not bound, secrets not logged |
+| M06 | Invalid JSON syntax, wrong type, or unknown key | 400 per strict contract |
+| M07 | `displayName` null/blank/over 120 chars | 400 |
+| M08 | `bio` null or omitted | Matches published PUT semantics |
+| M09 | Tenant A edits member B | 403/404, DB unchanged |
+| M10 | User edits profile without role permission | No privilege escalation |
+| M11 | Nested `address`/`ownerId` from another tenant | Rejected; each association checked |
+| M12 | PATCH `/role` or Merge Patch `role` | Rejected per allowlist |
+| M13 | `@JsonProperty` READ_ONLY/WRITE_ONLY | Binding/serialization matches config |
+| M14 | Response hides `tenantId`, `role`, `passwordHash` | Matches DTO allowlist |
+| M15 | Entity gains new column | Does not open input/output automatically |
+| M16 | Errors/logs/traces | No tokens or plaintext secrets exposed |
 
-### 13.1. Test MockMvc và database fixture
+### 13.1. MockMvc and Database Fixture Test
 
 ~~~java
 @Test
@@ -637,50 +637,50 @@ void rejectsRoleAndDoesNotAlterStoredRole() throws Exception {
 }
 ~~~
 
-Cần DB fixture role MEMBER và token đủ quyền. Test chỉ mock service trả 400 **không chứng minh mass assignment không ghi DB**. Với unit test Jackson, serialize AccessDirectionExample và assert **temporarySecret không xuất**; deserialize id READ_ONLY để xác minh ignore/reject theo ObjectMapper thật.
+Requires a DB fixture with role `MEMBER` and an authorized token. A test with a mocked service returning 400 **does not prove mass assignment cannot alter the DB**. With Jackson unit tests, serialize `AccessDirectionExample` and assert **`temporarySecret` is absent**; deserialize a `READ_ONLY` `id` to confirm ignore/reject behavior on your actual `ObjectMapper`.
 
-## 14. Tiến hóa schema và quan sát
+## 14. Schema Evolution and Observability
 
-Bổ sung field **timezone** cần cập nhật **request DTO, validator, mapper, OpenAPI và tests** cùng lúc. Admin cần sửa active/role thì thêm **operation và policy riêng**, không mở rộng profile request chung cho mọi user.
+Adding a **`timezone`** field requires updating **request DTO, validator, mapper, OpenAPI, and tests** together. When admins need to update `active`/`role`, add a **dedicated operation and policy** rather than widening the general profile request.
 
-- Chuyển từ ignore unknown sang strict 400 có thể làm client cũ gửi extension field gặp lỗi.
-- Thêm required field có thể breaking; thêm optional field vẫn cần xác minh default.
-- **@JsonAlias/@JsonProperty** có thể mở rộng tên JSON được nhận, ảnh hưởng compatibility và input surface.
-- Đổi **@JsonInclude** có thể khiến response từ null thành missing, tác động SDK.
-- Thêm property vào JPA entity không được làm thay đổi public JSON contract.
+- Switching from ignore-unknown to strict 400 can break older clients sending extension fields.
+- Adding required fields can be breaking; adding optional fields still requires verifying defaults.
+- **`@JsonAlias`/`@JsonProperty`** can widen accepted JSON names, affecting compatibility and input surface.
+- Changing **`@JsonInclude`** can turn null responses into missing keys, impacting SDKs.
+- Adding a property to a JPA entity must never change the public JSON contract.
 
-Audit **actor, tenant, resource, action, outcome, request ID** nhưng không log plaintext token, password hay dữ liệu nhạy cảm không cần thiết. Metrics theo route template/error code thay vì user ID/raw JSON nhằm giảm cardinality và rò PII.
+Audit **actor, tenant, resource, action, outcome, and request ID** without logging plaintext tokens, passwords, or unnecessary sensitive data. Emit metrics by route template/error code instead of user ID/raw JSON to limit cardinality and prevent PII exposure.
 
-## 15. Bài thực hành: SaaS Workspace Member
+## 15. Practice Exercise: SaaS Workspace Member
 
-Entity có **id, tenantId, displayName, timezone, role, isSuspended, billingLimit, passwordHash, revision**. User chỉ được đổi displayName/timezone; workspace admin có operation riêng thay role.
+An entity has **id, tenantId, displayName, timezone, role, isSuspended, billingLimit, passwordHash, revision**. Users may only change `displayName`/`timezone`; workspace admins have a separate operation to change roles.
 
-**Yêu cầu (100 điểm):** (1) **Contract – 25:** request/response DTO tách biệt và OpenAPI 3.1 có additionalProperties false. (2) **Spring – 30:** controller @Valid @RequestBody, service lấy tenant từ principal, mapper chỉ thay hai field; giải thích READ_ONLY/WRITE_ONLY. (3) **Security – 25:** chặn role=OWNER, billingLimit, tenantId giả, ownerId nested; thiết kế admin role endpoint có audit. (4) **Tests – 20:** tối thiểu tám test về over-posting, cross-tenant, null/blank, unknown, PATCH path và response không lộ secret.
+**Requirements (100 points):** (1) **Contract – 25:** separate request/response DTOs and OpenAPI 3.1 with `additionalProperties: false`. (2) **Spring – 30:** controller with `@Valid @RequestBody`, service extracting tenant from principal, mapper changing only two fields; explain `READ_ONLY`/`WRITE_ONLY`. (3) **Security – 25:** block `role=OWNER`, `billingLimit`, spoofed `tenantId`, nested `ownerId`; design an audited admin role endpoint. (4) **Tests – 20:** at least eight tests covering over-posting, cross-tenant, null/blank, unknown fields, PATCH paths, and responses hiding secrets.
 
-**Hướng giải:** request DTO chỉ displayName/timezone, response DTO chỉ thông tin công khai. Service load member bằng id + tenantId, kiểm quyền rồi chỉ set hai field. Strict unknown-field policy khiến role/tenantId lạ bị 400; nếu cố tình ignore thay vì reject, vẫn phải chứng minh DB không đổi. Endpoint admin có DTO và policy riêng.
+**Solution guide:** request DTO holds only `displayName`/`timezone`, response DTO only public fields. Service loads member by `id + tenantId`, checks permissions, and sets only those two fields. Strict unknown-field policy returns 400 for unexpected `role`/`tenantId`; even if intentionally ignoring instead of rejecting, prove the DB does not change. The admin endpoint has its own DTO and policy.
 
-## 16. Checklist và tài liệu
+## 16. Checklist and References
 
-- [ ] Phân biệt **Jackson read/deserialization** và **write/serialization**.
-- [ ] Hiểu READ_ONLY, WRITE_ONLY, @JsonIgnore, @JsonIgnoreProperties, @JsonView.
-- [ ] Jackson annotation không tự cấp quyền field/domain.
-- [ ] Request/response DTO là allowlist theo operation.
-- [ ] Không bind JPA entity hay dùng generic BeanUtils.copyProperties từ request.
-- [ ] Kiểm principal/tenant/target/field trước khi thay đổi.
-- [ ] Association/nested data có ownership validation.
-- [ ] PUT/PATCH xử lý missing, null, value theo media type.
-- [ ] Unknown/ignored field policy được test bằng ObjectMapper thật.
-- [ ] Validation và Problem Details khớp OpenAPI.
-- [ ] WRITE_ONLY không thay hashing; không log secret.
-- [ ] Integration tests chứng minh protected fields **không thay đổi ở DB**.
+- [ ] Distinguish **Jackson read/deserialization** from **write/serialization**.
+- [ ] Understand `READ_ONLY`, `WRITE_ONLY`, `@JsonIgnore`, `@JsonIgnoreProperties`, and `@JsonView`.
+- [ ] Jackson annotations do not grant field/domain permissions by themselves.
+- [ ] Request/response DTOs are per-operation allowlists.
+- [ ] Never bind JPA entities or use generic `BeanUtils.copyProperties` from requests.
+- [ ] Verify principal/tenant/target/field before modifying state.
+- [ ] Associations/nested data have ownership validation.
+- [ ] PUT/PATCH handle missing, null, and values per media type.
+- [ ] Unknown/ignored field policies are tested with the real `ObjectMapper`.
+- [ ] Validation and Problem Details match OpenAPI.
+- [ ] `WRITE_ONLY` does not replace hashing; never log secrets.
+- [ ] Integration tests prove protected fields **do not change in the DB**.
 
-**Ghi nhớ:** **mass assignment là lỗ hổng quyền cập nhật dữ liệu**, không chỉ là lỗi parser. Annotation Jackson hỗ trợ điều khiển chiều đọc/ghi, nhưng phòng vệ bền vững là **DTO allowlist, service authorization, mapper tường minh, transaction và kiểm thử đầu-cuối**.
+**Remember:** **mass assignment is a data-update authorization vulnerability**, not merely a parser quirk. Jackson annotations assist with read/write direction, yet durable defense comes from **DTO allowlists, service authorization, explicit mappers, transactions, and end-to-end tests**.
 
-### Nguồn chuẩn
+### Authoritative Sources
 
-- **Jackson Databind:** JsonProperty.Access, JsonIgnore, JsonIgnoreProperties, JsonView, DeserializationFeature.
-- **Spring Framework / Boot:** @RequestBody, HttpMessageConverter, DataBinder, @RestControllerAdvice, Spring Security.
-- **Jakarta Bean Validation:** @Valid, @NotBlank, @Size.
-- **OpenAPI 3.1 / JSON Schema 2020-12:** readOnly, writeOnly, additionalProperties.
+- **Jackson Databind:** `JsonProperty.Access`, `JsonIgnore`, `JsonIgnoreProperties`, `JsonView`, `DeserializationFeature`.
+- **Spring Framework / Boot:** `@RequestBody`, `HttpMessageConverter`, `DataBinder`, `@RestControllerAdvice`, Spring Security.
+- **Jakarta Bean Validation:** `@Valid`, `@NotBlank`, `@Size`.
+- **OpenAPI 3.1 / JSON Schema 2020-12:** `readOnly`, `writeOnly`, `additionalProperties`.
 - **RFC 9110, RFC 9457:** HTTP semantics, Problem Details.
-- **RFC 7396, RFC 6902:** JSON Merge Patch và JSON Patch.
+- **RFC 7396, RFC 6902:** JSON Merge Patch and JSON Patch.

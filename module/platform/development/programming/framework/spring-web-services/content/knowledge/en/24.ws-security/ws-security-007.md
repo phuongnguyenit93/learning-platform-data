@@ -1,38 +1,38 @@
-# Timestamp, độ lệch đồng hồ, nonce và phát hiện phát lại
+# Timestamp, Clock Skew, Nonces, and Replay Detection
 
-## 1. Một SOAP request hợp lệ vẫn có thể là request bị phát lại
+## 1. A Valid SOAP Request Can Still Be a Replayed Request
 
-Giả sử một ứng dụng **Spring Web Services (Spring-WS)** nhận yêu cầu thanh toán `SubmitPaymentRequest`. Bên gửi đã xác thực, XML hợp XSD, SOAP Body có chữ ký số đúng và kết nối sử dụng HTTPS. Một kẻ tấn công hoặc một thành phần trung gian bị xâm nhập ghi lại thông điệp hợp lệ rồi gửi lại nguyên vẹn trong thời gian ngắn.
+Suppose a **Spring Web Services (Spring-WS)** application receives a payment request `SubmitPaymentRequest`. The sender is authenticated, the XML passes XSD, the SOAP Body carries a valid digital signature, and the connection uses HTTPS. An attacker or a compromised intermediary captures the valid message and resends it verbatim shortly afterward.
 
-Nếu server chỉ xác minh chữ ký và payload, nó có thể thực hiện **cùng một lệnh thanh toán hai lần**. Chữ ký số chứng minh dữ liệu chưa bị thay đổi và thuộc về khóa ký được chấp nhận; **nó không tự chứng minh đây là lần đầu tiên thông điệp được xử lý**.
+If the server verifies only the signature and payload, it may execute **the exact same payment twice**. A digital signature proves the data was not altered and belongs to an accepted signing key; **it does not prove this is the first time the message has been processed**.
 
-WS-Security giải quyết một phần vấn đề này bằng các thành phần:
+WS-Security partially solves this problem with the following mechanisms:
 
-- **`wsu:Timestamp`**: xác định khoảng thời gian thông điệp được coi là còn mới.
-- **`wsse:Nonce`**: giá trị ngẫu nhiên dùng một lần, thường nằm trong `wsse:UsernameToken`.
-- **`wsu:Created` của UsernameToken**: gắn thông tin thời gian với token và, khi dùng `PasswordDigest`, tham gia tính digest.
-- **Replay cache**: ghi nhận định danh của những token/message đã thấy và từ chối lần lặp lại trong cửa sổ được bảo vệ.
-- **Chính sách thời gian và đồng bộ đồng hồ**: giới hạn độ lệch giữa client, server và các node của cụm dịch vụ.
+- **`wsu:Timestamp`**: defines the time interval during which a message is considered fresh.
+- **`wsse:Nonce`**: a single-use random value, commonly placed inside `wsse:UsernameToken`.
+- **`wsu:Created` of UsernameToken**: binds timing metadata to the token and, with `PasswordDigest`, participates in digest calculation.
+- **Replay cache**: records identifiers of seen tokens/messages and rejects repeats within the protected window.
+- **Time and clock-synchronization policies**: bound clock skew across clients, servers, and cluster nodes.
 
-Những cơ chế đó **không thay thế** xác thực danh tính, phân quyền, bảo vệ chữ ký, TLS/mTLS, cũng không thay thế **idempotency ở tầng nghiệp vụ**.
+These mechanisms **do not replace** identity authentication, authorization, signature protection, TLS/mTLS, or **business-layer idempotency**.
 
-Trong chương **WS-Security** của module `SPRING_WEB_SERVICES`, bài học này tập trung vào cách vận dụng timestamp, clock skew, nonce và replay detection khi xây dựng SOAP service và client theo hướng **contract-first** với XSD/WSDL, JAXB, endpoint, interceptor, SOAP Fault, chứng chỉ và kiểm thử tương thích doanh nghiệp.
+Within the **WS-Security** chapter of the `SPRING_WEB_SERVICES` module, this lesson focuses on applying timestamps, clock skew, nonces, and replay detection when building **contract-first** SOAP services and clients with XSD/WSDL, JAXB, endpoints, interceptors, SOAP Faults, certificates, and enterprise interoperability testing.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài học, bạn cần:
+After this lesson, you should be able to:
 
-1. Đọc đúng `wsu:Timestamp` với `Created`, `Expires` trong SOAP Security Header.
-2. Phân biệt **thời hạn hợp lệ**, **độ lệch đồng hồ** và **cửa sổ lưu replay cache**.
-3. Hiểu nonce và `PasswordDigest` trong `UsernameToken`; không nhầm nonce với password, signature hay business transaction ID.
-4. Cấu hình kiểm tra WS-Security qua `Wss4jSecurityInterceptor`, nhận diện giới hạn API/version.
-5. Thiết kế replay cache có **atomic insert-if-absent** và hoạt động được với nhiều instance.
-6. Chẩn đoán SOAP Fault khi timestamp hết hạn, nonce trùng hoặc đồng hồ sai.
-7. Kiểm thử các cạnh thời gian, concurrency, retry, failover và khả năng tương thích giữa hai SOAP stack.
+1. Read `wsu:Timestamp` with `Created` and `Expires` inside a SOAP Security Header.
+2. Distinguish **validity lifetime**, **clock skew**, and **replay cache retention windows**.
+3. Understand nonces and `PasswordDigest` in `UsernameToken`; avoid confusing nonces with passwords, signatures, or business transaction IDs.
+4. Configure WS-Security checks via `Wss4jSecurityInterceptor` while recognizing API/version constraints.
+5. Design a replay cache with **atomic insert-if-absent** semantics that works across multiple instances.
+6. Diagnose SOAP Faults caused by expired timestamps, duplicate nonces, or clock drift.
+7. Test time boundaries, concurrency, retries, failovers, and interoperability across two SOAP stacks.
 
-**Thông điệp trọng tâm:** kiểm tra “message còn mới” và kiểm tra “message chưa từng xuất hiện” là **hai bài toán khác nhau**; muốn chống phát lại phải giải quyết cả hai.
+**Core message:** verifying "the message is fresh" and verifying "the message has never been seen before" are **two different problems**; preventing replay requires solving both.
 
-## 2. Threat model: kẻ tấn công có thể phát lại ở đâu?
+## 2. Threat Model: Where Can an Attacker Replay?
 
 ~~~mermaid
 sequenceDiagram
@@ -42,40 +42,40 @@ sequenceDiagram
     participant A as Attacker / compromised component
     C->>G: Request R (Timestamp, Nonce, Signature)
     G->>S: R
-    S-->>C: Response thành công
-    A->>S: Phát lại nguyên request R
-    Note over S: Chữ ký có thể vẫn hợp lệ
-    S-->>A: Phải từ chối nếu token/message đã dùng
+    S-->>C: Success response
+    A->>S: Replays exact request R
+    Note over S: Signature may still be valid
+    S-->>A: Must reject if token/message already used
 ~~~
 
-Một thông điệp hợp lệ có thể bị phát lại bởi thành phần nhìn thấy thông điệp, hệ thống log không được bảo vệ, một client bị xâm nhập, hoặc ngay chính client retry sau timeout. Vì thế **replay** không nhất thiết có nghĩa attacker biết mật khẩu hay khóa riêng.
+A valid message can be replayed by any component that observes it, unprotected log systems, a compromised client, or even the legitimate client retrying after a timeout. Thus, **replay** does not necessarily mean the attacker knows the password or private key.
 
-| Mối đe dọa | Chữ ký giúp gì? | Timestamp giúp gì? | Replay cache giúp gì? |
+| Threat | How does a signature help? | How does a Timestamp help? | How does a replay cache help? |
 | --- | --- | --- | --- |
-| Sửa `amount` trong SOAP Body | Phát hiện thay đổi **nếu Body được ký** | Không trực tiếp | Không trực tiếp |
-| Gửi lại nguyên request trong 20 giây | Chữ ký vẫn có thể hợp lệ | Request vẫn còn mới | **Phát hiện lặp** nếu khóa được lưu |
-| Phát lại message sau nhiều giờ | Chữ ký vẫn có thể hợp lệ | **Từ chối quá hạn** | Có thể đã hết hạn lưu khóa |
-| Đặt `Created` ở tương lai xa | Không giúp nếu timestamp không được ký/bảo vệ | **Giới hạn future skew** | Không thay kiểm tra thời gian |
-| Chặn response rồi khiến client retry | Chữ ký không xác định đã commit hay chưa | Cả hai lần có thể còn mới | Có thể từ chối request lặp; nghiệp vụ vẫn cần đối soát |
-| Client tạo nonce mới để gửi lại cùng lệnh | Chữ ký có thể vẫn đúng | Thời gian đều hợp lệ | **Nonce cache không nhận ra lệnh nghiệp vụ trùng** |
+| Modifying `amount` in SOAP Body | Detects change **if Body is signed** | Not directly | Not directly |
+| Resending exact request within 20 seconds | Signature remains valid | Request is still fresh | **Detects duplicate** if key is stored |
+| Replaying message hours later | Signature may still be valid | **Rejects as expired** | Key retention may have already expired |
+| Setting `Created` far in the future | Does not help unless timestamp is signed/protected | **Limits future skew** | Does not replace time checks |
+| Dropping response so client retries | Signature cannot tell if already committed | Both attempts may still be fresh | May reject duplicate request; business still needs reconciliation |
+| Client generates a new nonce to resend same command | Signature remains valid | Times are both valid | **Nonce cache does not recognize duplicate business command** |
 
-### 2.1. Hai lớp chống trùng cần tồn tại song song
+### 2.1. Two Deduplication Layers Must Coexist
 
 ~~~text
-Lớp bảo mật thông điệp:
-  username + nonce / signature value / message ID theo profile
-  -> Phát hiện token/message đã được dùng trong cửa sổ thời gian
+Message security layer:
+  username + nonce / signature value / message ID per profile
+  -> Detects token/message reuse within the time window
 
-Lớp nghiệp vụ:
+Business layer:
   tenant + paymentRequestId (idempotency key)
-  -> Ngăn cùng một nghiệp vụ được commit hai lần
+  -> Prevents the same business intent from committing twice
 ~~~
 
-**Replay cache** bảo vệ security exchange. **Idempotency key** bảo vệ ý nghĩa nghiệp vụ. Nếu client gửi lại cùng thao tác với nonce hợp lệ **mới**, replay cache vẫn có thể cho qua, nhưng service thanh toán phải nhận ra `paymentRequestId` đã được xử lý.
+**The replay cache** protects the security exchange. **The idempotency key** protects business semantics. If a client retries the same operation with a **fresh** valid nonce, the replay cache allows it through, and the payment service must recognize that `paymentRequestId` was already processed.
 
-## 3. WS-Security Header: đặt Timestamp và UsernameToken ở đâu?
+## 3. WS-Security Header: Where Do Timestamp and UsernameToken Live?
 
-WS-Security đặt các thành phần bảo mật trong **SOAP Header**, không đặt trực tiếp vào XSD payload nghiệp vụ. Ví dụ dưới đây dùng SOAP 1.1 và WS-Security UsernameToken Profile:
+WS-Security places security structures inside the **SOAP Header**, never inside the business XSD payload. The example below uses SOAP 1.1 and the WS-Security UsernameToken Profile:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -113,33 +113,33 @@ WS-Security đặt các thành phần bảo mật trong **SOAP Header**, không 
 </soap:Envelope>
 ~~~
 
-**Cảnh báo:** `BASE64_DIGEST_EXAMPLE` và `BASE64_NONCE_EXAMPLE` là placeholder **không phải Base64 thực**; XML này minh họa vị trí cấu trúc, **không phải request bảo mật có thể gửi ngay**. Ví dụ cũng cố ý chưa có `ds:Signature`; nếu chính sách yêu cầu bảo vệ Body/Timestamp, client phải ký các phần tương ứng.
+**Warning:** `BASE64_DIGEST_EXAMPLE` and `BASE64_NONCE_EXAMPLE` are placeholders, **not real Base64**; this XML illustrates structural placement, **not a sendable secure request**. The example also intentionally omits `ds:Signature`; if policy requires protecting Body/Timestamp, the client must sign those parts.
 
-### 3.1. Hai `Created` có thể cùng xuất hiện
+### 3.1. Two `Created` Elements Can Coexist
 
-Ví dụ có:
+The example shows:
 
-- `wsu:Timestamp/wsu:Created`: thời điểm bắt đầu tính tuổi của **message timestamp**.
-- `wsse:UsernameToken/wsu:Created`: thời điểm tạo **UsernameToken**; tham gia `PasswordDigest` nếu profile dùng digest.
+- `wsu:Timestamp/wsu:Created`: start time for **message timestamp** age calculation.
+- `wsse:UsernameToken/wsu:Created`: creation time of the **UsernameToken**; participates in `PasswordDigest` when using digest mode.
 
-Chúng có thể cùng giá trị nhưng **không phải cùng một phần tử**. Cấu hình validator cần quyết định kiểm tra cả timestamp độc lập và UsernameToken theo chính sách. Đừng xóa một `Created` chỉ vì “đã có Created trong Header”.
+They may carry the same value, yet **are not the same element**. Validator configuration must explicitly govern both standalone timestamp checks and UsernameToken checks per policy. Never delete one `Created` merely because "there is already a Created in the Header."
 
-### 3.2. Namespace quyết định ý nghĩa
+### 3.2. Namespaces Determine Meaning
 
-WS-Security sử dụng namespace OASIS chuẩn:
+WS-Security uses standard OASIS namespaces:
 
-| Prefix ví dụ | Namespace | Vai trò |
+| Example prefix | Namespace | Role |
 | --- | --- | --- |
 | `soap` | `http://schemas.xmlsoap.org/soap/envelope/` | SOAP 1.1 Envelope |
 | `wsse` | `.../oasis-200401-wss-wssecurity-secext-1.0.xsd` | Security, UsernameToken, Nonce |
-| `wsu` | `.../oasis-200401-wss-wssecurity-utility-1.0.xsd` | Timestamp, Created, Expires và ID |
-| `p` | `urn:example:payments:v1` | Payload nghiệp vụ từ XSD |
+| `wsu` | `.../oasis-200401-wss-wssecurity-utility-1.0.xsd` | Timestamp, Created, Expires, and ID |
+| `p` | `urn:example:payments:v1` | Business payload from XSD |
 
-Prefix `wsse`/`wsu` chỉ là bí danh XML. Khi kiểm thử, so sánh **namespace URI + local name** thay vì yêu cầu cùng prefix.
+`wsse`/`wsu` prefixes are just XML aliases. When testing, compare **namespace URI + local name** instead of requiring a fixed prefix.
 
-## 4. `wsu:Timestamp`: định nghĩa và vai trò
+## 4. `wsu:Timestamp`: Definition and Role
 
-Thông điệp có thể mang:
+A message may carry:
 
 ~~~xml
 <wsu:Timestamp
@@ -150,35 +150,35 @@ Thông điệp có thể mang:
 </wsu:Timestamp>
 ~~~
 
-Ý nghĩa:
+Meanings:
 
-- **`Created`**: thời điểm message được tạo theo đồng hồ phía gửi.
-- **`Expires`**: thời điểm message hết hiệu lực theo thông tin thời gian được công bố.
-- **`wsu:Id`**: định danh XML để tham chiếu đến Timestamp, thường quan trọng khi ký phần tử này.
+- **`Created`**: message creation time according to the sender's clock.
+- **`Expires`**: message expiration time per declared timing metadata.
+- **`wsu:Id`**: XML ID for referencing the Timestamp, commonly needed when signing this element.
 
-Khi nhận message lúc `2026-11-27T02:01:30Z`, một policy với thời hạn phù hợp có thể cho phép bước kiểm tra freshness, **nếu timestamp đã được xác thực theo yêu cầu và các điều kiện khác đều đạt**.
+Upon receiving the message at `2026-11-27T02:01:30Z`, a policy with an appropriate lifetime can pass the freshness check—**provided the timestamp is verified as required and all other policy checks pass**.
 
-### 4.1. Timestamp không phải chữ ký
+### 4.1. Timestamp Is Not a Signature
 
-Timestamp tự nó chỉ là **dữ liệu khai báo về thời gian**. Nếu bất kỳ ai cũng có thể sửa `Created` hoặc `Expires` mà server vẫn tin, kẻ phát lại có thể đơn giản **đẩy thời gian về phía trước**.
+A timestamp alone is merely **declared timing metadata**. If anyone can alter `Created` or `Expires` and the server still trusts it, a replayer can simply **push the timestamps forward**.
 
-Với trao đổi cần tính toàn vẹn message, hãy cấu hình chữ ký WS-Security bao phủ `wsu:Timestamp` và những phần SOAP cần bảo vệ, hoặc sử dụng cơ chế bảo vệ/tin cậy phù hợp profile đã thống nhất. **Không chỉ kiểm tra chuỗi timestamp rồi xem như đủ bảo mật.**
+For exchanges requiring message integrity, configure a WS-Security signature covering `wsu:Timestamp` and all SOAP parts needing protection, or use a mutually agreed protection/trust mechanism per profile. **Never check timestamp strings alone and assume security.**
 
-TLS cung cấp tính bảo mật của kênh và kiểm tra peer trong phạm vi kết nối, nhưng không tự thay thế chữ ký end-to-end khi message đi qua nhiều trung gian hoặc được lưu/chuyển tiếp.
+TLS provides channel confidentiality and peer authentication per connection, yet does not replace end-to-end signatures when messages cross intermediaries or store-and-forward queues.
 
-### 4.2. Vì sao `Expires` không được tin vô điều kiện?
+### 4.2. Why `Expires` Cannot Be Trusted Unconditionally
 
-Client không được tự quyết định mình có thể hợp lệ đến ngày mai chỉ bằng:
+A client must not be allowed to declare itself valid until tomorrow simply via:
 
 ~~~xml
 <wsu:Expires>2026-11-28T02:00:00Z</wsu:Expires>
 ~~~
 
-Server còn phải áp dụng **giới hạn tuổi do chính server cấu hình**. Giá trị `Expires` có thể cần nằm trong giới hạn hợp đồng và phải được kiểm tra thứ tự thời gian so với `Created`; một số profile còn yêu cầu khoảng sống tối đa. Không chỉ viết `now.isBefore(expires)` rồi chấp nhận.
+The server must also enforce **a server-configured maximum age limit**. `Expires` may need to stay within contract bounds and must follow `Created` chronologically; some profiles also cap maximum duration. Never write just `now.isBefore(expires)` and accept.
 
-### 4.3. Freshness khác replay detection
+### 4.3. Freshness Differs from Replay Detection
 
-Hai request giống hệt có thể đều mang:
+Two identical requests can both carry:
 
 ~~~text
 Created = 02:00:00
@@ -186,84 +186,84 @@ Expires = 02:05:00
 Now     = 02:01:00
 ~~~
 
-**Cả hai đều còn mới** theo timestamp, nhưng nếu lần thứ hai là phát lại thì phải bị phát hiện bằng cache/ID/signature-replay policy độc lập. Đây là lý do timestamp không thể tự xử lý replay trong cửa sổ cho phép.
+**Both are fresh** by timestamp, yet the second is a replay that must be caught by an independent cache/ID/signature-replay policy. That is why timestamps cannot stop replays inside the permitted window.
 
-## 5. Độ lệch đồng hồ: `clock skew` và giới hạn thời gian tương lai
+## 5. Clock Skew and Future Time Limits
 
-Các máy chủ không bao giờ hoàn toàn đồng bộ. Ví dụ:
+Servers are never perfectly synchronized. For example:
 
 ~~~text
 Client clock:  02:00:45 UTC
 Server clock:  02:00:10 UTC
-Difference:   client nhanh hơn server 35 giây
+Difference:    client is 35 seconds ahead of server
 ~~~
 
-Nếu server từ chối mọi `Created > now`, client hợp lệ có thể bị chặn vì lệch đồng hồ nhỏ. Vì thế WS-Security validator thường có **future tolerance** cho Created timestamp.
+If the server rejects every `Created > now`, legitimate clients will be blocked by minor clock drift. Therefore, WS-Security validators commonly allow a **future tolerance** for Created timestamps.
 
-Định nghĩa:
+Definitions:
 
-- `t_server`: đồng hồ UTC tại nơi nhận.
-- `t_created`: Created trong message.
-- `t_expires`: Expires nếu có.
-- `TTL`: tuổi tối đa server cho phép kể từ Created.
-- `FUTURE_SKEW`: khoảng Created được phép nằm trước đồng hồ server.
+- `t_server`: UTC clock at the receiver.
+- `t_created`: `Created` in the message.
+- `t_expires`: `Expires` if present.
+- `TTL`: maximum age from `Created` allowed by the server.
+- `FUTURE_SKEW`: how far ahead of the server clock `Created` may be.
 
-Một **mô hình kiểm tra minh họa**:
+An **illustrative validation model**:
 
 ~~~text
 created <= server_now + FUTURE_SKEW
 server_now - created <= TTL
-expires > server_now                 (khi Expires được yêu cầu)
-expires > created                    (khi cả hai hiện diện)
-thời hạn từ Created đến Expires không vượt policy server
+expires > server_now                 (when Expires is required)
+expires > created                    (when both are present)
+duration from Created to Expires does not exceed server policy
 ~~~
 
-**Đây là pseudocode chính sách**, không phải copy nguyên thuật toán WSS4J. WSS4J có các tùy chọn kiểm tra `Timestamp` và `UsernameToken` theo phiên bản; chi tiết inclusive/exclusive, kiểm tra Expires và điều kiện timestamp bắt buộc phải được xác nhận bằng test.
+**This is policy pseudocode**, not a verbatim copy of WSS4J's internal algorithm. WSS4J exposes version-specific options for `Timestamp` and `UsernameToken`; verify exact inclusive/exclusive boundaries, Expires enforcement, and mandatory timestamp behavior through tests.
 
-### 5.1. Ví dụ chọn cửa sổ thời gian
+### 5.1. Example Time Window Selection
 
-Giả sử một hệ thống chọn:
+Suppose a system chooses:
 
 ~~~text
-TTL                   = 300 giây
-FUTURE_SKEW           = 60 giây
+TTL                   = 300 seconds
+FUTURE_SKEW           = 60 seconds
 Timestamp Created     = 2026-11-27T02:00:00Z
 Timestamp Expires     = 2026-11-27T02:05:00Z
-Thời điểm nhận        = 2026-11-27T02:01:30Z
+Arrival time          = 2026-11-27T02:01:30Z
 ~~~
 
-Lúc này tuổi message là 90 giây: **còn trong giới hạn 300 giây**. Với `Expires` lớn hơn thời điểm nhận, kiểm tra về thời gian có thể đạt nếu những điều kiện policy khác đều đúng.
+Here message age is 90 seconds—**within the 300-second limit**. Since `Expires` is after arrival time, time validation passes if all other policy rules succeed.
 
-Các giá trị **300 và 60 giây chỉ để minh họa**, không phải cấu hình bắt buộc của Spring-WS hay khuyến nghị mặc định cho mọi hệ thống.
+The values **300 and 60 seconds are illustrative only**, not mandatory Spring-WS settings or universal defaults.
 
-### 5.2. Bốn tình huống phân biệt
+### 5.2. Four Distinct Scenarios
 
-| Thời điểm nhận server | `Created` | `Expires` | Phân loại minh họa |
+| Server arrival time | `Created` | `Expires` | Illustrative classification |
 | --- | --- | --- | --- |
-| 02:01:30 | 02:00:00 | 02:05:00 | Freshness có thể hợp lệ |
-| 02:06:00 | 02:00:00 | 02:05:00 | Đã hết hạn |
-| 02:08:00 | 02:00:00 | 02:30:00 | Quá `TTL=300s` dù Expires còn xa |
-| 02:00:00 | 02:01:30 | 02:06:30 | Created ở tương lai 90s, vượt `FUTURE_SKEW=60s` |
+| 02:01:30 | 02:00:00 | 02:05:00 | Freshness potentially valid |
+| 02:06:00 | 02:00:00 | 02:05:00 | Expired |
+| 02:08:00 | 02:00:00 | 02:30:00 | Exceeds `TTL=300s` even though Expires is far ahead |
+| 02:00:00 | 02:01:30 | 02:06:30 | Created 90s in the future, exceeding `FUTURE_SKEW=60s` |
 
-Trong bảng, giả định tất cả thời gian cùng ngày, theo UTC, và không xét chữ ký/nonce. Policy cụ thể có thể còn giới hạn khoảng `Expires - Created` và các điều kiện riêng.
+The table assumes all times share the same UTC date and excludes signature/nonce checks. Specific policies may also cap `Expires - Created` and impose custom rules.
 
-### 5.3. Vì sao không tăng clock skew thật lớn?
+### 5.3. Why Not Set a Huge Clock Skew?
 
-Nếu cho phép Created ở tương lai 30 phút chỉ để “hết lỗi staging”, hệ thống làm rộng khoảng thời gian có thể chấp nhận message bất thường. Điều đó có thể kéo dài thời gian cần giữ replay identifiers và làm tăng vùng rủi ro.
+Allowing `Created` 30 minutes in the future just to "silence staging errors" widens the acceptance window for anomalous messages. That forces longer retention of replay identifiers and increases risk exposure.
 
-Cách xử lý tốt hơn:
+Better approach:
 
-1. Đồng bộ đồng hồ các node bằng dịch vụ thời gian được quản trị (ví dụ NTP được bảo vệ).
-2. Theo dõi độ lệch thời gian và cảnh báo khi vượt ngưỡng.
-3. Chọn skew dựa trên **độ lệch thực tế và độ trễ có kiểm soát**, không dùng một hằng số cực lớn.
-4. Thống nhất xử lý UTC/time zone cho các timestamp XML.
-5. Kiểm thử đúng thời điểm sát ngưỡng, không chỉ happy path.
+1. Synchronize clocks across all nodes using a managed time service (e.g., secured NTP).
+2. Monitor clock offset and alert on threshold breaches.
+3. Choose skew based on **measured drift and controlled latency**, not an arbitrary huge constant.
+4. Standardize UTC/time-zone handling for XML timestamps.
+5. Test exact boundary instants, not just happy paths.
 
-Một lỗi clock skew liên tục không nên được che bằng cách **vô hiệu hóa timestamp validation**.
+Recurring clock-skew failures must never be hidden by **disabling timestamp validation**.
 
-## 6. `UsernameToken`, nonce và `PasswordDigest`
+## 6. `UsernameToken`, Nonces, and `PasswordDigest`
 
-`UsernameToken` thường chứa:
+A `UsernameToken` typically contains:
 
 ~~~xml
 <wsse:UsernameToken
@@ -278,23 +278,23 @@ Một lỗi clock skew liên tục không nên được che bằng cách **vô h
 </wsse:UsernameToken>
 ~~~
 
-`Username` định danh account, `Nonce` là chuỗi bytes ngẫu nhiên được mã hóa Base64, `Created` xác định thời điểm token được tạo; `PasswordDigest` dùng nonce và thời gian nhằm giảm rủi ro từ việc truyền mật khẩu ở dạng có thể đọc.
+`Username` identifies the account, `Nonce` is a Base64-encoded random byte sequence, `Created` records token creation time, and `PasswordDigest` combines nonce and timestamp to reduce the risk of transmitting readable passwords.
 
-### 6.1. Nonce là giá trị dùng một lần
+### 6.1. Nonce Is a Single-Use Value
 
-Nonce nên được:
+A nonce should be:
 
-- Sinh bằng bộ sinh số ngẫu nhiên mật mã (**CSPRNG**).
-- Có độ bất định đủ cao, chẳng hạn **16 hoặc 32 bytes** ngẫu nhiên theo profile bảo mật.
-- Không tái sử dụng trong một cửa sổ replay được bảo vệ.
-- Được so sánh như **bytes hoặc giá trị mã hóa được chuẩn hóa đúng**, tránh đồng nhất hai biểu diễn Base64 khác nhau.
-- Không lưu/ghi log tùy tiện cùng UsernameToken, password digest hay thông điệp nhạy cảm.
+- Generated via a cryptographic random number generator (**CSPRNG**).
+- High enough in entropy, such as **16 or 32 random bytes** per security profile.
+- Never reused within a protected replay window.
+- Compared as **decoded bytes or a properly canonicalized representation**, avoiding treating two Base64 encodings differently.
+- Never logged arbitrarily alongside UsernameTokens, password digests, or sensitive payloads.
 
-**Nonce không cần bí mật để có ích**, nhưng nó cần khó dự đoán và phải được server kiểm tra **chưa từng xuất hiện**. Một nonce ngẫu nhiên nhưng không có replay cache chỉ làm message đa dạng, không tự chặn việc gửi lại message nguyên vẹn.
+**A nonce does not have to be secret to be useful**, yet it must be unpredictable and verified by the server as **unseen**. A random nonce without a replay cache only makes messages look different—it does not stop exact replays.
 
-### 6.2. Công thức `PasswordDigest` trong UsernameToken Profile
+### 6.2. `PasswordDigest` Formula in the UsernameToken Profile
 
-Với UsernameToken Profile dùng `PasswordDigest`, biểu thức khái niệm:
+For the UsernameToken Profile using `PasswordDigest`, the conceptual formula is:
 
 \[
 \text{PasswordDigest} =
@@ -304,32 +304,32 @@ Với UsernameToken Profile dùng `PasswordDigest`, biểu thức khái niệm:
 )\right)
 \]
 
-Trong đó `NonceBytes` là **bytes sau Base64 decoding**, `CreatedUTF8` là bytes của chuỗi ngày giờ đúng cách biểu diễn được gửi, và `PasswordBytes` lấy theo quy tắc profile/implementation. Ký hiệu `||` nghĩa là nối bytes, không phải phép OR.
+Where `NonceBytes` is the **Base64-decoded bytes**, `CreatedUTF8` is the bytes of the exact timestamp text sent, and `PasswordBytes` follows profile/implementation rules. `||` means byte concatenation, not logical OR.
 
-**Lưu ý bảo mật:** SHA-1 xuất hiện vì **quy định tương thích lịch sử của UsernameToken PasswordDigest**, không phải khuyến nghị dùng SHA-1 để băm mật khẩu lưu trong database hoặc tạo chữ ký số mới. Việc chấp nhận UsernameToken cần đánh giá yêu cầu interoperable, TLS, bí mật chia sẻ và chính sách authentication hiện hành.
+**Security note:** SHA-1 appears because of **legacy interoperability rules in UsernameToken PasswordDigest**, not as a recommendation to hash DB passwords or create new digital signatures with SHA-1. Adopting UsernameToken requires evaluating interoperability needs, TLS, shared secrets, and modern auth policies.
 
-### 6.3. `PasswordDigest` không ký SOAP Body
+### 6.3. `PasswordDigest` Does Not Sign the SOAP Body
 
-Attacker không biết password có thể khó tạo token digest hợp lệ mới; tuy nhiên việc có digest **không ràng buộc nội dung SOAP Body**. Nếu threat model yêu cầu bảo vệ `amount`, `accountId`, `paymentRequestId`, cần chữ ký số WS-Security cho đúng signed parts hoặc cơ chế bảo vệ tương ứng theo policy.
+An attacker lacking the password cannot easily forge a fresh valid digest token; nevertheless, the digest **does not bind SOAP Body content**. If your threat model requires protecting `amount`, `accountId`, or `paymentRequestId`, enforce a WS-Security digital signature over the right signed parts or an equivalent policy control.
 
-Một số hệ thống dùng chứng chỉ X.509 và chữ ký XML thay vì hoặc cùng UsernameToken. Trong trường hợp đó replay detection vẫn quan trọng: **một chữ ký hợp lệ trên request cũ có thể được phát lại**.
+Some systems use X.509 certificates and XML Signatures instead of or alongside UsernameToken. Even then, replay detection remains essential: **a valid signature on an old request can still be replayed**.
 
-### 6.4. Nonce và `wsu:Id` không giống nhau
+### 6.4. Nonces and `wsu:Id` Are Not the Same
 
-| Giá trị | Vai trò |
+| Value | Role |
 | --- | --- |
-| `wsse:Nonce` | Bytes ngẫu nhiên của token, có thể dùng làm replay key |
-| `wsu:Id` của `UsernameToken` hoặc `Timestamp` | XML ID để tham chiếu phần tử, thường dùng khi ký |
-| `wsa:MessageID` | Correlation/relationship của WS-Addressing |
-| `paymentRequestId` | Khóa định danh nghiệp vụ để chống xử lý trùng |
+| `wsse:Nonce` | Random token bytes; usable as a replay key |
+| `wsu:Id` of `UsernameToken` or `Timestamp` | XML ID to reference an element, typically for signing |
+| `wsa:MessageID` | WS-Addressing correlation/relationship |
+| `paymentRequestId` | Business identifier key to prevent duplicate processing |
 
-Không dùng `wsu:Id="UT-1"` để thay cho nonce ngẫu nhiên. `wsa:MessageID` cũng chỉ trở thành một phần chống replay nếu **được xác thực, được lưu/truy vấn và có chính sách rõ**; chỉ có header MessageID chưa đủ.
+Never use `wsu:Id="UT-1"` in place of a random nonce. `wsa:MessageID` only serves anti-replay if it is **authenticated, stored/queried, and governed by an explicit policy**; merely having a MessageID header is insufficient.
 
-## 7. Sinh nonce đúng cách ở phía client
+## 7. Generating Nonces Properly on the Client
 
-Nếu ứng dụng dùng thư viện WS-Security như WSS4J, ưu tiên để **security library tạo UsernameToken/Nonce**, đặt Created và PasswordDigest theo profile. Đừng tự tính digest hoặc thao tác với XML Header nếu không cần thiết.
+When using a WS-Security library like WSS4J, let **the security library generate UsernameToken/Nonce**, set Created, and compute PasswordDigest per profile. Avoid hand-computing digests or manipulating XML Headers unnecessarily.
 
-Để hiểu cách nonce được sinh, một ví dụ Java độc lập:
+To understand how a nonce is generated, here is a standalone Java example:
 
 ~~~java
 import java.security.SecureRandom;
@@ -340,78 +340,78 @@ public final class NonceExample {
             new SecureRandom();
 
     public static String newNonceBase64() {
-        byte[] bytes = new byte[16]; // 128 bit
+        byte[] bytes = new byte[16]; // 128 bits
         RANDOM.nextBytes(bytes);
         return Base64.getEncoder().encodeToString(bytes);
     }
 }
 ~~~
 
-**Giới hạn:** hàm này chỉ tạo nonce để minh họa. Nó chưa tạo `UsernameToken`, `PasswordDigest`, Timestamp, chữ ký hoặc replay cache và không phải một SOAP security implementation hoàn chỉnh. Không tự chèn giá trị từ ví dụ vào XML đã ký mà không để WSS4J điều phối thứ tự bảo mật.
+**Scope limit:** this function only illustrates nonce generation. It does not build `UsernameToken`, `PasswordDigest`, Timestamp, signatures, or replay caches and is not a complete SOAP security implementation. Never inject values from this snippet manually into signed XML outside WSS4J's ordering pipeline.
 
-### 7.1. Các lỗi khi sinh nonce
+### 7.1. Nonce Generation Mistakes
 
-| Cách làm | Vì sao không đạt |
+| Practice | Why it fails |
 | --- | --- |
-| `nonce = "123456"` | Dễ đoán, bị tái sử dụng |
-| `nonce = System.currentTimeMillis()` | Dễ đoán và trùng khi tạo đồng thời |
-| `new Random().nextBytes(...)` | Không được thiết kế cho bảo mật mật mã |
-| `nonce = username + date` | Có tính xác định, không có entropy cần thiết |
-| Tạo nonce một lần khi ứng dụng startup | Mọi request dùng lại cùng nonce |
-| Tạo nonce mới khi **retry cùng nghiệp vụ** | Hợp lệ về security nhưng không thay business idempotency |
-| Cho phép nonce bytes dài tùy ý | Có thể gây DoS bộ nhớ/cache và parser |
+| `nonce = "123456"` | Predictable and reused |
+| `nonce = System.currentTimeMillis()` | Predictable and collides under concurrency |
+| `new Random().nextBytes(...)` | Not designed for cryptographic security |
+| `nonce = username + date` | Deterministic, lacks required entropy |
+| Generating one nonce at app startup | Every request reuses the same nonce |
+| Generating a new nonce on **business retries** | Security-valid, yet does not replace business idempotency |
+| Allowing arbitrary huge nonce byte lengths | Can cause memory/cache and parser DoS |
 
-Nếu một client sinh nonce mới khi gửi lại request sau timeout, server security layer có thể chấp nhận vì đây là UsernameToken mới. **Không dùng cache nonce làm phương pháp duy nhất chống hai lần thanh toán.**
+When a client generates a fresh nonce on a retry after a timeout, the server's security layer will accept it as a fresh UsernameToken. **Never rely on the nonce cache as your sole defense against double payments.**
 
-### 7.2. Base64 là encoding, không phải mã hóa
+### 7.2. Base64 Is Encoding, Not Encryption
 
-`wsse:Nonce` thường được mã hóa Base64 để biểu diễn bytes trong XML; bất kỳ bên nào đọc Header cũng có thể giải mã nó. Vì vậy:
+`wsse:Nonce` is typically Base64-encoded to represent bytes in XML; anyone reading the Header can decode it. Therefore:
 
-- Không dùng nonce làm mật khẩu hoặc access token.
-- Không gắn thông tin nhạy cảm vào nonce.
-- Parse Base64 có giới hạn độ dài và định dạng.
-- Cần so sánh **nonce bytes hoặc canonical representation** khi tạo replay key.
-- Không chỉ so sánh literal Base64 chưa chuẩn hóa nếu profile cho phép các biểu diễn tương đương.
+- Never use a nonce as a password or access token.
+- Never embed sensitive data inside a nonce.
+- Enforce length and format limits when parsing Base64.
+- Compare **nonce bytes or a canonical representation** when building replay keys.
+- Avoid comparing uncanonicalized Base64 literals if profiles allow equivalent encodings.
 
-## 8. Replay cache: phát hiện nonce đã được sử dụng
+## 8. Replay Cache: Detecting Previously Used Nonces
 
-Replay cache là kho lưu **những token hoặc định danh message đã được xác minh và chấp nhận** trong một khoảng thời gian. Khi request mới chứa một nonce đã xuất hiện trong phạm vi cùng principal/policy, server từ chối như một hành vi phát lại.
+A replay cache stores **verified and accepted token or message identifiers** for a retention period. When a new request carries a nonce already seen under the same principal/policy scope, the server rejects it as a replay.
 
 ~~~mermaid
 flowchart TD
-    A["SOAP request"] --> B["Kiểm tra XML/WS-Security action"]
-    B --> C["Xác thực credentials, signature"]
-    C --> D["Kiểm tra Timestamp/Created còn mới"]
-    D --> E["Chuẩn hóa principal + nonce"]
+    A["SOAP request"] --> B["Check XML/WS-Security actions"]
+    B --> C["Authenticate credentials, signatures"]
+    C --> D["Check Timestamp/Created freshness"]
+    D --> E["Normalize principal + nonce"]
     E --> F{"Atomic reserve replay key"}
-    F -- "Chưa thấy"| G["Ghi khóa với TTL an toàn"]
-    G --> H["Cho phép authorization/endpoint"]
-    F -- "Đã thấy"| I["Từ chối request phát lại"]
+    F -- "Unseen" --> G["Store key with safe TTL"]
+    G --> H["Proceed to authorization/endpoint"]
+    F -- "Already seen" --> I["Reject replayed request"]
 ~~~
 
-Đây là **mô hình bảo mật**, không phải sơ đồ callback cố định của mọi phiên bản WSS4J. Validation thực tế và replay cache có thể nằm bên trong security interceptor. Quan trọng là **chỉ tin principal/nonce sau xác thực** và **không có race condition** giữa kiểm tra và ghi khóa.
+This is a **security model**, not a fixed callback diagram for every WSS4J release. Actual validation and replay caching may happen inside the security interceptor. Crucially, **trust principal/nonce only after authentication** and enforce **zero race conditions** between check and insert.
 
-### 8.1. Khóa replay nên gồm những gì?
+### 8.1. What Should a Replay Key Contain?
 
-Một policy với UsernameToken có thể dùng khóa khái niệm:
+A UsernameToken policy can use a conceptual key:
 
 ~~~text
 replay-key = hash("wsse-username-token" || authenticated-principal || nonce-bytes)
 ~~~
 
-Điểm thiết kế:
+Design notes:
 
-- **Authenticated principal**, không phải chuỗi `Username` chưa xác thực.
-- **Nonce bytes** được parse/chuẩn hóa đúng.
-- **Namespace của key**, để không va chạm với cache signature hoặc WS-Addressing.
-- **Giới hạn dung lượng key** và key cardinality.
-- **Không lưu raw UsernameToken/mật khẩu** trong khóa hiển thị/log.
+- **Authenticated principal**, not an unverified `Username` string.
+- Properly parsed/canonicalized **nonce bytes**.
+- **Key namespace**, preventing collisions with signature or WS-Addressing caches.
+- **Bounded key size** and cardinality limits.
+- **Never store raw UsernameTokens/passwords** in visible keys or logs.
 
-Trong một số profile có thể cần thêm loại token, key identifier, issuer hoặc các thuộc tính khác. Tuy nhiên **không thêm `Created` vào khóa một cách tùy tiện**: nếu cùng nonce được phát lại với `Created` khác, policy vẫn có thể cần coi đó là nonce tái sử dụng và từ chối.
+Some profiles also require token type, key identifier, issuer, or extra attributes. However, **never arbitrarily add `Created` into the key**: if the same nonce is replayed with a different `Created`, policy may still need to treat it as nonce reuse and reject it.
 
-### 8.2. Việc ghi khóa phải atomic
+### 8.2. Key Reservation Must Be Atomic
 
-Sai:
+Wrong:
 
 ~~~java
 if (!cache.contains(key)) {
@@ -420,65 +420,65 @@ if (!cache.contains(key)) {
 }
 ~~~
 
-Hai request song song trên cùng node có thể đều thấy key chưa tồn tại trước khi một request ghi khóa. Với nhiều node, nguy cơ lớn hơn.
+Two concurrent requests on the same node can both observe the key absent before either writes it. Across multiple nodes, the window is even wider.
 
-Cần thao tác **atomic test-and-insert**:
+Require an **atomic test-and-insert** operation:
 
 ~~~text
 tryReserve(key, expiresAt):
   atomically insert key IF ABSENT
-  return true  -> request đầu tiên
+  return true  -> first request
   return false -> duplicate, reject
 ~~~
 
-Với Redis, ý tưởng thường dùng `SET key value NX EX seconds` (hoặc thao tác tương đương bảo đảm atomic và thời hạn). **Không làm GET rồi SET thành hai lệnh**. Bản thân Redis command chỉ giải quyết một phần: phải quản lý replication/failover, phân vùng, bảo mật kết nối và chính sách khi cache không khả dụng.
+With Redis, the common primitive is `SET key value NX EX seconds` (or an equivalent atomic-with-expiry command). **Never split GET and SET into two commands.** The Redis command alone is only part of the solution: manage replication/failover, partitioning, connection security, and unavailable-cache policies too.
 
-### 8.3. TTL cache phải bao trùm toàn bộ cửa sổ chấp nhận
+### 8.3. Cache TTL Must Cover the Entire Acceptance Window
 
-Một lỗi tinh vi: message được chấp nhận ngay sát **ranh giới quá sớm theo future skew**, nhưng replay key lại chỉ lưu trong đúng `TTL` tính từ lần nhận đầu tiên.
+A subtle bug occurs when a message is accepted near the **early future-skew boundary**, while its replay key is retained only for `TTL` starting from arrival time.
 
-Giả sử:
+Suppose:
 
 ~~~text
 Created = 02:00:00
 FUTURE_SKEW = 60s
 TTL = 300s
-Lần gửi sớm nhất có thể chấp nhận: 01:59:00
-Lần gửi muộn nhất có thể chấp nhận: khoảng 02:05:00
+Earliest acceptable send time: 01:59:00
+Latest acceptable send time: around 02:05:00
 ~~~
 
-Cửa sổ hợp lệ có thể dài **360 giây**. Nếu cache lưu khóa 300 giây kể từ 01:59:00, nó hết hạn lúc 02:04:00; request phát lại lúc 02:04:30 **vẫn còn fresh** nhưng cache đã quên.
+The validity window spans **360 seconds**. If the cache keeps the key for 300 seconds starting at 01:59:00, it expires at 02:04:00; a replay at 02:04:30 **is still fresh** yet the cache has already forgotten it.
 
-Vì vậy:
+Therefore:
 
-- Nếu thiết kế TTL tương đối từ lần nhận, cần bao phủ **TTL timestamp + future tolerance** và thêm biên an toàn cho chậm trễ/độ lệch giữa các thành phần.
-- Tốt hơn, khi profile hỗ trợ, tính **thời điểm hết hiệu lực tuyệt đối** từ policy của token và server, rồi lưu khóa đến hết thời điểm đó.
-- Có thể dùng TTL cache **dài hơn cửa sổ hợp lệ** để an toàn; đổi lại tốn tài nguyên.
-- Không để key hết hạn **trước** khi request cũ có thể được validator chấp nhận.
+- If using relative TTL from arrival time, cover **timestamp TTL + future tolerance** plus a safety margin for component delays/skew.
+- Better yet, when supported by profile, compute the **absolute expiration instant** from the token and server policy, and retain the key until that instant passes.
+- Keeping keys slightly **longer than the validity window** improves safety at the cost of extra memory.
+- Never allow a key to expire **before** the validator would stop accepting the old request.
 
-**Cảnh báo:** đây là nguyên tắc thiết kế retention, không phải công thức nội bộ của mọi `ReplayCache` WSS4J. Policy cụ thể phải tính cả UsernameToken lifetime, Timestamp lifetime, skew và đường retry.
+**Warning:** this is a retention design principle, not the internal formula of every WSS4J `ReplayCache`. Policy must account for UsernameToken lifetime, Timestamp lifetime, skew, and retry paths.
 
-### 8.4. Tính giới hạn tài nguyên cho replay cache
+### 8.4. Sizing Resources for the Replay Cache
 
-Giả sử server nhận 2.000 request/giây và cần lưu nonce 7 phút:
+Suppose a server receives 2,000 requests/second and retains nonces for 7 minutes:
 
 \[
 N_{\text{keys}} \approx 2000 \times 420 = 840{,}000
 \]
 
-Hệ thống phải dự trù metadata/memory/replication overhead; không chỉ lấy 16 bytes nonce nhân số khóa. Cần:
+Account for metadata, memory, and replication overhead—do not just multiply 16 nonce bytes by key count. Provide:
 
-- Giới hạn tốc độ request/token theo principal.
-- Giới hạn độ dài nonce và số phần tử header.
-- TTL và chính sách eviction không vi phạm security window.
-- Metrics về hit/miss, duplicate, eviction, cache errors.
-- Phân vùng/replication và thử tải ở peak traffic.
+- Per-principal request/token rate limits.
+- Nonce length and header element caps.
+- TTL and eviction policies that do not violate the security window.
+- Metrics for hits/misses, duplicates, evictions, and cache errors.
+- Partitioning/replication and peak-traffic load testing.
 
-Nếu cache bị eviction sớm do thiếu bộ nhớ, hệ thống có thể **vô tình chấp nhận lại một nonce cũ** đang trong cửa sổ hợp lệ.
+If memory pressure triggers early eviction, the system may **inadvertently accept an old nonce** still within its validity window.
 
-## 9. Single instance và cụm nhiều instance
+## 9. Single Instance vs. Multi-Instance Clusters
 
-### 9.1. Vì sao cache trong JVM không đủ khi scale?
+### 9.1. Why In-JVM Caching Fails When Scaling Out
 
 ~~~mermaid
 flowchart LR
@@ -489,40 +489,40 @@ flowchart LR
     B --> X
 ~~~
 
-Lần đầu gửi tới node A, nonce được ghi vào cache A. Lần thứ hai bị load balancer chuyển tới node B, cache B chưa thấy nonce. Nếu không có chia sẻ hoặc cơ chế khác, B có thể cho qua cùng một request.
+The first call lands on Node A, storing the nonce in cache A. The second call is routed by the load balancer to Node B, whose cache B has never seen the nonce. Without shared state or another safeguard, Node B lets the duplicate through.
 
-**Sticky session không phải biện pháp bảo mật đủ tin cậy**: failover, autoscaling hoặc retry qua đường khác vẫn có thể đổi node.
+**Sticky sessions are not a reliable security control:** failovers, autoscaling, or retries over separate connections can still switch nodes.
 
-### 9.2. Các lựa chọn
+### 9.2. Options
 
-| Chiến lược | Ưu điểm | Rủi ro / yêu cầu |
+| Strategy | Pros | Risks / requirements |
 | --- | --- | --- |
-| Cache trong JVM | Đơn giản, độ trễ thấp | Không chia sẻ giữa các replica |
-| Shared Redis-like atomic cache | Dùng chung key, atomic reserve | Cần HA, TLS/auth, failover và xử lý lỗi |
-| Database unique constraint cho replay key | Có thể bền vững và transactional | Chi phí ghi cao, cleanup cần quản lý |
-| Central security gateway | Một nơi kiểm tra token/replay | Phải bảo đảm mọi đường vào đều qua gateway; xử lý trust chain |
-| Cache signature/token framework hỗ trợ cluster | Gắn với thư viện | Phải kiểm tra tính phân tán thật, không chỉ tên cấu hình |
+| In-JVM cache | Simple, low latency | Not shared across replicas |
+| Shared Redis-like atomic cache | Shared keys, atomic reserve | Needs HA, TLS/auth, failover, and error handling |
+| DB unique constraint on replay key | Durable and transactional | High write overhead; cleanup must be managed |
+| Central security gateway | Single token/replay checkpoint | Must ensure all ingress crosses gateway; handle trust chain |
+| Framework cluster-aware token/signature cache | Library-integrated | Verify genuine distribution, not just config names |
 
-Không có giải pháp phù hợp mọi quy mô. Nếu nhiều instance cùng phục vụ SOAP, hãy **kiểm thử cùng một nonce qua hai node khác nhau**, không chỉ test hai lần trên cùng một instance.
+No single design fits every scale. When multiple instances serve SOAP traffic, **test the same nonce across two different nodes**, not just twice against one instance.
 
-### 9.3. Cache lỗi thì cho qua hay từ chối?
+### 9.3. On Cache Failure: Fail Open or Fail Closed?
 
-Khi replay cache không khả dụng:
+When the replay cache is unreachable:
 
 ~~~text
-Option A: fail-open  -> xử lý request dù không kiểm tra duplicate
-Option B: fail-closed -> từ chối hoặc trả lỗi tạm thời
+Option A: fail-open   -> process requests without duplicate checks
+Option B: fail-closed -> reject or return a temporary error
 ~~~
 
-Đối với operation nhạy cảm như thanh toán, thay đổi số dư hoặc tạo hồ sơ pháp lý, **fail-open có thể làm mất thuộc tính chống phát lại**. Nên thiết kế fail-closed hoặc một chiến lược dự phòng được đánh giá an toàn, có giới hạn và quan sát được.
+For sensitive operations such as payments, balance mutations, or legal records, **fail-open breaks anti-replay guarantees**. Prefer fail-closed or a formally reviewed, bounded, observable fallback strategy.
 
-Nếu nghiệp vụ có idempotency DB, nó giảm rủi ro commit trùng nhưng **không có nghĩa security layer được phép bỏ qua yêu cầu replay của profile**. Quyết định fail-open/fail-closed phải được ghi trong threat model và hợp đồng vận hành.
+Even if business logic has DB idempotency, that lowers double-commit risk **without excusing the security layer from enforcing the profile's replay policy**. Document fail-open/fail-closed decisions in the threat model and operations contract.
 
-## 10. Thời gian trong Java và đồng bộ hệ thống
+## 10. Time in Java and System Synchronization
 
-### 10.1. Dùng UTC và API thời gian phù hợp
+### 10.1. Use UTC and Proper Time APIs
 
-Một số API Java hữu ích:
+Useful Java APIs:
 
 ~~~java
 import java.time.Clock;
@@ -569,52 +569,52 @@ public final class TimestampWindow {
 }
 ~~~
 
-**Đây là mô hình độc lập để giảng dạy**, **không thay thế Timestamp validator của WSS4J**. Ví dụ chưa xử lý null Created, ngoại lệ parse XML, profile không có Expires, Unicode/duplicate XML elements, XML signature, replay cache, hoặc các điều kiện thời gian khác mà framework yêu cầu. Không nối trực tiếp nó vào production để tự thay cơ chế WS-Security.
+**This is a standalone teaching model**, **not a replacement for WSS4J's Timestamp validator**. It omits null Created handling, XML parsing errors, profiles without Expires, Unicode/duplicate XML elements, XML signatures, replay caching, and other framework-enforced conditions. Never wire it into production to replace WS-Security.
 
-Ưu điểm của việc dùng `Clock`: test có thể điều khiển thời gian một cách **xác định**, không dựa vào `Thread.sleep(...)` khiến test chập chờn.
+Using `Clock` lets tests control time **deterministically** without flaky `Thread.sleep(...)` calls.
 
-### 10.2. UTC không có nghĩa được phép bỏ qua timezone
+### 10.2. UTC Does Not Mean Timezones Can Be Ignored
 
-XML Schema `xs:dateTime` cho phép nhiều dạng biểu diễn hợp lệ, nhưng WS-Security profile/implementation có quy tắc riêng về thời gian. Khi giao tiếp SOAP:
+XML Schema `xs:dateTime` permits multiple valid formats, yet WS-Security profiles/implementations impose stricter timing rules. When exchanging SOAP messages:
 
-- Ưu tiên timestamp có timezone rõ, thường là `Z` cho UTC.
-- Không parse bằng cách cắt chuỗi hoặc bỏ phần offset.
-- Đừng so sánh hai chuỗi date-time theo thứ tự từ điển.
-- Đừng dùng `LocalDateTime.now()` và ngầm áp timezone máy chủ cho giá trị UTC.
-- Kiểm tra cả timestamp có offset và phần giây lẻ theo policy.
-- Đồng bộ đồng hồ tất cả node, kể cả gateway xử lý security.
+- Prefer explicit timezone timestamps, normally `Z` for UTC.
+- Never parse by slicing strings or stripping offsets.
+- Never compare two date-time strings lexicographically.
+- Never take `LocalDateTime.now()` and silently label it UTC.
+- Test timestamps with offsets and fractional seconds per policy.
+- Synchronize clocks across all nodes, including security-enforcing gateways.
 
-Một client đặt `Created` bằng giờ địa phương nhưng viết đuôi `Z` sẽ làm server hiểu sai thời điểm thực, gây lỗi có vẻ “ngẫu nhiên” theo timezone.
+A client placing local wall-clock time with a `Z` suffix causes the server to misinterpret the instant, yielding seemingly "random" timezone-dependent failures.
 
-### 10.3. Phân biệt wall-clock và monotonic clock
+### 10.3. Distinguish Wall-Clock Time from Monotonic Clocks
 
-- `Instant.now()`/`Clock` đọc **wall-clock**, cần để đối chiếu Timestamp từ xa.
-- `System.nanoTime()` đo khoảng thời gian trong cùng process, phù hợp latency metric nhưng không phải giờ UTC.
+- `Instant.now()`/`Clock` reads **wall-clock time**, needed to compare remote Timestamps.
+- `System.nanoTime()` measures elapsed durations within one process, suited for latency metrics but not UTC wall time.
 
-Không so sánh `System.nanoTime()` với thời gian `wsu:Created`. Đồng thời phải xét clock jump/NTP corrections khi đánh giá edge cases; nên ưu tiên validator/thư viện có chính sách thời gian đã được kiểm thử.
+Never compare `System.nanoTime()` to `wsu:Created`. Account for clock jumps and NTP adjustments at edge boundaries, and rely on tested library validators for time policies.
 
-## 11. Spring-WS và WSS4J: đặt logic ở đúng security interceptor
+## 11. Spring-WS and WSS4J: Put Logic in the Right Security Interceptor
 
-Spring-WS thường tích hợp **Apache WSS4J** qua lớp:
+Spring-WS typically integrates **Apache WSS4J** via:
 
 ~~~java
 org.springframework.ws.soap.security.wss4j2.Wss4jSecurityInterceptor
 ~~~
 
-Nhiệm vụ của interceptor ở phía **SOAP server** có thể gồm:
+On the **SOAP server**, the interceptor handles:
 
-- Xác minh các security actions yêu cầu (ví dụ `Timestamp`, `UsernameToken`, `Signature`).
-- Kiểm tra token/timestamp và gọi callback để tra secret hoặc credentials.
-- Làm việc với phần xử lý nonce/signature replay do WSS4J cung cấp/cấu hình.
-- Từ chối thông điệp không đáp ứng policy trước khi gọi endpoint.
+- Verifying required security actions (such as `Timestamp`, `UsernameToken`, `Signature`).
+- Checking tokens/timestamps and invoking callbacks to retrieve secrets or credentials.
+- Coordinating with WSS4J's configured nonce/signature replay protection.
+- Rejecting non-compliant messages before endpoints execute.
 
-Ở phía **SOAP client**, cùng họ interceptor có thể bảo vệ outgoing request, thêm timestamp, UsernameToken và chữ ký theo policy.
+On the **SOAP client**, the same interceptor class secures outgoing requests with timestamps, UsernameTokens, and signatures per policy.
 
-**Điểm quan trọng:** WSS4J không tự đoán toàn bộ chính sách doanh nghiệp. Bạn phải xác định security actions, credential source, clock skew/freshness, replay cache, chữ ký/keystore và thứ tự interceptor phù hợp với phiên bản được triển khai.
+**Crucial point:** WSS4J cannot guess your enterprise policy. You must specify security actions, credential sources, clock skew/freshness, replay caches, keys/keystores, and interceptor ordering aligned with your deployed version.
 
-### 11.1. Cấu hình server qua `@EnableWs` và `WsConfigurer`
+### 11.1. Server Setup via `@EnableWs` and `WsConfigurer`
 
-Ví dụ cấu hình Spring:
+Spring configuration example:
 
 ~~~java
 package example.payments.ws;
@@ -644,7 +644,7 @@ public class WsSecurityBeans {
 }
 ~~~
 
-Và đăng ký vào **chuỗi Spring-WS `EndpointInterceptor`**:
+And register it in the **Spring-WS `EndpointInterceptor` chain**:
 
 ~~~java
 package example.payments.ws;
@@ -677,17 +677,17 @@ public class WsSecurityRegistration implements WsConfigurer {
 }
 ~~~
 
-**Điểm cần hiểu đúng:**
+**Key caveats to understand:**
 
-1. Bean `Wss4jSecurityInterceptor` phải được đăng ký trong chain đang xử lý SOAP endpoint. Chỉ tạo bean rồi không thêm vào `WsConfigurer` **không chứng minh** validator chạy.
-2. `setValidationActions("Timestamp UsernameToken")` đặt các action dự kiến cần xử lý ở mức WSS4J, **không tự cung cấp** authentication DB, chữ ký hoặc replay store phân tán.
-3. Nếu contract yêu cầu **SOAP Body/Timestamp được ký**, ví dụ trên **chưa đủ**; cần cấu hình `Signature` validation, keystore/truststore và policy signed parts phù hợp.
-4. `@EnableWs` chỉ nên được cấu hình theo một chiến lược hạ tầng rõ; tránh tạo duplicate mappings với XML `<sws:annotation-driven/>`.
-5. Header timestamp có thể bị lỗi **trước khi endpoint method chạy**. SOAP Fault từ security interceptor không nhất thiết do `SoapFaultMappingExceptionResolver` dành cho domain exceptions tạo.
+1. The `Wss4jSecurityInterceptor` bean must be registered in the chain serving the SOAP endpoints. Defining the bean without adding it to `WsConfigurer` **does not prove** the validator runs.
+2. `setValidationActions("Timestamp UsernameToken")` sets expected WSS4J actions; it **does not automatically supply** an auth DB, signatures, or a distributed replay store.
+3. If the contract requires **signed SOAP Body/Timestamp**, the snippet above is **insufficient**; add `Signature` validation, keystores/truststores, and signed-parts policies.
+4. Configure `@EnableWs` with one clear infrastructure strategy; avoid duplicate mappings alongside XML `<sws:annotation-driven/>`.
+5. Timestamp headers can fail **before any endpoint method executes**. SOAP Faults from the security interceptor do not necessarily pass through a domain `SoapFaultMappingExceptionResolver`.
 
-### 11.2. Callback xác minh secret có trách nhiệm gì?
+### 11.2. What Is the Secret-Lookup Callback Responsible For?
 
-WSS4J có thể dùng `CallbackHandler` để lấy secret của user khi xác minh UsernameToken digest. Ý tưởng callback:
+WSS4J uses `CallbackHandler` to obtain a user's secret when verifying UsernameToken digests. Callback idea:
 
 ~~~java
 import java.io.IOException;
@@ -724,7 +724,7 @@ public final class CredentialLookupCallback
 }
 ~~~
 
-`CredentialStore` là **interface/bean ứng dụng tự xây dựng**, không phải class của Spring-WS. Mẫu này giả định profile UsernameToken có shared secret; hãy cung cấp một `CallbackHandler` bean phù hợp trong Spring context, ví dụ:
+`CredentialStore` is an **application-defined interface/bean**, not a Spring-WS class. This pattern assumes a shared-secret UsernameToken profile; expose an appropriate `CallbackHandler` bean in the Spring context, e.g.:
 
 ~~~java
 @Bean
@@ -734,88 +734,88 @@ CallbackHandler credentialLookupCallback(
 }
 ~~~
 
-Khi dùng password digest, WSS4J cần cách truy cập credential đúng kiểu để xác minh digest. Nếu backend chỉ lưu password hash một chiều không thể khôi phục, **không giả định** có thể dùng hash đó thay cho shared secret theo công thức UsernameToken Profile. Cân nhắc giải pháp authentication/certificate/token phù hợp với yêu cầu bảo mật hiện tại.
+When using password digests, WSS4J needs the right kind of credential to check the digest. If the backend stores only non-recoverable one-way password hashes, **never assume** that hash can stand in for the shared secret in the UsernameToken Profile formula. Choose an authentication/certificate/token approach suited to your security requirements.
 
-Đối với production:
+For production:
 
-- Không hard-code secret hoặc in secret/digest ra log.
-- Dùng secret manager/vault, rotation và access control.
-- Giới hạn/throttle xác thực sai để giảm brute force/DoS.
-- Không lộ account existence qua Fault quá chi tiết.
-- Theo dõi credential validity và đồng bộ cấu hình trên các replica.
-- Kiểm tra các giá trị callback usage mà WSS4J yêu cầu theo phiên bản, không tùy tiện xử lý mọi callback như password validation.
+- Never hard-code secrets or print secrets/digests to logs.
+- Use a secret manager/vault, rotation, and access control.
+- Rate-limit/throttle failed authentications to mitigate brute force and DoS.
+- Never reveal account existence in overly detailed Faults.
+- Track credential validity and sync configurations across replicas.
+- Inspect the exact callback usage codes WSS4J sends in your version rather than treating every callback as password validation.
 
-### 11.3. Cấu hình freshness và replay cache nằm ở đâu?
+### 11.3. Where Do Freshness and Replay Cache Settings Live?
 
-Các thế hệ WSS4J có những option liên quan:
+WSS4J generations expose related options:
 
-| Nhóm cấu hình | Tên khái niệm thường gặp trong WSS4J | Mục đích |
+| Configuration group | Common WSS4J conceptual name | Purpose |
 | --- | --- | --- |
-| Timestamp lifetime | `timeStampTTL` / validation TTL | Giới hạn độ cũ của Timestamp |
-| Future tolerance | `timeStampFutureTTL` | Giới hạn Created ở tương lai |
-| Timestamp strictness | `timeStampStrict` | Bật/tắt kiểm tra thời gian nghiêm ngặt |
-| Nonce replay protection | `enableNonceCache` và `ReplayCache` tương ứng | Theo dõi nonce đã xử lý |
-| Signature replay protection | Signature replay cache/policy | Theo dõi trường hợp phát lại chữ ký |
-| UsernameToken controls | Password type, nonce và Created requirements | Chỉ chấp nhận token profile phù hợp |
+| Timestamp lifetime | `timeStampTTL` / validation TTL | Caps maximum Timestamp age |
+| Future tolerance | `timeStampFutureTTL` | Caps future `Created` offset |
+| Timestamp strictness | `timeStampStrict` | Enables/disables strict time enforcement |
+| Nonce replay protection | `enableNonceCache` and `ReplayCache` | Tracks processed nonces |
+| Signature replay protection | Signature replay cache/policy | Tracks replayed signatures |
+| UsernameToken controls | Password type, nonce, and Created requirements | Restricts accepted token profiles |
 
-**Bảng này mô tả khái niệm/option WSS4J, không phải tuyên bố rằng mỗi mục có một setter cùng tên trên `Wss4jSecurityInterceptor` của mọi bản Spring-WS.** API đặt tham số có thể đi qua WSS4J handler properties, `RequestData`, callback/custom validator hoặc extension point khác tùy phiên bản.
+**This table describes WSS4J concepts/options, not a guarantee that every item maps to an identically named setter on `Wss4jSecurityInterceptor` across all Spring-WS releases.** Configuration may route through WSS4J handler properties, `RequestData`, callbacks/custom validators, or other extension points depending on version.
 
-Quy trình cấu hình chuẩn:
+Standard configuration procedure:
 
-1. Xác định đúng artifact Spring-WS, WSS4J và SOAP message factory.
-2. Đọc API/settings **của version đang chạy**; không chép setter không tồn tại.
-3. Chọn TTL, future skew, strictness và token requirements theo contract.
-4. Cấu hình replay cache phù hợp với topology (local JVM hoặc shared store).
-5. Chạy test **same nonce twice**, **same nonce across replicas** và **timestamp boundaries**.
-6. Kiểm tra WSS4J thực sự **từ chối**, không chỉ ghi log cảnh báo.
+1. Pin exact Spring-WS, WSS4J, and SOAP message factory artifacts.
+2. Read the API/settings **of the running version**; never copy non-existent setters.
+3. Choose TTL, future skew, strictness, and token rules per contract.
+4. Configure a replay cache matching your topology (local JVM vs. shared store).
+5. Run tests for **same nonce twice**, **same nonce across replicas**, and **timestamp boundaries**.
+6. Verify WSS4J actually **rejects**, not merely logs a warning.
 
-**Không coi “thư viện có nonce cache mặc định” là bằng chứng replay protection đã bật và phù hợp với cluster.** Phải test behavior thực tế.
+**Never treat "the library has a default nonce cache" as proof that replay protection is active and cluster-safe.** Test actual runtime behavior.
 
-## 12. Replay protection còn phụ thuộc chính sách chữ ký
+## 12. Replay Protection Also Depends on Signature Policy
 
-Nhiều SOAP service dùng `Signature` với chứng chỉ X.509:
+Many SOAP services use `Signature` with X.509 certificates:
 
 ~~~text
 SOAP Body (amount, paymentRequestId)
 WS-Security Timestamp
-WS-Addressing headers quan trọng (nếu policy yêu cầu)
+Critical WS-Addressing headers (if required by policy)
           ↓
-XML Signature theo signed-parts policy
+XML Signature per signed-parts policy
           ↓
-Server verify certificate/trust + signature + freshness + replay
+Server verifies cert/trust + signature + freshness + replay
 ~~~
 
-Nếu signature **không bao phủ Timestamp**, attacker có thể sửa Created/Expires mà không làm hỏng chữ ký Body. Nếu signature không bao phủ Body, attacker có thể thay `amount`. Vì vậy không đủ để bật “Signature action” mà không kiểm tra **đúng signed parts**.
+If the signature **does not cover Timestamp**, an attacker can change Created/Expires without breaking the Body signature. If the signature does not cover the Body, an attacker can change `amount`. Enabling the "Signature action" alone is insufficient without enforcing **exact signed parts**.
 
-### 12.1. Signature replay cache
+### 12.1. Signature Replay Cache
 
-Một thông điệp có chữ ký số có thể bị gửi lại mà chữ ký vẫn hợp lệ. WSS4J có các cơ chế replay cache liên quan một số token/signature tùy profile và phiên bản. Khi dùng X.509:
+A digitally signed message can be replayed with its signature still valid. WSS4J offers replay cache mechanisms for certain tokens/signatures depending on profile and version. With X.509:
 
-- Xác minh chứng chỉ và trust anchors.
-- Kiểm tra thời hạn chứng chỉ, mục đích sử dụng khóa và chính sách revocation phù hợp.
-- Kiểm tra timestamp được ký và còn hiệu lực.
-- Bật/chỉnh replay detection thích hợp cho kiểu message đã ký.
-- Bảo đảm replay cache hoạt động xuyên các node nếu service chạy cluster.
-- Không coi certificate serial number là nonce; nhiều request hợp lệ dùng cùng chứng chỉ.
+- Verify certificates and trust anchors.
+- Enforce validity dates, key usage, and revocation policies.
+- Verify the timestamp is signed and fresh.
+- Enable/configure replay detection appropriate for signed message types.
+- Ensure the replay cache spans nodes when running clustered.
+- Never treat certificate serial numbers as nonces; many legitimate requests share the same certificate.
 
-### 12.2. TLS/mTLS không giải quyết message replay thay bạn
+### 12.2. TLS/mTLS Does Not Solve Message Replay for You
 
-HTTPS/mTLS có thể bảo vệ request trên một kênh mạng và xác thực endpoint, nhưng khi application hoặc proxy hợp lệ gửi lại **một SOAP Envelope cũ**, tầng SOAP vẫn cần freshness/replay policy. Tùy threat model, TLS có thể giảm khả năng nghe lén nhưng không thay business idempotency.
+HTTPS/mTLS protects requests on one network channel and authenticates peers, yet when a legitimate proxy or client resends **an old SOAP Envelope**, the SOAP layer still needs freshness/replay policies. TLS reduces eavesdropping risk depending on your threat model, but it does not replace business idempotency.
 
-### 12.3. UsernameToken và chữ ký số không phải cùng cơ chế
+### 12.3. UsernameToken and Digital Signatures Are Not the Same Mechanism
 
-| Cơ chế | Chứng minh/kiểm tra chính | Chưa tự giải quyết |
+| Mechanism | Primary proof/check | Does NOT automatically solve |
 | --- | --- | --- |
-| UsernameToken password digest | Kiến thức về shared secret của principal theo profile | Toàn vẹn SOAP Body, business idempotency |
-| XML Signature | Toàn vẹn/authenticity của các phần được ký | Message uniqueness |
-| `wsu:Timestamp` | Freshness trong cửa sổ | Lặp lại trong cửa sổ |
-| Nonce replay cache | Từ chối nonce lặp theo policy | Retry nghiệp vụ bằng nonce mới |
-| TLS/mTLS | Bảo mật kênh và peer identity | End-to-end message replay qua các thành phần |
-| Business idempotency key | Chống commit trùng theo định danh thao tác | Kiểm tra WS-Security token |
+| UsernameToken password digest | Principal's knowledge of shared secret per profile | SOAP Body integrity, business idempotency |
+| XML Signature | Integrity/authenticity of signed parts | Message uniqueness |
+| `wsu:Timestamp` | Freshness within a window | Repeats within the window |
+| Nonce replay cache | Rejects duplicate nonces per policy | Business retries using fresh nonces |
+| TLS/mTLS | Channel security and peer identity | End-to-end message replay across hops |
+| Business idempotency key | Prevents duplicate commits per operation ID | WS-Security token verification |
 
-## 13. Hợp đồng SOAP: bảo mật Header và nghiệp vụ Body là hai lớp
+## 13. SOAP Contract: Header Security and Body Semantics Are Two Layers
 
-Trong cách phát triển **contract-first**, schema XSD thường định nghĩa payload:
+In **contract-first** development, the XSD schema defines the payload:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -852,18 +852,18 @@ Trong cách phát triển **contract-first**, schema XSD thường định nghĩ
 </xs:schema>
 ~~~
 
-XSD mô tả **nội dung nghiệp vụ**. Nó không tự yêu cầu:
+XSD describes **business content**. It does not automatically mandate:
 
-- `wsu:Timestamp` trong SOAP Header.
-- `wsse:UsernameToken`, Nonce hoặc PasswordDigest.
-- Chữ ký của `Timestamp`/Body.
-- Clock skew/replay-cache policy.
-- Chứng chỉ tin cậy của đối tác.
+- `wsu:Timestamp` in the SOAP Header.
+- `wsse:UsernameToken`, Nonce, or PasswordDigest.
+- Signing of `Timestamp`/Body.
+- Clock skew/replay-cache policies.
+- Trusted partner certificates.
 - HTTP TLS/mTLS.
 
-Những yêu cầu đó thường nằm trong **WS-SecurityPolicy**, thỏa thuận tích hợp, cấu hình SOAP stack và kiểm thử bảo mật. WSDL có thể mang hoặc tham chiếu policy theo profile được chọn, nhưng **chỉ xuất bản WSDL không tự kích hoạt replay cache** trên server.
+Those requirements belong in **WS-SecurityPolicy**, integration agreements, SOAP stack configuration, and security tests. WSDL may embed or reference policies depending on profile, yet **merely publishing a WSDL never activates a replay cache** on the server.
 
-### 13.1. `@Endpoint` không nên tự tin Header chưa được xác minh
+### 13.1. `@Endpoint` Should Never Trust Unverified Headers
 
 ~~~java
 package example.payments.ws;
@@ -885,9 +885,9 @@ public class PaymentEndpoint {
             localPart = "SubmitPaymentRequest")
     @ResponsePayload
     public Source submit(@RequestPayload Source request) {
-        // Ví dụ tối giản, KHÔNG triển khai thanh toán thật.
-        // Production: xác thực principal, quyền, idempotency
-        // và transaction trước khi ghi nhận thanh toán.
+        // Minimal example; does NOT implement real payments.
+        // Production: verify principal, permissions, idempotency,
+        // and transaction boundaries before recording payment.
         return new StringSource(
                 "<p:SubmitPaymentResponse " +
                 "xmlns:p=\"urn:example:payments:v1\">" +
@@ -898,39 +898,39 @@ public class PaymentEndpoint {
 }
 ~~~
 
-Ví dụ này chỉ cho thấy endpoint được chọn theo root QName. Nó **không thể chạy thanh toán thực an toàn**: chưa có JAXB mapping đầy đủ, XSD runtime validation, credential-derived principal, kiểm tra quyền hay chống xử lý trùng.
+This example only shows endpoint selection by root QName. It **cannot safely process real payments**: it lacks full JAXB mapping, runtime XSD validation, credential-derived principals, permission checks, and duplicate prevention.
 
-Với một request bị replay, **nếu WS-Security interceptor đã từ chối trước endpoint**, method `submit` không được tạo thêm bản ghi. Nhưng điều này còn phụ thuộc việc interceptor đã thực sự được thêm vào đúng chain và request đã được map; test security phải xác minh có chặn đúng.
+For a replayed request, **if the WS-Security interceptor rejects before the endpoint**, `submit` will not create a duplicate record. That depends on the interceptor actually being wired into the active chain and requests matching the mapping; security tests must verify rejection directly.
 
-### 13.2. Nhiều `EndpointMapping` có thể làm lệch kỳ vọng bảo mật
+### 13.2. Multiple `EndpointMapping` Beans Can Skew Security Expectations
 
-Trong Spring-WS, `EndpointInterceptor` thường được gắn với hạ tầng endpoint mapping. Nếu ứng dụng:
+In Spring-WS, `EndpointInterceptor` instances typically bind to endpoint-mapping infrastructure. If an application:
 
-- Có nhiều SOAP servlet hoặc application context.
-- Tạo mapping tùy chỉnh không có cùng interceptor list.
-- Chỉ bảo vệ một operation nhưng còn endpoint khác có đường vào tương đương.
-- Cho phép một HTTP route bypass gateway đã kiểm tra security.
+- Runs multiple SOAP servlets or application contexts,
+- Defines custom mappings lacking the same interceptor list,
+- Secures one operation while another endpoint exposes an equivalent path, or
+- Leaves an HTTP route bypassing the security-enforcing gateway,
 
-thì request có thể đi qua **đường xử lý thiếu WS-Security enforcement**.
+then requests may traverse a **path lacking WS-Security enforcement**.
 
-Không chỉ assert Spring bean `Wss4jSecurityInterceptor` tồn tại; cần gửi request **không có UsernameToken/Timestamp** và xác minh **mọi operation được bảo vệ** đều từ chối trên đường HTTP thật.
+Do not merely assert the Spring bean `Wss4jSecurityInterceptor` exists; send requests **without UsernameToken/Timestamp** and verify **every protected operation** rejects over real HTTP.
 
-## 14. Phía SOAP client: tạo Timestamp và UsernameToken nhất quán
+## 14. SOAP Client Side: Generating Consistent Timestamps and UsernameTokens
 
-Một service Spring-WS có thể vừa làm **server** vừa dùng `WebServiceTemplate` làm **SOAP client** để gọi đối tác. Phía client cần phát sinh thông điệp theo security profile:
+A Spring-WS service can act as both a **server** and a **SOAP client** using `WebServiceTemplate` to call partners. The client must emit messages conforming to the security profile:
 
 ~~~text
-1. Tạo JAXB request / XML payload đúng XSD.
-2. Đặt SOAP/WS-Addressing Header cần thiết.
-3. Thêm UsernameToken, nonce, Created và Timestamp.
-4. Ký các parts cần thiết bằng WS-Security nếu hợp đồng yêu cầu.
-5. Gửi qua HTTPS/mTLS và transport đã có timeout phù hợp.
-6. Xác minh response/Fault và WS-Security response khi policy quy định.
+1. Build JAXB request / schema-valid XML payload.
+2. Attach required SOAP/WS-Addressing Headers.
+3. Add UsernameToken, nonce, Created, and Timestamp.
+4. Sign required parts with WS-Security when contracted.
+5. Send over HTTPS/mTLS with properly configured timeouts.
+6. Verify response/Fault and response WS-Security when policy specifies.
 ~~~
 
-Thứ tự này chỉ **mô tả ý đồ bảo mật**, không yêu cầu ứng dụng tự viết lần lượt các bước XML; để WSS4J/Spring-WS xử lý thứ tự actions, canonicalization và chữ ký theo cấu hình.
+This sequence **describes security intent**, not manual step-by-step XML assembly; let WSS4J/Spring-WS manage action ordering, canonicalization, and signatures per configuration.
 
-### 14.1. Ví dụ cấu hình outgoing security
+### 14.1. Outgoing Security Configuration Example
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -957,9 +957,9 @@ public class OutboundSecurityConfig {
 }
 ~~~
 
-**Đây là mẫu cấu hình API cho mục đích học**, không phải mẫu quản trị secret production. Chuỗi `REPLACE_WITH_SECRET_FROM_VAULT` là placeholder; **không đưa mật khẩu thật vào source code, properties commit lên Git hoặc log**. Trong thực tế, lấy credential từ secret manager có rotation và hạn chế quyền, cấu hình client lifecycle đúng.
+**This is an API configuration sample for learning**, not a production secret-management template. `REPLACE_WITH_SECRET_FROM_VAULT` is a placeholder; **never commit real passwords to source code, Git properties, or logs**. In production, pull credentials from a rotating least-privilege secret manager and manage client lifecycles properly.
 
-Để interceptor thực sự bảo vệ request, cần thêm nó vào **`WebServiceTemplate`**:
+To ensure the interceptor actually secures requests, attach it to **`WebServiceTemplate`**:
 
 ~~~java
 WebServiceTemplate template = new WebServiceTemplate();
@@ -970,22 +970,22 @@ template.setInterceptors(new ClientInterceptor[] {
 });
 ~~~
 
-`jaxbMarshaller` và `outboundWsSecurity` là các bean/biến đã cấu hình; thêm import tương ứng `WebServiceTemplate` và `ClientInterceptor` khi dùng trong project. **`WsConfigurer.addInterceptors(...)` của server không tự áp dụng cho `WebServiceTemplate` phía client.**
+`jaxbMarshaller` and `outboundWsSecurity` are pre-configured beans/variables; include corresponding `WebServiceTemplate` and `ClientInterceptor` imports in your project. **Server-side `WsConfigurer.addInterceptors(...)` never applies automatically to client-side `WebServiceTemplate`.**
 
-### 14.2. Nonce tự động cần được kiểm chứng trên dây
+### 14.2. Verify Automatic Nonce Generation on the Wire
 
-Đối với UsernameToken có `PasswordDigest`, một WSS4J implementation thường tạo nonce/Created theo profile. Tuy nhiên đừng suy rằng bất cứ cấu hình nào có `UsernameToken` cũng luôn tạo nonce và bật replay detection:
+For `PasswordDigest` UsernameTokens, WSS4J normally generates nonces/Created per profile. Still, never assume every configuration with `UsernameToken` generates nonces and enables replay detection:
 
-1. Gửi hai SOAP request hợp lệ liên tiếp bằng client.
-2. Kiểm tra **nonce khác nhau** và timestamp hợp lý.
-3. Đảm bảo server từ chối khi **phát lại nguyên XML đã gửi lần đầu**.
-4. Đảm bảo một request mới với nonce mới nhưng cùng `paymentRequestId` được xử lý theo **business idempotency**, không tạo giao dịch thứ hai.
+1. Send two consecutive valid SOAP requests from the client.
+2. Verify **distinct nonces** and sensible timestamps.
+3. Verify the server rejects **replaying the exact XML from the first call**.
+4. Verify a new request with a fresh nonce and the same `paymentRequestId` is handled by **business idempotency**, never creating a second transaction.
 
-Nếu profile đối tác yêu cầu UsernameToken `PasswordText`, nonce/Created có thể có chính sách khác. Không dùng mặc định của profile này để suy cho profile kia.
+If a partner profile specifies UsernameToken `PasswordText`, nonce/Created behavior may differ. Never generalize defaults from one profile onto another.
 
-### 14.3. Khi gửi lại sau timeout
+### 14.3. Retrying After a Timeout
 
-Giả sử client gửi request R, không nhận response và retry:
+Suppose a client sends request R, receives no response, and retries:
 
 ~~~text
 Attempt 1:
@@ -999,13 +999,13 @@ Attempt 2:
   Created = T2
 ~~~
 
-Điều này **khác phát lại cùng security token** vì N2/T2 mới; bảo mật có thể chấp nhận attempt 2. Server vẫn phải phát hiện cùng business key `PAY-1001` và **trả kết quả idempotent** hoặc thông báo trạng thái đã xử lý, tùy contract.
+This **differs from replaying the exact security token** because N2/T2 are fresh; the security layer accepts Attempt 2. The server must still recognize the shared business key `PAY-1001` and **return an idempotent result** or recorded status per contract.
 
-Không sử dụng retry với cùng UsernameToken đã ký đã hết hạn: đó có thể là một request bị từ chối bởi freshness/replay cache. Cũng không tạo `paymentRequestId` mới chỉ để tránh bị đánh dấu trùng, vì như vậy có thể tạo **hai thanh toán thực**.
+Never retry using the old expired signed UsernameToken: freshness/replay caches will reject it. Equally, never generate a new `paymentRequestId` just to bypass duplicate detection, as that can cause **two real payments**.
 
-## 15. Replay cache và bảo vệ tính nhất quán nghiệp vụ
+## 15. Replay Caches and Protecting Business Consistency
 
-### 15.1. Hai yêu cầu đồng thời dùng cùng nonce
+### 15.1. Two Concurrent Requests Using the Same Nonce
 
 ~~~mermaid
 sequenceDiagram
@@ -1017,13 +1017,13 @@ sequenceDiagram
     B->>R: tryReserve(user, nonce)
     R-->>A: true (first reservation)
     R-->>B: false (duplicate)
-    A->>P: Xử lý nghiệp vụ theo authorization/idempotency
-    Note over B: Bị từ chối trước nghiệp vụ
+    A->>P: Process business logic per authz/idempotency
+    Note over B: Rejected before business logic
 ~~~
 
-Nếu store không có atomic reservation, A và B có thể cùng qua kiểm tra “chưa thấy”. Vấn đề **không thể sửa** chỉ bằng cách lưu nonce vào `ConcurrentHashMap` ở mỗi node mà không đồng bộ.
+Without atomic reservation in the store, A and B can both pass an "unseen" check. This **cannot be fixed** by keeping nonces in an unsynchronized per-node `ConcurrentHashMap`.
 
-### 15.2. Một nonce mới nhưng cùng payment ID
+### 15.2. A Fresh Nonce with the Same Payment ID
 
 ~~~mermaid
 sequenceDiagram
@@ -1031,37 +1031,37 @@ sequenceDiagram
     participant S as Security Layer
     participant D as Business Database
     C->>S: PAY-1001, nonce N1
-    S->>D: Ghi transaction với unique paymentRequestId
+    S->>D: Write transaction with unique paymentRequestId
     D-->>S: Commit PAY-1001
-    S-->>C: Response bị mất trên mạng
+    S-->>C: Response lost on network
     C->>S: Retry PAY-1001, nonce N2
-    Note over S: N2 mới nên WS-Security có thể hợp lệ
-    S->>D: Kiểm tra/ghi cùng paymentRequestId
-    D-->>S: Đã tồn tại; trả trạng thái idempotent
-    S-->>C: Kết quả theo contract
+    Note over S: N2 is fresh so WS-Security passes
+    S->>D: Check/insert same paymentRequestId
+    D-->>S: Already exists; return idempotent state
+    S-->>C: Result per contract
 ~~~
 
-Với những operation có tác dụng phụ, dùng **unique constraint hoặc transaction/record idempotency** được thực hiện atomically trong DB. Đừng chỉ dùng một check “đã có paymentId chưa?” rồi insert riêng, vì hai request đồng thời vẫn có thể qua check.
+For operations with side effects, enforce **atomic DB unique constraints or transactional idempotency records**. Never split "check if paymentId exists" and "insert" into separate queries, or concurrent calls will race past the check.
 
-### 15.3. “Đã thấy nonce” có đồng nghĩa “đã commit thanh toán”?
+### 15.3. Does "Nonce Seen" Mean "Payment Committed"?
 
-**Không.** Security layer có thể reserve nonce trước khi endpoint chạy. Nếu server crash sau reserve nhưng trước transaction, retry **nguyên token** có thể bị từ chối, dù nghiệp vụ chưa hoàn thành. Vì vậy cần có:
+**No.** The security layer may reserve the nonce before the endpoint executes. If the server crashes after reserving but before committing the DB transaction, retrying the **exact same token** will be rejected even though business work never completed. Thus, provide:
 
-- Idempotency record theo business key.
-- Trạng thái transaction có thể truy vấn.
-- Policy retry với token mới nhưng business key cũ.
-- Cơ chế đối soát khi SOAP response mất.
+- Idempotency records keyed by business ID.
+- Queryable transaction status.
+- A retry policy using a fresh token with the original business key.
+- Reconciliation when SOAP responses are lost.
 
-Không xóa replay cache key chỉ vì endpoint throw exception rồi cho phép client phát lại **nguyên token** vô hạn. Policy về thời hạn bảo mật và nghiệp vụ phải độc lập.
+Never delete the replay cache key when an endpoint throws an exception so the client can replay the **exact same token** indefinitely. Security lifetimes and business lifetimes must stay independent.
 
-## 16. SOAP Fault khi Timestamp hoặc Nonce không hợp lệ
+## 16. SOAP Faults When Timestamps or Nonces Are Invalid
 
-WS-Security có các failure modes như:
+WS-Security has failure modes including:
 
 ~~~text
 Timestamp expired
 Created too far in the future
-UsernameToken missing nonce (khi policy yêu cầu)
+UsernameToken missing nonce (when required by policy)
 Nonce duplicated / replay detected
 UsernameToken password digest invalid
 XML signature invalid
@@ -1069,9 +1069,9 @@ Certificate not trusted
 Required signed part missing
 ~~~
 
-Spring-WS và WSS4J có thể tạo security exception/Fault khác nhau tùy phiên bản và handler. **Đừng mặc định** rằng mọi lỗi trên sẽ được ánh xạ qua `SoapFaultMappingExceptionResolver` của domain exception; nhiều lỗi xảy ra trong security interceptor **trước khi gọi `@Endpoint`**.
+Spring-WS and WSS4J may produce different security exceptions/Faults across versions and handlers. **Never assume** every error above flows through a domain `SoapFaultMappingExceptionResolver`; many failures occur inside the security interceptor **before `@Endpoint` is ever reached**.
 
-### 16.1. Ví dụ một SOAP Fault bảo mật
+### 16.1. Example of a Security SOAP Fault
 
 ~~~xml
 <soap:Envelope
@@ -1085,19 +1085,19 @@ Spring-WS và WSS4J có thể tạo security exception/Fault khác nhau tùy phi
 </soap:Envelope>
 ~~~
 
-Đây là **một ví dụ Fault an toàn ở SOAP 1.1**, không phải output byte-for-byte mặc định của WSS4J. Một số profile WS-Security có mã lỗi/namespace riêng như `wsse:FailedAuthentication` hoặc `wsu:MessageExpired` tùy trường hợp; SOAP 1.2 dùng cấu trúc `Code/Reason/Detail` khác SOAP 1.1.
+This is **a safe SOAP 1.1 Fault example**, not byte-for-byte default WSS4J output. Some WS-Security profiles emit dedicated fault codes/namespaces like `wsse:FailedAuthentication` or `wsu:MessageExpired`; SOAP 1.2 uses `Code/Reason/Detail` rather than SOAP 1.1 elements.
 
-Điều cần đảm bảo:
+Ensure:
 
-- Caller thấy lỗi được phân loại theo contract, không thấy stack trace, password, nonce thô hoặc details cấu hình server.
-- Không lộ thông tin giúp attacker suy đoán tên tài khoản hay cửa sổ chính xác ngoài những gì policy công khai.
-- Đường HTTP/SOAP status phù hợp binding.
-- Lỗi security được ghi metric/correlation ID ở hệ thống nội bộ.
-- Client phân biệt security Fault và lỗi HTTP/TLS không có SOAP Envelope.
+- Callers receive contract-classified errors without stack traces, passwords, raw nonces, or server config details.
+- Faults leak nothing enabling account enumeration or exact clock-window probing beyond published policy.
+- HTTP/SOAP status codes match the binding.
+- Security failures log internal metrics/correlation IDs.
+- Clients separate security Faults from HTTP/TLS errors lacking a SOAP Envelope.
 
-### 16.2. Không tự map mọi security exception thành lỗi nghiệp vụ
+### 16.2. Never Map Every Security Exception to a Business Error
 
-Không làm:
+Do not do this:
 
 ~~~java
 catch (Exception ex) {
@@ -1105,39 +1105,39 @@ catch (Exception ex) {
 }
 ~~~
 
-Nếu nguyên nhân thật là UsernameToken bị phát lại, server không nên báo `amount` sai. Lỗi bảo mật, lỗi XSD và lỗi nghiệp vụ có policy và observability khác nhau. Kết hợp chúng thành một exception làm client sửa sai tầng và che mất dấu hiệu tấn công.
+If the root cause is a replayed UsernameToken, the server must not report an invalid `amount`. Security errors, XSD errors, and business errors have distinct policies and observability. Collapsing them into one exception sends clients fixing the wrong layer and hides attack signals.
 
-### 16.3. Client nhận SOAP Fault và retry
+### 16.3. Clients Receiving SOAP Faults and Retrying
 
-Client Spring-WS có thể gặp `SoapFaultClientException` khi nhận Fault. Nhưng việc Fault có thể là lỗi replay **không đồng nghĩa** nên retry với nonce mới và lệnh mới:
+A Spring-WS client receives `SoapFaultClientException` on Faults. Yet a Fault potentially caused by replay **does not mean** the client should blindly retry with a fresh nonce and new command:
 
-- **Security Fault:** kiểm tra clock, credential, policy, chữ ký hoặc idempotency.
-- **HTTP timeout:** trạng thái nghiệp vụ có thể chưa xác định.
-- **HTTP 502 HTML:** lỗi gateway không phải SOAP Fault.
-- **XSD validation Fault:** sửa payload theo contract.
-- **Business Fault:** xử lý theo mã lỗi nghiệp vụ, không dựa riêng vào `faultstring`.
+- **Security Fault:** inspect clocks, credentials, policy, signatures, or idempotency.
+- **HTTP timeout:** business outcome may be indeterminate.
+- **HTTP 502 HTML:** gateway error, not a SOAP Fault.
+- **XSD validation Fault:** fix payload against contract.
+- **Business Fault:** handle per business error code, not solely `faultstring`.
 
-Retry tự động với thanh toán chỉ được thực hiện khi có cơ chế chống trùng/đối soát và chính sách thời gian, số lần, backoff rõ ràng.
+Automated retries on payments must run only with deduplication/reconciliation and explicit time, attempt, and backoff caps.
 
-## 17. Bảng kiểm soát security policy cho từng operation
+## 17. Security Policy Control Matrix per Operation
 
-| Operation SOAP | Timestamp | Nonce/replay cache | Signature | Business idempotency |
+| SOAP Operation | Timestamp | Nonce/replay cache | Signature | Business idempotency |
 | --- | --- | --- | --- | --- |
-| `GetPaymentStatus` | Theo chính sách chung | Có nếu UsernameToken được dùng và policy yêu cầu | Theo threat model của dữ liệu | Thường ít tác dụng phụ |
-| `SubmitPayment` | **Bắt buộc theo policy nhạy cảm** | **Bắt buộc nếu profile chọn nonce** | Bảo vệ amount, account và timestamp | **Bắt buộc** |
-| `CancelPayment` | Theo policy | Theo profile | Bảo vệ resource/action | **Bắt buộc** |
-| `UploadDocument` | Theo policy | Theo profile | Bao phủ metadata/attachment khi cần | Theo document/request ID |
-| `GetOrder` | Theo policy | Theo profile | Nếu thông tin nhạy cảm | Dựa vào contract |
+| `GetPaymentStatus` | Per general policy | Yes if UsernameToken used and policy requires | Per data threat model | Usually low side-effect risk |
+| `SubmitPayment` | **Mandatory under sensitive policy** | **Mandatory if profile uses nonces** | Protects amount, account, and timestamp | **Mandatory** |
+| `CancelPayment` | Per policy | Per profile | Protects resource/action | **Mandatory** |
+| `UploadDocument` | Per policy | Per profile | Covers metadata/attachments when needed | Per document/request ID |
+| `GetOrder` | Per policy | Per profile | When data is sensitive | Contract-dependent |
 
-Đây là **bảng ví dụ thiết kế**, không phải tiêu chuẩn buộc mọi operation phải dùng cùng cơ chế. Một tổ chức có thể chọn X.509 signature thay UsernameToken, hoặc mTLS + cơ chế authorization riêng. **Mỗi operation phải có chính sách công bố và được test thực**, không phải suy từ tên method Java.
+This is an **illustrative design table**, not a universal rule forcing identical settings on every operation. Organizations may choose X.509 signatures over UsernameToken, or mTLS plus custom authorization. **Each operation needs a published and tested policy**, never inferred from Java method names.
 
-## 18. Chiến lược kiểm thử Timestamp và clock skew
+## 18. Testing Strategy for Timestamps and Clock Skew
 
-Kiểm thử bảo mật không thể dừng ở việc “SOAP client gửi thành công một request”. Phải gửi cả message **hợp lệ, cũ, tương lai, trùng nonce, sai chữ ký và thiếu header**. Cần xác minh server **từ chối trước khi nghiệp vụ chạy** ở những trường hợp bị cấm.
+Security testing cannot stop at "the SOAP client sent a request successfully." You must send **valid, stale, future, duplicate-nonce, bad-signature, and missing-header** messages, verifying the server **rejects before business logic executes** for disallowed cases.
 
-### 18.1. Test đơn vị cho mô hình thời gian
+### 18.1. Unit Tests for the Time Model
 
-Với `TimestampWindow` ở mục 10, dùng `Clock.fixed(...)` để test ranh giới:
+Using `TimestampWindow` from Section 10, test boundaries with `Clock.fixed(...)`:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -1196,160 +1196,160 @@ class TimestampWindowTest {
 }
 ~~~
 
-Đây là **test ví dụ logic thời gian độc lập**, không phải bài test chứng minh WSS4J đã cấu hình đúng. Nó kiểm tra cả việc Expires không thể “gia hạn” một message đã quá TTL.
+This is a **standalone time-logic unit test example**, not proof that WSS4J is configured properly. It checks that `Expires` cannot "extend" a message already past its TTL.
 
-### 18.2. Những ranh giới cần test thêm
+### 18.2. Additional Boundaries to Test
 
-Một bộ test timestamp chuyên sâu nên bao gồm:
+A thorough timestamp test suite covers:
 
-- `Created == now - TTL`: có được chấp nhận hay không theo quy tắc ranh giới đã công bố.
+- `Created == now - TTL`: accepted or rejected per published boundary rules.
 - `Created == now + futureSkew`.
 - `Expires == now`.
-- `Expires == Created` hoặc `Expires < Created`.
-- `Expires` vượt giới hạn sống tối đa server cho phép.
-- `Created` thiếu, sai format, sai timezone, chứa giá trị bất thường.
-- SOAP Header có **hai Timestamp** hoặc XML ID trùng.
-- Timestamp không được ký trong policy yêu cầu ký.
-- Timestamp đã ký nhưng Body đã bị thay.
-- Client/server lệch đồng hồ theo hai chiều: **client nhanh hơn** và **client chậm hơn**.
-- Request được tạo trước midnight, qua ngày mới hoặc qua thời điểm thay đổi DST (so sánh UTC phải không đổi).
-- Thay đổi tốc độ xử lý hoặc hàng đợi gây delay lâu hơn TTL.
+- `Expires == Created` or `Expires < Created`.
+- `Expires` exceeding the server's maximum lifetime limit.
+- Missing, malformed, wrong-timezone, or anomalous `Created`.
+- SOAP Header containing **two Timestamps** or duplicate XML IDs.
+- Unsigned Timestamp when signing is required by policy.
+- Signed Timestamp with altered Body.
+- Client/server clock drift in both directions: **client ahead** and **client behind**.
+- Requests created just before midnight, crossing date boundaries, or crossing DST transitions (UTC comparison must stay invariant).
+- Processing/queue delays exceeding TTL.
 
-Khi test WSS4J thực, không tùy tiện đổi system clock trên server đang dùng chung. Dùng fixture có timestamp đã ký hợp lệ trong phạm vi môi trường test, test-specific clock/time source nếu version hỗ trợ, hoặc môi trường cô lập được phép điều khiển thời gian.
+When testing live WSS4J, never mutate the system clock on a shared server. Use fixtures signed for the test window, version-supported test clocks/time sources, or isolated controllable environments.
 
-## 19. Kiểm thử replay nonce và concurrency
+## 19. Testing Nonce Replay and Concurrency
 
-### 19.1. Bài test tối thiểu: gửi cùng một request hai lần
+### 19.1. Minimum Test: Sending the Exact Same Request Twice
 
-Quy trình:
+Procedure:
 
-1. Dùng **SOAP client được cấu hình WSS4J** tạo request có UsernameToken, nonce, Created, Timestamp và chữ ký nếu policy yêu cầu.
-2. **Giữ nguyên bytes/message đã ký** để có thể gửi lại; không để client tái tạo token mới ở lần thứ hai.
-3. Gửi request lần đầu tới server, xác nhận được chấp nhận hoặc đạt nhánh nghiệp vụ dự kiến.
-4. Gửi lại **cùng SOAP Envelope** khi Timestamp vẫn còn mới.
-5. Xác minh lần hai bị từ chối bởi replay policy, **không** chạy nghiệp vụ thêm lần nữa.
-6. Ghi lại Fault category, nhưng không đưa raw password digest/nonce vào log test công khai.
+1. Use a **WSS4J-configured SOAP client** to produce a request with UsernameToken, nonce, Created, Timestamp, and signature if required by policy.
+2. **Preserve the signed bytes/message** for replay; do not let the client generate a fresh token on the second send.
+3. Send the first request to the server and confirm acceptance or expected business path.
+4. Resend **the exact same SOAP Envelope** while the Timestamp is still fresh.
+5. Verify the second attempt is rejected by replay policy, with **zero** repeat business execution.
+6. Record the Fault category without printing raw password digests/nonces in public test logs.
 
-**Phải dùng cùng nonce/digest của request gốc**. Nếu gọi lại `marshalSendAndReceive(...)` và security interceptor sinh nonce mới, bạn đang test hai request mới khác nhau, **không chứng minh replay detection**.
+**You must reuse the original request's exact nonce/digest.** Calling `marshalSendAndReceive(...)` again so the security interceptor mints a new nonce tests two distinct fresh requests—**not replay detection**.
 
-### 19.2. Test giữa hai node
+### 19.2. Cross-Node Test
 
 ~~~text
 Node A: request nonce N1 -> accepted, reserve N1
 Node B: replay nonce N1  -> must be rejected
 ~~~
 
-Chạy qua một shared replay cache hoặc tầng xác minh tập trung. Nếu cache A và B độc lập, test có thể phát hiện lỗ hổng mà single-node test không tìm được.
+Route through a shared replay cache or centralized verification tier. If Node A and Node B keep independent caches, this test catches gaps that single-node tests miss.
 
-### 19.3. Test race condition
+### 19.3. Race Condition Test
 
-Cho hai hoặc nhiều client gửi **cùng message hợp lệ** gần như đồng thời. Chỉ một request được phép reserve replay key thành công. Cần kiểm tra:
+Have two or more clients submit **the exact same valid message** nearly simultaneously. Only one request may successfully reserve the replay key. Verify:
 
-- Atomic store không có khoảng “GET rồi SET”.
-- Không có hai operation thực thi thành công do race.
-- Cache unavailable không chuyển sang silently accept.
-- Metric duplicate tăng đúng.
-- Không có data race trong các interceptor singleton.
+- The atomic store has no "GET then SET" gap.
+- Two operations never succeed via race.
+- Cache outages never silently fall back to accepting.
+- Duplicate metrics increment accurately.
+- No data races occur in singleton interceptors.
 
-Khi thực hiện với business service, còn phải có một test concurrency riêng cho **idempotency key**, vì hai request dùng nonce khác nhau vẫn có thể cùng hướng tới một thanh toán.
+With the business service, also write a concurrency test for **idempotency keys**, since two requests with distinct nonces can still target the same payment.
 
-### 19.4. Test cache expiration
+### 19.4. Cache Expiration Test
 
-Đặt cửa sổ chấp nhận trong môi trường test:
+Configure an acceptance window in the test environment:
 
 ~~~text
 Timestamp TTL    = 300s
 Future tolerance = 60s
-Replay retention = 420s (ví dụ)
+Replay retention = 420s (example)
 ~~~
 
-Kiểm tra:
+Verify:
 
-1. Nonce đã reserve vẫn bị coi là duplicate ở mọi thời điểm request gốc **còn có thể được chấp nhận**.
-2. Khi replay key hết hạn, **timestamp cũ cũng đã bị từ chối**, không có lỗ hổng do cache quên sớm.
-3. Replay cache có eviction/cleanup không làm ảnh hưởng chính sách.
-4. Thời gian của replay store không lệch đáng kể so với policy mà WSS4J đánh giá.
+1. A reserved nonce stays flagged as duplicate at every instant the original request **could still be accepted**.
+2. Once the replay key expires, **the old timestamp is already rejected**, leaving zero gap from early forgetting.
+3. Replay cache eviction/cleanup does not undermine policy.
+4. Replay store time does not drift materially relative to WSS4J's clock evaluation.
 
-Không chỉ test “sau 420 giây key không còn” rồi coi như xong. Mục đích an toàn là **không có thời điểm request hợp lệ về thời gian nhưng nonce đã bị quên**.
+Do not just test "after 420 seconds the key is gone" and call it done. The security goal is **zero overlap where a request is time-valid yet its nonce has been forgotten**.
 
-## 20. Ma trận kiểm thử end-to-end SOAP/WS-Security
+## 20. End-to-End SOAP/WS-Security Test Matrix
 
-| Trường hợp | Kỳ vọng | Lưu ý |
+| Scenario | Expected outcome | Notes |
 | --- | --- | --- |
-| Timestamp hợp lệ, nonce mới, credential đúng | Qua WS-Security | Endpoint còn phải authz/idempotency |
-| SOAP Body sai XSD nhưng security hợp lệ | Từ chối ở validation | Đừng quy là nonce replay |
-| Không có `wsse:Security` | Từ chối nếu operation yêu cầu security | Đường này phải được bảo vệ thật |
-| Có UsernameToken nhưng thiếu Timestamp bắt buộc | Từ chối | Không fallback sang unauthenticated |
-| UsernameToken thiếu nonce khi profile bắt buộc | Từ chối | Đúng với nonce requirement đã cấu hình |
-| Nonce ngẫu nhiên mới nhưng password sai | Authentication failure | Cache không thay authentication |
-| Nonce cũ, timestamp vẫn mới | **Replay rejected** | Không chạy nghiệp vụ lần hai |
-| Nonce cũ qua một node khác | **Replay rejected** | Shared cache/central verification |
-| Hai request nonce giống nhau đồng thời | Một lần reserve thành công | Atomic store |
-| Nonce mới, business `paymentRequestId` cũ | Security có thể qua, business idempotency chặn trùng | Hai lớp tách biệt |
-| Timestamp quá TTL | Từ chối | Không chỉ dựa vào Expires |
-| `Expires` đã qua | Từ chối | Đường lỗi expiration |
-| `Created` ở tương lai ngoài skew | Từ chối | Đồng bộ clocks |
-| Client nhanh hơn server trong skew cho phép | Có thể chấp nhận | Còn phụ thuộc policy khác |
-| Client chậm hơn, request vượt TTL | Từ chối | Không tăng TTL vô hạn |
-| `Expires` xa bất thường | Từ chối theo server lifetime policy | Không tin Expires của client |
-| Timestamp đã ký bị sửa | Chữ ký/validation failure | Nếu đã ký đúng part |
-| Body bị sửa, Timestamp vẫn hợp lệ | Chữ ký Body phải thất bại | Kiểm tra signed parts |
-| SOAP Header có XML ID trùng | Từ chối an toàn | Chống signature wrapping/misreference |
-| WSS4J nonce cache bị tắt | Replay test phải phát hiện lỗ hổng | Không suy từ config bean |
-| Replay store tạm không kết nối được | Áp fail-closed/policy đã duyệt | Không âm thầm bỏ qua |
-| Gateway route bypass security | Request không được xử lý nghiệp vụ | Kiểm tra mọi entrypoint |
-| SOAP 1.1 vs SOAP 1.2 | Security/Envelope/Fault đúng binding | Không trộn namespace |
-| HTTP 502 HTML | Client nhận transport error, không phải SOAP Fault | Kiểm tra Content-Type |
-| TLS/mTLS certificate không hợp lệ | Lỗi TLS trước SOAP | Không quy thành timestamp expiration |
-| Read timeout sau khi ghi request | Outcome có thể chưa rõ | Dùng business idempotency |
+| Valid timestamp, fresh nonce, valid credentials | Passes WS-Security | Endpoint still enforces authz/idempotency |
+| XSD-invalid SOAP Body with valid security | Rejected at validation | Do not misclassify as nonce replay |
+| Missing `wsse:Security` | Rejected if operation requires security | Confirm path is genuinely protected |
+| UsernameToken present yet mandatory Timestamp missing | Rejected | Never fall back to unauthenticated |
+| UsernameToken missing nonce when required by profile | Rejected | Matches configured nonce rule |
+| Fresh random nonce with wrong password | Authentication failure | Cache does not replace authentication |
+| Reused nonce with still-fresh timestamp | **Replay rejected** | Business logic does not run twice |
+| Reused nonce sent to a different node | **Replay rejected** | Shared cache / central verification |
+| Two concurrent requests with identical nonce | Exactly one reservation succeeds | Atomic store |
+| Fresh nonce with old business `paymentRequestId` | Security passes; business idempotency blocks duplicate | Two distinct layers |
+| Timestamp past TTL | Rejected | Do not rely solely on `Expires` |
+| Past `Expires` | Rejected | Expiration failure path |
+| `Created` beyond future skew | Rejected | Synchronize clocks |
+| Client ahead of server within allowed skew | Potentially accepted | Subject to remaining policies |
+| Client behind server, request exceeds TTL | Rejected | Never raise TTL indefinitely |
+| Abnormally distant `Expires` | Rejected per server lifetime policy | Never trust client-supplied Expires |
+| Tampered signed Timestamp | Signature/validation failure | When proper part was signed |
+| Tampered Body with valid Timestamp | Body signature fails | Check signed parts |
+| SOAP Header with duplicate XML ID | Safely rejected | Defends against signature wrapping/misreference |
+| WSS4J nonce cache disabled | Replay test exposes gap | Never infer from bean names |
+| Replay store temporarily unreachable | Enforces fail-closed / approved policy | Never silently ignore |
+| Gateway route bypasses security | Request never reaches business processing | Audit every entrypoint |
+| SOAP 1.1 vs. SOAP 1.2 | Security/Envelope/Fault match binding | Never mix namespaces |
+| HTTP 502 HTML | Client raises transport error, not SOAP Fault | Inspect Content-Type |
+| Invalid TLS/mTLS certificate | Fails at TLS before SOAP | Do not confuse with timestamp expiration |
+| Read timeout after sending request | Outcome indeterminate | Use business idempotency |
 
-### 20.1. Mock không thay transport/cluster test
+### 20.1. Mocks Do Not Replace Transport/Cluster Tests
 
-- `MockWebServiceClient` kiểm thử Spring-WS server endpoint, mappings và interceptors trong application context.
-- `MockWebServiceServer` kiểm thử SOAP client `WebServiceTemplate`.
-- HTTP integration test kiểm tra Servlet mapping, SOAP version/Content-Type và TLS.
-- Multi-instance test kiểm tra replay cache phân tán, HA/failover.
-- Security adversarial test kiểm tra header tampering, duplicate IDs, replay concurrency và parser hardening.
+- `MockWebServiceClient` tests Spring-WS server endpoints, mappings, and interceptors in the application context.
+- `MockWebServiceServer` tests the `WebServiceTemplate` SOAP client.
+- HTTP integration tests verify Servlet mappings, SOAP version/Content-Type, and TLS.
+- Multi-instance tests verify distributed replay caches and HA/failover.
+- Security adversarial tests verify header tampering, duplicate IDs, replay concurrency, and parser hardening.
 
-Không suy rằng mock test thành công đồng nghĩa node B sẽ từ chối nonce đã được node A nhìn thấy. **Phải có bài test liên node**.
+Never assume a passing mock test means Node B will reject a nonce seen by Node A. **Run cross-node tests.**
 
-## 21. Chẩn đoán lỗi Timestamp, Nonce và replay
+## 21. Diagnosing Timestamp, Nonce, and Replay Failures
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đúng tầng |
+| Symptom | Likely cause | Layer to inspect |
 | --- | --- | --- |
-| Mọi request bị lỗi “expired” | Client giờ sai, TTL quá ngắn hoặc server clock lệch | UTC, NTP, TTL, DateTime parser |
-| Chỉ lỗi ở một node | Clock/cache/config của node khác biệt | So sánh NTP, WSS4J profile, replay store |
-| Request hợp lệ bị “future created” | Client nhanh hơn server hơn future skew | Chỉnh đồng hồ trước khi tăng skew |
-| Request replay vẫn được chấp nhận | Nonce cache không bật/không chia sẻ, timestamp không được enforce | Replay test cùng raw message |
-| Duplicate bị chặn ở node A nhưng không ở B | Cache per-JVM | Shared atomic replay store |
-| Một request bị xử lý hai lần dù nonce khác | Retry nghiệp vụ dùng token mới | Business idempotency key |
-| Lỗi khi cache đầy | Eviction sớm hoặc quota thiếu | Capacity/TTL, failure policy, metrics |
-| UsernameToken luôn thất bại | Credential lookup sai, PasswordDigest profile khác | Callback handler, user, nonce/Created format |
-| SOAP Body bị sửa nhưng message vẫn được chấp nhận | Chữ ký không bao phủ Body | Signed parts và signature verification |
-| Signature lỗi khi timestamp thay đổi | Timestamp đã được ký rồi bị thay | Thứ tự bảo mật trong client |
-| SOAP Fault khác mong đợi | Version/profile/resolver khác | Đọc Envelope/Fault wire |
-| HTTP 404/415 | Route/Content-Type sai | Servlet/gateway/SOAP binding trước security |
-| TLS handshake thất bại | Truststore/cert/hostname | Không liên quan nonce trực tiếp |
-| Client retry liên tục vì security Fault | Clock/credential/policy sai | Không retry không giới hạn |
+| Every request fails as "expired" | Wrong client clock, too-short TTL, or server clock drift | UTC, NTP, TTL, DateTime parser |
+| Fails on only one node | Node clock/cache/config divergence | Compare NTP, WSS4J profile, replay store |
+| Valid request fails as "future created" | Client ahead of server beyond future skew | Fix clocks before widening skew |
+| Replayed requests accepted | Nonce cache disabled/unshared, or timestamp not enforced | Replay test with identical raw message |
+| Duplicate blocked on Node A but not B | Per-JVM local cache | Shared atomic replay store |
+| Request executed twice despite different nonces | Business retry minted a fresh token | Business idempotency key |
+| Errors when cache fills up | Premature eviction or low quota | Capacity/TTL, failure policy, metrics |
+| UsernameToken always fails | Wrong credential lookup or mismatched PasswordDigest profile | Callback handler, user, nonce/Created format |
+| Altered SOAP Body still accepted | Signature does not cover Body | Signed parts and signature verification |
+| Signature fails when timestamp changes | Signed timestamp was altered afterward | Client securement ordering |
+| Unexpected SOAP Fault | Different version/profile/resolver | Inspect wire Envelope/Fault |
+| HTTP 404/415 | Wrong route/Content-Type | Servlet/gateway/SOAP binding before security |
+| TLS handshake failed | Truststore/cert/hostname | Unrelated to nonces directly |
+| Client retries continuously on security Fault | Wrong clock/credentials/policy | Never retry unbounded |
 
-### 21.1. Một quy trình debug từ ngoài vào trong
+### 21.1. Outside-In Debugging Workflow
 
-1. **HTTP/TLS:** request có tới đúng `MessageDispatcherServlet` hay fail ở gateway/certificate?
-2. **SOAP version:** Envelope là SOAP 1.1 hay 1.2? `mustUnderstand` Header có được xử lý?
-3. **Security Header:** có `Timestamp`, `UsernameToken`/Nonce và Signature đúng namespace/profile?
-4. **Time parsing:** Created/Expires có timezone rõ? Độ lệch UTC bao nhiêu?
-5. **Validation actions:** WSS4J được cấu hình yêu cầu những action nào?
-6. **Credential callback:** lookup shared secret có đúng user và profile?
-7. **Signature coverage:** Body, Timestamp và các header quan trọng đã được ký không?
-8. **Replay cache:** instance này dùng store nào, atomic reservation có hoạt động, TTL còn bao lâu?
-9. **Routing:** có endpoint mapping hoặc đường HTTP khác bỏ qua security chain?
-10. **Business idempotency:** paymentRequestId có bị xử lý hai lần dù security token khác nhau không?
-11. **Fault:** client nhận SOAP Fault hay lỗi transport/timeout?
-12. **Observability:** log nội bộ có correlation ID đủ để đối soát mà không lộ secrets không?
+1. **HTTP/TLS:** did the request reach the right `MessageDispatcherServlet`, or fail at gateway/certificates?
+2. **SOAP version:** is the Envelope SOAP 1.1 or 1.2? Were `mustUnderstand` Headers handled?
+3. **Security Header:** are `Timestamp`, `UsernameToken`/Nonce, and Signature present with valid namespaces/profiles?
+4. **Time parsing:** do Created/Expires have explicit timezones? What is the UTC offset?
+5. **Validation actions:** which actions is WSS4J configured to enforce?
+6. **Credential callback:** did shared-secret lookup match the right user and profile?
+7. **Signature coverage:** were Body, Timestamp, and critical headers signed?
+8. **Replay cache:** which store does this instance use, is reservation atomic, and what is the remaining TTL?
+9. **Routing:** does any alternate endpoint mapping or HTTP route bypass the security chain?
+10. **Business idempotency:** was `paymentRequestId` processed twice under different security tokens?
+11. **Fault:** did the client receive a SOAP Fault or a transport/timeout error?
+12. **Observability:** do internal logs carry correlation IDs for tracing without leaking secrets?
 
-### 21.2. Logging bảo mật nhưng đủ để điều tra
+### 21.2. Secure Yet Actionable Logging
 
-Nên ghi:
+Log fields to include:
 
 ~~~text
 timestampValidationResult = accepted | expired | future | malformed
@@ -1364,27 +1364,27 @@ correlationId            = REQ-1001
 latencyMs                = <duration>
 ~~~
 
-Không log **password**, UsernameToken digest, private keys, raw Nonce, full SOAP Header hoặc Body nhạy cảm. Cũng không đưa nonce thô/username chưa xác thực trực tiếp vào label của metrics để tránh cardinality explosion và rò rỉ dữ liệu.
+Never log **passwords**, UsernameToken digests, private keys, raw Nonces, full SOAP Headers, or sensitive Bodies. Also avoid putting raw nonces or unverified usernames directly into metric labels to prevent cardinality explosion and data leaks.
 
-### 21.3. Các metrics và cảnh báo
+### 21.3. Metrics and Alerts
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| `ws_security_timestamp_expired_total` | Message quá hạn |
-| `ws_security_timestamp_future_total` | Created vượt future skew |
-| `ws_security_nonce_replay_total` | Nonce đã dùng |
-| `ws_security_signature_invalid_total` | Chữ ký không hợp lệ |
-| `ws_security_auth_failed_total` | Credential/identity thất bại |
-| `replay_store_unavailable_total` | Kho replay không khả dụng |
-| `replay_store_memory_usage` | Nguy cơ eviction sớm |
-| `system_clock_offset_seconds` | Đồng bộ thời gian có vấn đề |
-| `payment_duplicate_rejected_total` | Business idempotency đang chặn trùng |
+| `ws_security_timestamp_expired_total` | Expired messages |
+| `ws_security_timestamp_future_total` | Created beyond future skew |
+| `ws_security_nonce_replay_total` | Reused nonces |
+| `ws_security_signature_invalid_total` | Invalid signatures |
+| `ws_security_auth_failed_total` | Credential/identity failures |
+| `replay_store_unavailable_total` | Unreachable replay store |
+| `replay_store_memory_usage` | Risk of premature eviction |
+| `system_clock_offset_seconds` | Clock synchronization issues |
+| `payment_duplicate_rejected_total` | Business idempotency blocking duplicates |
 
-Tên metric là **gợi ý**, không phải các metric mặc định của Spring-WS hoặc WSS4J. Khi alert tăng, phân tích theo operation/node/policy, nhưng không log các trường có cardinality không giới hạn hoặc giá trị bí mật.
+Metric names are **suggestions**, not built-in Spring-WS or WSS4J defaults. When alerts fire, break down by operation/node/policy without logging unbounded-cardinality fields or secrets.
 
-## 22. Tình huống thực hành: cụm thanh toán vẫn chấp nhận phát lại
+## 22. Case Study: Payment Cluster Still Accepting Replays
 
-Một hệ thống thanh toán triển khai Spring-WS trên ba instance sau load balancer. Đội phát triển khai báo:
+A payment system runs Spring-WS across three instances behind a load balancer. The team reports:
 
 ~~~text
 WS-Security:
@@ -1394,106 +1394,106 @@ WS-Security:
 
 Deployment:
   node A, node B, node C
-  mỗi node có nonce cache riêng trong JVM
+  each node has its own in-JVM nonce cache
   cache TTL = 120 seconds
 
 Business:
   SubmitPaymentRequest(paymentRequestId, amount)
-  chưa có unique constraint/idempotency record
+  no unique constraint / idempotency record yet
 ~~~
 
-Client gửi request với:
+A client sends a request with:
 
 ~~~text
 paymentRequestId = PAY-9001
 Created = 02:00:00 UTC
 Expires = 02:05:00 UTC
-Nonce   = N-9001  (ký hiệu minh họa, không phải nonce thực)
+Nonce   = N-9001  (illustrative label, not a real nonce)
 Signature = valid
 ~~~
 
-Request đầu tiên tới node A lúc **02:01:00 UTC** và được xử lý. Sau đó cùng message được gửi nguyên vẹn tới node B lúc **02:01:20 UTC**; node B chưa từng thấy nonce. Cuối cùng, client retry cùng lệnh với nonce mới `N-9002` do mất response.
+The first request hits Node A at **02:01:00 UTC** and is processed. Next, the identical message is replayed verbatim to Node B at **02:01:20 UTC**; Node B has never seen the nonce. Finally, the client retries the same command with a fresh nonce `N-9002` after losing the response.
 
-### 22.1. Câu hỏi
+### 22.1. Questions
 
-1. Vì sao chữ ký `Signature=valid` không ngăn node B xử lý lần hai?
-2. Timestamp còn mới lúc 02:01:20 không?
-3. Vì sao cache riêng từng JVM là lỗ hổng?
-4. Ngay cả với một node, TTL nonce cache 120 giây có đủ không nếu Timestamp TTL 300 giây và future skew 60 giây?
-5. Nếu chuyển sang Redis shared cache, thao tác nào bắt buộc phải atomic?
-6. Có nên chọn fail-open khi Redis tạm mất kết nối để “khỏi gián đoạn thanh toán” không?
-7. Retry với nonce mới `N-9002` phải được xử lý thế nào khi `paymentRequestId` không đổi?
-8. Nếu thấy rất nhiều lỗi `Created in the future` từ một node, có nên đặt future skew thành 30 phút?
-9. Làm sao kiểm tra trường `Timestamp` thật sự được bảo vệ bằng chữ ký?
-10. Khi một security interceptor từ chối request, có nên kỳ vọng `@Endpoint` tạo `InvalidPaymentException` không?
+1. Why did `Signature=valid` not stop Node B from processing a second time?
+2. Is the Timestamp still fresh at 02:01:20?
+3. Why is a per-JVM cache a vulnerability?
+4. Even on a single node, is a 120-second nonce cache TTL sufficient when Timestamp TTL is 300 seconds and future skew is 60 seconds?
+5. If switching to a shared Redis cache, which operation must be atomic?
+6. Should we choose fail-open when Redis temporarily disconnects "to avoid interrupting payments"?
+7. How must the retry with fresh nonce `N-9002` be handled when `paymentRequestId` is unchanged?
+8. If one node sees frequent `Created in the future` errors, should future skew be raised to 30 minutes?
+9. How do you verify the `Timestamp` element is genuinely protected by the signature?
+10. When a security interceptor rejects a request, should `@Endpoint` be expected to throw `InvalidPaymentException`?
 
-### 22.2. Đáp án và giải thích
+### 22.2. Answers and Explanations
 
-1. Chữ ký chứng minh nội dung được ký không bị thay đổi; **request cũ giữ nguyên chữ ký vẫn có thể verify**.
-2. **Có**, 80 giây sau Created vẫn trong TTL 300 giây, Expires chưa qua, xét riêng những điều kiện thời gian ví dụ.
-3. Node B không biết lịch sử nonce ở node A. Load balancing/failover có thể chuyển request tới cache khác.
-4. **Không đủ**. Ngay khi cùng node, key có thể hết hạn trước khi Timestamp không còn được chấp nhận. Tính retention từ toàn bộ cửa sổ TTL + skew và các biên cần thiết.
-5. **Insert-if-absent kèm thời hạn** phải atomic, không kiểm tra tồn tại rồi ghi ở hai bước.
-6. Với giao dịch nhạy cảm, fail-open có thể phá thuộc tính chống phát lại. Ưu tiên fail-closed hoặc fallback đã được đánh giá, kiểm thử và giám sát.
-7. Nonce N-9002 có thể hợp lệ về security nhưng **business idempotency** phải nhận ra PAY-9001, không commit lần hai; đối soát hoặc trả trạng thái đã lưu.
-8. **Không nên mặc định**. Kiểm tra đồng hồ, UTC/timezone và NTP trước; future skew lớn làm tăng rủi ro.
-9. Kiểm tra XML Signature references/signed parts thực tế và thử sửa `Created` mà không ký lại; validation phải thất bại theo policy.
-10. **Không.** Security validation thường xảy ra trước endpoint và có đường lỗi/Fault riêng; phải kiểm tra Fault của interceptor/framework.
+1. A signature proves signed content was not altered; **an old request preserving the signature still verifies**.
+2. **Yes**, 80 seconds after Created is within the 300-second TTL and Expires has not passed, considering only the example's timing checks.
+3. Node B knows nothing about Node A's nonce history. Load balancing or failover can route requests to a different cache.
+4. **Insufficient.** Even on one node, the key can expire while the Timestamp is still accepted. Size retention to cover the full TTL + skew window plus safety margins.
+5. **Insert-if-absent with expiration** must be atomic—never check existence and write in two separate steps.
+6. For sensitive transactions, fail-open breaks anti-replay guarantees. Prefer fail-closed or a reviewed, tested, monitored fallback.
+7. Nonce `N-9002` passes security, yet **business idempotency** must recognize `PAY-9001` and avoid committing twice—reconciling or returning the stored state.
+8. **Not by default.** Check clocks, UTC/timezones, and NTP first; large future skew increases risk.
+9. Inspect actual XML Signature references/signed parts and test modifying `Created` without re-signing; validation must fail per policy.
+10. **No.** Security validation typically runs before the endpoint with its own error/Fault path; check the interceptor/framework's Fault behavior.
 
-### 22.3. Bài thực hành có hướng dẫn
+### 22.3. Guided Hands-On Exercise
 
-Tạo một SOAP service mẫu (không thực hiện thanh toán thật):
+Build a sample SOAP service (without processing real payments):
 
-1. XSD định nghĩa `SubmitPaymentRequest` gồm `paymentRequestId` và `amount`; sinh JAXB classes.
-2. `@Endpoint` ghi nhận request vào một repository giả có unique `paymentRequestId`.
-3. Spring-WS `Wss4jSecurityInterceptor` yêu cầu Timestamp và UsernameToken, thêm Signature nếu hợp đồng cần.
-4. Client `WebServiceTemplate` gửi request bảo mật, lưu một XML fixture để replay byte-for-byte.
-5. Chạy server một instance: cùng nonce hai lần trong cửa sổ phải bị từ chối.
-6. Chạy hai instance dùng shared replay store: node B phải chặn nonce đã được node A reserve.
-7. Gửi cùng paymentRequestId với nonce mới: không tạo business record thứ hai.
-8. Dùng timestamp quá hạn, tương lai, Expires không hợp lệ để kiểm tra Fault.
-9. Test cache store outage và xác minh chính sách fail-closed.
-10. Thử SOAP 1.1/1.2 và client implementation khác khi đối tác yêu cầu.
+1. Define `SubmitPaymentRequest` in XSD with `paymentRequestId` and `amount`; generate JAXB classes.
+2. `@Endpoint` writes requests to a mock repository enforcing unique `paymentRequestId`.
+3. Configure Spring-WS `Wss4jSecurityInterceptor` requiring Timestamp and UsernameToken, plus Signature if required by contract.
+4. Have a `WebServiceTemplate` client send a secured request and save an XML fixture for byte-for-byte replay.
+5. Single server instance: sending the same nonce twice within the window must be rejected.
+6. Two instances sharing a replay store: Node B must block a nonce already reserved by Node A.
+7. Send the same `paymentRequestId` with a new nonce: must not create a second business record.
+8. Test expired, future, and invalid-Expires timestamps to observe Faults.
+9. Simulate a replay-store outage and verify fail-closed policy.
+10. Test SOAP 1.1/1.2 and an alternate client implementation when required by partners.
 
-**Tiêu chí đạt:** kết hợp được **freshness validation + replay detection + business idempotency**, không có đường vào bypass security, không có double-processing khi retry hoặc load balancing.
+**Success criteria:** combines **freshness validation + replay detection + business idempotency**, with zero security-bypass paths and zero duplicate processing during retries or load balancing.
 
-## 23. Checklist production cho Timestamp, nonce và replay
+## 23. Production Checklist for Timestamps, Nonces, and Replay
 
-1. **Contract/security policy:** xác định SOAP version, WS-Security actions và signed parts bắt buộc.
-2. **Timestamp required:** xác minh `wsu:Timestamp` có Created/Expires theo profile và được bảo vệ tính toàn vẹn.
-3. **TTL:** giới hạn tuổi message từ Created, không chỉ kiểm tra `Expires` của client.
-4. **Clock skew:** có future tolerance nhỏ, dựa trên độ lệch thực tế; không mở rộng tùy tiện.
-5. **Time synchronization:** NTP/time monitoring, đồng bộ tất cả node, kiểm tra UTC.
-6. **UsernameToken:** PasswordText/PasswordDigest được công bố rõ; nonce/Created bắt buộc nếu policy yêu cầu.
-7. **Nonce entropy:** dùng CSPRNG, không tái sử dụng hoặc sinh từ timestamp đơn giản.
-8. **Credential management:** password/shared secret trong vault hoặc store được bảo vệ, không log.
-9. **Replay cache enabled:** được xác minh bằng test phát lại **nguyên message**, không chỉ dựa vào tên property.
-10. **Replay key:** principal đã xác thực và nonce/token identifier chuẩn hóa theo profile, có namespace key.
-11. **Atomicity:** insert-if-absent atomically, không có race giữa kiểm tra và ghi.
-12. **Retention:** TTL cache bao phủ toàn bộ khoảng message còn có thể được chấp nhận, kể cả future skew.
-13. **Cluster:** shared replay store hoặc xác minh tập trung cho mọi instance/route.
-14. **Failure mode:** cache outage, failover và eviction có policy an toàn, metrics và cảnh báo.
-15. **Signed parts:** SOAP Body, Timestamp và header quan trọng được ký theo hợp đồng; kiểm tra chống XML signature wrapping.
-16. **TLS/mTLS:** bảo vệ kênh và chứng chỉ đúng; không coi đó là replay cache.
-17. **Authorization:** principal được phép thực hiện operation và truy cập tài nguyên đích.
-18. **Idempotency:** business key/unique constraint chống commit trùng ngay cả khi nonce mới.
-19. **SOAP Fault:** phân biệt security validation, XML schema, domain error và lỗi HTTP/TLS.
-20. **Logging:** không phát tán password, digest, nonce raw, private keys hoặc XML payload nhạy cảm.
-21. **Tests:** có test các ngưỡng TTL/skew, same nonce, cross-node, concurrency, cache outage và retry.
-22. **Interoperability:** test với WSS4J/version của đối tác, XSD/WSDL, SOAP Action và WS-Addressing nếu áp dụng.
-23. **Upgrade:** mỗi lần nâng Spring-WS/WSS4J cần kiểm tra lại default replay cache, timestamp validation và signed-part policy.
-24. **Operations:** có runbook cho clock drift, credential rotation, replay spikes và cache degradation.
+1. **Contract/security policy:** specify SOAP version, WS-Security actions, and mandatory signed parts.
+2. **Timestamp required:** verify `wsu:Timestamp` carries Created/Expires per profile and has integrity protection.
+3. **TTL:** bound message age from Created rather than checking only client-supplied `Expires`.
+4. **Clock skew:** apply a small future tolerance based on measured drift; never widen arbitrarily.
+5. **Time synchronization:** NTP/time monitoring across all nodes, verifying UTC.
+6. **UsernameToken:** explicitly publish PasswordText/PasswordDigest; require nonce/Created when mandated by policy.
+7. **Nonce entropy:** use CSPRNG; never reuse or derive from simple timestamps.
+8. **Credential management:** passwords/shared secrets in a vault or protected store, never logged.
+9. **Replay cache enabled:** verified by replaying **exact messages**, not merely checking property names.
+10. **Replay key:** authenticated principal plus profile-normalized nonce/token identifier with key namespacing.
+11. **Atomicity:** atomic insert-if-absent with zero race between check and write.
+12. **Retention:** cache TTL covers the full acceptance window including future skew.
+13. **Cluster:** shared replay store or centralized verification across all instances/routes.
+14. **Failure mode:** cache outages, failovers, and evictions have safe policies, metrics, and alerts.
+15. **Signed parts:** SOAP Body, Timestamp, and critical headers signed per contract; defend against XML signature wrapping.
+16. **TLS/mTLS:** proper channel security and certificate validation; never confuse with a replay cache.
+17. **Authorization:** principal authorized for the operation and target resource.
+18. **Idempotency:** business keys/unique constraints prevent duplicate commits even with fresh nonces.
+19. **SOAP Faults:** separate security validation, XML schema, domain errors, and HTTP/TLS failures.
+20. **Logging:** never leak passwords, digests, raw nonces, private keys, or sensitive XML payloads.
+21. **Tests:** cover TTL/skew boundaries, duplicate nonces, cross-node replays, concurrency, cache outages, and retries.
+22. **Interoperability:** test with partner WSS4J/versions, XSD/WSDL, SOAPAction, and WS-Addressing if applicable.
+23. **Upgrades:** on every Spring-WS/WSS4J upgrade, re-verify default replay caches, timestamp validation, and signed-part policies.
+24. **Operations:** maintain runbooks for clock drift, credential rotation, replay spikes, and cache degradation.
 
-## 24. Ghi nhớ
+## 24. Key Takeaways
 
-- **`wsu:Timestamp`** chứa thông tin thời gian `Created`/`Expires`; phải kiểm tra **tuổi message theo server policy**, không tin Expires của client vô điều kiện.
-- **Clock skew** là dung sai nhỏ cho chênh lệch đồng hồ, **không phải** lý do bỏ qua kiểm tra thời gian. Đồng bộ UTC và quan sát NTP giúp giảm lỗi giả.
-- **`wsse:Nonce`** là giá trị ngẫu nhiên dùng một lần của UsernameToken. Nó cần CSPRNG và replay cache; Base64 chỉ là cách biểu diễn bytes.
-- **`PasswordDigest`** trong UsernameToken Profile gắn nonce và Created với shared secret nhưng **không ký SOAP Body**.
-- **Chữ ký số hợp lệ không có nghĩa message chưa từng được gửi**; request cũ vẫn có thể được phát lại nguyên vẹn.
-- **Replay detection** cần một key phù hợp, **atomic insert-if-absent**, TTL bao phủ toàn bộ freshness window và store chia sẻ giữa các instance nếu chạy cluster.
-- **Timestamp validation và replay cache khác nhau**: message còn mới vẫn có thể là duplicate, message cũ phải bị từ chối dù cache đã dọn key.
-- **Wss4jSecurityInterceptor** phải được đăng ký đúng vào chain Spring-WS; cấu hình nonce/timestamp/cache/chữ ký phải được kiểm tra theo version và **test bằng request thật**.
-- **WS-Security security replay protection không thay thế business idempotency**. Retry cùng thao tác với nonce mới vẫn có thể gây hai giao dịch nếu thiếu unique business key.
-- **SOAP Fault bảo mật có thể phát sinh trước `@Endpoint`** và khác lỗi transport; client phải xử lý đúng loại, không retry mù quáng.
-- Khi tích hợp doanh nghiệp theo hướng **contract-first**, cần kiểm thử đầy đủ **XSD/WSDL, JAXB, interceptor, SOAP Fault, WS-Security, chứng chỉ TLS/mTLS, clock skew, nonce replay, failover và idempotency**.
+- **`wsu:Timestamp`** carries `Created`/`Expires` timing metadata; enforce **message age against server policy**, never trusting client `Expires` unconditionally.
+- **Clock skew** is a small tolerance for clock drift, **not** an excuse to skip time checks. UTC synchronization and NTP monitoring prevent spurious errors.
+- **`wsse:Nonce`** is a single-use random value in UsernameToken. It requires a CSPRNG and a replay cache; Base64 is only a byte encoding.
+- **`PasswordDigest`** in the UsernameToken Profile binds nonce and Created with a shared secret yet **does not sign the SOAP Body**.
+- **A valid digital signature does not prove a message has never been sent before**; old requests can still be replayed verbatim.
+- **Replay detection** needs a well-scoped key, **atomic insert-if-absent**, TTL covering the entire freshness window, and a shared store across clustered instances.
+- **Timestamp validation and replay caches are distinct**: a fresh message can still be a duplicate, and a stale message must fail even after the cache evicts its key.
+- **`Wss4jSecurityInterceptor`** must be registered properly in the Spring-WS chain; verify nonce/timestamp/cache/signature settings against your version and **test with real requests**.
+- **WS-Security replay protection does not replace business idempotency.** Retrying the same operation with a fresh nonce still causes double execution without a unique business key.
+- **Security SOAP Faults can occur before `@Endpoint`** and differ from transport errors; clients must classify them accurately rather than retrying blindly.
+- In **contract-first** enterprise integrations, thoroughly test **XSD/WSDL, JAXB, interceptors, SOAP Faults, WS-Security, TLS/mTLS certificates, clock skew, nonce replay, failover, and idempotency**.

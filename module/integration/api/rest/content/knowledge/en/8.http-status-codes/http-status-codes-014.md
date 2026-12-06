@@ -1,10 +1,10 @@
-# Chọn status đúng và tránh biến mọi kết quả thành HTTP 200
+# Choosing the Right Status and Avoiding Turning Every Result into HTTP 200
 
-## 1. Status code là một phần hợp đồng, không phải chi tiết trang trí
+## 1. Status Codes Are Part of the Contract, Not Decoration
 
-Trong một REST API, **HTTP status code** nói cho client, gateway, proxy, cache và hệ thống quan sát biết **kết quả xử lý yêu cầu ở cấp giao thức HTTP**. Phần thân (response body) cung cấp dữ liệu hoặc chi tiết bổ sung. Hai lớp thông tin cần **nhất quán**.
+In a REST API, the **HTTP status code** tells clients, gateways, proxies, caches, and observability systems **the outcome of processing the request at the HTTP protocol level**. The response body supplies data or extra details. Both layers must stay **consistent**.
 
-Một phản hồi như sau dễ gây hiểu nhầm:
+A response like the following easily causes confusion:
 
 ```http
 HTTP/1.1 200 OK
@@ -13,13 +13,13 @@ Content-Type: application/json
 {
   "success": false,
   "code": "ORDER_NOT_FOUND",
-  "message": "Không tìm thấy đơn hàng"
+  "message": "Order not found"
 }
 ```
 
-Client chỉ đọc status sẽ hiểu request **thành công**, trong khi payload tuyên bố lỗi. Dashboard dựa trên tỷ lệ `2xx` cũng có thể báo hệ thống khỏe; một số công cụ retry/caching/monitoring có thể xử lý sai. Hợp đồng API buộc mọi client kiểm tra thêm `success` và có thể đánh mất ý nghĩa chuẩn của HTTP.
+Clients checking only status think the request **succeeded**, while the payload declares failure. Dashboards tracking `2xx` rates may report a healthy system; retry/caching/monitoring tools may react incorrectly. Such a contract forces every client to inspect a custom `success` flag and discards standard HTTP semantics.
 
-Nếu client yêu cầu đọc một đơn hàng có ID cụ thể nhưng resource không tồn tại, phản hồi điển hình là:
+When a client requests an order by a specific ID and the resource does not exist, a typical response is:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -29,83 +29,83 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/order-not-found",
   "title": "Order not found",
   "status": 404,
-  "detail": "Không tìm thấy đơn hàng được yêu cầu.",
+  "detail": "The requested order was not found.",
   "code": "ORDER_NOT_FOUND"
 }
 ```
 
-**Status chính là kênh phân loại kết quả đầu tiên**. Dữ liệu lỗi có cấu trúc vẫn hữu ích, nhưng dùng để **làm rõ** status, không thay thế status.
+**Status is the primary outcome classification channel.** Structured error payloads remain useful, yet serve to **clarify** the status rather than replace it.
 
-Bài học thuộc chương **Mã trạng thái** của module **INTEGRATION_API_REST**: thiết kế REST dựa trên resource, URI, HTTP methods, hợp đồng dữ liệu; áp dụng phân trang, cache, idempotency, OpenAPI, xác thực, phân quyền, xử lý lỗi và kiểm thử với Java/Spring hoặc công nghệ tương đương.
+This lesson belongs to the **Status Codes** chapter of the **INTEGRATION_API_REST** module: designing REST APIs around resources, URIs, HTTP methods, and data contracts; applying pagination, caching, idempotency, OpenAPI, authentication, authorization, error handling, and testing with Java/Spring or equivalent stacks.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Chọn đúng nhóm và mã HTTP dựa trên **kết quả xử lý yêu cầu**.
-2. Phân biệt một kết quả nghiệp vụ “không có dữ liệu” với lỗi HTTP; chọn `200`, `204`, `404` hoặc `422` có căn cứ.
-3. Diễn đạt các luồng tạo resource, xử lý bất đồng bộ, điều kiện cập nhật và retry bằng status/header đúng.
-4. Tránh mô hình `HTTP 200 + {"success":false}`; thiết kế response lỗi theo **Problem Details**.
-5. Ánh xạ exception vào HTTP response bằng Spring, mô tả trong OpenAPI và viết kiểm thử hợp đồng.
-6. Giải thích tác động của status đối với caching, retry, bảo mật, monitoring và vận hành.
+1. Select the right HTTP class and code based on the **actual request processing outcome**.
+2. Distinguish a business "no data" outcome from an HTTP error; justify `200`, `204`, `404`, or `422`.
+3. Express resource creation, async processing, conditional updates, and retries with proper statuses/headers.
+4. Avoid the `HTTP 200 + {"success":false}` pattern; design error responses with **Problem Details**.
+5. Map exceptions to HTTP responses in Spring, document in OpenAPI, and write contract tests.
+6. Explain how status codes affect caching, retries, security, monitoring, and operations.
 
-## 2. Hiểu đúng năm nhóm status
+## 2. Understanding the Five Status Classes Correctly
 
-HTTP status là một số nguyên có ba chữ số. **Chữ số đầu** xác định lớp phản hồi.
+An HTTP status is a three-digit integer. The **first digit** identifies the response class.
 
-| Nhóm | Ý nghĩa tổng quát | Ví dụ | Điều client cần hiểu |
+| Class | General Meaning | Examples | What Clients Need to Understand |
 |---|---|---|---|
-| **1xx — Informational** | Phản hồi trung gian, yêu cầu đang tiếp tục | `100 Continue`, `103 Early Hints` | Chưa phải kết quả cuối của yêu cầu |
-| **2xx — Successful** | Yêu cầu đã được tiếp nhận, hiểu và xử lý thành công theo ý nghĩa tương ứng | `200 OK`, `201 Created`, `202 Accepted`, `204 No Content` | Xử lý kết quả thành công; chú ý 202 chưa hoàn tất |
-| **3xx — Redirection** | Cần hành động/điều kiện để sử dụng URI khác hoặc nội dung cache | `301 Moved Permanently`, `303 See Other`, `304 Not Modified`, `307 Temporary Redirect` | Theo redirect/conditional caching khi thích hợp |
-| **4xx — Client Error** | Yêu cầu không thể/không được xử lý theo trạng thái hoặc điều kiện từ phía client | `400 Bad Request`, `401 Unauthorized`, `404 Not Found`, `409 Conflict` | Sửa yêu cầu, xác thực, xử lý xung đột hoặc áp giới hạn retry |
-| **5xx — Server Error** | Server không thực hiện được một yêu cầu mà lẽ ra hợp lệ | `500 Internal Server Error`, `503 Service Unavailable`, `504 Gateway Timeout` | Xử lý lỗi hệ thống, failover hoặc retry có giới hạn khi an toàn |
+| **1xx — Informational** | Interim response, request exchange continuing | `100 Continue`, `103 Early Hints` | Not yet the final outcome of the request |
+| **2xx — Successful** | Request received, understood, and processed per matching semantics | `200 OK`, `201 Created`, `202 Accepted`, `204 No Content` | Handle success outcome; note 202 is not finished yet |
+| **3xx — Redirection** | Further action/condition needed to use another URI or cached entry | `301 Moved Permanently`, `303 See Other`, `304 Not Modified`, `307 Temporary Redirect` | Follow redirect or conditional caching as appropriate |
+| **4xx — Client Error** | Request cannot/will not be fulfilled due to client-side state or conditions | `400 Bad Request`, `401 Unauthorized`, `404 Not Found`, `409 Conflict` | Fix request, authenticate, resolve conflict, or throttle retries |
+| **5xx — Server Error** | Server failed to fulfill an apparently valid request | `500 Internal Server Error`, `503 Service Unavailable`, `504 Gateway Timeout` | Handle system outage, failover, or bounded retries when safe |
 
-Tên nhóm chỉ là định hướng. Khi quyết định mã, cần xét **ý nghĩa cụ thể của từng mã**, HTTP method, resource hiện hành và điều kiện kiểm soát lỗi.
+Class names are directional only. When picking a code, evaluate **the exact semantics of each code**, the HTTP method, the target resource, and error-control conditions.
 
-Ví dụ `404` không có nghĩa là máy chủ bị lỗi; có thể một đường dẫn/resource không tồn tại. `409` không có nghĩa JSON sai cú pháp; có thể dữ liệu hợp lệ nhưng mâu thuẫn với trạng thái resource. `503` không đồng nghĩa với mọi exception Java phát sinh.
+For example, `404` does not mean the server crashed; a path/resource simply does not exist. `409` does not mean malformed JSON; valid data conflicted with resource state. `503` does not apply to every thrown Java exception.
 
-### Không dựa vào câu chữ trong exception
+### Do Not Rely Solely on Exception Names
 
-Trong code, một phương thức có thể ném `IllegalArgumentException`, `OrderNotFoundException` hoặc `InventoryUnavailableException`. Tên exception chỉ hữu ích **sau khi** đã xác định ngữ nghĩa lỗi: client gửi sai, trạng thái nghiệp vụ xung đột, phụ thuộc tạm thời hỏng hay server gặp lỗi chưa dự kiến.
+In code, a method might throw `IllegalArgumentException`, `OrderNotFoundException`, or `InventoryUnavailableException`. Exception names only help **after** identifying the failure's semantics: client sent invalid input, business state conflicted, dependency temporarily failed, or server hit an unexpected bug.
 
-Ví dụ lỗi `IllegalArgumentException` do lỗi lập trình phía server tạo ra không nên được ánh xạ vô điều kiện thành `400`; làm vậy sẽ đổ lỗi cho client và che giấu lỗi hệ thống.
+For example, an `IllegalArgumentException` caused by a server-side programming bug must never be mapped unconditionally to `400`; doing so blames the client and hides system bugs.
 
-## 3. Quy trình chọn status từ kết quả thực sự
+## 3. Workflow to Pick Status from Actual Outcome
 
 ```mermaid
 flowchart TD
-  A[Nhận HTTP request] --> B{Request hợp lệ và đủ quyền?}
-  B -->|Sai cú pháp hoặc request| C[400 / 415 / 422 / 428 tùy trường hợp]
-  B -->|Chưa xác thực / không có quyền| D[401 / 403 / 404 theo chính sách]
-  B -->|Đúng| E{Resource/trạng thái hiện tại cho phép?}
-  E -->|Không tìm thấy| F[404 / 410 khi phù hợp]
-  E -->|Xung đột/điều kiện thất bại| G[409 / 412]
-  E -->|Có| H{Server xử lý được?}
-  H -->|Lỗi ngoài dự kiến| I[500 hoặc 502/503/504 theo vai trò và lỗi]
-  H -->|Được| J{Kết quả nghiệp vụ?}
-  J -->|Tạo mới| K[201 Created]
-  J -->|Chấp nhận xử lý nền| L[202 Accepted]
-  J -->|Có representation| M[200 OK hoặc mã 2xx phù hợp]
-  J -->|Thành công, không trả body| N[204 No Content]
+  A[Receive HTTP request] --> B{Request valid and authorized?}
+  B -->|Malformed syntax or request| C[400 / 415 / 422 / 428 depending on case]
+  B -->|Unauthenticated / unauthorized| D[401 / 403 / 404 per policy]
+  B -->|Valid| E{Resource/current state permits?}
+  E -->|Not found| F[404 / 410 when appropriate]
+  E -->|Conflict/precondition failed| G[409 / 412]
+  E -->|Yes| H{Can server process it?}
+  H -->|Unexpected error| I[500 or 502/503/504 by role and fault]
+  H -->|Yes| J{Business outcome?}
+  J -->|Newly created| K[201 Created]
+  J -->|Accepted for background processing| L[202 Accepted]
+  J -->|Has representation| M[200 OK or fitting 2xx]
+  J -->|Success, no body| N[204 No Content]
 ```
 
-Sơ đồ chỉ là **công cụ suy luận**; một số điều kiện có thể xuất hiện theo thứ tự khác hoặc có status cụ thể hơn. Chẳng hạn `GET` với validator cache hợp lệ có thể nhận `304 Not Modified`, còn request có `Range` hợp lệ có thể nhận `206 Partial Content`.
+This diagram is a **reasoning aid**; certain checks may happen in different orders or yield more specific statuses. For instance, `GET` with matching cache validators can get `304 Not Modified`, while requests with valid `Range` can get `206 Partial Content`.
 
-Để chọn đúng, đặt câu hỏi theo thứ tự:
+To choose accurately, ask in order:
 
-1. **Client yêu cầu điều gì?** Lấy dữ liệu, tạo mới, cập nhật, xóa, hay tạo công việc xử lý lâu?
-2. **Yêu cầu có hợp lệ và được phép không?** Cú pháp, kiểu nội dung, authentication/authorization và điều kiện bắt buộc.
-3. **Trạng thái hiện hành có đáp ứng điều kiện không?** Resource tồn tại, phiên bản khớp, quy tắc nghiệp vụ cho phép?
-4. **Server đã hoàn tất điều gì?** Đã tạo resource, đã áp dụng thay đổi, chỉ mới nhận job hay chưa thể xử lý?
-5. **Body và header cần nói gì?** `Location`, `ETag`, `Retry-After`, `WWW-Authenticate`, `Cache-Control`, kiểu lỗi?
-6. **Client nên hành động thế nào?** Tiếp tục, đọc trạng thái, sửa dữ liệu, cấp credential, tải lại bản mới, đợi, hay retry an toàn?
+1. **What is the client asking for?** Read data, create, update, delete, or launch a long-running job?
+2. **Is the request valid and permitted?** Syntax, content type, authn/authz, and mandatory preconditions.
+3. **Does current state satisfy conditions?** Resource exists, version matches, business rules allow?
+4. **What did the server finish?** Created resource, applied change, merely queued job, or failed to process?
+5. **What must body and headers say?** `Location`, `ETag`, `Retry-After`, `WWW-Authenticate`, `Cache-Control`, error format?
+6. **What should the client do next?** Continue, poll status, fix payload, supply credentials, reload fresh version, wait, or safely retry?
 
-## 4. Nhóm 2xx: phân biệt các kiểu thành công
+## 4. The 2xx Class: Distinguishing Success Types
 
-### 4.1 — 200 OK: thành công và có nội dung phù hợp
+### 4.1 — 200 OK: Success with Appropriate Content
 
-`200 OK` thường dùng khi `GET` trả representation của một resource, hoặc `POST/PUT/PATCH` thành công và server trả kết quả trong body.
+`200 OK` is commonly used when `GET` returns a resource representation, or `POST/PUT/PATCH` succeeds and the server returns the result in the body.
 
 ```http
 GET /orders/123 HTTP/1.1
@@ -122,9 +122,9 @@ Cache-Control: private, no-cache
 {"id":"123","status":"PAID","totalMinor":850000}
 ```
 
-**HTTP 200 là đúng khi thao tác HTTP thực sự thành công**, kể cả khi dữ liệu nghiệp vụ phản ánh trạng thái không lý tưởng. Ví dụ `GET /orders/123` trả đơn hàng có `"status":"PAYMENT_FAILED"` vẫn là `200` nếu client đã lấy thành công representation của đơn. `PAYMENT_FAILED` mô tả **trạng thái của resource**, không phải lỗi của thao tác GET.
+**HTTP 200 is right when the HTTP operation truly succeeded**, even if the business data reflects an unfavorable state. For instance, `GET /orders/123` returning `"status":"PAYMENT_FAILED"` is still `200` because the client successfully retrieved the order's representation. `PAYMENT_FAILED` describes the **resource's state**, not a failure of the GET operation.
 
-Tương tự:
+Similarly:
 
 ```http
 GET /orders?status=PAID HTTP/1.1
@@ -137,11 +137,11 @@ Content-Type: application/json
 {"items":[],"totalItems":0}
 ```
 
-Collection tồn tại và truy vấn hợp lệ nhưng **không có phần tử** thì thường trả `200 OK` với collection rỗng. Không nên mặc định `404` cho danh sách trống; `404` phù hợp hơn khi resource đích theo ID thực sự không có.
+When a collection exists and the query is valid yet **yields zero items**, returning `200 OK` with an empty collection is standard. Never default to `404` for an empty list; `404` fits when a single target resource by ID genuinely does not exist.
 
-### 4.2 — 201 Created: resource đã được tạo
+### 4.2 — 201 Created: Resource Was Created
 
-Khi `POST /orders` tạo đơn mới và server cấp ID:
+When `POST /orders` creates a new order and assigns an ID:
 
 ```http
 POST /orders HTTP/1.1
@@ -158,13 +158,13 @@ Content-Type: application/json
 {"id":"123","status":"PENDING"}
 ```
 
-`201 Created` cho biết một hoặc nhiều resource đã được tạo. `Location` xác định URI resource chính mới tạo khi phù hợp. Nếu `PUT /profiles/42` được phép tạo tại URI do client xác định và resource trước đó chưa tồn tại, một response `201` cũng có thể đúng. Do đó **không chọn 201 chỉ vì method là POST**.
+`201 Created` indicates one or more resources were created. `Location` identifies the primary newly created resource URI when appropriate. If `PUT /profiles/42` is permitted to create at a client-chosen URI and the resource did not previously exist, `201` can also be right. Hence **never pick 201 solely because the method is POST**.
 
-Không trả `201` nếu quá trình chỉ mới **nhận yêu cầu tạo** mà chưa thực hiện tạo resource như hợp đồng công bố; trường hợp đó thường phù hợp hơn với `202 Accepted`.
+Do not return `201` if the process only **accepted a creation request** without actually creating the resource per published contract; `202 Accepted` fits that case better.
 
-### 4.3 — 202 Accepted: đã nhận, chưa hoàn tất
+### 4.3 — 202 Accepted: Accepted, Not Yet Completed
 
-Khi xử lý báo cáo hay di chuyển dữ liệu mất nhiều thời gian:
+When generating reports or migrating data takes a long time:
 
 ```http
 POST /export-jobs HTTP/1.1
@@ -182,7 +182,7 @@ Retry-After: 5
 {"jobId":"job-789","status":"QUEUED"}
 ```
 
-`202` nghĩa là request **được chấp nhận để xử lý**, nhưng xử lý **có thể chưa bắt đầu hoặc chưa thành công**. Một resource job giúp client kiểm tra:
+`202` means the request **was accepted for processing**, while processing **may not have started or succeeded yet**. A job resource lets the client check:
 
 ```text
 GET /export-jobs/job-789
@@ -190,11 +190,11 @@ GET /export-jobs/job-789
 {"jobId":"job-789","status":"FAILED","reason":"SOURCE_UNAVAILABLE"}
 ```
 
-Ở đây `200` là đúng vì **lấy trạng thái job thành công**. `FAILED` là **trạng thái cuối của job**. Nếu thiết kế job phản hồi thêm kết quả lỗi/khôi phục thì cần mô tả rõ. Không đánh đồng `202` với “đã xử lý thành công”; client không được chỉ nhìn `202` rồi cho rằng báo cáo đã xuất xong.
+Here `200` is right because **reading job status succeeded**. `FAILED` is the **terminal state of the job**. If the job contract exposes extra error/recovery details, document them clearly. Never equate `202` with "processed successfully"; clients must not see `202` and assume the report is already finished.
 
-### 4.4 — 204 No Content: thành công và không có body
+### 4.4 — 204 No Content: Success with No Body
 
-Một thao tác xóa session hoàn tất mà không cần representation:
+A session deletion finishes with no representation needed:
 
 ```http
 DELETE /sessions/s-123 HTTP/1.1
@@ -204,30 +204,30 @@ DELETE /sessions/s-123 HTTP/1.1
 HTTP/1.1 204 No Content
 ```
 
-`204` biểu thị xử lý thành công và **không có nội dung response**. Không gửi JSON như `{"success":true}` hoặc chuỗi rỗng được serialize trong response body của `204`.
+`204` signifies successful processing and **no response body**. Never send JSON like `{"success":true}` or serialized empty strings in a `204` body.
 
-`204` cũng dùng được khi `PUT/PATCH` thành công mà client không cần nhận representation mới; khi cần trả dữ liệu đã cập nhật, `200` với body phù hợp hơn.
+`204` also works when `PUT/PATCH` completes and the client does not need the new representation; when updated data is needed back, `200` with a body fits better.
 
-### 4.5 — 205, 206 và những mã 2xx khác
+### 4.5 — 205, 206, and Other 2xx Codes
 
-- **205 Reset Content**: server yêu cầu client reset góc nhìn nhập liệu; response không có content. Không nên dùng làm mã trả thành công mặc định.
-- **206 Partial Content**: trả một phần **representation theo range request** hợp lệ (chẳng hạn tải đoạn byte của tệp lớn), kèm các header Range/Content-Range thích hợp. **Không dùng 206 chỉ vì API phân trang**; danh sách `GET /orders?page=2` thường vẫn là `200`.
-- **207 Multi-Status**: thuộc bối cảnh WebDAV, không phải lựa chọn chung để gói mọi kết quả batch REST khác nhau. Nếu API batch cần trạng thái từng item, phải định nghĩa hợp đồng rõ ràng và xem xét ngữ nghĩa phương thức, phản hồi tổng thể và khả năng retry.
+- **205 Reset Content**: server asks the client to reset its document/input view; no content in response. Do not use as a default success code.
+- **206 Partial Content**: returns a portion of **a representation per a valid range request** (e.g., downloading a byte slice of a large file), with appropriate Range/Content-Range headers. **Never use 206 just because an API paginates**; `GET /orders?page=2` normally stays `200`.
+- **207 Multi-Status**: comes from WebDAV, not a general-purpose wrapper for arbitrary REST batch outcomes. If a batch API needs per-item status, define an explicit contract considering method semantics, overall status, and retryability.
 
-## 5. Nhóm 3xx: redirect và cache có điều kiện
+## 5. The 3xx Class: Redirects and Conditional Caching
 
-Các status `3xx` cũng mang ý nghĩa mà client/proxy có thể tự xử lý. Không nên biến mọi redirect thành body `200` chứa `{"redirectTo":"/new"}` trừ khi API có lý do nghiệp vụ để trả dữ liệu cấu hình.
+`3xx` statuses also carry semantics clients/proxies can handle automatically. Avoid turning every redirect into a `200` body containing `{"redirectTo":"/new"}` unless the API has a business reason to return configuration data.
 
-| Mã | Dùng khi | Điều cần lưu ý |
+| Code | Use When | Things to Note |
 |---|---|---|
-| `301 Moved Permanently` | Resource chuyển URI lâu dài | Client có thể ghi nhớ redirect; thay đổi method ở một số client lịch sử có thể phức tạp |
-| `302 Found` | Redirect tạm thời | Một số client có hành vi đổi POST sang GET theo lịch sử |
-| `303 See Other` | Hướng client xem kết quả ở một URI khác, thường bằng GET | Hữu ích sau POST khi cần chuyển sang resource kết quả |
-| `307 Temporary Redirect` | Redirect tạm thời **giữ nguyên method** | Cần xử lý việc gửi lại body và idempotency với request có tác dụng phụ |
-| `308 Permanent Redirect` | Redirect lâu dài **giữ nguyên method** | Cân nhắc tương thích và hành vi cache |
-| `304 Not Modified` | Điều kiện cache của GET/HEAD cho thấy representation chưa đổi | **Không trả response body**; hỗ trợ dùng bản đã cache |
+| `301 Moved Permanently` | Resource moved permanently to new URI | Clients may cache redirect; historical clients may convert methods |
+| `302 Found` | Temporary redirect | Some clients historically convert POST to GET |
+| `303 See Other` | Directs client to view result at another URI, usually via GET | Useful after POST to jump to a result resource |
+| `307 Temporary Redirect` | Temporary redirect **preserving method** | Must handle body replay and idempotency for side-effecting requests |
+| `308 Permanent Redirect` | Permanent redirect **preserving method** | Consider compatibility and caching behavior |
+| `304 Not Modified` | Conditional GET/HEAD cache check confirms representation unchanged | **No response body**; enables reusing cached entry |
 
-Ví dụ conditional GET:
+Conditional GET example:
 
 ```http
 GET /orders/123 HTTP/1.1
@@ -240,17 +240,17 @@ ETag: "order-v5"
 Cache-Control: private, no-cache
 ```
 
-Response này **không phải lỗi**. Client đã có bản cache tương ứng có thể dùng lại representation sau khi revalidation thành công. Không cần gửi lại JSON body; không thay `304` bằng `200 {"unchanged":true}`.
+This response **is not an error**. A client holding the matching cached copy can reuse it after revalidation. No JSON body is sent; never replace `304` with `200 {"unchanged":true}`.
 
-Việc cache còn phụ thuộc `Cache-Control`, `Vary`, chính sách xác thực, dữ liệu nhạy cảm và các quy tắc HTTP khác. `304` không tự cho phép cache công khai dữ liệu riêng tư.
+Caching also depends on `Cache-Control`, `Vary`, auth policies, data sensitivity, and other HTTP rules. `304` does not by itself authorize public caching of private data.
 
-## 6. Nhóm 4xx: request không đáp ứng điều kiện của API
+## 6. The 4xx Class: Request Fails API Conditions
 
-Phân biệt các lỗi theo **điều client phải thay đổi để thành công**. Một chuỗi điều kiện chung như “nếu lỗi thì trả 400” khiến client khó biết nên sửa payload, đăng nhập hay tải lại trạng thái mới.
+Distinguish errors by **what the client must change to succeed**. A blanket rule like "on error return 400" leaves clients guessing whether to fix payloads, log in, or reload fresh state.
 
-### 6.1 — 400 Bad Request và 422 Unprocessable Content
+### 6.1 — 400 Bad Request and 422 Unprocessable Content
 
-`400 Bad Request` thường phù hợp khi request sai cú pháp hoặc cấu trúc, ví dụ JSON không parse được hoặc tham số không đúng định dạng:
+`400 Bad Request` usually fits when request syntax or structure is invalid, e.g., unparseable JSON or malformed parameters:
 
 ```http
 POST /orders HTTP/1.1
@@ -263,10 +263,10 @@ Content-Type: application/json
 HTTP/1.1 400 Bad Request
 Content-Type: application/problem+json
 
-{"type":"about:blank","title":"Bad Request","status":400,"detail":"JSON không hợp lệ."}
+{"type":"about:blank","title":"Bad Request","status":400,"detail":"Invalid JSON."}
 ```
 
-`422 Unprocessable Content` phù hợp khi server hiểu media type và cú pháp nội dung nhưng **không thể xử lý các chỉ dẫn trong nội dung**, ví dụ số lượng âm, trường nghiệp vụ mâu thuẫn, hoặc dữ liệu không đáp ứng ràng buộc đã công bố:
+`422 Unprocessable Content` fits when the server understands the media type and content syntax yet **cannot process instructions inside the content**, such as negative quantities, conflicting business fields, or constraint violations:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -276,19 +276,19 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/validation",
   "title": "Validation failed",
   "status": 422,
-  "detail": "Một số trường không hợp lệ.",
+  "detail": "Some fields are invalid.",
   "code": "VALIDATION_FAILED",
   "errors": [
-    {"field":"items[0].quantity","message":"Phải lớn hơn 0"}
+    {"field":"items[0].quantity","message":"Must be greater than 0"}
   ]
 }
 ```
 
-Không có quy định mọi lỗi Bean Validation phải dùng `422`. Một số API dùng `400` nhất quán cho cả request validation; điều quan trọng là **quy tắc có căn cứ, được tài liệu hóa và client phân biệt được** lỗi payload với lỗi trạng thái hệ thống. Ví dụ lỗi `quantity` có thể là 422, còn truy cập không được phép vào sản phẩm là 403/404.
+There is no rule forcing all Bean Validation errors to return `422`. Some APIs consistently use `400` for all request validation; what matters is **documented, consistent rules allowing clients to distinguish payload errors from system-state errors**. For instance, `quantity` errors may be 422 while unauthorized product access is 403/404.
 
-### 6.2 — 401 Unauthorized: thiếu hoặc sai thông tin xác thực
+### 6.2 — 401 Unauthorized: Missing or Invalid Authentication
 
-Dù tên chuẩn chứa “Unauthorized”, `401` về mặt HTTP chủ yếu báo client cần **thông tin xác thực hợp lệ** cho resource.
+Despite "Unauthorized" in the standard name, `401` in HTTP primarily tells clients they need **valid authentication credentials** for the resource.
 
 ```http
 HTTP/1.1 401 Unauthorized
@@ -298,11 +298,11 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Unauthorized","status":401}
 ```
 
-Response `401` cần có `WWW-Authenticate` với challenge áp dụng. Client có thể đăng nhập lại, làm mới token theo quy trình được phép hoặc gửi credential phù hợp. Không nên trả `200 {"message":"Token expired"}` cho endpoint được bảo vệ.
+A `401` response needs `WWW-Authenticate` with an applicable challenge. Clients can re-login, refresh tokens via permitted flows, or supply proper credentials. Never return `200 {"message":"Token expired"}` on protected endpoints.
 
-### 6.3 — 403 Forbidden: đã nhận diện nhưng không được phép
+### 6.3 — 403 Forbidden: Identified Yet Not Permitted
 
-Khi client có danh tính hợp lệ nhưng không có quyền hủy đơn hàng:
+When a client has a valid identity yet lacks permission to cancel an order:
 
 ```http
 HTTP/1.1 403 Forbidden
@@ -311,25 +311,25 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Forbidden","status":403}
 ```
 
-`403` nói server hiểu request nhưng từ chối thực hiện. **Không nên khuyến nghị retry y nguyên** để khắc phục. Trong trường hợp cần che giấu sự tồn tại của resource nhạy cảm, server có thể dùng `404` thay vì tiết lộ rằng resource đó tồn tại.
+`403` means the server understands the request yet refuses to fulfill it. **Never advise retrying identically** to fix it. When hiding the existence of sensitive resources, servers may return `404` instead of revealing the resource exists.
 
-### 6.4 — 404 Not Found và 410 Gone
+### 6.4 — 404 Not Found and 410 Gone
 
-`GET /orders/unknown-id` thường trả `404` khi không có representation đáp ứng ở resource đích. `404` không khẳng định resource sẽ không tồn tại trong tương lai. `410 Gone` có thể được dùng khi server biết resource từng tồn tại nhưng giờ đã biến mất và tình trạng đó có tính lâu dài.
+`GET /orders/unknown-id` normally returns `404` when no matching representation exists at the target resource. `404` does not assert the resource will stay absent forever. `410 Gone` can be used when the server knows a resource once existed and is now permanently gone.
 
-**Cần phân biệt**:
+**Distinctions to keep:**
 
-- `GET /orders/123` khi ID không tồn tại → thường `404`.
-- `GET /orders?status=PAID` nhưng không có item → thường `200` với `[]`/collection rỗng.
-- `GET /orders/123` thấy `"status":"CANCELLED"` → vẫn `200` nếu resource tồn tại và GET thành công.
-- `POST /orders/123/cancel-requests` khi resource đích theo cha không tồn tại → thường `404`.
-- Người dùng không có quyền biết đơn khác tồn tại → có thể trả `404` nhằm tránh lộ thông tin.
+- `GET /orders/123` when ID does not exist -> usually `404`.
+- `GET /orders?status=PAID` matching zero items -> usually `200` with `[]`/empty collection.
+- `GET /orders/123` showing `"status":"CANCELLED"` -> still `200` if the resource exists and GET succeeded.
+- `POST /orders/123/cancel-requests` when parent resource does not exist -> usually `404`.
+- User lacking permission to know another's order exists -> may return `404` to avoid disclosing existence.
 
-Không dùng `404` chỉ vì một business query trả “không có gợi ý sản phẩm”; tùy hợp đồng, đây có thể là kết quả hợp lệ `200` với tập gợi ý rỗng.
+Never use `404` merely because a business query returned "no product recommendations"; per contract, that is normally a valid `200` with an empty list.
 
 ### 6.5 — 405 Method Not Allowed
 
-Nếu `/orders/123` hỗ trợ `GET` nhưng không cho `DELETE`:
+If `/orders/123` supports `GET` yet forbids `DELETE`:
 
 ```http
 DELETE /orders/123 HTTP/1.1
@@ -340,12 +340,12 @@ HTTP/1.1 405 Method Not Allowed
 Allow: GET, HEAD, PATCH
 ```
 
-`405` nói **resource đích có mặt nhưng không hỗ trợ method đã gửi**. Trường `Allow` phải mô tả các method được hỗ trợ ở resource tương ứng theo quy tắc HTTP. Phân biệt với `404` cho URI/resource không tồn tại, cũng như `403` khi method được hỗ trợ nhưng client hiện tại không được quyền dùng.
+`405` says **the target resource exists yet does not support the sent method**. `Allow` must list supported methods on that resource per HTTP rules. Distinguish from `404` for non-existent URIs/resources, and `403` when the method is supported yet the caller lacks permission.
 
-### 6.6 — 406 Not Acceptable và 415 Unsupported Media Type
+### 6.6 — 406 Not Acceptable and 415 Unsupported Media Type
 
-- **406 Not Acceptable**: server không thể cung cấp representation thỏa điều kiện thương lượng nội dung từ `Accept` và không chọn cung cấp representation mặc định thay thế.
-- **415 Unsupported Media Type**: payload dùng media type hoặc content coding mà endpoint không hỗ trợ; ví dụ endpoint chỉ nhận JSON Patch lại được gửi `application/xml`.
+- **406 Not Acceptable**: server cannot provide a representation satisfying `Accept` content negotiation and chooses not to send a default representation.
+- **415 Unsupported Media Type**: payload uses a media type or content coding unsupported by the endpoint, e.g., sending `application/xml` to a JSON-Patch-only endpoint.
 
 ```http
 PATCH /users/42 HTTP/1.1
@@ -361,11 +361,11 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Unsupported Media Type","status":415}
 ```
 
-Không map mọi lỗi parse JSON thành `415` nếu media type đã được chấp nhận nhưng nội dung sai cú pháp; trong trường hợp đó `400` thường hợp lý.
+Do not map JSON parse errors to `415` when the media type was accepted and only the content syntax was broken; `400` fits that case.
 
-### 6.7 — 409 Conflict: trạng thái resource mâu thuẫn với thao tác
+### 6.7 — 409 Conflict: Resource State Conflicts with Operation
 
-Ví dụ đơn đã giao nên không thể hủy:
+Example of a delivered order that cannot be cancelled:
 
 ```http
 POST /orders/123/cancellation-requests HTTP/1.1
@@ -382,25 +382,25 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/order-state-conflict",
   "title": "Order state conflict",
   "status": 409,
-  "detail": "Không thể yêu cầu hủy khi đơn đã giao.",
+  "detail": "Cannot request cancellation once the order is delivered.",
   "code": "ORDER_ALREADY_DELIVERED"
 }
 ```
 
-`409` phù hợp với xung đột do **trạng thái hiện tại của resource**. Nó hữu ích khi client cần đọc trạng thái mới, hỏi lại người dùng hoặc thay đổi luồng nghiệp vụ. Không nên dùng `409` cho mọi dữ liệu không hợp lệ; payload sai trường vẫn có thể là `400/422`.
+`409` fits conflicts caused by **current resource state**. It helps clients re-read new state, prompt users, or switch business flows. Never use `409` for every invalid payload; malformed fields still belong to `400/422`.
 
-Ví dụ tạo tài nguyên với ID duy nhất đã tồn tại có thể là `409`; nếu API hỗ trợ idempotency key và phát hiện đúng một lần gửi lại của cùng thao tác, server có thể trả lại kết quả trước đó theo hợp đồng, **không nhất thiết trả 409**.
+Creating a resource with an already-taken unique ID can return `409`; if an API supports idempotency keys and recognizes a replay of the same operation, it can return the prior outcome per contract **rather than necessarily returning 409**.
 
-### 6.8 — 412 Precondition Failed và 428 Precondition Required
+### 6.8 — 412 Precondition Failed and 428 Precondition Required
 
-Hai client cùng đọc resource phiên bản v1. A cập nhật thành v2; B thử ghi dựa trên v1:
+Two clients read resource v1. A updates to v2; B tries writing based on v1:
 
 ```http
 PATCH /orders/123 HTTP/1.1
 Content-Type: application/merge-patch+json
 If-Match: "order-v1"
 
-{"deliveryAddress":"Địa chỉ B"}
+{"deliveryAddress":"Address B"}
 ```
 
 ```http
@@ -410,15 +410,15 @@ Content-Type: application/problem+json
 {"type":"about:blank","title":"Precondition Failed","status":412}
 ```
 
-**412** là phản hồi khi điều kiện HTTP (`If-Match` chẳng hạn) **không đúng**. Nếu server yêu cầu mọi request sửa phải mang điều kiện mà client không cung cấp, có thể trả **428 Precondition Required**.
+**412** is returned when an HTTP precondition (such as `If-Match`) **evaluates false**. If the server requires every mutation request to carry a precondition and the client omits it, return **428 Precondition Required**.
 
-Chỉ gửi header không đủ: kiểm tra version/ETag và ghi dữ liệu cần là **một thao tác nguyên tử** ở tầng lưu trữ để ngăn lost update.
+Sending headers alone is not enough: checking version/ETag and persisting changes must be **one atomic storage operation** to prevent lost updates.
 
-`409` và `412` đều có thể liên quan đến xung đột, nhưng `412` chính xác hơn khi lỗi xuất phát từ **precondition trong header**. Khi business rule như “đơn đã giao không thể hủy” bị vi phạm, `409` thường diễn đạt rõ hơn.
+Both `409` and `412` involve conflicts, yet `412` is more accurate when the failure stems from **preconditions in request headers**. When business rules like "delivered order cannot be cancelled" are violated, `409` expresses that more clearly.
 
 ### 6.9 — 429 Too Many Requests
 
-Khi client vượt giới hạn yêu cầu:
+When a client exceeds request limits:
 
 ```http
 HTTP/1.1 429 Too Many Requests
@@ -433,25 +433,25 @@ Content-Type: application/problem+json
 }
 ```
 
-`Retry-After` có thể là số giây hoặc ngày giờ hợp lệ; đây là gợi ý **khi nào client nên thử lại**, không đảm bảo lần thử tiếp theo thành công. Hạn mức và chính sách backoff cần được công bố rõ. Nếu cả dịch vụ quá tải hoặc đang bảo trì, `503 Service Unavailable` thường phù hợp hơn `429` theo chính sách giới hạn của một client.
+`Retry-After` can be seconds or a valid HTTP-date; it hints **when to try again** without guaranteeing the next call succeeds. Quotas and backoff policies must be clearly published. If the whole service is overloaded or under maintenance, `503 Service Unavailable` fits better than `429` for a single client's rate limit.
 
-## 7. Nhóm 5xx: lỗi khi server không thực hiện được yêu cầu
+## 7. The 5xx Class: Errors When the Server Cannot Fulfill Requests
 
-**Không bọc 5xx thành 200** chỉ để tránh client nhìn thấy lỗi. Điều đó phá vỡ chỉ số khả dụng, giám sát sự cố và nhiều cơ chế xử lý lỗi của hạ tầng.
+**Never wrap 5xx inside 200** just to hide errors from clients. Doing so breaks availability metrics, incident alerting, and infrastructure error handling.
 
-| Mã | Khi nào phù hợp | Cách phản ứng |
+| Code | When Appropriate | How to React |
 |---|---|---|
-| **500 Internal Server Error** | Server gặp tình huống bất ngờ, không có mã chuyên biệt hơn | Ghi trace, không lộ stack trace; điều tra lỗi |
-| **501 Not Implemented** | Server không hỗ trợ chức năng cần để thực hiện request theo nghĩa của mã, thường liên quan method chưa được nhận diện/hỗ trợ rộng | Đừng dùng thay `405` cho method đã biết nhưng không được phép tại một URI |
-| **502 Bad Gateway** | Thành phần đóng vai trò gateway/proxy nhận phản hồi không hợp lệ từ upstream | Phân tích dependency, xử lý retry có kiểm soát |
-| **503 Service Unavailable** | Dịch vụ tạm thời không sẵn sàng do bảo trì/quá tải hoặc tình huống tương tự | Có thể kèm `Retry-After`; cân nhắc backoff/failover |
-| **504 Gateway Timeout** | Gateway/proxy không nhận được phản hồi upstream kịp thời | Kiểm tra deadline/retry; không tự phát lại side effect thiếu idempotency |
+| **500 Internal Server Error** | Server hit unexpected condition with no more specific code | Log trace, hide stack trace; investigate bug |
+| **501 Not Implemented** | Server lacks functionality required for the request, often unrecognized/broadly unsupported methods | Do not replace `405` for known methods disallowed at a URI |
+| **502 Bad Gateway** | Component acting as gateway/proxy received invalid upstream response | Analyze dependency, apply controlled retries |
+| **503 Service Unavailable** | Service temporarily unavailable due to maintenance/overload or similar | May include `Retry-After`; consider backoff/failover |
+| **504 Gateway Timeout** | Gateway/proxy missed timely upstream response | Check deadlines/retries; do not replay side effects lacking idempotency |
 
-Một HTTP service gọi API bên ngoài rồi timeout cần xác định **vai trò** và hợp đồng của nó. Nếu thực sự là gateway/proxy chờ upstream, `504` có thể phù hợp; nếu ứng dụng xử lý nghiệp vụ trực tiếp và phụ thuộc hiện không sẵn sàng, `503` có thể hợp lý. Không có quy tắc máy móc “mọi dependency timeout đều phải trả 504”.
+An HTTP service calling an external API that times out must evaluate its **role** and contract. If truly acting as a gateway/proxy awaiting an upstream, `504` can fit; if executing direct business logic whose dependency is unavailable, `503` can make sense. There is no mechanical rule that "every dependency timeout must return 504."
 
-### Không làm lộ chi tiết hạ tầng trong lỗi 5xx
+### Never Leak Infrastructure Details in 5xx Errors
 
-Sai:
+Wrong:
 
 ```json
 {
@@ -460,7 +460,7 @@ Sai:
 }
 ```
 
-Tốt hơn:
+Better:
 
 ```http
 HTTP/1.1 500 Internal Server Error
@@ -470,50 +470,50 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/internal",
   "title": "Internal Server Error",
   "status": 500,
-  "detail": "Không thể hoàn thành yêu cầu vào lúc này.",
+  "detail": "Unable to complete the request at this time.",
   "code": "INTERNAL_ERROR",
   "traceId": "req-8c91"
 }
 ```
 
-Stack trace, thông tin kết nối, SQL, token và dữ liệu cá nhân phải được bảo vệ trong log/telemetry theo chính sách, không gửi về client. `traceId` cho phép hỗ trợ tìm sự cố mà không tiết lộ nội dung nhạy cảm.
+Stack traces, connection strings, SQL, tokens, and personal data must be safeguarded inside logs/telemetry per policy, never sent to clients. `traceId` lets support look up incidents without exposing sensitive content.
 
-## 8. Bảng tra chọn status theo HTTP method và tình huống
+## 8. Lookup Table for Status by HTTP Method and Scenario
 
-| Method / thao tác | Kết quả | Status thường phù hợp |
+| Method / Operation | Outcome | Usually Appropriate Status |
 |---|---|---|
-| `GET /orders/123` | Resource tồn tại, trả JSON | **200** |
-| `GET /orders/123` | ID không tồn tại hoặc phải che giấu | **404** |
-| `GET /orders?status=NEW` | Truy vấn hợp lệ, danh sách trống | **200** + collection rỗng |
-| `GET /orders/123` với validator | Nội dung không đổi với `If-None-Match` | **304** |
-| `HEAD /files/guide.pdf` | Metadata hợp lệ, không body | **200** hoặc mã tương ứng |
-| `POST /orders` | Tạo đơn và cấp URI | **201** + `Location` |
-| `POST /report-jobs` | Đưa việc vào hàng đợi | **202** + cách kiểm tra job |
-| `POST /payments` | Payload đúng nhưng vi phạm điều kiện nghiệp vụ | **409** hoặc **422** theo nguồn lỗi/hợp đồng |
-| `PUT /profiles/42` | Tạo tại URI xác định | **201** |
-| `PUT /profiles/42` | Thay thế thành công, trả representation | **200** |
-| `PUT /profiles/42` | Thay thế thành công, không trả body | **204** |
-| `PATCH /orders/123` | Thay đổi thành công, không body | **204** |
-| `PATCH /orders/123` | `If-Match` đã lỗi thời | **412** |
-| `PATCH /orders/123` | Thiếu `If-Match` bắt buộc | **428** |
-| `DELETE /sessions/s-123` | Xóa thành công, không body | **204** |
-| `DELETE /objects/9` | Đã nhận yêu cầu xóa nền | **202** |
-| Bất kỳ endpoint được bảo vệ | Không có credential hợp lệ | **401** + `WWW-Authenticate` |
-| Bất kỳ endpoint được bảo vệ | Không có quyền thực hiện | **403** hoặc **404** khi cần ẩn |
-| Gửi method không hỗ trợ ở resource tồn tại | `PUT` tới URI chỉ đọc | **405** + `Allow` |
-| Gửi body kiểu không được hỗ trợ | XML tới endpoint chỉ nhận JSON | **415** |
-| Gửi quá nhiều request | Vượt quota/rate limit | **429** |
-| Lỗi nội bộ chưa dự kiến | Null dereference, xử lý exception không mong muốn | **500** |
-| Dịch vụ tạm ngừng/quá tải | Không thể xử lý ngay | **503** |
-| Gateway chờ upstream quá hạn | Timeout giữa các tầng proxy | **504** |
+| `GET /orders/123` | Resource exists, returns JSON | **200** |
+| `GET /orders/123` | ID missing or must be concealed | **404** |
+| `GET /orders?status=NEW` | Valid query, empty list | **200** + empty collection |
+| `GET /orders/123` with validator | Content unchanged for `If-None-Match` | **304** |
+| `HEAD /files/guide.pdf` | Valid metadata, no body | **200** or matching status |
+| `POST /orders` | Order created and assigned URI | **201** + `Location` |
+| `POST /report-jobs` | Job placed onto queue | **202** + job check mechanism |
+| `POST /payments` | Valid payload violates business rules | **409** or **422** per fault/contract |
+| `PUT /profiles/42` | Created at client-specified URI | **201** |
+| `PUT /profiles/42` | Replaced successfully, returns representation | **200** |
+| `PUT /profiles/42` | Replaced successfully, no body | **204** |
+| `PATCH /orders/123` | Modified successfully, no body | **204** |
+| `PATCH /orders/123` | Stale `If-Match` | **412** |
+| `PATCH /orders/123` | Missing required `If-Match` | **428** |
+| `DELETE /sessions/s-123` | Deleted successfully, no body | **204** |
+| `DELETE /objects/9` | Accepted background deletion request | **202** |
+| Any protected endpoint | No valid credentials | **401** + `WWW-Authenticate` |
+| Any protected endpoint | Lacks permission to execute | **403** or **404** to conceal |
+| Unsupported method on existing resource | `PUT` to read-only URI | **405** + `Allow` |
+| Unsupported request body format | XML to JSON-only endpoint | **415** |
+| Excessive requests | Exceeds quota/rate limit | **429** |
+| Unexpected internal bug | Null dereference, unhandled exception | **500** |
+| Service paused/overloaded | Cannot process right now | **503** |
+| Gateway timed out awaiting upstream | Proxy-layer timeout | **504** |
 
-**Bảng không có nghĩa mỗi endpoint phải hỗ trợ tất cả các trường hợp.** Hợp đồng cần chọn tập status thực sự có thể trả, dựa trên resource, business rule và hành vi triển khai.
+**This table does not mean every endpoint must support all cases.** Contracts should pick the statuses actually possible given resources, business rules, and implementation behavior.
 
-## 9. Lỗi nghiệp vụ và lỗi HTTP: tránh hai cực đoan
+## 9. Business Errors vs. HTTP Errors: Avoiding Both Extremes
 
-Có hai kiểu thiết kế lệch thường gặp.
+Two common skewed designs occur.
 
-**Cực đoan 1: Mọi kết quả đều HTTP 200.**
+**Extreme 1: Every outcome is HTTP 200.**
 
 ```http
 HTTP/1.1 200 OK
@@ -522,9 +522,9 @@ Content-Type: application/json
 {"success":false,"errorCode":"INSUFFICIENT_STOCK"}
 ```
 
-Nếu client đang **yêu cầu tạo đơn hàng** và server từ chối vì hàng tồn không đủ, HTTP request **không đạt ý định tạo đơn**. Một response `409 Conflict` hoặc `422 Unprocessable Content` được chọn theo hợp đồng sẽ phản ánh thực tế rõ hơn, kèm mã `INSUFFICIENT_STOCK` trong body lỗi.
+If the client is **requesting to create an order** and the server rejects it due to low stock, the HTTP request **did not achieve order creation**. A `409 Conflict` or `422 Unprocessable Content` chosen per contract reflects reality far better, with `INSUFFICIENT_STOCK` in the error body.
 
-**Cực đoan 2: Mọi trạng thái nghiệp vụ không thuận lợi đều HTTP lỗi.**
+**Extreme 2: Every unfavorable business state is an HTTP error.**
 
 ```http
 GET /orders/123 HTTP/1.1
@@ -537,47 +537,47 @@ Content-Type: application/json
 {"id":"123","status":"REJECTED","rejectionReason":"PAYMENT_DECLINED"}
 ```
 
-Đây là **thành công HTTP**: đã lấy được trạng thái đơn hàng. Nếu thay bằng `500` hoặc `409` chỉ vì `status=REJECTED`, API mất khả năng mô tả resource đúng nghĩa.
+This is an **HTTP success**: retrieving order status succeeded. Replacing it with `500` or `409` merely because `status=REJECTED` destroys the API's ability to describe resource state accurately.
 
-### Ba câu hỏi phân biệt
+### Three Distinguishing Questions
 
-1. **Operation của request là gì?** Đọc resource hay yêu cầu thay đổi?
-2. **Operation có được thực hiện như hợp đồng hay bị từ chối?** Đọc thành công một trạng thái “FAILED” vẫn là thành công; yêu cầu tạo bị từ chối do quy tắc thì không.
-3. **Client nên làm gì?** Tiếp tục hiển thị trạng thái, chỉnh payload, đăng nhập, xử lý conflict hay retry sau?
+1. **What is the request's operation?** Reading a resource or requesting a state change?
+2. **Did the operation execute per contract or get rejected?** Successfully reading a "FAILED" status is still a success; a rejected creation request is not.
+3. **What should the client do?** Display status, edit payload, log in, resolve conflict, or retry later?
 
-Một resource job ở trạng thái `FAILED` thường được đọc bằng `GET → 200`; một request **tạo job** thất bại do payload sai cần `4xx`, do server không thực thi được cần `5xx`. Sự khác nhau nằm ở **request đang được xử lý**, không nằm ở một từ “FAILED”.
+A job resource in `FAILED` state is normally read with `GET -> 200`; a **create-job** request rejected due to invalid payload needs `4xx`, or `5xx` if the server cannot execute it. The difference lies in **the request being processed**, not in the word "FAILED."
 
-## 10. Empty result, not found, conflict và validation: tình huống biên
+## 10. Empty Results, Not Found, Conflict, and Validation: Edge Cases
 
-| Tình huống | Cách hiểu | Status thường phù hợp |
+| Scenario | Interpretation | Usually Appropriate Status |
 |---|---|---|
-| Tìm kiếm danh sách không có kết quả | Tập resource hợp lệ, truy vấn thành công | `200` với `[]`/danh sách rỗng |
-| Lấy resource cụ thể theo ID sai | Resource được định danh không tồn tại | `404` |
-| Tài nguyên từng tồn tại, biết đã biến mất lâu dài | Trạng thái đã mất vĩnh viễn theo server | Có thể `410` |
-| Gửi số lượng `-1` | Payload không đáp ứng ràng buộc nội dung | `400` hoặc `422` tùy hợp đồng |
-| Gửi JSON sai dấu ngoặc | Không thể parse cú pháp | `400` |
-| Cập nhật đơn đã giao thành `PENDING` | Xung đột trạng thái nghiệp vụ | `409` |
-| Ghi bản cũ với `If-Match` | Precondition sai | `412` |
-| Thiếu header đồng thời bắt buộc | API yêu cầu precondition | `428` |
-| Gửi token hết hạn | Chưa có xác thực hợp lệ | `401` |
-| User không có quyền truy cập resource | Request bị từ chối | `403` hoặc `404` để ẩn |
-| Tải báo cáo đã tạo và sẵn sàng | Đọc representation được phép | `200` hoặc `206` khi có range request hợp lệ |
-| Job báo cáo đã chạy xong nhưng kết quả rỗng | Trạng thái job/không có dòng báo cáo là dữ liệu nghiệp vụ | `200` với trạng thái/dữ liệu phù hợp |
-| Đặt hàng đã tạo nhưng thanh toán chờ xác nhận | Resource đơn tồn tại, trạng thái giao dịch chưa xong | `201` tạo đơn hoặc `202` nếu chỉ nhận xử lý, tùy hợp đồng |
+| Search list returns zero matches | Valid resource set, query succeeded | `200` with `[]`/empty list |
+| Fetch specific resource by invalid ID | Identified resource does not exist | `404` |
+| Resource existed, known permanently gone | Permanently gone per server | Possibly `410` |
+| Sending quantity `-1` | Payload violates content constraints | `400` or `422` per contract |
+| Sending malformed JSON braces | Cannot parse syntax | `400` |
+| Updating delivered order to `PENDING` | Business state conflict | `409` |
+| Writing stale copy with `If-Match` | Precondition failed | `412` |
+| Missing mandatory concurrency header | API requires precondition | `428` |
+| Sending expired token | Lacks valid authentication | `401` |
+| User lacks permission on resource | Request refused | `403`, or `404` to hide |
+| Downloading generated, ready report | Reading authorized representation | `200`, or `206` on valid range request |
+| Report job finished with zero rows | Job state/empty report rows are business data | `200` with appropriate state/data |
+| Order created with pending payment | Order resource exists, payment incomplete | `201` creating order or `202` if only queued, per contract |
 
-Cần phân biệt **không có dữ liệu** với **không có resource**. Client có thể lọc danh sách ra rỗng; đó là kết quả bình thường. Nhưng `GET /orders/id-sai` không thể tạo representation của resource được yêu cầu.
+Distinguish **no data** from **no resource**. Clients can filter a list down to empty; that is normal. Yet `GET /orders/bad-id` cannot produce a representation of the requested resource.
 
-## 11. Problem Details: chuẩn hóa response lỗi mà không phá vỡ status
+## 11. Problem Details: Standardizing Error Responses Without Breaking Statuses
 
-**Problem Details for HTTP APIs (RFC 9457)** cung cấp cấu trúc phổ biến cho response lỗi, thường với media type `application/problem+json`. Những trường cơ bản:
+**Problem Details for HTTP APIs (RFC 9457)** provides a common structure for error responses, usually with media type `application/problem+json`. Core fields:
 
-- `type`: URI định danh loại vấn đề; `about:blank` biểu thị vấn đề chung gắn với status HTTP.
-- `title`: tiêu đề ngắn cho loại vấn đề.
-- `status`: mã HTTP liên quan tới vấn đề; phải nhất quán với status response trong tình huống thông thường.
-- `detail`: mô tả cụ thể sự cố cho trường hợp hiện tại.
-- `instance`: URI tham chiếu lần xuất hiện vấn đề cụ thể, khi hữu ích.
+- `type`: URI identifying the problem type; `about:blank` denotes a generic problem tied to the HTTP status.
+- `title`: short title for the problem type.
+- `status`: HTTP code associated with the problem; must match the response status in normal cases.
+- `detail`: specific description of this occurrence.
+- `instance`: URI referencing this specific occurrence when helpful.
 
-Các trường mở rộng như `code`, `traceId`, `errors` là **hợp đồng của API**, không phải thành phần chuẩn bắt buộc. Ví dụ:
+Extensions such as `code`, `traceId`, and `errors` belong to **the API's contract**, not mandatory standard members. Example:
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -587,54 +587,54 @@ Content-Type: application/problem+json
   "type": "https://api.example.test/problems/validation",
   "title": "Validation failed",
   "status": 422,
-  "detail": "Request chứa dữ liệu không hợp lệ.",
+  "detail": "Request contains invalid data.",
   "instance": "/problems/occurrences/req-8c91",
   "code": "VALIDATION_FAILED",
   "traceId": "req-8c91",
   "errors": [
-    {"field":"items[0].quantity","message":"Phải lớn hơn 0"},
-    {"field":"shippingAddress.zip","message":"Không đúng định dạng"}
+    {"field":"items[0].quantity","message":"Must be greater than 0"},
+    {"field":"shippingAddress.zip","message":"Invalid format"}
   ]
 }
 ```
 
-**Không dùng `status: 422` trong body nhưng HTTP status là 200.** Điều đó khiến hai tầng thông tin mâu thuẫn.
+**Never send `status: 422` in the body with an HTTP status of 200.** That makes the two layers contradict each other.
 
-### Quy tắc thiết kế lỗi có ích cho client
+### Rules for Designing Client-Friendly Errors
 
-1. **Mỗi lỗi có status đúng và mã lỗi ứng dụng ổn định.** `status` dành cho xử lý HTTP; `code` giúp hiển thị/thực hiện logic nghiệp vụ cụ thể.
-2. **`type` định danh loại lỗi**, nên ổn định và có tài liệu mô tả, nhất là khi client công khai phụ thuộc.
-3. **`detail` dành cho con người**, có thể thay đổi nội dung/ngôn ngữ; client không nên parse chuỗi `detail` để phân nhánh logic.
-4. **Không đưa stack trace, SQL, nội dung token hoặc PII** vào error response.
-5. **Giữ trace/correlation ID** để tìm log tương ứng; bảo vệ log theo chính sách.
-6. **Không tùy tiện ánh xạ mọi exception thành `200` hay `400`**. Lỗi không được dự kiến nên được nhận diện, ghi nhận và phản hồi phù hợp.
+1. **Every error has an accurate status and stable app error code.** `status` drives HTTP handling; `code` drives specific business UI/logic.
+2. **`type` identifies the error category**, remaining stable with documentation, especially for public clients.
+3. **`detail` is for humans**, changeable in wording/language; clients must never parse `detail` strings for branching logic.
+4. **Never include stack traces, SQL, raw tokens, or PII** in error responses.
+5. **Include trace/correlation IDs** to locate logs; protect logs per policy.
+6. **Never blindly map all exceptions to `200` or `400`**. Unexpected faults must be detected, logged, and returned safely.
 
-### Có cần envelope chung cho thành công và lỗi?
+### Do You Need One Envelope for Both Success and Errors?
 
-API có thể chọn cấu trúc nhất quán cho dữ liệu thành công, ví dụ:
+An API may use a consistent wrapper for success data, e.g.:
 
 ```json
 {"data":{"id":"123","status":"PAID"},"meta":{"traceId":"req-123"}}
 ```
 
-Nhưng không vì có `data`/`meta` mà phải bọc lỗi thành `200`. Một cách đơn giản:
+Yet having `data`/`meta` is no reason to wrap errors in `200`. A clean approach:
 
-- Thành công: status `2xx` với representation của resource (hoặc `204` không body).
-- Lỗi: status `4xx/5xx` và body `application/problem+json`.
-- Các mã `304`, `1xx` và những trường hợp không có body tuân thủ quy tắc riêng của HTTP.
+- Success: `2xx` status with resource representation (or `204` without body).
+- Error: `4xx/5xx` status and `application/problem+json` body.
+- `304`, `1xx`, and bodyless responses obey their own HTTP rules.
 
-## 12. Status, caching và tính nhất quán
+## 12. Status, Caching, and Consistency
 
-Một sai lầm khi biến lỗi thành `200` là **cache có thể lưu phản hồi lỗi như một representation thành công** tùy header và chính sách. Điều này đặc biệt nguy hiểm với dữ liệu riêng tư và các lỗi tạm thời.
+A danger of converting errors to `200` is that **caches may store error responses as valid representations** depending on headers and policy. This is especially hazardous for private data and transient faults.
 
-- **200** với GET có thể được cache nếu điều kiện cache cho phép; cần thiết kế `Cache-Control` và `Vary`.
-- **304** là phản hồi xác thực cache, không có body, sử dụng cùng validator thích hợp.
-- **404** và **410** có thể có khả năng cache theo quy tắc HTTP; cần kiểm soát thời hạn khi resource có thể xuất hiện hoặc thay đổi.
-- **429** và **503** cần thể hiện tình trạng giới hạn/tạm thời rõ, có thể kèm `Retry-After`; không giả định các lỗi này luôn cache được.
-- **204** và **304** không có response body; client không nên mong JSON.
-- Dữ liệu cần xác thực/nhạy cảm phải được cấu hình cache thận trọng, đặc biệt với bộ nhớ đệm dùng chung.
+- **200** on GET can be cached if cache rules permit; design `Cache-Control` and `Vary`.
+- **304** is a cache validation response with no body, using matching validators.
+- **404** and **410** are cacheable under HTTP rules; control lifetimes when resources can appear or change.
+- **429** and **503** must clearly signal rate limits/temporary outages, optionally with `Retry-After`; do not assume they are cacheable.
+- **204** and **304** have no response bodies; clients must not expect JSON.
+- Authenticated/sensitive data requires strict cache settings, especially with shared caches.
 
-Ví dụ hóa đơn nhạy cảm:
+Sensitive invoice example:
 
 ```http
 HTTP/1.1 200 OK
@@ -644,27 +644,27 @@ Cache-Control: private, no-store
 {"id":"invoice-99","customerId":"42","amountMinor":600000}
 ```
 
-`Cache-Control: no-store` yêu cầu cache không lưu response; `private` giới hạn dùng chung khi được cache. Chính sách cụ thể phải phù hợp rủi ro của dữ liệu và yêu cầu vận hành.
+`Cache-Control: no-store` instructs caches not to store the response; `private` restricts shared caches when cached. Concrete policies must fit data risk and operational needs.
 
-## 13. Status, retry và idempotency
+## 13. Status, Retries, and Idempotency
 
-Không phải cứ gặp lỗi `5xx` là client có thể phát lại request. Một `POST /payments` có thể **đã thu tiền** nhưng response bị mất, hoặc server trả lỗi do bước ghi nhận trạng thái phụ thất bại. Retry mù quáng có nguy cơ thu tiền hai lần.
+Not every `5xx` can simply be replayed by clients. A `POST /payments` may have **already charged money** before the response dropped, or failed on a secondary logging step. Blind retries risk double-charging.
 
-### Quy tắc thực tế
+### Practical Rules
 
-| Response / tình huống | Hành động client thường phù hợp | Điều kiện |
+| Response / Situation | Usually Appropriate Client Action | Conditions |
 |---|---|---|
-| `400/422` | Sửa request theo lỗi trả về | Không tự retry y nguyên |
-| `401` | Xác thực/lấy token mới theo cơ chế hợp lệ | Tránh vòng lặp refresh token |
-| `403/404` | Không retry y nguyên để “chữa lỗi” | Có thể cần cập nhật quyền hoặc resource |
-| `409` | Đọc lại trạng thái, xử lý conflict hoặc thay đổi nghiệp vụ | Không retry mù quáng |
-| `412` | GET trạng thái/ETag mới, quyết định cập nhật lại | Không ghi đè thay đổi người khác |
-| `429` | Tôn trọng `Retry-After`, backoff và hạn mức | Tránh thác retry |
-| `503` | Backoff, failover hoặc hiển thị tạm gián đoạn | Chỉ retry khi an toàn về ngữ nghĩa |
-| `502/504` | Phân biệt lỗi gateway; kiểm tra deadline | POST có side effect cần idempotency |
-| Mất kết nối/timeout trước response | Không biết server đã xử lý chưa | Không suy luận “chưa xử lý” từ thiếu response |
+| `400/422` | Fix request based on returned errors | Never retry identically |
+| `401` | Authenticate/obtain fresh token via valid flow | Avoid token refresh loops |
+| `403/404` | Do not retry identically to "fix" error | May need updated permissions or resource |
+| `409` | Re-read state, handle conflict, or switch business flow | Never blindly retry |
+| `412` | GET fresh state/ETag, decide whether to reapply | Do not overwrite others' edits |
+| `429` | Honor `Retry-After`, backoff, and limits | Avoid retry storms |
+| `503` | Backoff, failover, or show temporary outage | Retry only when semantically safe |
+| `502/504` | Distinguish gateway faults; check deadlines | Side-effecting POSTs need idempotency |
+| Connection lost/timeout before response | Unknown whether server processed | Never infer "unprocessed" from missing response |
 
-### Dùng idempotency key cho thao tác có tác dụng phụ
+### Using Idempotency Keys for Side-Effecting Operations
 
 ```http
 POST /payments HTTP/1.1
@@ -674,17 +674,17 @@ Idempotency-Key: payment-order-123-01
 {"orderId":"123","amountMinor":850000,"currency":"VND"}
 ```
 
-Cơ chế chống xử lý lặp nên gắn key với danh tính/tenant/phạm vi thao tác và nội dung request; lưu trạng thái bền vững, bảo đảm đồng bộ và xác định hành vi khi key lặp nhưng payload khác. Khi gặp request giống hệt, server nên trả lại kết quả theo hợp đồng đã công bố thay vì tạo thanh toán mới. Khi payload thay đổi với cùng key, có thể trả `409 Conflict` hoặc mã lỗi phù hợp được tài liệu hóa.
+Deduplication mechanisms should bind the key to caller identity/tenant/operation scope and request payload, persist state durably, enforce atomicity, and define behavior when the same key arrives with a different payload. On identical replays, return the outcome per published contract instead of creating a new payment. When payload differs for the same key, `409 Conflict` or a documented error code can be returned.
 
-**Không có status code nào tự bảo đảm exactly-once** xuyên các hệ thống. Idempotency, outbox/reconciliation và chính sách xử lý sự cố phải được triển khai ở tầng ứng dụng/giao dịch, đặc biệt với thanh toán hoặc kho vận.
+**No status code by itself guarantees exactly-once** across systems. Idempotency, outbox/reconciliation, and incident handling must be built at the application/transaction layer, especially for payments or inventory.
 
-## 14. Cập nhật đồng thời: 409 khác 412
+## 14. Concurrent Updates: 409 vs. 412
 
-Với REST API nhiều client cùng cập nhật, một lỗi rất phổ biến là **lost update**. Cần phân biệt:
+In multi-client REST APIs, a very common bug is **lost updates**. Distinguish:
 
-- **409 Conflict**: thao tác xung đột với trạng thái/luật nghiệp vụ hiện hành. Ví dụ yêu cầu hủy đơn đã giao.
-- **412 Precondition Failed**: điều kiện HTTP gửi trong request không thỏa mãn. Ví dụ `If-Match: "order-v5"` trong khi resource hiện là v6.
-- **428 Precondition Required**: server bắt buộc dùng conditional request mà client chưa cung cấp điều kiện.
+- **409 Conflict**: operation conflicts with current resource state/business rules. Example: cancelling a shipped order.
+- **412 Precondition Failed**: HTTP condition sent in the request evaluated false. Example: `If-Match: "order-v5"` when resource is already v6.
+- **428 Precondition Required**: server requires conditional requests and client omitted the precondition.
 
 ```mermaid
 sequenceDiagram
@@ -706,13 +706,13 @@ sequenceDiagram
   S-->>B: 412 Precondition Failed
 ```
 
-`ETag` có thể dùng để liên kết trạng thái đã đọc với lần ghi; không nhất thiết là chuỗi số version. Với `If-Match`, cần dùng validator phù hợp và cập nhật dữ liệu nguyên tử. Không chỉ so sánh chuỗi ETag trong controller rồi ghi dữ liệu bằng một câu SQL khác không có điều kiện vì có thể tạo race condition.
+`ETag` can tie the read state to the write; it does not have to be a raw version number string. With `If-Match`, use proper validators and atomic storage updates. Never compare ETag strings in the controller and then run a separate unconditional SQL write, which leaves a race window.
 
-## 15. Thiết kế lỗi với Java/Spring
+## 15. Designing Errors with Java/Spring
 
-Spring MVC hỗ trợ truyền status qua `ResponseEntity`, annotation và cơ chế xử lý exception. Với Spring Framework 6 / Spring Boot 3, lớp **`ProblemDetail`** hỗ trợ biểu diễn lỗi theo mô hình Problem Details.
+Spring MVC supports setting statuses via `ResponseEntity`, annotations, and exception handlers. With Spring Framework 6 / Spring Boot 3, **`ProblemDetail`** supports representing errors under Problem Details.
 
-### 15.1 Controller trả kết quả đúng ngữ nghĩa
+### 15.1 Controller Returning Semantically Accurate Results
 
 ```java
 import java.net.URI;
@@ -731,7 +731,7 @@ class OrderController {
 
     @GetMapping("/{id}")
     ResponseEntity<OrderView> get(@PathVariable UUID id) {
-        OrderView order = orders.findById(id); // ném OrderNotFoundException
+        OrderView order = orders.findById(id); // throws OrderNotFoundException
         return ResponseEntity.ok().eTag(order.etag()).body(order);
     }
 
@@ -752,16 +752,16 @@ class OrderController {
 }
 ```
 
-Điểm đáng chú ý:
+Key points:
 
-- `GET` tồn tại → `200`; resource không tồn tại → service ném exception để advice trả `404`.
-- `POST` tạo resource → `201` và `Location`.
-- `DELETE` thành công, không cần body → `204`.
-- Không có nhánh nào trả `200` với body `success:false`.
+- Existing `GET` -> `200`; missing resource -> service throws exception so advice returns `404`.
+- `POST` creates resource -> `201` and `Location`.
+- Successful `DELETE`, no body needed -> `204`.
+- No branch returns `200` with `success:false`.
 
-Các kiểu `OrderService`, `OrderView`, `CreateOrderRequest` và exception là abstraction minh họa cần triển khai riêng. Trong ứng dụng thật còn phải xác thực, kiểm tra quyền resource, validate DTO, quản lý transaction và lựa chọn response cho resource đã bị xóa.
+`OrderService`, `OrderView`, `CreateOrderRequest`, and exceptions are illustrative abstractions to implement separately. Production apps also need auth, per-resource authorization, DTO validation, transaction management, and response choices for deleted resources.
 
-### 15.2 Mapping exception thành ProblemDetail
+### 15.2 Mapping Exceptions to ProblemDetail
 
 ```java
 import java.net.URI;
@@ -779,7 +779,7 @@ class ApiExceptionHandler {
     ResponseEntity<ProblemDetail> onNotFound(OrderNotFoundException ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
                 HttpStatus.NOT_FOUND,
-                "Không tìm thấy đơn hàng được yêu cầu."
+                "The requested order was not found."
         );
         p.setTitle("Order not found");
         p.setType(URI.create(
@@ -796,7 +796,7 @@ class ApiExceptionHandler {
             OrderStateConflictException ex) {
         ProblemDetail p = ProblemDetail.forStatusAndDetail(
                 HttpStatus.CONFLICT,
-                "Trạng thái đơn hàng không cho phép thao tác này."
+                "The order state does not allow this operation."
         );
         p.setTitle("Order state conflict");
         p.setType(URI.create(
@@ -810,11 +810,11 @@ class ApiExceptionHandler {
 }
 ```
 
-Đây là ví dụ tổ chức mã theo khái niệm; để chạy thực tế phải định nghĩa exception và service, kiểm tra xử lý validation/authentication/security, các cấu hình Spring phiên bản đang dùng và exception từ lớp hạ tầng. Không tự động phát sinh response `422` cho tất cả lỗi `@Valid` nếu chưa cấu hình handler.
+This illustrates conceptual code organization; real execution requires defining exceptions and services, checking validation/auth/security handling, Spring version config, and infrastructure exceptions. `@Valid` errors will not automatically return `422` without configuring a matching handler.
 
-### 15.3 Tránh handler toàn cục trả 200
+### 15.3 Avoid Global Handlers Returning 200
 
-Thiết kế sai:
+Wrong design:
 
 ```java
 @ExceptionHandler(Exception.class)
@@ -824,16 +824,16 @@ ResponseEntity<?> handleAny(Exception ex) {
 }
 ```
 
-Bất kỳ lỗi nào cũng bị chuyển thành HTTP success, từ ngoại lệ validation đến kết nối database. Tệ hơn, trả `ex.getMessage()` có thể làm lộ dữ liệu nhạy cảm.
+Every error gets turned into HTTP success, from validation exceptions to database connection failures. Worse, returning `ex.getMessage()` can leak sensitive details.
 
-Nếu có handler dự phòng cho lỗi chưa dự kiến, nên:
+If adding a fallback handler for unexpected faults, it should:
 
-1. Ghi log có kiểm soát với trace/correlation ID và bảo vệ PII.
-2. Trả `500` hoặc mã phù hợp theo nguồn lỗi, với ProblemDetail chung không lộ thông tin nội bộ.
-3. Cho framework/Spring Security xử lý đúng các lỗi xác thực, quyền, media type và validation theo thiết kế.
-4. Đảm bảo status nằm ở HTTP response thực tế; không chỉ nằm trong DTO.
+1. Log in a controlled way with trace/correlation IDs while protecting PII.
+2. Return `500` or an error-source-appropriate status, with generic ProblemDetail leaking no internals.
+3. Let the framework/Spring Security handle auth, permission, media type, and validation errors per design.
+4. Put the status on the actual HTTP response, not merely inside a DTO.
 
-Ví dụ định hướng xử lý fallback (cần ghép vào exception mapping hiện hữu một cách thận trọng):
+Illustrative fallback pattern (integrate carefully with existing exception mappings):
 
 ```java
 @ExceptionHandler(UnexpectedServiceException.class)
@@ -841,7 +841,7 @@ ResponseEntity<ProblemDetail> onUnexpected(
         UnexpectedServiceException ex) {
     ProblemDetail p = ProblemDetail.forStatusAndDetail(
             HttpStatus.INTERNAL_SERVER_ERROR,
-            "Không thể hoàn thành yêu cầu."
+            "Unable to complete the request."
     );
     p.setProperty("code", "INTERNAL_ERROR");
     return ResponseEntity
@@ -851,17 +851,17 @@ ResponseEntity<ProblemDetail> onUnexpected(
 }
 ```
 
-Một exception tùy chỉnh ở đây chỉ đại diện cho lỗi server không dự kiến. Không nên tạo `@ExceptionHandler(Exception.class)` mà không hiểu thứ tự các handler và đặc biệt là cơ chế exception của security filter.
+A custom exception here stands only for unexpected server errors. Never declare `@ExceptionHandler(Exception.class)` without understanding handler ordering and especially security filter exception flows.
 
-## 16. OpenAPI: công bố status và schema để client hiểu đúng
+## 16. OpenAPI: Publishing Statuses and Schemas Clearly for Clients
 
-OpenAPI nên liệt kê **status thực sự có thể trả**, bao gồm thành công, lỗi validation, không tìm thấy, xung đột, xác thực và những lỗi hệ thống cần thiết. Ví dụ tài liệu tối giản:
+OpenAPI should list **every status actually returnable**, covering success, validation errors, not found, conflicts, authentication, and relevant system errors. Minimal documentation example:
 
 ```yaml
 paths:
   /orders/{orderId}:
     get:
-      summary: Lấy đơn hàng
+      summary: Retrieve an order
       parameters:
         - name: orderId
           in: path
@@ -870,19 +870,19 @@ paths:
             type: string
       responses:
         "200":
-          description: Lấy đơn hàng thành công
+          description: Order retrieved successfully
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Order"
         "401":
-          description: Cần xác thực
+          description: Authentication required
           content:
             application/problem+json:
               schema:
                 $ref: "#/components/schemas/Problem"
         "404":
-          description: Không tìm thấy đơn hàng
+          description: Order not found
           content:
             application/problem+json:
               schema:
@@ -890,7 +890,7 @@ paths:
 
   /orders:
     post:
-      summary: Tạo đơn hàng
+      summary: Create an order
       requestBody:
         required: true
         content:
@@ -899,62 +899,62 @@ paths:
               $ref: "#/components/schemas/CreateOrderRequest"
       responses:
         "201":
-          description: Đơn hàng đã được tạo
+          description: Order created
           headers:
             Location:
-              description: URI của đơn hàng mới
+              description: URI of the new order
               schema:
                 type: string
         "400":
-          description: Request sai cú pháp
+          description: Malformed request syntax
         "409":
-          description: Xung đột trạng thái nghiệp vụ
+          description: Business state conflict
         "422":
-          description: Dữ liệu hợp lệ cú pháp nhưng không xử lý được
+          description: Syntactically valid data that cannot be processed
         "503":
-          description: Dịch vụ tạm thời không sẵn sàng
+          description: Service temporarily unavailable
 ```
 
-Đây là **trích đoạn** minh họa, chưa có định nghĩa `components.schemas` và `securitySchemes` nên chưa phải tài liệu OpenAPI hoàn chỉnh. Trong tài liệu thực tế, cần khai báo schema response thành công và lỗi, header (`ETag`/`Retry-After`/`WWW-Authenticate` khi áp dụng), media type, phương thức và security requirements.
+This is an illustrative **excerpt**, omitting `components.schemas` and `securitySchemes`, so it is not a complete OpenAPI spec. In real specs, declare success and error response schemas, headers (`ETag`/`Retry-After`/`WWW-Authenticate` where applicable), media types, methods, and security requirements.
 
-Không nên mô tả API chỉ có một response:
+Never document an API with only one response:
 
 ```yaml
 responses:
   "200":
-    description: "Mọi kết quả đều trả HTTP 200"
+    description: "All outcomes return HTTP 200"
 ```
 
-Cách này khiến client code generator, contract test và người dùng API mất cơ sở phân nhánh theo giao thức.
+Doing so deprives client generators, contract tests, and API users of protocol-level branching.
 
-## 17. Kiểm thử status: kiểm tra HTTP response thật
+## 17. Testing Statuses: Verify Real HTTP Responses
 
-Kiểm thử phải xác minh **mã HTTP, body, header và trạng thái hệ thống**, không chỉ kiểm tra một trường JSON.
+Tests must verify **HTTP status, body, headers, and system state**, not just one JSON field.
 
-### Ma trận kiểm thử tối thiểu
+### Minimum Test Matrix
 
-| Tình huống | Kỳ vọng | Điều cần khẳng định thêm |
+| Scenario | Expected | Additional Assertions |
 |---|---|---|
-| GET resource tồn tại | `200` | Body đúng và chỉ có dữ liệu được phép |
-| GET theo ID không tồn tại | `404` | Problem Details đúng type/code, không lộ dữ liệu |
-| GET collection rỗng | `200` | Danh sách rỗng theo schema |
-| GET với ETag còn hợp lệ | `304` | Không có body, có validator/cache header phù hợp |
-| POST tạo thành công | `201` | `Location` trỏ resource mới; dữ liệu được lưu |
-| POST tạo job nền | `202` | Có cách theo dõi, trạng thái khởi đầu rõ |
-| PATCH với `If-Match` cũ | `412` | Resource không bị ghi đè |
-| POST sai JSON | `400` | Error body nhất quán, không phải 200 |
-| POST payload vi phạm nghiệp vụ | `422` hoặc `409` theo hợp đồng | Không có side effect nếu request bị từ chối |
-| Thiếu credential | `401` | `WWW-Authenticate` phù hợp |
-| Không có quyền | `403` hoặc `404` theo chính sách | Không rò rỉ dữ liệu tenant khác |
-| Gửi method không hỗ trợ | `405` | `Allow` đúng |
-| Vượt rate limit | `429` | `Retry-After` khi có, không tạo hiệu ứng lặp |
-| Server lỗi chưa dự kiến | `500` | Không lộ stack trace, có trace ID |
-| Phụ thuộc tạm thời hỏng | `503` hoặc mã phù hợp vai trò | Client biết chính sách retry/backoff |
-| DELETE thành công | `204` | Response không có body |
+| GET existing resource | `200` | Accurate body containing only authorized data |
+| GET missing ID | `404` | Problem Details with right type/code, leaks no data |
+| GET empty collection | `200` | Empty list matching schema |
+| GET with still-valid ETag | `304` | No body, appropriate validator/cache headers |
+| POST creation succeeded | `201` | `Location` points to new resource; persisted |
+| POST background job | `202` | Tracking mechanism present, clear initial status |
+| PATCH with stale `If-Match` | `412` | Resource not overwritten |
+| POST malformed JSON | `400` | Consistent error body, not 200 |
+| POST business-invalid payload | `422` or `409` per contract | No side effects on rejection |
+| Missing credentials | `401` | Appropriate `WWW-Authenticate` |
+| Unauthorized | `403` or `404` per policy | No cross-tenant data leak |
+| Unsupported method | `405` | Accurate `Allow` |
+| Exceeded rate limit | `429` | `Retry-After` if available, no duplicate effects |
+| Unexpected server error | `500` | No stack trace leaked, trace ID present |
+| Temporary dependency failure | `503` or role-appropriate code | Client knows retry/backoff policy |
+| Successful DELETE | `204` | Response has no body |
 
-### Ví dụ kiểm thử Spring MockMvc
+### Spring MockMvc Test Examples
 
-Các ví dụ dưới giả định controller, test fixture, service/mock và biến `mockMvc`, `orderId` đã được cấu hình.
+Examples assume controllers, test fixtures, services/mocks, and `mockMvc`/`orderId` are configured.
 
 ```java
 mockMvc.perform(get("/orders/{id}", orderId))
@@ -979,155 +979,155 @@ mockMvc.perform(delete("/sessions/{id}", sessionId))
     .andExpect(content().string(""));
 ```
 
-Các assertion dùng matcher được cung cấp bởi Spring Test và Hamcrest; có thể cần điều chỉnh cú pháp cho phiên bản thư viện. Với Spring, `content().contentTypeCompatibleWith(MediaType.valueOf("application/problem+json"))` là cách diễn đạt tường minh khi overload từ chuỗi không có sẵn trong setup cụ thể.
+Assertions use matchers from Spring Test and Hamcrest; syntax may vary slightly by library version. In Spring, `content().contentTypeCompatibleWith(MediaType.valueOf("application/problem+json"))` is explicit when a string overload is unavailable in a setup.
 
-### Kiểm tra điều HTTP 200 giả che giấu
+### Testing Against Fake HTTP 200 Masking
 
-Một bài test phải cố tình tạo lỗi business, lỗi validation và lỗi hệ thống, sau đó assert:
+A test suite should deliberately trigger business errors, validation errors, and system errors, then assert:
 
-- **HTTP status đúng**, không phải 200.
-- Body có `type/title/status/code` như hợp đồng.
-- Mọi lỗi không làm ghi dữ liệu trái ý định.
-- Metric/trace phân loại response theo **actual HTTP status**.
+- **Exact HTTP status**, never 200.
+- Body carries `type/title/status/code` per contract.
+- Errors never write unintended data.
+- Metrics/traces categorize responses by **actual HTTP status**.
 
-Thêm integration/contract test với client HTTP thật và proxy/gateway khi cần, vì controller test đơn thuần chưa chứng minh behavior của Spring Security, reverse proxy, cache và load balancer.
+Add integration/contract tests using real HTTP clients and proxies/gateways where needed, because controller-only tests do not verify Spring Security, reverse proxies, caching, and load balancers.
 
-## 18. Observability: vì sao mọi lỗi HTTP 200 làm sai SLI
+## 18. Observability: Why Returning 200 for Errors Breaks SLIs
 
-Giả sử trong 10.000 request, có 500 request bị từ chối vì lỗi nội bộ nhưng ứng dụng đều trả `200 {"success":false}`.
+Suppose out of 10,000 requests, 500 fail due to internal bugs, yet the app returns `200 {"success":false}` for all of them.
 
-Một dashboard chỉ dựa vào status class `2xx/5xx` sẽ ghi:
+A dashboard tracking `2xx/5xx` classes records:
 
-| Chỉ số | Khi trả sai 200 | Khi trả 500 đúng |
+| Metric | When Wrongly Returning 200 | When Rightly Returning 500 |
 |---|---:|---:|
-| Tổng request | 10.000 | 10.000 |
-| Request mang HTTP 5xx | 0 | 500 |
-| Tỷ lệ lỗi 5xx quan sát được | 0% | 5% |
-| Hình ảnh hệ thống qua chỉ số 5xx | Có vẻ ổn định | Nhận ra lỗi server |
+| Total requests | 10,000 | 10,000 |
+| Requests with HTTP 5xx | 0 | 500 |
+| Observed 5xx error rate | 0% | 5% |
+| System picture via 5xx metrics | Looks healthy | Surfaces server failures |
 
-Số liệu này là **ví dụ minh họa**. Việc biến lỗi thành 200 làm nhiễu những cảnh báo, tỷ lệ thành công, burn-rate và error budget **nếu** các phép đo sử dụng HTTP status làm tín hiệu. Nó không có nghĩa rằng mọi 4xx đều tính là lỗi của server.
+Numbers are **illustrative examples**. Turning errors into 200 distorts alerts, success rates, burn rates, and error budgets **whenever** telemetry uses HTTP status as its signal. That does not mean every 4xx counts as a server availability failure.
 
-### Phân loại SLI hợp lý
+### Sensible SLI Classification
 
-- Lỗi `5xx` thường phản ánh **server không hoàn thành yêu cầu**, cần xem mức ảnh hưởng tới SLO.
-- `4xx` thường phản ánh yêu cầu sai, thiếu quyền, conflict, quota; có thể không tính như lỗi khả dụng của server nhưng cần metric theo mã lỗi ứng dụng để phát hiện sự cố UX hoặc lỗi client.
-- `404` tăng đột biến có thể là client dùng sai URL hoặc một release làm mất resource; không nên bỏ qua hoàn toàn.
-- `429` có thể là hành vi bảo vệ hệ thống đúng như thiết kế hoặc dấu hiệu thiếu công suất/quota không phù hợp.
-- `202` không chứng minh **job nghiệp vụ hoàn tất**; cần đo tỷ lệ job `SUCCEEDED/FAILED` riêng.
-- Một `GET 200` có body resource mang trạng thái `FAILED` không phải lỗi HTTP nhưng có thể cần **metric chất lượng nghiệp vụ**.
+- `5xx` errors usually reflect **server failure to fulfill requests**, impacting SLOs.
+- `4xx` usually reflect bad requests, missing permissions, conflicts, or quotas; may be excluded from server availability while still tracked by app error codes to catch UX or client bugs.
+- A spike in `404` can mean clients call bad URLs or a release broke routes; never ignore it completely.
+- `429` can reflect intentional protection or inadequate capacity/quotas.
+- `202` does not prove **business job completion**; track `SUCCEEDED/FAILED` job rates separately.
+- A `GET 200` returning a resource with `FAILED` status is not an HTTP error, yet may warrant a **business quality metric**.
 
-Nên có ít nhất hai lớp đo:
+Maintain at least two measurement layers:
 
-1. **HTTP SLI**: request rate, latency, status family, 5xx, timeout, retry, saturation.
-2. **Business SLI**: số đơn tạo thành công, thanh toán bị từ chối, số job hoàn tất, lỗi nghiệp vụ có thể sửa, tỷ lệ thất bại thực tế.
+1. **HTTP SLIs**: request rate, latency, status families, 5xx, timeouts, retries, saturation.
+2. **Business SLIs**: orders created, declined payments, completed jobs, fixable business errors, real failure rates.
 
-Hai lớp bổ sung cho nhau; không sử dụng một response envelope `success` để thay thế hoàn toàn HTTP status và telemetry chuẩn.
+Both layers complement each other; never use a `success` envelope to replace HTTP status codes and standard telemetry.
 
-## 19. Bảo mật và lỗi: đủ thông tin cho client, không để lộ bí mật
+## 19. Security and Errors: Inform Clients Without Leaking Secrets
 
-- Không đưa chi tiết credential/token vào `401/403`; `WWW-Authenticate` phải theo scheme và có thể nêu lỗi token trong giới hạn an toàn của giao thức.
-- Với resource nhạy cảm, có thể trả `404` thay cho `403` để không tiết lộ sự tồn tại; vẫn phải thực sự chặn truy cập.
-- Tránh cho phép client suy ra ID có tồn tại hay không bằng sự khác nhau quá chi tiết giữa các lỗi khi chính sách yêu cầu che giấu.
-- Không trả SQL, đường dẫn nội bộ, tên server, stack trace, secret hoặc dữ liệu của tenant khác trong `5xx`.
-- Log có trace ID và mã lỗi đã chuẩn hóa; kiểm soát dữ liệu cá nhân, thời gian lưu và quyền truy cập log.
-- Với endpoint gây thay đổi, kiểm tra CSRF khi phù hợp phương thức xác thực trên trình duyệt; xác thực và phân quyền không tự xuất hiện chỉ vì dùng `POST`.
-- Status `405` với `Allow` mô tả những method có thể dùng tại resource theo giao thức; không thay thế kiểm tra quyền theo người dùng.
-- Phân biệt từ chối do quota (`429`) và từ chối do quyền (`403`), vì client nên xử lý khác nhau.
+- Omit raw credential/token details from `401/403`; `WWW-Authenticate` follows scheme syntax and may report token errors within safe protocol bounds.
+- For sensitive resources, return `404` instead of `403` to conceal existence while still genuinely blocking access.
+- Avoid letting clients deduce whether an ID exists via overly detailed error differences when policy requires hiding existence.
+- Never return SQL, internal paths, hostnames, stack traces, secrets, or cross-tenant data in `5xx`.
+- Logs include trace IDs and normalized error codes; govern PII, retention, and log access rights.
+- On mutating browser-accessible endpoints, verify CSRF where auth method requires it; authentication and authorization do not appear automatically just by using `POST`.
+- `405` with `Allow` advertises protocol-supported methods on a resource; never use it instead of per-user permission checks.
+- Separate quota rejections (`429`) from permission denials (`403`), as clients handle them differently.
 
-Một schema lỗi tốt vừa cho client đủ thông tin để **sửa hành vi hợp lệ**, vừa giới hạn những chi tiết không cần thiết có thể bị khai thác.
+A good error schema gives clients enough detail to **correct valid behavior** while withholding unnecessary details attackers could exploit.
 
-## 20. Những phản mẫu và cách sửa
+## 20. Anti-Patterns and Fixes
 
-| Phản mẫu | Tác hại | Cách sửa |
+| Anti-Pattern | Harm | Fix |
 |---|---|---|
-| Mọi response đều `200`, JSON có `success` | Monitoring, caching, retry và client xử lý sai | Trả status thật; schema lỗi Problem Details |
-| Mọi exception đều `400` | Che giấu bug server và sự cố dependency | Phân loại lỗi theo nguyên nhân/cơ chế |
-| Không tìm thấy item trong collection → `404` | Client phải xử lý “lỗi” cho kết quả truy vấn hợp lệ | `200` với danh sách rỗng |
-| GET resource không tồn tại → `200` với `data:null` | Mất phân biệt giữa resource có/không | `404` theo hợp đồng |
-| POST tạo resource xong vẫn luôn `200` | Client thiếu tín hiệu tạo mới và Location | `201 Created` nếu resource đã tạo |
-| Trả `202` rồi báo “hoàn tất” | Client hiểu nhầm công việc nền | Resource job có status riêng, theo dõi tiến độ |
-| Trả `204` kèm JSON | Vi phạm ngữ nghĩa body của 204 | Không gửi body; cần body dùng 200 |
-| PATCH stale version trả `500` | Client không biết phải refresh | `412` khi `If-Match` thất bại |
-| 401/403/404 tùy tiện | Sai xử lý auth và có thể lộ dữ liệu | Xác định chính sách quyền/che giấu rõ |
-| Rate limit trả `200` hoặc `500` | Retry/alert sai | `429` và chính sách Retry-After khi cần |
-| Không phân biệt 503 với lỗi 500 | Khó điều phối retry và bảo trì | Chọn mã đúng trạng thái hạ tầng |
-| Lộ exception message trực tiếp | Rò rỉ chi tiết hạ tầng/PII | Chi tiết chung + trace ID + log bảo mật |
-| Không công bố status trong OpenAPI | Client codegen và test mơ hồ | Liệt kê response và schema theo status |
-| Chỉ test happy path `200` | Không phát hiện lỗi protocol | Ma trận kiểm thử 2xx/3xx/4xx/5xx |
+| All responses `200` with JSON `success` | Monitoring, caching, retries, and clients misbehave | Return real status; Problem Details error schema |
+| All exceptions mapped to `400` | Masks server bugs and dependency outages | Classify errors by root cause/mechanism |
+| Empty collection search -> `404` | Clients handle valid empty queries as "errors" | `200` with empty list |
+| Missing single GET resource -> `200` with `data:null` | Blurs presence vs. absence of resource | `404` per contract |
+| POST created resource still always `200` | Clients miss creation signal and Location | `201 Created` when resource is created |
+| Returning `202` and claiming "completed" | Clients misunderstand background tasks | Dedicated job status resource for tracking |
+| Returning `204` with JSON | Violates 204 bodyless semantics | Send no body; use 200 if body needed |
+| Stale PATCH version returns `500` | Clients do not know to refresh | `412` when `If-Match` fails |
+| Arbitrary `401/403/404` | Broken auth flows and data leaks | Clear permission and concealment policy |
+| Rate limit returns `200` or `500` | Broken retries/alerts | `429` and Retry-After policy when needed |
+| Failing to separate 503 from 500 | Hard to coordinate retries and maintenance | Pick code matching infrastructure state |
+| Exposing raw exception messages | Leaks infra internals/PII | Generic detail + trace ID + secure logs |
+| Omitting statuses from OpenAPI | Ambiguous client codegen and tests | List responses and schemas per status |
+| Testing only `200` happy paths | Protocol bugs go undetected | Full `2xx/3xx/4xx/5xx` test matrix |
 
-## 21. Case study: thiết kế lại API đơn hàng “trả 200 cho mọi thứ”
+## 21. Case Study: Redesigning an "All-200" Orders API
 
-Một REST API cũ có những response sau:
+A legacy REST API returns these responses:
 
 ```http
-# Tìm đơn không tồn tại
+# Lookup missing order
 HTTP/1.1 200 OK
 {"success":false,"code":"ORDER_NOT_FOUND"}
 
-# Đặt hàng thiếu tồn kho
+# Place order out of stock
 HTTP/1.1 200 OK
 {"success":false,"code":"INSUFFICIENT_STOCK"}
 
-# Thanh toán đã nhận xử lý ở hàng đợi
+# Payment queued for processing
 HTTP/1.1 200 OK
-{"success":true,"message":"Thanh toán thành công"}
+{"success":true,"message":"Payment succeeded"}
 
-# Database lỗi
+# Database error
 HTTP/1.1 200 OK
 {"success":false,"code":"DB_ERROR"}
 ```
 
-### Thiết kế lại hợp đồng
+### Contract Redesign
 
-| Tình huống | Status đề xuất | Body/header cần thiết |
+| Scenario | Recommended Status | Required Body/Headers |
 |---|---|---|
-| `GET /orders/999` không tồn tại | `404` | Problem Details, `code=ORDER_NOT_FOUND` |
-| `POST /orders` khi hết tồn kho hoặc không thể giữ tồn kho | `409` nếu xung đột trạng thái kho; có thể `422` nếu dữ liệu request không xử lý được theo hợp đồng | `code=INSUFFICIENT_STOCK`, thông tin an toàn để client xử lý |
-| `POST /payments` chỉ đưa vào queue | `202` | `Location` resource payment job hoặc trạng thái theo dõi; không khẳng định thanh toán thành công |
-| `POST /orders` đã tạo thành công | `201` | `Location` URI đơn mới, JSON representation nếu cần |
-| Database hỏng khiến request không xử lý được | `503` nếu dịch vụ thực sự tạm không sẵn sàng, hoặc `500` với lỗi ngoài dự kiến | Problem Details không lộ nội bộ; telemetry/trace ID |
-| `GET /orders?status=PAID` rỗng | `200` | `{"items":[]}` |
-| `GET /payments/p-123` cho payment thất bại | `200` | Resource `{"status":"FAILED"}`; không biến kết quả đọc thành 5xx |
-| Client gửi lại `POST /payments` đã xử lý | Theo idempotency contract | Cùng key/request không tạo giao dịch mới, phản hồi nhất quán |
+| `GET /orders/999` not found | `404` | Problem Details, `code=ORDER_NOT_FOUND` |
+| `POST /orders` out of stock or unable to reserve | `409` for inventory state conflict; possibly `422` if request data unprocessable per contract | `code=INSUFFICIENT_STOCK`, safe info for client handling |
+| `POST /payments` only queued | `202` | `Location` of payment job or status tracker; never claim payment succeeded |
+| `POST /orders` created successfully | `201` | `Location` URI of new order, JSON representation if needed |
+| Database failure prevents handling | `503` if service truly temporarily unavailable, or `500` for unexpected fault | Problem Details without internals; telemetry/trace ID |
+| `GET /orders?status=PAID` empty | `200` | `{"items":[]}` |
+| `GET /payments/p-123` for failed payment | `200` | Resource `{"status":"FAILED"}`; do not turn successful read into 5xx |
+| Client resends processed `POST /payments` | Per idempotency contract | Same key/request creates no new transaction; consistent response |
 
-### Quy trình chuyển đổi an toàn
+### Safe Migration Process
 
-1. **Khảo sát client hiện tại**: tìm chỗ client chỉ dựa vào `success`, client chỉ dựa vào status và tích hợp qua proxy/cache.
-2. **Thiết kế hợp đồng mới**: định nghĩa bảng mapping status, Problem Details, `code` ổn định, header và chính sách retry.
-3. **Tài liệu hóa thay đổi**: cập nhật OpenAPI, ví dụ HTTP và client SDK; xác định những client cũ không chịu được lỗi 4xx/5xx.
-4. **Phát hành có kế hoạch tương thích**: nếu đây là breaking change với client đang chạy, dùng versioning/cutover được phê duyệt hoặc lộ trình nâng cấp client, tránh âm thầm làm hỏng ứng dụng.
-5. **Kiểm thử end-to-end**: verify status/body/header, circuit breaker, retry/idempotency và logic hiển thị lỗi trên client.
-6. **Giám sát sau rollout**: theo dõi tỷ lệ 4xx/5xx, các `code`, số giao dịch nhân đôi, lỗi client không bắt exception và business success rate.
-7. **Gỡ bỏ response envelope sai cũ** khi client đã chuyển, tránh duy trì hai semantics không nhất quán vĩnh viễn.
+1. **Audit current clients**: find where clients rely solely on `success`, rely solely on status, or integrate through proxies/caches.
+2. **Design new contract**: define status mapping table, Problem Details, stable `code`, headers, and retry policies.
+3. **Document changes**: update OpenAPI, HTTP examples, and client SDKs; identify legacy clients unable to handle 4xx/5xx errors.
+4. **Release with compatibility plan**: if breaking for active clients, use approved versioning/cutover or client upgrade roadmap instead of silently breaking apps.
+5. **End-to-end testing**: verify status/body/headers, circuit breakers, retries/idempotency, and client error UI.
+6. **Monitor post-rollout**: watch 4xx/5xx rates, `code` counts, duplicate transactions, unhandled client exceptions, and business success rates.
+7. **Retire old wrong envelope** once clients migrate, avoiding maintaining two inconsistent semantics permanently.
 
-**Lưu ý:** trong những giao thức ứng dụng khác REST HTTP thông thường, như GraphQL over HTTP hoặc hệ thống legacy có convention riêng, có thể có quy tắc mapping HTTP status khác. Không nên áp dụng máy móc bảng REST cho mọi giao thức; bài học tập trung vào **REST API resource-oriented**.
+**Note:** non-REST HTTP application protocols, such as GraphQL over HTTP or legacy RPC systems with distinct conventions, may map HTTP statuses differently. Do not mechanically apply REST tables to every protocol; this lesson focuses on **resource-oriented REST APIs**.
 
-## 22. Bài tập thực hành và câu hỏi tư duy
+## 22. Practice Exercises and Critical Thinking
 
-### Bài tập A — Chọn status
+### Exercise A — Pick the Status
 
-Cho các tình huống sau, chọn mã HTTP, giải thích vì sao và nêu body/header tối thiểu:
+For each case, pick the HTTP code, explain why, and state minimal body/headers:
 
-1. Client `GET /products?category=unknown`, collection sản phẩm có mặt nhưng không sản phẩm phù hợp.
-2. Client `GET /products/id-999`, ID không tồn tại.
-3. Client `POST /orders` thành công, server cấp ID mới.
-4. Client `POST /exports` và job mất 10 phút.
-5. Client `PATCH /orders/123` với `If-Match` v1, server đang ở v2.
-6. User đã đăng nhập nhưng gọi API quản trị không có quyền.
-7. Client chưa gửi access token đến resource có xác thực.
-8. Client gửi request có JSON hỏng cú pháp.
-9. Client gửi JSON đúng cú pháp nhưng trường `quantity=-3`.
-10. Client vượt 100 request/phút và cần thử lại sau 30 giây.
-11. Gateway gọi upstream hết thời gian chờ.
-12. `GET /jobs/job-7` thành công và job có `status=FAILED`.
-13. `GET` với `If-None-Match` trùng ETag hiện hành.
-14. `DELETE /sessions/s-10` thành công, không trả representation.
+1. Client `GET /products?category=unknown`, products collection exists yet zero items match.
+2. Client `GET /products/id-999`, ID does not exist.
+3. Client `POST /orders` succeeds, server assigns a new ID.
+4. Client `POST /exports` and job takes 10 minutes.
+5. Client `PATCH /orders/123` with `If-Match` v1 while server is at v2.
+6. Logged-in user calls an admin API without permission.
+7. Client omits access token on an authenticated resource.
+8. Client sends a request with malformed JSON syntax.
+9. Client sends syntactically valid JSON with `quantity=-3`.
+10. Client exceeds 100 requests/minute and should wait 30 seconds.
+11. Gateway times out calling upstream.
+12. `GET /jobs/job-7` succeeds and the job has `status=FAILED`.
+13. `GET` with `If-None-Match` matching current ETag.
+14. `DELETE /sessions/s-10` succeeds with no representation returned.
 
-**Gợi ý đáp án:** (1) 200 với collection rỗng; (2) 404; (3) 201 + Location; (4) 202 + cách theo dõi job; (5) 412; (6) 403, hoặc 404 nếu cần che resource; (7) 401 + WWW-Authenticate; (8) 400; (9) 422 hoặc 400 theo convention; (10) 429 + Retry-After: 30; (11) 504 khi thực sự là gateway timeout; (12) 200 với trạng thái job; (13) 304 không body; (14) 204 không body.
+**Suggested Answers:** (1) 200 with empty collection; (2) 404; (3) 201 + Location; (4) 202 + job tracking; (5) 412; (6) 403, or 404 if hiding resource; (7) 401 + WWW-Authenticate; (8) 400; (9) 422 or 400 per convention; (10) 429 + Retry-After: 30; (11) 504 when truly a gateway timeout; (12) 200 with job status; (13) 304 no body; (14) 204 no body.
 
-### Bài tập B — Sửa đoạn code phản mẫu
+### Exercise B — Fix the Anti-Pattern Code
 
-Code cũ:
+Old code:
 
 ```java
 @PostMapping("/orders")
@@ -1145,53 +1145,52 @@ public ResponseEntity<ApiResult> create(@RequestBody CreateOrderRequest req) {
 }
 ```
 
-Hãy thay đổi để:
+Refactor so that:
 
-- Thành công tạo đơn trả `201` và `Location`.
-- Không đủ tồn kho trả `409` hoặc `422` theo ý nghĩa/hợp đồng và Problem Details chứa mã ổn định.
-- Lỗi ngoài dự kiến trả `500` hoặc status phù hợp với nguồn lỗi, tuyệt đối không lộ `ex.getMessage()` tùy tiện.
-- Có cơ chế xử lý exception tập trung và logging/trace hợp lý.
-- Viết ít nhất một test chứng minh tình huống hết tồn kho **không còn HTTP 200** và không có đơn được tạo.
+- Successful creation returns `201` and `Location`.
+- Insufficient stock returns `409` or `422` per semantics/contract with Problem Details holding a stable code.
+- Unexpected errors return `500` or source-appropriate status, never leaking arbitrary `ex.getMessage()`.
+- Centralized exception handling and proper logging/tracing exist.
+- Write at least one test proving out-of-stock **no longer returns HTTP 200** and creates no order.
 
-### Bài tập C — Thiết kế một response contract
+### Exercise C — Design a Response Contract
 
-Xây dựng bảng gồm **method + URI + tình huống thành công + tình huống lỗi + status + body + header** cho các luồng:
+Build a table with **method + URI + success case + failure case + status + body + headers** for these flows:
 
-- Đăng nhập/xác thực và lấy profile.
-- Tạo đơn hàng có idempotency key.
-- Đặt lại địa chỉ giao hàng với optimistic concurrency.
-- Tạo yêu cầu hoàn tiền có thể xử lý nền.
-- Tra cứu danh sách đơn có phân trang và filter.
-- Tải file lớn có Range request.
-- Giới hạn tốc độ theo tenant và xử lý tạm gián đoạn.
+- Login/authentication and fetching profile.
+- Creating an order with idempotency key.
+- Updating shipping address with optimistic concurrency.
+- Creating a refund request that may run in the background.
+- Querying paginated and filtered order lists.
+- Downloading a large file with Range requests.
+- Per-tenant rate limiting and handling temporary outages.
 
-Sau đó mô tả các response trong OpenAPI, viết contract test và xác định metric theo dõi. Điểm đạt không nằm ở việc dùng càng nhiều mã càng tốt, mà là **mỗi status đúng ý nghĩa và nhất quán ở mọi request tương tự**.
+Then document the responses in OpenAPI, write contract tests, and define metrics. Passing is not measured by using as many codes as possible, but by **each status accurately matching semantics and remaining consistent across similar requests**.
 
-## 23. Checklist trước khi công bố API
+## 23. Pre-Release API Checklist
 
-- [ ] Mỗi endpoint có danh sách status thành công/thất bại dựa trên resource và hành vi thực.
-- [ ] Không có handler chung trả `200` cho exception hoặc `success:false`.
-- [ ] `200` được dùng cho thành công HTTP; collection rỗng là kết quả hợp lệ, resource không tồn tại được phân biệt.
-- [ ] `201` chỉ dùng khi resource đã được tạo; `Location` được xác định khi phù hợp.
-- [ ] `202` cho công việc chưa hoàn tất, có cơ chế theo dõi; không hứa kết quả nghiệp vụ đã xong.
-- [ ] `204` và `304` không có response body; `206` chỉ dùng khi trả partial representation đúng Range semantics.
-- [ ] `400`, `415`, `422` phân biệt sai cú pháp/media type/nội dung theo hợp đồng.
-- [ ] `401`, `403`, `404` tuân thủ authentication, authorization và chính sách che giấu resource.
-- [ ] `405` có `Allow` thích hợp; `409` phân biệt với `412`/`428`.
-- [ ] `429` và `503` truyền đạt chính sách quá tải/giới hạn, có `Retry-After` khi hợp lý.
-- [ ] `5xx` không tiết lộ chi tiết hạ tầng, có trace ID để điều tra.
-- [ ] Error body dùng Problem Details hoặc schema lỗi có cấu trúc, đồng nhất với actual HTTP status.
-- [ ] Cache policy và conditional request không lưu/phát nhầm dữ liệu nhạy cảm.
-- [ ] Retry policy xét tính idempotent và side effect, nhất là POST thanh toán/đặt hàng.
-- [ ] OpenAPI liệt kê response status, header, media type và schema thực tế.
-- [ ] Test bao phủ cả happy path, validation, auth, conflict, not found, rate limit và lỗi server.
-- [ ] Metric HTTP và metric nghiệp vụ tách biệt để phát hiện lỗi thực.
+- [ ] Every endpoint lists success/failure statuses grounded in resource and actual behavior.
+- [ ] No catch-all handler returns `200` for exceptions or `success:false`.
+- [ ] `200` used for HTTP successes; empty collections are valid results, distinct from missing resources.
+- [ ] `201` used only once resources are created; `Location` set when appropriate.
+- [ ] `202` for unfinished work with tracking; does not promise business completion.
+- [ ] `204` and `304` have no response bodies; `206` used only for partial representations per Range semantics.
+- [ ] `400`, `415`, and `422` separate syntax/media type/content per contract.
+- [ ] `401`, `403`, and `404` obey authentication, authorization, and resource-hiding policies.
+- [ ] `405` carries appropriate `Allow`; `409` is separated from `412`/`428`.
+- [ ] `429` and `503` convey quota/overload policies with `Retry-After` when appropriate.
+- [ ] `5xx` leaks no infrastructure internals, includes trace IDs for investigation.
+- [ ] Error bodies use Problem Details or structured schemas consistent with actual HTTP status.
+- [ ] Cache policies and conditional requests never store/serve sensitive data improperly.
+- [ ] Retry policies account for idempotency and side effects, especially payment/order POSTs.
+- [ ] OpenAPI lists actual response statuses, headers, media types, and schemas.
+- [ ] Tests cover happy paths, validation, auth, conflicts, not found, rate limits, and server errors.
+- [ ] HTTP metrics and business metrics are separated to surface real failures.
 
-## 24. Ghi nhớ cốt lõi
+## 24. Core Takeaways
 
-**Status code là ngôn ngữ chuẩn giữa REST API và hệ sinh thái HTTP.** Chỉ trả `200` khi request **thành công theo hợp đồng**; dùng `201` khi tạo resource, `202` khi mới chấp nhận xử lý, `204` khi thành công không trả body, `304` cho conditional cache và `4xx/5xx` để diễn đạt đúng loại lỗi.
+**Status codes are the shared language between REST APIs and the HTTP ecosystem.** Return `200` only when the request **succeeded per contract**; use `201` for resource creation, `202` for accepted unfinished work, `204` for bodyless success, `304` for conditional caching, and `4xx/5xx` to convey the exact error category.
 
-**Không dùng `HTTP 200 + error object` để che mọi thất bại**, nhưng cũng không biến mọi trạng thái nghiệp vụ không thuận lợi thành HTTP lỗi. Lấy được một resource có `status=FAILED` là một request đọc thành công; yêu cầu tạo/thay đổi bị từ chối mới cần status lỗi phù hợp.
+**Never use `HTTP 200 + error object` to hide failures**, yet also never turn every unfavorable business state into an HTTP error. Reading a resource with `status=FAILED` is a successful read; a rejected creation/mutation request needs an error status.
 
-Khi thiết kế, hãy xác định **client yêu cầu điều gì, server đã hoàn thành điều gì, client cần hành động thế nào tiếp theo**. Sau đó giữ nhất quán giữa **status, body, header, cache/retry policy, OpenAPI và kiểm thử Java/Spring**. Đó là nền tảng để API dễ tích hợp, dễ vận hành và đáng tin cậy.
-
+When designing, establish **what the client asked for, what the server finished, and what the client must do next**. Then maintain consistency across **status, body, headers, cache/retry policies, OpenAPI, and Java/Spring tests**. That is the foundation for APIs that are easy to integrate, operate, and trust.

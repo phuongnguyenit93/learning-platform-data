@@ -1,30 +1,30 @@
-# HostNetwork, hostPort và các rủi ro khi gắn trực tiếp với node trong Kubernetes
+# `hostNetwork`, `hostPort`, and the Risks of Binding Directly to Nodes in Kubernetes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Kubernetes thường cung cấp cho mỗi Pod một không gian mạng riêng, địa chỉ IP của Pod và khả năng giao tiếp qua Service. Tuy nhiên, một số workload cần tiếp xúc trực tiếp với mạng của **node**: tác nhân thu thập dữ liệu mạng, DNS agent, công cụ giám sát hệ thống, hoặc dịch vụ legacy vốn được thiết kế để lắng nghe trên cổng cố định của máy chủ. Hai cơ chế thường được nhắc đến là **`hostNetwork`** và **`hostPort`**.
+Kubernetes normally gives every Pod its own network space, a Pod IP address, and Service-based communication. However, certain workloads need direct access to the **node's** network: network telemetry agents, DNS agents, system monitoring tools, or legacy services designed to listen on a fixed host port. Two mechanisms commonly come up: **`hostNetwork`** and **`hostPort`**.
 
-Hai cơ chế này **không tương đương** và không nên là lựa chọn mặc định để “mở port cho ứng dụng”. Chúng gắn workload với node, có thể làm giảm khả năng lập lịch, tăng bề mặt tấn công và khiến hành vi mạng phụ thuộc vào CNI, firewall, DNS và topology thực tế.
+These two mechanisms **are not equivalent** and should not be the default choice to "open a port for an application." They tie workloads to nodes, can reduce schedulability, widen the attack surface, and make networking behavior depend on CNI, firewalls, DNS, and actual topology.
 
-Bài thuộc chương **Mạng trong cụm** của lộ trình điều phối Kubernetes, liên hệ với Pod, Deployment, DaemonSet, Service, networking, scheduling, RBAC và vận hành workload an toàn theo nguyên tắc **trạng thái mong muốn**.
+This lesson belongs to the **Cluster Networking** chapter of the Kubernetes orchestration path, connecting Pods, Deployments, DaemonSets, Services, networking, scheduling, RBAC, and safe workload operations under the **desired state** principle.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích network namespace, Pod IP, node IP và mô hình giao tiếp Pod-to-Pod/Pod-to-Service thông thường.
-2. Phân biệt `hostNetwork: true` với `containers[].ports[].hostPort` và hiểu tác động tới IP, port, DNS, routing và Service.
-3. Đọc đúng `containerPort`, `hostPort`, `hostIP`, `protocol` và biết vì sao khai báo cổng không đồng nghĩa một process đã mở cổng.
-4. Phân tích rủi ro port collision, thiếu khả năng chạy nhiều replica trên một node, lộ dịch vụ qua node IP, và các giới hạn của NetworkPolicy.
-5. Xác định trường hợp thực sự cần host-level networking và các phương án thay thế như ClusterIP, NodePort, LoadBalancer, Ingress/Gateway và `kubectl port-forward`.
-6. Chẩn đoán Pod `Pending`, `FailedScheduling`, lỗi bind port, DNS sai và CNI hostPort mapping trên cluster thử nghiệm.
-7. Đánh giá quyền RBAC, Pod Security, firewall, logging và rollout an toàn trước khi bật các cơ chế kết nối trực tiếp với node.
+1. Explain network namespaces, Pod IPs, node IPs, and standard Pod-to-Pod/Pod-to-Service communication.
+2. Distinguish `hostNetwork: true` from `containers[].ports[].hostPort` and understand their effects on IPs, ports, DNS, routing, and Services.
+3. Read `containerPort`, `hostPort`, `hostIP`, and `protocol` accurately, and recognize why declaring a port does not mean a process opened it.
+4. Analyze risks of port collisions, inability to run multiple replicas per node, exposing services via node IPs, and NetworkPolicy limitations.
+5. Identify cases that genuinely require host-level networking versus alternatives like ClusterIP, NodePort, LoadBalancer, Ingress/Gateway, and `kubectl port-forward`.
+6. Diagnose `Pending` Pods, `FailedScheduling`, port bind failures, misconfigured DNS, and CNI `hostPort` mapping issues on a test cluster.
+7. Evaluate RBAC, Pod Security, firewalls, logging, and safe rollouts before enabling direct node-binding mechanisms.
 
-## 1. Mô hình mạng Pod thông thường: điểm xuất phát để so sánh
+## 1. Standard Pod Network Model: Starting Point for Comparison
 
-Trong mô hình Kubernetes phổ biến, các container trong **cùng Pod** chia sẻ một network namespace: cùng Pod IP, loopback và không gian cổng. Các Pod khác nhau thường có địa chỉ Pod IP riêng. CNI triển khai kết nối mạng và các cơ chế bổ sung; Service cung cấp một địa chỉ logic ổn định để client tìm backend Pod đủ điều kiện.
+In the common Kubernetes model, containers in the **same Pod** share one network namespace: the same Pod IP, loopback, and port space. Different Pods usually have separate Pod IPs. CNI implements network connectivity and supporting features; Services provide stable logical addresses for clients to reach eligible backend Pods.
 
 ~~~mermaid
 flowchart LR
-    Client["Pod client<br/>Pod IP: 10.244.1.20"]
+    Client["Client Pod<br/>Pod IP: 10.244.1.20"]
     Svc["ClusterIP Service<br/>10.96.0.50:80"]
     P1["Pod web-a<br/>Pod IP: 10.244.1.30:8080"]
     P2["Pod web-b<br/>Pod IP: 10.244.2.40:8080"]
@@ -37,47 +37,47 @@ flowchart LR
     Node2 -.-> P2
 ~~~
 
-*Các địa chỉ là giá trị minh họa (dải TEST-NET cho node); không phải cấu hình cluster thực tế.*
+*Addresses are illustrative values (TEST-NET range for nodes), not real cluster configuration.*
 
-Trong mạng Pod thông thường:
+In standard Pod networking:
 
-- Container trong cùng Pod dùng `localhost` để giao tiếp với nhau vì **chia sẻ network namespace**.
-- Một container lắng nghe `0.0.0.0:8080` trong Pod sẽ lắng nghe trên các địa chỉ của network namespace Pod, **không tự làm node mở cổng 8080**.
-- Các Pod khác nhau có thể cùng dùng cổng 8080 vì chúng có địa chỉ/network namespace khác nhau.
-- Pod IP có thể thay đổi khi Pod được thay thế. Để client không phụ thuộc IP Pod tạm thời, dùng Service và DNS.
-- `containerPort: 8080` trong manifest là thông tin mô tả cổng của container; **không tự mở socket, không tự tạo firewall rule và không xuất bản cổng lên node**.
-- Kết nối thực tế còn phụ thuộc CNI, policy, Service proxy/dataplane, network route và tình trạng Pod/Node.
+- Containers in the same Pod use `localhost` to communicate with each other because they **share a network namespace**.
+- A container listening on `0.0.0.0:8080` inside a Pod listens on the Pod network namespace's addresses, **without opening port 8080 on the node**.
+- Different Pods can share port 8080 because they have separate addresses/network namespaces.
+- Pod IPs can change when Pods are replaced. Use Services and DNS so clients do not depend on ephemeral Pod IPs.
+- `containerPort: 8080` in a manifest is descriptive metadata about the container port; **it does not open a socket, create a firewall rule, or publish a port on the node**.
+- Actual connectivity still depends on CNI, policies, Service proxy/dataplane, network routes, and Pod/Node health.
 
-**Ví dụ:** ứng dụng trên hai Pod có thể cùng lắng nghe `0.0.0.0:8080` mà không xung đột. Nhưng nếu hai process dùng **cùng network namespace**, chúng thường không thể cùng bind một địa chỉ/protocol/port theo cách thông thường.
+**Example:** apps in two separate Pods can both listen on `0.0.0.0:8080` without conflict. However, if two processes share the **same network namespace**, they normally cannot bind the same address/protocol/port tuple.
 
-### 1.1. Ba khái niệm IP dễ nhầm
+### 1.1. Three Easily Confused IP Concepts
 
-| Địa chỉ | Đại diện cho | Thường dùng ở đâu? |
+| Address | Represents | Commonly Used For |
 |---|---|---|
-| **Pod IP** | Địa chỉ mạng của Pod (trong cấu hình Pod network thông thường) | Pod-to-Pod, Service backend, debug mạng nội bộ. |
-| **Node IP** | Địa chỉ của máy/VM/container node trong cluster | Node management, NodePort, `hostNetwork` và `hostPort`. |
-| **Service ClusterIP** | Địa chỉ ảo/logic của Service do dataplane triển khai | Client gọi dịch vụ bằng tên DNS ổn định và không cần biết Pod IP. |
+| **Pod IP** | Pod's network address (in standard Pod network config) | Pod-to-Pod, Service backends, internal network debugging. |
+| **Node IP** | Address of the cluster node machine/VM/container | Node management, NodePort, `hostNetwork`, and `hostPort`. |
+| **Service ClusterIP** | Virtual/logical Service address implemented by dataplane | Clients calling services by stable DNS name without tracking Pod IPs. |
 
-Các lớp này có thể nằm trên các dải mạng khác nhau; NetworkPolicy, routing và khả năng truy cập từ ngoài cluster cũng khác nhau. Đừng suy rằng một Pod IP truy cập được từ node sẽ truy cập được từ máy người dùng ngoài cluster.
+These layers may reside on different network ranges; NetworkPolicy, routing, and reachability from outside the cluster also differ. Never assume a Pod IP reachable from a node is reachable from a user's workstation outside the cluster.
 
-### 1.2. Network namespace không phải Linux namespace khác
+### 1.2. Network Namespace Differs from Other Linux Namespaces
 
-Network namespace xác định địa chỉ, route, loopback và không gian cổng. Nó **khác** PID namespace, IPC namespace, filesystem mount namespace và quyền của container.
+A network namespace defines addresses, routes, loopback, and port space. It is **separate** from the PID namespace, IPC namespace, filesystem mount namespace, and container privileges.
 
-Đặt `hostNetwork: true` có nghĩa Pod dùng mạng host; **không tự động** bật `hostPID`, `hostIPC`, `privileged` hoặc cấp `CAP_NET_ADMIN`. Tuy vậy việc chia sẻ mạng node đã là thay đổi lớn về ranh giới cô lập và cần được đánh giá bảo mật riêng.
+Setting `hostNetwork: true` means the Pod uses host networking; it **does not automatically** enable `hostPID`, `hostIPC`, `privileged`, or grant `CAP_NET_ADMIN`. Even so, sharing the node's network represents a major change to isolation boundaries requiring dedicated security review.
 
-## 2. `hostNetwork: true`: Pod dùng network namespace của node
+## 2. `hostNetwork: true`: Pod Uses the Node's Network Namespace
 
-Khi đặt `spec.hostNetwork: true`, Pod chia sẻ **network namespace với node**. Điều này có các hệ quả quan trọng:
+When `spec.hostNetwork: true` is set, the Pod shares the **node's network namespace**. Key consequences include:
 
-1. Pod thường thấy địa chỉ mạng của node; `status.podIP` thường bằng node IP thay vì một Pod IP do CNI cấp riêng.
-2. `127.0.0.1` của tiến trình trong Pod là loopback của **node**, không phải loopback biệt lập như Pod network thông thường.
-3. Process lắng nghe trên `0.0.0.0:PORT` trong host network namespace có thể lắng nghe trên các giao diện node; mức truy cập thực tế còn chịu firewall, route và policy.
-4. Nếu node đã có một process khác bind cùng địa chỉ/protocol/port, process trong Pod có thể nhận `Address already in use` hoặc lỗi tương đương.
-5. Traffic có thể xuất hiện với **node IP** thay vì Pod IP riêng, làm thay đổi cách nhận diện nguồn/đích trong logging, monitoring và network security.
-6. Phạm vi tác động khi cấu hình sai tăng lên: ứng dụng có thể va chạm với agent, DNS, proxy hoặc dịch vụ điều khiển chạy trên node.
+1. The Pod sees the node's network interfaces; `status.podIP` typically equals the node IP instead of a separate CNI-assigned Pod IP.
+2. `127.0.0.1` for processes in the Pod is the **node's** loopback, not an isolated Pod-network loopback.
+3. Processes listening on `0.0.0.0:PORT` in the host network namespace can listen on node interfaces; actual reachability depends on firewalls, routes, and policies.
+4. If the node already has another process bound to the same address/protocol/port, the Pod process can fail with `Address already in use` or an equivalent error.
+5. Traffic may appear with the **node IP** instead of a distinct Pod IP, changing how sources/destinations appear in logging, monitoring, and network security.
+6. The blast radius of misconfiguration grows: an app can collide with node agents, DNS, proxies, or control-plane services running on the node.
 
-### 2.1. Ví dụ manifest `hostNetwork` để phân tích (không apply trên shared cluster)
+### 2.1. Example `hostNetwork` Manifest for Analysis (Do Not Apply on Shared Clusters)
 
 ~~~yaml
 apiVersion: v1
@@ -117,20 +117,20 @@ spec:
           drop: ["ALL"]
 ~~~
 
-**Chỉ dùng cấu hình trên khi một cluster thử nghiệm được cô lập và quản trị viên đồng ý.** Nó minh họa process lắng nghe `127.0.0.1:18081` trong network namespace node. Trên cluster có Pod Security Admission chặt, tài nguyên có thể bị từ chối ngay từ admission vì `hostNetwork: true`.
+**Use this configuration only on an isolated test cluster with administrator approval.** It illustrates a process listening on `127.0.0.1:18081` in the node network namespace. On clusters with strict Pod Security Admission, the resource may be rejected at admission because of `hostNetwork: true`.
 
-Lưu ý:
+Notes:
 
-- Port 18081 được chọn để hạn chế khả năng trùng, **không bảo đảm port này rảnh trên mọi node**.
-- Bind `127.0.0.1` thể hiện ý định chỉ nghe loopback node; không dùng điều đó thay cho firewall, access control và chính sách triển khai.
-- Nếu đổi lệnh thành bind `0.0.0.0:18081`, nguy cơ cổng truy cập được từ các mạng tới node có thể tăng đáng kể.
-- Manifest không có `hostPort` vì với `hostNetwork`, process **đã ở trong network namespace host**; thêm một hostPort riêng không phải cơ chế cần thiết để nó lắng nghe.
-- Khi `hostNetwork: true` và khai báo `hostPort`, cấu hình port host phải khớp `containerPort` theo quy tắc API tương ứng; không dùng ánh xạ 18080 → 8080 như trường hợp hostPort trên Pod network thường.
-- Các biện pháp `allowPrivilegeEscalation: false` và drop capabilities **không loại bỏ rủi ro chia sẻ network namespace**.
+- Port 18081 is picked to reduce collision chances, **not guaranteed free on every node**.
+- Binding `127.0.0.1` signals intent to listen only on node loopback; do not rely on it in place of firewalls, access controls, and deployment policies.
+- Changing the command to bind `0.0.0.0:18081` can significantly raise the risk of exposing the port to networks reaching the node.
+- The manifest omits `hostPort` because with `hostNetwork`, the process is **already inside the host network namespace**; adding a separate `hostPort` is not needed to listen.
+- When `hostNetwork: true` and `hostPort` is specified, the host port must match `containerPort` per API validation; you cannot map 18080 → 8080 as with `hostPort` on regular Pod networking.
+- `allowPrivilegeEscalation: false` and dropping capabilities **do not eliminate the risks of sharing the network namespace**.
 
-### 2.2. DNS với `hostNetwork`
+### 2.2. DNS with `hostNetwork`
 
-Với Pod dùng mạng host, nên đặt:
+For Pods using host networking, set:
 
 ~~~yaml
 spec:
@@ -138,44 +138,44 @@ spec:
   dnsPolicy: ClusterFirstWithHostNet
 ~~~
 
-`ClusterFirstWithHostNet` giúp Pod hostNetwork dùng cơ chế DNS cluster phù hợp. Nếu Pod hostNetwork để `dnsPolicy: ClusterFirst` thông thường hoặc không cấu hình rõ, hành vi có thể fallback về chính sách DNS mặc định của node, gây lỗi khi resolve tên Service như `api.default.svc.cluster.local`.
+`ClusterFirstWithHostNet` ensures the `hostNetwork` Pod uses cluster DNS resolution properly. If a `hostNetwork` Pod leaves `dnsPolicy: ClusterFirst` or omits it, behavior can fall back to the node's default DNS settings, breaking resolution of Service names like `api.default.svc.cluster.local`.
 
-Kiểm tra DNS cần phân biệt:
+DNS checks must separate:
 
-- DNS nội bộ Kubernetes (Service/Pod records, tùy cấu hình CoreDNS và namespace).
-- DNS của node hoặc upstream, có thể chịu VPN, split-DNS hay cấu hình hệ điều hành.
-- Network path từ node tới địa chỉ DNS server/ClusterIP.
+- Internal Kubernetes DNS (Service/Pod records, depending on CoreDNS and namespace config).
+- Node or upstream DNS, which may involve VPNs, split-DNS, or OS config.
+- Network path from the node to the DNS server/ClusterIP.
 
-Không giả định `hostNetwork` luôn sửa lỗi DNS; đôi khi chính cơ chế này làm Pod nhận `resolv.conf` khác kỳ vọng.
+Do not assume `hostNetwork` always fixes DNS errors; sometimes it causes the Pod to receive an unexpected `resolv.conf`.
 
-### 2.3. Loopback của node là một ranh giới nhạy cảm
+### 2.3. Node Loopback Is a Sensitive Boundary
 
-Trong Pod network bình thường, `localhost` trỏ vào Pod. Với `hostNetwork`, `localhost` trỏ vào node. Do đó Pod hostNetwork có thể **tiếp cận dịch vụ node-local** đang lắng nghe trên loopback mà Pod thông thường không thể truy cập theo cùng đường.
+In regular Pod networking, `localhost` points to the Pod. With `hostNetwork`, `localhost` points to the node. Hence a `hostNetwork` Pod can **reach node-local services** listening on loopback that regular Pods cannot reach via the same path.
 
-Điều này có thể hữu ích cho agent được tin cậy nhưng cũng tạo bề mặt tấn công tới node-local service. Quyền thực tế vẫn phụ thuộc port, auth, Unix socket, firewall, capability và cơ chế kiểm soát của node; không có nghĩa Pod tự được quyền root hay tự đọc mọi file node.
+This helps trusted agents yet opens an attack surface to node-local services. Actual permissions still depend on ports, auth, Unix sockets, firewalls, capabilities, and node controls; it does not automatically grant root or read access to node files.
 
-### 2.4. Scheduling có thể không dự đoán hết xung đột cổng
+### 2.4. Scheduling May Not Predict Every Port Collision
 
-Với `hostNetwork`, ứng dụng có thể bind một cổng mà **không khai báo** `hostPort`. Scheduler không thể đọc mã nguồn của process để biết mọi socket mà ứng dụng sẽ mở. Kết quả là Pod có thể được schedule nhưng container **khởi động lỗi do bind port**, ngay cả khi Pod đã có `spec.nodeName`.
+With `hostNetwork`, an app can bind a port **without declaring** `hostPort`. The scheduler cannot inspect process source code to see every socket an app will open. As a result, a Pod may be scheduled yet fail during **container startup due to port binding**, even though it has a `spec.nodeName`.
 
-Nếu cần bảo đảm mỗi node chỉ chạy một instance của agent dùng cổng cố định, có thể cân nhắc **DaemonSet**, nhưng DaemonSet không tự giải quyết xung đột với một process khác trên host hoặc Pod khác dùng cùng cổng.
+If you need at most one instance of a fixed-port agent per node, consider a **DaemonSet**, though a DaemonSet cannot prevent collisions with another host process or another Pod using the same port.
 
-## 3. `hostPort`: mở cổng node tới container trong Pod network thông thường
+## 3. `hostPort`: Exposing a Node Port to a Container on Regular Pod Networking
 
-`hostPort` là một trường trong `containers[].ports[]`. Khi `hostNetwork` để `false` hoặc không khai báo, container vẫn chạy trong network namespace Pod riêng. Cơ chế hostPort yêu cầu hệ thống mạng của cluster (thường qua CNI/port-mapping hoặc cơ chế tương đương) **đưa traffic từ cổng trên node tới cổng container**.
+`hostPort` is a field inside `containers[].ports[]`. When `hostNetwork` is `false` or omitted, the container still runs in its own Pod network namespace. The `hostPort` mechanism asks the cluster networking layer (usually via CNI/port-mapping or equivalent) to **forward traffic from a port on the node to the container port**.
 
 ~~~mermaid
 flowchart LR
-    Ext["Client được phép tới node"]
+    Ext["Authorized client reaching node"]
     N["Node IP:18080"]
     Map["HostPort forwarding<br/>CNI/runtime support"]
     P["Pod IP:10.244.1.50<br/>Container :8080"]
     Ext --> N --> Map --> P
 ~~~
 
-*Đây là luồng khái niệm; cách triển khai thực tế có thể dùng rule NAT/dataplane khác tùy CNI, CRI và nền tảng.*
+*This is a conceptual flow; actual implementation may use different NAT/dataplane rules depending on CNI, CRI, and platform.*
 
-### 3.1. Ví dụ ánh xạ node 18080 tới Pod 8080
+### 3.1. Example Mapping Node 18080 to Pod 8080
 
 ~~~yaml
 apiVersion: v1
@@ -215,241 +215,241 @@ spec:
           drop: ["ALL"]
 ~~~
 
-**Không apply trên cluster dùng chung.** Nó có thể mở một cổng TCP trên địa chỉ node, trong phạm vi node routing/firewall cho phép. Việc bind `0.0.0.0:8080` ở container là để nhận traffic chuyển tiếp trên Pod IP; node có thể chuyển tiếp từ cổng khác là 18080.
+**Do not apply on shared clusters.** It can open a TCP port on node addresses within what node routing/firewalls allow. Binding `0.0.0.0:8080` in the container accepts forwarded traffic on the Pod IP; the node can forward from a different port, `18080`.
 
-Các trường cần phân biệt:
+Fields to distinguish:
 
-| Trường | Trong ví dụ | Tác dụng |
+| Field | In Example | Effect |
 |---|---|---|
-| `containerPort` | 8080 | Mô tả cổng của container và là đích của ánh xạ hostPort; process phải thật sự nghe. |
-| `hostPort` | 18080 | Cổng trên node được cấu hình để chuyển tiếp tới containerPort. |
-| `protocol` | TCP | Giao thức cần khớp với dịch vụ; `UDP` và `SCTP` có đặc điểm/hỗ trợ riêng. |
-| `hostIP` | Không đặt | Địa chỉ node dùng để bind/ánh xạ, phụ thuộc triển khai; không mặc định chỉ có loopback. |
-| `hostNetwork` | false | Pod vẫn có network namespace/Pod IP riêng. |
+| `containerPort` | 8080 | Describes container port and target of `hostPort` mapping; process must actually listen. |
+| `hostPort` | 18080 | Port on the node configured to forward to `containerPort`. |
+| `protocol` | TCP | Protocol must match service; `UDP` and `SCTP` have distinct traits/support. |
+| `hostIP` | Unset | Node address used to bind/map, implementation-dependent; does not default to loopback-only. |
+| `hostNetwork` | false | Pod retains its own network namespace and Pod IP. |
 
-Với một số cơ chế hỗ trợ, có thể đặt `hostIP: 127.0.0.1` để yêu cầu ánh xạ chỉ trên địa chỉ loopback node. Tuy nhiên **không được coi `hostIP` là biện pháp bảo mật duy nhất**: cách thực thi còn phụ thuộc CNI/runtime, hỗ trợ giao thức, iptables/nftables/eBPF và các đường mạng khác. Cần kiểm chứng trên node thực, cùng firewall và kiểm soát truy cập.
+Where supported, you can set `hostIP: 127.0.0.1` to request mapping only on the node's loopback address. However, **never treat `hostIP` as a sole security control**: enforcement depends on CNI/runtime, protocol support, `iptables`/`nftables`/eBPF, and other network paths. Verify on a real node alongside firewalls and access controls.
 
-### 3.2. `containerPort` một mình không phải `hostPort`
+### 3.2. `containerPort` Alone Is Not `hostPort`
 
-Đây là một hiểu nhầm rất phổ biến:
+This is a very common misconception:
 
 ~~~yaml
 ports:
   - containerPort: 8080
 ~~~
 
-Cấu hình trên **không** tự mở cổng 8080 trên node. Nó cũng **không** tự tạo Service hoặc LoadBalancer. Để client gọi workload thường xuyên, ưu tiên Service; để mở cổng tạm cho debug, xem `kubectl port-forward`.
+This configuration does **not** open port 8080 on the node. Nor does it create a Service or LoadBalancer. For routine client access, prefer a Service; for temporary debug port access, use `kubectl port-forward`.
 
-### 3.3. `hostPort` không tạo load balancing nhiều Pod
+### 3.3. `hostPort` Does Not Provide Multi-Pod Load Balancing
 
-Khi một node đã có Pod sử dụng cặp địa chỉ/protocol/hostPort tương ứng, Pod thứ hai yêu cầu cùng địa chỉ/protocol/hostPort thường **không thể** đặt lên cùng node qua scheduler thông thường. Nếu cluster có hai node và một Deployment có ba replica đều khai báo `hostPort: 18080` trên cùng host IP, replica thứ ba có thể `Pending` vì không còn node có cổng tương ứng.
+Once a node hosts a Pod using a given `hostIP`/`protocol`/`hostPort` tuple, a second Pod requesting the same tuple usually **cannot** be placed on that node by the standard scheduler. If a cluster has two nodes and a three-replica Deployment declares `hostPort: 18080` on the same host IP, the third replica stays `Pending` because no node has that port free.
 
-Lý do là **hostPort ràng buộc capacity theo cổng/node**, không chỉ CPU/memory. Kubernetes Service có thể đưa nhiều Pod dùng cùng containerPort vào tập endpoint, trong khi hostPort không tự cung cấp khả năng phân phối request giữa nhiều Pod ở các node khác nhau.
+That is because **`hostPort` constrains capacity by port/node**, not just CPU/memory. A Kubernetes Service can place many Pods sharing the same `containerPort` behind endpoints, whereas `hostPort` does not balance requests across Pods on different nodes.
 
-### 3.4. Hành vi phụ thuộc CNI và cấu hình node
+### 3.4. Behavior Depends on CNI and Node Configuration
 
-Pod có `hostPort` có thể được API chấp nhận nhưng gặp lỗi tạo sandbox nếu CNI/plugin không có cơ chế port mapping phù hợp, hoặc gặp lỗi forwarding/firewall khác. Trên một số nền tảng dùng eBPF, managed networking hay cơ chế thay kube-proxy, cách ánh xạ cổng không giống triển khai iptables truyền thống.
+A Pod with `hostPort` may be accepted by the API yet fail sandbox creation if the CNI/plugin lacks port-mapping support, or encounter other forwarding/firewall issues. On platforms using eBPF, managed networking, or `kube-proxy` replacements, port mapping differs from traditional `iptables` setups.
 
-**Không dùng `kubectl apply --dry-run=server` như bằng chứng hostPort sẽ hoạt động runtime.** Dry-run chỉ kiểm tra một phần validation/admission; nó không tạo Pod sandbox, không cấp cổng thực và không chứng minh đường truyền tới node.
+**Never use `kubectl apply --dry-run=server` as proof that `hostPort` will work at runtime.** Dry-run validates only partial schema/admission rules; it does not build Pod sandboxes, allocate real ports, or prove traffic reaches nodes.
 
-## 4. So sánh `hostNetwork`, `hostPort` và mạng Pod thông thường
+## 4. Comparing `hostNetwork`, `hostPort`, and Standard Pod Networking
 
-| Tiêu chí | Pod network mặc định | `hostPort` trên Pod network | `hostNetwork: true` |
+| Criterion | Default Pod Network | `hostPort` on Pod Network | `hostNetwork: true` |
 |---|---|---|---|
-| Network namespace | Riêng cho Pod | Riêng cho Pod | Dùng namespace của node |
-| Pod IP | Thường riêng, do mạng Pod cung cấp | Vẫn có Pod IP riêng | Thường trùng node IP |
-| `localhost` trong Pod | Chính Pod đó | Chính Pod đó | Loopback node |
-| Cổng node | Không mở chỉ do `containerPort` | Ánh xạ cổng node tới container khi được hỗ trợ | Process trực tiếp bind port của node |
-| Cùng cổng ứng dụng trên hai Pod cùng node | Thường được | HostPort cùng IP/protocol dễ xung đột | Hai process bind cùng địa chỉ/protocol/port dễ xung đột |
-| DNS | Thường `ClusterFirst` | Thường `ClusterFirst` | Nên dùng `ClusterFirstWithHostNet` |
-| Traffic/identity | Theo Pod IP và CNI | Pod IP + đường hostPort | Mang tính node networking, policy/identity phụ thuộc plugin |
-| NetworkPolicy | Theo CNI hỗ trợ và scope | Traffic qua hostPort có thể có đặc thù CNI | Host-network traffic thường có hành vi policy khác, cần kiểm chứng |
-| Khả năng scale replicas | Tốt với Service và đủ capacity | Có thể bị giới hạn bởi cổng/node | Có thể va chạm cổng node; cần thiết kế one-per-node hoặc tách port |
-| Phù hợp mặc định cho web API | **Có**, qua Service/Ingress/Gateway | Thường **không cần** | Thường **không cần** |
+| Network namespace | Dedicated per Pod | Dedicated per Pod | Uses node's namespace |
+| Pod IP | Usually separate, from Pod network | Retains separate Pod IP | Usually matches node IP |
+| `localhost` inside Pod | That Pod itself | That Pod itself | Node loopback |
+| Node ports | Not opened by `containerPort` alone | Maps node port to container where supported | Process binds node port directly |
+| Same app port across two Pods on one node | Usually works | `hostPort` with same IP/protocol collides | Two processes binding same IP/protocol/port collide |
+| DNS | Usually `ClusterFirst` | Usually `ClusterFirst` | Should use `ClusterFirstWithHostNet` |
+| Traffic/identity | By Pod IP and CNI | Pod IP + `hostPort` path | Node-level networking; policy/identity plugin-dependent |
+| NetworkPolicy | Per CNI support and scope | Traffic via `hostPort` may have CNI specifics | Host-network traffic often has different policy behavior; verify |
+| Replica scalability | High with Services and sufficient capacity | Constrained by ports/nodes | Risk of node port collisions; requires one-per-node design or distinct ports |
+| Good default for web APIs | **Yes**, via Service/Ingress/Gateway | Usually **unnecessary** | Usually **unnecessary** |
 
-**Điểm cần nhớ:** `hostNetwork` thay **ranh giới mạng của Pod**; `hostPort` tạo **đường đi tới cổng trên node** nhưng không đổi toàn bộ network namespace Pod. Cả hai đều kéo workload lại gần node và làm nó khó di chuyển linh hoạt hơn.
+**Key takeaway:** `hostNetwork` changes the **Pod's network boundary**; `hostPort` creates a **path to a port on the node** without changing the Pod's entire network namespace. Both tie workloads closer to nodes and reduce portability.
 
-## 5. Xung đột cổng, scheduling, replica và rollout
+## 5. Port Collisions, Scheduling, Replicas, and Rollouts
 
-### 5.1. Cổng node cũng là một điều kiện lập lịch
+### 5.1. Node Ports Are Also Scheduling Constraints
 
-Scheduler thường tính đến các hostPort được khai báo để tránh đặt hai Pod cần cùng cặp `hostIP`/`hostPort`/`protocol` trên một node. Khi không còn node có cổng đáp ứng, Pod có thể ở trạng thái `Pending`, `PodScheduled=False` với lý do `Unschedulable`.
+The scheduler accounts for declared `hostPort`s to avoid placing two Pods requiring the same `hostIP`/`hostPort`/`protocol` on one node. When no node has a matching free port, the Pod stays `Pending` with `PodScheduled=False` and reason `Unschedulable`.
 
-Ví dụ giả định:
+Hypothetical example:
 
 ~~~text
-Node A: đã có Pod edge-a dùng TCP hostPort 18080
-Node B: đã có Pod edge-b dùng TCP hostPort 18080
+Node A: Pod edge-a already uses TCP hostPort 18080
+Node B: Pod edge-b already uses TCP hostPort 18080
 
 Deployment edge:
   replicas: 3
-  mỗi Pod yêu cầu TCP hostPort 18080
+  each Pod requests TCP hostPort 18080
 
-=> Replica thứ ba có thể Pending dù CPU/memory đủ,
-   vì cả hai node đã dùng cổng node tương ứng.
+=> Third replica can remain Pending even with ample CPU/memory,
+   because both nodes already occupy that node port.
 ~~~
 
-Nếu dùng Service thay hostPort, ba Pod có thể cùng nghe `containerPort: 8080` trên Pod IP riêng; Service phân phối traffic tới các endpoint phù hợp, không chiếm một host port riêng cho mỗi Pod theo cách của hostPort.
+Using a Service instead of `hostPort` allows all three Pods to listen on `containerPort: 8080` on their own Pod IPs; the Service distributes traffic to eligible endpoints without consuming a dedicated host port per Pod.
 
-### 5.2. Pod hostNetwork có thể va chạm ngay cả khi không khai báo hostPort
+### 5.2. `hostNetwork` Pods Can Collide Even Without `hostPort`
 
-Scheduler không tự biết process hostNetwork sau khi khởi chạy sẽ bind socket nào. Một Deployment hai replica `hostNetwork: true` có thể được đặt cùng node vì tài nguyên CPU/memory phù hợp, nhưng cả hai cố lắng nghe `0.0.0.0:18081`:
+The scheduler cannot know in advance which sockets a `hostNetwork` process will bind after startup. A two-replica `hostNetwork: true` Deployment may be placed on the same node when CPU/memory allow, and both try to listen on `0.0.0.0:18081`:
 
 ~~~text
-Pod A: bind 0.0.0.0:18081 -> thành công
+Pod A: bind 0.0.0.0:18081 -> succeeds
 Pod B: bind 0.0.0.0:18081 -> Address already in use
-Pod B: process exit -> có thể CrashLoopBackOff
+Pod B: process exits -> likely CrashLoopBackOff
 ~~~
 
-Khác với một lỗi `FailedScheduling` vì hostPort được khai báo, trường hợp này có thể biểu hiện thành **container startup error** sau khi Pod đã gán node. Khi chẩn đoán, phải phân biệt **scheduler không tìm được node** với **ứng dụng không bind được cổng trên node đã chọn**.
+Unlike `FailedScheduling` caused by declared `hostPort`s, this surfaces as a **container startup failure** after the Pod was assigned a node. When diagnosing, distinguish **scheduler cannot find a node** from **app cannot bind port on the chosen node**.
 
-### 5.3. RollingUpdate có thể kẹt vì cổng node
+### 5.3. RollingUpdate Can Stall Over Node Ports
 
-Giả sử Deployment có một replica dùng `hostPort: 18080` trên một cluster chỉ có một node. Khi cập nhật Pod template, RollingUpdate mặc định thường cố tạo Pod mới trước khi xóa Pod cũ (phụ thuộc `maxSurge`/`maxUnavailable`). Pod cũ đã giữ cổng 18080; Pod mới không thể được schedule trên cùng node.
+Suppose a single-replica Deployment uses `hostPort: 18080` on a single-node cluster. When updating the Pod template, default RollingUpdate typically tries to start a new Pod before deleting the old one (depending on `maxSurge`/`maxUnavailable`). The old Pod holds port 18080; the new Pod cannot be scheduled onto the same node.
 
 ~~~mermaid
 flowchart TD
     D["Deployment 1 replica<br/>hostPort TCP:18080"]
-    Old["Pod cũ chạy trên Node A<br/>chiếm hostPort:18080"]
-    New["Pod mới được tạo<br/>cùng hostPort:18080"]
-    Wait["Pod mới Pending<br/>cổng node chưa rảnh"]
-    Strategy["Xem rollout strategy,<br/>node capacity, gián đoạn cho phép"]
+    Old["Old Pod running on Node A<br/>holds hostPort:18080"]
+    New["New Pod created<br/>same hostPort:18080"]
+    Wait["New Pod Pending<br/>node port not free yet"]
+    Strategy["Review rollout strategy,<br/>node capacity, allowed disruption"]
     D --> Old
     D --> New --> Wait --> Strategy
 ~~~
 
-Không nên lập tức đặt `maxUnavailable: 1` cho dịch vụ quan trọng chỉ để giải phóng cổng vì điều đó có thể tạo **downtime**. Các lựa chọn phải được đánh giá theo SLO và kiến trúc:
+Do not immediately set `maxUnavailable: 1` on a critical service just to free a port, as that causes **downtime**. Evaluate options against SLOs and architecture:
 
-- Thêm node capacity để Pod mới có thể chạy trước ở node khác, nếu cơ chế network/traffic cho phép.
-- Thay hostPort bằng Service và mô hình expose phù hợp để không ràng buộc replica vào cổng node.
-- Với một DaemonSet one-per-node có hostPort, dùng strategy và readiness phù hợp, hiểu việc thay process trên **cùng node** có thể cần tạm giải phóng cổng.
-- Nếu buộc phải dừng Pod cũ trước để giải phóng port, chấp nhận/giảm thiểu downtime qua replica ở node khác, maintenance window và health checks.
+- Add node capacity so the new Pod starts on another node first, if networking/traffic allows.
+- Replace `hostPort` with a Service and proper exposure model so replicas are not tied to node ports.
+- For a one-per-node DaemonSet using `hostPort`, use an appropriate strategy and readiness, understanding replacing a process on the **same node** may briefly need the port released.
+- If stopping the old Pod first to release the port is unavoidable, minimize/accept downtime via replicas on other nodes, maintenance windows, and health checks.
 
-### 5.4. DaemonSet hữu ích nhưng không xóa rủi ro
+### 5.4. DaemonSets Help, Yet Do Not Eliminate Risks
 
-Một số agent đúng bản chất cần **một Pod trên mỗi node** và cần truy cập mạng host. Khi đó DaemonSet thường hợp hơn Deployment vì đặt một Pod trên các node phù hợp.
+Some agents inherently belong **one Pod per node** and need host network access. In those cases, a DaemonSet usually fits better than a Deployment by placing one Pod on each eligible node.
 
-Tuy nhiên:
+However:
 
-- DaemonSet **không** bảo đảm cổng rảnh nếu host daemon hoặc Pod khác đã dùng.
-- Node mới có thể có firewall, IP, kernel hoặc CNI khác node cũ; không mặc định hostPort hoạt động đồng nhất.
-- RollingUpdate DaemonSet có thể ảnh hưởng node-local functionality nếu instance cũ bị ngừng trước khi instance mới Ready.
-- Taints/tolerations, node selectors và resource requests vẫn quyết định Pod DaemonSet chạy trên node nào.
-- Một agent hostNetwork độc quyền vẫn cần RBAC tối thiểu và cơ chế chống truy cập quá mức vào node-local endpoints.
+- A DaemonSet **does not** guarantee the port is free if a host daemon or another Pod already uses it.
+- New nodes may have different firewalls, IPs, kernels, or CNIs from older nodes; never assume `hostPort` behaves uniformly.
+- A DaemonSet RollingUpdate can disrupt node-local functionality if the old instance terminates before the new one is Ready.
+- Taints/tolerations, node selectors, and resource requests still govern which nodes run DaemonSet Pods.
+- Even a dedicated `hostNetwork` agent needs least-privilege RBAC and protections against excessive access to node-local endpoints.
 
-### 5.5. Port collision khác resource pressure
+### 5.5. Port Collisions Differ from Resource Pressure
 
-Đừng tăng CPU request, memory limit hoặc PriorityClass để chữa một hostPort collision. Những thay đổi đó không giải phóng cổng TCP/UDP đang được dùng. Ngược lại, Pod có cổng rảnh vẫn có thể Pending vì `Insufficient cpu/memory`, PV topology hoặc taint. Cần đọc đúng lý do trong Events.
+Never raise CPU requests, memory limits, or PriorityClass to solve a `hostPort` collision. Those changes do not free an occupied TCP/UDP port. Conversely, a Pod with free ports can still stay `Pending` due to `Insufficient cpu/memory`, PV topology, or taints. Read exact reasons in Events.
 
-## 6. Rủi ro bảo mật và cô lập khi nối trực tiếp với node
+## 6. Security and Isolation Risks of Direct Node Binding
 
-### 6.1. Mở bề mặt tấn công ngoài dự kiến
+### 6.1. Unexpected Exposure Surface
 
-Khi process hostNetwork bind `0.0.0.0:PORT` hoặc Pod được cung cấp hostPort, luồng kết nối có thể đến từ các địa chỉ tới được node. Điều này khác với ClusterIP chỉ có ý nghĩa trong phạm vi mạng cluster theo thiết kế.
+When a `hostNetwork` process binds `0.0.0.0:PORT` or a Pod uses `hostPort`, connections can arrive from any address able to reach the node. This differs from ClusterIP, which is scoped to the cluster network by design.
 
-Ví dụ:
+Example:
 
 ~~~text
-Pod normal:
-  app lắng nghe PodIP:8080
-  Service ClusterIP nhận traffic trong cluster
+Normal Pod:
+  app listens on PodIP:8080
+  ClusterIP Service receives in-cluster traffic
 
-Pod hostNetwork:
-  app lắng nghe NodeIP:8080
-  client có đường route + firewall cho phép có thể gọi trực tiếp NodeIP:8080
+hostNetwork Pod:
+  app listens on NodeIP:8080
+  any client with route + firewall access can call NodeIP:8080 directly
 
-Pod hostPort:
+hostPort Pod:
   NodeIP:18080 -> PodIP:8080
-  client có route + firewall cho phép có thể gọi NodeIP:18080
+  any client with route + firewall access can call NodeIP:18080 directly
 ~~~
 
-Mức phơi lộ thực phụ thuộc node có địa chỉ public hay private, security group, ACL, network firewall, đường route, CNI và chính sách runtime. **Không suy rằng cổng được mở sẽ luôn truy cập từ Internet**, nhưng cũng **không suy rằng nó chỉ truy cập nội bộ**.
+Actual exposure depends on whether nodes have public or private IPs, security groups, ACLs, network firewalls, routes, CNI, and runtime policies. **Never assume an opened port is always Internet-accessible**, nor **assume it is strictly internal-only**.
 
-Các rủi ro điển hình:
+Typical risks:
 
-- Endpoint debug, metrics, admin API hoặc HTTP chưa bật authentication bị truy cập trực tiếp qua node.
-- Bỏ qua lớp TLS termination, rate limiting, auth hoặc WAF vốn được thực hiện tại Ingress/Gateway.
-- Nhiều node có cấu hình firewall không đồng nhất, tạo đường truy cập ngoài ý muốn.
-- Container hostNetwork tiếp cận dịch vụ lắng nghe trên `127.0.0.1` của node.
-- Host process và workload cùng node tranh cổng, gây gián đoạn kubelet/agent/ứng dụng khác.
+- Debug, metrics, admin API, or unauthenticated HTTP endpoints exposed directly via nodes.
+- Bypassing TLS termination, rate limiting, auth, or WAF enforced at Ingress/Gateway.
+- Inconsistent firewalls across nodes creating unintended access paths.
+- `hostNetwork` containers reaching services listening on node `127.0.0.1`.
+- Host processes and workloads on the same node fighting over ports, disrupting kubelet/agents/other apps.
 
-**Không bind lên tất cả giao diện node trừ khi thực sự cần và đã có thiết kế phân vùng mạng.** Bind loopback hoặc `hostIP` có thể giảm phạm vi truy cập trong một số triển khai, nhưng không thay firewall, policy và kiểm tra thực tế.
+**Never bind all node interfaces unless truly required and backed by network segmentation.** Binding loopback or `hostIP` can narrow reachability in some setups, yet never replaces firewalls, policies, and live verification.
 
-### 6.2. `hostNetwork` không tự cấp root, nhưng ranh giới vẫn mỏng hơn
+### 6.2. `hostNetwork` Does Not Grant Root, Yet Weakens Boundaries
 
-Một Pod hostNetwork không tự được cấp quyền truy cập filesystem host, PID namespace hay socket container runtime. Tuy nhiên một tiến trình không đặc quyền vẫn có thể giao tiếp với các dịch vụ node-local **qua TCP/UDP** nếu mạng cho phép.
+A `hostNetwork` Pod does not automatically receive host filesystem access, PID namespace, or the container runtime socket. Still, an unprivileged process can talk to node-local services **over TCP/UDP** if networking permits.
 
-Vì vậy:
+Therefore:
 
-- Giữ `runAsNonRoot` khi image hỗ trợ; tránh privileged và Linux capabilities không cần thiết.
-- Dùng `allowPrivilegeEscalation: false`, drop capabilities, seccomp phù hợp với runtime và chính sách tổ chức.
-- Tránh cấp `NET_ADMIN`, `SYS_ADMIN` hoặc hostPath tùy ý cho Pod không đáng tin cậy.
-- Hạn chế ServiceAccount token và quyền API: một agent mạng hiếm khi cần quyền `cluster-admin` chỉ để bind port.
-- Tránh triển khai container nhận request từ bên ngoài trực tiếp lên cùng node có thành phần hạ tầng nhạy cảm nếu không được thiết kế riêng.
+- Keep `runAsNonRoot` when supported by the image; avoid `privileged` and unnecessary Linux capabilities.
+- Set `allowPrivilegeEscalation: false`, drop capabilities, and apply seccomp per runtime and org policy.
+- Avoid granting `NET_ADMIN`, `SYS_ADMIN`, or arbitrary `hostPath` to untrusted Pods.
+- Restrict ServiceAccount tokens and API permissions: a network agent rarely needs `cluster-admin` just to bind a port.
+- Avoid scheduling containers taking external requests directly onto nodes running sensitive infrastructure components unless architected for it.
 
-Một ứng dụng nghe cổng dưới 1024 có các ràng buộc Linux liên quan quyền bind port (capability/sysctl/thiết lập kernel); **không** mở rộng quyền privileged toàn container chỉ để làm được điều đó. Ưu tiên cổng cao không đặc quyền và proxy/Gateway được quản trị phù hợp.
+Applications binding ports below 1024 face Linux port-binding restrictions (capabilities/sysctls/kernel settings); **never** make an entire container `privileged` just to bind a low port. Prefer unprivileged high ports behind a managed proxy/Gateway.
 
-### 6.3. NetworkPolicy không phải hàng rào bảo vệ tuyệt đối cho host traffic
+### 6.3. NetworkPolicy Is Not an Absolute Barrier for Host Traffic
 
-NetworkPolicy chuẩn dùng Pod selectors, namespace selectors, ingress/egress rules và cần **CNI hỗ trợ thực thi**. Tuy nhiên traffic liên quan hostNetwork/host endpoints có thể được plugin xử lý khác traffic Pod-to-Pod thông thường:
+Standard NetworkPolicy uses Pod selectors, namespace selectors, and ingress/egress rules, requiring a **CNI that enforces policies**. However, `hostNetwork`/host-endpoint traffic may be treated differently from standard Pod-to-Pod traffic by plugins:
 
-- Một số CNI xem hostNetwork traffic như **node traffic**, không gắn chính xác với Pod identity selector.
-- Quy tắc NetworkPolicy áp cho Pod network thường có thể **không bảo vệ theo cách bạn kỳ vọng** đối với hostNetwork Pod hoặc đường hostPort.
-- Một số CNI có khả năng bổ sung host firewall, policy theo node/endpoint hoặc eBPF; cần dùng cấu hình/documentation của CNI đó.
-- NetworkPolicy không thay cloud security group, firewall host, routing segmentation và access control trong ứng dụng.
+- Some CNIs classify `hostNetwork` traffic as **node traffic**, not matching Pod identity selectors accurately.
+- NetworkPolicy rules written for regular Pod networking may **not protect as expected** for `hostNetwork` Pods or `hostPort` paths.
+- Some CNIs offer extended host firewalls, node/endpoint policies, or eBPF rules; consult that CNI's configuration/documentation.
+- NetworkPolicy never replaces cloud security groups, host firewalls, routing segmentation, or in-app access controls.
 
-**Không khẳng định mọi CNI đều bỏ qua NetworkPolicy cho hostNetwork**, và cũng **không mặc định mọi NetworkPolicy vẫn bảo vệ nguyên vẹn**. Phải thử nghiệm đường ingress/egress thực trên cluster theo policy và phiên bản CNI đang dùng.
+**Never assert all CNIs ignore NetworkPolicy for `hostNetwork`**, nor **assume all NetworkPolicies protect identically**. Test actual ingress/egress paths on your cluster's CNI version and policy configuration.
 
-### 6.4. Pod Security Admission và quản trị quyền
+### 6.4. Pod Security Admission and Governance
 
-Ở các mức áp dụng **Pod Security Standards Baseline/Restricted**, việc dùng host namespaces như `hostNetwork` thường bị hạn chế hoặc từ chối. `hostPort` cũng nên bị cấm hoặc giới hạn theo danh sách cổng được phép tùy chính sách admission. Các policy bổ sung như ValidatingAdmissionPolicy, Gatekeeper, Kyverno hoặc cơ chế cloud provider có thể áp đặt ràng buộc chặt hơn.
+Under **Pod Security Standards Baseline/Restricted**, host namespaces like `hostNetwork` are generally restricted or denied. `hostPort` should also be banned or allowlisted to approved ports by admission policies. Additional controls like ValidatingAdmissionPolicy, Gatekeeper, Kyverno, or cloud policies may enforce stricter rules.
 
-**Đừng đề nghị tắt Pod Security Admission hoặc thay namespace label về privileged để chạy lab.** Cần:
+**Never propose disabling Pod Security Admission or switching namespace labels to `privileged` just to run a lab.** Instead:
 
-1. Giữ class workload bình thường không dùng hostNetwork/hostPort.
-2. Chỉ cho phép trường hợp ngoại lệ có owner, lý do kỹ thuật, cổng/protocol, node pool và thời hạn review.
-3. Cấp quyền cập nhật Pod/DaemonSet/Deployment trong namespace chuyên dụng cho tác nhân tin cậy.
-4. Kiểm soát cả người có quyền tạo workload controller, không chỉ quyền trực tiếp tạo Pod.
-5. Audit các thay đổi `hostNetwork`, `hostPort` và rule firewall/NetworkPolicy có liên quan.
+1. Keep regular workload classes free of `hostNetwork`/`hostPort`.
+2. Allow exceptions only with documented owners, technical justification, ports/protocols, node pools, and review expirations.
+3. Grant Pod/DaemonSet/Deployment update permissions in dedicated namespaces only to trusted actors.
+4. Control who can create workload controllers, not merely who can create Pods directly.
+5. Audit changes to `hostNetwork`, `hostPort`, and related firewall/NetworkPolicy rules.
 
-Người có quyền tạo Pod với `hostNetwork` trong một namespace có thể mở cổng host hoặc truy cập network node-local trong phạm vi chính sách; đó là lý do cần governance ngoài RBAC `get/list` thông thường.
+Anyone permitted to create `hostNetwork` Pods in a namespace can open host ports or reach node-local networks within policy bounds; that is why governance extends beyond basic `get/list` RBAC.
 
-### 6.5. Dữ liệu quan sát và dấu vết IP nguồn/đích
+### 6.5. Observability and Source/Destination IP Traces
 
-Với hostNetwork, log của dịch vụ/flow có thể gắn với **node IP** và có vẻ không xuất phát từ Pod IP riêng. Với hostPort, traffic đi qua cơ chế port mapping/NAT có thể làm đường đi và thông tin địa chỉ khác với kết nối trực tiếp tới Pod IP, tùy CNI.
+With `hostNetwork`, service/flow logs may show the **node IP** rather than originating from a distinct Pod IP. With `hostPort`, port-mapping/NAT paths can alter packet paths and addresses compared to direct Pod IP calls, depending on the CNI.
 
-Để điều tra sự cố/security incident, cần gắn sự kiện với **Pod name, namespace, nodeName, container/image, controller revision và host port**, không chỉ với cặp IP:port. Nếu có nhiều Pod hostNetwork trên một node, chỉ nhìn node IP không xác định được process gây traffic.
+For incident/security investigations, correlate events with **Pod name, namespace, `nodeName`, container/image, controller revision, and host port**, not just `IP:port` pairs. If multiple `hostNetwork` Pods share a node, node IP alone cannot identify which process generated traffic.
 
-## 7. Khi nào thật sự nên cân nhắc host networking?
+## 7. When Should Host Networking Genuinely Be Considered?
 
-### 7.1. Workload thường cần tương tác trực tiếp với node
+### 7.1. Workloads That Typically Need Direct Node Interaction
 
-Những trường hợp có thể hợp lý **sau khi review**:
+Potentially valid cases **after review**:
 
-- Node-level network agent, CNI component hoặc một số DNS/observability agent cần truy cập network namespace node.
-- Agent thu thập metrics đặc thù từ giao diện/node-local port; lưu ý nhiều tác vụ quan sát có cách an toàn hơn qua kubelet/metrics API.
-- Phần mềm legacy chỉ hỗ trợ bind một địa chỉ/cổng trên node và chưa thể đưa qua Service.
-- Dịch vụ chuyên biệt được thiết kế one-per-node, với node firewall và kiểm soát truy cập rõ.
+- Node-level network agents, CNI components, or certain DNS/observability agents needing node network namespace access.
+- Agents scraping specialized interface/node-local ports; note many monitoring tasks have safer alternatives via kubelet/metrics APIs.
+- Legacy software capable only of binding a fixed node address/port that cannot yet sit behind a Service.
+- Specialized one-per-node services with explicit node firewalls and access controls.
 
-Ngay cả khi là DaemonSet, không có nghĩa mọi agent phải dùng `hostNetwork: true`. Có thể nhiều agent chỉ cần Pod network, Kubernetes API hoặc endpoint được expose có kiểm soát.
+Even for DaemonSets, not every agent needs `hostNetwork: true`. Many agents only need Pod networking, the Kubernetes API, or a controlled exposed endpoint.
 
-### 7.2. Các phương án thay thế phổ biến
+### 7.2. Common Alternatives
 
-| Mục tiêu | Phương án thường ưu tiên | Vì sao tốt hơn host binding mặc định? |
+| Goal | Usually Preferred Option | Why Better Than Default Host Binding? |
 |---|---|---|
-| Pod A gọi Pod B ổn định trong cluster | **ClusterIP Service** + DNS | Không gắn client với node/Pod IP; nhiều replica được hỗ trợ. |
-| Expose HTTP/HTTPS ứng dụng ra ngoài | **Ingress hoặc Gateway API** + controller phù hợp | Tập trung routing, TLS, auth/rate limit theo khả năng implementation. |
-| Expose dịch vụ TCP/UDP qua hạ tầng cloud/on-prem | **Service type LoadBalancer** hoặc LB bên ngoài | Đưa traffic qua một endpoint được quản lý thay vì cấu hình Pod bind node trực tiếp. |
-| Cần đường truy cập theo cổng trên node | **Service type NodePort** trong phạm vi đã review | Tạo lớp Service định tuyến đến backend, không ràng buộc một hostPort cho từng Pod. |
-| Debug dịch vụ từ máy quản trị | **`kubectl port-forward`** | Truy cập tạm qua API/kubelet, không cố tình mở ingress trên mọi node. |
-| Agent chạy một bản trên mỗi node | **DaemonSet**, chỉ bật hostNetwork/hostPort khi thật sự cần | Quản lý số instance và lifecycle theo node; vẫn phải review security/port. |
-| Giao tiếp private giữa các namespace | Service + NetworkPolicy được CNI hỗ trợ | Giữ Pod identity/network segmentation, không mở cổng node. |
+| Pod A calls Pod B stably inside cluster | **ClusterIP Service** + DNS | Decouples clients from node/Pod IPs; supports multiple replicas. |
+| Expose HTTP/HTTPS app externally | **Ingress or Gateway API** + controller | Centralizes routing, TLS, auth/rate limits per implementation. |
+| Expose TCP/UDP service via cloud/on-prem infra | **`LoadBalancer` Service** or external LB | Routes traffic through a managed endpoint instead of binding Pods to nodes. |
+| Need node-port access path | **`NodePort` Service** within reviewed scope | Provides a Service routing layer to backends without pinning one `hostPort` per Pod. |
+| Debug service from admin workstation | **`kubectl port-forward`** | Temporary tunnel via API/kubelet without opening ingress across nodes. |
+| Run one agent copy per node | **DaemonSet**, enabling `hostNetwork`/`hostPort` only when needed | Manages per-node instances and lifecycles; still requires security/port review. |
+| Private cross-namespace communication | Service + CNI-enforced NetworkPolicy | Preserves Pod identity and network segmentation without opening node ports. |
 
-Tùy cluster, Ingress/Gateway/LoadBalancer **cần controller và hạ tầng được cài đặt**; một đối tượng API đơn thuần chưa chắc tạo ra đường truy cập thực. Chọn phương án theo yêu cầu giao thức, latency, TLS/auth, bảo vệ IP nguồn và giới hạn platform.
+Depending on the cluster, Ingress/Gateway/LoadBalancer **require installed controllers and infrastructure**; an API object alone does not guarantee external traffic paths. Pick options based on protocol, latency, TLS/auth, source IP preservation, and platform constraints.
 
-### 7.3. NodePort không phải hostPort
+### 7.3. `NodePort` Is Not `hostPort`
 
-Một Service:
+A Service:
 
 ~~~yaml
 apiVersion: v1
@@ -468,24 +468,24 @@ spec:
       protocol: TCP
 ~~~
 
-Kubernetes thường cấp một `nodePort` từ dải được cấu hình trên cluster (mặc định hay gặp là 30000–32767, nhưng **có thể thay đổi**). Service dataplane triển khai truy cập node port và chuyển đến backend Service phù hợp; điều đó **không** có nghĩa Pod phải khai báo `hostPort`.
+Kubernetes typically allocates a `nodePort` from the cluster's configured range (commonly `30000–32767` by default, though **configurable**). The Service dataplane handles node-port access and forwards to eligible Service backends; this does **not** require Pods to declare `hostPort`.
 
-Đây là **ví dụ thay thế** cho ClusterIP Service cùng tên ở mục 7.4, không phải một Service thứ hai cần áp dụng đồng thời. Giá trị `targetPort: 80` tương ứng Nginx ở ví dụ đó; nếu ứng dụng thực lắng nghe cổng 8080 thì phải đổi `targetPort` cho khớp.
+This is an **alternative example** to the same-named ClusterIP Service in section 7.4, not a second Service to apply concurrently. `targetPort: 80` matches Nginx in that example; if an app listens on port 8080, change `targetPort` to match.
 
-Sự khác biệt:
+Differences:
 
-| Thuộc tính | `hostPort` | Service `NodePort` |
+| Property | `hostPort` | `NodePort` Service |
 |---|---|---|
-| Cấp khai báo | Pod/container | Service |
-| Cổng gắn với | Một Pod instance trên một node | Service và cơ chế routing tới các endpoint |
-| Số Pod dùng cùng containerPort trên node | Bị ràng buộc nếu hostPort trùng | Có thể nhiều Pod cùng containerPort nhờ Pod IP riêng |
-| Backend được chọn | Traffic vào hostPort tương ứng Pod được ánh xạ | Dataplane chọn backend theo Service/EndpointSlice và policy |
-| Đường tiếp xúc ngoài | Node IP + hostPort khi mạng cho phép | Node IP + nodePort khi mạng và policy cho phép |
-| Yêu cầu bảo vệ | Firewall, node mapping, app auth | Firewall, Service routing, app auth, policy; vẫn có bề mặt node |
+| Declared at | Pod/container | Service |
+| Port tied to | One Pod instance on one node | Service and endpoint routing mechanism |
+| Multiple Pods sharing `containerPort` on one node | Constrained if `hostPort` collides | Many Pods can share `containerPort` via separate Pod IPs |
+| Backend selected | Traffic to `hostPort` hits the mapped Pod | Dataplane picks backend per Service/EndpointSlice and policies |
+| External exposure | Node IP + `hostPort` if network allows | Node IP + `nodePort` if network and policies allow |
+| Protection needed | Firewalls, node mapping, app auth | Firewalls, Service routing, app auth, policies; still exposes nodes |
 
-NodePort **không tự an toàn hơn** về exposure: nếu nodePort truy cập được từ Internet và ứng dụng không có bảo vệ, vẫn tồn tại rủi ro. Nó là một công cụ thiết kế routing/scale khác hostPort, không phải một lớp bảo mật tự động.
+`NodePort` **is not automatically safer** regarding exposure: if `nodePort` is reachable from the Internet without protection, risk remains. It is a different routing/scaling mechanism from `hostPort`, not an automatic security layer.
 
-### 7.4. Ví dụ ClusterIP Service thay cho hostPort
+### 7.4. Example ClusterIP Service Replacing `hostPort`
 
 ~~~yaml
 apiVersion: apps/v1
@@ -538,45 +538,45 @@ spec:
       targetPort: http
 ~~~
 
-Hai Pod có thể cùng lắng nghe cổng 80 trong network namespace riêng. Client trong cluster gọi `web.networking-lab.svc.cluster.local:80`, còn Service định tuyến tới endpoint sẵn sàng. Bản thân manifest trên **không mở cổng trên node** bằng hostPort, không yêu cầu hostNetwork và không tạo endpoint công khai ngoài cluster.
+Both Pods listen on port 80 inside their own network namespaces. In-cluster clients call `web.networking-lab.svc.cluster.local:80`, and the Service routes to ready endpoints. This manifest itself **opens no node ports** via `hostPort`, requires no `hostNetwork`, and creates no public external endpoint.
 
-**Cảnh báo:** Service chỉ phân phối traffic theo điều kiện được triển khai; nó không tự chữa ứng dụng không Ready, không tự cấu hình mTLS/auth và không giải quyết lỗi DNS/CNI ở cluster.
+**Warning:** Services only distribute traffic per deployed conditions; they do not fix unready apps, configure mTLS/auth, or resolve cluster DNS/CNI failures.
 
-### 7.5. `kubectl port-forward` cho giai đoạn debug
+### 7.5. `kubectl port-forward` for Debugging
 
 ~~~bash
-# Chỉ mở địa chỉ loopback trên máy thực hiện kubectl.
+# Opens only on loopback on the machine running kubectl.
 kubectl -n networking-lab port-forward service/web 18080:80 \
   --address 127.0.0.1
 ~~~
 
-Khi lệnh đang chạy, truy cập `http://127.0.0.1:18080` **trên máy chạy kubectl** để kiểm tra. Lệnh này không yêu cầu Pod/Deployment bật hostPort. Nó phụ thuộc RBAC/API connectivity, chọn một Pod backend cho việc chuyển tiếp và không phải giải pháp load balancing hay ingress production.
+While running, open `http://127.0.0.1:18080` **on the machine running `kubectl`** to inspect. This does not require Pods/Deployments to set `hostPort`. It relies on RBAC/API connectivity, picks one backend Pod for forwarding, and is not a load-balancing or production ingress solution.
 
-**Không đổi `--address` thành `0.0.0.0` tùy tiện**, vì điều đó có thể để các máy khác kết nối tới cổng debug trên máy quản trị.
+**Never change `--address` to `0.0.0.0` casually**, as that allows other machines to reach the debug port on your admin workstation.
 
-## 8. Checklist lựa chọn trước khi dùng `hostNetwork` hoặc `hostPort`
+## 8. Selection Checklist Before Using `hostNetwork` or `hostPort`
 
-Trước khi đưa một Pod sát mạng node, tự trả lời:
+Before placing a Pod close to node networking, answer:
 
-1. **Có bắt buộc không?** Có thể dùng Service/Ingress/Gateway hoặc port-forward thay thế không?
-2. **Ai cần gọi cổng này?** Chỉ process trên node, các Pod khác, mạng nội bộ hay client Internet? Có thể ràng buộc loopback/firewall không?
-3. **Ứng dụng lắng nghe địa chỉ nào?** `127.0.0.1`, Pod IP, `0.0.0.0` hay IPv6? Cần port nào/protocol nào?
-4. **Ai đang dùng cổng?** Kubelet/agent/host process hay workload khác? Có tranh cổng khi rollout?
-5. **CNI/runtime hỗ trợ gì?** HostPort mapping, hostIP, IPv6, SCTP, policy enforcement và eBPF/iptables?
-6. **Số replica là bao nhiêu?** Có đủ node/cổng cho scale-out và rolling update không?
-7. **Pod Security và RBAC** có cho phép trường này không? Ai được phê duyệt ngoại lệ?
-8. **DNS của hostNetwork** đã đặt `ClusterFirstWithHostNet` và kiểm tra resolution đúng chưa?
-9. **NetworkPolicy/firewall** bảo vệ thật sự đường ingress/egress đến node và ứng dụng ra sao?
-10. **Quan sát và phục hồi:** có Events/log/metrics theo node, health checks và runbook khi port collision hoặc node down không?
-11. **Kế hoạch an toàn:** có môi trường thử nghiệm cách ly, rollback/maintenance window và người sở hữu cổng không?
+1. **Is it mandatory?** Can Service/Ingress/Gateway or `port-forward` meet the need instead?
+2. **Who needs to call this port?** Only node processes, other Pods, internal networks, or Internet clients? Can it bind loopback or be firewall-restricted?
+3. **Which address does the app listen on?** `127.0.0.1`, Pod IP, `0.0.0.0`, or IPv6? Which ports/protocols?
+4. **Who else uses that port?** Kubelet/agents/host processes or other workloads? Could rollouts collide?
+5. **What do CNI/runtime support?** `hostPort` mapping, `hostIP`, IPv6, SCTP, policy enforcement, and eBPF/iptables?
+6. **How many replicas?** Are there enough nodes/ports for scale-out and rolling updates?
+7. **Do Pod Security and RBAC** permit it? Who approves exceptions?
+8. **Is `hostNetwork` DNS** set to `ClusterFirstWithHostNet` and tested?
+9. **How do NetworkPolicy/firewalls** actually protect ingress/egress to the node and app?
+10. **Observability and recovery:** are there per-node Events/logs/metrics, health checks, and runbooks for port collisions or node outages?
+11. **Safety plan:** is there an isolated test cluster, rollback/maintenance window, and port owner?
 
-Không nên dùng host binding như một cách “sửa nhanh” khi Service selector sai, DNS lỗi hoặc kube-proxy/CNI gặp sự cố. Điều đó có thể chỉ đổi một sự cố dễ quan sát thành một đường mạng khó quản lý và kém an toàn hơn.
+Never use host binding as a "quick fix" when a Service selector is wrong, DNS fails, or `kube-proxy`/CNI has an issue. That merely swaps a clear fault for a harder-to-manage and less secure network path.
 
-## 9. Chẩn đoán sự cố liên quan `hostNetwork` và `hostPort`
+## 9. Troubleshooting `hostNetwork` and `hostPort` Issues
 
-### 9.1. Bắt đầu từ nguồn cấu hình, Pod và node thực tế
+### 9.1. Start from Actual Config Source, Pods, and Nodes
 
-Trước tiên kiểm tra kubeconfig context và namespace. Với một Pod đã tồn tại trong môi trường được phép quan sát:
+Verify kubeconfig context and namespace first. For an existing Pod in an authorized environment:
 
 ~~~bash
 kubectl config current-context
@@ -586,18 +586,18 @@ kubectl -n networking-lab get pod TEN_POD -o yaml
 kubectl -n networking-lab get events --sort-by=.lastTimestamp
 ~~~
 
-Thay `TEN_POD` bằng tên Pod thật. Đừng xuất toàn bộ Pod YAML lên kênh công khai khi manifest chứa thông tin cấu hình nhạy cảm hoặc env inline.
+Replace `TEN_POD` with the real Pod name. Do not post full Pod YAML to public channels if manifests hold sensitive config or inline env values.
 
-Các trường cần đối chiếu:
+Fields to cross-check:
 
-- `spec.hostNetwork`, `spec.dnsPolicy` và `spec.nodeName`.
+- `spec.hostNetwork`, `spec.dnsPolicy`, and `spec.nodeName`.
 - `spec.containers[*].ports[*].containerPort`, `hostPort`, `hostIP`, `protocol`.
-- `status.podIP`, `status.hostIP`, Pod conditions và Events.
+- `status.podIP`, `status.hostIP`, Pod conditions, and Events.
 - `status.containerStatuses[*].state` / `lastState` / `restartCount`.
-- Owner của Pod (Deployment, DaemonSet, StatefulSet hoặc Pod tạo thủ công).
-- Admission policy và NetworkPolicy/host firewall do cluster áp dụng.
+- Pod owner (Deployment, DaemonSet, StatefulSet, or standalone Pod).
+- Cluster admission policies and NetworkPolicies/host firewalls.
 
-Ví dụ lệnh xem vài trường mà không cần trích toàn bộ Pod YAML:
+Example commands inspecting key fields without dumping full Pod YAML:
 
 ~~~bash
 kubectl -n networking-lab get pod TEN_POD \
@@ -607,44 +607,44 @@ kubectl -n networking-lab get pod TEN_POD \
   -o jsonpath='{range .spec.containers[*].ports[*]}{.name}{" "}{.containerPort}{"->"}{.hostPort}{"/"}{.protocol}{"\n"}{end}'
 ~~~
 
-Một giá trị `hostPort` trống hoặc không khai báo không chứng minh process hostNetwork không lắng nghe cổng node; cần kiểm tra tiến trình và cấu hình server.
+An empty or omitted `hostPort` does not prove a `hostNetwork` process is not listening on a node port; inspect the process and server configuration.
 
-### 9.2. Pod `Pending` vì không tìm được cổng node
+### 9.2. Pod `Pending` Because No Node Has a Free Port
 
-Ví dụ các Events có thể chứa lý do kiểu:
+Events may contain a reason like:
 
 ~~~text
 Warning  FailedScheduling  ...  node(s) didn't have free ports for the requested pod ports
 ~~~
 
-Câu chữ thực tế thay đổi theo phiên bản scheduler. Khi gặp điều kiện này:
+Exact wording varies by scheduler version. When hitting this:
 
-1. Xem `hostPort`, `hostIP` và `protocol` mà Pod mới yêu cầu.
-2. Xem node nào đáp ứng các ràng buộc khác: CPU/memory requests, taints, nodeSelector, affinity, topology và volume.
-3. Tìm workload khác đang dùng cùng cổng node tương ứng, **bao gồm namespace khác** khi có quyền đọc.
-4. Kiểm tra giới hạn node pool và số replica: có đủ cổng theo số node không?
-5. Xem rollout strategy: Pod cũ có đang giữ hostPort trong lúc Pod mới được tạo không?
-6. Chọn giải pháp kiến trúc: Service, node khác, thay port hoặc maintenance window được phê duyệt; không force-delete Pod không liên quan.
+1. Check `hostPort`, `hostIP`, and `protocol` requested by the new Pod.
+2. Check which nodes satisfy other constraints: CPU/memory requests, taints, `nodeSelector`, affinity, topology, and volumes.
+3. Find other workloads using that node port, **including across other namespaces** if read access permits.
+4. Check node pool limits and replica counts: are there enough ports across nodes?
+5. Check rollout strategy: is an old Pod holding the `hostPort` while the new Pod starts?
+6. Pick an architectural resolution: Service, more nodes, different port, or an approved maintenance window; never force-delete unrelated Pods.
 
-Trong môi trường được cấp quyền rộng để điều tra, có thể liệt kê Pod và các khai báo hostPort:
+In environments with broad read permissions for investigation, list Pods and declared `hostPort`s:
 
 ~~~bash
 kubectl get pods -A \
   -o custom-columns='NAMESPACE:.metadata.namespace,NAME:.metadata.name,NODE:.spec.nodeName,HOSTNETWORK:.spec.hostNetwork,HOSTPORTS:.spec.containers[*].ports[*].hostPort'
 ~~~
 
-**Lưu ý:** output này là từ Pod specs, không phải danh sách mọi socket đang lắng nghe trên node. Nó có thể không thấy các host process, các cổng ứng dụng hostNetwork không khai báo hoặc đường port forwarding do hạ tầng quản lý ngoài Pod.
+**Note:** this output comes from Pod specs, not a list of every listening socket on nodes. It misses host processes, undeclared `hostNetwork` app ports, and infrastructure-managed port forwarding outside Pods.
 
-### 9.3. Pod được schedule nhưng container lỗi bind cổng
+### 9.3. Pod Scheduled, Yet Container Fails Port Bind
 
-Một process đang cố bind cùng địa chỉ/protocol/port của node có thể in:
+A process trying to bind an occupied node address/protocol/port may log:
 
 ~~~text
 bind: address already in use
 listen tcp :18081: bind: address already in use
 ~~~
 
-Đây là **ví dụ log**, không phải kết quả từ node cụ thể. Để chẩn đoán:
+These are **example logs**, not output from a specific node. To diagnose:
 
 ~~~bash
 kubectl -n networking-lab describe pod TEN_POD
@@ -652,27 +652,27 @@ kubectl -n networking-lab logs TEN_POD -c TEN_CONTAINER --tail=100
 kubectl -n networking-lab logs TEN_POD -c TEN_CONTAINER --previous --tail=100
 ~~~
 
-`--previous` chỉ có log nếu container đã restart và log còn được giữ. Phải kiểm tra xem container đang trong `CrashLoopBackOff`, `CreateContainerError` hay process thoát trước khi bắt đầu serve.
+`--previous` only has logs if the container restarted and logs are retained. Check whether the container is in `CrashLoopBackOff`, `CreateContainerError`, or exited before serving.
 
-Với quyền truy cập node được phép và tuân thủ quy trình quản trị, công cụ như `ss -lntup` trên **node** có thể giúp tìm process/socket đang giữ cổng. Không chạy công cụ này bằng cách tùy tiện tạo một Pod privileged hostNetwork trong production để “xem cho nhanh”. Việc xác định process sử dụng port có thể cần quyền root/admin của hệ điều hành node.
+With authorized node access under admin procedures, tools like `ss -lntup` on the **node** help identify which process/socket holds the port. Never launch an ad-hoc privileged `hostNetwork` Pod in production just to "take a quick look." Identifying port-holding processes may require root/admin privileges on the node OS.
 
-### 9.4. Không truy cập được NodeIP:hostPort
+### 9.4. `NodeIP:hostPort` Unreachable
 
-Một Pod `Running` và application log `listening on 0.0.0.0:8080` chưa chứng minh node forwarding hoạt động. Kiểm tra theo thứ tự:
+A `Running` Pod logging `listening on 0.0.0.0:8080` does not prove node forwarding works. Check in order:
 
-1. **Process:** container thật sự nghe đúng `containerPort`/protocol và trên địa chỉ nào?
-2. **Pod status:** Pod có IP/node hợp lệ, sandbox đã được tạo chưa?
-3. **CNI:** hostPort mapping có được plugin hỗ trợ và thiết lập thành công không? Có `FailedCreatePodSandBox` hoặc lỗi port mapping không?
-4. **Node:** có firewall hoặc process khác đã giữ cổng/node IP không?
-5. **Đường đi:** client có route đến node IP đó không, là node của VM/container kind hay là IP của laptop?
-6. **Policy:** node firewall, cloud security group, NetworkPolicy và CNI host policy có chặn traffic không?
-7. **IPv4/IPv6 và hostIP:** application và mapping có cùng address family không? Có đang bind loopback chỉ trên node không?
+1. **Process:** is the container truly listening on the right `containerPort`/protocol and address?
+2. **Pod status:** does the Pod have a valid IP/node and completed sandbox?
+3. **CNI:** does the plugin support `hostPort` mapping and set it up cleanly? Any `FailedCreatePodSandBox` or port-mapping errors?
+4. **Node:** is a firewall or another process holding the port/node IP?
+5. **Path:** can the client route to that node IP—is it a VM/kind container node IP or a laptop IP?
+6. **Policies:** are node firewalls, cloud security groups, NetworkPolicies, or CNI host policies blocking traffic?
+7. **IPv4/IPv6 and `hostIP`:** do the app and mapping share the same address family? Is it bound only to node loopback?
 
-Đặc biệt với **kind**, “node” thường chạy trong container; Node IP/cổng node có thể nằm **trong network namespace của container node**, không đồng nghĩa cổng đó tự lộ trên laptop/host hệ điều hành bên ngoài. Để client ngoài máy truy cập, có thể cần cấu hình port mapping riêng của môi trường kind. Đừng diễn giải lỗi từ laptop không kết nối được là bằng chứng `hostPort` chắc chắn hỏng.
+Specifically with **`kind`**, "nodes" run inside containers; the Node IP/node port may exist **inside the container node's network namespace**, not automatically exposed on your laptop/OS host. For external laptop clients, `kind` requires its own extra port-mapping config. Do not treat a failed connection from your laptop as proof that `hostPort` is broken.
 
-### 9.5. DNS lỗi trên Pod hostNetwork
+### 9.5. DNS Fails Inside a `hostNetwork` Pod
 
-Khi Pod hostNetwork không resolve được tên Service:
+When a `hostNetwork` Pod cannot resolve Service names:
 
 ~~~bash
 kubectl -n networking-lab get pod TEN_POD \
@@ -681,21 +681,21 @@ kubectl -n networking-lab get pod TEN_POD \
 kubectl -n kube-system get pods -o wide
 ~~~
 
-Lệnh thứ hai cần quyền đọc namespace hệ thống, có thể bị Forbidden; **không tự nâng quyền**. Kiểm tra:
+The second command needs system-namespace read permissions and may return `Forbidden`; **do not escalate privileges**. Check:
 
-- Đã đặt `dnsPolicy: ClusterFirstWithHostNet` chưa?
-- CNI/route từ node đến DNS cluster có hoạt động không?
-- CoreDNS hoặc dịch vụ DNS đang Ready không?
-- Namespace/tên Service/FQDN có đúng không?
-- Ứng dụng có cache DNS hoặc dùng resolver riêng không?
+- Is `dnsPolicy: ClusterFirstWithHostNet` set?
+- Does CNI/routing from the node to cluster DNS work?
+- Are CoreDNS or DNS services Ready?
+- Are namespace/Service name/FQDN correct?
+- Does the app cache DNS or use a custom resolver?
 
-Không đổi toàn bộ ứng dụng sang hostNetwork chỉ để sửa DNS nội bộ. Với Pod mạng thường, vấn đề có thể nằm ở cấu hình DNS Service, CoreDNS, policy hoặc CNI.
+Never switch an entire application to `hostNetwork` just to fix internal DNS. On regular-network Pods, the issue likely sits in DNS Service config, CoreDNS, policies, or CNI.
 
-### 9.6. HTTP readiness/liveness probe có thể trỏ sai địa chỉ
+### 9.6. HTTP Readiness/Liveness Probes May Target the Wrong Address
 
-Với Pod network thông thường, kubelet HTTP probe thường kết nối vào Pod IP và port đã khai báo. Nhưng với **hostNetwork** mà ứng dụng chỉ bind `127.0.0.1` trên node, Pod IP thường là node IP: probe HTTP mặc định nhắm Pod IP có thể **không tới được** process chỉ nghe loopback.
+For regular-network Pods, kubelet HTTP probes typically connect to the Pod IP and declared port. With **`hostNetwork`** when an app binds only `127.0.0.1` on the node, the Pod IP is typically the node IP: default HTTP probes targeting the Pod IP may **fail to reach** a loopback-only process.
 
-Trong trường hợp này, cần thiết kế probe đúng đường đi và đúng mục tiêu kiểm tra. Ví dụ một `exec` probe chạy **bên trong container hostNetwork** có thể kiểm tra `127.0.0.1` nếu image có công cụ:
+In that case, design the probe to match the exact path and target. For example, an `exec` probe running **inside the `hostNetwork` container** can test `127.0.0.1` if the image includes the tool:
 
 ~~~yaml
 readinessProbe:
@@ -709,35 +709,35 @@ readinessProbe:
   failureThreshold: 3
 ~~~
 
-Đây là **trích đoạn minh họa** của Pod hostNetwork có BusyBox wget; không được ghép nguyên xi với mọi image (có image không có shell/wget). Cũng có thể cấu hình HTTP probe với địa chỉ đích cụ thể nếu phù hợp, nhưng phải hiểu **probe đang kiểm tra node loopback hay Pod IP**, tránh vô tình kiểm tra một host process khác và báo Ready sai.
+This is an **illustrative snippet** for a `hostNetwork` Pod containing BusyBox `wget`; never copy verbatim across images lacking shell/`wget`. HTTP probes can also target explicit addresses if appropriate, yet you must understand whether the **probe checks node loopback or Pod IP**, avoiding false Ready signals from hitting a different host process.
 
-### 9.7. Bảng xử lý nhanh
+### 9.7. Quick Troubleshooting Table
 
-| Dấu hiệu | Nguyên nhân có thể | Cách điều tra |
+| Symptom | Possible Cause | How to Investigate |
 |---|---|---|
-| `FailedScheduling` vì host ports | Cổng node đã được dùng hoặc không có node phù hợp | Xem `hostPort`, các Pod khác trên node, rollout strategy và scheduling constraints. |
-| `CrashLoopBackOff` với `address already in use` | Process hostNetwork/host daemon khác chiếm port | Logs, Pod nodeName, socket trên node qua admin. |
-| `FailedCreatePodSandBox` khi có hostPort | CNI/CRI không thiết lập được networking hoặc mapping | Events, CNI controller/node logs theo quyền được cấp. |
-| Pod hostNetwork mất DNS nội bộ | Sai `dnsPolicy` hoặc đường tới cluster DNS | `ClusterFirstWithHostNet`, CoreDNS/service DNS, node route. |
-| NodeIP:hostPort không truy cập được | Firewall/route, hostIP, CNI, node IP không reachable | Kiểm tra từ client phù hợp, node và Pod; phân biệt kind node với laptop. |
-| Pod Ready nhưng ứng dụng công khai ngoài ý muốn | Process bind tất cả node interfaces, firewall thiếu | Xác minh listeners và rule mạng; đóng cổng/thu hẹp access theo runbook. |
-| Service không có backend Ready | Selector/labels hoặc readiness sai, không chỉ host networking | Pod conditions, EndpointSlice, Service targetPort, probe. |
-| Replica mới Pending khi rollout | Pod cũ giữ hostPort, `maxSurge` tạo overlap | ReplicaSet/Pod Events, cổng/node capacity, kế hoạch rollout. |
-| NetworkPolicy không chặn đường hostNetwork như dự kiến | CNI xem traffic là node/host endpoint | Đọc đặc tính CNI, thử ingress/egress có kiểm soát, node firewall. |
-| Pod bị `ImagePullBackOff` | Registry/auth/image/tag lỗi | ImagePullSecrets, registry network, Events; hostPort không giải quyết. |
+| `FailedScheduling` due to host ports | Node port already taken or no eligible node | Check `hostPort`, other Pods on nodes, rollout strategy, scheduling constraints. |
+| `CrashLoopBackOff` with `address already in use` | Another `hostNetwork` process/host daemon holds the port | Logs, Pod `nodeName`, node sockets via admin. |
+| `FailedCreatePodSandBox` with `hostPort` | CNI/CRI failed network setup or port mapping | Events, CNI controller/node logs under granted permissions. |
+| `hostNetwork` Pod loses internal DNS | Wrong `dnsPolicy` or path to cluster DNS | `ClusterFirstWithHostNet`, CoreDNS/DNS Service, node routes. |
+| `NodeIP:hostPort` unreachable | Firewall/route, `hostIP`, CNI, unreachable node IP | Test from appropriate client, node, and Pod; distinguish `kind` node from laptop. |
+| Pod Ready yet app accidentally public | Process binds all node interfaces, missing firewall | Verify listeners and network rules; close ports/narrow access per runbook. |
+| Service has no Ready backends | Wrong selector/labels or readiness, not just host networking | Pod conditions, EndpointSlice, Service `targetPort`, probes. |
+| New replica Pending during rollout | Old Pod holds `hostPort`, `maxSurge` creates overlap | ReplicaSet/Pod Events, port/node capacity, rollout plan. |
+| NetworkPolicy does not block `hostNetwork` as expected | CNI treats traffic as node/host endpoint | Check CNI behavior, controlled ingress/egress tests, node firewalls. |
+| Pod stuck in `ImagePullBackOff` | Registry/auth/image/tag error | ImagePullSecrets, registry networking, Events; `hostPort` does not fix it. |
 
-## 10. Thực hành an toàn: so sánh Pod network với cấu hình host binding
+## 10. Safe Practice: Comparing Pod Networking with Host Binding Configs
 
-### Điều kiện và nguyên tắc an toàn
+### Prerequisites and Safety Principles
 
-**Môi trường:** cluster thử nghiệm (kind/minikube hoặc namespace lab được cấp), `kubectl`, kubeconfig đúng và quyền tạo namespace/Deployment/Service. Bài lab chia hai phần:
+**Environment:** test cluster (`kind`/minikube or assigned lab namespace), `kubectl`, valid kubeconfig, and permissions to create namespaces/Deployments/Services. The lab has two parts:
 
-- **Phần A (có thể chạy trên môi trường lab được phép):** tạo Deployment + ClusterIP Service **không dùng hostNetwork/hostPort** để thấy nhiều Pod cùng dùng một containerPort mà không xung đột.
-- **Phần B (chỉ kiểm tra manifest):** dùng `kubectl apply --dry-run=server` với Pod hostPort/hostNetwork minh họa, **không chạy `kubectl apply -f` thật** trên shared cluster. Nếu cần thử runtime, phải dùng cluster **cô lập, dùng cho mục đích thử nghiệm và được phép ảnh hưởng node**.
+- **Part A (runnable in an authorized lab):** create a Deployment + ClusterIP Service **without `hostNetwork`/`hostPort`** to see multiple Pods share a `containerPort` without collisions.
+- **Part B (manifest inspection only):** use `kubectl apply --dry-run=server` with illustrative `hostPort`/`hostNetwork` Pods, **never running live `kubectl apply -f`** on shared clusters. Runtime testing requires an **isolated cluster dedicated to testing where node impact is authorized**.
 
-Không cố tình mở cổng host trên production, không thay firewall/CNI/Pod Security, không chạy container privileged và không gây port collision với agent khác.
+Never deliberately open host ports in production, alter firewalls/CNI/Pod Security, run privileged containers, or collide with agent ports.
 
-### Bước 1 — Xác minh context, quyền và namespace
+### Step 1 — Verify Context, Permissions, and Namespace
 
 ~~~bash
 kubectl config current-context
@@ -745,7 +745,7 @@ kubectl cluster-info
 kubectl auth can-i create namespaces
 ~~~
 
-Chỉ sau khi xác nhận đây là cluster lab:
+Only after confirming this is a lab cluster:
 
 ~~~bash
 kubectl create namespace networking-lab
@@ -754,11 +754,11 @@ kubectl auth can-i create services -n networking-lab
 kubectl auth can-i create pods -n networking-lab
 ~~~
 
-Nếu không có quyền tạo namespace, sử dụng namespace lab được cấp và **sửa tên namespace trong tất cả manifest/lệnh**. Nếu policy không cho tạo Pod hostNetwork, đó có thể là **kết quả bảo vệ mong muốn**, không phải lý do tắt policy.
+If lacking namespace-creation permission, use your assigned lab namespace and **update the namespace name in every manifest and command**. If policy blocks creating `hostNetwork` Pods, treat that as **expected protective behavior**, not a reason to disable policy.
 
-### Bước 2 — Chạy workload dùng mạng Pod thông thường
+### Step 2 — Run a Workload Using Standard Pod Networking
 
-Lưu Deployment + ClusterIP Service từ **mục 7.4** thành `web.yaml`, sau đó:
+Save the Deployment + ClusterIP Service from **section 7.4** as `web.yaml`, then:
 
 ~~~bash
 kubectl apply --dry-run=server -f web.yaml
@@ -772,30 +772,30 @@ kubectl -n networking-lab get endpointslices \
   -l kubernetes.io/service-name=web
 ~~~
 
-`kubectl diff` có thể trả exit code `1` khi có khác biệt; đây không nhất thiết là lỗi. Nếu Pod chưa Ready, xem `describe` và Events; không sửa host networking để che lỗi image pull/probe.
+`kubectl diff` may return exit code `1` when differences exist; that is not necessarily an error. If Pods are not Ready, inspect `describe` and Events; never tweak host networking to mask image pull/probe issues.
 
-**Quan sát kỳ vọng:** hai Pod Nginx cùng dùng `containerPort: 80`, thường có Pod IP khác nhau; ClusterIP Service có backend tương ứng. Không có hostPort nào được yêu cầu bởi manifest này.
+**Expected observation:** both Nginx Pods share `containerPort: 80` and normally receive distinct Pod IPs; the ClusterIP Service gets matching backends. No `hostPort` is requested by this manifest.
 
-### Bước 3 — Dùng port-forward thay vì mở cổng node
+### Step 3 — Use `port-forward` Instead of Opening Node Ports
 
-Trong một terminal:
+In one terminal:
 
 ~~~bash
 kubectl -n networking-lab port-forward service/web 18080:80 \
   --address 127.0.0.1
 ~~~
 
-Từ **máy đang chạy kubectl**, có thể kiểm tra bằng browser hoặc lệnh phù hợp:
+From **the machine running `kubectl`**, test with a browser or command:
 
 ~~~bash
 curl -fsS http://127.0.0.1:18080/
 ~~~
 
-Kỳ vọng nhận trang Nginx mặc định nếu workload khỏe. Khi đã kiểm tra xong, nhấn Ctrl+C dừng port-forward. Đây là đường truy cập tạm phục vụ debug, **không phải Service NodePort hay hostPort trên node**. Cổng 18080 ở bước này là cổng **loopback máy chạy kubectl**.
+Expect the default Nginx page if the workload is healthy. When done checking, press Ctrl+C to stop `port-forward`. This is a temporary debug path, **not a Service NodePort or node `hostPort`**. Port 18080 here is on the **loopback of the machine running `kubectl`**.
 
-### Bước 4 — Soạn manifest hostPort để phân tích nhưng không triển khai
+### Step 4 — Prepare a `hostPort` Manifest for Analysis Without Deploying
 
-Lưu YAML Pod `hostport-demo` ở **mục 3.1** thành `hostport-preview.yaml`. Đọc các trường:
+Save the `hostport-demo` Pod YAML from **section 3.1** as `hostport-preview.yaml`. Inspect the fields:
 
 ~~~text
 spec.hostNetwork = false
@@ -804,50 +804,50 @@ hostPort = 18080
 protocol = TCP
 ~~~
 
-Chỉ chạy **server-side dry-run** khi API server có quyền và bạn được phép kiểm tra admission:
+Run **server-side dry-run** only when API permissions allow checking admission:
 
 ~~~bash
 kubectl apply --dry-run=server -f hostport-preview.yaml
 ~~~
 
-**Không có Pod runtime được tạo bằng dry-run.** Nếu bị từ chối bởi Pod Security/admission, xem thông báo để hiểu policy; không gỡ policy. Nếu dry-run báo thành công, điều đó **không chứng minh cổng rảnh, CNI mapping hoạt động hoặc firewall cho phép traffic**.
+**No runtime Pod is created by dry-run.** If rejected by Pod Security/admission, read the message to understand the policy; do not remove policy. If dry-run succeeds, it **does not prove the port is free, CNI mapping works, or firewalls allow traffic**.
 
-### Bước 5 — Soạn manifest hostNetwork để phân tích nhưng không triển khai
+### Step 5 — Prepare a `hostNetwork` Manifest for Analysis Without Deploying
 
-Lưu YAML Pod `node-local-demo` ở **mục 2.1** thành `hostnetwork-preview.yaml` và xem:
+Save the `node-local-demo` Pod YAML from **section 2.1** as `hostnetwork-preview.yaml` and inspect:
 
 ~~~text
 spec.hostNetwork = true
 spec.dnsPolicy = ClusterFirstWithHostNet
-process bind = 127.0.0.1:18081 trong node network namespace
-hostPort không cần khai báo
+process bind = 127.0.0.1:18081 inside node network namespace
+hostPort need not be declared
 ~~~
 
-Khi được phép kiểm tra admission:
+When permitted to test admission:
 
 ~~~bash
 kubectl apply --dry-run=server -f hostnetwork-preview.yaml
 ~~~
 
-Với Pod Security Baseline/Restricted, lệnh có thể bị từ chối vì `hostNetwork: true`; đó là một dấu hiệu security policy đang bảo vệ node. Đừng đưa namespace vào chế độ privileged chỉ để làm dry-run qua validation.
+With Pod Security Baseline/Restricted, the command may be rejected due to `hostNetwork: true`; that signals security policy is protecting nodes. Never flip the namespace to `privileged` just to make dry-run pass.
 
-**Không chạy `kubectl apply -f hostnetwork-preview.yaml` trên cluster dùng chung.** Nó có thể mở dịch vụ trên loopback node hoặc va chạm cổng đang được host process khác sử dụng. Với kind, loopback của Pod hostNetwork là loopback của **container node**, không nhất thiết là loopback laptop.
+**Never run `kubectl apply -f hostnetwork-preview.yaml` on a shared cluster.** It can expose a service on node loopback or collide with ports held by other host processes. In `kind`, the `hostNetwork` Pod's loopback is the **container node's** loopback, not necessarily your laptop's loopback.
 
-### Bước 6 — So sánh và trả lời câu hỏi từ hai manifest
+### Step 6 — Compare and Answer Questions from Both Manifests
 
-| Câu hỏi | Pod `hostport-demo` | Pod `node-local-demo` |
+| Question | Pod `hostport-demo` | Pod `node-local-demo` |
 |---|---|---|
-| Có Pod network namespace riêng không? | Có | Không; dùng network namespace node |
-| Process lắng nghe cổng nào? | 8080 trong Pod | 18081 trên loopback node |
-| Có ánh xạ cổng node không? | TCP 18080 → Pod 8080 nếu hạ tầng hỗ trợ | Không cần ánh xạ hostPort; process bind trực tiếp |
-| Pod IP thường thuộc loại nào? | Pod IP riêng | Thường node IP |
-| DNS khuyến nghị? | `ClusterFirst` | `ClusterFirstWithHostNet` |
-| Rủi ro chính? | Cổng node độc quyền, exposure và lệ thuộc CNI | Chia sẻ node network, collision, node-local access/exposure |
-| Có nên áp dụng mặc định cho web app nhiều replicas? | Không | Không |
+| Has its own Pod network namespace? | Yes | No; uses node's network namespace |
+| Which port does the process listen on? | 8080 inside Pod | 18081 on node loopback |
+| Has node port mapping? | TCP 18080 → Pod 8080 if infra supports | No `hostPort` mapping needed; process binds directly |
+| Typical Pod IP type? | Separate Pod IP | Usually node IP |
+| Recommended DNS? | `ClusterFirst` | `ClusterFirstWithHostNet` |
+| Primary risks? | Exclusive node port, exposure, and CNI dependence | Shared node network, collisions, node-local access/exposure |
+| Should it be default for multi-replica web apps? | No | No |
 
-### Bước 7 — Dọn dẹp đúng phạm vi
+### Step 7 — Scoped Cleanup
 
-Chỉ dọn namespace nếu **do bạn tự tạo và không có workload/dữ liệu khác**:
+Delete the namespace only if **created solely by you with no other workloads/data**:
 
 ~~~bash
 kubectl config current-context
@@ -855,90 +855,90 @@ kubectl -n networking-lab get deployments,services,pods
 kubectl delete namespace networking-lab
 ~~~
 
-Hai bản `hostport-preview.yaml` và `hostnetwork-preview.yaml` chỉ được dry-run nên không cần xóa Pod thật từ chúng. Nếu bạn thử runtime trên cluster cô lập theo runbook riêng, phải ghi lại Pod/node/host port và xác minh cổng được giải phóng sau khi dọn.
+`hostport-preview.yaml` and `hostnetwork-preview.yaml` were only dry-run, so no live Pods from them need deletion. If you ran runtime tests on an isolated cluster under a separate runbook, record Pod/node/host ports and verify ports are freed after cleanup.
 
-## 11. Ba tình huống vận hành thực tế
+## 11. Three Real-World Operational Scenarios
 
-### Tình huống A — API có ba replica nhưng mỗi node chỉ có một hostPort
+### Scenario A — API Has Three Replicas, Yet Each Node Only Has One `hostPort`
 
-Một đội chọn `hostPort: 18080` cho Deployment web với ba replica, nhưng cluster chỉ có hai node. Replica thứ ba Pending; khi rolling update, replica mới cũng có thể kẹt vì các Pod cũ đang giữ cổng.
+A team chooses `hostPort: 18080` for a three-replica web Deployment, while the cluster has only two nodes. The third replica stays `Pending`; during rolling updates, new replicas also stall because old Pods hold the port.
 
-**Phân tích:** đây là quyết định kiến trúc không phù hợp với mục tiêu nhiều replica. Dùng `ClusterIP Service` và Ingress/Gateway/LoadBalancer phù hợp sẽ cho phép các Pod cùng containerPort ở node khác hoặc ngay trên một node mà không cần mỗi Pod chiếm cổng node riêng. Cần review chiến lược rollout, readiness và capacity trước khi thay đổi.
+**Analysis:** this architectural choice conflicts with multi-replica goals. Using a `ClusterIP Service` paired with Ingress/Gateway/LoadBalancer allows Pods to share `containerPort` on different nodes or even on one node without each Pod reserving a node port. Review rollout strategy, readiness, and capacity before switching.
 
-### Tình huống B — Node metrics agent cần nhìn network namespace node
+### Scenario B — Node Metrics Agent Needs to See the Node Network Namespace
 
-Một DaemonSet chuyên dụng cần quan sát socket/node network thật. `hostNetwork: true` có thể hợp lý vì agent cần network namespace node. Tuy nhiên phải:
+A specialized DaemonSet must inspect real host sockets/node networking. `hostNetwork: true` can be justified because the agent requires the node network namespace. Still, you must:
 
-1. Giải thích rõ tính năng nào không làm được qua metrics API/Pod networking thường.
-2. Chỉ chạy trên node phù hợp, giới hạn tài nguyên và quyền.
-3. Chỉ bind cổng nhận kết nối nếu thực sự cần; ưu tiên loopback/host firewall/ACL.
-4. Đảm bảo DNS và health probes phù hợp với hostNetwork.
-5. Kiểm tra NetworkPolicy/host firewall theo **CNI thực tế**.
-6. Lên kế hoạch cập nhật DaemonSet để không làm mất khả năng quan sát trên nhiều node cùng lúc.
+1. Document why metrics APIs / standard Pod networking cannot achieve it.
+2. Run only on appropriate nodes with bounded resources and permissions.
+3. Bind listening ports only if strictly required; prefer loopback/host firewalls/ACLs.
+4. Ensure DNS and health probes suit `hostNetwork`.
+5. Test NetworkPolicy/host firewalls against the **actual CNI**.
+6. Plan DaemonSet updates so observability across nodes is not lost simultaneously.
 
-### Tình huống C — Dịch vụ debug vô tình công khai
+### Scenario C — Debug Service Accidentally Exposed Publicly
 
-Một container trước đây dùng Pod network và lắng nghe `0.0.0.0:9000` cho debug. Khi chuyển sang `hostNetwork: true` để “dễ kết nối”, cổng 9000 có thể hiện diện trên node IP. Nếu cloud firewall/security group cho phép, người không được dự định có thể truy cập debug endpoint.
+A container previously used Pod networking and listened on `0.0.0.0:9000` for debugging. When switched to `hostNetwork: true` for "easier access," port 9000 appeared on the node IP. Where cloud firewalls/security groups allowed it, unintended users could reach the debug endpoint.
 
-**Hướng xử lý:** đóng/giới hạn đường phơi lộ ngay theo runbook bảo mật, xem xét có truy cập trái phép không, chuyển về Pod networking/port-forward có RBAC phù hợp, bổ sung auth/TLS và admission rules để tránh tái diễn. Chỉ thay đường network mà không rà soát listener bindings là một anti-pattern nghiêm trọng.
+**Remediation:** close/restrict the exposed path immediately per security runbook, check for unauthorized access, revert to Pod networking / RBAC-gated `port-forward`, add auth/TLS, and enforce admission rules to prevent recurrence. Switching network mode without auditing listener bindings is a serious anti-pattern.
 
-## 12. Những nhầm lẫn thường gặp
+## 12. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| “Khai báo `containerPort: 8080` sẽ mở cổng 8080 trên node.” | Không. `containerPort` là metadata của container; cần process lắng nghe và đường expose phù hợp. |
-| “`hostNetwork` và `hostPort` chỉ khác tên trường.” | HostNetwork dùng mạng node, hostPort ánh xạ cổng node tới Pod network riêng. |
-| “Pod hostNetwork vẫn có `localhost` độc lập với node.” | Loopback của nó thuộc network namespace node. |
-| “Pod hostNetwork tự có quyền root/hostPID.” | Không tự bật hostPID/privileged; nhưng có rủi ro node-network riêng. |
-| “`hostPort` luôn hoạt động nếu API chấp nhận YAML.” | Runtime còn phụ thuộc scheduler, CNI/CRI, firewall và network route. |
-| “Hai Pod có thể bind cùng hostPort trên một node vì Pod IP khác nhau.” | HostPort chiếm cùng địa chỉ/protocol/port của node nên thường không được dùng trùng. |
-| “Scheduler luôn phát hiện mọi port collision của hostNetwork.” | Nó không thể suy ra mọi socket mà process bind nếu không có khai báo hostPort/phù hợp. |
-| “`hostIP: 127.0.0.1` thay được network security policy.” | Cần xác minh hỗ trợ thực tế và vẫn dùng firewall/access control. |
-| “NetworkPolicy chắc chắn bảo vệ hostNetwork giống Pod network bình thường.” | Phụ thuộc CNI; host traffic có thể được đối xử khác. |
-| “Dùng hostNetwork sẽ sửa được mọi lỗi DNS trong cluster.” | Cần `ClusterFirstWithHostNet`, CoreDNS và routing đúng; có thể còn làm DNS khác kỳ vọng. |
-| “NodePort là hostPort nhưng viết ở Service.” | NodePort là cơ chế Service routing tới backend, không bind một Pod duy nhất vào hostPort trên node. |
-| “HostPort giúp Deployment scale thoải mái.” | Số replica đồng thời có thể bị giới hạn bởi số node/cổng và rollout strategy. |
-| “Pod Ready thì NodeIP:hostPort phải truy cập từ laptop.” | Còn phụ thuộc CNI, firewall, route, Node IP (đặc biệt với kind) và exposure. |
-| “Pod dùng hostNetwork sẽ luôn được Service định tuyến chính xác.” | Còn phải xét Pod readiness, Service selector, dataplane và host endpoint behavior. |
-| “Force-delete Pod cũ là cách đúng để giải phóng port khi rollout kẹt.” | Có thể gây downtime/mất dữ liệu, đặc biệt node lỗi; cần điều tra và có runbook an toàn. |
-| “Mọi DaemonSet đều phải `hostNetwork: true`.” | Chỉ những agent thực sự cần host namespace mới nên bật. |
+| "Declaring `containerPort: 8080` opens port 8080 on the node." | No. `containerPort` is container metadata; a listening process and proper exposure path are required. |
+| "`hostNetwork` and `hostPort` differ only in field name." | `hostNetwork` uses node networking; `hostPort` maps a node port to a separate Pod network. |
+| "A `hostNetwork` Pod still has a `localhost` separate from the node." | Its loopback belongs to the node's network namespace. |
+| "A `hostNetwork` Pod automatically gets root/`hostPID`." | It does not enable `hostPID`/`privileged`; yet it carries distinct node-network risks. |
+| "`hostPort` always works if the API accepts the YAML." | Runtime execution still depends on scheduler, CNI/CRI, firewalls, and routes. |
+| "Two Pods can bind the same `hostPort` on one node because their Pod IPs differ." | `hostPort` claims the node's address/protocol/port tuple and normally cannot be shared. |
+| "The scheduler detects every port collision for `hostNetwork`." | It cannot infer every socket a process opens without `hostPort`/matching declarations. |
+| "`hostIP: 127.0.0.1` replaces network security policy." | Verify actual support and still enforce firewalls/access controls. |
+| "NetworkPolicy definitely protects `hostNetwork` like regular Pod networking." | Depends on CNI; host traffic can be handled differently. |
+| "Using `hostNetwork` fixes every DNS error in the cluster." | Requires `ClusterFirstWithHostNet`, CoreDNS, and proper routing; may even alter DNS unexpectedly. |
+| "`NodePort` is just `hostPort` written on a Service." | `NodePort` is Service routing to backends, not pinning one Pod to a node `hostPort`. |
+| "`hostPort` lets Deployments scale freely." | Concurrent replicas are capped by node/port counts and rollout strategies. |
+| "If the Pod is Ready, `NodeIP:hostPort` must be reachable from my laptop." | Still depends on CNI, firewalls, routes, Node IP (especially in `kind`), and exposure. |
+| "A `hostNetwork` Pod will always be routed cleanly by Services." | Still depends on Pod readiness, Service selector, dataplane, and host-endpoint behavior. |
+| "Force-deleting old Pods is the right way to free ports when rollouts stall." | Can cause downtime/data loss, especially on unhealthy nodes; investigate and follow safe runbooks. |
+| "Every DaemonSet must set `hostNetwork: true`." | Enable it only for agents genuinely needing the host network namespace. |
 
-## 13. Checklist trước khi đưa host binding vào production
+## 13. Checklist Before Bringing Host Binding to Production
 
-- [ ] Đã xác định vì sao Service/Ingress/Gateway/LoadBalancer/port-forward không đáp ứng được mục tiêu.
-- [ ] Có tài liệu owner, namespace, node pool, port/protocol/hostIP và luồng mạng được phép.
-- [ ] Đã kiểm tra listener bind `127.0.0.1`, Pod IP, node IP hay `0.0.0.0` và cả IPv4/IPv6.
-- [ ] Không có host process/Pod khác giữ cổng, kể cả lúc rollout hoặc restart.
-- [ ] Đã kiểm thử cách CNI/CRI triển khai hostPort hoặc hostNetwork trên đúng phiên bản cluster.
-- [ ] Đã xác minh NetworkPolicy, node firewall, cloud security group, ACL và route theo **đường traffic thực**.
-- [ ] Pod Security Admission/OPA/Kyverno/admission policy được tuân thủ; ngoại lệ có phê duyệt.
-- [ ] RBAC, ServiceAccount, Linux capabilities và runtime security được giới hạn tối thiểu.
-- [ ] HostNetwork có `dnsPolicy: ClusterFirstWithHostNet` và đã kiểm thử DNS Service.
-- [ ] Readiness/liveness probes kiểm tra đúng endpoint, không nhầm node loopback với Pod IP.
-- [ ] Đã dự trù số node và cổng cho replicas/DaemonSet, rollout và khôi phục node.
-- [ ] Có metrics/log gắn Pod với nodeName, IP/port, events và cảnh báo collision/exposure.
-- [ ] Có kế hoạch rollback và maintenance window nếu thay port buộc phải dừng Pod cũ.
-- [ ] Đã kiểm tra trên cluster cô lập trước, không thử gây port conflict trên cluster dùng chung.
+- [ ] Documented why Service/Ingress/Gateway/LoadBalancer/`port-forward` cannot meet the requirement.
+- [ ] Documented owner, namespace, node pool, port/protocol/`hostIP`, and allowed network flows.
+- [ ] Verified whether the listener binds `127.0.0.1`, Pod IP, node IP, or `0.0.0.0`, across IPv4/IPv6.
+- [ ] Confirmed no host process/other Pod holds the port, including during rollouts or restarts.
+- [ ] Tested how CNI/CRI implements `hostPort` or `hostNetwork` on the exact cluster version.
+- [ ] Verified NetworkPolicy, node firewalls, cloud security groups, ACLs, and routes along the **actual traffic path**.
+- [ ] Complied with Pod Security Admission/OPA/Kyverno/admission policies; exceptions approved.
+- [ ] Minimized RBAC, ServiceAccounts, Linux capabilities, and runtime security privileges.
+- [ ] Set `dnsPolicy: ClusterFirstWithHostNet` on `hostNetwork` and tested Service DNS.
+- [ ] Verified readiness/liveness probes hit the right endpoint without confusing node loopback with Pod IP.
+- [ ] Planned node and port counts for replicas/DaemonSets, rollouts, and node recovery.
+- [ ] Configured metrics/logs tying Pods to `nodeName`, IP/port, Events, and collision/exposure alerts.
+- [ ] Prepared rollback plans and maintenance windows if port changes require stopping old Pods.
+- [ ] Tested on an isolated cluster first; never provoke port conflicts on shared clusters.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Trong Pod network thông thường, hai Pod cùng node đều khai báo `containerPort: 8080` có xung đột không? Vì sao?
-2. `hostNetwork: true` thay đổi network namespace, Pod IP và `localhost` như thế nào?
-3. `hostPort: 18080` với `containerPort: 8080` và `hostNetwork: false` biểu thị đường đi traffic gì?
-4. Vì sao việc chỉ khai báo `containerPort` không làm cổng node mở ra?
-5. Vì sao Pod hostNetwork có thể `CrashLoopBackOff` vì port collision ngay cả khi không khai báo `hostPort`?
-6. Tại sao một Deployment ba replica dùng cùng hostPort có thể kẹt trên cluster hai node dù CPU/memory còn đủ?
-7. Đối với hostNetwork Pod cần DNS Service, nên chọn `dnsPolicy` nào và vì sao?
-8. Vì sao một HTTP readiness probe mặc định có thể thất bại khi hostNetwork process chỉ nghe `127.0.0.1` trên node?
-9. Dùng `hostPort` khác gì Service `NodePort` về cấp tài nguyên, backend và khả năng scale?
-10. Vì sao NetworkPolicy cho Pod IP không nhất thiết bảo vệ hostNetwork traffic như mong đợi?
-11. Một hostPort manifest đã qua `kubectl apply --dry-run=server`. Điều gì **chưa được kiểm chứng**?
-12. Lỗi `FailedScheduling` vì host ports khác với lỗi container `address already in use` ở điểm nào?
-13. Vì sao không nên dùng `hostNetwork` để mở debug endpoint chưa có auth/TLS?
-14. Trong kind, vì sao laptop không kết nối được `NodeIP:hostPort` chưa chắc chứng minh CNI port mapping hỏng?
-15. DaemonSet chạy one-per-node có làm mất mọi rủi ro của hostNetwork hoặc hostPort không?
-16. Một đội muốn expose API có nhiều replica. Những điều kiện nào khiến ClusterIP + Gateway/Ingress hợp lý hơn hostPort?
-17. Nếu Pod hostNetwork không có hostPID, nó có an toàn như Pod network bình thường không? Giải thích ranh giới vẫn bị thay đổi.
-18. Khi rolling update bị kẹt vì Pod cũ giữ hostPort, bạn sẽ kiểm tra và lựa chọn chiến lược nào thay vì force-delete Pod tùy tiện?
+1. In regular Pod networking, do two Pods on the same node both declaring `containerPort: 8080` collide? Why or why not?
+2. How does `hostNetwork: true` change the network namespace, Pod IP, and `localhost`?
+3. What traffic path do `hostPort: 18080`, `containerPort: 8080`, and `hostNetwork: false` describe?
+4. Why does merely declaring `containerPort` not open a port on the node?
+5. Why can a `hostNetwork` Pod enter `CrashLoopBackOff` from a port collision even without declaring `hostPort`?
+6. Why can a three-replica Deployment using the same `hostPort` stall on a two-node cluster even with plenty of CPU/memory?
+7. Which `dnsPolicy` should a `hostNetwork` Pod needing Service DNS choose, and why?
+8. Why might a default HTTP readiness probe fail when a `hostNetwork` process only listens on `127.0.0.1` on the node?
+9. How does `hostPort` differ from a `NodePort` Service in resource scope, backend selection, and scalability?
+10. Why do NetworkPolicies targeting Pod IPs not necessarily protect `hostNetwork` traffic as expected?
+11. A `hostPort` manifest passed `kubectl apply --dry-run=server`. What **has not been verified** yet?
+12. How does `FailedScheduling` for host ports differ from a container's `address already in use` error?
+13. Why should `hostNetwork` not be used to expose unauthenticated/unencrypted debug endpoints?
+14. In `kind`, why does failing to reach `NodeIP:hostPort` from your laptop not prove CNI port mapping is broken?
+15. Does a one-per-node DaemonSet remove all risks of `hostNetwork` or `hostPort`?
+16. A team wants to expose a multi-replica API. Which conditions favor ClusterIP + Gateway/Ingress over `hostPort`?
+17. If a `hostNetwork` Pod lacks `hostPID`, is it as isolated as regular Pod networking? Explain the boundary that remains altered.
+18. When a rolling update stalls because the old Pod holds a `hostPort`, what will you inspect and which strategy will you choose instead of arbitrarily force-deleting Pods?
 
-**Ghi nhớ:** `hostNetwork` đưa Pod vào **network namespace của node**, còn `hostPort` mở một **đường ánh xạ cổng từ node đến Pod** khi hạ tầng hỗ trợ. Cả hai có thể hữu ích cho agent hoặc hệ thống chuyên dụng, nhưng tạo ràng buộc cổng/node, rủi ro phơi lộ mạng, khác biệt DNS/NetworkPolicy và khó khăn khi scale hoặc rollout. Với phần lớn ứng dụng, ưu tiên **Pod network + Service**, chỉ bật host binding sau khi xác minh CNI, firewall, RBAC, Pod Security, capacity và phương án vận hành an toàn.
+**Takeaway:** `hostNetwork` places a Pod inside the **node's network namespace**, whereas `hostPort` opens a **port-mapping path from the node to the Pod** when supported by infrastructure. Both can be useful for specialized agents or systems, yet introduce port/node constraints, network exposure risks, DNS/NetworkPolicy differences, and scaling/rollout friction. For most applications, prefer **Pod networking + Services**, enabling host binding only after verifying CNI, firewalls, RBAC, Pod Security, capacity, and safe operating procedures.

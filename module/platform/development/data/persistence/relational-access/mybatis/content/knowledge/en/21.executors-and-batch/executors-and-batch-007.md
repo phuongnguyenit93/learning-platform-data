@@ -1,102 +1,102 @@
-# Đọc BatchResult và số hàng được cập nhật
+# Reading BatchResult and Updated Row Counts
 
-Khi dùng `ExecutorType.BATCH`, giá trị `int` trả ngay từ một phương thức ghi của Mapper không phải số hàng đã cập nhật thật. Các lệnh có thể mới được đưa vào batch. Để đọc kết quả thực thi, cần quan sát `BatchResult` sau khi flush hoặc thông tin batch trong exception nếu thực thi thất bại.
+When using `ExecutorType.BATCH`, the `int` returned immediately by a Mapper write method is not the real updated row count. Commands may only have been queued into the batch. To read execution outcomes, inspect `BatchResult` after flushing or the batch metadata inside the exception if execution failed.
 
-Điều quan trọng là phân biệt ba con số: **số nhóm batch**, **số lệnh trong các nhóm** và **số hàng database bị tác động**. Chúng có thể khác nhau, và driver còn có thể báo một lệnh thành công nhưng không cung cấp số hàng chính xác.
+It is important to distinguish three numbers: **number of batch groups**, **number of commands within groups**, and **number of database rows affected**. These can differ, and a driver may also report that a command succeeded without providing an exact row count.
 
-## 1. Kết quả nằm ở bước nào?
+## 1. At Which Step Do Results Become Available?
 
 ```text
 mapper.update(command)
-    -> Xếp lệnh và tham số vào batch
-    -> Chưa dùng được int trả ngay như update count thật
+    -> Enqueues command and parameters into batch
+    -> Immediate int return cannot be used as real update count
 
 session.flushStatements()
-    -> Thực thi các nhóm batch còn chờ
-    -> Trả List<BatchResult> nếu bước flush hoàn tất thành công
+    -> Executes pending batch groups
+    -> Returns List<BatchResult> if the flush step completes successfully
 
 session.commit()
-    -> Chấp nhận transaction theo cơ chế quản lý phù hợp
+    -> Accepts transaction under the appropriate management mechanism
 ```
 
-Commit có thể thực thi phần batch còn chờ, nhưng `commit()` không trả danh sách `BatchResult` để ứng dụng kiểm tra. Nếu nghiệp vụ cần đọc counts trước khi chấp nhận transaction, hãy flush tường minh, kiểm tra, rồi commit.
+Commit can execute remaining pending batches, but `commit()` does not return a `BatchResult` list for application inspection. If business logic needs to read counts before accepting the transaction, flush explicitly, inspect, and then commit.
 
-Một query cũng có thể làm batch được thực thi sớm khi cần truy cập database. Nếu cần giữ bằng chứng số dòng cho từng đợt, phải thiết kế các điểm flush có kiểm soát, không chỉ gọi flush ở cuối rồi mặc định nó chứa toàn bộ lịch sử đã thực thi.
+A query can also trigger an early batch execution when database access is needed. If row-count evidence must be preserved per batch, design controlled flush points rather than calling flush only at the end and assuming it holds the entire execution history.
 
-Cơ chế này được thể hiện trong [BatchExecutor của MyBatis](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchExecutor.html).
+This mechanism is shown in [MyBatis BatchExecutor](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchExecutor.html).
 
-## 2. BatchResult chứa những gì?
+## 2. What Does BatchResult Contain?
 
-Các API thường cần dùng:
+Commonly used APIs:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getMappedStatement()` | Statement thuộc nhóm, có thể đọc ID để xác định loại thao tác |
-| `getSql()` | SQL của nhóm |
-| `getParameterObjects()` | Các đối tượng tham số đã đưa vào nhóm theo thứ tự |
-| `getUpdateCounts()` | Mảng update count JDBC sau khi nhóm đã thực thi và nhận kết quả |
+| `getMappedStatement()` | Statement belonging to the group; ID can identify operation type |
+| `getSql()` | SQL of the group |
+| `getParameterObjects()` | Parameter objects added to the group in order |
+| `getUpdateCounts()` | Array of JDBC update counts after the group executes and returns results |
 
-`getParameterObject()` dạng số ít là API cũ đã deprecated; nó không biểu diễn toàn bộ tập tham số của một nhóm. Dùng dạng số nhiều khi cần đối chiếu.
+The singular `getParameterObject()` is a legacy deprecated API; it does not represent the full parameter set of a group. Use the plural form when correlating.
 
-MyBatis nhóm các lời gọi liên tiếp theo mapped statement và SQL phù hợp. Một flush có thể trả nhiều `BatchResult`, chẳng hạn do dùng nhiều phương thức Mapper hoặc SQL động tạo các hình dạng khác nhau. Xem [cấu trúc BatchResult](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchResult.html).
+MyBatis groups consecutive calls matching mapped statement and SQL. A single flush can return multiple `BatchResult` instances, for example due to multiple Mapper methods or dynamic SQL producing different shapes. See [BatchResult structure](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchResult.html).
 
-`results.size()` là số nhóm, không phải tổng số hàng. Một nhóm có thể chứa nhiều lệnh, và một lệnh có thể tác động nhiều hàng.
+`results.size()` is the number of groups, not total rows. One group can hold many commands, and one command can affect multiple rows.
 
-## 3. Ý nghĩa các giá trị trong updateCounts
+## 3. Meaning of Values in updateCounts
 
-JDBC dùng các giá trị đặc biệt bên cạnh số đếm thông thường:
+JDBC uses special constants alongside normal counts:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 |---|---|
-| `count >= 0` | Lệnh đã xử lý thành công và báo số hàng bị tác động |
-| `0` | Lệnh không tác động hàng nào theo semantics database/driver |
-| `Statement.SUCCESS_NO_INFO` | Thành công nhưng không có số hàng chính xác |
-| `Statement.EXECUTE_FAILED` | Lệnh được báo là thất bại trong thông tin kết quả batch phù hợp |
+| `count >= 0` | Command processed successfully and reported affected row count |
+| `0` | Command affected no rows per database/driver semantics |
+| `Statement.SUCCESS_NO_INFO` | Succeeded, but exact row count is unavailable |
+| `Statement.EXECUTE_FAILED` | Command reported as failed in the relevant batch result metadata |
 
-Không cộng mọi phần tử bằng `Arrays.stream(counts).sum()`. Hai hằng đặc biệt là số âm và không phải “số hàng âm”. Cũng không tự đổi `SUCCESS_NO_INFO` thành `1` nếu hợp đồng cần biết số hàng thật.
+Do not sum all elements with `Arrays.stream(counts).sum()`. The two special constants are negative integers and are not "negative row counts". Also do not replace `SUCCESS_NO_INFO` with `1` when the contract requires real row counts.
 
-Hợp đồng và thứ tự update counts được mô tả trong [API JDBC Statement](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html#executeBatch()).
+The update counts contract and ordering are described in the [JDBC Statement API](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/Statement.html#executeBatch()).
 
-Ví dụ minh họa:
+Illustrative examples:
 
-| Mảng counts | Kết luận đúng |
+| Counts array | Correct conclusion |
 |---|---|
-| `[1, 1, 1]` | Ba lệnh báo tổng cộng ba hàng |
-| `[5, 0]` | Hai lệnh báo tổng cộng năm hàng; một lệnh không tác động hàng |
-| `[1, SUCCESS_NO_INFO, 0]` | Một hàng được xác định chắc từ counts, một lệnh có count chưa biết, một lệnh báo 0 |
-| `[1, EXECUTE_FAILED]` trong exception phù hợp | Có lệnh được báo thành công và có lệnh thất bại; chưa kết luận dữ liệu đã commit |
+| `[1, 1, 1]` | Three commands reported a total of three rows |
+| `[5, 0]` | Two commands reported a total of five rows; one command affected no rows |
+| `[1, SUCCESS_NO_INFO, 0]` | One row confirmed from counts, one command with unknown count, one reporting 0 |
+| `[1, EXECUTE_FAILED]` in relevant exception | One command reported success and one failed; do not conclude data committed |
 
-Count bằng 0 không phải tự động là SQL error. Nó có thể là kết quả hợp lệ của một UPDATE theo điều kiện, hoặc là xung đột version mà nghiệp vụ phải xử lý.
+A count of 0 is not automatically a SQL error. It can be a valid outcome of a conditional UPDATE or a version conflict that business logic must handle.
 
-## 4. Lập báo cáo phải giữ phần chính xác và phần chưa biết riêng
+## 4. Reporting Must Keep Exact and Unknown Counts Separate
 
-Nếu cần thống kê chung, một báo cáo nên có các thành phần khác nhau:
+If aggregate statistics are needed, a report should separate components:
 
 ```text
-Số nhóm batch
-Số lệnh có count chính xác
-Tổng hàng từ các count chính xác
-Số lệnh SUCCESS_NO_INFO
-Số lệnh được báo thất bại
+Number of batch groups
+Commands with exact counts
+Total rows from exact counts
+Commands with SUCCESS_NO_INFO
+Commands reported failed
 ```
 
-Ví dụ với `[1, SUCCESS_NO_INFO, 0]`:
+Example with `[1, SUCCESS_NO_INFO, 0]`:
 
 ```text
-Lệnh có count chính xác: 2
-Tổng hàng xác định từ counts: 1
-Lệnh thành công chưa biết số hàng: 1
+Commands with exact counts: 2
+Total rows determined from counts: 1
+Succeeded commands with unknown row count: 1
 ```
 
-Không báo “đã cập nhật đúng 2 hàng” bằng cách coi unknown là một hàng. Không báo “toàn bộ job thành công” chỉ vì một nhóm đã flush mà transaction còn chưa được chấp nhận.
+Do not report "exactly 2 rows updated" by treating unknown as one row. Do not report "entire job succeeded" merely because a group flushed while the transaction has not yet been accepted.
 
-Khi cộng số hàng qua nhiều nhóm, dùng kiểu đủ rộng như `long` cho tổng. Tuy vậy, `BatchResult` của MyBatis vẫn cung cấp `int[]`; dùng một biến tổng `long` không tự làm từng count hỗ trợ các giá trị vượt khả năng API/driver đó.
+When summing row counts across multiple groups, use a wide enough type such as `long` for the total. Even so, MyBatis's `BatchResult` still exposes `int[]`; using a `long` accumulator does not make individual counts support values beyond that API/driver's range.
 
-## 5. Đối chiếu count với đối tượng tham số
+## 5. Correlating Counts with Parameter Objects
 
-Trong một flush thành công theo hợp đồng JDBC thông thường, thứ tự counts tương ứng thứ tự các lệnh đã đưa vào batch của nhóm. `getParameterObjects()` giúp liên hệ kết quả với yêu cầu nguồn.
+In a successful flush under standard JDBC semantics, the order of counts corresponds to the order of commands added to the group's batch. `getParameterObjects()` helps tie results back to source requests.
 
-Ví dụ:
+Example:
 
 ```java
 for (BatchResult result : results) {
@@ -105,25 +105,25 @@ for (BatchResult result : results) {
     List<Object> parameters = result.getParameterObjects();
 
     if (counts == null || counts.length != parameters.size()) {
-        throw new IllegalStateException("Không đủ dữ liệu để đối chiếu từng lệnh");
+        throw new IllegalStateException("Insufficient data to correlate each command");
     }
     for (int i = 0; i < counts.length; i++) {
         Object parameter = parameters.get(i);
         int count = counts[i];
-        // Xử lý theo hợp đồng nghiệp vụ của statementId.
+        // Handle according to the business contract of statementId.
     }
 }
 ```
 
-Kiểm tra độ dài ở đây thuộc nhánh nhận kết quả thành công và yêu cầu đối chiếu đầy đủ. Khi có `BatchUpdateException`, mảng counts có thể bị rút ngắn theo cách driver xử lý lỗi; không áp cùng giả định cho nhánh exception.
+The length check here belongs to the success path requiring full correlation. Upon `BatchUpdateException`, the counts array may be truncated depending on how the driver handles failures; do not apply the same assumption to the exception path.
 
-Đối tượng tham số không luôn là DTO trực tiếp. Với phương thức có một POJO không đặt tên bằng `@Param`, phần tử có thể là POJO đó. Với `@Param("command")` hoặc nhiều đối số, phần tử có thể là Map tham số của MyBatis. Không cast tất cả thành một lớp DTO mà không xem chữ ký Mapper.
+The parameter object is not always the raw DTO directly. With a single POJO parameter not annotated with `@Param`, the element may be that POJO. With `@Param("command")` or multiple arguments, the element may be a MyBatis parameter Map. Do not cast everything to one DTO class without checking the Mapper signature.
 
-Nếu một lệnh Mapper là INSERT nhiều hàng, một phần tử batch có thể tác động cả trăm hàng. Count tương ứng là cho lệnh đó, không phải một count cho mỗi phần tử của danh sách bên trong.
+If a Mapper command is a multi-row INSERT, one batch element can affect hundreds of rows. The corresponding count is for that command, not one count per item in the inner list.
 
-## 6. Ví dụ cần chính xác một hàng cho mỗi optimistic update
+## 6. Example Requiring Exactly One Row per Optimistic Update
 
-Giả sử bảng `inventory` có khóa `(tenant_id, sku)`, cùng `available` và `version` không null. Mỗi yêu cầu cập nhật dựa trên phiên bản đã đọc:
+Suppose table `inventory` has key `(tenant_id, sku)` along with non-null `available` and `version`. Each update request relies on the previously read version:
 
 ```java
 package com.example.stock;
@@ -136,13 +136,13 @@ public record InventoryChange(
     public InventoryChange {
         if (tenantId <= 0 || sku == null || sku.isBlank()
                 || expectedVersion < 0 || newAvailable < 0) {
-            throw new IllegalArgumentException("Thay đổi tồn kho không hợp lệ");
+            throw new IllegalArgumentException("Invalid inventory change");
         }
     }
 }
 ```
 
-Mapper dùng một đối tượng tham số trực tiếp:
+Mapper taking a parameter object directly:
 
 ```java
 package com.example.stock;
@@ -160,18 +160,18 @@ public interface InventoryMapper {
 }
 ```
 
-Với hợp đồng này:
+Under this contract:
 
-- `1`: đúng một dòng có phiên bản phù hợp được sửa.
-- `0`: không có dòng thỏa điều kiện; có thể bản ghi không tồn tại hoặc version đã thay đổi.
-- Lớn hơn `1`: trái giả định khóa và phạm vi cập nhật.
-- `SUCCESS_NO_INFO`: không đủ bằng chứng để xác nhận điều kiện “đúng một dòng”.
+- `1`: exactly one row with matching version was modified.
+- `0`: no matching row; either the record does not exist or the version changed.
+- Greater than `1`: violates key and update scope assumptions.
+- `SUCCESS_NO_INFO`: insufficient evidence to confirm the "exactly one row" condition.
 
-Nếu driver không cung cấp count đủ chính xác, không nên khẳng định optimistic check đã thành công chỉ vì statement không ném SQL exception. Có thể cần dùng executor thực thi ngay hoặc cơ chế xác nhận khác phù hợp database.
+If the driver does not provide sufficiently precise counts, do not claim the optimistic check passed merely because the statement threw no SQL exception. You may need an immediate-execution executor or another verification mechanism suited to the database.
 
-## 7. Kiểm tra kết quả trước commit
+## 7. Checking Results Before Commit
 
-Một helper nghiêm ngặt cho đúng loại thao tác ở phần trên:
+A strict helper for the specific operation type above:
 
 ```java
 import java.sql.Statement;
@@ -186,34 +186,34 @@ private static void requireOneRowPerCommand(
         int[] counts = result.getUpdateCounts();
         List<Object> parameters = result.getParameterObjects();
         if (counts == null || counts.length != parameters.size()) {
-            throw new IllegalStateException("Kết quả batch không đủ để kiểm tra từng yêu cầu");
+            throw new IllegalStateException("Batch results insufficient to verify each request");
         }
 
         for (int i = 0; i < counts.length; i++) {
             observedCommands++;
             int count = counts[i];
             if (count == Statement.SUCCESS_NO_INFO) {
-                throw new IllegalStateException("Driver không cung cấp count chính xác");
+                throw new IllegalStateException("Driver did not provide exact counts");
             }
             if (count == Statement.EXECUTE_FAILED) {
-                throw new IllegalStateException("Một lệnh batch được báo thất bại");
+                throw new IllegalStateException("A batch command was reported failed");
             }
             if (count != 1) {
                 throw new IllegalStateException(
-                        "Yêu cầu không cập nhật đúng một hàng: " + count);
+                        "Request did not update exactly one row: " + count);
             }
         }
     }
 
     if (observedCommands != expectedCommands) {
-        throw new IllegalStateException("Số lệnh đã kiểm tra không khớp số lệnh được giao");
+        throw new IllegalStateException("Verified command count does not match submitted count");
     }
 }
 ```
 
-Đây không phải helper dùng cho mọi UPDATE theo khoảng hoặc mọi upsert. Nó thực thi yêu cầu nghiệp vụ “mỗi command phải sửa đúng một hàng”. Unknown count bị từ chối vì thiếu bằng chứng, không bị diễn giải thành một SQL failure đã được driver xác nhận.
+This is not a general-purpose helper for range UPDATEs or upserts. It enforces the business rule "each command must modify exactly one row". Unknown counts are rejected for lack of evidence, not interpreted as a driver-confirmed SQL failure.
 
-Cách gọi trong MyBatis thuần:
+Calling it in plain MyBatis:
 
 ```java
 try (SqlSession session = sqlSessionFactory.openSession(ExecutorType.BATCH, false)) {
@@ -237,26 +237,26 @@ try (SqlSession session = sqlSessionFactory.openSession(ExecutorType.BATCH, fals
 }
 ```
 
-Ví dụ giả định `changes` đã được chuẩn bị, factory/Mapper dùng transaction JDBC phù hợp và không có các điểm flush ngầm làm mất phạm vi kết quả cần kiểm tra. Khi count 0 hoặc không đủ thông tin, một số lệnh khác có thể đã thực thi; rollback giữ hợp đồng toàn bộ tập không được chấp nhận một phần.
+This example assumes `changes` has been prepared, factory/Mapper use an appropriate JDBC transaction, and no implicit flush points remove part of the scope under verification. When a count is 0 or lacks information, other commands may have already executed; rollback preserves the contract that the whole set is not partially accepted.
 
-Với tập lớn, có thể flush từng đợt và kiểm tra từng đợt, tích lũy số lệnh đã xác nhận. Nếu vẫn chỉ commit cuối cùng thì toàn bộ các đợt vẫn thuộc cùng transaction; flush không làm chúng bền vững độc lập.
+For large sets, you can flush and verify in chunks, accumulating confirmed command counts. If commit still happens only at the end, all chunks remain in the same transaction; flushing does not make them independently durable.
 
-## 8. Khi flush ném lỗi, không có một List kết quả hoàn chỉnh để dùng tiếp
+## 8. When Flush Throws an Error, There Is No Complete Result List to Continue With
 
-Nếu JDBC ném `BatchUpdateException`, MyBatis có thể bọc thông tin trong `BatchExecutorException`, rồi lớp tích hợp tiếp tục chuyển/bọc exception. Cần tìm nguyên nhân theo chuỗi cause thực tế.
+If JDBC throws `BatchUpdateException`, MyBatis may wrap details in `BatchExecutorException`, and integration layers may further translate/wrap the exception. Search for causes along the actual cause chain.
 
-Các thông tin của `BatchExecutorException` gồm:
+Details available on `BatchExecutorException`:
 
-| API | Dùng để |
+| API | Used to |
 |---|---|
-| `getFailingStatementId()` | Biết statement thuộc nhóm thất bại |
-| `getFailingSqlStatement()` | Biết SQL của nhóm đó |
-| `getSuccessfulBatchResults()` | Xem các nhóm trước đã thực thi thành công trong lần flush này |
-| `getBatchUpdateException()` | Xem SQLSTATE, mã driver và partial update counts của lỗi JDBC |
+| `getFailingStatementId()` | Identify the statement of the failing group |
+| `getFailingSqlStatement()` | Inspect the SQL of that group |
+| `getSuccessfulBatchResults()` | Inspect earlier groups that executed successfully in this flush |
+| `getBatchUpdateException()` | Inspect SQLSTATE, driver error code, and partial update counts of the JDBC failure |
 
-Xem [BatchExecutorException](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchExecutorException.html).
+See [BatchExecutorException](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/BatchExecutorException.html).
 
-Một helper tìm cause:
+A cause-finding helper:
 
 ```java
 private static <T extends Throwable> T findCause(Throwable failure, Class<T> type) {
@@ -269,7 +269,7 @@ private static <T extends Throwable> T findCause(Throwable failure, Class<T> typ
 }
 ```
 
-Ví dụ đọc thông tin để chẩn đoán:
+Example reading diagnostic details:
 
 ```java
 BatchExecutorException batchFailure = findCause(failure, BatchExecutorException.class);
@@ -277,96 +277,96 @@ if (batchFailure != null) {
     String statementId = batchFailure.getFailingStatementId();
     int[] partialCounts = batchFailure.getBatchUpdateException().getUpdateCounts();
     List<BatchResult> priorGroups = batchFailure.getSuccessfulBatchResults();
-    // Ghi nhận thông tin phù hợp, rồi xử lý transaction theo chính sách lỗi.
+    // Record appropriate diagnostics, then handle the transaction per error policy.
 }
 ```
 
-Không mặc định nhóm thất bại đã có mảng `updateCounts` đầy đủ như một `BatchResult` trả thành công. Trong nhánh lỗi, nguồn partial counts quan trọng là `BatchUpdateException` mà driver cung cấp.
+Do not assume the failing group already has a complete `updateCounts` array like a successfully returned `BatchResult`. On the error path, the primary source of partial counts is the driver-provided `BatchUpdateException`.
 
-## 9. Partial counts không có nghĩa mọi lệnh còn lại đều chưa chạy
+## 9. Partial Counts Do Not Mean All Remaining Commands Never Ran
 
-JDBC cho phép driver dừng sau lỗi hoặc tiếp tục xử lý các lệnh còn lại theo hành vi được công bố của nó.
-
-```text
-Driver dừng:
-  Mảng partial counts có thể chỉ chứa các lệnh trước lỗi.
-
-Driver tiếp tục:
-  Mảng có thể chứa phần tử cho toàn bộ nhóm, gồm EXECUTE_FAILED.
-```
-
-Thứ tự counts vẫn cần được hiểu theo các lệnh đã add vào batch. Không có đủ dữ liệu để tự gán trạng thái cho những lệnh bị thiếu trong một mảng rút ngắn nếu chưa biết hành vi driver.
-
-Hợp đồng này được mô tả trong [API BatchUpdateException](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/BatchUpdateException.html).
-
-Thông tin nhóm “successful” chỉ nói đã thực thi được trước lỗi. Nó không chứng minh nhóm đó đã commit. Nếu toàn bộ công việc thuộc một transaction không auto-commit, chủ sở hữu có thể cần rollback cả các nhóm trước đó.
-
-Đừng retry riêng các phần tử đếm thiếu hoặc bị báo lỗi mà bỏ qua trạng thái transaction. Nếu lần trước đã commit theo chunk hoặc kết quả commit chưa rõ, cần thêm hợp đồng idempotency và đối soát để không ghi lặp.
-
-## 10. Không đồng nhất count với số bản ghi đầu vào
-
-Có nhiều nguyên nhân làm chúng khác nhau:
-
-| Tình huống | Vì sao khác |
-|---|---|
-| UPDATE theo một điều kiện khoảng | Một lệnh có thể tác động nhiều hàng |
-| UPDATE có version | Một lệnh có thể tác động 0 hàng |
-| INSERT nhiều hàng trong một lệnh | Một count đại diện nhiều hàng đầu vào |
-| Upsert/IGNORE | Database/driver có semantics affected rows riêng |
-| Gán lại cùng giá trị | Cách đếm matched/changed rows cần được kiểm chứng |
-| Driver rewrite | Có thể cung cấp count chi tiết hoặc SUCCESS_NO_INFO tùy trường hợp |
-| Trigger/quy trình phụ trợ | Không nên suy tổng mọi hiệu ứng từ một count của statement gốc |
-
-Một số lượng đầu vào `100` chỉ nói ứng dụng muốn xử lý 100 phần tử. Để báo “100 hàng được cập nhật đúng”, cần hợp đồng SQL, count và kết quả transaction tương ứng.
-
-Không tính tổng counts như một cơ chế xác nhận mọi invariant nghiệp vụ. Ví dụ hai command cùng sửa một khóa có thể tạo tổng count phù hợp nhưng kết quả cuối không đúng ý định nếu thứ tự hoặc version sai.
-
-## 11. Đối tượng tham số được giữ lại cũng cần vòng đời rõ
-
-`BatchResult` giữ tham chiếu các đối tượng tham số. Nếu tái sử dụng một bean mutable rồi sửa nó cho nhiều lần gọi, phần dữ liệu JDBC đã bind có thể được driver chụp theo cách của nó, nhưng danh sách đối tượng dùng để đối chiếu hoặc gán generated keys có thể cùng trỏ về một instance bị thay đổi.
-
-Không khẳng định mọi SQL sẽ tự thành giá trị của lần sửa cuối; đó không phải hành vi có thể suy ra chung. Vấn đề chắc chắn cần tránh là mất sự tương ứng rõ giữa yêu cầu, đối tượng Java và kết quả.
-
-Dùng một đối tượng riêng, ổn định cho mỗi command như record trong ví dụ giúp đối chiếu dễ hơn. Nếu cần generated keys được gán lại, chọn mô hình phù hợp và vẫn tránh dùng chung một instance cho nhiều hàng.
-
-Sau khi kiểm tra kết quả, không cần giữ toàn bộ `BatchResult` cùng mọi tham số của hàng triệu dòng chỉ để báo cáo tổng. Có thể lưu số liệu hoặc định danh tối thiểu theo yêu cầu, rồi giải phóng tham chiếu không cần thiết. Flush không giúp giảm bộ nhớ ứng dụng nếu chính mã báo cáo tiếp tục giữ mọi kết quả.
-
-## 12. Điểm flush và phạm vi kiểm tra phải khớp
-
-Một lần `flushStatements()` trả các nhóm còn chờ của lần flush đó, không phải toàn bộ lịch sử session. Nếu đã flush ở giữa hoặc một query đã làm batch chạy, lần flush cuối có thể trả ít kết quả hoặc danh sách rỗng.
-
-Vì vậy, cần thống nhất:
+JDBC allows drivers either to stop on error or to continue processing remaining commands per their documented behavior.
 
 ```text
-Số lệnh được xếp trong đợt
-    -> Flush đợt đó
-    -> Kiểm tra/ghi nhận kết quả đợt đó
-    -> Chuyển sang đợt tiếp theo
-    -> Commit khi toàn bộ hợp đồng công việc được chấp nhận
+Driver stops:
+  Partial counts array may contain only commands prior to the error.
+
+Driver continues:
+  Array may contain entries for the whole group, including EXECUTE_FAILED.
 ```
 
-Không để một query đọc xen giữa các lệnh ghi rồi bỏ qua khả năng nó làm thay đổi thời điểm thực thi. Nếu cần kiểm tra counts có chủ đích, flush và xử lý kết quả trước bước đọc theo thiết kế phù hợp.
+Count ordering still follows the commands added to the batch. There is insufficient data to assign statuses to missing commands in a truncated array without knowing the driver's behavior.
 
-Trong MyBatis-Spring, việc gọi flush có thể thực hiện qua API phù hợp như phương thức Mapper `@Flush`, nhưng commit/rollback vẫn thuộc transaction manager. Không tự mở raw session chỉ để kiểm tra batch của một template khác.
+This contract is specified in the [BatchUpdateException API](https://docs.oracle.com/en/java/javase/17/docs/api/java.sql/java/sql/BatchUpdateException.html).
 
-## 13. Kiểm chứng với database và driver đích
+"Successful" group info only indicates execution completed prior to the failure. It does not prove those groups committed. If the entire job belongs to a non-auto-commit transaction, the owner may need to roll back earlier groups as well.
 
-Những ca cần quan sát:
+Do not retry only missing or failed elements while ignoring transaction state. If a prior attempt committed per chunk or its commit outcome is unknown, idempotency and reconciliation contracts are required to avoid duplicate writes.
 
-| Ca kiểm chứng | Điều cần xác nhận |
+## 10. Do Not Equate Counts with Input Record Counts
+
+Several reasons cause them to differ:
+
+| Scenario | Why they differ |
 |---|---|
-| Batch tất cả update khớp version | Mọi command có count đủ chính xác theo driver |
-| Một command version cũ | Count 0 được phân loại thành thất bại nghiệp vụ phù hợp |
-| Driver báo SUCCESS_NO_INFO | Báo cáo không bịa số hàng; chính sách exact update xử lý rõ |
-| SQL động hoặc nhiều Mapper | Có nhiều nhóm BatchResult, tổng số lệnh được đối chiếu đúng |
-| Một lệnh lỗi ở giữa | Partial counts và nhóm trước lỗi được đọc đúng |
-| Flush nhiều đợt | Không nhầm kết quả cuối với lịch sử toàn bộ |
-| Query xen giữa | Thời điểm flush thực tế được quan sát |
-| Rollback sau flush | Không có thay đổi đã commit ngoài ý muốn |
-| Generated keys | Thứ tự/đối tượng nhận khóa phù hợp và không dùng lại bean mutable |
+| Range-predicate UPDATE | One command can affect many rows |
+| Versioned UPDATE | One command can affect 0 rows |
+| Multi-row INSERT in one command | One count represents many input rows |
+| Upsert/IGNORE | Database/driver has specific affected-row semantics |
+| Reassigning identical value | Matched vs. changed row counting must be verified |
+| Driver rewrite | May provide detailed counts or `SUCCESS_NO_INFO` depending on case |
+| Triggers/auxiliary routines | Do not infer total side effects from the root statement's count |
 
-Kiểm thử parser counts bằng các mảng minh họa có thể bảo vệ logic phân loại. Tuy nhiên, semantics thực tế về update counts, rewrite và batch failure cần kiểm thử tích hợp với driver/database đích.
+An input size of `100` only states the application intends to process 100 items. To report "100 rows updated accurately", SQL, counts, and transaction outcomes must align with the contract.
 
-Sau khi transaction kết thúc, kiểm tra dữ liệu bằng session/kết nối độc lập để xác nhận kết quả đã commit hoặc rollback. “Count thành công” và “dữ liệu đã được chấp nhận bền vững” là hai mốc khác nhau.
+Do not sum counts as a blanket check for all business invariants. For example, two commands modifying the same key could sum to a plausible count yet yield the wrong final state if order or version is wrong.
 
-Đọc BatchResult đúng nghĩa là giữ sự tương ứng giữa nhóm statement, từng command, mức độ chính xác của count và kết quả transaction. Khi không biết số hàng, hãy biểu diễn là chưa biết; khi cần mỗi command đúng một hàng, hãy kiểm tra điều kiện đó trước commit thay vì suy ra từ số lượng đầu vào.
+## 11. Retained Parameter Objects Also Need a Clear Lifecycle
+
+`BatchResult` holds references to parameter objects. If you reuse a mutable bean and mutate it across calls, JDBC-bound values may be captured by the driver in its own way, but the object list used for correlation or generated-key population may point repeatedly to the same mutated instance.
+
+Do not claim every SQL statement will automatically turn into the final mutation's values; that is not a general rule to infer. The real hazard to avoid is losing clear correspondence between requests, Java objects, and results.
+
+Using a separate, stable object per command like the record in the example simplifies correlation. If generated keys must be written back, choose an appropriate model while still avoiding sharing one instance across multiple rows.
+
+After verifying results, do not retain entire `BatchResult` objects along with millions of parameters solely to report totals. Extract needed metrics or minimal identifiers and release unnecessary references. Flushing does not reduce application memory if reporting code itself retains every result.
+
+## 12. Flush Points and Inspection Scope Must Match
+
+A single `flushStatements()` returns the pending groups from that flush, not the entire session history. If an intermediate flush occurred or a query triggered batch execution, the final flush may return fewer results or an empty list.
+
+Therefore, align the flow:
+
+```text
+Commands queued in chunk
+    -> Flush that chunk
+    -> Inspect/record that chunk's results
+    -> Proceed to next chunk
+    -> Commit when the entire work contract is satisfied
+```
+
+Do not leave a read query interleaved among writes while ignoring its potential to alter execution timing. If counts must be checked intentionally, flush and process results before reading per the design.
+
+In MyBatis-Spring, flushing can be invoked through an appropriate API such as a `@Flush` Mapper method, while commit/rollback remains with the transaction manager. Do not manually open a raw session just to inspect another template's batch.
+
+## 13. Verifying Against the Target Database and Driver
+
+Cases to observe:
+
+| Test case | What to verify |
+|---|---|
+| Batch where all updates match version | Every command has sufficiently exact count per driver |
+| One command with stale version | Count 0 is classified as an appropriate business failure |
+| Driver reports `SUCCESS_NO_INFO` | Reports do not fabricate row counts; exact-update policy handles clearly |
+| Dynamic SQL or multiple Mappers | Multiple `BatchResult` groups appear; total commands correlate properly |
+| One command fails mid-batch | Partial counts and prior groups are read accurately |
+| Multiple chunk flushes | Final result is not mistaken for full history |
+| Interleaved query | Actual flush timing is observed |
+| Rollback after flush | No unintended committed changes remain |
+| Generated keys | Ordering/target objects receive keys accurately without mutable bean reuse |
+
+Unit testing count parsers with mock arrays protects classification logic. However, actual semantics of update counts, rewrites, and batch failures require integration testing with the target driver/database.
+
+After the transaction finishes, inspect data from an independent session/connection to confirm committed or rolled-back state. "Successful count" and "durably accepted data" are two different milestones.
+
+Reading `BatchResult` properly means preserving correspondence among statement groups, individual commands, count precision, and transaction outcome. When row counts are unknown, represent them as unknown; when each command requires exactly one row, enforce that check before committing rather than inferring it from input size.

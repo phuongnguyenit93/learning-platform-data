@@ -1,29 +1,29 @@
-# Tránh thay đổi mapper dùng chung sau khi bắt đầu phục vụ
+# Avoiding Mutating a Shared Mapper After Serving Begins
 
-Trong ứng dụng Spring, ObjectMapper thường được tạo một lần rồi inject vào controller, service, message converter hoặc các thành phần tích hợp khác. Cách dùng này giúp mapper được tái sử dụng, giữ cache serializer/deserializer và tránh chi phí khởi tạo lặp lại.
+In a Spring application, an `ObjectMapper` is typically created once and then injected into controllers, services, message converters, or other integration components. This pattern lets the mapper be reused, preserves serializer/deserializer caches, and avoids repeated initialization cost.
 
-Tuy nhiên, ObjectMapper có cấu hình mutable. Trước khi ứng dụng bắt đầu đọc hoặc ghi dữ liệu, ta có thể đăng ký module, thay naming strategy, bật/tắt feature, thêm mix-in, thay visibility hoặc cấu hình polymorphic typing. Khi mapper đã phục vụ request, việc tiếp tục thay đổi cấu hình dùng chung có thể tạo hành vi không nhất quán giữa các luồng, làm các thành phần trong ứng dụng nhìn thấy policy khác nhau và gây lỗi khó tái hiện.
+However, `ObjectMapper` has mutable configuration. Before the application starts reading or writing data, you can register modules, change naming strategies, toggle features, add mix-ins, adjust visibility, or configure polymorphic typing. Once the mapper is already serving requests, continuing to alter shared configuration can produce inconsistent behavior across threads, expose different components to conflicting policies, and cause hard-to-reproduce bugs.
 
-Nguyên tắc quan trọng là **xây dựng và cấu hình mapper hoàn chỉnh trong giai đoạn khởi tạo, sau đó tái sử dụng mà không sửa cấu hình của nó**. Khi một operation cần policy riêng, tạo ObjectReader hoặc ObjectWriter mới từ mapper. Khi một nhóm ứng dụng cần policy khác hẳn, tạo mapper riêng và cấu hình xong trước khi đưa vào sử dụng.
+The core principle is to **construct and fully configure the mapper during startup, then reuse it without modifying its configuration**. When an operation needs its own policy, create a new `ObjectReader` or `ObjectWriter` from the mapper. When a subsystem requires a fundamentally different policy, create a separate mapper and finish configuring it before putting it into service.
 
-## 1. Vì sao ObjectMapper thường được dùng chung?
+## 1. Why Is ObjectMapper Commonly Shared?
 
-ObjectMapper là trung tâm databind của Jackson. Nó kết hợp:
+`ObjectMapper` is Jackson's databind hub. It combines:
 
-- JsonFactory để đọc và ghi token.
-- Serializer và deserializer cho các Java type.
-- Annotation introspection và naming strategy.
-- Module như JavaTimeModule hoặc Jdk8Module.
-- Cấu hình serialization/deserialization.
-- Cache thông tin serializer/deserializer và type handling.
+- `JsonFactory` for reading and writing tokens.
+- Serializers and deserializers for Java types.
+- Annotation introspection and naming strategies.
+- Modules such as `JavaTimeModule` or `Jdk8Module`.
+- Serialization and deserialization settings.
+- Caches for serializer/deserializer lookups and type handling.
 
-Trong Spring, mapper thường được cấu hình ở startup rồi dùng lại qua dependency injection. Ví dụ một converter HTTP dùng mapper để bind request body thành DTO và serialize response DTO thành JSON.
+In Spring, the mapper is usually configured at startup and reused via dependency injection. For example, an HTTP converter uses the mapper to bind request bodies into DTOs and serialize response DTOs into JSON.
 
 ~~~text
 Spring Application Context
           |
           v
-  ObjectMapper đã cấu hình
+  Configured ObjectMapper
           |
    +------+-------+----------+
    |              |          |
@@ -35,15 +35,15 @@ Controller     Service    Message converter
                 JSON I/O
 ~~~
 
-Một mapper dùng chung giúp mọi thành phần dùng cùng naming strategy, module, date/time format và coercion policy. Điều này hữu ích khi các endpoint cần một JSON contract nhất quán.
+A shared mapper keeps naming strategies, modules, date/time formats, and coercion policies uniform across components. That consistency is valuable when endpoints share one JSON contract.
 
-Tái sử dụng mapper không có nghĩa là có thể tùy ý thay đổi nó bất cứ lúc nào. Mapper nên được xem như một thành phần đã được cấu hình và công bố cho ứng dụng, tương tự một object cấu hình bất biến sau khi khởi tạo.
+Reusing a mapper does not mean you can mutate it whenever you like. Treat the mapper as a component that is configured once and published to the application—akin to an immutable configuration object after initialization.
 
-## 2. ObjectMapper thread-safe trong điều kiện nào?
+## 2. Under What Conditions Is ObjectMapper Thread-Safe?
 
-ObjectMapper được thiết kế để dùng đồng thời từ nhiều thread **sau khi đã cấu hình hoàn tất**. Điều kiện quan trọng là mọi thay đổi cấu hình phải xảy ra trước lần đọc/ghi đầu tiên.
+`ObjectMapper` is designed for concurrent use from multiple threads **once configuration is complete**. The key requirement is that all configuration changes happen before the first read or write.
 
-Ví dụ phù hợp:
+Appropriate example:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -53,85 +53,85 @@ ObjectMapper mapper = JsonMapper.builder()
     .disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES)
     .build();
 
-// Sau thời điểm này, tái sử dụng mapper cho nhiều request.
+// After this point, reuse the mapper across requests.
 ~~~
 
-Mapper được xây dựng với policy hoàn chỉnh. Nhiều thread có thể gọi readValue(), writeValueAsString(), readTree() hoặc các API tương ứng đồng thời.
+The mapper is built with a complete policy. Multiple threads can invoke `readValue()`, `writeValueAsString()`, `readTree()`, or related APIs concurrently.
 
-Ví dụ không phù hợp:
+Inappropriate example:
 
 ~~~java
-// Mapper đã được inject và có thể đang phục vụ request.
+// The mapper has already been injected and may be serving requests.
 mapper.disable(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 
-// Một thread khác có thể đang deserialize trong lúc policy bị đổi.
+// Another thread might be deserializing while the policy changes.
 ~~~
 
-Thay đổi cấu hình sau khi mapper đã được dùng không phải cách an toàn để tạo policy theo request. Jackson có cache và các đối tượng reader/writer được tạo từ cấu hình trước đó; cấu hình mutable cũng không phải một giao dịch nguyên tử mà mọi thread cùng nhìn thấy tại một thời điểm xác định.
+Changing configuration after the mapper is in use is not a safe way to apply per-request policies. Jackson maintains caches and reader/writer objects derived from earlier configuration; mutating configuration is also not an atomic transaction observed identically by all threads at a deterministic point.
 
-Có thể một thay đổi đơn lẻ dường như hoạt động trong môi trường test, nhưng điều đó không chứng minh nó an toàn khi có request đồng thời hoặc khi ứng dụng chạy lâu.
+A single mutation might appear to work in an isolated test, yet that does not prove it is safe under concurrent traffic or long-running execution.
 
-### 2.1. Vì sao cấu hình sau lần sử dụng đầu tiên nguy hiểm?
+### 2.1. Why is mutating after first use dangerous?
 
-Một số nguyên nhân:
+Several reasons:
 
-- Serializer/deserializer đã được tìm và cache theo cấu hình tại thời điểm trước.
-- Một ObjectReader hoặc ObjectWriter đã tạo có thể giữ cấu hình riêng từ lúc được tạo.
-- Thread khác có thể đang đọc/ghi trong lúc cấu hình bị thay đổi.
-- Một request có thể đi qua converter đã cấu hình, request khác đi qua thành phần vừa được thay đổi.
-- Behavior có thể khác giữa lần chạy đầu, lần chạy sau hoặc giữa hai instance mapper.
-- Thay đổi có thể ảnh hưởng rộng hơn dự kiến vì mapper được chia sẻ qua nhiều bean.
+- Serializers/deserializers have already been resolved and cached under prior settings.
+- Previously created `ObjectReader` or `ObjectWriter` instances may retain settings from when they were built.
+- Other threads may be reading/writing concurrently while configuration changes.
+- One request may pass through a converter with cached settings while another sees the newly mutated state.
+- Behavior can differ between the first run, subsequent runs, or separate mapper instances.
+- Changes can have wider blast radius than expected because the mapper is shared across multiple beans.
 
-Không nên dựa vào giả định rằng mọi setter đều xóa đúng cache và làm mọi operation đang chạy chuyển sang policy mới. Thiết kế an toàn là không mutate mapper sau khi nó được công bố.
+Do not assume every setter flushes caches cleanly and transitions all in-flight operations to the new policy. The safe design is never mutating a mapper after publication.
 
-### 2.2. Cấu hình xong trước khi dùng
+### 2.2. Finish configuration before use
 
 ~~~text
-Tạo mapper
+Create mapper
     |
     v
-Đăng ký module
+Register modules
     |
     v
-Cấu hình feature / naming / visibility
+Configure features / naming / visibility
     |
     v
-Thêm mix-in / subtype policy
+Add mix-ins / subtype policy
     |
     v
-Hoàn tất cấu hình
+Finalize configuration
     |
     v
-Công bố bean cho Spring
+Publish bean to Spring
     |
     v
-Dùng đồng thời cho request
+Concurrent use for requests
     |
-    X  Không thay đổi cấu hình dùng chung
+    X  Do not mutate shared config
 ~~~
 
-## 3. Những thay đổi nào cần thực hiện trước khi phục vụ request?
+## 3. Which Changes Must Happen Before Serving Requests?
 
-Các API cấu hình sau đây nên được gọi trong giai đoạn tạo mapper:
+The following configuration APIs should be called only during mapper construction:
 
-| Nhóm | Ví dụ API/cấu hình |
+| Category | Example API / Configuration |
 |---|---|
-| Module | registerModule(), findAndRegisterModules() |
-| Naming strategy | setPropertyNamingStrategy(), propertyNamingStrategy() |
-| Serialization feature | enable(), disable(), configure() |
-| Deserialization feature | enable(), disable(), configure() |
-| Mapper feature | configure(MapperFeature, ...) |
-| Visibility | setVisibility(), visibility() |
-| Mix-in | addMixIn(), setMixIns() |
-| Date/time | setDateFormat(), đăng ký JavaTimeModule |
-| Inclusion | setSerializationInclusion() |
-| Polymorphic typing | activateDefaultTyping(), setDefaultTyping() |
-| Annotation introspector | setAnnotationIntrospector() |
-| Creator handling | Cấu hình module và constructor/creator behavior |
+| Modules | `registerModule()`, `findAndRegisterModules()` |
+| Naming strategy | `setPropertyNamingStrategy()`, `propertyNamingStrategy()` |
+| Serialization features | `enable()`, `disable()`, `configure()` |
+| Deserialization features | `enable()`, `disable()`, `configure()` |
+| Mapper features | `configure(MapperFeature, ...)` |
+| Visibility | `setVisibility()`, `visibility()` |
+| Mix-ins | `addMixIn()`, `setMixIns()` |
+| Date/time | `setDateFormat()`, registering `JavaTimeModule` |
+| Inclusion | `setSerializationInclusion()` |
+| Polymorphic typing | `activateDefaultTyping()`, `setDefaultTyping()` |
+| Annotation introspector | `setAnnotationIntrospector()` |
+| Creator handling | Configuring modules and constructor/creator behavior |
 
-Không nên gọi các API này trong controller, service method, filter hoặc interceptor theo từng request.
+Do not call these APIs inside controllers, service methods, filters, or interceptors on a per-request basis.
 
-Ví dụ, không làm như sau:
+For example, do not do this:
 
 ~~~java
 @RestController
@@ -151,13 +151,13 @@ class ReportController {
 }
 ~~~
 
-Nếu request khác cũng dùng mapper này, behavior của chúng có thể bị ảnh hưởng bởi request report. Một request không nên thay đổi policy serialize của toàn ứng dụng.
+If other requests also use this mapper, their behavior can be affected by `/report`. One request must not alter the serialization policy for the entire application.
 
-## 4. Cấu hình mapper ngay trong Spring startup
+## 4. Configuring the Mapper at Spring Startup
 
-Với Spring Boot sử dụng Jackson 2, có thể cấu hình mapper thông qua cơ chế auto-configuration và builder customizer.
+In Spring Boot with Jackson 2, configure the mapper via auto-configuration and builder customizers.
 
-Ví dụ dùng Jackson2ObjectMapperBuilderCustomizer:
+Example using `Jackson2ObjectMapperBuilderCustomizer`:
 
 ~~~java
 @Configuration
@@ -182,15 +182,15 @@ class JacksonConfiguration {
 }
 ~~~
 
-Customizer được áp dụng khi Spring xây dựng mapper. Các bean sử dụng ObjectMapper sau đó nhận cùng policy đã được cấu hình.
+The customizer runs when Spring constructs the mapper. Beans injecting `ObjectMapper` subsequently receive the unified configured policy.
 
-API cụ thể phụ thuộc phiên bản Spring Boot và Jackson line. Ví dụ trên minh họa Spring Boot stack dùng Jackson 2; nếu dự án đã chuyển sang Jackson 3 hoặc Spring Boot major line mới, dùng builder/customizer API tương ứng của phiên bản đó.
+Exact APIs depend on Spring Boot and Jackson versions. The example above illustrates a Spring Boot stack using Jackson 2; if your project uses Jackson 3 or a newer Spring Boot major release line, use the corresponding builder/customizer APIs of that version.
 
-### 4.1. Ưu tiên tùy chỉnh builder do Spring quản lý
+### 4.1. Prefer customizing the Spring-managed builder
 
-Spring Boot có thể tự đăng ký module và áp dụng cấu hình từ application properties. Khi chỉ cần thay một vài feature, customizer giúp giữ lại cấu hình auto-configured hiện có.
+Spring Boot can register modules automatically and apply settings from application properties. When you only need to adjust a few features, a customizer preserves existing auto-configured settings.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spring:
@@ -203,13 +203,13 @@ spring:
       fail-on-unknown-properties: false
 ~~~
 
-Các property hỗ trợ cụ thể phụ thuộc phiên bản Spring Boot. Hãy kiểm tra cấu hình của release line dự án đang dùng.
+Exact supported properties depend on the Spring Boot version. Check the configuration reference for your project's release line.
 
-Không cần tạo một ObjectMapper mới chỉ để bật một feature mà Spring Boot đã hỗ trợ qua properties hoặc builder customizer.
+Do not create a new `ObjectMapper` just to enable a feature Spring Boot already exposes via properties or builder customizers.
 
-### 4.2. Tránh vô tình thay thế mapper auto-configured
+### 4.2. Avoid accidentally replacing the auto-configured mapper
 
-Ví dụ dễ gây lệch cấu hình:
+An example that easily causes configuration drift:
 
 ~~~java
 @Bean
@@ -218,21 +218,21 @@ ObjectMapper objectMapper() {
 }
 ~~~
 
-Khai báo bean như vậy có thể khiến Spring Boot không dùng mapper auto-configured của nó. Mapper mới có thể thiếu module, naming strategy hoặc customizer mà ứng dụng vốn dựa vào.
+Declaring such a bean can cause Spring Boot to back off its auto-configured mapper. The new mapper may lack modules, naming strategies, or customizers the application depends on.
 
-Nếu cần định nghĩa mapper riêng, phải quyết định rõ nó thay thế mapper mặc định hay phục vụ một format/policy độc lập. Nếu muốn giữ các module và setting của Spring, xây dựng từ builder/configuration của Spring thay vì khởi tạo một mapper trần.
+If you need a dedicated mapper, decide explicitly whether it replaces the default mapper or serves an independent format/policy. To retain Spring's modules and settings, build from Spring's builder/configuration rather than instantiating a bare mapper.
 
-### 4.3. Khi nào cần một ObjectMapper bean tường minh?
+### 4.3. When do you need an explicit ObjectMapper bean?
 
-Có thể cần bean riêng khi:
+A separate bean can be warranted when:
 
-- Ứng dụng có JSON contract độc lập với cấu hình mặc định.
-- Cần một mapper cho YAML, CBOR hoặc Smile.
-- Một integration boundary cần strict coercion riêng.
-- Một subsystem cần naming strategy hoặc annotation mix-in riêng.
-- Cần cấu hình serializer/deserializer nội bộ.
+- The application has a JSON contract independent of default settings.
+- You need a mapper for YAML, CBOR, or Smile.
+- An integration boundary requires distinct strict coercion rules.
+- A subsystem needs its own naming strategy or annotation mix-ins.
+- Internal serializer/deserializer customization is needed.
 
-Trong trường hợp đó, đặt tên bean rõ ràng và inject đúng qualifier để tránh thành phần vô tình dùng nhầm mapper.
+In such cases, give the bean a clear name and inject it with `@Qualifier` so components do not accidentally receive the wrong mapper.
 
 ~~~java
 @Bean("externalApiMapper")
@@ -246,13 +246,13 @@ ObjectMapper externalApiMapper(
 }
 ~~~
 
-Đây là ví dụ cho Spring Boot/Jackson 2. Kiểm tra builder API của phiên bản dự án. Bean riêng nên được cấu hình hoàn chỉnh trước khi đưa vào controller hoặc converter.
+This is an example for Spring Boot / Jackson 2. Check the builder API for your project version. Finalize the separate bean's configuration before wiring it into controllers or converters.
 
-## 5. Dùng ObjectReader cho policy đọc riêng
+## 5. Using ObjectReader for Per-Operation Read Policies
 
-ObjectReader là đối tượng cấu hình đọc bất biến. Các method with()/without() không sửa mapper gốc; chúng trả về reader mới với policy tương ứng.
+`ObjectReader` is an immutable configuration object for reading. Calling `with()`/`without()` never mutates the underlying mapper; they return a new reader with the requested policy.
 
-Ví dụ mapper mặc định strict với unknown property, nhưng một integration legacy cần bỏ qua field mới:
+For example, the default mapper rejects unknown properties, while a legacy integration must ignore new fields:
 
 ~~~java
 ObjectReader strictReader =
@@ -263,7 +263,7 @@ ObjectReader legacyReader = mapper
     .without(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES);
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 PartnerMessage strictMessage =
@@ -273,18 +273,18 @@ PartnerMessage legacyMessage =
     legacyReader.readValue(legacyJson);
 ~~~
 
-Mapper dùng chung không bị thay đổi. Hai reader có thể được tái sử dụng đồng thời.
+The shared mapper stays untouched. Both readers can be reused concurrently.
 
-### 5.1. Reader theo target type
+### 5.1. Readers per target type
 
 ~~~java
 ObjectReader userReader = mapper.readerFor(UserDto.class);
 ObjectReader orderReader = mapper.readerFor(OrderDto.class);
 ~~~
 
-Reader có target type rõ ràng giúp giảm việc lặp lại class argument và thể hiện contract của operation.
+A reader bound to a target type avoids repeating class arguments and documents the operation's contract.
 
-Với generic type:
+For generic types:
 
 ~~~java
 JavaType responseType = mapper.getTypeFactory()
@@ -293,7 +293,7 @@ JavaType responseType = mapper.getTypeFactory()
 ObjectReader responseReader = mapper.readerFor(responseType);
 ~~~
 
-### 5.2. Reader với feature riêng
+### 5.2. Readers with specific features
 
 ~~~java
 ObjectReader strictNumberReader = mapper
@@ -301,7 +301,7 @@ ObjectReader strictNumberReader = mapper
     .without(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
 ~~~
 
-Có thể tạo reader khác cho payload legacy nếu policy được xác định trước:
+You can create another reader for legacy payloads if that policy is predetermined:
 
 ~~~java
 ObjectReader compatibleReader = mapper
@@ -309,11 +309,11 @@ ObjectReader compatibleReader = mapper
     .with(DeserializationFeature.ACCEPT_FLOAT_AS_INT);
 ~~~
 
-Chỉ dùng coercion phù hợp hợp đồng. Việc reader có policy riêng không có nghĩa nên chấp nhận mọi dạng input; hãy xác định rõ vì sao một integration cần behavior đó.
+Apply only contract-approved coercion. Having per-reader policies does not mean accepting arbitrary inputs; document why a specific integration requires that behavior.
 
-### 5.3. Reader với context attributes
+### 5.3. Readers with context attributes
 
-Một số serializer/deserializer cần ngữ cảnh theo operation. Có thể truyền attribute vào reader:
+Some serializers/deserializers need per-operation context. Pass attributes into the reader:
 
 ~~~java
 ObjectReader reader = mapper
@@ -321,11 +321,11 @@ ObjectReader reader = mapper
     .withAttribute("sourceSystem", "partner-a");
 ~~~
 
-Custom deserializer có thể đọc attribute qua DeserializationContext khi cần. Attribute phải là dữ liệu context cho operation, không phải cách lưu trạng thái mutable dùng chung bên trong deserializer.
+A custom deserializer can read the attribute from `DeserializationContext` when needed. Attributes must carry operation context, not serve as shared mutable state inside the deserializer.
 
-## 6. Dùng ObjectWriter cho policy ghi riêng
+## 6. Using ObjectWriter for Per-Operation Write Policies
 
-ObjectWriter cũng là đối tượng cấu hình bất biến. Nếu một endpoint cần pretty print để tải file, trong khi response API thông thường cần JSON compact, tạo hai writer:
+`ObjectWriter` is also an immutable configuration object. If a download endpoint needs pretty printing while regular API responses require compact JSON, create two writers:
 
 ~~~java
 ObjectWriter compactWriter =
@@ -336,18 +336,18 @@ ObjectWriter prettyWriter = mapper
     .with(SerializationFeature.INDENT_OUTPUT);
 ~~~
 
-Sử dụng:
+Usage:
 
 ~~~java
 String apiJson = compactWriter.writeValueAsString(report);
 String downloadJson = prettyWriter.writeValueAsString(report);
 ~~~
 
-Không gọi mapper.enable(INDENT_OUTPUT) trong endpoint download. Writer riêng giữ policy của operation và không ảnh hưởng request khác.
+Never call `mapper.enable(INDENT_OUTPUT)` inside the download endpoint. A dedicated writer isolates the operation's policy without affecting other requests.
 
-### 6.1. Writer theo view
+### 6.1. Writers by view
 
-Nếu ứng dụng dùng JSON Views:
+If the application uses JSON Views:
 
 ~~~java
 ObjectWriter publicWriter = mapper
@@ -357,20 +357,20 @@ ObjectWriter internalWriter = mapper
     .writerWithView(InternalView.class);
 ~~~
 
-Các writer có thể dùng chung mapper nhưng phát ra các tập property khác nhau theo view. View không thay thế authorization; service vẫn phải xác định người gọi được phép nhận dữ liệu nào.
+These writers share the same mapper while emitting different property subsets per view. Views do not replace authorization; the service must still determine which data the caller is permitted to receive.
 
-### 6.2. Writer với filter hoặc root type
+### 6.2. Writers with filters or root types
 
-ObjectWriter có thể giữ cấu hình theo operation như filter provider, root type hoặc attributes. Điều này giúp tránh sửa global mapper chỉ để phục vụ một kiểu output.
+`ObjectWriter` can hold per-operation settings such as filter providers, root types, or attributes. This avoids mutating the global mapper just to serve one output variation.
 
-Nếu filter provider hoặc custom object được truyền vào writer có trạng thái mutable, chính object đó cũng cần an toàn khi được dùng đồng thời. Reader/Writer bất biến không tự làm mọi collaborator trở nên thread-safe.
+If a filter provider or custom object passed to a writer contains mutable state, that object itself must also be concurrency-safe. Immutable readers/writers do not automatically make every collaborator thread-safe.
 
-## 7. Vì sao không nên thay đổi mapper theo từng request?
+## 7. Why Should You Never Mutate a Mapper per Request?
 
-Một anti-pattern thường gặp là đọc header hoặc tenant ID rồi đổi cấu hình mapper trước khi deserialize:
+A common anti-pattern is reading a header or tenant ID and changing mapper settings right before deserializing:
 
 ~~~java
-// Không làm: mapper là bean dùng chung.
+// Do not do this: the mapper is a shared bean.
 if (request.isLegacyClient()) {
     mapper.enable(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY);
 } else {
@@ -380,9 +380,9 @@ if (request.isLegacyClient()) {
 return mapper.readValue(body, RequestDto.class);
 ~~~
 
-Hai request có thể chạy đồng thời. Request A bật feature, request B tắt feature. Một request có thể bị deserialize theo policy của request còn lại.
+Two requests can execute concurrently: Request A enables the feature while Request B disables it. One request may end up deserialized under the other request's policy.
 
-Cách phù hợp:
+Proper approach:
 
 ~~~java
 ObjectReader modernReader = mapper
@@ -398,11 +398,11 @@ RequestDto dto = request.isLegacyClient()
     : modernReader.readValue(body);
 ~~~
 
-Các reader được tạo trước hoặc tạo theo operation từ mapper đã cấu hình. Không có thao tác mutate global mapper.
+The readers are pre-built or created per operation from the configured mapper. The global mapper is never mutated.
 
-### 7.1. Chọn policy ở ranh giới tích hợp
+### 7.1. Choosing policies at integration boundaries
 
-Nếu một đối tác có payload legacy, policy compatible nên nằm trong adapter của đối tác đó. Không bật coercion rộng cho toàn bộ ứng dụng chỉ vì một client cũ.
+If a partner sends legacy payloads, keep compatibility policies inside that partner's adapter. Never relax coercion globally across the entire application for one legacy client.
 
 ~~~text
 External API A
@@ -416,11 +416,11 @@ Internal event
        shared configured mapper
 ~~~
 
-Cách này giữ behavior khác nhau tại đúng boundary, dễ review và dễ loại bỏ khi client legacy ngừng hoạt động.
+This keeps distinct behaviors scoped to the exact boundary, easier to review, and straightforward to retire when legacy clients are decommissioned.
 
-## 8. ObjectMapper.copy() và mapper riêng
+## 8. ObjectMapper.copy() and Separate Mappers
 
-Khi hai subsystem cần cấu hình nền khác nhau, có thể tạo mapper riêng. ObjectMapper.copy() tạo bản sao cấu hình của mapper hiện tại:
+When two subsystems need different baseline configurations, create separate mappers. `ObjectMapper.copy()` creates a copy of an existing mapper's configuration:
 
 ~~~java
 ObjectMapper partnerMapper = mapper.copy();
@@ -430,29 +430,29 @@ partnerMapper.setPropertyNamingStrategy(
 );
 ~~~
 
-Hãy tạo và cấu hình bản sao trước khi đưa nó vào sử dụng. Không mutate bản sao sau khi đã bắt đầu phục vụ request của subsystem đó.
+Create and configure the copy completely before putting it into use. Never mutate the copy once it starts serving subsystem requests.
 
-copy() không phải thao tác rẻ để gọi mỗi request. Nó tạo một mapper mới và sao chép cấu hình; tài liệu Jackson lưu ý chi phí có thể tương đương tạo mapper mới. Hãy dùng khi thật sự cần một mapper độc lập, không dùng thay cho ObjectReader/ObjectWriter.
+`copy()` is not cheap enough to call per request. It constructs a new mapper and copies configuration; Jackson documentation notes the cost can approach creating a new mapper. Use it when you truly need an independent mapper, not as a replacement for `ObjectReader`/`ObjectWriter`.
 
-### 8.1. Khi nào dùng reader/writer, khi nào dùng mapper riêng?
+### 8.1. When to use reader/writer vs. a separate mapper?
 
-| Nhu cầu | Lựa chọn |
+| Need | Choice |
 |---|---|
-| Cùng serializer/module, khác một vài feature đọc | ObjectReader riêng |
-| Cùng mapper, khác pretty print hoặc view | ObjectWriter riêng |
-| Khác target type | readerFor()/writerFor() |
-| Khác context cho một operation | Reader/Writer attributes |
-| Khác module, mix-in hoặc naming strategy nền | Mapper riêng |
-| Khác JsonFactory/format như JSON và CBOR | Mapper riêng với factory tương ứng |
-| Policy bảo mật khác hẳn ở trust boundary | Mapper riêng được cấu hình từ đầu |
+| Same serializers/modules, different read feature | Separate `ObjectReader` |
+| Same mapper, different pretty printing or view | Separate `ObjectWriter` |
+| Different target type | `readerFor()` / `writerFor()` |
+| Different per-operation context | Reader/Writer attributes |
+| Different modules, mix-ins, or base naming strategy | Separate mapper |
+| Different `JsonFactory`/format such as JSON and CBOR | Separate mapper with matching factory |
+| Fundamentally different security policy at trust boundary | Separate mapper configured from scratch |
 
-Đừng tạo mapper mới cho từng DTO chỉ vì các DTO khác nhau. ObjectReader/ObjectWriter được thiết kế để tái sử dụng cùng mapper cho nhiều target type.
+Do not create a new mapper per DTO simply because DTOs differ. `ObjectReader`/`ObjectWriter` are built to reuse the same mapper across many target types.
 
-## 9. Nhiều định dạng cần nhiều mapper/factory riêng
+## 9. Multiple Formats Require Multiple Dedicated Mappers/Factories
 
-Một ứng dụng có thể xử lý JSON, YAML, CBOR và Smile. Không nên đổi factory hoặc cấu hình mapper dùng chung tùy theo Content-Type của request.
+An application might handle JSON, YAML, CBOR, and Smile. Never swap the factory or configuration of a shared mapper based on the request's `Content-Type`.
 
-Thay vào đó, tạo mapper riêng:
+Instead, create dedicated mappers:
 
 ~~~java
 @Bean
@@ -478,9 +478,9 @@ ObjectMapper cborMapper() {
 }
 ~~~
 
-Ví dụ trên minh họa ý tưởng. Trong ứng dụng thực tế, nên áp dụng cùng chính sách module/feature cần thiết cho từng mapper, dùng đúng builder API của version và tránh gọi cấu hình sau khi bean đã được sử dụng.
+The example above illustrates the idea. In real applications, apply consistent module/feature policies to each mapper, use your version's proper builder API, and avoid configuring beans after they are in use.
 
-Inject đúng mapper:
+Inject the appropriate mapper:
 
 ~~~java
 class BinaryMessageWriter {
@@ -494,15 +494,15 @@ class BinaryMessageWriter {
 }
 ~~~
 
-Một mapper không nên được tái sử dụng cho nhiều format bằng cách thay JsonFactory sau khi đã hoạt động. Factory là một phần của cách mapper parse/generate dữ liệu.
+A single mapper should not be repurposed across formats by swapping its `JsonFactory` after startup. The factory is integral to how the mapper parses and generates data.
 
-## 10. Custom serializer và deserializer cũng phải an toàn đồng thời
+## 10. Custom Serializers and Deserializers Must Also Be Concurrency-Safe
 
-Ngay cả khi ObjectMapper không bị mutate, custom serializer/deserializer có thể chứa state mutable và gây race condition.
+Even if `ObjectMapper` is never mutated, a custom serializer/deserializer holding mutable state can still cause race conditions.
 
-Jackson thường cache và tái sử dụng serializer/deserializer. Vì vậy, không nên lưu dữ liệu của request hiện tại vào field của serializer.
+Jackson typically caches and reuses serializers and deserializers. Therefore, never store current request data in serializer instance fields.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 public class UserSerializer extends JsonSerializer<User> {
@@ -525,9 +525,9 @@ public class UserSerializer extends JsonSerializer<User> {
 }
 ~~~
 
-Nếu hai thread serialize đồng thời, currentTenant có thể bị ghi đè giữa các lần gọi.
+If two threads serialize concurrently, `currentTenant` can be overwritten mid-call.
 
-Tốt hơn là lấy dữ liệu theo operation từ context hoặc truyền vào model/DTO:
+Better to pull per-operation data from context or pass it in the model/DTO:
 
 ~~~java
 public class UserSerializer extends JsonSerializer<User> {
@@ -548,32 +548,32 @@ public class UserSerializer extends JsonSerializer<User> {
 }
 ~~~
 
-Ví dụ này giả định TenantContext được triển khai an toàn theo request/thread hoặc context propagation phù hợp với runtime. Trong reactive execution, không nên dựa vào ThreadLocal nếu context có thể chuyển thread; dùng context mechanism của framework hoặc truyền dữ liệu rõ ràng.
+This example assumes `TenantContext` is implemented safely per request/thread or uses runtime-appropriate context propagation. In reactive execution, avoid `ThreadLocal` when execution can hop threads; use the framework's context mechanism or pass values explicitly.
 
-### 10.1. Không giữ JsonParser/JsonGenerator hoặc request state trong serializer
+### 10.1. Do not store JsonParser/JsonGenerator or request state in serializers
 
-Serializer/deserializer không nên lưu các đối tượng operation-specific vào field:
+Serializers/deserializers must not store operation-specific objects in fields:
 
-- JsonParser hoặc JsonGenerator của request.
-- DTO đang được serialize.
-- Request header hoặc user identity.
-- Buffer tạm dùng chung.
-- Collection đang được xây dựng cho một request.
-- Mutable DateFormat hoặc NumberFormat không an toàn khi dùng chung.
+- The request's `JsonParser` or `JsonGenerator`.
+- The DTO being serialized.
+- Request headers or user identity.
+- Shared temporary buffers.
+- Collections being built for a single request.
+- Mutable `DateFormat` or `NumberFormat` instances unsafe for sharing.
 
-Tạo state cục bộ trong method, dùng immutable formatter hoặc API context phù hợp.
+Use local variables inside methods, immutable formatters, or appropriate context APIs.
 
-### 10.2. Contextual serializer/deserializer
+### 10.2. Contextual serializers/deserializers
 
-Khi behavior phụ thuộc annotation/property, dùng ContextualSerializer hoặc ContextualDeserializer. Jackson có thể tạo instance chuyên biệt theo property trong quá trình contextualization.
+When behavior depends on annotations or properties, implement `ContextualSerializer` or `ContextualDeserializer`. Jackson can instantiate property-specific instances during contextualization.
 
-Instance contextual nên giữ cấu hình bất biến, ví dụ một format pattern hoặc flag đã đọc từ annotation. Không lưu state của lần serialize/deserialize vào đó.
+Contextual instances should hold only immutable configuration, such as a format pattern or flag read from an annotation. Never store per-serialization/deserialization state inside them.
 
-Nếu serializer dùng formatter, chọn formatter thread-safe như DateTimeFormatter hoặc tạo formatter riêng theo operation nếu formatter mutable.
+If a serializer uses a formatter, pick a thread-safe formatter like `DateTimeFormatter`, or instantiate a per-operation formatter if a mutable one is required.
 
-### 10.3. Module và serializer registration
+### 10.3. Module and serializer registration
 
-Đăng ký module, serializer và deserializer trước khi mapper được sử dụng:
+Register modules, serializers, and deserializers before the mapper is used:
 
 ~~~java
 SimpleModule module = new SimpleModule();
@@ -586,37 +586,37 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Không gọi registerModule() trong một service method sau khi mapper đã được dùng. Module registration là cấu hình mapper, không phải request-level operation.
+Never call `registerModule()` inside a service method after the mapper is in use. Module registration is mapper configuration, not a request-level operation.
 
-## 11. Mapper configuration và cache
+## 11. Mapper Configuration and Caching
 
-Jackson sử dụng cache để giảm chi phí tìm serializer/deserializer và xây dựng type metadata. Cấu hình mapper trước khi dùng giúp cache được tạo dựa trên policy ổn định.
+Jackson uses caches to reduce the cost of looking up serializers/deserializers and building type metadata. Configuring the mapper upfront ensures caches are built on a stable policy.
 
-Nếu thay đổi naming strategy, mix-in, visibility hoặc module sau khi đã có operation, có thể xảy ra tình huống cache và policy không còn tương ứng với kỳ vọng của ứng dụng.
+Changing naming strategies, mix-ins, visibility, or modules after operations have started can leave caches out of sync with application expectations.
 
-Không cần tự quản lý hoặc xóa cache trong code nghiệp vụ để cố sửa vấn đề này. Hãy tạo mapper mới với cấu hình mong muốn, hoặc dùng reader/writer cho những khác biệt được hỗ trợ ở cấp operation.
+Do not attempt to manually clear or manage caches in business code to work around this. Create a new mapper with the desired configuration, or use readers/writers for operation-scoped differences.
 
-Một lý do khác để không mutate mapper là behavior có thể khó xác định khi nhiều framework component giữ reference đến cùng instance. Chỉ một bean ObjectMapper có thể được dùng bởi MVC converter, message converter, service hoặc thư viện khác.
+Another reason not to mutate mappers is unpredictability when multiple framework components reference the same instance. A single `ObjectMapper` bean may be shared across MVC converters, message converters, services, and external libraries.
 
-## 12. Cấu hình riêng theo trust boundary
+## 12. Separate Configuration by Trust Boundary
 
-Không phải mọi nguồn JSON đều đáng tin như nhau. API công khai, message nội bộ, file import và payload từ đối tác có thể cần chính sách khác nhau.
+Not all JSON sources are equally trustworthy. Public APIs, internal messages, import files, and partner payloads may need different rules.
 
-Ví dụ:
+Examples:
 
-- Public endpoint: strict coercion, giới hạn kiểu và unknown subtype.
-- Legacy partner: chấp nhận một số dạng cũ đã được xác định.
-- Internal event: reader theo event type và schema version.
-- File cấu hình: strict unknown property để phát hiện typo.
-- Admin export: writer pretty print hoặc view riêng.
+- Public endpoints: strict coercion, bounded types, and unknown subtype rejection.
+- Legacy partners: accept specific documented legacy formats.
+- Internal events: readers per event type and schema version.
+- Config files: strict unknown properties to catch typos.
+- Admin exports: pretty-print writers or dedicated views.
 
-Có thể dùng cùng một mapper nền nếu khác biệt chỉ nằm trong những feature reader/writer hỗ trợ. Nếu trust boundary cần khác biệt lớn như module, subtype validator hoặc annotation introspector, dùng mapper riêng.
+You can share one base mapper if differences are limited to features supported by readers/writers. When trust boundaries require larger differences—such as modules, subtype validators, or annotation introspectors—use separate mappers.
 
-Không bật default typing rộng trên mapper dùng chung để phục vụ một integration. Polymorphic typing có tác động bảo mật và cần cấu hình allowlist rõ ràng trước khi mapper được công bố.
+Never enable broad default typing on a shared mapper just to serve one integration. Polymorphic typing has security implications and requires explicit allowlist configuration before the mapper is published.
 
-## 13. Cấu hình ObjectMapper qua constructor hoặc factory
+## 13. Configuring ObjectMapper via Constructors or Factories
 
-Một factory giúp gom toàn bộ policy vào một nơi:
+A factory centralizes all policy configuration in one place:
 
 ~~~java
 public final class MapperFactory {
@@ -641,7 +641,7 @@ public final class MapperFactory {
 }
 ~~~
 
-Trong Spring:
+In Spring:
 
 ~~~java
 @Configuration
@@ -655,13 +655,13 @@ class ApiMapperConfiguration {
 }
 ~~~
 
-Factory tạo mapper hoàn chỉnh. Các bean inject apiMapper chỉ sử dụng mapper đó; không gọi setter để thay policy sau startup.
+The factory produces a finalized mapper. Beans injecting `apiMapper` only use it; they never call setters to alter policy after startup.
 
-Nếu Spring Boot đã cung cấp mapper auto-configured và ứng dụng chỉ cần thay một vài setting, customizer thường là lựa chọn phù hợp hơn factory độc lập. Factory riêng phù hợp khi thực sự cần mapper có contract riêng.
+If Spring Boot already supplies an auto-configured mapper and the application only needs minor adjustments, a customizer is usually better than a standalone factory. Dedicated factories fit when you genuinely need a mapper with an independent contract.
 
-## 14. Những thao tác nên tránh trong controller/service
+## 14. Operations to Avoid in Controllers/Services
 
-Các thao tác sau không nên xuất hiện trong luồng xử lý request đối với mapper dùng chung:
+The following operations must not appear in request processing paths against a shared mapper:
 
 ~~~java
 mapper.registerModule(...);
@@ -674,9 +674,9 @@ mapper.disable(...);
 mapper.activateDefaultTyping(...);
 ~~~
 
-Chúng đều thay đổi cấu hình hoặc behavior của mapper.
+All of these mutate the mapper's configuration or behavior.
 
-Một service nên nhận mapper/reader/writer đã được cấu hình:
+Services should receive already-configured mappers, readers, or writers:
 
 ~~~java
 @Service
@@ -701,15 +701,15 @@ class PartnerPayloadService {
 }
 ~~~
 
-Reader/writer được tạo một lần trong constructor và tái sử dụng. Không cần giữ mapper nếu service chỉ cần hai operation này.
+The reader and writer are constructed once in the constructor and reused. There is no need to retain the mapper if the service only performs these two operations.
 
-## 15. Khi cần cấu hình runtime thay đổi thì làm thế nào?
+## 15. How to Handle Runtime-Varying Configuration Requirements
 
-Một số ứng dụng có yêu cầu cấu hình thay đổi khi chạy, ví dụ tenant có naming policy hoặc một schema version mới. Điều đó không có nghĩa nên mutate mapper đang phục vụ.
+Some applications have configurations that vary at runtime, such as tenant-specific naming policies or new schema versions. That still does not justify mutating an active mapper.
 
-### 15.1. Chọn reader/writer đã được chuẩn bị trước
+### 15.1. Select from pre-built readers/writers
 
-Nếu tập policy hữu hạn, tạo trước các reader/writer:
+If the set of policies is finite, pre-build the readers/writers:
 
 ~~~java
 final class PayloadReaders {
@@ -731,13 +731,13 @@ final class PayloadReaders {
 }
 ~~~
 
-Request chọn reader theo client/version. Mapper gốc không thay đổi.
+Requests pick the reader based on client/version. The base mapper never changes.
 
-### 15.2. Tạo mapper mới rồi thay thế snapshot
+### 15.2. Build a new mapper and swap snapshots
 
-Nếu thay đổi thực sự đòi hỏi mapper nền khác, xây dựng mapper mới hoàn chỉnh, kiểm tra cấu hình rồi công bố instance mới thông qua một provider/registry an toàn. Các request đang giữ reference cũ có thể hoàn tất với mapper cũ; request mới lấy mapper mới.
+If a change genuinely requires a different underlying mapper, construct a complete new mapper, validate its configuration, and publish the new instance via a thread-safe provider/registry. In-flight requests holding the old reference finish with the old mapper; new requests pick up the new mapper.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~java
 @Component
@@ -759,33 +759,33 @@ final class MapperRegistry {
 }
 ~~~
 
-Chỉ publish mapper đã cấu hình xong. Không trả ra một mapper đang được chỉnh sửa dở dang. Các consumer cần lấy snapshot từ registry tại thời điểm bắt đầu operation thay vì giữ mapper cũ mãi mãi.
+Publish only fully configured mappers. Never expose a partially configured mapper. Consumers must fetch the snapshot from the registry at the start of an operation rather than caching the old mapper indefinitely.
 
-Cách này có độ phức tạp vận hành cao hơn. Nếu thay đổi cấu hình không thường xuyên, restart/redeploy ứng dụng với cấu hình mới thường đơn giản và dễ kiểm soát hơn.
+This approach carries higher operational complexity. When configuration changes are infrequent, restarting/redeploying the application with the new configuration is usually simpler and safer.
 
-## 16. ObjectReader/ObjectWriter không thay thế mapper riêng trong mọi trường hợp
+## 16. ObjectReader/ObjectWriter Do Not Replace Separate Mappers in Every Case
 
-Reader/writer phù hợp với các tùy chọn ở cấp operation. Chúng không thể biến một JSON mapper thành CBOR mapper hoặc thêm module mới vào mapper nền mà không thay đổi cấu trúc serializer/deserializer.
+Readers and writers fit operation-level options. They cannot convert a JSON mapper into a CBOR mapper or add new modules to an underlying mapper without altering serializer/deserializer structures.
 
-Nếu cần khác biệt như:
+When you need differences such as:
 
-- Khác JsonFactory hoặc format.
-- Khác module.
-- Khác mix-in/annotation introspector.
-- Khác subtype validator hoặc polymorphic typing policy.
-- Khác visibility hoặc serializer registration.
+- Different `JsonFactory` or data format.
+- Different modules.
+- Different mix-ins or annotation introspectors.
+- Different subtype validators or polymorphic typing policies.
+- Different visibility or serializer registrations.
 
-thì tạo mapper riêng và cấu hình trước khi sử dụng.
+create a separate mapper and configure it before use.
 
-Không cố nhồi mọi trust boundary vào một mapper rồi dùng một loạt feature flag mutable. Mapper riêng với tên và qualifier rõ ràng giúp policy dễ review hơn.
+Do not cram every trust boundary into one mapper controlled by mutable feature flags. Separate mappers with clear names and qualifiers make policies easier to audit.
 
-## 17. Tích hợp với Spring MVC và message converter
+## 17. Integration with Spring MVC and Message Converters
 
-Spring MVC thường dùng HttpMessageConverter để đọc request body và ghi response body. Jackson converter giữ một ObjectMapper. Nếu mapper bị thay đổi sau khi converter được tạo, converter và các thành phần khác vẫn tham chiếu cùng instance mutable.
+Spring MVC typically uses `HttpMessageConverter` to read request bodies and write response bodies. The Jackson converter holds an `ObjectMapper`. If the mapper is mutated after the converter is created, both the converter and other components still reference the same mutable instance.
 
-Cấu hình mapper nên hoàn tất trước khi converter bắt đầu xử lý request.
+Mapper configuration should be finalized before converters start handling requests.
 
-Nếu cần converter riêng cho một media type hoặc DTO boundary, cấu hình mapper riêng:
+If a separate converter is needed for a specific media type or DTO boundary, configure a separate mapper:
 
 ~~~java
 @Bean
@@ -796,19 +796,19 @@ MappingJackson2HttpMessageConverter partnerJsonConverter(
 }
 ~~~
 
-Đây là ví dụ cho Spring MVC với Jackson 2. API converter có thể khác nếu framework hoặc Jackson major line thay đổi.
+This is an example for Spring MVC with Jackson 2. Converter APIs may differ if framework or Jackson major versions change.
 
-Không thay đổi mapper bên trong converter theo từng request. Nếu cần strict/legacy policy theo endpoint, dùng converter/reader phù hợp được cấu hình sẵn hoặc xử lý ở adapter boundary.
+Never mutate the converter's mapper per request. If endpoints need strict vs. legacy policies, use pre-configured converters/readers or handle differences at the adapter boundary.
 
-### 17.1. WebFlux và codec
+### 17.1. WebFlux and codecs
 
-Spring WebFlux dùng codec thay vì MVC HttpMessageConverter theo cùng cách. Cấu hình Jackson decoder/encoder cũng cần được thực hiện trong startup configuration.
+Spring WebFlux uses codecs rather than MVC `HttpMessageConverter`s in the same way. Jackson decoders/encoders must also be configured during startup.
 
-Không giả định cấu hình MVC tự động áp dụng cho WebFlux. Kiểm tra codec thực tế được đăng ký và mapper mà codec giữ.
+Do not assume MVC configuration applies automatically to WebFlux. Inspect the actual registered codecs and the mappers they hold.
 
-### 17.2. Kiểm tra mapper thực tế trong application context
+### 17.2. Verifying the actual mapper in the application context
 
-Một test application context có thể xác nhận bean được inject là mapper dự kiến và có module/feature cần thiết:
+An application context test can confirm the injected bean is the expected mapper with required modules/features:
 
 ~~~java
 @SpringBootTest
@@ -828,13 +828,13 @@ class JacksonConfigurationTest {
 }
 ~~~
 
-Assertion trên chỉ là ví dụ cho một feature. Nên kiểm tra contract cần thiết thay vì truy cập implementation detail không ổn định. Nếu có nhiều mapper bean, inject bằng @Qualifier.
+The assertion above checks just one feature as an example. Verify necessary contracts rather than brittle implementation details. When multiple mapper beans exist, inject using `@Qualifier`.
 
-## 18. Kiểm thử concurrency khi tái sử dụng mapper
+## 18. Testing Concurrency When Reusing a Mapper
 
-Vì mapper được dùng đồng thời, có thể kiểm tra các operation độc lập với cùng mapper sau khi cấu hình xong.
+Since mappers are used concurrently, test independent operations sharing the same configured mapper.
 
-Ví dụ JUnit:
+JUnit example:
 
 ~~~java
 @Test
@@ -871,13 +871,13 @@ void sharedConfiguredMapperSupportsConcurrentOperations() throws Exception {
 }
 ~~~
 
-Test này minh họa việc tái sử dụng mapper đã cấu hình. Nó không chứng minh mọi custom serializer trong ứng dụng đều thread-safe; các extension tự viết cần được kiểm tra riêng.
+This test illustrates reusing a configured mapper. It does not prove every custom serializer in an application is thread-safe; custom extensions must be verified separately.
 
-Không viết test cố tình mutate mapper trong lúc request đang chạy để hợp thức hóa behavior đó. Mục tiêu là giữ cấu hình ổn định, không phải tìm ra một race condition có thể tái hiện.
+Never write tests that intentionally mutate a mapper during concurrent requests just to validate that behavior. The goal is keeping configuration immutable, not shipping a reproducible race condition.
 
-## 19. Kiểm thử ObjectReader/ObjectWriter độc lập
+## 19. Testing ObjectReader/ObjectWriter Independently
 
-Có thể xác nhận hai reader dùng policy khác nhau mà không ảnh hưởng nhau:
+You can verify two readers apply different policies without interfering with each other:
 
 ~~~java
 @Test
@@ -908,7 +908,7 @@ void readersCanHaveDifferentPoliciesWithoutMutatingMapper() throws Exception {
 }
 ~~~
 
-Tương tự writer:
+Similarly for writers:
 
 ~~~java
 @Test
@@ -931,42 +931,42 @@ void writersCanUseDifferentOutputStyles() throws Exception {
 }
 ~~~
 
-Test xác nhận operation-level configuration. Mapper vẫn giữ cấu hình nền ban đầu.
+These tests confirm operation-level configuration while the underlying mapper retains its baseline settings.
 
-## 20. Test custom serializer không giữ state giữa các request
+## 20. Testing That Custom Serializers Hold No Cross-Request State
 
-Nếu serializer/deserializer có logic context, hãy test hai operation liên tiếp hoặc đồng thời với hai context khác nhau.
+If a serializer/deserializer uses contextual logic, test consecutive or concurrent operations with different contexts.
 
-Không giữ request ID, tenant hoặc locale trong field mutable của serializer. Thay vào đó:
+Never store request IDs, tenants, or locales in mutable serializer fields. Instead:
 
-- Truyền dữ liệu vào DTO nếu đó là dữ liệu domain.
-- Dùng ContextAttributes/InjectableValues theo operation nếu phù hợp.
-- Dùng context propagation đúng framework.
-- Tạo contextual serializer bất biến theo property.
-- Tránh singleton mutable collaborator.
+- Pass values in the DTO when they are domain data.
+- Use `ContextAttributes`/`InjectableValues` per operation when appropriate.
+- Use framework-appropriate context propagation.
+- Build immutable contextual serializers per property.
+- Avoid mutable singleton collaborators.
 
-Một test concurrency chỉ hữu ích nếu nó kiểm tra được extension cụ thể. Đừng giả định Jackson core có thread-safe nghĩa là custom code đăng ký vào mapper cũng tự động an toàn.
+A concurrency test is only meaningful if it exercises the specific extension. Never assume Jackson core's thread safety automatically makes custom registered extensions safe.
 
-## 21. Các vấn đề với mutable collaborator
+## 21. Issues with Mutable Collaborators
 
-Ngay cả khi mapper không bị mutate, một số object cấu hình hoặc extension được đăng ký có thể mutable:
+Even when the mapper itself is not mutated, registered configuration objects or extensions can still be mutable:
 
-| Collaborator | Rủi ro | Cách xử lý |
+| Collaborator | Risk | Mitigation |
 |---|---|---|
-| Custom serializer | Field mutable lưu state request | Dùng local variable và immutable config |
-| Custom deserializer | Giữ parser/request state | Không giữ state giữa các lần gọi |
-| DateFormat tùy chỉnh | Có thể không thread-safe | Dùng formatter thread-safe hoặc clone/copy theo operation |
-| FilterProvider | Thay đổi filter map trong runtime | Chuẩn bị trước hoặc tạo writer riêng |
-| InjectableValues | Chứa state thay đổi theo request | Dùng instance theo reader/operation |
-| Context attributes | Có thể chứa object mutable | Dùng value immutable hoặc scope đúng |
-| Module | Đăng ký serializer/deserializer | Đăng ký trước khi mapper được dùng |
-| Subtype resolver | Danh sách subtype mutable | Cấu hình allowlist trước startup |
+| Custom serializer | Mutable fields holding request state | Use local variables and immutable configuration |
+| Custom deserializer | Retaining parser/request state | Hold no state across invocations |
+| Custom `DateFormat` | May not be thread-safe | Use thread-safe formatters or per-operation copies |
+| `FilterProvider` | Mutating filter map at runtime | Pre-build filters or use dedicated writers |
+| `InjectableValues` | Holding per-request mutable state | Use per-reader/per-operation instances |
+| Context attributes | Holding mutable objects | Use immutable values or proper scope |
+| `Module` | Registering serializers/deserializers | Register before the mapper is used |
+| Subtype resolver | Mutable subtype list | Configure allowlist before startup |
 
-Không chỉ xem ObjectMapper; hãy xem mọi object mà mapper hoặc serializer giữ reference.
+Look beyond `ObjectMapper`; audit every object referenced by the mapper or its serializers.
 
-## 22. Quản lý nhiều mapper trong ứng dụng lớn
+## 22. Managing Multiple Mappers in Large Applications
 
-Khi có nhiều contract, nên đặt tên bean theo boundary/format:
+When multiple contracts exist, name beans after their boundary or format:
 
 ~~~java
 @Configuration
@@ -989,7 +989,7 @@ class MappingConfiguration {
 }
 ~~~
 
-Mỗi factory tạo mapper hoàn chỉnh. Service inject đúng mapper bằng qualifier:
+Each factory creates a finalized mapper. Services inject the right mapper using qualifiers:
 
 ~~~java
 PartnerService(
@@ -999,111 +999,110 @@ PartnerService(
 }
 ~~~
 
-Tránh đặt tên chung chung như mapper1, mapper2. Tên bean nên nói rõ contract, format hoặc trust boundary.
+Avoid generic names like `mapper1`, `mapper2`. Bean names should convey contract, format, or trust boundary.
 
-Nếu hai mapper chỉ khác một feature nhỏ theo operation, reader/writer thường đủ và ít tốn công quản lý hơn nhiều mapper độc lập.
+If two mappers differ only by a minor per-operation feature, readers/writers are usually sufficient and easier to maintain than separate mappers.
 
-## 23. Logging và quan sát cấu hình
+## 23. Logging and Observing Configuration
 
-Khi điều tra lỗi JSON, cần biết mapper nào đang xử lý payload và policy nào được áp dụng. Không nên log toàn bộ object mapper hoặc payload nhạy cảm.
+When investigating JSON errors, you need to know which mapper handled the payload and which policy applied. Avoid logging the entire mapper or sensitive payloads.
 
-Có thể log:
+You can log:
 
-- Tên boundary/mapper bean.
-- Schema version hoặc event type.
-- Content-Type.
+- Boundary/mapper bean name.
+- Schema version or event type.
+- `Content-Type`.
 - Correlation ID.
-- Kích thước payload.
-- Loại lỗi mapping và property path.
-- Build/version ứng dụng.
+- Payload size.
+- Mapping error category and property path.
+- Application build/version.
 
-Không log token, password hoặc toàn bộ body nếu chứa dữ liệu nhạy cảm.
+Never log tokens, passwords, or full bodies containing sensitive data.
 
-Nếu có nhiều mapper, một log tag như mapper=legacyPartnerMapper giúp xác định policy được dùng mà không cần in mọi cấu hình nội bộ.
+When multiple mappers exist, a log tag like `mapper=legacyPartnerMapper` identifies the active policy without dumping all internal settings.
 
-## 24. Quy trình thay đổi cấu hình mapper an toàn
+## 24. Workflow for Safely Changing Mapper Configuration
 
-Khi cần thay đổi naming strategy, module hoặc coercion policy:
+When changing a naming strategy, module, or coercion policy:
 
-1. Xác định contract nào cần thay đổi.
-2. Kiểm tra thành phần nào đang inject mapper dùng chung.
-3. Quyết định thay đổi là global hay chỉ thuộc một operation/boundary.
-4. Nếu là operation-level, tạo ObjectReader/ObjectWriter riêng.
-5. Nếu là mapper-level, cập nhật factory/builder hoặc Spring startup customizer.
-6. Khởi động ứng dụng với mapper mới đã cấu hình hoàn chỉnh.
-7. Chạy contract tests cho request/response liên quan.
-8. Kiểm tra MVC converter/WebFlux codec và message adapter.
-9. Triển khai ứng dụng để mọi bean cùng dùng cấu hình mới.
-10. Theo dõi lỗi binding và serialization sau deploy.
+1. Identify which contracts need the change.
+2. Check which components inject the shared mapper.
+3. Decide whether the change is global or belongs to one operation/boundary.
+4. If operation-level, create a dedicated `ObjectReader`/`ObjectWriter`.
+5. If mapper-level, update the factory/builder or Spring startup customizer.
+6. Start the application with the newly finalized mapper.
+7. Run contract tests for affected requests/responses.
+8. Verify MVC converters/WebFlux codecs and message adapters.
+9. Deploy the application so all beans receive the updated configuration.
+10. Monitor binding and serialization errors after deployment.
 
-Không dùng một endpoint admin để gọi setter trên mapper hiện đang phục vụ traffic. Nếu cần thay policy runtime, tạo snapshot mapper mới và thay provider reference theo cơ chế thread-safe, hoặc triển khai/restart với cấu hình mới.
+Never expose an admin endpoint that calls setters on a mapper actively serving traffic. If policies must change at runtime, build a fresh snapshot mapper and swap the provider reference safely, or redeploy/restart with the new configuration.
 
-## 25. Những lỗi thường gặp
+## 25. Common Mistakes
 
-| Lỗi | Nguyên nhân | Cách xử lý |
+| Mistake | Cause | Fix |
 |---|---|---|
-| Gọi mapper.enable()/disable() trong controller | Thay đổi policy dùng chung theo request | Dùng ObjectReader/ObjectWriter |
-| registerModule() sau khi app chạy | Cấu hình mapper bị thay đổi muộn | Đăng ký module trong bean factory |
-| Thay naming strategy trong service | Các request có thể dùng policy khác nhau | Tạo mapper riêng hoặc cấu hình startup |
-| Tạo mapper mới trong mỗi request | Mất lợi ích reuse và cache | Tái sử dụng mapper đã cấu hình |
-| Tạo ObjectMapper trần trong Spring Boot | Bỏ qua module/customizer auto-config | Dùng builder/customizer hoặc cấu hình rõ bean |
-| Dùng một mapper cho JSON và CBOR | Factory không phù hợp với format | Tạo mapper riêng theo factory |
-| Cho rằng ObjectReader thay thế được module | Reader không thay đổi cấu trúc mapper nền | Tạo mapper riêng khi cần module/factory khác |
-| Serializer lưu tenant/request trong field | Serializer có thể được tái sử dụng đồng thời | Dùng context hoặc biến cục bộ |
-| DateFormat mutable được dùng chung | Formatter có thể không thread-safe | Dùng formatter an toàn hoặc scope riêng |
-| Mutate FilterProvider dùng chung | Writer khác có thể thấy thay đổi | Chuẩn bị filter trước hoặc writer riêng |
-| Test chỉ dùng mapper tự tạo | Không phản ánh mapper Spring thực tế | Test application context và converter |
-| Cấu hình trong ApplicationRunner | Mapper có thể đã được bean khác sử dụng | Cấu hình khi tạo bean |
-| Hot reload bằng setter | Race condition và cache behavior khó đoán | Tạo snapshot mapper mới rồi thay reference |
-| Coi test concurrency pass là bảo đảm tuyệt đối | Custom extension vẫn có thể mutable | Review serializer/deserializer và collaborator |
+| Calling `mapper.enable()`/`disable()` in controllers | Mutates shared policy per request | Use `ObjectReader`/`ObjectWriter` |
+| Calling `registerModule()` after app startup | Late mapper mutation | Register modules in bean factory |
+| Changing naming strategy in a service | Concurrent requests see inconsistent policies | Create separate mapper or configure at startup |
+| Creating a new mapper per request | Loses reuse and caching benefits | Reuse configured mapper |
+| Creating bare `ObjectMapper` in Spring Boot | Bypasses auto-configured modules/customizers | Use builder/customizer or explicit bean config |
+| Sharing one mapper for JSON and CBOR | Factory cannot match both formats | Create separate mappers per factory |
+| Assuming `ObjectReader` replaces modules | Readers do not alter base mapper structure | Create separate mapper when modules/factories differ |
+| Storing tenant/request in serializer fields | Serializers are reused concurrently | Use context or local variables |
+| Sharing mutable `DateFormat` | Formatters may not be thread-safe | Use thread-safe formatters or operation scope |
+| Mutating shared `FilterProvider` | Other writers observe mutations | Pre-build filters or use dedicated writers |
+| Testing only self-created mappers | Fails to reflect actual Spring mapper | Test application context and converters |
+| Configuring inside `ApplicationRunner` | Other beans may have already used the mapper | Configure during bean creation |
+| Hot-reloading via setters | Race conditions and unpredictable caching | Build new snapshot mapper and swap reference |
+| Treating concurrency test pass as complete guarantee | Custom extensions may still be mutable | Audit serializers/deserializers and collaborators |
 
-## 26. Checklist triển khai trong Spring
+## 26. Implementation Checklist in Spring
 
-### Giai đoạn startup
+### Startup phase
 
-- Tạo mapper từ builder hoặc factory.
-- Đăng ký module cần thiết.
-- Cấu hình naming strategy, inclusion và date/time.
-- Cấu hình coercion và unknown property policy.
-- Cấu hình mix-in, subtype và security validator.
-- Xác nhận mapper được inject đúng vào converter/codec.
-- Không để bean khác mutate mapper sau startup.
+- Create mappers from builders or factories.
+- Register required modules.
+- Configure naming strategies, inclusion, and date/time settings.
+- Configure coercion and unknown-property policies.
+- Configure mix-ins, subtypes, and security validators.
+- Verify mappers are wired into converters/codecs properly.
+- Ensure no other bean mutates mappers after startup.
 
-### Trong request processing
+### Request processing
 
-- Chỉ dùng mapper đã cấu hình.
-- Dùng reader/writer theo operation khi cần policy riêng.
-- Không gọi setter, enable, disable hoặc registerModule.
-- Không giữ request state trong custom serializer/deserializer.
-- Không thay đổi filter/module dùng chung.
-- Xác định rõ mapper theo trust boundary và content type.
+- Use only pre-configured mappers.
+- Use per-operation readers/writers when distinct policies are needed.
+- Never call setters, `enable`, `disable`, or `registerModule`.
+- Store no request state in custom serializers/deserializers.
+- Never mutate shared filters or modules.
+- Select mappers explicitly by trust boundary and content type.
 
-### Khi nâng cấp hoặc đổi policy
+### Upgrading or changing policies
 
-- Sửa startup configuration.
-- Chạy contract và integration test.
-- Kiểm tra nhiều mapper/qualifier.
-- Xác nhận module version tương thích.
-- Deploy snapshot cấu hình mới.
-- Theo dõi lỗi serialization/deserialization.
+- Update startup configuration.
+- Run contract and integration tests.
+- Check multiple mappers and qualifiers.
+- Verify compatible module versions.
+- Deploy the new configuration snapshot.
+- Monitor serialization/deserialization errors.
 
-## 27. Nguyên tắc nên giữ
+## 27. Principles to Keep
 
-- ObjectMapper có thể được dùng đồng thời khi đã cấu hình hoàn chỉnh trước lần sử dụng đầu tiên.
-- Xem mapper được inject như một cấu hình ổn định sau startup.
-- Không thay module, feature, naming strategy, mix-in hoặc visibility trên mapper đang phục vụ request.
-- Không mutate mapper theo tenant, header hoặc request.
-- Dùng ObjectReader cho policy đọc riêng và ObjectWriter cho policy ghi riêng.
-- Reader/Writer trả về từ with()/without() là cấu hình operation mới, không sửa mapper gốc.
-- Tạo mapper riêng khi cần factory, module, subtype policy hoặc cấu hình nền khác.
-- Dùng Spring builder/customizer để giữ auto-configuration khi phù hợp.
-- Không tạo mapper trần vô tình thay thế mapper Spring Boot đã cấu hình.
-- Custom serializer/deserializer phải tránh state mutable dùng chung.
-- Contextual serializer nên giữ cấu hình bất biến.
-- Xác định thread-safety của mọi collaborator mà mapper sử dụng.
-- Nếu cần reload, tạo mapper mới hoàn chỉnh rồi công bố snapshot mới.
-- Kiểm thử mapper thực tế trong application context và adapter.
-- Tái sử dụng mapper/reader/writer thay vì khởi tạo lại theo request.
+- `ObjectMapper` can be used concurrently once completely configured before its first use.
+- Treat injected mappers as immutable configuration after startup.
+- Never alter modules, features, naming strategies, mix-ins, or visibility on a mapper serving requests.
+- Never mutate mappers by tenant, header, or request.
+- Use `ObjectReader` for custom read policies and `ObjectWriter` for custom write policies.
+- Readers/writers returned by `with()`/`without()` are new operation configs that never mutate the base mapper.
+- Create separate mappers when different factories, modules, subtype policies, or base settings are needed.
+- Use Spring builders/customizers to preserve auto-configuration when appropriate.
+- Avoid creating bare mappers that unintentionally replace Spring Boot's configured mapper.
+- Custom serializers/deserializers must avoid shared mutable state.
+- Contextual serializers should hold only immutable configuration.
+- Verify thread safety of every collaborator referenced by the mapper.
+- When reloading is needed, construct a complete new mapper and publish a new snapshot.
+- Test the real mapper inside the application context and adapters.
+- Reuse mappers, readers, and writers instead of instantiating them per request.
 
-Tránh thay đổi mapper dùng chung sau khi bắt đầu phục vụ giúp JSON contract ổn định giữa các request và thread. Spring có thể quản lý một mapper singleton, nhưng mapper đó cần được cấu hình đầy đủ ngay trong startup. Những khác biệt theo operation nên được biểu diễn bằng ObjectReader/ObjectWriter; những khác biệt về module, format hoặc trust boundary nên có mapper riêng. Khi custom serializer và các collaborator cũng không giữ state mutable, ứng dụng có thể tái sử dụng Jackson an toàn và dễ kiểm soát hơn.
-
+Avoiding mutations to a shared mapper after serving begins keeps JSON contracts consistent across requests and threads. Spring can manage a singleton mapper, provided it is fully configured at startup. Operation-level variations belong in `ObjectReader`/`ObjectWriter`; differences in modules, formats, or trust boundaries deserve separate mappers. When custom serializers and collaborators also avoid mutable state, the application can reuse Jackson safely and predictably.

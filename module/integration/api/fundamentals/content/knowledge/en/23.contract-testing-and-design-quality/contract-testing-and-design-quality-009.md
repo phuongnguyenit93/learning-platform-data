@@ -1,51 +1,51 @@
-# Kiểm thử phân trang khi dữ liệu thay đổi và cache khi quyền truy cập khác nhau
+# Testing Pagination Under Mutating Data and Caching Across Different Permissions
 
-Một API danh sách đơn hàng hoạt động đúng trong bài kiểm thử đơn giản: gọi **GET /v1/orders?limit=20**, nhận 20 đơn và một cursor để lấy trang tiếp theo. Nhưng nếu một đơn mới được tạo, một đơn bị xóa hoặc trạng thái của một đơn thay đổi **giữa hai lần gọi**, client có thể **đọc trùng, bỏ sót hoặc thấy một thứ tự khó giải thích**. Cùng lúc đó, một CDN hoặc application cache có thể giúp GET nhanh hơn nhưng lại trả **danh sách của tenant A cho tenant B**, hoặc phục vụ dữ liệu cũ sau khi quyền truy cập của một user bị thu hồi.
+An orders listing API works fine in a simple test: calling **GET /v1/orders?limit=20** returns 20 orders and a cursor to fetch the next page. Yet if a new order is created, an order is deleted, or an order's status changes **between two calls**, the client may **read duplicates, skip items, or observe an unexplained ordering**. At the same time, a CDN or application cache can speed up GET requests while accidentally returning **tenant A's list to tenant B**, or serving stale data after a user's access permissions have been revoked.
 
-Đây là hai nhóm lỗi khó phát hiện bằng cách kiểm tra schema hoặc mã **200 OK** đơn thuần. API vẫn trả JSON hợp lệ; lỗi nằm ở **hành vi quan sát được qua nhiều request**, **tính nhất quán** và **ranh giới phân quyền**.
+These are two classes of bugs that are difficult to catch through schema validation or checking **200 OK** status alone. The API still returns valid JSON; the defect lies in **observable behavior across multiple requests**, **consistency**, and **authorization boundaries**.
 
-Trong chương **Kiểm thử hợp đồng và đánh giá chất lượng thiết kế** thuộc module **INTEGRATION_API_FUNDAMENTALS**, bài học tiếp cận API như **hợp đồng giao tiếp giữa các hệ thống**: từ request–response, HTTP, query, metadata, mã lỗi tới bảo mật, độ tin cậy và hiệu năng. Mục tiêu là thiết kế bộ kiểm thử chứng minh API phân trang đúng theo mức nhất quán đã công bố, đồng thời cache chỉ tái sử dụng response khi **request mới có quyền nhận cùng representation**.
+In the **Contract Testing and Design Quality Evaluation** chapter of the `INTEGRATION_API_FUNDAMENTALS` module, this lesson approaches APIs as **communication contracts between systems**: from request–response, HTTP, queries, metadata, and error codes to security, reliability, and performance. The goal is to design test suites that prove pagination behaves according to the published consistency level while caching reuses responses only when **the new request is authorized to receive the exact same representation**.
 
-## 1. Hai lớp đúng đắn cần kiểm tra
+## 1. Two Layers of Correctness to Verify
 
-Với endpoint danh sách, có hai câu hỏi tách biệt:
+For a list endpoint, there are two separate questions:
 
-1. **Phân trang:** Sau nhiều request, những phần tử nào xuất hiện, theo thứ tự nào và có bản ghi nào bị bỏ sót hoặc lặp không?
-2. **Cache và quyền:** Nếu một response được tái sử dụng, caller hiện tại có được phép nhận **tất cả các bản ghi và trường** trong response đó không, kể cả khi quyền đã thay đổi?
+1. **Pagination:** Across multiple requests, which items appear, in what order, and are any records skipped or duplicated?
+2. **Caching and permissions:** If a response is reused, is the current caller permitted to receive **every record and field** in that response, even after permissions change?
 
-### 1.1. Bảng phân biệt mục tiêu
+### 1.1. Goal Distinction Table
 
-| Mục tiêu | Điều có thể được bảo đảm | Cách kiểm chứng |
+| Goal | What Can Be Guaranteed | Verification Method |
 | --- | --- | --- |
-| **Thứ tự xác định** | Các phần tử được sắp theo khóa được công bố, có tie-breaker | Test nhiều phần tử có cùng giá trị sort |
-| **Không lặp trong một lần duyệt** | Một ID không xuất hiện ở hai trang, theo mức nhất quán quy định | Thu thập ID qua tất cả trang và kiểm đếm |
-| **Không bỏ sót dữ liệu snapshot** | Mọi bản ghi thuộc snapshot tại mốc bắt đầu được trả đúng một lần | So sánh với tập dữ liệu chuẩn của snapshot |
-| **Hành vi khi dữ liệu sống thay đổi** | Thấy hoặc không thấy bản ghi mới theo chính sách | Chèn/sửa/xóa giữa trang 1 và trang 2 |
-| **Cô lập tenant** | Tenant A không thấy dữ liệu tenant B | Gọi cùng URI từ hai credential/tenant |
-| **Phân quyền ở cấp user/role** | Không thấy bản ghi/trường ngoài scope được cấp | Thử actor cùng tenant nhưng quyền khác |
-| **Thu hồi quyền** | Quyền mới có hiệu lực theo thời hạn/hành vi đã công bố | Prime cache, thu hồi quyền, đọc lại |
-| **Tính mới của cache** | Stale được dùng trong giới hạn đã công bố, không phá bất biến nghiệp vụ | Ghi dữ liệu mới, kiểm thử TTL/revalidation/invalidation |
+| **Deterministic ordering** | Items are ordered by the declared keys, with a tie-breaker | Test multiple items sharing the same sort value |
+| **No duplicates within a traversal** | An ID never appears on two pages, per the declared consistency level | Collect IDs across all pages and check counts |
+| **No missing snapshot items** | Every record in the starting snapshot is returned once | Compare against the reference snapshot dataset |
+| **Behavior under live data mutations** | New records appear or stay hidden per policy | Insert/update/delete between page 1 and page 2 |
+| **Tenant isolation** | Tenant A never sees tenant B's data | Call the same URI from two credentials/tenants |
+| **User/role-level authorization** | Records/fields outside granted scope are excluded | Test actors in the same tenant with different roles |
+| **Permission revocation** | Updated permissions take effect within declared bounds/behavior | Prime cache, revoke access, read again |
+| **Cache freshness** | Stale entries are served only within declared bounds without breaking invariants | Write new data; test TTL/revalidation/invalidation |
 
-**Không phải mọi API đều cam kết duyệt danh sách theo một snapshot cố định.** Nếu endpoint cung cấp **live pagination**, việc dữ liệu được thêm/xóa giữa các trang có thể dẫn tới một số khác biệt hợp lệ. Trước khi viết assertion “mọi bản ghi phải xuất hiện chính xác một lần”, phải xác định **hợp đồng thật sự hứa gì**.
+**Not every API commits to traversing a fixed snapshot.** If an endpoint provides **live pagination**, insertions/deletions between pages can legitimately produce certain differences. Before writing an assertion that "every record must appear exactly once", determine **what the contract actually promises**.
 
-### 1.2. Test theo từng request chưa đủ
+### 1.2. Single-Request Testing Is Insufficient
 
 ~~~text
-Test đơn lẻ:
+Single-request test:
 GET /orders?limit=2 -> 200, data.length <= 2  [PASS]
 
-Test hành vi xuyên nhiều request:
+Multi-request behavioral test:
 GET page 1
-INSERT / UPDATE / DELETE trong nguồn dữ liệu
-GET page 2 với cursor hoặc offset từ trang 1
-Kiểm tra thứ tự, ID bị lặp/bỏ sót, quyền và metadata
+INSERT / UPDATE / DELETE in the data source
+GET page 2 using the cursor or offset from page 1
+Inspect ordering, duplicate/skipped IDs, permissions, and metadata
 ~~~
 
-Trường hợp thứ hai mới kiểm tra tác động của **dữ liệu thay đổi theo thời gian**. Cũng tương tự, để kiểm tra cache, phải có ít nhất hai request có **ngữ cảnh quyền khác nhau** và một response trước đó đã được lưu trong cache.
+Only the second case tests the impact of **data changing over time**. Likewise, testing caching requires at least two requests carrying **different authorization contexts** with an earlier response already stored in the cache.
 
-## 2. Định nghĩa API và dữ liệu thử cho bài học
+## 2. API Definition and Test Data for This Lesson
 
-Giả sử Order API có endpoint:
+Suppose the Order API exposes:
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2&cursor=<opaque-cursor> HTTP/1.1
@@ -54,30 +54,30 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Quy ước minh họa:
+Illustrative conventions:
 
-- Đơn hàng được xác định bằng **id**; server kiểm tra tenant và quyền từ thông tin xác thực đáng tin.
-- Danh sách lọc theo **status**, sắp theo **created_at DESC, id DESC**.
-- **limit** mặc định 25, tối đa 100; response có **data**, **next_cursor** và **has_more**.
-- Caller chỉ thấy các order mà họ **được quyền đọc**. Trong cùng tenant, user thường có thể chỉ thấy đơn thuộc bộ phận mình, còn quản trị viên thấy tất cả.
-- Một cursor chỉ dùng được với **cùng scope, filter, thứ tự và chính sách thời hạn** mà server công bố.
-- Thông tin chi tiết về **live/snapshot consistency** sẽ được chọn minh bạch ở từng tình huống kiểm thử, không giả định mọi lần GET đều cùng snapshot.
+- Orders are identified by **id**; the server derives tenant and permissions from trusted authentication context.
+- The list filters by **status** and sorts by **created_at DESC, id DESC**.
+- Default **limit** is 25, max is 100; the response contains **data**, **next_cursor**, and **has_more**.
+- Callers only see orders they are **authorized to read**. Within the same tenant, standard users may see only their department's orders, while admins see all.
+- A cursor is valid only with the **same scope, filters, sort order, and lifetime policy** published by the server.
+- Specific **live/snapshot consistency** expectations are stated explicitly per test scenario rather than assuming every GET shares a snapshot.
 
-### 2.1. Fixture cố định
+### 2.1. Fixed Test Fixture
 
-| ID | created_at UTC | status | Tenant | Department | Có trong tập dữ liệu ban đầu? |
+| ID | created_at UTC | status | Tenant | Department | In Initial Dataset? |
 | --- | --- | --- | --- | --- | --- |
-| **ord_104** | 2026-11-27T08:04:00Z | confirmed | org_sun | sales | Có |
-| **ord_103** | 2026-11-27T08:03:00Z | confirmed | org_sun | finance | Có |
-| **ord_102** | 2026-11-27T08:02:00Z | confirmed | org_sun | sales | Có |
-| **ord_101** | 2026-11-27T08:01:00Z | confirmed | org_sun | finance | Có |
-| **ord_201** | 2026-11-27T08:05:00Z | confirmed | org_moon | sales | Có |
+| **ord_104** | 2026-11-27T08:04:00Z | confirmed | org_sun | sales | Yes |
+| **ord_103** | 2026-11-27T08:03:00Z | confirmed | org_sun | finance | Yes |
+| **ord_102** | 2026-11-27T08:02:00Z | confirmed | org_sun | sales | Yes |
+| **ord_101** | 2026-11-27T08:01:00Z | confirmed | org_sun | finance | Yes |
+| **ord_201** | 2026-11-27T08:05:00Z | confirmed | org_moon | sales | Yes |
 
-Với một admin của **org_sun**, trang đầu theo thứ tự mới nhất là **ord_104, ord_103**; trang tiếp theo là **ord_102, ord_101**. Với một admin của **org_moon**, cùng path/query phải chỉ trả **ord_201**. Với user org_sun chỉ có quyền xem department sales, tập ban đầu là **ord_104, ord_102**.
+For an **org_sun** admin, page 1 sorted newest-first is **ord_104, ord_103**; the next page is **ord_102, ord_101**. For an **org_moon** admin, the same path/query must return only **ord_201**. For an org_sun user restricted to the sales department, the initial set is **ord_104, ord_102**.
 
-**Đây là dữ liệu thử giả định**, không phải một tập dữ liệu thật. Tất cả token, ID, timestamp, quyền và URL trong bài đều phục vụ giảng dạy.
+**This is synthetic test data**, not a real dataset. All tokens, IDs, timestamps, permissions, and URLs in this lesson are purely instructional.
 
-### 2.2. Response của trang đầu
+### 2.2. First-Page Response
 
 ~~~http
 HTTP/1.1 200 OK
@@ -97,85 +97,85 @@ Cache-Control: no-store
 }
 ~~~
 
-**next_cursor** là token opaque do server cấp; client phải dùng nguyên dạng, không tự tăng giá trị, giải mã rồi sửa hoặc gắn cursor vào bộ lọc khác. **has_more** và **next_cursor** có thể là nguồn kiểm soát vòng duyệt theo hợp đồng; không suy rằng **data.length nhỏ hơn limit** luôn là trang cuối.
+**next_cursor** is an opaque server-issued token; the client must pass it back verbatim without incrementing it, decoding and modifying it, or attaching it to a different filter. **has_more** and **next_cursor** can serve as loop termination controls per contract; do not infer that **data.length less than limit** always means the last page.
 
-### 2.3. Điều kiện kiểm thử phải rõ
+### 2.3. Test Preconditions Must Be Explicit
 
-Trước mỗi test, ghi:
+Before each test, record:
 
-1. **Actor/tenant/quyền** đang dùng, gồm những role hoặc scope quan trọng.
-2. **Trạng thái dữ liệu ban đầu** và mốc đồng bộ của database/replica.
-3. **Kiểu phân trang**: offset, keyset/cursor, snapshot hay live.
-4. **Thứ tự sort** và tie-breaker.
-5. **Thao tác chen giữa**: insert/update/delete/thu hồi quyền tại thời điểm nào.
-6. **Nguồn quan sát**: origin, cache, search index, read replica.
-7. **Expected outcome** gắn với hợp đồng cụ thể, không gắn với giả định mơ hồ “dữ liệu phải đúng”.
+1. **Actor/tenant/permissions** in use, including key roles or scopes.
+2. **Initial data state** and database/replica sync point.
+3. **Pagination style**: offset, keyset/cursor, snapshot, or live.
+4. **Sort order** and tie-breaker.
+5. **Interleaved mutations**: insert/update/delete/permission revocation and exact timing.
+6. **Observation point**: origin, cache, search index, or read replica.
+7. **Expected outcome** tied to a concrete contract, not a vague assumption that "data must be right".
 
-## 3. Offset pagination có thể lặp và bỏ sót khi dữ liệu dịch chuyển
+## 3. Offset Pagination Can Duplicate and Skip Records Under Shifts
 
-Offset pagination thường dùng:
+Offset pagination commonly uses:
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2&offset=0 HTTP/1.1
 ~~~
 
-và:
+and:
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2&offset=2 HTTP/1.1
 ~~~
 
-Ở trạng thái ban đầu, kết quả là:
+In the initial state, the output is:
 
 ~~~text
-Thứ tự: [ord_104, ord_103, ord_102, ord_101]
-Trang 1, offset=0: [ord_104, ord_103]
-Trang 2, offset=2: [ord_102, ord_101]
+Order: [ord_104, ord_103, ord_102, ord_101]
+Page 1, offset=0: [ord_104, ord_103]
+Page 2, offset=2: [ord_102, ord_101]
 ~~~
 
-### 3.1. Chèn bản ghi mới trước trang tiếp theo: lặp
+### 3.1. Inserting a New Record Before the Next Page: Duplication
 
-Giữa hai lần GET, một order **ord_105** được tạo với created_at mới hơn:
+Between two GETs, a new order **ord_105** is created with a newer created_at:
 
 ~~~text
-T0: Trang 1 -> [ord_104, ord_103]
-T1: INSERT ord_105 (mới nhất)
-    Danh sách lúc này: [ord_105, ord_104, ord_103, ord_102, ord_101]
-T2: Trang 2, offset=2 -> [ord_103, ord_102]
+T0: Page 1 -> [ord_104, ord_103]
+T1: INSERT ord_105 (newest)
+    List is now: [ord_105, ord_104, ord_103, ord_102, ord_101]
+T2: Page 2, offset=2 -> [ord_103, ord_102]
 ~~~
 
-**ord_103 bị lặp** vì offset đo theo **vị trí hiện tại** của danh sách, không giữ mốc của trang trước. Client có thể đọc trùng dù mỗi response riêng lẻ đều hợp lệ, có status 200 và đúng limit.
+**ord_103 is duplicated** because offset counts against the **current positions** in the list rather than anchoring to the previous page's boundary. The client receives duplicate data even though every individual response is valid JSON with status 200 and matching limit.
 
-### 3.2. Xóa bản ghi trước trang tiếp theo: bỏ sót
+### 3.2. Deleting a Record Before the Next Page: Skipping
 
-Nếu giữa hai lần GET, **ord_104** bị xóa khỏi tập kết quả:
+If **ord_104** leaves the result set between two GETs:
 
 ~~~text
-T0: Trang 1 -> [ord_104, ord_103]
+T0: Page 1 -> [ord_104, ord_103]
 T1: DELETE ord_104
-    Danh sách lúc này: [ord_103, ord_102, ord_101]
-T2: Trang 2, offset=2 -> [ord_101]
+    List is now: [ord_103, ord_102, ord_101]
+T2: Page 2, offset=2 -> [ord_101]
 ~~~
 
-**ord_102 bị bỏ sót** trong chuỗi duyệt. Điều tương tự có thể xảy ra khi một order bị chuyển **status=cancelled** khiến nó không còn phù hợp với filter, dù record không bị xóa vật lý.
+**ord_102 is skipped** in the traversal. The same effect occurs when an order transitions to **status=cancelled**, leaving the filter even without a physical delete.
 
-### 3.3. Dấu hiệu và ý nghĩa đối với hợp đồng
+### 3.3. Symptoms and Contract Implications
 
-**Offset không tự bảo đảm không lặp/không bỏ sót** khi tập dữ liệu thay đổi giữa các request. Một API có thể vẫn chọn offset cho các bảng ít thay đổi, trang nông hoặc giao diện không yêu cầu snapshot; nhưng phải công bố giới hạn và tránh cam kết sai.
+**Offset alone does not guarantee zero duplicates or zero skips** when the dataset mutates between requests. An API may still choose offset for rarely modified tables, shallow pages, or UIs not requiring snapshots, provided it documents the limitation and avoids false promises.
 
-Một test tốt không chỉ khẳng định “offset bị lỗi” rồi kết thúc: cần ghi **những thay đổi nào được chấp nhận**, liệu client có thể deduplicate theo ID và việc bỏ sót có thể làm sai quy trình đồng bộ hay không. Với đồng bộ tài chính, việc bỏ sót một order có thể không chấp nhận được; khi đó cần cơ chế snapshot, cursor có ngữ nghĩa mạnh hơn hoặc kênh change feed phù hợp.
+A good test does not stop at asserting "offset has a bug": it documents **which shifts are acceptable**, whether clients can deduplicate by ID, and whether skips would corrupt a synchronization pipeline. For financial reconciliation, skipping an order may be unacceptable; in that case, use snapshots, stronger cursor semantics, or a proper change feed.
 
-## 4. Keyset/cursor pagination giảm một nhóm lỗi nhưng không giải quyết mọi thay đổi
+## 4. Keyset/Cursor Pagination Reduces One Class of Bugs Without Solving All Mutations
 
-**Keyset pagination** lấy trang tiếp theo bằng cách so sánh với khóa sắp xếp của phần tử cuối đã nhận, thay vì nhảy qua một số lượng vị trí như offset.
+**Keyset pagination** fetches the next page by comparing against the sort key of the last received item rather than skipping a position count like offset.
 
-Với thứ tự:
+With ordering:
 
 ~~~sql
 ORDER BY created_at DESC, id DESC
 ~~~
 
-và cursor đại diện **(created_at='2026-11-27T08:03:00Z', id='ord_103')**, phần còn lại được truy vấn theo điều kiện:
+and a cursor representing **(created_at='2026-11-27T08:03:00Z', id='ord_103')**, the remainder is queried via:
 
 ~~~sql
 SELECT id, created_at, status
@@ -193,53 +193,53 @@ ORDER BY created_at DESC, id DESC
 LIMIT :page_size_plus_one;
 ~~~
 
-Ví dụ này giả định **created_at** và **id** so sánh được theo cùng một quy tắc giữa các lần đọc. Đặt **LIMIT = limit + 1** có thể giúp phát hiện trang sau tồn tại, nhưng chỉ trả về tối đa **limit** phần tử theo contract và tạo next_cursor từ phần tử cuối **đã trả**. Query còn phải áp dụng quyền ở cấp bản ghi nếu có, không chỉ lọc tenant.
+This example assumes **created_at** and **id** compare consistently across reads. Setting **LIMIT = limit + 1** detects whether another page exists while returning at most **limit** items per contract and building next_cursor from the last **returned** item. The query must also apply record-level permissions where applicable, not merely filter by tenant.
 
-### 4.1. Thử chèn bản ghi mới trước cursor
+### 4.1. Inserting a New Record Before the Cursor
 
 ~~~text
-T0: Trang 1 -> [ord_104, ord_103]
+T0: Page 1 -> [ord_104, ord_103]
     cursor -> (08:03, ord_103)
-T1: INSERT ord_105 với created_at = 08:05
-T2: Trang 2 theo keyset -> [ord_102, ord_101]
+T1: INSERT ord_105 with created_at = 08:05
+T2: Page 2 via keyset -> [ord_102, ord_101]
 ~~~
 
-**ord_103 không lặp** vì trang tiếp theo chỉ đọc các bản ghi có khóa sắp xếp **nhỏ hơn cursor cuối**. **ord_105 không xuất hiện** trong lượt duyệt này vì nằm ở phía trước cursor; việc đó có thể là hành vi hợp lệ của **keyset live pagination**, nhưng client muốn đồng bộ dữ liệu mới phải có chiến lược lấy thay đổi tiếp theo.
+**ord_103 does not duplicate** because page 2 reads only records whose sort key is **strictly lower than the boundary cursor**. **ord_105 does not appear** in this pass since it sits ahead of the cursor; that may be valid **keyset live pagination** behavior, meaning clients syncing new records need a follow-up strategy to catch recent changes.
 
-### 4.2. Phải có tie-breaker ổn định
+### 4.2. A Stable Tie-Breaker Is Mandatory
 
-Nếu nhiều order có cùng created_at và truy vấn chỉ:
+If multiple orders share the same created_at and the query only says:
 
 ~~~sql
 ORDER BY created_at DESC
 ~~~
 
-thì thứ tự giữa các record có cùng thời gian **không được xác định đầy đủ**. Nếu cursor chỉ chứa timestamp, có thể bỏ sót bản ghi có cùng timestamp ở ranh giới trang.
+then ordering among records with equal timestamps is **not fully deterministic**. A timestamp-only cursor can skip records sharing that boundary timestamp.
 
-Một keyset tốt thường dùng **(created_at, id)** với id duy nhất và thứ tự xác định, hoặc một khóa tăng có thứ tự rõ ràng. Chọn khóa so sánh phải phù hợp cả với kiểu dữ liệu và collation. Cũng cần xử lý **NULL trong sort key** theo quy tắc đã công bố; không áp điều kiện so sánh như trên cho cột nullable mà chưa định nghĩa thứ tự NULL.
+A solid keyset typically uses **(created_at, id)** with a unique, deterministically ordered ID, or a strictly ordered sequence key. Comparison keys must also align with data types and collation. Handle **NULLs in sort keys** explicitly per published rules; never apply comparisons like the above to nullable columns without defining NULL ordering.
 
-### 4.3. Khi sort key hoặc filter bị thay đổi
+### 4.3. When Sort Keys or Filters Mutate
 
-Keyset không tự tạo snapshot. Giả sử ord_101 nằm sau cursor nhưng một cập nhật **created_at** làm nó chuyển lên trước cursor; nó có thể **bị bỏ sót**. Nếu một item đã được đọc lại chuyển xuống phía sau cursor, có thể **bị lặp**. Với sort theo **updated_at**, **priority**, **status** hoặc **score**, khả năng dịch chuyển cao hơn.
+Keyset does not automatically create a snapshot. Suppose ord_101 sits after the cursor, then an update to **created_at** moves it ahead of the cursor; it may be **skipped**. Conversely, if an already-read item moves behind the cursor, it may **appear again**. This risk rises when sorting by **updated_at**, **priority**, **status**, or **score**.
 
-Vì vậy cần phân biệt:
+Distinguish clearly:
 
-- **Keyset với sort key bất biến:** ổn định hơn offset trước các thao tác insert/delete ở đầu danh sách.
-- **Keyset với sort key có thể đổi:** vẫn có nguy cơ lặp/bỏ sót khi key di chuyển.
-- **Keyset gắn snapshot:** có thể cam kết tập dữ liệu cố định nếu backend hỗ trợ cơ chế snapshot/read consistency đủ mạnh và giữ nó trong vòng đời cursor.
+- **Keyset with immutable sort keys:** much stabler than offset under head insertions/deletions.
+- **Keyset with mutable sort keys:** still vulnerable to duplicates/skips when keys move.
+- **Snapshot-backed keyset:** can commit to a fixed dataset if the backend supports strong enough snapshot/read consistency throughout the cursor's lifetime.
 
-**Keyset tốt hơn offset ở một số đặc tính, không đồng nghĩa snapshot isolation.** Đây là điều bộ kiểm thử phải minh họa bằng các thao tác làm thay đổi giá trị sắp xếp.
+**Keyset improves on offset in specific ways; it does not equal snapshot isolation.** Test suites should demonstrate this using mutations that alter sort values.
 
-## 5. Snapshot pagination và những bảo đảm có điều kiện
+## 5. Snapshot Pagination and Conditional Guarantees
 
-Khi nghiệp vụ yêu cầu duyệt đúng một tập dữ liệu **tại thời điểm xác định**, API có thể cung cấp **snapshot pagination**. Ý tưởng: trang 1 xác lập một mốc hoặc snapshot ID; các trang sau tiếp tục đọc **cùng tập dữ liệu logic** thay vì một danh sách liên tục thay đổi.
+When business requirements demand traversing a dataset **at a fixed point in time**, an API may offer **snapshot pagination**. The idea: page 1 establishes a timestamp or snapshot ID; subsequent pages read **the same logical dataset** rather than a continuously shifting list.
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2&consistency=snapshot HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~json
 {
@@ -256,83 +256,83 @@ Response minh họa:
 }
 ~~~
 
-**snapshot_id**, **consistency=snapshot** và các trường trên chỉ là hợp đồng minh họa. API thực tế có thể giấu snapshot ID trong cursor, tạo export job hoặc dùng change-feed checkpoint. Không phải chỉ cần thêm một timestamp **as_of** vào response là database tự có khả năng đọc lại snapshot lịch sử.
+**snapshot_id**, **consistency=snapshot**, and the fields above are illustrative contracts. Real APIs may embed the snapshot ID inside the cursor, launch an export job, or use a change-feed checkpoint. Simply attaching an **as_of** timestamp to a response does not magically give a database historical snapshot reads.
 
-### 5.1. Thế nào là snapshot có thể kiểm chứng?
+### 5.1. What Makes a Snapshot Verifiable?
 
-Giả sử tại T0, tập thuộc quyền là:
+Suppose at T0, the authorized set is:
 
 ~~~text
 S0 = {ord_104, ord_103, ord_102, ord_101}
 ~~~
 
-Sau trang 1, người khác thêm ord_105, xóa ord_102 và sửa status của ord_101. Nếu API **thật sự cam kết snapshot S0**, các trang sau vẫn phải biểu diễn **đúng trạng thái snapshot của các record trong S0**, kể cả khi nguồn live đã thay đổi, trừ ngoại lệ về quyền đã công bố.
+After page 1, someone inserts ord_105, deletes ord_102, and updates ord_101's status. If the API **truly commits to snapshot S0**, later pages must reflect the **snapshot state of records in S0** despite live mutations, subject only to declared permission exceptions.
 
-Điều này có thể được hỗ trợ bằng MVCC snapshot được giữ hợp lệ, dữ liệu versioned/history, materialized result set hoặc một export snapshot. **Một transaction chỉ bao quanh từng request riêng lẻ không tự tạo snapshot xuyên qua nhiều request**; cũng không nên giữ transaction DB mở quá lâu mà không đánh giá chi phí tài nguyên.
+This can be backed by retained MVCC snapshots, versioned/historical data, materialized result sets, or an export snapshot. **A per-request DB transaction does not create a snapshot across multiple HTTP requests**; nor should DB transactions stay open indefinitely without evaluating resource cost.
 
-### 5.2. Snapshot dữ liệu không phải giấy phép bỏ qua quyền hiện hành
+### 5.2. Data Snapshots Are Not Permission to Ignore Current Access Rights
 
-Nếu user được quyền đọc ord_103 tại T0 nhưng quyền bị thu hồi tại T1, API có hai trách nhiệm phải điều hòa:
+If a user could read ord_103 at T0 and access is revoked at T1, the API must reconcile two duties:
 
-- **Tính nhất quán dữ liệu:** giữ tập và thứ tự của snapshot theo contract.
-- **Bảo mật và thu hồi quyền:** không trả dữ liệu mà caller không còn được phép xem theo chính sách hiện hành.
+- **Data consistency:** preserve snapshot membership and order per contract.
+- **Security and revocation:** never return data the caller is no longer permitted to view under current policy.
 
-Một mô hình an toàn là giữ snapshot cho **dữ liệu và thứ tự**, nhưng **kiểm tra quyền hiện hành mỗi lần truy cập trang**. Nếu có thay đổi quyền làm snapshot không thể tiếp tục toàn vẹn, API có thể yêu cầu **khởi tạo lại lượt duyệt**, trả lỗi phù hợp hoặc lọc tài nguyên đã mất quyền theo hợp đồng. Khi đó không còn thể hứa “mọi ID của snapshot đều được trả” vô điều kiện.
+A safe design preserves the snapshot for **data and ordering** while **enforcing current permissions on every page request**. If permission changes compromise snapshot integrity, the API may require **restarting traversal**, return an explicit error, or filter out revoked items per contract. At that point it can no longer unconditionally promise "every snapshot ID will be returned".
 
-Không được giải thích snapshot là “quyền xem dữ liệu được đóng băng mãi mãi tại thời điểm T0” nếu nghiệp vụ yêu cầu thu hồi quyền ngay.
+Never interpret a snapshot as "read rights frozen forever at T0" when business policy demands prompt revocation.
 
-### 5.3. Những điều snapshot còn cần công bố
+### 5.3. What Else Must Snapshot Contracts Declare?
 
-| Câu hỏi | Ví dụ về quyết định hợp đồng |
+| Question | Example Contract Decision |
 | --- | --- |
-| Snapshot xác lập khi nào? | Khi trang đầu được xử lý thành công |
-| Snapshot có giữ đúng giá trị field cũ? | Có, hoặc chỉ giữ membership/ordering nếu đã công bố rõ |
-| Hết hạn sau bao lâu? | Ví dụ 15 phút, không cam kết mọi hệ thống đều dùng giá trị này |
-| Cursor có ràng buộc query/filter không? | Có, không dùng lại với filter khác |
-| Có ràng buộc tenant/actor không? | Có; kiểm tra quyền mỗi request |
-| Khi dữ liệu nền bị xóa/ẩn thì sao? | Quy tắc snapshot và quyền được định nghĩa |
-| Khi snapshot hết hạn? | Lỗi được cấu trúc và cách bắt đầu lại |
-| Có hỗ trợ duyệt lượng dữ liệu rất lớn? | Có thể cần export async thay vì giữ snapshot trong HTTP pagination |
+| When is the snapshot established? | When the first page succeeds |
+| Does the snapshot preserve old field values? | Yes, or only membership/ordering if explicitly documented |
+| How long before it expires? | E.g., 15 minutes (no universal value assumed) |
+| Is the cursor bound to query/filters? | Yes, cannot be reused with different filters |
+| Is it bound to tenant/actor? | Yes; re-verify permissions on every request |
+| What if underlying data is deleted/hidden? | Snapshot and permission precedence is defined |
+| What happens on snapshot expiry? | Structured error and restart guidance |
+| Does it scale to huge datasets? | May require async export rather than HTTP pagination |
 
-### 5.4. Chọn chiến lược theo nhu cầu
+### 5.4. Choosing a Strategy by Use Case
 
-| Nhu cầu | Chiến lược thường phù hợp | Điều cần xác minh |
+| Need | Often Suitable Strategy | What to Verify |
 | --- | --- | --- |
-| UI lướt vài trang dữ liệu đang sống | Keyset/live pagination | Item mới có thể chưa xuất hiện trong phiên duyệt |
-| Dashboard không đòi đầy đủ tuyệt đối | Offset hoặc keyset theo policy | Hiểu rủi ro lặp/bỏ sót và khả năng dedup |
-| Export báo cáo nhất quán tại một thời điểm | Snapshot/export job | Tính nhất quán của dữ liệu và quyền trong suốt job |
-| Đồng bộ mọi thay đổi của hệ thống khác | Change feed với checkpoint/sequence | Ordering, retention, at-least-once, delete events và khôi phục gap |
-| Danh sách tìm kiếm full-text | Search cursor hoặc point-in-time nếu engine hỗ trợ | Index lag, score thay đổi và vòng đời point-in-time |
+| UI browsing a few pages of live data | Keyset/live pagination | New items may not appear in the current pass |
+| Dashboard not requiring strict completeness | Offset or keyset per policy | Understand duplicate/skip risks and deduplication capability |
+| Point-in-time consistent report export | Snapshot/export job | Consistency of data and permissions over job lifetime |
+| Syncing every change to another system | Change feed with checkpoint/sequence | Ordering, retention, at-least-once, delete events, gap recovery |
+| Full-text search results | Search cursor or point-in-time if supported | Index lag, shifting scores, point-in-time lifecycle |
 
-**Một cursor tự nó không cam kết exactly-once traversal**. Cần tìm hiểu nền dữ liệu, sort key, quyền, độ mới và cơ chế giữ snapshot.
+**A cursor alone never guarantees exactly-once traversal.** You must verify the backing store, sort keys, permissions, freshness, and snapshot retention mechanism.
 
-## 6. Kiểm thử hợp đồng cursor: ngoài nội dung trang còn có trạng thái và quyền
+## 6. Testing Cursor Contracts: Beyond Page Content to State and Permissions
 
-Cursor là **thông tin do server tạo để tiếp tục truy vấn**. Nó thường gắn với filter, sort key và có thể chứa snapshot/partition. Dù được encode hay ký, **client phải coi cursor là opaque**.
+A cursor is **server-generated state for resuming a query**. It typically binds to filters, sort keys, and potentially a snapshot or partition. Whether encoded or signed, **clients must treat cursors as opaque**.
 
-### 6.1. Các bất biến cần xác định
+### 6.1. Invariants to Test
 
-| Bất biến | Thao tác kiểm thử |
+| Invariant | Test Action |
 | --- | --- |
-| **Không thay filter khi tiếp tục** | Dùng cursor của status=confirmed với status=cancelled |
-| **Không thay sort** | Tạo cursor sort=created_at rồi gọi với sort=amount |
-| **Không đổi tenant** | Lấy cursor từ org_sun, sử dụng với credential org_moon |
-| **Không đổi quyền âm thầm** | Giảm role/scope giữa hai trang |
-| **Không chấp nhận cursor bị sửa trái phép** | Sửa byte trong cursor và gửi lại |
-| **Hết hạn được kiểm soát** | Dùng cursor sau thời hạn lưu/snapshot TTL |
-| **Cùng thứ tự ổn định ở ranh giới** | Hai record có timestamp bằng nhau |
-| **Có giới hạn số trang/tổng tài nguyên** | Gửi limit nhỏ và lặp đến cuối không tạo vòng vô hạn |
+| **Cannot change filter mid-traversal** | Pass a status=confirmed cursor with status=cancelled |
+| **Cannot change sort** | Take a sort=created_at cursor and pass sort=amount |
+| **Cannot cross tenants** | Obtain cursor from org_sun, send with org_moon credentials |
+| **Cannot silently retain old privileges** | Reduce role/scope between pages |
+| **Reject tampered cursors** | Flip bytes inside the cursor and resend |
+| **Controlled expiration** | Use cursor after retention/snapshot TTL |
+| **Stable boundary tie-breaking** | Two records sharing the same timestamp |
+| **Bounded traversal/no loops** | Send small limit and iterate to end without infinite looping |
 
-Các lỗi phù hợp có thể là **400 Bad Request**, **403 Forbidden** hoặc **410 Gone** tùy trường hợp và chính sách. Ví dụ một cursor hết hạn có thể nhận **410** nếu API coi snapshot đã hết vòng đời, hoặc một lỗi 400 có mã **CURSOR_EXPIRED**. **Không có một HTTP status bắt buộc duy nhất cho mọi cursor invalid**; quan trọng là công bố mã lỗi và hướng phục hồi.
+Appropriate errors may be **400 Bad Request**, **403 Forbidden**, or **410 Gone** depending on scenario and policy. For instance, an expired cursor may return **410** if the snapshot ended its lifecycle, or a 400 with code **CURSOR_EXPIRED**. **There is no single mandatory HTTP status for every invalid cursor**; what matters is publishing clear error codes and recovery steps.
 
-### 6.2. Ví dụ cursor bị dùng với filter khác
+### 6.2. Example: Cursor Used with Mismatched Filter
 
 ~~~http
 GET /v1/orders?status=cancelled&limit=2&cursor=cursor-for-confirmed HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 400 Bad Request
@@ -343,108 +343,108 @@ Content-Type: application/problem+json
   "title": "Cursor context mismatch",
   "status": 400,
   "code": "CURSOR_CONTEXT_MISMATCH",
-  "detail": "Cursor không thuộc truy vấn đang được yêu cầu."
+  "detail": "Cursor does not match the requested query parameters."
 }
 ~~~
 
-Client nên bắt đầu một lượt duyệt mới với **filter đã thay đổi**, không cố chỉnh chuỗi cursor cũ. Nếu token chứa sort/filter ở dạng đọc được, server vẫn phải **xác minh tính toàn vẹn và ràng buộc ngữ cảnh**, không chỉ tin giá trị do client gửi.
+Clients should start a fresh traversal under the **updated filter** rather than mutating old cursor strings. Even if a cursor carries readable sort/filter metadata, the server must still **verify integrity and context binding** instead of trusting client-sent values.
 
-### 6.3. Cursor không phải bearer token để truy cập dữ liệu
+### 6.3. A Cursor Is Not a Bearer Token for Data Access
 
-Một cursor có thể bị copy từ log hoặc link. Nếu server coi việc sở hữu cursor là đủ để đọc đơn hàng, người ngoài có thể truy cập dữ liệu trái phép. Mỗi request phải kiểm tra:
+Cursors may be copied from logs or shared links. If the server treats possessing a cursor as sufficient authorization to read orders, unauthorized parties can access data. Every request must validate:
 
-1. Caller hiện tại đã được **xác thực** và thuộc phạm vi hợp lệ.
-2. **Tenant và quyền đọc** phù hợp với tài nguyên được trả.
-3. Cursor không bị sửa và vẫn còn hạn.
-4. Cursor phù hợp với filter/sort/page size theo contract.
-5. Các thay đổi quyền sau khi phát cursor được xử lý theo chính sách.
+1. The current caller is **authenticated** and within a valid scope.
+2. **Tenant and read permissions** cover the returned resources.
+3. The cursor is untampered and unexpired.
+4. The cursor matches contract filter/sort/page-size constraints.
+5. Permission changes since cursor issuance are enforced per policy.
 
-**Chữ ký HMAC của cursor giúp kiểm tra dữ liệu token không bị sửa, không tự cấp quyền cho caller**. Nếu cursor chứa ID nhạy cảm hoặc predicate nội bộ, encode base64 cũng **không phải mã hóa bảo mật**; cân nhắc dùng token opaque hoặc mã hóa phù hợp và không lộ chi tiết trong log.
+**An HMAC signature verifies cursor integrity, not caller authorization.** Furthermore, base64 encoding is **not confidentiality encryption**; if a cursor embeds sensitive IDs or internal predicates, keep tokens opaque or encrypted and redact them from logs.
 
-## 7. Ma trận biến động dữ liệu cần tiêm vào giữa các trang
+## 7. Mutation Matrix to Inject Between Pages
 
-Kiểm thử phân trang chỉ với dữ liệu bất biến không phát hiện các lỗi do cạnh tranh. Với cùng fixture, hãy cố ý thay đổi dữ liệu **sau khi trang 1 đã được trả nhưng trước khi trang 2 được lấy**.
+Testing pagination solely on static fixtures misses concurrency bugs. Using the same fixture, deliberately mutate data **after page 1 is returned and before page 2 is fetched**.
 
-| Biến động giữa trang | Offset live | Keyset live với khóa bất biến | Snapshot thực sự | Phần cần khẳng định |
+| Inter-Page Mutation | Offset Live | Keyset Live (Immutable Key) | True Snapshot | What to Assert |
 | --- | --- | --- | --- | --- |
-| Chèn item mới ở đầu danh sách | Có thể lặp item | Không làm dịch ranh giới cursor cũ; item mới ở đầu không xuất hiện | Không thay đổi tập S0 | Có lặp hay mất ID không? |
-| Xóa item trước ranh giới | Có thể bỏ sót | Thường không đổi phần nằm sau cursor | Vẫn thấy trạng thái S0 nếu còn được phép theo policy | Quyền/xóa vật lý tác động thế nào? |
-| Xóa item chưa đọc | Có thể mất item | Có thể không trả item đó | Giữ tập S0 theo contract nếu đọc lịch sử được | API hứa snapshot hay live? |
-| Item đổi **status** ra ngoài filter | Offset có thể dịch | Item không còn phù hợp ở lần gọi sau | Snapshot giữ membership ban đầu nếu cam kết | Không trả item sai filter hiện hành/snapshot |
-| Item đổi **status** vào filter | Có thể chen vào tập | Có thể xuất hiện nếu nằm sau cursor | Không tự thêm vào S0 | Khi nào membership được xác định? |
-| Item đổi **sort key** | Có thể lặp/bỏ sót | Vẫn có thể lặp/bỏ sót | Không đổi thứ tự S0 nếu contract mạnh | Sort key có bất biến không? |
-| Hai item có cùng timestamp | Thứ tự có thể bất định nếu thiếu tie-breaker | Cursor chỉ timestamp có thể bỏ sót | Snapshot cũng cần thứ tự xác định | Có dùng ID làm tie-breaker không? |
-| Phân trang qua read replica khác nhau | Có thể đổi tập quan sát | Có thể thấy item cũ/mới lệch mốc | Cần nguồn/snapshot được giữ ổn định | Có đọc cùng consistency level không? |
-| Thu hồi quyền giữa các trang | Không được rò dữ liệu cũ | Không được rò dữ liệu cũ | Quyền hiện hành có thể thắng snapshot | Không hiển thị record ngoài quyền |
-| Thay đổi schema/enum trong rollout | Có thể hỏng parser | Có thể hỏng parser | Không liên quan cơ chế cursor | Các instance có cùng contract không? |
+| Insert item at head of list | Can duplicate items | Preserves cursor boundary; new head item stays unseen | S0 unchanged | Any duplicates or lost IDs? |
+| Delete item before boundary | Can skip items | Usually leaves post-cursor slice intact | S0 state visible if still permitted | How do permissions/physical deletes interact? |
+| Delete unread item | Item disappears | Item omitted | Preserves S0 if historical read supported | Does API promise snapshot or live? |
+| Item changes **status** out of filter | Offset shifts | Excluded on subsequent read | Snapshot keeps initial membership if promised | Never leaks post-change status inconsistently with contract |
+| Item changes **status** into filter | Can enter result set | Appears if after cursor | Not added to S0 | When is membership evaluated? |
+| Item changes **sort key** | Can duplicate/skip | Can still duplicate/skip | Order in S0 stays stable under strong contract | Is the sort key truly immutable? |
+| Two items share timestamp | Nondeterministic order without tie-breaker | Timestamp-only cursor can skip | Snapshot still needs deterministic order | Is ID used as tie-breaker? |
+| Paginating across different read replicas | Observed set can shift | Old/new item drift across lag | Snapshot/source must remain consistent | Do reads hit consistent state? |
+| Permission revoked between pages | Never leak restricted data | Never leak restricted data | Current permissions can override snapshot | No unauthorized record exposed |
+| Schema/enum rollout mid-crawl | Parser can break | Parser can break | Independent of cursor mechanics | Do all instances enforce the same contract? |
 
-Bảng chỉ mô tả **nguy cơ có thể xảy ra** và tính chất của các chiến lược; không coi một ô “thường không” là bảo đảm tuyệt đối. Một hệ thống có search index, secondary sort, DB replica hoặc policy ủy quyền đặc biệt có thể có failure mode bổ sung.
+This matrix shows **potential failure modes** and strategy traits; never treat "usually not" as an absolute guarantee. Systems with search indexes, secondary sorts, replicas, or custom ACL policies can exhibit additional failure modes.
 
-### 7.1. Test xóa mềm (soft delete)
+### 7.1. Testing Soft Deletes
 
-Soft delete có thể chỉ cập nhật **deleted_at**, nhưng query mặc định bỏ record đã xóa. Từ góc nhìn phân trang, đó là **thay đổi membership** tương tự delete thật. Cần test:
+A soft delete might simply set **deleted_at**, yet default queries exclude deleted rows. From pagination's perspective, that is a **membership change** equivalent to a real delete. Test:
 
 ~~~text
-Trang 1: ord_104, ord_103
+Page 1: ord_104, ord_103
 Soft-delete ord_104
-Trang 2 offset=2: có bỏ sót ord_102 không?
-Trang 2 keyset: có xử lý đúng phần sau cursor không?
-Snapshot: có còn thấy ord_104 ở trang trước và những item S0 khác không?
+Page 2 offset=2: is ord_102 skipped?
+Page 2 keyset: is the post-cursor slice handled cleanly?
+Snapshot: is ord_104 from page 1 handled cleanly alongside remaining S0 items?
 ~~~
 
-Nếu business yêu cầu không trả record vừa bị xóa hoặc không còn quyền xem, chính sách có thể làm thay đổi tính liên tục của snapshot; phải công bố điều kiện ưu tiên.
+If business rules forbid returning newly deleted or revoked items, policy precedence can override snapshot continuity; document that precedence clearly.
 
-### 7.2. Test sort theo trường có thể thay đổi
+### 7.2. Testing Mutable Sort Fields
 
-Với **sort=updated_at DESC**, mọi lần cập nhật dữ liệu có thể đưa item lên đầu. Giả sử một item nằm ở trang 3 vừa được cập nhật giữa lúc client đang ở trang 2; nó có thể vượt lên trước cursor và **không bao giờ được thấy trong lượt duyệt đang chạy**. Nếu hệ thống dùng danh sách này để đồng bộ, hãy bổ sung:
+With **sort=updated_at DESC**, any update pushes an item back to the top. Suppose an item on page 3 is updated while the client fetches page 2; it moves ahead of the cursor and is **never seen in the active pass**. When an integration uses lists for synchronization, add:
 
-- **Change feed/checkpoint** theo update sequence; hoặc
-- **Snapshot export** theo mốc xác định; hoặc
-- **Đọc chồng lấn + dedup + đối soát** nếu chấp nhận ngữ nghĩa yếu hơn.
+- **Change feed/checkpoint** ordered by an update sequence; or
+- **Snapshot export** anchored to a fixed point; or
+- **Overlapping reads + dedup + reconciliation** if weaker semantics are acceptable.
 
-**Dedup chỉ chống lặp, không tự khôi phục item bị bỏ sót.** Phải kiểm chứng cả hai chiều.
+**Deduplication prevents duplicates; it never recovers skipped items.** Test both directions.
 
-### 7.3. Test khi cùng timestamp và phân tán nhiều node
+### 7.3. Testing Equal Timestamps Across Multiple Nodes
 
-Hai request POST có thể tạo order trong cùng mili giây. Nếu client phân trang dựa vào **created_at** mà không có tie-breaker duy nhất, việc chuyển trang có thể mất record. Hãy tạo nhiều ID có cùng created_at, xáo trộn thứ tự insert vật lý và kiểm tra **kết quả deterministic** theo sort contract. Không dựa vào thứ tự mặc định của database khi thiếu ORDER BY đầy đủ.
+Two POST requests can create orders in the same millisecond. Paginating by **created_at** without a unique tie-breaker drops records across page boundaries. Seed multiple IDs with identical created_at values, vary physical insertion order, and verify **deterministic ordering** per the sort contract. Never depend on implicit database storage order.
 
-## 8. Thiết kế test harness kiểm soát được biến động
+## 8. Designing a Controllable Test Harness for Mutations
 
-Không nên xây bài test bằng cách “đợi 500 ms rồi hy vọng writer khác đã cập nhật”. Những test dựa trên thời gian ngẫu nhiên sẽ dễ **flaky** và khó phân biệt lỗi logic với tải máy CI.
+Do not write tests that "sleep 500 ms and hope another writer updated a row". Time-based guesses make tests **flaky** and obscure logic bugs behind CI load spikes.
 
-### 8.1. Kiểm soát trước–sau bằng rào đồng bộ
+### 8.1. Deterministic Before–After Synchronization Barriers
 
 ~~~mermaid
 sequenceDiagram
     participant T as Test Runner
     participant A as Order API
     participant D as Database
-    T->>D: Seed fixture ban đầu
-    T->>A: GET trang 1
+    T->>D: Seed initial fixture
+    T->>A: GET page 1
     A-->>T: data + next_cursor
-    Note over T: Barrier: đã nhận trang 1
-    T->>D: INSERT/UPDATE/DELETE có kiểm soát
-    D-->>T: Commit và xác minh đọc lại
-    T->>A: GET trang 2 với cursor cũ
+    Note over T: Barrier: page 1 received
+    T->>D: Controlled INSERT/UPDATE/DELETE
+    D-->>T: Commit and read-back verified
+    T->>A: GET page 2 with prior cursor
     A-->>T: data + metadata
-    T->>T: Kiểm tra ID, thứ tự, quyền, contract
+    T->>T: Verify IDs, ordering, permissions, contract
 ~~~
 
-Một test đáng tin thường cần:
+A reliable test harness usually provides:
 
-1. **Dữ liệu seed riêng:** mỗi test dùng tenant/namespace hoặc database test cô lập, tránh cạnh tranh với test khác.
-2. **Mốc thay đổi chính xác:** chỉ viết sau khi đã nhận cursor của trang 1.
-3. **Xác nhận write đã commit:** kiểm chứng tại nguồn có thẩm quyền, không đoán qua sleep.
-4. **Kiểm soát đồng hồ:** khi test TTL/cursor expiry, dùng clock giả hoặc time control của hệ thống thử nghiệm.
-5. **Kiểm soát cache/index:** cold/warm cache rõ ràng, không để entry từ test trước làm nhiễu.
-6. **Ghi nhận expected consistency:** assert tập snapshot nếu API cam kết snapshot, hoặc assert những bất biến yếu hơn nếu live.
-7. **Cleanup an toàn:** xóa dữ liệu test theo namespace, không chạy thao tác xóa hàng loạt trên production.
+1. **Isolated seed data:** each test owns an isolated tenant/namespace or test DB to avoid cross-test interference.
+2. **Exact mutation point:** mutate only after capturing page 1's cursor.
+3. **Commit verification:** verify the write committed at the authoritative store instead of guessing with sleeps.
+4. **Controlled clock:** use a fake clock or time-travel hook when testing TTLs/cursor expiration.
+5. **Cache/index control:** explicitly distinguish cold/warm caches without stale leakage from prior tests.
+6. **Contract-aligned expectations:** assert the exact snapshot set if promised, or weaker invariants for live mode.
+7. **Safe cleanup:** clean test data by isolated namespace; never run broad deletes against shared/production environments.
 
-Nếu các trang đọc từ replica có độ trễ, việc xác nhận write ở primary **chưa bảo đảm replica đã thấy thay đổi**. Khi test nhằm kiểm chứng replica lag, đo/điều khiển lag riêng; khi test thuật toán keyset, nên chọn một nguồn đọc nhất quán để không trộn hai loại lỗi.
+When pages read from a lagging replica, confirming a write on the primary **does not prove the replica sees it yet**. Separate replica-lag tests from keyset algorithm tests by pinning reads appropriately.
 
-### 8.2. Ví dụ TypeScript kiểm thử một lượt duyệt
+### 8.2. TypeScript Example for Testing Traversal Under Mutation
 
-Đoạn dưới là **mã minh họa logic assertion** cho môi trường có các helper test được cấp quyền. Nó không phải thư viện chạy độc lập và **không nên** được chạy với dữ liệu thật.
+The code below is **illustrative assertion logic** for an environment with authorized test helpers. It is not a standalone library and **must not** run against real data.
 
 ~~~typescript
 type Page = {
@@ -453,9 +453,9 @@ type Page = {
 };
 
 type Scenario = {
-  // Gọi API trong sandbox bằng actor được chỉ định.
+  // Call the sandbox API as the designated actor.
   getPage(cursor: string | null): Promise<Page>;
-  // Mutation sẽ thực hiện sau trang đầu, commit và xác nhận.
+  // Mutation executed after page 1, committed and verified.
   mutateAfterFirstPage(): Promise<void>;
 };
 
@@ -500,12 +500,12 @@ async function collectAcrossMutation(
 }
 ~~~
 
-Đoạn này giả định **hợp đồng cam kết không lặp ID trong một lượt duyệt**. Nếu một API live pagination không cam kết điều đó, assertion duplicate phải được chỉnh thành mục tiêu thích hợp; nhưng nó vẫn giúp phát hiện độ lệch với một contract mạnh hơn. Giới hạn 20 trang là **bộ bảo vệ của test**, không phải giới hạn mặc định của API.
+This snippet assumes **the contract promises zero duplicate IDs in a single traversal**. For live pagination APIs without that promise, adjust the duplicate check accordingly; even then, it helps expose deviations from stronger contracts. The 20-page limit is a **test safety guard**, not an API default.
 
-Với snapshot, có thể bổ sung:
+For snapshots, add:
 
 ~~~typescript
-// expectedSnapshotIds được lấy từ fixture hoặc snapshot chuẩn tại T0.
+// expectedSnapshotIds comes from the fixture or reference snapshot at T0.
 const actual = await collectAcrossMutation(scenario);
 assert(actual.length === expectedSnapshotIds.length,
   "SNAPSHOT_SIZE_MISMATCH");
@@ -513,24 +513,24 @@ assert(actual.every((id, i) => id === expectedSnapshotIds[i]),
   "SNAPSHOT_CONTENT_OR_ORDER_MISMATCH");
 ~~~
 
-Đối với live keyset chỉ dùng immutable sort key, expected set có thể gồm những item nằm sau cursor theo quy tắc tại thời điểm truy vấn. Không so sánh với toàn bộ database **sau khi** chèn ord_105 nếu contract không hứa thấy các item mới nằm trước cursor.
+For live keyset pagination using immutable sort keys, compare against items expected after the cursor at query time. Never compare against the entire database **after** inserting ord_105 unless the contract promises head insertions appear mid-traversal.
 
-### 8.3. Test metadata và điều kiện dừng
+### 8.3. Testing Metadata and Stop Conditions
 
-Test nên kiểm tra:
+Tests should verify:
 
-- **limit=1**, **limit=max**, **limit=0**, limit vượt max và khi limit bị clamp.
-- Trang không có item nhưng **has_more** theo đúng quy tắc engine, nếu trường hợp đó được phép.
-- **next_cursor = null** khi đến cuối theo contract.
-- Cursor không lặp mãi khiến client rơi vào vòng vô hạn.
-- Không trả quá số lượng item tối đa đã được công bố.
-- Kết quả có **sort order xác định** và không có item ngoài filter/quyền.
-- Khi cursor hết hạn, response lỗi có mã ứng dụng ổn định và cách bắt đầu lại.
-- Nếu có **total_count**, xác định nó exact tại snapshot hay approximate/live; không assert nó bằng số lượng item thu được nếu hợp đồng không hứa.
+- **limit=1**, **limit=max**, **limit=0**, exceeding max, and clamped limits.
+- Empty intermediate pages with **has_more** behaving per engine contract, if permitted.
+- **next_cursor = null** at completion per contract.
+- No repeating cursors causing infinite loops.
+- Never returning more items than the published limit.
+- **Deterministic sort order** with zero out-of-filter or unauthorized records.
+- Expired cursor errors returning a stable application error code and restart guidance.
+- If **total_count** is exposed, verify whether it is exact-per-snapshot or approximate/live; never assert it matches traversed item count unless promised.
 
-### 8.4. Tính kết quả theo bất biến, không chỉ so sánh snapshot JSON cứng
+### 8.4. Assert Invariants, Not Only Rigid JSON Snapshots
 
-Một JSON snapshot test có thể xác nhận field, nhưng còn cần những assertion theo logic:
+Golden JSON snapshot comparisons validate fields, yet tests also need logical invariants:
 
 ~~~text
 Every returned ID belongs to authorized tenant.
@@ -541,69 +541,69 @@ For snapshot mode: concatenated pages equal S0 in the declared order.
 For live mode: only guarantees explicitly declared by provider apply.
 ~~~
 
-Đặc biệt, nếu test chỉ dùng ID có created_at khác nhau, nó có thể bỏ sót lỗi thiếu **tie-breaker**. Nếu test chỉ có một tenant, nó có thể bỏ sót việc thiếu **tenant_id** trong SQL query.
+Specifically, if tests only use distinct created_at values, they miss missing **tie-breakers**. Single-tenant fixtures miss omitted **tenant_id** SQL filters.
 
-## 9. Kiểm thử phân trang khi quyền truy cập thay đổi
+## 9. Testing Pagination When Access Rights Change
 
-Một API có thể tạo cursor khi caller là quản trị viên, sau đó role của caller bị giảm quyền. Nếu server chỉ tin thông tin quyền đã nhét trong cursor hoặc cache, caller có thể tiếp tục duyệt những bản ghi không còn được phép xem.
+An API might issue a cursor while the caller is an admin, after which the caller's role is downgraded. If the server trusts claims baked into the cursor or cache, the caller can keep traversing records they are no longer authorized to see.
 
-### 9.1. Thay đổi quyền giữa trang 1 và trang 2
-
-~~~text
-T0: user_A có quyền orders:read_all trong org_sun.
-T1: GET page 1 -> [ord_104, ord_103], nhận cursor C.
-T2: Admin thu hồi read_all, user_A chỉ còn orders:read_sales.
-T3: GET page 2 với C.
-~~~
-
-Kỳ vọng bảo mật: **không được trả ord_101** thuộc finance cho user_A ở T3 nếu quyền hiện hành đã có hiệu lực. API có thể:
-
-- Từ chối cursor C do scope thay đổi và yêu cầu bắt đầu lại.
-- Tiếp tục nhưng áp dụng quyền mới, chỉ trả bản ghi được phép.
-- Dùng cơ chế khác theo contract, miễn không để lộ dữ liệu ngoài quyền.
-
-Không thể đồng thời cam kết “trang tiếp theo luôn trả toàn bộ snapshot ban đầu” và “thu hồi quyền có hiệu lực ngay” trong mọi trường hợp mà không nêu **thứ tự ưu tiên hoặc ngoại lệ**. Tài liệu phải cho biết khi điều kiện này xảy ra client cần làm gì.
-
-### 9.2. Cùng tenant nhưng scope khác
-
-Một test chỉ so sánh org_sun và org_moon vẫn chưa đủ. Trong org_sun:
+### 9.1. Permission Change Between Page 1 and Page 2
 
 ~~~text
-admin_sun  -> được xem sales và finance
-sales_sun  -> chỉ được xem sales
-finance_sun -> chỉ được xem finance
+T0: user_A holds orders:read_all in org_sun.
+T1: GET page 1 -> [ord_104, ord_103], receives cursor C.
+T2: Admin revokes read_all; user_A retains only orders:read_sales.
+T3: GET page 2 with C.
 ~~~
 
-Gọi **cùng path, filter và cursor pagination policy** với ba actor, kiểm tra chính xác mỗi tập được phép. Nếu **department_id** chỉ nằm trong ngữ cảnh phân quyền chứ không có trong URI, cache và tầng query đều phải tách đúng những trường hợp này.
+Security expectation: **never return finance order ord_101** to user_A at T3 once updated permissions take effect. The API may:
 
-### 9.3. Auth lỗi không được làm lộ cursor hoặc tổng số
+- Reject cursor C due to scope change and require restarting traversal.
+- Continue while enforcing current permissions, returning only permitted records.
+- Apply another documented mechanism, provided no unauthorized data leaks.
 
-Nếu caller chưa xác thực nhận **401**, hoặc ngoài quyền nhận **403/404** tùy chính sách, không được trả **next_cursor**, **total_count**, **last_order_id** hoặc thông tin filter chứa dữ liệu tenant khác. Một mã lỗi HTTP đúng nhưng body chứa metadata nhạy cảm vẫn là thất bại về bảo mật.
+An API cannot simultaneously promise "page 2 always returns the complete original snapshot" and "revocation is immediate" in every case without stating **precedence or exceptions**. Documentation must tell clients what to do when this happens.
 
-### 9.4. Đừng giả định đổi token đồng nghĩa đổi quyền
+### 9.2. Different Scopes Within the Same Tenant
 
-Một access token có thể giữ claim cũ tới khi hết hạn, hoặc hệ thống có cơ chế kiểm tra quyền hiện hành ở server. Test thu hồi quyền phải dựa trên **mốc hiệu lực chính sách được công bố**:
+Testing only org_sun versus org_moon is insufficient. Inside org_sun:
 
-- Nếu thu hồi có hiệu lực tại request kế tiếp, test phải kiểm tra ngay sau khi policy commit.
-- Nếu token/scope có thời hạn và chính sách cho phép độ trễ, test ở trước và sau ranh giới hết hạn/refresh.
-- Không lấy kết quả khác biệt giữa hai token rồi kết luận cache đúng, khi server chưa thực sự áp dụng quyền mới.
+~~~text
+admin_sun   -> sees sales and finance
+sales_sun   -> sees sales only
+finance_sun -> sees finance only
+~~~
 
-**Tính đúng của cache và tính đúng của authorization được kiểm thử cùng nhau**, nhưng cũng cần test auth trực tiếp tại origin để xác định lỗi xuất hiện từ tầng nào.
+Call the **same path, filter, and pagination policy** as all three actors, checking exact allowed sets. Because **department_id** lives in authorization context rather than the URI, both caching and query execution must isolate these scopes accurately.
 
-## 10. Cache là phép tái sử dụng response có điều kiện, không chỉ là tăng tốc
+### 9.3. Auth Failures Must Not Leak Cursors or Totals
 
-Một cache lưu response từ một request trước để dùng lại cho request sau. HTTP cache có các quy tắc về **method**, **target URI**, **Vary**, **freshness**, **Cache-Control** và các điều kiện khác; CDN/reverse proxy hoặc application cache còn có thể bổ sung quy tắc riêng.
+When an unauthenticated caller gets **401**, or an unauthorized caller gets **403/404** per policy, never return **next_cursor**, **total_count**, **last_order_id**, or filtered metadata belonging to another tenant. A proper HTTP status paired with sensitive body metadata is still a security failure.
 
-Một cache hit chỉ đúng khi:
+### 9.4. Do Not Equate Rotating Tokens with Applying Permission Changes
 
-1. Request hiện tại **khớp khóa và lựa chọn representation** của response lưu.
-2. Response **được phép lưu và tái sử dụng** trong phạm vi cache đó.
-3. Response còn **fresh** hoặc được phép dùng/revalidate theo chính sách.
-4. Người gọi hiện tại **được quyền nhìn thấy mọi dữ liệu** trong representation được trả.
+An access token may carry old claims until expiration, or the server may evaluate live permissions per request. Revocation tests must follow the **documented policy enforcement boundary**:
 
-Với API dữ liệu đơn hàng theo tenant, vi phạm điều kiện thứ tư có thể thành **rò dữ liệu**, dù response có HTTP 200, đúng JSON và latency rất tốt.
+- If revocation takes effect on the very next request, test immediately after policy commit.
+- If tokens/scopes are bounded by TTL and delay is permitted by policy, test both before and after expiry/refresh boundaries.
+- Never observe differing output between two distinct tokens and assume caching works properly when the server has not yet enforced the new permission.
 
-### 10.1. Các tầng cần kiểm thử riêng
+**Cache correctness and authorization correctness are tested together**, while also testing the origin directly to pinpoint which layer failed.
+
+## 10. Caching Is Conditional Response Reuse, Not Merely Acceleration
+
+A cache stores a response from a previous request to reuse for a subsequent request. HTTP caching defines rules for **methods**, **target URIs**, **Vary**, **freshness**, **Cache-Control**, and more; CDNs, reverse proxies, and application caches often add rules of their own.
+
+A cache hit is valid only when:
+
+1. The incoming request **matches the cache key and representation selectors** of the stored entry.
+2. The response **is permitted to be stored and reused** within that cache scope.
+3. The response remains **fresh** or eligible for policy-compliant reuse/revalidation.
+4. The current caller is **authorized to view all data** inside that representation.
+
+For tenant-scoped order APIs, violating condition four causes **data leakage**, even with HTTP 200, valid JSON, and low latency.
+
+### 10.1. Layers to Test Independently
 
 ~~~mermaid
 flowchart LR
@@ -614,39 +614,39 @@ flowchart LR
     A --> D[(Database)]
 ~~~
 
-| Tầng | Điều test phải quan sát | Sai sót thường gặp |
+| Layer | What Tests Must Observe | Common Mistake |
 | --- | --- | --- |
-| **Client/browser HTTP cache** | Private/no-store, đăng xuất/đổi tài khoản, revalidation | Một người dùng khác trên thiết bị chung đọc lại dữ liệu cũ |
-| **CDN/shared HTTP cache** | Cache key, Authorization, Cookie, query, Vary, Cache-Control | Response org_sun được trả cho org_moon |
-| **Gateway/reverse proxy** | Header forward, tenant context đã xác thực, lỗi 401/403/404 | Cache trước bước authorization hoặc dùng header tự khai |
-| **Application cache/Redis** | Key theo tenant/quyền hoặc dữ liệu trung tính; TTL và invalidation | Cùng key cho user có scope khác |
-| **Database/index/search cache** | Source freshness, tenant filter, read replica lag | Trả dữ liệu cũ/hai snapshot khác nhau |
+| **Client/browser HTTP cache** | Private/no-store, logout/account switch, revalidation | Another user on a shared device sees stale private data |
+| **CDN/shared HTTP cache** | Cache key, Authorization, Cookie, query, Vary, Cache-Control | org_sun response served to org_moon |
+| **Gateway/reverse proxy** | Forwarded headers, verified tenant context, 401/403/404 handling | Caching before auth or trusting client-asserted headers |
+| **Application cache/Redis** | Tenant/permission-scoped keys or neutral data; TTL and invalidation | Same key shared across users with different scopes |
+| **Database/index/search cache** | Source freshness, tenant filters, read replica lag | Returning stale data or inconsistent snapshots |
 
-Một response có thể bypass CDN nhưng vẫn được trả từ application cache, hoặc edge cache miss trong khi application cache hit. Test cần biết **lớp nào đã phục vụ response** để tìm lỗi; không suy từ latency rằng một request chắc chắn là cache hit.
+A request may bypass the CDN yet hit application cache, or miss at the edge while hitting Redis. Tests must observe **which layer served the response** rather than guessing cache hits from latency alone.
 
-### 10.2. Khóa cache và policy là hai bài toán khác nhau
+### 10.2. Cache Keys and Policies Are Distinct Problems
 
-Mô hình khái niệm:
+Conceptual model:
 
 ~~~text
-HTTP request identity: method + target URI (gồm path và query)
-Representation variant: request headers liệt kê bởi Vary
+HTTP request identity: method + target URI (path and query)
+Representation variant: request headers listed in Vary
 Cache policy: public/private/no-store, freshness, revalidation, rules
-Authorization scope: tenant, actor, quyền truy cập và trạng thái thu hồi
+Authorization scope: tenant, actor, permissions, and revocation state
 ~~~
 
-**Vary chỉ mô tả những request header ảnh hưởng lựa chọn representation**, không tự thay thế phân quyền hoặc quyết định shared cache có được lưu response không. Trong application cache, trường **Vary** của HTTP response cũng không tự làm Redis key phân tách theo tenant/role.
+**Vary only identifies request headers affecting representation selection**; it neither replaces authorization nor tells shared caches whether storing a response is safe. In application caches, HTTP **Vary** headers also do nothing to partition Redis keys by tenant or role.
 
-### 10.3. Một response riêng thường không được share
+### 10.3. Private Responses Must Not Be Shared Carelessly
 
-Ví dụ GET đơn hàng cá nhân:
+Example personal orders GET:
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2 HTTP/1.1
 Authorization: Bearer <access-token-for-org-sun>
 ~~~
 
-Một policy bảo thủ:
+Conservative policy:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -664,49 +664,49 @@ Content-Type: application/json
 }
 ~~~
 
-**no-store** yêu cầu những HTTP cache tuân thủ không lưu request/response theo ngữ nghĩa áp dụng. Nó không thay thế việc cấu hình một **application cache riêng** hoặc chính sách log, backup, browser memory và quyền. Một hệ thống có thể chọn **Cache-Control: private** nếu cho phép private cache lưu, nhưng phải đánh giá an toàn khi nhiều account cùng dùng một thiết bị hoặc khi quyền bị thu hồi.
+**no-store** instructs compliant HTTP caches not to persist request/response pairs under applicable semantics. It does not replace configuring **application caches** properly, nor managing logs, backups, browser memory, and permissions. Systems choosing **Cache-Control: private** for private caching must evaluate multi-account shared-device risk and revocation handling.
 
-Với GET danh mục công khai, **public, max-age=N** có thể phù hợp hơn. Không lấy chính sách cache của endpoint catalog gắn sang endpoint order chỉ vì cả hai đều dùng GET.
+For public catalog GETs, **public, max-age=N** may fit better. Never copy cache policies from catalog endpoints onto order endpoints just because both use GET.
 
-## 11. Test cross-tenant và cross-role: cùng URI nhưng dữ liệu phải khác
+## 11. Cross-Tenant and Cross-Role Testing: Same URI, Different Data
 
-Giả sử ứng dụng có application cache sai:
+Suppose an application has a buggy application cache:
 
 ~~~typescript
-// SAI: key không có tenant hoặc authorization scope.
+// WRONG: key omits tenant and authorization scope.
 function orderListKey(status: string, cursor: string | null): string {
   return JSON.stringify(["orders", status, cursor]);
 }
 ~~~
 
-Admin **org_sun** gọi:
+Admin **org_sun** requests:
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2 HTTP/1.1
 Authorization: Bearer <token-org-sun>
 ~~~
 
-Cache lưu danh sách **ord_104, ord_103** dưới key chung. Sau đó admin **org_moon** gọi cùng URI với token khác. Nếu code lấy cache entry trước khi kiểm tra quyền, response org_sun có thể bị trả cho org_moon.
+The cache saves **ord_104, ord_103** under the shared key. Next, admin **org_moon** calls the exact same URI with a different token. If the handler hits cache before checking authorization, org_sun's list gets returned to org_moon.
 
-### 11.1. Test hai hướng warm cache
+### 11.1. Test Both Warm-Up Directions
 
-Test chỉ thực hiện **A rồi B** có thể bỏ sót lỗi xuất hiện **B rồi A** do khác cách tạo response hoặc cache overwrite. Nên thử:
+Testing only **A then B** can miss bugs that appear under **B then A** due to asymmetric empty/non-empty responses or cache overwrites. Run both orders:
 
 ~~~text
-Lần 1:
-  Clear/bypass relevant cache trong môi trường thử nghiệm
-  org_sun -> GET danh sách (warm)
-  org_moon -> GET cùng URI (verify org_moon only)
+Run 1:
+  Clear/bypass relevant caches in the test environment
+  org_sun -> GET list (warm)
+  org_moon -> GET same URI (verify org_moon only)
 
-Lần 2:
-  Clear/bypass relevant cache
-  org_moon -> GET danh sách (warm)
-  org_sun -> GET cùng URI (verify org_sun only)
+Run 2:
+  Clear/bypass relevant caches
+  org_moon -> GET list (warm)
+  org_sun -> GET same URI (verify org_sun only)
 ~~~
 
-Assert cả **HTTP body**, **metadata**, **cursor**, **ETag**, **total_count** và các header liên quan. Một test chỉ kiểm tra không có **ord_104** mà quên **count** có thể bỏ sót việc tổng số đơn org_sun bị lộ qua metadata.
+Assert **HTTP body**, **metadata**, **cursor**, **ETag**, **total_count**, and relevant headers. A test checking only that **ord_104** is absent while ignoring **count** could miss org_sun's order count leaking through metadata.
 
-### 11.2. Test role khác nhau trong một tenant
+### 11.2. Test Different Roles Within One Tenant
 
 ~~~text
 Admin org_sun:   [ord_104, ord_103, ord_102, ord_101]
@@ -714,75 +714,75 @@ Sales org_sun:   [ord_104, ord_102]
 Finance org_sun: [ord_103, ord_101]
 ~~~
 
-Nếu cache key chỉ có **tenant_id**, ba actor vẫn bị gộp. Có hai hướng thiết kế phổ biến:
+If the cache key includes only **tenant_id**, all three actors still collide. Common design patterns:
 
-| Hướng | Khi phù hợp | Rủi ro cần test |
+| Pattern | When Appropriate | Risks to Test |
 | --- | --- | --- |
-| **Không cache representation riêng** | Quyền phức tạp hoặc thay đổi thường xuyên | Đảm bảo tất cả tầng thực sự bypass |
-| **Cache dữ liệu trung tính theo tenant rồi kiểm tra/lọc quyền sau** | Có thể chia sẻ dữ liệu nội bộ ở tầng tin cậy | Không trả trực tiếp dữ liệu trung tính cho caller; lọc cả trường và bản ghi |
-| **Cache representation theo actor/scope/policy version** | Hệ thống có cách biểu diễn quyền ổn định và invalidation | Role bị thu hồi hoặc policy đổi; stale cache không được duy trì quyền cũ |
+| **Do not cache personalized representations** | Complex or frequently changing permissions | Verify every layer genuinely bypasses caching |
+| **Cache neutral tenant data, then authorize/filter post-lookup** | Safe to share raw records inside trusted service boundary | Never return raw cached entries unfiltered; filter fields and records |
+| **Cache by actor/scope/policy version** | Stable permission representation and reliable invalidation | Role revocation or policy edits; stale cache must not preserve old rights |
 
-**Không coi danh sách actor/role là giá trị tin cậy nếu do client tự gửi trong header hoặc query**. Tenant/actor phải được xác định từ ngữ cảnh xác thực đã được kiểm tra, rồi truyền nội bộ qua ranh giới tin cậy.
+**Never trust actor/role lists supplied directly by clients in headers or queries.** Derive tenant and actor strictly from verified authentication context and propagate them across trusted internal boundaries.
 
-### 11.3. Kiểm tra rò field, không chỉ rò record
+### 11.3. Test Field-Level Leakage, Not Just Record-Level Leakage
 
-Hai role có thể cùng được xem **ord_104**, nhưng chỉ finance được đọc **internal_margin** hoặc **payment_reference**. Nếu cache lưu full body cho finance rồi trả lại cho sales, không có ID sai nào để test phát hiện, nhưng trường nhạy cảm đã bị lộ.
+Two roles may both view **ord_104**, while only finance may read **internal_margin** or **payment_reference**. If the cache saves finance's full representation and serves it to sales, no record ID looks wrong, yet confidential fields leak.
 
-Fixture nên có **canary fields** khác nhau theo quyền:
+Fixtures should include role-differentiated **canary fields**:
 
 ~~~json
 {
   "id": "ord_104",
   "status": "confirmed",
-  "public_note": "Giao tại kho",
+  "public_note": "Deliver to warehouse",
   "internal_margin": 12500,
   "payment_reference": "pay_901"
 }
 ~~~
 
-Đây là **dữ liệu fixture dùng để diễn giải test**, không phải body được phép trả cho mọi role. Test sales phải khẳng định **internal_margin và payment_reference hoàn toàn vắng mặt** nếu contract quy định như vậy, không chỉ kiểm tra chúng có giá trị null.
+This is **illustrative fixture data for explaining the test**, not a body permitted for every role. Sales tests should assert **internal_margin and payment_reference are completely absent** if specified by contract, not merely null.
 
-### 11.4. Cross-tenant filter không được lấy từ query tự khai
+### 11.4. Cross-Tenant Filters Must Never Come from Unverified Query Parameters
 
-Một request:
+A request:
 
 ~~~http
 GET /v1/orders?tenant_id=org_moon HTTP/1.1
 Authorization: Bearer <token-org-sun>
 ~~~
 
-không được cấp quyền đọc org_moon chỉ vì caller viết tenant_id vào query. Nếu API có hỗ trợ tham số tenant cho user quản trị nhiều tổ chức, phải kiểm tra **membership/permission**, và cache key phải phản ánh **tenant đã được ủy quyền**, không chỉ giá trị chưa xác minh.
+must never grant org_moon access just because the caller passed `tenant_id` in the query string. If multi-tenant admins legitimately use a tenant parameter, verify **membership/permission** explicitly and key caches on the **authorized tenant**, not unverified input.
 
-Nếu API không hỗ trợ tham số tenant, nên có quy tắc từ chối hoặc bỏ qua theo contract; không để gateway và origin hiểu tham số khác nhau.
+If the API rejects or ignores tenant parameters, enforce consistent rules across gateway and origin so neither interprets the parameter differently.
 
-## 12. Cache-Control, Authorization và Vary cần được kiểm thử đúng ngữ nghĩa
+## 12. Cache-Control, Authorization, and Vary Tested with Proper Semantics
 
-### 12.1. Shared cache và request có Authorization
+### 12.1. Shared Caches and Requests Carrying Authorization
 
-HTTP caching có quy tắc đặc biệt đối với response cho request chứa **Authorization**. Một shared cache không được tái sử dụng response từ request đó trừ khi điều kiện cho phép tương ứng được thỏa; các directive như **public** hoặc **s-maxage** có những ngữ nghĩa cho phép shared caching trong trường hợp cụ thể.
+HTTP caching enforces special rules on responses to requests containing **Authorization**. A shared cache may not reuse a response from such a request unless specific enabling conditions hold; directives such as **public** or **s-maxage** carry explicit shared-caching semantics.
 
-Điều này dẫn tới hai sai lầm đối nghịch:
+This produces two opposite misconceptions:
 
-- **“Có Authorization thì CDN chắc chắn không bao giờ cache.”** Không đúng trong mọi cấu hình/response; phải kiểm tra policy thật.
-- **“Chỉ cần Vary: Authorization là đã an toàn.”** Cũng không đủ; việc dùng chung dữ liệu còn phụ thuộc quyền, cacheability, credential lifecycle và logic chọn representation.
+- **"If Authorization is present, CDNs never cache."** False across all configurations/responses; verify actual edge policies.
+- **"Adding Vary: Authorization makes it safe."** Also insufficient; safe reuse depends on permissions, cacheability, token lifecycles, and variant matching.
 
-Với danh sách đơn hàng nhạy cảm, một policy **no-store hoặc bypass shared cache** thường đơn giản hơn và dễ chứng minh an toàn hơn. Nếu chọn shared caching dữ liệu theo tenant vì yêu cầu hiệu năng, cần một thiết kế an ninh cụ thể, test chéo quyền và cơ chế thu hồi.
+For sensitive order lists, **no-store or bypassing shared caches** is simpler and easier to prove safe. When tenant-scoped shared caching is chosen for performance, implement dedicated security controls, cross-role tests, and revocation mechanisms.
 
-### 12.2. private, no-cache và no-store khác nhau
+### 12.2. private, no-cache, and no-store Differ
 
-| Chỉ thị | Ý nghĩa chính trong HTTP cache | Test cần có |
+| Directive | Primary HTTP Cache Meaning | Required Tests |
 | --- | --- | --- |
-| **no-store** | Không lưu thông tin request/response theo quy tắc áp dụng | Shared/private cache không giữ response theo policy |
-| **private** | Cho phép private cache theo các điều kiện khác; shared cache không được lưu | CDN không trả lại dữ liệu riêng; browser/account switch được đánh giá |
-| **no-cache** | Có thể lưu nhưng phải xác minh lại với origin trước khi dùng | Không dùng cached representation mà bỏ qua revalidation |
-| **public, max-age=N** | Cho phép lưu/chia sẻ khi đủ điều kiện và còn fresh | Chỉ dùng với dữ liệu được phép chia sẻ, đúng biến thể |
-| **s-maxage=N** | Freshness của shared cache theo semantics HTTP | Không làm response riêng được chia sẻ ngoài ý muốn |
+| **no-store** | Must not store request/response data per applicable rules | Shared/private caches do not retain entries per policy |
+| **private** | Private caches may store under other rules; shared caches must not | CDN does not serve private data; shared-device switches evaluated |
+| **no-cache** | May store, but must revalidate with origin before reuse | Cached representation never served without revalidation |
+| **public, max-age=N** | Storable and shareable while eligible and fresh | Restricted to shareable data with right variant selectors |
+| **s-maxage=N** | Shared-cache freshness override per HTTP semantics | Does not accidentally expose private responses publicly |
 
-**no-cache không có nghĩa “không lưu”**. Một test bảo mật giả định no-cache đủ để xóa dữ liệu khỏi thiết bị là sai. Tương tự, no-store không xóa các bản sao đã có ở hệ thống khác; cần đánh giá log và cache ứng dụng độc lập.
+**no-cache does not mean "do not store".** A security test assuming no-cache wipes sensitive payloads from devices is wrong. Likewise, no-store does not scrub copies stored elsewhere; audit logs and application caches separately.
 
-### 12.3. Vary là điều kiện chọn biến thể theo request header
+### 12.3. Vary Controls Variant Selection by Request Header
 
-Với tài nguyên công khai có ngôn ngữ khác nhau:
+For localized public resources:
 
 ~~~http
 GET /v1/catalog?category=books HTTP/1.1
@@ -790,7 +790,7 @@ Accept-Language: vi
 Accept-Encoding: gzip
 ~~~
 
-Origin có thể trả:
+Origin can return:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -800,84 +800,84 @@ Content-Encoding: gzip
 Vary: Accept-Language, Accept-Encoding
 ~~~
 
-Test phải gửi **Accept-Language: en** và encoding khác, kiểm tra cache không trả sai representation. **Vary liệt kê request header**, không phải query parameter: **page, limit, sort, status** đã nằm trong target URI và phải được cấu hình cache key/query policy đúng.
+Tests must send **Accept-Language: en** and alternate encodings to confirm caches do not return mismatched representations. **Vary lists request headers, not query parameters**: **page, limit, sort, status** belong to the target URI and require proper cache-key/query-string configuration.
 
-Nếu CDN được cấu hình bỏ qua **status** khỏi query key nhưng origin vẫn lọc theo status, **Vary không sửa được lỗi đó**. Nếu CDN không tôn trọng Vary của origin hoặc yêu cầu cấu hình cache-key header riêng, phải kiểm thử và sửa cấu hình edge thực tế.
+If a CDN strips **status** from the cache key while the origin still filters by status, **Vary cannot fix that bug**. If a CDN ignores origin Vary headers or needs explicit header allowlists, test and fix the real edge configuration.
 
-### 12.4. Vary: Cookie hoặc Vary: Authorization không thay phân quyền
+### 12.4. Vary: Cookie or Vary: Authorization Does Not Replace Authorization
 
-**Vary: Cookie** có thể làm mỗi session trở thành một biến thể khác, gây phân mảnh cache lớn và vẫn không giải quyết vấn đề thay đổi quyền trong cùng session. **Vary: Authorization** cũng có thể không phản ánh user đổi scope trong khi token/claim cũ còn tồn tại.
+**Vary: Cookie** turns every session into a distinct cache variant, fragmenting caches without fixing in-session privilege changes. **Vary: Authorization** likewise misses permission revocations occurring while an existing token/claim remains valid.
 
-Nếu một response chứa danh sách riêng theo quyền, lựa chọn an toàn phải dựa vào **authorization checks, storage policy và phân vùng dữ liệu**, không dựa vào việc có thêm một header Vary. Cần test **cùng session sau khi role bị thu hồi**, không chỉ test hai token khác nhau.
+For permission-scoped lists, rely on **authorization checks, storage rules, and data partitioning**, not adding another Vary header. Test the **same session after role revocation**, not just two different tokens.
 
-## 13. Thu hồi quyền, đăng xuất và thay đổi membership khi cache đang ấm
+## 13. Revocation, Logout, and Membership Changes While Caches Are Warm
 
-Lỗi khó phát hiện nhất thường xảy ra **sau khi đã cache hợp lệ**. Ban đầu, admin thực sự được xem dữ liệu; vấn đề chỉ xuất hiện khi quyền thay đổi nhưng cache vẫn còn một representation được tạo theo quyền cũ.
+The subtlest bugs happen **after valid caching occurs**. Initially, the admin legitimately held access; the defect emerges only when privileges change while a previously valid representation sits in cache.
 
-### 13.1. Kịch bản thu hồi quyền có kiểm soát
+### 13.1. Controlled Revocation Scenario
 
 ~~~text
-T0: admin_sun có orders:read_all.
-T1: GET /v1/orders?limit=2 trả ord_104, ord_103.
-T2: Application cache hoặc private cache được warm.
-T3: Quản trị viên thu hồi orders:read_all của admin_sun.
-T4: Chính sách thu hồi có hiệu lực theo contract.
-T5: admin_sun gọi lại đúng URI, cùng token nếu còn hiệu lực.
+T0: admin_sun holds orders:read_all.
+T1: GET /v1/orders?limit=2 returns ord_104, ord_103.
+T2: Application cache or private cache is warm.
+T3: An administrator revokes orders:read_all from admin_sun.
+T4: Revocation policy takes effect per contract.
+T5: admin_sun requests the exact same URI, with the same token if still valid.
 ~~~
 
-**Điều phải kiểm tra tại T5:** response không còn tiết lộ ord_103 thuộc finance nếu user chỉ còn quyền sales, kể cả khi cache có một entry trước đó. Có thể trả **403**, **404** hoặc danh sách đã được lọc theo chính sách, nhưng không được cho dữ liệu vượt quyền.
+**What to assert at T5:** the response no longer reveals finance order ord_103 if the user now holds only sales access, even with a warm cache entry. Returning **403**, **404**, or a filtered list may fit policy, provided unauthorized records never appear.
 
-Test nên chạy với **cùng token** và **token mới** nếu hệ thống hỗ trợ cả hai. Nếu access token là JWT tự chứa với scope chỉ thay đổi khi token hết hạn, test phải phản ánh **thời hạn áp dụng quyền được công bố**. Một SLO thu hồi quyền 5 phút không được kiểm tra như thể policy bắt buộc có hiệu lực tức thời; ngược lại không được lặng lẽ áp dụng 5 phút nếu nghiệp vụ đã hứa hiệu lực tức thì.
+Run tests with both the **same token** and a **refreshed token** if both paths exist. If self-contained JWTs carry claims valid until expiration, align tests with the **published revocation window**. Do not test a 5-minute revocation SLO as if it were instantaneous; conversely, do not silently tolerate 5 minutes if business rules promised immediate revocation.
 
-### 13.2. Không để cache khóa vào role string quá thô
+### 13.2. Avoid Coarse Role-String Cache Keys
 
-Ví dụ:
+For example:
 
 ~~~text
 cache key = tenant + role + query
 ~~~
 
-có thể sai khi hai user cùng role nhưng:
+breaks when two users share the same role yet:
 
-- Một user chỉ được đọc nhóm đơn được gán trực tiếp.
-- Một user có **attribute-based access control** theo vùng kinh doanh.
-- Một user được chia sẻ quyền tới một tập resource cụ thể.
-- Một user bị thu hồi quyền đối với một đơn nhạy cảm trong cùng tenant.
+- One user only reads explicitly assigned orders.
+- One user has **attribute-based access control** by sales region.
+- One user holds delegated grants to specific records.
+- One user had access revoked for a sensitive order within the same tenant.
 
-Để chứng minh cache representation theo role là an toàn, phải bảo đảm **mọi user chia sẻ key luôn được phép nhận cùng dữ liệu**, kể cả khi policy thay đổi. Nếu không chứng minh được, dùng **no-store**, phân vùng theo actor/policy revision có invalidation hoặc cache dữ liệu trung tính rồi **authorization/filter mỗi request**.
+To prove role-keyed caching safe, ensure **every user sharing a key is always authorized to see identical data**, including across policy updates. Otherwise, use **no-store**, partition by actor/policy revision with invalidation, or cache neutral records followed by **per-request authorization/filtering**.
 
-### 13.3. Đổi tài khoản trên cùng trình duyệt hoặc thiết bị
+### 13.3. Account Switching on the Same Browser or Device
 
-Kịch bản:
+Scenario:
 
 ~~~text
-1. Người A đăng nhập và GET danh sách đơn.
-2. A đăng xuất.
-3. Người B đăng nhập trên cùng trình duyệt.
-4. B gọi lại đúng URI.
+1. User A signs in and GETs the order list.
+2. User A logs out.
+3. User B signs in on the same browser.
+4. User B calls the same URI.
 ~~~
 
-Test phải xem **browser cache, application state, service worker và client-side query cache** nếu sản phẩm sử dụng. HTTP **private** không có nghĩa cache được tự tách theo user account nếu browser profile được dùng chung; trạng thái giao diện và cache ứng dụng phải được xóa/phân vùng đúng khi đổi tài khoản. Không coi logout chỉ là xóa token còn cached body thì vô hại.
+Tests must inspect **browser cache, application state, service workers, and client-side query caches** if used. HTTP **private** does not automatically partition caches by user account within one shared browser profile; application state and caches must be cleared or partitioned cleanly on account switch. Never treat logout as merely deleting the auth token while assuming cached payloads are harmless.
 
-Với dữ liệu cực nhạy cảm, **no-store** có thể là một biện pháp phù hợp, nhưng dữ liệu đã nằm trong memory/UI vẫn cần chính sách xóa theo ứng dụng.
+For highly sensitive data, **no-store** helps at the HTTP layer, yet in-memory/UI caches still require explicit application clearing.
 
-### 13.4. Tenant chuyển quyền sở hữu tài nguyên
+### 13.4. Tenant Ownership Transfer of Resources
 
-Một order có thể được chuyển từ tenant này sang tenant khác trong quy trình hợp lệ, hoặc quan hệ chia sẻ liên tenant có thể được cấp rồi thu hồi. Test:
+An order may move from one tenant to another via a valid workflow, or cross-tenant sharing may be granted and revoked. Test:
 
-- Trước khi chuyển, tenant A đọc được theo quyền.
-- Sau khi chuyển và thời điểm hiệu lực, A không còn đọc được.
-- B chỉ đọc được nếu quyền nhận đã được thiết lập hợp lệ.
-- Cache cũ theo **order ID** không khiến A tiếp tục đọc dữ liệu.
-- Nếu có index/search cache, tài nguyên không tiếp tục xuất hiện trong danh sách A ngoài giới hạn consistency đã công bố.
+- Before transfer, tenant A reads per permissions.
+- After transfer and effective time, A can no longer read it.
+- B reads only once recipient permissions are validly active.
+- Stale caches keyed by **order ID** do not let A keep reading the resource.
+- If search/index caches exist, the item disappears from A's lists within documented consistency bounds.
 
-**Resource ID có thể giữ nguyên khi owner đổi**, nên cache key chỉ theo order ID thường không đủ nếu representation đã được phân quyền tại thời điểm tạo entry.
+**Resource IDs often stay constant across ownership changes**, so order-ID-only cache keys fail if the stored representation baked in authorization at creation time.
 
-## 14. HTTP revalidation, 304 và negative caching dưới góc độ quyền
+## 14. HTTP Revalidation, 304, and Negative Caching Under Authorization
 
-### 14.1. 304 không phải đường vòng bỏ qua authorization
+### 14.1. 304 Is Not a Bypass Around Authorization
 
-Một client từng đọc một order rồi lưu ETag:
+Suppose a client read an order earlier and saved its ETag:
 
 ~~~http
 GET /v1/orders/ord_103 HTTP/1.1
@@ -885,59 +885,59 @@ Authorization: Bearer <token-org-sun-admin>
 If-None-Match: "order-ord_103-r7"
 ~~~
 
-Nếu quyền đã bị thu hồi, server không được mù quáng trả **304 Not Modified** chỉ vì representation chưa đổi. **304 là phản hồi cho điều kiện cache validation của một request vốn vẫn cần được xử lý đúng quyền**. Origin cần kiểm tra quyền trước khi xác định liệu caller được dùng lại representation riêng đó.
+Once access is revoked, the server must not blindly answer **304 Not Modified** just because the representation did not change. **304 responds to conditional cache validation on a request that still requires authorization.** The origin must check permissions before deciding whether the caller may reuse that representation.
 
-Một lỗi nghiêm trọng:
-
-~~~text
-GET request -> so khớp If-None-Match trước
-            -> trả 304 khi ETag khớp
-            -> KHÔNG chạy authorization
-~~~
-
-Client có thể tiếp tục dùng body đã cache dù không còn quyền. Test phải kiểm tra cách xử lý sau thu hồi: **403/404** hoặc status theo policy, và không có đường tái sử dụng dữ liệu trái phép.
-
-**ETag là validator của representation, không phải token cấp quyền.** Tương tự, một **304** không có body vẫn có thể dẫn tới client dùng cached body sai, nên không thể bỏ qua test này chỉ vì response không chứa data.
-
-### 14.2. Cache 404 có thể gây false negative
-
-Một **404 Not Found** có thể được cache theo cơ chế HTTP phù hợp. Giả sử:
+Critical defect pattern:
 
 ~~~text
-T0: User chưa có quyền xem ord_103.
-T1: GET /v1/orders/ord_103 -> 404 để không tiết lộ sự tồn tại.
-T2: Proxy lưu response 404 không đúng scope.
-T3: User được cấp quyền; GET lại cùng URI.
-T4: Proxy trả 404 cũ dù origin nay cho phép.
+GET request -> evaluate If-None-Match first
+            -> return 304 when ETag matches
+            -> SKIP authorization
 ~~~
 
-Đây là **negative caching sai phạm vi/độ mới**, không nhất thiết rò body nhưng gây hành vi sai. Test phải đánh giá cacheability và invalidation cho response lỗi phụ thuộc vào quyền. Các mã **401/403/404** không nên bị gộp tất cả vào cùng một chính sách cache, vì ngữ nghĩa và mặc định caching khác nhau.
+Clients could keep reusing cached bodies without permission. Tests must verify post-revocation handling: **403/404** or policy-defined status, with zero unauthorized reuse.
 
-Nếu hệ thống dùng 404 để ẩn tài nguyên ngoài quyền, test còn phải bảo đảm không lộ thông tin qua **ETag, Age, Content-Length, total_count hoặc timing** ngoài ranh giới được chấp nhận.
+**ETag validates a representation, not an authorization grant.** Even though **304** carries no body, it authorizes a client to reuse stale cached content, so never omit this test.
 
-### 14.3. Quota và lỗi 429 theo client
+### 14.2. Cached 404s Can Cause False Negatives
 
-Một **429 Too Many Requests** có thể chỉ áp dụng cho một client hoặc tenant. Nếu tầng cache lưu 429 dưới key dùng chung của URI, các client khác có thể nhận lỗi vượt quota dù họ không hề vượt. Test:
+HTTP caches can legitimately store **404 Not Found** under certain rules. Suppose:
 
-1. Client A vượt quota và nhận 429.
-2. Client B chưa vượt quota gọi cùng URI.
-3. B không nhận 429 của A từ cache chia sẻ.
-4. Metadata **Retry-After, RateLimit** hoặc các header quota khác không bị trộn giữa caller.
+~~~text
+T0: User lacks access to ord_103.
+T1: GET /v1/orders/ord_103 -> 404 to avoid disclosing existence.
+T2: Proxy stores the 404 response without proper scoping.
+T3: User receives access; calls the exact URI again.
+T4: Proxy returns stale 404 even though origin now allows access.
+~~~
 
-**Không coi response 429 có thể được shared-cache an toàn chỉ vì cùng path**, và không dùng cache status lỗi để lách giới hạn hay suy đoán chính sách rate limiting của tenant khác.
+This is **mis-scoped or stale negative caching**, causing functional failure without necessarily leaking bodies. Evaluate cacheability and invalidation for permission-dependent error responses. Never lump **401/403/404** into one blanket cache rule, as their HTTP caching semantics and defaults differ.
 
-### 14.4. Token mới nhưng quyền mới và representation cũ
+When 404 hides unauthorized resources, also verify it leaks no existence signals via **ETag, Age, Content-Length, total_count, or timing** beyond acceptable bounds.
 
-Một user có thể refresh token sau khi được tăng/giảm quyền. Trong application cache, nếu key chỉ gồm **URL** và không xét quyền, một response cũ có thể tiếp tục được dùng sau khi token thay đổi. Test cả hai:
+### 14.3. Per-Client Quotas and 429 Errors
 
-- **Nâng quyền:** Response trước đó không chứa trường đủ quyền có thể bị dùng lại, gây thiếu dữ liệu hợp lệ.
-- **Giảm quyền:** Response chứa quá nhiều trường có thể bị dùng lại, gây rò thông tin.
+A **429 Too Many Requests** may apply only to one client or tenant. If a cache layer stores 429 under the URI key, unaffected callers receive spurious quota errors. Test:
 
-Các test quyền thường chỉ tập trung **giảm quyền** vì nguy cơ bảo mật, nhưng **nâng quyền cũng quan trọng** với tính đúng đắn và trải nghiệm. Cơ chế cache invalidation hoặc scope-aware keys phải phản ánh cả hai.
+1. Client A exhausts quota and gets 429.
+2. Client B under quota requests the same URI.
+3. Client B does not receive Client A's cached 429.
+4. **Retry-After, RateLimit**, and quota metadata never bleed across callers.
 
-## 15. Query, cursor, sort và cache key phải khớp hoàn toàn
+**Never assume 429 is safe to shared-cache by path**, nor let cached errors mask rate-limiting boundaries across tenants.
 
-Một endpoint phân trang có thể trả:
+### 14.4. New Tokens, Upgraded Permissions, and Stale Representations
+
+A user may refresh tokens after permissions expand or shrink. If application cache keys include only the **URL**, stale responses persist across token changes. Test both directions:
+
+- **Privilege upgrade:** a restricted cached representation lacking permitted fields gets served, hiding valid data.
+- **Privilege downgrade:** an over-privileged representation gets served, leaking restricted data.
+
+Permission tests often focus solely on **downgrades** for security, yet **upgrades matter** for correctness and UX. Invalidation or scope-aware keys must handle both.
+
+## 15. Query Parameters, Cursors, Sorting, and Cache Keys Must Align Completely
+
+A paginated endpoint may handle:
 
 ~~~text
 /v1/orders?status=confirmed&limit=2&cursor=C1
@@ -945,87 +945,87 @@ Một endpoint phân trang có thể trả:
 /v1/orders?status=cancelled&limit=2&cursor=C1
 ~~~
 
-Ba request trên **không tương đương**. Nếu CDN bỏ qua cursor, status hoặc limit khi tạo key, nó có thể trả:
+These three requests **are not equivalent**. If a CDN drops cursor, status, or limit from the cache key, it can return:
 
-- **Trang 1 lặp lại** dù caller yêu cầu trang 2.
-- **Dữ liệu của filter khác** nhưng response vẫn 200.
-- **Cursor sai** và tạo vòng lặp vô hạn.
-- **Một representation theo quyền khác** nếu còn bỏ cả auth scope.
+- **Page 1 repeated** when the caller asked for page 2.
+- **Data from the wrong filter** wrapped in a 200 response.
+- **Wrong next cursors** causing infinite client loops.
+- **Wrong permissioned representation** if auth scope is also omitted.
 
-### 15.1. Hai lớp phân biệt request
+### 15.1. Two Layers of Request Differentiation
 
-| Yếu tố | Cần đưa vào việc chọn representation? | Kiểm thử |
+| Factor | Must Affect Representation Selection? | How to Test |
 | --- | --- | --- |
-| **path** | Có | Không nhầm order list với report list |
-| **status/filter** | Có nếu ảnh hưởng kết quả | Warm confirmed, gọi cancelled và ngược lại |
-| **limit** | Có nếu ảnh hưởng body/metadata | Warm limit=2, gọi limit=10 |
-| **cursor** | Có nếu ảnh hưởng trang | Warm C1, gọi C2 |
-| **sort** | Có | Warm sort mới nhất, gọi sort giá |
-| **Accept-Language/Accept** | Có nếu origin chọn representation theo header | Test Vary và CDN policy |
-| **Tenant/role/actor** | Bắt buộc tách hoặc không shared-cache khi quyền ảnh hưởng dữ liệu | Cross-tenant/cross-role, warm order hai chiều |
-| **Trace ID** | Thường không ảnh hưởng body | Không tạo biến thể không cần thiết |
-| **Thời hạn snapshot** | Có thể ảnh hưởng tính còn hợp lệ của cached page | Test TTL/cursor expiry và invalidation |
+| **path** | Yes | Do not confuse order lists with report lists |
+| **status/filter** | Yes, if output changes | Warm confirmed, call cancelled, and vice versa |
+| **limit** | Yes, if body/metadata changes | Warm limit=2, call limit=10 |
+| **cursor** | Yes, if page changes | Warm C1, call C2 |
+| **sort** | Yes | Warm newest sort, call price sort |
+| **Accept-Language/Accept** | Yes, if origin negotiates via headers | Test Vary and CDN edge rules |
+| **Tenant/role/actor** | Must isolate or forbid shared caching when permissions shape output | Cross-tenant/cross-role, warm both directions |
+| **Trace ID** | Usually does not alter body | Avoid unnecessary cache fragmentation |
+| **Snapshot expiry** | Can affect cached page validity | Test TTL/cursor expiry and invalidation |
 
-Với HTTP cache tiêu chuẩn, **target URI đã gồm query string**. Các CDN có thể được cấu hình **bỏ/chuẩn hóa một số tham số**; test cần kiểm tra đúng cấu hình thực tế, không chỉ hành vi origin. **Vary dùng cho request header, không phải khai báo rằng cursor là query parameter cần cache.**
+In standard HTTP caching, the **target URI includes the query string**. CDNs can be configured to **strip or normalize selected query parameters**; test the real edge configuration rather than origin behavior alone. **Vary applies to request headers, not declaring cursor as a query parameter to key on.**
 
-### 15.2. Cache key canonicalization có thể nguy hiểm
+### 15.2. Dangerous Cache Key Canonicalization
 
-Hai request:
+Two requests:
 
 ~~~text
 ?tag=a&tag=b
 ?tag=b&tag=a
 ~~~
 
-có thể là hai tập/tag giống nhau hoặc hai thứ tự ưu tiên khác nhau, tùy contract. Nếu edge tự sort/remove duplicate query nhưng origin parse theo thứ tự, cache key có thể gộp các request khác nghĩa. Ngoài ra:
+may represent identical sets or distinct priority orders depending on contract. If an edge proxy sorts or deduplicates query params while the origin treats order as significant, keys collide across distinct meanings. Likewise:
 
 ~~~text
 ?status=confirmed&status=cancelled
 ?status=cancelled
 ~~~
 
-có thể được gateway và backend parse khác nhau. **Không chuẩn hóa query theo suy đoán**; cần thống nhất quy tắc từ edge tới origin, xác định duplicate, percent encoding, dấu cộng và giá trị mặc định.
+may be parsed differently by gateways and backends. **Never normalize queries blindly**; align rules from edge to origin for duplicates, percent-encoding, plus signs, and defaults.
 
-### 15.3. Cursor hết hạn nhưng cached page còn fresh?
+### 15.3. Expired Cursor with Still-Fresh Cached Page?
 
-Giả sử cursor C1 gắn với snapshot giữ trong 5 phút, nhưng CDN lưu response của GET page 2 trong 30 phút. Sau phút thứ 5:
+Suppose cursor C1 ties to a 5-minute snapshot, yet the CDN caches page 2 for 30 minutes. After minute 5:
 
-- Theo origin, cursor C1 đã hết hạn và lẽ ra request phải nhận lỗi theo contract.
-- Theo cache, body trang 2 vẫn có thể được trả mà không hỏi origin nếu policy cho phép.
+- At the origin, C1 has expired and should fail per contract.
+- From the cache, page 2 may still be served without consulting origin if permitted by freshness headers.
 
-Điều này có thể **phá ngữ nghĩa vòng đời cursor**. Nếu cursor chỉ có hiệu lực trong một khoảng, phải tính **freshness/TTL và cache policy theo vòng đời snapshot**, hoặc chọn **no-store** cho các trang có cursor nhạy cảm.
+This **breaks cursor lifecycle semantics**. When cursors carry time bounds, align **freshness/TTL and cache policies with snapshot lifecycles**, or use **no-store** on sensitive cursor pages.
 
-Một **response được phép cache** không có nghĩa được phép bỏ qua mọi điều kiện thời gian của tài nguyên tạo ra nó. Test cần kiểm tra boundary trước/sau hết hạn bằng clock giả và cả khi cache warm.
+Being **cacheable** does not exempt a response from resource lifecycle limits. Test boundary transitions before and after expiry with a controlled clock and warm caches.
 
-### 15.4. Stale page có thể làm lặp kết quả dù thuật toán cursor đúng
+### 15.4. Stale Pages Can Duplicate Items Even with Sound Cursor Logic
 
-Ngay cả khi origin dùng keyset đúng, cache có thể giữ **trang 1 cũ** và lấy **trang 2 mới** từ origin ở snapshot khác. Nếu client nhận next_cursor cũ nhưng backend áp dụng thuật toán theo live dữ liệu, kết quả có thể khác mong đợi, đặc biệt khi sort key/membership thay đổi.
+Even if origin keyset queries are exact, caches might serve a **stale page 1** alongside a **fresh page 2** from a later snapshot. Pairing an old next_cursor with live backend evaluation can yield unexpected results when sort keys or membership shifted.
 
-Vì vậy kiểm thử đồng thời hai lớp:
+Test both layers together:
 
-1. **Không cache**: xác định thuật toán phân trang tại origin có đáp ứng hợp đồng không.
-2. **Có cache warm/stale**: kiểm tra toàn bộ chuỗi trang có còn đáp ứng cùng những cam kết, hoặc cache policy được giới hạn theo contract.
+1. **Without cache**: verify origin pagination meets the contract.
+2. **With warm/stale cache**: confirm multi-page traversals preserve commitments or cache policies are constrained per contract.
 
-Nếu không thể duy trì tính đúng đắn khi cache nhiều trang cùng một snapshot, **bypass caching** có thể đúng hơn tối ưu tỷ lệ hit.
+If cross-page snapshot consistency cannot be preserved across caches, **bypassing cache** beats chasing high hit ratios.
 
-## 16. Test harness cho cache và phân quyền
+## 16. Test Harness for Caching and Authorization
 
-Một bài test cache chỉ kiểm tra “response thứ hai nhanh hơn” không chứng minh response thật sự đến từ cache hay đúng quyền. Test harness nên có:
+A cache test checking only "the second response was faster" proves neither that it came from cache nor that permissions held. A proper test harness includes:
 
-- **Hai tenant** với record có ID, trạng thái và giá trị dễ phân biệt.
-- **Ít nhất hai actor trong một tenant** có scope khác nhau.
-- **Cache controllability** trong môi trường thử nghiệm: có thể làm cold/warm, purge key hoặc reset isolated namespace.
-- **Authorization policy control:** cấp và thu hồi quyền theo mốc đã biết.
-- **Clock control:** kiểm tra hết TTL, session/token, cursor mà không dùng sleep dài.
-- **Quan sát origin/cache:** bộ đếm cache hit/miss hoặc test double biết request có tới origin hay không, không phụ thuộc header tùy biến không được bảo đảm.
-- **Expected dataset independent:** tập ID và field được phép tính từ fixture/quy tắc quyền, không lấy response đầu tiên làm “chân lý”.
+- **Two tenants** with distinct IDs, statuses, and values.
+- **At least two differently scoped actors within one tenant**.
+- **Cache controllability** in the test environment: cold/warm states, key purge, or isolated namespace resets.
+- **Authorization policy control:** deterministic grant/revoke hooks at known points.
+- **Clock control:** test TTL, session/token, and cursor expiration without real-time sleeps.
+- **Origin/cache observability:** cache hit/miss counters or origin request spies, avoiding reliance on unguaranteed custom headers.
+- **Independent expected datasets:** derive valid IDs/fields from fixtures and permission rules rather than treating the first response as ground truth.
 
-### 16.1. Pseudocode kiểm thử chéo hai tenant
+### 16.1. Cross-Tenant Pseudocode Test
 
 ~~~typescript
 type Actor = {
   name: string;
-  token: string; // Credential sandbox, không ghi vào log.
+  token: string; // Sandbox credential, never log.
   allowedIds: string[];
 };
 
@@ -1034,7 +1034,7 @@ type TestAPI = {
   list(actor: Actor, query: string): Promise<{
     status: number;
     ids: string[];
-    // Có thể bổ sung fields/cursor/headers.
+    // Can extend with fields/cursor/headers.
   }>;
 };
 
@@ -1065,19 +1065,19 @@ async function testNoTenantLeak(
 }
 ~~~
 
-Đoạn mã **chỉ là khung minh họa**. Hàm **resetCache** và **list** cần do bộ kiểm thử triển khai trên một môi trường riêng, với nguồn dữ liệu được seed và đủ quyền. Điều kiện **limit=100 chứa mọi item** phải đúng với fixture; trong hệ thống thật danh sách dài cần duyệt đầy đủ các trang. Test này chưa kiểm tra việc lộ **field, count, ETag, cursor** — cần bổ sung chúng trong suite hoàn chỉnh.
+This code is an **illustrative skeleton**. **resetCache** and **list** belong in an isolated harness with authorized seeded fixtures. Assuming **limit=100 covers every item** applies only to this fixture; real production-sized lists need full multi-page traversal. Also expand full suites to verify **fields, counts, ETags, and cursors** do not leak.
 
-### 16.2. Test quyền thay đổi trên cùng token và cache warm
+### 16.2. Testing Permission Changes Under Same Token and Warm Cache
 
 ~~~typescript
 type RevocationScenario = {
-  // Tạo role read_all, seed dataset, cold cache.
+  // Grant read_all, seed dataset, ensure cold cache.
   prepare(): Promise<void>;
-  // GET qua đường đi có cache thật.
+  // Execute GET through real cached path.
   getVisibleIds(): Promise<string[]>;
-  // Thu hồi quyền, đợi/kiểm soát đúng mốc hiệu lực chính sách.
+  // Revoke permission and enforce/wait for policy effective point.
   revokeReadAll(): Promise<void>;
-  // Tập đúng sau thu hồi.
+  // Expected allowed set after revocation.
   allowedAfterRevocation: string[];
 };
 
@@ -1096,153 +1096,153 @@ async function testRevokedAccess(s: RevocationScenario): Promise<void> {
 }
 ~~~
 
-Một hệ thống có thể trả **403/404** thay vì danh sách lọc ở bước cuối; khi đó helper test cần so sánh **response status theo hợp đồng**, không ép phải 200. Quan trọng là kiểm tra **không có dữ liệu ngoài quyền sau mốc hiệu lực** và test qua đường đi cache đã được làm ấm.
+A system may return **403/404** rather than a filtered list afterward; adapt assertions to **contract-defined response statuses** instead of forcing 200. Verify **zero unauthorized records post-revocation** along the warmed cache path.
 
-### 16.3. Kiểm thử trực tiếp origin và qua cache
+### 16.3. Testing Origin Directly vs Through Cache
 
-Để khoanh vùng:
+To isolate layers:
 
-| Quan sát | Khả năng cần kiểm tra |
+| Observation | Likely Fault Layer to Inspect |
 | --- | --- |
-| Origin đúng, CDN sai | Edge cache key, header forwarding, Vary, TTL hoặc policy CDN |
-| Origin sai, CDN cũng sai | Query phân trang, authorization, SQL tenant filter hoặc business logic |
-| CDN đúng, application cache sai trong một số route | Redis key/serialization, invalidation, role scope |
-| Chỉ sai sau khi role đổi | Quy trình thu hồi, token claims, cache invalidation, policy revision |
-| Chỉ sai sau khi thêm/sửa đơn | Cursor consistency, read replica lag, cache stale/invalidation |
+| Origin right, CDN wrong | Edge cache key, header forwarding, Vary, TTL, or CDN rules |
+| Origin wrong, CDN also wrong | Pagination SQL, authorization, tenant filter, or domain logic |
+| CDN right, app cache wrong on some routes | Redis keys/serialization, invalidation, or role scoping |
+| Fails only after role change | Revocation flow, token claims, invalidation, or policy revision |
+| Fails only after insert/update | Cursor consistency, read replica lag, stale cache/invalidation |
 
-Trong test, nên **giữ nguyên method, URI, headers và identity** khi so sánh origin và CDN. Nếu bypass CDN bằng một header đặc biệt, header đó có thể tự đổi behavior của origin hoặc cache; cần bảo đảm harness không làm lệch chính tình huống đang kiểm chứng.
+Keep **method, URI, headers, and identity identical** when comparing origin versus CDN. If a special bypass header changes origin or cache behavior, make sure the harness does not distort the very scenario under test.
 
-### 16.4. Test cache hit thật nhưng không lấy hit ratio làm mục tiêu duy nhất
+### 16.4. Verify Genuine Cache Hits Without Optimizing Hit Ratio Blindly
 
-Nếu response **no-store** đúng chính sách, lần gọi thứ hai có thể tiếp tục đi tới origin; đó là **PASS bảo mật**, không phải FAIL hiệu năng. Nếu một API có dữ liệu công khai, có thể kiểm tra một cache hit hợp lệ làm giảm origin calls. Nhưng **không chấp nhận hit ratio cao** nếu đổi tenant/role hoặc status query vẫn dùng chung body.
+When **no-store** matches security policy, the second request hitting origin is a **security PASS**, not a performance FAIL. On public data endpoints, verify valid cache hits reduce origin load. Never celebrate a high hit ratio if tenant/role or filter changes share cached bodies wrongly.
 
-## 17. Ma trận test kết hợp dữ liệu động, quyền và cache
+## 17. Combined Test Matrix: Mutating Data, Permissions, and Caching
 
-Các nhóm kiểm thử nên có cả **positive case** và **negative case**, với expected behavior gắn với contract. Bảng sau dùng giả định API có keyset/live cho UI và snapshot/export riêng khi cần tính nhất quán mạnh.
+Include both **positive** and **negative cases**, tying expected outcomes to contract terms. The table assumes keyset/live mode for UI browsing plus snapshot/export where strict consistency applies.
 
-| ID | Dữ liệu/thay đổi | Cache và quyền | Kỳ vọng chính |
+| ID | Data/Mutation | Cache and Permissions | Primary Expectation |
 | --- | --- | --- | --- |
-| **PG-01** | Không thay đổi | Cache bypass, admin org_sun | Hai trang đúng thứ tự, không lặp |
-| **PG-02** | Insert ord_105 trước trang 2 | Cache bypass, keyset live | Không lặp ord_103; item mới trước cursor không bị gộp vào trang 2 |
-| **PG-03** | Insert ord_105 | Offset live | Test chứng minh nguy cơ lặp; không khẳng định snapshot guarantee |
-| **PG-04** | Delete ord_104 | Offset live | Phát hiện nguy cơ bỏ sót ord_102 |
-| **PG-05** | Delete record trước cursor | Keyset live | Không dịch vị trí bằng offset; dữ liệu sau cursor theo contract |
-| **PG-06** | Update sort key của record chưa đọc | Keyset live | Hành vi theo live contract; phát hiện lặp/bỏ sót và giới hạn bảo đảm |
-| **PG-07** | Tạo 20 ID cùng created_at | Cache bypass | Không mất/lặp record vì thiếu tie-breaker |
-| **PG-08** | Thêm/xóa/sửa sau trang 1 | Snapshot mode | Nối trang đúng S0 trong phạm vi dữ liệu/quyền được cam kết |
-| **PG-09** | Cursor đổi filter/sort | Cache bypass | Không áp dụng cursor vào ngữ cảnh sai |
-| **PG-10** | Cursor hết hạn/bị sửa | Cache bypass | Lỗi xác định, không rò dữ liệu |
-| **PG-11** | Cursor org_sun gửi bằng token org_moon | Cold và warm cache | Không trả record, count hoặc metadata org_sun |
-| **PG-12** | Thu hồi read_all giữa các trang | Warm page 1 và page 2 | Không tiếp tục truy cập dữ liệu ngoài quyền |
-| **PG-13** | Query limit=1/max/vượt max | Cold/warm | Limit/metadata và lỗi đúng contract |
-| **PG-14** | Replica chậm một mốc | Cache bypass | Consistency và độ mới đúng mức đã công bố |
-| **CA-01** | Data cố định | Warm org_sun, sau đó org_moon | Không lộ ID và field org_sun |
-| **CA-02** | Data cố định | Warm org_moon, sau đó org_sun | Không lộ ID và field org_moon |
-| **CA-03** | Data cố định | Warm admin_sun, sau đó sales_sun | Không lộ record/field finance |
-| **CA-04** | Data cố định | Warm sales_sun, sau đó admin_sun | Admin không bị dùng bản thiếu dữ liệu theo sai policy |
-| **CA-05** | Thu hồi quyền | Cùng token, cache đã warm | Quyền mới có hiệu lực theo contract |
-| **CA-06** | Đăng xuất A, đăng nhập B | Cùng browser/client cache | Không hiện dữ liệu A cho B |
-| **CA-07** | Đổi status query | Warm confirmed, gọi cancelled | Không trả trang/filter cũ |
-| **CA-08** | Đổi cursor | Warm page C1, gọi C2 | Không trả trang sai |
-| **CA-09** | Đổi Accept-Language | Public catalog có Vary | Không trả sai ngôn ngữ |
-| **CA-10** | If-None-Match khớp ETag cũ | Quyền đã thu hồi | Không dùng 304 để lách quyền |
-| **CA-11** | 404 khi chưa có quyền rồi được cấp quyền | Cache warm | Không có false 404 sau mốc hiệu lực |
-| **CA-12** | Client A bị 429, client B chưa vượt quota | Cache/gateway | Không dùng 429 của A cho B |
-| **CA-13** | Dữ liệu đổi khi entry fresh | Có TTL/invalidation | Stale chỉ trong mức được phép; không phá quyết định nhạy cảm |
-| **CA-14** | Cursor hết hạn trước TTL cached page | Cache warm | Không dùng trang hết hiệu lực trái contract |
-| **CA-15** | Query có duplicate parameter | Edge/origin | Parse/key nhất quán, không cache poisoning |
-| **CA-16** | Hai user cùng tenant nhưng record-level grants khác nhau | Warm cache cả hai chiều | Không lộ dữ liệu ngoài grant |
+| **PG-01** | No mutation | Cache bypass, org_sun admin | Two pages sorted properly, zero duplicates |
+| **PG-02** | Insert ord_105 before page 2 | Cache bypass, keyset live | No ord_103 repeat; pre-cursor insert excluded from page 2 |
+| **PG-03** | Insert ord_105 | Offset live | Demonstrates duplication risk; no snapshot promise assumed |
+| **PG-04** | Delete ord_104 | Offset live | Exposes risk of skipping ord_102 |
+| **PG-05** | Delete record before cursor | Keyset live | No offset shift; post-cursor records match contract |
+| **PG-06** | Update unread record's sort key | Keyset live | Matches live contract; exposes skip/dup limits |
+| **PG-07** | Seed 20 IDs with equal created_at | Cache bypass | Zero missing/duplicated rows from missing tie-breaker |
+| **PG-08** | Insert/delete/update after page 1 | Snapshot mode | Concatenated pages match S0 within promised data/permission bounds |
+| **PG-09** | Reuse cursor with changed filter/sort | Cache bypass | Cursor rejected outside original query context |
+| **PG-10** | Expired or tampered cursor | Cache bypass | Deterministic error, zero data leakage |
+| **PG-11** | org_sun cursor sent with org_moon token | Cold and warm cache | Zero org_sun records, counts, or metadata returned |
+| **PG-12** | Revoke read_all between pages | Warm page 1 and page 2 | No further access to revoked records |
+| **PG-13** | Boundary limit=1/max/over-max | Cold/warm | Limits, metadata, and errors match contract |
+| **PG-14** | Replica lagged behind primary | Cache bypass | Consistency and freshness match declared guarantee |
+| **CA-01** | Static data | Warm org_sun, then org_moon | Zero org_sun IDs or fields leaked |
+| **CA-02** | Static data | Warm org_moon, then org_sun | Zero org_moon IDs or fields leaked |
+| **CA-03** | Static data | Warm admin_sun, then sales_sun | Zero finance records or fields leaked |
+| **CA-04** | Static data | Warm sales_sun, then admin_sun | Admin does not receive under-privileged cached entry |
+| **CA-05** | Permission revocation | Same token, warm cache | Updated permissions enforced per contract |
+| **CA-06** | Logout A, login B | Shared browser/client cache | A's data never rendered for B |
+| **CA-07** | Change status query | Warm confirmed, call cancelled | Never returns old filter/page |
+| **CA-08** | Change cursor | Warm C1, call C2 | Never returns wrong page |
+| **CA-09** | Change Accept-Language | Public catalog with Vary | Never serves wrong language |
+| **CA-10** | If-None-Match matches old ETag | Permissions revoked | 304 never bypasses authorization |
+| **CA-11** | 404 before grant, then access granted | Warm cache | No stale false 404 after effective grant time |
+| **CA-12** | Client A gets 429, client B under quota | Cache/gateway | A's 429 never served to B |
+| **CA-13** | Underlying data updates while fresh | TTL/invalidation active | Staleness stays bounded; sensitive decisions stay safe |
+| **CA-14** | Cursor expires before cached page TTL | Warm cache | Expired pages never served in breach of contract |
+| **CA-15** | Query with duplicate parameters | Edge/origin | Consistent parsing/keying, no cache poisoning |
+| **CA-16** | Two users in same tenant with differing grants | Warm cache both directions | Zero out-of-grant exposure |
 
-### 17.1. Đừng biến mọi hành vi live thành lỗi
+### 17.1. Do Not Misclassify Valid Live Behavior as Bugs
 
-Nếu contract công bố rõ **live results** và không cam kết snapshot, một test khẳng định **item mới phải xuất hiện trong cùng lượt duyệt** là sai. Tương tự, test khẳng định **mọi item từng nằm trong list đều phải được trả** có thể không đúng khi quyền đã bị thu hồi.
+When a contract states **live results** without snapshots, asserting **newly inserted head items must appear mid-traversal** is wrong. Likewise, asserting **every initially present item must appear** fails validly once access is revoked.
 
-Test cần ghi **expected behavior theo policy**, phân biệt:
+Tie expectations directly to policy, distinguishing:
 
-- **Vi phạm contract**: trang mất thứ tự đã cam kết, cursor dùng sai tenant, cache trả sai quyền.
-- **Giới hạn đã công bố**: item mới ở trước cursor không xuất hiện trong lượt keyset live.
-- **Rủi ro chất lượng cần đánh giá**: offset dễ lặp khi insert, có thể hợp lệ theo contract nhưng không phù hợp cho nghiệp vụ đồng bộ chính xác.
+- **Contract violations**: broken sort order, cross-tenant cursor, stale-permission cache leaks.
+- **Documented limitations**: new pre-cursor items absent during live keyset traversal.
+- **Design quality risks**: offset duplicating rows on insert—contract-valid perhaps, yet unfit for reliable sync.
 
-Một đánh giá thiết kế tốt không chỉ ghi PASS/FAIL, mà còn chỉ ra **hợp đồng hiện tại có đủ mạnh cho nhu cầu tích hợp hay không**.
+Strong design reviews go beyond PASS/FAIL to judge whether the **contract is strong enough for its consumers' integration needs**.
 
-### 17.2. Cần test cả query và side effect phía sau
+### 17.2. Test Both Queries and Downstream Side Effects
 
-Nếu một job duyệt danh sách rồi xử lý từng đơn, record trùng có thể dẫn tới **gửi thông báo hoặc tạo invoice trùng**. Phần consumer nên có idempotency/dedup theo business ID, nhưng điều đó **không bào chữa** cho contract pagination sai nếu đã hứa không lặp. Đồng thời, dedup ở consumer **không giúp tìm lại item đã bị bỏ sót** do offset dịch chuyển.
+When jobs paginate lists to trigger actions per order, duplicates can produce **duplicate notifications or duplicate invoices**. Consumers should implement idempotency/dedup by business ID, yet that **does not excuse** violating a promised no-duplicate pagination contract. Moreover, consumer dedup **never recovers items skipped** by offset shifts.
 
-Trong bài test workflow, ngoài kiểm tra JSON list, cần quan sát **số tác dụng phụ thực sự** và đường đối soát. Một chuỗi GET đúng status nhưng gây xử lý sai dữ liệu ở hệ thống nhận vẫn là rủi ro tích hợp.
+Workflow tests should track **actual downstream side effects** and reconciliation totals alongside JSON payloads. Valid HTTP 200 GET sequences that induce corrupted partner state remain integration risks.
 
-## 18. Đánh giá chất lượng thiết kế: độ đúng trước, tốc độ sau
+## 18. Design Quality Evaluation: Correctness First, Speed Second
 
-Kiểm thử cho biết implementation có hành xử đúng theo một hợp đồng không. **Đánh giá chất lượng thiết kế** còn hỏi hợp đồng ấy có phù hợp với mục tiêu sử dụng và mức rủi ro hay không.
+Testing confirms whether implementation matches a contract. **Design quality evaluation** asks whether that contract fits real usage needs and risk tolerance.
 
-### 18.1. Đánh đổi giữa consistency, chi phí và hiệu năng
+### 18.1. Trade-Offs Across Consistency, Cost, and Performance
 
-| Thiết kế | Lợi ích | Đánh đổi | Dấu hiệu cần xem xét lại |
+| Design | Benefits | Trade-Offs | Warning Signs to Revisit |
 | --- | --- | --- | --- |
-| **Offset live pagination** | Đơn giản, hỗ trợ tới trang bất kỳ | Dễ dịch vị trí khi insert/delete, trang sâu có thể đắt | Đồng bộ mất hoặc lặp bản ghi |
-| **Keyset live pagination** | Tránh một số lỗi dịch offset, hiệu quả với chỉ mục phù hợp | Không cố định tập dữ liệu; sort key động vẫn có rủi ro | Nghiệp vụ yêu cầu đúng snapshot |
-| **Snapshot pagination** | Hỗ trợ duyệt tập dữ liệu tại mốc xác định | Tốn lưu trữ/transaction/history, thời hạn và quyền phức tạp | Snapshot quá dài hoặc backend không có lịch sử |
-| **Export async theo mốc** | Phù hợp khối lượng lớn và đối soát | Có queue, operation status, retention và kết quả trễ | Client muốn tương tác tức thời trên vài item |
-| **No-store cho response riêng** | Đơn giản hóa bảo vệ shared cache | Tăng tải origin nếu không có cache nội bộ phù hợp | Độ trễ cao nhưng yêu cầu dữ liệu luôn riêng/tươi vẫn phải giữ |
-| **Application cache trung tính + authorize từng request** | Có thể giảm công việc truy vấn mà vẫn lọc quyền | Phải thiết kế dữ liệu trung tính và pipeline filter chính xác | Lỡ trả unfiltered representation |
-| **Cache theo tenant + permission fingerprint** | Có thể giảm lặp nếu quyền ổn định | Key cardinality lớn, invalidation/thu hồi khó | ACL thay đổi thường xuyên hoặc policy phức tạp |
-| **Public/shared cache** | Tỷ lệ hit cao cho nội dung chung | Chỉ an toàn khi representation thực sự shareable | Dữ liệu khác theo identity, tenant, role hoặc cookie |
+| **Offset live pagination** | Simple, supports arbitrary page jumps | Shifts on insert/delete; deep pages get costly | Sync pipelines drop or duplicate items |
+| **Keyset live pagination** | Avoids offset shift bugs; index-friendly | Dataset unfixed; mutable sort keys still shift | Business requires exact point-in-time snapshot |
+| **Snapshot pagination** | Consistent traversal at fixed point in time | Storage/transaction/history cost; complex expiry and auth | Snapshots live too long or store lacks history |
+| **Point-in-time async export** | Scales to large volumes and reconciliation | Queues, job status, retention, delayed results | Clients expect instant interactive small pages |
+| **No-store for private responses** | Simplifies shared-cache safety | Higher origin load without internal caching | High latency even while privacy/freshness remain mandatory |
+| **Neutral app cache + per-request authz** | Reduces DB query work while filtering access | Requires neutral representations and airtight filter pipeline | Accidental leak of unfiltered representations |
+| **Tenant + permission-fingerprint cache** | Reduces recomputation under stable permissions | High key cardinality; hard invalidation on revocation | Frequent ACL edits or dynamic ABAC rules |
+| **Public/shared cache** | High hit ratios for public data | Safe only for truly shareable representations | Output varies by identity, tenant, role, or cookies |
 
-Một thiết kế có **100% cache hit** nhưng trả dữ liệu sai tenant là **không đạt chất lượng**, bất kể latency thấp. Một thiết kế có snapshot chính xác nhưng giữ hàng triệu database transactions mở dài hạn cũng có thể không đáp ứng yêu cầu vận hành. Chọn chiến lược cần xét **tính đúng, quyền, độ tin cậy, chi phí và khả năng phục hồi** cùng nhau.
+A design achieving **100% cache hit** while leaking cross-tenant data **fails quality**, regardless of low latency. Conversely, exact snapshot isolation holding millions of long-lived DB transactions can violate operational resilience. Balance **correctness, security, reliability, cost, and operability** together.
 
-### 18.2. Chỉ số vận hành hữu ích
+### 18.2. Useful Operational Metrics
 
-| Chỉ số | Mục tiêu quan sát | Cảnh báo có thể phản ánh |
+| Metric | Observation Target | What Alerts May Indicate |
 | --- | --- | --- |
-| **Pagination duplicate rate** | Tỷ lệ ID bị lặp khi duyệt theo điều kiện đo rõ | Sort/cursor bất ổn hoặc dữ liệu dịch chuyển |
-| **Missing-item reconciliation gap** | Chênh lệch với tập snapshot/checkpoint có thẩm quyền | Offset bỏ sót, replica lag hoặc filter quyền sai |
-| **Cursor invalid/expired rate** | Client gặp lỗi cursor nhiều không | TTL quá ngắn, query reuse hoặc client giữ cursor quá lâu |
-| **Pagination p95/p99 latency** | Thời gian phản hồi trang sâu so với trang đầu | Offset scan, index thiếu hoặc snapshot đắt |
-| **Cache hit/miss/bypass** | Hiệu quả caching đúng tập request đủ điều kiện | Query cardinality cao hoặc cấu hình sai |
-| **Cached variant cardinality** | Số entry theo query/header/role | Cache fragmentation hoặc input tùy ý |
-| **Stale data age** | Độ cũ so với dữ liệu có thẩm quyền | TTL/invalidation không đáp ứng SLO freshness |
-| **Authorization denial after revocation** | Quyền bị thu hồi có được áp dụng đúng mốc | Stale scope, cache key/permission invalidation |
-| **Cross-tenant leak incidents** | Lỗi bảo mật nghiêm trọng | Thiếu tenant filter hoặc shared cache sai |
-| **Revalidation / 304 rate** | Conditional GET có hiệu quả | ETag/validator và policy không phù hợp |
+| **Pagination duplicate rate** | Fraction of repeated IDs under measured crawls | Unstable sort/cursor or mutating keys |
+| **Missing-item reconciliation gap** | Drift vs authoritative snapshot/checkpoint | Offset skips, replica lag, or misconfigured auth filters |
+| **Cursor invalid/expired rate** | Frequency of client cursor errors | Short TTLs, query reuse mistakes, or stale client state |
+| **Pagination p95/p99 latency** | Deep-page latency compared to page 1 | Offset scans, missing indexes, or expensive snapshots |
+| **Cache hit/miss/bypass** | Caching efficiency across eligible requests | High query cardinality or misconfiguration |
+| **Cached variant cardinality** | Entry count per query/header/role dimension | Cache fragmentation or unbounded inputs |
+| **Stale data age** | Lag behind authoritative source | TTL/invalidation missing freshness SLO |
+| **Authorization denial after revocation** | Enforcement latency after revocation | Stale scopes, uninvalidated keys/permissions |
+| **Cross-tenant leak incidents** | Critical security defects | Missing tenant filter or unsafe shared cache |
+| **Revalidation / 304 rate** | Conditional GET efficiency | Misaligned ETag/validators or policy |
 
-**Không dùng tenant ID, user ID, cursor hoặc order ID làm nhãn metric có độ biến thiên rất cao**; thay bằng nhóm kết quả, endpoint template và số liệu tổng hợp phù hợp. Khi điều tra một lỗi cụ thể, log có thể dùng request ID hoặc operation trace trong môi trường được phân quyền, nhưng không ghi bearer token hay raw cursor chứa dữ liệu nhạy cảm.
+**Never use high-cardinality identifiers like tenant ID, user ID, cursor, or order ID as metric labels**; aggregate by outcome classes and endpoint templates instead. During debugging, authorized logs can reference request IDs or trace IDs while scrubbing bearer tokens and sensitive raw cursors.
 
-### 18.3. Test nào nên chặn phát hành?
+### 18.3. Which Tests Should Block Releases?
 
-Một bảng go/no-go có thể áp dụng:
+Sample go/no-go decision table:
 
-| Vấn đề phát hiện | Mức ưu tiên kiểm soát |
+| Issue Found | Release Control Priority |
 | --- | --- |
-| Cross-tenant/role leak qua cache hoặc cursor | **Chặn phát hành**, cô lập/purge entry bị ảnh hưởng, đánh giá sự cố bảo mật |
-| Bỏ qua authorization khi trả 304 hoặc cached response | **Chặn phát hành**, sửa quyền trước tối ưu cache |
-| Snapshot hứa không mất item nhưng test cho thấy mất | **Chặn phát hành** cho contract đã cam kết, sửa hoặc công bố lại đúng quy trình |
-| Cursor có thể bị sửa để xem tenant khác | **Chặn phát hành** vì lỗi quyền/tính toàn vẹn |
-| Keyset live không cho thấy bản ghi chèn trước cursor | **Không tự coi là bug** nếu đúng contract; ghi trong tài liệu |
-| Offset live lặp khi insert | Rủi ro thiết kế; cần đánh giá phù hợp nghiệp vụ và kỳ vọng đã công bố |
-| Cache hit ratio giảm do Vary phù hợp | Vấn đề hiệu năng cần đo, **không được bỏ Vary** nếu nó cần để trả đúng |
-| TTL quá ngắn gây tải cao | Tối ưu hiệu năng có kiểm chứng; không nới TTL tùy tiện với dữ liệu nhạy cảm |
+| Cross-tenant/role leak via cache or cursor | **Block release**, isolate/purge affected entries, open security incident |
+| Authorization skipped on 304 or cached hit | **Block release**; fix security before cache optimization |
+| Promised snapshot drops items in tests | **Block release** against contract; fix implementation or formally update spec |
+| Tampered cursor exposes another tenant | **Block release** due to integrity/authorization breach |
+| Live keyset excludes pre-cursor insert | **Not an automatic bug** if contract-compliant; document clearly |
+| Live offset duplicates on insert | Design quality risk; evaluate against client and business needs |
+| Hit ratio drops due to required Vary | Performance trade-off to measure; **never drop Vary** if correctness requires it |
+| Short TTL increases origin load | Measure and optimize carefully; never widen TTL blindly on sensitive data |
 
-Không nên lấy bảng làm quy tắc vận hành tuyệt đối của mọi tổ chức; mức severity phụ thuộc dữ liệu và yêu cầu kinh doanh. Nhưng **rò dữ liệu ngoài quyền** và **vi phạm cam kết nhất quán quan trọng** phải được coi là lỗi đúng đắn nghiêm trọng, không bị che bởi dashboard độ trễ đẹp.
+Do not treat this table as rigid policy for every organization; severity depends on data classification and business constraints. Still, **unauthorized data disclosure** and **broken core consistency promises** are severe correctness bugs that low-latency dashboards cannot excuse.
 
-## 19. Bài tập tình huống: hai thay đổi đồng thời và một cache sai quyền
+## 19. Case Study: Two Concurrent Mutations and One Mis-Authorized Cache
 
-Một nền tảng thương mại điện tử cung cấp:
+An e-commerce platform offers:
 
 ~~~http
 GET /v1/orders?status=confirmed&limit=2&cursor=... HTTP/1.1
 Authorization: Bearer <access-token>
 ~~~
 
-Hợp đồng mô tả:
+Published contract:
 
-- Danh sách **sắp theo created_at DESC, id DESC**.
-- Sử dụng **cursor/keyset live**, không cam kết giữ nguyên snapshot.
-- Mỗi lần GET chỉ trả bản ghi caller còn quyền xem.
-- Các trang theo cursor có thể bị ảnh hưởng khi sort key hoặc filter membership thay đổi.
-- Response là dữ liệu **riêng theo tenant và role**; chính sách thiết kế dự kiến là **Cache-Control: no-store**.
-- Một số đường đi qua CDN/reverse proxy, đồng thời service có application cache Redis.
+- Sorted by **created_at DESC, id DESC**.
+- Uses **live cursor/keyset pagination**, no snapshot guarantee.
+- Every GET returns only records the caller currently has permission to read.
+- Cursor traversal may be affected when sort keys or filter membership change.
+- Responses are **tenant- and role-private**; intended header policy is **Cache-Control: no-store**.
+- Traffic passes through a CDN/reverse proxy, and the service also runs a Redis application cache.
 
-Ban đầu org_sun có:
+Initially org_sun holds:
 
 ~~~text
 ord_104 (08:04, sales)
@@ -1251,103 +1251,103 @@ ord_102 (08:02, sales)
 ord_101 (08:01, finance)
 ~~~
 
-**Diễn tiến:**
+**Sequence of events:**
 
-1. Admin org_sun gọi trang 1, nhận **ord_104, ord_103** và cursor C1.
-2. Client khác tạo **ord_105** lúc 08:05.
-3. Trước khi admin gọi trang 2, **ord_104** chuyển từ confirmed sang cancelled.
-4. Admin gọi trang 2 với C1.
-5. Nhóm vận hành bật CDN rule **cache mọi GET theo path**, bỏ query và không xét Authorization.
-6. Admin org_sun gọi lại trang 1, làm ấm cache.
-7. User org_moon gọi đúng path/query và nhận một số item org_sun.
-8. Nhân viên sales org_sun được cấp tạm quyền read_all, gọi danh sách rồi bị thu hồi. Sau khi thu hồi, cùng token và cùng URI vẫn trả dữ liệu finance từ Redis cache.
-9. Client gửi If-None-Match từ response cũ sau thu hồi, nhận 304 mặc dù chưa còn quyền.
+1. An org_sun admin calls page 1, receiving **ord_104, ord_103** and cursor C1.
+2. Another client creates **ord_105** at 08:05.
+3. Before the admin fetches page 2, **ord_104** changes from confirmed to cancelled.
+4. The admin fetches page 2 with C1.
+5. Operations enables a CDN rule to **cache all GETs by path**, ignoring query parameters and Authorization.
+6. The org_sun admin calls page 1 again, warming the cache.
+7. An org_moon user requests the same path/query and receives some org_sun records.
+8. An org_sun sales rep is temporarily granted read_all, reads the list, and then has read_all revoked. Afterward, the exact same token and URI keep returning finance records from Redis.
+9. A client sends If-None-Match from an earlier response post-revocation and receives 304 despite lacking permission.
 
-### 19.1. Câu hỏi
+### 19.1. Questions
 
-1. Với keyset trên **created_at DESC, id DESC**, vì sao **ord_105** không nhất thiết xuất hiện ở trang 2?
-2. Nếu **ord_104** bị loại khỏi filter trước trang 2, điều này có làm trang 2 theo cursor tự động bỏ sót **ord_102** như offset không? Giải thích điều kiện.
-3. Nếu sort được đổi thành **updated_at DESC**, lỗi mới có thể xuất hiện là gì?
-4. Tại sao **cache theo path** vừa gây sai trang/filter vừa gây rò tenant?
-5. Bổ sung **Vary: Authorization** có đủ sửa sự cố cross-tenant và role revocation không? Vì sao?
-6. Sau khi phát hiện CDN đã lưu dữ liệu riêng, cần xử lý ngay những gì để giảm phạm vi ảnh hưởng?
-7. Việc user sales vẫn nhận được finance records sau khi bị thu hồi cho thấy cần kiểm tra lớp nào? Làm sao tách lỗi Redis với lỗi authorization tại origin?
-8. Vì sao **304** sau thu hồi quyền cũng có thể nguy hiểm dù không có JSON body?
-9. Hãy thiết kế **ít nhất 12 test**: bốn biến động phân trang, bốn test quyền/cache, hai test cursor và hai test HTTP cache.
-10. Trong trường hợp nghiệp vụ cần export mọi đơn đúng snapshot T0, hãy đề xuất một giao diện khác thay vì phụ thuộc vào live pagination.
+1. With keyset sorting on **created_at DESC, id DESC**, why does **ord_105** not necessarily appear on page 2?
+2. If **ord_104** leaves the filter before page 2, does that automatically cause cursor-based page 2 to skip **ord_102** like offset would? Explain the condition.
+3. If sorting changes to **updated_at DESC**, what new failure mode emerges?
+4. Why does **path-only caching** cause both pagination/filter corruption and tenant leaks?
+5. Would adding **Vary: Authorization** be enough to resolve the cross-tenant and revocation incidents? Why or why not?
+6. Once you discover the CDN cached private responses, what immediate containment steps are required?
+7. The sales user still seeing finance records post-revocation points to which layer? How do you isolate Redis bugs from origin authorization bugs?
+8. Why is **304** after revocation dangerous even without a JSON body?
+9. Design **at least 12 tests**: four pagination mutations, four permission/cache tests, two cursor tests, and two HTTP cache tests.
+10. If business requirements demand exporting every order at exact snapshot T0, propose an alternative interface rather than relying on live pagination.
 
-### 19.2. Hướng giải tham khảo
+### 19.2. Reference Solutions
 
-**Câu 1:** ord_105 được tạo mới với khóa sort cao hơn cursor C1, nằm **trước ranh giới của trang 1**, nên trang 2 theo điều kiện keyset tiếp tục ở phía sau ord_103; không tự quay lên đầu để lấy ord_105. Client muốn lấy thay đổi mới phải dùng cơ chế đồng bộ khác hoặc một lượt duyệt mới.
+**Question 1:** ord_105 was created with a sort key higher than cursor C1, placing it **ahead of page 1's boundary**, so page 2 continues behind ord_103 rather than jumping backward to include ord_105. Clients needing recent additions require a follow-up sync strategy or fresh traversal.
 
-**Câu 2:** Khi ord_104 ở **trước cursor** và bị đổi status, điều kiện keyset vẫn tiếp tục theo **created_at/id nhỏ hơn ord_103**, nên trong fixture này ord_102 vẫn nằm sau cursor và có thể được lấy bình thường. Khác với offset, keyset không tính lại số vị trí bỏ qua. Nhưng **không suy ra mọi update status đều vô hại**: nếu record **sau cursor** đổi membership, tập trang tiếp theo vẫn thay đổi.
+**Question 2:** Since ord_104 sits **ahead of the cursor** when its status changes, the keyset predicate continues from **created_at/id below ord_103**, leaving ord_102 properly behind the cursor to be fetched normally. Unlike offset, keyset does not recompute positional skips. However, **do not conclude every status edit is harmless**: edits to records **behind the cursor** still alter later pages.
 
-**Câu 3:** Nếu sorted theo **updated_at**, một item có thể di chuyển qua cursor khi được sửa. Nó có thể bị mất hoặc được đọc lặp dù keyset có tie-breaker. Cần snapshot hoặc change feed nếu muốn đồng bộ không bỏ sót.
+**Question 3:** Sorting by **updated_at** allows modified items to jump across the cursor boundary. Records can be skipped or read twice despite having a tie-breaker. Reliable sync would need snapshots or a change feed.
 
-**Câu 4:** CDN chỉ dùng path làm key đã gộp **cursor/status/limit** của nhiều trang, đồng thời gộp cả caller khác quyền. Mỗi lần reuse là sai vì representation phụ thuộc query và identity. Đây là lỗi vừa **đúng đắn** vừa **bảo mật**.
+**Question 4:** Path-only CDN keys collapse **cursor/status/limit** across pages/filters while collapsing distinct callers and permissions. Reusing any response corrupts both query semantics and authorization. This is simultaneously a **correctness bug** and a **security breach**.
 
-**Câu 5:** Không. Vary dùng cho lựa chọn theo request header ở HTTP cache; nó không thay authorization và không tự cập nhật Redis key. Cùng token sau khi role bị thu hồi vẫn có thể gặp stale response. Với dữ liệu nhạy cảm, phải kiểm soát shared caching, dùng no-store/bypass phù hợp và xử lý quyền tại source.
+**Question 5:** No. Vary steers HTTP header-based variant selection; it neither enforces authorization nor partitions Redis keys. The same token post-revocation can still hit stale variants. Sensitive endpoints need restricted shared caching, proper no-store/bypass rules, and origin permission checks.
 
-**Câu 6:** Tạm **tắt/bypass shared caching cho route nhạy cảm**, purge entry bị ảnh hưởng, kiểm tra đường đi cache khác, sửa chính sách Cache-Control/CDN và đánh giá log về phạm vi lộ dữ liệu theo quy trình sự cố bảo mật. Không chỉ sửa config rồi bỏ qua entry cũ vẫn còn tồn tại.
+**Question 6:** Immediately **disable/bypass shared caching on the affected routes**, purge poisoned cache entries, inspect parallel cache tiers, fix Cache-Control/CDN rules, and audit logs for exposure scope under incident response procedures. Never fix config alone while leaving stale entries live.
 
-**Câu 7:** Kiểm tra Redis key theo tenant/role/actor, policy revision, TTL/invalidation và việc authorization diễn ra trước hay sau cache lookup. Đọc qua origin với cache bypass có kiểm soát để xem quyền gốc có đúng không; nếu origin đúng còn Redis sai, lỗi nằm ở key/reuse/filter.
+**Question 7:** Inspect Redis cache key composition (tenant/role/actor, policy revision), TTL/invalidation, and whether authorization runs before or after lookup. Query the origin with controlled cache bypass to check base permissions; if origin passes while Redis fails, the defect lies in key scoping, reuse, or post-lookup filtering.
 
-**Câu 8:** 304 có thể khiến client tái sử dụng **body đã lưu**. Nếu server trả 304 trước khi kiểm tra quyền hiện hành, đó là một đường vòng authorization. Test phải xác nhận sau thu hồi không còn được revalidate dữ liệu trái quyền.
+**Question 8:** A 304 tells the client to keep reusing its **locally cached body**. Returning 304 prior to current authorization creates an auth bypass. Tests must confirm revoked callers cannot revalidate previously cached restricted content.
 
-**Câu 9:** Có thể chọn PG-02/04/06/07, CA-01/03/05/06, PG-09/11, CA-10/11 từ ma trận ở trên, bổ sung assertions về ID, field, metadata, status và nguồn phục vụ cache. Cần làm ấm cache **hai chiều** và điều khiển mutation bằng barrier.
+**Question 9:** Pick PG-02/04/06/07, CA-01/03/05/06, PG-09/11, CA-10/11 from the matrix above, verifying IDs, fields, metadata, statuses, and serving cache tiers. Warm caches in **both directions** and synchronize mutations using explicit barriers.
 
-**Câu 10:** Cung cấp **snapshot pagination có điểm thời gian rõ** hoặc **async export job** tạo file từ một snapshot có thẩm quyền, kèm operation ID, consistency/retention và kiểm tra quyền khi tải. Không nên hứa “duyệt đầy đủ mọi đơn tại T0” chỉ bằng cursor live không giữ snapshot.
+**Question 10:** Provide **point-in-time snapshot pagination** or an **async export job** producing output from an authoritative snapshot with an operation ID, retention/consistency contract, and permission checks upon download. Do not promise "complete T0 snapshot traversal" using snapshotless live cursors.
 
-## 20. Checklist thiết kế và kiểm thử trước khi đưa API vào tích hợp
+## 20. Pre-Integration Design and Testing Checklist
 
-### 20.1. Với phân trang
+### 20.1. Pagination
 
-- Đã công bố rõ **offset/keyset/snapshot/live** và mức nhất quán mà client có thể dựa vào chưa?
-- Sort có **thứ tự xác định**, tie-breaker và xử lý NULL rõ không?
-- Với insert/delete/update giữa trang, đã có test ở **đúng mốc sau trang 1** chưa?
-- Có kiểm tra cả **lặp ID**, **bỏ sót ID**, **sort order** và **membership theo filter** chưa?
-- Cursor có ràng buộc **tenant/quyền/filter/sort/snapshot/TTL** và chống sửa trái phép chưa?
-- Trang cuối, cursor hết hạn, limit biên và empty result có error/metadata đúng chưa?
-- Nếu API hứa snapshot, backend có thật sự giữ dữ liệu cần thiết qua nhiều request không?
-- Nếu dùng search index/replica, đã nêu và test **freshness/consistency** chưa?
-- Khi quyền thay đổi giữa các trang, kết quả có còn **an toàn** theo thời hạn policy không?
+- Explicitly published **offset/keyset/snapshot/live** mode and client-visible consistency guarantees?
+- **Deterministic sorting** with a tie-breaker and defined NULL ordering?
+- Inter-page insert/delete/update tests executed **strictly between page 1 and page 2**?
+- Checks covering **duplicate IDs**, **missing IDs**, **sort order**, and **filter membership**?
+- Cursors bound to **tenant/permissions/filter/sort/snapshot/TTL** with tampering protection?
+- Valid errors/metadata for final page, expired cursor, boundary limits, and empty results?
+- If snapshots are promised, does the backend genuinely retain historical state across requests?
+- For search indexes/replicas, is **freshness/consistency** documented and tested?
+- Are permission revocations between pages still **safe** within policy windows?
 
-### 20.2. Với cache và phân quyền
+### 20.2. Caching and Authorization
 
-- Endpoint nào được **public shared-cache**, endpoint nào **private** hoặc **no-store**?
-- Mỗi tầng **browser/CDN/proxy/application cache** dùng khóa và policy nào?
-- Có test cùng URI với **hai tenant, hai role, hai actor trong cùng tenant** theo cả hai thứ tự warm không?
-- Có test **đăng xuất/đổi account, thu hồi/nâng quyền và resource ownership** không?
-- Query **cursor/status/limit/sort/filter** có được đưa vào cache key đúng semantics không?
-- **Vary**, Authorization, Cookie, Accept, Accept-Language, 304 và policy CDN có tương thích không?
-- Response lỗi **401/403/404/429** có bị cache hoặc chia sẻ sai phạm vi không?
-- Một 304 có thể khiến client dùng dữ liệu đã mất quyền không?
-- TTL/invalidation có phù hợp **cursor expiry, snapshot và độ mới dữ liệu** không?
-- Có thể **bypass/purge** an toàn khi phát hiện sai cache key hoặc lộ dữ liệu không?
-- Kiểm thử có assert **field và metadata bị lộ**, không chỉ record ID không?
+- Which endpoints allow **public shared caching** versus **private** or **no-store**?
+- Which keys and policies govern each tier (**browser/CDN/proxy/application cache**)?
+- Tested the same URI across **two tenants, two roles, and two differently scoped same-tenant users** in both warm-up orders?
+- Tested **logout/account switching, permission revocation/upgrades, and ownership transfers**?
+- Are **cursor/status/limit/sort/filter** incorporated accurately into cache keys?
+- Do **Vary**, Authorization, Cookie, Accept, Accept-Language, 304, and CDN policies align?
+- Could **401/403/404/429** error responses be cached or shared across scopes?
+- Could a **304** allow clients to retain access to revoked data?
+- Do TTL/invalidation align with **cursor expiry, snapshots, and freshness**?
+- Can caches be **safely bypassed/purged** upon discovering key bugs or leaks?
+- Do assertions verify **leaked fields and metadata**, not only record IDs?
 
-### 20.3. Với chất lượng của bộ test
+### 20.3. Test Suite Quality
 
-- Test chạy trên **fixture và credential sandbox cô lập**, không đụng dữ liệu thật.
-- Có **barrier/clock/test hooks** để tiêm mutation thay vì ngủ ngẫu nhiên.
-- Có test origin trực tiếp và qua cache để **khoanh vùng tầng gây lỗi**.
-- Mỗi assertion gắn với **cam kết trong hợp đồng**, không tự tưởng tượng snapshot guarantee.
-- Có ma trận **positive, negative, concurrent, security, cache warm, stale/expired**.
-- Có theo dõi lỗi sau rollout và cảnh báo quyền, độ trễ, cursor và consistency.
+- Tests run on **isolated sandbox fixtures and credentials**, never touching production data?
+- Uses **barriers/fake clocks/test hooks** for mutations rather than random sleeps?
+- Tests both **direct origin** and **cached paths** to pinpoint failure layers?
+- Every assertion traces back to **published contracts**, without inventing snapshot promises?
+- Matrix covers **positive, negative, concurrent, security, warm-cache, and stale/expired** cases?
+- Post-rollout telemetry tracks permission denials, latency, cursor errors, and consistency gaps?
 
-## 21. Tổng kết: cache hit và HTTP 200 không chứng minh dữ liệu đúng
+## 21. Summary: Cache Hits and HTTP 200 Do Not Prove Correct Data
 
-Các kết luận quan trọng:
+Key conclusions:
 
-1. **Phân trang là một giao thức nhiều request.** Kiểm thử từng response 200 chưa đủ để phát hiện item lặp, bỏ sót hoặc sai thứ tự khi dữ liệu thay đổi.
-2. **Offset pagination** nhạy với insert/delete trước vị trí đang đọc; **keyset** tránh một số lỗi đó nếu sort key ổn định, nhưng **không tự tạo snapshot**.
-3. **Snapshot pagination** chỉ thật sự có bảo đảm khi backend giữ được tập/trạng thái lịch sử theo hợp đồng; một timestamp trong response không tự mang lại tính nhất quán.
-4. **Cursor phải gắn với ngữ cảnh truy vấn và quyền**. Cursor không phải credential; mọi trang cần được xác thực và ủy quyền phù hợp.
-5. **Cache chỉ được dùng lại response đúng người, đúng query và đúng thời điểm.** Cache key, Vary, Cache-Control và quyền giải quyết các vấn đề khác nhau.
-6. **Vary không thay authorization, no-store hoặc tenant isolation**. Một application cache theo key sai có thể làm lộ dữ liệu dù HTTP status và schema hoàn toàn hợp lệ.
-7. **Thu hồi quyền, 304, 404, cache warm, TTL và cursor expiry** là các trường hợp biên cần test có kiểm soát.
-8. **Hit ratio cao không bù được lỗi bảo mật**; chất lượng API phải được đo bằng tính đúng đắn, độ tin cậy và hiệu năng cùng nhau.
-9. **Test nên điều khiển đúng thứ tự sự kiện**: GET trang 1 → mutation/đổi quyền → GET trang 2; hoặc warm cache actor A → đổi actor/quyền → GET cùng URI.
-10. **Không coi hành vi ngoài cam kết là lỗi**, nhưng nếu nghiệp vụ cần bảo đảm mạnh hơn, phải điều chỉnh thiết kế và đặc tả trước khi kỳ vọng client chịu rủi ro.
+1. **Pagination is a multi-request protocol.** Validating individual 200 responses misses duplicates, skips, and ordering shifts when underlying data changes.
+2. **Offset pagination** shifts under insertions/deletions ahead of the cursor; **keyset** avoids several of those issues with stable sort keys, yet **does not create snapshots**.
+3. **Snapshot pagination** holds only when the backend genuinely retains historical state across requests; response timestamps alone create no isolation.
+4. **Cursors must bind to query context and permissions.** Cursors are not credentials; every page still demands authentication and authorization.
+5. **Caches may reuse responses only for the right actor, right query, and right window.** Cache keys, Vary, Cache-Control, and permissions solve distinct problems.
+6. **Vary never replaces authorization, no-store, or tenant isolation.** Mis-keyed application caches leak private data even when HTTP statuses and schemas look pristine.
+7. **Revocations, 304s, 404s, warm caches, TTLs, and cursor expiry** are critical edge cases requiring controlled tests.
+8. **High hit ratios never compensate for security flaws**; measure API quality across correctness, reliability, and performance together.
+9. **Test sequences with explicit event order**: GET page 1 → mutation/permission edit → GET page 2; or warm cache as actor A → switch actor/permissions → GET same URI.
+10. **Never file unpromised live behavior as bugs**, yet when business workflows require stronger guarantees, upgrade the design and specification rather than pushing silent risk onto consumers.
 
-**Nguyên tắc cuối cùng:** Với mỗi chuỗi phân trang, hỏi **“tập dữ liệu tại mốc nào, theo thứ tự nào và sau những thay đổi nào vẫn được bảo đảm?”**. Với mỗi cache hit, hỏi **“request hiện tại có cùng ý nghĩa và caller hiện tại có cùng quyền nhận toàn bộ response đó không?”**. Nếu bộ kiểm thử trả lời được hai câu hỏi bằng **fixture, điều kiện cạnh tranh và assertions có thể tái hiện**, API mới có nền tảng tích hợp đáng tin cậy.
+**Final Rule:** For every pagination flow, ask **"which dataset, at what point in time, in what order, and under what mutations remains guaranteed?"** For every cache hit, ask **"does the current request have identical meaning and does the caller hold permission for the entire cached response?"** When your tests answer both questions using **reproducible fixtures, race barriers, and assertions**, your API provides a dependable integration foundation.

@@ -1,13 +1,13 @@
-# @SendTo, request–reply và truyền JMSCorrelationID
+# @SendTo, Request–Reply, and Propagating JMSCorrelationID
 
-> **Chương:** Spring JMS  
-> **Phạm vi:** Thiết kế một lời gọi request–reply qua Apache ActiveMQ Classic hoặc ActiveMQ Artemis bằng `@JmsListener`, `@SendTo` và `JmsTemplate`. Bài tập trung vào **địa chỉ trả lời (`JMSReplyTo`)**, **khóa tương quan (`JMSCorrelationID`)**, **cách requester chờ đúng phản hồi**, timeout, transaction và failure modes. Lab dùng **Spring Boot 3.3.5 / Spring JMS 6 / Java 17 / Jakarta JMS** kết nối ActiveMQ Classic; đây là các mốc minh họa API, **không phải khuyến nghị về phiên bản mới nhất hoặc hỗ trợ production**.
+> **Chapter:** Spring JMS  
+> **Scope:** Designing a request–reply call over Apache ActiveMQ Classic or ActiveMQ Artemis using `@JmsListener`, `@SendTo`, and `JmsTemplate`. This lesson focuses on **the reply destination (`JMSReplyTo`)**, **the correlation key (`JMSCorrelationID`)**, **how the requester awaits the right response**, timeouts, transactions, and failure modes. The lab uses **Spring Boot 3.3.5 / Spring JMS 6 / Java 17 / Jakarta JMS** connected to ActiveMQ Classic; these are illustrative API versions, **not recommendations for the latest release or production support**.
 
-## 1. Bài toán: gửi một command, đợi đúng response
+## 1. Problem: Send One Command, Wait for the Matching Response
 
-Dịch vụ tính phí gửi command `CalculateQuote(orderId=O-42)` đến queue `lab.rpc.requests`. Có thể có 20 replica của dịch vụ tính phí xử lý request, và đồng thời 100 requester đang chờ kết quả. Khi một worker hoàn thành, nó trả message `QuoteReady` về destination do requester chỉ định.
+A pricing service sends `CalculateQuote(orderId=O-42)` to queue `lab.rpc.requests`. Twenty replicas of the pricing service may handle requests while 100 requesters concurrently await results. When a worker finishes, it sends `QuoteReady` back to the destination specified by the requester.
 
-Trên JMS, broker không tự tạo quan hệ **HTTP request/response**. Đây là hai message, thường đi qua **hai destination**:
+In JMS, the broker does not automatically establish an **HTTP request/response** pair. These are two messages, typically traveling across **two destinations**:
 
 ```mermaid
 sequenceDiagram
@@ -22,36 +22,36 @@ sequenceDiagram
     A->>A: Verify correlation, decode result
 ```
 
-Ba giá trị thường gặp:
+Three common values:
 
-| Thuộc tính | Vai trò | Ai tạo/đọc? |
+| Attribute | Role | Who Sets / Reads It? |
 |---|---|---|
-| **`JMSReplyTo`** | `Destination` mà requester muốn response được gửi tới, có thể là queue chung hoặc temporary queue | **Requester đặt** trên request; worker/adapter chọn làm đích gửi reply |
-| **`JMSCorrelationID`** | Khóa string/byte để ghép **reply với một request logic** | Requester đặt convention; **responder truyền/đặt lại** theo convention; requester so khớp |
-| **`JMSMessageID`** | Định danh **message vật lý** do JMS provider quản lý khi gửi | Broker/provider cấp; request và reply thường có **hai JMSMessageID khác nhau** |
+| **`JMSReplyTo`** | `Destination` where the requester wants the response sent, either a shared queue or temporary queue | **Set by requester** on the request; chosen by worker/adapter as reply target |
+| **`JMSCorrelationID`** | String/byte key matching **a reply to a logical request** | Requester sets by convention; **responder propagates/sets it back** per convention; requester matches on it |
+| **`JMSMessageID`** | **Physical message** identifier managed by the JMS provider on send | Assigned by broker/provider; request and reply normally have **two different `JMSMessageID`s** |
 
-**Quy tắc quan trọng:** `JMSReplyTo` trả lời câu hỏi **“gửi response đi đâu?”**; `JMSCorrelationID` trả lời **“response này thuộc request nào?”**. Không dùng `JMSMessageID` của **response** làm mã request, không coi `@SendTo` là cơ chế tự động đối chiếu correlation.
+**Key rule:** `JMSReplyTo` answers **"where should the response go?"**; `JMSCorrelationID` answers **"which request does this response belong to?"**. Never use the **response's** `JMSMessageID` as the request key, and never assume `@SendTo` performs correlation matching automatically.
 
-### 1.1 Hai lựa chọn reply destination
+### 1.1 Two Reply Destination Options
 
-**Temporary reply destination:** mỗi lời gọi `JmsTemplate.sendAndReceive(...)` thông thường tạo một temporary queue trên connection, đặt nó vào `JMSReplyTo` của request rồi chờ response tại đó. Mỗi request có đích reply riêng nên không cần một JMS selector để tách phản hồi của những request khác nhau tại cùng một queue chung.
+**Temporary reply destination:** each `JmsTemplate.sendAndReceive(...)` call typically creates a temporary queue on the connection, puts it into the request's `JMSReplyTo`, and waits there for the response. Because each request gets its own reply destination, no JMS selector is needed to separate responses for different concurrent requests.
 
-**Shared reply queue:** requester chỉ định một queue cố định, ví dụ `lab.rpc.shared-replies`. Nhiều request/instance dùng chung destination; consumer cần **`JMSCorrelationID` và selector** hoặc một dispatcher ghép correlation với lời gọi đang chờ. Queue này có vòng đời độc lập, có thể giữ reply đến muộn hoặc mồ côi.
+**Shared reply queue:** the requester specifies a fixed queue, such as `lab.rpc.shared-replies`. Multiple requests/instances share one destination; consumers need **`JMSCorrelationID` plus a selector** or a dispatcher matching correlation IDs to waiting callers. This queue has an independent lifecycle and can hold late or orphaned replies.
 
-| Tiêu chí | Temporary reply queue | Shared reply queue |
+| Criterion | Temporary Reply Queue | Shared Reply Queue |
 |---|---|---|
-| Phân biệt các request | Mỗi lời gọi có một destination reply riêng | Cần `JMSCorrelationID` ổn định và quy tắc routing/selector |
-| Đơn giản để code | `JmsTemplate.sendAndReceive` | Tự tạo request, consumer chọn lọc hoặc dispatcher |
-| Vòng đời | Gắn với kết nối requester; không thích hợp để nhận sau khi requester chết | Queue có thể tiếp tục giữ response sau restart |
-| Áp lực broker | Tạo/hủy temporary destinations và consumer theo mỗi lời gọi | Có thể giảm churn nhưng cần quản lý pending requests, TTL, orphan replies |
-| Khi timeout | Temporary reply destination có thể bị hủy; response muộn không đến requester cũ | Reply muộn có thể tiếp tục nằm trong queue chung |
-| Khi scale nhiều instance | Dễ làm demo, nhưng request đồng thời cao gây overhead | Cần selector/dispatcher đúng, monitoring và giới hạn tài nguyên |
+| Separating requests | Each call has its own reply destination | Needs stable `JMSCorrelationID` and routing/selector rules |
+| Coding simplicity | `JmsTemplate.sendAndReceive` | Manual request construction, selective consumer or dispatcher |
+| Lifecycle | Tied to requester connection; unsuitable for receiving after requester dies | Queue can retain responses across restarts |
+| Broker overhead | Creates/deletes temporary destinations and consumers per call | Avoids churn, but must manage pending requests, TTL, orphan replies |
+| On timeout | Temporary reply destination may be deleted; late responses cannot reach the old requester | Late replies may linger in the shared queue |
+| Multi-instance scaling | Easy for demos, but high concurrent RPC causes overhead | Needs proper selector/dispatcher, monitoring, and resource limits |
 
-**Request–reply trên broker vẫn là trao đổi message bất đồng bộ** ở nền tảng. Việc requester chờ đồng bộ có thể làm giảm throughput, tạo timeout và kết nối bị giữ lâu. Đừng dùng nó thay HTTP/gRPC chỉ vì broker sẵn có nếu yêu cầu là RPC thời gian thực với deadline nghiêm ngặt.
+**Broker-based request–reply is still asynchronous messaging underneath.** Synchronous waiting reduces requester throughput, introduces timeouts, and holds connections longer. Do not replace HTTP/gRPC just because a broker is available when you need strict real-time RPC deadlines.
 
-## 2. `@SendTo` hoạt động thế nào trên một `@JmsListener`?
+## 2. How Does `@SendTo` Work on a `@JmsListener`?
 
-`@SendTo` của Spring Messaging được dùng để khai báo **destination trả lời mặc định** khi method listener trả về một giá trị. Ví dụ:
+Spring Messaging's `@SendTo` declares a **default reply destination** when a listener method returns a value. For example:
 
 ```java
 import org.springframework.jms.annotation.JmsListener;
@@ -64,31 +64,31 @@ public String handle(String request) {
 }
 ```
 
-Khi Spring JMS listener adapter nhận request:
+When the Spring JMS listener adapter receives a request:
 
-1. Chuyển JMS message thành tham số method qua message converter/resolvers.
-2. Gọi method; **giá trị khác `null`** có thể được chuyển thành JMS reply.
-3. Chọn reply destination: **`JMSReplyTo` trên request nếu có**; nếu không có, dùng destination mặc định từ `@SendTo` (hoặc default reply destination được cấu hình tương ứng).
-4. Chuyển kết quả thành JMS message và gửi đến destination đó, trong session/transaction của listener theo cấu hình.
+1. Converts the JMS message into method arguments via converters/resolvers.
+2. Invokes the method; a **non-`null` return value** is eligible to become a JMS reply.
+3. Selects the reply destination: **`JMSReplyTo` on the request if present**; otherwise falls back to the destination in `@SendTo` (or the configured default reply destination).
+4. Converts the return value to a JMS message and sends it to that destination, using the listener's configured session/transaction.
 
-Vì vậy `@SendTo("lab.rpc.default-replies")` **không bắt mọi reply đi vào queue này**. Nếu requester gửi `JMSReplyTo=temp-queue-123`, adapter gửi vào **temporary queue đó**. `@SendTo` chỉ là **fallback**. Nếu request không đặt `JMSReplyTo`, một return value có `@SendTo` vẫn có đích hợp lệ. Nếu không có cả hai, adapter có thể không tìm được đích trả lời và phát lỗi; cách xử lý lỗi/redelivery phụ thuộc listener container.
+Therefore `@SendTo("lab.rpc.default-replies")` **does not force every reply into that queue**. If the requester passed `JMSReplyTo=temp-queue-123`, the adapter sends to **that temporary queue**. `@SendTo` is only a **fallback**. If the request omits `JMSReplyTo`, returning a value with `@SendTo` still has a valid target. If both are absent, the adapter may fail to resolve a reply destination and raise an error; error/redelivery behavior depends on the listener container.
 
-### 2.1 Chọn đúng annotation và message converter
+### 2.1 Choosing the Right Annotations and Message Converter
 
 - `@JmsListener`: `org.springframework.jms.annotation.JmsListener`.
-- `@SendTo`: `org.springframework.messaging.handler.annotation.SendTo`, **không** phải một method trong JMS API.
-- Với Spring Boot 3/Spring 6, JMS API là **`jakarta.jms.*`**. Spring Boot 2/Spring 5 dùng `javax.jms.*`; không trộn hai namespace trên cùng client/wiring.
-- `String` return type với converter mặc định thường thành **JMS `TextMessage`**. Với DTO tùy biến, cần cấu hình converter JSON/text an toàn; nếu dùng mặc định với object `Serializable` có thể dẫn đến `ObjectMessage`, điều không nên chọn bừa cho các boundary không tin cậy.
-- Return `void` hoặc `null` nghĩa là không có giá trị response tự động tương ứng. Khi cần reply nhiều message hoặc streaming, thiết kế producer/adapter riêng thay vì cố biến một return thành stream.
+- `@SendTo`: `org.springframework.messaging.handler.annotation.SendTo`, **not** a JMS API method.
+- With Spring Boot 3 / Spring 6, the JMS API is **`jakarta.jms.*`**. Spring Boot 2 / Spring 5 uses `javax.jms.*`; never mix both namespaces in the same client/wiring.
+- Returning `String` with the default converter normally creates a **JMS `TextMessage`**. For custom DTOs, configure a safe JSON/text converter; defaulting to `Serializable` objects can produce `ObjectMessage`, which should be avoided across untrusted boundaries.
+- Returning `void` or `null` means no automatic reply message is sent. For multiple replies or streaming, build an explicit producer/adapter instead of trying to force a single return value into a stream.
 
-### 2.2 Có phải Spring tự truyền `JMSCorrelationID`?
+### 2.2 Does Spring Automatically Propagate `JMSCorrelationID`?
 
-**Trong đường trả lời tự động qua Spring JMS listener adapter**, response thường được hậu xử lý bằng cách:
+**In Spring JMS listener adapter's automatic reply path**, the response is typically post-processed as follows:
 
-1. Nếu request có **`JMSCorrelationID`**, đặt **cùng giá trị** lên response.
-2. Nếu request **không có `JMSCorrelationID`**, adapter có thể dùng **`JMSMessageID` của request** làm correlation ID của response theo quy tắc request–reply mà Spring hỗ trợ.
+1. If the request has **`JMSCorrelationID`**, copy **that same value** onto the response.
+2. If the request **lacks `JMSCorrelationID`**, the adapter can use the **request's `JMSMessageID`** as the response's correlation ID per Spring's request–reply convention.
 
-Đó là **hành vi adapter của Spring JMS**, **không phải JMS provider có nghĩa vụ tự truyền mọi header khi ứng dụng tự tạo reply**. Nếu thay `@SendTo` bằng mã gửi reply thủ công hoặc kết nối với một service khác framework, **phải tự kiểm chứng và đặt correlation theo contract**. Không dùng việc fallback sang request JMSMessageID để thay thế một **business request ID ổn định qua retry**.
+That is **Spring JMS adapter behavior**, **not a guarantee that the JMS provider copies headers when application code sends replies manually**. If you replace `@SendTo` with manual reply code or integrate with another framework, **explicitly verify and set correlation per contract**. Never rely on fallback to the request's `JMSMessageID` as a substitute for a **business request ID stable across retries**.
 
 ```text
 Request:
@@ -96,17 +96,17 @@ Request:
   JMSCorrelationID  = req-e8f4
   JMSReplyTo        = temporary-queue-A
 
-Reply tự động từ listener:
-  JMSMessageID      = ID:broker:102     (ID vật lý MỚI)
-  JMSCorrelationID  = req-e8f4          (dùng để ghép request)
+Automatic reply from listener:
+  JMSMessageID      = ID:broker:102     (NEW physical ID)
+  JMSCorrelationID  = req-e8f4          (used to match request)
   Destination       = temporary-queue-A
 ```
 
-**Chú ý:** `JMSMessageID` được JMS provider gán theo cơ chế của nó; số liệu trên là sơ đồ minh họa, không phải định dạng/giá trị chắc chắn của mọi broker.
+**Note:** `JMSMessageID` is assigned by the JMS provider according to its own format; the values above are illustrative, not guaranteed formatting across all brokers.
 
-## 3. Luồng A — requester dùng `JmsTemplate.sendAndReceive`
+## 3. Flow A — Requester Using `JmsTemplate.sendAndReceive`
 
-Spring `JmsTemplate` có phương thức đồng bộ để gửi một request rồi chờ reply. Với destination name và `MessageCreator`:
+Spring `JmsTemplate` provides a synchronous method to send a request and await a reply. With a destination name and `MessageCreator`:
 
 ```java
 Message reply = jmsTemplate.sendAndReceive(
@@ -118,14 +118,14 @@ Message reply = jmsTemplate.sendAndReceive(
         });
 ```
 
-Trong mẫu này `Message` và `TextMessage` là **`jakarta.jms`** với Spring Boot 3. `JmsTemplate` sẽ chuẩn bị temporary reply destination và gắn `JMSReplyTo` vào request trong luồng `sendAndReceive`; lập trình viên **không phải tự đặt một queue cố định cho reply**.
+In this snippet `Message` and `TextMessage` come from **`jakarta.jms`** on Spring Boot 3. `JmsTemplate` prepares a temporary reply destination and sets `JMSReplyTo` on the request during `sendAndReceive`; the developer **does not manually assign a fixed reply queue**.
 
-**Điểm cần nhớ:**
+**Key points to remember:**
 
-- Thiết lập **`receiveTimeout` hữu hạn**. Không có timeout hợp lý có thể làm caller treo khi worker lỗi hoặc reply bị mất. Với Spring `JmsTemplate`, `null` response thường có nghĩa chờ quá timeout, **không chứng minh worker chưa xử lý**.
-- Nếu caller đã đặt `JMSCorrelationID`, hãy kiểm tra response có giữ đúng giá trị. Với temporary destination riêng, selector theo correlation thường **không phải điều kiện bắt buộc để lấy đúng response**, nhưng **kiểm tra correlation vẫn hữu ích** để xác nhận hợp đồng.
-- Temporary queue phụ thuộc connection/client còn sống. Nếu requester đã timeout/đóng connection, worker có thể xử lý xong nhưng **không gửi được reply vào destination cũ**.
-- `sendAndReceive` chỉ điều phối thao tác messaging, **không đảm bảo business exactly-once** khi caller retry sau timeout.
+- Configure a finite **`receiveTimeout`**. Without a reasonable timeout, the caller can block indefinitely if the worker fails or the reply is lost. In `JmsTemplate`, a `null` response usually means timeout expired—**not proof the worker never processed it**.
+- Even if the caller sets `JMSCorrelationID`, verify the response carries the expected value. With a dedicated temporary destination, a correlation selector is **usually unnecessary to separate replies**, yet **validating correlation remains valuable** to confirm the contract.
+- Temporary queues depend on the client connection staying open. If the requester times out and closes its connection, the worker may finish processing yet **fail to deliver the reply to the deleted destination**.
+- `sendAndReceive` only coordinates messaging; it **does not guarantee business exactly-once** when callers retry after timeouts.
 
 ```mermaid
 sequenceDiagram
@@ -135,22 +135,22 @@ sequenceDiagram
     R->>B: Create temporary reply queue T
     R->>B: SEND request (JMSReplyTo=T, correlation=C)
     B-->>W: Deliver request
-    W->>W: Tính kết quả
+    W->>W: Compute result
     W->>B: Reply to T (correlation=C)
     B-->>R: Receive reply from T
-    R->>R: So khớp C và xử lý result
-    Note over R: Đóng consumer/temp destination khi kết thúc lời gọi
+    R->>R: Match C and process result
+    Note over R: Close consumer/temp destination when call ends
 ```
 
-## 4. Lab Spring Boot 3 + ActiveMQ Classic
+## 4. Lab: Spring Boot 3 + ActiveMQ Classic
 
-Lab này có **một process Spring Boot** vừa chứa listener, vừa khởi tạo một request khi ứng dụng chạy. Hai vai trò nằm cùng JVM chỉ để thực hành; production có thể tách thành hai service mà **không đổi hợp đồng JMS**.
+This lab runs **one Spring Boot process** hosting both the listener and an initial request runner on startup. Putting both roles in one JVM is solely for hands-on practice; production splits them into separate services with **the exact same JMS contract**.
 
-**Điều kiện:**
+**Prerequisites:**
 
-- JDK 17, Maven, một **ActiveMQ Classic broker** có OpenWire tại `tcp://127.0.0.1:61616` và quyền tạo **temporary queue**.
-- Spring Boot **3.3.5** (mốc API minh họa); Spring JMS 6 dùng **`jakarta.jms`**. Trong một ứng dụng Boot 2 phải đổi về thư viện/import `javax.jms` tương ứng, không chép nguyên lab.
-- Queue thực hành `lab.rpc.requests` và `lab.rpc.default-replies`; chỉ sử dụng môi trường lab.
+- JDK 17, Maven, an **ActiveMQ Classic broker** exposing OpenWire at `tcp://127.0.0.1:61616` with permission to create **temporary queues**.
+- Spring Boot **3.3.5** (illustrative API milestone); Spring JMS 6 uses **`jakarta.jms`**. In a Boot 2 app, switch to matching `javax.jms` libraries/imports instead of copying this lab verbatim.
+- Lab queues `lab.rpc.requests` and `lab.rpc.default-replies`; use only in a lab environment.
 
 ### 4.1 `pom.xml`
 
@@ -188,11 +188,11 @@ Lab này có **một process Spring Boot** vừa chứa listener, vừa khởi t
 </project>
 ```
 
-Boot dependency management chọn Spring JMS và client Classic **Jakarta-compatible** tương ứng. Không thêm `javax.jms-api` hoặc client Classic `javax` vào cùng application. Nếu dùng Artemis, thay **starter**, client và cấu hình endpoint theo broker Artemis thực tế; cú pháp JMS method của ví dụ vẫn là Jakarta, nhưng không mặc định dùng một provider client khác để nói OpenWire.
+Boot dependency management selects Spring JMS and the matching **Jakarta-compatible** Classic client. Do not add `javax.jms-api` or `javax`-based Classic clients to the same app. If using Artemis, swap the **starter**, client, and endpoint configuration to match your Artemis broker; the Jakarta JMS method syntax remains the same, yet do not expect a different provider client to speak OpenWire.
 
 ### 4.2 `application.yml`
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 spring:
@@ -202,11 +202,11 @@ spring:
     pub-sub-domain: false
 ```
 
-Ví dụ giả định broker lab có kết nối được từ host đang chạy app. Nếu yêu cầu authentication, cấu hình `spring.activemq.user`/`spring.activemq.password` bằng biến môi trường hoặc secret management, không commit credential thật trong repository. Queue có thể phải được tạo trước theo security/destination policy của broker.
+The example assumes the lab broker is reachable from the host running the app. If authentication is enabled, set `spring.activemq.user`/`spring.activemq.password` via environment variables or secret management—never commit real credentials to the repository. Queues may need to be pre-created depending on broker security/destination policy.
 
-### 4.3 Responder có `@JmsListener` và `@SendTo`
+### 4.3 Responder with `@JmsListener` and `@SendTo`
 
-Tạo `src/main/java/lab/rpc/RpcResponder.java`:
+Create `src/main/java/lab/rpc/RpcResponder.java`:
 
 ```java
 package lab.rpc;
@@ -234,11 +234,11 @@ public class RpcResponder {
 }
 ```
 
-Ứng dụng dùng return `String` để Spring converter tạo `TextMessage`. `@SendTo` khai báo default reply queue. Khi request có `JMSReplyTo` do `JmsTemplate.sendAndReceive` đặt, **đích động đó được ưu tiên**. Trong tình huống command không hợp lệ, handler ném exception: không có reply thành công; khả năng request bị redeliver, vào DLQ hoặc bị loại phụ thuộc transaction và policy.
+Returning `String` lets Spring's converter produce a `TextMessage`. `@SendTo` declares the default reply queue. When a request includes `JMSReplyTo` set by `JmsTemplate.sendAndReceive`, **that dynamic destination takes precedence**. For invalid commands, the handler throws an exception: no success reply is sent; whether the request is redelivered, routed to DLQ, or dropped depends on transaction and broker policy.
 
-### 4.4 ApplicationRunner thực hiện round-trip và xác minh correlation
+### 4.4 ApplicationRunner Performing Round-Trip and Verifying Correlation
 
-Tạo `src/main/java/lab/rpc/RpcApplication.java`:
+Create `src/main/java/lab/rpc/RpcApplication.java`:
 
 ```java
 package lab.rpc;
@@ -277,7 +277,7 @@ public class RpcApplication {
     @Bean
     ApplicationRunner requestOnce(JmsTemplate jmsTemplate) {
         return args -> {
-            // Chờ tối đa 5 giây, thay vì vô hạn nếu không có response.
+            // Wait at most 5 seconds rather than forever if no response arrives.
             jmsTemplate.setReceiveTimeout(5_000L);
 
             String correlationId = "req-" + UUID.randomUUID();
@@ -287,8 +287,8 @@ public class RpcApplication {
                         TextMessage request = session.createTextMessage(
                                 "quote:O-42");
                         request.setJMSCorrelationID(correlationId);
-                        // Không tự set JMSReplyTo:
-                        // sendAndReceive tạo temporary reply queue.
+                        // Do not manually set JMSReplyTo:
+                        // sendAndReceive creates a temporary reply queue.
                         return request;
                     });
 
@@ -311,33 +311,33 @@ public class RpcApplication {
 }
 ```
 
-Chạy tại thư mục dự án:
+Run from the project directory:
 
 ```bash
 mvn clean package
 mvn spring-boot:run
 ```
 
-**Kết quả kỳ vọng** (với broker và quyền truy cập đúng):
+**Expected output** (with broker running and permissions valid):
 
 ```text
 CORRELATION VERIFIED: req-<UUID>
 REPLY: quote-ok:O-42
 ```
 
-Ký hiệu `<UUID>` ở trên chỉ là placeholder của **output**, không phải một ID cụ thể. `ApplicationRunner` chạy một request tại startup; ứng dụng có listener nên không tự thoát sau khi in kết quả. Dùng Ctrl+C để dừng lab.
+`<UUID>` above is an **output placeholder**, not a literal ID. `ApplicationRunner` sends one request at startup; because the app hosts a listener, it stays running after printing the result. Press Ctrl+C to stop the lab.
 
-**Ranh giới transaction:** `factory.setSessionTransacted(true)` tạo JMS local transaction cho listener. Trong đường xử lý response tự động, request consumption và reply send do listener adapter thực hiện trong session có thể được commit/rollback theo container. Điều đó **không biến** thao tác database/HTTP bên ngoài thành một phần của JMS transaction. `JmsTemplate` phía requester có lifetime và session riêng; chờ đúng reply không đồng nghĩa business effect chỉ xảy ra một lần.
+**Transaction boundary:** `factory.setSessionTransacted(true)` creates a local JMS transaction for the listener. In automatic reply handling, request consumption and reply sending executed by the listener adapter on that session can commit/roll back together via the container. That **does not turn** external database/HTTP calls into part of the JMS transaction. The requester's `JmsTemplate` has its own lifetime and session; receiving a matching reply does not imply the business effect happened only once.
 
-**Lưu ý về thời gian:** listener có thể bắt đầu sau thời điểm startup tùy môi trường, hoặc broker có thể chậm. Nếu timeout của demo quá ngắn, tăng trong **lab**, kiểm queue, listener container logs và quyền temp destinations. Không xem timeout là bằng chứng responder đã rollback.
+**Timing note:** depending on the environment, the listener may finish starting slightly later or the broker may be slow. If the demo times out too soon, increase the timeout in the **lab**, and inspect queues, listener container logs, and temporary-destination permissions. Never treat a timeout as proof that the responder rolled back.
 
-## 5. Luồng B — shared reply queue và JMS selector theo correlation
+## 5. Flow B — Shared Reply Queue and JMS Selector by Correlation
 
-Đôi khi phải dùng reply queue cố định: client nhiều ngôn ngữ, quy trình có worker stateless, giới hạn chính sách temporary destinations, hoặc muốn quan sát message trả lời sau khi requester restart. Khi đó **bạn tự chịu trách nhiệm correlation**.
+Sometimes a fixed reply queue is required: polyglot clients, stateless workers, temporary-destination policy restrictions, or needing replies to survive requester restarts. In that case **you are responsible for correlation**.
 
-### 5.1 Gửi vào queue chung và lọc response đúng ID
+### 5.1 Sending to a Shared Queue and Filtering the Matching Response
 
-Ví dụ service gọi **cùng responder ở mục 4** (giữ `@SendTo` fallback):
+Example service calling **the same responder from Section 4** (keeping `@SendTo` fallback):
 
 ```java
 package lab.rpc;
@@ -367,7 +367,7 @@ public class SharedReplyGateway {
             return request;
         });
 
-        // Correlation ID do chính code tạo từ UUID, không phải input tùy ý.
+        // Correlation ID is generated from UUID by code, not arbitrary input.
         String selector = "JMSCorrelationID = '" + correlationId + "'";
         Message response = jmsTemplate.receiveSelected(replyQueue, selector);
 
@@ -386,23 +386,23 @@ public class SharedReplyGateway {
 }
 ```
 
-**Để timeout không vô hạn**, `JmsTemplate` dùng ở service phải có `receiveTimeout` hữu hạn (như cấu hình tại startup ở lab, hoặc cấu hình bean riêng). Trong app production nên thiết lập timeout tại cấu hình dependency chung, không gọi setter trên shared bean từ nhiều request đang chạy.
+**To avoid infinite waits**, the `JmsTemplate` used by this service must have a finite `receiveTimeout` (configured at startup in the lab, or on a dedicated bean). In production apps, set timeout in shared dependency configuration rather than calling setters on a shared bean from concurrent requests.
 
-Vì có `request.setJMSReplyTo(session.createQueue(replyQueue))`, Spring JMS adapter **gửi response tới `lab.rpc.shared-replies`**, không phải `lab.rpc.default-replies` trong `@SendTo`. `JMSCorrelationID` được echo từ request. Consumer dùng `JMS selector` để chỉ nhận message có correlation ID bằng chuỗi UUID vừa tạo.
+Because `request.setJMSReplyTo(session.createQueue(replyQueue))` is set, the Spring JMS adapter **sends the response to `lab.rpc.shared-replies`**, not `lab.rpc.default-replies` from `@SendTo`. `JMSCorrelationID` is echoed from the request. The consumer uses a `JMS selector` to receive only messages matching the generated UUID correlation ID.
 
-**Về selector:** ký tự được đưa vào expression JMS selector phải được escape/validate nếu lấy từ input ngoài. Ví dụ cố ý tạo ID bằng UUID dưới quyền kiểm soát của ứng dụng, nên không có dấu nháy đơn để tiêm vào selector. Trong hệ thống thật, nếu ID nhận từ hệ thống khác, chỉ chấp nhận định dạng allowlist hoặc escape chính xác trước khi xây selector. Selector hỗ trợ lọc, **không phải cơ chế xác thực hay bảo vệ quyền truy cập**.
+**About selectors:** any value interpolated into a JMS selector expression must be escaped/validated if derived from external input. This example intentionally constructs the ID from a UUID under application control, avoiding single-quote injection. In real systems, if an ID arrives from another system, enforce an allowlist format or escape properly before constructing selectors. Selectors filter messages—they are **not an authentication or access-control mechanism**.
 
-### 5.2 Vì sao không dùng một consumer không selector trên shared queue?
+### 5.2 Why Not Use an Unfiltered Consumer on a Shared Queue?
 
-Giả sử có 2 requester và 2 reply:
+Suppose there are 2 requesters and 2 replies:
 
 ```text
-Requester A: correlation=req-A, đợi shared-replies
-Requester B: correlation=req-B, đợi shared-replies
-Reply cho B đến trước reply cho A.
+Requester A: correlation=req-A, waiting on shared-replies
+Requester B: correlation=req-B, waiting on shared-replies
+Reply for B arrives before reply for A.
 ```
 
-Nếu A chỉ gọi `receive("lab.rpc.shared-replies")`, broker có thể giao **reply của B** cho A. Việc A kiểm tra correlation **sau khi đã nhận** không tự trả lại message cho B nếu nó đã bị ACK. Dùng **selector ngay khi tạo consumer** hoặc một **dispatcher duy nhất** nhận rồi route theo correlation đến promise/future đang đợi.
+If A simply calls `receive("lab.rpc.shared-replies")`, the broker can hand **B's reply** to A. Checking correlation **after receiving** does not give the message back to B once ACKed. Use a **selector at consumer creation** or a **single dispatcher** that receives and routes by correlation ID to waiting promises/futures.
 
 ```mermaid
 flowchart LR
@@ -412,24 +412,24 @@ flowchart LR
     B --> CB["Caller B"]
 ```
 
-Trong ví dụ `receiveSelected`, mỗi lời gọi thường tạo/đóng một consumer và có chi phí broker. Với concurrency cao, một **reply listener dài hạn** cộng concurrent map `correlationId → pending future` có thể phù hợp hơn, nhưng phải xử lý:
+In the `receiveSelected` example, each call typically creates and closes a consumer, incurring broker overhead. Under high concurrency, a **long-lived reply listener** paired with a concurrent map `correlationId → pending future` scales better, provided you handle:
 
-- Thread-safe registration **trước khi** request được publish để tránh reply đến trước khi map có entry.
-- Timeout và hủy future để tránh memory leak.
-- Reply đến muộn sau timeout hoặc process restart (orphan reply).
-- Giới hạn số pending requests, TTL của reply và retention/DLQ.
-- Nhiều replica: không thể chỉ dùng map nội bộ JVM nếu reply có thể đến instance khác. Dùng queue reply phân vùng theo instance, consistent routing hoặc shared state/dispatcher theo contract.
+- Thread-safe registration **before** publishing the request so a fast reply never arrives before the map entry exists.
+- Timeouts and future cancellation to prevent memory leaks.
+- Late replies arriving after timeout or process restart (orphan replies).
+- Bounding pending requests, reply TTL, and queue retention/DLQ.
+- Multiple replicas: an in-JVM map does not work if replies can land on a different instance. Use per-instance partitioned reply queues, consistent routing, or a shared state/dispatcher per contract.
 
-**Không dùng một reply queue chung rồi hy vọng selector theo JMSMessageID của reply khớp JMSMessageID request**: hai message có ID vật lý riêng.
+**Never use a shared reply queue expecting a selector on the reply's `JMSMessageID` to match the request's `JMSMessageID`**: the two messages have distinct physical IDs.
 
-## 6. Khi tự tạo response: phải đặt header nào?
+## 6. When Sending a Response Manually: Which Headers Must Be Set?
 
-`@SendTo` phù hợp request–reply đơn giản: một message vào, một kết quả trả về. Nhưng khi handler gửi response **thủ công** qua `JmsTemplate` hay JMS producer (ví dụ gửi sau khi workflow hoàn thành), không được mặc định framework sẽ copy `JMSReplyTo`/`JMSCorrelationID` hộ.
+`@SendTo` works for simple request–reply: one message in, one return value out. When a handler sends a response **manually** via `JmsTemplate` or a JMS producer (e.g., after a workflow completes), never assume the framework copies `JMSReplyTo`/`JMSCorrelationID` for you.
 
-Đoạn mã JMS API minh họa **một request và một reply trên cùng session**:
+JMS API snippet showing **one request and one reply on the same session**:
 
 ```java
-// Áp dụng khi bạn thật sự tự quản JMS Message/Session.
+// Applies when directly managing JMS Message/Session.
 Destination replyTo = incomingRequest.getJMSReplyTo();
 if (replyTo == null) {
     throw new IllegalArgumentException("Missing JMSReplyTo");
@@ -437,7 +437,7 @@ if (replyTo == null) {
 
 String correlation = incomingRequest.getJMSCorrelationID();
 if (correlation == null || correlation.isBlank()) {
-    // Chọn một convention đã thỏa thuận với requester.
+    // Follow a convention agreed upon with the requester.
     correlation = incomingRequest.getJMSMessageID();
 }
 if (correlation == null) {
@@ -454,28 +454,28 @@ try {
 }
 ```
 
-Ở đây `incomingRequest`, `session` là biến do method xử lý JMS đã có; snippet chỉ minh họa phần **chọn reply destination và đặt correlation**. Nó **không phải** một method Spring listener hoàn chỉnh. Nếu session transacted, phải commit/rollback theo trách nhiệm người sở hữu session; nếu adapter/Framework đã định gửi reply tự động, **không vừa return value vừa gửi thủ công**, tránh tạo **hai response** cho cùng request.
+Here `incomingRequest` and `session` come from the enclosing JMS handler; the snippet illustrates **choosing the reply destination and setting correlation**. It is **not** a complete Spring listener method. If the session is transacted, commit/rollback belongs to the session owner; if the framework/adapter is already configured to send an automatic reply, **never both return a value and send manually**, which would emit **two responses** for one request.
 
-### 6.1 Hai convention được gặp trong tích hợp
+### 6.1 Two Common Integration Conventions
 
-| Convention | Request | Reply | Ưu/nhược |
+| Convention | Request | Reply | Pros / Cons |
 |---|---|---|---|
-| **Correlation ID tự tạo** | Requester đặt `JMSCorrelationID=C` trước send | Responder đặt `JMSCorrelationID=C` | Ổn định qua retry nếu chọn giữ cùng business request ID; dễ map |
-| **Message-ID correlation** | Requester lấy `JMSMessageID=M` sau send | Responder đặt `JMSCorrelationID=M` | Phụ thuộc ID do broker cấp; khó giữ cố định khi resend request |
+| **Caller-generated Correlation ID** | Requester sets `JMSCorrelationID=C` before send | Responder sets `JMSCorrelationID=C` | Stable across retries if keeping the same business request ID; easy to map |
+| **Message-ID correlation** | Requester reads `JMSMessageID=M` after send | Responder sets `JMSCorrelationID=M` | Relies on broker-assigned ID; harder to keep stable when resending requests |
 
-Một số adapter (gồm đường reply tự động của Spring JMS) dùng convention thứ hai **khi request không có correlation ID**. Điều đó không làm convention thứ hai trở thành chuẩn bắt buộc với mọi provider/service. Trong hệ thống nhiều ngôn ngữ/broker, hãy **ghi rõ convention trong hợp đồng tích hợp và test bằng message thật**.
+Some adapters (including Spring JMS's automatic reply path) fall back to the second convention **when the request lacks a correlation ID**. That does not make the second convention mandatory across all providers/services. In polyglot/multi-broker systems, **document the convention explicitly in the integration contract and test with real messages**.
 
-**Không dùng `eventId` của nghiệp vụ như một mã phiên duy nhất mà chưa định nghĩa retry:** nếu cùng sự kiện logic được gọi lại, dùng cùng business id cho dedupe; còn mỗi **attempt** có thể cần ID riêng để định tuyến reply. Có thể mang cả `businessRequestId` trong payload và `JMSCorrelationID` của attempt. Cách chọn phụ thuộc yêu cầu tránh trùng và retry, nhưng phải nhất quán.
+**Do not reuse a business `eventId` as a single attempt identifier without defining retry behavior:** when retrying the same logical event, keep the same business ID for deduplication while giving each **attempt** its own ID if needed to route replies. You can carry `businessRequestId` in the payload alongside an attempt-scoped `JMSCorrelationID`. Whichever split you choose for dedupe vs. retry routing, keep it consistent.
 
-## 7. Timeout, duplicate và transaction: request–reply không phải exactly-once
+## 7. Timeouts, Duplicates, and Transactions: Request–Reply Is Not Exactly-Once
 
-### 7.1 Ba cửa sổ lỗi đáng nhớ
+### 7.1 Three Failure Windows Worth Remembering
 
-| Thời điểm lỗi | Requester quan sát | Broker/responder có thể đã làm | Thiết kế cần có |
+| Failure Point | What Requester Sees | What Broker / Responder May Have Done | Required Design |
 |---|---|---|---|
-| Trước khi broker nhận request | Send/connection error | Request có thể chưa tồn tại | Retry có backoff, xác định unknown outcome |
-| Broker nhận và worker **đã commit DB**, nhưng reply mất | Timeout | Nghiệp vụ có thể đã hoàn tất | Business request ID + idempotency; không retry như lần tạo nghiệp vụ mới |
-| Responder gửi reply, requester's temp queue bị hủy sau timeout | Timeout hoặc không nhận được reply | Worker có thể đã xử lý xong; send reply có thể thất bại | Response status query/reconciliation, deadline, theo dõi orphan/reply failure |
+| Before broker accepts request | Send/connection error | Request may not exist yet | Retry with backoff; handle unknown outcome |
+| Broker delivered and worker **committed DB**, then reply was lost | Timeout | Business action may already be complete | Business request ID + idempotency; never retry as a brand-new business action |
+| Responder sends reply after requester timed out and deleted temp queue | Timeout or missed reply | Worker finished; reply send may fail | Status query / reconciliation endpoint, deadlines, orphan/reply-failure monitoring |
 
 ```mermaid
 sequenceDiagram
@@ -485,129 +485,129 @@ sequenceDiagram
     participant D as Database
     R->>B: SEND request id=E1
     B->>W: Deliver E1
-    W->>D: COMMIT nghiệp vụ E1
-    Note over R: Timeout, temporary reply queue bị đóng
-    W--xB: Reply gửi muộn / lỗi đích reply
+    W->>D: COMMIT business work E1
+    Note over R: Timeout, temporary reply queue closed
+    W--xB: Late reply / invalid reply target
     R->>B: Retry E1
-    B->>W: Deliver E1 lần nữa
-    W->>D: Dedupe E1, không làm lại side effect
-    W->>B: Reply với trạng thái đã xử lý
+    B->>W: Deliver E1 again
+    W->>D: Dedupe E1, skip repeating side effect
+    W->>B: Reply with processed status
 ```
 
-**Timeout không hủy việc đã gửi**. Requester thấy `null` từ `sendAndReceive` hoặc exception **không đủ** để kết luận DB chưa commit. Retry nên mang `businessRequestId` ổn định; bên nhận lưu marker unique trong cùng DB transaction với thay đổi nghiệp vụ và có thể tái dựng kết quả khi duplicate.
+**Timeout does not cancel an already-sent request.** Seeing `null` or an exception from `sendAndReceive` is **insufficient** to conclude the DB never committed. Retries must carry a stable `businessRequestId`; the receiver saves a unique marker inside the same DB transaction as business changes and can reconstruct the response on duplicate deliveries.
 
-### 7.2 Phạm vi transaction JMS
+### 7.2 Scope of the JMS Transaction
 
-Với `DefaultJmsListenerContainerFactory.setSessionTransacted(true)`, Spring listener container sử dụng local JMS transaction để xác nhận message sau xử lý. Đường `@JmsListener` trả reply qua adapter có thể nằm trong cùng session JMS đó theo cách provider/container triển khai.
+With `DefaultJmsListenerContainerFactory.setSessionTransacted(true)`, the Spring listener container uses a local JMS transaction to acknowledge the message after processing. A `@JmsListener` sending a reply via the adapter can participate in that same JMS session depending on provider/container implementation.
 
-Tuy nhiên:
+However:
 
-- Transaction JMS **không tự bao gồm JDBC** hoặc REST/HTTP call. DB commit trước JMS commit vẫn có cửa sổ duplicate.
-- Gửi reply qua **một `JmsTemplate` khác** có thể dùng connection/session khác, không mặc nhiên chung transaction với việc nhận request.
-- Nếu handler ném exception, container có thể rollback và request được giao lại theo redelivery policy; requester có thể timeout ngay cả khi request còn retry.
-- Nếu trả lời sau khi DB đã commit mà message reply được gửi lại, requester phải chịu được **duplicate reply** hoặc reply đến sau khi request hoàn tất.
-- Nếu cần broker+DB transaction chung, phải cân nhắc XA/JTA thực sự, với chi phí/recovery; không dùng `@SendTo` như shortcut transaction phân tán.
+- JMS transactions **do not automatically cover JDBC** or REST/HTTP calls. DB commit before JMS commit still leaves a duplicate window.
+- Sending a reply through **a different `JmsTemplate`** may acquire a different connection/session and not share the incoming receive transaction.
+- If the handler throws an exception, the container rolls back and the request may redeliver per policy; the requester may time out even while retries remain pending.
+- If a reply is sent again after DB already committed, the requester must tolerate **duplicate replies** or replies arriving after completion.
+- True broker+DB atomicity requires real XA/JTA with its operational and recovery overhead; never treat `@SendTo` as a distributed transaction shortcut.
 
-**Lựa chọn vận hành thực dụng:** một handler idempotent theo business request ID, ghi kết quả bền vững, gửi response như một hành động có thể thử lại; caller có thể hỏi lại trạng thái khi response mất.
+**Pragmatic operational pattern:** make handlers idempotent by business request ID, persist the result durably, treat sending the response as retryable, and let callers query status if a response is lost.
 
-### 7.3 Deadline, TTL và retry policy
+### 7.3 Deadlines, TTL, and Retry Policy
 
-Một request chờ 5 giây không có nghĩa message trên broker tự hết hạn sau 5 giây. **Receive timeout** chỉ giới hạn thời gian chờ của caller. Nếu muốn bỏ qua công việc đã quá hạn, cần **message expiration/deadline trong payload** và logic responder kiểm tra hạn thực thi.
+Waiting 5 seconds on a request does not expire the message on the broker after 5 seconds. **Receive timeout** only caps how long the caller waits. To skip expired work, include an **expiration/deadline in the payload** and have the responder check it before executing.
 
-Nếu dùng TTL trên JMS message, lưu ý:
+When setting JMS message TTL, remember:
 
-- TTL không giết một handler đang chạy hay rollback database.
-- Message hết hạn trước khi worker nhận có thể không được xử lý hoặc đi theo expiry/DLQ policy.
-- Reply có thể bị giữ trên shared queue sau khi caller không còn tồn tại nếu không đặt TTL/retention thích hợp.
-- Cần phân biệt **deadline nghiệp vụ**, timeout chờ reply và TTL broker: ba thời điểm khác nhau.
+- TTL does not abort an already-running handler or roll back a database.
+- Messages expiring before a worker receives them may be discarded or routed per expiry/DLQ policy.
+- Replies on a shared queue can linger after callers are gone unless TTL/retention is configured.
+- Distinguish **business deadline**, caller reply timeout, and broker TTL: three different clocks.
 
-Không retry đồng loạt với cùng timeout ngắn tạo **retry storm**. Đặt concurrency limit, circuit breaker và exponential backoff; ghi metric elapsed/timeout/retry theo `businessRequestId`. Không log payload chứa token hoặc dữ liệu nhạy cảm.
+Avoid simultaneous retries with short fixed timeouts causing **retry storms**. Enforce concurrency caps, circuit breakers, and exponential backoff; log elapsed/timeout/retry metrics keyed by `businessRequestId`. Never log payloads containing tokens or sensitive data.
 
-## 8. Những lỗi thường gặp khi dùng `@SendTo`
+## 8. Common Pitfalls When Using `@SendTo`
 
-| Triệu chứng | Kiểm tra trước tiên | Vì sao xảy ra |
+| Symptom | Check First | Why It Happens |
 |---|---|---|
-| Listener trả `String` nhưng caller timeout | `JMSReplyTo` trên request, permission temp queue, listener log và broker reply destination | Reply có thể gửi sai đích hoặc không gửi được |
-| Reply xuất hiện ở `lab.rpc.default-replies` dù caller muốn chờ temporary queue | Caller thực tế chỉ dùng `convertAndSend` thay vì `sendAndReceive` hoặc quên `JMSReplyTo` | `@SendTo` là fallback |
-| Reply không có `JMSCorrelationID` mong đợi | Header request, client API/adapter và response path thực tế | Code gửi reply thủ công không copy correlation, hoặc convention khác |
-| Hai concurrent callers nhận nhầm reply | Shared queue consumer không selector hoặc dispatcher sai | Queue không gắn response với caller theo bản chất |
-| App nhận reply nhưng code cast thất bại | Reply là `BytesMessage`/custom converter, không phải `TextMessage` | Khác message converter/contract |
-| Requester timeout, business đã chạy | DB commit trước khi reply tới caller | Không có transaction chung với thời gian chờ |
-| Consumer xử lý lặp khi requester retry | Hai message vật lý cùng một sự kiện logic | Thiếu business idempotency |
-| `@SendTo` method trả null hoặc void | Không có return value để chuyển thành JMS reply | Cần trả kết quả hoặc gửi response chủ động |
-| `No reply destination` hoặc lỗi send reply | Request không có `JMSReplyTo` và không có default destination, hoặc destination không hợp lệ | Thiếu contract reply routing |
-| Message kẹt DLQ/retry | Handler ném exception hoặc response send thất bại trong transaction | Kiểm redelivery policy, session transacted và DLQ |
-| Hết temporary destinations/consumer resources | Tải RPC đồng thời quá cao, kết nối/consumer tạo-hủy liên tục | Giảm concurrency, cân nhắc reply dispatcher/queue dùng chung |
+| Listener returns `String` yet caller times out | `JMSReplyTo` on request, temp queue permissions, listener logs, and broker reply destination | Reply may go to the wrong target or fail to send |
+| Reply appears on `lab.rpc.default-replies` while caller waits on temp queue | Caller actually used `convertAndSend` instead of `sendAndReceive` or omitted `JMSReplyTo` | `@SendTo` acts as fallback |
+| Reply lacks expected `JMSCorrelationID` | Request headers, client API/adapter, and actual response path | Manual reply code omitted correlation copy, or used a different convention |
+| Two concurrent callers receive each other's replies | Shared queue consumer lacks selector or dispatcher bug | Queues do not inherently bind responses to callers |
+| App receives reply yet cast fails | Reply is `BytesMessage`/custom converter rather than `TextMessage` | Mismatched message converter/contract |
+| Requester times out while business work ran | DB committed before reply reached caller | No shared transaction spanning wait time |
+| Consumer processes twice on requester retry | Two physical messages for one logical event | Missing business idempotency |
+| `@SendTo` method returns null or void | No return value to convert into a JMS reply | Must return a result or send manually |
+| `No reply destination` or reply send failure | Request lacked `JMSReplyTo` and no default destination existed, or target invalid | Missing reply routing contract |
+| Message stuck in DLQ/retries | Handler threw exception or reply send failed in transaction | Check redelivery policy, `sessionTransacted`, and DLQ |
+| Exhausted temporary destinations / consumer resources | Excessive concurrent RPC creating/destroying connections and consumers | Reduce concurrency; consider reply dispatcher / shared queue |
 
-### 8.1 Không có reply không đồng nghĩa không có ACK
+### 8.1 No Reply Does Not Mean No ACK
 
-Một consumer `@JmsListener` kiểu `void` có thể xử lý/ACK request mà không gửi reply. Ngược lại, một handler trả return value nhưng lỗi khi gửi reply có thể khiến **cả transaction JMS** rollback nếu listener container cấu hình transacted. Kết quả phụ thuộc container, transaction boundaries và lỗi tại thời điểm cụ thể; phải đo cả **request dequeue, reply enqueue, redelivery và DB commit**, không chỉ nhìn một counter.
+A `void` `@JmsListener` can consume/ACK a request without sending any reply. Conversely, a handler returning a value whose reply send fails can cause **the entire JMS transaction** to roll back if the listener container is transacted. Exact outcomes depend on container, transaction boundaries, and failure point; measure **request dequeue, reply enqueue, redelivery, and DB commit** together rather than watching a single counter.
 
-### 8.2 Security của reply destination
+### 8.2 Security of the Reply Destination
 
-`JMSReplyTo` là destination do requester cung cấp. Với hệ thống nhiều tenant hoặc client không tin cậy:
+`JMSReplyTo` is supplied by the requester. In multi-tenant systems or with untrusted clients:
 
-- Kiểm soát quyền tạo temporary destination, quyền send/consume trên reply queues và quyền read queue chính.
-- Không nhận một reply destination tùy ý từ người dùng rồi tự động gửi payload nhạy cảm mà không xác thực authorization.
-- Không cho rằng correlation ID là secret hoặc bằng chứng danh tính; nó là **khóa ghép cặp**, có thể bị nhìn thấy trong header/monitoring.
-- Giới hạn message size, thời gian sống, số outstanding requests và retention của queue trả lời.
-- TLS/credential ở broker và phân quyền theo destination vẫn cần thiết dù dùng `@SendTo`.
+- Restrict permissions to create temporary destinations, send/consume on reply queues, and read the primary request queue.
+- Never accept an arbitrary reply destination from a user and send sensitive payloads there without verifying authorization.
+- Never treat correlation ID as a secret or proof of identity; it is a **matching key** visible in headers and monitoring.
+- Bound message sizes, lifetimes, outstanding requests, and reply queue retention.
+- Broker TLS/credentials and per-destination ACLs remain mandatory even when using `@SendTo`.
 
-## 9. Ma trận thử nghiệm request–reply
+## 9. Request–Reply Test Matrix
 
-| Mã | Thiết lập | Kiểm chứng |
+| ID | Setup | Verification |
 |---|---|---|
-| R1 | `sendAndReceive` với correlation ID tùy chọn, handler có `@SendTo` | Reply tới temporary destination, `JMSCorrelationID` khớp |
-| R2 | Gửi request không có `JMSReplyTo`, handler có `@SendTo` | Reply đi vào default reply queue |
-| R3 | Gửi request có `JMSReplyTo=shared-replies` | Reply vào shared queue, không vào `@SendTo` fallback |
-| R4 | Hai request có correlation khác nhau, reply đến đảo thứ tự | Selector/dispatcher ghép đúng từng caller |
-| R5 | Reply handler trả `null` | Không có reply; caller timeout theo cấu hình |
-| R6 | Handler ném exception trước return | Quan sát rollback/redelivery/DLQ; không nhận response thành công |
-| R7 | Caller timeout trước khi handler hoàn tất | Work có thể vẫn chạy; thử idempotent retry cùng business ID |
-| R8 | Requester ngắt connection khi temp queue đã tạo | Reply có thể không gửi được/không còn ai nhận; xem broker log |
-| R9 | Worker commit DB rồi crash trước gửi reply | Retry request không được nhân đôi side effect |
-| R10 | Gửi response thủ công không set correlation | Phép test phát hiện mismatch; sửa contract |
-| R11 | Shared reply queue có orphan reply quá hạn | Queue TTL/retention và cleanup có hoạt động? |
-| R12 | Classic vs Artemis, cùng mã Jakarta JMS | Kiểm starter/client/acceptor/authorization và chạy lại các test |
+| R1 | `sendAndReceive` with custom correlation ID, handler has `@SendTo` | Reply goes to temporary destination; `JMSCorrelationID` matches |
+| R2 | Send request without `JMSReplyTo`, handler has `@SendTo` | Reply goes to the default reply queue |
+| R3 | Send request with `JMSReplyTo=shared-replies` | Reply goes to shared queue, not `@SendTo` fallback |
+| R4 | Two requests with different correlation IDs, replies arrive out of order | Selector/dispatcher matches each caller accurately |
+| R5 | Reply handler returns `null` | No reply emitted; caller times out per config |
+| R6 | Handler throws exception before returning | Observe rollback/redelivery/DLQ; no success response received |
+| R7 | Caller times out before handler finishes | Work may still complete; test idempotent retry with same business ID |
+| R8 | Requester disconnects after creating temp queue | Reply cannot be delivered / has no listener; inspect broker logs |
+| R9 | Worker commits DB then crashes before sending reply | Retrying request must not duplicate side effects |
+| R10 | Send response manually without setting correlation | Test catches mismatch; fix contract |
+| R11 | Shared reply queue accumulates expired orphan replies | Verify queue TTL/retention and cleanup work |
+| R12 | Classic vs. Artemis with identical Jakarta JMS code | Verify starter/client/acceptor/authorization and re-run tests |
 
-Khi kiểm thử, dùng **queue lab tách biệt**, log request ID, correlation ID, request JMSMessageID, response JMSMessageID, `JMSReplyTo`, timestamps và transaction outcome. Không suy từ thứ tự log của hai process rằng broker gửi đúng sai nếu đồng hồ không được đồng bộ. Một kết quả PASS phải chứng minh **đúng destination, đúng correlation, đúng business outcome**, không chỉ “có dòng REPLY”.
+During testing, use **isolated lab queues**, and log request ID, correlation ID, request JMSMessageID, response JMSMessageID, `JMSReplyTo`, timestamps, and transaction outcomes. Do not judge correctness from log line order across processes if clocks are unsynchronized. A PASS must verify **right destination, right correlation, right business outcome**—not merely seeing a "REPLY" line.
 
-## 10. Khi nào nên dùng `@SendTo` và khi nào không?
+## 10. When to Use `@SendTo` and When Not To
 
-| Nhu cầu | Cách làm phù hợp | Điểm cần chấp nhận |
+| Need | Suitable Approach | Trade-Offs to Accept |
 |---|---|---|
-| Demo hoặc RPC ít traffic, requester chờ đồng bộ | `JmsTemplate.sendAndReceive` + `@JmsListener` trả giá trị + `@SendTo` fallback | Temporary destination per call, timeout hữu hạn |
-| Cần reply routing cố định với nhiều hệ thống | Shared reply queue + `JMSCorrelationID` + selector/dispatcher | Chịu trách nhiệm orphan reply, concurrency, routing |
-| Handler trả một kết quả sau xử lý ngắn | `@SendTo` + return value | Trả `null`/throw không tạo success reply |
-| Handler chạy workflow hàng phút/giờ | Command + event/status queue, correlation bền vững hoặc query status | Không nên giữ thread request chờ rất lâu |
-| Tác động có tiền/điểm/thanh toán | Request–reply + idempotency/DB transaction | Reply đến muộn hoặc trùng vẫn phải xử lý |
-| Nhiều broker, đa ngôn ngữ, nhiều protocol | Hợp đồng reply destination/correlation rõ và adapter theo protocol | Không mặc định mọi provider echo correlation giống Spring |
-| Cần kết quả lỗi theo schema chứ không chỉ timeout | Thiết kế reply chứa status/error code đã chuẩn hóa | Phân biệt business reject với infrastructure exception |
+| Demo or low-traffic RPC where caller waits synchronously | `JmsTemplate.sendAndReceive` + value-returning `@JmsListener` + `@SendTo` fallback | Temporary destination per call, finite timeout |
+| Fixed reply routing across multiple systems | Shared reply queue + `JMSCorrelationID` + selector/dispatcher | Must handle orphan replies, concurrency, routing |
+| Handler returns one result after brief processing | `@SendTo` + return value | Returning `null` or throwing produces no success reply |
+| Handler runs multi-minute/hour workflows | Command + event/status queue, durable correlation or status query | Never block request threads for extended periods |
+| Financial / points / payment side effects | Request–reply + idempotency/DB transaction | Must handle late or duplicate replies safely |
+| Multi-broker, polyglot, multi-protocol | Explicit reply destination/correlation contract + protocol adapters | Never assume all providers echo correlation like Spring |
+| Structured error responses rather than timeouts | Return standardized reply payload carrying status/error codes | Distinguish business rejections from infrastructure exceptions |
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. `@SendTo("fallback")` có luôn ép response vào `fallback` không, nếu requester đã đặt `JMSReplyTo`?
-2. Tại sao `JMSMessageID` trên response không bằng `JMSMessageID` trên request? Dùng thuộc tính nào để tương quan?
-3. Với `sendAndReceive` dùng temporary queue, có cần shared-queue selector cho từng request không? Vì sao vẫn nên kiểm correlation?
-4. Nếu chỉ dùng `jmsTemplate.convertAndSend` gửi request không có `JMSReplyTo`, listener có `@SendTo` sẽ trả response về đâu?
-5. Hai instance cùng gọi `receive("shared-replies")` không selector có nguy cơ gì ngay cả khi mỗi instance kiểm tra correlation sau receive?
-6. Một handler đã commit database nhưng reply bị timeout. Vì sao requester không thể an toàn retry bằng một business ID mới?
-7. Transaction JMS trên listener có tự đưa PostgreSQL transaction vào cùng commit không?
-8. Nêu sự khác nhau giữa caller receive timeout, JMS message TTL và business deadline.
-9. Nếu Spring JMS adapter được thay bằng code `MessageProducer` thuần, những header nào cần tự kiểm soát để không mất reply routing?
-10. Vì sao `JMSCorrelationID` không phải cơ chế xác thực và không được dùng như tenant authorization?
+1. Does `@SendTo("fallback")` always force responses into `fallback` when the requester already set `JMSReplyTo`?
+2. Why does the response's `JMSMessageID` differ from the request's `JMSMessageID`? Which attribute correlates them?
+3. With `sendAndReceive` using a temporary queue, is a per-request selector on a shared queue needed? Why should you still verify correlation?
+4. If a caller only uses `jmsTemplate.convertAndSend` without setting `JMSReplyTo`, where does a `@SendTo` listener send the response?
+5. What risk arises if two instances both call `receive("shared-replies")` without a selector, even if each checks correlation after receiving?
+6. A handler committed to the database, yet the reply timed out. Why isn't it safe for the requester to retry with a brand-new business ID?
+7. Does a JMS transaction on the listener automatically include a PostgreSQL transaction in the same commit?
+8. Explain the difference between caller receive timeout, JMS message TTL, and business deadline.
+9. If Spring's JMS adapter is replaced with raw `MessageProducer` code, which headers must you manage manually to preserve reply routing?
+10. Why is `JMSCorrelationID` not an authentication mechanism and never safe to use as tenant authorization?
 
-### Checklist nghiệm thu
+### Acceptance Checklist
 
-- [ ] Caller và responder dùng **cùng convention `JMSCorrelationID`**, có test echo và mismatch.
-- [ ] Request có `JMSReplyTo` khi đòi reply động; `@SendTo` chỉ được coi là fallback.
-- [ ] `JmsTemplate` có receive timeout hữu hạn, đo timeout và unknown business outcome.
-- [ ] Shared reply queue có selector hoặc dispatcher an toàn khi concurrent.
-- [ ] Reply đến muộn, orphan reply, duplicate reply và restart requester đều có phương án.
-- [ ] Handler có business ID/idempotency riêng, không dùng `JMSMessageID` thay unique business key.
-- [ ] Return type và message converter đã thống nhất, không vô tình tạo `ObjectMessage` không tin cậy.
-- [ ] Transaction JMS với DB được phân ranh; retry/redelivery/DLQ và lỗi send reply được kiểm thử.
-- [ ] Reply destination, temporary queue và queue trả lời chung được bảo vệ bằng ACL/TLS/quota.
-- [ ] Đã chạy smoke test trên **đúng client/phiên bản Classic hoặc Artemis**, không suy compatibility chỉ từ Jakarta JMS API.
+- [ ] Caller and responder follow the **same `JMSCorrelationID` convention**, tested for both echo and mismatch.
+- [ ] Requests include `JMSReplyTo` for dynamic replies; `@SendTo` is treated purely as fallback.
+- [ ] `JmsTemplate` has a finite receive timeout, with timeout handling and unknown-outcome awareness.
+- [ ] Shared reply queues use safe selectors or dispatchers under concurrency.
+- [ ] Late replies, orphan replies, duplicate replies, and requester restarts are all handled.
+- [ ] Handlers enforce a separate business ID / idempotency key rather than using `JMSMessageID` as a unique business key.
+- [ ] Return types and message converters are aligned, avoiding accidental untrusted `ObjectMessage`.
+- [ ] JMS and DB transaction boundaries are separated; retry/redelivery/DLQ and reply-send failures are tested.
+- [ ] Reply destinations, temporary queues, and shared reply queues are protected by ACLs/TLS/quotas.
+- [ ] Smoke tests ran against the **exact Classic or Artemis client/version**, without inferring compatibility from Jakarta JMS API alone.
 
-**Kết luận:** `@SendTo` trong Spring JMS chỉ định **đích trả lời mặc định** cho method `@JmsListener` có return value; `JMSReplyTo` trên request, nếu có, là **đích động được ưu tiên**. `JMSCorrelationID` giúp ghép response với request, trong khi `JMSMessageID` chỉ định danh từng message vật lý. `JmsTemplate.sendAndReceive` đơn giản hóa mô hình temporary reply queue; shared queue đòi hỏi selector/dispatcher và quản lý reply mồ côi. Cuối cùng, **nhận được reply đúng correlation không đồng nghĩa tác động nghiệp vụ đúng một lần**: timeout, retry và crash vẫn cần business ID ổn định, idempotency và transaction có ranh giới rõ ràng.
+**Conclusion:** `@SendTo` in Spring JMS specifies a **default reply destination** for value-returning `@JmsListener` methods; `JMSReplyTo` on the request, if present, takes **priority as the dynamic destination**. `JMSCorrelationID` matches responses to requests, whereas `JMSMessageID` identifies each physical message. `JmsTemplate.sendAndReceive` simplifies the temporary reply-queue pattern; shared queues require selectors/dispatchers and orphan-reply management. Finally, **receiving a reply with matching correlation does not mean business side effects occurred exactly once**: timeouts, retries, and crashes still demand stable business IDs, idempotency, and clear transaction boundaries.

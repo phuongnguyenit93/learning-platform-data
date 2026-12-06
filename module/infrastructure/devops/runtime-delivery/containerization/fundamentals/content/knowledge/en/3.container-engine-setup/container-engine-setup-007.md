@@ -1,66 +1,66 @@
-# Chuẩn bị môi trường và thao tác với container engine
+# Preparing the Environment and Working with the Container Engine
 
-## Kết nối engine từ xa qua SSH hoặc TLS và bảo vệ API của daemon
+## Connecting to a Remote Engine over SSH or TLS and Securing the Daemon API
 
-Container engine thường cung cấp API để client tạo, chạy, dừng và quản lý container. Trên cùng máy, client có thể kết nối tới Unix socket của daemon. Khi cần quản lý một engine ở máy chủ khác, client phải đi qua một kênh truyền thông được xác thực và bảo vệ. Hai cách thường dùng là vận chuyển API qua SSH hoặc bật TLS với xác thực chứng thư giữa client và daemon.
+Container engines typically expose an API for clients to create, run, stop, and manage containers. On the same host, clients can connect to the daemon's Unix socket. When managing an engine on another server, the client must go through an authenticated and protected communication channel. Two common approaches are tunneling the API over SSH or enabling TLS with mutual certificate authentication between client and daemon.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layer, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Kết nối engine từ xa là một phần của quy trình đó: nó cho phép thao tác trên máy chủ triển khai mà không cần đăng nhập tương tác để chạy từng lệnh quản lý container. Vì daemon có quyền điều khiển tiến trình và tài nguyên trên host, bảo vệ đường truy cập API là yêu cầu bảo mật trọng yếu.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners study how containers package and isolate applications through images, layers, runtime, namespaces, and cgroups, while practicing building, distributing, and running images, managing networking, storage, resources, security, and deployment lifecycles. Connecting to a remote engine is part of that workflow: it allows interacting with deployment servers without opening an interactive login session for every container management command. Because the daemon has authority to control processes and resources on the host, protecting the API access path is a critical security requirement.
 
-### 1. Hiểu đường đi của một yêu cầu tới daemon
+### 1. Understanding the Path of a Request to the Daemon
 
-Một container engine thường gồm client, daemon và runtime. Client gửi yêu cầu qua API; daemon kiểm tra yêu cầu, quản lý image, mạng, volume và vòng đời container, rồi gọi runtime cấp thấp để tạo tiến trình container. Trên Docker Engine, client `docker` thường giao tiếp với daemon `dockerd` qua Unix socket cục bộ, ví dụ `/var/run/docker.sock` trên Linux.
+A container engine typically consists of a client, a daemon, and a runtime. The client sends requests through the API; the daemon validates requests, manages images, networks, volumes, and container lifecycles, and invokes a lower-level runtime to create container processes. In Docker Engine, the `docker` client normally communicates with the `dockerd` daemon via a local Unix socket, such as `/var/run/docker.sock` on Linux.
 
-Khi kết nối từ xa, API vẫn là API của daemon. SSH hoặc TLS bảo vệ kênh truyền và xác thực đầu bên kia. Chúng không thay đổi quyền mà một yêu cầu hợp lệ có thể thực hiện trên daemon.
+When connecting remotely, the API remains the daemon's API. SSH or TLS protects the transport channel and authenticates the peer. They do not alter the privileges that a valid request can exercise on the daemon.
 
 ```mermaid
 flowchart LR
-    C[Docker CLI hoặc công cụ quản lý] --> T{Kênh kết nối}
-    T -->|SSH| S[SSH server trên host]
-    T -->|TLS mutual authentication| A[TCP API có TLS]
-    S --> U[Unix socket của daemon]
+    C[Docker CLI or management tool] --> T{Connection channel}
+    T -->|SSH| S[SSH server on host]
+    T -->|TLS mutual authentication| A[TCP API with TLS]
+    S --> U[Daemon Unix socket]
     A --> D[Docker daemon]
     U --> D
     D --> R[Container runtime]
-    R --> P[Tiến trình container]
+    R --> P[Container process]
 ```
 
-Có thể phân biệt ba phạm vi:
+Three scopes can be distinguished:
 
-- **Kênh truyền:** SSH hoặc TLS bảo vệ dữ liệu trên đường truyền và xác thực peer theo cơ chế tương ứng.
-- **Quyền truy cập daemon:** tài khoản SSH, quyền Unix socket hoặc chứng thư client quyết định ai có thể gửi yêu cầu tới API.
-- **Quyền của yêu cầu:** daemon và các cơ chế phân quyền bổ sung quyết định thao tác nào được phép. Với daemon chạy root, quyền điều khiển API thường tương đương quyền quản trị rất cao trên host.
+- **Transport channel:** SSH or TLS protects data in transit and authenticates peers via their respective mechanisms.
+- **Daemon access:** the SSH account, Unix socket permissions, or client certificate determines who can send requests to the API.
+- **Request privileges:** the daemon and any additional authorization mechanisms determine which operations are permitted. For a daemon running as root, API control typically equates to very high administrative privilege on the host.
 
-### 2. Vì sao API daemon cần được bảo vệ nghiêm ngặt?
+### 2. Why Must the Daemon API Be Strictly Protected?
 
-API của daemon không chỉ đọc thông tin container. Người có quyền điều khiển daemon thường có thể tạo container mới, mount filesystem của host, truy cập thiết bị, đọc dữ liệu từ volume, thay đổi network hoặc chạy tiến trình với quyền cao. Vì vậy, một endpoint API bị lộ có thể dẫn đến chiếm quyền host.
+The daemon API does more than read container information. Anyone with control over the daemon can typically create new containers, mount the host filesystem, access devices, read volume data, alter networking, or run privileged processes. Consequently, an exposed API endpoint can lead to host compromise.
 
-Docker Engine thường cung cấp Unix socket cục bộ và có thể được cấu hình để lắng nghe trên TCP. Cổng TCP `2375` thường được dùng cho API không mã hóa, còn `2376` thường được dùng cho API qua TLS. Số cổng chỉ là quy ước; tự đổi số cổng không tạo ra bảo mật.
+Docker Engine usually provides a local Unix socket and can be configured to listen on TCP. TCP port `2375` is conventionally used for unencrypted API access, while `2376` is conventionally used for TLS-encrypted API access. Port numbers are merely conventions; simply changing the port number does not create security.
 
-Không mở API không mã hóa ra mạng. Nếu một client có thể truy cập endpoint TCP không được xác thực, người khác có thể giả mạo client và gửi lệnh điều khiển daemon. Ngay cả khi dùng TLS, endpoint vẫn cần giới hạn bằng firewall hoặc mạng quản trị riêng, và chứng thư client phải được quản lý như thông tin xác thực có quyền cao.
+Never expose an unencrypted API on a network. If a client can reach an unauthenticated TCP endpoint, an attacker can impersonate a client and send commands controlling the daemon. Even when using TLS, the endpoint still needs to be restricted by a firewall or dedicated management network, and client certificates must be managed as high-privilege credentials.
 
-### 3. Kết nối engine từ xa qua SSH
+### 3. Connecting to a Remote Engine over SSH
 
-Với kết nối SSH, Docker client dùng SSH để mở một kênh tới máy chủ, sau đó chuyển tiếp luồng API tới daemon trên máy chủ. API không cần được công khai trên một cổng TCP riêng. SSH cung cấp mã hóa, xác thực máy chủ bằng host key và xác thực người dùng bằng khóa hoặc cơ chế SSH được tổ chức cho phép.
+With an SSH connection, the Docker client uses SSH to open a channel to the server and then forwards the API stream to the daemon on that server. The API does not need to be exposed on a separate TCP port. SSH provides encryption, server authentication via host keys, and user authentication via keys or other organization-approved SSH mechanisms.
 
-#### 3.1. Điều kiện chuẩn bị
+#### 3.1. Prerequisites
 
-Trên máy client:
+On the client machine:
 
-- Có Docker CLI tương thích với daemon đích và OpenSSH client.
-- Có tài khoản SSH trên máy chủ, cùng khóa riêng hoặc phương thức xác thực được cấp.
-- Đã xác minh host key của máy chủ và lưu đúng fingerprint vào `known_hosts`.
+- A Docker CLI compatible with the target daemon and an OpenSSH client.
+- An SSH account on the server along with a private key or granted authentication method.
+- The server's host key verified and its accurate fingerprint stored in `known_hosts`.
 
-Trên máy chủ:
+On the server:
 
-- SSH server đang hoạt động và chỉ cho phép các nguồn kết nối cần thiết.
-- Docker CLI có mặt để cung cấp lệnh `docker system dial-stdio` mà Docker client gọi qua SSH.
-- Tài khoản SSH có quyền truy cập đúng socket của daemon. Với Docker daemon rootful, quyền vào nhóm `docker` thường tương đương quyền root trên host; cần xem quyền này như quyền quản trị.
+- An active SSH server permitting only required connection sources.
+- Docker CLI present to provide the `docker system dial-stdio` command invoked by the Docker client over SSH.
+- The SSH account having permission to access the appropriate daemon socket. For a rootful Docker daemon, membership in the `docker` group generally equates to root privilege on the host; treat this permission as administrative privilege.
 
-Nếu dùng rootless Docker, daemon chạy dưới tài khoản người dùng và socket thường nằm tại `/run/user/UID/docker.sock`. Có thể chỉ rõ socket này trong địa chỉ SSH nếu phiên bản client và cách triển khai hỗ trợ.
+If using rootless Docker, the daemon runs under the user account and the socket typically resides at `/run/user/UID/docker.sock`. This socket path can be specified in the SSH address if supported by the client version and deployment setup.
 
-#### 3.2. Thiết lập cấu hình SSH
+#### 3.2. Configuring SSH
 
-Ví dụ cấu hình trong `~/.ssh/config` trên máy client:
+Example configuration in `~/.ssh/config` on the client machine:
 
 ```sshconfig
 Host engine-prod
@@ -72,45 +72,45 @@ Host engine-prod
     UserKnownHostsFile ~/.ssh/known_hosts
 ```
 
-`engine.example.net`, tên tài khoản và đường dẫn khóa là giá trị minh họa. Trước khi kết nối lần đầu, cần xác minh fingerprint host key qua một kênh đáng tin cậy. Không tắt kiểm tra host key để xử lý cảnh báo kết nối.
+`engine.example.net`, the username, and the key path are illustrative values. Before connecting for the first time, verify the host key fingerprint over a trusted channel. Never disable host key checking to bypass connection warnings.
 
-Tạo Docker context dùng SSH:
+Create a Docker context using SSH:
 
 ```bash
 docker context create engine-prod \
   --description "Production engine over SSH" \
   --docker "host=ssh://docker-ops@engine.example.net"
 
-# Xem các context đã cấu hình
+# List configured contexts
 docker context ls
 
-# Kiểm tra thông tin context
+# Inspect context details
 docker context inspect engine-prod
 
-# Gửi một yêu cầu tới engine từ xa mà không đổi context mặc định
+# Send requests to the remote engine without changing default context
 docker --context engine-prod info
 docker --context engine-prod ps
 ```
 
-Docker client đọc cấu hình máy chủ từ SSH config khi phù hợp. Một lựa chọn khác là dùng trực tiếp biến môi trường:
+The Docker client reads host settings from SSH config when applicable. Another option is setting the environment variable directly:
 
 ```bash
 export DOCKER_HOST=ssh://docker-ops@engine.example.net
 docker info
 ```
 
-Với daemon rootless, đường dẫn socket có thể được đưa vào địa chỉ SSH theo dạng được client hỗ trợ, ví dụ:
+For a rootless daemon, the socket path can be included in the SSH address in the format supported by the client, for example:
 
 ```bash
 docker context create engine-rootless \
   --docker "host=ssh://app-ops@engine.example.net/run/user/1001/docker.sock"
 ```
 
-Địa chỉ socket thực tế phụ thuộc UID và cấu hình rootless trên máy chủ. Hãy xác nhận đường dẫn và quyền truy cập trước khi tạo context.
+The actual socket address depends on the UID and rootless configuration on the server. Confirm the path and permissions before creating the context.
 
-#### 3.3. Kiểm tra và vận hành
+#### 3.3. Verification and Operations
 
-Sau khi tạo context, kiểm tra đúng đích trước khi thực hiện thao tác có tác động:
+After creating the context, verify the target before performing impactful actions:
 
 ```bash
 docker context ls
@@ -119,44 +119,44 @@ docker --context engine-prod version
 docker --context engine-prod info
 ```
 
-`docker context use engine-prod` chuyển context mặc định cho các lệnh tiếp theo của người dùng hiện tại. Nếu thường xuyên quản lý nhiều môi trường, dùng `docker --context engine-prod ...` cho từng lệnh giúp thể hiện rõ đích thao tác và giảm nguy cơ chạy nhầm lệnh trên production. Có thể quay về context cục bộ bằng `docker context use default`.
+`docker context use engine-prod` switches the default context for subsequent commands of the current user. If you frequently manage multiple environments, passing `docker --context engine-prod ...` per command makes the target explicit and reduces the risk of running commands against production by mistake. You can return to the local context with `docker context use default`.
 
-SSH phù hợp khi tổ chức đã có hạ tầng SSH, muốn dùng cơ chế khóa và chính sách đăng nhập tập trung, hoặc muốn tránh mở cổng API daemon trên mạng. Tuy nhiên, quyền SSH vẫn phải được quản lý cẩn thận: người dùng có quyền điều khiển daemon rootful có thể đạt quyền tương đương root. Nên cấp tài khoản riêng, giới hạn nguồn truy cập, thu hồi khóa khi nhân sự thay đổi và cân nhắc rootless engine nếu phù hợp với workload.
+SSH is convenient when the organization already maintains SSH infrastructure, wants centralized key and login policies, or wants to avoid opening daemon API ports on the network. Still, SSH access must be managed carefully: users able to control a rootful daemon can gain root-equivalent access. Issue dedicated accounts, restrict source access, revoke keys upon personnel changes, and consider a rootless engine when suitable for the workload.
 
-### 4. Kết nối engine từ xa qua TLS
+### 4. Connecting to a Remote Engine over TLS
 
-TLS phù hợp khi client cần kết nối trực tiếp tới API daemon qua TCP, ví dụ từ hệ thống CI hoặc máy quản trị trong mạng riêng. Với xác thực hai chiều (mutual TLS, mTLS), daemon trình chứng thư máy chủ để client xác minh; client cũng trình chứng thư để daemon xác minh danh tính client.
+TLS is suitable when clients need to connect directly to the daemon API over TCP, such as from a CI system or management host on a private network. With mutual authentication (mutual TLS, mTLS), the daemon presents a server certificate for the client to verify, and the client presents a certificate for the daemon to verify the client's identity.
 
-Mô hình chứng thư thường gồm:
+The certificate model typically includes:
 
-| Thành phần | Vai trò |
+| Component | Role |
 |---|---|
-| CA (Certificate Authority) | Ký và quản lý chứng thư được tin cậy cho daemon và client |
-| Server certificate | Chứng minh danh tính daemon; SAN phải khớp hostname hoặc địa chỉ client dùng để kết nối |
-| Server private key | Cho daemon chứng minh quyền sở hữu server certificate; phải được bảo vệ trên host |
-| Client certificate | Chứng minh danh tính client với daemon |
-| Client private key | Cho client chứng minh quyền sở hữu client certificate; phải được bảo vệ trên máy client |
-| CA certificate trên client | Giúp client xác minh chứng thư máy chủ |
-| CA certificate trên daemon | Giúp daemon xác minh chứng thư client |
+| CA (Certificate Authority) | Signs and manages trusted certificates for the daemon and clients |
+| Server certificate | Proves the daemon's identity; SAN must match the hostname or address the client uses to connect |
+| Server private key | Lets the daemon prove ownership of the server certificate; must be protected on the host |
+| Client certificate | Proves the client's identity to the daemon |
+| Client private key | Lets the client prove ownership of the client certificate; must be protected on the client machine |
+| CA certificate on client | Enables the client to verify the server certificate |
+| CA certificate on daemon | Enables the daemon to verify client certificates |
 
-Không nên dùng chứng thư máy chủ làm chứng thư client nếu không được thiết kế rõ ràng. Nên cấp chứng thư riêng theo vai trò, thời hạn và chính sách thu hồi; chỉ CA được tin cậy mới được ký chứng thư có quyền kết nối tới daemon.
+Do not reuse a server certificate as a client certificate unless explicitly designed for it. Issue separate certificates according to role, lifetime, and revocation policy; only the trusted CA should sign certificates authorized to connect to the daemon.
 
-#### 4.1. Chuẩn bị chứng thư
+#### 4.1. Preparing Certificates
 
-Quy trình PKI có thể thực hiện bằng CA nội bộ hoặc dịch vụ cấp chứng thư của tổ chức:
+The PKI workflow can be performed using an internal CA or the organization's certificate issuance service:
 
-1. Tạo hoặc sử dụng một CA được bảo vệ. CA private key nên được lưu trong hệ thống kiểm soát truy cập phù hợp, không đặt trên host chạy daemon.
-2. Tạo private key và yêu cầu ký chứng thư cho daemon. Chứng thư máy chủ cần có Subject Alternative Name (SAN) khớp DNS name hoặc IP mà client sử dụng.
-3. Tạo private key và chứng thư client riêng cho từng người dùng, máy CI hoặc workload cần kết nối.
-4. Cấp CA certificate cho hai phía để xác minh chứng thư của phía còn lại.
-5. Cài private key và chứng thư đúng vị trí, giới hạn quyền đọc file. Private key không được đưa vào image, kho mã nguồn hoặc log.
-6. Kiểm tra thời hạn, chuỗi tin cậy, mục đích sử dụng chứng thư và khả năng thu hồi trước khi bật endpoint.
+1. Create or use a protected CA. The CA private key should be stored in a properly access-controlled system, not kept on the host running the daemon.
+2. Generate a private key and certificate signing request for the daemon. The server certificate must have a Subject Alternative Name (SAN) matching the DNS name or IP used by clients.
+3. Generate separate private keys and client certificates for each user, CI machine, or workload that needs access.
+4. Distribute the CA certificate to both sides to verify the peer's certificate.
+5. Install private keys and certificates in the proper locations with restricted file read permissions. Private keys must never be placed in images, source repositories, or logs.
+6. Verify validity periods, trust chains, certificate usage extensions, and revocation capability before enabling the endpoint.
 
-Các tên file thường gặp trong ví dụ Docker là `ca.pem`, `cert.pem` và `key.pem`. Tên file chỉ là quy ước của công cụ; điều quan trọng là nội dung, chuỗi tin cậy, SAN, mục đích chứng thư và quyền file phải chính xác.
+Common filenames in Docker examples are `ca.pem`, `cert.pem`, and `key.pem`. Filenames are merely tool conventions; what matters is that contents, trust chain, SANs, key usage purposes, and file permissions are accurate.
 
-#### 4.2. Cấu hình daemon lắng nghe TCP có TLS
+#### 4.2. Configuring the Daemon to Listen on TCP with TLS
 
-Ví dụ cấu hình `/etc/docker/daemon.json` trên Linux:
+Example `/etc/docker/daemon.json` configuration on Linux:
 
 ```json
 {
@@ -172,15 +172,15 @@ Ví dụ cấu hình `/etc/docker/daemon.json` trên Linux:
 }
 ```
 
-Địa chỉ `192.0.2.10` là địa chỉ ví dụ thuộc dải dành cho tài liệu; thay bằng địa chỉ giao diện quản trị thực tế của host. Cấu hình giữ Unix socket cục bộ và thêm TCP listener trên địa chỉ cụ thể, tránh bind mọi giao diện khi không cần. `tlsverify` yêu cầu daemon xác minh chứng thư client; client cũng phải xác minh chứng thư máy chủ bằng CA tương ứng.
+The address `192.0.2.10` is a documentation example address; replace it with the host's actual management interface address. This configuration keeps the local Unix socket and adds a TCP listener on a specific address, avoiding binding to all interfaces unnecessarily. `tlsverify` requires the daemon to verify client certificates; the client must likewise verify the server certificate against the corresponding CA.
 
-Trước khi áp dụng, cần kiểm tra cách daemon được khởi chạy. Nếu systemd unit hoặc drop-in đã truyền `-H`/`--host`, cấu hình `hosts` trong `daemon.json` có thể xung đột với tham số dòng lệnh và khiến daemon không khởi động. Chọn một nơi quản lý cấu hình listener thống nhất, kiểm tra cấu hình hiện hành và tài liệu phiên bản engine đang dùng. Đường dẫn chứng thư phải tồn tại và daemon phải đọc được private key.
+Before applying, check how the daemon is started. If the systemd unit or drop-in already passes `-H`/`--host`, setting `hosts` in `daemon.json` can conflict with command-line flags and prevent the daemon from starting. Choose a single place to manage listener configuration, inspect the current configuration, and consult documentation for your engine version. Certificate paths must exist and the private key must be readable by the daemon.
 
-Sau khi cập nhật cấu hình, khởi động lại daemon trong một cửa sổ triển khai phù hợp và kiểm tra trạng thái dịch vụ, log khởi động, socket cục bộ và listener TCP. Việc khởi động lại daemon có thể ảnh hưởng workload tùy cấu hình live-restore và phiên bản engine; cần có kế hoạch vận hành trước khi thực hiện trên hệ thống đang phục vụ lưu lượng.
+After updating the configuration, restart the daemon during an appropriate maintenance window and verify service status, startup logs, the local socket, and the TCP listener. Restarting the daemon can affect workloads depending on `live-restore` settings and engine version; plan operations before applying to traffic-serving systems.
 
-#### 4.3. Kết nối từ client bằng TLS
+#### 4.3. Connecting from a Client Using TLS
 
-Với Docker CLI, có thể truyền thông tin TLS trực tiếp:
+With the Docker CLI, TLS details can be passed directly:
 
 ```bash
 docker \
@@ -192,7 +192,7 @@ docker \
   info
 ```
 
-Hoặc tạo context để tái sử dụng cấu hình:
+Or create a context to reuse the configuration:
 
 ```bash
 docker context create engine-tls \
@@ -203,9 +203,9 @@ docker --context engine-tls version
 docker --context engine-tls info
 ```
 
-Đường dẫn chứng thư ở phía client là đường dẫn trên máy đang chạy Docker CLI. Bảo đảm tên máy `engine.example.net` có trong SAN của server certificate. Nếu kết nối bằng IP, chứng thư phải có IP SAN tương ứng. Không tắt xác minh chứng thư để bỏ qua lỗi hostname hoặc CA; hãy sửa SAN, chuỗi CA hoặc cấu hình endpoint.
+Client-side certificate paths are paths on the machine running the Docker CLI. Ensure `engine.example.net` is listed in the server certificate's SAN. If connecting by IP, the certificate must contain the corresponding IP SAN. Never disable certificate verification to bypass hostname or CA errors; fix the SAN, CA chain, or endpoint configuration instead.
 
-Có thể dùng các biến môi trường tương ứng khi cần:
+Corresponding environment variables can be used when needed:
 
 ```bash
 export DOCKER_HOST=tcp://engine.example.net:2376
@@ -214,109 +214,109 @@ export DOCKER_CERT_PATH="$HOME/.docker/pki"
 docker info
 ```
 
-Thư mục chứng thư theo quy ước này thường chứa `ca.pem`, `cert.pem` và `key.pem`. Không trộn lẫn nhiều cơ chế chọn endpoint trong cùng phiên shell mà không kiểm tra thứ tự ưu tiên. Docker context, `DOCKER_CONTEXT`, `DOCKER_HOST` và các cờ dòng lệnh có thể làm thay đổi đích kết nối; hãy xác nhận context đang hoạt động trước khi chạy lệnh quản trị.
+A certificate directory following this convention typically contains `ca.pem`, `cert.pem`, and `key.pem`. Avoid mixing multiple endpoint selection mechanisms in the same shell session without verifying precedence. Docker context, `DOCKER_CONTEXT`, `DOCKER_HOST`, and CLI flags can change the connection target; verify the active context before running administrative commands.
 
-### 5. SSH và TLS: chọn cách kết nối nào?
+### 5. SSH vs. TLS: Which Connection Method Should You Choose?
 
-| Tiêu chí | SSH | TLS với xác thực client |
+| Criterion | SSH | TLS with client authentication |
 |---|---|---|
-| Kênh truyền | API đi qua phiên SSH | API đi trực tiếp qua TCP/TLS |
-| Xác thực | SSH host key và tài khoản/khóa người dùng | Server certificate và client certificate |
-| Hạ tầng cần có | SSH server và chính sách tài khoản SSH | CA, cấp phát/thu hồi chứng thư và listener TLS trên daemon |
-| Mở cổng API | Không cần mở TCP API riêng nếu chỉ dùng SSH | Cần mở cổng TLS, thường là 2376, trong mạng được kiểm soát |
-| Tích hợp tự động hóa | Dùng khóa SSH hoặc cơ chế SSH của tổ chức | Dùng chứng thư client riêng cho workload hoặc máy CI |
-| Quản lý danh tính | Theo tài khoản và khóa SSH | Theo chứng thư, CA và vòng đời PKI |
-| Rủi ro quyền | Tài khoản có quyền socket daemon có thể điều khiển daemon | Client certificate được chấp nhận có thể điều khiển daemon theo quyền API được cấp |
+| Transport channel | API tunneled over an SSH session | API sent directly over TCP/TLS |
+| Authentication | SSH host key and user account/key | Server certificate and client certificate |
+| Required infrastructure | SSH server and SSH account policies | CA, certificate issuance/revocation, and TLS listener on daemon |
+| Exposed API port | No separate TCP API port needed if using SSH only | Must open TLS port, typically 2376, within a controlled network |
+| Automation integration | Uses SSH keys or organizational SSH mechanisms | Uses dedicated client certificates for workloads or CI machines |
+| Identity management | Per SSH account and key | Per certificate, CA, and PKI lifecycle |
+| Privilege risk | Accounts with daemon socket access can control the daemon | Accepted client certificates can control the daemon according to granted API permissions |
 
-SSH thường thuận tiện cho quản trị viên và môi trường đã chuẩn hóa SSH. TLS mTLS phù hợp với hệ thống tự động hóa cần truy cập API trực tiếp và có quy trình quản lý chứng thư. Cả hai đều cần giới hạn quyền daemon và phạm vi mạng; mã hóa đường truyền tự nó không cung cấp phân quyền chi tiết theo từng thao tác.
+SSH is often convenient for administrators and environments already standardized on SSH. Mutual TLS suits automated systems needing direct API access alongside certificate lifecycle management. Both approaches require restricting daemon privileges and network scope; transport encryption alone does not provide fine-grained per-operation authorization.
 
-### 6. Bảo vệ API daemon theo nhiều lớp
+### 6. Securing the Daemon API in Depth
 
-#### 6.1. Chỉ mở endpoint cần thiết
+#### 6.1. Expose Only Necessary Endpoints
 
-- Giữ Unix socket cho thao tác cục bộ nếu không cần API TCP.
-- Nếu cần truy cập từ xa, ưu tiên SSH hoặc TLS mTLS.
-- Không lắng nghe trên `0.0.0.0` nếu chỉ cần một giao diện quản trị; bind vào địa chỉ mạng riêng phù hợp.
-- Dùng firewall hoặc security group chỉ cho phép máy quản trị, VPN hoặc subnet CI đã định danh truy cập cổng TLS.
-- Không công khai Docker API trực tiếp ra Internet và không dùng cổng TCP không mã hóa.
-- Tách mạng quản trị khỏi mạng ứng dụng khi kiến trúc cho phép.
+- Keep the Unix socket for local operations if a TCP API is not required.
+- When remote access is required, prefer SSH or mutual TLS.
+- Do not listen on `0.0.0.0` if only a single management interface is needed; bind to the appropriate private network address.
+- Use firewalls or security groups to allow access to the TLS port only from identified admin hosts, VPNs, or CI subnets.
+- Never expose the Docker API directly to the Internet and never use unencrypted TCP ports.
+- Separate management networks from application networks when architecture permits.
 
-#### 6.2. Giảm quyền của danh tính kết nối
+#### 6.2. Minimize Privileges of Connected Identities
 
-Quyền vào Docker socket rootful thường tương đương quyền root vì người dùng có thể yêu cầu daemon tạo container có quyền truy cập filesystem host. Việc thêm người dùng vào nhóm `docker` không phải là cách phân quyền ít rủi ro. Hãy cấp quyền socket cho số ít tài khoản quản trị, rà soát thành viên nhóm định kỳ và thu hồi quyền khi không còn cần.
+Access to a rootful Docker socket usually equates to root privilege because a user can instruct the daemon to create containers that access the host filesystem. Adding users to the `docker` group is not a low-risk permission model. Grant socket access to a small number of administrative accounts, audit group membership periodically, and revoke access when no longer needed.
 
-Với workload hoặc nhóm cần quyền độc lập, cân nhắc rootless Docker để daemon và container chạy trong phạm vi người dùng không đặc quyền. Rootless giảm một số tác động khi daemon hoặc container bị xâm nhập, nhưng vẫn cần bảo vệ tài khoản người dùng, socket, network và dữ liệu mà tài khoản đó truy cập được.
+For workloads or teams needing isolated privileges, consider rootless Docker so the daemon and containers run under an unprivileged user scope. Rootless reduces some impact if the daemon or a container is compromised, though you must still protect the user account, socket, network, and data accessible to that account.
 
-Nếu cần phân quyền theo API, xem xét authorization plugin hoặc một lớp quản lý có kiểm soát trước daemon. mTLS chỉ xác thực client dựa trên chứng thư; nếu daemon chấp nhận chứng thư client, điều đó không mặc nhiên giới hạn client ở các lệnh chỉ đọc. Chính sách cho phép/từ chối cần được thiết kế và kiểm thử riêng.
+If API-level authorization is needed, evaluate an authorization plugin or a controlled management layer in front of the daemon. mTLS only authenticates the client based on a certificate; if the daemon accepts a client certificate, that alone does not restrict the client to read-only commands. Allow/deny policies must be designed and tested separately.
 
-#### 6.3. Quản lý khóa và chứng thư
+#### 6.3. Key and Certificate Management
 
-- Lưu SSH private key và TLS client private key trong kho bí mật hoặc hệ thống quản lý khóa được bảo vệ; giới hạn quyền đọc trên filesystem.
-- Không chia sẻ một private key cho nhiều người dùng hoặc nhiều hệ thống tự động hóa nếu có thể cấp danh tính riêng.
-- Đặt thời hạn chứng thư phù hợp, theo dõi ngày hết hạn và tự động hóa quy trình gia hạn an toàn.
-- Có quy trình thu hồi khi máy client bị mất, khóa bị lộ hoặc tài khoản rời tổ chức.
-- Bảo vệ CA private key; việc chiếm được CA có thể cho phép tạo chứng thư giả được các daemon tin cậy.
-- Không ghi private key, token hoặc dữ liệu xác thực vào log, ticket hay kho mã nguồn.
+- Store SSH private keys and TLS client private keys in a secret store or protected key management system; restrict filesystem read permissions.
+- Do not share a single private key across multiple users or multiple automation systems when separate identities can be issued.
+- Set appropriate certificate lifetimes, monitor expiration dates, and automate secure renewal workflows.
+- Maintain a revocation procedure if a client machine is lost, a key is compromised, or an account leaves the organization.
+- Protect the CA private key; compromise of the CA allows forging certificates trusted by daemons.
+- Never write private keys, tokens, or authentication material into logs, tickets, or source repositories.
 
-#### 6.4. Giới hạn bề mặt API và theo dõi truy cập
+#### 6.4. Limit API Surface and Monitor Access
 
-Chỉ bật API endpoint trên giao diện mạng cần thiết. Cập nhật engine để nhận bản vá bảo mật và theo dõi advisory của phiên bản đang dùng. Nếu có authorization plugin hoặc reverse proxy kiểm soát API, phải bảo đảm chính sách không vô tình cho phép các endpoint tạo container đặc quyền, mount host hoặc truy cập dữ liệu nhạy cảm.
+Enable the API endpoint only on required network interfaces. Keep the engine updated for security patches and monitor advisories for the running version. If an authorization plugin or reverse proxy governs the API, ensure policies do not inadvertently allow endpoints that create privileged containers, mount host paths, or access sensitive data.
 
-Thu thập log daemon, log SSH, sự kiện xác thực và dấu vết quản trị. Theo dõi những thay đổi bất thường như tạo container đặc quyền, mount đường dẫn host, thêm cổng publish hoặc thay đổi network. Kết hợp log với danh tính người dùng, máy client, thời điểm và môi trường đích để hỗ trợ điều tra.
+Collect daemon logs, SSH logs, authentication events, and administrative audit trails. Monitor anomalous changes such as privileged container creation, host path mounts, newly published ports, or network modifications. Correlate logs with user identity, client machine, timestamp, and target environment to aid investigation.
 
-### 7. Kiểm tra kết nối và xử lý lỗi
+### 7. Testing Connectivity and Troubleshooting Errors
 
-Khi không kết nối được, kiểm tra theo từng lớp thay vì thay đổi nhiều thiết lập cùng lúc:
+When unable to connect, troubleshoot layer by layer rather than changing multiple settings at once:
 
-| Triệu chứng | Nguyên nhân có thể có | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 |---|---|---|
-| SSH báo `Permission denied` | Sai user, khóa không được chấp nhận hoặc chính sách SSH từ chối | Kiểm tra SSH config, quyền file khóa, authorized key và log xác thực máy chủ |
-| SSH kết nối được nhưng Docker báo lỗi socket | Tài khoản SSH không có quyền socket hoặc daemon không hoạt động | Kiểm tra quyền socket, trạng thái daemon và đường dẫn socket rootless nếu có |
-| Không tìm thấy lệnh `docker` từ xa | Docker CLI không có trong PATH của phiên SSH | Cài CLI phù hợp hoặc sửa PATH theo môi trường đăng nhập không tương tác |
-| TCP timeout | Sai địa chỉ/cổng, firewall chặn hoặc daemon không listen | Kiểm tra listener trên host, route và quy tắc firewall |
-| TLS báo unknown CA | Client không tin CA ký server certificate hoặc daemon không tin CA client | Kiểm tra đúng CA ở đúng phía và toàn bộ chuỗi chứng thư |
-| TLS báo hostname mismatch | SAN không khớp hostname/IP đang kết nối | Dùng tên phù hợp hoặc cấp lại server certificate có SAN chính xác |
-| TLS báo certificate expired | Chứng thư hết hạn hoặc đồng hồ hệ thống sai | Kiểm tra thời hạn, đồng hồ và quy trình gia hạn |
-| TLS handshake bị từ chối | Thiếu client certificate, key không khớp hoặc daemon không tin CA client | Kiểm tra `cert`, `key`, CA và log daemon |
-| Kết nối thành công nhưng thao tác bị từ chối | Danh tính không có quyền hoặc authorization plugin chặn | Kiểm tra chính sách phân quyền và log plugin |
-| Lệnh chạy trên nhầm engine | Context hoặc biến môi trường trỏ sai endpoint | Kiểm tra `docker context ls`, `docker context inspect` và biến môi trường liên quan |
+| SSH reports `Permission denied` | Wrong user, key rejected, or SSH policy denial | Check SSH config, key file permissions, authorized keys, and server auth logs |
+| SSH connects but Docker reports socket error | SSH account lacks socket permission or daemon is not running | Check socket permissions, daemon status, and rootless socket path if applicable |
+| Remote `docker` command not found | Docker CLI is missing from PATH in the SSH session | Install compatible CLI or fix PATH for non-interactive login environments |
+| TCP timeout | Wrong address/port, firewall blocking, or daemon not listening | Check host listeners, routing, and firewall rules |
+| TLS reports unknown CA | Client does not trust the CA signing the server cert, or daemon does not trust the client CA | Verify the right CA is on the right side along with the full certificate chain |
+| TLS reports hostname mismatch | SAN does not match the hostname/IP being connected to | Use the matching name or reissue the server certificate with accurate SANs |
+| TLS reports certificate expired | Certificate expired or system clock is skewed | Check validity dates, system clock, and renewal workflow |
+| TLS handshake rejected | Missing client certificate, mismatched key, or daemon does not trust client CA | Check `cert`, `key`, CA, and daemon logs |
+| Connection succeeds but operation is denied | Identity lacks permission or an authorization plugin blocked it | Check authorization policy and plugin logs |
+| Command runs on the wrong engine | Context or environment variable points to wrong endpoint | Check `docker context ls`, `docker context inspect`, and related environment variables |
 
-Một trình tự kiểm tra thực tế:
+A practical verification sequence:
 
-1. Xác nhận hostname, địa chỉ, cổng và context mà client đang dùng.
-2. Kiểm tra đường truyền và firewall từ đúng máy client.
-3. Nếu dùng SSH, xác minh host key, tài khoản, khóa và quyền socket trên máy chủ.
-4. Nếu dùng TLS, kiểm tra thời hạn, SAN, chuỗi CA, cặp certificate/private key và log handshake.
-5. Khi kết nối đã được thiết lập, chạy `docker version` và `docker info` để xác nhận daemon đích và khả năng tương thích client/server.
-6. Chỉ kiểm tra quyền API sau khi đã xác nhận kết nối tới đúng daemon.
+1. Confirm the hostname, address, port, and context used by the client.
+2. Verify network connectivity and firewalls from the exact client machine.
+3. If using SSH, verify host key, account, key, and socket permissions on the server.
+4. If using TLS, inspect expiration, SANs, CA chain, certificate/private key pair, and handshake logs.
+5. Once connected, run `docker version` and `docker info` to confirm the target daemon and client/server compatibility.
+6. Test API authorization only after confirming connection to the intended daemon.
 
-Không khắc phục lỗi TLS bằng cách tắt xác minh chứng thư hoặc khắc phục lỗi SSH bằng cách bỏ qua host key. Những thao tác đó loại bỏ cơ chế bảo vệ danh tính và có thể khiến client gửi quyền quản trị tới máy chủ giả mạo.
+Never fix TLS errors by disabling certificate verification or fix SSH errors by ignoring host keys. Those actions strip away identity protection and can cause the client to send administrative privileges to an imposter server.
 
-### 8. Ví dụ triển khai: máy CI quản lý engine production
+### 8. Deployment Example: CI Machine Managing a Production Engine
 
-Giả sử một máy CI cần build image và triển khai lên một Docker Engine ở mạng quản trị. Nhóm có hai phương án:
+Suppose a CI machine needs to build images and deploy to a Docker Engine on a management network. The team has two options:
 
-**Phương án SSH:** tạo tài khoản riêng trên máy chủ, cấp SSH key cho máy CI, xác minh host key, giới hạn nguồn truy cập và tạo context `engine-prod` dùng địa chỉ `ssh://`. Nếu daemon rootful, tài khoản này có quyền tương đương root; cần xem đó là credential quản trị, lưu trong secret store của CI và giới hạn pipeline nào được sử dụng.
+**SSH option:** create a dedicated account on the server, issue an SSH key to the CI machine, verify the host key, restrict access sources, and create an `engine-prod` context using an `ssh://` address. If the daemon is rootful, this account holds root-equivalent privileges; treat it as an administrative credential, store it in the CI secret store, and restrict which pipelines may use it.
 
-**Phương án TLS:** cấp client certificate riêng cho máy CI, cấu hình daemon lắng nghe trên địa chỉ private ở cổng TLS, cài server certificate có SAN đúng và chỉ cho subnet CI truy cập qua firewall. Máy CI lưu CA, client certificate và private key trong secret store; job chỉ nạp chúng trong thời gian cần thiết và xóa workspace tạm sau khi chạy.
+**TLS option:** issue a dedicated client certificate for the CI machine, configure the daemon to listen on a private address on the TLS port, install a server certificate with accurate SANs, and allow only the CI subnet through the firewall. The CI machine stores the CA, client certificate, and private key in its secret store; jobs load them only for the required duration and clean temporary workspaces afterward.
 
-Trong cả hai trường hợp, pipeline nên chọn context rõ ràng trong từng lệnh, xác nhận daemon bằng `docker info`, triển khai image đã được kiểm thử và gắn phiên bản hoặc digest. Quyền quản trị từ xa cần được tách khỏi quyền đọc log hoặc xem trạng thái nếu quy trình có thể dùng một API hay hệ thống quan sát chỉ đọc riêng.
+In both cases, the pipeline should select the context explicitly in each command, verify the daemon via `docker info`, and deploy tested images pinned by version or digest. Remote administrative permissions should be separated from permissions for reading logs or viewing status whenever workflows can use a separate read-only API or observability system.
 
-### 9. Checklist trước khi đưa kết nối từ xa vào sử dụng
+### 9. Checklist Before Putting Remote Connections into Use
 
-- [ ] Đã xác định endpoint, host và giao diện mạng mà daemon cần lắng nghe.
-- [ ] Đã chọn SSH hoặc TLS mTLS theo cách tổ chức quản lý danh tính và tự động hóa.
-- [ ] Đã xác minh SSH host key hoặc SAN và chuỗi tin cậy của TLS server certificate.
-- [ ] Đã bảo vệ private key, giới hạn quyền file và có quy trình gia hạn/thu hồi.
-- [ ] Đã giới hạn nguồn truy cập bằng firewall, VPN hoặc mạng quản trị riêng.
-- [ ] Không có API daemon không mã hóa được mở ra mạng.
-- [ ] Đã rà soát quyền socket, thành viên nhóm `docker`, tài khoản SSH và chứng thư client.
-- [ ] Đã cân nhắc rootless engine hoặc authorization plugin nếu cần giảm quyền.
-- [ ] Đã xác nhận context và endpoint trước các lệnh có tác động tới production.
-- [ ] Đã có log, giám sát và quy trình xử lý khi khóa hoặc chứng thư bị lộ.
+- [ ] Identified the endpoint, host, and network interface on which the daemon must listen.
+- [ ] Selected SSH or mutual TLS aligned with how the organization manages identities and automation.
+- [ ] Verified SSH host keys or SANs and trust chains of the TLS server certificate.
+- [ ] Protected private keys, restricted file permissions, and established renewal/revocation procedures.
+- [ ] Restricted access sources via firewall, VPN, or dedicated management network.
+- [ ] Verified no unencrypted daemon API is exposed on the network.
+- [ ] Audited socket permissions, `docker` group members, SSH accounts, and client certificates.
+- [ ] Considered rootless engine or an authorization plugin where privilege reduction is needed.
+- [ ] Confirmed context and endpoint prior to commands affecting production.
+- [ ] Configured logging, monitoring, and incident procedures for compromised keys or certificates.
 
-### 10. Nguyên tắc cần ghi nhớ
+### 10. Principles to Remember
 
-SSH và TLS là hai cách bảo vệ đường kết nối tới API daemon. SSH tận dụng xác thực tài khoản và host key; TLS mTLS dùng chứng thư để xác thực hai phía khi client kết nối trực tiếp qua TCP. Lựa chọn nào cũng phải đi kèm kiểm soát quyền daemon, mạng, khóa và giám sát.
+SSH and TLS are two ways to protect the connection path to the daemon API. SSH leverages account authentication and host keys; mutual TLS uses certificates for two-way authentication when clients connect directly over TCP. Either choice must be paired with daemon permission controls, network restrictions, key management, and monitoring.
 
-Điểm quan trọng nhất là quyền điều khiển daemon có thể tương đương quyền quản trị host. Vì vậy, hãy chỉ cấp quyền cho danh tính cần thiết, bảo vệ endpoint bằng kênh xác thực, giới hạn nơi có thể kết nối, xác nhận đúng context trước khi thao tác và duy trì quy trình thu hồi credential. Khi những nguyên tắc này được áp dụng cùng quy trình build, phân phối và triển khai image, nhóm có thể quản lý engine từ xa mà vẫn kiểm soát được rủi ro đối với host và workload.
+The most important principle is that daemon control can equate to host administrative privilege. Therefore, grant access only to necessary identities, protect endpoints with authenticated channels, restrict where connections can originate, verify the target context before acting, and maintain credential revocation workflows. Applied alongside image build, distribution, and deployment workflows, these practices let teams manage remote engines while keeping risks to hosts and workloads under control.

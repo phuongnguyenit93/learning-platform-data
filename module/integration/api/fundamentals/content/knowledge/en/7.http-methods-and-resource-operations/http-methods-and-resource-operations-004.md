@@ -1,8 +1,8 @@
-# PUT với ý nghĩa tạo hoặc thay thế tại một URI xác định
+# PUT with Create-or-Replace Semantics at a Defined URI
 
-## 1. PUT là gì, và vì sao URI đích quan trọng?
+## 1. What Is PUT, and Why Does the Target URI Matter?
 
-Một hệ thống đối tác cần đồng bộ thông tin hồ sơ cửa hàng sang dịch vụ tích hợp. Đối tác đã có mã cửa hàng ổn định `store-hcm-01` và muốn mỗi lần gửi dữ liệu, máy chủ biết **đúng tài nguyên nào** cần được tạo hoặc cập nhật:
+A partner system needs to sync store profile information to an integration service. The partner already has a stable store code `store-hcm-01` and wants the server to know, on every data submission, **the exact resource** to create or update:
 
 ~~~http
 PUT /v1/stores/store-hcm-01 HTTP/1.1
@@ -11,25 +11,25 @@ Authorization: Bearer <access-token>
 Content-Type: application/json
 
 {
-  "name": "Cửa hàng Quận 1",
+  "name": "District 1 Store",
   "contactEmail": "store01@example.com",
   "active": true
 }
 ~~~
 
-Phương thức **PUT** trong HTTP có ý nghĩa: client yêu cầu **tạo hoặc thay thế trạng thái của tài nguyên đích** bằng trạng thái được mô tả trong representation gửi kèm, trong giới hạn mà server áp dụng cho tài nguyên đó. Điểm mấu chốt là **URI đích đã được xác định trong request**: `/v1/stores/store-hcm-01`.
+The **PUT** method in HTTP means: the client requests **creating or replacing the state of the target resource** with the state described in the enclosed representation, within the constraints the server applies to that resource. The key point is that **the target URI is identified in the request**: `/v1/stores/store-hcm-01`.
 
-PUT khác một yêu cầu `POST /v1/stores` thông thường ở chỗ với POST, client gửi dữ liệu cho **tập hợp/điểm xử lý** và server quyết định cách diễn giải, thường tự cấp URI cho tài nguyên mới. Với PUT, bên gọi hướng yêu cầu đến **một tài nguyên đích cụ thể**.
+PUT differs from a typical `POST /v1/stores` request in that with POST, the client sends data to a **collection/processing endpoint** and the server decides how to interpret it, usually assigning the URI for a new resource itself. With PUT, the caller directs the request to **a specific target resource**.
 
-Điều này hữu ích khi hai hệ thống đã có **định danh nghiệp vụ ổn định**, cần gửi lại cùng dữ liệu sau lỗi mạng, hoặc muốn bảo đảm rằng thao tác đồng bộ không tạo thêm bản ghi mới chỉ vì thực hiện lại.
+This is useful when two systems already share a **stable business identifier**, need to resend the same data after a network error, or want to ensure that a sync operation does not create extra records merely from being re-executed.
 
-**Nhưng cần nhớ:** URI được client chỉ định không đồng nghĩa server bắt buộc cho phép tạo tài nguyên tại đó. Việc tạo mới, thay thế, kiểm soát quyền, kiểm tra dữ liệu và thay đổi trạng thái đều phải được quy định trong **hợp đồng API**.
+**Remember, however:** a client-specified URI does not mean the server is forced to allow resource creation there. Creation, replacement, access control, data validation, and state transitions must all be specified in the **API contract**.
 
-Trong module **INTEGRATION_API_FUNDAMENTALS**, PUT là một ví dụ quan trọng về thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**: method, target URI, request body, mã HTTP, lỗi, bảo mật, độ tin cậy và khả năng tương thích cùng xác định điều bên tích hợp có thể tin cậy.
+In the **INTEGRATION_API_FUNDAMENTALS** module, PUT is an important example of designing APIs as a **communication contract between systems**: method, target URI, request body, HTTP codes, errors, security, reliability, and compatibility together define what an integrator can rely on.
 
-## 2. Ba thành phần phải đọc cùng nhau: method, target URI, representation
+## 2. Three Components to Read Together: Method, Target URI, Representation
 
-Xét request:
+Consider the request:
 
 ~~~http
 PUT /v1/stores/store-hcm-01 HTTP/1.1
@@ -37,47 +37,47 @@ Content-Type: application/json
 Authorization: Bearer <access-token>
 
 {
-  "name": "Cửa hàng Quận 1",
+  "name": "District 1 Store",
   "contactEmail": "store01@example.com",
   "active": true
 }
 ~~~
 
-| Thành phần | Vai trò | Điều cần thống nhất |
+| Component | Role | What Needs Agreement |
 | --- | --- | --- |
-| **PUT** | Yêu cầu trạng thái tài nguyên đích được tạo/thay thế theo representation | Có cho tạo khi chưa tồn tại hay chỉ cho thay thế? |
-| **`/v1/stores/store-hcm-01`** | Định danh tài nguyên mà request tác động | `store-hcm-01` do ai cấp, có duy nhất trong phạm vi nào? |
-| **`Content-Type: application/json`** | Cho biết media type của body | Server hỗ trợ media type và schema nào? |
-| **JSON body** | Đề xuất representation để xác lập trạng thái đích | Những trường bắt buộc, server-managed, bất biến và ràng buộc nghiệp vụ? |
-| **`Authorization`** | Thông tin xác thực của bên gọi | Bên gọi có quyền tạo/thay thế đúng cửa hàng đó không? |
+| **PUT** | Requests target resource state be created/replaced per representation | Allow creation when absent, or replacement only? |
+| **`/v1/stores/store-hcm-01`** | Identifies the resource acted upon by the request | Who issues `store-hcm-01`, and in what scope is it unique? |
+| **`Content-Type: application/json`** | Indicates the body's media type | Which media types and schemas does the server support? |
+| **JSON body** | Proposed representation to establish target state | Which fields are required, server-managed, immutable, and subject to business constraints? |
+| **`Authorization`** | Caller's authentication credentials | Does the caller have permission to create/replace that specific store? |
 
-HTTP định nghĩa **ngữ nghĩa chung** của PUT; **schema và quy tắc miền nghiệp vụ** quyết định trạng thái được hiểu ra sao. Ví dụ, server có thể từ chối client thay `storeId` hoặc `createdAt` vì đó là các trường bất biến hoặc do server quản lý. Không được suy ra rằng có thể thay tất cả các trường chỉ vì endpoint dùng PUT.
+HTTP defines the **general semantics** of PUT; **domain schemas and business rules** determine how state is interpreted. For example, the server can reject a client changing `storeId` or `createdAt` because they are immutable or server-managed fields. Do not deduce that every field can be changed simply because the endpoint uses PUT.
 
-### 2.1. URI chỉ tài nguyên, không chỉ một câu lệnh
+### 2.1. The URI identifies a resource, not a command
 
-Hai mẫu dưới đây mô tả ý định khác nhau:
+The two patterns below describe different intents:
 
 ~~~text
 PUT  /v1/stores/store-hcm-01
 POST /v1/stores
 ~~~
 
-- PUT hướng đến **cửa hàng đã định danh `store-hcm-01`**, với ý định tạo/thay thế trạng thái tài nguyên này.
-- POST hướng đến **tập hợp cửa hàng**; server xử lý body theo ngữ nghĩa do tài nguyên tập hợp công bố, thường là tạo một cửa hàng mới và cấp ID.
+- PUT targets **the identified store `store-hcm-01`**, intending to create/replace this resource's state.
+- POST targets **the store collection**; the server processes the body per the collection resource's published semantics, usually creating a new store and assigning an ID.
 
-Một đường dẫn như `PUT /v1/stores/store-hcm-01/activate` có thể được triển khai nhưng dễ làm ngữ nghĩa mơ hồ nếu chỉ là “gọi lệnh kích hoạt” thay vì thay thế trạng thái của một tài nguyên. Với tác vụ trạng thái, cần cân nhắc mô hình tài nguyên phù hợp, dùng PATCH hoặc POST khi hợp đồng thực chất là một hành động, thay vì ép mọi thao tác vào PUT.
+A path like `PUT /v1/stores/store-hcm-01/activate` can be implemented, but easily makes semantics ambiguous if it is really "invoking an activate command" rather than replacing a resource's state. For state actions, consider an appropriate resource model, using PATCH or POST when the contract is effectively an action rather than forcing every operation into PUT.
 
-### 2.2. PUT tác động tài nguyên đích, không đương nhiên tác động mọi tài nguyên liên quan
+### 2.2. PUT affects the target resource, not automatically every related resource
 
-Cửa hàng `store-hcm-01` có thể có địa chỉ giao hàng, người quản lý, đơn hàng và lịch sử thay đổi. PUT thay thế **trạng thái của tài nguyên đích theo representation và schema công bố**, không có nghĩa server bắt buộc xóa toàn bộ đơn hàng hoặc dữ liệu liên quan không có trong body.
+Store `store-hcm-01` may have shipping addresses, managers, orders, and change history. PUT replaces **the state of the target resource according to the published representation and schema**, which does not mean the server must delete all orders or related data omitted from the body.
 
-Quan hệ nào là một phần representation có thể thay thế, trường nào do server quản lý và trường nào cần thao tác riêng phải được tài liệu hóa. Đây là ranh giới giữa **ngữ nghĩa HTTP** và **ngữ nghĩa miền ứng dụng**.
+Which relationships are part of the replaceable representation, which fields are server-managed, and which require separate operations must be documented. This is the boundary between **HTTP semantics** and **application domain semantics**.
 
-## 3. Tạo tài nguyên mới bằng PUT tại URI đã biết
+## 3. Creating a New Resource with PUT at a Known URI
 
-Khi URI đích chưa có representation hiện tại và server **cho phép tạo tại URI đó**, xử lý thành công bằng PUT sẽ tạo tài nguyên và phản hồi **201 Created**.
+When the target URI does not yet have a current representation and the server **permits creation at that URI**, successful PUT processing creates the resource and responds **201 Created**.
 
-Ví dụ dự án tích hợp giả định cho phép đối tác định danh kho hàng bằng `externalWarehouseId`:
+Example of a hypothetical integration project allowing partners to identify warehouses by `externalWarehouseId`:
 
 ~~~http
 PUT /v1/warehouses/wh-partner-a-001 HTTP/1.1
@@ -86,13 +86,13 @@ Authorization: Bearer <access-token>
 Content-Type: application/json
 
 {
-  "name": "Kho miền Nam",
+  "name": "South Warehouse",
   "region": "SOUTH",
   "enabled": true
 }
 ~~~
 
-Phản hồi minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 201 Created
@@ -101,34 +101,34 @@ Content-Type: application/json
 
 {
   "id": "wh-partner-a-001",
-  "name": "Kho miền Nam",
+  "name": "South Warehouse",
   "region": "SOUTH",
   "enabled": true
 }
 ~~~
 
-**Điểm cần quan sát:**
+**Points to observe:**
 
-1. `wh-partner-a-001` do client chọn theo hợp đồng; server không tự sinh một URI đích khác rồi bỏ qua URI PUT.
-2. **201 Created** phản ánh việc tạo tài nguyên đích.
-3. `Location` trong ví dụ công bố URI tài nguyên mới; nếu dùng, phải trỏ chính xác và không lộ dữ liệu không được phép.
-4. Việc tài nguyên chưa tồn tại **không bắt buộc mọi server phải cho phép PUT tạo mới**. API có thể chỉ hỗ trợ thay thế tài nguyên được cấp trước hoặc từ chối giá trị ID ngoài phạm vi được cấp.
+1. `wh-partner-a-001` is chosen by the client per the contract; the server does not generate a different target URI and ignore the PUT URI.
+2. **201 Created** reflects the creation of the target resource.
+3. `Location` in the example announces the new resource URI; if used, it must point accurately and not expose unauthorized data.
+4. A resource not existing yet **does not compel every server to allow PUT creation**. An API may only support replacing pre-provisioned resources or reject ID values outside an allocated range.
 
-### 3.1. Khi nào client được quyền chọn ID?
+### 3.1. When is the client allowed to choose the ID?
 
-Hợp đồng cần ghi rõ:
+The contract needs to state clearly:
 
-- ID là **định danh do client chọn**, **do server cấp**, hay do hệ thống nguồn/đối tác quản lý?
-- ID duy nhất trên toàn hệ thống hay chỉ trong một `partnerId`?
-- Có cho tạo tùy ý dưới namespace đó không?
-- Có thể đổi ID sau khi tạo không?
-- Nếu hai đối tác gửi cùng ID, API phân biệt tenant và quyền như thế nào?
+- Is the ID **client-chosen**, **server-assigned**, or managed by a source/partner system?
+- Is the ID globally unique or only within a `partnerId`?
+- Is arbitrary creation allowed under that namespace?
+- Can the ID be changed after creation?
+- If two partners submit the same ID, how does the API distinguish tenants and permissions?
 
-Để tránh lộ dữ liệu, **không tin vào ID trong path như bằng chứng quyền sở hữu**. Server phải xác minh tenant và phạm vi quyền dựa trên danh tính đáng tin cậy. Với URI có ID toàn cục, server phải kiểm soát trường hợp bên gọi cố tình chọn ID đã thuộc người khác.
+To prevent data leaks, **never trust an ID in the path as proof of ownership**. The server must verify tenant and permission scope based on trusted identity. For URIs with global IDs, the server must guard against callers intentionally picking an ID already owned by someone else.
 
-### 3.2. Chỉ tạo nếu chưa tồn tại: If-None-Match
+### 3.2. Create only if absent: If-None-Match
 
-Một trường hợp rất hữu ích là **create-only**: bên gọi muốn tạo tại URI cụ thể nhưng **tuyệt đối không muốn ghi đè** tài nguyên đang tồn tại. HTTP có điều kiện:
+A very useful case is **create-only**: the caller wants to create at a specific URI but **strictly does not want to overwrite** an existing resource. HTTP provides a precondition:
 
 ~~~http
 PUT /v1/warehouses/wh-partner-a-001 HTTP/1.1
@@ -137,13 +137,13 @@ Content-Type: application/json
 If-None-Match: *
 
 {
-  "name": "Kho miền Nam",
+  "name": "South Warehouse",
   "region": "SOUTH",
   "enabled": true
 }
 ~~~
 
-Với `If-None-Match: *`, server chỉ thực hiện phương thức khi **không có representation hiện tại** tại URI đích theo ngữ nghĩa điều kiện của HTTP. Nếu đã tồn tại representation hiện tại và điều kiện không thỏa, kết quả thường là:
+With `If-None-Match: *`, the server only executes the method when **there is no current representation** at the target URI per HTTP conditional semantics. If a current representation already exists and the precondition fails, the usual result is:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -153,23 +153,23 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/resource-already-exists",
   "title": "Precondition failed",
   "status": 412,
-  "detail": "Tài nguyên tại URI này đã tồn tại.",
+  "detail": "Resource at this URI already exists.",
   "code": "RESOURCE_ALREADY_EXISTS"
 }
 ~~~
 
-`code` là phần mở rộng **do API minh họa định nghĩa**, không phải mã chuẩn bắt buộc. Cơ chế điều kiện vẫn phải phối hợp với phân quyền và xử lý đồng thời ở server để hai request tạo cùng lúc không ghi chồng nhau.
+`code` is an extension **defined by the illustrative API**, not a mandatory standard field. The precondition mechanism must still coordinate with authorization and server-side concurrency handling so two simultaneous creation requests do not overwrite each other.
 
-Không nhầm **412** với **409 Conflict**: 412 cho biết **điều kiện HTTP** như `If-None-Match` không được thỏa; 409 thường phản ánh **xung đột trạng thái/nghiệp vụ** không nhất thiết do header điều kiện.
+Do not confuse **412** with **409 Conflict**: 412 indicates an **HTTP precondition** such as `If-None-Match` was not met; 409 usually reflects a **state/business conflict** not necessarily caused by a conditional header.
 
-## 4. Thay thế tài nguyên hiện có bằng PUT
+## 4. Replacing an Existing Resource with PUT
 
-Khi URI đích đã tồn tại và yêu cầu PUT thành công, server phải trả **200 OK** hoặc **204 No Content** theo HTTP semantics.
+When the target URI already exists and the PUT request succeeds, the server must return **200 OK** or **204 No Content** per HTTP semantics.
 
-- **200 OK:** response có thể chứa representation hoặc thông tin trạng thái của kết quả.
-- **204 No Content:** thao tác thành công nhưng không có body; client không được cố parse JSON từ response rỗng.
+- **200 OK:** the response can contain a representation or outcome status information.
+- **204 No Content:** the operation succeeded without a body; the client must not attempt to parse JSON from an empty response.
 
-Ví dụ client muốn thay thế representation được phép chỉnh sửa của một cửa hàng:
+Example where a client wants to replace the editable representation of a store:
 
 ~~~http
 PUT /v1/stores/store-hcm-01 HTTP/1.1
@@ -177,19 +177,19 @@ Authorization: Bearer <access-token>
 Content-Type: application/json
 
 {
-  "name": "Cửa hàng Trung tâm",
+  "name": "Central Store",
   "contactEmail": "hcm01@example.com",
   "active": false
 }
 ~~~
 
-Server có thể trả:
+The server can return:
 
 ~~~http
 HTTP/1.1 204 No Content
 ~~~
 
-Sau thao tác, một request GET mới có thể xác minh trạng thái:
+After the operation, a new GET request can verify the state:
 
 ~~~http
 GET /v1/stores/store-hcm-01 HTTP/1.1
@@ -203,61 +203,61 @@ Content-Type: application/json
 
 {
   "id": "store-hcm-01",
-  "name": "Cửa hàng Trung tâm",
+  "name": "Central Store",
   "contactEmail": "hcm01@example.com",
   "active": false,
   "updatedAt": "2026-11-27T08:00:00Z"
 }
 ~~~
 
-`updatedAt` ở ví dụ do server quản lý, nên **body PUT không chứa trường này**. Điều đó không làm ví dụ trở thành PATCH: hợp đồng có thể định nghĩa representation **mà client được phép thay thế** khác với representation **mở rộng do server trả khi đọc**. Quan trọng là mô tả đầy đủ phần trạng thái client chịu trách nhiệm.
+`updatedAt` in the example is server-managed, so **the PUT body omits this field**. That does not turn the example into PATCH: a contract can define the representation **that the client is allowed to replace** separately from the **extended representation returned by the server on read**. What matters is fully describing the state portion the client is responsible for.
 
-## 5. “PUT là thay thế” tác động thế nào đến trường bị thiếu?
+## 5. How Does "PUT Is Replace" Affect Missing Fields?
 
-Đây là điểm dễ mắc lỗi nhất khi tích hợp. Giả sử tài nguyên hiện có:
+This is the easiest point to get wrong during integration. Suppose the existing resource is:
 
 ~~~json
 {
-  "name": "Cửa hàng Quận 1",
+  "name": "District 1 Store",
   "contactEmail": "old@example.com",
   "active": true
 }
 ~~~
 
-Client gửi:
+The client sends:
 
 ~~~json
 {
-  "name": "Cửa hàng Quận 1 - Mới"
+  "name": "District 1 Store - New"
 }
 ~~~
 
-**Không nên mặc định** server sẽ giữ `contactEmail` và `active` vì hai trường không được gửi. Nếu API định nghĩa PUT là **thay thế toàn bộ phần trạng thái có thể chỉnh sửa**, server có thể áp dụng giá trị mặc định, loại bỏ giá trị cũ hoặc từ chối request thiếu trường bắt buộc.
+**Do not assume** the server will keep `contactEmail` and `active` because those two fields were omitted. If the API defines PUT as **replacing the entire editable state**, the server may apply defaults, clear old values, or reject the request for missing required fields.
 
-| Trạng thái field | Câu hỏi phải chốt trong hợp đồng |
+| Field State | Question to Settle in the Contract |
 | --- | --- |
-| **Không có trong body** | Là thiếu dữ liệu bắt buộc, bị reset hay có ý nghĩa riêng? |
-| **Có giá trị `null`** | Được phép xóa giá trị, không hợp lệ hay khác với vắng mặt? |
-| **Có chuỗi rỗng** | Hợp lệ, đồng nghĩa xóa hay phải trả validation error? |
-| **Field server-managed** | Client không được gửi, được gửi nhưng bỏ qua hay phải giữ bất biến? |
-| **Field bất biến** | Có thể lặp lại đúng giá trị cũ, nhưng không được đổi? |
-| **Collection con** | Thay toàn bộ danh sách, thay một phần hay do endpoint riêng quản lý? |
+| **Omitted from body** | Is it missing required data, reset, or given a special meaning? |
+| **Value is `null`** | Allowed to clear the value, invalid, or different from omission? |
+| **Empty string** | Valid, equivalent to clearing, or must return a validation error? |
+| **Server-managed field** | Client disallowed from sending, allowed but ignored, or must stay unchanged? |
+| **Immutable field** | Can repeat the exact old value, but cannot change? |
+| **Child collection** | Replace entire list, replace partially, or managed by a separate endpoint? |
 
-Vì PUT mang ý nghĩa **tạo hoặc thay thế trạng thái tài nguyên đích**, thiết kế phù hợp thường yêu cầu client gửi **đủ các trường cần thiết để mô tả trạng thái đích của phần tài nguyên được thay thế**. Không nên âm thầm diễn giải PUT là “chỉ sửa những trường xuất hiện” nếu không có hợp đồng rõ ràng; đó thường là bài toán phù hợp hơn với PATCH.
+Because PUT carries **create-or-replace target resource state** semantics, good design typically requires the client to send **enough fields to describe the target state of the replaced portion**. Do not silently interpret PUT as "only modify the fields present" without an explicit contract; that is usually a problem better suited to PATCH.
 
-### 5.1. Tại sao không nhất thiết phải gửi mọi trường GET trả về?
+### 5.1. Why isn't it always necessary to send every field returned by GET?
 
-Server có thể có `id`, `createdAt`, `updatedAt`, `version` và trạng thái tính toán. Client không cần, thậm chí **không được**, thay những giá trị này. Một thiết kế rõ ràng tách:
+The server may have `id`, `createdAt`, `updatedAt`, `version`, and computed states. The client does not need—and even **must not**—alter those values. A clean design separates:
 
-- **PUT request schema:** trạng thái client được phép và phải cung cấp.
-- **GET response schema:** trạng thái tài nguyên công bố cho bên gọi, có cả metadata.
-- **Quy tắc replace:** những trường PUT không đề cập được xử lý thế nào, trường nào được giữ do server quản lý.
+- **PUT request schema:** the state the client is allowed and required to provide.
+- **GET response schema:** the resource state published to callers, including metadata.
+- **Replace rules:** how fields unmentioned in PUT are handled, and which server-managed fields are preserved.
 
-Không nên yêu cầu client gửi `createdAt` giả chỉ để “đủ toàn bộ JSON”; điều đó làm hợp đồng khó dùng và tạo rủi ro ghi đè dữ liệu nội bộ.
+Do not force clients to send a dummy `createdAt` just to "include the whole JSON"; that makes the contract awkward to use and creates risk of overwriting internal data.
 
-### 5.2. Nếu thực sự chỉ cần thay một trường?
+### 5.2. What if you genuinely only need to change one field?
 
-Ví dụ chỉ muốn đổi email liên hệ mà giữ nguyên các trường khác, có thể xem xét PATCH:
+For instance, only wanting to change the contact email while keeping other fields intact, consider PATCH:
 
 ~~~http
 PATCH /v1/stores/store-hcm-01 HTTP/1.1
@@ -269,58 +269,58 @@ Content-Type: application/merge-patch+json
 }
 ~~~
 
-Đây là ví dụ **JSON Merge Patch**: những trường không xuất hiện được giữ theo ngữ nghĩa của media type này; khi giá trị `null` xuất hiện, nó có ý nghĩa xóa member theo RFC 7396. Không áp dụng ngữ nghĩa này cho mọi PATCH media type, và server phải công bố hỗ trợ.
+This is an example of **JSON Merge Patch**: omitted fields are kept per that media type's semantics; when `null` appears, it means removing the member per RFC 7396. Do not apply these semantics to every PATCH media type, and the server must publish support for it.
 
-## 6. PUT idempotent: một yêu cầu lặp lại có ý nghĩa gì?
+## 6. Idempotent PUT: What Does a Repeated Request Mean?
 
-**PUT là phương thức idempotent theo ngữ nghĩa HTTP.** Nghĩa là **hiệu ứng dự kiến trên server** của nhiều request PUT giống hệt nhau có cùng ý nghĩa như một request PUT, đối với trạng thái đích mà phương thức yêu cầu.
+**PUT is an idempotent method per HTTP semantics.** That means the **intended effect on the server** of multiple identical PUT requests is the same as one PUT request, for the target state requested by the method.
 
 ~~~text
 PUT /v1/stores/store-hcm-01
-{ "name": "Cửa hàng Trung tâm", "active": true }
+{ "name": "Central Store", "active": true }
 
-Lần 1  -> trạng thái đích: name="Cửa hàng Trung tâm", active=true
-Lần 2  -> trạng thái đích: name="Cửa hàng Trung tâm", active=true
-Lần n  -> trạng thái đích: name="Cửa hàng Trung tâm", active=true
+Attempt 1 -> target state: name="Central Store", active=true
+Attempt 2 -> target state: name="Central Store", active=true
+Attempt n -> target state: name="Central Store", active=true
 ~~~
 
-Đây là **tính chất ngữ nghĩa của thao tác PUT**, không phải lời hứa rằng mọi response giống nhau, không phát sinh log hay server không xử lý gì thêm. Ví dụ:
-- Lần PUT đầu tiên tạo tài nguyên có thể trả **201**.
-- Lần PUT thứ hai thay thế tài nguyên đã tồn tại có thể trả **200** hoặc **204**.
-- Log, audit hoặc số liệu thống kê có thể ghi nhận nhiều request.
+This is a **semantic property of the PUT operation**, not a promise that every response is identical, no logs are generated, or the server performs no additional processing. For example:
+- The first PUT creating the resource may return **201**.
+- The second PUT replacing the existing resource may return **200** or **204**.
+- Logs, audits, or metrics may record multiple requests.
 
-Tuy nhiên, **API không nên gắn PUT cho một thao tác mà mỗi lần gọi lại làm tăng số tiền, tăng số lượng hay tạo thêm giao dịch không chủ ý**. Ví dụ `PUT /wallets/123/increment` với mỗi request tăng số dư là một lựa chọn method sai ngữ nghĩa, trừ khi thực chất đang thay thế một tài nguyên đã định danh và hiệu ứng lặp lại không đổi.
+However, **an API must not attach PUT to an operation where each call increases a balance, increments a quantity, or creates an unintended extra transaction**. For example, `PUT /wallets/123/increment` where each request adds to the balance is a semantically wrong method choice, unless it is actually replacing an identified resource with an invariant repeated effect.
 
-### 6.1. Idempotent không đồng nghĩa “gửi lại lúc nào cũng an toàn”
+### 6.1. Idempotent does not mean "always safe to resend"
 
-Vẫn phải xét:
+You must still check:
 
-- **Request giống hệt hay không?** Payload thay đổi giữa hai lần thì không phải lặp cùng thao tác.
-- **Trạng thái có thể đổi giữa các lần?** Đối tác khác có thể đã sửa tài nguyên.
-- **Có điều kiện `If-Match`?** Khi phiên bản đổi, retry có thể nhận **412**.
-- **Có tác dụng phụ bên ngoài?** Ví dụ email thông báo, webhook, thanh toán; API phải giới hạn tác dụng phụ theo ngữ nghĩa đã cam kết.
-- **Có mất quyền hoặc tài nguyên chuyển trạng thái?** Request mới có thể bị từ chối hợp lệ.
+- **Is the request identical?** If payload changes between attempts, it is not repeating the same operation.
+- **Could state have changed between attempts?** Another partner may have modified the resource.
+- **Is there an `If-Match` precondition?** When version changes, a retry can receive **412**.
+- **Are there external side effects?** Such as notification emails, webhooks, payments; the API must bound side effects to the committed semantics.
+- **Were permissions lost or did resource state transition?** A new request may be validly rejected.
 
-Idempotency giúp lý giải retry, nhưng không tự bảo đảm **exactly-once delivery**, không xóa race condition và không thay cơ chế đối soát.
+Idempotency helps reason about retries, yet does not automatically guarantee **exactly-once delivery**, eliminate race conditions, or replace reconciliation mechanisms.
 
-## 7. Khi nhiều client cùng PUT: lost update và precondition
+## 7. When Multiple Clients PUT Concurrently: Lost Update and Preconditions
 
-Giả sử hai đối tác cùng đọc cấu hình cửa hàng:
+Suppose two partners read the store configuration simultaneously:
 
 ~~~text
 GET /v1/stores/store-hcm-01
        |
-       +-- Client A đọc ETag "store-v4"
+       +-- Client A reads ETag "store-v4"
        |
-       +-- Client B đọc ETag "store-v4"
+       +-- Client B reads ETag "store-v4"
 
-A PUT thay email  -> phiên bản tăng thành "store-v5"
-B PUT từ bản v4    -> có nguy cơ ghi đè email A vừa đổi
+A PUTs email change -> version advances to "store-v5"
+B PUTs from v4      -> risks overwriting the email A just changed
 ~~~
 
-Nếu API cho phép PUT thay thế nhiều trường, client B có thể gửi representation cũ và **ghi đè phần thay đổi mới của A**. Đây là **lost update**. HTTP có **conditional request** để phòng tránh.
+If the API allows PUT to replace multiple fields, client B can send a stale representation and **overwrite A's newer changes**. This is a **lost update**. HTTP has **conditional requests** to prevent it.
 
-### 7.1. GET lấy ETag
+### 7.1. GET to obtain ETag
 
 ~~~http
 GET /v1/stores/store-hcm-01 HTTP/1.1
@@ -335,15 +335,15 @@ ETag: "store-v4"
 
 {
   "id": "store-hcm-01",
-  "name": "Cửa hàng Quận 1",
+  "name": "District 1 Store",
   "contactEmail": "old@example.com",
   "active": true
 }
 ~~~
 
-ETag giúp client nhận diện phiên bản của **selected representation**. Trong tình huống kiểm soát cập nhật, nên sử dụng **strong ETag** phù hợp và quy tắc server công bố.
+ETag helps the client identify the version of the **selected representation**. In update-control scenarios, an appropriate **strong ETag** and server-published rules should be used.
 
-### 7.2. PUT kèm If-Match
+### 7.2. PUT with If-Match
 
 ~~~http
 PUT /v1/stores/store-hcm-01 HTTP/1.1
@@ -352,13 +352,13 @@ Content-Type: application/json
 If-Match: "store-v4"
 
 {
-  "name": "Cửa hàng Quận 1",
+  "name": "District 1 Store",
   "contactEmail": "new@example.com",
   "active": true
 }
 ~~~
 
-Nếu phiên bản vẫn khớp và các điều kiện nghiệp vụ được thỏa, PUT có thể thành công (200 hoặc 204 với tài nguyên hiện có). Nếu dữ liệu đã thay đổi, response thường là:
+If the version still matches and business conditions are satisfied, PUT can succeed (200 or 204 for an existing resource). If the data has changed, the usual response is:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -368,65 +368,65 @@ Content-Type: application/problem+json
   "type": "https://api.example.com/problems/resource-version-changed",
   "title": "Precondition failed",
   "status": 412,
-  "detail": "Tài nguyên đã thay đổi. Hãy tải bản mới trước khi ghi.",
+  "detail": "Resource has changed. Fetch the latest copy before writing.",
   "code": "RESOURCE_VERSION_CHANGED"
 }
 ~~~
 
-Client cần **GET bản mới, so sánh và giải quyết xung đột**, không tự động bỏ `If-Match` để PUT lại. Cơ chế này thường được gọi là **optimistic concurrency control**.
+The client must **GET the new copy, compare, and resolve the conflict**, not automatically strip `If-Match` to force the PUT through. This mechanism is commonly called **optimistic concurrency control**.
 
-### 7.3. Nếu server bắt buộc client dùng điều kiện
+### 7.3. When the server requires clients to send a precondition
 
-Một API có thể công bố rằng thao tác thay thế phải có `If-Match` để tránh ghi đè. Khi client không gửi precondition bắt buộc, **428 Precondition Required** là một HTTP status thích hợp (RFC 6585).
+An API can declare that replacement operations must include `If-Match` to prevent overwrites. When a client omits a required precondition, **428 Precondition Required** is an appropriate HTTP status (RFC 6585).
 
-| Trường hợp | Status minh họa |
+| Case | Illustrative Status |
 | --- | --- |
-| Có điều kiện `If-Match`, nhưng không khớp | **412 Precondition Failed** |
-| Hợp đồng bắt buộc precondition, nhưng client không gửi | **428 Precondition Required** |
-| Xung đột nghiệp vụ không phát sinh từ điều kiện HTTP | Thường **409 Conflict** |
+| `If-Match` provided, but does not match | **412 Precondition Failed** |
+| Contract requires precondition, but client omits it | **428 Precondition Required** |
+| Business conflict not arising from an HTTP precondition | Usually **409 Conflict** |
 
-**Lưu ý chuyên sâu:** khi server biến đổi representation từ PUT trước khi lưu (ví dụ chuẩn hóa trường hoặc sinh metadata), HTTP có quy tắc hạn chế việc trả validator như `ETag` hoặc `Last-Modified` trong **response thành công trực tiếp của PUT**. Theo RFC 9110, server **không được gửi validator** trong response PUT thành công trừ khi representation được lưu không qua biến đổi và validator phản ánh representation mới. Ví dụ bài học chủ động dùng **GET sau PUT** để lấy ETag mới, tránh mặc định rằng PUT luôn trả ETag.
+**Advanced note:** when a server transforms the representation from PUT before storing it (e.g., normalizing fields or generating metadata), HTTP restricts returning validators such as `ETag` or `Last-Modified` in the **direct success response of PUT**. Per RFC 9110, a server **must not send a validator** in a successful PUT response unless the representation is stored untransformed and the validator reflects the new representation. The lesson examples proactively use **GET after PUT** to retrieve the new ETag, avoiding assuming PUT always returns an ETag.
 
-## 8. PUT, POST và PATCH: chọn đúng ngữ nghĩa thay vì chọn theo thói quen
+## 8. PUT, POST, and PATCH: Choosing by Semantics Rather Than Habit
 
-| Tiêu chí | PUT | POST | PATCH |
+| Criterion | PUT | POST | PATCH |
 | --- | --- | --- | --- |
-| **Ý định chính** | Tạo hoặc thay thế trạng thái **tài nguyên đích** | Gửi dữ liệu cho tài nguyên đích xử lý theo ngữ nghĩa riêng, thường tạo mới/thực thi thao tác | Áp dụng tập thay đổi một phần lên tài nguyên |
-| **URI đích** | Client biết URI tài nguyên cần tạo/thay thế | Có thể là tập hợp hoặc điểm xử lý; server thường quyết định ID tài nguyên mới | URI tài nguyên cần thay đổi |
-| **Idempotent theo HTTP?** | **Có** | **Không mặc nhiên** | **Không mặc nhiên** |
-| **Request body thường gặp** | Representation trạng thái đích theo schema | Payload tạo mới, lệnh nghiệp vụ hoặc dữ liệu gửi xử lý | Tài liệu patch theo media type công bố |
-| **Response thành công thường gặp** | 201 nếu tạo, 200/204 nếu thay thế | 200/201/202/204 tùy nghiệp vụ | 200/204 thường gặp, tùy hợp đồng |
-| **Rủi ro phổ biến** | Ghi đè trường bị thiếu hoặc phiên bản mới | Gửi lại sau timeout tạo giao dịch trùng | Merge sai, sửa trường ngoài quyền hoặc xung đột |
+| **Primary intent** | Create or replace the state of the **target resource** | Submit data for the target resource to process per its own semantics, often creating/executing an action | Apply a set of partial changes to a resource |
+| **Target URI** | Client knows URI of resource to create/replace | May be a collection or processing endpoint; server usually assigns new resource ID | URI of resource to modify |
+| **Idempotent per HTTP?** | **Yes** | **Not by default** | **Not by default** |
+| **Common request body** | Representation of target state per schema | Creation payload, business command, or data sent for processing | Patch document per published media type |
+| **Common success response** | 201 if created, 200/204 if replaced | 200/201/202/204 depending on business logic | 200/204 common, per contract |
+| **Common risk** | Overwriting omitted fields or newer versions | Resending after timeout creates duplicate transactions | Incorrect merge, editing unauthorized fields, or conflicts |
 
-### 8.1. Ba tình huống với cùng miền “cửa hàng”
+### 8.1. Three scenarios in the same "store" domain
 
-**Tạo cửa hàng với ID do server cấp:**
+**Creating a store with a server-assigned ID:**
 
 ~~~http
 POST /v1/stores HTTP/1.1
 Content-Type: application/json
 
-{ "name": "Cửa hàng Quận 1" }
+{ "name": "District 1 Store" }
 ~~~
 
-Server có thể tạo `/v1/stores/store-901`, trả 201 và `Location`.
+Server can create `/v1/stores/store-901`, returning 201 and `Location`.
 
-**Đồng bộ trạng thái đầy đủ tại ID do đối tác cấp:**
+**Syncing full state at a partner-provided ID:**
 
 ~~~http
 PUT /v1/stores/store-hcm-01 HTTP/1.1
 Content-Type: application/json
 
 {
-  "name": "Cửa hàng Quận 1",
+  "name": "District 1 Store",
   "contactEmail": "store01@example.com",
   "active": true
 }
 ~~~
 
-Server tạo hoặc thay thế tại URI cụ thể, **nếu được hợp đồng cho phép**.
+Server creates or replaces at the specific URI, **if permitted by the contract**.
 
-**Đổi đúng một trường:**
+**Changing exactly one field:**
 
 ~~~http
 PATCH /v1/stores/store-hcm-01 HTTP/1.1
@@ -435,112 +435,112 @@ Content-Type: application/merge-patch+json
 { "active": false }
 ~~~
 
-Server áp dụng thay đổi theo media type hỗ trợ. Trong thực tế, PUT có thể dùng cho thao tác cập nhật ở hệ thống đơn giản, nhưng nếu contract ngầm giữ các field bị thiếu như PATCH thì sẽ tạo bất ngờ khi tích hợp.
+Server applies the change per the supported media type. In practice, PUT can be used for updates in simple systems, but if the contract silently preserves omitted fields like PATCH, it will cause integration surprises.
 
-### 8.2. Khi nào không nên dùng PUT?
+### 8.2. When should PUT not be used?
 
-- Khi client **chưa biết URI của tài nguyên mới** và server sẽ cấp ID.
-- Khi thao tác là **lệnh có tác dụng phụ mỗi lần chạy**, ví dụ “thanh toán 100.000 VND”, không phải thay thế trạng thái của một tài nguyên có định danh.
-- Khi chỉ gửi một phần thuộc tính và muốn giữ các trường khác theo cơ chế patch.
-- Khi một thao tác phải được xử lý bất đồng bộ theo luồng lệnh riêng, và resource đích chưa được mô hình hóa rõ.
+- When the client **does not yet know the new resource's URI** and the server will assign the ID.
+- When the operation is a **command with side effects on each execution**, such as "pay 100,000 VND," rather than replacing the state of an identified resource.
+- When sending only a subset of attributes and wanting to keep other fields via patch mechanics.
+- When an operation must be processed asynchronously via a dedicated command flow, and the target resource is not yet clearly modeled.
 
-Không có quy tắc “PUT cho update, POST cho create” tuyệt đối: **PUT có thể tạo** khi target chưa tồn tại và server cho phép; **POST cũng có thể tạo hoặc thực hiện nghiệp vụ khác**.
+There is no absolute rule "PUT for update, POST for create": **PUT can create** when the target does not exist and the server allows it; **POST can also create or perform other business actions**.
 
-## 9. Các lỗi và status cần thiết kế cho endpoint PUT
+## 9. Errors and Statuses to Design for a PUT Endpoint
 
-HTTP status phải phản ánh kết quả thực tế, không chỉ đặt `success: false` trong response 200. Một error contract rõ giúp client biết khi nào sửa dữ liệu, tải lại trạng thái hoặc báo vận hành.
+HTTP status must reflect the actual outcome, not merely set `success: false` inside a 200 response. A clear error contract helps clients know when to fix data, reload state, or alert operations.
 
-| Tình huống | HTTP status thường phù hợp | Hành vi client |
+| Scenario | Usually Appropriate HTTP Status | Client Behavior |
 | --- | --- | --- |
-| Tạo mới thành công tại target URI | **201 Created** | Lưu URI và trạng thái tài nguyên |
-| Thay thế tài nguyên đã tồn tại thành công | **200 OK** hoặc **204 No Content** | Đọc body nếu có; không parse body của 204 |
-| JSON hỏng cú pháp | **400 Bad Request** | Sửa cú pháp request |
-| Body sai schema/ngữ nghĩa | **400** hoặc **422 Unprocessable Content** theo hợp đồng | Sửa input |
-| Media type không được hỗ trợ | **415 Unsupported Media Type** | Đổi `Content-Type`/định dạng |
-| Thiếu thông tin xác thực | **401 Unauthorized** | Xác thực theo luồng hợp lệ |
-| Không đủ quyền tạo/thay thế target | **403 Forbidden**; một số trường hợp 404 để ẩn tài nguyên | Kiểm tra phạm vi quyền |
-| Không hỗ trợ PUT tại URI đó | **405 Method Not Allowed** với `Allow` thích hợp | Dùng method/endpoint được hỗ trợ |
-| Xung đột trạng thái nghiệp vụ | **409 Conflict** | Đọc trạng thái, giải quyết xung đột |
-| `If-Match` hoặc `If-None-Match` không khớp | **412 Precondition Failed** | Xử lý điều kiện, không bỏ qua bảo vệ |
-| Thiếu precondition bắt buộc | **428 Precondition Required** | Thêm điều kiện theo hợp đồng |
-| Vượt hạn mức | **429 Too Many Requests** | Giảm tốc; theo `Retry-After` nếu có |
-| Máy chủ tạm không sẵn sàng | **503 Service Unavailable** | Cân nhắc retry an toàn và có giới hạn |
+| Successfully created new resource at target URI | **201 Created** | Store URI and resource state |
+| Successfully replaced existing resource | **200 OK** or **204 No Content** | Read body if present; do not parse body on 204 |
+| Malformed JSON syntax | **400 Bad Request** | Fix request syntax |
+| Body violates schema/semantics | **400** or **422 Unprocessable Content** per contract | Fix input |
+| Unsupported media type | **415 Unsupported Media Type** | Change `Content-Type`/format |
+| Missing authentication credentials | **401 Unauthorized** | Authenticate via valid flow |
+| Insufficient permission to create/replace target | **403 Forbidden**; 404 in some cases to hide resource | Check permission scope |
+| PUT not supported at that URI | **405 Method Not Allowed** with appropriate `Allow` | Use supported method/endpoint |
+| Business state conflict | **409 Conflict** | Read state, resolve conflict |
+| `If-Match` or `If-None-Match` mismatch | **412 Precondition Failed** | Handle condition, do not bypass guard |
+| Missing required precondition | **428 Precondition Required** | Add precondition per contract |
+| Rate limit exceeded | **429 Too Many Requests** | Throttle; follow `Retry-After` if present |
+| Server temporarily unavailable | **503 Service Unavailable** | Consider safe and bounded retry |
 
-Không cần trả đủ tất cả status này trong mọi API; hãy **chọn và công bố những trường hợp thực tế**. Khi trả lỗi có body, có thể dùng **RFC 9457 Problem Details** với `type`, `title`, `status`, `detail` và trường mở rộng `code`, `requestId`. Chương trình nên phân nhánh theo **status và mã lỗi ổn định**, không dựa vào thông điệp có thể được dịch.
+Not every API needs to return all of these statuses; **choose and publish the realistic cases**. When returning an error with a body, **RFC 9457 Problem Details** can be used with `type`, `title`, `status`, `detail`, and extension fields `code`, `requestId`. Programs should branch on **status and stable error codes**, not on messages that may be translated.
 
-### 9.1. Vì sao 404 không tự động có nghĩa “PUT sẽ tạo”?
+### 9.1. Why doesn't 404 automatically mean "PUT will create"?
 
-Nếu tài nguyên chưa tồn tại, PUT **có thể** tạo nếu server cho phép. Nhưng nếu target nằm ngoài phạm vi cho phép, ID không hợp lệ hoặc API chỉ hỗ trợ thay thế bản ghi có trước, request có thể bị từ chối theo status/hợp đồng tương ứng. Client không được coi 404 trước đó là lời hứa rằng lần PUT tiếp theo sẽ thành công tạo mới.
+If a resource does not exist, PUT **can** create it if the server permits. However, if the target is outside allowed scope, the ID is invalid, or the API only supports replacing pre-existing records, the request may be rejected with the corresponding status/contract error. Clients must not treat a prior 404 as a promise that the next PUT will succeed in creating.
 
-### 9.2. An toàn khi báo lỗi
+### 9.2. Safety when reporting errors
 
-Không trả stack trace, truy vấn SQL, credential hoặc dữ liệu của tenant khác. Nếu client gửi PUT đến ID của tổ chức khác, lỗi cũng không nên tiết lộ thông tin riêng tư không được phép. Dùng `requestId` để hai đội đối chiếu sự cố, nhưng request ID **không phải token xác thực**.
+Do not return stack traces, SQL queries, credentials, or another tenant's data. If a client sends PUT to another organization's ID, the error must also avoid disclosing unauthorized private information. Use `requestId` so both teams can correlate incidents, yet request ID is **not an authentication token**.
 
-## 10. Bảo mật và vòng đời tài nguyên khi cho phép PUT
+## 10. Security and Resource Lifecycle When Allowing PUT
 
-PUT là thao tác **không safe**: nó có thể thay đổi trạng thái tài nguyên. Do đó server cần:
+PUT is a **non-safe** operation: it can modify resource state. Therefore the server needs:
 
-1. **Authentication:** xác minh danh tính bên gọi.
-2. **Authorization:** kiểm tra quyền **tạo hoặc thay thế đúng target**, bao gồm tenant và các thuộc tính được phép chỉnh sửa.
-3. **Validation:** áp dụng schema, ràng buộc miền và kiểm tra dữ liệu bất biến.
-4. **Concurrency:** chống ghi đè khi nhiều client cùng sửa, nếu nghiệp vụ yêu cầu.
-5. **Audit:** lưu lịch sử thay đổi an toàn theo chính sách, không để lộ bí mật.
-6. **Rate limit và kích thước payload:** bảo vệ tài nguyên hệ thống.
-7. **Xử lý thay đổi vòng đời:** quy định khi tài nguyên đã khóa, đóng, bị xóa mềm hoặc ID chuyển sở hữu.
+1. **Authentication:** verify caller identity.
+2. **Authorization:** check permission to **create or replace that exact target**, including tenant and editable attributes.
+3. **Validation:** apply schema, domain constraints, and immutable data checks.
+4. **Concurrency:** prevent overwrites when multiple clients edit simultaneously, if business requires it.
+5. **Audit:** record change history safely per policy without leaking secrets.
+6. **Rate limits and payload size:** protect system resources.
+7. **Lifecycle transition handling:** define behavior when a resource is locked, closed, soft-deleted, or changes ownership.
 
-Ví dụ, đối tác A gửi `PUT /v1/stores/store-of-partner-b` không có quyền, dù JSON hợp lệ. Server không thể coi “client biết URL” là bằng chứng quyền. Các trường nhạy cảm như `ownerTenantId`, `createdAt` hoặc `balance` không nên được sửa chỉ bằng cách thêm vào body, kể cả một field có trong response GET.
+For example, partner A sends `PUT /v1/stores/store-of-partner-b` without permission, even with valid JSON. The server cannot treat "the client knows the URL" as proof of permission. Sensitive fields like `ownerTenantId`, `createdAt`, or `balance` must not be modifiable simply by including them in the body, even if a field appears in GET responses.
 
-### 10.1. Xử lý xóa và tạo lại
+### 10.1. Handling deletion and recreation
 
-Nếu tài nguyên đã bị xóa mềm, `PUT` vào cùng URI có **khôi phục** tài nguyên, **tạo mới**, hay **bị từ chối**? Đây là quyết định nghiệp vụ quan trọng vì nhiều hệ thống có yêu cầu giữ lịch sử. Hợp đồng phải nêu rõ việc tái sử dụng ID, phạm vi duy nhất và các ràng buộc sau khi xóa, không suy luận chỉ từ method.
+If a resource was soft-deleted, does a `PUT` to the same URI **restore** the resource, **create a new one**, or **get rejected**? This is an important business decision because many systems have history-retention requirements. The contract must clarify ID reuse, uniqueness scope, and post-deletion constraints, rather than inferring from the method alone.
 
-## 11. Độ tin cậy: PUT giúp retry, nhưng không thay thiết kế hệ thống
+## 11. Reliability: PUT Helps with Retries, But Does Not Replace System Design
 
-Ví dụ client gửi `PUT /v1/stores/store-hcm-01` rồi kết nối mất trước khi nhận response. Có thể server chưa nhận, đang xử lý hoặc đã ghi xong. Vì PUT là idempotent, **gửi lại request giống hệt** có thể là một chiến lược phục hồi phù hợp hơn so với POST tạo mới; tuy vậy cần xét đồng thời dữ liệu và điều kiện phiên bản.
+Suppose a client sends `PUT /v1/stores/store-hcm-01` and the connection drops before receiving a response. The server might not have received it, might be processing it, or might already have written it. Because PUT is idempotent, **resending the exact same request** can be a more suitable recovery strategy than a creation POST; nevertheless, concurrent data changes and version preconditions must be considered.
 
 ~~~text
 Client                        API                       Database
   |                            |                           |
   |---- PUT target + body ----->|                           |
-  |                            |---- thay thế ------------>|
+  |                            |---- replace ------------->|
   |                            |<--- commit ---------------|
-  X<--- response mất ----------|                           |
+  X<--- response lost ---------|                           |
   |                            |                           |
-  |---- PUT giống hệt -------->|   Có thể áp dụng lại trạng thái đích
-  |                            |   nhưng phải xét precondition
+  |---- identical PUT -------->|   Can reapply target state
+  |                            |   but must consider precondition
 ~~~
 
-**Khi có `If-Match`:** request đầu có thể đã thành công và ETag đổi. Retry cùng header cũ có thể nhận 412. Điều đó **không tự chứng minh** request đầu thất bại; client nên GET tài nguyên, xác minh trạng thái mục tiêu và quyết định bước tiếp theo.
+**When using `If-Match`:** the first request may have succeeded and changed the ETag. A retry with the old header may receive 412. That **does not prove** the first request failed; the client should GET the resource, verify the target state, and decide the next step.
 
-**Khi có `If-None-Match: *`:** lần PUT tạo đầu thành công, retry create-only nhận 412 vì tài nguyên đã tồn tại. Client phải phân biệt “đã có kết quả của tôi” với “một đối tượng khác chiếm ID”; dùng định danh nghiệp vụ và bằng chứng phù hợp, không mặc định 412 là thành công.
+**When using `If-None-Match: *`:** the initial creation PUT succeeds, and a create-only retry gets 412 because the resource now exists. The client must distinguish "my result already exists" from "another object occupied the ID"; use business identifiers and appropriate evidence rather than assuming 412 means success.
 
-**Khi có tác dụng phụ ngoài tài nguyên:** nếu mỗi lần PUT gửi email hoặc tạo một hóa đơn mới, server phải kiểm soát hành vi đó; tính idempotent của PUT không cho phép tăng tác dụng phụ nghiệp vụ tùy ý.
+**When there are external side effects beyond the resource:** if every PUT sends an email or creates a new invoice, the server must control that behavior; PUT's idempotency does not permit arbitrary growth of business side effects.
 
-### 11.1. Chính sách retry phù hợp
+### 11.1. Appropriate retry policy
 
-- Chỉ retry **lỗi tạm thời** khi hợp đồng và ngữ nghĩa an toàn cho phép.
-- Dùng **exponential backoff**, **jitter** và giới hạn tổng thời gian/số lần.
-- Tôn trọng `Retry-After` nếu có, nhưng không gửi lại vô hạn.
-- Với lỗi validation, 401, 403, 409 hoặc 412, thường cần sửa dữ liệu/quyền/điều kiện trước khi gọi lại.
-- Có thể dùng GET hoặc cơ chế tra cứu để xác minh trạng thái sau timeout.
-- Nếu đang đồng bộ dữ liệu theo phiên bản, đừng dùng retry mù để ghi đè thay đổi của nguồn khác.
+- Only retry **transient errors** when the contract and safety semantics allow.
+- Use **exponential backoff**, **jitter**, and cap total duration/attempt count.
+- Respect `Retry-After` if present, without retrying infinitely.
+- For validation errors, 401, 403, 409, or 412, typically fix data/permissions/preconditions before calling again.
+- Use GET or a lookup mechanism to verify state after a timeout.
+- When syncing data by version, do not use blind retries to overwrite another source's changes.
 
-## 12. Hợp đồng API và tương thích phiên bản của PUT
+## 12. API Contract and Version Compatibility of PUT
 
-Cách PUT xử lý **trường thiếu, `null`, field chỉ đọc, enum mới, default và validation** là một phần của hợp đồng. Những thay đổi tưởng nhỏ có thể phá vỡ client:
+How PUT handles **missing fields, `null`, read-only fields, new enums, defaults, and validation** is part of the contract. Seemingly small changes can break clients:
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Thêm field PUT bắt buộc | Client cũ không gửi field -> request thất bại |
-| Đổi nghĩa “field vắng mặt” từ reset sang giữ nguyên | Client nhận kết quả khác và mất dữ liệu/logic sai |
-| Cho phép client đổi trường trước đây bất biến | Phát sinh rủi ro bảo mật và nhất quán |
-| Đổi 201 thành 200 khi thực tế vẫn tạo mới | Client xử lý sai vòng đời tài nguyên |
-| Đổi ID hoặc URI chuẩn | Client cũ vẫn PUT đến URI đã lưu |
-| Bắt buộc `If-Match` mà không báo trước | Client cũ nhận 428, không thể cập nhật |
-| Đổi giá trị enum hoặc đơn vị dữ liệu | Dữ liệu có thể bị hiểu sai dù JSON parse thành công |
-| Thay response 200 có body thành 204 rỗng | Client cố đọc body có thể lỗi |
+| Adding a required PUT field | Old clients omit field -> requests fail |
+| Changing meaning of "omitted field" from reset to preserve | Clients get different outcomes and lose data/break logic |
+| Allowing clients to change previously immutable fields | Introduces security and consistency risks |
+| Changing 201 to 200 when actually still creating | Clients mishandle resource lifecycle |
+| Changing IDs or canonical URIs | Old clients keep PUTting to stored URIs |
+| Requiring `If-Match` without prior notice | Old clients receive 428 and cannot update |
+| Changing enum values or data units | Data can be misinterpreted even though JSON parses cleanly |
+| Changing a 200 response with body to empty 204 | Clients trying to read body may crash |
 
-Trong thiết kế thực tế, nên khai báo operation trong **OpenAPI** để client biết request schema, status, header và response:
+In practical design, declare the operation in **OpenAPI** so clients know the request schema, statuses, headers, and responses:
 
 ~~~yaml
 openapi: 3.1.0
@@ -550,7 +550,7 @@ info:
 paths:
   /v1/stores/{storeId}:
     put:
-      summary: Tạo hoặc thay thế thông tin cửa hàng tại ID được phép
+      summary: Create or replace store information at an allowed ID
       parameters:
         - name: storeId
           in: path
@@ -573,42 +573,42 @@ paths:
                   type: boolean
       responses:
         "201":
-          description: Tạo tài nguyên mới
+          description: Created new resource
         "200":
-          description: Thay thế thành công, có response body
+          description: Replaced successfully, with response body
         "204":
-          description: Thay thế thành công, không có response body
+          description: Replaced successfully, without response body
         "412":
-          description: Điều kiện cập nhật không thỏa
+          description: Update precondition not met
         "422":
-          description: Dữ liệu không hợp lệ theo ràng buộc API
+          description: Data invalid per API constraints
 ~~~
 
-Đây là **bản rút gọn để minh họa**, chưa khai báo security scheme, schema response, headers và mọi lỗi. Hợp đồng triển khai phải hoàn thiện những phần đó, thống nhất trường bắt buộc với cách server xử lý và mô tả rõ **có chấp nhận PUT tạo mới hay không**.
+This is an **abbreviated illustrative snippet**, omitting security schemes, response schemas, headers, and all errors. An implementation contract must complete those parts, align required fields with server behavior, and state explicitly **whether PUT creation is accepted**.
 
-## 13. Tình huống thực hành: đồng bộ cấu hình cửa hàng giữa hai hệ thống
+## 13. Practical Scenario: Syncing Store Configuration Between Two Systems
 
-Hệ thống A là nguồn dữ liệu cấu hình cửa hàng; B dùng dữ liệu đó để điều phối đơn hàng. Mỗi cửa hàng có `externalStoreId` duy nhất trong một đối tác và A muốn đồng bộ trạng thái định kỳ.
+System A is the source of store configuration data; B uses that data to dispatch orders. Each store has a unique `externalStoreId` within a partner, and A wants to sync state periodically.
 
-### 13.1. Quyết định thiết kế
+### 13.1. Design decisions
 
-| Vấn đề | Quyết định minh họa |
+| Issue | Illustrative Decision |
 | --- | --- |
-| **URI đích** | `PUT /v1/partners/{partnerId}/stores/{externalStoreId}` |
-| **Định danh** | Cặp `partnerId + externalStoreId` duy nhất và ổn định |
-| **Tạo mới** | Cho phép tạo tại URI khi chưa tồn tại và quyền hợp lệ |
-| **Thay thế** | Body chứa tất cả field do A quản lý: tên, email, active |
-| **Field do B quản lý** | ID nội bộ, createdAt, updatedAt và trạng thái tính toán không thể bị A ghi đè |
-| **Đồng thời** | Khi cập nhật tương tác, dùng `If-Match` và ETag theo hợp đồng |
-| **Lỗi** | 401/403/422/409/412/429/503 theo tình huống thực tế |
-| **Phục hồi** | GET để xác minh sau timeout; retry có backoff và chống ghi đè |
-| **Phiên bản** | Thay đổi schema và quy tắc field phải được đánh giá tương thích |
+| **Target URI** | `PUT /v1/partners/{partnerId}/stores/{externalStoreId}` |
+| **Identifier** | Pair `partnerId + externalStoreId` is unique and stable |
+| **Creation** | Allow creation at URI when absent and permissions are valid |
+| **Replacement** | Body contains all fields managed by A: name, email, active |
+| **Fields managed by B** | Internal ID, createdAt, updatedAt, and computed state cannot be overwritten by A |
+| **Concurrency** | For interactive updates, use `If-Match` and ETag per contract |
+| **Errors** | 401/403/422/409/412/429/503 per actual scenario |
+| **Recovery** | GET to verify after timeout; retry with backoff and overwrite protection |
+| **Versioning** | Schema and field-rule changes must be evaluated for compatibility |
 
-Tất cả các con số, URI và quy tắc là **ví dụ học tập**, không phải yêu cầu sẵn có của một hệ thống thật.
+All numbers, URIs, and rules are **learning examples**, not existing requirements of a real system.
 
-### 13.2. Minh họa hai cách tránh ghi đè
+### 13.2. Illustrating two ways to prevent overwrites
 
-**Nhánh A – lần đầu tạo tại target URI**
+**Branch A – first-time creation at target URI**
 
 ~~~http
 PUT /v1/partners/partner-a/stores/store-hcm-01 HTTP/1.1
@@ -617,110 +617,110 @@ Content-Type: application/json
 If-None-Match: *
 
 {
-  "name": "Cửa hàng Quận 1",
+  "name": "District 1 Store",
   "contactEmail": "hcm01@example.com",
   "active": true
 }
 ~~~
 
-Server xác minh quyền thuộc `partner-a` và khi chưa tồn tại có thể trả 201. Khi ID đã tồn tại, trả 412 cho điều kiện create-only không thỏa.
+The server verifies permission under `partner-a` and, when absent, can return 201. When the ID already exists, it returns 412 for the unsatisfied create-only precondition.
 
-**Nhánh B – thay thế có kiểm tra phiên bản**
+**Branch B – version-checked replacement**
 
-1. GET cửa hàng, lấy strong ETag.
-2. Xây body đầy đủ theo trạng thái mong muốn.
-3. PUT với `If-Match` là ETag vừa đọc.
-4. Nếu 204/200, xác nhận thành công; nếu 412, GET lại và so sánh để giải quyết xung đột.
-5. Nếu timeout, GET để kiểm tra liệu trạng thái mục tiêu đã được áp dụng.
+1. GET the store, obtain the strong ETag.
+2. Build the full body matching the desired state.
+3. PUT with `If-Match` set to the just-read ETag.
+4. If 204/200, confirm success; if 412, re-GET and compare to resolve the conflict.
+5. If timeout, GET to check whether the target state was applied.
 
 ~~~text
 GET store -> ETag "v7"
        |
 PUT store + If-Match "v7"
        |
-       +-- 200/204 -> Xác nhận thành công
+       +-- 200/204 -> Confirm success
        |
-       +-- 412 -> Đọc lại phiên bản, giải quyết xung đột
+       +-- 412 -> Re-read version, resolve conflict
        |
-       +-- Timeout -> GET kiểm tra trạng thái rồi mới quyết định retry
+       +-- Timeout -> GET to check state before deciding retry
 ~~~
 
-### 13.3. Tiêu chí nghiệm thu
+### 13.3. Acceptance criteria
 
-- URI do client chọn chỉ được tạo/thay thế khi ID và quyền hợp lệ.
-- PUT tạo mới trả **201**; PUT thay thế hiện có trả **200 hoặc 204**.
-- Khi body thiếu field bắt buộc, phản hồi đúng error contract, không âm thầm giữ trạng thái cũ nếu hợp đồng là replace.
-- Không cho đổi trường bất biến hoặc trường thuộc tenant khác.
-- `If-None-Match: *` ngăn ghi đè khi client chỉ muốn tạo.
-- `If-Match` không khớp trả **412**, tránh ghi đè cập nhật người khác.
-- Retry request giống hệt không tạo nhiều tài nguyên khác nhau hay nhiều tác dụng phụ nghiệp vụ ngoài dự kiến.
-- GET sau PUT phản ánh trạng thái mới theo cam kết nhất quán của API.
+- A client-chosen URI can only be created/replaced when the ID and permissions are valid.
+- A creating PUT returns **201**; a replacing PUT on an existing resource returns **200 or 204**.
+- When the body omits a required field, respond per error contract, not silently keeping old state if the contract specifies replace.
+- Do not allow changing immutable fields or fields belonging to another tenant.
+- `If-None-Match: *` prevents overwriting when the client only wants to create.
+- Mismatched `If-Match` returns **412**, preventing overwriting another user's update.
+- Retrying an identical request does not create multiple different resources or unintended duplicate business side effects.
+- GET after PUT reflects the new state per the API's consistency commitment.
 
-## 14. Những ngộ nhận phổ biến
+## 14. Common Misconceptions
 
-| Ngộ nhận | Hiểu đúng |
+| Misconception | Correct Understanding |
 | --- | --- |
-| “PUT chỉ dùng để cập nhật, không bao giờ tạo.” | PUT có thể tạo tại URI đích nếu server cho phép; khi tạo thành công trả 201 |
-| “PUT lúc nào cũng tạo nếu URL chưa tồn tại.” | Server có quyền áp dụng chính sách và ràng buộc tạo mới |
-| “PUT và PATCH đều chỉ thay field được gửi.” | PUT mang ngữ nghĩa tạo/thay thế; PATCH áp dụng thay đổi theo media type |
-| “PUT và POST chỉ khác tên method.” | PUT tác động một tài nguyên đích xác định; POST để tài nguyên đích xử lý body theo ngữ nghĩa riêng |
-| “Idempotent nghĩa là response nào cũng giống nhau.” | Xét hiệu ứng dự kiến, không yêu cầu status/body giống hệt |
-| “Idempotent nghĩa là không cần xử lý concurrency.” | Vẫn có race condition/lost update; dùng precondition khi thích hợp |
-| “If-Match là idempotency key.” | If-Match là điều kiện so với validator/phiên bản; idempotency key nhận diện ý định request theo cơ chế riêng |
-| “Field thiếu trong PUT chắc chắn giữ nguyên.” | Cần hợp đồng thay thế; field thiếu có thể bị reset/từ chối |
-| “Một URI biết được là một URI được phép ghi.” | Server phải xác thực và kiểm tra quyền trên đúng đối tượng |
-| “204 trả JSON rỗng `{}`.” | 204 không có response body |
-| “Nếu retry PUT với If-Match nhận 412 thì request đầu thất bại.” | Có thể request đầu đã thành công làm ETag đổi; cần kiểm tra trạng thái |
-| “Đổi từ 200 sang 204 không ảnh hưởng client.” | Client có thể phụ thuộc body; phải đánh giá tương thích |
+| "PUT is only for updating, never creating." | PUT can create at the target URI if the server allows it; successful creation returns 201 |
+| "PUT always creates if the URL doesn't exist." | The server retains the right to enforce creation policies and constraints |
+| "Both PUT and PATCH only modify the sent fields." | PUT carries create/replace semantics; PATCH applies changes per media type |
+| "PUT and POST only differ in method name." | PUT acts on a specific target resource; POST lets the target resource process the body per its own semantics |
+| "Idempotent means every response is identical." | Refers to intended effect, does not require identical status/body |
+| "Idempotent means no concurrency handling needed." | Race conditions/lost updates still occur; use preconditions when appropriate |
+| "If-Match is an idempotency key." | If-Match is a condition against a validator/version; an idempotency key identifies request intent via a separate mechanism |
+| "Missing fields in PUT definitely stay unchanged." | Requires replacement contract; missing fields may be reset/rejected |
+| "A known URI is a writable URI." | Server must authenticate and check permission on that exact object |
+| "204 returns an empty JSON `{}`." | 204 has no response body |
+| "If a PUT retry with If-Match returns 412, the first request failed." | The first request may have succeeded and changed the ETag; check state |
+| "Changing 200 to 204 does not affect clients." | Clients may depend on the body; compatibility must be evaluated |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-**Câu 1:** Client có quyền tạo bản ghi với ID `wh-01` và gửi PUT vào `/warehouses/wh-01` khi chưa tồn tại. Thành công nên trả status gì?
+**Question 1:** A client has permission to create a record with ID `wh-01` and sends PUT to `/warehouses/wh-01` when it does not exist. What status should success return?
 
-**Trả lời:** **201 Created**, vì server đã tạo tài nguyên đích. Quyền tạo và schema phải được kiểm tra trước.
+**Answer:** **201 Created**, because the server created the target resource. Creation permission and schema must be checked beforehand.
 
-**Câu 2:** Cùng request PUT được gửi hai lần; lần đầu trả 201, lần hai trả 204. Điều này có vi phạm idempotent không?
+**Question 2:** The same PUT request is sent twice; the first returns 201, the second returns 204. Does this violate idempotency?
 
-**Trả lời:** Không. Hiệu ứng dự kiến lên trạng thái tài nguyên vẫn như nhau, dù response khác vì tài nguyên đã tồn tại ở lần sau.
+**Answer:** No. The intended effect on resource state remains the same, even though the response differs because the resource already existed on the second attempt.
 
-**Câu 3:** Một client chỉ muốn sửa `contactEmail`, không muốn đụng đến `name` và `active`. Nên cân nhắc PUT hay PATCH?
+**Question 3:** A client only wants to edit `contactEmail`, without touching `name` and `active`. Should PUT or PATCH be considered?
 
-**Trả lời:** **PATCH** với media type và schema phù hợp thường rõ hơn. Nếu dùng PUT, phải gửi đủ representation của phần trạng thái cần thay thế và hiểu quy tắc trường vắng mặt.
+**Answer:** **PATCH** with an appropriate media type and schema is usually clearer. If using PUT, the full representation of the replaceable state portion must be sent and omitted-field rules understood.
 
-**Câu 4:** Client A đọc ETag v4; client B sửa lên v5; A PUT với `If-Match: "v4"`. Nên xử lý thế nào?
+**Question 4:** Client A reads ETag v4; client B edits it to v5; A PUTs with `If-Match: "v4"`. How should this be handled?
 
-**Trả lời:** Server thường trả **412 Precondition Failed**, A đọc bản mới rồi giải quyết xung đột, không tự động bỏ header để ghi đè.
+**Answer:** The server usually returns **412 Precondition Failed**, and A reads the new copy to resolve the conflict rather than automatically dropping the header to overwrite.
 
-**Câu 5:** Client dùng `If-None-Match: *` để tạo và bị timeout. Lần retry nhận 412. Có thể kết luận yêu cầu đầu đã thất bại?
+**Question 5:** A client uses `If-None-Match: *` to create and times out. The retry returns 412. Can it conclude the first request failed?
 
-**Trả lời:** Không. Yêu cầu đầu có thể đã tạo tài nguyên. Cần GET/tra cứu và xác minh ID, quyền, trạng thái phù hợp.
+**Answer:** No. The first request may have created the resource. Must GET/look up and verify appropriate ID, permissions, and state.
 
-**Câu 6:** Server muốn bắt buộc mọi PUT thay thế phải có `If-Match`. Nếu client bỏ qua header, status nào có thể dùng?
+**Question 6:** The server wants to require every replacing PUT to include `If-Match`. If a client omits the header, what status can be used?
 
-**Trả lời:** **428 Precondition Required** phù hợp nếu chính sách yêu cầu điều kiện trước thao tác. Server phải công bố quy tắc đó cho client.
+**Answer:** **428 Precondition Required** is suitable if policy requires a precondition before the operation. The server must publish that rule to clients.
 
-## 16. Checklist trước khi công bố endpoint PUT
+## 16. Checklist Before Publishing a PUT Endpoint
 
-- [ ] **Target URI** nhận diện rõ tài nguyên; ID do ai cấp, duy nhất theo phạm vi nào?
-- [ ] API có **cho phép tạo tại URI chưa tồn tại** hay chỉ cho thay thế?
-- [ ] Request body mô tả đủ **trạng thái có thể thay thế**, kèm quy tắc thiếu field/`null`/default.
-- [ ] Những field do server quản lý hoặc bất biến có quy tắc rõ ràng.
-- [ ] Trả **201** khi tạo thành công; **200/204** khi thay thế thành công.
-- [ ] Không gửi body cho **204 No Content**.
-- [ ] Client không thể PUT vào tài nguyên/tenant ngoài quyền.
-- [ ] Có validation và mã lỗi nhất quán cho cú pháp, schema, xung đột, quyền và media type.
-- [ ] Khi cần chống lost update, hỗ trợ `ETag` và `If-Match`.
-- [ ] Khi cần create-only, xem xét `If-None-Match: *`.
-- [ ] Có chính sách retry/timeout, quan sát sự cố và giới hạn lưu lượng phù hợp.
-- [ ] Không dùng PUT cho thao tác tăng dần hoặc tạo giao dịch mới sau mỗi lần retry.
-- [ ] API mô tả hành vi khi tài nguyên bị xóa mềm, khóa, chuyển chủ sở hữu hoặc ID tái sử dụng.
-- [ ] OpenAPI, ví dụ HTTP và kiểm thử hợp đồng phản ánh đúng triển khai.
-- [ ] Thay đổi ngữ nghĩa PUT, field hay response được đánh giá như thay đổi tương thích phiên bản.
+- [ ] **Target URI** clearly identifies the resource; who issues the ID, and in what scope is it unique?
+- [ ] Does the API **allow creation at a non-existent URI** or replacement only?
+- [ ] Request body fully describes **replaceable state**, with rules for missing fields/`null`/defaults.
+- [ ] Server-managed or immutable fields have explicit rules.
+- [ ] Returns **201** on successful creation; **200/204** on successful replacement.
+- [ ] Sends no body for **204 No Content**.
+- [ ] Clients cannot PUT into resources/tenants outside their permissions.
+- [ ] Consistent validation and error codes for syntax, schema, conflict, permission, and media type.
+- [ ] When lost-update protection is needed, supports `ETag` and `If-Match`.
+- [ ] When create-only is needed, considers `If-None-Match: *`.
+- [ ] Has appropriate retry/timeout policy, incident observability, and rate limits.
+- [ ] Does not use PUT for incremental operations or creating new transactions on every retry.
+- [ ] API documents behavior when a resource is soft-deleted, locked, transferred, or an ID is reused.
+- [ ] OpenAPI, HTTP examples, and contract tests accurately reflect the implementation.
+- [ ] Changes to PUT semantics, fields, or responses are evaluated as version-compatibility changes.
 
-## 17. Kết luận
+## 17. Conclusion
 
-**PUT yêu cầu tạo hoặc thay thế trạng thái tại một URI đích xác định.** Khi tài nguyên chưa tồn tại và API cho phép tạo, phản hồi thành công là **201 Created**; khi thay thế tài nguyên hiện có thành công, phản hồi là **200 OK** hoặc **204 No Content**. PUT **idempotent** theo ngữ nghĩa HTTP, nhưng không có nghĩa mọi lần retry đều an toàn trước cạnh tranh, quyền thay đổi hoặc tác dụng phụ ngoài dự kiến.
+**PUT requests creating or replacing state at a defined target URI.** When the resource does not yet exist and the API allows creation, the success response is **201 Created**; when replacing an existing resource succeeds, the response is **200 OK** or **204 No Content**. PUT is **idempotent** per HTTP semantics, but that does not mean every retry is safe against concurrency, permission changes, or unintended side effects.
 
-Thiết kế PUT tốt không dừng ở việc gắn method vào một URL. Nó phải làm rõ **quyền chọn ID, schema thay thế, trường bất biến, điều kiện cập nhật, mã phản hồi, lỗi, cách phục hồi sau timeout và chính sách tương thích**. Khi những điều đó là cam kết rõ ràng, hai hệ thống có thể đồng bộ tài nguyên một cách dễ dự đoán ngay cả khi hoạt động và được triển khai độc lập.
+Good PUT design does not stop at attaching the method to a URL. It must clarify **ID selection rights, replacement schema, immutable fields, update preconditions, response codes, errors, timeout recovery, and compatibility policies**. When those commitments are explicit, two systems can sync resources predictably even when operated and deployed independently.
 
-**Tài liệu tham khảo:** RFC 9110 (*HTTP Semantics*, đặc biệt ngữ nghĩa PUT và conditional requests); RFC 9111 (*HTTP Caching*); RFC 6585 (*Additional HTTP Status Codes*, bao gồm 428); RFC 7396 (*JSON Merge Patch*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. Các endpoint, ID và chính sách trong bài là ví dụ học tập, không phải quy định bắt buộc của mọi API.
+**References:** RFC 9110 (*HTTP Semantics*, especially PUT semantics and conditional requests); RFC 9111 (*HTTP Caching*); RFC 6585 (*Additional HTTP Status Codes*, including 428); RFC 7396 (*JSON Merge Patch*); RFC 9457 (*Problem Details for HTTP APIs*); OpenAPI Specification 3.1. Endpoints, IDs, and policies in this lesson are learning examples, not mandatory rules for every API.

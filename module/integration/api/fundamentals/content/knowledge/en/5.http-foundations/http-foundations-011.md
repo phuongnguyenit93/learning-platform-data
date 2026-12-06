@@ -1,24 +1,24 @@
-# Phân biệt header chuẩn, header mở rộng và metadata của ứng dụng
+# Distinguishing Standard Headers, Extension Headers, and Application Metadata
 
-Khi xây dựng HTTP API, nhiều người thấy các dòng như `Content-Type`, `Authorization`, `X-Request-Id` và `X-Tenant-Id` đều có dạng `Tên: giá trị`, rồi mặc định chúng có vai trò tương đương. Thực ra cần phân biệt **header field được chuẩn hóa**, **header field do một hệ thống/nhà cung cấp quy ước** và **metadata của ứng dụng** — loại thông tin có thể được đặt trong header, URI hoặc body tùy ý nghĩa nghiệp vụ.
+When building HTTP APIs, many developers see lines like `Content-Type`, `Authorization`, `X-Request-Id`, and `X-Tenant-Id` all formatted as `Name: value` and assume they play equivalent roles. In reality, you must distinguish **standardized header fields**, **system- or provider-defined convention header fields**, and **application metadata**—information that may live in headers, URIs, or the body depending on its business meaning.
 
-Trong **INTEGRATION_API_FUNDAMENTALS**, mục tiêu là thiết kế API như **hợp đồng giao tiếp giữa các hệ thống**. Bài thuộc chương **Nền tảng HTTP và cấu trúc thông điệp**: từ một request–response cụ thể, ta sẽ học nhận diện thông tin thuộc giao thức, thông tin mở rộng của tích hợp và thông tin nghiệp vụ; đồng thời cân nhắc bảo mật, độ tin cậy, hiệu năng và khả năng tương thích.
+In **INTEGRATION_API_FUNDAMENTALS**, the goal is designing APIs as **communication contracts between systems**. This lesson belongs to the chapter **HTTP Foundations and Message Structure**: starting from a concrete request–response, we learn to identify protocol-level fields, integration extension fields, and business data, while weighing security, reliability, performance, and compatibility.
 
-Ví dụ xuyên suốt: **ứng dụng bán hàng** gửi yêu cầu giữ hàng đến **API dịch vụ kho**. Tất cả endpoint, tên header dành riêng và ID trong bài là minh họa, không phải cấu hình bắt buộc của HTTP.
+Running example throughout: a **sales application** sends an inventory reservation request to a **warehouse service API**. All endpoints, custom header names, and IDs in this lesson are illustrative, not mandatory HTTP configurations.
 
-## 1. Ba khái niệm: khác nhau về nguồn gốc và trách nhiệm
+## 1. Three Concepts: Different Origins and Responsibilities
 
-| Khái niệm | Bản chất | Ví dụ | Cần thống nhất điều gì? |
+| Concept | Nature | Examples | What Needs Agreement? |
 | --- | --- | --- | --- |
-| **Header chuẩn** | Trường HTTP có tên và ngữ nghĩa được đặc tả bởi tiêu chuẩn hoặc tài liệu quy phạm tương ứng. | `Content-Type`, `Accept`, `Authorization`, `Cache-Control`, `ETag`, `If-Match`, `Location` | Áp dụng đúng ngữ nghĩa và cú pháp đã được định nghĩa; không tự gán ý nghĩa trái chuẩn. |
-| **Header mở rộng/đặc thù** | Trường HTTP do một hệ thống, nhà cung cấp hoặc giao thức ứng dụng định nghĩa thêm; không mặc định mọi HTTP client/proxy đều hiểu. | `X-Request-Id`, `Warehouse-Client-Version`, `Warehouse-Request-Context` | Ai tạo, ai được tin, định dạng, phạm vi, phiên bản, cách xử lý khi vắng mặt/sai, cách truyền qua proxy. |
-| **Metadata của ứng dụng** | Thông tin bổ sung để mô tả ngữ cảnh xử lý, nguồn giao dịch hoặc đối tượng nghiệp vụ; **không phải một loại thành phần HTTP riêng**. | `salesChannel`, `externalOrderId`, tenant, mã correlation, phiên bản client | Ý nghĩa nghiệp vụ và **vị trí truyền** thích hợp: header, path/query hay body. |
+| **Standard header** | HTTP field whose name and semantics are specified by standards or normative specifications. | `Content-Type`, `Accept`, `Authorization`, `Cache-Control`, `ETag`, `If-Match`, `Location` | Apply exact defined semantics and syntax; never assign meanings that conflict with the spec. |
+| **Extension / custom header** | HTTP field additionally defined by a system, vendor, or application protocol; not universally understood by every HTTP client/proxy by default. | `X-Request-Id`, `Warehouse-Client-Version`, `Warehouse-Request-Context` | Who sets it, who is trusted, format, scope, versioning, missing/invalid handling, proxy propagation. |
+| **Application metadata** | Supplementary information describing processing context, transaction origin, or business entities; **not a separate HTTP syntax construct**. | `salesChannel`, `externalOrderId`, tenant, correlation code, client version | Business meaning and **appropriate transport location**: header, path/query, or body. |
 
-**Phân biệt quan trọng:** cả header chuẩn lẫn header mở rộng đều xuất hiện trên đường truyền dưới dạng **HTTP field**. Giao thức không có một vùng “header chuẩn” tách rời khỏi vùng “header tự tạo”. Sự khác biệt chủ yếu nằm ở **nguồn quy định ngữ nghĩa và mức độ tương tác giữa các hệ thống**.
+**Key distinction:** both standard headers and extension headers appear on the wire as **HTTP fields**. The protocol does not separate a "standard header section" from a "custom header section". The difference lies mainly in **where semantics are specified and how broadly systems interoperate on them**.
 
-Metadata của ứng dụng lại là **khái niệm dữ liệu**, không phải cú pháp HTTP. Một mã đơn trong JSON body, một bộ lọc trên query và một request ID trong header đều có thể là metadata theo nghĩa rộng, nhưng cách truyền khiến chúng được xử lý rất khác.
+Application metadata, on the other hand, is a **data concept**, not HTTP syntax. An order ID in a JSON body, a filter in the query, and a request ID in a header can all be metadata in a broad sense, yet how they are carried leads to very different handling.
 
-### 1.1. Đọc một request mẫu
+### 1.1. Reading a Sample Request
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -40,40 +40,40 @@ Warehouse-Client-Version: seller-backend/3.2.0
 }
 ```
 
-Nhóm thông tin trong request:
+Grouping the information in the request:
 
-- `Host`, `Authorization`, `Content-Type`, `Accept` là các header HTTP được biết rộng rãi, có ngữ nghĩa riêng.
-- `Idempotency-Key` biểu diễn một khả năng chống trùng **chỉ hữu ích khi API quy định và triển khai**; dù tên trường được công bố/chuẩn hóa ở mức nào, hành vi cụ thể không thể suy ra chỉ từ việc header tồn tại.
-- `X-Request-Id` và `Warehouse-Client-Version` là các ví dụ về **header theo quy ước tích hợp**: không phải mọi server đều hiểu hoặc cần chúng.
-- `externalOrderId`, `warehouseId`, `salesChannel`, `items` là **dữ liệu nghiệp vụ trong body**. Trong ví dụ, `salesChannel` ảnh hưởng đến nguồn đơn, vì thế được đặt ở body theo hợp đồng.
+- `Host`, `Authorization`, `Content-Type`, and `Accept` are widely known HTTP headers with defined semantics.
+- `Idempotency-Key` represents a deduplication capability **useful only when specified and implemented by the API**; regardless of how far a field name is documented/standardized, concrete behavior cannot be assumed solely from the header's presence.
+- `X-Request-Id` and `Warehouse-Client-Version` are examples of **integration-convention headers**: not every server understands or requires them.
+- `externalOrderId`, `warehouseId`, `salesChannel`, and `items` are **business data in the body**. In this example, `salesChannel` affects order origin, so it lives in the body per the contract.
 
-Request này cũng có **method** `POST` và **request target** `/v1/reservations`. Chúng **không phải header**. Dòng trống ngăn phần đầu và body trong biểu diễn HTTP/1.1.
+This request also has the **method** `POST` and **request target** `/v1/reservations`. They are **not headers**. The blank line separates the header section from the body in HTTP/1.1 notation.
 
-## 2. Hiểu đúng header chuẩn HTTP
+## 2. Understanding Standard HTTP Headers Properly
 
-### 2.1. Header chuẩn mang ngữ nghĩa tái sử dụng
+### 2.1. Standard Headers Carry Reusable Semantics
 
-Một header được chuẩn hóa giúp nhiều thành phần — client, proxy, gateway, server, cache — **hiểu cùng quy tắc** mà không cần mỗi nhóm tự nghĩ ra cách diễn giải. Ví dụ, `Content-Type: application/json` mô tả media type của nội dung kèm theo; `Cache-Control: no-store` yêu cầu cache không lưu thông điệp theo ngữ nghĩa HTTP liên quan.
+A standardized header enables many components—clients, proxies, gateways, servers, caches—to **apply the same rules** without each team inventing its own interpretation. For example, `Content-Type: application/json` describes the media type of the accompanying content; `Cache-Control: no-store` instructs caches not to store the message per HTTP caching semantics.
 
-Tuy nhiên, **header chuẩn không có nghĩa header bắt buộc trên mọi request**. `Authorization` chỉ có ý nghĩa khi tài nguyên dùng cơ chế xác thực tương ứng. `If-Match` chỉ cần khi muốn áp điều kiện cập nhật. `Location` có vai trò phù hợp ở những response nhất định. Tính bắt buộc phụ thuộc vào **giao thức và hợp đồng của endpoint**.
+However, **being a standard header does not mean it is required on every request**. `Authorization` applies only when a resource uses a matching auth scheme. `If-Match` is needed only when enforcing conditional updates. `Location` plays a role in specific responses. Whether a field is required depends on **the protocol and the endpoint's contract**.
 
-### 2.2. Các nhóm header chuẩn dễ gặp
+### 2.2. Common Standard Header Groups
 
-| Nhóm | Header | Ý nghĩa chính | Lỗi thiết kế cần tránh |
+| Group | Header | Primary Meaning | Design Mistake to Avoid |
 | --- | --- | --- | --- |
-| Địa chỉ đích | `Host` trong HTTP/1.1 | Xác định authority đích của request | Tin host tùy ý để dựng URL hoặc quyết định quyền truy cập. |
-| Xác thực | `Authorization`, `WWW-Authenticate` | Chuyển thông tin xác thực; mô tả thách thức xác thực | Ghi token vào log; trả `401` mà không mô tả cơ chế xác thực khi cần. |
-| Định dạng | `Content-Type`, `Content-Encoding` | Loại dữ liệu và cách mã hóa bổ sung của representation | Nhầm media type với nén, hoặc xem `Content-Type` là loại response mong nhận. |
-| Thương lượng nội dung | `Accept`, `Accept-Language`, `Accept-Encoding` | Kiểu, ngôn ngữ, content coding client có thể nhận | Đặt `Accept` nhưng vẫn parse response mà không kiểm tra `Content-Type` thực tế. |
-| Cache | `Cache-Control`, `Vary`, `ETag` | Quy tắc lưu/tái sử dụng representation và bộ kiểm tra phiên bản | Cache dữ liệu theo người dùng như dữ liệu công khai. |
-| Request có điều kiện | `If-Match`, `If-None-Match` | Tiền điều kiện dựa trên validator | Ghi đè dữ liệu mới vì bỏ qua ETag đã đổi. |
-| Định vị/phản hồi | `Location`, `Retry-After` | Tham chiếu tài nguyên/đích chuyển hướng và gợi ý thời gian chờ | Sinh `Location` trỏ vào IP nội bộ không truy cập được. |
-| Framing ở HTTP/1.1 | `Content-Length`, `Transfer-Encoding` | Xác định cách đóng khung nội dung theo luật HTTP/1.1 | Tạo thông điệp có thông tin độ dài mâu thuẫn. |
-| Trung gian/đường nối | `Connection`, `Via` | Quản lý tùy chọn kết nối ở HTTP/1.1 và dấu vết trung gian theo luật liên quan | Chuyển tiếp header hop-by-hop như thể metadata cuối–cuối. |
+| Target address | `Host` in HTTP/1.1 | Identifies the target authority of the request | Trusting arbitrary Host values to build URLs or decide access permissions. |
+| Authentication | `Authorization`, `WWW-Authenticate` | Transports credentials; describes auth challenges | Logging tokens; returning `401` without describing the auth scheme when needed. |
+| Format | `Content-Type`, `Content-Encoding` | Data media type and additional representation coding | Confusing media type with compression, or thinking `Content-Type` requests response types. |
+| Content negotiation | `Accept`, `Accept-Language`, `Accept-Encoding` | Types, languages, content codings client can accept | Setting `Accept` yet parsing responses without checking actual `Content-Type`. |
+| Caching | `Cache-Control`, `Vary`, `ETag` | Storage/reuse rules and version validators | Caching per-user data as public data. |
+| Conditional requests | `If-Match`, `If-None-Match` | Validator-based preconditions | Overwriting newer data by ignoring changed ETags. |
+| Location / retry | `Location`, `Retry-After` | Created/redirect resource reference and wait-time hint | Emitting `Location` pointing to unreachable internal IPs. |
+| HTTP/1.1 framing | `Content-Length`, `Transfer-Encoding` | Defines content framing per HTTP/1.1 rules | Emitting messages with conflicting length framing. |
+| Intermediaries / connections | `Connection`, `Via` | Manages HTTP/1.1 hop options and intermediary trace per rules | Forwarding hop-by-hop headers as end-to-end metadata. |
 
-Danh sách chỉ nhằm giúp phân loại; không phải bảng yêu cầu mọi endpoint phải hỗ trợ toàn bộ. Khi cần xác định một field đã được đăng ký hay chưa, nơi tra cứu phù hợp là **IANA HTTP Field Name Registry** cùng tài liệu đặc tả của field đó. Cần đọc đúng **ngữ nghĩa, cú pháp và trạng thái tiêu chuẩn** của field, thay vì đoán từ tên.
+This list only helps classify headers; it is not a checklist requiring every endpoint to support all of them. To check whether a field is registered, consult the **IANA HTTP Field Name Registry** and its defining specification. Read the **semantics, syntax, and standard status** of a field rather than guessing from its name.
 
-### 2.3. `Content-Type` khác `Accept`
+### 2.3. `Content-Type` Differs from `Accept`
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -84,22 +84,22 @@ Accept: application/json, application/problem+json
 {"externalOrderId":"order-1042","warehouseId":"WH-HCM","items":[{"sku":"SKU-101","quantity":2}]}
 ```
 
-- `Content-Type` mô tả **dữ liệu mà phía gửi đang chuyển**; ở đây body request là JSON.
-- `Accept` mô tả **những media type mà client có thể nhận**; ở đây bao gồm JSON thông thường hoặc Problem Details.
-- Nếu request dùng media type API không hỗ trợ, `415 Unsupported Media Type` có thể phù hợp.
-- Nếu server không thể cung cấp representation được client chấp nhận, `406 Not Acceptable` có thể phù hợp theo cơ chế thương lượng nội dung.
+- `Content-Type` describes the **data the sender is transmitting**; here the request body is JSON.
+- `Accept` describes the **media types the client can receive**; here plain JSON or Problem Details.
+- If the request uses a media type unsupported by the API, `415 Unsupported Media Type` may apply.
+- If the server cannot produce a representation acceptable to the client, `406 Not Acceptable` may apply under content negotiation.
 
-Đừng đặt `Content-Type: application/json` rồi kết luận response luôn là JSON. Response có **status**, headers và body riêng; ví dụ `204 No Content` không có body, còn response lỗi có thể là `application/problem+json`.
+Never set `Content-Type: application/json` and conclude the response is always JSON. Responses have their own **status**, headers, and body; for instance, `204 No Content` has no body, and error responses may use `application/problem+json`.
 
-### 2.4. `Authorization` không thay thế phân quyền tài nguyên
+### 2.4. `Authorization` Does Not Replace Resource Authorization
 
-`Authorization` là cách truyền thông tin xác thực theo cơ chế được chọn, **không phải cam kết caller được làm mọi việc**. Sau khi xác minh token, provider vẫn phải đối chiếu tenant, quyền kho, loại thao tác và đối tượng cụ thể trong path/body.
+`Authorization` transports credentials per the chosen mechanism, **not a guarantee the caller can do everything**. After verifying the token, the provider must still check tenant, warehouse permissions, operation type, and the specific target object in the path/body.
 
-Ví dụ: token của cửa hàng A có thể hợp lệ nhưng không được giữ hàng ở kho chỉ dành cho cửa hàng B. Hợp đồng thường phân biệt `401 Unauthorized` cho trường hợp xác thực thiếu/không hợp lệ và `403 Forbidden` cho trường hợp người gọi đã được nhận diện nhưng không có quyền thực hiện; việc lựa chọn phản hồi còn phụ thuộc chính sách che giấu tài nguyên.
+For example, Store A's token may be valid yet unauthorized to reserve stock in a warehouse restricted to Store B. Contracts usually distinguish `401 Unauthorized` for missing/invalid credentials from `403 Forbidden` when an identified caller lacks permission; the choice can also depend on resource-hiding policies.
 
-### 2.5. Validator, cache và điều kiện cập nhật
+### 2.5. Validators, Caching, and Update Preconditions
 
-Giả sử API trả representation:
+Suppose the API returns a representation:
 
 ```http
 HTTP/1.1 200 OK
@@ -107,12 +107,12 @@ Content-Type: application/json
 Cache-Control: private, no-cache
 ETag: "reservation-v3"
 
-{"id":"res_8472","status":"reserved","note":"Giao buổi chiều"}
+{"id":"res_8472","status":"reserved","note":"Afternoon delivery"}
 ```
 
-Ở đây `ETag` nhận diện một phiên bản của **representation do server chọn**; không phải số phiên bản HTTP, ứng dụng client hoặc IP máy chủ. `Cache-Control: private, no-cache` cho phép cache riêng lưu nhưng yêu cầu tái xác nhận trước khi tái sử dụng (nếu cache tuân quy tắc); **`no-cache` không đồng nghĩa `no-store`**.
+Here, `ETag` identifies a server-chosen version of **the representation**; not the HTTP version, client app version, or server IP. `Cache-Control: private, no-cache` allows private caches to store it while requiring revalidation before reuse (for compliant caches); **`no-cache` does not mean `no-store`**.
 
-Client có thể cập nhật có điều kiện:
+The client can perform a conditional update:
 
 ```http
 PATCH /v1/reservations/res_8472 HTTP/1.1
@@ -120,18 +120,18 @@ Host: api.warehouse.example
 If-Match: "reservation-v3"
 Content-Type: application/merge-patch+json
 
-{"note":"Khách yêu cầu giao buổi sáng"}
+{"note":"Customer requested morning delivery"}
 ```
 
-Nếu representation đã đổi và precondition không còn đúng, server có thể trả `412 Precondition Failed`, ngăn thao tác cập nhật dựa trên dữ liệu cũ. Đây là **ngữ nghĩa chuẩn của `If-Match`**; không nên thay nó bằng header `X-Version` tự định nghĩa mà không có lý do rõ ràng.
+If the representation changed and the precondition no longer holds, the server can return `412 Precondition Failed`, preventing overwrites based on stale data. This is **standard `If-Match` semantics**; do not replace it with a custom `X-Version` header without a clear reason.
 
-## 3. Header mở rộng: khi nào cần một field riêng?
+## 3. Extension Headers: When Is a Custom Field Needed?
 
-### 3.1. Header mở rộng là một phần của hợp đồng
+### 3.1. An Extension Header Is Part of the Contract
 
-API có thể cần truyền thông tin mà các header phổ biến không diễn đạt được, chẳng hạn mã liên kết log hoặc phiên bản ứng dụng tích hợp. Lúc đó một trường riêng có thể hữu ích.
+An API may need to pass information not expressed by common standard headers, such as log correlation IDs or integration client versions. In such cases, a dedicated field can be useful.
 
-Ví dụ:
+Examples:
 
 ```http
 X-Request-Id: req-7b91
@@ -139,76 +139,76 @@ Warehouse-Client-Version: seller-backend/3.2.0
 Warehouse-Request-Context: checkout
 ```
 
-Các header trong ví dụ **không có ý nghĩa phổ quát**. Provider cần định nghĩa chúng trong hợp đồng; gateway có thể quyết định tạo lại, chuyển tiếp hoặc xóa theo chính sách. Không nên coi mọi trường bắt đầu bằng `X-` đều giống nhau.
+The headers in the example **do not carry universal semantics**. The provider must define them in the contract; gateways may decide to regenerate, forward, or strip them per policy. Do not treat all `X-`-prefixed fields as alike.
 
-**Tên tùy biến không đồng nghĩa chưa chuẩn hóa mãi mãi.** Một field có thể được chuẩn hóa hoặc đăng ký sau này; một tên không có tiền tố `X-` cũng vẫn có thể là đặc thù. Ngược lại, một tên đã được chuẩn hóa bởi tổ chức khác không tự nhiên trở thành cơ chế nghiệp vụ chung của mọi API.
+**A custom name does not mean permanently non-standard.** A field may be standardized or registered later; conversely, a name without `X-` can still be proprietary. Equally, a name standardized by another organization does not automatically become a universal business mechanism across all APIs.
 
-### 3.2. Không mặc định gắn tiền tố `X-` cho field mới
+### 3.2. Do Not Prefix New Fields with `X-` by Default
 
-`X-Request-Id`, `X-Correlation-Id`, `X-Tenant-Id` là những tên lịch sử thường gặp. Tuy nhiên, thực hành khuyến nghị hiện đại **không dùng `X-` chỉ để đánh dấu “phi chuẩn”** (tinh thần RFC 6648): khi một field được dùng rộng rãi, tiền tố này có thể trở thành gánh nặng lúc chuẩn hóa.
+`X-Request-Id`, `X-Correlation-Id`, and `X-Tenant-Id` are common historical names. However, modern best practice **avoids using `X-` merely to mark a field as "non-standard"** (in the spirit of RFC 6648): once a field gains wide adoption, that prefix becomes baggage during standardization.
 
-Để chọn tên trường mới:
+To choose a new field name:
 
-1. **Tìm field đã có** cùng ý nghĩa trong chuẩn HTTP hoặc các quy ước được hệ thống sử dụng.
-2. **Chỉ tạo field riêng khi thật sự thiếu** ngữ nghĩa tương ứng.
-3. **Đặt tên có ý nghĩa rõ** và tránh va chạm; tên theo phạm vi nhà cung cấp như `Warehouse-Client-Version` là một ví dụ minh họa, nhưng bản thân tiền tố không tạo quyền sở hữu tên toàn cục.
-4. **Tài liệu hóa toàn bộ cú pháp và hành vi** để client/proxy khác có thể xử lý nhất quán.
-5. **Có kế hoạch di chuyển** nếu về sau chọn một field hoặc cơ chế chuẩn thay thế.
+1. **Search for an existing field** with the same meaning in HTTP standards or conventions already used by your systems.
+2. **Create a custom field only when** matching semantics are genuinely missing.
+3. **Pick a clear name** avoiding collisions; a vendor-scoped name like `Warehouse-Client-Version` is one illustrative approach, though a prefix alone does not grant global ownership.
+4. **Document full syntax and behavior** so clients and proxies handle it consistently.
+5. **Plan a migration path** if a standard field or mechanism later replaces it.
 
-### 3.3. Mẫu đặc tả cho một header mở rộng
+### 3.3. Specification Template for an Extension Header
 
-Ví dụ hai bên thống nhất trường `Warehouse-Client-Version`:
+Suppose both sides agree on `Warehouse-Client-Version`:
 
-| Hạng mục | Quy ước minh họa |
+| Specification Item | Illustrative Convention |
 | --- | --- |
-| Tên field | `Warehouse-Client-Version` |
-| Chiều sử dụng | Request từ backend bán hàng sang API kho |
-| Mục đích | Hỗ trợ phân tích khả năng tương thích và điều tra sự cố |
-| Giá trị | `<client-name>/<version>`, ví dụ `seller-backend/3.2.0` |
-| Bắt buộc? | Không với `v1`; khi thiếu ghi nhận `unknown`, không từ chối mặc định |
-| Giới hạn | Giá trị tối đa 128 byte, ký tự được cho phép theo hợp đồng |
-| Bảo mật | Là khai báo từ client, **không dùng làm danh tính hoặc phân quyền** |
-| Gateway | Truyền tiếp khi giá trị hợp lệ hoặc áp chính sách chuẩn hóa được công bố |
-| Tương thích | Thêm tùy chọn không được làm client cũ đột ngột thất bại |
+| Field name | `Warehouse-Client-Version` |
+| Direction | Request from sales backend to warehouse API |
+| Purpose | Aids compatibility analysis and incident investigation |
+| Format | `<client-name>/<version>`, e.g., `seller-backend/3.2.0` |
+| Required? | Optional in `v1`; if omitted, record `unknown`, do not reject by default |
+| Limits | Max 128 bytes, allowed characters per contract |
+| Security | Client-asserted metadata; **never used for identity or authorization** |
+| Gateway | Forward when valid or apply published normalization policy |
+| Compatibility | Adding optional headers must not suddenly break older clients |
 
-Những quy tắc trên là **ví dụ thiết kế**, không phải hành vi tự động của HTTP. Nếu header thực sự trở thành bắt buộc, cần có kế hoạch nâng cấp consumer và kiểm thử triển khai.
+These rules are **design examples**, not automatic HTTP behavior. If a header truly becomes mandatory, schedule consumer upgrades and deployment tests.
 
-Một mẫu mô tả field nên trả lời: **ai tạo; ai đọc; có bắt buộc không; cú pháp, giá trị cho phép, độ dài; có chứa dữ liệu nhạy cảm không; có được forward/log/cache không; lỗi khi thiếu/sai; vòng đời và phiên bản**.
+A field specification template should answer: **who produces it; who reads it; whether it is required; syntax, allowed values, length; whether it contains sensitive data; whether it can be forwarded/logged/cached; error behavior if missing/invalid; lifecycle and versioning**.
 
-### 3.4. Cú pháp và giới hạn của field không phải tùy ý
+### 3.4. Field Syntax and Bounds Are Not Arbitrary
 
-HTTP field name **không phân biệt chữ hoa/chữ thường**: `Content-Type`, `content-type` cùng tên. Nhưng giá trị field có cú pháp riêng; không được tự lower-case token, chữ ký, ID hoặc dữ liệu khác khi đặc tả không cho phép.
+HTTP field names are **case-insensitive**: `Content-Type` and `content-type` are the same name. However, field values follow specific syntax; never lowercase tokens, signatures, IDs, or other data unless permitted by the spec.
 
-- **Không đặt JSON lớn trong một header** chỉ để tránh dùng body: gateway và server thường giới hạn kích thước của phần đầu, có thể từ chối request quá lớn.
-- **Không cho phép ký tự xuống dòng không hợp lệ** trong giá trị do người dùng cung cấp, để tránh header injection hoặc lỗi phân tích thông điệp.
-- **Không coi mọi header trùng tên là danh sách**: một số field có quy tắc kết hợp bằng dấu phẩy, một số không; `Set-Cookie` là ví dụ quan trọng không thể tùy tiện gộp kiểu đó.
-- **Không tự giả định thứ tự header là ngữ nghĩa nghiệp vụ**; HTTP không bảo đảm ứng dụng luôn nhận chúng theo cùng một thứ tự qua nhiều proxy.
-- Với các hệ thống hỗ trợ **Structured Fields** (RFC 8941), có thể dùng kiểu cú pháp đó cho field phù hợp, nhưng không được khai báo một field là structured field nếu giao thức của nó không quy định như vậy.
+- **Do not put large JSON blobs in a header** just to avoid using a body: gateways and servers cap header section sizes and may reject oversized requests.
+- **Reject invalid newline characters** in user-supplied header values to prevent header injection or message parsing bugs.
+- **Do not treat every repeated header as a comma-separated list**: some fields support comma-combining rules, while others do not; `Set-Cookie` is a critical exception that cannot be arbitrarily merged that way.
+- **Do not assign business meaning to header order**; HTTP does not guarantee applications receive headers in the same order across proxies.
+- In systems supporting **Structured Fields** (RFC 8941), use that syntax for eligible fields, yet do not declare an arbitrary field as structured unless its protocol specifies it.
 
-HTTP/2 và HTTP/3 yêu cầu tên trường HTTP dạng chữ thường trong biểu diễn của chúng, và dùng **pseudo-headers** như `:method`, `:scheme`, `:authority`, `:path` cho dữ liệu điều khiển. Đây **không phải nơi để ứng dụng tạo thêm `:warehouse-id`**.
+HTTP/2 and HTTP/3 require lowercase HTTP field names in their representation and use **pseudo-headers** like `:method`, `:scheme`, `:authority`, and `:path` for control data. Those are **not a place for applications to invent `:warehouse-id`**.
 
-## 4. Metadata của ứng dụng nên đặt ở đâu?
+## 4. Where Should Application Metadata Live?
 
-Đây là câu hỏi thiết kế quan trọng nhất. Không phải cứ là “metadata” thì phải nằm trong header; cần nhìn vào **vai trò của thông tin đối với tài nguyên và quá trình xử lý**.
+This is the most important design question. Not everything called "metadata" belongs in a header; examine **the information's role relative to the resource and processing**.
 
-| Loại thông tin | Ví dụ | Nơi truyền thường phù hợp | Lý do |
+| Information Type | Example | Typically Appropriate Location | Reason |
 | --- | --- | --- | --- |
-| Định danh tài nguyên | `reservationId=res_8472` | **Path** `/v1/reservations/res_8472` | Chọn đối tượng cần đọc/cập nhật. |
-| Điều kiện chọn representation | `status=reserved`, `limit=50` | **Query** | Lọc, sắp xếp, phân trang hoặc điều khiển truy vấn theo hợp đồng. |
-| Dữ liệu cần ghi vào tài nguyên | `externalOrderId`, `warehouseId`, `items` | **JSON body** | Là nội dung nghiệp vụ của thao tác tạo/cập nhật. |
-| Nguồn đơn cần được lưu/audit | `salesChannel=web` | **Body**, trong ví dụ giữ hàng | Có ý nghĩa nghiệp vụ và có thể thay đổi kết quả xử lý. |
-| Kiểu dữ liệu gửi/nhận | `Content-Type`, `Accept` | **Header chuẩn** | Có ngữ nghĩa HTTP để client, server và trung gian cùng hiểu. |
-| Credential | `Authorization: Bearer ...` | **Header theo cơ chế xác thực được chọn** | Tránh đặt bí mật trong URL hoặc body nếu không được cơ chế xác thực quy định. |
-| Điều kiện cập nhật | `If-Match` | **Header chuẩn** | Áp precondition theo ngữ nghĩa HTTP. |
-| Mã liên kết kỹ thuật | `X-Request-Id` hoặc `traceparent` | **Header**, nếu hợp đồng/stack dùng | Truy vết xuyên chặng, không phải dữ liệu doanh nghiệp. |
-| Thông tin vận hành về client | `Warehouse-Client-Version` | **Header mở rộng**, nếu thật sự cần | Hỗ trợ debug/compatibility, không làm thay đổi bản ghi nghiệp vụ. |
-| Danh tính tenant hoặc phạm vi quyền | Tenant ID, account | **Danh tính đã xác minh + kiểm tra quyền**; có thể có path/body theo ngữ nghĩa | Header do client khai báo **không đủ để tin cậy hay cấp quyền**. |
+| Resource identifier | `reservationId=res_8472` | **Path** `/v1/reservations/res_8472` | Selects the target object to read/update. |
+| Representation selection criteria | `status=reserved`, `limit=50` | **Query** | Filtering, sorting, pagination, or query control per contract. |
+| Data written to the resource | `externalOrderId`, `warehouseId`, `items` | **JSON body** | Core business content of the create/update action. |
+| Order origin to store/audit | `salesChannel=web` | **Body**, in the reservation example | Has business meaning and can affect processing outcomes. |
+| Sent/received media formats | `Content-Type`, `Accept` | **Standard headers** | Carries HTTP semantics understood across client, server, and intermediaries. |
+| Credentials | `Authorization: Bearer ...` | **Header per chosen auth scheme** | Keeps secrets out of URLs or bodies unless specified by the auth mechanism. |
+| Update precondition | `If-Match` | **Standard header** | Enforces preconditions per HTTP semantics. |
+| Technical correlation ID | `X-Request-Id` or `traceparent` | **Header**, if used by contract/stack | Cross-hop tracing, not business domain data. |
+| Operational client info | `Warehouse-Client-Version` | **Extension header**, if truly needed | Aids debugging/compatibility without altering business records. |
+| Tenant identity or permission scope | Tenant ID, account | **Verified identity + auth checks**; optionally path/body per semantics | Client-supplied headers **alone are insufficient for trust or authorization**. |
 
-Không có một quy tắc chọn vị trí áp dụng được cho mọi API. Ví dụ, tenant có thể nằm trên hostname riêng, route, token hoặc một trường request theo quy ước, nhưng **server phải kiểm tra tính nhất quán với danh tính và quyền được xác minh**.
+No single placement rule fits every API. For example, tenant identity might live in a dedicated hostname, route, token, or request field by convention, yet **the server must enforce consistency with verified identity and permissions**.
 
-### 4.1. Cùng từ “channel” nhưng hai ý nghĩa khác nhau
+### 4.1. Same Word "Channel", Two Different Meanings
 
-**Trường hợp A — `salesChannel` là dữ liệu nghiệp vụ.** Doanh nghiệp dùng kênh bán để tính khuyến mại, đối soát và báo cáo. Khi tạo đơn/giữ hàng, nó là thuộc tính cần ghi vào tài nguyên; body thường là lựa chọn dễ mô hình hóa và kiểm thử.
+**Case A — `salesChannel` is business data.** The business uses the sales channel for promotions, reconciliation, and reporting. When creating an order/reservation, it is an attribute persisted on the resource; placing it in the body is straightforward to model and test.
 
 ```json
 {
@@ -221,19 +221,19 @@ Không có một quy tắc chọn vị trí áp dụng được cho mọi API. V
 }
 ```
 
-**Trường hợp B — `Warehouse-Request-Context` chỉ để theo dõi vận hành.** Giá trị `checkout` giúp tìm log nhưng **không thay đổi logic giữ hàng**. Nếu cần field này, một header mở rộng có thể hợp lý.
+**Case B — `Warehouse-Request-Context` is purely for operational tracing.** The value `checkout` helps filter logs yet **never changes reservation logic**. If needed, an extension header makes sense.
 
-Không nên có ba “nguồn sự thật” cho cùng dữ liệu, chẳng hạn `salesChannel` ở cả query, header và body mà không định nghĩa ưu tiên. Nếu chúng mâu thuẫn, provider có thể quyết định khác với consumer. Hợp đồng phải chọn **nguồn giá trị chính** hoặc công bố quy tắc kiểm tra/xử lý mâu thuẫn.
+Avoid having three "sources of truth" for the same datum—such as `salesChannel` in query, header, and body—without defining precedence. If they disagree, provider and consumer may behave differently. The contract must designate **one primary source** or publish conflict validation rules.
 
-### 4.2. Khi metadata trở thành một phần của kết quả nghiệp vụ
+### 4.2. When Metadata Becomes Part of the Business Outcome
 
-Nếu thông tin phải được trả về khi gọi `GET`, lưu bền vững, dùng để kiểm tra trạng thái hay trao đổi qua sự kiện, nó thường phù hợp với **schema tài nguyên** hơn là một header request tạm thời.
+If information must be returned on `GET`, persisted durably, used to check status, or emitted in events, it usually fits the **resource schema** better than a transient request header.
 
-Ví dụ, mã `externalOrderId` phải có thể đối soát khi response tạo giữ hàng bị mất. Nếu chỉ có mã ấy trong header không được lưu, một lần client timeout có thể khiến provider không thể tìm lại giao dịch theo mã đơn. Đây là **vấn đề của hợp đồng nghiệp vụ**, không phải do HTTP không truyền được header.
+For example, `externalOrderId` must be searchable for reconciliation if a reservation-creation response is lost. If that ID existed only in an unpersisted header, a single client timeout could prevent the provider from locating the transaction by order code. That is a **business contract problem**, not a limitation of HTTP headers.
 
-## 5. Ví dụ đầy đủ: bán hàng tích hợp với kho
+## 5. Complete Example: Sales Integrating with Warehouse
 
-### 5.1. Request tạo giữ hàng
+### 5.1. Create Reservation Request
 
 ```http
 POST /v1/reservations HTTP/1.1
@@ -255,33 +255,33 @@ Warehouse-Client-Version: seller-backend/3.2.0
 }
 ```
 
-Trong ví dụ:
+In this example:
 
-1. **Gateway** kiểm tra những điều kiện giao thức và chính sách được giao, có thể xác thực token và ghi mã theo dõi.
-2. **Dịch vụ kho** kiểm tra quyền đối với `WH-HCM`, schema và quy tắc số lượng, rồi tạo bản giữ hàng.
-3. **Idempotency-Key** chỉ hỗ trợ retry an toàn nếu hợp đồng quy định phạm vi khóa, cách lưu kết quả và xử lý khi gửi lại.
-4. **Warehouse-Client-Version** được xem là thông tin khai báo của client phục vụ hỗ trợ vận hành; không dùng nó để quyết định một client được quyền truy cập.
-5. `salesChannel` được lưu/diễn giải theo schema nghiệp vụ để bên bán và bên kho hiểu thống nhất.
+1. **Gateway** checks protocol conditions and assigned policies, potentially authenticating the token and recording correlation IDs.
+2. **Warehouse service** checks permissions for `WH-HCM`, validates schema and quantity rules, and creates the reservation.
+3. **Idempotency-Key** supports safe retries only if the contract defines key scope, result storage, and replay handling.
+4. **Warehouse-Client-Version** is treated as client-asserted info for operational support; never use it to decide client access rights.
+5. `salesChannel` is stored/interpreted per the business schema so sales and warehouse align.
 
 ```mermaid
 sequenceDiagram
-    participant C as Backend bán hàng
+    participant C as Sales Backend
     participant G as API Gateway
-    participant S as API kho
-    participant D as Kho dữ liệu
+    participant S as Warehouse API
+    participant D as Data Store
     C->>G: POST /v1/reservations
-    Note over C,G: Header chuẩn + header theo hợp đồng
-    Note over C,G: Body JSON = dữ liệu nghiệp vụ
-    G->>G: Xác thực, xác định quyền đi tiếp, gắn trace
-    G->>S: Chuyển request và context tin cậy
-    S->>S: Phân quyền kho, kiểm tra schema/idempotency
-    S->>D: Ghi bản giữ hàng
-    D-->>S: Commit thành công
+    Note over C,G: Standard headers + contract headers
+    Note over C,G: JSON body = business data
+    G->>G: Authenticate, authorize passage, attach trace
+    G->>S: Forward request and trusted context
+    S->>S: Authorize warehouse, validate schema/idempotency
+    S->>D: Persist reservation record
+    D-->>S: Commit succeeded
     S-->>G: 201 Created + Location + JSON
-    G-->>C: Response + correlation theo chính sách
+    G-->>C: Response + correlation per policy
 ```
 
-### 5.2. Response thành công
+### 5.2. Successful Response
 
 ```http
 HTTP/1.1 201 Created
@@ -299,9 +299,9 @@ X-Request-Id: req-7b91
 }
 ```
 
-`Location` và `Cache-Control` dùng ngữ nghĩa của HTTP. `X-Request-Id` giúp đối chiếu log nếu hệ thống đồng ý trả lại hoặc tạo mã liên kết. `status` và `salesChannel` nằm trong JSON body là thông tin **nghiệp vụ**, không tự trở thành “header” chỉ vì xuất hiện trong response.
+`Location` and `Cache-Control` follow HTTP semantics. `X-Request-Id` helps match logs if the system echoes or generates a correlation ID. `status` and `salesChannel` inside the JSON body are **business data**, not "headers" just because they appear in the response.
 
-### 5.3. Response lỗi validation
+### 5.3. Validation Error Response
 
 ```http
 HTTP/1.1 422 Unprocessable Content
@@ -311,49 +311,49 @@ X-Request-Id: req-7b91
 
 {
   "type": "https://api.warehouse.example/problems/invalid-reservation",
-  "title": "Dữ liệu giữ hàng không hợp lệ",
+  "title": "Invalid reservation data",
   "status": 422,
-  "detail": "quantity phải là số nguyên dương",
+  "detail": "quantity must be a positive integer",
   "invalidParams": [
     {"name": "items[0].quantity", "reason": "must-be-positive"}
   ]
 }
 ```
 
-Đây là ví dụ áp dụng **Problem Details** theo mô hình RFC 9457; `invalidParams` là thành phần mở rộng của **JSON body lỗi**, không phải một header HTTP chuẩn. Nếu hợp đồng cung cấp field này, cần định nghĩa kiểu dữ liệu và quy tắc xử lý. Không đưa thông tin nội bộ, token hoặc stack trace vào body lỗi.
+This illustrates **Problem Details** following RFC 9457; `invalidParams` is an extension member of the **error JSON body**, not a standard HTTP header. If the contract provides this field, define its data type and handling rules. Never include internal info, tokens, or stack traces in error bodies.
 
-### 5.4. Trường hợp client mất response
+### 5.4. When the Client Loses the Response
 
-Giả sử kho đã commit giữ hàng nhưng kết nối bị ngắt trước khi client nhận `201`. Khi đó:
+Suppose the warehouse committed the reservation yet the connection dropped before the client received `201`. Then:
 
-- `X-Request-Id` có thể giúp đội vận hành tìm trace/log, nhưng **không tự bảo đảm chống trùng**.
-- `Idempotency-Key` có thể dùng để retry nếu **provider triển khai** lưu khóa/kết quả đúng chính sách.
-- `externalOrderId` trong dữ liệu nghiệp vụ giúp tra cứu hoặc đối soát nếu API hỗ trợ cơ chế đó.
-- Việc không nhận response **không chứng minh giao dịch chưa xảy ra**.
+- `X-Request-Id` helps operations teams find traces/logs, yet **does not automatically prevent duplicates**.
+- `Idempotency-Key` enables safe retries if the **provider implements** key/outcome persistence per policy.
+- `externalOrderId` in business data allows lookup or reconciliation if the API supports that mechanism.
+- Not receiving a response **does not prove the transaction did not occur**.
 
-Đây là ba cơ chế khác mục đích: **tracing**, **chống xử lý lặp** và **định danh giao dịch để đối soát**. Không thay thế lẫn nhau chỉ vì đều chứa một chuỗi ID.
+These are three mechanisms serving distinct goals: **tracing**, **deduplication**, and **business transaction reconciliation**. Do not substitute one for another simply because all three contain an ID string.
 
-## 6. Header qua proxy, gateway và các ranh giới tin cậy
+## 6. Headers Across Proxies, Gateways, and Trust Boundaries
 
-### 6.1. Không phải header nào cũng được chuyển tiếp nguyên vẹn
+### 6.1. Not Every Header Is Forwarded Intact
 
-Trong HTTP/1.1 có những field và tùy chọn **hop-by-hop** chỉ áp dụng cho một chặng kết nối. Khi proxy chuyển tiếp, nó phải xử lý chúng theo quy tắc thay vì coi tất cả là metadata đầu–cuối.
+HTTP/1.1 has **hop-by-hop** fields and options applying to only one connection hop. When forwarding, proxies must handle them according to protocol rules rather than treating everything as end-to-end metadata.
 
 ```text
-Client ----(kết nối 1)----> Reverse proxy ----(kết nối 2)----> Service
-           header theo hop                   header theo hop khác
+Client ----(connection 1)----> Reverse proxy ----(connection 2)----> Service
+           hop headers                       different hop headers
 
-                 Các field dùng cho hợp đồng
-        được chuyển tiếp / chuẩn hóa theo chính sách
+                   Contract fields
+         forwarded / normalized per policy
 ```
 
-`Connection`, `Keep-Alive`, `Transfer-Encoding` và một số trường liên quan tới proxy/tunnel không được tùy tiện truyền như field ứng dụng. Trong HTTP/2 và HTTP/3, các trường chỉ dành cho kết nối như `Connection` bị cấm theo các quy tắc giao thức liên quan; `TE` có điều kiện đặc biệt khi dùng giá trị `trailers`. Vì thế, **đừng tạo header nghiệp vụ mang ngữ nghĩa phụ thuộc một hop**.
+`Connection`, `Keep-Alive`, `Transfer-Encoding`, and certain proxy/tunnel fields must never be casually passed through as application fields. In HTTP/2 and HTTP/3, connection-only fields such as `Connection` are forbidden under protocol rules; `TE` has a specific condition for `trailers`. Therefore, **never invent business headers whose semantics depend on a single hop**.
 
-Trong mạng thực, gateway có thể thay đổi hoặc loại bỏ trường theo chính sách. Nếu một header mở rộng là điều kiện bắt buộc để service xử lý, phải **kiểm thử tuyến end-to-end** và tài liệu hóa hành vi khi gateway không chuyển nó.
+In real networks, gateways may alter or strip fields per policy. If an extension header is required for service processing, **test the end-to-end path** and document behavior if a gateway strips it.
 
-### 6.2. Header do client gửi không phải nguồn sự thật đáng tin
+### 6.2. Client-Sent Headers Are Not a Trusted Source of Truth
 
-Giả sử request có:
+Suppose a request carries:
 
 ```http
 X-Tenant-Id: enterprise-vip
@@ -361,79 +361,79 @@ X-Forwarded-For: 127.0.0.1
 Warehouse-Client-Version: premium/99.0
 ```
 
-Các dòng đó chỉ là **chuỗi do caller có thể tự khai báo**, trừ khi hệ thống có một ranh giới bảo mật đã xác minh và đảm bảo nguồn phát sinh. Server không được cấp quyền kho `enterprise-vip` chỉ vì header `X-Tenant-Id` nói vậy; không được xem `127.0.0.1` trong `X-Forwarded-For` là IP thật nếu không có chuỗi proxy đáng tin; cũng không nên mở chức năng nhạy cảm chỉ từ phiên bản client tự báo.
+These lines are merely **caller-supplied strings** unless a verified security boundary guarantees their origin. The server must not grant access to `enterprise-vip` simply because `X-Tenant-Id` claims it; never trust `127.0.0.1` in `X-Forwarded-For` as the real IP without a trusted proxy chain; never unlock sensitive features based on a self-reported client version.
 
-Biện pháp:
+Mitigations:
 
-- Xác minh danh tính bằng cơ chế được chọn (ví dụ token được kiểm tra đúng chữ ký, audience, thời hạn và quyền theo yêu cầu), sau đó kiểm tra quyền **đối tượng cụ thể**.
-- Ở ranh giới edge/gateway, loại bỏ hoặc ghi đè những header nội bộ mà client bên ngoài không được phép đặt.
-- Chỉ dùng `Forwarded`/`X-Forwarded-*` theo cấu hình **trusted proxies**; tránh tin chuỗi do người dùng kiểm soát.
-- Giới hạn kích thước, ký tự và số lượng field; không đưa secret vào header/log không cần thiết.
+- Verify identity via the chosen scheme (e.g., tokens validated for signature, audience, expiration, and required claims), then enforce **object-specific authorization**.
+- At the edge/gateway boundary, strip or overwrite internal headers that external clients are forbidden to set.
+- Only consume `Forwarded`/`X-Forwarded-*` per **trusted proxies** configuration; never trust user-controlled chains.
+- Bound field sizes, characters, and counts; keep secrets out of unnecessary headers/logs.
 
-### 6.3. Tracing là metadata kỹ thuật, không phải bằng chứng xác thực
+### 6.3. Tracing Is Technical Metadata, Not Proof of Authentication
 
-`traceparent` và `tracestate` thuộc **W3C Trace Context**, một quy ước chuẩn hóa nhằm truyền ngữ cảnh distributed tracing. `X-Request-Id` lại là một tên thường dùng theo **quy ước của hệ thống**. Cả hai giúp đối chiếu sự kiện nhưng **không thay thế danh tính, token hoặc chữ ký**.
+`traceparent` and `tracestate` belong to **W3C Trace Context**, a standardized format for propagating distributed tracing context. `X-Request-Id` is a common name following **system convention**. Both correlate events yet **never replace identity, tokens, or signatures**.
 
-Không phải mọi service đều dùng chung một span ID; trace ID giúp nối các span, còn span ID nhận diện một đơn vị công việc trong trace. Khi tiếp nhận trace context từ phía không tin cậy, cần áp dụng chính sách kiểm tra, lấy mẫu, tạo mới và giới hạn giá trị. Mã theo dõi cũng có thể bị giả nếu tin hoàn toàn giá trị do client tự gửi.
+Not every service shares one span ID; the trace ID links spans, while each span ID identifies one unit of work within a trace. When accepting trace context from untrusted parties, enforce validation, sampling, regeneration, and value limits. Trace IDs can also be spoofed if client-supplied values are trusted blindly.
 
 ```text
 Client:             X-Request-Id=req-7b91
 Gateway:            correlation=req-7b91; traceId=...
 Inventory service:  correlation=req-7b91; traceId=...; spanId=...
-Database span:      traceId=...; spanId=...(khác)
+Database span:      traceId=...; spanId=...(different)
 ```
 
-### 6.4. CORS và header tùy biến trong trình duyệt
+### 6.4. CORS and Custom Headers in Browsers
 
-Backend-to-backend thường không bị ràng buộc bởi CORS của trình duyệt. Nhưng **frontend chạy trong trình duyệt** có thể thực hiện CORS preflight khi gửi header không thuộc nhóm CORS-safelisted, ví dụ `Warehouse-Client-Version` hoặc `Authorization` trong điều kiện cross-origin phù hợp.
+Backend-to-backend calls are not subject to browser CORS restrictions. However, **browser-based frontends** may trigger a CORS preflight when sending non-CORS-safelisted headers, such as `Warehouse-Client-Version` or `Authorization` in eligible cross-origin contexts.
 
-Server cần cấu hình chính sách **origin, method và request headers được phép** (`Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`) theo yêu cầu an toàn. Nếu mã JavaScript cần đọc **response header đặc thù**, có thể phải dùng `Access-Control-Expose-Headers` theo quy tắc CORS. Đặt tên header mới có thể vì thế ảnh hưởng đến khả năng sử dụng từ browser.
+The server must configure allowed **origins, methods, and request headers** (`Access-Control-Allow-Origin`, `Access-Control-Allow-Methods`, `Access-Control-Allow-Headers`) safely. If JavaScript needs to read **custom response headers**, `Access-Control-Expose-Headers` may be required per CORS rules. Naming a new header can thus impact browser usability.
 
-CORS **không phải cơ chế xác thực hoặc phân quyền API**: trình duyệt thực thi giới hạn đọc response theo origin, còn một client server-to-server có thể gửi HTTP request mà không chịu quy trình CORS đó.
+CORS **is not an API authentication or authorization mechanism**: browsers restrict cross-origin response reads in JavaScript, whereas a server-to-server HTTP client can send requests without browser CORS checks.
 
-## 7. Khả năng tương thích và hiệu năng của header mở rộng
+## 7. Compatibility and Performance of Extension Headers
 
-### 7.1. Header tùy chọn, header bắt buộc và phiên bản API
+### 7.1. Optional Headers, Required Headers, and API Versioning
 
-Khi thêm một header mở rộng mới, nên phân biệt:
+When adding a new extension header, distinguish:
 
-| Thay đổi | Rủi ro | Cách triển khai có thể chấp nhận |
+| Change | Risk | Acceptable Rollout Approach |
 | --- | --- | --- |
-| Bổ sung header request **tùy chọn** để ghi log | Thường thấp nếu server xử lý tốt khi thiếu | Công bố giá trị mặc định và test client cũ. |
-| Bắt buộc client cũ phải gửi header mới | **Breaking change** đối với consumer chưa được nâng cấp | Hỗ trợ thời gian chuyển tiếp hoặc phiên bản hợp đồng khác; thông báo và test. |
-| Đổi ý nghĩa `Warehouse-Client-Version` | Consumer/proxy có thể gửi giá trị hợp lệ nhưng bị hiểu sai | Version hóa quy tắc hoặc tạo field mới khi cần. |
-| Loại bỏ header mà client dùng để đối soát | Mất khả năng tương quan log/monitor | Giữ tương thích hoặc có kế hoạch chuyển sang trace context thay thế. |
-| Đổi cách gateway chuyển tiếp `Idempotency-Key` | Retry không còn chống trùng đúng | Test đi qua **toàn bộ tuyến** trước khi triển khai. |
-| Gắn phân quyền mới vào một header do client khai báo | Rủi ro bảo mật nghiêm trọng | Thay bằng danh tính/claims đã xác minh và quyền theo tài nguyên. |
+| Adding an **optional** request header for logging | Usually low if server handles absence cleanly | Publish default behavior and test older clients. |
+| Requiring legacy clients to send a new header | **Breaking change** for unupgraded consumers | Provide a transition window or new contract version; notify and test. |
+| Changing meaning of `Warehouse-Client-Version` | Consumers/proxies may send valid old values that are misread | Version the rules or introduce a new field when needed. |
+| Removing a header clients use for reconciliation | Breaks log/monitoring correlation | Preserve compatibility or provide a migration plan to trace context. |
+| Changing how gateway forwards `Idempotency-Key` | Retries stop deduplicating properly | Test across the **entire chain** before rollout. |
+| Tying new authorization to a client-asserted header | Critical security risk | Use verified identity/claims and resource-level permissions instead. |
 
-**Thêm field không đảm bảo tương thích tuyệt đối.** Một số proxy, CDN, framework hoặc consumer dùng allowlist có thể loại bỏ header chưa biết; một số client kiểm tra schema/headers cứng có thể từ chối response thay đổi. Với header quan trọng, cần kiểm thử theo **hợp đồng consumer thực tế** thay vì chỉ thử trực tiếp service.
+**Adding fields does not guarantee universal compatibility.** Some proxies, CDNs, frameworks, or consumers use allowlists that drop unknown headers; strict schema/header checks in some clients may reject altered responses. For critical headers, test against **actual consumer contracts** rather than hitting the service directly alone.
 
-### 7.2. Ảnh hưởng hiệu năng
+### 7.2. Performance Impact
 
-Headers tiêu tốn dung lượng trên kết nối và tài nguyên để xử lý. Mỗi request lặp lại metadata dài có thể ảnh hưởng hiệu năng, nhất là ở lưu lượng lớn hoặc qua nhiều hop. HTTP/2 (HPACK) và HTTP/3 (QPACK) có cơ chế nén trường header, nhưng **nén không khiến dữ liệu trở nên miễn phí** và không thay thế việc thiết kế field gọn, giới hạn dung lượng.
+Headers consume wire bandwidth and parsing resources. Repeating long metadata on every request affects performance, especially at high traffic or across many hops. HTTP/2 (HPACK) and HTTP/3 (QPACK) compress headers, yet **compression does not make headers free** and does not replace concise fields and size limits.
 
-Không gửi toàn bộ hồ sơ khách hàng hoặc danh sách SKU qua header: body thích hợp hơn cho dữ liệu lớn. Header chứa bí mật cần cân nhắc chính sách nén, ghi log và ranh giới bảo mật. Bên cạnh đó, **tự động cache** có thể phụ thuộc vào những header chuẩn như `Cache-Control` và `Vary`; thêm một header tùy chỉnh không làm cache tự hiểu ngữ nghĩa của nó.
+Do not stuff entire customer profiles or SKU lists into headers: bodies fit large data far better. Headers holding secrets also require care regarding compression policies, logging, and security boundaries. Moreover, **automatic caching** relies on standard headers like `Cache-Control` and `Vary`; adding a custom header does not teach caches its semantics automatically.
 
-Nếu response cá nhân hóa theo tenant hoặc quyền, **không mặc định rằng `Vary: X-Tenant-Id` đủ bảo vệ dữ liệu**. Cần kiểm tra mô hình xác thực, khóa cache, chính sách `private`/`no-store` và khả năng cache chia sẻ. Khi chưa có cơ chế cache an toàn đã thẩm định, tránh cache công khai response chứa dữ liệu riêng tư.
+If responses vary by tenant or permission, **do not assume `Vary: X-Tenant-Id` alone secures data**. Review the auth model, cache keys, `private`/`no-store` policies, and shared caching behavior. Avoid publicly caching private responses without a vetted, safe caching design.
 
-## 8. Chẩn đoán lỗi: header sai hay metadata sai?
+## 8. Troubleshooting: Wrong Header or Wrong Metadata?
 
-| Biểu hiện | Điều nên kiểm tra | Vì sao không nên đoán ngay? |
+| Symptom | What to Check | Why Not to Jump to Conclusions? |
 | --- | --- | --- |
-| `415 Unsupported Media Type` | `Content-Type` request, body có đúng định dạng công bố không | JSON body đúng cú pháp nhưng media type được báo sai vẫn có thể bị từ chối. |
-| `406 Not Acceptable` | `Accept` có yêu cầu media type server không cung cấp không | `Accept` mô tả loại response, không phải body gửi đi. |
-| `401 Unauthorized` | Credential có được gửi/được xác minh đúng cơ chế không | Đổi `X-Tenant-Id` không sửa được token sai. |
-| `403 Forbidden` | Quyền trên kho/đối tượng; tenant đã xác minh | Token hợp lệ không có nghĩa được truy cập mọi kho. |
-| `412 Precondition Failed` | `If-Match` và ETag hiện tại | Đây có thể là bảo vệ chống ghi đè chứ không phải lỗi mạng. |
-| `429 Too Many Requests` | Chính sách rate limit và `Retry-After` nếu có | Không nên retry đồng loạt ngay lập tức. |
-| `400 Bad Request` do header không hợp lệ | Cú pháp field, kích thước, định dạng, giá trị trùng/không mong muốn | Header do client thêm có thể bị gateway từ chối trước khi đến service. |
-| `400`/`422` do schema body | Thuộc tính JSON như `salesChannel`, `items`, `quantity` | Đổi header không sửa được dữ liệu nghiệp vụ sai. |
-| Mất mã correlation ở backend | Gateway có forward/ghi đè `X-Request-Id` hoặc `traceparent` không | Client có gửi header chưa đủ để xác nhận service đã nhận. |
-| Retry tạo hai bản giữ hàng | Chính sách `Idempotency-Key` và kiểm tra side effect | Mã request dùng để tracing không tự chống trùng. |
+| `415 Unsupported Media Type` | Request `Content-Type` and whether body matches declared format | Syntactically valid JSON with the wrong declared media type can still be rejected. |
+| `406 Not Acceptable` | Whether `Accept` demands a media type the server does not provide | `Accept` specifies desired response format, not the request body sent. |
+| `401 Unauthorized` | Whether credentials were sent and verified per scheme | Changing `X-Tenant-Id` will not fix an invalid token. |
+| `403 Forbidden` | Permissions on target warehouse/object; verified tenant | A valid token does not mean access to every warehouse. |
+| `412 Precondition Failed` | `If-Match` and current ETag | Likely optimistic concurrency protection, not a network failure. |
+| `429 Too Many Requests` | Rate-limit policy and `Retry-After` if present | Do not burst-retry immediately. |
+| `400 Bad Request` from invalid header | Field syntax, size, format, duplicate/unexpected values | Client-added headers may be rejected by the gateway before reaching the service. |
+| `400`/`422` from body schema | JSON fields such as `salesChannel`, `items`, `quantity` | Changing headers will not fix invalid business data. |
+| Missing correlation ID at backend | Whether gateway forwards/overwrites `X-Request-Id` or `traceparent` | Sending a header from the client does not prove the service received it. |
+| Retries create two reservations | `Idempotency-Key` policy and side-effect checks | A request ID used for tracing does not automatically deduplicate. |
 
-Khi chẩn đoán, cần đối chiếu **request thực sự đi qua gateway**, không chỉ đoạn code dự kiến tạo request. Trình duyệt, SDK, reverse proxy hoặc ingress có thể thêm/bỏ/chuẩn hóa header; log cũng có thể chủ động ẩn credential. Chỉ chia sẻ bản ghi đã xóa token, cookie và dữ liệu nhạy cảm.
+When diagnosing, inspect the **actual request passing through the gateway**, not only the code intending to build it. Browsers, SDKs, reverse proxies, or ingresses can add, strip, or normalize headers; logs may also mask credentials. Share only logs redacted of tokens, cookies, and sensitive data.
 
-### 8.1. Một ví dụ kiểm tra bằng HTTP client
+### 8.1. Example Check Using an HTTP Client
 
 ```bash
 curl --include --request POST \
@@ -445,51 +445,51 @@ curl --include --request POST \
   --data '{"externalOrderId":"order-demo-001","warehouseId":"WH-HCM","salesChannel":"web","items":[{"sku":"SKU-101","quantity":2}]}'
 ```
 
-Lệnh chỉ để minh họa: hostname `.example` không phải dịch vụ thực và lệnh cố ý **không chứa token thật**. Nếu API yêu cầu `Authorization`, request sẽ bị từ chối như hợp đồng quy định. Không chạy thao tác tạo dữ liệu trên môi trường sản xuất chỉ để thử header; sử dụng môi trường kiểm thử được phép.
+This command is illustrative only: `.example` hostnames are not live services and the command intentionally **contains no real token**. If an API requires `Authorization`, the request will be rejected per contract. Never run data-creating tests against production solely to test headers; use an authorized test environment.
 
-## 9. Tình huống luyện tập
+## 9. Practice Scenarios
 
-**Tình huống A — Nhóm tích hợp muốn thêm `X-Order-Id` và bỏ `externalOrderId` khỏi JSON.** Có nên không?
+**Scenario A — An integration team wants to add `X-Order-Id` and remove `externalOrderId` from JSON.** Should they?
 
-Chưa có cơ sở. Nếu `externalOrderId` là khóa nghiệp vụ phải lưu và đối soát sau timeout, việc đưa nó vào header có thể làm yếu khả năng mô hình hóa, validation và tái hiện tài nguyên. Nếu có lý do kỹ thuật cụ thể để dùng header, phải sửa **toàn bộ hợp đồng**, quy tắc lưu và cơ chế retry; không chỉ đổi vị trí.
+Not without strong justification. If `externalOrderId` is a business key that must be stored and reconciled after timeouts, moving it to a header can weaken modeling, validation, and resource representation. If there is a concrete technical reason to use a header, update **the entire contract**, persistence rules, and retry logic—not just move the field.
 
-**Tình huống B — API công bố `Content-Type: application/json` trong response nhưng trả body là HTML.** Đây là lỗi của ai?
+**Scenario B — The API documents `Content-Type: application/json` in responses yet returns an HTML body.** Whose bug is it?
 
-Response không phù hợp với media type đã khai báo. Consumer có thể thất bại khi parse; provider hoặc proxy cần điều tra nơi phát sinh response. Nếu gateway tạo một trang lỗi HTML, nó phải khai báo đúng media type và status, hoặc dùng schema lỗi API đã thống nhất.
+The response violates its declared media type. Consumers will fail to parse; the provider or proxy must investigate where the response originated. If a gateway generates an HTML error page, it must set the accurate media type and status, or emit the agreed API error schema.
 
-**Tình huống C — Client thêm `X-Tenant-Id: tenant-B` dù token thuộc tenant-A.** Service nên làm gì?
+**Scenario C — A client sends `X-Tenant-Id: tenant-B` even though its token belongs to tenant-A.** What should the service do?
 
-Không dựa vào header tự khai để cấp quyền. Xác định tenant từ danh tính/claims đã xác minh và kiểm tra quyền tài nguyên. Nếu hai giá trị mâu thuẫn, từ chối hoặc xử lý theo chính sách đã công bố; tuyệt đối không chuyển dữ liệu tenant-B chỉ vì tên header.
+Never rely on self-asserted headers to grant permissions. Derive the tenant from verified identity/claims and enforce resource permissions. If the two conflict, reject or handle per published policy; never return tenant-B data merely because of the header value.
 
-**Tình huống D — Từ khi chuyển sang gateway mới, `Idempotency-Key` biến mất.** Kết quả gì có thể xảy ra?
+**Scenario D — After switching to a new gateway, `Idempotency-Key` disappears.** What could happen?
 
-Consumer gửi lại `POST` có thể tạo bản giữ hàng trùng nếu service không thấy khóa. Cần kiểm thử và sửa chính sách forward ở gateway, giám sát lỗi, bảo vệ giao dịch bằng cơ chế chống trùng bền vững. Việc gọi thẳng IP của service không phải giải pháp an toàn mặc định.
+Consumers retrying `POST` may create duplicate reservations if the service never sees the key. Test and fix gateway forwarding rules, monitor errors, and protect transactions with durable deduplication. Calling the service IP directly is not a safe default workaround.
 
-**Tình huống E — Client gửi `If-Match: "reservation-v3"` và nhận `412`.** Có nên xóa header để gửi lại?
+**Scenario E — A client sends `If-Match: "reservation-v3"` and receives `412`.** Should it delete the header and retry?
 
-Không nên xóa vô điều kiện. `412` báo precondition không còn đạt; client cần tải phiên bản mới, giải quyết xung đột và chỉ gửi lại cập nhật khi chắc chắn không ghi đè dữ liệu quan trọng.
+Never delete it blindly. `412` signals the precondition no longer holds; the client must fetch the latest version, resolve conflicts, and resend the update only when certain it will not overwrite important changes.
 
-**Tình huống F — API trả `X-Request-Id` nhưng JavaScript frontend không đọc được header đó.** Làm gì?
+**Scenario F — The API returns `X-Request-Id`, yet browser JavaScript cannot read that header.** What to do?
 
-Nếu response là cross-origin trong trình duyệt, kiểm tra cấu hình CORS **`Access-Control-Expose-Headers`** phù hợp, ngoài chính sách origin và headers yêu cầu. Đồng thời kiểm tra gateway có thực sự trả field hay không. Không dùng CORS làm thay thế xác thực/phân quyền.
+For cross-origin responses in browsers, check the CORS **`Access-Control-Expose-Headers`** configuration alongside allowed origins and headers. Also verify the gateway actually emits the field. Never use CORS as a substitute for auth/authorization.
 
-## 10. Checklist thiết kế và nghiệm thu
+## 10. Design and Acceptance Checklist
 
-Trước khi công bố hoặc sửa một header, hãy kiểm tra:
+Before publishing or modifying a header, verify:
 
-1. **Ý nghĩa**: Đây là metadata giao thức, thông tin vận hành hay dữ liệu nghiệp vụ cần lưu?
-2. **Tái sử dụng chuẩn**: Có field HTTP được đặc tả sẵn diễn đạt đúng ý nghĩa không?
-3. **Vị trí**: Nên đặt trong header, path/query hay JSON body? Có tạo nguồn giá trị trùng lặp không?
-4. **Cú pháp**: Tên, kiểu giá trị, giới hạn, quy tắc lặp, trường hợp thiếu/sai được mô tả rõ chưa?
-5. **Nguồn tin cậy**: Ai có quyền tạo/ghi đè? Có thể bị client giả mạo không? Có dùng để cấp quyền sai chỗ không?
-6. **Trung gian**: Proxy/gateway/CDN có forward hoặc chuẩn hóa đúng field không? Có tương thích HTTP/1.1, HTTP/2, HTTP/3 khi áp dụng không?
-7. **Tính bí mật và cache**: Header có chứa credential/PII không? Log, trace, cache và CORS xử lý ra sao?
-8. **Khả năng tương thích**: Field mới có tùy chọn không? Consumer cũ, SDK và proxy có cần nâng cấp không?
-9. **Độ tin cậy**: Header liên quan idempotency, version hoặc retry có được kiểm chứng bằng side effect và dữ liệu thực không?
-10. **Bằng chứng nghiệm thu**: Có test request–response thành công, sai dữ liệu, thiếu field, qua gateway, browser và thao tác gửi lại không?
+1. **Meaning**: Is this protocol metadata, operational info, or business data that must be persisted?
+2. **Reuse standards**: Does an already specified HTTP field express this exact meaning?
+3. **Placement**: Should it live in a header, path/query, or JSON body? Does it create duplicate sources of truth?
+4. **Syntax**: Are name, value format, limits, repetition rules, and missing/invalid handling clearly specified?
+5. **Trust source**: Who can set/overwrite it? Can clients spoof it? Could it mistakenly drive authorization?
+6. **Intermediaries**: Do proxies/gateways/CDNs forward or normalize it properly? Is it compatible with HTTP/1.1, HTTP/2, and HTTP/3 where applicable?
+7. **Confidentiality and caching**: Does it hold credentials/PII? How do logs, traces, caches, and CORS treat it?
+8. **Compatibility**: Is a new field optional? Do legacy consumers, SDKs, or proxies require upgrades?
+9. **Reliability**: Are headers tied to idempotency, versioning, or retries verified against real side effects and data?
+10. **Acceptance evidence**: Are there tests for happy paths, invalid payloads, missing fields, through gateways, browsers, and retries?
 
-## Ghi nhớ
+## Key Takeaways
 
-**Header chuẩn** mang ngữ nghĩa HTTP được đặc tả và có thể được nhiều thành phần hiểu nhất quán. **Header mở rộng** là cơ chế bổ sung khi tích hợp thật sự cần một trường riêng, nhưng phải có **hợp đồng cú pháp, ngữ nghĩa, bảo mật và cách chuyển tiếp** rõ ràng. **Metadata của ứng dụng** là nội dung cần biểu diễn — không mặc nhiên là header; dữ liệu nghiệp vụ thường thích hợp với body, định danh tài nguyên với path, tham số truy vấn với query và thông tin điều khiển HTTP với header phù hợp.
+**Standard headers** carry specified HTTP semantics understood consistently across components. **Extension headers** are supplementary mechanisms when integrations truly need a custom field, yet require an explicit **syntax, semantic, security, and forwarding contract**. **Application metadata** is content to represent—not automatically a header; business data generally belongs in bodies, resource identifiers in paths, query parameters in queries, and HTTP control metadata in appropriate headers.
 
-Đặt đúng thông tin vào đúng lớp giúp API dễ đọc, an toàn khi qua proxy, xử lý retry và cache chính xác, đồng thời giảm rủi ro phá vỡ consumer khi đổi phiên bản. Đó là nền tảng để xây hợp đồng giao tiếp đáng tin cậy giữa các hệ thống.
+Placing information in the right layer keeps APIs readable, proxy-safe, accurate under retries and caching, and resilient against breaking consumers across version changes. That is the foundation for reliable inter-system communication contracts.

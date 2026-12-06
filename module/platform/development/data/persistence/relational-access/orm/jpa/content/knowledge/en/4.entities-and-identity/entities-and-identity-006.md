@@ -1,31 +1,31 @@
-# Phân biệt định danh Java, định danh entity và khóa chính
+# Distinguishing Java Identity, Entity Identity, and Primary Keys
 
-Trong một ứng dụng dùng JPA/Hibernate, cùng một sản phẩm có thể xuất hiện dưới dạng **đối tượng Java trong bộ nhớ**, **entity được persistence context quản lý**, và **một hàng trong cơ sở dữ liệu**. Ba góc nhìn này có liên hệ nhưng không phải một khái niệm. Nhầm lẫn chúng dẫn đến lỗi khi so sánh entity, thiết kế `equals()/hashCode()`, sử dụng `HashSet`, thao tác `merge()` hoặc chọn khóa chính.
+In an application using JPA/Hibernate, the same product can appear as a **Java object in memory**, an **entity managed by a persistence context**, and **a row in a database**. These three perspectives are related, yet they are not the same concept. Confusing them causes bugs when comparing entities, designing `equals()/hashCode()`, using `HashSet`, calling `merge()`, or choosing primary keys.
 
-Ví dụ, hai biến Java có thể cùng trỏ đến một object; hai object khác nhau có thể đại diện cho cùng một bản ghi; và một object mới có thể chưa có hàng nào trong database để đại diện. Để giải thích đúng, cần trả lời ba câu hỏi khác nhau:
+For example, two Java variables can point to the same object; two distinct objects can represent the same database record; and a new object may not yet have any database row to represent. To reason accurately, you must answer three separate questions:
 
-1. **Định danh Java (Java object identity):** đây có phải **cùng một thể hiện object** trong JVM hay không?
-2. **Định danh entity (JPA entity identity):** đây có phải **cùng một entity persistence**, được nhận diện bằng kiểu entity và giá trị định danh của nó hay không?
-3. **Khóa chính (database primary key):** cơ sở dữ liệu xác định **một hàng trong một bảng** bằng cột hoặc tổ hợp cột nào?
+1. **Java identity (Java object identity):** is this **the exact same object instance** in the JVM?
+2. **Entity identity (JPA entity identity):** is this **the same persistent entity**, identified by its entity type and identifier value?
+3. **Primary key (database primary key):** by which column or combination of columns does the database identify **a row in a table**?
 
-> Lưu ý thuật ngữ: trong cú pháp Java, *identifier* cũng có nghĩa là **tên** biến, class, method như `product` hoặc `getId`. Trong bài học về entity, “định danh Java” được xét theo nghĩa **object identity**: danh tính của một instance đang tồn tại trong bộ nhớ; đây không phải tên biến.
+> Terminology note: in Java syntax, *identifier* also means the **name** of a variable, class, or method such as `product` or `getId`. In this lesson on entities, "Java identity" refers to **object identity**: the identity of an existing instance in memory, not a variable name.
 
-## 1. Bản đồ ba loại định danh
+## 1. Map of the Three Kinds of Identity
 
-| Khía cạnh | Định danh Java | Định danh entity trong JPA | Khóa chính của cơ sở dữ liệu |
+| Aspect | Java Identity | JPA Entity Identity | Database Primary Key |
 |---|---|---|---|
-| Đối tượng được nhận diện | Một instance Java trong JVM | Một entity của mô hình persistence | Một hàng của một bảng |
-| Cách xác định | So sánh tham chiếu bằng `==` | Kiểu entity và giá trị khóa định danh được khai báo qua `@Id` hoặc `@EmbeddedId` | Cột hoặc tổ hợp cột thuộc ràng buộc `PRIMARY KEY` |
-| Phạm vi | Các tham chiếu tới object khi JVM đang chạy | Tập entity của persistence unit; tính duy nhất instance managed trong từng persistence context | Phạm vi bảng và database/schema liên quan |
-| Thời gian tồn tại | Vòng đời object trong bộ nhớ | Vòng đời và trạng thái của entity theo JPA; định danh thường gắn với dữ liệu persisted | Còn hàng trong database thì còn khóa, kể cả sau khi ứng dụng khởi động lại |
-| Do ai quản lý | JVM và mã Java | JPA provider, ví dụ Hibernate | Hệ quản trị cơ sở dữ liệu |
-| Ví dụ | `a == b` | `em.find(Product.class, 42L)` | `products.id = 42` |
-| Điều không bảo đảm | Cùng nội dung không có nghĩa cùng object | Cùng entity không có nghĩa hai reference phải là một object ở mọi context | Có cùng một con số nhưng ở hai bảng không có nghĩa cùng thực thể nghiệp vụ |
+| What is identified | A Java instance in the JVM | An entity in the persistence model | A row in a table |
+| How it is determined | Reference comparison via `==` | Entity type and identifier value declared via `@Id` or `@EmbeddedId` | Column or set of columns under a `PRIMARY KEY` constraint |
+| Scope | References to objects while the JVM is running | Entities of the persistence unit; managed instance uniqueness per persistence context | Scope of the relevant table and database/schema |
+| Lifetime | Lifetime of the object in memory | Entity lifecycle and state per JPA; identity typically tied to persisted data | As long as the row remains in the database, even across application restarts |
+| Managed by | JVM and Java code | JPA provider, e.g., Hibernate | Database Management System |
+| Example | `a == b` | `em.find(Product.class, 42L)` | `products.id = 42` |
+| What it does NOT guarantee | Equal contents do not mean the same object | Same entity does not mean two references are one object across all contexts | Same numeric value in two tables does not mean the same business entity |
 
-Ba lớp nhìn này có thể xếp như sau:
+These three layers can be arranged as follows:
 
 ~~~text
-           BỘ NHỚ JVM
+           JVM MEMORY
     +-----------------------+
     | Java object A         |
     | Product{id=42}        |
@@ -41,7 +41,7 @@ Ba lớp nhìn này có thể xếp như sau:
            JPA / ORM
     Entity type = Product
     @Id value   = 42
-    Persistence context quản lý instance đại diện cho entity đó
+    Persistence context manages the instance representing that entity
 
           DATABASE
     products
@@ -54,13 +54,13 @@ Ba lớp nhìn này có thể xếp như sau:
       PRIMARY KEY
 ~~~
 
-Trong một persistence context cụ thể, JPA duy trì một thể hiện managed đại diện cho một danh tính entity. Nhưng hai persistence context độc lập có thể tải cùng hàng database thành **hai Java object khác nhau**. Đây là điểm khác biệt quan trọng nhất trong thực tế.
+Within a specific persistence context, JPA maintains a single managed instance representing an entity identity. However, two independent persistence contexts can load the same database row into **two distinct Java objects**. This is the most important practical distinction.
 
-## 2. Định danh Java: object identity khác giá trị và trạng thái
+## 2. Java Identity: Object Identity Differs from Value and State
 
-### 2.1. Hai biến trỏ cùng object
+### 2.1. Two Variables Pointing to the Same Object
 
-Một object có thể được tham chiếu bởi nhiều biến:
+One object can be referenced by multiple variables:
 
 ~~~java
 class ProductDraft {
@@ -82,21 +82,21 @@ alias.name = "Updated Java Book";
 System.out.println(first.name);     // Updated Java Book
 ~~~
 
-`first` và `alias` là **hai tên biến**, nhưng cùng tham chiếu tới **một thể hiện object**. Do đó, `first == alias` trả về `true`. Thay đổi thuộc tính qua biến này có thể thấy qua biến kia.
+`first` and `alias` are **two variable names**, yet both reference **one object instance**. Therefore, `first == alias` evaluates to `true`. Modifying an attribute through one variable is visible through the other.
 
-### 2.2. Cùng giá trị vẫn có thể là hai object
+### 2.2. Same Values Can Still Be Two Objects
 
 ~~~java
 ProductDraft a = new ProductDraft("JAVA-042", "Java Book");
 ProductDraft b = new ProductDraft("JAVA-042", "Java Book");
 
 System.out.println(a == b);      // false
-System.out.println(a.equals(b)); // false nếu không override equals()
+System.out.println(a.equals(b)); // false if equals() is not overridden
 ~~~
 
-Hai object có dữ liệu giống nhau nhưng được tạo bởi hai lệnh `new`. Toán tử `==` so sánh chúng theo **danh tính tham chiếu**, không so sánh từng trường dữ liệu.
+The two objects contain identical data yet were created by two separate `new` expressions. The `==` operator compares them by **reference identity**, not field by field.
 
-Nếu class không override `equals()` thì phương thức `Object.equals()` mặc định cũng kiểm tra cùng object. Tuy nhiên, class có thể tự định nghĩa so sánh giá trị:
+If a class does not override `equals()`, the default `Object.equals()` method also checks object identity. However, a class can define value-based equality:
 
 ~~~java
 record ProductView(String sku, String name) {}
@@ -105,31 +105,31 @@ ProductView x = new ProductView("JAVA-042", "Java Book");
 ProductView y = new ProductView("JAVA-042", "Java Book");
 
 System.out.println(x == y);      // false
-System.out.println(x.equals(y)); // true: record so sánh thành phần giá trị
+System.out.println(x.equals(y)); // true: records compare component values
 ~~~
 
-Ba phép kiểm tra cần phân biệt:
+Three checks must be distinguished:
 
-- `a == b`: **identity của tham chiếu Java**.
-- `a.equals(b)`: **logic bằng nhau do class định nghĩa**, có thể theo identity, giá trị hoặc ID.
-- `a.hashCode()`: mã băm phục vụ cấu trúc dữ liệu như `HashMap`/`HashSet`; nó không phải một mã định danh duy nhất.
+- `a == b`: **Java reference identity**.
+- `a.equals(b)`: **equality logic defined by the class**, which may be based on identity, value, or ID.
+- `a.hashCode()`: hash code serving data structures like `HashMap`/`HashSet`; it is not a unique identifier.
 
-**`System.identityHashCode(object)` không phải khóa chính, cũng không phải ID duy nhất toàn cục.** Giá trị này có thể trùng nhau giữa các object và không ổn định xuyên các lần chạy JVM. Không lưu nó vào database để thay cho khóa chính.
+**`System.identityHashCode(object)` is neither a primary key nor a globally unique ID.** It can collide between objects and is not stable across JVM restarts. Never persist it in a database as a replacement for a primary key.
 
-### 2.3. Java reference không phản ánh quan hệ tồn tại trong database
+### 2.3. Java References Do Not Reflect Database Existence
 
-Hai instance Java khác nhau đều có thể chứa trường `id = 42`:
+Two distinct Java instances can both hold `id = 42`:
 
 ~~~java
 ProductView one = new ProductView("JAVA-042", "Java Book");
 ProductView two = new ProductView("JAVA-042", "Java Book");
 ~~~
 
-Không thể kết luận từ riêng `one == two`, `one.equals(two)` hay từ các chuỗi giống nhau rằng đang có một hàng database nào đó. `ProductView` ở đây chỉ là record Java, **không phải entity JPA**. Để có định danh persistence cần ánh xạ entity và tương tác với database/provider tương ứng.
+From `one == two`, `one.equals(two)`, or matching strings alone, you cannot conclude that any database row exists. `ProductView` here is merely a Java record, **not a JPA entity**. Persistence identity requires entity mapping and interaction with the corresponding database/provider.
 
-## 3. Khóa chính: định danh một hàng ở tầng quan hệ
+## 3. Primary Key: Identifying a Row at the Relational Layer
 
-Giả sử sử dụng PostgreSQL và một bảng:
+Suppose we use PostgreSQL and a table:
 
 ~~~sql
 CREATE TABLE products (
@@ -139,45 +139,45 @@ CREATE TABLE products (
 );
 ~~~
 
-Dữ liệu mẫu:
+Sample data:
 
 | id | sku | name |
 |---:|---|---|
 | 42 | JAVA-042 | Java Book |
 | 43 | DB-043 | Database Guide |
 
-Ở đây:
+Here:
 
-- `id` là **khóa chính** (primary key, viết tắt PK). Nó xác định một hàng duy nhất trong bảng `products`.
-- `sku` là **khóa ứng viên/nghiệp vụ** trong ví dụ vì có ràng buộc `UNIQUE` và `NOT NULL`; hệ thống có thể dùng SKU để tìm sản phẩm, nhưng SKU **không phải primary key** của bảng này.
-- `name` chỉ là thuộc tính mô tả. Nhiều sản phẩm có thể có cùng tên.
+- `id` is the **primary key** (abbreviated PK). It uniquely identifies one row in the `products` table.
+- `sku` is a **candidate/business key** in this example because it has `UNIQUE` and `NOT NULL` constraints; the system may use SKU to look up products, yet SKU is **not the primary key** of this table.
+- `name` is merely a descriptive attribute. Multiple products can share the same name.
 
-### 3.1. Các tính chất chính của primary key
+### 3.1. Key Properties of a Primary Key
 
-Một khóa chính:
+A primary key:
 
-1. **Duy nhất trong bảng**: không có hai hàng cùng giá trị khóa chính.
-2. **Không NULL**: mọi hàng phải có giá trị khóa chính hợp lệ.
-3. **Có thể gồm một hoặc nhiều cột**: khóa đơn hoặc khóa ghép (composite primary key).
-4. **Thường được bảng khác tham chiếu qua foreign key**: ràng buộc khóa ngoại giúp bảo vệ quan hệ dữ liệu.
-5. **Nên có tính ổn định**: sửa khóa chính có thể tác động tới hàng loạt khóa ngoại và cache; trong thiết kế thực tế, thường không đổi khóa sau khi tạo.
+1. **Is unique within the table**: no two rows share the same primary key value.
+2. **Is non-NULL**: every row must have a valid primary key value.
+3. **Can consist of one or more columns**: single-column key or composite primary key.
+4. **Is commonly referenced by other tables via foreign keys**: foreign-key constraints help protect data relationships.
+5. **Should be stable**: changing a primary key can ripple across numerous foreign keys and caches; in practical design, keys are normally never changed after creation.
 
-Tính duy nhất là **trong phạm vi bảng**. `products.id = 42` và `customers.id = 42` không xung đột; hai khóa này có thể cùng tồn tại vì nằm ở hai bảng khác nhau. Tương tự, hai database riêng biệt có thể có cùng cặp bảng/ID mà không đại diện cho cùng dữ liệu nghiệp vụ.
+Uniqueness is **table-scoped**. `products.id = 42` and `customers.id = 42` do not conflict; both keys can coexist because they live in different tables. Similarly, two separate databases can share identical table/ID pairs without representing the same business entity.
 
-### 3.2. Khóa chính và khóa nghiệp vụ
+### 3.2. Primary Key vs. Business Key
 
-Có hai hướng thông dụng:
+There are two common approaches:
 
-| Chiến lược | Ví dụ | Điểm mạnh | Điều cần cân nhắc |
+| Strategy | Example | Strengths | Considerations |
 |---|---|---|---|
-| **Khóa tự nhiên / nghiệp vụ** (*natural/business key*) | `sku` hoặc mã quốc gia | Có ý nghĩa trong domain; đôi khi đã được cấp sẵn | Quy tắc nghiệp vụ có thể đổi; chuỗi có thể dài, phân biệt hoa/thường hoặc có quy tắc chuẩn hóa |
-| **Khóa thay thế** (*surrogate key*) | `id BIGINT` tự sinh hoặc UUID | Ít phụ thuộc thuộc tính có thể thay đổi; thường tiện cho foreign key | Phải thêm ràng buộc unique cho khóa nghiệp vụ nếu domain yêu cầu |
+| **Natural / business key** | `sku` or country code | Meaningful in the domain; sometimes externally assigned | Business rules may change; strings can be long, case-sensitive, or require normalization |
+| **Surrogate key** | Auto-generated `id BIGINT` or UUID | Decoupled from mutable attributes; often convenient for foreign keys | Must add a unique constraint for the business key if required by the domain |
 
-Một cách phổ biến là chọn `products.id` làm PK và đặt `UNIQUE(sku)` để bảo đảm SKU không bị trùng. Việc dùng surrogate key **không loại bỏ** nhu cầu enforce tính duy nhất nghiệp vụ bằng ràng buộc database.
+A common pattern is choosing `products.id` as the PK while adding `UNIQUE(sku)` to prevent duplicate SKUs. Using a surrogate key **does not eliminate** the need to enforce business uniqueness with database constraints.
 
-### 3.3. Khóa ngoại tham chiếu khóa chính
+### 3.3. Foreign Keys Referencing Primary Keys
 
-Ví dụ bảng chi tiết đơn hàng:
+Example of an order-lines table:
 
 ~~~sql
 CREATE TABLE order_lines (
@@ -189,13 +189,13 @@ CREATE TABLE order_lines (
 );
 ~~~
 
-`order_lines.product_id = 42` là **foreign key**, nó trỏ đến hàng `products.id = 42`. Thuộc tính `product_id` trong bảng `order_lines` không phải primary key của hàng chi tiết, vì hàng đã dùng `order_lines.id` làm primary key.
+`order_lines.product_id = 42` is a **foreign key**; it points to row `products.id = 42`. The `product_id` attribute in `order_lines` is not the line item's primary key, because the table already uses `order_lines.id` as its primary key.
 
-Một object Java tham chiếu `Product` qua thuộc tính `product` **không tự tạo khóa ngoại vật lý** trong database. Việc này phụ thuộc schema và cấu hình mapping JPA tương ứng.
+A Java object referencing `Product` through a `product` attribute **does not automatically create a physical foreign key** in the database. That depends on the schema and corresponding JPA mapping configuration.
 
-## 4. Định danh entity: @Id là cầu nối từ Java sang database
+## 4. Entity Identity: `@Id` as the Bridge from Java to Database
 
-Một JPA entity là class được provider quản lý theo mô hình persistence. JPA cần biết **thuộc tính nào là định danh** để phân biệt các entity cùng loại.
+A JPA entity is a class managed by the provider under the persistence model. JPA needs to know **which attribute serves as the identifier** to distinguish entities of the same type.
 
 ~~~java
 package com.example.catalog;
@@ -221,7 +221,7 @@ public class Product {
     private String name;
 
     protected Product() {
-        // Constructor không tham số phục vụ JPA.
+        // No-argument constructor for JPA.
     }
 
     public Product(String sku, String name) {
@@ -247,66 +247,66 @@ public class Product {
 }
 ~~~
 
-Các annotation có vai trò riêng:
+Each annotation has a distinct role:
 
-| Annotation | Ý nghĩa |
+| Annotation | Meaning |
 |---|---|
-| `@Entity` | Đăng ký class là một entity trong mô hình JPA |
-| `@Table(name = "products")` | Ánh xạ entity vào bảng quan hệ tương ứng |
-| `@Id` | Chỉ định thuộc tính định danh của entity |
-| `@GeneratedValue(strategy = IDENTITY)` | Yêu cầu provider phối hợp cơ chế sinh ID của database |
-| `@Column(unique = true)` trên `sku` | Khai báo ràng buộc duy nhất dự kiến khi provider tạo schema; schema thật vẫn phải có ràng buộc thích hợp |
+| `@Entity` | Registers the class as an entity in the JPA model |
+| `@Table(name = "products")` | Maps the entity to the corresponding relational table |
+| `@Id` | Designates the entity's identifier attribute |
+| `@GeneratedValue(strategy = IDENTITY)` | Requests the provider to coordinate with the database's ID generation mechanism |
+| `@Column(unique = true)` on `sku` | Declares an expected unique constraint when the provider generates schema; real schemas must still have proper constraints |
 
-**`@Id` và `@GeneratedValue` không phải một annotation.** `@Id` xác định **định danh là gì**; `@GeneratedValue` xác định **cách giá trị đó được cấp** trong trường hợp dùng chiến lược sinh ID. JPA hỗ trợ cả entity có ID do ứng dụng gán thủ công.
+**`@Id` and `@GeneratedValue` are not the same annotation.** `@Id` defines **what the identifier is**; `@GeneratedValue` defines **how its value is supplied** when using an ID-generation strategy. JPA also supports entities whose IDs are manually assigned by the application.
 
-Trong ví dụ, `Product.id` ánh xạ tới `products.id`. Khi entity đã persisted, giá trị ID của entity là cách ứng dụng và provider nói tới cùng bản ghi database, nhưng entity identity vẫn là **khái niệm ở tầng ORM**, còn PK là **ràng buộc do database thực thi**.
+In the example, `Product.id` maps to `products.id`. Once an entity is persisted, the entity's ID value is how both the application and provider refer to the same database record, yet entity identity remains an **ORM-layer concept**, while PK is a **constraint enforced by the database**.
 
-### 4.1. Một con số ID có đủ để nhận diện entity không?
+### 4.1. Is a Single Numeric ID Enough to Identify an Entity?
 
-Không. Nếu có `Product(id=42)` và `Customer(id=42)`, đó là **hai entity khác loại**, tương ứng hai tập dữ liệu khác nhau.
+No. If you have `Product(id=42)` and `Customer(id=42)`, those are **two entities of different types**, corresponding to two distinct datasets.
 
-Trong một persistence unit, định danh entity thường được hiểu theo cặp:
+Within a persistence unit, entity identity is usually understood as a pair:
 
 ~~~text
 (entity type, primary-key value)
 
-(Product, 42)  -> một Product
-(Customer, 42) -> một Customer khác
+(Product, 42)  -> a Product
+(Customer, 42) -> a different Customer
 ~~~
 
-Do đó, đừng thiết kế một cache nghiệp vụ chung chỉ lưu `Map<Long, Object>` nếu nó chứa nhiều loại entity. Khóa cache tối thiểu phải phân biệt loại entity (và khi cần cả nguồn dữ liệu/tenant), thay vì giả định `42` là duy nhất trên toàn ứng dụng.
+Therefore, do not design a shared business cache storing just `Map<Long, Object>` if it holds multiple entity types. Cache keys must at minimum distinguish entity type (and datasource/tenant if needed), rather than assuming `42` is globally unique across the entire application.
 
-### 4.2. @Id không đảm bảo dữ liệu đã tồn tại
+### 4.2. `@Id` Does Not Guarantee Data Already Exists
 
-Có ba trường hợp:
+Consider three cases:
 
 ~~~text
 new Product("JAVA-042", "Java Book")
     |
-    +-- id == null (thường gặp với ID tự sinh)
-    +-- đang là Java object mới
-    +-- chưa có hàng trong database
+    +-- id == null (common with auto-generated IDs)
+    +-- currently a new Java object
+    +-- no row in the database yet
 
-Một Product được gán id=42 bằng code
+A Product assigned id=42 in code
     |
-    +-- biết giá trị định danh được gán
-    +-- KHÔNG suy ra hàng products(id=42) đã tồn tại
+    +-- knows the assigned identifier value
+    +-- DOES NOT imply row products(id=42) exists yet
 
-em.find(Product.class, 42L) thành công
+em.find(Product.class, 42L) succeeds
     |
-    +-- đã tìm thấy entity ứng với id=42
-    +-- object trả về là managed trong persistence context hiện tại
+    +-- found the entity corresponding to id=42
+    +-- returned object is managed in the current persistence context
 ~~~
 
-Nếu mô hình dùng ID tự sinh, việc chọn `Long` thay vì `long` thường giúp biểu diễn trạng thái chưa có ID bằng `null`. Với `long`, giá trị mặc định `0` có thể bị hiểu nhầm là ID hợp lệ.
+When using auto-generated IDs, choosing `Long` instead of `long` makes it easy to represent the unassigned ID state as `null`. With primitive `long`, the default value `0` can be mistaken for a valid ID.
 
-Không được mặc định rằng mọi `id != null` đều đồng nghĩa entity đã persisted. Một entity detached có ID nhưng không còn được context quản lý; một entity dùng ID được gán thủ công cũng có ID trước khi gọi `persist()`.
+Never assume that `id != null` always means an entity has been persisted. A detached entity has an ID yet is no longer managed by the context; an entity with an application-assigned ID also has an ID before `persist()` is called.
 
-## 5. Persistence context duy trì danh tính entity như thế nào?
+## 5. How Does the Persistence Context Maintain Entity Identity?
 
-**Persistence context** là phạm vi trong đó EntityManager theo dõi các entity managed. Trong cùng một context, với một danh tính entity nhất định, JPA quản lý một instance đại diện thống nhất. Đặc điểm này thường được mô tả là *identity map* và liên quan tới **first-level cache** của ORM.
+A **persistence context** is the scope within which an `EntityManager` tracks managed entities. Within the same context, for a given entity identity, JPA manages one unified representative instance. This behavior is often described as an *identity map* and relates to the ORM's **first-level cache**.
 
-Giả sử database có một Product mang ID 42:
+Suppose the database has a `Product` with ID `42`:
 
 ~~~java
 EntityManager em = entityManagerFactory.createEntityManager();
@@ -315,7 +315,7 @@ try {
     Product b = em.find(Product.class, 42L);
 
     if (a != null) {
-        System.out.println(a == b); // true: cùng managed instance
+        System.out.println(a == b); // true: same managed instance
         System.out.println(a.getId().equals(b.getId())); // true
     }
 } finally {
@@ -323,11 +323,11 @@ try {
 }
 ~~~
 
-`em.find` có thể trả về `null` nếu không có bản ghi tương ứng. Khi bản ghi tồn tại và được quản lý trong cùng persistence context, hai lần tìm entity đó trả về cùng Java instance theo ngữ nghĩa identity của JPA.
+`em.find` can return `null` if no matching record exists. When the record exists and is managed in the same persistence context, two lookups for that entity return the exact same Java instance per JPA identity semantics.
 
-### 5.1. Cùng hàng, khác persistence context
+### 5.1. Same Row, Different Persistence Contexts
 
-Bây giờ dùng hai EntityManager khác nhau:
+Now use two separate `EntityManager` instances:
 
 ~~~java
 EntityManager em1 = entityManagerFactory.createEntityManager();
@@ -338,7 +338,7 @@ try {
     Product right = em2.find(Product.class, 42L);
 
     if (left != null && right != null) {
-        System.out.println(left == right); // false trong ví dụ hai context độc lập
+        System.out.println(left == right); // false in two independent contexts
         System.out.println(left.getId().equals(right.getId())); // true
     }
 } finally {
@@ -347,76 +347,76 @@ try {
 }
 ~~~
 
-Với hai context độc lập thực sự, mỗi context có thể quản lý một object Java riêng cho cùng bản ghi. **Cùng entity identity không bắt buộc cùng Java object identity ở những context khác nhau**.
+With two genuinely independent contexts, each context can manage a separate Java object for the same record. **Same entity identity does not require the same Java object identity across different contexts.**
 
-Lưu ý: trong ứng dụng Spring, một `EntityManager` được inject có thể là proxy tới EntityManager gắn với transaction hiện tại; đừng suy luận chỉ từ số lượng biến Java rằng chắc chắn có hai context khác nhau. Đoạn trên chủ động gọi `createEntityManager()` hai lần để mô tả hai context riêng.
+Note: in a Spring application, an injected `EntityManager` may be a proxy to the `EntityManager` bound to the current transaction; do not deduce from the number of Java variables alone that two distinct contexts exist. The snippet above deliberately calls `createEntityManager()` twice to illustrate two separate contexts.
 
-### 5.2. Trong cùng context, truy vấn có lấy dữ liệu mới nhất không?
+### 5.2. Within the Same Context, Do Lookups Always Fetch the Latest Data?
 
-Không phải lúc nào. Vì context quản lý một instance thống nhất, việc `find` lần hai có thể trả lại entity đang managed, thay vì tải lại dữ liệu đã bị giao dịch khác thay đổi. Khi cần cập nhật trạng thái, có thể xem xét `refresh()`, chính sách cache, transaction isolation và cơ chế khóa tương ứng.
+Not always. Because the context manages a single unified instance, a second `find` may return the already-managed entity rather than reloading data modified by another transaction. When fresh state is required, consider `refresh()`, caching policies, transaction isolation, and appropriate locking mechanisms.
 
-Đảm bảo identity trong context **không phải** đảm bảo dữ liệu mới nhất trên toàn hệ thống, và cũng **không phải** cơ chế chống cập nhật mất dữ liệu (*lost update*). Tính đồng thời cần được giải quyết riêng, ví dụ bằng `@Version` và optimistic locking khi phù hợp.
+Identity guarantees within a context **are not** a guarantee of globally fresh data, and **are not** a mechanism against *lost updates*. Concurrency must be addressed separately, for example with `@Version` and optimistic locking when appropriate.
 
-## 6. Vòng đời entity làm thay đổi mối quan hệ giữa object và ID
+## 6. How Entity Lifecycle Changes the Relationship Between Object and ID
 
-Định danh Java tồn tại ngay khi một object được tạo. Định danh entity và sự quản lý của JPA lại phụ thuộc trạng thái của entity:
+Java identity exists the moment an object is created. Entity identity and JPA management depend on the entity's lifecycle state:
 
 ~~~text
          new Product(...)
                 |
                 v
         NEW / TRANSIENT
-        Java object đã có identity
-        Có thể chưa có @Id value
+        Java object already has identity
+        May not have @Id value yet
                 |
           em.persist(...)
                 |
                 v
              MANAGED <----------- em.merge(detached)
                 |                       |
-         flush / commit                 | trả về managed copy
+         flush / commit                 | returns managed copy
                 |                       |
                 v                       |
           DB row / PK                DETACHED
                 ^                    ^    |
                 |                    |    |
-          dữ liệu lưu bền         clear/close/detach
+          persisted data          clear/close/detach
                 |
              em.remove(...)
                 |
                 v
              REMOVED
-       (xóa theo transaction)
+       (deleted per transaction)
 ~~~
 
-Sơ đồ minh họa các chuyển trạng thái thường gặp, không có ý nghĩa tất cả entity luôn đi qua mọi trạng thái theo thứ tự đó.
+The diagram illustrates common state transitions and does not mean every entity always passes through every state in that exact order.
 
-| Trạng thái JPA | Java object còn tồn tại? | Provider theo dõi thay đổi? | ID thường gặp |
+| JPA State | Java Object Still Exists? | Provider Tracks Changes? | Typical ID |
 |---|---|---|---|
-| **New/transient** | Có | Chưa | `null` nếu tự sinh; có thể đã được gán nếu ứng dụng quản lý ID |
-| **Managed** | Có | Có, trong persistence context | Được xác định theo mapping và chiến lược cấp ID |
-| **Detached** | Có | Không còn trong context trước đó | Thường vẫn giữ ID của entity persisted |
-| **Removed** | Có | Có trạng thái chờ xóa trong context | Có thể vẫn giữ giá trị ID Java; không đồng nghĩa hàng đã biến mất trước commit |
+| **New/transient** | Yes | Not yet | `null` if auto-generated; may already be assigned if application-managed |
+| **Managed** | Yes | Yes, within the persistence context | Determined by mapping and ID assignment strategy |
+| **Detached** | Yes | No longer in the previous context | Usually retains the persisted entity's ID |
+| **Removed** | Yes | Marked for deletion in context | May still hold Java ID value; does not mean the row has vanished before commit |
 
-### 6.1. Gọi persist() rồi ID đã có ngay chưa?
+### 6.1. Is the ID Immediately Available After Calling `persist()`?
 
-Không có một thời điểm chung cho tất cả cách sinh khóa. Ví dụ với `GenerationType.IDENTITY`, provider có thể phải thực thi `INSERT` sớm để lấy ID do database sinh. Với `SEQUENCE`, provider có thể lấy giá trị sequence trước khi gửi INSERT. Với UUID do provider sinh, thời điểm cấp cũng phụ thuộc cơ chế và phiên bản sử dụng.
+There is no single timing shared by all key-generation strategies. For example, with `GenerationType.IDENTITY`, the provider may need to execute an early `INSERT` to obtain the database-generated ID. With `SEQUENCE`, the provider may fetch a sequence value before issuing `INSERT`. With provider-generated UUIDs, assignment timing also depends on the mechanism and version used.
 
 ~~~java
 Product product = new Product("JAVA-042", "Java Book");
 
-// Java object tồn tại; id thường là null với cấu hình tự sinh.
+// Java object exists; id is normally null with auto-generation.
 em.persist(product);
 
-// Entity đã được yêu cầu quản lý; việc có id và thời điểm gửi SQL
-// phụ thuộc chiến lược sinh ID và provider.
+// Entity has been queued for management; when id is populated and SQL runs
+// depends on the ID generation strategy and provider.
 
-em.flush(); // Đồng bộ thay đổi với database; chưa phải commit.
+em.flush(); // Synchronizes changes to database; not commit yet.
 ~~~
 
-Không xây dựng nghiệp vụ dựa trên giả định “ID luôn có ngay sau `new`” hoặc “`persist()` luôn thực hiện SQL INSERT tức thì”.
+Do not build business logic on assumptions like "the ID is always ready right after `new`" or "`persist()` always executes SQL `INSERT` immediately".
 
-### 6.2. Định danh của detached entity không biến mất khi đóng context
+### 6.2. A Detached Entity's Identity Does Not Disappear When Closing the Context
 
 ~~~java
 EntityManager firstEm = entityManagerFactory.createEntityManager();
@@ -427,15 +427,15 @@ try {
     firstEm.close();
 }
 
-// detached vẫn là object Java nếu biến còn tham chiếu nó.
-// Nhưng nó không còn được firstEm quản lý.
+// detached remains a Java object as long as a variable references it.
+// However, it is no longer managed by firstEm.
 ~~~
 
-Khi đóng EntityManager, object được trả ra không tự biến mất khỏi bộ nhớ; nó trở thành detached nếu trước đó là managed. Nó vẫn có Java object identity và giá trị ID đã tải, nhưng thay đổi thuộc tính trên nó không còn tự động được context trước theo dõi.
+When closing an `EntityManager`, returned objects do not vanish from memory; they become detached if previously managed. They retain their Java object identity and loaded ID values, yet attribute modifications on them are no longer tracked automatically by the previous context.
 
-### 6.3. merge() không “nối lại” object Java cũ theo nghĩa ==
+### 6.3. `merge()` Does Not "Reconnect" the Old Java Object in the `==` Sense
 
-Đây là tình huống dễ gây nhầm:
+This is a common point of confusion:
 
 ~~~java
 EntityManager nextEm = entityManagerFactory.createEntityManager();
@@ -446,9 +446,9 @@ try {
 
     Product managed = nextEm.merge(detached);
 
-    // managed là instance được quản lý trong nextEm;
-    // detached vẫn là object detached.
-    System.out.println(managed == detached); // false với detached object
+    // managed is the instance managed inside nextEm;
+    // detached remains a detached object.
+    System.out.println(managed == detached); // false for a detached object
 
     managed.rename("Java Book - 2nd edition");
     tx.commit();
@@ -462,41 +462,41 @@ try {
 }
 ~~~
 
-`merge(detached)` sao chép trạng thái thích hợp vào một managed instance và **trả về instance managed đó**. Đối tượng được truyền vào vẫn detached. Nếu đã có entity managed cùng ID trong context đích, trạng thái được hợp nhất vào entity đó; nếu chưa có, provider có thể tải/tạo instance managed phù hợp.
+`merge(detached)` copies appropriate state into a managed instance and **returns that managed instance**. The object passed in stays detached. If a managed entity with the same ID already exists in the target context, state is merged into that entity; otherwise, the provider loads or creates an appropriate managed instance.
 
-Vì vậy, sau `merge()` hãy làm việc với **giá trị trả về** nếu cần tiếp tục cập nhật. Không dựa vào biểu thức `managed == detached`, cũng không tự viết phương thức `equals` chỉ để “biến hai object thành một object”.
+Therefore, after `merge()`, always work with the **returned value** for subsequent updates. Do not rely on `managed == detached`, and do not write `equals` thinking it will "turn two objects into one object".
 
-### 6.4. remove() không xóa Java object
+### 6.4. `remove()` Does Not Delete the Java Object
 
-Khi gọi `em.remove(product)` trên một entity managed, entity đi vào trạng thái removed theo JPA; việc xóa hàng được đồng bộ theo transaction. Java reference cũ vẫn có thể tồn tại sau đó, và object không trở nên `null`. Sau rollback, trạng thái và dữ liệu cần được xử lý theo ngữ nghĩa transaction/context. Không dùng `== null` để xác định một hàng đã bị xóa.
+Calling `em.remove(product)` on a managed entity transitions the entity into the JPA removed state; row deletion is synchronized according to the transaction. The old Java reference can still exist afterward, and the object does not become `null`. After a rollback, state and data must be handled according to transaction/context semantics. Never check `== null` to determine whether a row has been deleted.
 
-## 7. Ba cách so sánh “cùng sản phẩm” với kết quả khác nhau
+## 7. Three Ways of Comparing "Same Product" with Different Results
 
-Giả sử có hai reference `p` và `q`. Mỗi cách kiểm tra trả lời một câu hỏi riêng:
+Suppose we have two references `p` and `q`. Each check answers a different question:
 
-| Câu hỏi | Biểu thức thường dùng | Kết luận |
+| Question | Common Expression | Conclusion |
 |---|---|---|
-| Có cùng object Java? | `p == q` | Chỉ so sánh reference identity |
-| Hai object có được coi là bằng nhau theo contract của class? | `p.equals(q)` | Phụ thuộc cách implement `equals()` |
-| Hai entity cùng loại được gắn cùng ID? | So sánh kiểu entity và `getId()` khác `null` | Có thể xác định cùng persistence identity khi ID và nguồn dữ liệu phù hợp |
-| Hai object chắc chắn cùng trạng thái hiện tại trong DB? | Không có một phép so sánh object đơn giản | Phải xét transaction, version, dữ liệu và thời điểm đọc |
-| Cùng SKU có phải cùng hàng DB không? | `sku` bằng nhau **kèm** ràng buộc unique trong đúng phạm vi | Chỉ đúng nếu dữ liệu đã được bảo vệ bằng quy tắc domain/schema tương ứng |
+| Same Java object? | `p == q` | Compares reference identity only |
+| Are the two objects considered equal per class contract? | `p.equals(q)` | Depends on how `equals()` is implemented |
+| Two entities of the same type with the same non-null ID? | Comparing entity type and non-`null` `getId()` | Can identify the same persistence identity when ID and data source match |
+| Do both objects definitely have the exact current DB state? | No simple object comparison | Must consider transaction, version, data, and read timing |
+| Does the same SKU mean the same DB row? | Equal `sku` **plus** a unique constraint in the right scope | Only holds when enforced by corresponding domain/schema rules |
 
-**Không dùng `==` để kiểm tra “hai object có cùng ID hay không”**, đặc biệt khi chúng được lấy ở hai transaction/context khác nhau. Ngược lại, không dùng `equals()` để kết luận hai biến thực sự tham chiếu cùng instance; `equals()` có thể trả true cho hai object hoàn toàn tách biệt.
+**Never use `==` to check "whether two objects have the same ID"**, especially when fetched in different transactions/contexts. Conversely, never use `equals()` to conclude two variables actually reference the exact same instance; `equals()` can return true for two completely separate objects.
 
-### 7.1. Vì sao dùng == cho Long ID cũng sai?
+### 7.1. Why Is Using `==` on `Long` IDs Also Wrong?
 
-`Long` là object wrapper. Khi có hai giá trị `Long`, biểu thức `idA == idB` so sánh tham chiếu nếu cả hai toán hạng đều là `Long`. Một số giá trị nhỏ có thể trùng reference do cơ chế cache wrapper, tạo cảm giác mã hoạt động, nhưng không được dựa vào điều đó.
+`Long` is a wrapper object. Given two `Long` values, `idA == idB` compares references when both operands are `Long`. Certain small values may share references due to wrapper caching, creating the illusion that the code works—never rely on that.
 
 ~~~java
 Long idA = Long.valueOf(1000L);
 Long idB = Long.valueOf(1000L);
 
 System.out.println(idA.equals(idB)); // true
-// Không dùng idA == idB để so sánh giá trị định danh.
+// Do not use idA == idB to compare identifier values.
 ~~~
 
-So sánh an toàn khi có thể có `null`:
+Safe comparison when `null` is possible:
 
 ~~~java
 import java.util.Objects;
@@ -504,24 +504,24 @@ import java.util.Objects;
 boolean sameValue = Objects.equals(idA, idB);
 ~~~
 
-Với entity tự sinh ID, hai đối tượng mới đều có `id == null`; `Objects.equals(null, null)` là `true`, nhưng **không được kết luận chúng là cùng entity**. Khi so sánh persistence ID theo PK tự sinh, cần xử lý trường hợp ID chưa có.
+For entities with auto-generated IDs, two new objects both have `id == null`; `Objects.equals(null, null)` is `true`, yet **you must not conclude they are the same entity**. When comparing persistence IDs for auto-generated PKs, handle the missing-ID case explicitly.
 
-## 8. equals() và hashCode(): một trong những bẫy phổ biến nhất của entity
+## 8. `equals()` and `hashCode()`: One of the Most Common Entity Traps
 
-JPA không bắt buộc mọi entity phải override `equals()`/`hashCode()` theo một chiến lược duy nhất. Tuy nhiên, chúng rất quan trọng khi entity được đặt trong `Set`, dùng làm key của `Map`, hoặc được so sánh ở các transaction khác nhau.
+JPA does not force every entity to override `equals()`/`hashCode()` with one universal strategy. However, they become critical when entities are placed in a `Set`, used as `Map` keys, or compared across different transactions.
 
-### 8.1. Nếu giữ mặc định của Object
+### 8.1. Keeping `Object`'s Defaults
 
-Nếu `Product` không override hai phương thức, `equals()` dùng Java object identity. Đây là hành vi nhất quán khi tất cả thao tác nằm trong cùng persistence context, vì cùng entity managed dùng một object.
+If `Product` does not override these two methods, `equals()` uses Java object identity. This is consistent when all work occurs inside a single persistence context, since the same managed entity uses one object.
 
-Bất tiện xuất hiện khi cùng bản ghi được tải ở hai persistence context khác nhau: hai object có cùng khóa database nhưng `equals()` mặc định là false. Đây không phải lỗi của JPA mà là lựa chọn semantics của `Object.equals()`.
+Inconvenience arises when the same record is loaded in two different persistence contexts: two objects share the same database key yet default `equals()` returns false. That is not a JPA bug; it is the semantics of `Object.equals()`.
 
-### 8.2. Cách viết dễ lỗi: equals() và hashCode() trực tiếp theo id tự sinh
+### 8.2. Error-Prone Implementation: `equals()` and `hashCode()` Directly on Auto-Generated `id`
 
-Ví dụ **không nên sao chép máy móc**:
+Example **not to copy blindly**:
 
 ~~~java
-// Minh họa bẫy thiết kế:
+// Design trap illustration:
 @Override
 public boolean equals(Object other) {
     if (!(other instanceof Product p)) {
@@ -536,34 +536,34 @@ public int hashCode() {
 }
 ~~~
 
-Có ít nhất hai vấn đề:
+There are at least two issues:
 
-1. Hai Product vừa tạo có `id == null` sẽ được coi là bằng nhau vì `Objects.equals(null, null)` trả true, dù đó là hai object mới độc lập.
-2. Khi entity được thêm vào `HashSet` trước khi `id` được cấp, sau đó ID đổi từ `null` sang một giá trị mới thì `hashCode()` đổi. Điều này có thể làm `HashSet.contains(product)` không tìm ra object ở bucket ban đầu.
+1. Two newly created `Product` objects with `id == null` are considered equal because `Objects.equals(null, null)` returns true, even though they are two independent new objects.
+2. When an entity is added to a `HashSet` before `id` is assigned, and `id` later changes from `null` to a value, `hashCode()` changes. This can prevent `HashSet.contains(product)` from finding the object in its original bucket.
 
-Ví dụ:
+Example:
 
 ~~~java
 Set<Product> products = new HashSet<>();
 
 Product p = new Product("JAVA-042", "Java Book");
-products.add(p); // hashCode có thể dựa vào id == null
+products.add(p); // hashCode may be computed from id == null
 
-em.persist(p);   // id có thể được cấp ngay hoặc khi provider flush
+em.persist(p);   // id may be assigned immediately or when provider flushes
 em.flush();
 
-// Nếu hashCode giờ khác hashCode lúc thêm,
-// products.contains(p) có thể trả false.
+// If hashCode now differs from the hashCode when added,
+// products.contains(p) can return false.
 ~~~
 
-Việc đặt primary key do database sinh vào hàm hash thay đổi theo vòng đời entity cần được cân nhắc kỹ. **Không sửa ID bằng setter để “đồng bộ lại” dữ liệu**; đó là hướng xử lý sai.
+Putting a database-generated primary key into a hash function that mutates across the entity lifecycle requires careful thought. **Do not modify IDs with a setter to "resync" data**; that is the wrong direction.
 
-### 8.3. Một chiến lược với ID tự sinh: chỉ so sánh khi ID không null
+### 8.3. A Strategy for Auto-Generated IDs: Compare Only When ID Is Non-Null
 
-Đối với class entity đơn giản, không có phân cấp kế thừa entity và không có yêu cầu so sánh đặc biệt, có thể cân nhắc mẫu:
+For a simple entity class with no entity inheritance hierarchy and no special comparison needs, consider this pattern:
 
 ~~~java
-// Trong class Product:
+// Inside Product class:
 @Override
 public boolean equals(Object other) {
     if (this == other) {
@@ -584,51 +584,51 @@ public int hashCode() {
 }
 ~~~
 
-Ý tưởng:
+Idea:
 
-- Cùng reference luôn bằng nhau.
-- Hai object mới, khác reference, chưa có ID sẽ không bị coi là cùng entity chỉ vì đều có `null`.
-- Hai instance `Product` khác nhau có cùng ID không null có thể được xem bằng nhau theo định danh entity.
-- `hashCode()` có giá trị ổn định trước và sau khi sinh ID, giữ nguyên bucket nếu object đã được đặt vào hash collection.
+- Same reference is always equal.
+- Two new, differently referenced objects without IDs are not treated as the same entity merely because both have `null`.
+- Two distinct `Product` instances sharing the same non-null ID can be considered equal by entity identity.
+- `hashCode()` remains constant before and after ID generation, preserving the bucket if the object was already placed in a hash collection.
 
-Đổi lại, hash constant làm nhiều entity cùng đi vào một bucket, có thể kém hiệu quả với tập rất lớn. Đây chỉ là một **mẫu minh họa cho entity không có inheritance**. Trong thực tế, proxy của Hibernate, phân cấp entity, khả năng override, phạm vi tenant và cách provider sinh proxy có thể làm việc xác định “cùng loại entity” phức tạp hơn `instanceof`. Cần lựa chọn và kiểm thử chiến lược đúng với mapping và provider đang dùng; không có một đoạn `equals()` ngắn thích hợp cho mọi entity.
+The trade-off is that a constant hash places many entities of the same class into one bucket, which can hurt efficiency for very large sets. This is only an **illustrative pattern for entities without inheritance**. In real projects, Hibernate proxies, entity hierarchies, overriding, tenant scope, and provider proxy generation can make determining "same entity type" more complex than `instanceof`. Choose and test a strategy fitting your actual mapping and provider; no single short `equals()` snippet fits every entity.
 
-### 8.4. Khi dùng khóa nghiệp vụ bất biến
+### 8.4. When Using an Immutable Business Key
 
-Nếu một khóa nghiệp vụ thực sự duy nhất và **không thay đổi trong vòng đời entity**, có thể cân nhắc `equals()/hashCode()` dựa trên khóa đó, thay vì ID tự sinh. Ví dụ `sku` là mã nhận diện bất biến, được cấp trước khi tạo Product và có ràng buộc unique ở database.
+If a business key is genuinely unique and **never changes over the entity's lifecycle**, you can consider basing `equals()/hashCode()` on that key rather than an auto-generated ID. For instance, `sku` is an immutable identifier assigned before creating `Product` and backed by a database unique constraint.
 
-Điều kiện quan trọng là:
+Important conditions:
 
-- Giá trị phải có mặt khi object tham gia collection và giữ ổn định sau đó.
-- Quy tắc chuẩn hóa và so sánh trong Java phải tương thích với ràng buộc duy nhất của database (ví dụ xử lý chữ hoa/thường hoặc khoảng trắng).
-- Giá trị phải duy nhất trong đúng phạm vi domain; nếu SKU chỉ duy nhất **trong mỗi cửa hàng**, có thể phải bao gồm mã cửa hàng/tenant.
-- Nếu nghiệp vụ cho phép sửa SKU hoặc tái sử dụng mã, khóa này có thể không phù hợp cho `equals()/hashCode()`.
+- The value must be present when the object enters collections and remain stable afterward.
+- Java normalization and comparison rules must align with the database unique constraint (e.g., handling case sensitivity or whitespace).
+- The value must be unique within the right domain scope; if SKU is only unique **per store**, the store/tenant code may need to be included.
+- If business rules allow editing SKUs or reusing codes, that key may be unsuitable for `equals()/hashCode()`.
 
-**Natural key và surrogate key là lựa chọn thiết kế dữ liệu; business equality và persistence identity là lựa chọn ngữ nghĩa đối tượng.** Chúng có thể liên quan nhưng không tự động giống nhau.
+**Natural keys vs. surrogate keys are data-design choices; business equality vs. persistence identity are object-semantics choices.** They can be related, yet they are not automatically identical.
 
-### 8.5. Proxy và kế thừa cần chú ý
+### 8.5. Watch Out for Proxies and Inheritance
 
-Hibernate có thể trả về **proxy** thay vì instance class thuần, đặc biệt với lazy associations. Khi đó:
+Hibernate can return a **proxy** instead of a plain class instance, especially for lazy associations. In that case:
 
 ~~~java
 product.getClass() == other.getClass()
 ~~~
 
-có thể không phù hợp nếu một bên là proxy subclass của bên kia. Ngược lại, dùng `instanceof` thiếu cân nhắc trong hệ thống có entity inheritance có thể coi hai kiểu entity khác nhau có cùng ID là bằng nhau, gây lỗi tính đối xứng/bắc cầu của `equals()`.
+may fail if one side is a proxy subclass of the other. Conversely, using `instanceof` carelessly in a system with entity inheritance can treat two different entity types sharing an ID as equal, violating symmetry/transitivity of `equals()`.
 
-Trước khi chọn cách so sánh entity, xác định rõ:
+Before choosing an entity comparison approach, clarify:
 
-1. Có dùng Hibernate proxy hoặc bytecode enhancement?
-2. Entity có kế thừa hoặc cùng bảng trong hierarchy không?
-3. ID được gán trước hay được sinh sau `persist()`?
-4. Entity có được dùng trong `HashSet`/`HashMap` khi còn transient không?
-5. Nghiệp vụ có dùng nhiều datasource/tenant cùng tập giá trị ID không?
+1. Are Hibernate proxies or bytecode enhancement used?
+2. Does the entity participate in inheritance or share a table in a hierarchy?
+3. Is the ID assigned upfront or generated after `persist()`?
+4. Are entities placed in `HashSet`/`HashMap` while still transient?
+5. Does the domain involve multiple datasources/tenants sharing ID ranges?
 
-Không nên dùng tự động `@Data`, `@EqualsAndHashCode` của Lombok trên entity có nhiều quan hệ mà không kiểm soát trường tham gia so sánh. Việc đưa các association lazy hoặc collection hai chiều vào `equals()/hashCode()` có thể kích hoạt truy vấn, gây đệ quy vô hạn hoặc khiến hash thay đổi.
+Avoid blindly using Lombok's `@Data` or `@EqualsAndHashCode` on entities with many associations without controlling which fields participate in comparison. Including lazy associations or bidirectional collections in `equals()/hashCode()` can trigger queries, cause infinite recursion, or mutate hashes.
 
-## 9. Khóa ghép: khi định danh entity gồm nhiều thuộc tính
+## 9. Composite Keys: When Entity Identity Consists of Multiple Attributes
 
-Không phải primary key nào cũng chỉ có một `Long id`. Một bảng có thể cần định danh bằng hai cột. Ví dụ bảng đăng ký học:
+Not every primary key is a single `Long id`. A table may need to identify rows by two columns. Example of an enrollment table:
 
 ~~~sql
 CREATE TABLE enrollments (
@@ -639,11 +639,11 @@ CREATE TABLE enrollments (
 );
 ~~~
 
-Ở đây, hàng `(student_id = 5, course_id = 8)` khác hàng `(student_id = 5, course_id = 9)`. Không thể nhận diện một hàng chỉ bằng `student_id`, vì cùng sinh viên có thể đăng ký nhiều khóa học.
+Here, row `(student_id = 5, course_id = 8)` differs from row `(student_id = 5, course_id = 9)`. A row cannot be identified by `student_id` alone because the same student can enroll in multiple courses.
 
-### 9.1. Ánh xạ bằng @EmbeddedId
+### 9.1. Mapping with `@EmbeddedId`
 
-Tạo lớp giá trị biểu diễn ID ghép:
+Create a value class representing the composite ID:
 
 ~~~java
 package com.example.school;
@@ -695,7 +695,7 @@ public class EnrollmentId implements Serializable {
 }
 ~~~
 
-Entity sử dụng khóa ghép:
+Entity using the composite key:
 
 ~~~java
 package com.example.school;
@@ -728,40 +728,40 @@ public class Enrollment {
 }
 ~~~
 
-Đọc entity:
+Loading the entity:
 
 ~~~java
 EnrollmentId key = new EnrollmentId(5L, 8L);
 Enrollment enrollment = em.find(Enrollment.class, key);
 ~~~
 
-Với khóa ghép:
+With composite keys:
 
-- Toàn bộ `EnrollmentId(studentId, courseId)` là **giá trị định danh entity**, tương ứng tổ hợp PK trong bảng.
-- Lớp PK cần có ngữ nghĩa bằng nhau và hash nhất quán theo các thành phần, triển khai `Serializable` và constructor không tham số phù hợp.
-- Các giá trị PK phải ổn định trong vòng đời entity; với entity persisted, không tự ý đổi trường thuộc PK.
-- Nếu ánh xạ association `Student` và `Course` cùng với khóa ghép, có thể sử dụng `@MapsId` để đồng bộ khóa ngoại/khóa chính theo mapping phù hợp. Ví dụ ở đây chỉ ánh xạ hai cột ID để tập trung vào khái niệm định danh.
+- The entire `EnrollmentId(studentId, courseId)` is the **entity identifier value**, corresponding to the composite PK in the table.
+- The PK class must implement component-wise equality and consistent hashing, implement `Serializable`, and provide an appropriate no-argument constructor.
+- PK values must remain stable across the entity lifecycle; for persisted entities, do not arbitrarily mutate PK fields.
+- If mapping `Student` and `Course` associations alongside the composite key, `@MapsId` can synchronize foreign/primary keys per appropriate mapping. The example here maps only the two ID columns to stay focused on identity concepts.
 
-JPA còn hỗ trợ `@IdClass`. Với `@IdClass`, các thành phần ID được khai báo trực tiếp trên entity và một class riêng mô tả khóa tổng hợp. Hai cách đều nhằm ánh xạ **một identity nhiều cột**, không phải tạo ra nhiều identity độc lập cho cùng entity.
+JPA also supports `@IdClass`. With `@IdClass`, ID components are declared directly on the entity while a separate class describes the composite key. Both approaches map **one multi-column identity**, rather than creating multiple independent identities for the same entity.
 
-### 9.2. Hai trường cùng giá trị chưa chắc có cùng ý nghĩa ở hai entity
+### 9.2. Two Entities with the Same Field Values Do Not Necessarily Mean the Same Entity
 
-Nếu `EnrollmentId(5, 8)` và một entity khác cũng có cặp ID `(5, 8)`, chúng vẫn là các entity khác nhau vì **kiểu entity cũng là một phần của ngữ nghĩa identity**. Lớp `EnrollmentId` chỉ đại diện cho cấu trúc giá trị khóa, không phải instance của một hàng hay một EntityManager.
+If `EnrollmentId(5, 8)` and another entity also hold key pair `(5, 8)`, they remain distinct entities because **entity type is also part of identity semantics**. `EnrollmentId` only represents the key value structure, not a row instance or an `EntityManager`.
 
-## 10. ID được sinh ở đâu, và điều đó ảnh hưởng gì?
+## 10. Where Are IDs Generated, and How Does That Matter?
 
-JPA cho phép nhiều chiến lược cấp ID. Khi quyết định thiết kế, cần phân biệt **nguồn sinh giá trị** và **định danh của entity**.
+JPA allows multiple ID-allocation strategies. When making design decisions, separate **the source of the value** from **the entity's identity**.
 
-| Chiến lược | Ví dụ | Đặc điểm quan trọng |
+| Strategy | Example | Key Characteristics |
 |---|---|---|
-| Gán thủ công | `@Id String code` rồi set trong constructor | Ứng dụng tạo ID trước `persist()`; không chứng minh DB row đã có |
-| `GenerationType.IDENTITY` | Cột tự tăng/identity của DBMS | ID thường do DB cung cấp khi insert; có thể ảnh hưởng khả năng batch insert |
-| `GenerationType.SEQUENCE` | Sequence của database | Provider lấy giá trị sequence, có thể cấp ID trước câu INSERT |
-| `GenerationType.TABLE` | Bảng hỗ trợ cấp số | Provider dùng bảng riêng để quản lý ID; cần xem xét contention/hiệu năng |
-| `GenerationType.UUID` | UUID được provider sinh | Có trong Jakarta Persistence 3.1; cần dùng provider và phiên bản hỗ trợ tương thích |
-| `GenerationType.AUTO` | Provider chọn chiến lược | Cách thực tế phụ thuộc provider và database |
+| Manual assignment | `@Id String code` set in constructor | Application generates ID before `persist()`; does not prove DB row exists |
+| `GenerationType.IDENTITY` | DBMS auto-increment/identity column | ID typically supplied by DB on insert; can affect batch-insert capability |
+| `GenerationType.SEQUENCE` | Database sequence | Provider fetches sequence value and can assign ID prior to `INSERT` |
+| `GenerationType.TABLE` | Supporting ID allocation table | Provider uses a separate table to manage IDs; check contention/performance |
+| `GenerationType.UUID` | Provider-generated UUID | Available in Jakarta Persistence 3.1; requires compatible provider and version |
+| `GenerationType.AUTO` | Provider selects strategy | Actual mechanism depends on provider and database |
 
-Ví dụ dùng sequence trên PostgreSQL:
+Example using a sequence in PostgreSQL:
 
 ~~~java
 @Id
@@ -777,22 +777,22 @@ Ví dụ dùng sequence trên PostgreSQL:
 private Long id;
 ~~~
 
-Nếu dùng mapping này, schema database và chiến lược sinh ID phải tương thích với sequence `product_id_seq`. Giá trị `allocationSize` liên quan tới cách provider cấp phát các dải ID, không chỉ là chuyện cú pháp. Không tùy tiện thay `IDENTITY` thành `SEQUENCE` khi schema đang dùng identity column mà chưa thay đổi migration và cấu hình tương ứng.
+When using this mapping, the database schema and ID generation strategy must align with the `product_id_seq` sequence. `allocationSize` relates to how the provider allocates ID ranges, not just syntax. Do not arbitrarily change `IDENTITY` to `SEQUENCE` while the schema still uses an identity column without updating migrations and configuration accordingly.
 
-### 10.1. UUID có giải quyết mọi vấn đề identity?
+### 10.1. Does UUID Solve Every Identity Problem?
 
-UUID thường hữu ích khi nhiều dịch vụ muốn tạo định danh không cần phối hợp trực tiếp với một sequence trung tâm. Nhưng:
+UUIDs are often helpful when multiple services want to generate identifiers without coordinating directly with a central sequence. However:
 
-- UUID là **giá trị ID**, không phải Java reference identity.
-- UUID trong cùng trường có thể dùng làm primary key nếu schema được thiết kế tương ứng.
-- UUID không thay cho ràng buộc duy nhất nghiệp vụ, transaction hay optimistic locking.
-- Kiểu lưu trữ UUID, thứ tự sinh, locality trong index và version UUID có thể ảnh hưởng hiệu năng.
+- A UUID is an **ID value**, not Java reference identity.
+- A UUID in the same field can serve as a primary key if the schema is designed accordingly.
+- A UUID does not replace business unique constraints, transactions, or optimistic locking.
+- UUID storage type, generation ordering, index locality, and UUID version can affect performance.
 
-Vì vậy, chọn UUID hay số nguyên chủ yếu dựa vào kiến trúc dữ liệu và yêu cầu triển khai; khái niệm JPA entity identity không thay đổi.
+Thus, choosing UUID vs. integer keys mainly depends on data architecture and deployment needs; the concept of JPA entity identity itself does not change.
 
-## 11. Định danh trong quan hệ @ManyToOne
+## 11. Identity in `@ManyToOne` Associations
 
-Giả sử có entity `OrderLine` tham chiếu `Product`:
+Suppose an `OrderLine` entity references `Product`:
 
 ~~~java
 @Entity
@@ -814,132 +814,132 @@ public class OrderLine {
 }
 ~~~
 
-Mối liên hệ ba tầng:
+Three-layer connection:
 
 ~~~text
 OrderLine Java object
   |
-  | thuộc tính: Product product
+  | attribute: Product product
   v
-Product Java reference / có thể là lazy proxy
+Product Java reference / possibly a lazy proxy
   |
   | JPA entity identity: (Product, product.id)
   v
 DB: order_lines.product_id ---> products.id (PRIMARY KEY)
 ~~~
 
-Trong ví dụ này:
+In this example:
 
-- `OrderLine.id` là định danh entity và PK của **dòng hàng**, không phải của Product.
-- `OrderLine.product` là một tham chiếu Java tới entity Product; nó có thể chứa object đã tải hoặc proxy lazy do provider quản lý.
-- `order_lines.product_id` là foreign key, dùng để tham chiếu PK của Product.
-- Một Product có thể được tham chiếu bởi nhiều OrderLine; nhiều Java reference có thể trỏ đến cùng một instance managed trong cùng persistence context.
+- `OrderLine.id` is the entity identity and PK of the **order line**, not of `Product`.
+- `OrderLine.product` is a Java reference to a `Product` entity; it may hold a loaded object or a provider-managed lazy proxy.
+- `order_lines.product_id` is a foreign key referencing `Product`'s PK.
+- One `Product` can be referenced by many `OrderLine` instances; multiple Java references can point to the same managed instance inside the same persistence context.
 
-Khi chỉ cần khóa của một entity liên quan, một số provider có thể lấy ID qua proxy mà chưa cần tải đủ trường của entity; hành vi chi tiết phụ thuộc provider và cách truy cập. Không nên mặc định rằng mọi lần `getProduct().getId()` đều tạo SQL, cũng không nên mặc định rằng không có SQL trong mọi cấu hình.
+When only the related entity's key is needed, some providers can extract the ID from a proxy without loading all entity fields; exact behavior depends on provider and access mode. Neither assume every `getProduct().getId()` issues SQL nor assume no SQL is ever issued across every configuration.
 
-## 12. Đừng nhầm ID với những thuộc tính khác
+## 12. Do Not Confuse IDs with Other Attributes
 
-| Thuộc tính/cơ chế | Đặc điểm | Có phải entity identity? |
+| Attribute / Mechanism | Characteristic | Is It Entity Identity? |
 |---|---|---|
-| `@Id` / `@EmbeddedId` | Định danh entity | Có |
-| `@GeneratedValue` | Cách tạo giá trị cho ID | Không tự nó là identity; dùng cùng `@Id` |
-| `@Column(unique = true)` | Khai báo duy nhất cho cột/schema | Không mặc định là `@Id` |
-| `@NaturalId` của Hibernate | Khai báo natural ID riêng của Hibernate | Khác với định danh JPA bằng `@Id` |
-| `@Version` | Phát hiện cập nhật đồng thời theo optimistic locking | Không |
-| `System.identityHashCode()` | Hash liên quan object identity trong JVM | Không |
-| `equals()/hashCode()` | Contract so sánh Java do class quyết định | Không tự động là entity identity |
-| Object reference `==` | Xác định cùng Java instance | Không tự động suy ra tồn tại DB row |
+| `@Id` / `@EmbeddedId` | Entity identifier | Yes |
+| `@GeneratedValue` | How ID values are generated | Not identity by itself; used alongside `@Id` |
+| `@Column(unique = true)` | Declares column/schema uniqueness | Not automatically `@Id` |
+| Hibernate `@NaturalId` | Hibernate-specific natural ID declaration | Distinct from JPA `@Id` identity |
+| `@Version` | Detects concurrent updates under optimistic locking | No |
+| `System.identityHashCode()` | Hash related to JVM object identity | No |
+| `equals()/hashCode()` | Java equality contract defined by class | Not automatically entity identity |
+| Object reference `==` | Checks same Java instance | Does not imply DB row existence |
 
-### 12.1. @Version không phải một phần của khóa chính
+### 12.1. `@Version` Is Not Part of the Primary Key
 
-Ví dụ:
+Example:
 
 ~~~java
 @Version
 private long version;
 ~~~
 
-`version` được dùng để phát hiện xung đột cập nhật theo optimistic locking. Nếu một Product đổi từ version 3 sang 4, nó **vẫn là Product có ID 42**, không trở thành entity mới. Số phiên bản không phải một phần của primary key trừ khi mô hình dữ liệu cố ý thiết kế một khóa khác, và đó là bài toán riêng.
+`version` is used to detect update conflicts under optimistic locking. When a `Product` moves from version 3 to 4, it **is still the Product with ID 42**, not a new entity. A version number is not part of the primary key unless a data model deliberately designs a different key scheme, which is a separate problem.
 
-### 12.2. Tên hiển thị và ID
+### 12.2. Display Name vs. ID
 
-Một người dùng có thể thấy “Java Book” là tên của Product, nhưng đổi tên không làm thay đổi PK. Tương tự, email người dùng hoặc mã đơn hàng hiển thị có thể là khóa nghiệp vụ, trong khi primary key vẫn là một số/UUID nội bộ. Khi xây API hoặc UI, cần xác định rõ trường nào được dùng để định danh tài nguyên và trường nào chỉ để hiển thị.
+A user may see "Java Book" as a `Product`'s name, yet renaming it does not change its PK. Similarly, a user email or displayed order code may be a business key while the primary key remains an internal number/UUID. When building APIs or UIs, clearly distinguish which field identifies the resource and which is merely for display.
 
-## 13. Các tình huống thực tế để tự kiểm tra hiểu biết
+## 13. Real-World Scenarios to Test Your Understanding
 
-### Tình huống A: cùng instance trong một transaction
+### Scenario A: Same Instance Within One Transaction
 
 ~~~java
 Product p1 = em.find(Product.class, 42L);
 Product p2 = em.find(Product.class, 42L);
 ~~~
 
-Nếu entity tồn tại và cả hai thao tác sử dụng cùng persistence context, `p1 == p2` là `true`. Provider đã quản lý một instance cho danh tính `(Product, 42)`.
+If the entity exists and both operations share the same persistence context, `p1 == p2` is `true`. The provider manages one instance for identity `(Product, 42)`.
 
-### Tình huống B: cùng hàng, hai request khác nhau
+### Scenario B: Same Row, Two Different Requests
 
-Request thứ nhất và thứ hai tạo EntityManager khác nhau, đều tải Product ID 42. `p1 == p2` thường là `false`, mặc dù hai object đại diện cho cùng bản ghi. `p1.equals(p2)` phụ thuộc cách entity triển khai `equals()`; không có quy tắc toàn cục bắt buộc mọi entity tự coi bằng nhau ở hai context.
+Request 1 and Request 2 create separate `EntityManager` instances and both load `Product` ID 42. `p1 == p2` is normally `false`, even though both objects represent the same record. `p1.equals(p2)` depends on how the entity implements `equals()`; there is no global rule forcing every entity to treat instances across two contexts as equal automatically.
 
-### Tình huống C: hai sản phẩm mới cùng id = null
+### Scenario C: Two New Products Both with `id = null`
 
 ~~~java
 Product p1 = new Product("JAVA-100", "Java Basics");
 Product p2 = new Product("JAVA-200", "Java Advanced");
 ~~~
 
-Hai object đều có `getId() == null` với chiến lược tự sinh. Chúng **không phải cùng một Product**. Dùng `Objects.equals(p1.getId(), p2.getId())` riêng lẻ sẽ trả true nhưng dẫn tới kết luận sai.
+Both objects have `getId() == null` under auto-generation. They **are not the same Product**. Calling `Objects.equals(p1.getId(), p2.getId())` alone returns true, leading to a false conclusion.
 
-### Tình huống D: hai entity khác bảng cùng id 42
+### Scenario D: Two Entities in Different Tables Both Having `id = 42`
 
-`Product(id=42)` và `Customer(id=42)` có cùng **giá trị số**, không có cùng **entity identity**; khóa chính thuộc hai bảng khác nhau. Mã Java chỉ dùng giá trị số ID để quyết định hai object bằng nhau sẽ sai.
+`Product(id=42)` and `Customer(id=42)` share the same **numeric value**, not the same **entity identity**; the primary keys belong to two different tables. Java code using only the numeric ID value to treat two objects as equal will be wrong.
 
-### Tình huống E: merge object detached
+### Scenario E: Merging a Detached Object
 
-Một Product ID 42 được tải trong transaction cũ, sau đó context đóng. Khi merge vào context mới, provider trả về một managed instance; object detached cũ vẫn giữ nguyên Java identity. **Dùng instance trả về từ `merge()`** khi muốn thao tác tiếp trong context mới.
+A `Product` with ID 42 is loaded in an earlier transaction, and the context then closes. When merged into a new context, the provider returns a managed instance; the old detached object keeps its original Java identity. **Use the instance returned by `merge()`** for subsequent operations in the new context.
 
-### Tình huống F: ID thay đổi sau khi đặt vào HashSet
+### Scenario F: ID Changes After Adding to a `HashSet`
 
-Entity được thêm vào `HashSet` khi ID còn null, rồi provider cấp ID. Nếu `hashCode()` phụ thuộc ID, cấu trúc hash có thể hoạt động không đúng kỳ vọng. Chọn chiến lược hash ổn định hoặc tránh đưa entity chưa ổn định identity vào hashed collection.
+An entity is added to a `HashSet` while its ID is still null, and the provider later assigns an ID. If `hashCode()` depends on the ID, the hash structure may behave unexpectedly. Choose a stable hashing strategy or avoid putting entities with unstable identity into hashed collections.
 
-### Tình huống G: ứng dụng đa tenant
+### Scenario G: Multi-Tenant Applications
 
-Nếu mỗi tenant có bảng `products` riêng và đều tồn tại `id=42`, ID đơn lẻ chưa đủ để nhận diện một thực thể **trên toàn ứng dụng**. Cần kèm tenant hoặc namespace trong cache, API, quyền truy cập và mô hình định danh phù hợp. JPA persistence identity trong một context và khóa chính của một bảng không tự bảo đảm unique toàn hệ thống đa tenant.
+If each tenant has its own `products` table and each contains `id=42`, a bare ID alone is insufficient to identify an entity **application-wide**. You must include tenant or namespace in caches, APIs, access checks, and identity models appropriately. JPA persistence identity within a context and a table's primary key do not automatically ensure global uniqueness across tenants.
 
-## 14. Quy tắc thiết kế và sử dụng trong dự án JPA
+## 14. Design and Usage Rules in JPA Projects
 
-Khi thiết kế entity mới:
+When designing a new entity:
 
-1. **Chọn đúng primary key** ở DB: khóa đơn hay khóa ghép, natural hay surrogate, nguồn sinh ID và các foreign key liên quan.
-2. **Ánh xạ identity tường minh** bằng `@Id` hoặc `@EmbeddedId`; bảo đảm schema và mapping đồng bộ.
-3. **Giữ ID ổn định** sau khi entity đã được persist. Không cho phép chỉnh sửa PK như một thuộc tính nghiệp vụ bình thường.
-4. **Tách khóa nghiệp vụ khỏi PK nếu cần**: mã `sku` có thể unique mà không cần là primary key.
-5. **Hiểu phạm vi persistence context**: một instance managed cho mỗi entity identity trong context; context khác có thể trả object khác.
-6. **Quy định equals/hashCode có chủ đích** dựa trên yêu cầu của domain, giá trị ID chưa được cấp, entity inheritance và proxy của provider.
-7. **Không dùng Java identity làm khóa database**: `==`, `Object.hashCode()` và `System.identityHashCode()` không thay thế PK.
-8. **Không dùng ID để suy ra trạng thái transaction**: có ID không đồng nghĩa row đã commit, detached không đồng nghĩa entity đã biến mất.
-9. **Không bỏ qua ràng buộc DB**: `@Id` và annotations mô tả mapping, trong khi database thực thi PRIMARY KEY, UNIQUE và FOREIGN KEY.
-10. **Xử lý concurrency riêng**: cùng ID không có nghĩa dữ liệu hai phiên đọc luôn giống nhau; dùng version/locking và transaction isolation thích hợp.
+1. **Choose the right DB primary key**: single or composite, natural or surrogate, ID generation source, and related foreign keys.
+2. **Map identity explicitly** via `@Id` or `@EmbeddedId`; ensure schema and mappings stay aligned.
+3. **Keep IDs stable** once an entity has been persisted. Do not allow mutating PKs like ordinary business attributes.
+4. **Separate business keys from the PK when needed**: a `sku` can be unique without being the primary key.
+5. **Understand persistence context scope**: one managed instance per entity identity within a context; different contexts may return different objects.
+6. **Define `equals/hashCode` intentionally** based on domain needs, unassigned ID values, entity inheritance, and provider proxies.
+7. **Never use Java identity as a database key**: `==`, `Object.hashCode()`, and `System.identityHashCode()` do not replace PKs.
+8. **Do not infer transaction state from IDs**: having an ID does not mean a row is committed, and being detached does not mean the entity has disappeared.
+9. **Do not ignore DB constraints**: `@Id` and annotations describe mappings, while the database enforces `PRIMARY KEY`, `UNIQUE`, and `FOREIGN KEY`.
+10. **Handle concurrency separately**: the same ID does not guarantee two reads see identical data; use versioning/locking and appropriate transaction isolation.
 
-### Bài tập thực hành
+### Practice Exercises
 
-**Bài 1.** Giả sử `Product a = new Product("A", "One")` và `Product b = new Product("B", "Two")`. Cả hai `getId()` đều null. Hỏi:
+**Exercise 1.** Suppose `Product a = new Product("A", "One")` and `Product b = new Product("B", "Two")`. Both have `null` for `getId()`. Ask:
 
-- `a == b` là gì?
-- `Objects.equals(a.getId(), b.getId())` là gì?
-- Vì sao hai kết quả không được dùng thay thế nhau để kết luận cùng entity?
+- What is `a == b`?
+- What is `Objects.equals(a.getId(), b.getId())`?
+- Why cannot the two results be used interchangeably to conclude they are the same entity?
 
-**Gợi ý:** hai object Java khác nhau nhưng phép so sánh hai giá trị null là true; chưa có persistence ID đủ để nhận diện chúng là một.
+**Hint:** They are two distinct Java objects, yet comparing two `null` values yields `true`; neither has a persistence ID capable of identifying them as one entity.
 
-**Bài 2.** Với cùng một `EntityManager em`, gọi `find(Product.class, 42L)` hai lần. Nếu hàng tồn tại, kết quả có cùng reference không? Nếu mỗi lần dùng một `EntityManager` độc lập, kết quả có buộc cùng reference không?
+**Exercise 2.** Using the same `EntityManager em`, call `find(Product.class, 42L)` twice. If the row exists, do the results share the same reference? If each call uses an independent `EntityManager`, are they guaranteed to share the same reference?
 
-**Gợi ý:** tính đồng nhất instance được JPA bảo đảm trong cùng persistence context, không áp dụng qua các context độc lập.
+**Hint:** Instance identity is guaranteed by JPA within the same persistence context, not across independent contexts.
 
-**Bài 3.** Thiết kế bảng `enrollments(student_id, course_id, enrolled_at)` sao cho mỗi sinh viên chỉ đăng ký mỗi khóa học một lần. Đề xuất `PRIMARY KEY` và ánh xạ JPA tương ứng.
+**Exercise 3.** Design table `enrollments(student_id, course_id, enrolled_at)` so each student can enroll in each course only once. Propose the `PRIMARY KEY` and corresponding JPA mapping.
 
-**Gợi ý:** PK `(student_id, course_id)` và `@EmbeddedId` hoặc `@IdClass`.
+**Hint:** PK `(student_id, course_id)` and `@EmbeddedId` or `@IdClass`.
 
-**Bài 4.** Một Product có `id=42` và `version=7`. Khi cập nhật tên, version thành 8. Hỏi entity identity và database primary key có đổi không?
+**Exercise 4.** A `Product` has `id=42` and `version=7`. When its name is updated, `version` becomes `8`. Do entity identity and the database primary key change?
 
-**Gợi ý:** không; version phục vụ optimistic locking, không thay thế ID.
+**Hint:** No; `version` serves optimistic locking and does not replace ID.
 
-Điều cần nhớ là **định danh Java trả lời “có phải cùng object?”, định danh entity trả lời “có phải cùng entity trong mô hình persistence?”, còn khóa chính trả lời “database nhận diện hàng này bằng khóa nào?”**. Hiểu rõ phạm vi của từng loại giúp thiết kế mapping chính xác, tránh lỗi so sánh đối tượng và xử lý đúng các entity khi chúng đi qua nhiều transaction, persistence context và tầng dữ liệu.
+Remember that **Java identity answers "is it the same object?", entity identity answers "is it the same entity in the persistence model?", and primary key answers "by which key does the database identify this row?"**. Clearly understanding each layer's scope enables accurate mappings, avoids object comparison bugs, and handles entities cleanly as they move across transactions, persistence contexts, and data layers.

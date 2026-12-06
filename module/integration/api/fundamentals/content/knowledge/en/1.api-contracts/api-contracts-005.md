@@ -1,125 +1,125 @@
-# API nội bộ, API đối tác và API công khai
+# Internal, Partner, and Public APIs
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **API nội bộ (internal API)**, **API đối tác (partner API)** và **API công khai (public API)** theo **đối tượng sử dụng và phạm vi công bố hợp đồng**.
-- Nhận diện sự khác nhau về trách nhiệm đối với dữ liệu, bảo mật, khả năng tương thích, tài liệu, giới hạn truy cập và hỗ trợ vận hành.
-- Thiết kế một chức năng nghiệp vụ cho các nhóm người dùng API khác nhau mà không vô tình làm lộ dữ liệu hoặc tạo phụ thuộc khó nâng cấp.
-- Chọn phạm vi công bố phù hợp cho một nhu cầu tích hợp và diễn đạt quyết định bằng **hợp đồng API** rõ ràng.
+- Distinguish **internal APIs**, **partner APIs**, and **public APIs** by **target audience and contract publication scope**.
+- Identify differences in responsibilities regarding data, security, compatibility, documentation, access limits, and operational support.
+- Design a business capability for different API consumer groups without inadvertently leaking data or creating hard-to-upgrade dependencies.
+- Choose the right publication scope for an integration need and express the decision through a clear **API contract**.
 
-## 1. Một chức năng nghiệp vụ có thể có nhiều nhóm người gọi
+## 1. One Business Capability Can Have Multiple Caller Groups
 
-Giả sử một nền tảng thương mại điện tử quản lý sản phẩm, tồn kho, đơn hàng và tài khoản khách hàng. Nhiều thành phần cần lấy dữ liệu từ nền tảng:
+Suppose an e-commerce platform manages products, inventory, orders, and customer accounts. Several parties need data from the platform:
 
-- **Dịch vụ kho** và **dịch vụ đơn hàng** do cùng tổ chức phát triển cần trao đổi trạng thái giữ hàng.
-- **Doanh nghiệp vận chuyển** đã ký kết tích hợp cần xem các đơn giao hàng được chỉ định và cập nhật trạng thái giao.
-- **Nhà phát triển bên ngoài** muốn xây ứng dụng tra cứu sản phẩm hoặc tích hợp bán hàng theo một chương trình mở cho nhiều nhà phát triển.
+- The **inventory service** and **orders service**, developed by the same organization, need to exchange reservation states.
+- A **shipping partner** with a signed integration agreement needs to view assigned deliveries and update delivery status.
+- **External developers** want to build product lookup apps or sales integrations through an open developer program.
 
-Ba nhu cầu có thể đều sử dụng HTTPS, JSON, OAuth hoặc một API gateway. Điểm khác nhau chính là **ai được phép sử dụng hợp đồng**, **họ được truy cập phạm vi dữ liệu nào**, và **nhà cung cấp phải cam kết điều gì khi thay đổi API**.
+All three needs may use HTTPS, JSON, OAuth, or an API gateway. The main differences are **who is allowed to use the contract**, **which scope of data they may access**, and **what the provider must commit to when changing the API**.
 
-**API là một hợp đồng giao tiếp**: nó xác định yêu cầu hợp lệ, dữ liệu và ý nghĩa trường, quy tắc truy cập, kết quả, lỗi, giới hạn và kỳ vọng vận hành. Việc gọi API là “nội bộ”, “đối tác” hay “công khai” chủ yếu phân loại **đối tượng tiêu thụ hợp đồng**, không phải kiểu cú pháp giao thức.
+**An API is a communication contract**: it defines valid requests, data and field meanings, access rules, outcomes, errors, limits, and operational expectations. Calling an API "internal," "partner," or "public" primarily classifies the **contract's consumer audience**, not its protocol syntax.
 
-## 2. Ba nhóm API được hiểu như thế nào?
+## 2. How Are the Three API Categories Understood?
 
-### 2.1. API nội bộ (internal API)
+### 2.1. Internal APIs
 
-**API nội bộ** phục vụ các ứng dụng, dịch vụ hoặc nhóm phát triển **bên trong phạm vi quản trị của một tổ chức**. Ví dụ:
+**Internal APIs** serve applications, services, or development teams **within one organization's governance boundary**. Examples:
 
-- Dịch vụ đơn hàng gọi dịch vụ tồn kho để kiểm tra hoặc giữ hàng.
-- Backend chăm sóc khách hàng gọi dịch vụ hồ sơ để đọc thông tin được phân quyền.
-- Công cụ vận hành truy vấn dữ liệu tổng hợp phục vụ nhân viên có quyền truy cập.
+- The orders service calls the inventory service to check or reserve stock.
+- The customer support backend calls the profile service to read authorized details.
+- Operational tooling queries aggregated data for authorized staff.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Người dùng API là các nhóm phát triển và dịch vụ đã biết; có quy trình nội bộ để xác định **chủ sở hữu** và liên hệ khi gặp lỗi.
-- Có thể triển khai trong mạng riêng, cụm Kubernetes hoặc nền tảng nội bộ, nhưng đôi khi cũng đi qua Internet hoặc mạng công ty. **Vị trí mạng không thay thế phân quyền.**
-- Hai đội có thể phối hợp nâng cấp nhanh hơn so với khi phục vụ hàng nghìn bên ngoài; dù vậy API nội bộ được nhiều đội dùng vẫn cần tài liệu và kế hoạch tương thích.
-- Các ràng buộc như tenant, quyền của người dùng cuối, dữ liệu nhạy cảm và giới hạn tải vẫn phải được kiểm tra.
+- API consumers are known development teams and services; internal processes exist to identify the **owner** and reach out during incidents.
+- May be deployed on private networks, Kubernetes clusters, or internal platforms, though traffic may also cross the Internet or corporate networks. **Network location does not replace authorization.**
+- Two teams can coordinate upgrades faster than when serving thousands of external parties; nevertheless, internal APIs used by multiple teams still need documentation and compatibility planning.
+- Constraints such as tenants, end-user permissions, sensitive data, and load limits must still be enforced.
 
-Ví dụ hợp đồng nội bộ: `POST /internal/inventory/reservations` để giữ hàng theo định danh đơn; quyền thực thi chỉ cấp cho dịch vụ đặt hàng, với định danh dịch vụ được xác thực. Chữ `internal` trong đường dẫn chỉ là một quy ước đặt tên; nó **không tự tạo ranh giới bảo mật**.
+Internal contract example: `POST /internal/inventory/reservations` to reserve stock by order ID; execution permission is granted only to the ordering service, with an authenticated service identity. The word `internal` in the path is merely a naming convention; it **does not create a security boundary on its own**.
 
-### 2.2. API đối tác (partner API)
+### 2.2. Partner APIs
 
-**API đối tác** dành cho **các tổ chức bên ngoài đã được lựa chọn, đăng ký hoặc ký thỏa thuận**. Họ dùng API để thực hiện quy trình tích hợp cụ thể: vận chuyển, đối soát, cung ứng hàng hóa, phân phối bảo hiểm, thanh toán hoặc đồng bộ dữ liệu.
+**Partner APIs** are intended for **external organizations that have been selected, registered, or have signed agreements**. They use the API to execute specific integration workflows: shipping, reconciliation, fulfillment, insurance distribution, payments, or data synchronization.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Cần **onboarding**: xác định tổ chức, ứng dụng/kết nối, môi trường thử nghiệm, quyền được cấp và đầu mối hỗ trợ.
-- Hợp đồng chỉ công bố những thao tác phục vụ mối quan hệ hợp tác, chẳng hạn tra cứu **đơn hàng được giao cho chính đối tác đó**, không truy cập toàn bộ dữ liệu nội bộ.
-- Có thể yêu cầu chính sách bảo mật và xác thực theo mức rủi ro: OAuth 2.0, mTLS, chữ ký thông điệp hoặc kết hợp các cơ chế này; không có một cơ chế phù hợp cho mọi bài toán.
-- Dữ liệu trao đổi, cách xử lý sai lệch, độ trễ, lỗi, hạn mức và quy trình thay đổi có thể được quy định trong thỏa thuận tích hợp.
-- Hệ thống của đối tác thường phát hành theo lịch riêng, nên thay đổi phá vỡ hợp đồng có thể gây gián đoạn kinh doanh.
+- Require **onboarding**: identifying the organization, application/connection, sandbox environment, granted permissions, and support contacts.
+- The contract exposes only operations serving the partnership—for example, looking up **orders assigned to that specific partner**, without accessing all internal data.
+- May require security and authentication policies proportional to risk: OAuth 2.0, mTLS, message signing, or combinations thereof; no single mechanism fits every problem.
+- Exchanged data, discrepancy handling, latency, errors, quotas, and change procedures may be governed in an integration agreement.
+- Partner systems typically release on their own schedules, so contract-breaking changes can disrupt business operations.
 
-Ví dụ: API dành cho hãng vận chuyển chỉ cho phép cập nhật trạng thái các kiện hàng thuộc **hợp đồng và tenant của hãng đó**. Không được tin một `partnerId` do client tự gửi nếu định danh đó chưa được kiểm tra với danh tính đã xác thực.
+Example: an API for a shipping carrier only permits status updates on parcels belonging to **that carrier's contract and tenant**. A client-supplied `partnerId` must not be trusted unless verified against the authenticated identity.
 
-### 2.3. API công khai (public API)
+### 2.3. Public APIs
 
-**API công khai** là API có hợp đồng hoặc chương trình sử dụng **được công bố rộng rãi cho một cộng đồng nhà phát triển**, không giới hạn ở một danh sách đối tác được chọn sẵn. Ví dụ: API danh mục sản phẩm, API bản đồ hoặc API thanh toán dành cho các ứng dụng đăng ký qua developer portal.
+A **public API** is an API whose contract or usage program is **published broadly to a developer community**, not restricted to a pre-selected list of partners. Examples: product catalog APIs, mapping APIs, or payment APIs for apps registering via a developer portal.
 
-Đặc điểm thường gặp:
+Common characteristics:
 
-- Có tài liệu dễ tiếp cận, quy trình đăng ký/sử dụng minh bạch, mẫu code, hạn mức, điều khoản và chính sách thay đổi.
-- Người dùng API có thể dùng ngôn ngữ, nền tảng và phiên bản ứng dụng rất đa dạng; khó biết đầy đủ ai đang phụ thuộc vào trường dữ liệu nào.
-- Cần xem hợp đồng là **sản phẩm được duy trì lâu dài**: khả năng tương thích, phiên bản, deprecation, lỗi nhất quán, metrics và hỗ trợ developer.
-- Thường cần chống lạm dụng, giới hạn quota/rate, giám sát, quy trình xử lý khóa bị lộ và bảo vệ dữ liệu người dùng.
+- Accessible documentation, transparent registration/usage flows, code samples, quotas, terms, and change policies.
+- API consumers span diverse languages, platforms, and application versions; it is hard to know exactly who depends on which data fields.
+- The contract must be treated as a **long-lived product**: high priority on compatibility, versioning, deprecation, consistent errors, metrics, and developer support.
+- Typically requires abuse prevention, quota/rate limiting, monitoring, leaked-key handling, and user data protection.
 
-**“Công khai” không đồng nghĩa “không cần đăng nhập” hoặc “được xem mọi dữ liệu”.** Một API có tài liệu công khai vẫn có thể yêu cầu đăng ký ứng dụng, token, sự đồng ý của người dùng và kiểm tra quyền trên **từng tài nguyên**. Ngược lại, một endpoint đọc dữ liệu thực sự công khai có thể cho phép yêu cầu ẩn danh nhưng vẫn cần chống lạm dụng.
+**"Public" does not mean "no login required" or "open access to all data."** An API with public documentation can still require app registration, tokens, user consent, and **per-resource** permission checks. Conversely, a genuinely public data-reading endpoint may allow anonymous requests while still requiring abuse protection.
 
-### 2.4. So sánh nhanh
+### 2.4. Quick Comparison
 
-| Tiêu chí | API nội bộ | API đối tác | API công khai |
+| Criterion | Internal API | Partner API | Public API |
 | --- | --- | --- | --- |
-| **Người sử dụng chính** | Dịch vụ, ứng dụng và đội ngũ trong tổ chức | Các tổ chức bên ngoài được cho phép tích hợp | Nhiều nhà phát triển hoặc ứng dụng có thể đăng ký sử dụng |
-| **Cách cấp quyền** | Danh tính workload/người dùng, IAM, quy tắc tổ chức | Danh tính từng đối tác và từng ứng dụng; scopes, tài nguyên được gán | Đăng ký ứng dụng, token/API key theo mô hình; phân quyền theo người dùng hoặc ứng dụng |
-| **Dữ liệu lộ ra** | Theo trách nhiệm và quyền của hệ thống nội bộ | Chỉ phần dữ liệu được thỏa thuận cho đối tác tương ứng | Chỉ dữ liệu và hành động được phép công bố cho nhóm sử dụng |
-| **Tài liệu và onboarding** | Catalog nội bộ, owner, hợp đồng, runbook | Hướng dẫn tích hợp, sandbox, quy trình cấp credential, hỗ trợ | Developer portal, quickstart, reference, SDK nếu cần, chính sách sử dụng |
-| **Thay đổi hợp đồng** | Có thể phối hợp qua các team; vẫn phải giữ tương thích cho consumer đang chạy | Thông báo theo đầu mối, lộ trình chuyển đổi và thỏa thuận | Khả năng tương thích ưu tiên cao; công bố phiên bản, deprecation và thời hạn hỗ trợ |
-| **Hạn mức và vận hành** | Ngân sách giữa dịch vụ, timeout, SLO nội bộ | Hạn mức theo đối tác, theo ứng dụng, giám sát tích hợp | Quota/rate theo ứng dụng, chống lạm dụng, thông báo sự cố diện rộng |
-| **Ví dụ** | Giữ tồn kho giữa hai service | Đối tác vận chuyển cập nhật giao hàng | Developer tra cứu catalog qua API được công bố |
+| **Primary consumers** | Services, apps, and teams within the organization | Authorized external organizations | Broad developers or apps able to register |
+| **Authorization model** | Workload/user identity, IAM, org rules | Per-partner and per-app identity; scopes, assigned resources | App registration, tokens/API keys per model; user- or app-scoped permissions |
+| **Exposed data** | Per internal system responsibilities and privileges | Only data agreed upon for the respective partner | Only data and actions permitted for the consumer audience |
+| **Docs and onboarding** | Internal catalog, owner, contract, runbooks | Integration guide, sandbox, credential issuance process, support | Developer portal, quickstarts, reference, SDKs if needed, usage policy |
+| **Contract changes** | Can coordinate across teams; still maintain compatibility for running consumers | Notice via contacts, transition roadmap, and agreements | High compatibility priority; publish versions, deprecation, and support windows |
+| **Quotas and operations** | Inter-service budgets, timeouts, internal SLOs | Per-partner, per-app limits, integration monitoring | Per-app quotas/rates, abuse protection, broad incident notices |
+| **Example** | Stock reservation between two services | Shipping partner updating deliveries | Developers browsing catalog via published API |
 
-Bảng mô tả **xu hướng thiết kế**, không phải các quy tắc bắt buộc tuyệt đối. Một API nội bộ có thể cần cam kết chặt chẽ hơn API công khai nếu xử lý giao dịch trọng yếu; API đối tác cũng có thể dùng chính tài liệu hoặc cơ sở hạ tầng chung với API công khai.
+This table reflects **design tendencies**, not rigid rules. An internal API handling critical transactions may need stricter commitments than a public API; a partner API may share documentation or infrastructure with a public API.
 
-## 3. Những cách phân loại dễ bị nhầm
+## 3. Easily Confused Classifications
 
-Ba nhóm trên trả lời câu hỏi **ai được phép sử dụng API như một consumer của hợp đồng?**. Chúng độc lập với một số trục phân loại khác:
+The three groups above answer **who is allowed to use the API as a contract consumer?** They are independent of several other classification axes:
 
-| Trục phân loại khác | Các khả năng | Vì sao không đồng nhất với internal/partner/public? |
+| Other Axis | Possibilities | Why Not Identical to Internal/Partner/Public? |
 | --- | --- | --- |
-| **Vị trí truy cập** | `localhost`, mạng riêng, Internet | API nội bộ có thể đi qua mạng công cộng với kết nối an toàn; API công khai có thể được phục vụ qua hạ tầng riêng sau gateway. |
-| **Kiểu giao tiếp** | REST/HTTP, GraphQL, gRPC, SOAP, webhook | Cùng một giao thức có thể phục vụ bất kỳ nhóm consumer nào. |
-| **Mô hình tương tác** | Đồng bộ request–response, job bất đồng bộ, event | Công khai API không có nghĩa request phải chờ kết quả ngay hoặc buộc dùng REST. |
-| **Mô hình xác thực** | API key, OAuth 2.0, mTLS, chữ ký request | Cơ chế xác thực phụ thuộc nguy cơ và loại client, không chỉ nhãn phân loại. |
-| **Mức nhạy cảm dữ liệu** | Dữ liệu công cộng, dữ liệu tenant, dữ liệu cá nhân | Một public API có thể cho phép chủ tài khoản xem thông tin riêng bằng token phù hợp; một internal API vẫn có thể chứa dữ liệu rất nhạy cảm. |
-| **Hình thức triển khai** | Monolith, microservice, serverless, gateway | Cấu trúc code và nơi chạy không quyết định cộng đồng consumer. |
+| **Access location** | `localhost`, private network, Internet | An internal API may cross public networks over secure connections; a public API may sit behind private infrastructure behind a gateway. |
+| **Communication style** | REST/HTTP, GraphQL, gRPC, SOAP, webhooks | The same protocol can serve any consumer group. |
+| **Interaction pattern** | Sync request–response, async jobs, events | Being public does not mean requests must return immediately or use REST. |
+| **Authentication model** | API key, OAuth 2.0, mTLS, request signing | Auth choice depends on risk and client type, not just the category label. |
+| **Data sensitivity** | Public data, tenant data, personal data | A public API can let an account owner view private info with an appropriate token; an internal API can still hold highly sensitive data. |
+| **Deployment topology** | Monolith, microservices, serverless, gateway | Code structure and hosting do not determine the consumer community. |
 
-Hai lưu ý:
+Two notes:
 
-1. **Local API** (lời gọi trong cùng tiến trình) và **internal API** (API dành cho người sử dụng trong tổ chức) là hai ý khác nhau. Hai microservice nội bộ có thể trao đổi qua mạng.
-2. **Public endpoint** (cho phép truy cập từ Internet) và **public API** (hợp đồng được mở cho nhiều developer) không đồng nghĩa. Một partner API có thể cần endpoint công khai trên Internet để đối tác kết nối, nhưng vẫn giới hạn chặt chẽ danh tính và quyền của từng đối tác.
+1. A **local API** (calls within the same process) and an **internal API** (APIs for consumers inside the organization) are different concepts. Two internal microservices can communicate over a network.
+2. A **public endpoint** (reachable from the Internet) and a **public API** (a contract open to broad developers) are not synonymous. A partner API may need an Internet-reachable endpoint for partners to connect, while still strictly restricting each partner's identity and permissions.
 
-## 4. Một tình huống có ba lớp hợp đồng
+## 4. One Scenario with Three Contract Surfaces
 
-Giả sử công ty vận hành nền tảng bán lẻ. Hệ thống quản lý đơn hàng có dữ liệu chi tiết như giá vốn, địa chỉ khách, lịch sử kiểm soát rủi ro, mã vận đơn và trạng thái thanh toán.
+Suppose a company operates a retail platform. The order management system holds detailed data such as cost price, customer addresses, risk review history, tracking codes, and payment status.
 
-Không nên đưa cùng một cấu trúc cơ sở dữ liệu lên tất cả API chỉ vì ba nhóm consumer đều cần xem “đơn hàng”. Có thể tổ chức thành các **bề mặt hợp đồng** riêng:
+You should not expose the exact same database structure across every API simply because three consumer groups all need to view "orders." Instead, organize into distinct **contract surfaces**:
 
 ```mermaid
 flowchart TB
-    subgraph Clients[Nhóm người sử dụng]
-      I[Ứng dụng nội bộ]
-      P[Hệ thống đối tác vận chuyển]
-      D[Ứng dụng developer bên ngoài]
+    subgraph Clients[Consumer Groups]
+      I[Internal applications]
+      P[Shipping partner systems]
+      D[External developer apps]
     end
-    subgraph Edges[Bề mặt hợp đồng và kiểm soát truy cập]
+    subgraph Edges[Contract Surfaces and Access Control]
       IA[Internal API<br/>IAM / workload identity]
-      PA[Partner API<br/>Định danh và phạm vi từng đối tác]
-      PUB[Public API<br/>Đăng ký app, scope, quota]
+      PA[Partner API<br/>Per-partner identity and scope]
+      PUB[Public API<br/>App registration, scopes, quotas]
     end
-    subgraph Platform[Nền tảng nghiệp vụ]
-      S[Dịch vụ đơn hàng]
-      DB[(Kho dữ liệu nghiệp vụ)]
+    subgraph Platform[Business Platform]
+      S[Order Service]
+      DB[(Business Data Store)]
     end
     I --> IA
     P --> PA
@@ -130,11 +130,11 @@ flowchart TB
     S --> DB
 ```
 
-Các bề mặt hợp đồng này có thể được hiện thực bằng gateway, backend-for-frontend, adapter hoặc endpoint của cùng một service. Sơ đồ trình bày **ranh giới hợp đồng và phân quyền**, không bắt buộc mỗi hộp là một microservice hay một lần nhảy mạng.
+These contract surfaces can be implemented via gateways, backends-for-frontends, adapters, or endpoints on the same service. The diagram illustrates **contract and authorization boundaries**, not a requirement that each box be a separate microservice or network hop.
 
-### 4.1. Bề mặt nội bộ: thông tin đủ phục vụ phối hợp nghiệp vụ
+### 4.1. Internal Surface: Information Sufficient for Business Coordination
 
-Ví dụ, dịch vụ kho cần cập nhật khả năng giữ hàng theo đơn:
+For example, the inventory service needs to update stock reservations per order:
 
 ```http
 POST /internal/v1/inventory/reservations HTTP/1.1
@@ -160,11 +160,11 @@ Content-Type: application/json
 }
 ```
 
-Hợp đồng này quy định thao tác giữ hàng, ngữ nghĩa `quantity`, `reservationId`, kết quả khi hết tồn, thời hạn giữ hàng, xử lý cạnh tranh và retry. Dù client nằm trong cùng công ty, server vẫn phải xác thực danh tính và phân quyền **dịch vụ nào có quyền giữ tồn**. `Idempotency-Key` trong ví dụ là một thỏa thuận do hai bên triển khai, không tự có tác dụng nếu backend không lưu và kiểm soát xử lý trùng.
+This contract defines the reservation operation, meaning of `quantity`, `reservationId`, out-of-stock outcomes, reservation duration, contention handling, and retries. Even though the client is inside the same company, the server must still authenticate identity and authorize **which service is allowed to reserve stock**. `Idempotency-Key` in this example is an agreement implemented by both sides; it has no effect unless the backend persists and enforces deduplication.
 
-### 4.2. Bề mặt đối tác: dữ liệu đúng phạm vi hợp đồng
+### 4.2. Partner Surface: Data Scoped to the Partnership Contract
 
-Hãng vận chuyển chỉ cần nhận danh sách lô hàng **được giao cho họ**, thông tin nhận hàng cần thiết và quyền cập nhật trạng thái. Ví dụ:
+A shipping carrier only needs the list of shipments **assigned to them**, necessary delivery details, and permission to update statuses. Example:
 
 ```http
 GET /partner/v1/shipments?status=ready&limit=20 HTTP/1.1
@@ -191,13 +191,13 @@ Cache-Control: private, no-store
 }
 ```
 
-Điểm quyết định là **danh tính đối tác lấy từ thông tin được xác thực** và máy chủ giới hạn dữ liệu theo đối tác đã được phân công. Nếu query hỗ trợ `partnerId`, server vẫn phải đối chiếu với quyền; không được tin rằng `?partnerId=other-company` là hợp lệ chỉ vì client gửi tới. Không trả giá vốn, đánh giá rủi ro hay dữ liệu khách hàng không cần thiết cho việc giao hàng.
+The decisive point is that **partner identity comes from authenticated credentials** and the server filters data to the assigned partner. If a query supports `partnerId`, the server must still cross-check it against permissions; never trust `?partnerId=other-company` merely because a client sent it. Do not return cost prices, risk scores, or customer data unnecessary for delivery.
 
-Địa chỉ thực tế có thể cần đầy đủ cho khâu giao hàng. Khi đó hợp đồng phải quy định chính xác **bên nào được đọc**, ở bước nào, dùng vào mục đích gì, lưu trong bao lâu và cách bảo vệ dữ liệu khi truyền, khi ghi log hoặc khi đối tác lưu trữ.
+Full street addresses may be required at the delivery stage. In that case, the contract must specify exactly **who may read them**, at which step, for what purpose, retention duration, and protections in transit, in logs, and in partner storage.
 
-### 4.3. Bề mặt công khai: ổn định, tự khám phá và có giới hạn rõ
+### 4.3. Public Surface: Stable, Self-Discoverable, and Clearly Bounded
 
-Một API danh mục có thể mở cho nhiều developer:
+A catalog API can be opened to many developers:
 
 ```http
 GET /v1/catalog/products?limit=2 HTTP/1.1
@@ -220,169 +220,169 @@ Cache-Control: public, max-age=60
 }
 ```
 
-Ví dụ cho thấy response chỉ chứa dữ liệu được phép công bố. `Cache-Control: public` **chỉ phù hợp khi response không chứa thông tin cá nhân, phân quyền theo người dùng hoặc dữ liệu nhạy cảm**; nếu catalog có giá cá nhân hóa, điều kiện quyền hoặc dữ liệu tenant, phải thiết kế cache key và chính sách cache phù hợp hơn, thậm chí `no-store`. Việc có `Bearer` ở request không tự làm mọi response đều riêng tư, nhưng tuyệt đối không đánh dấu dữ liệu riêng tư thành có thể dùng chung.
+The example shows the response contains only data permitted for publication. `Cache-Control: public` **is only appropriate when responses contain no personal data, user-scoped permissions, or sensitive information**; if the catalog includes personalized pricing, permission conditions, or tenant data, you must design stricter cache keys and policies, or even `no-store`. Having a `Bearer` token on the request does not automatically make every response private, yet private data must never be marked cacheable as shared/public.
 
-Đối với developer không có quan hệ hỗ trợ trực tiếp, tài liệu phải giải thích rõ `amount` là số nguyên theo đơn vị VND, `currency` sử dụng mã tiền tệ nào, `limit` tối đa bao nhiêu, cách dùng `nextCursor`, quyền cần thiết, lỗi có thể nhận và cách xử lý khi bị giới hạn lưu lượng.
+For developers without direct support relationships, documentation must clearly explain that `amount` is an integer in VND, which currency codes `currency` uses, the maximum `limit`, how `nextCursor` works, required scopes, possible errors, and how to handle rate limiting.
 
-## 5. Thiết kế bảo mật từ đối tượng và ranh giới tin cậy
+## 5. Designing Security Around Audience and Trust Boundaries
 
-### 5.1. Xác thực, phân quyền và phạm vi dữ liệu là ba câu hỏi riêng
+### 5.1. Authentication, Authorization, and Data Scoping Are Three Separate Questions
 
-- **Xác thực (authentication):** ai đang gọi? Ví dụ workload `order-service`, ứng dụng của đối tác vận chuyển `partner-a` hoặc một ứng dụng developer.
-- **Phân quyền (authorization):** danh tính đó có được thực hiện hành động này trên tài nguyên này không?
-- **Lọc phạm vi dữ liệu (data scoping):** kết quả trả về chỉ gồm những bản ghi/trường mà danh tính có quyền biết hay chưa?
+- **Authentication:** who is calling? E.g., workload `order-service`, shipping partner app `partner-a`, or a developer app.
+- **Authorization:** is that identity allowed to perform this action on this resource?
+- **Data scoping:** do the returned results include only records/fields the identity is authorized to see?
 
-Ví dụ, token của đối tác A được phép gọi `GET /partner/v1/shipments/shp_103` không có nghĩa họ được xem `shp_104` thuộc đối tác B. Backend phải kiểm tra quyền trên **đối tượng cụ thể**; chỉ kiểm tra token hợp lệ ở gateway là chưa đủ. Đây là dạng rủi ro truy cập tài nguyên sai quyền thường được gọi là **Broken Object Level Authorization (BOLA)**.
+For example, partner A's token being allowed to call `GET /partner/v1/shipments/shp_103` does not mean they may read `shp_104` belonging to partner B. The backend must verify permission on the **specific object**; checking a valid token at the gateway alone is not enough. This unauthorized resource-access risk is commonly known as **Broken Object Level Authorization (BOLA)**.
 
-### 5.2. Biện pháp thường gặp theo nhóm
+### 5.2. Common Controls by Group
 
-| Nhu cầu | Nội bộ | Đối tác | Công khai |
+| Need | Internal | Partner | Public |
 | --- | --- | --- | --- |
-| Nhận diện bên gọi | Workload identity, token ngắn hạn, mTLS khi phù hợp | Credential riêng cho từng đối tác/ứng dụng, OAuth 2.0 hoặc mTLS theo hợp đồng | OAuth 2.0 cho truy cập có quyền; API key có thể phù hợp cho định danh ứng dụng/định mức ở chức năng ít nhạy cảm |
-| Quyền thực hiện | Service scopes, RBAC/ABAC theo tài nguyên | Scopes và giới hạn tenant/đối tác; quyền cập nhật đối tượng được giao | Scopes, consent, kiểm tra resource owner/tenant |
-| Bảo vệ đường truyền | TLS/mTLS hoặc bảo vệ tương đương theo kiến trúc | TLS, kiểm soát chứng chỉ, chữ ký webhook khi dùng | TLS, token/secret an toàn, chính sách CORS khi phục vụ trình duyệt |
-| Chống lạm dụng | Network policy, quota, timeout, giới hạn concurrency | Rate limit và audit theo từng đối tác | Rate limit/quota, chống bot hoặc abuse, xử lý credential bị lộ |
-| Quản lý dữ liệu | Phân loại dữ liệu, chỉ cấp quyền cần thiết, không log bí mật | Tối thiểu hóa dữ liệu, thỏa thuận sử dụng và lưu giữ | Chỉ công bố dữ liệu đúng quyền, bảo vệ dữ liệu người dùng và quyền thu hồi |
+| Caller identification | Workload identity, short-lived tokens, mTLS where suitable | Dedicated credentials per partner/app, OAuth 2.0 or mTLS per contract | OAuth 2.0 for authorized access; API keys can suit app identification/quotas for low-sensitivity features |
+| Action permissions | Service scopes, resource RBAC/ABAC | Scopes and tenant/partner isolation; permission to update assigned objects | Scopes, consent, resource owner/tenant checks |
+| Transport protection | TLS/mTLS or equivalent per architecture | TLS, certificate controls, webhook signatures when used | TLS, secure tokens/secrets, CORS policy when serving browsers |
+| Abuse prevention | Network policies, quotas, timeouts, concurrency limits | Per-partner rate limits and auditing | Rate limits/quotas, bot/abuse mitigation, leaked-credential response |
+| Data governance | Data classification, least privilege, no secrets in logs | Data minimization, usage and retention agreements | Publish only authorized data, protect user data and revocation rights |
 
-**API key** tự nó chủ yếu nhận diện ứng dụng hoặc dùng để áp hạn mức, không mặc nhiên thay thế được phân quyền theo người dùng hay đối tượng. **CORS** là cơ chế trình duyệt, không phải lớp xác thực của API. **IP allowlist** có thể là lớp phòng vệ bổ sung, nhưng không nên là căn cứ duy nhất để tin một đối tác.
+An **API key** on its own mainly identifies an application or enforces quotas, and does not inherently replace user- or object-level authorization. **CORS** is a browser mechanism, not an API authentication layer. **IP allowlists** can serve as defense in depth, but should not be the sole basis for trusting a partner.
 
-### 5.3. Nguyên tắc dữ liệu tối thiểu
+### 5.3. Principle of Least Data
 
-Một response nên phục vụ đúng nhu cầu của consumer:
+A response should serve the consumer's exact needs:
 
-- Internal API chỉ trả những trường cần cho nghiệp vụ được cấp phép.
-- Partner API chỉ cung cấp bản ghi/chi tiết gắn với đối tác và mục đích hợp tác.
-- Public API chỉ trả dữ liệu mà người dùng hoặc ứng dụng đã được cấp quyền xem.
+- Internal APIs return only fields needed for the authorized business flow.
+- Partner APIs provide only records/details tied to that partner and partnership purpose.
+- Public APIs return only data the user or app has been granted access to view.
 
-Không sử dụng cách “trả nguyên model database rồi ẩn ở giao diện”. Client bên ngoài vẫn nhận toàn bộ payload. Nếu cần ba cách nhìn dữ liệu, hãy thiết kế DTO/schema riêng hoặc các lớp ánh xạ có kiểm thử quyền và hợp đồng.
+Avoid "returning the raw database model and hiding fields in the UI." External clients still receive the entire payload. If three views of data are needed, design separate DTOs/schemas or mapping layers covered by authorization and contract tests.
 
-## 6. Hợp đồng và vòng đời thay đổi theo cộng đồng consumer
+## 6. Contracts and Change Lifecycles by Consumer Community
 
-### 6.1. API nội bộ: tốc độ phát triển đi kèm quản lý phụ thuộc
+### 6.1. Internal APIs: Development Speed Paired with Dependency Management
 
-Trong một tổ chức, chủ dịch vụ có thể biết các consumer thông qua service catalog, telemetry hoặc trao đổi trực tiếp. Điều này giúp điều phối một thay đổi, nhưng không bảo đảm tất cả ứng dụng đều deploy cùng lúc.
+Inside an organization, service owners can identify consumers via a service catalog, telemetry, or direct communication. That helps coordinate changes, yet does not guarantee every app deploys simultaneously.
 
-Khi muốn bỏ trường `reservationId`, chủ API cần tìm những dịch vụ đang dùng, thông báo thay đổi, cập nhật test và theo dõi lưu lượng phiên bản cũ. Một API nội bộ phổ biến vẫn có nguy cơ phá vỡ hợp đồng như API bên ngoài.
+When retiring a `reservationId` field, the API owner must find active consumers, announce the change, update tests, and monitor old-version traffic. A widely used internal API carries the same risk of breaking contracts as an external API.
 
-### 6.2. API đối tác: biến thay đổi kỹ thuật thành thay đổi tích hợp có kiểm soát
+### 6.2. Partner APIs: Turning Technical Changes into Controlled Integration Changes
 
-Đối tác có thể không được phép hoặc không có nguồn lực nâng cấp ngay trong tuần. Một hợp đồng tốt nên mô tả:
+Partners may lack permission or engineering capacity to upgrade within the same week. A sound contract should describe:
 
-1. Cách cấp credential, môi trường sandbox và dữ liệu thử nghiệm.
-2. Tài liệu endpoint, schema, ngữ nghĩa field, lỗi và mẫu request/response.
-3. Hạn mức, timeout, idempotency, chính sách retry và cách đối soát trạng thái.
-4. Cơ chế trao đổi khi có sự cố, cách xử lý thay đổi API, thời gian chuyển tiếp và mốc ngừng hỗ trợ.
-5. Quy tắc bảo mật dữ liệu, quyền theo đối tác, audit và quy trình thu hồi truy cập.
+1. Credential issuance, sandbox environment, and test data.
+2. Endpoints, schemas, field semantics, errors, and request/response samples.
+3. Quotas, timeouts, idempotency, retry policy, and state reconciliation.
+4. Incident communication channels, API change handling, transition periods, and deprecation dates.
+5. Data security rules, per-partner permissions, auditing, and access revocation procedures.
 
-Chính sách hỗ trợ hoặc SLA là **thỏa thuận được công bố**, không thể tự suy ra chỉ từ việc API được gọi là “partner”.
+Support policies or SLAs are **published agreements**, not something automatically implied simply by calling an API "partner."
 
-### 6.3. API công khai: thiết kế tương thích là một phần của sản phẩm
+### 6.3. Public APIs: Compatibility Design Is Part of the Product
 
-Với nhiều consumer không được biết trực tiếp, provider cần đặc biệt cẩn trọng:
+With many consumers unknown directly, providers must exercise extra care:
 
-- **Thêm trường tùy chọn** thường ít gây gián đoạn hơn xóa trường hoặc đổi kiểu, nhưng vẫn nên kiểm tra consumer có parser quá chặt hay không.
-- **Không thay đổi ngữ nghĩa âm thầm**: đổi `amount` từ VND sang đơn vị nghìn VND mà giữ tên và kiểu số là một thay đổi phá hợp đồng.
-- Mã lỗi và khả năng retry là một phần hành vi quan trọng. Tránh chuyển một lỗi nghiệp vụ cụ thể thành `500` mơ hồ.
-- Có thể dùng URI version như `/v1`, media type hoặc cách quản lý phiên bản khác; **đánh số phiên bản không thay thế việc duy trì tương thích**.
-- Khi buộc phải phá hợp đồng, công bố hướng di chuyển, ví dụ đối chiếu trường cũ/mới, lịch deprecation và thời điểm ngừng phục vụ.
+- **Adding optional fields** is generally less disruptive than removing fields or changing types, though you should still check whether consumers use overly strict parsers.
+- **Never alter semantics silently**: changing `amount` from VND to thousands of VND while keeping the field name and numeric type breaks the contract.
+- Error codes and retryability are crucial behavioral parts. Avoid collapsing a specific business error into a vague `500`.
+- URI versioning like `/v1`, media types, or other versioning strategies can be used; **version numbers do not substitute for maintaining compatibility**.
+- When breaking changes are unavoidable, publish migration guides, old/new field mappings, deprecation schedules, and end-of-service dates.
 
-OpenAPI có thể mô tả HTTP endpoints, schema, authentication và response; gRPC/Protobuf dùng cơ chế mô tả dịch vụ và thông điệp riêng. Spec phải đi cùng **ngữ nghĩa nghiệp vụ** và ví dụ vì chỉ khai báo `type: integer` không nói rõ đó là tiền, đơn vị, phạm vi hay quy tắc làm tròn.
+OpenAPI can describe HTTP endpoints, schemas, authentication, and responses; gRPC/Protobuf uses its own service and message definition mechanism. Specifications must be paired with **business semantics** and examples because declaring `type: integer` alone does not state currency, units, range, or rounding rules.
 
-### 6.4. Độ tin cậy và trách nhiệm của provider
+### 6.4. Reliability and Provider Responsibilities
 
-Những câu hỏi cần được giải đáp bằng hợp đồng hoặc vận hành:
+Questions that must be answered by contract or operations:
 
-| Chủ đề | Điều cần xác định |
+| Topic | What Must Be Defined |
 | --- | --- |
-| **Timeout/deadline** | Thời gian phản hồi được kỳ vọng; client nên kết thúc chờ sau bao lâu? |
-| **Retry** | Những lỗi nào có thể thử lại? Có `Retry-After` hoặc idempotency key không? |
-| **Kết quả không chắc chắn** | Client làm gì khi tạo đơn thành công phía server nhưng response bị mất? |
-| **Rate limit/quota** | Giới hạn theo danh tính nào, cách tính, HTTP `429`, cách xin tăng quota? |
-| **Mã lỗi** | Cấu trúc lỗi nhất quán, mã nghiệp vụ ổn định, thông điệp có thể hành động? |
-| **Theo dõi** | Request ID, trace, metric, kênh thông báo sự cố và audit quyền truy cập? |
-| **Phiên bản** | Những phiên bản nào còn hỗ trợ, thông báo thay đổi và thời hạn nâng cấp? |
+| **Timeouts/deadlines** | Expected response time; how long should clients wait before aborting? |
+| **Retries** | Which errors are retryable? Are `Retry-After` or idempotency keys supported? |
+| **Ambiguous outcomes** | What should a client do if order creation succeeded on the server but the response was lost? |
+| **Rate limits/quotas** | Which identity limits apply to, how they are calculated, HTTP `429`, how to request quota increases? |
+| **Error codes** | Consistent error structure, stable business codes, actionable messages? |
+| **Observability** | Request IDs, traces, metrics, incident notification channels, and access audits? |
+| **Versioning** | Which versions remain supported, change notices, and upgrade deadlines? |
 
-Các câu hỏi này xuất hiện ở **cả ba nhóm API**. Điểm khác nằm ở việc chủ API có thể phối hợp với consumer bằng cách nào, mức độ tự phục vụ và phạm vi cam kết.
+These questions arise across **all three API categories**. What differs is how the API owner coordinates with consumers, the degree of self-service, and the scope of commitments.
 
-## 7. Chọn loại API khi thiết kế tích hợp
+## 7. Choosing the API Category When Designing an Integration
 
-Thay vì gắn nhãn sau khi code xong, hãy xác định consumer và hợp đồng ngay từ đầu. Một quy trình ra quyết định:
+Instead of slapping a label on after writing code, identify consumers and the contract from the outset. A decision process:
 
-1. **Liệt kê consumer**: những nhóm hoặc tổ chức nào cần gọi? Có bao nhiêu, ai quản trị họ?
-2. **Xác định mục đích và quyền dữ liệu**: consumer cần thao tác gì, trên dữ liệu của ai? Ai được phép đại diện cho người dùng cuối?
-3. **Chọn phạm vi công bố**: chỉ trong tổ chức, một tập đối tác được chọn, hay một chương trình dành cho cộng đồng developer?
-4. **Thiết kế hợp đồng**: request, response, schema, lỗi, xác thực, scopes, kiểm soát tenant, idempotency và giới hạn lưu lượng.
-5. **Thiết kế vòng đời**: cách onboarding, tài liệu, sandbox, test hợp đồng, versioning, support, deprecation.
-6. **Kiểm tra an toàn và vận hành**: quyền từng đối tượng, rate limit, giám sát, log, deadline và kế hoạch khi phụ thuộc thất bại.
+1. **List consumers**: which teams or organizations need to call? How many are there, and who governs them?
+2. **Define purpose and data rights**: what actions do consumers need, on whose data? Who is authorized to act on behalf of end users?
+3. **Select publication scope**: organization-only, selected partners, or a broad developer program?
+4. **Design the contract**: requests, responses, schemas, errors, authentication, scopes, tenant isolation, idempotency, and traffic limits.
+5. **Design the lifecycle**: onboarding, docs, sandbox, contract tests, versioning, support, and deprecation.
+6. **Verify safety and operations**: per-object authorization, rate limits, monitoring, logs, deadlines, and dependency failure plans.
 
-### 7.1. Ma trận lựa chọn
+### 7.1. Selection Matrix
 
-| Tình huống | Lựa chọn thường hợp lý | Lý do |
+| Scenario | Typically Reasonable Choice | Rationale |
 | --- | --- | --- |
-| Dịch vụ kho dùng thông tin do dịch vụ đơn hàng quản lý trong cùng doanh nghiệp | **Internal API** | Consumer thuộc cùng tổ chức, nhưng vẫn cần contract và danh tính workload. |
-| 12 nhà vận chuyển tích hợp nhận đơn được gán theo hợp đồng | **Partner API** | Cần onboarding riêng, quyền theo đối tác, dữ liệu tối thiểu và hỗ trợ thay đổi. |
-| Nhiều developer tự đăng ký đọc danh mục sản phẩm | **Public API** | Cần tài liệu tự phục vụ, hợp đồng ổn định và chống lạm dụng. |
-| Công cụ nội bộ cần tra sản phẩm từ dịch vụ catalog mở cho bên ngoài | **Có thể dùng public API**, hoặc một internal contract riêng nếu khác nhu cầu | Phân loại theo hợp đồng và quyền sử dụng, không ép mỗi hệ thống phải có một endpoint độc lập. |
-| Một đối tác gọi endpoint từ Internet qua HTTPS | **Vẫn là partner API** nếu quyền sử dụng chỉ cấp cho đối tác cụ thể | Mạng công cộng không làm API trở thành public API. |
-| API có tài liệu công khai nhưng chỉ dữ liệu của chủ tài khoản khi đăng nhập | **Public API có xác thực và phân quyền** | Công khai về chương trình tích hợp, không công khai dữ liệu riêng tư. |
+| Inventory service uses data managed by the orders service inside the same company | **Internal API** | Consumer belongs to the same organization, yet still needs a contract and workload identity. |
+| 12 shipping carriers integrate to receive assigned orders under contract | **Partner API** | Needs dedicated onboarding, per-partner permissions, minimal data, and change support. |
+| Many developers self-register to read product catalogs | **Public API** | Needs self-serve documentation, stable contract, and abuse protection. |
+| An internal tool needs to look up products from an externally open catalog service | **Can use the public API**, or a separate internal contract if needs differ | Classified by contract and usage rights; does not force every system to have a separate endpoint. |
+| A partner calls an endpoint over the Internet via HTTPS | **Still a partner API** if usage rights are granted only to specific partners | Public network access does not turn an API into a public API. |
+| An API with public docs only exposes the account owner's data upon login | **Authenticated and authorized public API** | Publicly open integration program, not public exposure of private data. |
 
-### 7.2. Có nên dùng một endpoint cho cả ba nhóm?
+### 7.2. Should One Endpoint Serve All Three Groups?
 
-Có thể chia sẻ **lõi logic nghiệp vụ** và thậm chí một số endpoint nếu hợp đồng, dữ liệu, chính sách và nhịp thay đổi thật sự giống nhau. Nhưng một API “mọi đối tượng đều dùng chung” dễ tạo các điều kiện phức tạp:
+You can share **core business logic** and even some endpoints if contracts, data, policies, and change cadences genuinely align. Yet a single "one-size-fits-all" API easily introduces complicated conditions:
 
-- Đối tác và developer công khai vô tình nhận trường nội bộ.
-- Quy tắc phân quyền cho từng nhóm bị trộn, khó xác minh.
-- Thay đổi nhanh phục vụ nội bộ làm gãy ứng dụng bên ngoài.
-- Hạn mức chung khiến một nhóm chiếm tài nguyên của nhóm khác.
-- Thông điệp lỗi vô tình chứa chi tiết kỹ thuật hoặc dữ liệu nhạy cảm.
+- Partners and public developers accidentally receive internal fields.
+- Authorization rules for each group get tangled and hard to verify.
+- Rapid internal changes break external applications.
+- Shared quotas let one group starve resources from another.
+- Error messages inadvertently leak technical details or sensitive data.
 
-Giải pháp thường là **tái sử dụng logic phía sau các hợp đồng riêng**, dùng gateway, facade hoặc adapter khi lợi ích lớn hơn chi phí vận hành. Không nhất thiết tách ba microservice; điều cần tách rõ là **quyền truy cập, dữ liệu được công bố và trách nhiệm tương thích**.
+The usual solution is **reusing backend logic behind distinct contracts**, using gateways, facades, or adapters when benefits outweigh operational overhead. Three separate microservices are not mandatory; what must be separated cleanly are **access rights, published data, and compatibility responsibilities**.
 
-## 8. Những hiểu lầm thường gặp
+## 8. Common Misconceptions
 
-| Khẳng định | Cách hiểu đúng |
+| Claim | Accurate Understanding |
 | --- | --- |
-| “API nội bộ nằm trong VPN nên không cần auth.” | Mạng riêng giảm khả năng truy cập từ bên ngoài, nhưng vẫn có tài khoản bị chiếm, dịch vụ lỗi cấu hình và truy cập ngang trái quyền. |
-| “Partner API chạy trên Internet là public API.” | Đối tác được cấp quyền theo danh sách/thỏa thuận; vị trí endpoint không đổi đối tượng consumer. |
-| “Public API tức là không cần token.” | Public API có thể yêu cầu đăng ký ứng dụng, token, scope, consent và giới hạn tài nguyên. |
-| “Chỉ cần API key là đã phân quyền đầy đủ.” | API key có thể định danh ứng dụng; quyền theo tenant, người dùng và từng tài nguyên vẫn phải được kiểm tra riêng. |
-| “Internal API có thể đổi bất cứ lúc nào.” | Các service deploy độc lập có thể đang phụ thuộc vào schema cũ; thay đổi cần thống kê consumer, test và phối hợp. |
-| “Dùng chung database model làm response sẽ tiết kiệm nhất.” | Model nội bộ thường chứa trường không cần công bố và gắn chặt API vào cấu trúc dữ liệu, tăng nguy cơ rò rỉ và phá tương thích. |
-| “Viết OpenAPI là đủ cho hợp đồng.” | Schema là khung kỹ thuật; vẫn cần giải thích ngữ nghĩa trường, quyền, lỗi, timeout, retry và quy trình thay đổi. |
+| "Internal APIs sit behind a VPN so they do not need auth." | Private networks reduce external reachability, yet compromised accounts, misconfigured services, and unauthorized lateral access still happen. |
+| "A partner API running over the Internet is a public API." | Partners are granted access by list/agreement; endpoint placement does not change the consumer audience. |
+| "Public API means no token needed." | Public APIs can require app registration, tokens, scopes, consent, and resource limits. |
+| "An API key alone provides complete authorization." | API keys identify applications; tenant, user, and per-resource permissions must still be checked separately. |
+| "Internal APIs can change anytime." | Independently deployed services may depend on old schemas; changes need consumer inventory, tests, and coordination. |
+| "Reusing the database model as the response saves the most effort." | Internal models often hold fields unsuitable for publication and couple the API to storage layouts, increasing leak and breakage risks. |
+| "Writing OpenAPI is enough for a contract." | Schemas are the technical frame; field semantics, permissions, errors, timeouts, retries, and change processes must still be explained. |
 
-## 9. Bài tập thực hành: thiết kế ba giao diện cho nền tảng đặt vé
+## 9. Practice Exercise: Designing Three Surfaces for a Ticketing Platform
 
-Một nền tảng đặt vé có ba nhu cầu:
+A ticketing platform has three needs:
 
-- Dịch vụ thanh toán nội bộ cần xác nhận thanh toán và cập nhật trạng thái giữ chỗ.
-- Đại lý bán vé được ký hợp đồng cần tạo booking cho khách của đại lý, tra cứu trạng thái và hoàn vé theo điều kiện thương mại.
-- Nhà phát triển bất kỳ có thể đăng ký để tìm sự kiện và xem số lượng vé còn khả dụng công khai.
+- The internal payments service needs to confirm payment and update reservation status.
+- Contracted ticket agencies need to create bookings for their customers, check status, and process refunds per commercial terms.
+- Any developer can register to search events and view publicly available ticket counts.
 
-**Yêu cầu:** Xác định nhóm API, các quyền dữ liệu tối thiểu và một rủi ro quan trọng của mỗi nhu cầu. Sau đó giải thích cách ngăn việc một đại lý truy vấn booking của đại lý khác bằng cách đổi `bookingId`.
+**Prompt:** Identify the API category, minimum data permissions, and one key risk for each need. Then explain how to prevent one agency from querying another agency's booking by changing `bookingId`.
 
-**Gợi ý đáp án:**
+**Suggested Answer:**
 
-| Consumer | Phạm vi API | Quyền tối thiểu | Rủi ro cần kiểm soát |
+| Consumer | API Scope | Minimum Permissions | Risk to Control |
 | --- | --- | --- | --- |
-| Dịch vụ thanh toán nội bộ | Internal API | Xác nhận thanh toán/tra cứu booking được phép, có workload identity | Xử lý thanh toán trùng khi timeout, quyền service quá rộng |
-| Đại lý bán vé | Partner API | Tạo/tra booking thuộc đại lý, hoàn vé trong quyền đã cấp | Truy cập chéo tenant, lộ dữ liệu khách, retry tạo booking trùng |
-| Developer tìm sự kiện | Public API | Đọc thông tin sự kiện và tồn vé được phép công bố | Quota, scraping/lạm dụng, dữ liệu tồn vé cũ hoặc cache sai |
+| Internal payments service | Internal API | Confirm payment / look up authorized bookings, with workload identity | Duplicate payment processing on timeouts, overly broad service privileges |
+| Ticket agency | Partner API | Create/look up bookings belonging to that agency, refund within granted permissions | Cross-tenant access, customer data leaks, duplicate bookings on retry |
+| Event-search developer | Public API | Read publishable event details and ticket availability | Quotas, scraping/abuse, stale availability or misconfigured cache |
 
-Để ngăn đại lý A xem đơn của đại lý B, server xác thực danh tính đại lý A, xác định tenant và quyền từ token/credential đáng tin cậy, sau đó **đối chiếu quyền sở hữu `bookingId` tại nơi đọc dữ liệu**. Có thể áp dụng filter tenant tại truy vấn và kiểm tra quyền ở lớp nghiệp vụ. Không lấy `agencyId` do client tùy ý gửi làm bằng chứng truy cập. Với tài nguyên không được phép xem, trả lỗi phù hợp mà không tiết lộ dữ liệu của bên khác.
+To prevent agency A from viewing agency B's order, the server authenticates agency A's identity, derives the tenant and permissions from trusted tokens/credentials, and **verifies ownership of `bookingId` when reading data**. Tenant filters can be applied in queries alongside authorization checks in the business layer. Never accept a client-supplied `agencyId` as proof of access. For unauthorized resources, return an appropriate error without disclosing another party's data.
 
-## 10. Checklist trước khi công bố một API
+## 10. Pre-Publish API Checklist
 
-- Đã nêu rõ **ai là consumer**, ai sở hữu API và phạm vi được cấp phép chưa?
-- Contract có mô tả **request, response, ngữ nghĩa, schema và lỗi** dễ hiểu chưa?
-- Có kiểm tra **danh tính, quyền thao tác và quyền trên từng tài nguyên**, kể cả giữa các tenant, chưa?
-- Có chủ động loại bỏ **trường không cần thiết hoặc nhạy cảm** khỏi response và log chưa?
-- Đã định nghĩa **timeout, retry, idempotency, quota và hành vi khi lỗi mạng** chưa?
-- Đã chọn **tài liệu, onboarding, sandbox, hỗ trợ và kênh thông báo** phù hợp với nhóm consumer chưa?
-- Đã có cách **quản lý phiên bản, kiểm thử hợp đồng và thông báo ngừng hỗ trợ** chưa?
-- Đã theo dõi **tỷ lệ lỗi, độ trễ, mức sử dụng theo consumer và truy cập bất thường** chưa?
+- Are **who the consumers are**, who owns the API, and the permitted scope clearly stated?
+- Does the contract describe **requests, responses, semantics, schemas, and errors** understandably?
+- Are **identity, action permissions, and per-resource authorization** enforced, including across tenants?
+- Have **unnecessary or sensitive fields** been actively stripped from responses and logs?
+- Are **timeouts, retries, idempotency, quotas, and network-failure behavior** defined?
+- Have **documentation, onboarding, sandbox, support, and notification channels** been tailored to the consumer group?
+- Are **versioning, contract testing, and deprecation notice** practices in place?
+- Are **error rates, latency, per-consumer usage, and anomalous access** monitored?
 
-## Tổng kết
+## Summary
 
-**API nội bộ** hướng đến consumer trong cùng tổ chức; **API đối tác** phục vụ các tổ chức bên ngoài được lựa chọn và cấp quyền; **API công khai** công bố hợp đồng cho cộng đồng developer rộng hơn. Đây là cách phân loại theo **đối tượng tiêu thụ hợp đồng**, không phải theo HTTP/REST, địa chỉ mạng hoặc việc endpoint có yêu cầu token hay không.
+**Internal APIs** target consumers inside the same organization; **partner APIs** serve selected and authorized external organizations; **public APIs** publish contracts to a broader developer community. This classification is based on **contract consumer audience**, not HTTP/REST, network addresses, or whether an endpoint requires a token.
 
-Khi thiết kế API như hợp đồng giao tiếp giữa các hệ thống, cần chọn phạm vi công bố từ **nhu cầu tích hợp, chủ sở hữu dữ liệu và ranh giới tin cậy**. Từ đó xác định mức tài liệu, cơ chế xác thực và phân quyền, hành vi lỗi, giới hạn lưu lượng, khả năng tương thích và kế hoạch vận hành. Ba nhóm API có thể tái sử dụng cùng logic nghiệp vụ, nhưng luôn phải bảo vệ đúng những quyền và dữ liệu đã cam kết cho từng nhóm.
+When designing APIs as cross-system communication contracts, determine publication scope from **integration needs, data ownership, and trust boundaries**. From there, establish documentation depth, authentication and authorization mechanisms, error behavior, traffic limits, compatibility guarantees, and operational plans. All three API categories can reuse the same business logic, yet must always enforce the exact permissions and data commitments promised to each audience.

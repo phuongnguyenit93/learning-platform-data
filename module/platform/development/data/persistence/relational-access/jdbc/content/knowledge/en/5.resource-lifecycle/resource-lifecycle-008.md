@@ -1,55 +1,55 @@
-# Đọc ngoại lệ bị giữ lại qua getSuppressed trong JDBC
+# Reading Suppressed Exceptions via getSuppressed in JDBC
 
-Trong JDBC (*Java Database Connectivity*), mã Java thường mở nhiều tài nguyên theo thứ tự: `Connection`, `PreparedStatement`, rồi `ResultSet`. Tài nguyên phải được đóng dù truy vấn chạy thành công hay thất bại. Tuy nhiên, **chính thao tác đóng tài nguyên cũng có thể ném ngoại lệ**. Nếu một truy vấn đã lỗi mà `close()` cũng lỗi, làm sao giữ được cả hai thông tin để chẩn đoán?
+In JDBC (*Java Database Connectivity*), Java code typically opens multiple resources in sequence: `Connection`, `PreparedStatement`, and then `ResultSet`. Resources must be closed whether the query succeeds or fails. However, **closing a resource itself can also throw an exception**. If a query has already failed and `close()` fails too, how do you preserve both pieces of information for diagnosis?
 
-Đó là vai trò của **suppressed exceptions** (ngoại lệ bị giữ lại). Với `try-with-resources`, Java ưu tiên ngoại lệ phát sinh trong quá trình xử lý chính và gắn những ngoại lệ phụ xảy ra khi đóng tài nguyên vào ngoại lệ đó. Phương thức **`Throwable.getSuppressed()`** cho phép đọc lại các ngoại lệ đã được giữ lại.
+That is the role of **suppressed exceptions**. With `try-with-resources`, Java prioritizes the exception thrown during main processing and attaches secondary exceptions that occurred while closing resources onto that exception. The **`Throwable.getSuppressed()`** method allows reading back those suppressed exceptions.
 
-Bài thuộc chương **Vòng đời tài nguyên**, tập trung vào cách hình thành, đọc và diễn giải chuỗi lỗi này trong ứng dụng JDBC truy cập cơ sở dữ liệu quan hệ. Người học sẽ biết:
+This lesson belongs to the **Resource Lifecycle** chapter and focuses on how this error chain is formed, read, and interpreted in JDBC applications accessing relational databases. Learners will learn:
 
-- Vì sao Java cần giữ ngoại lệ phát sinh khi `close()`.
-- Phân biệt **ngoại lệ chính**, **ngoại lệ bị giữ lại** và **nguyên nhân** (`cause`).
-- Dự đoán thứ tự đóng nhiều tài nguyên JDBC và thứ tự ngoại lệ được lưu.
-- Đọc `getSuppressed()`, in stack trace và kiểm tra thông tin `SQLException`.
-- Sử dụng `addSuppressed()` khi rollback hoặc dọn dẹp thủ công cũng thất bại.
-- Phân tích các trường hợp không có suppressed exception mà vẫn xuất hiện lỗi khi đóng.
+- Why Java needs to preserve exceptions thrown during `close()`.
+- How to distinguish **primary exception**, **suppressed exception**, and **cause** (`cause`).
+- How to predict the closing order of multiple JDBC resources and the order in which exceptions are recorded.
+- How to read `getSuppressed()`, print stack traces, and inspect `SQLException` metadata.
+- How to use `addSuppressed()` when manual rollback or cleanup also fails.
+- How to analyze cases where no suppressed exceptions exist even though an error occurs during closing.
 
-## 1. Vấn đề: truy vấn lỗi, rồi đóng kết nối cũng lỗi
+## 1. The Problem: Query Fails, and Closing the Connection Also Fails
 
-Giả sử ứng dụng đang đọc đơn hàng:
+Suppose an application is reading orders:
 
-1. `ResultSet.next()` hoặc một getter phát sinh `SQLException` do mất kết nối.
-2. Ứng dụng bắt đầu dọn dẹp `ResultSet`, `PreparedStatement` và `Connection`.
-3. Driver báo lỗi thêm trong `ResultSet.close()` hoặc `Connection.close()`.
+1. `ResultSet.next()` or a getter throws a `SQLException` due to a lost connection.
+2. The application begins cleaning up `ResultSet`, `PreparedStatement`, and `Connection`.
+3. The driver reports an additional error inside `ResultSet.close()` or `Connection.close()`.
 
-Trong mẫu `try/finally` viết thiếu cẩn thận, ngoại lệ từ `close()` có thể **thay thế** ngoại lệ gốc đang được truyền ra ngoài:
+In a carelessly written `try/finally` pattern, an exception from `close()` can **replace** the original exception propagating outward:
 
 ```java
 Connection connection = dataSource.getConnection();
 try {
-    // Thao tác SQL có thể ném SQLException.
+    // SQL operation that may throw SQLException.
     performQuery(connection);
 } finally {
-    // Nếu close() cũng ném SQLException,
-    // caller có thể chỉ nhận lỗi từ close().
+    // If close() also throws SQLException,
+    // the caller may only receive the error from close().
     connection.close();
 }
 ```
 
-Các biến `dataSource` và phương thức `performQuery` trong đoạn rút gọn là thành phần giả định của ứng dụng. Ví dụ thể hiện **rủi ro che mất lỗi chính**, không phải cách khuyến nghị để quản lý JDBC.
+The `dataSource` variable and `performQuery` method in this abbreviated snippet are hypothetical application components. The example demonstrates the **risk of masking the primary error**, not the recommended way to manage JDBC.
 
-Từ Java 7, `try-with-resources` giải quyết trường hợp này bằng quy tắc:
+Since Java 7, `try-with-resources` solves this case with the rule:
 
-- Nếu phần thân `try` ném ngoại lệ **A**, A là **ngoại lệ chính**.
-- Nếu `close()` sau đó ném ngoại lệ **B**, B được **gắn vào A**, không thay A.
-- `catch` ở ngoài nhận A và có thể gọi `A.getSuppressed()` để lấy B.
+- If the `try` body throws exception **A**, A is the **primary exception**.
+- If `close()` subsequently throws exception **B**, B is **attached to A**, rather than replacing A.
+- An outer `catch` receives A and can call `A.getSuppressed()` to retrieve B.
 
-Nhờ vậy, người trực vận hành thấy **nguyên nhân đầu tiên** của thất bại, đồng thời không mất thông tin về việc dọn dẹp tài nguyên gặp vấn đề.
+As a result, operations engineers see **the initial cause** of the failure while retaining visibility into resource cleanup issues.
 
-## 2. Cơ chế try-with-resources và getSuppressed()
+## 2. The `try-with-resources` and `getSuppressed()` Mechanism
 
-### 2.1. Đọc ví dụ tối thiểu
+### 2.1. Reading a minimal example
 
-Ví dụ sau chạy được bằng Java 17 mà **không cần database**. `FailingResource` mô phỏng một đối tượng JDBC đóng bị lỗi:
+The following example runs in Java 17 **without needing a database**. `FailingResource` simulates a JDBC object whose close fails:
 
 ```java
 import java.sql.SQLException;
@@ -64,7 +64,7 @@ public final class SuppressedDemo {
 
         @Override
         public void close() throws SQLException {
-            throw new SQLException("Không đóng được " + name);
+            throw new SQLException("Unable to close " + name);
         }
     }
 
@@ -73,72 +73,72 @@ public final class SuppressedDemo {
              FailingResource statement = new FailingResource("Statement");
              FailingResource result = new FailingResource("ResultSet")) {
 
-            throw new SQLException("Truy vấn thất bại");
+            throw new SQLException("Query failed");
         } catch (SQLException primary) {
-            System.out.println("Chính: " + primary.getMessage());
+            System.out.println("Primary: " + primary.getMessage());
 
             for (Throwable suppressed : primary.getSuppressed()) {
-                System.out.println("Giữ lại: " + suppressed.getMessage());
+                System.out.println("Suppressed: " + suppressed.getMessage());
             }
         }
     }
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
-Chính: Truy vấn thất bại
-Giữ lại: Không đóng được ResultSet
-Giữ lại: Không đóng được Statement
-Giữ lại: Không đóng được Connection
+Primary: Query failed
+Suppressed: Unable to close ResultSet
+Suppressed: Unable to close Statement
+Suppressed: Unable to close Connection
 ```
 
-Hãy chú ý hai điểm:
+Note two points:
 
-1. `primary` vẫn là `SQLException("Truy vấn thất bại")`, **không bị ngoại lệ đóng tài nguyên thay thế**.
-2. `getSuppressed()` trả về một mảng `Throwable[]` chứa các ngoại lệ được giữ lại. Các tài nguyên trong `try-with-resources` được đóng **theo thứ tự ngược với khai báo**: `ResultSet → Statement → Connection`.
+1. `primary` remains `SQLException("Query failed")`, **not replaced by any resource-closing exception**.
+2. `getSuppressed()` returns a `Throwable[]` array containing the suppressed exceptions. Resources in `try-with-resources` are closed **in reverse order of declaration**: `ResultSet -> Statement -> Connection`.
 
-`getSuppressed()` trả về **mảng rỗng** nếu không có ngoại lệ nào bị giữ lại, không trả `null`. Mỗi phần tử là một `Throwable`; ngoại lệ bị giữ lại có thể là `SQLException`, `IOException`, `RuntimeException` hoặc loại khác tùy tài nguyên.
+`getSuppressed()` returns an **empty array** if no exceptions were suppressed, never `null`. Each element is a `Throwable`; suppressed exceptions may be `SQLException`, `IOException`, `RuntimeException`, or other types depending on the resource.
 
-### 2.2. Nhìn rõ sơ đồ ngoại lệ
+### 2.2. Visualizing the exception diagram
 
 ```text
 try-with-resources
   |
-  +-- phần thân try ném SQLException A
+  +-- try body throws SQLException A
   |
-  +-- close(ResultSet)       ném SQLException B
-  +-- close(Statement)       ném SQLException C
-  +-- close(Connection)      ném SQLException D
+  +-- close(ResultSet)       throws SQLException B
+  +-- close(Statement)       throws SQLException C
+  +-- close(Connection)      throws SQLException D
   |
   v
-catch nhận A
+catch receives A
   A.getSuppressed() = [B, C, D]
 ```
 
-Với ứng dụng JDBC thật, một số hoặc tất cả thao tác đóng có thể diễn ra bình thường; khi đó mảng suppressed sẽ có ít phần tử hơn hoặc rỗng. Chỉ sự tồn tại của `try-with-resources` **không có nghĩa** luôn phát sinh suppressed exception.
+In real JDBC applications, some or all close operations may succeed normally; in that case, the suppressed array has fewer elements or is empty. The mere presence of `try-with-resources` **does not mean** suppressed exceptions will always occur.
 
-### 2.3. Thứ tự ưu tiên trong các tình huống khác nhau
+### 2.3. Priority order across different scenarios
 
-| Phần thân `try` | `close()` | Ngoại lệ ra ngoài | `getSuppressed()` |
+| `try` body | `close()` | Exception propagated | `getSuppressed()` |
 |---|---|---|---|
-| Thành công | Thành công | Không có lỗi | Không áp dụng |
-| Thất bại với A | Thành công | A | Mảng rỗng |
-| Thành công | Một `close()` thất bại với B | B | Thường rỗng |
-| Thất bại với A | `close()` thất bại với B | A | Chứa B |
-| Thành công | Nhiều `close()` thất bại B, C | B từ tài nguyên đóng lỗi đầu tiên | Chứa C và các lỗi đóng tiếp theo |
-| Thất bại với A | Nhiều `close()` thất bại B, C | A | Chứa B, C theo thứ tự phát sinh |
+| Succeeds | Succeeds | No error | Not applicable |
+| Fails with A | Succeeds | A | Empty array |
+| Succeeds | One `close()` fails with B | B | Usually empty |
+| Fails with A | `close()` fails with B | A | Contains B |
+| Succeeds | Multiple `close()` calls fail with B, C | B from the first resource that failed to close | Contains C and subsequent close errors |
+| Fails with A | Multiple `close()` calls fail with B, C | A | Contains B, C in order of occurrence |
 
-Khi **thân `try` không ném lỗi**, lỗi đầu tiên phát sinh trong quá trình đóng **trở thành lỗi chính**. Các lỗi đóng tiếp theo sẽ bị giữ lại trên lỗi đó. Vì vậy, không được kết luận “ngoại lệ chính luôn đến từ truy vấn SQL”; đôi khi nó đến từ `close()`.
+When **the `try` body throws no error**, the first error occurring during closing **becomes the primary error**. Subsequent close errors are suppressed onto that error. Therefore, do not assume "the primary exception always comes from the SQL query"; sometimes it comes from `close()`.
 
-Một điểm khác: nếu **khởi tạo tài nguyên sau thất bại** (ví dụ `statement.executeQuery()` ném lỗi trong phần khai báo `ResultSet`), Java vẫn đóng những tài nguyên **đã tạo thành công trước đó**. Ngoại lệ khi đóng các tài nguyên trước đó sẽ được giữ lại trên lỗi khởi tạo. Tài nguyên chưa tạo xong không có gì để đóng.
+Another point: if **initializing a later resource fails** (for example, `statement.executeQuery()` throws an error in the `ResultSet` declaration), Java still closes the resources **that were already created successfully**. Exceptions while closing those earlier resources will be suppressed onto the initialization error. The uncreated resource has nothing to close.
 
-## 3. Cách đọc ngoại lệ bị giữ lại trong JDBC
+## 3. How to Read Suppressed Exceptions in JDBC
 
-### 3.1. Một phương thức DAO sử dụng try-with-resources
+### 3.1. A DAO method using `try-with-resources`
 
-Ví dụ dưới đây dùng bảng `books(id, title)`. `DataSource` do ứng dụng cấu hình bên ngoài, chẳng hạn từ connection pool. Không cần biết driver cụ thể để hiểu vòng đời tài nguyên:
+The example below uses table `books(id, title)`. `DataSource` is configured externally by the application, such as from a connection pool. You do not need to know the specific driver to understand resource lifecycles:
 
 ```java
 import java.sql.Connection;
@@ -174,31 +174,31 @@ public final class BookDao {
 }
 ```
 
-Trong phương thức này:
+In this method:
 
-- Nếu `rows.next()` hoặc `getString()` lỗi, Java vẫn cố đóng `rows`, `statement` và `connection`.
-- Nếu `rows.close()` cũng lỗi, ngoại lệ đóng được gắn vào ngoại lệ phát sinh từ đọc dữ liệu.
-- Nếu có thêm lỗi từ `statement.close()` hoặc `connection.close()`, các lỗi đó cũng được giữ lại.
-- Nếu việc mở `connection` không thành công, `Connection` chưa được tạo; không thể có lỗi đóng connection ấy. Nếu mở statement/ResultSet không thành công, các tài nguyên đã mở trước đó vẫn được xử lý.
+- If `rows.next()` or `getString()` fails, Java still attempts to close `rows`, `statement`, and `connection`.
+- If `rows.close()` also fails, the close exception is attached to the exception thrown while reading data.
+- If additional errors occur from `statement.close()` or `connection.close()`, those errors are also suppressed.
+- If opening `connection` fails, `Connection` was not created; there cannot be a close error for that connection. If opening statement/ResultSet fails, previously opened resources are still handled.
 
-Ví dụ dùng `Optional.ofNullable` để không giả định cột `title` luôn `NOT NULL`. Nếu cột cho phép SQL `NULL`, cách trả `Optional.empty()` sẽ đồng nhất “không có hàng” và “có hàng nhưng title NULL”; API nghiệp vụ nên thiết kế khác nếu cần phân biệt hai trạng thái.
+The example uses `Optional.ofNullable` so it does not assume column `title` is always `NOT NULL`. If the column allows SQL `NULL`, returning `Optional.empty()` treats "no row" and "row exists with NULL title" the same; the business API should be designed differently if those two states need to be distinguished.
 
-### 3.2. Ghi nhận ngoại lệ chính và các ngoại lệ suppressed
+### 3.2. Recording the primary exception and suppressed exceptions
 
-Ở ranh giới xử lý lỗi, bạn có thể xem toàn bộ thông tin:
+At the error-handling boundary, you can inspect all available information:
 
 ```java
 try {
     Optional<String> title = bookDao.findTitle(42L);
-    System.out.println(title.orElse("(không có tiêu đề)"));
+    System.out.println(title.orElse("(no title)"));
 } catch (SQLException primary) {
     System.err.println(
-            "SQL chính: " + primary.getMessage()
+            "Primary SQL: " + primary.getMessage()
             + ", SQLState=" + primary.getSQLState()
             + ", vendorCode=" + primary.getErrorCode());
 
     for (Throwable suppressed : primary.getSuppressed()) {
-        System.err.println("Lỗi khi dọn tài nguyên: " + suppressed);
+        System.err.println("Resource cleanup error: " + suppressed);
 
         if (suppressed instanceof SQLException sqlError) {
             System.err.println(
@@ -207,54 +207,54 @@ try {
         }
     }
 
-    primary.printStackTrace(); // Bao gồm stack trace của suppressed.
+    primary.printStackTrace(); // Includes stack trace of suppressed exceptions.
     throw primary;
 }
 ```
 
-Đây là đoạn mã ở **phương thức gọi**, với biến `bookDao` đã được khởi tạo. `SQLException.getSQLState()` và `getErrorCode()` hỗ trợ phân loại lỗi theo SQLState và mã riêng của nhà cung cấp; không nên dựa hoàn toàn vào thông điệp văn bản vì cách diễn đạt thay đổi theo driver/phiên bản.
+This snippet is in the **calling method**, with variable `bookDao` already initialized. `SQLException.getSQLState()` and `getErrorCode()` help categorize errors by SQLState and vendor-specific code; do not rely solely on text messages since wording varies across drivers/versions.
 
-Trong ứng dụng thực tế, thay `System.err` bằng logger tập trung và truyền **đối tượng ngoại lệ**:
+In real applications, replace `System.err` with a centralized logger and pass **the exception object**:
 
 ```java
-// Ví dụ với một logging API hỗ trợ ghi kèm Throwable:
-logger.error("Không thể đọc sách id={}", bookId, primary);
+// Example with a logging API that supports logging a Throwable:
+logger.error("Failed to read book id={}", bookId, primary);
 ```
 
-Logger thường in stack trace cùng các suppressed exception khi nhận nguyên `Throwable`. Đừng chỉ log `primary.getMessage()`: thông điệp đơn lẻ bỏ mất stack trace, nguyên nhân và lỗi dọn tài nguyên. Cũng không cần ghi riêng mọi suppressed exception thành nhiều sự kiện trùng lặp nếu logger đã thể hiện đầy đủ cấu trúc lỗi.
+Loggers typically print the stack trace along with suppressed exceptions when given the full `Throwable`. Never log only `primary.getMessage()`: a standalone message loses the stack trace, cause, and cleanup errors. Nor is it necessary to log every suppressed exception separately as duplicate events if the logger already renders the full error structure.
 
-**Lưu ý an toàn:** tránh ghi password, token, URL chứa credential hoặc giá trị dữ liệu nhạy cảm vào log. Nếu nội dung ngoại lệ có thể chứa SQL và tham số, phải áp dụng chính sách log phù hợp.
+**Safety note:** avoid writing passwords, tokens, URLs containing credentials, or sensitive data values into logs. If exception text can contain SQL and parameters, apply an appropriate logging policy.
 
-## 4. Phân biệt suppressed, cause và SQLException.getNextException()
+## 4. Distinguishing `suppressed`, `cause`, and `SQLException.getNextException()`
 
-Ba cơ chế này phục vụ ba mục đích khác nhau:
+These three mechanisms serve three different purposes:
 
-| Cơ chế | Lệnh đọc | Quan hệ giữa các ngoại lệ |
+| Mechanism | Read call | Relationship between exceptions |
 |---|---|---|
-| **Suppressed exceptions** | `throwable.getSuppressed()` | Lỗi phụ được giữ lại, thường trong lúc đóng tài nguyên hoặc rollback |
-| **Cause chain** | `throwable.getCause()` | Ngoại lệ này được gây ra hoặc bọc bởi một ngoại lệ khác |
-| **SQL next-exception chain** | `sqlException.getNextException()` | Chuỗi ngoại lệ JDBC bổ sung do driver cung cấp |
+| **Suppressed exceptions** | `throwable.getSuppressed()` | Secondary errors retained, typically during resource closing or rollback |
+| **Cause chain** | `throwable.getCause()` | This exception was caused or wrapped by another exception |
+| **SQL next-exception chain** | `sqlException.getNextException()` | Additional JDBC exception chain provided by the driver |
 
-Một `SQLException` có thể **đồng thời** có cause, suppressed exceptions và next-exception chain. Không nên mặc định chỉ một trong ba cơ chế xuất hiện.
+A `SQLException` can **simultaneously** have a cause, suppressed exceptions, and a next-exception chain. Do not assume only one of the three mechanisms will appear.
 
-Ví dụ SQL được thực thi thất bại do một nguyên nhân liên quan đến kết nối. Driver có thể cung cấp:
+For example, SQL execution fails due to a connection-related cause. The driver may provide:
 
-- `primary.getMessage()`: thông điệp của lỗi SQL chính.
-- `primary.getCause()`: ngoại lệ mức thấp hơn, chẳng hạn lỗi kết nối mạng.
-- `primary.getSuppressed()`: lỗi bổ sung khi đóng `ResultSet`, statement hoặc connection.
-- `primary.getNextException()`: chi tiết bổ sung trong chuỗi `SQLException` mà driver ghi nhận.
+- `primary.getMessage()`: message of the primary SQL error.
+- `primary.getCause()`: lower-level exception, such as a network connection error.
+- `primary.getSuppressed()`: additional errors when closing `ResultSet`, statement, or connection.
+- `primary.getNextException()`: extra details in the `SQLException` chain recorded by the driver.
 
-Hai cách in thường gặp:
+Two common ways to print them:
 
 ```java
 SQLException sqlError = primary;
 
-// Tự đọc riêng ngoại lệ bị giữ lại:
+// Read suppressed exceptions separately:
 for (Throwable issue : sqlError.getSuppressed()) {
     System.err.println("Suppressed: " + issue);
 }
 
-// Tự duyệt SQL next-exception chain:
+// Traverse SQL next-exception chain:
 for (SQLException next = sqlError.getNextException();
      next != null;
      next = next.getNextException()) {
@@ -262,21 +262,21 @@ for (SQLException next = sqlError.getNextException();
 }
 ```
 
-Đoạn này là minh họa trên `primary` đã bắt được. Trong môi trường có driver tùy biến hoặc cấu trúc ngoại lệ phức tạp, nên dùng logger/công cụ phân tích đã được kiểm thử và giới hạn việc duyệt chuỗi để tránh log lặp hoặc vòng tham chiếu bất thường.
+This snippet illustrates working on an already-caught `primary`. In environments with custom drivers or complex exception structures, use a tested logger/analysis tool and bound chain traversal to avoid duplicate logs or unusual reference cycles.
 
-Khi `Throwable.printStackTrace()` in suppressed exceptions, chúng thường xuất hiện với nhãn `Suppressed:` và phần stack trace được rút gọn những khung lặp. `printStackTrace()` cũng hiển thị chuỗi `Caused by:`. Tuy vậy, việc in stack trace theo cơ chế Throwable **không phải là lời bảo đảm mọi trường hợp SQL next-exception chain đều được trình bày theo cách bạn cần**; hãy kiểm tra `getNextException()` nếu driver có thể bổ sung lỗi ở đó.
+When `Throwable.printStackTrace()` prints suppressed exceptions, they typically appear with the `Suppressed:` label and stack traces truncated for repeated frames. `printStackTrace()` also displays `Caused by:` chains. Nevertheless, Throwable's stack trace printing **is not a guarantee that every SQL next-exception chain case will be displayed the way you need**; inspect `getNextException()` if the driver may append errors there.
 
-## 5. addSuppressed(): giữ lỗi rollback mà không che lỗi SQL ban đầu
+## 5. `addSuppressed()`: Preserving Rollback Errors Without Masking Original SQL Errors
 
-`try-with-resources` tự gắn ngoại lệ phát sinh từ `close()`. Nhưng nhiều thao tác dọn dẹp trong JDBC diễn ra **không qua `close()`**, đặc biệt là `Connection.rollback()` khi giao dịch thất bại.
+`try-with-resources` automatically attaches exceptions thrown from `close()`. However, many cleanup operations in JDBC occur **outside `close()`**, notably `Connection.rollback()` when a transaction fails.
 
-Tình huống:
+Scenario:
 
-1. Lệnh `UPDATE` thứ hai ném ngoại lệ A.
-2. Ứng dụng cố `rollback()` nhưng rollback lại ném ngoại lệ B.
-3. Ứng dụng phải báo A là lỗi chính, đồng thời giữ B để người vận hành biết trạng thái phục hồi giao dịch gặp trục trặc.
+1. The second `UPDATE` throws exception A.
+2. The application attempts `rollback()`, but rollback throws exception B.
+3. The application must report A as the primary error while keeping B so operators know transaction recovery encountered trouble.
 
-Dùng `Throwable.addSuppressed(Throwable exception)`:
+Use `Throwable.addSuppressed(Throwable exception)`:
 
 ```java
 import java.sql.Connection;
@@ -295,8 +295,8 @@ public final class TransactionExample {
             connection.setAutoCommit(false);
 
             try {
-                // Các PreparedStatement của giao dịch phải dùng cùng
-                // đối tượng connection, và được đóng đúng cách.
+                // Transaction PreparedStatements must use the same
+                // connection object and be properly closed.
                 performUpdates(connection);
 
                 connection.commit();
@@ -312,59 +312,59 @@ public final class TransactionExample {
     }
 
     private void performUpdates(Connection connection) throws SQLException {
-        // Triển khai các cập nhật nghiệp vụ tại đây.
+        // Implement business updates here.
     }
 }
 ```
 
-Mã tập trung minh họa đường lỗi: `performUpdates` là vị trí để triển khai nghiệp vụ thật. Do `try-with-resources` bao quanh connection, nếu `connection.close()` lỗi sau khi `original` bị ném lại, ngoại lệ đóng sẽ **tiếp tục được gắn vào `original`**. Với connection pool, ứng dụng thực tế còn phải xử lý việc khôi phục trạng thái kết nối (chẳng hạn auto-commit) theo hợp đồng của pool/transaction manager, và bảo đảm lỗi khôi phục không vô tình che lỗi chính. Trong hệ thống dùng Spring hoặc JTA, ưu tiên để transaction manager điều phối giao dịch.
+The code focuses on illustrating the error path: `performUpdates` is where real business updates would be implemented. Because `try-with-resources` wraps the connection, if `connection.close()` fails after `original` is rethrown, the close exception will **also be attached to `original`**. With connection pools, real applications must also handle restoring connection state (such as auto-commit) per the pool/transaction manager's contract, and ensure recovery errors do not accidentally mask the primary error. In systems using Spring or JTA, prefer letting the transaction manager coordinate transactions.
 
-Có thể hình dung một lỗi JDBC có hai nguồn suppressed:
+You can picture a JDBC error with two suppressed sources:
 
 ```text
-SQLException: UPDATE thất bại                   <-- lỗi chính
-  Suppressed: SQLException: ROLLBACK thất bại   <-- thêm thủ công
-  Suppressed: SQLException: CLOSE thất bại      <-- try-with-resources thêm
+SQLException: UPDATE failed                    <-- primary error
+  Suppressed: SQLException: ROLLBACK failed    <-- added manually
+  Suppressed: SQLException: CLOSE failed       <-- added by try-with-resources
 ```
 
-Các ngoại lệ đó cung cấp những tín hiệu khác nhau. **Rollback thất bại đặc biệt đáng chú ý** vì có thể không xác định được trạng thái giao dịch ở phía server chỉ từ thông điệp ở client. Không tự động chạy lại các thao tác ghi nếu chưa đánh giá idempotency và kết quả có thể đã được commit.
+Those exceptions provide different signals. **A failed rollback is especially noteworthy** because server-side transaction state may not be determinable from the client message alone. Do not automatically re-run write operations without assessing idempotency and the possibility that changes were already committed.
 
-`addSuppressed()` không tự động thay đổi cause, không ném lại ngoại lệ phụ và không đổi loại của ngoại lệ chính. Không gọi `original.addSuppressed(original)`: Java từ chối tự suppression. Truyền `null` cũng không hợp lệ. Thông thường không cần gọi `addSuppressed()` trong `close()` khi đã dùng đúng `try-with-resources`.
+`addSuppressed()` does not automatically change `cause`, does not rethrow the secondary exception, and does not change the type of the primary exception. Do not call `original.addSuppressed(original)`: Java rejects self-suppression. Passing `null` is also invalid. Normally you do not need to call `addSuppressed()` for `close()` when using `try-with-resources` properly.
 
-## 6. Các trường hợp dễ hiểu nhầm
+## 6. Easily Misunderstood Cases
 
-### 6.1. Không phải mọi lỗi đều có suppressed exceptions
+### 6.1. Not every error has suppressed exceptions
 
-Nếu SQL lỗi nhưng mọi thao tác đóng thành công:
+If SQL fails but every close succeeds:
 
 ```text
 primary: SQLException "syntax error"
 primary.getSuppressed().length == 0
 ```
 
-Điều này hoàn toàn bình thường. `getSuppressed()` giúp **giữ lỗi phụ nếu có**, không phải thước đo xem `try-with-resources` đã hoạt động hay chưa.
+This is completely normal. `getSuppressed()` helps **preserve secondary errors if any occur**, not measure whether `try-with-resources` worked.
 
-Nếu SQL thành công nhưng `Connection.close()` ném lỗi, lỗi đóng có thể trở thành ngoại lệ chính. Lúc đó `getSuppressed()` có thể rỗng. Đặc biệt với `autoCommit=true`, câu lệnh SQL có thể đã được commit trước khi caller nhận lỗi đóng kết nối; không nên suy luận mọi exception ở cuối phương thức đều nghĩa là thao tác ghi chưa xảy ra.
+If SQL succeeds yet `Connection.close()` throws an error, the close error may become the primary exception. In that case `getSuppressed()` may be empty. Especially with `autoCommit=true`, the SQL statement may already have committed before the caller receives the connection-close error; do not deduce that every exception at the end of a method means the write did not occur.
 
-### 6.2. Có nhiều tài nguyên nhưng thứ tự đóng ngược với thứ tự mở
+### 6.2. Multiple resources, closed in reverse order of opening
 
-Với:
+With:
 
 ```java
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql);
      ResultSet result = statement.executeQuery()) {
-    // Dùng ResultSet.
+    // Use ResultSet.
 }
 ```
 
-Thứ tự đóng là **`result → statement → connection`**, kể cả khi thân `try` đang ném lỗi. Java đóng những tài nguyên đã được khởi tạo thành công; một lỗi đóng không ngăn việc thử đóng các tài nguyên còn lại theo cơ chế try-with-resources.
+The closing order is **`result -> statement -> connection`**, even when the `try` body is throwing an error. Java closes resources that were initialized successfully; one close error does not prevent trying to close remaining resources per the `try-with-resources` mechanism.
 
-Có thể đặt nhiều block `try-with-resources` lồng nhau cho dễ đọc; nguyên tắc giữ ngoại lệ và đóng tài nguyên vẫn áp dụng. Khi phân tích stack trace có nhiều mức lồng, xem `getSuppressed()` trên **đúng đối tượng ngoại lệ chính** được truyền ra ranh giới xử lý.
+You can nest multiple `try-with-resources` blocks for readability; the same rules for preserving exceptions and closing resources apply. When analyzing stack traces with multiple nesting levels, inspect `getSuppressed()` on **the exact primary exception object** propagated to the handling boundary.
 
-### 6.3. Nuốt mất ngoại lệ phụ khi tự viết catch/finally
+### 6.3. Losing secondary exceptions when writing catch/finally manually
 
-Các mẫu sau làm mất thông tin chẩn đoán:
+Patterns like the following lose diagnostic information:
 
 ```java
 catch (SQLException failure) {
@@ -372,96 +372,95 @@ catch (SQLException failure) {
 }
 ```
 
-Đoạn này tạo ngoại lệ mới nhưng **không giữ cause**, khiến suppressed exceptions của lỗi cũ không còn nằm trong cấu trúc exception chain. Thay bằng:
+This snippet creates a new exception without **preserving the cause**, removing the old error's suppressed exceptions from the exception chain. Replace it with:
 
 ```java
 catch (SQLException failure) {
-    throw new IllegalStateException("Truy cập cơ sở dữ liệu thất bại", failure);
+    throw new IllegalStateException("Database access failed", failure);
 }
 ```
 
-Lúc này có thể tìm lại `failure` qua `getCause()`, rồi đọc `failure.getSuppressed()`. Đừng sao chép mảng suppressed sang ngoại lệ mới một cách tùy tiện nếu đã lưu cause, vì có thể tạo thông tin trùng và gây khó đọc.
+Now you can retrieve `failure` via `getCause()`, and then read `failure.getSuppressed()`. Do not arbitrarily copy the suppressed array onto the new exception if the cause is already preserved, as that can duplicate information and make logs harder to read.
 
-### 6.4. Suppressed exceptions khác lỗi đã bị “bắt và bỏ qua”
+### 6.4. Suppressed exceptions differ from errors that were "caught and ignored"
 
-Nếu mã viết:
+If code is written as:
 
 ```java
 try {
     connection.close();
 } catch (SQLException ignored) {
-    // Bỏ qua mà không lưu/ghi lại gì.
+    // Ignored without saving or recording anything.
 }
 ```
 
-Ngoại lệ `ignored` **không tự động** xuất hiện trong `getSuppressed()` của một exception khác. Cơ chế suppression tự động chỉ áp dụng theo quy tắc của `try-with-resources` (hoặc khi lập trình viên chủ động gọi `addSuppressed()`). Vì thế, đừng nhầm việc “đã catch” với việc “đã được giữ lại”.
+The `ignored` exception **does not automatically** appear in `getSuppressed()` of another exception. Automatic suppression only applies per `try-with-resources` rules (or when a developer explicitly calls `addSuppressed()`). Therefore, do not confuse "caught" with "suppressed."
 
-### 6.5. Suppression có thể bị tắt trong một số lớp Throwable đặc biệt
+### 6.5. Suppression can be disabled in certain special `Throwable` classes
 
-`Throwable` có constructor cho phép vô hiệu hóa suppression. Khi suppression bị tắt, `addSuppressed()` không có tác dụng và `getSuppressed()` vẫn trả mảng rỗng. Đây không phải tình huống thường gặp với `SQLException` của JDBC, nhưng giải thích vì sao không nên xem mảng suppressed là nhật ký toàn bộ lỗi từng xảy ra.
+`Throwable` has a constructor that allows disabling suppression. When suppression is disabled, `addSuppressed()` has no effect and `getSuppressed()` still returns an empty array. This is not a common case with JDBC's `SQLException`, yet it explains why the suppressed array should not be treated as a complete log of every error that ever occurred.
 
-Ngoài ra, một driver hoặc thư viện có thể ghi log rồi nuốt lỗi trong phương thức đóng. Một ngoại lệ không được ném ra hoặc không được gắn vào exception khác sẽ không được `getSuppressed()` phát hiện.
+Additionally, a driver or library might log and swallow an error inside its close method. An exception that is neither thrown nor attached to another exception will not be detected by `getSuppressed()`.
 
-## 7. Quy trình chẩn đoán khi nhận SQLException
+## 7. Diagnostic Workflow When Receiving a `SQLException`
 
-Khi một tác vụ JDBC thất bại và log chứa nhiều ngoại lệ, hãy thực hiện theo thứ tự:
+When a JDBC task fails and logs contain multiple exceptions, proceed in order:
 
-1. **Xác định ngoại lệ chính.** Đọc loại lỗi, thông điệp, `SQLState`, mã vendor và stack trace để biết lỗi xuất hiện khi mở connection, thực thi statement, xử lý kết quả hay đóng tài nguyên.
-2. **Đọc `getSuppressed()`.** Nếu có lỗi `close()`, chú ý tài nguyên nào gặp sự cố và điều đó có báo hiệu connection đã hỏng hoặc dọn dẹp không hoàn chỉnh hay không.
-3. **Xem `getCause()` và `getNextException()`.** Các cơ chế này có thể chứa chi tiết mạng, driver hoặc nhiều lỗi SQL; không đồng nhất chúng với suppressed exceptions.
-4. **Kiểm tra ranh giới transaction.** Có commit trước lỗi hay chưa? Rollback có thất bại không? Có trả connection về pool? Có nguy cơ trạng thái giao dịch chưa rõ?
-5. **Đối chiếu log server và driver.** Dùng timestamp, correlation ID, request ID hoặc định danh session nếu có; không cần log bí mật hay dữ liệu cá nhân để làm việc này.
-6. **Sửa nguyên nhân có ý nghĩa nghiệp vụ trước.** Lỗi syntax/constraint/timeout khi thao tác SQL thường quan trọng hơn lỗi phụ khi dọn tài nguyên; song lỗi close lặp lại có thể chỉ ra driver, pool hoặc mạng cần xử lý riêng.
+1. **Identify the primary exception.** Read the error type, message, `SQLState`, vendor code, and stack trace to determine whether the error occurred while opening the connection, executing the statement, processing results, or closing resources.
+2. **Read `getSuppressed()`.** If there are `close()` errors, note which resource failed and whether it signals a broken connection or incomplete cleanup.
+3. **Inspect `getCause()` and `getNextException()`.** These mechanisms may contain network details, driver details, or multiple SQL errors; do not conflate them with suppressed exceptions.
+4. **Check transaction boundaries.** Did a commit occur before the error? Did rollback fail? Was the connection returned to the pool? Is there a risk of ambiguous transaction state?
+5. **Correlate server and driver logs.** Use timestamps, correlation IDs, request IDs, or session identifiers if available; you do not need to log secrets or personal data to do this.
+6. **Fix the business-meaningful root cause first.** Syntax/constraint/timeout errors during SQL operations are usually more important than secondary cleanup errors; however, repeated close errors may indicate driver, pool, or network issues requiring separate attention.
 
-Ví dụ log:
+Example log:
 
 ```text
-java.sql.SQLException: Truy vấn bị hủy do timeout
+java.sql.SQLException: Query cancelled due to timeout
     ...
-    Suppressed: java.sql.SQLException: Lỗi khi đóng ResultSet
+    Suppressed: java.sql.SQLException: Error closing ResultSet
         ...
-    Suppressed: java.sql.SQLException: Không trả được Connection về pool
+    Suppressed: java.sql.SQLException: Failed to return Connection to pool
         ...
 ```
 
-Cách đọc đúng: **truy vấn bị timeout là lỗi chính**; việc đóng result set và xử lý connection còn phát sinh thêm lỗi. Không nên ghi nhận ba lỗi này như ba yêu cầu thất bại độc lập, nhưng cũng không được bỏ qua tác động của lỗi connection đến pool.
+Proper interpretation: **query timeout is the primary error**; closing the result set and handling the connection produced additional errors. Do not count these three errors as three independent failed requests, yet do not ignore the impact of the connection error on the pool either.
 
-## 8. Bài tập thực hành có thể chạy không cần database
+## 8. Hands-On Exercises Executable Without a Database
 
-Dùng lại lớp `SuppressedDemo` ở phần 2 và tự thử:
+Reuse the `SuppressedDemo` class from section 2 and test it yourself:
 
-**Bài tập 1 — Thân try thành công.** Xóa lệnh `throw new SQLException("Truy vấn thất bại")` trong thân `try` và in lỗi trong `catch`. Lỗi nào trở thành lỗi chính? Các lỗi còn lại xuất hiện ở đâu?
+**Exercise 1 — `try` body succeeds.** Remove `throw new SQLException("Query failed")` from the `try` body and print the error in `catch`. Which error becomes the primary error? Where do the remaining errors appear?
 
-*Đáp án định hướng:* `ResultSet.close()` thất bại đầu tiên khi đóng theo thứ tự ngược, nên trở thành lỗi chính; lỗi từ `Statement.close()` và `Connection.close()` trở thành suppressed của lỗi đó.
+*Solution outline:* `ResultSet.close()` fails first when closing in reverse order, so it becomes the primary error; errors from `Statement.close()` and `Connection.close()` become suppressed on that error.
 
-**Bài tập 2 — Chỉ một tài nguyên lỗi.** Đổi `close()` để chỉ ném lỗi với tài nguyên tên `"Connection"`; các tài nguyên khác đóng thành công. Khi phần thân `try` ném lỗi SQL, mảng suppressed chứa bao nhiêu phần tử?
+**Exercise 2 — Only one resource fails.** Change `close()` so that it throws an error only for the resource named `"Connection"`; other resources close successfully. When the `try` body throws a SQL error, how many elements does the suppressed array contain?
 
-*Đáp án định hướng:* Một phần tử là lỗi đóng connection.
+*Solution outline:* One element, which is the connection-close error.
 
-**Bài tập 3 — SQL lỗi nhưng close không lỗi.** Sửa `close()` thành phương thức không ném ngoại lệ, giữ nguyên lỗi trong thân `try`. `getSuppressed().length` là bao nhiêu?
+**Exercise 3 — SQL fails but close does not fail.** Modify `close()` into a method that throws no exception, keeping the error in the `try` body. What is `getSuppressed().length`?
 
-*Đáp án định hướng:* Bằng 0; lỗi chính vẫn là lỗi truy vấn.
+*Solution outline:* Equal to 0; the primary error remains the query error.
 
-**Bài tập 4 — Rollback thất bại.** Trong ví dụ giao dịch, giả định `performUpdates` ném `SQLException("UPDATE failed")` và `rollback()` ném `SQLException("ROLLBACK failed")`. Giải thích vai trò của `addSuppressed()` và tại sao chỉ ném lỗi rollback sẽ gây khó chẩn đoán.
+**Exercise 4 — Rollback fails.** In the transaction example, suppose `performUpdates` throws `SQLException("UPDATE failed")` and `rollback()` throws `SQLException("ROLLBACK failed")`. Explain the role of `addSuppressed()` and why throwing only the rollback error would make diagnosis difficult.
 
-**Bài tập 5 — Phân biệt các chuỗi lỗi.** Cho một `SQLException` có `cause` là `IOException`, một suppressed exception là lỗi đóng statement và một next exception do driver thêm vào. Hãy nêu API đọc từng loại và lý do không thể thay cả ba bằng `getMessage()`.
+**Exercise 5 — Distinguish error chains.** Given a `SQLException` with `cause` as `IOException`, one suppressed exception as a statement-close error, and one next exception added by the driver. State the API to read each type and why all three cannot be replaced by `getMessage()`.
 
-### Tự kiểm tra nhanh
+### Quick Self-Check
 
-| Câu hỏi | Kết luận cần nhớ |
+| Question | Key conclusion to remember |
 |---|---|
-| `getSuppressed()` trả gì? | Mảng `Throwable[]`, có thể rỗng và không trả `null` |
-| Khi lỗi SQL và lỗi `close()` cùng xảy ra? | Lỗi SQL thường là chính; lỗi đóng được giữ lại |
-| Tài nguyên nào đóng trước? | Tài nguyên được khai báo **sau** đóng **trước** |
-| Nếu chỉ `close()` lỗi thì sao? | Lỗi đóng đầu tiên có thể là ngoại lệ chính |
-| Lỗi rollback có tự động bị suppressed không? | Không; cần quản lý thủ công, ví dụ `addSuppressed()` |
-| `getSuppressed()` có tương đương `getCause()`? | Không; hai quan hệ khác nhau |
-| In stack trace có hữu ích không? | Có; `printStackTrace()` hiển thị suppressed và cause theo cấu trúc |
-| Có nên chỉ log `getMessage()`? | Không; sẽ mất stack trace và các ngoại lệ phụ |
+| What does `getSuppressed()` return? | A `Throwable[]` array, possibly empty and never `null` |
+| When SQL error and `close()` error occur together? | SQL error is usually primary; close error is suppressed |
+| Which resource closes first? | The resource declared **later** closes **earlier** |
+| What if only `close()` fails? | The first close error can be the primary exception |
+| Are rollback errors automatically suppressed? | No; manual management is needed, e.g. `addSuppressed()` |
+| Is `getSuppressed()` equivalent to `getCause()`? | No; they represent two different relationships |
+| Is printing the stack trace useful? | Yes; `printStackTrace()` displays suppressed and cause in structured form |
+| Should you log only `getMessage()`? | No; that loses the stack trace and secondary exceptions |
 
-## 9. Kết luận
+## 9. Conclusion
 
-`try-with-resources` là cách mặc định nên dùng để đóng `ResultSet`, `Statement` và `Connection` trong JDBC. Khi mã xử lý chính đã lỗi, Java giữ ngoại lệ ấy làm **lỗi chính** và gắn lỗi phát sinh trong `close()` vào `getSuppressed()`; nhiều tài nguyên được đóng theo thứ tự ngược với thứ tự khai báo.
+`try-with-resources` is the default approach to use for closing `ResultSet`, `Statement`, and `Connection` in JDBC. When main processing code has already failed, Java keeps that exception as the **primary error** and attaches errors thrown in `close()` to `getSuppressed()`; multiple resources are closed in reverse order of declaration.
 
-Trong các tình huống dọn dẹp thủ công như `rollback()`, `addSuppressed()` giúp giữ lỗi phụ mà không che lỗi SQL ban đầu. Khi xử lý sự cố, hãy xem đồng thời **ngoại lệ chính**, **suppressed exceptions**, **cause** và khi cần **next SQLException**, rồi kết hợp thông tin transaction/connection pool để đánh giá chính xác tác động của lỗi.
-
+In manual cleanup scenarios such as `rollback()`, `addSuppressed()` helps preserve secondary errors without masking the initial SQL error. When troubleshooting incidents, examine the **primary exception**, **suppressed exceptions**, **cause**, and when necessary **next `SQLException`** together, then combine with transaction/connection pool information to accurately assess the impact of the failure.

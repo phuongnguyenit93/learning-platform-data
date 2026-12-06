@@ -1,114 +1,114 @@
-# Xử lý metadata lỗi, entity trùng và xung đột nguồn cung cấp
+# Handling Metadata Errors, Duplicate Entities, and Source Conflicts
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả vòng đời một entity trong Software Catalog từ lúc được lấy từ nguồn dữ liệu đến khi xuất hiện qua Catalog API.
-- Phân biệt lỗi cú pháp/định dạng metadata, lỗi validation, lỗi xử lý và lỗi liên kết giữa các entity.
-- Nhận diện entity trùng bằng bộ ba định danh **kind**, **metadata.namespace** và **metadata.name**.
-- Giải thích vì sao hai Entity Provider không được cùng sở hữu một entity và cách xử lý khi nhiều hệ thống cùng mô tả một dịch vụ.
-- Chọn đúng nơi để sửa lỗi: nguồn dữ liệu, Entity Provider, Processor, catalog rule hay quy trình vận hành.
-- Xử lý orphan, cập nhật/xóa entity đúng nguồn gốc và thiết lập quan sát để phát hiện lỗi nạp dữ liệu sớm.
+- Describe an entity's lifecycle in the Software Catalog from when it is fetched from a data source until it appears via the Catalog API.
+- Distinguish syntax/metadata format errors, validation errors, processing errors, and entity linking errors.
+- Identify duplicate entities via the identifier triplet **kind**, **metadata.namespace**, and **metadata.name**.
+- Explain why two Entity Providers must not co-own an entity and how to handle multiple systems describing the same service.
+- Choose the right place to fix errors: data source, Entity Provider, Processor, catalog rules, or operational processes.
+- Handle orphans, update/delete entities at the authoritative source, and set up observability to detect ingestion failures early.
 
-## 1. Vì sao dữ liệu Catalog có thể sai hoặc xung đột?
+## 1. Why Can Catalog Data Become Wrong or Conflicted?
 
-Software Catalog của Backstage tập hợp thông tin về Component, API, System, Domain, Resource, User, Group và các loại entity khác. Thông tin có thể đến từ tệp catalog-info.yaml trong Git, cấu hình location tĩnh, hệ thống quản lý mã nguồn, LDAP/IdP, CMDB, nền tảng cloud hoặc một dịch vụ nội bộ.
+Backstage's Software Catalog aggregates information about Components, APIs, Systems, Domains, Resources, Users, Groups, and other entity kinds. Information can arrive from `catalog-info.yaml` files in Git, static location configs, source control systems, LDAP/IdP, CMDBs, cloud platforms, or internal services.
 
-Mỗi nguồn có thể dùng cách đặt tên, cấu trúc, chu kỳ cập nhật và quy tắc sở hữu riêng. Khi các dữ liệu ấy đi vào Catalog, một số tình huống dễ xảy ra:
+Each source may follow different naming conventions, schemas, update cadences, and ownership rules. When this data enters the Catalog, several issues commonly arise:
 
-- Tệp YAML không parse được, thiếu kind hoặc metadata.name, hoặc trường có kiểu sai.
-- Một entity có tên giống entity đã được nạp từ location khác.
-- Một provider phát cùng một entity nhiều lần trong một batch hoặc nhiều trang dữ liệu.
-- Hai provider khác nhau cùng muốn quản lý một entity ref.
-- spec.owner trỏ tới Group không tồn tại, hoặc quan hệ dependsOn trỏ tới entity đã bị xóa.
-- Nguồn từ xa tạm thời không truy cập được, khiến lần đồng bộ mới phát sinh lỗi dù bản ghi trước đó vẫn hợp lệ.
-- Entity con không còn được parent/provider phát ra, dẫn đến trạng thái orphan.
+- A YAML file fails to parse, lacks `kind` or `metadata.name`, or has a field of the wrong type.
+- An entity shares a name with an entity already loaded from another location.
+- A provider emits the same entity multiple times within one batch or across pages.
+- Two different providers both try to claim the same entity ref.
+- `spec.owner` points to a non-existent Group, or a `dependsOn` relation points to a deleted entity.
+- A remote source becomes temporarily unreachable, causing a new sync to fail even though the previous record was valid.
+- A child entity is no longer emitted by its parent/provider, leading to an orphaned state.
 
-Các tình huống này không cùng một loại lỗi và không nên xử lý bằng một thao tác xóa hoặc sửa YAML duy nhất. Cần xác định **entity được tạo từ nguồn nào, đang lỗi ở giai đoạn nào và ai có quyền thay đổi nguồn đó**.
+These situations are not the same class of failure and should not be addressed with a blanket delete or single YAML edit. You must determine **which source created the entity, which stage is failing, and who has authority to update that source**.
 
-## 2. Catalog xử lý dữ liệu theo nhiều giai đoạn
+## 2. The Catalog Processes Data in Multiple Stages
 
-Một entity không lập tức xuất hiện trong Catalog API ngay khi một tệp được đăng ký. Luồng tổng quát gồm ba giai đoạn:
+An entity does not appear instantly in the Catalog API the moment a file is registered. The overall flow has three stages:
 
 ~~~mermaid
 flowchart TD
-    S[Git, CMDB, LDAP, app-config, API ngoài] --> P[Entity Provider / Location]
-    P --> I[Ingestion: nhận raw entity]
+    S[Git, CMDB, LDAP, app-config, external APIs] --> P[Entity Provider / Location]
+    P --> I[Ingestion: receive raw entity]
     I --> Q[Processing queue]
-    Q --> V[Policy và Processors]
+    Q --> V[Policies and Processors]
     V -->|Entity, relation, error, child entity| T[Stitching]
     T --> DB[(Final Catalog entities)]
-    DB --> API[Catalog API và UI]
-    V -->|Lỗi xử lý| ERR[Processing status / Events / Logs]
+    DB --> API[Catalog API and UI]
+    V -->|Processing error| ERR[Processing status / Events / Logs]
 ~~~
 
-### 2.1. Ingestion — tiếp nhận dữ liệu thô
+### 2.1. Ingestion — Accepting Raw Data
 
-Entity Provider hoặc cơ chế Location lấy dữ liệu từ nguồn bên ngoài và đưa entity thô vào Catalog. Ở bước này, hệ thống kiểm tra sơ bộ hình dạng entity, chẳng hạn có kind, metadata.name và những trường cơ bản cần thiết.
+An Entity Provider or Location mechanism fetches data from an external source and introduces the raw entity into the Catalog. At this step, the system performs preliminary shape checks, such as verifying `kind`, `metadata.name`, and basic required fields.
 
-Việc qua được ingestion **không có nghĩa entity đã hợp lệ hoàn toàn**. Entity vẫn cần qua policy và các processor để được kiểm tra, biến đổi và bổ sung thông tin.
+Passing ingestion **does not mean the entity is completely valid**. The entity must still go through policies and processors for validation, transformation, and enrichment.
 
-### 2.2. Processing — kiểm tra, biến đổi và tạo quan hệ
+### 2.2. Processing — Validating, Transforming, and Creating Relations
 
-Catalog chạy các policy và processor trên raw entity. Các processor có thể:
+The Catalog runs policies and processors on the raw entity. Processors can:
 
-- Phân tích hoặc chuẩn hóa nội dung entity.
-- Bổ sung annotation, label hoặc dữ liệu dẫn xuất.
-- Phát ra quan hệ như ownedBy, dependsOn, partOf.
-- Phát ra entity con, ví dụ một API hoặc Component được suy ra từ một nguồn mô tả.
-- Phát ra lỗi nếu entity sai hình dạng hoặc vi phạm hợp đồng mà processor có trách nhiệm kiểm tra.
+- Parse or normalize entity contents.
+- Add annotations, labels, or derived data.
+- Emit relations such as `ownedBy`, `dependsOn`, `partOf`.
+- Emit child entities, such as an API or Component inferred from a descriptor source.
+- Emit errors if the entity has an invalid shape or violates a contract checked by the processor.
 
-Nếu xử lý phát sinh lỗi, bản entity lỗi không thay thế phiên bản cuối cùng trước đó đã xử lý thành công. Điều này giúp một lần đồng bộ lỗi không lập tức xóa dữ liệu tốt mà người dùng đang xem.
+If processing produces errors, the broken entity does not overwrite the last successfully processed version. This ensures a single failed sync does not immediately wipe valid data that users are viewing.
 
-### 2.3. Stitching — ghép kết quả cuối cùng
+### 2.3. Stitching — Assembling the Final Result
 
-Stitching kết hợp entity đã xử lý với quan hệ và dữ liệu phụ trợ để tạo entity cuối cùng. Chỉ khi hoàn thành giai đoạn này, entity mới được cung cấp qua Catalog API.
+Stitching combines the processed entity with relations and auxiliary data to construct the final entity. Only after completing this stage is the entity served via the Catalog API.
 
-Do đó, khi một entity không xuất hiện, cần xác định nó:
+Therefore, when an entity fails to appear, determine whether it:
 
-1. Chưa được provider/location phát ra.
-2. Đã vào ingestion nhưng chưa xử lý xong.
-3. Bị policy/processor từ chối hoặc gặp lỗi.
-4. Đã xử lý nhưng chưa hoàn thành stitching.
-5. Đã tồn tại nhưng bị xóa, orphan hoặc không còn được nguồn sở hữu phát ra.
+1. Has not been emitted by the provider/location yet.
+2. Entered ingestion but has not finished processing.
+3. Was rejected by a policy/processor or encountered an error.
+4. Was processed but has not finished stitching.
+5. Existed previously but was deleted, orphaned, or stopped being emitted by its owning source.
 
-Không nên kết luận “Catalog không nhận file” chỉ từ việc không thấy entity ở giao diện.
+Do not conclude "the Catalog didn't read the file" solely because the entity is missing from the UI.
 
-## 3. Phân biệt Location, Entity Provider và Processor
+## 3. Distinguishing Location, Entity Provider, and Processor
 
-Ba cơ chế này tham gia vào quá trình nạp dữ liệu nhưng đảm nhiệm vai trò khác nhau.
+These three mechanisms participate in ingestion but carry distinct roles.
 
-| Cơ chế | Vai trò | Khi nên dùng |
+| Mechanism | Role | When to Use |
 | --- | --- | --- |
-| **Location** | Đăng ký một vị trí có chứa entity descriptor, thường là URL tới catalog-info.yaml | Khi nhóm phát triển quản lý metadata cùng repository |
-| **Entity Provider** | Đồng bộ một tập entity từ nguồn có thẩm quyền; theo dõi entity nào thuộc provider | Khi dữ liệu nằm trong CMDB, LDAP, SCM discovery, cloud API hoặc hệ thống nội bộ |
-| **Processor** | Chạy trong processing loop để kiểm tra, biến đổi, bổ sung quan hệ hoặc phát entity con | Khi cần xử lý raw entity đã được đưa vào Catalog |
+| **Location** | Registers a place containing entity descriptors, usually a URL to `catalog-info.yaml` | When dev teams manage metadata alongside their repository |
+| **Entity Provider** | Syncs an entity set from an authoritative source; tracks which entities belong to the provider | When data lives in CMDB, LDAP, SCM discovery, cloud APIs, or internal systems |
+| **Processor** | Runs inside the processing loop to validate, transform, add relations, or emit child entities | When processing raw entities already brought into the Catalog |
 
-Một quy tắc thiết kế quan trọng: nếu mục tiêu là **đọc một hệ thống bên ngoài và đồng bộ entity từ đó**, Entity Provider thường là lựa chọn phù hợp. Processor được gọi lặp lại trong processing loop cho các entity đã ingest; không nên biến processor thành một crawler tùy ý gọi nhiều API ngoài.
+An important design rule: if the goal is to **read an external system and synchronize entities from it**, an Entity Provider is usually the right choice. Processors are invoked repeatedly in the processing loop for ingested entities; never turn a processor into an arbitrary crawler calling many external APIs.
 
-Processor không phải nơi tốt để truy vấn Catalog nhằm xác minh từng relation. Việc gọi mạng hoặc truy vấn Catalog trong processing loop có thể làm chậm toàn bộ pipeline, tạo tải lớn và sinh race condition. Nếu cần đối chiếu dữ liệu từ hệ thống ngoài, hãy đồng bộ dữ liệu bằng provider hoặc một tác vụ riêng rồi thực hiện kiểm tra phù hợp.
+A processor is also not the right place to query the Catalog to validate every relation. Making network calls or querying the Catalog inside the processing loop can slow the entire pipeline, create heavy load, and introduce race conditions. To cross-check data from an external system, sync the data via a provider or separate job and run appropriate checks there.
 
-## 4. Định danh entity: thế nào mới là trùng?
+## 4. Entity Identity: What Actually Counts as a Duplicate?
 
-Catalog nhận diện một entity bằng bộ ba:
+The Catalog identifies an entity by the triplet:
 
 ~~~text
 kind + namespace + name
 ~~~
 
-Ví dụ:
+Examples:
 
-| Entity ref | Ý nghĩa |
+| Entity ref | Meaning |
 | --- | --- |
-| component:default/checkout-api | Component tên checkout-api trong namespace default |
-| api:default/checkout-api | API cùng tên nhưng khác kind, vì vậy là entity khác |
-| component:payments/checkout-api | Component cùng tên nhưng thuộc namespace payments |
-| component:default/order-api | Một Component khác |
+| `component:default/checkout-api` | Component named `checkout-api` in namespace `default` |
+| `api:default/checkout-api` | API with the same name but different kind, thus a distinct entity |
+| `component:payments/checkout-api` | Component with the same name but in namespace `payments` |
+| `component:default/order-api` | A different Component |
 
-Tên entity có tính duy nhất trong phạm vi kind và namespace. Quy tắc so sánh tên mặc định không phân biệt chữ hoa/chữ thường. Khi entity ref được trao đổi giữa hệ thống, nên chuẩn hóa về chữ thường và dùng đầy đủ cả ba thành phần.
+Entity names are unique within a kind and namespace. Default name comparisons are case-insensitive. When exchanging entity refs across systems, normalize to lowercase and include all three components.
 
-Ví dụ hai tệp cùng khai báo:
+For example, two files both declaring:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -116,7 +116,7 @@ kind: Component
 metadata:
   name: checkout-api
   namespace: default
-  description: API xử lý thanh toán của đơn hàng
+  description: Order checkout processing API
   annotations:
     github.com/project-slug: acme/checkout-api
 spec:
@@ -125,118 +125,118 @@ spec:
   owner: group:default/team-checkout
 ~~~
 
-Chúng cùng đại diện cho component:default/checkout-api, dù nằm ở hai repository khác nhau hoặc khác URL.
+Both represent `component:default/checkout-api`, even if located in two different repositories or URLs.
 
-Ngược lại, hai entity có metadata.name giống nhau nhưng khác kind hoặc namespace không có cùng entity ref. Chúng vẫn có thể gây nhầm lẫn cho người dùng, vì vậy tổ chức nên quy định namespace và naming convention rõ ràng.
+Conversely, two entities with identical `metadata.name` but different kind or namespace do not share an entity ref. They can still confuse users, so organizations should define clear namespace and naming conventions.
 
-## 5. Những dạng trùng và xung đột nguồn thường gặp
+## 5. Common Types of Duplicates and Source Conflicts
 
-### 5.1. Nhiều file khai báo cùng entity
+### 5.1. Multiple Files Declaring the Same Entity
 
-Một Component có thể được khai báo trong catalog-info.yaml của repository chính, đồng thời xuất hiện trong một file tổng hợp do nhóm nền tảng duy trì. Nếu các file cùng khai báo một metadata.name, cơ chế xử lý static location của Catalog ghi nhận trùng lặp, xử lý một bản và bỏ qua các bản còn lại; tình huống này được ghi log để điều tra.
+A Component might be declared in its primary repository's `catalog-info.yaml` while also appearing in an aggregated file maintained by the platform team. If files declare the same `metadata.name`, the Catalog's static location handling detects the duplicate, processes one copy, and ignores the rest; this condition is logged for investigation.
 
-Không nên dựa vào việc “bản nào được chọn trước” như một chính sách ưu tiên. Hãy giữ một descriptor có thẩm quyền cho mỗi entity ref và xóa hoặc điều chỉnh bản sao còn lại.
+Do not rely on "whichever gets picked first" as a precedence policy. Keep one authoritative descriptor per entity ref and delete or adjust the redundant copy.
 
-### 5.2. Một provider phát entity trùng trong cùng batch/page
+### 5.2. One Provider Emitting Duplicate Entities in the Same Batch/Page
 
-Một provider có thể vô tình đọc một bản ghi hai lần do phân trang, dữ liệu nguồn trùng hoặc logic retry. Đặc biệt với incremental entity provider, mỗi page hoặc event nên chứa một entity ref tối đa một lần.
+A provider might accidentally read a record twice due to pagination, duplicate source rows, or retry logic. Especially with incremental entity providers, each page or event should contain any entity ref at most once.
 
-Ở các phiên bản hiện hành có xử lý trường hợp duplicate trong page, bản cuối cùng được giữ và warning được ghi. Nếu thứ tự các bản ghi không ổn định, nội dung entity có thể thay đổi qua mỗi lần ingest. Đây không phải cơ chế chọn nguồn dữ liệu đáng tin cậy; provider vẫn phải deduplicate trước khi gửi dữ liệu.
+Current versions handling intra-page duplicates keep the last occurrence and log a warning. If upstream record order is unstable, entity content can flip between syncs. This is not a reliable source selection mechanism; the provider must still deduplicate before submitting data.
 
-### 5.3. Hai provider cùng claim một entity ref
+### 5.3. Two Providers Claiming the Same Entity Ref
 
-Mỗi Entity Provider có định danh ổn định và quản lý tập entity của riêng nó. Catalog theo dõi entity nào thuộc provider nào; hai provider không được cùng phát một entity. Ví dụ:
+Each Entity Provider has a stable identifier and manages its own entity set. The Catalog tracks which entity belongs to which provider; two providers must not emit the same entity. Example:
 
-- GitHubDiscoveryProvider phát component:default/checkout-api.
-- CMDBProvider cũng phát component:default/checkout-api.
+- `GitHubDiscoveryProvider` emits `component:default/checkout-api`.
+- `CMDBProvider` also emits `component:default/checkout-api`.
 
-Đây là xung đột ownership. Catalog không có quy tắc “provider nào mới hơn thì thắng” để hợp nhất hai bản ghi thành một entity. Cần thiết kế lại ranh giới nguồn sở hữu.
+This is an ownership conflict. The Catalog has no "newer provider wins" rule to merge two records into one entity. Source ownership boundaries must be redesigned.
 
-### 5.4. Trùng nghiệp vụ nhưng khác entity ref
+### 5.4. Business Duplicate with Different Entity Refs
 
-Hai hệ thống có thể phát:
+Two systems might emit:
 
-- component:default/checkout-api
-- component:default/checkout-service
+- `component:default/checkout-api`
+- `component:default/checkout-service`
 
-Catalog coi đây là hai entity khác nhau. Tuy nhiên, về nghiệp vụ chúng có thể là cùng một dịch vụ. Loại trùng này khó phát hiện bằng uniqueness constraint; cần đối chiếu business identifier, repository URL, cloud resource ID hoặc mã dịch vụ chuẩn.
+The Catalog treats these as two separate entities. In business terms, however, they may represent the same service. This kind of duplicate cannot be caught by uniqueness constraints; reconcile via business identifiers, repository URLs, cloud resource IDs, or canonical service codes.
 
-## 6. Chọn một nguồn có thẩm quyền cho mỗi entity
+## 6. Choosing One Authoritative Source per Entity
 
-Trước khi viết provider, hãy thống nhất ai sở hữu dữ liệu nào. Một mô hình có thể là:
+Before writing a provider, agree on who owns which data. One model could be:
 
-| Loại thông tin | Nguồn có thẩm quyền | Ví dụ |
+| Information Type | Authoritative Source | Examples |
 | --- | --- | --- |
-| Tên, mô tả và vòng đời dịch vụ | Repository metadata hoặc service registry | metadata.name, description, lifecycle |
-| Nhóm owner | Hệ thống quản lý tổ chức/IdP | Group, User, membership |
-| Trạng thái triển khai | CI/CD | Build, deployment, environment |
-| Tài nguyên hạ tầng | CMDB hoặc cloud inventory | Database, cluster, queue |
-| API contract | Repository OpenAPI/AsyncAPI | API definition và version |
+| Service name, description, and lifecycle | Repository metadata or service registry | `metadata.name`, `description`, `lifecycle` |
+| Owning team | Organizational directory/IdP | Group, User, membership |
+| Deployment status | CI/CD | Builds, deployments, environments |
+| Infrastructure resources | CMDB or cloud inventory | Databases, clusters, queues |
+| API contracts | Repository OpenAPI/AsyncAPI | API definitions and versions |
 
-Nếu nhiều nguồn có thông tin bổ sung cho cùng một dịch vụ, có ba cách thiết kế:
+If multiple sources carry complementary data for the same service, there are three design patterns:
 
-1. **Chọn một nguồn làm chủ sở hữu entity.** Provider hoặc location đó phát entity chính; dữ liệu còn lại được dùng trong một bước enrich có kiểm soát hoặc hiển thị qua tích hợp khác.
-2. **Hợp nhất dữ liệu trước khi phát entity.** Một provider gọi các nguồn cần thiết, áp dụng quy tắc precedence theo từng trường, rồi phát đúng một entity chuẩn hóa.
-3. **Tạo entity riêng khi thực thể thực sự khác nhau.** Chỉ dùng namespace hoặc kind khác nếu chúng biểu diễn hai đối tượng khác nhau, không dùng namespace để che giấu bản sao.
+1. **Pick one source as the entity owner.** That provider or location emits the primary entity; remaining data is added in a controlled enrichment step or displayed via another integration.
+2. **Merge data before emitting the entity.** One provider calls the necessary sources, applies per-field precedence rules, and emits exactly one normalized entity.
+3. **Create separate entities when they represent genuinely distinct objects.** Use different namespaces or kinds only when modeling distinct entities, never use namespaces to hide duplicates.
 
-Ví dụ, repository có thể là nguồn chuẩn cho tên, mô tả và owner; CMDB bổ sung cloud resource ID; CI/CD cung cấp trạng thái triển khai động. Không nên để cả ba hệ thống độc lập cùng phát một Component ref.
+For example, the repository can be authoritative for name, description, and owner; the CMDB supplies cloud resource IDs; CI/CD provides live deployment status. Never let three independent systems all emit the same Component ref.
 
-### 6.1. Quy tắc precedence phải rõ theo từng trường
+### 6.1. Precedence Rules Must Be Explicit per Field
 
-Nếu buộc phải hợp nhất nhiều nguồn, hãy ghi rõ:
+If merging multiple sources is unavoidable, document:
 
-- Nguồn nào quyết định metadata.name, namespace và kind.
-- Nguồn nào có quyền cập nhật spec.owner.
-- Nguồn nào quản lý lifecycle, system, domain và tags.
-- Trường nào do Catalog processor suy ra, trường nào do provider khai báo.
-- Điều gì xảy ra khi một nguồn thiếu dữ liệu hoặc ngừng hoạt động.
+- Which source determines `metadata.name`, `namespace`, and `kind`.
+- Which source has authority to update `spec.owner`.
+- Which source manages `lifecycle`, `system`, `domain`, and `tags`.
+- Which fields are derived by Catalog processors versus declared by providers.
+- What happens when one source lacks data or goes offline.
 
-Không dùng quy tắc “giá trị khác rỗng thì ghi đè” một cách chung chung. Ví dụ owner từ CMDB có thể cũ hơn owner trong repository; nếu ghi đè mù quáng, dữ liệu hiển thị sẽ sai dù cả hai nguồn đều hoạt động bình thường.
+Avoid generic rules like "any non-empty value overwrites." For instance, an owner in a CMDB may be staler than the owner in the repository; blind overwriting yields wrong UI data even when both sources are healthy.
 
-### 6.2. Định danh provider phải ổn định
+### 6.2. Provider Identifiers Must Be Stable
 
-Provider cần một tên định danh ổn định, duy nhất trong Catalog runtime. Tên provider không nên thay đổi mỗi lần deploy hoặc theo thời gian chạy, vì Catalog dùng nó để theo dõi tập entity mà provider quản lý.
+A provider needs a stable, unique identifier in the Catalog runtime. The provider name should not change on every deployment or at runtime, because the Catalog uses it to track the entity set managed by that provider.
 
-Nếu một provider quản lý nhiều tenant hoặc vùng dữ liệu, hãy xác định rõ mỗi provider instance tương ứng với tập nào. Không tạo nhiều instance có định danh giống nhau nhưng phạm vi dữ liệu chồng lấn.
+If a single provider manages multiple tenants or data regions, clearly map each provider instance to its dataset. Never run multiple instances with identical identifiers and overlapping data scopes.
 
-## 7. Xử lý metadata lỗi theo mức độ nghiêm trọng
+## 7. Handling Metadata Errors by Severity
 
-Không phải lỗi metadata nào cũng nên khiến entity bị loại bỏ ngay. Hãy phân loại:
+Not every metadata error warrants immediately dropping an entity. Classify them:
 
-| Loại lỗi | Ví dụ | Cách xử lý phù hợp |
+| Error Type | Example | Appropriate Handling |
 | --- | --- | --- |
-| Lỗi cú pháp | YAML thụt lề sai, thiếu dấu hai chấm | Sửa tại repository/nguồn; theo dõi lỗi parse |
-| Thiếu định danh bắt buộc | Thiếu kind hoặc metadata.name | Không thể tạo entity hợp lệ; sửa descriptor |
-| Sai hình dạng/type | metadata.tags là string thay vì array | Sửa schema nguồn hoặc mapping trong provider |
-| Kind không được phép | Provider phát Group nhưng Catalog rules không cho phép | Điều chỉnh rules theo chính sách hoặc sửa loại entity |
-| Entity ref không hợp lệ | Owner reference sai định dạng hoặc tên không hợp lệ | Chuẩn hóa dữ liệu và kiểm tra trước khi phát |
-| Quan hệ không tìm thấy đích | spec.owner trỏ tới Group chưa được đồng bộ | Xử lý như lỗi liên kết mềm; đồng bộ owner hoặc cảnh báo |
-| Nguồn tạm thời không khả dụng | Git/CMDB timeout | Retry có backoff, giữ dữ liệu tốt trước đó và phát cảnh báo |
+| Syntax error | Bad YAML indentation, missing colon | Fix in repository/source; monitor parse errors |
+| Missing required identifier | Missing `kind` or `metadata.name` | Cannot form a valid entity; fix descriptor |
+| Wrong shape/type | `metadata.tags` is a string instead of an array | Fix source schema or provider mapping |
+| Disallowed kind | Provider emits `Group` but Catalog rules forbid it | Update rules per policy or fix entity kind |
+| Invalid entity ref | Malformed owner reference or invalid name | Normalize data and validate before emitting |
+| Relation target not found | `spec.owner` points to a Group not synced yet | Treat as soft link error; sync owner or warn |
+| Source temporarily unavailable | Git/CMDB timeout | Retry with backoff, preserve prior good data, and alert |
 
-### 7.1. Lỗi cứng và lỗi mềm
+### 7.1. Hard Errors vs. Soft Errors
 
-**Lỗi cứng** là trường hợp dữ liệu không đáp ứng hình dạng/hợp đồng mà hệ thống cần để đọc an toàn. Ví dụ metadata.name sai kiểu hoặc cấu trúc bắt buộc không parse được. Những lỗi này có thể khiến quá trình xử lý entity thất bại.
+**Hard errors** occur when data fails the shape/contract the system requires to read it safely—such as an invalid `metadata.name` type or unparseable required structure. These errors can cause entity processing to fail.
 
-**Lỗi mềm** là vấn đề phụ thuộc vào dữ liệu hoặc quan hệ thay đổi theo thời gian. Ví dụ spec.owner tham chiếu Group hiện chưa có trong Catalog, hoặc một quan hệ dependsOn trỏ tới dịch vụ đang được chuyển đổi. Processor không nên ném lỗi cứng chỉ vì entity đích chưa xuất hiện.
+**Soft errors** involve dependencies on data or relations that change over time—for instance, `spec.owner` referencing a Group not yet in the Catalog, or a `dependsOn` relation pointing to a service undergoing migration. Processors should not throw hard errors merely because a target entity has not appeared yet.
 
-Catalog là hệ thống eventually consistent: dữ liệu từ các nguồn được đồng bộ và xử lý dần. Nếu một processor từ chối entity chỉ vì một relation tạm thời chưa có đích, entity có thể bị lỗi ingest dù descriptor của nó không thay đổi và vẫn hợp lệ về cấu trúc. Thay vào đó, hãy cho entity đi qua pipeline, phát hiện quan hệ thiếu bằng kiểm tra bên ngoài hoặc hiển thị cảnh báo để owner sửa.
+The Catalog is an eventually consistent system: data from sources is synced and processed gradually. If a processor rejects an entity simply because a relation target is temporarily missing, the entity may fail ingestion even though its descriptor never changed and remains structurally valid. Instead, allow the entity through the pipeline and surface missing relations via external checks or UI warnings for owners to fix.
 
-### 7.2. Đặt validation ở đúng lớp
+### 7.2. Placing Validation in the Right Layer
 
-- **Nguồn dữ liệu:** kiểm tra trường bắt buộc, mapping và định danh trước khi phát entity.
-- **Entity Provider:** chuẩn hóa dữ liệu ngoài, loại trùng, áp dụng quy tắc nguồn sở hữu và quản lý retry.
-- **Catalog policy:** kiểm tra quy tắc hình dạng và loại entity được phép.
-- **Processor:** làm giàu, tạo relation, phát child entity hoặc báo lỗi cứng khi hợp đồng dữ liệu thực sự bị vi phạm.
-- **Job kiểm tra chất lượng riêng:** phát hiện owner không tồn tại, relation đứt, tag không theo chuẩn, duplicate nghiệp vụ hoặc metadata cũ.
-- **UI/notification:** thông báo cho nhóm sở hữu và hướng dẫn sửa nguồn.
+- **Data source:** check required fields, mappings, and identifiers before emitting entities.
+- **Entity Provider:** normalize external data, deduplicate, enforce source ownership rules, and manage retries.
+- **Catalog policy:** enforce shape rules and allowed entity kinds.
+- **Processor:** enrich, build relations, emit child entities, or raise hard errors when data contracts are truly broken.
+- **Dedicated quality job:** detect non-existent owners, broken relations, non-standard tags, business duplicates, or stale metadata.
+- **UI/notifications:** alert owning teams and guide them to fix the source.
 
-Không gọi Catalog API hoặc hệ thống ngoài cho từng entity bên trong processor chỉ để xác minh quan hệ. Việc đó làm chậm processing loop và tạo phụ thuộc ẩn giữa các entity.
+Do not query the Catalog API or external systems per entity inside a processor solely to verify relations. Doing so slows the processing loop and creates hidden coupling between entities.
 
-### 7.3. Kiểm tra Catalog rules khi một kind bị từ chối
+### 7.3. Checking Catalog Rules When a Kind Is Rejected
 
-Catalog có danh sách kind được phép nạp. Cấu hình mặc định cho phép Component, API và Location. Nếu tổ chức khai báo catalog.rules, danh sách mới sẽ thay thế danh sách mặc định; vì vậy cần thêm lại những kind mặc định vẫn muốn sử dụng.
+The Catalog maintains an allowlist of ingestible kinds. The default configuration permits `Component`, `API`, and `Location`. If an organization declares `catalog.rules`, the new list replaces the default; therefore, you must re-add any default kinds you still wish to use.
 
-Ví dụ cho phép thêm Template và Group:
+Example allowing `Template` and `Group` as well:
 
 ~~~yaml
 catalog:
@@ -244,13 +244,13 @@ catalog:
     - allow: [Component, API, Location, Template, Group]
 ~~~
 
-Nếu catalog.rules là mảng rỗng, không có kind nào được phép nạp qua các rule đó. Một entity có descriptor đúng cấu trúc vẫn có thể bị từ chối nếu kind không nằm trong policy. Hãy kiểm tra rule toàn cục và rule riêng của location trước khi thay đổi processor.
+If `catalog.rules` is an empty array, no kinds are allowed through those rules. An entity with a valid descriptor can still be rejected if its kind is missing from policy. Check both global rules and location-specific rules before modifying processors.
 
-## 8. Ví dụ: hai nguồn cùng cung cấp checkout-api
+## 8. Example: Two Sources Both Supplying `checkout-api`
 
-Giả sử Git và CMDB đều có dữ liệu về dịch vụ Checkout.
+Suppose both Git and a CMDB contain records for the Checkout service.
 
-Nguồn Git:
+Git source:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -258,7 +258,7 @@ kind: Component
 metadata:
   name: checkout-api
   namespace: default
-  description: API xử lý thanh toán của đơn hàng
+  description: Order checkout processing API
   annotations:
     github.com/project-slug: acme/checkout-api
 spec:
@@ -267,7 +267,7 @@ spec:
   owner: group:default/team-checkout
 ~~~
 
-Nguồn CMDB cũng muốn phát:
+The CMDB source also tries to emit:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -283,27 +283,27 @@ spec:
   owner: group:default/platform-operations
 ~~~
 
-Hai descriptor có cùng entity ref component:default/checkout-api, nhưng bất đồng về owner. Nếu cả hai provider đều phát entity này, Catalog gặp xung đột quyền sở hữu.
+Both descriptors share entity ref `component:default/checkout-api`, yet disagree on owner. If both providers emit this entity, the Catalog hits an ownership conflict.
 
-Một cách giải quyết:
+One resolution:
 
-1. Git là nguồn có thẩm quyền cho entity Component và spec.owner.
-2. CMDB không phát thêm Component trùng ref.
-3. Provider tích hợp CMDB cung cấp dữ liệu bổ sung theo một thiết kế hợp nhất có kiểm soát, hoặc phát một Resource riêng nếu bản ghi CMDB thực sự đại diện cho một tài nguyên khác.
-4. Nếu cần lưu resource-id trên Component, chỉ một pipeline được chọn làm nơi cập nhật trường đó; quy tắc precedence và trách nhiệm cập nhật phải được ghi rõ.
+1. Git is the authoritative source for the `Component` entity and `spec.owner`.
+2. The CMDB does not emit a duplicate Component ref.
+3. The CMDB integration supplies supplementary data through a controlled merge design, or emits a separate `Resource` if the CMDB record genuinely represents a distinct resource.
+4. If `resource-id` must live on the Component, select a single pipeline to update that field; document precedence rules and update responsibilities clearly.
 
-Không có một lựa chọn tự động an toàn giữa hai owner. Cần chủ dữ liệu xác nhận ai chịu trách nhiệm thực tế rồi mới sửa mapping.
+There is no safe automatic choice between two conflicting owners. Data owners must confirm actual responsibility before updating the mapping.
 
-## 9. Provider mutation: cập nhật và xóa đúng tập entity
+## 9. Provider Mutations: Updating and Deleting the Right Entity Set
 
-Entity Provider giao tiếp với Catalog qua EntityProviderConnection. Provider thường gửi hai loại mutation:
+An Entity Provider communicates with the Catalog via `EntityProviderConnection`. Providers typically submit two types of mutations:
 
-| Mutation | Ý nghĩa | Trường hợp sử dụng |
+| Mutation | Meaning | Use Case |
 | --- | --- | --- |
-| full | Thay thế toàn bộ tập entity do provider đó quản lý bằng tập mới | Nguồn nhỏ, dễ lấy toàn bộ dữ liệu trong một lần đồng bộ |
-| delta | Thêm/cập nhật một số entity và loại bỏ một số entity cụ thể | Webhook hoặc nguồn có sự kiện thay đổi |
+| `full` | Replaces the entire entity set managed by that provider with a new set | Small sources where fetching all data in one sync is easy |
+| `delta` | Adds/updates specific entities and removes specific entities | Webhooks or sources emitting change events |
 
-Ví dụ mutation dạng delta:
+Example delta mutation:
 
 ~~~ts
 await connection.applyMutation({
@@ -313,7 +313,7 @@ await connection.applyMutation({
 });
 ~~~
 
-Khi một entity bị xóa khỏi nguồn:
+When an entity is removed from the source:
 
 ~~~ts
 await connection.applyMutation({
@@ -323,87 +323,87 @@ await connection.applyMutation({
 });
 ~~~
 
-Các đoạn code trên minh họa hình thức mutation; implementation thực tế cần cung cấp đúng kiểu DeferredEntity/entity reference và location key theo phiên bản API đang dùng.
+The snippets above illustrate mutation shapes; actual implementations must supply proper `DeferredEntity`/entity reference types and location keys matching the API version in use.
 
-### 9.1. Khi nào dùng full và delta?
+### 9.1. When to Use Full vs. Delta?
 
-- full phù hợp khi provider có thể lấy toàn bộ snapshot, chuẩn hóa và gửi lại tập entity hiện tại.
-- delta phù hợp khi nguồn phát event đáng tin cậy và provider có thể xác định chính xác entity được thêm, cập nhật hoặc xóa.
-- Nếu dùng delta nhưng backend ngừng hoạt động đúng lúc event DELETE đến, có thể bỏ lỡ sự kiện và Catalog giữ dữ liệu cũ. Cần có cơ chế reconcile định kỳ hoặc nguồn sự thật để đối soát.
-- Với nguồn rất lớn có phân trang, cân nhắc incremental entity provider để đọc theo từng burst và quản lý việc đánh dấu/xóa theo chu kỳ.
+- `full` works when the provider can fetch the entire snapshot, normalize it, and resubmit the current entity set.
+- `delta` works when the source emits reliable events and the provider can accurately identify added, updated, or deleted entities.
+- If using delta while the backend is down during a `DELETE` event, the event may be missed and the Catalog retains stale data. Maintain a periodic reconciliation mechanism or source-of-truth audit.
+- For very large paginated sources, consider an incremental entity provider to read in bursts and manage periodic marking/deletion.
 
-Không phát một batch khổng lồ chỉ để đơn giản hóa code nếu nó làm nghẽn processing queue. Cũng không chọn delta nếu nguồn không có cách khôi phục các event bị bỏ lỡ.
+Do not emit a massive batch solely to simplify code if it clogs the processing queue. Nor should you pick delta if the source has no way to recover missed events.
 
-### 9.2. Deduplicate trước khi gọi mutation
+### 9.2. Deduplicate Before Calling Mutation
 
-Trước khi phát dữ liệu, provider nên:
+Before emitting data, a provider should:
 
-1. Chuẩn hóa kind, namespace và name.
-2. Tạo entity ref chuẩn cho từng bản ghi.
-3. Gom các bản ghi cùng ref.
-4. Áp dụng quy tắc chọn bản ghi hoặc hợp nhất trường đã được thống nhất.
-5. Ghi log các trường hợp trùng kèm nguồn và định danh bản ghi.
-6. Chỉ phát một entity cho mỗi ref trong batch/page/event.
+1. Normalize `kind`, `namespace`, and `name`.
+2. Build the canonical entity ref for each record.
+3. Group records sharing the same ref.
+4. Apply agreed record-selection or field-merging rules.
+5. Log duplicate cases with source and record identifiers.
+6. Emit only one entity per ref per batch/page/event.
 
-Không dùng “bản cuối cùng trong mảng” làm quy tắc precedence nếu thứ tự API nguồn không ổn định. Khi hai bản khác nhau, hãy phát hiện xung đột và giải quyết theo nguồn có thẩm quyền.
+Do not use "last item in array" as a precedence rule if upstream API ordering is unstable. When two records differ, detect the conflict and resolve via the authoritative source.
 
-## 10. Orphan, provider bị gỡ và thao tác xóa
+## 10. Orphans, Removed Providers, and Deletions
 
-Orphan là entity từng được tạo ra trong quan hệ cha-con của processing graph nhưng không còn được parent nào phát ra hoặc tham chiếu trong graph nội bộ.
+An orphan is an entity previously produced via a parent-child relationship in the processing graph that is no longer emitted or referenced by any parent in the internal graph.
 
-Ví dụ, một Location trỏ tới file chứa Component. Khi sửa Location và bỏ dòng target của file đó, Component có thể trở thành orphan nếu không còn parent nào khác giữ nó.
+For example, a Location points to a file containing a Component. When the Location is edited to remove that file's target line, the Component can become orphaned if no other parent retains it.
 
-### 10.1. Orphan khác với lỗi parse
+### 10.1. Orphans vs. Parse Errors
 
-- Nếu parent ngừng phát child, child có thể trở thành orphan.
-- Nếu một file bị xóa hoặc không thể đọc do lỗi, đây là lỗi ingestion/processing của nguồn; không nên mặc định coi là orphan.
-- Nếu Entity Provider xóa một entity khỏi tập của mình, Catalog áp dụng cơ chế xóa theo ownership của provider; entity và dữ liệu dẫn xuất có thể bị xóa nếu không còn parent khác giữ chúng.
+- If a parent stops emitting a child, the child can become orphaned.
+- If a file is deleted or unreadable due to an error, that is a source ingestion/processing error; it should not automatically be treated as an orphan.
+- If an Entity Provider removes an entity from its set, the Catalog applies provider-ownership deletion; the entity and derived data may be deleted if no other parent retains them.
 
-### 10.2. Chiến lược orphan
+### 10.2. Orphan Strategies
 
-Mặc định, Catalog tự động dọn entity orphan. Có thể giữ orphan để điều tra bằng cấu hình:
+By default, the Catalog automatically cleans up orphaned entities. You can retain orphans for investigation with:
 
 ~~~yaml
 catalog:
   orphanStrategy: keep
 ~~~
 
-Đây là lựa chọn vận hành có chủ đích: giữ orphan giúp kiểm tra và phục hồi, nhưng cũng có thể làm Catalog lưu lại nhiều entity đã lỗi thời. Cần có quy trình rà soát và xóa sau khi xác minh.
+This is a deliberate operational choice: keeping orphans aids inspection and recovery, but can cause the Catalog to accumulate stale entities. Maintain a review and cleanup process after verification.
 
-Một trường hợp khác là provider từng được cài nhưng sau đó bị gỡ khỏi backend. Mặc định, entity do provider đó cung cấp sẽ được xóa. Nếu cần giữ dữ liệu khi provider không còn chạy, có thể cấu hình:
+Another case is when a provider was previously installed and later removed from the backend. By default, entities supplied by that provider are deleted. To preserve data when the provider is no longer running, configure:
 
 ~~~yaml
 catalog:
   orphanProviderStrategy: keep
 ~~~
 
-Không dùng hai tùy chọn này thay thế cho quy trình ownership. Nếu provider bị gỡ do migration, nên có kế hoạch chuyển dữ liệu và xác nhận provider mới đã nhận trách nhiệm trước khi loại bỏ provider cũ.
+Do not use these two options as a substitute for ownership governance. If a provider is removed during a migration, create a data handoff plan and confirm the new provider has taken ownership before retiring the old provider.
 
-### 10.3. Xóa entity đang được cập nhật từ nguồn
+### 10.3. Deleting an Entity Actively Updated from a Source
 
-Xóa entity trực tiếp bằng UID trong Catalog API phù hợp với orphan entity. Nếu entity vẫn đang được Location hoặc Provider quản lý, nó có thể xuất hiện trở lại ở lần đồng bộ tiếp theo.
+Deleting an entity directly by UID via the Catalog API works for orphaned entities. If an entity is still managed by a Location or Provider, it may reappear on the next sync.
 
-Để xóa một entity đang được quản lý, cần loại bỏ nó khỏi nguồn có thẩm quyền hoặc unregister Location sở hữu nó. Với static location khai báo trong app-config.yaml, phải xóa location khỏi cấu hình. Xóa bản ghi trong database không sửa được nguồn gốc và thường không giải quyết vấn đề lâu dài.
+To remove a managed entity, remove it from its authoritative source or unregister its owning Location. For static locations declared in `app-config.yaml`, remove the location from configuration. Deleting database rows does not fix the source and rarely solves the issue permanently.
 
-## 11. Phát hiện và điều tra lỗi
+## 11. Detecting and Investigating Errors
 
-### 11.1. Trên trang entity
+### 11.1. On the Entity Page
 
-Khi đặt EntityProcessingErrorsPanel trên trang entity, người dùng có thể xem thông tin lỗi xử lý được gắn với entity. Đây là cách giúp owner thấy lỗi metadata ngay trong ngữ cảnh dịch vụ.
+Placing `EntityProcessingErrorsPanel` on the entity page lets users inspect processing errors attached to the entity. This helps owners spot metadata issues directly in service context.
 
-Một thông báo hữu ích cần cho biết:
+A helpful message should state:
 
-- Entity ref bị ảnh hưởng.
-- Location hoặc nguồn tạo ra entity.
-- Trường/đường dẫn dữ liệu gặp vấn đề.
-- Lý do validation hoặc processing thất bại.
-- Cách sửa tại nguồn và nhóm chịu trách nhiệm.
+- Affected entity ref.
+- Location or source that produced the entity.
+- Data field/path with the problem.
+- Reason validation or processing failed.
+- How to fix at the source and which team owns it.
 
-### 11.2. Log và Catalog error events
+### 11.2. Logs and Catalog Error Events
 
-Catalog phát error events qua Events backend plugin. Có thể dùng module logging của Catalog để ghi các lỗi này hoặc đăng ký subscriber riêng để tạo cảnh báo/ticket.
+The Catalog emits error events through the Events backend plugin. You can use the Catalog logging module to log these errors or register a custom subscriber to generate alerts/tickets.
 
-Ví dụ khởi tạo module log:
+Example logging module initialization:
 
 ~~~ts
 const backend = createBackend();
@@ -412,99 +412,99 @@ backend.add(import('@backstage/plugin-catalog-backend-module-logs'));
 backend.start();
 ~~~
 
-Đây là ví dụ cho backend system hiện hành. Với ứng dụng legacy, cách đăng ký plugin/module có thể khác theo phiên bản.
+This example uses the modern backend system. For legacy apps, plugin/module registration may differ by version.
 
-Subscriber riêng có thể nhận topic lỗi Catalog và xử lý theo chính sách tổ chức, chẳng hạn ghi log có cấu trúc hoặc gửi cảnh báo đến hệ thống quản lý sự cố. Không nên gửi nội dung bí mật của descriptor hoặc credential trong event/notification.
+A custom subscriber can listen to the Catalog error topic and act per organizational policy, such as emitting structured logs or sending alerts to an incident management system. Never include confidential descriptor contents or credentials in events/notifications.
 
-### 11.3. Các câu hỏi điều tra theo thứ tự
+### 11.3. Investigation Questions in Order
 
-| Câu hỏi | Nơi kiểm tra |
+| Question | Where to Check |
 | --- | --- |
-| Entity ref là gì? | kind, metadata.namespace, metadata.name |
-| Nguồn gốc entity ở đâu? | Location annotation, origin location và provider ID |
-| Có bản sao nào khác không? | Tìm ref trong các location/provider và hệ thống nguồn |
-| Lỗi ở ingestion hay processing? | Provider log, Catalog processing errors, event logs |
-| Có bị policy từ chối không? | Catalog rules và loại entity được phép |
-| Owner có tồn tại không? | Entity Group/User và relation được tạo |
-| Entity có orphan không? | Annotation backstage.io/orphan và parent/source graph |
-| Vì sao entity xuất hiện lại sau khi xóa? | Nguồn Location hoặc Provider vẫn đang phát entity |
+| What is the entity ref? | `kind`, `metadata.namespace`, `metadata.name` |
+| Where did the entity originate? | Location annotation, origin location, and provider ID |
+| Are there other copies? | Search for the ref across other locations/providers and source systems |
+| Is the error in ingestion or processing? | Provider logs, Catalog processing errors, event logs |
+| Was it rejected by policy? | Catalog rules and permitted entity types |
+| Does the owner exist? | Group/User entity and generated relations |
+| Is the entity orphaned? | `backstage.io/orphan` annotation and parent/source graph |
+| Why does the entity reappear after deletion? | A Location or Provider source is still emitting the entity |
 
-Để xác định nguồn, không chỉ nhìn metadata.name. Hãy kết hợp entity ref với location/origin và provider ownership.
+To pinpoint sources, never look at `metadata.name` alone. Combine entity ref with location/origin and provider ownership.
 
-## 12. Bảo vệ chất lượng dữ liệu khi mở rộng nguồn
+## 12. Safeguarding Data Quality as Sources Scale
 
-Khi Catalog kết nối thêm Git, LDAP, CMDB, cloud inventory và các hệ thống DevOps, nên thiết lập các kiểm soát sau:
+As the Catalog connects to more Git hosts, LDAP, CMDBs, cloud inventories, and DevOps tools, establish these controls:
 
-### 12.1. Chuẩn hóa hợp đồng dữ liệu
+### 12.1. Standardize Data Contracts
 
-- Quy định namespace mặc định và naming convention.
-- Thống nhất format entity ref và cách chuẩn hóa chữ thường.
-- Quy định các trường bắt buộc theo từng kind.
-- Chuẩn hóa owner reference, lifecycle, system và domain.
-- Gắn annotation nguồn gốc ổn định để có thể truy vết.
+- Define default namespaces and naming conventions.
+- Standardize entity ref formatting and lowercase normalization.
+- Specify required fields per kind.
+- Standardize owner references, lifecycle, system, and domain values.
+- Attach stable origin annotations for traceability.
 
-### 12.2. Quản lý quyền sở hữu nguồn
+### 12.2. Govern Source Ownership
 
-- Mỗi entity ref chỉ có một provider/location có trách nhiệm phát dữ liệu gốc.
-- Ghi rõ nguồn có thẩm quyền cho từng trường.
-- Có quy trình chuyển giao ownership giữa các provider.
-- Không cho hai integration độc lập cùng cập nhật một ref nếu chưa có cơ chế hợp nhất được kiểm soát.
+- Each entity ref has only one provider/location responsible for emitting base data.
+- Document the authoritative source for each field.
+- Maintain a handoff procedure when transferring ownership between providers.
+- Never allow two independent integrations to update the same ref without a controlled merge mechanism.
 
-### 12.3. Kiểm tra trước và sau ingestion
+### 12.3. Pre- and Post-Ingestion Checks
 
-- Kiểm tra YAML/schema trước khi merge vào repository.
-- Deduplicate theo entity ref trước khi gửi batch.
-- Theo dõi lỗi parse, policy và processor.
-- Kiểm tra relation đứt và owner không tồn tại bằng job riêng.
-- Theo dõi entity orphan và các provider không còn phát dữ liệu.
-- Đối soát snapshot nguồn với Catalog theo chu kỳ.
+- Validate YAML/schemas before merging into repositories.
+- Deduplicate by entity ref before sending batches.
+- Monitor parse, policy, and processor errors.
+- Check for broken relations and missing owners via a dedicated job.
+- Monitor orphaned entities and providers that stopped emitting data.
+- Periodically reconcile source snapshots against the Catalog.
 
-### 12.4. Vận hành an toàn
+### 12.4. Safe Operations
 
-Provider thường cần token để đọc SCM, CMDB hoặc IdP. Cấp quyền chỉ đọc nếu không cần ghi; giới hạn repository/organization; quản lý token bằng secret manager; đặt timeout, retry và backoff; không log token hoặc toàn bộ payload nhạy cảm.
+Providers often require tokens to read SCM, CMDB, or IdP APIs. Grant read-only permissions when writes are unnecessary; scope repositories/organizations; manage tokens in a secret manager; set timeouts, retries, and backoff; never log tokens or sensitive full payloads.
 
-Nếu cho phép người dùng đăng ký URL location, cần giới hạn loại URL và phạm vi backend được phép đọc. Catalog URL reader và location analysis có thể truy cập tài nguyên bên ngoài trong ngữ cảnh backend; cấu hình backend.reading.allow và quyền catalog.location.analyze cần được giới hạn theo threat model của hệ thống.
+If users are allowed to register URL locations, restrict allowed URL types and the scope the backend is permitted to read. The Catalog URL reader and location analysis can access external resources in backend context; `backend.reading.allow` and `catalog.location.analyze` permissions must be constrained according to the system threat model.
 
-## 13. Checklist xử lý sự cố
+## 13. Troubleshooting Checklist
 
-Khi entity bị lỗi, trùng hoặc không còn cập nhật, có thể dùng checklist:
+When an entity is broken, duplicated, or stops updating, use this checklist:
 
-- [ ] Xác định entity ref đầy đủ: kind, namespace và name.
-- [ ] Xác định Location/provider đang sở hữu entity.
-- [ ] Kiểm tra lỗi cú pháp, schema, kind rules và kiểu dữ liệu.
-- [ ] Tìm bản sao có cùng entity ref ở các location và provider khác.
-- [ ] Kiểm tra provider có phát trùng trong cùng page/batch/event không.
-- [ ] Kiểm tra có nhiều provider cùng claim một entity ref không.
-- [ ] Xác định nguồn có thẩm quyền và quy tắc precedence theo trường.
-- [ ] Phân loại lỗi cứng hay lỗi quan hệ mềm.
-- [ ] Kiểm tra entity processing errors, event logs và orphan annotation.
-- [ ] Sửa tại nguồn sở hữu; chỉ xóa entity sau khi xác minh không còn nguồn phát lại.
-- [ ] Chạy lại đồng bộ hoặc chờ processing/stitching hoàn tất rồi xác nhận trên Catalog API/UI.
+- [ ] Identify the complete entity ref: `kind`, `namespace`, and `name`.
+- [ ] Identify the Location/provider owning the entity.
+- [ ] Check syntax, schema, kind rules, and data types.
+- [ ] Search for duplicates sharing the same entity ref in other locations and providers.
+- [ ] Check whether the provider emitted duplicates within the same page/batch/event.
+- [ ] Check whether multiple providers claim the same entity ref.
+- [ ] Determine the authoritative source and per-field precedence rules.
+- [ ] Classify as a hard error or soft relation error.
+- [ ] Inspect entity processing errors, event logs, and orphan annotations.
+- [ ] Fix at the owning source; delete an entity only after verifying no source re-emits it.
+- [ ] Re-run sync or wait for processing/stitching to complete, then verify in the Catalog API/UI.
 
-## 14. Bài tập thực hành
+## 14. Hands-On Exercises
 
-### Bài tập A — Phân biệt entity trùng
+### Exercise A — Identifying Duplicate Entities
 
-Catalog nhận bốn descriptor:
+The Catalog receives four descriptors:
 
-| Bản ghi | kind | namespace | name |
+| Record | kind | namespace | name |
 | --- | --- | --- | --- |
 | A | Component | default | checkout-api |
 | B | Component | default | Checkout-API |
 | C | API | default | checkout-api |
 | D | Component | payments | checkout-api |
 
-Yêu cầu:
+Tasks:
 
-1. Bản ghi nào có cùng entity ref theo quy tắc mặc định?
-2. Bản ghi nào là entity khác nhưng có thể gây nhầm lẫn?
-3. Nếu A và B đến từ hai location, bạn sẽ điều tra nguồn nào có thẩm quyền ra sao?
+1. Which records share the same entity ref under default rules?
+2. Which records are distinct entities yet could cause user confusion?
+3. If A and B come from two locations, how would you investigate which source is authoritative?
 
-**Gợi ý:** A và B trùng ref vì tên so sánh không phân biệt hoa thường. C khác kind; D khác namespace. Hãy xác định location/origin của A và B trước khi quyết định bản nào cần sửa.
+**Hint:** A and B collide in ref because name comparison is case-insensitive. C has a different kind; D has a different namespace. Identify the location/origin of A and B before deciding which one to fix.
 
-### Bài tập B — Hai provider cùng phát một Component
+### Exercise B — Two Providers Emitting the Same Component
 
-Provider Git phát:
+The Git provider emits:
 
 ~~~yaml
 kind: Component
@@ -515,7 +515,7 @@ spec:
   owner: group:default/team-orders
 ~~~
 
-Provider CMDB phát:
+The CMDB provider emits:
 
 ~~~yaml
 kind: Component
@@ -526,16 +526,16 @@ spec:
   owner: group:default/platform
 ~~~
 
-Yêu cầu:
+Tasks:
 
-1. Xác định entity ref và vấn đề ownership.
-2. Chọn nguồn nào là authoritative source cho owner và giải thích.
-3. Thiết kế cách lấy resource ID từ CMDB mà không tạo thêm một Component trùng.
-4. Nêu cách phát hiện provider đang phát entity trùng trong cùng một page.
+1. Identify the entity ref and ownership problem.
+2. Choose which source is authoritative for owner and explain why.
+3. Design a way to pull the resource ID from the CMDB without creating a duplicate Component.
+4. Explain how to detect if a provider is emitting duplicate entities within the same page.
 
-### Bài tập C — Xử lý lỗi owner chưa tồn tại
+### Exercise C — Handling a Missing Owner Error
 
-Một Component hợp lệ về cú pháp khai báo:
+A syntactically valid Component declares:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -548,33 +548,33 @@ spec:
   owner: group:default/team-analytics
 ~~~
 
-Nhưng Group team-analytics chưa được đồng bộ vào Catalog.
+However, Group `team-analytics` has not been synced into the Catalog yet.
 
-Yêu cầu:
+Tasks:
 
-1. Vì sao đây có thể là lỗi quan hệ mềm?
-2. Vì sao processor không nên truy vấn Catalog cho từng entity để ném lỗi cứng khi Group chưa tồn tại?
-3. Đề xuất một job hoặc UI warning để thông báo owner reference chưa được giải quyết.
-4. Nếu Group được nạp sau đó, quan hệ có thể được hoàn thiện như thế nào trong các vòng processing tiếp theo?
+1. Why can this be treated as a soft relation error?
+2. Why should a processor not query the Catalog per entity to throw a hard error when the Group does not exist yet?
+3. Propose a job or UI warning to alert about unresolved owner references.
+4. Once the Group is ingested later, how can the relation be finalized in subsequent processing cycles?
 
-### Bài tập D — Entity biến mất sau khi provider bị gỡ
+### Exercise D — Entities Vanishing After Removing a Provider
 
-Một provider cmdb-services được loại khỏi backend sau khi nhóm nền tảng chuyển sang tích hợp mới. Một số Component do provider cũ tạo ra cũng biến mất.
+A `cmdb-services` provider was removed from the backend after the platform team switched to a new integration. Several Components created by the old provider also disappeared.
 
-Yêu cầu:
+Tasks:
 
-1. Giải thích vì sao entity có thể bị xóa khi provider không còn được cấu hình.
-2. Phân biệt orphanProviderStrategy với orphanStrategy.
-3. Đề xuất trình tự chuyển ownership sang provider mới mà không để Catalog mất dữ liệu ngoài ý muốn.
-4. Giải thích vì sao xóa entity bằng UID khi nguồn vẫn phát nó sẽ không giải quyết vấn đề.
+1. Explain why entities may be deleted when a provider is no longer configured.
+2. Distinguish `orphanProviderStrategy` from `orphanStrategy`.
+3. Propose a sequence to transfer ownership to the new provider without unintended Catalog data loss.
+4. Explain why deleting an entity by UID while a source still emits it will not solve the problem.
 
-## 15. Ghi nhớ
+## 15. Key Takeaways
 
-Catalog là hệ thống đồng bộ dữ liệu có nhiều giai đoạn: **ingestion, processing và stitching**. Entity được định danh bằng bộ ba **kind**, namespace và name; trùng tên hiển thị chưa chắc trùng entity ref, nhưng cùng ref phải có một nguồn sở hữu rõ ràng. Entity Provider quản lý tập dữ liệu từ nguồn; Processor biến đổi và làm giàu entity trong processing loop.
+The Catalog is a multi-stage data sync system: **ingestion, processing, and stitching**. Entities are identified by the triplet **kind**, `namespace`, and `name`; matching display names do not guarantee matching entity refs, while identical refs require a single clear owning source. Entity Providers manage source datasets; Processors transform and enrich entities in the processing loop.
 
-Khi xử lý metadata lỗi, hãy phân biệt lỗi cấu trúc với lỗi quan hệ mềm. Khi xử lý entity trùng, hãy deduplicate theo ref và xác định nguồn có thẩm quyền. Khi xử lý xóa hoặc orphan, hãy sửa ở đúng Location/Provider để dữ liệu không xuất hiện trở lại. Một Catalog đáng tin cậy cần có hợp đồng metadata, ownership nguồn, quan sát lỗi và quy trình chuyển giao dữ liệu rõ ràng.
+When handling metadata errors, distinguish structural failures from soft relation errors. When handling duplicates, deduplicate by ref and designate an authoritative source. When handling deletions or orphans, fix the root Location/Provider so stale data does not return. A reliable Catalog depends on metadata contracts, source ownership, error observability, and clear data handoff processes.
 
-## Tài liệu chính thức để đối chiếu
+## Official References for Verification
 
 - [The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/)
 - [Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/)

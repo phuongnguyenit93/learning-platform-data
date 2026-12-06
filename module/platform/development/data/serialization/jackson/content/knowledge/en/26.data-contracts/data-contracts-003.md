@@ -1,19 +1,19 @@
-# Phân biệt annotation ánh xạ và ràng buộc validation thực tế
+# Distinguishing Mapping Annotations from Actual Validation Constraints
 
-Khi xây dựng API nhận JSON, một DTO Java thường có nhiều annotation cùng lúc. Một số annotation thuộc Jackson, dùng để quyết định JSON được đọc hoặc ghi như thế nào. Một số annotation khác thuộc Jakarta Bean Validation, dùng để kiểm tra dữ liệu sau khi đã được ánh xạ thành object Java.
+When building an API that consumes JSON, a Java DTO often carries multiple annotations at the same time. Some annotations belong to Jackson and determine how JSON is read or written. Other annotations belong to Jakarta Bean Validation and validate the data after it has been mapped into a Java object.
 
-Hai nhóm annotation có thể xuất hiện cạnh nhau trên cùng một field, nhưng chúng giải quyết hai vấn đề khác nhau:
+The two groups of annotations may appear next to each other on the same field, yet they solve two different problems:
 
-- **Annotation ánh xạ (mapping):** mô tả tên property, kiểu JSON, định dạng, cách chuyển đổi, null handling, subtype hoặc việc property có tham gia serialize/deserialize hay không.
-- **Ràng buộc validation:** mô tả dữ liệu nào được xem là hợp lệ theo quy tắc của ứng dụng, ví dụ chuỗi không được để trống, số tiền phải dương, email phải đúng định dạng hoặc danh sách không vượt quá số phần tử cho phép.
+- **Mapping annotations:** describe property names, JSON types, formats, conversion behavior, null handling, subtypes, or whether a property participates in serialization/deserialization.
+- **Validation constraints:** describe what data is considered valid according to application rules—for example, a string must not be blank, a monetary amount must be positive, an email must match a valid format, or a list must not exceed the allowed element count.
 
-Jackson có thể đọc JSON hợp lệ về cú pháp và tạo được DTO, nhưng object đó vẫn có thể vi phạm quy tắc nghiệp vụ. Ngược lại, một giá trị có vẻ hợp lệ theo validation cũng không thể được kiểm tra nếu Jackson không ánh xạ được JSON vào kiểu Java trước đó.
+Jackson can read syntactically valid JSON and construct a DTO, yet that object can still violate business rules. Conversely, a seemingly valid value cannot be checked by validation if Jackson failed to map the JSON into Java types beforehand.
 
-Vì vậy, cần tách rõ các giai đoạn: parse JSON, ánh xạ JSON thành object, kiểm tra validation và cuối cùng mới xử lý nghiệp vụ.
+Therefore, you must clearly separate the stages: JSON parsing, JSON-to-object mapping, validation checking, and finally business processing.
 
-## 1. Mapping và validation trả lời hai câu hỏi khác nhau
+## 1. Mapping and Validation Answer Different Questions
 
-Giả sử API nhận yêu cầu tạo tài khoản:
+Suppose an API receives an account creation request:
 
 ```json
 {
@@ -23,25 +23,25 @@ Giả sử API nhận yêu cầu tạo tài khoản:
 }
 ```
 
-Jackson cần biết:
+Jackson needs to know:
 
-- `display_name` ánh xạ vào property Java nào?
-- `email_address` tương ứng với `email` hay một tên khác?
-- `age` là JSON number hay string?
-- Có cần chuyển đổi định dạng ngày, enum hoặc kiểu tùy biến không?
+- Which Java property does `display_name` map to?
+- Does `email_address` correspond to `email` or another name?
+- Is `age` a JSON number or string?
+- Do dates, enums, or custom types need format conversion?
 
-Đó là các câu hỏi về mapping.
+Those are mapping questions.
 
-Ứng dụng cần biết thêm:
+The application also needs to know:
 
-- Tên hiển thị có được để trống không?
-- Email có đúng định dạng và có bắt buộc không?
-- Người đăng ký có đủ tuổi theo quy định dịch vụ không?
-- Độ dài tên có nằm trong giới hạn không?
+- Can the display name be blank?
+- Is email properly formatted and required?
+- Does the registrant meet the service's minimum age requirement?
+- Is the name length within bounds?
 
-Đó là các câu hỏi về validation và nghiệp vụ.
+Those are validation and business questions.
 
-Một DTO có thể kết hợp cả hai nhóm:
+A DTO can combine both groups:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonProperty;
@@ -64,34 +64,34 @@ public class CreateAccountRequest {
     @Min(18)
     private Integer age;
 
-    // Getter và setter...
+    // Getters and setters...
 }
 ```
 
-`@JsonProperty` nói với Jackson tên JSON của property. `@NotBlank`, `@Size`, `@Email` và `@Min` là ràng buộc validation. Việc Jackson gán được giá trị vào field không có nghĩa các ràng buộc này đã được kiểm tra.
+`@JsonProperty` tells Jackson the JSON property name. `@NotBlank`, `@Size`, `@Email`, and `@Min` are validation constraints. The fact that Jackson assigns a value to a field does not mean those constraints have been checked.
 
-## 2. Những annotation Jackson thường gặp thuộc nhóm ánh xạ
+## 2. Common Jackson Annotations in the Mapping Group
 
-Các annotation dưới đây điều khiển cách Jackson đọc hoặc ghi JSON. Chúng không tự động thay thế Bean Validation.
+The annotations below control how Jackson reads or writes JSON. They do not automatically replace Bean Validation.
 
-| Annotation | Vai trò chính | Ví dụ |
+| Annotation | Primary Role | Example |
 | --- | --- | --- |
-| `@JsonProperty` | Đặt tên JSON hoặc chỉ định property tham gia mapping | Java `displayName` ↔ JSON `display_name` |
-| `@JsonAlias` | Chấp nhận tên thay thế khi deserialize | Nhận `email`, `email_address` hoặc `mail` |
-| `@JsonIgnore` | Bỏ qua property trong mapping theo cấu hình annotation | Không nhận/ghi field nội bộ |
-| `@JsonInclude` | Quy định khi nào property được ghi ra JSON | Bỏ null hoặc empty khi serialize |
-| `@JsonFormat` | Quy định hình thức biểu diễn/đọc một số kiểu | Định dạng ngày giờ hoặc shape số |
-| `@JsonCreator` | Chỉ định constructor/factory dùng để tạo object | Tạo DTO bất biến từ JSON |
-| `@JsonSetter` | Tùy chỉnh cách gán property, bao gồm null handling | Từ chối explicit JSON null |
-| `@JsonDeserialize` | Chọn deserializer hoặc cách chuyển đổi đầu vào | Đọc kiểu tùy biến |
-| `@JsonSerialize` | Chọn serializer đầu ra | Ghi value theo wire format riêng |
-| `@JsonTypeInfo` | Cấu hình thông tin subtype khi xử lý đa hình | Discriminator `kind` |
+| `@JsonProperty` | Sets the JSON name or marks a property as participating in mapping | Java `displayName` ↔ JSON `display_name` |
+| `@JsonAlias` | Accepts alternative names during deserialization | Accepts `email`, `email_address`, or `mail` |
+| `@JsonIgnore` | Excludes a property from mapping per annotation config | Do not read/write an internal field |
+| `@JsonInclude` | Controls when a property is written to JSON | Omit null or empty values when serializing |
+| `@JsonFormat` | Specifies how certain types are represented or read | Date-time format or numeric shape |
+| `@JsonCreator` | Designates constructor/factory used to create objects | Construct an immutable DTO from JSON |
+| `@JsonSetter` | Customizes property assignment, including null handling | Reject explicit JSON null |
+| `@JsonDeserialize` | Selects a deserializer or input conversion | Read a custom type |
+| `@JsonSerialize` | Selects an output serializer | Write value in a custom wire format |
+| `@JsonTypeInfo` | Configures subtype metadata for polymorphism | Discriminator `kind` |
 
-Ví dụ, `@JsonFormat` có thể yêu cầu ngày được đọc theo pattern cụ thể. Nếu chuỗi không parse được, Jackson báo lỗi mapping/format. Điều đó không giống một ràng buộc nghiệp vụ như “ngày đặt lịch phải nằm trong tương lai”. Pattern định dạng xác định chuỗi có thể chuyển thành kiểu ngày hay không; validation xác định ngày đã chuyển đổi có được chấp nhận hay không.
+For example, `@JsonFormat` can require a date to be parsed according to a specific pattern. If the string cannot be parsed, Jackson reports a mapping/format error. That is not the same as a business constraint like "the booking date must be in the future". The format pattern determines whether a string can be converted into a date type; validation determines whether the converted date is acceptable.
 
-## 3. @JsonProperty không có nghĩa là dữ liệu bắt buộc hợp lệ
+## 3. @JsonProperty Does Not Mean Data Is Required or Valid
 
-`@JsonProperty` thường được dùng để đặt tên property trong JSON:
+`@JsonProperty` is commonly used to set the property name in JSON:
 
 ```java
 public class CustomerRequest {
@@ -100,14 +100,14 @@ public class CustomerRequest {
 }
 ```
 
-Jackson dùng tên `customer_name` khi đọc/ghi theo cấu hình phù hợp. Annotation này không tự bảo đảm:
+Jackson uses the name `customer_name` when reading/writing according to appropriate settings. This annotation does not guarantee:
 
-- Property phải xuất hiện trong JSON.
-- Giá trị không được null.
-- Chuỗi không được rỗng hoặc chỉ chứa khoảng trắng.
-- Giá trị phải thỏa quy tắc nghiệp vụ.
+- That the property must appear in JSON.
+- That the value is non-null.
+- That the string is not empty or whitespace-only.
+- That the value satisfies business rules.
 
-Nếu cần bắt buộc giá trị sau khi ánh xạ, dùng ràng buộc validation phù hợp:
+If you need to require a value after mapping, use an appropriate validation constraint:
 
 ```java
 @JsonProperty("customer_name")
@@ -115,24 +115,24 @@ Nếu cần bắt buộc giá trị sau khi ánh xạ, dùng ràng buộc valida
 private String name;
 ```
 
-Ngay cả khi property có `@NotBlank`, validation chỉ chạy khi ứng dụng thực sự gọi Bean Validation, ví dụ thông qua `@Valid` trong Spring MVC hoặc `Validator.validate()` trong code Java. Chỉ gọi `ObjectMapper.readValue()` không tự động chạy toàn bộ constraint trên DTO.
+Even when a property has `@NotBlank`, validation only runs when the application actually invokes Bean Validation—for example via `@Valid` in Spring MVC or `Validator.validate()` in Java code. Calling `ObjectMapper.readValue()` alone does not automatically run all constraints on the DTO.
 
-### 3.1. required của @JsonProperty có phạm vi hạn chế
+### 3.1. @JsonProperty's required attribute has limited scope
 
-`@JsonProperty(required = true)` thường được hiểu nhầm là một validation bắt buộc tổng quát:
+`@JsonProperty(required = true)` is often misunderstood as a general-purpose required validation:
 
 ```java
 @JsonProperty(value = "customer_name", required = true)
 private String name;
 ```
 
-Thuộc tính `required` của Jackson chủ yếu có ý nghĩa với creator properties, chẳng hạn tham số constructor hoặc factory method được Jackson dùng để tạo object. Nó không phải cơ chế validation tổng quát bảo đảm mọi field/getter/setter thông thường luôn có mặt và khác null.
+Jackson's `required` attribute primarily applies to creator properties—such as constructor or factory method parameters used by Jackson to instantiate an object. It is not a general validation mechanism that guarantees every regular field/getter/setter is always present and non-null.
 
-Nếu hợp đồng yêu cầu một giá trị bắt buộc, hãy dùng Bean Validation như `@NotNull` hoặc `@NotBlank` và bảo đảm validation được kích hoạt. Nếu cần phân biệt property bị thiếu với property có JSON null ngay trong quá trình deserialize, hãy dùng creator/null handling phù hợp với hợp đồng và kiểm thử cả hai trường hợp.
+If the contract requires a mandatory value, use Bean Validation such as `@NotNull` or `@NotBlank` and ensure validation is triggered. If you need to distinguish a missing property from a property with JSON null during deserialization itself, use creator/null handling suited to the contract and test both cases.
 
-## 4. @JsonAlias chỉ là tên đầu vào thay thế
+## 4. @JsonAlias Is Only an Alternative Input Name
 
-`@JsonAlias` cho phép Jackson chấp nhận nhiều tên JSON cho cùng một property khi deserialize:
+`@JsonAlias` allows Jackson to accept multiple JSON names for the same property during deserialization:
 
 ```java
 public class CustomerRequest {
@@ -144,7 +144,7 @@ public class CustomerRequest {
 }
 ```
 
-Các payload sau có thể ánh xạ vào cùng property `email`:
+The following payloads can map to the same `email` property:
 
 ```json
 {"email_address":"an@example.com"}
@@ -158,35 +158,35 @@ Các payload sau có thể ánh xạ vào cùng property `email`:
 {"mail":"an@example.com"}
 ```
 
-Alias chủ yếu phục vụ chiều đọc. Khi serialize, tên chính theo cấu hình property được sử dụng. `@JsonAlias` không kiểm tra nội dung email và không làm cho property trở thành bắt buộc.
+Aliases apply mainly to the read direction. When serializing, the primary property name configured for the property is used. `@JsonAlias` does not validate email content and does not make the property required.
 
-Đây là cách hỗ trợ tương thích ngược khi API đổi tên field. Validation vẫn áp dụng trên property Java sau khi Jackson đã gán giá trị, bất kể input dùng alias nào.
+This is a way to support backward compatibility when an API renames a field. Validation still applies to the Java property after Jackson has assigned the value, regardless of which alias the input used.
 
-## 5. @JsonIgnore và @JsonInclude không phải constraint
+## 5. @JsonIgnore and @JsonInclude Are Not Constraints
 
-`@JsonIgnore` điều khiển việc property có tham gia quá trình ánh xạ hay không:
+`@JsonIgnore` controls whether a property participates in mapping:
 
 ```java
 @JsonIgnore
 private String internalToken;
 ```
 
-Nó không có nghĩa giá trị của `internalToken` hợp lệ hay không hợp lệ. Nếu field bị ignore, Jackson có thể không đọc hoặc ghi field đó theo cấu hình annotation; Bean Validation không biến `@JsonIgnore` thành quy tắc kiểm tra dữ liệu.
+It does not mean the value of `internalToken` is valid or invalid. When a field is ignored, Jackson skips reading or writing it according to the annotation configuration; Bean Validation does not turn `@JsonIgnore` into a data validation rule.
 
-`@JsonInclude` điều khiển việc serialize property, ví dụ:
+`@JsonInclude` controls property serialization, for example:
 
 ```java
 @JsonInclude(JsonInclude.Include.NON_NULL)
 private String middleName;
 ```
 
-Nếu `middleName` là null, property có thể bị bỏ khỏi JSON đầu ra. Điều này không có nghĩa null bị cấm khi nhận JSON. Inclusion là chính sách output; constraint như `@NotNull` là chính sách validation trên object.
+If `middleName` is null, the property may be omitted from the JSON output. This does not mean null is forbidden on JSON input. Inclusion is an output policy; a constraint like `@NotNull` is an object validation policy.
 
-Một DTO có thể có `@JsonInclude(NON_NULL)` nhưng vẫn chấp nhận null đầu vào nếu không có validation hoặc null handling khác. Hai hành vi cần được thiết kế riêng.
+A DTO can have `@JsonInclude(NON_NULL)` and still accept null on input unless other validation or null handling is configured. The two behaviors must be designed separately.
 
-## 6. @JsonFormat kiểm tra khả năng parse, không kiểm tra quy tắc nghiệp vụ
+## 6. @JsonFormat Checks Parseability, Not Business Rules
 
-Ví dụ property ngày:
+Example date property:
 
 ```java
 public class BookingRequest {
@@ -195,9 +195,9 @@ public class BookingRequest {
 }
 ```
 
-`@JsonFormat` giúp Jackson hiểu cách đọc/ghi giá trị ngày theo pattern. Một chuỗi sai định dạng như `"31/12/2026"` có thể không parse được theo `yyyy-MM-dd`.
+`@JsonFormat` tells Jackson how to read/write the date value according to a pattern. A malformed string like `"31/12/2026"` may fail to parse against `yyyy-MM-dd`.
 
-Nhưng một ngày parse thành công như `"2020-01-01"` vẫn có thể không hợp lệ nếu quy tắc nghiệp vụ yêu cầu ngày đặt lịch phải ở hiện tại hoặc tương lai. Ràng buộc như `@FutureOrPresent` mới biểu diễn điều kiện đó:
+However, a date that parses successfully such as `"2020-01-01"` can still be invalid if business rules require the booking date to be in the present or future. A constraint like `@FutureOrPresent` expresses that condition:
 
 ```java
 @JsonFormat(shape = JsonFormat.Shape.STRING, pattern = "yyyy-MM-dd")
@@ -205,31 +205,31 @@ Nhưng một ngày parse thành công như `"2020-01-01"` vẫn có thể không
 private LocalDate bookingDate;
 ```
 
-Hai annotation làm hai việc khác nhau: Jackson chuyển chuỗi thành `LocalDate`; Bean Validation so sánh ngày đã chuyển đổi với thời điểm hiện tại.
+The two annotations perform different jobs: Jackson converts the string into `LocalDate`; Bean Validation compares the converted date against the current time.
 
-## 7. @JsonSetter nulls và sự khác biệt giữa thiếu với null
+## 7. @JsonSetter nulls and the Difference Between Missing and Null
 
-Một property có thể rơi vào ba trạng thái khác nhau:
+A property can be in three distinct states:
 
 ```json
 {}
 ```
 
-Property không xuất hiện.
+The property is absent.
 
 ```json
 {"name": null}
 ```
 
-Property xuất hiện với JSON null.
+The property is present with JSON null.
 
 ```json
 {"name": ""}
 ```
 
-Property xuất hiện với chuỗi rỗng.
+The property is present with an empty string.
 
-`@JsonSetter` có thể cấu hình cách xử lý explicit null:
+`@JsonSetter` can configure how explicit null is handled:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonSetter;
@@ -241,33 +241,33 @@ public class CreateUserRequest {
 }
 ```
 
-Với cấu hình trên, khi JSON gửi rõ `"name": null`, Jackson từ chối trong quá trình deserialize. Nhưng nếu JSON bỏ hẳn `name`, setter có thể không được gọi và property có thể giữ giá trị mặc định hoặc giá trị khởi tạo. Do đó, `Nulls.FAIL` không thay thế việc kiểm tra property bắt buộc phải xuất hiện.
+With this configuration, when JSON explicitly sends `"name": null`, Jackson rejects it during deserialization. But if JSON omits `name` completely, the setter may not be called and the property may retain its default or initial value. Hence, `Nulls.FAIL` does not replace checking that a required property is present.
 
-Các lựa chọn `Nulls` thường dùng:
+Common `Nulls` options:
 
-| Giá trị | Ý nghĩa tổng quát |
+| Value | General Meaning |
 | --- | --- |
-| `SET` | Gán null theo hành vi thông thường |
-| `SKIP` | Bỏ qua việc gán khi input là null |
-| `FAIL` | Báo lỗi khi gặp explicit null |
-| `AS_EMPTY` | Dùng empty value do deserializer cung cấp |
-| `DEFAULT` | Dùng chính sách mặc định ở cấp property/configuration |
+| `SET` | Assigns null per normal behavior |
+| `SKIP` | Skips assignment when input is null |
+| `FAIL` | Throws an error on explicit null |
+| `AS_EMPTY` | Uses the empty value provided by the deserializer |
+| `DEFAULT` | Uses the default policy at property/configuration level |
 
-Null handling là một phần của quá trình mapping. Validation như `@NotNull` kiểm tra giá trị Java sau khi object đã được tạo. Tùy mục tiêu, có thể dùng cả hai: `Nulls.FAIL` để từ chối explicit null sớm và `@NotNull` để bảo vệ object ở mọi luồng tạo khác.
+Null handling is part of mapping. Validation like `@NotNull` checks the Java value after the object has been constructed. Depending on your goal, you can use both: `Nulls.FAIL` to reject explicit null early, and `@NotNull` to guard the object across all other creation paths.
 
-## 8. Jackson coercion cũng không phải validation nghiệp vụ
+## 8. Jackson Coercion Is Also Not Business Validation
 
-Jackson có thể chuyển đổi một số kiểu JSON sang kiểu Java theo coercion rules hoặc cấu hình `CoercionConfig`. Ví dụ, một số cấu hình có thể cho phép đọc chuỗi số thành integer hoặc xử lý empty string thành null/empty value.
+Jackson can convert certain JSON types into Java types according to coercion rules or `CoercionConfig`. For example, some configurations allow reading numeric strings as integers or treating empty strings as null/empty values.
 
-Giả sử:
+Suppose:
 
 ```json
 {"quantity":"12"}
 ```
 
-Nếu coercion cho phép, Jackson có thể ánh xạ chuỗi `"12"` thành `int` hoặc `Integer`. Điều đó chỉ cho biết dữ liệu có thể chuyển đổi theo chính sách mapper; nó không bảo đảm quantity lớn hơn 0 hoặc không vượt giới hạn kho hàng.
+If coercion allows it, Jackson can map the string `"12"` to `int` or `Integer`. That only indicates the data is convertible under the mapper policy; it does not ensure quantity is greater than 0 or within warehouse stock limits.
 
-Ràng buộc nghiệp vụ cần được mô tả riêng:
+Business constraints must be declared separately:
 
 ```java
 @Positive
@@ -275,38 +275,38 @@ Ràng buộc nghiệp vụ cần được mô tả riêng:
 private Integer quantity;
 ```
 
-Nếu hợp đồng yêu cầu JSON number chứ không chấp nhận string, hãy cấu hình coercion chặt hơn hoặc dùng kiểu/deserialize policy phù hợp. Validation không nhất thiết phát hiện được sự khác biệt giữa number `12` và string `"12"` sau khi Jackson đã coercion cả hai thành cùng một `Integer`.
+If the contract requires a JSON number and does not accept strings, configure stricter coercion or use an appropriate type/deserialization policy. Validation will not necessarily detect the difference between number `12` and string `"12"` after Jackson has coerced both into the same `Integer`.
 
-Đây là lý do cần quyết định rõ hợp đồng ở cả hai tầng:
+This is why the contract needs clear decisions at both layers:
 
-- Jackson mapping quy định dạng JSON nào được chấp nhận và chuyển đổi thành kiểu Java.
-- Validation quy định giá trị Java nào được phép tiếp tục vào nghiệp vụ.
+- Jackson mapping specifies which JSON shapes are accepted and converted into Java types.
+- Validation specifies which Java values are allowed to proceed into business logic.
 
-## 9. Jakarta Bean Validation là gì?
+## 9. What Is Jakarta Bean Validation?
 
-Jakarta Bean Validation định nghĩa API chuẩn để khai báo và thực thi các ràng buộc trên object Java. Các annotation thường được import từ `jakarta.validation.constraints`.
+Jakarta Bean Validation defines a standard API for declaring and executing constraints on Java objects. Annotations are typically imported from `jakarta.validation.constraints`.
 
-Các constraint phổ biến:
+Common constraints:
 
-| Constraint | Ý nghĩa |
+| Constraint | Meaning |
 | --- | --- |
-| `@NotNull` | Giá trị Java không được null |
-| `@NotBlank` | Chuỗi không null và phải có ít nhất một ký tự không phải whitespace |
-| `@NotEmpty` | Chuỗi/collection/map/array không null và không rỗng |
-| `@Size(min, max)` | Giới hạn kích thước chuỗi hoặc số phần tử của container |
-| `@Min` / `@Max` | Giới hạn số nguyên theo cận dưới/trên |
-| `@DecimalMin` / `@DecimalMax` | Giới hạn số thập phân theo cận dưới/trên |
-| `@Positive` / `@PositiveOrZero` | Số phải dương hoặc không âm |
-| `@Negative` / `@NegativeOrZero` | Số phải âm hoặc không dương |
-| `@Email` | Kiểm tra chuỗi theo quy tắc email của provider |
-| `@Pattern` | Chuỗi phải khớp regular expression |
-| `@Past` / `@PastOrPresent` | Ngày/thời điểm phải ở quá khứ hoặc không muộn hơn hiện tại |
-| `@Future` / `@FutureOrPresent` | Ngày/thời điểm phải ở tương lai hoặc không sớm hơn hiện tại |
-| `@AssertTrue` / `@AssertFalse` | Giá trị boolean phải đúng/sai theo constraint |
+| `@NotNull` | Java value must not be null |
+| `@NotBlank` | String must be non-null and have at least one non-whitespace character |
+| `@NotEmpty` | String/collection/map/array must not be null or empty |
+| `@Size(min, max)` | String length or container element count bounds |
+| `@Min` / `@Max` | Integer lower/upper bounds |
+| `@DecimalMin` / `@DecimalMax` | Decimal lower/upper bounds |
+| `@Positive` / `@PositiveOrZero` | Number must be positive or non-negative |
+| `@Negative` / `@NegativeOrZero` | Number must be negative or non-positive |
+| `@Email` | Checks string against the provider's email rules |
+| `@Pattern` | String must match a regular expression |
+| `@Past` / `@PastOrPresent` | Date/instant must be in the past or no later than present |
+| `@Future` / `@FutureOrPresent` | Date/instant must be in the future or no earlier than present |
+| `@AssertTrue` / `@AssertFalse` | Boolean value must be true/false per constraint |
 
-Constraint có ý nghĩa riêng. Ví dụ, `@Email` không thay thế `@NotBlank`: nhiều provider xem null hoặc chuỗi rỗng là hợp lệ đối với `@Email`, vì việc bắt buộc nhập giá trị là nhiệm vụ của constraint khác. Nếu email vừa bắt buộc vừa phải đúng định dạng, thường kết hợp `@NotBlank` và `@Email`.
+Each constraint has its own semantics. For instance, `@Email` does not replace `@NotBlank`: many providers treat null or an empty string as valid for `@Email` because requiring a value is the job of another constraint. If an email must both be provided and well-formed, combine `@NotBlank` and `@Email`.
 
-## 10. Ví dụ DTO kết hợp mapping và validation
+## 10. Example DTO Combining Mapping and Validation
 
 ```java
 import com.fasterxml.jackson.annotation.JsonAlias;
@@ -319,43 +319,43 @@ import jakarta.validation.constraints.Size;
 
 public class CreateAccountRequest {
     @JsonProperty("display_name")
-    @NotBlank(message = "Tên hiển thị không được để trống")
-    @Size(max = 80, message = "Tên hiển thị không được vượt quá 80 ký tự")
+    @NotBlank(message = "Display name must not be blank")
+    @Size(max = 80, message = "Display name must not exceed 80 characters")
     private String displayName;
 
     @JsonProperty("email_address")
     @JsonAlias("email")
-    @NotBlank(message = "Email là bắt buộc")
-    @Email(message = "Email không đúng định dạng")
+    @NotBlank(message = "Email is required")
+    @Email(message = "Email format is invalid")
     private String email;
 
     @JsonProperty("age")
-    @NotNull(message = "Tuổi là bắt buộc")
-    @Min(value = 18, message = "Tuổi phải từ 18 trở lên")
+    @NotNull(message = "Age is required")
+    @Min(value = 18, message = "Age must be at least 18")
     private Integer age;
 
-    // Getter và setter...
+    // Getters and setters...
 }
 ```
 
-Các annotation Jackson xác định cách JSON được ánh xạ:
+The Jackson annotations specify how JSON is mapped:
 
-- `display_name` gắn với `displayName`.
-- `email_address` là tên chính, `email` là alias khi đọc.
-- `age` ánh xạ vào property số nguyên.
+- `display_name` binds to `displayName`.
+- `email_address` is the primary name, with `email` as a read alias.
+- `age` maps to an integer property.
 
-Các constraint xác định dữ liệu sau mapping có hợp lệ không:
+The constraints specify whether the post-mapping data is valid:
 
-- Tên không được null, rỗng hoặc chỉ có khoảng trắng.
-- Tên không vượt quá 80 ký tự.
-- Email phải có giá trị và đúng định dạng.
-- Tuổi phải được cung cấp và ít nhất là 18.
+- Name must not be null, empty, or whitespace-only.
+- Name must not exceed 80 characters.
+- Email must be present and well-formed.
+- Age must be provided and at least 18.
 
-Nếu JSON không thể parse thành kiểu Java, lỗi xảy ra trước validation. Nếu JSON parse và bind thành object nhưng `age = 16`, validation sẽ báo vi phạm `@Min`.
+If JSON cannot be parsed into the Java type, an error occurs before validation. If JSON parses and binds into the object with `age = 16`, validation reports a `@Min` violation.
 
-## 11. @Valid để kiểm tra object lồng nhau
+## 11. @Valid for Validating Nested Objects
 
-Constraint trên DTO con không tự động được duyệt chỉ vì object cha có property đó. Cần cascade validation bằng `@Valid`:
+Constraints on a child DTO are not evaluated automatically merely because a parent object has that property. You need cascade validation with `@Valid`:
 
 ```java
 import jakarta.validation.Valid;
@@ -372,7 +372,7 @@ public class CreateOrderRequest {
 }
 ```
 
-DTO con:
+Child DTO:
 
 ```java
 public class CustomerRequest {
@@ -385,9 +385,9 @@ public class CustomerRequest {
 }
 ```
 
-Khi validator kiểm tra `CreateOrderRequest`, `@Valid` yêu cầu đi tiếp vào `CustomerRequest` và `AddressRequest` để kiểm tra constraint bên trong.
+When the validator checks `CreateOrderRequest`, `@Valid` tells it to descend into `CustomerRequest` and `AddressRequest` to validate their internal constraints.
 
-Với collection, có thể kết hợp container element validation:
+For collections, you can combine container element validation:
 
 ```java
 public class CreateOrderRequest {
@@ -396,19 +396,19 @@ public class CreateOrderRequest {
 }
 ```
 
-Ở đây:
+Here:
 
-- `@NotEmpty` yêu cầu danh sách có ít nhất một phần tử.
-- `@NotNull` trên type argument yêu cầu mỗi phần tử không null.
-- `@Valid` cascade vào từng `OrderLineRequest`.
+- `@NotEmpty` requires the list to have at least one element.
+- `@NotNull` on the type argument requires each element to be non-null.
+- `@Valid` cascades into each `OrderLineRequest`.
 
-Nếu thiếu `@Valid`, constraint trong DTO con có thể không được kiểm tra khi chỉ validate object cha.
+Without `@Valid`, constraints inside child DTOs may not be checked when only the parent object is validated.
 
-## 12. Gọi Bean Validation trực tiếp trong Java
+## 12. Invoking Bean Validation Directly in Java
 
-Bean Validation không phụ thuộc vào Jackson. Ứng dụng có thể tạo object bằng constructor, builder, database mapper hoặc test rồi gọi validator.
+Bean Validation does not depend on Jackson. An application can construct an object via constructor, builder, database mapper, or test and invoke the validator directly.
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.validation.Validation;
@@ -439,13 +439,13 @@ try (ValidatorFactory factory = Validation.buildDefaultValidatorFactory()) {
 }
 ```
 
-`Validator.validate()` trả về tập `ConstraintViolation`. Nếu tập rỗng, object không vi phạm các constraint được áp dụng trong validation group hiện tại. Nếu có phần tử, mỗi violation chứa property path, message, invalid value và constraint descriptor.
+`Validator.validate()` returns a set of `ConstraintViolation` objects. If the set is empty, the object violates no constraints active in the current validation group. If non-empty, each violation holds the property path, message, invalid value, and constraint descriptor.
 
-Để thực thi validation, ứng dụng cần có Bean Validation provider trên classpath. Chỉ thêm annotation API mà không có provider triển khai có thể khiến việc tạo `ValidatorFactory` thất bại.
+To execute validation, the application needs a Bean Validation provider on the classpath. Adding only the annotation API without a provider implementation can cause `ValidatorFactory` creation to fail.
 
-## 13. Validation trong Spring MVC sau khi Jackson deserialize
+## 13. Validation in Spring MVC After Jackson Deserialization
 
-Trong Spring MVC, một request body JSON thường đi qua các bước:
+In Spring MVC, a JSON request body typically flows through these steps:
 
 ```text
 HTTP request body
@@ -459,12 +459,12 @@ CreateAccountRequest
        ▼
 @Valid / Bean Validation
        │
-       ├── Có constraint violation → trả lỗi validation
+       ├── Constraint violations → return validation error
        │
-       └── Hợp lệ → gọi controller/service
+       └── Valid → invoke controller/service
 ```
 
-Controller có thể khai báo:
+The controller can declare:
 
 ```java
 @PostMapping("/accounts")
@@ -476,13 +476,13 @@ public ResponseEntity<Void> create(
 }
 ```
 
-Spring dùng message converter để deserialize JSON trước. Khi object được tạo, `@Valid` kích hoạt Bean Validation trên request object. Nếu constraint vi phạm, Spring MVC thường ném `MethodArgumentNotValidException` và trả phản hồi lỗi validation theo cấu hình ứng dụng.
+Spring uses the message converter to deserialize the JSON first. Once the object is created, `@Valid` triggers Bean Validation on the request object. If constraints are violated, Spring MVC normally throws `MethodArgumentNotValidException` and returns a validation error response according to application configuration.
 
-Nếu JSON sai cú pháp hoặc không ánh xạ được vào DTO, lỗi xảy ra ở bước message conversion trước khi validation có thể chạy. Trong Spring, lỗi đọc body thường được thể hiện bằng `HttpMessageNotReadableException` với nguyên nhân Jackson bên dưới.
+If the JSON is syntactically invalid or fails to map to the DTO, the error occurs during message conversion before validation can run. In Spring, body-reading failures are usually represented by `HttpMessageNotReadableException` with an underlying Jackson cause.
 
-### 13.1. Phụ thuộc validation trong Spring Boot
+### 13.1. Validation dependencies in Spring Boot
 
-Với Spring Boot, cần có starter validation phù hợp với phiên bản ứng dụng, ví dụ:
+With Spring Boot, you need the validation starter matching your application version, for example:
 
 ```gradle
 dependencies {
@@ -490,18 +490,18 @@ dependencies {
 }
 ```
 
-Spring Boot 3 sử dụng namespace `jakarta.validation.*`; dự án Spring Boot 2 cũ thường sử dụng `javax.validation.*`. Không trộn annotation API của hai namespace trong cùng một ứng dụng nếu dependency stack không hỗ trợ chúng.
+Spring Boot 3 uses the `jakarta.validation.*` namespace; older Spring Boot 2 projects typically use `javax.validation.*`. Do not mix annotation APIs from both namespaces in the same application if the dependency stack does not support them.
 
-`@Valid` là annotation chuẩn của Jakarta Bean Validation dùng để cascade. `@Validated` là annotation của Spring, thường được dùng khi cần validation group hoặc method validation theo cơ chế Spring. Với một request DTO đơn giản, `@Valid` trên `@RequestBody` thường là đủ.
+`@Valid` is the standard Jakarta Bean Validation annotation used for cascading. `@Validated` is a Spring annotation typically used when validation groups or Spring-style method validation are needed. For a simple request DTO, `@Valid` on `@RequestBody` is usually sufficient.
 
-## 14. @Valid và @Validated khác nhau
+## 14. Differences Between @Valid and @Validated
 
-| Annotation | Nguồn | Vai trò thường gặp |
+| Annotation | Origin | Common Role |
 | --- | --- | --- |
-| `@Valid` | Jakarta Validation | Kích hoạt cascade validation trên object/field lồng nhau; dùng được trong nhiều tích hợp như Spring MVC |
-| `@Validated` | Spring Framework | Kích hoạt validation trong Spring và hỗ trợ chỉ định validation groups; thường dùng trên bean/service hoặc method |
+| `@Valid` | Jakarta Validation | Triggers cascade validation on nested objects/fields; works in many integrations such as Spring MVC |
+| `@Validated` | Spring Framework | Triggers validation in Spring and supports specifying validation groups; commonly used on beans/services or methods |
 
-Ví dụ dùng group:
+Example using groups:
 
 ```java
 public interface CreateGroup {}
@@ -513,34 +513,34 @@ public class UserRequest {
 }
 ```
 
-Controller hoặc service có thể dùng cơ chế Spring hỗ trợ để chọn group phù hợp. Nếu chỉ dùng `@Valid` mà không cấu hình group khác, validation thường chạy với `Default` group.
+Controllers or services can use Spring-supported mechanisms to select the appropriate group. If you use only `@Valid` without configuring another group, validation typically runs with the `Default` group.
 
-Validation group hữu ích khi cùng một DTO có quy tắc khác nhau cho create và update. Tuy nhiên, nếu quy tắc khác nhau quá nhiều, DTO riêng cho từng use case thường dễ hiểu hơn.
+Validation groups are useful when the same DTO has different rules for create and update. However, if the rules differ too much, separate DTOs per use case are usually easier to understand.
 
-## 15. Phân biệt property bị thiếu, null, empty và blank trong validation
+## 15. Distinguishing Missing, Null, Empty, and Blank Properties in Validation
 
-Các trạng thái sau không giống nhau:
+The following states are not identical:
 
-| Giá trị Java sau mapping | `@NotNull` | `@NotEmpty` | `@NotBlank` |
+| Java Value After Mapping | `@NotNull` | `@NotEmpty` | `@NotBlank` |
 | --- | --- | --- | --- |
-| `null` | Vi phạm | Vi phạm | Vi phạm |
-| `""` | Hợp lệ | Vi phạm | Vi phạm |
-| `"   "` | Hợp lệ | Hợp lệ theo kiểm tra độ dài thông thường | Vi phạm |
-| `"An"` | Hợp lệ | Hợp lệ | Hợp lệ |
+| `null` | Violated | Violated | Violated |
+| `""` | Valid | Violated | Violated |
+| `"   "` | Valid | Valid per standard length check | Violated |
+| `"An"` | Valid | Valid | Valid |
 
-`@NotEmpty` kiểm tra không null và kích thước lớn hơn 0; chuỗi chỉ có whitespace vẫn có độ dài lớn hơn 0. `@NotBlank` dành cho chuỗi và yêu cầu có ít nhất một ký tự không phải whitespace.
+`@NotEmpty` checks non-null and size greater than 0; a whitespace-only string still has length greater than 0. `@NotBlank` is for strings and requires at least one non-whitespace character.
 
-Property bị thiếu trong JSON không phải một giá trị Java riêng biệt sau khi object đã được tạo. Nếu DTO field không được gán, nó thường giữ giá trị mặc định:
+A missing property in JSON is not a distinct Java value after the object has been constructed. If a DTO field is not assigned, it usually retains its default value:
 
-- Reference type thường là `null` nếu không có giá trị khởi tạo.
-- Primitive `int` mặc định là `0`.
-- Primitive `boolean` mặc định là `false`.
+- Reference types are typically `null` if uninitialized.
+- Primitive `int` defaults to `0`.
+- Primitive `boolean` defaults to `false`.
 
-Do đó, `@NotNull` trên `Integer` có thể phát hiện field thiếu sau khi mapping vì giá trị là null; `@NotNull` trên primitive `int` không thể phân biệt field thiếu với giá trị `0`. Nếu cần phân biệt, dùng wrapper type (`Integer`, `Boolean`) hoặc creator/property presence handling phù hợp.
+Therefore, `@NotNull` on `Integer` can detect a missing field after mapping because its value is null; `@NotNull` on primitive `int` cannot distinguish a missing field from `0`. When you need to distinguish them, use wrapper types (`Integer`, `Boolean`) or appropriate creator/property-presence handling.
 
-## 16. @NotNull không đồng nghĩa với @JsonSetter(nulls = FAIL)
+## 16. @NotNull Is Not Equivalent to @JsonSetter(nulls = FAIL)
 
-Hai annotation này có thời điểm và phạm vi khác nhau:
+These two annotations differ in timing and scope:
 
 ```java
 @JsonSetter(nulls = Nulls.FAIL)
@@ -548,20 +548,20 @@ Hai annotation này có thời điểm và phạm vi khác nhau:
 private String reference;
 ```
 
-- `@JsonSetter(nulls = FAIL)` từ chối explicit JSON null trong quá trình Jackson deserialize property.
-- `@NotNull` kiểm tra giá trị Java sau khi object đã được tạo và Bean Validation chạy.
+- `@JsonSetter(nulls = FAIL)` rejects explicit JSON null while Jackson is deserializing the property.
+- `@NotNull` checks the Java value after the object has been constructed and Bean Validation runs.
 
-Nếu field bị thiếu, `@JsonSetter(nulls = FAIL)` không nhất thiết được kích hoạt vì setter không nhận explicit null. `@NotNull` có thể phát hiện giá trị còn null khi validator kiểm tra object.
+If a field is missing, `@JsonSetter(nulls = FAIL)` is not necessarily triggered because the setter receives no explicit null. `@NotNull` can catch a remaining null value when the validator checks the object.
 
-Kết hợp hai cơ chế có thể hữu ích nếu muốn lỗi null bị phát hiện sớm trong mapping và vẫn muốn bảo vệ object khi được tạo từ các nguồn khác. Nhưng nếu chỉ cần kiểm tra DTO sau khi deserialize, Bean Validation có thể đủ.
+Combining both can be useful if you want null errors caught early during mapping while still protecting the object when constructed from other sources. If you only need to validate a DTO after deserialization, Bean Validation may be enough.
 
-## 17. Ràng buộc cấp class và quy tắc nghiệp vụ liên quan nhiều field
+## 17. Class-Level Constraints and Multi-Field Business Rules
 
-Không phải mọi quy tắc đều thuộc một field. Ví dụ `startDate` phải trước `endDate`, hoặc ít nhất một trong hai trường `phone` và `email` phải có giá trị.
+Not every rule belongs to a single field. For example, `startDate` must precede `endDate`, or at least one of `phone` and `email` must be provided.
 
-Có thể dùng class-level constraint với annotation tùy biến hoặc một số constraint chuẩn phù hợp.
+You can use a class-level constraint with a custom annotation or suitable standard constraints.
 
-Ví dụ ý tưởng cho ngày bắt đầu/kết thúc:
+Conceptual example for start/end dates:
 
 ```java
 @ValidDateRange
@@ -571,45 +571,45 @@ public class BookingRequest {
 }
 ```
 
-`@ValidDateRange` là constraint do ứng dụng định nghĩa, với `ConstraintValidator` kiểm tra quan hệ giữa hai field. Đây là validation nghiệp vụ; Jackson chỉ cần ánh xạ từng chuỗi ngày thành `LocalDate` theo định dạng đã định.
+`@ValidDateRange` is an application-defined constraint whose `ConstraintValidator` checks the relationship between the two fields. This is business/data validation; Jackson only needs to map each date string into `LocalDate` according to the defined format.
 
-Không nên cố mã hóa quy tắc liên-field bằng cách đặt nhiều annotation mapping trên từng field. Mapping tập trung vào việc chuyển JSON thành mô hình; validation kiểm tra tính nhất quán của mô hình đó.
+Do not try to encode cross-field rules by piling mapping annotations onto individual fields. Mapping focuses on turning JSON into a model; validation checks the consistency of that model.
 
-## 18. Validation không thay thế kiểm tra bảo mật và quyền nghiệp vụ
+## 18. Validation Does Not Replace Security and Business Authorization Checks
 
-Một DTO vượt qua Bean Validation không có nghĩa request được phép thực hiện hành động. Ví dụ:
+Passing Bean Validation does not mean the request is authorized to perform the action. For example:
 
-- `@Positive` xác nhận số tiền lớn hơn 0, nhưng không xác nhận người dùng có quyền thanh toán số tiền đó.
-- `@Size(max = 100)` giới hạn kích thước chuỗi, nhưng không ngăn SQL injection nếu code vẫn xây dựng query không an toàn.
-- `@Email` kiểm tra hình thức địa chỉ, nhưng không chứng minh mailbox tồn tại hoặc người gửi sở hữu địa chỉ đó.
-- `@Pattern` xác nhận chuỗi khớp regex, nhưng không thay thế authorization.
+- `@Positive` verifies that an amount is greater than 0, not that the user has permission to pay that amount.
+- `@Size(max = 100)` bounds string length, not SQL injection if code builds unsafe queries.
+- `@Email` checks address syntax, not that the mailbox exists or the sender owns it.
+- `@Pattern` confirms a string matches a regex, not authorization.
 
-Sau mapping và validation, ứng dụng vẫn cần thực hiện kiểm tra domain, authorization, uniqueness, trạng thái hiện tại và các quy tắc phụ thuộc database/service.
+After mapping and validation, the application still must perform domain checks, authorization, uniqueness checks, current-state checks, and rules depending on databases or services.
 
-## 19. Thứ tự xử lý và cách phân loại lỗi
+## 19. Processing Order and Error Classification
 
-Một request JSON thường trải qua các giai đoạn sau:
+A JSON request typically goes through these stages:
 
-| Giai đoạn | Thành phần | Ví dụ lỗi |
+| Stage | Component | Error Example |
 | --- | --- | --- |
-| 1. Đọc byte và parse JSON | Jackson Core | JSON thiếu dấu ngoặc, dấu phẩy hoặc dấu nháy |
-| 2. Ánh xạ JSON vào DTO | Jackson Databind | Token không khớp kiểu, ngày không parse được, creator không hợp lệ |
-| 3. Validation object | Jakarta Bean Validation | `@NotBlank`, `@Min`, `@Email` bị vi phạm |
-| 4. Kiểm tra domain | Service/domain model | Ngày kết thúc trước ngày bắt đầu, tài khoản đã tồn tại |
-| 5. Authorization | Security/application | Người dùng không có quyền thao tác |
-| 6. Persist và xử lý nghiệp vụ | Repository/service | Vi phạm unique constraint, trạng thái thay đổi đồng thời |
+| 1. Read bytes and parse JSON | Jackson Core | JSON missing a brace, comma, or quote |
+| 2. Map JSON into DTO | Jackson Databind | Token mismatches type, unparseable date, invalid creator |
+| 3. Object validation | Jakarta Bean Validation | `@NotBlank`, `@Min`, `@Email` violated |
+| 4. Domain checks | Service/domain model | End date before start date, account already exists |
+| 5. Authorization | Security/application | User lacks permission for the operation |
+| 6. Persist and business execution | Repository/service | Unique constraint violation, concurrent state change |
 
-Đừng gộp mọi lỗi thành “JSON không hợp lệ”. JSON có thể hợp lệ về cú pháp nhưng sai kiểu mapping; object có thể map thành công nhưng vi phạm constraint; object có thể vượt validation nhưng vẫn không được phép theo domain hoặc authorization.
+Do not lump every error into "invalid JSON". JSON can be syntactically valid yet fail type mapping; an object can map cleanly yet violate constraints; an object can pass validation yet still be disallowed by domain rules or authorization.
 
-## 20. Gợi ý xử lý lỗi trong API
+## 20. Suggested Error Handling in APIs
 
-Trong Spring MVC, có thể phân loại lỗi theo exception:
+In Spring MVC, you can classify errors by exception:
 
-- `HttpMessageNotReadableException`: body không đọc/deserialize được, thường do JSON syntax, token shape hoặc format mapping.
-- `MethodArgumentNotValidException`: DTO đã được bind nhưng có constraint violation khi `@Valid` chạy.
-- Exception domain riêng: dữ liệu đã qua validation cơ bản nhưng vi phạm quy tắc nghiệp vụ.
+- `HttpMessageNotReadableException`: the body could not be read/deserialized, usually due to JSON syntax, token shape, or mapping format.
+- `MethodArgumentNotValidException`: the DTO was bound, but constraint violations occurred when `@Valid` ran.
+- Dedicated domain exceptions: data passed basic validation but violated business rules.
 
-Phản hồi API nên giúp client biết field nào sai và vì sao, nhưng tránh trả stack trace hoặc thông tin nội bộ. Ví dụ cấu trúc lỗi validation:
+API responses should tell the client which field failed and why, while avoiding stack traces or internal details. Example validation error structure:
 
 ```json
 {
@@ -617,23 +617,23 @@ Phản hồi API nên giúp client biết field nào sai và vì sao, nhưng tr�
   "errors": [
     {
       "field": "email",
-      "message": "Email không đúng định dạng"
+      "message": "Email format is invalid"
     },
     {
       "field": "age",
-      "message": "Tuổi phải từ 18 trở lên"
+      "message": "Age must be at least 18"
     }
   ]
 }
 ```
 
-Lỗi mapping có thể dùng mã khác, chẳng hạn `INVALID_REQUEST_FORMAT`, vì client cần biết JSON không thể được đọc vào request model. Tách mã lỗi giúp frontend, API consumer và log vận hành xác định đúng giai đoạn xảy ra lỗi.
+Mapping errors can use a different code, such as `INVALID_REQUEST_FORMAT`, because the client needs to know the JSON could not be read into the request model. Separating error codes helps frontends, API consumers, and operational logs pinpoint the exact stage where the failure occurred.
 
-## 21. Kiểm thử riêng mapping và validation
+## 21. Testing Mapping and Validation Separately
 
-Nên kiểm thử hai trách nhiệm độc lập.
+You should test the two responsibilities independently.
 
-### 21.1. Test mapping
+### 21.1. Testing mapping
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -654,9 +654,9 @@ assertEquals("an@example.com", request.getEmail());
 assertEquals(20, request.getAge());
 ```
 
-Test này xác nhận tên property và alias được ánh xạ đúng. Nó không chứng minh constraint đã được chạy.
+This test confirms property names and aliases map correctly. It does not prove that constraints were run.
 
-### 21.2. Test validation
+### 21.2. Testing validation
 
 ```java
 Validator validator = Validation.buildDefaultValidatorFactory().getValidator();
@@ -672,57 +672,57 @@ Set<ConstraintViolation<CreateAccountRequest>> violations =
 assertFalse(violations.isEmpty());
 ```
 
-Test này xác nhận constraint được thực thi trên object Java. Nó không kiểm tra tên JSON hoặc coercion.
+This test confirms constraints are enforced on the Java object. It does not test JSON names or coercion.
 
-### 21.3. Test tích hợp cả hai giai đoạn
+### 21.3. Integration testing both stages
 
-Một test tích hợp có thể deserialize JSON thành DTO rồi gọi validator, tương tự pipeline HTTP. Nên có các trường hợp:
+An integration test can deserialize JSON into a DTO and then call the validator, mirroring the HTTP pipeline. Include cases for:
 
-- JSON đúng cấu trúc, dữ liệu hợp lệ.
-- JSON đúng cấu trúc, dữ liệu vi phạm constraint.
-- JSON sai cú pháp.
-- JSON đúng cú pháp nhưng token không khớp kiểu Java.
-- Property bị thiếu.
-- Property explicit null.
-- Chuỗi rỗng và chuỗi chỉ có whitespace.
-- Alias cũ và tên property mới.
+- Well-structured JSON with valid data.
+- Well-structured JSON with data violating constraints.
+- Syntactically invalid JSON.
+- Syntactically valid JSON with tokens mismatching Java types.
+- Missing properties.
+- Explicit null properties.
+- Empty strings and whitespace-only strings.
+- Legacy aliases and new property names.
 
-Việc tách test mapping và validation giúp xác định lỗi nằm ở tầng nào khi test thất bại.
+Separating mapping tests and validation tests helps identify which layer is broken when a test fails.
 
-## 22. Chọn annotation theo đúng mục đích
+## 22. Choosing Annotations by Purpose
 
-| Yêu cầu | Công cụ phù hợp |
+| Requirement | Appropriate Tool |
 | --- | --- |
-| Đổi tên field JSON | `@JsonProperty` |
-| Chấp nhận tên cũ khi đọc | `@JsonAlias` |
-| Bỏ property khỏi JSON mapping | `@JsonIgnore` |
-| Không ghi null/empty khi serialize | `@JsonInclude` |
-| Đọc ngày theo pattern | `@JsonFormat` |
-| Từ chối explicit null khi gán property | `@JsonSetter(nulls = Nulls.FAIL)` |
-| Yêu cầu giá trị Java khác null | `@NotNull` |
-| Chuỗi bắt buộc có ký tự không phải whitespace | `@NotBlank` |
-| Giới hạn độ dài chuỗi hoặc số phần tử | `@Size` |
-| Kiểm tra email | `@Email` |
-| Kiểm tra số dương | `@Positive` |
-| Kiểm tra ngày ở tương lai | `@Future` |
-| Kiểm tra object con | `@Valid` |
-| Kiểm tra quan hệ giữa nhiều field | Class-level custom constraint hoặc domain validation |
+| Rename a JSON field | `@JsonProperty` |
+| Accept a legacy name when reading | `@JsonAlias` |
+| Exclude a property from JSON mapping | `@JsonIgnore` |
+| Omit null/empty when serializing | `@JsonInclude` |
+| Parse dates by pattern | `@JsonFormat` |
+| Reject explicit null on property assignment | `@JsonSetter(nulls = Nulls.FAIL)` |
+| Require a non-null Java value | `@NotNull` |
+| Require string with non-whitespace characters | `@NotBlank` |
+| Limit string length or element count | `@Size` |
+| Validate email | `@Email` |
+| Validate positive number | `@Positive` |
+| Validate future date | `@Future` |
+| Validate child object | `@Valid` |
+| Validate relationship across multiple fields | Class-level custom constraint or domain validation |
 
-Nếu một annotation không mô tả đúng câu hỏi mà ứng dụng cần trả lời, có thể bạn đang dùng sai tầng.
+If an annotation does not express the exact question the application needs to answer, you may be using it at the wrong layer.
 
-## 23. Ghi nhớ
+## 23. Key Takeaways
 
-- Jackson mapping annotations quyết định cách JSON được parse, đổi tên, chuyển đổi và ghi ra; chúng không tự động chạy Bean Validation.
-- `@JsonProperty` đặt tên property; nó không phải constraint bắt buộc hay non-null tổng quát.
-- `@JsonProperty(required = true)` chủ yếu có ý nghĩa với creator properties; không thay thế `@NotNull`/`@NotBlank` cho DTO thông thường.
-- `@JsonAlias` chấp nhận tên đầu vào thay thế; validation vẫn kiểm tra cùng property Java sau mapping.
-- `@JsonInclude` điều khiển output; nó không cấm null đầu vào.
-- `@JsonFormat` quy định cách chuyển đổi/biểu diễn; constraint như `@FutureOrPresent` kiểm tra giá trị ngày sau khi parse.
-- `@JsonSetter(nulls = FAIL)` xử lý explicit JSON null trong mapping; nó không tự phát hiện mọi property bị thiếu.
-- Bean Validation dùng `@NotNull`, `@NotBlank`, `@Size`, `@Min`, `@Email` và các constraint khác để kiểm tra object Java.
-- `@Valid` cascade validation vào object/collection lồng nhau; nếu thiếu, constraint của DTO con có thể không chạy khi validate cha.
-- Spring MVC thường deserialize request body trước rồi mới kích hoạt validation bằng `@Valid`.
-- JSON syntax/mapping errors khác validation errors và khác domain/authorization errors.
-- Hãy test mapping và validation riêng, sau đó có test tích hợp cho toàn bộ request pipeline.
+- Jackson mapping annotations determine how JSON is parsed, renamed, converted, and written; they do not automatically run Bean Validation.
+- `@JsonProperty` sets a property's name; it is not a general required or non-null constraint.
+- `@JsonProperty(required = true)` applies primarily to creator properties; it does not replace `@NotNull`/`@NotBlank` for normal DTOs.
+- `@JsonAlias` accepts alternative input names; validation still checks the same Java property after mapping.
+- `@JsonInclude` controls output; it does not forbid null on input.
+- `@JsonFormat` defines conversion/representation; constraints like `@FutureOrPresent` validate the parsed date value.
+- `@JsonSetter(nulls = FAIL)` handles explicit JSON null during mapping; it does not automatically catch every missing property.
+- Bean Validation uses `@NotNull`, `@NotBlank`, `@Size`, `@Min`, `@Email`, and other constraints to validate Java objects.
+- `@Valid` cascades validation into nested objects/collections; without it, child DTO constraints may not run when validating the parent.
+- Spring MVC usually deserializes the request body first and then triggers validation via `@Valid`.
+- JSON syntax/mapping errors differ from validation errors and from domain/authorization errors.
+- Test mapping and validation separately, then add integration tests for the complete request pipeline.
 
-Khi thiết kế hợp đồng dữ liệu, hãy dùng annotation Jackson để mô tả cách JSON trở thành object Java và dùng Bean Validation để mô tả object nào được chấp nhận. Tách hai trách nhiệm này giúp API xử lý rõ ràng các trường hợp sai cú pháp, sai kiểu, thiếu dữ liệu và vi phạm quy tắc nghiệp vụ.
+When designing data contracts, use Jackson annotations to describe how JSON becomes a Java object and use Bean Validation to describe which objects are accepted. Separating these two responsibilities helps an API clearly handle syntax errors, type mismatches, missing data, and business rule violations.

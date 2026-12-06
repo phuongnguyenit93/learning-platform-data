@@ -1,18 +1,18 @@
-# Sử dụng `executeLargeUpdate()` khi cần số đếm lớn trong JDBC
+# Using `executeLargeUpdate()` When Large Counts Are Needed in JDBC
 
-## 1. Bài toán: số dòng bị tác động vượt giới hạn `int`
+## 1. The Problem: Affected Row Count Exceeds the `int` Limit
 
-Trong **JDBC (Java Database Connectivity)**, ứng dụng Java truy cập cơ sở dữ liệu quan hệ thông qua các API như `Connection`, `Statement` và `PreparedStatement`. Khi thực thi `INSERT`, `UPDATE` hoặc `DELETE`, ứng dụng thường cần biết **bao nhiêu dòng đã bị tác động** để ghi nhận kết quả, thống kê hoặc kiểm tra điều kiện nghiệp vụ.
+In **JDBC (Java Database Connectivity)**, Java applications access relational databases through APIs such as `Connection`, `Statement`, and `PreparedStatement`. When executing `INSERT`, `UPDATE`, or `DELETE`, an application often needs to know **how many rows were affected** to record outcomes, gather statistics, or verify business conditions.
 
-API quen thuộc là `Statement.executeUpdate(...)` hoặc `PreparedStatement.executeUpdate()`, trả về `int`. Kiểu `int` của Java có giá trị lớn nhất:
+The familiar API is `Statement.executeUpdate(...)` or `PreparedStatement.executeUpdate()`, which returns an `int`. Java's `int` type has a maximum value of:
 
 ```text
 Integer.MAX_VALUE = 2_147_483_647
 ```
 
-Nếu một thao tác bảo trì hoặc nhập dữ liệu quy mô rất lớn có thể tác động nhiều hơn **2.147.483.647 dòng**, kiểu `int` không đủ miền giá trị để biểu diễn số đếm. JDBC cung cấp nhóm API sử dụng `long`, nổi bật là **`executeLargeUpdate()`**, để ứng dụng có thể nhận số đếm lớn mà không bị ràng buộc bởi giới hạn của `int`.
+If a large-scale maintenance or data-import operation can affect more than **2,147,483,647 rows**, the `int` type lacks the range to represent the count. JDBC provides a group of APIs using `long`, notably **`executeLargeUpdate()`**, so applications can receive large counts without being constrained by the `int` limit.
 
-Ví dụ, một tác vụ lưu trữ hàng tỷ bản ghi có thể cần đánh dấu các sự kiện cũ là đã lưu trữ:
+For instance, a job archiving billions of records might need to mark old events as archived:
 
 ```sql
 UPDATE audit_event
@@ -21,27 +21,27 @@ UPDATE audit_event
    AND archived = FALSE;
 ```
 
-Nếu hệ quản trị thực sự xử lý hơn hai tỷ dòng và driver hỗ trợ báo cáo số đếm lớn, ứng dụng cần lưu kết quả bằng `long`. Ngay cả khi dữ liệu hiện tại còn nhỏ, hệ thống theo dõi thống kê lâu dài cũng nên tránh thiết kế buộc phải ép số đếm sang `int`.
+If the DBMS actually processes over two billion rows and the driver supports reporting large counts, the application should store the result as a `long`. Even when current data is still small, long-lived statistics-tracking systems should avoid designs that force counts into `int`.
 
-> **Phạm vi của bài:** `executeLargeUpdate()` chỉ giải quyết **kiểu dữ liệu biểu diễn update count** của JDBC. Nó không tự tăng tốc SQL, không chia một lệnh thành nhiều phần, không giảm thời gian giữ khóa và không thay thế việc thiết kế transaction hay kiểm soát tài nguyên.
+> **Scope of this lesson:** `executeLargeUpdate()` only addresses the **data type representing the JDBC update count**. It does not speed up SQL on its own, split a statement into smaller parts, reduce lock holding time, or replace transaction design and resource control.
 
-## 2. So sánh `executeUpdate()` và `executeLargeUpdate()`
+## 2. Comparing `executeUpdate()` and `executeLargeUpdate()`
 
-| Khía cạnh | `executeUpdate` | `executeLargeUpdate` |
+| Aspect | `executeUpdate` | `executeLargeUpdate` |
 | --- | --- | --- |
-| Giá trị trả về | `int` | `long` |
-| Miền giá trị tối đa của kiểu Java | `2_147_483_647` | `9_223_372_036_854_775_807` |
-| Cách gọi với `Statement` | `executeUpdate(sql)` | `executeLargeUpdate(sql)` |
-| Cách gọi với `PreparedStatement` | `executeUpdate()` | `executeLargeUpdate()` |
-| Mục đích | Lấy số dòng bị tác động hoặc giá trị `0` của lệnh không trả update count | Cùng mục đích, nhưng nhận bằng kiểu `long` |
-| Có tự động chia nhỏ một SQL lớn? | Không | Không |
-| Có trả về các dòng của `SELECT`? | Không | Không |
+| Return type | `int` | `long` |
+| Maximum range of Java type | `2_147_483_647` | `9_223_372_036_854_775_807` |
+| How to call with `Statement` | `executeUpdate(sql)` | `executeLargeUpdate(sql)` |
+| How to call with `PreparedStatement` | `executeUpdate()` | `executeLargeUpdate()` |
+| Purpose | Retrieve affected row count or `0` for non-count statements | Same purpose, received as `long` |
+| Automatically splits a large SQL statement? | No | No |
+| Returns rows of a `SELECT`? | No | No |
 
-Nhóm API dùng số đếm `long` được đưa vào **JDBC 4.2 (Java 8)**. Khi phát triển trên JDK hỗ trợ API này, cần lưu ý cả **driver JDBC thực tế**: không phải driver cũ nào cũng triển khai việc lấy update count trên 32 bit một cách đầy đủ. Có driver có thể ném `SQLFeatureNotSupportedException` hoặc có giới hạn riêng; cũng không nên mặc định mọi driver sẽ báo cáo chính xác một số đếm vượt `Integer.MAX_VALUE` chỉ vì mã Java dùng `long`.
+The `long`-count API group was introduced in **JDBC 4.2 (Java 8)**. When developing on a JDK supporting this API, also check the **actual JDBC driver**: not all older drivers fully implement retrieving update counts beyond 32 bits. Some drivers may throw `SQLFeatureNotSupportedException` or have their own limits; nor should you assume every driver accurately reports a count exceeding `Integer.MAX_VALUE` just because Java code uses `long`.
 
-Về mặt ngữ nghĩa, kết quả thành công của `executeLargeUpdate()` đối với câu DML là **số dòng mà JDBC/driver báo cáo đã bị tác động**; các lệnh SQL không trả update count, ví dụ một số DDL được hỗ trợ, thường trả về `0`. Nếu SQL tạo ra `ResultSet`, hãy chọn API xử lý kết quả truy vấn tương ứng.
+Semantically, a successful `executeLargeUpdate()` result for a DML statement is the **number of rows JDBC/the driver reports as affected**; SQL statements that do not return an update count, such as some supported DDL statements, usually return `0`. If the SQL produces a `ResultSet`, choose the corresponding query-result API instead.
 
-### Nhìn đúng vấn đề bằng một ví dụ số học
+### Seeing the Issue Clearly with a Numeric Example
 
 ```java
 long affectedRows = 3_000_000_000L;
@@ -49,20 +49,20 @@ long affectedRows = 3_000_000_000L;
 System.out.println(affectedRows);         // 3000000000
 System.out.println(Integer.MAX_VALUE);     // 2147483647
 
-// Sai nếu cần giữ nguyên giá trị:
+// Wrong if the exact value must be preserved:
 int truncated = (int) affectedRows;
-System.out.println(truncated);             // Giá trị khác 3000000000
+System.out.println(truncated);             // Value other than 3000000000
 
-// Đổi kiểu có kiểm tra thay vì âm thầm làm sai thống kê:
+// Checked conversion instead of silently corrupting statistics:
 // int exact = Math.toIntExact(affectedRows);
-// Dòng trên sẽ ném ArithmeticException vì vượt miền int.
+// The line above throws ArithmeticException because it exceeds int range.
 ```
 
-Đây chỉ là minh họa giới hạn kiểu Java, **không phải kết quả từ một cơ sở dữ liệu cụ thể**. Toán tử ép kiểu `(int)` sẽ bỏ các bit cao của giá trị `long`, có thể tạo một số sai (thậm chí âm). Nếu hệ thống nhận số đếm lớn, hãy giữ kiểu `long` xuyên suốt các lớp xử lý và khi ghi thống kê.
+This only illustrates Java type limits, **not a result from a specific database**. The `(int)` cast discards the upper bits of the `long` value and can produce an incorrect (even negative) number. If the system receives large counts, preserve `long` across processing layers and when storing statistics.
 
-## 3. Cách dùng với `Statement`
+## 3. Usage with `Statement`
 
-Với câu SQL không cần bind giá trị động, gọi `executeLargeUpdate(String sql)` trên `Statement`:
+For SQL statements that do not need dynamic value binding, call `executeLargeUpdate(String sql)` on `Statement`:
 
 ```java
 import java.sql.Connection;
@@ -91,20 +91,20 @@ public final class LargeUpdateWithStatement {
 }
 ```
 
-Đoạn mã sử dụng **Java 17+** để trình bày SQL bằng text block. Ví dụ giả định bảng `audit_event` có cột `event_date` và `archived`, hệ quản trị chấp nhận cú pháp SQL `DATE 'yyyy-mm-dd'` và driver hỗ trợ API. Với sản phẩm có cú pháp ngày khác, phải sửa SQL tương ứng.
+This code uses **Java 17+** to write SQL as a text block. The example assumes the `audit_event` table has `event_date` and `archived` columns, the DBMS accepts the SQL syntax `DATE 'yyyy-mm-dd'`, and the driver supports the API. For products with different date syntax, adjust the SQL accordingly.
 
-Luồng xử lý:
+Execution flow:
 
-1. `DataSource` cung cấp một `Connection`.
-2. `Connection.createStatement()` tạo `Statement`.
-3. `executeLargeUpdate(sql)` gửi SQL tới driver để thực thi và trả lại `long`.
-4. `try-with-resources` đóng `Statement`, sau đó đóng/hoàn trả `Connection`.
+1. `DataSource` provides a `Connection`.
+2. `Connection.createStatement()` creates a `Statement`.
+3. `executeLargeUpdate(sql)` sends SQL to the driver for execution and returns `long`.
+4. `try-with-resources` closes `Statement`, then closes/returns `Connection`.
 
-`Statement` chỉ phù hợp khi cấu trúc và **giá trị trong SQL đã được xác định từ phía chương trình**. Nếu ngày cắt, mã khách hàng hoặc thông tin lọc đến từ input, **không nối chuỗi input vào SQL**. Dùng `PreparedStatement` để tránh SQL injection và để truyền tham số đúng kiểu.
+`Statement` is only suitable when the structure and **values in the SQL are determined by the program**. If the cutoff date, customer ID, or filter info comes from input, **do not concatenate input strings into SQL**. Use `PreparedStatement` to prevent SQL injection and pass properly typed parameters.
 
-## 4. Cách dùng với `PreparedStatement`: lựa chọn thông dụng
+## 4. Usage with `PreparedStatement`: The Common Choice
 
-Với tham số động, cách viết khuyến nghị là chuẩn bị SQL có dấu `?`, bind tham số bằng `setXxx(...)`, rồi gọi **`PreparedStatement.executeLargeUpdate()` không đối số**.
+With dynamic parameters, the recommended style is to prepare SQL with `?` placeholders, bind parameters via `setXxx(...)`, and then call the **no-argument `PreparedStatement.executeLargeUpdate()`**.
 
 ```java
 import java.sql.Connection;
@@ -146,36 +146,36 @@ public final class AuditEventRepository {
 }
 ```
 
-Ở phương thức trên:
+In the method above:
 
-- `setBoolean(1, true)` là giá trị mới của `archived`.
-- `setDate(2, Date.valueOf(cutoff))` là ngày giới hạn.
-- `setBoolean(3, false)` chỉ chọn những dòng chưa lưu trữ.
-- `executeLargeUpdate()` gửi câu SQL đã bind và trả về số đếm `long`.
+- `setBoolean(1, true)` is the new value of `archived`.
+- `setDate(2, Date.valueOf(cutoff))` is the cutoff date.
+- `setBoolean(3, false)` selects only rows not yet archived.
+- `executeLargeUpdate()` sends the bound SQL and returns a `long` count.
 
-Để chạy được, schema và driver cần hỗ trợ kiểu cột tương ứng. Cú pháp boolean và cách biểu diễn ngày có thể khác nhau giữa các hệ quản trị. Ví dụ sử dụng `DataSource` đã được ứng dụng cấu hình và không thiết lập transaction riêng, vì chính sách transaction có thể nằm ở tầng dịch vụ.
+To run, the schema and driver must support the corresponding column types. Boolean syntax and date representation may differ across DBMSs. The example uses an application-configured `DataSource` and does not set up its own transaction, because transaction policy may live in the service layer.
 
-**Không truyền chuỗi SQL vào `PreparedStatement.executeLargeUpdate(...)`.** Với `PreparedStatement`, câu SQL được đưa vào từ lúc gọi `connection.prepareStatement(sql)`; phương thức thực thi cần dùng là bản **không tham số**. Trong khi đó, `Statement.executeLargeUpdate(sql)` yêu cầu SQL ở chính lần gọi.
+**Do not pass an SQL string into `PreparedStatement.executeLargeUpdate(...)`.** With `PreparedStatement`, the SQL is supplied when calling `connection.prepareStatement(sql)`; the execution method to use is the **no-parameter** overload. By contrast, `Statement.executeLargeUpdate(sql)` requires SQL at the call itself.
 
-### Vì sao trả `long` từ tầng repository?
+### Why Return `long` from the Repository Layer?
 
-Giả sử repository viết đúng `executeLargeUpdate()` nhưng khai báo:
+Suppose the repository properly calls `executeLargeUpdate()` but declares:
 
 ```java
-// Thiết kế sai với nghiệp vụ có thể vượt int:
+// Poor design for business logic that might exceed int:
 public int archiveBefore(LocalDate cutoff) throws SQLException {
-    long affectedRows = /* gọi executeLargeUpdate() */;
+    long affectedRows = /* call executeLargeUpdate() */;
     return (int) affectedRows;
 }
 ```
 
-Phương thức này vẫn âm thầm làm mất khả năng biểu diễn số đếm lớn. Thay vì vậy, dùng **`long` từ repository qua service, DTO, log, metric, message/event và tầng lưu trữ báo cáo**. Nếu một API bên ngoài chỉ hỗ trợ `int`, cần xác định quy tắc xử lý tràn (ví dụ từ chối bằng lỗi rõ ràng hoặc chia nhỏ nghiệp vụ) thay vì ép kiểu không kiểm tra.
+This method still silently loses the ability to represent large counts. Instead, propagate **`long` from the repository through services, DTOs, logs, metrics, messages/events, and reporting storage**. If an external API only supports `int`, define an overflow-handling policy (for example, rejecting with a clear error or splitting the work) instead of an unchecked cast.
 
-## 5. Số đếm mà driver trả về thực sự có ý nghĩa gì?
+## 5. What Does the Count Returned by the Driver Actually Mean?
 
-Đừng nhầm **số dòng bị tác động** với **số bản ghi mà điều kiện truy vấn tìm thấy**, **số cột thay đổi**, **số khóa được sinh**, hay **số bản ghi xử lý thành công theo nghiệp vụ**.
+Do not confuse **affected row count** with **records matched by a query condition**, **modified columns**, **generated keys**, or **records successfully processed in business terms**.
 
-Ví dụ:
+Example:
 
 ```sql
 UPDATE account
@@ -183,21 +183,21 @@ UPDATE account
  WHERE status = 'ACTIVE';
 ```
 
-Một số hệ quản trị/driver có cách cấu hình khác nhau về việc báo cáo số dòng **khớp điều kiện** và số dòng **thực sự có giá trị thay đổi**. Vì vậy, **ý nghĩa chi tiết của update count có thể phụ thuộc sản phẩm, driver và câu SQL**. Không dùng số đếm làm điều kiện nghiệp vụ đòi hỏi tính tương đương tuyệt đối giữa các hệ quản trị mà chưa kiểm chứng.
+Different DBMSs/drivers can be configured differently regarding whether they report **matched rows** versus **rows whose values actually changed**. Therefore, **the detailed meaning of an update count can depend on the product, driver, and SQL statement**. Do not use the count as a business condition requiring strict cross-DBMS equivalence without verification.
 
-Các tình huống thường gặp:
+Common scenarios:
 
-| Kết quả | Cách diễn giải thận trọng |
+| Result | Cautious Interpretation |
 | --- | --- |
-| `0L` từ câu `UPDATE` | Driver báo không có dòng bị tác động theo ngữ nghĩa của nó |
-| `1L` | Driver báo một dòng bị tác động, có thể dùng kiểm tra cập nhật một bản ghi trong mô hình đã xác minh |
-| `2_500_000_000L` | Một số đếm lớn hợp lệ trong miền `long`, nếu driver và DB thực sự báo cáo |
-| `0L` từ một DDL được hỗ trợ | Không có update count cần báo cáo; không đồng nghĩa “DDL không có hiệu lực” |
-| `SQLException` | Thao tác không hoàn tất theo luồng thành công; cần xử lý lỗi và trạng thái giao dịch |
+| `0L` from an `UPDATE` | The driver reports no rows affected under its semantics |
+| `1L` | The driver reports one row affected; can verify a single-record update in a validated model |
+| `2_500_000_000L` | A valid large count in the `long` range, if actually reported by driver and DB |
+| `0L` from a supported DDL | No update count to report; does not mean "DDL had no effect" |
+| `SQLException` | Operation did not complete along the success path; handle error and transaction state |
 
-`executeLargeUpdate()` không trả về từng dòng hoặc danh sách khóa chính. Nếu cần dữ liệu hàng sau khi cập nhật, tùy SQL và driver có thể cần `executeQuery()`, tính năng `RETURNING` hoặc API khác được hỗ trợ. Nếu cần khóa sinh, phải yêu cầu và đọc `getGeneratedKeys()` theo contract JDBC và driver.
+`executeLargeUpdate()` does not return individual rows or a list of primary keys. If you need row data after an update, depending on the SQL and driver you may need `executeQuery()`, a `RETURNING` feature, or another supported API. If you need generated keys, you must request and read `getGeneratedKeys()` per the JDBC and driver contract.
 
-Ví dụ nhận khóa được sinh khi driver hỗ trợ:
+Example retrieving generated keys when supported by the driver:
 
 ```java
 String sql = "INSERT INTO audit_job(job_name) VALUES (?)";
@@ -218,30 +218,30 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đoạn này giả định cột khóa được DB cấu hình **tự sinh** và driver hỗ trợ `getGeneratedKeys()`. `inserted` là số dòng được báo cáo, còn `jobId` là giá trị khóa sinh: **hai giá trị không thể thay thế cho nhau**. `Statement` ở đây là `java.sql.Statement` và phải được import tương ứng.
+This snippet assumes the key column is configured by the DB as **auto-generated** and the driver supports `getGeneratedKeys()`. `inserted` is the reported row count, while `jobId` is the generated key value: **the two values cannot substitute for each other**. `Statement` here is `java.sql.Statement` and must be imported accordingly.
 
-## 6. Phân biệt `executeLargeUpdate()` với các API số đếm khác
+## 6. Distinguishing `executeLargeUpdate()` from Other Count APIs
 
-`Statement` có những API liên quan đến kết quả cập nhật. Chọn đúng phương thức phụ thuộc câu SQL trả dữ liệu, trả số dòng hay nhiều kết quả:
+`Statement` has several APIs related to update results. Choosing the right method depends on whether the SQL returns data rows, a row count, or multiple results:
 
-| API | Trả về | Dùng khi |
+| API | Returns | Use When |
 | --- | --- | --- |
-| `executeQuery(sql)` / `PreparedStatement.executeQuery()` | `ResultSet` | Câu SQL trả bảng dữ liệu như `SELECT` |
-| `executeUpdate(sql)` / `PreparedStatement.executeUpdate()` | `int` | DML/DDL thông thường khi đủ miền `int` |
-| `executeLargeUpdate(sql)` / `PreparedStatement.executeLargeUpdate()` | `long` | DML/DDL cần số đếm miền `long` |
-| `execute(sql)` / `PreparedStatement.execute()` | `boolean` | Một câu có thể trả `ResultSet`, update count hoặc nhiều kết quả |
-| `getUpdateCount()` | `int` | Đọc update count hiện tại sau `execute(...)` |
-| `getLargeUpdateCount()` | `long` | Đọc update count hiện tại theo miền `long` sau `execute(...)` |
-| `executeBatch()` | `int[]` | Thực thi batch và nhận các số đếm kiểu `int` |
-| `executeLargeBatch()` | `long[]` | Thực thi batch và nhận các số đếm kiểu `long` |
+| `executeQuery(sql)` / `PreparedStatement.executeQuery()` | `ResultSet` | SQL statement returns a data table such as `SELECT` |
+| `executeUpdate(sql)` / `PreparedStatement.executeUpdate()` | `int` | Standard DML/DDL when `int` range is sufficient |
+| `executeLargeUpdate(sql)` / `PreparedStatement.executeLargeUpdate()` | `long` | DML/DDL requiring a `long`-range count |
+| `execute(sql)` / `PreparedStatement.execute()` | `boolean` | A statement may return `ResultSet`, an update count, or multiple results |
+| `getUpdateCount()` | `int` | Reading the current update count after `execute(...)` |
+| `getLargeUpdateCount()` | `long` | Reading the current update count in `long` range after `execute(...)` |
+| `executeBatch()` | `int[]` | Executing a batch and receiving `int` counts |
+| `executeLargeBatch()` | `long[]` | Executing a batch and receiving `long` counts |
 
-Khi chỉ cần số đếm từ một câu `UPDATE`, **gọi trực tiếp `executeLargeUpdate()` là cách rõ ràng nhất**. Không cần gọi `execute()` rồi hỏi `getLargeUpdateCount()` nếu không phải xử lý nhiều kiểu kết quả.
+When you only need the count from a single `UPDATE`, **calling `executeLargeUpdate()` directly is the clearest approach**. There is no need to call `execute()` and then ask `getLargeUpdateCount()` unless you must handle multiple result types.
 
-### `getLargeUpdateCount()` khi dùng `execute()`
+### `getLargeUpdateCount()` When Using `execute()`
 
-Với câu SQL có thể tạo nhiều kết quả (đặc biệt một số stored procedure hoặc dạng SQL riêng của driver), `execute()` trả `true` nếu **kết quả đầu tiên là `ResultSet`**; `false` nếu kết quả đầu tiên là update count hoặc không có kết quả. Nó **không phải boolean thành công/thất bại**.
+For SQL statements that may produce multiple results (especially certain stored procedures or driver-specific SQL forms), `execute()` returns `true` if the **first result is a `ResultSet`**; `false` if the first result is an update count or there is no result. It **is not a success/failure boolean**.
 
-Một mẫu đọc kết quả hỗn hợp:
+A mixed-result reading pattern:
 
 ```java
 import java.sql.ResultSet;
@@ -256,13 +256,13 @@ public static void consumeAllResults(Statement statement, String sql)
         if (hasResultSet) {
             try (ResultSet rs = statement.getResultSet()) {
                 while (rs.next()) {
-                    // Xử lý dữ liệu của ResultSet hiện tại.
+                    // Process data of the current ResultSet.
                 }
             }
         } else {
             long updateCount = statement.getLargeUpdateCount();
             if (updateCount == -1L) {
-                break; // Không còn kết quả nào để xử lý.
+                break; // No more results to process.
             }
             System.out.println("Update count: " + updateCount);
         }
@@ -272,25 +272,25 @@ public static void consumeAllResults(Statement statement, String sql)
 }
 ```
 
-Đoạn trên minh họa một method tĩnh đặt trong class và nhận `Statement` còn mở do bên gọi quản lý. Khi dùng `getLargeUpdateCount()`, **`-1L` là giá trị báo “không có update count hiện tại”**, khác với số dòng thực sự bị tác động. Phải phân biệt sentinel này với kết quả thành công của `executeLargeUpdate()` (số đếm không âm hoặc `0`).
+The snippet illustrates a static method placed inside a class and receiving an open `Statement` managed by the caller. When using `getLargeUpdateCount()`, **`-1L` is the sentinel indicating "no current update count"**, distinct from an actual affected row count. Distinguish this sentinel from a successful `executeLargeUpdate()` result (a non-negative count or `0`).
 
-`getMoreResults()` mặc định chuyển kết quả và đóng `ResultSet` hiện tại. Việc tự đóng `ResultSet` bằng `try-with-resources` vẫn làm vòng đời tài nguyên rõ ràng. Khả năng có nhiều kết quả và cách tương tác với stored procedure phụ thuộc driver và hệ quản trị.
+`getMoreResults()` by default advances to the next result and closes the current `ResultSet`. Explicitly closing `ResultSet` with `try-with-resources` still makes the resource lifecycle clear. Support for multiple results and stored procedure interaction depend on the driver and DBMS.
 
-## 7. Khi thực thi batch: `executeLargeBatch()` và `long[]`
+## 7. When Executing Batches: `executeLargeBatch()` and `long[]`
 
-Nếu chương trình đã sử dụng `addBatch()` để gom nhiều lệnh cập nhật, phương thức tương ứng với số đếm lớn là **`executeLargeBatch()`**, trả về một **mảng `long[]`**. Đây là API khác với `executeLargeUpdate()`:
+If the program uses `addBatch()` to group multiple update statements, the corresponding large-count method is **`executeLargeBatch()`**, which returns a **`long[]` array**. This is a different API from `executeLargeUpdate()`:
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng cần cập nhật dữ liệu] --> B{Một lệnh hay nhiều lệnh trong batch?}
-    B -->|Một lệnh| C[PreparedStatement.executeLargeUpdate]
-    C --> D[long: số đếm của lệnh]
-    B -->|Nhiều lệnh| E[PreparedStatement.addBatch nhiều lần]
+    A[Application needs to update data] --> B{Single statement or multiple in a batch?}
+    B -->|Single statement| C[PreparedStatement.executeLargeUpdate]
+    C --> D[long: statement count]
+    B -->|Multiple statements| E[PreparedStatement.addBatch multiple times]
     E --> F[executeLargeBatch]
-    F --> G["long[]: số đếm/trạng thái cho từng mục batch"]
+    F --> G["long[]: count/status for each batch item"]
 ```
 
-Ví dụ cập nhật trạng thái của nhiều khách hàng. Đây là batch gồm các lệnh nhỏ để minh họa API; không cần có hàng tỷ bản ghi mới sử dụng được:
+Example updating the status of multiple customers. This is a batch of small statements to illustrate the API; billions of records are not required to use it:
 
 ```java
 import java.sql.Connection;
@@ -328,17 +328,17 @@ public final class BatchArchive {
 }
 ```
 
-Mỗi phần tử `long[]` tương ứng với một lệnh trong batch theo contract JDBC, nhưng **không nhất thiết mỗi phần tử đều là số đếm không âm**. JDBC dùng một số hằng số đặc biệt:
+Each element of `long[]` corresponds to one statement in the batch per the JDBC contract, but **not every element is necessarily a non-negative count**. JDBC uses several special constants:
 
-| Giá trị | Tên hằng | Ý nghĩa |
+| Value | Constant Name | Meaning |
 | --- | --- | --- |
-| `>= 0` | Số đếm cụ thể | Số dòng bị tác động mà driver báo cáo cho mục đó |
-| `Statement.SUCCESS_NO_INFO` (`-2`) | Thành công, không có số đếm chính xác | Không biết bao nhiêu dòng đã bị tác động |
-| `Statement.EXECUTE_FAILED` (`-3`) | Một lệnh trong batch thất bại | Thường xuất hiện trong kết quả lỗi của driver tiếp tục xử lý batch |
+| `>= 0` | Specific count | Number of affected rows reported by the driver for that item |
+| `Statement.SUCCESS_NO_INFO` (`-2`) | Succeeded, no exact count | Number of affected rows is unknown |
+| `Statement.EXECUTE_FAILED` (`-3`) | A statement in the batch failed | Usually appears in error results from drivers that continue processing batches |
 
-Vì vậy, **không cộng toàn bộ phần tử bằng `sum()` rồi coi kết quả là tổng chính xác**. Hai giá trị âm có ý nghĩa trạng thái, không phải số dòng âm.
+Therefore, **do not sum all elements with `sum()` and treat the result as an exact total**. The two negative values represent statuses, not negative row counts.
 
-### Tính tổng batch khi có đủ dữ liệu
+### Summing a Batch When Full Data Is Available
 
 ```java
 import java.sql.Statement;
@@ -348,7 +348,7 @@ public static OptionalLong exactBatchTotal(long[] counts) {
     long total = 0L;
     for (long count : counts) {
         if (count == Statement.SUCCESS_NO_INFO) {
-            return OptionalLong.empty(); // Không đủ số đếm chính xác.
+            return OptionalLong.empty(); // Insufficient exact counts.
         }
         if (count == Statement.EXECUTE_FAILED) {
             throw new IllegalStateException(
@@ -364,11 +364,11 @@ public static OptionalLong exactBatchTotal(long[] counts) {
 }
 ```
 
-Phương thức trên chỉ coi tổng là chính xác khi **mọi phần tử đều là số đếm không âm**. `Math.addExact(long, long)` ném `ArithmeticException` nếu phép cộng tràn miền `long`; điều này có thể quan trọng khi cộng số đếm từ nhiều tác vụ, kể cả khi từng kết quả vẫn nằm trong miền hợp lệ.
+The method above considers the total exact only when **every element is a non-negative count**. `Math.addExact(long, long)` throws `ArithmeticException` if addition overflows `long`; this can matter when summing counts across many jobs, even if individual results fit within range.
 
-### Lỗi batch và `BatchUpdateException`
+### Batch Errors and `BatchUpdateException`
 
-Khi batch có lỗi, driver có thể dừng ngay hoặc tiếp tục xử lý một số lệnh còn lại tùy khả năng và chính sách. `BatchUpdateException` cho phép xem update count đã được driver cung cấp:
+When a batch encounters an error, the driver may stop immediately or continue processing remaining statements depending on its capabilities and policy. `BatchUpdateException` lets you inspect the update counts provided by the driver:
 
 ```java
 import java.sql.BatchUpdateException;
@@ -389,20 +389,20 @@ public static long[] runLargeBatch(PreparedStatement statement)
 }
 ```
 
-Mã này chỉ minh họa cách đọc dữ liệu lỗi; caller phải quyết định rollback, ghi log và xử lý tiếp. **Update counts không mặc nhiên nói rõ những lệnh nào đã commit**: điều đó còn phụ thuộc auto-commit, transaction và hành vi của driver. Tránh tự động chạy lại cả batch khi chưa biết các thay đổi trước đó đã được ghi nhận hay chưa.
+This snippet only shows how to read error details; the caller must decide on rollback, logging, and subsequent handling. **Update counts do not implicitly state which commands committed**: that also depends on auto-commit, transactions, and driver behavior. Avoid automatically re-running the entire batch without knowing whether earlier changes were already committed.
 
-## 8. Transaction và quy mô lệnh là hai vấn đề riêng
+## 8. Transactions and Statement Scale Are Separate Concerns
 
-Giả sử một câu `UPDATE` chạm vào vài tỷ dòng. Chuyển từ `executeUpdate()` sang `executeLargeUpdate()` **không làm câu SQL chạy nhanh hơn** và không tự giảm chi phí ở cơ sở dữ liệu:
+Suppose an `UPDATE` touches several billion rows. Switching from `executeUpdate()` to `executeLargeUpdate()` **does not make the SQL run faster** and does not reduce database cost:
 
-- Hệ quản trị vẫn phải tìm và cập nhật các dòng phù hợp; có thể giữ khóa hoặc sinh lượng lớn log giao dịch.
-- Một transaction rất lớn có thể tạo áp lực lên bộ nhớ, dung lượng lưu log, replica và cơ chế phục hồi.
-- Nếu kết nối bị mất trong lúc commit, phía client có thể **không biết chắc kết quả giao dịch đã được ghi nhận hay chưa**.
-- Số đếm `long` hợp lệ không đảm bảo câu SQL đã thực hiện đúng ý nghĩa nghiệp vụ; vẫn phải kiểm tra điều kiện `WHERE` và phạm vi tác động.
+- The DBMS still has to locate and update the matching rows; it may hold locks or generate massive amounts of transaction log.
+- A huge transaction can pressure memory, log storage, replicas, and recovery mechanisms.
+- If the connection drops during commit, the client may **not know for sure whether the transaction was persisted**.
+- A valid `long` count does not guarantee the SQL satisfied the intended business semantics; `WHERE` conditions and impact scope still need verification.
 
-Với những lệnh cập nhật rất lớn, cần xét lựa chọn **chia nhỏ theo khóa, mốc thời gian hoặc từng lô** ở tầng thiết kế nghiệp vụ để kiểm soát transaction và tài nguyên. Mỗi lô có thể dùng `executeLargeUpdate()` rồi cộng các số đếm bằng `long`/`Math.addExact(...)`. Tuy nhiên, tổng các lô chỉ đúng khi cách phân đoạn không đếm trùng, không bỏ sót, và xử lý an toàn khi dữ liệu thay đổi đồng thời.
+For very large update commands, consider **chunking by key range, timestamp, or batches** at the business design layer to control transactions and resources. Each batch can use `executeLargeUpdate()` and then sum the counts using `long`/`Math.addExact(...)`. However, the sum across batches is accurate only when the partitioning neither double-counts nor skips rows and safely handles concurrent data changes.
 
-### Ví dụ transaction bao quanh một lệnh cập nhật
+### Example of a Transaction Wrapping an Update Statement
 
 ```java
 import java.sql.Connection;
@@ -446,45 +446,45 @@ public static long archiveInOwnTransaction(
 }
 ```
 
-Ví dụ giả định đây là connection mà method **tự sở hữu**; ứng dụng có transaction manager phải để tầng quản lý transaction điều phối commit/rollback và không tự đổi `autoCommit`. Khi `commit()` thất bại vì lỗi mạng, `rollback()` có thể cũng thất bại hoặc không chứng minh được dữ liệu chưa được commit. Vì vậy, không retry những lệnh có tác động lớn một cách mù quáng; cân nhắc checkpoint/idempotency key hoặc đối soát trạng thái trước khi chạy lại.
+This example assumes a connection that the method **owns itself**; applications using a transaction manager must let the transaction management layer coordinate commit/rollback and must not change `autoCommit` themselves. When `commit()` fails due to a network error, `rollback()` may also fail or fail to prove the data was not committed. Therefore, do not blindly retry high-impact statements; consider checkpoints/idempotency keys or state reconciliation before re-running.
 
-## 9. Kiểm tra khả năng driver và tương thích JDBC
+## 9. Checking Driver Capabilities and JDBC Compatibility
 
-Việc API đã có trong JDK **không đủ để khẳng định driver đang chạy báo số đếm lớn chính xác**. Khi chuyển ứng dụng sang `executeLargeUpdate()`:
+Having the API present in the JDK **is not enough to claim the running driver accurately reports large counts**. When migrating an application to `executeLargeUpdate()`:
 
-1. **Xác minh JDK và driver:** sử dụng JDK có JDBC 4.2+ và driver tương thích được dự án hỗ trợ.
-2. **Thử trên cơ sở dữ liệu mục tiêu:** chạy những `UPDATE` nhỏ có số đếm biết trước để xác minh phương thức hoạt động và câu SQL trả đúng ngữ nghĩa.
-3. **Đọc giới hạn của driver:** một số driver cũ có thể chưa triển khai đầy đủ large update count, có thể báo không hỗ trợ hoặc dựa trên giới hạn của API `int`.
-4. **Giữ `long` trong toàn bộ luồng:** tham số, biến, DTO, serialization, metrics và nơi lưu báo cáo phải có khả năng biểu diễn số lớn.
-5. **Thiết kế kịch bản dữ liệu thật:** nếu ứng dụng thực sự có thể tác động hàng tỷ dòng, cần kiểm tra trên môi trường phù hợp; kiểm thử vài dòng chỉ chứng minh cú pháp API hoạt động, **không chứng minh driver sẽ xử lý chính xác số đếm vượt giới hạn `int`**.
+1. **Verify JDK and driver:** use a JDK with JDBC 4.2+ and a compatible driver supported by the project.
+2. **Test on the target database:** run small `UPDATE` statements with known counts to verify the method works and SQL returns the right semantics.
+3. **Read driver limitations:** some older drivers may not fully implement large update counts, may report unsupported, or may remain constrained by the `int` API's limits.
+4. **Keep `long` end-to-end:** parameters, variables, DTOs, serialization, metrics, and reporting storage must all be able to represent large numbers.
+5. **Design realistic data scenarios:** if the application truly can affect billions of rows, test in a suitable environment; testing a few rows proves API syntax works, **not that the driver accurately handles counts beyond the `int` limit**.
 
-`DatabaseMetaData` có các phương thức hỏi khả năng liên quan như `supportsBatchUpdates()` để biết driver/DB khai báo hỗ trợ batch hay không. Tuy nhiên, **không có cơ sở để coi cờ hỗ trợ batch là bảo đảm large update count được báo cáo chính xác**. Cần đánh giá phiên bản driver và khả năng thực tế của `executeLargeUpdate()`/`executeLargeBatch()`.
+`DatabaseMetaData` has related capability methods such as `supportsBatchUpdates()` to check whether the driver/DB declares batch support. However, **there is no basis to treat the batch-support flag as a guarantee that large update counts are reported accurately**. Evaluate the driver version and actual capabilities of `executeLargeUpdate()`/`executeLargeBatch()`.
 
-### Vậy có nên fallback sang `executeUpdate()` khi `executeLargeUpdate()` lỗi?
+### Should You Fall Back to `executeUpdate()` If `executeLargeUpdate()` Fails?
 
-Không nên tự động gọi `executeUpdate()` **ngay sau khi `executeLargeUpdate()` thất bại** mà chưa phân tích nguyên nhân. Nếu lời gọi trước đã gửi SQL đi và kết quả không rõ, thực thi lần nữa có thể **cập nhật trùng** hoặc gây lỗi nghiệp vụ.
+Do not automatically call `executeUpdate()` **immediately after `executeLargeUpdate()` fails** without analyzing the cause. If the earlier call already sent SQL and the outcome is unclear, executing it again could **apply duplicate updates** or cause business errors.
 
-Nếu một driver thực sự không hỗ trợ large update count, chiến lược thay thế cần được quyết định **trước khi thực hiện lệnh** (chẳng hạn cấu hình phiên bản driver khác hoặc chia thao tác thành các lô có số đếm nhỏ mà không đếm trùng). Không tạo cơ chế fallback có thể thực thi lại chính một câu SQL vừa lỗi giữa chừng.
+If a driver genuinely does not support large update counts, an alternative strategy must be decided **before executing the statement** (such as configuring a different driver version or splitting the operation into batches with small counts without double-counting). Never build a fallback mechanism that can re-execute the exact SQL statement that just failed midway.
 
-## 10. Những nhầm lẫn phổ biến
+## 10. Common Misconceptions
 
-| Nhầm lẫn | Thực tế |
+| Misconception | Reality |
 | --- | --- |
-| “Dùng `long` là database có thể cập nhật nhiều hơn” | Chỉ thay miền số đếm trả về; năng lực database không thay đổi |
-| “Lệnh cập nhật rất lớn luôn cần một transaction lớn” | Cần chọn ranh giới transaction theo nghiệp vụ; có thể cần chia lô |
-| “Mọi driver JDBC đều trả số lớn chính xác” | Phải kiểm tra khả năng và phiên bản driver |
-| “`executeLargeUpdate()` sẽ tự phân trang SQL” | Phương thức không tự chia nhỏ câu lệnh |
-| “Số đếm `0` nghĩa là SQL không chạy” | Có thể câu lệnh chạy và không tác động dòng nào, hoặc là DDL không có update count |
-| “`getLargeUpdateCount()` bằng `executeLargeUpdate()`” | Một phương thức thực thi SQL, một phương thức đọc update count hiện tại sau `execute()` |
-| “`executeLargeBatch()` trả tổng số dòng” | Trả mảng `long[]` cho từng mục batch |
-| “Mọi phần tử `long[]` là số dòng” | Có thể có hằng `SUCCESS_NO_INFO` hoặc `EXECUTE_FAILED` |
-| “Có thể ép `long` sang `int` để tương thích” | Ép kiểu có thể làm sai số; dùng `Math.toIntExact` nếu thực sự cần kiểm tra |
-| “Thấy `SQLException` thì chắc chắn không có cập nhật nào” | Kết quả thực thi/commit có thể chưa rõ khi lỗi kết nối |
-| “`setLargeMaxRows()` làm update count lớn hơn” | Nó liên quan giới hạn số dòng `ResultSet`, không nâng khả năng đếm dòng DML |
+| "Using `long` lets the database update more rows" | Only changes the returned count range; database capacity does not change |
+| "A huge update always needs one huge transaction" | Choose transaction boundaries by business needs; chunking may be necessary |
+| "Every JDBC driver accurately returns large numbers" | Driver capabilities and versions must be checked |
+| "`executeLargeUpdate()` automatically paginates SQL" | The method does not split statements |
+| "A count of `0` means SQL didn't run" | The statement may have run and affected zero rows, or be a DDL with no update count |
+| "`getLargeUpdateCount()` is equivalent to `executeLargeUpdate()`" | One executes SQL, the other reads the current update count after `execute()` |
+| "`executeLargeBatch()` returns the total row count" | Returns a `long[]` array for each batch item |
+| "Every element of `long[]` is a row count" | May contain `SUCCESS_NO_INFO` or `EXECUTE_FAILED` constants |
+| "You can cast `long` to `int` for compatibility" | Casting can corrupt numbers; use `Math.toIntExact` if checking is truly needed |
+| "Seeing `SQLException` guarantees no updates occurred" | Execution/commit outcome may be uncertain on connection errors |
+| "`setLargeMaxRows()` increases the update count" | It relates to limiting `ResultSet` rows, not increasing DML row-counting ability |
 
-## 11. Ví dụ sử dụng số đếm trong một tầng dịch vụ
+## 11. Example Using the Count in a Service Layer
 
-Khi API trả số đếm cho một tác vụ nền, nên mô hình hóa bằng `long`:
+When an API returns a count for a background job, model it as `long`:
 
 ```java
 import java.sql.SQLException;
@@ -504,13 +504,13 @@ public final class ArchiveService {
 }
 ```
 
-`AuditEventRepository` là lớp đã định nghĩa ở mục 4. Trong ứng dụng thực tế, việc trả chuỗi chỉ để minh họa; có thể ghi metric, tạo DTO có trường `long affectedRows` hoặc cập nhật bản ghi tiến độ. Nếu một tác vụ có nhiều bước, nên phân biệt **số dòng đã xử lý**, **số dòng bị tác động**, **số dòng thất bại** và **số dòng đã commit** để tránh báo cáo sai.
+`AuditEventRepository` is the class defined in Section 4. In a real application, returning a string is illustrative only; you can record metrics, return a DTO with a `long affectedRows` field, or update a progress record. If a job has multiple steps, distinguish **processed rows**, **affected rows**, **failed rows**, and **committed rows** to avoid misleading reports.
 
-Nếu cần chuyển số đếm thành JSON, việc dùng số nguyên 64 bit ở Java không bảo đảm mọi client có cùng độ chính xác số học. Ví dụ, một số môi trường JavaScript biểu diễn số nguyên JSON qua `Number` và chỉ bảo đảm chính xác đến `Number.MAX_SAFE_INTEGER` (`9_007_199_254_740_991`). Với số nguyên lớn vượt ngưỡng an toàn của client, nên cân nhắc biểu diễn bằng chuỗi thập phân theo contract API; đây là vấn đề chuyển dữ liệu ở lớp API, không phải giới hạn của `executeLargeUpdate()`.
+When serializing counts to JSON, using a 64-bit integer in Java does not guarantee every client preserves full numeric precision. For instance, some JavaScript environments represent JSON integers using `Number` and only guarantee precision up to `Number.MAX_SAFE_INTEGER` (`9_007_199_254_740_991`). For large integers exceeding the client's safe threshold, consider representing them as decimal strings per the API contract; this is an API data-serialization concern, not a limitation of `executeLargeUpdate()`.
 
-## 12. Bài tập thực hành và câu hỏi tự kiểm tra
+## 12. Practice Exercises and Self-Check Questions
 
-**Bài tập 1 – Chuyển phương thức hiện có.** Cho repository đang dùng:
+**Exercise 1 – Converting an existing method.** Given a repository currently using:
 
 ```java
 public int deleteExpired(Connection connection, java.sql.Date cutoff)
@@ -523,22 +523,22 @@ public int deleteExpired(Connection connection, java.sql.Date cutoff)
 }
 ```
 
-Hãy chuyển sang `executeLargeUpdate()` và trả `long`. Giải thích vì sao **chỉ đổi kiểu biến bên nhận thành `long` nhưng vẫn gọi `executeUpdate()`** chưa bảo đảm giải quyết được giới hạn update count của `int`.
+Convert it to use `executeLargeUpdate()` and return `long`. Explain why **only changing the receiving variable type to `long` while still calling `executeUpdate()`** fails to solve the `int` update count limit.
 
-**Bài tập 2 – Phân tích số đếm.** Một thống kê gồm ba lô có kết quả `1_500_000_000L`, `1_200_000_000L`, `900_000_000L`. Tính tổng bằng `long`. Nếu ép tổng sang `int`, điều gì xảy ra? Hãy dùng `Math.addExact` để cộng và `Math.toIntExact` để chủ động phát hiện giá trị không thể biểu diễn bằng `int`.
+**Exercise 2 – Analyzing counts.** A statistic across three batches yields `1_500_000_000L`, `1_200_000_000L`, and `900_000_000L`. Compute the total using `long`. If you cast the sum to `int`, what happens? Use `Math.addExact` to add them and `Math.toIntExact` to explicitly detect values that cannot be represented as `int`.
 
-**Bài tập 3 – Batch có trạng thái không rõ.** Giả sử `executeLargeBatch()` trả:
+**Exercise 3 – Batch with unknown status.** Suppose `executeLargeBatch()` returns:
 
 ```java
 long[] counts = {2L, Statement.SUCCESS_NO_INFO, 5L};
 ```
 
-Có thể kết luận chính xác tổng dòng đã cập nhật là `7` không? Vì sao? Hãy dùng `exactBatchTotal(...)` ở mục 7 để kiểm tra.
+Can you conclude the exact total updated rows is `7`? Why or why not? Use `exactBatchTotal(...)` from Section 7 to verify.
 
-**Bài tập 4 – Lỗi giữa chừng.** Một lệnh `UPDATE` được gửi thành công nhưng kết nối mất trước khi ứng dụng nhận kết quả. Có nên tự động gọi lại cùng lệnh khi bắt `SQLException` không? Hãy đề xuất cách dùng ranh giới transaction, mốc xử lý hoặc cơ chế idempotency để tránh tác động trùng.
+**Exercise 4 – Mid-way error.** An `UPDATE` statement is sent successfully, but the connection drops before the application receives the result. Should you automatically re-run the same statement when catching `SQLException`? Propose how to use transaction boundaries, checkpoints, or idempotency mechanisms to avoid duplicate effects.
 
-**Bài tập 5 – Chọn đúng API.** Với mỗi tình huống, chọn phương thức JDBC và kiểu dữ liệu nhận kết quả: (a) `SELECT` danh sách 10 dòng; (b) `UPDATE` có thể chạm hàng tỷ dòng; (c) batch nhiều lệnh `UPDATE` với số đếm lớn; (d) stored procedure có thể trả nhiều loại kết quả; (e) `INSERT` cần đọc khóa mới sinh.
+**Exercise 5 – Choosing the right API.** For each scenario, choose the JDBC method and result data type: (a) `SELECT` a list of 10 rows; (b) `UPDATE` that may touch billions of rows; (c) batch of many `UPDATE` statements with large counts; (d) stored procedure that may return multiple result types; (e) `INSERT` needing to read newly generated keys.
 
-### Ghi nhớ
+### Takeaways
 
-`executeLargeUpdate()` là phương thức JDBC **thực thi một câu SQL cập nhật và trả về số đếm `long`** khi số dòng bị tác động có thể vượt miền `int`. Với `Statement`, gọi `executeLargeUpdate(sql)`; với `PreparedStatement`, bind tham số rồi gọi `executeLargeUpdate()`. Khi dùng batch, chuyển sang `executeLargeBatch()` và xử lý từng giá trị/trạng thái trong `long[]`. Luôn giữ `long` xuyên suốt hệ thống, kiểm chứng khả năng driver và đặt việc quản lý transaction, khả năng retry, hiệu năng SQL đúng ở nơi chúng thuộc về.
+`executeLargeUpdate()` is the JDBC method for **executing an update SQL statement and returning a `long` count** when the number of affected rows may exceed the `int` range. With `Statement`, call `executeLargeUpdate(sql)`; with `PreparedStatement`, bind parameters and call `executeLargeUpdate()`. When using batches, switch to `executeLargeBatch()` and handle each value/status in `long[]`. Always keep `long` end-to-end across the system, verify driver capabilities, and place transaction management, retry safety, and SQL performance where they belong.

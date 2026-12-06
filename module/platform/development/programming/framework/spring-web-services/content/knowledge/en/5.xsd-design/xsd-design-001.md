@@ -1,86 +1,86 @@
-# `xs:schema`, `targetNamespace` và `elementFormDefault`
+# `xs:schema`, `targetNamespace`, and `elementFormDefault`
 
-## 1. Vì sao ba khái niệm này quan trọng trong SOAP contract-first?
+## 1. Why Are These Three Concepts Important in Contract-First SOAP?
 
-Trong **Spring Web Services (Spring-WS)**, một cách phát triển dịch vụ SOAP phổ biến là **contract-first**: trước tiên thiết kế XSD và WSDL, sau đó sinh hoặc ánh xạ lớp JAXB và triển khai endpoint cùng SOAP client. XSD xác định **phần tử XML nào được phép xuất hiện**, tên đầy đủ của phần tử, kiểu dữ liệu và cấu trúc request/response.
+In **Spring Web Services (Spring-WS)**, a common way to develop SOAP services is **contract-first**: first design the XSD and WSDL, then generate or map JAXB classes and implement the endpoint along with the SOAP client. The XSD defines **which XML elements are allowed to appear**, their full names, data types, and request/response structures.
 
-Ba thành phần thường xuất hiện ngay ở đầu XSD:
+Three declarations commonly appear right at the top of an XSD:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
            xmlns:tns="urn:example:customer:v1"
            targetNamespace="urn:example:customer:v1"
            elementFormDefault="qualified">
-    <!-- Các khai báo kiểu dữ liệu và phần tử -->
+    <!-- Data type and element declarations -->
 </xs:schema>
 ~~~
 
-Chúng giải quyết ba câu hỏi khác nhau:
+They answer three different questions:
 
-| Thành phần | Câu hỏi mà nó trả lời |
+| Component | Question It Answers |
 | --- | --- |
-| `xs:schema` | Tài liệu này là một XML Schema, chứa những khai báo và định nghĩa nào? |
-| `targetNamespace` | Các thành phần **toàn cục** được khai báo trong schema thuộc namespace nào? |
-| `elementFormDefault` | Các **phần tử cục bộ** được khai báo trong schema có mặc định thuộc target namespace hay không? |
+| `xs:schema` | This document is an XML Schema—what declarations and definitions does it contain? |
+| `targetNamespace` | Which namespace do the **global** components declared in the schema belong to? |
+| `elementFormDefault` | Do **local elements** declared in the schema belong to the target namespace by default? |
 
-Ví dụ, hai payload trông gần như giống nhau sau đây **không tương đương về tên phần tử**:
+For example, the following two payloads look nearly identical but are **not equivalent in element names**:
 
 ~~~xml
-<!-- customerId thuộc urn:example:customer:v1 -->
+<!-- customerId belongs to urn:example:customer:v1 -->
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1">
     <c:customerId>C-101</c:customerId>
 </c:GetCustomerRequest>
 ~~~
 
 ~~~xml
-<!-- customerId không thuộc namespace nào -->
+<!-- customerId belongs to no namespace -->
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1">
     <customerId>C-101</customerId>
 </c:GetCustomerRequest>
 ~~~
 
-Nếu schema khai báo `elementFormDefault="qualified"`, ví dụ thứ nhất phù hợp quy tắc namespace, còn ví dụ thứ hai không phù hợp với khai báo cục bộ `customerId` của cùng schema. Lỗi này thường xuất hiện khi tích hợp client Java với .NET, ESB hoặc hệ thống tạo XML thủ công.
+If the schema declares `elementFormDefault="qualified"`, the first example complies with the namespace rule, while the second does not match the local declaration of `customerId` in the same schema. This error often appears when integrating a Java client with .NET, an ESB, or a system generating XML manually.
 
-**Mục tiêu bài học:** hiểu và tự thiết kế được namespace XSD, phân biệt phần tử toàn cục với cục bộ, đọc đúng tên XML trên dây, tránh lỗi không khớp WSDL/JAXB và kiểm thử tương thích cho SOAP service.
+**Lesson goal:** understand and design XSD namespaces yourself, distinguish global elements from local elements, correctly read XML names on the wire, avoid WSDL/JAXB mismatch errors, and test compatibility for SOAP services.
 
-## 2. Nền tảng: namespace và tên mở rộng (expanded name)
+## 2. Background: Namespace and Expanded Name
 
-Trong XML, tên đầy đủ của một phần tử không chỉ là phần chữ sau dấu hai chấm. Nó được xác định bởi cặp:
+In XML, an element's full name is not just the text after the colon. It is determined by the pair:
 
 `{namespace URI}localName`
 
-Ví dụ:
+For example:
 
 ~~~xml
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1"/>
 ~~~
 
-Tên mở rộng của phần tử là:
+The expanded name of the element is:
 
 `{urn:example:customer:v1}GetCustomerRequest`
 
-Trong tài liệu khác, có thể dùng prefix khác:
+In another document, a different prefix can be used:
 
 ~~~xml
 <customer:GetCustomerRequest
     xmlns:customer="urn:example:customer:v1"/>
 ~~~
 
-Hai phần tử trên có **cùng tên mở rộng**, vì prefix `c` và `customer` đều ánh xạ tới cùng namespace URI. Prefix là bí danh cục bộ trong tài liệu XML; **URI và local name mới xác định danh tính phần tử**.
+The two elements above have the **same expanded name**, because both prefixes `c` and `customer` map to the same namespace URI. A prefix is a local alias within the XML document; **the URI and local name determine element identity**.
 
-Ngược lại:
+Conversely:
 
 ~~~xml
 <GetCustomerRequest/>
 ~~~
 
-Khi không có default namespace, phần tử này có tên mở rộng `{}GetCustomerRequest`, nên khác `{urn:example:customer:v1}GetCustomerRequest`.
+When there is no default namespace, this element has the expanded name `{}GetCustomerRequest`, so it differs from `{urn:example:customer:v1}GetCustomerRequest`.
 
-Một namespace URI là **định danh**, không bắt buộc là URL có thể mở trên trình duyệt. Chẳng hạn `urn:example:customer:v1` và `https://schemas.example.test/customer/v1` đều có thể được dùng làm namespace. Nếu chọn namespace dạng HTTP URL, không có nghĩa bên nhận phải tự tải schema ở URL đó.
+A namespace URI is an **identifier**, not necessarily a URL that can be opened in a browser. For example, `urn:example:customer:v1` and `https://schemas.example.test/customer/v1` can both be used as namespaces. Choosing an HTTP URL-style namespace does not mean the receiver must automatically download a schema from that URL.
 
-### 2.1. Namespace mặc định và prefix
+### 2.1. Default Namespace and Prefixes
 
-XML có thể khai báo một namespace mặc định:
+XML can declare a default namespace:
 
 ~~~xml
 <GetCustomerRequest xmlns="urn:example:customer:v1">
@@ -88,9 +88,9 @@ XML có thể khai báo một namespace mặc định:
 </GetCustomerRequest>
 ~~~
 
-Trong ví dụ này, **cả** `GetCustomerRequest` và `customerId` đều thuộc `urn:example:customer:v1`, dù không có prefix. Namespace mặc định áp dụng cho tên phần tử không có prefix.
+In this example, **both** `GetCustomerRequest` and `customerId` belong to `urn:example:customer:v1`, even without prefixes. The default namespace applies to unprefixed element names.
 
-**Thuộc tính không có prefix là trường hợp riêng:** default namespace **không tự áp dụng** cho tên thuộc tính không có prefix. Ví dụ:
+**Unprefixed attributes are a special case:** the default namespace **does not automatically apply** to unprefixed attribute names. For example:
 
 ~~~xml
 <GetCustomerRequest xmlns="urn:example:customer:v1"
@@ -99,24 +99,24 @@ Trong ví dụ này, **cả** `GetCustomerRequest` và `customerId` đều thu�
 </GetCustomerRequest>
 ~~~
 
-Tên phần tử gốc là `{urn:example:customer:v1}GetCustomerRequest`; tên thuộc tính `requestId` là `{}requestId`. Quy tắc này quan trọng khi schema có cả `elementFormDefault` và `attributeFormDefault`.
+The root element name is `{urn:example:customer:v1}GetCustomerRequest`; the `requestId` attribute name is `{}requestId`. This rule matters when a schema has both `elementFormDefault` and `attributeFormDefault`.
 
-## 3. Vai trò của `xs:schema`
+## 3. Role of `xs:schema`
 
-`xs:schema` là **phần tử gốc của tài liệu XML Schema Definition (XSD)**. Prefix `xs` chỉ là một lựa chọn phổ biến; điều quan trọng là nó được liên kết tới namespace chuẩn:
+`xs:schema` is the **root element of an XML Schema Definition (XSD) document**. The prefix `xs` is just a common convention; what matters is that it is bound to the standard namespace:
 
 `http://www.w3.org/2001/XMLSchema`
 
-Trong một tài liệu XSD, có thể tìm thấy:
+Inside an XSD document, you can find:
 
-- `xs:element`: khai báo phần tử XML.
-- `xs:complexType`: mô tả cấu trúc có phần tử con hoặc thuộc tính.
-- `xs:simpleType`: mô tả giá trị đơn giản và ràng buộc của chúng.
-- `xs:sequence`, `xs:choice`, `xs:all`: mô tả cấu trúc các phần tử con theo những quy tắc khác nhau.
-- `xs:attribute`: khai báo thuộc tính.
-- `xs:import`, `xs:include`: tổ chức và tái sử dụng schema.
+- `xs:element`: declares an XML element.
+- `xs:complexType`: describes a structure containing child elements or attributes.
+- `xs:simpleType`: describes a simple value and its constraints.
+- `xs:sequence`, `xs:choice`, `xs:all`: describe child element structures under different rules.
+- `xs:attribute`: declares an attribute.
+- `xs:import`, `xs:include`: organize and reuse schemas.
 
-Ví dụ tối giản:
+Minimal example:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -125,36 +125,36 @@ Ví dụ tối giản:
 </xs:schema>
 ~~~
 
-Schema trên **không khai báo `targetNamespace`**, nên phần tử toàn cục `ping` có tên không thuộc namespace ứng dụng. Một XML instance phù hợp là:
+The schema above **does not declare `targetNamespace`**, so the global element `ping` has a name with no application namespace. A matching XML instance is:
 
 ~~~xml
 <ping>Hello</ping>
 ~~~
 
-Với dịch vụ SOAP tích hợp nhiều hệ thống, thường nên thiết kế namespace cụ thể để tránh xung đột tên giữa các loại thông điệp.
+For SOAP services integrating multiple systems, you should usually design a specific namespace to avoid name collisions between different message types.
 
-### 3.1. Phân biệt namespace của XSD và namespace nghiệp vụ
+### 3.1. Distinguishing the XSD Namespace from the Business Namespace
 
-Hai namespace sau phục vụ hai mục đích hoàn toàn khác nhau:
+The following two namespaces serve completely different purposes:
 
-| Namespace | Vai trò |
+| Namespace | Role |
 | --- | --- |
-| `http://www.w3.org/2001/XMLSchema` | Namespace chứa **ngôn ngữ định nghĩa schema**, gồm `schema`, `element`, `string`, `int`,... |
-| `urn:example:customer:v1` | Namespace do nhóm thiết kế hợp đồng đặt ra để định danh phần tử và kiểu dữ liệu nghiệp vụ |
+| `http://www.w3.org/2001/XMLSchema` | Namespace containing the **schema definition language**, including `schema`, `element`, `string`, `int`, etc. |
+| `urn:example:customer:v1` | Namespace chosen by the contract design team to identify business elements and data types |
 
-Trong khai báo:
+In the declaration:
 
 ~~~xml
 <xs:element name="customerId" type="xs:string"/>
 ~~~
 
-`xs:element` là cú pháp của ngôn ngữ XSD và `xs:string` là kiểu dữ liệu XSD có sẵn. Chuỗi `customerId` là tên phần tử nghiệp vụ; namespace thực tế của phần tử được xác định theo vị trí khai báo và các quy tắc form trong schema.
+`xs:element` is XSD language syntax and `xs:string` is a built-in XSD data type. The string `customerId` is the business element name; the actual namespace of the element is determined by where it is declared and the form rules in the schema.
 
-## 4. `targetNamespace` xác định không gian tên của hợp đồng
+## 4. `targetNamespace` Defines the Contract's Namespace
 
-Thuộc tính `targetNamespace` trên `xs:schema` chọn namespace cho các **khai báo và định nghĩa toàn cục** của schema, chẳng hạn global element, global complex type và global simple type có tên.
+The `targetNamespace` attribute on `xs:schema` selects the namespace for the schema's **global declarations and definitions**, such as global elements, named global complex types, and named global simple types.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -171,51 +171,51 @@ Ví dụ:
 </xs:schema>
 ~~~
 
-Tại đây:
+Here:
 
-- Global type `CustomerType` có tên `{urn:example:customer:v1}CustomerType`.
-- Global element `Customer` có tên `{urn:example:customer:v1}Customer`.
-- `tns:CustomerType` trong thuộc tính `type` là một **QName tham chiếu** tới kiểu toàn cục đã định nghĩa.
-- Phần tử con `customerId` là **local element**; namespace của nó còn phụ thuộc `elementFormDefault` hoặc thuộc tính `form` trên khai báo cục bộ.
+- Global type `CustomerType` has the name `{urn:example:customer:v1}CustomerType`.
+- Global element `Customer` has the name `{urn:example:customer:v1}Customer`.
+- `tns:CustomerType` in the `type` attribute is a **QName referencing** the defined global type.
+- The child element `customerId` is a **local element**; its namespace also depends on `elementFormDefault` or the `form` attribute on the local declaration.
 
-**`targetNamespace` không tự động làm tất cả phần tử con đều có namespace đó.** Đây chính là lý do tồn tại `elementFormDefault`.
+**`targetNamespace` does not automatically give all child elements that namespace.** That is precisely why `elementFormDefault` exists.
 
-### 4.1. `targetNamespace` khác `xmlns:tns`
+### 4.1. `targetNamespace` vs. `xmlns:tns`
 
-Hai khai báo thường có cùng URI nhưng không làm cùng việc:
+Two declarations often share the same URI but do not do the same job:
 
 ~~~xml
 targetNamespace="urn:example:customer:v1"
 xmlns:tns="urn:example:customer:v1"
 ~~~
 
-- `targetNamespace` khai báo các thành phần toàn cục **thuộc namespace nào**.
-- `xmlns:tns` ràng buộc prefix `tns`, để các giá trị QName như `type="tns:CustomerType"` hay `ref="tns:Customer"` **tham chiếu tới** namespace đó.
+- `targetNamespace` declares **which namespace** global components belong to.
+- `xmlns:tns` binds the prefix `tns` so QName values such as `type="tns:CustomerType"` or `ref="tns:Customer"` can **reference** that namespace.
 
-`tns` không phải từ khóa đặc biệt: có thể đổi thành `customer` hoặc `c` mà không đổi danh tính QName, miễn URI giữ nguyên.
+`tns` is not a special keyword: it can be renamed to `customer` or `c` without changing QName identity, as long as the URI remains the same.
 
-Ngược lại, đổi giá trị URI của `targetNamespace` có thể làm các QName toàn cục thay đổi, và là **thay đổi hợp đồng** ảnh hưởng đến WSDL, JAXB và các hệ thống đối tác. Không nên coi việc đổi namespace chỉ là sửa nhãn hiển thị.
+Conversely, changing the URI value of `targetNamespace` can alter global QNames and is a **contract change** affecting WSDL, JAXB, and partner systems. Never treat changing a namespace as merely editing a display label.
 
-### 4.2. Khi schema không có `targetNamespace`
+### 4.2. When a Schema Has No `targetNamespace`
 
-Không khai báo `targetNamespace` nghĩa là schema không xác lập namespace ứng dụng cho các global declarations của nó. Ví dụ `<ping>Hello</ping>` không cần prefix hoặc default namespace khi global element `ping` không có namespace.
+Omitting `targetNamespace` means the schema does not establish an application namespace for its global declarations. For example, `<ping>Hello</ping>` needs no prefix or default namespace when the global element `ping` has no namespace.
 
-Thiếu `targetNamespace` là **hợp lệ theo XSD** trong nhiều trường hợp, nhưng có thể làm việc phân biệt các hợp đồng SOAP trở nên khó hơn. Với contract-first, nên thống nhất cách đặt namespace cho từng miền nghiệp vụ và phiên bản hợp đồng.
+Omitting `targetNamespace` is **valid according to XSD** in many cases, but it can make distinguishing SOAP contracts harder. With contract-first design, it is best to establish a consistent namespace convention per business domain and contract version.
 
-## 5. `elementFormDefault` chỉ kiểm soát phần tử cục bộ
+## 5. `elementFormDefault` Controls Only Local Elements
 
-`elementFormDefault` có hai giá trị:
+`elementFormDefault` has two values:
 
-| Giá trị | Tác động lên **local element declarations** |
+| Value | Effect on **local element declarations** |
 | --- | --- |
-| `qualified` | Tên phần tử instance thuộc `targetNamespace` của schema |
-| `unqualified` | Tên phần tử instance **không thuộc namespace** ứng dụng |
+| `qualified` | Instance element name belongs to the schema's `targetNamespace` |
+| `unqualified` | Instance element name belongs to **no application namespace** |
 
-Giá trị mặc định khi **không viết** `elementFormDefault` là **`unqualified`**.
+The default value when `elementFormDefault` is **omitted** is **`unqualified`**.
 
-Điểm mấu chốt: thuộc tính này điều khiển các phần tử được khai báo **cục bộ**, chẳng hạn `xs:element name="customerId"` nằm trong `xs:sequence` của một complex type. Nó **không làm thay đổi namespace của global element** khai báo trực tiếp dưới `xs:schema`.
+The key point: this attribute controls **locally** declared elements, such as `xs:element name="customerId"` inside the `xs:sequence` of a complex type. It **does not change the namespace of global elements** declared directly under `xs:schema`.
 
-### 5.1. Ví dụ `qualified`
+### 5.1. `qualified` Example
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -233,7 +233,7 @@ Giá trị mặc định khi **không viết** `elementFormDefault` là **`unqua
 </xs:schema>
 ~~~
 
-XML instance **hợp lệ về namespace và cấu trúc**:
+XML instance **valid in namespace and structure**:
 
 ~~~xml
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1">
@@ -241,9 +241,9 @@ XML instance **hợp lệ về namespace và cấu trúc**:
 </c:GetCustomerRequest>
 ~~~
 
-Tại đây, global element `GetCustomerRequest` và local element `customerId` đều mang namespace `urn:example:customer:v1`.
+Here, both the global element `GetCustomerRequest` and the local element `customerId` carry the namespace `urn:example:customer:v1`.
 
-Một cách viết khác cũng hợp lệ:
+Another valid way to write it:
 
 ~~~xml
 <GetCustomerRequest xmlns="urn:example:customer:v1">
@@ -251,9 +251,9 @@ Một cách viết khác cũng hợp lệ:
 </GetCustomerRequest>
 ~~~
 
-Cả hai đều có cùng expanded names. Schema validator so khớp namespace URI và local name, **không** đòi một prefix cố định.
+Both have the same expanded names. The schema validator matches the namespace URI and local name; it does **not** require a fixed prefix.
 
-XML sau **không hợp lệ với schema trên**:
+The following XML is **invalid against the schema above**:
 
 ~~~xml
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1">
@@ -261,11 +261,11 @@ XML sau **không hợp lệ với schema trên**:
 </c:GetCustomerRequest>
 ~~~
 
-Ở đây `customerId` không có prefix và không có default namespace, nên thuộc namespace rỗng, khác tên phần tử mà XSD yêu cầu.
+Here `customerId` has no prefix and no default namespace, so it belongs to the empty namespace, which differs from the element name required by the XSD.
 
-### 5.2. Ví dụ `unqualified`
+### 5.2. `unqualified` Example
 
-Giữ nguyên thiết kế, chỉ thay:
+Keep the same design, changing only:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -283,7 +283,7 @@ Giữ nguyên thiết kế, chỉ thay:
 </xs:schema>
 ~~~
 
-Instance hợp lệ về namespace là:
+A namespace-valid instance is:
 
 ~~~xml
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1">
@@ -291,32 +291,32 @@ Instance hợp lệ về namespace là:
 </c:GetCustomerRequest>
 ~~~
 
-**Phần tử gốc vẫn có namespace**, vì nó là global element. Phần tử con `customerId` **không có namespace**, vì nó được khai báo cục bộ và `elementFormDefault="unqualified"`.
+**The root element still has a namespace**, because it is a global element. The child element `customerId` **has no namespace**, because it is declared locally and `elementFormDefault="unqualified"`.
 
-Trong trường hợp này, nếu thay phần tử con bằng `<c:customerId>` thì XML không còn khớp khai báo cục bộ. Việc tài liệu XML có cú pháp well-formed **không đảm bảo** nó valid theo XSD.
+In this case, replacing the child element with `<c:customerId>` causes the XML to no longer match the local declaration. Being syntactically well-formed XML **does not guarantee** it is valid against the XSD.
 
-### 5.3. So sánh hai cấu hình
+### 5.3. Comparing the Two Configurations
 
-| Thành phần | `qualified` | `unqualified` |
+| Component | `qualified` | `unqualified` |
 | --- | --- | --- |
 | Global `GetCustomerRequest` | `{urn:example:customer:v1}GetCustomerRequest` | `{urn:example:customer:v1}GetCustomerRequest` |
 | Local `customerId` | `{urn:example:customer:v1}customerId` | `{}customerId` |
-| Ví dụ phần tử gốc | `<c:GetCustomerRequest>` | `<c:GetCustomerRequest>` |
-| Ví dụ phần tử con | `<c:customerId>` | `<customerId>` |
-| Prefix có bắt buộc là `c`? | Không | Không |
-| Default namespace có ảnh hưởng? | Có, với tên phần tử không prefix | Có, vì có thể vô tình biến phần tử cần unqualified thành qualified |
+| Root element example | `<c:GetCustomerRequest>` | `<c:GetCustomerRequest>` |
+| Child element example | `<c:customerId>` | `<customerId>` |
+| Must the prefix be `c`? | No | No |
+| Does default namespace affect it? | Yes, for unprefixed element names | Yes, because it can accidentally turn an element that must be unqualified into qualified |
 
-Nếu dùng `elementFormDefault="unqualified"` nhưng lại đặt `xmlns="urn:example:customer:v1"` trên phần tử gốc, các phần tử con không prefix sẽ **mặc định thuộc namespace đó**, trừ khi hủy default namespace bằng `xmlns=""`. Vì vậy mẫu XML dùng prefix trên root và tên không prefix trên local element thường dễ đọc hơn trong mô hình unqualified.
+If you use `elementFormDefault="unqualified"` yet put `xmlns="urn:example:customer:v1"` on the root element, unprefixed child elements will **inherit that namespace by default**, unless you reset the default namespace with `xmlns=""`. Therefore, an XML style using a prefix on the root and unprefixed names on local elements is usually easier to read in the unqualified model.
 
-## 6. Phần tử toàn cục, phần tử cục bộ và tham chiếu `ref`
+## 6. Global Elements, Local Elements, and `ref` References
 
-Một khai báo `xs:element` là **global** khi đặt trực tiếp dưới `xs:schema`:
+An `xs:element` declaration is **global** when placed directly under `xs:schema`:
 
 ~~~xml
 <xs:element name="CustomerId" type="xs:string"/>
 ~~~
 
-Một khai báo là **local** khi đặt trong cấu trúc của complex type:
+A declaration is **local** when placed inside a complex type's structure:
 
 ~~~xml
 <xs:complexType name="RequestType">
@@ -326,9 +326,9 @@ Một khai báo là **local** khi đặt trong cấu trúc của complex type:
 </xs:complexType>
 ~~~
 
-Khi local element có tên riêng bằng `name`, `elementFormDefault` điều khiển việc nó qualified hay unqualified. Tuy nhiên nếu một nội dung cục bộ **tham chiếu global element bằng `ref`**, phần tử thực tế có tên của **global element được tham chiếu**.
+When a local element has its own `name`, `elementFormDefault` controls whether it is qualified or unqualified. However, if a local content model **references a global element via `ref`**, the actual element takes the name of the **referenced global element**.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -348,7 +348,7 @@ Ví dụ:
 </xs:schema>
 ~~~
 
-Mặc dù `elementFormDefault="unqualified"`, phần tử `CustomerId` trong instance vẫn phải thuộc `urn:example:customer:v1` vì `ref="tns:CustomerId"` tham chiếu một **global element**.
+Even though `elementFormDefault="unqualified"`, the `CustomerId` element in the instance must still belong to `urn:example:customer:v1` because `ref="tns:CustomerId"` references a **global element**.
 
 ~~~xml
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1">
@@ -356,11 +356,11 @@ Mặc dù `elementFormDefault="unqualified"`, phần tử `CustomerId` trong ins
 </c:GetCustomerRequest>
 ~~~
 
-Hãy nhớ: **local declaration bằng `name`** và **local reference bằng `ref`** không giống nhau. Không cố gắn `form` để đổi namespace của global element được tham chiếu; danh tính của nó đã được xác định ở khai báo toàn cục.
+Remember: a **local declaration using `name`** and a **local reference using `ref`** are not the same. Do not try to attach `form` to change the namespace of a referenced global element; its identity is already fixed by its global declaration.
 
-## 7. Ghi đè `elementFormDefault` cho từng phần tử với `form`
+## 7. Overriding `elementFormDefault` per Element with `form`
 
-Trong một schema, có thể quy định ngoại lệ trên **local element** bằng thuộc tính `form`:
+Within a schema, you can specify an exception on a **local element** using the `form` attribute:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -380,7 +380,7 @@ Trong một schema, có thể quy định ngoại lệ trên **local element** b
 </xs:schema>
 ~~~
 
-Payload phù hợp:
+Matching payload:
 
 ~~~xml
 <c:ExampleRequest xmlns:c="urn:example:customer:v1">
@@ -389,15 +389,15 @@ Payload phù hợp:
 </c:ExampleRequest>
 ~~~
 
-`customerId` tuân theo mặc định qualified, còn `legacyCode` được ghi đè thành unqualified. Cơ chế `form` cũng có thể dùng theo chiều ngược lại: trong schema mặc định unqualified, một local element đặt `form="qualified"` sẽ thuộc target namespace.
+`customerId` follows the qualified default, whereas `legacyCode` is overridden to unqualified. The `form` mechanism can also work in reverse: in an unqualified-by-default schema, a local element with `form="qualified"` belongs to the target namespace.
 
-Mặc dù hợp lệ, việc pha trộn nhiều kiểu form có thể khiến client và người đọc WSDL khó nhận diện. Nên chọn một quy ước nhất quán, chỉ dùng ngoại lệ khi có nhu cầu tích hợp hoặc tương thích thực sự.
+Although valid, mixing form styles can make it harder for clients and WSDL readers to tell what is expected. Pick one consistent convention and only use exceptions when there is a real integration or compatibility requirement.
 
-## 8. Phân biệt `elementFormDefault` và `attributeFormDefault`
+## 8. Distinguishing `elementFormDefault` and `attributeFormDefault`
 
-`elementFormDefault` chỉ áp dụng cho **phần tử** cục bộ. Với **thuộc tính** cục bộ, schema có cơ chế riêng: `attributeFormDefault`, mặc định là `unqualified`.
+`elementFormDefault` applies only to local **elements**. For local **attributes**, the schema has a separate mechanism: `attributeFormDefault`, which defaults to `unqualified`.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -418,7 +418,7 @@ Ví dụ:
 </xs:schema>
 ~~~
 
-Instance phù hợp:
+Matching instance:
 
 ~~~xml
 <c:GetCustomerRequest xmlns:c="urn:example:customer:v1"
@@ -427,17 +427,17 @@ Instance phù hợp:
 </c:GetCustomerRequest>
 ~~~
 
-Trong ví dụ trên:
+In the example above:
 
-- `GetCustomerRequest` và `customerId` là phần tử **qualified**.
-- `requestId` là thuộc tính **unqualified**, vì `attributeFormDefault="unqualified"`.
-- `c:requestId` sẽ **không khớp** với khai báo thuộc tính cục bộ đó.
+- `GetCustomerRequest` and `customerId` are **qualified** elements.
+- `requestId` is an **unqualified** attribute, because `attributeFormDefault="unqualified"`.
+- `c:requestId` will **not match** that local attribute declaration.
 
-Giống phần tử, thuộc tính cục bộ có thể đặt `form="qualified"` hoặc `form="unqualified"` để ghi đè mặc định; global attribute có tên namespace của khai báo toàn cục, không điều khiển bằng `attributeFormDefault`.
+Like elements, local attributes can set `form="qualified"` or `form="unqualified"` to override the default; a global attribute has the namespace of its global declaration and is not controlled by `attributeFormDefault`.
 
-## 9. Ví dụ XSD hoàn chỉnh cho SOAP request
+## 9. Complete XSD Example for a SOAP Request
 
-Ta xây dựng hợp đồng truy vấn khách hàng theo hướng contract-first. Schema định nghĩa một kiểu mã khách hàng, một kiểu request và một phần tử gốc request:
+Let us build a contract-first customer lookup contract. The schema defines a customer ID type, a request type, and a root request element:
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -469,15 +469,15 @@ Ta xây dựng hợp đồng truy vấn khách hàng theo hướng contract-firs
 </xs:schema>
 ~~~
 
-**Tại sao schema này hợp lý?**
+**Why is this schema well-structured?**
 
-1. `xmlns:xs` cho phép dùng cú pháp `xs:schema`, `xs:element` và các kiểu `xs:string`/`xs:boolean`.
-2. `targetNamespace` định danh các global type `CustomerIdType`, `GetCustomerRequestType` và global element `GetCustomerRequest`.
-3. `xmlns:tns` cho phép tham chiếu hai type nghiệp vụ bằng `tns:CustomerIdType` và `tns:GetCustomerRequestType`.
-4. `elementFormDefault="qualified"` yêu cầu các local element `customerId`, `includeHistory` cũng thuộc namespace nghiệp vụ.
-5. `attributeFormDefault="unqualified"` giữ `requestId` là thuộc tính không có namespace.
+1. `xmlns:xs` enables XSD syntax such as `xs:schema`, `xs:element`, and built-in types `xs:string`/`xs:boolean`.
+2. `targetNamespace` identifies the global types `CustomerIdType`, `GetCustomerRequestType` and global element `GetCustomerRequest`.
+3. `xmlns:tns` allows referencing the two business types via `tns:CustomerIdType` and `tns:GetCustomerRequestType`.
+4. `elementFormDefault="qualified"` requires the local elements `customerId` and `includeHistory` to belong to the business namespace as well.
+5. `attributeFormDefault="unqualified"` keeps `requestId` as an unnamespaced attribute.
 
-### 9.1. XML request hợp lệ
+### 9.1. Valid XML Request
 
 ~~~xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -489,9 +489,9 @@ Ta xây dựng hợp đồng truy vấn khách hàng theo hướng contract-firs
 </c:GetCustomerRequest>
 ~~~
 
-`includeHistory` có thể bỏ vì `minOccurs="0"`; `customerId` bắt buộc phải có và không được rỗng theo `xs:minLength value="1"`.
+`includeHistory` may be omitted because of `minOccurs="0"`; `customerId` is required and cannot be empty due to `xs:minLength value="1"`.
 
-### 9.2. SOAP 1.1 Envelope mang request
+### 9.2. SOAP 1.1 Envelope Carrying the Request
 
 ~~~xml
 <soap:Envelope
@@ -507,19 +507,19 @@ Ta xây dựng hợp đồng truy vấn khách hàng theo hướng contract-firs
 </soap:Envelope>
 ~~~
 
-Hai namespace ở đây độc lập:
+The two namespaces here are independent:
 
-| Cụm phần tử | Namespace |
+| Element / Attribute Group | Namespace |
 | --- | --- |
 | `soap:Envelope`, `soap:Header`, `soap:Body` | `http://schemas.xmlsoap.org/soap/envelope/` |
 | `c:GetCustomerRequest`, `c:customerId`, `c:includeHistory` | `urn:example:customer:v1` |
-| Thuộc tính `requestId` | Không có namespace |
+| `requestId` attribute | No namespace |
 
-**Đừng gán namespace SOAP Envelope cho phần tử nghiệp vụ.** SOAP namespace mô tả vỏ giao thức; target namespace của XSD mô tả nội dung thông điệp thuộc hợp đồng dịch vụ.
+**Do not assign the SOAP Envelope namespace to business elements.** The SOAP namespace describes the protocol envelope; the XSD's target namespace describes the message content belonging to the service contract.
 
-## 10. Liên hệ với WSDL và Spring Web Services
+## 10. Relationship with WSDL and Spring Web Services
 
-Trong WSDL 1.1, schema thường nằm trong hoặc được tham chiếu từ `wsdl:types`. Một phần tử gốc của request có thể được dùng trong `wsdl:message` qua một `wsdl:part`:
+In WSDL 1.1, a schema is usually embedded in or referenced from `wsdl:types`. A request root element can be used in `wsdl:message` via a `wsdl:part`:
 
 ~~~xml
 <wsdl:message name="GetCustomerInput">
@@ -527,22 +527,22 @@ Trong WSDL 1.1, schema thường nằm trong hoặc được tham chiếu từ `
 </wsdl:message>
 ~~~
 
-Đây là **đoạn trích WSDL**, giả định prefix `wsdl` được khai báo cho namespace WSDL 1.1 và `c` đã được ánh xạ tới `urn:example:customer:v1` ở phần `wsdl:definitions`.
+This is a **WSDL snippet**, assuming the prefix `wsdl` is declared for the WSDL 1.1 namespace and `c` is mapped to `urn:example:customer:v1` on `wsdl:definitions`.
 
-Thuộc tính `element="c:GetCustomerRequest"` tham chiếu **global XSD element** bằng QName. Prefix `c` không phải yêu cầu cố định đối với SOAP client; điều phải trùng là expanded name `{urn:example:customer:v1}GetCustomerRequest`.
+The attribute `element="c:GetCustomerRequest"` references the **global XSD element** by QName. The prefix `c` is not a fixed requirement for SOAP clients; what must match is the expanded name `{urn:example:customer:v1}GetCustomerRequest`.
 
-### 10.1. Phân biệt namespace của WSDL và XSD
+### 10.1. Distinguishing WSDL and XSD Namespaces
 
-`targetNamespace` có thể xuất hiện ở cả `wsdl:definitions` và `xs:schema`, nhưng thuộc **hai tài liệu/khái niệm khai báo khác nhau**:
+`targetNamespace` can appear on both `wsdl:definitions` and `xs:schema`, but they belong to **two different declaration documents/concepts**:
 
-- Trong **XSD**, nó định danh global elements và named types thuộc schema.
-- Trong **WSDL**, nó định danh các thành phần WSDL như message, portType, binding và service.
+- In **XSD**, it identifies the schema's global elements and named types.
+- In **WSDL**, it identifies WSDL components such as messages, portTypes, bindings, and services.
 
-Hai URI **có thể trùng nhau**, nhưng không bắt buộc phải trùng. Đừng sử dụng namespace của `wsdl:definitions` thay cho namespace XSD của `GetCustomerRequest` nếu chúng khác nhau. Khi tra cứu lỗi tích hợp, hãy đọc đúng `wsdl:part element="..."`, `wsdl:types` và XSD tham chiếu.
+The two URIs **may be the same**, but they do not have to be. Do not use the `wsdl:definitions` namespace in place of the XSD namespace of `GetCustomerRequest` if they differ. When troubleshooting integration errors, inspect the exact `wsdl:part element="..."`, `wsdl:types`, and referenced XSDs.
 
-### 10.2. `@PayloadRoot` khớp QName của phần tử gốc
+### 10.2. `@PayloadRoot` Matches the Root Element's QName
 
-Spring-WS có thể chọn endpoint dựa trên namespace và local name của phần tử gốc SOAP Body:
+Spring-WS can route to an endpoint based on the namespace and local name of the SOAP Body's root element:
 
 ~~~java
 import org.springframework.ws.server.endpoint.annotation.Endpoint;
@@ -558,20 +558,20 @@ public class CustomerEndpoint {
         localPart = "GetCustomerRequest"
     )
     public void handleGetCustomer() {
-        // Minh họa ánh xạ QName đến endpoint.
-        // Endpoint thực tế cần khai báo tham số/giá trị trả về
-        // và logic SOAP phù hợp với contract.
+        // Demonstrates mapping a QName to an endpoint.
+        // A real endpoint needs parameter/return declarations
+        // and SOAP logic matching the contract.
     }
 }
 ~~~
 
-Ví dụ chỉ minh họa **cách nhận diện root QName**. Khi triển khai thực tế, endpoint thường nhận `@RequestPayload` cùng DTO JAXB sinh từ schema và trả `@ResponsePayload` theo hợp đồng.
+This example only demonstrates **how the root QName is matched**. In real implementations, the endpoint typically accepts `@RequestPayload` with a schema-generated JAXB DTO and returns `@ResponsePayload` per the contract.
 
-Nếu phía gửi dùng `<GetCustomerRequest>` **không có namespace**, annotation trên sẽ không khớp, mặc dù local name đúng. Một lỗi “không tìm được endpoint mapping” vì vậy có thể do **sai QName**, chứ không nhất thiết do thiếu Java method.
+If the sender uses `<GetCustomerRequest>` **without a namespace**, the annotation above will not match, even though the local name is right. A "no endpoint mapping found" error can therefore be caused by a **wrong QName**, rather than a missing Java method.
 
-## 11. Tác động tới JAXB và các SOAP client
+## 11. Impact on JAXB and SOAP Clients
 
-Trong một quy trình contract-first, các lớp Java thường được sinh từ XSD bằng công cụ JAXB/XJC. Namespace có thể xuất hiện ở annotation cấp lớp, phần tử, trường hoặc cấu hình package, ví dụ:
+In a contract-first workflow, Java classes are typically generated from XSD using JAXB/XJC tools. Namespaces can appear on class, element, field, or package-level annotations, for example:
 
 ~~~java
 @jakarta.xml.bind.annotation.XmlSchema(
@@ -582,34 +582,34 @@ Trong một quy trình contract-first, các lớp Java thường được sinh t
 package example.customer.ws;
 ~~~
 
-Đây là nội dung minh họa của file `package-info.java`, áp dụng cho package `example.customer.ws`. Dự án dùng JAXB API cũ có thể sử dụng package `javax.xml.bind.annotation`; dự án Jakarta dùng `jakarta.xml.bind.annotation`. **Mã sinh thực tế phụ thuộc phiên bản công cụ và binding configuration**, vì vậy không nên sửa annotation sinh ra chỉ để che lỗi XSD mà chưa kiểm tra hợp đồng.
+This is illustrative content for `package-info.java`, applying to the `example.customer.ws` package. Projects using older JAXB APIs may use `javax.xml.bind.annotation`; Jakarta projects use `jakarta.xml.bind.annotation`. **Actual generated code depends on the tool version and binding configuration**, so never edit generated annotations just to mask an XSD mistake without checking the contract.
 
-Những hiện tượng thường gặp:
+Common symptoms:
 
-- JAXB marshaller tạo `<customerId>` thay vì `<c:customerId>`: kiểm tra namespace và form của local element trong XSD cùng mapping JAXB được sinh.
-- Một SOAP client sinh từ WSDL không deserialize được phản hồi: kiểm tra QName của response element và tên các local elements trong Body.
-- Client A dùng prefix `c`, client B dùng prefix `ns2`: thông thường **không phải lỗi tương thích** nếu expanded names giống nhau.
-- Root QName khác nhau: có thể làm Spring-WS không chọn đúng endpoint, dù payload chứa trường dữ liệu tương tự.
+- JAXB marshaller produces `<customerId>` instead of `<c:customerId>`: check the namespace and form of the local element in the XSD as well as the generated JAXB mapping.
+- A SOAP client generated from WSDL fails to deserialize the response: check the QName of the response element and the names of local elements in the Body.
+- Client A uses prefix `c`, Client B uses prefix `ns2`: this is usually **not a compatibility error** if the expanded names are identical.
+- Different root QName: can prevent Spring-WS from selecting the right endpoint, even if the payload contains similar data fields.
 
-**Điểm cần kiểm thử là XML được marshal ra trên dây**, vì object Java không thể hiện trực quan các prefix và ranh giới namespace. Việc đổi prefix do JAXB tự chọn không nhất thiết là lỗi; XML schema validation theo namespace URI và local name mới là căn cứ chính.
+**What you need to test is the XML marshaled on the wire**, because Java objects do not visually expose prefixes and namespace boundaries. Prefix changes chosen by JAXB are not necessarily an error; XML schema validation by namespace URI and local name is the primary source of truth.
 
-## 12. Nhiều XSD, nhiều namespace: `xs:include` và `xs:import`
+## 12. Multiple XSDs, Multiple Namespaces: `xs:include` and `xs:import`
 
-Trong dự án doanh nghiệp, mô hình khách hàng có thể dùng các kiểu chung cho địa chỉ, tiền tệ hoặc mã quốc gia. Cần biết cách kết hợp XSD đúng namespace.
+In enterprise projects, a customer model may reuse common types for addresses, currencies, or country codes. You need to combine XSDs with the right namespace mechanism.
 
-### 12.1. `xs:include` cho schema cùng target namespace
+### 12.1. `xs:include` for Schemas with the Same Target Namespace
 
-Ví dụ:
+Example:
 
 ~~~xml
 <xs:include schemaLocation="customer-types.xsd"/>
 ~~~
 
-`include` dùng để kết hợp schema có **cùng target namespace** với schema hiện tại; trong một số trường hợp, schema được include không có `targetNamespace` và các khai báo có thể được đưa vào namespace của schema bao ngoài (thường gọi là *chameleon schema*). Không dùng include trực tiếp để ghép hai schema có target namespace khác nhau.
+`include` combines schemas sharing the **same target namespace** as the current schema; in some cases, the included schema has no `targetNamespace` and its declarations are adopted into the enclosing schema's namespace (often called a *chameleon schema*). Do not use `include` directly to merge two schemas with different target namespaces.
 
-### 12.2. `xs:import` cho namespace khác
+### 12.2. `xs:import` for Different Namespaces
 
-Giả sử hợp đồng khách hàng muốn dùng `AddressType` ở namespace `urn:example:common:v1`:
+Suppose the customer contract wants to use `AddressType` in the namespace `urn:example:common:v1`:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -625,66 +625,66 @@ Giả sử hợp đồng khách hàng muốn dùng `AddressType` ở namespace `
 </xs:schema>
 ~~~
 
-Đây là ví dụ **phụ thuộc** vào schema ngoài thực sự có global type `{urn:example:common:v1}AddressType`. `xmlns:common` chỉ ràng buộc prefix; `xs:import` thông báo tham chiếu namespace khác, và `schemaLocation` là gợi ý vị trí tài liệu cho bộ xử lý schema. Cần cấu hình resolver hoặc catalog phù hợp trong thực tế; không giả định mọi hệ thống sẽ truy cập trực tiếp một URL từ thông tin namespace.
+This example **depends** on an external schema that actually defines the global type `{urn:example:common:v1}AddressType`. `xmlns:common` only binds the prefix; `xs:import` declares a reference to another namespace, and `schemaLocation` is a document location hint for the schema processor. Configure an appropriate resolver or catalog in production; do not assume every system will fetch a URL directly from namespace information.
 
-Khi cho phép tải XSD từ vị trí ngoài, cần kiểm soát nguồn schema tin cậy và cấu hình giới hạn truy cập tài nguyên bên ngoài để tránh rủi ro tải tài liệu ngoài ý muốn. Với Spring-WS, nên đóng gói các schema cần thiết cùng ứng dụng hoặc quản lý chúng theo cơ chế triển khai được kiểm soát.
+When allowing XSD loading from external locations, restrict to trusted schema sources and configure external resource access limits to avoid unintended remote document fetching. With Spring-WS, bundle required schemas with the application or manage them through a controlled deployment mechanism.
 
-## 13. Những lỗi thường gặp và cách xác định nguyên nhân
+## 13. Common Errors and Root-Cause Diagnosis
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| XSD validator báo thiếu `customerId` dù nhìn XML thấy trường này | Local element có sai namespace | Đối chiếu expanded name trong instance với `elementFormDefault` |
-| SOAP Body có `GetCustomerRequest` nhưng không vào endpoint | Root thiếu namespace hoặc khác local name | Kiểm tra `@PayloadRoot` và QName root của payload |
-| Thay prefix `ns2` thành `c` mới hoạt động | Hệ thống đang xử lý prefix bằng chuỗi, hoặc có chênh lệch namespace URI đi kèm | So sánh URI namespace thực tế; không phụ thuộc prefix khi thiết kế |
-| Thêm `xmlns="urn:..."` làm bản tin unqualified bị lỗi | Default namespace khiến local elements trở thành qualified | Xem `elementFormDefault`; dùng prefix trên root và local unprefixed khi phù hợp |
-| JAXB xuất thuộc tính `c:requestId` nhưng XSD yêu cầu `requestId` | Nhầm `attributeFormDefault` hoặc mapping JAXB | Kiểm tra thuộc tính có prefix và form của local attribute |
-| `type="tns:CustomerType"` không tìm thấy kiểu | URI của `tns` không trùng target namespace, kiểu không tồn tại hoặc chưa import | Kiểm tra QName, global type và import/include |
-| Mới đổi namespace XSD thì client cũ không gọi được | Đã đổi danh tính các global elements/types trong hợp đồng | Rà soát WSDL, mã JAXB sinh và chiến lược version |
-| XML parse được nhưng schema validation thất bại | Well-formed chưa đồng nghĩa XSD-valid | Chạy validation theo đúng bộ XSD/WSDL được công bố |
+| XSD validator reports missing `customerId` even though the field is visible in XML | Local element has the wrong namespace | Compare the expanded name in the instance against `elementFormDefault` |
+| SOAP Body contains `GetCustomerRequest` but does not reach the endpoint | Root is missing namespace or has a different local name | Check `@PayloadRoot` and the payload's root QName |
+| Works only after changing prefix `ns2` to `c` | System is parsing prefixes as raw strings, or there is an accompanying namespace URI mismatch | Compare actual namespace URIs; never depend on prefixes in design |
+| Adding `xmlns="urn:..."` breaks an unqualified message | Default namespace turns local elements into qualified ones | Check `elementFormDefault`; use a prefix on the root and unprefixed local elements when appropriate |
+| JAXB outputs attribute `c:requestId` while XSD expects `requestId` | Mistaken `attributeFormDefault` or JAXB mapping | Check prefixed attributes and the local attribute's form |
+| `type="tns:CustomerType"` cannot find the type | `tns` URI does not match target namespace, type does not exist, or schema is not imported | Check the QName, global type, and import/include declarations |
+| Older clients break right after changing the XSD namespace | Identity of global elements/types in the contract changed | Review WSDL, generated JAXB code, and versioning strategy |
+| XML parses fine but schema validation fails | Well-formed does not mean XSD-valid | Run validation against the exact published XSD/WSDL set |
 
-Một lỗi kinh điển là nhầm **“có dấu hai chấm”** với **“có namespace”**: một phần tử không có prefix vẫn có thể thuộc namespace thông qua `xmlns="..."`, còn một phần tử có prefix nhưng prefix được ánh xạ sai URI sẽ không tương thích dù chữ phần tử trông giống nhau.
+A classic mistake is confusing **"has a colon"** with **"has a namespace"**: an unprefixed element can still belong to a namespace via `xmlns="..."`, while a prefixed element mapped to the wrong URI is incompatible even if the element text looks identical.
 
-## 14. Kiểm thử contract-first cho namespace
+## 14. Contract-First Testing for Namespaces
 
-Với schema của mục 9, nên kiểm thử cả XML hợp lệ và XML sai. Đây là các ca có ý nghĩa trực tiếp đối với Spring-WS endpoint và SOAP client:
+For the schema in Section 9, you should test both valid and invalid XML. These test cases apply directly to Spring-WS endpoints and SOAP clients:
 
-| Ca kiểm thử | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| Root `c:GetCustomerRequest`, child `c:customerId` | Hợp lệ khi các giá trị và thứ tự đúng |
-| Đổi prefix `c` thành `ns1`, giữ nguyên URI | Vẫn hợp lệ |
-| Dùng default namespace đúng URI cho cả root và child | Vẫn hợp lệ |
-| Root qualified, child `customerId` không namespace | Bị XSD từ chối |
-| Root `GetCustomerRequest` không namespace | Bị XSD từ chối |
-| Root có namespace khác dù cùng local name | Bị XSD từ chối |
-| Thuộc tính `requestId` không prefix | Hợp lệ theo `attributeFormDefault="unqualified"` |
-| Thuộc tính `c:requestId` | Không khớp khai báo thuộc tính cục bộ |
-| `includeHistory` bỏ hẳn | Hợp lệ vì `minOccurs="0"` |
-| `customerId` rỗng | Bị từ chối vì `minLength="1"` |
-| JAXB marshal rồi unmarshal request | Giữ đúng QName root và các local elements |
-| Client khác công nghệ đọc WSDL và gọi endpoint | Gửi đúng URI namespace, kiểu dữ liệu và thứ tự theo XSD |
+| Root `c:GetCustomerRequest`, child `c:customerId` | Valid when values and order are correct |
+| Change prefix `c` to `ns1`, keeping the same URI | Still valid |
+| Use default namespace with the right URI for both root and child | Still valid |
+| Qualified root, unnamespaced child `customerId` | Rejected by XSD |
+| Unnamespaced root `GetCustomerRequest` | Rejected by XSD |
+| Root with a different namespace despite identical local name | Rejected by XSD |
+| Unprefixed attribute `requestId` | Valid under `attributeFormDefault="unqualified"` |
+| Prefixed attribute `c:requestId` | Does not match the local attribute declaration |
+| Omit `includeHistory` completely | Valid because `minOccurs="0"` |
+| Empty `customerId` | Rejected because `minLength="1"` |
+| JAXB marshal then unmarshal request | Preserves root and local element QNames |
+| Cross-technology client reads WSDL and calls endpoint | Sends correct namespace URI, data types, and order per XSD |
 
-Có thể kiểm tra payload bằng bộ xác thực **W3C XML Schema** trong Java hoặc tích hợp xác thực XSD vào chuỗi xử lý Spring-WS qua cơ chế phù hợp, chẳng hạn `PayloadValidatingInterceptor`. Không mặc định rằng mọi endpoint Spring-WS tự động kiểm tra XSD nếu chưa cấu hình.
+You can validate payloads with a **W3C XML Schema** validator in Java or integrate XSD validation into the Spring-WS processing chain through an appropriate mechanism such as `PayloadValidatingInterceptor`. Do not assume every Spring-WS endpoint automatically performs XSD validation unless configured.
 
-Khi kiểm thử, **không so sánh chuỗi XML thô theo prefix hoặc khoảng trắng** làm tiêu chí duy nhất. Nên phân tích XML theo namespace và kiểm tra cấu trúc, tên phần tử, thuộc tính, giá trị. Với XML chữ ký số/WS-Security, việc thay đổi serialization có thể ảnh hưởng quá trình ký/xác minh tùy cấu hình canonicalization và nội dung được ký; đừng tùy tiện sửa payload đã ký chỉ để đổi prefix.
+When testing, **do not rely solely on raw XML string comparisons** sensitive to prefixes or whitespace. Parse XML with namespace awareness and assert structure, element names, attributes, and values. With XML digital signatures/WS-Security, altering serialization can affect signing/verification depending on canonicalization settings and signed parts; never arbitrarily rewrite a signed payload just to change prefixes.
 
-## 15. Quy tắc thiết kế và versioning
+## 15. Design and Versioning Guidelines
 
-Khi bắt đầu thiết kế XSD cho một SOAP service có nhiều client:
+When designing an XSD for a SOAP service with multiple clients:
 
-1. **Chọn target namespace ổn định** cho miền hợp đồng. Có thể quy ước phiên bản trong URI, nhưng cần thống nhất với chính sách versioning của tổ chức.
-2. **Khai báo rõ `elementFormDefault`** thay vì dựa vào mặc định `unqualified`. Trong nhiều dự án SOAP document/literal, `qualified` giúp các phần tử nghiệp vụ có namespace nhất quán.
-3. **Khai báo global element cho root của request/response**, rồi tham chiếu nó trong `wsdl:part` và triển khai endpoint theo QName đó.
-4. **Dùng prefix rõ ràng trong XSD** như `xs` cho schema language, `tns` cho target namespace, và prefix riêng cho các namespace import. Không bắt client phải dùng cùng prefix.
-5. **Phân biệt thuộc tính và phần tử:** cân nhắc `attributeFormDefault` độc lập với `elementFormDefault`.
-6. **Tái sử dụng kiểu bằng include/import đúng phạm vi namespace**, quản lý đường dẫn schema và nguồn tài liệu tin cậy.
-7. **Kiểm thử XML do JAXB/SOAP client thực sự tạo ra** với XSD công bố, cùng các tình huống thiếu hoặc sai namespace.
-8. **Đánh giá tính tương thích trước khi đổi URI hoặc form**: đổi target namespace hay chuyển local element giữa qualified và unqualified làm thay đổi tên XML, thường là thay đổi phá vỡ client đã triển khai.
+1. **Choose a stable target namespace** for the contract domain. You can embed a version convention in the URI, aligned with your organization's versioning policy.
+2. **Explicitly declare `elementFormDefault`** rather than relying on the `unqualified` default. In many document/literal SOAP projects, `qualified` gives business elements consistent namespaces.
+3. **Declare global elements for request/response roots**, then reference them in `wsdl:part` and implement endpoints matching those QNames.
+4. **Use clear prefixes in the XSD** such as `xs` for the schema language, `tns` for the target namespace, and dedicated prefixes for imported namespaces. Do not force clients to use the same prefixes.
+5. **Distinguish attributes and elements:** evaluate `attributeFormDefault` independently of `elementFormDefault`.
+6. **Reuse types via include/import within proper namespace boundaries**, managing schema paths and trusted sources.
+7. **Validate actual XML produced by JAXB/SOAP clients** against the published XSD, including missing or wrong-namespace test cases.
+8. **Evaluate compatibility before changing URIs or form**: changing a target namespace or switching local elements between qualified and unqualified changes XML names, usually breaking deployed clients.
 
-Không cần nâng phiên bản namespace chỉ vì thay prefix hoặc sửa cách định dạng XSD mà không đổi ngữ nghĩa contract. Ngược lại, thay URI namespace thực sự có thể thay đổi định danh phần tử/kiểu và cần phương án chuyển đổi, công bố WSDL mới hoặc hỗ trợ nhiều phiên bản nếu có client cũ.
+You do not need to bump a namespace version merely for changing prefixes or reformatting an XSD without altering contract semantics. Conversely, changing an actual namespace URI changes element/type identities and requires a migration plan, publishing a new WSDL, or supporting multiple versions if legacy clients remain active.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Cho schema:
+Given the schema:
 
 ~~~xml
 <xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
@@ -700,28 +700,28 @@ Cho schema:
 </xs:schema>
 ~~~
 
-Hãy thử trả lời:
+Try answering:
 
-1. Tên mở rộng của `CreateOrderRequest` là gì?
-2. `<o:CreateOrderRequest xmlns:o="urn:example:order:v1"><orderId>O-1</orderId></o:CreateOrderRequest>` có hợp lệ theo XSD trên không?
-3. Nếu chuyển `elementFormDefault` thành `unqualified`, có phải bỏ namespace của root không?
-4. Nếu chuyển prefix `o` thành `x` nhưng giữ nguyên URI, có phải cập nhật `@PayloadRoot` của Spring-WS không?
-5. Nếu thay `targetNamespace` thành `urn:example:order:v2` nhưng vẫn dùng local name cũ, contract có còn cùng QName không?
+1. What is the expanded name of `CreateOrderRequest`?
+2. Is `<o:CreateOrderRequest xmlns:o="urn:example:order:v1"><orderId>O-1</orderId></o:CreateOrderRequest>` valid against the XSD above?
+3. If `elementFormDefault` is changed to `unqualified`, must the root's namespace be removed?
+4. If prefix `o` is changed to `x` while keeping the same URI, must Spring-WS's `@PayloadRoot` be updated?
+5. If `targetNamespace` is changed to `urn:example:order:v2` while keeping the old local names, does the contract still have the same QName?
 
-**Đáp án:**
+**Answers:**
 
 1. `{urn:example:order:v1}CreateOrderRequest`.
-2. **Không**: `orderId` trong instance không thuộc namespace nào, nhưng XSD đòi qualified.
-3. **Không**: root là global element nên vẫn mang target namespace; chỉ quy tắc form của local element `orderId` thay đổi.
-4. **Không**: Spring-WS so khớp namespace URI và local name, không so khớp một prefix cố định.
-5. **Không**: URI khác tạo expanded name khác, thường kéo theo thay đổi WSDL/JAXB và yêu cầu cập nhật client.
+2. **No**: `orderId` in the instance belongs to no namespace, whereas the XSD requires it to be qualified.
+3. **No**: the root is a global element so it still carries the target namespace; only the form rule for local element `orderId` changes.
+4. **No**: Spring-WS matches the namespace URI and local name, not a fixed prefix.
+5. **No**: a different URI produces a different expanded name, typically requiring WSDL/JAXB updates and client changes.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- `xs:schema` khai báo một **XML Schema**; namespace `http://www.w3.org/2001/XMLSchema` là namespace của ngôn ngữ XSD.
-- `targetNamespace` định danh **global elements** và **named types** của schema; nó không tự động áp namespace cho mọi local element.
-- `elementFormDefault="qualified"` khiến **local elements** thuộc target namespace; `"unqualified"` khiến chúng không có namespace, trừ khi được ghi đè phù hợp. Mặc định của thuộc tính này là **`unqualified`**.
-- **Global element luôn mang target namespace của schema** nếu schema có namespace đó, bất kể `elementFormDefault`. Một local `xs:element ref="..."` dùng QName của global element được tham chiếu.
-- **Prefix không định danh phần tử**; expanded name `{namespace URI}localName` mới quyết định sự tương thích XML.
-- **Namespace mặc định áp dụng cho phần tử không prefix**, nhưng không tự áp dụng cho tên thuộc tính không prefix; `attributeFormDefault` là quy tắc riêng cho local attributes.
-- Với **Spring-WS contract-first**, hãy thống nhất namespace giữa XSD, WSDL, JAXB và `@PayloadRoot`; xác thực payload XML thật trước khi tích hợp doanh nghiệp.
+- `xs:schema` declares an **XML Schema**; `http://www.w3.org/2001/XMLSchema` is the namespace of the XSD language itself.
+- `targetNamespace` identifies the schema's **global elements** and **named types**; it does not automatically apply a namespace to every local element.
+- `elementFormDefault="qualified"` places **local elements** in the target namespace; `"unqualified"` leaves them without a namespace unless explicitly overridden. The default value is **`unqualified`**.
+- **Global elements always carry the schema's target namespace** if the schema defines one, regardless of `elementFormDefault`. A local `xs:element ref="..."` uses the QName of the referenced global element.
+- **Prefixes do not identify elements**; the expanded name `{namespace URI}localName` determines XML compatibility.
+- **The default namespace applies to unprefixed elements**, but does not automatically apply to unprefixed attribute names; `attributeFormDefault` is a separate rule for local attributes.
+- For **contract-first Spring-WS**, align namespaces across XSD, WSDL, JAXB, and `@PayloadRoot`; validate actual XML payloads before enterprise integration.

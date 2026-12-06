@@ -1,8 +1,8 @@
-# Ánh xạ quan hệ có thuộc tính như số lượng, trạng thái và thời điểm
+# Mapping Relationships with Attributes Such as Quantity, Status, and Timestamps
 
-## 1. Khi quan hệ nhiều-nhiều không còn là một đường nối đơn giản
+## 1. When a many-to-many relationship is no longer a simple connecting line
 
-Trong JPA, `@ManyToMany` thường được dùng khi nhiều entity A liên hệ với nhiều entity B. Ví dụ một đơn hàng có nhiều sản phẩm và một sản phẩm có thể xuất hiện trong nhiều đơn hàng. Nếu quan hệ chỉ chứa hai khóa ngoại, bảng liên kết có thể là một bảng kỹ thuật:
+In JPA, `@ManyToMany` is commonly used when multiple A entities relate to multiple B entities. For instance, an order has many products and a product can appear in many orders. If the relationship only contains two foreign keys, the join table can remain a technical table:
 
 ```text
 purchase_orders       order_products          products
@@ -14,7 +14,7 @@ purchase_orders       order_products          products
 +----+                +----------+-----------+ +----+----------+
 ```
 
-Cách viết JPA tối giản:
+Minimal JPA code:
 
 ```java
 @ManyToMany
@@ -26,31 +26,31 @@ Cách viết JPA tối giản:
 private Set<Product> products = new HashSet<>();
 ```
 
-Cách này mô tả **có liên kết hay không**, nhưng không có chỗ tự nhiên để lưu những thông tin *thuộc về chính liên kết*. Trong nghiệp vụ đặt hàng, thường cần:
+This approach expresses **whether a link exists or not**, yet provides no natural place to store information *belonging to the link itself*. In ordering workflows, you commonly need:
 
-- **`quantity`:** đơn 42 đặt sản phẩm 7 với số lượng 3, còn đơn 43 đặt cùng sản phẩm với số lượng 1.
-- **`status`:** dòng hàng đang hoạt động, đã hủy, đã giao hoặc đang được xử lý.
-- **`addedAt`:** thời điểm sản phẩm được thêm vào đơn.
-- **`unitPrice`:** đơn giá được chốt tại thời điểm mua, có thể khác giá hiện tại của `Product`.
-- **`discount`, `note`, `fulfilledAt`:** thông tin khác của dòng quan hệ.
+- **`quantity`:** order 42 orders product 7 with quantity 3, while order 43 orders the same product with quantity 1.
+- **`status`:** the line item is active, cancelled, fulfilled, or being processed.
+- **`addedAt`:** the timestamp when the product was added to the order.
+- **`unitPrice`:** the unit price locked at purchase time, which may differ from `Product`'s current price.
+- **`discount`, `note`, `fulfilledAt`:** other line-level information.
 
-Không thể đặt `quantity` vào `Product` vì cùng sản phẩm có thể xuất hiện với số lượng khác nhau ở các đơn hàng. Cũng không nên đặt vào `PurchaseOrder` vì một đơn có nhiều dòng với số lượng khác nhau.
+You cannot put `quantity` on `Product` because the same product appears with different quantities across orders. Nor should you put it on `PurchaseOrder` because one order has multiple lines with different quantities.
 
-**Các thuộc tính này thuộc về một lần liên kết cụ thể giữa `PurchaseOrder` và `Product`.** Khi mối quan hệ có dữ liệu và vòng đời riêng, hãy ánh xạ bảng trung gian thành **một entity liên kết** (association entity, link entity, join entity), thay vì tiếp tục coi đó là một join table hoàn toàn ẩn sau `@ManyToMany`.
+**These attributes belong to a specific link occurrence between `PurchaseOrder` and `Product`.** When a relationship has its own data and lifecycle, map the intermediate table as **an association entity** (link entity, join entity), rather than continuing to treat it as a join table completely hidden behind `@ManyToMany`.
 
-## 2. Chuyển từ `@ManyToMany` sang entity liên kết
+## 2. Transitioning from `@ManyToMany` to an association entity
 
-### 2.1. Mô hình ba entity
+### 2.1. Three-entity model
 
-Thay vì:
+Instead of:
 
 ```text
 PurchaseOrder <-------- @ManyToMany --------> Product
                       order_products
-                      (hai foreign key)
+                      (two foreign keys)
 ```
 
-ta dùng:
+we use:
 
 ```text
                    @OneToMany
@@ -64,19 +64,19 @@ PurchaseOrder ----------------------> OrderItem
      |                           @ManyToOne product
      |                                   |
      |                                   v
-     +------ thông qua OrderItem ------ Product
+     +------ via OrderItem -------------- Product
 ```
 
-`OrderItem` là entity thực thụ, có identity và những trường mô tả sự liên kết. Xét từ phía `OrderItem`, nó có hai quan hệ `@ManyToOne`:
+`OrderItem` is a full-fledged entity with its own identity and fields describing the link. From `OrderItem`'s perspective, it has two `@ManyToOne` relationships:
 
-1. Nhiều `OrderItem` thuộc một `PurchaseOrder`.
-2. Nhiều `OrderItem` có thể tham chiếu cùng một `Product`.
+1. Many `OrderItem`s belong to one `PurchaseOrder`.
+2. Many `OrderItem`s can reference the same `Product`.
 
-Từ phía cha, `PurchaseOrder` có một collection `@OneToMany(mappedBy = "order")` chứa `OrderItem`. Có thể thêm collection tương tự ở `Product` nếu thật sự cần điều hướng ngược, nhưng không bắt buộc.
+From the parent side, `PurchaseOrder` has an `@OneToMany(mappedBy = "order")` collection containing `OrderItem`. A similar collection can be added on `Product` if reverse navigation is genuinely needed, though it is optional.
 
-**Quan hệ nghiệp vụ vẫn mang tính nhiều-nhiều giữa đơn hàng và sản phẩm**; chỉ cách biểu diễn trong object model thay đổi từ một `@ManyToMany` trực tiếp thành **hai quan hệ nhiều-một đi qua entity trung gian**.
+**The business relationship remains many-to-many between orders and products**; only the object-model representation changes from a direct `@ManyToMany` into **two many-to-one relationships through an intermediate entity**.
 
-### 2.2. Lược đồ dữ liệu tương ứng
+### 2.2. Corresponding data schema
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -113,17 +113,17 @@ CREATE INDEX ix_order_items_product_id
     ON order_items(product_id);
 ```
 
-Ví dụ trên sử dụng cú pháp PostgreSQL cho identity và timestamp; các database khác có thể yêu cầu DDL tương ứng.
+The example above uses PostgreSQL syntax for identity and timestamps; other databases may require corresponding DDL.
 
-Bảng `order_items` giờ có **ý nghĩa miền dữ liệu**, không chỉ là cấu trúc JPA dùng để nối hai bảng. Có thể truy vấn theo status, quantity, thời điểm, tính báo cáo và đặt ràng buộc trên chính mỗi dòng.
+The `order_items` table now carries **domain meaning**, not merely a JPA structure joining two tables. You can query by status, quantity, and timestamp, compute reports, and place constraints on each line itself.
 
-Cấu trúc khóa chính `(order_id, product_id)` giả định **một sản phẩm chỉ xuất hiện một dòng trong một đơn**. Nếu nghiệp vụ cho phép cùng sản phẩm xuất hiện nhiều dòng do khuyến mại, lô hàng hoặc lịch giao khác nhau, phải đổi quy tắc identity; phần 7 sẽ trình bày lựa chọn surrogate ID.
+The primary key `(order_id, product_id)` assumes **each product appears on at most one line per order**. If the business allows the same product to appear on multiple lines due to promotions, batches, or different delivery schedules, the identity rule must change; section 7 presents the surrogate ID option.
 
-## 3. Ví dụ JPA dùng khóa ghép và `@MapsId`
+## 3. JPA example using a composite key and `@MapsId`
 
-Ví dụ đầy đủ dưới đây sử dụng **Jakarta Persistence** và Java `BigDecimal`/`Instant`. `OrderItem` được nhận diện bằng cặp `(orderId, productId)`. Lớp khóa `@Embeddable`, entity trung gian dùng `@EmbeddedId` và hai `@MapsId` để liên kết khóa chính với foreign key.
+The full example below uses **Jakarta Persistence** and Java `BigDecimal`/`Instant`. `OrderItem` is identified by the `(orderId, productId)` pair. The `@Embeddable` key class and intermediate entity use `@EmbeddedId` and two `@MapsId` annotations to bind the primary key to the foreign keys.
 
-### 3.1. Hai entity đầu cuối
+### 3.1. Both endpoint entities
 
 **`PurchaseOrder.java`**
 
@@ -184,7 +184,7 @@ public class PurchaseOrder {
         return Collections.unmodifiableList(items);
     }
 
-    // Trong ví dụ này, order phải được cấp ID trước khi thêm item.
+    // In this example, order must be assigned an ID before adding an item.
     public OrderItem addItem(
             Product product,
             int quantity,
@@ -193,7 +193,7 @@ public class PurchaseOrder {
 
         if (id == null || product == null || product.getId() == null) {
             throw new IllegalStateException(
-                "Order và Product phải có ID trước khi thêm OrderItem");
+                "Order and Product must have IDs before adding OrderItem");
         }
 
         boolean alreadyPresent = items.stream()
@@ -202,7 +202,7 @@ public class PurchaseOrder {
 
         if (alreadyPresent) {
             throw new IllegalArgumentException(
-                "Sản phẩm đã có một dòng trong đơn này");
+                "Product already has a line in this order");
         }
 
         OrderItem item = new OrderItem(
@@ -212,7 +212,7 @@ public class PurchaseOrder {
     }
 
     public void removeItem(OrderItem item) {
-        items.remove(item); // orphanRemoval xóa item theo lifecycle.
+        items.remove(item); // orphanRemoval deletes item per lifecycle.
     }
 }
 ```
@@ -257,17 +257,17 @@ public class Product {
 }
 ```
 
-Đặc điểm đáng chú ý:
+Notable characteristics:
 
-- `PurchaseOrder.items` chứa **`OrderItem`, không chứa `Product` trực tiếp**.
-- `mappedBy = "order"` trỏ tới thuộc tính `OrderItem.order`, là **owning side** của foreign key `order_id`.
-- `Product` không có `@OneToMany` ngược để giữ ví dụ đơn giản. Có thể thêm nếu use case cần, nhưng phải đồng bộ graph và cân nhắc chi phí collection.
-- `orphanRemoval = true` ở phía order diễn tả rằng một dòng hàng bị xóa khỏi đơn **phải bị xóa như entity**, trong khi sản phẩm catalog vẫn tồn tại.
-- `cascade = PERSIST, MERGE` được giới hạn ở `OrderItem`. **Không cascade remove sang `Product`**, vì sản phẩm được dùng ở nhiều đơn.
+- `PurchaseOrder.items` holds **`OrderItem`, not `Product` directly**.
+- `mappedBy = "order"` points to the `OrderItem.order` property, which is the **owning side** of the `order_id` foreign key.
+- `Product` omits a reverse `@OneToMany` to keep the example simple. One can be added if a use case requires it, provided the graph is synchronized and collection costs are considered.
+- `orphanRemoval = true` on the order side expresses that a line item removed from an order **must be deleted as an entity**, while the catalog product remains intact.
+- `cascade = PERSIST, MERGE` is scoped to `OrderItem`. **Do not cascade remove to `Product`**, because products are used across many orders.
 
-Trong ví dụ, helper `addItem` yêu cầu order và product đã được cấp ID để tạo khóa ghép ngay. Đây là lựa chọn đơn giản hóa vòng đời với `GenerationType.IDENTITY`; cách tạo cả order và các item mới trong cùng một graph vẫn có thể thực hiện bằng cấu hình/chiến lược khác, nhưng cần quản lý thời điểm cấp khóa và `@MapsId` đúng cách.
+In the example, the `addItem` helper requires both order and product to already have assigned IDs to immediately construct the composite key. This is a lifecycle simplification for `GenerationType.IDENTITY`; creating both an order and new items in a single graph is still possible with other configurations/strategies, provided key assignment timing and `@MapsId` are managed properly.
 
-### 3.2. Lớp khóa `OrderItemId`
+### 3.2. Key class `OrderItemId`
 
 **`OrderItemId.java`**
 
@@ -292,7 +292,7 @@ public class OrderItemId implements Serializable {
     private Long productId;
 
     protected OrderItemId() {
-        // JPA khởi tạo rồi nạp giá trị từ database.
+        // JPA instantiates then populates values from the database.
     }
 
     public OrderItemId(Long orderId, Long productId) {
@@ -327,16 +327,16 @@ public class OrderItemId implements Serializable {
 }
 ```
 
-`OrderItemId` là value object mô tả khóa ghép:
+`OrderItemId` is a value object describing the composite key:
 
-- `@Embeddable` cho phép JPA nhúng các thành phần khóa vào entity.
-- `Serializable`, constructor không tham số và `equals`/`hashCode` dựa trên **toàn bộ** thành phần khóa đáp ứng mô hình composite ID.
-- Một khóa `(42, 7)` khác `(43, 7)` dù cùng sản phẩm 7.
-- Các thành phần ID **không nên đổi khi object đang được dùng làm định danh**, nhất là khi đã làm key trong `HashMap` hoặc `HashSet`.
+- `@Embeddable` lets JPA embed the key components into the entity.
+- `Serializable`, no-arg constructor, and `equals`/`hashCode` based on **all** key components satisfy the composite ID model.
+- Key `(42, 7)` differs from `(43, 7)` even for the same product 7.
+- Key components **should not change while the object is used as an identifier**, especially once used as a key in `HashMap` or `HashSet`.
 
-Phần khóa ghép này là một lựa chọn, không phải yêu cầu rằng mọi association entity đều phải dùng `@EmbeddedId`. Có thể dùng `@IdClass` hoặc khóa đơn surrogate `Long id` tùy mô hình.
+This composite key section is one option, not a requirement that every association entity use `@EmbeddedId`. `@IdClass` or a single surrogate `Long id` key can be used depending on the model.
 
-### 3.3. Entity `OrderItem` chứa metadata của liên kết
+### 3.3. `OrderItem` entity containing link metadata
 
 **`OrderItemStatus.java`**
 
@@ -419,15 +419,15 @@ public class OrderItem {
 
         if (order.getId() == null || product.getId() == null) {
             throw new IllegalArgumentException(
-                "Order và Product phải có ID hợp lệ");
+                "Order and Product must have valid IDs");
         }
         if (quantity <= 0) {
             throw new IllegalArgumentException(
-                "Quantity phải lớn hơn 0");
+                "Quantity must be greater than 0");
         }
         if (unitPrice == null || unitPrice.signum() < 0) {
             throw new IllegalArgumentException(
-                "Unit price không được âm");
+                "Unit price must not be negative");
         }
 
         this.id = new OrderItemId(order.getId(), product.getId());
@@ -468,7 +468,7 @@ public class OrderItem {
     public void changeQuantity(int newQuantity) {
         if (newQuantity <= 0 || status != OrderItemStatus.ACTIVE) {
             throw new IllegalStateException(
-                "Chỉ sửa số lượng dương trên dòng ACTIVE");
+                "Can only update positive quantity on ACTIVE lines");
         }
         this.quantity = newQuantity;
     }
@@ -476,7 +476,7 @@ public class OrderItem {
     public void cancel() {
         if (status != OrderItemStatus.ACTIVE) {
             throw new IllegalStateException(
-                "Chỉ hủy dòng đang ACTIVE");
+                "Can only cancel ACTIVE lines");
         }
         this.status = OrderItemStatus.CANCELLED;
     }
@@ -484,7 +484,7 @@ public class OrderItem {
     public void markFulfilled() {
         if (status != OrderItemStatus.ACTIVE) {
             throw new IllegalStateException(
-                "Chỉ hoàn thành dòng đang ACTIVE");
+                "Can only fulfill ACTIVE lines");
         }
         this.status = OrderItemStatus.FULFILLED;
     }
@@ -495,7 +495,7 @@ public class OrderItem {
 }
 ```
 
-Điểm cốt lõi nằm ở các cặp annotation:
+The core lies in these annotation pairs:
 
 ```java
 @EmbeddedId
@@ -512,18 +512,18 @@ private PurchaseOrder order;
 private Product product;
 ```
 
-`@MapsId("orderId")` cho biết quan hệ `order` sử dụng thành phần `orderId` trong `OrderItemId` làm khóa ngoại/khóa chính. Tương tự, `product` dùng thành phần `productId`. Đây là **derived identity**: khóa của entity liên kết được tạo từ khóa của hai entity đầu cuối.
+`@MapsId("orderId")` tells JPA that the `order` relationship uses the `orderId` component of `OrderItemId` as its foreign key / primary key. Similarly, `product` uses the `productId` component. This is **derived identity**: the link entity's key is derived from the keys of the two endpoint entities.
 
-Trong ví dụ ta chủ động cấp `OrderItemId` sau khi hai đầu cuối có ID. JPA vẫn sử dụng `@MapsId` để hiểu quan hệ giữa embedded key và hai association. Không nên đồng thời tự ánh xạ các cột `order_id` và `product_id` thành những field độc lập có quyền ghi mà không cấu hình rõ cách đồng bộ; điều đó dễ gây lỗi cột lặp hoặc trạng thái ID/FK không nhất quán.
+In the example we eagerly populate `OrderItemId` once both endpoints have IDs. JPA still uses `@MapsId` to understand the relationship between the embedded key and both associations. Do not simultaneously map the `order_id` and `product_id` columns as separate writable scalar fields without explicitly configuring synchronization; that easily causes duplicate-column errors or inconsistent ID/FK state.
 
-### 3.4. Tại sao entity không có `@ManyToMany`?
+### 3.4. Why does the entity not have `@ManyToMany`?
 
-Quan hệ tổng thể giữa Order và Product vẫn là nhiều-nhiều, nhưng chúng ta không khai báo một collection `Set<Product>` có `@ManyToMany` rồi lại ánh xạ thêm `OrderItem` vào cùng bảng để cùng ghi.
+The overall relationship between Order and Product is still many-to-many, yet we do not declare a `Set<Product>` collection with `@ManyToMany` while also mapping `OrderItem` to the same table for writes.
 
-Nếu dùng đồng thời hai biểu diễn có quyền ghi trên cùng bảng:
+If two writable representations target the same table concurrently:
 
 ```java
-// Tránh tự ý phối hợp hai đường ghi cùng bảng order_items:
+// Avoid arbitrarily combining two write paths to the same order_items table:
 @ManyToMany
 @JoinTable(name = "order_items", ...)
 private Set<Product> products;
@@ -532,9 +532,9 @@ private Set<Product> products;
 private List<OrderItem> items;
 ```
 
-ORM có thể xem đó là **hai association độc lập cùng thao tác một bảng** và không tự đồng bộ `quantity`, `status` hoặc `added_at`. Các thao tác add/remove qua `products` có thể cố tạo/xóa hàng thiếu metadata hoặc vi phạm NOT NULL.
+the ORM may treat them as **two independent associations operating on one table** and will not automatically synchronize `quantity`, `status`, or `added_at`. Add/remove operations through `products` could try to insert/delete rows missing metadata or violate NOT NULL.
 
-Hãy chọn **OrderItem làm nguồn ánh xạ chính**. Nếu cần tiện ích lấy danh sách sản phẩm, tạo phương thức tính từ `items`:
+Choose **`OrderItem` as the authoritative mapping**. If you need a convenience method to list products, compute it from `items`:
 
 ```java
 public List<Product> productsInOrder() {
@@ -544,13 +544,13 @@ public List<Product> productsInOrder() {
 }
 ```
 
-Đó là một view tính từ entity liên kết; không phải association JPA thứ hai tự ghi bảng.
+That is a computed view over the association entity, not a second JPA association writing to the table.
 
-## 4. Lưu và đọc dữ liệu: ví dụ trong một transaction
+## 4. Saving and reading data: example inside a transaction
 
-### 4.1. Tạo một dòng liên kết
+### 4.1. Creating a link row
 
-Giả sử `PurchaseOrder` và `Product` đã tồn tại và có ID. Trong Java SE dùng `RESOURCE_LOCAL`, ứng dụng có thể dùng:
+Suppose `PurchaseOrder` and `Product` already exist and have IDs. In Java SE using `RESOURCE_LOCAL`, the application can do:
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -562,7 +562,7 @@ try {
 
     if (order == null || product == null) {
         throw new IllegalArgumentException(
-            "Order hoặc Product không tồn tại");
+            "Order or Product does not exist");
     }
 
     order.addItem(
@@ -572,9 +572,9 @@ try {
         Instant.now()
     );
 
-    // OrderItem mới được thêm vào collection có cascade=PERSIST.
-    // Có thể gọi em.persist(item) tường minh nếu chủ động quản lý
-    // vòng đời mà không dựa vào cascade.
+    // New OrderItem was added to a collection with cascade=PERSIST.
+    // You can call em.persist(item) explicitly if managing
+    // lifecycle directly without relying on cascade.
     tx.commit();
 } catch (RuntimeException ex) {
     if (tx.isActive()) {
@@ -584,11 +584,11 @@ try {
 }
 ```
 
-Đoạn mã giả định các import `jakarta.persistence.EntityTransaction`, `java.math.BigDecimal`, `java.time.Instant` và các entity phù hợp.
+The code assumes appropriate imports for `jakarta.persistence.EntityTransaction`, `java.math.BigDecimal`, `java.time.Instant`, and the entities.
 
-Khi `OrderItem` là entity mới được liên kết với một `PurchaseOrder` managed có cascade `PERSIST`, provider có thể thực hiện cascade lúc flush. Trong service cần hành vi tường minh, có thể nhận giá trị trả về của `addItem` và gọi `em.persist(item)` trực tiếp; **không cần và không nên persist `Product` đang managed một lần nữa**.
+When `OrderItem` is a new entity linked to a managed `PurchaseOrder` with `PERSIST` cascade, the provider can execute the cascade on flush. In services requiring explicit behavior, you can capture the return value of `addItem` and call `em.persist(item)` directly; **you do not need and should not persist the already-managed `Product` again**.
 
-SQL logic tương ứng:
+Equivalent logical SQL:
 
 ```sql
 INSERT INTO order_items (
@@ -601,11 +601,11 @@ INSERT INTO order_items (
 );
 ```
 
-Thời điểm và ID chỉ là minh họa, không phải giá trị mặc định mà JPA tự gán. `@MapsId` cùng các association quyết định cặp FK, còn những thuộc tính khác được lưu trên **chính hàng `order_items`**.
+Timestamps and IDs are illustrative, not default values auto-assigned by JPA. `@MapsId` and the associations supply the FK pair, while the other attributes are stored on **the `order_items` row itself**.
 
-### 4.2. Truy vấn tất cả dòng của một đơn
+### 4.2. Querying all lines of an order
 
-Dùng JPQL trên entity trung gian:
+Use JPQL on the intermediate entity:
 
 ```java
 List<OrderItem> items = em.createQuery(
@@ -619,9 +619,9 @@ List<OrderItem> items = em.createQuery(
     .getResultList();
 ```
 
-Đường dẫn `i.order.id`, `i.product.name`, `i.quantity` là các thuộc tính JPA. `join fetch i.product` tải entity Product cần hiển thị cùng dòng order, tránh truy vấn lazy cho từng product nếu service cần đọc tên. Vì đây là quan hệ ManyToOne, mỗi item gắn một Product; join fetch này thường không nhân bản hàng như join fetch collection.
+Paths `i.order.id`, `i.product.name`, and `i.quantity` are JPA properties. `join fetch i.product` loads the Product entity needed for display alongside the order line, avoiding lazy queries per product when the service reads names. Since this is a ManyToOne relationship, each item has one Product; this join fetch normally does not multiply rows like a collection join fetch.
 
-Nếu chỉ cần dữ liệu hiển thị, có thể dùng DTO projection thay vì nạp đầy entity:
+If only display data is needed, a DTO projection can be used instead of loading full entities:
 
 ```java
 List<Object[]> rows = em.createQuery(
@@ -634,9 +634,9 @@ List<Object[]> rows = em.createQuery(
     .getResultList();
 ```
 
-Trong ứng dụng lớn, nên dùng DTO class hoặc record để có kiểu dữ liệu rõ ràng. Không cần tải cả `PurchaseOrder` và mọi Product nếu màn hình chỉ cần vài cột.
+In large applications, prefer a DTO class or record for type safety. There is no need to load the entire `PurchaseOrder` and every Product if a screen only needs a few columns.
 
-### 4.3. Tìm một dòng bằng composite ID
+### 4.3. Finding a line by composite ID
 
 ```java
 OrderItemId key = new OrderItemId(42L, 7L);
@@ -648,13 +648,13 @@ if (item != null) {
 }
 ```
 
-JPA dùng cặp `(orderId, productId)` để tìm một hàng. Đây là lý do lớp khóa cần `equals`/`hashCode` đúng và ổn định.
+JPA uses the `(orderId, productId)` pair to locate a row. This is why the key class needs accurate, stable `equals`/`hashCode`.
 
-## 5. Sửa metadata của liên kết khác sửa hai entity đầu cuối
+## 5. Modifying link metadata differs from modifying endpoint entities
 
-### 5.1. Thay số lượng
+### 5.1. Changing quantity
 
-Giả sử order có một dòng sản phẩm đang hoạt động. Ta cần tăng số lượng từ 3 lên 4:
+Suppose an order has an active product line. We need to increase quantity from 3 to 4:
 
 ```java
 OrderItem item = em.find(
@@ -663,12 +663,12 @@ OrderItem item = em.find(
 );
 
 if (item == null) {
-    throw new IllegalArgumentException("Không có dòng hàng");
+    throw new IllegalArgumentException("Line item not found");
 }
 item.changeQuantity(4);
 ```
 
-Nếu `item` đang managed và thao tác diễn ra trong transaction, JPA dirty checking có thể dẫn tới:
+If `item` is managed and the operation runs inside a transaction, JPA dirty checking can produce:
 
 ```sql
 UPDATE order_items
@@ -676,15 +676,15 @@ SET quantity = 4
 WHERE order_id = 42 AND product_id = 7;
 ```
 
-Không cần thay `Product`. Giá catalog hiện tại và `OrderItem.unitPrice` là hai khái niệm khác nhau; dòng đơn hàng giữ giá được chốt tại thời điểm mua để tính toán lịch sử.
+`Product` does not need to change. The current catalog price and `OrderItem.unitPrice` are two different concepts; the order line keeps the price locked at purchase time for historical calculations.
 
-### 5.2. Đổi trạng thái
+### 5.2. Changing status
 
 ```java
 item.cancel();
 ```
 
-SQL tương ứng:
+Corresponding SQL:
 
 ```sql
 UPDATE order_items
@@ -692,15 +692,15 @@ SET line_status = 'CANCELLED'
 WHERE order_id = 42 AND product_id = 7;
 ```
 
-**Cancel** là cập nhật trạng thái của **entity liên kết**. Dòng `order_items` vẫn tồn tại để phục vụ lịch sử và báo cáo. Nó **không giống** xóa liên kết hay xóa Product.
+**Cancel** updates the status of the **association entity**. The `order_items` row still exists for history and reporting. It **is not the same** as deleting the link or deleting Product.
 
-Đây là lý do không nên diễn đạt “hủy một sản phẩm trong đơn” bằng `order.getProducts().remove(product)` nếu nghiệp vụ cần giữ metadata về một dòng đã hủy. Một trạng thái `CANCELLED` thường có ý nghĩa riêng với hủy vật lý.
+This is why "cancelling a product in an order" should not be expressed via `order.getProducts().remove(product)` if the business needs to retain metadata about a cancelled line. A `CANCELLED` status carries a distinct meaning from physical deletion.
 
-### 5.3. Ghi thời điểm
+### 5.3. Recording timestamps
 
-`addedAt` xác định thời điểm dòng được thêm. Dùng `Instant` giúp biểu diễn một thời điểm trên trục UTC; database `TIMESTAMP WITH TIME ZONE` như PostgreSQL `timestamptz` lưu instant phù hợp nhưng không tự giữ tên múi giờ địa phương đã nhập.
+`addedAt` records when the line was added. Using `Instant` represents a point on the UTC timeline; a `TIMESTAMP WITH TIME ZONE` column like PostgreSQL `timestamptz` stores instants properly without preserving the local time-zone name supplied at input.
 
-Có thể bổ sung:
+You can add:
 
 ```java
 @Column(name = "fulfilled_at")
@@ -708,29 +708,29 @@ private Instant fulfilledAt;
 
 public void markFulfilledAt(Instant at) {
     if (status != OrderItemStatus.ACTIVE) {
-        throw new IllegalStateException("Trạng thái không phù hợp");
+        throw new IllegalStateException("Invalid status");
     }
     this.status = OrderItemStatus.FULFILLED;
     this.fulfilledAt = Objects.requireNonNull(at);
 }
 ```
 
-Và migration:
+And migration:
 
 ```sql
 ALTER TABLE order_items
 ADD COLUMN fulfilled_at TIMESTAMP WITH TIME ZONE;
 ```
 
-Nếu nghiệp vụ cần giữ **thời gian theo múi giờ gốc**, ví dụ lịch hẹn ở vùng `Europe/Berlin` với quy tắc DST, có thể cần lưu thêm `zone_id` hoặc thông tin múi giờ theo domain. `Instant` chỉ thể hiện thời điểm, không giữ định danh vùng giờ địa phương.
+If the business must preserve **time in its original time zone**—for instance, appointments in `Europe/Berlin` with DST rules—you may also need to store `zone_id` or domain time-zone metadata. `Instant` represents only an instant in time, not a local time-zone identifier.
 
-Để thời gian chính xác và dễ kiểm thử, một cách là cung cấp `Clock` từ service rồi lấy `Instant.now(clock)`; tránh việc mỗi entity tự gọi đồng hồ hệ thống trong nhiều nhánh khó kiểm soát. Trường hợp timestamp phải do database quyết định, có thể dùng default/trigger và bảo đảm mapping đọc lại đúng.
+For accurate and testable timestamps, one pattern is injecting a `Clock` from the service and calling `Instant.now(clock)`, avoiding scattered direct system-clock calls across entities. When timestamps must be determined by the database, use defaults/triggers and ensure the mapping reads them back properly.
 
-## 6. Xóa một liên kết: xóa `OrderItem`, không xóa `Product`
+## 6. Deleting a link: delete `OrderItem`, not `Product`
 
-### 6.1. Gỡ dòng ra khỏi đơn
+### 6.1. Removing a line from an order
 
-Với `PurchaseOrder.items` có `orphanRemoval = true`:
+With `PurchaseOrder.items` configured with `orphanRemoval = true`:
 
 ```java
 PurchaseOrder order = em.find(PurchaseOrder.class, 42L);
@@ -743,29 +743,29 @@ OrderItem target = order.getItems().stream()
 order.removeItem(target);
 ```
 
-Khi flush, JPA có thể phát:
+On flush, JPA can emit:
 
 ```sql
 DELETE FROM order_items
 WHERE order_id = 42 AND product_id = 7;
 ```
 
-**Hàng bị xóa là `order_items`**, chứ không phải `products` hay `purchase_orders`. `Product(id=7)` vẫn được tham chiếu từ các đơn khác.
+**The deleted row is `order_items`**, not `products` or `purchase_orders`. `Product(id=7)` remains referenced by other orders.
 
-Nếu không muốn xóa vật lý vì cần audit, thay vì `removeItem` hãy chuyển `status` sang `CANCELLED`, hoặc thiết kế một entity event/history riêng. `orphanRemoval` và soft delete giải quyết **hai yêu cầu khác nhau**; không nên trộn khi chưa xác định dòng nào cần tồn tại lâu dài.
+If physical deletion is undesirable because auditing is required, transition `status` to `CANCELLED` instead of calling `removeItem`, or design a separate event/history entity. `orphanRemoval` and soft delete solve **two different requirements**; do not mix them before deciding which rows must persist long-term.
 
-### 6.2. Xóa cả đơn hàng
+### 6.2. Deleting the entire order
 
-Với order item thuộc vòng đời đơn hàng, việc xóa đơn có thể cần xóa các dòng trước để tránh FK violation. Hai cách:
+When order items belong to the order's lifecycle, deleting an order may require deleting its lines first to avoid FK violations. Two ways:
 
-- Dùng cascade `REMOVE` hoặc `ALL` từ `PurchaseOrder` tới `OrderItem` khi đúng quy tắc lifecycle.
-- Xóa các `OrderItem` một cách tường minh, sau đó xóa `PurchaseOrder`.
+- Use `CascadeType.REMOVE` or `ALL` from `PurchaseOrder` to `OrderItem` when it matches lifecycle rules.
+- Explicitly delete the `OrderItem` rows first, then delete `PurchaseOrder`.
 
-`orphanRemoval=true` có semantics xóa các item do quan hệ sở hữu vòng đời khi parent bị xóa; cần hiểu hành vi ORM và transaction thực tế. Trong ví dụ chỉ khai báo `PERSIST` và `MERGE` để tránh mặc định cascade mọi thao tác; nếu muốn xóa cả aggregate, service có thể dùng chính sách xóa rõ ràng phù hợp mapping.
+`orphanRemoval=true` carries semantics to delete items owned by lifecycle when the parent is deleted; verify exact ORM and transaction behavior. The example only declared `PERSIST` and `MERGE` to avoid blindly cascading all operations; to delete the entire aggregate, the service can use an explicit deletion policy aligned with the mapping.
 
-**Tuyệt đối không cascade `REMOVE` từ `OrderItem.product` sang `Product`**. Product là entity dùng chung; xóa một dòng đơn không được xóa mặt hàng của catalog. Tương tự, từ `OrderItem.order` về PurchaseOrder không nên cascade remove ngược lên cha.
+**Never cascade `REMOVE` from `OrderItem.product` to `Product`**. Product is a shared entity; deleting an order line must never delete the catalog product. Likewise, do not cascade remove backward from `OrderItem.order` up to PurchaseOrder.
 
-### 6.3. Xóa join row khác xóa catalog record
+### 6.3. Deleting a join row differs from deleting a catalog record
 
 ```text
 PurchaseOrder #42
@@ -776,40 +776,40 @@ OrderItem(42, 7) --------> Product #7
        |
        | delete OrderItem
        v
-[OrderItem biến mất]
+[OrderItem disappears]
 
-PurchaseOrder #42 vẫn tồn tại.
-Product #7 vẫn tồn tại.
+PurchaseOrder #42 still exists.
+Product #7 still exists.
 ```
 
-Mặc dù tên `OrderItem` nghe giống “sản phẩm”, entity này đại diện cho **sản phẩm trong một đơn cụ thể**, không phải bản ghi Product toàn hệ thống.
+Even though `OrderItem` sounds like "product", this entity represents **a product within a specific order**, not the system-wide Product record.
 
-## 7. Chọn khóa chính cho entity liên kết
+## 7. Choosing a primary key for the association entity
 
-### 7.1. Cách A — khóa ghép từ hai foreign key
+### 7.1. Option A — composite key from two foreign keys
 
-Ví dụ `OrderItemId(orderId, productId)` phù hợp khi bộ cặp là **identity nghiệp vụ ổn định**, một Product chỉ xuất hiện một lần trong một PurchaseOrder.
+For example, `OrderItemId(orderId, productId)` fits when the pair is a **stable business identity**, and a Product appears at most once in a PurchaseOrder.
 
-Ưu điểm:
+Pros:
 
-- Database bảo đảm unique trực tiếp qua `PRIMARY KEY(order_id, product_id)`.
-- Không cần cột surrogate ID thứ ba.
-- Tra cứu cặp khóa bằng `EntityManager.find` dễ hiểu.
+- Database enforces uniqueness directly via `PRIMARY KEY(order_id, product_id)`.
+- No third surrogate ID column needed.
+- Pair lookup via `EntityManager.find` is straightforward.
 
-Đánh đổi:
+Trade-offs:
 
-- Entity cần lớp khóa `@Embeddable`/`@EmbeddedId` hoặc `@IdClass`.
-- Mọi quan hệ khác tham chiếu tới `OrderItem` phải mang cả hai cột FK nếu không có khóa thay thế.
-- Không thể đổi `order` hoặc `product` của managed `OrderItem` như một thuộc tính bình thường, vì đó là **thay đổi identity**.
-- Không cho phép hai dòng khác nhau chứa cùng sản phẩm trong cùng đơn.
+- Entity needs an `@Embeddable`/`@EmbeddedId` or `@IdClass` key class.
+- Any other relation referencing `OrderItem` must carry both FK columns unless a surrogate key exists.
+- You cannot change `order` or `product` on a managed `OrderItem` like an ordinary attribute, because that **changes identity**.
+- Does not allow two distinct lines containing the same product within one order.
 
-Nếu một đơn có thể có hai dòng cùng Product do giá, kho hoặc ngày giao khác nhau, cặp FK không còn duy nhất. Đừng cố làm hai object cùng `OrderItemId` rồi hy vọng ORM giữ được cả hai.
+If one order can have two lines for the same Product due to different prices, warehouses, or delivery dates, the FK pair is no longer unique. Do not try to create two objects with the same `OrderItemId` expecting the ORM to keep both.
 
-### 7.2. Cách B — surrogate ID trên bảng liên kết
+### 7.2. Option B — surrogate ID on the link table
 
-Khi dòng quan hệ có vòng đời dài, được tham chiếu từ payment/refund/shipment, hoặc cần nhiều bản ghi cho cùng cặp order–product, một khóa đơn `Long id` là lựa chọn thực tế.
+When a link row has a long lifecycle, is referenced by payments/refunds/shipments, or allows multiple records per order–product pair, a single `Long id` key is a practical choice.
 
-Ví dụ SQL:
+SQL example:
 
 ```sql
 CREATE TABLE order_items (
@@ -826,7 +826,7 @@ CREATE TABLE order_items (
 );
 ```
 
-Mapping entity trung gian:
+Association entity mapping:
 
 ```java
 @Entity
@@ -869,53 +869,53 @@ public class OrderItem {
     private BigDecimal unitPrice;
 
     protected OrderItem() {}
-    // Constructor, getters và methods nghiệp vụ...
+    // Constructor, getters, and business methods...
 }
 ```
 
-Đây là **phương án thay thế**, không dùng cùng lúc với `OrderItemId` của phần 3 trên cùng entity. Ở mô hình này, ID đơn tồn tại độc lập với cặp `order`/`product`. Một sản phẩm có thể xuất hiện ở nhiều dòng `line_number` trong cùng đơn.
+This is an **alternative option**, not to be used simultaneously with `OrderItemId` from section 3 on the same entity. In this model, the single ID exists independently of the `order`/`product` pair. One product can appear across multiple `line_number` rows in the same order.
 
-Nếu nghiệp vụ vẫn yêu cầu **một dòng cho mỗi cặp order–product**, có thể dùng surrogate ID và thêm:
+If the business still requires **one line per order–product pair**, you can use a surrogate ID and add:
 
 ```sql
 ALTER TABLE order_items
 ADD CONSTRAINT uq_order_product UNIQUE (order_id, product_id);
 ```
 
-Nên bảo vệ tính duy nhất bằng constraint thật tại database, không chỉ kiểm tra trùng bằng `List.stream()`. Kiểm tra Java có thể cải thiện thông báo lỗi, nhưng **hai transaction đồng thời** vẫn có thể vượt qua kiểm tra trước khi một trong hai bị unique constraint chặn.
+Enforce uniqueness with a real database constraint, not merely by checking duplicates with `List.stream()`. Java checks can improve error messages, yet **two concurrent transactions** can still pass the check before one is blocked by the unique constraint.
 
-### 7.3. Cách C — `@IdClass`
+### 7.3. Option C — `@IdClass`
 
-JPA còn có `@IdClass`: hai field `@Id` được khai báo trực tiếp trên entity, một lớp khóa mô tả giá trị tổng hợp. Khi thành phần khóa là quan hệ `@ManyToOne`, `IdClass` sử dụng kiểu ID của entity được tham chiếu theo quy tắc derived identity.
+JPA also offers `@IdClass`: two `@Id` fields declared directly on the entity, with a key class describing the composite value. When key components are `@ManyToOne` relationships, `IdClass` uses the ID type of the referenced entities under derived identity rules.
 
-Cách này phù hợp nếu muốn các thành phần khóa lộ rõ trên entity, còn `@EmbeddedId + @MapsId` phù hợp khi muốn gom chúng thành một value object `OrderItemId`. Không nên chọn chỉ theo số annotation; hãy xem cách code truy cập, cấu trúc ID, quan hệ derived identity và quy ước dự án.
+This fits if you want key components directly exposed on the entity, whereas `@EmbeddedId + @MapsId` fits when grouping them into an `OrderItemId` value object. Do not choose merely by annotation count; consider how code accesses IDs, ID structure, derived identity, and project conventions.
 
-## 8. So sánh `@ManyToMany` trực tiếp và association entity
+## 8. Comparing direct `@ManyToMany` and an association entity
 
-| Khía cạnh | `@ManyToMany` trực tiếp | Entity liên kết như `OrderItem` |
+| Aspect | Direct `@ManyToMany` | Association entity like `OrderItem` |
 |---|---|---|
-| Dữ liệu ở join row | Thường là hai foreign key | Hai FK cộng mọi metadata nghiệp vụ |
-| `quantity`, `status`, `addedAt` | Không có thuộc tính entity riêng của join row | Là field bình thường của entity liên kết |
-| Khóa của liên kết | Thường do join table bảo đảm cặp khóa | Composite ID hoặc surrogate ID được ánh xạ tường minh |
-| Truy vấn theo status/quantity | Không có property association để viết JPQL trực tiếp | `i.status`, `i.quantity`, `i.addedAt` |
-| Lưu lịch sử hủy | Thường remove link làm mất row liên kết | Có thể cập nhật `status=CANCELLED` và giữ row |
-| Vòng đời | Quản lý qua collection nhiều-nhiều | `persist`/`remove`/`orphanRemoval` trên entity liên kết |
-| Khả năng tham chiếu từ entity khác | Khó vì link không là entity độc lập | Có thể tham chiếu tới `OrderItem` bằng PK/FK phù hợp |
-| Cascade remove tới entity đầu cuối | Dễ mắc sai lầm khi dùng `REMOVE/ALL` | Có thể kiểm soát cascade chỉ trên link entity |
-| Phức tạp Java | Ít lớp hơn | Nhiều lớp và một tầng association |
-| Phù hợp | Liên kết thuần túy, không metadata, không lifecycle riêng | Liên kết có thuộc tính, trạng thái hoặc giao dịch riêng |
+| Join row data | Typically two foreign keys | Two FKs plus all business metadata |
+| `quantity`, `status`, `addedAt` | No entity properties for the join row | Normal fields on the association entity |
+| Link key | Usually pair guaranteed by join table | Composite ID or surrogate ID explicitly mapped |
+| Querying by status/quantity | No association property for direct JPQL | `i.status`, `i.quantity`, `i.addedAt` |
+| Preserving cancellation history | Usually removing link deletes row | Can update `status=CANCELLED` and keep row |
+| Lifecycle | Managed via many-to-many collection | `persist`/`remove`/`orphanRemoval` on the link entity |
+| Referencing from other entities | Hard because link is not an independent entity | Can reference `OrderItem` via proper PK/FK |
+| Cascading remove to endpoints | Easy to make mistakes with `REMOVE/ALL` | Can scope cascade strictly to the link entity |
+| Java complexity | Fewer classes | More classes and an association layer |
+| Suitable when | Pure link, no metadata, no own lifecycle | Link has attributes, status, or its own transactions |
 
-Tóm lại, **khi dữ liệu thực nằm trên chính mối quan hệ, mối quan hệ cần trở thành một entity có thể quản lý và truy vấn**. `@ManyToMany` không có annotation chuẩn nào tương đương “gắn thêm ba field vào hàng join” mà tự biến chúng thành thuộc tính được JPA quản lý.
+In summary, **when real data lives on the relationship itself, the relationship must become a manageable, queryable entity**. `@ManyToMany` has no standard annotation equivalent to "attach three extra fields to the join row" and automatically turn them into JPA-managed attributes.
 
-## 9. Trạng thái, thời điểm và tính toàn vẹn dữ liệu
+## 9. Status, timestamps, and data integrity
 
-### 9.1. `@Enumerated(EnumType.STRING)` hay một bảng trạng thái?
+### 9.1. `@Enumerated(EnumType.STRING)` or a status table?
 
-`@Enumerated(EnumType.STRING)` lưu tên hằng Java như `ACTIVE` hoặc `CANCELLED`. Nó dễ đọc và ít rủi ro do đổi thứ tự enum như `ORDINAL`. Tuy nhiên, **đổi tên enum constant** sau khi đã lưu dữ liệu sẽ đòi hỏi migration.
+`@Enumerated(EnumType.STRING)` stores Java constant names like `ACTIVE` or `CANCELLED`. It is readable and avoids risks from reordering enums like `ORDINAL`. However, **renaming an enum constant** after data is stored requires a migration.
 
-Khi trạng thái có cấu hình động, bản dịch, quyền chuyển trạng thái, màu hiển thị hoặc quy tắc khác nhau theo tenant, có thể dùng bảng `line_statuses` và khóa ngoại, thay vì cố đưa tất cả vào enum Java.
+When statuses have dynamic configurations, translations, transition permissions, display colors, or tenant-specific rules, a `line_statuses` table and foreign key can be used instead of forcing everything into a Java enum.
 
-Nếu hệ thống cần audit toàn bộ lần chuyển trạng thái, chỉ có một field `status` trên OrderItem là không đủ. Cân nhắc bảng lịch sử:
+If the system must audit every state transition, a single `status` field on `OrderItem` is not enough. Consider a history table:
 
 ```sql
 CREATE TABLE order_item_status_history (
@@ -931,34 +931,34 @@ CREATE TABLE order_item_status_history (
 );
 ```
 
-Schema minh họa cho **khóa ghép**. Nếu dùng surrogate ID thì history có thể giữ `order_item_id` thay vì hai cột. Khi xóa vật lý `OrderItem`, FK của history cần chính sách rõ ràng: cấm xóa, lưu snapshot riêng hoặc tổ chức lịch sử theo yêu cầu pháp lý/nghiệp vụ.
+This schema illustrates a **composite key**. With a surrogate ID, the history table can hold `order_item_id` instead of two columns. When physically deleting `OrderItem`, the history FK needs a clear policy: forbid deletion, store an independent snapshot, or structure history per legal/business rules.
 
-### 9.2. Phân biệt snapshot giá với giá hiện tại
+### 9.2. Distinguishing price snapshots from current prices
 
-`Product` có thể được đổi giá sau khi đơn đã được đặt. Nếu OrderItem chỉ tham chiếu `Product.price` mà không giữ `unitPrice`, báo cáo lịch sử có thể bị tính lại sai.
+`Product` may change price after an order has been placed. If `OrderItem` merely references `Product.price` without storing `unitPrice`, historical reports could recalculate incorrectly.
 
-Ví dụ:
+Example:
 
 ```text
-Ngày 01/11: Product #7 giá 800000
-Order #42 mua Product #7 x 2, chốt unitPrice = 800000
+Nov 01: Product #7 costs 800000
+Order #42 buys Product #7 x 2, locking unitPrice = 800000
 
-Ngày 15/11: Product #7 tăng lên 900000
+Nov 15: Product #7 increases to 900000
 
-Tổng dòng Order #42 = 2 * 800000, không phải 2 * 900000.
+Order #42 line total = 2 * 800000, not 2 * 900000.
 ```
 
-Vì vậy, field `unitPrice` là **metadata của lần liên kết** giữa Order và Product. Đây là dấu hiệu rất rõ rằng join table đã trở thành một entity có ngữ nghĩa nghiệp vụ.
+Hence `unitPrice` is **metadata of that link occurrence** between Order and Product. This is a very clear sign that the join table has become an entity with business semantics.
 
-### 9.3. Ràng buộc số lượng và tiền tệ
+### 9.3. Quantity and currency constraints
 
-Ứng dụng kiểm tra `quantity > 0` ở method nghiệp vụ, nhưng schema vẫn cần constraint `CHECK(quantity > 0)` để chống ghi sai qua SQL khác hoặc hai phiên bản ứng dụng.
+The application validates `quantity > 0` in business methods, yet the schema still needs `CHECK(quantity > 0)` to guard against bad writes from other SQL paths or older app versions.
 
-Với giá tiền, `BigDecimal` giúp tránh lỗi xấp xỉ của `double`. Ngoài `precision`/`scale`, nếu hỗ trợ nhiều đồng tiền, nên xem xét thêm `currency_code` hoặc value object `Money` theo quy tắc miền dữ liệu. Không tự cộng các `unitPrice` khác currency mà chưa quy đổi.
+For money, `BigDecimal` avoids `double` rounding inaccuracies. Beyond `precision`/`scale`, if multiple currencies are supported, consider adding `currency_code` or a `Money` value object per domain rules. Never sum `unitPrice` values across differing currencies without conversion.
 
-### 9.4. Concurrency: nhiều transaction cùng đổi số lượng/trạng thái
+### 9.4. Concurrency: multiple transactions updating quantity/status simultaneously
 
-Nếu hai transaction đọc `quantity=3` rồi lần lượt ghi 4 và 5, cập nhật cuối có thể ghi đè cập nhật trước nếu không kiểm soát đồng thời. Entity liên kết có lifecycle riêng nên có thể dùng optimistic locking:
+If two transactions read `quantity=3` and write 4 and 5 respectively, the later update can overwrite the earlier one without concurrency control. Because the association entity has its own lifecycle, optimistic locking can be used:
 
 ```java
 @Version
@@ -966,54 +966,54 @@ Nếu hai transaction đọc `quantity=3` rồi lần lượt ghi 4 và 5, cập
 private long version;
 ```
 
-Và schema:
+And schema:
 
 ```sql
 ALTER TABLE order_items
 ADD COLUMN version BIGINT NOT NULL DEFAULT 0;
 ```
 
-JPA có thể thêm điều kiện version vào SQL UPDATE; khi phiên bản đã đổi, một transaction có thể nhận optimistic locking exception thay vì âm thầm ghi đè. Cần thiết kế xử lý retry hoặc thông báo xung đột cho nghiệp vụ. Việc thêm `@Version` phải được thực hiện **đồng bộ code, schema và migration**.
+JPA can include the version check in SQL UPDATEs; if the version changed, a transaction receives an optimistic locking exception instead of silently overwriting. Design retry handling or conflict notifications for the business. Adding `@Version` must be coordinated **across code, schema, and migrations**.
 
-Một ví dụ khác là hai người dùng cùng thêm sản phẩm 7 vào order 42. Dù đã kiểm tra `alreadyPresent` ở Java, cả hai transaction có thể chưa thấy dòng của transaction kia. `PRIMARY KEY(order_id, product_id)` hoặc `UNIQUE(order_id, product_id)` phải chặn một trong hai INSERT, sau đó service xử lý exception theo chính sách.
+Another example is two users simultaneously adding product 7 to order 42. Even after checking `alreadyPresent` in Java, neither transaction sees the other's row. `PRIMARY KEY(order_id, product_id)` or `UNIQUE(order_id, product_id)` must reject one of the INSERTs, and the service handles the exception according to policy.
 
-## 10. Vòng đời của entity liên kết và quy tắc cascade
+## 10. Association entity lifecycle and cascade rules
 
-### 10.1. Vì sao không dùng `CascadeType.ALL` ở mọi phía?
+### 10.1. Why not use `CascadeType.ALL` on all sides?
 
-Với ba entity:
+With three entities:
 
 ```text
 PurchaseOrder --- OrderItem --- Product
-    owns          link       shared catalog entity
+    owns           link       shared catalog entity
 ```
 
-Thường hợp lý khi:
+It normally makes sense that:
 
-- `PurchaseOrder` quản lý vòng đời `OrderItem` vì item chỉ tồn tại như một dòng trong order.
-- `Product` là đối tượng độc lập, không bị xóa khi một OrderItem bị xóa.
-- `OrderItem.order` và `OrderItem.product` **không cascade REMOVE về hai đầu cuối**.
+- `PurchaseOrder` manages `OrderItem`'s lifecycle because an item exists only as a line in an order.
+- `Product` is an independent object, not deleted when an OrderItem is deleted.
+- `OrderItem.order` and `OrderItem.product` **do not cascade REMOVE to either endpoint**.
 
-Ví dụ sai:
+Wrong example:
 
 ```java
 @ManyToOne(cascade = CascadeType.REMOVE)
 private Product product;
 ```
 
-Khi xóa một dòng hàng, cascade có thể yêu cầu xóa luôn Product, dù Product đang được nhiều đơn khác tham chiếu. Database có thể từ chối vì FK, nhưng một mapping sai không nên được “bảo vệ” chỉ bằng hy vọng constraint sẽ chặn.
+When deleting a line item, cascade could ask to delete Product too, even though Product is referenced by many other orders. The database may reject it via FKs, yet a bad mapping should never be "protected" solely by hoping a constraint stops it.
 
-Một cách thông dụng là đặt `cascade=PERSIST`/`MERGE` ở `PurchaseOrder.items` khi phù hợp, và không đặt cascade ở `OrderItem.product`. Khi xóa toàn bộ order, phải quyết định chính sách đối với item và lịch sử thanh toán/hóa đơn trước khi dùng cascade REMOVE.
+A common approach is putting `cascade=PERSIST`/`MERGE` on `PurchaseOrder.items` when suitable, and putting no cascade on `OrderItem.product`. When deleting an entire order, establish policies for items and payment/invoice history before enabling cascade REMOVE.
 
-### 10.2. `orphanRemoval` và ý định xóa
+### 10.2. `orphanRemoval` and deletion intent
 
-Khi `PurchaseOrder.items` có `orphanRemoval=true`, gỡ một `OrderItem` ra khỏi collection có thể khiến ORM xóa hàng của entity liên kết. Điều này đúng khi item không được tồn tại nếu không thuộc order.
+When `PurchaseOrder.items` has `orphanRemoval=true`, removing an `OrderItem` from the collection can cause the ORM to delete the link entity row. This is valid when an item cannot exist outside an order.
 
-Nhưng nếu một giao diện chỉ muốn ẩn dòng khỏi giỏ tạm hoặc chuyển trạng thái thành canceled, **đừng gỡ entity khỏi collection** khi yêu cầu là giữ lịch sử. Dùng method chuyển trạng thái trên `OrderItem` để update status.
+However, if a UI only wants to hide a line from a temporary cart or change its status to cancelled, **do not remove the entity from the collection** when history must be kept. Call the state-transition method on `OrderItem` to update status.
 
-Với entity có khóa ghép chứa `orderId` và `productId`, **không chuyển OrderItem sang order khác bằng cách sửa FK/ID**. Muốn chuyển ý nghĩa nghiệp vụ, thường cần tạo association mới với khóa mới rồi xử lý association cũ theo chính sách rõ ràng.
+For an entity with a composite key containing `orderId` and `productId`, **do not move an OrderItem to another order by editing FK/ID values**. To express a transfer in business logic, create a new association with the new key and handle the old association under a clear policy.
 
-### 10.3. Bulk DELETE khác `em.remove`
+### 10.3. Bulk DELETE differs from `em.remove`
 
 ```java
 em.createQuery(
@@ -1023,113 +1023,113 @@ em.createQuery(
 .executeUpdate();
 ```
 
-JPQL bulk delete có thể hiệu quả khi xóa nhiều dòng, nhưng **không thực thi toàn bộ vòng đời JPA của từng managed instance như `em.remove`**. Entity đang managed trong persistence context có thể trở nên stale; cascade lifecycle và callback không được áp dụng cho từng dòng theo cách thông thường.
+JPQL bulk delete can be efficient when deleting many rows, yet **does not execute the full JPA lifecycle of each managed instance like `em.remove`**. Managed entities in the persistence context can become stale; lifecycle cascades and callbacks are not applied per row as usual.
 
-Nếu cần audit event, orphan removal hoặc graph consistency, chọn chiến lược có chủ đích. Bulk delete phải được thực hiện trong transaction, xử lý FK và dọn/refresh context phù hợp.
+If audit events, orphan removal, or graph consistency are needed, choose a strategy deliberately. Bulk deletes must execute inside a transaction, account for FKs, and clean/refresh the context appropriately.
 
-## 11. Khi dùng association entity với các miền nghiệp vụ khác
+## 11. Applying association entities to other business domains
 
-Mẫu này không chỉ phục vụ đơn hàng–sản phẩm. Có thể áp dụng cho nhiều quan hệ nhiều-nhiều có dữ liệu riêng:
+This pattern does not apply only to orders–products. It applies to many many-to-many relationships with their own data:
 
-| Hai entity đầu cuối | Entity liên kết | Thuộc tính quan hệ |
+| Two endpoint entities | Association entity | Relationship attributes |
 |---|---|---|
-| `Student` và `Course` | `Enrollment` | `enrolledAt`, `status`, `grade`, `attempt` |
-| `User` và `Project` | `ProjectMembership` | `role`, `joinedAt`, `invitedBy`, `status` |
-| `Product` và `Warehouse` | `InventoryBalance` | `quantityOnHand`, `reservedQuantity`, `lastCountedAt` |
-| `Employee` và `Shift` | `ShiftAssignment` | `assignedAt`, `hoursWorked`, `approvalStatus` |
-| `Doctor` và `Patient` | `CareAssignment` | `startedAt`, `endedAt`, `role` |
-| `Order` và `Promotion` | `OrderPromotion` | `discountAmount`, `appliedAt`, `status` |
-| `Document` và `Folder` | `FolderEntry` | `displayOrder`, `addedBy`, `addedAt` |
+| `Student` and `Course` | `Enrollment` | `enrolledAt`, `status`, `grade`, `attempt` |
+| `User` and `Project` | `ProjectMembership` | `role`, `joinedAt`, `invitedBy`, `status` |
+| `Product` and `Warehouse` | `InventoryBalance` | `quantityOnHand`, `reservedQuantity`, `lastCountedAt` |
+| `Employee` and `Shift` | `ShiftAssignment` | `assignedAt`, `hoursWorked`, `approvalStatus` |
+| `Doctor` and `Patient` | `CareAssignment` | `startedAt`, `endedAt`, `role` |
+| `Order` and `Promotion` | `OrderPromotion` | `discountAmount`, `appliedAt`, `status` |
+| `Document` and `Folder` | `FolderEntry` | `displayOrder`, `addedBy`, `addedAt` |
 
-Ví dụ, `Enrollment` giữa Student và Course có thể dùng `@EmbeddedId(studentId, courseId)` nếu chỉ một lần đăng ký một khóa. Nhưng nếu sinh viên được phép đăng ký lại nhiều đợt, khóa ghép hai FK là **không đủ**. Có thể bổ sung `attemptNumber` vào composite key hoặc dùng surrogate `enrollmentId` và unique constraint theo từng kỳ.
+For instance, `Enrollment` between Student and Course can use `@EmbeddedId(studentId, courseId)` if only one enrollment per course is allowed. Yet if a student can re-enroll across multiple terms, a two-FK composite key is **insufficient**. You can add `attemptNumber` to the composite key or use a surrogate `enrollmentId` with a per-term unique constraint.
 
-Với `ProjectMembership`, một user có thể rời dự án rồi quay lại. Nếu hệ thống cần lưu mọi lần tham gia, dùng khóa chỉ gồm `(user_id, project_id)` cùng trường `status` sẽ không biểu diễn được nhiều đợt history trong cùng bảng. Cần quyết định có lưu lịch sử ở bảng riêng, hay đổi identity bao gồm kỳ tham gia.
+With `ProjectMembership`, a user can leave a project and later rejoin. If the system must store every membership period, a key containing only `(user_id, project_id)` plus a `status` field cannot represent multiple historical periods in the same table. Decide whether to store history in a separate table or expand the identity to include membership period.
 
-**Khóa chính phải phản ánh số lần một quan hệ được phép tồn tại theo thời gian**, không chỉ mô tả cặp foreign key.
+**The primary key must reflect how many times a relationship is allowed to exist over time**, not just describe the foreign key pair.
 
-## 12. Quyết định dùng association entity hay một collection đơn giản
+## 12. Deciding between an association entity and a simple collection
 
-Có thể đi qua các câu hỏi sau:
+Walk through these questions:
 
-1. **Hàng liên kết có thuộc tính riêng không?** Nếu có `quantity`, `status`, `timestamp`, vai trò, giá hoặc metadata khác, ưu tiên association entity.
-2. **Có cần truy vấn hay lọc theo thuộc tính liên kết không?** Nếu có, association entity làm JPQL và index rõ ràng hơn.
-3. **Có cần giữ bản ghi khi hủy liên kết không?** Nếu cần history, status hoặc audit, entity liên kết là một đơn vị vòng đời phù hợp.
-4. **Một cặp hai đầu cuối có thể xuất hiện nhiều lần không?** Nếu có, composite PK chỉ gồm hai FK có thể sai; xem surrogate key hoặc thành phần khóa bổ sung.
-5. **Entity đầu cuối có được chia sẻ không?** Nếu được chia sẻ, đừng cascade REMOVE tới chúng.
-6. **Có nghiệp vụ thêm/xóa/chuyển quan hệ đồng thời không?** Đặt unique constraint và transaction/locking phù hợp.
-7. **Có cần tham chiếu tới bản thân liên kết không?** Ví dụ refund tham chiếu một OrderItem cụ thể; khóa surrogate thường thuận tiện hơn.
-8. **Có phải giữ thông tin lịch sử chính xác không?** Lưu snapshot price, currency, status change và thời điểm theo yêu cầu; không dựa hoàn toàn vào field mutable của endpoint entity.
+1. **Does the link row have its own attributes?** If it has `quantity`, `status`, `timestamp`, role, price, or other metadata, prefer an association entity.
+2. **Do you need to query or filter by link attributes?** If so, an association entity makes JPQL and indexing much clearer.
+3. **Must records be preserved when unlinking?** If history, status, or auditing is needed, an association entity is the right lifecycle unit.
+4. **Can an endpoint pair appear multiple times?** If so, a composite PK of only two FKs may be wrong; consider a surrogate key or additional key component.
+5. **Are endpoint entities shared?** If shared, never cascade REMOVE to them.
+6. **Are there concurrent add/remove/update operations on the relationship?** Place appropriate unique constraints and transaction/locking controls.
+7. **Do other tables need to reference the link itself?** E.g., a refund referencing a specific `OrderItem`; a surrogate key is usually more convenient.
+8. **Must historical information be preserved accurately?** Store snapshots of price, currency, status changes, and timestamps as required; do not rely entirely on mutable fields of endpoint entities.
 
-Nếu tất cả các câu trả lời đều cho thấy “chỉ cần biết A có liên kết B, không có metadata và không cần vòng đời riêng”, `@ManyToMany` trực tiếp có thể đủ. Khi liên kết bắt đầu mang **ngữ nghĩa nghiệp vụ**, association entity thường tạo mô hình bền vững hơn.
+If all answers indicate "just need to know whether A links to B, with no metadata and no separate lifecycle", direct `@ManyToMany` may suffice. Once the link starts carrying **business semantics**, an association entity typically yields a more durable model.
 
-## 13. Lỗi thường gặp khi ánh xạ quan hệ có thuộc tính
+## 13. Common mistakes when mapping relationships with attributes
 
-| Sai sót | Hậu quả | Hướng xử lý |
+| Mistake | Consequence | Resolution |
 |---|---|---|
-| Giữ `@ManyToMany` và mong JPA quản lý `quantity` trong join table | Không có thuộc tính của join row trong entity model | Thay bằng entity liên kết `OrderItem` |
-| Đặt `quantity` lên `Product` | Một product ở nhiều đơn có số lượng khác nhau | Đặt lên entity liên kết |
-| Dùng `@ManyToMany` và `OrderItem` cùng ghi một bảng | Hai đường ghi không đồng bộ, thiếu metadata, xung đột DDL | Chọn một mapping authoritative qua association entity |
-| Quên `@MapsId` khi dùng derived ID | Cột ID và cột quan hệ dễ bị ánh xạ lặp hoặc không đồng bộ | Dùng `@EmbeddedId` + `@MapsId` nhất quán, hoặc surrogate ID |
-| Định nghĩa `@EmbeddedId` nhưng thiếu `equals`/`hashCode` | Key object không có value equality đúng | Triển khai trên tất cả thành phần khóa |
-| Dùng composite PK hai FK dù cho phép lặp lại một cặp | Vi phạm PK khi thêm lần liên kết thứ hai | Chọn surrogate ID hoặc thêm thành phần identity |
-| Tự sửa `orderId/productId` của managed link | Thay identity, gây lỗi persistence/cache/FK | Không đổi khóa; tạo link mới khi nghiệp vụ yêu cầu |
-| Cấu hình cascade REMOVE từ link tới Product | Có nguy cơ xóa entity dùng chung | Không cascade xóa endpoint shared |
-| Dùng `orphanRemoval` để biểu diễn hủy nhưng cần giữ lịch sử | Xóa dữ liệu thay vì lưu `CANCELLED` | Cập nhật status hoặc thiết kế lịch sử |
-| Không có unique constraint khi dùng surrogate ID | Hai transaction có thể tạo link trùng | Đặt `UNIQUE(order_id, product_id)` nếu chỉ cho một link |
-| Lưu enum bằng ORDINAL rồi đổi thứ tự enum | Dữ liệu cũ được diễn giải sai | Dùng STRING/code ổn định và migration |
-| Chỉ dùng `double` cho tiền | Sai số và làm tròn không mong muốn | Dùng `BigDecimal` với precision/scale và currency đúng |
-| Gán timestamp không có quy ước zone | Lệch thời điểm khi tổng hợp dữ liệu nhiều múi giờ | Sử dụng `Instant`, schema và quy tắc timezone nhất quán |
-| Chỉ kiểm tra trùng ở Java | Concurrent INSERT vẫn có thể tranh chấp | Thêm constraint DB và xử lý exception |
-| Gọi `merge` lên graph detached từ API không kiểm soát | Ghi đè metadata/link ngoài dự kiến | Tải entity managed rồi áp dụng command thay đổi có mục tiêu |
+| Keeping `@ManyToMany` expecting JPA to manage `quantity` in join table | No entity property for join row attributes | Replace with `OrderItem` association entity |
+| Putting `quantity` on `Product` | One product has different quantities across orders | Place it on the association entity |
+| Using both `@ManyToMany` and `OrderItem` writing to one table | Unsynchronized write paths, missing metadata, DDL conflicts | Choose one authoritative mapping via association entity |
+| Forgetting `@MapsId` with derived ID | ID column and relationship column get mapped redundantly or out of sync | Use `@EmbeddedId` + `@MapsId` consistently, or surrogate ID |
+| Defining `@EmbeddedId` without `equals`/`hashCode` | Key object lacks proper value equality | Implement across all key components |
+| Using two-FK composite PK when pair repetitions are allowed | PK violation when adding second link | Choose surrogate ID or add identity component |
+| Editing `orderId/productId` of a managed link | Alters identity, breaks persistence/cache/FKs | Do not mutate keys; create a new link per business rules |
+| Cascading REMOVE from link to Product | Risk of deleting shared entity | Never cascade delete shared endpoints |
+| Using `orphanRemoval` to model cancellation when history is needed | Deletes data instead of keeping `CANCELLED` | Update status or design history |
+| Omitting unique constraint with surrogate ID | Two transactions can create duplicate links | Add `UNIQUE(order_id, product_id)` if only one link is allowed |
+| Storing enum as ORDINAL then reordering enum | Legacy data interpreted wrongly | Use STRING/stable codes and migrations |
+| Using `double` for money | Rounding inaccuracies | Use `BigDecimal` with proper precision/scale and currency |
+| Assigning timestamps without zone conventions | Skewed times when aggregating across time zones | Use `Instant`, consistent schema, and timezone rules |
+| Checking duplicates only in Java | Concurrent INSERTs still race | Add DB constraint and handle exceptions |
+| Calling `merge` on an unchecked detached graph from API | Overwrites metadata/links unexpectedly | Load managed entities then apply targeted commands |
 
-## 14. Bài thực hành
+## 14. Practical exercises
 
-### Bài 1 — Chuyển `@ManyToMany` thành `OrderItem`
+### Exercise 1 — Converting `@ManyToMany` into `OrderItem`
 
-Tạo các bảng `purchase_orders`, `products` và `order_items`. Trước hết, hình dung quan hệ chỉ có hai FK. Sau đó thêm `quantity`, `line_status`, `added_at` và `unit_price`.
+Create tables `purchase_orders`, `products`, and `order_items`. First picture the relationship with only two FKs. Then add `quantity`, `line_status`, `added_at`, and `unit_price`.
 
-Viết `OrderItemId`, `OrderItem` với `@EmbeddedId`, `@MapsId("orderId")`, `@MapsId("productId")`. Gắn collection `@OneToMany(mappedBy="order")` tại `PurchaseOrder`. Giải thích vì sao lúc này không dùng `@ManyToMany` trực tiếp nữa.
+Write `OrderItemId` and `OrderItem` with `@EmbeddedId`, `@MapsId("orderId")`, and `@MapsId("productId")`. Attach `@OneToMany(mappedBy="order")` on `PurchaseOrder`. Explain why direct `@ManyToMany` is no longer used here.
 
-### Bài 2 — Thêm sản phẩm với số lượng và thời điểm khác nhau
+### Exercise 2 — Adding a product with different quantities and timestamps
 
-Tạo hai đơn và một Product. Thêm Product vào mỗi đơn bằng một OrderItem riêng, với quantity lần lượt là 3 và 1, cùng timestamp khác nhau.
+Create two orders and one Product. Add the Product to each order via separate `OrderItem`s, with quantities 3 and 1 respectively, and different timestamps.
 
-Truy vấn hai dòng theo `product.id`. Xác định tại sao không thể biểu diễn hai giá trị quantity này bằng một field trên Product.
+Query both rows by `product.id`. Explain why these two quantity values cannot be represented by a field on Product.
 
-### Bài 3 — Hủy không xóa
+### Exercise 3 — Cancelling without deleting
 
-Tải một `OrderItem` managed, gọi `cancel()` và commit. Xem bản ghi vẫn có trong `order_items` với `line_status='CANCELLED'`.
+Load a managed `OrderItem`, call `cancel()`, and commit. Observe that the record remains in `order_items` with `line_status='CANCELLED'`.
 
-Sau đó thử xóa item bằng `removeItem`/`em.remove` và so sánh kết quả. Giải thích sự khác nhau giữa **đổi trạng thái** và **xóa entity liên kết**.
+Next try deleting an item via `removeItem`/`em.remove` and compare the results. Explain the difference between **changing status** and **deleting the association entity**.
 
-### Bài 4 — Hai giao dịch thêm cùng một cặp
+### Exercise 4 — Two transactions adding the same pair
 
-Trong hai transaction đồng thời, mỗi transaction kiểm tra rằng order 42 chưa chứa product 7, sau đó cùng thêm. Dự đoán kết quả với `PRIMARY KEY(order_id, product_id)`. Giải thích vì sao kiểm tra `List.stream()` ở Java không thay thế được constraint DB.
+In two concurrent transactions, each checks that order 42 does not contain product 7, then both add it. Predict the outcome with `PRIMARY KEY(order_id, product_id)`. Explain why `List.stream()` checks in Java do not replace DB constraints.
 
-### Bài 5 — Khóa ghép so với surrogate ID
+### Exercise 5 — Composite key vs. surrogate ID
 
-Một nghiệp vụ mới yêu cầu sản phẩm 7 xuất hiện hai dòng trong cùng đơn vì hai đợt giao khác nhau. Hãy thay đổi thiết kế từ `PRIMARY KEY(order_id, product_id)` sang khóa `id` hoặc khóa ghép có thêm `lineNumber`; định nghĩa unique constraint theo yêu cầu.
+A new business requirement asks for product 7 to appear on two lines in the same order for two separate delivery waves. Refactor the design from `PRIMARY KEY(order_id, product_id)` to an `id` key or a composite key adding `lineNumber`; define the required unique constraint.
 
-Nêu ảnh hưởng tới `EntityManager.find`, foreign key của những bảng tham chiếu OrderItem và đường truy vấn JPQL.
+State the impact on `EntityManager.find`, foreign keys of tables referencing `OrderItem`, and JPQL query paths.
 
-### Bài 6 — Hiệu năng truy vấn
+### Exercise 6 — Query performance
 
-Viết truy vấn lấy 50 OrderItem có status ACTIVE và Product.name, so sánh:
+Write queries fetching 50 `OrderItem`s with `ACTIVE` status and `Product.name`, comparing:
 
-- Lặp qua 50 item rồi gọi `item.getProduct().getName()` trong khi Product lazy.
-- Dùng `join fetch i.product` trong JPQL.
-- Dùng DTO projection chỉ lấy name/quantity/unitPrice.
+- Iterating over 50 items and calling `item.getProduct().getName()` while Product is lazy.
+- Using `join fetch i.product` in JPQL.
+- Using a DTO projection selecting only `name`/`quantity`/`unitPrice`.
 
-Quan sát query count và lượng dữ liệu thực sự cần cho màn hình. Không giả định eager fetching toàn bộ graph luôn hiệu quả.
+Observe query count and the amount of data actually needed for the screen. Do not assume eager fetching the entire graph is always efficient.
 
-### Bài 7 — Lịch sử trạng thái
+### Exercise 7 — Status history
 
-Thiết kế bảng `order_item_status_history` và tạo lịch sử `ACTIVE → FULFILLED`, `ACTIVE → CANCELLED`. Quyết định bảng history có được xóa theo OrderItem hay phải giữ độc lập vì audit. Nếu cần bảo toàn audit sau xóa OrderItem, nên lưu khóa/snapshot như thế nào mà không vi phạm FK?
+Design `order_item_status_history` and generate history for `ACTIVE → FULFILLED` and `ACTIVE → CANCELLED`. Decide whether the history table should be deleted alongside `OrderItem` or retained independently for audit. If audit must be preserved after deleting `OrderItem`, how should keys/snapshots be stored without violating FKs?
 
-## 15. Ghi nhớ cốt lõi
+## 15. Core takeaways
 
-**Một quan hệ nhiều-nhiều có số lượng, trạng thái, thời điểm hoặc metadata riêng thường nên được ánh xạ thành entity liên kết.** Khi đó `OrderItem` trở thành một entity thực sự đứng giữa `PurchaseOrder` và `Product`: chứa các thuộc tính của **một lần liên kết**, có ID và lifecycle riêng, đồng thời được nối với hai đầu cuối bằng `@ManyToOne`.
+**A many-to-many relationship with its own quantity, status, timestamps, or metadata should usually be mapped as an association entity.** `OrderItem` then becomes a real entity sitting between `PurchaseOrder` and `Product`: containing the attributes of **a link occurrence**, having its own ID and lifecycle, and connected to both endpoints via `@ManyToOne`.
 
-Có hai chiến lược ID phổ biến: **khóa ghép từ hai FK** với `@EmbeddedId` + `@MapsId` khi cặp đầu cuối là duy nhất và bất biến; hoặc **surrogate ID** khi một cặp có thể xuất hiện nhiều lần, entity liên kết được tham chiếu độc lập, hoặc việc quản lý vòng đời cần linh hoạt hơn. Dù chọn chiến lược nào, phải bảo vệ uniqueness và foreign key tại database.
+There are two common ID strategies: **a composite key from two FKs** with `@EmbeddedId` + `@MapsId` when the endpoint pair is unique and immutable; or a **surrogate ID** when a pair can appear multiple times, the association entity is referenced independently, or lifecycle management needs more flexibility. Whichever strategy you choose, protect uniqueness and foreign keys at the database level.
 
-Cuối cùng, luôn phân biệt **sửa metadata của liên kết**, **đổi trạng thái**, **xóa entity liên kết** và **xóa entity đầu cuối**. `cascade` và `orphanRemoval` chỉ nên phản ánh quyền sở hữu vòng đời thật sự. Một OrderItem bị hủy hoặc bị xóa không được khiến Product dùng chung biến mất.
+Finally, always distinguish **updating link metadata**, **changing status**, **deleting the association entity**, and **deleting an endpoint entity**. `cascade` and `orphanRemoval` should reflect genuine lifecycle ownership only. A cancelled or deleted `OrderItem` must never cause a shared `Product` to disappear.

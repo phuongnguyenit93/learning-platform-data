@@ -1,154 +1,154 @@
-# Client-server và tách trách nhiệm giữa giao diện, dữ liệu
+# Client-Server and Separation of Concerns Between UI and Data
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Ràng buộc REST** của module **INTEGRATION_API_REST**, bài học này tập trung vào ràng buộc **client-server**: client và server đảm nhiệm những trách nhiệm khác nhau, giao tiếp qua một hợp đồng rõ ràng để có thể phát triển tương đối độc lập.
+In the **REST Constraints** chapter of the **INTEGRATION_API_REST** module, this lesson focuses on the **client-server** constraint: the client and the server hold distinct responsibilities and communicate over a clear contract so they can evolve relatively independently.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện client, server và nơi lưu trữ dữ liệu trong một tình huống REST API.
-- Phân biệt trách nhiệm trình bày, trách nhiệm nghiệp vụ và trách nhiệm lưu trữ.
-- Thiết kế một hợp đồng HTTP để giao diện sử dụng dữ liệu mà không phụ thuộc cấu trúc cơ sở dữ liệu.
-- Giải thích tại sao kiểm tra dữ liệu ở giao diện không thay thế kiểm tra ở server.
-- Áp dụng cách phân chia này khi tổ chức ứng dụng Java/Spring hoặc công nghệ tương đương.
+- Identify the client, server, and data storage in a REST API scenario.
+- Distinguish presentation responsibility, business responsibility, and storage responsibility.
+- Design an HTTP contract so that user interfaces consume data without depending on database structure.
+- Explain why input validation on the UI does not replace validation on the server.
+- Apply this separation when organizing a Java/Spring application or equivalent technology.
 
-## 2. Bắt đầu từ một hệ thống đặt hàng
+## 2. Starting from an Ordering System
 
-Một cửa hàng có ba nơi sử dụng cùng dữ liệu đơn hàng:
+A store has three places that use the same order data:
 
-1. Website để khách tạo đơn và xem tiến độ.
-2. Ứng dụng di động để khách thực hiện các thao tác tương tự.
-3. Màn hình quản trị để nhân viên xử lý đơn.
+1. A website for customers to place orders and view progress.
+2. A mobile app for customers to perform the same operations.
+3. An admin screen for staff to process orders.
 
-Các giao diện có cách trình bày khác nhau. Website dùng bảng, ứng dụng di động dùng các thẻ nhỏ, màn hình quản trị cần bộ lọc và các thao tác dành cho nhân viên. Tuy vậy, quy tắc xác định giá bán, tổng tiền và trạng thái hợp lệ của đơn hàng phải nhất quán.
+These interfaces have different layouts. The website uses tables, the mobile app uses compact cards, and the admin screen requires filters and staff actions. However, the rules determining selling price, total amount, and valid order statuses must be consistent.
 
-Nếu mỗi giao diện tự truy cập cơ sở dữ liệu rồi tự áp dụng quy tắc đặt hàng, cùng một đơn có thể được xử lý theo những cách khác nhau. Thay đổi cột trong cơ sở dữ liệu cũng có thể buộc cả ba giao diện sửa theo.
+If each interface accessed the database directly and applied ordering rules on its own, the same order could be processed in different ways. Changing a column in the database could also force all three interfaces to change accordingly.
 
-Một cách tổ chức phù hợp là đặt khả năng quản lý đơn hàng sau một API:
+A suitable organization is to place order management capabilities behind an API:
 
 ```mermaid
 flowchart LR
     Web[Client: website] -->|HTTP request| API[Server: REST API]
-    Mobile[Client: ứng dụng di động] -->|HTTP request| API
-    Admin[Client: giao diện quản trị] -->|HTTP request| API
-    API -->|Đọc và ghi qua tầng lưu trữ| DB[(Cơ sở dữ liệu)]
+    Mobile[Client: mobile app] -->|HTTP request| API
+    Admin[Client: admin UI] -->|HTTP request| API
+    API -->|Reads and writes via persistence layer| DB[(Database)]
     API -->|HTTP response| Web
     API -->|HTTP response| Mobile
     API -->|HTTP response| Admin
 ```
 
-Website và ứng dụng di động không cần biết dữ liệu đang nằm trong bảng nào, dùng kiểu khóa chính gì hay được lưu bằng công nghệ nào. Chúng cần biết cách gửi yêu cầu và cách hiểu phản hồi của API.
+The website and mobile app do not need to know which tables the data lives in, what primary key types are used, or which storage technology persists them. They need to know how to send requests and how to interpret API responses.
 
-Đó là giá trị trực tiếp của tách trách nhiệm: giao diện được tối ưu cho người sử dụng, còn server quản lý khả năng truy cập tài nguyên và các quy tắc dùng chung.
+That is the direct value of separating responsibilities: the UI is optimized for the user, while the server manages resource access and shared rules.
 
-## 3. Ràng buộc client-server nói điều gì?
+## 3. What Does the Client-Server Constraint Say?
 
-### 3.1. Hai vai trò và một ranh giới giao tiếp
+### 3.1. Two Roles and One Communication Boundary
 
-Trong một tương tác:
+In an interaction:
 
-- **Client** khởi tạo yêu cầu để sử dụng khả năng do phía khác cung cấp.
-- **Server** tiếp nhận yêu cầu, thực hiện xử lý phù hợp và trả về phản hồi.
+- The **Client** initiates a request to use a capability provided by another party.
+- The **Server** receives the request, performs appropriate processing, and returns a response.
 
-Ràng buộc client-server của REST tách mối quan tâm về giao diện người dùng khỏi mối quan tâm về quản lý và lưu trữ dữ liệu. Khi hai bên giao tiếp qua một giao diện được thống nhất, thay đổi bên trong một bên ít có khả năng kéo theo thay đổi bên còn lại.
+REST's client-server constraint separates user interface concerns from data management and storage concerns. When both sides communicate through an agreed interface, internal changes on one side are less likely to force changes on the other.
 
-Ví dụ, giao diện có thể đổi từ danh sách sang bảng mà không cần thay thuật toán tính tổng tiền. Server có thể thay cơ chế lưu trữ mà vẫn giữ nguyên biểu diễn đơn hàng mà client đang sử dụng.
+For example, a UI can switch from a list to a table without changing the total-calculation algorithm. The server can change its storage mechanism while keeping the order representation that clients currently use.
 
-Khả năng thay đổi độc lập này **có điều kiện**: hai bên phải tiếp tục tương thích với hợp đồng giao tiếp. Nếu server đổi tên trường bắt buộc hoặc thay ý nghĩa của một trạng thái, client vẫn có thể bị ảnh hưởng.
+This ability to change independently is **conditional**: both sides must remain compatible with the communication contract. If the server renames a required field or changes the meaning of a status, clients can still be affected.
 
-### 3.2. Client không nhất thiết là trình duyệt
+### 3.2. A Client Is Not Necessarily a Browser
 
-Client có thể là:
+A client can be:
 
-- Một ứng dụng web chạy trong trình duyệt.
-- Một ứng dụng di động hoặc ứng dụng desktop.
-- Một chương trình Java gọi API của dịch vụ khác.
-- Một công cụ kiểm thử gửi yêu cầu HTTP.
+- A web application running in a browser.
+- A mobile app or desktop application.
+- A Java program calling another service's API.
+- A testing tool sending HTTP requests.
 
-Một thành phần cũng có thể đóng cả hai vai trò trong các tương tác khác nhau. Dịch vụ đơn hàng là server đối với ứng dụng di động, nhưng là client khi gọi API thanh toán.
+A component can also play both roles in different interactions. The order service is a server to the mobile app, but acts as a client when calling the payment API.
 
-### 3.3. Đây là ranh giới trách nhiệm, không phải yêu cầu về số máy
+### 3.3. It Is a Responsibility Boundary, Not a Machine-Count Requirement
 
-Client và server có thể chạy trên cùng một máy trong môi trường phát triển. Tách chúng thành hai repository, triển khai trên hai máy hoặc sử dụng microservices không phải điều kiện để có ràng buộc client-server.
+The client and server can run on the same machine in a development environment. Splitting them into two repositories, deploying them on two machines, or using microservices is not a prerequisite for satisfying the client-server constraint.
 
-Ngược lại, đặt frontend và backend ở hai máy khác nhau chưa đủ chứng minh đã tách trách nhiệm tốt. Nếu frontend vẫn phải biết tên bảng, định dạng truy vấn nội bộ hoặc tự quyết định kết quả nghiệp vụ quan trọng, hai bên vẫn phụ thuộc chặt chẽ.
+Conversely, placing the frontend and backend on separate machines is not enough to prove good separation of concerns. If the frontend still needs to know table names, internal query formats, or make authoritative business decisions, the two sides remain tightly coupled.
 
-Client-server cũng chỉ là một ràng buộc của REST. Một hệ thống có client gọi server bằng HTTP chưa mặc nhiên đáp ứng toàn bộ các ràng buộc REST.
+Client-server is also only one REST constraint. A system where a client calls a server over HTTP does not automatically satisfy all REST constraints.
 
-## 4. Phân chia trách nhiệm như thế nào?
+## 4. How Should Responsibilities Be Divided?
 
-### 4.1. Bảng trách nhiệm cho ứng dụng đặt hàng
+### 4.1. Responsibility Table for the Ordering Application
 
-| Mối quan tâm | Client thường đảm nhiệm | Server thường đảm nhiệm |
+| Concern | Usually Handled by Client | Usually Handled by Server |
 |---|---|---|
-| Trình bày | Bố cục, điều hướng, định dạng ngày và tiền theo ngữ cảnh hiển thị | Cung cấp dữ liệu và ngữ nghĩa đủ rõ để client trình bày |
-| Nhập liệu | Thu thập lựa chọn, báo lỗi sớm, giữ trạng thái đang nhập | Kiểm tra yêu cầu trước khi chấp nhận xử lý |
-| Quy tắc đặt hàng | Hiển thị gợi ý, tính thử để người dùng tham khảo | Xác định giá hợp lệ, quyền mua, tổng tiền và chuyển trạng thái |
-| Truy cập tài nguyên | Gửi yêu cầu kèm thông tin xác thực phù hợp | Xác thực, phân quyền đối với từng thao tác và tài nguyên |
-| Lưu trữ | Giữ dữ liệu phục vụ tương tác, chẳng hạn bộ lọc hoặc bản nháp | Quản lý dữ liệu chính thức và tính nhất quán khi cập nhật |
-| Kết quả thao tác | Hiển thị kết quả, lỗi và lựa chọn tiếp theo | Trả mã trạng thái HTTP cùng nội dung phản hồi có cấu trúc |
+| Presentation | Layout, navigation, date and currency formatting according to display context | Providing data and semantics clear enough for the client to present |
+| Input | Collecting selections, reporting early errors, holding in-progress input state | Validating the request before accepting it for processing |
+| Ordering rules | Displaying hints, calculating estimates for user reference | Determining valid prices, purchase eligibility, total amount, and state transitions |
+| Resource access | Sending requests with appropriate authentication credentials | Authenticating and authorizing each operation and resource |
+| Storage | Holding interaction data, such as filters or drafts | Managing authoritative data and update consistency |
+| Operation outcome | Displaying results, errors, and next options | Returning HTTP status codes along with structured response bodies |
 
-Đây là phân chia điển hình cho ứng dụng này. Không nên diễn giải thành quy tắc tuyệt đối rằng client không được giữ dữ liệu hoặc server không được tạo nội dung giao diện.
+This is a typical division for this application. It should not be interpreted as an absolute rule that the client may never hold data or that the server may never generate UI content.
 
-### 4.2. Dữ liệu ở client và dữ liệu chính thức có vai trò khác nhau
+### 4.2. Client Data and Authoritative Data Have Different Roles
 
-Client có thể giữ một giỏ hàng tạm, danh sách đã tải, bộ lọc tìm kiếm hoặc bản nháp chưa gửi. Một ứng dụng còn có thể hỗ trợ thao tác ngoại tuyến.
+The client may hold a temporary shopping cart, loaded lists, search filters, or an unsent draft. An application may even support offline actions.
 
-Những dữ liệu đó cần được phân biệt với dữ liệu chính thức của hệ thống. Khi client gửi yêu cầu tạo đơn, server phải kiểm tra lại các điều kiện tại thời điểm xử lý. Giá mà client đã hiển thị có thể cũ; tồn kho có thể đã thay đổi; người dùng có thể đã mất quyền thực hiện thao tác.
+Such data must be distinguished from the system's authoritative data. When the client sends a request to create an order, the server must re-verify conditions at processing time. Prices displayed by the client may be stale; inventory may have changed; the user may have lost permission to perform the operation.
 
-Ví dụ:
+For example:
 
 ```text
-Client đang hiển thị:
-  Sản phẩm P-100 có đơn giá 125.000 đồng.
-  Người dùng chọn số lượng 2.
-  Tổng tiền dự kiến là 250.000 đồng.
+Client is displaying:
+  Product P-100 has unit price 125,000 VND.
+  User selects quantity 2.
+  Estimated total is 250,000 VND.
 
-Khi tạo đơn:
-  Client gửi mã sản phẩm và số lượng.
-  Server lấy giá được phép áp dụng tại thời điểm xử lý.
-  Server tính tổng tiền và lưu đơn theo quy tắc nghiệp vụ.
-  Client hiển thị kết quả mà server đã chấp nhận.
+When creating the order:
+  Client sends product ID and quantity.
+  Server retrieves the applicable price at processing time.
+  Server calculates the total and saves the order according to business rules.
+  Client displays the result accepted by the server.
 ```
 
-Nếu hệ thống cần giữ một mức giá đã báo cho khách, thiết kế có thể bổ sung báo giá hoặc phiên bản giá. Dù chọn cơ chế nào, việc quyết định giá có được chấp nhận vẫn phải được thực thi tại server.
+If the system needs to honor a quoted price for the customer, the design can introduce a price quote or price version. Regardless of the mechanism chosen, deciding whether a price is accepted must still be enforced on the server.
 
-### 4.3. Kiểm tra dữ liệu ở cả hai phía
+### 4.3. Validating Data on Both Sides
 
-Giả sử số lượng sản phẩm phải là số nguyên dương:
+Suppose product quantity must be a positive integer:
 
-- Client kiểm tra ngay khi người dùng nhập để phản hồi nhanh.
-- Server kiểm tra lại vì yêu cầu có thể đến từ client khác, phiên bản ứng dụng cũ hoặc chương trình tự tạo yêu cầu.
+- The client validates immediately as the user types to provide fast feedback.
+- The server validates again because requests may arrive from other clients, older app versions, or programs crafting requests directly.
 
-Sự trùng lặp này có mục đích. Kiểm tra ở client cải thiện trải nghiệm; kiểm tra ở server bảo vệ quy tắc mà mọi bên gọi API phải tuân theo.
+This duplication is intentional. Client-side validation improves user experience; server-side validation protects the rules that every API caller must obey.
 
-Không thể xem nút bị vô hiệu hóa hoặc ô nhập chỉ nhận số dương là bằng chứng rằng server sẽ không nhận được số lượng âm.
+A disabled button or an input field restricted to positive numbers cannot be treated as proof that the server will never receive a negative quantity.
 
-## 5. Hợp đồng HTTP giữ hai bên phối hợp
+## 5. The HTTP Contract Keeps Both Sides Coordinated
 
-Tách trách nhiệm chỉ hiệu quả nếu ranh giới giao tiếp có ý nghĩa rõ ràng. Trong REST API, client thường làm việc với URI tài nguyên, phương thức HTTP, mã trạng thái và biểu diễn dữ liệu.
+Separation of concerns works only if the communication boundary has clear semantics. In a REST API, clients typically work with resource URIs, HTTP methods, status codes, and data representations.
 
-Với bài toán đơn hàng, một phần hợp đồng có thể là:
+For the ordering problem, part of the contract might look like:
 
-| Nhu cầu | Yêu cầu | Kết quả bình thường |
+| Need | Request | Normal Outcome |
 |---|---|---|
-| Tạo đơn | `POST /orders` | `201 Created`, trả biểu diễn đơn và `Location` của tài nguyên mới |
-| Xem một đơn | `GET /orders/{orderId}` | `200 OK`, trả biểu diễn đơn mà người gọi được phép xem |
-| Xem danh sách đơn | `GET /orders` với các tham số được tài liệu hóa | `200 OK`, trả danh sách theo phạm vi quyền truy cập |
+| Create an order | `POST /orders` | `201 Created`, returns order representation and `Location` of the new resource |
+| View an order | `GET /orders/{orderId}` | `200 OK`, returns order representation the caller is allowed to view |
+| View order list | `GET /orders` with documented parameters | `200 OK`, returns list scoped by access permissions |
 
-Những thông tin này chưa đủ nếu thiếu định nghĩa dữ liệu. Hai bên còn cần thống nhất:
+This information is incomplete without data definitions. Both sides also need to agree on:
 
-- Kiểu và ý nghĩa của từng trường, trường bắt buộc, trường được phép vắng mặt.
-- Các giá trị trạng thái mà client có thể nhận và cách xử lý giá trị chưa biết.
-- Đơn vị tiền, quy tắc biểu diễn thời gian và số tiền nếu API sử dụng chúng.
-- Điều kiện xác thực, quyền truy cập và cấu trúc lỗi.
-- Những thay đổi nào tương thích với client hiện có.
+- The type and meaning of each field, required fields, and fields allowed to be absent.
+- Status values the client may receive and how to handle unknown values.
+- Currency units, timestamp formatting rules, and monetary amount rules if used by the API.
+- Authentication conditions, access permissions, and error structure.
+- Which changes remain compatible with existing clients.
 
-Hợp đồng có thể được mô tả bằng OpenAPI cùng ví dụ yêu cầu và phản hồi. Tài liệu đó phục vụ cả hai phía; nó cần phản ánh đúng hành vi được triển khai.
+The contract can be described using OpenAPI along with request and response examples. That documentation serves both sides; it must accurately reflect the implemented behavior.
 
-### 5.1. Yêu cầu tạo đơn
+### 5.1. Order Creation Request
 
-Ví dụ dưới đây lược bỏ thông tin xác thực để tập trung vào ranh giới dữ liệu. API thực tế vẫn phải áp dụng cơ chế xác thực và phân quyền đã chọn.
+The example below omits authentication credentials to focus on the data boundary. A real API must still enforce the chosen authentication and authorization mechanisms.
 
 ```http
 POST /orders HTTP/1.1
@@ -166,13 +166,13 @@ Accept: application/json
 }
 ```
 
-Client gửi ý định đặt mua sản phẩm. Trong hợp đồng này, client không gửi tên bảng, câu lệnh SQL, tổng tiền cuối cùng hoặc quyền phê duyệt đơn.
+The client sends the intent to purchase products. In this contract, the client does not send table names, SQL statements, final total amount, or order approval authority.
 
-Server xác định người dùng từ ngữ cảnh xác thực, kiểm tra quyền tạo đơn, kiểm tra sản phẩm và số lượng, xác định giá áp dụng, rồi thực hiện cập nhật dữ liệu cần thiết theo quy tắc nghiệp vụ.
+The server identifies the user from the authentication context, checks order-creation permission, validates products and quantities, determines applicable prices, and persists the required updates according to business rules.
 
-### 5.2. Phản hồi tạo đơn
+### 5.2. Order Creation Response
 
-Giả sử server chấp nhận đơn với giá 125.000 đồng cho mỗi sản phẩm:
+Suppose the server accepts the order at 125,000 VND per unit:
 
 ```http
 HTTP/1.1 201 Created
@@ -194,15 +194,15 @@ Content-Type: application/json
 }
 ```
 
-Ở ví dụ này, hợp đồng quy định `unitPrice` và `totalAmount` được biểu diễn bằng số nguyên đồng Việt Nam. Không nên để client tự đoán một số tiền đang dùng đồng, nghìn đồng hay đơn vị tiền nhỏ nhất.
+In this example, the contract specifies that `unitPrice` and `totalAmount` are represented as integer Vietnamese dong. Clients should never have to guess whether an amount is in dong, thousands of dong, or minor currency units.
 
-`201 Created` mô tả kết quả của yêu cầu HTTP. Trường `status: "PENDING"` mô tả trạng thái nghiệp vụ của đơn hàng. Hai loại trạng thái này có mục đích khác nhau.
+`201 Created` describes the outcome of the HTTP request. The `status: "PENDING"` field describes the business state of the order. These two kinds of status serve different purposes.
 
-Client có thể chuyển tới màn hình chi tiết, hiển thị mã đơn và định dạng tổng tiền thành `250.000 ₫`. Server không cần biết màn hình đó dùng bảng, thẻ hay hộp thoại.
+The client can navigate to the detail screen, display the order ID, and format the total amount as `250.000 ₫`. The server does not need to know whether that screen uses a table, a card, or a dialog.
 
-### 5.3. Phản hồi khi dữ liệu không hợp lệ
+### 5.3. Response When Data Is Invalid
 
-Với số lượng bằng `0`, hợp đồng của ví dụ chọn trả `400 Bad Request` và một cấu trúc lỗi đã thống nhất:
+With quantity equal to `0`, the example contract chooses to return `400 Bad Request` and an agreed error structure:
 
 ```http
 HTTP/1.1 400 Bad Request
@@ -210,26 +210,26 @@ Content-Type: application/json
 
 {
   "code": "INVALID_ORDER_INPUT",
-  "message": "Dữ liệu tạo đơn chưa hợp lệ.",
+  "message": "Order creation input is invalid.",
   "fieldErrors": [
     {
       "field": "items[0].quantity",
       "code": "MUST_BE_POSITIVE",
-      "message": "Số lượng phải lớn hơn 0."
+      "message": "Quantity must be greater than 0."
     }
   ]
 }
 ```
 
-Đây là cấu trúc lỗi minh họa của API, không phải định dạng mà mọi REST API bắt buộc phải dùng. Client có thể dùng `field` để gắn lỗi vào ô nhập tương ứng và dùng `code` để chọn cách xử lý ổn định hơn việc phân tích câu thông báo.
+This is an illustrative API error structure, not a mandatory format for every REST API. The client can use `field` to bind the error to the corresponding input field and use `code` for more stable handling than parsing message text.
 
-Server cần tránh đưa câu lệnh SQL, stack trace hoặc chi tiết cấu trúc lưu trữ vào phản hồi dành cho client. Những thông tin đó thuộc phạm vi chẩn đoán nội bộ.
+The server should avoid exposing SQL statements, stack traces, or storage schema details in client-facing responses. Such information belongs to internal diagnostics.
 
-## 6. Biểu diễn tài nguyên không phải bản sao của bảng dữ liệu
+## 6. Resource Representations Are Not Copies of Database Tables
 
-Một lỗi thiết kế thường gặp là chuyển nguyên đối tượng lưu trữ thành JSON rồi coi đó là hợp đồng API.
+A common design mistake is serializing a persistence object directly to JSON and treating it as the API contract.
 
-Giả sử bảng đơn hàng có các cột:
+Suppose the orders table has these columns:
 
 ```text
 orders
@@ -241,9 +241,9 @@ orders
   row_version
 ```
 
-Client có thể cần mã đơn, trạng thái và tổng tiền, nhưng không nhất thiết cần ghi chú kiểm duyệt nội bộ hoặc phiên bản bản ghi. Tên cột `status_code` cũng không bắt buộc phải xuất hiện trong API.
+The client may need the order ID, status, and total amount, but not necessarily the internal review note or record version. The column name `status_code` does not have to appear in the API either.
 
-Một biểu diễn phù hợp có thể tổng hợp từ nhiều nguồn:
+An appropriate representation can aggregate from multiple sources:
 
 ```json
 {
@@ -255,17 +255,17 @@ Một biểu diễn phù hợp có thể tổng hợp từ nhiều nguồn:
 }
 ```
 
-Trong ví dụ này, `itemCount` là tổng số đơn vị sản phẩm trong đơn. Cần ghi rõ ý nghĩa đó vì một client khác có thể hiểu nhầm là số dòng sản phẩm.
+In this example, `itemCount` is the total number of product units in the order. That meaning must be documented clearly because another client might misinterpret it as the number of line items.
 
-Một tài nguyên API có thể được tạo từ nhiều bảng, kết quả tính toán hoặc dịch vụ khác. Client làm việc với ý nghĩa của tài nguyên qua biểu diễn được cung cấp, thay vì phụ thuộc trực tiếp vào mô hình lưu trữ.
+An API resource can be composed from multiple tables, computed values, or other services. Clients interact with the resource's meaning through the provided representation instead of depending directly on the storage model.
 
-Khi hợp đồng không đổi, server có thể đổi tên cột, điều chỉnh truy vấn hoặc bổ sung bộ nhớ đệm bên trong. Những thay đổi đó vẫn cần giữ nguyên hành vi đã cam kết với client.
+When the contract stays unchanged, the server can rename columns, adjust queries, or add internal caching. Those changes must still preserve the behavior committed to clients.
 
-## 7. Áp dụng trong ứng dụng Java/Spring
+## 7. Applying in a Java/Spring Application
 
-### 7.1. Phân biệt ranh giới bên ngoài và các tầng bên trong
+### 7.1. Distinguishing the External Boundary from Internal Layers
 
-Trong một ứng dụng Java/Spring, cách tổ chức quen thuộc là:
+In a Java/Spring application, a familiar organization is:
 
 ```text
 Client
@@ -274,11 +274,11 @@ Client
   v
 Controller / HTTP adapter
   |
-  | Chuyển dữ liệu và ngữ cảnh gọi vào xử lý ứng dụng
+  | Passes data and call context to application processing
   v
 Application service / domain
   |
-  | Áp dụng quy tắc nghiệp vụ, điều phối cập nhật
+  | Applies business rules, coordinates updates
   v
 Repository / persistence adapter
   |
@@ -286,13 +286,13 @@ Repository / persistence adapter
 Database
 ```
 
-Ràng buộc client-server nằm ở ranh giới giữa bên gọi và bên cung cấp API. Việc chia controller, service và repository là cách tổ chức nội bộ của server, không phải chính ràng buộc đó.
+The client-server constraint sits at the boundary between the caller and the API provider. Splitting controller, service, and repository is the server's internal organization, not the constraint itself.
 
-Controller nên xử lý các mối quan tâm HTTP và chuyển tiếp công việc phù hợp. Quy tắc như tính tổng tiền hoặc kiểm tra việc chuyển trạng thái cần được thực thi ở nơi mọi luồng liên quan có thể dùng nhất quán. Repository đảm nhiệm truy cập lưu trữ theo thiết kế của ứng dụng.
+The controller should handle HTTP concerns and delegate work appropriately. Rules such as calculating totals or checking state transitions should be enforced where all relevant flows use them consistently. The repository handles persistence access according to the application design.
 
-### 7.2. Dùng DTO cho dữ liệu qua ranh giới API
+### 7.2. Using DTOs for Data Crossing the API Boundary
 
-Ví dụ Java sau chỉ mô tả hình dạng dữ liệu cho hợp đồng ở trên. Các `record` không tự thực hiện kiểm tra đầu vào, xác thực, ánh xạ HTTP hoặc lưu trữ.
+The following Java example only describes the data shapes for the contract above. The `record` types do not perform input validation, authentication, HTTP mapping, or persistence on their own.
 
 ```java
 import java.math.BigDecimal;
@@ -317,59 +317,59 @@ record OrderResponse(
 ) {}
 ```
 
-DTO là đối tượng truyền dữ liệu qua một ranh giới. Request và response được tách riêng vì những gì client được phép đề nghị khác với những gì server trả về sau xử lý.
+A DTO is an object that transfers data across a boundary. Request and response are separated because what the client is allowed to propose differs from what the server returns after processing.
 
-Trong hợp đồng này:
+In this contract:
 
-- Request chứa mã sản phẩm và số lượng mà người dùng chọn.
-- Response bổ sung mã đơn do server cấp, trạng thái, giá được chấp nhận và tổng tiền.
-- Không DTO nào cần công khai quan hệ ORM hoặc ghi chú nội bộ.
-- Việc dùng `BigDecimal` trong Java phục vụ tính toán tiền chính xác theo quy tắc đã chọn; hợp đồng ví dụ vẫn chỉ chấp nhận các số tiền nguyên đồng.
+- The request contains the product ID and quantity selected by the user.
+- The response adds the server-assigned order ID, status, accepted unit price, and total amount.
+- Neither DTO needs to expose ORM relationships or internal notes.
+- Using `BigDecimal` in Java supports accurate monetary calculations according to chosen rules; the example contract still only accepts integer dong amounts.
 
-Server còn phải kiểm tra `items` không rỗng, từng phần tử hợp lệ, số lượng dương và các giới hạn nghiệp vụ khác. Định nghĩa DTO không thay cho những kiểm tra đó.
+The server must also verify that `items` is non-empty, each element is valid, quantities are positive, and other business constraints are met. Defining DTOs does not replace those checks.
 
-### 7.3. Luồng xử lý tạo đơn
+### 7.3. Order Creation Processing Flow
 
-Mã giả sau mô tả trách nhiệm, không phải một triển khai hoàn chỉnh:
+The following pseudocode describes responsibilities, not a complete implementation:
 
 ```text
 HTTP adapter:
-  Đọc request và ngữ cảnh xác thực.
-  Kiểm tra khả năng phân tích dữ liệu đầu vào.
-  Chuyển yêu cầu sang dịch vụ tạo đơn.
+  Read request and authentication context.
+  Verify input payload can be parsed.
+  Pass request to order creation service.
 
-Dịch vụ tạo đơn:
-  Kiểm tra người gọi được phép tạo đơn.
-  Kiểm tra các sản phẩm, số lượng và điều kiện đặt hàng.
-  Lấy giá hợp lệ từ nguồn do server quản lý.
-  Tính tổng và tạo đơn theo quy tắc nghiệp vụ.
-  Lưu thay đổi với cơ chế bảo đảm nhất quán phù hợp.
-  Trả kết quả tạo đơn.
+Order creation service:
+  Verify caller is authorized to create orders.
+  Validate products, quantities, and ordering conditions.
+  Fetch valid prices from server-managed source.
+  Calculate total and create order per business rules.
+  Persist changes with appropriate consistency guarantees.
+  Return created order result.
 
 HTTP adapter:
-  Ánh xạ kết quả thành response DTO.
-  Trả 201 Created và Location.
-  Ánh xạ lỗi dự kiến thành mã HTTP cùng lỗi có cấu trúc.
+  Map result to response DTO.
+  Return 201 Created and Location.
+  Map expected errors to HTTP status codes and structured error payloads.
 ```
 
-Chi tiết về giao dịch, cạnh tranh tồn kho và xử lý yêu cầu lặp cần được thiết kế riêng theo bài toán. Ràng buộc client-server xác định nơi chịu trách nhiệm thực thi các quyết định đó; bản thân nó không tự giải quyết những vấn đề này.
+Details of transactions, inventory contention, and duplicate request handling must be designed specifically for the problem. The client-server constraint identifies where responsibility lies for enforcing those decisions; by itself it does not solve them.
 
-## 8. Client tự chủ về giao diện, vẫn phụ thuộc hợp đồng
+## 8. Clients Are Autonomous in UI, Yet Still Depend on the Contract
 
-### 8.1. Ví dụ thay đổi có thể thực hiện độc lập
+### 8.1. Examples of Changes That Can Be Made Independently
 
-| Thay đổi | Điều kiện để phía còn lại tiếp tục hoạt động |
+| Change | Condition for the Other Side to Keep Working |
 |---|---|
-| Website đổi cách hiển thị đơn thành các thẻ | Vẫn đọc được các trường và giữ đúng ý nghĩa dữ liệu |
-| Ứng dụng di động thêm định dạng tiền theo vùng | Không làm thay đổi số tiền hoặc đơn vị mà API quy định |
-| Server thay cách lưu đơn | Giữ hợp đồng và kết quả nghiệp vụ đã cam kết |
-| Server bổ sung trường tùy chọn `estimatedDeliveryDate` | Client hiện có xử lý được trường mới hoặc bỏ qua trường chưa dùng |
+| Website changes order display to cards | Still reads the fields and preserves data semantics |
+| Mobile app adds locale-based currency formatting | Does not alter the amount or unit defined by the API |
+| Server changes how orders are stored | Preserves the contract and committed business behavior |
+| Server adds optional field `estimatedDeliveryDate` | Existing clients handle the new field or ignore unused fields |
 
-Thêm một trường thường ít rủi ro hơn xóa hoặc đổi nghĩa trường cũ, nhưng vẫn cần kiểm tra cách client phân tích phản hồi. Một client kiểm tra lược đồ quá chặt có thể từ chối cả trường bổ sung.
+Adding a field is usually less risky than removing or redefining an old field, though client parsing still needs to be checked. A client performing strict schema validation might reject even an added field.
 
-### 8.2. Ví dụ thay đổi làm client bị ảnh hưởng
+### 8.2. Examples of Changes That Affect Clients
 
-Nếu server đổi từ:
+If the server changes from:
 
 ```json
 {
@@ -378,108 +378,108 @@ Nếu server đổi từ:
 }
 ```
 
-sang:
+to:
 
 ```json
 {
-  "amount": "250.000 đồng"
+  "amount": "250.000 VND"
 }
 ```
 
-thì client đang dùng `totalAmount` để tính toán hoặc định dạng sẽ không còn hoạt động đúng. Tách client-server không loại bỏ yêu cầu quản lý thay đổi hợp đồng.
+then clients using `totalAmount` for calculations or formatting will no longer work properly. Separating client and server does not eliminate the need to manage contract changes.
 
-Tương tự, đổi ý nghĩa `PENDING` từ “đơn đã tạo, đang chờ xử lý” thành “chưa lưu đơn, đang chờ xác nhận” có thể gây lỗi dù tên trường và kiểu JSON không đổi.
+Similarly, changing the meaning of `PENDING` from "order created, awaiting processing" to "order not yet saved, awaiting confirmation" can cause bugs even if field names and JSON types stay the same.
 
-## 9. Những cách hiểu sai cần tránh
+## 9. Common Misconceptions to Avoid
 
-### 9.1. “Client có màn hình nào thì server phải có endpoint cho từng màn hình đó”
+### 9.1. "Every screen on the client needs a dedicated endpoint on the server"
 
-API có thể cần hỗ trợ nhu cầu truy cập thực tế của client, nhưng không nhất thiết sao chép cấu trúc từng màn hình vào mô hình tài nguyên. Một màn hình có thể dùng nhiều tài nguyên; một tài nguyên có thể phục vụ nhiều giao diện.
+An API may need to support practical client access patterns, but it does not have to mirror every screen's layout in its resource model. One screen may use multiple resources; one resource may serve multiple interfaces.
 
-Ví dụ, trang chi tiết và hộp thoại xác nhận có thể cùng dùng biểu diễn của `/orders/{orderId}`. Nếu mỗi màn hình buộc server đổi cách lưu dữ liệu, ranh giới trách nhiệm đang bị yếu đi.
+For example, a detail page and a confirmation dialog can share the `/orders/{orderId}` representation. If every screen forces the server to change how it stores data, the responsibility boundary is weakening.
 
-Trong một số hệ thống, một server trung gian tổng hợp dữ liệu riêng cho từng loại client có thể hữu ích. Nó vẫn cần giao tiếp qua hợp đồng rõ ràng với các bên liên quan.
+In some systems, an intermediary server aggregating data tailored for a specific client type can be useful. It still needs to communicate over clear contracts with all involved parties.
 
-### 9.2. “Dùng JSON là đã tách giao diện khỏi dữ liệu”
+### 9.2. "Using JSON means UI and data are already separated"
 
-JSON chỉ là định dạng biểu diễn. Một response JSON vẫn có thể lộ mô hình cơ sở dữ liệu hoặc yêu cầu client hiểu các quy ước nội bộ khó thay đổi.
+JSON is only a representation format. A JSON response can still expose a database model or require clients to understand fragile internal conventions.
 
-Ngược lại, ràng buộc client-server không cấm server trả HTML. Điều cần xem xét là cách phân chia trách nhiệm và giao diện giao tiếp, không chỉ định dạng truyền dữ liệu.
+Conversely, the client-server constraint does not forbid the server from returning HTML. What matters is how responsibilities and the communication interface are divided, not merely the wire format.
 
-### 9.3. “Server không được giữ trạng thái vì có ràng buộc client-server”
+### 9.3. "The server cannot hold any state because of the client-server constraint"
 
-Client-server và stateless là hai ràng buộc khác nhau. Dữ liệu đơn hàng vẫn được server lưu trữ bình thường. Việc đánh giá trạng thái phiên hội thoại giữa các yêu cầu thuộc nội dung của ràng buộc stateless.
+Client-server and stateless are two distinct constraints. Order data is still stored by the server as usual. Evaluating conversational session state across requests falls under the stateless constraint.
 
-Không nên suy từ “tách client và server” sang “server không được lưu bất kỳ dữ liệu nào”.
+One should not jump from "separate client and server" to "the server cannot store any data."
 
-### 9.4. “Ẩn nút trên giao diện là đã phân quyền”
+### 9.4. "Hiding a button in the UI counts as authorization"
 
-Ẩn nút có ích cho trải nghiệm người dùng. Quyền thực hiện thao tác vẫn phải được server kiểm tra khi nhận yêu cầu.
+Hiding a button improves user experience. Permission to perform an operation must still be checked by the server when receiving the request.
 
-Nếu một người dùng sửa URI từ `/orders/ord_8421` sang mã đơn của người khác, server phải quyết định họ có quyền truy cập hay không. Quyết định này không được dựa vào việc giao diện trước đó có hiển thị liên kết hay không.
+If a user changes the URI from `/orders/ord_8421` to someone else's order ID, the server must decide whether they have access. That decision must not rely on whether the UI previously rendered a link.
 
-### 9.5. “Client tính được tổng tiền thì server có thể tin tổng đó”
+### 9.5. "If the client can compute the total, the server can trust that total"
 
-Client có thể tính tổng để phản hồi tức thời, nhưng dữ liệu gửi từ client có thể bị sửa. Với hợp đồng đang xét, server tự lấy giá và tính tổng. Nếu API khác cho phép client đề xuất giá, server vẫn cần kiểm tra quyền và quy tắc chấp nhận mức giá đó.
+The client can compute the total for instant feedback, but data sent from the client can be tampered with. In the contract under consideration, the server looks up prices and calculates the total itself. If another API lets clients propose a price, the server still needs to verify permissions and acceptance rules for that price.
 
-## 10. Lợi ích và chi phí của ranh giới client-server
+## 10. Benefits and Costs of the Client-Server Boundary
 
-### 10.1. Lợi ích
+### 10.1. Benefits
 
-- **Nhiều giao diện dùng chung khả năng nghiệp vụ:** website, di động và hệ thống tích hợp có thể cùng làm việc với tài nguyên đơn hàng.
-- **Thay đổi có phạm vi rõ hơn:** đổi bố cục không nhất thiết đụng đến lưu trữ; đổi lưu trữ không nhất thiết đụng đến bố cục.
-- **Kiểm thử có điểm tập trung:** server có thể được kiểm tra qua HTTP mà không cần chạy toàn bộ giao diện.
-- **Quy tắc quan trọng có nơi thực thi thống nhất:** các client khác nhau đều phải đi qua kiểm tra phía server.
+- **Multiple interfaces share business capabilities:** website, mobile app, and integrating systems can all work with order resources.
+- **Clearer scope of change:** layout changes do not necessarily touch storage; storage changes do not necessarily touch layout.
+- **Focused testing points:** the server can be tested over HTTP without running the entire UI.
+- **Consistent enforcement of critical rules:** different clients all go through server-side checks.
 
-### 10.2. Chi phí cần dự kiến
+### 10.2. Costs to Anticipate
 
-- **Trễ và lỗi mạng:** một yêu cầu có thể chậm, thất bại hoặc không nhận được phản hồi dù server đã xử lý.
-- **Quản lý tương thích:** ứng dụng di động cũ có thể tiếp tục gọi API sau khi server đã được cập nhật.
-- **Dữ liệu có độ trễ:** dữ liệu đang hiển thị có thể không còn mới tại lúc người dùng thực hiện thao tác.
-- **Thiết kế số lần gọi:** một giao diện cần gọi quá nhiều yêu cầu nhỏ có thể chậm; một phản hồi chứa mọi dữ liệu có thể quá lớn.
+- **Network latency and failures:** a request may be slow, fail, or lose its response even after the server processed it.
+- **Compatibility management:** older mobile apps may keep calling the API after the server has been updated.
+- **Stale displayed data:** data shown on screen may no longer be current when the user triggers an action.
+- **Call-count design:** a UI making too many tiny requests may be slow; a single response containing everything may be too large.
 
-Client cần biểu diễn rõ trạng thái đang tải, thành công và thất bại. Với thao tác tạo đơn, mất phản hồi không đủ để kết luận rằng đơn chưa được tạo. Cách chống tạo trùng cần phối hợp với thiết kế idempotency; việc tách client-server không tự cung cấp bảo đảm đó.
+Clients need to clearly represent loading, success, and failure states. For order creation, a lost response is not enough to conclude the order was not created. Duplicate prevention must work together with idempotency design; client-server separation does not provide that guarantee by itself.
 
-Các vấn đề về cache, idempotency và phân trang tiếp tục dựa trên hợp đồng HTTP. Trong phạm vi bài này, điều cốt lõi là xác định bên nào quyết định dữ liệu và bên nào trình bày kết quả cho người sử dụng.
+Caching, idempotency, and pagination concerns build on top of the HTTP contract. Within the scope of this lesson, the core point is identifying which side decides authoritative data and which side presents results to the user.
 
-## 11. Tự kiểm tra cách phân chia trách nhiệm
+## 11. Self-Check on Responsibility Separation
 
-Hãy áp dụng các câu hỏi sau cho một API đang thiết kế:
+Apply the following questions to an API you are designing:
 
-1. Client có phải biết bảng, cột hoặc công nghệ lưu trữ của server không?
-2. Đổi giao diện từ web sang di động có buộc viết lại quy tắc đặt hàng không?
-3. Nếu bỏ qua giao diện và gọi HTTP trực tiếp, server vẫn kiểm tra đầu vào và quyền truy cập chứ?
-4. Request có trường nào để client quyết định dữ liệu mà server phải kiểm soát, như quyền quản trị hoặc tổng tiền cuối cùng không?
-5. Response có lộ dữ liệu nội bộ mà bên gọi không cần hoặc không được phép biết không?
-6. Đơn vị, kiểu dữ liệu và ý nghĩa trạng thái đã được mô tả đủ để một client khác triển khai độc lập chưa?
-7. Khi thay cách lưu dữ liệu, server có giữ được hợp đồng mà client hiện có đang dùng không?
+1. Does the client have to know the server's tables, columns, or storage technology?
+2. Does switching the UI from web to mobile force rewriting ordering rules?
+3. If the UI is bypassed and HTTP is called directly, does the server still validate input and access permissions?
+4. Does the request contain any fields letting the client dictate server-controlled data, such as admin roles or final total amount?
+5. Does the response leak internal data that the caller does not need or is not allowed to see?
+6. Are units, data types, and status meanings documented clearly enough for another client to implement independently?
+7. When changing how data is stored, can the server preserve the contract currently used by existing clients?
 
-Những câu hỏi này giúp phát hiện sự phụ thuộc không cần thiết và xác định phần hợp đồng cần làm rõ. Chúng không thay cho việc kiểm tra toàn bộ các ràng buộc REST.
+These questions help uncover unnecessary coupling and clarify parts of the contract that need refinement. They do not replace checking all REST constraints.
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercise
 
-Một hệ thống quản lý sách có website và ứng dụng di động. Thiết kế ban đầu để hai client gửi yêu cầu như sau:
+A book management system has a website and a mobile app. The initial design has both clients send requests like:
 
 ```http
 POST /execute-sql HTTP/1.1
 Content-Type: application/json
 
 {
-  "sql": "UPDATE books SET title = 'Tên mới' WHERE id = 42"
+  "sql": "UPDATE books SET title = 'New Title' WHERE id = 42"
 }
 ```
 
-Hãy thực hiện ba việc:
+Do three things:
 
-1. Chỉ ra những trách nhiệm mà client đang phải gánh.
-2. Đề xuất một hợp đồng cập nhật tên sách dựa trên tài nguyên.
-3. Phân chia kiểm tra dữ liệu và phân quyền giữa client với server.
+1. Identify the responsibilities the client is currently taking on.
+2. Propose a resource-based contract for updating a book's title.
+3. Divide data validation and authorization checks between the client and the server.
 
-### Gợi ý giải
+### Suggested Solution
 
-Client đang biết tên bảng, tên cột và cách cập nhật lưu trữ. Server cũng đang nhận một chỉ dẫn truy cập dữ liệu quá rộng so với ý định “đổi tên sách”. Thay đổi cấu trúc lưu trữ sẽ ảnh hưởng trực tiếp tới client.
+The client currently knows the table name, column name, and how to update storage. The server is also accepting a data-access instruction far broader than the intent to "rename a book." Storage schema changes would directly break the client.
 
-Một hợp đồng thay thế có thể là:
+An alternative contract could be:
 
 ```http
 PATCH /books/42 HTTP/1.1
@@ -487,12 +487,12 @@ Content-Type: application/merge-patch+json
 Accept: application/json
 
 {
-  "title": "Tên mới"
+  "title": "New Title"
 }
 ```
 
-Ví dụ này chọn JSON Merge Patch và chỉ cho phép cập nhật trường được tài liệu hóa. Client gửi ý định đổi tên một tài nguyên. Server phân tích nội dung, kiểm tra quyền sửa sách, kiểm tra tên sách, ánh xạ sang mô hình nội bộ và lưu dữ liệu theo quy tắc của ứng dụng.
+This example chooses JSON Merge Patch and only permits updating documented fields. The client sends the intent to rename a resource. The server parses the payload, checks book-editing permissions, validates the title, maps it to the internal model, and saves the data according to application rules.
 
-Client có thể báo ngay khi ô tên sách còn trống. Server vẫn phải kiểm tra lại khi nhận yêu cầu. Nếu trả biểu diễn đã cập nhật, API có thể dùng `200 OK`; nếu thành công mà không có nội dung phản hồi, API có thể chọn `204 No Content`. Hợp đồng cần quy định hành vi cụ thể để các client xử lý nhất quán.
+The client can immediately warn when the title input field is empty. The server must still validate again upon receiving the request. If returning the updated representation, the API can use `200 OK`; if succeeding without a response body, the API can choose `204 No Content`. The contract should specify exact behavior so clients handle it consistently.
 
-Khi thiết kế theo cách này, website và ứng dụng di động có thể dùng những giao diện nhập liệu khác nhau mà vẫn thực hiện cùng một khả năng cập nhật sách do server cung cấp.
+When designed this way, the website and mobile app can use different input UIs while performing the same book-updating capability provided by the server.

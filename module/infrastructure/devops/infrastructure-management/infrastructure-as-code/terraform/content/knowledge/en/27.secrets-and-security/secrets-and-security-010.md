@@ -1,351 +1,351 @@
-# Ứng phó khi token hoặc state bị lộ và kiểm tra phạm vi ảnh hưởng
+# Responding When Tokens or State Are Exposed and Assessing Blast Radius
 
-## 1. Vì sao cần quy trình ứng phó riêng cho Terraform?
+## 1. Why Does Terraform Need a Dedicated Incident Response Process?
 
-Một sự cố lộ token hoặc Terraform state có thể ảnh hưởng đồng thời đến bảo mật thông tin, quyền thay đổi hạ tầng và khả năng vận hành. Token có thể cho phép truy cập API, cloud account, hệ thống CI/CD hoặc secret manager. State có thể tiết lộ cấu trúc mạng, định danh tài nguyên, endpoint, output và các giá trị nhạy cảm mà provider lưu lại.
+An exposure of a token or Terraform state can simultaneously impact data security, infrastructure modification rights, and operational reliability. Tokens can grant access to APIs, cloud accounts, CI/CD systems, or secret managers. State can reveal network topology, resource identifiers, endpoints, outputs, and sensitive values saved by providers.
 
-Khi phát hiện sự cố, cần nhanh chóng giới hạn khả năng tiếp tục truy cập, xác định dữ liệu và hệ thống bị ảnh hưởng, thu hồi credential có nguy cơ, bảo toàn bằng chứng và khôi phục quy trình triển khai an toàn. Xóa một file khỏi repository hoặc chạy lại `terraform apply` không đủ để kết thúc sự cố.
+When an incident is detected, teams must quickly restrict ongoing access, identify affected data and systems, revoke at-risk credentials, preserve evidence, and restore a secure deployment workflow. Deleting a file from a repository or re-running `terraform apply` is not enough to close the incident.
 
-Bài học này tập trung vào hai trường hợp thường gặp:
+This lesson focuses on two common scenarios:
 
-- **Token bị lộ:** một credential có thể được sử dụng để gọi API hoặc assume role ngoài ý muốn.
-- **State bị lộ hoặc bị sửa:** dữ liệu state bị người không có quyền đọc, hoặc tính toàn vẹn của state không còn đáng tin cậy.
+- **Token exposure:** a credential could be used to call APIs or assume roles without authorization.
+- **State exposure or tampering:** state data was read by an unauthorized party, or state integrity can no longer be trusted.
 
-Hai trường hợp có thể xảy ra cùng lúc. Ví dụ, một artifact CI chứa cả saved plan và log có thể làm lộ dữ liệu state-derived cùng token được in ra trong quá trình chạy. Cần đánh giá riêng từng loại dữ liệu và đường truy cập.
+Both scenarios can occur together. For example, a CI artifact containing both a saved plan and logs can expose state-derived data alongside a token printed during execution. Assess each data type and access path independently.
 
-## 2. Phân biệt lộ token, lộ state và state bị can thiệp
+## 2. Distinguishing Token Exposure, State Exposure, and State Tampering
 
-| Sự cố | Điều có thể bị ảnh hưởng | Rủi ro chính |
+| Incident | What May Be Affected | Primary Risk |
 | --- | --- | --- |
-| Token/API key bị lộ | Danh tính và quyền API mà token đại diện | Kẻ khác có thể gọi API, đọc dữ liệu hoặc thay đổi tài nguyên trong phạm vi quyền |
-| Terraform state bị lộ | Resource attributes, outputs, endpoint, metadata và giá trị nhạy cảm được lưu | Lộ thông tin nội bộ, secret ứng dụng hoặc cấu trúc hạ tầng |
-| Backend credential bị lộ | Quyền truy cập storage/backend state | Đọc, tải, sửa hoặc xóa state và backup theo quyền được cấp |
-| Saved plan/plan JSON bị lộ | Planned values, input và thông tin cần để thực hiện kế hoạch | Lộ dữ liệu nhạy cảm và thông tin triển khai; artifact có thể bị sử dụng sai quy trình |
-| State bị sửa hoặc thay thế | Binding, resource address, metadata và nội dung state | Terraform có thể lập kế hoạch sai, bỏ sót hoặc đề xuất thay đổi nguy hiểm |
-| Token và state cùng bị lộ | Dữ liệu hạ tầng và quyền truy cập API | Có thể vừa hiểu cấu trúc hệ thống vừa có quyền thao tác lên hệ thống đó |
+| Token/API key exposed | The identity and API permissions represented by the token | Unauthorized actors can call APIs, read data, or alter resources within scope |
+| Terraform state exposed | Stored resource attributes, outputs, endpoints, metadata, and sensitive values | Exposure of internal details, application secrets, or infrastructure structure |
+| Backend credential exposed | Access to state storage/backend | Reading, downloading, altering, or deleting state and backups within granted rights |
+| Saved plan/plan JSON exposed | Planned values, inputs, and information required to execute the plan | Exposes sensitive data and deployment details; artifact could be misused outside procedure |
+| State modified or replaced | Bindings, resource addresses, metadata, and state contents | Terraform may plan inaccurately, miss resources, or propose destructive changes |
+| Both token and state exposed | Infrastructure data and API access rights | Actor understands system structure and also holds permissions to operate on it |
 
-Không nên mặc định state luôn chứa provider access key. Terraform state thường lưu dữ liệu resource, data source và output; backend/provider credential thường được cấp qua cơ chế xác thực riêng. Tuy nhiên, nếu credential được truyền vào resource, data source, output hoặc cấu hình khác được lưu, giá trị đó có thể xuất hiện trong state hoặc plan. Hãy xác định chính xác loại credential và đường đi của nó.
+Do not assume state always holds provider access keys. Terraform state usually stores resource, data source, and output data; backend/provider credentials are typically supplied via separate authentication mechanisms. However, if credentials were passed into a resource, data source, output, or other persisted configuration, those values can appear in state or plans. Identify the exact credential type and its flow.
 
-Lộ state là sự cố bảo mật ngay cả khi chưa phát hiện credential cloud bị lộ. Ngược lại, state không bị lộ không có nghĩa token trong log hoặc pipeline vẫn an toàn.
+State exposure is a security incident even if no cloud credential leak is observed. Conversely, unexposed state does not mean tokens in logs or pipelines remain safe.
 
-## 3. Nhận diện dấu hiệu sự cố
+## 3. Recognizing Incident Indicators
 
-Các dấu hiệu thường gặp gồm:
+Common indicators include:
 
-- Secret scanner phát hiện token trong Git diff, commit history hoặc pull request.
-- Token xuất hiện trong CI log, shell trace, crash log hoặc thông báo lỗi provider.
-- Saved plan, plan JSON, state backup hoặc file `terraform.tfstate` được tải xuống bởi tài khoản không rõ.
-- Backend ghi nhận thao tác đọc, ghi, xóa hoặc thay đổi quyền bất thường.
-- Có API call từ IP, principal, runner hoặc thời điểm không thuộc lịch triển khai.
-- Cloud audit log ghi nhận thay đổi IAM, network, storage hoặc resource không gắn với ticket/PR.
-- State version/serial thay đổi ngoài pipeline được phê duyệt.
-- Plan đột nhiên đề xuất destroy/replacement lớn dù không có thay đổi HCL tương ứng.
-- Có resource bị import, bỏ quản lý, đổi địa chỉ hoặc biến mất khỏi state không rõ lý do.
+- Secret scanner flags a token in a Git diff, commit history, or pull request.
+- A token appears in CI logs, shell traces, crash logs, or provider error messages.
+- A saved plan, plan JSON, state backup, or `terraform.tfstate` file is downloaded by an unknown account.
+- The backend logs unusual reads, writes, deletions, or permission changes.
+- API calls originate from an IP, principal, runner, or time outside deployment schedules.
+- Cloud audit logs show IAM, network, storage, or resource changes unlinked to any ticket/PR.
+- State version/serial changes outside approved pipelines.
+- A plan suddenly proposes massive destroys or replacements without matching HCL changes.
+- Resources are imported, dropped from management, renamed in state, or vanish unexpectedly.
 
-Một plan bất thường chưa đủ chứng minh state bị tấn công; nó có thể do drift, provider upgrade hoặc thay đổi cấu hình. Tuy nhiên, khi kết hợp với dấu hiệu truy cập backend hoặc token bất thường, cần mở quy trình incident và xác minh trước khi apply.
+An unusual plan alone does not prove state tampering; it may stem from drift, a provider upgrade, or configuration edits. However, when combined with abnormal backend access or token indicators, open an incident and verify before running apply.
 
-## 4. Kích hoạt incident và phân công trách nhiệm
+## 4. Activating an Incident and Assigning Responsibilities
 
-Khi có bằng chứng hợp lý về lộ token hoặc state, tạo incident theo quy trình bảo mật của tổ chức. Cần xác định một người điều phối để tránh nhiều nhóm cùng thay đổi credential hoặc state theo các hướng khác nhau.
+When reasonable evidence points to token or state exposure, open an incident under your organization's security procedure. Designate a coordinator so multiple teams do not alter credentials or state in conflicting ways.
 
-Các vai trò thường cần tham gia:
+Typical roles involved:
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident commander | Điều phối quyết định, mức độ nghiêm trọng, phạm vi và thời gian xử lý |
-| Security/IAM owner | Đánh giá token, danh tính, quyền, audit log và thu hồi credential |
-| Terraform/platform owner | Dừng pipeline liên quan, bảo vệ backend, kiểm tra state và plan |
-| Cloud/service owner | Xác minh tài nguyên thực tế, ảnh hưởng dịch vụ và dữ liệu |
-| CI/CD owner | Kiểm tra runner, job, secret injection, artifact và quyền pipeline |
-| Evidence custodian | Bảo toàn log/artifact cần điều tra, quản lý quyền truy cập bằng chứng |
+| Incident commander | Coordinate decisions, severity, scope, and response timeline |
+| Security/IAM owner | Assess tokens, identities, permissions, audit logs, and revoke credentials |
+| Terraform/platform owner | Halt affected pipelines, secure backends, and inspect state and plans |
+| Cloud/service owner | Verify live resources, service impact, and data impact |
+| CI/CD owner | Inspect runners, jobs, secret injection, artifacts, and pipeline permissions |
+| Evidence custodian | Preserve logs/artifacts needed for investigation and manage evidence access |
 
-Với sự cố production, dữ liệu khách hàng hoặc quyền quản trị, kích hoạt quy trình escalation tương ứng. Không gửi token, state đầy đủ hoặc plan JSON vào kênh chat/ticket có phạm vi truy cập rộng.
+For incidents involving production, customer data, or administrative rights, trigger the corresponding escalation process. Never post tokens, full state, or plan JSON in broadly accessible chat channels or tickets.
 
-## 5. Các bước ứng phó theo thứ tự ưu tiên
+## 5. Prioritized Response Steps
 
-Một quy trình tổng quát:
+General sequence:
 
-1. **Xác nhận và phân loại:** xác định loại token/state/artifact bị lộ, thời điểm và nguồn phát hiện.
-2. **Giới hạn truy cập:** khóa quyền chia sẻ, thu hồi link public, hạn chế artifact/backend hoặc runner liên quan.
-3. **Thu hồi credential có nguy cơ:** disable/revoke token hoặc access key bị lộ; thay credential backend nếu chính credential đó bị lộ.
-4. **Bảo toàn bằng chứng:** lưu metadata, audit log, commit ID, artifact ID và bản sao điều tra được bảo vệ.
-5. **Xác định phạm vi:** tìm mọi bản sao và mọi hệ thống/role mà credential hoặc state có thể truy cập.
-6. **Kiểm tra hành vi đã xảy ra:** đối chiếu audit log, API call, state version và thay đổi resource.
-7. **Khôi phục an toàn:** cấp credential mới, sửa nguồn lưu trữ, xác minh state và hạ tầng thực tế.
-8. **Kiểm tra sau xử lý:** chạy plan có review, kiểm tra drift và xác nhận quyền truy cập đã được giới hạn.
-9. **Đóng incident:** ghi nguyên nhân gốc, tác động, quyết định, bằng chứng và biện pháp ngăn tái diễn.
+1. **Confirm and classify:** identify the type of token/state/artifact exposed, timing, and discovery source.
+2. **Contain access:** lock sharing permissions, revoke public links, and restrict affected artifacts, backends, or runners.
+3. **Revoke at-risk credentials:** disable/revoke exposed tokens or access keys; replace backend credentials if those credentials leaked.
+4. **Preserve evidence:** save metadata, audit logs, commit IDs, artifact IDs, and protected investigation copies.
+5. **Scope exposure:** locate all copies and every system/role accessible via the credential or state.
+6. **Inspect activity:** correlate audit logs, API calls, state versions, and resource changes.
+7. **Recover safely:** issue new credentials, fix storage sources, and verify state and live infrastructure.
+8. **Post-recovery verification:** run a reviewed plan, check for drift, and confirm access restrictions hold.
+9. **Close incident:** document root cause, impact, decisions, evidence, and recurrence prevention.
 
-Nếu token còn hiệu lực và có thể bị sử dụng trái phép, ưu tiên revoke/disable ngay theo quy trình. Không trì hoãn thu hồi chỉ để hoàn tất việc thu thập log; hãy bảo toàn những bằng chứng sẵn có trước hoặc đồng thời khi containment cho phép.
+If a token remains valid and could be abused, prioritize revoking/disabling it immediately per procedure. Do not delay revocation just to finish collecting logs; preserve available evidence before or alongside containment whenever feasible.
 
-## 6. Ứng phó khi token bị lộ
+## 6. Responding to an Exposed Token
 
-Token cần được xử lý theo loại credential và quyền thực tế, không chỉ theo tên biến. Ví dụ: cloud access key, session token, OIDC token, personal access token, API key của secret manager, Terraform platform token hoặc token của hệ thống CI.
+Handle tokens based on credential type and actual permissions, not just variable names. Examples include cloud access keys, session tokens, OIDC tokens, personal access tokens, secret manager API keys, Terraform platform tokens, or CI system tokens.
 
-Các bước chính:
+Key steps:
 
-1. Xác định issuer, principal, token ID hoặc key ID mà không sao chép giá trị secret vào ticket.
-2. Kiểm tra scope, role, resource, account/project và thời hạn hiệu lực.
-3. Disable hoặc revoke token/key bị lộ tại hệ thống cấp phát.
-4. Nếu token tạo session hoặc credential con, kiểm tra khả năng thu hồi session và vô hiệu hóa các credential dẫn xuất theo cơ chế của nền tảng.
-5. Tạo credential thay thế qua secret manager hoặc workload identity; cấp quyền tối thiểu.
-6. Cập nhật nơi tiêu thụ token, kiểm tra pipeline/app và xác nhận không còn job dùng giá trị cũ.
-7. Kiểm tra audit log từ thời điểm sớm nhất có thể bị lộ đến thời điểm revoke.
-8. Theo dõi các lần xác thực thất bại hoặc sử dụng lại token cũ.
+1. Identify the issuer, principal, token ID, or key ID without copying the secret value into tickets.
+2. Check scope, roles, resources, account/project, and validity window.
+3. Disable or revoke the exposed token/key at the issuing system.
+4. If the token spawns sessions or child credentials, check session revocation capabilities and invalidate derived credentials per platform mechanics.
+5. Issue replacement credentials via secret manager or workload identity with least privilege.
+6. Update token consumers, check pipelines/apps, and confirm no jobs still use the old value.
+7. Inspect audit logs from the earliest possible exposure time through revocation.
+8. Monitor for failed authentications or attempted reuse of the old token.
 
-Không chỉ xóa token khỏi file hiện tại. Token có thể đã nằm trong Git history, fork, clone, cache, artifact, runner log hoặc shell history. Revoke làm giá trị cũ mất hiệu lực theo cơ chế issuer; việc dọn các bản sao vẫn cần thiết nhưng không thay thế revoke.
+Do not merely delete the token from the current file. The token may already reside in Git history, forks, clones, caches, artifacts, runner logs, or shell history. Revoking invalidates the old value at the issuer; cleaning up copies remains necessary but never replaces revocation.
 
-## 7. Xác định phạm vi ảnh hưởng của token
+## 7. Assessing Token Blast Radius
 
-Để xác định blast radius, cần trả lời các câu hỏi:
+To determine blast radius, answer:
 
-- Token được cấp cho người dùng, workload, service principal hay runner nào?
-- Token có quyền đọc, ghi, xóa, assume role hoặc tạo credential khác không?
-- Token có thể truy cập account/project/subscription nào?
-- Token có quyền đọc backend state, backup hoặc artifact không?
-- Có thể truy cập secret manager, registry, repository hoặc hệ thống CI nào?
-- Token có thời hạn bao lâu và có thể tạo session dài hơn không?
-- Token xuất hiện lần đầu khi nào, ở đâu và có thể đã được tải xuống bởi ai?
-- Audit log cho thấy API call nào đã được thực hiện trong khoảng thời gian nghi vấn?
+- Which user, workload, service principal, or runner received the token?
+- Does the token hold permissions to read, write, delete, assume roles, or create other credentials?
+- Which accounts/projects/subscriptions can the token access?
+- Does the token have permission to read backend state, backups, or artifacts?
+- Can it access secret managers, registries, repositories, or CI systems?
+- What is the token's lifetime, and can it mint longer-lived sessions?
+- When and where did the token first appear, and who could have downloaded it?
+- Which API calls appear in audit logs during the suspected window?
 
-Lập danh sách các resource, dịch vụ và dữ liệu mà principal có thể truy cập. Phân biệt quyền được cấp với hành động đã quan sát: một token có quyền destroy không chứng minh đã có destroy, nhưng vẫn là rủi ro cần xử lý.
+Inventory all resources, services, and data reachable by that principal. Distinguish granted permissions from observed actions: a token with destroy rights does not prove a destroy occurred, yet remains a risk requiring mitigation.
 
-Nếu audit log không đầy đủ hoặc retention không bao phủ toàn bộ khoảng thời gian, ghi rõ giới hạn điều tra. Không kết luận “không có truy cập” chỉ vì không tìm thấy log trong nguồn dữ liệu không đầy đủ.
+If audit logs are incomplete or retention does not span the full window, explicitly record the investigative gap. Never conclude "no access occurred" based on missing logs from incomplete sources.
 
-## 8. Ứng phó khi Terraform state bị lộ
+## 8. Responding to Exposed Terraform State
 
-State bị lộ có thể tiết lộ nhiều thông tin hơn một danh sách resource. Tùy provider và module, state có thể chứa:
+Exposed state can reveal far more than a resource list. Depending on providers and modules, state may contain:
 
-- Resource ID, ARN, project ID, account ID và tên dịch vụ.
-- Địa chỉ IP, hostname, endpoint, port và cấu trúc mạng.
-- Username, connection string, certificate hoặc thuộc tính xác thực được resource lưu.
-- Output nhạy cảm hoặc giá trị data source.
-- Tag, policy, role mapping và quan hệ phụ thuộc.
-- Thông tin về môi trường, naming convention và cấu trúc triển khai.
+- Resource IDs, ARNs, project IDs, account IDs, and service names.
+- IP addresses, hostnames, endpoints, ports, and network topology.
+- Usernames, connection strings, certificates, or authentication attributes stored by resources.
+- Sensitive outputs or data source values.
+- Tags, policies, role mappings, and dependency relationships.
+- Environment details, naming conventions, and deployment structure.
 
-Khi state bị lộ:
+When state is exposed:
 
-1. Xác định state file, backend, workspace, object key và version bị truy cập.
-2. Hạn chế hoặc thu hồi quyền đọc của principal không được phép.
-3. Kiểm tra backend access log, object access log, download event và link chia sẻ.
-4. Xác định secret thực sự nằm trong state và hệ thống nào chấp nhận các secret đó.
-5. Rotate/revoke những secret có bằng chứng hoặc khả năng hợp lý đã bị lộ.
-6. Kiểm tra các bản sao state: versioning, backup, local download, artifact và cache.
-7. Đánh giá thông tin hạ tầng bị lộ có yêu cầu thay đổi network, access policy hoặc giám sát không.
-8. Cấp lại quyền backend theo least privilege và xác nhận encryption/versioning/locking.
+1. Identify the accessed state file, backend, workspace, object key, and version.
+2. Revoke or restrict read permissions of unauthorized principals.
+3. Inspect backend access logs, object access logs, download events, and share links.
+4. Identify which secrets actually reside in state and which systems accept them.
+5. Rotate/revoke secrets with evidence or reasonable likelihood of exposure.
+6. Check state copies: versioning, backups, local downloads, artifacts, and caches.
+7. Evaluate whether exposed infrastructure details require changes to networking, access policies, or monitoring.
+8. Reapply backend least-privilege permissions and confirm encryption/versioning/locking.
 
-Không cần rotate mọi mật khẩu trong tổ chức chỉ vì một state file bị tải xuống. Cần phân loại các giá trị thực sự có trong state, quyền mà chúng đại diện và khả năng sử dụng. Tuy nhiên, nếu không thể xác định state chứa những gì hoặc đã bị sao chép ở đâu, hãy nâng mức độ điều tra và phối hợp với security owner.
+There is no need to rotate every password in the organization merely because one state file was downloaded. Classify the values actually present in state, the rights they represent, and their usability. However, if you cannot determine what state contains or where it was copied, escalate the investigation and coordinate with the security owner.
 
-## 9. Ứng phó khi state có thể đã bị sửa
+## 9. Responding When State May Have Been Modified
 
-State bị sửa là vấn đề về tính toàn vẹn, khác với việc chỉ bị đọc. Người có quyền ghi trái phép có thể thay đổi binding, resource address, metadata hoặc giá trị state để khiến Terraform hiểu sai mối quan hệ với remote infrastructure.
+State modification is an integrity issue, distinct from unauthorized reading. Someone with unauthorized write access can alter bindings, resource addresses, metadata, or state values to make Terraform misinterpret remote infrastructure.
 
-Các dấu hiệu:
+Indicators:
 
-- State version hoặc serial thay đổi không gắn với run đã được phê duyệt.
-- Backend audit log cho thấy thao tác Put/Write/Delete từ principal lạ.
-- Resource address biến mất hoặc trỏ tới ID khác không có migration hợp lệ.
-- Plan đề xuất tạo lại hoặc xóa nhiều tài nguyên không tương ứng với HCL.
-- State lineage/metadata không khớp bản ghi trước đó.
-- Có state push/import/mv/rm bất thường.
+- State version or serial changes unlinked to an approved run.
+- Backend audit logs show Put/Write/Delete actions from an unfamiliar principal.
+- Resource addresses disappear or point to different IDs without valid migrations.
+- Plans propose recreating or destroying many resources despite unchanged HCL.
+- State lineage/metadata mismatches prior records.
+- Unusual `state push`/`import`/`mv`/`rm` activity.
 
-Khi nghi state bị sửa:
+When state tampering is suspected:
 
-- Dừng apply và các job có thể ghi state liên quan.
-- Giới hạn quyền ghi backend; không cho các pipeline khác tiếp tục cập nhật state.
-- Bảo toàn state version hiện tại và các version trước trong kho bằng chứng có kiểm soát.
-- Đối chiếu state với audit log, plan/apply run và cloud inventory/API.
-- Xác định remote infrastructure thực tế trước khi quyết định khôi phục state.
-- Chỉ phục hồi state từ version tin cậy theo quy trình có owner và approval.
+- Halt applies and any jobs capable of writing the affected state.
+- Restrict backend write permissions; block other pipelines from continuing to update state.
+- Preserve the current state version and prior versions in a controlled evidence store.
+- Reconcile state against audit logs, plan/apply runs, and cloud inventory/APIs.
+- Verify actual remote infrastructure before deciding how to restore state.
+- Restore state only from a trusted version via an owner-approved procedure.
 
-Không tự động chạy `terraform state push` với một file backup cũ. State cũ có thể thiếu resource được tạo sau thời điểm backup hoặc chứa binding không còn đúng. Khôi phục state cần đối chiếu remote object, lineage, serial, resource address và các thay đổi hợp lệ sau backup.
+Never blindly run `terraform state push` with an old backup file. An old state may omit resources created after the backup or hold stale bindings. State recovery must reconcile remote objects, lineage, serials, resource addresses, and legitimate post-backup changes.
 
-## 10. Bảo toàn bằng chứng mà không làm lộ thêm dữ liệu
+## 10. Preserving Evidence Without Leaking More Data
 
-Bằng chứng giúp xác định nguyên nhân và phạm vi. Tuy nhiên, quá trình điều tra cũng có thể tạo thêm bản sao secret hoặc state.
+Evidence helps identify root cause and scope. However, investigations themselves can create extra copies of secrets or state.
 
-Nên lưu:
+Record:
 
-- Incident ID, thời gian phát hiện và người phát hiện.
-- Repository, commit SHA, PR ID và pipeline run ID liên quan.
-- Tên artifact, object key, state version/serial và timestamp.
-- Principal/role/token ID hoặc key ID; không lưu token value.
-- Audit event, IP nguồn, API action và kết quả.
-- Hash của file bằng chứng và vị trí lưu được kiểm soát.
-- Danh sách hành động containment, người phê duyệt và thời gian.
+- Incident ID, discovery timestamp, and discoverer.
+- Affected repository, commit SHA, PR ID, and pipeline run ID.
+- Artifact name, object key, state version/serial, and timestamps.
+- Principal/role/token ID or key ID; never store the token value.
+- Audit events, source IPs, API actions, and outcomes.
+- Hashes of evidence files and their controlled storage location.
+- List of containment actions, approvers, and timestamps.
 
-Nếu cần giữ một bản state/plan để phân tích, lưu trong kho điều tra mã hóa, giới hạn người truy cập và ghi lại người tải xuống. Không paste nội dung state vào ticket, email hoặc chat. Khi cần trích một thuộc tính, chỉ lấy phần tối thiểu và loại bỏ secret trước khi chia sẻ.
+If a copy of state/plan must be retained for analysis, store it in an encrypted investigation repository with restricted access and download auditing. Never paste state contents into tickets, emails, or chat. When extracting an attribute, extract the bare minimum and scrub secrets before sharing.
 
-Giữ nguyên bằng chứng theo chính sách incident/legal hold. Không xóa log hoặc artifact cần thiết để điều tra trước khi evidence custodian xác nhận đã bảo toàn bản phù hợp.
+Retain evidence per incident/legal-hold policy. Never delete logs or artifacts needed for investigation until the evidence custodian confirms proper preservation.
 
-## 11. Tìm mọi nơi token hoặc state có thể đã bị sao chép
+## 11. Finding Everywhere a Token or State May Have Been Copied
 
-Một giá trị có thể tồn tại ở nhiều lớp sau lần lộ đầu tiên. Phạm vi tìm kiếm nên bao gồm:
+A value can exist across multiple layers after initial exposure. Your search scope should include:
 
-| Nguồn | Ví dụ cần kiểm tra |
+| Source | Examples to Check |
 | --- | --- |
-| Git repository | Working tree, commit history, tags, branches, pull request diff và fork |
-| Máy phát triển | Shell history, editor backup, local `.terraform`, file tfvars và thư mục tải xuống |
-| CI/CD | Job log, debug trace, environment dump, runner workspace và cache |
-| Artifact store | Saved plan, plan JSON, state backup, crash log và file nén |
-| Backend | Current state, object versions, snapshots, replication và access log |
-| Secret manager | Version cũ, audit event, token access và secret replication |
-| Hệ thống ticket/chat | Attachment, paste, link chia sẻ và comment |
-| Hệ thống quan sát | Log aggregation, tracing, error report và crash dump |
+| Git repository | Working tree, commit history, tags, branches, pull request diffs, and forks |
+| Developer workstations | Shell history, editor backups, local `.terraform`, tfvars files, and downloads folders |
+| CI/CD | Job logs, debug traces, environment dumps, runner workspaces, and caches |
+| Artifact store | Saved plans, plan JSON, state backups, crash logs, and archives |
+| Backend | Current state, object versions, snapshots, replication, and access logs |
+| Secret manager | Older versions, audit events, token access, and secret replication |
+| Ticketing/chat systems | Attachments, pastes, share links, and comments |
+| Observability systems | Log aggregation, tracing, error reports, and crash dumps |
 
-Đối với mỗi bản sao, ghi nhận owner, quyền truy cập, thời gian retention và hành động xử lý. Xóa bản sao không có nghĩa credential đã bị vô hiệu hóa; revoke/rotate vẫn là bước cần thiết khi secret có thể sử dụng được.
+For each copy, record its owner, access permissions, retention window, and remediation action. Deleting copies does not invalidate credentials; revocation/rotation remains mandatory whenever a secret is usable.
 
-## 12. Kiểm tra audit log và hành động đã xảy ra
+## 12. Inspecting Audit Logs and Observed Activity
 
-Đối chiếu thời điểm secret/state có thể bị lộ với log từ các hệ thống liên quan:
+Correlate the potential exposure window against logs from relevant systems:
 
-- Cloud audit log: principal, API action, resource, source IP, user agent và kết quả.
-- Backend/storage log: đọc, ghi, liệt kê, xóa object, thay đổi ACL/policy và version.
-- CI/CD audit: job trigger, actor, runner, environment approval, artifact download và secret access.
-- Git audit: clone, fetch, fork, token access và thay đổi quyền repository.
-- Secret manager audit: secret read, version access, token creation và rotation.
-- Terraform platform audit: workspace/run access, state download và thao tác token nếu nền tảng cung cấp.
+- Cloud audit logs: principal, API action, resource, source IP, user agent, and result.
+- Backend/storage logs: reads, writes, lists, object deletes, ACL/policy edits, and versions.
+- CI/CD audits: job triggers, actors, runners, environment approvals, artifact downloads, and secret access.
+- Git audits: clones, fetches, forks, token usage, and repository permission changes.
+- Secret manager audits: secret reads, version access, token creation, and rotations.
+- Terraform platform audits: workspace/run access, state downloads, and token operations where provided.
 
-Tìm các hành động nhạy cảm như tạo access key, assume role, sửa IAM policy, thay đổi network exposure, đọc database, tải state hoặc tạo token mới. Xác định liệu hành động có khớp với pipeline và change request được phê duyệt không.
+Search for sensitive actions such as creating access keys, assuming roles, altering IAM policies, modifying network exposure, reading databases, downloading state, or minting new tokens. Check whether actions match approved pipelines and change requests.
 
-Nếu log có khoảng trống, nêu rõ nguồn và khoảng thời gian bị thiếu. Kết luận blast radius cần ghi cả điều đã xác nhận và điều chưa thể loại trừ.
+If logs have gaps, note the missing sources and time ranges. Blast radius conclusions must state both confirmed findings and possibilities that cannot be ruled out.
 
-## 13. Khôi phục và xác minh Terraform state
+## 13. Recovering and Verifying Terraform State
 
-Sau khi quyền truy cập được kiểm soát, cần xác định state hiện tại có đáng tin cậy không.
+Once access is under control, determine whether the current state is trustworthy.
 
-Quy trình tham khảo:
+Reference procedure:
 
-1. Xác nhận không còn tiến trình Terraform hợp lệ đang ghi state.
-2. Xác định backend, state key, workspace và version hiện tại.
-3. Bảo toàn bản hiện tại và các version trước.
-4. Đối chiếu state với cloud inventory/API và các apply run đã được phê duyệt.
-5. Xác định resource binding bị thiếu, thừa hoặc thay đổi không hợp lệ.
-6. Chọn bản state tin cậy hoặc lập kế hoạch sửa binding theo hướng dẫn Terraform.
-7. Thực hiện thao tác state trong cửa sổ thay đổi, có locking và approval.
-8. Chạy plan để xem Terraform sẽ làm gì với state đã phục hồi.
-9. Review mọi create/update/replace/destroy trước khi apply.
-10. Xác nhận state và remote infrastructure nhất quán sau khôi phục.
+1. Confirm no legitimate Terraform process is actively writing state.
+2. Identify the backend, state key, workspace, and current version.
+3. Preserve the current version and prior versions.
+4. Reconcile state against cloud inventory/APIs and approved apply runs.
+5. Identify missing, extra, or invalidly altered resource bindings.
+6. Select a trusted state version or plan binding repairs per Terraform guidance.
+7. Execute state operations during a change window with locking and approvals.
+8. Run a plan to inspect what Terraform proposes against the recovered state.
+9. Review every create/update/replace/destroy before running apply.
+10. Confirm state and remote infrastructure match after recovery.
 
-Không dùng `terraform refresh` cũ như một cách sửa state. Dùng `terraform plan -refresh-only` để review các thay đổi state dự kiến; chỉ `terraform apply -refresh-only` khi quyết định là chấp nhận dữ liệu remote đã quan sát vào state.
+Do not use legacy `terraform refresh` as a blind fix for state. Use `terraform plan -refresh-only` to review proposed state updates; run `terraform apply -refresh-only` only after deciding to accept observed remote data into state.
 
-Nếu không thể xác định bản state đáng tin cậy, dừng apply và nhờ Terraform/platform owner cùng cloud owner lập kế hoạch recovery. Không tự sửa JSON state bằng text editor hoặc ghi đè backend bằng backup chưa được xác minh.
+If a trustworthy state version cannot be identified, halt apply and engage the Terraform/platform owner alongside the cloud owner to plan recovery. Never manually edit state JSON in a text editor or overwrite the backend with an unverified backup.
 
-## 14. Khôi phục sau khi token bị lộ
+## 14. Recovering After Token Exposure
 
-Sau khi revoke token cũ, cần xác nhận mọi workload đã chuyển sang credential mới:
+After revoking the old token, verify all workloads have switched to new credentials:
 
-- Cập nhật secret manager hoặc cấu hình workload identity.
-- Cấp quyền mới đúng scope, resource và thời hạn.
-- Cập nhật pipeline variable/secret reference nếu còn dùng cơ chế cũ.
-- Restart hoặc redeploy workload nếu credential được nạp lúc khởi động.
-- Xác minh job mới hoạt động bằng credential mới.
-- Xác nhận token cũ bị từ chối hoặc đã hết hiệu lực theo issuer.
-- Kiểm tra không có credential con hoặc session còn hiệu lực ngoài dự kiến.
-- Theo dõi audit log sau rotation để phát hiện việc sử dụng lại.
+- Update the secret manager or workload identity configuration.
+- Grant new permissions with accurate scope, resources, and lifetimes.
+- Update pipeline variables/secret references if legacy mechanisms remain.
+- Restart or redeploy workloads if credentials are loaded at startup.
+- Verify new jobs operate properly using the new credentials.
+- Confirm the old token is rejected or expired at the issuer.
+- Check that no unexpected child credentials or sessions remain valid.
+- Monitor audit logs post-rotation to catch reuse attempts.
 
-Không đưa token mới vào commit để thay token cũ. Nếu có thể, chuyển từ long-lived key sang OIDC/workload identity hoặc credential ngắn hạn. Nếu buộc phải dùng secret tĩnh, dùng secret manager, giới hạn quyền đọc và đặt lịch rotation.
+Never commit a new token to replace an exposed one. Whenever possible, migrate from long-lived keys to OIDC/workload identity or short-lived credentials. If a static secret is unavoidable, use a secret manager, restrict read access, and schedule rotation.
 
-## 15. Phân loại mức độ nghiêm trọng và phạm vi ảnh hưởng
+## 15. Classifying Severity and Impact Scope
 
-Mức độ incident cần dựa trên khả năng sử dụng, quyền, dữ liệu, môi trường và bằng chứng truy cập:
+Incident severity should reflect usability, privileges, data sensitivity, environment, and access evidence:
 
-| Mức độ | Ví dụ | Hành động |
+| Severity | Example | Action |
 | --- | --- | --- |
-| Critical | Token quản trị production bị lộ và có dấu hiệu sử dụng; state bị sửa gây sai lệch tài nguyên trọng yếu; secret dữ liệu nhạy cảm bị công khai | Incident response ngay, revoke/containment, escalation security và owner dịch vụ |
-| High | Token có quyền ghi production bị lộ nhưng chưa thấy hành động; state production chứa secret nhạy cảm bị tải bởi principal không rõ | Thu hồi/hạn chế quyền khẩn, điều tra audit và xác minh state/hạ tầng |
-| Medium | Token scope hẹp ở sandbox hoặc state test bị lộ nhưng có dữ liệu nội bộ cần bảo vệ | Rotate/revoke, kiểm tra bản sao, audit và xử lý theo SLA |
-| Low | Artifact đã được giới hạn quyền, không có secret có thể sử dụng và chỉ lộ metadata ít nhạy cảm | Ghi nhận, đánh giá bằng chứng và khắc phục điểm yếu lưu trữ |
+| Critical | Production admin token exposed with signs of use; state tampering misaligning critical resources; sensitive secret data made public | Immediate incident response, revoke/containment, escalate to security and service owners |
+| High | Production write token exposed with no observed activity yet; production state containing sensitive secrets downloaded by unknown principal | Emergency revocation/restriction, audit investigation, and state/infrastructure verification |
+| Medium | Narrow-scoped sandbox token or test state exposed containing internal data needing protection | Rotate/revoke, inspect copies, audit, and remediate per SLA |
+| Low | Access-restricted artifact containing no usable secrets and exposing only low-sensitivity metadata | Record, evaluate evidence, and fix storage weakness |
 
-Đây là ví dụ phân loại; tổ chức cần áp dụng ma trận severity và yêu cầu báo cáo nội bộ. Không hạ mức độ chỉ vì chưa thấy API call bất thường nếu log không đầy đủ hoặc token vẫn còn hiệu lực.
+These are example classifications; apply your organization's severity matrix and internal reporting rules. Never downgrade severity solely because no anomalous API calls were seen if logs are incomplete or the token remains valid.
 
-## 16. Quy trình ứng phó mẫu: token xuất hiện trong CI log
+## 16. Sample Response Playbook: Token Printed in CI Log
 
-Giả sử một API token được in ra trong log của pipeline chạy Terraform:
+Suppose an API token is printed in a Terraform pipeline log:
 
-1. Dừng hoặc hạn chế job/runner có thể tiếp tục in hoặc sử dụng token.
-2. Xác định issuer, token ID, scope và owner mà không sao chép token vào incident ticket.
-3. Revoke token tại hệ thống cấp phát; nếu token đại diện cho session, xử lý session theo cơ chế issuer.
-4. Hạn chế quyền truy cập log và artifact; bảo toàn bản bằng chứng trong kho điều tra.
-5. Tìm log, artifact, cache và bản sao được chia sẻ trong khoảng thời gian liên quan.
-6. Kiểm tra audit log của API để xác định token đã được sử dụng hay chưa.
-7. Cấp credential mới hoặc chuyển sang OIDC/short-lived identity.
-8. Cập nhật pipeline, tắt shell tracing và sửa bước log đã in secret.
-9. Chạy lại pipeline trong môi trường được bảo vệ và xác nhận token mới hoạt động.
-10. Xác nhận token cũ bị từ chối, đóng quyền truy cập log theo retention và ghi nhận incident.
+1. Stop or restrict jobs/runners that could continue printing or using the token.
+2. Identify the issuer, token ID, scope, and owner without copying the token into the incident ticket.
+3. Revoke the token at the issuing system; if the token represents a session, terminate the session per issuer mechanics.
+4. Restrict log and artifact read access; preserve evidence in an investigation store.
+5. Search logs, artifacts, caches, and shared copies across the relevant timeframe.
+6. Inspect API audit logs to determine whether the token was used.
+7. Issue new credentials or migrate to OIDC/short-lived identity.
+8. Update the pipeline, disable shell tracing, and fix the step that printed the secret.
+9. Re-run the pipeline in a protected environment and verify the new token works.
+10. Confirm the old token is rejected, enforce log retention restrictions, and document the incident.
 
-Xóa hoặc redact log có thể cần thiết để giảm truy cập tiếp theo, nhưng chỉ thực hiện sau khi đã bảo toàn bằng chứng cần thiết theo quy trình incident.
+Deleting or redacting logs may be necessary to prevent further exposure, but only after preserving required evidence per incident procedure.
 
-## 17. Quy trình ứng phó mẫu: state production bị tải xuống
+## 17. Sample Response Playbook: Production State Downloaded
 
-Giả sử audit log cho thấy state production được tải xuống bởi một principal không thuộc nhóm vận hành:
+Suppose audit logs show production state was downloaded by a principal outside the operations team:
 
-1. Xác nhận object key, version, principal, thời điểm và nguồn truy cập.
-2. Thu hồi hoặc giới hạn quyền đọc backend của principal đó.
-3. Kiểm tra principal có quyền tải backup, plan artifact hoặc state của workspace khác không.
-4. Bảo toàn backend access log, object version và metadata tải xuống.
-5. Xác định state version bị truy cập và các thuộc tính/outputs có thể chứa secret.
-6. Đối chiếu secret trong state với secret manager và rotate các giá trị có khả năng bị lộ.
-7. Kiểm tra cloud audit log để xác định có hành động sử dụng secret hoặc thông tin hạ tầng bị lộ không.
-8. Xác minh state hiện tại có bị sửa hay chỉ bị đọc; so sánh version/serial và các run hợp lệ.
-9. Kiểm tra backend encryption, RBAC, versioning, access logging và quyền của pipeline.
-10. Chạy plan sau khi quyền được khôi phục để xác nhận state và remote infrastructure vẫn nhất quán.
+1. Confirm object key, version, principal, timestamp, and access origin.
+2. Revoke or restrict that principal's backend read permissions.
+3. Check whether the principal had permissions to download backups, plan artifacts, or state from other workspaces.
+4. Preserve backend access logs, object versions, and download metadata.
+5. Identify the accessed state version and attributes/outputs likely holding secrets.
+6. Cross-check secrets in state against the secret manager and rotate potentially exposed values.
+7. Inspect cloud audit logs for any usage of exposed secrets or infrastructure details.
+8. Verify whether current state was modified or only read; compare versions/serials and legitimate runs.
+9. Review backend encryption, RBAC, versioning, access logging, and pipeline permissions.
+10. Run a plan once permissions are restored to confirm state and remote infrastructure remain consistent.
 
-Chỉ tải state phục vụ điều tra vào kho được kiểm soát. Không chia sẻ file state với toàn bộ nhóm hoặc đính kèm vào ticket thông thường.
+Download state for investigation only into a controlled store. Never share state files across the whole team or attach them to standard tickets.
 
-## 18. Những việc không nên làm khi ứng phó
+## 18. What Not to Do During Response
 
-- Không chỉ xóa token khỏi file hiện tại rồi coi sự cố đã kết thúc.
-- Không paste token, state hoặc plan JSON vào chat/ticket để nhờ người khác xem.
-- Không tiếp tục dùng token bị nghi lộ trong lúc điều tra.
-- Không rotate mọi secret không liên quan mà không đánh giá phụ thuộc; việc rotate thiếu phối hợp có thể gây outage.
-- Không xóa audit log hoặc artifact bằng chứng trước khi bảo toàn theo quy trình.
-- Không chạy `terraform apply` khi chưa biết state có đáng tin cậy không.
-- Không `terraform state push` backup cũ một cách mù quáng.
-- Không sửa trực tiếp JSON state bằng editor.
-- Không tắt state locking để nhiều người cùng recovery.
-- Không cho rằng state bị lộ đồng nghĩa provider credential chắc chắn nằm trong state.
-- Không kết luận không có truy cập trái phép khi log không đầy đủ.
-- Không dùng một lần plan thành công làm bằng chứng duy nhất rằng incident đã được xử lý.
+- Do not simply delete the token from the current file and consider the incident closed.
+- Do not paste tokens, state, or plan JSON into chat/tickets for others to inspect.
+- Do not keep using a suspected-exposed token during investigation.
+- Do not rotate unrelated secrets without dependency checks; uncoordinated rotation can cause outages.
+- Do not delete audit logs or evidence artifacts before preserving them per procedure.
+- Do not run `terraform apply` before knowing whether state is trustworthy.
+- Do not blindly `terraform state push` an old backup.
+- Do not edit state JSON directly in a text editor.
+- Do not disable state locking so multiple people can recover simultaneously.
+- Do not assume state exposure guarantees provider credentials are inside state.
+- Do not conclude there was no unauthorized access when logs are incomplete.
+- Do not treat one successful plan as sole proof that the incident is resolved.
 
-## 19. Báo cáo incident và bằng chứng đóng sự cố
+## 19. Incident Reporting and Closure Evidence
 
-Bản ghi incident nên có:
+An incident record should include:
 
-| Trường | Nội dung |
+| Field | Contents |
 | --- | --- |
-| Incident ID | Mã sự cố duy nhất |
-| Secret/state type | Token, backend credential, state, plan, output hoặc log |
-| Exposure source | Git, CI log, artifact, backend, máy cá nhân hoặc hệ thống khác |
-| First/last known exposure | Khoảng thời gian có thể bị lộ |
-| Principal and scope | Danh tính, role, account/project và quyền liên quan |
-| Containment | Thời điểm revoke, hạn chế quyền và khóa chia sẻ |
-| Blast radius | Dữ liệu, state, resource, account và dịch vụ bị ảnh hưởng |
-| Audit findings | API event, backend access, pipeline run và hành động xác nhận |
-| Recovery | Credential mới, state recovery, policy và cấu hình đã sửa |
-| Validation | Token cũ bị vô hiệu, state đáng tin cậy, plan/review và health check |
-| Follow-up | Owner, due date, control mới và bài học rút ra |
+| Incident ID | Unique incident identifier |
+| Secret/state type | Token, backend credential, state, plan, output, or log |
+| Exposure source | Git, CI log, artifact, backend, workstation, or other system |
+| First/last known exposure | Potential exposure window |
+| Principal and scope | Identity, role, account/project, and associated permissions |
+| Containment | Revocation timestamp, permission restrictions, and sharing locks |
+| Blast radius | Affected data, state, resources, accounts, and services |
+| Audit findings | API events, backend access, pipeline runs, and confirmed actions |
+| Recovery | New credentials, state recovery, fixed policies and configurations |
+| Validation | Old token invalidated, trustworthy state, reviewed plan, and health checks |
+| Follow-up | Owner, due date, new controls, and lessons learned |
 
-Khi đóng incident, phải ghi rõ điều đã xác nhận, điều chưa thể loại trừ, nguồn log còn thiếu và ai chấp nhận rủi ro tồn dư. Không đưa giá trị secret vào báo cáo; chỉ ghi token ID/key ID hoặc tham chiếu tới kho bằng chứng bảo mật.
+When closing the incident, document what was confirmed, what cannot be ruled out, missing log sources, and who accepts residual risk. Never include secret values in the report; record only token IDs/key IDs or references to the secure evidence store.
 
-## 20. Checklist ứng phó khi token hoặc state bị lộ
+## 20. Checklist for Responding to Exposed Tokens or State
 
-- [ ] Đã mở incident và xác định người điều phối.
-- [ ] Đã phân biệt token lộ, state lộ, backend credential lộ hay state bị sửa.
-- [ ] Đã xác định issuer/principal, scope, backend, workspace và môi trường liên quan.
-- [ ] Đã containment quyền truy cập và revoke token có nguy cơ.
-- [ ] Đã bảo toàn audit log và metadata bằng chứng trong kho kiểm soát.
-- [ ] Đã tìm bản sao trong Git, CI, artifact, backend, cache và ticket/chat.
-- [ ] Đã kiểm tra API audit, backend access và CI/CD audit trong khoảng thời gian nghi vấn.
-- [ ] Đã xác định secret nào thực sự nằm trong state/plan/log và cần rotate.
-- [ ] Đã kiểm tra state version/serial và tính toàn vẹn của state.
-- [ ] Đã đối chiếu state với remote infrastructure trước khi recovery.
-- [ ] Đã cấp credential mới với quyền tối thiểu và xác nhận token cũ bị từ chối.
-- [ ] Đã kiểm tra pipeline, runner, backend RBAC, encryption, locking và retention.
-- [ ] Đã chạy plan có review sau recovery; không apply khi state chưa đáng tin.
-- [ ] Đã ghi blast radius, giới hạn điều tra, owner và follow-up.
+- [ ] Incident opened and coordinator assigned.
+- [ ] Distinguished token leak, state leak, backend credential leak, or state tampering.
+- [ ] Identified issuer/principal, scope, backend, workspace, and environment involved.
+- [ ] Contained access permissions and revoked at-risk tokens.
+- [ ] Preserved audit logs and evidence metadata in a controlled store.
+- [ ] Searched for copies across Git, CI, artifacts, backends, caches, and tickets/chat.
+- [ ] Inspected API audits, backend access, and CI/CD audits over the suspected window.
+- [ ] Identified which secrets actually reside in state/plans/logs and require rotation.
+- [ ] Checked state version/serial and state integrity.
+- [ ] Reconciled state against remote infrastructure before recovery.
+- [ ] Issued new least-privilege credentials and verified old tokens are rejected.
+- [ ] Audited pipelines, runners, backend RBAC, encryption, locking, and retention.
+- [ ] Ran a reviewed plan post-recovery; avoided applying untrusted state.
+- [ ] Documented blast radius, investigation limits, owners, and follow-up actions.
 
-## 21. Kết luận
+## 21. Conclusion
 
-Khi token hoặc Terraform state bị lộ, cần phân biệt credential có thể cấp quyền API với state chứa dữ liệu mô tả hạ tầng và các giá trị nhạy cảm. State không mặc định chứa provider access key, nhưng vẫn có thể tiết lộ secret ứng dụng, endpoint, cấu trúc mạng và output. Nếu state bị sửa, rủi ro còn bao gồm việc Terraform lập kế hoạch sai hoặc mất liên kết với remote resource.
+When a token or Terraform state is exposed, distinguish credentials that grant API access from state containing infrastructure descriptions and sensitive values. State does not hold provider access keys by default, yet can still reveal application secrets, endpoints, network structure, and outputs. If state was modified, risks also include inaccurate planning or broken links to remote resources.
 
-Hãy mở incident, giới hạn truy cập, revoke credential có nguy cơ, bảo toàn bằng chứng và kiểm tra mọi bản sao trong Git, CI, artifact, backend, backup và log. Xác định blast radius bằng cách đối chiếu quyền của principal với audit event thực tế. Trước khi tiếp tục triển khai, xác minh state bằng version history, cloud inventory và plan được review; không ghi đè state bằng backup cũ khi chưa đối chiếu. Incident chỉ nên đóng khi token cũ đã vô hiệu, state/hạ tầng đáng tin cậy, phạm vi ảnh hưởng được ghi nhận và các biện pháp khắc phục đã có owner.
+Open an incident, restrict access, revoke at-risk credentials, preserve evidence, and hunt down copies across Git, CI, artifacts, backends, backups, and logs. Determine blast radius by comparing principal permissions against actual audit events. Before resuming deployments, verify state via version history, cloud inventory, and a reviewed plan; never overwrite state with an old backup without reconciliation. An incident should close only once old tokens are invalidated, state/infrastructure are trustworthy, impact scope is documented, and remediation actions have clear owners.

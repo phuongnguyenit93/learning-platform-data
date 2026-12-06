@@ -1,279 +1,279 @@
-# Xác định điều kiện quay lại phương án giảm thiểu
+# Defining Conditions to Return to Mitigation
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **phương án giảm thiểu đang bảo vệ dịch vụ**, **thử nghiệm phục hồi** và **khôi phục hoàn toàn**; xác định rõ trạng thái an toàn cần quay lại khi thử nghiệm phục hồi gây suy giảm.
-- Xác định các điều kiện quay lại mitigation từ mức độ ảnh hưởng người dùng, SLI/SLO, error budget burn, saturation, dependency, data correctness, security và phạm vi rollout.
-- Thiết kế **rollback/return criteria** có ngưỡng, thời gian duy trì, cohort, nguồn đo, owner và hành động cụ thể; tách hard stop khỏi điều kiện thống kê cần thêm mẫu.
-- Phân biệt rollback, roll-forward, failback, feature disable, traffic shift, rate limiting và compensation; chọn hành động tương thích với trạng thái dữ liệu và side effects.
-- Thử nghiệm phục hồi theo canary/staged rollout, tăng traffic từng nấc và giữ một đường quay về known-safe mitigation đã được kiểm chứng.
-- Tránh flapping bằng hysteresis, cooldown và cửa sổ đánh giá; không dùng các cơ chế này để trì hoãn phản ứng với hard safety breach.
-- Xác minh phương án giảm thiểu thực sự có hiệu lực sau khi quay lại, theo dõi residual và quyết định thử lại, giữ mitigation hay bàn giao.
-- Điều phối quyết định trong Incident Command, truyền thông chính xác và cập nhật runbook/postmortem cho **DEVOPS_INCIDENT_MANAGEMENT**.
+- Distinguish **active protective mitigation**, **recovery candidate**, and **full recovery**; explicitly define the safe baseline state to revert to if a recovery step triggers degradation.
+- Define return-to-mitigation triggers from user impact, SLI/SLO, error budget burn, saturation, dependencies, data correctness, security, and rollout scope.
+- Design **rollback / return criteria** with thresholds, durations, cohorts, measurement sources, owners, and concrete actions; separate hard stops from statistical checks requiring more samples.
+- Distinguish rollback, roll-forward, failback, feature disable, traffic shift, rate limiting, and compensation; pick actions compatible with data states and side effects.
+- Run canary/staged recovery steps, ramp traffic incrementally, and keep a proven return path to known-safe mitigation ready throughout.
+- Prevent flapping via hysteresis, cooldowns, and evaluation windows without letting them delay responses to hard safety breaches.
+- Verify mitigation actually took effect after reverting, monitor residuals, and decide whether to retry, hold mitigation, or hand off.
+- Coordinate decisions in Incident Command, communicate accurately, and update runbooks/postmortems for **DEVOPS_INCIDENT_MANAGEMENT**.
 
-## 1. Vì sao cần xác định trước điều kiện quay lại phương án giảm thiểu?
+## 1. Why Define Return-to-Mitigation Conditions Upfront?
 
-Trong một incident thanh toán, đội đã khôi phục API bằng cách giảm concurrency của worker reconciliation và giới hạn một số chức năng phụ. Sau 30 phút, các chỉ số chính ổn định. Đội bắt đầu tăng concurrency và bật lại chức năng đã tắt. Khi traffic tăng, DB pool wait tăng nhanh, provider trả 429 và checkout latency vượt ngưỡng.
+During a payment incident, the team restored the API by cutting reconciliation worker concurrency and limiting secondary features. After 30 minutes, core metrics stabilized. The team began raising concurrency and re-enabling disabled features. As traffic grew, DB pool wait climbed quickly, the provider returned 429s, and checkout latency breached thresholds.
 
-Nếu đội không có tiêu chí quay lại mitigation, họ có thể tiếp tục thử tăng tải vì nghĩ rằng “chỉ cần thêm vài phút là ổn”, hoặc tranh luận về việc ai có quyền dừng. Trong lúc đó, phạm vi ảnh hưởng mở rộng và phương án bảo vệ trước đó đã không còn được giữ sẵn.
+Without predefined return-to-mitigation criteria, teams risk pushing onward thinking "just a few more minutes will settle down," or debating who has authority to stop. Meanwhile, blast radius widens and the prior protective state may no longer be intact.
 
-**Quay lại phương án giảm thiểu** là hành động đưa dịch vụ về trạng thái vận hành đã được xác định là an toàn hơn khi một bước phục hồi hoặc một thay đổi mới làm tăng rủi ro vượt ngưỡng chấp nhận. Tùy tình huống, hành động có thể là:
-- Giảm traffic về mức đã kiểm chứng.
-- Tắt lại feature hoặc consumer vừa được bật.
-- Khôi phục rate limit/concurrency cap trước đó.
-- Chuyển traffic về region/cluster đang ổn định.
-- Dùng degraded mode hoặc read-only mode.
-- Tạm dừng batch/replay/worker gây cạnh tranh tài nguyên.
-- Revert artifact/configuration nếu tương thích dữ liệu và có thể thực hiện an toàn.
-- Giữ nguyên hệ thống đang chạy và dùng roll-forward/fix-forward nếu rollback tạo rủi ro lớn hơn.
+**Returning to mitigation** means restoring a service to an operating state known to be safer whenever a recovery step or new change raises risk past acceptable bounds. Depending on context, actions may include:
+- Dropping traffic back to a verified level.
+- Re-disabling a newly enabled feature or consumer.
+- Restoring prior rate limits or concurrency caps.
+- Shifting traffic back to a stable region/cluster.
+- Switching to degraded mode or read-only mode.
+- Pausing batches, replays, or resource-competing workers.
+- Reverting artifacts/configs if data-compatible and safe.
+- Holding the live system and applying a roll-forward fix if rollback poses higher risk.
 
-Mitigation có thể không khôi phục mọi chức năng. Nó được chọn vì bảo vệ được những journey quan trọng trong khi giới hạn tác động. Khi thử nghiệm recovery, đội cần biết **điểm quay về**, điều kiện kích hoạt và cách xác minh đã quay về thành công.
+Mitigation may leave some features degraded; it was chosen because it protects critical journeys while containing impact. Whenever testing recovery, teams must know **where to return**, what triggers the return, and how to prove mitigation is active again.
 
-Trong chương **Phục hồi dịch vụ**, quyết định này có bốn mục tiêu:
+In the **Service Recovery** chapter, this serves four goals:
 
-1. **Giới hạn tác động:** ngăn recovery attempt làm sự cố lan rộng hoặc tái diễn.
-2. **Bảo vệ trạng thái dữ liệu:** tránh rollback gây mất dữ liệu đã commit, duplicate side effect hoặc phá schema compatibility.
-3. **Khôi phục known-safe state:** đưa traffic/configuration/workload về trạng thái có bằng chứng an toàn.
-4. **Giữ quyền chủ động:** IC và đội thực thi có trigger, owner, hành động và tiêu chí xác nhận rõ ràng.
+1. **Contain impact:** stop recovery attempts from widening or re-triggering the outage.
+2. **Protect data state:** prevent rollbacks from losing committed writes, duplicating side effects, or breaking schema compatibility.
+3. **Restore a known-safe state:** return traffic/configs/workloads to an evidence-backed safe baseline.
+4. **Maintain operational control:** give the IC and executors unambiguous triggers, owners, actions, and verification rules.
 
-> **Nguyên tắc:** Trước khi thử phục hồi, phải biết điều gì sẽ khiến đội dừng, phương án giảm thiểu nào sẽ được kích hoạt, ai thực hiện và tín hiệu nào chứng minh mitigation đã có hiệu lực trở lại.
+> **Principle:** Before testing recovery, know what will force you to stop, which mitigation activates, who executes it, and which signal confirms mitigation took effect again.
 
-### 1.1. Mitigation, recovery và rollback là các trạng thái khác nhau
+### 1.1. Mitigation, Recovery, and Rollback Are Distinct States
 
-| Trạng thái | Mục tiêu | Ví dụ |
+| State | Goal | Example |
 | --- | --- | --- |
-| **Mitigated** | Giảm tác động hiện tại bằng một cấu hình/workload đã biết | Tắt feature lỗi, giới hạn worker, chuyển traffic |
-| **Recovery candidate** | Một thay đổi đang được thử để tiến gần trạng thái bình thường | Bật lại 5% traffic, nâng concurrency một nấc |
-| **Observing** | Đánh giá thay đổi trong scope và cửa sổ đã định | Theo dõi SLI, dependency, business outcomes |
-| **Recovered** | Tiêu chí phục hồi đã đạt trong phạm vi xác định | Traffic và business outcomes ổn định |
-| **Return to mitigation** | Dừng recovery candidate và đưa dịch vụ về known-safe mitigation | Tắt lại feature, giảm traffic, khôi phục cap |
-| **Re-plan** | Chọn cách phục hồi khác sau khi đã ổn định | Roll-forward fix, thay đổi thứ tự rollout |
+| **Mitigated** | Reduce active impact using a known config/workload | Disable broken feature, cap workers, shift traffic |
+| **Recovery candidate** | Test a change moving toward normal state | Route 5% traffic, raise concurrency one step |
+| **Observing** | Evaluate change within defined scope and window | Track SLIs, dependencies, business outcomes |
+| **Recovered** | Recovery criteria met within declared scope | Traffic and business outcomes stable |
+| **Return to mitigation** | Halt recovery candidate and restore known-safe mitigation | Re-disable feature, cut traffic, restore caps |
+| **Re-plan** | Choose a different recovery approach once stable | Roll-forward fix, reorder rollout |
 
-Rollback không phải lúc nào cũng là “cài lại phiên bản trước”. Nếu migration đã thay đổi schema hoặc side effect đã xảy ra, revert binary có thể gây lỗi dữ liệu. Mục tiêu là quay về trạng thái an toàn; kỹ thuật thực hiện có thể là rollback, roll-forward hoặc chuyển chế độ.
+Rollback does not always mean "reinstall the previous build." Where migrations altered schemas or side effects committed, reverting binaries can corrupt data. The goal is returning to safety—achieved via rollback, roll-forward, or mode shifts.
 
-### 1.2. Phải xác định trạng thái quay về trước khi bắt đầu recovery
+### 1.2. Lock the Return State Before Starting Recovery
 
-Một recovery plan nên ghi:
-- Mitigation baseline/version/configuration đang hoạt động.
-- Traffic split, concurrency/rate cap, feature flags và worker state.
-- Những dependency đang được bảo vệ.
-- Dữ liệu/schema đã thay đổi và khả năng tương thích ngược.
-- Các side effects có thể không đảo ngược.
-- Lệnh/thao tác đưa hệ thống về mitigation.
-- Owner, quyền thực hiện và observer.
-- Thời gian dự kiến để mitigation có hiệu lực.
-- Tín hiệu xác nhận trạng thái an toàn đã trở lại.
+A recovery plan must record:
+- Active mitigation baseline, versions, and configurations.
+- Traffic splits, concurrency/rate caps, feature flags, and worker states.
+- Dependencies currently being shielded.
+- Changed data/schemas and backward compatibility.
+- Irreversible side effects.
+- Commands/procedures to restore mitigation.
+- Owners, execution permissions, and observers.
+- Expected propagation time for mitigation to take effect.
+- Signals proving safety has returned.
 
-Nếu không có trạng thái quay về có thể tái lập, đội chưa sẵn sàng mở rộng recovery.
+Without a reproducible return state, the team is not ready to expand recovery.
 
-## 2. Phân loại trigger quay lại mitigation
+## 2. Classifying Return-to-Mitigation Triggers
 
-### 2.1. Hard safety triggers
+### 2.1. Hard Safety Triggers
 
-Đây là các điều kiện cần hành động ngay theo policy, không chờ đủ số mẫu hoặc hết cửa sổ:
-- Duplicate payment/charge/refund hoặc side effect tài chính không được phép.
-- Wrong-tenant access, data leakage hoặc authorization bypass.
-- Mất dữ liệu đã commit, corruption hoặc sai lệch ledger nghiêm trọng.
-- Ghi đè state mới bằng event cũ hoặc vi phạm ordering gây hậu quả nghiệp vụ.
-- Worker cũ tiếp tục ghi sau khi mất lease/fencing token.
-- Recovery change mở rộng blast radius vượt giới hạn đã duyệt.
-- Mất khả năng kiểm soát traffic/worker hoặc không thể dừng thay đổi.
-- Safety control, audit hoặc telemetry trọng yếu mất trong khi tiếp tục recovery sẽ tạo rủi ro không thể đánh giá.
+These require immediate action per policy without waiting for more samples or window close:
+- Duplicate payments/charges/refunds or unauthorized financial side effects.
+- Cross-tenant access, data leakage, or authorization bypasses.
+- Committed data loss, corruption, or severe ledger mismatches.
+- Older events overwriting newer states or breaking business-critical ordering.
+- Stale workers writing after losing leases/fencing tokens.
+- Recovery step expanding blast radius beyond approved limits.
+- Losing control over traffic/workers or inability to halt changes.
+- Loss of critical safety controls, audits, or telemetry creating unassessable risk.
 
-Khi hard trigger xảy ra:
-1. Dừng bước recovery đang mở rộng.
-2. Kích hoạt mitigation đã định.
-3. Bảo toàn evidence và trạng thái liên quan.
-4. Xác minh mitigation có hiệu lực.
-5. Mở nhánh xử lý data/security/payment nếu cần.
+When a hard trigger fires:
+1. Halt the expanding recovery step.
+2. Activate the predefined mitigation.
+3. Preserve evidence and affected state.
+4. Verify mitigation took effect.
+5. Engage data/security/payment response tracks if needed.
 
-Không đợi hai cửa sổ 5 phút nếu đã xác nhận duplicate charge hoặc truy cập sai tenant.
+Never wait out two 5-minute windows after confirming a duplicate charge or cross-tenant leak.
 
-### 2.2. User-impact triggers
+### 2.2. User-Impact Triggers
 
-Các tín hiệu người dùng có thể kích hoạt quay lại mitigation:
-- SLI/SLO vượt ngưỡng dừng đã định.
-- Error budget burn tăng nhanh hơn mức chấp nhận.
-- Latency p95/p99 vượt ngưỡng trong số cửa sổ liên tiếp đã chọn.
-- Tỷ lệ timeout, failed checkout, login failure hoặc request rejection tăng.
-- Một cohort/region quan trọng suy giảm dù aggregate toàn hệ thống vẫn tốt.
-- Admission control từ chối quá nhiều traffic mới.
-- Business deadline bị vi phạm hoặc kết quả cuối giảm dưới ngưỡng.
+User signals triggering return to mitigation:
+- SLIs/SLOs breaching defined stop thresholds.
+- Error budget burn exceeding acceptable rates.
+- p95/p99 latency breaching thresholds over consecutive chosen windows.
+- Rising timeouts, failed checkouts, login failures, or request rejections.
+- A critical cohort/region degrading despite healthy service-wide aggregates.
+- Admission control rejecting excessive live demand.
+- Breached business deadlines or falling final outcomes.
 
-Cần ghi denominator và scope. SLI 99,9% trên traffic còn lại có thể che việc hệ thống từ chối 30% requests trước khi chúng vào service. Đo cả successful service lẫn rejected/deferred demand.
+Always track denominators and scope. A 99.9% SLI over admitted traffic can hide 30% pre-service request rejections. Measure both successful service and rejected/deferred demand.
 
-### 2.3. Capacity và dependency triggers
+### 2.3. Capacity and Dependency Triggers
 
-Một recovery attempt có thể làm hệ thống quá tải trước khi user SLI xấu:
-- DB pool wait, lock wait hoặc active connections vượt guardrail.
-- CPU, memory, thread pool, file descriptors hoặc network saturation.
-- Provider 429/5xx, quota exhaustion hoặc Retry-After tăng.
-- Queue age, in-flight age, retry backlog hoặc DLQ tăng nhanh.
-- Circuit breaker mở liên tục.
-- Cache miss/origin load tăng bất thường.
-- Autoscaling không theo kịp hoặc failover làm nóng dependency còn lại.
+Recovery steps can overload infrastructure before user SLIs drop:
+- DB pool wait, lock waits, or active connections exceeding guardrails.
+- CPU, memory, thread pools, file descriptors, or network saturation.
+- Provider 429/5xx, quota exhaustion, or rising `Retry-After` delays.
+- Rapidly climbing queue age, in-flight age, retry backlogs, or DLQs.
+- Circuit breakers tripping repeatedly.
+- Abnormal cache misses or origin load spikes.
+- Autoscaling lagging behind ramps, or failover heating remaining dependencies.
 
-Đây là leading signals. Nếu đã biết một mức saturation sẽ nhanh chóng gây lỗi người dùng, trigger có thể được đặt trước khi SLI vượt ngưỡng.
+These are leading signals. Where saturation is known to cause imminent user errors, set triggers below SLI breach thresholds.
 
-### 2.4. Data và business correctness triggers
+### 2.4. Data and Business Correctness Triggers
 
-Không chỉ latency mới quyết định quay lại mitigation. Ví dụ:
-- Order state transition không hợp lệ.
-- Inventory âm hoặc reservation/release không khớp.
-- Payment provider và local ledger không reconcile.
-- Event sequence bị đảo.
-- Backfill/replay tạo duplicate hoặc bỏ sót operation.
-- Export count/checksum không khớp.
-- Một business outcome chưa mature nhưng recovery plan định mở rộng bước tiếp theo.
+Latency is not the only return criterion. Watch for:
+- Invalid order state transitions.
+- Negative inventory or mismatched reservations/releases.
+- Payment provider and local ledger reconciliation mismatches.
+- Inverted event sequences.
+- Backfills/replays producing duplicates or missing operations.
+- Export count/checksum mismatches.
+- Unmature business outcomes when the plan attempts to advance.
 
-Một số sai lệch có thể được cô lập theo cohort. Nếu không có cách cô lập đáng tin cậy, dừng toàn bộ recovery step liên quan và giữ mitigation.
+Some discrepancies can be isolated per cohort. Without reliable isolation, stop the related recovery step and hold mitigation.
 
-### 2.5. Operational-control triggers
+### 2.5. Operational-Control Triggers
 
-Quay lại mitigation cũng có thể cần thiết khi:
-- Không xác định được phiên bản/config thực tế đang chạy.
-- Rollout propagation không đồng nhất.
-- Không có người có quyền thực hiện thao tác dừng.
-- Dashboard/telemetry không đủ để đánh giá recovery candidate.
-- Rollback path đã bị thay đổi hoặc không còn dùng được.
-- Handoff/communication không rõ ai đang điều phối.
-- Một thay đổi khác đồng thời làm mất khả năng quy kết tác động.
+Returning to mitigation may also be necessary when:
+- Actual running versions/configs cannot be determined.
+- Rollout propagation diverges across instances.
+- Authorized personnel to execute a stop are unavailable.
+- Dashboards/telemetry cannot adequately evaluate the recovery candidate.
+- The rollback path changed or broke.
+- Handoff/coordination ownership is unclear.
+- Concurrent unrelated changes prevent attributing impact.
 
-Thiếu bằng chứng không có nghĩa là hệ thống đang lỗi; nhưng cũng không phải cơ sở để tiếp tục mở rộng một thay đổi rủi ro.
+Missing evidence does not prove failure—yet it provides zero justification to keep expanding a risky change.
 
-## 3. Viết điều kiện quay lại thành tiêu chí có thể hành động
+## 3. Writing Actionable Return Criteria
 
-### 3.1. Một trigger phải có đủ sáu thành phần
+### 3.1. Every Trigger Needs Six Elements
 
-| Thành phần | Câu hỏi |
+| Element | Question |
 | --- | --- |
-| **Signal** | Metric/event nào kích hoạt? |
-| **Scope** | Service, region, route, tenant, version hay job class nào? |
-| **Threshold** | Ngưỡng cụ thể là bao nhiêu? |
-| **Duration/sample** | Hard trigger ngay hay cần số cửa sổ/mẫu? |
-| **Action** | Ai dừng gì và quay về mitigation nào? |
-| **Verification** | Tín hiệu nào xác nhận mitigation đã có hiệu lực? |
+| **Signal** | Which metric/event triggers? |
+| **Scope** | Which service, region, route, tenant, version, or job class? |
+| **Threshold** | Exact numeric/condition cutoff? |
+| **Duration / sample** | Immediate hard stop, or consecutive windows/samples? |
+| **Action** | Who stops what and restores which mitigation? |
+| **Verification** | Which signal proves mitigation took effect? |
 
-Ví dụ chưa đủ: “Nếu latency xấu thì rollback.”
+Insufficient: "Roll back if latency gets bad."
 
-Ví dụ có thể thực hiện:
-- “Nếu checkout p99 vượt 900 ms trong hai cửa sổ 3 phút liên tiếp ở canary cohort, dừng traffic ramp, chuyển canary về 0% và giữ feature flag tắt; nếu p99 vượt 1.500 ms ở bất kỳ cửa sổ nào, thực hiện ngay.”
-- “Nếu provider 429 vượt 5% trong 2 phút hoặc Retry-After vượt 30 giây, giảm worker concurrency về mức mitigation đã ghi và tạm dừng replay lane.”
-- “Nếu xuất hiện một duplicate capture đã xác nhận, dừng toàn bộ capture replay, giữ operation ở UNKNOWN/incident review và đối soát provider trước khi tiếp tục.”
+Actionable:
+- "If checkout p99 > 900 ms across two consecutive 3-minute windows in the canary cohort, halt traffic ramp, revert canary to 0%, and hold feature flag off; if p99 > 1,500 ms in any window, execute immediately."
+- "If provider 429s > 5% over 2 minutes or `Retry-After` > 30s, revert worker concurrency to the logged mitigation baseline and pause the replay lane."
+- "If a single confirmed duplicate capture occurs, stop all capture replays, hold operations in UNKNOWN/incident review, and reconcile with provider before resuming."
 
-Các ngưỡng là ví dụ đào tạo; production phải dùng SLO, capacity test, provider contract và business risk thực tế.
+Thresholds are training examples; production uses live SLOs, load-test capacities, provider contracts, and business risks.
 
-### 3.2. Tách hard trigger và statistical trigger
+### 3.2. Separating Hard Triggers from Statistical Triggers
 
-| Loại | Ví dụ | Cách phản ứng |
+| Type | Example | Response |
 | --- | --- | --- |
-| Hard trigger | Duplicate charge, wrong-tenant access, committed data loss | Dừng ngay, kích hoạt mitigation/safety procedure |
-| Fast operational trigger | DB pool wait vượt hard cap, provider quota cạn | Dừng ramp hoặc giảm tải theo runbook |
-| Statistical trigger | p99 xấu trong 2–3 cửa sổ, error rate tăng | Xem scope/sample, rồi HOLD/return theo tiêu chí |
-| Trend trigger | Queue age tăng liên tục, retry amplification đi lên | Dừng tăng tải, xác minh xu hướng và capacity |
-| Missing-evidence trigger | Telemetry trọng yếu mất, rollout state không rõ | HOLD; không mở rộng recovery cho đến khi có bằng chứng |
+| Hard trigger | Duplicate charge, wrong-tenant access, committed data loss | Stop immediately; run mitigation/safety workflow |
+| Fast operational trigger | DB pool wait hits hard cap, provider quota exhausted | Stop ramp or shed load per runbook |
+| Statistical trigger | p99 degrades across 2–3 windows, error rate rises | Check scope/samples, then HOLD/return per criteria |
+| Trend trigger | Queue age climbs steadily, retry amplification rises | Stop increasing load; inspect trend and capacity |
+| Missing-evidence trigger | Critical telemetry drops, rollout state unclear | HOLD; do not expand recovery until evidence returns |
 
-Không đặt cùng một logic “hai cửa sổ liên tiếp” cho tất cả trigger. Điều kiện an toàn phải được xử lý tức thời.
+Never apply one "two consecutive windows" rule to every trigger. Safety invariants demand instant responses.
 
-### 3.3. Dùng cả ngưỡng tuyệt đối và thay đổi so với baseline
+### 3.3. Use Both Absolute Thresholds and Baseline Deltas
 
-Ngưỡng tuyệt đối hữu ích khi có SLO/capacity limit. Mức thay đổi so với baseline giúp phát hiện bất thường sớm:
-- p99 tăng gấp 2 lần baseline.
-- DB pool wait tăng 4 lần so với cùng giờ.
-- Provider 429 tăng 3 lần so với cohort trước.
-- Queue age tăng liên tục dù arrivals không đổi.
+Absolute thresholds guard SLOs and capacity caps. Baseline deltas catch early anomalies:
+- p99 doubles vs. baseline.
+- DB pool wait jumps 4× vs. same hour.
+- Provider 429s triple vs. prior cohort.
+- Queue age climbs steadily with flat arrivals.
 
-Dùng baseline tương đương về giờ, traffic mix, region, route và tenant tier. Không so peak với off-peak hoặc cohort khác nhau.
+Compare matched baselines by hour, traffic mix, region, route, and tenant tier—never peak against off-peak or mismatched cohorts.
 
-### 3.4. Xác định blast radius và mức độ tự động hóa
+### 3.4. Define Blast Radius and Automation Boundaries
 
-Một trigger cần nói rõ:
-- Chỉ dừng canary hay tắt feature toàn bộ?
-- Chỉ pause một queue hay tất cả worker pools?
-- Chuyển traffic về một region hay giảm tổng traffic?
-- Có tự động rollback hay cần IC phê duyệt?
-- Hành động nào có thể thực hiện tự động vì reversible, hành động nào cần người duyệt?
-- Có nguy cơ action tự động làm tăng tải ở dependency khác không?
+Every trigger must clarify:
+- Stop canary only, or turn off feature globally?
+- Pause one queue, or all worker pools?
+- Shift traffic back to one region, or shed total traffic?
+- Auto-rollback, or IC approval required?
+- Which reversible actions can run automatically vs. requiring human sign-off?
+- Could automated action overload another dependency?
 
-Tự động hóa chỉ phù hợp khi trigger tin cậy, action reversible, scope rõ và đã thử nghiệm. Hard safety automation phải được thiết kế để fail-safe, có audit và không phụ thuộc duy nhất vào dashboard có thể mất dữ liệu.
+Automate only when triggers are reliable, actions are reversible, scopes are sharp, and flows are tested. Hard safety automation must fail safe, audit everything, and avoid single points of failure in dashboards.
 
-## 4. Thiết kế known-safe mitigation và đường quay về
+## 4. Designing Known-Safe Mitigation and Return Paths
 
-### 4.1. Mitigation baseline
+### 4.1. Mitigation Baseline
 
-Một mitigation baseline phải được mô tả bằng trạng thái thực tế, không phải câu “quay lại như cũ”. Ghi:
-- Artifact/build/version.
+Describe mitigation baselines by concrete state—not "go back to how it was." Record:
+- Artifact / build / version.
 - Feature flags.
-- Traffic routing/split.
-- Worker concurrency/rate limits.
-- Queue pause/resume state.
-- DB pool/resource limits.
-- Dependency/provider budgets.
-- Region/zone health và failover state.
-- Schema/data compatibility.
-- Những tính năng đang degraded/disabled.
+- Traffic routing / split.
+- Worker concurrency / rate limits.
+- Queue pause / resume states.
+- DB pool / resource limits.
+- Dependency / provider budgets.
+- Region / zone health and failover states.
+- Schema / data compatibility.
+- Degraded / disabled capabilities.
 
-Lưu bằng chứng cấu hình trước khi recovery attempt. Nếu baseline thay đổi giữa incident, ghi version mới và lý do.
+Snapshot configurations before attempting recovery. If baselines evolve mid-incident, log new versions and rationales.
 
-### 4.2. Đường quay về có thể thực thi
+### 4.2. Executable Return Paths
 
-Mỗi hành động quay về cần có:
-1. Trigger và người có quyền kích hoạt.
-2. Thứ tự các bước để tránh race.
-3. Lệnh/API/configuration action hoặc thao tác đã được kiểm thử.
-4. Phạm vi áp dụng và thời gian propagation.
-5. Điều kiện dừng nếu chính thao tác quay về thất bại.
-6. Cách xác minh actual state.
-7. Cách xử lý partial rollback.
-8. Owner của dependency và data reconciliation.
+Every return action needs:
+1. Trigger and authorized activator.
+2. Step ordering to prevent race conditions.
+3. Pre-tested commands, APIs, or configuration steps.
+4. Target scope and propagation time.
+5. Fallback stop conditions if the return action itself fails.
+6. Actual-state verification checks.
+7. Partial-rollback handling.
+8. Owners for dependencies and data reconciliation.
 
-Không chỉ kiểm tra command trả success. Xác minh traffic thực tế, effective config, worker state và business outcomes.
+Never stop at "command returned success." Verify live traffic, effective config, worker states, and business outcomes.
 
-### 4.3. Rollback, roll-forward hay chuyển mode?
+### 4.3. Rollback, Roll-Forward, or Mode Switch?
 
-| Tình huống | Lựa chọn thường phù hợp | Lý do cần cân nhắc |
+| Scenario | Typically Appropriate Choice | Key Considerations |
 | --- | --- | --- |
-| Feature flag mới gây lỗi, không có side effect irreversible | Tắt flag/quay về mitigation | Reversible và scope rõ |
-| Binary mới lỗi, schema tương thích ngược | Rollback artifact | Phiên bản trước có thể chạy an toàn |
-| Schema migration đã destructive | Roll-forward hoặc compatibility fix | Binary cũ có thể không đọc schema mới |
-| Dữ liệu đã ghi sai | Dừng writes liên quan, reconcile/repair | Rollback binary không sửa dữ liệu |
-| Provider quá tải do worker | Giảm/pause worker và tuân quota | Revert code không giải quyết quota tức thời |
-| Một region lỗi, region còn lại khỏe | Traffic shift/failover có kiểm soát | Phải kiểm tra capacity region nhận tải |
-| Side effect đã commit bên ngoài | Reconcile/compensation được duyệt | Không thể “rollback” giao dịch bên ngoài bằng đổi config |
-| Không rõ actual state | HOLD, đóng băng rollout và điều tra | Không tiếp tục thay đổi trong trạng thái mù |
+| New feature flag breaks flow without irreversible side effects | Disable flag / return to mitigation | Reversible with clean scope |
+| New binary fails, schema backward-compatible | Roll back artifact | Older build runs safely |
+| Destructive schema migration already applied | Roll-forward or compatibility fix | Old binary may crash on new schema |
+| Corrupted data already written | Stop related writes, reconcile/repair | Binary rollback does not repair data |
+| Provider overloaded by workers | Throttle/pause workers per quota | Code revert does not clear quota instantly |
+| One region fails while another stays healthy | Controlled traffic shift / failover | Confirm receiving region capacity |
+| External side effects already committed | Approved reconciliation / compensation | Config changes cannot unsend external effects |
+| Actual state unclear | HOLD, freeze rollout, investigate | Never stack blind changes |
 
-Rollback là một phương án kỹ thuật, không phải mục tiêu tự thân. Chọn hành động làm giảm rủi ro nhanh nhất mà vẫn giữ tính đúng của dữ liệu.
+Rollback is a technical tool, not an end in itself. Pick whichever action cuts risk fastest while preserving data correctness.
 
-### 4.4. Kiểm tra compatibility trước rollback
+### 4.4. Check Compatibility Before Rolling Back
 
-Trước khi revert artifact hoặc schema-dependent config:
-- Binary cũ có đọc được schema hiện tại không?
-- Event/message mới có được consumer cũ hỗ trợ không?
-- Feature flag đã tạo dữ liệu ở format mới chưa?
-- Có migration đã xóa/đổi field không?
-- Side effect đã phát ra ngoài hệ thống chưa?
-- Có write path nào vẫn chạy trong lúc rollback không?
-- Có cần drain/pause worker trước khi chuyển version?
-- Có thể revert một phần mà tạo mixed-version incompatibility không?
+Before reverting artifacts or schema-coupled configs:
+- Can the older binary read current schemas?
+- Can older consumers parse newer queued events/messages?
+- Did the feature flag write records in a new format?
+- Did migrations drop or rename fields?
+- Did external side effects already emit?
+- Are write paths still running mid-rollback?
+- Must workers drain/pause before switching versions?
+- Could partial rollback cause incompatible mixed versions?
 
-Nếu compatibility không được xác nhận, ưu tiên pause/limit/disable feature hoặc roll-forward fix đã kiểm thử.
+Where compatibility is unverified, prefer pausing/limiting/disabling features or deploying a tested roll-forward fix.
 
-## 5. Thử phục hồi theo từng nấc, giữ mitigation làm đường lui
+## 5. Testing Recovery in Stages While Keeping Mitigation Ready
 
-### 5.1. Staged recovery
+### 5.1. Staged Recovery
 
-Một quy trình mẫu:
-1. Giữ mitigation baseline và xác minh trạng thái.
-2. Chọn một thay đổi nhỏ có giả thuyết cụ thể.
-3. Áp dụng cho canary/cohort giới hạn.
-4. Xác minh T_effective và telemetry coverage.
-5. Quan sát fast signals, service SLI, business outcomes và safety gates.
-6. ADVANCE một nấc khi exit criteria đạt.
-7. HOLD nếu chưa đủ mẫu hoặc outcome chưa mature.
-8. RETURN TO MITIGATION nếu trigger vi phạm.
-9. Đối soát kết quả và cập nhật recovery plan trước khi thử lại.
+Reference sequence:
+1. Hold verified mitigation baseline.
+2. Pick one small change backed by a concrete hypothesis.
+3. Apply to a bounded canary/cohort.
+4. Verify `T_effective` and telemetry coverage.
+5. Watch fast signals, service SLIs, business outcomes, and safety gates.
+6. ADVANCE one step once exit criteria pass.
+7. HOLD if samples lack or outcomes remain immature.
+8. RETURN TO MITIGATION if any trigger trips.
+9. Reconcile outcomes and update the recovery plan before retrying.
 
 ```mermaid
 stateDiagram-v2
@@ -294,11 +294,11 @@ stateDiagram-v2
     RECOVERED --> [*]
 ```
 
-Không thực hiện nhiều thay đổi không liên quan cùng lúc. Nếu có thể, mỗi nấc chỉ thay đổi một biến chính để xác định tác động.
+Avoid bundling unrelated changes. Whenever possible, change one primary variable per step so impact stays interpretable.
 
-### 5.2. Canary và traffic ramp
+### 5.2. Canaries and Traffic Ramps
 
-Ví dụ tỷ lệ traffic đào tạo:
+Illustrative training ramp steps:
 - 1% canary.
 - 5%.
 - 10%.
@@ -306,422 +306,422 @@ Ví dụ tỷ lệ traffic đào tạo:
 - 50%.
 - 100%.
 
-Tỷ lệ này không phải chuẩn. Cỡ canary phải đủ mẫu để quan sát và đủ nhỏ để giới hạn blast radius. Một canary 1% trên dịch vụ low-volume có thể không tạo đủ requests; khi đó cần synthetic test hoặc một cohort được chọn có kiểm soát.
+These numbers are not fixed rules. Canary sizing must generate observable samples while bounding blast radius. On low-volume services, 1% may yield too few requests—use synthetics or a deliberately selected cohort instead.
 
-Mỗi nấc cần:
-- Thời gian quan sát tối thiểu phù hợp.
-- Sample/denominator.
-- Cohort/control comparison.
+Each step requires:
+- Appropriate minimum observation time.
+- Sample/denominator targets.
+- Cohort/control comparisons.
 - Hard gates.
-- Owner và decision time.
-- Trigger quay về mitigation.
-- Thời gian propagation và xác minh.
+- Owner and decision timestamp.
+- Return-to-mitigation triggers.
+- Propagation and verification time.
 
-### 5.3. Không tăng nhiều nguồn tải cùng lúc
+### 5.3. Never Ramp Multiple Load Sources at Once
 
-Khi phục hồi worker, tránh đồng thời:
-- Tăng concurrency.
-- Bỏ rate limit.
-- Bật replay backlog.
-- Bật feature mới.
-- Chuyển traffic sang region vừa failover.
+When restoring workers, avoid simultaneously:
+- Raising concurrency.
+- Removing rate limits.
+- Enabling backlog replays.
+- Turning on new features.
+- Shifting traffic onto a recently failed-over region.
 
-Các thay đổi này có thể cộng dồn và tạo một tải lớn hơn khả năng dependency. Tăng từng yếu tố hoặc dùng một kế hoạch capacity đã được kiểm chứng.
+Combined loads compound and can overwhelm dependencies. Increase one lever at a time or follow a validated capacity plan.
 
-### 5.4. Giữ đường lui sẵn sàng trong suốt rollout
+### 5.4. Keep the Return Path Warm Throughout Rollout
 
-Trước mỗi nấc:
-- Xác minh mitigation vẫn có thể tái kích hoạt.
-- Kiểm tra quyền và người trực có mặt.
-- Không xóa config/artifact baseline trước khi hết cửa sổ.
-- Giữ feature flag/traffic routing control hoạt động.
-- Kiểm tra queue/worker có thể pause an toàn.
-- Xác định partial rollout behavior.
-- Ghi lại T_apply/T_effective và rollback time.
+Before every step:
+- Confirm mitigation can still re-activate.
+- Confirm permissions and on-call operators are present.
+- Never delete baseline configs/artifacts before windows close.
+- Keep feature-flag and traffic-routing controls live.
+- Verify queues/workers can pause safely.
+- Understand partial-rollback behavior.
+- Record `T_apply`/`T_effective` and rollback execution time.
 
-Không dọn artifact, xóa flag hoặc bỏ runbook mitigation chỉ vì một canary xanh.
+Never clean up fallback artifacts, delete flags, or archive mitigation runbooks just because one canary turned green.
 
-## 6. Hysteresis, cooldown và tránh flapping
+## 6. Hysteresis, Cooldowns, and Preventing Flapping
 
-### 6.1. Vì sao hệ thống có thể flapping?
+### 6.1. Why Systems Flap
 
-Nếu trigger bật ở p99 > 500 ms và cho phép tiếp tục khi p99 < 500 ms, một metric dao động quanh 500 ms có thể làm đội liên tục:
-- Bật recovery.
-- Dừng recovery.
-- Quay lại mitigation.
-- Thử recovery lại.
-- Lặp lại cùng thay đổi mà không hiểu nguyên nhân.
+If a trigger fires at p99 > 500 ms and clears at p99 < 500 ms, readings oscillating around 500 ms cause continuous cycling:
+- Enable recovery.
+- Stop recovery.
+- Return to mitigation.
+- Retry recovery.
+- Repeat identical changes without fixing the cause.
 
-Điều này tạo nhiều config churn, làm khó phân tích và có thể tăng outage.
+This creates config churn, muddies analysis, and prolongs outages.
 
-### 6.2. Dùng hysteresis
+### 6.2. Using Hysteresis
 
-Hysteresis đặt ngưỡng vào và ngưỡng thoát khác nhau. Ví dụ:
-- RETURN TO MITIGATION nếu p99 vượt 900 ms trong 2 cửa sổ 3 phút.
-- Chỉ xem xét recovery lại khi p99 dưới 500 ms trong 3 cửa sổ liên tiếp và dependency headroom đạt.
-- Không quay lại recovery chỉ vì một mẫu đơn lẻ giảm dưới 500 ms.
+Hysteresis separates entry and exit thresholds. Example:
+- RETURN TO MITIGATION if p99 > 900 ms across two 3-minute windows.
+- Consider retrying recovery only once p99 < 500 ms across three consecutive windows with verified dependency headroom.
+- Never re-enter recovery from a single sample dipping below 500 ms.
 
-Các con số là ví dụ; threshold phải được lấy từ SLO và capacity thực.
+Values are examples; derive thresholds from live SLOs and capacity data.
 
-### 6.3. Cooldown có giới hạn
+### 6.3. Bounded Cooldowns
 
-Sau khi quay lại mitigation:
-- Chờ propagation và xác minh trạng thái.
-- Không thử lại cùng thay đổi ngay lập tức.
-- Thu thập evidence về nguyên nhân regression.
-- Chỉ mở recovery attempt mới khi có hypothesis hoặc thay đổi điều kiện.
-- Đặt review time để tránh giữ trạng thái chờ vô hạn.
+After returning to mitigation:
+- Wait for propagation and verify actual state.
+- Do not immediately retry the exact same change.
+- Gather evidence explaining the regression.
+- Re-attempt recovery only with a revised hypothesis or changed conditions.
+- Set a review time so items do not stall indefinitely.
 
-Cooldown không áp dụng để trì hoãn hard safety action. Nó ngăn thử đi thử lại một recovery step chưa được sửa.
+Cooldowns never delay hard safety responses—they simply prevent repeating unfixed recovery steps in a loop.
 
-### 6.4. Hysteresis không thay thế hard stop
+### 6.4. Hysteresis Never Replaces Hard Stops
 
-Một duplicate payment hoặc data corruption không cần chờ hai cửa sổ. Hysteresis chỉ phù hợp với tín hiệu nhiễu/dao động có thể đánh giá theo thời gian. Hard safety trigger phải có đường phản ứng riêng, tức thời.
+Duplicate payments or data corruption never wait for two consecutive windows. Hysteresis applies to noisy/oscillating metrics evaluated over time; hard safety triggers need instant, separate response paths.
 
-## 7. Định lượng ngưỡng theo SLI, burn rate và capacity
+## 7. Quantifying Thresholds via SLIs, Burn Rates, and Capacity
 
-### 7.1. SLI theo cohort
+### 7.1. Cohort-Based SLIs
 
-Tính success rate trên cùng một cohort và cùng semantics:
+Compute success rates with consistent cohorts and semantics:
 - Successful eligible requests / total eligible requests.
-- Không đưa rejected/deferred demand ra ngoài denominator mà không báo cáo.
-- Business outcome chỉ tính khi mature.
-- Tách route/region/tenant tier nếu rủi ro khác nhau.
+- Never exclude rejected/deferred demand silently without reporting it.
+- Count business outcomes only once mature.
+- Segment by route/region/tenant tier where risks differ.
 
-Ví dụ:
-- Baseline checkout SLI 99,8%.
-- Canary checkout SLI 98,9% trong hai cửa sổ đủ mẫu.
-- Control cohort vẫn 99,7%.
+Example:
+- Baseline checkout SLI: 99.8%.
+- Canary checkout SLI: 98.9% across two sufficient windows.
+- Control cohort remains 99.7%.
 
-Sự chênh lệch và scope có thể là trigger quay lại mitigation dù aggregate vẫn đạt 99,5%.
+That divergence and scope can trigger returning to mitigation even while aggregate remains 99.5%.
 
-### 7.2. Error budget burn rate
+### 7.2. Error Budget Burn Rates
 
-Burn rate đo tốc độ tiêu thụ error budget so với tốc độ cho phép trong cửa sổ SLO. Dùng nhiều cửa sổ:
-- Cửa sổ ngắn phát hiện tác động mạnh tức thời.
-- Cửa sổ dài tránh phản ứng quá mức với một spike nhỏ.
-- Hard user-impact threshold vẫn có ưu tiên cao hơn thống kê burn.
+Burn rate compares budget consumption speed against sustainable SLO pace. Use multi-window checks:
+- Short windows catch sharp immediate harm.
+- Long windows prevent overreacting to tiny blips.
+- Hard user-impact thresholds override burn-rate statistics.
 
-Không copy ngưỡng burn rate từ dịch vụ khác; phụ thuộc SLO window, budget và impact.
+Never copy burn-rate numbers from another service; tailor them to your SLO window, budget, and impact.
 
-### 7.3. Capacity guardrails
+### 7.3. Capacity Guardrails
 
-Đặt ngưỡng dưới điểm saturation đã biết:
-- DB connection/pool wait.
-- CPU/memory/GC.
-- Provider quota/429.
-- Queue age/in-flight.
-- Worker concurrency và retry amplification.
-- Region failover headroom.
+Set thresholds safely below known saturation points:
+- DB connections / pool waits.
+- CPU / memory / GC.
+- Provider quotas / 429s.
+- Queue age / in-flight counts.
+- Worker concurrency and retry amplification.
+- Regional failover headroom.
 
-Recovery có thể làm SLI chưa xấu ngay nhưng tiêu thụ hết headroom. Nếu không còn khả năng hấp thụ burst/failover, dừng ramp trước khi người dùng bị ảnh hưởng.
+Recovery steps can consume all headroom before SLIs visibly drop. Whenever burst/failover margin disappears, stop ramping before users hurt.
 
-### 7.4. So sánh canary với control
+### 7.4. Comparing Canary Against Control
 
-Nếu có control cohort:
-- So cùng thời gian và workload.
-- Cùng route/region/tenant tier.
-- Theo dõi difference in error rate/latency.
-- Ghi traffic split và sample.
-- Đảm bảo control không bị ảnh hưởng bởi shared dependency của canary.
+When using a control cohort:
+- Match timestamps and workloads.
+- Match route, region, and tenant tier.
+- Track deltas in error rates and latency.
+- Log traffic splits and sample counts.
+- Ensure canary does not degrade control via shared dependencies.
 
-Canary/control cùng dùng DB pool chung không phải hai nhóm độc lập hoàn toàn. Khi canary làm DB bão hòa, control cũng bị ảnh hưởng; theo dõi resource-level signals để tránh đánh giá sai.
+Canary and control sharing one DB pool are not truly independent. If canary saturates the DB, control degrades too; watch resource-level signals to avoid misreading shared failures.
 
-## 8. Quyền quyết định và phối hợp Incident Command
+## 8. Decision Authority and Incident Command Coordination
 
-### 8.1. Ai có quyền kích hoạt quay về mitigation?
+### 8.1. Who Has Authority to Trigger Return to Mitigation?
 
-Quy trình phải xác định:
-- IC có quyền ra lệnh dừng rollout/return to mitigation.
-- Executor có quyền thực hiện action đã duyệt.
-- Technical lead có thể kích hoạt hard stop theo runbook nếu không thể chờ IC.
-- Business/data/security owner tham gia khi side effects hoặc dữ liệu nhạy cảm liên quan.
-- Người quan sát độc lập xác nhận trạng thái thực tế.
+Procedures must specify:
+- IC authorizes halting rollouts and returning to mitigation.
+- Executors perform pre-approved actions.
+- Technical lead can trigger hard stops per runbook if unable to wait for the IC.
+- Business/data/security owners engage whenever side effects or sensitive data are involved.
+- Independent observer verifies actual state post-change.
 
-Không để một kỹ sư phải tự tranh luận quyền dừng khi hard trigger đã xảy ra.
+Never leave an engineer debating stop permissions while a hard trigger is firing.
 
-### 8.2. Ma trận trách nhiệm
+### 8.2. Responsibility Matrix
 
-| Vai trò | Trách nhiệm |
+| Role | Responsibility |
 | --- | --- |
-| Incident Commander | Chốt trigger, scope, quyết định, escalation và communication |
-| Technical/Operations Lead | Đánh giá trạng thái, đề xuất action, xác minh effective state |
-| Executor | Thực hiện stop/rollback/traffic shift theo runbook |
-| Signal Owner | Theo dõi metrics, coverage, cohort và cảnh báo |
-| Business/Data Owner | Xác nhận business correctness và residual |
-| Security/Payment SME | Xử lý hard safety/data/financial events |
-| Scribe | Ghi T_apply/T_effective, trigger, decision, evidence |
-| Observer | Đối chiếu actual state độc lập sau hành động |
+| Incident Commander | Locks triggers, scope, decisions, escalation, and communications |
+| Technical / Operations Lead | Assesses state, proposes actions, confirms effective state |
+| Executor | Executes stop/rollback/traffic shifts per runbook |
+| Signal Owner | Watches metrics, coverage, cohorts, and alerts |
+| Business / Data Owner | Verifies business correctness and residuals |
+| Security / Payment SME | Handles hard safety/data/financial events |
+| Scribe | Logs `T_apply`/`T_effective`, triggers, decisions, evidence |
+| Observer | Independently verifies post-action actual state |
 
-### 8.3. Quy trình ra quyết định
+### 8.3. Decision Flow
 
-1. Nêu tín hiệu, scope, thời điểm và độ tin cậy.
-2. Đối chiếu trigger đã duyệt; xác định hard hay statistical.
-3. Xác định blast radius nếu tiếp tục.
-4. Chọn mitigation action và thứ tự thực hiện.
-5. IC ra lệnh; executor thực hiện và ghi T_apply.
-6. Signal owner xác minh T_effective và actual state.
-7. Đối chiếu user/business outcomes và residual.
-8. IC quyết định giữ mitigation, re-plan hoặc kết thúc incident.
+1. State signal, scope, timestamp, and confidence.
+2. Check against approved triggers; classify hard vs. statistical.
+3. Assess blast radius if continuing.
+4. Pick mitigation action and execution order.
+5. IC commands; executor runs and logs `T_apply`.
+6. Signal owner confirms `T_effective` and actual state.
+7. Reconcile user/business outcomes and residuals.
+8. IC decides whether to hold mitigation, re-plan, or close.
 
-Nếu action tự động đã được phê duyệt và hard trigger xảy ra, hệ thống có thể kích hoạt ngay; IC vẫn cần được thông báo và giữ quyền điều phối.
+Where pre-approved automation fires on a hard trigger, notify the IC immediately while preserving central command.
 
-## 9. Case study giả định: quay lại mitigation khi tăng tải worker gây regression
+## 9. Hypothetical Case Study: Returning to Mitigation When Worker Load Causes Regression
 
-> **Dịch vụ, số liệu, ngưỡng và thời gian trong case này là giả định đào tạo.** Không dùng làm SLO hoặc policy mặc định.
+> **All services, figures, thresholds, and timestamps here are hypothetical for training.** Never treat them as default production SLOs or policies.
 
-### 9.1. Bối cảnh
+### 9.1. Context
 
-Một dịch vụ checkout gặp DB pool exhaustion do worker reconciliation chạy đồng thời với traffic mới. Đội đã mitigation bằng cách:
-- Giảm worker concurrency từ 80 xuống 20.
-- Giới hạn provider calls ở 40 requests/giây.
-- Tạm dừng một replay lane.
-- Giữ checkout traffic ở mức bình thường có kiểm soát.
+A checkout service suffered DB pool exhaustion when reconciliation workers ran alongside live traffic. The team mitigated by:
+- Cutting worker concurrency from 80 to 20.
+- Capping provider calls at 40 requests/sec.
+- Pausing one replay lane.
+- Keeping checkout traffic controlled at normal levels.
 
-Sau 20 phút, checkout SLI và DB pool wait ổn định. Đội thử phục hồi bằng cách tăng concurrency worker từ 20 lên 35.
+After 20 minutes, checkout SLIs and DB pool wait stabilized. The team tested recovery by raising worker concurrency from 20 to 35.
 
-### 9.2. Baseline và trigger được duyệt
+### 9.2. Approved Baseline and Triggers
 
 Mitigation baseline:
 - Worker concurrency = 20.
 - Provider rate cap = 40 rps.
 - Replay lane = PAUSED.
-- Checkout traffic = 100% trong giới hạn admission control đã định.
-- DB pool wait p95 dưới 25 ms.
+- Checkout traffic = 100% within defined admission control bounds.
+- DB pool wait p95 < 25 ms.
 
-Recovery trigger:
-- DB pool wait p95 > 60 ms trong 2 cửa sổ 2 phút: dừng ramp và quay về concurrency 20.
-- Checkout p99 > 900 ms trong 2 cửa sổ 2 phút: quay về mitigation.
-- Checkout p99 > 1.500 ms bất kỳ lúc nào: hard fast stop.
-- Provider 429 > 5% trong 2 phút: giảm/pause worker.
-- Duplicate payment hoặc ledger mismatch nghiêm trọng: hard stop ngay.
+Return triggers:
+- DB pool wait p95 > 60 ms across two consecutive 2-minute windows: stop ramp and revert to concurrency 20.
+- Checkout p99 > 900 ms across two 2-minute windows: return to mitigation.
+- Checkout p99 > 1,500 ms at any time: immediate hard fast stop.
+- Provider 429s > 5% over 2 minutes: throttle/pause workers.
+- Duplicate payments or severe ledger mismatches: immediate hard stop.
 
-Recovery exit:
-- Concurrency 35 được giữ qua cửa sổ quan sát đã định.
-- Checkout SLI >= 99,5%, p99 <= 700 ms.
-- DB pool wait p95 <= 35 ms.
-- Provider 429 trong budget.
-- Retry amplification không tăng và không có correctness issue.
+Recovery exit criteria:
+- Concurrency 35 holds across defined observation window.
+- Checkout SLI ≥ 99.5%, p99 ≤ 700 ms.
+- DB pool wait p95 ≤ 35 ms.
+- Provider 429s within budget.
+- Zero rising retry amplification and zero correctness issues.
 
-### 9.3. Diễn biến thử nghiệm
+### 9.3. Test Execution
 
-| Thời điểm | Hành động/tín hiệu | Kết quả |
+| Time | Action / Signal | Outcome |
 | --- | --- | --- |
-| 10:00 | Mitigation baseline ổn định | Concurrency 20; DB wait p95 18 ms |
-| 10:20 | Bắt đầu recovery step | Tăng concurrency lên 35 |
-| 10:22 | DB wait p95 | 42 ms; còn dưới trigger |
-| 10:24 | DB wait p95 | 67 ms; cửa sổ đầu vượt 60 ms |
-| 10:26 | DB wait p95 | 72 ms; cửa sổ thứ hai vượt 60 ms |
-| 10:26 | IC kích hoạt RETURN TO MITIGATION | Dừng ramp; executor đưa concurrency về 20 |
-| 10:27 | Provider 429 | 6,2%; pause replay lane đã được giữ |
-| 10:29 | Config effective | Worker concurrency 20 trên toàn bộ scope |
-| 10:32 | DB wait p95 | 24 ms, xu hướng giảm |
-| 10:35 | Checkout p99 | 520 ms; SLI 99,7% |
-| 10:40 | Business outcomes | Không phát hiện ledger mismatch/duplicate trong scope đã mature |
-| 10:45 | IC review | Giữ mitigation, không thử tăng concurrency lại |
+| 10:00 | Mitigation baseline stable | Concurrency 20; DB wait p95 18 ms |
+| 10:20 | Start recovery step | Raise concurrency to 35 |
+| 10:22 | DB wait p95 | 42 ms; still below trigger |
+| 10:24 | DB wait p95 | 67 ms; first window exceeds 60 ms |
+| 10:26 | DB wait p95 | 72 ms; second window exceeds 60 ms |
+| 10:26 | IC triggers RETURN TO MITIGATION | Halt ramp; executor restores concurrency to 20 |
+| 10:27 | Provider 429 | 6.2%; replay lane remains paused |
+| 10:29 | Config effective | Concurrency 20 confirmed across whole scope |
+| 10:32 | DB wait p95 | 24 ms, trending down |
+| 10:35 | Checkout p99 | 520 ms; SLI 99.7% |
+| 10:40 | Business outcomes | Zero new mismatches/duplicates in mature scope |
+| 10:45 | IC review | Hold mitigation, do not retry concurrency increase |
 
-Tại 10:26, hai cửa sổ DB pool wait liên tiếp vượt ngưỡng đã duyệt. Đội dừng recovery dù checkout p99 chưa vượt hard threshold. Đây là leading signal cho thấy capacity headroom đang bị tiêu thụ.
+At 10:26, two consecutive DB pool wait windows breached the approved threshold. The team stopped recovery even though checkout p99 had not yet hit its hard cutoff—acting on a leading signal showing capacity headroom running out.
 
-### 9.4. Xác minh đã quay về mitigation
+### 9.4. Verifying Mitigation Returned
 
-Không chỉ kiểm tra lệnh set concurrency trả success. Đội xác minh:
-- Tất cả worker instances đang ở concurrency 20.
-- Replay lane vẫn PAUSED.
-- Provider rate cap vẫn 40 rps.
-- DB pool wait p95 trở về 24 ms.
-- Checkout p99/SLI đạt.
-- Không có worker cũ hoặc config drift giữ concurrency 35.
-- Business outcomes và ledger trong cohort đã mature không có sai lệch mới.
+The team did not rely merely on the concurrency command returning success. They verified:
+- All worker instances report concurrency 20.
+- Replay lane remains PAUSED.
+- Provider rate cap remains 40 rps.
+- DB pool wait p95 returned to 24 ms.
+- Checkout p99/SLIs meet targets.
+- No stale workers or config drift kept concurrency 35.
+- Business outcomes and ledgers in mature cohorts show no new discrepancies.
 
-T_apply của hành động quay về là 10:26; T_effective là 10:29 sau propagation. Cửa sổ xác minh mitigation bắt đầu từ 10:29, không phải 10:26.
+`T_apply` for returning was 10:26; `T_effective` was 10:29 after propagation. The mitigation verification window began at 10:29, not 10:26.
 
-### 9.5. Quyết định sau khi quay về
+### 9.5. Post-Return Decision
 
-IC giữ mitigation và chuyển recovery sang RE-PLAN. Đội điều tra:
-- Worker class nào tạo DB query nặng?
-- Connection pool có được chia sẻ với checkout?
-- Provider 429 có làm retry amplification tăng?
-- Concurrency 35 có được test dưới traffic peak không?
-- Có thể tách pool/bulkhead hoặc giảm cost mỗi job không?
+The IC holds mitigation and transitions recovery to RE-PLAN. The team investigates:
+- Which worker class issues heavy DB queries?
+- Is the connection pool shared with interactive checkout?
+- Did provider 429s drive up retry amplification?
+- Was concurrency 35 ever load-tested at peak traffic?
+- Can we isolate pools/bulkheads or reduce per-job DB cost?
 
-Recovery attempt tiếp theo cần thay đổi giả thuyết, ví dụ giới hạn DB-heavy worker riêng hoặc tối ưu query, sau đó canary lại. Không thử tăng concurrency 35 lần nữa khi chưa thay đổi điều kiện gây regression.
+The next recovery attempt must alter the hypothesis—such as capping DB-heavy workers separately or optimizing queries—then canary again. Never retry concurrency 35 unchanged.
 
-### 9.6. Timeline và số liệu tổng hợp
+### 9.6. Timeline and Summary Calculations
 
-Giả định quan sát trước recovery có 12.000 checkout requests trong 20 phút, 11.970 on-time:
+Pre-recovery observation had 12,000 checkout requests over 20 minutes with 11,970 on-time:
 
 ```text
 Baseline SLI = 11,970 / 12,000 * 100 = 99.75%
 ```
 
-Trong cửa sổ recovery 6 phút:
-- 3.600 requests.
-- 3.540 on-time.
-- SLI = 3.540 / 3.600 = 98,33%.
-- DB pool wait p95 vượt 60 ms trong hai cửa sổ 2 phút.
-- Provider 429 đạt 6,2%.
+During the 6-minute recovery window:
+- 3,600 requests.
+- 3,540 on-time.
+- SLI = 3,540 / 3,600 = 98.33%.
+- DB pool wait p95 exceeded 60 ms across two 2-minute windows.
+- Provider 429s hit 6.2%.
 
-Sau khi mitigation effective, cửa sổ 10 phút:
-- 6.000 requests.
-- 5.982 on-time.
-- SLI = 5.982 / 6.000 = 99,70%.
+Post-effective mitigation over a 10-minute window:
+- 6,000 requests.
+- 5,982 on-time.
+- SLI = 5,982 / 6,000 = 99.70%.
 - p99 = 520 ms.
 - DB pool wait p95 = 24 ms.
-- Không có hard correctness trigger trong cohort mature.
+- Zero hard correctness triggers in mature cohorts.
 
-Các số liệu cho thấy recovery candidate gây regression, còn mitigation baseline khôi phục behavior trong scope đã kiểm tra. Chúng không chứng minh nguyên nhân gốc đã được sửa; vì vậy IC giữ mitigation và re-plan.
+These numbers show the recovery candidate caused regression while the mitigation baseline restored behavior within checked scope. They do not prove the root cause is fixed, so the IC holds mitigation and re-plans.
 
-### 9.7. Truyền thông
+### 9.7. Communications
 
-**Khi dừng recovery:**
+**When halting recovery:**
 
-> Khi tăng tải worker, thời gian chờ cơ sở dữ liệu vượt ngưỡng đã xác định trong hai cửa sổ liên tiếp. Đội đã dừng bước phục hồi và đưa worker về mức giới hạn trước đó để bảo vệ giao dịch checkout. Chúng tôi đang kiểm tra chi phí xử lý và giới hạn tài nguyên trước lần thử tiếp theo.
+> While scaling worker load, database wait times exceeded defined thresholds across two consecutive windows. The team halted the recovery step and returned workers to prior limits to protect checkout transactions. We are inspecting processing costs and resource limits before attempting the next step.
 
-**Khi mitigation đã được xác minh:**
+**Once mitigation is verified:**
 
-> Worker đã trở lại mức concurrency an toàn và các chỉ số checkout/cơ sở dữ liệu đã về trong ngưỡng quan sát. Dịch vụ tiếp tục hoạt động với một số tác vụ nền bị giới hạn; đội đang lập kế hoạch phục hồi tiếp theo sau khi xử lý nguyên nhân gây quá tải.
+> Workers have returned to safe concurrency levels, and checkout and database metrics are back within monitored thresholds. The service continues operating with certain background tasks restricted; the team is planning next recovery steps after addressing the overload cause.
 
-## 10. Thực hiện quay lại mitigation theo từng loại thay đổi
+## 10. Returning to Mitigation by Change Type
 
-### 10.1. Feature flag hoặc chức năng mới
+### 10.1. Feature Flags or New Features
 
-- Dừng ramp và ghi cohort/version.
-- Tắt flag ở đúng scope.
-- Xác minh mọi instance nhận flag state.
-- Kiểm tra side effects đã xảy ra trước khi tắt.
-- Theo dõi request path cũ và dependency.
-- Không bật lại cho đến khi có test và trigger mới.
+- Stop ramping and log cohorts/versions.
+- Turn off flag across target scope.
+- Confirm every instance received the flag state.
+- Check side effects written prior to disable.
+- Watch legacy request paths and dependencies.
+- Keep off until new tests and triggers are ready.
 
-Nếu feature đã ghi dữ liệu theo format mới, code path cũ có thể không tương thích. Cần compatibility adapter hoặc roll-forward.
+If the feature wrote data in a new schema format, legacy paths may fail to parse it—add compatibility adapters or roll forward.
 
-### 10.2. Worker, queue và replay
+### 10.2. Workers, Queues, and Replays
 
-- Pause replay/redrive lane.
-- Giảm concurrency/rate về baseline.
-- Giữ logical operation state, không ACK/skip để làm queue giảm.
-- Kiểm tra in-flight jobs và worker lease.
+- Pause replay/redrive lanes.
+- Lower concurrency/rates back to baseline.
+- Preserve logical operation states—never ACK/skip just to empty queues.
+- Inspect in-flight jobs and worker leases.
 - Reconcile UNKNOWN side effects.
-- Giữ retry budget và DLQ owner.
-- Xác minh foreground capacity.
+- Retain retry budgets and DLQ owners.
+- Confirm foreground capacity.
 
-Không kill worker mù khi nó đang giữa side effect; dùng graceful pause/drain hoặc fencing tùy semantics.
+Never kill workers blindly mid-side-effect; use graceful pause/drain or fencing per semantics.
 
-### 10.3. Routing, failover và region
+### 10.3. Routing, Failovers, and Regions
 
-- Dừng traffic ramp sang region mới.
-- Xác minh region nhận traffic có đủ capacity.
-- Shift traffic về known-good route nếu còn khỏe.
-- Kiểm tra session affinity, DNS propagation và connection draining.
-- Tránh failback tự động nếu region cũ vẫn suy giảm.
-- Xác minh traffic distribution thực tế và dependency health.
+- Halt traffic ramps into the recovering region.
+- Confirm healthy capacity in the receiving region.
+- Shift traffic back to known-good healthy routes.
+- Verify session affinity, DNS propagation, and connection draining.
+- Avoid automatic failback while old regions stay degraded.
+- Verify actual traffic distribution and dependency health.
 
-Failback có thể tạo thêm tải vào region vừa phục hồi; cần capacity gate và staged shift.
+Failbacks add sudden load onto recovering regions; require capacity gates and staged shifts.
 
-### 10.4. Database và schema
+### 10.4. Databases and Schemas
 
-- Dừng migration/write path gây lỗi nếu an toàn.
-- Không revert schema destructive khi binary/data đã phụ thuộc.
-- Giữ backup/transaction evidence.
-- Dùng compatibility layer hoặc roll-forward migration đã kiểm thử.
-- Đối soát dữ liệu và lock/connection state.
-- Xác minh read/write paths trước khi mở traffic.
+- Stop faulty migrations/write paths if safe.
+- Never revert destructive schemas while binaries/data depend on them.
+- Preserve backups and transaction evidence.
+- Use compatibility layers or tested roll-forward migrations.
+- Reconcile data and inspect locks/connections.
+- Verify read/write paths before reopening traffic.
 
-Đổi binary không tự khôi phục dữ liệu đã bị thay đổi.
+Swapping binaries never reverts mutated database rows.
 
-### 10.5. Provider hoặc external dependency
+### 10.5. Providers or External Dependencies
 
-- Giảm rate/concurrency theo quota.
-- Tuân Retry-After.
-- Pause noncritical workloads.
-- Dùng fallback provider chỉ khi data/ordering/authorization semantics tương thích.
-- Reconcile requests UNKNOWN.
-- Theo dõi quota reset, circuit breaker và provider health.
+- Cut rates/concurrency to match quotas.
+- Honor `Retry-After`.
+- Pause non-critical workloads.
+- Fail over to backup providers only when data/ordering/authorization semantics match.
+- Reconcile UNKNOWN requests.
+- Watch quota resets, circuit breakers, and provider health.
 
-Không chuyển tải sang provider dự phòng nếu chưa biết quota và failure mode của provider đó.
+Never shift load to a backup provider without knowing its quotas and failure modes.
 
-## 11. Khi rollback thất bại hoặc chỉ thành công một phần
+## 11. When Rollbacks Fail or Only Partially Succeed
 
-### 11.1. Partial return
+### 11.1. Partial Return
 
-Một số instance có thể đã quay về mitigation, số khác vẫn chạy recovery candidate. Cần:
-- Dừng mở rộng traffic.
-- Xác định instance/config/version thực tế.
-- Chốt một trạng thái an toàn cho từng cohort.
-- Drain hoặc isolate instance lệch.
-- Không cho mixed-version traffic nếu schema/protocol không tương thích.
-- Ghi rõ phần chưa thể quay về.
+Some instances return to mitigation while others keep running the recovery candidate. Actions:
+- Freeze traffic expansion.
+- Identify actual running instances/configs/versions.
+- Lock a single safe state per cohort.
+- Drain or isolate drifted instances.
+- Block mixed-version traffic if schemas/protocols conflict.
+- Explicitly document parts that failed to revert.
 
-### 11.2. Mitigation action không có hiệu lực
+### 11.2. Mitigation Action Fails to Take Effect
 
-Nếu lệnh pause worker thành công nhưng worker vẫn xử lý:
-- Kiểm tra queue lease, in-flight, consumer group và process thực tế.
-- Dùng fencing/revoke token nếu cần.
-- Chặn admission hoặc isolate dependency theo runbook.
-- Giữ evidence trước khi force terminate.
-- Escalate nếu không thể đảm bảo side effect.
+If pausing workers succeeds at the CLI while workers keep running:
+- Inspect queue leases, in-flight jobs, consumer groups, and live processes.
+- Apply fencing / revoke tokens if needed.
+- Block admission or isolate dependencies per runbook.
+- Preserve evidence prior to force-terminating.
+- Escalate if side effects cannot be guaranteed safe.
 
-Nếu traffic shift không có hiệu lực, kiểm tra DNS/cache/connection pool và load balancer state. Đừng lặp lệnh cùng một cách mà không kiểm tra effective state.
+If traffic shifts do not take effect, inspect DNS, caches, connection pools, and load balancers. Never keep repeating the same command without inspecting effective state.
 
-### 11.3. Khi không thể quay về trạng thái cũ
+### 11.3. When Returning to the Old State Is Impossible
 
-Có thể trạng thái cũ không còn khả thi vì:
-- Schema đã đổi không tương thích.
-- Provider đã commit side effect.
-- Data migration đã hoàn tất.
-- Region cũ đã mất capacity.
-- Certificate/secret cũ đã hết hạn.
-- Feature flag phụ thuộc dữ liệu mới.
+Old states may be unreachable when:
+- Incompatible schema migrations completed.
+- External providers committed side effects.
+- Data migrations finished.
+- Old regions lost capacity.
+- Old certificates/secrets expired.
+- Feature flags depend on newly written data formats.
 
-Khi đó, chọn **safe forward state**:
-- Pause writes/traffic liên quan.
-- Giới hạn chức năng.
-- Roll-forward fix.
-- Tách cohort.
-- Chuyển sang read-only/degraded mode.
-- Reconcile/compensate theo business approval.
+In such cases, choose a **safe forward state**:
+- Pause affected writes/traffic.
+- Restrict capabilities.
+- Deploy a roll-forward fix.
+- Isolate cohorts.
+- Switch to read-only/degraded mode.
+- Reconcile/compensate with business approval.
 
-Ghi rõ đây là một mitigation mới, không gọi nhầm là rollback thành công.
+Label this explicitly as a new mitigation—never misreport it as a completed rollback.
 
-## 12. Quan sát sau khi quay về mitigation
+## 12. Post-Return Monitoring
 
-### 12.1. Xác minh actual state
+### 12.1. Confirm Actual State
 
-Theo dõi:
-- Effective config/version/feature flags.
-- Traffic distribution và request volume.
-- Worker concurrency, queue pause state và in-flight.
+Monitor:
+- Effective configs, versions, and feature flags.
+- Actual traffic distribution and request volume.
+- Worker concurrency, queue pause states, and in-flight jobs.
 - DB/provider/resource headroom.
-- SLI, latency, errors và rejected demand.
-- Data correctness, operation ledger và reconciliation.
-- Telemetry coverage và alert status.
+- SLIs, latency, errors, and rejected demand.
+- Data correctness, operation ledgers, and reconciliation.
+- Telemetry coverage and alert health.
 
-Xác nhận action đã thực thi và trạng thái có hiệu lực. T_apply không bằng T_effective.
+Verify both execution and effectiveness: `T_apply` does not equal `T_effective`.
 
-### 12.2. Cửa sổ xác minh mitigation
+### 12.2. Mitigation Verification Window
 
-Cửa sổ này phải bao phủ:
-- Thời gian propagation.
-- Tín hiệu nhanh sau khi quay về.
-- Cohort/business outcomes có maturity lag.
-- Dependency retry/recovery cycle.
-- Chu kỳ gây lỗi đã được biết nếu cần.
+Cover:
+- Propagation time.
+- Fast signals post-return.
+- Business cohorts with maturity lag.
+- Dependency retry/recovery cycles.
+- Known failure triggers where relevant.
 
-Không dùng một thời gian cố định cho mọi incident. Nếu mitigation là tắt feature có lỗi tức thời, fast window có thể đủ cho service signals nhưng business outcomes vẫn cần chờ. Nếu lỗi theo batch, phải theo dõi batch hoặc bàn giao residual.
+Avoid one fixed duration for every incident. Disabling an instant-error feature may clear service signals rapidly while business outcomes still mature. Scheduled batch bugs require watching the batch or handing off residuals.
 
-### 12.3. Phân biệt mitigation stable và root cause fixed
+### 12.3. Distinguish Mitigation Stable from Root Cause Fixed
 
-- **Mitigation stable:** tác động đã được kiểm soát trong scope; dịch vụ vận hành ở degraded/limited mode.
-- **Root cause fixed:** nguyên nhân đã được xử lý và kiểm chứng bằng test/evidence.
-- **Recovery complete:** các chức năng/SLI/business outcomes đã trở lại tiêu chí mục tiêu.
-- **Residual monitoring:** các rủi ro hoặc tác vụ còn lại đã được giao owner và ngưỡng tái mở.
+- **Mitigation stable:** impact controlled within scope; service runs in degraded/limited mode.
+- **Root cause fixed:** underlying defect resolved and proven via tests/evidence.
+- **Recovery complete:** capabilities/SLIs/business outcomes meet target criteria.
+- **Residual monitoring:** remaining risks/tasks handed off with owners and reopen thresholds.
 
-Đừng tuyên bố root cause fixed chỉ vì rollback làm chỉ số xanh. Rollback có thể chỉ tránh kích hoạt đường lỗi.
+Never claim "root cause fixed" merely because rollback turned metrics green. Rollback may simply avoid hitting the buggy path.
 
-## 13. Mẫu runbook và decision record
+## 13. Runbook and Decision Record Templates
 
-### 13.1. Mẫu YAML quay về mitigation
+### 13.1. Return-to-Mitigation YAML Template
 
-Mẫu dưới đây phục vụ đào tạo, không phải cấu hình production:
+Training material only, not production configuration:
 
 ```yaml
 service: checkout
@@ -769,7 +769,7 @@ audit:
   residual_owner: "required"
 ```
 
-### 13.2. Mẫu decision record
+### 13.2. Decision Record Template
 
 ```text
 Incident / recovery attempt / change ID:
@@ -789,7 +789,7 @@ Mitigation verification window / result:
 Next review / recovery hypothesis / re-escalation:
 ```
 
-### 13.3. Mẫu rollback verification
+### 13.3. Rollback Verification Template
 
 ```text
 [ ] Recovery rollout stopped; no new cohort receives change.
@@ -804,11 +804,11 @@ Next review / recovery hypothesis / re-escalation:
 [ ] IC records T_apply, T_effective and decision evidence.
 ```
 
-## 14. Truy vấn và chỉ số minh họa
+## 14. Illustrative Queries and Metrics
 
-Metric và label dưới đây là ví dụ giả định. Cần xác minh metric type, semantics, scope, cardinality, scrape/ingest lag và retention trước khi dùng. Không chạy query nặng trên hệ thống đang suy giảm.
+Metrics and labels below are hypothetical examples. Confirm types, semantics, scope, cardinality, scrape/ingest lag, and retention first. Never run heavy queries on degraded systems.
 
-### 14.1. So sánh canary với control
+### 14.1. Canary vs. Control Comparison
 
 ```promql
 sum by (cohort) (
@@ -823,9 +823,9 @@ clamp_min(
 )
 ```
 
-Canary/control phải cùng định nghĩa failure, cùng route/workload và cùng cửa sổ. Shared dependency có thể làm control bị ảnh hưởng; kết hợp resource metrics.
+Canary and control must share failure definitions, routes/workloads, and windows. Shared dependencies can degrade control too; pair with resource metrics.
 
-### 14.2. p99 theo cohort
+### 14.2. p99 by Cohort
 
 ```promql
 histogram_quantile(
@@ -836,9 +836,9 @@ histogram_quantile(
 )
 ```
 
-Xem observation count cùng percentile. Không dùng p99 từ volume quá thấp như một hard conclusion.
+Check observation counts alongside percentiles. Never draw hard conclusions from tiny-volume p99s.
 
-### 14.3. Capacity và provider pressure
+### 14.3. Capacity and Provider Pressure
 
 ```promql
 max by (pool) (
@@ -852,9 +852,9 @@ sum by (provider, outcome) (
 )
 ```
 
-Nếu provider metric chỉ đếm attempts, tách retry attempts khỏi logical operations. Rate tăng có thể là retry amplification chứ không phải business demand tăng.
+If provider counters count raw attempts, separate retries from logical operations. Rising call rates may reflect retry amplification rather than business demand.
 
-### 14.4. Effective configuration
+### 14.4. Effective Configuration
 
 ```promql
 max by (service, region, version) (
@@ -862,218 +862,217 @@ max by (service, region, version) (
 )
 ```
 
-Metric này chỉ hữu ích nếu exporter phản ánh config đã áp dụng tại process/traffic path. Đối chiếu deployment/control plane và actual request labels; command accepted không chứng minh mọi instance đã hội tụ.
+Useful only if exporters report active runtime configs at process/traffic paths. Cross-check control-plane state with actual request labels; command acceptance does not prove convergence.
 
-### 14.5. Tín hiệu hard safety
+### 14.5. Hard Safety Signals
 
 ```promql
 increase(confirmed_duplicate_financial_effect_total[5m])
 ```
 
-Nếu counter tăng, kích hoạt quy trình safety tương ứng ngay; không đợi hết cửa sổ thống kê. Xác minh metric không bị reset/mất series và đối chiếu ledger.
+If this increments, trigger safety workflows immediately without waiting out statistical windows. Verify metrics did not reset or drop series, and reconcile against ledgers.
 
-## 15. Truyền thông và handoff
+## 15. Communication and Handoff
 
-### 15.1. Khi quay lại mitigation
+### 15.1. When Returning to Mitigation
 
-> Bước phục hồi vừa thử đã làm một số chỉ số tài nguyên vượt ngưỡng đã thống nhất. Đội đã dừng rollout và đưa dịch vụ về phương án giảm thiểu trước đó để bảo vệ các giao dịch đang hoạt động. Chức năng/tác vụ liên quan tiếp tục bị giới hạn trong khi nhóm kiểm tra nguyên nhân và chuẩn bị bước phục hồi tiếp theo.
+> A recovery step caused resource indicators to exceed agreed thresholds. The team halted the rollout and reverted the service to its prior mitigation baseline to protect active transactions. Affected functions/tasks remain restricted while we investigate the cause and prepare the next recovery step.
 
-### 15.2. Khi mitigation chưa thể xác minh hoàn toàn
+### 15.2. When Mitigation Cannot Yet Be Fully Verified
 
-> Các thao tác đưa cấu hình về mức giảm thiểu đã được thực hiện, nhưng một số instance/worker vẫn đang trong quá trình hội tụ. Đội đang kiểm tra trạng thái thực tế và giữ giới hạn traffic liên quan cho đến khi xác nhận toàn bộ phạm vi an toàn.
+> Actions to restore mitigation settings have been executed, though some instances/workers are still converging. The team is verifying actual runtime state and keeping related traffic limits in place until full scope safety is confirmed.
 
-### 15.3. Khi giữ mitigation và re-plan
+### 15.3. When Holding Mitigation and Re-Planning
 
-> Dịch vụ đang ổn định trong phương án giảm thiểu hiện tại. Lần thử phục hồi vừa rồi cho thấy giới hạn tài nguyên chưa đủ cho mức tải mục tiêu; đội sẽ điều chỉnh cách xử lý và chỉ thử lại sau khi có bằng chứng về capacity và điều kiện dừng.
+> The service is stable under current mitigations. Our recent recovery attempt showed resource capacity cannot yet support target load; the team will adjust remediation and retry only once capacity evidence and clear stop conditions are verified.
 
 ### 15.4. Handoff
 
-Handoff phải ghi:
-- Mitigation baseline và trạng thái effective.
-- Recovery candidate đã dừng ở đâu.
-- Trigger đã xảy ra, giá trị và evidence.
-- Những chức năng/tác vụ vẫn degraded.
-- Dashboard/alerts và owner.
-- Residual data/business reconciliation.
-- Re-escalation threshold.
-- Điều kiện và owner cho recovery attempt tiếp theo.
+Handoffs must document:
+- Mitigation baseline and effective state.
+- Where the recovery candidate halted.
+- Which trigger fired, values, and evidence.
+- Which capabilities/tasks remain degraded.
+- Dashboards/alerts and owners.
+- Residual data/business reconciliations.
+- Re-escalation thresholds.
+- Preconditions and owners for the next recovery attempt.
 
-Không nói “rollback thành công” nếu chỉ có lệnh đã chạy mà chưa xác minh actual state.
+Never say "rollback succeeded" solely because a command ran without verifying actual state.
 
-## 16. Postmortem không đổ lỗi và game day
+## 16. Blameless Postmortems and Game Days
 
-### 16.1. Câu hỏi hồi cứu
+### 16.1. Postmortem Questions
 
-- Trigger quay lại mitigation có được định nghĩa trước recovery không?
-- Ngưỡng có dựa trên SLO/capacity/business risk hay đặt tùy ý?
-- Có hard safety signal nào bị trì hoãn vì chờ statistical window?
-- Mitigation baseline có thể tái lập và effective state có được lưu?
-- Rollback có tương thích schema/data và external side effects?
-- Canary đủ mẫu và có đại diện cho cohort?
-- Shared dependency có làm control cohort bị ảnh hưởng?
-- Recovery có thay đổi nhiều biến cùng lúc?
-- Có hysteresis/cooldown và review time hợp lý?
-- Lệnh quay về thành công nhưng actual state có hội tụ không?
-- Có partial rollback hoặc worker cũ tiếp tục ghi?
-- Vì sao root cause chưa được sửa nhưng đội đã thử lại cùng cách?
-- Handoff có owner và re-escalation threshold?
+- Were return-to-mitigation triggers defined before attempting recovery?
+- Were thresholds grounded in SLOs/capacity/business risks or arbitrary guesses?
+- Were any hard safety signals delayed waiting for statistical windows?
+- Was the mitigation baseline reproducible and its effective state recorded?
+- Were rollbacks compatible with schemas/data and external side effects?
+- Did canaries hold adequate samples and represent target cohorts?
+- Did shared dependencies pollute control cohorts?
+- Did recovery steps change multiple variables simultaneously?
+- Were hysteresis, cooldowns, and review times reasonable?
+- Did actual state converge after return commands succeeded?
+- Were there partial rollbacks or stale workers still writing?
+- Why did the team retry the same step before fixing the underlying cause?
+- Did handoffs name owners and re-escalation thresholds?
 
-Không viết “người trực rollback chậm” như kết luận duy nhất. Tìm hiểu vì sao alert không có hard gate, quyền dừng không rõ, mitigation không được lưu dưới dạng baseline hoặc rollback chưa được kiểm thử.
+Never write "on-call rolled back too slowly" as the sole conclusion. Examine missing hard-gate alerts, unclear stop authority, unsaved mitigation baselines, or untested rollback procedures.
 
-### 16.2. Hành động cải tiến có thể kiểm định
+### 16.2. Verifiable Improvement Actions
 
-| Phát hiện | Cải tiến | Cách xác minh |
+| Finding | Improvement | Verification Method |
 | --- | --- | --- |
-| Không có trigger cụ thể | Return criteria theo signal/scope/threshold/action | Tabletop đưa ra số liệu và yêu cầu quyết định |
-| Mitigation không tái lập | Lưu baseline/config snapshot và runbook | Game day khôi phục đúng baseline |
-| Rollback binary không tương thích schema | Compatibility matrix và roll-forward plan | Test rollback sau migration |
-| Canary thiếu mẫu | Sample floor/cohort plan | Test low-volume canary |
-| Shared dependency che control | Resource-level signals và cohort isolation | Inject tải canary dùng chung DB |
-| Flapping giữa recovery/mitigation | Hysteresis/cooldown/review gate | Tạo metric dao động quanh threshold |
-| Lệnh rollback chạy nhưng state chưa effective | Verify config/traffic/worker actual state | Staged rollout có propagation delay |
-| Hard safety không dừng ngay | Tách hard triggers khỏi statistical windows | Inject duplicate/data mismatch |
-| Worker cũ vẫn chạy | Pause/fencing/lease validation | Worker cũ thử ghi sau return |
-| Handoff thiếu residual owner | Decision record và handoff template | Tabletop đổi ca |
+| Missing concrete triggers | Return criteria with signal/scope/threshold/action | Tabletop presenting metrics requiring a stop/return call |
+| Non-reproducible mitigation | Save baseline/config snapshots and runbooks | Game day restoring exact baseline |
+| Binary rollback incompatible with schema | Compatibility matrix and roll-forward plans | Post-migration rollback test |
+| Canary lacked samples | Sample floors and cohort plans | Low-volume canary test |
+| Shared dependency skewed control | Resource-level signals and cohort isolation | Inject canary load sharing a DB |
+| Flapping between recovery/mitigation | Hysteresis, cooldowns, review gates | Oscillate metrics around threshold |
+| Return command ran, state lagged | Verify effective config/traffic/worker states | Staged rollout with propagation lag |
+| Hard safety waited out window | Separate hard triggers from statistical windows | Inject duplicate/data mismatch |
+| Stale workers kept writing | Pause/fencing/lease validation | Stale worker writes post-return |
+| Handoff lacked residual owners | Decision record and handoff templates | Shift-change tabletop |
 
-### 16.3. Game day quay lại mitigation
+### 16.3. Return-to-Mitigation Game Day
 
-Trong sandbox/staging hoặc phạm vi được duyệt:
+In sandbox/staging or an approved scope:
 
-1. Khởi động từ mitigation baseline đã lưu.
-2. Tạo recovery canary cho một cohort nhỏ.
-3. Tăng tải worker để DB pool wait vượt trigger.
-4. Yêu cầu observer phát hiện đúng scope, sample và thời điểm.
-5. IC ra lệnh RETURN TO MITIGATION.
-6. Executor dừng ramp và khôi phục concurrency/rate/feature state.
-7. Làm chậm config propagation ở một instance để kiểm tra partial rollback.
-8. Cho worker cũ tiếp tục chạy để kiểm tra fencing/lease.
-9. Inject duplicate/data safety event để xác minh hard stop không chờ cửa sổ.
-10. Đối chiếu actual config, traffic, dependency, SLI và business outcomes.
-11. Viết communication, decision record, handoff và blameless postmortem.
+1. Start from a saved mitigation baseline.
+2. Launch a recovery canary on a small cohort.
+3. Raise worker load until DB pool wait breaches its trigger.
+4. Require observers to identify exact scope, samples, and timestamps.
+5. IC orders RETURN TO MITIGATION.
+6. Executor stops the ramp and restores concurrency/rate/feature states.
+7. Delay config propagation on one instance to test partial-rollback detection.
+8. Keep an older worker alive to verify fencing/lease blocks.
+9. Inject a duplicate/data safety event to verify immediate hard stops without waiting out windows.
+10. Reconcile actual configs, traffic, dependencies, SLIs, and business outcomes.
+11. Draft communications, decision records, handoffs, and a blameless postmortem.
 
-Không gây tải hoặc side effect thật trên production nếu chưa có authorization, scope, stop conditions và rollback được duyệt.
+Never generate production load or real side effects without explicit authorization, scope, stop conditions, and approved rollback.
 
-## 17. Checklist trực on-call
+## 17. On-Call Checklist
 
-- [ ] Mitigation baseline hiện tại có artifact/config/flag/traffic/worker state.
-- [ ] Recovery hypothesis và cohort đã được chốt.
-- [ ] Trigger hard safety, user impact, capacity, dependency và correctness được phân loại.
-- [ ] Mỗi trigger có signal, scope, threshold, duration/sample, action và verification.
-- [ ] Hard triggers có hành động tức thời, không chờ cửa sổ.
-- [ ] Blast radius và phạm vi return đã rõ.
-- [ ] Rollback/roll-forward/failback/feature disable được chọn theo compatibility.
-- [ ] Data migration và external side effects đã được đánh giá.
-- [ ] Mitigation path đã được thử nghiệm và có owner/quyền thực hiện.
-- [ ] Canary/staged rollout có sample, observation window và exit criteria.
-- [ ] Không thay đổi nhiều biến không liên quan cùng lúc.
-- [ ] Hysteresis/cooldown không trì hoãn hard stop.
-- [ ] Khi trigger xảy ra, rollout được freeze và action return được ghi nhận.
-- [ ] T_apply và T_effective được phân biệt.
-- [ ] Actual config, traffic, workers và dependencies được xác minh.
-- [ ] Partial rollback/config drift/stale worker được kiểm tra.
-- [ ] Business outcomes, data correctness và side effects được đối soát.
-- [ ] IC ghi quyết định, evidence, residual và next recovery hypothesis.
-- [ ] Handoff có owner, deadline, dashboard và re-escalation threshold.
+- [ ] Current mitigation baseline captures artifact/config/flag/traffic/worker states.
+- [ ] Recovery hypothesis and cohort locked.
+- [ ] Hard safety, user impact, capacity, dependency, and correctness triggers classified.
+- [ ] Every trigger specifies signal, scope, threshold, duration/sample, action, and verification.
+- [ ] Hard triggers execute immediately without waiting out windows.
+- [ ] Blast radius and return scope clearly bounded.
+- [ ] Rollback, roll-forward, failback, or feature disable chosen per compatibility.
+- [ ] Data migrations and external side effects evaluated.
+- [ ] Mitigation path tested with clear owner and execution authority.
+- [ ] Canary/staged rollout specifies samples, observation windows, and exit criteria.
+- [ ] No unrelated variables changed simultaneously.
+- [ ] Hysteresis/cooldowns never delay hard stops.
+- [ ] On trigger breach, rollout froze and return action logged.
+- [ ] `T_apply` and `T_effective` distinguished.
+- [ ] Actual configs, traffic, workers, and dependencies verified.
+- [ ] Checked for partial rollbacks, config drift, and stale workers.
+- [ ] Business outcomes, data correctness, and side effects reconciled.
+- [ ] IC logged decisions, evidence, residuals, and next recovery hypothesis.
+- [ ] Handoff lists owners, deadlines, dashboards, and re-escalation thresholds.
 
-## 18. Bài tập tự kiểm tra và gợi ý đáp án
+## 18. Self-Check Exercises and Suggested Answers
 
-**Bài 1 – DB pool trigger.** DB pool wait p95 vượt 60 ms trong hai cửa sổ 2 phút, trong khi checkout SLI vẫn đạt. Có nên tiếp tục ramp?
+**Exercise 1 – DB pool trigger.** DB pool wait p95 exceeds 60 ms across two 2-minute windows while checkout SLI still passes. Continue ramping?
 
-**Gợi ý:** Không nếu đây là trigger đã duyệt. Dừng ramp và quay về worker cap an toàn; pool wait là leading signal báo headroom đang cạn.
+**Hint:** No, if that is an approved trigger. Stop ramping and revert to safe worker caps; pool wait is a leading signal of shrinking headroom.
 
-**Bài 2 – Hard safety.** Phát hiện một duplicate capture đã xác nhận. Có chờ thêm cửa sổ để chắc chắn không?
+**Exercise 2 – Hard safety.** A confirmed duplicate capture appears. Wait another window to be sure?
 
-**Gợi ý:** Không. Hard safety trigger yêu cầu dừng ngay, bảo toàn evidence và reconciliation/payment response.
+**Hint:** No. Hard safety triggers stop immediately, preserve evidence, and trigger reconciliation/payment workflows.
 
-**Bài 3 – Trigger mơ hồ.** Runbook ghi “rollback nếu latency xấu”. Thiếu thông tin nào?
+**Exercise 3 – Vague trigger.** A runbook states "roll back if latency looks bad." What is missing?
 
-**Gợi ý:** Signal/metric, scope, threshold, duration/sample, action, owner và cách xác minh effective state.
+**Hint:** Signal/metric, scope, threshold, duration/sample, exact action, owner, and effective-state verification.
 
-**Bài 4 – T_apply/T_effective.** Lệnh return chạy 10:26, config propagation hoàn tất 10:29. Bắt đầu xác minh mitigation từ lúc nào?
+**Exercise 4 – `T_apply` / `T_effective`.** Return command runs at 10:26; config propagation completes at 10:29. When does mitigation verification begin?
 
-**Gợi ý:** Từ 10:29 trong scope đã hội tụ, hoặc theo từng instance/region nếu thời gian khác nhau.
+**Hint:** At 10:29 within converged scope, or per instance/region if convergence lags unevenly.
 
-**Bài 5 – Schema destructive.** Binary mới đã migrate schema không tương thích ngược. Có nên rollback binary ngay?
+**Exercise 5 – Destructive schema.** New binary ran a backward-incompatible schema migration. Roll back binary right away?
 
-**Gợi ý:** Không nếu binary cũ không đọc được schema. Dừng writes liên quan, dùng compatibility/roll-forward fix và kiểm tra data state.
+**Hint:** No, if the old binary cannot read the new schema. Pause related writes, apply compatibility or roll-forward fixes, and verify data state.
 
-**Bài 6 – Feature flag.** Feature mới gây lỗi và chưa tạo side effect không đảo ngược. Hành động return phù hợp?
+**Exercise 6 – Feature flag.** A new feature errors out without irreversible side effects. Appropriate return action?
 
-**Gợi ý:** Dừng ramp, tắt flag trong scope, xác minh propagation và theo dõi user/dependency outcomes.
+**Hint:** Stop ramping, turn off the flag in scope, verify propagation, and monitor user/dependency outcomes.
 
-**Bài 7 – Canary thiếu mẫu.** Canary 1% chỉ có 8 requests trong 10 phút. p99 xanh. Có đủ bằng chứng advance?
+**Exercise 7 – Low-sample canary.** 1% canary got only 8 requests in 10 minutes; p99 is green. Enough evidence to advance?
 
-**Gợi ý:** Không. Sample quá nhỏ; HOLD, tăng thời gian/cohort có kiểm soát hoặc dùng synthetic evidence được chấp thuận.
+**Hint:** No. Sample is too tiny; HOLD, extend duration/cohort carefully, or gather approved synthetic evidence.
 
-**Bài 8 – Shared dependency.** Canary và control cùng dùng DB; canary làm DB bão hòa khiến cả hai xấu. So sánh cohort có đủ không?
+**Exercise 8 – Shared dependency.** Canary and control share a DB; canary saturates DB, degrading both. Is cohort comparison alone enough?
 
-**Gợi ý:** Không độc lập. Phải xem resource-level signals, blast radius và giới hạn canary; có thể STOP nếu shared dependency bị đe dọa.
+**Hint:** Not independent. Watch resource-level signals, blast radius, and canary limits; STOP if shared dependencies are threatened.
 
-**Bài 9 – Hysteresis.** p99 dao động 490–510 ms quanh threshold 500 ms. Cần cơ chế gì?
+**Exercise 9 – Hysteresis.** p99 oscillates 490–510 ms around a 500 ms threshold. What defense is needed?
 
-**Gợi ý:** Hysteresis với ngưỡng vào/ra khác nhau, consecutive windows và cooldown; hard stop vẫn tách riêng.
+**Hint:** Hysteresis with separate enter/exit thresholds, consecutive windows, and cooldowns—keeping hard stops separate.
 
-**Bài 10 – Cooldown.** Sau khi quay về mitigation, có nên thử lại cùng concurrency sau 1 phút dù chưa điều tra?
+**Exercise 10 – Cooldown.** One minute after returning to mitigation, retry the exact same concurrency without investigating?
 
-**Gợi ý:** Không. Chờ propagation/verification, xác định nguyên nhân regression và chỉ thử lại khi hypothesis hoặc điều kiện đã thay đổi.
+**Hint:** No. Wait for propagation/verification, diagnose the regression, and retry only once hypotheses or conditions change.
 
-**Bài 11 – Provider 429.** Provider 429 vượt 5% trong 2 phút. Worker có nên tiếp tục retry nhanh?
+**Exercise 11 – Provider 429.** Provider 429s pass 5% over 2 minutes. Should workers keep retrying quickly?
 
-**Gợi ý:** Không. Giảm/pause worker, tuân Retry-After và bảo vệ quota; retry nhanh có thể khuếch đại tải.
+**Hint:** No. Throttle/pause workers, honor `Retry-After`, and protect quotas; fast retries amplify load.
 
-**Bài 12 – Aggregate SLI.** Global SLI 99,8% nhưng một region canary có 98,0%. Quyết định?
+**Exercise 12 – Aggregate SLI.** Global SLI is 99.8%, yet one canary region hits 98.0%. Decision?
 
-**Gợi ý:** Phân tách cohort và đánh giá blast radius. Nếu trigger region đã vi phạm, dừng/return cohort đó; aggregate không che được lỗi cục bộ.
+**Hint:** Segment cohorts and assess blast radius. If the regional trigger breached, stop/revert that cohort; global averages cannot mask local failures.
 
-**Bài 13 – Traffic rejection.** SLI tăng sau khi admission control từ chối 40% requests. Có thể xác nhận recovery?
+**Exercise 13 – Traffic rejection.** SLI climbed after admission control dropped 40% of requests. Confirm recovery?
 
-**Gợi ý:** Không. Đo rejected/deferred demand và user journey; success ratio trên phần được nhận có thể gây hiểu nhầm.
+**Hint:** No. Track rejected/deferred demand and user journeys; success rates over admitted traffic mislead.
 
-**Bài 14 – Partial rollback.** 90% instances đã về mitigation, 10% vẫn chạy recovery candidate. Có thể báo rollback hoàn tất?
+**Exercise 14 – Partial rollback.** 90% of instances reverted to mitigation while 10% stay on the recovery candidate. Report rollback done?
 
-**Gợi ý:** Không. Freeze rollout, isolate/đưa phần còn lại về safe state, xác minh actual config và mixed-version compatibility.
+**Hint:** No. Freeze rollout, isolate/revert remaining instances, verify actual configs, and check mixed-version compatibility.
 
-**Bài 15 – Worker pause.** Lệnh pause queue thành công nhưng in-flight worker vẫn ghi dữ liệu. Cần kiểm tra gì?
+**Exercise 15 – Worker pause.** Pause queue succeeded, yet an in-flight worker keeps writing. What to inspect?
 
-**Gợi ý:** Lease, in-flight state, fencing token và side effect. Không kill mù; dừng an toàn và reconcile operations đang chạy.
+**Hint:** Leases, in-flight states, fencing tokens, and side effects. Never kill blindly; stop safely and reconcile active work.
 
-**Bài 16 – Region failback.** Region cũ vừa hồi phục nhưng chưa có headroom cho traffic toàn phần. Có chuyển 100% traffic về đó?
+**Exercise 16 – Region failback.** Recovered region lacks headroom for full traffic yet. Shift 100% traffic back?
 
-**Gợi ý:** Không. Canary/staged traffic shift, capacity gates và theo dõi dependency; giữ region hiện tại làm đường lui nếu an toàn.
+**Hint:** No. Use canary/staged shifts, capacity gates, and dependency monitoring; keep the current region ready as a safe fallback.
 
-**Bài 17 – Rollback không đảo side effect.** Webhook đã được đối tác nhận trước khi rollback. Có thể coi rollback đã hủy webhook?
+**Exercise 17 – Rollback does not undo side effects.** Partner received a webhook prior to rollback. Did rollback cancel that webhook?
 
-**Gợi ý:** Không. Side effect bên ngoài đã xảy ra; cần đối soát và compensation nếu business policy cho phép.
+**Hint:** No. External side effects already committed; reconcile and apply business-approved compensation if needed.
 
-**Bài 18 – Hard trigger và statistical trigger.** Nêu một ví dụ mỗi loại.
+**Exercise 18 – Hard vs. statistical triggers.** Give one example of each.
 
-**Gợi ý:** Hard: duplicate payment đã xác nhận. Statistical: p99 vượt 900 ms trong hai cửa sổ 3 phút. Loại đầu dừng ngay; loại sau theo sample/window đã duyệt.
+**Hint:** Hard: confirmed duplicate payment. Statistical: p99 exceeding 900 ms over two 3-minute windows. The first stops immediately; the second follows approved sample/window rules.
 
-**Bài 19 – Mitigation stable.** Sau return, SLI xanh nhưng một feature vẫn tắt. Dịch vụ đã recovered hoàn toàn chưa?
+**Exercise 19 – Mitigation stable.** Post-return, SLIs look green while one feature stays off. Is the service fully recovered?
 
-**Gợi ý:** Chỉ có thể xác nhận phục hồi trong scope/giới hạn đã nêu. Feature còn tắt là residual/degraded capability, cần owner và recovery plan.
+**Hint:** Confirm recovery only within declared scope/limits. The disabled feature is a residual/degraded capability needing an owner and recovery plan.
 
-**Bài 20 – Roll-forward.** Rollback binary nguy hiểm vì schema đã đổi. Phương án nào có thể an toàn hơn?
+**Exercise 20 – Roll-forward.** Binary rollback is unsafe due to schema changes. What may be safer?
 
-**Gợi ý:** Giữ writes/feature liên quan ở trạng thái hạn chế, áp dụng compatibility hoặc roll-forward fix đã kiểm thử; xác minh data state.
+**Hint:** Restrict affected writes/features, apply tested compatibility or roll-forward fixes, and verify data state.
 
-**Bài 21 – No telemetry.** Dashboard canary mất dữ liệu sau khi recovery bắt đầu. Có tiếp tục ramp?
+**Exercise 21 – Missing telemetry.** Canary dashboards drop data right after recovery starts. Keep ramping?
 
-**Gợi ý:** Không. HOLD/return theo policy vì không đủ bằng chứng kiểm soát; kiểm tra telemetry và nguồn độc lập.
+**Hint:** No. HOLD/return per policy since verification control is blind; check telemetry and independent sources.
 
-**Bài 22 – Capacity headroom.** SLI vẫn đạt nhưng DB còn 2% headroom trước saturation. Có advance?
+**Exercise 22 – Capacity headroom.** SLIs still pass while the DB sits 2% away from saturation. Advance?
 
-**Gợi ý:** Không nếu headroom thấp hơn guardrail. Dừng ramp/quay về cap; bảo vệ burst và failover capacity.
+**Hint:** No, if headroom sits below guardrails. Halt ramp/revert caps to preserve burst and failover margin.
 
-**Bài 23 – Case arithmetic.** 5.982 on-time trên 6.000 requests sau mitigation. SLI là bao nhiêu?
+**Exercise 23 – Case arithmetic.** 5,982 on-time out of 6,000 requests post-mitigation. What is the SLI?
 
-**Gợi ý:** 5.982/6.000 × 100 = **99,70%**.
+**Hint:** 5,982 / 6,000 × 100 = **99.70%**.
 
-**Bài 24 – Viết status update.** Soạn một thông báo khi recovery bị dừng và dịch vụ đã quay về mitigation.
+**Exercise 24 – Writing status updates.** Draft a message when recovery halted and the service returned to mitigation.
 
-**Gợi ý:** “Bước phục hồi làm thời gian chờ cơ sở dữ liệu vượt ngưỡng đã xác định. Đội đã dừng rollout và đưa worker về mức giới hạn an toàn; checkout hiện đáp ứng tiêu chí quan sát. Một số tác vụ nền tiếp tục bị giới hạn trong khi nhóm kiểm tra nguyên nhân trước lần thử tiếp theo.”
+**Hint:** "A recovery step pushed database wait times past defined thresholds. The team halted the rollout and restored safe worker limits; checkout currently meets monitored criteria. Certain background tasks remain restricted while we investigate the cause prior to the next attempt."
 
 ---
 
-**Ghi nhớ:** **Xác định điều kiện quay lại phương án giảm thiểu** là chuẩn bị sẵn một trạng thái known-safe và các trigger đủ rõ để dừng recovery trước khi tác động lan rộng. Trigger phải có signal, scope, threshold, duration/sample, action và verification; hard safety breach luôn dừng ngay. Chọn rollback, roll-forward, feature disable hay traffic shift theo khả năng tương thích dữ liệu và side effects. Sau khi return, xác minh T_effective và actual state, đối soát business outcomes, giữ mitigation nếu cần và chỉ thử lại khi có giả thuyết mới. IC ghi bằng chứng, residual, owner và ngưỡng tái mở để việc phục hồi có thể tiếp tục an toàn.
-
+**Key Takeaway:** **Defining conditions to return to mitigation** means keeping a reproducible known-safe state and sharp triggers ready to halt recovery before impact spreads. Triggers require signal, scope, threshold, duration/sample, action, and verification; hard safety breaches stop immediately. Pick rollback, roll-forward, feature disable, or traffic shifts based on data compatibility and side effects. Post-return, verify `T_effective` and actual runtime state, reconcile business outcomes, hold mitigation as needed, and retry only under a revised hypothesis. The IC logs evidence, residuals, owners, and reopen thresholds so recovery can proceed safely.

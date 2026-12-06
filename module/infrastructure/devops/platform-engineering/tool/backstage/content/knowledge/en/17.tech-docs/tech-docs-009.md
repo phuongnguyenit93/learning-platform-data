@@ -1,44 +1,44 @@
-# Kiểm tra liên kết, tài nguyên tĩnh và metadata tài liệu
+# Checking Links, Static Assets, and Documentation Metadata
 
-## Mục tiêu học tập
+## Learning objectives
 
-Sau bài học thuộc chương **TechDocs** của **DEVOPS_BACKSTAGE**, bạn có thể:
+After this lesson in the **TechDocs** chapter of **DEVOPS_BACKSTAGE**, you can:
 
-1. Kiểm tra cấu trúc nguồn tài liệu, cấu hình MkDocs và annotation kết nối TechDocs với Catalog entity.
-2. Phát hiện liên kết nội bộ sai đường dẫn, anchor không tồn tại, trang không nằm trong navigation và liên kết tuyệt đối dễ hỏng.
-3. Quản lý ảnh, sơ đồ, PDF, file tải xuống và các tài nguyên tĩnh khác trong tài liệu.
-4. Phân biệt metadata của Software Catalog, metadata trong mkdocs.yml, front matter của từng trang và metadata được sinh ra khi build.
-5. Dùng techdocs-cli để preview, generate và publish tài liệu.
-6. Tổ chức kiểm tra link, asset, metadata và entity reference trong CI/CD.
-7. Xử lý trang bị đổi tên, đường dẫn tài liệu nằm trong thư mục con, tài liệu dùng chung và lỗi hiển thị trên TechDocs Reader.
+1. Verify documentation source structure, MkDocs configuration, and annotations connecting TechDocs to Catalog entities.
+2. Detect internal links with invalid paths, missing anchors, pages omitted from navigation, and fragile absolute links.
+3. Manage images, diagrams, PDFs, downloadable files, and other static assets in documentation.
+4. Distinguish Software Catalog metadata, metadata in mkdocs.yml, per-page front matter, and metadata generated during build.
+5. Use techdocs-cli to preview, generate, and publish documentation.
+6. Organize link, asset, metadata, and entity reference checks in CI/CD.
+7. Handle renamed pages, documentation paths in subdirectories, shared documentation, and rendering errors in TechDocs Reader.
 
-## 1. Vì sao phải kiểm tra cả liên kết, tài nguyên và metadata?
+## 1. Why check links, assets, and metadata together?
 
-Trong DEVOPS_BACKSTAGE, TechDocs đưa tài liệu kỹ thuật đến gần Component, API, System và Resource trong Software Catalog. Developer có thể mở hướng dẫn triển khai, runbook, sơ đồ kiến trúc hoặc quy trình xử lý sự cố ngay từ trang entity.
+In DEVOPS_BACKSTAGE, TechDocs brings technical documentation close to Components, APIs, Systems, and Resources in Software Catalog. Developers can open deployment guides, runbooks, architecture diagrams, or incident response procedures right from the entity page.
 
-Một tài liệu có thể build thành công nhưng vẫn không hữu ích nếu:
+Documentation can build cleanly and still fail to be useful if:
 
-- Link đến trang hướng dẫn khác trả về 404.
-- Link tới một heading không còn tồn tại sau khi đổi tiêu đề.
-- Ảnh hoặc PDF không được đưa vào thư mục nguồn.
-- Một trang tồn tại nhưng không xuất hiện trong navigation.
-- Entity trỏ nhầm repository hoặc thư mục tài liệu.
-- Tài liệu được publish dưới entity reference khác với entity mà người dùng đang mở.
-- Tên site, tiêu đề trang, owner hoặc repository link không nhất quán.
+- A link to another guide returns 404.
+- A link to a heading no longer exists after renaming a section title.
+- An image or PDF was left out of the source directory.
+- A page exists but does not appear in navigation.
+- The entity points to the wrong repository or documentation directory.
+- Documentation is published under a different entity reference than the one users open.
+- Site name, page titles, owner, or repository links are inconsistent.
 
-Vì vậy, chất lượng TechDocs cần được xác minh ở ba lớp:
+Therefore, TechDocs quality should be verified across three layers:
 
-| Lớp | Nội dung kiểm tra | Câu hỏi chính |
+| Layer | What to check | Key question |
 | --- | --- | --- |
-| Liên kết | Markdown links, anchors, navigation, URL bên ngoài | Người đọc có đến đúng trang hoặc tài nguyên không? |
-| Tài nguyên tĩnh | Ảnh, SVG, PDF, file mẫu, file tải xuống | File có được đóng gói và phục vụ đúng đường dẫn không? |
-| Metadata | Catalog annotations, MkDocs config, page metadata, build metadata | Site được tạo từ đúng nguồn và gắn với đúng entity không? |
+| Links | Markdown links, anchors, navigation, external URLs | Do readers reach the right page or resource? |
+| Static assets | Images, SVGs, PDFs, sample files, downloads | Are files packaged and served at valid paths? |
+| Metadata | Catalog annotations, MkDocs config, page metadata, build metadata | Was the site built from the right source and attached to the right entity? |
 
-Một quy trình kiểm tra tốt cần xem cả source repository và site đã được generate. Chỉ nhìn file Markdown không thể chứng minh URL sau khi build đã được rewrite đúng hoặc asset thực sự có mặt trong output.
+A good verification workflow checks both the source repository and the generated site. Inspecting Markdown files alone cannot prove URLs are rewritten correctly after build or that assets are actually present in output.
 
-## 2. Cấu trúc nguồn TechDocs cần được xác minh
+## 2. TechDocs source structure to verify
 
-Một cấu trúc phổ biến đặt tài liệu cùng repository với Component:
+A common layout places documentation in the same repository as the Component:
 
 ~~~text
 payments-api/
@@ -60,39 +60,39 @@ payments-api/
       sample-config.yaml
 ~~~
 
-Các file có vai trò khác nhau:
+Each file has a distinct role:
 
-- catalog-info.yaml mô tả entity trong Software Catalog và chỉ ra nguồn TechDocs.
-- mkdocs.yml cấu hình tên site, navigation, thư mục tài liệu và plugin.
-- docs/ chứa các trang Markdown cùng tài nguyên tĩnh.
-- docs/index.md là trang vào mặc định trong ví dụ này.
-- Các thư mục con giúp tổ chức tài liệu và giữ đường dẫn tương đối dễ hiểu.
+- catalog-info.yaml describes the entity in Software Catalog and points to the TechDocs source.
+- mkdocs.yml configures site name, navigation, documentation folder, and plugins.
+- docs/ contains Markdown pages and static assets.
+- docs/index.md is the default entry page in this example.
+- Subdirectories organize documentation and keep relative paths easy to reason about.
 
-MkDocs mặc định dùng thư mục docs làm docs_dir. Có thể đổi tên thư mục này trong mkdocs.yml; khi đó navigation và các đường dẫn phải được kiểm tra theo cấu hình mới.
+MkDocs defaults to using docs as docs_dir. You can rename this folder in mkdocs.yml; when doing so, navigation and paths must be verified against the updated setting.
 
-### 2.1. Kiểm tra entry point
+### 2.1. Checking the entry point
 
-Tối thiểu cần có trang đầu vào mà MkDocs có thể render. Thông thường đó là docs/index.md. Một số cấu hình cũng có thể dùng README.md làm trang index theo quy tắc của MkDocs.
+At minimum, there must be an entry page MkDocs can render. Usually that is docs/index.md. Some configurations can also use README.md as the index page per MkDocs rules.
 
-Không chỉ kiểm tra file có tồn tại. Hãy xác minh:
+Do not merely check whether the file exists. Verify:
 
-- File được viết bằng Markdown mà engine hỗ trợ.
-- Nội dung có tiêu đề và mô tả đủ để người đọc nhận biết.
-- Trang có liên kết tới những chủ đề quan trọng.
-- Tên file và đường dẫn khớp với navigation.
-- Trang không bị loại khỏi build bởi cấu hình exclude_docs hoặc quy tắc tương ứng.
+- The file is written in Markdown supported by the engine.
+- Content has a title and sufficient description for readers to orient themselves.
+- The page links to key topics.
+- Filename and path match navigation.
+- The page is not excluded from build by exclude_docs settings or equivalent rules.
 
-### 2.2. Symlink phải nằm trong source tree
+### 2.2. Symlinks must stay inside the source tree
 
-TechDocs kiểm tra symbolic link trong toàn bộ cây nguồn. Symlink phải resolve tới file hoặc thư mục nằm bên trong source tree được tải về; nếu trỏ ra ngoài cây đó, TechDocs từ chối build.
+TechDocs checks symbolic links across the entire source tree. Symlinks must resolve to files or directories inside the downloaded source tree; if they point outside that tree, TechDocs rejects the build.
 
-Điều này cũng áp dụng cho symlink nằm ngoài docs_dir vì một số MkDocs extension có thể đọc file ở nơi khác trong repository. Trước khi đưa symlink vào tài liệu, hãy kiểm tra đích thực tế của nó trong CI environment, đặc biệt trên Windows và Linux vì cách xử lý path và chữ hoa/chữ thường có thể khác nhau.
+This also applies to symlinks outside docs_dir because some MkDocs extensions can read files elsewhere in the repository. Before introducing symlinks into documentation, verify their actual targets in the CI environment, especially across Windows and Linux where path handling and case sensitivity can differ.
 
-## 3. Metadata kết nối Catalog entity với TechDocs
+## 3. Metadata connecting Catalog entity to TechDocs
 
-TechDocs cần biết tài liệu thuộc entity nào và source files nằm ở đâu. Phần kết nối chính được khai báo trong annotation của catalog-info.yaml.
+TechDocs needs to know which entity the documentation belongs to and where source files live. The primary link is declared in catalog-info.yaml annotations.
 
-Ví dụ Component:
+Example Component:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -101,7 +101,7 @@ metadata:
   name: payments-api
   namespace: default
   title: Payments API
-  description: API xử lý giao dịch thanh toán
+  description: Payment transaction processing API
   tags:
     - backend
     - payments
@@ -113,17 +113,17 @@ spec:
   owner: group:default/payments
 ~~~
 
-Annotation backstage.io/techdocs-ref cho TechDocs biết vị trí tải source files để generate tài liệu. Trong cấu trúc trên, giá trị dir:. nghĩa là mkdocs.yml và thư mục tài liệu nằm cùng cấp với catalog-info.yaml.
+The backstage.io/techdocs-ref annotation tells TechDocs where to fetch source files to generate documentation. In the structure above, dir:. means mkdocs.yml and the docs directory sit at the same level as catalog-info.yaml.
 
-### 3.1. Các dạng techdocs-ref
+### 3.1. Forms of techdocs-ref
 
-| Giá trị | Ý nghĩa | Cấu trúc phù hợp |
+| Value | Meaning | Suitable structure |
 | --- | --- | --- |
-| dir:. | Tài liệu nằm trong cùng thư mục với catalog-info.yaml | catalog-info.yaml, mkdocs.yml và docs/ cùng cấp |
-| dir:./documentation | mkdocs.yml và docs/ nằm trong thư mục documentation | Repository có thư mục tài liệu riêng |
-| url:<location> | Nguồn tài liệu nằm tại một location URL riêng | Tài liệu tách khỏi repository của entity |
+| dir:. | Docs reside in the same folder as catalog-info.yaml | catalog-info.yaml, mkdocs.yml, and docs/ at same level |
+| dir:./documentation | mkdocs.yml and docs/ reside inside documentation folder | Repository with dedicated docs directory |
+| url:<location> | Docs source resides at a separate location URL | Docs separated from entity's repository |
 
-Ví dụ tài liệu nằm trong thư mục con:
+Example when docs reside in a subdirectory:
 
 ~~~yaml
 metadata:
@@ -131,7 +131,7 @@ metadata:
     backstage.io/techdocs-ref: dir:./documentation
 ~~~
 
-Cây thư mục tương ứng:
+Corresponding directory tree:
 
 ~~~text
 payments-api/
@@ -143,31 +143,31 @@ payments-api/
       index.md
 ~~~
 
-Trong trường hợp nguồn tài liệu nằm ở repository hoặc location khác, có thể dùng dạng url: theo location reference mà URL Reader của Backstage hỗ trợ. Cú pháp URL cụ thể phụ thuộc provider, ví dụ GitHub, GitLab, Bitbucket hoặc Azure DevOps. Khi trỏ tới một thư mục con qua URL, giữ dấu / cuối đường dẫn để việc phân giải relative path nhất quán.
+When the documentation source is in another repository or location, you can use the url: form matching location references supported by Backstage's URL Reader. Exact URL syntax depends on the provider, such as GitHub, GitLab, Bitbucket, or Azure DevOps. When pointing to a subdirectory via URL, keep a trailing / so relative path resolution remains consistent.
 
-Không nên dùng URL tới trang HTML đã render của TechDocs làm techdocs-ref. Annotation này phải trỏ tới source repository/location để TechDocs tải file nguồn và generate site.
+Do not use the URL of a rendered TechDocs HTML page as techdocs-ref. This annotation must point to the source repository/location so TechDocs can fetch source files and generate the site.
 
-### 3.2. Entity reference và vị trí publish
+### 3.2. Entity reference and publish location
 
-TechDocs site được lưu theo entity triplet:
+TechDocs sites are stored under the entity triplet:
 
 ~~~text
 namespace/kind/name
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 default/Component/payments-api
 ~~~
 
-Khi dùng lệnh publish, giá trị --entity phải khớp namespace, kind và name của entity trong Catalog. Nếu entity không khai báo namespace, namespace mặc định là default. Các giá trị dùng để lưu trữ có tính phân biệt chữ hoa/chữ thường; hãy dùng đúng giá trị từ catalog-info.yaml.
+When running publish, the --entity value must match the entity's namespace, kind, and name in the Catalog. If an entity omits namespace, the default namespace is default. Storage keys are case-sensitive; use the exact values from catalog-info.yaml.
 
-Một lỗi thường gặp là build tài liệu cho default/Component/payments-api nhưng publish nhầm sang default/Component/payment-api hoặc namespace khác. Lệnh publish có thể hoàn tất nhưng trang TechDocs người dùng mở vẫn không thấy site tương ứng.
+A common mistake is building docs for default/Component/payments-api while publishing to default/Component/payment-api or another namespace. The publish command may succeed yet the TechDocs page users open still shows no matching site.
 
-### 3.3. Tài liệu dùng chung giữa nhiều entity
+### 3.3. Shared documentation across multiple entities
 
-Nếu nhiều Component dùng chung tài liệu của một entity cha, có thể khai báo annotation:
+If multiple Components share documentation owned by a parent entity, declare the annotation:
 
 ~~~yaml
 metadata:
@@ -175,7 +175,7 @@ metadata:
     backstage.io/techdocs-entity: system:default/payments-platform
 ~~~
 
-Khi đó entity hiện tại tham chiếu tới entity sở hữu TechDocs. Để mở sâu vào một trang cụ thể của tài liệu dùng chung, có thể dùng thêm:
+The current entity then references the entity owning the TechDocs site. To deep-link directly to a specific page in the shared documentation, add:
 
 ~~~yaml
 metadata:
@@ -184,11 +184,11 @@ metadata:
     backstage.io/techdocs-entity-path: /runbooks/on-call/
 ~~~
 
-Đây là cách tránh sao chép cùng một bộ tài liệu cho nhiều Component. Hãy kiểm tra entity reference có tồn tại và đúng namespace/kind/name. Nếu path được chỉ định không tồn tại trong site của entity đích, deep link sẽ dẫn tới trang không mong muốn hoặc lỗi điều hướng.
+This avoids duplicating the same documentation across multiple Components. Verify the entity reference exists and has the right namespace/kind/name. If the specified path does not exist in the target entity's site, the deep link will lead to an unexpected page or navigation error.
 
-### 3.4. Chọn documentation engine
+### 3.4. Selecting a documentation engine
 
-Annotation backstage.io/techdocs-engine cho phép chọn engine theo entity, nếu engine đó đã được đăng ký trong TechDocs backend.
+The backstage.io/techdocs-engine annotation allows selecting an engine per entity if that engine is registered in the TechDocs backend.
 
 ~~~yaml
 metadata:
@@ -197,94 +197,94 @@ metadata:
     backstage.io/techdocs-engine: mkdocs
 ~~~
 
-MkDocs là engine mặc định. TechDocs hiện cũng có module Zensical ở trạng thái experimental. Nếu chọn engine không được cài hoặc không được đăng ký, quá trình generate sẽ thất bại. Nếu không cần chọn engine riêng, có thể bỏ annotation và dùng techdocs.generator.defaultEngine của app-config.yaml.
+MkDocs is the default engine. TechDocs also currently offers the Zensical module in experimental status. If an unregistered or uninstalled engine is chosen, generation fails. If a custom engine is not needed, omit the annotation and use techdocs.generator.defaultEngine from app-config.yaml.
 
-Engine được dùng để generate phải nhất quán giữa môi trường local, CI và backend. Nếu CI generate bằng Zensical nhưng Backstage backend không có engine tương ứng, hoặc metadata site được tạo bởi engine khác với cấu hình backend, quá trình phục vụ tài liệu có thể gặp lỗi.
+The engine used for generation must be consistent across local environments, CI, and the backend. If CI generates with Zensical while the Backstage backend lacks the matching engine, or site metadata was built by a different engine than configured on the backend, serving documentation may fail.
 
-## 4. Phân biệt các lớp metadata tài liệu
+## 4. Distinguishing documentation metadata layers
 
-Có nhiều loại metadata cùng xuất hiện trong một TechDocs site. Không nên đặt tất cả thông tin vào Catalog annotation hoặc nhầm tên site với tên entity.
+Multiple types of metadata coexist in a TechDocs site. Do not cram everything into Catalog annotations or confuse the site name with the entity name.
 
-| Nơi khai báo | Ví dụ | Vai trò |
+| Where declared | Examples | Role |
 | --- | --- | --- |
-| catalog-info.yaml metadata | name, namespace, title, description, tags | Định danh và mô tả entity trong Catalog |
-| catalog-info.yaml spec | owner, type, lifecycle | Quan hệ sở hữu và phân loại phần mềm |
-| Catalog annotation | backstage.io/techdocs-ref | Xác định nguồn tài liệu |
-| Catalog annotation | backstage.io/techdocs-entity | Tham chiếu entity sở hữu tài liệu |
-| Catalog annotation | backstage.io/techdocs-engine | Chọn engine đã đăng ký |
-| mkdocs.yml | site_name, site_description, nav | Cấu hình site và navigation |
-| mkdocs.yml | repo_url, edit_uri | Liên kết tới repository và vị trí chỉnh sửa |
-| Markdown front matter | title, summary, authors, date | Metadata của từng trang |
-| techdocs_metadata.json | site_name, engine, etag | Metadata do bước generate tạo ra |
+| catalog-info.yaml metadata | name, namespace, title, description, tags | Identifies and describes the entity in Catalog |
+| catalog-info.yaml spec | owner, type, lifecycle | Ownership relationships and software classification |
+| Catalog annotation | backstage.io/techdocs-ref | Specifies documentation source |
+| Catalog annotation | backstage.io/techdocs-entity | References entity owning shared documentation |
+| Catalog annotation | backstage.io/techdocs-engine | Selects a registered engine |
+| mkdocs.yml | site_name, site_description, nav | Site configuration and navigation |
+| mkdocs.yml | repo_url, edit_uri | Links to repository and edit location |
+| Markdown front matter | title, summary, authors, date | Per-page metadata |
+| techdocs_metadata.json | site_name, engine, etag | Metadata produced during generation |
 
-### 4.1. Metadata của Catalog entity
+### 4.1. Catalog entity metadata
 
-Các trường metadata.title và metadata.description mô tả entity trên Catalog. Chúng giúp người dùng nhận diện Component và hiểu mục đích của nó.
+metadata.title and metadata.description describe the entity in the Catalog. They help users recognize the Component and understand its purpose.
 
-spec.owner, spec.type và spec.lifecycle phục vụ mô hình Software Catalog. Ví dụ Component có owner là group:default/payments và lifecycle production. Những giá trị này không tự động trở thành site_name hoặc tiêu đề của từng trang Markdown.
+spec.owner, spec.type, and spec.lifecycle serve the Software Catalog model. For example, a Component has owner group:default/payments and lifecycle production. These values do not automatically become site_name or individual Markdown page titles.
 
-### 4.2. Metadata của MkDocs site
+### 4.2. MkDocs site metadata
 
-Ví dụ mkdocs.yml:
+Example mkdocs.yml:
 
 ~~~yaml
 site_name: Payments API Documentation
-site_description: Hướng dẫn phát triển, vận hành và xử lý sự cố Payments API
+site_description: Development, operations, and troubleshooting guide for Payments API
 docs_dir: docs
 
 repo_url: https://github.com/acme/payments-api
 edit_uri: edit/main/docs/
 
 nav:
-  - Tổng quan: index.md
-  - Kiến trúc:
-      - Tổng thể: architecture/overview.md
-      - Luồng dữ liệu: architecture/data-flow.md
-  - Vận hành:
-      - Triển khai: operations/deployment.md
-      - Xử lý sự cố: operations/incident-response.md
+  - Overview: index.md
+  - Architecture:
+      - Overview: architecture/overview.md
+      - Data flow: architecture/data-flow.md
+  - Operations:
+      - Deployment: operations/deployment.md
+      - Incident response: operations/incident-response.md
 
 plugins:
   - techdocs-core
 ~~~
 
-site_name là tên của site tài liệu. site_description mô tả site. nav xác định cấu trúc menu. repo_url và edit_uri giúp tạo liên kết quay về repository hoặc vị trí chỉnh sửa nếu provider và cấu hình TechDocs hỗ trợ.
+site_name is the documentation site name. site_description describes the site. nav defines the menu structure. repo_url and edit_uri help generate links back to the repository or edit location if supported by the provider and TechDocs configuration.
 
-TechDocs có thể tự thêm plugin techdocs-core vào cấu hình MkDocs nếu plugin chưa được khai báo, tùy cấu hình backend. Dù vậy, khai báo rõ plugin trong repository thường giúp người đọc hiểu site đang dùng tích hợp nào.
+TechDocs may automatically add the techdocs-core plugin to the MkDocs configuration if omitted, depending on backend config. Even so, declaring the plugin explicitly in the repository helps readers see which integrations the site uses.
 
-### 4.3. Metadata của từng trang Markdown
+### 4.3. Per-page Markdown metadata
 
-MkDocs hỗ trợ YAML front matter ở đầu file:
+MkDocs supports YAML front matter at the top of files:
 
 ~~~markdown
 ---
-title: Triển khai Payments API
-summary: Các bước triển khai service lên môi trường staging và production
+title: Deploying Payments API
+summary: Steps to deploy the service to staging and production environments
 authors:
   - Platform Engineering
 date: 2026-11-30
 ---
 
-# Triển khai Payments API
+# Deploying Payments API
 
-Nội dung hướng dẫn...
+Guide content...
 ~~~
 
-MkDocs xác định title của trang theo thứ tự ưu tiên: title trong nav, title trong front matter, heading cấp 1 đầu tiên, rồi tới tên file. Vì vậy, title khai báo trong nav có thể ghi đè title trong front matter.
+MkDocs determines a page's title in priority order: title in nav, title in front matter, first level-1 heading, then filename. Thus, a title declared in nav overrides the title in front matter.
 
-Metadata front matter có thể được theme hoặc extension sử dụng. Không giả định mọi trường đều được hiển thị tự động trên giao diện TechDocs; hãy kiểm tra theme và extension của phiên bản đang chạy.
+Front matter metadata can be consumed by themes or extensions. Do not assume every field automatically displays in the TechDocs UI; verify the theme and extensions in the running version.
 
-### 4.4. Metadata sinh ra khi build
+### 4.4. Build-generated metadata
 
-TechDocs CLI generate tạo file techdocs_metadata.json trong output site. File này có thể chứa site_name, engine và etag/content hash để nhận diện nội dung được generate.
+TechDocs CLI generate produces techdocs_metadata.json in the output site. This file can contain site_name, engine, and etag/content hash to identify generated content.
 
-Không sửa file này bằng tay. Khi source hoặc engine thay đổi, hãy chạy lại generate để metadata phản ánh output mới. Nếu CI dùng --etag để gắn commit SHA, hãy bảo đảm giá trị đó tương ứng với source tree đã được build.
+Do not edit this file manually. When source or engine changes, re-run generate so metadata reflects the new output. If CI uses --etag to attach a commit SHA, ensure that value corresponds to the exact built source tree.
 
-## 5. Kiểm tra liên kết nội bộ giữa các trang
+## 5. Checking internal links between pages
 
-MkDocs hỗ trợ liên kết Markdown thông thường và tự chuyển relative link tới trang HTML phù hợp khi generate site.
+MkDocs supports standard Markdown links and automatically rewrites relative links to corresponding HTML pages when generating the site.
 
-Ví dụ cấu trúc:
+Example structure:
 
 ~~~text
 docs/
@@ -296,149 +296,149 @@ docs/
     deployment.md
 ~~~
 
-Từ index.md, liên kết tới trang kiến trúc:
+From index.md, link to the architecture page:
 
 ~~~markdown
-[Kiến trúc hệ thống](architecture/overview.md)
+[System architecture](architecture/overview.md)
 ~~~
 
-Từ architecture/overview.md, liên kết tới trang triển khai:
+From architecture/overview.md, link to the deployment page:
 
 ~~~markdown
-[Xem hướng dẫn triển khai](../operations/deployment.md)
+[See deployment guide](../operations/deployment.md)
 ~~~
 
-Dùng relative path tính từ file Markdown hiện tại. Đây là quy ước an toàn vì MkDocs có thể điều chỉnh link khi tạo site và khi site được phục vụ dưới đường dẫn TechDocs của Backstage.
+Use relative paths calculated from the current Markdown file. This is a safe convention because MkDocs adjusts links when generating the site and when served under Backstage's TechDocs subpath.
 
-### 5.1. Tránh link nội bộ bắt đầu bằng dấu /
+### 5.1. Avoid internal links starting with /
 
-Ví dụ dễ gây lỗi:
+Error-prone example:
 
 ~~~markdown
-[Triển khai](/operations/deployment.md)
+[Deployment](/operations/deployment.md)
 ~~~
 
-Theo hành vi mặc định của MkDocs, absolute path không được tự điều chỉnh như relative link và có thể hoạt động ở local nhưng hỏng khi deploy dưới subpath.
+Under default MkDocs behavior, absolute paths are not rewritten automatically like relative links and may work locally yet break when deployed under a subpath.
 
-Ưu tiên:
+Prefer:
 
 ~~~markdown
-[Triển khai](../operations/deployment.md)
+[Deployment](../operations/deployment.md)
 ~~~
 
-MkDocs 1.6 có tùy chọn validation.links.absolute_links: relative_to_docs để hiểu link bắt đầu bằng / là tương đối với docs_dir. Chỉ dùng cách này khi engine/version thực tế hỗ trợ và cấu hình TechDocs cho phép. Nếu không cần, relative path vẫn là lựa chọn dễ di chuyển nhất.
+MkDocs 1.6 provides validation.links.absolute_links: relative_to_docs to treat links starting with / as relative to docs_dir. Only use this when the actual engine/version supports it and TechDocs config permits it. Otherwise, relative paths remain the most portable choice.
 
-### 5.2. Kiểm tra anchor tới heading
+### 5.2. Checking anchors to headings
 
-Ví dụ:
+Example:
 
 ~~~markdown
-[Kiểm tra quyền truy cập](../operations/deployment.md#kiem-tra-quyen-truy-cap)
+[Verify access permissions](../operations/deployment.md#kiem-tra-quyen-truy-cap)
 ~~~
 
-MkDocs tạo anchor từ nội dung heading, thường chuyển chữ thường, thay khoảng trắng bằng dấu gạch ngang và chuẩn hóa ký tự không được hỗ trợ. Nếu đổi heading, anchor cũ có thể không còn tồn tại.
+MkDocs generates anchors from heading text, typically lowercasing, replacing spaces with hyphens, and normalizing unsupported characters. If a heading changes, old anchors may cease to exist.
 
-Khi đổi tiêu đề trang hoặc heading:
+When renaming page titles or headings:
 
-- Tìm các liên kết nội bộ đang trỏ tới anchor cũ.
-- Cập nhật link ở các trang cùng site.
-- Kiểm tra link từ tài liệu của Component khác.
-- Duy trì redirect hoặc permalink nếu URL cũ đã được chia sẻ rộng rãi.
+- Search for internal links pointing to the old anchor.
+- Update links across pages in the same site.
+- Check links from documentation of other Components.
+- Maintain redirects or permalinks if old URLs were shared widely.
 
-Có thể bật permalink trong toc extension để hiển thị biểu tượng liên kết cạnh heading, giúp người đọc sao chép URL chính xác.
+You can enable permalinks in the toc extension to display link icons next to headings, making it easier for readers to copy exact URLs.
 
-### 5.3. Navigation và link không giống nhau
+### 5.3. Navigation and links are not the same
 
-nav trong mkdocs.yml định nghĩa menu điều hướng toàn site. Một file Markdown không được liệt kê trong nav vẫn có thể được build và truy cập nếu có link trực tiếp, nhưng nó không xuất hiện trong menu và không được đưa vào previous/next navigation.
+nav in mkdocs.yml defines the site-wide navigation menu. A Markdown file not listed in nav can still be built and accessed via direct links, though it will not appear in the menu or previous/next navigation.
 
-Vì vậy cần kiểm tra hai việc riêng:
+Therefore, verify two separate things:
 
-1. Mọi file dự kiến phải được build có tồn tại trong docs_dir.
-2. Mọi trang quan trọng phải được đưa vào nav hoặc được liên kết rõ ràng từ trang khác.
+1. Every file intended to be built exists inside docs_dir.
+2. Every important page is listed in nav or clearly linked from another page.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 nav:
-  - Tổng quan: index.md
-  - Hướng dẫn:
-      - Cài đặt: getting-started.md
-      - Cấu hình: configuration.md
-  - Vận hành:
+  - Overview: index.md
+  - Guides:
+      - Installation: getting-started.md
+      - Configuration: configuration.md
+  - Operations:
       - Backup: operations/backup.md
 ~~~
 
-Nếu file operations/backup.md bị đổi tên thành backup-and-restore.md mà nav chưa cập nhật, MkDocs có thể cảnh báo đường dẫn không tồn tại. Đây là lỗi cần phát hiện trong CI trước khi publish.
+If operations/backup.md is renamed to backup-and-restore.md without updating nav, MkDocs can warn about a non-existent path. This is an error CI should catch before publishing.
 
-### 5.4. Link trong raw HTML
+### 5.4. Links inside raw HTML
 
-MkDocs không phân tích hoặc rewrite link bên trong raw HTML như cách nó xử lý Markdown link. Nếu tài liệu cần link nội bộ, hãy ưu tiên cú pháp Markdown chuẩn.
+MkDocs does not parse or rewrite links inside raw HTML the way it processes Markdown links. If documentation needs internal links, prefer standard Markdown syntax.
 
-Nếu bắt buộc dùng HTML:
+If HTML is unavoidable:
 
 ~~~html
-<a href="../operations/deployment.md">Hướng dẫn triển khai</a>
+<a href="../operations/deployment.md">Deployment guide</a>
 ~~~
 
-Tác giả phải tự xác minh đường dẫn sau build vì MkDocs không đảm bảo link đó được validate hoặc chuyển đổi. Tránh dùng HTML khi Markdown đáp ứng được yêu cầu.
+Authors must verify paths manually after build because MkDocs does not guarantee validation or conversion of those links. Avoid raw HTML when Markdown meets the requirement.
 
-## 6. Kiểm tra liên kết bên ngoài
+## 6. Checking external links
 
-Liên kết bên ngoài thường trỏ tới:
+External links typically point to:
 
-- Tài liệu API của nhà cung cấp.
-- GitHub/GitLab repository và Pull Request.
-- Dashboard monitoring.
-- CI/CD pipeline.
-- Runbook hoặc hệ thống quản lý sự cố.
-- RFC, ADR và tài liệu kiến trúc.
+- Vendor API documentation.
+- GitHub/GitLab repositories and Pull Requests.
+- Monitoring dashboards.
+- CI/CD pipelines.
+- Runbooks or incident management systems.
+- RFCs, ADRs, and architecture documents.
 
-Ví dụ:
+Example:
 
 ~~~markdown
-[Tài liệu Kubernetes](https://kubernetes.io/docs/)
-[Repository Payments API](https://github.com/acme/payments-api)
-[Dashboard staging](https://grafana.example.com/d/payments-staging)
+[Kubernetes Documentation](https://kubernetes.io/docs/)
+[Payments API Repository](https://github.com/acme/payments-api)
+[Staging Dashboard](https://grafana.example.com/d/payments-staging)
 ~~~
 
-MkDocs kiểm tra tốt hơn các relative links tới file trong tài liệu. Việc một URL HTTPS bên ngoài còn truy cập được hay không cần một bước kiểm tra riêng trong CI hoặc kiểm tra định kỳ.
+MkDocs checks relative links to documentation files better than external URLs. Verifying whether an external HTTPS URL remains reachable requires a separate CI check or periodic verification step.
 
-### 6.1. Kiểm tra URL bên ngoài trong CI
+### 6.1. Checking external URLs in CI
 
-Có thể dùng một công cụ link checker độc lập để gửi HTTP request và kiểm tra status của URL bên ngoài. Công cụ này không phải tính năng tự động của TechDocs.
+You can use a standalone link checker tool to send HTTP requests and verify external URL statuses. This tool is not an automatic feature of TechDocs.
 
-Quy trình nên:
+The process should:
 
-- Trích xuất link HTTP/HTTPS từ Markdown.
-- Kiểm tra status code và redirect.
-- Có timeout để không làm pipeline chờ vô hạn.
-- Cho phép allowlist các host nội bộ cần VPN hoặc authentication.
-- Loại trừ link có signed token, URL dùng một lần hoặc endpoint không dành cho bot.
-- Báo cáo link hỏng kèm file và dòng nguồn.
-- Không ghi credential hoặc query token vào log.
+- Extract HTTP/HTTPS links from Markdown.
+- Check status codes and redirects.
+- Enforce timeouts so pipelines do not hang indefinitely.
+- Allowlist internal hosts requiring VPN or authentication.
+- Exclude links with signed tokens, one-time URLs, or endpoints blocking bots.
+- Report broken links along with source file and line number.
+- Never print credentials or query tokens into logs.
 
-Không nên fail pipeline ngay khi một host bên ngoài tạm thời timeout. Có thể retry có giới hạn hoặc đánh dấu kiểm tra không xác định. Link tới tài liệu nội bộ vẫn cần được xác minh trong môi trường có quyền truy cập phù hợp.
+Do not immediately fail pipelines when an external host experiences a transient timeout. Use bounded retries or mark checks inconclusive. Links to internal documentation still need verification in an environment with appropriate access.
 
-### 6.2. Chuẩn hóa scheme và URL
+### 6.2. Standardizing schemes and URLs
 
-Dùng HTTPS cho dịch vụ bên ngoài khi được hỗ trợ. Kiểm tra:
+Use HTTPS for external services where supported. Verify:
 
-- URL không bị cắt hoặc chứa khoảng trắng không mã hóa.
-- Không có username/password nhúng trong URL.
-- Không đưa access token hoặc API key vào query string.
-- URL dashboard không phụ thuộc session của một cá nhân.
-- Link tới repository dùng hostname chính thức đã cấu hình.
-- Link có thể mở từ trình duyệt của developer, không chỉ từ mạng CI.
+- URLs are not truncated or containing unencoded spaces.
+- No username/password is embedded in the URL.
+- No access token or API key is placed in query strings.
+- Dashboard URLs do not depend on an individual user's session.
+- Repository links use the officially configured hostname.
+- Links can open from a developer's browser, not just from the CI network.
 
-### 6.3. Redirect và link cũ
+### 6.3. Redirects and old links
 
-Khi một trang được đổi tên hoặc chuyển thư mục, các link từ trang khác hoặc từ bên ngoài có thể tiếp tục trỏ tới URL cũ.
+When a page is renamed or moved to another folder, links from other pages or external sources may still point to the old URL.
 
-TechDocs hỗ trợ plugin mkdocs-redirects để tạo redirect map cho trang được đổi tên hoặc di chuyển trong cùng site. Plugin có thể thông báo trang cũ không còn được duy trì rồi chuyển người đọc tới trang mới.
+TechDocs supports the mkdocs-redirects plugin to create redirect maps for renamed or moved pages within the same site. The plugin can notify readers the old page is no longer maintained and forward them to the new page.
 
-Redirect bên ngoài không được hỗ trợ theo cách này. Nếu cấu hình redirect tới một URL ngoài site, người đọc sẽ được đưa về trang index của tài liệu.
+External redirects are not supported this way. If a redirect is configured to an external URL outside the site, readers are routed back to the documentation index page.
 
-Ví dụ redirect map:
+Example redirect map:
 
 ~~~yaml
 plugins:
@@ -449,13 +449,13 @@ plugins:
         runbook/incident.md: operations/incident-response.md
 ~~~
 
-Trước khi dùng plugin, kiểm tra nó được cài trong engine/container của TechDocs và được phép trong cấu hình MkDocs. Nếu không thể cài plugin, có thể giữ một trang chuyển tiếp tại đường dẫn cũ với link tới nội dung mới.
+Before using the plugin, verify it is installed in TechDocs's engine/container and permitted in MkDocs configuration. If the plugin cannot be installed, keep a forwarding page at the old path linking to the new content.
 
-## 7. Quản lý ảnh và tài nguyên tĩnh
+## 7. Managing images and static assets
 
-MkDocs sao chép các file không phải Markdown trong docs_dir sang site output. Vì vậy, ảnh, PDF, sơ đồ, file mẫu và các tài nguyên khác nên được đặt trong cây tài liệu để chúng được đưa vào output.
+MkDocs copies non-Markdown files inside docs_dir into the site output. Therefore, images, PDFs, diagrams, sample files, and other assets should be placed in the documentation tree so they are included in output.
 
-Ví dụ:
+Example:
 
 ~~~text
 docs/
@@ -470,37 +470,37 @@ docs/
     deployment.mmd
 ~~~
 
-### 7.1. Nhúng ảnh
+### 7.1. Embedding images
 
-Ví dụ trong Markdown:
-
-~~~markdown
-![Kiến trúc Payments API](images/architecture.svg)
-
-![Luồng xử lý request](images/request-flow.png)
-~~~
-
-Đường dẫn tương đối được tính từ file Markdown hiện tại. Nếu file nằm trong docs/architecture/overview.md, link tới docs/images/architecture.svg phải là ../images/architecture.svg.
-
-Dùng alt text mô tả nội dung ảnh để hỗ trợ accessibility và giúp người đọc hiểu khi ảnh không tải được.
-
-### 7.2. Cung cấp file tải xuống
-
-Với PDF, file cấu hình mẫu hoặc tài liệu tham khảo, dùng link tải:
+Markdown example:
 
 ~~~markdown
-[Tải API contract](downloads/api-contract.pdf){: download }
+![Payments API Architecture](images/architecture.svg)
 
-[Tải cấu hình mẫu](downloads/sample-values.yaml){: download="sample-values.yaml" }
+![Request processing flow](images/request-flow.png)
 ~~~
 
-TechDocs hỗ trợ thuộc tính download trong cú pháp Markdown extension. Có thể chỉ định tên file tải xuống. Hãy thử trên TechDocs Reader thực tế vì hành vi tải file phụ thuộc browser và cách site được phục vụ.
+Relative paths are resolved from the current Markdown file. If the file is docs/architecture/overview.md, a link to docs/images/architecture.svg must be ../images/architecture.svg.
 
-Không đặt tài liệu nhạy cảm hoặc secret trong docs_dir chỉ vì muốn cung cấp file tải xuống. Mọi tài nguyên được publish cùng site có thể trở thành nội dung mà người có quyền đọc site truy cập được.
+Use descriptive alt text describing the image content to support accessibility and help readers when images fail to load.
 
-### 7.3. Kiểm tra asset trong build output
+### 7.2. Providing downloadable files
 
-Sau khi generate, kiểm tra file được copy vào output directory:
+For PDFs, sample configuration files, or reference documents, use download links:
+
+~~~markdown
+[Download API contract](downloads/api-contract.pdf){: download }
+
+[Download sample configuration](downloads/sample-values.yaml){: download="sample-values.yaml" }
+~~~
+
+TechDocs supports the download attribute in Markdown extension syntax. You can specify a download filename. Test in the actual TechDocs Reader because download behavior depends on browsers and how the site is served.
+
+Do not place sensitive documents or secrets in docs_dir just to provide downloadable files. Every asset published with the site becomes accessible to anyone with permission to read the site.
+
+### 7.3. Verifying assets in build output
+
+After generating, verify files were copied to the output directory:
 
 ~~~text
 site/
@@ -516,42 +516,42 @@ site/
   techdocs_metadata.json
 ~~~
 
-Cấu trúc output cụ thể do MkDocs và theme quyết định. Không hardcode mọi file phải nằm dưới cùng một thư mục assets; hãy kiểm tra path thực tế được tham chiếu trong HTML đã generate.
+Exact output structure is determined by MkDocs and the theme. Do not hardcode that every file sits under the same assets directory; inspect the actual paths referenced in generated HTML.
 
-Một checklist asset hữu ích:
+A useful asset checklist:
 
-- File tồn tại trong docs_dir.
-- Link tương đối trỏ đúng từ trang nguồn.
-- Tên file khớp chính xác cả chữ hoa/chữ thường.
-- File được copy vào output site.
-- HTML được generate tham chiếu đúng URL.
-- File có kích thước hợp lý và tải được từ TechDocs Reader.
-- File không chứa secret hoặc dữ liệu ngoài phạm vi chia sẻ.
+- File exists inside docs_dir.
+- Relative link points properly from the source page.
+- Filename matches exact casing.
+- File is copied into output site.
+- Generated HTML references the exact URL.
+- File size is reasonable and downloadable from TechDocs Reader.
+- File contains no secrets or out-of-scope data.
 
-### 7.4. Tối ưu ảnh và file lớn
+### 7.4. Optimizing images and large files
 
-Ảnh có độ phân giải quá lớn làm trang tải chậm. Trước khi commit:
+Overly large image resolutions slow page loading. Before committing:
 
-- Resize ảnh theo kích thước hiển thị.
-- Ưu tiên SVG cho sơ đồ vector khi phù hợp.
-- Nén PNG/JPEG.
-- Chia PDF lớn thành tài liệu nhỏ nếu có thể.
-- Không commit video hoặc binary lớn nếu có phương án lưu trữ phù hợp hơn.
-- Dùng tên file ổn định, chữ thường và dấu gạch ngang.
+- Resize images to display dimensions.
+- Prefer SVG for vector diagrams where appropriate.
+- Compress PNG/JPEG files.
+- Split huge PDFs into smaller documents if possible.
+- Do not commit large videos or binaries when better storage options exist.
+- Use stable, lowercase, hyphenated filenames.
 
-Nếu asset nằm ở một URL ngoài repository, TechDocs không đóng gói file đó như asset nội bộ. Người đọc sẽ phụ thuộc vào khả năng truy cập host bên ngoài và URL có thể hết hạn hoặc bị chặn.
+If an asset resides at an external URL outside the repository, TechDocs does not bundle that file as an internal asset. Readers depend on external host availability and the URL may expire or be blocked.
 
-### 7.5. JavaScript và nội dung động
+### 7.5. JavaScript and dynamic content
 
-TechDocs generate các file tĩnh như HTML, CSS và hình ảnh. Theo kiến trúc TechDocs, JavaScript được loại bỏ khỏi site output trước khi phục vụ trong Backstage vì lý do bảo mật.
+TechDocs generates static files such as HTML, CSS, and images. By TechDocs architecture, JavaScript is stripped from site output before serving in Backstage for security reasons.
 
-Do đó, không thiết kế tài liệu dựa vào việc tự nhúng JavaScript tùy chỉnh vào trang Markdown để chạy khi người đọc mở site. Nếu cần nội dung tương tác, hãy dùng TechDocs Addon hoặc extension đã được hỗ trợ và cấu hình đúng theo phiên bản Backstage.
+Therefore, do not design documentation relying on custom JavaScript embedded in Markdown pages to run when readers open the site. If interactive content is needed, use a supported TechDocs Addon or extension properly configured for your Backstage version.
 
-## 8. Kiểm tra cấu hình MkDocs và validation
+## 8. Checking MkDocs configuration and validation
 
-MkDocs có thể cảnh báo khi navigation trỏ tới file không tồn tại, trang bị bỏ khỏi nav, link nội bộ sai hoặc anchor không tìm thấy.
+MkDocs can warn when navigation points to non-existent files, pages are omitted from nav, internal links are broken, or anchors are missing.
 
-Với MkDocs 1.6 trở lên, có thể cấu hình mức validation trong mkdocs.yml:
+With MkDocs 1.6 and later, validation levels can be configured in mkdocs.yml:
 
 ~~~yaml
 validation:
@@ -565,16 +565,16 @@ validation:
     unrecognized_links: warn
 ~~~
 
-Các mục này giúp phát hiện:
+These settings help catch:
 
-- File có trong docs_dir nhưng không có trong nav.
-- File được khai báo trong nav nhưng không tồn tại.
-- Relative link trỏ tới Markdown file không tồn tại.
-- Anchor không tồn tại trong trang đích hoặc trang hiện tại.
-- Absolute link dễ hỏng khi deploy.
-- Relative link không được MkDocs nhận diện.
+- Files present in docs_dir but absent from nav.
+- Files declared in nav that do not exist.
+- Relative links pointing to non-existent Markdown files.
+- Missing anchors on the target or current page.
+- Absolute links liable to break on deployment.
+- Relative links unrecognized by MkDocs.
 
-Nếu muốn MkDocs 1.6 hiểu link bắt đầu bằng / là tương đối với docs_dir, có thể cấu hình:
+If you want MkDocs 1.6 to treat links starting with / as relative to docs_dir, configure:
 
 ~~~yaml
 validation:
@@ -585,90 +585,90 @@ validation:
     unrecognized_links: warn
 ~~~
 
-Chỉ áp dụng khi phiên bản MkDocs trong engine thực tế hỗ trợ. Các giá trị validation và behavior có thể khác giữa các phiên bản cũ.
+Only apply this when the actual MkDocs version in the engine supports it. Validation values and behaviors can differ across older versions.
 
 ### 8.1. Strict mode
 
-MkDocs CLI có tùy chọn strict. Khi bật, build sẽ dừng nếu có warning:
+MkDocs CLI has a strict option. When enabled, the build halts if any warning occurs:
 
 ~~~bash
 mkdocs build --strict
 ~~~
 
-Đây là bước kiểm tra riêng khi môi trường build đã cài đúng MkDocs và các plugin tương ứng. Với TechDocs, hãy chạy thêm TechDocs CLI generate để kiểm chứng đúng pipeline và plugin mà Backstage sử dụng.
+This is a dedicated check when the build environment has the matching MkDocs and plugins installed. With TechDocs, also run TechDocs CLI generate to verify the exact pipeline and plugins Backstage uses.
 
-Không nên cho rằng mọi external URL đều được kiểm tra bởi MkDocs strict mode. External link checker cần được tổ chức như một bước CI riêng.
+Do not assume MkDocs strict mode checks all external URLs. External link checking should be organized as a separate CI step.
 
-### 8.2. Cấu hình MkDocs có thể bị TechDocs kiểm soát
+### 8.2. MkDocs settings may be restricted by TechDocs
 
-TechDocs backend áp dụng allowlist đối với cấu hình MkDocs và extension được phép. Một key hoặc plugin hợp lệ trong MkDocs thuần có thể không được chấp nhận trong TechDocs nếu chưa được hỗ trợ/cấu hình.
+TechDocs backend enforces an allowlist on MkDocs configurations and permitted extensions. A key or plugin valid in standalone MkDocs may not be accepted in TechDocs unless supported/configured.
 
-Trước khi thêm plugin hoặc key mới:
+Before adding a new plugin or key:
 
-- Kiểm tra plugin có nằm trong techdocs-core hoặc engine hiện tại không.
-- Kiểm tra cấu hình có được TechDocs cho phép không.
-- Xác minh phiên bản container/engine trong CI và backend.
-- Chỉ nới allowlist bằng cấu hình có review nếu thật sự cần.
-- Không bật các tùy chọn dangerouslyAllow chỉ để che warning mà chưa hiểu tác động.
+- Check if the plugin is part of techdocs-core or the current engine.
+- Check whether the configuration is permitted by TechDocs.
+- Verify container/engine versions in CI and backend.
+- Only relax the allowlist with reviewed configuration if genuinely needed.
+- Do not enable dangerouslyAllow options merely to silence warnings without understanding impact.
 
-## 9. Preview và generate TechDocs site
+## 9. Previewing and generating the TechDocs site
 
-TechDocs CLI giúp kiểm tra tài liệu trong môi trường gần với Backstage.
+TechDocs CLI helps inspect documentation in a Backstage-like environment.
 
-### 9.1. Preview local
+### 9.1. Local preview
 
-Chạy từ thư mục chứa catalog-info.yaml và mkdocs.yml:
+Run from the directory containing catalog-info.yaml and mkdocs.yml:
 
 ~~~bash
 npx @techdocs/cli serve
 ~~~
 
-Lệnh serve tạo môi trường preview giống TechDocs Reader hơn so với chỉ mở Markdown bằng editor. Mặc định CLI dùng Docker và techdocs-container để cài dependencies; có thể dùng --no-docker khi môi trường local đã cài đúng engine và plugin.
+The serve command creates a preview environment closer to TechDocs Reader than viewing Markdown in an editor. By default, CLI uses Docker and techdocs-container to provide dependencies; `--no-docker` can be used when the local environment already has the right engine and plugins installed.
 
-Kiểm tra:
+Verify:
 
-- Navigation có đủ mục và đúng thứ tự.
-- Link nội bộ mở đúng trang.
-- Anchor đưa tới đúng heading.
-- Ảnh và PDF tải được.
-- Các trang có title/metadata phù hợp.
-- Liên kết repository và edit page trỏ đúng host/branch.
+- Navigation has all items in the right order.
+- Internal links open the right pages.
+- Anchors jump to the right headings.
+- Images and PDFs load.
+- Pages have appropriate titles/metadata.
+- Repository and edit page links point to the right host/branch.
 
-### 9.2. Generate site
+### 9.2. Generating the site
 
-Ví dụ generate:
+Generate example:
 
 ~~~bash
 npx @techdocs/cli generate --source-dir . --output-dir ./site
 ~~~
 
-Có thể thêm --no-docker nếu đã cài engine/dependencies ở môi trường chạy:
+Add --no-docker if engine/dependencies are installed in the execution environment:
 
 ~~~bash
 npx @techdocs/cli generate --no-docker --source-dir . --output-dir ./site
 ~~~
 
-Generate dùng engine được chọn theo thứ tự: tham số --engine, annotation backstage.io/techdocs-engine của entity, sau đó tới MkDocs mặc định. Kết quả chứa site tĩnh và techdocs_metadata.json.
+Generate selects the engine in order: --engine parameter, entity's backstage.io/techdocs-engine annotation, then default MkDocs. Output contains the static site and techdocs_metadata.json.
 
-### 9.3. Kiểm tra output
+### 9.3. Inspecting output
 
-Sau khi generate, xác minh:
+After generating, verify:
 
-- Có trang index được render.
-- Mọi trang trong nav có HTML tương ứng.
-- Ảnh và file tải xuống có mặt trong output.
-- Các relative link đã được rewrite.
-- Không còn placeholder hoặc path trỏ tới file không tồn tại.
-- techdocs_metadata.json có entity/site/engine metadata như mong đợi.
-- Entity triplet được dùng khi publish đúng với Catalog.
+- Index page is rendered.
+- Every page in nav has corresponding HTML.
+- Images and downloadable files are present in output.
+- Relative links have been rewritten.
+- No placeholders or paths pointing to missing files remain.
+- techdocs_metadata.json contains expected entity/site/engine metadata.
+- The entity triplet used for publishing matches the Catalog.
 
-Có thể kiểm tra HTML output bằng browser hoặc một static file server. Đừng chỉ mở file HTML bằng file:// nếu site cần base path, search plugin hoặc TechDocs API để hoạt động đúng.
+You can inspect HTML output with a browser or a static file server. Do not just open HTML files via file:// if the site relies on base paths, search plugins, or TechDocs APIs to function properly.
 
-## 10. Publish và kiểm tra TechDocs trên Backstage
+## 10. Publishing and verifying TechDocs on Backstage
 
-Trong kiến trúc khuyến nghị, CI/CD generate site và publish lên object storage như AWS S3, Google Cloud Storage hoặc Azure Blob Storage. TechDocs backend phục vụ nội dung từ storage ở chế độ read-only/external.
+In the recommended architecture, CI/CD generates the site and publishes it to object storage such as AWS S3, Google Cloud Storage, or Azure Blob Storage. The TechDocs backend serves content from storage in read-only/external mode.
 
-Ví dụ publish lên Google Cloud Storage:
+Example publishing to Google Cloud Storage:
 
 ~~~bash
 npx @techdocs/cli publish \
@@ -679,25 +679,25 @@ npx @techdocs/cli publish \
   --skip-if-unchanged
 ~~~
 
-Với AWS S3 hoặc Azure Blob Storage, thay publisher-type và storage name theo cấu hình. CI runner cần credential phù hợp để ghi vào bucket/container.
+For AWS S3 or Azure Blob Storage, replace publisher-type and storage name per configuration. The CI runner needs appropriate credentials to write to the bucket/container.
 
---skip-if-unchanged cho phép bỏ qua upload nếu etag của site hiện tại giống phiên bản đã publish. Generate tự tính content hash nếu không truyền etag khác.
+--skip-if-unchanged skips uploading if the current site's etag matches the published version. Generate automatically computes a content hash if no other etag is passed.
 
-### 10.1. CI nên chạy khi nào?
+### 10.1. When should CI run?
 
-Workflow nên trigger khi source tài liệu thay đổi. Có thể theo dõi:
+Workflows should trigger when documentation source changes. Monitor:
 
 - docs/**.
 - mkdocs.yml.
 - catalog-info.yaml.
-- File ảnh, sơ đồ, PDF và tài nguyên tĩnh.
-- Các script hoặc plugin cấu hình build tài liệu.
+- Images, diagrams, PDFs, and static assets.
+- Scripts or plugins configuring documentation builds.
 
-Nếu workflow chỉ theo dõi docs/**/*.md, thay đổi mkdocs.yml hoặc ảnh mới có thể không kích hoạt publish.
+If a workflow only watches docs/**/*.md, changes to mkdocs.yml or new images might fail to trigger publishing.
 
-Với Pull Request, có thể chạy validation và generate nhưng chưa publish site production. Chỉ publish từ branch đã được phê duyệt theo quy trình release của tổ chức.
+For Pull Requests, run validation and generate without publishing the production site. Only publish from approved branches according to your organization's release process.
 
-### 10.2. Ví dụ các bước CI
+### 10.2. Example CI steps
 
 ~~~yaml
 steps:
@@ -718,23 +718,23 @@ steps:
       test -f site/images/architecture.svg
 ~~~
 
-Đây là skeleton minh họa. Cần cài engine và plugin tương ứng trong runner, xác định output path thực tế theo site đã generate và thêm bước link checker bên ngoài nếu tổ chức cần xác minh external URLs.
+This is an illustrative skeleton. Install the matching engine and plugins in the runner, check actual output paths per the generated site, and add an external link checker step if your organization requires verifying external URLs.
 
-Publish là bước riêng, chỉ chạy sau khi validation/generate thành công và có quyền ghi storage.
+Publish is a separate step, running only after validation/generate succeeds and write storage access is available.
 
-## 11. Redirects, deep links và tài liệu dùng chung
+## 11. Redirects, deep links, and shared documentation
 
-### 11.1. Giữ link cũ sau khi đổi trang
+### 11.1. Preserving old links after moving a page
 
-Khi đổi tên hoặc chuyển một trang quan trọng, hãy:
+When renaming or moving an important page:
 
-1. Tìm các trang khác đang link tới path cũ.
-2. Cập nhật relative links trong cùng repository.
-3. Cập nhật nav.
-4. Tạo redirect map nếu site có plugin mkdocs-redirects.
-5. Kiểm tra link từ các entity khác và các tài liệu được chia sẻ bên ngoài.
+1. Find other pages linking to the old path.
+2. Update relative links within the repository.
+3. Update nav.
+4. Create a redirect map if the site includes the mkdocs-redirects plugin.
+5. Check links from other entities and externally shared documentation.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 plugins:
@@ -745,154 +745,154 @@ plugins:
         old-runbook.md: operations/incident-response.md
 ~~~
 
-Redirect chỉ giúp chuyển người đọc trong phạm vi TechDocs site. Không dùng redirect map như một URL shortener hoặc proxy tới hệ thống ngoài.
+Redirects only forward readers within the TechDocs site. Do not use redirect maps as a URL shortener or proxy to external systems.
 
-### 11.2. Deep link tới tài liệu của entity khác
+### 11.2. Deep linking to another entity's documentation
 
-Nếu Component con sử dụng TechDocs của System cha, hãy kiểm tra:
+If a child Component uses a parent System's TechDocs, verify:
 
-- Annotation backstage.io/techdocs-entity trỏ tới đúng entity.
-- Entity đích đã có TechDocs site được generate/publish.
-- Annotation backstage.io/techdocs-entity-path trỏ tới path có thật nếu được khai báo.
-- Entity reference dùng đúng namespace/kind/name.
+- The backstage.io/techdocs-entity annotation points to the right entity.
+- The target entity already has a generated/published TechDocs site.
+- The backstage.io/techdocs-entity-path annotation points to a real path if declared.
+- The entity reference uses exact namespace/kind/name.
 
-Khi tài liệu được di chuyển, cập nhật entity-path và các link liên quan. Nếu không, trang Component có thể hiển thị tab TechDocs nhưng mở sai vị trí.
+When documentation moves, update entity-path and related links. Otherwise, the Component page may show the TechDocs tab yet open to the wrong location.
 
-## 12. Kiểm tra metadata và nội dung trước khi merge
+## 12. Checking metadata and content before merging
 
-Một checklist metadata có thể được đưa vào pull request review:
+A metadata checklist can be included in pull request reviews:
 
-| Trường | Kiểm tra |
+| Field | Check |
 | --- | --- |
-| metadata.name | Đúng entity name và không đổi ngoài chủ đích |
-| metadata.namespace | Đúng namespace; nếu bỏ trống hiểu là default |
-| metadata.title | Tên entity rõ ràng, nhất quán với Catalog |
-| metadata.description | Mô tả đúng phạm vi dịch vụ |
-| spec.owner | Owner entity hợp lệ trong Catalog |
-| backstage.io/techdocs-ref | Trỏ đúng source directory hoặc URL |
-| backstage.io/techdocs-entity | Entity đích tồn tại nếu dùng tài liệu chung |
-| backstage.io/techdocs-entity-path | Path đích tồn tại nếu deep link |
-| backstage.io/techdocs-engine | Engine đã được đăng ký nếu có khai báo |
-| site_name | Tên site rõ ràng |
-| site_description | Mô tả đúng nội dung site |
-| nav | Không thiếu trang quan trọng hoặc trỏ tới file đã xóa |
-| repo_url | Repository đúng host/project |
-| edit_uri | Branch và docs path đúng |
-| page title | Không bị trùng hoặc thiếu ở trang quan trọng |
+| metadata.name | Exact entity name and not unintentionally changed |
+| metadata.namespace | Exact namespace; if omitted defaults to default |
+| metadata.title | Clear entity title consistent with Catalog |
+| metadata.description | Description matches service scope |
+| spec.owner | Valid owner entity in Catalog |
+| backstage.io/techdocs-ref | Points to right source directory or URL |
+| backstage.io/techdocs-entity | Target entity exists if sharing documentation |
+| backstage.io/techdocs-entity-path | Target path exists if deep-linking |
+| backstage.io/techdocs-engine | Engine is registered if declared |
+| site_name | Clear site name |
+| site_description | Description matches site content |
+| nav | No missing key pages or pointers to deleted files |
+| repo_url | Right repository host/project |
+| edit_uri | Right branch and docs path |
+| page title | No duplicates or missing titles on key pages |
 
-Không nên tự viết các annotation do Catalog tự quản lý như backstage.io/managed-by-location hoặc backstage.io/orphan. Các annotation đó có ý nghĩa vòng đời Catalog và thường được hệ thống tự thêm.
+Do not manually author Catalog-managed annotations such as backstage.io/managed-by-location or backstage.io/orphan. Those annotations have Catalog lifecycle semantics and are normally added by the system.
 
-## 13. Troubleshooting theo triệu chứng
+## 13. Troubleshooting by symptom
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| Entity không có tab TechDocs | Thiếu techdocs-ref hoặc techdocs-entity | Kiểm tra annotation trong Catalog entity |
-| TechDocs không tải được source | techdocs-ref sai, URL reader không đọc được host hoặc path | Đối chiếu source location và integration |
-| Không tìm thấy mkdocs.yml | Annotation trỏ sai thư mục | Kiểm tra dir path và vị trí file |
-| Trang chủ trống hoặc lỗi | Thiếu index.md hoặc nav sai | Kiểm tra docs_dir và entry point |
-| Trang không xuất hiện trong menu | File chưa được khai báo trong nav | Thêm trang vào nav hoặc link từ trang khác |
-| Link nội bộ trả 404 | Relative path sai hoặc file đã đổi tên | Tính lại path từ trang nguồn và cập nhật link |
-| Anchor không hoạt động | Heading đổi hoặc anchor viết sai | Kiểm tra ID heading được MkDocs tạo |
-| Link tuyệt đối hỏng sau deploy | Dùng path bắt đầu bằng / không được rewrite | Dùng relative path hoặc cấu hình validation phù hợp |
-| External link timeout | Host ngoài không truy cập được từ CI | Kiểm tra mạng, allowlist hoặc retry |
-| Ảnh không hiển thị | Asset thiếu, sai chữ hoa/chữ thường hoặc path sai | Kiểm tra file nguồn và HTML output |
-| PDF không tải được | Link sai hoặc asset không nằm trong docs_dir | Kiểm tra output và download attribute |
-| Redirect không hoạt động | Plugin chưa cài hoặc redirect map sai | Kiểm tra engine dependencies và map |
-| Tài liệu dùng chung mở sai entity | techdocs-entity sai | Xác minh entity reference |
-| Engine không được đăng ký | Annotation hoặc defaultEngine chọn engine chưa cài | Cài module hoặc đổi về engine đã đăng ký |
-| Site cũ vẫn hiển thị | CI chưa publish, entity triplet sai hoặc storage chưa cập nhật | Kiểm tra etag, publish log và entity path |
-| CI generate được nhưng Backstage không đọc | Storage credentials/path hoặc builder mode không khớp | Kiểm tra publisher config và techdocs.builder |
+| Entity lacks TechDocs tab | Missing techdocs-ref or techdocs-entity | Check annotations in Catalog entity |
+| TechDocs cannot load source | Wrong techdocs-ref, URL reader cannot read host or path | Cross-check source location and integration |
+| mkdocs.yml not found | Annotation points to wrong directory | Check dir path and file location |
+| Home page blank or errored | Missing index.md or wrong nav | Check docs_dir and entry point |
+| Page missing from menu | File not declared in nav | Add page to nav or link from another page |
+| Internal link returns 404 | Wrong relative path or file renamed | Recalculate path from source page and update link |
+| Anchor does not work | Heading changed or anchor written incorrectly | Check heading ID generated by MkDocs |
+| Absolute link breaks after deploy | Path starting with / not rewritten | Use relative path or matching validation config |
+| External link times out | External host unreachable from CI | Check network, allowlist, or retries |
+| Image fails to render | Asset missing, wrong casing, or wrong path | Check source file and HTML output |
+| PDF fails to download | Wrong link or asset outside docs_dir | Check output and download attribute |
+| Redirect does not work | Plugin not installed or wrong redirect map | Check engine dependencies and map |
+| Shared docs open wrong entity | Wrong techdocs-entity | Verify entity reference |
+| Engine not registered | Annotation or defaultEngine selects uninstalled engine | Install module or switch to a registered engine |
+| Old site still displays | CI has not published, wrong entity triplet, or storage not updated | Check etag, publish logs, and entity path |
+| CI generate succeeds yet Backstage cannot read | Storage credentials/path or builder mode mismatch | Check publisher config and techdocs.builder |
 
-### 13.1. Entity có annotation nhưng không có tài liệu
+### 13.1. Entity has annotation but no documentation
 
-Kiểm tra entity đã được Catalog ingest đúng chưa. Sau đó xác minh techdocs-ref, source repository có mkdocs.yml và docs entry point, cùng quyền URL Reader.
+Verify the entity was ingested properly by the Catalog. Then confirm techdocs-ref, that the source repository has mkdocs.yml and a docs entry point, and URL Reader permissions.
 
-Nếu dùng builder external, annotation vẫn nên tồn tại trong descriptor để Backstage biết entity có TechDocs. Trong mô hình external builder, annotation không được dùng để backend tự generate tài liệu; site được tạo và publish từ CI.
+If using the external builder, the annotation should still exist in the descriptor so Backstage knows the entity has TechDocs. In the external builder model, the annotation is not used by the backend to generate docs itself; the site is generated and published from CI.
 
-### 13.2. Build thành công nhưng link hỏng
+### 13.2. Build succeeds yet links are broken
 
-Kiểm tra riêng:
+Check separately:
 
-- MkDocs warning trong log.
-- Link Markdown tương đối.
-- Link tới anchor.
-- Link nằm trong raw HTML.
-- Link tuyệt đối bắt đầu bằng dấu /.
-- Link external không truy cập được từ CI.
-- URL có redirect hoặc yêu cầu authentication.
+- MkDocs warnings in logs.
+- Relative Markdown links.
+- Anchor links.
+- Links inside raw HTML.
+- Absolute links starting with /.
+- External links unreachable from CI.
+- URLs that redirect or require authentication.
 
-Build thành công không phải bằng chứng mọi external link đều hoạt động.
+A successful build is not proof that every external link works.
 
-### 13.3. Asset có trong source nhưng không có trong site
+### 13.3. Asset exists in source yet is missing from site
 
-Kiểm tra asset có nằm trong docs_dir không. File ở repository root nhưng ngoài docs_dir không tự động được copy vào site chỉ vì Markdown trỏ tới nó.
+Verify the asset sits inside docs_dir. Files at the repository root outside docs_dir are not automatically copied into the site merely because Markdown links to them.
 
-Nếu dùng MkDocs extension đọc file ngoài docs_dir, kiểm tra thêm đường dẫn và symlink. Mọi symlink phải resolve trong source tree. Sau generate, xác minh file thật có mặt trong output directory.
+If using an MkDocs extension reading files outside docs_dir, also verify paths and symlinks. Every symlink must resolve inside the source tree. After generating, confirm the actual file is present in the output directory.
 
-## 14. Quy trình kiểm tra hoàn chỉnh cho DEVOPS_BACKSTAGE
+## 14. Complete verification workflow for DEVOPS_BACKSTAGE
 
-Một quy trình review tài liệu cho Component Payments API có thể thực hiện như sau:
+A documentation review workflow for Component Payments API can follow these steps:
 
-1. Kiểm tra catalog-info.yaml: entity name, namespace, owner, title, description và techdocs-ref.
-2. Kiểm tra mkdocs.yml: site_name, docs_dir, nav, repo_url, edit_uri và engine/plugin.
-3. Kiểm tra docs/index.md cùng toàn bộ trang được nav tham chiếu.
-4. Quét Markdown links, anchors và file path nội bộ.
-5. Kiểm tra ảnh, sơ đồ, PDF và file mẫu có trong docs_dir.
-6. Chạy link checker riêng cho external URLs.
-7. Chạy techdocs-cli serve để xem site trong môi trường gần Backstage.
-8. Chạy techdocs-cli generate trong CI.
-9. Kiểm tra output HTML, static assets và techdocs_metadata.json.
-10. Publish lên storage theo đúng entity triplet.
-11. Mở Component trong Backstage và kiểm tra tab TechDocs, navigation, ảnh, download và các link chính.
-12. Ghi nhận lỗi và yêu cầu owner cập nhật trước khi merge/release.
+1. Check catalog-info.yaml: entity name, namespace, owner, title, description, and techdocs-ref.
+2. Check mkdocs.yml: site_name, docs_dir, nav, repo_url, edit_uri, and engine/plugins.
+3. Check docs/index.md and all pages referenced by nav.
+4. Scan Markdown links, anchors, and internal file paths.
+5. Check images, diagrams, PDFs, and sample files inside docs_dir.
+6. Run a dedicated link checker for external URLs.
+7. Run techdocs-cli serve to view the site in a Backstage-like environment.
+8. Run techdocs-cli generate in CI.
+9. Inspect output HTML, static assets, and techdocs_metadata.json.
+10. Publish to storage under the exact entity triplet.
+11. Open the Component in Backstage and inspect the TechDocs tab, navigation, images, downloads, and key links.
+12. Record issues and require owner updates before merging/releasing.
 
-### 14.1. Ma trận kiểm thử tối thiểu
+### 14.1. Minimum test matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Case | Expected result |
 | --- | --- |
-| Link tới trang cùng thư mục | Mở đúng trang |
-| Link tới trang ở thư mục cha | Mở đúng trang sau khi build |
-| Link tới heading | Cuộn tới đúng anchor |
-| Link tới file không tồn tại | CI báo lỗi hoặc warning theo policy |
-| Trang có trong docs nhưng thiếu nav | CI cảnh báo hoặc reviewer xác nhận có chủ đích |
-| Link external trả 404 | External checker báo đúng URL và file nguồn |
-| Ảnh SVG/PNG | Hiển thị trên TechDocs Reader |
-| PDF download | Browser tải đúng file |
-| Asset có chữ hoa/chữ thường khác nhau | CI phát hiện mismatch trước deploy |
-| Entity ref sai | Publish validation thất bại hoặc site không xuất hiện ở entity mong muốn |
-| Entity dùng docs của System cha | TechDocs mở đúng entity và path |
-| Trang cũ đã chuyển | Redirect hoặc trang chuyển tiếp hoạt động |
+| Link to page in same folder | Opens right page |
+| Link to page in parent folder | Opens right page after build |
+| Link to heading | Scrolls to right anchor |
+| Link to non-existent file | CI reports error or warning per policy |
+| Page in docs missing from nav | CI warns or reviewer confirms intentional |
+| External link returns 404 | External checker reports exact URL and source file |
+| SVG/PNG image | Displays in TechDocs Reader |
+| PDF download | Browser downloads right file |
+| Asset with case mismatch | CI detects mismatch before deployment |
+| Wrong entity ref | Publish validation fails or site missing on target entity |
+| Entity uses parent System docs | TechDocs opens right entity and path |
+| Moved old page | Redirect or forwarding page works |
 
-## 15. Checklist production
+## 15. Production checklist
 
-- [ ] catalog-info.yaml định danh đúng entity và owner.
-- [ ] backstage.io/techdocs-ref trỏ đúng source location.
-- [ ] mkdocs.yml nằm đúng vị trí so với techdocs-ref.
-- [ ] docs_dir và index page tồn tại.
-- [ ] nav không trỏ tới file không tồn tại.
-- [ ] Các trang quan trọng đều có navigation hoặc link dẫn tới.
-- [ ] Relative Markdown links dùng đúng path.
-- [ ] Anchor được kiểm tra sau khi đổi heading.
-- [ ] Raw HTML links được kiểm tra thủ công hoặc bằng checker phù hợp.
-- [ ] External URLs được kiểm tra riêng trong CI.
-- [ ] Ảnh, SVG, PDF và file mẫu nằm trong docs_dir.
-- [ ] Asset path khớp chữ hoa/chữ thường.
-- [ ] File tải xuống không chứa dữ liệu nhạy cảm.
-- [ ] Symlink không trỏ ra ngoài source tree.
-- [ ] JavaScript tùy chỉnh không được giả định sẽ chạy trong TechDocs.
-- [ ] site_name và site_description rõ ràng.
-- [ ] repo_url và edit_uri trỏ đúng repository/branch/path.
-- [ ] Engine được chọn đã được đăng ký trong backend/CI.
-- [ ] techdocs-cli generate thành công.
-- [ ] techdocs_metadata.json được generate.
-- [ ] Publish dùng đúng namespace/kind/name.
-- [ ] Backstage Reader hiển thị đúng site và tài nguyên.
-- [ ] Redirect map được cập nhật khi trang bị di chuyển.
-- [ ] CI chỉ publish production sau khi validation đạt.
+- [ ] catalog-info.yaml accurately identifies entity and owner.
+- [ ] backstage.io/techdocs-ref points to the right source location.
+- [ ] mkdocs.yml sits in the right place relative to techdocs-ref.
+- [ ] docs_dir and index page exist.
+- [ ] nav does not point to non-existent files.
+- [ ] Important pages all have navigation or incoming links.
+- [ ] Relative Markdown links use valid paths.
+- [ ] Anchors are re-verified after heading changes.
+- [ ] Raw HTML links are checked manually or with an appropriate checker.
+- [ ] External URLs are checked separately in CI.
+- [ ] Images, SVGs, PDFs, and sample files reside inside docs_dir.
+- [ ] Asset paths match exact casing.
+- [ ] Downloadable files contain no sensitive data.
+- [ ] Symlinks do not point outside the source tree.
+- [ ] Custom JavaScript is not assumed to run inside TechDocs.
+- [ ] site_name and site_description are clear.
+- [ ] repo_url and edit_uri point to the right repository/branch/path.
+- [ ] Selected engine is registered in backend/CI.
+- [ ] techdocs-cli generate succeeds.
+- [ ] techdocs_metadata.json is generated.
+- [ ] Publish uses exact namespace/kind/name.
+- [ ] Backstage Reader displays the right site and assets.
+- [ ] Redirect map is updated when pages move.
+- [ ] CI only publishes to production after validation passes.
 
-## 16. Bài tập thực hành
+## 16. Hands-on exercise
 
-Team Payments có Component payments-api với repository:
+Team Payments has Component payments-api with repository:
 
 ~~~text
 payments-api/
@@ -911,56 +911,56 @@ payments-api/
       api-contract.pdf
 ~~~
 
-Một thay đổi gần đây đã đổi trang operations/deployment.md thành operations/release.md. Sau thay đổi, trang chủ còn link tới đường dẫn cũ, navigation chưa được cập nhật, ảnh payment-flow.svg không hiển thị và Component trong Catalog mở TechDocs của một entity khác.
+A recent change renamed operations/deployment.md to operations/release.md. After the change, the home page still links to the old path, navigation has not been updated, the payment-flow.svg image does not render, and the Component in the Catalog opens TechDocs for another entity.
 
-Hãy thực hiện:
+Perform the following:
 
-1. Xác minh metadata.name, namespace, owner và backstage.io/techdocs-ref.
-2. Kiểm tra mkdocs.yml, docs_dir và nav.
-3. Sửa relative link từ index.md tới operations/release.md.
-4. Kiểm tra link anchor tới heading trong trang release.
-5. Xác minh đường dẫn ảnh payment-flow.svg và file PDF.
-6. Cập nhật navigation để phản ánh cấu trúc mới.
-7. Thêm redirect cho đường dẫn deployment cũ nếu plugin hỗ trợ.
-8. Kiểm tra entity triplet khi generate/publish.
-9. Chạy techdocs-cli serve và generate.
-10. Xác minh site output và mở lại tab TechDocs trong Backstage.
+1. Verify metadata.name, namespace, owner, and backstage.io/techdocs-ref.
+2. Check mkdocs.yml, docs_dir, and nav.
+3. Fix the relative link from index.md to operations/release.md.
+4. Verify anchor links to headings in the release page.
+5. Verify paths to payment-flow.svg and the PDF file.
+6. Update navigation to reflect the new structure.
+7. Add a redirect for the old deployment path if the plugin is supported.
+8. Verify the entity triplet during generate/publish.
+9. Run techdocs-cli serve and generate.
+10. Inspect site output and reopen the TechDocs tab in Backstage.
 
-**Gợi ý đối chiếu:**
+**Reference hints:**
 
-- Với tài liệu cùng repository, ưu tiên backstage.io/techdocs-ref: dir:.
-- Relative link từ index.md tới operations/release.md là operations/release.md.
-- Link từ trang con cần tính path tương đối theo file nguồn.
-- Asset phải nằm trong docs_dir và được copy vào generated site.
-- Redirect map chỉ xử lý đường dẫn nội bộ trong TechDocs site.
-- Publish dùng namespace/kind/name chính xác của payments-api.
-- Kiểm tra backstage.io/techdocs-entity nếu Component đang dùng tài liệu của entity khác.
+- For docs in the same repository, prefer backstage.io/techdocs-ref: dir:.
+- The relative link from index.md to operations/release.md is operations/release.md.
+- Links from child pages must calculate relative paths from the source file.
+- Assets must reside inside docs_dir and be copied into the generated site.
+- Redirect maps only handle internal paths within the TechDocs site.
+- Publish uses the exact namespace/kind/name of payments-api.
+- Check backstage.io/techdocs-entity if the Component is pointing to another entity's documentation.
 
-## 17. Ghi nhớ
+## 17. Key takeaways
 
-- TechDocs dùng Catalog annotation để tìm source, MkDocs để generate site và backend/storage để phục vụ nội dung.
-- backstage.io/techdocs-ref xác định vị trí source; dir:. là lựa chọn thường dùng khi tài liệu nằm cạnh catalog-info.yaml.
-- catalog-info.yaml, mkdocs.yml, Markdown front matter và techdocs_metadata.json là các lớp metadata khác nhau.
-- nav điều khiển menu; file không có trong nav vẫn có thể được generate nhưng không xuất hiện trong navigation.
-- Dùng relative Markdown links để MkDocs rewrite path đúng khi deploy.
-- MkDocs 1.6 có validation cho nav, missing links, anchors và một số dạng absolute/unrecognized links.
-- External link checking cần bước CI riêng; không mặc định TechDocs build sẽ truy cập mọi URL bên ngoài.
-- Non-Markdown files trong docs_dir được copy sang site output.
-- Download attribute giúp tạo link tải file tĩnh.
-- Symlink phải resolve trong source tree; TechDocs từ chối symlink trỏ ra ngoài.
-- backstage.io/techdocs-entity và backstage.io/techdocs-entity-path hỗ trợ tài liệu dùng chung và deep link.
-- Dùng techdocs-cli serve để preview, generate để tạo site và publish để đưa site lên storage.
-- Luôn kiểm tra entity triplet và site output sau publish.
+- TechDocs uses Catalog annotations to locate source, MkDocs to generate sites, and backend/storage to serve content.
+- backstage.io/techdocs-ref defines source location; dir:. is the standard choice when docs sit next to catalog-info.yaml.
+- catalog-info.yaml, mkdocs.yml, Markdown front matter, and techdocs_metadata.json are distinct metadata layers.
+- nav controls the menu; files omitted from nav can still be generated but will not appear in navigation.
+- Use relative Markdown links so MkDocs rewrites paths properly upon deployment.
+- MkDocs 1.6 provides validation for nav, missing links, anchors, and certain absolute/unrecognized links.
+- External link checking requires a separate CI step; do not assume TechDocs builds reach every external URL.
+- Non-Markdown files in docs_dir are copied to site output.
+- The download attribute creates static file download links.
+- Symlinks must resolve inside the source tree; TechDocs rejects symlinks pointing outside.
+- backstage.io/techdocs-entity and backstage.io/techdocs-entity-path support shared documentation and deep links.
+- Use techdocs-cli serve to preview, generate to build the site, and publish to push the site to storage.
+- Always verify the entity triplet and site output after publishing.
 
-## Tài liệu tham khảo
+## References
 
-1. [Backstage — Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/) — cấu trúc mkdocs.yml, docs directory, index.md, TechDocs source và symlink.
-2. [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/) — techdocs-ref, tài liệu dùng chung, deep links, redirects và download links.
-3. [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — backstage.io/techdocs-ref và backstage.io/techdocs-entity.
-4. [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/) — serve, generate, publish, engine, etag và entity triplet.
-5. [Backstage — Configuring CI/CD](https://backstage.io/docs/features/techdocs/configuring-ci-cd/) — quy trình generate và publish từ CI/CD.
-6. [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/) — file tĩnh được phục vụ, storage và kiến trúc TechDocs.
-7. [Backstage — TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) — generator, builder và engine configuration.
-8. [MkDocs — Writing Your Docs](https://www.mkdocs.org/user-guide/writing-your-docs/) — relative links, navigation, images, media và page metadata.
-9. [MkDocs — Configuration](https://www.mkdocs.org/user-guide/configuration/) — validation cho navigation, links, anchors và absolute paths.
-10. [MkDocs — CLI](https://www.mkdocs.org/user-guide/cli/) — strict mode và các tùy chọn build.
+1. [Backstage — Creating and Publishing Documentation](https://backstage.io/docs/features/techdocs/creating-and-publishing/) — structure of mkdocs.yml, docs directory, index.md, TechDocs source, and symlinks.
+2. [Backstage — TechDocs How-To Guides](https://backstage.io/docs/features/techdocs/how-to-guides/) — techdocs-ref, shared documentation, deep links, redirects, and download links.
+3. [Backstage — Well-known Annotations](https://backstage.io/docs/features/software-catalog/well-known-annotations/) — backstage.io/techdocs-ref and backstage.io/techdocs-entity.
+4. [Backstage — TechDocs CLI](https://backstage.io/docs/features/techdocs/cli/) — serve, generate, publish, engine, etag, and entity triplet.
+5. [Backstage — Configuring CI/CD](https://backstage.io/docs/features/techdocs/configuring-ci-cd/) — generate and publish workflow from CI/CD.
+6. [Backstage — TechDocs Architecture](https://backstage.io/docs/features/techdocs/architecture/) — static files served, storage, and TechDocs architecture.
+7. [Backstage — TechDocs Configuration](https://backstage.io/docs/features/techdocs/configuration/) — generator, builder, and engine configuration.
+8. [MkDocs — Writing Your Docs](https://www.mkdocs.org/user-guide/writing-your-docs/) — relative links, navigation, images, media, and page metadata.
+9. [MkDocs — Configuration](https://www.mkdocs.org/user-guide/configuration/) — validation for navigation, links, anchors, and absolute paths.
+10. [MkDocs — CLI](https://www.mkdocs.org/user-guide/cli/) — strict mode and build options.

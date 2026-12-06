@@ -1,14 +1,14 @@
-# Khai báo nguồn Kustomize trong Application
+# Declaring a Kustomize Source in an Application
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài này, bạn có thể khai báo một Application đọc cấu hình Kustomize từ Git, chọn đúng thư mục overlay, hiểu cơ chế nhận diện công cụ và kiểm tra manifest trước khi đồng bộ. Bạn cũng sẽ biết vai trò của `source.kustomize` và những lỗi thường gặp khi source, đường dẫn hoặc namespace không khớp.
+After this lesson, you will be able to declare an Application that reads Kustomize configurations from Git, select the proper overlay directory, understand tool detection mechanics, and inspect manifests before syncing. You will also know the role of `source.kustomize` and common pitfalls when the source, path, or namespace does not match.
 
-Bài thuộc chương **Kustomize** của module `DEVOPS_ARGO_CD`. Ví dụ dùng một ConfigMap để tập trung vào cách Application chọn đầu vào và sinh desired state, chưa cần image hoặc workload đang chạy.
+This lesson belongs to the **Kustomize** chapter of the `DEVOPS_ARGO_CD` module. The example uses a ConfigMap to focus on how an Application selects inputs and generates desired state, without needing an image or running workload yet.
 
-## 1. Application chọn điểm bắt đầu build Kustomize
+## 1. An Application Selects the Kustomize Build Entrypoint
 
-Với nguồn Git, ba field chính phối hợp:
+For a Git source, three main fields work together:
 
 ```yaml
 source:
@@ -17,22 +17,22 @@ source:
   path: apps/catalog/overlays/lab
 ```
 
-Đọc theo thứ tự:
+Read in order:
 
 ```text
-Repository nào?
-  → phiên bản Git nào?
-    → thư mục Kustomize nào trong phiên bản đó?
-      → build thành những manifest nào?
+Which repository?
+  → which Git revision?
+    → which Kustomize directory in that revision?
+      → which manifests are built?
 ```
 
-Argo CD lấy source tại revision đã resolve, dùng Kustomize build cấu hình rồi so sánh manifest với cluster. Source path là thư mục đầu vào; nó không trực tiếp mang ý nghĩa “namespace đích” hoặc “tên workload”. [Kustomize trong Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Argo CD fetches the source at the resolved revision, builds the configuration with Kustomize, and compares the manifests against the cluster. The source path is an input directory; it does not directly mean "target namespace" or "workload name". [Kustomize in Argo CD](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Domain example trong bài là minh họa. Khi thực hành, thay bằng repository thật chứa các file tương ứng và có quyền đọc phù hợp.
+The `example` domain in this lesson is illustrative. When practicing, replace it with a real repository containing the corresponding files and appropriate read permissions.
 
-## 2. path trỏ tới thư mục có Kustomization
+## 2. `path` Points to a Directory Containing a Kustomization
 
-Một cấu trúc thường gặp:
+A common layout:
 
 ```text
 apps/catalog/
@@ -46,23 +46,23 @@ apps/catalog/
         └── kustomization.yaml
 ```
 
-Nếu muốn cấu hình lab, Application trỏ tới:
+If you want the lab configuration, the Application points to:
 
 ```yaml
 path: apps/catalog/overlays/lab
 ```
 
-Không trỏ tới file `apps/catalog/overlays/lab/kustomization.yaml`. Không mặc định trỏ tới `apps/catalog` rồi hy vọng Argo CD tự chọn overlay theo destination namespace.
+Do not point to the file `apps/catalog/overlays/lab/kustomization.yaml`. Do not lazily point to `apps/catalog` expecting Argo CD to pick an overlay automatically based on the destination namespace.
 
-Một overlay tham chiếu base thông qua Kustomization. Argo CD chỉ chọn điểm build; Kustomize tiếp tục đọc các resources/patches được cấu hình từ điểm đó. Khái niệm base và overlay giúp tái sử dụng cấu hình Kubernetes rồi áp dụng khác biệt môi trường. [Kubernetes và Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
+An overlay references a base via its Kustomization. Argo CD only picks the build entrypoint; Kustomize continues reading the resources and patches configured from that entrypoint. Base and overlay concepts let you reuse Kubernetes configuration and then apply environment-specific differences. [Kubernetes and Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/).
 
-Nếu trỏ thẳng vào base, bạn có thể render thiếu patch, suffix hoặc namespace của môi trường. Build thành công chưa chứng minh source path đã đúng ý định.
+If you point directly to the base, you may render manifests missing environment patches, suffixes, or namespaces. A successful build does not prove the source path matches your intent.
 
-## 3. Argo CD nhận diện Kustomize như thế nào?
+## 3. How Does Argo CD Detect Kustomize?
 
-Khi không ép một công cụ cụ thể, Argo CD nhận diện source theo các file ở điểm được chọn. Kustomize được nhận diện qua `kustomization.yaml`, `kustomization.yml` hoặc `Kustomization`; thư mục có Chart.yaml có thể được nhận diện là Helm theo thứ tự được tài liệu mô tả. [Tool Detection](https://argo-cd.readthedocs.io/en/stable/user-guide/tool_detection/).
+When no specific tool is forced, Argo CD detects the source based on files at the selected path. Kustomize is detected via `kustomization.yaml`, `kustomization.yml`, or `Kustomization`; a directory containing `Chart.yaml` can be detected as Helm according to the documented precedence. [Tool Detection](https://argo-cd.readthedocs.io/en/stable/user-guide/tool_detection/).
 
-Có thể để Application tối thiểu dựa vào nhận diện tự động, hoặc khai báo rõ cấu hình Kustomize:
+You can leave the Application minimal to rely on auto-detection, or explicitly declare Kustomize configuration:
 
 ```yaml
 source:
@@ -72,13 +72,13 @@ source:
   kustomize: {}
 ```
 
-Khối rỗng diễn đạt công cụ mong muốn; nó không tự tạo một Kustomization còn thiếu hoặc sửa nội dung sai.
+An empty block expresses the intended tool; it does not create a missing Kustomization or fix invalid contents.
 
-Không cấu hình đồng thời `directory`, `helm` và `kustomize` cho cùng một source để mong chúng chạy nối tiếp. Với tích hợp nhiều công cụ hoặc plugin, phải có thiết kế hỗ trợ cụ thể, không ghép các block tùy ý.
+Do not configure `directory`, `helm`, and `kustomize` simultaneously on the same source expecting them to run in sequence. Multi-tool or plugin integrations require a dedicated supported design, not arbitrary block combinations.
 
-Cũng cần biết cài đặt Argo CD có thể vô hiệu hóa một số công cụ tích hợp. Nếu source đúng nhưng công cụ không được phép dùng, phải kiểm tra cấu hình nền tảng cùng người quản lý hệ thống.
+Also note that an Argo CD installation can disable certain built-in tools. If the source is valid but the tool is disallowed, check the platform configuration with your system administrator.
 
-## 4. Một Application đầy đủ vẫn cần project và destination
+## 4. A Complete Application Still Needs `project` and `destination`
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -98,21 +98,21 @@ spec:
     namespace: catalog-lab
 ```
 
-Các giả định của ví dụ:
+Assumptions of the example:
 
-- Argo CD đang hoạt động và quản lý cluster đích tương ứng.
-- Repository thật đã có cấu trúc cần thiết, credential được chuẩn bị nếu nguồn riêng tư.
-- AppProject `platform-lab` cho phép source, destination và loại tài nguyên cần dùng.
-- Namespace `catalog-lab` đã được tạo bằng quy trình lab.
-- Không có Application khác quản lý cùng định danh tài nguyên.
+- Argo CD is running and manages the corresponding target cluster.
+- The real repository has the required structure, with credentials prepared if the source is private.
+- AppProject `platform-lab` allows the source, destination, and required resource types.
+- Namespace `catalog-lab` has been created by the lab workflow.
+- No other Application manages the same resource identifiers.
 
-`metadata.namespace: argocd` là nơi chứa đối tượng Application, khác namespace đích của ConfigMap. `destination.server` ở ví dụ là cluster cục bộ tương ứng với cài đặt; không sao chép địa chỉ này nếu mục tiêu thực tế là cluster khác. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
+`metadata.namespace: argocd` is where the Application object resides, distinct from the ConfigMap's target namespace. `destination.server` in the example refers to the local cluster of the installation; do not copy this address if your real target is another cluster. [Application Specification](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/).
 
-Ví dụ chưa bật automated sync. Bạn có thể quan sát desired và diff trước khi yêu cầu đồng bộ theo quy trình thực hành.
+The example does not enable automated sync. You can inspect desired state and diffs before requesting a sync according to the lab workflow.
 
-## 5. Chuẩn bị base tối thiểu trong Git
+## 5. Prepare a Minimal Base in Git
 
-Trong repository thực hành, tạo file `apps/catalog/base/configmap.yaml`:
+In your practice repository, create `apps/catalog/base/configmap.yaml`:
 
 ```yaml
 apiVersion: v1
@@ -133,13 +133,13 @@ resources:
   - configmap.yaml
 ```
 
-ConfigMap là tài nguyên Kubernetes. Kustomization là cấu hình build mà Kustomize đọc để tạo manifest; trong luồng này, bạn không apply nó như một workload cần có controller riêng trên cluster.
+ConfigMap is a Kubernetes resource. Kustomization is the build configuration Kustomize reads to generate manifests; in this flow, you do not apply it as a workload requiring its own controller on the cluster.
 
-Base chưa hardcode namespace. Overlay sẽ bổ sung khác biệt môi trường. Cách tổ chức này giúp bạn nhìn rõ kết quả nào đến từ tài nguyên gốc và kết quả nào đến từ phép biến đổi.
+The base does not hardcode a namespace. The overlay adds environment-specific differences. This organization lets you clearly see which output comes from original resources and which comes from transformations.
 
-Không có Secret thật trong bài lab. Với ứng dụng thực tế, lựa chọn cơ chế quản lý bí mật phù hợp thay vì đưa credential rõ vào ConfigMap.
+There are no real Secrets in this lab. For real applications, choose an appropriate secret management mechanism instead of placing plaintext credentials in a ConfigMap.
 
-## 6. Chuẩn bị overlay lab làm điểm build
+## 6. Prepare the `lab` Overlay as the Build Entrypoint
 
 File `apps/catalog/overlays/lab/kustomization.yaml`:
 
@@ -160,35 +160,35 @@ patches:
         value: lab
 ```
 
-Overlay này làm ba việc có thể quan sát:
+This overlay performs three observable actions:
 
-1. Lấy tài nguyên từ base.
-2. Đặt namespace và hậu tố tên cho đầu ra.
-3. Thay data.environment thành `lab` bằng patch nhắm vào ConfigMap tương ứng.
+1. Loads resources from the base.
+2. Sets the namespace and name suffix for the output.
+3. Replaces `data.environment` with `lab` using a patch targeting the corresponding ConfigMap.
 
-Đường dẫn `../../base` được tính từ vị trí Kustomization của overlay, không phải từ root laptop hay từ namespace của Application. Giữ cấu trúc trong repository và kiểm tra mọi đường dẫn được commit tại revision Application dùng.
+The path `../../base` is resolved from the overlay's Kustomization location, not from your laptop root or the Application's namespace. Keep the repository structure consistent and verify all paths are committed at the revision the Application uses.
 
-Trong ví dụ đơn giản, đầu ra mong muốn là ConfigMap `catalog-settings-lab` ở namespace `catalog-lab`, với environment `lab` và logLevel `info`.
+In this simple example, the expected output is ConfigMap `catalog-settings-lab` in namespace `catalog-lab`, with `environment` set to `lab` and `logLevel` set to `info`.
 
-Một lỗi đường dẫn hoặc target patch sai có thể khiến build thất bại. Đừng bật bỏ qua lỗi hoặc chuyển sang Directory chỉ để làm mất thông báo mà không hiểu cấu hình đang định build gì.
+A wrong path or wrong patch target can cause the build to fail. Do not enable error-ignoring flags or switch to Directory just to silence messages without understanding what the configuration is supposed to build.
 
-## 7. Build local đúng overlay trước khi khai báo vào Argo CD
+## 7. Build the Right Overlay Locally Before Declaring It in Argo CD
 
-Từ root repository:
+From the repository root:
 
 ```bash
 kubectl kustomize apps/catalog/overlays/lab
 ```
 
-Nếu dùng Kustomize CLI độc lập phù hợp với môi trường:
+If using the standalone Kustomize CLI suitable for your environment:
 
 ```bash
 kustomize build apps/catalog/overlays/lab
 ```
 
-Đây là hai cách sinh manifest, không phải yêu cầu chạy cả hai trong mọi tình huống. Công cụ tích hợp trong kubectl có thể khác phiên bản với CLI độc lập hoặc repo-server, nên ghi nhận công cụ khi cần tái hiện.
+These are two ways to generate manifests, not a requirement to run both in every scenario. The tool embedded in `kubectl` can differ in version from the standalone CLI or `repo-server`, so note the tool used when reproducing results.
 
-Phần tài nguyên dự kiến:
+Expected resource portion:
 
 ```yaml
 apiVersion: v1
@@ -201,48 +201,48 @@ data:
   logLevel: info
 ```
 
-Thứ tự key/định dạng có thể khác mà ý nghĩa vẫn tương đương. Kiểm tra kind, name, namespace và dữ liệu; không chỉ kiểm tra lệnh trả về thành công.
+Key ordering and formatting may vary while the meaning remains equivalent. Check `kind`, `name`, `namespace`, and `data`; do not merely check that the command exits successfully.
 
-Bước này chưa tạo ConfigMap trên cluster. Nó giúp xác nhận overlay và nội dung checkout local tạo desired nào trước khi đối chiếu với Argo CD.
+This step does not create the ConfigMap on the cluster. It confirms what desired state the overlay and local checkout generate before comparing with Argo CD.
 
-## 8. targetRevision phải chứa đúng thư mục và các file phụ thuộc
+## 8. `targetRevision` Must Contain the Right Directory and Dependent Files
 
-Với Git source:
+With a Git source:
 
 ```yaml
 targetRevision: main
 ```
 
-Application theo reference của repository, không theo working tree chưa commit trên máy bạn. Nếu vừa thêm overlay local mà chưa đưa vào revision remote được dùng, Argo CD chưa thể đọc các file đó.
+The Application follows a repository reference, not the uncommitted working tree on your machine. If you just added a local overlay without pushing it to the remote revision in use, Argo CD cannot read those files yet.
 
-Các lựa chọn thường gặp là branch, tag hoặc commit. Nếu theo branch, nguồn có thể tiến tới commit mới; nếu cần giữ đầu vào cụ thể, chọn commit thật đã kiểm tra theo quy trình của đội. [Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
+Common choices are branch, tag, or commit. If tracking a branch, the source can advance to new commits; if you need to pin specific inputs, choose a verified real commit per your team's workflow. [Tracking Strategies](https://argo-cd.readthedocs.io/en/stable/user-guide/tracking_strategies/).
 
-Khi build local đúng nhưng Argo CD không thấy path, hãy xác minh:
+When local builds succeed but Argo CD cannot find the path, verify:
 
-- Đúng repository URL không?
-- Đúng branch/tag/commit không?
-- Path có tồn tại tại revision đó, kể cả chữ hoa/thường không?
-- Base, patch và file dữ liệu có nằm trong source đã commit không?
-- Có đầu vào chỉ tồn tại trên máy cá nhân hoặc ngoài phạm vi được phép đọc không?
+- Is the repository URL correct?
+- Is the branch/tag/commit correct?
+- Does the path exist at that revision, including exact letter casing?
+- Are the base, patches, and data files included in the committed source?
+- Do any inputs exist only on a personal machine or outside readable scope?
 
-Không điền SHA ngẫu nhiên làm cấu hình thực hành. Revision phải resolve được trong nguồn thật và chứa cấu hình mong muốn.
+Do not enter a random SHA as a practice configuration. The revision must resolve in the real source and contain the desired configuration.
 
-## 9. source.kustomize bổ sung đầu vào ở cấp Application
+## 9. `source.kustomize` Adds Inputs at the Application Level
 
-Một số cấu hình có thể khai báo trong `source.kustomize`, chẳng hạn:
+Certain settings can be declared under `source.kustomize`, such as:
 
-| Nhóm | Tác động cần hiểu |
+| Group | Impact to Understand |
 | --- | --- |
-| namePrefix/nameSuffix | Thay cách tạo tên tài nguyên |
-| images/replicas | Ghi đè những đầu vào workload được hỗ trợ |
-| commonAnnotations/commonLabels | Bổ sung metadata; label có thể liên quan selector theo tùy chọn |
-| patches/components | Bổ sung phép biến đổi hoặc phần cấu hình dùng chung |
-| namespace | Yêu cầu Kustomize xử lý namespace |
-| version | Chọn Kustomize đã được cấu hình sẵn trong hệ thống |
+| `namePrefix`/`nameSuffix` | Changes how resource names are generated |
+| `images`/`replicas` | Overrides supported workload inputs |
+| `commonAnnotations`/`commonLabels` | Adds metadata; labels may affect selectors depending on options |
+| `patches`/`components` | Adds transformations or shared configuration modules |
+| `namespace` | Instructs Kustomize to handle namespaces |
+| `version` | Selects a Kustomize version pre-configured in the system |
 
-Danh sách và hành vi cụ thể cần đối chiếu phiên bản Argo CD. Không coi block này là một bản sao chấp nhận mọi field của kustomization.yaml hoặc mọi flag CLI. [Kustomize options](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
+Check the exact list and behavior against your Argo CD version. Do not assume this block accepts every `kustomization.yaml` field or every CLI flag. [Kustomize options](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/).
 
-Ví dụ, thay block rỗng bằng:
+For example, replace the empty block with:
 
 ```yaml
 kustomize:
@@ -250,33 +250,33 @@ kustomize:
     example.com/team: platform
 ```
 
-Đầu ra có thể thêm annotation bên cạnh biến đổi đã có trong overlay. Nếu thêm namePrefix hoặc nameSuffix, phải review định danh mới và tương tác với giá trị đã khai báo trong Kustomization.
+The output can add the annotation alongside transformations already in the overlay. If adding `namePrefix` or `nameSuffix`, review the resulting identifiers and how they interact with values already declared in the Kustomization.
 
-Quyết định đặt cấu hình ở overlay hay Application cần nhất quán. Nếu một giá trị được quản lý ở nhiều nơi, người review phải biết nơi nào quyết định kết quả. Đọc manifest cuối cùng khi điều tra, không chỉ một file nguồn.
+Be consistent about whether configuration lives in the overlay or the Application. If a value is managed in multiple places, reviewers must know which one determines the result. Read the final manifest when investigating, not just a single source file.
 
-## 10. Namespace trong Kustomize và destination cần khớp ý định
+## 10. Kustomize Namespace and `destination` Must Match Intent
 
-Có ba vị trí thường nhìn thấy:
+There are three commonly seen locations:
 
 ```text
 Application metadata.namespace
-Overlay hoặc source.kustomize.namespace
+Overlay or source.kustomize.namespace
 Application destination.namespace
 ```
 
-Namespace chứa Application là lớp quản lý. Namespace trong Kustomize tham gia build đầu ra. Destination namespace chỉ bổ sung cho tài nguyên có namespace khi manifest còn thiếu trường đó.
+The namespace holding the Application is the management layer. The namespace in Kustomize participates in building the output. The destination namespace only supplies a namespace for namespaced resources when the manifest still lacks that field.
 
-Argo CD hướng dẫn dùng `source.kustomize.namespace` khi muốn Kustomize xử lý namespace; nếu đặt cả nó và destination namespace, giá trị do Kustomize tạo ra được ưu tiên trong manifest. [Setting manifests namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#setting-the-manifests-namespace).
+Argo CD advises using `source.kustomize.namespace` when you want Kustomize to handle namespaces; if both it and `destination.namespace` are set, the value generated by Kustomize takes precedence in the manifest. [Setting manifests namespace](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#setting-the-manifests-namespace).
 
-Trong bài, overlay và destination cùng là `catalog-lab` nên ý định rõ. Nếu overlay tạo namespace khác destination, đừng hy vọng destination tự sửa mọi trường đã có. Kiểm tra manifest, reference liên quan và phạm vi quyền thực tế.
+In this lesson, both the overlay and destination use `catalog-lab`, keeping the intent clear. If an overlay outputs a different namespace from `destination`, do not expect `destination` to overwrite every existing field. Check the manifests, related references, and actual permission scope.
 
-Namespace đích cũng cần tồn tại hoặc được tạo bằng quy trình phù hợp, chẳng hạn sync option CreateNamespace trong những trường hợp được hỗ trợ. Kustomize build ra chuỗi namespace không tự tạo đối tượng Namespace trên cluster.
+The target namespace must also exist or be created by an appropriate process, such as the `CreateNamespace` sync option where supported. Kustomize rendering a namespace string does not automatically create a Namespace object on the cluster.
 
-## 11. Đưa Application vào hệ thống và đọc đầu ra Argo CD
+## 11. Register the Application and Inspect Argo CD Output
 
-Sau khi các file đã có trong Git revision được chọn, đưa Application minh họa vào nguồn quản lý Argo CD theo quy trình của lab. Hoàn tất credential/project trước khi kết luận một lỗi là do Kustomize.
+Once the files exist in the chosen Git revision, register the demo Application in Argo CD following the lab procedure. Complete credential and project setup before concluding an error is caused by Kustomize.
 
-Các lệnh quan sát:
+Inspection commands:
 
 ```bash
 argocd app get catalog-kustomize-lab --refresh
@@ -284,88 +284,88 @@ argocd app manifests catalog-kustomize-lab
 argocd app diff catalog-kustomize-lab
 ```
 
-Kiểm tra:
+Check:
 
-- Công cụ/source có đúng Kustomize và overlay lab không?
-- Revision thực tế có chứa thay đổi vừa chuẩn bị không?
-- Manifest có ConfigMap `catalog-settings-lab` ở `catalog-lab` không?
-- environment có là `lab`, logLevel có là `info` không?
-- Có thêm/bớt tài nguyên nào ngoài dự định không?
+- Do the tool and source show Kustomize and the `lab` overlay?
+- Does the actual revision contain the prepared changes?
+- Does the manifest include ConfigMap `catalog-settings-lab` in `catalog-lab`?
+- Is `environment` set to `lab` and `logLevel` set to `info`?
+- Were any unintended resources added or removed?
 
-Lệnh manifests cho phép xem đầu ra của Application; diff đối chiếu target với live theo cơ chế Argo CD. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/), [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
+The `manifests` command lets you view the Application's rendered output; `diff` compares target against live using Argo CD's mechanism. [app manifests](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_manifests/), [app diff](https://argo-cd.readthedocs.io/en/stable/user-guide/commands/argocd_app_diff/).
 
-Ở lần đầu, ConfigMap chưa có có thể được trình bày như tài nguyên cần tạo. Diff không phải lệnh sync; còn việc đưa desired vào cluster tuân theo thao tác/policy và quyền đã cấu hình.
+On the first run, the missing ConfigMap may appear as a resource to be created. `diff` is not a sync command; applying desired state to the cluster follows configured operations, policies, and permissions.
 
-## 12. Đồng bộ và xác nhận đúng đích
+## 12. Sync and Verify on the Target Cluster
 
-Khi manifest và diff đã được chấp thuận trong bài lab, thực hiện sync theo quy trình đang dùng. Đọc operation và tài nguyên thực tế tại cluster đích.
+When the manifests and diff are approved in the lab, perform a sync following your workflow. Read the operation status and the actual resource on the target cluster.
 
-Ví dụ, thay `lab-cluster` bằng kubeconfig context thật:
+For example, replace `lab-cluster` with your real kubeconfig context:
 
 ```bash
 kubectl --context lab-cluster -n catalog-lab get configmap catalog-settings-lab -o yaml
 ```
 
-ConfigMap có data đúng xác nhận tài nguyên của bài được đưa tới đích. Bài không có workload sử dụng ConfigMap nên chưa chứng minh một ứng dụng nghiệp vụ đã chạy hoặc nhận cấu hình.
+A ConfigMap with matching data confirms the lesson's resource reached the target. Since the lesson has no workload consuming the ConfigMap, it does not yet prove a business application is running or picking up configuration.
 
-Sau đó có thể thay environment trong patch lab, review thay đổi ở Git và quan sát desired mới trước sync. Nếu manual sync chưa chạy, desired có thể khác live trong khi ConfigMap cũ vẫn còn trên cluster.
+Next, you can change `environment` in the `lab` patch, review the Git change, and inspect the new desired state before syncing. Until manual sync runs, desired state can differ from live while the old ConfigMap remains on the cluster.
 
-Đừng dùng thêm `kubectl apply -k` lên cùng tài nguyên để xử lý song song một Application đang quản lý. Thao tác trực tiếp có thể tạo drift và làm việc truy vết khó hơn. Sửa nguồn sở hữu rồi quan sát luồng đối soát phù hợp.
+Do not additionally run `kubectl apply -k` against the same resources in parallel with a managed Application. Direct edits can create drift and hinder traceability. Update the authoritative source and observe the proper reconciliation flow.
 
-## 13. Môi trường build của repo-server khác laptop
+## 13. The `repo-server` Build Environment Differs from Your Laptop
 
-Để đối chiếu kết quả, cần biết phiên bản Kustomize và các build options thực tế. `source.kustomize.version` chọn một phiên bản đã được quản trị viên đăng ký; nó không tự tải và cài bất kỳ binary nào bạn ghi tên.
+To compare outputs, you need to know the actual Kustomize version and build options. `source.kustomize.version` selects a version registered by administrators; it does not automatically download and install arbitrary binary names you write.
 
-Một số build options được quản lý ở argocd-cm thay vì khai báo trực tiếp theo mọi flag trong Application. Thay đổi cấu hình chung có thể ảnh hưởng nhiều Application, nên không dùng như cách sửa vội một overlay chưa rõ lỗi.
+Certain build options are managed in `argocd-cm` rather than declared directly for every flag inside an Application. Changing global configuration can affect many Applications, so do not use it as a quick fix for an unclear overlay error.
 
-Với remote base riêng tư, còn có giới hạn xác thực: tài liệu Argo CD nêu remote base kế thừa credential của repo ứng dụng và phải phù hợp cùng credential, không tự lấy mọi credential của các repo khác đã đăng ký. [Private Remote Bases](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#private-remote-bases).
+For private remote bases, there are authentication limitations: Argo CD documentation states that remote bases inherit the application repo's credentials and must work with those same credentials, rather than pulling credentials from all other registered repos. [Private Remote Bases](https://argo-cd.readthedocs.io/en/stable/user-guide/kustomize/#private-remote-bases).
 
-Một Git commit chính cố định cũng không tự giữ bất biến remote base theo nhánh di động hoặc dữ liệu bên ngoài. Khi cần tái tạo, xác định đầy đủ source và revision của các đầu vào liên quan.
+A pinned primary Git commit also does not guarantee immutability for a remote base tracking a moving branch or external data. When reproducibility is needed, determine the full source and revision of all relevant inputs.
 
-## 14. Cấu trúc source nên diễn đạt phạm vi quản lý
+## 14. Source Structure Should Express Management Scope
 
-Một Application thường chọn một overlay cho một đích rõ ràng. Các overlay lab/prod có thể dùng chung base nhưng có Application, policy và quyền riêng theo thiết kế.
+One Application typically selects one overlay for one clear target. `lab` and `prod` overlays can share a base while having separate Applications, policies, and permissions by design.
 
-Ví dụ mapping:
+Example mapping:
 
 | Application | path | Destination |
 | --- | --- | --- |
-| catalog-lab | apps/catalog/overlays/lab | Namespace/cluster lab |
-| catalog-prod | apps/catalog/overlays/prod | Namespace/cluster production |
+| catalog-lab | apps/catalog/overlays/lab | Lab namespace/cluster |
+| catalog-prod | apps/catalog/overlays/prod | Production namespace/cluster |
 
-Đổi path không chỉ thay nhãn môi trường. Nó có thể thay toàn bộ tập tài nguyên desired. Nếu đổi từ overlay sang base hoặc sang ứng dụng khác, phải xem cả tài nguyên bị loại và chính sách prune.
+Changing `path` does not just change an environment label. It can replace the entire set of desired resources. If switching from an overlay to a base or to another application, inspect removed resources and prune policies.
 
-Cũng kiểm tra chart/base dùng chung có tài nguyên cấp cluster hoặc tên cố định không. Hai namespace khác nhau chưa chứng minh toàn bộ tập tài nguyên được cô lập.
+Also check whether a shared chart/base includes cluster-scoped resources or fixed names. Two different namespaces do not guarantee the entire resource set is isolated.
 
-Với ApplicationSet hoặc Application được quản lý từ Git, sửa tại template/dữ liệu hoặc nguồn sở hữu tương ứng. Đổi trực tiếp Application con có thể bị controller cha ghi lại.
+For an ApplicationSet or an Application managed from Git, edit the corresponding template, data, or authoritative source. Modifying a child Application directly may be overwritten by its parent controller.
 
-## 15. Chẩn đoán lỗi theo lớp đang thất bại
+## 15. Diagnose Errors by the Failing Layer
 
-| Dấu hiệu | Kiểm tra ưu tiên |
+| Symptom | Priority Check |
 | --- | --- |
-| Path không tồn tại | repoURL, revision và đường dẫn từ Git root |
-| Không thấy Kustomization | Tên file, thư mục source và tool detection |
-| Đang dùng Directory/Helm | Tool block bị ép, file đặc trưng và cấu hình nền tảng |
-| Base hoặc patch không đọc được | Đường dẫn tương đối, nội dung commit và giới hạn đọc |
-| Patch không nhắm được resource | Kind/name/điều kiện target và resource thực tế |
-| Local đúng nhưng Argo CD khác | Revision, override Application, version và build options |
-| Không truy cập remote base | Mạng, URL và credential phù hợp cơ chế kế thừa |
-| Render đúng nhưng sync bị từ chối | Project, quyền Kubernetes, namespace và schema/API |
+| Path does not exist | `repoURL`, revision, and path from Git root |
+| Kustomization not found | Filename, source directory, and tool detection |
+| Using Directory/Helm instead | Forced tool block, marker files, and platform configuration |
+| Base or patch unreadable | Relative paths, commit contents, and read restrictions |
+| Patch fails to target resource | Kind/name/target criteria and actual resources |
+| Local succeeds but Argo CD differs | Revision, Application overrides, version, and build options |
+| Cannot access remote base | Network, URL, and credentials compatible with inheritance rules |
+| Renders fine but sync rejected | Project, Kubernetes permissions, namespace, and schema/API |
 
-Build thành công, trạng thái Synced và trạng thái Healthy trả lời những câu hỏi khác nhau. Một nguồn đúng không tự bảo đảm workload có chức năng đúng; ngược lại một workload cũ vẫn chạy không chứng minh source mới đã build được.
+A successful build, `Synced` status, and `Healthy` status answer different questions. A valid source does not guarantee a healthy workload; conversely, an old workload still running does not prove the new source builds cleanly.
 
-Refresh giúp cập nhật quan sát, hard refresh liên quan cache manifest. Chúng không tạo file chưa commit, sửa một target patch sai hoặc cấp quyền còn thiếu.
+Refresh updates observation, and hard refresh involves the manifest cache. Neither creates uncommitted files, fixes a wrong patch target, or grants missing permissions.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-Một repository có base và overlay prod. Application trỏ vào base, destination namespace là prod. Người vận hành thêm một patch vào overlay trên laptop nhưng chưa đưa thay đổi lên Git, rồi thấy Argo CD không đổi manifest.
+A repository has a base and a `prod` overlay. The Application points to the base, and the destination namespace is `prod`. An operator adds a patch to the overlay on their laptop without pushing the change to Git, and sees that Argo CD does not update the manifests.
 
-Hãy giải thích:
+Explain:
 
-1. Vì sao destination namespace không làm Argo CD tự chọn overlay prod?
-2. path phải trỏ tới đâu để build overlay?
-3. Vì sao file chỉ có trên laptop chưa ảnh hưởng desired của Argo CD?
-4. Cần so những đầu vào nào khi local build khác repo-server?
-5. Trước khi đổi source path, phải xem những tài nguyên thêm/bớt nào?
+1. Why does the destination namespace not make Argo CD automatically pick the `prod` overlay?
+2. Where must `path` point to build the overlay?
+3. Why do files only on the laptop not affect Argo CD's desired state?
+4. Which inputs must be compared when local build results differ from `repo-server`?
+5. Before changing the source path, which added or removed resources must be reviewed?
 
-Hoàn thành bài khi bạn khai báo được **repository, revision và thư mục Kustomization đúng**, sau đó chứng minh bằng manifest rằng Application đang build chính xác cấu hình môi trường cần triển khai.
+You have completed this lesson when you can declare **the correct repository, revision, and Kustomization directory**, and then prove via manifests that the Application builds the exact environment configuration intended for deployment.

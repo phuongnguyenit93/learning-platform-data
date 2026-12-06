@@ -1,43 +1,43 @@
-# Khởi tạo role và đặt tên theo trách nhiệm cấu hình
+# Initializing Roles and Naming by Configuration Responsibility
 
-Trong Ansible, **role** gom các tác vụ, biến, mẫu cấu hình và handler phục vụ **một trách nhiệm quản trị rõ ràng** vào một cấu trúc thư mục thống nhất. Ví dụ, thay vì chép nhóm tác vụ cài Nginx, tạo website và quản lý dịch vụ vào nhiều playbook, ta đóng gói chúng thành role `nginx_static_site` rồi sử dụng lại trên các nhóm máy phù hợp.
+In Ansible, a **role** groups tasks, variables, configuration templates, and handlers serving **a single clear administrative responsibility** into a unified directory structure. For example, instead of copying a set of tasks to install Nginx, create a website, and manage the service across multiple playbooks, we package them into a `nginx_static_site` role and reuse it across the appropriate host groups.
 
-Bài này tập trung vào hai quyết định có ảnh hưởng lâu dài: **xác định ranh giới trách nhiệm của role** và **khởi tạo role với tên, cấu trúc dễ hiểu**. Ví dụ thực hành dùng máy được quản lý chạy Ubuntu/Debian, có quyền `sudo`, và máy điều khiển đã cài Ansible.
+This lesson focuses on two decisions with long-term impact: **defining the responsibility boundary of a role** and **initializing a role with a clear name and structure**. The hands-on examples use managed hosts running Ubuntu/Debian with `sudo` privileges and a control node with Ansible installed.
 
-## 1. Đặt tên từ kết quả cấu hình mong muốn
+## 1. Naming from the Desired Configuration Outcome
 
-Trước khi chạy lệnh tạo role, hãy trả lời ba câu hỏi:
+Before running the role initialization command, answer three questions:
 
-1. **Máy sẽ đạt trạng thái nào sau khi role chạy?** Ví dụ: “Máy chạy Nginx để phục vụ một trang tĩnh trên cổng cấu hình được”.
-2. **Đầu vào nào có thể thay đổi giữa các môi trường?** Ví dụ: cổng lắng nghe, tiêu đề trang và thư mục chứa nội dung.
-3. **Khi nào cần tách role?** Khi hai nhóm tác vụ phục vụ hai mục đích có thể triển khai, kiểm thử hoặc tái sử dụng độc lập.
+1. **What state will the host reach after the role runs?** Example: "The host runs Nginx to serve a static site on a configurable port."
+2. **Which inputs can vary across environments?** Example: listening port, page title, and content directory.
+3. **When should a role be split?** When two groups of tasks serve two purposes that can be deployed, tested, or reused independently.
 
-Tên role nên mô tả **trách nhiệm cấu hình**, dùng chữ thường và dấu gạch dưới (`snake_case`), đủ cụ thể để người đọc playbook đoán được phạm vi. Đừng đặt tên chỉ theo máy chủ, người thực hiện hay bước thao tác.
+A role name should describe its **configuration responsibility**, use lowercase letters and underscores (`snake_case`), and be specific enough that a playbook reader can infer its scope. Do not name roles solely after a server, an operator, or a procedural step.
 
-| Tên khó bảo trì | Tên gợi ý | Lý do |
+| Hard-to-Maintain Name | Suggested Name | Reason |
 | --- | --- | --- |
-| `setup`, `config`, `misc` | `linux_baseline` | Nêu mục tiêu cấu hình nền tảng của hệ điều hành. |
-| `web01` | `nginx_reverse_proxy` | Role có thể áp dụng cho nhiều máy; tên không phụ thuộc hostname. |
-| `install_stuff` | `postgresql_server` | Nêu hệ thống mà role chịu trách nhiệm quản lý. |
-| `nginx_and_database` | `nginx_reverse_proxy` và `postgresql_server` | Hai trách nhiệm độc lập nên được tách để tái sử dụng. |
-| `nginx-role-final` | `nginx_static_site` | Tên ổn định, thống nhất quy ước `snake_case`. |
+| `setup`, `config`, `misc` | `linux_baseline` | States the baseline OS configuration goal. |
+| `web01` | `nginx_reverse_proxy` | A role can apply to many machines; the name should not depend on a hostname. |
+| `install_stuff` | `postgresql_server` | Identifies the system the role is responsible for managing. |
+| `nginx_and_database` | `nginx_reverse_proxy` and `postgresql_server` | Two independent responsibilities should be separated for reuse. |
+| `nginx-role-final` | `nginx_static_site` | Stable name adhering to the `snake_case` convention. |
 
-**Nguyên tắc chọn phạm vi:** một role có thể bao gồm nhiều tác vụ như cài gói, sinh cấu hình, mở dịch vụ và khai báo handler, miễn tất cả cùng tạo ra một **năng lực vận hành nhất quán**. Không cần tách mỗi tác vụ thành một role; cũng không nên gộp máy chủ web, cơ sở dữ liệu và giám sát vào một role “làm tất cả”.
+**Scoping principle:** a role may include multiple tasks such as installing packages, generating configuration, enabling a service, and declaring handlers, as long as they all produce a **coherent operational capability**. You do not need a separate role for every task; nor should you lump web server, database, and monitoring into one "do-everything" role.
 
-Trong ví dụ này, tên `nginx_static_site` nói rõ role quản lý một website tĩnh bằng Nginx. Các biến công khai cũng dùng tiền tố `nginx_static_site_` để giảm nguy cơ trùng với biến của role khác.
+In this example, the name `nginx_static_site` makes it clear that the role manages a static website with Nginx. Public variables also use the `nginx_static_site_` prefix to reduce the risk of colliding with variables from other roles.
 
-## 2. Khởi tạo skeleton bằng ansible-galaxy
+## 2. Initializing a Skeleton with ansible-galaxy
 
-Tại thư mục dự án Ansible, tạo thư mục chứa role và sinh bộ khung:
+From the Ansible project directory, create the roles directory and generate the skeleton:
 
 ```bash
 mkdir -p roles
 ansible-galaxy role init nginx_static_site --init-path roles
 ```
 
-Lệnh `ansible-galaxy role init` tạo cấu trúc role mới; `--init-path roles` chỉ định thư mục cha. Vì vậy đường dẫn role là `roles/nginx_static_site/`. Nếu role đã tồn tại, **không chạy tùy chọn ghi đè** chỉ để tạo lại skeleton.
+The `ansible-galaxy role init` command creates a new role structure; `--init-path roles` specifies the parent directory. Thus, the role path is `roles/nginx_static_site/`. If a role already exists, **do not run the overwrite option** just to regenerate the skeleton.
 
-Các thành phần quan trọng trong một role:
+Key components inside a role:
 
 ```text
 ansible-project/
@@ -63,26 +63,26 @@ ansible-project/
         └── tests/
 ```
 
-Đây là cây thư mục sau khi bổ sung hai template của bài thực hành; nội dung khung sinh tự động có thể khác đôi chút theo phiên bản Ansible.
+This is the directory tree after adding the two templates for this exercise; the auto-generated skeleton may vary slightly depending on your Ansible version.
 
-| Thành phần | Vai trò |
+| Component | Purpose |
 | --- | --- |
-| `tasks/main.yml` | Điểm vào mặc định, khai báo các tác vụ cần thực hiện. |
-| `defaults/main.yml` | Giá trị mặc định để người dùng role dễ ghi đè theo môi trường. |
-| `handlers/main.yml` | Thao tác chỉ chạy khi nhận `notify` từ một tác vụ có thay đổi. |
-| `templates/` | Chứa file mẫu Jinja2, thường có đuôi `.j2`. |
-| `files/` | Chứa file tĩnh để sao chép, không cần kết xuất Jinja2. |
-| `vars/main.yml` | Biến của role có độ ưu tiên cao hơn `defaults`; chỉ dùng khi thật sự cần ràng buộc giá trị. |
-| `meta/main.yml` | Metadata và khai báo phụ thuộc role khi cần. |
-| `README.md` | Mô tả mục đích, hệ điều hành hỗ trợ, đầu vào, ví dụ sử dụng và giới hạn. |
+| `tasks/main.yml` | Default entry point declaring the tasks to execute. |
+| `defaults/main.yml` | Default values that role consumers can easily override per environment. |
+| `handlers/main.yml` | Actions that run only when notified via `notify` by a changed task. |
+| `templates/` | Holds Jinja2 template files, typically ending in `.j2`. |
+| `files/` | Holds static files to be copied without Jinja2 rendering. |
+| `vars/main.yml` | Role variables with higher precedence than `defaults`; use only when values truly need to be constrained. |
+| `meta/main.yml` | Metadata and role dependency declarations when needed. |
+| `README.md` | Documents purpose, supported operating systems, inputs, usage examples, and limitations. |
 
-Không phải role nào cũng cần tất cả các thư mục trên. Ansible dựa vào tên thư mục chuẩn để tự tìm `tasks/main.yml`, `defaults/main.yml`, `handlers/main.yml` và các tài nguyên liên quan. Với cấu trúc dự án trên, `site.yml` có thể gọi role trong thư mục `roles/` nằm cùng cấp mà không phải khai báo đường dẫn tuyệt đối.
+Not every role needs all of these directories. Ansible relies on standard directory names to automatically locate `tasks/main.yml`, `defaults/main.yml`, `handlers/main.yml`, and related resources. With the project layout above, `site.yml` can invoke a role in the adjacent `roles/` directory without specifying an absolute path.
 
-## 3. Xây dựng role `nginx_static_site` tối thiểu
+## 3. Building a Minimal `nginx_static_site` Role
 
-Mục tiêu: cài Nginx, khởi động dịch vụ và phục vụ trang HTML qua cổng **8081**. Dùng cổng này để tránh xung đột với website mặc định thường dùng cổng 80. Đây là ví dụ dành cho **Ubuntu/Debian** vì tác vụ cài đặt sử dụng module `ansible.builtin.apt`.
+Goal: install Nginx, start the service, and serve an HTML page on port **8081**. This port is used to avoid conflicting with a default website that usually uses port 80. This example targets **Ubuntu/Debian** because the installation task uses the `ansible.builtin.apt` module.
 
-### Bước 1: Định nghĩa tham số mặc định
+### Step 1: Define Default Parameters
 
 **`roles/nginx_static_site/defaults/main.yml`**
 
@@ -93,9 +93,9 @@ nginx_static_site_root: /var/www/ansible_site
 nginx_static_site_title: "Website do Ansible quản lý"
 ```
 
-Các giá trị này là giao diện cấu hình của role: người gọi có thể thay đổi chúng mà không cần sửa tác vụ bên trong. Với dữ liệu nhạy cảm như mật khẩu, token hoặc khóa riêng, lưu trong cơ chế quản lý bí mật phù hợp (chẳng hạn Ansible Vault), không đặt trực tiếp vào `defaults/main.yml` rồi đưa lên Git.
+These values form the configuration interface of the role: callers can adjust them without editing the internal tasks. For sensitive data such as passwords, tokens, or private keys, store them in an appropriate secret management mechanism (such as Ansible Vault), rather than placing them directly in `defaults/main.yml` and committing them to Git.
 
-### Bước 2: Viết các tác vụ
+### Step 2: Write the Tasks
 
 **`roles/nginx_static_site/tasks/main.yml`**
 
@@ -145,9 +145,9 @@ Các giá trị này là giao diện cấu hình của role: người gọi có 
   become: true
 ```
 
-`state: present` bảo đảm Nginx được cài; `state: started` và `enabled: true` bảo đảm dịch vụ chạy và khởi động theo máy. Module `template` so sánh nội dung đích với bản được kết xuất để chỉ báo thay đổi khi cần. Tác vụ cập nhật cấu hình Nginx gửi `notify`; việc thay đổi riêng nội dung HTML không cần nạp lại dịch vụ.
+`state: present` ensures Nginx is installed; `state: started` and `enabled: true` ensure the service is running and starts on boot. The `template` module compares the destination content with the rendered output to report a change only when necessary. Only the task updating Nginx configuration sends `notify`; changing the HTML content alone does not require reloading the service.
 
-### Bước 3: Tạo template Jinja2
+### Step 3: Create Jinja2 Templates
 
 **`roles/nginx_static_site/templates/index.html.j2`**
 
@@ -176,9 +176,9 @@ server {
 }
 ```
 
-Ansible thay các biểu thức `{{ ... }}` bằng giá trị biến khi chạy module `ansible.builtin.template`. Hai file có đuôi `.j2` được đặt trong thư mục `templates/` của role, vì vậy trong tác vụ chỉ cần dùng `src: index.html.j2` và `src: site.conf.j2`.
+Ansible replaces `{{ ... }}` expressions with variable values when running `ansible.builtin.template`. Because both `.j2` files sit inside the role's `templates/` directory, the tasks only need `src: index.html.j2` and `src: site.conf.j2`.
 
-### Bước 4: Kiểm tra cấu hình trước khi reload
+### Step 4: Validate Configuration Before Reloading
 
 **`roles/nginx_static_site/handlers/main.yml`**
 
@@ -198,13 +198,13 @@ Ansible thay các biểu thức `{{ ... }}` bằng giá trị biến khi chạy 
   listen: Kiem tra va nap lai Nginx
 ```
 
-Khi file cấu hình thay đổi, cả hai handler cùng lắng nghe chủ đề `Kiem tra va nap lai Nginx`. Chúng được chạy theo **thứ tự khai báo**: kiểm tra với `nginx -t` trước, sau đó mới reload. Nếu kiểm tra thất bại, play báo lỗi để người vận hành sửa cấu hình trước khi nạp lại. `changed_when: false` ngăn tác vụ kiểm tra thuần túy bị tính là thay đổi.
+When the configuration file changes, both handlers listen on the topic `Kiem tra va nap lai Nginx`. They execute in **declaration order**: checking syntax with `nginx -t` first, then reloading. If the check fails, the play errors out so the operator can fix the configuration before reloading. `changed_when: false` prevents a pure validation task from being counted as a change.
 
-Tên của chủ đề `notify`/`listen` phải khớp chính xác. Có thể dùng tiếng Việt có dấu, nhưng ví dụ dùng chuỗi ASCII để thuận tiện khi sao chép giữa các môi trường.
+The `notify`/`listen` topic name must match exactly. Accented Vietnamese can be used, though the example uses an ASCII string for easier copying across environments.
 
-## 4. Gọi role từ playbook
+## 4. Calling the Role from a Playbook
 
-**`inventory.ini`** (thay hostname và tài khoản bằng máy thử nghiệm thực tế):
+**`inventory.ini`** (replace the hostname and account with an actual test machine):
 
 ```ini
 [web]
@@ -225,9 +225,9 @@ web01.example.net ansible_user=deploy
         nginx_static_site_title: "Cổng thông tin nội bộ"
 ```
 
-Ansible tìm role theo tên `nginx_static_site` trong `roles/` bên cạnh playbook. Phần `vars:` tại chỗ gọi role ghi đè các giá trị mặc định đã khai báo trong `defaults/main.yml`. Với hệ thống lớn, có thể lưu các giá trị khác nhau cho nhóm máy trong `group_vars` hoặc `host_vars`.
+Ansible resolves the role by name `nginx_static_site` in `roles/` next to the playbook. The `vars:` block at the role invocation overrides the default values declared in `defaults/main.yml`. In larger systems, different values for host groups can be stored in `group_vars` or `host_vars`.
 
-Quy trình kiểm tra và chạy từ thư mục `ansible-project/`:
+Verification and execution workflow from the `ansible-project/` directory:
 
 ```bash
 # Kiểm tra cú pháp playbook và khả năng nạp role
@@ -246,38 +246,38 @@ ansible-playbook -i inventory.ini site.yml
 curl http://web01.example.net:8081/
 ```
 
-**Giới hạn của check mode:** trên máy mới hoàn toàn chưa có Nginx, các tác vụ sau bước “cài gói” có thể không mô phỏng đầy đủ vì gói/dịch vụ chưa tồn tại. Do đó `--check --diff` là bước dự báo hữu ích, không thay thế lần chạy thử trên máy staging. `--syntax-check` cũng không kiểm tra được quyền `sudo`, kết nối SSH hoặc việc cổng 8081 có bị firewall chặn hay không.
+**Limitations of check mode:** on a brand-new host where Nginx is not yet installed, tasks following the "install package" step may not simulate completely because the package or service does not exist yet. Therefore, `--check --diff` is a useful preview step, not a replacement for a test run on a staging host. `--syntax-check` also cannot verify `sudo` permissions, SSH connectivity, or whether port 8081 is blocked by a firewall.
 
-Chạy lại playbook sau khi trạng thái mục tiêu đã đạt được để quan sát **idempotency**: các tác vụ quản lý file, package và service không nên liên tục thay đổi khi đầu vào giữ nguyên; handler không nên tự reload Nginx ở mọi lượt chạy. Kết quả cụ thể vẫn phụ thuộc trạng thái máy và việc làm mới cache gói.
+Run the playbook again after reaching the target state to observe **idempotency**: file, package, and service management tasks should not keep reporting changes when inputs stay the same; handlers should not reload Nginx on every run. Exact results still depend on machine state and package cache refreshes.
 
-## 5. Những quyết định cần giữ nhất quán khi phát triển role
+## 5. Decisions to Keep Consistent When Developing Roles
 
-**Đặt tên role và biến theo trách nhiệm.** Một role chỉ quản lý cấu hình reverse proxy nên đặt tên `nginx_reverse_proxy`; role quản lý website tĩnh như ví dụ mang tên `nginx_static_site`. Tiền tố biến `nginx_static_site_` giúp người dùng nhận biết ai sở hữu biến và tránh xung đột tên giữa nhiều role.
+**Name roles and variables after their responsibility.** A role that only manages reverse proxy configuration should be named `nginx_reverse_proxy`; a role managing a static site like the example is named `nginx_static_site`. The `nginx_static_site_` variable prefix helps consumers identify variable ownership and avoid name collisions across multiple roles.
 
-**Giữ mặc định dễ ghi đè.** Đặt các tham số cấu hình vào `defaults/main.yml`. Tránh nhét giá trị có thể thay đổi theo môi trường vào `vars/main.yml` vì biến role ở đó có độ ưu tiên cao, khiến việc ghi đè từ inventory khó hơn.
+**Keep defaults easy to override.** Place configuration parameters in `defaults/main.yml`. Avoid stuffing values that vary by environment into `vars/main.yml`, because role variables there have higher precedence, making overrides from inventory harder.
 
-**Hạn chế phụ thuộc ngầm.** Role cần nêu rõ hệ điều hành, collection bổ sung, quyền cần thiết và cổng sử dụng trong `README.md`. Ví dụ này yêu cầu hệ Ubuntu/Debian, quyền nâng cao và gói Nginx. Nếu role đòi thêm role khác thì mô tả rõ sự phụ thuộc; chỉ dùng `meta/main.yml` để khai báo dependency khi thật sự cần tự động thực thi.
+**Minimize implicit dependencies.** A role should clearly state its required OS, additional collections, necessary privileges, and ports in `README.md`. This example requires Ubuntu/Debian, elevated privileges, and the Nginx package. If a role requires another role, document that dependency clearly; only declare dependencies in `meta/main.yml` when automatic execution is truly required.
 
-**Đừng gắn tên role với một máy hoặc một môi trường.** `nginx_static_site_prod` khiến role bị trói vào production. Hãy giữ tên `nginx_static_site`, rồi cung cấp tham số theo từng inventory. Chỉ tách role khi hành vi và trách nhiệm thực sự khác nhau.
+**Do not tie a role name to a single host or environment.** `nginx_static_site_prod` binds the role to production. Keep the name `nginx_static_site`, and supply environment-specific parameters through inventory. Only split a role when behavior and responsibilities genuinely differ.
 
-**Đặt role tại vị trí Ansible tìm được.** Nếu chuyển playbook vào `playbooks/site.yml` nhưng giữ role ở `roles/` cùng cấp với `playbooks/`, cần cấu hình đường tìm kiếm role phù hợp, chẳng hạn `roles_path = ./roles` trong `ansible.cfg` ở thư mục dự án (được Ansible nạp theo quy tắc tìm file cấu hình). Khi phân phối role trong collection, tên tham chiếu thường ở dạng đầy đủ `namespace.collection.role_name`.
+**Place roles where Ansible can find them.** If you move the playbook into `playbooks/site.yml` while keeping roles in `roles/` at the same level as `playbooks/`, configure an appropriate role search path—such as `roles_path = ./roles` in `ansible.cfg` at the project root (loaded according to Ansible's config lookup rules). When distributing roles inside a collection, the reference name typically uses the fully qualified form `namespace.collection.role_name`.
 
-**Tránh thay đổi không cần thiết.** Nên dùng các module khai báo trạng thái (`apt`, `file`, `template`, `service`) thay cho các lệnh shell luôn chạy; chỉ `notify` khi cấu hình thực sự cần reload/restart. Trách nhiệm của role không chỉ là “chạy được một lần”, mà là đưa nhiều máy về trạng thái nhất quán qua những lần chạy tiếp theo.
+**Avoid unnecessary changes.** Prefer declarative state modules (`apt`, `file`, `template`, `service`) over shell commands that always run; only `notify` when a configuration change genuinely requires a reload or restart. A role's job is not just to "work once," but to bring multiple machines into a consistent state across subsequent runs.
 
-## 6. Checklist nghiệm thu một role mới
+## 6. Acceptance Checklist for a New Role
 
-- [ ] Tên role nói rõ trách nhiệm cấu hình và tuân thủ quy ước `snake_case`.
-- [ ] Các tác vụ trong role cùng phục vụ một kết quả vận hành có thể mô tả bằng một câu.
-- [ ] `tasks/main.yml` dùng module phù hợp; biến thay đổi được khai báo trong `defaults/main.yml` và có tiền tố dễ nhận biết.
-- [ ] Template, handler, quyền file và yêu cầu hệ điều hành được xác định rõ.
-- [ ] Playbook gọi được role theo tên; `--syntax-check` và `--list-hosts` trả kết quả mong đợi.
-- [ ] Đã rà soát `--check --diff` và chạy thử trên máy an toàn trước khi mở rộng ra nhiều host.
-- [ ] `README.md` ghi mục đích, đầu vào, ví dụ sử dụng và điều kiện tiên quyết.
+- [ ] The role name clearly describes its configuration responsibility and follows `snake_case`.
+- [ ] The tasks in the role serve a single operational outcome that can be described in one sentence.
+- [ ] `tasks/main.yml` uses appropriate modules; configurable variables are declared in `defaults/main.yml` with a recognizable prefix.
+- [ ] Templates, handlers, file permissions, and operating system requirements are clearly defined.
+- [ ] The playbook can call the role by name; `--syntax-check` and `--list-hosts` return expected results.
+- [ ] `--check --diff` has been reviewed and tested on a safe host before expanding to multiple hosts.
+- [ ] `README.md` documents purpose, inputs, usage examples, and prerequisites.
 
-Khi role có trách nhiệm rõ ràng và cấu trúc chuẩn, cùng một playbook có thể áp dụng cấu hình có kiểm soát lên nhiều máy mà không phải sao chép các khối tác vụ. Đây là nền tảng để tiếp tục học cách tổ chức nhiều role, phối hợp với collections, quản lý biến và bảo vệ bí mật bằng Ansible Vault.
+When a role has a clear responsibility and standard structure, the same playbook can apply controlled configurations across many machines without duplicating task blocks. This lays the foundation for organizing multiple roles, integrating collections, managing variables, and protecting secrets with Ansible Vault.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible — Roles: cấu trúc, tìm kiếm và sử dụng role](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
-- [Ansible — ansible-galaxy role init và --init-path](https://docs.ansible.com/projects/ansible/latest/cli/ansible-galaxy.html)
-- [Ansible — Using variables: độ ưu tiên của defaults và vars](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)
+- [Ansible — Roles: structure, discovery, and role usage](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
+- [Ansible — ansible-galaxy role init and --init-path](https://docs.ansible.com/projects/ansible/latest/cli/ansible-galaxy.html)
+- [Ansible — Using variables: precedence of defaults and vars](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_variables.html)

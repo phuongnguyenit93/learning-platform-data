@@ -1,33 +1,33 @@
-# Đọc `requestParameters` và chuyển kiểu dữ liệu đầu vào
+# Reading `requestParameters` and Converting Input Data Types
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Khi một flow được mở bằng URL hoặc nhận một request từ trình duyệt, ứng dụng thường cần đọc các giá trị như `productId`, `page`, `sort`, `keyword` hoặc danh sách bộ lọc. Trong Spring Web Flow, biến EL đặc biệt **`requestParameters`** cung cấp cách truy cập các tham số của request hiện tại ngay trong flow definition.
+When a flow is opened via a URL or receives a request from a browser, the application often needs to read values such as `productId`, `page`, `sort`, `keyword`, or a list of filters. In Spring Web Flow, the special EL variable **`requestParameters`** provides access to the current request's parameters directly inside the flow definition.
 
-Các tham số HTTP thường đến dưới dạng chuỗi. Vì vậy, đọc được giá trị chưa có nghĩa là đã có đúng kiểu Java. Một ID cần trở thành `Long`, số trang cần thành `Integer`, cờ bật/tắt cần thành `Boolean`, còn một kiểu riêng của ứng dụng cần converter phù hợp.
+HTTP parameters usually arrive as strings. Therefore, reading a value does not mean you already have the right Java type. An ID needs to become a `Long`, a page number needs to become an `Integer`, an on/off flag needs to become a `Boolean`, and an application-specific type needs an appropriate converter.
 
-Bài học này tập trung vào cách đọc request parameter, cách chuyển kiểu có kiểm soát và cách đưa dữ liệu đã được kiểm tra vào đúng scope. Sau bài, bạn có thể:
+This lesson focuses on reading request parameters, performing controlled type conversion, and placing validated data into the right scope. After this lesson, you will be able to:
 
-1. Truy cập `requestParameters` trong Spring EL và dùng nó trong `<set>`, `<evaluate>` hoặc transition action.
-2. Phân biệt request parameter với `flowScope`, `requestScope` và flow input.
-3. Đọc một giá trị đơn, giá trị có thể vắng mặt và tham số bắt buộc.
-4. Chuyển chuỗi thành `Integer`, `Long`, `Boolean`, mảng và kiểu ứng dụng.
-5. Hiểu khác biệt giữa tham số không có, chuỗi rỗng và giá trị sai định dạng.
-6. Xử lý request có nhiều giá trị cùng tên.
-7. Kết hợp `requestParameters` với `ConversionService`, converter, formatter và service parser.
-8. Giới hạn dữ liệu được chấp nhận, xác thực quyền và tránh gán hàng loạt thuộc tính từ request.
+1. Access `requestParameters` in Spring EL and use it in `<set>`, `<evaluate>`, or transition actions.
+2. Distinguish request parameters from `flowScope`, `requestScope`, and flow inputs.
+3. Read single values, optional values, and required parameters.
+4. Convert strings to `Integer`, `Long`, `Boolean`, arrays, and application types.
+5. Understand the difference between missing parameters, empty strings, and malformed values.
+6. Handle requests with multiple values under the same parameter name.
+7. Combine `requestParameters` with `ConversionService`, converters, formatters, and parser services.
+8. Restrict accepted data, enforce authorization, and avoid mass-assigning properties from requests.
 
-## 1. `requestParameters` là gì?
+## 1. What Is `requestParameters`?
 
-`requestParameters` là một **implicit EL variable** do Spring Web Flow cung cấp. Nó cho phép flow đọc các tham số của request client hiện tại.
+`requestParameters` is an **implicit EL variable** provided by Spring Web Flow. It lets a flow read the client parameters of the current request.
 
-Ví dụ, trình duyệt mở:
+For example, the browser opens:
 
 ```text
 /catalog?category=books&page=2
 ```
 
-Flow có thể đọc:
+The flow can read:
 
 ```xml
 <set name="requestScope.category"
@@ -38,14 +38,14 @@ Flow có thể đọc:
      type="int" />
 ```
 
-Trong ví dụ:
+In this example:
 
-- `requestParameters.category` lấy chuỗi `books`.
-- `requestParameters.page` lấy chuỗi `2`.
-- `type="integer"` yêu cầu Web Flow chuyển giá trị thành kiểu số nguyên trước khi gán.
-- Kết quả được lưu vào `requestScope`, tức phạm vi của request flow hiện tại.
+- `requestParameters.category` reads the string `books`.
+- `requestParameters.page` reads the string `2`.
+- `type="integer"` tells Web Flow to convert the value to an integer type before assigning it.
+- The result is stored in `requestScope`, i.e., the scope of the current flow request.
 
-Tài liệu Spring Web Flow dùng chính mẫu sau để chuyển một tham số thành `long`:
+Spring Web Flow documentation uses this exact pattern to convert a parameter to `long`:
 
 ```xml
 <set name="requestScope.hotelId"
@@ -53,16 +53,16 @@ Tài liệu Spring Web Flow dùng chính mẫu sau để chuyển một tham s�
      type="long" />
 ```
 
-Đây là cách ngắn gọn khi muốn đọc một tham số và yêu cầu kiểu đích ngay trong flow definition.
+This is a concise way to read a parameter and specify the target type directly in the flow definition.
 
-### Request parameter thường đến từ đâu?
+### Where Do Request Parameters Come From?
 
-Trong môi trường Servlet, request parameter thường bao gồm:
+In a Servlet environment, request parameters typically include:
 
-- Tham số trên query string của URL.
-- Trường form được submit theo kiểu nội dung mà Servlet container phân tích thành request parameters, chẳng hạn `application/x-www-form-urlencoded`.
+- Parameters in the URL query string.
+- Form fields submitted with a content type parsed by the Servlet container into request parameters, such as `application/x-www-form-urlencoded`.
 
-Ví dụ:
+Example:
 
 ```text
 GET /catalog?keyword=spring&page=3
@@ -73,23 +73,23 @@ Content-Type: application/x-www-form-urlencoded
 hotelId=42&guestCount=2
 ```
 
-Ở request đầu, flow có thể đọc `keyword` và `page`. Ở request thứ hai, flow có thể đọc `hotelId` và `guestCount` nếu chúng được gửi trong request hiện tại.
+In the first request, the flow can read `keyword` and `page`. In the second request, the flow can read `hotelId` and `guestCount` if they are sent in the current request.
 
-`requestParameters` chỉ phản ánh request đang được xử lý. Nó không tự lưu dữ liệu để dùng ở các request sau của cùng flow.
+`requestParameters` reflects only the request currently being processed. It does not automatically retain data for subsequent requests in the same flow.
 
-## 2. Phân biệt request parameter với các scope
+## 2. Distinguishing Request Parameters from Scopes
 
-Một nhầm lẫn thường gặp là đọc được tham số rồi nghĩ rằng Web Flow sẽ tự giữ nó trong toàn bộ hành trình. Thực tế, `requestParameters` là **nguồn dữ liệu đầu vào của request**, còn scope là **nơi ứng dụng lưu dữ liệu**.
+A common misconception is reading a parameter and assuming Web Flow will retain it throughout the entire journey. In reality, `requestParameters` is an **incoming request data source**, whereas scopes are **where the application stores data**.
 
-| Thành phần | Vai trò | Vòng đời |
+| Component | Role | Lifecycle |
 | --- | --- | --- |
-| `requestParameters` | Đọc tham số client gửi trong request hiện tại | Theo request đang xử lý |
-| `requestScope` | Lưu biến tạm trong request của flow | Khi flow được gọi/xử lý request đó |
-| `flowScope` | Lưu dữ liệu cần tồn tại qua nhiều state/request của flow | Từ lúc flow bắt đầu đến khi flow kết thúc |
-| `viewScope` | Lưu dữ liệu của một `view-state` | Từ lúc vào state đến khi rời state |
-| `conversationScope` | Chia sẻ dữ liệu giữa root flow và subflow | Theo vòng đời top-level flow |
+| `requestParameters` | Reads client parameters sent in the current request | Current request being processed |
+| `requestScope` | Stores temporary variables during a flow request | While the flow processes that request |
+| `flowScope` | Stores data needed across multiple states/requests of a flow | From flow start until flow end |
+| `viewScope` | Stores data for a `view-state` | From entering the state until leaving it |
+| `conversationScope` | Shares data between root flow and subflows | Lifecycle of the top-level flow |
 
-Ví dụ:
+Example:
 
 ```xml
 <on-start>
@@ -99,13 +99,13 @@ Ví dụ:
 </on-start>
 ```
 
-`requestParameters.productId` là dữ liệu đọc từ request khởi tạo flow. `flowScope.productId` là bản sao được giữ lại để những state tiếp theo sử dụng.
+`requestParameters.productId` is data read from the flow-launching request. `flowScope.productId` is the retained copy for later states to use.
 
-Nếu chỉ cần dùng giá trị trong một action của request hiện tại, có thể lưu vào `requestScope`. Nếu cần giữ qua nhiều màn hình, hãy copy sang `flowScope` hoặc một model có vòng đời phù hợp.
+If a value is only needed for an action in the current request, store it in `requestScope`. If it must survive across multiple screens, copy it into `flowScope` or a model with an appropriate lifecycle.
 
-### `requestParameters` không phải flow input
+### `requestParameters` Is Not a Flow Input
 
-Flow input là một phần của contract khi một flow được gọi. Ví dụ:
+A flow input is part of the contract when a flow is invoked. Example:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -122,41 +122,41 @@ Flow input là một phần của contract khi một flow được gọi. Ví d�
 </flow>
 ```
 
-`hotelId` ở đây là input attribute mà caller cung cấp theo cơ chế input mapping của Web Flow. `requestParameters.hotelId` là tham số HTTP được đọc từ request. Hai cơ chế có thể cùng chứa một giá trị nhưng có nguồn và contract khác nhau.
+`hotelId` here is an input attribute supplied by the caller via Web Flow's input mapping mechanism. `requestParameters.hotelId` is an HTTP parameter read from the request. Both mechanisms may hold the same value, yet they have different sources and contracts.
 
-Đừng giả định khai báo `<input name="hotelId"/>` tự động có nghĩa là mọi query parameter `hotelId` đều được map theo cùng cách trong mọi kiểu tích hợp. Nếu cần nhận HTTP parameter, hãy kiểm tra cách `FlowHandler` hoặc tầng gọi flow tạo input map; nếu cần đọc trực tiếp request, dùng `requestParameters`.
+Do not assume declaring `<input name="hotelId"/>` automatically means every query parameter `hotelId` is mapped identically across all integration styles. If you need HTTP parameters, inspect how `FlowHandler` or the flow caller builds the input map; if reading the request directly, use `requestParameters`.
 
-## 3. Truy cập tham số bằng Spring EL
+## 3. Accessing Parameters with Spring EL
 
-Spring Web Flow cung cấp `requestParameters` như một biến EL đặc biệt. Trong thuộc tính nhận **standard expression**, viết biểu thức trực tiếp:
+Spring Web Flow exposes `requestParameters` as a special EL variable. In attributes expecting a **standard expression**, write the expression directly:
 
 ```xml
 <set name="flowScope.sortBy"
      value="requestParameters.sortBy" />
 ```
 
-Không bọc biểu thức bằng `#{...}` trong thuộc tính `value` của `<set>`:
+Do not wrap the expression in `#{...}` in the `value` attribute of `<set>`:
 
 ```xml
-<!-- Standard expression: đúng -->
+<!-- Standard expression: correct -->
 <set name="flowScope.sortBy"
      value="requestParameters.sortBy" />
 ```
 
-Template expression có quy tắc khác: nó dùng `#{...}` khi trộn biểu thức với văn bản tĩnh, chẳng hạn một view ID được tạo động. Đừng áp dụng cú pháp template vào standard expression của `<set>` hoặc `<evaluate>`.
+Template expressions have different rules: they use `#{...}` when mixing expressions with static text, such as a dynamically constructed view ID. Never apply template syntax to standard expressions in `<set>` or `<evaluate>`.
 
-### Đọc bằng cú pháp thuộc tính
+### Reading via Property Syntax
 
 ```xml
 <set name="requestScope.keyword"
      value="requestParameters.keyword" />
 ```
 
-Cách này ngắn và dễ đọc. Giá trị nhận được là chuỗi tham số.
+This approach is concise and readable. The retrieved value is the parameter string.
 
-### Gọi accessor của `ParameterMap`
+### Calling `ParameterMap` Accessors
 
-`requestParameters` được cung cấp dưới dạng `ParameterMap`. Ngoài truy cập theo tên, có thể gọi các accessor:
+`requestParameters` is exposed as a `ParameterMap`. Beyond accessing by name, you can invoke its accessors:
 
 ```xml
 <set name="flowScope.page"
@@ -166,37 +166,37 @@ Cách này ngắn và dễ đọc. Giá trị nhận được là chuỗi tham s
      value="requestParameters.getRequiredLong('hotelId')" />
 ```
 
-Accessor hữu ích khi muốn chuyển kiểu hoặc đặt giá trị mặc định ngay lúc đọc.
+Accessors are handy when you want type conversion or a default value right at read time.
 
-## 4. `ParameterMap`: cấu trúc và các accessor quan trọng
+## 4. `ParameterMap`: Structure and Key Accessors
 
-`org.springframework.webflow.core.collection.ParameterMap` là abstraction truy cập request parameter. Parameter map có key dạng chuỗi và value dạng chuỗi; nó cung cấp thêm các phương thức typed để chuyển đổi giá trị.
+`org.springframework.webflow.core.collection.ParameterMap` is the abstraction for accessing request parameters. A parameter map has string keys and string values; it also provides typed methods to convert values.
 
-Các phương thức phổ biến:
+Common methods:
 
-| Phương thức | Kết quả | Khi dùng |
+| Method | Result | When to Use |
 | --- | --- | --- |
-| `get(name)` | `String`, hoặc `null` nếu không có | Đọc raw value |
-| `get(name, defaultValue)` | `String` hoặc default nếu không có | Giá trị chuỗi tùy chọn |
-| `contains(name)` | `boolean` | Phân biệt tham số vắng mặt với tham số có mặt |
-| `getArray(name)` | `String[]`, hoặc `null` nếu không có | Đọc tham số lặp |
-| `get(name, targetType)` | Kiểu đích `T`, hoặc `null` nếu không có | Chuyển kiểu tổng quát |
-| `get(name, targetType, defaultValue)` | Kiểu `T` hoặc default nếu không có | Chuyển kiểu có giá trị mặc định |
-| `getInteger(name)` | `Integer` | Đọc số nguyên tùy chọn |
-| `getLong(name)` | `Long` | Đọc ID số dài tùy chọn |
-| `getBoolean(name)` | `Boolean` | Đọc cờ tùy chọn |
-| `getNumber(name, targetType)` | Kiểu số đích | Đọc kiểu số cụ thể |
-| `getRequired(name)` | `String` | Yêu cầu tham số phải có |
-| `getRequired(name, targetType)` | Kiểu `T` | Yêu cầu tham số phải có và chuyển kiểu |
-| `getRequiredArray(name)` | `String[]` | Yêu cầu mảng tham số phải có |
-| `getRequiredInteger(name)` | `Integer` | Yêu cầu số nguyên hợp lệ |
-| `getRequiredLong(name)` | `Long` | Yêu cầu ID `long` hợp lệ |
-| `getRequiredBoolean(name)` | `Boolean` | Yêu cầu boolean hợp lệ |
-| `getMultipartFile(name)` | `MultipartFile` | Đọc file upload theo cơ chế multipart |
+| `get(name)` | `String`, or `null` if absent | Reading raw value |
+| `get(name, defaultValue)` | `String` or default if absent | Optional string value |
+| `contains(name)` | `boolean` | Distinguishing absent parameter from present parameter |
+| `getArray(name)` | `String[]`, or `null` if absent | Reading repeated parameters |
+| `get(name, targetType)` | Target type `T`, or `null` if absent | General type conversion |
+| `get(name, targetType, defaultValue)` | Type `T` or default if absent | Type conversion with default value |
+| `getInteger(name)` | `Integer` | Reading optional integer |
+| `getLong(name)` | `Long` | Reading optional long ID |
+| `getBoolean(name)` | `Boolean` | Reading optional flag |
+| `getNumber(name, targetType)` | Target numeric type | Reading specific numeric type |
+| `getRequired(name)` | `String` | Requiring parameter to be present |
+| `getRequired(name, targetType)` | Type `T` | Requiring parameter and converting type |
+| `getRequiredArray(name)` | `String[]` | Requiring parameter array to be present |
+| `getRequiredInteger(name)` | `Integer` | Requiring valid integer |
+| `getRequiredLong(name)` | `Long` | Requiring valid `long` ID |
+| `getRequiredBoolean(name)` | `Boolean` | Requiring valid boolean |
+| `getMultipartFile(name)` | `MultipartFile` | Reading uploaded file via multipart |
 
-Parameter map là **immutable**: nó đại diện cho các giá trị nhận từ request và không phải nơi để chỉnh sửa request parameter.
+A parameter map is **immutable**: it represents values received from the request and is not meant for mutating request parameters.
 
-### Ví dụ Java
+### Java Example
 
 ```java
 import org.springframework.webflow.core.collection.ParameterMap;
@@ -208,7 +208,7 @@ public SearchCriteria parse(ParameterMap parameters) {
     Boolean includeArchived =
             parameters.getBoolean("archived", Boolean.FALSE);
 
-    // Chuẩn hóa và kiểm tra giới hạn trước khi trả kết quả.
+    // Normalize and enforce limits before returning the result.
     return new SearchCriteria(
             keyword,
             page,
@@ -217,13 +217,13 @@ public SearchCriteria parse(ParameterMap parameters) {
 }
 ```
 
-`SearchCriteria` là DTO do ứng dụng định nghĩa. Ví dụ giả định các accessor typed có thể chuyển các kiểu cơ bản theo conversion service được sử dụng. Phần giới hạn page và quyền truy cập sẽ được trình bày ở các phần sau.
+`SearchCriteria` is an application-defined DTO. The example assumes typed accessors can convert basic types according to the active conversion service. Page limits and access checks are covered in later sections.
 
-Vì `SearchCriteria` được lưu trong `flowScope`, với repository mặc định DTO này cần hỗ trợ serialization. Chỉ đưa vào nó các giá trị nhỏ, ổn định như chuỗi, số và danh sách mã; không giữ connection, `EntityManager`, request object hoặc resource đang mở.
+Because `SearchCriteria` is stored in `flowScope`, with the default repository this DTO needs to support serialization. Only place small, stable values inside it such as strings, numbers, and ID lists; never retain connections, `EntityManager`, request objects, or open resources.
 
-## 5. Chuyển kiểu ngay trong flow bằng thuộc tính `type`
+## 5. Converting Types Directly in the Flow Using the `type` Attribute
 
-Action `<set>` hỗ trợ thuộc tính `type` để yêu cầu chuyển giá trị biểu thức sang kiểu đích trước khi gán.
+The `<set>` action supports a `type` attribute to request converting the expression value to a target type before assignment.
 
 ```xml
 <set name="requestScope.productId"
@@ -239,13 +239,13 @@ Action `<set>` hỗ trợ thuộc tính `type` để yêu cầu chuyển giá tr
      type="boolean" />
 ```
 
-Các tên kiểu thông dụng như `long`, `int` và `boolean` giúp flow definition thể hiện rõ dữ liệu đích.
+Common type aliases like `long`, `int`, and `boolean` let the flow definition declare target data types clearly.
 
-### Dùng kiểu wrapper khi tham số có thể vắng mặt
+### Use Wrapper Types When Parameters Can Be Absent
 
-Nếu giá trị có thể không được gửi, kiểu tham chiếu như `Long` hoặc `Integer` thường phù hợp hơn primitive `long` hoặc `int`, vì giá trị có thể là `null`. Khi cần hành vi rõ ràng, dùng accessor typed trả về wrapper hoặc accessor có default thay vì ép một giá trị có thể vắng mặt sang primitive.
+If a value may not be submitted, reference types like `Long` or `Integer` are usually better than primitives `long` or `int`, because the value can be `null`. When explicit behavior is needed, use typed accessors returning wrappers or accessors with defaults rather than forcing a potentially absent value into a primitive.
 
-### Dùng accessor typed để có default rõ ràng
+### Use Typed Accessors for Explicit Defaults
 
 ```xml
 <set name="flowScope.page"
@@ -258,70 +258,70 @@ Nếu giá trị có thể không được gửi, kiểu tham chiếu như `Long
      value="requestParameters.getBoolean('archived', false)" />
 ```
 
-Như vậy:
+This means:
 
-- Không gửi `page` thì dùng `0`.
-- Không gửi `size` thì dùng `20`.
-- Không gửi `archived` thì dùng `false`.
-- Nếu tham số có mặt nhưng không chuyển được sang kiểu đích, conversion vẫn có thể thất bại; default chỉ xử lý trường hợp không có tham số.
+- If `page` is not sent, use `0`.
+- If `size` is not sent, use `20`.
+- If `archived` is not sent, use `false`.
+- If the parameter is present yet cannot be converted to the target type, conversion can still fail; defaults only handle the absent-parameter case.
 
-## 6. Phân biệt tham số thiếu, rỗng và sai định dạng
+## 6. Distinguishing Missing, Empty, and Malformed Parameters
 
-Ba tình huống này không giống nhau:
+These three cases are not the same:
 
-| Request | `contains("page")` | `get("page")` | Ý nghĩa |
+| Request | `contains("page")` | `get("page")` | Meaning |
 | --- | --- | --- | --- |
-| Không gửi `page` | `false` | `null` | Tham số không tồn tại |
-| Gửi `page=` | `true` | `""` | Có tham số nhưng chuỗi rỗng |
-| Gửi `page=abc` | `true` | `"abc"` | Có chuỗi nhưng không phải số nguyên |
-| Gửi `page=3` | `true` | `"3"` | Có chuỗi có thể chuyển thành số nguyên |
+| `page` not sent | `false` | `null` | Parameter does not exist |
+| `page=` sent | `true` | `""` | Parameter present with empty string |
+| `page=abc` sent | `true` | `"abc"` | String present but not an integer |
+| `page=3` sent | `true` | `"3"` | String convertible to an integer |
 
-### 6.1. Dùng `contains` khi cần phân biệt vắng mặt
+### 6.1. Using `contains` When Presence Must Be Distinguished
 
 ```java
 if (!parameters.contains("page")) {
-    // Chưa cung cấp page: áp dụng mặc định.
+    // page not provided: apply default.
 } else {
-    // Có page: cần xử lý cả trường hợp rỗng hoặc sai định dạng.
+    // page present: must handle empty or malformed values too.
 }
 ```
 
-`contains` chỉ kiểm tra sự hiện diện. Nó không kiểm tra chuỗi có nội dung hợp lệ hay không.
+`contains` only checks presence. It does not check whether the string has valid content.
 
-### 6.2. `getRequired` kiểm tra sự hiện diện, không thay validation nghiệp vụ
+### 6.2. `getRequired` Checks Presence, Not Business Validation
 
 ```java
 String hotelId = parameters.getRequired("hotelId");
 ```
 
-Phương thức required ném `IllegalArgumentException` nếu tham số không được tìm thấy. Nếu cần chuyển kiểu:
+Required methods throw `IllegalArgumentException` if the parameter is not found. If type conversion is also needed:
 
 ```java
 Long hotelId = parameters.getRequiredLong("hotelId");
 ```
 
-Accessor typed required có thể ném:
+Required typed accessors can throw:
 
-- `IllegalArgumentException` nếu tham số không có.
-- `ConversionExecutionException` nếu giá trị không chuyển được.
+- `IllegalArgumentException` if the parameter is missing.
+- `ConversionExecutionException` if the value cannot be converted.
 
-`getRequired` không thay thế kiểm tra chuỗi rỗng, độ dài, miền giá trị hoặc quy tắc nghiệp vụ. Nếu bắt buộc một chuỗi không trắng, vẫn cần kiểm tra `isBlank()` hoặc dùng validator.
+`getRequired` does not replace checking for blank strings, length, bounds, or business rules. If a non-blank string is mandatory, still check `isBlank()` or use a validator.
 
-### 6.3. Không biến input sai thành default âm thầm
+### 6.3. Do Not Silently Turn Invalid Input into Defaults
 
-Ví dụ:
+Example:
 
 ```text
 ?page=abc
 ```
 
-Nếu ứng dụng biến mọi lỗi parse thành `page=0`, người dùng sẽ thấy trang đầu và khó biết request đã sai. Với các trường quan trọng, nên báo lỗi đầu vào rõ ràng hoặc trả response phù hợp.
+If an application turns every parse failure into `page=0`, the user sees the first page and has no idea the request was invalid. For important fields, report a clear input error or return an appropriate response.
 
-Default có ý nghĩa khi **tham số không được gửi**. Nó không nên che lỗi khi người dùng gửi một giá trị sai định dạng.
+Defaults make sense when **a parameter is omitted**. They should not mask errors when a user supplies a malformed value.
 
-## 7. Đọc tham số nhiều giá trị
+## 7. Reading Multi-Valued Parameters
 
-HTML có thể gửi nhiều giá trị cùng tên, chẳng hạn checkbox hoặc bộ lọc nhiều lựa chọn:
+HTML can send multiple values under the same name, such as checkboxes or multi-select filters:
 
 ```html
 <input type="checkbox" name="tag" value="spring">
@@ -329,13 +329,13 @@ HTML có thể gửi nhiều giá trị cùng tên, chẳng hạn checkbox hoặ
 <input type="checkbox" name="tag" value="web">
 ```
 
-Request có thể chứa:
+The request may contain:
 
 ```text
 tag=spring&tag=java&tag=web
 ```
 
-Không nên dùng accessor chuỗi đơn rồi giả định nó giữ toàn bộ các giá trị. Dùng `getArray(...)`:
+Do not use a single-string accessor and assume it captures all values. Use `getArray(...)`:
 
 ```java
 String[] tags = parameters.getArray("tag");
@@ -345,23 +345,23 @@ if (tags == null) {
 }
 ```
 
-Nếu cần chuyển từng phần tử:
+To convert each element:
 
 ```java
 Long[] selectedIds =
         parameters.getArray("selectedId", Long.class);
 ```
 
-Với tham số bắt buộc:
+For a required parameter:
 
 ```java
 String[] requiredTags =
         parameters.getRequiredArray("tag");
 ```
 
-`getArray(name)` trả về `null` nếu không có tham số. Nếu chỉ có một giá trị, nó vẫn trả về mảng một phần tử.
+`getArray(name)` returns `null` if the parameter is absent. If only one value is present, it still returns a single-element array.
 
-### Kiểm tra số lượng và phần tử
+### Validating Counts and Elements
 
 ```java
 String[] rawIds = parameters.getArray("selectedId");
@@ -372,7 +372,7 @@ if (rawIds == null || rawIds.length == 0) {
 
 if (rawIds.length > 50) {
     throw new InvalidSearchRequestException(
-            "Chỉ được chọn tối đa 50 mục");
+            "At most 50 items may be selected");
 }
 
 List<Long> ids = Arrays.stream(rawIds)
@@ -380,41 +380,41 @@ List<Long> ids = Arrays.stream(rawIds)
         .toList();
 ```
 
-Đoạn Java trên minh họa kiểm tra giới hạn trước khi xử lý. Trong code thực tế, nên dùng conversion service hoặc parser có kiểm soát để lỗi phần tử không hợp lệ được ánh xạ thành lỗi request dễ hiểu.
+The Java snippet above illustrates checking bounds before processing. In production code, use a conversion service or controlled parser so invalid-element errors map cleanly to user-friendly request errors.
 
-### Khi một tham số vốn chỉ được phép có một giá trị
+### When a Parameter Must Only Have a Single Value
 
-Nếu nghiệp vụ yêu cầu `accountId` chỉ xuất hiện đúng một lần, hãy kiểm tra số phần tử:
+If business rules require `accountId` to appear exactly once, check the element count:
 
 ```java
 String[] values = parameters.getArray("accountId");
 
 if (values == null || values.length != 1) {
     throw new InvalidSearchRequestException(
-            "accountId phải xuất hiện đúng một lần");
+            "accountId must appear exactly once");
 }
 ```
 
-Điều này giúp phát hiện request có tham số trùng tên thay vì để ứng dụng vô tình chọn một giá trị theo hành vi của container hoặc tầng chuyển đổi.
+This detects requests with duplicate parameter names instead of letting the application accidentally pick one value based on container or conversion-layer behavior.
 
-## 8. Ví dụ hoàn chỉnh: khởi tạo bộ lọc catalog từ URL
+## 8. Complete Example: Initializing Catalog Filters from a URL
 
-Giả sử flow catalog hỗ trợ URL:
+Suppose a catalog flow supports the URL:
 
 ```text
 /catalog?keyword=spring&page=2&size=20&tag=java&tag=web
 ```
 
-Flow cần:
+The flow needs to:
 
-- Đọc `keyword` dạng chuỗi.
-- Chuyển `page` thành số nguyên.
-- Chuyển `size` thành số nguyên và giới hạn tối đa.
-- Đọc nhiều giá trị `tag`.
-- Lưu tiêu chí trong flow scope để dùng qua các state.
-- Dùng service truy vấn và kiểm tra quyền.
+- Read `keyword` as a string.
+- Convert `page` to an integer.
+- Convert `size` to an integer and cap the maximum.
+- Read multiple `tag` values.
+- Store criteria in flow scope for use across states.
+- Use a service for querying and permission checks.
 
-### 8.1. XML flow
+### 8.1. Flow XML
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -455,9 +455,9 @@ Flow cần:
 </flow>
 ```
 
-Ví dụ dùng `catalogRequestParser` để gom logic đọc và kiểm tra tham số. `searchCriteria` nằm trong `flowScope`, vì nó cần sống qua các request phân trang. `searchResult` chỉ phục vụ view hiện tại nên nằm trong `viewScope`.
+The example uses `catalogRequestParser` to centralize parameter reading and validation. `searchCriteria` lives in `flowScope`, as it must survive across pagination requests. `searchResult` only serves the current view, so it lives in `viewScope`.
 
-### 8.2. Parser nhận `ParameterMap`
+### 8.2. Parser Accepting `ParameterMap`
 
 ```java
 import java.util.Arrays;
@@ -477,7 +477,7 @@ public class CatalogRequestParser {
 
         if (page < 0) {
             throw new InvalidSearchRequestException(
-                    "page không được âm");
+                    "page must not be negative");
         }
 
         int safeSize = Math.min(Math.max(requestedSize, 1), 50);
@@ -504,24 +504,24 @@ public class CatalogRequestParser {
 }
 ```
 
-`SearchCriteria` và `InvalidSearchRequestException` là kiểu do ứng dụng định nghĩa. Ví dụ giả định `getInteger` trả default nếu thiếu, còn giá trị có mặt nhưng sai định dạng sẽ làm conversion thất bại. Nếu ứng dụng muốn hiển thị lỗi form thay vì exception, hãy bắt lỗi conversion tại parser/action adapter và chuyển thành lỗi đầu vào có thông báo phù hợp.
+`SearchCriteria` and `InvalidSearchRequestException` are application-defined types. The example assumes `getInteger` returns the default when missing, whereas present-but-malformed values cause conversion to fail. If the application wants to display a form error instead of throwing an exception, catch conversion errors in the parser/action adapter and translate them into user-facing input messages.
 
-Vì `SearchCriteria` được lưu trong `flowScope`, với repository mặc định DTO này cần hỗ trợ serialization. Chỉ lưu dữ liệu tiêu chí cần thiết; không giữ connection, `EntityManager`, request object hoặc resource đang mở.
+Because `SearchCriteria` is stored in `flowScope`, with the default repository this DTO needs to support serialization. Only store necessary criteria fields; never keep connections, `EntityManager`, request objects, or open resources.
 
-### 8.3. Vì sao không đọc mọi tham số rồi gán vào model?
+### 8.3. Why Not Read Every Parameter and Assign It to the Model?
 
-Parser chỉ lấy bốn tham số mà chức năng catalog cần. Những tham số như `role`, `ownerId`, `price`, `tenantId` hoặc `isAdmin` không được tự động sao chép vào DTO. Điều này giảm nguy cơ mass assignment và làm contract đầu vào rõ ràng.
+The parser reads only the four parameters the catalog feature needs. Parameters such as `role`, `ownerId`, `price`, `tenantId`, or `isAdmin` are never copied automatically into the DTO. This lowers mass-assignment risk and keeps the input contract explicit.
 
-## 9. Chuyển kiểu sang kiểu dữ liệu riêng của ứng dụng
+## 9. Converting to Application-Specific Types
 
-`ParameterMap` hỗ trợ các kiểu thông dụng như `String`, các lớp số, `Boolean` và có accessor tổng quát:
+`ParameterMap` supports common types like `String`, numeric classes, and `Boolean`, and offers a generic accessor:
 
 ```java
 CustomerCode code =
         parameters.get("customerCode", CustomerCode.class);
 ```
 
-Để chuyển kiểu riêng, conversion service mà parameter map sử dụng phải có converter tương ứng. Ví dụ Spring Core converter:
+To convert custom types, the conversion service used by the parameter map must register a matching converter. Example Spring Core converter:
 
 ```java
 import org.springframework.core.convert.converter.Converter;
@@ -539,39 +539,39 @@ public class StringToCustomerCodeConverter
 }
 ```
 
-Đăng ký converter trong conversion service được Web Flow sử dụng. Khi gọi `parameters.get("customerCode", CustomerCode.class)`, `ParameterMap` có thể yêu cầu conversion service chuyển chuỗi sang kiểu đích.
+Register the converter with the conversion service used by Web Flow. Calling `parameters.get("customerCode", CustomerCode.class)` lets `ParameterMap` ask the conversion service to convert the string to the target type.
 
-### Không phải mọi kiểu đều nên chuyển trực tiếp trong EL
+### Not Every Type Should Be Converted Directly in EL
 
-Một `UUID` có format cố định có thể phù hợp với converter. Một ngày theo locale người dùng có thể cần `Formatter`. Một mã sản phẩm cần tra database để xác nhận tồn tại thì nên qua service nghiệp vụ, không nên nhét truy vấn vào converter.
+A `UUID` with a fixed format suits a converter. A date formatted per user locale may need a `Formatter`. A product code requiring a database lookup to confirm existence belongs in a business service, not a database query inside a converter.
 
-Phân loại:
+Categorization:
 
-| Dữ liệu | Cách xử lý |
+| Data | Handling Approach |
 | --- | --- |
-| `Integer`, `Long`, `Boolean` | Accessor typed của `ParameterMap` hoặc `type` trong `<set>` |
-| `UUID` | Converter chuẩn hoặc converter đã đăng ký |
-| Enum | Converter/ConversionService theo quy tắc ứng dụng |
-| `LocalDate` với ISO | Formatter/conversion service hỗ trợ `java.time` |
-| Ngày theo locale tùy người dùng | Formatter hoặc parser nhận locale rõ ràng |
-| ID cần kiểm tra tồn tại và quyền | Service truy vấn/authorization |
-| Giá tiền có currency | Parser/formatter có locale và currency rõ ràng; service kiểm tra nghiệp vụ |
+| `Integer`, `Long`, `Boolean` | Typed `ParameterMap` accessors or `type` in `<set>` |
+| `UUID` | Standard converter or registered converter |
+| Enum | Converter/`ConversionService` per application rules |
+| ISO `LocalDate` | Formatter/conversion service supporting `java.time` |
+| Locale-dependent dates | Formatter or parser taking an explicit locale |
+| IDs needing existence and permission checks | Query/authorization service |
+| Currency amounts | Parser/formatter with explicit locale and currency; service checks business rules |
 
-### Lưu ý về `@DateTimeFormat`
+### Note on `@DateTimeFormat`
 
-`@DateTimeFormat` gắn với metadata của một field/property khi Web Flow bind model. Khi gọi trực tiếp:
+`@DateTimeFormat` attaches to field/property metadata when Web Flow binds a model. When calling directly:
 
 ```java
 parameters.get("date", LocalDate.class)
 ```
 
-không có một field cụ thể để Spring đọc annotation. Do đó, đừng giả định annotation trên một DTO bất kỳ tự động quyết định format cho accessor `ParameterMap`. Với tham số đầu vào có format riêng, hãy dùng formatter/converter được đăng ký phù hợp hoặc parser bean có quy tắc rõ ràng.
+there is no specific field for Spring to inspect annotations on. Therefore, do not assume annotations on an arbitrary DTO automatically determine formatting for `ParameterMap` accessors. For input parameters with custom formats, use a properly registered formatter/converter or a parser bean with explicit rules.
 
-## 10. `requestParameters` và binding tự động của `view-state`
+## 10. `requestParameters` and Automatic `view-state` Binding
 
-`requestParameters` cho phép flow đọc trực tiếp tham số. Nhưng nếu người dùng gửi form gắn với một model, Web Flow thường có thể bind tự động thông qua `view-state model`.
+`requestParameters` lets a flow read parameters directly. However, when a user submits a form tied to a model, Web Flow can usually bind automatically via `view-state model`.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editBooking"
@@ -585,7 +585,7 @@ Ví dụ:
 </view-state>
 ```
 
-Ở đây, Web Flow tự bind field được khai báo vào `booking`. Không cần viết thêm:
+Here, Web Flow binds declared fields onto `booking` automatically. Do not additionally write:
 
 ```xml
 <set name="booking.guestCount"
@@ -593,29 +593,29 @@ Ví dụ:
      type="integer" />
 ```
 
-cho cùng một field nếu binding model đã làm việc đó. Việc đọc thủ công có thể tạo hai đường xử lý khác nhau, khiến conversion hoặc validation bị lặp.
+for the same field when model binding already handles it. Manual reading creates two competing paths, causing duplicate conversion or validation.
 
-### Khi nào nên đọc trực tiếp `requestParameters`?
+### When Should You Read `requestParameters` Directly?
 
-- Khởi tạo bộ lọc từ query string khi bắt đầu flow.
-- Đọc một tham số điều hướng không thuộc form model.
-- Lấy một event-specific value cần dùng trong action.
-- Xử lý tham số nhiều giá trị.
-- Map dữ liệu đầu vào qua một parser chuyên biệt trước khi đưa vào flow scope.
+- Initializing filters from query string when starting a flow.
+- Reading a navigation parameter outside the form model.
+- Retrieving an event-specific value needed inside an action.
+- Handling multi-valued parameters.
+- Mapping input data through a dedicated parser before placing it into flow scope.
 
-### Khi nào nên dùng model binding?
+### When Should You Use Model Binding?
 
-- Form có nhiều field thuộc một DTO.
-- Cần binding whitelist qua `<binder>`.
-- Cần validation theo `view-state`.
-- Cần thông báo lỗi gắn với từng field.
-- Cần giữ model qua các bước và cho phép người dùng sửa.
+- Forms with multiple fields belonging to a DTO.
+- Needing a binding whitelist via `<binder>`.
+- Needing `view-state` validation.
+- Needing field-level error messages.
+- Preserving a model across steps so the user can edit it.
 
-## 11. Phạm vi của request parameter và dữ liệu qua nhiều request
+## 11. Scope of Request Parameters and Data Across Multiple Requests
 
-Một flow thường được tiếp tục bằng nhiều HTTP request. Khi người dùng nhấn Next, Back hoặc phân trang, mỗi lần gửi lại là một request mới. Không nên giả định query parameter ở URL khởi tạo sẽ tự xuất hiện trong mọi request tiếp theo.
+A flow typically spans multiple HTTP requests. When the user clicks Next, Back, or paginates, each submission is a new request. Do not assume query parameters on the initial URL automatically reappear on every subsequent request.
 
-Ví dụ:
+Example:
 
 ```text
 Request 1:
@@ -627,7 +627,7 @@ Request 2:
   _flowExecutionKey=...
 ```
 
-Request thứ hai có thể không gửi lại `keyword` hoặc `page` như query string ban đầu. Nếu cần tiếp tục sử dụng chúng, hãy copy vào `flowScope` khi bắt đầu hoặc bind vào model của view.
+The second request may not resend `keyword` or `page` as in the initial query string. If you still need them, copy them into `flowScope` at startup or bind them into the view model.
 
 ```xml
 <on-start>
@@ -638,47 +638,47 @@ Request thứ hai có thể không gửi lại `keyword` hoặc `page` như quer
 </on-start>
 ```
 
-`on-start` chỉ chạy khi flow bắt đầu, nên đây là nơi phù hợp để nhận giá trị khởi tạo. Các request sau dùng dữ liệu đã lưu trong flow scope.
+`on-start` runs only when the flow launches, making it the right place to capture initial values. Later requests use the data stored in flow scope.
 
-Nếu cần cập nhật filter khi người dùng submit form, hãy bind model hoặc đọc parameter trong transition tương ứng; đừng chạy lại logic khởi tạo ban đầu ở mọi request.
+If filters need updating when the user submits a form, bind the model or read parameters in the corresponding transition; do not re-run initial startup logic on every request.
 
-## 12. Bảo mật khi đọc dữ liệu do client gửi
+## 12. Security When Reading Client-Supplied Data
 
-`requestParameters` là dữ liệu **không đáng tin cậy**. Người dùng có thể sửa URL, gửi request bằng công cụ khác hoặc thêm tham số không xuất hiện trên giao diện.
+`requestParameters` holds **untrusted** data. Users can edit URLs, send requests with other tools, or add parameters not shown in the UI.
 
-### 12.1. Chỉ đọc các tham số được phép
+### 12.1. Read Only Permitted Parameters
 
-Không nên copy toàn bộ map sang model:
+Never copy the entire map onto a model:
 
 ```java
-// Không nên: biến mọi tham số client thành thuộc tính model.
+// Do not: turn all client parameters into model properties.
 bookingForm.setProperties(requestParameters.asMap());
 ```
 
-Thay vào đó, lấy đúng những field cần:
+Instead, extract only the exact fields needed:
 
 ```java
 Long hotelId = parameters.getRequiredLong("hotelId");
 Integer guestCount = parameters.getRequiredInteger("guestCount");
 ```
 
-Và dùng service kiểm tra hotel có tồn tại, người dùng có quyền đặt, số khách có nằm trong giới hạn và còn phòng hay không.
+And use a service to verify the hotel exists, the user is authorized to book, guest count is within limits, and rooms remain available.
 
-### 12.2. Không tin ID chỉ vì đã chuyển thành `Long`
+### 12.2. Do Not Trust an ID Merely Because It Converted to `Long`
 
-`hotelId=42` chuyển thành `Long` thành công chỉ chứng minh chuỗi có thể parse thành số. Nó không chứng minh:
+`hotelId=42` converting successfully to `Long` only proves the string parses as a number. It does not prove:
 
-- Hotel 42 tồn tại.
-- Người dùng có quyền xem hoặc đặt hotel đó.
-- Hotel thuộc tenant của người dùng.
-- Hotel đang mở đặt phòng.
-- Giá và sức chứa do client gửi là chính xác.
+- Hotel 42 exists.
+- The user has permission to view or book that hotel.
+- The hotel belongs to the user's tenant.
+- The hotel is open for booking.
+- Prices and capacity submitted by the client are accurate.
 
-Kiểu dữ liệu hợp lệ không đồng nghĩa dữ liệu nghiệp vụ hợp lệ.
+A valid data type does not equal valid business data.
 
-### 12.3. Không nhận vai trò hoặc quyền từ request
+### 12.3. Never Accept Roles or Permissions from Requests
 
-Không dùng các tham số như:
+Never treat parameters such as:
 
 ```text
 ?isAdmin=true
@@ -687,56 +687,56 @@ Không dùng các tham số như:
 ?approved=true
 ```
 
-làm nguồn quyền đáng tin cậy. Lấy người dùng từ security context (`currentUser`/`Principal`) và kiểm tra quyền ở service.
+as a trustworthy authorization source. Obtain the user from the security context (`currentUser`/`Principal`) and enforce permissions in the service.
 
-### 12.4. Giới hạn độ dài, số lượng và miền giá trị
+### 12.4. Limit Lengths, Counts, and Value Ranges
 
-- Giới hạn keyword và chuỗi đầu vào.
-- Giới hạn `pageSize` tối đa.
-- Không nhận mảng ID không giới hạn.
-- Kiểm tra số âm, overflow và giá trị ngoài phạm vi.
-- Xác thực enum/zone/locale theo allow-list khi cần.
-- Chống truy vấn quá tốn kém bằng pagination và giới hạn filter.
+- Bound keyword and input string lengths.
+- Cap maximum `pageSize`.
+- Reject unbounded ID arrays.
+- Check for negative numbers, overflows, and out-of-range values.
+- Validate enums/zones/locales against allowlists where needed.
+- Prevent expensive queries with pagination and filter limits.
 
-### 12.5. Request parameter không thay thế CSRF protection
+### 12.5. Request Parameters Do Not Replace CSRF Protection
 
-Việc một event hoặc tham số có mặt trong `requestParameters` không chứng minh request hợp lệ. Với thao tác thay đổi dữ liệu, ứng dụng vẫn cần cấu hình bảo vệ CSRF và xác thực người dùng theo kiến trúc Spring Security/Web Flow.
+Having an event or parameter present in `requestParameters` does not prove a request is legitimate. For state-changing operations, the application still needs CSRF protection and user authentication configured per Spring Security/Web Flow architecture.
 
-### 12.6. Cẩn thận với URL redirect
+### 12.6. Be Careful with Redirect URLs
 
-Nếu flow nhận `returnUrl`, đừng redirect trực tiếp tới giá trị tùy ý. Hãy kiểm tra host/path theo allow-list hoặc chỉ nhận một mã đích đã định nghĩa trong ứng dụng để tránh open redirect.
+If a flow accepts `returnUrl`, never redirect directly to an arbitrary value. Validate host/path against an allowlist or accept only an application-defined destination code to prevent open redirects.
 
-## 13. Lỗi chuyển đổi và cách xử lý
+## 13. Conversion Errors and How to Handle Them
 
-Typed accessor có thể thất bại khi chuỗi không chuyển được:
+Typed accessors can fail when a string cannot be converted:
 
 ```text
 ?page=two
 ```
 
-Nếu gọi:
+When calling:
 
 ```java
 Integer page = parameters.getInteger("page");
 ```
 
-thì `ConversionExecutionException` có thể được ném ra. Với `getRequiredInteger`, còn có `IllegalArgumentException` khi tham số không tồn tại.
+`ConversionExecutionException` may be thrown. With `getRequiredInteger`, `IllegalArgumentException` can also be thrown when the parameter is missing.
 
-### Phân biệt lỗi đầu vào
+### Classifying Input Errors
 
-| Tình huống | Ví dụ | Xử lý phù hợp |
+| Scenario | Example | Appropriate Handling |
 | --- | --- | --- |
-| Thiếu tham số tùy chọn | Không có `page` | Dùng default |
-| Thiếu tham số bắt buộc | Không có `hotelId` | Trả lỗi request hoặc state thông báo |
-| Chuỗi rỗng | `page=` | Xử lý như input rỗng theo contract |
-| Sai kiểu | `page=abc` | Báo lỗi chuyển đổi |
-| Ngoài miền giá trị | `page=-100` | Validation/rule kiểm tra miền |
-| ID hợp lệ nhưng không tồn tại | `hotelId=999999` | Service trả not-found |
-| ID tồn tại nhưng không có quyền | `hotelId=42` | Service/security từ chối |
+| Missing optional parameter | No `page` | Use default |
+| Missing required parameter | No `hotelId` | Return request error or error state |
+| Empty string | `page=` | Handle as empty input per contract |
+| Wrong type | `page=abc` | Report conversion error |
+| Out of bounds | `page=-100` | Validation/rule checking bounds |
+| Valid ID that does not exist | `hotelId=999999` | Service returns not-found |
+| Existing ID without permission | `hotelId=42` | Service/security denies access |
 
-### Tạo parser để gom lỗi đầu vào
+### Creating a Parser to Consolidate Input Errors
 
-Nếu có nhiều tham số hoặc format phức tạp, hãy tạo bean chuyên biệt:
+When dealing with multiple parameters or complex formats, create a dedicated bean:
 
 ```java
 @Component("bookingRequestParser")
@@ -751,26 +751,26 @@ public class BookingRequestParser {
 
             if (guestCount < 1 || guestCount > 8) {
                 throw new InvalidBookingRequestException(
-                        "Số khách phải từ 1 đến 8");
+                        "Guest count must be between 1 and 8");
             }
 
             return new BookingRequest(hotelId, guestCount);
         } catch (ConversionExecutionException ex) {
             throw new InvalidBookingRequestException(
-                    "Tham số có định dạng không hợp lệ", ex);
+                    "Parameter has an invalid format", ex);
         } catch (IllegalArgumentException ex) {
             throw new InvalidBookingRequestException(
-                    "Thiếu tham số bắt buộc", ex);
+                    "Missing required parameter", ex);
         }
     }
 }
 ```
 
-`BookingRequest` và `InvalidBookingRequestException` là kiểu ứng dụng tự định nghĩa. Trong code thực tế, cần phân biệt exception do `guestCount` ngoài miền với exception do thiếu tham số để đưa thông báo phù hợp.
+`BookingRequest` and `InvalidBookingRequestException` are application-defined types. In production code, separate the out-of-range `guestCount` exception from the missing-parameter exception so each produces a clear message.
 
-Trong ví dụ, `InvalidBookingRequestException` nên kế thừa `RuntimeException` thay vì `IllegalArgumentException`, để lỗi do rule `guestCount` không bị nhầm với lỗi thiếu tham số trong khối `catch`.
+In the example, `InvalidBookingRequestException` should extend `RuntimeException` rather than `IllegalArgumentException`, so the `guestCount` rule violation is not caught and mistaken for a missing parameter in the `catch` block.
 
-Gọi parser trong flow:
+Invoking the parser in the flow:
 
 ```xml
 <on-start>
@@ -779,20 +779,20 @@ Gọi parser trong flow:
 </on-start>
 ```
 
-Nếu parser ném exception nghiệp vụ, hãy cấu hình exception handling phù hợp hoặc xử lý tại action adapter để điều hướng tới state báo lỗi. Đừng để người dùng cuối nhận stack trace.
+If the parser throws a business exception, configure appropriate exception handling or handle it in an action adapter to route to an error state. Never expose stack traces to end users.
 
-## 14. Chuyển đổi kiểu tùy chỉnh và `ConversionService`
+## 14. Custom Type Conversion and `ConversionService`
 
-`ParameterMap` có thể chuyển chuỗi sang target type thông qua conversion service. Với kiểu ứng dụng, đăng ký Spring Core converter hoặc formatter trong conversion service mà Web Flow sử dụng.
+`ParameterMap` can convert strings to target types through a conversion service. For application-specific types, register a Spring Core converter or formatter in the conversion service used by Web Flow.
 
-Ví dụ value object:
+Value object example:
 
 ```java
 public record CustomerCode(String value) {
     public CustomerCode {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(
-                    "Mã khách hàng không được để trống");
+                    "Customer code must not be blank");
         }
     }
 }
@@ -816,24 +816,24 @@ public class StringToCustomerCodeConverter
 }
 ```
 
-Sau khi converter được đăng ký trong service được Web Flow dùng:
+Once the converter is registered in the service used by Web Flow:
 
 ```java
 CustomerCode code =
         parameters.get("customerCode", CustomerCode.class);
 ```
 
-Nếu converter không được đăng ký đúng service, việc gọi typed accessor có thể thất bại. Kiểm tra `flow-builder-services` và conversion service của ứng dụng khi MVC chuyển được nhưng Web Flow không chuyển được.
+If the converter is not registered in the right service, calling typed accessors can fail. Check `flow-builder-services` and your application's conversion service when MVC converts properly yet Web Flow fails to convert.
 
-### Dùng formatter cho chuỗi phụ thuộc locale
+### Using Formatters for Locale-Dependent Strings
 
-Với `LocalDate`, `BigDecimal` hoặc dữ liệu hiển thị theo locale, `Formatter<T>` phù hợp hơn converter một chiều. Tuy nhiên, `ParameterMap.get(name, targetType)` không nhận tham số `Locale` trực tiếp. Nếu format thay đổi theo locale, parser bean có thể nhận thêm locale hiện tại từ `flowRequestContext`/`externalContext` và gọi formatter rõ ràng, hoặc dùng model binding với annotation/formatter đã cấu hình.
+For `LocalDate`, `BigDecimal`, or locale-formatted display data, `Formatter<T>` fits better than a one-way converter. However, `ParameterMap.get(name, targetType)` does not accept a `Locale` parameter directly. If formatting varies by locale, a parser bean can accept the current locale from `flowRequestContext`/`externalContext` and invoke a formatter explicitly, or use model binding with configured annotations/formatters.
 
-Không tự đoán format từ chuỗi. Ví dụ `03/04/2026` có thể là ngày 3 tháng 4 hoặc ngày 4 tháng 3 tùy quy ước. Hãy định nghĩa contract input rõ ràng.
+Never guess a format from a raw string. For example, `03/04/2026` could mean April 3 or March 4 depending on convention. Define an explicit input contract.
 
-## 15. Ví dụ truy cập tham số trong transition
+## 15. Example: Accessing Parameters Inside a Transition
 
-Ngoài lúc khởi tạo flow, `requestParameters` có thể được đọc trong action của transition. Ví dụ một màn hình danh sách có link mở chi tiết:
+Besides flow startup, `requestParameters` can be read inside transition actions. For example, a list screen with links to open details:
 
 ```xml
 <view-state id="showCatalog" view="catalog/results">
@@ -853,48 +853,48 @@ Ngoài lúc khởi tạo flow, `requestParameters` có thể được đọc tro
 </view-state>
 ```
 
-Ví dụ giả định request gửi `productId` cùng event `openProduct`. Nếu dùng named HTML button hoặc link để phát event, cách tạo event parameter phụ thuộc view technology và cách tích hợp Web Flow. Hãy kiểm tra request thực tế trong integration test.
+The example assumes the request sends `productId` alongside the `openProduct` event. If using named HTML buttons or links to trigger events, how event parameters are sent depends on the view technology and Web Flow integration. Verify actual requests in integration tests.
 
-`findVisibleProduct(...)` phải kiểm tra quyền truy cập ở service. Việc `productId` đã chuyển thành `long` không chứng minh người dùng được phép xem sản phẩm.
+`findVisibleProduct(...)` must check access permissions in the service. Converting `productId` to `long` does not prove the user is authorized to view the product.
 
-### Dùng giá trị event khi dữ liệu nằm trong `currentEvent`
+### Use Event Values When Data Lives in `currentEvent`
 
-Nếu dữ liệu được gắn vào event attributes bởi một action hoặc custom event handler, nguồn phù hợp có thể là `currentEvent.attributes`, không phải `requestParameters`.
+If data is attached to event attributes by an action or custom event handler, the right source may be `currentEvent.attributes`, not `requestParameters`.
 
-Ví dụ:
+Example:
 
 ```xml
 <evaluate expression="booking.guests.add(currentEvent.attributes.guest)" />
 ```
 
-`requestParameters` đọc tham số client của request. `currentEvent.attributes` đọc dữ liệu được gắn vào event hiện tại. Hãy chọn đúng nguồn thay vì giả định mọi giá trị liên quan tới nút bấm đều nằm ở cùng một map.
+`requestParameters` reads client parameters of the request. `currentEvent.attributes` reads data attached to the current event. Choose the right source instead of assuming every button-related value sits in the same map.
 
-## 16. Kiểm thử đọc request và chuyển kiểu
+## 16. Testing Request Reading and Type Conversion
 
-Nên kiểm thử cả API `ParameterMap`, biểu thức flow và hành vi HTTP thực tế.
+Test the `ParameterMap` API, flow expressions, and real HTTP behavior.
 
-| Kịch bản | Request | Kết quả mong đợi |
+| Scenario | Request | Expected Result |
 | --- | --- | --- |
-| Tham số chuỗi | `?keyword=spring` | `requestParameters.keyword` là `spring` |
-| Tham số số hợp lệ | `?page=2` | Chuyển thành `Integer(2)` |
-| Tham số boolean | `?archived=true` | Chuyển thành `Boolean` theo conversion service |
-| Tham số thiếu tùy chọn | Không có `page` | Accessor default trả giá trị mặc định |
-| Tham số thiếu bắt buộc | Không có `hotelId` | Required accessor báo thiếu |
-| Chuỗi rỗng | `?page=` | Phân biệt có mặt nhưng rỗng |
-| Sai định dạng số | `?page=abc` | Conversion error |
-| Số âm | `?page=-1` | Parser/validator từ chối theo rule |
-| Nhiều giá trị | `?tag=java&tag=web` | `getArray("tag")` trả đủ hai phần tử |
-| Không có mảng | Không có `tag` | `getArray("tag")` trả `null` |
-| Mảng typed | `?id=10&id=20` | Chuyển từng phần tử theo target type |
-| Tham số trùng scalar | `?accountId=1&accountId=2` | Parser phát hiện nếu nghiệp vụ chỉ cho một giá trị |
-| Kiểu tùy chỉnh | `?customerCode=AB-123` | Converter được đăng ký và được Web Flow dùng |
-| Query khởi tạo flow | `?keyword=spring` | Dữ liệu được copy vào flow scope |
-| Request tiếp theo không gửi lại query | POST event phân trang | Flow vẫn dùng tiêu chí đã lưu trong flow scope |
-| ID không có quyền | `?productId=42` | Service từ chối truy cập dù parse thành công |
-| Giá trị quá lớn | `?size=999999` | Parser giới hạn hoặc từ chối |
-| URL encoding | `?keyword=spring%20flow` | Nhận giá trị đã được decode đúng |
+| String parameter | `?keyword=spring` | `requestParameters.keyword` is `spring` |
+| Valid numeric parameter | `?page=2` | Converts to `Integer(2)` |
+| Boolean parameter | `?archived=true` | Converts to `Boolean` via conversion service |
+| Missing optional parameter | No `page` | Default accessor returns default value |
+| Missing required parameter | No `hotelId` | Required accessor reports missing parameter |
+| Empty string | `?page=` | Distinguished as present yet empty |
+| Malformed number | `?page=abc` | Conversion error |
+| Negative number | `?page=-1` | Parser/validator rejects per rule |
+| Multiple values | `?tag=java&tag=web` | `getArray("tag")` returns both elements |
+| Missing array | No `tag` | `getArray("tag")` returns `null` |
+| Typed array | `?id=10&id=20` | Converts each element to target type |
+| Duplicate scalar parameter | `?accountId=1&accountId=2` | Parser detects if business rules allow only one value |
+| Custom type | `?customerCode=AB-123` | Converter registered and used by Web Flow |
+| Flow launch query | `?keyword=spring` | Data copied into flow scope |
+| Next request omits query | POST pagination event | Flow still uses criteria stored in flow scope |
+| Unauthorized ID | `?productId=42` | Service denies access even though parsing succeeded |
+| Oversized value | `?size=999999` | Parser caps or rejects |
+| URL encoding | `?keyword=spring%20flow` | Receives properly decoded value |
 
-### 16.1. Unit test parser
+### 16.1. Unit Testing the Parser
 
 ```java
 @Test
@@ -910,9 +910,9 @@ void appliesDefaultsWhenOptionalParametersAreMissing() {
 }
 ```
 
-Test trên là ví dụ với `SearchCriteria` dạng record. Trong dự án thật, tạo fixture `ParameterMap` và parser theo constructor thực tế; bổ sung test cho chuỗi rỗng, giá trị sai kiểu và nhiều giá trị.
+This test is an example using `SearchCriteria` as a record. In a real project, build `ParameterMap` and parser fixtures matching real constructors; add tests for empty strings, wrong types, and multi-valued parameters.
 
-### 16.2. Test typed accessors
+### 16.2. Testing Typed Accessors
 
 ```java
 @Test
@@ -925,143 +925,143 @@ void convertsIntegerParameter() {
 }
 ```
 
-Kiểm thử thêm:
+Also test:
 
-- `getRequiredLong` khi thiếu tham số.
-- `getInteger` khi chuỗi không phải số.
-- `getArray` với một và nhiều phần tử.
-- `getArray(name, Long.class)` khi có phần tử sai.
+- `getRequiredLong` when the parameter is missing.
+- `getInteger` when the string is non-numeric.
+- `getArray` with single and multiple elements.
+- `getArray(name, Long.class)` when an element is invalid.
 
-### 16.3. Test flow integration
+### 16.3. Flow Integration Tests
 
-Với test support của Spring Web Flow:
+Using Spring Web Flow's test support:
 
-1. Khởi chạy flow qua request có query parameter.
-2. Xác nhận `on-start` đọc đúng `requestParameters`.
-3. Xác nhận giá trị đã chuyển kiểu và được lưu vào `flowScope`.
-4. Gửi request tiếp theo không có query parameter ban đầu.
-5. Xác nhận flow vẫn sử dụng dữ liệu đã lưu.
-6. Gửi input sai kiểu và xác nhận exception/error path phù hợp.
-7. Kiểm tra event và request parameters không bị nhầm lẫn.
+1. Start the flow via a request carrying query parameters.
+2. Verify `on-start` reads `requestParameters` accurately.
+3. Verify converted values are stored in `flowScope`.
+4. Send a follow-up request without the initial query parameters.
+5. Verify the flow still uses the stored data.
+6. Submit wrong-type input and verify the proper exception/error path.
+7. Verify events and request parameters are not confused.
 
-Unit test parser không thay thế integration test. Cần xác nhận EL parser, flow execution và servlet integration thực sự cung cấp parameter map như dự kiến.
+Parser unit tests do not replace integration tests. Confirm that the EL parser, flow execution, and servlet integration actually supply the parameter map as expected.
 
-## 17. Các lỗi thường gặp
+## 17. Common Mistakes
 
-### 17.1. Đọc được chuỗi nhưng model cần số
+### 17.1. Read a String When the Model Needs a Number
 
-**Triệu chứng:** model nhận `String` hoặc expression báo sai kiểu.
+**Symptom:** model receives a `String` or an expression reports a type mismatch.
 
-**Nguyên nhân:** đọc `requestParameters.id` nhưng không chỉ định kiểu đích.
+**Cause:** reading `requestParameters.id` without specifying a target type.
 
-**Khắc phục:** dùng `type="long"`, `getLong(...)`, `getRequiredLong(...)` hoặc parser có kiểu trả về rõ ràng.
+**Fix:** use `type="long"`, `getLong(...)`, `getRequiredLong(...)`, or a parser with an explicit return type.
 
-### 17.2. Dữ liệu biến mất ở request tiếp theo
+### 17.2. Data Disappears on the Next Request
 
-**Nguyên nhân:** giá trị chỉ được đọc từ request hiện tại hoặc lưu trong `requestScope`.
+**Cause:** value was only read from the current request or saved in `requestScope`.
 
-**Khắc phục:** copy giá trị cần giữ sang `flowScope` hoặc model phù hợp.
+**Fix:** copy values that need retention into `flowScope` or an appropriate model.
 
-### 17.3. Tham số thiếu bị coi là chuỗi rỗng
+### 17.3. Missing Parameter Treated as Empty String
 
-**Nguyên nhân:** không phân biệt `contains`, `get` và giá trị `""`.
+**Cause:** failing to distinguish `contains`, `get`, and `""`.
 
-**Khắc phục:** kiểm tra sự hiện diện và nội dung riêng; áp dụng default chỉ khi đúng contract.
+**Fix:** check presence and content separately; apply defaults only per contract.
 
-### 17.4. `getRequired` nhưng vẫn nhận chuỗi rỗng
+### 17.4. `getRequired` Still Accepts Empty Strings
 
-**Nguyên nhân:** required accessor kiểm tra tham số có tồn tại, không thay kiểm tra non-blank.
+**Cause:** required accessors check parameter existence, not non-blank content.
 
-**Khắc phục:** sau khi lấy chuỗi, kiểm tra `isBlank()` hoặc dùng validator.
+**Fix:** after retrieving the string, check `isBlank()` or use a validator.
 
-### 17.5. Một tham số có nhiều giá trị nhưng chỉ đọc một
+### 17.5. Multi-Valued Parameter Read as Single Value
 
-**Nguyên nhân:** dùng accessor đơn thay vì `getArray`.
+**Cause:** using a single-value accessor instead of `getArray`.
 
-**Khắc phục:** dùng `getArray`/`getRequiredArray`, kiểm tra số lượng và chuyển từng phần tử.
+**Fix:** use `getArray`/`getRequiredArray`, validate count, and convert each element.
 
-### 17.6. Conversion error bị che bởi default
+### 17.6. Conversion Errors Masked by Defaults
 
-**Nguyên nhân:** code bắt mọi lỗi rồi đặt về `0` hoặc giá trị mặc định.
+**Cause:** code catches every error and falls back to `0` or a default value.
 
-**Khắc phục:** chỉ default khi tham số vắng mặt; báo lỗi khi tham số có mặt nhưng sai kiểu.
+**Fix:** apply defaults only when absent; report errors when present yet malformed.
 
-### 17.7. Custom converter chạy trong MVC nhưng không chạy trong Web Flow
+### 17.7. Custom Converter Works in MVC but Not in Web Flow
 
-**Nguyên nhân:** hai thành phần dùng conversion service khác nhau.
+**Cause:** the two components use different conversion services.
 
-**Khắc phục:** cấu hình `flow-builder-services` để Web Flow dùng service chứa converter cần thiết.
+**Fix:** configure `flow-builder-services` so Web Flow uses the service containing the required converters.
 
-### 17.8. `requestParameters` được dùng để cấp quyền
+### 17.8. `requestParameters` Used to Grant Permissions
 
-**Nguyên nhân:** tin `role`, `ownerId`, `tenantId` hoặc `approved` do client gửi.
+**Cause:** trusting `role`, `ownerId`, `tenantId`, or `approved` sent by the client.
 
-**Khắc phục:** lấy principal từ security context và kiểm tra quyền tại service.
+**Fix:** retrieve the principal from the security context and enforce permissions in the service.
 
-### 17.9. Gán toàn bộ request map vào entity
+### 17.9. Assigning Entire Request Map to Entity
 
-**Nguyên nhân:** dùng mass assignment, không có allow-list.
+**Cause:** using mass assignment without an allowlist.
 
-**Khắc phục:** chỉ đọc các tham số được phép hoặc dùng `<binder>` whitelist cho model binding.
+**Fix:** read only permitted parameters or use `<binder>` whitelisting for model binding.
 
-### 17.10. Nhầm flow input với query parameter
+### 17.10. Confusing Flow Inputs with Query Parameters
 
-**Nguyên nhân:** nghĩ `<input name="id"/>` luôn tương đương `requestParameters.id`.
+**Cause:** assuming `<input name="id"/>` always equals `requestParameters.id`.
 
-**Khắc phục:** xác định dữ liệu được truyền qua flow input mapping hay HTTP request; viết mapping rõ ràng nếu cần chuyển từ tầng gọi flow.
+**Fix:** determine whether data arrives via flow input mapping or HTTP request; write explicit mapping if forwarding from the flow caller.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercise
 
-Bạn được giao xây dựng flow xem báo cáo:
+You are tasked with building a report-viewing flow:
 
 ```text
 openReport → showReport → exportReport → completed
 ```
 
-Request khởi tạo có thể gồm:
+The launch request may include:
 
 ```text
 ?reportId=42&year=2026&month=5&format=csv&department=engineering
 ```
 
-Yêu cầu:
+Requirements:
 
-1. Đọc `reportId` thành `Long`.
-2. Đọc `year` và `month` thành `Integer`.
-3. Đọc `format` thành enum `ExportFormat`.
-4. Đọc `department` thành chuỗi và xác thực theo danh sách phòng ban người dùng được xem.
-5. Copy các giá trị cần giữ vào `flowScope`.
-6. Dùng service kiểm tra report tồn tại và người dùng có quyền truy cập.
-7. Giới hạn năm, tháng và loại export.
-8. Không tin `department` hoặc `reportId` chỉ vì conversion thành công.
-9. Khi export, không để request parameter trực tiếp quyết định đường dẫn file tùy ý.
+1. Read `reportId` as `Long`.
+2. Read `year` and `month` as `Integer`.
+3. Read `format` as an `ExportFormat` enum.
+4. Read `department` as a string and verify it against the list of departments the user is allowed to view.
+5. Copy values needing retention into `flowScope`.
+6. Use a service to check that the report exists and the user is authorized to access it.
+7. Bound year, month, and export format.
+8. Do not trust `department` or `reportId` solely because conversion succeeded.
+9. When exporting, never let a request parameter directly dictate an arbitrary file path.
 
-**Nhiệm vụ:**
+**Tasks:**
 
-- Viết XML dùng `requestParameters` trong `<on-start>`.
-- Viết parser nhận `ParameterMap`.
-- Đăng ký converter cho `ExportFormat` nếu cần.
-- Viết test cho thiếu `reportId`, `month=13`, `format=unknown`, department không được phép và request có `reportId` lặp.
-- Giải thích dữ liệu nào cần ở `requestScope` và dữ liệu nào phải chuyển vào `flowScope`.
+- Write XML using `requestParameters` inside `<on-start>`.
+- Write a parser taking `ParameterMap`.
+- Register a converter for `ExportFormat` if needed.
+- Write tests for missing `reportId`, `month=13`, `format=unknown`, unauthorized department, and a request with duplicate `reportId`.
+- Explain which data belongs in `requestScope` and which must move into `flowScope`.
 
-## 19. Ghi nhớ
+## 19. Takeaways
 
-- `requestParameters` là implicit EL variable để đọc tham số client của request hiện tại.
-- Giá trị thô thường là chuỗi; dùng `<set type="...">` hoặc accessor typed để chuyển kiểu.
-- `ParameterMap` cung cấp `get`, `contains`, `getArray`, `getInteger`, `getLong`, `getBoolean`, `getRequired...` và accessor tổng quát theo target type.
-- `get` trả `null` nếu không có; `contains` phân biệt tham số vắng mặt; chuỗi rỗng là một trường hợp riêng.
-- `getRequired...` có thể báo lỗi khi thiếu tham số; typed accessor có thể báo `ConversionExecutionException` khi chuyển kiểu thất bại.
-- Dùng `getArray` cho tham số nhiều giá trị và kiểm tra số lượng khi field chỉ được phép có một giá trị.
-- `requestParameters` là nguồn dữ liệu; `requestScope`/`flowScope` là nơi lưu dữ liệu. Copy sang `flowScope` nếu cần dùng qua nhiều request.
-- Flow input là contract riêng giữa caller và flow; không đồng nhất nó với HTTP request parameter.
-- Model binding qua `view-state` phù hợp với form DTO và binder allow-list; không cần đọc thủ công lại cùng field.
-- Mọi request parameter đều do client kiểm soát. Chuyển kiểu thành công không chứng minh giá trị tồn tại, hợp lệ hay được phép truy cập.
+- `requestParameters` is an implicit EL variable for reading client parameters of the current request.
+- Raw values are strings; use `<set type="...">` or typed accessors to convert types.
+- `ParameterMap` provides `get`, `contains`, `getArray`, `getInteger`, `getLong`, `getBoolean`, `getRequired...`, and generic target-type accessors.
+- `get` returns `null` when absent; `contains` distinguishes missing parameters; empty strings are a distinct case.
+- `getRequired...` can error on missing parameters; typed accessors can throw `ConversionExecutionException` when conversion fails.
+- Use `getArray` for multi-valued parameters and validate element counts when only one value is permitted.
+- `requestParameters` is a data source; `requestScope`/`flowScope` are data storage locations. Copy to `flowScope` if needed across multiple requests.
+- Flow inputs are a separate contract between caller and flow; do not equate them with HTTP request parameters.
+- Model binding via `view-state` suits form DTOs and binder allowlists; avoid manually re-reading the same fields.
+- All request parameters are client-controlled. Successful type conversion does not prove a value exists, is valid, or is authorized for access.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.2 Reference Guide — The `requestParameters` Variable](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#requestParameters-variable): biến EL đặc biệt dùng để truy cập request parameter.
-- [Spring Web Flow 3.0.2 Reference Guide — Special EL Variables](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#special-el-variables): các biến scope và quy tắc sử dụng biến trong flow.
-- [Spring Web Flow 3.0.1 API — `ParameterMap`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/core/collection/ParameterMap.html): accessor chuỗi, typed, required và mảng.
-- [Spring Web Flow 3.0.1 API — `LocalParameterMap`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/core/collection/LocalParameterMap.html): parameter map immutable và chuyển kiểu qua conversion service.
-- [Spring Web Flow 3.0.2 Reference Guide — Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#input-output-mapping): phân biệt flow input/output với request parameter.
-- [Spring Web Flow 3.0.2 Reference Guide — Specifying Bindings Explicitly](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#specifying-bindings-explicitly): giới hạn field được bind vào model.
+- [Spring Web Flow 3.0.2 Reference Guide — The `requestParameters` Variable](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#requestParameters-variable): special EL variable for accessing request parameters.
+- [Spring Web Flow 3.0.2 Reference Guide — Special EL Variables](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#special-el-variables): scope variables and variable usage rules inside flows.
+- [Spring Web Flow 3.0.1 API — `ParameterMap`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/core/collection/ParameterMap.html): string, typed, required, and array accessors.
+- [Spring Web Flow 3.0.1 API — `LocalParameterMap`](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/core/collection/LocalParameterMap.html): immutable parameter map and type conversion via conversion service.
+- [Spring Web Flow 3.0.2 Reference Guide — Input/Output Mapping](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#input-output-mapping): distinguishing flow input/output from request parameters.
+- [Spring Web Flow 3.0.2 Reference Guide — Specifying Bindings Explicitly](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#specifying-bindings-explicitly): restricting fields bound onto models.

@@ -1,24 +1,24 @@
-# Phân biệt role độc lập và role nằm trong collection
+# Distinguishing Standalone Roles and Collection Roles
 
-Trong Ansible, **role** là đơn vị tái sử dụng giúp gom những thành phần cùng phục vụ một chức năng: task, handler, biến, giá trị mặc định, template và file tĩnh. Một role cấu hình máy chủ web có thể được gọi từ nhiều playbook và áp dụng cho nhiều nhóm máy mà không phải sao chép logic triển khai.
+In Ansible, a **role** is a reusable unit that groups components serving a single function: tasks, handlers, variables, default values, templates, and static files. A web server configuration role can be called from multiple playbooks and applied to multiple host groups without duplicating deployment logic.
 
-Role có thể được phân phối dưới dạng **role độc lập** (standalone role) hoặc **role nằm trong collection** (collection role). Hai hình thức thường có **cách viết task và hành vi thực thi tương tự nhau**; khác biệt chủ yếu nằm ở **nơi lưu trữ, cách định danh, cơ chế cài đặt, quản lý phụ thuộc và phát hành phiên bản**.
+Roles can be distributed as a **standalone role** or as a **role inside a collection** (collection role). Both forms generally share **similar task-writing syntax and execution behavior**; the main differences lie in **storage location, identification, installation mechanism, dependency management, and versioned releases**.
 
-Đây là kiến thức nền của chương **Collections**, nằm trong lộ trình quản lý cấu hình hạ tầng bằng Ansible: sau khi làm quen inventory, kết nối, playbook, module, biến Jinja2 và roles, người học cần chọn cách đóng gói nội dung phù hợp để triển khai nhất quán trên nhiều máy và trong pipeline tự động hóa.
+This is foundational knowledge in the **Collections** chapter, part of the infrastructure configuration management path with Ansible: after becoming familiar with inventory, connections, playbooks, modules, Jinja2 variables, and roles, learners need to choose an appropriate content packaging model to deploy consistently across multiple machines and within automation pipelines.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận biết role độc lập và role trong collection qua đường dẫn và cấu trúc thư mục.
-- Gọi đúng role bằng tên ngắn hoặc tên định danh đầy đủ (FQCN).
-- Phân biệt cách cài standalone role qua `ansible-galaxy role` với cách cài cả collection qua `ansible-galaxy collection`.
-- Hiểu phạm vi phiên bản và phụ thuộc của từng hình thức phân phối.
-- Tự tạo ví dụ chạy trên `localhost`, xử lý những lỗi thường gặp và chọn cách tổ chức cho một dự án DevOps.
+- Identify standalone roles and collection roles by their paths and directory structure.
+- Call roles accurately using a short name or a Fully Qualified Collection Name (FQCN).
+- Distinguish installing a standalone role via `ansible-galaxy role` from installing an entire collection via `ansible-galaxy collection`.
+- Understand the versioning and dependency scope of each distribution format.
+- Build a working example on `localhost`, troubleshoot common errors, and choose an organizational approach for a DevOps project.
 
-## 2. Role là gì và những gì vẫn giống nhau?
+## 2. What Is a Role and What Remains the Same?
 
-Một role thông thường có cấu trúc:
+A typical role has the following structure:
 
 ```text
 webserver/
@@ -36,25 +36,25 @@ webserver/
     └── main.yml
 ```
 
-Các thư mục có chức năng:
+The directories serve the following purposes:
 
-| Vị trí | Vai trò |
+| Location | Purpose |
 | --- | --- |
-| `tasks/main.yml` | Điểm vào chính của các task trong role. |
-| `handlers/main.yml` | Handler được gọi bằng `notify`, chẳng hạn khởi động lại dịch vụ. |
-| `defaults/main.yml` | Các giá trị mặc định có mức ưu tiên biến thấp, thường dùng để cho phép cấu hình từ bên ngoài. |
-| `vars/main.yml` | Biến thuộc role, có mức ưu tiên cao hơn role defaults. |
-| `templates/` | Mẫu Jinja2 để tạo file cấu hình. |
-| `files/` | File tĩnh phục vụ `copy` hoặc tác vụ khác. |
-| `meta/main.yml` | Metadata và quan hệ phụ thuộc role khi cần. |
+| `tasks/main.yml` | Main entry point for the role's tasks. |
+| `handlers/main.yml` | Handlers triggered by `notify`, such as restarting a service. |
+| `defaults/main.yml` | Default values with low variable precedence, typically used to allow external configuration. |
+| `vars/main.yml` | Role variables, which have higher precedence than role defaults. |
+| `templates/` | Jinja2 templates for generating configuration files. |
+| `files/` | Static files for `copy` or other tasks. |
+| `meta/main.yml` | Metadata and role dependencies when needed. |
 
-Không bắt buộc mọi role đều có đầy đủ các thư mục trên. Đối với role đơn giản, `tasks/main.yml` là điểm vào cốt lõi; Ansible bỏ qua những thư mục tùy chọn không tồn tại.
+Not every role is required to have all of the directories above. For a simple role, `tasks/main.yml` is the core entry point; Ansible ignores optional directories that do not exist.
 
-**Đặc điểm giữ nguyên khi role được đưa vào collection:** bên trong `roles/webserver/` của collection, file `tasks/main.yml` vẫn chứa các task Ansible thông thường; role vẫn dùng defaults, handlers, templates và variables. Các quy tắc về thực thi role, thứ tự ưu tiên biến, `when`, tags, `import_role` và `include_role` không tự đổi chỉ vì role thuộc collection.
+**What remains unchanged when a role is placed inside a collection:** inside a collection's `roles/webserver/`, `tasks/main.yml` still contains standard Ansible tasks; the role still uses defaults, handlers, templates, and variables. Rules for role execution, variable precedence, `when`, tags, `import_role`, and `include_role` do not automatically change simply because the role belongs to a collection.
 
-## 3. Role độc lập: tổ chức riêng và tìm qua role search path
+## 3. Standalone Roles: Separate Organization and Discovery via the Role Search Path
 
-**Role độc lập** là một role nằm trong thư mục roles của project hoặc trong một vị trí thuộc *role search path* của Ansible. Ví dụ:
+A **standalone role** is a role located in a project's roles directory or in a location on Ansible's *role search path*. For example:
 
 ```text
 ansible-project/
@@ -67,57 +67,57 @@ ansible-project/
         └── handlers/main.yml
 ```
 
-Nếu thư mục `roles/` ở cạnh playbook, có thể gọi role bằng tên ngắn:
+If the `roles/` directory is alongside the playbook, the role can be called using its short name:
 
 ```yaml
 ---
-- name: Cấu hình máy chủ web
+- name: Configure web servers
   hosts: web
   become: true
   roles:
     - role: webserver
 ```
 
-Ngoài mục `roles:`, bạn cũng có thể dùng:
+In addition to the `roles:` section, you can also use:
 
 ```yaml
 tasks:
-  - name: Nạp role cấu hình web lúc chạy
+  - name: Load the web configuration role at runtime
     ansible.builtin.include_role:
       name: webserver
 ```
 
-Với role được phân phối riêng trên Ansible Galaxy, tên có thể mang định dạng kiểu `author.role`, ví dụ `geerlingguy.nginx`. Đây là **tên role trên Galaxy**, không tự động có nghĩa role đó thuộc một collection. Điều cần kiểm tra là role đã được cài theo cơ chế nào và thư mục thực tế nằm ở đâu.
+For roles distributed individually on Ansible Galaxy, the name may take a format like `author.role`, for example `geerlingguy.nginx`. This is a **Galaxy role name**, and does not automatically mean the role belongs to a collection. What needs to be checked is the mechanism used to install the role and where the actual directory resides.
 
-Các nguồn tìm role độc lập thường gồm thư mục `roles/` gần playbook, các vị trí được cấu hình qua `roles_path`/`ANSIBLE_ROLES_PATH` và các thư mục role mặc định của môi trường Ansible. Nếu có nhiều role trùng tên trong các đường dẫn tìm kiếm, việc chọn role phụ thuộc thứ tự tra cứu của môi trường.
+Sources for discovering standalone roles typically include the `roles/` directory near the playbook, locations configured via `roles_path`/`ANSIBLE_ROLES_PATH`, and the default role directories of the Ansible environment. If multiple roles share the same name across search paths, which role is selected depends on the environment's lookup order.
 
-### Tạo và quản lý role độc lập
+### Creating and Managing Standalone Roles
 
 ```bash
-# Tạo skeleton role độc lập trong thư mục roles của project.
+# Create a standalone role skeleton in the project's roles directory.
 ansible-galaxy role init webserver --init-path roles
 
-# Liệt kê role đã cài trong một đường dẫn xác định.
+# List installed roles in a specific path.
 ansible-galaxy role list --roles-path ./roles
 
-# Cài role Galaxy từ tệp requirements dành cho role.
+# Install Galaxy roles from a role requirements file.
 ansible-galaxy role install -r requirements-roles.yml --roles-path ./roles
 ```
 
-Ví dụ `requirements-roles.yml` (tên và phiên bản minh họa):
+Example `requirements-roles.yml` (illustrative name and version):
 
 ```yaml
 ---
 roles:
-  - name: ten_tac_gia.webserver
+  - name: author_name.webserver
     version: "1.2.0"
 ```
 
-Thay tên/phiên bản bằng role thực sự đã xuất bản hoặc nguồn Git hợp lệ khi áp dụng vào dự án thật. Role độc lập thường có lịch phát hành và phiên bản riêng biệt; dự án có thể chỉ cập nhật role web mà không phải cập nhật những role khác.
+Replace the name and version with an actually published role or a valid Git source when applying to a real project. Standalone roles typically have independent release schedules and versions; a project can update only the web role without having to update other roles.
 
-## 4. Role trong collection: nằm dưới namespace và tên collection
+## 4. Roles in a Collection: Located Under Namespace and Collection Name
 
-**Collection** là gói phân phối Ansible chứa nhiều loại nội dung: roles, modules, plugins, playbooks, tài liệu và metadata. Thư mục collection có cặp định danh `namespace.collection`, ví dụ `acme.platform`; đây là tên minh họa cho nội dung nội bộ của một tổ chức.
+A **collection** is an Ansible distribution package containing multiple types of content: roles, modules, plugins, playbooks, documentation, and metadata. The collection directory uses a `namespace.collection` identifier pair, such as `acme.platform`; this is an illustrative name for an organization's internal content.
 
 ```text
 ansible-project/
@@ -137,51 +137,51 @@ ansible-project/
                 └── docs/
 ```
 
-Trong đó:
+Where:
 
-- `acme`: namespace của collection.
-- `platform`: tên collection.
-- `webserver`: tên role nằm trong collection.
-- `galaxy.yml`: metadata phát hành **collection**, gồm tên, namespace, version và các thông tin liên quan.
+- `acme`: the collection namespace.
+- `platform`: the collection name.
+- `webserver`: the name of the role inside the collection.
+- `galaxy.yml`: **collection** release metadata, including name, namespace, version, and related information.
 
-Tên đầy đủ của role theo dạng **`namespace.collection.role`**:
+The full name of the role follows the format **`namespace.collection.role`**:
 
 ```yaml
 ---
-- name: Dùng role được đóng gói trong collection
+- name: Use a role packaged inside a collection
   hosts: web
   become: true
   roles:
     - role: acme.platform.webserver
 ```
 
-Hoặc dùng cùng tên đầy đủ khi nạp role trong danh sách task:
+Or use the same full name when loading the role inside a task list:
 
 ```yaml
 tasks:
-  - name: Nạp role của collection
+  - name: Load the collection role
     ansible.builtin.include_role:
       name: acme.platform.webserver
 ```
 
-Trong một số ngữ cảnh, `collections:` ở cấp play giúp Ansible phân giải tên ngắn. Tuy nhiên, cách dễ đọc và ít nhầm lẫn nhất khi dùng collection role trong playbook là **ghi đầy đủ `acme.platform.webserver`**. Việc chỉ khai báo `collections: [acme.platform]` không cài collection và cũng không bảo đảm mọi môi trường có đúng nội dung đó.
+In some contexts, `collections:` at the play level helps Ansible resolve short names. However, the most readable and least error-prone way to use a collection role in a playbook is to **write the full `acme.platform.webserver`**. Simply declaring `collections: [acme.platform]` neither installs the collection nor guarantees that every environment has that exact content.
 
-### Tạo và quản lý collection
+### Creating and Managing Collections
 
 ```bash
-# Tạo skeleton collection vào đường dẫn chuẩn của project.
+# Create a collection skeleton in the standard project path.
 ansible-galaxy collection init acme.platform \
   --init-path collections/ansible_collections
 
-# Tạo role nằm dưới collection vừa tạo.
+# Create a role under the newly created collection.
 ansible-galaxy role init webserver \
   --init-path collections/ansible_collections/acme/platform/roles
 
-# Kiểm tra collection khả dụng trong đường dẫn project.
+# Check available collections in the project path.
 ansible-galaxy collection list --collections-path ./collections
 ```
 
-Phần `galaxy.yml` do lệnh khởi tạo sinh ra chứa metadata collection; cần hoàn thiện metadata trước khi build và xuất bản. Sau khi hoàn thiện, có thể đóng gói:
+The `galaxy.yml` file generated by the init command contains collection metadata; this metadata must be completed before building and publishing. Once completed, it can be packaged:
 
 ```bash
 ansible-galaxy collection build \
@@ -189,9 +189,9 @@ ansible-galaxy collection build \
   --output-path dist
 ```
 
-Tệp phát hành là một archive collection; người dùng cài **toàn bộ collection**, không cài riêng `acme.platform.webserver` bằng `ansible-galaxy role install`.
+The release artifact is a collection archive; users install the **entire collection**, rather than installing `acme.platform.webserver` individually using `ansible-galaxy role install`.
 
-Ví dụ `requirements-collections.yml` sử dụng một collection đã được xuất bản (tên, phiên bản cần thay theo nhu cầu thực):
+Example `requirements-collections.yml` using a published collection (name and version should be replaced according to actual needs):
 
 ```yaml
 ---
@@ -206,34 +206,34 @@ ansible-galaxy collection install \
   --collections-path ./collections
 ```
 
-Lệnh này chỉ thành công khi collection tương ứng có trên nguồn phân phối đang cấu hình hoặc bạn trỏ tới một archive/Git source hợp lệ. Tên `acme.platform` trong bài chỉ là dữ liệu minh họa.
+This command succeeds only when the corresponding collection exists on the configured distribution source or when you point to a valid archive/Git source. The name `acme.platform` in this lesson is illustrative data only.
 
-## 5. Bảng so sánh trực tiếp
+## 5. Direct Comparison Table
 
-| Tiêu chí | Role độc lập | Role nằm trong collection |
+| Criterion | Standalone role | Role inside a collection |
 | --- | --- | --- |
-| Đơn vị phân phối | Một role riêng lẻ | Cả collection, có thể chứa nhiều role và plugin |
-| Vị trí thường gặp | `roles/webserver/` | `collections/ansible_collections/acme/platform/roles/webserver/` |
-| Tên gọi điển hình | `webserver` hoặc tên Galaxy `author.role` | `acme.platform.webserver` |
-| Cài từ Galaxy | `ansible-galaxy role install` | `ansible-galaxy collection install` |
-| Liệt kê nội dung đã cài | `ansible-galaxy role list` | `ansible-galaxy collection list` |
-| Metadata phát hành | Thông tin của từng role/nguồn role | `galaxy.yml` ở gốc collection |
-| Phạm vi phiên bản | Version của từng role | Version của cả collection |
-| Thành phần kèm theo | Cấu trúc role | Nhiều roles, modules, plugins và tài liệu cùng namespace |
-| Tham chiếu plugin/module | Thường dùng plugin đã có hoặc FQCN từ collection cài riêng | Có thể phát hành plugin cùng collection để các role sử dụng |
-| Cách thực thi task | Task/handler/defaults của role | Vẫn là task/handler/defaults của role |
+| Distribution unit | A single individual role | The entire collection, which can contain multiple roles and plugins |
+| Common location | `roles/webserver/` | `collections/ansible_collections/acme/platform/roles/webserver/` |
+| Typical reference name | `webserver` or Galaxy name `author.role` | `acme.platform.webserver` |
+| Install from Galaxy | `ansible-galaxy role install` | `ansible-galaxy collection install` |
+| List installed content | `ansible-galaxy role list` | `ansible-galaxy collection list` |
+| Release metadata | Information for each role/role source | `galaxy.yml` at the collection root |
+| Version scope | Per-role version | Version of the entire collection |
+| Bundled components | Role structure | Multiple roles, modules, plugins, and documentation under the same namespace |
+| Plugin/module references | Usually uses built-in plugins or FQCNs from separately installed collections | Can distribute plugins alongside the collection for roles to use |
+| Task execution | Role tasks/handlers/defaults | Still role tasks/handlers/defaults |
 
-**Sự khác nhau cốt lõi:** collection giúp quản lý **một tập nội dung Ansible liên quan** dưới cùng namespace và lịch phát hành, trong khi standalone role phù hợp để phân phối **một vai trò riêng biệt**.
+**The core difference:** a collection helps manage **a set of related Ansible content** under the same namespace and release schedule, whereas a standalone role is suitable for distributing **a single, independent role**.
 
-Không nên suy luận rằng role trong collection tự động chạy nhanh hơn, được bảo mật hơn hoặc không còn tương thích với `include_role`. Hiệu quả, bảo mật và khả năng tương thích còn phụ thuộc vào cách viết role, phiên bản Ansible, plugins và môi trường chạy.
+Do not assume that a role in a collection automatically runs faster, is more secure, or is no longer compatible with `include_role`. Performance, security, and compatibility still depend on how the role is written, the Ansible version, plugins, and the runtime environment.
 
-## 6. Thực hành trên localhost: cùng một role, hai cách đóng gói
+## 6. Hands-on on localhost: Same Role, Two Packaging Formats
 
-Thí nghiệm này chỉ in thông điệp bằng `ansible.builtin.debug`, không sửa hệ điều hành. Giả sử đã cài Ansible và tạo một thư mục làm việc tên `lab/`.
+This experiment only prints messages using `ansible.builtin.debug` and does not modify the operating system. Assume Ansible is installed and you have created a working directory named `lab/`.
 
-### Bước 1 — Tạo cấu trúc hai role
+### Step 1 — Create the Two Role Structures
 
-Tại thư mục `lab/`:
+In the `lab/` directory:
 
 ```bash
 ansible-galaxy role init webserver --init-path roles
@@ -243,7 +243,7 @@ ansible-galaxy role init webserver \
   --init-path collections/ansible_collections/acme/platform/roles
 ```
 
-Cấu trúc cần có:
+Expected structure:
 
 ```text
 lab/
@@ -264,33 +264,33 @@ lab/
 └── collection.yml
 ```
 
-### Bước 2 — Viết cùng nội dung vào hai role
+### Step 2 — Write Identical Content to Both Roles
 
-Trong **cả hai** file `defaults/main.yml`, ghi:
+In **both** `defaults/main.yml` files, write:
 
 ```yaml
 ---
 web_listen_port: 8080
 ```
 
-Trong **cả hai** file `tasks/main.yml`, ghi:
+In **both** `tasks/main.yml` files, write:
 
 ```yaml
 ---
-- name: Thông báo cổng của ứng dụng
+- name: Report application port
   ansible.builtin.debug:
-    msg: "Đang cấu hình web trên cổng {{ web_listen_port }}"
+    msg: "Configuring web on port {{ web_listen_port }}"
 ```
 
-Đây là cùng một logic task. Trong thực tế, có thể triển khai bằng `ansible.builtin.template`, `ansible.builtin.package`, `ansible.builtin.service` và dùng handlers để cập nhật cấu hình, nhưng `debug` giúp ví dụ an toàn và tập trung vào cách Ansible tìm role.
+This is the same task logic. In practice, you might implement tasks with `ansible.builtin.template`, `ansible.builtin.package`, `ansible.builtin.service`, and use handlers to update configurations, but `debug` keeps the example safe and focused on how Ansible locates roles.
 
-### Bước 3 — Gọi standalone role
+### Step 3 — Call the Standalone Role
 
-Tạo file `standalone.yml` ngay dưới `lab/`:
+Create `standalone.yml` directly under `lab/`:
 
 ```yaml
 ---
-- name: Thử role độc lập
+- name: Test standalone role
   hosts: localhost
   connection: local
   gather_facts: false
@@ -300,21 +300,21 @@ Tạo file `standalone.yml` ngay dưới `lab/`:
         web_listen_port: 8081
 ```
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i localhost, standalone.yml
 ```
 
-Task của `roles/webserver` sẽ in thông điệp với cổng `8081` vì playbook đã ghi đè giá trị mặc định trong role.
+The task in `roles/webserver` will print the message with port `8081` because the playbook overrode the role's default value.
 
-### Bước 4 — Gọi role trong collection
+### Step 4 — Call the Role Inside the Collection
 
-Tạo file `collection.yml`:
+Create `collection.yml`:
 
 ```yaml
 ---
-- name: Thử role trong collection
+- name: Test role in collection
   hosts: localhost
   connection: local
   gather_facts: false
@@ -324,21 +324,21 @@ Tạo file `collection.yml`:
         web_listen_port: 9090
 ```
 
-Chạy từ thư mục `lab/`:
+Run from the `lab/` directory:
 
 ```bash
 ansible-playbook -i localhost, collection.yml
 ```
 
-Task nằm tại `collections/ansible_collections/acme/platform/roles/webserver/tasks/main.yml` sẽ in thông điệp với cổng `9090`. Cấu trúc `collections/ansible_collections/` đặt cạnh playbook là một vị trí Ansible hỗ trợ tìm collection. Nếu project dùng vị trí khác, cần cấu hình đường dẫn collection phù hợp, chẳng hạn `ANSIBLE_COLLECTIONS_PATH` hoặc `collections_path`.
+The task located at `collections/ansible_collections/acme/platform/roles/webserver/tasks/main.yml` will print the message with port `9090`. Placing `collections/ansible_collections/` alongside the playbook is one location Ansible supports for discovering collections. If a project uses a different location, configure the appropriate collection path, such as `ANSIBLE_COLLECTIONS_PATH` or `collections_path`.
 
-**Quan sát then chốt:** cùng `tasks/main.yml` và `defaults/main.yml` nhưng hai playbook dùng tên role khác nhau. Tên đầy đủ `acme.platform.webserver` trỏ đến role nằm trong collection, thay vì dựa vào việc tìm `webserver` trong role search path.
+**Key observation:** both use identical `tasks/main.yml` and `defaults/main.yml`, yet the two playbooks use different role names. The full name `acme.platform.webserver` points directly to the role inside the collection instead of relying on searching for `webserver` in the role search path.
 
-## 7. Phiên bản, phụ thuộc và khả năng tái sử dụng
+## 7. Versioning, Dependencies, and Reusability
 
-### Phiên bản được quản lý ở cấp nào?
+### At What Level Is Versioning Managed?
 
-Với standalone role, một dự án có thể khai báo:
+With standalone roles, a project can declare:
 
 ```yaml
 ---
@@ -349,9 +349,9 @@ roles:
     version: "1.4.0"
 ```
 
-Hai phiên bản là độc lập (các tên giả định minh họa cấu trúc).
+The two versions are independent (fictitious names used to illustrate the structure).
 
-Với collection:
+With a collection:
 
 ```yaml
 ---
@@ -360,13 +360,13 @@ collections:
     version: "2.1.0"
 ```
 
-Phiên bản `2.1.0` là phiên bản của **toàn bộ `acme.platform`**, bao gồm mọi role và plugin được phát hành trong gói đó. Không có cơ chế Galaxy tiêu chuẩn để yêu cầu riêng `acme.platform.webserver` ở một version và `acme.platform.monitoring` ở version khác trong **cùng một collection** đang cài đặt.
+Version `2.1.0` is the version of the **entire `acme.platform`**, covering every role and plugin released in that package. There is no standard Galaxy mechanism to request `acme.platform.webserver` at one version and `acme.platform.monitoring` at a different version within **the same installed collection**.
 
-Khi thay phiên bản collection, cần đọc changelog và xác minh những thành phần phụ thuộc vào collection đó; nâng một gói có thể ảnh hưởng đồng thời đến nhiều role/plugin.
+When changing a collection version, read the changelog and verify components that depend on that collection; upgrading one package can affect multiple roles and plugins simultaneously.
 
-### Phụ thuộc của role khác phụ thuộc của collection
+### Role Dependencies vs. Collection Dependencies
 
-Role có thể khai báo role dependencies trong `meta/main.yml`:
+A role can declare role dependencies in `meta/main.yml`:
 
 ```yaml
 ---
@@ -374,136 +374,136 @@ dependencies:
   - role: common
 ```
 
-Đối với collection, file `galaxy.yml` có thể khai báo dependencies ở **cấp collection** (ví dụ một collection khác mà gói cần). Đây là quan hệ phụ thuộc ở mức phân phối, không có nghĩa tất cả các role trong collection sẽ chạy task của các role phụ thuộc ở mỗi lần thực thi.
+For a collection, `galaxy.yml` can declare dependencies at the **collection level** (for example, another collection that the package requires). This is a distribution-level dependency and does not mean that every role in the collection will execute tasks from the dependent roles on every run.
 
-Một role bên trong collection vẫn có thể có `meta/main.yml` riêng và khai báo role dependencies như role thông thường. Cần phân biệt:
+A role inside a collection can still have its own `meta/main.yml` and declare role dependencies like a standard role. Keep these distinct:
 
-- **Dependency khi cài gói:** một collection cần collection khác để dùng plugin/role liên quan.
-- **Dependency khi thực thi role:** một role yêu cầu role khác trong quy trình chạy.
+- **Package installation dependency:** one collection requires another collection to use related plugins or roles.
+- **Role execution dependency:** one role requires another role in the execution flow.
 
-Nên khai báo và khóa phiên bản các dependency ở project hoặc execution environment để tránh việc máy của người phát triển và pipeline CI sử dụng phiên bản khác nhau.
+Declare and pin dependency versions in the project or execution environment to prevent developer workstations and CI pipelines from using different versions.
 
-### Phân biệt tên Galaxy và FQCN
+### Distinguishing Galaxy Names and FQCNs
 
-Định danh như `example_author.webserver` trong phần `roles:` của requirements là cách Galaxy thường đặt tên standalone role. Định danh `acme.platform.webserver` là FQCN của một role nằm trong collection, gồm **ba thành phần**. Đừng chọn lệnh cài đặt chỉ dựa vào cảm giác tên có dấu chấm; hãy xem nội dung được phát hành là role hay collection.
+An identifier like `example_author.webserver` in the `roles:` section of a requirements file is how Galaxy commonly names standalone roles. An identifier like `acme.platform.webserver` is the FQCN of a role inside a collection, consisting of **three parts**. Do not choose an installation command solely based on whether a name contains a dot; check whether the published content is a role or a collection.
 
-## 8. Dùng import, include và tags có khác không?
+## 8. Do `import`, `include`, and Tags Behave Differently?
 
-Không. Hai dạng role đều có thể dùng `roles:`, `ansible.builtin.import_role` (nạp tĩnh) hoặc `ansible.builtin.include_role` (nạp động), miễn là Ansible tìm được role:
+No. Both forms of roles can use `roles:`, `ansible.builtin.import_role` (static import), or `ansible.builtin.include_role` (dynamic include), as long as Ansible can find the role:
 
 ```yaml
 ---
-- name: Ví dụ gọi role theo từng thời điểm
+- name: Example calling roles at different phases
   hosts: localhost
   connection: local
   gather_facts: false
   tasks:
-    - name: Import role độc lập khi phân tích playbook
+    - name: Import standalone role when parsing playbook
       ansible.builtin.import_role:
         name: webserver
 
-    - name: Include role trong collection khi chạy
+    - name: Include collection role at runtime
       ansible.builtin.include_role:
         name: acme.platform.webserver
 ```
 
-Giữa `import_role` và `include_role`, quy tắc về thời điểm nạp và kế thừa tags khác nhau; đó là khác biệt giữa **static import** và **dynamic include**, chứ không phải khác biệt giữa standalone role và collection role. Đặc biệt, `--list-tasks` có thể không mở rộng những task của `include_role` như với `import_role`.
+Between `import_role` and `include_role`, the rules for loading time and tag inheritance differ; that is the difference between **static import** and **dynamic include**, not a difference between standalone roles and collection roles. In particular, `--list-tasks` may not expand the tasks of `include_role` the way it does for `import_role`.
 
-Các role dùng biến Jinja2, Vault và handlers theo cách tương tự bất kể kiểu đóng gói. Việc đặt role vào collection không tự mã hóa secrets hay làm chúng an toàn hơn. Những biến bí mật vẫn cần được quản lý qua Ansible Vault hoặc hệ thống bí mật phù hợp và không nên ghi giá trị nhạy cảm trực tiếp vào task/defaults trong mã nguồn.
+Roles use Jinja2 variables, Vault, and handlers in the same manner regardless of packaging format. Placing a role inside a collection does not automatically encrypt secrets or make them safer. Sensitive variables still need to be managed via Ansible Vault or an appropriate secrets management system and should not be hardcoded into tasks or defaults in source code.
 
-## 9. Chọn standalone role hay collection cho dự án?
+## 9. Choosing a Standalone Role or a Collection for Your Project
 
-| Tình huống | Cân nhắc |
+| Scenario | Consideration |
 | --- | --- |
-| Chỉ cần một role cấu hình dịch vụ nhỏ và muốn quản lý bản phát hành riêng | **Standalone role** thường đủ đơn giản. |
-| Một nhóm sở hữu nhiều role liên quan (web, monitoring, firewall), cùng plugin nội bộ | **Collection** cung cấp namespace và bản phát hành chung. |
-| Phát triển module/filter/lookup plugin riêng kèm các role sử dụng chúng | **Collection** giúp phân phối cùng các plugin đó. |
-| Dự án lâu năm đã có roles đơn lẻ ổn định | Có thể tiếp tục dùng standalone role; không cần di chuyển chỉ để đổi cấu trúc thư mục. |
-| Nhiều đội dùng cùng tên role phổ biến như `common` hay `webserver` | **FQCN của collection role** giúp chỉ rõ nguồn và hạn chế nhầm tên. |
-| Muốn cập nhật các role theo nhịp phát hành độc lập | Nhiều standalone roles hoặc tách thành các collection phù hợp có thể linh hoạt hơn một collection lớn. |
+| Need only a small service configuration role and want independent release management | A **standalone role** is usually simple enough. |
+| One team owns multiple related roles (web, monitoring, firewall) plus internal plugins | A **collection** provides a shared namespace and unified release. |
+| Developing custom module/filter/lookup plugins alongside roles that use them | A **collection** allows distributing them together with those plugins. |
+| Mature project with stable standalone roles | Can continue using standalone roles; no need to migrate just to change directory structure. |
+| Multiple teams use common role names like `common` or `webserver` | A **collection role FQCN** clarifies the source and reduces name collisions. |
+| Want to update roles on independent release cadences | Multiple standalone roles or splitting into appropriate collections can be more flexible than one large collection. |
 
-Trong thực tế, **một playbook có thể dùng cả hai loại**. Chẳng hạn, role tự viết cho một ứng dụng nằm trong `roles/app`, còn collection nội bộ `acme.platform` cung cấp role chung và các plugin cho nhiều team. Việc tái sử dụng có giá trị nhất khi interface của role rõ ràng: tên biến đầu vào, giá trị mặc định, tác động lên máy đích, handlers và phiên bản được hỗ trợ.
+In practice, **a single playbook can use both types**. For example, an application-specific role lives in `roles/app`, while an internal collection `acme.platform` provides shared roles and plugins for multiple teams. Reuse is most valuable when a role's interface is clear: input variable names, default values, effects on target hosts, handlers, and supported versions.
 
-## 10. Xử lý các lỗi thường gặp
+## 10. Troubleshooting Common Errors
 
 ### `the role 'webserver' was not found`
 
-Nguyên nhân có thể là `roles/webserver` chưa tồn tại, playbook nằm ở vị trí khác dự định, hoặc cấu hình `roles_path` không chứa role.
+Possible causes include `roles/webserver` not existing yet, the playbook being in a different location than intended, or `roles_path` not containing the role.
 
-Hướng kiểm tra: xác định thư mục `roles/webserver/tasks/main.yml`, chạy `ansible-galaxy role list` với đúng đường dẫn nếu role được cài từ Galaxy, rồi sửa đường dẫn hoặc tên role. Nếu role thuộc collection, gọi bằng FQCN của nó.
+How to check: verify `roles/webserver/tasks/main.yml`, run `ansible-galaxy role list` with the appropriate path if the role was installed from Galaxy, and fix the path or role name. If the role belongs to a collection, call it by its FQCN.
 
 ### `the role 'acme.platform.webserver' was not found`
 
-Nguyên nhân có thể là chưa cài collection, cài sai nơi, thiếu role `roles/webserver` bên trong collection, hoặc gõ sai namespace/collection/role.
+Possible causes include the collection not being installed, being installed in the wrong location, missing `roles/webserver` inside the collection, or a typo in the namespace/collection/role name.
 
-Hướng kiểm tra: `ansible-galaxy collection list`, đường dẫn `collections/ansible_collections/acme/platform/roles/webserver/`, cách playbook được chạy và các biến/thiết lập đường dẫn collection. Với tên giả định `acme.platform` trong bài, cần tự tạo skeleton collection trước.
+How to check: run `ansible-galaxy collection list`, verify `collections/ansible_collections/acme/platform/roles/webserver/`, check how the playbook is invoked, and verify collection path variables/settings. For the illustrative name `acme.platform` in this lesson, create the collection skeleton first.
 
-### Đã cài collection nhưng chạy `ansible-galaxy role list` không thấy role
+### Installed the collection, but `ansible-galaxy role list` does not show the role
 
-Lệnh role list là công cụ kiểm tra standalone roles. Role nằm trong collection là nội dung **bên trong gói collection** nên hãy kiểm tra bằng `ansible-galaxy collection list` và cấu trúc thư mục đã cài. Đừng kỳ vọng mọi collection role xuất hiện như một standalone role.
+The `role list` command checks standalone roles. A role inside a collection is content **within the collection package**, so check using `ansible-galaxy collection list` and the installed directory structure. Do not expect collection roles to appear as standalone roles.
 
-### Hai role cùng tên và playbook chạy nhầm role
+### Two roles have the same name and the playbook runs the wrong one
 
-Dùng FQCN khi gọi role trong collection; với standalone role, kiểm tra `roles_path` và thư mục dự án. Tránh đặt tên ngắn trùng nhau trong các vị trí tra cứu nếu nhóm không kiểm soát được thứ tự tìm kiếm.
+Use the FQCN when calling a role in a collection; for standalone roles, inspect `roles_path` and project directories. Avoid reusing short names across lookup locations if the team does not strictly control search order.
 
-### Role trong collection gọi plugin không thấy
+### A role in a collection cannot find a plugin it calls
 
-Phải bảo đảm module/plugin đã có trong collection đúng phiên bản và tham chiếu chính xác tới namespace. Khi nghi ngờ, dùng FQCN của module như `ansible.builtin.template` hoặc `acme.platform.ten_module`, đồng thời kiểm tra tính tương thích với `ansible-core` đang chạy.
+Ensure the module/plugin exists in the right collection version and is referenced with the exact namespace. When in doubt, use the module's FQCN such as `ansible.builtin.template` or `acme.platform.module_name`, and verify compatibility with the running `ansible-core` version.
 
-## 11. Kiểm tra trước khi đưa vào pipeline
+## 11. Pre-Pipeline Verification
 
-Đối với dự án triển khai cấu hình nhiều máy, áp dụng chung quy trình kiểm tra:
+For projects deploying configurations across multiple machines, apply a standard verification workflow:
 
-1. Kiểm tra role và collection thực sự tồn tại trong các đường dẫn mà CI/execution environment sử dụng.
-2. Khóa các phiên bản trong requirements hoặc ảnh execution environment; lưu ý role version và collection version không cùng một phạm vi.
-3. Chạy `ansible-playbook --syntax-check` với inventory, biến và playbook thích hợp.
-4. Chạy `--check --diff` khi module hỗ trợ, trên inventory thử nghiệm hoặc tập máy nhỏ; check mode không mô phỏng hoàn hảo mọi module và mọi nhánh logic.
-5. Kiểm tra cách role xử lý defaults, biến Jinja2, handlers và dữ liệu Vault theo cùng tiêu chuẩn, bất kể role được phân phối theo hình thức nào.
+1. Verify that roles and collections actually exist in the paths used by CI/execution environments.
+2. Pin versions in requirements files or execution environment images; keep in mind that role versions and collection versions do not share the same scope.
+3. Run `ansible-playbook --syntax-check` with the appropriate inventory, variables, and playbook.
+4. Run `--check --diff` where modules support it, against a test inventory or small subset of machines; check mode does not perfectly simulate every module or every logic branch.
+5. Verify how the role handles defaults, Jinja2 variables, handlers, and Vault data to the same standard regardless of how the role is distributed.
 
-Ví dụ:
+Example:
 
 ```bash
 ansible-playbook -i inventory.ini site.yml --syntax-check
 ansible-playbook -i inventory.ini site.yml --check --diff --limit staging
 ```
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Thư mục nào thể hiện rõ nhất một role nằm trong collection?
+**Question 1.** Which directory path most clearly indicates a role inside a collection?
 
 A. `roles/webserver/tasks/main.yml`  
 B. `collections/ansible_collections/acme/platform/roles/webserver/tasks/main.yml`  
 C. `tasks/webserver/main.yml`
 
-**Đáp án:** B. Role thuộc namespace `acme` và collection `platform`.
+**Answer:** B. The role belongs to namespace `acme` and collection `platform`.
 
-**Câu 2.** Nếu muốn dùng role `webserver` ở đường dẫn của câu 1B, tên nào nên dùng để tham chiếu minh bạch trong playbook?
+**Question 2.** To use the `webserver` role at the path in Question 1B, which name should be used for an unambiguous reference in a playbook?
 
-**Đáp án:** `acme.platform.webserver`.
+**Answer:** `acme.platform.webserver`.
 
-**Câu 3.** Có hai role `webserver` và `monitoring` cùng nằm trong collection `acme.platform`. Có thể cài riêng `webserver` bản 1.0 và `monitoring` bản 2.0 bằng `ansible-galaxy collection install` đối với cùng bản cài collection không?
+**Question 3.** Two roles, `webserver` and `monitoring`, are in the same collection `acme.platform`. Can you install `webserver` version 1.0 and `monitoring` version 2.0 separately using `ansible-galaxy collection install` for the same collection installation?
 
-**Đáp án:** Không. Đơn vị phiên bản và cài đặt của Galaxy collection là **toàn bộ collection**. Muốn quản lý phiên bản riêng cần thiết kế thành các đơn vị phân phối khác phù hợp.
+**Answer:** No. The versioning and installation unit of a Galaxy collection is the **entire collection**. To manage versions separately, design them as separate distribution units as appropriate.
 
-**Câu 4.** Khi chuyển role độc lập vào `roles/` của một collection, có phải thay mọi `ansible.builtin.debug` thành cách gọi module khác không?
+**Question 4.** When moving a standalone role into a collection's `roles/` directory, do you have to change every `ansible.builtin.debug` call to a different module syntax?
 
-**Đáp án:** Không. Logic Ansible vẫn hoạt động theo cơ chế role thông thường. Cần cập nhật đường dẫn đóng gói, metadata, cách cài đặt và các tham chiếu role theo FQCN.
+**Answer:** No. Ansible task logic continues to operate under normal role mechanics. You need to update the packaging path, metadata, installation method, and role references to use the FQCN.
 
-**Câu 5.** Một playbook gọi `acme.platform.webserver` nhưng Ansible báo không tìm thấy. Nên kiểm tra những gì?
+**Question 5.** A playbook calls `acme.platform.webserver`, but Ansible reports it was not found. What should you check?
 
-**Đáp án:** Collection `acme.platform` đã được cài/tạo chưa; vị trí `ansible_collections/acme/platform` có nằm trong collection search path không; thư mục `roles/webserver` và `tasks/main.yml` có tồn tại không; tên FQCN có chính xác không.
+**Answer:** Check whether the `acme.platform` collection has been installed/created; whether `ansible_collections/acme/platform` is in the collection search path; whether `roles/webserver` and `tasks/main.yml` exist; and whether the FQCN is spelled accurately.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Standalone role:** thường nằm ở `roles/<role_name>/`, tìm qua role search path, cài và quản lý như một role riêng.
-- **Collection role:** nằm trong `ansible_collections/<namespace>/<collection>/roles/<role_name>/`, gọi rõ ràng bằng `namespace.collection.role`, được cài và phát hành cùng toàn bộ collection.
-- **Cơ chế bên trong role:** task, defaults, handlers, templates, biến Jinja2 và cách thực thi về cơ bản giữ nguyên.
-- **Quản lý phiên bản:** standalone role có version riêng; collection role đi theo version của collection chứa nó.
-- **Quyết định thiết kế:** chọn đơn vị phân phối theo phạm vi tái sử dụng, nhóm sở hữu, nhu cầu plugin và nhịp phát hành; các playbook có thể dùng đồng thời hai loại role.
+- **Standalone role:** typically located at `roles/<role_name>/`, discovered via the role search path, and installed/managed as an individual role.
+- **Collection role:** located at `ansible_collections/<namespace>/<collection>/roles/<role_name>/`, called explicitly as `namespace.collection.role`, and installed/released with the entire collection.
+- **Role internals:** tasks, defaults, handlers, templates, Jinja2 variables, and execution behavior remain fundamentally the same.
+- **Version management:** standalone roles have independent versions; collection roles follow the version of their containing collection.
+- **Design decision:** choose the distribution unit based on reuse scope, owning team, plugin needs, and release cadence; playbooks can use both role types simultaneously.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible Documentation — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html): cấu trúc role và cách dùng `roles`, `import_role`, `include_role`.
-- [Ansible Documentation — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using.html): cài đặt, đường dẫn và tham chiếu nội dung trong collection.
-- [Ansible Documentation — Collection structure](https://docs.ansible.com/ansible/latest/dev_guide/developing_collections_structure.html): bố cục namespace, collection, roles và plugins.
-- [Ansible Documentation — Galaxy user guide](https://docs.ansible.com/ansible/latest/galaxy/user_guide.html): cài và quản lý roles, collections bằng Ansible Galaxy.
+- [Ansible Documentation — Roles](https://docs.ansible.com/ansible/latest/playbook_guide/playbooks_reuse_roles.html): role structure and using `roles`, `import_role`, `include_role`.
+- [Ansible Documentation — Using collections](https://docs.ansible.com/ansible/latest/collections_guide/collections_using.html): installing, paths, and referencing collection content.
+- [Ansible Documentation — Collection structure](https://docs.ansible.com/ansible/latest/dev_guide/developing_collections_structure.html): layout of namespace, collection, roles, and plugins.
+- [Ansible Documentation — Galaxy user guide](https://docs.ansible.com/ansible/latest/galaxy/user_guide.html): installing and managing roles and collections with Ansible Galaxy.

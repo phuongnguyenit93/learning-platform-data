@@ -1,102 +1,102 @@
-# Phân biệt phát hành tăng dần với A/B testing và mở rộng quy mô thông thường
+# Distinguishing Progressive Delivery from A/B Testing and Standard Scaling
 
-## 1. Ba hoạt động có thể cùng dùng traffic production nhưng giải quyết ba bài toán khác nhau
+## 1. Three activities that share production traffic yet solve three different problems
 
-**Progressive Delivery (phát hành tăng dần)**, **A/B testing** và **scaling (mở rộng quy mô)** thường xuất hiện cùng lúc trong một hệ thống cloud-native. Cả ba có thể điều chỉnh số người dùng, request hoặc Pod tham gia, nhưng mục tiêu và cách ra quyết định khác nhau:
+**Progressive Delivery**, **A/B testing**, and **scaling** often coexist within a cloud-native system. All three can adjust how many users, requests, or Pods participate, yet their goals and decision criteria differ:
 
-- **Progressive Delivery** giảm rủi ro khi đưa một phiên bản hoặc tính năng mới vào production. Hệ thống mở rộng phạm vi tiếp cận theo từng bước, quan sát health/telemetry và chỉ tiếp tục khi các guardrail đạt.
-- **A/B testing** đo tác động của các biến thể sản phẩm hoặc trải nghiệm bằng một thử nghiệm có thiết kế. Người dùng được phân vào nhóm so sánh theo quy tắc đã định, sau đó phân tích xem biến thể nào tạo ra kết quả tốt hơn theo giả thuyết.
-- **Scaling thông thường** điều chỉnh năng lực xử lý để đáp ứng tải. Hệ thống thêm/bớt replica hoặc tăng/giảm tài nguyên theo nhu cầu, thường giữ nguyên phiên bản và hành vi sản phẩm.
+- **Progressive Delivery** reduces risk when introducing a new version or feature into production. The system expands exposure step by step, observes health/telemetry, and advances only when guardrails pass.
+- **A/B testing** measures the impact of product or experience variants through a designed experiment. Users are assigned to comparison groups under predefined rules, and results are analyzed to see which variant performs better under a hypothesis.
+- **Standard scaling** adjusts processing capacity to meet load. The system adds/removes replicas or scales resources up/down with demand, typically keeping the application version and product behavior unchanged.
 
-Có thể nhớ bằng ba câu hỏi:
+Remember them with three questions:
 
-| Hoạt động | Câu hỏi cần trả lời |
+| Activity | Question to answer |
 | --- | --- |
-| Progressive Delivery | Phiên bản mới có an toàn để mở rộng tới nhiều traffic hơn không? |
-| A/B testing | Biến thể A hay B tạo ra kết quả sản phẩm tốt hơn theo giả thuyết? |
-| Scaling | Hệ thống cần bao nhiêu năng lực để phục vụ tải hiện tại và dự kiến? |
+| Progressive Delivery | Is the new version safe to expand to more traffic? |
+| A/B testing | Does variant A or B yield better product outcomes per the hypothesis? |
+| Scaling | How much capacity does the system need to serve current and projected load? |
 
-Ba hoạt động có thể kết hợp, nhưng không nên dùng kết quả của hoạt động này để kết luận thay cho hoạt động khác. Canary không tự động là một A/B test; thêm Pod không có nghĩa là phát hành đã an toàn; A/B test thắng về conversion cũng không chứng minh hệ thống mới đáp ứng SLO khi tải cao.
+All three can be combined, but never use one activity's output to draw conclusions for another. A Canary is not automatically an A/B test; adding Pods does not mean a release is safe; winning a conversion A/B test does not prove the new system meets SLOs under heavy load.
 
-## 2. Progressive Delivery: kiểm soát rủi ro của một lần phát hành
+## 2. Progressive Delivery: controlling release risk
 
-### 2.1. Mục tiêu và cách hoạt động
+### 2.1. Objective and mechanics
 
-Progressive Delivery là cách đưa thay đổi vào production theo từng phạm vi có kiểm soát. Phạm vi có thể tăng theo tỷ lệ request, nhóm người dùng, tenant, region, cluster hoặc loại thiết bị. Mỗi bước có health gate và quyết định rõ ràng:
+Progressive Delivery introduces changes to production across controlled scopes. Scope can expand by request ratio, user cohort, tenant, region, cluster, or device type. Each step has health gates and explicit decisions:
 
-1. Chuẩn bị artifact, cấu hình, schema và dependency.
-2. Đưa phiên bản mới tới một phạm vi nhỏ hoặc môi trường song song.
-3. Đo lỗi, latency, saturation, dữ liệu và chỉ báo nghiệp vụ.
-4. Tiếp tục tăng phạm vi khi guardrail đạt.
-5. Giữ nguyên, tạm dừng, hủy rollout hoặc rollback khi có tín hiệu xấu.
-6. Hoàn tất phát hành và tiếp tục quan sát sau khi chuyển 100%.
+1. Prepare artifacts, configuration, schemas, and dependencies.
+2. Expose the new version to a small scope or parallel environment.
+3. Measure errors, latency, saturation, data, and business indicators.
+4. Expand scope further as guardrails pass.
+5. Hold, pause, abort rollout, or roll back when bad signals appear.
+6. Complete the release and keep observing after shifting to 100%.
 
-Các kỹ thuật có thể được dùng gồm:
+Techniques used may include:
 
-- **Canary:** chuyển một phần traffic hoặc một nhóm người dùng sang phiên bản mới.
-- **Blue-Green:** dựng môi trường mới, kiểm tra rồi chuyển traffic giữa hai môi trường.
-- **Rolling Update:** thay Pod theo từng đợt với giới hạn surge/unavailable.
-- **Feature flag/ring rollout:** triển khai code trước, sau đó bật tính năng theo cohort hoặc nhóm đối tượng.
-- **Automated analysis:** dùng metrics/log/trace và business guardrail để tự động hoặc bán tự động quyết định promotion/abort.
+- **Canary:** shifting a fraction of traffic or a user group to the new version.
+- **Blue-Green:** standing up a new environment, testing it, and switching traffic between environments.
+- **Rolling Update:** replacing Pods in batches within surge/unavailable bounds.
+- **Feature flag/ring rollout:** deploying code first, then enabling features by cohort or ring.
+- **Automated analysis:** using metrics/logs/traces and business guardrails for automated or semi-automated promote/abort decisions.
 
-Progressive Delivery tập trung vào **độ an toàn và khả năng kiểm soát blast radius**. Câu hỏi chính không phải tính năng mới có làm người dùng thích hơn hay không, mà là bản phát hành có hoạt động đúng, ổn định và đủ điều kiện mở rộng hay không.
+Progressive Delivery focuses on **safety and blast radius control**. The primary question is not whether users like the new feature better, but whether the release functions correctly, stays stable, and qualifies for expansion.
 
-### 2.2. Guardrail của một lần phát hành
+### 2.2. Release guardrails
 
-Các tín hiệu thường dùng:
+Commonly tracked signals:
 
-| Nhóm | Ví dụ guardrail |
+| Group | Guardrail examples |
 | --- | --- |
-| Health | Pod Ready, startup thành công, không restart bất thường |
-| Reliability | HTTP 5xx, timeout, exception, retry và tỷ lệ request thất bại |
-| Performance | p95/p99 latency, throughput và thời gian xử lý |
-| Saturation | CPU/memory, throttling, connection pool, queue lag |
-| Data integrity | Bản ghi trùng, trạng thái không hợp lệ, lỗi migration |
-| Business safety | Payment failure, order failure, refund bất thường hoặc giao dịch bị tính sai |
+| Health | Pods Ready, clean startup, no abnormal restarts |
+| Reliability | HTTP 5xx, timeouts, exceptions, retries, and failed request rate |
+| Performance | p95/p99 latency, throughput, and processing duration |
+| Saturation | CPU/memory, throttling, connection pools, queue lag |
+| Data integrity | Duplicate records, invalid states, migration errors |
+| Business safety | Payment failures, order failures, abnormal refunds, or miscalculated transactions |
 
-Guardrail cần được định nghĩa trước khi mở traffic. Một lỗi nghiêm trọng như thanh toán trùng hoặc mất dữ liệu có thể yêu cầu dừng ngay dù tỷ lệ lỗi tổng chưa vượt ngưỡng thống kê.
+Guardrails must be defined before opening traffic. A severe fault like duplicate charges or data loss may require an immediate stop even if overall error rates stay below statistical limits.
 
-### 2.3. Ví dụ rollout tăng dần
+### 2.3. Progressive rollout example
 
-Giả sử dịch vụ orders phát hành v2.4:
+Suppose the `orders` service is releasing v2.4:
 
 ~~~text
 Stable v2.3: 100% traffic
        |
-Canary v2.4: 1%  → xác minh route và health
+Canary v2.4: 1%  → verify routing and health
        |
-Canary v2.4: 5%  → so sánh lỗi, latency, DB và queue
+Canary v2.4: 5%  → compare errors, latency, DB, and queues
        |
-Canary v2.4: 20% → kiểm tra thêm tải và nghiệp vụ
+Canary v2.4: 20% → inspect higher load and business behavior
        |
-Canary v2.4: 50% → đánh giá ở mức traffic đáng kể
+Canary v2.4: 50% → evaluate at substantial traffic share
        |
-Canary v2.4: 100% → hoàn tất chuyển đổi
+Canary v2.4: 100% → complete transition
 ~~~
 
-Các tỷ lệ chỉ là ví dụ. Thời gian giữ mỗi bước phụ thuộc lưu lượng, số mẫu, mức độ rủi ro và chu kỳ nghiệp vụ. Nếu chưa đủ dữ liệu, giữ nguyên tỷ lệ hoặc kéo dài thời gian quan sát; không tăng chỉ vì đã hết giờ.
+Percentages are illustrative. Hold duration at each step depends on traffic volume, sample counts, risk level, and business cycles. If data is insufficient, hold steady or extend observation; never advance merely because time expired.
 
-## 3. A/B testing: đo tác động của một giả thuyết sản phẩm
+## 3. A/B testing: measuring the impact of a product hypothesis
 
-### 3.1. Mục tiêu khác với kiểm tra an toàn phát hành
+### 3.1. Different goal from release safety checks
 
-A/B testing là một thử nghiệm có kiểm soát để so sánh hai hoặc nhiều biến thể. Trước khi chạy, nhóm sản phẩm/analytics cần xác định:
+A/B testing is a controlled experiment comparing two or more variants. Before running, product/analytics teams define:
 
-- **Giả thuyết:** thay đổi nào được kỳ vọng cải thiện điều gì?
-- **Biến thể:** A là control, B là treatment; khác biệt cần được mô tả rõ.
-- **Đơn vị phân nhóm:** user, account, tenant, session hoặc đối tượng phù hợp.
-- **Chỉ số chính:** conversion, retention, revenue per user, task completion hoặc KPI khác.
-- **Guardrail:** latency, error rate, refund, complaint, unsubscribe hoặc chỉ số bảo vệ.
-- **Cỡ mẫu và thời gian:** đủ để phát hiện mức tác động có ý nghĩa thực tế.
-- **Quy tắc phân tích:** thời điểm kết thúc, cách xử lý missing data và phương pháp thống kê.
+- **Hypothesis:** which change is expected to improve what outcome?
+- **Variants:** A is control, B is treatment; differences must be explicitly described.
+- **Assignment unit:** user, account, tenant, session, or appropriate entity.
+- **Primary metric:** conversion, retention, revenue per user, task completion, or another KPI.
+- **Guardrails:** latency, error rate, refunds, complaints, unsubscribes, or protective indicators.
+- **Sample size and duration:** sufficient to detect a practically meaningful effect.
+- **Analysis rules:** stopping point, missing-data handling, and statistical methods.
 
-A/B test tập trung vào **hiệu quả của thay đổi**. Ví dụ: nút “Thanh toán” màu xanh có làm tăng tỷ lệ hoàn tất checkout so với nút màu xám không? Hai biến thể có thể chạy trên cùng một phiên bản backend và chỉ khác giao diện/feature flag.
+A/B testing focuses on **the effectiveness of a change**. Example: does a green "Pay" button increase checkout completion over a gray button? Both variants can run on the exact same backend version, differing only in UI or feature flag configuration.
 
-### 3.2. Phân nhóm và giữ cohort ổn định
+### 3.2. Grouping and cohort stability
 
-Người dùng cần được phân nhóm theo quy tắc đã xác định, thường dùng random assignment hoặc hash ổn định trên ID phù hợp. Một user đã vào nhóm B nên tiếp tục nhìn thấy biến thể B trong suốt thử nghiệm, tránh nhảy qua lại giữa A và B.
+Users must be assigned via predefined rules, usually random assignment or deterministic hashing on an appropriate ID. A user placed in group B should keep seeing variant B throughout the experiment rather than flipping between A and B.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 bucket = stable_hash(experiment_id, account_id) mod 100
@@ -106,47 +106,47 @@ else:
     assign variant B
 ~~~
 
-Đây chỉ là minh họa logic phân nhóm. Trong thực tế cần xử lý account/tenant dùng chung, người dùng chưa đăng nhập, consent, cross-device, bot, nhân viên nội bộ và quyền riêng tư. Không dùng dữ liệu nhạy cảm làm khóa phân nhóm nếu không có cơ sở và kiểm soát phù hợp.
+This illustrates assignment logic only. Production requires handling shared accounts/tenants, anonymous users, consent, cross-device sessions, bots, internal employees, and privacy. Never use sensitive personal attributes as bucketing keys without proper justification and controls.
 
-### 3.3. Chỉ số và suy luận thống kê
+### 3.3. Metrics and statistical inference
 
-A/B test cần so sánh kết quả trên đơn vị phân nhóm phù hợp. Ví dụ conversion rate:
+A/B tests must compare results on the matching assignment unit. For example, conversion rate:
 
-[
+\[
 ConversionRate = \frac{UsersWithDesiredOutcome}{EligibleExposedUsers}
 \]
 
-Nếu đơn vị phân nhóm là account, mẫu số và kết quả cũng nên được tính theo account. Không chia số giao dịch cho số session rồi gọi đó là tỷ lệ chuyển đổi người dùng.
+If the assignment unit is `account`, denominators and results should also be computed per `account`. Do not divide transactions by sessions and call that a user conversion rate.
 
-Kết quả cần xem:
+Results should examine:
 
-- Chênh lệch tuyệt đối và tương đối giữa A và B.
-- Khoảng tin cậy hoặc mức bất định của ước lượng.
-- Cỡ mẫu, power và minimum detectable effect (MDE).
-- Thời gian thử nghiệm đủ bao phủ chu kỳ ngày/tuần hoặc mùa vụ liên quan.
-- Sample Ratio Mismatch (SRM): tỷ lệ phân nhóm quan sát có lệch đáng kể so với tỷ lệ thiết kế không?
-- Guardrail có suy giảm dù chỉ số chính tăng không?
+- Absolute and relative differences between A and B.
+- Confidence intervals or estimate uncertainty.
+- Sample size, power, and minimum detectable effect (MDE).
+- Experiment duration covering relevant daily/weekly or seasonal cycles.
+- Sample Ratio Mismatch (SRM): do observed group splits diverge significantly from the designed split?
+- Whether guardrails degraded even when the primary metric improved.
 
-Không dừng thử nghiệm sớm chỉ vì dashboard tạm thời cho thấy B thắng. Việc xem dữ liệu liên tục rồi chọn thời điểm có kết quả đẹp làm tăng nguy cơ false positive nếu không dùng phương pháp sequential testing phù hợp.
+Never stop an experiment early just because a dashboard temporarily shows B winning. Continuously peeking and stopping at favorable moments inflates false-positive risk unless proper sequential testing methods are used.
 
-### 3.4. A/B testing không thay thế kiểm thử an toàn
+### 3.4. A/B testing does not replace safety testing
 
-Một biến thể có thể tăng conversion nhưng đồng thời gây lỗi thanh toán, tăng latency hoặc ghi dữ liệu sai. Do đó A/B test cũng cần guardrail kỹ thuật và nghiệp vụ. Nếu guardrail nghiêm trọng thất bại, dừng treatment theo quy tắc đã định, dù chỉ số chính đang tích cực.
+A variant might boost conversion while simultaneously causing payment errors, raising latency, or corrupting data. Thus, A/B tests also require technical and business guardrails. If a severe guardrail fails, stop the treatment per predefined rules even when primary metrics look positive.
 
-## 4. Scaling: điều chỉnh năng lực xử lý theo tải
+## 4. Scaling: adjusting capacity to match load
 
-### 4.1. Mục tiêu của scaling
+### 4.1. Purpose of scaling
 
-Scaling điều chỉnh năng lực hệ thống để đáp ứng tải, bảo đảm hiệu năng và tối ưu chi phí:
+Scaling adjusts system capacity to handle load, preserve performance, and optimize costs:
 
-- **Horizontal scaling:** tăng hoặc giảm số replica/instance.
-- **Vertical scaling:** tăng hoặc giảm CPU/memory của một instance/Pod.
-- **Autoscaling:** tự động điều chỉnh theo CPU, memory, request rate, queue depth hoặc metric tùy chỉnh.
-- **Cluster/node scaling:** thêm hoặc bỏ node để có chỗ chạy workload.
+- **Horizontal scaling:** adding or removing replicas/instances.
+- **Vertical scaling:** increasing or decreasing CPU/memory on an instance/Pod.
+- **Autoscaling:** dynamically scaling based on CPU, memory, request rate, queue depth, or custom metrics.
+- **Cluster/node scaling:** adding or removing nodes to fit workloads.
 
-Scaling thường không thay đổi phiên bản ứng dụng hay phân nhóm người dùng. Ví dụ orders v2.3 vẫn chạy, nhưng HPA tăng từ 4 lên 12 Pod khi CPU vượt ngưỡng hoặc traffic tăng.
+Scaling normally alters neither the application version nor user cohorts. For instance, `orders` v2.3 keeps running while HPA scales from 4 to 12 Pods when CPU or traffic climbs.
 
-### 4.2. Kubernetes HPA minh họa
+### 4.2. Illustrative Kubernetes HPA
 
 ~~~yaml
 apiVersion: autoscaling/v2
@@ -170,116 +170,116 @@ spec:
           averageUtilization: 70
 ~~~
 
-HPA trong ví dụ điều chỉnh số replica Deployment orders để CPU utilization trung bình hướng tới 70%, trong giới hạn 4–20 replica. Cần khai báo resource requests phù hợp; CPU utilization của HPA được tính dựa trên requests. Nếu dùng metric request rate hoặc queue depth, cần cấu hình custom/external metrics adapter và xác minh metric có sẵn.
+This HPA scales the `orders` Deployment replica count to steer average CPU utilization toward 70%, bounded between 4 and 20 replicas. Configure appropriate resource requests; HPA CPU utilization is computed relative to requests. Using request rate or queue depth requires configuring custom/external metrics adapters and verifying metric availability.
 
-Node autoscaler có thể bổ sung node khi Pod không schedule được, nhưng cần thời gian và quota cloud. HPA tăng replica không bảo đảm lập tức có node để chạy chúng.
+A node autoscaler can provision nodes when Pods become unschedulable, but needs startup time and cloud quota. HPA increasing replicas does not guarantee nodes are instantly ready to run them.
 
-### 4.3. Scaling không phải là rollout
+### 4.3. Scaling is not a rollout
 
-Nếu tăng replicas từ 4 lên 12 nhưng tất cả Pod dùng cùng image/config revision, đây là scaling. Nếu thay image v2.3 sang v2.4 và tăng traffic cho v2.4 theo từng bước, đó là phát hành. Hai hoạt động có thể diễn ra đồng thời, nhưng phải theo dõi riêng:
+Increasing replicas from 4 to 12 while all Pods run the same image/config revision is scaling. Replacing image v2.3 with v2.4 and gradually ramping traffic to v2.4 is a release. Both may happen concurrently, yet must be tracked separately:
 
-- Scaling hỏi có đủ capacity cho tải không?
-- Progressive Delivery hỏi phiên bản mới có an toàn để nhận thêm traffic không?
+- Scaling asks whether capacity suffices for current load.
+- Progressive Delivery asks whether the new version is safe for more traffic.
 
-Một hệ thống có thể scale tốt nhưng phiên bản mới vẫn lỗi nghiệp vụ. Ngược lại, phiên bản mới có thể đúng về chức năng nhưng không đủ capacity khi traffic tăng.
+A system can scale smoothly while the new version still suffers business bugs. Conversely, a new version can be functionally sound yet lack capacity under rising traffic.
 
-## 5. Bảng so sánh ba khái niệm
+## 5. Comparison table of the three concepts
 
-| Tiêu chí | Progressive Delivery | A/B testing | Scaling thông thường |
+| Criterion | Progressive Delivery | A/B testing | Standard scaling |
 | --- | --- | --- | --- |
-| Mục tiêu | Giảm rủi ro khi phát hành | Đo tác động nhân quả của biến thể | Đáp ứng nhu cầu năng lực |
-| Đối tượng thay đổi | Phiên bản, feature hoặc phạm vi release | Trải nghiệm/biến thể được thử nghiệm | Số instance/Pod hoặc tài nguyên |
-| Cách phân phối | Theo traffic, cohort, ring, region hoặc môi trường | Phân nhóm theo assignment ổn định | Scheduler/autoscaler cấp thêm hoặc bớt capacity |
-| Tiêu chí chính | Health, SLO, data integrity, release guardrail | KPI chính, guardrail, sample size và thống kê | CPU/memory, throughput, queue, latency và chi phí |
-| Thời gian | Theo giai đoạn rollout và cửa sổ quan sát | Đủ thời gian/cỡ mẫu cho thử nghiệm | Theo biến động tải và policy autoscaling |
-| Quyết định | Promote, pause, abort, rollback | Chọn biến thể, tiếp tục hoặc kết thúc experiment | Scale out/in hoặc giữ nguyên |
-| Thất bại điển hình | Phiên bản mới gây regression | Kết luận sai do phân nhóm hoặc phân tích sai | Thiếu capacity, scale chậm hoặc scale quá mức |
-| Ví dụ | Canary 5% rồi tăng lên 25% | 50% user thấy CTA A, 50% thấy CTA B | HPA tăng orders từ 4 lên 12 Pod |
+| Goal | Reduce release risk | Measure causal impact of variants | Meet capacity demand |
+| What changes | Version, feature, or release scope | Experience/variant under test | Instance/Pod count or resources |
+| Distribution method | By traffic, cohort, ring, region, or environment | Stable assignment bucketing | Scheduler/autoscaler adds or removes capacity |
+| Key criteria | Health, SLOs, data integrity, release guardrails | Primary KPI, guardrails, sample size, statistics | CPU/memory, throughput, queues, latency, cost |
+| Timeframe | Rollout stages and observation windows | Enough time/samples for statistical power | Load fluctuations and autoscaling policies |
+| Decisions | Promote, pause, abort, roll back | Pick winner, continue, or stop experiment | Scale out/in or hold |
+| Typical failures | New version introduces regressions | Wrong conclusions from bad bucketing or analysis | Under-capacity, slow scaling, or over-scaling |
+| Example | Canary 5% then ramp to 25% | 50% users see CTA A, 50% see CTA B | HPA scales `orders` from 4 to 12 Pods |
 
-## 6. Quan hệ giữa Progressive Delivery và A/B testing
+## 6. Relationship between Progressive Delivery and A/B testing
 
-Hai hoạt động có thể dùng chung cơ chế định tuyến hoặc feature flag nhưng cần tách mục tiêu:
+Both activities can share routing mechanisms or feature flags, yet their goals must remain distinct:
 
-**Progressive Delivery dùng Canary để kiểm tra độ an toàn của code mới.** Nhóm nhỏ nhận phiên bản mới, nhóm vận hành so sánh error rate, latency, saturation và chỉ báo nghiệp vụ. Nếu ổn định, tăng phạm vi; nếu lỗi, dừng hoặc rollback.
+**Progressive Delivery uses Canary to validate safety of new code.** A small group gets the new version while operations compares error rates, latency, saturation, and business indicators. If stable, expand scope; if faulty, halt or roll back.
 
-**A/B testing dùng assignment để so sánh hiệu quả sản phẩm.** Hai nhóm người dùng được giữ trong biến thể A/B theo thiết kế, đo KPI và guardrail trong suốt experiment. Khi experiment kết thúc, nhóm sản phẩm phân tích kết quả và quyết định biến thể nào nên được chọn.
+**A/B testing uses assignment to compare product effectiveness.** Two user groups remain on variants A/B as designed, measuring KPIs and guardrails throughout the experiment. Once finished, product teams analyze results to pick the winning variant.
 
-Một Canary có thể được random theo user, nhưng điều đó không tự biến nó thành A/B test. Nếu chỉ quan sát lỗi và latency để quyết định có tiếp tục phát hành hay không, đó vẫn là progressive delivery. Một A/B test có thể chạy trên cùng một phiên bản ứng dụng bằng feature flag; không cần deploy hai image khác nhau.
+A Canary can be randomized by user, yet that does not turn it into an A/B test. If you only monitor errors and latency to decide whether to advance a release, it remains progressive delivery. An A/B test can run on a single application version via feature flags without deploying two separate images.
 
-### 6.1. Ví dụ hai tình huống
+### 6.1. Two scenario examples
 
-**Tình huống A – kiểm tra phiên bản backend mới**
+**Scenario A – validating a new backend version**
 
-- Stable orders v2.3 nhận 95% request.
-- Canary orders v2.4 nhận 5%.
-- Mục tiêu: phát hiện lỗi serialization, 5xx, latency tăng và payment failure.
-- Nếu guardrail đạt, tăng Canary lên 20%, 50%, rồi 100%.
-- Nếu v2.4 gây lỗi, đưa traffic về v2.3.
+- Stable `orders` v2.3 receives 95% of requests.
+- Canary `orders` v2.4 receives 5%.
+- Goal: catch serialization bugs, 5xx spikes, latency increases, and payment failures.
+- If guardrails pass, ramp Canary to 20%, 50%, then 100%.
+- If v2.4 causes errors, return traffic to v2.3.
 
-Đây là Progressive Delivery.
+This is Progressive Delivery.
 
-**Tình huống B – thử hai cách trình bày checkout**
+**Scenario B – testing two checkout layouts**
 
-- Cùng backend đã được triển khai ổn định.
-- Nhóm A thấy nút checkout hiện tại; nhóm B thấy bố cục mới.
-- User/account được phân nhóm ổn định 50/50.
-- KPI chính: checkout completion; guardrail: payment failure, latency và refund.
-- Sau khi đủ mẫu và phân tích thống kê, quyết định có áp dụng thiết kế mới không.
+- The same backend is already stably deployed.
+- Group A sees the current checkout button; group B sees a new layout.
+- Users/accounts are stably bucketed 50/50.
+- Primary KPI: checkout completion; guardrails: payment failures, latency, and refunds.
+- After sufficient samples and statistical analysis, decide whether to adopt the new design.
 
-Đây là A/B testing.
+This is A/B testing.
 
-### 6.2. Khi kết hợp cả hai
+### 6.2. When combining both
 
-Có thể triển khai backend v2 bằng Canary để xác nhận an toàn trước. Sau khi backend ổn định, dùng feature flag để chạy A/B test giữa hai trải nghiệm UI. Khi đó:
+You can roll out backend v2 via Canary to confirm safety first. Once the backend stabilizes, use feature flags to run an A/B test between two UI experiences. In that setup:
 
-1. Canary đo độ an toàn của bản phát hành backend.
-2. Feature flag kiểm soát biến thể sản phẩm.
-3. Experiment assignment giữ cohort A/B ổn định.
-4. Autoscaler điều chỉnh capacity theo tải tổng và tải từng nhóm.
-5. Các dashboard cần phân biệt release track và experiment variant để không gộp nhầm dữ liệu.
+1. Canary validates backend release safety.
+2. Feature flags control product variants.
+3. Experiment assignment keeps A/B cohorts stable.
+4. Autoscalers adjust capacity for aggregate and per-group load.
+5. Dashboards must distinguish release tracks from experiment variants so data is never conflated.
 
-Nếu cùng lúc thay backend, UI, giá, thuật toán ranking và cấu hình hạ tầng, rất khó biết thay đổi nào gây ra kết quả. Hạn chế số biến thay đổi trong một experiment hoặc thiết kế phân tích phù hợp.
+Changing backend, UI, pricing, ranking algorithms, and infrastructure config simultaneously makes causal attribution very hard. Minimize variables changed within a single experiment or design analysis accordingly.
 
-## 7. Quan hệ giữa Progressive Delivery và Scaling
+## 7. Relationship between Progressive Delivery and Scaling
 
-### 7.1. Scaling hỗ trợ rollout nhưng không quyết định chất lượng release
+### 7.1. Scaling supports rollouts but does not determine release quality
 
-Khi Canary tăng từ 5% lên 50%, nhóm Canary cần thêm replica hoặc capacity để nhận tải. Autoscaling có thể hỗ trợ, nhưng hệ thống cần thời gian scale out, pull image, warm cache và mở connection. Nếu tăng weight nhanh hơn tốc độ bổ sung capacity, Canary có thể quá tải dù code không có lỗi.
+As Canary ramps from 5% to 50%, the Canary group needs extra replicas or capacity for the added load. Autoscaling helps, yet systems need time to scale out, pull images, warm caches, and open connections. Ramping weights faster than capacity scales can overload Canary even with bug-free code.
 
-Ngược lại, khi rollout bị pause, HPA vẫn có thể scale Stable hoặc Canary theo metric của chúng. Điều này không có nghĩa release được promote.
+Conversely, while a rollout is paused, HPA can still scale Stable or Canary based on their metrics. That does not mean the release was promoted.
 
-### 7.2. Tránh để autoscaling che giấu regression
+### 7.2. Prevent autoscaling from masking regressions
 
-Giả sử Canary xử lý mỗi request tốn CPU gấp đôi Stable. HPA tự tăng số Pod Canary, giữ latency trong SLO. Nếu chỉ nhìn latency, đội vận hành có thể không nhận ra chi phí tài nguyên đã tăng đáng kể.
+Suppose Canary consumes twice the CPU per request compared to Stable. HPA automatically adds Canary Pods, keeping latency within SLO. Looking only at latency might hide a major resource cost regression.
 
-Vì vậy, so sánh thêm:
+Therefore, also compare:
 
-- CPU-seconds trên mỗi request thành công.
-- Memory per Pod và tổng memory theo track.
-- Số replica cần thiết cho cùng RPS.
-- Queue lag và connection pool.
-- Chi phí ước tính trên mỗi giao dịch hoặc mỗi 1.000 request.
+- CPU-seconds per successful request.
+- Memory per Pod and total memory per track.
+- Replicas needed for equivalent RPS.
+- Queue lag and connection pools.
+- Estimated cost per transaction or per 1,000 requests.
 
-Autoscaling có thể bảo vệ SLO trong ngắn hạn nhưng không xóa đi regression về hiệu suất hoặc chi phí.
+Autoscaling can protect SLOs short-term, yet it does not erase efficiency or cost regressions.
 
-### 7.3. HPA và controller rollout cần phối hợp
+### 7.3. HPA and rollout controllers must coordinate
 
-Khi dùng Argo Rollouts hoặc controller progressive delivery, cần xác định rõ ai quản lý replica count. HPA có thể scale target Rollout, nhưng policy scale và cách controller phân bổ replica giữa stable/canary phải được cấu hình, kiểm thử theo phiên bản công cụ đang dùng. Tránh tạo nhiều HPA cùng điều khiển một scale target hoặc để autoscaler và pipeline liên tục ghi đè quyết định của nhau.
+When using Argo Rollouts or progressive delivery controllers, clarify who owns replica counts. HPA can target a Rollout, but scaling policies and how the controller splits replicas across stable/canary must be configured and tested for your tool version. Avoid creating multiple HPAs targeting the same scale target or letting autoscalers and pipelines overwrite one another.
 
-Với hai Deployment độc lập cho Blue và Green, có thể cần policy autoscaling riêng cho từng nhóm. Đặt min/max phù hợp để Green có đủ replica trước cutover và Blue còn khả năng nhận lại traffic nếu rollback.
+With two separate Deployments for Blue and Green, separate autoscaling policies may be needed. Set appropriate min/max bounds so Green has sufficient replicas pre-cutover and Blue retains capacity to absorb traffic upon rollback.
 
-## 8. Công cụ và ví dụ triển khai
+## 8. Tooling and implementation examples
 
-### 8.1. Công cụ Progressive Delivery
+### 8.1. Progressive Delivery tools
 
-- **Argo Rollouts:** cung cấp tài nguyên Rollout, bước setWeight/pause, analysis và tích hợp traffic router.
-- **Flagger:** tự động hóa progressive delivery và đánh giá metric với các provider/ingress/service mesh được hỗ trợ.
-- **Gateway API/Ingress/service mesh/cloud load balancer:** điều khiển traffic tới stable/canary hoặc blue/green.
-- **Feature flag platform:** bật/tắt tính năng theo user, tenant, cohort hoặc điều kiện.
+- **Argo Rollouts:** provides `Rollout` resources, `setWeight`/`pause` steps, analysis, and traffic router integrations.
+- **Flagger:** automates progressive delivery and metric evaluation with supported providers/ingresses/service meshes.
+- **Gateway API/Ingress/service mesh/cloud load balancers:** steer traffic to stable/canary or blue/green.
+- **Feature flag platforms:** toggle features by user, tenant, cohort, or rules.
 
-Kubernetes Service selector thông thường không chia tỷ trọng request chính xác 95/5. Nếu cần weighted routing, dùng traffic router hỗ trợ như Gateway API implementation, ingress controller, service mesh hoặc cloud load balancer phù hợp.
+Standard Kubernetes Service selectors do not split traffic precisely 95/5 across requests. When exact weighted routing is required, use a supported traffic router such as a Gateway API implementation, ingress controller, service mesh, or cloud load balancer.
 
-Ví dụ trích đoạn Argo Rollouts:
+Argo Rollouts snippet example:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -317,115 +317,115 @@ spec:
         - setWeight: 100
 ~~~
 
-Đây là ví dụ rút gọn để minh họa chuỗi bước. Trong triển khai thực tế cần khai báo Service stable/canary và trafficRouting phù hợp nếu muốn điều khiển tỷ trọng request chính xác; nếu không có traffic router, setWeight có thể được biểu diễn bằng tỷ lệ Pod và không bảo đảm chính xác tỷ lệ request. Cần bổ sung analysis/health gate, resource requests, probes, image digest và cấu hình bảo mật trước khi dùng.
+This condensed snippet illustrates step sequencing. Production setups must declare stable/canary Services and `trafficRouting` if precise request-weight steering is needed; without a traffic router, `setWeight` may be approximated via Pod ratios and will not guarantee exact request percentages. Add analysis/health gates, resource requests, probes, image digests, and security settings before production use.
 
-### 8.2. Công cụ A/B testing
+### 8.2. A/B testing tools
 
-A/B testing thường cần:
+A/B testing typically requires:
 
-- Feature flag hoặc experimentation platform để assignment.
-- Stable bucketing để user không đổi nhóm giữa experiment.
-- Event tracking có exposure event và outcome event.
-- Analytics/warehouse để tính KPI, cohort, sample size và kiểm định.
-- Guardrail dashboard để dừng treatment khi gây hại.
+- Feature flag or experimentation platform for assignment.
+- Stable bucketing so users do not switch groups mid-experiment.
+- Event tracking capturing exposure events and outcome events.
+- Analytics/data warehouse to compute KPIs, cohorts, sample sizes, and statistical tests.
+- Guardrail dashboards to stop harmful treatments.
 
-Không nên tự tạo random assignment độc lập ở mỗi request nếu hành trình người dùng kéo dài nhiều request. Người dùng có thể thấy cả A và B, làm nhiễu kết quả và gây trải nghiệm không nhất quán.
+Never assign randomly per request when a user journey spans multiple requests. Users could see both A and B, corrupting results and creating inconsistent experiences.
 
-### 8.3. Công cụ Scaling
+### 8.3. Scaling tools
 
-- Kubernetes HPA cho CPU/memory hoặc custom metrics.
-- KEDA cho event-driven scaling theo queue/stream hoặc nguồn metric được hỗ trợ.
-- Cluster Autoscaler hoặc node autoscaling của cloud để bổ sung node.
-- Vertical Pod Autoscaler (VPA) để đề xuất hoặc điều chỉnh requests theo cấu hình.
-- Cloud autoscaling group/service autoscaler để thay đổi instance hoặc task count.
+- Kubernetes HPA for CPU/memory or custom metrics.
+- KEDA for event-driven scaling on queues/streams or supported metric sources.
+- Cluster Autoscaler or cloud node autoscaling to provision nodes.
+- Vertical Pod Autoscaler (VPA) to recommend or adjust resource requests per config.
+- Cloud autoscaling groups/service autoscalers to adjust instance or task counts.
 
-Mỗi bộ điều khiển cần có giới hạn min/max, cooldown/stabilization, quota và cảnh báo chi phí. Scaling quá nhanh có thể gây connection storm hoặc làm dependency quá tải; scale-in quá nhanh có thể ngắt request đang chạy nếu drain không đúng.
+Every scaler needs min/max limits, cooldown/stabilization windows, quotas, and cost alerts. Scaling out too aggressively can trigger connection storms or overload dependencies; scaling in too abruptly can drop in-flight requests without proper draining.
 
-## 9. Chọn đúng cách cho từng mục tiêu
+## 9. Picking the right approach for each objective
 
-| Nhu cầu | Cách tiếp cận phù hợp | Điều cần đo |
+| Need | Suitable approach | What to measure |
 | --- | --- | --- |
-| Phát hành backend mới, muốn giới hạn blast radius | Progressive Delivery/Canary | Error, latency, data integrity, dependency và business safety |
-| Thay toàn bộ môi trường sau khi kiểm tra môi trường mới | Progressive Delivery/Blue-Green | Green health/capacity, cutover, session và rollback |
-| Thử giao diện hoặc thuật toán để tăng conversion | A/B testing | KPI chính, guardrail, cohort, sample size và thống kê |
-| Tăng năng lực khi traffic giờ cao điểm | Horizontal/vertical autoscaling | RPS, CPU/memory, queue, latency, cost và quota |
-| Triển khai code nhưng chưa mở tính năng | Deploy dark + feature flag | Health bản phát hành, flag state và quyền truy cập |
-| Canary tăng tải khiến Pod thiếu CPU | Progressive Delivery kết hợp Scaling | Health theo track và capacity/chi phí theo track |
+| Release new backend while bounding blast radius | Progressive Delivery/Canary | Errors, latency, data integrity, dependencies, business safety |
+| Swap full environment after validating new environment | Progressive Delivery/Blue-Green | Green health/capacity, cutover, sessions, rollback |
+| Test UI or algorithm to boost conversion | A/B testing | Primary KPI, guardrails, cohorts, sample size, statistics |
+| Add capacity for peak-hour traffic | Horizontal/vertical autoscaling | RPS, CPU/memory, queues, latency, cost, quotas |
+| Deploy code without exposing the feature yet | Dark deploy + feature flag | Release health, flag state, access permissions |
+| Canary traffic growth starves Pods of CPU | Progressive Delivery combined with Scaling | Per-track health and per-track capacity/cost |
 
-Nếu mục tiêu là phát hiện regression của release, hãy dùng health gate và release metrics. Nếu mục tiêu là chọn trải nghiệm sản phẩm tốt hơn, thiết kế experiment. Nếu mục tiêu là xử lý tải tăng, điều chỉnh capacity. Khi cần cả ba, thiết kế riêng từng quyết định và ghi rõ thứ tự.
+If the goal is catching release regressions, use health gates and release metrics. If the goal is selecting a superior product experience, design an experiment. If the goal is absorbing load spikes, adjust capacity. When all three are needed, design each decision separately and document their order.
 
-## 10. Các nhầm lẫn thường gặp
+## 10. Common misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách hiểu đúng |
+| Misconception | Why it is wrong | Correct understanding |
 | --- | --- | --- |
-| Canary 5% đồng nghĩa A/B test 5/95 | Canary thường kiểm tra an toàn release, không nhất thiết có giả thuyết hay thiết kế thống kê | Canary là cơ chế progressive exposure; chỉ là A/B test khi có experiment design phù hợp |
-| HPA tăng Pod nghĩa là rollout thành công | HPA chỉ thay đổi capacity; code có thể vẫn lỗi | Đánh giá health/version riêng với scaling |
-| A/B test B thắng nghĩa là code B an toàn | KPI có thể tăng trong khi error, latency hoặc data integrity xấu | Cần release guardrail và kiểm thử kỹ thuật |
-| Không thấy lỗi ở 1% thì có thể tăng ngay | Sample size có thể quá nhỏ hoặc chưa gặp hành trình hiếm | Kiểm tra traffic mix, số mẫu, chu kỳ và mức rủi ro |
-| Tăng replicas sẽ giảm mọi latency | Dependency, lock, queue hoặc database có thể là bottleneck | Xác định bottleneck trước khi scale |
-| Hai nhóm A/B có thể đổi variant mỗi request | Cohort bị nhiễm chéo và trải nghiệm không nhất quán | Assignment ổn định theo đơn vị thử nghiệm |
-| Autoscaling có thể thay thế capacity planning | Quota, node startup, IP và dependency vẫn có giới hạn | Đặt headroom và đo thời gian scale thực tế |
-| Có thể kết luận từ dashboard tổng | Tỷ trọng nhỏ có thể bị che trong metric tổng | Phân đoạn theo release track và experiment variant |
+| 5% Canary equals a 5/95 A/B test | Canary checks release safety without necessarily having hypotheses or statistical design | Canary is progressive exposure; it becomes an A/B test only with proper experiment design |
+| HPA adding Pods means rollout succeeded | HPA only changes capacity; code may still be faulty | Evaluate version health separately from scaling |
+| Variant B winning an A/B test means B's code is safe | KPIs can rise while errors, latency, or data integrity degrade | Release guardrails and technical testing are still required |
+| Seeing no errors at 1% means instant expansion is safe | Sample sizes may be too small or rare journeys untouched | Check traffic mix, sample counts, cycles, and risk |
+| Adding replicas lowers all latency | Dependencies, locks, queues, or databases may be bottlenecks | Identify the bottleneck before scaling |
+| A/B groups can reassign per request | Cross-contaminates cohorts and breaks UX consistency | Use stable assignment per experimental unit |
+| Autoscaling replaces capacity planning | Quotas, node startup, IPs, and dependencies still have limits | Maintain headroom and measure real scale times |
+| Aggregate dashboards tell the whole story | Small shares get masked inside overall totals | Segment by release track and experiment variant |
 
-## 11. Bài thực hành: phân biệt và kết hợp ba hoạt động
+## 11. Hands-on lab: distinguishing and combining the three activities
 
-**Bối cảnh:** nhóm orders muốn phát hành backend v2.4, thử giao diện checkout mới và chuẩn bị tải cao điểm. Hạ tầng có Kubernetes, Gateway API hoặc ingress hỗ trợ weighted routing, feature flag, Prometheus/Grafana và HPA.
+**Context:** the `orders` team wants to release backend v2.4, test a new checkout UI, and prepare for peak load. Infrastructure includes Kubernetes, Gateway API or ingress with weighted routing, feature flags, Prometheus/Grafana, and HPA.
 
-### Phần A – Phân loại mục tiêu
+### Part A – Classify objectives
 
-1. Viết mục tiêu phát hành backend v2.4 và chọn Canary/Blue-Green phù hợp.
-2. Viết giả thuyết sản phẩm cho giao diện checkout mới, chọn KPI chính và guardrail.
-3. Xác định metric tải nào cần kích hoạt HPA và min/max replicas.
-4. Chỉ ra quyết định nào thuộc release controller, experiment platform và autoscaler.
+1. Write the release objective for backend v2.4 and choose Canary or Blue-Green.
+2. Write the product hypothesis for the new checkout UI, choosing primary KPI and guardrails.
+3. Identify which load metrics should trigger HPA along with min/max replicas.
+4. Map which decisions belong to the release controller, experiment platform, and autoscaler.
 
-### Phần B – Thực hiện Progressive Delivery
+### Part B – Execute Progressive Delivery
 
-1. Deploy v2.4 với artifact digest đã xác nhận.
-2. Mở 5% traffic vào Canary.
-3. Quan sát error rate, p95/p99, CPU/request, DB connection và payment failure.
-4. Tăng lên 20% nếu guardrail đạt; dừng hoặc rollback trong lab nếu xuất hiện lỗi.
-5. Ghi lại thời điểm, release ID, traffic weight và lý do quyết định.
+1. Deploy v2.4 using a verified artifact digest.
+2. Open 5% traffic to Canary.
+3. Observe error rate, p95/p99, CPU/request, DB connections, and payment failures.
+4. Ramp to 20% if guardrails pass; halt or roll back in the lab if faults appear.
+5. Log timestamps, release ID, traffic weight, and decision rationale.
 
-### Phần C – Thiết kế A/B test
+### Part C – Design an A/B test
 
-1. Dùng feature flag để phân nhóm account ổn định vào A/B.
-2. Xác định KPI checkout completion, mẫu số và MDE.
-3. Tính sample size/time window theo lưu lượng dự kiến.
-4. Kiểm tra SRM, exposure event và outcome event.
-5. Phân tích kết quả cùng guardrail kỹ thuật/nghiệp vụ; không kết luận chỉ từ một snapshot dashboard.
+1. Use a feature flag to stably bucket accounts into A/B.
+2. Define the checkout completion KPI, denominator, and MDE.
+3. Calculate sample size/time window from projected traffic.
+4. Check SRM, exposure events, and outcome events.
+5. Analyze results alongside technical/business guardrails; never conclude from a single dashboard snapshot.
 
-### Phần D – Thực hiện Scaling
+### Part D – Execute Scaling
 
-1. Tạo HPA cho orders với min/max và CPU target phù hợp.
-2. Tạo tải thử trong môi trường lab và quan sát số replica.
-3. Kiểm tra thời gian Pod Ready, node autoscaling, queue và database connection.
-4. So sánh chi phí/1.000 request giữa trước và sau scale.
-5. Xác minh autoscaling không ghi đè hoặc làm sai bước promotion của rollout.
+1. Create an HPA for `orders` with suitable min/max and CPU target.
+2. Generate test load in the lab and observe replica counts.
+3. Inspect Pod Ready time, node autoscaling, queues, and database connections.
+4. Compare cost per 1,000 requests before and after scaling.
+5. Verify autoscaling neither overrides nor distorts rollout promotion steps.
 
-**Tiêu chí hoàn thành:** người học giải thích được ba mục tiêu khác nhau; triển khai được release theo guardrail; thiết kế được A/B experiment có cohort và thống kê; cấu hình được scaling theo tải; và chứng minh ba cơ chế không thay thế lẫn nhau.
+**Completion criteria:** learners can explain the three distinct goals; run a guardrail-driven release; design an A/B experiment with cohorts and statistics; configure load-based scaling; and demonstrate that the three mechanisms do not substitute for one another.
 
-## 12. Checklist lựa chọn và vận hành
+## 12. Selection and operations checklist
 
 ### Progressive Delivery
 
-- [ ] Có release ID, artifact digest và config revision.
-- [ ] Có phạm vi ban đầu, bước tăng traffic và health gate.
-- [ ] Metrics tách stable/canary, đủ mẫu và có business guardrail.
-- [ ] Có điều kiện pause/abort/rollback và người chịu trách nhiệm.
+- [ ] Release ID, artifact digest, and config revision present.
+- [ ] Initial scope, traffic ramp steps, and health gates defined.
+- [ ] Metrics split stable/canary, with sufficient samples and business guardrails.
+- [ ] Pause/abort/rollback conditions and accountable owners established.
 
 ### A/B testing
 
-- [ ] Có giả thuyết, control/treatment và đơn vị phân nhóm.
-- [ ] Assignment ổn định, có exposure event và outcome event.
-- [ ] KPI chính, guardrail, sample size, MDE và thời gian thử nghiệm đã xác định.
-- [ ] Có kiểm tra SRM, bias, missing data và quy tắc phân tích.
+- [ ] Hypothesis, control/treatment, and assignment unit defined.
+- [ ] Stable assignment, exposure events, and outcome events instrumented.
+- [ ] Primary KPI, guardrails, sample size, MDE, and duration determined.
+- [ ] SRM checks, bias controls, missing-data handling, and analysis rules ready.
 
 ### Scaling
 
-- [ ] Metric kích hoạt scaling phản ánh bottleneck thực tế.
-- [ ] Requests/limits, min/max, cooldown và quota được cấu hình.
-- [ ] Node capacity, IP, storage và dependency đủ cho scale-out.
-- [ ] Scale-in có drain và không làm gián đoạn request/job.
-- [ ] Theo dõi chi phí và hiệu suất trên mỗi đơn vị công việc.
+- [ ] Scaling trigger metrics reflect actual bottlenecks.
+- [ ] Requests/limits, min/max, cooldowns, and quotas configured.
+- [ ] Node capacity, IPs, storage, and dependencies sufficient for scale-out.
+- [ ] Scale-in drains cleanly without interrupting requests/jobs.
+- [ ] Cost and efficiency per unit of work tracked.
 
-**Ghi nhớ:** Progressive Delivery bảo đảm một thay đổi được mở rộng an toàn; A/B testing tìm hiểu biến thể nào tạo kết quả tốt hơn; scaling cung cấp năng lực phù hợp với tải. Chúng có thể phối hợp trong cùng một hệ thống, nhưng mỗi hoạt động cần mục tiêu, dữ liệu đo và điều kiện quyết định riêng.
+**Key takeaway:** Progressive Delivery ensures a change expands safely; A/B testing discovers which variant yields better outcomes; scaling provides capacity to match load. They can work together within the same system, yet each activity requires its own objectives, measurements, and decision criteria.

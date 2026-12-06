@@ -1,162 +1,162 @@
-# Bảo vệ bằng chứng, nhật ký và quyền truy cập hồ sơ
+# Protecting Evidence, Logs, and Case Access Permissions
 
-> **Chương:** Sự cố bảo mật  
+> **Chapter:** Security Incidents  
 > **Module:** `DEVOPS_INCIDENT_MANAGEMENT`  
-> **Trọng tâm:** Khi quản lý sự cố dịch vụ có yếu tố bảo mật, tổ chức không chỉ cần phát hiện và giảm thiểu nhanh mà còn phải **giữ được chứng cứ đáng tin**, **bảo vệ nhật ký khỏi sửa đổi/mất mát** và **kiểm soát ai được đọc, xuất, chỉnh sửa hồ sơ điều tra**. Bài học nối thực hành Security Incident Response, SRE, Incident Command, bảo toàn dữ liệu, truyền thông, xác minh khôi phục và postmortem không đổ lỗi.
+> **Focus:** When managing service incidents with a security dimension, organizations must not only detect and mitigate quickly, but also **preserve trustworthy evidence**, **protect logs from tampering or loss**, and **control who can read, export, and edit investigation records**. This lesson connects Security Incident Response, SRE, Incident Command, data preservation, communications, recovery verification, and blameless postmortems.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **log gốc**, **bằng chứng (evidence)**, **bản sao làm việc**, **nhật ký sự cố (incident timeline)**, **hồ sơ điều tra (case file)** và **báo cáo postmortem**; xác định mục đích và mức phân quyền của từng loại.
-2. Nhận biết rủi ro mất chứng cứ khi **restart, redeploy, revoke credential, xóa tài nguyên, rotate log, flush queue, khôi phục backup, rollback** hoặc khi hệ logging bị ảnh hưởng cùng sự cố.
-3. Ghi **nguồn gốc, mốc thời gian, phương pháp thu, tính toàn vẹn, nơi lưu, phạm vi, hạn chế và lịch sử truy cập/chuyển giao** theo nguyên tắc *chain of custody*.
-4. Thiết kế pipeline audit có **presence, freshness, completeness, phân vùng quyền, retention, integrity protection** và phương án hoạt động khi nguồn chính hỏng hoặc bị nghi bị can thiệp.
-5. Áp dụng **least privilege, need-to-know, phân tách nhiệm vụ, MFA, dual control/break-glass** khi truy cập hồ sơ có dữ liệu nhạy cảm.
-6. Phân biệt **bản gốc được bảo vệ** với **bản redacted, bản trích, ảnh chụp dashboard hoặc tóm tắt cho lãnh đạo**; hiểu giới hạn của hash, snapshot và screenshot.
-7. Kết hợp Security Incident Lead, Forensics/Evidence Lead, SRE/Ops, Incident Commander, Data Owner, Privacy/Legal, Communications và đối tác khi cần bảo toàn hoặc chia sẻ bằng chứng.
-8. Chọn thứ tự containment và thu thập chứng cứ **dựa trên rủi ro hiện tại**, không trì hoãn việc ngăn thiệt hại nghiêm trọng chỉ để hoàn tất thu thập, cũng không tự xóa hiện trường không có căn cứ.
-9. Kiểm chứng phục hồi cả **dịch vụ, dữ liệu, nguồn audit, điều kiện truy cập hồ sơ và các hậu quả tồn**.
-10. Thực hành tình huống logging bị gián đoạn trong lúc nghi credential bị lạm dụng, viết phiếu bảo toàn, ma trận truy cập và runbook diễn tập.
+1. Distinguish **raw source logs**, **preserved evidence**, **working copies**, **incident timelines**, **security case files**, and **postmortem reports**; define the purpose and access level of each.
+2. Recognize evidence-loss risks during **restarts, redeploys, credential revocations, resource deletions, log rotations, queue flushes, backup restores, rollbacks**, or when logging systems are impacted alongside the incident.
+3. Record **provenance, timestamps, collection methods, integrity, storage location, scope, limitations, and access/transfer history** under *chain of custody* principles.
+4. Design audit pipelines featuring **presence, freshness, completeness, privilege partitioning, retention, integrity protection**, and fallback operation when primary sources fail or face tampering.
+5. Apply **least privilege, need-to-know, separation of duties, MFA, and dual control/break-glass** when accessing records holding sensitive data.
+6. Separate **protected originals** from **redacted copies, excerpts, dashboard screenshots, or executive summaries**; understand limits of hashes, snapshots, and screenshots.
+7. Coordinate Security Incident Lead, Forensics/Evidence Lead, SRE/Ops, Incident Commander, Data Owner, Privacy/Legal, Communications, and partners when evidence must be preserved or shared.
+8. Order containment and evidence collection **based on current risk**, neither stalling severe-harm mitigation to finish collection nor wiping scenes without justification.
+9. Verify recovery across **services, data, audit sources, case access conditions, and residual impacts**.
+10. Practice a scenario where logging drops during suspected credential abuse, drafting a preservation manifest, access matrix, and drill runbook.
 
-## 2. Vì sao bằng chứng cũng là một tài sản phải bảo vệ?
+## 2. Why Is Evidence Also an Asset Requiring Protection?
 
-Một dịch vụ thanh toán vẫn trả `HTTP 200` và p95 latency bình thường. Cloud audit lại ghi nhận một principal vừa được cấp quyền đọc dữ liệu ngoài quy trình. Vài phút sau, số log từ account đó giảm đột ngột; đội SRE định restart collector để “cho dashboard xanh”, còn Security IR cần biết log ngừng do outage hay do hành vi can thiệp.
+A payment service still returns `HTTP 200` with normal p95 latency. Meanwhile, cloud audits record a principal receiving out-of-process data-read permissions. Minutes later, log volume from that account drops sharply; SRE moves to restart the collector "to make dashboards green," while Security IR needs to know whether logs stopped due to an outage or tampering.
 
-Nếu không có bảo vệ chứng cứ, tổ chức có thể rơi vào ba thất bại:
+Without evidence protection, organizations face three failures:
 
-- **Không thể dựng lại sự kiện:** bản ghi bị ghi đè, hết retention hoặc chỉ còn ảnh màn hình thiếu timezone, filter và nguồn.
-- **Không thể tin dữ liệu còn lại:** principal bị nghi có quyền sửa/xóa log và không có bản audit độc lập hoặc kiểm tra integrity.
-- **Lộ thêm dữ liệu trong lúc ứng phó:** kỹ sư paste token, customer ID, dump database hay thông tin điều tra vào phòng chat incident có người không cần biết.
+- **Inability to reconstruct events:** records get overwritten, expire from retention, or leave only screenshots missing timezones, filters, and sources.
+- **Inability to trust remaining data:** the suspect principal had permission to edit/delete logs, with no independent audit copy or integrity checks.
+- **Extra data leakage during response:** engineers paste tokens, customer IDs, DB dumps, or investigative findings into incident chat rooms with unvetted members.
 
-Trong DevOps, log thường được tối ưu cho **troubleshooting và quan sát hiệu năng**. Trong security incident, một số log trở thành **chứng cứ của hành động, danh tính, quyền truy cập hoặc tác động dữ liệu**. Vì vậy, cần kiểm soát thêm **provenance, integrity, retention, quyền xem và lịch sử thao tác**.
+In DevOps, logs are typically optimized for **troubleshooting and performance visibility**. In a security incident, certain logs become **evidence of actions, identities, access rights, or data impact**. They therefore demand extra controls over **provenance, integrity, retention, viewing rights, and action history**.
 
-**Lưu ý:** không phải mọi log đều có giá trị pháp lý, và một hash không biến mọi file thành chứng cứ được chấp nhận tại tòa. Quy tắc pháp lý, xử lý dữ liệu và thẩm quyền thu thập phụ thuộc tổ chức, hợp đồng, quốc gia và loại vụ việc; Security/Forensics/Privacy/Legal phải xác định yêu cầu áp dụng.
+**Note:** not all logs carry legal weight, and a hash does not turn every file into court-admissible evidence. Legal standards, data-handling rules, and collection authority depend on organization, contracts, jurisdiction, and case type; Security/Forensics/Privacy/Legal must define applicable requirements.
 
-## 3. Sáu loại đối tượng cần phân biệt
+## 3. Six Object Types That Must Be Distinguished
 
-| Đối tượng | Nó là gì? | Có thể làm gì? | Không được suy ra |
+| Object | What Is It? | What Can You Do With It? | What Must Not Be Inferred |
 | --- | --- | --- | --- |
-| **Raw source event** | Bản ghi gốc từ IdP, cloud, app, database, endpoint, partner | Kiểm tra dấu thời gian, hành động và kết quả từ nguồn | Bản ghi riêng lẻ đã mô tả toàn bộ incident |
-| **Preserved evidence** | Dữ liệu đã được thu/giữ theo phương pháp, quyền và metadata xác định | Đối chiếu, kiểm tra integrity, tái dựng | Bản gốc chắc chắn đúng hoặc phạm vi đã đầy đủ |
-| **Working copy** | Bản sao dùng để phân tích, có thể chuẩn hóa hoặc tìm kiếm | Query, lọc, tạm chú thích | Được phép ghi đè bản gốc |
-| **Incident timeline** | Chuỗi quan sát, quyết định, hành động và mốc ảnh hưởng | Điều phối và truyền ca, kết nối evidence references | Mọi mục đều là kết luận cuối cùng |
-| **Security case file** | Hồ sơ kiểm soát gồm evidence, kết luận, giả thuyết, phạm vi và phê duyệt | Phục vụ Security IR, điều tra, audit và trách nhiệm liên quan | Mọi thành viên incident bridge phải đọc toàn bộ |
-| **Postmortem/status report** | Tóm tắt mục tiêu, tác động, bài học hoặc nội dung công bố | Học tập, cải tiến runbook, truyền thông theo phân quyền | Thay thế tài liệu điều tra gốc, đặc biệt phần dữ liệu nhạy cảm |
+| **Raw source event** | Original record from IdP, cloud, app, database, endpoint, partner | Inspect source timestamps, actions, and outcomes | That a single record describes the entire incident |
+| **Preserved evidence** | Data captured/held under defined method, authority, and metadata | Cross-check, verify integrity, reconstruct | That the upstream source is guaranteed honest or scope is complete |
+| **Working copy** | Copy used for analysis, optionally normalized or indexed | Query, filter, annotate temporarily | Permission to overwrite the original |
+| **Incident timeline** | Sequence of observations, decisions, actions, and impact milestones | Coordinate and hand off shifts, link evidence refs | That every entry is a final conclusion |
+| **Security case file** | Controlled dossier holding evidence, findings, hypotheses, scope, approvals | Support Security IR, investigation, audits, accountability | That every bridge participant should read all contents |
+| **Postmortem/status report** | Summary of objectives, impact, lessons, or external messaging | Learn, refine runbooks, communicate per permissions | Replaces original investigative material, especially sensitive data |
 
-Một screenshot từ dashboard có thể chứng minh **người trực đã nhìn thấy giao diện ở thời điểm nào** nếu có metadata phù hợp, nhưng không đương nhiên chứng minh **toàn bộ dữ liệu nguồn chính xác hoặc vẫn còn**. Truy ngược đến query, time range, version và log/event gốc thường cần thiết.
+A dashboard screenshot can prove **what an on-call responder saw on screen at a given time** if metadata is intact, yet does not prove **underlying source data is accurate or still exists**. Tracing back to queries, time ranges, versions, and raw logs/events is normally required.
 
-### 3.1. Một sự kiện, nhiều lớp mô tả
+### 3.1. One Event, Multiple Layers of Description
 
-Ví dụ có audit event “role policy updated”:
+Example: an audit event states "role policy updated":
 
-- **Observation:** log nguồn ghi action sửa role lúc 09:04 UTC, actor và resource cụ thể.
-- **Evidence:** bản ghi audit được giữ trong kho hạn chế quyền, kèm reference và cách thu.
-- **Hypothesis:** role có thể đã bị sử dụng trái phép.
-- **Decision:** Security yêu cầu kiểm tra access graph và containment theo rủi ro.
-- **Reconstructed finding:** sau điều tra, xác minh role được sửa ngoài change approval; phạm vi quyền và usage có bằng chứng riêng.
-- **Postmortem:** hệ change approval thiếu ràng buộc và audit route có điểm mù; giao action items.
+- **Observation:** source log shows role-edit action at 09:04 UTC with specific actor and resource.
+- **Evidence:** audit record kept in restricted vault with reference and collection method.
+- **Hypothesis:** the role may have been used without authorization.
+- **Decision:** Security requests checking the access graph and risk-based containment.
+- **Reconstructed finding:** post-investigation verifies role edited outside change approval; privilege scope and usage backed by separate evidence.
+- **Postmortem:** change-approval controls lacked enforcement and audit routing had a blind spot; action items assigned.
 
-Giữ riêng từng lớp giúp tránh biến giả thuyết đầu tiên thành “sự thật lịch sử”.
+Keeping layers distinct prevents turning an initial hypothesis into "historical fact."
 
-## 4. Mô hình đe dọa đối với nhật ký và hồ sơ
+## 4. Threat Model for Logs and Case Files
 
-Hệ thống lưu chứng cứ có thể bị tác động từ **hành vi ngoài phép** hoặc **lỗi vận hành thông thường**.
+Evidence systems can suffer from **unauthorized behavior** or **routine operational failures**.
 
-| Rủi ro | Ví dụ | Biện pháp kiểm soát |
+| Threat | Example | Control Measure |
 | --- | --- | --- |
-| Xóa/sửa log tại nguồn | Một principal có quyền dừng audit hoặc sửa file log | Quyền tách biệt, gửi log sớm tới kho hạn chế sửa, audit control plane |
-| Ghi đè theo retention | Log quay vòng trước khi điều tra | Retention đủ theo phân loại, preservation hold đúng policy |
-| Mất telemetry đường truyền | Collector ngừng, queue đầy, ingest bị drop | Buffer/health monitoring, expected-source inventory, alert ngoài failure domain |
-| Thay đổi timestamp | Nguồn lệch đồng hồ, ingest trễ hoặc clock bị can thiệp | Giữ event time và receiver time riêng, provenance và sai số |
-| Poisoning dữ liệu | Một hệ ghi thông điệp giả làm audit event | Xác thực nguồn, schema validation, signed/tamper-evident pipeline khi phù hợp |
-| Đọc hồ sơ trái phép | Người không thuộc investigation đọc dữ liệu khách hàng | Need-to-know, RBAC/ABAC, MFA và review quyền |
-| Sao chép ngoài kiểm soát | Dump/file được gửi qua chat, email, thiết bị cá nhân | DLP và chính sách xuất, link có phân quyền, audit download |
-| Người xử lý vô tình thay đổi bản gốc | Mở file trong editor, chạy xử lý trực tiếp lên evidence | Bản gốc được giữ read-only/immutable, phân tích trên working copy |
-| Lộ secrets qua logs | Header Authorization, password hoặc private key bị log | Data minimization, redaction tại nguồn, kiểm tra logging code |
-| Cấp quyền khẩn không thu hồi | Break-glass còn tồn sau incident | Thời hạn, auto-review, audit và hậu kiểm bắt buộc |
-| Sao lưu/hệ lưu trữ cùng failure domain | Credential nghi lộ có thể xóa cả raw log và bản backup | Tách quyền/account, immutable/retention controls, recovery drills |
-| Chia sẻ cho đối tác không đúng phạm vi | Gửi file chứa nhiều tenant cùng điều tra | Data owner/privacy review, bản trích/redacted, nhật ký chuyển giao |
+| Source log deletion/tampering | A principal has rights to stop audits or edit log files | Separate permissions, ship logs early to append-protected storage, audit control plane |
+| Retention overwrite | Logs roll over before investigation starts | Classification-appropriate retention, policy-driven preservation holds |
+| Pipeline telemetry loss | Collector stops, queue fills, ingest drops | Buffer/health monitoring, expected-source inventory, alerts outside failure domain |
+| Timestamp distortion | Clock skew, delayed ingest, or clock tampering | Separate event time and receiver time, track provenance and skew |
+| Data poisoning | A system injects fake messages as audit events | Source auth, schema validation, signed/tamper-evident pipelines where fit |
+| Unauthorized case reading | Non-investigation staff view customer data | Need-to-know, RBAC/ABAC, MFA, and access reviews |
+| Uncontrolled copying | Dumps/files sent over chat, email, personal devices | DLP and export controls, access-controlled links, download audits |
+| Handler accidentally alters original | Opening files in editors, running scripts directly on evidence | Keep originals read-only/immutable; analyze on working copies |
+| Secrets leaked via logs | `Authorization` headers, passwords, or private keys logged | Data minimization, source redaction, logging-code reviews |
+| Unrevoked emergency grants | Break-glass access lingers post-incident | Expiries, auto-reviews, audits, and mandatory post-checks |
+| Backups/storage share failure domain | Suspected exposed credential can wipe both raw logs and backups | Account/permission isolation, immutability/retention controls, recovery drills |
+| Over-scoped partner sharing | Sending multi-tenant files during joint investigation | Data owner/privacy review, redacted excerpts, transfer logs |
 
-**Không nên gắn mọi sự cố mất log thành bằng chứng tấn công.** Collector có thể hỏng vì capacity hoặc cấu hình. Nhưng một khoảng mù ở nguồn nhạy cảm vẫn là **rủi ro cần được điều tra và có chủ sở hữu**.
+**Do not treat every log drop as proof of attack.** Collectors fail due to capacity or config bugs. Yet a blind spot on sensitive sources remains a **risk needing investigation and an owner**.
 
-## 5. Lập danh mục nguồn bằng chứng trước sự cố
+## 5. Pre-Incident Evidence Source Inventory
 
-Bảo vệ chứng cứ tốt bắt đầu **trước khi** incident xảy ra. On-call không nên tìm xem “log IAM nằm ở đâu?” trong phút thứ mười của sự cố.
+Strong evidence protection begins **before** an incident strikes. On-call should not be asking "where do IAM logs live?" in minute ten.
 
-### 5.1. Danh mục nguồn tối thiểu
+### 5.1. Minimum Source Inventory
 
-| Nguồn | Loại dấu vết | Chủ sở hữu | Câu hỏi về bảo toàn |
+| Source | Trace Types | Owner | Preservation Questions |
 | --- | --- | --- | --- |
-| **Identity provider / SSO** | Đăng nhập, MFA, session, token, group/role | IAM/Security | Retention, event delay, quyền export, session semantics |
-| **Cloud control plane** | Tạo/sửa role, policy, credential, logging configuration | Cloud/Platform/Security | Có kho audit tách biệt và ghi lại thay đổi tắt logging? |
-| **Kubernetes API/audit** | Tạo workload, RBAC, secret access, exec, admission | Platform/Security | Control plane log có được đưa khỏi cluster đúng thời hạn? |
-| **Runtime/EDR/host** | Process, connection, agent status, malware alert | Security/Endpoint | Volatile state nào dễ mất trước khi reboot? |
-| **Application authorization** | Actor, resource class, allow/deny, outcome | Service Owner/Security | Có ghi quyền và kết quả thực tế mà không chứa secret? |
-| **Database / data access** | SQL audit, role changes, export, domain mutations | DBA/Data Owner | Có thể đối soát với nguồn có thẩm quyền không? |
-| **CI/CD / artifact repository** | Runner, commit, build, digest, approval, release | DevOps/Release | Có provenance của artifact đang chạy và lịch sử workflow? |
-| **Network/DNS/proxy** | Flow metadata, egress, DNS, TLS routing | Network/Security | Log có đủ source/destination và đồng hồ? |
-| **Messaging/queue** | Event IDs, delivery, offsets, DLQ, replay | SRE/Domain Owner | Dữ liệu nào mất khi flush hoặc đổi retention? |
-| **Business outcomes** | Checkout complete, charge, refund, ledger, đối soát | Domain/Data Owner | Có timestamp, idempotency và trạng thái cuối đáng tin? |
-| **Helpdesk / partner** | Phản ánh người dùng, cảnh báo vendor, ticket email | Support/Partner Liaison | Cách bảo toàn bản gốc, header/timezone và quyền truy cập |
-| **Incident tool** | Page, ACK, declare, decision, change, update | IC/Scribe | Audit edits, owner, timeline và retention |
+| **Identity provider / SSO** | Logins, MFA, sessions, tokens, groups/roles | IAM/Security | Retention, event delay, export rights, session semantics |
+| **Cloud control plane** | Role/policy/credential edits, logging configuration | Cloud/Platform/Security | Is audit storage isolated and does it log disabling logging? |
+| **Kubernetes API/audit** | Workload creation, RBAC, secret access, exec, admission | Platform/Security | Do control-plane logs ship outside the cluster on time? |
+| **Runtime/EDR/host** | Processes, connections, agent health, malware alerts | Security/Endpoint | Which volatile state risks loss before reboot? |
+| **Application authorization** | Actor, resource class, allow/deny, outcome | Service Owner/Security | Are permissions and actual outcomes logged without secrets? |
+| **Database / data access** | SQL audits, role changes, exports, domain mutations | DBA/Data Owner | Can it reconcile against authoritative sources? |
+| **CI/CD / artifact repository** | Runners, commits, builds, digests, approvals, releases | DevOps/Release | Is provenance captured for running artifacts and workflow history? |
+| **Network/DNS/proxy** | Flow metadata, egress, DNS, TLS routing | Network/Security | Do logs capture sources/destinations and accurate clocks? |
+| **Messaging/queues** | Event IDs, deliveries, offsets, DLQs, replays | SRE/Domain Owner | What data is lost on flush or retention change? |
+| **Business outcomes** | Checkout completion, charges, refunds, ledgers, reconciliation | Domain/Data Owner | Are timestamps, idempotency, and final states trustworthy? |
+| **Helpdesk / partner** | User reports, vendor warnings, email tickets | Support/Partner Liaison | How are originals, headers/timezones, and access preserved? |
+| **Incident tool** | Pages, ACKs, declarations, decisions, changes, updates | IC/Scribe | Edit audits, owners, timeline, and retention |
 
-Một nguồn không có owner hoặc chỉ có credential đọc chung không rõ ai chịu trách nhiệm là **khoảng thiếu vận hành** cần được đưa vào kế hoạch cải tiến.
+A source lacking an owner or relying on shared untracked read credentials is an **operational gap** requiring remediation planning.
 
-### 5.2. Ưu tiên theo nguy cơ mất mát và giá trị điều tra
+### 5.2. Prioritizing by Volatility and Investigative Value
 
-Khi phải thu thập trong thời gian ngắn, Security/Forensics xác định thứ tự phù hợp. Có thể ưu tiên **chứng cứ dễ mất** nếu không trì hoãn containment nguy hiểm; đồng thời giữ log từ hệ độc lập để chống mất nguồn.
+When collection time is tight, Security/Forensics determine priority. **Volatile evidence** may take precedence provided it does not dangerously delay containment, while independent downstream logs guard against source loss.
 
-Không có một thứ tự “memory → disk → network” đúng cho mọi hệ. Ví dụ workload serverless có mô hình volatile khác VM truyền thống; cloud audit có thể đã được lưu bền vững, trong khi một message queue có retention ngắn. **Phương pháp forensic phải gắn với kiến trúc và thẩm quyền thực tế.**
+No single "memory → disk → network" sequence fits all architectures. Serverless workloads differ vastly in volatility from traditional VMs; cloud audits may persist durably while a message queue holds brief TTLs. **Forensic methods must match live architecture and authority.**
 
-## 6. Bằng chứng dễ mất và bằng chứng bền hơn
+## 6. Volatile Evidence vs. More Durable Evidence
 
-| Loại | Có thể thay đổi hoặc biến mất khi nào? | Cách suy nghĩ trong triage |
+| Type | When Can It Alter or Vanish? | Triage Mindset |
 | --- | --- | --- |
-| Bộ nhớ/process/connection hiện tại | Restart, terminate, thay node | Chỉ chuyên trách thu theo playbook; đánh giá nguy cơ chờ |
-| Container filesystem tạm | Pod recreate, image update, garbage collection | Phân biệt ephemeral với persistent volume |
-| Network flow state | Kết nối kết thúc, NAT/flow buffer bị ghi đè | Kiểm tra log nguồn và độ dài buffer |
-| Token/session context | Revoke, expire, session rotation | Giữ metadata/audit, không lưu token thô vào hồ sơ rộng |
-| Log file local | Rotation, eviction, disk pressure | Forwarding, retention, quyền bảo vệ |
-| Queue/DLQ và event streaming | Acknowledgment, compaction, TTL, flush | Event IDs/cutoff, đối soát trước replay/delete |
-| Cloud IAM audit | Retention/permissions/config thay đổi | Kho audit tách biệt và kiểm soát integrity |
-| Object storage/access log | Lifecycle và delete policy | Retention/hold đúng phân loại |
-| Snapshot/backup | Có thể chứa dữ liệu từ mốc khác hoặc trạng thái không nhất quán | Provenance, cutoff và trust/integrity |
-| Ticket/chat incident | Người dùng chỉnh/sửa/xóa, quyền thay đổi | Export/version history theo policy, không chia sẻ quá rộng |
+| Live memory/processes/connections | Restart, termination, node replacement | Specialists collect per playbook; weigh waiting risk |
+| Ephemeral container filesystem | Pod recreate, image rollout, garbage collection | Distinguish ephemeral layers from persistent volumes |
+| Network flow state | Connections close, NAT/flow buffers wrap | Check source logs and buffer depth |
+| Token/session context | Revocation, expiry, session rotation | Retain metadata/audits; never put raw tokens in broad files |
+| Local log files | Rotation, eviction, disk pressure | Forwarding, retention, protection permissions |
+| Queues/DLQs and event streams | Acknowledgment, compaction, TTL, flush | Capture event IDs/cutoffs; reconcile before replay/delete |
+| Cloud IAM audit | Retention/permission/config edits | Isolated audit store and integrity controls |
+| Object storage/access logs | Lifecycle and deletion policies | Classification-matched retention/holds |
+| Snapshots/backups | May reflect other points in time or inconsistent state | Provenance, cutoffs, and trust/integrity |
+| Incident tickets/chats | Users editing/deleting, permission shifts | Export/version history per policy; limit broad sharing |
 
-### 6.1. Vì sao restart nhanh không phải luôn tốt?
+### 6.1. Why Fast Restarts Are Not Always Best
 
-Restart có thể là giải pháp đúng để phục hồi availability, nhưng cũng có thể xóa volatile evidence hoặc làm mất trạng thái giao dịch. SRE và Security Incident Lead cần cân nhắc:
+Restarting can restore availability quickly, yet wipe volatile evidence or corrupt transaction state. SRE and Security Incident Lead must weigh:
 
-1. Có nguy cơ đang diễn ra gây hại lớn không?
-2. Nếu trì hoãn restart, người dùng hoặc dữ liệu chịu hậu quả gì?
-3. Chứng cứ dễ mất nào đủ quan trọng để ưu tiên bảo toàn?
-4. Có phương án containment khác ít biến đổi hiện trường hơn không?
-5. Ai được phê duyệt thay đổi, ai thu chứng cứ và ai đối soát dữ liệu?
-6. Nếu phải hành động ngay, phần chứng cứ không giữ được cần ghi là **hạn chế điều tra**, không tự suy luận lấp chỗ trống.
+1. Is high-harm activity ongoing?
+2. What user or data impact occurs if restart waits?
+3. Is volatile evidence critical enough to prioritize preservation?
+4. Is there a less scene-altering containment option?
+5. Who approves changes, collects evidence, and reconciles data?
+6. If immediate action is required, document uncaptured evidence as an **investigative limitation**, never guessing to fill gaps.
 
-Đừng ép mọi kỹ sư tự thu memory dump; đó có thể là hoạt động nhạy cảm, phá hiệu năng hoặc làm lộ dữ liệu. Hãy dùng đội và công cụ được ủy quyền.
+Never force every engineer to grab memory dumps; that can be sensitive, disruptive, or leak data. Use authorized teams and tools.
 
-## 7. Chain of custody: chuỗi quản lý chứng cứ
+## 7. Chain of Custody
 
-*Chain of custody* là khả năng truy vết **chứng cứ được tạo/thu từ đâu, ai giữ, ai truy cập, ai sao chép hoặc chuyển giao, vào thời điểm nào, theo cách nào**. Nó phục vụ tính tin cậy và trách nhiệm; yêu cầu cụ thể tùy chính sách và bối cảnh.
+*Chain of custody* is the ability to trace **where evidence originated/was collected, who held it, who accessed, copied, or transferred it, when, and by what method**. It supports trustworthiness and accountability; exact requirements vary by policy and context.
 
-### 7.1. Manifest tối thiểu
+### 7.1. Minimum Manifest
 
-| Nhóm trường | Nội dung cần có |
+| Field Group | Required Content |
 | --- | --- |
-| **Định danh** | Evidence ID duy nhất, incident ID, phân loại nội dung |
-| **Nguồn** | System/account/region, resource reference, thời gian dữ liệu bao phủ |
-| **Thu thập** | Vai trò/công cụ được ủy quyền, phương pháp, thời điểm và timezone |
-| **Bản gốc** | Nơi giữ, chế độ read-only/immutability nếu có, retention |
-| **Integrity** | Hash/checksum hoặc kiểm soát phát hiện sửa đổi, phương pháp và mốc tạo |
-| **Bản làm việc** | Reference tới copy, cách trích/redact, bản gốc liên kết |
-| **Truy cập** | Ai xem/export/chỉnh metadata, lý do, ticket và thời gian |
-| **Chuyển giao** | Bên nhận, phương thức an toàn, loại dữ liệu, điều kiện chia sẻ |
-| **Giới hạn** | Clock skew, missing segments, sampling, source compromise suspicion |
+| **Identity** | Unique Evidence ID, incident ID, content classification |
+| **Source** | System/account/region, resource reference, covered event time range |
+| **Collection** | Authorized role/tool, method, collection timestamp and timezone |
+| **Original** | Storage location, read-only/immutability mode if any, retention |
+| **Integrity** | Hash/checksum or tamper-detection mechanism, method, and creation time |
+| **Working copy** | Copy reference, extraction/redaction method, linked original |
+| **Access** | Who viewed/exported/edited metadata, reason, ticket, and timestamp |
+| **Transfer** | Recipient, secure method, data class, sharing conditions |
+| **Limitations** | Clock skew, missing segments, sampling, suspected source compromise |
 | **Status** | Preserved / in review / restricted / released / retention hold / disposition |
 
-### 7.2. Mẫu manifest JSON
+### 7.2. Sample JSON Manifest
 
 ```json
 {
@@ -187,15 +187,15 @@ Restart có thể là giải pháp đúng để phục hồi availability, nhưn
     "access_policy_ref": "SEC-CASE-RESTRICTED"
   },
   "limitations": [
-    "Nguồn chỉ bao phủ một account và khoảng thời gian nêu trên",
-    "Chưa đối chiếu identity-provider logs"
+    "Source covers only one account and the stated window",
+    "Not yet reconciled with identity-provider logs"
   ]
 }
 ```
 
-Đây là **schema minh họa**, không phải chuẩn pháp lý, sản phẩm cụ thể hay quyền cho phép tạo bản xuất trên production. Metadata không được chứa token, password, dữ liệu khách hàng hoặc mô tả làm lộ điều tra nếu người xem không đủ quyền.
+This is an **illustrative schema**, not a legal standard, vendor format, or authorization to export production data. Metadata must never carry tokens, passwords, customer data, or descriptions leaking investigative secrets to unauthorized viewers.
 
-### 7.3. Lịch sử truy cập/chuyển giao
+### 7.3. Access/Transfer History
 
 ```text
 02:13:04Z  COLLECT     Forensics role  -> original evidence store
@@ -207,74 +207,74 @@ Restart có thể là giải pháp đúng để phục hồi availability, nhưn
 04:10:11Z  EXPORT      Authorized legal role -> approved recipient
 ```
 
-Sự kiện này phải được ghi bởi hệ access/audit đáng tin hoặc quy trình chính thức, không dựa vào một bảng tự khai không kiểm soát. Nếu phải dùng thủ công, ghi rõ người ghi, giờ, người xác minh và giới hạn.
+These events must be logged by trustworthy access/audit systems or formal workflows, not self-reported untracked spreadsheets. If manual logging is forced, record logger, time, verifier, and limitations.
 
-## 8. Tính toàn vẹn bằng hash: hữu ích nhưng không toàn năng
+## 8. Integrity via Hashing: Useful Yet Not All-Powerful
 
-Hash mật mã như SHA-256 tạo giá trị đại diện cho **byte của một file**. Nếu byte thay đổi, digest hầu như chắc chắn thay đổi. Do đó hash hữu ích khi kiểm tra bản đã thu có bị sửa trên đường lưu/chuyển.
+Cryptographic hashes like SHA-256 represent the **exact bytes of a file**. Changing any byte virtually guarantees a different digest, making hashes ideal for checking whether collected copies changed during storage/transfer.
 
-### 8.1. Một phép kiểm tra mẫu
+### 8.1. Sample Verification Flow
 
 ```text
-Tại thời điểm thu:
+At collection time:
   evidence_bytes -> SHA-256 -> digest_A
-  manifest ghi digest_A, nguồn, người thu, thời điểm, vị trí lưu.
+  manifest logs digest_A, source, collector, timestamp, storage location.
 
-Tại thời điểm điều tra:
-  đọc evidence_bytes từ kho được duyệt
+At investigation time:
+  read evidence_bytes from approved vault
   evidence_bytes -> SHA-256 -> digest_B
 
-  Nếu digest_B != digest_A:
-      phải điều tra nguyên nhân sai khác trước khi sử dụng.
-  Nếu digest_B == digest_A:
-      bản file khớp với bản đã băm; KHÔNG tự chứng minh nguồn
-      ban đầu trung thực hoặc dữ liệu đủ bao phủ.
+  If digest_B != digest_A:
+      investigate discrepancy cause before using.
+  If digest_B == digest_A:
+      file matches hashed copy; DOES NOT prove upstream source
+      was honest or data coverage is complete.
 ```
 
-Đây là sơ đồ logic; việc tính hash/thu chứng cứ thực tế cần dùng công cụ được duyệt và bảo toàn audit. Không dùng hash của **mật khẩu hoặc PII ít entropy** làm cách “ẩn danh” để phát tán dữ liệu; vẫn có nguy cơ suy ngược/đối chiếu.
+This is logical flow; live hashing/collection uses approved tools with preserved audits. Never use plain hashes of **passwords or low-entropy PII** as "anonymization" to distribute data broadly; reversal/correlation risks remain.
 
-### 8.2. Bốn giới hạn của hash
+### 8.2. Four Limitations of Hashing
 
-1. **Nguồn đã bị sửa trước khi thu:** file độc hại được băm vẫn cho digest hợp lệ.
-2. **Cùng kẻ kiểm soát file và manifest:** họ có thể sửa cả hai nếu không có phân tách quyền hoặc ký/neo hash.
-3. **Thiếu dữ liệu:** một export chứa 9/12 nguồn có hash chính xác nhưng vẫn thiếu 3 nguồn.
-4. **Không biết thời điểm sự kiện thật:** hash không sửa được clock skew, sampling hay log đến muộn.
+1. **Source tampered pre-collection:** a manipulated file still yields a valid digest once hashed.
+2. **Same actor controls file and manifest:** both can be altered absent separation of duties or signing/hash anchoring.
+3. **Missing data:** an export holding 9/12 sources passes hash checks while missing 3 sources.
+4. **Unknown true event times:** hashes cannot fix clock skew, sampling, or late logs.
 
-Trong hệ cần mức bảo đảm cao, có thể cân nhắc **chữ ký số, immutable storage, tamper-evident logs, external timestamp/anchor hoặc hệ audit độc lập**, nhưng phải hiểu trust boundary, quản lý khóa và giới hạn từng kỹ thuật. Chỉ đưa cơ chế vào runbook nếu đã triển khai và kiểm thử.
+High-assurance environments may consider **digital signatures, immutable storage, tamper-evident logs, external timestamping/anchoring, or independent audits**, provided trust boundaries, key management, and limits are understood. Only put mechanisms in runbooks once deployed and tested.
 
-## 9. Immutability, WORM, retention và backup không đồng nghĩa nhau
+## 9. Immutability, WORM, Retention, and Backups Are Not Synonyms
 
-| Cơ chế | Nó giúp gì? | Không tự giải quyết |
+| Mechanism | What It Helps With | What It Does Not Solve Automatically |
 | --- | --- | --- |
-| **Read-only permissions** | Ngăn người dùng thông thường sửa bản gốc | Admin/đường khác có thể vẫn có quyền |
-| **Object versioning** | Giữ một số phiên bản thay vì ghi đè trực tiếp | Policy xóa version, retention, quyền admin |
-| **Immutable/WORM retention** | Hạn chế ghi/xóa trong khoảng được cấu hình | Nguồn đầu vào đã bị sửa, dữ liệu thiếu, quyền cấu hình quá rộng |
-| **Backup** | Cho phép khôi phục file/trạng thái | Backup cũng có thể bị xóa, sai mốc hoặc bị nhiễm |
-| **Encryption at rest** | Giảm rủi ro đọc dữ liệu lưu trữ khi khóa được bảo vệ | Người có quyền giải mã có thể đọc/chỉnh thông qua ứng dụng |
-| **Hash/checksum** | Phát hiện biến đổi byte so với digest đã ghi | Provenance trước khi băm và tính đầy đủ |
-| **Audit access log** | Biết ai đã đọc/sửa/xuất file | Bảo vệ nội dung nếu audit cũng bị xóa |
-| **Separate account/trust domain** | Giảm quyền dùng chung và khả năng xóa đồng thời | Failure mode khác như cùng identity issuer/DNS/KMS |
-| **Legal/preservation hold** | Giữ dữ liệu theo quyết định có thẩm quyền | Không thay thế phân loại dữ liệu và phê duyệt truy cập |
+| **Read-only permissions** | Stops routine users from editing originals | Admins/other paths may retain access |
+| **Object versioning** | Keeps prior versions instead of direct overwrites | Version deletion policies, retention, admin rights |
+| **Immutable/WORM retention** | Restricts writes/deletes for configured duration | Compromised inputs, missing data, overly broad config rights |
+| **Backups** | Enables restoring files/states | Backups can also be deleted, mis-timed, or tainted |
+| **Encryption at rest** | Reduces raw storage-read risk when keys are protected | Authorized decryptors can still read/alter via apps |
+| **Hash/checksum** | Detects byte drift vs recorded digest | Pre-hash provenance and completeness |
+| **Access audit logs** | Shows who read/edited/exported files | Protecting contents if audits are also deleted |
+| **Separate account/trust domain** | Cuts shared rights and simultaneous deletion risk | Shared failure modes like common IdP/DNS/KMS |
+| **Legal/preservation hold** | Retains data per authorized mandate | Does not replace data classification and access approvals |
 
-Một cấu hình được gọi là “immutable” cần được thử xem **ai có thể đổi retention, hủy khóa, delete version hoặc sửa nguồn**. Không dùng một nhãn marketing làm bằng chứng hệ được bảo vệ.
+Any "immutable" config must be tested to verify **who can shorten retention, destroy keys, delete versions, or alter upstream sources**. Never cite a marketing label as proof of protection.
 
-### 9.1. Chống sửa và chống mất là hai việc
+### 9.1. Preventing Tampering and Preventing Loss Are Distinct Tasks
 
-- **Integrity/tamper evidence:** bản ghi có bị thay đổi không?
-- **Availability/durability:** bản ghi còn có thể lấy lại không?
-- **Completeness:** có đủ những sự kiện đáng lẽ phải thu?
-- **Confidentiality:** chỉ đúng người được xem?
+- **Integrity/tamper evidence:** were records altered?
+- **Availability/durability:** can records still be retrieved?
+- **Completeness:** were all expected events captured?
+- **Confidentiality:** do only authorized viewers see them?
 
-Một kho có mã hóa và bản sao dự phòng vẫn có thể thiếu một vùng audit. Một kho chỉ-ghi có thể giữ dữ liệu không đầy đủ. Cần kiểm tra cả bốn thuộc tính.
+An encrypted, replicated vault can still miss an entire region's audits. A write-only vault can still store incomplete data. Verify all four properties.
 
-## 10. Kiến trúc nhật ký phòng thủ: bảo vệ từ nguồn đến người đọc
+## 10. Defensive Logging Architecture: Protecting Source to Reader
 
 ```mermaid
 flowchart TD
-    A[IdP / IAM / Cloud / App / DB / K8s / EDR] --> B[Collectors có source identity và clock]
+    A[IdP / IAM / Cloud / App / DB / K8s / EDR] --> B[Collectors with source identity and clock]
     B --> C[Queue/transport: retry, lag, drop metrics]
     C --> D[Ingest: schema, access controls, dedup]
-    D --> E[Operational search / SIEM theo role]
+    D --> E[Operational search / SIEM per role]
     D --> F[Protected evidence archive / retention]
     F --> G[Restricted case workspace]
     G --> H[Redacted derivative / status summary]
@@ -287,74 +287,74 @@ flowchart TD
     L --> G
 ```
 
-Sơ đồ khái niệm, không mặc định mọi hệ SIEM hỗ trợ WORM, ký log hoặc truy vết export giống nhau. Cần xác nhận khả năng của hệ thống được dùng và cơ chế bảo vệ **các control plane cũng như credential cấp quyền**.
+This diagram is conceptual; not every SIEM supports identical WORM, log signing, or export tracing. Confirm actual system capabilities and protections over **control planes and granting credentials**.
 
-### 10.1. Tách ba nhóm quyền
+### 10.1. Separating Three Privilege Groups
 
-1. **Nguồn ghi:** có thể phát sự kiện nhưng không xóa archive.
-2. **Người tìm kiếm/điều tra:** có thể query theo scope, không được xóa raw store.
-3. **Quản trị retention/quyền và khóa:** quyền đặc biệt được kiểm soát, audit độc lập và phê duyệt phù hợp.
+1. **Writers/sources:** emit events without permission to delete archives.
+2. **Searchers/investigators:** query within scope without deleting raw stores.
+3. **Retention/permission/key admins:** tightly controlled high privileges with independent audits and proper approvals.
 
-Nếu một principal có thể vừa **sửa audit source, vừa xóa kho archive, vừa tắt cảnh báo và xóa audit truy cập**, mô hình cần cải tiến. Phân tách trách nhiệm có thể dùng tài khoản, role, tổ chức hoặc failure domain khác nhau tùy hạ tầng.
+If one principal can **alter audit sources, wipe archive vaults, disable alerts, and purge access audits**, the architecture needs rework. Separation can span accounts, roles, organizations, or failure domains depending on infrastructure.
 
-### 10.2. Tránh đẩy mọi thứ vào cùng một nơi
+### 10.2. Avoid Dumping Everything Into One Place
 
-Kho metrics cần aggregation và cardinality ổn định; case evidence thường đòi hỏi truy vết nguồn và bảo vệ byte gốc. Không nên đưa payload khách hàng, credential hoặc request ID động vào metric label. Không dùng logs debug công khai làm archive điều tra. Dùng **tham chiếu có phân quyền** giữa các hệ.
+Metrics stores require aggregation and stable cardinality; case evidence requires source traceability and byte protection. Never embed customer payloads, credentials, or dynamic request IDs in metric labels. Never treat public debug logs as investigation archives. Use **access-controlled references** across systems.
 
-## 11. Độ tin cậy của timestamp: event time, ingest time, detection time
+## 11. Timestamp Reliability: Event Time, Ingest Time, Detection Time
 
-Một mốc thời gian chỉ có ý nghĩa khi biết **ai đo và đồng hồ nào được dùng**.
+A timestamp only carries meaning when you know **who measured it and which clock was used**.
 
-| Trường | Định nghĩa | Ví dụ |
+| Field | Definition | Example |
 | --- | --- | --- |
-| `occurred_at` | Sự kiện diễn ra theo đồng hồ nguồn | IAM action lúc `2026-12-01T02:04:00Z` |
-| `observed_at` | Probe/agent ghi nhận triệu chứng | EDR thấy event 02:04:03Z |
-| `emitted_at` | Nguồn phát thông điệp | Agent gửi log 02:04:10Z |
-| `received_at` | Receiver/ingest nhận | Queue nhận 02:06:20Z |
-| `detected_at` | Tuyến ứng phó có tín hiệu có thể hành động theo policy | Security triage 02:07:00Z |
-| `collected_at` | Bằng chứng được thu/giữ | Evidence export 02:13:04Z |
-| `integrity_verified_at` | Lần kiểm tra digest/cơ chế integrity | 02:13:10Z |
-| `accessed_at` | Hồ sơ được mở/xuất bởi người có quyền | 02:18:30Z |
-| `reconstructed_at` | Kết luận/mốc được bổ sung sau điều tra | 04:10:00Z |
+| `occurred_at` | Event happened per source clock | IAM action at `2026-12-01T02:04:00Z` |
+| `observed_at` | Probe/agent noted symptom | EDR saw event 02:04:03Z |
+| `emitted_at` | Source sent message | Agent emitted log 02:04:10Z |
+| `received_at` | Receiver/ingest accepted it | Queue received 02:06:20Z |
+| `detected_at` | Response path had actionable signal per policy | Security triage 02:07:00Z |
+| `collected_at` | Evidence was captured/preserved | Evidence export 02:13:04Z |
+| `integrity_verified_at` | Digest/integrity check performed | 02:13:10Z |
+| `accessed_at` | Case opened/exported by authorized user | 02:18:30Z |
+| `reconstructed_at` | Conclusion/milestone added post-investigation | 04:10:00Z |
 
-### 11.1. UTC và độ không chắc chắn
+### 11.1. UTC and Uncertainty
 
-Lưu timestamp có ngày, offset/UTC và nguồn; ví dụ `2026-12-01T09:07:00+07:00` tương đương `2026-12-01T02:07:00Z`. Không lưu chỉ “09:07” hoặc tự suy timezone của email/partner.
+Store timestamps with date, offset/UTC, and source—e.g., `2026-12-01T09:07:00+07:00` equals `2026-12-01T02:07:00Z`. Never store just "09:07" or guess email/partner timezones.
 
-- Client clock sai → giữ thời gian client và thời gian server nhận.
-- Queue backlog → không backdate thời điểm phát hiện về timestamp event.
-- Cloud/host clock lệch → lưu sai số và kiểm chứng nguồn đồng bộ.
-- Report của người dùng → ghi “khoảng”, không giả chính xác tới giây.
-- Log bị nghi can thiệp → dùng nguồn đồng hồ và audit độc lập khi có thể.
+- Skewed client clock → retain both client time and server receipt time.
+- Queue backlog → never backdate detection time to event timestamp.
+- Cloud/host clock drift → log drift margins and verify sync sources.
+- User reports → note "approximately," never fabricating second-level accuracy.
+- Suspected log tampering → use independent clocks and audits where feasible.
 
-### 11.2. Timeline bổ sung, không xóa lịch sử
+### 11.2. Append-Only Timeline, No Rewriting History
 
 ```text
 02:07Z DETECTED:
-  SIEM có alert IAM role modified; chưa xác minh trái phép.
+  SIEM alerted IAM role modified; unauthorized status unconfirmed.
 
 02:13Z EVIDENCE_COLLECTED:
-  Giữ cloud audit export cho region-a, time range 01:30–02:10.
-  Region-b data đang thiếu, đánh dấu UNKNOWN.
+  Retained cloud audit export for region-a, range 01:30–02:10.
+  Region-b data missing, marked UNKNOWN.
 
 02:20Z DECISION:
-  Security lead yêu cầu containment với phạm vi principal X.
-  Ops xác nhận tác động tới một batch.
+  Security lead requests containment scoped to principal X.
+  Ops confirms impact on one batch.
 
 03:00Z SECURITY_CHECK:
-  Quyền bị nghi đã được kiểm soát; audit ở region-a mới đủ.
-  Region-b vẫn đang đối chiếu qua nguồn độc lập.
+  Suspect permissions controlled; region-a audits fresh and complete.
+  Region-b still cross-checked via independent source.
 
 04:10Z RECONSTRUCTED:
-  Đối soát audit đối tác cho thấy activity có thể từ 02:02Z.
-  Bổ sung mốc ước lượng; không sửa detected_at=02:07Z.
+  Partner audit reconciliation indicates activity may start 02:02Z.
+  Added estimated milestone; did not alter detected_at=02:07Z.
 ```
 
-Nếu một entry đã ghi sai, tạo **correction** có reference đến entry gốc, lý do, người sửa và mốc, hoặc dùng hệ có version history đầy đủ; tránh sửa trực tiếp không audit.
+If an entry was mislogged, add a **correction** referencing the original entry, rationale, editor, and timestamp, or use version-tracked systems; avoid silent un-audited edits.
 
-## 12. Schema sự kiện audit không làm lộ dữ liệu nhạy cảm
+## 12. Audit Event Schemas Without Leaking Sensitive Data
 
-### 12.1. Ví dụ một sự kiện phân quyền
+### 12.1. Example Authorization Event
 
 ```json
 {
@@ -376,36 +376,36 @@ Nếu một entry đã ghi sai, tạo **correction** có reference đến entry 
 }
 ```
 
-Những định danh là giả định. Log có ý nghĩa tốt khi:
+Identifiers are hypothetical. Good logs:
 
-- Có thể phân biệt **attempt** với **action thành công**, **policy decision** với **enforcement outcome**.
-- Có reference dẫn tới kết quả nghiệp vụ khi cần.
-- Phân nhóm environment/service/region/tenant class mà không phát tán PII.
-- Có source ID và timestamp đủ kiểm tra.
-- Không ghi raw password, cookie, bearer token, private key hoặc payload dữ liệu khách hàng.
+- Distinguish **attempts** from **successful actions**, and **policy decisions** from **enforcement outcomes**.
+- Reference business outcomes where needed.
+- Group by environment/service/region/tenant class without leaking PII.
+- Include verifiable source IDs and timestamps.
+- Omit raw passwords, cookies, bearer tokens, private keys, or customer data payloads.
 
-### 12.2. Data minimization và redaction tại nguồn
+### 12.2. Data Minimization and Redaction at Source
 
-Một trường log kiểu `request_headers` có thể chứa `Authorization`, `Cookie`, mã session hoặc dữ liệu cá nhân. Không đưa toàn bộ headers vào logs chỉ để “giữ thêm bằng chứng”. Nên xây allowlist trường an toàn, che bí mật theo quy tắc và cung cấp công cụ tra cứu có phân quyền khi điều tra chính đáng.
+A log field like `request_headers` can contain `Authorization`, `Cookie`, session IDs, or personal data. Never log full headers just "for extra evidence." Build safe-field allowlists, mask secrets by rule, and provide access-controlled lookup tools for legitimate investigations.
 
-**Không phải hash mọi trường nhạy cảm là ẩn danh.** Trường ít entropy (số điện thoại, email) có thể đoán/đối chiếu; hãy xét tokenization, reference IDs, HMAC có quản lý khóa hoặc masking tùy chính sách dữ liệu. Cũng cần xét log message do đối tượng ngoài kiểm soát gửi vào có thể cố tình chèn nội dung để gây nhầm lẫn; UI và export phải coi nội dung event là **dữ liệu không tin cậy**, không phải lệnh phải thực hiện.
+**Hashing sensitive fields does not automatically anonymize them.** Low-entropy fields (phone numbers, emails) can be guessed/matched; evaluate tokenization, reference IDs, key-managed HMAC, or masking per data policy. Also remember log messages from untrusted inputs may inject misleading content; UIs and exports must treat event content as **untrusted data**, never executable commands.
 
-## 13. Bảo toàn đầy đủ: presence, freshness, completeness
+## 13. Complete Preservation: Presence, Freshness, Completeness
 
-Không có sự kiện xấu không đồng nghĩa không có hành vi xấu nếu **nguồn cần giám sát đã im lặng**.
+Zero bad events does not mean zero misconduct if the **monitored source went silent**.
 
-| Thuộc tính | Câu hỏi | Cách kiểm tra |
+| Property | Question | How to Verify |
 | --- | --- | --- |
-| **Presence** | Nguồn kỳ vọng có còn xuất hiện? | Inventory và heartbeat/source count |
-| **Freshness** | Event mới tới sau bao lâu? | Last event time, ingest lag, queue age |
-| **Completeness** | Có đủ vùng/account/tenant/event class và không bị drop? | Expected partitions, drop counters, reconciliation |
-| **Integrity** | Event đã thu có bị sửa không? | Digest/signature/tamper controls theo kiến trúc |
-| **Routing** | Alert có thực sự tới Security/on-call? | End-to-end notification canary, receiver audit |
-| **Access audit** | Ai đọc hoặc xuất evidence? | Independent case audit trail |
+| **Presence** | Are expected sources still appearing? | Inventory and heartbeats/source counts |
+| **Freshness** | How quickly do new events arrive? | Last event time, ingest lag, queue age |
+| **Completeness** | Are all regions/accounts/tenants/event classes present with zero drops? | Expected partitions, drop counters, reconciliation |
+| **Integrity** | Were collected events altered? | Digests/signatures/tamper controls per architecture |
+| **Routing** | Do alerts actually reach Security/on-call? | E2E notification canaries, receiver audits |
+| **Access audit** | Who read or exported evidence? | Independent case audit trail |
 
-### 13.1. PromQL: nguồn heartbeat đã ngừng
+### 13.1. PromQL: Heartbeat Stopped
 
-Giả sử mỗi nguồn audit gửi timestamp heartbeat theo metric `security_audit_heartbeat_timestamp_seconds`:
+Suppose each audit source emits heartbeat timestamps in `security_audit_heartbeat_timestamp_seconds`:
 
 ```promql
 time() -
@@ -415,7 +415,7 @@ security_audit_heartbeat_timestamp_seconds{
 } > 300
 ```
 
-Nếu series biến mất hoàn toàn, phép so sánh có thể không tạo kết quả. Bổ sung kiểm tra absence:
+If the series vanishes completely, the comparison may return nothing. Add an absence check:
 
 ```promql
 absent_over_time(
@@ -426,85 +426,85 @@ absent_over_time(
 )
 ```
 
-**Giới hạn quan trọng:** nếu selector có nhiều region, `absent_over_time` chỉ báo khi **toàn nhóm không có mẫu**; mất một region trong số nhiều region có thể không được phát hiện. Phải có expected-source inventory và kiểm tra từng partition, freshness theo label phù hợp. Ngưỡng 300 giây/10 phút chỉ minh họa, không phải tiêu chuẩn bắt buộc.
+**Critical limitation:** if the selector spans multiple regions, `absent_over_time` fires only when **every series disappears**; losing one region among many can go unnoticed. Maintain expected-source inventory and check per partition and freshness label. Thresholds of 300s/10m are illustrative, not mandatory standards.
 
-### 13.2. So sánh nguồn độc lập
+### 13.2. Comparing Independent Sources
 
-Nếu cloud audit đi qua cùng account/role bị nghi, có thể bổ sung IdP logs, partner access logs, domain outcomes, artifact provenance, audit lưu ở account tách biệt hoặc synthetic có scope phù hợp. **Hai dashboard đọc cùng backend không phải hai nguồn độc lập**.
+If cloud audits traverse the same suspect account/role, supplement with IdP logs, partner access logs, domain outcomes, artifact provenance, isolated-account audits, or scoped synthetics. **Two dashboards querying one backend are not two independent sources.**
 
-Nơi không thể lấy nguồn độc lập ngay, ghi trạng thái **UNKNOWN / VISIBILITY DEGRADED**, mức tác động có thể ảnh hưởng tới kết luận và người chịu trách nhiệm khôi phục logging.
+Where independent sources cannot be obtained immediately, log **UNKNOWN / VISIBILITY DEGRADED**, potential impact on conclusions, and who owns restoring logging.
 
-## 14. Thiết lập quyền truy cập hồ sơ: need-to-know, least privilege, separation of duties
+## 14. Case Access Controls: Need-to-Know, Least Privilege, Separation of Duties
 
-Một phòng họp incident có thể có hàng chục người cần biết service đang bị ảnh hưởng. Điều đó không có nghĩa mọi người cần xem **dữ liệu khách hàng, thông tin danh tính nghi vấn, access logs chi tiết hoặc chứng cứ forensic**.
+An incident bridge may include dozens of people tracking service impact. That does not mean everyone needs access to **customer data, suspect identities, detailed access logs, or forensic evidence**.
 
-### 14.1. Các cấp hồ sơ gợi ý
+### 14.1. Suggested Record Tiers
 
-| Cấp | Nội dung | Phạm vi truy cập |
+| Tier | Content | Access Scope |
 | --- | --- | --- |
-| **Operational status** | Incident ID, triệu chứng, service impact, severity, owner, next update | Người tham gia ứng phó theo chức năng |
-| **Restricted investigation summary** | Các phát hiện security đã kiểm chứng, phạm vi kỹ thuật, evidence refs | IC, SIL, SRE leads và các owner cần biết |
-| **Raw evidence** | Audit exports, session metadata, dump, thông tin nhạy cảm | Nhóm thu thập/điều tra được phê duyệt |
-| **Privacy/legal material** | Phân loại dữ liệu, đánh giá nghĩa vụ, dữ liệu cần quyền riêng | Legal/Privacy và vai trò được ủy quyền |
-| **External communications artifact** | Nội dung được phê duyệt cho khách hàng/đối tác/bên ngoài | Communications và người có thẩm quyền công bố |
+| **Operational status** | Incident ID, symptoms, service impact, severity, owner, next update | Functional responders |
+| **Restricted investigation summary** | Verified security findings, technical scope, evidence refs | IC, SIL, SRE leads, and owners with need-to-know |
+| **Raw evidence** | Audit exports, session metadata, dumps, sensitive data | Approved collection/investigation team |
+| **Privacy/legal material** | Data classification, obligation assessments, privileged material | Legal/Privacy and authorized roles |
+| **External communications artifact** | Approved customer/partner/public wording | Communications and publishing authorities |
 
-Phân cấp phải dựa vào **data classification và nhiệm vụ thực tế**, không chỉ chức danh. Một SRE có thể cần xem time series và service audit đã làm sạch để phục hồi, nhưng không cần đọc toàn bộ bảng khách hàng nghi bị truy cập.
+Tiering must follow **data classification and actual duties**, not job titles alone. An SRE may need sanitized time series and service audits to recover, without reading entire customer tables potentially accessed.
 
-### 14.2. Ma trận quyền gợi ý
+### 14.2. Suggested Permission Matrix
 
-| Vai trò | Xem status | Xem summary restricted | Xem raw evidence | Export/chuyển giao | Đổi policy/retention |
+| Role | View Status | View Restricted Summary | View Raw Evidence | Export/Transfer | Change Policy/Retention |
 | --- | --- | --- | --- | --- | --- |
-| Incident Commander | Có | Theo nhiệm vụ | Theo ủy quyền, thường hạn chế | Qua người phê duyệt | Không mặc định |
-| Security Incident Lead | Có | Có | Có trong phạm vi case | Theo policy | Phê duyệt hoặc tham gia, không nhất thiết thực thi |
-| Forensics/Evidence Lead | Có | Có | Có theo vụ việc | Có thẩm quyền và audit | Không mặc định tự duyệt cả quyền |
-| SRE/Ops Lead | Có | Theo nhu cầu phục hồi | Chỉ phần được cấp | Thường dùng bản trích/redacted | Không mặc định |
-| Data/Privacy Owner | Có | Theo loại dữ liệu | Phần dữ liệu thuộc trách nhiệm | Theo quy trình dữ liệu | Không mặc định |
-| Communications/Support | Có | Chỉ thông tin đã duyệt | Không mặc định | Chỉ thông điệp được phê duyệt | Không |
-| Người ngoài incident | Theo chính sách | Không | Không | Không | Không |
-| Storage/Platform Admin | Quyền kỹ thuật cần thiết | Tránh truy cập nội dung nếu không cần | Không vì “admin” mà mặc nhiên được xem | Qua quy trình | Chỉ trong thẩm quyền, có audit |
+| Incident Commander | Yes | Per duty | Per delegation, usually limited | Via approver | Not by default |
+| Security Incident Lead | Yes | Yes | Yes within case scope | Per policy | Approves or participates, not necessarily executes |
+| Forensics/Evidence Lead | Yes | Yes | Yes per case | Authorized with audits | Should not self-approve all privileges |
+| SRE/Ops Lead | Yes | Per recovery need | Granted subset only | Typically excerpts/redacted | Not by default |
+| Data/Privacy Owner | Yes | Per data type | Responsible data slice | Per data workflow | Not by default |
+| Communications/Support | Yes | Approved info only | Not by default | Approved messages only | No |
+| Non-incident staff | Per policy | No | No | No | No |
+| Storage/Platform Admin | Needed technical rights | Avoid content access unless required | Admin status never grants blanket read | Via workflow | Within authority, audited |
 
-Đây là bảng **định hướng**, không phải ACL triển khai cố định. Hệ thống phải hỗ trợ giải quyết truy cập theo **case, environment, dữ liệu, thời gian và mục đích** khi cần. Phân tách quản trị hạ tầng với quyền xem nội dung được mã hóa nếu kiến trúc cho phép.
+This table is **directional**, not a fixed ACL deployment. Systems should resolve access by **case, environment, data, time, and purpose** as needed. Separate infrastructure administration from reading encrypted contents where architecture allows.
 
-## 15. Quyền xem cần được kiểm chứng bằng hệ thống, không chỉ policy trên giấy
+## 15. Access Must Be System-Enforced, Not Just Policy on Paper
 
-### 15.1. Các kiểm soát thiết thực
+### 15.1. Practical Controls
 
-1. **MFA và danh tính cá nhân** khi truy cập kho hồ sơ, hạn chế tài khoản chung.
-2. **Case-specific membership:** chỉ người được giao việc cho incident hoặc điều tra.
-3. **Role và attribute-based access:** phân loại tài liệu, vùng dữ liệu, purpose, thời hạn.
-4. **Session timeout, re-authentication** khi xuất dữ liệu đặc biệt nhạy cảm.
-5. **Audit đọc/tra cứu/export, thay đổi ACL, download và chia sẻ link**.
-6. **Tách quyền sửa metadata, xóa/hủy evidence, thay retention và phê duyệt export**.
-7. **Review/expiry access** khi đổi ca, chuyển nhóm hoặc đóng incident.
-8. **Tránh link công khai:** signed links nếu dùng phải ngắn hạn, scope hẹp và có quản lý phát tán.
-9. **Mã hóa và quản lý khóa** với quyền tách biệt thích hợp.
-10. **Kiểm thử truy cập bị từ chối** bằng tài khoản thử nghiệm được cấp phép, không mở raw evidence ra ngoài để chứng minh.
+1. **MFA and individual identities** for case vaults; minimize shared accounts.
+2. **Case-specific membership:** only responders assigned to the incident/investigation.
+3. **Role- and attribute-based access:** document classification, data region, purpose, duration.
+4. **Session timeouts and re-authentication** for exporting highly sensitive data.
+5. **Audits on reads/queries/exports, ACL edits, downloads, and link sharing**.
+6. **Separate duties across metadata edits, evidence deletion, retention edits, and export approvals**.
+7. **Access review/expiry** upon shift handoff, team change, or incident closure.
+8. **Avoid public links:** if signed links are used, keep short TTLs, narrow scope, and distribution tracking.
+9. **Encryption and key management** with properly separated permissions.
+10. **Test access denials** using authorized test accounts rather than opening raw evidence to prove controls.
 
-### 15.2. Quyền xem, quyền export và quyền chia sẻ là ba việc khác nhau
+### 15.2. Viewing, Exporting, and Sharing Are Three Distinct Permissions
 
-Một người có thể được **xem** sự kiện audit trên giao diện nhưng không có quyền **tải toàn bộ dataset**, chuyển tới hệ ngoài hoặc mời người khác vào hồ sơ. Nếu sản phẩm không phân tách các quyền này, cần kiểm soát bù và đánh giá rủi ro trước khi đưa dữ liệu nhạy cảm vào.
+Someone allowed to **view** audit events in a UI must not necessarily be allowed to **download entire datasets**, send data externally, or invite others to the case. If tooling cannot split these rights, implement compensating controls and assess risk before storing sensitive data there.
 
-## 16. Break-glass access khi cần khẩn nhưng không được mở quyền vô hạn
+## 16. Break-Glass Access: Available in Emergencies Without Infinite Scope
 
-Tình huống nghi IdP/SSO bị ảnh hưởng có thể khiến người trực không vào được kho chứng cứ. Có thể cần đường **break-glass được chuẩn bị trước**, không phải tạo tài khoản admin chung không kiểm soát vào phút cuối.
+Suspected IdP/SSO compromise might lock responders out of evidence vaults. Pre-built **break-glass paths** are needed rather than creating untracked last-minute admin accounts.
 
-### 16.1. Quy trình mẫu
+### 16.1. Sample Workflow
 
-- Trigger cụ thể: SSO hỏng, security incident cần truy cập khẩn, không có phương án bình thường.
-- Xác minh danh tính người yêu cầu qua kênh độc lập hoặc cơ chế policy đã duyệt.
-- Người phê duyệt/ủy quyền và mục đích, scope tài liệu/tác vụ.
-- Quyền tối thiểu đủ thực hiện, thời hạn ngắn, audit đầy đủ.
-- Với hành động rủi ro cao, **dual control** khi phù hợp: một người đề xuất, người khác phê duyệt.
-- Sau truy cập, review/export log, thu hồi quyền tạm và cập nhật case.
-- Nếu cơ chế break-glass dùng cùng identity issuer/credential nghi bị lộ, phải đánh giá lại tính an toàn và chọn đường dự phòng được phê duyệt.
+- Specific trigger: SSO down, urgent security incident access needed, normal paths unavailable.
+- Verify requester identity via independent channel or approved policy mechanism.
+- Authorized approver, documented purpose, and scoped resources/actions.
+- Minimal sufficient permissions, short lifetime, full auditing.
+- For high-risk actions, **dual control** when appropriate: one proposer, another approver.
+- Post-access: review/export logs, revoke temporary rights, and update the case.
+- If break-glass relies on the same suspect identity issuer/credentials, re-evaluate safety and switch to approved backup paths.
 
-### 16.2. Không đặt expiry một cách mù quáng
+### 16.2. Do Not Set Expiries Blindly
 
-Quyền khẩn để **đọc evidence** có thể được thiết kế hết hạn ngắn và cần gia hạn. Nhưng **preservation hold** đối với bằng chứng không nên tự hết hạn theo thời gian truy cập của người xử lý. Phân biệt **expiry của người được quyền xem** với **retention/hold của dữ liệu**; hai policy do những chủ thể khác nhau quyết định.
+Emergency **evidence-reading rights** can carry short expiries requiring renewal. Yet **preservation holds** on evidence must never auto-expire with a responder's access grant. Separate **viewer grant expiry** from **data retention/hold**; different owners govern those two policies.
 
-## 17. Quyền truy cập phải có log audit độc lập và có thể kiểm tra
+## 17. Access Permissions Need Independent, Auditable Logs
 
-### 17.1. Sự kiện audit hồ sơ
+### 17.1. Case Audit Event
 
 ```json
 {
@@ -524,44 +524,44 @@ Quyền khẩn để **đọc evidence** có thể được thiết kế hết h
 }
 ```
 
-Nên có dữ liệu kiểm chứng **attempt bị từ chối**, không chỉ log thao tác thành công. Với audit này, không cần ghi nội dung file vào mỗi event; chỉ cần reference và metadata theo policy. Trường actor phải truy được danh tính qua hệ có quyền, không bắt buộc lộ tên/email đầy đủ tới mọi người.
+Ensure **denied attempts** are logged too, not just successes. This audit need not embed file contents in every event—only references and policy metadata. Actor fields should map back to real identities in authorized tools without exposing full names/emails universally.
 
-### 17.2. Những hành vi phải được cảnh báo hoặc xem xét
+### 17.2. Behaviors That Must Alert or Trigger Review
 
-- Người ngoài case liên tục thử mở bằng chứng.
-- Quyền export được cấp rộng trước khi tải một lượng lớn.
-- Link chia sẻ được tạo cho nhóm hoặc miền không được duyệt.
-- Hồ sơ bị tải hàng loạt ngoài mục đích điều tra đã đăng ký.
-- Retention/hold/ACL thay đổi trong khi incident còn mở.
-- Audit truy cập hồ sơ im lặng bất thường.
-- Account break-glass dùng nhưng không có incident/approval tương ứng.
-- Người đã rời nhóm vẫn giữ quyền truy cập case cũ.
+- Staff outside the case repeatedly trying to open evidence.
+- Broad export permissions granted right before bulk downloads.
+- Share links generated for unapproved groups or domains.
+- Bulk case downloads inconsistent with registered investigative purpose.
+- Retention/hold/ACL changes while an incident remains open.
+- Case access audits going unusually silent.
+- Break-glass account usage without a matching incident/approval.
+- Former team members retaining access to old cases.
 
-Cần baseline và ngữ cảnh: Forensics có thể xuất file lớn hợp lệ; không coi mọi bulk export là ác ý. Tuy vậy, truy cập tới dữ liệu nhạy cảm ngoài approval vẫn cần Security/Privacy triage.
+Baselines and context matter: Forensics may legitimately run large exports; do not assume every bulk export is malicious. Even so, unapproved access to sensitive data warrants Security/Privacy triage.
 
-## 18. Redaction, bản trích và quản lý dữ liệu cá nhân
+## 18. Redaction, Excerpts, and Managing Personal Data
 
-Một bản điều tra nội bộ có thể có IP, ID người dùng, tên khách hàng hoặc payload giao dịch. Khi chia sẻ rộng, nên tạo **bản dẫn xuất với tối thiểu dữ liệu cần thiết**, giữ bản gốc trong kho hạn chế quyền.
+Internal investigations can involve IPs, user IDs, customer names, or transaction payloads. For broader sharing, generate **minimum-necessary derived artifacts** while locking originals in restricted vaults.
 
-### 18.1. Ba bước của redaction có thể kiểm chứng
+### 18.1. Three Steps of Verifiable Redaction
 
-1. **Chọn mục đích và người nhận:** người xem cần thông tin nào để quyết định, xử lý hay truyền thông?
-2. **Tạo bản dẫn xuất có bảo vệ:** che dữ liệu nhạy cảm theo loại, không sửa bản gốc; đánh dấu source evidence ID và version/redaction policy.
-3. **Kiểm tra và phê duyệt:** người được ủy quyền xác nhận không còn dữ liệu lộ qua metadata, hidden layers, attachments, filename, thumbnail hoặc nội dung trích; ghi export/recipient audit.
+1. **Define purpose and recipients:** what information do viewers actually need to decide, act, or communicate?
+2. **Create a protected derivative:** mask sensitive fields by type without altering the original; tag source evidence ID and redaction version/policy.
+3. **Verify and approve:** an authorized reviewer confirms no leaks remain in metadata, hidden layers, attachments, filenames, thumbnails, or excerpt text; log export/recipient audits.
 
-**Dán hình chữ nhật đen lên ảnh/PDF không nhất thiết xóa được văn bản bên dưới.** Chỉ dùng công cụ redaction được kiểm chứng trước khi phát tài liệu. Hệ thống phải coi file làm việc và bản đã redact là **hai artifact khác nhau** với reference riêng.
+**Drawing black boxes over images/PDFs does not necessarily erase underlying text.** Use tested redaction tools prior to release. Systems must treat working files and redacted outputs as **separate artifacts** with distinct references.
 
-### 18.2. Ví dụ nội dung trước/sau xử lý
+### 18.2. Pre/Post-Processing Example
 
 ```text
-RAW (chỉ lưu trong kho hạn chế quyền):
+RAW (stored strictly in access-controlled vault):
   user_email = [sensitive-original]
   customer_order_id = [sensitive-original]
   actor_ref = principal-742
   action = read_order
   outcome = denied
 
-REDACTED (cho IC/Ops khi phù hợp):
+REDACTED (for IC/Ops when appropriate):
   customer_ref = restricted-customer-reference
   order_ref = restricted-order-reference
   actor_class = privileged_service_principal
@@ -570,56 +570,56 @@ REDACTED (cho IC/Ops khi phù hợp):
   evidence_ref = EVD-2026-042
 ```
 
-Bản raw mẫu cố ý không dùng dữ liệu cá nhân thật. Trong production, việc thay thế bằng reference phải đảm bảo nhóm có quyền có thể đối chiếu có kiểm soát, nhóm không có quyền không thể suy ra bản gốc dễ dàng.
+The raw sample intentionally avoids real personal data. In production, reference substitution must let authorized teams resolve entities under control while preventing unauthorized viewers from easily inferring originals.
 
-### 18.3. Data minimization khác phá chứng cứ
+### 18.3. Data Minimization Differs from Destroying Evidence
 
-Đừng xóa/chỉnh raw evidence chỉ để giảm rủi ro chia sẻ; hãy **hạn chế quyền, mã hóa, retention và tạo bản dẫn xuất**. Nếu phát hiện một log vô tình chứa secret thật, Security phải đánh giá **có cần rotate/revoke** cùng với bảo vệ artifact, không tự dán secret vào nơi khác để nhờ kiểm tra.
+Never delete or alter raw evidence simply to shrink sharing risk; instead **restrict access, encrypt, manage retention, and produce derivatives**. If logs accidentally captured a live secret, Security must evaluate **rotating/revoking** alongside protecting the artifact—never paste the secret elsewhere for checking.
 
-## 19. Retention, legal hold, xóa dữ liệu và nghĩa vụ liên quan
+## 19. Retention, Legal Holds, Data Deletion, and Related Obligations
 
-Nhu cầu giữ bằng chứng và yêu cầu xóa dữ liệu cá nhân có thể gặp nhau. Không có câu trả lời pháp lý chung cho mọi tổ chức.
+Evidence retention needs and personal data deletion obligations can intersect. No single legal rule applies to all organizations.
 
-### 19.1. Cần có policy theo loại và mục đích
+### 19.1. Policies Needed by Type and Purpose
 
-| Loại dữ liệu | Cần quyết định |
+| Data Type | Decisions Needed |
 | --- | --- |
-| Operational logs | Retention phục vụ giám sát, troubleshooting, phát hiện security |
-| Security audit | Thời gian bảo vệ đủ đánh giá hành vi và phục vụ yêu cầu liên quan |
-| Preserved evidence | Giữ theo incident/case và cơ chế hold được phê duyệt |
-| Working copies | Thời hạn ngắn, owner và cách hủy an toàn sau khi không còn cần |
-| Derived/redacted reports | Phân loại, người nhận và lịch sử phát hành |
-| Legal hold material | Người có thẩm quyền ban hành/gỡ hold, audit quyết định |
-| Third-party reports | Hợp đồng, quyền sở hữu, phân vùng dữ liệu và xóa/chuyển giao |
-| Backups | Retention, restoration isolation, dữ liệu được giữ trong bản backup |
+| Operational logs | Retention for monitoring, troubleshooting, security detection |
+| Security audits | Protection duration sufficient for behavioral review and obligations |
+| Preserved evidence | Retention tied to incident/case and approved hold mechanics |
+| Working copies | Short TTLs, owners, and secure disposal once no longer needed |
+| Derived/redacted reports | Classification, recipients, and release history |
+| Legal hold material | Authority to issue/lift holds and decision audits |
+| Third-party reports | Contracts, ownership, data partitioning, and deletion/transfer |
+| Backups | Retention, restoration isolation, and data held inside backups |
 
-**Không tự đặt “giữ log 90 ngày” hoặc “xóa ngay sau incident” như luật chung.** Thời hạn phụ thuộc dữ liệu, hợp đồng, ngành, luật và chính sách áp dụng; Privacy/Legal/Records Management chịu trách nhiệm xác định khi cần.
+**Never invent "keep logs 90 days" or "delete right after the incident" as universal rules.** Durations depend on data, contracts, industry, law, and policy; Privacy/Legal/Records Management govern where applicable.
 
-### 19.2. Quy trình đặt/gỡ preservation hold
+### 19.2. Placing/Lifting Preservation Holds
 
-1. Có lý do vụ việc/cơ sở thẩm quyền và đối tượng dữ liệu rõ.
-2. Chỉ định người phê duyệt, người quản lý và hệ thống lưu.
-3. Ghi phạm vi, nguồn, thời gian, retention/hủy dự kiến.
-4. Áp hold đúng mục tiêu, xác nhận hiệu lực và quyền thay đổi.
-5. Review định kỳ, tránh giữ vô hạn không có căn cứ.
-6. Khi đủ điều kiện, gỡ theo quyết định được ghi, xử lý bản gốc và bản sao theo policy.
-7. Audit cả quá trình, kể cả thay đổi do quản trị hệ thống.
+1. Clear case justification/authority and target data scope.
+2. Designated approver, custodian, and storage system.
+3. Record scope, sources, timestamps, and expected retention/disposal.
+4. Apply targeted holds; verify enforcement and edit restrictions.
+5. Review periodically to avoid baseless indefinite retention.
+6. When eligible, lift via documented decision, disposing of originals and copies per policy.
+7. Audit the entire lifecycle, including admin changes.
 
-Không để một yêu cầu dọn disk trong lúc outage âm thầm xóa chứng cứ đang thuộc hold.
+Never let a disk-cleanup request during an outage silently delete held evidence.
 
-## 20. Tách quyền Security IR, SRE và Communications trong Incident Command
+## 20. Separating Security IR, SRE, and Communications Rights in Incident Command
 
-Một incident lớn có thể cần ba luồng:
+Major incidents often split into three streams:
 
-- **Security/Forensics:** xem và phân tích raw evidence, xác minh dấu hiệu xâm nhập, phạm vi dữ liệu, chain of custody.
-- **Operations/Domain:** xem telemetry, dữ liệu tổng hợp/đối soát phù hợp, phục hồi SLO và correctness.
-- **Communications/Support:** nhận bản tóm tắt đã duyệt để thông báo, không mặc định xem logs nhạy cảm.
+- **Security/Forensics:** view and analyze raw evidence, confirm intrusion signs, data scope, chain of custody.
+- **Operations/Domain:** view telemetry and suitable aggregated/reconciled data to restore SLOs and correctness.
+- **Communications/Support:** receive approved summaries for messaging without default access to sensitive logs.
 
-### 20.1. Sơ đồ đường chia sẻ
+### 20.1. Sharing Flow Diagram
 
 ```mermaid
 flowchart TD
-    A[Raw logs / cloud audit / restricted evidence] --> B[Evidence vault + chain of custody]
+    A[Raw logs / cloud audits / restricted evidence] --> B[Evidence vault + chain of custody]
     B --> C[Security / Forensics analysis]
     C --> D[Verified findings + uncertainty]
     D --> E[Incident Commander coordination]
@@ -630,477 +630,477 @@ flowchart TD
     G --> J[Customer/partner updates after approval]
 ```
 
-Luồng truyền thông **không** nên đi trực tiếp từ raw dump tới status page. Cần giữ chính xác những điều đã xác minh, mức chắc chắn và phạm vi, không làm chậm thông tin về availability đã biết chỉ vì forensic chưa kết thúc.
+Communication workflows must **not** flow straight from raw dumps to status pages. Keep verified facts, confidence, and scope accurate without stalling known availability updates simply because forensics continues.
 
-### 20.2. Mẫu yêu cầu quyền hồ sơ
+### 20.2. Case Access Request Template
 
 ```text
 Request ID: CASE-ACCESS-024
 Incident: SEC-2026-018
 Requestor role: payments-sre-lead
-Purpose: xác minh callback failures sau containment
+Purpose: verify callback failures post-containment
 Requested scope: sanitized provider auth events, 02:00–03:00Z
-Excluded: customer PII, session token, raw payment payload
-Duration: đến cuối ca ứng phó, review nếu gia hạn
-Approval: Security case owner theo policy
+Excluded: customer PII, session tokens, raw payment payloads
+Duration: end of response shift; review if extended
+Approval: Security case owner per policy
 Access mode: read-only restricted view
 Audit: view and export events required
-Alternative: link tới redacted summary nếu đủ thông tin
+Alternative: link to redacted summary if sufficient
 ```
 
-Người phê duyệt có thể từ chối raw access nhưng cung cấp bản trích **đủ để giải quyết nhiệm vụ**. Tính hiệu quả không đồng nghĩa cấp quyền rộng nhất.
+Approvers may deny raw access while supplying **excerpts sufficient for the task**. Effectiveness never requires granting the broadest privilege.
 
-## 21. Quyết định containment trước khi bảo toàn xong: cách giảm sai lầm
+## 21. Containment Before Preservation Completes: Minimizing Errors
 
-### 21.1. Hai sai lầm đối nghịch
+### 21.1. Two Opposite Mistakes
 
-- **Chờ thu mọi chứng cứ rồi mới chặn rủi ro nghiêm trọng:** có thể làm tăng lộ dữ liệu hoặc phá hoại.
-- **Xóa/rebuild mọi tài nguyên vừa thấy alert:** có thể làm mất chứng cứ, tăng outage và không chặn quyền ở control plane.
+- **Waiting to capture every piece of evidence before blocking severe risk:** expands data leakage or sabotage.
+- **Deleting/rebuilding every asset on an alert:** destroys evidence, deepens outages, and leaves control-plane permissions untouched.
 
-Cách quyết định có điều kiện:
+Conditional decision flow:
 
 ```mermaid
 flowchart TD
-    A[Nghi vấn security + có nguy cơ mất chứng cứ] --> B[Đánh giá rủi ro hiện tại và độ tin cậy]
-    B --> C{Hành vi nguy hiểm đang tiếp diễn với hậu quả lớn?}
-    C -- Có --> D[Containment khẩn theo authority, giữ evidence khả thi không gây chậm nguy hiểm]
-    C -- Chưa rõ/không --> E[Kiểm tra nguồn độc lập, thu evidence quan trọng theo playbook]
-    D --> F[Ghi decision + hạn chế chứng cứ có thể mất]
-    E --> G[Quyết định containment có scope và recovery plan]
-    F --> H[Giám sát hiệu lực + service impact]
+    A[Security suspicion + evidence-loss risk] --> B[Assess current risk and confidence]
+    B --> C{Harmful behavior ongoing with high impact?}
+    C -- Yes --> D[Emergency containment per authority; keep feasible evidence without dangerous delay]
+    C -- Unclear/no --> E[Check independent sources; collect key evidence per playbook]
+    D --> F[Log decision + potentially lost evidence limits]
+    E --> G[Scoped containment decision and recovery plan]
+    F --> H[Monitor effectiveness + service impact]
     G --> H
     H --> I[Security validation + service validation + evidence status]
-    I --> J[IC cập nhật/đóng hoặc giao việc tồn theo policy]
+    I --> J[IC updates/closes or assigns follow-ups per policy]
 ```
 
-### 21.2. Mẫu decision log
+### 21.2. Decision Log Template
 
 ```text
 Decision ID: DEC-SEC-014
 Time (UTC): [timestamp]
-Observed evidence: [refs + mức tin cậy]
+Observed evidence: [refs + confidence]
 Threat: [what can continue, impact if waiting]
 Options:
   A. Containment immediately
   B. Preserve limited volatile evidence first, then contain
   C. Narrower containment + concurrent evidence collection
 Decision: [option + rationale]
-Authority: [Security Lead / IC / change owner theo policy]
+Authority: [Security Lead / IC / change owner per policy]
 Executor: [role]
 Evidence preserved: [IDs, time ranges]
 Evidence potentially lost: [specific types and limitations]
-Customer/data impact: [SLI, queue, integrity and deadlines]
+Customer/data impact: [SLIs, queues, integrity, deadlines]
 Verification: [security effectiveness, logging coverage, user outcomes]
 Review/next action: [owner + time]
 ```
 
-Khi hậu quả đang diễn ra, không tạo quy trình giấy tờ làm trễ phản ứng. Quy định có thể cho phép ghi **tối thiểu tại thời điểm hành động**, bổ sung đầy đủ sau với audit, nhưng không “phê duyệt ngược” giả như đã có approval trước.
+When harm is active, avoid paper bureaucracy that delays reaction. Policies may permit **minimum logging at execution time**, completing full records afterward with audits—yet never "retroactively approve" pretending prior sign-off existed.
 
-## 22. Bảo vệ chứng cứ khi xử lý sự cố cloud, Kubernetes và CI/CD
+## 22. Protecting Evidence Across Cloud, Kubernetes, and CI/CD Incidents
 
-### 22.1. Cloud IAM và control plane
+### 22.1. Cloud IAM and Control Plane
 
-Trong sự cố lạm dụng identity:
+In identity-abuse incidents:
 
-- Ghi actor, action, resource, outcome, time, source, session/credential reference **không có secret value**.
-- Bảo vệ audit về thay đổi policy, assume-role, credential issuance, logging settings.
-- Giữ bản có phạm vi account/region/time rõ, kiểm tra ingestion lag.
-- Rà quyền principal nghi vấn đối với **kho log và cơ chế retention**.
-- Nếu phải revoke ngay, ghi hiện trạng quyền/audit khi an toàn và kiểm chứng phiên/đường tương đương sau đó.
-- Dùng cloud/provider audit hoặc nguồn tách biệt để đối chiếu.
+- Log actors, actions, resources, outcomes, timestamps, sources, session/credential refs **without secret values**.
+- Preserve audits of policy edits, assume-roles, credential minting, and logging settings.
+- Keep clear account/region/time scopes and monitor ingestion lag.
+- Check the suspect principal's permissions against **log vaults and retention settings**.
+- If immediate revocation is needed, record current permissions/audits when safe and check equivalent sessions/paths afterward.
+- Corroborate with cloud/provider audits or isolated sources.
 
-Một access key bị disable **không chứng minh** những sessions đã cấp hoặc keys phụ đều hết hiệu lực. Quy trình Security IR phải đánh giá theo semantics của nhà cung cấp.
+Disabling an access key **does not prove** issued sessions or secondary keys expired. Security IR procedures must follow provider semantics.
 
-### 22.2. Kubernetes và containers
+### 22.2. Kubernetes and Containers
 
-Một lệnh `kubectl delete pod` có thể xóa ephemeral filesystem và connection/process state; controller tạo pod mới từ image/secret hiện tại. Đừng tưởng nó tự loại được IAM role hoặc nguyên nhân security.
+Running `kubectl delete pod` wipes ephemeral filesystems and connection/process state; controllers spin up new pods from existing images/secrets. Never assume it clears IAM roles or security root causes.
 
-Trước thao tác có tính phá hủy nếu còn an toàn:
+Prior to destructive actions when safe:
 
-- Security/Forensics xác định mục cần thu theo playbook.
-- Platform owner nêu pod/node/namespace, image digest, service account, volume và audit references.
-- SRE nêu queue, in-flight requests, idempotency và user impact.
-- IC/SIL quyết định thời điểm và phạm vi isolate/restart.
-- Sau đó kiểm tra pool mới dùng **artifact, identity và cấu hình đủ tin cậy**; xác nhận audit vẫn đến.
+- Security/Forensics define captures per playbook.
+- Platform owners list pod/node/namespace, image digests, service accounts, volumes, and audit refs.
+- SRE outlines queues, in-flight requests, idempotency, and user impact.
+- IC/SIL approve timing and scope of isolate/restart.
+- Verify replacement pools use **trusted artifacts, identities, and configs**; confirm audits still ship.
 
-Không tự chạy công cụ forensic trên cluster production nếu không được ủy quyền; các kỹ thuật lấy memory hoặc disk image có thể gây thay đổi và thu dữ liệu nhạy cảm ngoài phạm vi.
+Never run unauthorized forensic tools in production clusters; memory or disk imaging can alter states and capture out-of-scope sensitive data.
 
-### 22.3. CI/CD và artifact provenance
+### 22.3. CI/CD and Artifact Provenance
 
-Giữ metadata chuỗi **commit → approval → build → artifact/digest → deploy**, cùng runner identity và workflow changes. Không rebuild trên runner bị nghi rồi coi bản mới “sạch”. Khi cần tạm dừng CI/CD vì rủi ro, phải xác định ảnh hưởng tới **đường phát hành bản vá khẩn** và có phương án được kiểm soát.
+Retain metadata linking **commit → approval → build → artifact/digest → deploy**, plus runner identities and workflow edits. Never rebuild on suspect runners assuming outputs are clean. When pausing CI/CD due to risk, evaluate impacts on **emergency patch paths** and keep controlled options open.
 
-### 22.4. Database và đối soát nghiệp vụ
+### 22.4. Databases and Business Reconciliation
 
-Sự kiện `UPDATE` không đúng quyền có thể là bằng chứng integrity incident. Trước khi restore/replay:
+Unauthorized `UPDATE` events may signify an integrity incident. Before restoring/replaying:
 
-- Data owner chọn source of truth và cutoff/watermark.
-- Ghi nguyên trạng và đường dẫn evidence theo policy.
-- Kiểm tra giao dịch hợp lệ phát sinh sau điểm backup.
-- Xác định transaction IDs, idempotency và quan hệ dữ liệu.
-- Không flush queue hoặc xóa DLQ chỉ để làm sạch dashboard.
-- Khôi phục vào đích được đánh giá tin cậy nếu khả thi và theo quyết định được duyệt.
+- Data owner picks source of truth and cutoff/watermark.
+- Preserve current state and evidence paths per policy.
+- Check valid transactions generated after the backup point.
+- Identify transaction IDs, idempotency, and data relations.
+- Never flush queues or delete DLQs just to clean dashboards.
+- Restore into verified trusted targets where feasible under approved decisions.
 
-Hash của backup giúp kiểm tra byte chưa đổi, **không chứng minh trạng thái dữ liệu trong backup vốn đúng**.
+Backup hashes confirm bytes haven't changed, **never that backup contents were originally valid**.
 
-## 23. Truy cập hồ sơ từ xa và chia sẻ với bên thứ ba
+## 23. Remote Case Access and Third-Party Sharing
 
-Một vendor hoặc đối tác có thể giữ log quan trọng. Việc chia sẻ thường xuyên qua email hoặc upload file tùy tiện có thể làm lộ dữ liệu và phá chuỗi quản lý.
+Vendors or partners may hold critical logs. Casual emailing or ad-hoc uploads expose data and break chain of custody.
 
-### 23.1. Điều cần kiểm tra trước khi chia sẻ
+### 23.1. Pre-Sharing Checklist
 
-1. **Mục đích cụ thể:** họ cần log nào để xác minh điều gì?
-2. **Quyền:** hợp đồng, điều khoản xử lý dữ liệu, người phê duyệt Security/Legal/Privacy khi cần.
-3. **Phạm vi:** account/tenant/time range và dữ liệu đã làm sạch.
-4. **Kênh:** nơi trao đổi được duyệt, xác thực người nhận, mã hóa và quản lý access.
-5. **Phiên bản:** original hay redacted derivative; metadata và reference đến nguồn.
-6. **Integrity:** digest/cơ chế kiểm chứng khi cần, audit export.
-7. **Retention/disposition:** bên nhận được giữ bao lâu, cách hủy, có được chia sẻ tiếp không?
-8. **Về lại hồ sơ:** câu trả lời từ đối tác cũng cần source, time, độ tin cậy và nơi lưu phù hợp.
+1. **Specific purpose:** which logs do they need to verify what?
+2. **Authorization:** contracts, data processing terms, Security/Legal/Privacy approvals as needed.
+3. **Scope:** account/tenant/time range and sanitized data.
+4. **Channel:** approved transfer portal, recipient auth, encryption, and access controls.
+5. **Version:** original or redacted derivative; metadata and source references.
+6. **Integrity:** digests/verification checks where fit, export audits.
+7. **Retention/disposition:** how long recipients hold data, disposal rules, onward sharing bans.
+8. **Return to case:** partner responses also need sources, timestamps, confidence, and proper storage.
 
-Không gửi secret đang hoạt động để đối tác “thử lại” trừ khi quy trình chính thức thực sự yêu cầu và đã có kênh bảo mật phù hợp; trong phần lớn tình huống, dùng **key identifier, request ID và audit metadata** là an toàn hơn.
+Never send live secrets for partners to "test again" unless formal workflows strictly demand it over secure channels; usually **key identifiers, request IDs, and audit metadata** are safer.
 
-### 23.2. Nguồn đối tác và clock skew
+### 23.2. Partner Sources and Clock Skew
 
-Partner có thể báo event xảy ra lúc 10:00 theo timezone khác, gửi báo cáo lúc 10:30 và đội bạn nhận lúc 10:35. Cần giữ cả event time do partner khai báo và receipt time đáng tin, không tự coi một mốc chính xác đến giây là đã được kiểm chứng. Ghi SLA nguồn và giới hạn phía đối tác.
+A partner might report an event at 10:00 in another timezone, send a report at 10:30, and your team receives it at 10:35. Keep both partner-reported event time and trustworthy receipt time, avoiding treating an unverified clock as second-accurate. Log source SLAs and partner-side limitations.
 
-## 24. Kết hợp bằng chứng và status sự cố mà không lộ điều tra
+## 24. Combining Evidence and Incident Status Without Leaking Investigation Details
 
-Security Incident Lead có thể vẫn đang xác minh liệu dữ liệu có bị truy cập trái quyền. Trong khi đó Ops đã biết callback thanh toán đang trễ và cần cập nhật cho người dùng. Hai việc có thể diễn ra song song.
+Security Incident Lead may still be confirming unauthorized data reads while Ops already knows payment callbacks lag and must update users. Both tracks proceed in parallel.
 
-### 24.1. Mẫu nội bộ
+### 24.1. Internal Template
 
 ```text
 Incident ID: SEC-... / INC-...
-Detected at: [UTC + nguồn có thể hành động]
+Detected at: [UTC + actionable source]
 Security state: [suspected / contained / investigation ongoing]
 Service state: [degraded / mitigating / recovered]
 Evidence state: [preservation in progress / secured / missing sources]
 
 OBSERVED
-- [Actions, outcomes, time ranges và evidence references]
-- [SLI/domain impact đã xác minh]
+- [Actions, outcomes, time ranges, and evidence references]
+- [Verified SLI/domain impact]
 
 SUSPECTED / UNKNOWN
-- [Actor/credential/data scope chưa xác minh]
+- [Unverified actor/credential/data scope]
 - [Missing logs, clock skew, audit lag]
 
 DECISIONS
-- [Containment/recovery actions, authority, timestamp]
-- [Evidence access/restrictions và owner]
+- [Containment/recovery actions, authority, timestamps]
+- [Evidence access/restrictions and owner]
 
 NEXT
 - Security: [verification + deadline]
-- Ops/Data: [SLI, reconciliation + deadline]
+- Ops/Data: [SLIs, reconciliation + deadline]
 - Evidence: [collection/access audit + deadline]
 - Comms: [approved update time and channel]
 ```
 
-### 24.2. Thông báo bên ngoài
+### 24.2. External Notifications
 
-Thông điệp công khai cần tập trung vào **tác động và chỉ dẫn đã xác minh**, có người có thẩm quyền phê duyệt. Không công bố bản raw audit, IOC nhạy cảm, tên nghi phạm, PII hoặc khẳng định “không có dữ liệu bị ảnh hưởng” khi chưa đủ chứng cứ. Nếu nghĩa vụ thông báo liên quan loại dữ liệu hoặc pháp luật áp dụng, cần tham gia của Privacy/Legal và ghi mốc thời gian quyết định.
+Public updates must focus on **verified impacts and guidance**, approved by authorized leaders. Never disclose raw audits, sensitive IOCs, suspect names, PII, or claim "no data affected" prematurely. If notification obligations apply under data classes or laws, involve Privacy/Legal and timestamp decisions.
 
-## 25. Đo hiệu quả bảo vệ bằng chứng và truy cập hồ sơ
+## 25. Measuring Evidence Protection and Case Access Effectiveness
 
-Chỉ số không nên khiến đội “thu càng nhiều dữ liệu càng tốt”. Cần đánh giá tính liên quan, quyền, chi phí và rủi ro.
+Metrics must never incentivize teams to "hoard as much data as possible." Evaluate relevance, authorization, cost, and risk.
 
-| Chỉ số | Ý nghĩa | Giới hạn |
+| Metric | Meaning | Limitations |
 | --- | --- | --- |
-| **Expected-source coverage** | Bao nhiêu nguồn audit theo inventory đang được thu | Không chứng minh nội dung mọi event đúng |
-| **Ingestion freshness** | Event chậm nhất và độ trễ nhận | Một average che mất một vùng hỏng |
-| **Evidence preservation coverage** | Các nguồn cần cho câu hỏi điều tra đã được giữ | Không khẳng định phạm vi điều tra đầy đủ |
-| **Integrity verification rate** | Bản có digest/cơ chế integrity được kiểm tra | Hash không xác minh nguồn trước khi thu |
-| **Access-review completeness** | Hồ sơ còn quyền đúng người, có review và expiry | Review trên giấy không thay enforcement |
-| **Unauthorized access attempts** | Số lần bị chặn/điều tra khi truy cập case | Một lần có thể là nhầm vai trò, không tự chứng minh ác ý |
-| **Export traceability** | Các lần xuất/chia sẻ có reference, approval và người nhận | Không bảo đảm bên nhận bảo quản nếu thiếu hợp đồng/cơ chế |
-| **Time to relevant evidence** | Từ triage đến lúc analyst có chứng cứ cần thiết | Nhanh không đồng nghĩa thu đúng scope |
-| **Restoration validation** | Bài kiểm thử phục hồi audit/archive/ACL đạt | DR drill cần so với failure domain thật |
-| **Retention exceptions** | Số hold/exception chưa có owner hoặc chưa review | Không đòi mọi hold phải tự hết hạn |
+| **Expected-source coverage** | Share of inventoried audit sources actively collecting | Does not prove every event payload is right |
+| **Ingestion freshness** | Slowest event and ingestion lag | Averages hide single broken regions |
+| **Evidence preservation coverage** | Required sources for investigative questions retained | Does not guarantee complete investigation scope |
+| **Integrity verification rate** | Copies with checked digests/integrity mechanisms | Hashes do not validate pre-collection sources |
+| **Access-review completeness** | Cases holding valid membership with reviews and expiries | Paper reviews cannot substitute for enforcement |
+| **Unauthorized access attempts** | Blocked/investigated case access attempts | Single hit may be role confusion, not malice |
+| **Export traceability** | Exports/shares carrying references, approvals, and recipients | Does not guarantee recipient handling absent contracts |
+| **Time to relevant evidence** | From triage to analyst holding needed evidence | Speed does not equal right scope |
+| **Restoration validation** | Passed audit/archive/ACL recovery drills | DR drills must reflect real failure domains |
+| **Retention exceptions** | Unowned or unreviewed holds/exceptions | Not every hold should auto-expire |
 
-### 25.1. Ví dụ coverage với nhiều nguồn
+### 25.1. Multi-Source Coverage Example
 
-Một dịch vụ có 12 nguồn audit bắt buộc theo inventory. Trong 15 phút kiểm tra:
+A service has 12 mandatory inventoried audit sources. Over a 15-minute check:
 
-- 9 nguồn gửi mới và đủ điều kiện freshness.
-- 2 nguồn có heartbeat nhưng ingestion trễ quá mức.
-- 1 nguồn không có log và heartbeat.
+- 9 sources ship fresh data meeting freshness thresholds.
+- 2 sources show heartbeats yet suffer excessive ingestion lag.
+- 1 source lacks both logs and heartbeats.
 
-Nếu chỉ định nghĩa “đạt freshness” là usable, tỷ lệ coverage là:
+Defining "meets freshness" as usable, coverage equals:
 
 \[
 \mathrm{Fresh\ coverage} = \frac{9}{12} \times 100\% = 75\%.
 \]
 
-**75% không nghĩa 75% sự kiện bảo mật được thu.** Một trong 3 nguồn không đạt có thể chứa toàn bộ audit của account nhạy cảm. Cần báo **nguồn nào thiếu, rủi ro của từng nguồn, owner, thời điểm mất và khả năng kiểm chứng độc lập**, không chỉ tổng tỷ lệ.
+**75% does not mean 75% of security events were captured.** One of the 3 failing sources might cover the most sensitive account. Report **which sources are missing, per-source risk, owners, drop timestamps, and independent checks**, not just an aggregate percentage.
 
-### 25.2. Đừng dùng KPI để khuyến khích xóa hồ sơ sớm
+### 25.2. Do Not Use KPIs That Pressure Early Deletion
 
-Một chỉ số “số lượng case đóng” có thể gây áp lực bỏ qua khoảng mù hoặc thu hẹp retention quá mức. Tương tự, yêu cầu ghi log chi tiết mọi payload có thể gây lộ thông tin. Mục tiêu là **chứng cứ đủ để ra quyết định, được bảo vệ phù hợp và quản trị có trách nhiệm**.
+A "cases closed" KPI can pressure teams to ignore blind spots or slash retention. Likewise, demanding full payload logging risks leaks. The aim is **decision-grade evidence, properly protected and responsibly governed**.
 
-## 26. Case study A: nhật ký cloud biến mất đúng lúc nghi có truy cập trái quyền
+## 26. Case Study A: Cloud Logs Vanish During Suspected Unauthorized Access
 
-### 26.1. Bối cảnh giả định
+### 26.1. Hypothetical Background
 
-Một nền tảng dùng cloud IAM để quản lý tài nguyên và data export. Cloud audit được gửi về SIEM tập trung; security dashboard chỉ hiển thị những event đã ingest. Một principal đặc quyền bị ghi nhận đọc metadata secret, sau đó audit của một account im lặng. API người dùng vẫn xanh.
+A platform uses cloud IAM for resources and data exports. Cloud audits ship to a central SIEM; security dashboards show only ingested events. A privileged principal reads secret metadata, then audits from one account go quiet. User APIs remain green.
 
-**Tất cả dữ liệu và mốc trong case study là giả định đào tạo.**
+**All data and milestones below are hypothetical for training.**
 
-| Mốc UTC | Tín hiệu | Hướng ứng phó |
+| UTC Milestone | Signal | Response Approach |
 | --- | --- | --- |
-| **09:00** | Cloud audit nhận event đều từ 4 account/2 region | Baseline expected source inventory |
-| **09:04** | Principal sửa trust policy ngoài approval đã biết | Security triage, chưa khẳng định compromise |
-| **09:06** | Secret metadata được đọc từ runtime ngoài inventory | Củng cố nghi vấn; đối chiếu issuer |
-| **09:08** | SIEM nhận event cuối cùng từ account C | Chưa biết logging ngừng tại nguồn hay pipeline |
-| **09:11** | Watchdog báo account C thiếu audit mới | Đánh dấu visibility degraded, không tô xanh |
-| **09:13** | Security on-call ACK, gọi SRE/Cloud owner và IC | Hai luồng bảo mật và observability |
-| **09:16** | Cloud audit control plane cho thấy cấu hình logging thay đổi | Phân biệt hành động được phép hay trái phép |
-| **09:18** | Forensics xác định exports cần giữ ở nguồn/kho độc lập | Không xóa/sửa cấu hình trước khi đánh giá khi an toàn |
-| **09:21** | SIL duyệt containment phạm vi quyền rủi ro | Bảo vệ khỏi hoạt động tiếp diễn |
-| **09:25** | Cloud/SRE khôi phục đường logging theo change đã được duyệt | Kiểm tra source-to-receiver và notification |
-| **09:36** | Từ một nguồn audit khác xác nhận thêm IAM event | Bổ sung timeline, không kết luận mọi event đã thu đủ |
-| **10:00** | Đã giữ evidence xuất phát từ các nguồn còn sẵn; gap 09:08–09:25 ghi rõ | Điều tra hạn chế trong khoảng thiếu |
-| **10:30** | Kiểm tra account C audit mới hoạt động và access policy kho evidence | Security/Observability verification |
-| **Sau đó** | Rà soát phạm vi dữ liệu/credential và hậu quả | Không đóng chỉ vì SIEM lại có log |
+| **09:00** | Cloud audits flow steadily from 4 accounts / 2 regions | Baseline expected-source inventory |
+| **09:04** | Principal edits trust policy outside known approvals | Security triage; do not assert compromise |
+| **09:06** | Secret metadata read from out-of-inventory runtime | Strengthens suspicion; cross-check issuer |
+| **09:08** | SIEM receives last event from account C | Unclear if logging stopped at source or pipeline |
+| **09:11** | Watchdog alerts account C lacks fresh audits | Mark visibility degraded, not green |
+| **09:13** | Security on-call ACKs, pages SRE/Cloud owner and IC | Parallel security and observability streams |
+| **09:16** | Cloud control plane shows logging configuration changed | Distinguish authorized vs unauthorized action |
+| **09:18** | Forensics selects exports to preserve in isolated vault | Do not wipe/alter pre-assessment config if safe |
+| **09:21** | SIL approves scoped permission containment | Protect against ongoing activity |
+| **09:25** | Cloud/SRE restore logging path via approved change | Verify source-to-receiver and alerting |
+| **09:36** | Alternate audit source confirms extra IAM events | Append to timeline; do not assume all events captured |
+| **10:00** | Preserved evidence from available sources; 09:08–09:25 gap logged | Scope investigation limitations during gap |
+| **10:30** | Verify fresh account C audits and evidence-vault ACLs | Security/Observability verification |
+| **Later** | Review data/credential scope and impact | Never close solely because SIEM logs resumed |
 
-### 26.2. Sai lầm thường gặp
+### 26.2. Common Mistakes
 
-- Dashboard “không có alert” bị diễn giải là an toàn.
-- Chỉ kiểm tra một account/region, bỏ qua nguồn im lặng.
-- Restart collector và **ghi đè timeline**, không giữ cấu hình/audit trước thay đổi.
-- Xuất raw logs vào chat nhóm để “mọi người cùng xem”.
-- Đổ lỗi cho kỹ sư phụ trách logging trước khi xác định cơ chế/ quyền và lý do thay đổi.
+- Interpreting "no alerts" on dashboards as safe.
+- Checking one account/region and missing silent sources.
+- Restarting collectors and **overwriting timelines** without preserving pre-change configs/audits.
+- Dumping raw logs into team chats so "everyone can look."
+- Blaming logging engineers before establishing mechanisms, permissions, and change causes.
 
-### 26.3. Cách làm tốt
+### 26.3. Good Practice
 
-1. Ghi **mốc phát hiện**, last-known-good, first-missing và phạm vi nguồn.
-2. Phân loại log gap là **unknown** về hoạt động trong khoảng đó.
-3. Security containment theo rủi ro và authority; SRE đồng thời tìm nguyên nhân mất pipeline.
-4. Thu evidence đã có qua phương pháp được duyệt, lưu manifest và access policy.
-5. Kiểm chứng qua nguồn độc lập như IdP/provider/partner/domain logs nếu có.
-6. Khôi phục collector nhưng không sửa im lặng sự kiện đã ghi.
-7. Duy trì incident/state riêng cho security risk, telemetry recovery và data scope.
-8. Hậu kiểm cải tiến source inventory, privileged audit change detection, quyền giữ log ngoài account liên quan và drill.
+1. Record **detection time**, last-known-good, first-missing, and source scope.
+2. Classify log gaps as **unknown** for activity inside that window.
+3. Security contains by risk and authority while SRE troubleshoots pipeline loss.
+4. Capture existing evidence via approved methods, logging manifests and ACLs.
+5. Corroborate via independent sources like IdP/provider/partner/domain logs where available.
+6. Restore collectors without silently editing recorded events.
+7. Maintain separate states for security risk, telemetry recovery, and data scope.
+8. Post-incident improvements: source inventories, privileged audit-change detection, isolated log storage outside production accounts, and drills.
 
-## 27. Case study B: restart gấp có thể làm mất volatile evidence
+## 27. Case Study B: Rushed Restart Risking Volatile Evidence Loss
 
-### 27.1. Bối cảnh giả định
+### 27.1. Hypothetical Background
 
-Một worker xử lý payment callback đột nhiên có runtime alert và lưu lượng mạng lạ. Queue lag tăng. SRE định kill pod để replica mới nhận việc; Security muốn bảo toàn volatile state. Có 120 thao tác đang xử lý nhưng chưa xác nhận trạng thái cuối.
+A payment callback worker suddenly triggers runtime alerts and strange network traffic. Queue lag rises. SRE moves to kill the pod so fresh replicas take over; Security wants volatile state preserved. 120 operations remain in-flight without final states.
 
-| Mốc UTC | Sự kiện | Quyết định cần ghi |
+| UTC Milestone | Event | Decision to Record |
 | --- | --- | --- |
-| **14:00** | Baseline callback completion đạt mục tiêu | Bằng chứng trạng thái bình thường |
-| **14:05** | Runtime alert trên worker W-2 | Nghi vấn, chưa đủ kết luận tấn công |
-| **14:07** | Queue age tăng, 120 thao tác W-2 liên quan | User/data impact tiềm ẩn |
-| **14:09** | SRE và Security nhận tín hiệu | Giao Ops/SIL/Evidence Lead |
-| **14:12** | Forensics nêu chứng cứ cần giữ; Ops nêu ảnh hưởng kill pod | Điểm đồng bộ quyết định |
-| **14:14** | Security đánh giá rủi ro hành vi còn diễn ra | Có thể ưu tiên containment khẩn |
-| **14:16** | IC/SIL/Ops chọn biện pháp theo thẩm quyền, ghi scope và evidence có thể mất | Không đợi forensic nếu nguy cơ lớn |
-| **14:21** | Pool phục hồi từ artifact/identity đủ tin cậy được kiểm tra | Không tái dùng cấu hình nghi vấn |
-| **14:29** | Synthetic callback pass, queue còn backlog | Service impact mới giảm, chưa cleared |
-| **14:48** | Đối soát 120 operations theo business ID | Kiểm tra duplicate/missing/pending |
-| **15:10** | Security xác minh không còn activity nghi vấn trong scope và audit đủ | Tiếp tục điều tra phạm vi cũ |
+| **14:00** | Baseline callback completion meets target | Normal-state evidence |
+| **14:05** | Runtime alert on worker W-2 | Suspicion, insufficient for attack conclusion |
+| **14:07** | Queue age climbs; 120 ops tied to W-2 | Potential user/data impact |
+| **14:09** | SRE and Security receive signals | Assign Ops/SIL/Evidence Lead |
+| **14:12** | Forensics specifies evidence to keep; Ops details pod-kill impact | Decision sync checkpoint |
+| **14:14** | Security assesses ongoing activity risk | May prioritize emergency containment |
+| **14:16** | IC/SIL/Ops select authorized measure, logging scope and at-risk evidence | Do not stall for forensics under high risk |
+| **14:21** | Recovery pool built from verified trusted artifacts/identities | Do not reuse suspect config |
+| **14:29** | Synthetic callbacks pass; queue retains backlog | Service impact easing, not cleared |
+| **14:48** | Reconcile 120 operations by business ID | Check duplicates/missing/pending |
+| **15:10** | Security confirms no new suspect activity in scope and sufficient audits | Continue historical scoping |
 
-### 27.2. Không có một thứ tự tuyệt đối
+### 27.2. No Absolute Fixed Order
 
-**Phương án A — dừng ngay:** có thể cần khi có bằng chứng nguy cơ tiếp diễn lớn; chấp nhận mất volatile state nhưng giữ log/evidence khả thi, audit quyết định và đối soát tác động.
+**Option A — Stop immediately:** may be required when credible ongoing harm is high; accept volatile loss while saving feasible logs/evidence, auditing decisions, and reconciling impacts.
 
-**Phương án B — đợi thu volatile evidence:** có thể hợp lý khi rủi ro đã được hạn chế, thời gian thu ngắn và không kéo dài thiệt hại. Không giữ workload nguy hiểm vô thời hạn chỉ để lấy thêm dữ liệu.
+**Option B — Wait for volatile evidence:** sensible when risk is already constrained, collection is brief, and harm does not escalate. Never keep hazardous workloads running indefinitely just for extra data.
 
-**Phương án C — containment có scope và recovery song song:** Security giới hạn năng lực gây hại; Forensics thu theo phương pháp phê duyệt nếu còn an toàn; SRE chuyển traffic sang pool đáng tin và đối soát. Cần chứng minh control **đủ hiệu lực**, không chỉ tên lệnh.
+**Option C — Scoped containment plus parallel recovery:** Security curbs harmful capabilities; Forensics captures via approved methods if safe; SRE shifts traffic to a trusted pool and reconciles. Controls must be proven **effective**, not merely named commands.
 
-### 27.3. Điều cần học từ case
+### 27.3. Lessons From the Case
 
-- Bằng chứng chứa state volatile và dữ liệu nghiệp vụ không tự động thay thế cho nhau.
-- Một action có thể cùng lúc giảm rủi ro và gây side effects, phải ghi.
-- Queue rỗng không chứng minh không mất/trùng giao dịch.
-- Trạng thái pod `Ready` không chứng minh quyền/ artifact an toàn.
-- Postmortem đánh giá quyết định theo **thông tin tại thời điểm đó**, không kết luận ngược bằng tri thức sau điều tra.
-- Có thể đóng customer outage trước khi kết thúc security investigation, nhưng phải giữ owner và access policy hồ sơ.
+- Volatile runtime evidence and business transaction records do not substitute for one another.
+- One action can cut risk while causing side effects; document both.
+- Empty queues do not prove zero lost or duplicated transactions.
+- `Ready` pod status does not prove permissions/artifacts are safe.
+- Postmortems judge decisions by **information available at the time**, never hindsight from post-investigation facts.
+- Customer outages can close before security investigations finish, provided case owners and access policies stay intact.
 
-## 28. Case study C: một bản trích hồ sơ làm lộ dữ liệu nhiều tenant
+## 28. Case Study C: Case Excerpt Leaks Multi-Tenant Data
 
-### 28.1. Bối cảnh giả định
+### 28.1. Hypothetical Background
 
-Communications cần số liệu sơ bộ để phản hồi khách hàng. Một analyst đã export raw audit log từ query có phạm vi cả production thay vì tenant bị ảnh hưởng, rồi gửi file vào chat incident có nhóm hỗ trợ, đối tác và nhiều người không thuộc IR.
+Communications needs preliminary numbers for customer replies. An analyst exports raw audit logs using a production-wide query instead of filtering to the affected tenant, posting the file into an incident chat containing support, partners, and non-IR staff.
 
-Dữ liệu export có customer identifiers và metadata truy cập. Việc điều tra security ban đầu có thể hoàn toàn đúng, nhưng **hoạt động ứng phó tạo thêm sự kiện chia sẻ dữ liệu trái phạm vi**.
+The export contains customer identifiers and access metadata. The initial security investigation may be valid, yet **response activity created a new out-of-scope data disclosure event**.
 
-### 28.2. Phản ứng phù hợp
+### 28.2. Appropriate Response
 
-1. **Không chuyển tiếp** hoặc tải lại file sang kênh rộng để hỏi ai đã xem.
-2. Báo Security/Privacy/IC theo quy trình về việc chia sẻ ngoài dự định; xác định ai có quyền truy cập và tải xuống.
-3. Giữ audit sự kiện export, file reference, phạm vi dữ liệu và thời gian; xử lý đường truy cập file theo policy, không phá toàn bộ chứng cứ liên quan.
-4. Nếu cần thu hồi quyền/link hoặc yêu cầu người nhận xử lý bản sao, dùng quy trình của chủ sở hữu dữ liệu và lưu quyết định.
-5. Cung cấp **summary/redacted derivative** phù hợp mục đích để vận hành/truyền thông không bị chặn thông tin cần thiết.
-6. Rà soát thông báo/ nghĩa vụ với Privacy/Legal khi có liên quan.
-7. Đưa vào postmortem: default export scope, redaction workflow, DLP, access review, approval gates và diễn tập.
+1. **Stop propagation:** do not forward or re-upload the file to ask who viewed it.
+2. Report unintended sharing to Security/Privacy/IC per workflow; determine who had view/download access.
+3. Retain export audit events, file references, data scope, and timestamps; restrict file access per policy without destroying related evidence.
+4. Where link/permission revocation or recipient copy handling is needed, follow data-owner workflows and log decisions.
+5. Supply a fit-for-purpose **summary/redacted derivative** so ops/comms are not starved of needed facts.
+6. Review notifications/obligations with Privacy/Legal as relevant.
+7. Feed into postmortem: default export scoping, redaction workflows, DLP, access reviews, approval gates, and drills.
 
-**Bài học:** bảo vệ hồ sơ không chỉ chống adversary; cần chống **lan truyền thông tin vô ý trong chính quá trình ứng phó**.
+**Lesson:** protecting records is not just defending against adversaries; it prevents **accidental spread during response itself**.
 
-## 29. Bài thực hành: bảo toàn chứng cứ trong 20 phút đầu
+## 29. Exercise: Preserving Evidence in the First 20 Minutes
 
-### 29.1. Dữ liệu đầu vào giả định
+### 29.1. Hypothetical Inputs
 
-Một dịch vụ đặt vé có ba nguồn audit cloud, hai nguồn IdP, một hệ thống log ứng dụng, một queue và một case workspace. Các quan sát dùng UTC:
+A ticketing service uses three cloud audit sources, two IdPs, one app logging system, one queue, and one case workspace. Observations in UTC:
 
-| ID | Nguồn | Thời gian event | Thời gian nhận | Nội dung |
+| ID | Source | Event Time | Received Time | Content |
 | --- | --- | --- | --- | --- |
-| A | Cloud audit account-A | 10:02 | 10:02:12 | Principal lạ sửa role đọc object storage |
-| B | IdP | 10:03 | 10:03:02 | Một session mới được cấp cho principal liên quan |
-| C | Cloud audit account-B | 10:04 | 10:11 | Event đến trễ do ingest queue |
-| D | Cloud audit account-C | 10:05 | **Không nhận** | Expected heartbeat im lặng từ 10:05 |
-| E | App logs | 10:07 | 10:07:04 | Số lượt export dữ liệu nhạy cảm tăng |
-| F | Ticket | Người dùng nói lỗi từ khoảng 17:00 giờ Việt Nam | 10:09 | Khách hàng báo thấy dữ liệu không thuộc quyền |
-| G | Security alert | 10:10 | 10:10 | Pager tới security on-call |
-| H | SRE action proposal | 10:12 | 10:12 | Restart log collector và rollback ứng dụng |
-| I | Communications request | 10:13 | 10:13 | Muốn xem raw logs để thông báo khách hàng |
-| J | Security IR | 10:15 | 10:15 | Xác nhận có nguy cơ truy cập tiếp diễn; cân nhắc containment |
+| A | Cloud audit account-A | 10:02 | 10:02:12 | Unfamiliar principal modified object-storage read role |
+| B | IdP | 10:03 | 10:03:02 | New session minted for related principal |
+| C | Cloud audit account-B | 10:04 | 10:11 | Event arrived late due to ingest queue |
+| D | Cloud audit account-C | 10:05 | **Not received** | Expected heartbeat silent since 10:05 |
+| E | App logs | 10:07 | 10:07:04 | Sensitive data export counts spiked |
+| F | Ticket | User says bugs since ~17:00 Vietnam time | 10:09 | Customer reports seeing unauthorized data |
+| G | Security alert | 10:10 | 10:10 | Page reaches security on-call |
+| H | SRE action proposal | 10:12 | 10:12 | Restart log collector and roll back application |
+| I | Communications request | 10:13 | 10:13 | Wants raw logs to notify customers |
+| J | Security IR | 10:15 | 10:15 | Confirms ongoing access risk; weighing containment |
 
-Giả sử policy định nghĩa `detected_at` là lúc tuyến ứng phó nhận **tín hiệu có thể hành động**, ở đây là alert Security lúc 10:10; các nguồn khác có event time sớm hơn nhưng chưa vào tuyến trực.
+Assume policy defines `detected_at` as when the response line receives an **actionable signal**—here, the 10:10 Security alert; earlier events had occurred without yet hitting on-call.
 
-**Yêu cầu:**
+**Tasks:**
 
-1. Xác định `detected_at`, nguồn và vì sao không lấy 10:02 làm thời điểm tổ chức phát hiện.
-2. Lập bảng **presence/freshness/completeness** cho các nguồn audit, chỉ ra khoảng mù account-C.
-3. Nêu những mục evidence cần giữ trước restart/rollback **nếu an toàn**, và phần không thể trì hoãn containment khi có nguy cơ lớn.
-4. Viết manifest tối thiểu cho cloud export có time window, source, collector, integrity, lưu trữ và hạn chế.
-5. Thiết kế ma trận **read / export / change retention** cho Security, Forensics, SRE, Communications và Data Owner.
-6. Xử lý yêu cầu của Communications mà không phát raw log rộng.
-7. Xác định hai biện pháp bảo vệ pipeline nếu principal nghi vấn có quyền xóa log ở nguồn.
-8. Nêu vì sao hash của bản export không chứng minh đã thu đủ account-C.
-9. Soạn một update cho IC tách observed/suspected/unknown, containment và service impact.
-10. Đề xuất bốn action items và một tabletop drill có kiểm tra hiệu lực.
+1. Identify `detected_at`, source, and why 10:02 is not the organizational detection time.
+2. Build a **presence/freshness/completeness** table for audit sources, highlighting `account-C`'s blind spot.
+3. List evidence items to retain pre-restart/rollback **if safe**, plus what cannot stall urgent containment.
+4. Draft a minimum manifest for cloud exports with time window, source, collector, integrity, storage, and limitations.
+5. Design a **read / export / change retention** matrix for Security, Forensics, SRE, Communications, and Data Owner.
+6. Handle Communications' request without distributing raw logs broadly.
+7. Identify two pipeline protections if the suspect principal holds log-deletion rights at source.
+8. Explain why a hash of the export does not prove `account-C` was fully captured.
+9. Write an IC update separating observed/suspected/unknown, containment, and service impact.
+10. Propose four action items and one verifiable tabletop drill.
 
-### 29.2. Gợi ý lời giải
+### 29.2. Suggested Solutions
 
-**Câu 1:** `detected_at = 10:10Z`, nguồn security alert theo policy. Audit event 10:02 là thời điểm nguồn ghi hành vi; lúc đó chưa có bằng chứng tuyến ứng phó đã nhận tín hiệu có thể hành động. Nếu thực tế support hoặc một kênh khác đã kích hoạt on-call trước, cần dùng mốc có audit; không backdate tùy ý.
+**Question 1:** `detected_at = 10:10Z`, sourced from the security alert per policy. 10:02 was source event time before any evidence hit response on-call. If support or another channel actually paged earlier, use that audited time; never backdate arbitrarily.
 
-**Câu 2:** Account-A có dữ liệu đến đúng nhịp; account-B có event đến trễ bảy phút; account-C mất heartbeat từ 10:05. Cần inventory kỳ vọng, last-known-good, ingest lag và khả năng kiểm chứng ngoài. Với account-C, không được coi “không có log” là “không có truy cập”.
+**Question 2:** `account-A` delivers on cadence; `account-B` lags 7 minutes; `account-C` lost heartbeats since 10:05. Track expected inventory, last-known-good, ingest lag, and external verification. For `account-C`, never equate "no logs" with "no access."
 
-**Câu 3:** Giữ cloud/IdP audit, IAM role diff, secret/store access records, collector health/config, app authorization logs, queue/domain events, CI/deploy references và quyết định thao tác; thu theo quyền/forensic playbook. Nếu Security đánh giá truy cập nhạy cảm đang tiếp diễn, containment có thẩm quyền được ưu tiên; ghi chứng cứ có thể mất nếu phải đổi ngay.
+**Question 3:** Preserve cloud/IdP audits, IAM role diffs, secret/store access records, collector health/configs, app authorization logs, queue/domain events, CI/deploy refs, and operational decisions per authorized forensic playbooks. If Security assesses ongoing sensitive access, authorized containment takes priority; log potentially lost evidence if forced to change immediately.
 
-**Câu 4:** Manifest có evidence ID, incident ID, account/region, event window, source record, received/collected time, method, collection authority, original ref, digest/cơ chế integrity, restricted ACL, limitations và custody events. Không đưa token/PII vào manifest dùng rộng.
+**Question 4:** Manifest holds evidence ID, incident ID, account/region, event window, source record, received/collected times, method, collection authority, original ref, digest/integrity checks, restricted ACL, limitations, and custody events. Keep tokens/PII out of broad manifests.
 
-**Câu 5:** Security/Forensics có quyền đọc raw theo scope; SRE đọc summary/log đã làm sạch theo nhu cầu; Comms chỉ bản duyệt; Data Owner xem phần liên quan theo phân loại. Export cần approval và audit riêng; thay retention/hold là quyền đặc biệt, không mặc định cho mọi người có quyền đọc.
+**Question 5:** Security/Forensics read raw within scope; SRE reads sanitized summaries/logs as needed; Comms reads approved text only; Data Owner views classified relevant slices. Exports need separate approval and audits; retention/hold edits require dedicated privilege, never defaulted to readers.
 
-**Câu 6:** Từ chối gửi raw logs vào phòng chat; tạo summary/redacted derivative với evidence reference, verified facts, mức chắc chắn, loại người dùng bị ảnh hưởng và người duyệt. Bản gốc ở kho hạn chế quyền.
+**Question 6:** Decline pasting raw logs into chat; generate a redacted summary/derivative carrying evidence references, verified facts, confidence levels, affected user classes, and approver. Originals remain in the restricted vault.
 
-**Câu 7:** Tách tài khoản/quyền của archive khỏi principal nghi, lưu audit gần như ngay sau phát sinh khi phù hợp, immutable retention, role separation, expected-source watchdog, kiểm tra log pipeline và access audit độc lập.
+**Question 7:** Isolate archive accounts/permissions from suspect principals, ship audits near-real-time where fit, enforce immutable retention, separate roles, run expected-source watchdogs, and maintain independent pipeline/access audits.
 
-**Câu 8:** Hash xác minh byte của **bản đã thu**, không xác minh dữ liệu account-C chưa nhận. Cần thông tin coverage và đối chiếu nguồn độc lập; đánh dấu gap.
+**Question 8:** Hashes verify bytes of the **collected copy**, not missing data from `account-C`. Coverage metadata and independent source checks are required; mark the gap explicitly.
 
-**Câu 9 — status mẫu:**
+**Question 9 — Sample Status:**
 
 ```text
-Incident: SEC-...; Detected 10:10Z qua security alert.
-Observed: role change account-A, IdP session event, app export tăng;
-account-B audit đến trễ, account-C không có heartbeat từ 10:05.
-Suspected: truy cập dữ liệu ngoài quyền; chưa xác minh đầy đủ actor
-và dữ liệu đã tiếp cận.
-Risk: confidentiality; audit coverage không đầy đủ.
-Security: SIL đang quyết định containment theo mức nguy cơ.
-Ops: kiểm tra ảnh hưởng dữ liệu, luồng người dùng và đề xuất restart.
-Evidence: các nguồn đã có được giữ theo playbook; account-C là gap.
-Access: Communications nhận summary đã duyệt, không raw logs.
-Next: verify independent audit, effective access, data outcomes; UTC update.
+Incident: SEC-...; Detected 10:10Z via security alert.
+Observed: role change account-A, IdP session event, app export spike;
+account-B audit delayed, account-C heartbeat missing since 10:05.
+Suspected: unauthorized data access; full actor and accessed data
+not yet verified.
+Risk: confidentiality; incomplete audit coverage.
+Security: SIL deciding scoped containment by risk level.
+Ops: assessing data impact, user flows, and proposed restarts.
+Evidence: available sources preserved per playbook; account-C is a gap.
+Access: Communications receiving approved summary, no raw logs.
+Next: verify independent audits, effective access, data outcomes; UTC update.
 ```
 
-**Câu 10:** Tách quyền audit archive, kiểm tra expected-source coverage theo account, tạo workflow redaction/approval, drill “security incident + collector down + comms asks for raw export” và kiểm thử actual deny/allow, custody, provider log freshness. Mỗi action item phải có owner/hạn/tiêu chí nghiệm thu.
+**Question 10:** Partition audit archive rights, monitor per-account expected-source coverage, establish redaction/approval workflows, drill "security incident + collector down + comms asks for raw export," and verify real deny/allow, custody, and provider log freshness. Every action item needs owner/deadline/acceptance test.
 
-### 29.3. Tiêu chí chấm
+### 29.3. Grading Rubric
 
-| Năng lực | Chưa đạt | Đạt |
+| Competency | Needs Improvement | Meets Expectations |
 | --- | --- | --- |
-| Timestamp | Lấy timestamp nhỏ nhất thành detection | Phân biệt event, ingest, detection, collection |
-| Evidence | Sao chép raw logs vào chat, thiếu nguồn | Manifest, reference, custody, integrity và access control |
-| Completeness | No-data được diễn giải an toàn | Ghi gap/unknown và kiểm chứng độc lập |
-| Security action | Luôn chờ forensic hoặc luôn restart | Quyết định có điều kiện, đúng authority, ghi trade-off |
-| Least privilege | Mọi người incident xem được mọi file | Need-to-know, redacted derivatives, export audit |
-| Communications | Tuyên bố data breach/không breach từ một alert | Tách observed/suspected/unknown và duyệt nội dung |
-| Recovery | Collector lên lại là đã xong | Audit source coverage, SLI, data integrity, residual |
-| Postmortem | Quy lỗi cá nhân | Cải tiến control, runbook và diễn tập có nghiệm thu |
+| Timestamps | Uses earliest timestamp as detection | Separates event, ingest, detection, collection |
+| Evidence | Pastes raw logs in chat, lacks sources | Manifest, references, custody, integrity, access controls |
+| Completeness | No-data interpreted as safe | Logs gaps/unknowns and checks independently |
+| Security action | Always waits for forensics or always restarts | Conditional, authorized decisions logging trade-offs |
+| Least privilege | Everyone in incident views every file | Need-to-know, redacted derivatives, export audits |
+| Communications | Claims breach/no-breach from single alert | Separates observed/suspected/unknown with approvals |
+| Recovery | Collector back up = done | Audit coverage, SLIs, data integrity, residuals |
+| Postmortem | Blames individuals | Improves controls, runbooks, and tested drills |
 
-## 30. Runbook: bảo toàn bằng chứng và kiểm soát quyền hồ sơ
+## 30. Runbook: Protecting Evidence and Case Access Permissions
 
 ```text
 TRIGGER
-- Sự cố bảo mật nghi xâm nhập, lạm dụng IAM, sai quyền dữ liệu.
-- Có nguy cơ logs/audit bị sửa, mất hoặc collector dừng trong incident.
-- Operations sắp restart/delete/rollback/restore tài nguyên nghi vấn.
-- Một bên cần truy cập/export/chia sẻ hồ sơ chứa dữ liệu nhạy cảm.
+- Security incident suspecting intrusion, IAM abuse, or broken data access.
+- Risk of logs/audits being tampered, lost, or collectors failing mid-incident.
+- Operations about to restart/delete/rollback/restore suspect resources.
+- Someone needs to access/export/share records holding sensitive data.
 
 INTAKE
-1. Ghi incident/case ID, nguồn, event_time, received_at, detected_at.
-2. Phân tách observed, suspected, confirmed, unknown.
-3. Xác định tài nguyên, principal, scope, data classification.
-4. Gọi Security IR/Evidence Lead và Ops/IC theo severity policy.
+1. Log incident/case ID, source, event_time, received_at, detected_at.
+2. Separate observed, suspected, confirmed, unknown.
+3. Identify resources, principals, scope, data classification.
+4. Page Security IR/Evidence Lead and Ops/IC per severity policy.
 
 PRESERVATION ASSESSMENT
-5. Kiểm tra nguy cơ hiện tại: hành vi còn tiếp diễn và hậu quả nếu chờ.
-6. Liệt kê volatile evidence, logs, IAM, CI, DB/queue, partner sources.
-7. Kiểm tra expected sources: presence, freshness, completeness.
-8. Ghi hạn chế/clock skew, nguồn độc lập có thể đối chiếu.
-9. Chọn phương pháp thu được phê duyệt, bảo đảm không chậm containment nguy hiểm.
+5. Check current risk: ongoing activity and harm if waiting.
+6. Inventory volatile evidence, logs, IAM, CI, DB/queues, partner sources.
+7. Check expected sources: presence, freshness, completeness.
+8. Log limitations/clock skew and independent corroborating sources.
+9. Pick approved collection methods ensuring no dangerous containment delay.
 
 COLLECT & PROTECT
-10. Thu theo thẩm quyền; tạo evidence ID và source references.
-11. Ghi time range, tool/method, role, collected_at và limitations.
-12. Lưu bản gốc bảo vệ sửa đổi, phân quyền/retention phù hợp.
-13. Tạo integrity record và working copy có liên kết nguồn.
-14. Ghi access/export/transfer; không gửi secret/PII vào chat.
+10. Collect under authority; generate evidence IDs and source references.
+11. Record time ranges, tool/method, role, collected_at, and limitations.
+12. Store originals tamper-protected with proper permissions/retention.
+13. Create integrity records and source-linked working copies.
+14. Log access/exports/transfers; never paste secrets/PII in chats.
 
 ACCESS GOVERNANCE
-15. Phân loại case summary, raw evidence, legal/privacy material.
-16. Cấp đúng nhóm/role/case với least privilege và MFA.
-17. Export/share qua approval riêng, bản redacted nếu đủ mục đích.
-18. Break-glass theo policy với audit, timebox và thu hồi sau.
-19. Không cho phép thay retention/hold không có authority.
+15. Classify case summaries, raw evidence, and legal/privacy material.
+16. Grant right group/role/case access with least privilege and MFA.
+17. Gate exports/shares via separate approval; use redacted outputs when sufficient.
+18. Use break-glass per policy with audits, timeboxes, and revocation afterward.
+19. Block retention/hold edits lacking explicit authority.
 
 CONTAIN & RECOVER
-20. SIL/IC/Ops quyết định containment theo rủi ro và hậu quả.
-21. Ghi thay đổi production, evidence có thể mất và owner.
-22. Khôi phục collector/routing, kiểm tra audit source coverage.
-23. Kiểm tra service SLI, synthetic, correctness, backlog và residual.
-24. Security xác minh rủi ro trong phạm vi; data owner xác minh dữ liệu.
+20. SIL/IC/Ops decide containment by risk and impact.
+21. Log production changes, at-risk evidence, and owners.
+22. Restore collectors/routing and verify audit source coverage.
+23. Verify service SLIs, synthetics, correctness, backlogs, and residuals.
+24. Security checks risk in scope; data owner verifies data.
 
 CLOSE / FOLLOW-UP
-25. Hoàn thành manifest, custody, limitations và case access review.
-26. Ghi riêng mốc security contained, service restored, residual cleared.
-27. Giữ/xóa theo retention/hold đúng thẩm quyền, review bản sao.
-28. Truyền thông đã duyệt và postmortem không đổ lỗi.
-29. Giao owner, deadline, acceptance tests cho gaps và DR drill.
+25. Finalize manifests, custody, limitations, and case access reviews.
+26. Record security contained, service restored, residual cleared separately.
+27. Retain/dispose per authorized retention/holds; review copies.
+28. Approved communications and blameless postmortem.
+29. Assign owners, deadlines, acceptance tests for gaps, and DR drills.
 ```
 
-## 31. Checklist sẵn sàng vận hành
+## 31. Operational Readiness Checklist
 
-- [ ] Có inventory và owner cho audit/IdP/cloud/Kubernetes/CI/DB/network/app/partner sources.
-- [ ] Có định nghĩa rõ raw event, evidence, working copy, incident timeline, case file và postmortem.
-- [ ] Có timestamp UTC/offset, source clock, received_at, collected_at và giới hạn sai số.
-- [ ] Có expected-source monitoring theo account/region/tenant; không coi no-data là 0.
-- [ ] Có cảnh báo ingestion lag, dropped events, queue backlog và source heartbeat.
-- [ ] Có đường audit lưu ở trust boundary tách biệt khi phù hợp.
-- [ ] Có cơ chế integrity/tamper detection, preservation manifest và chain of custody.
-- [ ] Có kiểm tra backup/immutable retention thực, không chỉ nhãn cấu hình.
-- [ ] Có danh mục nguồn volatile dễ mất khi restart/redeploy/terminate.
-- [ ] SRE biết khi nào phải gọi Security/Forensics trước thao tác phá hủy, nếu còn an toàn.
-- [ ] Có emergency containment authority không trì hoãn khi nguy cơ nghiêm trọng.
-- [ ] Hồ sơ được phân loại theo nội dung nhạy cảm và mục đích sử dụng.
-- [ ] Có case-specific least privilege, MFA và cơ chế cấp/review/thu hồi quyền.
-- [ ] Tách quyền xem, export/chia sẻ và chỉnh retention/ACL.
-- [ ] Truy cập case và thao tác bị từ chối đều có audit phù hợp.
-- [ ] Break-glass có identity/approval/audit/timebox, không dùng tài khoản chung mơ hồ.
-- [ ] Có workflow redaction kiểm chứng, giữ bản gốc, tạo bản dẫn xuất và source reference.
-- [ ] Không đưa secret, token, customer payload hoặc dump vào chat/ticket rộng.
-- [ ] Có retention/hold theo policy, chủ sở hữu gỡ hold và kiểm soát việc hủy bản sao.
-- [ ] Có kênh truyền thông dự phòng khi IdP/email/chat bị nghi không tin cậy.
-- [ ] Mẫu status cho IC tách observed, suspected, unknown, service/security/evidence states.
-- [ ] Privacy/Legal và Communications biết quyền hạn, ngưỡng cần tham gia.
-- [ ] Có quyền truy cập đối tác/vendor theo purpose/scope và audit chuyển giao.
-- [ ] Security recovery kiểm chứng quyền, nguồn audit và phạm vi evidence gap.
-- [ ] Service recovery kiểm chứng SLI, synthetic, data correctness, queue và giao dịch tồn.
-- [ ] Hồ sơ postmortem không đổ lỗi lưu action items với owner/hạn/acceptance tests.
-- [ ] Đã diễn tập collector mất trong incident, volatile evidence trước restart và chia sẻ nhầm raw file.
+- [ ] Inventory and owners cover audit/IdP/cloud/Kubernetes/CI/DB/network/app/partner sources.
+- [ ] Clear definitions separate raw events, evidence, working copies, incident timelines, case files, and postmortems.
+- [ ] Timestamps include UTC/offset, source clock, received_at, collected_at, and skew limits.
+- [ ] Expected-source monitoring spans accounts/regions/tenants; no-data never equals zero.
+- [ ] Alerts exist for ingestion lag, dropped events, queue backlogs, and source heartbeats.
+- [ ] Audits route to isolated trust boundaries where appropriate.
+- [ ] Integrity/tamper detection, preservation manifests, and chain of custody exist.
+- [ ] Real backup/immutability retention tested, not merely config labels.
+- [ ] Inventory identifies volatile sources lost during restarts/redeploys/terminations.
+- [ ] SRE knows when to call Security/Forensics before destructive actions if safe.
+- [ ] Emergency containment authority prevents dangerous delays during severe risk.
+- [ ] Case records classified by sensitivity and purpose.
+- [ ] Case-specific least privilege, MFA, and grant/review/revoke workflows exist.
+- [ ] View, export/share, and retention/ACL edit rights are separated.
+- [ ] Case accesses and denied attempts are suitably audited.
+- [ ] Break-glass uses individual identity/approval/audit/timebox, never vague shared accounts.
+- [ ] Verifiable redaction workflows protect originals, emit derivatives, and link sources.
+- [ ] Secrets, tokens, customer payloads, and dumps banned from broad chats/tickets.
+- [ ] Policy governs retention/holds, release authority, and copy disposal.
+- [ ] Backup comms channels exist if IdP/email/chat are suspected untrusted.
+- [ ] IC status templates separate observed, suspected, unknown, service/security/evidence states.
+- [ ] Privacy/Legal and Communications know their authority and engagement triggers.
+- [ ] Partner/vendor access scoped by purpose/scope with transfer audits.
+- [ ] Security recovery verifies permissions, audit sources, and evidence-gap scope.
+- [ ] Service recovery verifies SLIs, synthetics, data correctness, queues, and pending transactions.
+- [ ] Blameless postmortem records store action items with owners/deadlines/acceptance tests.
+- [ ] Drilled collector outage mid-incident, pre-restart volatile evidence, and accidental raw file sharing.
 
-## 32. Ghi nhớ
+## 32. Key Takeaways
 
-**Bằng chứng, nhật ký và hồ sơ sự cố chỉ có ích khi còn đầy đủ trong phạm vi đã biết, có nguồn gốc và tính toàn vẹn có thể kiểm tra, đồng thời được đúng người truy cập đúng mục đích.** Một hash chỉ xác minh bản đã thu, không chứng minh mọi hành vi đã được ghi; một dashboard im lặng có thể là mất telemetry; một bản export raw gửi vào chat có thể tạo thêm sự cố dữ liệu ngay trong lúc ứng phó. Security Incident Lead và Evidence Lead xác định yêu cầu bảo toàn và quyền truy cập; SRE bảo vệ pipeline, vận hành và dữ liệu; Incident Commander điều phối quyết định containment, khôi phục và truyền thông. Khi nguy cơ gây hại đang tiếp diễn, **ngăn chặn khẩn theo thẩm quyền có thể phải ưu tiên hơn thu đầy đủ chứng cứ**, nhưng phải ghi rõ phần chứng cứ có thể mất và lý do. Hãy giữ bản gốc được bảo vệ, làm việc trên bản sao, dùng dẫn xuất/redaction khi chia sẻ, audit mọi quyền xem/export và xác minh nguồn log sau khôi phục. Kết thúc incident khi rủi ro đã được quản lý, dịch vụ và dữ liệu được kiểm chứng, khoảng mù cùng hậu quả tồn có owner, và postmortem không đổ lỗi dẫn đến cải tiến runbook cùng diễn tập thực chất.
+**Evidence, logs, and case files are useful only when complete within known scope, backed by verifiable provenance and integrity, and accessed solely by the right people for the right purpose.** A hash verifies only the collected copy, not that every action was logged; a quiet dashboard may indicate lost telemetry; a raw export pasted in chat can spawn a fresh data incident mid-response. Security Incident Lead and Evidence Lead set preservation and access requirements; SRE safeguards pipelines, operations, and data; Incident Command aligns containment, recovery, and communications. During ongoing harmful threats, **authorized emergency containment may take priority over full evidence capture**, yet potentially lost evidence and rationale must be recorded. Protect originals, work on copies, share via redacted derivatives, audit all views/exports, and re-verify log pipelines after recovery. Close incidents once risks are governed, services and data are verified, blind spots and residuals have owners, and blameless postmortems drive concrete runbook and drill improvements.

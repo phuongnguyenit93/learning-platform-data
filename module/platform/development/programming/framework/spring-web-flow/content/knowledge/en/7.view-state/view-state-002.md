@@ -1,20 +1,20 @@
-# Ánh xạ `state ID` sang định danh `view` trong Spring Web Flow
+# Mapping `state ID` to a `view` Identifier in Spring Web Flow
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong Spring Web Flow, một bước của hành trình web có thể được khai báo ngắn gọn bằng `<view-state>`. Để framework hiển thị đúng giao diện, cần hiểu **tên trạng thái** (`state ID`) được ánh xạ như thế nào sang **định danh view** (`view ID`), rồi từ định danh đó đến **tài nguyên giao diện thực tế**.
+In Spring Web Flow, a step in a web journey can be declared concisely using `<view-state>`. For the framework to display the right UI, you need to understand how a **state name** (`state ID`) maps to a **view identifier** (`view ID`), and from that identifier to the **actual UI resource**.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích quy ước mặc định khi `<view-state>` không có thuộc tính `view`.
-- Sử dụng `view="..."` để chọn view khác tên state, bằng đường dẫn tương đối, đường dẫn tuyệt đối hoặc tên logic.
-- Phân biệt `flow ID`, `state ID`, `view ID`, tên template, URL truy cập flow và đích của transition.
-- Cấu hình cách phân giải view khi tích hợp Spring Web Flow với Spring MVC.
-- Tìm nguyên nhân khi flow đã vào đúng state nhưng ứng dụng vẫn không render được màn hình mong muốn.
+- Explain the default convention when `<view-state>` does not have a `view` attribute.
+- Use `view="..."` to select a view whose name differs from the state ID, using a relative path, absolute path, or logical name.
+- Distinguish between `flow ID`, `state ID`, `view ID`, template name, the URL used to access the flow, and a transition's target.
+- Configure view resolution when integrating Spring Web Flow with Spring MVC.
+- Diagnose why a flow has entered the right state yet the application still fails to render the expected screen.
 
-## 1. Ba tên gọi có vai trò khác nhau
+## 1. Three Names with Different Roles
 
-Hãy xét một hành trình đăng ký dịch vụ (`registration`) có bước nhập liên hệ:
+Consider a service registration journey (`registration`) with a contact entry step:
 
 ```xml
 <view-state id="collectContact" view="registration/contact-form">
@@ -22,22 +22,22 @@ Hãy xét một hành trình đăng ký dịch vụ (`registration`) có bước
 </view-state>
 ```
 
-Trong khai báo này:
+In this declaration:
 
-| Thành phần | Giá trị ví dụ | Công dụng |
+| Element | Example value | Purpose |
 | --- | --- | --- |
-| **Flow ID** | `registration` | Nhận diện toàn bộ hành trình được đăng ký trong `FlowRegistry`. |
-| **State ID** | `collectContact` | Nhận diện **bước hiện tại** trong flow, được các transition tham chiếu bằng `to="collectContact"`. |
-| **View ID** | `registration/contact-form` | Chỉ cho Web Flow biết **giao diện nào** phải được render khi vào state. |
-| **View resource** | `/WEB-INF/views/registration/contact-form.jsp` | File thực tế có thể được `ViewResolver` của Spring MVC chọn theo quy tắc prefix/suffix. |
+| **Flow ID** | `registration` | Identifies the entire journey registered in `FlowRegistry`. |
+| **State ID** | `collectContact` | Identifies the **current step** in the flow, referenced by transitions via `to="collectContact"`. |
+| **View ID** | `registration/contact-form` | Tells Web Flow **which view** to render when entering the state. |
+| **View resource** | `/WEB-INF/views/registration/contact-form.jsp` | The actual file that a Spring MVC `ViewResolver` may select via prefix/suffix rules. |
 
-Đây là bốn lớp thông tin khác nhau. `state ID` xác định **flow đang đứng ở đâu**; `view ID` xác định **giao diện nào được hiển thị**. Một view ID logic có thể được một `ViewResolver` biến thành đường dẫn file; tên file phụ thuộc cấu hình giao diện.
+These are four separate layers of information. The `state ID` determines **where the flow is currently positioned**; the `view ID` determines **which UI is displayed**. A logical view ID can be turned into a file path by a `ViewResolver`; the exact file name depends on the view configuration.
 
-**Không nên hiểu `state ID` là URL HTTP.** URL khởi chạy hoặc tiếp tục flow do tầng tích hợp Web Flow/Spring MVC và flow execution quyết định. Tương tự, `to="reviewContact"` trong transition là **state đích**, không phải đường dẫn JSP hay tên view.
+**Do not confuse `state ID` with an HTTP URL.** The URL to launch or resume a flow is determined by the Web Flow/Spring MVC integration layer and the flow execution. Similarly, `to="reviewContact"` in a transition is a **target state**, not a JSP path or view name.
 
-## 2. Quy ước mặc định: không khai báo `view` thì lấy ID của state
+## 2. Default Convention: Omitting `view` Uses the State ID
 
-Ví dụ tối giản:
+Minimal example:
 
 ```xml
 <view-state id="enterContact">
@@ -45,9 +45,9 @@ Ví dụ tối giản:
 </view-state>
 ```
 
-Web Flow dùng quy ước **`state ID` → định danh view tương ứng**. Với cách đóng gói truyền thống, Web Flow tìm view trong thư mục làm việc của flow, tức thư mục chứa flow definition.
+Web Flow uses the convention **`state ID` → corresponding view identifier**. With traditional packaging, Web Flow looks for the view in the flow's working directory—the directory containing the flow definition.
 
-Giả sử cấu trúc webapp như sau:
+Suppose the webapp structure looks like this:
 
 ```text
 src/main/webapp/
@@ -59,28 +59,28 @@ src/main/webapp/
             └── reviewContact.xhtml
 ```
 
-Nếu `registration.xml` khai báo `id="enterContact"` và Web Flow được cấu hình cho các resource XHTML ở thư mục đó, quy ước này có thể render `/WEB-INF/flows/registration/enterContact.xhtml`. Chữ `.xhtml` đến từ công nghệ view/cấu hình giải quyết resource, **không phải vì Spring Web Flow mặc định bắt buộc dùng XHTML**.
+If `registration.xml` declares `id="enterContact"` and Web Flow is configured for XHTML resources in that directory, this convention can render `/WEB-INF/flows/registration/enterContact.xhtml`. The `.xhtml` extension comes from the view technology/resource resolution configuration, **not because Spring Web Flow requires XHTML by default**.
 
-Quy ước giúp XML súc tích khi mỗi state có một view cùng tên. Tuy nhiên, thay `id` có thể ảnh hưởng tới cả hai thứ: tên state được transition tham chiếu và định danh view được suy ra mặc định. Vì vậy, khi đổi tên state, hãy kiểm tra cả các transition liên quan lẫn view được resolve.
+This convention keeps the XML concise when each state has a view with the same name. However, changing `id` affects two things: the state name referenced by transitions and the view identifier inferred by default. Therefore, when renaming a state, check both related transitions and the resolved view.
 
-### Minh họa luồng phân giải
+### Illustration of the Resolution Flow
 
 ```mermaid
 flowchart TD
-    A["Flow vào view-state"] --> B{"Có thuộc tính view?"}
-    B -- "Không" --> C["Lấy view ID theo quy ước từ state ID"]
-    B -- "Có" --> D["Dùng view ID được khai báo"]
-    C --> E["Cơ chế phân giải view"]
+    A["Flow enters view-state"] --> B{"Has view attribute?"}
+    B -- "No" --> C["Derive view ID by convention from state ID"]
+    B -- "Yes" --> D["Use declared view ID"]
+    C --> E["View resolution mechanism"]
     D --> E
-    E --> F["Đường dẫn resource hoặc Spring MVC View"]
-    F --> G["Render HTTP response; flow chờ event"]
+    E --> F["Resource path or Spring MVC View"]
+    F --> G["Render HTTP response; flow waits for event"]
 ```
 
-Điều quan trọng là **ánh xạ view xảy ra trong quá trình render state**. Nó không tự sinh event, không gọi transition và không thay đổi state đang hoạt động.
+Importantly, **view mapping happens during state rendering**. It does not emit an event, trigger a transition, or change the active state.
 
-## 3. Chỉ định view rõ ràng bằng thuộc tính `view`
+## 3. Explicitly Specifying a View with the `view` Attribute
 
-Nếu tên state phục vụ nghiệp vụ không phù hợp với tên file/template, hãy khai báo `view`:
+If a business-oriented state name does not match the file/template name, declare `view`:
 
 ```xml
 <view-state id="collectContact" view="enterContact.xhtml">
@@ -88,75 +88,75 @@ Nếu tên state phục vụ nghiệp vụ không phù hợp với tên file/tem
 </view-state>
 ```
 
-Ở đây:
+Here:
 
-- `collectContact` vẫn là **ID của state**.
-- `enterContact.xhtml` là **ID của view** cần render.
-- Transition `to="reviewContact"` vẫn trỏ tới một state; không có mối liên hệ bắt buộc giữa tên `reviewContact` và tên file.
+- `collectContact` is still the **state ID**.
+- `enterContact.xhtml` is the **view ID** to render.
+- The transition `to="reviewContact"` still points to a state; there is no required link between the name `reviewContact` and a file name.
 
-Theo tài liệu Spring Web Flow, có ba nhóm view ID phổ biến.
+According to the Spring Web Flow documentation, there are three common groups of view IDs.
 
-### 3.1. View ID tương đối theo thư mục flow
+### 3.1. View ID Relative to the Flow Directory
 
 ```xml
 <view-state id="collectContact" view="enterContact.xhtml" />
 ```
 
-Nếu flow definition nằm tại `/WEB-INF/flows/registration/registration.xml`, đường dẫn tương đối `enterContact.xhtml` hướng tới resource bên cạnh flow:
+If the flow definition resides at `/WEB-INF/flows/registration/registration.xml`, the relative path `enterContact.xhtml` points to the resource alongside the flow:
 
 ```text
 /WEB-INF/flows/registration/enterContact.xhtml
 ```
 
-Cách này thích hợp khi **đóng gói flow và các màn hình liên quan cùng một thư mục**. Việc sử dụng phần mở rộng `.xhtml`, `.jsp` hay kiểu resource khác phụ thuộc bộ render view thực tế. Trong ví dụ, `.xhtml` chỉ là minh họa cho một cấu hình XHTML tương thích.
+This approach works well when **packaging a flow and its related screens in the same directory**. Using `.xhtml`, `.jsp`, or another resource extension depends on the actual view renderer. In this example, `.xhtml` is only an illustration for a compatible XHTML configuration.
 
-### 3.2. View ID tuyệt đối tính từ webapp root
+### 3.2. Absolute View ID from the Webapp Root
 
 ```xml
 <view-state id="collectContact"
             view="/WEB-INF/flows/registration/enterContact.xhtml" />
 ```
 
-Đường dẫn bắt đầu bằng `/` nên được diễn giải từ **gốc tài nguyên webapp**, không nối tiếp vào thư mục flow. Kiểu này hữu ích nếu muốn nêu chính xác một resource hoặc dùng resource ngoài thư mục định nghĩa flow.
+A path starting with `/` is resolved from the **webapp resource root**, rather than being appended to the flow directory. This style is useful when you want to state a resource path explicitly or use a resource outside the flow definition directory.
 
-Đừng nhầm `/WEB-INF/...` với URL mà trình duyệt có thể gọi trực tiếp: `WEB-INF` thường không được web container phục vụ trực tiếp. Resource vẫn được render thông qua cơ chế view phía server.
+Do not confuse `/WEB-INF/...` with a URL that a browser can request directly: `WEB-INF` is normally not served directly by the web container. The resource is still rendered through the server-side view mechanism.
 
-### 3.3. View ID logic do Spring MVC `ViewResolver` giải quyết
+### 3.3. Logical View ID Resolved by a Spring MVC `ViewResolver`
 
 ```xml
 <view-state id="collectContact"
             view="registration/contact-form" />
 ```
 
-Khi Web Flow được cấu hình sử dụng các `ViewResolver` của Spring MVC, chuỗi `registration/contact-form` có thể là **tên view logic** thay vì tên file. Ví dụ resolver với:
+When Web Flow is configured to use Spring MVC `ViewResolver` beans, the string `registration/contact-form` can be a **logical view name** instead of a file name. For example, a resolver with:
 
 ```text
 prefix = /WEB-INF/views/
 suffix = .jsp
 ```
 
-thì view logic ở trên có thể trỏ đến:
+resolves that logical view to:
 
 ```text
 /WEB-INF/views/registration/contact-form.jsp
 ```
 
-Ở đây không cần đặt file JSP trong thư mục chứa flow definition. Cách ánh xạ thực tế phụ thuộc `ViewResolver`, công nghệ template và thứ tự các resolver được cấu hình.
+Here, there is no need to place the JSP file inside the flow definition directory. The actual mapping depends on the `ViewResolver`, the template engine, and the configured resolver order.
 
-### Bảng so sánh
+### Comparison Table
 
-| Khai báo trong `view-state` | Ý nghĩa | Phụ thuộc chính |
+| Declaration in `view-state` | Meaning | Primary dependencies |
 | --- | --- | --- |
-| `id="enterContact"` và không có `view` | Dùng view ID theo quy ước của state | Tên state, quy tắc phân giải view |
-| `view="enterContact.xhtml"` | Resource tương đối theo thư mục flow | Vị trí flow definition, resource resolver |
-| `view="/WEB-INF/flows/registration/enterContact.xhtml"` | Đường dẫn resource tuyệt đối từ webapp root | Đường dẫn resource được đóng gói |
-| `view="registration/contact-form"` | Tên logic, khi dùng Spring MVC ViewResolver phù hợp | Cấu hình `ViewResolver`, prefix/suffix hoặc template engine |
+| `id="enterContact"` without `view` | Uses the conventional view ID from the state ID | State name, view resolution rules |
+| `view="enterContact.xhtml"` | Resource relative to the flow directory | Flow definition location, resource resolver |
+| `view="/WEB-INF/flows/registration/enterContact.xhtml"` | Absolute resource path from the webapp root | Packaged resource path |
+| `view="registration/contact-form"` | Logical name, when using a matching Spring MVC `ViewResolver` | `ViewResolver` configuration, prefix/suffix, or template engine |
 
-**Lưu ý:** Một chuỗi như `registration/contact-form` không tự bảo đảm sẽ được hiểu theo resolver MVC. Nếu ứng dụng không cấu hình Web Flow dùng resolver đó, cơ chế mặc định có thể xử lý chuỗi như một đường dẫn tương đối và gây lỗi tìm view.
+**Note:** A string like `registration/contact-form` does not automatically guarantee interpretation by an MVC resolver. If the application has not configured Web Flow to use that resolver, the default mechanism may treat the string as a relative path and fail to locate the view.
 
-## 4. Ví dụ xuyên suốt: state mang tên nghiệp vụ, view mang tên giao diện
+## 4. End-to-End Example: Business-Named States, UI-Named Views
 
-Xét flow hai màn hình nhập và rà soát thông tin. Trong ví dụ sau, một view dùng quy ước và một view được chỉ định riêng:
+Consider a two-screen flow for entering and reviewing information. In the example below, one view uses convention and the other is specified explicitly:
 
 ```text
 WEB-INF/
@@ -167,7 +167,7 @@ WEB-INF/
         └── contactSummary.xhtml
 ```
 
-Nội dung `registration.xml`:
+Contents of `registration.xml`:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -191,30 +191,30 @@ Nội dung `registration.xml`:
 </flow>
 ```
 
-Giả sử đã cấu hình Web Flow để render các resource XHTML tương ứng:
+Assuming Web Flow is configured to render the corresponding XHTML resources:
 
-1. Flow bắt đầu ở `enterContact` (state đầu tiên). Không có thuộc tính `view`, nên Web Flow suy ra view theo `enterContact`, rồi hiển thị `enterContact.xhtml`.
-2. Khi form gửi event `next`, transition đưa flow tới `reviewContact`.
-3. `reviewContact` có `view="contactSummary.xhtml"`, nên giao diện hiển thị là `contactSummary.xhtml`, **không phải** `reviewContact.xhtml`.
-4. Event `edit` từ màn hình rà soát quay về state `enterContact`; event `confirm` đi tới `completed`.
+1. The flow starts at `enterContact` (the first state). Without a `view` attribute, Web Flow infers the view from `enterContact` and renders `enterContact.xhtml`.
+2. When the form sends the `next` event, the transition moves the flow to `reviewContact`.
+3. `reviewContact` has `view="contactSummary.xhtml"`, so the rendered UI is `contactSummary.xhtml`, **not** `reviewContact.xhtml`.
+4. The `edit` event from the review screen returns to state `enterContact`; the `confirm` event moves to `completed`.
 
-Sơ đồ thể hiện hai quan hệ độc lập:
+Diagram showing the two independent relationships:
 
 ```mermaid
 flowchart LR
-    A["State: enterContact"] -- "view ID theo quy ước" --> B["enterContact.xhtml"]
-    C["State: reviewContact"] -- "view được chỉ định" --> D["contactSummary.xhtml"]
+    A["State: enterContact"] -- "conventional view ID" --> B["enterContact.xhtml"]
+    C["State: reviewContact"] -- "explicit view" --> D["contactSummary.xhtml"]
     A -- "next" --> C
     C -- "edit" --> A
 ```
 
-**Một lời nhắc về dữ liệu form:** ví dụ trên chỉ minh họa ánh xạ view và transition. Nếu màn hình nhập cần giữ dữ liệu để xem lại, bạn phải khai báo model và quản lý scope/binding/validation phù hợp. Việc hai state có view hợp lệ **không tự bảo đảm dữ liệu form được lưu qua các bước**.
+**A reminder about form data:** the example above only illustrates view mapping and transitions. If the input screen needs to preserve data for review, you must declare a model and manage scope/binding/validation appropriately. Having valid views for both states **does not automatically ensure form data is preserved across steps**.
 
-## 5. Kết nối với `ViewResolver` trong Spring MVC
+## 5. Connecting to a `ViewResolver` in Spring MVC
 
-Trong ứng dụng đã dùng Spring MVC, bạn thường có bộ template đặt tập trung tại `/WEB-INF/views/` và muốn mọi view, kể cả view của Web Flow, tuân theo cùng quy ước.
+In an application already using Spring MVC, you often keep templates centrally under `/WEB-INF/views/` and want all views, including Web Flow views, to follow the same convention.
 
-Ví dụ cấu hình XML bên dưới nằm **trong Spring bean configuration đã khai báo namespace `webflow` và `beans`**:
+The XML configuration example below belongs **in a Spring bean configuration file that declares the `webflow` and `beans` namespaces**:
 
 ```xml
 <webflow:flow-registry id="flowRegistry"
@@ -238,7 +238,7 @@ Ví dụ cấu hình XML bên dưới nằm **trong Spring bean configuration đ
 </bean>
 ```
 
-Với cấu hình minh họa này, flow có thể khai báo:
+With this illustrative configuration, the flow can declare:
 
 ```xml
 <view-state id="enterContact"
@@ -252,22 +252,22 @@ Với cấu hình minh họa này, flow có thể khai báo:
 </view-state>
 ```
 
-Và các view có thể được giải quyết thành:
+And the views can be resolved to:
 
 ```text
 /WEB-INF/views/registration/contact-form.jsp
 /WEB-INF/views/registration/contact-review.jsp
 ```
 
-`MvcViewFactoryCreator` là thành phần giúp Web Flow kết nối hệ thống view của Spring MVC. Cấu hình tích hợp MVC đầy đủ còn cần những thành phần như `FlowExecutor`, `FlowHandlerMapping` và `FlowHandlerAdapter` để các request HTTP được xử lý qua flow. Đoạn trên **chỉ tập trung vào phần phân giải view**.
+`MvcViewFactoryCreator` is the component that connects Web Flow to Spring MVC's view system. Full MVC integration also requires components such as `FlowExecutor`, `FlowHandlerMapping`, and `FlowHandlerAdapter` so HTTP requests are handled through flows. The snippet above **focuses only on view resolution**.
 
-Nếu ứng dụng dùng Thymeleaf hoặc một template engine khác, hãy dùng resolver tương ứng. Không nên sao chép cấu hình `InternalResourceViewResolver` dành cho JSP rồi kỳ vọng nó tự render mọi loại template.
+If the application uses Thymeleaf or another template engine, use the corresponding resolver. Do not copy a JSP `InternalResourceViewResolver` configuration and expect it to automatically render every template type.
 
-**Khi nào dùng cách nào?** Nếu module flow đóng gói mỗi màn hình ngay cạnh XML, đường dẫn theo flow rất dễ kiểm tra. Nếu dự án đã thống nhất cấu trúc `views/...` chung với Spring MVC, dùng tên view logic sẽ giúp tái sử dụng cấu hình resolver và giảm phụ thuộc vào vị trí file khi refactor.
+**When to use which approach?** If a flow module packages each screen right beside its XML, flow-relative paths are easy to inspect. If the project already shares a unified `views/...` structure with Spring MVC, using logical view names lets you reuse resolver configuration and reduces coupling to file locations during refactoring.
 
-## 6. Một template có thể được nhiều state sử dụng
+## 6. One Template Can Be Used by Multiple States
 
-Không có ràng buộc bắt buộc “một state tương ứng một file giao diện duy nhất”. Hai state có thể render cùng một template:
+There is no rule requiring "one state per single UI file." Two states can render the same template:
 
 ```xml
 <view-state id="editShippingAddress"
@@ -283,57 +283,57 @@ Không có ràng buộc bắt buộc “một state tương ứng một file gia
 </view-state>
 ```
 
-Hai state đều sử dụng `checkout/address` nhưng có **ID riêng, model riêng và transition riêng**. Nếu dùng view chung, template cần được thiết kế để trình bày đúng nhãn và dữ liệu theo ngữ cảnh của từng state.
+Both states use `checkout/address` while having **their own IDs, their own models, and their own transitions**. When sharing a view, the template must be designed to display the right labels and data for each state's context.
 
-Ngược lại, **hai state không được dùng trùng ID trong cùng một flow**. `state ID` cần duy nhất để Web Flow có thể xác định chính xác state đích của transition. Trong các flow khác nhau, cùng một state ID có thể mang nghĩa độc lập.
+Conversely, **two states cannot share the same ID within the same flow**. A `state ID` must be unique so Web Flow can unambiguously determine a transition's target state. Across different flows, the same state ID can have independent meanings.
 
-Quy tắc này hữu ích khi thiết kế hành trình nhiều bước hoặc subflow: tái sử dụng view là lựa chọn giao diện; tái sử dụng tên state giữa các flow là vấn đề định danh nội bộ; không nên trộn hai quyết định đó.
+This rule is helpful when designing multi-step journeys or subflows: reusing a view is a UI decision; reusing state names across flows is an internal identification concern; do not mix those two decisions.
 
-## 7. Các lỗi ánh xạ thường gặp
+## 7. Common Mapping Mistakes
 
-### Trường hợp A: đổi `state ID`, quên đổi hoặc khai báo `view`
+### Case A: Renaming `state ID`, Forgetting to Update or Declare `view`
 
-Trước đó:
+Before:
 
 ```xml
 <view-state id="enterContact" />
 ```
 
-Sau khi sửa:
+After editing:
 
 ```xml
 <view-state id="collectContact" />
 ```
 
-Nếu template vẫn tên `enterContact.xhtml` và không có cấu hình ánh xạ bổ sung, Web Flow sẽ tìm view theo tên mới `collectContact`. Hãy chỉ rõ:
+If the template is still named `enterContact.xhtml` and there is no additional mapping configuration, Web Flow will look for a view named `collectContact`. Specify it explicitly:
 
 ```xml
 <view-state id="collectContact" view="enterContact.xhtml" />
 ```
 
-Và cập nhật các transition đang trỏ tới ID cũ nếu state thực sự được đổi tên.
+And update any transitions pointing to the old ID if the state was truly renamed.
 
-### Trường hợp B: nhầm đường dẫn tương đối và tuyệt đối
+### Case B: Confusing Relative and Absolute Paths
 
 ```xml
-<!-- Tương đối theo thư mục của flow -->
+<!-- Relative to the flow directory -->
 <view-state id="details" view="details.xhtml" />
 
-<!-- Tuyệt đối theo webapp root -->
+<!-- Absolute from the webapp root -->
 <view-state id="details" view="/WEB-INF/views/details.xhtml" />
 ```
 
-Hai khai báo không tương đương. Khi gặp lỗi resource không tồn tại, hãy kiểm tra **đường dẫn thực của flow definition**, vị trí view và chế độ phân giải view đang được dùng.
+These two declarations are not equivalent. When encountering a missing-resource error, check the **actual path of the flow definition**, the location of the view, and the active view resolution mode.
 
-### Trường hợp C: cho rằng `ViewResolver` của MVC luôn áp dụng tự động
+### Case C: Assuming MVC's `ViewResolver` Always Applies Automatically
 
-Bạn có thể đã cấu hình `InternalResourceViewResolver` cho các controller MVC, nhưng flow lại dùng bộ phân giải view khác. Khi đó `view="registration/contact-form"` không nhất thiết được biến thành `/WEB-INF/views/registration/contact-form.jsp`.
+You may have configured `InternalResourceViewResolver` for MVC controllers while the flow uses a different view resolver. In that case, `view="registration/contact-form"` will not necessarily turn into `/WEB-INF/views/registration/contact-form.jsp`.
 
-Hãy kiểm tra `flow-builder-services` và `MvcViewFactoryCreator`, cùng danh sách `viewResolvers` được truyền vào Web Flow.
+Check `flow-builder-services`, `MvcViewFactoryCreator`, and the `viewResolvers` list passed into Web Flow.
 
-### Trường hợp D: nhầm `transition.to` với `view`
+### Case D: Confusing `transition.to` with `view`
 
-Sai về ý nghĩa:
+Semantically wrong:
 
 ```xml
 <view-state id="enterContact" view="registration/contact-form">
@@ -341,7 +341,7 @@ Sai về ý nghĩa:
 </view-state>
 ```
 
-Nếu flow không có state tên `registration/contact-review`, transition không có state đích hợp lệ. Cách khai báo đúng là tham chiếu state rồi để chính state đó chọn view:
+If the flow has no state named `registration/contact-review`, the transition has no valid target state. The right way is to reference a state and let that state select its view:
 
 ```xml
 <view-state id="enterContact" view="registration/contact-form">
@@ -351,47 +351,47 @@ Nếu flow không có state tên `registration/contact-review`, transition khôn
 <view-state id="reviewContact" view="registration/contact-review" />
 ```
 
-### Trường hợp E: view resolve được nhưng không nhận được event
+### Case E: View Resolves, but Events Are Not Received
 
-Khi form hiển thị đúng, đó mới là **render view thành công**. Để flow tiếp tục, request gửi về cần thuộc flow execution tương ứng và mang event mà state có thể xử lý, chẳng hạn `_eventId_next`.
+Seeing the form appear only proves **view rendering succeeded**. For the flow to continue, the submitted request must belong to the corresponding flow execution and carry an event the state can handle, such as `_eventId_next`.
 
-Ví dụ tên nút submit trong HTML:
+Example submit button name in HTML:
 
 ```html
-<button type="submit" name="_eventId_next">Tiếp tục</button>
+<button type="submit" name="_eventId_next">Next</button>
 ```
 
-Việc đặt tên file view đúng không tự tạo transition; ngược lại, một transition hợp lệ cũng không thể sửa lỗi thiếu template. Hãy kiểm tra riêng cả **view resolution** và **event/transition handling**.
+Naming the view file correctly does not create transitions; conversely, a valid transition cannot fix a missing template. Verify **view resolution** and **event/transition handling** separately.
 
-## 8. Quy trình kiểm tra khi sai màn hình hoặc không tìm thấy template
+## 8. Troubleshooting Checklist When the Wrong Screen Appears or a Template Is Missing
 
-| Bước kiểm tra | Câu hỏi cần trả lời | Dấu hiệu thu hẹp vấn đề |
+| Check step | Question to answer | Clues that narrow down the issue |
 | --- | --- | --- |
-| 1. State đang chạy | Flow có thật sự vào `view-state` mong đợi? | Event dẫn đến state khác hoặc transition thiếu |
-| 2. State ID | `id` có đúng và duy nhất trong flow không? | Đổi tên state khiến transition tham chiếu sai |
-| 3. Thuộc tính `view` | Có khai báo `view` không, giá trị chính xác là gì? | Không có `view` thì đang dùng quy ước từ ID |
-| 4. Đường dẫn | View là tên resource tương đối, tuyệt đối hay tên logic? | Trỏ nhầm thư mục flow/webapp |
-| 5. Resolver | Web Flow sử dụng `ViewResolver` nào? | Prefix/suffix hoặc resolver không phù hợp |
-| 6. Resource | Template có được đóng gói đúng chỗ khi chạy ứng dụng? | File không tồn tại, tên sai chữ hoa/thường |
-| 7. Render/event | Trang lỗi ngay lúc render hay chỉ lỗi sau submit? | Hai giai đoạn có nguyên nhân khác nhau |
+| 1. Active state | Did the flow actually enter the expected `view-state`? | An event routed to another state or a transition is missing |
+| 2. State ID | Is `id` accurate and unique within the flow? | Renaming a state broke transition references |
+| 3. `view` attribute | Is `view` declared, and what is its exact value? | Without `view`, convention from the state ID is used |
+| 4. Path | Is the view a relative resource, absolute resource, or logical name? | Pointing to the wrong flow/webapp directory |
+| 5. Resolver | Which `ViewResolver` is Web Flow using? | Mismatched prefix/suffix or resolver |
+| 6. Resource | Is the template packaged in the right location at runtime? | File does not exist or filename casing mismatch |
+| 7. Render/event | Does the page fail immediately on render or only after submit? | Those two phases have different root causes |
 
-Nếu có thể kiểm thử tích hợp, hãy xác nhận cả hai lớp:
+If you can run integration tests, verify both layers:
 
-1. **Kiểm thử flow:** bắt đầu flow, xác nhận state hiện tại; gửi một event và kiểm tra state kế tiếp.
-2. **Kiểm thử render:** khởi chạy flow bằng cấu hình MVC/view thực tế và kiểm tra view/template được chọn. Một bài test chỉ mô phỏng event nhưng không khởi tạo `ViewResolver` **không đủ** để bảo đảm đường dẫn JSP hoặc template đang đúng.
+1. **Flow test:** start the flow, assert the current state; send an event and verify the next state.
+2. **Render test:** start the flow with the actual MVC/view configuration and verify the selected view/template. A test that only simulates events without initializing `ViewResolver` is **not sufficient** to guarantee JSP or template paths are correct.
 
-Chẳng hạn với ví dụ ở mục 4, các kỳ vọng là:
+For example, with the scenario in section 4, the expectations are:
 
-- Vào `enterContact` → view theo quy ước `enterContact` → template `enterContact.xhtml` trong cấu hình minh họa.
+- Enter `enterContact` → conventional view `enterContact` → template `enterContact.xhtml` in the illustrative configuration.
 - Event `next` → state `reviewContact` → view `contactSummary.xhtml`.
-- Event `edit` → quay về state `enterContact`, rồi render lại view tương ứng.
-- Đổi ID thành `collectContact` nhưng không cập nhật mapping → kiểm tra phát hiện resource không còn đúng theo quy ước.
+- Event `edit` → returns to state `enterContact`, then re-renders the corresponding view.
+- Rename ID to `collectContact` without updating the mapping → tests detect the resource no longer matches by convention.
 
-## 9. Tổng kết và tự luyện
+## 9. Summary and Practice
 
-Trong Spring Web Flow, **`state ID` là danh tính của một bước trong flow; `view ID` là chỉ dẫn chọn giao diện**. Nếu không khai báo `view`, framework dùng quy ước dựa trên state ID. Khi khai báo `view`, bạn có thể chỉ ra resource tương đối theo flow, resource tuyệt đối trong webapp hoặc tên logic được giải quyết bởi Spring MVC. `ViewResolver` và cấu hình view factory quyết định cách định danh đó trở thành giao diện được render.
+In Spring Web Flow, **`state ID` is the identity of a step in the flow; `view ID` is the instruction for selecting the UI**. If `view` is omitted, the framework applies convention based on the state ID. When `view` is specified, you can point to a flow-relative resource, an absolute webapp resource, or a logical name resolved by Spring MVC. The `ViewResolver` and view factory configuration determine how that identifier becomes a rendered UI.
 
-**Bài tập:** Một flow đặt tại `/WEB-INF/flows/checkout/checkout.xml` có state:
+**Exercise:** A flow located at `/WEB-INF/flows/checkout/checkout.xml` defines this state:
 
 ```xml
 <view-state id="confirmOrder" view="review.jsp">
@@ -399,17 +399,17 @@ Trong Spring Web Flow, **`state ID` là danh tính của một bước trong flo
 </view-state>
 ```
 
-Hãy trả lời:
+Answer the following:
 
-1. ID của state hiện tại là gì? View ID là gì?
-2. Với cấu hình phân giải resource tương đối theo flow, framework sẽ tìm `review.jsp` ở đâu?
-3. Nếu đổi thành `view="/WEB-INF/views/checkout/review.jsp"`, đường dẫn được hiểu theo gốc nào?
-4. Nếu muốn dùng `view="checkout/review"` và template `/WEB-INF/views/checkout/review.jsp`, bạn cần cấu hình cơ chế nào?
-5. Event `edit` tìm state tên nào? Có liên hệ bắt buộc với tên file view không?
+1. What is the ID of the current state? What is the View ID?
+2. With flow-relative resource resolution configured, where will the framework look for `review.jsp`?
+3. If changed to `view="/WEB-INF/views/checkout/review.jsp"`, which root is the path resolved from?
+4. If you want to use `view="checkout/review"` with template `/WEB-INF/views/checkout/review.jsp`, which mechanism must you configure?
+5. Which state does the `edit` event look for? Is it required to match the view file name?
 
-Đáp án định hướng: (1) `confirmOrder` và `review.jsp`; (2) `/WEB-INF/flows/checkout/review.jsp`; (3) webapp root; (4) `ViewResolver` phù hợp được kết nối qua `MvcViewFactoryCreator`; (5) state `editOrder`, độc lập với view ID.
+Reference answers: (1) `confirmOrder` and `review.jsp`; (2) `/WEB-INF/flows/checkout/review.jsp`; (3) the webapp root; (4) an appropriate `ViewResolver` wired through `MvcViewFactoryCreator`; (5) state `editOrder`, independent of the view ID.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 3.0.2 Reference Guide — Rendering Views, mục 13.1–13.2](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#rendering-views): quy ước state ID, view ID tương đối, tuyệt đối và logic.
-- [Spring Web Flow 3.0.2 Reference Guide — Spring MVC Integration, mục View Resolution](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#spring-mvc-integration): cấu hình `MvcViewFactoryCreator` và tích hợp `ViewResolver`.
+- [Spring Web Flow 3.0.2 Reference Guide — Rendering Views, Sections 13.1–13.2](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#rendering-views): state ID convention, relative, absolute, and logical view IDs.
+- [Spring Web Flow 3.0.2 Reference Guide — Spring MVC Integration, View Resolution Section](https://docs.spring.io/spring-webflow/docs/3.0.2/reference/#spring-mvc-integration): configuring `MvcViewFactoryCreator` and `ViewResolver` integration.

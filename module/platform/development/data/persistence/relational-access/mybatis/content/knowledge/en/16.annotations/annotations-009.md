@@ -1,46 +1,46 @@
-# Nhận khóa sinh bằng @SelectKey
+# Receiving Generated Keys with @SelectKey
 
-Sau khi tạo một bản ghi, ứng dụng thường cần định danh để tạo bản ghi con, trả phản hồi API hoặc đọc lại dữ liệu. Với MyBatis dùng annotation, `@SelectKey` cho phép khai báo một statement lấy khóa và gán kết quả vào thuộc tính của đối tượng tham số.
+After creating a record, an application often needs its identifier to create child records, return an API response, or re-read the data. In annotation-based MyBatis, `@SelectKey` lets you declare a key-retrieval statement and assign its result to a property on the parameter object.
 
-Điểm cần nhớ là có hai kết quả khác nhau: phương thức Mapper có thể trả số dòng bị tác động, còn khóa được ghi vào `keyProperty` của đối tượng đầu vào. Đổi kiểu trả về của phương thức thành `long` không tự biến số dòng thành khóa sinh.
+The key point to remember is that there are two separate outputs: the Mapper method can return the affected row count, while the generated key is written into `keyProperty` on the input object. Changing the method's return type to `long` does not turn the row count into the generated key.
 
-Bài học dùng hai cách sinh khóa cụ thể: lấy giá trị sequence trước `INSERT` trên PostgreSQL và lấy `AUTO_INCREMENT` sau `INSERT` trên MySQL. SQL lấy khóa phụ thuộc cơ sở dữ liệu; không sao chép một hàm identity giữa các hệ quản trị mà không thay đổi cách triển khai.
+This lesson uses two concrete key-generation approaches: fetching a sequence value before `INSERT` on PostgreSQL, and reading `AUTO_INCREMENT` after `INSERT` on MySQL. Key-retrieval SQL is database-dependent; do not copy an identity function across database engines without adapting the implementation.
 
-## 1. @SelectKey thực hiện việc gì?
+## 1. What Does @SelectKey Do?
 
-Có thể hình dung hai luồng:
+You can picture two flows:
 
 ```text
 before = true
-  Chạy statement lấy khóa
-       -> Gán khóa vào đối tượng tham số
-       -> Chạy INSERT dùng khóa đó
+  Run key-retrieval statement
+       -> Assign key to parameter object
+       -> Run INSERT using that key
 
 before = false
-  Chạy INSERT để cơ sở dữ liệu sinh khóa
-       -> Chạy statement đọc khóa vừa sinh
-       -> Gán khóa vào đối tượng tham số
+  Run INSERT so the database generates the key
+       -> Run statement to read the generated key
+       -> Assign key to parameter object
 ```
 
-`@SelectKey` không tự tạo sequence, không thêm thuộc tính `AUTO_INCREMENT` cho cột và không tự chọn hàm lấy identity theo database. Schema cùng SQL cần được thiết kế trước; annotation chỉ điều phối truy vấn lấy khóa và phép gán ở phía Java.
+`@SelectKey` does not create sequences, does not add `AUTO_INCREMENT` to a column, and does not pick an identity function per database automatically. Schema and SQL must be designed beforehand; the annotation only coordinates the key query and Java property assignment.
 
-| Thuộc tính | Vai trò |
+| Attribute | Role |
 |---|---|
-| `statement` | SQL lấy khóa; có thể khai báo một chuỗi hoặc mảng chuỗi |
-| `keyProperty` | Đường dẫn thuộc tính của đối tượng tham số nhận khóa |
-| `resultType` | Kiểu Java của kết quả statement lấy khóa |
-| `before` | Chọn chạy statement lấy khóa trước hay sau statement ghi |
-| `keyColumn` | Tên cột kết quả dùng trong ánh xạ khóa khi cần, đặc biệt với nhiều thuộc tính |
-| `statementType` | Cách tạo JDBC statement, mặc định `PREPARED` |
-| `databaseId` | Chọn biến thể ứng với database khi đã cấu hình cơ chế database ID |
+| `statement` | Key-retrieval SQL; can be a single string or string array |
+| `keyProperty` | Property path on the parameter object receiving the key |
+| `resultType` | Java type of the key-retrieval statement result |
+| `before` | Chooses whether the key statement runs before or after the write statement |
+| `keyColumn` | Result column name used in key mapping when needed, especially with multiple properties |
+| `statementType` | How the JDBC statement is created, defaulting to `PREPARED` |
+| `databaseId` | Selects the database-specific variant when a database ID mechanism is configured |
 
-`statement`, `keyProperty`, `resultType`, `before` là các thuộc tính bắt buộc. Xem [API @SelectKey của MyBatis](https://mybatis.org/mybatis-3/apidocs/org/apache/ibatis/annotations/SelectKey.html).
+`statement`, `keyProperty`, `resultType`, and `before` are required attributes. See [MyBatis @SelectKey API](https://mybatis.org/mybatis-3/apidocs/org/apache/ibatis/annotations/SelectKey.html).
 
-Annotation này dùng cùng các statement ghi được hỗ trợ như `@Insert` hoặc `@InsertProvider`, cũng có thể áp dụng cho `@Update`/`@UpdateProvider`. Nó không biến một phương thức `@Select` thông thường thành cơ chế nhận khóa sinh.
+This annotation works alongside supported write statements such as `@Insert` or `@InsertProvider`, and can also apply to `@Update`/`@UpdateProvider`. It does not turn a regular `@Select` method into a generated-key mechanism.
 
-## 2. Đối tượng tham số cần có nơi nhận khóa
+## 2. The Parameter Object Needs a Target for the Key
 
-Dùng một JavaBean đơn giản cho bản ghi mới:
+Use a simple JavaBean for the new record:
 
 ```java
 package com.example.orders;
@@ -58,17 +58,17 @@ public class NewOrder {
 }
 ```
 
-`Long` cho phép biểu diễn trạng thái chưa có định danh bằng `null`. Kiểu này cũng phù hợp với cột `BIGINT` có miền giá trị nằm trong phạm vi số nguyên có dấu của Java `long`.
+`Long` allows representing an unassigned state as `null`. This type also matches a `BIGINT` column whose value range fits Java's signed `long`.
 
-Trong ví dụ, MyBatis gán khóa qua thuộc tính `id`. Đối tượng đầu vào phải khác `null`, đường dẫn `keyProperty` phải trỏ đúng và thuộc tính đích phải có khả năng nhận giá trị. Một getter chỉ để đọc không đồng nghĩa có hợp đồng ghi khóa phù hợp.
+In this example, MyBatis assigns the key via property `id`. The input object must be non-null, `keyProperty` must point to a valid path, and the target property must be writable. A read-only getter does not establish an appropriate key-writing contract.
 
-Không nên dựa vào việc framework có thể phản chiếu để sửa field `final` của một lớp bất biến. Nếu đầu vào nghiệp vụ là immutable, có thể chuyển sang một đối tượng nội bộ chuyên nhận khóa, hoặc chọn chiến lược tạo định danh trước khi tạo đối tượng bất biến.
+Do not rely on framework reflection mutating a `final` field of an immutable class. If the business input is immutable, convert to an internal key-receiving object or choose a strategy that generates the identifier before constructing the immutable object.
 
-## 3. Ví dụ before=true: lấy sequence trước INSERT trên PostgreSQL
+## 3. Example with before=true: Fetching a Sequence Before INSERT on PostgreSQL
 
-### 3.1. Schema và sequence
+### 3.1. Schema and sequence
 
-Ví dụ PostgreSQL dùng sequence tách riêng và truyền khóa tường minh vào câu `INSERT`:
+The PostgreSQL example uses a separate sequence and passes the key explicitly into `INSERT`:
 
 ```sql
 CREATE SEQUENCE purchase_order_id_seq AS BIGINT START WITH 1;
@@ -79,7 +79,7 @@ CREATE TABLE purchase_order (
 );
 ```
 
-Bảng trong ví dụ không khai báo default sinh `id`, vì Mapper sẽ lấy sequence trước rồi gửi giá trị vào cột `id`. Tài khoản ứng dụng cần quyền phù hợp trên cả bảng và sequence.
+The table in this example defines no default generator on `id`, because the Mapper fetches the sequence beforehand and sends the value into column `id`. The application database account needs appropriate privileges on both the table and the sequence.
 
 ### 3.2. Mapper
 
@@ -104,7 +104,7 @@ public interface PostgresOrderMapper {
 }
 ```
 
-Lời gọi:
+Call:
 
 ```java
 NewOrder order = new NewOrder();
@@ -114,35 +114,35 @@ int affectedRows = mapper.insert(order);
 Long generatedId = order.getId();
 ```
 
-Với executor cập nhật thông thường, trình tự là:
+With a normal update executor, the sequence is:
 
-1. MyBatis thực thi `SELECT nextval('purchase_order_id_seq')`.
-2. Giả sử nhận giá trị `41`, MyBatis gán `order.id = 41`.
-3. MyBatis bind `#{id}` bằng `41` rồi thực thi `INSERT`.
-4. `affectedRows` thường bằng `1` nếu chèn thành công một dòng; `generatedId` bằng `41`.
+1. MyBatis executes `SELECT nextval('purchase_order_id_seq')`.
+2. Suppose it receives `41`; MyBatis assigns `order.id = 41`.
+3. MyBatis binds `#{id}` to `41` and executes `INSERT`.
+4. `affectedRows` is normally `1` when one row inserts successfully; `generatedId` is `41`.
 
-`nextval` cấp giá trị sequence theo cơ chế an toàn khi nhiều session cùng sử dụng. Tuy nhiên, giá trị đã cấp không được thu hồi khi giao dịch PostgreSQL rollback, nên sequence có thể có khoảng trống. Xem [tài liệu PostgreSQL về sequence](https://www.postgresql.org/docs/current/functions-sequence.html).
+`nextval` issues sequence values safely under concurrent sessions. However, issued values are not reclaimed when a PostgreSQL transaction rolls back, so sequences can have gaps. See [PostgreSQL sequence documentation](https://www.postgresql.org/docs/current/functions-sequence.html).
 
-Không dùng sequence theo kỳ vọng “đơn hàng sau luôn có số liền kề đơn hàng trước” hoặc “id lớn hơn nghĩa là commit sau”. Cấp định danh và thứ tự hoàn tất giao dịch là hai việc khác nhau.
+Do not rely on sequences assuming "a later order always has a consecutive number" or "a larger id means committed later". Identifier allocation and transaction commit order are separate concerns.
 
-### 3.3. Vì sao INSERT cần dùng lại khóa đã lấy?
+### 3.3. Why must INSERT reuse the fetched key?
 
-Trong luồng `before=true`, statement lấy khóa đã tạo giá trị cần dùng. Nếu `INSERT` lại gọi một lần `nextval` khác thay vì bind `#{id}`, đối tượng Java và bản ghi có thể mang hai định danh khác nhau:
+In the `before=true` flow, the key statement has already produced the value to use. If `INSERT` calls `nextval` a second time instead of binding `#{id}`, the Java object and the stored row can end up with two different identifiers:
 
 ```text
 SELECT nextval(...) -> 41 -> order.id = 41
-INSERT dùng nextval(...) lần nữa -> bản ghi có id = 42
+INSERT calls nextval(...) again -> row gets id = 42
 ```
 
-Mapper mẫu tránh việc đó bằng cách gửi chính `#{id}` vào câu `INSERT`.
+The sample Mapper avoids this by sending `#{id}` directly into the `INSERT`.
 
-Tương tự, nếu người gọi đã điền `id` trước khi gọi phương thức, `@SelectKey(before=true)` vẫn có thể gán giá trị mới vào thuộc tính đó. Hợp đồng tạo mới cần thống nhất ai sở hữu việc cấp định danh; không đồng thời coi đây là “id do người gọi chọn” và “id luôn được lấy từ sequence”.
+Similarly, if the caller already populated `id` before invoking the method, `@SelectKey(before=true)` can still overwrite that property with a new value. Creation contracts must agree on who owns identifier generation; never simultaneously assume "caller-chosen id" and "id always fetched from sequence".
 
-## 4. Ví dụ before=false: lấy AUTO_INCREMENT sau INSERT trên MySQL
+## 4. Example with before=false: Reading AUTO_INCREMENT After INSERT on MySQL
 
-### 4.1. Schema MySQL
+### 4.1. MySQL schema
 
-Đây là schema thay thế dành cho ví dụ MySQL, không phải phần mở rộng chạy tiếp trên bảng PostgreSQL ở trên:
+This is an alternative schema for the MySQL example, not a follow-up script run on the PostgreSQL table above:
 
 ```sql
 CREATE TABLE purchase_order (
@@ -174,60 +174,60 @@ public interface MysqlOrderMapper {
 }
 ```
 
-Ở đây câu `INSERT` không gửi `id`. MySQL sinh giá trị cho cột `AUTO_INCREMENT`, sau đó statement lấy khóa đọc lại giá trị đó.
+Here `INSERT` omits `id`. MySQL generates the value for the `AUTO_INCREMENT` column, and then the key statement reads that generated value back.
 
-Luồng thực thi thông thường:
+Normal execution flow:
 
 ```text
-order.id chưa có
+order.id unset
    -> INSERT ...
-   -> Cơ sở dữ liệu cấp id
+   -> Database assigns id
    -> SELECT LAST_INSERT_ID()
-   -> Gán vào order.id
+   -> Assigned to order.id
 ```
 
-`LAST_INSERT_ID()` giữ trạng thái theo connection. Hoạt động của connection khác không làm thay đổi giá trị mà connection hiện tại đọc được. Với một statement chèn nhiều dòng, hàm này chỉ trả khóa sinh của dòng đầu tiên, không trả danh sách khóa. Xem [tài liệu MySQL về LAST_INSERT_ID](https://dev.mysql.com/doc/refman/8.4/en/information-functions.html#function_last-insert-id).
+`LAST_INSERT_ID()` maintains per-connection state. Activity on other connections does not alter the value read by the current connection. For a multi-row insert statement, this function returns only the first row's generated key, not a list of keys. See [MySQL documentation on LAST_INSERT_ID](https://dev.mysql.com/doc/refman/8.4/en/information-functions.html#function_last-insert-id).
 
-Vì vậy, ví dụ chỉ dành cho `INSERT` một dòng theo cách thực thi thông thường. Không suy luận rằng chỉ cần đổi tham số thành `List<NewOrder>` là MyBatis sẽ tự gán đúng mọi khóa bằng một scalar trả từ `LAST_INSERT_ID()`.
+Accordingly, this example is only for single-row `INSERT` under normal execution. Do not assume that changing the parameter to `List<NewOrder>` allows MyBatis to assign every key automatically from a single scalar returned by `LAST_INSERT_ID()`.
 
-## 5. Cùng connection là điều kiện của cách lấy khóa theo session
+## 5. Same Connection Is Required for Session-Scoped Key Retrieval
 
-Một lỗi thiết kế thường gặp là tự tách thành hai thao tác độc lập:
+A common design mistake is splitting this into two independent operations:
 
 ```text
-Mapper A insert bản ghi
-Mapper B gọi LAST_INSERT_ID()
+Mapper A inserts record
+Mapper B calls LAST_INSERT_ID()
 ```
 
-Nếu hai thao tác chạy qua hai connection khác nhau do phạm vi session hoặc giao dịch khác nhau, kết quả đọc khóa không còn đại diện cho lần insert cần tìm. Không sửa được vấn đề này bằng cách thêm `ORDER BY` hoặc lấy `MAX(id)`.
+If the two operations execute over different connections due to distinct session or transaction scopes, the read key no longer corresponds to the intended insert. Adding `ORDER BY` or calling `MAX(id)` will not fix this.
 
-`@SelectKey` gắn statement lấy khóa vào quy trình của statement ghi. MyBatis thực hiện phần lấy khóa với transaction của executor cha. Điều này phù hợp với nhu cầu giữ cùng ngữ cảnh connection của các hàm như `LAST_INSERT_ID()`. Xem [cách SelectKeyGenerator thực thi truy vấn lấy khóa](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/keygen/SelectKeyGenerator.html).
+`@SelectKey` attaches the key-retrieval statement to the write statement's execution lifecycle. MyBatis runs the key step within the parent executor's transaction. This satisfies the requirement of keeping the same connection context for functions like `LAST_INSERT_ID()`. See [how SelectKeyGenerator executes key queries](https://mybatis.org/mybatis-3/xref/org/apache/ibatis/executor/keygen/SelectKeyGenerator.html).
 
-Không chia sẻ một `SqlSession` giữa nhiều thread để “giữ cùng connection”. Mỗi tác vụ cần vòng đời session/giao dịch đúng của nó. Nếu dùng MyBatis-Spring trong Spring Boot, hãy để Mapper tham gia giao dịch được cấu hình cho service; không tự mở một session khác chỉ để đọc khóa.
+Do not share one `SqlSession` across multiple threads to "keep the same connection". Each task needs its own proper session/transaction lifecycle. When using MyBatis-Spring in Spring Boot, let the Mapper participate in the service's configured transaction; do not open a separate session just to read the key.
 
-Không dùng cách sau để tìm khóa vừa tạo:
+Never use the following to find a newly created key:
 
 ```sql
 SELECT MAX(id) FROM purchase_order;
 ```
 
-`MAX(id)` trả giá trị lớn nhất theo tập dữ liệu truy vấn thấy được, không mang danh tính của lần insert của người gọi. Một giao dịch khác có thể đã tạo bản ghi khác, hoặc cách cấp khóa không phản ánh thứ tự ghi mà ứng dụng kỳ vọng.
+`MAX(id)` returns the highest visible value in the table, not the identity of the caller's insert. Another transaction may have inserted another row, or key allocation may not follow the write order the application expects.
 
-## 6. Phân biệt số dòng, khóa và trạng thái commit
+## 6. Distinguishing Row Count, Key, and Commit Status
 
-Đoạn mã sau thể hiện đúng hai kênh kết quả:
+The snippet below shows both result channels cleanly:
 
 ```java
 NewOrder order = new NewOrder();
 order.setNote("Gọi trước khi giao");
 
-int rows = mapper.insert(order); // Số dòng bị tác động.
-Long id = order.getId();        // Khóa đã được gán.
+int rows = mapper.insert(order); // Affected row count.
+Long id = order.getId();        // Assigned key.
 ```
 
-Khai báo `long insert(NewOrder order)` thay cho `int` vẫn không có nghĩa phương thức trả khóa. Giá trị cập nhật được chuyển sang kiểu trả về mà MyBatis hỗ trợ; cơ chế nhận khóa vẫn nằm ở đối tượng tham số.
+Declaring `long insert(NewOrder order)` instead of `int` still does not make the method return the key. The update count is simply converted to the supported return type; key retrieval remains on the parameter object.
 
-Một service có thể trả khóa sau khi kiểm tra kết quả:
+A service can return the key after checking the outcome:
 
 ```java
 package com.example.orders;
@@ -257,20 +257,20 @@ public class OrderService {
 }
 ```
 
-Ví dụ giả định MyBatis-Spring và transaction manager đã được cấu hình đúng, Mapper được đăng ký và service được gọi qua cơ chế proxy của Spring. Kiểm tra dữ liệu nghiệp vụ cần được bổ sung theo ứng dụng.
+This example assumes MyBatis-Spring and a transaction manager are properly configured, the Mapper is registered, and the service is invoked through Spring's proxy. Business input validation should be added per application requirements.
 
-Việc có `order.id` không chứng minh bản ghi đã commit:
+Having `order.id` populated does not prove the record committed:
 
-- Với `before=true`, khóa có thể đã được gán trước khi câu `INSERT` thất bại.
-- Với `before=false`, khóa có thể đã được gán nhưng một thao tác phía sau trong giao dịch thất bại.
-- Rollback cơ sở dữ liệu không tự đưa field `id` của đối tượng Java về `null`.
-- Khi service tham gia một giao dịch bên ngoài, giao dịch đó có thể chỉ commit sau khi service trả về.
+- With `before=true`, the key may be assigned before `INSERT` fails.
+- With `before=false`, the key may be assigned before a later operation in the transaction fails.
+- A database rollback does not automatically reset the Java object's `id` field back to `null`.
+- When a service participates in an outer transaction, that transaction may only commit after the service returns.
 
-Nếu cần gửi sự kiện hoặc thông báo chỉ sau khi dữ liệu đã bền vững, hãy gắn việc đó với ranh giới commit phù hợp. Không coi phép gán `id` là tín hiệu hoàn tất giao dịch.
+If you need to emit events or notifications only after data is durable, tie them to an appropriate commit boundary. Do not treat `id` assignment as a transaction-completion signal.
 
-## 7. Khi có @Param, keyProperty phải theo đúng đường dẫn
+## 7. With @Param, keyProperty Must Follow the Full Path
 
-Tham số được đặt tên làm thay đổi cấu trúc truy cập:
+Named parameters change the access structure:
 
 ```java
 import org.apache.ibatis.annotations.Param;
@@ -288,53 +288,53 @@ import org.apache.ibatis.annotations.Param;
 int insertNamed(@Param("order") NewOrder order);
 ```
 
-Có hai đường dẫn cần cùng thống nhất:
+Two paths must stay aligned:
 
 ```text
 @Param("order")
      |
-     +-- keyProperty = "order.id"  -> nơi gán khóa
+     +-- keyProperty = "order.id"  -> where the key is assigned
      |
-     +-- #{order.id}               -> nơi đọc khóa để INSERT
+     +-- #{order.id}               -> where the key is read for INSERT
 ```
 
-`keyProperty` là đường dẫn thuộc tính Java trong đối tượng tham số, không phải tên cột SQL. Nếu cột là `order_id` nhưng JavaBean có `getId()`/`setId()`, tên đích vẫn là `id` hoặc `order.id`, tùy cách bọc tham số.
+`keyProperty` is a Java property path inside the parameter object, not a SQL column name. If the database column is `order_id` while the JavaBean has `getId()`/`setId()`, the target name remains `id` or `order.id`, depending on parameter wrapping.
 
-| Cách khai báo đầu vào | keyProperty thông thường |
+| Input Declaration | Typical keyProperty |
 |---|---|
 | `insert(NewOrder order)` | `id` |
 | `insert(@Param("order") NewOrder order)` | `order.id` |
 | `insert(@Param("order") NewOrder order, @Param("tenantId") Long tenantId)` | `order.id` |
 
-Với nhiều tham số, hãy đặt tên rõ và dùng tiền tố chính xác. Nếu gán vào một đường dẫn không tồn tại hoặc không có khả năng ghi, lỗi xảy ra ở bước lấy/gán khóa thay vì âm thầm trở thành định danh hợp lệ của đối tượng nghiệp vụ.
+With multiple parameters, use explicit names and accurate prefixes. Assigning to a nonexistent or non-writable path fails during key retrieval/assignment rather than silently becoming a valid business identifier.
 
-## 8. resultType, keyColumn và điều kiện của kết quả lấy khóa
+## 8. resultType, keyColumn, and Key-Result Constraints
 
-Với khóa đơn `BIGINT`, ví dụ dùng:
+For a single `BIGINT` key, the example uses:
 
 ```java
 resultType = Long.class
 ```
 
-Đây là kiểu kết quả của statement lấy khóa, không phải kiểu trả về của phương thức `insert` và cũng không phải kiểu của toàn bộ `NewOrder`.
+This is the result type of the key-retrieval statement, not the return type of `insert` and not the type of `NewOrder`.
 
-Statement lấy khóa cần trả đúng một dòng phù hợp. MyBatis báo lỗi khi không có dòng hoặc có nhiều dòng. Một dòng chứa giá trị null cũng không phải một khóa hợp lệ cho cột khóa chính; schema cùng mã ứng dụng cần bảo đảm giá trị nhận được có ý nghĩa.
+The key statement must return a single appropriate row. MyBatis raises an error when zero rows or multiple rows return. A row containing null is also not a valid primary key; schema and application code must ensure the retrieved value is meaningful.
 
-Đừng thay statement bằng truy vấn mọi định danh:
+Do not replace the statement with a query selecting all IDs:
 
 ```sql
 SELECT id FROM purchase_order;
 ```
 
-Dù bảng hiện chỉ có một dòng trong môi trường thử nghiệm, hợp đồng này sẽ hỏng khi bảng có thêm dữ liệu.
+Even if the table happens to have only one row in testing, that contract breaks as soon as more rows exist.
 
-Với nhiều thuộc tính khóa hoặc nhiều giá trị được trả về, `keyProperty` và `keyColumn` có thể khai báo các tên phân tách bằng dấu phẩy. Khi dùng nhiều `keyColumn`, số lượng phải khớp số thuộc tính đích và kết quả phải có các tên cột/thuộc tính tương ứng. Trường hợp này cần một kiểu kết quả chứa được nhiều giá trị, không phải `Long.class`.
+For multiple key properties or multiple returned values, `keyProperty` and `keyColumn` accept comma-separated names. When multiple `keyColumn` values are given, their count must match the target properties and the result must expose matching column/property names. That case requires a result type capable of holding multiple values, not `Long.class`.
 
-Không cần đưa cấu hình nhiều khóa vào ví dụ khóa đơn chỉ để “cho đầy đủ”. Càng đơn giản hóa hợp đồng lấy khóa, càng dễ nhìn ra một lỗi như sai kiểu, sai alias hoặc gán sai đối tượng.
+Do not complicate single-key examples with multi-key configuration just for "completeness". Keeping the key-retrieval contract simple makes errors such as wrong types, wrong aliases, or assigning to the wrong object easier to spot.
 
-## 9. Chọn giữa @SelectKey và JDBC generated keys
+## 9. Choosing Between @SelectKey and JDBC Generated Keys
 
-MyBatis còn hỗ trợ nhận khóa qua JDBC bằng `@Options`:
+MyBatis also supports receiving keys via JDBC using `@Options`:
 
 ```java
 import org.apache.ibatis.annotations.Options;
@@ -347,61 +347,61 @@ import org.apache.ibatis.annotations.Options;
 int insertUsingJdbcKeys(NewOrder order);
 ```
 
-Đây là **phương án thay thế** cho ví dụ MySQL dùng `@SelectKey`, với điều kiện cơ sở dữ liệu và driver hỗ trợ đúng nhu cầu.
+This is an **alternative** to the MySQL example using `@SelectKey`, provided the database and driver support it as needed.
 
-| Tình huống | Phương án đáng cân nhắc |
+| Situation | Approach to Consider |
 |---|---|
-| Cần lấy sequence trước khi ghi | `@SelectKey(before=true)` |
-| Có statement lấy identity riêng và cần kiểm soát tường minh | `@SelectKey(before=false)` |
-| Driver hỗ trợ nhận khóa tự sinh phù hợp | `@Options(useGeneratedKeys=true, ...)` |
-| Ứng dụng tự cấp UUID/định danh trước khi ghi | Bind định danh đã có, có thể không cần cả hai |
-| Statement ghi trả trực tiếp dữ liệu như `RETURNING`/`OUTPUT` | Thiết kế mapping dữ liệu trả về phù hợp database và phiên bản MyBatis |
+| Need to fetch sequence before writing | `@SelectKey(before=true)` |
+| Have dedicated identity query needing explicit control | `@SelectKey(before=false)` |
+| Driver supports JDBC generated keys cleanly | `@Options(useGeneratedKeys=true, ...)` |
+| App generates UUID/ID beforehand | Bind existing ID; neither may be needed |
+| Write statement returns data directly via `RETURNING`/`OUTPUT` | Design result mapping matching database and MyBatis version |
 
-Khi có `@SelectKey` cho statement, MyBatis dùng cơ chế đó và bỏ qua cấu hình generated key tương ứng từ `@Options` hoặc cấu hình chung. Không khai báo cả hai với kỳ vọng chúng hợp tác lấy hai loại khóa. Xem [tài liệu Java API về @SelectKey](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
+When `@SelectKey` is present on a statement, MyBatis uses that mechanism and ignores corresponding generated-key settings from `@Options` or global configuration. Do not declare both expecting them to cooperate to fetch two kinds of keys. See [Java API documentation on @SelectKey](https://mybatis.org/mybatis-3/java-api.html#mapper-annotations).
 
-`@Options` còn có các tùy chọn khác như timeout hoặc cache; việc chọn cơ chế khóa không có nghĩa mọi tùy chọn không liên quan đều bị vô hiệu. Điểm cần tránh là cấu hình hai cơ chế cạnh tranh cho cùng một nhiệm vụ nhận khóa.
+`@Options` also has unrelated settings such as timeout or cache; choosing a key mechanism does not disable unrelated options. What to avoid is configuring two competing mechanisms for the same key-retrieval job.
 
-Nếu cần hỗ trợ nhiều database, `databaseId` chỉ hữu ích khi đã cấu hình `DatabaseIdProvider` hoặc cơ chế database ID tương ứng. Annotation không tự đoán cú pháp sequence/identity từ một chuỗi JDBC URL tùy ý. Mỗi biến thể vẫn phải được kiểm chứng trên database đích.
+If multiple databases must be supported, `databaseId` helps only when `DatabaseIdProvider` or an equivalent database ID mechanism is configured. Annotations do not guess sequence/identity syntax from an arbitrary JDBC URL string. Each variant must still be verified on the target database.
 
-## 10. Batch, chèn nhiều dòng và retry cần thiết kế riêng
+## 10. Batching, Multi-Row Inserts, and Retries Need Separate Design
 
-Các ví dụ chính giả định chèn một đối tượng bằng executor thông thường. Khi đổi sang `ExecutorType.BATCH`, thời điểm thực thi statement và xử lý khóa có thể chuyển đến lúc flush. Không mặc định rằng ngay sau từng lời gọi Mapper, cơ sở dữ liệu đã nhận dòng mới và mọi khóa hậu kiểm đều đã sẵn sàng.
+The main examples assume inserting one object via a regular executor. When switching to `ExecutorType.BATCH`, statement execution and key handling can shift to flush time. Do not assume that immediately after each Mapper call the database holds the new row and all post-insert keys are ready.
 
-Đặc biệt, cách lấy khóa kiểu “identity gần nhất của connection” không tự tạo được ánh xạ một-một giữa nhiều đối tượng đã xếp batch và nhiều khóa sinh. Hãy kiểm chứng chính xác tổ hợp database, driver, kiểu batch và cơ chế key generator trước khi sử dụng.
+In particular, "connection's latest identity" queries do not automatically build a one-to-one mapping between many batched objects and many generated keys. Verify the exact combination of database, driver, batch mode, and key generator before relying on it.
 
-Cũng không suy ra khóa của các dòng còn lại bằng cách cộng `1` từ khóa đầu tiên. Khoảng trống, cơ chế cấp phát, trigger và các tùy chọn chèn có thể làm giả định đó sai.
+Nor should you deduce subsequent rows' keys by adding `1` to the first row's key. Gaps, allocation mechanisms, triggers, and insert options can invalidate that assumption.
 
-Khi retry sau một lỗi giao dịch:
+When retrying after a transaction error:
 
-- Đối tượng Java cũ có thể vẫn giữ khóa đã được gán.
-- Sequence có thể cấp một khóa khác cho lần thử mới.
-- Một lỗi kết nối có thể khiến ứng dụng không biết chắc giao dịch trước đã commit hay chưa.
+- The old Java object may still retain a previously assigned key.
+- A sequence may issue a different key on the new attempt.
+- A connection error may leave the application uncertain whether the prior transaction committed.
 
-Chính sách retry và chống tạo trùng phải dựa trên hợp đồng nghiệp vụ, chẳng hạn một mã yêu cầu duy nhất có constraint phù hợp. Việc nhận được khóa không thay thế cơ chế idempotency.
+Retry policies and duplicate prevention must rely on business contracts, such as a unique request key backed by an appropriate constraint. Receiving a key does not replace idempotency.
 
-## 11. Chẩn đoán và kiểm chứng
+## 11. Diagnosis and Verification
 
-| Biểu hiện | Điểm nên kiểm tra |
+| Symptom | What to Check |
 |---|---|
-| `id` vẫn null | Mapper có đúng `@SelectKey`, tham số có tồn tại, đường dẫn đích có đúng không |
-| Lỗi không có thuộc tính ghi | Setter/field đích, tiền tố `@Param`, loại đối tượng tham số |
-| Lỗi lấy khóa không có dữ liệu | Statement có trả một dòng trong đúng ngữ cảnh database không |
-| Lỗi lấy khóa có nhiều giá trị | Điều kiện truy vấn có bảo đảm đúng một dòng không |
-| Khóa Java khác khóa bản ghi | INSERT có gọi cơ chế cấp khóa lần thứ hai hoặc bỏ qua khóa đã lấy không |
-| Khóa sai khi tải cao | Có dùng `MAX(id)`, sai connection hoặc giả định sai về batch không |
-| Sau rollback vẫn thấy id trong Java | Phân biệt trạng thái bộ nhớ với trạng thái giao dịch cơ sở dữ liệu |
-| SQL chạy ở database này nhưng lỗi ở database khác | Cú pháp sequence/identity, quyền truy cập, schema và driver |
+| `id` stays null | Does Mapper have `@SelectKey`, is parameter present, is target path right? |
+| Non-writable property error | Target setter/field, `@Param` prefix, parameter object type |
+| Key query returned no data | Does the statement return one row in the right database context? |
+| Key query returned multiple values | Do query conditions guarantee strictly one row? |
+| Java key differs from row key | Does INSERT invoke key generation a second time or ignore the fetched key? |
+| Wrong keys under high load | Using `MAX(id)`, wrong connection, or invalid batch assumptions? |
+| Still seeing `id` in Java after rollback | Distinguish in-memory state from database transaction state |
+| SQL works on one DB, fails on another | Sequence/identity syntax, privileges, schema, and driver |
 
-Những ca kiểm thử tích hợp có ý nghĩa:
+Meaningful integration test cases:
 
-1. Tạo một bản ghi, xác nhận số dòng phù hợp và `id` được gán.
-2. Đọc lại bằng `id`, xác nhận đó chính là bản ghi vừa tạo với dữ liệu mong đợi.
-3. Tạo hai bản ghi ở các giao dịch độc lập, xác nhận mỗi đối tượng nhận đúng khóa của mình.
-4. Làm câu `INSERT` thất bại sau bước lấy sequence, xác nhận ứng dụng không coi id đã gán là bằng chứng tạo thành công.
-5. Rollback sau khi gán khóa, xác nhận không có bản ghi đã commit dù đối tượng trong bộ nhớ còn giữ id.
-6. Kiểm chứng riêng phương thức có `@Param`, đặc biệt `keyProperty="order.id"`.
-7. Nếu dùng batch hoặc chèn nhiều dòng, kiểm chứng đúng cấu hình đó thay vì suy rộng từ bài kiểm thử chèn một dòng.
+1. Create a record, assert expected row count and `id` assignment.
+2. Re-read by `id`, confirming it matches the newly created record with expected data.
+3. Create two records in independent transactions, confirming each object receives its own key.
+4. Make `INSERT` fail after sequence retrieval, confirming the application does not treat the assigned ID as proof of creation.
+5. Roll back after key assignment, confirming no committed record exists even though the in-memory object still holds an ID.
+6. Test methods using `@Param` separately, especially `keyProperty="order.id"`.
+7. If using batching or multi-row inserts, test that exact configuration instead of extrapolating from single-row insert tests.
 
-Nên chạy các ca này với database và driver thực tế hoặc môi trường tương đương. Một cơ sở dữ liệu in-memory có hàm identity khác hoặc một mock Mapper không kiểm chứng được semantics của `nextval`, `LAST_INSERT_ID()` và connection.
+Run these cases against a real database and driver or equivalent environment. An in-memory database with different identity functions or a mocked Mapper cannot verify `nextval`, `LAST_INSERT_ID()`, and connection semantics.
 
-Hợp đồng cốt lõi của `@SelectKey` gồm statement cấp/đọc khóa, thời điểm chạy và nơi gán kết quả. Khi ba phần đó khớp schema cùng vòng đời giao dịch, ứng dụng có thể nhận định danh một cách rõ ràng mà vẫn giữ quyền kiểm soát SQL trong MyBatis.
+The core contract of `@SelectKey` comprises the key-issuing/reading statement, execution timing, and target assignment path. When all three align with the schema and transaction lifecycle, the application receives identifiers reliably while keeping SQL control in MyBatis.

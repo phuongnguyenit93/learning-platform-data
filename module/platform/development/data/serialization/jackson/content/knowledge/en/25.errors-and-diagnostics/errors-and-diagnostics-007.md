@@ -1,16 +1,16 @@
-# Giữ nguyên nguyên nhân gốc khi chuyển lỗi sang lớp ứng dụng
+# Preserving the Original Cause When Translating Errors to the Application Layer
 
-Trong một ứng dụng Java, lỗi thường đi qua nhiều tầng: Jackson đọc JSON, adapter chuyển dữ liệu sang kiểu domain, application service thực hiện use case, repository truy cập database và controller chuyển kết quả thành HTTP response. Mỗi tầng có thể cần một loại exception phù hợp với trách nhiệm của mình. Controller không nhất thiết phải biết chi tiết JsonMappingException, còn application service có thể cần một lỗi ổn định như InvalidImportRequestException.
+In a Java application, errors often cross multiple layers: Jackson reads JSON, an adapter converts data into domain types, an application service executes a use case, a repository accesses the database, and a controller turns the result into an HTTP response. Each layer may need an exception type suited to its responsibilities. A controller does not necessarily need to know the details of `JsonMappingException`, while an application service may need a stable error like `InvalidImportRequestException`.
 
-Khi chuyển một exception kỹ thuật thành exception của ứng dụng, điều quan trọng là **giữ nguyên nguyên nhân gốc (cause)**. Exception mới giúp tầng gọi hiểu ngữ cảnh và phân loại lỗi; exception cũ vẫn giữ thông tin kỹ thuật để điều tra. Nếu chỉ tạo exception mới từ message, stack trace ban đầu và kiểu lỗi cụ thể sẽ bị mất khỏi chuỗi nguyên nhân.
+When translating a technical exception into an application exception, it is crucial to **preserve the original cause**. The new exception gives callers context and error classification; the old exception retains technical details for investigation. Creating a new exception solely from a message drops the original stack trace and specific error type from the cause chain.
 
-Bài học này trình bày cách bọc exception đúng cách, phân biệt lỗi kỹ thuật với lỗi nghiệp vụ, xử lý lỗi Jackson ở ranh giới phù hợp, ghi log mà không làm mất thông tin, và kiểm thử rằng cause chain được bảo toàn.
+This lesson covers how to wrap exceptions properly, distinguish technical errors from business errors, handle Jackson errors at the appropriate boundary, log without losing information, and test that the cause chain is preserved.
 
-## 1. Vì sao cần chuyển lỗi sang lớp ứng dụng?
+## 1. Why translate errors to the application layer?
 
-Một thư viện thường ném exception theo ngôn ngữ kỹ thuật của chính nó. Jackson có thể ném JsonParseException khi cú pháp JSON sai hoặc JsonMappingException khi dữ liệu không khớp kiểu Java. JDBC driver có thể ném SQLException; thư viện HTTP có thể ném lỗi kết nối hoặc timeout.
+A library throws exceptions in its own technical vocabulary. Jackson may throw `JsonParseException` for invalid JSON syntax or `JsonMappingException` when data does not match Java types. A JDBC driver may throw `SQLException`; an HTTP client may throw connection or timeout errors.
 
-Nếu những exception này đi thẳng qua mọi tầng, code nghiệp vụ sẽ phụ thuộc vào chi tiết của thư viện. Ví dụ:
+If these exceptions propagate directly through every layer, business code becomes coupled to library details. For example:
 
 ~~~java
 public void importOrders(String json) throws JsonProcessingException {
@@ -19,13 +19,13 @@ public void importOrders(String json) throws JsonProcessingException {
         new TypeReference<List<OrderRequest>>() {}
     );
 
-    // Xử lý nghiệp vụ.
+    // Business logic.
 }
 ~~~
 
-Một service công khai như trên buộc caller biết Jackson và JsonProcessingException, dù nhiệm vụ của service là import đơn hàng. Nếu sau này thay Jackson hoặc thay cách nhận dữ liệu, chữ ký và các caller có thể phải thay đổi theo.
+A public service like the one above forces callers to know about Jackson and `JsonProcessingException`, even though the service's responsibility is importing orders. If Jackson or the data ingestion mechanism changes later, the method signature and callers may have to change as well.
 
-Có thể chuyển lỗi tại adapter thành exception của ứng dụng:
+You can translate the error at the adapter into an application exception:
 
 ~~~java
 public List<OrderRequest> parseOrders(String json) {
@@ -43,11 +43,11 @@ public List<OrderRequest> parseOrders(String json) {
 }
 ~~~
 
-Caller chỉ cần hiểu InvalidImportRequestException. Khi cần chẩn đoán, kỹ thuật viên vẫn có thể xem cause là JsonProcessingException hoặc một lớp con cụ thể của Jackson.
+Callers only need to understand `InvalidImportRequestException`. When diagnosing issues, engineers can still inspect the cause, which is `JsonProcessingException` or a specific Jackson subclass.
 
-## 2. Cause là gì?
+## 2. What is a cause?
 
-Trong Java, một exception có thể giữ một exception khác làm nguyên nhân. Exception được truyền vào constructor có tham số cause hoặc được gắn qua initCause() sẽ nằm trong chuỗi nguyên nhân.
+In Java, an exception can retain another exception as its cause. An exception passed to a constructor accepting a `cause`, or attached via `initCause()`, becomes part of the cause chain.
 
 ~~~java
 try {
@@ -60,14 +60,14 @@ try {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- ConfigurationLoadException là exception ở mức ứng dụng.
-- IOException là nguyên nhân kỹ thuật trực tiếp.
-- Stack trace của exception gốc vẫn có thể được truy cập qua getCause().
-- printStackTrace() của exception bọc thường hiển thị cả chuỗi nguyên nhân.
+- `ConfigurationLoadException` is the application-level exception.
+- `IOException` is the direct technical cause.
+- The original exception's stack trace remains accessible via `getCause()`.
+- `printStackTrace()` on the wrapping exception normally prints the full cause chain.
 
-Một cause chain có thể dài nhiều tầng:
+A cause chain can span multiple layers:
 
 ~~~text
 ImportFailedException
@@ -76,11 +76,11 @@ ImportFailedException
       caused by NumberFormatException
 ~~~
 
-Mỗi tầng bổ sung ngữ cảnh phù hợp với trách nhiệm của mình, nhưng không được xóa mất lỗi trước đó.
+Each layer adds context suited to its responsibility, without erasing earlier errors.
 
-### 2.1. Khác nhau giữa message và cause
+### 2.1. Difference between message and cause
 
-Message trả lời câu hỏi “điều gì xảy ra ở tầng này?”. Cause trả lời “lỗi nào thực sự dẫn tới tình trạng đó?”.
+The message answers "what happened at this layer?". The cause answers "which underlying error actually led to this condition?".
 
 ~~~java
 throw new ImportFailedException(
@@ -89,20 +89,20 @@ throw new ImportFailedException(
 );
 ~~~
 
-Message có thể bổ sung batch ID, tên nguồn hoặc use case. Cause giữ exception thực tế như lỗi parse, lỗi kết nối hoặc lỗi lưu dữ liệu.
+The message can add batch ID, source name, or use case. The cause preserves the actual exception such as a parse error, connection failure, or persistence error.
 
-Không nên thay cause bằng cách chỉ sao chép message:
+Do not replace the cause by merely copying the message:
 
 ~~~java
-// Sai: chỉ giữ chuỗi mô tả, làm mất cause.
+// Wrong: keeps only the description string and drops the cause.
 throw new ImportFailedException(originalException.getMessage());
 ~~~
 
-Cũng không nên chỉ nối message của exception gốc vào message mới rồi bỏ cause. Việc đó không bảo toàn kiểu exception, stack trace và các thông tin có cấu trúc của lỗi ban đầu.
+Also avoid concatenating the original exception's message into the new message and dropping the cause. Doing so loses the exception type, stack trace, and structured information from the original failure.
 
-## 3. Tạo exception ứng dụng có constructor nhận cause
+## 3. Defining application exceptions with a cause constructor
 
-Một exception tùy chỉnh nên cung cấp các constructor phù hợp để người gọi có thể tạo lỗi có hoặc không có nguyên nhân.
+A custom exception should provide appropriate constructors so callers can construct errors with or without a cause.
 
 ~~~java
 public class InvalidImportRequestException extends RuntimeException {
@@ -116,7 +116,7 @@ public class InvalidImportRequestException extends RuntimeException {
 }
 ~~~
 
-Với lỗi có thể phục hồi hoặc cần được khai báo trong chữ ký phương thức, có thể kế thừa Exception:
+For recoverable errors or errors that should be declared in method signatures, extend `Exception`:
 
 ~~~java
 public class ImportFailedException extends Exception {
@@ -130,17 +130,17 @@ public class ImportFailedException extends Exception {
 }
 ~~~
 
-Chọn checked hay unchecked exception theo hợp đồng của tầng ứng dụng:
+Choose checked or unchecked exceptions according to the application layer's contract:
 
-- Checked exception buộc caller xử lý hoặc khai báo tiếp.
-- Unchecked exception phù hợp với nhiều lỗi ứng dụng cần được xử lý ở boundary chung như controller advice hoặc message consumer.
-- Không chọn loại chỉ vì muốn tránh khai báo throws; hãy xem lỗi có phải một phần dự kiến trong hợp đồng use case và caller có thể xử lý có ý nghĩa hay không.
+- Checked exceptions force callers to handle or redeclare them.
+- Unchecked exceptions fit many application errors handled at a shared boundary such as controller advice or a message consumer.
+- Do not choose a category solely to avoid `throws` declarations; evaluate whether the failure is an expected part of the use case contract and whether callers can meaningfully recover.
 
-Không cần tạo hàng chục lớp exception chỉ để đổi tên lỗi thư viện. Tạo loại riêng khi tầng gọi cần phân biệt một tình huống có ý nghĩa, chẳng hạn payload không hợp lệ, nguồn dữ liệu không khả dụng hoặc thao tác bị từ chối theo quy tắc nghiệp vụ.
+There is no need to create dozens of exception classes merely to rename library errors. Create dedicated types when callers need to distinguish meaningful scenarios, such as invalid payloads, unavailable data sources, or operations rejected by business rules.
 
-## 4. Bọc exception đúng cách
+## 4. Wrapping exceptions properly
 
-Mẫu cơ bản là bắt loại lỗi mà tầng hiện tại hiểu được, sau đó ném exception mới với cause:
+The basic pattern is catching the error type understood by the current layer, then throwing a new exception with the cause:
 
 ~~~java
 try {
@@ -153,9 +153,9 @@ try {
 }
 ~~~
 
-Đây là exception translation: adapter chuyển lỗi của Jackson thành khái niệm lỗi thuộc ứng dụng. Cause vẫn là exception Jackson ban đầu.
+This is exception translation: the adapter translates Jackson's failure into an application-domain concept. The cause remains the original Jackson exception.
 
-Có thể thêm ngữ cảnh vào message:
+You can add context to the message:
 
 ~~~java
 try {
@@ -168,14 +168,14 @@ try {
 }
 ~~~
 
-Ngữ cảnh nên giúp xác định use case hoặc nguồn dữ liệu. Tránh đưa toàn bộ JSON, token, mật khẩu, access token hoặc dữ liệu cá nhân vào message.
+Context should help identify the use case or data source. Avoid putting full JSON, tokens, passwords, access tokens, or personal data into messages.
 
-### 4.1. Bắt đúng loại exception
+### 4.1. Catching the right exception type
 
-Chỉ bắt loại exception mà tầng đó có thể chuyển đổi có ý nghĩa. Ví dụ, adapter JSON có thể bắt JsonProcessingException. Nó không nên bắt mọi Exception chỉ để đổi thành InvalidImportRequestException:
+Catch only exception types that the current layer can meaningfully translate. For instance, a JSON adapter may catch `JsonProcessingException`. It should not catch `Exception` broadly just to turn everything into `InvalidImportRequestException`:
 
 ~~~java
-// Quá rộng: có thể biến lỗi lập trình hoặc lỗi hệ thống thành lỗi payload.
+// Too broad: may turn programming bugs or system failures into payload errors.
 try {
     return mapper.readValue(input, OrderRequest.class);
 } catch (Exception exception) {
@@ -183,7 +183,7 @@ try {
 }
 ~~~
 
-Đoạn code quá rộng có thể bắt cả lỗi không liên quan đến JSON, chẳng hạn lỗi trong logic xử lý tiếp theo, và phân loại sai thành lỗi đầu vào. Hãy thu hẹp try block chỉ bao quanh thao tác parse và bắt đúng loại exception mà thao tác đó có thể ném.
+Overly broad code can catch errors unrelated to JSON, such as failures in downstream logic, and misclassify them as input errors. Narrow the `try` block to wrap only the parse operation and catch the exact exception types that operation can throw.
 
 ~~~java
 OrderRequest request;
@@ -200,11 +200,11 @@ validateBusinessRules(request);
 return orderService.create(request);
 ~~~
 
-Như vậy, lỗi validation hoặc service không bị gắn nhầm nhãn “JSON không hợp lệ”.
+That way, validation or service errors are not mislabeled as "invalid JSON".
 
-## 5. Không làm mất nguyên nhân khi rethrow
+## 5. Not losing the cause when rethrowing
 
-Nếu không cần đổi loại exception, có thể ném lại chính instance đã bắt:
+If changing the exception type is unnecessary, rethrow the exact caught instance:
 
 ~~~java
 try {
@@ -215,9 +215,9 @@ try {
 }
 ~~~
 
-Làm như vậy giữ nguyên loại exception, stack trace và cause hiện có. Không tạo wrapper mới nếu tầng hiện tại không bổ sung ngữ cảnh hay thay đổi hợp đồng.
+This preserves the existing exception type, stack trace, and cause. Do not create a new wrapper if the current layer adds no context and does not change the contract.
 
-Nếu cần bổ sung ngữ cảnh, bọc exception và truyền nó làm cause:
+If adding context is required, wrap the exception and pass it as the cause:
 
 ~~~java
 try {
@@ -230,7 +230,7 @@ try {
 }
 ~~~
 
-Không ném exception mới mà không truyền cause:
+Do not throw a new exception without passing the cause:
 
 ~~~java
 catch (IOException exception) {
@@ -238,11 +238,11 @@ catch (IOException exception) {
 }
 ~~~
 
-Cách viết cuối làm mất đường dẫn đến lỗi I/O gốc. Nếu message gốc không còn được giữ ở nơi khác, việc điều tra sẽ khó hơn đáng kể.
+This last approach loses the trail to the original I/O failure. If the original message is not preserved elsewhere, troubleshooting becomes significantly harder.
 
-## 6. Bọc lỗi tại đúng ranh giới
+## 6. Wrapping errors at the right boundary
 
-Không phải lúc nào cũng nên để exception kỹ thuật đi xuyên qua toàn bộ hệ thống. Nếu adapter là ranh giới giữa Jackson và ứng dụng, caller không nên phải hiểu chi tiết JsonMappingException.
+Technical exceptions should not always travel unchecked across the entire system. If an adapter forms the boundary between Jackson and the application, callers should not have to understand `JsonMappingException` details.
 
 ~~~text
 JSON bytes
@@ -263,9 +263,9 @@ HTTP / message boundary
 Client or broker
 ~~~
 
-Mỗi tầng chỉ bọc khi có thêm ý nghĩa. Nếu ImportFailedException chỉ lặp lại message mà không thêm ngữ cảnh hoặc hợp đồng mới, wrapper đó không có ích.
+Each layer wraps only when adding meaning. If `ImportFailedException` merely repeats the message without adding context or a new contract, that wrapper serves no purpose.
 
-Không nên tạo chuỗi wrapper dày đặc như:
+Avoid building dense wrapper chains such as:
 
 ~~~text
 ServiceException
@@ -275,11 +275,11 @@ ServiceException
         -> JsonException
 ~~~
 
-Một exception cho mỗi method khiến stack trace dài nhưng không giúp phân loại lỗi. Tốt hơn là đặt exception translation tại ranh giới thư viện/hệ thống và tại ranh giới use case khi thực sự cần.
+One exception per method bloats stack traces without helping error classification. It is better to place exception translation at library/system boundaries and at use case boundaries when genuinely needed.
 
-## 7. Giữ lại thông tin đường dẫn của Jackson
+## 7. Preserving Jackson path information
 
-JsonMappingException có thể chứa reference path chỉ ra property hoặc index nơi ánh xạ thất bại. Ví dụ payload có:
+`JsonMappingException` can hold a reference path pointing to the property or index where mapping failed. For example, a payload with:
 
 ~~~json
 {
@@ -292,9 +292,9 @@ JsonMappingException có thể chứa reference path chỉ ra property hoặc in
 }
 ~~~
 
-Nếu quantity yêu cầu số nguyên, Jackson có thể chỉ ra lỗi ở đường dẫn orders[0].quantity.
+If `quantity` requires an integer, Jackson can pinpoint the error at path `orders[0].quantity`.
 
-Khi bọc exception, truyền nguyên exception làm cause:
+When wrapping the exception, pass the original exception as the cause:
 
 ~~~java
 catch (JsonMappingException exception) {
@@ -305,24 +305,24 @@ catch (JsonMappingException exception) {
 }
 ~~~
 
-Không chỉ lấy exception.getOriginalMessage() rồi bỏ object exception. Khi cần chẩn đoán, có thể xem path của lỗi gốc:
+Do not extract only `exception.getOriginalMessage()` and discard the exception object. When diagnosing, you can inspect the path of the original error:
 
 ~~~java
 Throwable cause = applicationException.getCause();
 
 if (cause instanceof JsonMappingException mappingException) {
     String path = mappingException.getPathReference();
-    // Ghi nhận path đã được kiểm soát trong diagnostic log.
+    // Record controlled path in diagnostic logs.
 }
 ~~~
 
-getPathReference() có thể chứa tên property và index. Đây là thông tin hữu ích để chỉ ra vị trí sai mà không cần ghi toàn bộ payload. Tùy phiên bản Jackson, API path có thể cung cấp danh sách JsonMappingException.Reference; hãy dùng API tương ứng với dependency của dự án.
+`getPathReference()` can include property names and indices. This helps pinpoint the failing location without logging the entire payload. Depending on the Jackson version, the path API may provide a list of `JsonMappingException.Reference`; use the API matching your project's dependency.
 
-JsonParseException thường phản ánh lỗi cú pháp hoặc token ở cấp parser, còn JsonMappingException thường phản ánh lỗi khi ánh xạ cấu trúc JSON sang kiểu Java. Có thể phân loại chúng riêng nếu ứng dụng có cách phản hồi khác nhau; dù vậy, cả hai vẫn có thể được giữ làm cause của một exception ứng dụng chung.
+`JsonParseException` usually reflects syntax or token errors at the parser level, whereas `JsonMappingException` usually reflects errors mapping JSON structures to Java types. You can classify them separately if the application responds differently; even then, both can still be preserved as causes of a common application exception.
 
-## 8. Phân biệt lỗi parse, lỗi validation và lỗi nghiệp vụ
+## 8. Distinguishing parse errors, validation errors, and business errors
 
-Một payload có thể vượt qua cú pháp JSON nhưng vẫn không hợp lệ với hợp đồng hoặc nghiệp vụ.
+A payload can pass JSON syntax checking yet still fail contract or business validation.
 
 ~~~json
 {
@@ -331,24 +331,24 @@ Một payload có thể vượt qua cú pháp JSON nhưng vẫn không hợp l�
 }
 ~~~
 
-Đây là JSON hợp lệ. Jackson có thể ánh xạ thành DTO thành công. Nhưng quantity âm có thể vi phạm quy tắc nghiệp vụ.
+This is valid JSON. Jackson can map it into a DTO successfully. However, a negative `quantity` may violate business rules.
 
-Nên phân biệt:
+Distinguish:
 
-| Loại lỗi | Ví dụ | Tầng phát hiện | Loại lỗi ứng dụng có thể dùng |
+| Error type | Example | Layer detected | Possible application error type |
 |---|---|---|---|
-| Cú pháp JSON | Thiếu dấu ngoặc hoặc dấu phẩy | Jackson parser | InvalidImportRequestException |
-| Lỗi mapping | Chuỗi không chuyển được sang số | Jackson Databind | InvalidImportRequestException |
-| Lỗi cấu trúc/validation | Thiếu order ID, trường bắt buộc rỗng | Validator/application boundary | RequestValidationException |
-| Lỗi nghiệp vụ | Đơn hàng đã đóng, tồn kho không đủ | Domain/application service | OrderRejectedException |
-| Lỗi hạ tầng | Database không kết nối | Repository/adapter | PersistenceUnavailableException |
-| Lỗi lập trình | Null ngoài dự kiến hoặc invariant bị phá | Code nội bộ | Thường để lỗi được phát hiện và sửa, không đổi thành lỗi client |
+| JSON syntax | Missing brace or comma | Jackson parser | `InvalidImportRequestException` |
+| Mapping error | String cannot convert to number | Jackson Databind | `InvalidImportRequestException` |
+| Structural/validation error | Missing order ID, blank required field | Validator/application boundary | `RequestValidationException` |
+| Business error | Order already closed, insufficient stock | Domain/application service | `OrderRejectedException` |
+| Infrastructure error | Database unreachable | Repository/adapter | `PersistenceUnavailableException` |
+| Programming error | Unexpected null or broken invariant | Internal code | Usually let it surface to be fixed, not turned into a client error |
 
-Không nên bắt mọi lỗi rồi trả về “Invalid JSON”. Làm vậy khiến client nhận sai mã lỗi và đội vận hành khó biết lỗi thực sự nằm ở đâu.
+Do not catch every error and return "Invalid JSON". Doing so gives clients wrong error codes and makes it harder for operations teams to tell where the failure actually occurred.
 
-## 9. Giữ nguyên cause qua nhiều tầng
+## 9. Preserving cause across multiple layers
 
-Một use case có thể cần bổ sung ngữ cảnh ở nhiều ranh giới:
+A use case may need to add context at multiple boundaries:
 
 ~~~java
 public ImportResult importPartnerBatch(String partner, String json) {
@@ -364,15 +364,15 @@ public ImportResult importPartnerBatch(String partner, String json) {
 }
 ~~~
 
-Ở đây, PartnerBatchImportException giữ InvalidImportRequestException làm cause; exception đó lại giữ JsonProcessingException. Chuỗi nguyên nhân vẫn truy ngược được tới Jackson.
+Here, `PartnerBatchImportException` keeps `InvalidImportRequestException` as its cause, which in turn keeps `JsonProcessingException`. The cause chain still traces all the way back to Jackson.
 
-Nếu lỗi xảy ra ở importService và đã là exception nghiệp vụ, không nên vô tình bọc nó thành lỗi parse. Có thể bắt riêng loại exception mà tầng hiện tại muốn thêm ngữ cảnh, hoặc để nó đi qua.
+If an error occurs in `importService` and is already a business exception, do not accidentally wrap it into a parse error. Catch only the specific exception type to which the current layer wants to add context, or let the others pass through.
 
-Một quy tắc hữu ích: **chỉ bọc exception khi tầng hiện tại có thể đặt tên tình huống rõ hơn hoặc cần thay đổi hợp đồng lỗi cho caller**.
+A helpful rule: **wrap an exception only when the current layer can name the situation more clearly or needs to change the error contract for callers**.
 
-## 10. Ghi log mà không làm mất stack trace
+## 10. Logging without losing stack traces
 
-Log exception object, không chỉ log message:
+Log the exception object, not just its message:
 
 ~~~java
 try {
@@ -383,23 +383,23 @@ try {
 }
 ~~~
 
-Logger nhận exception sẽ ghi stack trace và cause chain. Nếu chỉ ghi:
+Passing the exception to the logger records both the stack trace and the cause chain. If you only log:
 
 ~~~java
 logger.error("Partner batch import failed: {}", exception.getMessage());
 ~~~
 
-thì log thường chỉ có message, không có stack trace hay cause chain.
+then logs usually contain only the message, without the stack trace or cause chain.
 
-Tuy nhiên, không nên log cùng một exception ở mọi tầng rồi tiếp tục ném lên. Điều đó tạo nhiều bản stack trace giống nhau, làm nhiễu log và tăng chi phí lưu trữ. Thường nên log một lần ở boundary chịu trách nhiệm ghi nhận lỗi cuối cùng, còn các tầng dưới chỉ bọc và truyền lỗi.
+However, do not log the same exception at every layer and rethrow it repeatedly. That produces duplicate stack traces, pollutes logs, and increases storage costs. Usually, log once at the boundary responsible for final error recording, while lower layers only wrap and propagate.
 
-Nếu cần log ở tầng thấp để thêm context, hãy cân nhắc log ở mức phù hợp và tránh log lại toàn bộ stack trace ở tầng trên. Cần giữ correlation ID, batch ID hoặc request ID để liên kết các bản ghi.
+If logging at a lower layer is needed to add context, consider an appropriate log level and avoid logging the full stack trace again at upper layers. Retain correlation IDs, batch IDs, or request IDs to link records together.
 
-## 11. Không trả cause hoặc stack trace thô cho client
+## 11. Do not return raw causes or stack traces to clients
 
-Cause chain dành cho chẩn đoán nội bộ. Không nên trả trực tiếp stack trace, tên class nội bộ, câu SQL, đường dẫn file, thông tin máy chủ hoặc message chi tiết của thư viện cho client.
+Cause chains are for internal diagnostics. Do not directly return stack traces, internal class names, SQL queries, file paths, host info, or detailed library messages to clients.
 
-Ví dụ không an toàn:
+Unsafe example:
 
 ~~~java
 catch (Exception exception) {
@@ -408,7 +408,7 @@ catch (Exception exception) {
 }
 ~~~
 
-Response công khai nên dùng mã lỗi và message ổn định:
+Public responses should use stable error codes and messages:
 
 ~~~json
 {
@@ -418,9 +418,9 @@ Response công khai nên dùng mã lỗi và message ổn định:
 }
 ~~~
 
-Chi tiết kỹ thuật được ghi trong log có kiểm soát, gắn cùng request ID. Client có thể dùng request ID để yêu cầu hỗ trợ mà không nhìn thấy stack trace hoặc dữ liệu nội bộ.
+Technical details are recorded in controlled logs tied to the same request ID. Clients can quote the request ID when requesting support without seeing stack traces or internal data.
 
-Với Spring MVC, có thể dùng @RestControllerAdvice để chuyển exception ứng dụng thành response:
+In Spring MVC, `@RestControllerAdvice` can translate application exceptions into responses:
 
 ~~~java
 @RestControllerAdvice
@@ -442,13 +442,13 @@ public record ApiError(String code, String message) {
 }
 ~~~
 
-Nếu cần chẩn đoán, log exception tại handler hoặc một boundary logging thống nhất; không đưa exception.getCause() hay stack trace vào ApiError.
+For diagnostics, log the exception in the handler or a unified logging boundary; do not place `exception.getCause()` or stack traces inside `ApiError`.
 
-Với Spring Framework hỗ trợ ProblemDetail, có thể biểu diễn lỗi theo Problem Details format. Dù dùng DTO riêng hay ProblemDetail, nguyên tắc vẫn giống nhau: response ổn định và không chứa nội dung nội bộ của cause.
+With Spring Framework supporting `ProblemDetail`, errors can be represented in the Problem Details format. Whether using a custom DTO or `ProblemDetail`, the principle remains the same: responses stay stable and omit internal cause contents.
 
-## 12. Xử lý lỗi khi đọc JSON trong adapter
+## 12. Handling JSON read errors inside an adapter
 
-Một adapter JSON nên chịu trách nhiệm chuyển exception Jackson thành lỗi ứng dụng có ngữ nghĩa phù hợp:
+A JSON adapter should be responsible for translating Jackson exceptions into semantically appropriate application errors:
 
 ~~~java
 public final class JacksonOrderRequestReader {
@@ -471,17 +471,17 @@ public final class JacksonOrderRequestReader {
 }
 ~~~
 
-Lợi ích:
+Benefits:
 
-- Application service không phụ thuộc Jackson.
-- Adapter tập trung xử lý lỗi của thư viện.
-- Cause chain vẫn giữ thông tin mapping/path.
-- Unit test adapter có thể kiểm tra loại exception và cause.
-- Có thể thay cách parse hoặc thư viện mà ít ảnh hưởng đến use case.
+- Application services have no dependency on Jackson.
+- The adapter centralizes library error handling.
+- The cause chain retains mapping/path information.
+- Unit tests on the adapter can verify exception types and causes.
+- The parsing mechanism or library can be swapped with minimal impact on use cases.
 
-Nếu adapter nhận InputStream, chữ ký của readValue() có thể ném IOException. Hãy xác định lỗi I/O có cùng ý nghĩa với payload sai hay là lỗi nguồn dữ liệu không khả dụng. Không nên gộp lỗi file/network bị gián đoạn vào InvalidImportRequestException nếu client gửi payload đúng nhưng hệ thống không đọc được nguồn.
+If the adapter accepts an `InputStream`, `readValue()` may throw `IOException`. Determine whether I/O errors share the same meaning as a bad payload or indicate an unavailable data source. Do not lump broken file/network reads into `InvalidImportRequestException` when the client sent a valid payload but the system failed to read the source.
 
-Ví dụ tách lỗi:
+Example separating errors:
 
 ~~~java
 public OrderRequest read(InputStream input) {
@@ -501,11 +501,11 @@ public OrderRequest read(InputStream input) {
 }
 ~~~
 
-Vì JsonProcessingException là một loại IOException trong các dòng Jackson 2.x phổ biến, cần đặt catch cụ thể trước catch tổng quát hơn. Kiểm tra chữ ký và hierarchy theo phiên bản Jackson của dự án.
+Because `JsonProcessingException` is a subtype of `IOException` in common Jackson 2.x lines, place the specific catch before the broader one. Verify exact signatures and hierarchy for your project's Jackson version.
 
-## 13. Khi chuyển lỗi trong try-with-resources
+## 13. Translating errors in try-with-resources
 
-Java try-with-resources có thể tạo suppressed exception khi cả phần thân và thao tác đóng tài nguyên đều thất bại.
+Java `try-with-resources` can produce suppressed exceptions when both the body and resource closing fail.
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -513,9 +513,9 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Nếu parse(input) ném exception và input.close() cũng ném exception, lỗi parse thường là exception chính; lỗi đóng stream được gắn vào danh sách suppressed exceptions qua getSuppressed().
+If `parse(input)` throws an exception and `input.close()` also throws an exception, the parse error is normally the primary exception; the stream-closing error is attached to the suppressed exceptions list accessible via `getSuppressed()`.
 
-Khi bọc exception chính, hãy truyền nguyên object làm cause:
+When wrapping the primary exception, pass the exception object itself as the cause:
 
 ~~~java
 try (InputStream input = Files.newInputStream(path)) {
@@ -528,9 +528,9 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ~~~
 
-Cause vẫn giữ suppressed exceptions của nó. Không tạo exception mới chỉ từ message, vì điều đó có thể làm mất cả cause chain và các lỗi suppressed gắn với exception ban đầu.
+The cause retains its suppressed exceptions. Do not construct a new exception solely from a message, as that loses both the cause chain and any suppressed errors attached to the original exception.
 
-Có thể kiểm tra suppressed exception khi chẩn đoán:
+Suppressed exceptions can be inspected during diagnosis:
 
 ~~~java
 for (Throwable suppressed : exception.getSuppressed()) {
@@ -538,13 +538,13 @@ for (Throwable suppressed : exception.getSuppressed()) {
 }
 ~~~
 
-Thông thường logger đã hiển thị suppressed exceptions khi ghi stack trace đầy đủ. Chỉ cần xử lý riêng khi ứng dụng có yêu cầu quan sát đặc biệt.
+Normally, loggers already display suppressed exceptions when printing full stack traces. Explicit handling is needed only if the application has special observability requirements.
 
-## 14. Xử lý InterruptedException đúng cách
+## 14. Handling InterruptedException properly
 
-Một trường hợp đặc biệt là InterruptedException. Nếu bắt nó rồi chuyển thành exception ứng dụng mà không khôi phục trạng thái interrupt, ứng dụng có thể làm mất tín hiệu hủy từ thread quản lý.
+A special case is `InterruptedException`. If you catch it and translate it into an application exception without restoring the interrupt status, the application can lose cancellation signals from the managing thread.
 
-Ví dụ:
+Example:
 
 ~~~java
 try {
@@ -559,15 +559,15 @@ try {
 }
 ~~~
 
-Thread.currentThread().interrupt() khôi phục interrupt flag trước khi chuyển lỗi. Cause vẫn giữ InterruptedException.
+`Thread.currentThread().interrupt()` restores the interrupt flag before translating the error. The cause still preserves `InterruptedException`.
 
-Nếu phương thức có thể khai báo throws InterruptedException và caller có trách nhiệm xử lý, có thể ném lại trực tiếp. Chỉ chuyển thành exception ứng dụng khi use case cần một hợp đồng riêng, nhưng vẫn phải giữ trạng thái interrupt.
+If a method can declare `throws InterruptedException` and callers are responsible for handling it, rethrow it directly. Translate to an application exception only when the use case needs a specific contract, while still preserving the interrupt flag.
 
-Không bắt InterruptedException rồi tiếp tục xử lý như không có gì xảy ra. Điều đó có thể khiến shutdown hoặc cancellation không hoạt động đúng.
+Never catch `InterruptedException` and continue processing as if nothing happened. That can prevent shutdown or cancellation from working properly.
 
-## 15. Không nuốt lỗi và tiếp tục với dữ liệu giả
+## 15. Never swallow errors and continue with fake data
 
-Một lỗi phổ biến là bắt exception rồi trả giá trị mặc định:
+A common mistake is catching an exception and returning a default value:
 
 ~~~java
 public OrderRequest parse(String json) {
@@ -580,9 +580,9 @@ public OrderRequest parse(String json) {
 }
 ~~~
 
-Caller không thể phân biệt payload hợp lệ nhưng rỗng với payload không parse được. Lỗi ban đầu cũng không còn trong kết quả hoặc cause chain.
+Callers cannot distinguish a valid empty payload from an unparseable payload. The original error also disappears from the result and cause chain.
 
-Nếu nghiệp vụ cho phép bỏ qua một record lỗi, hãy biểu diễn rõ kết quả:
+If business logic permits skipping a faulty record, represent the outcome explicitly:
 
 ~~~java
 public sealed interface ParseResult<T> {
@@ -592,16 +592,16 @@ public sealed interface ParseResult<T> {
 }
 ~~~
 
-Hoặc ném exception ứng dụng để boundary quyết định dừng job, từ chối record hay tiếp tục. Không dùng object rỗng hoặc null làm tín hiệu lỗi nếu hợp đồng không quy định rõ.
+Or throw an application exception so the boundary decides whether to stop the job, reject the record, or continue. Do not use empty objects or `null` as error signals unless the contract defines that explicitly.
 
-## 16. Phân biệt exception với Error
+## 16. Distinguishing Exception from Error
 
-Java có Exception và Error dưới Throwable. Exception thường biểu diễn tình huống ứng dụng có thể xử lý; Error thường biểu diễn tình trạng nghiêm trọng của JVM hoặc môi trường thực thi, chẳng hạn OutOfMemoryError hoặc StackOverflowError.
+Java has `Exception` and `Error` under `Throwable`. `Exception` usually represents conditions an application can handle; `Error` usually represents severe JVM or runtime conditions such as `OutOfMemoryError` or `StackOverflowError`.
 
-Không nên bắt Throwable hoặc Error rồi bọc thành lỗi nghiệp vụ chung:
+Do not catch `Throwable` or `Error` and wrap them into a general business error:
 
 ~~~java
-// Không nên.
+// Avoid this.
 try {
     runImport();
 } catch (Throwable throwable) {
@@ -609,21 +609,21 @@ try {
 }
 ~~~
 
-Việc này có thể bắt cả lỗi nghiêm trọng mà ứng dụng không thể phục hồi. Hãy bắt những exception dự kiến và có cách xử lý. Với Error, thường để nó lan truyền sau khi các tài nguyên được giải phóng bởi cơ chế phù hợp.
+This can catch critical errors from which the application cannot recover. Catch expected exceptions that can be handled. For `Error`, generally allow it to propagate after appropriate resource cleanup mechanisms run.
 
-Không phải mọi RuntimeException đều là lỗi lập trình; một số exception ứng dụng unchecked là cách biểu diễn lỗi nghiệp vụ dự kiến. Điều quan trọng là phân loại theo hợp đồng và trách nhiệm của tầng, không chỉ theo checked/unchecked.
+Not every `RuntimeException` is a programming bug; some unchecked application exceptions represent expected business errors. What matters is classifying by contract and layer responsibility, not purely by checked vs. unchecked.
 
-## 17. Thiết kế cause chain có ý nghĩa
+## 17. Designing meaningful cause chains
 
-Một cause chain tốt nên trả lời được:
+A good cause chain should answer:
 
-1. Use case nào thất bại?
-2. Tầng nào phát hiện hoặc chuyển đổi lỗi?
-3. Lỗi kỹ thuật ban đầu là gì?
-4. Vị trí dữ liệu hoặc tài nguyên nào liên quan?
-5. Có lỗi phụ nào xảy ra khi dọn dẹp tài nguyên?
+1. Which use case failed?
+2. Which layer detected or translated the error?
+3. What was the original technical error?
+4. Which data location or resource was involved?
+5. Were there secondary errors during resource cleanup?
 
-Ví dụ:
+Example:
 
 ~~~text
 PartnerBatchImportException
@@ -635,13 +635,13 @@ PartnerBatchImportException
       caused by NumberFormatException
 ~~~
 
-Message ở mỗi tầng bổ sung ngữ cảnh. Cause chain bảo toàn chi tiết gốc. Diagnostic metadata như request ID, batch ID hoặc source name nên được lưu ở context có cấu trúc/log field, không nhất thiết phải nhồi mọi thứ vào message.
+Each layer's message adds context. The cause chain preserves root details. Diagnostic metadata such as request ID, batch ID, or source name should live in structured log fields/context rather than cramming everything into messages.
 
-Không lặp lại cùng một thông tin ở mọi wrapper. Nếu batch ID đã được log có cấu trúc ở boundary, wrapper dưới không cần đưa lại toàn bộ payload hoặc metadata nhạy cảm.
+Do not repeat the same details across every wrapper. If the batch ID is already logged structurally at the boundary, lower wrappers do not need to repeat entire payloads or sensitive metadata.
 
-## 18. Kiểm thử cause chain
+## 18. Testing the cause chain
 
-Một test cần xác nhận không chỉ exception ngoài cùng mà cả cause trực tiếp và nguyên nhân sâu hơn.
+A test should verify not only the outermost exception, but also the direct cause and deeper root causes.
 
 ~~~java
 @Test
@@ -666,7 +666,7 @@ void wrapsJacksonFailureAndPreservesOriginalCause() {
 }
 ~~~
 
-Nếu cần xác nhận Jackson path:
+If verifying Jackson's path is required:
 
 ~~~java
 Throwable cause = exception.getCause();
@@ -679,9 +679,9 @@ JsonMappingException mappingException =
 assertFalse(mappingException.getPath().isEmpty());
 ~~~
 
-Dữ liệu cụ thể trong test phải thật sự làm Jackson thất bại khi ánh xạ OrderRequest. Nếu quantity là String trong DTO thì ví dụ không gây lỗi; hãy dùng kiểu đích phù hợp như int hoặc một field có deserializer/validation tương ứng.
+Test data must genuinely cause Jackson to fail when mapping `OrderRequest`. If `quantity` were a `String` in the DTO, the example would not fail; use an appropriate target type such as `int` or a field with corresponding deserialization/validation.
 
-Có thể kiểm thử chuỗi nguyên nhân nhiều tầng:
+Multi-layer cause chains can also be tested:
 
 ~~~java
 assertInstanceOf(
@@ -692,9 +692,9 @@ assertInstanceOf(
 assertNotNull(exception.getCause().getStackTrace());
 ~~~
 
-Không nên assert toàn bộ stack trace theo số dòng hoặc tên file vì chúng có thể thay đổi giữa phiên bản compiler, dependency và môi trường. Hãy kiểm tra loại exception, cause và path cần thiết.
+Do not assert exact line numbers or file names across the full stack trace, as they can change across compiler versions, dependencies, and environments. Check the needed exception types, causes, and paths instead.
 
-### 18.1. Test lỗi bị bọc ở tầng use case
+### 18.1. Testing wrapped errors at the use case layer
 
 ~~~java
 @Test
@@ -716,11 +716,11 @@ void addsBatchContextWithoutDiscardingAdapterCause() {
 }
 ~~~
 
-Test này xác nhận mỗi tầng bổ sung ngữ cảnh mà vẫn giữ cause từ tầng dưới. Dùng test như vậy khi cause chain là một phần quan trọng của khả năng chẩn đoán hệ thống.
+This test verifies each layer adds context while preserving the lower layer's cause. Use such tests when the cause chain is a key part of system diagnosability.
 
-## 19. Kiểm tra exception ở ranh giới HTTP
+## 19. Checking exceptions at the HTTP boundary
 
-Ngoài unit test service, có thể kiểm tra controller advice trả mã lỗi ổn định mà không lộ thông tin cause:
+Alongside service unit tests, verify that controller advice returns a stable error code without exposing cause details:
 
 ~~~java
 @Test
@@ -737,97 +737,97 @@ void mapsInvalidImportToClientErrorWithoutExposingCause() throws Exception {
 }
 ~~~
 
-Test này kiểm tra hai ranh giới riêng:
+This test verifies two separate boundaries:
 
-- Nội bộ: exception ứng dụng giữ cause để điều tra.
-- Bên ngoài: HTTP response chỉ trả mã và message đã được công bố.
+- Internal: application exceptions preserve the cause for investigation.
+- External: HTTP responses return only published codes and messages.
 
-Không cần đưa exception object hoặc cause vào JSON response để chứng minh lỗi đã được giữ.
+You do not need to put exception objects or causes in JSON responses to prove errors were preserved.
 
-## 20. Những lỗi thường gặp
+## 20. Common mistakes
 
-### Chỉ truyền message của exception gốc
+### Passing only the original exception's message
 
 ~~~java
 throw new ApplicationException(exception.getMessage());
 ~~~
 
-Cách này làm mất cause. Dùng constructor nhận cause.
+This drops the cause. Use a constructor that accepts a `cause`.
 
-### Bắt Exception quá rộng
+### Catching Exception too broadly
 
-Có thể phân loại sai lỗi lập trình, lỗi hạ tầng hoặc lỗi nghiệp vụ thành lỗi payload. Thu hẹp try block và bắt đúng loại.
+May misclassify programming bugs, infrastructure outages, or business errors as payload errors. Narrow the `try` block and catch specific types.
 
-### Bọc cùng một lỗi ở mọi method
+### Wrapping the same error in every method
 
-Cause chain dài nhưng không có ngữ cảnh mới. Chỉ chuyển đổi tại boundary có trách nhiệm rõ ràng.
+Creates deep cause chains with no new context. Translate only at boundaries with clear responsibility.
 
-### Log message thay vì exception object
+### Logging message instead of the exception object
 
-Stack trace và cause chain không được ghi. Truyền exception vào logger khi cần log lỗi.
+Stack traces and cause chains are omitted. Pass the exception object to the logger when logging errors.
 
-### Log cùng lỗi nhiều lần
+### Logging the same error multiple times
 
-Nhiều stack trace trùng nhau gây nhiễu. Chọn một boundary chịu trách nhiệm ghi log đầy đủ.
+Duplicate stack traces create noise. Designate one boundary responsible for full error logging.
 
-### Trả stack trace cho client
+### Returning stack traces to clients
 
-Có thể lộ class nội bộ, đường dẫn, SQL hoặc thông tin hệ thống. Dùng error code/message ổn định và request ID.
+Can leak internal classes, paths, SQL, or system info. Use stable error codes/messages and request IDs.
 
-### Nuốt exception rồi trả object rỗng
+### Swallowing exceptions and returning an empty object
 
-Caller không phân biệt dữ liệu rỗng hợp lệ với lỗi parse. Hãy ném exception hoặc trả kiểu kết quả có trạng thái rõ ràng.
+Callers cannot distinguish valid empty data from parse failures. Throw an exception or return an explicit status result type.
 
-### Bắt InterruptedException nhưng không khôi phục interrupt
+### Catching InterruptedException without restoring interrupt status
 
-Tín hiệu hủy bị mất. Khôi phục flag trước khi chuyển lỗi hoặc truyền exception lên caller.
+Cancellation signals are lost. Restore the flag before translating or propagate the exception to callers.
 
-### Bắt Throwable để bọc mọi lỗi
+### Catching Throwable to wrap everything
 
-Có thể nuốt Error nghiêm trọng. Chỉ bắt các exception dự kiến có thể xử lý.
+Can swallow critical `Error` conditions. Catch only expected, handleable exceptions.
 
-### Tạo cause chain nhưng làm mất metadata Jackson
+### Building cause chains that lose Jackson metadata
 
-Chỉ lưu message khiến path của JsonMappingException biến mất. Truyền exception gốc làm cause và truy cập path khi cần.
+Saving only the message discards `JsonMappingException` paths. Pass the original exception as the cause and inspect its path when needed.
 
-## 21. Quy trình chuyển lỗi sang lớp ứng dụng
+## 21. Workflow for translating errors to the application layer
 
-Khi tích hợp thư viện hoặc adapter, hãy áp dụng trình tự:
+When integrating a library or adapter, follow this sequence:
 
-1. Xác định exception kỹ thuật có thể phát sinh từ thao tác cụ thể.
-2. Phân biệt lỗi cú pháp, mapping, validation, nghiệp vụ và hạ tầng.
-3. Chọn exception ứng dụng mà caller có thể xử lý có ý nghĩa.
-4. Chỉ bọc tại boundary nơi có thêm ngữ cảnh hoặc thay đổi hợp đồng.
-5. Dùng constructor nhận message và cause để giữ nguyên nguyên nhân.
-6. Thu hẹp try block để không phân loại nhầm lỗi ở bước tiếp theo.
-7. Giữ metadata hữu ích như Jackson path, request ID và batch ID trong log/context có cấu trúc.
-8. Không ghi toàn bộ payload hoặc secret vào message/log.
-9. Ghi log stack trace tại boundary phù hợp; tránh log lặp ở mọi tầng.
-10. Trả error code/message ổn định cho client, không trả cause hoặc stack trace.
-11. Khôi phục interrupt nếu chuyển InterruptedException.
-12. Không bắt Error hoặc nuốt lỗi rồi tiếp tục với dữ liệu giả.
-13. Viết test xác nhận exception ngoài cùng, cause chain và response HTTP.
-14. Kiểm tra các lỗi suppressed khi thao tác đóng tài nguyên cũng thất bại.
+1. Identify technical exceptions that can arise from the specific operation.
+2. Distinguish syntax, mapping, validation, business, and infrastructure errors.
+3. Choose application exceptions that callers can meaningfully handle.
+4. Wrap only at boundaries that add context or change the error contract.
+5. Use constructors accepting `message` and `cause` to preserve root causes.
+6. Narrow `try` blocks so subsequent steps are not misclassified.
+7. Keep useful metadata such as Jackson path, request ID, and batch ID in structured logs/context.
+8. Do not include full payloads or secrets in messages/logs.
+9. Log stack traces at the appropriate boundary; avoid duplicate logging across every layer.
+10. Return stable error codes/messages to clients without returning causes or stack traces.
+11. Restore interrupt status if translating `InterruptedException`.
+12. Do not catch `Error` or swallow errors and continue with fake data.
+13. Write tests verifying the outermost exception, cause chain, and HTTP response.
+14. Account for suppressed errors when resource closing also fails.
 
-## 22. Bảng ghi nhớ
+## 22. Cheat sheet
 
-| Tình huống | Cách làm |
+| Situation | Approach |
 |---|---|
-| Chuyển lỗi thư viện thành lỗi ứng dụng | new AppException(message, cause) |
-| Không cần đổi loại exception | Ném lại chính exception đã bắt |
-| Cần thêm ngữ cảnh use case | Bọc một lần tại application boundary |
-| Giữ path của Jackson | Truyền JsonMappingException làm cause |
-| Phân loại lỗi parse | Bắt JsonProcessingException trong adapter |
-| Phân loại lỗi I/O nguồn | Dùng exception ứng dụng riêng nếu khác ý nghĩa với payload sai |
-| Ghi stack trace | Truyền exception object vào logger |
-| Trả lỗi HTTP | Error code/message ổn định, không trả cause |
-| Giữ tín hiệu hủy thread | Khôi phục interrupt flag khi chuyển InterruptedException |
-| Dọn dẹp tài nguyên lỗi | Giữ exception chính và suppressed exceptions |
-| Kiểm tra nguyên nhân | Assert getCause() và loại/path của cause |
-| Lỗi JVM nghiêm trọng | Không bắt Error để bọc thành lỗi nghiệp vụ |
+| Translate library error to application error | `new AppException(message, cause)` |
+| No need to change exception type | Rethrow the caught exception directly |
+| Need to add use case context | Wrap once at the application boundary |
+| Preserve Jackson path | Pass `JsonMappingException` as the cause |
+| Classify parse errors | Catch `JsonProcessingException` in the adapter |
+| Classify source I/O errors | Use a separate application exception if distinct from bad payloads |
+| Record stack trace | Pass the exception object to the logger |
+| Return HTTP error | Stable error code/message, no cause returned |
+| Preserve thread cancellation signal | Restore interrupt flag when translating `InterruptedException` |
+| Resource cleanup failure | Preserve primary exception and suppressed exceptions |
+| Verify cause | Assert `getCause()` and cause type/path |
+| Critical JVM error | Do not catch `Error` to wrap into a business error |
 
-## 23. Kết luận
+## 23. Conclusion
 
-Chuyển một lỗi kỹ thuật thành exception của ứng dụng là cách giữ ranh giới giữa adapter và logic nghiệp vụ. Exception mới cung cấp tên gọi và ngữ cảnh phù hợp với tầng gọi; cause phải giữ exception ban đầu để stack trace, loại lỗi, reference path của Jackson và thông tin chẩn đoán không bị mất.
+Translating technical errors into application exceptions maintains the boundary between adapters and business logic. The new exception gives callers an appropriate name and context; the cause must preserve the original exception so stack traces, error types, Jackson reference paths, and diagnostic details are not lost.
 
-Hãy bọc lỗi bằng constructor nhận cause, bắt đúng loại exception trong try block hẹp và chỉ tạo wrapper khi có thêm ý nghĩa cho caller. Ghi log exception object tại boundary phù hợp, giữ metadata chẩn đoán có kiểm soát và chỉ trả error code/message ổn định ra bên ngoài. Kiểm thử cause chain cùng response HTTP giúp bảo đảm ứng dụng vừa dễ vận hành vừa không để chi tiết nội bộ rò rỉ sang client.
+Wrap errors using cause-accepting constructors, catch exact exception types inside narrow `try` blocks, and wrap only when adding value for callers. Log exception objects at the appropriate boundary, retain controlled diagnostic metadata, and expose only stable error codes/messages externally. Testing both cause chains and HTTP responses ensures the application remains easy to troubleshoot without leaking internal details to clients.

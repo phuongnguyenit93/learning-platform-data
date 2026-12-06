@@ -1,114 +1,114 @@
-# Cơ chế cô lập bằng Linux namespaces và cgroups
+# Isolation Mechanisms Using Linux Namespaces and Cgroups
 
-## Mount namespace và cách container nhìn thấy cây filesystem riêng
+## Mount Namespaces and How Containers See a Separate Filesystem Tree
 
-Mount namespace là cơ chế của Linux cho phép một nhóm tiến trình có bảng mount riêng. Khi một mount namespace được tạo, tiến trình trong namespace đó có thể nhìn thấy một cây filesystem khác với tiến trình ở namespace khác. Các thao tác mount và unmount được thực hiện trong namespace có thể được giữ trong phạm vi namespace đó, tùy thuộc vào kiểu lan truyền (mount propagation) của các mount liên quan.
+A mount namespace is a Linux mechanism that allows a group of processes to have their own mount table. When a mount namespace is created, processes in that namespace can see a different filesystem tree than processes in other namespaces. Mount and unmount operations performed inside a namespace can remain scoped to that namespace, depending on the mount propagation type of the mounts involved.
 
-Đối với container, mount namespace giúp runtime dựng một góc nhìn filesystem riêng: gắn root filesystem được tạo từ image, mount `/proc`, `/dev`, các thư mục dữ liệu và những đường dẫn cần thiết khác. Tiến trình trong container nhìn thấy cây mount mà runtime đã chuẩn bị. Cơ chế này là một phần của kiến trúc cô lập Linux cùng với PID, network, user, IPC, UTS namespaces và cgroups.
+For containers, mount namespaces allow the runtime to build a dedicated filesystem view: attaching the root filesystem created from the image, and mounting `/proc`, `/dev`, data directories, and other required paths. Processes inside the container see the mount tree prepared by the runtime. This mechanism is part of Linux's isolation architecture alongside PID, network, user, IPC, and UTS namespaces and cgroups.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói ứng dụng bằng image và layer, cách runtime khởi chạy tiến trình, cách namespaces cô lập góc nhìn tài nguyên và cách cgroups giới hạn mức sử dụng tài nguyên. Hiểu mount namespace giúp giải thích vì sao hai container có thể nhìn thấy các thư mục `/etc`, `/proc` hoặc `/data` khác nhau, cách bind mount đưa dữ liệu từ host vào container và vì sao cấu hình mount propagation có thể làm thay đổi hành vi giữa host với container.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package applications using images and layers, how runtimes launch processes, how namespaces isolate resource views, and how cgroups limit resource usage. Understanding mount namespaces helps explain why two containers can see different `/etc`, `/proc`, or `/data` directories, how bind mounts bring host data into a container, and why mount propagation settings can alter behavior between host and container.
 
-### 1. Mount là gì và vì sao cần namespace riêng?
+### 1. What Is a Mount and Why Is a Separate Namespace Needed?
 
-Trên Linux, filesystem được tổ chức thành một cây bắt đầu từ `/`. Một filesystem hoặc một thư mục có thể được gắn vào một vị trí trong cây đó bằng thao tác mount. Ví dụ, một phân vùng có thể được gắn tại `/data`, một filesystem `proc` tại `/proc`, hoặc một thư mục của host được bind mount vào một đường dẫn khác.
+On Linux, the filesystem is organized as a single tree rooted at `/`. A filesystem or directory can be attached to a location in that tree via a mount operation. For example, a partition can be mounted at `/data`, a `proc` filesystem at `/proc`, or a host directory can be bind-mounted to another path.
 
-Bảng mount của tiến trình quyết định filesystem nào xuất hiện ở vị trí nào trong cây mà tiến trình nhìn thấy. Nếu mọi tiến trình trên host cùng dùng một bảng mount, một thao tác mount phục vụ container có thể ảnh hưởng đến góc nhìn của tiến trình khác. Mount namespace tạo một không gian mount riêng để runtime dựng cây filesystem cho container.
+A process's mount table determines which filesystem appears at each location in the tree seen by that process. If every process on the host shared one mount table, mount operations performed for a container could affect the view of other processes. A mount namespace creates a dedicated mount space so the runtime can assemble a filesystem tree for the container.
 
-Khi tiến trình tạo mount namespace mới bằng `unshare(CLONE_NEWNS)` hoặc `clone(CLONE_NEWNS)`, kernel tạo một bản sao của danh sách mount hiện tại cho namespace mới. Sau đó, các thao tác mount/unmount trong namespace mới có thể được thực hiện độc lập, với điều kiện mount propagation không truyền sự kiện sang namespace khác. Việc tạo namespace không tự sao chép toàn bộ dữ liệu trên đĩa; các mount vẫn tham chiếu tới filesystem và đối tượng lưu trữ thực tế.
+When a process creates a new mount namespace via `unshare(CLONE_NEWNS)` or `clone(CLONE_NEWNS)`, the kernel creates a copy of the current mount list for the new namespace. Subsequent mount/unmount operations in the new namespace can then occur independently, provided mount propagation does not forward events to other namespaces. Creating a namespace does not copy all data on disk; mounts still reference the underlying filesystems and actual storage objects.
 
-Ví dụ, host có `/srv/app/config.yml`. Runtime có thể bind mount file này vào `/etc/app/config.yml` trong container. Tiến trình container nhìn thấy file tại đường dẫn đích, trong khi cây filesystem của host vẫn có đường dẫn riêng. Nếu mount được đặt chỉ đọc, ứng dụng có thể đọc cấu hình nhưng không ghi thay đổi qua mount đó.
+For example, the host has `/srv/app/config.yml`. The runtime can bind-mount this file to `/etc/app/config.yml` inside the container. The container process sees the file at the destination path, while the host filesystem tree keeps its own path. If the mount is set read-only, the application can read the configuration without writing changes through that mount.
 
-### 2. Mount namespace hoạt động như thế nào?
+### 2. How Do Mount Namespaces Work?
 
-Mỗi tiến trình Linux thuộc về một mount namespace. Các tiến trình được tạo bằng `fork()` hoặc `clone()` thường kế thừa mount namespace của tiến trình cha, trừ khi việc tạo tiến trình yêu cầu namespace mới. Nhiều tiến trình có thể cùng tham gia một mount namespace. Có thể tạo namespace mới, hoặc chuyển một tiến trình vào namespace đã tồn tại nếu đáp ứng điều kiện quyền và kernel.
+Every Linux process belongs to a mount namespace. Processes created with `fork()` or `clone()` normally inherit the parent's mount namespace unless process creation requests a new namespace. Multiple processes can share a single mount namespace. You can create a new namespace or move a process into an existing namespace if permission and kernel requirements are met.
 
-Các thao tác liên quan thường gặp:
+Commonly related operations:
 
-- `unshare(CLONE_NEWNS)` tạo mount namespace mới cho tiến trình gọi.
-- `clone(CLONE_NEWNS, ...)` tạo tiến trình mới trong mount namespace mới.
-- `setns(fd, CLONE_NEWNS)` đưa tiến trình vào mount namespace được tham chiếu bởi file descriptor.
-- `mount()` và `umount2()` thay đổi cây mount mà tiến trình hiện tại nhìn thấy, theo quy tắc propagation.
+- `unshare(CLONE_NEWNS)` creates a new mount namespace for the calling process.
+- `clone(CLONE_NEWNS, ...)` creates a new process inside a new mount namespace.
+- `setns(fd, CLONE_NEWNS)` moves a process into the mount namespace referenced by a file descriptor.
+- `mount()` and `umount2()` modify the mount tree seen by the current process, according to propagation rules.
 
-Sơ đồ dưới đây minh họa hai namespace có cây mount riêng. Cả hai có thể tham chiếu đến cùng dữ liệu trên host, nhưng vị trí mount và các mount bổ sung có thể khác nhau.
+The diagram below illustrates two namespaces with separate mount trees. Both can reference the same underlying host data, yet their mount locations and additional mounts can differ.
 
 ```mermaid
 flowchart TB
     K[Linux kernel]
-    K --> H[Mount namespace của host]
-    K --> C[Mount namespace của container]
-    H --> HR[Cây mount của host]
+    K --> H[Host mount namespace]
+    K --> C[Container mount namespace]
+    H --> HR[Host mount tree]
     HR --> H1[/ /]
     H1 --> H2[/srv/app]
     H1 --> H3[/var/log]
-    C --> CR[Cây mount của container]
-    CR --> C1[/ / từ rootfs]
-    C1 --> C2[/etc/app từ bind mount]
-    C1 --> C3[/proc từ procfs]
-    C1 --> C4[/data từ volume]
+    C --> CR[Container mount tree]
+    CR --> C1[/ / from rootfs]
+    C1 --> C2[/etc/app from bind mount]
+    C1 --> C3[/proc from procfs]
+    C1 --> C4[/data from volume]
 ```
 
-Namespace cô lập **cây mount nhìn thấy**, còn quyền đọc/ghi thực tế vẫn chịu ảnh hưởng của quyền Unix, ACL, mount options, user namespace, LSM như SELinux/AppArmor và chính sách của runtime. Một đường dẫn không xuất hiện trong cây mount của container thì tiến trình thường không thể truy cập nó bằng đường dẫn đó; ngược lại, nếu host directory được bind mount vào container, dữ liệu nguồn vẫn là dữ liệu thật và có thể bị đọc hoặc sửa theo quyền của mount.
+A namespace isolates the **visible mount tree**, while actual read/write permissions remain governed by Unix permissions, ACLs, mount options, user namespaces, LSMs such as SELinux/AppArmor, and runtime policies. If a path does not appear in the container's mount tree, the process normally cannot access it via that path; conversely, if a host directory is bind-mounted into the container, the source data remains real host data and can be read or modified according to the mount's permissions.
 
-### 3. Mount tree và root filesystem của container
+### 3. Mount Trees and the Container Root Filesystem
 
-Mount namespace không chỉ là danh sách các đường dẫn độc lập. Kernel quản lý các mount như một cây có quan hệ cha/con. Mỗi mount có điểm gắn, nguồn filesystem, mount options và có thể có các mount con. Một mount mới có thể che khuất nội dung trước đó tại cùng điểm gắn trong cây nhìn thấy của tiến trình.
+A mount namespace is not merely a flat list of independent paths. The kernel manages mounts as a tree with parent/child relationships. Each mount has a mount point, filesystem source, and mount options, and can have child mounts. A new mount can obscure previous contents at the same mount point in the process's visible tree.
 
-Container thường bắt đầu với root filesystem được chuẩn bị từ image. Image gồm nhiều layer; engine hợp nhất các layer thành một filesystem có thể dùng làm rootfs, thường qua storage driver như OverlayFS. Runtime nhận đường dẫn rootfs trong bundle, thiết lập mount namespace và gắn root filesystem đó làm `/` mà tiến trình container nhìn thấy.
+A container usually starts with a root filesystem prepared from an image. An image consists of multiple layers; the engine merges those layers into a single filesystem usable as a rootfs, often via a storage driver such as OverlayFS. The runtime receives the rootfs path from the bundle, configures the mount namespace, and mounts that root filesystem as the `/` seen by container processes.
 
-Quy trình khái quát:
+High-level process:
 
-1. Engine tải image và chuẩn bị các layer.
-2. Storage driver tạo filesystem hợp nhất cho container.
-3. Runtime tạo mount namespace và thiết lập propagation phù hợp.
-4. Runtime gắn rootfs, các filesystem hệ thống như `/proc`, `/dev`, `/sys` theo cấu hình, cùng các bind mount, volume hoặc tmpfs.
-5. Runtime chuyển root của tiến trình sang rootfs container, dọn mount cũ theo quy trình của runtime rồi khởi chạy chương trình.
+1. The engine pulls the image and prepares its layers.
+2. The storage driver produces a unified filesystem for the container.
+3. The runtime creates a mount namespace and sets up appropriate propagation.
+4. The runtime mounts the rootfs, system filesystems such as `/proc`, `/dev`, and `/sys` per configuration, plus bind mounts, volumes, or tmpfs.
+5. The runtime switches the process's root to the container rootfs, cleans up the old root mounts according to runtime procedures, and launches the program.
 
-Trong OCI Runtime Specification, trường `root.path` trỏ tới root filesystem của bundle; trường `root.readonly` có thể yêu cầu root filesystem ở chế độ chỉ đọc. Mảng `mounts` mô tả các mount cần thiết, bao gồm `destination`, `type`, `source` và `options`. Runtime sử dụng các thông tin này để dựng cây filesystem trước khi chạy tiến trình.
+In the OCI Runtime Specification, the `root.path` field points to the bundle's root filesystem; the `root.readonly` field can require the root filesystem to be read-only. The `mounts` array describes required mounts, including `destination`, `type`, `source`, and `options`. The runtime uses this information to construct the filesystem tree before running the process.
 
-Ví dụ một container có thể nhìn thấy:
+Example of what a container might see:
 
-| Đường dẫn trong container | Nguồn thường gặp | Mục đích |
+| Path in Container | Common Source | Purpose |
 |---|---|---|
-| `/` | Rootfs hợp nhất từ image | Chương trình và thư viện của ứng dụng |
-| `/proc` | procfs trong PID/mount namespace | Thông tin tiến trình và kernel được cho phép hiển thị |
-| `/dev` | tmpfs hoặc thiết bị được runtime cấp | Các device node cần thiết |
-| `/etc/app` | Bind mount từ host hoặc cấu hình được cung cấp | Cấu hình ứng dụng |
-| `/var/lib/app` | Volume hoặc bind mount | Dữ liệu cần tồn tại qua vòng đời container |
-| `/tmp` | Rootfs hoặc tmpfs | Dữ liệu tạm |
+| `/` | Unified rootfs from image | Application binaries and libraries |
+| `/proc` | procfs in the PID/mount namespace | Allowed process and kernel information |
+| `/dev` | tmpfs or runtime-provisioned devices | Required device nodes |
+| `/etc/app` | Bind mount from host or provided config | Application configuration |
+| `/var/lib/app` | Volume or bind mount | Data that needs to persist across the container lifecycle |
+| `/tmp` | Rootfs or tmpfs | Temporary data |
 
-Mount namespace và rootfs bổ trợ nhau: rootfs cung cấp nội dung nền; mount namespace xác định cách các filesystem và thư mục được gắn vào cây nhìn thấy của tiến trình.
+The mount namespace and rootfs complement each other: the rootfs supplies the underlying content; the mount namespace defines how filesystems and directories are attached to the tree seen by the process.
 
-### 4. Phân biệt mount namespace với `chroot` và `pivot_root`
+### 4. Distinguishing Mount Namespaces from `chroot` and `pivot_root`
 
-`chroot()` thay đổi thư mục được xem là `/` khi phân giải đường dẫn của một tiến trình. Nó không tạo mount namespace mới, không cô lập bảng mount và không phải ranh giới bảo mật hoàn chỉnh. Tiến trình có quyền thích hợp hoặc giữ file descriptor tới vị trí bên ngoài có thể vượt ra khỏi góc nhìn mà `chroot` tạo ra trong một số tình huống.
+`chroot()` changes the directory treated as `/` when resolving paths for a process. It does not create a new mount namespace, does not isolate the mount table, and is not a complete security boundary. A process with appropriate privileges or an open file descriptor pointing outside can escape the view created by `chroot` in certain situations.
 
-`pivot_root()` thay đổi root filesystem của một mount namespace: root mới trở thành `/`, còn root cũ được chuyển tới một vị trí bên dưới root mới để có thể unmount. Runtime container thường dùng `pivot_root` hoặc một cơ chế tương đương để chuyển tiến trình sang rootfs container, rồi detach root cũ. Lệnh này thao tác trên mount tree và có các điều kiện về mount point, thư mục đích và quyền.
+`pivot_root()` changes the root filesystem of a mount namespace: the new root becomes `/`, while the old root is moved to a location beneath the new root so it can be unmounted. Container runtimes typically use `pivot_root` or an equivalent mechanism to switch a process to the container rootfs and then detach the old root. This call operates on the mount tree and imposes specific requirements on mount points, target directories, and permissions.
 
-| Cơ chế | Tác động chính | Có tạo mount namespace mới không? |
+| Mechanism | Primary Effect | Creates a New Mount Namespace? |
 |---|---|---|
-| `chroot()` | Thay đổi root directory dùng khi phân giải đường dẫn | Không |
-| `unshare(CLONE_NEWNS)` | Tạo mount namespace mới với cây mount ban đầu được sao chép | Có |
-| `pivot_root()` | Hoán đổi root mount của mount namespace hiện tại | Không |
-| `setns()` | Tham gia một namespace đã tồn tại | Không tạo mới; chuyển tiến trình sang namespace được chọn |
+| `chroot()` | Changes the root directory used during path resolution | No |
+| `unshare(CLONE_NEWNS)` | Creates a new mount namespace with an initially copied mount tree | Yes |
+| `pivot_root()` | Swaps the root mount of the current mount namespace | No |
+| `setns()` | Joins an existing namespace | Does not create a new one; moves the process to the selected namespace |
 
-Do đó, `chroot` không thay thế mount namespace. Một container thông thường kết hợp namespace với rootfs riêng, mount được kiểm soát, user/capability hạn chế và các cơ chế bảo vệ khác.
+Therefore, `chroot` does not replace mount namespaces. A typical container combines namespaces with a dedicated rootfs, controlled mounts, restricted user/capabilities, and other safeguards.
 
-### 5. Mount propagation: sự kiện mount có lan sang namespace khác không?
+### 5. Mount Propagation: Do Mount Events Propagate to Other Namespaces?
 
-Mount namespace tạo cây mount riêng, nhưng Linux còn có cơ chế *shared subtrees* để điều khiển việc truyền sự kiện mount và unmount giữa các mount có quan hệ propagation. Cơ chế này rất quan trọng khi host và container cần chia sẻ một phần thay đổi mount, ví dụ thiết bị hoặc filesystem được gắn động.
+Mount namespaces create separate mount trees, yet Linux also provides *shared subtrees* to control the propagation of mount and unmount events between mounts with a propagation relationship. This mechanism is crucial when the host and container need to share certain mount changes, such as dynamically attached devices or filesystems.
 
-Có bốn kiểu propagation cơ bản:
+There are four basic propagation types:
 
-| Kiểu | Hành vi | Trường hợp sử dụng |
+| Type | Behavior | Use Case |
 |---|---|---|
-| `shared` | Sự kiện mount/unmount lan tới các peer mount trong cùng shared peer group; có thể lan hai chiều giữa các peer | Khi các namespace cần cùng nhận thay đổi mount |
-| `slave` | Nhận sự kiện từ master nhưng không truyền ngược về master | Khi container cần thấy mount mới từ host nhưng không được tác động ngược lên host |
-| `private` | Không truyền sự kiện mount/unmount tới hoặc từ mount khác | Khi cần tách biệt thay đổi mount |
-| `unbindable` | Không truyền sự kiện và không cho bind mount mount này | Khi cần ngăn mount cây này được bind mount tiếp |
+| `shared` | Mount/unmount events propagate to peer mounts in the same shared peer group; propagation can be bidirectional between peers | When namespaces need to receive mount changes mutually |
+| `slave` | Receives events from its master, but does not propagate events back to the master | When a container needs to see new mounts from the host without affecting the host |
+| `private` | Does not propagate mount/unmount events to or from other mounts | When mount changes need to stay isolated |
+| `unbindable` | Does not propagate events and prevents bind-mounting this mount | When preventing this mount tree from being bind-mounted further |
 
-Các tiền tố `r` trong lệnh như `rshared`, `rslave`, `rprivate` và `runbindable` biểu thị thao tác đệ quy (recursive) trên mount và các mount con bên dưới. Nếu dùng dạng không có `r`, thao tác áp dụng cho mount được chỉ định; các mount con có thể giữ trạng thái propagation riêng.
+The `r` prefixes in commands such as `rshared`, `rslave`, `rprivate`, and `runbindable` indicate recursive operations across the mount and its child mounts underneath. Without `r`, the operation applies only to the specified mount; child mounts can retain their own propagation states.
 
-Sơ đồ đơn giản về hướng lan truyền:
+Simple diagram of propagation direction:
 
 ```mermaid
 flowchart LR
@@ -120,175 +120,175 @@ flowchart LR
     U[Unbindable mount]
 ```
 
-Trong sơ đồ, sự kiện trên A có thể được truyền tới B và ngược lại; sự kiện trên master có thể đến slave, nhưng sự kiện từ slave không truyền ngược về master. Private và unbindable không tham gia propagation. Đây là mô hình khái niệm; quan hệ thực tế có thể gồm nhiều peer group và mount lồng nhau.
+In the diagram, events on A can propagate to B and vice versa; events on the master can reach the slave, but events from the slave do not propagate back to the master. Private and unbindable mounts do not participate in propagation. This is a conceptual model; real relationships can involve multiple peer groups and nested mounts.
 
-#### 5.1. Kiểm tra propagation trên Linux
+#### 5.1. Inspecting Propagation on Linux
 
-Lệnh `findmnt` giúp xem cây mount và các thuộc tính liên quan:
+The `findmnt` command helps inspect the mount tree and related attributes:
 
 ```bash
-# Xem cây mount của tiến trình hiện tại
+# View the mount tree of the current process
 findmnt -o TARGET,SOURCE,FSTYPE,OPTIONS,PROPAGATION
 
-# Xem các mount của tiến trình hiện tại từ procfs
+# View mounts of the current process from procfs
 cat /proc/self/mountinfo
 
-# Xem mount namespace của các tiến trình
+# View mount namespaces of processes
 lsns -t mnt
 ```
 
-Có thể thay đổi propagation của một mount bằng lệnh `mount` (thường cần quyền quản trị trong namespace tương ứng):
+You can change a mount's propagation using the `mount` command (typically requiring administrative privileges in the corresponding namespace):
 
 ```bash
-# Đặt mount và các mount con thành private
+# Set a mount and its child mounts to private
 mount --make-rprivate /mnt/work
 
-# Đặt mount và các mount con thành shared
+# Set a mount and its child mounts to shared
 mount --make-rshared /mnt/work
 
-# Đặt mount và các mount con thành slave
+# Set a mount and its child mounts to slave
 mount --make-rslave /mnt/work
 
-# Đặt mount và các mount con thành unbindable
+# Set a mount and its child mounts to unbindable
 mount --make-runbindable /mnt/work
 ```
 
-Các lệnh trên thay đổi propagation của mount trong namespace hiện tại. Trước khi chạy trên host thật, cần hiểu mount nào đang được chia sẻ và tác động đến workload khác. Nhiều runtime chủ động chuyển một số mount sang private hoặc slave để hạn chế việc thay đổi từ container lan ra host.
+These commands change mount propagation in the current namespace. Before running them on a real host, understand which mounts are currently shared and their impact on other workloads. Many runtimes actively switch certain mounts to private or slave to prevent changes inside a container from leaking onto the host.
 
-#### 5.2. Bind mount và propagation trong Docker
+#### 5.2. Bind Mounts and Propagation in Docker
 
-Docker hỗ trợ các tùy chọn bind propagation trên Linux. Ví dụ:
+Docker supports bind propagation options on Linux. For example:
 
 ```bash
-# Gắn thư mục cấu hình từ host vào container ở chế độ chỉ đọc
+# Mount a configuration directory from the host into the container in read-only mode
 docker run --rm \
   --mount type=bind,src=/srv/app-config,dst=/etc/app,readonly \
   nginx:alpine
 
-# Gắn thư mục host với propagation rslave
+# Mount a host directory with rslave propagation
 docker run --rm \
   --mount type=bind,src=/mnt/devices,dst=/mnt/devices,bind-propagation=rslave \
   alpine:latest \
   sh -c 'findmnt /mnt/devices; sleep 60'
 ```
 
-Ví dụ thứ hai giả định host đã chuẩn bị `/mnt/devices` và có mount cần truyền vào container. `rslave` cho phép container nhận các mount event từ phía master theo quan hệ propagation, nhưng không truyền thay đổi ngược về master. Giá trị propagation phải phù hợp với trạng thái mount phía host; chỉ đặt tùy chọn ở phía container không tự biến một mount private phía host thành shared.
+The second example assumes the host has prepared `/mnt/devices` and has mounts that need to propagate into the container. `rslave` allows the container to receive mount events from the master according to the propagation relationship, without propagating changes back to the master. The propagation setting must align with the mount's state on the host; setting an option only on the container side does not automatically turn a host-side private mount into a shared mount.
 
-Các giá trị thường dùng là `private`, `rprivate`, `shared`, `rshared`, `slave` và `rslave`. Trên Docker, bind propagation áp dụng cho bind mount trên Linux; không nên giả định hành vi tương tự trên mọi hệ điều hành hoặc mọi backend container.
+Commonly used values are `private`, `rprivate`, `shared`, `rshared`, `slave`, and `rslave`. In Docker, bind propagation applies to bind mounts on Linux; do not assume identical behavior across all operating systems or container backends.
 
-### 6. Quan sát mount namespace qua `/proc`
+### 6. Observing Mount Namespaces via `/proc`
 
-Linux cung cấp thông tin namespace và mount của tiến trình qua procfs:
+Linux exposes namespace and mount information for processes through procfs:
 
-- `/proc/<pid>/ns/mnt` là một magic link đại diện mount namespace của tiến trình.
-- `/proc/<pid>/mountinfo` mô tả các mount trong mount namespace của tiến trình đó.
-- `/proc/self/ns/mnt` và `/proc/self/mountinfo` tham chiếu namespace và mount table của tiến trình đang đọc.
+- `/proc/<pid>/ns/mnt` is a magic link representing the process's mount namespace.
+- `/proc/<pid>/mountinfo` describes the mounts in that process's mount namespace.
+- `/proc/self/ns/mnt` and `/proc/self/mountinfo` refer to the namespace and mount table of the reading process.
 
-Ví dụ:
+Examples:
 
 ```bash
-# Xem định danh mount namespace của shell hiện tại
+# View the mount namespace identifier of the current shell
 readlink /proc/self/ns/mnt
 
-# So sánh namespace của hai tiến trình
+# Compare the namespaces of two processes
 readlink /proc/1/ns/mnt
 readlink /proc/$$/ns/mnt
 
-# Xem mount table của PID 1
+# View the mount table of PID 1
 cat /proc/1/mountinfo
 
-# Xem mount table của tiến trình hiện tại theo dạng dễ đọc hơn
+# View the mount table of the current process in a more readable format
 findmnt -R /
 ```
 
-Nếu hai tiến trình hiển thị cùng định danh namespace (cùng inode trong biểu diễn `mnt:[...]`), chúng đang tham gia cùng mount namespace tại thời điểm kiểm tra. Nếu khác nhau, mỗi tiến trình có mount namespace riêng. Quyền đọc `/proc/<pid>` có thể bị giới hạn bởi user namespace, quyền hệ thống hoặc chính sách bảo mật.
+If two processes show the same namespace identifier (the same inode in the `mnt:[...]` representation), they participate in the same mount namespace at the time of inspection. If they differ, each process has its own mount namespace. Permissions to read `/proc/<pid>` may be restricted by user namespaces, system permissions, or security policies.
 
-Một dòng trong `/proc/<pid>/mountinfo` có cấu trúc khái quát:
+A line in `/proc/<pid>/mountinfo` has the general structure:
 
 ```text
 mount-id parent-id major:minor root mount-point mount-options optional-fields - fs-type mount-source super-options
 ```
 
-Trong đó:
+Where:
 
-- `mount-id` và `parent-id` mô tả quan hệ mount trong namespace.
-- `major:minor` xác định thiết bị hoặc nguồn filesystem theo cách kernel biểu diễn.
-- `root` cho biết thư mục gốc của mount bên trong filesystem nguồn.
-- `mount-point` là vị trí mount trong cây filesystem của tiến trình.
-- `mount-options` gồm các tùy chọn như `ro`, `rw`, `nosuid`, `nodev`.
-- `optional-fields` có thể chứa `shared:X`, `master:X`, `propagate_from:X` hoặc `unbindable` để biểu thị quan hệ propagation.
-- Sau dấu phân cách `-` là filesystem type, mount source và superblock options.
+- `mount-id` and `parent-id` describe mount relationships within the namespace.
+- `major:minor` identifies the device or filesystem source as represented by the kernel.
+- `root` indicates the root directory of the mount within the source filesystem.
+- `mount-point` is the mount location in the process's filesystem tree.
+- `mount-options` includes options such as `ro`, `rw`, `nosuid`, `nodev`.
+- `optional-fields` may contain `shared:X`, `master:X`, `propagate_from:X`, or `unbindable` to indicate propagation relationships.
+- Following the `-` separator are the filesystem type, mount source, and superblock options.
 
-Thông tin này hữu ích khi container không thấy một mount mới, nhìn thấy một mount không mong muốn hoặc có sự khác biệt giữa host và container. Hãy so sánh `mountinfo` của đúng PID và đúng thời điểm, đồng thời kiểm tra propagation của các mount cha.
+This information is helpful when a container fails to see a new mount, sees an unexpected mount, or behaves differently from the host. Compare `mountinfo` for the exact PID at the exact time, and inspect the propagation of parent mounts.
 
-### 7. Thực hành: tạo mount namespace riêng
+### 7. Practice: Creating a Separate Mount Namespace
 
-Trên một máy Linux thử nghiệm có hỗ trợ user namespace/mount namespace và công cụ `util-linux`, có thể dùng `unshare` để tạo namespace mới. Ví dụ sau yêu cầu quyền phù hợp để thực hiện mount:
+On a test Linux machine supporting user/mount namespaces and `util-linux` tools, you can use `unshare` to create a new namespace. The following example requires appropriate privileges to perform mounts:
 
 ```bash
-# Tạo mount namespace mới và mở shell bên trong namespace đó
+# Create a new mount namespace and open a shell inside it
 sudo unshare --mount --fork bash
 
-# Bên trong shell mới: ngăn thay đổi mount lan ra namespace bên ngoài
+# Inside the new shell: prevent mount changes from propagating to outside namespaces
 mount --make-rprivate /
 
-# Tạo thư mục thử nghiệm trong namespace mới
+# Create test directories in the new namespace
 mkdir -p /tmp/mnt-lab/source /tmp/mnt-lab/target
 printf 'file created in the mount namespace\n' > /tmp/mnt-lab/source/example.txt
 
-# Bind mount thư mục source lên target
+# Bind mount the source directory onto target
 mount --bind /tmp/mnt-lab/source /tmp/mnt-lab/target
 
-# Kiểm tra nội dung qua đường dẫn đích
+# Verify contents via the destination path
 cat /tmp/mnt-lab/target/example.txt
 findmnt /tmp/mnt-lab/target
 
-# Thoát shell để kết thúc tiến trình trong namespace
+# Exit the shell to terminate the process in the namespace
 exit
 ```
 
-Sau khi thoát, mount bind chỉ tồn tại trong mount namespace thử nghiệm và được kernel dọn khi không còn tiến trình hay tham chiếu giữ namespace. Thư mục và file tạo trên filesystem dùng chung vẫn có thể còn trên host; mount namespace cô lập cách gắn filesystem, không tự tạo bản sao dữ liệu. Có thể xóa thư mục thử nghiệm sau khi chắc chắn không còn mount đang sử dụng.
+After exiting, the bind mount exists only inside the test mount namespace and is cleaned up by the kernel once no processes or references hold the namespace. Directories and files created on a shared filesystem may remain on the host; a mount namespace isolates how filesystems are attached, rather than copying data automatically. You can remove the test directories after confirming no mounts are still in use.
 
-Nếu muốn quan sát namespace đang hoạt động, mở shell `unshare` ở một terminal và dùng terminal khác tìm PID của shell đó, sau đó so sánh `/proc/<pid>/ns/mnt` và `/proc/<pid>/mountinfo` với tiến trình host. Một số môi trường container hoặc máy ảo bị giới hạn `CAP_SYS_ADMIN`, user namespace hoặc mount syscall; trong trường hợp đó, thực hành cần máy Linux có quyền phù hợp.
+If you want to observe an active namespace, open the `unshare` shell in one terminal and use another terminal to find that shell's PID, then compare `/proc/<pid>/ns/mnt` and `/proc/<pid>/mountinfo` with host processes. Some container or virtual machine environments restrict `CAP_SYS_ADMIN`, user namespaces, or mount syscalls; in such cases, this exercise requires a Linux machine with suitable privileges.
 
-### 8. Tham gia mount namespace của tiến trình khác
+### 8. Entering Another Process's Mount Namespace
 
-`nsenter` cho phép chạy một chương trình trong namespace đã tồn tại. Ví dụ, để xem cây mount của một container đang chạy trên host Linux, trước hết xác định PID tiến trình container trên host bằng công cụ quản lý container, sau đó:
+`nsenter` lets you run a program in an existing namespace. For example, to view the mount tree of a running container on a Linux host, first determine the container process's PID on the host using your container management tool, then run:
 
 ```bash
-# Thay <PID> bằng PID host của tiến trình container
+# Replace <PID> with the host PID of the container process
 sudo nsenter --target <PID> --mount -- findmnt -R /
 
-# Đọc mountinfo của namespace đó
+# Read that namespace's mountinfo
 sudo cat /proc/<PID>/mountinfo
 ```
 
-`nsenter` cần quyền thích hợp để tham gia namespace của tiến trình đích. Việc vào namespace không đồng nghĩa đã chuyển sang đúng root filesystem của container; nếu cần chạy lệnh với root directory của container, phải cân nhắc thêm `--root` hoặc `--wd` theo nhu cầu và phiên bản `nsenter`, đồng thời hiểu rõ tác động của lệnh được chạy.
+`nsenter` requires appropriate privileges to enter the target process's namespace. Entering the mount namespace does not mean your working root has automatically switched to the container's root directory; if you need to run a command with the container's root directory, consider `--root` or `--wd` depending on your needs and `nsenter` version, and understand the impact of the command being run.
 
-### 9. Những nhầm lẫn thường gặp
+### 9. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Correct Understanding |
 |---|---|
-| Mount namespace tạo bản sao dữ liệu | Namespace tạo góc nhìn và bảng mount riêng; filesystem nguồn có thể vẫn được chia sẻ |
-| Có mount namespace là không thể truy cập host | Host path được bind mount vào container vẫn có thể truy cập theo quyền mount và quyền file |
-| `chroot` tương đương mount namespace | `chroot` đổi root directory của tiến trình, không tạo bảng mount riêng |
-| Mọi mount event đều bị chặn giữa namespace | Shared/slave propagation có thể truyền sự kiện mount theo quan hệ đã thiết lập |
-| `rprivate` và `private` giống nhau | `rprivate` áp dụng đệ quy cho mount con; `private` áp dụng cho mount được chọn |
-| Bind mount chỉ chia sẻ file tĩnh | Nếu mount có quyền ghi, thay đổi nội dung có thể ảnh hưởng trực tiếp dữ liệu nguồn trên host |
-| `readonly` bảo vệ toàn bộ container | Read-only chỉ áp dụng mount được chỉ định; mount khác vẫn có thể ghi nếu được cấp quyền |
-| Volume và mount namespace là cùng một khái niệm | Volume là cơ chế quản lý/lưu trữ dữ liệu; mount namespace quyết định cách mount đó xuất hiện trong cây filesystem của tiến trình |
+| Mount namespaces create a copy of data | Namespaces provide a separate view and mount table; underlying source filesystems may still be shared |
+| Having a mount namespace makes accessing the host impossible | A host path bind-mounted into the container can still be accessed according to mount and file permissions |
+| `chroot` is equivalent to a mount namespace | `chroot` changes a process's root directory without creating a separate mount table |
+| All mount events are blocked between namespaces | Shared/slave propagation can transmit mount events according to established relationships |
+| `rprivate` and `private` are identical | `rprivate` applies recursively to child mounts; `private` applies only to the selected mount |
+| Bind mounts only share static files | If a mount is writable, content modifications can directly affect the source data on the host |
+| `readonly` protects the entire container | Read-only applies only to the specified mount; other mounts remain writable if permitted |
+| Volumes and mount namespaces are the same concept | Volumes are a storage/data management mechanism; mount namespaces determine how mounts appear in a process's filesystem tree |
 
-### 10. Bảo mật và vận hành mount namespace
+### 10. Mount Namespace Security and Operations
 
-Mount namespace là một lớp cô lập quan trọng nhưng cần kết hợp với các biện pháp khác:
+Mount namespaces are an important isolation layer, but must be combined with other controls:
 
-- Chỉ bind mount các thư mục host mà ứng dụng thực sự cần; tránh mount `/`, `/etc`, `/var/run` hoặc socket quản trị của host nếu không có lý do và kiểm soát rõ ràng.
-- Dùng mount chỉ đọc cho cấu hình và dữ liệu tham chiếu; chỉ cấp quyền ghi cho thư mục dữ liệu cần thiết.
-- Kết hợp `nosuid`, `nodev` và `noexec` khi phù hợp với loại dữ liệu và yêu cầu ứng dụng.
-- Chọn propagation `rprivate` làm mặc định an toàn khi không cần chia sẻ mount event; chỉ dùng `rshared` hoặc `rslave` khi có yêu cầu cụ thể và đã hiểu hướng lan truyền.
-- Hạn chế `CAP_SYS_ADMIN`, vì quyền này bao gồm nhiều thao tác quản trị kernel, trong đó có mount; không chạy container privileged nếu workload không cần.
-- Kết hợp user namespace, UID/GID không đặc quyền, seccomp và SELinux/AppArmor để giảm tác động khi ứng dụng bị xâm nhập.
-- Theo dõi mount table, thay đổi bind mount và quyền truy cập volume; đưa các đường dẫn mount vào quy trình review cấu hình triển khai.
-- Kiểm tra hành vi mount khi container được restart, recreate hoặc chuyển host; dữ liệu cần tồn tại phải nằm trên volume hoặc storage được quản lý phù hợp.
+- Bind-mount only the host directories that the application genuinely needs; avoid mounting `/`, `/etc`, `/var/run`, or host administrative sockets without clear justification and controls.
+- Use read-only mounts for configuration and reference data; grant write permissions only to necessary data directories.
+- Combine `nosuid`, `nodev`, and `noexec` where appropriate for the data type and application requirements.
+- Choose `rprivate` propagation as the safe default when mount event sharing is not needed; use `rshared` or `rslave` only with a specific requirement and a clear understanding of propagation direction.
+- Restrict `CAP_SYS_ADMIN`, as this capability encompasses many kernel administrative operations including mounting; avoid running privileged containers unless the workload requires it.
+- Combine user namespaces, unprivileged UIDs/GIDs, seccomp, and SELinux/AppArmor to limit impact if the application is compromised.
+- Monitor the mount table, bind mount changes, and volume access permissions; include mount paths in deployment configuration reviews.
+- Test mount behavior when containers are restarted, recreated, or moved across hosts; data that must persist should reside on properly managed volumes or storage.
 
-Một mount namespace được cấu hình tốt giúp tiến trình container chỉ nhìn thấy cây filesystem cần thiết cho workload. Tuy vậy, mức cô lập thực tế phụ thuộc vào rootfs, mount được cấp, propagation, quyền file và các cơ chế kernel khác. Khi hiểu rõ quan hệ giữa mount tree của host và container, người vận hành có thể thiết kế bind mount, volume, filesystem chỉ đọc và propagation có chủ đích, đồng thời tránh vô tình đưa tài nguyên nhạy cảm của host vào container.
+A well-configured mount namespace ensures container processes see only the filesystem tree required for their workload. Even so, effective isolation depends on the rootfs, granted mounts, propagation, file permissions, and other kernel mechanisms. By understanding the relationship between the host and container mount trees, operators can design bind mounts, volumes, read-only filesystems, and propagation intentionally while avoiding inadvertently exposing sensitive host resources to containers.

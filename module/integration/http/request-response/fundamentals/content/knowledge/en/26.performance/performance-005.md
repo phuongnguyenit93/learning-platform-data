@@ -1,60 +1,60 @@
-# Bộ nhớ đệm, tái kiểm tra và giảm lượng nội dung truyền
+# Caching, Revalidation, and Reducing Transferred Content
 
-Trong hành trình HTTP request–response, một yêu cầu nhanh không nhất thiết phải khiến máy chủ gửi lại toàn bộ dữ liệu. Nếu trình duyệt, ứng dụng hoặc một cache trung gian đã có bản biểu diễn của tài nguyên, HTTP có thể **tái sử dụng bản còn mới (fresh)**, **hỏi máy chủ xem bản cũ đã thay đổi chưa (revalidation)** hoặc **chỉ truyền những byte thật sự cần thiết**. Đây là ba cơ chế quan trọng giúp giảm độ trễ, băng thông và tải cho máy chủ mà vẫn giữ đúng ngữ nghĩa của dữ liệu.
+In an HTTP request–response journey, a fast request does not necessarily mean the server has to resend the entire dataset. If a browser, application, or intermediate cache already has a representation of a resource, HTTP can **reuse a fresh copy**, **ask the server whether the old copy has changed (revalidation)**, or **transfer only the bytes that are actually needed**. These are three important mechanisms that reduce latency, bandwidth, and server load while preserving data semantics.
 
-Ví dụ, một ứng dụng tải tệp JavaScript 800 KB và gọi API danh mục 50 KB mỗi lần mở trang. Tệp JavaScript có tên chứa mã băm và không đổi giữa các lần phát hành có thể được dùng trực tiếp từ cache. Danh mục thay đổi theo thời gian thì có thể lưu ngắn hạn; khi hết hạn, client gửi điều kiện kiểm tra và chỉ nhận phản hồi **304 Not Modified** nếu dữ liệu chưa đổi. Ngay cả khi phải tải nội dung mới, nén phản hồi cũng làm giảm số byte truyền qua mạng.
+For example, an application loads an 800 KB JavaScript file and calls a 50 KB catalog API on every page load. A JavaScript file with a hash in its filename that does not change between releases can be served directly from cache. A catalog that changes over time can be cached short-term; when it expires, the client sends a conditional check and only receives a **304 Not Modified** response if the data has not changed. Even when new content must be downloaded, response compression also reduces the number of bytes transferred over the network.
 
-## 1. Mục tiêu học tập và bức tranh tổng thể
+## 1. Learning Objectives and Big Picture
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt cache ở trình duyệt, cache dùng chung (proxy/CDN) và máy chủ gốc; giải thích cache key, thời gian còn mới và lý do một phản hồi được hoặc không được tái sử dụng.
-- Đọc các header **Cache-Control**, **Expires**, **Age**, **ETag**, **Last-Modified**, **If-None-Match**, **If-Modified-Since** và **Vary** trong một trao đổi HTTP.
-- Phân biệt **cache hit**, **revalidation thành công (304)** và **tải lại nội dung (200)**.
-- Chọn cách giảm dữ liệu truyền: cache, nén phần thân, yêu cầu một khoảng byte, hoặc thiết kế payload phù hợp.
-- Phát hiện các lỗi thường gặp như cache nhầm dữ liệu riêng tư, dùng **no-cache** sai ý nghĩa, thiếu **Vary** hoặc nhầm **Content-Encoding** với **Transfer-Encoding**.
+- Distinguish between browser cache, shared cache (proxy/CDN), and origin server; explain cache keys, freshness lifetime, and why a response is or is not reused.
+- Read the **Cache-Control**, **Expires**, **Age**, **ETag**, **Last-Modified**, **If-None-Match**, **If-Modified-Since**, and **Vary** headers in an HTTP exchange.
+- Distinguish a **cache hit**, **successful revalidation (304)**, and **re-downloading content (200)**.
+- Choose how to reduce transferred data: caching, body compression, requesting a byte range, or appropriate payload design.
+- Spot common pitfalls such as caching private data by mistake, misusing **no-cache**, missing **Vary**, or confusing **Content-Encoding** with **Transfer-Encoding**.
 
-Một lượt đọc tài nguyên có thể đi qua nhiều tầng:
+Reading a resource can pass through multiple layers:
 
 ~~~text
-Client (trình duyệt / ứng dụng)
-  | 1. Có bản phù hợp và còn fresh? -> dùng ngay, không gọi mạng
+Client (browser / application)
+  | 1. Suitable fresh copy available? -> use immediately, no network call
   v
-Cache trung gian (proxy / CDN)
-  | 2. Có bản phù hợp và còn fresh? -> trả từ cache
+Intermediate cache (proxy / CDN)
+  | 2. Suitable fresh copy available? -> serve from cache
   v
 Origin server
-     3. Trả 200 + nội dung, hoặc 304 nếu điều kiện xác nhận bản cũ còn đúng
+     3. Return 200 + content, or 304 if conditional check confirms old copy is still valid
 ~~~
 
-Cache có thể giúp tránh hoàn toàn chuyến đi mạng. Nếu phải tái kiểm tra, nó vẫn có thể tiết kiệm phần lớn dung lượng phần thân; tuy nhiên, một yêu cầu mạng và thời gian chờ vẫn tồn tại.
+Caching can avoid a network round trip altogether. If revalidation is required, it can still save most of the body size; however, a network request and wait time still occur.
 
-## 2. HTTP cache lưu và dùng lại điều gì?
+## 2. What Does an HTTP Cache Store and Reuse?
 
-**Cache** lưu một phản hồi HTTP để phục vụ các yêu cầu tiếp theo khi điều kiện tái sử dụng được thỏa mãn. Một mục cache thường gồm trạng thái, các header liên quan, phần thân phản hồi và thông tin thời gian.
+A **cache** stores an HTTP response to serve subsequent requests when reuse conditions are satisfied. A cache entry typically consists of the status, relevant headers, the response body, and timing metadata.
 
-Có hai loại cần đặc biệt phân biệt:
+Two types must be carefully distinguished:
 
-| Loại cache | Ai sử dụng? | Ví dụ | Điều cần quan tâm |
+| Cache Type | Who Uses It? | Examples | What to Watch Out For |
 |---|---|---|---|
-| **Private cache** | Một người dùng hoặc một client | Cache của trình duyệt | Có thể lưu tài nguyên dành riêng cho client nếu chính sách cho phép. |
-| **Shared cache** | Nhiều client | Reverse proxy, CDN, proxy của tổ chức | Phải ngăn việc dùng lại phản hồi chứa dữ liệu riêng của người dùng này cho người khác. |
+| **Private cache** | A single user or a single client | Browser cache | May store client-specific resources if policy allows. |
+| **Shared cache** | Multiple clients | Reverse proxy, CDN, organizational proxy | Must prevent reusing a response containing one user's private data for another user. |
 
-**Cache key** tối thiểu gắn với URI đích và phương thức phù hợp; cache còn phải xét các trường được chỉ ra bởi **Vary** cùng những quy tắc chọn phản hồi. Vì thế, hai request tới cùng đường dẫn chưa chắc dùng chung một mục cache. Query string là một phần của URI: **/items?page=1** và **/items?page=2** không phải cùng tài nguyên đích.
+A **cache key** is at minimum tied to the target URI and appropriate method; the cache must also consider fields indicated by **Vary** along with response selection rules. Therefore, two requests to the same path do not necessarily share the same cache entry. The query string is part of the URI: **/items?page=1** and **/items?page=2** are not the same target resource.
 
-Không phải mọi response đều được lưu tùy ý. Cache phải xét phương thức, mã trạng thái, các chỉ thị cache, quy tắc xác thực và khả năng tái sử dụng. **GET** là trường hợp điển hình; **HEAD** cũng có các quy tắc cache. Một số mã trạng thái như **200**, **301** và **404** có thể được cache khi đáp ứng quy tắc; không được suy ra rằng “chỉ 200 mới cache” hoặc “mọi GET đều cache”. Phản hồi từ request có **Authorization** bị hạn chế tái sử dụng trong shared cache, trừ các ngoại lệ do quy tắc HTTP cho phép. Phản hồi cá nhân nên có chính sách tường minh thay vì trông chờ cache tự nhận biết dữ liệu nhạy cảm.
+Not every response can be stored arbitrarily. Caches must consider the method, status code, cache directives, authorization rules, and reusability. **GET** is the classic case; **HEAD** also has caching rules. Some status codes such as **200**, **301**, and **404** may be cached when rules are met; do not assume "only 200 is cached" or "every GET is cached". A response to a request containing **Authorization** is restricted from reuse in a shared cache, except where permitted by HTTP rules. Personalized responses should carry explicit policies rather than expecting caches to infer sensitive data on their own.
 
-### Fresh, stale và revalidation
+### Fresh, Stale, and Revalidation
 
-- **Fresh**: mục cache vẫn trong thời gian được phép dùng lại; cache có thể trả nội dung mà không hỏi origin.
-- **Stale**: thời gian fresh đã qua; thông thường cache phải tái kiểm tra hoặc lấy phản hồi mới, trừ khi có quy tắc cho phép phục vụ bản stale.
-- **Revalidation**: cache đưa validator của bản đang lưu vào một request có điều kiện. Origin trả **304** nếu bản đó vẫn hợp lệ, hoặc trả phản hồi mới (thường là **200**) nếu đã thay đổi.
+- **Fresh**: the cache entry is still within the allowed reuse period; the cache can serve the content without asking the origin.
+- **Stale**: the freshness lifetime has elapsed; normally the cache must revalidate or fetch a new response, unless rules allow serving a stale copy.
+- **Revalidation**: the cache puts the stored copy's validator into a conditional request. The origin returns **304** if that copy is still valid, or a new response (typically **200**) if it has changed.
 
-Một nội dung **stale** chưa chắc đã khác với nội dung mới nhất. “Stale” nói về **thời hạn tin cậy của cache**, còn “changed” nói về **trạng thái thực tế của tài nguyên**. Revalidation giúp xác định sự khác biệt đó.
+A **stale** entry is not necessarily different from the latest content. "Stale" refers to the **cache's trust window**, whereas "changed" refers to the **actual state of the resource**. Revalidation determines that difference.
 
-## 3. Các header điều khiển cache
+## 3. Cache-Control Headers
 
-**Cache-Control** là cách chính để origin và client mô tả chính sách lưu/tái sử dụng. Ví dụ:
+**Cache-Control** is the primary way for origins and clients to describe storage and reuse policies. For example:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -62,38 +62,38 @@ Content-Type: text/css
 Cache-Control: public, max-age=31536000, immutable
 ETag: "style-7e4c"
 
-/* nội dung CSS */
+/* CSS content */
 ~~~
 
-Các chỉ thị thường dùng:
+Commonly used directives:
 
-| Chỉ thị | Ý nghĩa thực tế |
+| Directive | Practical Meaning |
 |---|---|
-| **max-age=60** | Thời gian fresh tối đa là 60 giây, tính theo tuổi của phản hồi; không phải “60 giây kể từ mỗi lần được đọc lại từ cache”. |
-| **s-maxage=300** | Trong shared cache, dùng thời gian fresh 300 giây, ghi đè **max-age** hoặc **Expires** cho cache đó. |
-| **public** | Cho phép shared cache lưu phản hồi khi các điều kiện khác thỏa mãn; bản thân nó không bảo đảm cache hit. |
-| **private** | Shared cache không được lưu phản hồi; private cache có thể lưu nếu không có chỉ thị khác cấm. |
-| **no-store** | Cache không được lưu request/response thuộc phạm vi chỉ thị; phù hợp khi cần hạn chế lưu dữ liệu nhạy cảm. |
-| **no-cache** | **Có thể lưu**, nhưng không được dùng lại mà chưa xác thực với origin. Tên gọi dễ gây nhầm với **no-store**. |
-| **must-revalidate** | Khi mục đã stale, cache phải xác thực trước khi dùng lại theo quy tắc áp dụng; không được tùy tiện phục vụ bản stale. |
-| **immutable** | Thông báo nội dung không đổi trong thời gian fresh, hữu ích cho URL chứa mã phiên bản hoặc mã băm. |
-| **stale-while-revalidate=30** | Nếu cache hỗ trợ, có thể tạm trả nội dung stale trong cửa sổ cho phép trong khi tái kiểm tra. |
-| **stale-if-error=60** | Nếu cache hỗ trợ, có thể tạm dùng bản stale trong giới hạn khi gặp lỗi tương ứng từ origin/đường truyền. |
+| **max-age=60** | Maximum freshness lifetime is 60 seconds, measured by the age of the response; not "60 seconds from each time it is read from cache". |
+| **s-maxage=300** | In a shared cache, use a 300-second freshness lifetime, overriding **max-age** or **Expires** for that cache. |
+| **public** | Allows a shared cache to store the response when other conditions are met; by itself it does not guarantee a cache hit. |
+| **private** | A shared cache must not store the response; a private cache may store it if no other directive forbids it. |
+| **no-store** | Caches must not store the request/response within the directive's scope; suitable when sensitive data storage must be restricted. |
+| **no-cache** | **May be stored**, but must not be reused without validating with the origin. Its name is often confused with **no-store**. |
+| **must-revalidate** | Once an entry is stale, the cache must validate before reusing it according to applicable rules; must not arbitrarily serve a stale copy. |
+| **immutable** | Indicates the content does not change during its freshness lifetime, useful for versioned or hashed URLs. |
+| **stale-while-revalidate=30** | If supported by the cache, may temporarily serve stale content within the allowed window while revalidating. |
+| **stale-if-error=60** | If supported by the cache, may temporarily serve a stale copy within limits when encountering corresponding origin/network errors. |
 
-Các mở rộng như **stale-while-revalidate** và **stale-if-error** phụ thuộc hỗ trợ của từng cache; không thể mặc định mọi client và CDN xử lý giống nhau.
+Extensions such as **stale-while-revalidate** and **stale-if-error** depend on support by each cache; you cannot assume every client and CDN handles them identically.
 
-Header **Expires** chỉ định thời điểm hết fresh theo ngày giờ HTTP, ví dụ:
+The **Expires** header specifies the freshness expiration timestamp in HTTP date-time format, for example:
 
 ~~~http
 Date: Sun, 29 Nov 2026 10:00:00 GMT
 Expires: Sun, 29 Nov 2026 10:05:00 GMT
 ~~~
 
-Khi cùng có **Cache-Control: max-age**, chỉ thị **max-age** được ưu tiên hơn **Expires**. Header **Age** do cache trung gian thêm/cập nhật cho biết ước lượng tuổi của phản hồi tính bằng giây; **Date**, **Age** và thời gian đã lưu ảnh hưởng đến việc tính phản hồi còn fresh bao lâu. Không nên tự tính freshness chỉ từ đồng hồ ở trình duyệt.
+When **Cache-Control: max-age** is also present, **max-age** takes precedence over **Expires**. The **Age** header added or updated by an intermediate cache indicates the estimated age of the response in seconds; **Date**, **Age**, and stored time all affect how long a response remains fresh. You should not compute freshness solely from the browser's local clock.
 
-### Chọn chính sách theo tính chất tài nguyên
+### Choosing Policies Based on Resource Characteristics
 
-**Tài nguyên tĩnh có tên chứa mã băm**: nếu đổi nội dung thì URL cũng đổi, có thể cache dài hạn.
+**Static resources with hashed filenames**: when content changes, the URL also changes, so they can be cached long-term.
 
 ~~~http
 GET /assets/app.7e4c19.js HTTP/1.1
@@ -105,30 +105,30 @@ Content-Type: text/javascript
 ETag: "7e4c19"
 ~~~
 
-**Dữ liệu công khai thay đổi định kỳ**: có thể dùng fresh ngắn và tái kiểm tra. Shared cache có thể giữ lâu hơn private cache nếu phù hợp yêu cầu cập nhật.
+**Public data that changes periodically**: can use short freshness and revalidation. A shared cache may keep it longer than a private cache if that fits update requirements.
 
 ~~~http
 Cache-Control: public, max-age=30, s-maxage=120
 ETag: "catalog-v12"
 ~~~
 
-**Dữ liệu tài khoản, giỏ hàng, thông tin nhạy cảm**: nên chủ động giới hạn lưu. Với dữ liệu không muốn cache lưu, dùng:
+**Account data, shopping carts, sensitive information**: should actively restrict storage. For data you do not want cached at all, use:
 
 ~~~http
 Cache-Control: private, no-store
 ~~~
 
-Lưu ý: **private** một mình vẫn cho phép private cache lưu; **no-store** yêu cầu không lưu. **Set-Cookie** tự nó không phải cơ chế bảo đảm response không bị shared cache lưu. Với nội dung cá nhân, hãy đặt chính sách cache rõ ràng và kiểm tra cấu hình CDN/proxy.
+Note: **private** alone still allows a private cache to store it; **no-store** instructs caches not to store it. **Set-Cookie** by itself is not a mechanism that guarantees a shared cache will not store a response. For personal content, set explicit cache policies and verify CDN/proxy configuration.
 
-## 4. ETag, Last-Modified và yêu cầu có điều kiện
+## 4. ETag, Last-Modified, and Conditional Requests
 
-Khi mục cache đã stale, một client có thể hỏi: “Tôi đang có phiên bản này; nó đã thay đổi chưa?”. HTTP giải quyết bằng **validator**.
+When a cache entry becomes stale, a client can ask: "I have this version; has it changed?". HTTP solves this with **validators**.
 
-### 4.1. ETag và If-None-Match
+### 4.1. ETag and If-None-Match
 
-**ETag** định danh một phiên bản biểu diễn tài nguyên do máy chủ phát hành. Client giữ ETag cùng nội dung đã nhận; khi cần tái kiểm tra với GET, nó gửi **If-None-Match**.
+An **ETag** identifies a version of a resource representation issued by the server. The client stores the ETag along with the received content; when it needs to revalidate with GET, it sends **If-None-Match**.
 
-**Lần đầu — nhận nội dung:**
+**First request — receiving content:**
 
 ~~~http
 GET /api/catalog HTTP/1.1
@@ -140,10 +140,10 @@ Cache-Control: public, max-age=60
 ETag: "catalog-v12"
 Content-Type: application/json
 
-{"version":12,"items":[{"id":1,"name":"Sách"}]}
+{"version":12,"items":[{"id":1,"name":"Book"}]}
 ~~~
 
-**Sau khi hết thời gian fresh — kiểm tra lại:**
+**After freshness expires — revalidating:**
 
 ~~~http
 GET /api/catalog HTTP/1.1
@@ -156,18 +156,18 @@ Cache-Control: public, max-age=60
 ETag: "catalog-v12"
 ~~~
 
-Trong ví dụ này, origin xác nhận bản tương ứng với ETag chưa thay đổi. Phản hồi **304 không chứa phần thân nội dung**. Cache cập nhật metadata thích hợp rồi dùng phần thân đã lưu để phục vụ request; vì vậy người dùng vẫn xem được JSON mặc dù origin không gửi lại JSON. Nếu nội dung đã đổi, origin thường gửi **200 OK** cùng phần thân và ETag mới.
+In this example, the origin confirms the copy matching the ETag has not changed. The **304 response contains no content body**. The cache updates appropriate metadata and uses the stored body to serve the request; thus the user still sees the JSON even though the origin did not resend the JSON. If the content has changed, the origin typically sends **200 OK** with the new body and ETag.
 
-Có hai dạng ETag:
+There are two forms of ETag:
 
-- **Strong ETag**, ví dụ **"catalog-v12"**: dùng cho so sánh mạnh của một biểu diễn; phù hợp khi cần đảm bảo byte tương ứng, như kiểm tra phạm vi dữ liệu.
-- **Weak ETag**, ví dụ **W/"catalog-v12"**: thể hiện hai biểu diễn tương đương về ngữ nghĩa dù byte có thể khác. Có thể dùng cho tái kiểm tra GET với **If-None-Match**, nhưng không dùng thay strong validator trong các tình huống yêu cầu so khớp byte chính xác.
+- **Strong ETag**, e.g., **"catalog-v12"**: used for strong comparison of a representation; suitable when byte-for-byte equivalence must be guaranteed, such as byte-range checks.
+- **Weak ETag**, e.g., **W/"catalog-v12"**: indicates two representations are semantically equivalent even though their bytes may differ. Can be used for GET revalidation with **If-None-Match**, but cannot replace a strong validator in scenarios requiring exact byte matching.
 
-ETag là giá trị **opaque** đối với client: không tự suy diễn nó là checksum, thời gian sửa hay phiên bản theo thứ tự. Nếu nén tạo ra các biểu diễn có byte khác nhau, strong ETag của từng biểu diễn phải phù hợp với khác biệt đó.
+An ETag is an **opaque** value to the client: do not infer that it is a checksum, modification time, or sequential version. If compression produces representations with different bytes, each representation's strong ETag must reflect that difference.
 
-### 4.2. Last-Modified và If-Modified-Since
+### 4.2. Last-Modified and If-Modified-Since
 
-Origin cũng có thể cung cấp thời điểm sửa đổi gần nhất:
+The origin may also provide the last modification timestamp:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -175,7 +175,7 @@ Last-Modified: Fri, 27 Nov 2026 08:30:00 GMT
 Cache-Control: public, max-age=60
 ~~~
 
-Khi tái kiểm tra:
+When revalidating:
 
 ~~~http
 GET /docs/http HTTP/1.1
@@ -183,43 +183,43 @@ Host: docs.example.com
 If-Modified-Since: Fri, 27 Nov 2026 08:30:00 GMT
 ~~~
 
-Nếu không có thay đổi kể từ thời điểm tương ứng, origin có thể trả **304**. **Last-Modified** có độ phân giải thời gian hạn chế (thường đến giây), nên có thể không phân biệt chính xác các cập nhật gần nhau hoặc gặp vấn đề đồng hồ. **ETag** thường là validator được ưu tiên khi server hỗ trợ đúng.
+If there have been no changes since that time, the origin can return **304**. **Last-Modified** has limited time resolution (usually to the second), so it may fail to distinguish closely spaced updates or encounter clock issues. **ETag** is usually the preferred validator when properly supported by the server.
 
-Nếu client gửi đồng thời **If-None-Match** và **If-Modified-Since**, **If-None-Match** được ưu tiên theo ngữ nghĩa HTTP. **If-Match** và trạng thái **412 Precondition Failed** phục vụ nhóm bài toán điều kiện khác, chẳng hạn tránh cập nhật đè lên một phiên bản đã thay đổi; không nên nhầm với quy trình GET trả **304**.
+If the client sends both **If-None-Match** and **If-Modified-Since**, **If-None-Match** takes precedence under HTTP semantics. **If-Match** and status **412 Precondition Failed** serve a different class of conditional problems, such as preventing overwriting a modified version; do not confuse them with the GET **304** flow.
 
-### 4.3. Phân biệt 200, 304 và cache hit
+### 4.3. Distinguishing 200, 304, and Cache Hits
 
-| Tình huống | Trao đổi qua mạng | Phần thân tài nguyên gửi từ origin? | Ý nghĩa |
+| Scenario | Network Exchange | Resource Body Sent from Origin? | Meaning |
 |---|---|---|---|
-| Cache có bản fresh hợp lệ | Có thể không cần request tới origin | Không | Tiết kiệm cả round trip đến origin và dung lượng. |
-| Cache stale, validator vẫn khớp | GET có điều kiện → **304** | Không | Tốn một lần kiểm tra và các header, nhưng tránh gửi lại body. |
-| Cache thiếu bản phù hợp hoặc tài nguyên đã đổi | GET → **200** | Có | Truyền biểu diễn mới và cập nhật cache nếu được phép. |
-| Cần một đoạn nội dung | GET + **Range** → **206** nếu được chấp nhận | Chỉ phần được yêu cầu | Hữu ích cho tải tiếp/tìm vị trí trong nội dung lớn. |
+| Cache has a valid fresh copy | May require no request to origin | No | Saves both a round trip to origin and bandwidth. |
+| Cache stale, validator still matches | Conditional GET → **304** | No | Costs one check and headers, but avoids resending the body. |
+| Cache lacks a matching entry or resource changed | GET → **200** | Yes | Transfers the new representation and updates cache if allowed. |
+| Need a slice of content | GET + **Range** → **206** if accepted | Only requested range | Useful for resuming downloads or seeking in large content. |
 
-**304 không đồng nghĩa “không có phản hồi”**. Nó là phản hồi HTTP thật, có status line và header, chỉ không có body. **304 cũng khác 204 No Content**: **204** biểu thị thao tác thành công nhưng không có nội dung trả về, còn **304** xác nhận điều kiện tái sử dụng một biểu diễn đã có.
+**304 does not mean "no response"**. It is a real HTTP response with a status line and headers, just no body. **304 also differs from 204 No Content**: **204** indicates an operation succeeded with no content to return, whereas **304** confirms the condition to reuse an existing representation.
 
-### 4.4. Luồng quyết định của cache
+### 4.4. Cache Decision Flow
 
 ~~~mermaid
 flowchart TD
-    A["Client cần GET một tài nguyên"] --> B{"Cache có bản phù hợp và được phép dùng?"}
-    B -- "Không" --> C["Gửi GET đến origin"]
-    C --> D["Nhận phản hồi mới, thường 200"]
-    B -- "Có" --> E{"Bản còn fresh?"}
-    E -- "Có" --> F["Dùng bản cache ngay"]
-    E -- "Không" --> G{"Có validator?"}
-    G -- "Không" --> C
-    G -- "Có" --> H["GET có If-None-Match hoặc If-Modified-Since"]
-    H --> I{"Origin trả gì?"}
-    I -- "304" --> J["Cập nhật metadata, dùng body đã lưu"]
-    I -- "200 hoặc phản hồi khác" --> K["Xử lý phản hồi mới theo HTTP"]
+    A["Client needs to GET a resource"] --> B{"Does cache have a suitable, usable entry?"}
+    B -- "No" --> C["Send GET to origin"]
+    C --> D["Receive new response, usually 200"]
+    B -- "Yes" --> E{"Is entry still fresh?"}
+    E -- "Yes" --> F["Use cached copy immediately"]
+    E -- "No" --> G{"Has validator?"}
+    G -- "No" --> C
+    G -- "Yes" --> H["GET with If-None-Match or If-Modified-Since"]
+    H --> I{"What does origin return?"}
+    I -- "304" --> J["Update metadata, use stored body"]
+    I -- "200 or other response" --> K["Handle new response per HTTP"]
 ~~~
 
-Sơ đồ mô tả luồng thông thường; các chỉ thị cho phép phục vụ bản stale, xử lý lỗi, hoặc chính sách đặc biệt của cache có thể thay đổi một số nhánh.
+The diagram shows the typical flow; directives allowing stale responses, error handling, or special cache policies may alter certain branches.
 
-## 5. Vary và content negotiation: tránh cache nhầm phiên bản
+## 5. Vary and Content Negotiation: Avoiding Caching the Wrong Variant
 
-Cùng một URI có thể có nhiều **biểu diễn (representation)** tùy request header. Ví dụ, máy chủ hỗ trợ body nén gzip, Brotli hoặc không nén; hoặc trả nội dung theo ngôn ngữ.
+The same URI can have multiple **representations** depending on request headers. For example, a server supports gzip, Brotli, or uncompressed bodies, or returns content by language.
 
 ~~~http
 GET /guide HTTP/1.1
@@ -235,15 +235,15 @@ Vary: Accept-Language, Accept-Encoding
 Cache-Control: public, max-age=300
 ~~~
 
-**Vary** thông báo rằng khi tra cache, phải xét các trường request tương ứng. Cache không được lấy nhầm phiên bản tiếng Việt, Brotli để trả cho một request không hỗ trợ Brotli hoặc đang yêu cầu biểu diễn khác. **Vary: Accept-Encoding** đặc biệt quan trọng khi nén và không nén cùng tồn tại.
+**Vary** informs caches that when looking up cached entries, the corresponding request header fields must be checked. A cache must not mistakenly serve a Vietnamese Brotli version to a request that does not support Brotli or is requesting a different representation. **Vary: Accept-Encoding** is especially important when compressed and uncompressed variants coexist.
 
-**Content negotiation** là quá trình chọn biểu diễn theo những header như **Accept**, **Accept-Language**, **Accept-Encoding**. **Vary** mô tả các chiều lựa chọn đó cho cache; nó **không tự tạo ra** nhiều phiên bản và cũng **không thay thế** kiểm soát truy cập.
+**Content negotiation** is the process of selecting a representation based on headers such as **Accept**, **Accept-Language**, and **Accept-Encoding**. **Vary** describes those selection dimensions to caches; it **does not generate** multiple variants itself and **does not replace** access control.
 
-Không nên dùng **Vary: Authorization** như giải pháp duy nhất để bảo vệ dữ liệu của từng người dùng; chính sách **private/no-store** hoặc kiểm soát lưu ở shared cache vẫn là phần cốt lõi. **Vary: \*** báo rằng một cached response không thể được chọn để tái sử dụng cho request tiếp theo theo cách so khớp thông thường.
+You should not rely on **Vary: Authorization** as the sole mechanism to protect per-user data; **private/no-store** policies or shared-cache storage controls remain essential. **Vary: \*** indicates that a cached response cannot be selected for reuse by a subsequent request via normal header matching.
 
-## 6. Giảm byte bằng nén nội dung phản hồi
+## 6. Reducing Bytes with Response Compression
 
-Cache giảm số lần phải gửi body; **nén** giảm kích thước body khi vẫn phải gửi. Client thông báo các cách mã hóa nội dung chấp nhận được qua **Accept-Encoding**. Server chọn cách hỗ trợ và báo kết quả qua **Content-Encoding**.
+Caching reduces how often a body must be sent; **compression** reduces the body size when it still has to be sent. The client advertises acceptable content codings via **Accept-Encoding**. The server chooses a supported coding and reports it via **Content-Encoding**.
 
 ~~~http
 GET /api/catalog HTTP/1.1
@@ -256,24 +256,24 @@ Content-Encoding: gzip
 Vary: Accept-Encoding
 Content-Length: 2140
 
-[2140 byte JSON đã nén gzip]
+[2140 bytes of gzip-compressed JSON]
 ~~~
 
-Nếu một JSON ban đầu khoảng 10 KB nén còn 2,1 KB thì số byte body truyền đi giảm đáng kể. **Content-Length**, khi xuất hiện, mô tả kích thước body được truyền trong biểu diễn đã mã hóa tương ứng; không nên đọc nó như kích thước JSON sau khi giải nén.
+If an initially ~10 KB JSON payload compresses to 2.1 KB, the body bytes transferred drop significantly. **Content-Length**, when present, describes the size of the body transmitted in that encoded representation; it should not be read as the size of the JSON after decompression.
 
-Một số điểm cần nhớ:
+Points to remember:
 
-- **gzip** và **br (Brotli)** thường hữu ích cho HTML, CSS, JavaScript, JSON, XML và nội dung văn bản. Kết quả thực tế tùy loại nội dung, kích thước và cấu hình.
-- JPEG, PNG, MP4 và nhiều định dạng nhị phân đã nén sẵn; nén lần nữa có thể ít lợi ích và tốn CPU.
-- Với payload rất nhỏ, chi phí xử lý/metadata có thể khiến lợi ích không đáng kể. Hãy đo kích thước thực tế và độ trễ.
-- **Content-Encoding** biểu thị mã hóa của representation (ví dụ gzip). **Transfer-Encoding: chunked** trong HTTP/1.1 chỉ là cơ chế đóng khung truyền tải, không phải gzip và không tồn tại theo cùng cách ở HTTP/2 hoặc HTTP/3.
-- Nếu client không chấp nhận một kiểu mã hóa, server không được tùy tiện gửi body theo kiểu đó. Thông tin chất lượng **q** trong **Accept-Encoding** giúp mô tả mức ưu tiên/chấp nhận.
+- **gzip** and **br (Brotli)** are typically useful for HTML, CSS, JavaScript, JSON, XML, and text content. Actual results depend on content type, size, and configuration.
+- JPEG, PNG, MP4, and many binary formats are already compressed; compressing them again may yield little benefit and waste CPU.
+- For very small payloads, processing/metadata overhead can make the benefit negligible. Measure actual size and latency.
+- **Content-Encoding** indicates the representation's encoding (e.g., gzip). **Transfer-Encoding: chunked** in HTTP/1.1 is solely a transport framing mechanism, not gzip, and does not exist in the same way in HTTP/2 or HTTP/3.
+- If the client does not accept a particular encoding, the server must not arbitrarily send the body in that encoding. Quality values **q** in **Accept-Encoding** describe preference/acceptance levels.
 
-HTTP/2 dùng **HPACK** và HTTP/3 dùng **QPACK** để nén **header field**, giúp giảm overhead của header giữa các trao đổi. Đây là cơ chế khác với gzip/Brotli nén **phần thân**. Khả năng ghép nhiều stream trên một kết nối của HTTP/2 và HTTP/3 có thể giảm chi phí chờ/thiết lập trong nhiều tình huống, nhưng không thay thế Cache-Control, validator hay Content-Encoding.
+HTTP/2 uses **HPACK** and HTTP/3 uses **QPACK** to compress **header fields**, reducing header overhead across exchanges. This is a different mechanism from gzip/Brotli compressing the **body**. HTTP/2 and HTTP/3 multiplexing of multiple streams over one connection can reduce waiting/setup costs in many scenarios, but they do not replace Cache-Control, validators, or Content-Encoding.
 
-## 7. Chỉ tải phần cần thiết với Range
+## 7. Downloading Only Needed Parts with Range
 
-Với tệp lớn như video hoặc gói tải xuống, client có thể chỉ cần một đoạn byte hoặc cần tải tiếp phần bị gián đoạn. HTTP hỗ trợ **Range** và phản hồi **206 Partial Content**.
+For large files such as video or download packages, a client may only need a byte slice or need to resume an interrupted download. HTTP supports **Range** and **206 Partial Content** responses.
 
 ~~~http
 GET /files/archive.bin HTTP/1.1
@@ -286,112 +286,112 @@ Content-Range: bytes 0-999/1000000
 Content-Length: 1000
 Content-Type: application/octet-stream
 
-[1000 byte đầu của tệp]
+[first 1000 bytes of the file]
 ~~~
 
-Ở đây tài nguyên dài 1.000.000 byte; server chỉ gửi 1.000 byte từ vị trí 0 đến 999 (hai đầu mút đều được tính). Header **Accept-Ranges: bytes** là tín hiệu server hỗ trợ range, nhưng client vẫn phải xử lý các tình huống server bỏ qua Range và trả **200** toàn bộ nội dung. Nếu phạm vi không thỏa mãn, có thể nhận **416 Range Not Satisfiable**.
+Here the resource is 1,000,000 bytes long; the server sends only the 1,000 bytes from offset 0 through 999 (inclusive at both ends). The **Accept-Ranges: bytes** header signals that the server supports byte ranges, but clients must still handle cases where a server ignores Range and returns **200** with the full content. If the range is not satisfiable, **416 Range Not Satisfiable** may be returned.
 
-Khi tải tiếp nội dung có thể thay đổi, **If-Range** với **strong ETag** hoặc ngày sửa đổi đủ điều kiện giúp tránh ghép các đoạn của hai phiên bản khác nhau. Nếu validator không khớp, server thường gửi toàn bộ biểu diễn qua **200**, thay vì trả đoạn **206**. Range áp dụng cho byte của biểu diễn được chọn; khi có **Content-Encoding**, cần đặc biệt chú ý phạm vi byte thuộc dạng đã mã hóa.
+When resuming content that may change, **If-Range** with a **strong ETag** or eligible modification date helps avoid splicing segments from two different versions. If the validator does not match, the server typically sends the full representation via **200** instead of a **206** slice. Range applies to bytes of the selected representation; when **Content-Encoding** is used, pay special attention to the fact that byte ranges apply to the encoded form.
 
-Không cần dùng Range để tối ưu mọi API nhỏ. Nó phù hợp khi client thực sự cần một phần của một biểu diễn lớn; còn phân trang, chọn trường và thiết kế API là những quyết định ở tầng ứng dụng.
+You do not need Range to optimize every small API. It is appropriate when a client genuinely needs part of a large representation; pagination, field selection, and API design are application-layer decisions.
 
-## 8. Kết hợp cache, nén và thiết kế payload
+## 8. Combining Caching, Compression, and Payload Design
 
-Ba kỹ thuật có tác dụng ở các tình huống khác nhau:
+These techniques help in different situations:
 
-| Kỹ thuật | Tiết kiệm chính | Đổi lại / giới hạn |
+| Technique | Primary Savings | Trade-off / Limitation |
 |---|---|---|
-| **Fresh cache hit** | Không tải lại body và thường không cần round trip tới origin | Cần chính sách freshness đúng với mức chấp nhận dữ liệu cũ. |
-| **Revalidation bằng 304** | Không gửi lại body nếu phiên bản chưa đổi | Vẫn có request, response header và thời gian mạng. |
-| **Nén gzip/br** | Ít byte body hơn khi tải mới | Tốn CPU và chỉ hiệu quả với nội dung phù hợp. |
-| **Range / 206** | Chỉ tải đoạn byte cần thiết | Phải xử lý phiên bản, phạm vi, thứ tự và khả năng hỗ trợ. |
-| **Payload gọn / phân trang** | Tránh tạo và truyền dữ liệu không cần | Đòi hỏi thiết kế API, hợp đồng dữ liệu và hành vi client rõ ràng. |
+| **Fresh cache hit** | Avoids redownloading body and usually avoids round trip to origin | Requires a freshness policy aligned with staleness tolerance. |
+| **Revalidation with 304** | Avoids resending body if version unchanged | Still incurs a request, response headers, and network round trip. |
+| **gzip/br compression** | Fewer body bytes when fetching new content | Costs CPU and is only effective on suitable content. |
+| **Range / 206** | Downloads only needed byte ranges | Must handle versions, ranges, ordering, and server support. |
+| **Lean payload / pagination** | Avoids generating and transmitting unnecessary data | Requires clear API design, data contracts, and client behavior. |
 
-Một cấu hình hợp lý có thể dùng đồng thời nhiều cơ chế: URL ảnh và JS có hash cache dài hạn; API dữ liệu công khai trả ETag và cho cache ngắn hạn; JSON/HTML bật nén đúng loại; danh sách dài dùng phân trang; nội dung tải lớn hỗ trợ Range.
+A sensible setup can combine multiple mechanisms at once: hashed image and JS URLs cached long-term; public data APIs returning ETag and allowing short-term caching; JSON/HTML compressed when appropriate; long lists paginated; large downloads supporting Range.
 
-**Không có một thời gian max-age tối ưu cho mọi endpoint.** Hãy cân bằng ba tiêu chí: mức độ thay đổi của dữ liệu, mức chấp nhận độ cũ của client và chi phí gọi origin. Nếu nghiệp vụ đòi hỏi thấy thay đổi ngay, cần chính sách freshness ngắn hoặc cơ chế invalidation/cập nhật riêng, thay vì tăng thời gian cache tùy tiện.
+**There is no single optimal max-age for every endpoint.** Balance three criteria: how often the data changes, how much staleness the client tolerates, and the cost of calling the origin. If the business requires seeing changes immediately, use a short freshness policy or a dedicated invalidation/update mechanism instead of arbitrarily increasing cache lifetimes.
 
-### Khi dữ liệu được cập nhật
+### When Data Is Updated
 
-Khi xử lý các phương thức thay đổi tài nguyên như **POST**, **PUT**, **PATCH**, **DELETE**, cache theo HTTP có quy tắc vô hiệu hóa những response liên quan cho URI đích trong các trường hợp được xác định. Tuy nhiên, thao tác ghi **không bảo đảm mọi cache/CDN trên toàn hệ thống đã xóa ngay mọi bản liên quan**. Với hệ thống phân phối nội dung, có thể cần URL phiên bản mới, purge/invalidation theo nhà cung cấp hoặc chủ động đặt TTL nhỏ cho dữ liệu thay đổi thường xuyên.
+When processing state-changing methods such as **POST**, **PUT**, **PATCH**, and **DELETE**, HTTP caching defines rules to invalidate related responses for the target URI under specified conditions. However, a write operation **does not guarantee that every cache/CDN across the system immediately deletes all related entries**. For CDNs, you may need versioned URLs, provider-specific purge/invalidation, or intentionally short TTLs for frequently changing data.
 
-Một lỗi phổ biến là cập nhật sản phẩm nhưng API danh sách vẫn bị cache lâu. Nếu endpoint danh sách và endpoint từng sản phẩm là các URI khác nhau, không thể mặc định một request cập nhật từng sản phẩm sẽ vô hiệu hóa mọi danh sách tổng hợp. Cần thiết kế phụ thuộc và chiến lược invalidation.
+A common mistake is updating a product while the listing API stays cached for a long time. If the list endpoint and individual product endpoint are different URIs, you cannot assume an update request to an individual product will invalidate every aggregate list. Dependencies and invalidation strategies must be designed explicitly.
 
-## 9. Đọc response và kiểm tra bằng công cụ
+## 9. Reading Responses and Inspecting with Tools
 
-Trình duyệt thường có mục **Network** trong Developer Tools. Khi phân tích, quan sát URL, method, status, kích thước transferred/resource, timing và các request/response header. Một response hiển thị body trong giao diện công cụ dù status **304** vẫn có thể là nội dung đã được trình duyệt ghép từ cache; hãy phân biệt body sẵn có ở client với body thực sự được gửi trên mạng.
+Browsers typically include a **Network** tab in Developer Tools. When analyzing, observe the URL, method, status, transferred/resource sizes, timing, and request/response headers. A response displaying a body in the tool UI despite a **304** status may be content assembled by the browser from cache; distinguish content already held at the client from bytes actually sent over the network.
 
-Ví dụ lệnh **curl** (cú pháp minh họa cho shell POSIX; trên Windows PowerShell cũ có thể cần gọi **curl.exe** và chỉnh cách đặt dấu nháy):
+Example **curl** commands (illustrative syntax for POSIX shells; on older Windows PowerShell you may need **curl.exe** and adjusted quoting):
 
 ~~~bash
-# Xem header mà server trả cho HEAD (HEAD không nhận response body).
+# Inspect headers returned by the server for HEAD (HEAD receives no response body).
 curl -I https://example.com/assets/app.js
 
-# Xem header và body của GET, tự khai báo hỗ trợ nội dung nén.
+# Inspect headers and body of GET, advertising support for compressed content.
 curl -i --compressed https://example.com/api/catalog
 
-# Chủ động gửi validator đã lấy được từ phản hồi trước.
+# Explicitly send a validator obtained from a previous response.
 curl -i -H 'If-None-Match: "catalog-v12"' https://example.com/api/catalog
 
-# Kiểm tra một phạm vi byte (nếu server hỗ trợ).
+# Test a byte range (if supported by the server).
 curl -i -H 'Range: bytes=0-999' https://example.com/files/archive.bin
 ~~~
 
-Kết quả tùy chính sách và nội dung thật của endpoint: lệnh có điều kiện **không bảo đảm nhận 304** nếu ETag không còn khớp, origin không áp dụng validator hoặc endpoint không hỗ trợ. **HEAD** hữu ích để nhìn header nhưng không thay thế hoàn toàn việc quan sát phản hồi GET, vì server/cache có thể xử lý hai phương thức khác nhau.
+Results depend on the endpoint's actual policy and content: a conditional command **does not guarantee receiving 304** if the ETag no longer matches, the origin does not apply validators, or the endpoint does not support them. **HEAD** is useful for viewing headers but does not fully substitute for observing GET responses, as servers/caches may handle the two methods differently.
 
-Khi đo, hãy so sánh ít nhất ba lượt: tải lần đầu (cold), tải lại khi còn fresh (warm) và tải lại khi đã stale với validator. Ghi nhận cả **số request đến origin**, **độ trễ**, **số byte truyền thực tế** và **độ mới dữ liệu**; chỉ nhìn vào kích thước hiển thị trong công cụ có thể dẫn đến kết luận sai.
+When measuring, compare at least three runs: initial load (cold), reload while fresh (warm), and reload when stale with a validator. Record **requests reaching the origin**, **latency**, **actual bytes transferred**, and **data freshness**; looking only at sizes shown in the tool can lead to wrong conclusions.
 
-### Tình huống chẩn đoán thường gặp
+### Common Diagnostic Scenarios
 
-| Hiện tượng | Khả năng cần kiểm tra | Hướng xử lý |
+| Symptom | Likely Causes to Check | Next Steps |
 |---|---|---|
-| Trình duyệt luôn tải lại toàn bộ body | **no-store**, TTL bằng 0, thiếu validator hoặc cache không được phép lưu | Kiểm tra Cache-Control, response status, chính sách request và cache thực tế. |
-| Mỗi lần đều có request mạng dù response không đổi | **no-cache** hoặc bản đã stale, cần revalidation | Nếu nghiệp vụ cho phép, dùng **max-age** phù hợp để giảm round trip. |
-| Trả bản cũ lâu hơn mong đợi | **s-maxage**, **Age**, TTL ở CDN, cho phép stale hoặc invalidation chưa xảy ra | Quan sát từng tầng cache và quy tắc freshness thực tế. |
-| Một người nhận nhầm dữ liệu của người khác | Shared cache lưu nội dung cá nhân hoặc cache key thiếu chiều phân biệt | Kiểm tra **private/no-store**, Authorization/cookie, cấu hình shared cache và phân quyền. |
-| Nhận biểu diễn sai ngôn ngữ hoặc kiểu nén | Thiếu **Vary** hoặc cache key sai | Trả **Vary** đúng các header negotiation; thử nhiều biến thể request. |
-| Có If-None-Match nhưng vẫn nhận 200 | Validator không khớp, representation đổi hoặc origin không hỗ trợ xử lý điều kiện | So sánh ETag, encoding, URL và nội dung thực tế; 200 có thể là hành vi đúng. |
-| Phản hồi 304 nhưng người dùng vẫn thấy nội dung | Client dùng body đã lưu sau khi origin xác nhận | Kiểm tra cache entry và header đã cập nhật; đây là hành vi bình thường. |
+| Browser always redownloads full body | **no-store**, TTL of 0, missing validator, or cache not permitted to store | Inspect Cache-Control, response status, request policy, and actual cache rules. |
+| Network request sent every time even when response unchanged | **no-cache** or entry is stale, requiring revalidation | If business logic allows, use an appropriate **max-age** to reduce round trips. |
+| Stale content served longer than expected | **s-maxage**, **Age**, CDN TTL, stale directives allowed, or invalidation not triggered | Inspect each cache layer and actual freshness rules. |
+| One user receives another user's data | Shared cache storing private content or cache key missing distinguishing dimensions | Check **private/no-store**, Authorization/cookies, shared cache config, and access control. |
+| Wrong language or compression representation received | Missing **Vary** or incorrect cache key | Return **Vary** with proper negotiation headers; test multiple request variants. |
+| Sent If-None-Match but still got 200 | Validator mismatch, representation changed, or origin does not handle conditionals | Compare ETag, encoding, URL, and actual content; 200 may be valid behavior. |
+| Response is 304 yet user still sees content | Client uses stored body after origin confirmation | Inspect cache entry and updated headers; this is normal behavior. |
 
-**Cẩn thận khi thử nghiệm:** DevTools có tùy chọn **Disable cache**, chế độ tải lại mạnh hoặc extension can thiệp; các công cụ này có thể khiến request thực tế khác hành vi bình thường của người dùng. Hãy ghi rõ môi trường và chế độ cache khi đo.
+**Be careful when testing:** DevTools has a **Disable cache** option, hard-reload modes, or interfering extensions; these can make test requests behave differently from normal users. Document the environment and cache mode when measuring.
 
-## 10. Tình huống áp dụng
+## 10. Practical Scenario
 
-Một trang bán sách có ba nhóm tài nguyên:
+A bookstore site has three groups of resources:
 
-1. **/assets/main.ab12cd.js** chỉ đổi khi phát hành phiên bản mới. Chọn **Cache-Control: public, max-age=31536000, immutable** và thay URL khi nội dung đổi. Người dùng không phải tải lại file cũ trong các lần mở tiếp theo.
-2. **/api/books?category=java** là danh mục công khai cập nhật vài phút một lần. Có thể đặt **Cache-Control: public, max-age=30, s-maxage=120**, trả **ETag** và hỗ trợ **If-None-Match**. Client hoặc CDN dùng lại bản fresh; khi stale, có thể lấy **304** nếu dữ liệu không đổi. TTL chính xác phụ thuộc mục tiêu cập nhật thực tế.
-3. **/api/me/orders** chứa đơn hàng từng người. Dùng **Cache-Control: private, no-store** nếu yêu cầu không lưu và không dùng shared cache. Việc nén JSON nếu phù hợp **không** thay thế bảo vệ cache và quyền truy cập.
+1. **/assets/main.ab12cd.js** only changes when a new version is released. Choose **Cache-Control: public, max-age=31536000, immutable** and change the URL when content changes. Users do not have to redownload the old file on subsequent visits.
+2. **/api/books?category=java** is a public catalog updated every few minutes. You can set **Cache-Control: public, max-age=30, s-maxage=120**, return an **ETag**, and support **If-None-Match**. Clients or CDNs reuse the fresh copy; when stale, they can get **304** if data is unchanged. The exact TTL depends on real freshness targets.
+3. **/api/me/orders** contains per-user orders. Use **Cache-Control: private, no-store** if storage and shared caching must be avoided. Compressing JSON when appropriate **does not** replace cache protection and access control.
 
-Nếu API danh mục có 100.000 dòng, **304 chỉ tiết kiệm khi dữ liệu chưa thay đổi**. Khi dữ liệu thay đổi và phải trả 200, vẫn cần phân trang hoặc giới hạn trường trả về để tránh payload quá lớn. Nếu một tệp dài đang tải dở, **Range** hữu ích hơn việc gửi toàn bộ tệp lại. Chọn cơ chế dựa trên mẫu truy cập thực tế, không chỉ dựa vào tên header.
+If the catalog API has 100,000 rows, **304 only saves bandwidth when data has not changed**. When data changes and 200 must be returned, pagination or field filtering is still needed to avoid oversized payloads. If a large file is partially downloaded, **Range** is more useful than resending the entire file. Choose mechanisms based on real access patterns, not just header names.
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Một response trả **Cache-Control: no-cache** và **ETag: "v3"**. Client có thể lưu body không? Lần sau có dùng ngay mà không hỏi server không?
+**Question 1.** A response returns **Cache-Control: no-cache** and **ETag: "v3"**. Can the client store the body? Can it reuse it directly next time without asking the server?
 
-**Trả lời:** Có thể lưu nếu các quy tắc khác cho phép, nhưng không được tái sử dụng mà chưa xác thực. Client có thể gửi **If-None-Match: "v3"**; nếu còn khớp sẽ nhận **304**.
+**Answer:** It may store it if other rules allow, but it must not reuse it without validation. The client can send **If-None-Match: "v3"**; if it still matches, it will receive **304**.
 
-**Câu 2.** Client tải lần đầu một tài nguyên 600 KB. Sau 5 phút, client tái kiểm tra và nhận **304 Not Modified**. Origin đã gửi lại bao nhiêu byte body của tài nguyên trong phản hồi 304?
+**Question 2.** A client first downloads a 600 KB resource. Five minutes later, the client revalidates and receives **304 Not Modified**. How many body bytes of the resource did the origin send back in the 304 response?
 
-**Trả lời:** **0 byte body**; vẫn có chi phí request và response header. Client dùng body từ cache của chính nó.
+**Answer:** **0 body bytes**; there is still the cost of the request and response headers. The client uses the body from its own cache.
 
-**Câu 3.** CDN cache endpoint có **Cache-Control: public, max-age=20, s-maxage=90**. Mốc thời gian fresh áp dụng cho private cache và shared cache là gì?
+**Question 3.** A CDN caches an endpoint with **Cache-Control: public, max-age=20, s-maxage=90**. What freshness lifetimes apply to a private cache and a shared cache?
 
-**Trả lời:** Theo chỉ thị tương ứng, private cache dùng **max-age=20** giây; shared cache dùng **s-maxage=90** giây. Tuổi response thực tế còn phụ thuộc **Age** và quy tắc freshness, không đơn giản là cứ đọc cache thì đếm lại từ đầu.
+**Answer:** According to the respective directives, a private cache uses **max-age=20** seconds; a shared cache uses **s-maxage=90** seconds. Effective response age also depends on **Age** and freshness rules, rather than resetting to zero on every cache read.
 
-**Câu 4.** Server trả tiếng Việt khi request có **Accept-Language: vi** và tiếng Anh khi là **en**. Server nên khai báo gì để cache chọn đúng bản?
+**Question 4.** A server returns Vietnamese when the request has **Accept-Language: vi** and English when it is **en**. What should the server declare so caches pick the right version?
 
-**Trả lời:** **Vary: Accept-Language**; nếu còn lựa chọn kiểu nén, thêm **Accept-Encoding** khi thích hợp. Với tài nguyên riêng tư, vẫn phải có chính sách bảo vệ cache phù hợp.
+**Answer:** **Vary: Accept-Language**; if compression options also vary, add **Accept-Encoding** as appropriate. For private resources, proper cache protection policies are still required.
 
-**Câu 5.** Response có **Content-Encoding: gzip**, còn một bản HTTP/1.1 khác có **Transfer-Encoding: chunked**. Hai header có cùng mục đích không?
+**Question 5.** One response has **Content-Encoding: gzip**, while another HTTP/1.1 response has **Transfer-Encoding: chunked**. Do these two headers serve the same purpose?
 
-**Trả lời:** Không. **gzip** là mã hóa/nén representation body; **chunked** là cách đóng khung thông điệp trong HTTP/1.1. Chúng xử lý hai tầng khác nhau.
+**Answer:** No. **gzip** is representation body encoding/compression; **chunked** is a message framing mechanism in HTTP/1.1. They operate at two different layers.
 
-## Tài liệu tham khảo
+## References
 
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): quy tắc lưu, freshness, stale, revalidation và shared cache.
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): conditional requests, validators, Content-Encoding, Vary, Range và status code.
-- [RFC 5861 — HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861): stale-while-revalidate và stale-if-error.
-- [RFC 8246 — HTTP Immutable Responses](https://www.rfc-editor.org/rfc/rfc8246): ý nghĩa của immutable.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): storage rules, freshness, stale handling, revalidation, and shared caches.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): conditional requests, validators, Content-Encoding, Vary, Range, and status codes.
+- [RFC 5861 — HTTP Cache-Control Extensions for Stale Content](https://www.rfc-editor.org/rfc/rfc5861): stale-while-revalidate and stale-if-error.
+- [RFC 8246 — HTTP Immutable Responses](https://www.rfc-editor.org/rfc/rfc8246): meaning of immutable.
 
-**Ghi nhớ:** Cache fresh tránh gửi request đến origin; revalidation kiểm tra bản đã lưu và có thể nhận **304 không có body**; nén và Range giảm byte khi vẫn cần truyền dữ liệu. Muốn tối ưu đúng, luôn đọc chính sách cache cùng status, validator, Vary, cách mã hóa body và đặc điểm riêng tư của tài nguyên.
+**Takeaway:** Fresh cache hits avoid sending requests to the origin; revalidation checks the stored copy and can return **304 with no body**; compression and Range reduce bytes when data still needs to be transferred. To optimize properly, always read cache policies alongside status codes, validators, Vary, body encoding, and the privacy characteristics of the resource.

@@ -1,51 +1,51 @@
-# Chuẩn bị token hoặc role có quyền phù hợp với ví dụ
+# Preparing Tokens or Roles with Appropriate Permissions for Examples
 
-## 1. Mục tiêu và tình huống học tập
+## 1. Objectives and Learning Scenario
 
-Khi ứng dụng Java sử dụng **Spring Vault** và **VaultTemplate** để truy cập HashiCorp Vault, việc biết đúng URL và đường dẫn secret chưa đủ. Mỗi request cần một danh tính được Vault chấp nhận và một **policy** cho phép thao tác trên đúng API path. Một ứng dụng có thể đăng nhập thành công nhưng vẫn nhận **403 permission denied** nếu token không có quyền phù hợp.
+When a Java application uses **Spring Vault** and **VaultTemplate** to access HashiCorp Vault, knowing the right URL and secret path is not enough. Every request requires an identity accepted by Vault and a **policy** permitting the operation on the exact API path. An application can authenticate successfully yet still receive **403 permission denied** if the token lacks the proper permissions.
 
-Bài học thuộc chương **Môi trường thực hành**, tập trung vào cách **chuẩn bị token hoặc auth role** để thực hiện ví dụ có kiểm soát. Các ví dụ dùng KV v2, Transit encryption và PKI, đồng thời tạo nền cho các bài về vòng đời token/lease, xử lý lỗi, giám sát và kiểm thử tích hợp.
+This lesson belongs to the **Practice Environment** chapter and focuses on **preparing tokens or auth roles** to run controlled examples. The examples use KV v2, Transit encryption, and PKI while laying the groundwork for lessons on token/lease lifecycles, error handling, observability, and integration testing.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **token**, **Vault policy**, **auth method**, **AppRole role** và **role của secrets engine**.
-2. Viết policy có quyền tối thiểu cho một workload đọc KV v2, một workload mã hóa Transit và một workload phát hành chứng chỉ PKI.
-3. Tạo token ngắn hạn để smoke test, xác minh một thao tác được phép và một thao tác phải bị từ chối.
-4. Tạo AppRole với **role_id** và **secret_id**, đăng nhập lấy client token và giải thích cách token nhận policy.
-5. Dùng token hạn chế với **VaultTemplate** mà không đưa root token hay secret ID vào mã nguồn.
-6. Đọc TTL, thử renew/revoke, phân biệt quyền trên token với lease của dynamic secrets và xử lý lỗi theo nguyên nhân.
+1. Distinguish between a **token**, **Vault policy**, **auth method**, **AppRole role**, and **secrets engine role**.
+2. Write least-privilege policies for a workload reading KV v2, a workload encrypting with Transit, and a workload issuing PKI certificates.
+3. Create short-lived tokens for smoke tests, verifying one permitted operation and one operation that must be denied.
+4. Create an AppRole with **role_id** and **secret_id**, log in to obtain a client token, and explain how the token receives its policies.
+5. Use restricted tokens with **VaultTemplate** without embedding a root token or secret ID in source code.
+6. Inspect TTLs, test renew/revoke, distinguish token permissions from dynamic secret leases, and diagnose errors by root cause.
 
-**Giới hạn an toàn:** Các giá trị trong bài chỉ dành cho Vault cục bộ, chứa dữ liệu giả và chạy trong phòng lab. HTTP, root token cố định và cách in token vào terminal ở một vài lệnh minh họa không phù hợp với môi trường thật. Không commit token, role secret ID, unseal key, private key hoặc dữ liệu secret vào Git.
+**Safety boundary:** Values in this lesson are strictly for a local Vault containing mock data in a lab environment. HTTP, fixed root tokens, and printing tokens to the terminal in illustrative commands are unsuitable for real environments. Do not commit tokens, role secret IDs, unseal keys, private keys, or secret data to Git.
 
-## 2. Token, role và policy liên hệ với nhau thế nào?
+## 2. How Do Tokens, Roles, and Policies Relate?
 
-| Khái niệm | Vai trò | Ví dụ của bài |
+| Concept | Role | Lesson example |
 | --- | --- | --- |
-| **Vault policy** | Quy định capability nào được áp dụng trên API path nào | **orders-reader** cho phép **read** KV v2 |
-| **Client token** | Credential được gửi khi gọi Vault API; mang tập policy và thuộc tính vòng đời | Token thử nghiệm TTL 15 phút |
-| **Auth method** | Cơ chế xác thực để nhận client token | **token/**, **AppRole**, Kubernetes, JWT/OIDC, cloud auth |
-| **AppRole role** | Cấu hình cách một workload nhận token, gồm policies, TTL, giới hạn secret ID… | **orders-api** trong mount **lab-approle/** |
-| **role của PKI engine** | Ràng buộc dữ liệu được phát hành bởi PKI, như tên miền/TTL chứng chỉ | **lab-server** trong **lab-pki/roles/** |
-| **Khóa Transit** | Khóa do Transit quản lý để mã hóa/giải mã | **orders-lab** ở mount **lab-transit/** |
+| **Vault policy** | Specifies which capabilities apply to which API paths | **orders-reader** allows **read** on KV v2 |
+| **Client token** | Credential sent when calling the Vault API; carries policies and lifecycle attributes | Test token with a 15-minute TTL |
+| **Auth method** | Authentication mechanism used to obtain a client token | **token/**, **AppRole**, Kubernetes, JWT/OIDC, cloud auth |
+| **AppRole role** | Configures how a workload receives tokens, including policies, TTLs, secret ID limits, etc. | **orders-api** in the **lab-approle/** mount |
+| **PKI engine role** | Constrains data issued by PKI, such as certificate domains/TTLs | **lab-server** under **lab-pki/roles/** |
+| **Transit key** | Key managed by Transit for encryption/decryption | **orders-lab** in the **lab-transit/** mount |
 
-**Một role không tự thay thế policy.** AppRole role chỉ định policy gắn lên token khi đăng nhập; Vault sau đó kiểm tra **capabilities của token tại đường dẫn được gọi**. PKI role lại là cấu hình *của engine phát hành chứng chỉ*: người dùng vẫn phải có Vault policy cho endpoint phát hành tương ứng.
+**A role does not replace a policy.** An AppRole role specifies which policies are attached to a token upon login; Vault then evaluates the **token's capabilities on the called path**. A PKI role is a configuration *of the certificate-issuing engine*: callers still need a Vault policy for the corresponding issuance endpoint.
 
 ~~~mermaid
 flowchart LR
     A["Java workload<br/>orders-api"] -->|"role_id + secret_id"| B["auth/lab-approle/login"]
     B -->|"client token"| C["Vault API"]
-    P["Policy orders-reader"] -. "gắn vào token" .-> C
+    P["Policy orders-reader"] -. "attached to token" .-> C
     C -->|"read lab-kv/data/apps/orders/config"| D["KV v2 secret"]
-    C -. "write/billing/transit<br/>bị từ chối" .-> E["Các path ngoài policy"]
+    C -. "write/billing/transit<br/>denied" .-> E["Paths outside policy"]
 ~~~
 
-Một token mang policy **default** có thể có quyền tự xem thông tin token hoặc thao tác phiên cá nhân tùy cấu hình Vault, nhưng **default không cấp quyền đọc tất cả secrets**. Trái lại, **root token** có quyền đặc biệt rất rộng, không đại diện cho các workload ứng dụng.
+A token carrying the **default** policy may be allowed to inspect its own token metadata or manage its own session depending on Vault configuration, but **default does not grant read access to arbitrary secrets**. Conversely, the **root token** carries broad special privileges and never represents application workloads.
 
-## 3. Chuẩn bị phòng lab và dữ liệu mẫu
+## 3. Preparing the Lab and Sample Data
 
-### 3.1. Điều kiện cần
+### 3.1. Prerequisites
 
-Bài dùng Vault dev mode trong Docker với service tên **vault** và cổng host **127.0.0.1:8200**. Một cấu hình Compose tối thiểu:
+This lesson uses Vault dev mode in Docker with a service named **vault** and host port **127.0.0.1:8200**. Minimal Compose configuration:
 
 ~~~yaml
 services:
@@ -63,7 +63,7 @@ services:
     restart: "no"
 ~~~
 
-Chạy các lệnh trong thư mục chứa **compose.yaml**:
+Run these commands inside the directory containing **compose.yaml**:
 
 ~~~bash
 docker compose up -d
@@ -72,18 +72,18 @@ docker compose exec -T vault vault secrets list -detailed
 docker compose exec -T vault vault auth list
 ~~~
 
-Kỳ vọng Vault có **Initialized: true**, **Sealed: false**. Các lệnh **docker compose exec -T vault vault ...** thực thi Vault CLI **trong container**, nơi root token dev được đặt sẵn để người quản trị cấu hình lab. Phần kiểm thử ứng dụng ở các mục sau sẽ **ghi đè token mặc định**; nếu không, mọi bài kiểm tra phân quyền rất dễ cho kết quả sai.
+Expected: Vault shows **Initialized: true**, **Sealed: false**. Commands of the form **docker compose exec -T vault vault ...** run the Vault CLI **inside the container**, where the dev root token is preset so the administrator can configure the lab. The application-testing steps in later sections **override the default token**; otherwise, permission checks can easily yield misleading results.
 
-Ví dụ dưới đây giả sử tồn tại các mount và tài nguyên:
+The examples below assume the following mounts and resources exist:
 
-| Mount/tài nguyên | API path được dùng | Chức năng |
+| Mount/resource | API path used | Purpose |
 | --- | --- | --- |
-| KV v2 mount **lab-kv/**, key **apps/orders/config** | **lab-kv/data/apps/orders/config** | Orders API đọc cấu hình |
-| KV v2 key **apps/billing/config** | **lab-kv/data/apps/billing/config** | Dữ liệu để thử truy cập trái quyền |
-| Transit mount **lab-transit/**, key **orders-lab** | **lab-transit/encrypt/orders-lab** | Worker mã hóa |
-| PKI mount **lab-pki/**, role **lab-server** | **lab-pki/issue/lab-server** | Job xin chứng chỉ |
+| KV v2 mount **lab-kv/**, key **apps/orders/config** | **lab-kv/data/apps/orders/config** | Orders API reads configuration |
+| KV v2 key **apps/billing/config** | **lab-kv/data/apps/billing/config** | Data used to test unauthorized access |
+| Transit mount **lab-transit/**, key **orders-lab** | **lab-transit/encrypt/orders-lab** | Worker performs encryption |
+| PKI mount **lab-pki/**, role **lab-server** | **lab-pki/issue/lab-server** | Job requests certificates |
 
-Nếu một mount **chưa tồn tại**, có thể khởi tạo trong Vault lab sạch bằng các lệnh tương ứng sau. **Không chạy lại lệnh enable** với mount đã có; không tạo lại root CA trên môi trường chứa dữ liệu cần giữ:
+If a mount **does not yet exist**, initialize it in a clean lab Vault with the corresponding commands below. **Do not re-run enable commands** for mounts that already exist; do not regenerate a root CA on an environment containing data you want to keep:
 
 ~~~bash
 docker compose exec -T vault vault secrets enable -path=lab-kv kv-v2
@@ -99,23 +99,23 @@ docker compose exec -T vault vault write -field=certificate lab-pki/root/generat
 docker compose exec -T vault vault write lab-pki/roles/lab-server allowed_domains=lab.internal allow_subdomains=true max_ttl=24h
 ~~~
 
-Với lab đã có sẵn, bỏ qua các lệnh khởi tạo tương ứng và dùng **vault secrets list -detailed**, **vault kv get**, **vault read** để xác nhận trạng thái. Ví dụ cố ý sử dụng **example data**; role PKI chỉ phát hành tên trong miền giả **lab.internal**.
+If your lab is already set up, skip the corresponding initialization commands and use **vault secrets list -detailed**, **vault kv get**, and **vault read** to verify state. The examples intentionally use **example data**; the PKI role only issues names under the mock domain **lab.internal**.
 
-## 4. Thiết kế quyền trước khi tạo token
+## 4. Designing Permissions Before Creating Tokens
 
-Chọn ba workload với nhu cầu riêng. Phân quyền theo thao tác thực tế giúp phát hiện lỗi dễ hơn so với tạo một token có mọi quyền.
+Choose three workloads with distinct needs. Scoping permissions to actual operations makes errors much easier to spot than issuing one all-powerful token.
 
-| Workload | Policy | Được phép | Phải bị từ chối |
+| Workload | Policy | Permitted | Must be denied |
 | --- | --- | --- | --- |
-| **orders-api** | **orders-reader** | Read **lab-kv/data/apps/orders/config** | Ghi KV, đọc Billing, dùng Transit, cấp chứng chỉ |
-| **orders-worker** | **transit-encryptor** | Update **lab-transit/encrypt/orders-lab** | Transit decrypt, đọc KV, chỉnh khóa |
-| **certificate-job** | **pki-issuer** | Update **lab-pki/issue/lab-server** | Chỉnh role PKI, cấp qua role khác, đọc KV |
+| **orders-api** | **orders-reader** | Read **lab-kv/data/apps/orders/config** | Write KV, read Billing, use Transit, issue certificates |
+| **orders-worker** | **transit-encryptor** | Update **lab-transit/encrypt/orders-lab** | Transit decrypt, read KV, modify keys |
+| **certificate-job** | **pki-issuer** | Update **lab-pki/issue/lab-server** | Modify PKI role, issue via another role, read KV |
 
-Trong policy Vault, capability **update** thường được yêu cầu cho endpoint **Transit encrypt/decrypt** và **PKI issue**, dù thao tác mang ý nghĩa mã hóa hoặc phát hành. Đừng tự suy ra rằng mọi endpoint có tên **read** đều chỉ dùng GET; phải đối chiếu **phương thức API** và **đường dẫn thực tế**.
+In Vault policies, the **update** capability is commonly required for **Transit encrypt/decrypt** and **PKI issue** endpoints, even though conceptually those operations mean encrypting or issuing. Do not guess that every "read-like" operation uses GET; always match the **API method** and **actual path**.
 
-### 4.1. Policy đọc KV v2 cho Orders
+### 4.1. KV v2 Read Policy for Orders
 
-Tạo tệp **policies/orders-reader.hcl** trên máy host:
+Create **policies/orders-reader.hcl** on the host:
 
 ~~~hcl
 path "lab-kv/data/apps/orders/config" {
@@ -123,19 +123,19 @@ path "lab-kv/data/apps/orders/config" {
 }
 ~~~
 
-Đường dẫn **data/** rất quan trọng với **KV v2**. Với CLI, người học có thể gọi:
+The **data/** segment is crucial for **KV v2**. In the CLI, learners may run:
 
 ~~~bash
 vault kv get -mount=lab-kv apps/orders/config
 ~~~
 
-nhưng Vault thực sự xử lý API path **GET /v1/lab-kv/data/apps/orders/config**. Nếu viết policy chỉ cho **lab-kv/apps/orders/config**, token sẽ không có quyền đọc KV v2 như mong đợi.
+but Vault actually handles the API path **GET /v1/lab-kv/data/apps/orders/config**. If a policy specifies only **lab-kv/apps/orders/config**, the token will not have permission to read KV v2 as expected.
 
-**Không cần thêm capability list** chỉ để đọc một key đã biết. Nếu bài yêu cầu liệt kê key bằng **vault kv list**, phải cấp thêm **list** trên các đường dẫn phù hợp dưới **lab-kv/metadata/**. Tránh cấp **lab-kv/metadata/** rộng chỉ để sửa một lệnh đọc.
+**Do not add the `list` capability** merely to read a known key. If an exercise requires listing keys via **vault kv list**, you must grant **list** on the corresponding paths under **lab-kv/metadata/**. Avoid granting broad **lab-kv/metadata/** access just to fix a read command.
 
-### 4.2. Policy chỉ mã hóa cho Transit
+### 4.2. Encrypt-Only Policy for Transit
 
-Tạo **policies/transit-encryptor.hcl**:
+Create **policies/transit-encryptor.hcl**:
 
 ~~~hcl
 path "lab-transit/encrypt/orders-lab" {
@@ -143,11 +143,11 @@ path "lab-transit/encrypt/orders-lab" {
 }
 ~~~
 
-Không có **lab-transit/decrypt/orders-lab**, vì trong tình huống giả lập worker chỉ mã hóa rồi gửi ciphertext cho thành phần khác. Cũng không có quyền **lab-transit/keys/orders-lab** để tạo, sửa hoặc xóa khóa.
+Notice **lab-transit/decrypt/orders-lab** is omitted because in this mock scenario the worker only encrypts and sends ciphertext to another component. There is also no permission on **lab-transit/keys/orders-lab** to create, modify, or delete keys.
 
-### 4.3. Policy chỉ phát hành chứng chỉ theo role
+### 4.3. Role-Scoped Certificate Issuance Policy
 
-Tạo **policies/pki-issuer.hcl**:
+Create **policies/pki-issuer.hcl**:
 
 ~~~hcl
 path "lab-pki/issue/lab-server" {
@@ -155,11 +155,11 @@ path "lab-pki/issue/lab-server" {
 }
 ~~~
 
-Policy chỉ cho phép gọi endpoint của role **lab-server**. Chính **PKI role** mới kiểm soát tên miền, độ dài thời hạn và các ràng buộc phát hành. Vì vậy cần kiểm tra **cả** policy và role; policy rộng không thay thế cấu hình role chặt chẽ.
+The policy only permits calling the **lab-server** role endpoint. The **PKI role** itself enforces domain restrictions, validity limits, and issuance constraints. Therefore, you must inspect **both** the policy and the role; a broad policy does not substitute for strict role configuration.
 
-### 4.4. Nạp và kiểm tra policy
+### 4.4. Loading and Inspecting Policies
 
-Sau khi tạo các file trong thư mục **policies/**:
+After creating the files in **policies/**:
 
 ~~~bash
 docker compose cp policies/orders-reader.hcl vault:/tmp/orders-reader.hcl
@@ -175,15 +175,15 @@ docker compose exec -T vault vault policy read transit-encryptor
 docker compose exec -T vault vault policy read pki-issuer
 ~~~
 
-Các lệnh **vault policy write** tạo/cập nhật định nghĩa policy theo tên; không tự cấp token cho workload. Không cần thêm **deny** trên mọi path khác: Vault mặc định từ chối thao tác chưa được policy cho phép. Khi kiểm thử, phải kiểm tra các policy khác có thể được gắn cùng token để tránh hiệu ứng cộng quyền ngoài ý muốn.
+The **vault policy write** commands create or update named policy definitions; they do not automatically issue tokens to workloads. You do not need explicit **deny** rules for every other path: Vault denies by default any operation not permitted by policy. When testing, verify what other policies may be attached to the token to avoid unintended permission accumulation.
 
-## 5. Cách 1: Token ngắn hạn để chạy smoke test
+## 5. Option 1: Short-Lived Tokens for Smoke Testing
 
-Token tạo trực tiếp phù hợp khi học API hoặc thực hiện kiểm thử thủ công. Đây là bước đơn giản nhất để xác nhận policy hoạt động trước khi thêm phức tạp của AppRole.
+Directly issued tokens are convenient while learning the API or running manual checks. This is the simplest step to prove policies work before adding the complexity of AppRole.
 
-### 5.1. Phát hành token cho từng workload
+### 5.1. Issuing a Token per Workload
 
-Lệnh dưới đây chạy bằng root token **chỉ trong container quản trị lab**:
+The commands below run with the root token **only inside the lab administration container**:
 
 ~~~bash
 docker compose exec -T vault vault token create -policy=orders-reader -ttl=15m -field=token
@@ -191,29 +191,29 @@ docker compose exec -T vault vault token create -policy=transit-encryptor -ttl=1
 docker compose exec -T vault vault token create -policy=pki-issuer -ttl=15m -field=token
 ~~~
 
-Mỗi lệnh in ra **một token khác nhau**. Token thường được gắn thêm **default policy**, trừ khi người tạo cấu hình bỏ policy mặc định; default policy không cho phép tự động đọc các secret tùy ý. TTL yêu cầu có thể chịu giới hạn từ cấu hình Vault, auth/token role và parent token, nên **kiểm tra TTL thực tế** sau khi tạo.
+Each command prints **a distinct token**. Tokens usually also receive the **default policy** unless explicitly excluded by the creator; the default policy does not automatically permit reading arbitrary secrets. Requested TTLs may be capped by Vault configuration, auth/token roles, or the parent token, so **check the actual TTL** after creation.
 
-Để không nhầm ba credential, đặt tên biến shell tương ứng. Trên **bash/zsh**, tự nhập token nhận được vào chỗ giữ chỗ:
+To avoid mixing up the three credentials, assign distinct shell variables. On **bash/zsh**, fill in the tokens you received into the placeholders:
 
 ~~~bash
-export ORDERS_TOKEN="<token-orders-reader>"
-export ENCRYPT_TOKEN="<token-transit-encryptor>"
-export PKI_TOKEN="<token-pki-issuer>"
+export ORDERS_TOKEN="<orders-reader-token>"
+export ENCRYPT_TOKEN="<transit-encryptor-token>"
+export PKI_TOKEN="<pki-issuer-token>"
 ~~~
 
-Trên **PowerShell**:
+On **PowerShell**:
 
 ~~~powershell
-$env:ORDERS_TOKEN = "<token-orders-reader>"
-$env:ENCRYPT_TOKEN = "<token-transit-encryptor>"
-$env:PKI_TOKEN = "<token-pki-issuer>"
+$env:ORDERS_TOKEN = "<orders-reader-token>"
+$env:ENCRYPT_TOKEN = "<transit-encryptor-token>"
+$env:PKI_TOKEN = "<pki-issuer-token>"
 ~~~
 
-Đây là thao tác thủ công trong lab. Với production, không copy token qua tài liệu, chat, issue tracker, ảnh chụp màn hình hoặc file cấu hình được commit. Tránh để command history hoặc log CI ghi lại giá trị credential.
+This is a manual lab operation. For production, never copy tokens through documents, chat, issue trackers, screenshots, or committed configuration files. Prevent command history or CI logs from recording credential values.
 
-### 5.2. Ghi đè token root mặc định khi thử quyền
+### 5.2. Overriding the Default Root Token When Testing Permissions
 
-Vì **compose.yaml** đã đặt **VAULT_TOKEN=dev-root-only** cho container, cần dùng tham số **-e** để gửi **token workload** khi gọi CLI. Với bash/zsh:
+Because **compose.yaml** sets **VAULT_TOKEN=dev-root-only** in the container, use **-e** to pass the **workload token** when invoking the CLI. With bash/zsh:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=$ORDERS_TOKEN" vault vault kv get -mount=lab-kv apps/orders/config
@@ -221,65 +221,65 @@ docker compose exec -T -e "VAULT_TOKEN=$ORDERS_TOKEN" vault vault kv get -mount=
 docker compose exec -T -e "VAULT_TOKEN=$ORDERS_TOKEN" vault vault kv put -mount=lab-kv apps/orders/config timeout_ms=9999
 ~~~
 
-Trong PowerShell, thay **"$ORDERS_TOKEN"** thành **"$env:ORDERS_TOKEN"** bên trong chuỗi **VAULT_TOKEN=...**. Ví dụ:
+In PowerShell, replace **"$ORDERS_TOKEN"** with **"$env:ORDERS_TOKEN"** inside **VAULT_TOKEN=...**. For example:
 
 ~~~powershell
 docker compose exec -T -e "VAULT_TOKEN=$env:ORDERS_TOKEN" vault vault kv get -mount=lab-kv apps/orders/config
 ~~~
 
-Kết quả kỳ vọng:
+Expected results:
 
-| Request bằng token Orders | Kết quả | Vì sao? |
+| Request with Orders token | Result | Why? |
 | --- | --- | --- |
-| Đọc **apps/orders/config** | Thành công | Policy cho **read** trên path KV v2 tương ứng |
-| Đọc **apps/billing/config** | **403 permission denied** | Billing nằm ngoài policy |
-| Ghi **apps/orders/config** | **403 permission denied** | Policy không có capability ghi |
+| Read **apps/orders/config** | Success | Policy grants **read** on the matching KV v2 path |
+| Read **apps/billing/config** | **403 permission denied** | Billing is outside the policy |
+| Write **apps/orders/config** | **403 permission denied** | Policy has no write capability |
 
-Thao tác thử **kv put** cố ý bị từ chối và không được làm thay đổi secret. Nếu ghi thành công, hãy kiểm tra token gửi vào container và tập policies của token, đặc biệt xem có vô tình dùng **root token** hoặc một policy rộng khác không.
+The **kv put** test is intentionally denied and must not modify the secret. If the write succeeds, check which token is being passed into the container and inspect the token's policies—especially whether the **root token** or another broad policy was used by mistake.
 
-### 5.3. Thử Transit và PKI bằng token đúng vai trò
+### 5.3. Testing Transit and PKI with Role-Appropriate Tokens
 
-**Transit** nhận plaintext ở dạng Base64. Giá trị **cGluZy10ZXN0** là Base64 của chuỗi thử nghiệm **ping-test**:
+**Transit** accepts Base64-encoded plaintext. The value **cGluZy10ZXN0** is Base64 for the test string **ping-test**:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=$ENCRYPT_TOKEN" vault vault write -field=ciphertext lab-transit/encrypt/orders-lab plaintext=cGluZy10ZXN0
 ~~~
 
-Kết quả thành công trả ciphertext dạng **vault:v1:...**. Token **transit-encryptor** không có quyền giải mã; dù cầm ciphertext hợp lệ, gọi **lab-transit/decrypt/orders-lab** vẫn bị từ chối nếu không được cấp quyền **update** tại path đó.
+A successful call returns ciphertext shaped like **vault:v1:...**. The **transit-encryptor** token has no decryption permission; even holding valid ciphertext, calling **lab-transit/decrypt/orders-lab** is denied unless **update** is granted on that path.
 
-**PKI** chỉ in trường certificate (khóa công khai) để tránh xuất private key ra terminal:
+**PKI** prints only the certificate field (public key) to avoid printing the private key in the terminal:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=$PKI_TOKEN" vault vault write -field=certificate lab-pki/issue/lab-server common_name=orders.lab.internal ttl=1h
 ~~~
 
-Nếu role PKI và CA đã được cấu hình, kết quả là chứng chỉ PEM. Trong phản hồi đầy đủ của API cấp chứng chỉ có thể có **private key**; không lưu nguyên phản hồi vào log. Việc phát hành là thao tác có tác dụng tạo chứng chỉ mới, không nên lặp lại tùy tiện khi kiểm thử.
+If the PKI role and CA are configured, the output is a PEM certificate. The full issuance API response may include the **private key**; never save the raw response to logs. Issuance creates a new certificate and should not be repeated indiscriminately during testing.
 
-**Lưu ý:** Một lỗi PKI như **common_name không được role cho phép** không nhất thiết là lỗi quyền policy; cần phân biệt quyền gọi API với việc dữ liệu đầu vào vi phạm ràng buộc của engine.
+**Note:** A PKI error such as **common_name not allowed by role** is not necessarily a policy permission error; distinguish permission to call the API from input data violating engine constraints.
 
-## 6. Cách 2: AppRole cho danh tính workload
+## 6. Option 2: AppRole for Workload Identity
 
-Token thủ công giúp kiểm chứng policy. Với ứng dụng cần tự đăng nhập, **AppRole** cho phép định nghĩa **role** và dùng cặp **role_id + secret_id** để nhận client token mang policy tương ứng.
+Manual tokens help validate policies. For applications that need to authenticate themselves, **AppRole** lets you define a **role** and use a **role_id + secret_id** pair to obtain a client token carrying the corresponding policies.
 
-### 6.1. Tạo auth mount độc lập
+### 6.1. Creating an Isolated Auth Mount
 
-Kiểm tra auth mounts:
+Inspect auth mounts:
 
 ~~~bash
 docker compose exec -T vault vault auth list
 ~~~
 
-Nếu chưa có **lab-approle/**, bật:
+If **lab-approle/** does not exist yet, enable it:
 
 ~~~bash
 docker compose exec -T vault vault auth enable -path=lab-approle approle
 ~~~
 
-Tên mount **lab-approle/** là một ví dụ; đường dẫn login chính xác sẽ là **auth/lab-approle/login**. Không nhầm mount này với secrets engine **lab-kv/** hoặc role PKI **lab-pki/roles/lab-server**.
+The mount name **lab-approle/** is an example; the exact login path will be **auth/lab-approle/login**. Do not confuse this mount with the **lab-kv/** secrets engine or the PKI role **lab-pki/roles/lab-server**.
 
-### 6.2. Định nghĩa role gắn với policy
+### 6.2. Defining Roles Attached to Policies
 
-Tạo ba AppRole roles riêng. Ở đây **secret_id_num_uses=1** giúp quan sát hành vi secret ID dùng một lần trong lab:
+Create three separate AppRole roles. Here **secret_id_num_uses=1** helps observe single-use secret ID behavior in the lab:
 
 ~~~bash
 docker compose exec -T vault vault write auth/lab-approle/role/orders-api bind_secret_id=true token_policies=orders-reader token_ttl=15m token_max_ttl=1h secret_id_ttl=30m secret_id_num_uses=1
@@ -289,67 +289,67 @@ docker compose exec -T vault vault write auth/lab-approle/role/orders-worker bin
 docker compose exec -T vault vault write auth/lab-approle/role/certificate-job bind_secret_id=true token_policies=pki-issuer token_ttl=15m token_max_ttl=1h secret_id_ttl=30m secret_id_num_uses=1
 ~~~
 
-Từng tham số có ý nghĩa riêng:
+Each parameter has a specific meaning:
 
-| Tham số | Ý nghĩa |
+| Parameter | Meaning |
 | --- | --- |
-| **bind_secret_id=true** | Yêu cầu secret ID khi đăng nhập AppRole |
-| **token_policies** | Danh sách policy áp dụng lên **client token** nhận được |
-| **token_ttl=15m** | TTL ban đầu được yêu cầu cho token |
-| **token_max_ttl=1h** | Giới hạn thời gian sống/gia hạn cho token theo role và cấu hình Vault |
-| **secret_id_ttl=30m** | Thời gian secret ID còn có thể được dùng để đăng nhập |
-| **secret_id_num_uses=1** | Một secret ID chỉ dùng cho một lần đăng nhập thành công |
+| **bind_secret_id=true** | Requires a secret ID during AppRole login |
+| **token_policies** | List of policies applied to the issued **client token** |
+| **token_ttl=15m** | Initial requested TTL for the token |
+| **token_max_ttl=1h** | Upper limit on token lifetime/renewal per role and Vault configuration |
+| **secret_id_ttl=30m** | Duration during which the secret ID remains valid for login |
+| **secret_id_num_uses=1** | A secret ID can be used for only one successful login |
 
-Thay đổi **token_policies** của role sẽ ảnh hưởng tới những token được tạo bởi các lần đăng nhập về sau; không giả định tập policy đã gắn trên mọi token đang tồn tại cũng tự thay đổi theo tên role. Ngược lại, sửa **nội dung một policy** có thể ảnh hưởng tới quyết định cấp quyền khi các token tham chiếu policy đó thực hiện request tiếp theo.
+Changing **token_policies** on a role affects tokens generated by future logins; do not assume the policy set attached to existing tokens changes automatically when the role changes. Conversely, modifying the **contents of a policy** can affect authorization decisions when tokens referencing that policy make subsequent requests.
 
-### 6.3. Lấy role ID, secret ID và đăng nhập
+### 6.3. Retrieving Role ID, Secret ID, and Logging In
 
-Người quản trị có thể lấy **role_id** và tạo **secret_id** mới cho Orders API:
+The administrator can read **role_id** and generate a fresh **secret_id** for the Orders API:
 
 ~~~bash
 docker compose exec -T vault vault read -field=role_id auth/lab-approle/role/orders-api/role-id
 docker compose exec -T vault vault write -f -field=secret_id auth/lab-approle/role/orders-api/secret-id
 ~~~
 
-**role_id** xác định role, còn **secret_id** là thành phần nhạy cảm phải được bảo vệ như một credential. Trong lab, nhập hai giá trị vào biến môi trường của shell:
+**role_id** identifies the role, while **secret_id** is sensitive material that must be protected like a credential. In the lab, store both values in shell environment variables:
 
 ~~~bash
-export LAB_ROLE_ID="<role-id-vua-doc>"
-export LAB_SECRET_ID="<secret-id-vua-tao>"
+export LAB_ROLE_ID="<read-role-id>"
+export LAB_SECRET_ID="<generated-secret-id>"
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
-$env:LAB_ROLE_ID = "<role-id-vua-doc>"
-$env:LAB_SECRET_ID = "<secret-id-vua-tao>"
+$env:LAB_ROLE_ID = "<read-role-id>"
+$env:LAB_SECRET_ID = "<generated-secret-id>"
 ~~~
 
-Gọi endpoint **login không cần root token**. Ví dụ bash/zsh dưới đây ghi đè biến **VAULT_TOKEN** trong container bằng giá trị rỗng để không dựa vào token quản trị:
+Call the **login endpoint without a root token**. The bash/zsh example below overrides **VAULT_TOKEN** inside the container with an empty value so it does not rely on the admin token:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=" vault vault write -format=json auth/lab-approle/login role_id="$LAB_ROLE_ID" secret_id="$LAB_SECRET_ID"
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 docker compose exec -T -e "VAULT_TOKEN=" vault vault write -format=json auth/lab-approle/login role_id="$env:LAB_ROLE_ID" secret_id="$env:LAB_SECRET_ID"
 ~~~
 
-Trong JSON trả về, xem **auth.client_token**, **auth.policies**, **auth.lease_duration** và **auth.renewable**. Lấy **client token** mới nhận để thử đọc KV theo bước 5.2; không sử dụng root token. Đừng ghi lại JSON phản hồi vào file hoặc log vì nó chứa token.
+In the returned JSON, inspect **auth.client_token**, **auth.policies**, **auth.lease_duration**, and **auth.renewable**. Use the newly received **client token** to test reading KV as in section 5.2; do not use the root token. Do not save the JSON response to a file or log because it contains the token.
 
-**Phép thử bắt buộc:** Dùng lại cùng **secret_id** để login lần hai. Do role đặt **secret_id_num_uses=1**, lần đăng nhập sau phải bị từ chối. Điều này **không** có nghĩa client token nhận từ lần đăng nhập đầu tiên lập tức hết hạn; token có TTL và cơ chế thu hồi riêng. Khi ứng dụng cần đăng nhập lại, phải được cấp secret ID mới theo quy trình phân phối an toàn.
+**Mandatory test:** Reuse the same **secret_id** to log in a second time. Because the role sets **secret_id_num_uses=1**, the second login must be rejected. This does **not** mean the client token obtained from the first login immediately expires; the token has its own TTL and revocation mechanism. When the application needs to log in again, a new secret ID must be issued through a secure distribution workflow.
 
-### 6.4. Xác thực theo workload trong môi trường vận hành
+### 6.4. Workload Authentication in Operational Environments
 
-AppRole thích hợp cho một số môi trường, nhưng việc cấp phát và bảo vệ **secret_id** là trách nhiệm thiết kế riêng. Khi dịch vụ chạy trong Kubernetes hoặc một nền tảng cloud, cân nhắc auth method dựa trên danh tính thực của workload (ví dụ Kubernetes, JWT/OIDC hoặc auth method của cloud). Các phương thức này cũng trao client token, và policy vẫn phải giới hạn quyền dựa trên nhu cầu thực tế.
+AppRole fits certain environments, yet provisioning and protecting **secret_id** remains a separate design responsibility. When services run in Kubernetes or a cloud platform, consider an auth method grounded in real workload identity (such as Kubernetes, JWT/OIDC, or cloud auth methods). Those methods also issue client tokens, and policies must still restrict permissions based on actual need.
 
-Trong production, nên quản lý được credential rotation, khả năng thu hồi, thời hạn, phạm vi workload, kênh phân phối và log truy vết. Không hardcode secret ID trong JAR, image Docker, YAML được commit hoặc pipeline output.
+In production, you should manage credential rotation, revocation, lifetimes, workload scoping, distribution channels, and audit trails. Never hardcode a secret ID inside a JAR, Docker image, committed YAML, or pipeline output.
 
-## 7. Dùng token hạn chế với VaultTemplate
+## 7. Using Restricted Tokens with VaultTemplate
 
-Để kiểm chứng phần cấu hình quyền từ Java, trước hết dùng một token **orders-reader** ngắn hạn. Ví dụ này sử dụng thư viện **Spring Vault Core**, dependency Maven/Gradle có tọa độ **org.springframework.vault:spring-vault-core** và phiên bản phù hợp với nền Spring của dự án.
+To verify the permission setup from Java, start with a short-lived **orders-reader** token. This example uses the **Spring Vault Core** library, Maven/Gradle coordinates **org.springframework.vault:spring-vault-core**, at a version compatible with your project's Spring stack.
 
 ~~~java
 import java.net.URI;
@@ -382,13 +382,13 @@ public class OrdersVaultSmokeTest {
             throw new IllegalStateException("Config not found");
         }
 
-        // Log tên trường, không xuất giá trị secret.
+        // Log field names, do not print secret values.
         System.out.println("Fields: " + secret.getData().keySet());
     }
 }
 ~~~
 
-Đặt biến môi trường trên máy chạy ứng dụng:
+Set environment variables on the host running the application:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
@@ -400,118 +400,118 @@ $env:VAULT_ADDR = "http://127.0.0.1:8200"
 $env:VAULT_TOKEN = $env:ORDERS_TOKEN
 ~~~
 
-Nếu policy, KV mount và token hợp lệ, chương trình in tên các trường trong **apps/orders/config**. **VaultTemplate** sẽ gọi endpoint KV v2 tương ứng **lab-kv/data/apps/orders/config**, đúng với policy đã viết.
+If the policy, KV mount, and token are valid, the program prints the field names inside **apps/orders/config**. **VaultTemplate** calls the corresponding KV v2 endpoint **lab-kv/data/apps/orders/config**, matching the written policy.
 
-Thử đổi logical key trong code thành **apps/billing/config**: request phải bị từ chối vì token không có quyền. Đây là phép kiểm thử thực tế cho nguyên tắc quyền tối thiểu; không cần một ứng dụng Spring Boot lớn để nhìn thấy lỗi policy.
+Try changing the logical key in code to **apps/billing/config**: the request must be denied because the token lacks permission. This is a practical test of least privilege; you do not need a large Spring Boot application to observe policy enforcement errors.
 
-**Đối với AppRole**, dùng thành phần **AppRoleAuthentication** của Spring Vault cùng cấu hình **role_id/secret_id**, auth mount chính xác và cơ chế quản lý phiên **SessionManager** thích hợp. Ví dụ sử dụng **TokenAuthentication** trực tiếp chỉ dành cho smoke test: token hết hạn hoặc bị revoke sẽ làm request tiếp theo thất bại, và chương trình không tự đăng nhập lại.
+**For AppRole**, use Spring Vault's **AppRoleAuthentication** component with **role_id/secret_id** configuration, the exact auth mount, and an appropriate **SessionManager**. The direct **TokenAuthentication** example is only for smoke tests: an expired or revoked token will cause subsequent requests to fail, and the program will not automatically re-authenticate.
 
-Trong môi trường thật, địa chỉ thường dùng HTTPS; JVM/HTTP client phải tin cậy CA và xác minh hostname. Thay token không phải là biện pháp xử lý lỗi TLS.
+In real environments, addresses typically use HTTPS; the JVM/HTTP client must trust the CA and verify hostnames. Swapping tokens is not a fix for TLS errors.
 
-## 8. Vòng đời token, lease và thu hồi quyền
+## 8. Token Lifecycles, Leases, and Revocation
 
-### 8.1. Quan sát token đang dùng
+### 8.1. Inspecting an Active Token
 
-Với token Orders trong bash/zsh:
+With the Orders token in bash/zsh:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=$ORDERS_TOKEN" vault vault token lookup
 ~~~
 
-Kiểm tra các thông tin như **policies**, **ttl**, **renewable** và **creation_time** khi có. Token có thể mang nhiều policy; quyền thực tế là kết quả đánh giá các policy gắn với token cùng các cơ chế kiểm soát khác của Vault.
+Inspect fields such as **policies**, **ttl**, **renewable**, and **creation_time** when available. A token can carry multiple policies; effective permissions are the evaluated result of the policies attached to the token along with other Vault controls.
 
-Nếu token được phép renew, có thể thử:
+If the token is renewable, you can test:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=$ORDERS_TOKEN" vault vault token renew -increment=10m
 ~~~
 
-Việc renew **không được bảo đảm luôn thành công**: token có thể không renewable, vượt **max_ttl**, đã hết hạn hoặc bị revoke. Token ở ví dụ được tạo với TTL ngắn để quan sát hành vi; đừng giả định mọi token đều có thể sống mãi bằng renew.
+Renewal is **not guaranteed to succeed**: a token may be non-renewable, exceed **max_ttl**, already be expired, or have been revoked. The example tokens were created with short TTLs to observe this behavior; never assume every token can stay alive indefinitely via renewal.
 
-Để chủ động thu hồi token Orders trong lab, dùng quyền quản trị:
+To proactively revoke the Orders token in the lab using admin privileges:
 
 ~~~bash
-docker compose exec -T vault vault token revoke "<token-orders-reader>"
+docker compose exec -T vault vault token revoke "<orders-reader-token>"
 ~~~
 
-Thay placeholder bằng token thật khi thực hành. Sau khi revoke, thử đọc KV bằng token cũ và kiểm tra lỗi. Không tiếp tục dùng token đã thu hồi; nếu cần test lại, tạo token mới. Token có thể bị lộ khi nhập ở dòng lệnh hoặc qua cơ chế quan sát process; chỉ sử dụng thao tác đơn giản này trong lab. Ở môi trường vận hành, cân nhắc quy trình thu hồi qua accessor và công cụ quản trị bí mật phù hợp.
+Replace the placeholder with the real token while practicing. After revocation, try reading KV with the old token and inspect the error. Do not keep reusing a revoked token; if you need to test again, issue a new token. Passing tokens on the command line can expose them via process inspection; use this simple command only in the lab. In operational environments, consider revocation workflows via token accessors and proper secret management tooling.
 
-### 8.2. Secret ID không phải client token
+### 8.2. A Secret ID Is Not a Client Token
 
-| Thành phần | Được dùng để làm gì? | Hết hạn/thu hồi có tác động gì? |
+| Component | What is it used for? | What happens when expired/revoked? |
 | --- | --- | --- |
-| **AppRole role_id** | Định danh AppRole role | Không phải token truy cập Vault API |
-| **AppRole secret_id** | Kết hợp role_id để đăng nhập | Secret ID hết hạn/hết lượt dùng làm lần login tiếp theo thất bại |
-| **Client token** | Xác thực từng request sau login | Token hết hạn/revoke khiến request không còn được chấp nhận |
-| **Dynamic secret lease_id** | Quản lý vòng đời secret động từ engine hỗ trợ | Lease có thể có TTL, khả năng renew/revoke riêng |
-| **KV v2 version** | Chỉ một phiên bản dữ liệu tĩnh của key | Không phải TTL hay lease cấp cho client |
+| **AppRole role_id** | Identifies the AppRole role | Not a token for accessing Vault APIs |
+| **AppRole secret_id** | Combined with `role_id` to log in | Expired/exhausted secret ID causes the next login to fail |
+| **Client token** | Authenticates each request after login | Expired/revoked token causes requests to be rejected |
+| **Dynamic secret lease_id** | Manages lifecycle of dynamic secrets from supported engines | Lease may have its own TTL and renew/revoke behavior |
+| **KV v2 version** | Points to a static data version of a key | Not a TTL or lease granted to the client |
 
-Nếu dùng **database secrets engine** để phát hành user/password động, Vault có thể trả **lease_id** và **lease_duration**. Đó là vòng đời của secret được cấp, khác với vòng đời token đã dùng để xin secret. Bài này chưa bật database engine nên không tự bịa ra lease cho KV v2.
+If using the **database secrets engine** to issue dynamic usernames/passwords, Vault may return a **lease_id** and **lease_duration**. That is the lifecycle of the issued secret, distinct from the lifecycle of the token used to request it. This lesson has not enabled a database engine, so do not invent leases for KV v2.
 
-### 8.3. Quyền có thể thay đổi trong khi token còn sống
+### 8.3. Permissions Can Change While a Token Is Still Alive
 
-Hai thao tác quản trị có ảnh hưởng khác nhau:
+Two administrative changes have different effects:
 
-- **Sửa nội dung policy orders-reader**: quyết định cấp quyền ở các request tiếp theo có thể thay đổi đối với token đang mang policy đó.
-- **Sửa role AppRole để gắn policy khác**: token phát hành từ các lần đăng nhập sau có thể nhận tập policy mới; token đã phát hành vẫn mang tập tên policy gắn tại thời điểm phát hành, trừ khi token được thay thế/thu hồi.
+- **Modifying the contents of the `orders-reader` policy**: authorization decisions for subsequent requests may change for tokens currently carrying that policy.
+- **Modifying the AppRole role to attach a different policy**: tokens issued by future logins receive the new policy set; already issued tokens retain the policy names attached at issuance time unless replaced or revoked.
 
-Trong bài thực hành, nên ưu tiên tạo policy hoặc token thử nghiệm mới thay vì thay đổi policy đang dùng bởi nhiều workload, để phép kiểm thử không gây tác dụng phụ bất ngờ.
+In practice exercises, prefer creating a new test policy or token rather than editing a policy shared by multiple workloads, so tests do not cause unexpected side effects.
 
-## 9. Chẩn đoán lỗi quyền và xác thực
+## 9. Diagnosing Authorization and Authentication Errors
 
-| Hiện tượng | Điều cần phân biệt | Cách kiểm tra |
+| Symptom | What to distinguish | How to check |
 | --- | --- | --- |
-| **403** khi đọc KV v2 | Token không hợp lệ, thiếu policy hoặc sai **data/** path | Xem token đang dùng, **vault policy read**, API path |
-| **403** khi ghi KV nhưng đọc thành công | Hợp lệ nếu role chỉ có **read** | Xác minh capability, không mở rộng quyền nếu không cần |
-| **403** khi Transit decrypt | Token chỉ có quyền encrypt | Kiểm tra path **lab-transit/decrypt/orders-lab** |
-| AppRole login lần hai thất bại | **secret_id_num_uses=1** hoặc secret ID hết TTL | Cấp secret ID mới; xem cấu hình role |
-| **404** khi đọc secret | Mount/key/version chưa tồn tại hoặc path sai | **vault secrets list**, **vault kv get -mount=...** |
-| PKI từ chối tên miền | Role PKI không cho phép common name | Kiểm tra **lab-pki/roles/lab-server** |
-| **connection refused/timeout** | Không kết nối được Vault; chưa phải lỗi policy | Docker, **VAULT_ADDR**, cổng, firewall |
-| Lỗi TLS/certificate | CA không được tin cậy hoặc hostname không hợp lệ | Trust store, certificate SAN, URL |
-| Đọc được mọi secret dù policy rất hẹp | Thường đang dùng root token hoặc token khác có quyền rộng | Kiểm tra biến môi trường và token policies |
+| **403** when reading KV v2 | Invalid token, missing policy, or wrong **data/** path | Inspect active token, **vault policy read**, API path |
+| **403** when writing KV while reading succeeds | Expected if the role only has **read** | Verify capabilities; do not expand permissions unnecessarily |
+| **403** on Transit decrypt | Token only has encrypt permission | Check path **lab-transit/decrypt/orders-lab** |
+| Second AppRole login fails | **secret_id_num_uses=1** or secret ID TTL expired | Issue new secret ID; inspect role configuration |
+| **404** when reading a secret | Mount/key/version does not exist or wrong path | **vault secrets list**, **vault kv get -mount=...** |
+| PKI rejects domain name | PKI role disallows the common name | Inspect **lab-pki/roles/lab-server** |
+| **connection refused/timeout** | Cannot reach Vault; not a policy error yet | Docker, **VAULT_ADDR**, port, firewall |
+| TLS/certificate error | Untrusted CA or invalid hostname | Trust store, certificate SAN, URL |
+| Every secret is readable despite narrow policy | Usually using root token or another overly broad token | Check environment variables and token policies |
 
-Không coi mọi lỗi là **403**: một token hợp lệ nhưng đọc key không tồn tại có thể nhận kết quả rỗng/404 tùy API/client. Ngược lại, với token thiếu quyền, Vault có thể trả 403 trước khi xác nhận key có tồn tại.
+Do not assume every error is **403**: a valid token reading a non-existent key may receive an empty/404 response depending on the API/client. Conversely, with an unauthorized token, Vault may return 403 before confirming whether the key exists.
 
-Các thông tin nên ghi vào log ứng dụng khi xử lý lỗi: loại thao tác, đường dẫn logic, mã HTTP, thời lượng request, lần retry và correlation ID. Không log toàn bộ Vault response nếu có nguy cơ chứa secret, token, private key hoặc giá trị cấu hình nhạy cảm.
+Details worth recording in application logs when handling errors: operation type, logical path, HTTP code, request duration, retry attempt, and correlation ID. Never log the full Vault response if it risks containing secrets, tokens, private keys, or sensitive configuration values.
 
-## 10. Kiểm thử tích hợp và cách tổ chức quyền lâu dài
+## 10. Integration Testing and Long-Term Permission Organization
 
-Với **Testcontainers VaultContainer** hoặc Vault dev độc lập trong CI, khởi tạo mount, policy và dữ liệu giả theo đúng thứ tự, sau đó kiểm thử bằng token của từng workload. Tách một tài khoản bootstrap có quyền cao khỏi tài khoản dùng trong test nghiệp vụ.
+With **Testcontainers VaultContainer** or an isolated dev Vault in CI, initialize mounts, policies, and mock data in the proper order, then run tests using each workload's own token. Keep a privileged bootstrap account separate from the accounts used in business-logic tests.
 
-Một bộ kiểm thử hữu ích gồm:
+A useful test suite covers:
 
-1. **orders-api** đăng nhập hợp lệ và đọc **apps/orders/config** thành công bằng **VaultTemplate**.
-2. Cùng token Orders không ghi được **apps/orders/config** và không đọc được **apps/billing/config**.
-3. **orders-worker** gọi Transit encrypt thành công nhưng decrypt bị từ chối; không cần quyền xem vật liệu khóa.
-4. **certificate-job** xin chứng chỉ **orders.lab.internal** qua đúng PKI role; common name không được phép phải bị từ chối bởi ràng buộc PKI.
-5. Token hết hạn/revoke dẫn đến phản hồi lỗi rõ ràng, session manager (nếu có) xử lý theo chiến lược xác thực.
-6. AppRole secret ID chỉ dùng một lần không thể đăng nhập lần thứ hai; token đã nhận vẫn có vòng đời riêng.
-7. Mất kết nối Vault hoặc sai CA không bị báo nhầm thành lỗi policy; retry có giới hạn và không làm lộ credential.
+1. **orders-api** authenticates properly and reads **apps/orders/config** successfully via **VaultTemplate**.
+2. The same Orders token cannot write **apps/orders/config** and cannot read **apps/billing/config**.
+3. **orders-worker** calls Transit encrypt successfully while decrypt is denied; no permission to view key material is needed.
+4. **certificate-job** requests a certificate for **orders.lab.internal** through the proper PKI role; disallowed common names are rejected by PKI constraints.
+5. An expired/revoked token yields a clear error response, and the session manager (if configured) responds according to the authentication strategy.
+6. A single-use AppRole secret ID cannot log in a second time; the already issued token retains its own lifecycle.
+7. Vault connection loss or an untrusted CA is not misreported as a policy error; retries are bounded and do not leak credentials.
 
-Kiểm thử phải độc lập với token thủ công của người học và không kết nối tới Vault thật. Trong hệ thống có nhiều môi trường, nên tách danh tính ứng dụng, mounts/namespaces hoặc cụm Vault theo ranh giới quản trị phù hợp; quyền trong dev mode chỉ là mô hình để kiểm tra cách thiết kế, không thay thế đánh giá bảo mật production.
+Tests must be independent of manually created learner tokens and must never connect to a real Vault instance. In multi-environment systems, separate application identities, mounts/namespaces, or Vault clusters along appropriate administrative boundaries; permissions in dev mode serve only as a model to validate your design, not a replacement for production security reviews.
 
-### 10.1. Checklist trước khi cấp credential cho ứng dụng
+### 10.1. Checklist Before Issuing Credentials to an Application
 
-- [ ] Đã xác định rõ workload nào cần KV read, Transit encrypt/decrypt hoặc PKI issue.
-- [ ] Policy chứa **đúng API path** và capability, đặc biệt **data/** với KV v2.
-- [ ] Mỗi workload dùng token/role riêng; không dùng root token trong Java.
-- [ ] TTL/khả năng renew/re-login phù hợp với thời gian sống của workload.
-- [ ] Secret ID, token và private key được phân phối/lưu trữ an toàn.
-- [ ] Thử ít nhất một thao tác **được phép** và một thao tác **bị từ chối**.
-- [ ] Có kế hoạch revoke/rotation, log không lộ bí mật và test trường hợp hết hạn.
-- [ ] Ứng dụng xác minh TLS/CA khi kết nối đến Vault vận hành.
+- [ ] Clearly identified which workload needs KV read, Transit encrypt/decrypt, or PKI issue.
+- [ ] Policy includes the **exact API path** and capabilities, especially **data/** for KV v2.
+- [ ] Each workload uses its own token/role; no root token is used in Java.
+- [ ] TTL, renewal, and re-login behavior match the workload's lifetime.
+- [ ] Secret IDs, tokens, and private keys are distributed and stored securely.
+- [ ] Tested at least one **permitted** operation and one **denied** operation.
+- [ ] Revocation/rotation plans are in place, logs never expose secrets, and expiration cases are tested.
+- [ ] Application verifies TLS/CA when connecting to an operational Vault.
 
-## 11. Bài tập tự đánh giá
+## 11. Self-Assessment Exercises
 
-**Bài 1 — Sửa quyền KV v2.** Tạo policy **billing-reader** chỉ cho phép đọc **lab-kv/data/apps/billing/config**. Cấp token TTL 10 phút và chứng minh token này không đọc được Orders, không ghi được Billing.
+**Exercise 1 — Fixing KV v2 Permissions.** Create a **billing-reader** policy allowing read access only to **lab-kv/data/apps/billing/config**. Issue a 10-minute TTL token and prove it cannot read Orders and cannot write Billing.
 
-**Bài 2 — Phân biệt role và policy.** Tạo AppRole **billing-api** gắn policy **billing-reader**. Hãy chỉ ra thành phần nào giữ danh tính workload, thành phần nào cấp quyền và thành phần nào thực sự được gửi trong request đọc secret.
+**Exercise 2 — Distinguishing Roles and Policies.** Create an AppRole **billing-api** attached to the **billing-reader** policy. Identify which component holds the workload identity, which grants permissions, and which is actually sent in a secret read request.
 
-**Bài 3 — Transit quyền một chiều.** Dùng policy **transit-encryptor**, mã hóa **ping-test** thành ciphertext. Thử decrypt bằng cùng token và giải thích nguyên nhân bị từ chối. Sau đó thiết kế một role **orders-decryptor** độc lập chỉ dành cho dịch vụ cần giải mã.
+**Exercise 3 — One-Way Transit Permission.** Using the **transit-encryptor** policy, encrypt **ping-test** into ciphertext. Attempt to decrypt using the same token and explain why it is denied. Then design an independent **orders-decryptor** role dedicated solely to the service that needs decryption.
 
-**Bài 4 — Vòng đời.** Tạo AppRole secret ID dùng một lần, đăng nhập và ghi lại TTL của token (không ghi token). Sau khi sử dụng secret ID, thử đăng nhập lại; phân biệt lỗi hết lượt secret ID với lỗi token hết hạn.
+**Exercise 4 — Lifecycle.** Create a single-use AppRole secret ID, log in, and record the token's TTL (without recording the token). After consuming the secret ID, try logging in again; distinguish exhausting secret ID uses from client token expiration.
 
-**Bài 5 — Java.** Chạy smoke test **VaultTemplate** với token Orders và token Billing. Giải thích vì sao cùng một đoạn code/đường dẫn có kết quả khác nhau khi đổi **VAULT_TOKEN**, dù ứng dụng không đổi API.
+**Exercise 5 — Java.** Run the **VaultTemplate** smoke test with the Orders token and then with the Billing token. Explain why the exact same code and path produce different results when swapping **VAULT_TOKEN**, even though the application does not change API calls.
 
-**Tiêu chí hoàn thành:** Bạn chuẩn bị được token hoặc AppRole role với policy vừa đủ cho ví dụ, giải thích đúng luồng **workload → auth method → token → policy → API path**, xác minh được các thao tác bị chặn, và biết quản lý vòng đời token/secret ID mà không dùng root token trong ứng dụng.
+**Completion criteria:** You can prepare tokens or AppRole roles with just enough policy permissions for each example, accurately explain the flow **workload → auth method → token → policy → API path**, verify blocked operations, and manage token/secret ID lifecycles without using the root token in the application.

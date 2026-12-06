@@ -1,71 +1,71 @@
-# Dừng ứng dụng và phân biệt giữ lại container với gỡ bỏ tài nguyên
+# Stopping Applications and Distinguishing Keeping Containers from Removing Resources
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Ứng dụng Compose đầu tiên** của module **DEVOPS_DOCKER_COMPOSE**, bạn đã biết Docker Compose mô tả và vận hành ứng dụng nhiều container thông qua các service, network, volume và cấu hình môi trường. Khi cần kết thúc buổi thực hành, bảo trì service hoặc làm sạch môi trường kiểm thử, bước tiếp theo là chọn **đúng cách dừng ứng dụng**.
+In the **First Compose App** chapter of the **DEVOPS_DOCKER_COMPOSE** module, you have seen how Docker Compose describes and runs multi-container applications through services, networks, volumes, and environment configuration. When you need to wrap up a practice session, perform service maintenance, or clean up a test environment, the next step is choosing the **right way to stop the application**.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `docker compose stop`, `start`, `up`, `down` và `down -v`.
-- Giải thích container, network, volume, image và dữ liệu sẽ ra sao sau mỗi lệnh.
-- Dừng rồi khởi động lại một stack **không mất container cũ**, hoặc gỡ stack để tạo lại từ cấu hình.
-- Tự kiểm chứng dữ liệu Redis còn hay mất khi dừng, gỡ container và xóa volume.
-- Chọn lệnh phù hợp khi phát triển ứng dụng hoặc dọn môi trường kiểm thử tích hợp.
+- Distinguish `docker compose stop`, `start`, `up`, `down`, and `down -v`.
+- Explain what happens to containers, networks, volumes, images, and data after each command.
+- Stop and restart a stack **without losing existing containers**, or tear down the stack to recreate it from configuration.
+- Verify for yourself whether Redis data persists or is lost when stopping, removing containers, and deleting volumes.
+- Choose the appropriate command during application development or integration test environment cleanup.
 
-**Ý chính:** *Dừng tiến trình container* khác với *xóa container*; *xóa container* lại khác với *xóa dữ liệu trong volume*. Ba hành động không có cùng hậu quả.
+**Main idea:** *Stopping a container process* differs from *removing a container*; *removing a container* in turn differs from *deleting data in a volume*. These three actions do not have the same consequences.
 
-## 1. Nhìn vào các tài nguyên Compose tạo ra
+## 1. Looking at the Resources Compose Creates
 
-Giả sử `compose.yaml` mô tả hai service `web` và `cache`, một network mặc định và một named volume dành cho Redis. Khi chạy:
+Suppose `compose.yaml` describes two services `web` and `cache`, a default network, and a named volume for Redis. When you run:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Compose có thể tạo và khởi động các tài nguyên:
+Compose can create and start these resources:
 
-| Tài nguyên | Vai trò | Nếu dừng container thì còn không? |
+| Resource | Role | Does It Remain If Containers Are Stopped? |
 | --- | --- | --- |
-| **Container** | Một thực thể được tạo từ image để chạy từng service; có trạng thái `running`, `exited`... | **Có**, chuyển sang trạng thái dừng |
-| **Network của project** | Cho các service liên lạc với nhau bằng tên service | **Có** |
-| **Named volume** | Lưu dữ liệu bên ngoài lớp ghi của container, ví dụ dữ liệu Redis ở `/data` | **Có** |
-| **Image** | Mẫu để tạo container, ví dụ `redis:7-alpine` | **Có** |
-| **Bind mount** | Đường dẫn hoặc file trên máy host được gắn vào container | **Có**, file gốc trên host vẫn tồn tại |
-| **Lớp ghi của container** | Những thay đổi file chỉ tồn tại trong container, không nằm trong volume/bind mount | **Có nếu giữ container; mất khi xóa container** |
+| **Container** | An instance created from an image to run each service; has states like `running`, `exited`, etc. | **Yes**, transitions to a stopped state |
+| **Project network** | Allows services to communicate with each other by service name | **Yes** |
+| **Named volume** | Stores data outside the container's writable layer, e.g., Redis data at `/data` | **Yes** |
+| **Image** | Template used to create containers, e.g., `redis:7-alpine` | **Yes** |
+| **Bind mount** | A path or file on the host machine mounted into the container | **Yes**, original files on the host remain |
+| **Container writable layer** | File changes existing only inside the container, outside volumes/bind mounts | **Yes if container is kept; lost when container is removed** |
 
-Compose xác định tập tài nguyên cần quản lý dựa vào *project*. Project name có thể đặt bằng trường `name:` trong YAML, tùy chọn `-p` hoặc `COMPOSE_PROJECT_NAME`; nếu không đặt, Compose suy từ ngữ cảnh thư mục. Vì vậy phải chạy lệnh trong **đúng project** để tránh thấy “mất” volume hoặc container do vô tình dùng tên project khác.
+Compose identifies the set of resources to manage based on the *project*. A project name can be set via `name:` in YAML, the `-p` flag, or `COMPOSE_PROJECT_NAME`; if unset, Compose infers it from the directory context. Therefore, always run commands in the **right project** to avoid thinking volumes or containers were "lost" because another project name was used accidentally.
 
-### Sơ đồ vòng đời
+### Lifecycle Diagram
 
 ~~~mermaid
 flowchart TD
-    A["docker compose up -d<br/>Container đang chạy"] -->|"docker compose stop"| B["Container dừng<br/>Container / network / volume còn"]
+    A["docker compose up -d<br/>Containers running"] -->|"docker compose stop"| B["Containers stopped<br/>Containers / network / volume remain"]
     B -->|"docker compose start"| A
-    A -->|"docker compose down"| C["Đã xóa container và network<br/>Named volume còn"]
+    A -->|"docker compose down"| C["Containers and network removed<br/>Named volume remains"]
     B -->|"docker compose down"| C
     C -->|"docker compose up -d"| A
-    A -->|"docker compose down -v"| D["Đã xóa container, network<br/>và volume do Compose quản lý"]
+    A -->|"docker compose down -v"| D["Containers, network,<br/>and Compose-managed volumes removed"]
     B -->|"docker compose down -v"| D
-    D -->|"docker compose up -d"| E["Container và volume mới<br/>Dữ liệu cũ trong volume đã mất"]
+    D -->|"docker compose up -d"| E["New containers and new volume<br/>Old data in volume is lost"]
 ~~~
 
-Sơ đồ thể hiện trường hợp **volume do Compose tạo và không khai báo `external: true`**. Volume ngoài, bind mount và image có quy tắc riêng được giải thích ở phần sau.
+The diagram shows the case of **volumes created by Compose without `external: true`**. External volumes, bind mounts, and images follow separate rules explained in later sections.
 
-## 2. `docker compose stop`: dừng service nhưng giữ container
+## 2. `docker compose stop`: Stop Services While Keeping Containers
 
 ~~~bash
 docker compose stop
 ~~~
 
-Lệnh dừng các container service đang chạy của project, **không xóa** container đó. Compose vẫn giữ tài nguyên liên quan để có thể khởi động lại:
+This command stops the project's running service containers **without removing** them. Compose keeps the related resources so they can be started again:
 
-- Container ở trạng thái `exited`, với cấu hình và lớp ghi hiện có được giữ lại.
-- Network do project tạo vẫn còn.
-- Named/anonymous volume và dữ liệu trong chúng vẫn còn.
-- Image vẫn còn trên máy.
-- Tiến trình ứng dụng ngừng chạy; cổng TCP trên host do container đang lắng nghe được giải phóng.
+- Containers remain in the `exited` state, with their existing configuration and writable layer preserved.
+- Networks created by the project remain.
+- Named/anonymous volumes and the data inside them remain.
+- Images remain on the machine.
+- Application processes stop running; TCP ports on the host that containers were listening on are released.
 
-Ví dụ sau khi `up -d`:
+Example after `up -d`:
 
 ~~~bash
 docker compose stop
@@ -74,112 +74,112 @@ docker compose start
 docker compose ps
 ~~~
 
-`docker compose ps -a` cho phép nhìn thấy container đã dừng. `docker compose start` khởi động **chính những container đã tồn tại**, không tạo container mới. Nó phù hợp khi muốn nghỉ buổi thực hành rồi tiếp tục với cấu hình/container như cũ.
+`docker compose ps -a` lets you see stopped containers. `docker compose start` starts **those exact existing containers**, without creating new ones. It is suitable when you want to pause a practice session and resume later with the exact same configuration and containers.
 
-Bạn có thể thao tác một service mà không dừng cả stack:
+You can act on a single service without stopping the entire stack:
 
 ~~~bash
 docker compose stop web
 docker compose start web
 ~~~
 
-Các service còn lại có thể vẫn chạy. Tuy nhiên, nếu chúng phụ thuộc vào `web`, ứng dụng tổng thể có thể tạm thời không hoạt động đúng; cần chú ý `depends_on`, healthcheck và logic kết nối lại của ứng dụng.
+The remaining services can keep running. However, if they depend on `web`, the overall application may temporarily stop working properly; keep `depends_on`, healthchecks, and application reconnection logic in mind.
 
-**Giới hạn quan trọng:** `docker compose start` không tạo container chưa có, cũng không tự áp dụng thay đổi mới trong `compose.yaml`, image hoặc biến môi trường của container. Nếu cấu hình đã đổi, thường dùng `docker compose up -d` để Compose đối chiếu cấu hình và tạo lại container khi cần.
+**Important limitation:** `docker compose start` does not create containers that do not exist yet, nor does it automatically apply new changes to `compose.yaml`, images, or container environment variables. If configuration changed, normally use `docker compose up -d` so Compose reconciles configuration and recreates containers when needed.
 
-### Dừng êm và thời gian chờ
+### Graceful Shutdown and Timeout
 
-Thông thường, Docker yêu cầu tiến trình chính trong container dừng êm trước khi cưỡng bức kết thúc nếu vượt thời gian chờ. Bạn có thể đặt thời gian chờ khi thực thi:
+Normally, Docker asks the main process inside a container to shut down gracefully before forcefully terminating it if the timeout expires. You can set the wait duration at execution time:
 
 ~~~bash
 docker compose stop --timeout 30
 ~~~
 
-Hoặc cấu hình `stop_grace_period: 30s` cho service trong YAML khi ứng dụng cần thời gian đóng kết nối/ghi dữ liệu. Với database, worker xử lý hàng đợi hoặc các service đang ghi file, việc dừng êm giúp giảm nguy cơ thao tác dở dang.
+Or configure `stop_grace_period: 30s` on a service in YAML when an application needs time to close connections or flush data. For databases, queue workers, or services writing files, graceful shutdown reduces the risk of incomplete operations.
 
-## 3. `docker compose down`: dừng và gỡ container/network
+## 3. `docker compose down`: Stop and Remove Containers/Networks
 
 ~~~bash
 docker compose down
 ~~~
 
-Khác với `stop`, `down` **dừng rồi xóa container service** của project và những network không phải external do Compose quản lý, bao gồm network mặc định.
+Unlike `stop`, `down` **stops and then removes the project's service containers** and non-external networks managed by Compose, including the default network.
 
-Theo mặc định, `down` **không xóa**:
+By default, `down` **does not remove**:
 
-- Named volume khai báo trong phần `volumes:` của Compose file.
-- Anonymous volume, dù volume ẩn danh cũ **không được tự động gắn lại** vào container mới khi `up`.
-- Volume và network được khai báo `external: true`.
-- Dữ liệu/file trong bind mount trên host.
-- Image đã tải hoặc build, trừ khi chọn thêm tùy chọn xóa image.
+- Named volumes declared in the `volumes:` section of the Compose file.
+- Anonymous volumes, although old anonymous volumes **are not automatically reattached** to new containers on `up`.
+- Volumes and networks declared with `external: true`.
+- Data/files in host bind mounts.
+- Pulled or built images, unless an image-removal option is added.
 
-Hệ quả là sau `down`, `docker compose start` **không thể khởi động lại stack cũ**, vì container đã bị gỡ. Muốn chạy tiếp phải tạo lại container:
+As a consequence, after `down`, `docker compose start` **cannot restart the old stack** because the containers have been removed. To run again, containers must be recreated:
 
 ~~~bash
 docker compose down
 docker compose up -d
 ~~~
 
-Với named volume giữ nguyên, các container mới có thể gắn lại volume cũ và tiếp tục dùng dữ liệu. Ngược lại, mọi file đã ghi **chỉ vào lớp ghi của container** mà không lưu trong volume/bind mount sẽ mất khi container bị xóa.
+With named volumes preserved, new containers can reattach the old volumes and continue using the data. By contrast, any files written **only to the container's writable layer** rather than a volume/bind mount are lost when the container is removed.
 
-> **Phân biệt về log:** `docker compose logs` đọc log của container hiện có. Khi `down` xóa container, không còn container cũ để tra cứu log qua lệnh này; nếu cần điều tra sự cố, hãy lưu log quan trọng hoặc chuyển log đến hệ thống thu thập tập trung trước khi gỡ stack.
+> **Note on logs:** `docker compose logs` reads logs from existing containers. When `down` removes containers, the old containers are no longer there to inspect with this command; if you need to investigate issues, save important logs or ship logs to a centralized collector before tearing down the stack.
 
-## 4. `docker compose down -v`: gỡ cả dữ liệu volume thuộc project
+## 4. `docker compose down -v`: Also Remove Project Volume Data
 
 ~~~bash
 docker compose down --volumes
-# Viết ngắn:
+# Short form:
 docker compose down -v
 ~~~
 
-`-v` yêu cầu Compose xóa thêm:
+`-v` instructs Compose to additionally remove:
 
-1. **Named volume** được khai báo trong phần `volumes:` của Compose file và do project quản lý.
-2. **Anonymous volume** gắn với những container bị gỡ.
+1. **Named volumes** declared in the `volumes:` section of the Compose file and managed by the project.
+2. **Anonymous volumes** attached to the removed containers.
 
-Điều này thường **xóa vĩnh viễn dữ liệu ứng dụng trong các volume đó**: database, cache lưu bền vững, file tải lên... Sau đó `up -d` sẽ tạo volume mới, với dữ liệu ban đầu của image hoặc ứng dụng.
+This normally **permanently deletes application data in those volumes**: databases, persisted caches, uploaded files, etc. A subsequent `up -d` creates new volumes initialized with default image or application data.
 
-Những thứ `down -v` **không tự xóa** gồm: volume `external: true` (Compose không sở hữu), thư mục bind mount trên host và image (trừ khi có tùy chọn `--rmi`). Nếu một volume còn được container khác sử dụng, Docker cũng có thể từ chối xóa nó.
+Items that `down -v` **does not automatically remove** include: `external: true` volumes (not owned by Compose), host bind-mount directories, and images (unless `--rmi` is passed). If a volume is still in use by another container, Docker may also refuse to remove it.
 
-**Không dùng `down -v` như bước dọn dẹp mặc định** ở stack có dữ liệu quan trọng. Hãy kiểm tra file Compose, tên project, volume được gắn và bản sao lưu trước khi chạy. Trong môi trường kiểm thử tích hợp cần dữ liệu sạch mỗi lượt, `down -v` có thể là lựa chọn đúng nếu dữ liệu kiểm thử có thể tạo lại.
+**Do not use `down -v` as a default cleanup step** on stacks with important data. Check the Compose file, project name, attached volumes, and backups before running it. In integration testing environments requiring clean data on every run, `down -v` can be the right choice if test data can be regenerated.
 
-## 5. Bảng đối chiếu các lệnh
+## 5. Command Comparison Table
 
-Bảng sau giả sử stack đã được tạo bằng `up`, có network mặc định và một named volume `cache_data` do Compose quản lý, không phải external.
+The following table assumes the stack was created with `up`, has a default network, and has a Compose-managed named volume `cache_data` that is not external.
 
-| Sau khi thực thi | `stop` | `down` | `down -v` |
+| After Execution | `stop` | `down` | `down -v` |
 | --- | --- | --- | --- |
-| Tiến trình service đang chạy | Dừng | Dừng | Dừng |
-| Container service còn tồn tại | **Có**, trạng thái dừng | **Không** | **Không** |
-| Lớp ghi của container | **Giữ** | **Mất** | **Mất** |
-| Network mặc định của project | **Giữ** | **Gỡ** | **Gỡ** |
-| Named volume `cache_data` | **Giữ** | **Giữ** | **Xóa** |
-| Dữ liệu trong named volume | **Giữ** | **Giữ** | **Mất** |
-| Anonymous volume | **Giữ và có thể dùng lại với container cũ** | **Thường còn, nhưng không tự gắn lại khi tạo container mới** | **Xóa volume gắn với container bị gỡ** |
-| Dữ liệu bind mount trên host | **Giữ** | **Giữ** | **Giữ** |
-| Image | **Giữ** | **Giữ** | **Giữ** |
-| Lệnh đưa app chạy lại | `docker compose start` | `docker compose up -d` | `docker compose up -d`, dữ liệu volume đã reset |
+| Running service processes | Stopped | Stopped | Stopped |
+| Service containers still exist | **Yes**, stopped state | **No** | **No** |
+| Container writable layer | **Kept** | **Lost** | **Lost** |
+| Project default network | **Kept** | **Removed** | **Removed** |
+| Named volume `cache_data` | **Kept** | **Kept** | **Removed** |
+| Data inside named volume | **Kept** | **Kept** | **Lost** |
+| Anonymous volume | **Kept and reusable with old container** | **Usually remains, but not auto-reattached to new container** | **Removes volumes attached to removed containers** |
+| Host bind-mount data | **Kept** | **Kept** | **Kept** |
+| Images | **Kept** | **Kept** | **Kept** |
+| Command to bring app back up | `docker compose start` | `docker compose up -d` | `docker compose up -d`, volume data reset |
 
-Một số lệnh liên quan dễ nhầm:
+Some related commands that are easy to confuse:
 
-| Lệnh | Dùng khi nào? | Khác biệt chính |
+| Command | When to Use? | Key Difference |
 | --- | --- | --- |
-| `docker compose up -d` | Tạo và chạy stack hoặc áp dụng cấu hình mới | Có thể tạo lại container khi cấu hình/image thay đổi |
-| `docker compose start` | Chạy lại container đã được tạo nhưng đang dừng | Không tạo container mới |
-| `docker compose stop` | Tạm dừng hoạt động, muốn giữ container | Không xóa tài nguyên |
-| `docker compose restart` | Khởi động lại container hiện có | Không tự áp dụng chỉnh sửa Compose file |
-| `docker compose down` | Gỡ stack, giữ dữ liệu named volume để dựng lại | Xóa container/network của project |
-| `docker compose down -v` | Reset stack và dữ liệu volume do project quản lý | Có thể gây mất dữ liệu |
-| `docker compose rm` | Xóa **container service đã dừng** | Không tương đương `down`: network project vẫn có thể còn; `rm -v` tác động anonymous volume |
-| `docker compose pause` / `unpause` | Tạm đóng băng/tiếp tục tiến trình | Khác `stop`; container vẫn tồn tại dưới trạng thái paused |
+| `docker compose up -d` | Create and run stack or apply new configuration | May recreate containers when configuration/image changes |
+| `docker compose start` | Start already-created containers that are stopped | Does not create new containers |
+| `docker compose stop` | Pause operation while keeping containers | Does not remove resources |
+| `docker compose restart` | Restart existing containers | Does not automatically apply Compose file edits |
+| `docker compose down` | Tear down stack while preserving named volume data for rebuild | Removes project containers/networks |
+| `docker compose down -v` | Reset stack and project-managed volume data | Can cause data loss |
+| `docker compose rm` | Remove **stopped service containers** | Not equivalent to `down`: project network may remain; `rm -v` affects anonymous volumes |
+| `docker compose pause` / `unpause` | Temporarily freeze/resume processes | Different from `stop`; container remains in paused state |
 
-## 6. Thực hành: quan sát dữ liệu Redis qua ba cách kết thúc
+## 6. Hands-On Practice: Observing Redis Data Across Three Ways of Ending
 
-Bài thực hành dưới đây sử dụng ứng dụng hai container, gồm **Nginx** làm `web` và **Redis** làm `cache`. Cấu hình có network mặc định, named volume, port mapping và healthcheck. Redis bật AOF để lưu dữ liệu xuống `/data`; nhờ đó có thể quan sát rõ sự khác biệt giữa giữ và xóa volume.
+The exercise below uses a two-container application consisting of **Nginx** as `web` and **Redis** as `cache`. The configuration includes a default network, a named volume, port mapping, and a healthcheck. Redis enables AOF to save data under `/data`, making it clear to observe the difference between preserving and deleting volumes.
 
-**Điều kiện:** Docker Engine/Desktop đang chạy, terminal gọi được `docker compose version`, kết nối Internet để tải image lần đầu và cổng host 8088 chưa bị chiếm. Dùng thư mục thực hành riêng, tránh nhầm với project khác.
+**Prerequisites:** Docker Engine/Desktop running, terminal able to invoke `docker compose version`, internet access to pull images on first run, and host port 8088 free. Use a separate practice directory to avoid mixing with other projects.
 
-### Bước 1: Tạo `compose.yaml`
+### Step 1: Create `compose.yaml`
 
 ~~~yaml
 name: compose-stop-lab
@@ -206,11 +206,11 @@ volumes:
   cache_data:
 ~~~
 
-Tại sao có `cache_data:/data`? Vì Redis ghi tệp AOF vào `/data`, named volume `cache_data` cho phép dữ liệu tồn tại độc lập với vòng đời container. Compose mặc định cũng tạo network cho project; trong network đó, các service có thể kết nối nhau qua hostname `web` hoặc `cache` nếu ứng dụng được cấu hình dùng đến.
+Why `cache_data:/data`? Because Redis writes AOF files into `/data`, the named volume `cache_data` allows data to live independently of container lifecycles. Compose also creates a default network for the project; on that network, services can connect to one another via hostnames `web` or `cache` if the application is configured to use them.
 
-Các lệnh dưới đây chạy **trong cùng thư mục chứa `compose.yaml`**. Trên máy đã có project mang tên `compose-stop-lab`, hãy đổi trường `name:` thành tên riêng trước khi bắt đầu.
+Run all commands below **in the directory containing `compose.yaml`**. If a project named `compose-stop-lab` already exists on your machine, change the `name:` field to a unique name before starting.
 
-### Bước 2: Khởi động stack và ghi dữ liệu
+### Step 2: Start the Stack and Write Data
 
 ~~~bash
 docker compose config --quiet
@@ -221,9 +221,9 @@ docker compose exec cache redis-cli SET lesson_state "du-lieu-can-giu"
 docker compose exec cache redis-cli GET lesson_state
 ~~~
 
-Kết quả kỳ vọng: `PING` trả `PONG`, `SET` trả `OK`, `GET` trả `"du-lieu-can-giu"` (cách hiển thị dấu nháy tùy bản `redis-cli`). Khi truy cập `http://localhost:8088`, Nginx hiển thị trang mặc định.
+Expected result: `PING` returns `PONG`, `SET` returns `OK`, `GET` returns `"du-lieu-can-giu"` (quote formatting depends on `redis-cli` version). Visiting `http://localhost:8088` shows the default Nginx page.
 
-Dùng các lệnh sau để xem container và tài nguyên thuộc project, không nhầm với project khác trên cùng Docker Engine:
+Use these commands to inspect containers and resources belonging to the project without confusing them with other projects on the same Docker Engine:
 
 ~~~bash
 docker compose ps -a
@@ -231,7 +231,7 @@ docker network ls --filter label=com.docker.compose.project=compose-stop-lab
 docker volume ls --filter label=com.docker.compose.project=compose-stop-lab
 ~~~
 
-### Bước 3: `stop` rồi `start` — giữ nguyên container
+### Step 3: `stop` Then `start` — Keep Existing Containers
 
 ~~~bash
 docker compose stop
@@ -241,13 +241,13 @@ docker compose ps
 docker compose exec cache redis-cli GET lesson_state
 ~~~
 
-Quan sát:
+Observations:
 
-- Ngay sau `stop`, container còn trong `ps -a` nhưng không chạy; service không còn phục vụ request.
-- `start` khởi động các container cũ.
-- `GET lesson_state` vẫn trả `"du-lieu-can-giu"`, vì container và volume còn nguyên.
+- Right after `stop`, containers still appear in `ps -a` but are not running; services no longer handle requests.
+- `start` starts the old containers.
+- `GET lesson_state` still returns `"du-lieu-can-giu"` because both containers and volume are intact.
 
-Thử dừng riêng frontend và khởi động lại:
+Try stopping only the frontend and starting it again:
 
 ~~~bash
 docker compose stop web
@@ -255,9 +255,9 @@ docker compose ps -a
 docker compose start web
 ~~~
 
-Redis vẫn có thể chạy khi `web` bị dừng. Đây là ví dụ vì sao thao tác theo service đôi khi thích hợp hơn dừng toàn bộ ứng dụng.
+Redis can keep running while `web` is stopped. This shows why acting on a single service is sometimes preferable to stopping the whole application.
 
-### Bước 4: `down` rồi `up` — container mới, dữ liệu còn
+### Step 4: `down` Then `up` — New Containers, Data Remains
 
 ~~~bash
 docker compose down
@@ -266,22 +266,22 @@ docker network ls --filter label=com.docker.compose.project=compose-stop-lab
 docker volume ls --filter label=com.docker.compose.project=compose-stop-lab
 ~~~
 
-Lúc này `docker compose ps -a` không còn liệt kê container của project; network mặc định của project đã bị gỡ. **Named volume vẫn có thể được liệt kê**.
+At this point `docker compose ps -a` lists no containers for the project; the project's default network has been removed. **The named volume is still listed**.
 
-Khởi động lại và truy vấn:
+Start again and query:
 
 ~~~bash
 docker compose up -d
 docker compose exec cache redis-cli GET lesson_state
 ~~~
 
-Kết quả kỳ vọng vẫn là `"du-lieu-can-giu"`. Compose tạo container/network mới nhưng gắn lại named volume `cache_data` vốn được giữ lại sau `down`.
+Expected result is still `"du-lieu-can-giu"`. Compose creates new containers and a new network, but reattaches the `cache_data` named volume preserved across `down`.
 
-Nếu ở bước này bạn chỉ chạy `docker compose start` ngay sau `down`, lệnh không thể tạo stack vì container cũ đã bị gỡ. Đó là tình huống phân biệt rõ `start` với `up`.
+If at this step you ran `docker compose start` right after `down`, the command could not bring up the stack because the old containers were removed. That scenario sharply distinguishes `start` from `up`.
 
-### Bước 5: `down -v` rồi `up` — dữ liệu bị xóa
+### Step 5: `down -v` Then `up` — Data Is Deleted
 
-**Chỉ thực hiện với project `compose-stop-lab` ở trên và dữ liệu thử nghiệm có thể xóa.**
+**Perform this only on the `compose-stop-lab` project above with disposable test data.**
 
 ~~~bash
 docker compose down -v
@@ -290,107 +290,107 @@ docker compose up -d
 docker compose exec cache redis-cli GET lesson_state
 ~~~
 
-Kết quả kỳ vọng: khóa `lesson_state` **không còn** (Redis thông thường in `(nil)`). Lý do: `down -v` đã xóa named volume cũ; `up` sau đó tạo volume mới rỗng.
+Expected result: the `lesson_state` key **is gone** (Redis normally prints `(nil)`). Reason: `down -v` deleted the old named volume; `up` then created a fresh empty volume.
 
-Dọn sạch các tài nguyên vừa tạo sau khi kết thúc buổi thực hành:
+Clean up the resources created after finishing the practice session:
 
 ~~~bash
 docker compose down -v
 ~~~
 
-**Điểm cần ghi nhớ từ thí nghiệm:** việc dữ liệu Redis có tồn tại sau `down` không phải do Redis “nhớ” container cũ, mà do **named volume được giữ lại và gắn vào container mới**.
+**Takeaway from the experiment:** Redis data surviving `down` is not because Redis "remembers" the old container, but because **the named volume was kept and attached to the new container**.
 
-## 7. Chọn lệnh theo tình huống thực tế
+## 7. Choosing Commands for Real-World Scenarios
 
-| Nhu cầu | Lệnh thường dùng | Lý do |
+| Need | Common Command | Reason |
 | --- | --- | --- |
-| Nghỉ buổi học, muốn chạy tiếp cùng container | `docker compose stop` → `start` | Giữ container, lớp ghi và volume |
-| Dừng tạm một service để kiểm tra | `docker compose stop web` → `start web` | Các service khác không bắt buộc phải dừng |
-| Sửa YAML/image rồi áp dụng lại stack | `docker compose up -d` | Kiểm tra thay đổi và tạo lại container khi cần |
-| Hạ stack dev để giải phóng container/network, giữ database | `docker compose down` | Named volume còn để dựng lại |
-| Xóa dữ liệu bài test, dựng môi trường sạch từ đầu | `docker compose down -v` → `up -d` | Reset named/anonymous volume do Compose quản lý |
-| Chỉ muốn xóa container đã dừng, giữ network project | `docker compose rm` | Xóa container bị dừng mà không teardown toàn bộ project |
-| Muốn dọn cả image của stack | Xem xét `docker compose down --rmi ...` | **Không phải** hành vi mặc định của `down`; cần đánh giá image có dùng nơi khác hay không |
+| Take a break from studying and resume with the same containers | `docker compose stop` → `start` | Keeps containers, writable layer, and volumes |
+| Temporarily stop one service for testing | `docker compose stop web` → `start web` | Other services do not have to stop |
+| Edit YAML/image and reapply the stack | `docker compose up -d` | Evaluates changes and recreates containers as needed |
+| Tear down dev stack to free containers/network, keeping database | `docker compose down` | Named volumes remain for rebuilding |
+| Wipe test data and build a clean environment from scratch | `docker compose down -v` → `up -d` | Resets Compose-managed named/anonymous volumes |
+| Remove only stopped containers, keeping project network | `docker compose rm` | Removes stopped containers without tearing down the whole project |
+| Clean up stack images as well | Consider `docker compose down --rmi ...` | **Not** default `down` behavior; assess whether images are used elsewhere |
 
-Trong môi trường tích hợp, các service thường có **phụ thuộc, biến môi trường, secrets và dữ liệu bền vững**. Việc dùng `down -v` trên stack có PostgreSQL/MySQL/Redis hoặc ứng dụng lưu tệp có thể làm mất trạng thái không thể tái tạo. Luôn phân biệt dữ liệu kiểm thử có thể sinh lại với dữ liệu cần giữ, và bảo đảm dữ liệu cần giữ được lưu trong named volume/bind mount đã kiểm soát, kèm sao lưu phù hợp.
+In integration environments, services often have **dependencies, environment variables, secrets, and persistent data**. Running `down -v` on a stack with PostgreSQL/MySQL/Redis or file-storing apps can erase irreproducible state. Always distinguish regenerable test data from data that must be kept, and ensure vital data lives in controlled named volumes/bind mounts with proper backups.
 
-## 8. Những nhầm lẫn và sự cố thường gặp
+## 8. Common Misconceptions and Troubleshooting
 
-### “Đã `stop` mà sao `docker ps` không thấy container?”
+### "I ran `stop`, so why doesn't `docker ps` show the containers?"
 
-`docker ps` mặc định chỉ hiển thị container đang chạy. Kiểm tra container đã dừng bằng:
+`docker ps` shows only running containers by default. Check stopped containers with:
 
 ~~~bash
 docker compose ps -a
 docker ps -a
 ~~~
 
-Lệnh đầu xem trong project Compose; lệnh thứ hai xem trên Docker Engine. Sau `down`, container bị xóa nên không còn xuất hiện ở cả hai danh sách.
+The first filters within the Compose project; the second checks the Docker Engine. After `down`, containers are removed so they appear in neither list.
 
-### “Chạy `start` sau `down` nhưng ứng dụng không lên”
+### "I ran `start` after `down`, and the app didn't come up"
 
-`start` chỉ khởi động container **đã tồn tại**. Sau `down`, cần:
+`start` only starts **existing** containers. After `down`, run:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-### “Đã `down` mà `docker volume ls` vẫn có volume?”
+### "I ran `down`, yet `docker volume ls` still shows a volume?"
 
-Đó là hành vi mặc định: `down` giữ named volume và không chủ động xóa anonymous volume. Nếu muốn xóa **dữ liệu thử nghiệm có thể bỏ**, có thể dùng `down -v` trong lúc stack còn được quản lý bằng đúng project và file Compose. Không chạy lệnh xóa volume bừa bãi với môi trường có dữ liệu thật.
+That is the default behavior: `down` keeps named volumes and does not actively delete anonymous volumes. If you want to delete **disposable test data**, you can use `down -v` while the stack is still managed with the right project and Compose file. Do not run volume-deletion commands carelessly in environments with real data.
 
-### “`down -v` mà thư mục dữ liệu trên host vẫn còn?”
+### "I ran `down -v`, yet the data directory on the host is still there?"
 
-Nếu Compose dùng bind mount như `./db-data:/var/lib/postgresql/data`, đó là **thư mục host**, không phải Docker named volume. `down -v` không xóa thư mục host. Tương tự, volume khai báo `external: true` không do Compose sở hữu nên không bị xóa bởi `down -v`.
+If Compose uses a bind mount like `./db-data:/var/lib/postgresql/data`, that is a **host directory**, not a Docker named volume. `down -v` does not delete host directories. Similarly, volumes declared with `external: true` are not owned by Compose and are not removed by `down -v`.
 
-### “`stop` xong sửa `compose.yaml` rồi `start`, vì sao cấu hình chưa đổi?”
+### "I ran `stop`, edited `compose.yaml`, then ran `start` — why hasn't the config changed?"
 
-`start` dùng container cũ. Hãy dùng:
+`start` reuses the old container. Instead run:
 
 ~~~bash
 docker compose config
 docker compose up -d
 ~~~
 
-Compose sẽ đánh giá lại cấu hình và có thể tạo lại container. Với service có dữ liệu quan trọng, bảo đảm volume gắn đúng chỗ trước khi cho phép tạo lại.
+Compose re-evaluates configuration and recreates containers when needed. For services with important data, verify volumes are mounted in the right place before allowing recreation.
 
-### “`down` rồi `up` nhưng dữ liệu cũ biến mất dù chưa dùng `-v`?”
+### "`down` then `up`, yet old data disappeared even without `-v`?"
 
-Những khả năng cần kiểm tra:
+Possibilities to investigate:
 
-1. Ứng dụng ghi dữ liệu vào lớp ghi container, **không** vào volume/bind mount.
-2. Dữ liệu nằm trong anonymous volume, nên container mới **không tự gắn lại** volume cũ.
-3. Tên project hoặc tên volume đã đổi, khiến container mới dùng một named volume khác.
-4. Đường mount thay đổi; ứng dụng ghi sang đường dẫn khác.
-5. Ứng dụng tự khởi tạo/xóa dữ liệu do cấu hình startup, không trực tiếp do `down`.
+1. The application wrote data into the container's writable layer, **not** into a volume/bind mount.
+2. Data resided in an anonymous volume, so the new container **did not automatically reattach** the old volume.
+3. The project name or volume name changed, causing the new container to use a different named volume.
+4. The mount path changed; the application wrote to a different path.
+5. The application itself initialized/cleared data on startup, not `down` directly.
 
-Kiểm tra YAML, `docker compose config`, `docker volume ls` và log startup trước khi kết luận Docker đã xóa volume.
+Inspect YAML, `docker compose config`, `docker volume ls`, and startup logs before concluding Docker deleted a volume.
 
-### “Dừng ứng dụng bằng Ctrl+C có giống `down` không?”
+### "Is stopping the app with Ctrl+C the same as `down`?"
 
-Khi chạy **attached mode**:
+When running in **attached mode**:
 
 ~~~bash
 docker compose up
 ~~~
 
-Nhấn Ctrl+C làm Compose dừng các container đang chạy trong phiên attached; hành vi cơ bản giống **dừng** chứ không phải gỡ container và xóa volume. Với `docker compose up -d`, lệnh thoát sau khi khởi động và container tiếp tục chạy dưới nền, nên đóng terminal không tương đương `down`.
+Pressing Ctrl+C causes Compose to stop the containers running in that attached session; the basic behavior is like **stopping**, not removing containers and deleting volumes. With `docker compose up -d`, the command exits after startup and containers keep running in the background, so closing the terminal is not equivalent to `down`.
 
-## 9. Tự kiểm tra kiến thức
+## 9. Self-Check Knowledge Quiz
 
-1. Sau `docker compose stop`, cần dùng lệnh nào để chạy lại **chính container cũ**? **Đáp án:** `docker compose start`.
-2. Muốn gỡ container và network nhưng giữ database trong named volume, chọn lệnh nào? **Đáp án:** `docker compose down`.
-3. Muốn reset dữ liệu thử nghiệm trong named volume và tạo lại từ đầu, chọn lệnh nào? **Đáp án:** `docker compose down -v`, sau đó `docker compose up -d`.
-4. `docker compose down` có xóa image `redis:7-alpine` không? **Đáp án:** Không theo mặc định; chỉ xóa image khi có thêm tùy chọn phù hợp, như `--rmi`.
-5. Vì sao `down` giữ anonymous volume nhưng `up` lại có thể không thấy dữ liệu cũ? **Đáp án:** Anonymous volume không có tên ổn định để Compose tự gắn lại vào container được tạo mới.
+1. After `docker compose stop`, which command starts **the exact same old containers** again? **Answer:** `docker compose start`.
+2. To remove containers and networks while keeping the database in a named volume, which command do you choose? **Answer:** `docker compose down`.
+3. To reset test data in a named volume and start fresh from scratch, which commands do you choose? **Answer:** `docker compose down -v`, followed by `docker compose up -d`.
+4. Does `docker compose down` remove the `redis:7-alpine` image? **Answer:** Not by default; images are only removed with an appropriate option, such as `--rmi`.
+5. Why does `down` keep anonymous volumes yet `up` may no longer see old data? **Answer:** Anonymous volumes have no stable name for Compose to automatically reattach to newly created containers.
 
-**Quy tắc chọn lệnh:** muốn **tạm nghỉ và dùng tiếp container cũ**, chọn `stop/start`; muốn **gỡ stack rồi dựng lại, vẫn giữ dữ liệu bền vững**, chọn `down/up`; chỉ khi thật sự muốn **xóa dữ liệu volume do Compose quản lý**, mới dùng `down -v`.
+**Rule of thumb:** to **pause and reuse existing containers**, choose `stop/start`; to **tear down and rebuild while keeping persistent data**, choose `down/up`; only when you truly want to **erase Compose-managed volume data**, use `down -v`.
 
-## Tài liệu tham khảo
+## References
 
-- Docker Docs — [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/) và [`docker compose start`](https://docs.docker.com/reference/cli/docker/compose/start/): dừng/khởi động container hiện có.
-- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): các tài nguyên bị xóa theo mặc định, `-v`, `--rmi`, external volume/network.
-- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): tạo, khởi động và tạo lại container khi cấu hình thay đổi.
-- Docker Docs — [`docker compose rm`](https://docs.docker.com/reference/cli/docker/compose/rm/): xóa container đã dừng và quy tắc với anonymous volume.
-- Docker Docs — [Compose FAQ](https://docs.docker.com/compose/support-and-feedback/faq/): phân biệt `up`, `run`, `start`.
-- Docker Docs — [Compose Quickstart](https://docs.docker.com/compose/gettingstarted/): ví dụ dữ liệu Redis tồn tại sau `down` và được reset bằng `down -v`.
+- Docker Docs — [`docker compose stop`](https://docs.docker.com/reference/cli/docker/compose/stop/) and [`docker compose start`](https://docs.docker.com/reference/cli/docker/compose/start/): stopping/starting existing containers.
+- Docker Docs — [`docker compose down`](https://docs.docker.com/reference/cli/docker/compose/down/): resources removed by default, `-v`, `--rmi`, external volumes/networks.
+- Docker Docs — [`docker compose up`](https://docs.docker.com/reference/cli/docker/compose/up/): creating, starting, and recreating containers when configuration changes.
+- Docker Docs — [`docker compose rm`](https://docs.docker.com/reference/cli/docker/compose/rm/): removing stopped containers and anonymous volume rules.
+- Docker Docs — [Compose FAQ](https://docs.docker.com/compose/support-and-feedback/faq/): distinguishing `up`, `run`, `start`.
+- Docker Docs — [Compose Quickstart](https://docs.docker.com/compose/gettingstarted/): example of Redis data persisting after `down` and resetting with `down -v`.

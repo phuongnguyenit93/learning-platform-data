@@ -1,22 +1,22 @@
-# Phân biệt `depends_on.restart` với restart policy của container
+# Distinguishing `depends_on.restart` from Container Restart Policies
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc chính xác hai trường cùng tên `restart` nhưng nằm **ở hai cấp YAML khác nhau**: `services.<service>.restart` và `services.<service>.depends_on.<dependency>.restart`.
-- Giải thích ai thực hiện việc restart: **Docker Engine/container runtime** hay **Docker Compose CLI**, và sự kiện nào kích hoạt từng cơ chế.
-- Dự đoán hành vi khi một tiến trình container bị lỗi, Docker daemon khởi động lại, hoặc người vận hành chạy `docker compose restart`, `up -d` với cấu hình/image thay đổi.
-- Kết hợp `depends_on.condition: service_healthy`, `depends_on.restart: true` và service-level `restart: unless-stopped` mà không nhầm lẫn vai trò của chúng.
-- Thực hành trên hai service giả lập, đo thời điểm khởi động của container phụ thuộc trước/sau **restart do Compose chủ động** và **restart tự động do Engine**.
-- Hiểu giới hạn của thứ tự khởi động: healthcheck không liên tục “giữ hộ” kết nối và `depends_on` không thay thế cơ chế retry/reconnect của ứng dụng.
-- Chẩn đoán lỗi restart loop, service bị `unhealthy`, kết nối database mất sau khi restart và khác biệt giữa restart container với recreate container.
+- Accurately read two fields sharing the name `restart` at **two different YAML levels**: `services.<service>.restart` and `services.<service>.depends_on.<dependency>.restart`.
+- Explain who performs the restart—**Docker Engine/container runtime** or **Docker Compose CLI**—and which events trigger each mechanism.
+- Predict behavior when a container process fails, the Docker daemon restarts, or an operator runs `docker compose restart` or `up -d` with changed config/images.
+- Combine `depends_on.condition: service_healthy`, `depends_on.restart: true`, and service-level `restart: unless-stopped` without confusing their roles.
+- Practice on two simulated services, measuring dependent container start timestamps before and after **Compose-initiated restarts** versus **Engine-automatic restarts**.
+- Understand the limits of startup ordering: healthchecks do not continuously "hold connections open," and `depends_on` does not replace application-level retry/reconnect mechanisms.
+- Diagnose restart loops, `unhealthy` services, lost database connections after restarts, and the difference between restarting a container and recreating a container.
 
-Bài thuộc chương **Phụ thuộc và thứ tự chạy** của module **DEVOPS_DOCKER_COMPOSE**. Module tập trung sử dụng Docker Compose để khai báo và vận hành ứng dụng nhiều container với service, network, volume, biến môi trường và healthcheck; thực hành dựng stack phát triển hoặc kiểm thử tích hợp có thể tái tạo; quản lý phụ thuộc, secrets, dữ liệu bền vững và sự cố vận hành. Để stack hoạt động ổn định, cần tách bạch **phục hồi từng container** và **phối hợp lifecycle giữa các service**.
+This lesson belongs to the **Dependencies and Startup Order** chapter of the **DEVOPS_DOCKER_COMPOSE** module. The module focuses on using Docker Compose to declare and operate multi-container applications with services, networks, volumes, environment variables, and healthchecks; building reproducible development or integration-testing stacks; and managing dependencies, secrets, persistent data, and operational incidents. For a stack to run reliably, **per-container recovery** must be separated from **cross-service lifecycle coordination**.
 
-## 1. Hai chữ `restart`, hai tầng điều khiển
+## 1. Two `restart` Fields, Two Control Layers
 
-Xét một mô hình API phụ thuộc PostgreSQL:
+Consider an API model depending on PostgreSQL:
 
 ```yaml
 services:
@@ -38,58 +38,58 @@ services:
       retries: 10
 ```
 
-Đây là **ví dụ cấu trúc**, chưa phải một stack chạy được: `example/api:1.0` là image minh họa, PostgreSQL còn cần cấu hình khởi tạo và secret phù hợp. Mục tiêu là thấy có **ba** trường liên quan tới vòng đời:
+This is a **structural example**, not a runnable stack: `example/api:1.0` is an illustrative image, and PostgreSQL still requires proper initialization settings and secrets. The goal is to spot **three** lifecycle-related fields:
 
-1. `services.api.restart: unless-stopped` — **restart policy của container API**, do Docker Engine áp dụng khi container API dừng theo những điều kiện nhất định.
-2. `services.db.restart: unless-stopped` — **restart policy của container DB**, do Docker Engine áp dụng cho chính DB.
-3. `services.api.depends_on.db.restart: true` — **quy tắc phối hợp do Compose xử lý**: khi DB được cập nhật hoặc restart bởi **một thao tác Compose tường minh** phù hợp, Compose cũng restart service API phụ thuộc để ứng dụng thiết lập lại kết nối.
+1. `services.api.restart: unless-stopped` — **the API container's restart policy**, enforced by Docker Engine when the API container stops under specific conditions.
+2. `services.db.restart: unless-stopped` — **the DB container's restart policy**, enforced by Docker Engine for the DB itself.
+3. `services.api.depends_on.db.restart: true` — **a coordination rule handled by Compose**: when the DB is updated or restarted by an appropriate **explicit Compose operation**, Compose also restarts the dependent API service so the app re-establishes connections.
 
-Ba trường này **không thay thế nhau**. Nếu chỉ cấu hình mục 3, bạn chưa hề yêu cầu Docker Engine tự khởi động lại DB sau khi tiến trình DB bị lỗi. Nếu chỉ cấu hình mục 2, bạn chưa hề yêu cầu Compose restart API sau một thao tác bảo trì DB.
+These three fields **do not replace one another**. Configuring only item 3 does not ask Docker Engine to auto-restart the DB after a DB process crash. Configuring only item 2 does not ask Compose to restart the API after a DB maintenance operation.
 
-### 1.1. Sơ đồ trách nhiệm
+### 1.1. Responsibility Diagram
 
 ```text
-                 Người vận hành / CI
-                       |
-                 docker compose
-                       |
-          +------------+-------------+
-          |                          |
-  Restart/update db               Điều phối api
-  bằng lệnh Compose          depends_on.db.restart: true
-          |                          |
-          v                          v
-   Container db                  Container api
-          ^                          ^
-          |                          |
-  Docker Engine theo          Docker Engine theo
-  db.restart policy           api.restart policy
-          |                          |
-  db tự exit/crash            api tự exit/crash
+                  Operator / CI
+                        |
+                  docker compose
+                        |
+           +------------+-------------+
+           |                          |
+   Restart/update db               Coordinate api
+   via Compose CLI          depends_on.db.restart: true
+           |                          |
+           v                          v
+     db container                api container
+           ^                          ^
+           |                          |
+   Docker Engine per           Docker Engine per
+   db.restart policy           api.restart policy
+           |                          |
+    db exits/crashes            api exits/crashes
 ```
 
-- **Engine policy** chủ yếu phản ứng với **trạng thái kết thúc của chính container**.
-- **`depends_on.restart`** chủ yếu phản ứng với **thao tác quản lý dependency do Compose chủ động thực hiện**.
-- `depends_on` còn ảnh hưởng tới **thứ tự tạo/khởi động** service; đó là một trách nhiệm khác với hai cơ chế restart.
+- **Engine policies** primarily react to **the container's own exit state**.
+- **`depends_on.restart`** primarily reacts to **dependency management operations explicitly executed by Compose**.
+- `depends_on` also governs **service creation/startup order**; that is a separate responsibility from both restart mechanisms.
 
-### 1.2. Bảng đối chiếu nhanh
+### 1.2. Quick Comparison Table
 
-| Câu hỏi | `services.api.restart` | `services.api.depends_on.db.restart` |
+| Question | `services.api.restart` | `services.api.depends_on.db.restart` |
 | --- | --- | --- |
-| Kiểu dữ liệu | Policy như `"no"`, `always`, `on-failure`, `unless-stopped`. | Boolean `true` hoặc `false`. |
-| Đặt ở đâu? | Trực tiếp bên trong cấu hình **service `api`**. | Bên trong cấu hình quan hệ phụ thuộc **`api → db`**. |
-| Ai xử lý? | Container runtime / Docker Engine. | Docker Compose điều phối service. |
-| Kích hoạt chính | Container **api** kết thúc theo điều kiện policy. | Dependency **db** được Compose update/restart do một thao tác Compose tường minh. |
-| Container nào được restart? | Chính **api**. | Service phụ thuộc **api**, sau thay đổi ở **db**. |
-| Có phản ứng khi DB tự crash và Engine tự restart DB? | Không, trừ khi bản thân **api** cũng exit. | **Không** — restart tự động do runtime nằm ngoài phạm vi quy tắc này. |
-| Có chờ DB healthy suốt đời của API? | Không. | Không; cần healthcheck/reconnect ở các tầng khác. |
-| Có đổi image/config khi chỉ `docker compose restart`? | Không. | Không; restart các container không phải recreate để nhận cấu hình mới. |
+| Data type | Policy string such as `"no"`, `always`, `on-failure`, `unless-stopped`. | Boolean `true` or `false`. |
+| Where is it placed? | Directly inside the **`api` service** configuration. | Inside the **`api → db`** dependency relationship configuration. |
+| Who handles it? | Container runtime / Docker Engine. | Docker Compose service orchestration. |
+| Primary trigger | Container **api** exits under policy conditions. | Dependency **db** is updated/restarted by an explicit Compose operation. |
+| Which container restarts? | **api** itself. | Dependent service **api**, following a change to **db**. |
+| Reacts when DB crashes and Engine auto-restarts DB? | No, unless **api** itself also exits. | **No** — runtime auto-restarts fall outside this rule's scope. |
+| Keeps waiting for DB healthy throughout API's lifetime? | No. | No; healthchecks/reconnects are needed at other layers. |
+| Applies new image/config on `docker compose restart` alone? | No. | No; restarting containers is not recreating them to apply new config. |
 
-**Cách đọc ngắn nhất:** `restart` ở cấp service mô tả **“container này tự được phục hồi thế nào?”**; `restart: true` ở dưới `depends_on.<tên-dependency>` mô tả **“Compose có restart service phụ thuộc khi chính Compose thay đổi dependency hay không?”**.
+**Shortest reading:** `restart` at the service level answers **"how does this container recover itself?"**; `restart: true` under `depends_on.<dependency-name>` answers **"does Compose restart the dependent service when Compose itself modifies the dependency?"**.
 
-## 2. Restart policy của container: `services.<service>.restart`
+## 2. Container Restart Policies: `services.<service>.restart`
 
-Tại cấp service, Docker Compose hỗ trợ các policy thường dùng:
+At the service level, Docker Compose supports common policies:
 
 ```yaml
 services:
@@ -98,28 +98,28 @@ services:
     restart: on-failure:3
 ```
 
-`example/worker:1.0` là image giả định. Cú pháp `on-failure:3` đặt tối đa số lần thử khởi động lại theo Docker Engine khi tiến trình exit với mã lỗi.
+`example/worker:1.0` is a placeholder image. The `on-failure:3` syntax sets a maximum number of Docker Engine restart attempts when the process exits with a non-zero code.
 
-| Restart policy | Ý nghĩa chính | Trường hợp điển hình |
+| Restart Policy | Main Meaning | Typical Use Case |
 | --- | --- | --- |
-| `restart: "no"` | Không tự restart container sau khi nó dừng; mặc định khi không khai báo policy. | Job một lần, bài thử nghiệm cần quan sát exit code. |
-| `restart: always` | Engine cố duy trì container đang chạy; nếu dừng thủ công, hành vi khi daemon restart khác `unless-stopped`. | Service cần được bật lại khi daemon khởi động, theo chính sách vận hành. |
-| `restart: on-failure` | Tự restart khi tiến trình container kết thúc với **exit code khác 0**. | Worker/job có thể thất bại và cần thử lại. |
-| `restart: "on-failure:3"` | Như `on-failure` nhưng giới hạn số lần thử. | Tránh retry vô hạn một tác vụ thất bại lặp lại. |
-| `restart: unless-stopped` | Tự restart nếu container dừng ngoài ý muốn, **trừ khi người vận hành chủ động dừng**. | Service dev/test hoặc dịch vụ nền dài hạn. |
+| `restart: "no"` | Do not auto-restart the container after it stops; default when omitted. | One-shot jobs, experiments needing exit-code inspection. |
+| `restart: always` | Engine tries to keep the container running; if stopped manually, daemon-restart behavior differs from `unless-stopped`. | Services that must start whenever the daemon starts, per ops policy. |
+| `restart: on-failure` | Auto-restart when the container process exits with a **non-zero exit code**. | Workers/jobs that can fail and should retry. |
+| `restart: "on-failure:3"` | Same as `on-failure`, capped at a retry count. | Avoid infinite retries on a persistently failing task. |
+| `restart: unless-stopped` | Auto-restart if the container stops unexpectedly, **unless manually stopped by an operator**. | Long-running dev/test or background services. |
 
-Một số chi tiết dễ sai:
+Details that often trip people up:
 
-- `restart` ở đây **không phải** tính năng “nếu service khác restart thì mình cũng restart”.
-- `on-failure` dựa trên **exit code của tiến trình chính**. Một kết quả healthcheck `unhealthy` **không tự làm** Docker Engine restart container chỉ vì policy này tồn tại.
-- Với `always`, một container đã được dừng thủ công thường không được restart ngay bởi policy, nhưng có thể được khởi động lại khi Docker daemon restart; với `unless-stopped`, ý định dừng thủ công được giữ qua daemon restart.
-- Với `on-failure`, chỉ khởi động lại daemon không phải lý do tự restart một container đã ngừng trước đó.
-- Docker Engine có các điều kiện áp dụng và backoff: theo tài liệu, restart policy chỉ được theo dõi sau khi container đã khởi động thành công trong khoảng tối thiểu, thường là **10 giây**. Một container lỗi ngay lúc bắt đầu không nhất thiết bị restart đúng như suy luận đơn giản.
-- Policy có thể được điều chỉnh bởi quyền và giới hạn của môi trường container/runtime; cần kiểm tra Docker Engine thực tế.
+- `restart` here **is not** a "if another service restarts, restart me too" feature.
+- `on-failure` depends on **the main process exit code**. An `unhealthy` healthcheck result **does not automatically make** Docker Engine restart the container simply because this policy is set.
+- With `always`, a manually stopped container is normally not restarted immediately by the policy, yet can be started again when the Docker daemon restarts; with `unless-stopped`, manual stop intent is preserved across daemon restarts.
+- With `on-failure`, simply restarting the daemon does not trigger restarting a container that was already stopped earlier.
+- Docker Engine enforces conditions and backoff: per documentation, restart policies are only tracked after a container has started successfully for a minimum duration, typically **10 seconds**. A container failing immediately at launch may not restart exactly as simple intuition suggests.
+- Policies can be affected by container/runtime permissions and limits; verify on your actual Docker Engine.
 
-### 2.1. Chú ý YAML: `"no"` nên được quote
+### 2.1. YAML Note: `"no"` Should Be Quoted
 
-Nên viết:
+Write:
 
 ```yaml
 services:
@@ -129,11 +129,11 @@ services:
     restart: "no"
 ```
 
-Trong một số parser YAML, chuỗi `no` không quote có thể bị hiểu như giá trị boolean theo cách xử lý YAML 1.1. Dùng `"no"` để biểu thị đúng **tên policy**. Những giá trị `always`, `on-failure` và `unless-stopped` là chuỗi, không phải boolean.
+In some YAML parsers, an unquoted `no` may be interpreted as a boolean under YAML 1.1 rules. Use `"no"` to represent the **policy string** accurately. `always`, `on-failure`, and `unless-stopped` are strings, not booleans.
 
-### 2.2. Một policy thuộc về một container
+### 2.2. One Policy Belongs to One Container
 
-Giả sử có hai service:
+Suppose two services exist:
 
 ```yaml
 services:
@@ -146,13 +146,13 @@ services:
     restart: on-failure
 ```
 
-Nếu tiến trình DB bị lỗi và tự restart, **API không bị Engine restart chỉ vì DB restart**. Nó tiếp tục chạy nếu tiến trình API vẫn sống. Nếu API **tự exit** do không thể kết nối database, policy `api.restart: unless-stopped` có thể restart **API** khi bản thân API đã exit. Đây là hệ quả gián tiếp từ lỗi của API, **không phải** sự lan truyền theo đồ thị `depends_on`.
+If the DB process fails and restarts on its own, **the API is not restarted by Engine simply because the DB restarted**. It keeps running as long as the API process stays alive. If the API **itself exits** because it cannot reach the database, `api.restart: unless-stopped` can restart the **API** once the API itself has exited. That is an indirect consequence of the API failing, **not** propagation along the `depends_on` graph.
 
-Nguồn: [Docker Compose services — restart](https://docs.docker.com/reference/compose-file/services/#restart) và [Docker Engine — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/).
+Sources: [Docker Compose services — restart](https://docs.docker.com/reference/compose-file/services/#restart) and [Docker Engine — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/).
 
-## 3. `depends_on.restart: true`: phối hợp qua Compose
+## 3. `depends_on.restart: true`: Coordination via Compose
 
-Docker Compose có cú pháp dài cho `depends_on`:
+Docker Compose provides long syntax for `depends_on`:
 
 ```yaml
 services:
@@ -172,65 +172,65 @@ services:
       retries: 10
 ```
 
-Đọc khối của `api` thành câu:
+Read the `api` block as a sentence:
 
-> “API phụ thuộc DB. Khi khởi động, hãy chờ DB healthy. Nếu DB được **cập nhật hoặc restart bởi một thao tác Compose tường minh**, cũng restart API để ứng dụng có cơ hội tạo lại kết nối.”
+> "API depends on DB. On startup, wait for DB to be healthy. If DB is **updated or restarted by an explicit Compose operation**, restart API as well so the app has a chance to re-establish connections."
 
-**Cụ thể, đây là tùy chọn nằm trên cạnh phụ thuộc `api → db`.** Nó không phải restart policy của `db` và cũng không phải lựa chọn thay thế `api.restart`.
+**Specifically, this option sits on the `api → db` dependency edge.** It is not `db`'s restart policy, nor is it a replacement for `api.restart`.
 
-Theo Compose Specification, tính năng `depends_on.restart` được giới thiệu từ Docker Compose **2.17.0**. Với CLI cũ hơn, hãy kiểm tra khả năng hỗ trợ qua `docker compose version` và `docker compose config --quiet`, không giả định mọi máy đều hiểu cú pháp.
+According to the Compose Specification, `depends_on.restart` was introduced in Docker Compose **2.17.0**. On older CLIs, verify support with `docker compose version` and `docker compose config --quiet` rather than assuming every machine understands the syntax.
 
-### 3.1. Điều gì kích hoạt restart phụ thuộc?
+### 3.1. What Triggers a Dependent Restart?
 
-Những trường hợp điển hình:
+Typical cases:
 
-- Người vận hành chạy `docker compose restart db`, Compose xử lý việc restart DB và có thể restart API phụ thuộc được khai báo `restart: true`.
-- Người vận hành dùng một thao tác Compose làm **cập nhật/tái tạo** service DB theo cấu hình hoặc image mới; Compose có thể restart API để thiết lập lại kết nối theo quan hệ phụ thuộc.
-- Một tác vụ Compose khác chủ động tác động lên service dependency và hỗ trợ việc áp dụng quan hệ restart.
+- An operator runs `docker compose restart db`; Compose processes the DB restart and can restart the dependent API configured with `restart: true`.
+- An operator performs a Compose operation that **updates/recreates** the DB service with a new configuration or image; Compose can restart the API to re-establish connections per the dependency relationship.
+- Another Compose action actively modifies the dependency service and supports applying the restart relationship.
 
-Điều **không** kích hoạt riêng `depends_on.restart: true`:
+What **does not** trigger `depends_on.restart: true` by itself:
 
-- Tiến trình DB tự exit và **Docker Engine** tự restart DB vì `db.restart: on-failure` hay `unless-stopped`.
-- Healthcheck DB chuyển từ `healthy` sang `unhealthy` nhưng tiến trình vẫn chạy.
-- Mạng chập chờn, connection reset, deadlock trong DB hoặc truy vấn thất bại trong lúc DB vẫn sống.
-- Một tiến trình ngoài Compose thực hiện hành động mà Compose CLI không điều phối theo quan hệ phụ thuộc.
+- The DB process exits on its own and **Docker Engine** restarts the DB via `db.restart: on-failure` or `unless-stopped`.
+- The DB healthcheck transitions from `healthy` to `unhealthy` while the process remains running.
+- Network blips, connection resets, DB deadlocks, or query failures while the DB stays alive.
+- An external process outside Compose performs actions that the Compose CLI does not orchestrate along the dependency graph.
 
-**Nói cách khác:** `depends_on.restart` không phải một controller luôn chạy nền để giám sát dependency. Compose thực thi quy tắc trong phạm vi thao tác Compose; Engine restart độc lập sau crash không khiến Compose tự hoạt động ngầm.
+**In other words:** `depends_on.restart` is not a background controller constantly watching dependencies. Compose applies the rule within Compose-driven operations; independent Engine restarts after crashes do not trigger Compose in the background.
 
-### 3.2. Direction: DB được restart → API được restart, không phải ngược lại
+### 3.2. Direction: DB Restarted → API Restarted, Not Vice Versa
 
 ```text
 api --depends_on--> db
 
 api.depends_on.db.restart: true
 
-Thao tác Compose lên db  ------> Có thể restart api
-Thao tác Compose lên api -------> Không vì thế restart db
+Compose action on db  ------> May restart api
+Compose action on api ------> Does not restart db because of this
 ```
 
-Nếu API bị restart do chính API exit, không có quy tắc “restart DB cho đồng bộ”. Nếu DB phụ thuộc một service khác, đó là một cạnh riêng cần định nghĩa và đánh giá theo vòng đời của nó.
+If API restarts because API itself exited, there is no rule saying "restart DB to stay in sync." If DB depends on another service, that is a separate edge to define and evaluate in its own lifecycle.
 
-### 3.3. Tùy chọn `--no-deps` khi restart
+### 3.3. The `--no-deps` Flag on Restart
 
-Lệnh:
+Running:
 
 ```bash
 docker compose restart db
 ```
 
-có thể restart các dependent được cấu hình quan hệ restart tương ứng.
+can restart dependents configured with the corresponding restart relationship.
 
-Nếu bạn **cố ý không muốn** thao tác restart DB kéo theo dependent, Compose CLI có tùy chọn:
+If you **intentionally do not want** restarting the DB to cascade to dependents, the Compose CLI offers:
 
 ```bash
 docker compose restart --no-deps db
 ```
 
-Đây là công cụ vận hành cần dùng có chủ đích. Nó có thể khiến API vẫn giữ kết nối cũ hoặc phải tự reconnect; không dùng bừa chỉ để rút ngắn thời gian bảo trì.
+This is an operational tool to use deliberately. It can leave the API holding stale connections or needing to reconnect on its own; do not use it carelessly just to shorten maintenance time.
 
-### 3.4. `depends_on.restart` không giống `required` hoặc `condition`
+### 3.4. `depends_on.restart` Differs from `required` and `condition`
 
-Cú pháp dài còn có:
+Long syntax also includes:
 
 ```yaml
 depends_on:
@@ -240,25 +240,25 @@ depends_on:
     required: true
 ```
 
-- `condition` quyết định **điều kiện dependency cần thỏa trước khi service phụ thuộc khởi động**.
-- `restart` quyết định **phản ứng với thay đổi/restart dependency do Compose quản lý**.
-- `required` quyết định dependency có bắt buộc hay không; mặc định là `true`. `required: false` hỗ trợ cảnh báo thay vì coi dependency không sẵn sàng là lỗi bắt buộc trong các trường hợp được hỗ trợ. Tính năng này có từ Docker Compose **2.20.0**.
+- `condition` determines **which condition the dependency must meet before the dependent service starts**.
+- `restart` determines **the reaction to Compose-managed updates/restarts on the dependency**.
+- `required` determines whether the dependency is mandatory; default is `true`. `required: false` allows warning instead of treating an unavailable dependency as a hard failure in supported cases. This feature was added in Docker Compose **2.20.0**.
 
-Không suy luận rằng `required: false` hoặc `restart: true` làm dependency biến thành “optional một cách an toàn” cho mọi ứng dụng; code phải biết xử lý khi dependency vắng mặt.
+Do not infer that `required: false` or `restart: true` makes a dependency "safely optional" for every application; the code must still handle the dependency being absent.
 
-Nguồn: [Compose Specification — depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on) và [Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/).
+Sources: [Compose Specification — depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on) and [Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/).
 
-## 4. `depends_on.condition` xử lý khởi động ban đầu, không phải mọi sự cố về sau
+## 4. `depends_on.condition` Handles Initial Startup, Not All Subsequent Failures
 
-Compose hỗ trợ các điều kiện thường dùng:
+Compose supports the standard conditions:
 
-| `condition` | Compose chờ gì lúc khởi động dependent? | Phù hợp khi |
+| `condition` | What Does Compose Wait For on Dependent Startup? | Appropriate When |
 | --- | --- | --- |
-| `service_started` | Dependency container đã được start. | Service sẵn sàng rất nhanh hoặc ứng dụng tự retry. |
-| `service_healthy` | Dependency báo `healthy` theo `healthcheck`. | DB/cache cần thời gian khởi tạo trước khi dependent bắt đầu. |
-| `service_completed_successfully` | Dependency chạy đến kết thúc với exit code thành công. | Migration/init job cần hoàn thành trước khi API chạy. |
+| `service_started` | Dependency container has started. | Service is ready very quickly or the app retries on its own. |
+| `service_healthy` | Dependency reports `healthy` per `healthcheck`. | DB/cache needs initialization time before dependent starts. |
+| `service_completed_successfully` | Dependency runs to completion with a success exit code. | Migration/init job must finish before API runs. |
 
-Ví dụ với DB:
+Example with a DB:
 
 ```yaml
 services:
@@ -278,32 +278,32 @@ services:
       retries: 10
 ```
 
-**Giới hạn:**
+**Limitations:**
 
-1. `service_started` **không** có nghĩa DB đã chấp nhận query.
-2. `service_healthy` có nghĩa **healthcheck được định nghĩa đã thành công**, không chắc toàn bộ nghiệp vụ đã sẵn sàng; ví dụ `pg_isready` không kiểm tra migration, quyền SQL, dữ liệu tham chiếu hay đường kết nối từ API.
-3. `depends_on` bảo đảm thứ tự theo điều kiện khi Compose khởi động/điều phối service, **không liên tục quản lý kết nối** sau khi API đã chạy.
-4. Một container bị `unhealthy` nhưng PID 1 vẫn sống **không tự restart** chỉ nhờ `restart: unless-stopped`.
-5. API cần cơ chế **retry kết nối với backoff, timeout, connection pool revalidation và reconnect** nếu DB mất kết nối trong lúc hệ thống chạy.
+1. `service_started` does **not** mean the DB accepts queries.
+2. `service_healthy` means **the defined healthcheck passed**, not necessarily that all business logic is ready; e.g., `pg_isready` does not check migrations, SQL privileges, seed data, or network paths from the API.
+3. `depends_on` enforces conditional order when Compose starts/orchestrates services, **not continuous connection management** once the API is running.
+4. A container turning `unhealthy` while PID 1 stays alive **does not auto-restart** solely due to `restart: unless-stopped`.
+5. The API needs **connection retries with backoff, timeouts, connection pool revalidation, and reconnect logic** if the DB drops during runtime.
 
-### 4.1. `restart` không làm healthcheck “khỏi cần”
+### 4.1. `restart` Does Not Make a Healthcheck "Unnecessary"
 
-Nếu chỉ có:
+With only:
 
 ```yaml
 depends_on:
   - db
 ```
 
-Compose biết thứ tự start nhưng không nhất thiết chờ DB thực sự sẵn sàng. Thêm `restart: true` không thay chức năng `service_healthy`.
+Compose knows start order yet does not necessarily wait for the DB to be truly ready. Adding `restart: true` does not replace `service_healthy`.
 
-Ngược lại, thêm `condition: service_healthy` cũng không tự cấp policy restart sau khi một container tự crash.
+Conversely, adding `condition: service_healthy` does not automatically grant a restart policy after a container crashes on its own.
 
-**Thiết kế hợp lý** có thể cần cả ba: startup gating bằng healthcheck, phối hợp restart khi Compose chủ động cập nhật dependency và runtime restart policy cho từng container. Còn khả năng reconnect khi DB mất kết nối vẫn phải thuộc trách nhiệm của ứng dụng.
+A **sound design** may need all three: healthcheck startup gating, coordinated restart when Compose explicitly updates dependencies, and per-container runtime restart policies. Meanwhile, reconnecting after DB loss remains the application's responsibility.
 
-## 5. Bảng tình huống: cái gì thực sự restart?
+## 5. Scenario Table: What Actually Restarts?
 
-Giả sử:
+Assume:
 
 ```yaml
 services:
@@ -320,26 +320,26 @@ services:
     restart: on-failure
 ```
 
-Hai image ở đây là placeholder; bảng dựa trên logic lifecycle, không cần chạy image thật.
+Both images are placeholders; the table relies on lifecycle semantics without needing runnable images.
 
-| Sự kiện | DB | API | Cơ chế quyết định |
+| Event | DB | API | Deciding Mechanism |
 | --- | --- | --- | --- |
-| `docker compose up -d` lần đầu | Được tạo/start trước API. | Start sau khi DB đáp ứng `condition`. | `depends_on` startup order/condition. |
-| DB exit với mã lỗi, Engine policy khởi động lại DB | Có thể restart. | **Không tự restart theo `depends_on.restart`**. | `db.restart`, không có cascade Compose. |
-| API exit bất thường | Không vì API exit. | Có thể tự restart do `api.restart`. | Runtime policy **của API**. |
-| DB còn sống nhưng healthcheck `unhealthy` | Không tự restart chỉ bởi healthcheck. | Không tự restart chỉ bởi healthcheck DB. | Health status không phải restart event. |
-| `docker compose restart db` | Restart do Compose. | Có thể restart vì `depends_on.db.restart: true`. | Compose-controlled dependency restart. |
-| `docker compose restart --no-deps db` | Restart DB. | Không restart vì cạnh dependency bị bỏ qua trong thao tác này. | Cờ vận hành `--no-deps`. |
-| `docker compose restart api` | Không bắt buộc restart. | Restart API. | Restart service được chỉ định; chiều phụ thuộc không đảo ngược. |
-| `docker compose up -d` sau khi cập nhật image/config DB | Có thể recreate DB. | Có thể restart/recreate tùy mức thay đổi và quan hệ dependency. | Compose update/recreate, cần đọc log/IDs thực tế. |
-| `docker compose restart api` sau khi sửa `environment` của API trong YAML | Không liên quan. | Restart container nhưng **không nhận giá trị environment mới**. | Restart khác recreate. |
-| `docker compose down` | Bị dừng/xóa theo project. | Bị dừng/xóa theo project. | Dọn lifecycle của Compose, không phải Engine tự restart lại container đã xóa. |
+| Initial `docker compose up -d` | Created/started before API. | Starts after DB satisfies `condition`. | `depends_on` startup order/condition. |
+| DB exits with error code, Engine policy restarts DB | May restart. | **Does not auto-restart via `depends_on.restart`**. | `db.restart`, no Compose cascade. |
+| API exits abnormally | Unaffected by API exit. | May auto-restart via `api.restart`. | Runtime policy **of the API**. |
+| DB stays alive while healthcheck is `unhealthy` | Does not auto-restart solely from healthcheck. | Does not auto-restart solely from DB healthcheck. | Health status is not a restart event. |
+| `docker compose restart db` | Restarted by Compose. | May restart due to `depends_on.db.restart: true`. | Compose-controlled dependency restart. |
+| `docker compose restart --no-deps db` | DB restarts. | Does not restart because dependency edge is skipped in this action. | Operational `--no-deps` flag. |
+| `docker compose restart api` | Does not need to restart. | Restarts API. | Targeted service restart; dependency direction does not reverse. |
+| `docker compose up -d` after updating DB image/config | May recreate DB. | May restart/recreate depending on change scope and dependency edge. | Compose update/recreate; inspect actual logs/IDs. |
+| `docker compose restart api` after editing API `environment` in YAML | Unrelated. | Restarts container yet **does not pick up new environment values**. | Restart differs from recreate. |
+| `docker compose down` | Stopped/removed for project. | Stopped/removed for project. | Compose lifecycle teardown, not Engine restarting removed containers. |
 
-**Không đọc bảng thành lời hứa rằng mỗi lệnh luôn tạo một container mới.** Restart thường giữ container ID, còn recreate tạo container khác. Điều này quan trọng khi kiểm tra bằng `docker inspect` và log.
+**Do not read the table as a promise that every command creates a brand-new container.** Restart generally keeps the container ID, while recreate produces a new container. This matters when checking with `docker inspect` and logs.
 
-## 6. Ví dụ thực tế: API + PostgreSQL với cấu hình an toàn
+## 6. Practical Example: API + PostgreSQL with Safe Configuration
 
-Dưới đây là mô hình Compose sát hơn với stack phát triển/kiểm thử tích hợp:
+Below is a Compose model closer to a real development/integration-testing stack:
 
 ```yaml
 name: api-db-example
@@ -392,41 +392,41 @@ secrets:
     file: ./secrets/db-password.txt
 ```
 
-Ví dụ có hai điều kiện thực thi **chưa được cung cấp trong bài**: image `example/api:1.0` phải tồn tại và thực sự kết nối DB, còn file `./secrets/db-password.txt` phải được cấp an toàn ngoài Git. Không chạy nguyên file trên môi trường production.
+This example has two runtime prerequisites **not provided in the lesson**: the `example/api:1.0` image must exist and actively connect to the DB, and `./secrets/db-password.txt` must be provisioned securely outside Git. Do not run the file as-is in production.
 
-### 6.1. Vai trò của từng lớp
+### 6.1. Role of Each Layer
 
-- **Network:** API gọi DB qua tên service `db` và cổng **nội bộ** `5432`, không cần publish cổng database ra host.
-- **Secret:** PostgreSQL nhận đường dẫn `/run/secrets/db_password`, không nhúng mật khẩu thật trong Compose YAML.
-- **Volume:** `db_data` giữ dữ liệu PostgreSQL 16 qua việc tái tạo container, miễn là đường dẫn/version/volume đúng.
-- **Healthcheck:** giúp Compose chờ DB `healthy` khi cần khởi động API.
-- **`depends_on.db.restart: true`:** khi Compose chủ động bảo trì/cập nhật DB theo thao tác phù hợp, Compose restart API để ứng dụng có cơ hội kết nối lại.
-- **`restart: unless-stopped` của API và DB:** Engine xử lý trường hợp một trong hai tiến trình kết thúc ngoài ý muốn; **không** lan restart tự động sang service còn lại.
+- **Network:** API calls DB via service name `db` and **internal** port `5432`, without publishing the database port to the host.
+- **Secret:** PostgreSQL receives `/run/secrets/db_password`, avoiding embedding real passwords in Compose YAML.
+- **Volume:** `db_data` persists PostgreSQL 16 data across container recreation, provided paths/versions/volumes match.
+- **Healthcheck:** lets Compose wait for the DB to become `healthy` before starting the API.
+- **`depends_on.db.restart: true`:** when Compose performs supported maintenance/updates on the DB, Compose restarts the API so the application gets a chance to reconnect.
+- **`restart: unless-stopped` on API and DB:** Engine handles unexpected exits of either individual process; it **does not** automatically cascade restarts to the other service.
 
-### 6.2. Lựa chọn policy theo ứng dụng
+### 6.2. Choosing Policies per Application
 
-Không phải mọi service đều nên `restart: unless-stopped`:
+Not every service should use `restart: unless-stopped`:
 
-- API/web server chạy dài hạn có thể dùng `unless-stopped` hoặc `on-failure` tùy kỳ vọng vận hành.
-- Worker xử lý queue cần đánh giá **idempotency**, ack/retry semantics và tác động khi restart trong lúc đang xử lý job.
-- Migration/job một lần thường cần kết thúc thành công, không nên bị ép restart vô hạn chỉ vì policy `always`.
-- Database cần volume, backup và shutdown đúng cách; restart policy **không phải** kế hoạch khôi phục dữ liệu.
+- Long-running API/web servers can use `unless-stopped` or `on-failure` depending on operational expectations.
+- Queue workers require evaluating **idempotency**, ack/retry semantics, and the impact of restarting mid-job.
+- One-shot migrations/jobs typically need to exit cleanly rather than being forced into infinite restarts by `always`.
+- Databases need volumes, backups, and proper shutdown; restart policies **are not** a data recovery plan.
 
-Một policy quá mạnh có thể tạo vòng lặp container restart liên tục, che giấu lỗi config/secret và làm đầy log. Chọn policy sau khi hiểu đặc điểm tiến trình.
+An overly aggressive policy can create tight container restart loops, hide config/secret mistakes, and flood logs. Choose policies after understanding process behavior.
 
-## 7. Bài thực hành: chứng minh hai cơ chế restart khác nhau
+## 7. Hands-On Lab: Proving the Two Restart Mechanisms Differ
 
-Lab dùng **hai container Alpine** để tránh phụ thuộc database thật và secrets. `upstream` giả lập dependency có thể “tự crash” bằng cách phát hiện một file marker; `consumer` giả lập API và chỉ in một dòng mỗi khi tiến trình chính bắt đầu.
+The lab uses **two Alpine containers** to avoid depending on a real database and secrets. `upstream` simulates a dependency capable of "self-crashing" upon detecting a marker file; `consumer` simulates an API and simply prints a line every time its main process starts.
 
-Mục tiêu quan sát:
+Observation goals:
 
-1. Khi **Compose chủ động restart upstream**, consumer cũng được restart do `depends_on.restart: true`.
-2. Khi **upstream tự exit mã lỗi** và **Docker Engine** tự restart nó theo policy `on-failure`, consumer **không bị restart chỉ vì cạnh phụ thuộc**.
-3. Nếu cần policy tự phục hồi cho bản thân consumer, phải đặt `services.consumer.restart`.
+1. When **Compose explicitly restarts `upstream`**, `consumer` also restarts due to `depends_on.restart: true`.
+2. When **`upstream` exits with an error code** and **Docker Engine** auto-restarts it per `on-failure`, `consumer` **does not restart merely because of the dependency edge**.
+3. If self-recovery is needed for `consumer` itself, you must set `services.consumer.restart`.
 
-### 7.1. Tạo một file Compose riêng cho lab
+### 7.1. Create a Dedicated Compose File for the Lab
 
-Tạo thư mục `restart-semantics-lab` và tệp `compose.yaml`:
+Create directory `restart-semantics-lab` and file `compose.yaml`:
 
 ```yaml
 name: restart-semantics-lab
@@ -470,21 +470,21 @@ services:
         restart: true
 ```
 
-**Phân tích YAML:**
+**YAML breakdown:**
 
-- `upstream.restart: "on-failure:3"` là **container policy** cho tiến trình `upstream`, chỉ áp dụng khi tiến trình kết thúc với exit code lỗi và theo giới hạn retry của Engine.
-- `consumer.restart: unless-stopped` là **container policy riêng** của `consumer`, không liên quan đến việc upstream exit nếu consumer vẫn chạy.
-- `consumer.depends_on.upstream.restart: true` yêu cầu Compose restart `consumer` sau một thao tác Compose tường minh restart/update `upstream`.
-- `condition: service_healthy` chờ healthcheck của upstream thành công **khi Compose tạo/start consumer**.
-- File `/tmp/ready` là tín hiệu sức khỏe giả lập, không kiểm tra ứng dụng mạng thực.
-- File `/tmp/fail-once` được dùng để cố ý cho tiến trình upstream exit `42`, sau đó bị xóa trước khi exit để tránh crash lặp.
-- `consumer` in `consumer-boot` mỗi lần khởi động tiến trình chính rồi ngủ đủ lâu để quan sát.
+- `upstream.restart: "on-failure:3"` is a **container policy** for `upstream`'s process, applying only when the process exits with a non-zero code within Engine retry limits.
+- `consumer.restart: unless-stopped` is `consumer`'s **own container policy**, unrelated to `upstream` exiting as long as `consumer` keeps running.
+- `consumer.depends_on.upstream.restart: true` instructs Compose to restart `consumer` after an explicit Compose operation restarts/updates `upstream`.
+- `condition: service_healthy` waits for upstream's healthcheck to pass **when Compose creates/starts consumer**.
+- `/tmp/ready` is a simulated health signal, not a real network application check.
+- `/tmp/fail-once` intentionally makes upstream exit `42`, and is deleted before exiting to avoid repeated crashes.
+- `consumer` prints `consumer-boot` each time its main process starts and sleeps long enough to observe.
 
-**Giới hạn lab:** đây là ví dụ mô phỏng. Trong production, cần healthcheck thực sự kiểm tra readiness, không chỉ sự tồn tại của file.
+**Lab limitation:** this is a simulated example. In production, real healthchecks must test actual readiness, not just file existence.
 
-### 7.2. Kiểm tra cấu hình trước runtime
+### 7.2. Validate Configuration Before Runtime
 
-Trong thư mục lab:
+In the lab directory:
 
 ```bash
 docker compose version
@@ -494,15 +494,15 @@ docker compose config --services
 docker compose config
 ```
 
-Tìm trong output:
+Verify in the output:
 
-- `upstream.restart` là `on-failure:3`.
-- `consumer.restart` là `unless-stopped`.
-- Bên trong `consumer.depends_on.upstream` có `condition: service_healthy` và `restart: true`.
+- `upstream.restart` is `on-failure:3`.
+- `consumer.restart` is `unless-stopped`.
+- Inside `consumer.depends_on.upstream`, both `condition: service_healthy` and `restart: true` are present.
 
-Nếu CLI quá cũ, hãy cập nhật Compose theo chính sách máy trước khi làm lab. `depends_on.restart` được hỗ trợ từ Compose **2.17.0**.
+If your CLI is too old, upgrade Compose per machine policy before running the lab. `depends_on.restart` has been supported since Compose **2.17.0**.
 
-### 7.3. Start hai service và quan sát log ban đầu
+### 7.3. Start Both Services and Inspect Initial Logs
 
 ```bash
 docker compose up -d
@@ -510,38 +510,38 @@ docker compose ps
 docker compose logs --tail=20 upstream consumer
 ```
 
-Kỳ vọng:
+Expect:
 
-- `upstream` khởi động trước.
-- Sau khi `upstream` healthy, `consumer` được start.
-- Log `consumer` chứa **một dòng `consumer-boot`** cho lần start đầu.
-- Log `upstream` chứa `upstream-boot`.
+- `upstream` starts first.
+- Once `upstream` is healthy, `consumer` starts.
+- `consumer` logs show **one `consumer-boot` line** for the initial start.
+- `upstream` logs show `upstream-boot`.
 
-Không nên suy luận thứ tự từ **độ chính xác timestamp log** nếu hai thao tác diễn ra gần nhau; `condition: service_healthy` mới là quy tắc được khai báo.
+Do not infer ordering strictly from **log timestamp precision** when two events happen close together; `condition: service_healthy` is the declared rule.
 
-### 7.4. Lưu thời điểm container consumer bắt đầu
+### 7.4. Record the Consumer Container's Start Time
 
-Có thể xem metadata `StartedAt` của container để biết nó có thực sự restart.
+You can inspect the container's `StartedAt` metadata to tell whether it actually restarted.
 
-Trên Bash Linux/macOS/WSL:
+On Linux/macOS/WSL Bash:
 
 ```bash
 docker inspect --format '{{.State.StartedAt}}' \
   "$(docker compose ps -q consumer)"
 ```
 
-Trên PowerShell có thể dùng:
+On PowerShell, you can use:
 
 ```powershell
 $consumerId = docker compose ps -q consumer
 docker inspect --format '{{.State.StartedAt}}' $consumerId
 ```
 
-Ghi lại thời điểm ban đầu **bằng ghi chú**, không cần tạo file mới trong repo. Có thể xem cả `docker compose logs --tail=30 consumer`. Docker Engine sẽ giữ container ID nếu chỉ restart **cùng container**; `StartedAt` mới là dấu hiệu hữu ích cho việc restart.
+Jot down the initial timestamp **in your notes**—no need to create a new file in the repo. You can also view `docker compose logs --tail=30 consumer`. Docker Engine keeps the same container ID when merely restarting **the same container**; `StartedAt` is the helpful indicator of a restart.
 
-### 7.5. Tình huống A — Compose chủ động restart dependency
+### 7.5. Scenario A — Compose Explicitly Restarts the Dependency
 
-Chạy:
+Run:
 
 ```bash
 docker compose restart upstream
@@ -549,129 +549,129 @@ docker compose ps
 docker compose logs --tail=30 upstream consumer
 ```
 
-Theo quan hệ `consumer.depends_on.upstream.restart: true`, Compose xử lý restart `upstream` và cũng restart `consumer` để nó khởi động lại sau thao tác trên dependency.
+Because of `consumer.depends_on.upstream.restart: true`, Compose restarts `upstream` and also restarts `consumer` so it reboots after the dependency operation.
 
-**Kỳ vọng quan sát:**
+**Expected observations:**
 
-- `upstream` có thêm lần `upstream-boot`.
-- `consumer` có thêm lần `consumer-boot`.
-- `StartedAt` của `consumer` thay đổi so với giá trị đã ghi trước đó.
-- Container ID của consumer có thể giữ nguyên vì đây là **restart**, không bắt buộc recreate.
+- `upstream` logs another `upstream-boot`.
+- `consumer` logs another `consumer-boot`.
+- `consumer`'s `StartedAt` changes compared to the value recorded earlier.
+- `consumer`'s container ID may stay the same because this is a **restart**, not necessarily a recreate.
 
-Hãy gọi lại lệnh xem `StartedAt`:
+Check `StartedAt` again:
 
 ```bash
 docker inspect --format '{{.State.StartedAt}}' \
   "$(docker compose ps -q consumer)"
 ```
 
-Đây là bằng chứng riêng cho **Compose-controlled restart cascade**. Trong cấu hình này, consumer được restart **không phải vì tiến trình của nó lỗi**, mà vì Compose chủ động restart dependency.
+This is direct evidence of a **Compose-controlled restart cascade**. In this configuration, consumer restarted **not because its own process failed**, but because Compose explicitly restarted the dependency.
 
-### 7.6. Tình huống B — Upstream tự exit, Docker Engine tự restart
+### 7.6. Scenario B — Upstream Exits on Its Own, Docker Engine Auto-Restarts It
 
-Trước khi giả lập lỗi, để upstream hoạt động ổn định trong trạng thái running sau một lần khởi động thành công; trên Docker Engine, restart policy có điều kiện giám sát container đã chạy thành công, thường sau tối thiểu khoảng **10 giây**. Không nên tạo crash ngay khoảnh khắc container vừa start rồi kết luận chính sách không hoạt động.
+Before simulating the error, let `upstream` run stably in the running state after a successful boot; on Docker Engine, restart policies enforce minimum uptime tracking before qualifying—typically at least around **10 seconds**. Do not trigger a crash the instant a container boots and assume the policy failed.
 
-Ghi lại `StartedAt` hiện tại của `consumer` như ở bước trên.
+Record `consumer`'s current `StartedAt` as in the earlier step.
 
-Sau đó **từ chính upstream container**, tạo marker yêu cầu tiến trình chính exit:
+Then, **inside the upstream container**, create the marker requesting the main process to exit:
 
 ```bash
 docker compose exec -T upstream sh -c 'touch /tmp/fail-once'
 ```
 
-Vòng lặp của upstream phát hiện file, xóa nó, in `upstream-exit-42` rồi kết thúc với exit code `42`. Docker Engine thấy lỗi và có thể restart **chính upstream** theo `restart: "on-failure:3"`.
+Upstream's loop detects the file, removes it, prints `upstream-exit-42`, and exits with code `42`. Docker Engine sees the error and restarts **upstream itself** per `restart: "on-failure:3"`.
 
-Quan sát:
+Inspect:
 
 ```bash
 docker compose ps
 docker compose logs --tail=40 upstream consumer
 ```
 
-Kỳ vọng khi Engine đã xử lý tự phục hồi:
+Expect once Engine completes self-recovery:
 
-- `upstream` có thêm `upstream-boot` sau `upstream-exit-42`.
-- `consumer` **không tự có thêm `consumer-boot` chỉ vì upstream được Engine restart**.
-- `StartedAt` của `consumer` vẫn như trước tình huống B, miễn là bản thân consumer không lỗi và không có lệnh Compose khác tác động tới nó.
+- `upstream` shows a new `upstream-boot` after `upstream-exit-42`.
+- `consumer` **does not gain an extra `consumer-boot` merely because Engine restarted upstream**.
+- `consumer`'s `StartedAt` remains identical to before Scenario B, provided consumer itself did not error and no other Compose command touched it.
 
-Có thể kiểm tra số lần restart của upstream từ Docker Engine:
+You can check upstream's restart count from Docker Engine:
 
 ```bash
 docker inspect --format '{{.RestartCount}}' \
   "$(docker compose ps -q upstream)"
 ```
 
-Nếu kiểm tra quá nhanh, bạn có thể thấy upstream đang tạm ở trạng thái exited/restarting; đọc lại `docker compose ps`/`logs` sau khi Engine hoàn thành thao tác. **Không chạy `docker compose up -d` giữa bước tạo lỗi và bước ghi nhận kết quả** vì một thao tác Compose chủ động có thể làm thay đổi quan sát.
+If you check too fast, you may briefly see upstream in `exited` or `restarting`; re-check `docker compose ps`/`logs` once Engine finishes. **Do not run `docker compose up -d` between triggering the error and recording the result**, as an explicit Compose operation would alter the observation.
 
-**Kết luận của lab:** `upstream.restart` phục hồi upstream, còn `consumer.depends_on.upstream.restart` không tự cascade khi upstream được Engine restart.
+**Lab conclusion:** `upstream.restart` recovers upstream, whereas `consumer.depends_on.upstream.restart` does not automatically cascade when Engine restarts upstream.
 
-### 7.7. Tình huống C — Dùng `--no-deps` khi restart dependency
+### 7.7. Scenario C — Using `--no-deps` When Restarting the Dependency
 
-Thử:
+Try:
 
 ```bash
 docker compose restart --no-deps upstream
 docker compose logs --tail=30 upstream consumer
 ```
 
-Kỳ vọng upstream restart, nhưng consumer không được restart theo quan hệ phụ thuộc bởi lệnh đã yêu cầu **không tác động đến dependents**.
+Expect upstream to restart while consumer does not restart along the dependency edge because the command requested **not affecting dependents**.
 
-Dùng tùy chọn này khi đã hiểu tác động của việc giữ consumer đang chạy trong lúc dependency bị restart. Với API/database thật, consumer phải có cơ chế reconnect, nếu không các kết nối cũ có thể không còn dùng được.
+Use this option when you understand the impact of keeping consumer alive while its dependency restarts. With a real API/database, consumer must implement reconnect logic, or stale connections will fail.
 
-### 7.8. Tình huống D — Consumer tự lỗi sẽ do policy riêng quyết định
+### 7.8. Scenario D — Consumer's Own Failures Are Governed by Its Own Policy
 
-Mẫu `consumer.restart: unless-stopped` áp dụng **cho chính consumer** nếu tiến trình của nó kết thúc ngoài ý muốn. Để kiểm tra một cách có kiểm soát, thay `consumer.command` trong **lab riêng** thành một script có lệnh exit có chủ đích và quan sát `RestartCount`. Không cần làm điều đó để chứng minh `depends_on.restart`.
+`consumer.restart: unless-stopped` applies **to consumer itself** if its process exits unexpectedly. To test this safely, edit `consumer.command` in a **separate lab** to a script with an intentional exit and observe `RestartCount`. That is unnecessary for demonstrating `depends_on.restart`.
 
-Không thử bằng cách kill container/ngắt daemon của những stack có dữ liệu thật. Trong lab hiện tại, hai container không chứa database hay secrets.
+Do not test by killing containers or stopping daemons on stacks holding real data. In this lab, neither container has a database or secrets.
 
-### 7.9. Dọn lab
+### 7.9. Cleaning Up the Lab
 
 ```bash
 docker compose down
 ```
 
-Lab không khai báo named volume, vì vậy không cần `down -v`. `down` xóa các container của project; restart policy của Engine **không tạo lại container đã bị Compose xóa**. Nếu thực hành trên project khác có volume dữ liệu bền vững, tránh `down -v` khi không muốn mất dữ liệu.
+The lab declares no named volumes, so `down -v` is unnecessary. `down` deletes project containers; Engine restart policies **do not recreate containers deleted by Compose**. When practicing on other projects with persistent data volumes, avoid `down -v` when preserving data.
 
-## 8. Đọc trạng thái nào để kết luận đúng?
+## 8. Which Signals Should You Inspect to Draw the Right Conclusion?
 
-Không phải lúc nào tên container đổi hoặc không đổi cũng giúp xác định sự kiện.
+Container names changing or staying the same does not always tell the whole story.
 
-| Tín hiệu | Giải thích | Giới hạn |
+| Signal | Explanation | Limitations |
 | --- | --- | --- |
-| `docker compose ps` | Trạng thái service/container, healthcheck nếu có. | Ảnh chụp thời điểm hiện tại, có thể bỏ lỡ restart rất nhanh. |
-| `docker compose logs --timestamps` | Dòng log boot, thời gian, lỗi của ứng dụng. | Phụ thuộc chương trình có in log chính xác hay không. |
-| `docker compose ps -q api` | ID của container đang được Compose quản lý. | Container **restart** có thể giữ ID; **recreate** thay ID. |
-| `docker inspect --format '{{.State.StartedAt}}' <id>` | Thời điểm container được start lần gần nhất. | Cần chọn đúng container ID và Docker context. |
-| `docker inspect --format '{{.RestartCount}}' <id>` | Bộ đếm restart của container theo Docker Engine. | Có thể không phản ánh cùng cách đối với mọi thao tác Compose recreate; reset khi container mới được tạo. |
-| `docker inspect --format '{{json .HostConfig.RestartPolicy}}' <id>` | Policy restart mà Engine nhận cho container. | Không thể hiện `depends_on.restart` vì quan hệ đó do Compose xử lý. |
-| `docker compose config` | Cấu hình Compose hiệu lực, bao gồm policy và quan hệ depends_on. | Không chứng minh runtime đã thực thi một lần restart. |
+| `docker compose ps` | Service/container status, healthcheck if present. | Point-in-time snapshot; can miss very fast restarts. |
+| `docker compose logs --timestamps` | Boot lines, timestamps, app errors. | Depends on whether the program logs accurately. |
+| `docker compose ps -q api` | ID of the container currently managed by Compose. | Container **restart** can preserve ID; **recreate** changes ID. |
+| `docker inspect --format '{{.State.StartedAt}}' <id>` | Timestamp when the container last started. | Requires picking the right container ID and Docker context. |
+| `docker inspect --format '{{.RestartCount}}' <id>` | Docker Engine's restart counter for the container. | May not increment across Compose recreate actions; resets on new containers. |
+| `docker inspect --format '{{json .HostConfig.RestartPolicy}}' <id>` | Restart policy Engine received for the container. | Does not show `depends_on.restart`, as Compose handles that. |
+| `docker compose config` | Effective Compose config, including policies and `depends_on`. | Does not prove runtime executed a restart. |
 
-**Kết hợp hai lớp bằng chứng:** dùng `docker compose config` để biết **đã khai báo gì**, sau đó dùng logs/`StartedAt`/`RestartCount` để biết **đã xảy ra gì**. Tránh kết luận chỉ từ câu “container vẫn Up”.
+**Combine two layers of evidence:** use `docker compose config` to see **what was declared**, then use logs/`StartedAt`/`RestartCount` to see **what actually happened**. Avoid concluding anything from "container is still Up" alone.
 
-### 8.1. Kiểm tra policy thực tế trên Engine
+### 8.1. Checking the Actual Policy on Engine
 
-Với Bash:
+With Bash:
 
 ```bash
 docker inspect --format '{{json .HostConfig.RestartPolicy}}' \
   "$(docker compose ps -q upstream)"
 ```
 
-Trong lab, bạn kỳ vọng thấy restart policy tên `on-failure` và giới hạn retry tương ứng. Đây là cấu hình **Engine nhận**, khác với quan hệ `consumer.depends_on.upstream.restart: true` vốn nằm ở mô hình Compose.
+In the lab, expect to see restart policy name `on-failure` and the matching retry limit. This is the configuration **Engine receives**, distinct from the `consumer.depends_on.upstream.restart: true` relationship sitting in the Compose model.
 
-Có thể kiểm tra quan hệ phụ thuộc bằng:
+You can check dependency relationships with:
 
 ```bash
 docker compose config
 ```
 
-Tuy nhiên, trên project có mật khẩu/biến nhạy cảm, **không in full config ra CI log công khai**. Dùng `docker compose config --quiet` khi chỉ cần validation, hoặc kiểm tra một cách có kiểm soát.
+However, on projects with passwords/sensitive variables, **do not print full config into public CI logs**. Use `docker compose config --quiet` when only validation is needed, or inspect in a controlled manner.
 
-## 9. Restart không phải recreate, và cả hai không tự giải quyết lỗi kết nối
+## 9. Restart Is Not Recreate, and Neither Fixes Connection Bugs by Itself
 
-### 9.1. Lệnh `restart` không áp dụng thay đổi YAML mới
+### 9.1. `restart` Does Not Apply New YAML Changes
 
-Giả sử bạn sửa:
+Suppose you edit:
 
 ```yaml
 services:
@@ -680,103 +680,103 @@ services:
       FEATURE_FLAG: "enabled"
 ```
 
-rồi chạy:
+and then run:
 
 ```bash
 docker compose restart api
 ```
 
-Theo tài liệu Compose CLI, lệnh `restart` **không tạo lại container với cấu hình mới**, nên `FEATURE_FLAG` vừa thêm không tự có hiệu lực. Cần dùng thao tác `up` thích hợp để Compose so sánh và recreate container khi cấu hình hoặc image thay đổi:
+Per Compose CLI documentation, `restart` **does not recreate the container with new configuration**, so the newly added `FEATURE_FLAG` does not take effect automatically. Use an appropriate `up` command so Compose compares and recreates containers when configuration or images change:
 
 ```bash
 docker compose up -d api
 ```
 
-Tương tự, đổi file Compose để thêm `depends_on.restart: true` rồi chỉ gọi `restart` không có nghĩa một container đã chạy được “cập nhật” các thuộc tính runtime mới giống như recreate; cần xác minh mô hình và trạng thái bằng workflow `config` → `up` tương ứng.
+Similarly, editing a Compose file to add `depends_on.restart: true` and merely running `restart` does not mean a running container gets "updated" with new runtime attributes like a recreate would; verify the model and state with a `config` → `up` workflow.
 
-### 9.2. Restart chỉ tạo cơ hội kết nối lại, không bảo đảm thành công
+### 9.2. Restart Only Creates an Opportunity to Reconnect, Not a Guarantee
 
-Khi DB restart:
+When the DB restarts:
 
-- Các TCP connection cũ có thể bị cắt.
-- API có thể giữ kết nối trong pool không còn hợp lệ.
-- Một API được Compose restart có thể khởi động khi DB chưa sẵn sàng xử lý mọi request nghiệp vụ.
-- Một API không được Compose restart vì đây là sự cố runtime vẫn phải tự reconnect.
+- Existing TCP connections can be severed.
+- The API may keep invalid connections in its pool.
+- An API restarted by Compose might launch before the DB is ready for all business requests.
+- An API not restarted by Compose during a runtime failure still has to reconnect on its own.
 
-Do đó code API nên có timeout, retry có backoff, xử lý lỗi giao dịch/connection pool và cơ chế health/readiness riêng. Không dùng restart policy như cách duy nhất để “chữa” kết nối database.
+Therefore, API code should implement timeouts, backoff retries, transaction/connection-pool error handling, and dedicated health/readiness mechanisms. Do not rely on restart policies as the sole way to "fix" database connections.
 
-### 9.3. Bảo toàn volume không đồng nghĩa bảo toàn kết nối
+### 9.3. Preserving Volumes Does Not Preserve Connections
 
-`docker compose restart db` thường giữ container ID và named volume, nhưng socket client đang kết nối có thể bị ngắt. `docker compose up -d --force-recreate db` có thể tạo container ID mới mà vẫn dùng named volume cũ.
+`docker compose restart db` typically keeps the container ID and named volume, yet active client sockets can still drop. `docker compose up -d --force-recreate db` can create a new container ID while reusing the existing named volume.
 
-Nếu ứng dụng lưu dữ liệu trong database, phải kết hợp đúng named volume, backup, chính sách migration, thứ tự khởi động và cơ chế reconnect; `restart` ở bất kỳ cấp nào **không thay thế** những bảo đảm về dữ liệu.
+If the application stores data in a database, combine proper named volumes, backups, migration policies, startup ordering, and reconnection logic; `restart` at any level **does not replace** data guarantees.
 
-## 10. Khi nào nên bật `depends_on.restart: true`?
+## 10. When Should You Enable `depends_on.restart: true`?
 
-Có thể cân nhắc trong các trường hợp:
+Consider it in scenarios such as:
 
-- Một API không thể tự thiết lập lại connection pool đáng tin cậy và cần **restart có điều phối** sau khi người vận hành chủ động restart database trong môi trường dev/test.
-- Một service đọc cấu hình từ dependency lúc startup và cần nạp lại sau khi Compose **cập nhật dependency**.
-- Một stack tích hợp cần một quy tắc lifecycle rõ ràng khi CI thay thế mock server hoặc service nền do Compose quản lý.
+- An API cannot reliably re-establish its connection pool on its own and needs a **coordinated restart** whenever an operator explicitly restarts the database in dev/test environments.
+- A service reads configuration from a dependency at startup and needs to reload after Compose **updates that dependency**.
+- An integration stack needs explicit lifecycle rules when CI swaps a mock server or Compose-managed backing service.
 
-Không nên bật một cách máy móc khi:
+Avoid enabling it blindly when:
 
-- Dependency thay đổi thường xuyên nhưng consumer hỗ trợ reconnect/hot reload tốt và restart không cần thiết.
-- Consumer đang xử lý tác vụ dài, job có side effect, transaction quan trọng hoặc kết nối người dùng kéo dài; restart không cần thiết có thể gây gián đoạn.
-- Sự cố chính là runtime crash và kỳ vọng hệ thống tự cascade khi DB tự restart; `depends_on.restart` **không** giải quyết kỳ vọng đó.
-- Một healthcheck chỉ đo trạng thái cơ bản, còn yêu cầu nghiệp vụ cần retry và readiness sâu hơn.
+- The dependency changes often while the consumer handles reconnects/hot-reloads gracefully and restarting is unnecessary.
+- The consumer runs long tasks, jobs with side effects, critical transactions, or long-lived user connections; unnecessary restarts cause disruptions.
+- The main concern is runtime crashes and you expect a cascade whenever the DB auto-restarts; `depends_on.restart` **does not** address that expectation.
+- A healthcheck only checks basic status while business requirements demand deeper retries and readiness.
 
-Một mô hình nhiều service nên có **các cạnh dependency tối thiểu, đúng chiều**, không tạo chuỗi restart lan rộng nếu không có nhu cầu thực.
+Multi-service models should define **minimal, properly directed dependency edges**, avoiding wide cascading restart chains without real need.
 
-### 10.1. Bảng lựa chọn vận hành
+### 10.1. Operational Decision Table
 
-| Mục tiêu | Cơ chế nên xem xét |
+| Goal | Mechanism to Consider |
 | --- | --- |
-| Container API tự phục hồi khi chính nó exit bất thường | `services.api.restart: unless-stopped` hoặc policy phù hợp. |
-| DB tự phục hồi sau khi tiến trình DB exit lỗi | `services.db.restart` phù hợp với đặc tính database. |
-| API chờ DB sẵn sàng lúc start | `depends_on.db.condition: service_healthy` + DB `healthcheck`. |
-| Compose restart/update DB thì API cũng restart | `depends_on.db.restart: true`. |
-| DB tự restart bởi Engine nhưng API vẫn kết nối lại | **Retry/reconnect của ứng dụng**; Engine policy của API chỉ có tác dụng nếu API tự exit. |
-| Muốn restart DB mà không động API | `docker compose restart --no-deps db`, dùng có chủ đích. |
-| Muốn nhận thay đổi biến environment/image/volumes | `docker compose up -d` để Compose cập nhật/recreate khi cần, không chỉ `restart`. |
-| Healthcheck `unhealthy` cần khắc phục | Chẩn đoán app/healthcheck; không mặc định policy restart chỉ vì health status. |
+| API container recovers when it exits abnormally itself | `services.api.restart: unless-stopped` or suitable policy. |
+| DB recovers after DB process exits with error | `services.db.restart` suited to database behavior. |
+| API waits for DB readiness at start | `depends_on.db.condition: service_healthy` + DB `healthcheck`. |
+| Compose restarts/updates DB and API also restarts | `depends_on.db.restart: true`. |
+| DB auto-restarts via Engine while API reconnects | **Application retry/reconnect**; API's Engine policy only triggers if API exits. |
+| Restart DB without touching API | `docker compose restart --no-deps db`, used deliberately. |
+| Pick up environment/image/volume changes | `docker compose up -d` so Compose updates/recreates as needed, not just `restart`. |
+| Resolve `unhealthy` healthcheck | Diagnose app/healthcheck; do not assume restart policies fire solely on health status. |
 
-## 11. Lỗi thường gặp và chẩn đoán
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân phổ biến | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| DB tự restart nhưng API không restart | DB do Engine policy restart, không có thao tác Compose tường minh. | Đây là giới hạn dự kiến của `depends_on.restart`; implement reconnect cho API. |
-| `docker compose restart db` không restart API | Thiếu `depends_on.db.restart: true`, Compose CLI cũ, cấu hình khác hoặc chạy `--no-deps`. | Kiểm tra `docker compose version`, `config`, bộ `-f`/`-p`, dùng lệnh đúng. |
-| API restart liên tục sau khi DB lỗi | API tự exit và `api.restart: always/unless-stopped` làm nó tự restart. | Xem logs API, sửa kết nối/retry/credential, tránh restart loop mù. |
-| DB báo `unhealthy` nhưng Engine không restart DB | Runtime policy dựa trên tiến trình exit, không dựa trực tiếp vào health status. | Chẩn đoán healthcheck/app; bổ sung monitoring/repair có kiểm soát nếu cần. |
-| API khởi động trước khi DB chấp nhận SQL | Chỉ dùng short `depends_on`/`service_started`, healthcheck yếu hoặc migration chưa xong. | Dùng `service_healthy` với probe hợp lý, migration và retry ở ứng dụng. |
-| Đổi `environment` rồi `docker compose restart api` vẫn là giá trị cũ | Restart giữ container config đã tạo. | Dùng `docker compose up -d api` và xác minh recreate. |
-| `restart: true` ở cấp service làm YAML lỗi | Cấp service yêu cầu restart policy chuỗi, không phải boolean. | Đặt `restart: unless-stopped` ở service; boolean `true` chỉ ở `depends_on.<dependency>.restart`. |
-| `restart: unless-stopped` nằm dưới `depends_on.db` bị từ chối | Trường phụ thuộc nhận boolean, không nhận policy string. | Di chuyển policy lên đúng service hoặc dùng `restart: true` ở cạnh dependency. |
-| Restart cascade không như dự đoán trong CI | CI dùng project/file/Compose version khác; dùng `--no-deps` hoặc thay đổi topology. | Log version, `docker context show`, `config --quiet` và output runtime. |
-| Container `api` có ID cũ nhưng log boot thêm lần mới | API được restart **cùng container**, không phải recreate. | Kiểm tra `StartedAt` và logs; không dựa riêng vào ID. |
-| Container có ID mới sau `up` | Compose đã recreate do image/config thay đổi. | So sánh `config` và image; xác minh mounts/volumes sau recreate. |
-| `on-failure` không hoạt động ngay lần đầu | Container chưa đạt điều kiện được Engine giám sát, hoặc exit code bằng 0. | Kiểm tra exit code, thời gian sống và policy từ `docker inspect`. |
-| `always` và `unless-stopped` khác khi daemon restart | Có lịch sử container dừng thủ công. | Đối chiếu hành vi policy và trạng thái trước daemon restart. |
-| `restart` cứu được DB nhưng dữ liệu trống | Volume sai target/project/context hoặc dữ liệu chưa được ghi bền vững. | Kiểm tra named volumes, mount path, backup và trạng thái ứng dụng. |
+| DB auto-restarts yet API does not restart | DB restarted by Engine policy, no explicit Compose operation. | Expected limit of `depends_on.restart`; implement reconnect in API. |
+| `docker compose restart db` does not restart API | Missing `depends_on.db.restart: true`, older Compose CLI, different config, or `--no-deps` passed. | Check `docker compose version`, `config`, `-f`/`-p` flags, run proper command. |
+| API restarts continuously after DB fails | API exits and `api.restart: always/unless-stopped` restarts it. | Check API logs, fix connection/retry/credentials, avoid blind restart loops. |
+| DB reports `unhealthy` yet Engine does not restart DB | Runtime policies react to process exit, not directly to health status. | Diagnose healthcheck/app; add controlled monitoring/remediation if needed. |
+| API starts before DB accepts SQL | Used short `depends_on`/`service_started`, weak healthcheck, or unfinished migration. | Use `service_healthy` with proper probe, migrations, and app retries. |
+| Edited `environment` then `docker compose restart api` still shows old values | Restart preserves existing container config. | Run `docker compose up -d api` and verify recreation. |
+| `restart: true` at service level causes YAML error | Service level expects a string restart policy, not a boolean. | Put `restart: unless-stopped` on service; boolean `true` belongs only under `depends_on.<dependency>.restart`. |
+| `restart: unless-stopped` placed under `depends_on.db` is rejected | Dependency field expects a boolean, not a policy string. | Move policy up to service level or use `restart: true` on the dependency edge. |
+| Restart cascade behaves unexpectedly in CI | CI uses different project/files/Compose version; uses `--no-deps` or altered topology. | Log version, `docker context show`, `config --quiet`, and runtime output. |
+| `api` container keeps old ID yet logs a new boot | API was restarted **in the same container**, not recreated. | Check `StartedAt` and logs; do not rely solely on ID. |
+| Container has a new ID after `up` | Compose recreated it due to image/config change. | Compare `config` and image; verify mounts/volumes after recreate. |
+| `on-failure` didn't fire on first crash | Container didn't meet Engine tracking criteria, or exit code was 0. | Check exit code, uptime, and policy via `docker inspect`. |
+| `always` and `unless-stopped` differ after daemon restart | History of manually stopped container exists. | Match policy behavior against pre-daemon-restart state. |
+| `restart` recovers DB yet data is empty | Wrong volume target/project/context or data wasn't persisted. | Check named volumes, mount path, backups, and app state. |
 
-Một câu hỏi chẩn đoán rất hữu ích là: **“Ai đã thực hiện restart lần này?”** Nếu câu trả lời là *Docker Engine vì process exit*, đừng mong quan hệ `depends_on.restart` tự lan truyền. Nếu câu trả lời là *Compose CLI do người vận hành chạy lệnh*, hãy đối chiếu quan hệ dependency và cờ `--no-deps`.
+A very helpful diagnostic question is: **"Who performed the restart this time?"** If the answer is *Docker Engine due to process exit*, do not expect `depends_on.restart` to cascade. If the answer is *the Compose CLI invoked by an operator*, check dependency edges and `--no-deps`.
 
-## 12. Quy trình kiểm tra trong CI và bảo trì stack
+## 12. Verification Workflow in CI and Stack Maintenance
 
-Với stack nhiều service, có thể áp dụng các bước sau:
+For multi-service stacks, apply these steps:
 
-1. **Chọn đúng project:** xác định `-f`, `-p`, `--env-file` và Docker context đang dùng.
-2. **Kiểm tra cú pháp:** `docker compose config --quiet`.
-3. **Xác định quan hệ:** service nào phụ thuộc service nào, cạnh nào có `restart: true` và điều kiện readiness nào.
-4. **Kiểm tra policy riêng:** service nào dùng `"no"`, `on-failure`, `always` hay `unless-stopped`; chúng có phù hợp vai trò hay không.
-5. **Chuẩn bị dữ liệu/secret:** mount volume đúng data dir, cấp secrets ngoài YAML, kiểm tra healthcheck.
-6. **Khởi chạy:** `docker compose up -d`, sau đó `ps`/logs và integration test.
-7. **Bảo trì có mục đích:** nếu cần restart dependency và dependent, dùng thao tác Compose phù hợp; nếu không muốn lan restart, cân nhắc `--no-deps`.
-8. **Kiểm thử failure thật:** trong môi trường cô lập, cho tiến trình dependency exit và xác minh ứng dụng **tự reconnect** mà không dựa vào `depends_on.restart`.
-9. **Dọn có kiểm soát:** `down` đúng project; không dùng `down -v` khi dữ liệu cần được giữ.
+1. **Select the right project:** confirm `-f`, `-p`, `--env-file`, and active Docker context.
+2. **Validate syntax:** `docker compose config --quiet`.
+3. **Map relationships:** which service depends on which, which edges set `restart: true`, and which readiness conditions apply.
+4. **Check individual policies:** which services use `"no"`, `on-failure`, `always`, or `unless-stopped`, and whether each matches its role.
+5. **Prepare data/secrets:** mount volumes to the right data dirs, provide secrets outside YAML, verify healthchecks.
+6. **Launch:** `docker compose up -d`, then check `ps`/logs and run integration tests.
+7. **Targeted maintenance:** if both dependency and dependent should restart, use the appropriate Compose operation; to suppress cascading restarts, consider `--no-deps`.
+8. **Test real failures:** in an isolated environment, force the dependency process to exit and verify the app **reconnects on its own** without relying on `depends_on.restart`.
+9. **Controlled cleanup:** `down` the right project; never use `down -v` when data must be kept.
 
-Ví dụ lệnh với file CI giả định:
+Example commands with hypothetical CI files:
 
 ```bash
 docker compose \
@@ -794,13 +794,13 @@ docker compose \
   up -d
 ```
 
-Lưu ý `compose.ci.yaml` và `env/ci.env` phải tồn tại trong dự án thật. Dùng cùng bộ tham số ở `ps`, `logs` và `down`. Không dùng bài lab giả lập crash trên production hoặc trên container chứa dữ liệu cần giữ.
+Note that `compose.ci.yaml` and `env/ci.env` must exist in a real project. Pass the same flags to `ps`, `logs`, and `down`. Never run crash-simulation labs in production or against containers holding data you need to keep.
 
-## 13. Bài tập tự đánh giá
+## 13. Self-Assessment Exercises
 
-### Câu 1 — Xác định đúng cấp restart
+### Question 1 — Identify the Right Restart Level
 
-Cấu hình:
+Configuration:
 
 ```yaml
 services:
@@ -815,75 +815,75 @@ services:
     image: postgres:16-alpine
 ```
 
-**Hỏi:** Ba trường `restart` khác nhau thế nào?
+**Question:** How do the three `restart` fields differ?
 
-**Đáp án:** `api.restart: unless-stopped` là Engine policy riêng cho API; `db.restart: on-failure` là Engine policy riêng cho DB; `api.depends_on.db.restart: true` là quy tắc Compose restart API khi Compose chủ động update/restart DB.
+**Answer:** `api.restart: unless-stopped` is API's own Engine policy; `db.restart: on-failure` is DB's own Engine policy; `api.depends_on.db.restart: true` is Compose's rule to restart API when Compose explicitly updates/restarts DB.
 
-### Câu 2 — DB tự crash rồi được Engine restart
+### Question 2 — DB Crashes and Engine Auto-Restarts It
 
-DB exit mã `42`, policy `on-failure` của nó khiến Docker Engine restart DB. API vẫn chạy bình thường.
+DB exits with code `42`, and its `on-failure` policy causes Docker Engine to restart DB. API stays running normally.
 
-**Hỏi:** `depends_on.db.restart: true` có ép API restart không?
+**Question:** Does `depends_on.db.restart: true` force API to restart?
 
-**Đáp án:** Không. Đây là restart tự động do runtime, không phải thao tác Compose tường minh. API phải reconnect nếu kết nối cũ mất.
+**Answer:** No. This is a runtime automatic restart, not an explicit Compose operation. API must reconnect if its old connections dropped.
 
-### Câu 3 — Người vận hành restart DB bằng Compose
+### Question 3 — Operator Restarts DB via Compose
 
-Người vận hành chạy `docker compose restart db` và API có `depends_on.db.restart: true`.
+An operator runs `docker compose restart db` and API has `depends_on.db.restart: true`.
 
-**Hỏi:** Điều gì được kỳ vọng?
+**Question:** What is expected?
 
-**Đáp án:** Compose restart DB và cũng restart API phụ thuộc theo quy tắc này, trừ khi thao tác có tùy chọn/điều kiện loại trừ như `--no-deps`. Kiểm tra bằng `StartedAt`/logs chứ không chỉ container ID.
+**Answer:** Compose restarts DB and also restarts the dependent API per this rule, unless the command includes an excluding option/condition like `--no-deps`. Verify using `StartedAt`/logs rather than container ID alone.
 
-### Câu 4 — Healthcheck thất bại
+### Question 4 — Healthcheck Failure
 
-DB chuyển sang `unhealthy` nhưng tiến trình DB không exit. DB có `restart: unless-stopped`.
+DB becomes `unhealthy` yet the DB process does not exit. DB has `restart: unless-stopped`.
 
-**Hỏi:** Docker Engine có nhất thiết restart DB không?
+**Question:** Does Docker Engine automatically restart DB?
 
-**Đáp án:** Không. Restart policy gắn với trạng thái dừng/kết thúc tiến trình container, không tự động kích hoạt chỉ vì healthcheck `unhealthy`.
+**Answer:** No. Restart policies tie to container process stop/exit states, not automatically to an `unhealthy` healthcheck status.
 
-### Câu 5 — Thay image nhưng chỉ restart
+### Question 5 — Changing Image but Only Restarting
 
-Bạn đổi `image` hoặc `environment` trong YAML rồi chạy `docker compose restart api`.
+You update `image` or `environment` in YAML and then run `docker compose restart api`.
 
-**Hỏi:** Có chắc container dùng image/cấu hình mới không?
+**Question:** Is the container guaranteed to use the new image/configuration?
 
-**Đáp án:** Không. `restart` restart container cũ. Dùng `docker compose up -d api` để Compose so sánh và recreate khi cần, sau đó xác minh image/config thực tế.
+**Answer:** No. `restart` restarts the old container. Use `docker compose up -d api` so Compose compares and recreates when needed, then verify the actual image/config.
 
-### Câu 6 — Phân biệt `depends_on` và retry
+### Question 6 — Distinguishing `depends_on` and Retries
 
-API phụ thuộc PostgreSQL, dùng `condition: service_healthy` và `restart: true`. Mạng mất kết nối 20 giây sau khi stack đã chạy.
+API depends on PostgreSQL using `condition: service_healthy` and `restart: true`. The network drops for 20 seconds after the stack is already running.
 
-**Hỏi:** Có thể chỉ dựa vào hai trường này để phục hồi không?
+**Question:** Can you rely solely on these two fields for recovery?
 
-**Đáp án:** Không. Ứng dụng cần timeout/retry/backoff/reconnect. `depends_on.condition` là gating lúc startup và `depends_on.restart` không giám sát mất kết nối trong runtime.
+**Answer:** No. The application needs timeouts/retries/backoff/reconnects. `depends_on.condition` is startup gating, and `depends_on.restart` does not monitor runtime connection loss.
 
-### Câu 7 — Chọn policy cho worker xử lý job
+### Question 7 — Choosing Policies for a Job Worker
 
-Worker xử lý tác vụ có side effect, có thể đang ghi kết quả dở thì bị restart. Nhóm muốn đặt `restart: always` và `depends_on.db.restart: true` cho tất cả service.
+A worker runs tasks with side effects and could be restarted mid-write. The team wants to set `restart: always` and `depends_on.db.restart: true` on all services.
 
-**Hỏi:** Có rủi ro gì?
+**Question:** What are the risks?
 
-**Đáp án:** Restart có thể làm job thực hiện lại, tạo side effect trùng hoặc bị ngắt giữa chừng. Cần cơ chế ack/idempotency/transaction, graceful shutdown và xác định thực sự có cần cascade restart không; không áp policy mạnh cho mọi service.
+**Answer:** Restarts can re-run jobs, cause duplicate side effects, or interrupt in-flight writes. You need ack/idempotency/transaction mechanisms, graceful shutdown, and to verify whether cascading restarts are actually needed rather than applying aggressive policies to every service.
 
-### Checklist hoàn thành
+### Completion Checklist
 
-- Tôi có thể chỉ ra **service-level `restart`** và **`depends_on.<dependency>.restart`** trong cùng một file.
-- Tôi biết Docker Engine restart **một container** theo policy, còn Compose restart **dependent service** sau thao tác Compose trên dependency.
-- Tôi không kỳ vọng `depends_on.restart: true` tự lan truyền khi dependency bị runtime restart do crash.
-- Tôi biết `service_healthy` không phải giám sát và phục hồi liên tục sau startup.
-- Tôi biết `docker compose restart` không áp dụng thay đổi YAML/image mới như thao tác recreate.
-- Tôi dùng `docker compose config`, `ps`, logs, `StartedAt` và `RestartCount` để chứng minh hành vi.
-- Tôi có thể thiết kế cơ chế retry/reconnect ở ứng dụng, chọn policy đúng vai trò service và bảo vệ volume/secret khi bảo trì.
+- I can point out **service-level `restart`** and **`depends_on.<dependency>.restart`** in the same file.
+- I know Docker Engine restarts **one container** per its policy, while Compose restarts **dependent services** after Compose operations on a dependency.
+- I do not expect `depends_on.restart: true` to cascade automatically when a dependency undergoes a runtime restart after crashing.
+- I know `service_healthy` is not continuous post-startup monitoring and recovery.
+- I know `docker compose restart` does not apply new YAML/image changes like a recreate operation does.
+- I use `docker compose config`, `ps`, logs, `StartedAt`, and `RestartCount` to verify behavior.
+- I can design application-level retry/reconnect mechanisms, pick policies matching service roles, and protect volumes/secrets during maintenance.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs — Compose Specification: depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on) — cú pháp dài, `restart`, `condition` và `required`.
-- [Docker Docs — Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/) — ví dụ `depends_on.restart: true`, `service_healthy` và thao tác Compose chủ động.
-- [Docker Docs — Compose services: restart](https://docs.docker.com/reference/compose-file/services/#restart) — các restart policy của container.
-- [Docker Docs — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/) — hành vi Engine policy, container exit và daemon restart.
-- [Docker Docs — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/) — restart service, tùy chọn `--no-deps` và giới hạn với thay đổi cấu hình.
-- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — create/start/recreate container theo cấu hình và image.
-- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — xác minh mô hình Compose trước khi chạy.
-- [Docker Docs — Compose Deploy Specification: restart_policy](https://docs.docker.com/reference/compose-file/deploy/#restart_policy) — policy trong deploy, cần phân biệt với service-level `restart` và dependency restart.
+- [Docker Docs — Compose Specification: depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on) — long syntax, `restart`, `condition`, and `required`.
+- [Docker Docs — Control startup and shutdown order in Compose](https://docs.docker.com/compose/how-tos/startup-order/) — `depends_on.restart: true` examples, `service_healthy`, and explicit Compose operations.
+- [Docker Docs — Compose services: restart](https://docs.docker.com/reference/compose-file/services/#restart) — container restart policies.
+- [Docker Docs — Start containers automatically](https://docs.docker.com/engine/containers/start-containers-automatically/) — Engine policy behavior, container exits, and daemon restarts.
+- [Docker Docs — docker compose restart](https://docs.docker.com/reference/cli/docker/compose/restart/) — restarting services, `--no-deps` option, and limitations with config changes.
+- [Docker Docs — docker compose up](https://docs.docker.com/reference/cli/docker/compose/up/) — creating/starting/recreating containers per config and image.
+- [Docker Docs — docker compose config](https://docs.docker.com/reference/cli/docker/compose/config/) — validating the Compose model before running.
+- [Docker Docs — Compose Deploy Specification: restart_policy](https://docs.docker.com/reference/compose-file/deploy/#restart_policy) — deploy policies, distinct from service-level `restart` and dependency restarts.

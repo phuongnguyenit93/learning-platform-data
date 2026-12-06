@@ -1,23 +1,23 @@
-# Ánh xạ giá trị vô hướng, thực thể và kết quả nhiều cột
+# Mapping Scalar Values, Entities, and Multi-Column Results
 
-Native SQL cho phép ứng dụng Hibernate/Jakarta Persistence thực thi câu SQL theo cú pháp database, thay vì viết HQL/JPQL. Đây là lựa chọn hữu ích khi cần Common Table Expressions, window functions, JSON operators, các phép tổng hợp đặc thù, SQL đã được tối ưu theo dialect hoặc một báo cáo phức tạp khó biểu đạt bằng entity query.
+Native SQL lets a Hibernate/Jakarta Persistence application execute SQL in database syntax rather than writing HQL/JPQL. This is useful when you need Common Table Expressions, window functions, JSON operators, specialized aggregations, dialect-tuned SQL, or a complex report that is awkward to express with entity queries.
 
-Nhưng **SQL chạy thành công không đồng nghĩa kết quả đã được ánh xạ đúng vào Java**. Một `ResultSet` có thể chứa một số, vài cột, toàn bộ dữ liệu một entity, hoặc kết quả ghép nhiều entity và scalar. Mỗi trường hợp cần một hợp đồng ánh xạ khác nhau:
+However, **SQL running without errors does not mean the results are mapped correctly into Java**. A `ResultSet` may hold a single number, several columns, full entity data, or a combination of entities and scalars. Each case requires a different mapping contract:
 
-- **Scalar**: một giá trị như `email`, `COUNT(*)`, `SUM(total)`.
-- **Nhiều scalar**: một hàng gồm `id`, `name`, `total`…; thông thường đọc từ `Object[]` hoặc map thành DTO.
-- **Entity**: các cột đầy đủ được hydrate thành object entity managed, có identity trong persistence context.
-- **Kết quả hỗn hợp**: entity cùng scalar, hai entity cùng hàng, hoặc một DTO constructor kèm số liệu.
-- **Mapping tường minh**: `@SqlResultSetMapping` với `@ColumnResult`, `@EntityResult`, `@FieldResult` và `@ConstructorResult`.
-- **API Hibernate-specific**: `NativeQuery.addScalar()`, `addEntity()` và `TupleTransformer`.
+- **Scalar**: a single value such as `email`, `COUNT(*)`, or `SUM(total)`.
+- **Multiple scalars**: a row containing `id`, `name`, `total`, etc.; typically read from `Object[]` or mapped to a DTO.
+- **Entity**: complete columns hydrated into a managed entity object with identity in the persistence context.
+- **Mixed result**: an entity plus scalars, two entities per row, or a constructor DTO with metrics.
+- **Explicit mapping**: `@SqlResultSetMapping` with `@ColumnResult`, `@EntityResult`, `@FieldResult`, and `@ConstructorResult`.
+- **Hibernate-specific APIs**: `NativeQuery.addScalar()`, `addEntity()`, and `TupleTransformer`.
 
-Vấn đề thường gặp nhất không nằm ở SQL syntax, mà ở **thiếu cột entity**, **trùng column alias khi JOIN**, **kiểu trả về JDBC khác kiểu Java dự kiến**, **nhầm DTO với managed entity**, hoặc **dựa vào thứ tự cột không được bảo vệ**.
+The most frequent issues lie not in SQL syntax, but in **missing entity columns**, **duplicate column aliases in JOINs**, **JDBC return types differing from expected Java types**, **confusing DTOs with managed entities**, or **relying on unprotected column order**.
 
-Bài học này đi từ native query đơn giản đến ánh xạ nhiều thành phần, cùng cách kiểm thử, xử lý persistence context và các nguyên tắc sử dụng an toàn.
+This lesson progresses from simple native queries to multi-component mappings, along with testing strategies, persistence context handling, and safe usage principles.
 
-## 1. Mô hình dữ liệu minh họa
+## 1. Illustrative Data Model
 
-Hệ thống có khách hàng và đơn hàng:
+The system has customers and purchase orders:
 
 ```sql
 CREATE TABLE customers (
@@ -40,7 +40,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Dữ liệu mẫu:
+Sample data:
 
 **customers**
 
@@ -58,9 +58,9 @@ Dữ liệu mẫu:
 | 102 | PO-102 | 1 | 80.50 | DRAFT |
 | 103 | PO-103 | 2 | 250.00 | PAID |
 
-Customer Chi chưa có order. Với báo cáo tổng chi tiêu, `Chi` phải xuất hiện với tổng `0.00` nếu nghiệp vụ muốn hiển thị mọi customer.
+Customer Chi has no orders yet. For a total spend report, `Chi` must appear with a total of `0.00` if the business wants to display all customers.
 
-Entity mẫu:
+Sample entities:
 
 ```java
 import jakarta.persistence.*;
@@ -134,11 +134,11 @@ public class PurchaseOrder {
 }
 ```
 
-Đây là mô hình minh họa. DDL sinh khóa, loại temporal và cách quản lý timezone cần điều chỉnh theo DBMS/ứng dụng. Các code fragment phía dưới giả định `EntityManager em` đã được tạo, tồn tại trong unit of work phù hợp và dữ liệu seed như bảng trên.
+This is an illustrative model. Key-generation DDL, temporal types, and timezone handling must be adapted to your DBMS/application. Code fragments below assume an initialized `EntityManager em` within an appropriate unit of work and seeded data as shown above.
 
-## 2. Từ SQL result set đến Java result
+## 2. From SQL Result Set to Java Result
 
-Khi dùng HQL, Hibernate biết rõ entity và attribute:
+With HQL, Hibernate knows the entity and attributes:
 
 ```hql
 select c
@@ -146,7 +146,7 @@ from Customer c
 where c.status = :status
 ```
 
-Khi dùng native SQL:
+With native SQL:
 
 ```sql
 select id, name, email, status
@@ -154,7 +154,7 @@ from customers
 where status = ?
 ```
 
-Hibernate nhận column labels, JDBC types và các rows. Sau đó result mapping quyết định output:
+Hibernate receives column labels, JDBC types, and rows. Result mapping then determines the output:
 
 ```text
 SQL string
@@ -176,11 +176,11 @@ Database + JDBC ResultSet
         └─ 2 entities       -> Object[] { Customer, PurchaseOrder }
 ```
 
-Một query chọn hai cột **không tự trở thành một entity đầy đủ**. Ngược lại, nếu ánh xạ thành entity, kết quả không còn chỉ là một mảng dữ liệu vô hướng mà tham gia vào cơ chế persistence context.
+A query selecting two columns **does not automatically become a full entity**. Conversely, if mapped as an entity, the result is no longer just an array of scalar values—it participates in the persistence context mechanism.
 
-## 3. Các overload `createNativeQuery()`
+## 3. `createNativeQuery()` Overloads
 
-Ba dạng JPA phổ biến:
+Three common JPA forms:
 
 ```java
 Query q1 = em.createNativeQuery(sql);
@@ -190,15 +190,15 @@ Query q2 = em.createNativeQuery(sql, Customer.class);
 Query q3 = em.createNativeQuery(sql, "CustomerMapping");
 ```
 
-| Lời gọi | Ý định |
+| Call | Intent |
 | --- | --- |
-| `createNativeQuery(sql)` | Dùng kết quả scalar/multi-scalar theo mapping mặc định |
-| `createNativeQuery(sql, Customer.class)` | Ánh xạ mỗi row thành `Customer` entity |
-| `createNativeQuery(sql, "CustomerMapping")` | Sử dụng `@SqlResultSetMapping` đã đăng ký |
+| `createNativeQuery(sql)` | Uses default scalar/multi-scalar results |
+| `createNativeQuery(sql, Customer.class)` | Maps each row to a `Customer` entity |
+| `createNativeQuery(sql, "CustomerMapping")` | Uses a registered `@SqlResultSetMapping` |
 
-Các phiên bản JPA mới có thể thêm typed overload cho một số kiểu result; không nên sao chép code dựa vào overload của một major version khác mà chưa xem API trong dự án.
+Newer JPA versions may add typed overloads for certain result types; do not copy code relying on an overload from another major version without checking your project's API.
 
-### 3.1. `getResultList()` và `getSingleResult()`
+### 3.1. `getResultList()` and `getSingleResult()`
 
 ```java
 List<?> rows = em.createNativeQuery(
@@ -206,7 +206,7 @@ List<?> rows = em.createNativeQuery(
 ).getResultList();
 ```
 
-`getResultList()` cho danh sách có 0..N hàng.
+`getResultList()` returns a list of 0..N rows.
 
 ```java
 Object value = em.createNativeQuery(
@@ -214,13 +214,13 @@ Object value = em.createNativeQuery(
 ).setParameter(1, 1L).getSingleResult();
 ```
 
-`getSingleResult()` mong đợi đúng một hàng; có thể ném `NoResultException` hoặc `NonUniqueResultException`.
+`getSingleResult()` expects exactly one row; it may throw `NoResultException` or `NonUniqueResultException`.
 
-Lưu ý một hàng có **giá trị SQL NULL** khác với **không có hàng nào**.
+Note that one row containing a **SQL NULL value** is different from **zero rows**.
 
-### 3.2. Parameter binding trong native SQL
+### 3.2. Parameter Binding in Native SQL
 
-Ví dụ positional parameter:
+Positional parameter example:
 
 ```java
 List<?> rows = em.createNativeQuery("""
@@ -234,11 +234,11 @@ List<?> rows = em.createNativeQuery("""
     .getResultList();
 ```
 
-Trong ứng dụng cần tính portable giữa JPA providers, nên dùng positional binding cho native SQL. Hibernate có hỗ trợ named parameters trong nhiều trường hợp, nhưng không lấy khả năng mở rộng này làm bảo đảm của mọi provider.
+In applications requiring portability across JPA providers, use positional binding for native SQL. Hibernate supports named parameters in many situations, but do not treat that extension as guaranteed across all providers.
 
-Giá trị có thể bind, nhưng **tên bảng, tên cột, function name, hướng ORDER BY** là cấu trúc SQL, không phải value parameters. Những lựa chọn này cần whitelist.
+Values can be bound, whereas **table names, column names, function names, and ORDER BY directions** are SQL structure, not value parameters. Those choices must be whitelisted.
 
-## 4. Kết quả vô hướng: một cột
+## 4. Scalar Results: One Column
 
 Native query:
 
@@ -258,9 +258,9 @@ String email = (String) em.createNativeQuery("""
     .getSingleResult();
 ```
 
-Với cột `VARCHAR`, JDBC thường trả `String`.
+For a `VARCHAR` column, JDBC typically returns `String`.
 
-Ví dụ `COUNT(*)`:
+`COUNT(*)` example:
 
 ```java
 Object raw = em.createNativeQuery("""
@@ -274,9 +274,9 @@ Object raw = em.createNativeQuery("""
 long count = ((Number) raw).longValue();
 ```
 
-Tại sao không cast thẳng sang `Long`? Một số JDBC/dialect/provider có thể dùng `BigInteger`, `BigDecimal`, `Long` hoặc một kiểu số khác cho aggregate. Nếu chưa khai báo mapping tường minh, `Number` thường là cách xử lý số đếm linh hoạt hơn.
+Why not cast directly to `Long`? Different JDBC drivers/dialects/providers may return `BigInteger`, `BigDecimal`, `Long`, or another numeric type for aggregates. When no explicit mapping is declared, `Number` is generally a more flexible way to handle counts.
 
-### 4.1. Đừng chuyển tiền tệ thành số nguyên
+### 4.1. Do Not Convert Currency to Integer
 
 ```java
 Object raw = em.createNativeQuery(
@@ -284,31 +284,31 @@ Object raw = em.createNativeQuery(
 ).getSingleResult();
 ```
 
-Nếu kết quả là `BigDecimal("450.50")`, gọi:
+If the result is `BigDecimal("450.50")`, calling:
 
 ```java
 ((Number) raw).longValue();
 ```
 
-sẽ mất phần lẻ. Với tiền tệ, nên giữ `BigDecimal` và kiểu SQL `NUMERIC/DECIMAL` thích hợp.
+loses the fractional part. For monetary amounts, retain `BigDecimal` and an appropriate SQL `NUMERIC/DECIMAL` type.
 
-### 4.2. Aggregate và tập rỗng
+### 4.2. Aggregates and Empty Sets
 
-- `COUNT(*)` trên tập rỗng thường trả `0`.
-- `SUM(column)` trên tập rỗng thường trả `NULL`.
-- `AVG(column)` có thể trả `NULL`.
-- `MIN`/`MAX` không có row phù hợp có thể trả `NULL`.
+- `COUNT(*)` on an empty set usually returns `0`.
+- `SUM(column)` on an empty set usually returns `NULL`.
+- `AVG(column)` may return `NULL`.
+- `MIN`/`MAX` with no matching rows may return `NULL`.
 
-Nếu domain muốn tổng bằng 0:
+If the domain wants a sum of 0:
 
 ```sql
 select coalesce(sum(total), 0) as total_spent
 from purchase_orders
 ```
 
-Không dùng `COALESCE` mù quáng nếu `NULL` mang ý nghĩa nghiệp vụ khác 0.
+Do not apply `COALESCE` blindly if `NULL` has a different business meaning from 0.
 
-## 5. Nhiều cột: `Object[]`
+## 5. Multiple Columns: `Object[]`
 
 Query:
 
@@ -319,7 +319,7 @@ where status = ?
 order by id
 ```
 
-Đọc kết quả:
+Reading results:
 
 ```java
 List<?> rawRows = em.createNativeQuery("""
@@ -342,7 +342,7 @@ for (Object value : rawRows) {
 }
 ```
 
-Vị trí phụ thuộc thứ tự `SELECT`:
+Positions depend on `SELECT` order:
 
 ```text
 SELECT id, name, email
@@ -351,25 +351,25 @@ SELECT id, name, email
 row[0]  row[1]  row[2]
 ```
 
-Nếu đổi query thành `select email, id, name`, code phía trên sẽ đọc sai. Một mapping DTO rõ ràng bền vững hơn khi query có nhiều nơi dùng.
+If the query changes to `select email, id, name`, the code above will misread the columns. An explicit DTO mapping is more resilient when a query is used in multiple places.
 
-### 5.1. Một cột không luôn là `Object[]`
+### 5.1. One Column Is Not Always `Object[]`
 
-Nếu query giảm từ ba cột xuống một cột:
+If a query shrinks from three columns to one:
 
 ```sql
 select id from customers
 ```
 
-mỗi row thông thường là scalar `Number`, **không phải `Object[]` độ dài 1** theo mapping native query mặc định. Không viết mapper luôn cast `Object[]` mà không xét result shape.
+each row is normally a scalar `Number`, **not an `Object[]` of length 1** under default native query mapping. Do not write a mapper that always casts to `Object[]` without checking the result shape.
 
-### 5.2. Column labels và vị trí là hai khái niệm
+### 5.2. Column Labels and Positions Are Distinct Concepts
 
-Trong raw `Object[]`, code thường đọc theo vị trí. Nhưng trong `@SqlResultSetMapping`, `addScalar` hoặc tuple transformer, **SQL column alias** trở thành một phần của contract. Dù chưa dùng mapping theo alias, đặt alias rõ vẫn hữu ích cho refactor và kiểm tra SQL.
+With raw `Object[]`, code typically reads by position. However, in `@SqlResultSetMapping`, `addScalar`, or tuple transformers, **SQL column aliases** become part of the contract. Even when not mapping by alias yet, giving clear aliases helps refactoring and SQL inspection.
 
-## 6. Trả entity managed bằng `resultClass`
+## 6. Returning Managed Entities via `resultClass`
 
-Khi SQL select **đủ các cột entity**:
+When SQL selects **sufficient entity columns**:
 
 ```java
 Customer customer = (Customer) em.createNativeQuery("""
@@ -381,7 +381,7 @@ Customer customer = (Customer) em.createNativeQuery("""
     .getSingleResult();
 ```
 
-Hibernate dùng metadata entity để hydrate `Customer`.
+Hibernate uses entity metadata to hydrate `Customer`.
 
 | SQL column | Java property |
 | --- | --- |
@@ -390,18 +390,18 @@ Hibernate dùng metadata entity để hydrate `Customer`.
 | `email` | `Customer.email` |
 | `status` | `Customer.status` |
 
-Object kết quả là entity được provider quản lý trong persistence context nếu entity result được ánh xạ thành công. Do đó:
+The resulting object is managed by the provider in the persistence context if the entity result maps successfully. Therefore:
 
 ```java
-customer.rename("Tên mới");
+customer.rename("New Name");
 em.flush();
 ```
 
-có thể tạo `UPDATE` bằng dirty checking khi đang trong transaction hợp lệ.
+can trigger an `UPDATE` via dirty checking inside a valid transaction.
 
-### 6.1. Entity mapping cần đủ dữ liệu
+### 6.1. Entity Mapping Requires Complete Data
 
-Nếu viết:
+If you write:
 
 ```java
 em.createNativeQuery(
@@ -410,43 +410,43 @@ em.createNativeQuery(
 );
 ```
 
-trong khi `Customer` còn `email` và `status`, query **không cung cấp đầy đủ state entity**. Kết quả khi thiếu các cột ánh xạ là không xác định theo đặc tả; thực tế thường gây lỗi hydration hoặc alias/column lookup.
+while `Customer` also has `email` and `status`, the query **does not supply full entity state**. The result when mapped columns are missing is undefined by the specification; in practice it usually causes hydration or alias/column lookup errors.
 
-Khi entity phức tạp, cần tính đến:
+For complex entities, account for:
 
-- Primary key và composite identifier components.
+- Primary key and composite identifier components.
 - Basic fields.
-- Foreign key columns cho những quan hệ to-one thuộc state entity.
-- Cột `@Version`.
+- Foreign key columns for to-one associations belonging to entity state.
+- `@Version` column.
 - `@Embedded`/`@EmbeddedId`.
-- Cột discriminator cho inheritance.
-- Cột ánh xạ từ secondary tables hoặc các mapping đặc biệt.
+- Discriminator column for inheritance.
+- Columns mapped from secondary tables or special mappings.
 
-Chỉ muốn `id, name`? Hãy dùng DTO/scalar projection, không yêu cầu partial managed entity.
+Only want `id, name`? Use a DTO/scalar projection instead of asking for a partial managed entity.
 
-### 6.2. Entity result và DTO khác nhau
+### 6.2. Entity Results vs. DTOs
 
-| Đặc điểm | Entity result | DTO/scalar result |
+| Characteristic | Entity result | DTO/scalar result |
 | --- | --- | --- |
-| Object tham gia persistence context | Có, theo entity mapping | Không |
-| Identity map theo PK | Có | Không |
-| Dirty checking | Có nếu managed | Không |
-| Phải có đủ entity columns | Có | Chỉ các cột projection cần |
-| Có thể có lazy associations | Có | Không, trừ khi tự chứa entity |
-| Thích hợp cập nhật trong transaction | Có | Không trực tiếp |
-| Thích hợp báo cáo chỉ đọc | Có thể nhưng thường nặng hơn | Thường phù hợp |
+| Object participates in persistence context | Yes, per entity mapping | No |
+| Identity map by PK | Yes | No |
+| Dirty checking | Yes if managed | No |
+| Requires full entity columns | Yes | Only needed projection columns |
+| Can have lazy associations | Yes | No, unless holding an entity itself |
+| Suitable for in-transaction updates | Yes | Not directly |
+| Suitable for read-only reports | Possible but usually heavier | Usually appropriate |
 
-## 7. Vì sao không nên `SELECT *` trên nhiều bảng?
+## 7. Why Avoid `SELECT *` Across Multiple Tables?
 
-Với một bảng đơn giản:
+For a single simple table:
 
 ```sql
 select * from customers where id = ?
 ```
 
-có thể đủ cột để Hibernate tạo Customer.
+it may provide enough columns for Hibernate to construct `Customer`.
 
-Nhưng khi JOIN:
+However, with a JOIN:
 
 ```sql
 select *
@@ -454,9 +454,9 @@ from customers c
 join purchase_orders o on o.customer_id = c.id
 ```
 
-hai bảng cùng có `id`, `status`. ResultSet có column labels trùng nhau, dễ dẫn đến lỗi **duplicate discovered SQL alias** hoặc ambiguity khi mapping entity.
+both tables share `id` and `status`. The `ResultSet` has duplicate column labels, easily causing a **duplicate discovered SQL alias** error or ambiguity during entity mapping.
 
-Nên chọn cột và alias tường minh:
+Select columns and aliases explicitly:
 
 ```sql
 select
@@ -476,11 +476,11 @@ join purchase_orders o
   on o.customer_id = c.id
 ```
 
-Đặt alias độc nhất đặc biệt quan trọng khi dùng nhiều `@EntityResult` hoặc ánh xạ theo tên cột.
+Unique aliases are especially important when using multiple `@EntityResult` entries or mapping by column name.
 
-## 8. `@SqlResultSetMapping`: khai báo kết quả
+## 8. `@SqlResultSetMapping`: Declaring Results
 
-JPA hỗ trợ khai báo:
+JPA supports declaring:
 
 ```java
 @SqlResultSetMapping(
@@ -491,29 +491,29 @@ JPA hỗ trợ khai báo:
 )
 ```
 
-Ba nhóm:
+Three groups:
 
-| Thành phần | Annotation bên trong | Ý nghĩa |
+| Element | Inner Annotation | Meaning |
 | --- | --- | --- |
-| `entities` | `@EntityResult` | Ánh xạ row thành entity |
-| `classes` | `@ConstructorResult` | Gọi constructor Java, thường tạo DTO |
-| `columns` | `@ColumnResult` | Ánh xạ scalar columns |
+| `entities` | `@EntityResult` | Maps rows into entities |
+| `classes` | `@ConstructorResult` | Calls a Java constructor, typically creating a DTO |
+| `columns` | `@ColumnResult` | Maps scalar columns |
 
-`@SqlResultSetMapping` được khai báo trên một managed type như entity và được đăng ký trong persistence unit; không nhất thiết đặt mapping trên DTO class.
+`@SqlResultSetMapping` is declared on a managed type such as an entity and registered in the persistence unit; it does not have to be placed on the DTO class itself.
 
-### 8.1. Result shape và thứ tự array
+### 8.1. Result Shape and Array Order
 
-Nếu mapping có **đúng một** result mapping component (một EntityResult, một ConstructorResult hoặc một ColumnResult), mỗi row là trực tiếp entity/DTO/scalar tương ứng.
+If a mapping has **exactly one** result mapping component (one `EntityResult`, one `ConstructorResult`, or one `ColumnResult`), each row is directly that entity/DTO/scalar.
 
-Nếu mapping gồm **nhiều components**, mỗi row là `Object[]`. Theo Jakarta Persistence 3.2, thứ tự là:
+If a mapping has **multiple components**, each row is an `Object[]`. Per Jakarta Persistence 3.2, the order is:
 
-1. Entity results theo thứ tự khai báo trong `entities`.
-2. Constructor results theo thứ tự khai báo trong `classes`.
-3. Scalar results theo thứ tự khai báo trong `columns`.
+1. Entity results in the order declared in `entities`.
+2. Constructor results in the order declared in `classes`.
+3. Scalar results in the order declared in `columns`.
 
-**Thứ tự của `Object[]` là thứ tự mapping components, không được suy từ thứ tự SELECT columns**. Cần phân biệt “thứ tự cột dùng để hydrate từng component” và “thứ tự components trong kết quả hàng”.
+**The order of `Object[]` follows the order of mapping components, not the order of SELECT columns.** Distinguish between “column order used to hydrate each component” and “component order in each result row.”
 
-## 9. `@ColumnResult` cho scalar có kiểu tường minh
+## 9. `@ColumnResult` for Explicitly Typed Scalars
 
 SQL:
 
@@ -523,7 +523,7 @@ from purchase_orders
 where status = ?
 ```
 
-Khai báo trên entity:
+Declaration on an entity:
 
 ```java
 @SqlResultSetMapping(
@@ -542,7 +542,7 @@ public class Customer {
 }
 ```
 
-Thực thi:
+Execution:
 
 ```java
 Object value = em.createNativeQuery("""
@@ -556,11 +556,11 @@ Object value = em.createNativeQuery("""
 long count = ((Number) value).longValue();
 ```
 
-`name` là tên **cột trong result set**, tức SQL column label/alias. `type` yêu cầu kiểu Java scalar theo mapping.
+`name` is the **column name in the result set**, i.e., the SQL column label/alias. `type` requests the Java scalar type per the mapping.
 
-Nếu SQL trả `"abc"` mà mapping chọn `Long.class`, nó không tự trở thành số hợp lệ; cần sửa SQL/type.
+If SQL returns `"abc"` while the mapping specifies `Long.class`, it will not magically become a valid number; fix the SQL/type.
 
-### 9.1. Mapping hai scalar
+### 9.1. Mapping Two Scalars
 
 ```java
 @SqlResultSetMapping(
@@ -579,7 +579,7 @@ select id as customer_id, name as customer_name
 from customers
 ```
 
-Vì mapping gồm hai scalar components, mỗi row là:
+Because the mapping has two scalar components, each row is:
 
 ```text
 Object[]
@@ -587,11 +587,11 @@ Object[]
   [1] String customerName
 ```
 
-Không có managed Customer nào được hydrate.
+No managed `Customer` is hydrated.
 
-## 10. `@EntityResult` và `@FieldResult`
+## 10. `@EntityResult` and `@FieldResult`
 
-Khi SQL alias khác tên cột entity thông thường:
+When SQL aliases differ from standard entity column names:
 
 ```sql
 select
@@ -602,7 +602,7 @@ select
 from customers c
 ```
 
-Khai báo mapping:
+Mapping declaration:
 
 ```java
 @SqlResultSetMapping(
@@ -621,11 +621,11 @@ Khai báo mapping:
 )
 ```
 
-- `@FieldResult.name`: tên persistent Java field/property.
+- `@FieldResult.name`: persistent Java field/property name.
 - `@FieldResult.column`: SQL result column label/alias.
-- `@EntityResult.entityClass`: loại entity cần hydrate.
+- `@EntityResult.entityClass`: entity class to hydrate.
 
-Dùng mapping:
+Using the mapping:
 
 ```java
 List<?> rows = em.createNativeQuery("""
@@ -646,11 +646,11 @@ for (Object value : rows) {
 }
 ```
 
-Vì chỉ có một `EntityResult`, mỗi row là Customer, không phải mảng có một phần tử.
+Because there is only one `EntityResult`, each row is `Customer`, not a single-element array.
 
-### 10.1. FieldResult và association FK
+### 10.1. FieldResult and Association FKs
 
-Nếu entity có:
+If an entity has:
 
 ```java
 @ManyToOne
@@ -658,15 +658,15 @@ Nếu entity có:
 private Customer customer;
 ```
 
-thì khi ánh xạ entity PurchaseOrder, SQL vẫn cần chọn `customer_id` nếu nó thuộc persistent state. Có thể ánh xạ FK alias bằng:
+then when mapping `PurchaseOrder`, the SQL still needs to select `customer_id` if it belongs to persistent state. The FK alias can be mapped with:
 
 ```java
 @FieldResult(name = "customer", column = "o_customer_id")
 ```
 
-Với composite foreign key hoặc embedded path, cần nhiều field mappings và quy tắc tên của JPA tương ứng; không giả định một column alias đủ cho mọi quan hệ.
+For composite foreign keys or embedded paths, multiple field mappings and corresponding JPA naming rules are required; do not assume one column alias suffices for every relationship.
 
-## 11. `@ConstructorResult`: DTO theo constructor
+## 11. `@ConstructorResult`: Constructor-Based DTOs
 
 Record:
 
@@ -682,7 +682,7 @@ public record CustomerSpendRow(
 ) {}
 ```
 
-SQL báo cáo:
+Reporting SQL:
 
 ```sql
 select
@@ -720,7 +720,7 @@ Mapping:
 )
 ```
 
-Thực thi:
+Execution:
 
 ```java
 List<?> rows = em.createNativeQuery("""
@@ -744,7 +744,7 @@ for (Object value : rows) {
 }
 ```
 
-Kết quả mong đợi:
+Expected output:
 
 ```text
 An: 200.50
@@ -752,27 +752,27 @@ Bình: 250.00
 Chi: 0.00
 ```
 
-### 11.1. Thứ tự các `ColumnResult` phải khớp constructor
+### 11.1. Order of `ColumnResult` Entries Must Match the Constructor
 
-Constructor nhận:
+The constructor takes:
 
 ```text
 (Long customerId, String customerName, BigDecimal totalSpent)
 ```
 
-Do đó `@ConstructorResult.columns` phải khai báo theo đúng thứ tự này, dù SQL select columns ở thứ tự khác.
+Therefore `@ConstructorResult.columns` must be declared in this exact order, even if the SQL SELECT lists columns in a different order.
 
-Không giả định provider tìm constructor bằng **tên tham số**. Nó dựa trên danh sách cột và kiểu/vị trí constructor.
+Do not assume the provider matches constructors by **parameter name**. It relies on the column list and constructor parameter types/positions.
 
-### 11.2. DTO không phải managed entity
+### 11.2. DTOs Are Not Managed Entities
 
-Đối tượng `CustomerSpendRow` là một value object phục vụ đọc, không tham gia dirty checking. Hibernate không gọi UPDATE nếu ứng dụng tạo một DTO mới.
+`CustomerSpendRow` is a read-only value object and does not participate in dirty checking. Hibernate does not issue an UPDATE if the application creates a new DTO.
 
-Trường hợp đặc biệt: `@ConstructorResult(targetClass=SomeEntity.class)` không tự tạo managed entity như `@EntityResult`. Đặc tả nói entity object được tạo theo constructor result có thể ở trạng thái **new hoặc detached**, tùy primary key có được cấp không. Vì vậy không dùng ConstructorResult để dựng một “partial managed entity”.
+Special case: `@ConstructorResult(targetClass=SomeEntity.class)` does not automatically produce a managed entity like `@EntityResult`. The specification states that entity objects constructed via constructor results can be in **new or detached** state depending on whether the primary key is populated. Therefore, do not use `ConstructorResult` to build a “partial managed entity.”
 
-## 12. Kết hợp entity và scalar
+## 12. Combining Entity and Scalar
 
-Yêu cầu: trả một managed `Customer` và số đơn hàng của khách hàng đó.
+Requirement: return a managed `Customer` along with that customer's order count.
 
 SQL:
 
@@ -813,7 +813,7 @@ Mapping:
 )
 ```
 
-Đọc:
+Reading:
 
 ```java
 List<?> result = em.createNativeQuery(sql, "CustomerWithOrderCount")
@@ -829,26 +829,26 @@ for (Object value : result) {
 }
 ```
 
-Mỗi row chứa `[Customer managed, Long orderCount]`. Theo dữ liệu mẫu: An = 2, Bình = 1, Chi = 0.
+Each row contains `[managed Customer, Long orderCount]`. With the sample data: An = 2, Bình = 1, Chi = 0.
 
-### 12.1. Vì sao dùng `count(o.id)`?
+### 12.1. Why Use `count(o.id)`?
 
-Với `LEFT JOIN`, customer không có order vẫn tạo một row mở rộng NULL ở phía order.
+With `LEFT JOIN`, a customer with no orders still produces a NULL-extended row on the order side.
 
-- `COUNT(o.id)` đếm 0 nếu không có order.
-- `COUNT(*)` đếm cả null-extended row, có thể ra 1.
+- `COUNT(o.id)` counts 0 when there are no orders.
+- `COUNT(*)` counts the null-extended row as well, yielding 1.
 
-Vì vậy chọn `count(o.id)` nếu mục tiêu là số order thực tế.
+Therefore, choose `count(o.id)` if the goal is the actual number of orders.
 
-### 12.2. Mixed result không đổi lifecycle của entity
+### 12.2. Mixed Results Do Not Alter Entity Lifecycle
 
-Scalar `order_count` không phải field của Customer. Nó không được Hibernate tự đồng bộ sau khi một order khác được tạo. Nếu cần số liệu mới, phải query lại phù hợp với transaction isolation và cache.
+The scalar `order_count` is not a field of `Customer`. Hibernate does not automatically keep it in sync after another order is created. To get fresh counts, re-query taking transaction isolation and caching into account.
 
-## 13. Hai entity trong cùng row
+## 13. Two Entities in the Same Row
 
-Khi query JOIN Customer và PurchaseOrder, một row có thể chứa hai entity.
+When a query JOINs `Customer` and `PurchaseOrder`, a single row can contain both entities.
 
-SQL cần đủ tất cả cột mapped của mỗi entity và aliases riêng:
+The SQL must select all mapped columns of each entity with distinct aliases:
 
 ```sql
 select
@@ -905,7 +905,7 @@ Mapping:
 )
 ```
 
-Thực thi:
+Execution:
 
 ```java
 List<?> raw = em.createNativeQuery(sql, "CustomerAndOrder")
@@ -919,11 +919,11 @@ for (Object value : raw) {
 }
 ```
 
-Vì hai `EntityResult`, mỗi row có `Object[]` gồm hai entity.
+Because there are two `EntityResult` entries, each row is an `Object[]` containing two entities.
 
-### 13.1. Một Customer có thể xuất hiện ở nhiều SQL rows
+### 13.1. One Customer Can Appear in Multiple SQL Rows
 
-Dữ liệu mẫu:
+Sample data:
 
 ```text
 Customer#1 | Order#101
@@ -931,21 +931,21 @@ Customer#1 | Order#102
 Customer#2 | Order#103
 ```
 
-Trong cùng persistence context, Hibernate thường dùng **một managed Customer instance** cho identity `(Customer, 1)`, dù SQL trả Customer#1 ở hai result rows.
+Within the same persistence context, Hibernate typically reuses **one managed `Customer` instance** for identity `(Customer, 1)`, even though the SQL returns `Customer#1` in two result rows.
 
-Không nhầm:
-- Số SQL rows.
-- Số phần tử list kết quả.
-- Số distinct entity identities.
-- Số Java instances managed trong persistence context.
+Do not confuse:
+- Number of SQL rows.
+- Number of elements in the result list.
+- Number of distinct entity identities.
+- Number of managed Java instances in the persistence context.
 
-Nếu cần một customer duy nhất kèm danh sách orders, có thể group DTO rows trong Java hoặc dùng fetch plan/JPQL khác; không mặc định native result mapping hai entity đã xây hoàn chỉnh collection owner.
+If you need a single customer along with a list of orders, you can group DTO rows in Java or use a different fetch plan/JPQL query; do not assume a two-entity native result mapping builds a populated owner collection.
 
-## 14. Mapping entity + DTO + scalar
+## 14. Mapping Entity + DTO + Scalar
 
-`@SqlResultSetMapping` cho phép các nhóm `entities`, `classes`, `columns` cùng tồn tại.
+`@SqlResultSetMapping` allows `entities`, `classes`, and `columns` groups to coexist.
 
-Ví dụ nếu mapping có:
+For example, if a mapping has:
 
 ```text
 entities = [Customer]
@@ -953,22 +953,22 @@ classes  = [CustomerSpendRow]
 columns  = [rank_no, order_count]
 ```
 
-mỗi row được đóng gói theo thứ tự:
+each row is packed in the order:
 
 ```text
-row[0] = Customer managed
+row[0] = managed Customer
 row[1] = CustomerSpendRow DTO
 row[2] = rank_no scalar
 row[3] = order_count scalar
 ```
 
-Đây là thứ tự **mapping components**. Thứ tự SQL SELECT thực tế có thể khác miễn mỗi alias trỏ đúng cột và constructor arguments đúng thứ tự.
+This is the order of **mapping components**. The actual SQL SELECT order may differ as long as each alias points to the right column and constructor arguments are ordered properly.
 
-Hãy tránh trộn quá nhiều component nếu UI chỉ cần một DTO: result shape phức tạp làm tăng rủi ro cast sai. Chỉ nên kết hợp entity và scalar khi use case thực sự cần **managed entity cùng thông tin tổng hợp**.
+Avoid mixing too many components if the UI only needs a single DTO: complex result shapes increase the risk of cast errors. Combine entities and scalars only when the use case genuinely requires a **managed entity alongside aggregated metrics**.
 
-## 15. `@NamedNativeQuery` và mapping đã đăng ký
+## 15. `@NamedNativeQuery` and Registered Mappings
 
-Khi native SQL có tính ổn định và được dùng lại, có thể đặt tên:
+When native SQL is stable and reused, it can be named:
 
 ```java
 @NamedNativeQuery(
@@ -992,20 +992,20 @@ public class Customer {
 }
 ```
 
-Dùng:
+Usage:
 
 ```java
 List<?> results = em.createNamedQuery("Customer.spendReport")
     .getResultList();
 ```
 
-Đặt `@SqlResultSetMapping` và `@NamedNativeQuery` trên managed type/metadata được provider scan. Đừng chỉ đặt trên record DTO rồi mong ORM tự đăng ký như entity metadata.
+Place `@SqlResultSetMapping` and `@NamedNativeQuery` on a managed type/metadata scanned by the provider. Do not place them solely on a DTO record expecting the ORM to register it as entity metadata.
 
-Tên mapping cần duy nhất trong persistence unit và đủ rõ, ví dụ `CustomerSpendDto`, `CustomerAndOrder`.
+Mapping names must be unique within the persistence unit and clear, such as `CustomerSpendDto` or `CustomerAndOrder`.
 
-## 16. API Hibernate `NativeQuery.addScalar()`
+## 16. Hibernate `NativeQuery.addScalar()` API
 
-Khi không muốn định nghĩa annotation cố định, Hibernate hỗ trợ mapping programmatically:
+When you do not want to define static annotations, Hibernate supports programmatic mapping:
 
 ```java
 import org.hibernate.Session;
@@ -1028,35 +1028,35 @@ query.setParameter("status", "ACTIVE");
 List<?> rows = query.getResultList();
 ```
 
-Đây là Hibernate-specific, không phải JPA portable. Kết quả là hai scalar theo các aliases đã khai báo, thường đóng gói `Object[]` mỗi row.
+This is Hibernate-specific, not JPA-portable. The result is two scalars according to the declared aliases, normally packed into `Object[]` per row.
 
-### 16.1. Lợi ích của `addScalar`
+### 16.1. Benefits of `addScalar`
 
-- Xác định column aliases cần đọc.
-- Khai báo Java type tương ứng.
-- Hạn chế phụ thuộc vào suy luận từ JDBC metadata.
-- Hữu ích với aggregate, custom SQL functions và vendor types.
-- Tránh tạo annotation mapping dùng một lần nếu codebase đã phụ thuộc Hibernate.
+- Identifies the column aliases to read.
+- Declares the corresponding Java types.
+- Reduces reliance on JDBC metadata inference.
+- Useful for aggregates, custom SQL functions, and vendor types.
+- Avoids creating one-off annotation mappings if the codebase already depends on Hibernate.
 
-Các overload nhận `Class`, basic type hoặc type reference có thể khác theo Hibernate version. Hãy dùng Javadoc của đúng Hibernate major version.
+Overloads accepting `Class`, basic types, or type references may vary by Hibernate version. Consult the Javadoc for your exact Hibernate major version.
 
-### 16.2. `addScalar` không tạo entity
+### 16.2. `addScalar` Does Not Create Entities
 
-Mapping:
+The mapping:
 
 ```java
 query.addScalar("customer_id", Long.class);
 query.addScalar("customer_name", String.class);
 ```
 
-không tạo một managed `Customer`, dù hai scalar có cùng tên với thuộc tính entity.
+does not create a managed `Customer`, even if the two scalars share names with entity attributes.
 
-## 17. API Hibernate `NativeQuery.addEntity()`
+## 17. Hibernate `NativeQuery.addEntity()` API
 
-Hibernate cũng cho khai báo entity result:
+Hibernate also allows declaring entity results:
 
 ```java
-Session session = em.unwrap(Session.class);
+Session session = entityManager.unwrap(Session.class);
 
 NativeQuery<?> query = session.createNativeQuery("""
     select id, name, email, status
@@ -1070,24 +1070,24 @@ query.setParameter("status", "ACTIVE");
 List<?> customers = query.getResultList();
 ```
 
-Tương tự `resultClass=Customer.class`, Hibernate hydrate entity. Cần chọn đầy đủ persistent state.
+Similar to `resultClass=Customer.class`, Hibernate hydrates the entity. Complete persistent state must be selected.
 
-Có các overload `addEntity` nhận table alias/entity name phù hợp với SQL join phức tạp. Khi dùng nhiều entity returns, hãy đọc Javadoc và bảo đảm aliases độc nhất, tránh `SELECT c.*, o.*` tạo trùng labels.
+There are `addEntity` overloads taking table aliases/entity names for complex SQL joins. When returning multiple entities, read the Javadoc and ensure unique aliases, avoiding `SELECT c.*, o.*` which causes duplicate labels.
 
-### 17.1. Khi nào chọn JPA mapping hay Hibernate API?
+### 17.1. When to Choose JPA Mapping vs. Hibernate API?
 
-| Nhu cầu | Chọn |
+| Need | Choose |
 | --- | --- |
-| Portable, mapping cố định và tái sử dụng | `@SqlResultSetMapping` |
-| Entity đơn giản, full columns | `createNativeQuery(sql, Entity.class)` |
-| Mapping scalar linh hoạt | Hibernate `addScalar` |
-| Query SQL thay đổi hình dạng theo use case | Hibernate result mapping/transformer |
-| Hai entity + scalar với aliases ổn định | `@EntityResult` + `@ColumnResult` |
-| Báo cáo chỉ đọc | DTO `@ConstructorResult` hoặc mapper rõ ràng |
+| Portable, static, reusable mapping | `@SqlResultSetMapping` |
+| Simple entity, full columns | `createNativeQuery(sql, Entity.class)` |
+| Flexible scalar mapping | Hibernate `addScalar` |
+| SQL query shape changes by use case | Hibernate result mapping/transformer |
+| Two entities + scalar with stable aliases | `@EntityResult` + `@ColumnResult` |
+| Read-only reports | `@ConstructorResult` DTO or explicit mapper |
 
-## 18. `TupleTransformer` để tạo DTO
+## 18. `TupleTransformer` for Creating DTOs
 
-Hibernate có `TupleTransformer` cho mỗi row. Ví dụ:
+Hibernate provides `TupleTransformer` per row. Example:
 
 ```java
 import org.hibernate.Session;
@@ -1120,11 +1120,11 @@ var mappedQuery = query.setTupleTransformer(
 List<?> rows = mappedQuery.getResultList();
 ```
 
-Mỗi phần tử là DTO theo transformer. Exact generic signature có thể khác theo Hibernate version; ví dụ tập trung vào ý tưởng callback nhận `tuple` và `aliases`.
+Each element is a DTO produced by the transformer. Exact generic signatures may vary by Hibernate version; the example focuses on the callback receiving `tuple` and `aliases`.
 
-### 18.1. Dùng aliases cẩn thận
+### 18.1. Use Aliases Carefully
 
-`aliases` biểu diễn label/alias của các cột được mapping. Có thể dùng để xác định vị trí:
+`aliases` represents the labels/aliases of mapped columns. You can use them to look up positions:
 
 ```java
 Map<String, Integer> indexByAlias = new HashMap<>();
@@ -1133,15 +1133,15 @@ for (int i = 0; i < aliases.length; i++) {
 }
 ```
 
-Nhưng phải bảo đảm alias không trùng, không null ngoài dự kiến và xử lý case folding của driver/database.
+However, you must ensure aliases are non-duplicate, not unexpectedly null, and handle driver/database case folding.
 
-`TupleTransformer` làm việc với **từng row**, còn một số Hibernate API như `ResultListTransformer` biến đổi cả danh sách. Không cần dùng transformer phức tạp nếu `@ConstructorResult` đáp ứng đủ.
+`TupleTransformer` operates **row by row**, while Hibernate APIs like `ResultListTransformer` transform the entire list. Do not introduce complex transformers if `@ConstructorResult` already suffices.
 
-## 19. JPA `Tuple`, Map và tính portable
+## 19. JPA `Tuple`, Maps, and Portability
 
-Trong JPQL/Criteria, `Tuple` giúp truy xuất các projection theo alias/type. Native SQL với result type `Tuple` có thể được Hibernate hỗ trợ ở một số overload/version, nhưng **không nên xem đó là contract portable giống nhau ở mọi JPA provider**.
+In JPQL/Criteria, `Tuple` enables accessing projections by alias/type. Native SQL with result type `Tuple` may be supported by Hibernate in certain overloads/versions, but **should not be treated as an identical portable contract across all JPA providers**.
 
-Với native query không khai báo mapper:
+With an unmapped native query:
 
 ```java
 Object row = em.createNativeQuery(
@@ -1149,19 +1149,19 @@ Object row = em.createNativeQuery(
 ).getResultList().get(0);
 ```
 
-đừng tự ý cast:
+do not arbitrarily cast:
 
 ```java
 Map<String, Object> map = (Map<String, Object>) row;
 ```
 
-Mapping mặc định của JPA không tự biến mỗi row thành map theo column names.
+Default JPA mapping does not turn each row into a map keyed by column names.
 
-Muốn map by alias, dùng transformer, adapter JDBC hoặc projection mapping được hỗ trợ rõ trong stack.
+To map by alias, use a transformer, JDBC adapter, or projection mapping explicitly supported in your stack.
 
-## 20. Kiểu JDBC và kiểu Java
+## 20. JDBC Types and Java Types
 
-Một giá trị đi qua nhiều lớp:
+A value passes through multiple layers:
 
 ```text
 SQL type: NUMERIC(18,2)
@@ -1176,40 +1176,40 @@ Hibernate basic type / result mapping
 Java BigDecimal
 ```
 
-Không trộn ba khái niệm:
+Do not conflate the three concepts:
 
-- SQL database type: `BIGINT`, `NUMERIC`, `DATE`, `TIMESTAMP`, `JSONB`...
+- SQL database type: `BIGINT`, `NUMERIC`, `DATE`, `TIMESTAMP`, `JSONB`, etc.
 - JDBC type code/driver representation.
-- Java type: `Long`, `BigDecimal`, `LocalDateTime`, `UUID`, `String`...
+- Java type: `Long`, `BigDecimal`, `LocalDateTime`, `UUID`, `String`, etc.
 
-### 20.1. Số và tiền tệ
+### 20.1. Numbers and Currency
 
-`COUNT`/`SUM` có thể được provider suy luận ra Java numeric types khác theo SQL expression và dialect.
+`COUNT`/`SUM` can be inferred by the provider into different Java numeric types depending on the SQL expression and dialect.
 
-- Số đếm: `Number.longValue()` khi giá trị nằm trong phạm vi an toàn.
-- Tiền: giữ `BigDecimal` và precision/scale, tránh `double`.
-- Decimal aggregate: cần kiểm tra `SUM`/`AVG` type derivation.
-- DTO constructor: khai báo `@ColumnResult(type=BigDecimal.class)` khi cần type rõ.
+- Counts: `Number.longValue()` when values fit safely in range.
+- Money: retain `BigDecimal` and precision/scale; avoid `double`.
+- Decimal aggregates: verify `SUM`/`AVG` type derivation.
+- DTO constructors: declare `@ColumnResult(type=BigDecimal.class)` when explicit types are needed.
 
-### 20.2. Date/time và timezone
+### 20.2. Date/Time and Timezone
 
-`TIMESTAMP` trong raw scalar query có thể được JDBC trả thành `java.sql.Timestamp` hoặc kiểu Java time phù hợp tùy provider/version. Không ép thẳng sang `LocalDateTime` khi chưa biết type thực tế.
+`TIMESTAMP` in a raw scalar query may be returned by JDBC as `java.sql.Timestamp` or an appropriate `java.time` type depending on provider/version. Do not cast straight to `LocalDateTime` without knowing the actual type.
 
-`TIMESTAMP WITH TIME ZONE`, `Instant`, `OffsetDateTime` và `LocalDateTime` không có cùng ngữ nghĩa. Khi xây DTO, kiểm tra mapping và timezone policy của application/database.
+`TIMESTAMP WITH TIME ZONE`, `Instant`, `OffsetDateTime`, and `LocalDateTime` do not have the same semantics. When building DTOs, check the mapping and the application/database timezone policy.
 
-### 20.3. Boolean, enum, UUID, JSON
+### 20.3. Boolean, Enum, UUID, JSON
 
-- `BOOLEAN`/`BIT`/`SMALLINT` có thể tạo Java type khác.
-- Enum entity dùng `@Enumerated`/converter, raw scalar thường phản ánh DB representation nếu không khai báo converter/type.
-- UUID có thể là native DB UUID, binary hoặc VARCHAR.
-- JSON vendor type có thể trả `String`, driver object hoặc Hibernate type được cấu hình.
-- LOB/array có thể cần lifecycle JDBC/streaming riêng.
+- `BOOLEAN`/`BIT`/`SMALLINT` can yield different Java types.
+- Entity enums use `@Enumerated`/converters, whereas raw scalars usually reflect the DB representation unless a converter/type is declared.
+- UUIDs may be native DB UUIDs, binary, or VARCHAR.
+- Vendor JSON types may return `String`, a driver object, or a configured Hibernate type.
+- LOBs/arrays may require separate JDBC/streaming lifecycles.
 
-**Entity result mapping** có metadata attribute/converter. **Raw scalar** không mặc nhiên biết một column label vốn thuộc converter của entity field nào.
+**Entity result mapping** has attribute/converter metadata. **Raw scalars** do not automatically know which entity field converter a column label belonged to.
 
-## 21. NULL và OUTER JOIN trong kết quả nhiều cột
+## 21. NULLs and OUTER JOINs in Multi-Column Results
 
-Ví dụ:
+Example:
 
 ```sql
 select c.id as customer_id,
@@ -1218,28 +1218,28 @@ from customers c
 left join purchase_orders o on o.customer_id = c.id
 ```
 
-Customer Chi không có order, nên `order_total` là NULL.
+Customer Chi has no orders, so `order_total` is NULL.
 
 ```java
 Object[] row = (Object[]) value;
 
 long customerId = ((Number) row[0]).longValue();
-BigDecimal total = (BigDecimal) row[1]; // Có thể null.
+BigDecimal total = (BigDecimal) row[1]; // May be null.
 ```
 
-Không viết:
+Do not write:
 
 ```java
 long total = ((Number) row[1]).longValue();
 ```
 
-nếu cột có thể null: sẽ lỗi `NullPointerException`, chưa kể mất phần thập phân.
+if the column can be null: it will throw a `NullPointerException`, in addition to truncating fractional digits.
 
-DTO thường nên dùng wrapper/nullable type cho scalar ngoài join. Nếu domain cần mặc định 0, dùng `coalesce` có chủ đích.
+DTOs should usually use wrapper/nullable types for outer-joined scalars. If the domain needs a default of 0, use `coalesce` intentionally.
 
-## 22. Inheritance, discriminator và embedded state
+## 22. Inheritance, Discriminator, and Embedded State
 
-Một entity hierarchy:
+An entity hierarchy:
 
 ```java
 @Entity
@@ -1251,7 +1251,7 @@ public abstract class Payment {
 }
 ```
 
-Khi native SQL trả `Payment`, provider cần đủ metadata để xác định concrete subtype. `@EntityResult` có thuộc tính:
+When native SQL returns `Payment`, the provider needs enough metadata to determine the concrete subtype. `@EntityResult` has an attribute:
 
 ```java
 @EntityResult(
@@ -1263,13 +1263,13 @@ Khi native SQL trả `Payment`, provider cần đủ metadata để xác định
 )
 ```
 
-SQL phải select `payment_type AS p_type` và các persistent columns liên quan. Snippet là cấu trúc minh họa, **không phải mapping đầy đủ** cho một hierarchy thật.
+The SQL must select `payment_type AS p_type` and the relevant persistent columns. This snippet is an illustrative structure, **not a complete mapping** for a real hierarchy.
 
-Với `JOINED` inheritance, secondary tables, composite IDs hoặc embedded state, mapping càng phức tạp. Đừng chỉ chọn base ID rồi trông chờ ORM tự xác định mọi cột subtype.
+With `JOINED` inheritance, secondary tables, composite IDs, or embedded state, mapping becomes more complex. Do not select only the base ID and expect the ORM to figure out all subtype columns on its own.
 
-## 23. Native entity result và first-level cache
+## 23. Native Entity Results and First-Level Cache
 
-Nếu cùng một `EntityManager` đã quản lý Customer#1:
+If the same `EntityManager` already manages `Customer#1`:
 
 ```java
 Customer byFind = em.find(Customer.class, 1L);
@@ -1282,43 +1282,43 @@ Customer byNative = (Customer) em.createNativeQuery("""
     .setParameter(1, 1L)
     .getSingleResult();
 
-System.out.println(byFind == byNative); // Thường true.
+System.out.println(byFind == byNative); // Usually true.
 ```
 
-Persistence context bảo đảm identity map: cùng persistent key được biểu diễn bằng một managed instance trong context.
+The persistence context enforces an identity map: the same persistent key is represented by a single managed instance within the context.
 
-Vì vậy:
+Therefore:
 
-- Native SQL vẫn có thể chạy để xác định hàng trả về.
-- Provider có thể tái sử dụng managed instance thay vì tạo object thứ hai.
-- Không mặc định native SELECT **ghi đè trạng thái đã managed** bằng dữ liệu vừa query.
-- Nếu cần đọc lại DB state, dùng `refresh()` trong transaction/isolation phù hợp.
-- DTO/scalar result không có cùng identity-map semantics.
+- Native SQL may still execute to identify returned rows.
+- The provider can reuse the managed instance rather than creating a second object.
+- Do not assume a native SELECT **overwrites already-managed state** with the freshly queried data.
+- If you need to reload DB state, use `refresh()` under appropriate transaction/isolation settings.
+- DTO/scalar results do not share these identity-map semantics.
 
-### 23.1. DTO không được Hibernate dirty-check
+### 23.1. DTOs Are Not Dirty-Checked by Hibernate
 
 ```java
 CustomerSpendRow row = ...;
 ```
 
-DTO không tự tạo SQL UPDATE khi giá trị thay đổi. Đối với báo cáo lớn, đây là ưu điểm: không cần quản lý nhiều entity trong L1 cache.
+DTOs do not automatically generate SQL UPDATEs when values change. For large reports, this is an advantage: there is no need to manage numerous entities in the L1 cache.
 
-## 24. Native query, flush và query synchronization
+## 24. Native Queries, Flush, and Query Synchronization
 
-Một transaction có pending changes:
+A transaction with pending changes:
 
 ```java
 Customer customer = em.find(Customer.class, 1L);
-customer.rename("Tên mới");
+customer.rename("New Name");
 
 Object value = em.createNativeQuery(
     "select name from customers where id = ?"
 ).setParameter(1, 1L).getSingleResult();
 ```
 
-Native query nhìn thấy state mới hay cũ có thể phụ thuộc flush mode, API dùng để bootstrap Hibernate (JPA `EntityManager` hay native `Session`), version và query synchronization.
+Whether the native query sees the new or old state can depend on flush mode, the API used to bootstrap Hibernate (JPA `EntityManager` vs. native `Session`), version, and query synchronization.
 
-Nếu business cần chắc đã gửi pending DML:
+If business logic requires ensuring pending DML has been sent:
 
 ```java
 em.flush();
@@ -1327,11 +1327,11 @@ Object value = em.createNativeQuery(
 ).setParameter(1, 1L).getSingleResult();
 ```
 
-**Flush không phải commit**: DML vẫn có thể rollback trong transaction.
+**Flush is not commit**: DML can still be rolled back within the transaction.
 
-Hibernate `NativeQuery` có các API như `addSynchronizedEntityClass()` để thông báo những entity spaces liên quan, phục vụ auto flush/query cache synchronization theo semantics phiên bản. Không mặc định native SQL luôn tự biết các bảng bị ảnh hưởng.
+Hibernate `NativeQuery` has APIs like `addSynchronizedEntityClass()` to notify it of related entity spaces for auto-flush and query cache synchronization according to version semantics. Do not assume native SQL always automatically detects all affected tables.
 
-## 25. Native DML khác native entity SELECT
+## 25. Native DML Differs from Native Entity SELECT
 
 Native UPDATE:
 
@@ -1346,17 +1346,17 @@ int affected = em.createNativeQuery("""
     .executeUpdate();
 ```
 
-thực thi trực tiếp tại database, **không đi qua dirty checking từng managed Customer** như sửa field entity bình thường.
+executes directly at the database and **does not go through dirty checking of each managed `Customer`** the way modifying an entity field normally does.
 
-Nếu trước đó `Customer#1` đã nằm trong L1 cache, status trong object có thể vẫn cũ. Cần kế hoạch `flush()`, `refresh()`/`clear()` và transaction boundaries phù hợp.
+If `Customer#1` was already in the L1 cache, the object's status may still be stale. Plan `flush()`, `refresh()`/`clear()`, and transaction boundaries accordingly.
 
-Nếu entity có `@Version`, native bulk SQL không tự tăng version hoặc kiểm tra version giống Hibernate-managed entity update. Mọi write paths cần thống nhất cơ chế concurrency control.
+If an entity has `@Version`, native bulk SQL does not automatically increment or check the version like a Hibernate-managed entity update. All write paths must agree on a concurrency control mechanism.
 
-Không gọi `clear()` tùy tiện khi còn pending changes chưa flush: có thể làm mất thay đổi Java chưa được đồng bộ.
+Do not call `clear()` arbitrarily when unflushed pending changes exist: it can discard Java changes that have not been synchronized.
 
-## 26. Pagination và nhiều rows cho một entity
+## 26. Pagination and Multiple Rows per Entity
 
-JPA cho phép:
+JPA allows:
 
 ```java
 List<?> page = em.createNativeQuery("""
@@ -1369,22 +1369,22 @@ List<?> page = em.createNativeQuery("""
     .getResultList();
 ```
 
-Hibernate/dialect áp dụng pagination theo SQL capability. Luôn có `ORDER BY` ổn định khi phân trang; không phụ thuộc thứ tự vật lý của bảng.
+Hibernate/dialect applies pagination according to SQL capabilities. Always include a deterministic `ORDER BY` when paginating; never rely on physical table order.
 
-Nếu query JOIN customers với orders, một customer có thể xuất hiện trên nhiều SQL rows. Giới hạn SQL rows không tương đương giới hạn **distinct customers**.
+If a query JOINs customers with orders, one customer can appear across multiple SQL rows. Limiting SQL rows is not equivalent to limiting **distinct customers**.
 
-Một phương án:
+One approach:
 
-1. Query IDs của root entity ở trang cần xem.
-2. Query chi tiết/DTO cho những IDs đó.
-3. Giữ lại thứ tự page bằng sorting/reorder.
-4. Xây count query riêng với `count(distinct root.id)` hoặc EXISTS đúng semantics.
+1. Query the IDs of root entities for the desired page.
+2. Query details/DTOs for those IDs.
+3. Preserve page order via sorting/reordering.
+4. Build a separate count query using `count(distinct root.id)` or `EXISTS` with proper semantics.
 
-Đừng tạo một native query fetch toàn bộ entity graph chỉ để lấy hai cột cho màn hình summary.
+Do not write a native query that fetches an entire entity graph just to display two columns on a summary screen.
 
-## 27. DTO mapper thủ công khi chỉ có vài cột
+## 27. Manual DTO Mapper When There Are Few Columns
 
-Cho query nhỏ, `Object[]` có thể được chuyển sang record trong Java:
+For small queries, `Object[]` can be converted to a record in Java:
 
 ```java
 public record SimpleCustomerRow(
@@ -1412,29 +1412,29 @@ for (Object value : rawRows) {
 }
 ```
 
-Ưu điểm: SQL và Java mapper nằm gần nhau, dễ nhìn.
+Pros: SQL and Java mapper sit close together and are easy to inspect.
 
-Nhược điểm: phụ thuộc vị trí và runtime cast; dùng ở nhiều nơi sẽ khó bảo trì. Khi projection phức tạp hoặc cố định lâu dài, `@ConstructorResult`/mapper có test riêng thường rõ hơn.
+Cons: depends on position and runtime casts; hard to maintain if reused widely. When projections are complex or long-lived, `@ConstructorResult`/a dedicated tested mapper is usually clearer.
 
-## 28. Security: raw SQL phải tự kiểm soát quyền truy cập
+## 28. Security: Raw SQL Must Enforce Access Control Explicitly
 
-Native SQL viết trực tiếp trên bảng:
+Native SQL written directly against tables:
 
 ```sql
 select * from purchase_orders
 ```
 
-không tự kế thừa mọi điều kiện application-level từ repository JPQL, các Hibernate filters hay soft-delete mapping. Tùy cơ chế provider, câu SQL có thể bỏ qua tenant predicate/soft-delete restriction nếu bạn không viết nó.
+does not automatically inherit all application-level conditions from JPQL repositories, Hibernate filters, or soft-delete mappings. Depending on provider mechanisms, the SQL may bypass tenant predicates or soft-delete restrictions if you do not write them.
 
-Trong hệ thống multi-tenant:
+In a multi-tenant system:
 
-- Lấy `tenantId` từ authenticated context, không tin parameter do client tự khai báo.
-- Lọc tenant ở bảng gốc và joins/subqueries theo model dữ liệu.
-- Dùng row-level security database nếu có, nhưng phải kiểm thử.
-- Không cho raw native query trả dữ liệu tenant khác.
-- Bind values, whitelist tên cột/ORDER BY, không nối input trực tiếp.
+- Obtain `tenantId` from the authenticated context, never trusting a client-supplied parameter.
+- Filter by tenant on the root table and in joins/subqueries per the data model.
+- Use database row-level security if available, and test it thoroughly.
+- Never allow raw native queries to return another tenant's data.
+- Bind values, whitelist column/ORDER BY names, and never concatenate raw input.
 
-Ví dụ:
+Example:
 
 ```java
 em.createNativeQuery("""
@@ -1446,39 +1446,39 @@ em.createNativeQuery("""
   .getResultList();
 ```
 
-Query này giả định schema thực tế có `tenant_id`, không thuộc DDL ví dụ ban đầu; cần thêm cột/schema/constraints tương ứng nếu dùng multi-tenancy.
+This query assumes the real schema has `tenant_id`, which was not part of the initial example DDL; add the corresponding column/schema/constraints when implementing multi-tenancy.
 
-Không bật SQL bind-parameter logging ở production khi có email, token, thông tin riêng tư hoặc dữ liệu thanh toán.
+Do not enable SQL bind-parameter logging in production when queries involve emails, tokens, personal information, or payment data.
 
-## 29. Hiệu năng: chọn entity hay DTO?
+## 29. Performance: Choose Entity or DTO?
 
-| Use case | Hướng phù hợp |
+| Use case | Suitable Approach |
 | --- | --- |
-| Một số tổng hợp | Một scalar `Number` hoặc `@ColumnResult` |
-| Danh sách vài field cho UI | `Object[]` mapped DTO/`@ConstructorResult` |
-| Entity cần sửa tiếp trong transaction | `resultClass` hoặc `@EntityResult` |
-| Entity + một số liệu tổng hợp | `@EntityResult` + `@ColumnResult` |
-| SQL JOIN hai entity và cần object managed | Hai `@EntityResult` |
-| Projection linh hoạt theo runtime | `NativeQuery.addScalar`/transformer |
-| Báo cáo rất lớn | DTO projection/streaming/JDBC phù hợp |
-| Query portable trên nhiều DBMS | Ưu tiên HQL/JPQL/Criteria nếu có thể |
+| Single aggregate value | Single scalar `Number` or `@ColumnResult` |
+| List of a few fields for UI | `Object[]`-mapped DTO/`@ConstructorResult` |
+| Entity needing further edits in transaction | `resultClass` or `@EntityResult` |
+| Entity + one aggregate metric | `@EntityResult` + `@ColumnResult` |
+| SQL JOIN of two entities needing managed objects | Two `@EntityResult` entries |
+| Runtime-flexible projection | `NativeQuery.addScalar`/transformer |
+| Very large report | DTO projection/streaming/appropriate JDBC |
+| Query portable across multiple DBMSs | Prefer HQL/JPQL/Criteria when possible |
 
-Một query ít statement nhưng trả hàng triệu SQL rows và hydrate hàng triệu managed entities có thể gây áp lực memory/GC lớn. `ResultSet` streaming và transaction/connection lifetime cần được quản lý cẩn thận; không mở database cursor rồi giữ qua nhiều phút xử lý không kiểm soát.
+A query issuing few statements but returning millions of SQL rows and hydrating millions of managed entities can create heavy memory/GC pressure. `ResultSet` streaming and transaction/connection lifetimes must be managed carefully; never open a database cursor and hold it across minutes of uncontrolled processing.
 
-### 29.1. Index và query plan quan trọng hơn syntax mapper
+### 29.1. Indexes and Query Plans Matter More Than Mapper Syntax
 
-`@ConstructorResult` không tự làm SQL nhanh hơn nếu database vẫn scan bảng lớn. Cần đo:
+`@ConstructorResult` does not make SQL faster if the database still scans a large table. Measure:
 
-- Số statement, số SQL rows.
+- Number of statements and SQL rows.
 - `EXPLAIN`/query plan.
-- Index trên FK và filter columns.
-- Phân bố dữ liệu/cardinality.
-- Chi phí DISTINCT/GROUP BY/ORDER BY.
-- Heap, GC, timeouts và connection duration.
+- Indexes on FKs and filter columns.
+- Data distribution/cardinality.
+- Cost of DISTINCT/GROUP BY/ORDER BY.
+- Heap, GC, timeouts, and connection duration.
 
-## 30. Integration tests cho result shape
+## 30. Integration Tests for Result Shapes
 
-Nên kiểm thử trên database giống production để phát hiện khác biệt JDBC numeric/time/UUID và SQL alias handling.
+Test against a production-like database to catch differences in JDBC numeric/time/UUID types and SQL alias handling.
 
 ### 30.1. Scalar COUNT
 
@@ -1493,7 +1493,7 @@ void countIsNumeric() {
 }
 ```
 
-### 30.2. Multi-column result
+### 30.2. Multi-Column Result
 
 ```java
 @Test
@@ -1512,7 +1512,7 @@ void twoColumnsAreInSelectOrder() {
 }
 ```
 
-### 30.3. Managed entity
+### 30.3. Managed Entity
 
 ```java
 @Test
@@ -1532,7 +1532,7 @@ void nativeEntitySharesPersistenceContextIdentity() {
 }
 ```
 
-### 30.4. Constructor mapping
+### 30.4. Constructor Mapping
 
 ```java
 @Test
@@ -1554,7 +1554,7 @@ void nativeDtoConstructorMappingReturnsRecord() {
 }
 ```
 
-### 30.5. Entity + scalar
+### 30.5. Entity + Scalar
 
 ```java
 @Test
@@ -1578,176 +1578,176 @@ void mixedMappingHasEntityAndCount() {
 }
 ```
 
-Các đoạn trên là **test bodies minh họa**, chưa có JUnit fixture/seed/cleanup. Cần một `EntityManagerFactory` thật, EntityManager đúng lifecycle và class/mappings được provider discover. Với JUnit 5, `assertInstanceOf` có ở phiên bản phù hợp; bản cũ có thể dùng `instanceof`.
+These snippets are **illustrative test bodies** without JUnit fixture/seed/cleanup setup. They require a real `EntityManagerFactory`, proper `EntityManager` lifecycle, and provider-discovered classes/mappings. In JUnit 5, `assertInstanceOf` is available in suitable versions; older versions can use `instanceof`.
 
-Test cần kiểm tra **giá trị cụ thể, kiểu cụ thể và số rows**, không chỉ query “không ném exception”.
+Tests must verify **specific values, exact types, and row counts**, not merely that the query “does not throw an exception.”
 
-## 31. Các lỗi thường gặp
+## 31. Common Errors
 
-| Triệu chứng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 | --- | --- | --- |
-| `ClassCastException: Object[] -> Customer` | Trả nhiều scalar nhưng cast entity | Dùng `resultClass`/`EntityResult` |
-| `ClassCastException: Number -> Object[]` | Query chỉ select một cột | Đọc scalar |
-| `Column not found` | Mapping alias khác SQL label | Đồng bộ aliases |
-| Non-unique discovered SQL alias | Hai bảng cùng `id`/`status` | Alias duy nhất |
-| Không hydrate được entity | Thiếu persistent columns/FK/version | Select đủ fields |
-| DTO constructor mismatch | Sai kiểu/thứ tự cột | Kiểm tra `ConstructorResult.columns` |
-| COUNT cast Long lỗi | Driver trả numeric type khác | Dùng Number/ColumnResult type |
-| `SUM(total)` thành null | Không có rows phù hợp | COALESCE theo business |
-| LEFT JOIN count sai | Dùng `COUNT(*)` | Dùng `COUNT(child.id)` |
-| Khách hàng xuất hiện hai lần | Một customer có nhiều orders | Aggregate/DTO/đếm distinct |
-| Native result entity có state cũ | L1 reuse managed object | Refresh/context mới khi phù hợp |
-| Native UPDATE không đổi managed object | DML bypass dirty checking | Transaction/refresh/clear đúng |
-| Mapping name không được tìm thấy | Annotation không được scan | Đặt trên managed type, kiểm tra persistence unit |
-| Query chạy H2 nhưng lỗi PostgreSQL | SQL/driver/dialect khác | Test đúng database |
-| SQL trả lộ dữ liệu tenant | Native query thiếu tenant predicate | Security/tenant scope tường minh |
+| `ClassCastException: Object[] -> Customer` | Returning multiple scalars while casting to entity | Use `resultClass`/`EntityResult` |
+| `ClassCastException: Number -> Object[]` | Query selects only one column | Read scalar |
+| `Column not found` | Mapping alias differs from SQL label | Align aliases |
+| Non-unique discovered SQL alias | Two tables share `id`/`status` | Use unique aliases |
+| Unable to hydrate entity | Missing persistent columns/FK/version | Select all required fields |
+| DTO constructor mismatch | Wrong column type/order | Check `ConstructorResult.columns` |
+| Casting COUNT to Long fails | Driver returns another numeric type | Use `Number`/`ColumnResult` type |
+| `SUM(total)` is null | No matching rows | Use `COALESCE` per business logic |
+| Wrong LEFT JOIN count | Used `COUNT(*)` | Use `COUNT(child.id)` |
+| Customer appears twice | One customer has multiple orders | Aggregate/DTO/distinct count |
+| Native result entity has old state | L1 reuses managed object | Refresh/new context when appropriate |
+| Native UPDATE does not update managed object | DML bypasses dirty checking | Proper transaction/refresh/clear |
+| Mapping name not found | Annotation not scanned | Place on managed type, verify persistence unit |
+| Query runs on H2 but fails on PostgreSQL | Different SQL/driver/dialect | Test on the real database |
+| SQL leaks tenant data | Native query missing tenant predicate | Explicit security/tenant scope |
 
-## 32. Quy trình chọn result mapping
+## 32. Result Mapping Selection Workflow
 
-1. **Xác định thứ cần trả:** một scalar, nhiều cột, một entity hay kết quả hỗn hợp?
-2. **Có cần entity managed không?** Nếu không, ưu tiên DTO/projection để tránh hydrate toàn bộ entity.
-3. **SQL có chọn đủ persistent columns không?** Nếu dùng entity mapping, phải có ID/FK/version/discriminator khi cần.
-4. **Cột có alias duy nhất không?** Đặc biệt JOIN nhiều bảng đều có `id`, `status`.
-5. **JDBC/Java type là gì?** Kiểm tra numeric, temporal, UUID, JSON, boolean, nullable values.
-6. **Mapping dùng một lần hay tái sử dụng?** Object[] thủ công cho query nhỏ; `@ConstructorResult`/`@EntityResult` cho contract ổn định.
-7. **Có cần API riêng Hibernate?** Dùng `addScalar`, `addEntity`, `TupleTransformer` khi có lợi ích rõ.
-8. **Result array có đúng thứ tự không?** `entities → classes → columns` khi multi-component mapping.
-9. **L1 context có state cũ không?** Native entity mapping không mặc định refresh object đã managed.
-10. **DML/flush có ảnh hưởng query không?** Chọn transaction boundaries và synchronization phù hợp.
-11. **Có tenant/security policy không?** Không bỏ qua điều kiện bảo vệ vì dùng raw SQL.
-12. **Kiểm thử production dialect.** Xác nhận SQL, aliases, result shape, nulls, precision và query plan.
+1. **Identify what needs to be returned:** one scalar, multiple columns, an entity, or a mixed result?
+2. **Is a managed entity needed?** If not, prefer DTO/projection to avoid hydrating full entities.
+3. **Does the SQL select enough persistent columns?** With entity mapping, ID/FK/version/discriminator must be included when needed.
+4. **Do columns have unique aliases?** Especially in multi-table JOINs sharing `id` or `status`.
+5. **What are the JDBC/Java types?** Check numeric, temporal, UUID, JSON, boolean, and nullable values.
+6. **Is the mapping one-off or reusable?** Manual `Object[]` for small queries; `@ConstructorResult`/`@EntityResult` for stable contracts.
+7. **Are Hibernate-specific APIs needed?** Use `addScalar`, `addEntity`, `TupleTransformer` when there is a clear benefit.
+8. **Is the result array ordered properly?** `entities -> classes -> columns` for multi-component mappings.
+9. **Does L1 context hold stale state?** Native entity mapping does not refresh already-managed objects by default.
+10. **Does DML/flush affect the query?** Choose appropriate transaction boundaries and synchronization.
+11. **Are there tenant/security policies?** Never drop protective predicates because raw SQL is used.
+12. **Test the production dialect.** Verify SQL, aliases, result shape, nulls, precision, and query plan.
 
-## 33. Bài tập tình huống
+## 33. Scenario Exercises
 
-### Bài 1 — Scalar hay entity?
+### Exercise 1 — Scalar or Entity?
 
 ```sql
 select name from customers where id = ?
 ```
 
-Có thể cast trực tiếp kết quả mặc định sang Customer không?
+Can the default result be cast directly to `Customer`?
 
-**Đáp án:** Không. Đây là một scalar `String`; không đủ dữ liệu để hydrate managed entity.
+**Answer:** No. This is a `String` scalar; there is not enough data to hydrate a managed entity.
 
-### Bài 2 — Multi-column result
+### Exercise 2 — Multi-Column Result
 
 ```sql
 select id, name, status from customers
 ```
 
-Một row mặc định thường trả kiểu nào?
+What type does a single row typically return by default?
 
-**Đáp án:** `Object[]`, với ba phần tử theo thứ tự SELECT.
+**Answer:** `Object[]`, with three elements in SELECT order.
 
-### Bài 3 — COUNT khác kiểu
+### Exercise 3 — COUNT Type Differences
 
-DB A trả `Long`, DB B trả `BigInteger` cho COUNT. Cách đọc linh hoạt?
+DB A returns `Long`, DB B returns `BigInteger` for COUNT. How can you read it flexibly?
 
-**Đáp án:** `((Number) query.getSingleResult()).longValue()`, với điều kiện kết quả phù hợp phạm vi long. Có thể khai báo mapping kiểu rõ nếu cần.
+**Answer:** `((Number) query.getSingleResult()).longValue()`, assuming the result fits in `long`. An explicit typed mapping can also be declared if needed.
 
-### Bài 4 — Partial entity
+### Exercise 4 — Partial Entity
 
-SQL chỉ chọn `id, name`, nhưng entity Customer còn `email` và `status`. Có nên dùng `Customer.class` result?
+SQL selects only `id, name`, while `Customer` also has `email` and `status`. Should `Customer.class` be used as the result?
 
-**Đáp án:** Không. Mapping entity cần đủ persistent state; dùng DTO hai cột.
+**Answer:** No. Entity mapping requires full persistent state; use a two-column DTO.
 
-### Bài 5 — Hai cột ID
+### Exercise 5 — Two ID Columns
 
-JOIN customer và order đều có `id`. Cách tránh ambiguous column label?
+JOINing `customer` and `order` both have `id`. How do you avoid ambiguous column labels?
 
-**Đáp án:** `c.id AS c_id`, `o.id AS o_id` và mapping riêng.
+**Answer:** `c.id AS c_id`, `o.id AS o_id` and map them separately.
 
-### Bài 6 — FieldResult
+### Exercise 6 — FieldResult
 
 ```java
 @FieldResult(name="orderNumber", column="o_order_no")
 ```
 
-Hai giá trị này trỏ tới đâu?
+What do these two attributes refer to?
 
-**Đáp án:** `name` là property Java; `column` là alias SQL result.
+**Answer:** `name` is the Java property; `column` is the SQL result alias.
 
-### Bài 7 — Constructor order
+### Exercise 7 — Constructor Order
 
-Record nhận `(Long, String, BigDecimal)`, nhưng mapping dùng `(BigDecimal, String, Long)`. Kết quả?
+A record takes `(Long, String, BigDecimal)`, while the mapping specifies `(BigDecimal, String, Long)`. Result?
 
-**Đáp án:** Constructor mismatch hoặc lỗi type conversion; thứ tự ColumnResult phải khớp constructor.
+**Answer:** Constructor mismatch or type conversion error; `ColumnResult` order must match the constructor.
 
-### Bài 8 — Mixed mapping
+### Exercise 8 — Mixed Mapping
 
-Mapping có một EntityResult(Customer) và một ColumnResult(order_count). Một row là gì?
+A mapping has one `EntityResult(Customer)` and one `ColumnResult(order_count)`. What is each row?
 
-**Đáp án:** `Object[]` với `[0]` là Customer managed, `[1]` là scalar count.
+**Answer:** `Object[]` where `[0]` is the managed `Customer` and `[1]` is the scalar count.
 
-### Bài 9 — Hai entity results
+### Exercise 9 — Two Entity Results
 
-Có Customer và PurchaseOrder trong một SQL row. Mapping có hai EntityResult trả gì?
+Both `Customer` and `PurchaseOrder` appear in one SQL row. What does a mapping with two `EntityResult`s return?
 
-**Đáp án:** `Object[]` gồm hai entity theo thứ tự khai báo trong `entities`.
+**Answer:** `Object[]` containing the two entities in the order declared in `entities`.
 
-### Bài 10 — ConstructorResult entity
+### Exercise 10 — ConstructorResult Entity
 
-`ConstructorResult(targetClass=Customer.class)` có tự tạo managed Customer không?
+Does `ConstructorResult(targetClass=Customer.class)` automatically produce a managed `Customer`?
 
-**Đáp án:** Không. Entity object tạo bằng constructor result có thể new/detached; dùng EntityResult nếu cần entity managed.
+**Answer:** No. Entity objects created by constructor results may be new/detached; use `EntityResult` if a managed entity is required.
 
-### Bài 11 — Null qua LEFT JOIN
+### Exercise 11 — Null via LEFT JOIN
 
-Customer Chi không có order. `SUM(o.total)` trả gì?
+Customer Chi has no orders. What does `SUM(o.total)` return?
 
-**Đáp án:** Thường NULL; `COALESCE(SUM(o.total),0)` nếu muốn báo tổng 0.
+**Answer:** Typically NULL; use `COALESCE(SUM(o.total),0)` if a 0 total is desired.
 
-### Bài 12 — COUNT(*) qua LEFT JOIN
+### Exercise 12 — COUNT(*) via LEFT JOIN
 
-Customer Chi chưa có order. `COUNT(*)` trong group của Chi có thể trả bao nhiêu?
+Customer Chi has no orders yet. What can `COUNT(*)` return in Chi's group?
 
-**Đáp án:** Một, vì null-extended row. `COUNT(o.id)` trả 0.
+**Answer:** One, because of the null-extended row. `COUNT(o.id)` returns 0.
 
-### Bài 13 — Native DML
+### Exercise 13 — Native DML
 
-Native UPDATE đổi Customer.status nhưng entity đã load vẫn giá trị cũ. Vì sao?
+A native UPDATE changes `Customer.status`, yet an already-loaded entity still has the old value. Why?
 
-**Đáp án:** Bulk native SQL không tự đồng bộ state managed trong persistence context. Cần refresh/clear có chủ đích.
+**Answer:** Bulk native SQL does not automatically synchronize managed state in the persistence context. Intentional refresh/clear is required.
 
-### Bài 14 — Scalar monetary
+### Exercise 14 — Monetary Scalar
 
-Có `BigDecimal("200.50")`. Dùng `.longValue()` có an toàn không?
+You have `BigDecimal("200.50")`. Is `.longValue()` safe?
 
-**Đáp án:** Không cho tiền tệ, vì mất phần lẻ.
+**Answer:** Not for currency, because the fractional part is lost.
 
-### Bài 15 — Result-set mapping group order
+### Exercise 15 — Result-Set Mapping Group Order
 
-Một mapping gồm `entities=[Customer]`, `classes=[CustomerSpendRow]`, `columns=[rank]`. `Object[]` có thứ tự nào?
+A mapping has `entities=[Customer]`, `classes=[CustomerSpendRow]`, `columns=[rank]`. What is the `Object[]` order?
 
-**Đáp án:** Customer, CustomerSpendRow, rank; đó là thứ tự mapping components chứ không dựa riêng vào SQL SELECT.
+**Answer:** `Customer`, `CustomerSpendRow`, `rank`; that follows the mapping-component order rather than SQL SELECT order alone.
 
-### Bài 16 — Multi-tenant
+### Exercise 16 — Multi-Tenant
 
-Native query không có tenant predicate trong khi HQL repository có. Có an toàn tự động không?
+A native query omits the tenant predicate while the HQL repository includes it. Is it automatically safe?
 
-**Đáp án:** Không. Native SQL phải được bảo vệ bằng điều kiện tenant/security hoặc database RLS đã kiểm chứng.
+**Answer:** No. Native SQL must be protected by tenant/security predicates or verified database RLS.
 
-## 34. Tài liệu tham khảo chính thức
+## 34. Official References
 
-- [Jakarta Persistence 3.2 Specification — Native SQL & SQL result set mappings](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity, constructor, scalar và composite query results.
+- [Jakarta Persistence 3.2 Specification — Native SQL & SQL result set mappings](https://jakarta.ee/specifications/persistence/3.2/jakarta-persistence-spec-3.2.html): entity, constructor, scalar, and composite query results.
 - [Jakarta Persistence 3.2 — `SqlResultSetMapping`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/SqlResultSetMapping.html): `entities`, `classes`, `columns`.
-- [Jakarta Persistence 3.2 — `EntityResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/EntityResult.html): entity mapping và yêu cầu đủ cột persistent state.
-- [Jakarta Persistence 3.2 — `FieldResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/FieldResult.html): property Java và SQL alias mapping.
-- [Jakarta Persistence 3.2 — `ConstructorResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ConstructorResult.html): DTO constructor, thứ tự columns, entity constructor result lifecycle.
-- [Jakarta Persistence 3.2 — `ColumnResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ColumnResult.html): scalar result và explicit Java type.
-- [Jakarta Persistence 3.2 — `NamedNativeQuery`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/NamedNativeQuery.html): native query có tên và result mapping.
+- [Jakarta Persistence 3.2 — `EntityResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/EntityResult.html): entity mapping and requirement for complete persistent state columns.
+- [Jakarta Persistence 3.2 — `FieldResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/FieldResult.html): Java property and SQL alias mapping.
+- [Jakarta Persistence 3.2 — `ConstructorResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ConstructorResult.html): DTO constructor, column order, entity constructor result lifecycle.
+- [Jakarta Persistence 3.2 — `ColumnResult`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/ColumnResult.html): scalar results and explicit Java types.
+- [Jakarta Persistence 3.2 — `NamedNativeQuery`](https://jakarta.ee/specifications/persistence/3.2/apidocs/jakarta.persistence/jakarta/persistence/NamedNativeQuery.html): named native queries and result mappings.
 - [Hibernate ORM User Guide — Native SQL](https://docs.hibernate.org/stable/orm/userguide/html_single/#sql): native result handling, entity returns, scalar returns, synchronization.
 - [Hibernate ORM Javadoc — `NativeQuery`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/query/NativeQuery.html): `addScalar`, `addEntity`, typed native mapping.
-- [Hibernate ORM Javadoc — `TupleTransformer`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/query/TupleTransformer.html): chuyển mỗi row thành Java object.
-- [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/stable/orm/userguide/html_single/#pc): identity map và managed state.
-- [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): COUNT/SUM/AVG và null behavior.
+- [Hibernate ORM Javadoc — `TupleTransformer`](https://docs.hibernate.org/stable/orm/javadocs/org/hibernate/query/TupleTransformer.html): transforming each row into a Java object.
+- [Hibernate ORM User Guide — Persistence Context](https://docs.hibernate.org/stable/orm/userguide/html_single/#pc): identity map and managed state.
+- [PostgreSQL — Aggregate Functions](https://www.postgresql.org/docs/current/functions-aggregate.html): COUNT/SUM/AVG and null behavior.
 
-**Phạm vi phiên bản:** `SqlResultSetMapping`, `EntityResult`, `ColumnResult`, `ConstructorResult` thuộc Jakarta Persistence. `NativeQuery.addScalar/addEntity` và transformers là Hibernate-specific; signature có thể đổi theo major version. SQL grammar, alias folding và Java/JDBC types tùy DBMS/driver. Hãy kiểm tra trên đúng phiên bản triển khai.
+**Version scope:** `SqlResultSetMapping`, `EntityResult`, `ColumnResult`, and `ConstructorResult` belong to Jakarta Persistence. `NativeQuery.addScalar/addEntity` and transformers are Hibernate-specific; signatures may change across major versions. SQL grammar, alias folding, and Java/JDBC types depend on the DBMS/driver. Verify against your exact deployment versions.
 
-## Kết luận
+## Conclusion
 
-**Ánh xạ native SQL phải bắt đầu từ hình dạng dữ liệu cần trả**, không bắt đầu từ thói quen cast `Object`. Một cột thường là scalar; nhiều cột là một tuple/DTO; một entity cần đủ persistent columns và được quản lý bởi persistence context; một kết quả entity + scalar hoặc nhiều entity cần mapping hỗn hợp rõ ràng.
+**Native SQL mapping must start from the desired result shape**, not from a habit of casting `Object`. One column is normally a scalar; multiple columns are a tuple/DTO; an entity requires full persistent columns and is managed by the persistence context; an entity + scalar or multi-entity result requires an explicit mixed mapping.
 
-`@SqlResultSetMapping` mô tả những thành phần này bằng `@ColumnResult`, `@EntityResult`, `@FieldResult` và `@ConstructorResult`. Với nhiều mapping components, mỗi row là `Object[]` theo thứ tự **entity → constructor → scalar**. Hibernate còn có `NativeQuery.addScalar`, `addEntity` và tuple transformer cho mapper programmatic.
+`@SqlResultSetMapping` describes these elements using `@ColumnResult`, `@EntityResult`, `@FieldResult`, and `@ConstructorResult`. With multiple mapping components, each row is an `Object[]` ordered **entity -> constructor -> scalar**. Hibernate also offers `NativeQuery.addScalar`, `addEntity`, and tuple transformers for programmatic mapping.
 
-Để hệ thống bền vững, hãy **đặt SQL aliases duy nhất, giữ đúng JDBC/Java types, select đủ state khi trả entity, dùng DTO cho báo cáo, phân biệt L1-managed data với scalar snapshot, kiểm soát flush/native DML và tenant/security constraints**, rồi kiểm thử tất cả trên DBMS thực tế. Một native query chạy không lỗi vẫn chưa chứng minh rằng dữ liệu Java đã có đúng kiểu, đúng lifecycle và đúng ý nghĩa nghiệp vụ.
+To keep systems resilient, **assign unique SQL aliases, preserve accurate JDBC/Java types, select full state when returning entities, use DTOs for reports, distinguish L1-managed data from scalar snapshots, control flushes/native DML and tenant/security constraints**, and test everything against the real DBMS. A native query that executes without error does not prove the Java data has the right types, lifecycle, or business meaning.

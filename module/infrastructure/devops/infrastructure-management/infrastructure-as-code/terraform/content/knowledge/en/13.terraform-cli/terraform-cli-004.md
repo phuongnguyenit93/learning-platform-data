@@ -1,57 +1,57 @@
-# Lưu kế hoạch bằng -out và áp dụng đúng tệp plan đã duyệt
+# Saving a Plan with -out and Applying the Exact Approved Plan File
 
-Trong Terraform, `terraform plan` cho biết những thay đổi dự kiến khi đưa cấu hình hiện tại về trạng thái mong muốn. Với môi trường có kiểm soát thay đổi, người triển khai cần lưu kế hoạch đó thành một artifact, để người review có thể kiểm tra và pipeline chỉ áp dụng đúng kế hoạch đã được phê duyệt.
+In Terraform, `terraform plan` shows the proposed changes when reconciling the current configuration toward the desired state. For environments with change control, operators need to save that plan as an artifact so reviewers can inspect it and the pipeline applies only the exact plan that was approved.
 
-Tùy chọn `-out` của lệnh `terraform plan` tạo một saved plan file. Sau khi review, truyền chính tệp đó cho `terraform apply`. Terraform sẽ thực hiện các hành động đã lưu trong plan thay vì tính toán một kế hoạch mới. Quy trình này tạo ra một ranh giới rõ ràng giữa bước lập kế hoạch, bước phê duyệt và bước áp dụng hạ tầng.
+The `-out` option of `terraform plan` creates a saved plan file. After review, pass that exact file to `terraform apply`. Terraform executes the actions stored in the plan instead of computing a new plan. This workflow establishes a clear boundary between planning, approval, and applying infrastructure.
 
-Trong module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, đây là một phần quan trọng của quy trình `plan/apply`, quản lý state, backend, khóa và CI/CD. Saved plan cần được xem như artifact triển khai có kiểm soát, bởi nó gắn với state và có thể chứa dữ liệu nhạy cảm.
+In the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, this is a vital part of the `plan/apply` workflow, state management, backends, locking, and CI/CD. A saved plan must be treated as a controlled deployment artifact because it is tied to state and can contain sensitive data.
 
-## 1. Vì sao cần lưu plan bằng -out?
+## 1. Why Save a Plan with -out?
 
-Thông thường, khi chạy `terraform plan` mà không có `-out`, Terraform hiển thị bản xem trước thay đổi trên terminal. Kế hoạch này hữu ích để kiểm tra trực tiếp, nhưng nếu sau đó chạy `terraform apply` không kèm plan file, Terraform sẽ lập kế hoạch lại từ cấu hình và state tại thời điểm apply.
+Normally, running `terraform plan` without `-out` prints a change preview to the terminal. This plan is useful for immediate inspection, but if you later run `terraform apply` without a plan file, Terraform generates a fresh plan from the configuration and state at apply time.
 
-Điều đó có nghĩa là bản kế hoạch được review trước đó không nhất thiết là bản được áp dụng. State, cấu hình, biến đầu vào hoặc dữ liệu provider có thể đã thay đổi giữa hai lần chạy.
+This means the plan you previously reviewed is not guaranteed to be the plan that gets applied. State, configuration, input variables, or provider data may have changed between the two runs.
 
-Dùng `-out` giúp lưu lại kế hoạch cụ thể:
+Using `-out` saves the specific plan:
 
 ```shell
 terraform plan -out=tfplan
 ```
 
-Trong đó:
+Where:
 
-- `terraform plan` đánh giá thay đổi dựa trên cấu hình, input variables, state, provider và dữ liệu đọc được.
-- `-out=tfplan` lưu kế hoạch đã tạo vào file tên `tfplan`.
-- File `tfplan` là định dạng nhị phân dành cho Terraform, không phải tệp HCL hoặc văn bản để chỉnh sửa thủ công.
+- `terraform plan` evaluates changes based on configuration, input variables, state, providers, and readable data.
+- `-out=tfplan` writes the generated plan to a file named `tfplan`.
+- The `tfplan` file is a binary format for Terraform, not an HCL file or plain text for manual editing.
 
-Sau khi lưu, có thể xem lại nội dung bằng:
+After saving, you can inspect its contents with:
 
 ```shell
 terraform show tfplan
 ```
 
-Lệnh này hiển thị các hành động dự kiến trong saved plan. Người review có thể kiểm tra resource nào được tạo, cập nhật, thay thế hoặc xóa trước khi cho phép apply.
+This command displays the planned actions inside the saved plan. Reviewers can verify which resources will be created, updated, replaced, or deleted before authorizing apply.
 
-### 1.1. Plan thông thường và saved plan
+### 1.1. Standard Plan vs. Saved Plan
 
-| Cách chạy | Kết quả | Cách sử dụng tiếp |
+| Command | Result | Next Step |
 |---|---|---|
-| `terraform plan` | Hiển thị kế hoạch trên terminal | Dùng để xem xét tại chỗ; `terraform apply` sau đó sẽ lập kế hoạch mới |
-| `terraform plan -out=tfplan` | Hiển thị kế hoạch và lưu một saved plan file | Review file bằng `terraform show`, sau đó áp dụng chính file đó |
-| `terraform apply` | Tự lập kế hoạch rồi hỏi xác nhận trong chế độ tương tác | Phù hợp với quy trình thủ công khi không có saved plan |
-| `terraform apply tfplan` | Áp dụng kế hoạch đã lưu trong `tfplan` | Không tính toán lại một kế hoạch mới và không hỏi xác nhận tương tác cho plan file |
+| `terraform plan` | Displays the plan in the terminal | For immediate inspection; running `terraform apply` afterward creates a new plan |
+| `terraform plan -out=tfplan` | Displays the plan and saves a saved plan file | Review the file with `terraform show`, then apply that exact file |
+| `terraform apply` | Generates its own plan and asks for confirmation interactively | Suitable for manual workflows without a saved plan |
+| `terraform apply tfplan` | Applies the plan stored in `tfplan` | Does not recompute a new plan and does not prompt interactively for the plan file |
 
-Khi đưa một saved plan file vào `terraform apply`, chính file đó là đầu vào xác định các hành động Terraform sẽ thực hiện. Vì vậy, phải review đúng artifact sẽ được truyền tới bước apply.
+When passing a saved plan file to `terraform apply`, that file is the input defining the actions Terraform will take. Therefore, you must review the exact artifact that will be passed to the apply step.
 
-## 2. Tạo saved plan với các input đã xác định
+## 2. Creating a Saved Plan with Defined Inputs
 
-Plan cần được tạo trong đúng root module, workspace, backend và bộ biến đầu vào của môi trường đích. Ví dụ, khi triển khai môi trường production bằng một tệp biến:
+The plan must be generated in the target environment's root module, workspace, backend, and input variables. For example, when deploying a production environment with a variable file:
 
 ```powershell
 terraform plan -var-file="production.tfvars" -input=false -lock-timeout=5m -out="tfplan"
 ```
 
-Đây là lệnh PowerShell một dòng. Trên bash hoặc zsh, có thể viết:
+This is a single-line PowerShell command. On bash or zsh, you can write:
 
 ```shell
 terraform plan \
@@ -61,18 +61,18 @@ terraform plan \
   -out="tfplan"
 ```
 
-Ý nghĩa các tùy chọn:
+Meaning of the options:
 
-- `-var-file` cung cấp input variables theo môi trường. Tệp này phải là đúng bộ giá trị dự kiến được review.
-- `-input=false` không cho Terraform dừng lại để yêu cầu nhập dữ liệu tương tác; biến bắt buộc còn thiếu sẽ khiến lệnh thất bại.
-- `-lock-timeout=5m` yêu cầu chờ tối đa năm phút để lấy state lock nếu backend hỗ trợ khóa.
-- `-out=tfplan` lưu kế hoạch đã tạo để có thể review và áp dụng sau.
+- `-var-file` supplies environment-specific input variables. This file must match the exact set of values expected for review.
+- `-input=false` prevents Terraform from pausing for interactive input; missing required variables cause the command to fail.
+- `-lock-timeout=5m` waits up to five minutes to acquire a state lock if the backend supports locking.
+- `-out=tfplan` saves the generated plan so it can be reviewed and applied later.
 
-Các giá trị biến phải được xác định nhất quán giữa các môi trường. Không tạo plan bằng tệp biến development rồi áp dụng artifact đó cho production. Nếu có thay đổi trong bộ biến đầu vào, cần tạo lại plan và review lại.
+Variable values must be consistent across environments. Do not generate a plan using a development variable file and apply that artifact to production. If any input variables change, generate a new plan and review it again.
 
-### 2.1. Chọn đúng workspace và backend
+### 2.1. Selecting the Right Workspace and Backend
 
-Saved plan được tạo trong ngữ cảnh làm việc cụ thể. Trước khi lập kế hoạch, cần xác nhận đúng thư mục root module, backend và workspace:
+A saved plan is tied to a specific working context. Before planning, confirm the root module directory, backend, and workspace:
 
 ```shell
 terraform init
@@ -80,76 +80,76 @@ terraform workspace show
 terraform state list
 ```
 
-`terraform init` khởi tạo thư mục làm việc và backend. `terraform workspace show` cho biết workspace hiện tại. `terraform state list` hiển thị các địa chỉ resource được quản lý trong state.
+`terraform init` initializes the working directory and backend. `terraform workspace show` prints the active workspace. `terraform state list` displays the resource addresses managed in state.
 
-Các lệnh trên giúp kiểm tra ngữ cảnh trước khi tạo plan. Trong một số backend không dùng workspace, hoặc khi tổ chức tách môi trường bằng backend riêng, cần kiểm tra cấu hình backend và cách pipeline chọn state tương ứng.
+These commands verify the context before generating a plan. In backends that do not use workspaces, or when an organization separates environments using distinct backends, verify the backend configuration and how the pipeline selects the corresponding state.
 
-Không chuyển saved plan sang một workspace hoặc backend khác với ngữ cảnh đã tạo nó. Một plan cho production phải được tạo và áp dụng với đúng state production. Việc chọn nhầm workspace có thể dẫn đến kế hoạch thay đổi sai tập tài nguyên.
+Do not move a saved plan to a different workspace or backend from the one where it was created. A production plan must be created and applied against the exact production state. Selecting the wrong workspace can produce a plan modifying the wrong set of resources.
 
-### 2.2. Khóa state khi lập kế hoạch
+### 2.2. State Locking During Planning
 
-Với backend hỗ trợ state locking, Terraform khóa state trong các thao tác cần bảo vệ state khỏi cập nhật đồng thời. Khóa được giải phóng sau khi lệnh plan hoàn tất; saved plan không giữ khóa trong suốt thời gian chờ review.
+With backends supporting state locking, Terraform locks state during operations that need protection from concurrent updates. The lock is released after the plan command finishes; a saved plan does not hold the lock while waiting for review.
 
-Khi người khác hoặc pipeline khác cập nhật state sau khi plan được lưu, saved plan cũ có thể trở nên stale. Khi apply, Terraform kiểm tra tính hợp lệ của plan với state hiện tại và có thể từ chối áp dụng nếu state đã thay đổi.
+If someone else or another pipeline updates state after the plan is saved, the old saved plan can become stale. During apply, Terraform checks the plan's validity against the current state and may reject applying it if state has changed.
 
-Không nên tắt khóa bằng `-lock=false` chỉ để tránh phải chờ. Khóa giúp ngăn nhiều tiến trình đồng thời ghi state và giảm nguy cơ xung đột. Hãy điều tra tiến trình đang giữ khóa và sử dụng `-lock-timeout` phù hợp.
+Do not disable locking with `-lock=false` just to avoid waiting. Locking prevents multiple processes from writing state concurrently and reduces conflict risks. Investigate the process holding the lock and use an appropriate `-lock-timeout`.
 
-## 3. Review nội dung saved plan trước khi phê duyệt
+## 3. Reviewing Saved Plan Contents Before Approval
 
-Sau khi tạo plan, cần xem đúng artifact đã lưu:
+After creating a plan, inspect the exact saved artifact:
 
 ```shell
 terraform show -no-color tfplan
 ```
 
-Khi review, tập trung vào:
+During review, focus on:
 
-- Những resource sẽ được tạo mới.
-- Những resource sẽ được cập nhật tại chỗ.
-- Những resource sẽ bị thay thế, tức là cần destroy và create.
-- Những resource sẽ bị xóa.
-- Giá trị input và output có đúng môi trường không.
-- Thay đổi mạng, IAM, firewall, storage và quyền truy cập có nằm trong phạm vi được yêu cầu không.
-- Các tài nguyên phụ thuộc có bị ảnh hưởng dây chuyền không.
+- Resources to be newly created.
+- Resources to be updated in-place.
+- Resources to be replaced, requiring destroy and create.
+- Resources to be deleted.
+- Whether input and output values match the target environment.
+- Whether network, IAM, firewall, storage, and access changes stay within the requested scope.
+- Whether dependent resources suffer cascading impacts.
 
-Các ký hiệu trong bản plan dạng văn bản thường giúp nhận biết hành động:
+Text plan symbols help identify actions:
 
-| Ký hiệu | Ý nghĩa thường gặp |
+| Symbol | Common Meaning |
 |---|---|
-| `+` | Tạo resource |
-| `~` | Cập nhật resource tại chỗ |
-| `-` | Xóa resource |
-| `-/+` hoặc `+/-` | Thay thế resource bằng thao tác destroy/create theo thứ tự hiển thị |
+| `+` | Create resource |
+| `~` | Update resource in-place |
+| `-` | Delete resource |
+| `-/+` or `+/-` | Replace resource via destroy/create in the displayed order |
 
-Không chỉ đếm số lượng resource thay đổi. Một thay đổi duy nhất ở database, route table hoặc security group có thể ảnh hưởng lớn hơn nhiều thay đổi nhỏ ở tag. Hãy đọc phần chi tiết của từng resource và xem thuộc tính nào gây ra replacement.
+Do not just count changed resources. A single change to a database, route table, or security group can have far greater impact than many small tag updates. Read each resource's details and identify which attributes trigger replacement.
 
-### 3.1. Đọc plan dạng JSON khi cần tự động hóa
+### 3.1. Reading Plan JSON for Automation
 
-Terraform có thể xuất saved plan sang JSON:
+Terraform can export a saved plan to JSON:
 
 ```shell
 terraform show -json tfplan
 ```
 
-JSON phù hợp cho công cụ kiểm tra policy, báo cáo thay đổi hoặc bước kiểm soát tự động trong CI/CD. Ví dụ, pipeline có thể kiểm tra xem plan có hành động `delete` hay `replace` trên một nhóm resource quan trọng hay không.
+JSON is suitable for policy-checking tools, change reports, or automated checks in CI/CD. For instance, a pipeline can check whether the plan contains `delete` or `replace` actions on critical resource groups.
 
-Khi xử lý JSON plan, cần sử dụng schema và phiên bản định dạng mà Terraform công bố. Không nên dựa vào chuỗi văn bản hiển thị trên terminal để viết bộ kiểm tra policy phức tạp.
+When parsing plan JSON, rely on the schema and format version published by Terraform. Do not build complex policy checks by parsing human-readable terminal text.
 
-Đặc biệt, JSON plan có thể chứa các giá trị nhạy cảm ở dạng rõ. Không ghi toàn bộ JSON plan vào log pipeline công khai, không đính kèm vào issue không được bảo vệ và không gửi nó tới dịch vụ không được phép tiếp nhận dữ liệu hạ tầng.
+In particular, plan JSON can contain sensitive values in plaintext. Do not write full plan JSON to public pipeline logs, attach it to unprotected issues, or send it to services not authorized to receive infrastructure data.
 
-### 3.2. Saved plan không phải một bản tóm tắt vô hại
+### 3.2. A Saved Plan Is Not a Harmless Summary
 
-Saved plan có thể chứa:
+A saved plan can contain:
 
-- Một phần cấu hình và thông tin về provider.
-- Dữ liệu state cần thiết để đánh giá thay đổi.
-- Giá trị input variables.
-- Giá trị thuộc tính của resource và data source.
-- Thông tin nhạy cảm được dùng trong quá trình lập kế hoạch.
+- Portions of configuration and provider metadata.
+- State data needed to evaluate changes.
+- Input variable values.
+- Resource and data source attribute values.
+- Sensitive information used during planning.
 
-Đánh dấu variable hoặc output là `sensitive` không có nghĩa là saved plan được mã hóa hoặc loại bỏ giá trị đó. Vì vậy, cần bảo vệ `tfplan` như một artifact có thể chứa secret.
+Marking a variable or output as `sensitive` does not encrypt or strip that value from the saved plan. Therefore, protect `tfplan` as an artifact that may contain secrets.
 
-Không commit plan file vào Git. Có thể thêm các mẫu sau vào `.gitignore` theo quy ước dự án:
+Do not commit plan files to Git. You can add patterns such as the following to `.gitignore` according to project conventions:
 
 ```gitignore
 # Terraform saved plan files
@@ -158,209 +158,209 @@ Không commit plan file vào Git. Có thể thêm các mẫu sau vào `.gitignor
 tfplan
 ```
 
-Trong CI/CD, lưu plan trong artifact store có phân quyền, thời hạn lưu phù hợp và kiểm soát tải xuống. Không đặt plan trong thư mục public hoặc chia sẻ rộng hơn phạm vi người được phép review và apply.
+In CI/CD, store plans in an artifact store with access control, appropriate retention periods, and download restrictions. Do not place plans in public directories or share them more broadly than authorized reviewers and appliers.
 
-## 4. Áp dụng đúng saved plan đã duyệt
+## 4. Applying the Exact Approved Saved Plan
 
-Sau khi plan được review và phê duyệt, truyền đúng file đó cho `terraform apply`:
+Once the plan is reviewed and approved, pass that exact file to `terraform apply`:
 
 ```shell
 terraform apply tfplan
 ```
 
-Hoặc trong pipeline không tương tác:
+Or in a non-interactive pipeline:
 
 ```shell
 terraform apply -input=false -lock-timeout=5m tfplan
 ```
 
-Khi nhận saved plan file, Terraform thực hiện kế hoạch đã lưu và không yêu cầu xác nhận tương tác thêm. Không cần thêm `-auto-approve` trong trường hợp này. Điều đó khiến bước kiểm soát trước apply trở nên quan trọng: quy trình phê duyệt phải xảy ra trước khi pipeline gọi lệnh apply.
+When given a saved plan file, Terraform executes the stored plan without prompting for further interactive confirmation. There is no need to add `-auto-approve` in this case. That makes pre-apply controls critical: the approval process must occur before the pipeline invokes apply.
 
-Lệnh apply có saved plan không tạo ra một plan mới để thay thế kế hoạch đã duyệt. Nếu muốn thay đổi cấu hình hoặc input, hãy quay lại bước plan, tạo artifact mới và review lại. Không sửa file plan nhị phân bằng tay.
+Applying a saved plan does not generate a new plan to replace the approved one. If you want to change configuration or inputs, return to the plan step, create a new artifact, and review it again. Never edit a binary plan file manually.
 
-### 4.1. Plan cũ có thể bị từ chối
+### 4.1. Stale Plans May Be Rejected
 
-Saved plan gắn với state mà nó được tạo ra. Nếu state đã thay đổi sau khi plan được lưu, Terraform có thể báo saved plan stale và từ chối apply.
+A saved plan is bound to the state from which it was created. If state has changed since the plan was saved, Terraform may report that the saved plan is stale and refuse to apply it.
 
-Ví dụ:
+Example:
 
-1. Pipeline A tạo `tfplan` dựa trên state serial hiện tại.
-2. Một người khác apply thay đổi từ pipeline B và cập nhật state.
-3. Pipeline A cố apply plan cũ.
-4. Terraform phát hiện plan không còn hợp lệ với state mới và yêu cầu tạo plan khác.
+1. Pipeline A generates `tfplan` based on the current state serial.
+2. Someone else applies changes from pipeline B and updates state.
+3. Pipeline A attempts to apply the old plan.
+4. Terraform detects the plan is no longer valid against the new state and requires generating a new plan.
 
-Khi gặp tình huống này:
+When this happens:
 
-- Không cố ép apply plan cũ.
-- Kiểm tra ai hoặc pipeline nào đã thay đổi state.
-- Chạy lại `terraform plan` với cấu hình và input hiện tại.
-- Review lại kế hoạch mới và xin phê duyệt theo quy trình.
+- Do not try to force the old plan to apply.
+- Check who or which pipeline modified the state.
+- Re-run `terraform plan` with the current configuration and inputs.
+- Re-review the new plan and request approval per procedure.
 
-Không nhầm lỗi stale plan với lỗi cấu hình. Đây là cơ chế bảo vệ để tránh áp dụng một kế hoạch được tạo trên nền state đã thay đổi.
+Do not confuse a stale plan error with a configuration error. This is a safety mechanism to prevent applying a plan built on top of outdated state.
 
-### 4.2. Thay đổi cấu hình sau khi plan đã được duyệt
+### 4.2. Configuration Changes After Plan Approval
 
-Saved plan đại diện cho kế hoạch được tạo tại thời điểm chạy `terraform plan`. Nếu mã nguồn hoặc input thay đổi sau khi review, artifact cũ vẫn mô tả ý định triển khai trước đó.
+A saved plan represents the plan generated at the time `terraform plan` ran. If source code or inputs change after review, the old artifact still describes the previous deployment intent.
 
-Vì vậy, nếu có commit mới, thay đổi biến môi trường, cập nhật module hoặc thay đổi provider selection sau khi plan được tạo, không nên tự động áp dụng artifact cũ chỉ vì nó còn tồn tại. Hãy xác định thay đổi có nằm trong phạm vi đã review không; nếu có bất kỳ khác biệt nào ảnh hưởng đến ý định triển khai, tạo plan mới và review lại.
+Therefore, if new commits arrive, environment variables change, modules are updated, or provider selections change after the plan was created, do not automatically reuse the old artifact just because it still exists. Verify whether any change falls outside the reviewed scope; if anything affects deployment intent, generate a new plan and review it again.
 
-Quy trình release nên gắn plan artifact với commit, workspace, môi trường và lần chạy pipeline cụ thể. Điều này giúp người review biết chính xác họ đang phê duyệt thay đổi nào.
+Release workflows should tie plan artifacts to a specific commit, workspace, environment, and pipeline run. This helps reviewers know precisely which changes they are approving.
 
-## 5. Quy trình plan, review, approval và apply trong CI/CD
+## 5. Plan, Review, Approval, and Apply Workflow in CI/CD
 
-Một pipeline triển khai có kiểm soát thường tách thành các giai đoạn:
+A controlled deployment pipeline typically separates stages as follows:
 
 ```mermaid
 flowchart TD
-    A["Checkout commit đã chọn"] --> B["Chọn backend, workspace và biến môi trường"]
+    A["Checkout selected commit"] --> B["Select backend, workspace, and environment variables"]
     B --> C["terraform init"]
     C --> D["terraform plan -out=tfplan"]
-    D --> E["Lưu artifact tfplan có kiểm soát"]
-    E --> F["Review nội dung plan"]
-    F --> G{"Được phê duyệt?"}
-    G -- "Không" --> H["Dừng pipeline và điều chỉnh cấu hình"]
-    G -- "Có" --> I["Tải đúng artifact đã duyệt"]
-    I --> J["Kiểm tra đúng commit và môi trường"]
+    D --> E["Store tfplan artifact securely"]
+    E --> F["Review plan contents"]
+    F --> G{"Approved?"}
+    G -- "No" --> H["Stop pipeline and adjust configuration"]
+    G -- "Yes" --> I["Download exact approved artifact"]
+    I --> J["Verify matching commit and environment"]
     J --> K["terraform apply tfplan"]
-    K --> L["Kiểm tra kết quả và lưu nhật ký"]
+    K --> L["Verify outcome and save logs"]
 ```
 
-Mỗi giai đoạn cần có đầu vào và đầu ra rõ ràng:
+Each stage needs clear inputs and outputs:
 
-| Giai đoạn | Việc thực hiện | Kiểm soát cần có |
+| Stage | Action Performed | Required Control |
 |---|---|---|
-| Checkout | Lấy đúng commit cần triển khai | Ghi nhận commit hash |
-| Khởi tạo | Chọn backend, workspace và provider | Xác nhận môi trường đích |
-| Plan | Tạo saved plan với biến đã xác định | Không để nhập tương tác trong pipeline |
-| Lưu artifact | Lưu `tfplan` | Hạn chế quyền đọc và thời hạn lưu |
-| Review | Xem hành động create/update/delete/replace | Kiểm tra tác động và dữ liệu nhạy cảm |
-| Approval | Ghi nhận người hoặc nhóm phê duyệt | Phê duyệt đúng artifact |
-| Apply | Áp dụng chính plan đã duyệt | Không tạo lại plan khác ở bước apply |
-| Hậu kiểm | Kiểm tra output, trạng thái triển khai và log | Ghi nhận kết quả và xử lý sai lệch |
+| Checkout | Fetch the target commit for deployment | Record the commit hash |
+| Initialize | Select backend, workspace, and providers | Verify target environment |
+| Plan | Create saved plan with defined variables | Disallow interactive prompts in pipeline |
+| Store Artifact | Save `tfplan` | Restrict read permissions and retention period |
+| Review | Inspect create/update/delete/replace actions | Check operational impact and sensitive data |
+| Approval | Record approving person or group | Approve the exact artifact |
+| Apply | Apply the exact approved plan | Do not regenerate a different plan at apply time |
+| Post-check | Check outputs, deployment status, and logs | Record outcome and address discrepancies |
 
-Artifact phải được truyền nguyên vẹn từ bước plan sang bước apply. Không chạy lại `terraform plan` ở bước apply rồi dùng kết quả mới trong khi vẫn giữ trạng thái approval của plan cũ. Nếu artifact bị mất, hỏng, hết hạn hoặc không xác định được nguồn gốc, tạo plan mới và review lại.
+The artifact must be transferred intact from the plan stage to the apply stage. Do not re-run `terraform plan` in the apply step and apply the new result while keeping the old plan's approval status. If the artifact is missing, corrupted, expired, or its provenance cannot be verified, generate a new plan and re-review it.
 
-### 5.1. Gắn artifact với commit và môi trường
+### 5.1. Binding Artifacts to Commits and Environments
 
-Trong pipeline, có thể lưu metadata cùng artifact, ví dụ:
+In a pipeline, store metadata alongside the artifact, such as:
 
-- Commit hash của mã nguồn đã checkout.
-- Tên workspace hoặc tên môi trường.
-- Backend hoặc định danh state đã chọn.
-- Phiên bản Terraform CLI.
-- Phiên bản provider theo `.terraform.lock.hcl`.
-- Tệp biến hoặc phiên bản cấu hình đầu vào đã dùng.
-- Mã lần chạy pipeline và thông tin người phê duyệt.
+- Commit hash of the checked-out source code.
+- Workspace name or environment name.
+- Selected backend or state identifier.
+- Terraform CLI version.
+- Provider versions according to `.terraform.lock.hcl`.
+- Variable file or input configuration version used.
+- Pipeline run ID and approver details.
 
-Metadata này giúp tránh lấy nhầm plan giữa các nhánh, môi trường hoặc lần chạy. Không đưa secret hoặc nội dung đầy đủ của biến nhạy cảm vào metadata.
+This metadata helps avoid picking up the wrong plan across branches, environments, or runs. Do not put secrets or the full contents of sensitive variables in metadata.
 
-## 6. Một quy trình thực hành từ terminal
+## 6. Hands-on Terminal Workflow
 
-Giả sử nhóm có root module cho môi trường staging và tệp `staging.tfvars`. Một quy trình minh họa:
+Suppose a team has a root module for the staging environment and a `staging.tfvars` file. An illustrative workflow:
 
-**Bước 1 — Khởi tạo và xác nhận môi trường**
+**Step 1 — Initialize and verify environment**
 
 ```shell
 terraform init
 terraform workspace show
 ```
 
-**Bước 2 — Tạo saved plan**
+**Step 2 — Generate a saved plan**
 
 ```shell
 terraform plan -var-file="staging.tfvars" -input=false -lock-timeout=5m -out="staging.tfplan"
 ```
 
-**Bước 3 — Review saved plan**
+**Step 3 — Review the saved plan**
 
 ```shell
 terraform show -no-color staging.tfplan
 ```
 
-**Bước 4 — Chuyển artifact qua bước review**
+**Step 4 — Pass the artifact through review**
 
-Lưu đúng file `staging.tfplan` trong artifact store có kiểm soát. Người review kiểm tra nội dung plan và phê duyệt artifact gắn với commit, workspace và môi trường staging.
+Store the exact `staging.tfplan` file in a controlled artifact store. Reviewers inspect the plan contents and approve the artifact tied to the commit, workspace, and staging environment.
 
-**Bước 5 — Áp dụng chính plan đã duyệt**
+**Step 5 — Apply the exact approved plan**
 
 ```shell
 terraform apply -input=false -lock-timeout=5m staging.tfplan
 ```
 
-Sau khi apply, kiểm tra kết quả bằng các output cần thiết và trạng thái pipeline. Không tái sử dụng plan file cũ cho một lần triển khai khác; mỗi lần thay đổi cấu hình hoặc state cần một plan mới.
+After apply, verify the result using necessary outputs and pipeline status. Never reuse an old plan file for another deployment; every configuration or state change requires a new plan.
 
-## 7. Một số tùy chọn và lưu ý khi chạy trong automation
+## 7. Options and Considerations in Automation
 
-### 7.1. Dùng detailed exit code để nhận biết có thay đổi
+### 7.1. Using Detailed Exit Codes to Detect Changes
 
-`terraform plan` hỗ trợ tùy chọn `-detailed-exitcode`:
+`terraform plan` supports the `-detailed-exitcode` option:
 
 ```shell
 terraform plan -detailed-exitcode -out=tfplan
 ```
 
-Kết quả exit code:
+Exit code results:
 
-| Exit code | Ý nghĩa |
+| Exit Code | Meaning |
 |---|---|
-| `0` | Lệnh chạy thành công và không có thay đổi cần thực hiện |
-| `1` | Có lỗi khi lập kế hoạch |
-| `2` | Lệnh chạy thành công và có thay đổi được đề xuất |
+| `0` | Command succeeded with no changes required |
+| `1` | An error occurred during planning |
+| `2` | Command succeeded with proposed changes |
 
-Trong CI/CD, pipeline có thể dùng exit code để quyết định có cần bước review hay không. Cần cấu hình pipeline hiểu `2` là trạng thái có thay đổi cần review, không xem nó như lỗi thông thường. Nếu không có thay đổi, nhóm có thể kết thúc pipeline hoặc lưu kết quả không có thay đổi theo quy ước.
+In CI/CD, pipelines can use the exit code to decide whether a review step is required. Configure the pipeline to treat `2` as a state with changes needing review, not as a normal failure. If there are no changes, the team can end the pipeline or record a no-change result per convention.
 
-### 7.2. Không dùng các tùy chọn thay đổi phạm vi một cách tùy tiện
+### 7.2. Do Not Use Scope-Altering Options Arbitrarily
 
-Các tùy chọn như `-target`, `-replace` hoặc `-refresh-only` làm thay đổi phạm vi hoặc mục đích của plan. Chỉ dùng khi có lý do vận hành cụ thể và người review hiểu rõ giới hạn của kế hoạch đó.
+Options such as `-target`, `-replace`, or `-refresh-only` change the scope or intent of a plan. Only use them for specific operational reasons where reviewers clearly understand the plan's limitations.
 
-Một saved plan chỉ chứa các hành động được tạo theo các tùy chọn đã dùng. Nếu dùng `-target` để chỉ lập kế hoạch cho một phần đồ thị, không nên coi kết quả là kế hoạch đầy đủ cho toàn bộ module. Với quy trình triển khai thông thường, ưu tiên plan đầy đủ và chỉ dùng targeting theo quy trình xử lý ngoại lệ đã được nhóm thống nhất.
+A saved plan only contains the actions generated under the options used. If `-target` was used to plan only part of the graph, do not treat the result as a full plan for the entire module. For normal deployments, prefer full plans and restrict targeting to exception procedures agreed upon by the team.
 
-### 7.3. Không dùng plan artifact thay cho state backup
+### 7.3. Do Not Use Plan Artifacts as State Backups
 
-Saved plan không phải bản sao lưu state và không phải phương án khôi phục tài nguyên. State backup, backend versioning và quy trình recovery giải quyết mục tiêu khác. Nếu cần khôi phục state, phải dùng quy trình backup/restore của backend và kiểm tra tính nhất quán trước khi tiếp tục triển khai.
+A saved plan is neither a state backup nor a resource recovery mechanism. State backups, backend versioning, and recovery procedures serve a different purpose. If state recovery is needed, follow backend backup/restore procedures and verify consistency before resuming deployments.
 
-## 8. Lỗi thường gặp khi lưu và áp dụng plan
+## 8. Common Errors When Saving and Applying Plans
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| Apply báo saved plan stale | State đã thay đổi kể từ lúc tạo plan | Tạo plan mới từ state hiện tại và review lại |
-| Apply không tìm thấy plan file | Artifact chưa được tải hoặc đường dẫn sai | Kiểm tra bước truyền artifact và working directory |
-| Apply chạy trên nhầm môi trường | Workspace hoặc backend không đúng | Xác nhận môi trường, backend và state trước khi tạo plan |
-| Plan review không khớp lần apply | Pipeline đã tạo plan mới thay vì dùng artifact đã duyệt | Truyền nguyên vẹn artifact được phê duyệt sang apply |
-| Pipeline dừng vì exit code 2 | `-detailed-exitcode` báo có thay đổi | Xử lý exit code 2 như trạng thái cần review |
-| Không đọc được plan file | File bị hỏng, không đầy đủ hoặc dùng sai Terraform context | Tạo lại plan trong đúng working directory và lưu artifact nguyên vẹn |
-| Plan chứa secret bị lộ | Artifact hoặc JSON plan được lưu/log không an toàn | Hạn chế quyền truy cập, xóa artifact theo quy trình và xử lý credential nếu đã lộ |
-| Hai pipeline cùng triển khai một state | Nhiều tiến trình cạnh tranh hoặc chờ state lock | Giữ state locking, tuần tự hóa apply và đặt lock timeout phù hợp |
+| Apply reports saved plan is stale | State changed after the plan was generated | Generate a new plan from current state and re-review |
+| Apply cannot find plan file | Artifact was not downloaded or path is wrong | Check artifact transfer step and working directory |
+| Apply runs against wrong environment | Wrong workspace or backend | Verify environment, backend, and state before planning |
+| Reviewed plan does not match apply run | Pipeline generated a fresh plan instead of using the approved artifact | Pass the exact approved artifact unchanged to apply |
+| Pipeline stops on exit code 2 | `-detailed-exitcode` reported changes | Handle exit code 2 as a status requiring review |
+| Cannot read plan file | File is corrupted, incomplete, or used in the wrong Terraform context | Re-create the plan in the correct working directory and store the artifact intact |
+| Plan exposes secrets | Artifact or plan JSON stored/logged insecurely | Restrict access, delete artifact per policy, and rotate exposed credentials |
+| Two pipelines deploy to the same state | Multiple processes competing or waiting on state lock | Keep state locking enabled, serialize applies, and set an appropriate lock timeout |
 
-Khi plan stale, không tìm cách bỏ qua kiểm tra state. Tạo plan mới là cách khôi phục quy trình an toàn vì kế hoạch mới phản ánh state hiện tại.
+When a plan is stale, do not look for ways to bypass state checks. Generating a new plan is the safe way to restore the workflow because the new plan reflects the current state.
 
-## 9. Nguyên tắc bảo vệ saved plan
+## 9. Principles for Protecting Saved Plans
 
-- Lưu plan artifact trong kho lưu trữ riêng tư có phân quyền.
-- Không commit `tfplan`, `*.tfplan` hoặc `*.plan` vào Git.
-- Không ghi nội dung JSON plan hoặc output có dữ liệu nhạy cảm vào log công khai.
-- Giới hạn quyền tải xuống, thời gian tồn tại và phạm vi chia sẻ artifact.
-- Gắn plan với commit, workspace, backend, biến môi trường và phiên bản Terraform.
-- Áp dụng đúng artifact đã review; nếu artifact thay đổi hoặc không xác minh được nguồn gốc, tạo plan mới.
-- Không dùng plan cũ sau khi state đã thay đổi.
-- Bảo vệ backend và state độc lập với việc bảo vệ saved plan.
+- Store plan artifacts in a private, access-controlled repository or artifact store.
+- Do not commit `tfplan`, `*.tfplan`, or `*.plan` to Git.
+- Do not write plan JSON or outputs containing sensitive data to public logs.
+- Limit download permissions, retention lifetimes, and sharing scope for artifacts.
+- Tie plans to a commit, workspace, backend, environment variables, and Terraform version.
+- Apply the exact reviewed artifact; if the artifact changed or its source cannot be verified, generate a new plan.
+- Do not reuse old plans after state has changed.
+- Protect backends and state independently from saved plan protection.
 
 ## Checklist
 
-- [ ] Đã xác nhận đúng root module, backend và workspace trước khi tạo plan.
-- [ ] Các input variables và tệp biến đúng môi trường đã được chọn.
-- [ ] Đã dùng `terraform plan -out=<file>` để lưu saved plan.
-- [ ] Đã review nội dung bằng `terraform show`.
-- [ ] Đã kiểm tra các hành động create, update, replace và delete.
-- [ ] Đã đánh giá các giá trị nhạy cảm trong plan và cách lưu artifact.
-- [ ] Artifact gắn với commit, môi trường và lần chạy pipeline cụ thể.
-- [ ] Approval được ghi nhận cho đúng artifact sẽ áp dụng.
-- [ ] Bước apply dùng chính tệp plan đã duyệt.
-- [ ] Không chạy lại plan khác ở bước apply mà vẫn giữ approval cũ.
-- [ ] Nếu plan stale hoặc artifact không còn xác minh được, đã tạo plan mới và review lại.
-- [ ] State locking và quyền truy cập backend được giữ đúng chính sách.
+- [ ] Correct root module, backend, and workspace verified before creating the plan.
+- [ ] Environment-appropriate input variables and variable files selected.
+- [ ] `terraform plan -out=<file>` used to save the plan.
+- [ ] Contents reviewed using `terraform show`.
+- [ ] Create, update, replace, and delete actions verified.
+- [ ] Sensitive values in the plan and artifact storage security evaluated.
+- [ ] Artifact tied to a specific commit, environment, and pipeline run.
+- [ ] Approval recorded for the exact artifact to be applied.
+- [ ] Apply step uses the exact approved plan file.
+- [ ] No separate plan is generated during apply while retaining old approval.
+- [ ] If the plan becomes stale or unverified, a new plan is created and re-reviewed.
+- [ ] State locking and backend access permissions comply with policy.
 
-## Tài liệu tham khảo
+## References
 
 - [Terraform CLI: plan](https://developer.hashicorp.com/terraform/cli/commands/plan)
 - [Terraform CLI: apply](https://developer.hashicorp.com/terraform/cli/commands/apply)

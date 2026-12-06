@@ -1,81 +1,81 @@
-# Khai báo phụ thuộc và kiểm tra classpath của ứng dụng
+# Declaring Dependencies and Inspecting the Application Classpath
 
-## 1. Mục tiêu của bước thiết lập
+## 1. Objective of This Setup Step
 
-Trong module **MYBATIS**, ứng dụng Java chủ động viết SQL, còn MyBatis hỗ trợ bind tham số, ánh xạ kết quả và phối hợp việc thực thi qua Mapper, SqlSession cùng các thành phần liên quan. Trước khi học sâu về `resultMap`, SQL động, TypeHandler, giao dịch, cache hay batch, cần bảo đảm chương trình thực sự nạp đúng thư viện khi chạy.
+In the **MYBATIS** module, the Java application actively writes SQL, while MyBatis assists with parameter binding, result mapping, and coordinating execution via Mappers, `SqlSession`, and related components. Before diving deeply into `resultMap`, dynamic SQL, `TypeHandler`, transactions, caching, or batching, you must ensure the program actually loads the right libraries at runtime.
 
-Bài học thuộc chương **Thiết lập**, tập trung vào hai việc:
+This lesson belongs to the **Setup** chapter and focuses on two tasks:
 
-1. Khai báo đúng các phụ thuộc cần thiết cho môi trường sử dụng MyBatis.
-2. Kiểm chứng classpath của chương trình đang chạy, thay vì chỉ nhìn vào file khai báo hoặc trạng thái biên dịch trong IDE.
+1. Properly declaring the dependencies required for your MyBatis environment.
+2. Verifying the classpath of the running program, rather than only looking at declaration files or IDE compile status.
 
-Sau bài học, bạn cần phân biệt được lỗi thiếu thư viện, lỗi xung đột phiên bản, lỗi thiếu tài nguyên cấu hình và lỗi kết nối cơ sở dữ liệu. Những lỗi này có thể xuất hiện gần nhau nhưng cần các cách xử lý khác nhau.
+After this lesson, you should be able to distinguish missing library errors, version conflict errors, missing configuration resource errors, and database connection errors. These errors often appear near one another but require different remedies.
 
-## 2. Các lớp phụ thuộc trong một ứng dụng MyBatis
+## 2. Dependency Layers in a MyBatis Application
 
-Một ứng dụng Java thuần truy cập PostgreSQL qua MyBatis có cấu trúc khái niệm:
+A plain Java application accessing PostgreSQL through MyBatis has the following conceptual structure:
 
 ```mermaid
 flowchart TD
-    A[Mã Java và Mapper của ứng dụng] --> B[MyBatis core]
-    B --> C[JDBC API trong JDK]
+    A[Application Java Code and Mappers] --> B[MyBatis core]
+    B --> C[JDBC API in JDK]
     C --> D[PostgreSQL JDBC driver]
-    D --> E[Cơ sở dữ liệu PostgreSQL]
-    A --> F[Tài nguyên cấu hình và Mapper XML]
+    D --> E[PostgreSQL Database]
+    A --> F[Config Resources and Mapper XML]
 ```
 
-Nếu tích hợp Spring Boot, có thêm lớp tích hợp và quản lý vòng đời:
+With Spring Boot integration, an integration and lifecycle management layer is added:
 
 ```text
-Ứng dụng Spring Boot
-  → starter/tích hợp MyBatis-Spring phù hợp
+Spring Boot Application
+  → compatible MyBatis-Spring starter/integration
     → MyBatis core
-    → Spring JDBC và quản lý giao dịch theo cấu hình
-    → DataSource và JDBC driver
+    → Spring JDBC and configured transaction management
+    → DataSource and JDBC driver
 ```
 
-Các thành phần có trách nhiệm khác nhau:
+Components have distinct responsibilities:
 
-| Thành phần | Vai trò | Có được thay thế bởi MyBatis không? |
+| Component | Role | Replaced by MyBatis? |
 | --- | --- | --- |
-| JDK | Chạy bytecode Java, cung cấp JDBC API | Không |
-| MyBatis core | Mapper, SqlSession, thực thi và ánh xạ | Là thư viện chính của bài học |
-| JDBC driver | Giao tiếp với hệ quản trị cơ sở dữ liệu cụ thể | Không |
-| Connection pool | Quản lý và tái sử dụng kết nối nếu được cấu hình | Không tự xuất hiện chỉ vì có JDBC API |
-| MyBatis-Spring hoặc starter | Tích hợp Mapper, phiên và giao dịch với Spring | Chỉ cần khi dùng môi trường tích hợp tương ứng |
-| Thư viện kiểm thử | Chạy các kiểm thử đã lựa chọn | Không cần chỉ để chạy ứng dụng chính |
-| Backend logging | Hiển thị log theo cơ chế dự án sử dụng | Không phải JDBC driver hay công cụ ánh xạ |
+| JDK | Runs Java bytecode, provides JDBC API | No |
+| MyBatis core | Mappers, SqlSession, execution, and mapping | Main library of this lesson |
+| JDBC driver | Communicates with a specific DBMS | No |
+| Connection pool | Manages and reuses connections if configured | Does not appear automatically just because JDBC API exists |
+| MyBatis-Spring or starter | Integrates Mappers, sessions, and transactions with Spring | Only needed when using that integration environment |
+| Test libraries | Run selected tests | Not needed just to run the main application |
+| Logging backend | Outputs logs via the project's chosen mechanism | Not a JDBC driver or mapping tool |
 
-JDBC API nằm trong JDK, nhưng PostgreSQL JDBC driver là thư viện riêng. Biên dịch được mã dùng `java.sql.Connection` không chứng minh chương trình đã có driver PostgreSQL khi chạy.
+The JDBC API lives inside the JDK, but the PostgreSQL JDBC driver is a separate library. Compiling code that uses `java.sql.Connection` does not prove the program has the PostgreSQL driver at runtime.
 
-## 3. Tọa độ phụ thuộc và cách chọn phiên bản
+## 3. Dependency Coordinates and Choosing Versions
 
-Hai tọa độ dùng trong ví dụ Java thuần:
+Two coordinates used in the plain Java example:
 
-| Thư viện | Maven coordinates | Lớp nhận diện tiêu biểu |
+| Library | Maven coordinates | Typical identifying class |
 | --- | --- | --- |
 | MyBatis core | `org.mybatis:mybatis` | `org.apache.ibatis.session.SqlSession` |
 | PostgreSQL JDBC driver | `org.postgresql:postgresql` | `org.postgresql.Driver` |
 
-Nếu dùng MySQL hoặc hệ quản trị khác, phải chọn driver và JDBC URL tương ứng. Không giữ driver PostgreSQL rồi chỉ đổi URL thành cú pháp của hệ quản trị khác.
+If using MySQL or another DBMS, you must choose the corresponding driver and JDBC URL. Do not keep the PostgreSQL driver and merely change the URL to another DBMS's syntax.
 
-Các đoạn cấu hình dưới đây là **mẫu cần điền phiên bản**, không công bố một phiên bản mới nhất hoặc mặc định phù hợp cho mọi dự án. Trước khi chạy, thay các giá trị đánh dấu bằng phiên bản đã được dự án lựa chọn và kiểm tra tương thích.
+The configuration snippets below are **templates requiring version values**; they do not prescribe a latest or default version suitable for every project. Before running, replace the placeholders with versions selected and compatibility-checked by your project.
 
-Cần ghi nhận tối thiểu:
+Record at minimum:
 
-- JDK dùng để biên dịch và JDK dùng để chạy.
-- Phiên bản MyBatis đã chốt.
-- Phiên bản driver tương thích với JDK và hệ quản trị đích.
-- Với Spring Boot, bộ phiên bản Spring Boot, MyBatis-Spring và starter tương thích.
-- Chính sách quản lý phiên bản của dự án, như parent POM, BOM, version catalog hoặc dependency constraints.
+- Compile JDK and runtime JDK.
+- Pinned MyBatis version.
+- Driver version compatible with the JDK and target DBMS.
+- For Spring Boot, the compatible Spring Boot, MyBatis-Spring, and starter version set.
+- The project's version management policy, such as parent POM, BOM, version catalog, or dependency constraints.
 
-Không dùng phiên bản động hoặc một giá trị như “mới nhất” làm cách tái lập môi trường học. Nếu dự án đã có cơ chế quản lý phiên bản tập trung, khai báo theo cơ chế đó thay vì thêm một phiên bản riêng ở mỗi module.
+Do not use dynamic versions or values like "latest" to reproduce a learning environment. If the project already has centralized version management, declare dependencies through it rather than adding separate versions per module.
 
-## 4. Khai báo trong Maven
+## 4. Declaring in Maven
 
-### 4.1. Mẫu Java thuần
+### 4.1. Plain Java Template
 
-Đặt phần dưới vào cấu trúc POM hợp lệ của dự án. Hai giá trị `THAY_BANG_...` là ký hiệu bắt buộc thay thế, không phải tên phiên bản có thể tải về:
+Place the following inside a valid project POM structure. Both `THAY_BANG_...` values are mandatory replacement markers, not downloadable version names:
 
 ```xml
 <properties>
@@ -99,39 +99,39 @@ Không dùng phiên bản động hoặc một giá trị như “mới nhất�
 </dependencies>
 ```
 
-MyBatis không ghi `scope` nên dùng phạm vi `compile` của Maven. Mã ứng dụng import các kiểu của MyBatis khi biên dịch và vẫn cần chúng khi chạy.
+MyBatis omits `scope`, so it uses Maven's `compile` scope. Application code imports MyBatis types at compile time and still needs them at runtime.
 
-Driver dùng `runtime` là phù hợp khi mã chỉ tham chiếu JDBC API và truyền tên driver bằng chuỗi cấu hình. Nếu mã import trực tiếp kiểu riêng của driver, driver cũng phải có trên compile classpath; khi đó cần xem lại scope hoặc thiết kế phụ thuộc.
+Using `runtime` for the driver is appropriate when code only references the JDBC API and supplies the driver name via a configuration string. If code directly imports driver-specific types, the driver must also be on the compile classpath; in that case, revisit the scope or dependency design.
 
-### 4.2. Những scope dễ dùng sai
+### 4.2. Scopes Commonly Misused
 
-| Scope Maven | Compile chính | Runtime chính | Kiểm thử | Lưu ý |
+| Maven Scope | Main Compile | Main Runtime | Tests | Notes |
 | --- | --- | --- | --- | --- |
-| `compile` | Có | Có | Có | Mặc định, phù hợp với MyBatis core khi dùng trực tiếp |
-| `runtime` | Không | Có | Có | Thường dùng cho driver nếu không import kiểu riêng |
-| `test` | Không | Không | Có | Không đáp ứng nhu cầu của ứng dụng chính |
-| `provided` | Có | Không theo cách chạy thông thường của Maven | Có | Chỉ dùng khi môi trường thực thi thực sự cung cấp thư viện |
+| `compile` | Yes | Yes | Yes | Default, suitable for MyBatis core when used directly |
+| `runtime` | No | Yes | Yes | Commonly used for drivers if no vendor types are imported |
+| `test` | No | No | Yes | Does not satisfy main application needs |
+| `provided` | Yes | Not in standard Maven execution | Yes | Only use when the runtime environment actually provides the library |
 
-Đặt driver ở `test` có thể khiến kiểm thử chạy được nhưng ứng dụng chính báo không tìm thấy driver. Đặt MyBatis ở `provided` trong ứng dụng tự chạy có thể khiến biên dịch thành công nhưng thiếu lớp lúc khởi động.
+Putting the driver in `test` can let tests pass while the main application reports a missing driver. Putting MyBatis in `provided` in a standalone app can compile successfully yet fail with missing classes at startup.
 
-`dependencyManagement` chỉ quản lý thông tin như phiên bản, không tự thêm tất cả thư viện vào classpath. Vẫn cần một khai báo dependency hoặc một đường phụ thuộc bắc cầu thực sự mang thư viện đó vào dự án.
+`dependencyManagement` only manages metadata such as versions; it does not automatically add libraries to the classpath. You still need a dependency declaration or transitive path that actually brings the library into the project.
 
-### 4.3. Kiểm tra cây phụ thuộc
+### 4.3. Inspecting the Dependency Tree
 
-Trong PowerShell, người học có thể dùng Maven Wrapper của dự án:
+In PowerShell, learners can use the project's Maven Wrapper:
 
 ```powershell
 .\mvnw.cmd dependency:tree
 .\mvnw.cmd dependency:tree '-Dincludes=org.mybatis:mybatis,org.postgresql:postgresql'
 ```
 
-Nếu dự án không có wrapper, dùng lệnh Maven đã được cài đặt tương ứng. Chạy ở module chứa ứng dụng hoặc chọn đúng module trong dự án nhiều module.
+If the project has no wrapper, run the installed Maven command instead. Run it in the module containing the application or select the right module in a multi-module project.
 
-Điều cần đọc là phiên bản được chọn, scope và các đường mang thư viện vào. Nếu MyBatis xuất hiện ở nhiều nhánh, chưa thể kết luận nhiều JAR cùng tồn tại khi chạy; công cụ giải quyết dependency có thể đã chọn một phiên bản. Cần xem kết quả giải quyết và classpath thực tế.
+Look for the selected version, scope, and paths bringing the library in. If MyBatis appears on multiple branches, do not jump to the conclusion that multiple JARs exist at runtime; the dependency resolver may have selected one version. Check both the resolution output and the actual runtime classpath.
 
-## 5. Khai báo trong Gradle
+## 5. Declaring in Gradle
 
-Ví dụ dùng Kotlin DSL trong `build.gradle.kts`, giả định dự án đã áp dụng plugin Java phù hợp:
+Example using Kotlin DSL in `build.gradle.kts`, assuming the project applies the appropriate Java plugin:
 
 ```kotlin
 val mybatisVersion = providers.gradleProperty("mybatisVersion").get()
@@ -143,30 +143,30 @@ dependencies {
 }
 ```
 
-Cấp hai thuộc tính từ cơ chế cấu hình mà dự án đang dùng. Nếu dùng `gradle.properties`, mẫu nội dung là:
+Supply both properties from the configuration mechanism used by the project. If using `gradle.properties`, the template content is:
 
 ```properties
 mybatisVersion=THAY_BANG_PHIEN_BAN_MYBATIS_DA_CHON
 postgresqlVersion=THAY_BANG_PHIEN_BAN_DRIVER_DA_CHON
 ```
 
-Phải thay các ký hiệu này bằng phiên bản thực trước khi giải quyết phụ thuộc. Nếu dự án có version catalog, dùng alias được quản lý trong catalog thay vì tạo một nguồn phiên bản song song.
+Replace these markers with actual versions before resolving dependencies. If the project has a version catalog, use the catalog-managed alias rather than creating a parallel version source.
 
-### Phân biệt các cấu hình thường gặp
+### Distinguishing Common Configurations
 
-| Cấu hình Gradle | Ý nghĩa sử dụng |
+| Gradle Configuration | Usage Meaning |
 | --- | --- |
-| `implementation` | Phụ thuộc của mã chính, tham gia compile và runtime theo mô hình plugin Java |
-| `runtimeOnly` | Chỉ cần khi chạy mã chính |
-| `compileOnly` | Chỉ có khi biên dịch, runtime phải được nơi khác cung cấp |
-| `testImplementation` | Phục vụ mã kiểm thử |
-| `testRuntimeOnly` | Chỉ cần khi chạy kiểm thử |
+| `implementation` | Main code dependency, participates in compile and runtime per Java plugin model |
+| `runtimeOnly` | Needed only when running main code |
+| `compileOnly` | Present only at compile time; runtime must be supplied elsewhere |
+| `testImplementation` | Serves test code |
+| `testRuntimeOnly` | Needed only when running tests |
 
-Nếu đang phát triển một thư viện có API công khai trả về kiểu MyBatis, cần xem xét cách công bố dependency của thư viện đó, chẳng hạn `api` với plugin `java-library`. Đây là bài toán khác với một ứng dụng tự sử dụng MyBatis bên trong.
+If developing a library whose public API exposes MyBatis types, consider how that library publishes dependencies, such as `api` with the `java-library` plugin. That is a different problem from an application using MyBatis internally.
 
-### Kiểm tra kết quả giải quyết
+### Inspecting Resolution Results
 
-Các lệnh sau là công cụ cho người học kiểm tra trong dự án của mình:
+The following commands are tools for learners to inspect their own project:
 
 ```powershell
 .\gradlew.bat dependencies --configuration runtimeClasspath
@@ -174,40 +174,40 @@ Các lệnh sau là công cụ cho người học kiểm tra trong dự án củ
 .\gradlew.bat dependencyInsight --dependency postgresql --configuration runtimeClasspath
 ```
 
-Trong dự án nhiều module, task có thể cần tiền tố module, ví dụ `:app:dependencies`. Nếu không có cấu hình `runtimeClasspath`, kiểm tra plugin và loại module thay vì tạo cấu hình mới chỉ để chạy nguyên lệnh.
+In a multi-module project, tasks may need a module prefix, such as `:app:dependencies`. If the `runtimeClasspath` configuration is absent, check the applied plugins and module type instead of creating a new configuration just to run the command verbatim.
 
-Không suy luận phiên bản cuối cùng chỉ từ một dòng `implementation`: platform, constraints, dependency substitution và các quy tắc giải quyết có thể ảnh hưởng kết quả.
+Do not deduce the final version from a single `implementation` line alone: platforms, constraints, dependency substitution, and resolution rules can all affect the outcome.
 
-## 6. Compile classpath và runtime classpath khác nhau
+## 6. Compile Classpath and Runtime Classpath Differ
 
-Compile classpath trả lời: “Trình biên dịch nhìn thấy những kiểu nào?”. Runtime classpath trả lời: “JVM của tiến trình này có thể nạp những lớp và tài nguyên nào?”.
+The compile classpath answers: "Which types can the compiler see?". The runtime classpath answers: "Which classes and resources can this process's JVM load?".
 
-Hai tình huống điển hình:
+Two typical scenarios:
 
-### Biên dịch được nhưng chạy thiếu lớp
+### Compiles Successfully but Missing Classes at Runtime
 
-Mã import được `SqlSession`, nhưng ứng dụng chạy bằng một lệnh chỉ có thư mục chứa `.class`, không đưa JAR MyBatis vào runtime classpath. Kết quả có thể là `ClassNotFoundException` hoặc `NoClassDefFoundError` tùy cách lớp được nạp và sử dụng.
+Code imports `SqlSession`, yet the application is launched with a command that includes only the `.class` directory without placing the MyBatis JAR on the runtime classpath. The result can be `ClassNotFoundException` or `NoClassDefFoundError` depending on how the class is loaded and used.
 
-### Kiểm thử chạy được nhưng ứng dụng chính thiếu driver
+### Tests Pass but Main Application Lacks the Driver
 
-Driver được khai báo trong phạm vi test. Classpath của test có driver, còn classpath của chương trình chính không có. Cần sửa phạm vi khai báo thay vì chép JAR vào một thư mục ngẫu nhiên của IDE.
+The driver is declared in test scope. The test classpath has the driver, whereas the main program's classpath does not. Fix the scope declaration instead of copying a JAR into a random IDE folder.
 
-### IDE chạy được nhưng bản đóng gói không chạy
+### Runs in IDE but Packaged Artifact Fails
 
-IDE có thể tự dựng classpath từ dependency của module. Một JAR thông thường thường chỉ chứa lớp và tài nguyên của chính dự án, không tự chứa mọi dependency bắc cầu.
+The IDE may assemble a classpath from module dependencies. A regular JAR typically contains only the project's own classes and resources, not all transitive dependencies.
 
-Cần xác định sản phẩm triển khai thuộc loại nào:
+Determine what kind of deployment artifact you are producing:
 
-- JAR thường cùng thư mục dependency và script khởi động.
-- Distribution do công cụ build tạo.
-- JAR được đóng gói với cơ chế loader riêng.
-- WAR hoặc sản phẩm chạy trong container có thư viện do môi trường cung cấp.
+- Regular JAR paired with a dependency directory and launch script.
+- Distribution generated by the build tool.
+- JAR packaged with a custom loader mechanism.
+- WAR or artifact running in a container where the environment supplies libraries.
 
-Không chọn cách chạy trước rồi giả định mọi kiểu đóng gói có cùng cấu trúc classpath.
+Do not pick a launch command first and assume every packaging style shares the same classpath layout.
 
-## 7. Classpath còn chứa tài nguyên cấu hình
+## 7. The Classpath Also Contains Configuration Resources
 
-MyBatis cần cả lớp Java lẫn tài nguyên như cấu hình và Mapper XML. Một cấu trúc Maven/Gradle Java thông thường có thể là:
+MyBatis needs both Java classes and resources such as configuration and Mapper XML files. A typical Maven/Gradle Java layout may look like:
 
 ```text
 src/main/java/
@@ -218,17 +218,17 @@ src/main/resources/
   mapper/CustomerMapper.xml
 ```
 
-Sau xử lý tài nguyên, chúng phải xuất hiện ở đầu ra dành cho runtime và trong sản phẩm đóng gói theo cấu hình build.
+After resource processing, they must appear in the runtime output and packaged artifact according to the build configuration.
 
-Các điểm dễ nhầm:
+Common points of confusion:
 
-- `src/main/resources` là vị trí nguồn trong cấu trúc phổ biến; tên tài nguyên trên classpath không bao gồm tiền tố đó.
-- Với tài nguyên trên, tên thường dùng là `mapper/CustomerMapper.xml`.
-- MyBatis tìm resource theo cơ chế classloader của nó, không theo thư mục mà bạn tình cờ đang đứng trong terminal.
-- Tên resource và chữ hoa/chữ thường cần nhất quán. Một đường dẫn tình cờ hoạt động trên môi trường phát triển có thể lỗi trong JAR hoặc hệ điều hành khác.
-- Đường dẫn resource trong JAR dùng dấu `/`, không nên ghép bằng quy tắc đường dẫn ổ đĩa Windows.
+- `src/main/resources` is the source location in standard layouts; the resource name on the classpath does not include that prefix.
+- For the resource above, the usual name is `mapper/CustomerMapper.xml`.
+- MyBatis locates resources through its classloader mechanism, not relative to the terminal's current working directory.
+- Resource names and letter casing must be consistent. A path that happens to work on a development machine may fail inside a JAR or on another operating system.
+- Resource paths inside a JAR use `/`, and should not be assembled using Windows drive-path rules.
 
-Ví dụ kiểm tra bằng classloader:
+Example check using a classloader:
 
 ```java
 ClassLoader loader = Thread.currentThread().getContextClassLoader();
@@ -236,14 +236,14 @@ if (loader == null) {
     loader = ClasspathProbe.class.getClassLoader();
 }
 java.net.URL resource = loader.getResource("mapper/CustomerMapper.xml");
-System.out.println(resource == null ? "Thiếu Mapper XML" : resource);
+System.out.println(resource == null ? "Missing Mapper XML" : resource);
 ```
 
-Resource tồn tại chưa chứng minh nó đã được đăng ký với MyBatis. Cần kiểm tra bước đăng ký Mapper hoặc cấu hình quét trong môi trường tích hợp.
+A resource existing does not prove it has been registered with MyBatis. Check the Mapper registration step or scanning configuration in the integration environment.
 
-## 8. Chương trình chẩn đoán lớp và nguồn nạp
+## 8. Diagnostic Program for Classes and Load Sources
 
-Chương trình sau chỉ dùng API của JDK để kiểm tra sự hiện diện của MyBatis và driver PostgreSQL. Do không import kiểu của MyBatis, nó hữu ích ngay cả khi classpath đang thiếu thư viện đó.
+The following program uses only JDK APIs to check for the presence of MyBatis and the PostgreSQL driver. Because it does not import MyBatis types, it remains useful even when the classpath is missing those libraries.
 
 ```java
 package example.mybatis;
@@ -275,7 +275,7 @@ public final class ClasspathProbe {
             Class<?> type = Class.forName(name, false, loader);
             CodeSource source = type.getProtectionDomain().getCodeSource();
             String location = source == null
-                    ? "Không có thông tin CodeSource"
+                    ? "No CodeSource information"
                     : source.getLocation().toExternalForm();
             String version = type.getPackage().getImplementationVersion();
             System.out.println("CLASS OK: " + name);
@@ -303,57 +303,57 @@ public final class ClasspathProbe {
 }
 ```
 
-### Cách đọc kết quả
+### How to Read the Output
 
-- `CLASS OK` cho biết classloader được dùng tìm và nạp được lớp ở mức kiểm tra này.
-- `source` giúp nhận diện thư mục hoặc JAR cung cấp lớp, tùy môi trường loader.
-- `version=null` không tự chứng minh thư viện hỏng; manifest có thể không cung cấp thuộc tính phiên bản tương ứng.
-- Nhiều URL cho cùng một resource là dấu hiệu cần điều tra nguồn trùng, không phải kết luận tự động rằng tất cả bản đều được JVM dùng đồng thời.
-- Không có resource XML là bình thường nếu ứng dụng chủ ý dùng cấu hình Java/annotation tương ứng và không cần resource đó.
+- `CLASS OK` indicates the classloader used found and loaded the class at this check level.
+- `source` helps identify the directory or JAR providing the class, depending on the loader environment.
+- `version=null` does not by itself prove the library is broken; the manifest may simply omit the corresponding version attribute.
+- Multiple URLs for the same resource indicate duplicate sources to investigate, not an automatic conclusion that the JVM uses all copies simultaneously.
+- Missing XML resources are normal if the application intentionally uses Java/annotation configuration and does not need those resources.
 
-`Class.forName(name, false, loader)` không yêu cầu khởi tạo tĩnh lớp. Kết quả thành công vì vậy chưa chứng minh mọi dependency gián tiếp sẽ được nạp thành công khi thực thi đầy đủ. Vẫn cần bước dựng MyBatis và chạy truy vấn thử.
+`Class.forName(name, false, loader)` does not trigger static class initialization. Success here therefore does not guarantee every indirect dependency will load cleanly during full execution. You still need to build MyBatis and run a test query.
 
-Một tiến trình có thể có nhiều classloader. ClasspathProbe phải chạy trong cùng môi trường có vấn đề mới cung cấp bằng chứng phù hợp; chạy nó bằng một cấu hình IDE khác có thể chỉ chứng minh classpath của cấu hình khác đó.
+A single process can have multiple classloaders. `ClasspathProbe` must run in the exact environment experiencing the issue to provide relevant evidence; running it with a different IDE run configuration may only demonstrate that other configuration's classpath.
 
-## 9. Kiểm tra runtime classpath và cách khởi động
+## 9. Checking the Runtime Classpath and Launch Commands
 
-### 9.1. Trường hợp chạy classpath thông thường trên Windows
+### 9.1. Standard Classpath Execution on Windows
 
-Ví dụ khái niệm cho một ứng dụng Maven đã chuẩn bị dependency trong `lib`:
+Conceptual example for a Maven application that has prepared its dependencies in `lib`:
 
 ```powershell
 java -cp 'target/classes;lib/*' example.mybatis.ClasspathProbe
 ```
 
-Lệnh này chỉ có ý nghĩa khi `target/classes` chứa đầu ra đã biên dịch và `lib` thực sự chứa các JAR runtime cần thiết. Chỉ khai báo dependency trong POM không tự tạo ra thư mục `lib`.
+This command only makes sense when `target/classes` holds compiled output and `lib` actually contains the required runtime JARs. Merely declaring dependencies in the POM does not create a `lib` directory.
 
-Với Gradle Java, lớp và resource có thể nằm ở các thư mục riêng; đừng chỉ đưa `build/classes/java/main` vào classpath rồi bỏ quên `build/resources/main`.
+With Gradle Java, classes and resources may live in separate directories; do not include only `build/classes/java/main` on the classpath while omitting `build/resources/main`.
 
-Dấu phân cách classpath trên Windows là `;`. Trên Linux/macOS là `:`. Trong PowerShell, đặt chuỗi classpath trong dấu nháy để dấu `;` không bị hiểu như dấu tách lệnh.
+The classpath separator on Windows is `;`. On Linux/macOS it is `:`. In PowerShell, quote the classpath string so `;` is not interpreted as a command separator.
 
-### 9.2. Lưu ý với java -jar
+### 9.2. Notes on java -jar
 
-Khi dùng `java -jar`, JVM khởi động theo cơ chế của JAR, chẳng hạn manifest và loader của sản phẩm đóng gói. Không dùng kỳ vọng rằng một tùy chọn classpath rời rạc sẽ tự được ghép vào theo cùng cách với `java -cp ... MainClass`.
+When running `java -jar`, the JVM launches according to the JAR's own mechanism, such as its manifest and packaged loader. Do not expect a separate classpath option to be merged in the same way as `java -cp ... MainClass`.
 
-Với JAR thực thi Spring Boot, dependency thường nằm trong cấu trúc được loader của Boot xử lý. Cách chỉ đường dẫn tới một class bên trong JAR thường không tương đương chạy qua loader đó.
+With a Spring Boot executable JAR, dependencies typically reside inside a structure handled by Boot's loader. Pointing directly to a class inside the JAR is generally not equivalent to running through that loader.
 
-Hãy kiểm tra bằng đúng script hoặc cách khởi động dùng khi triển khai. Tránh kết luận “đóng gói đã đúng” chỉ vì IDE chạy được.
+Test using the exact script or launch method used for deployment. Avoid concluding "packaging is right" solely because the IDE runs.
 
-### 9.3. Đọc thuộc tính java.class.path
+### 9.3. Reading the java.class.path Property
 
-Có thể xem:
+You can inspect:
 
 ```java
 System.out.println(System.getProperty("java.class.path"));
 ```
 
-Thông tin này hữu ích với classpath thông thường, nhưng có thể không liệt kê đầy đủ mọi dependency được custom classloader hoặc loader của executable JAR quản lý. Kết hợp nó với nguồn nạp lớp và kiểm tra resource thay vì coi đây là bằng chứng duy nhất.
+This information is helpful for a standard classpath, but may not list every dependency managed by a custom classloader or an executable JAR loader. Combine it with class load sources and resource checks rather than treating it as sole proof.
 
-## 10. Smoke test MyBatis và kết nối thực tế
+## 10. MyBatis Smoke Test and Live Connection
 
-Sau khi lớp và tài nguyên được kiểm tra, cần một bước nhỏ hơn ứng dụng hoàn chỉnh nhưng mạnh hơn kiểm tra sự hiện diện của JAR: dựng MyBatis và chạy một truy vấn có kết nối thật.
+Once classes and resources are checked, you need a step smaller than the full application yet stronger than checking JAR presence: initialize MyBatis and execute a query over a real connection.
 
-Ví dụ dưới đây dùng **Java thuần, PostgreSQL và cấu hình bằng Java**. Không cần `mybatis-config.xml` hay Mapper XML cho chính ví dụ này; điều đó giúp tách lỗi classpath/JDBC khỏi lỗi đường dẫn XML.
+The example below uses **plain Java, PostgreSQL, and Java-based configuration**. Neither `mybatis-config.xml` nor Mapper XML is needed for this specific check, which helps isolate classpath/JDBC issues from XML path issues.
 
 ```java
 package example.mybatis;
@@ -393,7 +393,7 @@ public final class MyBatisSmokeTest {
         try (SqlSession session = factory.openSession()) {
             int result = session.getMapper(ProbeMapper.class).selectOne();
             if (result != 1) {
-                throw new IllegalStateException("Kết quả kiểm tra không đúng");
+                throw new IllegalStateException("Unexpected verification result");
             }
             System.out.println("MYBATIS_JDBC_OK");
         }
@@ -402,156 +402,156 @@ public final class MyBatisSmokeTest {
     private static String requiredEnvironment(String name) {
         String value = System.getenv(name);
         if (value == null || value.isEmpty()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + name);
+            throw new IllegalStateException("Missing environment variable: " + name);
         }
         return value;
     }
 }
 ```
 
-Cấp các biến môi trường theo cơ chế an toàn của môi trường chạy. `DB_URL` của ví dụ cần là JDBC URL PostgreSQL hợp lệ và không nên nhúng mật khẩu. Hàm kiểm tra ở đây yêu cầu các giá trị không rỗng; nếu môi trường thử có cơ chế xác thực khác, điều chỉnh theo hợp đồng kết nối thực tế.
+Supply the environment variables using your runtime's secure mechanism. `DB_URL` for this example must be a valid PostgreSQL JDBC URL without embedded passwords. The helper here requires non-empty values; if your test environment uses another authentication mechanism, adjust according to the actual connection contract.
 
-`UnpooledDataSource` giúp ví dụ không cần thêm một thư viện pool bên ngoài. Đây là bài kiểm tra ngắn, không phải kết luận rằng mọi ứng dụng thực tế nên dùng kết nối không có pool.
+`UnpooledDataSource` keeps the example free of an external pool library. This is a brief check, not a recommendation that production applications use unpooled connections.
 
-### Smoke test này chứng minh điều gì?
+### What Does This Smoke Test Prove?
 
-Kết quả `MYBATIS_JDBC_OK` cho thấy trong lần chạy đó:
+The `MYBATIS_JDBC_OK` output shows that in that run:
 
-- Các lớp MyBatis cần cho đường thực thi đã được nạp.
-- Driver PostgreSQL đã được sử dụng để kết nối.
-- Cấu hình được dựng, Mapper được đăng ký và câu SQL thử được thực thi.
-- Một kết quả số được ánh xạ về Java thành công.
+- The MyBatis classes needed for the execution path were loaded.
+- The PostgreSQL driver was used to establish a connection.
+- Configuration was built, the Mapper was registered, and the test SQL statement executed.
+- A numeric result was successfully mapped back to Java.
 
-Nó chưa chứng minh các Mapper XML khác đã được đóng gói, quyền truy cập bảng nghiệp vụ đã đủ, giao dịch nhiều bước đúng hoặc hiệu năng đạt yêu cầu. Kiểm tra XML và chức năng nghiệp vụ là các bước tiếp theo.
+It does not yet prove that other Mapper XML files are packaged, business table permissions are sufficient, multi-step transactions behave properly, or performance meets requirements. Checking XML and business behavior are the next steps.
 
-## 11. Khi dùng Spring Boot
+## 11. When Using Spring Boot
 
-Tọa độ starter thường dùng cho tích hợp là:
+Common starter coordinates for integration:
 
 ```text
 org.mybatis.spring.boot:mybatis-spring-boot-starter
 ```
 
-Chọn phiên bản theo bộ tương thích của dự án. Không thêm starter rồi đồng thời ghim tùy ý một phiên bản MyBatis-Spring hoặc MyBatis core khác mà chưa đọc kết quả giải quyết dependency.
+Choose a version matching the project's compatibility set. Do not add the starter while arbitrarily pinning a different MyBatis-Spring or MyBatis core version without reading the dependency resolution output.
 
-Các điểm cần xác minh:
+Items to verify:
 
-1. Starter phù hợp với thế hệ Spring Boot và JDK đang dùng.
-2. Driver của cơ sở dữ liệu có trong runtime classpath của ứng dụng chính.
-3. DataSource được cấu hình từ môi trường phù hợp.
-4. Mapper được quét hoặc đăng ký đúng.
-5. Mapper XML, nếu có, được đóng gói và cấu hình vị trí đúng.
-6. Ứng dụng được khởi động bằng đúng sản phẩm đóng gói, không chỉ cấu hình IDE.
+1. The starter matches the Spring Boot generation and JDK in use.
+2. The database driver is on the main application's runtime classpath.
+3. The DataSource is configured from the appropriate environment.
+4. Mappers are scanned or registered properly.
+5. Mapper XML files, if used, are packaged and configured at the right locations.
+6. The application starts from the packaged artifact, not only via an IDE run configuration.
 
-Có starter không có nghĩa mọi dependency đều cần khai báo lại thủ công. Ngược lại, cũng không nên giả định starter sẽ lựa chọn driver cho mọi hệ quản trị mà ứng dụng có thể dùng.
+Having a starter does not mean every dependency must be re-declared manually. Conversely, do not assume the starter picks a driver for every DBMS the application might use.
 
-Khi có nhiều DataSource hoặc nhiều factory, lỗi liên kết Mapper với factory thường thuộc cấu hình tích hợp. Việc nạp được lớp `SqlSessionFactory` chỉ loại bỏ một nhóm lỗi classpath, không chứng minh liên kết bean đã đúng.
+When multiple DataSources or factories exist, errors binding Mappers to factories usually belong to integration configuration. Loading the `SqlSessionFactory` class only rules out one group of classpath errors and does not prove bean wiring is right.
 
-## 12. Phát hiện xung đột và thư viện trùng
+## 12. Detecting Conflicts and Duplicate Libraries
 
-### Tình huống 1: phụ thuộc bắc cầu đưa vào phiên bản khác
+### Scenario 1: Transitive Dependency Brings in a Different Version
 
-Một thư viện tích hợp có thể kéo MyBatis theo đường bắc cầu. Dự án đồng thời khai báo MyBatis trực tiếp với phiên bản khác.
+An integration library may pull in MyBatis transitively, while the project also declares MyBatis directly with another version.
 
-Cách xử lý:
+How to handle:
 
-1. Xem cây dependency hoặc dependency insight.
-2. Xác định phiên bản được chọn và lý do chọn.
-3. Đối chiếu với yêu cầu tương thích của thành phần tích hợp.
-4. Chốt bằng cơ chế quản lý phiên bản của dự án.
-5. Chỉ exclusion khi đã hiểu đường phụ thuộc và thành phần nào sẽ cung cấp phiên bản thay thế.
+1. Inspect the dependency tree or dependency insight.
+2. Identify the selected version and why it was chosen.
+3. Cross-check against the integration component's compatibility requirements.
+4. Pin it through the project's version management mechanism.
+5. Only add an exclusion after understanding the dependency path and which component will supply the replacement version.
 
-Không xóa toàn bộ dependency bắc cầu chỉ để cây trông ngắn hơn.
+Do not remove all transitive dependencies just to make the tree look shorter.
 
-### Tình huống 2: JAR chép tay cùng tồn tại với dependency build
+### Scenario 2: Manually Copied JAR Coexists with Build Dependencies
 
-IDE hoặc thư mục triển khai có một JAR cũ chép tay, trong khi build đã giải quyết một phiên bản khác. Cây dependency của công cụ build không nhất thiết mô tả JAR ngoài quy trình đó.
+An IDE or deployment folder contains an old manually copied JAR, while the build resolves a newer version. The build tool's dependency tree does not necessarily reflect JARs outside its management.
 
-Dùng nguồn nạp lớp trong tiến trình lỗi để tìm vị trí thực tế. Chuẩn hóa một nguồn quản lý dependency thay vì sửa bằng cách thêm tiếp một JAR nữa.
+Use the class load source in the failing process to locate the actual origin. Standardize on a single dependency management source instead of fixing it by adding yet another JAR.
 
-### Tình huống 3: container cung cấp thư viện khác
+### Scenario 3: Container Supplies Another Library
 
-Môi trường triển khai có thể có classloader cha hoặc thư viện dùng chung. Bản ứng dụng đóng gói đúng vẫn có thể nạp một lớp từ vị trí khác dự kiến theo chính sách classloader.
+A deployment environment may have a parent classloader or shared libraries. A properly packaged application can still load a class from an unexpected location depending on classloader policy.
 
-Cần điều tra chính sách nạp lớp của môi trường và quyền sở hữu thư viện. Không mặc định thứ tự classpath trong IDE giống môi trường triển khai.
+Investigate the environment's classloading policy and library ownership. Do not assume the IDE classpath order matches the deployment environment.
 
-### Tình huống 4: gộp JAR làm mất metadata
+### Scenario 4: Merging JARs Drops Metadata
 
-Một số cách tạo fat JAR có thể cần xử lý các resource trùng, chẳng hạn metadata dịch vụ dưới `META-INF/services`. Đối với JDBC, cơ chế tự phát hiện driver có thể bị ảnh hưởng nếu tài nguyên cần thiết bị bỏ hoặc ghi đè.
+Some fat-JAR assembly methods require special handling for duplicate resources, such as service metadata under `META-INF/services`. For JDBC, automatic driver discovery can break if required resources are dropped or overwritten.
 
-Không dùng việc thêm `Class.forName(...)` vào mọi nơi làm cách che lỗi đóng gói. Hãy xác định quy trình tạo sản phẩm có bảo toàn metadata cần thiết hay không. Cơ chế executable JAR và cơ chế gộp toàn bộ lớp vào một JAR không phải cùng một cách đóng gói.
+Do not add `Class.forName(...)` everywhere as a workaround to mask packaging bugs. Determine whether the build artifact process preserves needed metadata. An executable JAR mechanism and merging all classes into one JAR are not the same packaging approach.
 
-## 13. Bảng chẩn đoán lỗi thường gặp
+## 13. Common Error Diagnostic Table
 
-| Lỗi hoặc dấu hiệu | Điều có thể đang xảy ra | Bước kiểm tra đầu tiên |
+| Error or Symptom | What Might Be Happening | First Check |
 | --- | --- | --- |
-| `package org.apache.ibatis... does not exist` | MyBatis thiếu trên compile classpath | Dependency đúng module, scope và đồng bộ build |
-| `ClassNotFoundException: org.postgresql.Driver` | Driver không có ở loader đang dùng | Runtime dependency và nguồn đóng gói |
-| `NoClassDefFoundError` | Thiếu lớp liên quan hoặc lớp không khởi tạo được | Tên lớp, nguyên nhân gốc và stack trace đầy đủ |
-| `NoSuchMethodError` | Lớp được nạp có API khác phiên bản mã caller kỳ vọng | Dependency tree và CodeSource thực tế |
-| `UnsupportedClassVersionError` | JDK chạy không hỗ trợ bytecode của lớp | JDK runtime so với target và yêu cầu thư viện |
-| `No suitable driver` | Driver không khả dụng hoặc không chấp nhận JDBC URL | Driver runtime, URL và cơ chế đăng ký/nạp |
-| Không tìm thấy `mybatis-config.xml` | Resource thiếu hoặc tên đường dẫn sai | Nội dung sản phẩm đóng gói và tên resource |
-| `Invalid bound statement` | Statement chưa đăng ký hoặc id/namespace không khớp | Mapper XML, namespace, id và cơ chế quét |
-| Lỗi xác thực hoặc connection refused | Đã tới tầng kết nối nhưng môi trường không đáp ứng | URL, mạng, tài khoản và dịch vụ cơ sở dữ liệu |
-| IDE chạy nhưng JAR lỗi | Hai môi trường có runtime classpath khác nhau | Lệnh khởi động và nội dung sản phẩm triển khai |
+| `package org.apache.ibatis... does not exist` | MyBatis missing from compile classpath | Module dependency, scope, and build sync |
+| `ClassNotFoundException: org.postgresql.Driver` | Driver absent from active loader | Runtime dependency and packaging source |
+| `NoClassDefFoundError` | Missing related class or class failed initialization | Class name, root cause, and full stack trace |
+| `NoSuchMethodError` | Loaded class has an API differing from what caller expects | Dependency tree and actual CodeSource |
+| `UnsupportedClassVersionError` | Runtime JDK does not support class bytecode | Runtime JDK vs. target and library requirements |
+| `No suitable driver` | Driver unavailable or rejects the JDBC URL | Runtime driver, URL, and registration/loading |
+| `mybatis-config.xml` not found | Missing resource or wrong path name | Packaged artifact contents and resource name |
+| `Invalid bound statement` | Statement unregistered or id/namespace mismatch | Mapper XML, namespace, id, and scan setup |
+| Auth failure or connection refused | Reached connection layer, environment failed to respond | URL, network, credentials, and database service |
+| Runs in IDE, fails as JAR | Both environments have different runtime classpaths | Launch command and deployment artifact contents |
 
-`NoClassDefFoundError` không luôn đồng nghĩa “thiếu đúng JAR của lớp được ghi tên”. Nếu lần khởi tạo trước đó thất bại, nguyên nhân gốc có thể xuất hiện sớm hơn trong log. Cần giữ và đọc chuỗi `Caused by`, tránh chỉ sửa theo dòng cuối cùng.
+`NoClassDefFoundError` does not always mean "the specific JAR for the named class is missing." If an earlier initialization failed, the root cause may appear earlier in the log. Keep and read the `Caused by` chain rather than fixing only the final line.
 
-Lỗi không tìm thấy statement cũng không luôn là thiếu MyBatis core. Nếu ứng dụng đã tạo được phiên và lấy Mapper, cần kiểm tra đăng ký statement trước khi đổi phiên bản thư viện.
+A missing statement error also does not always mean MyBatis core is missing. If the app already created a session and obtained a Mapper, check statement registration before changing library versions.
 
-## 14. Quy trình xác minh gọn và có bằng chứng
+## 14. Concise, Evidence-Based Verification Workflow
 
-Thực hiện theo thứ tự sau để tránh sửa nhiều biến cùng lúc:
+Follow this order to avoid changing multiple variables at once:
 
-1. **Xác định đúng tiến trình và module.** Ghi nhận JDK runtime, cách khởi động và sản phẩm được chạy.
-2. **Đọc khai báo dependency.** Kiểm tra tọa độ, scope và nguồn quản lý phiên bản.
-3. **Xem kết quả giải quyết.** Dùng cây dependency hoặc dependency insight ở đúng cấu hình runtime.
-4. **Kiểm tra lớp thực tế.** Nạp lớp bằng tên và xem nguồn cung cấp trong môi trường có vấn đề.
-5. **Kiểm tra resource.** Tìm cấu hình và Mapper XML theo đúng tên classpath nếu ứng dụng sử dụng chúng.
-6. **Dựng MyBatis và chạy truy vấn thử.** Tách lỗi nạp thư viện khỏi lỗi kết nối và lỗi ánh xạ.
-7. **Chạy qua sản phẩm đóng gói.** Dùng đúng cách khởi động dự kiến khi triển khai.
-8. **Thử một Mapper nghiệp vụ tối thiểu.** Kiểm tra dữ liệu thực, namespace, tham số và kết quả cụ thể.
+1. **Identify the exact process and module.** Record runtime JDK, launch command, and executed artifact.
+2. **Read dependency declarations.** Check coordinates, scopes, and version management sources.
+3. **Inspect resolution results.** Use dependency tree or dependency insight on the right runtime configuration.
+4. **Check actual classes.** Load classes by name and inspect their source inside the failing environment.
+5. **Check resources.** Locate configuration and Mapper XML by exact classpath names if the application uses them.
+6. **Initialize MyBatis and run a probe query.** Separate library loading errors from connection and mapping errors.
+7. **Run via the packaged artifact.** Use the exact launch method intended for deployment.
+8. **Test a minimal business Mapper.** Verify real data, namespace, parameters, and concrete results.
 
-Chỉ làm sạch đầu ra build hoặc cache khi có lý do nghi ngờ dữ liệu cũ, hỏng hay không đồng bộ. Xóa toàn bộ cache không làm một dependency ở scope `test` tự xuất hiện trong runtime chính và không sửa được một URL sai.
+Clean build outputs or caches only when you have reason to suspect stale, corrupted, or out-of-sync artifacts. Clearing every cache will not put a `test`-scoped dependency onto the main runtime classpath, nor will it fix a wrong URL.
 
-## 15. Bài thực hành
+## 15. Practice Exercises
 
-### Bài 1: chứng minh vai trò của driver runtime
+### Exercise 1: Demonstrate the Role of the Runtime Driver
 
-Trong một dự án thử, khai báo MyBatis core và driver theo đúng phạm vi. Chạy ClasspathProbe và smoke test. Sau đó tạm loại driver khỏi runtime của dự án thử, quan sát khác biệt rồi khôi phục khai báo.
+In a test project, declare MyBatis core and the driver in the proper scopes. Run `ClasspathProbe` and the smoke test. Then temporarily remove the driver from the test project's runtime, observe the difference, and restore the declaration.
 
-Cần phân biệt rõ hai bằng chứng: MyBatis có thể vẫn nạp được, còn việc kết nối cần driver sẽ thất bại.
+Clearly separate two pieces of evidence: MyBatis can still load, while connecting with the driver fails.
 
-### Bài 2: chứng minh vai trò của resource
+### Exercise 2: Demonstrate the Role of Resources
 
-Tạo một Mapper XML ở `src/main/resources/mapper`. Kiểm tra resource bằng tên classpath. Trong dự án thử, đổi sai tên resource hoặc bỏ nó khỏi sản phẩm đóng gói, rồi quan sát lỗi.
+Create a Mapper XML under `src/main/resources/mapper`. Check the resource by classpath name. In the test project, misspell the resource name or omit it from the packaged artifact, then observe the failure.
 
-Kết quả cần giải thích được là dependency đúng không bảo đảm resource của ứng dụng đã được đóng gói đúng.
+The conclusion to explain is that correct dependencies do not guarantee application resources are packaged properly.
 
-### Bài 3: so sánh IDE và sản phẩm triển khai
+### Exercise 3: Compare IDE and Deployment Artifact
 
-Chạy ClasspathProbe bằng cấu hình IDE và bằng cách khởi động sản phẩm đóng gói. So sánh nguồn nạp MyBatis, driver và các resource.
+Run `ClasspathProbe` via the IDE configuration and via the packaged artifact launch command. Compare the load sources for MyBatis, the driver, and resources.
 
-Nếu khác nhau, tìm nguyên nhân từ cấu hình chạy hoặc đóng gói. Không chép thư viện vào máy triển khai mà bỏ qua khai báo build.
+If they differ, trace the cause in the run or packaging configuration. Do not manually copy libraries onto the deployment machine while bypassing build declarations.
 
-### Bài 4: đọc một xung đột có chủ đích
+### Exercise 4: Inspect an Intentional Conflict
 
-Ở dự án thử riêng, tạo hai đường phụ thuộc yêu cầu phiên bản khác nhau của cùng thư viện. Dùng công cụ dependency để xác định phiên bản cuối cùng được chọn. Không cần cố chạy một tập thư viện không tương thích trên môi trường thật.
+In a separate test project, create two dependency paths requesting different versions of the same library. Use dependency tools to identify the final selected version. You do not need to force an incompatible library set to run in a real environment.
 
-Bằng chứng hoàn thành là giải thích được vì sao công cụ chọn phiên bản đó và đâu là nơi dự án nên quản lý nó.
+Completion evidence is explaining why the tool picked that version and where the project should manage it.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. Vì sao import được `java.sql.Connection` chưa chứng minh có JDBC driver?
-2. Khi nào driver khai báo `runtime` là đủ, khi nào compile classpath cũng cần driver?
-3. Vì sao dependency trong `dependencyManagement` có thể chưa xuất hiện ở runtime?
-4. Kiểm thử có driver nhưng ứng dụng chính thiếu driver thường liên quan phạm vi nào?
-5. Vì sao một JAR thường không tự mang toàn bộ dependency của dự án?
-6. `version=null` trong manifest và `CLASS MISSING` có ý nghĩa khác nhau thế nào?
-7. Một resource tồn tại trên classpath có đồng nghĩa MyBatis đã đăng ký statement không?
-8. Vì sao cần chạy công cụ chẩn đoán trong chính môi trường đang lỗi?
-9. Vì sao `NoSuchMethodError` gợi ý điều tra phiên bản thực tế được nạp?
-10. Smoke test `SELECT 1` đã chứng minh được gì và còn cần kiểm tra gì trước khi dùng Mapper nghiệp vụ?
+1. Why does being able to import `java.sql.Connection` not prove a JDBC driver is present?
+2. When is declaring the driver as `runtime` sufficient, and when does the compile classpath also need it?
+3. Why might a dependency listed in `dependencyManagement` still be absent at runtime?
+4. Tests having the driver while the main application lacks it usually relates to which scope?
+5. Why does a plain JAR normally not carry all project dependencies?
+6. How do `version=null` in the manifest and `CLASS MISSING` differ in meaning?
+7. Does a resource existing on the classpath mean MyBatis has registered its statements?
+8. Why must diagnostic tools run inside the exact environment experiencing the error?
+9. Why does `NoSuchMethodError` suggest inspecting the actually loaded version?
+10. What does the `SELECT 1` smoke test prove, and what still needs checking before using business Mappers?
 
-Mục tiêu của bước thiết lập là có một đường chạy tái lập được: phụ thuộc được quản lý rõ, lớp được nạp từ nguồn dự kiến, resource có mặt đúng nơi và một truy vấn MyBatis thực thi thành công. Từ nền tảng đó, các bài về cấu hình, Mapper, ánh xạ, giao dịch và tích hợp Spring Boot có thể được thực hành mà không bị lỗi classpath che khuất.
+The goal of this setup step is a reproducible execution path: dependencies are clearly managed, classes load from expected sources, resources reside in the right places, and a MyBatis query runs successfully. From that foundation, lessons on configuration, Mappers, mapping, transactions, and Spring Boot integration can be practiced without classpath issues obscuring them.

@@ -1,343 +1,343 @@
-# Ghi rõ thông tin đã xác nhận, giả thuyết và điều chưa biết
+# Clearly Recording Confirmed Facts, Hypotheses, and Unknowns
 
-> **Mô-đun:** DEVOPS_INCIDENT_MANAGEMENT  
-> **Chương:** Tiếp nhận và đánh giá
+> **Module:** DEVOPS_INCIDENT_MANAGEMENT  
+> **Chapter:** Intake and Triage
 
-Trong những phút đầu của một sự cố, thông tin thường đến từ nhiều nơi và có độ chắc chắn khác nhau. Một dashboard cho thấy tỷ lệ lỗi tăng; một kỹ sư nhận thấy deploy vừa hoàn tất; bộ phận hỗ trợ báo khách hàng không thanh toán được; trace chỉ ra timeout ở một lời gọi downstream. Các tín hiệu có thể liên quan, nhưng chúng không có cùng ý nghĩa và không đủ để đưa ra một kết luận duy nhất.
+In the opening minutes of an incident, information arrives from many places with varying levels of certainty. A dashboard shows the error rate climbing; an engineer notices a deployment just finished; support reports customers cannot check out; traces point to timeouts on a downstream call. The signals may be related, yet they do not carry equal weight and are not enough to justify a single conclusion.
 
-Để cả đội cùng hiểu đúng tình hình, người tiếp nhận cần tách bạch ba nhóm thông tin:
+To keep the whole team aligned on reality, the intake responder must clearly separate three groups of information:
 
-- **Thông tin đã xác nhận (facts):** điều đã được quan sát hoặc kiểm chứng, kèm nguồn, thời gian và phạm vi.
-- **Giả thuyết (hypotheses):** cách giải thích có thể đúng, được suy ra từ facts nhưng vẫn cần kiểm tra.
-- **Điều chưa biết (unknowns):** câu hỏi quan trọng chưa có đủ bằng chứng để trả lời.
+- **Confirmed information (facts):** what has been observed or verified, accompanied by source, timestamp, and scope.
+- **Hypotheses:** plausible explanations inferred from facts that still require verification.
+- **Unknowns:** important questions lacking enough evidence to answer yet.
 
-Việc phân loại này giúp người điều phối chọn hành động phù hợp, giúp kỹ sư biết cần kiểm tra gì tiếp theo và giúp thông tin truyền đi không biến suy đoán thành sự thật. Đây là một năng lực nền tảng trong quản lý sự cố dịch vụ: phát hiện, đánh giá ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập.
+This separation helps the coordinator choose appropriate actions, helps engineers know what to check next, and prevents outgoing updates from turning speculation into fact. It is a foundational capability in service incident management: detection, impact assessment, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, runbook improvement, and drills.
 
-## 1. Kết quả học tập
+## 1. Learning Outcomes
 
-Sau bài học, người học có thể:
+After completing this lesson, learners can:
 
-1. Phân biệt facts, hypotheses, unknowns, assumptions và decisions trong hồ sơ sự cố.
-2. Viết một fact có nguồn, thời gian, phạm vi, đơn vị và giới hạn quan sát rõ ràng.
-3. Xây dựng giả thuyết có căn cứ, có cách kiểm chứng và có bằng chứng có thể bác bỏ.
-4. Ghi điều chưa biết thành câu hỏi cụ thể, có người phụ trách và bước tìm câu trả lời.
-5. Xử lý bằng chứng mâu thuẫn, dữ liệu thiếu, telemetry stale và các suy luận dựa trên tương quan.
-6. Duy trì evidence log và timeline có thể truy nguyên khi nhiều người cùng điều tra.
-7. Cập nhật mức độ tin cậy mà không xóa lịch sử hoặc biến giả thuyết cũ thành facts.
-8. Truyền đạt tình hình cho Incident Commander, kỹ thuật, hỗ trợ và các bên liên quan bằng ngôn ngữ chính xác.
+1. Distinguish facts, hypotheses, unknowns, assumptions, and decisions in incident records.
+2. Write a fact with clear source, timestamp, scope, unit, and observation limitations.
+3. Formulate grounded, testable hypotheses with criteria that could refute them.
+4. Phrase unknowns as concrete questions with an accountable owner and a path to answers.
+5. Handle conflicting evidence, missing data, stale telemetry, and correlation-based inferences.
+6. Maintain a traceable evidence log and timeline when multiple responders investigate concurrently.
+7. Update confidence levels without erasing history or turning old hypotheses into facts.
+8. Communicate situation status to the Incident Commander, engineers, support, and stakeholders using precise language.
 
-## 2. Ba nhóm thông tin cốt lõi
+## 2. Three Core Information Categories
 
-### 2.1. Fact — điều đã được xác nhận
+### 2.1. Fact — What Has Been Confirmed
 
-Fact là một phát biểu có thể kiểm tra lại từ bằng chứng cụ thể. Một fact tốt trả lời được: **điều gì được quan sát, ở đâu, khi nào, từ nguồn nào và trong phạm vi nào?**
+A fact is a statement verifiable against concrete evidence. A strong fact answers: **what was observed, where, when, from which source, and within what scope?**
 
-Ví dụ:
+Examples:
 
-- “Trong khoảng 10:02–10:07 UTC, metric **checkout_http_requests_total** ghi nhận 184 response 5xx tại region **ap-southeast-1**.”
-- “Trace ID **abc...** có span gọi **payment-adapter** kéo dài 8,2 giây và kết thúc bằng timeout.”
-- “Deployment **checkout-api** phiên bản **2026.12.01-3** hoàn tất lúc 09:58 UTC theo deployment event.”
-- “Synthetic test dùng tài khoản kiểm thử tại region Singapore thất bại 3 lần liên tiếp trong cửa sổ đã ghi.”
+- "Between 10:02–10:07 UTC, metric **checkout_http_requests_total** recorded 184 5xx responses in region **ap-southeast-1**."
+- "Trace ID **abc...** has a span calling **payment-adapter** lasting 8.2 seconds and ending in timeout."
+- "Deployment **checkout-api** version **2026.12.01-3** completed at 09:58 UTC per deployment events."
+- "Synthetic checks using the test account in Singapore failed 3 consecutive times within the recorded window."
 
-Các câu trên không khẳng định nguyên nhân. Chúng mô tả bằng chứng quan sát được. Một fact cũng cần nêu giới hạn: metric chỉ bao phủ một region; trace đã được sampling; synthetic dùng một tài khoản kiểm thử; deployment event chỉ xác nhận thời điểm phát hành.
+These statements do not assert causation. They describe observed evidence. A fact also states limitations: the metric covers only one region; traces are sampled; synthetics use one test account; deployment events confirm only rollout timestamp.
 
-### 2.2. Hypothesis — cách giải thích đang được kiểm tra
+### 2.2. Hypothesis — An Explanation Under Test
 
-Hypothesis là một lời giải thích có thể giải thích một hoặc nhiều facts. Nó phải có lý do tồn tại và một cách kiểm chứng.
+A hypothesis is a candidate explanation accounting for one or more facts. It must have a basis and a way to test it.
 
-Ví dụ:
+Examples:
 
-- “Connection pool của **payment-adapter** có thể đã cạn sau khi lưu lượng tăng.”
-- “Phiên bản **checkout-api** mới có thể đã thay đổi timeout của downstream call.”
-- “Lỗi đăng nhập có thể chỉ ảnh hưởng tenant sử dụng một policy xác thực cụ thể.”
+- "The **payment-adapter** connection pool may have exhausted following traffic growth."
+- "The new **checkout-api** release may have altered downstream call timeouts."
+- "Login failures may affect only tenants using a specific authentication policy."
 
-Một giả thuyết tốt không chỉ nêu tên thành phần bị nghi ngờ. Nó mô tả cơ chế có thể tạo ra triệu chứng và dự đoán dấu hiệu cần tìm. Ví dụ: nếu pool cạn, ta kỳ vọng thấy số connection đang dùng chạm giới hạn, thời gian chờ lấy connection tăng và request timeout trước khi đến provider.
+A good hypothesis does not merely name a suspected component. It describes the mechanism that could produce the symptom and predicts what signs to look for. For instance, if the pool exhausted, we expect active connections to hit the limit, pool acquisition wait times to rise, and requests to time out before reaching the provider.
 
-Hypothesis không phải là kết luận. Dù có nhiều người đồng ý hoặc nó nghe hợp lý, giả thuyết vẫn cần bằng chứng. Cần ghi rõ mức độ tin cậy và phép kiểm tra tiếp theo.
+A hypothesis is not a conclusion. Even if several people agree or it sounds plausible, a hypothesis still needs evidence. Explicitly record confidence and the next verification test.
 
-### 2.3. Unknown — điều chưa biết
+### 2.3. Unknown — What Is Not Yet Known
 
-Unknown là câu hỏi chưa được trả lời hoặc phần dữ liệu chưa có. Ghi rõ unknown giúp đội tránh tự lấp khoảng trống bằng phỏng đoán.
+An unknown is an unanswered question or missing piece of data. Explicitly documenting unknowns stops the team from filling gaps with guesses.
 
-Ví dụ:
+Examples:
 
-- “Chưa biết tỷ lệ checkout thất bại theo tenant.”
-- “Chưa xác định timeout bắt đầu ở adapter, network hay provider.”
-- “Chưa có dữ liệu synthetic từ region thứ ba.”
-- “Chưa xác minh có giao dịch nào bị ghi nhận hai lần.”
+- "Checkout failure rate by tenant is unknown."
+- "Unclear whether timeouts begin in the adapter, network, or provider."
+- "No synthetic data is available yet from the third region."
+- "Not yet verified whether any transactions were recorded twice."
 
-Unknown nên được viết thành câu hỏi có thể giao cho một người hoặc nhóm. “Chưa rõ nguyên nhân” quá rộng; “Có phải request timeout trước khi adapter gửi request ra provider không?” có thể kiểm tra bằng trace, log và network telemetry.
+An unknown should be written as an actionable question assignable to a person or team. "Cause unknown" is too broad; "Are requests timing out before the adapter sends them to the provider?" can be tested using traces, logs, and network telemetry.
 
-### 2.4. Các khái niệm liên quan
+### 2.4. Related Concepts
 
-| Loại | Ý nghĩa | Ví dụ |
+| Category | Meaning | Example |
 |---|---|---|
-| **Fact** | Quan sát/kiểm chứng được trong phạm vi nêu rõ | “p95 endpoint tăng lên 2,4 giây trong cửa sổ 5 phút” |
-| **Hypothesis** | Giải thích đang được kiểm tra | “Một downstream dependency làm tăng latency” |
-| **Unknown** | Câu hỏi chưa có câu trả lời đáng tin | “Chưa biết lỗi có ảnh hưởng tenant enterprise hay không” |
-| **Assumption** | Điều tạm coi là đúng để lập kế hoạch, chưa được xác minh | “Tạm giả định mọi request trong dashboard dùng cùng định nghĩa latency” |
-| **Decision** | Lựa chọn hành động của người có trách nhiệm | “Tạm dừng rollout theo runbook” |
-| **Action** | Việc cụ thể được giao thực hiện | “Đối chiếu latency theo phiên bản và region” |
+| **Fact** | Observable/verifiable within a stated scope | "Endpoint p95 rose to 2.4 s over a 5-minute window" |
+| **Hypothesis** | Explanation currently being tested | "A downstream dependency is increasing latency" |
+| **Unknown** | Question without a reliable answer yet | "Unknown whether enterprise tenants are affected" |
+| **Assumption** | Temporarily treated as true for planning, unverified | "Assuming all requests on the dashboard share the same latency definition" |
+| **Decision** | Action choice made by an accountable authority | "Pause rollout per runbook" |
+| **Action** | Specific task assigned for execution | "Compare latency by version and region" |
 
-Không trộn assumptions vào facts. Nếu cần dùng một assumption để ra quyết định, ghi rõ ai chấp nhận assumption đó, vì sao cần dùng và khi nào phải xác minh lại. Decision và action cũng không phải bằng chứng cho giả thuyết.
+Do not mix assumptions into facts. If an assumption must be used to make a decision, record who accepted it, why it is needed, and when it must be re-verified. Decisions and actions are likewise not evidence proving a hypothesis.
 
-## 3. Nguyên tắc phân loại thông tin
+## 3. Principles for Classifying Information
 
-### Nguyên tắc 1 — Ghi quan sát trước, diễn giải sau
+### Principle 1 — Record Observations Before Interpretations
 
-Viết điều đã nhìn thấy trước khi viết điều bạn nghĩ nó có nghĩa. Ví dụ:
+Write what was seen before writing what you think it means. Example:
 
-- Fact: “Số request timeout tới **payment-adapter** tăng từ 2 lên 96 trong 5 phút.”
-- Hypothesis: “Adapter có thể đang thiếu connection khả dụng.”
-- Unknown: “Chưa biết connection bị giữ lâu do adapter hay do provider phản hồi chậm.”
+- Fact: "Timeouts calling **payment-adapter** rose from 2 to 96 in 5 minutes."
+- Hypothesis: "The adapter may be running out of available connections."
+- Unknown: "Unclear whether connections are held by the adapter or by slow provider responses."
 
-Tránh ghi “payment-adapter bị lỗi vì hết connection” nếu chưa có số liệu pool hoặc bằng chứng xác nhận cơ chế đó.
+Avoid writing "payment-adapter failed due to connection exhaustion" until pool metrics or direct evidence confirm that mechanism.
 
-### Nguyên tắc 2 — Mọi fact phải có ranh giới
+### Principle 2 — Every Fact Must Have Boundaries
 
-Một phát biểu đúng trong một cửa sổ thời gian hoặc phân đoạn không có nghĩa đúng cho toàn bộ hệ thống. Nêu rõ:
+A statement true in one time window or segment is not automatically true system-wide. Specify:
 
-- Environment, cluster, region, tenant hoặc endpoint.
-- Thời gian bắt đầu/kết thúc và múi giờ.
-- Cửa sổ query, sampling và tổng số mẫu nếu có.
-- Phiên bản ứng dụng hoặc cấu hình liên quan.
-- Nguồn quan sát và giới hạn của nguồn đó.
+- Environment, cluster, region, tenant, or endpoint.
+- Start/end times and timezone.
+- Query window, sampling, and sample count if available.
+- Relevant application version or configuration.
+- Observation source and its limitations.
 
-Ví dụ “không có lỗi” cần được thay bằng “trong 5 phút từ 10:00 UTC, synthetic test ở region A không ghi nhận lỗi”. Phạm vi đó không nói gì về region B hoặc người dùng thật.
+For instance, "no errors" should be replaced with "for 5 minutes starting 10:00 UTC, synthetic checks in region A recorded zero errors." That scope says nothing about region B or real users.
 
-### Nguyên tắc 3 — Tương quan thời gian không tự chứng minh nhân quả
+### Principle 3 — Temporal Correlation Does Not Prove Causation
 
-Một deploy xảy ra trước khi lỗi tăng là fact về trình tự thời gian. “Deploy gây ra lỗi” là hypothesis cần kiểm tra. Tìm sự khác biệt giữa phiên bản mới/cũ, phân đoạn chịu ảnh hưởng, thay đổi đồng thời và bằng chứng về cơ chế lỗi.
+A deploy occurring before errors rose is a fact about time ordering. "The deploy caused the errors" is a hypothesis to test. Look for differences between new and old versions, affected segments, concurrent changes, and evidence of the fault mechanism.
 
-### Nguyên tắc 4 — Không biến absence of evidence thành evidence of absence
+### Principle 4 — Do Not Turn Absence of Evidence into Evidence of Absence
 
-Không tìm thấy log có thể do sampling, ingest delay, sai timezone hoặc collector lỗi. Không thấy alert có thể do rule không bao phủ phân đoạn. Ghi rõ nguồn nào đã được kiểm tra, query nào đã dùng và nguồn đó có đủ dữ liệu hay không.
+Missing logs may stem from sampling, ingest lag, wrong timezone, or broken collectors. Missing alerts may mean rules do not cover that segment. State which sources were checked, which queries ran, and whether the source had sufficient data.
 
-### Nguyên tắc 5 — Ghi cả bằng chứng ủng hộ lẫn bằng chứng trái chiều
+### Principle 5 — Record Both Supporting and Contradicting Evidence
 
-Một giả thuyết đáng tin cần được thử thách. Nếu trace cho thấy timeout tại adapter nhưng metrics adapter bình thường, hãy ghi cả hai. Không bỏ qua dữ liệu trái chiều chỉ vì nó làm giả thuyết hiện tại kém hấp dẫn.
+A credible hypothesis must withstand scrutiny. If traces show timeouts at the adapter while adapter metrics look normal, record both. Never ignore contradicting data just because it makes the current hypothesis less neat.
 
-### Nguyên tắc 6 — Thay đổi kết luận có lịch sử
+### Principle 6 — Conclusion Changes Preserve History
 
-Khi một giả thuyết bị bác bỏ hoặc được xác nhận, cập nhật trạng thái và ghi lý do, thời điểm, người cập nhật. Không xóa giả thuyết cũ khỏi timeline; lịch sử giúp đội hiểu vì sao quyết định trước đó hợp lý tại thời điểm ra quyết định.
+When a hypothesis is refuted or confirmed, update its status and log the reason, timestamp, and updater. Never delete old hypotheses from the timeline; history helps the team see why earlier decisions were reasonable given the facts available at the time.
 
-## 4. Quy trình ghi nhận từ tín hiệu đến hồ sơ có cấu trúc
+## 4. Workflow from Signal to Structured Record
 
-### Bước 1 — Chụp lại tín hiệu ban đầu
+### Step 1 — Capture the Initial Signal
 
-Lưu alert ID, ticket/report ID, timestamp nhận, timestamp của dữ liệu gốc, môi trường, region và liên kết tới dashboard/log/trace. Nếu tín hiệu đến qua lời kể, ghi người báo cáo theo vai trò, thời điểm và nguyên văn mô tả cần thiết; tránh lưu dữ liệu cá nhân không cần thiết.
+Save alert IDs, ticket/report IDs, received timestamp, source data timestamp, environment, region, and links to dashboards/logs/traces. If signals arrive verbally, record the reporter by role, timestamp, and essential verbatim details; avoid storing unnecessary personal data.
 
-Không chỉnh sửa query hoặc dashboard gốc mà không ghi lại thay đổi. Khi cần tạo truy vấn mới, lưu điều kiện lọc và khoảng thời gian để người khác tái lập.
+Never edit original queries or dashboards without recording the change. When creating new queries, save filter conditions and time ranges so others can reproduce them.
 
-### Bước 2 — Chuyển mỗi phát biểu thành một mục riêng
+### Step 2 — Break Every Statement into Separate Entries
 
-Tách câu ghép thành các quan sát độc lập. “Deploy vừa xong và checkout lỗi vì adapter timeout” chứa ít nhất ba nội dung:
+Split compound statements into independent observations. "Deploy just finished and checkout failed because the adapter timed out" contains at least three claims:
 
-1. Deployment event xảy ra tại một thời điểm.
-2. Checkout có một triệu chứng cụ thể.
-3. Adapter timeout có thể là cơ chế liên quan.
+1. A deployment event occurred at a timestamp.
+2. Checkout exhibited a specific symptom.
+3. Adapter timeouts may be a related mechanism.
 
-Chỉ hai nội dung đầu có thể là facts nếu có bằng chứng tương ứng. Quan hệ “vì” phải được giữ ở nhóm hypothesis cho tới khi xác minh.
+Only the first two can be facts if backed by corresponding evidence. The causal "because" must stay in hypotheses until verified.
 
-### Bước 3 — Gắn nguồn và định danh bằng chứng
+### Step 3 — Attach Sources and Evidence Identifiers
 
-Mỗi fact cần liên kết tới một evidence item: query, log search, trace ID, deployment event, synthetic result, support case hoặc tài liệu liên quan. Ghi cách truy xuất và quyền truy cập. Nếu bằng chứng nằm trong hệ thống có retention ngắn, lưu ID và thông tin cần thiết theo quy định để tránh mất dấu.
+Each fact should link to an evidence item: query, log search, trace ID, deployment event, synthetic result, support case, or relevant document. Record retrieval paths and access controls. If evidence lives in a short-retention system, preserve IDs and required details per policy to avoid losing the trail.
 
-### Bước 4 — Viết hypothesis có thể kiểm chứng
+### Step 4 — Write Testable Hypotheses
 
-Với mỗi giả thuyết, ghi:
+For each hypothesis, document:
 
-- Fact nào khiến giả thuyết được đặt ra.
-- Cơ chế nào có thể giải thích triệu chứng.
-- Dấu hiệu nào dự kiến sẽ xuất hiện nếu giả thuyết đúng.
-- Dữ liệu nào có thể bác bỏ hoặc làm giảm độ tin cậy.
-- Phép kiểm tra tiếp theo, owner và thời điểm cập nhật.
+- Which facts prompted the hypothesis.
+- Which mechanism could explain the symptom.
+- What signs are expected if the hypothesis holds.
+- What data could refute or lower confidence in it.
+- Next verification check, owner, and update time.
 
-Một hypothesis không có phép kiểm chứng thường chỉ là phỏng đoán. Nếu chưa nghĩ ra cách kiểm chứng, ghi nó là câu hỏi mở hoặc hướng điều tra, không trình bày như kết luận.
+A hypothesis without a verification test is usually just a guess. If no test is clear yet, record it as an open question or investigation track rather than presenting it as a conclusion.
 
-### Bước 5 — Liệt kê unknowns theo mức ưu tiên
+### Step 5 — Prioritize Unknowns
 
-Không cần ghi mọi điều chưa biết. Ưu tiên unknown có khả năng thay đổi quyết định về severity, phạm vi, giảm thiểu, bảo toàn dữ liệu hoặc truyền thông. Mỗi unknown cần một câu hỏi, lý do quan trọng, owner và phương án tìm câu trả lời.
+You do not need to list every trivial unknown. Prioritize unknowns capable of changing decisions around severity, scope, mitigation, data preservation, or communications. Each unknown needs a clear question, why it matters, an owner, and a plan to find the answer.
 
-### Bước 6 — Ghi confidence và chất lượng bằng chứng
+### Step 6 — Record Confidence and Evidence Quality
 
-Dùng thang mô tả thống nhất của đội, ví dụ low / medium / high. Confidence phản ánh mức độ hỗ trợ cho một hypothesis cụ thể, không phải mức severity của incident.
+Use the team's consistent descriptive scale, e.g., low / medium / high. Confidence reflects support for a specific hypothesis, not the incident's severity.
 
-- **Low:** mới có một tín hiệu gián tiếp hoặc tương quan; có nhiều cách giải thích khác.
-- **Medium:** nhiều bằng chứng nhất quán hoặc có một nguồn trực tiếp, nhưng còn khoảng trống quan trọng.
-- **High:** có bằng chứng trực tiếp, tái lập được, nhất quán giữa nguồn độc lập và đã kiểm tra các cách giải thích cạnh tranh.
+- **Low:** only an indirect signal or correlation; multiple alternative explanations exist.
+- **Medium:** multiple consistent pieces of evidence or one direct source, yet key gaps remain.
+- **High:** direct, reproducible evidence consistent across independent sources with competing explanations checked.
 
-Không cộng điểm máy móc hoặc gán “high” chỉ vì có nhiều dashboard. Nhiều dashboard có thể cùng dựa trên một collector hoặc cùng query. Ghi lý do confidence để người khác hiểu đánh giá đó.
+Never mechanically sum points or assign "high" just because several dashboards agree. Multiple dashboards can share one collector or query. State the rationale for confidence so others understand the rating.
 
-### Bước 7 — Rà soát và cập nhật theo nhịp incident
+### Step 7 — Review and Update on the Incident Cadence
 
-Khi có dữ liệu mới, xác định nó làm thay đổi fact, hypothesis, unknown hay decision nào. Ghi người cập nhật và timestamp. Nếu thông tin ảnh hưởng đến quyết định hoặc thông điệp đã phát đi, báo cho Incident Commander và các vai trò liên quan theo kênh chính thức.
+As new data arrives, determine which facts, hypotheses, unknowns, or decisions it changes. Record updater and timestamp. If new details alter active decisions or outgoing messages, notify the Incident Commander and relevant roles via official channels.
 
-## 5. Chất lượng của một fact và evidence
+## 5. Quality of a Fact and Evidence
 
-Một fact đáng tin cậy thường có các thuộc tính sau:
+A reliable fact typically exhibits these attributes:
 
-| Thuộc tính | Câu hỏi kiểm tra |
+| Attribute | Verification Question |
 |---|---|
-| **Source** | Dữ liệu đến từ hệ thống nào, do ai cung cấp, có thể truy xuất không? |
-| **Timestamp** | Thời điểm sự kiện hay thời điểm ingest? Múi giờ nào? |
-| **Scope** | Bao gồm service, region, tenant, endpoint hoặc phiên bản nào? |
-| **Method** | Query, bộ lọc, synthetic script hay cách xác minh nào được dùng? |
-| **Freshness** | Dữ liệu mới đến đâu? Có scrape/ingest gap không? |
-| **Completeness** | Có sampling, dropped events, missing labels hoặc giới hạn retention không? |
-| **Integrity** | Dữ liệu có thể bị thay đổi, trùng lặp hoặc sai đồng hồ không? |
-| **Reproducibility** | Người khác có thể chạy lại truy vấn hoặc mở cùng evidence không? |
+| **Source** | Which system or person supplied the data, and is it traceable? |
+| **Timestamp** | Event time or ingestion time? Which timezone? |
+| **Scope** | Which services, regions, tenants, endpoints, or versions are included? |
+| **Method** | Which query, filters, synthetic script, or verification method was used? |
+| **Freshness** | How recent is the data? Any scrape/ingest gaps? |
+| **Completeness** | Any sampling, dropped events, missing labels, or retention limits? |
+| **Integrity** | Could data have been altered, duplicated, or affected by clock skew? |
+| **Reproducibility** | Can someone else rerun the query or open the same evidence? |
 
-### Các nguồn bằng chứng thường dùng
+### Common Evidence Sources
 
-| Nguồn | Fact có thể hỗ trợ | Hạn chế cần ghi |
+| Source | Facts It Can Support | Limitations to Record |
 |---|---|---|
-| Metrics | Tỷ lệ, số lượng, latency, saturation theo thời gian | Aggregate, label, scrape gap, reset, low sample count |
-| Logs | Event cụ thể, exception, request ID, kết quả xử lý | Sampling, ingest delay, thiếu correlation ID, log level |
-| Traces | Đường đi request, span duration, lỗi downstream | Sampling, missing spans, propagation không đầy đủ |
-| Deployment/config events | Phiên bản, thay đổi và thời điểm phát hành | Không tự chứng minh thay đổi gây ra lỗi |
-| Synthetic checks | Hành vi theo kịch bản và vị trí kiểm thử | Chỉ đại diện cho tài khoản, runner, location và flow đã cấu hình |
-| RUM/client telemetry | Trải nghiệm người dùng theo client/phiên bản | Sampling, consent, SDK coverage, mạng người dùng |
-| Support reports | Triệu chứng khách hàng mô tả | Có thể thiếu timestamp, request ID và mẫu số |
-| Database/queue telemetry | Connection, lock, lag, backlog, throughput | Cần hiểu ngữ nghĩa metric và workload |
-| Human observation | Kết quả thao tác trực tiếp hoặc xác nhận từ owner | Cần ghi người quan sát, phương pháp và thời điểm |
+| Metrics | Rates, counts, latency, saturation over time | Aggregation, labels, scrape gaps, resets, low sample counts |
+| Logs | Specific events, exceptions, request IDs, processing outcomes | Sampling, ingest lag, missing correlation IDs, log levels |
+| Traces | Request paths, span durations, downstream errors | Sampling, missing spans, incomplete propagation |
+| Deployment/config events | Versions, changes, and release timestamps | Does not prove the change caused errors |
+| Synthetic checks | Behavior for scripted scenarios and test locations | Represents only configured accounts, runners, locations, and flows |
+| RUM/client telemetry | User experience by client/version | Sampling, consent, SDK coverage, user networks |
+| Support reports | Symptoms described by customers | May lack timestamps, request IDs, and denominators |
+| Database/queue telemetry | Connections, locks, lag, backlogs, throughput | Requires understanding metric semantics and workloads |
+| Human observation | Direct operation results or owner confirmation | Must record observer, method, and timestamp |
 
-Một nguồn có thể đủ để xác nhận một fact hẹp, nhưng chưa đủ cho kết luận rộng. Ví dụ, một trace cụ thể đủ xác nhận request đó timeout tại span nhất định; nó không đủ để kết luận toàn bộ service đang lỗi.
+One source may suffice to confirm a narrow fact yet fail to justify a broad conclusion. For example, one specific trace confirms that request timed out on a certain span; it does not prove the entire service is failing.
 
-## 6. Phân biệt observation, interpretation và causality
+## 6. Separating Observation, Interpretation, and Causality
 
-Khi ghi sự cố, các động từ có thể vô tình biến diễn giải thành fact. Dùng từ chính xác:
+In incident notes, certain verbs can accidentally turn interpretation into fact. Choose precise wording:
 
-| Cách viết dễ gây hiểu nhầm | Cách viết có thể kiểm chứng |
+| Misleading Phrasing | Verifiable Phrasing |
 |---|---|
-| “Database làm checkout lỗi” | “Trace của các request lỗi có span query database kéo dài; database là một giả thuyết cần kiểm tra” |
-| “Deploy gây ra 5xx” | “5xx bắt đầu tăng sau deployment; đang đối chiếu phiên bản và thay đổi liên quan” |
-| “Provider ngừng hoạt động” | “Các request từ adapter tới provider timeout; chưa có xác nhận độc lập về trạng thái provider” |
-| “Không có user bị ảnh hưởng” | “Chưa có báo cáo hỗ trợ trong kênh đã kiểm tra; chưa có dữ liệu đầy đủ về người dùng” |
-| “Đã khôi phục” | “Tỷ lệ lỗi đã về baseline trong 10 phút và synthetic checkout thành công; còn cần xác nhận các region khác” |
+| "The database broke checkout" | "Traces of failing requests show prolonged database query spans; database is a hypothesis under check" |
+| "The deploy caused 5xxs" | "5xxs began rising after deployment; comparing versions and related changes" |
+| "The provider is down" | "Requests from adapter to provider are timing out; no independent confirmation of provider status yet" |
+| "No users are affected" | "No support reports seen in checked channels; complete user data not yet available" |
+| "Recovered" | "Error rate returned to baseline for 10 minutes and synthetic checkout passes; other regions still need verification" |
 
-Tránh các từ “chắc chắn”, “rõ ràng”, “do”, “gây ra”, “hoàn toàn” khi bằng chứng chỉ cho thấy tương quan hoặc một phạm vi nhỏ. Nếu cơ chế đã được chứng minh, nêu rõ bằng chứng trực tiếp và phạm vi mà kết luận áp dụng.
+Avoid words like "definitely," "obviously," "caused by," "due to," or "completely" when evidence shows only correlation or a narrow scope. When a mechanism is proven, cite the direct evidence and the exact scope where the conclusion holds.
 
-## 7. Xử lý bằng chứng mâu thuẫn
+## 7. Handling Conflicting Evidence
 
-Bằng chứng mâu thuẫn không phải lý do để chọn nguồn mình thích hơn. Hãy xác định vì sao các nguồn khác nhau:
+Conflicting evidence is not a reason to cherry-pick whichever source you prefer. Determine why sources disagree:
 
-1. **Khác phạm vi:** dashboard toàn cầu và trace của một tenant có thể cùng đúng.
-2. **Khác cửa sổ thời gian:** metrics 5 phút và log event tức thời không mô tả cùng một tập request.
-3. **Khác ngữ nghĩa:** HTTP 200 ở gateway có thể chỉ xác nhận gateway nhận request, không xác nhận nghiệp vụ hoàn tất.
-4. **Khác sampling:** trace có thể chỉ giữ một phần request; logs có thể drop ở tải cao.
-5. **Khác độ trễ:** dữ liệu ingest muộn làm thứ tự sự kiện nhìn sai.
-6. **Sai lệch đồng hồ:** timestamp trên các node không đồng bộ.
-7. **Query hoặc label sai:** bộ lọc bỏ sót phiên bản hoặc region.
+1. **Different scope:** a global dashboard and one tenant's traces can both be accurate.
+2. **Different time windows:** 5-minute metrics and instantaneous log events do not describe the exact same requests.
+3. **Different semantics:** HTTP 200 at the gateway may confirm only that the gateway received the request, not that business work finished.
+4. **Different sampling:** traces may retain only a fraction of requests; logs may drop under high load.
+5. **Different latency:** delayed ingestion can make event ordering look wrong.
+6. **Clock skew:** timestamps across nodes are unsynchronized.
+7. **Wrong query or labels:** filters exclude certain versions or regions.
 
-Khi chưa giải thích được mâu thuẫn, giữ cả hai bằng chứng, giảm confidence của hypothesis và tạo unknown cụ thể. Không ép dữ liệu vào một câu chuyện duy nhất.
+While conflicts remain unexplained, keep both pieces of evidence, lower hypothesis confidence, and create a concrete unknown. Do not force data into a single tidy narrative.
 
-### Ví dụ
+### Example
 
-- Fact A: dashboard tổng thể ghi nhận error rate 0,3%.
-- Fact B: logs của tenant **tenant-42** cho thấy 40 request đăng nhập thất bại trong 5 phút.
-- Hypothesis: lỗi chỉ ảnh hưởng một nhóm tenant hoặc policy xác thực.
-- Unknown: tenant đó có bao nhiêu request tổng cộng và các tenant cùng policy có bị ảnh hưởng không?
+- Fact A: overall dashboard shows a 0.3% error rate.
+- Fact B: logs for **tenant-42** show 40 failed login requests in 5 minutes.
+- Hypothesis: errors affect only a tenant cohort or authentication policy.
+- Unknown: how many total requests did that tenant send, and are tenants sharing the same policy also affected?
 
-Hai facts không mâu thuẫn nếu dashboard tổng hợp che khuất phân đoạn nhỏ. Bước tiếp theo là phân đoạn metric theo tenant/policy hoặc dùng truy vấn có cardinality phù hợp.
+These two facts do not conflict if the aggregate dashboard hides a small segment. The next step is segmenting metrics by tenant/policy or running a query with appropriate cardinality.
 
-## 8. Tổ chức evidence log và timeline
+## 8. Organizing Evidence Logs and Timelines
 
-Evidence log lưu các mục bằng chứng có thể tham chiếu; timeline lưu thứ tự sự kiện, quan sát, quyết định và hành động. Hai loại này liên kết với nhau nhưng có mục đích khác nhau.
+An evidence log stores referenceable evidence items; a timeline records the sequence of events, observations, decisions, and actions. Both link together yet serve distinct purposes.
 
-| ID | Thời gian sự kiện | Loại | Nội dung | Nguồn | Người ghi |
+| ID | Event Time | Type | Content | Source | Recorder |
 |---|---|---|---|---|---|
-| E-01 | 10:02 UTC | Fact | Alert checkout 5xx chuyển firing | Alert link | On-call |
-| E-02 | 10:04 UTC | Fact | Synthetic ở region A thất bại | Probe result | On-call |
-| H-01 | 10:05 UTC | Hypothesis | Dependency payment có thể timeout | E-01, E-02 | Technical lead |
-| U-01 | 10:06 UTC | Unknown | Chưa rõ phạm vi theo tenant | Chưa có dữ liệu | Service owner |
+| E-01 | 10:02 UTC | Fact | Checkout 5xx alert transitioned to firing | Alert link | On-call |
+| E-02 | 10:04 UTC | Fact | Synthetics in region A failed | Probe result | On-call |
+| H-01 | 10:05 UTC | Hypothesis | Payment dependency may be timing out | E-01, E-02 | Technical lead |
+| U-01 | 10:06 UTC | Unknown | Scope by tenant unknown | No data yet | Service owner |
 
-Timeline cần phân biệt:
+Timelines must distinguish:
 
-- **Event time:** khi sự kiện xảy ra.
-- **Observed time:** khi người trực hoặc hệ thống quan sát thấy.
-- **Recorded time:** khi mục được ghi vào hồ sơ.
-- **Decision time:** khi người có trách nhiệm ra quyết định.
+- **Event time:** when the event occurred.
+- **Observed time:** when the responder or system noticed it.
+- **Recorded time:** when the entry was logged in the record.
+- **Decision time:** when an accountable authority made a decision.
 
-Nếu chỉ ghi một timestamp, hãy ghi rõ nó đại diện cho loại thời gian nào. Đối với thông tin đến muộn, giữ cả event time và observed/recorded time nếu có thể.
+If only one timestamp is recorded, specify which time type it represents. For late-arriving information, retain both event time and observed/recorded time whenever possible.
 
-Không sửa timestamp lịch sử để làm timeline trông liền mạch. Nếu phát hiện sai, thêm ghi chú hiệu chỉnh và lý do.
+Never rewrite historical timestamps to make a timeline look tidy. If an error is found, add a correction note and the reason.
 
-## 9. Quản lý hypothesis theo vòng đời
+## 9. Managing Hypotheses Through a Lifecycle
 
-Một hypothesis nên có trạng thái rõ ràng:
+A hypothesis should carry an explicit status:
 
-- **Proposed:** mới được nêu ra, chưa có phép kiểm chứng.
-- **Testing:** đã có owner và đang kiểm tra.
-- **Supported:** có bằng chứng ủng hộ, nhưng chưa đủ để coi là nguyên nhân đã xác nhận.
-- **Rejected:** bằng chứng trái chiều đủ mạnh để không tiếp tục dùng giả thuyết này.
-- **Confirmed within scope:** cơ chế được xác minh trong phạm vi đã nêu.
-- **Superseded:** được thay thế bởi giả thuyết khác hoặc cách giải thích tốt hơn.
+- **Proposed:** newly raised, no verification test run yet.
+- **Testing:** assigned to an owner and actively under inspection.
+- **Supported:** backed by supporting evidence, though insufficient to claim confirmed cause.
+- **Rejected:** contradicting evidence strong enough to stop pursuing this hypothesis.
+- **Confirmed within scope:** mechanism verified within a stated scope.
+- **Superseded:** replaced by another hypothesis or a better explanation.
 
-Không dùng trạng thái “confirmed” mà không ghi phạm vi. Một connection pool cạn ở một instance có thể được xác nhận, nhưng điều đó chưa chứng minh nó là nguyên nhân duy nhất của mọi request lỗi.
+Never mark "confirmed" without stating scope. A connection pool exhausting on one instance may be confirmed, yet that does not prove it caused every failing request.
 
-### Cách kiểm tra một hypothesis
+### How to Test a Hypothesis
 
-Với từng hypothesis, hỏi:
+For each hypothesis, ask:
 
-1. Nếu giả thuyết đúng, ta dự đoán sẽ thấy dấu hiệu nào?
-2. Nếu giả thuyết sai, dấu hiệu nào có thể không xuất hiện?
-3. Có bằng chứng trực tiếp hay chỉ là tương quan?
-4. Có giả thuyết cạnh tranh nào giải thích cùng facts?
-5. Phép kiểm tra nào ít rủi ro nhất nhưng phân biệt được các giả thuyết?
-6. Ai có quyền và chuyên môn để chạy phép kiểm tra?
-7. Kết quả sẽ làm thay đổi quyết định nào?
+1. If the hypothesis is true, what signs do we predict we will see?
+2. If the hypothesis is false, what signs would likely be absent?
+3. Is there direct evidence or only correlation?
+4. Do competing hypotheses explain the same facts?
+5. Which test carries the lowest risk while distinguishing between hypotheses?
+6. Who has authority and expertise to run the test?
+7. Which decision will change based on the outcome?
 
-Ưu tiên phép kiểm tra phân biệt được nhiều giả thuyết và ít gây tác động. Không chạy thử nghiệm có thể làm tăng lỗi hoặc thay đổi dữ liệu production nếu chưa có quyền, phê duyệt và runbook phù hợp.
+Prioritize tests that differentiate multiple hypotheses with minimal impact. Never run tests likely to elevate errors or modify production data without proper authority, approval, and runbooks.
 
-## 10. Ví dụ thực hành: checkout timeout
+## 10. Walkthrough Example: Checkout Timeouts
 
-Giả sử hệ thống thương mại điện tử có **edge-gateway**, **checkout-api**, **payment-adapter** và một nhà cung cấp thanh toán bên ngoài. Các dữ liệu sau chỉ là ví dụ minh họa.
+Suppose an e-commerce system comprises **edge-gateway**, **checkout-api**, **payment-adapter**, and an external payment provider. The figures below are illustrative only.
 
-### Facts đã xác nhận
+### Confirmed Facts
 
-| ID | Fact | Nguồn và phạm vi |
+| ID | Fact | Source and Scope |
 |---|---|---|
-| F-01 | Alert **Checkout5xx** firing lúc 10:02 UTC | Alert rule; production |
-| F-02 | Trong cửa sổ 10:00–10:05 UTC, tỷ lệ 5xx checkout tăng từ baseline 0,4% lên 11% | Metrics; region A; request count đã được ghi |
-| F-03 | Synthetic checkout thất bại 3 lần tại region A | Probe; tài khoản kiểm thử |
-| F-04 | 12 trace lỗi có span downstream tới **payment-adapter** kết thúc bằng timeout | Trace store; sample lỗi, không phải toàn bộ request |
-| F-05 | Deployment **checkout-api** hoàn tất lúc 09:58 UTC | Deployment event |
+| F-01 | **Checkout5xx** alert fired at 10:02 UTC | Alert rule; production |
+| F-02 | In 10:00–10:05 UTC, checkout 5xx rate rose from 0.4% baseline to 11% | Metrics; region A; request count recorded |
+| F-03 | Synthetic checkout failed 3 times in region A | Probes; test account |
+| F-04 | 12 failing traces show downstream spans to **payment-adapter** ending in timeout | Trace store; error sample, not all requests |
+| F-05 | **checkout-api** deployment completed at 09:58 UTC | Deployment event |
 
-### Hypotheses đang kiểm tra
+### Hypotheses Under Test
 
-| ID | Hypothesis | Cơ sở | Phép kiểm tra |
+| ID | Hypothesis | Basis | Verification Test |
 |---|---|---|---|
-| H-01 | **payment-adapter** có thể cạn connection pool | F-04 cho thấy timeout ở downstream call | Kiểm tra pool active/waiting, logs và connection metrics |
-| H-02 | Thay đổi trong **checkout-api** có thể làm timeout hoặc retry khác trước | F-05 xảy ra trước F-02 | So sánh cấu hình và hành vi request giữa phiên bản |
-| H-03 | Provider bên ngoài có thể phản hồi chậm | Adapter call timeout | Đối chiếu provider status và thời gian request outbound |
+| H-01 | **payment-adapter** may have exhausted its connection pool | F-04 shows timeouts on downstream calls | Check active/waiting pool counts, logs, and connection metrics |
+| H-02 | Changes in **checkout-api** may have altered timeouts or retries | F-05 preceded F-02 | Compare config and request behavior across versions |
+| H-03 | External provider may be responding slowly | Adapter calls timing out | Cross-check provider status and outbound request durations |
 
-### Unknowns cần giải quyết
+### Unknowns to Resolve
 
-| ID | Câu hỏi | Vì sao quan trọng | Owner gợi ý |
+| ID | Question | Why It Matters | Suggested Owner |
 |---|---|---|---|
-| U-01 | Tỷ lệ lỗi theo tenant và region khác là bao nhiêu? | Xác định phạm vi người dùng | Service owner |
-| U-02 | Timeout xảy ra trước khi request rời adapter hay sau khi gửi tới provider? | Phân biệt pool/network/provider | Payment-adapter owner |
-| U-03 | Có giao dịch nào được provider xử lý nhưng checkout ghi nhận thất bại không? | Rủi ro trạng thái đơn hàng không nhất quán | Payment/data owner |
-| U-04 | Phiên bản mới có thay đổi retry hoặc timeout không? | Đánh giá H-02 | Checkout owner |
+| U-01 | What are error rates by tenant and in other regions? | Defines user scope | Service owner |
+| U-02 | Do timeouts happen before leaving the adapter or after sending to the provider? | Separates pool/network/provider | Payment-adapter owner |
+| U-03 | Did the provider process any transactions that checkout recorded as failed? | Risk of inconsistent order states | Payment/data owner |
+| U-04 | Did the new release alter retries or timeouts? | Evaluates H-02 | Checkout owner |
 
-### Điều không nên ghi ở thời điểm này
+### What Must Not Be Recorded Right Now
 
-Không ghi “provider gây ra outage” hoặc “deploy mới là nguyên nhân”. Các facts hiện tại chỉ cho thấy lỗi checkout, trace timeout ở lời gọi adapter và deployment xảy ra trước đó. Nhiều cơ chế vẫn có thể giải thích dữ liệu.
+Do not write "provider caused the outage" or "new deploy is the root cause." Current facts establish only checkout failures, trace timeouts on the adapter call, and a preceding deployment. Multiple mechanisms can still explain the data.
 
-### Cập nhật sau khi có bằng chứng mới
+### Updating After New Evidence Arrives
 
-Giả sử kiểm tra tiếp cho thấy:
+Suppose further checks show:
 
-- Metrics pool của adapter không chạm giới hạn.
-- Logs ghi nhận request đã gửi tới provider nhưng nhận response sau timeout.
-- Status page của provider ghi nhận degraded performance cùng thời gian.
+- Adapter pool metrics have not hit limits.
+- Logs record requests leaving for the provider and responses arriving after timeout.
+- The provider's status page notes degraded performance over the same window.
 
-Có thể cập nhật H-01 thành **Rejected** hoặc giảm confidence; H-03 thành **Supported** với confidence cao hơn. Tuy vậy, để xác nhận provider là nguyên nhân trong phạm vi sự cố, cần đối chiếu request ID, thời gian outbound, phạm vi dịch vụ provider và loại lỗi. Ghi rõ kết quả mới, nguồn, người cập nhật và thời gian; giữ lịch sử của H-01.
+H-01 can be updated to **Rejected** or lowered in confidence; H-03 moves to **Supported** with higher confidence. Even then, confirming the provider as the cause within incident scope requires cross-checking request IDs, outbound timings, provider service scope, and error types. Record the new findings, sources, updater, and time; keep H-01's history intact.
 
-## 11. Mẫu hồ sơ facts, hypotheses và unknowns
+## 11. Facts, Hypotheses, and Unknowns Record Template
 
-Mẫu sau có thể dùng trong incident ticket hoặc tài liệu điều phối. Thay các giá trị ví dụ bằng dữ liệu thực tế:
+This template can be used in incident tickets or coordination docs. Replace example values with real data:
 
 ~~~yaml
 incident_id: INC-EXAMPLE-001
@@ -352,122 +352,122 @@ scope:
     - ap-southeast-1
 facts:
   - id: F-01
-    statement: "Checkout 5xx rate tăng lên 11% trong cửa sổ 5 phút"
+    statement: "Checkout 5xx rate rose to 11% in 5-minute window"
     event_time: "2026-12-01T10:00:00Z/2026-12-01T10:05:00Z"
     source: "Metrics dashboard URL"
-    limitations: "Chỉ region ap-southeast-1"
+    limitations: "Region ap-southeast-1 only"
 hypotheses:
   - id: H-01
-    statement: "Payment adapter có thể cạn connection pool"
+    statement: "Payment adapter may have exhausted connection pool"
     status: testing
     confidence: medium
     supported_by:
       - F-04
     contradicting_evidence: []
-    next_test: "Đọc active/waiting connection và timeout logs"
+    next_test: "Inspect active/waiting connections and timeout logs"
     owner: "Payment-adapter on-call"
 unknowns:
   - id: U-01
-    question: "Có giao dịch nào provider đã xử lý nhưng checkout báo timeout không?"
-    impact: "Có thể tạo trạng thái đơn hàng không nhất quán"
+    question: "Did the provider process any transactions where checkout reported timeout?"
+    impact: "Could create inconsistent order states"
     owner: "Payment/data owner"
-    next_step: "Đối chiếu transaction ID với provider report"
+    next_step: "Reconcile transaction IDs against provider report"
 decisions:
   - id: D-01
-    statement: "Tuyên bố incident theo tiêu chí nội bộ"
+    statement: "Declare incident per internal criteria"
     decided_at: "2026-12-01T10:08:00Z"
     owner: "Incident Commander"
 ~~~
 
-Không đưa secret, access token, thông tin thẻ, dữ liệu cá nhân hoặc payload nhạy cảm vào hồ sơ. Dùng ID và liên kết có kiểm soát quyền truy cập tới hệ thống nguồn. Nếu thông tin cần được bảo vệ, ghi vị trí tham chiếu và nhóm được phép truy cập theo chính sách.
+Never put secrets, access tokens, card details, personal data, or sensitive payloads into the record. Use IDs and access-controlled links back to source systems. Where details must be protected, record the reference location and authorized access groups per policy.
 
-## 12. Cách truyền đạt tình hình cho từng đối tượng
+## 12. Tailoring Communication by Audience
 
-Cùng một bộ dữ kiện có thể cần cách trình bày khác nhau, nhưng không được thay đổi mức độ chắc chắn.
+The same set of facts may require different framing for different audiences, yet certainty levels must never be altered.
 
-### Với Incident Commander
+### For the Incident Commander
 
-Nêu tác động, facts chính, hypothesis quan trọng, unknown có thể ảnh hưởng quyết định, cùng hành động cần điều phối:
+State impact, key facts, top hypotheses, decision-affecting unknowns, and coordination asks:
 
-> “Đã xác nhận checkout production tại region A có 11% 5xx trong cửa sổ 5 phút và synthetic thất bại 3 lần. 12 trace lỗi có timeout tại downstream adapter. Pool exhaustion và provider latency là hai giả thuyết; chưa biết phạm vi theo tenant và trạng thái giao dịch. Cần payment owner kiểm tra outbound timing, đồng thời data owner đối chiếu transaction state.”
+> "Confirmed production checkout in region A has 11% 5xx over a 5-minute window with 3 synthetic failures. 12 failing traces show timeouts on downstream adapter calls. Pool exhaustion and provider latency are two hypotheses; tenant scope and transaction states are unknown. Need payment owner to check outbound timing while data owner reconciles transaction state."
 
-### Với đội kỹ thuật
+### For Engineering Teams
 
-Đưa evidence ID, query, trace ID, thời gian, phiên bản, bước đã thử và phép kiểm tra được giao. Phân biệt điều cần tìm với điều đã kết luận.
+Provide evidence IDs, queries, trace IDs, timestamps, versions, steps tried, and assigned verification tests. Distinguish what needs checking from what has been concluded.
 
-### Với bộ phận hỗ trợ hoặc người dùng
+### For Support or Users
 
-Chỉ chia sẻ ảnh hưởng đã được xác nhận, hành động hỗ trợ và thời điểm cập nhật dự kiến theo chính sách truyền thông. Không đưa hypothesis nội bộ thành nguyên nhân chính thức. Không chia sẻ thông tin kỹ thuật nhạy cảm hoặc dữ liệu khách hàng.
+Share only confirmed impact, support actions, and expected update times per communications policy. Never present internal hypotheses as official causes. Never share sensitive technical internals or customer data.
 
-### Với lãnh đạo
+### For Leadership
 
-Nêu tác động kinh doanh, phạm vi đã biết, mức độ chắc chắn, quyết định và rủi ro. Tránh liệt kê nhiều chi tiết kỹ thuật nhưng cũng không làm mất giới hạn của dữ liệu.
+State business impact, known scope, certainty level, decisions, and risks. Avoid listing deep technical trivia without stripping away the data's boundaries.
 
-## 13. Sử dụng facts và unknowns trong quyết định
+## 13. Using Facts and Unknowns in Decisions
 
-Không phải mọi unknown đều ngăn cản hành động. Hãy phân loại theo tác động lên quyết định:
+Not every unknown blocks action. Classify unknowns by how they impact decisions:
 
-| Loại unknown | Ví dụ | Cách xử lý |
+| Unknown Type | Example | How to Handle |
 |---|---|---|
-| **Decision-critical** | Có giao dịch bị xử lý lặp không? | Ưu tiên kiểm tra ngay; cân nhắc biện pháp bảo vệ dữ liệu theo quyền hạn |
-| **Scope-critical** | Bao nhiêu tenant/region bị ảnh hưởng? | Giao owner phân đoạn và cập nhật severity |
-| **Cause-related** | Timeout nằm ở adapter hay provider? | Tiếp tục điều tra; không cần chờ mới huy động nếu tác động đã lớn |
-| **Recovery-related** | Synthetic đã kiểm tra tất cả vùng chưa? | Dùng trong tiêu chí xác nhận khôi phục |
-| **Low-priority detail** | Một log phụ có thêm stack frame nào? | Ghi lại, nhưng không để trì hoãn quyết định quan trọng |
+| **Decision-critical** | Are transactions being double-processed? | Prioritize checking immediately; consider authorized data-protection actions |
+| **Scope-critical** | How many tenants/regions are affected? | Assign owner to segment and update severity |
+| **Cause-related** | Are timeouts in the adapter or provider? | Continue investigating; do not wait to mobilize if impact is already high |
+| **Recovery-related** | Have synthetics verified all regions? | Include in recovery verification criteria |
+| **Low-priority detail** | Which extra stack frame appeared in a secondary log? | Note it, but never let it delay major decisions |
 
-Khi facts đủ chứng minh tác động nghiêm trọng, có thể tuyên bố incident hoặc chuyển cấp dù cause-related unknown vẫn còn. Khi một unknown liên quan đến mất dữ liệu hoặc bảo mật, cần dùng quy trình chuyên trách và người có thẩm quyền để quyết định.
+When facts establish severe impact, declare an incident or escalate even while cause-related unknowns remain. When an unknown involves data loss or security, use dedicated procedures and authorized decision-makers.
 
-## 14. Sai lầm thường gặp
+## 14. Common Pitfalls
 
-| Sai lầm | Hệ quả | Cách làm tốt hơn |
+| Pitfall | Consequence | Better Practice |
 |---|---|---|
-| Ghi hypothesis như fact | Đội điều tra bị dẫn hướng sai, truyền thông sai | Dùng nhãn rõ và trích evidence |
-| Ghi fact không có timestamp/phạm vi | Người khác hiểu rộng hơn dữ liệu hỗ trợ | Nêu cửa sổ, timezone và scope |
-| Xem nhiều dashboard là nhiều nguồn độc lập | Confidence bị thổi phồng | Truy ngược pipeline và query gốc |
-| Chỉ ghi evidence ủng hộ giả thuyết | Bỏ qua dữ liệu trái chiều | Có mục contradicting evidence |
-| Không ghi unknown | Khoảng trống bị lấp bằng phỏng đoán | Chuyển thành câu hỏi có owner |
-| Dùng “không thấy” để kết luận “không có” | Bỏ sót lỗi ngoài phạm vi quan sát | Ghi giới hạn phép kiểm tra |
-| Xóa giả thuyết bị bác bỏ | Mất lịch sử quyết định | Giữ trạng thái rejected và lý do |
-| Dùng confidence thay severity | Nhầm độ chắc chắn với mức tác động | Ghi hai trường riêng |
-| Cập nhật hồ sơ nhưng không báo IC | Quyết định dựa trên thông tin cũ | Báo thay đổi ảnh hưởng quyết định |
-| Lưu dữ liệu nhạy cảm vào incident channel | Tăng rủi ro truy cập và lộ dữ liệu | Dùng reference có kiểm soát quyền |
+| Recording hypotheses as facts | Misleads investigation and comms | Label clearly and cite evidence |
+| Recording facts without timestamps/scope | Readers assume broader scope than data supports | Include window, timezone, and scope |
+| Treating multiple dashboards as independent sources | Inflates confidence | Trace pipelines back to underlying queries |
+| Recording only supporting evidence | Ignores contradicting data | Maintain a contradicting-evidence section |
+| Omitting unknowns | Gaps get filled with guesses | Phrase as owned questions |
+| Using "not seen" to conclude "does not exist" | Misses faults outside observed scope | Note test limitations |
+| Deleting refuted hypotheses | Loses decision history | Retain rejected status and rationale |
+| Conflating confidence with severity | Confuses certainty with impact size | Track as two separate fields |
+| Updating the record without telling the IC | Decisions rely on stale context | Report updates that affect decisions |
+| Putting sensitive data in incident channels | Increases exposure risk | Use access-controlled references |
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-**Câu 1.** Deployment hoàn tất lúc 10:00, error rate tăng lúc 10:03. “Deployment gây ra lỗi” có phải fact không?
+**Question 1.** Deployment finished at 10:00, and error rate jumped at 10:03. Is "the deployment caused the errors" a fact?
 
-**Gợi ý:** Không. Hai mốc thời gian là facts nếu có nguồn. Quan hệ nhân quả là hypothesis cần kiểm tra bằng so sánh phiên bản, phạm vi ảnh hưởng và cơ chế lỗi.
+**Suggested answer:** No. The two timestamps are facts if backed by sources. Causation is a hypothesis to test by comparing versions, affected scope, and fault mechanisms.
 
-**Câu 2.** Dashboard tổng thể không thấy lỗi, nhưng một tenant có nhiều request timeout. Bạn ghi nhận thế nào?
+**Question 2.** Overall dashboard shows zero errors, yet one tenant sees many login timeouts. How should you record this?
 
-**Gợi ý:** Ghi riêng fact của dashboard tổng thể và fact theo tenant, mỗi fact có scope và query. Tạo hypothesis rằng lỗi bị giới hạn theo tenant hoặc dashboard aggregate che khuất phân đoạn; unknown là tổng request và các tenant cùng đặc điểm.
+**Suggested answer:** Record the global dashboard fact and the per-tenant fact separately, each with its scope and query. Create a hypothesis that errors are scoped by tenant or masked by aggregate dashboards; unknowns include that tenant's total requests and whether tenants with similar traits are affected.
 
-**Câu 3.** Không tìm thấy trace của request lỗi. Có thể kết luận request không đi qua service đó không?
+**Question 3.** No traces were found for failing requests. Can you conclude requests never reached that service?
 
-**Gợi ý:** Không, trừ khi tracing coverage và sampling được xác minh đủ để hỗ trợ kết luận. Ghi “không tìm thấy trace trong tập dữ liệu đã truy vấn”, kiểm tra propagation, sampling và logs khác.
+**Suggested answer:** No, unless tracing coverage and sampling are verified sufficient to support that conclusion. Record "no traces found in the queried dataset," and check propagation, sampling, and other logs.
 
-**Câu 4.** Một giả thuyết được ba kỹ sư đồng ý nhưng chưa có bằng chứng trực tiếp. Confidence có tự động là high không?
+**Question 4.** Three engineers agree on a hypothesis without direct evidence. Does confidence automatically become high?
 
-**Gợi ý:** Không. Sự đồng thuận không thay thế bằng chứng. Ghi hypothesis, cơ sở lập luận, cách kiểm chứng và các giải thích cạnh tranh.
+**Suggested answer:** No. Consensus never substitutes for evidence. Record the hypothesis, its rationale, verification method, and competing explanations.
 
-**Câu 5.** Một unknown về trạng thái giao dịch có thể ảnh hưởng quyết định giảm thiểu. Có nên để lại sau khi điều tra nguyên nhân xong?
+**Question 5.** An unknown about transaction state could alter mitigation decisions. Should it wait until after root-cause investigation finishes?
 
-**Gợi ý:** Không. Ưu tiên unknown có thể làm thay đổi quyết định về dữ liệu hoặc khách hàng. Giao owner kiểm tra song song với điều tra nguyên nhân.
+**Suggested answer:** No. Prioritize unknowns capable of changing decisions about data or customers. Assign an owner to verify in parallel with root-cause investigation.
 
-## 16. Checklist chất lượng hồ sơ
+## 16. Record Quality Checklist
 
-- [ ] Facts được viết thành phát biểu có thể kiểm tra lại.
-- [ ] Mỗi fact có source, timestamp, timezone, scope và giới hạn dữ liệu.
-- [ ] Hypotheses được đánh dấu rõ, có facts hỗ trợ và bằng chứng trái chiều.
-- [ ] Mỗi hypothesis có cách kiểm chứng, owner và trạng thái.
-- [ ] Unknowns là câu hỏi cụ thể, được ưu tiên theo ảnh hưởng quyết định.
-- [ ] Assumptions được tách riêng và có điều kiện xác minh lại.
-- [ ] Decisions và actions có người chịu trách nhiệm và thời điểm.
-- [ ] Confidence của hypothesis không bị nhầm với severity.
-- [ ] Mâu thuẫn giữa nguồn dữ liệu được ghi nhận, chưa bị ép thành một kết luận.
-- [ ] Timeline phân biệt event time, observed time và decision time.
-- [ ] Thay đổi kết luận giữ lại lịch sử và lý do.
-- [ ] Hồ sơ không chứa secret hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Incident Commander và người cần phối hợp đã nhận các cập nhật ảnh hưởng quyết định.
+- [ ] Facts are written as verifiable statements.
+- [ ] Every fact includes source, timestamp, timezone, scope, and data limitations.
+- [ ] Hypotheses are clearly marked, with supporting facts and contradicting evidence.
+- [ ] Every hypothesis has a verification method, owner, and status.
+- [ ] Unknowns are concrete questions prioritized by decision impact.
+- [ ] Assumptions are separated with re-verification conditions.
+- [ ] Decisions and actions have accountable owners and timestamps.
+- [ ] Hypothesis confidence is never confused with severity.
+- [ ] Conflicts across data sources are documented rather than forced into one story.
+- [ ] Timelines distinguish event time, observed time, and decision time.
+- [ ] Conclusion changes preserve history and rationale.
+- [ ] Records contain no secrets or unnecessary sensitive data.
+- [ ] Incident Commander and coordinating roles received decision-affecting updates.
 
-**Đầu ra của bước ghi nhận** là một bức tranh tình hình minh bạch: điều gì đã biết, điều gì đang được nghi ngờ, điều gì chưa biết, bằng chứng nằm ở đâu và ai sẽ kiểm tra tiếp. Khi mọi người cùng dùng chung ranh giới đó, đội có thể điều tra nhanh, ra quyết định có căn cứ và truyền thông trung thực ngay cả khi sự cố chưa được giải quyết.
+**The output of proper documentation** is a transparent picture of the situation: what is known, what is suspected, what is unknown, where the evidence sits, and who will check next. When everyone works from those same boundaries, the team investigates faster, makes grounded decisions, and communicates truthfully even before the incident is resolved.

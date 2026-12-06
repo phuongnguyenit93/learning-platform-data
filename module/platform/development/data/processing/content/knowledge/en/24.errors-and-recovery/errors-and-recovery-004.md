@@ -1,26 +1,26 @@
-# Thử lại có giới hạn, giãn cách và độ ngẫu nhiên
+# Bounded Retries, Backoff, and Jitter
 
-> **Chương:** Lỗi và khôi phục  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp bằng Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán, đồng thời quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Errors and Recovery  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and Stream API; distinguishing batch, streaming, and distributed processing while managing state, time windows, backpressure, errors, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân loại lỗi thành **tạm thời có thể thử lại**, **vĩnh viễn cần sửa dữ liệu/cấu hình** và **kết quả thực thi không xác định**; quyết định retry theo **hợp đồng của thao tác**, không theo cảm tính.
-2. Giải thích sự khác nhau giữa **số lần thử tối đa** (`maxAttempts`), **số lượt thử lại tối đa** (`maxRetries`), timeout một lần gọi và **deadline/budget tổng**.
-3. Tính **exponential backoff có trần**; hiểu full jitter, equal jitter, decorrelated jitter và cách tránh **thundering herd/retry storm**.
-4. Xử lý gợi ý `Retry-After` của server cùng giới hạn deadline, cancellation, interruption và các nguồn gây lệch đồng hồ.
-5. Bảo vệ tính đúng trước **timeout sau commit**, duplicate delivery, ghi lại vào sink, checkpoint/offset và các cập nhật đa khóa; phân biệt **retry an toàn** với **idempotent effect**.
-6. Viết chương trình **Java 17** có `RetryPolicy`, classifier, full jitter, retry budget, đồng hồ giả và kiểm thử cụ thể cho thành công sau lỗi tạm, lỗi vĩnh viễn, 429 có `Retry-After`, cạn lượt thử, cùng thao tác ghi có idempotency.
-7. Áp dụng retry cho **batch, micro-batch, stream, join, window, state backend, distributed workers** và thiết kế dead-letter/quarantine/backfill không làm mất sự kiện hợp lệ.
-8. Xây dựng metric, ma trận kiểm thử, tiêu chí vận hành và các bất biến để chứng minh **không retry vô hạn, không tự làm quá tải nguồn/sink và không nhân bản hiệu ứng nghiệp vụ**.
+1. Classify failures into **transient retryable**, **permanent requiring data/config fixes**, and **ambiguous execution outcomes**; decide retries by **operation contract**, not intuition.
+2. Explain the difference between **maximum attempts** (`maxAttempts`), **maximum retries** (`maxRetries`), single-attempt timeout, and **overall deadline/budget**.
+3. Compute **capped exponential backoff**; understand full jitter, equal jitter, decorrelated jitter, and how to prevent **thundering herds/retry storms**.
+4. Handle server `Retry-After` hints alongside deadline limits, cancellation, interruption, and clock-skew sources.
+5. Protect correctness against **post-commit timeouts**, duplicate deliveries, sink re-writes, checkpoint/offset advancement, and multi-key updates; distinguish **safe retry** from **idempotent effect**.
+6. Write a **Java 17** program with `RetryPolicy`, classifier, full jitter, retry budget, virtual clock, and concrete tests for recovery after transient failures, permanent failures, 429 with `Retry-After`, exhausted attempts, and idempotent writes.
+7. Apply retries to **batch, micro-batch, streaming, joins, windows, state backends, distributed workers**, and design dead-letter/quarantine/backfill flows without dropping valid events.
+8. Build metrics, test matrices, operational criteria, and invariants proving **no infinite retries, no self-inflicted overload on sources/sinks, and no duplicated business effects**.
 
-## 2. Bài toán: khi dependency chập chờn trong pipeline
+## 2. Problem Statement: When a Dependency Flakes Mid-Pipeline
 
-Một pipeline DATA_PROCESSING đọc sự kiện thanh toán, chuẩn hóa và lọc `CAPTURED`, tra bảng tham chiếu có phiên bản, gom theo `(accountId, minuteStartUtc)` và ghi kết quả.
+A DATA_PROCESSING pipeline reads payment events, normalizes and filters `CAPTURED`, looks up versioned reference tables, aggregates by `(accountId, minuteStartUtc)`, and writes results.
 
-Giả sử sink tạm thời trả `503 Service Unavailable` hoặc một endpoint enrichment trả `429 Too Many Requests`. Người viết code có thể muốn:
+Suppose the sink temporarily returns `503 Service Unavailable` or an enrichment endpoint returns `429 Too Many Requests`. A developer might be tempted to write:
 
 ~~~java
 while (true) {
@@ -28,173 +28,173 @@ while (true) {
         writeToSink(event);
         break;
     } catch (Exception error) {
-        // thử lại ngay lập tức
+        // retry immediately
     }
 }
 ~~~
 
-**Đây là phản ví dụ, không dùng trong production.** Nó không giới hạn số lần, không giãn cách, không phân loại lỗi, có thể bỏ qua interruption và có thể **áp dụng cùng một khoản tiền nhiều lần** nếu lần ghi trước đã thành công nhưng phản hồi bị mất.
+**This is an anti-pattern—never use it in production.** It has no attempt cap, no backoff, no error classification, may ignore interruption, and can **apply the same monetary amount multiple times** if a prior write succeeded before its response was lost.
 
-Cần thiết kế để đạt đồng thời:
+The design must simultaneously achieve:
 
-- **Tính đúng dữ liệu:** mỗi payment hợp lệ có đúng một đóng góp logic theo business event/revision, bất kể số delivery/attempt.
-- **Tính sẵn sàng:** chịu được lỗi tạm vài giây mà không dừng toàn bộ hệ khi phù hợp SLA.
-- **Tính bền vững:** không đánh dấu đã hoàn tất trước khi hiệu ứng đã commit hoặc sự kiện được đưa vào tuyến lỗi có kiểm soát.
-- **Tính hữu hạn:** có giới hạn số lần gọi, tổng thời gian và ngân sách tải.
-- **Tính công bằng:** khi nhiều worker đều gặp lỗi, không đồng loạt bắn request vào dependency lúc nó vừa hồi phục.
-- **Khả năng điều tra:** biết rõ lỗi gì, thử bao nhiêu lần, vì sao dừng và bản ghi đi đâu tiếp theo.
+- **Data correctness:** every valid payment contributes exactly one logical effect per business event/revision, regardless of delivery/attempt count.
+- **Availability:** withstand multi-second transient outages without halting the entire system when within SLA.
+- **Durability:** never mark completion before the effect commits or the event enters a controlled error route.
+- **Boundedness:** cap attempt counts, total elapsed time, and load budgets.
+- **Fairness:** when many workers fail together, avoid slamming the dependency simultaneously the moment it recovers.
+- **Debuggability:** know what failed, how many times it retried, why it stopped, and where the record went next.
 
-Ví dụ kết quả nghiệp vụ đúng trước khi retry:
+Expected business outcomes prior to retries:
 
 | eventId | Account | occurredAt UTC | amountVnd | KPI |
 | --- | --- | --- | ---: | --- |
 | E01 | A | 10:00:05 | 100000 | CAPTURED |
 | E02 | A | 10:00:45 | 50000 | CAPTURED |
 | E03 | B | 10:00:50 | 70000 | CAPTURED |
-| E04 | A | 10:01:05 | 30000 | FAILED, không cộng |
+| E04 | A | 10:01:05 | 30000 | FAILED, excluded |
 | E05 | B | 10:01:20 | 20000 | CAPTURED |
 
-Tổng kỳ vọng của 4 CAPTURED phân biệt là **240000 VND**. Nếu E03 bị áp dụng lại sau timeout, tổng sai có thể thành **310000 VND** dù mọi lần gửi request đều “đã chạy”.
+The expected sum across 4 distinct CAPTURED events is **240000 VND**. If E03 is re-applied after a timeout, the wrong sum becomes **310000 VND** even though every request "ran".
 
-## 3. Phân loại lỗi trước khi quyết định retry
+## 3. Classifying Errors Before Deciding to Retry
 
-### 3.1. Không phải mọi exception đều có thể khôi phục bằng thử lại
+### 3.1. Not Every Exception Is Recoverable by Retrying
 
-| Tình huống | Khả năng retry | Hành động phù hợp |
+| Situation | Retryable? | Appropriate Action |
 | --- | --- | --- |
-| HTTP `503` do dependency quá tải tạm thời | Thường có, nếu thao tác an toàn | Bounded retry + backoff/jitter, giới hạn tải |
-| HTTP `429` có `Retry-After` | Có theo quota và deadline | Tôn trọng thời gian chờ, giảm concurrency |
-| Gateway `502`/`504` | Có điều kiện | Chỉ khi request có idempotency hoặc đọc thuần |
-| Connection reset trước khi ghi nhận kết quả | Kết quả có thể không rõ | Retry với cùng operation ID, kiểm tra trạng thái |
-| Read timeout **sau khi server có thể commit** | **Không xác định effect đã xảy ra** | Không retry mù bằng ID mới; cần idempotency |
-| HTTP `400` do schema sai | Thường **không** | Validate/quarantine, sửa producer/contract |
-| HTTP `401`/`403` | Không retry y nguyên liên tục | Xử lý credentials/quyền, cảnh báo |
-| HTTP `404` | Tùy hợp đồng | Có thể là chưa đồng bộ reference; không mặc định retry |
-| HTTP `409` | Tùy protocol | Phân biệt version conflict, idempotency conflict và retryable contention |
-| Không tìm thấy field bắt buộc | Không | Quarantine với lỗi dữ liệu rõ |
-| Mất mạng lâu dài, DNS sai cấu hình | Có thể cần dừng sớm | Retry hữu hạn, health alert, sửa cấu hình |
-| `InterruptedException` hoặc cancellation | **Không tiếp tục retry** | Dừng và truyền interruption/cancellation |
-| Source hết retention / dữ liệu nguồn bị xóa | Retry không khôi phục bản ghi đã mất | Backfill/archive, báo sự cố |
-| Quá giới hạn bộ nhớ do lưu toàn dữ liệu | Retry cùng thuật toán thường vô ích | Đổi thuật toán, bounded state, spill |
-| Số học tràn khi tổng hợp `long` | Không | `Math.addExact`, sửa data/type/contract |
+| HTTP `503` from transient dependency overload | Usually yes, if operation is safe | Bounded retry + backoff/jitter, rate limit |
+| HTTP `429` with `Retry-After` | Yes, respecting quota and deadline | Honor wait duration, reduce concurrency |
+| Gateway `502`/`504` | Conditionally | Only when request is idempotent or pure read |
+| Connection reset before recording outcome | Outcome may be unknown | Retry with same operation ID, check status |
+| Read timeout **after server may have committed** | **Effect status unknown** | Do not blindly retry with a new ID; require idempotency |
+| HTTP `400` due to invalid schema | Usually **no** | Validate/quarantine, fix producer/contract |
+| HTTP `401`/`403` | Do not hot-retry identically | Fix credentials/permissions, alert |
+| HTTP `404` | Depends on contract | Could be unsynced reference; do not retry blindly |
+| HTTP `409` | Depends on protocol | Separate version conflict, idempotency conflict, and retryable contention |
+| Missing required field | No | Quarantine with clear data error |
+| Prolonged network loss, misconfigured DNS | May need early stop | Bounded retry, health alert, fix config |
+| `InterruptedException` or cancellation | **Stop retrying** | Halt and propagate interruption/cancellation |
+| Source retention expired / input deleted | Retries cannot recover lost records | Backfill/archive, report incident |
+| OOM from buffering entire dataset | Retrying same algorithm is futile | Change algorithm, bound state, spill |
+| Arithmetic overflow during `long` aggregation | No | `Math.addExact`, fix data/type/contract |
 
-**Classifier là một phần của hợp đồng**, không chỉ danh sách status codes. Có API trả 409 do lock contention tạm thời, nhưng cũng có API trả 409 vì **business revision sai**; hai trường hợp phải xử lý khác.
+**The classifier is part of the contract**, not just a list of status codes. Some APIs return 409 for transient lock contention, while others return 409 for an **invalid business revision**; the two require opposite handling.
 
-### 3.2. Phân biệt transient, permanent và ambiguous outcome
+### 3.2. Distinguishing Transient, Permanent, and Ambiguous Outcomes
 
-**Transient failure:** nguyên nhân có thể tự hết trong thời gian ngắn, ví dụ gateway tạm ngưng, quota gần được làm mới, một node vừa restart. Retry có giãn cách có thể tăng xác suất thành công.
+**Transient failure:** a cause likely to clear shortly, such as a brief gateway hiccup, quota refresh, or node restart. Spaced retries improve success probability.
 
-**Permanent failure:** nguyên nhân vẫn tồn tại khi gửi cùng payload, như JSON thiếu trường bắt buộc hoặc currency không hỗ trợ. Retry nhiều lần chỉ tạo tải và log.
+**Permanent failure:** a cause that persists across identical payloads, such as missing required JSON fields or unsupported currencies. Retrying only burns load and logs.
 
-**Ambiguous outcome:** client không biết server **đã commit hay chưa**, thường gặp khi timeout/đứt kết nối sau lúc request gửi đi. Đây không phải “lỗi an toàn để gửi lại bằng một operation mới”. Cần **idempotency key cố định** hoặc query/reconciliation.
+**Ambiguous outcome:** the client does not know whether the server **committed or not**, typical of timeouts/disconnects after dispatch. This is not "safe to resubmit as a new operation". It requires a **fixed idempotency key** or status query/reconciliation.
 
-### 3.3. HTTP status chỉ là tín hiệu, không đủ quyết định
+### 3.3. HTTP Status Alone Is Only a Signal, Not Sufficient
 
-Trong một ứng dụng cụ thể, có thể mặc định xem một số `5xx`, `429` hoặc `408` là có thể retry **nếu**:
+An application might treat selected `5xx`, `429`, or `408` responses as retryable **provided that**:
 
-- Endpoint hỗ trợ retry an toàn; `GET` đọc thuần hoặc `PUT/UPSERT` có version thường dễ bảo vệ hơn một `POST` tạo side effect không khóa.
-- Payload được cố định, không tự thay đổi trong mỗi attempt.
-- Deadline cho phép đợi đủ.
-- Tổng retry budget và quota chưa cạn.
-- Không có cancellation hoặc circuit breaker đang mở.
-- Kết quả/ACK của lần trước không rõ nhưng **same idempotency key** được giữ.
+- The endpoint supports safe retries; pure-read `GET` or versioned `PUT/UPSERT` is far safer to protect than an unkeyed side-effecting `POST`.
+- The payload stays fixed across attempts.
+- The deadline permits waiting.
+- Overall retry budgets and quotas remain available.
+- No cancellation is active and the circuit breaker is closed.
+- When prior ACK/outcome is unknown, the **same idempotency key** is preserved.
 
-Một số HTTP `500` có thể vẫn xảy ra **sau khi transaction commit**, vì vậy không đánh đồng “server báo 500” với “chưa có effect”.
+Even HTTP `500` can occur **after a transaction commits**, so never equate "server returned 500" with "no effect happened".
 
-### 3.4. Poison record và nhánh lỗi có kiểm soát
+### 3.4. Poison Records and Controlled Error Routes
 
-Một sự kiện sai schema không trở nên đúng sau 100 retries. Cần:
+A schema-invalid event will not become valid after 100 retries. You should:
 
-1. Gắn mã lỗi `INVALID_SCHEMA` hoặc `INVALID_CURRENCY`.
-2. Ghi metadata nguồn: source snapshot/partition/offset, eventId, schema version, rule version.
-3. Quarantine/DLQ **theo chính sách đã phê duyệt**, tránh ghi nguyên dữ liệu nhạy cảm không cần thiết.
-4. Chỉ xác nhận nguồn khi **tuyến xử lý lỗi đã được commit bền vững** nếu policy cho phép coi đó là xử lý hoàn tất.
-5. Có quy trình reprocess/backfill sau khi sửa nguyên nhân.
+1. Attach error code `INVALID_SCHEMA` or `INVALID_CURRENCY`.
+2. Record source metadata: source snapshot/partition/offset, eventId, schema version, rule version.
+3. Quarantine/DLQ **per approved policy**, avoiding unnecessary raw sensitive data logging.
+4. Acknowledge the source only when the **error route has durably committed** if policy permits treating that as terminal.
+5. Maintain a reprocess/backfill workflow once the root cause is fixed.
 
-DLQ không mặc nhiên có nghĩa “khoản thu CAPTURED đã được tính đúng”. Báo cáo phải tách **accepted, filtered, rejected, quarantined, pending retries**.
+Routing to a DLQ does not mean "CAPTURED revenue was accounted for". Reports must separate **accepted, filtered, rejected, quarantined, and pending retries**.
 
-## 4. Giới hạn số lần, tổng thời gian và retry budget
+## 4. Attempt Limits, Total Elapsed Time, and Retry Budgets
 
-### 4.1. `maxAttempts` khác `maxRetries`
+### 4.1. `maxAttempts` Differs from `maxRetries`
 
-Giả sử quy định:
+Suppose we configure:
 
 ~~~text
 maxAttempts = 4:
-  attempt #1 = lần gọi ban đầu
-  attempt #2 = retry thứ 1
-  attempt #3 = retry thứ 2
-  attempt #4 = retry thứ 3
+  attempt #1 = initial call
+  attempt #2 = 1st retry
+  attempt #3 = 2nd retry
+  attempt #4 = 3rd retry
 ~~~
 
-Khi đó:
+Then:
 
 \[
 \mathrm{maxRetries}=\max(0,\mathrm{maxAttempts}-1)=3.
 \]
 
-Nếu cấu hình ghi “3 lần” nhưng không nói **đã tính lần đầu chưa**, hai team có thể tạo các hành vi khác nhau. Hợp đồng phải dùng một thuật ngữ nhất quán.
+If a config says "3 times" without specifying **whether the first call counts**, two teams will implement different behaviors. Contracts must use consistent terminology.
 
-**Không retry lần thứ năm** sau khi đã thực hiện `maxAttempts=4`, dù lỗi vẫn là 503. Sau đó pipeline cần quyết định **fail, giữ nguồn chưa ACK, quarantine, gửi nhánh retry bền vững hoặc cảnh báo**, tùy yêu cầu dữ liệu.
+**Never execute a 5th attempt** after reaching `maxAttempts=4`, even if the error remains 503. Afterward, the pipeline must decide to **fail, leave source un-ACKed, quarantine, move to durable pending retry, or alert**, depending on data requirements.
 
-### 4.2. Giới hạn tổng elapsed/deadline
+### 4.2. Total Elapsed / Deadline Limits
 
-Một operation có thể có:
+An operation can enforce:
 
-- `perAttemptTimeout`: tối đa cho từng request.
-- `maxAttempts`: giới hạn số lời gọi.
-- `maxElapsed`: ngân sách thời gian của **toàn operation** bao gồm thời gian thực thi và chờ giữa các lần.
-- `parentDeadline`: thời hạn của cả micro-batch/job/HTTP request; không được vượt.
-- `retryBudget` cấp service/worker: quota số retry requests trong một khoảng thời gian.
+- `perAttemptTimeout`: cap on each single request.
+- `maxAttempts`: cap on total calls.
+- `maxElapsed`: time budget for **the entire operation** including execution and inter-attempt waits.
+- `parentDeadline`: deadline of the enclosing micro-batch/job/HTTP request; must never be exceeded.
+- `retryBudget` at service/worker scope: quota on retry requests over a time window.
 
-Ví dụ một request mỗi lần timeout sau 10 giây, `maxAttempts=6` và tổng sleep 30 giây có thể vượt 90 giây; nếu SLA cho operation chỉ là 20 giây, **đếm attempts thôi chưa đủ**.
+For instance, if each request times out at 10s with `maxAttempts=6` and 30s total sleep, elapsed time exceeds 90s; if the operation SLA is 20s, **counting attempts alone is insufficient**.
 
-Một điều kiện vận hành thường là:
+A standard operational invariant is:
 
 \[
 T_{\mathrm{spent}}+T_{\mathrm{nextWait}}+
 T_{\mathrm{minNextAttempt}}\le T_{\mathrm{deadline}}.
 \]
 
-Nếu không còn đủ thời gian cho **một lần thử có ý nghĩa**, dừng hoặc chuyển sang cơ chế xử lý tiếp theo, không ngủ vượt deadline rồi lại gửi request thất bại.
+If insufficient time remains for **a meaningful next attempt**, stop or defer immediately rather than sleeping past the deadline only to send a doomed call.
 
-### 4.3. Monotonic clock và thời hạn tuyệt đối
+### 4.3. Monotonic Clocks and Absolute Deadlines
 
-Trong ứng dụng thực:
+In real applications:
 
-- Đo **thời gian trôi qua** bằng nguồn monotonic như `System.nanoTime()`, không lấy `System.currentTimeMillis()` rồi trừ bừa khi đồng hồ hệ thống có thể chỉnh.
-- Dùng `Instant`/UTC khi diễn giải **ngày giờ HTTP Retry-After** hoặc lịch vận hành; chuyển sang duration không âm.
-- Khi xây deadline tổng, truyền deadline từ upstream xuống những lời gọi lồng nhau để tránh mỗi tầng tự cấp thêm ngân sách.
-- Mỗi lần retry phải kiểm tra **cancellation/interrupt**.
-- Deadline có thể bị tiêu tốn ngay cả khi không sleep: DNS, connection, TLS, serialization và thời gian server xử lý đều tính.
+- Measure **elapsed time** using a monotonic source like `System.nanoTime()`, never subtracting `System.currentTimeMillis()` when wall-clock adjustments can occur.
+- Use `Instant`/UTC when parsing **HTTP Retry-After dates** or schedules; convert into non-negative durations.
+- Propagate upstream deadlines down into nested calls so each layer does not grant itself a fresh budget.
+- Check **cancellation/interrupt** on every retry cycle.
+- Deadlines are consumed even without sleeping: DNS, TCP connect, TLS, serialization, and server execution all count.
 
-### 4.4. Retry budget chống khuếch đại tải
+### 4.4. Retry Budgets Against Load Amplification
 
-Giả sử API A gọi B, B gọi C. Nếu mỗi tầng có `maxAttempts=4` mà không phối hợp, một yêu cầu A có thể kích hoạt tới \(4\times4=16\) requests từ B tới C; với thêm một tầng, về lý thuyết có thể tăng tới \(4^3=64\) attempts ở lá cho một yêu cầu ban đầu trong tình huống retry lồng nhau phù hợp.
+Suppose service A calls B, and B calls C. If every hop defaults to `maxAttempts=4` without coordination, one request to A can trigger up to \(4\times4=16\) calls from B to C; with one more hop, theoretically up to \(4^3=64\) leaf attempts per original request under nested retries.
 
-Đây là **retry amplification**. Khi C đang quá tải, các retries có thể làm nó hồi phục chậm hơn.
+This is **retry amplification**. When C is already overloaded, cascading retries delay recovery.
 
-Biện pháp:
+Mitigations:
 
-- Chọn **một tầng chịu trách nhiệm retry** cho từng failure mode nếu có thể.
-- Truyền deadline từ tầng trên xuống tầng dưới.
-- Giới hạn **retry token budget** trên tổng số request của service, không chỉ từng operation.
-- Không retry ở cả client library, HTTP gateway và job scheduler một cách độc lập mà không biết nhau.
-- Đếm attempts/thành công/thất bại **theo từng tầng** để tìm nguyên nhân tăng tải.
+- Assign **one layer to own retries** for each failure mode wherever possible.
+- Propagate deadlines top-down across tiers.
+- Enforce a **retry token budget** across total service requests, not just per operation.
+- Avoid independent unaware retries simultaneously in the client library, HTTP gateway, and job scheduler.
+- Track attempts/successes/failures **per layer** to pinpoint load amplification.
 
-## 5. Exponential backoff có trần
+## 5. Capped Exponential Backoff
 
-### 5.1. Trì hoãn tăng theo số lần thất bại
+### 5.1. Delay Growing with Failure Count
 
-Với base delay \(B>0\), multiplier \(m>1\), cap \(C\), lần thất bại thứ \(n\) (bắt đầu từ 1), khoảng đợi *chưa thêm jitter* là:
+With base delay \(B>0\), multiplier \(m>1\), and cap \(C\), on the \(n\)-th failure (1-indexed), the *pre-jitter* delay is:
 
 \[
 D_n=\min\left(C,\ Bm^{n-1}\right).
 \]
 
-Với `B=200ms`, `m=2`, `C=1600ms`:
+With `B=200ms`, `m=2`, `C=1600ms`:
 
-| Thất bại thứ n | Backoff thô | Backoff có trần |
+| Failure n | Raw Backoff | Capped Backoff |
 | ---: | ---: | ---: |
 | 1 | 200 ms | 200 ms |
 | 2 | 400 ms | 400 ms |
@@ -203,23 +203,23 @@ Với `B=200ms`, `m=2`, `C=1600ms`:
 | 5 | 3200 ms | 1600 ms |
 | 6 | 6400 ms | 1600 ms |
 
-Nếu `maxAttempts=4`, sau attempt 4 **không sleep để thử lần 5**: có ba khoảng đợi tối đa. Công thức trên mô tả quy luật thời gian nhưng thực tế vẫn bị **attempt limit, deadline và retry budget** chi phối.
+If `maxAttempts=4`, **do not sleep after attempt 4** since no 5th attempt exists: there are at most three wait intervals. The formula governs wait progression, still bounded by **attempt limits, deadlines, and retry budgets**.
 
-### 5.2. Vì sao không retry ngay?
+### 5.2. Why Not Retry Immediately?
 
-Trong tình huống 10.000 workers cùng gặp `503`, retry tức thì có thể:
+When 10,000 workers simultaneously see `503`, immediate retries:
 
-- Tạo spike request mới trước khi server dọn hàng đợi.
-- Tăng CPU và lock contention của dependency.
-- Làm mạng/sink queue đầy hơn.
-- Kích hoạt lại timeout, gây **positive feedback loop**.
-- Kéo dài thời gian hồi phục và làm source lag tăng.
+- Create a fresh request spike before the server drains queues.
+- Increase CPU usage and lock contention on the dependency.
+- Fill network/sink buffers further.
+- Trigger cascading timeouts in a **positive feedback loop**.
+- Prolong outages and grow source lag.
 
-Backoff cho dependency **cơ hội hồi phục** và giảm tải trong thời gian lỗi. Nhưng backoff **không tự đủ** nếu tất cả workers chờ chính xác cùng một lịch; cần **jitter**.
+Backoff gives dependencies **breathing room to recover** and reduces load during incidents. Yet backoff **alone is insufficient** if every worker waits on the exact same schedule; **jitter** is needed.
 
-### 5.3. Tránh overflow trong công thức
+### 5.3. Preventing Overflow in Calculations
 
-Không tính `base * (1L << attempt)` với attempt tùy ý vì có thể **tràn `long` hoặc tràn phép dịch**. Một cách an toàn hơn là nhân có kiểm tra/saturation:
+Never compute `base * (1L << attempt)` for arbitrary attempts because **it can overflow `long` or shift widths**. A safer approach uses checked/saturated multiplication:
 
 ~~~java
 long delay = baseMs;
@@ -232,200 +232,200 @@ for (int i = 1; i < failedAttempt; i++) {
 }
 ~~~
 
-Đoạn trên áp dụng `m=2` với `baseMs>0` và `capMs>=baseMs`. Trong code Java hoàn chỉnh ở phần sau, chúng ta dùng biến thể tương đương để giới hạn thời gian mà không tràn.
+This applies `m=2` for `baseMs>0` and `capMs>=baseMs`. The complete Java example later uses an equivalent bounded calculation free of overflow.
 
-**Lưu ý:** Đây mới là độ trễ mục tiêu. Thời gian sleep thực tế có thể lớn hơn do scheduler/GC; mọi deadline phải đo lại sau khi thức.
+**Note:** This is only the target wait. Actual sleep may run longer due to OS scheduling or GC; always re-check deadlines after waking.
 
-## 6. Jitter: phá đồng bộ giữa nhiều worker
+## 6. Jitter: Breaking Synchronization Across Workers
 
-### 6.1. Cùng backoff nhưng không có jitter vẫn gây thundering herd
+### 6.1. Identical Backoff Without Jitter Still Causes Thundering Herds
 
-Giả sử 1000 workers cùng fail ở mốc 10:00:00, cùng base 200ms. Nếu tất cả chọn dãy `200,400,800,...` một cách cứng nhắc, chúng sẽ retry gần như cùng lúc: 10:00:00.200, 10:00:00.600, 10:00:01.400, v.v.
+Suppose 1,000 workers all fail at 10:00:00 with base 200ms. If every worker deterministically follows `200,400,800,...`, they all retry together at 10:00:00.200, 10:00:00.600, 10:00:01.400, etc.
 
-**Jitter** thêm ngẫu nhiên để rải các lần thử trong một khoảng, giảm xung tải tập trung vào một điểm thời gian. Nó không làm tăng tổng capacity của sink, nhưng giúp không đồng bộ hóa retry traffic.
+**Jitter** injects randomness to spread attempts across an interval, flattening load spikes. It does not increase sink capacity, yet it prevents synchronized retry waves.
 
-### 6.2. Full jitter
+### 6.2. Full Jitter
 
-Với \(D_n\) là exponential backoff có cap:
+Given capped exponential backoff \(D_n\):
 
 \[
 W_n \sim \mathrm{Uniform}(0,D_n).
 \]
 
-Nghĩa là chọn một giá trị ngẫu nhiên trong khoảng từ 0 đến \(D_n\). Nếu số ngẫu nhiên \(u\) nằm trong \([0,1)\), một cách tính integer milliseconds là:
+That is, pick a random wait between 0 and \(D_n\). For a uniform random fraction \(u \in [0,1)\), integer milliseconds can be computed as:
 
 \[
 W_n=\left\lfloor u(D_n+1)\right\rfloor.
 \]
 
-Với `D=400ms`:
+With `D=400ms`:
 
-- `u=0.25` → `W=100ms` (với cách lấy floor).
+- `u=0.25` → `W=100ms` (with floor).
 - `u=0.50` → `W=200ms`.
 - `u=0.90` → `W=360ms`.
 
-Trong code, khi dùng `double`, số mili giây chỉ là giá trị rời rạc gần phân bố đều, phù hợp demo. Trong production dùng random source phù hợp, tránh tạo cùng một seed cố định cho mọi worker để không tái đồng bộ chúng.
+Using `double` in code yields discrete integer milliseconds approximating uniform distribution, suitable for demos. Production should use proper random sources and never share a fixed seed across workers that would re-synchronize them.
 
-**Đặc điểm:** full jitter có thể chọn **0ms**, nên không thể dựa vào mỗi lần thử nhất định phải chờ một khoảng tối thiểu. Nếu server yêu cầu minimum delay (`Retry-After`), phải tôn trọng riêng.
+**Property:** full jitter can pick **0ms**, so do not assume every retry guarantees a non-zero pause. When a server mandates a minimum delay (`Retry-After`), enforce it separately.
 
-### 6.3. Equal jitter
+### 6.3. Equal Jitter
 
-Một biến thể giữ ít nhất nửa khoảng:
+A variant that preserves at least half the interval:
 
 \[
 W_n=\frac{D_n}{2}+
 \mathrm{Uniform}\left(0,\frac{D_n}{2}\right).
 \]
 
-Ví dụ `D=400ms` thì `W∈[200,400]ms`. Equal jitter giảm khả năng retry quá sớm nhưng có kỳ vọng thời gian chờ lớn hơn full jitter khi cùng `D`.
+For `D=400ms`, `W∈[200,400]ms`. Equal jitter avoids immediate 0ms retries at the cost of higher average wait time than full jitter for the same `D`.
 
-Không có một lựa chọn “tốt nhất cho mọi hệ thống”: cần đo mức tải, delay, thundering herd và tính chất dependency. Full jitter thường là phương án đơn giản để mở đầu khi không có yêu cầu minimum delay riêng.
+No single choice fits every system: measure load, latency, thundering-herd effects, and dependency behavior. Full jitter is typically a simple starting point when no separate minimum delay exists.
 
-### 6.4. Decorrelated jitter
+### 6.4. Decorrelated Jitter
 
-Một biến thể có trạng thái dựa trên khoảng đợi trước:
+A stateful variant based on the previous wait:
 
 \[
 W_{\mathrm{next}}
 =\min\big(C,\ \mathrm{Uniform}(B,3W_{\mathrm{previous}})\big).
 \]
 
-Nó tạo nhịp retry thay đổi theo lịch sử của mỗi operation, thay vì chỉ phụ thuộc số attempt. Chi tiết clamp và phân bố cần được định nghĩa, kiểm thử để không tạo range sai khi `previous` nhỏ hoặc overflow.
+It varies retry cadence from each operation's history rather than attempt count alone. Clamping and range behavior must be tested carefully so small `previous` values or overflows do not produce invalid ranges.
 
-Đừng trộn các thuật toán trong config mà không viết rõ: “exponential backoff with jitter” chưa cho biết **full**, **equal** hay **decorrelated**.
+Never leave config vague: "exponential backoff with jitter" fails to specify **full**, **equal**, or **decorrelated**.
 
-### 6.5. Jitter không thay được giới hạn tải
+### 6.5. Jitter Does Not Replace Load Limits
 
-Jitter rải thời điểm thử, nhưng nếu 1 triệu requests bị lỗi và mỗi request đều retry 10 lần, tổng lưu lượng vẫn có thể quá lớn. Phải kết hợp:
+Jitter spreads requests in time, yet if 1 million requests fail and each retries 10 times, total volume remains excessive. Combine jitter with:
 
-- Max attempts/deadline.
-- Retry budget/token bucket theo service.
-- Concurrency limit/bulkhead và bounded queues.
-- Circuit breaker/open/half-open khi dependency lỗi lan rộng.
-- `Retry-After` và rate-limit policy.
-- Autoscaling/throttle nguồn khi phù hợp.
+- Max attempts/deadlines.
+- Service-level retry budgets/token buckets.
+- Concurrency caps/bulkheads and bounded queues.
+- Circuit breakers (open/half-open) during widespread dependency outages.
+- `Retry-After` and rate-limit policies.
+- Autoscaling/source throttling where appropriate.
 
-## 7. `Retry-After`, quota và các tín hiệu điều tiết
+## 7. `Retry-After`, Quotas, and Throttling Signals
 
-### 7.1. Retry-After có thể là số giây hoặc ngày HTTP
+### 7.1. Retry-After Can Be Seconds or an HTTP-Date
 
-Một response `429` hoặc `503` có thể cung cấp `Retry-After`:
+A `429` or `503` response may include `Retry-After`:
 
 ~~~http
 HTTP/1.1 429 Too Many Requests
 Retry-After: 3
 ~~~
 
-Nó cũng có thể là **ngày HTTP**; khi parse cần biết clock và làm tròn/giới hạn sai lệch hợp lý. Không giả định mọi API đều cung cấp đúng định dạng hoặc đúng giá trị; nếu header sai, theo policy lỗi/giới hạn an toàn đã định.
+It may also be an **HTTP-date**; parsing requires clock awareness and sensible skew bounds. Never assume every API sends well-formed or sane values; if malformed, follow defined error/cap policies.
 
-Nếu server yêu cầu chờ **ít nhất 3 giây**, không nên áp dụng full jitter rồi thử sau 100ms chỉ vì random nhỏ hơn 3000ms.
+If the server asks to wait **at least 3 seconds**, do not let full jitter pick 100ms just because the random sample fell below 3000ms.
 
-Một chính sách minh họa:
+An illustrative rule:
 
 \[
 W_{\mathrm{effective}}
 =\max(W_{\mathrm{jitter}}, W_{\mathrm{serverMinimum}}).
 \]
 
-Với `jitter=100ms` và `Retry-After=700ms`, chờ **700ms** nếu deadline/operation budget cho phép.
+With `jitter=100ms` and `Retry-After=700ms`, wait **700ms** if operation deadline/budget permits.
 
-### 7.2. Nếu Retry-After vượt deadline
+### 7.2. When Retry-After Exceeds the Deadline
 
-Ví dụ operation có 500ms còn lại nhưng server yêu cầu chờ 30 giây. Đừng:
+Suppose an operation has 500ms left while the server demands 30 seconds. Do not:
 
-- Bỏ qua header rồi bắn lại ngay.
-- Chờ 30 giây vượt SLA rồi mới phát hiện operation đã hết hạn.
-- Tiếp tục giữ vô hạn event trong heap chờ.
+- Ignore the header and fire immediately.
+- Sleep 30 seconds past the SLA only to discover expiration afterward.
+- Hold infinite events in an in-memory delay heap.
 
-Thay vào đó, dừng vòng retry **tại lớp hiện tại**; báo lý do rõ `DEADLINE`/`RETRY_DEFERRED` và chuyển yêu cầu sang **delayed durable queue/retry topic** nếu nghiệp vụ cho phép. Khi không có đường retry bền vững, để nguồn chưa ACK/khôi phục phù hợp và cảnh báo; không tự coi event đã được xử lý thành công.
+Instead, stop retrying **at the current layer**, emit a clear `DEADLINE`/`RETRY_DEFERRED` reason, and hand off to a **delayed durable queue/retry topic** if business rules permit. Without a durable retry route, leave the source un-ACKed/recoverable and alert; never treat the event as succeeded.
 
-### 7.3. Cap backoff khác cap deadline
+### 7.3. Backoff Cap Differs from Deadline Cap
 
-`maxBackoff=1600ms` giới hạn **thành phần exponential+jitter**. `Retry-After=3000ms` là **minimum wait từ server**; một implementation có thể cần đợi 3000ms nếu còn budget, hoặc defer/stop nếu không đủ. **Không được cắt minimum server xuống 1600ms rồi retry trái chỉ dẫn**.
+`maxBackoff=1600ms` caps only the **exponential+jitter component**. `Retry-After=3000ms` is a **server-mandated minimum wait**; an implementation may wait 3000ms if budget permits, or defer/stop if not. **Never clamp the server minimum down to 1600ms and retry early against instructions.**
 
-Ngược lại, nếu policy của tổ chức cấm bất kỳ wait nào vượt 2000ms trong một request đồng bộ, thì operation phải dừng/defer khi gặp `Retry-After=3000ms`, không sleep ngoài SLA.
+Conversely, if organizational policy forbids any synchronous wait over 2000ms, the operation must stop/defer upon seeing `Retry-After=3000ms` rather than sleeping past SLA.
 
-### 7.4. Quota dùng chung ở nhiều workers
+### 7.4. Shared Quotas Across Multiple Workers
 
-Rate limit có thể áp dụng trên **API key, tenant, region hoặc account**, không phải mỗi JVM độc lập. Nếu 100 workers có mỗi worker một token bucket riêng nhưng đều gọi chung cùng API key, tổng requests vẫn vượt quota toàn cục.
+Rate limits often apply per **API key, tenant, region, or account**, not per JVM. If 100 workers each run an independent token bucket against one shared API key, aggregate traffic still blows past global quotas.
 
-Cân nhắc:
+Consider:
 
-- Shared/distributed rate limiter hoặc chia quota theo worker.
-- Concurrency cap theo tenant/endpoint.
-- Điều chỉnh batch size và số lookup trước khi retry.
-- Cache/reference snapshot cho join để tránh gọi API với mỗi record.
-- Monitoring `429Rate`, `RetryAfter`, outstanding requests và queued bytes.
+- Shared/distributed rate limiters or per-worker quota partitioning.
+- Per-tenant/endpoint concurrency caps.
+- Tuning batch sizes and lookup frequency before retrying.
+- Caching/reference snapshots for joins instead of per-record API calls.
+- Monitoring `429Rate`, `RetryAfter`, outstanding requests, and queued bytes.
 
-## 8. Retry an toàn: idempotency và kết quả commit không rõ
+## 8. Safe Retries: Idempotency and Ambiguous Commit Outcomes
 
-### 8.1. Một timeout có thể xảy ra sau khi side effect đã thành công
+### 8.1. A Timeout Can Happen After Side Effects Succeed
 
-Giả sử consumer gửi lệnh ghi một event E03 (+70000 VND) tới sink:
+Suppose a consumer writes event E03 (+70000 VND) to the sink:
 
 ~~~text
 Attempt 1:
     client -> sink: record E03 / 70000
-    sink: COMMIT thành công
-    response: mất hoặc client timeout
+    sink: COMMIT succeeded
+    response: lost or client timed out
 
-Client nghĩ "thất bại":
-    retry cùng operation
+Client thinks "failed":
+    retries the same operation
 ~~~
 
-Nếu sink xử lý bằng `total += 70000` thiếu idempotency, E03 có thể được cộng hai lần. Retry có giới hạn và jitter **không sửa được lỗi nhân tiền**.
+If the sink executes non-idempotent `total += 70000`, E03 gets counted twice. Bounded retries and jitter **cannot fix monetary duplication**.
 
-**Bài học:** trả về timeout/503 không phải bằng chứng “không có hiệu ứng”.
+**Lesson:** timeout/503 is not proof that "no effect occurred".
 
-### 8.2. Giữ ID ổn định qua mọi attempt
+### 8.2. Keep IDs Stable Across Every Attempt
 
-Khi retry cùng một business operation:
+When retrying the same business operation:
 
-- Giữ **`operationId/eventId`** ổn định.
-- Giữ payload đã canonical hóa; nếu payload khác cùng ID, báo conflict hoặc áp dụng revision semantics được định nghĩa.
-- Không tạo một random UUID mới trong mỗi retry rồi trông chờ sink dedup.
-- Nếu sink dùng idempotency ledger, kiểm tra ledger còn trong retention horizon của retries/replay.
-- Nếu gọi API ngoài, xác minh server **thực sự hỗ trợ** idempotency key và phạm vi/TTL của nó.
+- Keep **`operationId/eventId`** stable.
+- Keep the canonicalized payload fixed; if a differing payload arrives for the same ID, raise a conflict or apply defined revision semantics.
+- Never generate a fresh random UUID per retry attempt and expect the sink to deduplicate.
+- If the sink maintains an idempotency ledger, verify its retention horizon covers all retries/replays.
+- For external APIs, verify the server **genuinely supports** idempotency keys along with their scope and TTL.
 
-Một request có thể được gửi lại nhiều lần nhưng effect cuối vẫn chỉ **một** nếu có transaction/unique key/conditional upsert phù hợp.
+A request can execute multiple times while producing **one** final effect if backed by proper transactions, unique keys, or conditional upserts.
 
-### 8.3. Ghi canonical event trước, aggregate có kiểm soát
+### 8.3. Persist Canonical Event First, Update Aggregates Atomically
 
-Một pattern với DB giao dịch:
+A pattern for transactional databases:
 
 ~~~text
 BEGIN TRANSACTION
   INSERT INTO canonical_events(namespace, eventId, fingerprint, payload)
-      ON CONFLICT: so sánh fingerprint và bỏ duplicate
+      ON CONFLICT: compare fingerprint and ignore duplicate
 
-  IF là event mới:
+  IF new event:
       UPDATE aggregate_by_account_minute
       SET count = count + 1,
           totalVnd = totalVnd + amountVnd
 
-  IF conflict cùng ID khác payload:
-      ROLLBACK và route conflict
+  IF conflict on same ID with differing payload:
+      ROLLBACK and route conflict
 
 COMMIT TRANSACTION
-Sau durable commit:
+After durable commit:
   commit source progress / ACK
 ~~~
 
-**Dedup marker và cập nhật aggregate phải cùng ranh giới transaction** nếu dùng cách này. Nếu đánh dấu ID xong rồi crash trước khi cộng tiền, replay thấy ID cũ và có thể **bỏ mất** đóng góp. Nếu cộng tiền trước rồi mới đánh dấu ID và crash, replay có thể **cộng hai lần**.
+**Dedup markers and aggregate updates must share the same transaction boundary** in this design. If the ID is marked before adding money and a crash occurs in between, replay sees the ID and **loses** the contribution. If money is added before marking the ID and a crash occurs, replay **double-counts**.
 
-### 8.4. Retry với UPDATE/DELETE hoặc temporal data
+### 8.4. Retrying with UPDATE/DELETE or Temporal Data
 
-Một payment `P1` có `revision=1, amount=100000` và `revision=2, amount=80000`. Nếu revision 2 là **snapshot thay thế**, phải rút 100000 rồi cộng 80000, không tính hai revision như hai khoản thu độc lập.
+Payment `P1` has `revision=1, amount=100000` and `revision=2, amount=80000`. If revision 2 is a **replacement snapshot**, retract 100000 and add 80000 rather than summing two revisions as independent payments.
 
-- Delivery lặp cùng `(paymentId,revision)` phải idempotent.
-- Revision mới phải được xử lý theo before/after và ordering policy.
-- Nếu correction đổi account/window, có thể chạm **hai group keys**; một per-key atomic merge không đủ cho transaction nhiều key.
-- Retry rev1 đến muộn sau rev2 không được ghi đè rev2 chỉ vì attempt đến sau.
-- Join enrichment có thể thay đổi nếu tra `latest`; pin reference version hoặc temporal/as-of policy để replay xác định.
+- Redeliveries of the same `(paymentId,revision)` must be idempotent.
+- New revisions must follow before/after and ordering policies.
+- If a correction changes account/window, it may touch **two group keys**; a single-key atomic merge cannot span both atomically.
+- A delayed retry of rev1 arriving after rev2 must never overwrite rev2.
+- Join enrichment can shift if querying `latest`; pin reference versions or temporal/as-of policies for deterministic replay.
 
-### 8.5. Idempotency cũng cần ở ranh giới publish
+### 8.5. Idempotency Is Also Needed at Publication Boundaries
 
-Với aggregate output:
+For aggregate outputs:
 
 ~~~text
 UPSERT:
@@ -433,9 +433,9 @@ UPSERT:
     value=(count, totalVnd, outputRevision)
 ~~~
 
-Retry cùng revision không nên sinh thêm một dòng “tổng mới”. Consumer phải **thay thế** kết quả theo revision, không cộng các revision như các khoản thu.
+Retrying the same revision must not insert another "new total" row. Consumers must **replace** by revision rather than summing revisions like raw events.
 
-Với delta:
+For deltas:
 
 ~~~text
 changeId=C101
@@ -443,38 +443,38 @@ key=A@10:00
 delta=+70000
 ~~~
 
-Phải áp dụng `changeId=C101` **một lần**, kể cả producer gửi lại sau timeout.
+Apply `changeId=C101` **once**, even if the producer resends after a timeout.
 
-### 8.6. Phân biệt retries và business compensation
+### 8.6. Distinguishing Retries from Business Compensation
 
-Retry là thực hiện lại **cùng operation** sau lỗi tạm. **Compensation** là một nghiệp vụ mới được định danh để đảo hoặc sửa một effect đã commit; nó cần business key/version riêng.
+A retry re-executes the **same operation** after a transient error. **Compensation** is a new identified business action reversing or adjusting an already-committed effect; it requires its own business key/version.
 
-Không dùng “retry” để tùy tiện phát một sự kiện hoàn tiền mới khi request gửi báo cáo timeout. Khi external effect không thể bảo đảm idempotency, phải dùng reconciliation/manual review hoặc một cơ chế giao dịch/bù đúng hợp đồng.
+Never use "retry" to arbitrarily emit a new refund event when a report write times out. When external effects cannot guarantee idempotency, rely on reconciliation/manual review or a contracted compensation/transaction protocol.
 
-## 9. Thuật toán retry theo chính sách có thể kiểm chứng
+## 9. Policy-Driven Verifiable Retry Algorithm
 
-### 9.1. Luồng xử lý
+### 9.1. Processing Flow
 
 ~~~mermaid
 flowchart TB
-    A["Nhận operation + stable ID + deadline"] --> B{"Budget/cancellation còn hợp lệ?"}
-    B -->|Không| Z["Dừng / defer / error route"]
-    B -->|Có| C["Thực hiện một attempt"]
-    C --> D{"Thành công?"}
-    D -->|Có| S["Ghi nhận thành công, commit effect/progress"]
-    D -->|Không| E{"Lỗi được phân loại retryable?"}
-    E -->|Không| F["Fail nhanh, quarantine/escalate"]
-    E -->|Có| G{"Còn attempt và elapsed budget?"}
-    G -->|Không| Z
-    G -->|Có| H["Tính capped backoff + jitter"]
-    H --> I["Áp Retry-After minimum + kiểm tra deadline"]
-    I --> J{"Còn đủ thời gian?"}
-    J -->|Không| Z
-    J -->|Có| K["Sleep có cancellation, rồi thử lại"]
+    A["Receive operation + stable ID + deadline"] --> B{"Budget/cancellation still valid?"}
+    B -->|No| Z["Stop / defer / error route"]
+    B -->|Yes| C["Execute one attempt"]
+    C --> D{"Succeeded?"}
+    D -->|Yes| S["Record success, commit effect/progress"]
+    D -->|No| E{"Error classified retryable?"}
+    E -->|No| F["Fail fast, quarantine/escalate"]
+    E -->|Yes| G{"Attempts and elapsed budget left?"}
+    G -->|No| Z
+    G -->|Yes| H["Compute capped backoff + jitter"]
+    H --> I["Apply Retry-After minimum + check deadline"]
+    I --> J{"Enough time left?"}
+    J -->|No| Z
+    J -->|Yes| K["Sleep interruptibly, then retry"]
     K --> B
 ~~~
 
-### 9.2. Pseudocode chuẩn
+### 9.2. Standard Pseudocode
 
 ~~~text
 operationId = stableBusinessOperationId
@@ -507,46 +507,46 @@ while attempts < maxAttempts:
     waitInterruptibly(wait)
 ~~~
 
-Trong thực tế cần quản lý exception/transport outcome. **Không catch `InterruptedException` rồi nuốt**, không retry exception phân loại unknown một cách mù quáng, và không commit offset nếu thao tác nghiệp vụ chưa hoàn tất.
+In real code, manage exception/transport outcomes carefully. **Never catch and swallow `InterruptedException`**, never blindly retry unknown exceptions, and never commit offsets until the business operation settles safely.
 
-### 9.3. Các stop reasons cần tách
+### 9.3. Stop Reasons to Separate
 
-| Stop reason | Giải thích | Hành động tiếp |
+| Stop reason | Explanation | Next Action |
 | --- | --- | --- |
-| `SUCCESS` | Đã nhận xác nhận thành công hợp lệ | Ghi metric, checkpoint/ACK đúng phạm vi |
-| `NON_RETRYABLE` | Lỗi dữ liệu/contract/permission không phù hợp retry | Quarantine/alert |
-| `ATTEMPT_LIMIT` | Đã gọi đủ số lần cho phép | Defer bền vững, fail hoặc escalte |
-| `DEADLINE` | Không còn thời gian cho attempt tiếp theo | Trả upstream/queue deferred |
-| `CANCELLED` | Job shutdown hoặc task bị hủy | Dừng, giữ trạng thái nguồn phù hợp |
-| `RETRY_BUDGET` | Quota retries cấp worker/service đã hết | Ngừng tạo tải bổ sung |
-| `CIRCUIT_OPEN` | Dependency được bảo vệ khỏi làn sóng request | Fail fast/defer có kiểm soát |
-| `UNKNOWN_COMMIT` | Không thể xác định side effect | Query/reconcile cùng ID trước retry |
+| `SUCCESS` | Received valid confirmation | Record metrics, checkpoint/ACK within scope |
+| `NON_RETRYABLE` | Data/contract/permission error unsuitable for retry | Quarantine/alert |
+| `ATTEMPT_LIMIT` | Reached maximum allowed calls | Durable defer, fail, or escalate |
+| `DEADLINE` | Insufficient time left for another attempt | Return upstream / deferred queue |
+| `CANCELLED` | Job shutdown or task cancelled | Stop, keep source state safe |
+| `RETRY_BUDGET` | Service/worker retry quota exhausted | Stop generating extra load |
+| `CIRCUIT_OPEN` | Dependency protected from request waves | Fail fast / controlled defer |
+| `UNKNOWN_COMMIT` | Cannot determine side-effect status | Query/reconcile with same ID before retry |
 
-Không gộp mọi lý do vào một `IOException` chung rồi tự động retry vô hạn vì dashboard sẽ không biết hệ đang hỏng chỗ nào.
+Never collapse every cause into a generic `IOException` and loop forever—dashboards would have no visibility into what is failing.
 
 
-## 10. Java 17: retry policy với exponential full jitter và deadline
+## 10. Java 17: Retry Policy with Exponential Full Jitter and Deadline
 
-### 10.1. Hợp đồng của chương trình minh họa
+### 10.1. Contract of the Illustrative Program
 
-Ví dụ tự chứa trong **một tệp `BoundedRetryExample.java`**, yêu cầu Java 17. Nó dùng:
+Self-contained example in **a single file `BoundedRetryExample.java`**, requiring Java 17. It uses:
 
 - `Policy(maxAttempts=4, baseDelayMs=200, capDelayMs=1600, maxElapsedMs=3000)`.
-- Phân loại `200..299` là thành công; `429`, `502`, `503`, `504` là các trạng thái có thể retry **trong mô hình này**; 400 không retry.
-- Full jitter sử dụng một nguồn số giả **cố định, kiểm thử được**: không dựa vào lịch scheduling hay seed random của JVM.
-- `VirtualClock` tích lũy thời gian **ngủ giả**, không gọi `Thread.sleep()`; do đó ví dụ chạy nhanh và có output định trước.
-- `Retry-After` được mô hình hóa bằng `retryAfterMs` như **minimum wait**.
-- Một fake sink giữ `operationId` để minh họa ghi thành công nhưng phản hồi từ gateway lại là **503 giả lập**; retry cùng ID không tạo effect lần hai.
+- Classifies `200..299` as success; `429`, `502`, `503`, `504` as retryable **in this model**; 400 non-retryable.
+- Full jitter uses a **fixed, testable** fraction source rather than JVM scheduling or random seeds.
+- `VirtualClock` accumulates **simulated sleep**, never calling `Thread.sleep()`; thus execution is fast and deterministic.
+- `Retry-After` is modeled via `retryAfterMs` as a **minimum wait**.
+- A fake sink tracks `operationId` to illustrate a successful write where the gateway returns a **simulated 503**; retrying with the same ID produces no second effect.
 
-Giới hạn minh bạch:
+Explicit limitations:
 
-1. Ví dụ **không đo thời gian chạy thật của request**; ở production phải dùng monotonic deadline và tính cả request duration.
-2. Chưa xử lý parse HTTP-date `Retry-After`, DNS/connection timeout, hệ thống hủy job hoặc exception hierarchy của một HTTP client cụ thể.
-3. Không có broker, DB bền vững hay phân tán giữa JVM; `HashMap` của fake sink **không phải** idempotency ledger production.
-4. Không kiểm chứng trạng thái giao dịch ở server thật; nó chỉ minh họa vấn đề **kết quả commit không xác định**.
-5. Khi request thực sự tạo effect tài chính, idempotency key/transaction phải do **server/sink** bảo vệ, không chỉ client tự nhớ ID đã gửi.
+1. The example **does not measure real request runtime**; production must use monotonic deadlines inclusive of request duration.
+2. Does not cover HTTP-date `Retry-After` parsing, DNS/connection timeouts, job cancellation, or specific HTTP client exception hierarchies.
+3. No broker, durable DB, or cross-JVM distribution; the fake sink's `HashMap` **is not** a production idempotency ledger.
+4. Does not query real server transaction state; it illustrates **ambiguous commit outcomes**.
+5. When requests create real financial effects, idempotency keys/transactions must be enforced by the **server/sink**, not merely remembered by the client.
 
-### 10.2. Code hoàn chỉnh
+### 10.2. Complete Code
 
 ~~~java
 import java.util.ArrayDeque;
@@ -603,7 +603,7 @@ public class BoundedRetryExample {
         }
     }
 
-    // Một abstraction nhỏ để test không phải chờ thật.
+    // Small abstraction so tests don't have to wait in real time.
     interface ClockAndSleeper {
         long nowMs();
         void sleepMs(long delayMs) throws InterruptedException;
@@ -634,7 +634,7 @@ public class BoundedRetryExample {
         double nextFraction();
     }
 
-    // Các giá trị 0..1 cố định giúp kiểm chứng delay.
+    // Fixed 0..1 fractions make delays verifiable.
     static final class FixedFractions
         implements FractionSource {
 
@@ -692,7 +692,7 @@ public class BoundedRetryExample {
         }
 
         // failedAttempt=1 => base;
-        // tránh nhân quá trần và overflow trong ví dụ.
+        // prevents multiplying past cap and overflowing in example.
         private long cappedExponential(int failedAttempt) {
             long delay = policy.baseDelayMs();
             for (int i = 1; i < failedAttempt; i++) {
@@ -709,8 +709,8 @@ public class BoundedRetryExample {
         private long fullJitter(long capMs) {
             double fraction = random.nextFraction();
 
-            // Chọn số nguyên gần-uniform trong [0, capMs].
-            // Mô hình demo sử dụng cỡ milliseconds nhỏ.
+            // Picks a nearly-uniform integer in [0, capMs].
+            // Demo model uses small millisecond scales.
             return (long) Math.floor(
                 fraction * (capMs + 1.0)
             );
@@ -731,7 +731,7 @@ public class BoundedRetryExample {
                     );
                 }
 
-                // Deadline toàn operation, không chỉ riêng sleep.
+                // Total operation deadline, not just sleep.
                 if (attempts > 0
                         && clock.nowMs() - startedAt
                             >= policy.maxElapsedMs()) {
@@ -770,7 +770,7 @@ public class BoundedRetryExample {
                 );
                 long jitter = fullJitter(exponential);
 
-                // Retry-After là minimum wait từ server.
+                // Retry-After is a server-mandated minimum wait.
                 long delay = Math.max(
                     jitter, last.retryAfterMs()
                 );
@@ -779,7 +779,7 @@ public class BoundedRetryExample {
                 long remaining =
                     policy.maxElapsedMs() - elapsed;
 
-                // Cần còn thời gian > 0 cho lần gọi sau.
+                // Need remaining time > 0 for next call.
                 if (remaining <= 0L || delay >= remaining) {
                     return new Result(
                         last, attempts,
@@ -787,8 +787,8 @@ public class BoundedRetryExample {
                     );
                 }
 
-                // Với clock thật: sleep có thể bị interrupt
-                // và phải kiểm tra lại deadline sau khi dậy.
+                // With a real clock: sleep may interrupt
+                // and deadline must be re-checked on wakeup.
                 clock.sleepMs(delay);
                 delays.add(delay);
             }
@@ -812,8 +812,8 @@ public class BoundedRetryExample {
         };
     }
 
-    // Fake gateway minh họa: lần đầu sink ĐÃ commit
-    // nhưng client chỉ thấy 503. Lần 2 dùng cùng ID.
+    // Fake gateway demo: first call sink DID commit
+    // yet client saw 503. 2nd call reuses same ID.
     static final class FakeIdempotentSink {
         private final Map<String, Long> byOperationId =
             new HashMap<>();
@@ -834,7 +834,7 @@ public class BoundedRetryExample {
                 );
             }
 
-            // Mô phỏng response lỗi sau khi commit.
+            // Simulate error response after commit.
             return new Response(requests == 1 ? 503 : 200, 0);
         }
 
@@ -882,7 +882,7 @@ public class BoundedRetryExample {
             "Transient recovery"
         );
 
-        // HTTP 400: không retry.
+        // HTTP 400: no retry.
         Result permanent = new RetryEngine(
             policy, new VirtualClock(),
             new FixedFractions()
@@ -897,8 +897,8 @@ public class BoundedRetryExample {
             "Permanent failure"
         );
 
-        // 429 yêu cầu ít nhất 700ms:
-        // jitter=100ms nên effective delay=700ms.
+        // 429 requires at least 700ms:
+        // jitter=100ms so effective delay=700ms.
         Result rateLimit = new RetryEngine(
             policy, new VirtualClock(),
             new FixedFractions(0.50)
@@ -916,7 +916,7 @@ public class BoundedRetryExample {
             "Retry-After minimum"
         );
 
-        // 503 kéo dài: tối đa 4 attempts, 3 lần sleep.
+        // Persistent 503: max 4 attempts, 3 sleeps.
         Result exhausted = new RetryEngine(
             policy, new VirtualClock(),
             new FixedFractions(0.50, 0.50, 0.50)
@@ -936,8 +936,8 @@ public class BoundedRetryExample {
             "Attempt limit"
         );
 
-        // Retry-After > tổng deadline còn lại:
-        // không sleep/truy vấn tiếp.
+        // Retry-After > remaining overall deadline:
+        // do not sleep or query further.
         Result deadline = new RetryEngine(
             policy, new VirtualClock(),
             new FixedFractions(0.50)
@@ -952,8 +952,8 @@ public class BoundedRetryExample {
             "Deadline"
         );
 
-        // Request đầu: sink đã lưu E03 nhưng client thấy 503.
-        // Request tiếp theo: VẪN dùng ID E03, chỉ 1 effect.
+        // First request: sink stored E03 yet client saw 503.
+        // Next request: STILL uses ID E03, only 1 effect.
         FakeIdempotentSink sink = new FakeIdempotentSink();
         Result ambiguous = new RetryEngine(
             policy, new VirtualClock(),
@@ -1008,20 +1008,20 @@ public class BoundedRetryExample {
 }
 ~~~
 
-Lưu tệp Java theo tên class:
+Save the Java file matching the class name:
 
 ~~~text
 BoundedRetryExample.java
 ~~~
 
-Sau đó có thể biên dịch/chạy trong một môi trường Java 17 riêng:
+Then compile and run in an isolated Java 17 environment:
 
 ~~~text
 javac BoundedRetryExample.java
 java BoundedRetryExample
 ~~~
 
-Kết quả **dự kiến** dựa trên những fractions cố định và đồng hồ giả:
+**Expected** output based on the fixed fractions and virtual clock:
 
 ~~~text
 TRANSIENT attempts=3 delays=[100, 100] status=200
@@ -1033,39 +1033,39 @@ IDEMPOTENT attempts=2 applied=1 sumVnd=70000
 RECONCILIATION=PASS
 ~~~
 
-### 10.3. Điều gì làm ví dụ có tính xác định?
+### 10.3. What Makes the Example Deterministic?
 
-- `FixedFractions(0.5,0.25)` là nguồn mẫu kiểm thử, không phải RNG để triển khai thật.
-- `VirtualClock` tính tổng **milliseconds đã sleep**; không chờ wall-clock nên không bị scheduler làm lệch expected values.
-- `Result` ghi `attempts`, `stopReason` và danh sách `delaysMs`; không chỉ trả boolean thành công/thất bại.
-- Sau attempt không được retry hoặc đã chạm maxAttempts, engine **không sleep thừa**.
-- `Retry-After=700ms` được coi là minimum nên 100ms jitter được nâng thành 700ms.
-- `Retry-After=3500ms` lớn hơn deadline 3000ms nên **dừng trước lần sleep tiếp theo**.
-- Fake sink dùng **stable operation ID E03** nên dù request được gửi hai lần thì `appliedCount=1`.
+- `FixedFractions(0.5,0.25)` is a test sample source, not an RNG for real deployment.
+- `VirtualClock` sums **simulated sleep milliseconds**; without real wall-clock waiting, scheduler jitter cannot skew expected values.
+- `Result` records `attempts`, `stopReason`, and `delaysMs`; it does not return just a pass/fail boolean.
+- After a non-retryable attempt or hitting `maxAttempts`, the engine **never sleeps unnecessarily**.
+- `Retry-After=700ms` acts as a minimum, lifting 100ms jitter up to 700ms.
+- `Retry-After=3500ms` exceeds the 3000ms deadline, so it **stops before sleeping**.
+- The fake sink uses **stable operation ID E03**, so even two requests yield `appliedCount=1`.
 
-Chỉ nên dùng một seed cố định/ngẫu nhiên giả cho **test**. Trong production, các workers phải có **nguồn jitter không đồng bộ hóa cùng một lịch**, và clock dùng để đo elapsed nên là monotonic.
+Fixed seeds/pseudo-random sequences belong strictly in **tests**. In production, workers need **independent jitter sources** that do not synchronize onto one schedule, and elapsed time must use a monotonic clock.
 
-### 10.4. Những phần cố ý không đưa vào ví dụ
+### 10.4. What Was Intentionally Omitted from the Example
 
-Một client production cần thêm:
+A production client also requires:
 
-- **Timeout từng attempt**, connection/read timeout phù hợp deadline.
-- **Cancellation token** và propagation của `InterruptedException`.
-- `IOException`/HTTP error classifier theo **API contract**; transport có thể thất bại trước hoặc sau commit.
-- HTTP `Retry-After` parser cho số giây hoặc ngày HTTP; validate và guard overflow.
-- Retry budget cấp service, circuit breaker và rate limiter dùng chung.
-- Correlation ID, stable idempotency key, traces và metric theo attempt.
-- Ghi nguồn/offset/checkpoint/sink với cơ chế durable và transactional phù hợp.
-- Chính sách xử lý khi hết attempts, hết deadline hoặc lâu hơn retention của nguồn.
-- Cách tránh deadline overflow khi lấy `System.nanoTime()`, kiểm tra thời gian trôi qua thay vì so tùy ý clock từ hai máy.
+- **Per-attempt timeouts**, with connect/read timeouts fitting within the overall deadline.
+- **Cancellation tokens** and `InterruptedException` propagation.
+- `IOException`/HTTP error classifiers per **API contract**; transport errors can happen before or after commit.
+- HTTP `Retry-After` parser supporting delta seconds or HTTP-dates, with validation and overflow guards.
+- Service-wide retry budgets, circuit breakers, and shared rate limiters.
+- Correlation IDs, stable idempotency keys, traces, and per-attempt metrics.
+- Source/offset/checkpoint/sink persistence with proper durability and transactional semantics.
+- Handling policy when attempts exhaust, deadlines expire, or delays approach source retention.
+- Overflow-safe deadline arithmetic using `System.nanoTime()`, measuring elapsed intervals instead of comparing clocks across hosts.
 
-**Không được thay `VirtualClock` bằng `Thread.sleep` trong cùng code rồi kết luận nó xử lý được mọi trường hợp production.** Hạ tầng thực cần tests có tiêm lỗi trước/sau commit, tải cao và restart nhiều process.
+**Never swap `VirtualClock` for `Thread.sleep` in the same code and assume it handles all production scenarios.** Real infrastructure needs tests injecting faults before/after commits, high load, and multi-process restarts.
 
-## 11. Diễn giải các ca kiểm thử và những quyết định cần nhớ
+## 11. Interpreting the Test Cases and Key Decisions
 
-### 11.1. Thành công sau hai lỗi 503
+### 11.1. Succeeding After Two 503 Errors
 
-Ở ca `TRANSIENT`:
+In `TRANSIENT`:
 
 ~~~text
 Attempt 1: 503
@@ -1080,270 +1080,270 @@ Attempt 3: 200
   stop SUCCESS
 ~~~
 
-Có **3 attempts**, trong đó **2 retries**, thời gian sleep giả lập **200ms**. Không có sleep sau response 200.
+There are **3 attempts**, including **2 retries**, and **200ms** simulated sleep. No sleep follows the 200 response.
 
-### 11.2. HTTP 400: fail fast
+### 11.2. HTTP 400: Fail Fast
 
-Ở ca `PERMANENT`, response 400 không thuộc tập retryable của ví dụ. Engine dừng ngay **sau một attempt**. Nếu đó là schema sai của event tài chính, bước tiếp theo là **quarantine và báo lỗi dữ liệu**, không đánh dấu một CAPTURED hợp lệ đã ghi thành công vào sink.
+In `PERMANENT`, 400 is outside the example's retryable set. The engine halts immediately **after one attempt**. If it was a schema error on a financial event, the next step is **quarantine and data error reporting**, never marking a valid CAPTURED event as sink-committed.
 
-### 11.3. HTTP 429 với Retry-After
+### 11.3. HTTP 429 with Retry-After
 
-Ở ca `RATE_LIMIT`, jitter chọn 100ms nhưng server yêu cầu ít nhất 700ms, nên client đợi **700ms**. Đợi đúng minimum không đảm bảo quota sẽ đủ cho mọi worker cùng lúc; còn cần **rate limiter và concurrency cap**.
+In `RATE_LIMIT`, jitter yielded 100ms while the server demanded at least 700ms, so the client waited **700ms**. Waiting the minimum alone does not guarantee quota across all concurrent workers; **rate limiters and concurrency caps** are still needed.
 
-### 11.4. Cạn số lần
+### 11.4. Exhausting Attempts
 
-Ở ca `EXHAUSTED`, lần thất bại thứ tư làm dừng ngay. Ba khoảng sleep là **100, 200, 400ms**, tổng **700ms**. Stop reason là `ATTEMPT_LIMIT`, không phải SUCCESS.
+In `EXHAUSTED`, the 4th failure halts immediately. Three waits occurred (**100, 200, 400ms**, totaling **700ms**). The stop reason is `ATTEMPT_LIMIT`, not SUCCESS.
 
-Một batch/stream worker không nên nuốt kết quả này rồi **ACK source như đã ghi**. Phải giữ nguồn có thể replay, đưa sang nhánh deferred/durable retry hoặc chuyển tuyến lỗi theo hợp đồng.
+A batch/stream worker must never swallow this result and **ACK the source as written**. Keep the source replayable, route to deferred/durable retry, or escalate per contract.
 
-### 11.5. Deadline và server minimum delay
+### 11.5. Deadlines and Server Minimum Delays
 
-Ở ca `DEADLINE`, response 429 yêu cầu chờ 3500ms, nhưng operation chỉ cho tối đa 3000ms. Engine không thể thực hiện một lần retry khác **trong deadline**, nên dừng với `DEADLINE`.
+In `DEADLINE`, the 429 requested 3500ms while the operation budget allowed 3000ms. Because another retry cannot fit **within the deadline**, the engine stops with `DEADLINE`.
 
-Điểm quan trọng là **không** cắt 3500ms xuống maxBackoff 1600ms rồi gửi lại sớm trái server minimum.
+Crucially, **do not** clamp 3500ms down to `maxBackoff=1600ms` and send early in violation of the server minimum.
 
-### 11.6. Ghi thành công nhưng phản hồi bị lỗi
+### 11.6. Write Succeeded Yet Response Failed
 
-Ở ca `IDEMPOTENT`, fake sink ghi E03 ở lần gọi đầu, sau đó trả 503 mô phỏng phía client **không biết một commit đã diễn ra**. Lần gọi sau dùng **cùng E03**, nên ghi nhận một effect duy nhất.
+In `IDEMPOTENT`, the fake sink wrote E03 on the first call, then returned 503 simulating a client **unaware that a commit occurred**. The second call used the **same E03**, registering a single effect.
 
-Mã này chứng minh ngữ nghĩa **idempotency theo operation ID trong mô hình**, không chứng minh độ bền qua crash JVM thật. Trong production cần unique key hoặc transaction ở sink, retention ledger và kiểm thử duplicate đồng thời giữa nhiều workers.
+This demonstrates **operation-ID idempotency in the model**, not crash durability across real JVMs. Production needs unique keys or sink transactions, ledger retention, and concurrent multi-worker duplicate testing.
 
-### 11.7. Cơ chế retry không tự tạo đúng nghiệp vụ
+### 11.7. Retry Mechanics Alone Do Not Guarantee Business Correctness
 
-Giả sử có 5 CAPTURED hợp lệ và tổng 240000 VND trong bài toán mục 2. Retry được lập lịch tốt đến đâu thì KPI vẫn sai nếu:
+Suppose 5 valid CAPTURED events total 240000 VND in Section 2. No matter how well retries are scheduled, KPIs fail if:
 
-- Cùng eventId bị cộng thêm khi response thất lạc.
-- Dedup marker được commit trước aggregate state rồi process crash.
-- Retry đọc lại bảng tham chiếu `latest` nên gán sai phân khúc.
-- Source event time bị thay bằng processing time khi nhận lại.
-- Một correction snapshot được cộng như một sự kiện CAPTURED mới.
-- Chỉ một phần output partitions được publish.
-- HTTP timeout sau commit bị coi là chắc chắn rollback.
+- The same eventId gets added twice when a response is lost.
+- Dedup markers commit before aggregate state and the process crashes.
+- Retries query `latest` reference tables and assign a changed segment.
+- Source event time gets replaced with processing time on redelivery.
+- A replacement correction snapshot gets summed as a new CAPTURED event.
+- Only part of the output partitions are published.
+- An HTTP timeout after commit is assumed to have rolled back.
 
-**Retry là cơ chế độ tin cậy/liveness. Tính đúng kết quả cần thêm hợp đồng dữ liệu, idempotency, state/checkpoint và đối soát.**
+**Retry provides reliability/liveness. Correctness additionally requires data contracts, idempotency, state/checkpoints, and reconciliation.**
 
 
-## 12. Retry trong batch, micro-batch và streaming
+## 12. Retries in Batch, Micro-Batch, and Streaming
 
-### 12.1. Ba phạm vi retry dễ bị nhầm
+### 12.1. Three Easily Confused Retry Scopes
 
-| Phạm vi | Ví dụ | Điều có thể được chạy lại |
+| Scope | Example | What Can Re-Execute |
 | --- | --- | --- |
-| **Một I/O operation** | Gọi HTTP enrichment hoặc sink cho E03 | Cùng request/operation ID |
-| **Một chunk/micro-batch** | Ghi 1000 records rồi checkpoint | Có thể replay **toàn bộ chunk** |
-| **Một job/partition** | Worker chết sau xử lý file part-02 | Một source partition hoặc run attempt |
+| **One I/O operation** | HTTP enrichment or sink write for E03 | Same request/operation ID |
+| **One chunk/micro-batch** | Write 1,000 records then checkpoint | May replay **the entire chunk** |
+| **One job/partition** | Worker dies after processing part-02 | An entire source partition or run attempt |
 
-Ví dụ nếu batch gồm E01..E03 đã được ghi sink nhưng crash trước checkpoint của **toàn micro-batch**, khi chạy lại có thể gặp **cả E01, E02, E03**, không chỉ record cuối.
+For example, if a batch wrote E01..E03 to the sink and crashed before checkpointing **the whole micro-batch**, rerunning may re-encounter **E01, E02, and E03**, not just the final record.
 
-Retry trong client **và** retry lại micro-batch **và** retry task của scheduler có thể chồng lên nhau. Cần phân bổ deadline và idempotency ở **đúng đơn vị effect**.
+Client retries **plus** micro-batch retries **plus** scheduler task retries can stack. Allocate deadlines and idempotency at **the exact effect unit**.
 
-### 12.2. Batch: staging, attempt ID và commit winner
+### 12.2. Batch: Staging, Attempt IDs, and Commit Winner
 
-Với immutable source snapshot `S100` và run `R42`:
+Given immutable source snapshot `S100` and run `R42`:
 
 ~~~text
 Input partition P02
   attempt A:
       compute aggregate
       write staging/R42/P02-A
-      crash trước coordinator commit
+      crash before coordinator commit
 
   attempt B:
-      recompute cùng source cut
+      recompute same source cut
       write staging/R42/P02-B
       success
 
 Coordinator:
   validate source position, row count, digest, rule version
-  accept ONE committed attempt cho P02
-  publish report manifest sau khi đủ mọi input partitions
+  accept ONE committed attempt for P02
+  publish report manifest once all required partitions finish
 ~~~
 
-Nếu reducer merge **cả hai partial summaries** từ attempts A và B, nó có thể **nhân đôi count/sum** dù từng attempt đúng. Một commit protocol phải phân biệt:
+If a reducer merges **both partial summaries** from attempts A and B, it **doubles counts/sums** even though each attempt was correct. A commit protocol must distinguish:
 
-- **Retry của cùng task:** cùng source partition và logical result.
-- **Một partition dữ liệu khác:** đóng góp độc lập cần merge.
-- **Backfill có phiên bản quy tắc mới:** một output version khác, không tự cộng vào snapshot cũ.
-- **Business correction:** rút trước/cộng sau theo revision, không chỉ append một event mới.
+- **Retry of the same task:** same source partition and logical result.
+- **Different data partition:** independent contribution to merge.
+- **Backfill under new rule version:** a distinct output version, never summed onto old snapshots.
+- **Business correction:** retract old / add new by revision, never blindly append as new.
 
-Nếu job đã đạt **deadline**, có thể dừng run hiện tại và để scheduler retry ở một **run/epoch mới có kiểm soát**. Không để stale worker của run cũ tiếp tục publish sau khi run mới đã thắng.
+If a job reaches its **deadline**, halt the current run and let the scheduler retry under a **controlled new run/epoch**. Never allow a stale worker from an old run to publish after a newer run won.
 
-### 12.3. Micro-batch: state xuyên lô và replay tại checkpoint
+### 12.3. Micro-Batch: Cross-Batch State and Checkpoint Replay
 
-Một micro-batch có thể chứa nhiều source partitions, nhiều GroupKeys và events thuộc nhiều phút **event time**. Khi retry:
+A micro-batch can span multiple source partitions, GroupKeys, and **event-time** minutes. On retry:
 
-1. Khôi phục source positions đã commit.
-2. Khôi phục state/dedup/window timers phù hợp checkpoint.
-3. Reprocess các records chưa được commit.
-4. Dùng sink transaction/upsert/change IDs để không nhân output.
-5. Đối soát số accepted/duplicate/error và count/sum theo key.
+1. Restore committed source positions.
+2. Restore state/dedup/window timers matching the checkpoint.
+3. Reprocess uncommitted records.
+4. Use sink transactions/upserts/change IDs to prevent duplicate outputs.
+5. Reconcile accepted/duplicate/error counts and per-key counts/sums.
 
-**Kết thúc một micro-batch không đồng nghĩa cửa sổ event-time đã chốt.** Một event muộn có thể cập nhật window trước đó; retry một delivery lặp không được coi là event nghiệp vụ mới chỉ vì nó đến ở batch sau.
+**Ending a micro-batch does not mean event-time windows are finalized.** Late events can update earlier windows; redelivered retries must never count as fresh business events merely by arriving in a later batch.
 
-### 12.4. Streaming at-least-once: ACK đúng ranh giới
+### 12.4. At-Least-Once Streaming: ACK at the Right Boundary
 
-Giả sử source có offsets 10, 11, 12 cùng partition; offset 11 ghi sink thất bại, offset 12 xử lý xong. Không được commit một position nói rằng **mọi record tới offset 12 đã hoàn tất** nếu 11 còn lỗ hổng.
+Suppose a source has offsets 10, 11, 12 in one partition; offset 11 fails sink write while 12 finishes. Never commit a position claiming **everything up to 12 finished** while 11 remains a hole.
 
-Với asynchronous processing, cần:
+For asynchronous processing:
 
-- Theo dõi **highest contiguous completed offset** của mỗi partition.
-- Không ACK các khoảng trống chưa có effect bền vững.
-- Với stream engine, dùng checkpoint/source-progress semantics chính thức thay vì tự cộng số offset.
-- Khi lỗi, quyết định có pause partition, retry deferred hay route quarantine theo hợp đồng.
+- Track the **highest contiguous completed offset** per partition.
+- Never ACK gaps lacking durable effects.
+- In stream engines, rely on formal checkpoint/source-progress semantics rather than manually adding 1 to offsets.
+- On failure, pause the partition, defer retry, or route to quarantine per contract.
 
-Khi nhiều partitions cùng ghi vào một sink, **offset riêng của từng partition** không đủ chứng minh sink đã commit toàn bộ một snapshot; cần output version/run manifest hoặc giao thức transaction.
+When multiple partitions write to one sink, **individual partition offsets** alone do not prove the sink committed an entire snapshot; use output versions/run manifests or transactional protocols.
 
-### 12.5. Không buộc một partition “nghẽn” vô hạn
+### 12.5. Do Not Let One Partition Stall Forever
 
-Một poison record ở offset 11 có thể **chặn mọi offset sau nó** nếu hệ yêu cầu thứ tự trong partition. Retry vô hạn tại một record không tạo tiến triển.
+A poison record at offset 11 can **block every subsequent offset** when per-partition order is enforced. Infinite retries on one record make zero progress.
 
-Giải pháp phải có điều kiện rõ:
+Solutions require clear conditions:
 
-- Retry tạm thời **hữu hạn** với backoff/jitter.
-- Sau đó pause và cảnh báo, hoặc chuyển sang **durable retry topic/quarantine** cùng metadata nguồn.
-- Chỉ ACK khi việc chuyển tuyến đã được **commit bền vững** và chính sách nghiệp vụ cho phép.
-- Với dữ liệu tài chính hợp lệ nhưng sink đang sập, thường nên **giữ khả năng replay/durable retry** thay vì bỏ bản ghi.
-- Có quy trình reprocess và reconciliation để không biến DLQ thành nơi dữ liệu bị bỏ quên.
+- **Bounded** transient retries with backoff/jitter.
+- Afterward, pause and alert, or route to a **durable retry topic/quarantine** with source metadata.
+- ACK only when the reroute **durably committed** and business policy permits.
+- For valid financial data during sink outages, prefer **replayability/durable retry** over dropping records.
+- Maintain reprocessing and reconciliation workflows so DLQs do not become forgotten graveyards.
 
-Một retry topic có thời hạn delay không có nghĩa dữ liệu tự động được xử lý đúng: bản ghi còn cần ID, version, số attempts, nextDueTime và retention tương thích.
+A delayed retry topic does not automatically handle data properly: records still need IDs, versions, attempt counts, nextDueTime, and compatible retention.
 
-### 12.6. Thiết kế retry cho join và enrichment
+### 12.6. Designing Retries for Joins and Enrichment
 
-Khi join fact với dimension qua remote API:
+When joining facts with dimensions via remote APIs:
 
-- **Pin reference snapshot** hoặc as-of join theo event time khi cần tái lập báo cáo.
-- Không để attempt thứ nhất tra dimension version v1, lần thứ hai tra v2 rồi coi hai output là cùng effect nếu không có contract.
-- Batch/cache lookup theo key và version khi phù hợp để giảm QPS.
-- Tách lỗi “dimension key không tồn tại” khỏi lỗi “service dimension 503”; retry cái sau có thể hợp lý, cái trước có thể là dữ liệu sai hoặc chưa đồng bộ, tùy SLA.
-- Dùng retry budget và circuit breaker vì mỗi fact có thể kích hoạt nhiều lookups.
-- Nếu join làm fan-out một fact thành N outputs, mỗi child output cần **ID ổn định** khi replay, ví dụ `(sourceEventId, joinedEntityId, ruleVersion)`.
+- **Pin reference snapshots** or perform event-time as-of joins when reports must be reproducible.
+- Never let attempt 1 query dimension v1 and attempt 2 query v2 while pretending both produce the same effect unless contracted.
+- Batch/cache lookups by key and version where appropriate to cut QPS.
+- Separate "dimension key missing" from "dimension service 503"; retrying the latter makes sense, while the former may be bad data or unsynced data depending on SLA.
+- Use retry budgets and circuit breakers since one fact may trigger multiple lookups.
+- If a join fans out one fact into N outputs, each child output needs a **stable ID** across replays, e.g., `(sourceEventId, joinedEntityId, ruleVersion)`.
 
-### 12.7. Session window và retry sau watermark
+### 12.7. Session Windows and Post-Watermark Retries
 
-Một event hợp lệ đến muộn có thể **gộp hai phiên** trong session window. Đó là correction dữ liệu, không phải “delivery retry”; nhưng một retry của event cầu nối có thể làm thuật toán merge được gọi lại.
+A valid late event can **merge two sessions** in a session window. That is a data correction, not a "delivery retry"; however, retrying a bridging event can re-trigger the merge logic.
 
-Stateful operator cần:
+Stateful operators require:
 
-- Dedup ID và revision của event.
-- Mergeable session state, start/end, timer và retention.
-- Changelog/retraction cho các phiên cũ nếu đã publish.
-- Upsert output mới theo revision/change ID ổn định.
-- Checkpoint state, source position và sink effect cùng ranh giới khôi phục hợp lệ.
+- Event dedup IDs and revisions.
+- Mergeable session state, start/end bounds, timers, and retention.
+- Changelogs/retractions for prior emitted sessions.
+- Upserts of new outputs by stable revision/change ID.
+- Checkpointing state, source positions, and sink effects at consistent recovery boundaries.
 
-Watermark chỉ hỗ trợ quyết định tiến triển event time/retention, **không tự cung cấp idempotency**.
+Watermarks only govern event-time progress and retention; they **do not provide idempotency**.
 
-## 13. Retry trong xử lý phân tán
+## 13. Retries in Distributed Processing
 
-### 13.1. Mỗi tầng retry có thể khuếch đại số request
+### 13.1. Every Retry Layer Can Amplify Requests
 
-Một hệ có worker, HTTP client library, proxy và orchestrator. Nếu cả bốn tầng đều có retry mặc định, một lỗi dependency có thể kích hoạt một lượng requests lớn hơn tưởng tượng.
+A system has a worker, an HTTP client library, a proxy, and an orchestrator. If all four layers apply default retries, one dependency hiccup multiplies into far more calls than expected.
 
-Ví dụ mô hình hóa:
+Illustrative bound:
 
 ~~~text
 Scheduler:    3 attempts / task
 Worker:       3 attempts / I/O unit
 HTTP client:  3 attempts / request
-=> tối đa 3 * 3 * 3 = 27 lời gọi ở downstream
-   cho một logical operation trong điều kiện phù hợp.
+=> up to 3 * 3 * 3 = 27 downstream calls
+   for a single logical operation under worst-case nesting.
 ~~~
 
-Đây là **upper-bound minh họa cho retry lồng nhau**, không phải mọi job luôn tạo 27 calls. Mục tiêu là xác định **ai chịu trách nhiệm retry ở tầng nào** và đặt shared retry budget.
+This is an **illustrative upper bound for nested retries**, not a claim every job sends 27 calls. The goal is deciding **which layer owns retries** and enforcing shared retry budgets.
 
-Nếu gateway cũng tự retry mà client không biết, tổng attempts còn tăng. Hãy đo attempts tại **actual dependency** chứ không chỉ số vòng lặp trong worker.
+If a gateway also retries unbeknownst to the client, total attempts grow even higher. Measure attempts at **the actual dependency**, not only worker loop counters.
 
-### 13.2. Đồng bộ retry là một failure mode riêng
+### 13.2. Synchronized Retries Are a Failure Mode of Their Own
 
-Khi 10.000 workers cùng nhìn thấy dependency 503:
+When 10,000 workers all observe dependency 503:
 
 ~~~text
-Không jitter:
-    tất cả retry sau 200ms
-    tất cả retry sau thêm 400ms
-    tất cả retry sau thêm 800ms
+Without jitter:
+    all retry after 200ms
+    all retry after another 400ms
+    all retry after another 800ms
 
-Có full jitter:
+With full jitter:
     worker A:  30ms,  75ms, 700ms
     worker B: 150ms, 120ms, 280ms
     worker C:  90ms, 330ms, 450ms
 ~~~
 
-Dãy có jitter chỉ là ví dụ về phân tán thời điểm, không phải kết quả RNG cố định. Cần thêm **rate limiter và concurrency limit** vì tổng số requests vẫn có thể vượt khả năng sink.
+The jittered numbers illustrate time spreading, not fixed RNG outputs. Pair with **rate limiters and concurrency caps** because total request volume may still exceed sink capacity.
 
-### 13.3. Rebalance, stale worker và fencing
+### 13.3. Rebalances, Stale Workers, and Fencing
 
-Khi partition đổi owner, worker cũ có thể đang trong **sleep trước retry**. Nếu worker mới đã được giao partition mà worker cũ tỉnh dậy rồi tiếp tục ghi sink, cả hai có thể phát một effect.
+When partition ownership shifts, an old worker might be **sleeping before a retry**. If the new worker receives the partition while the old worker wakes and writes to the sink, both can emit effects.
 
-Cần:
+Requirements:
 
-1. Cancellation tín hiệu cho worker cũ và **đánh thức** các waits có thể interrupt.
-2. Source partition ownership/epoch rõ ràng.
-3. Sink idempotency hoặc **fencing token** để writer cũ không thể commit ở epoch không hợp lệ.
-4. Restore keyed state/dedup ID trước khi owner mới xử lý.
-5. Chốt committed offsets/checkpoint và output revision nhất quán.
+1. Cancellation signals for old workers, **waking** interruptible waits.
+2. Explicit source partition ownership/epochs.
+3. Sink idempotency or **fencing tokens** so stale writers cannot commit under expired epochs.
+4. Restore keyed state/dedup IDs before the new owner processes records.
+5. Keep committed offsets/checkpoints and output revisions consistent.
 
-`synchronized` trong một JVM không bảo vệ hai JVM chạy ở hai hosts. Jitter **cũng không bảo vệ** race giữa old/new owner.
+`synchronized` inside one JVM does not protect across two JVMs on two hosts. Jitter **also does not protect** against races between old and new owners.
 
-### 13.4. Timeout không có nghĩa worker đã chết
+### 13.4. Timeout Does Not Mean the Worker Died
 
-Một coordinator có thể chưa nhận phản hồi từ worker do network chậm, rồi khởi động **speculative/retry attempt**. Attempt cũ vẫn có thể tiếp tục và ghi sink.
+A coordinator may miss a worker heartbeat due to network lag and launch a **speculative/retry attempt**. The old attempt may keep running and write to the sink.
 
-Với batch output, dùng `(runId, sourcePartitionId, attemptId)` và commit winner. Với streaming, dùng ownership epoch và sink version. Không để cả hai attempts được merge như hai phần nguồn khác nhau.
+In batch outputs, use `(runId, sourcePartitionId, attemptId)` and accept one commit winner. In streaming, use ownership epochs and sink versions. Never merge both attempts as distinct source segments.
 
-### 13.5. Single-writer keyed state có giới hạn
+### 13.5. Limits of Single-Writer Keyed State
 
-Phân hoạch theo `GroupKey` để một worker sở hữu state giúp tránh data race heap tại key, nhưng:
+Partitioning by `GroupKey` so one worker owns each key's state prevents heap data races, yet:
 
-- Hot key vẫn có thể giới hạn throughput.
-- Checkpoint và restore quyết định replay behavior.
-- Khi worker failover, duplicate delivery vẫn có thể xảy ra.
-- Output sang database hoặc API cần idempotency riêng.
-- Timer của window/session cũng phải đi cùng ownership.
+- Hot keys can still bottleneck throughput.
+- Checkpoint and restore govern replay behavior.
+- Duplicate deliveries can still happen on worker failover.
+- Outputs to external databases or APIs still need their own idempotency.
+- Window/session timers must travel with ownership.
 
-Không dùng retry với số attempts rất lớn để giải quyết một hot key không thể song song hóa; cần local combine/two-stage aggregation hoặc thay đổi kiến trúc theo semantics.
+Do not crank up retry counts to mask an unparallelizable hot key; use local combining/two-stage aggregation or architectural redesign matching semantics.
 
-## 14. Retry storm, backpressure, circuit breaker và load shedding
+## 14. Retry Storms, Backpressure, Circuit Breakers, and Load Shedding
 
-### 14.1. Retry làm tăng arrival rate thực tế
+### 14.1. Retries Raise Effective Arrival Rate
 
-Giả sử source có **12000 events/giây**, sink commit bền vững được **9000 events/giây**. Ngay cả khi không retry, backlog tăng:
+Suppose the source emits **12000 events/second** while the sink durably commits **9000 events/second**. Even with zero retries, backlog grows by:
 
 \[
-12000-9000=3000\ \text{events/giây}.
+12000-9000=3000\ \text{events/second}.
 \]
 
-Sau 60 giây:
+After 60 seconds:
 
 \[
 3000\times60=180000\ \text{events}.
 \]
 
-Nếu thêm 20% request retry traffic mà sink vẫn chỉ chịu 9000 requests/giây, độ nghẽn có thể tăng. Không hiểu `retry` là một phương pháp tăng năng lực xử lý.
+Adding 20% retry traffic when the sink already caps at 9000 requests/second worsens congestion. Never treat `retry` as a mechanism for increasing capacity.
 
-### 14.2. Bounded queue và giới hạn by bytes
+### 14.2. Bounded Queues and Byte Limits
 
-Các giới hạn nên thiết lập:
+Establish bounds on:
 
-- Số messages đang chờ retry, **kích thước byte** tối đa và record-size contract.
-- Số concurrent attempts tới mỗi dependency.
-- Tổng bytes in-flight, chunk size và batch writer buffer.
-- Số outstanding HTTP connections và số token trong retry budget.
-- Max source lag và retention safety margin.
-- Deadline theo operation và theo cả run.
+- Queued retry message count, maximum **byte size**, and record-size contracts.
+- Concurrent attempts per dependency.
+- Total in-flight bytes, chunk sizes, and batch writer buffers.
+- Outstanding HTTP connections and tokens in the retry budget.
+- Max source lag and retention safety margins.
+- Operation-level and run-level deadlines.
 
-Một queue giới hạn **10000 records** chưa có giới hạn byte nếu mỗi record có thể 100 MiB. Khi queue đầy, cần **backpressure/pause/durable spool**, không tiếp tục tăng heap vô hạn.
+A queue capped at **10000 records** lacks byte bounds if a single record can be 100 MiB. When queues fill, apply **backpressure/pause/durable spooling**, never growing heap unboundedly.
 
-### 14.3. Circuit breaker và retry có vai trò khác nhau
+### 14.3. Circuit Breakers and Retries Play Different Roles
 
-**Retry** giải quyết một vài lỗi tạm của một operation.
+**Retries** handle isolated transient failures of one operation.
 
-**Circuit breaker** quan sát lỗi gần đây; khi dependency suy giảm rõ, nó có thể **open** để không tiếp tục tạo calls trong một khoảng; khi **half-open**, chỉ cho một số probe có kiểm soát.
+**Circuit breakers** track recent failure rates; when a dependency degrades, the breaker **opens** to stop calls temporarily; when **half-open**, it permits controlled probes.
 
-**Rate limiter** giữ request rate theo quota.
+**Rate limiters** keep request rates within quota.
 
-**Bulkhead/concurrency limiter** không để một dependency chậm chiếm hết threads/connections của pipeline.
+**Bulkheads/concurrency limiters** stop a slow dependency from draining all pipeline threads/connections.
 
-Một kiến trúc thường phối hợp:
+A coordinated architecture typically chains:
 
 ~~~mermaid
 flowchart LR
@@ -1358,66 +1358,66 @@ flowchart LR
     O -->|Permanent/exhausted| E["Defer/quarantine/alert policy"]
 ~~~
 
-Nếu circuit đã open, **không** nên để 100000 operations mỗi cái tự schedule một vòng retry trong heap cho tới khi circuit đóng. Có thể fail/defer sớm, đặt vào durable backlog và điều tiết tốc độ thử lại.
+When the circuit opens, **do not** let 100,000 operations each schedule busy retry loops in memory until the circuit closes. Fail/defer early, persist to a durable backlog, and pace recovery.
 
-### 14.4. Retry budget theo token
+### 14.4. Token-Based Retry Budgets
 
-Một ví dụ chính sách định lượng:
+An illustrative quantitative policy:
 
 ~~~text
-Trong cửa sổ 60 giây:
-    Cho tối đa 10000 requests lần đầu
-    Cấp ngân sách tối đa 1000 retry requests
+In a 60-second window:
+    Allow up to 10000 initial requests
+    Grant a budget of at most 1000 retry requests
 
-Mỗi lần retry cần lấy một retry token.
-Khi hết token:
+Every retry must acquire one retry token.
+When tokens run out:
     stop(RETRY_BUDGET)
-    hoặc defer qua durable queue theo hợp đồng.
+    or defer via durable queue per contract.
 ~~~
 
-Đây là **chính sách giả định** để minh họa. Token refill/cấp quota thực tế phải tương thích throughput, SLA và thống kê lỗi, có thể per-endpoint/tenant/region. Budget dùng chung nhiều workers cần chia hoặc điều phối thực sự, không chỉ mỗi worker nghĩ mình có toàn bộ 1000 tokens.
+This is a **hypothetical policy** for illustration. Real refill rates and quotas must match throughput, SLAs, and failure profiles—often per endpoint/tenant/region. Budgets shared across workers require genuine distributed coordination or partitioning rather than each worker assuming it owns all 1,000 tokens.
 
-### 14.5. Load shedding phải tôn trọng nghiệp vụ
+### 14.5. Load Shedding Must Respect Business Rules
 
-Có thể drop hoặc sample **metric/log debug không quan trọng** khi hệ overload theo policy, nhưng **không âm thầm làm mất giao dịch CAPTURED hợp lệ**.
+Non-critical **metrics/debug logs** may be dropped or sampled under overload per policy, yet **valid CAPTURED transactions must never be silently dropped**.
 
-Nếu phải từ chối input do quá tải, cần:
+If intake must be rejected under overload:
 
-- Phát tín hiệu retryable hoặc không nhận ACK một cách đúng contract.
-- Giữ input trong durable source đủ retention.
-- Báo trạng thái pending/backlog, không tuyên bố đã xử lý.
-- Có cảnh báo, kế hoạch phục hồi và reconciliation sau khi dependency ổn định.
+- Signal retryability or withhold ACKs per contract.
+- Keep inputs in a durable source with adequate retention.
+- Report pending/backlog status instead of claiming processed.
+- Maintain alerts, recovery plans, and post-incident reconciliation.
 
-Một hệ có backpressure đúng vẫn có thể chậm tạm thời; thước đo quan trọng là **không mất dữ liệu**, không tạo tải vô hạn và **khôi phục backlog trong SLA**.
+A backpressured system slows down temporarily; the key measure is **zero data loss**, bounded load, and **draining backlog within SLA**.
 
-## 15. Observability và cấu hình chính sách
+## 15. Observability and Policy Configuration
 
-### 15.1. Metric cần có
+### 15.1. Essential Metrics
 
-| Metric/metadata | Ý nghĩa | Dấu hiệu bất thường |
+| Metric/metadata | Meaning | Anomaly Signal |
 | --- | --- | --- |
-| `attempts_total` | Số calls thật tới dependency | Tăng không tương ứng input |
-| `retry_attempts_total` | Calls sau lần đầu | Retry storm |
-| `operations_succeeded` | Logical operations thành công | Tỷ lệ giảm |
-| `operations_non_retryable` | Lỗi vĩnh viễn | Schema/auth/contract |
-| `operations_attempt_exhausted` | Chạm maxAttempts | Dependency lỗi kéo dài |
-| `operations_deadline_exceeded` | Hết time budget | SLA/timeout không phù hợp |
-| `retry_delay_ms` | Delay thực tế và phân bố | Jitter bị đồng bộ/cấu hình lệch |
-| `retry_after_ms` | Chỉ dẫn server | API đang throttle |
-| `429_rate`, `503_rate` | Dependency congestion | Rate/breaker |
-| `circuit_state`, `retry_budget_remaining` | Mức bảo vệ tải | Open thường xuyên, hết token |
-| `inflight_calls`, `queue_bytes` | Concurrency/backpressure | Dần tới giới hạn |
-| `source_lag`, `oldest_offset_age` | Khả năng còn replay trong retention | Nguy cơ mất do hết hạn |
-| `checkpoint_duration`, `restore_count` | Phục hồi state | Chậm/hỏng |
-| `dedup_hits`, `id_conflicts` | Duplicate và conflict | Double-apply risk |
-| `sink_commit_latency` | Thời gian commit bền vững | Timeout sau commit |
-| `reconciliation_mismatch` | Sai count/sum theo key | KPI sai dù handler không lỗi |
+| `attempts_total` | Real calls sent to dependency | Grows disproportionately to input |
+| `retry_attempts_total` | Calls beyond initial attempt | Retry storm |
+| `operations_succeeded` | Logical operations succeeded | Drop in success ratio |
+| `operations_non_retryable` | Permanent errors | Schema/auth/contract break |
+| `operations_attempt_exhausted` | Hit maxAttempts | Prolonged dependency outage |
+| `operations_deadline_exceeded` | Out of time budget | SLA/timeout mismatch |
+| `retry_delay_ms` | Actual waits and distribution | Synchronized jitter / misconfig |
+| `retry_after_ms` | Server guidance | API actively throttling |
+| `429_rate`, `503_rate` | Dependency congestion | Rate limit / circuit breaker |
+| `circuit_state`, `retry_budget_remaining` | Load protection state | Frequent opens, exhausted tokens |
+| `inflight_calls`, `queue_bytes` | Concurrency/backpressure | Approaching limits |
+| `source_lag`, `oldest_offset_age` | Replayability headroom | Risk of retention expiry |
+| `checkpoint_duration`, `restore_count` | State recovery | Slow or failing restores |
+| `dedup_hits`, `id_conflicts` | Duplicates and conflicts | Double-apply risk |
+| `sink_commit_latency` | Durable commit latency | Post-commit timeouts |
+| `reconciliation_mismatch` | Count/sum errors per key | Wrong KPIs despite quiet handler |
 
-Không dùng metric **số attempts** làm KPI số giao dịch hợp lệ. Với 5 events, 7 attempts vẫn có thể đúng nếu accepted unique=5.
+Never use **attempt counts** as the KPI for valid transactions. For 5 events, 7 attempts is still correct if accepted unique=5.
 
-### 15.2. Log và trace cần phân biệt operation với attempt
+### 15.2. Logs and Traces Must Separate Operation from Attempt
 
-Nên ghi theo structured metadata:
+Emit structured metadata:
 
 ~~~text
 traceId=...
@@ -1435,13 +1435,13 @@ decision=RETRY
 outputRevision=R42
 ~~~
 
-**Không** ghi nguyên token, thông tin thanh toán hay payload định danh không cần thiết. Dùng masking, namespace bảo vệ và quyền truy cập log.
+**Never** log raw tokens, payment details, or unnecessary identifying payloads. Apply masking, protected namespaces, and log access controls.
 
-Khi theo dõi nhiều tiers, cần phân biệt **logical operation ID** với **attempt ID**. Nếu mỗi retry tạo một trace hoàn toàn không liên quan, rất khó phát hiện một operation đã bắn 20 calls.
+Across tiers, separate **logical operation ID** from **attempt ID**. If each retry spawns an unrelated trace, spotting an operation firing 20 calls becomes nearly impossible.
 
-### 15.3. Cấu hình cần mô tả đủ nghĩa
+### 15.3. Configuration Must Express Full Semantics
 
-Một policy mẫu có thể là:
+Sample policy config:
 
 ~~~yaml
 retry:
@@ -1462,241 +1462,241 @@ retry:
   exhaustedAction: durableDeferredRetryOrFail
 ~~~
 
-Đây là **ví dụ cấu hình**, không phải schema của một framework cụ thể. Cần có config validation:
+This is an **example configuration**, not a specific library's schema. Enforce config validation:
 
 - `maxAttempts≥1`; `baseMs>0`; `capMs≥baseMs`.
-- `maxElapsedMs` không vượt SLA/parent deadline.
-- `perAttemptTimeout` không dài hơn remaining budget.
-- Không bật retry cho operations không idempotent mà không có điều kiện bảo vệ.
-- Retry-After vượt budget dẫn tới defer/stop, không im lặng bỏ minimum.
-- Đổi policy có version và kiểm thử canary theo dependency.
-- Không áp dụng policy chung cho auth 401, schema 400 và timeout unknown commit.
+- `maxElapsedMs` does not exceed SLA/parent deadline.
+- `perAttemptTimeout` never exceeds remaining budget.
+- Never enable retries for non-idempotent operations without safeguards.
+- `Retry-After` exceeding budget triggers defer/stop rather than silently ignoring the minimum.
+- Version policy changes and canary-test per dependency.
+- Never share one blanket policy across 401 auth errors, 400 schema errors, and unknown-commit timeouts.
 
-### 15.4. Cảnh báo phải đo cả liveness và correctness
+### 15.4. Alerts Must Cover Both Liveness and Correctness
 
-Hai cảnh báo khác nhau:
+Two distinct alert classes:
 
-- **Liveness:** retry exhausted cao, p99 latency tăng, source lag dài, breaker open liên tục, retention sắp hết.
-- **Correctness:** dedup conflict, output duplicate IDs, count/sum lệch oracle, stale revision, checkpoint mismatch, source partition chưa commit nhưng output đã publish.
+- **Liveness:** high exhausted retries, spiking p99 latency, growing source lag, circuit continuously open, nearing retention expiry.
+- **Correctness:** dedup conflicts, duplicate output IDs, count/sum mismatches vs. oracle, stale revisions, checkpoint mismatches, or outputs published before source partitions committed.
 
-Một pipeline có thể đạt throughput cao nhưng sai tiền do replay; ngược lại một pipeline có thể đúng từng event nhưng quá chậm khiến source bị xóa trước khi kịp xử lý. Cần theo dõi **cả hai loại**.
+A pipeline can boast high throughput while miscounting money on replays; conversely, it can process every event accurately yet run too slowly and lose source data to retention expiry. Monitor **both**.
 
-## 16. Ma trận kiểm thử và bất biến
+## 16. Test Matrix and Invariants
 
-### 16.1. Bất biến của một retry policy
+### 16.1. Invariants of a Retry Policy
 
-**Bất biến 1 — Số attempt hữu hạn.**
+**Invariant 1 — Bounded attempts.**
 
 \[
 1\le attempts\le maxAttempts.
 \]
 
-Nếu một operation bị cancellation trước lần gọi đầu, có thể có **0 attempts**; phải biểu diễn riêng trạng thái đó trong contract thực tế. Java demo ở mục 10 bắt đầu ít nhất một attempt khi không bị interrupt.
+If cancelled before the first call, **0 attempts** is possible; represent that state explicitly in real contracts. The Java demo in Section 10 starts at least one attempt unless interrupted.
 
-**Bất biến 2 — Không sleep sau thành công hoặc lỗi permanent.** Một response 200/400 không sinh thêm retry trong classifier của ví dụ.
+**Invariant 2 — No sleep after success or permanent error.** A 200/400 response triggers zero additional retries under the example's classifier.
 
-**Bất biến 3 — Không vượt số retry tối đa.** Với `maxAttempts=4`, tối đa **3 sleeps/retry requests**.
+**Invariant 3 — Never exceed max retries.** With `maxAttempts=4`, at most **3 sleeps/retry calls** occur.
 
-**Bất biến 4 — Jitter nằm trong miền.** Với full jitter và cap D, `0≤W≤D`.
+**Invariant 4 — Jitter stays in bounds.** For full jitter and cap D, `0≤W≤D`.
 
-**Bất biến 5 — Retry-After minimum.** Nếu server yêu cầu chờ tối thiểu S, mọi retry được tiến hành phải đáp ứng `wait≥S` hoặc phải defer/stop.
+**Invariant 5 — Retry-After minimum.** When the server mandates minimum wait S, any executed retry must satisfy `wait≥S` or else defer/stop.
 
-**Bất biến 6 — Deadline không bị bỏ qua.** Không chủ động sleep vượt remaining operation budget rồi tự gửi lần tiếp theo. Production còn phải bao gồm duration request và thời gian scheduling.
+**Invariant 6 — Deadlines respected.** Never intentionally sleep past remaining operation budget and then send another attempt. Production must include request duration and scheduling overhead.
 
-**Bất biến 7 — Identity ổn định.** Mọi attempt cho cùng logical operation có cùng idempotency key và canonical request semantics.
+**Invariant 7 — Stable identity.** Every attempt for the same logical operation carries identical idempotency key and canonical request semantics.
 
-**Bất biến 8 — Không nhân effect.** Một CAPTURED phân biệt góp vào aggregate đúng một lần, dù có nhiều delivery/attempt.
+**Invariant 8 — No effect duplication.** Each distinct CAPTURED event contributes once to aggregates regardless of deliveries/attempts.
 
-**Bất biến 9 — Không commit source quá sớm.** Không ACK/advance checkpoint vượt event chưa có kết quả bền vững hoặc tuyến lỗi bền vững được phê duyệt.
+**Invariant 9 — No premature source commits.** Never ACK/advance checkpoints past events lacking durable outcomes or approved durable error routes.
 
-**Bất biến 10 — Không mất dữ liệu khi exhausted.** Event đang pending vẫn có thể replay/defer hoặc được chuyển tuyến lỗi theo contract, không bị nuốt im lặng.
+**Invariant 10 — Zero data loss on exhaustion.** Pending events remain replayable/deferred or routed per contract, never silently dropped.
 
-**Bất biến 11 — Rule/time/partition ổn định khi replay.** Cùng event không tự đổi GroupKey vì retry tới vào phút khác.
+**Invariant 11 — Replay-stable rules, time, and partitions.** Events never change GroupKeys just because retries ran in a later minute.
 
-**Bất biến 12 — Không cộng partials trùng.** Hai task attempts cho cùng source partition không cùng được reducer chấp nhận.
+**Invariant 12 — No duplicate partial merges.** Two task attempts for the same source partition are never both accepted by the reducer.
 
-**Bất biến 13 — Bound resources.** Queue, in-flight bytes, connections, retry rate và state bytes có ngân sách rõ.
+**Invariant 13 — Bounded resources.** Queues, in-flight bytes, connections, retry rates, and state bytes all have explicit caps.
 
-### 16.2. Ma trận kiểm thử
+### 16.2. Test Matrix
 
-| Tình huống | Kỳ vọng | Lỗi cần phát hiện |
+| Scenario | Expected Outcome | Bug Detected |
 | --- | --- | --- |
-| 503, 503, 200 | 3 attempts, delay có jitter, cuối SUCCESS | Retry quá ít/quá nhiều |
-| 400 schema sai | 1 attempt, NON_RETRYABLE | Vòng retry vô ích |
-| 429 với Retry-After 700ms | Không thử trước 700ms | Jitter vi phạm server minimum |
-| 429 với Retry-After > deadline | DEFER/DEADLINE, không sleep vượt | Chờ quá SLA |
-| 503 không hồi phục, maxAttempts=4 | Dừng sau 4 attempts | Vòng vô hạn |
-| Cùng một lỗi retry có jitter ngẫu nhiên | Delays trong miền và phân tán | Dùng cùng fixed seed cho mọi worker |
-| Base/cap rất lớn | Không overflow/số âm | Nhân exponential thiếu guard |
-| Thread bị interrupt lúc sleep | Dừng/propagate interruption | Nuốt cancellation |
-| Parent request hết deadline | Không gửi request mới | Retry độc lập vượt parent SLA |
-| Client timeout sau sink commit | Retry cùng ID, một effect | Double write |
-| Same ID payload khác | Conflict theo contract | Bỏ âm thầm hoặc cộng hai |
-| Hai workers cùng retry eventId | Unique key/transaction bảo vệ | Race check-then-act |
-| Crash sau dedup marker trước aggregate | Không mất contribution | Marker/total lệch |
-| Crash sau sink trước offset commit | Replay idempotent | Double-apply |
-| Retry nguyên micro-batch | Không nhân tổng | Partial checkpoint sai |
-| Hai task attempts cùng file partition | Một commit winner | Merge hai partials |
-| Source offset 12 xong, 11 chưa xong | Không commit vượt lỗ hổng | Bỏ sót 11 |
-| 429 nhiều workers đồng thời | Có rate/concurrency cap và jitter | Thundering herd |
-| Retry budget cấp service hết | Dừng/defer | Retry amplification |
-| Breaker open | Không tiếp tục bắn requests | Quá tải dependency |
-| Source retention gần hết | Alert và archive/backfill | Mất record không thể replay |
-| Permanent poison record | Quarantine có metadata | Retry vô hạn |
-| Event time 10:00, retry lúc 10:06 | Vẫn ở window 10:00 | Sai processing-time |
-| Business rev2 thay rev1 | Rút before/cộng after đúng | Cộng cả hai snapshot |
-| Lỗi join dimension 503 | Retry có hạn và cùng version | Data drift |
-| Kết quả tất cả attempts thành công | Accepted unique/sum vẫn đúng | Dùng attempts làm count |
+| 503, 503, 200 | 3 attempts, jittered delays, ends SUCCESS | Too few/many retries |
+| 400 invalid schema | 1 attempt, NON_RETRYABLE | Wasteful retry loop |
+| 429 with Retry-After 700ms | No attempt before 700ms | Jitter violates server minimum |
+| 429 with Retry-After > deadline | DEFER/DEADLINE, no excess sleep | Waiting past SLA |
+| Unrecoverable 503, maxAttempts=4 | Stops after 4 attempts | Infinite loop |
+| Same error retried with random jitter | Delays in range and spread out | Shared fixed seed across workers |
+| Huge base/cap | No overflow or negative values | Unchecked exponential math |
+| Thread interrupted during sleep | Stops/propagates interruption | Swallowed cancellation |
+| Parent request deadline expires | No new calls sent | Inner retry outlives parent SLA |
+| Client timeout after sink commit | Retry same ID, one effect | Double write |
+| Same ID, differing payload | Conflict per contract | Silent drop or double sum |
+| Two workers retry same eventId | Unique key/transaction guards | Check-then-act race |
+| Crash after dedup marker before aggregate | No lost contribution | Marker/total divergence |
+| Crash after sink before offset commit | Idempotent replay | Double-apply |
+| Whole micro-batch retry | Totals unchanged | Broken partial checkpoint |
+| Two task attempts on same file partition | Single commit winner | Merging two partials |
+| Offset 12 done, 11 pending | Checkpoint stops before gap | Skipping 11 |
+| Simultaneous 429 across workers | Rate/concurrency caps and jitter | Thundering herd |
+| Service retry budget exhausted | Stop/defer | Retry amplification |
+| Breaker open | Stops firing calls | Dependency overload |
+| Source retention near expiry | Alert and archive/backfill | Lost unreplayable records |
+| Permanent poison record | Quarantined with metadata | Infinite retries |
+| Event time 10:00, retried at 10:06 | Remains in 10:00 window | Wrong processing-time shift |
+| Business rev2 replaces rev1 | Retracts before / adds after | Summing both snapshots |
+| 503 during dimension join | Bounded retry with pinned version | Data drift |
+| After all attempts succeed | Accepted unique/sum stay accurate | Counting attempts as KPI |
 
-### 16.3. Kiểm thử xác định thay vì dựa vào sleep thật
+### 16.3. Deterministic Testing Instead of Real Sleeps
 
-Test logic nên inject:
+Logic tests should inject:
 
-- Một **fake clock/sleeper** để không chờ wall time.
-- Một **fixed random source** để tính đúng delay mong đợi.
-- Một **scripted dependency** phát status theo kịch bản.
-- Một **idempotent fake sink** để tạo commit-then-error.
-- Một **cancellation flag/interrupt** để kiểm tra stop semantics.
-- Một **failure injector** tại các điểm trước/giữa/sau write, checkpoint và ACK.
+- A **fake clock/sleeper** to avoid real wall-clock waits.
+- A **fixed fraction source** to assert exact expected delays.
+- A **scripted dependency** emitting scripted statuses.
+- An **idempotent fake sink** simulating commit-then-error.
+- A **cancellation flag/interrupt** to test stop semantics.
+- A **failure injector** before/between/after writes, checkpoints, and ACKs.
 
-Kiểm thử với clock thật cũng cần, nhưng nên để trong **integration/performance testing**, nơi chấp nhận độ trễ scheduling và timeouts. Không viết unit test giả định `Thread.sleep(100)` chắc chắn trả về sau đúng 100ms đến từng mili giây.
+Real-clock tests are still valuable in **integration/performance suites** where scheduling jitter and real timeouts are expected. Never write unit tests assuming `Thread.sleep(100)` wakes at exactly 100ms.
 
-### 16.4. Test end-to-end có tiêm lỗi
+### 16.4. End-to-End Fault-Injection Test
 
-1. Pin **source cut S1** và schema/rule/reference versions.
-2. Tạo **oracle tuần tự** từ canonical events, tính count/sum theo GroupKey.
-3. Chạy pipeline không lỗi, so output.
-4. Inject lỗi 503 tạm tại sink; xác nhận số attempts, delay và cuối cùng success.
-5. Inject 400 permanent; xác nhận fail nhanh/quarantine, không ACK nhầm như success.
-6. Inject timeout **sau khi sink commit**; xác nhận replay cùng ID không nhân effect.
-7. Inject crash **sau ghi idempotency marker nhưng trước aggregate**, xác nhận transaction rollback/recovery.
-8. Inject crash sau output nhưng trước source checkpoint, xác nhận replay an toàn.
-9. Thay đổi chunk size, micro-batch size, số workers và skew; kết quả cuối phải khớp oracle.
-10. Inject 429 với Retry-After > deadline, circuit open và retry budget exhausted.
-11. Thử old/new owner khi rebalance, stale worker bị fencing.
-12. Đo throughput, p99 latency, queue/state bytes, source lag, retry rate và recovery duration; chỉ publish khi đối soát thành công.
+1. Pin **source cut S1** and schema/rule/reference versions.
+2. Build a **sequential oracle** over canonical events, computing per-GroupKey counts/sums.
+3. Run the fault-free pipeline and verify output.
+4. Inject transient 503s at the sink; verify attempts, delays, and eventual success.
+5. Inject permanent 400s; verify fast failure/quarantine without false success ACKs.
+6. Inject **post-commit timeouts**; verify same-ID replay produces no duplicate effects.
+7. Inject crashes **after writing idempotency marker yet before aggregate**, verifying rollback/recovery.
+8. Inject crashes after output yet before source checkpoint, verifying safe replay.
+9. Vary chunk sizes, micro-batch sizes, worker counts, and skew; final output must match the oracle.
+10. Inject 429 with Retry-After > deadline, open circuits, and exhausted retry budgets.
+11. Test old/new owners across rebalances, ensuring stale workers are fenced.
+12. Measure throughput, p99 latency, queue/state bytes, source lag, retry rate, and recovery duration; publish only after reconciliation passes.
 
-## 17. Bài tập vận dụng
+## 17. Practice Exercises
 
-**Bài 1 — Số lần thử.** Với `maxAttempts=4`, tối đa có bao nhiêu retries và sleeps sau lỗi?
+**Exercise 1 — Attempt count.** With `maxAttempts=4`, what is the maximum number of retries and post-failure sleeps?
 
-**Đáp án:** **3 retries** và tối đa 3 sleeps; attempt đầu được tính trong 4 attempts.
+**Answer:** **3 retries** and at most 3 sleeps; the initial attempt counts toward the 4 attempts.
 
-**Bài 2 — Backoff.** Base 200ms, multiplier 2, cap 1600ms. Dãy độ trễ chưa jitter của sáu lần thất bại liên tiếp?
+**Exercise 2 — Backoff.** Base 200ms, multiplier 2, cap 1600ms. What is the unjittered delay sequence for six consecutive failures?
 
-**Đáp án:** **200, 400, 800, 1600, 1600, 1600ms**. Nhưng chỉ dùng các khoản đợi có attempt tiếp theo trong budget.
+**Answer:** **200, 400, 800, 1600, 1600, 1600ms**. Only wait intervals that precede an allowed next attempt within budget are executed.
 
-**Bài 3 — Full jitter.** Với `D=800ms` và random fraction `u=0.25`, delay xấp xỉ bao nhiêu?
+**Exercise 3 — Full jitter.** Given `D=800ms` and random fraction `u=0.25`, approximately what is the delay?
 
-**Đáp án:** Theo công thức integer `floor(0.25×801)` là **200ms**.
+**Answer:** By the integer formula `floor(0.25×801)`, it is **200ms**.
 
-**Bài 4 — Không jitter.** Vì sao 1000 workers cùng exponential backoff cố định có thể vẫn tạo spike?
+**Exercise 4 — No jitter.** Why can 1,000 workers sharing identical fixed exponential backoff still cause spikes?
 
-**Đáp án:** Nếu cùng fail một lúc, chúng sẽ **đồng bộ thời điểm retry**. Jitter rải các attempts trong miền cho phép.
+**Answer:** Failing together **synchronizes their retry timestamps**. Jitter scatters attempts across the allowed interval.
 
-**Bài 5 — Retry-After.** Server yêu cầu tối thiểu 900ms, full jitter cho 120ms. Có được thử sau 120ms không?
+**Exercise 5 — Retry-After.** The server requires at least 900ms, while full jitter chooses 120ms. Can we retry after 120ms?
 
-**Đáp án:** Không nếu tôn trọng server minimum. Chờ ít nhất **900ms** hoặc dừng/defer nếu không đủ deadline.
+**Answer:** No, if honoring the server minimum. Wait at least **900ms**, or stop/defer if the deadline cannot accommodate it.
 
-**Bài 6 — Deadline.** Operation còn 500ms nhưng server yêu cầu `Retry-After=3s`. Quyết định hợp lý?
+**Exercise 6 — Deadline.** An operation has 500ms remaining while the server returns `Retry-After=3s`. What is the right decision?
 
-**Đáp án:** **Không retry tại operation hiện tại**; trả stop/defer và giữ dữ liệu trên durable source/retry queue nếu nghiệp vụ yêu cầu.
+**Answer:** **Stop retrying within the current operation**; return stop/defer and keep data on a durable source/retry queue if business rules require it.
 
-**Bài 7 — Retryable 400?** JSON thiếu field bắt buộc, endpoint trả 400. Thử thêm 10 lần có ích không?
+**Exercise 7 — Retryable 400?** JSON lacks a required field and the endpoint returns 400. Will trying 10 more times help?
 
-**Đáp án:** Không nếu payload/contract không đổi. Validate/quarantine và sửa nguồn.
+**Answer:** No, if payload and contract stay unchanged. Validate/quarantine and fix the source.
 
-**Bài 8 — Kết quả không rõ.** Client POST thành công ở server rồi timeout trước khi nhận response. Retry bằng UUID mới có an toàn không?
+**Exercise 8 — Ambiguous outcome.** Client POST succeeded on the server, then timed out before receiving the response. Is retrying with a new UUID safe?
 
-**Đáp án:** Không. Phải giữ **stable operation ID**, dùng server-side idempotency/query trạng thái hoặc reconciliation.
+**Answer:** No. Preserve the **stable operation ID**, using server-side idempotency, status lookup, or reconciliation.
 
-**Bài 9 — Tính sum.** Tập mẫu có 4 CAPTURED tổng 240000 VND. E03 +70000 bị áp dụng hai lần do retry. Tổng sai?
+**Exercise 9 — Summing.** A dataset has 4 CAPTURED events totaling 240000 VND. E03 (+70000) applies twice due to retry. What is the wrong sum?
 
-**Đáp án:** **310000 VND**.
+**Answer:** **310000 VND**.
 
-**Bài 10 — Khác biệt count.** Một operation được gọi 3 attempts nhưng chỉ có 1 eventId hợp lệ. KPI giao dịch cần đếm 3 hay 1?
+**Exercise 10 — Count distinction.** One operation ran 3 attempts for 1 valid eventId. Should the business transaction KPI count 3 or 1?
 
-**Đáp án:** **1**, nếu effect/ledger hợp đồng là một sự kiện phân biệt; attempts là metric vận hành.
+**Answer:** **1**, if the ledger contract counts distinct events; attempts are an operational metric.
 
-**Bài 11 — Retry amplification.** Scheduler, worker và HTTP client đều max 3 attempts. Upper-bound ví dụ của downstream calls?
+**Exercise 11 — Retry amplification.** Scheduler, worker, and HTTP client each allow max 3 attempts. What is the illustrative upper bound on downstream calls?
 
-**Đáp án:** Có thể tới **27 calls** cho một logical operation trong tình huống retry lồng nhau; cần phân bổ tầng retry/budget.
+**Answer:** Up to **27 calls** for one logical operation under nested retries; assign retry ownership and shared budgets.
 
-**Bài 12 — Commit source.** Offset 12 đã ghi sink, offset 11 chưa. Commit một position nói rằng mọi offset đến 12 đã xong có an toàn không?
+**Exercise 12 — Source commit.** Offset 12 committed to the sink, while offset 11 did not. Is committing a position claiming everything through 12 finished safe?
 
-**Đáp án:** Không; phải giữ mốc liên tục hoặc dùng checkpoint/ack protocol đúng của engine.
+**Answer:** No; maintain contiguous progress or follow the engine's proper checkpoint/ack protocol.
 
-**Bài 13 — DLQ.** Sau khi retry exhausted, bản ghi CAPTURED vẫn hợp lệ nhưng sink 503 nhiều giờ. Có thể bỏ và ACK như đã thu tiền không?
+**Exercise 13 — DLQ.** After retries exhaust, a CAPTURED record remains valid while the sink stays 503 for hours. Can it be dropped and ACKed as revenue collected?
 
-**Đáp án:** Không. Giữ durable retry/source chưa ACK hoặc tuyến lỗi được phê duyệt kèm reconciliation; không công bố KPI đã đủ.
+**Answer:** No. Retain in durable retry/un-ACKed source or approved error route with reconciliation; never publish KPIs as complete.
 
-**Bài 14 — Worker rebalance.** Worker cũ đang sleep trước retry, worker mới đã sở hữu key. Nguy cơ?
+**Exercise 14 — Worker rebalance.** An old worker sleeps before retrying while a new worker owns the key. What is the risk?
 
-**Đáp án:** Hai writers có thể cùng ghi. Cần cancellation, fencing/epoch, checkpoint và sink idempotency.
+**Answer:** Two writers may commit concurrently. Require cancellation, fencing/epochs, checkpoints, and sink idempotency.
 
-**Bài 15 — Per-attempt timeout.** Mỗi attempt timeout 10 giây, max 5 attempts, còn deadline tổng 20 giây. Có thể luôn thực hiện đủ 5 attempts không?
+**Exercise 15 — Per-attempt timeout.** Each attempt times out at 10s, max 5 attempts, with 20s overall deadline. Can all 5 attempts always execute?
 
-**Đáp án:** Không. Tổng deadline phải giới hạn cả các calls và sleep; dừng khi không còn thời gian cho attempt tiếp theo.
+**Answer:** No. The overall deadline bounds both calls and waits; stop when insufficient time remains for another attempt.
 
-**Bài 16 — Window.** E03 xảy ra lúc 10:00 nhưng retry lúc 10:06. Nếu báo cáo theo event time, group nào đúng?
+**Exercise 16 — Windows.** E03 occurred at 10:00 yet retried at 10:06. Under event-time reporting, which group is right?
 
-**Đáp án:** **10:00**, không phải 10:06; retry không làm đổi thời gian nghiệp vụ.
+**Answer:** **10:00**, not 10:06; retries never alter business event time.
 
-**Bài 17 — Retry budget.** Mỗi request đều được retry tối đa 4 attempts nhưng sink đã quá tải. Vì sao vẫn cần retry budget toàn service?
+**Exercise 17 — Retry budget.** Every request caps at 4 attempts, yet the sink is already overloaded. Why is a service-wide retry budget still needed?
 
-**Đáp án:** Giới hạn trên từng operation không chặn được **tổng tải** từ hàng nghìn operations cùng retry. Budget/breaker/rate limiter bảo vệ dependency.
+**Answer:** Per-operation limits do not cap **aggregate load** across thousands of concurrent retries. Budgets/breakers/rate limiters protect the dependency.
 
-**Bài 18 — Business revision.** Payment P1 rev1=100000, rev2=80000 là snapshot thay thế. Retry rev2 có được cộng thêm 80000 lần nữa không?
+**Exercise 18 — Business revision.** Payment P1 rev1=100000, rev2=80000 as a replacement snapshot. Does retrying rev2 add another 80000?
 
-**Đáp án:** Không. Áp dụng đúng revision một lần, rút before/cộng after nếu cần và chặn replay cùng revision.
+**Answer:** No. Apply each revision once, retracting before / adding after as needed and blocking replays of the same revision.
 
-**Bài 19 — Average.** Retry cả một chunk mà reducer merge cả partial attempt cũ và mới. Điều gì sai?
+**Exercise 19 — Averages.** Retrying a chunk causes the reducer to merge both old and new attempt partials. What breaks?
 
-**Đáp án:** Double contribution; count/sum và cả average có thể sai. Chọn một **commit winner** cho mỗi source partition/run hoặc có idempotent merge protocol.
+**Answer:** Double contribution; counts, sums, and averages corrupt. Pick one **commit winner** per source partition/run or enforce an idempotent merge protocol.
 
-**Bài 20 — Quan sát.** Chỉ nhìn tỷ lệ HTTP 200 cuối cùng có đủ chứng minh retry thành công không?
+**Exercise 20 — Observability.** Is looking only at final HTTP 200 rates enough to prove retries succeeded?
 
-**Đáp án:** Không. Cần số attempts, deadline, retry storm, source lag và **reconciliation theo eventId/GroupKey** để bảo đảm đúng dữ liệu.
+**Answer:** No. Track attempt counts, deadlines, retry storms, source lag, and **reconciliation by eventId/GroupKey** to guarantee data accuracy.
 
-## 18. Checklist triển khai và tổng kết
+## 18. Implementation Checklist and Summary
 
-### 18.1. Checklist trước khi bật retry
+### 18.1. Checklist Before Enabling Retries
 
-1. **Operation nào?** Đọc thuần, lookup, upsert, append, transaction hay external side effect?
-2. **Lỗi nào retryable?** Status/exception classifier dựa trên endpoint contract, có phân biệt permanent/ambiguous không?
-3. **Idempotency key là gì?** Stable eventId, business operation ID, payment revision hay change ID? Có sống qua restarts không?
-4. **Giới hạn attempts?** Có nói rõ lần đầu được tính trong maxAttempts và khi exhausted đi đâu không?
-5. **Deadline tổng?** Có dùng monotonic elapsed, timeout từng lần và parent deadline không?
-6. **Backoff formula?** Base, multiplier, cap và jitter algorithm đã mô tả chính xác chưa?
-7. **Random?** Production không dùng cùng fixed seed tạo lịch đồng bộ cho mọi workers?
-8. **Retry-After?** Có parse đúng, tôn trọng minimum và dừng/defer khi vượt budget không?
-9. **Cancellation?** Có propagate interruption và ngừng stale workers sau rebalance không?
-10. **Retry budget?** Có giới hạn cấp service/tenant/endpoint và tránh retry nested amplification không?
-11. **Load protection?** Có rate limiter, circuit breaker, concurrency caps và bounded queues không?
-12. **Source progress?** ACK/offset/checkpoint chỉ đi sau durable result hoặc error-route commit đúng contract?
-13. **State?** Dedup ledger, keyed aggregates, timers và window state sống qua retry/failover không?
-14. **Sink?** Ghi effect có transaction/upsert/unique key và xử lý timeout-after-commit không?
-15. **Batch attempts?** Mỗi source partition/run chỉ có một committed result, không merge trùng partial?
-16. **Business correction?** Phân biệt duplicate delivery với UPDATE/DELETE/revision?
-17. **Retention?** Source log, dedup IDs, output ledger và retry queue giữ đủ horizon?
-18. **Poison records?** Có quarantine/DLQ, metadata lỗi và quy trình reprocess thay vì retry vô hạn?
-19. **Observability?** Có stop reasons, latency, retry budget, source lag, sink commit và reconciliation mismatch?
-20. **Failure injection?** Đã kiểm thử các điểm trước/sau effect, ACK, timeout, deadline, breaker và rebalance chưa?
+1. **Which operation?** Pure read, lookup, upsert, append, transaction, or external side effect?
+2. **Which failures are retryable?** Status/exception classifier tied to endpoint contract, separating permanent and ambiguous?
+3. **What is the idempotency key?** Stable eventId, business operation ID, payment revision, or change ID? Does it survive restarts?
+4. **Attempt limit?** Is the first call explicitly counted in `maxAttempts`, and where do exhausted items go?
+5. **Overall deadline?** Uses monotonic elapsed time, per-attempt timeouts, and parent deadlines?
+6. **Backoff formula?** Are base, multiplier, cap, and jitter algorithm explicitly defined?
+7. **Randomness?** Production avoids shared fixed seeds that synchronize workers?
+8. **Retry-After?** Parsed safely, honors server minimums, and stops/defers when over budget?
+9. **Cancellation?** Propagates interruptions and stops stale workers after rebalances?
+10. **Retry budget?** Caps service/tenant/endpoint load and prevents nested retry amplification?
+11. **Load protection?** Rate limiters, circuit breakers, concurrency caps, and bounded queues in place?
+12. **Source progress?** ACKs/offsets/checkpoints advance only after durable results or contract-compliant error commits?
+13. **State?** Dedup ledgers, keyed aggregates, timers, and window state survive retries/failovers?
+14. **Sink?** Writes use transactions/upserts/unique keys and handle post-commit timeouts?
+15. **Batch attempts?** One committed winner per source partition/run, never merging duplicate partials?
+16. **Business corrections?** Distinguishes duplicate deliveries from UPDATE/DELETE/revisions?
+17. **Retention?** Source logs, dedup IDs, output ledgers, and retry queues cover the full horizon?
+18. **Poison records?** Quarantine/DLQ, error metadata, and reprocessing workflow instead of infinite retries?
+19. **Observability?** Stop reasons, latencies, retry budgets, source lag, sink commits, and reconciliation mismatches?
+20. **Failure injection?** Tested before/after effects, ACKs, timeouts, deadlines, breakers, and rebalances?
 
-### 18.2. Ví dụ hợp đồng retry cụ thể
+### 18.2. Concrete Retry Contract Example
 
-> “Đối với một operation ghi CAPTURED vào sink, client được thử **tối đa 4 attempts** (bao gồm lần đầu), dùng exponential backoff base 200ms, multiplier 2, cap 1600ms và **full jitter**. Tổng deadline tối đa 3000ms, gồm request duration và sleep, chịu parent deadline. Chỉ retry những lỗi tạm được classifier của sink chấp nhận; `Retry-After` là minimum wait, nếu không đủ deadline thì dừng/defer. Mọi attempt dùng cùng business operation ID và canonical payload. Sink bảo đảm unique idempotency key và commit dedup+effect cùng transaction. Khi exhausted, dữ liệu được giữ trên nguồn có thể replay hoặc durable retry queue; không ACK như thành công. Quyết định được ghi với stop reason, attempts và metrics; kết quả được đối soát theo event ID và GroupKey trước publish.”
+> "For a CAPTURED write operation to the sink, the client retries **at most 4 attempts** (including the first), using exponential backoff with base 200ms, multiplier 2, cap 1600ms, and **full jitter**. Total deadline is at most 3000ms including request duration and sleep, bounded by any parent deadline. Retry only transient errors permitted by the sink classifier; `Retry-After` acts as a minimum wait, stopping/deferring if insufficient deadline remains. Every attempt reuses the same business operation ID and canonical payload. The sink enforces unique idempotency keys and commits dedup+effect in one transaction. When exhausted, data stays in a replayable source or durable retry queue; never ACK as succeeded. Decisions log stop reason, attempts, and metrics; results reconcile by event ID and GroupKey before publication."
 
-Đây là **policy minh họa**, không phải cấu hình mặc định của bất kỳ thư viện nào. Trong hệ thật, deadline/attempt timeout, retry budget, quota và các loại exception phải đo/điều chỉnh theo SLA của dependency.
+This is an **illustrative policy**, not a default configuration for any library. In real systems, deadlines/attempt timeouts, retry budgets, quotas, and exception classes must be tuned against dependency SLAs.
 
-### 18.3. Những nguyên tắc không được đánh đổi
+### 18.3. Non-Negotiable Principles
 
-- **Retry hữu hạn:** cả số lần thử, tổng thời gian, concurrency và tổng tải đều phải có giới hạn.
-- **Giãn cách đúng:** exponential backoff có cap giảm khả năng dồn tải; jitter phá đồng bộ, nhưng không tăng capacity vật lý.
-- **Tôn trọng dependency:** `Retry-After` và rate limit là tín hiệu điều tiết, không bỏ qua bằng cách random một delay ngắn hơn.
-- **Idempotent effect:** retries có thể xảy ra sau khi sink đã commit; không áp dụng lại cùng business operation như effect mới.
-- **Nguồn có thể phục hồi:** hết attempts/deadline không đồng nghĩa bỏ event hoặc ACK như xử lý thành công.
-- **Tái lập dữ liệu:** event time, rule, reference version, business revision và output identity không tự đổi theo thời điểm retry.
-- **Đo tính đúng:** kiểm tra accepted unique, count/sum theo key, source progress, output revisions và thời gian phục hồi, không chỉ số HTTP 200.
+- **Bounded retries:** attempt counts, total elapsed time, concurrency, and total load must all have caps.
+- **Proper spacing:** capped exponential backoff curbs load spikes; jitter breaks synchronization without adding physical capacity.
+- **Respect dependencies:** `Retry-After` and rate limits are throttling signals—never bypass them with shorter random delays.
+- **Idempotent effects:** retries can happen after the sink already committed; never re-apply the same business operation as a new effect.
+- **Recoverable sources:** exhausting attempts/deadlines never justifies dropping events or ACKing them as succeeded.
+- **Data reproducibility:** event time, rules, reference versions, business revisions, and output identities never shift with retry timestamps.
+- **Measure correctness:** verify accepted uniques, per-key counts/sums, source progress, output revisions, and recovery times—not merely HTTP 200 counts.
 
-**Kết luận:** Với DATA_PROCESSING, retry an toàn phải là **một chính sách có ranh giới**: **phân loại lỗi → giới hạn attempts/deadline/budget → capped exponential backoff + jitter → tôn trọng Retry-After → bảo vệ idempotent effect → checkpoint/ACK đúng phạm vi → đối soát**. Một vòng lặp thử lại “cho đến khi thành công” không phải bảo đảm khôi phục; nó có thể làm hệ quá tải, mắc kẹt hoặc âm thầm nhân bản số liệu.
+**Conclusion:** In DATA_PROCESSING, safe retries require **a bounded policy**: **classify errors → cap attempts/deadlines/budgets → capped exponential backoff + jitter → respect Retry-After → protect idempotent effects → scope-safe checkpoints/ACKs → reconcile**. An unconditional "retry until it works" loop is not recovery—it overloads systems, wedges partitions, and silently duplicates numbers.

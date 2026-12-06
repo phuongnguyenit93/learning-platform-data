@@ -1,31 +1,31 @@
-# Định danh do máy chủ cấp và định danh do phía gọi cung cấp
+# Server-Assigned vs. Client-Supplied Identifiers
 
-## 1. Ai được quyền đặt tên cho một tài nguyên?
+## 1. Who gets to name a resource?
 
-Trong hệ thống tích hợp, hai ứng dụng cần nói về **cùng một tài nguyên** dù chúng có cách lưu trữ, khóa dữ liệu và quy trình nghiệp vụ khác nhau. Ví dụ, đơn hàng mà đối tác gọi là `WEB-2026-1042` có thể được hệ thống xử lý đơn định danh bằng `ord_01JX... `. Khi thiết kế URI, cần quyết định **ai cấp định danh**, **định danh có hiệu lực trong phạm vi nào**, **có được thay đổi hay tái sử dụng không**, và **client tìm lại tài nguyên bằng cách nào**.
+In an integrated system, two applications need to talk about **the same resource** even though they have different storage, data keys, and business processes. For example, an order that a partner calls `WEB-2026-1042` may be identified by the order processing system as `ord_01JX... `. When designing URIs, you must decide **who issues the identifier**, **within what scope the identifier is valid**, **whether it can be changed or reused**, and **how clients look up the resource**.
 
-Hai chiến lược phổ biến:
+Two common strategies:
 
-1. **Server-assigned identifier**: máy chủ cấp ID và trả cho client sau khi tạo tài nguyên.
-2. **Client-supplied identifier**: phía gọi cung cấp ID cho tài nguyên theo quy ước đã được API chấp nhận.
+1. **Server-assigned identifier**: the server issues an ID and returns it to the client after creating the resource.
+2. **Client-supplied identifier**: the caller supplies an ID for the resource following conventions accepted by the API.
 
-Ngoài ra, một thiết kế có thể kết hợp **ID chính do server cấp** với **mã tham chiếu do đối tác gửi**. Đây là lựa chọn rất thực tế khi nhiều bên có hệ thống định danh riêng.
+Additionally, a design can combine a **server-issued primary ID** with a **partner-sent reference code**. This is a very practical choice when multiple parties maintain their own identification systems.
 
-Trong chủ đề *Mô hình tài nguyên và thiết kế URI* của `INTEGRATION_API_FUNDAMENTALS`, mục tiêu là chọn cách định danh giúp API giữ được **hợp đồng ổn định, bảo mật, đáng tin cậy, dễ mở rộng và tương thích** khi các hệ thống thay đổi.
+In the *Resource Modeling and URI Design* topic of `INTEGRATION_API_FUNDAMENTALS`, the goal is to choose an identification approach that helps the API maintain a **stable, secure, reliable, extensible, and compatible contract** as systems evolve.
 
-| Câu hỏi | Server-assigned ID | Client-supplied ID |
+| Question | Server-assigned ID | Client-supplied ID |
 | --- | --- | --- |
-| Ai chọn định danh? | Provider tạo ID theo chính sách của mình. | Consumer cung cấp ID đáp ứng ràng buộc của provider. |
-| Khi nào client biết URI cuối? | Thường sau khi server tạo và trả ID/`Location`. | Có thể biết URI trước khi gửi thao tác tạo. |
-| Ai kiểm soát độ duy nhất? | Provider kiểm soát thuật toán ID và lưu trữ. | Consumer chọn giá trị; provider **vẫn phải xác thực và bảo đảm không trùng trong phạm vi quy định**. |
-| Tình huống phù hợp | Đơn hàng, thanh toán, tài nguyên nội bộ có nhiều consumer. | Đồng bộ theo key chung, tạo tài nguyên offline, bản ghi mang ID thuộc miền của đối tác. |
-| Rủi ro nổi bật | Client phải lưu mapping và xử lý timeout sau tạo. | Đụng độ định danh, trùng giữa tenant, định dạng không hợp lệ, lộ thông tin qua URI. |
+| Who chooses the identifier? | Provider generates ID according to its policy. | Consumer supplies ID meeting provider constraints. |
+| When does the client know the final URI? | Usually after the server creates and returns the ID/`Location`. | Can know the URI before sending the create operation. |
+| Who controls uniqueness? | Provider controls ID algorithm and storage. | Consumer chooses value; provider **must still validate and guarantee non-duplication within the specified scope**. |
+| Suitable scenarios | Orders, payments, internal resources with many consumers. | Syncing by shared key, offline resource creation, records carrying partner-domain IDs. |
+| Notable risks | Client must store mappings and handle post-create timeouts. | ID collisions, cross-tenant clashes, invalid formats, leaking info via URI. |
 
-**Nhớ:** “ID do ai cấp” khác với “ai có quyền truy cập tài nguyên”. Bất kể ID dễ đoán hay khó đoán, provider vẫn phải kiểm tra xác thực và phân quyền.
+**Remember:** "who issues the ID" is different from "who has permission to access the resource". Regardless of whether an ID is easy or hard to guess, the provider must still perform authentication and authorization checks.
 
-## 2. Định danh trong URI là phần của hợp đồng API
+## 2. Identifiers in URIs are part of the API contract
 
-Với tài nguyên đơn hàng:
+For an order resource:
 
 ```text
 GET https://orders.example.org/v1/orders/ord_81ac3
@@ -33,36 +33,36 @@ GET https://orders.example.org/v1/orders/ord_81ac3
                                            └ order ID
 ```
 
-Trong mẫu endpoint `GET /v1/orders/{orderId}`, `{orderId}` là **path parameter**. Client thay tham số bằng một giá trị hợp lệ; dấu ngoặc nhọn không được gửi nguyên văn.
+In the endpoint pattern `GET /v1/orders/{orderId}`, `{orderId}` is a **path parameter**. The client replaces the parameter with a valid value; the curly braces are not sent literally.
 
-Hợp đồng cần công bố ít nhất:
+The contract should publish at least:
 
-- **Phạm vi duy nhất**: ID duy nhất toàn hệ thống, trong một tenant, trong một collection, hay chỉ dưới một tài nguyên cha?
-- **Kiểu và định dạng**: UUID, chuỗi opaque, mã đối tác, slug; độ dài, ký tự cho phép, phân biệt chữ hoa/chữ thường, cách encode.
-- **Tính ổn định**: ID có tồn tại vĩnh viễn không, có bị đổi khi chuyển trạng thái hoặc đổi tên không?
-- **Khả năng tra cứu**: URI chuẩn để GET, liên kết trong response, query theo mã tham chiếu nếu cần.
-- **Quy tắc trùng và đồng thời**: khi hai bên chọn cùng ID, server trả status nào?
-- **Vòng đời**: ID sau khi xóa có được cấp lại không; cách xử lý tài nguyên lưu trữ lâu dài hoặc bị ẩn.
+- **Uniqueness scope**: is the ID unique system-wide, within a tenant, within a collection, or only under a parent resource?
+- **Type and format**: UUID, opaque string, partner code, slug; length, allowed characters, case sensitivity, encoding rules.
+- **Stability**: does the ID persist permanently, or change on status transition or rename?
+- **Lookup capability**: canonical URI for GET, links in responses, queries by reference code if needed.
+- **Collision and concurrency rules**: when two parties pick the same ID, which status does the server return?
+- **Lifecycle**: can an ID be reissued after deletion; how are archived or hidden resources handled?
 
-Không có quy tắc URI nào bắt buộc mọi API phải dùng UUID hoặc phải có `/orders/{id}`. Đó là **quyết định mô hình hóa tài nguyên** và cam kết API. Dù URI nhìn giống một đường dẫn, `/orders/ord_81ac3` là định danh theo tài nguyên, không nhất thiết biểu thị vị trí lưu một row trong database.
+No URI rule forces every API to use UUIDs or have `/orders/{id}`. That is a **resource modeling decision** and an API commitment. Even though a URI looks like a path, `/orders/ord_81ac3` is a resource-based identifier and does not necessarily represent the storage location of a database row.
 
-### 2.1. Phân biệt identifier, business key và idempotency key
+### 2.1. Distinguishing identifier, business key, and idempotency key
 
-Ba giá trị có thể trông giống nhau nhưng phục vụ mục đích khác nhau:
+Three values may look similar yet serve different purposes:
 
-| Khái niệm | Ví dụ | Ý nghĩa |
+| Concept | Example | Meaning |
 | --- | --- | --- |
-| **Resource identifier** | `ord_81ac3` | Định danh đơn hàng để đọc/cập nhật/xóa theo URI được công bố. |
-| **External/business reference** | `WEB-2026-1042` | Mã đơn trong hệ thống của đối tác hoặc mã nghiệp vụ cần đối soát. |
-| **Idempotency key** | `create-order-attempt-73` | Nhận diện một yêu cầu có thể được gửi lại để tránh thực hiện side effect trùng theo hợp đồng. |
+| **Resource identifier** | `ord_81ac3` | Identifies the order for reading/updating/deleting at its published URI. |
+| **External/business reference** | `WEB-2026-1042` | Order code in the partner's system or business code needed for reconciliation. |
+| **Idempotency key** | `create-order-attempt-73` | Identifies a potentially retried request to avoid executing duplicate side effects per contract. |
 
-Một mã nghiệp vụ có thể được dùng làm resource ID nếu phạm vi và vòng đời phù hợp. Tuy nhiên, **không nên mặc định mọi external reference là định danh chính**, hoặc mọi identifier đều có thể dùng thay idempotency key.
+A business code can be used as a resource ID if scope and lifecycle fit. However, **do not assume every external reference is the primary identifier**, or that every identifier can substitute for an idempotency key.
 
-## 3. Mô hình A: server cấp ID khi tạo tài nguyên
+## 3. Model A: server assigns ID on resource creation
 
-Đối với API tạo đơn, server có thể sở hữu cách cấp ID và công bố mẫu `POST /v1/orders`.
+For an order creation API, the server can own ID issuance and publish the `POST /v1/orders` pattern.
 
-**Request tạo tài nguyên:**
+**Resource creation request:**
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -78,7 +78,7 @@ Content-Type: application/json
 }
 ```
 
-**Response minh họa khi đã tạo thành công:**
+**Illustrative response on successful creation:**
 
 ```http
 HTTP/1.1 201 Created
@@ -95,26 +95,26 @@ Content-Type: application/json
 }
 ```
 
-Các điểm cần nhận ra:
+Points to recognize:
 
-- Client gọi **collection** `/v1/orders`, không biết ID đích trước khi tạo.
-- Provider tạo ID `ord_81ac3`, gắn nó với tài nguyên và công bố trong `Location` hoặc representation.
-- `201 Created` thể hiện thao tác đã thành công và tạo tài nguyên. Header `Location` trong trường hợp này giúp xác định tài nguyên được tạo; `Location` có thể là URI tương đối.
-- Client có thể lấy `id` hoặc `links.self` để gọi `GET /v1/orders/ord_81ac3`.
+- The client calls the **collection** `/v1/orders`, without knowing the target ID prior to creation.
+- The provider generates ID `ord_81ac3`, binds it to the resource, and publishes it in `Location` or the representation.
+- `201 Created` indicates the operation succeeded and created a resource. The `Location` header in this case identifies the created resource; `Location` can be a relative URI.
+- The client can take `id` or `links.self` to call `GET /v1/orders/ord_81ac3`.
 
-Việc response có body hay không, cấu trúc link, quy tắc `Location` và khả năng truy cập ngay sau tạo đều cần được **hợp đồng API** quy định. `201` không có nghĩa mọi API phải trả đúng JSON ví dụ.
+Whether the response has a body, link structure, `Location` rules, and immediate post-create availability must all be specified by the **API contract**. `201` does not mean every API must return this exact example JSON.
 
-### 3.1. Vì sao server nên cấp ID?
+### 3.1. Why should the server assign IDs?
 
-Provider có thể:
+The provider can:
 
-- Chủ động tránh trùng trong miền tài nguyên mình sở hữu.
-- Không buộc mọi consumer biết thuật toán định danh hoặc quy tắc khóa nội bộ.
-- Thay đổi database và chiến lược phân vùng mà vẫn giữ resource URI ổn định.
-- Phân tách khóa nghiệp vụ có thể đổi (mã đơn của đối tác, email, số điện thoại) khỏi **định danh kỹ thuật lâu dài**.
-- Hỗ trợ nhiều đối tác có thể tình cờ dùng chung external order number.
+- Proactively prevent collisions within the resource domain it owns.
+- Avoid forcing every consumer to know identifier algorithms or internal key rules.
+- Change databases and partitioning strategies while keeping resource URIs stable.
+- Separate mutable business keys (partner order code, email, phone number) from **long-term technical identifiers**.
+- Support multiple partners that might coincidentally share external order numbers.
 
-Ví dụ: hai đối tác `partner-a` và `partner-b` đều có `externalOrderId = "1001"`. Server vẫn cấp hai ID khác nhau:
+For example, two partners `partner-a` and `partner-b` both have `externalOrderId = "1001"`. The server still issues two distinct IDs:
 
 ```json
 [
@@ -131,23 +131,23 @@ Ví dụ: hai đối tác `partner-a` và `partner-b` đều có `externalOrderI
 ]
 ```
 
-### 3.2. Hạn chế: client cần lưu mapping và xử lý phản hồi bị mất
+### 3.2. Limitation: clients must store mappings and handle lost responses
 
-Một lỗi tích hợp điển hình:
+A classic integration bug:
 
 ```text
 1. Client POST /orders.
-2. Server tạo đơn ord_81ac3 và commit thành công.
-3. Kết nối đứt trước khi client nhận 201 + Location.
-4. Client không biết ID mới.
-5. Client POST lần nữa -> có thể tạo thêm đơn khác.
+2. Server creates order ord_81ac3 and commits successfully.
+3. Connection drops before client receives 201 + Location.
+4. Client does not know the new ID.
+5. Client POSTs again -> may create another order.
 ```
 
-**Server-generated ID không tự mang tính idempotent**. Một cách giải quyết là API hỗ trợ `Idempotency-Key` hoặc một business reference có ràng buộc duy nhất theo phía gọi. Cần định nghĩa rõ cách xử lý retry, thời hạn lưu, phạm vi key và cách đối soát.
+**Server-generated IDs do not inherently confer idempotency.** One solution is for the API to support `Idempotency-Key` or a business reference with a uniqueness constraint per caller. Retry handling, retention period, key scope, and reconciliation rules must be clearly defined.
 
-## 4. Mô hình B: client cung cấp ID tài nguyên
+## 4. Model B: client supplies the resource ID
 
-Khi client có định danh ổn định trước khi gọi, API có thể cho phép đặt ID vào target URI và dùng `PUT` để tạo hoặc thay thế representation. Đây là một mẫu thường gặp:
+When the client has a stable identifier before calling, the API can allow placing the ID in the target URI and using `PUT` to create or replace the representation. This is a common pattern:
 
 ```http
 PUT /v1/partners/partner-a/orders/WEB-2026-1042 HTTP/1.1
@@ -163,63 +163,63 @@ Content-Type: application/json
 }
 ```
 
-Trong hợp đồng **giả định** này, `partner-a` là phạm vi chứa các đơn do đối tác A quản lý; ID `WEB-2026-1042` do client chọn. Server xác thực caller thực sự có quyền trên `partner-a`, kiểm tra ID và payload, rồi tạo hoặc thay thế trạng thái của **cùng URI** theo quy tắc đã công bố.
+In this **hypothetical** contract, `partner-a` is the scope containing orders managed by partner A; ID `WEB-2026-1042` is chosen by the client. The server verifies that the caller actually has permissions on `partner-a`, validates the ID and payload, and then creates or replaces the state of **the same URI** per published rules.
 
-**Nếu tài nguyên mới được tạo thành công:**
+**If a new resource was successfully created:**
 
 ```http
 HTTP/1.1 201 Created
 Location: /v1/partners/partner-a/orders/WEB-2026-1042
 ```
 
-**Nếu tài nguyên đã tồn tại và đã được thay thế/cập nhật thành công theo ngữ nghĩa PUT:**
+**If the resource already existed and was successfully replaced/updated per PUT semantics:**
 
 ```http
 HTTP/1.1 204 No Content
 ```
 
-Một response `200 OK` kèm representation cập nhật cũng có thể phù hợp. Theo ngữ nghĩa HTTP, PUT áp dụng cho **trạng thái tài nguyên tại target URI**, và một PUT thành công thay đổi tài nguyên hiện có cần dùng `200` hoặc `204`; nếu thành công tạo tài nguyên mới, server dùng `201`. Thao tác PUT không mặc nhiên cho phép tạo mới: provider có thể từ chối nếu tài nguyên chỉ được tạo qua quy trình riêng.
+A `200 OK` response with the updated representation can also be appropriate. Per HTTP semantics, PUT applies to **the resource state at the target URI**, and a successful PUT modifying an existing resource should use `200` or `204`; if it successfully creates a new resource, the server uses `201`. PUT does not inherently permit creation: a provider may reject it if resources may only be created through a separate workflow.
 
-### 4.1. Client biết URL trước nhưng không “sở hữu tuyệt đối” ID
+### 4.1. The client knows the URL beforehand but does not "absolutely own" the ID
 
-Server vẫn kiểm soát hợp đồng:
+The server still controls the contract:
 
-- **Định dạng**: độ dài tối đa, allowed characters, Unicode normalization, cách mã hóa.
-- **Phạm vi**: ID chỉ duy nhất trong `partner-a`, trong tenant, hay toàn API?
-- **Quyền truy cập**: caller có quyền tạo/sửa tài nguyên ở path đã chỉ định không?
-- **Xung đột**: ID trùng của hai yêu cầu khác payload phải được xử lý thế nào?
-- **Tạo mới và cập nhật**: chỉ tạo lần đầu, cho phép thay thế hoàn toàn, hay không hỗ trợ upsert?
-- **Độ bền**: API duy trì định danh này sau sửa/xóa và trong thời gian bao lâu?
+- **Format**: maximum length, allowed characters, Unicode normalization, encoding rules.
+- **Scope**: is the ID unique only within `partner-a`, within a tenant, or across the whole API?
+- **Access permissions**: is the caller authorized to create/modify resources at the specified path?
+- **Conflicts**: how must colliding IDs across two requests with different payloads be handled?
+- **Create vs. update**: create-only on first call, full replacement allowed, or upsert unsupported?
+- **Durability**: does the API maintain this identifier after edits/deletions and for how long?
 
-Không dùng `PUT /orders/{id}` chỉ vì client biết ID khi hợp đồng yêu cầu **các thay đổi trạng thái theo quy trình**, ví dụ xác nhận thanh toán hoặc chuyển hàng. Có thể cần endpoint hành động hoặc tài nguyên nghiệp vụ riêng, với HTTP method thích hợp.
+Do not use `PUT /orders/{id}` just because the client knows the ID when the contract requires **workflow-driven state transitions**, such as confirming payment or shipping goods. Dedicated action endpoints or business resources with suitable HTTP methods may be needed.
 
-### 4.2. Tại sao PUT thường thuận tiện khi gửi lại?
+### 4.2. Why is PUT often convenient for retries?
 
-Theo HTTP, `PUT` là **idempotent về hiệu ứng dự định lên tài nguyên đích**: gửi một request giống hệt nhiều lần có cùng hiệu ứng dự định như gửi một lần. Điều đó hữu ích khi client không rõ lần gửi trước đã thành công hay chưa.
+Under HTTP, `PUT` is **idempotent with respect to intended effect on the target resource**: sending an identical request multiple times has the same intended effect as sending it once. That is helpful when the client is unsure whether the previous attempt succeeded.
 
-Tuy nhiên:
+However:
 
-- Idempotent **không có nghĩa response mọi lần phải giống nhau**: lần đầu có thể `201`, lần sau `200` hoặc `204`.
-- Server vẫn có thể ghi log, tạo phiên bản hoặc audit cho mỗi request theo cách phù hợp với ngữ nghĩa HTTP.
-- Nếu `PUT` làm phát sinh **tác động bên ngoài không có bảo vệ chống trùng** (gửi hóa đơn, trừ tiền), caller không được coi toàn bộ quy trình nghiệp vụ là an toàn để gửi lại chỉ vì method là PUT.
-- Nếu API dùng `PUT` như một lệnh “tăng tồn kho thêm 10” thì hành vi đó **không còn idempotent đúng ý nghĩa**; cần thiết kế lại theo cập nhật trạng thái đích hoặc dùng hợp đồng lệnh có deduplication.
+- Idempotent **does not mean every response must be identical**: the first call may return `201`, subsequent calls `200` or `204`.
+- The server may still write logs, create versions, or audit each request in ways consistent with HTTP semantics.
+- If `PUT` triggers **external side effects without duplicate protection** (sending invoices, charging money), the caller must not assume the entire business process is safe to retry merely because the method is PUT.
+- If an API uses `PUT` as a command to "increase inventory by 10", that behavior **is no longer truly idempotent**; it needs to be redesigned around updating target state or using a command contract with deduplication.
 
-## 5. So sánh các mẫu tạo tài nguyên phổ biến
+## 5. Comparing common resource creation patterns
 
-| Mẫu | Ai chọn ID tài nguyên? | Request | Ưu điểm | Điều phải công bố |
+| Pattern | Who chooses resource ID? | Request | Pros | What must be published |
 | --- | --- | --- | --- | --- |
-| **POST collection** | Server | `POST /orders` | Đơn giản, server quản lý ID và vòng đời. | `201`, `Location`, cách tra cứu và chống tạo trùng. |
-| **PUT vào URI cụ thể** | Client | `PUT /partners/{partnerId}/orders/{externalId}` | Client biết URI trước; thuận tiện đồng bộ từ nguồn có ID ổn định. | Phạm vi duy nhất, quyền, tạo mới/cập nhật, xử lý xung đột, điều kiện ghi. |
-| **POST + external reference** | Server chọn ID chính; client gửi mã đối tác | `POST /orders` body có `externalOrderId` | Tách ID hệ thống khỏi mã nghiệp vụ; dễ đối soát đa đối tác. | Uniqueness theo tenant, query tra cứu, mapping, retry/idempotency. |
-| **POST + Idempotency-Key** | Server | `POST /orders` với key do client tạo | Có thể chống tạo lặp trong thời gian/key scope được hỗ trợ. | TTL, trùng key, payload khác nhau, xử lý đồng thời và response khi retry. |
+| **POST collection** | Server | `POST /orders` | Simple; server manages IDs and lifecycle. | `201`, `Location`, lookup and duplicate-prevention rules. |
+| **PUT to specific URI** | Client | `PUT /partners/{partnerId}/orders/{externalId}` | Client knows URI beforehand; convenient for syncing from sources with stable IDs. | Uniqueness scope, permissions, create/update behavior, conflict handling, write conditions. |
+| **POST + external reference** | Server chooses primary ID; client sends partner code | `POST /orders` body has `externalOrderId` | Decouples system ID from business code; easy multi-partner reconciliation. | Per-tenant uniqueness, lookup query, mapping, retry/idempotency. |
+| **POST + Idempotency-Key** | Server | `POST /orders` with client-generated key | Can prevent duplicate creation within supported time/key scope. | TTL, key collisions, differing payloads, concurrency handling, and retry responses. |
 
-Một thiết kế thực tế thường dùng **POST + server ID + external reference + idempotency key** khi doanh nghiệp cần cả URI chuẩn do provider sở hữu, mã đơn phía đối tác và khả năng retry an toàn.
+A practical design often uses **POST + server ID + external reference + idempotency key** when the business needs both a provider-owned canonical URI, the partner's order code, and safe retry capability.
 
-**Quy tắc quan trọng:** `POST` không mặc định là “không thể idempotent”. HTTP không định nghĩa POST là method idempotent, nhưng một API **có thể cung cấp idempotency ở lớp ứng dụng** với điều kiện rõ ràng. Ngược lại, dùng PUT chưa đủ để bảo đảm tác động nghiệp vụ ngoài HTTP không bị lặp.
+**Important rule:** `POST` is not inherently "incapable of idempotency". HTTP does not define POST as an idempotent method, yet an API **can provide application-layer idempotency** under explicit conditions. Conversely, using PUT alone is insufficient to guarantee business side effects outside HTTP are not repeated.
 
-## 6. Hợp đồng kết hợp: server ID và mã tham chiếu đối tác
+## 6. Hybrid contract: server ID and partner reference code
 
-Giả sử một nền tảng tích hợp nhận đơn từ nhiều sàn bán hàng. Server giữ một ID ổn định dùng trong API:
+Suppose an integration platform receives orders from multiple marketplaces. The server keeps a stable ID for API usage:
 
 ```text
 Canonical resource URI:
@@ -229,7 +229,7 @@ External identity tuple:
   (partnerId=partner-a, externalOrderId=WEB-2026-1042)
 ```
 
-Đối tác gửi request:
+The partner sends a request:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -246,7 +246,7 @@ Content-Type: application/json
 }
 ```
 
-Phía server **lấy partner/tenant từ thông tin xác thực đáng tin cậy** hoặc ràng buộc nó với path đã được phân quyền, không chỉ tin một trường `partnerId` tùy ý trong body. Response:
+The server **derives partner/tenant from trusted authentication credentials** or binds it to an authorized path, rather than trusting an arbitrary `partnerId` field in the body. Response:
 
 ```http
 HTTP/1.1 201 Created
@@ -263,7 +263,7 @@ Content-Type: application/json
 }
 ```
 
-Nếu consumer cần đối soát theo mã cũ, provider có thể công bố endpoint tìm kiếm đã được phân quyền:
+If the consumer needs to reconcile by the legacy code, the provider can publish an authorized search endpoint:
 
 ```http
 GET /v1/orders?externalOrderId=WEB-2026-1042 HTTP/1.1
@@ -271,11 +271,11 @@ Host: orders.example.org
 Authorization: Bearer <access-token>
 ```
 
-Đây là **mẫu hợp đồng**, không bảo đảm mọi API tự hỗ trợ query này. Phải xác định `externalOrderId` có duy nhất trong phạm vi partner hay không, query trả một đối tượng hay collection, và có bắt buộc thêm `partnerId`/phạm vi tenant không.
+This is a **contract pattern**, not a guarantee that every API automatically supports this query. It must be specified whether `externalOrderId` is unique within the partner scope, whether the query returns a single object or a collection, and whether `partnerId`/tenant scope is additionally required.
 
-### 6.1. Quy tắc database giúp ngăn trùng
+### 6.1. Database rules to prevent duplicates
 
-Một ràng buộc mô hình dữ liệu minh họa:
+An illustrative data model constraint:
 
 ```sql
 CREATE TABLE orders (
@@ -287,28 +287,28 @@ CREATE TABLE orders (
 );
 ```
 
-`PRIMARY KEY(id)` bảo đảm ID nội bộ duy nhất; `UNIQUE(partner_id, external_order_id)` ngăn một đối tác tạo hai đơn với cùng mã ngoài (nếu đó là quy tắc nghiệp vụ). Phải thực thi kiểm tra và insert **an toàn dưới cạnh tranh đồng thời** thông qua constraint/transaction, không chỉ chạy `SELECT` rồi `INSERT` rời rạc.
+`PRIMARY KEY(id)` guarantees internal ID uniqueness; `UNIQUE(partner_id, external_order_id)` prevents one partner from creating two orders with the same external code (if that is the business rule). Checks and inserts must be enforced **safely under concurrency** via constraints/transactions, not merely separate `SELECT` then `INSERT` queries.
 
-Không phải mọi tích hợp đều muốn unique external order number mãi mãi: nếu đối tác tái sử dụng số thứ tự theo ngày hoặc cửa hàng, cần mở rộng khóa theo **đúng phạm vi** (`partnerId`, `storeId`, `businessDate`...) thay vì áp quy tắc unique sai.
+Not every integration wants external order numbers unique forever: if a partner reuses sequence numbers by date or store, extend the key to the **exact scope** (`partnerId`, `storeId`, `businessDate`...) rather than applying the wrong uniqueness rule.
 
-### 6.2. URI chính và alias phải được mô tả
+### 6.2. Primary URI and aliases must be documented
 
-Một tài nguyên có thể được tìm qua nhiều URI, ví dụ:
+A resource can be reachable through multiple URIs, for example:
 
 ```text
 /v1/orders/ord_81ac3
 /v1/partners/partner-a/orders/WEB-2026-1042
 ```
 
-Nếu API hỗ trợ cả hai, cần nói rõ URI nào là **canonical**, URI nào là alias/tra cứu, và cách trả `Location`, `Content-Location` hoặc redirect khi phù hợp. Hai URI cùng trả một representation không mặc nhiên có cùng chính sách cache, quyền, method hoặc version.
+If the API supports both, clarify which URI is **canonical**, which is an alias/lookup, and how `Location`, `Content-Location`, or redirects are returned when applicable. Two URIs returning the same representation do not automatically share cache policies, permissions, methods, or versions.
 
-Không để client phải suy ID chính từ thứ tự database, timestamp, hoặc tự cắt/chuyển chuỗi external reference theo một quy tắc không công bố.
+Do not force clients to infer the primary ID from database sequences, timestamps, or by slicing/transforming external reference strings via an unpublished rule.
 
-## 7. Tạo đúng một tài nguyên trong trường hợp gửi lặp
+## 7. Creating exactly one resource under repeated submissions
 
-### 7.1. Idempotency key cho POST do server cấp ID
+### 7.1. Idempotency key for POST with server-assigned ID
 
-Thử lại vì timeout là điều thường gặp ở hệ thống phân tán:
+Retrying due to timeouts is common in distributed systems:
 
 ```mermaid
 sequenceDiagram
@@ -316,31 +316,31 @@ sequenceDiagram
     participant A as Orders API
     participant DB as Database
     C->>A: POST /orders + Idempotency-Key K
-    A->>DB: Transaction tạo ord_81ac3 + lưu K
-    DB-->>A: Commit thành công
-    A--xC: Response 201 bị mất
-    C->>A: POST /orders + cùng K + cùng payload
-    A->>DB: Tra K và kết quả đã lưu
+    A->>DB: Transaction creates ord_81ac3 + saves K
+    DB-->>A: Commit succeeded
+    A--xC: 201 response lost
+    C->>A: POST /orders + same K + same payload
+    A->>DB: Look up K and saved result
     DB-->>A: ord_81ac3
-    A-->>C: Response đã định nghĩa cho retry, cùng tài nguyên
+    A-->>C: Defined response for retry, same resource
 ```
 
-Một contract tốt xác định:
+A good contract defines:
 
-| Thuộc tính | Quy tắc ví dụ cần công bố |
+| Attribute | Example rule to publish |
 | --- | --- |
-| Key scope | Trong tenant + endpoint + nghiệp vụ được định nghĩa. |
-| Thời hạn lưu | Ví dụ tối thiểu 24 giờ, **nếu** sản phẩm cam kết như vậy. |
-| Cùng key, cùng payload | Không tạo tài nguyên mới; trả lại kết quả thích hợp đã lưu/đã xác định. |
-| Cùng key, payload khác | Trả lỗi xung đột/validation có mã ổn định theo hợp đồng. |
-| Hai request cùng key chạy đồng thời | Dùng transaction/unique constraint/khóa để bảo đảm chỉ một tác động tạo. |
-| Retry sau thời hạn lưu | Có thể được xử lý như request mới; client cần có cơ chế đối soát lâu dài. |
+| Key scope | Within tenant + endpoint + defined operation. |
+| Retention period | E.g., minimum 24 hours, **if** the product commits to that. |
+| Same key, same payload | Do not create a new resource; return the appropriate saved/defined result. |
+| Same key, different payload | Return a conflict/validation error with a stable contract error code. |
+| Two concurrent requests with same key | Use transaction/unique constraint/lock to ensure only one creation effect. |
+| Retry after retention expires | May be processed as a new request; client needs long-term reconciliation. |
 
-`Idempotency-Key` **không tự có hiệu lực chỉ vì header được gửi**. Provider phải hỗ trợ, định nghĩa quy tắc và lưu trạng thái chống trùng an toàn. Khi request đang xử lý bất đồng bộ, cùng key nên ánh xạ đến **cùng job hoặc operation ID** chứ không tự tạo hai tác vụ.
+`Idempotency-Key` **does not take effect simply because the header is sent**. The provider must support it, define rules, and store deduplication state safely. When a request is processed asynchronously, the same key should map to **the same job or operation ID** rather than spawning two tasks.
 
-### 7.2. PUT tạo lần đầu với điều kiện If-None-Match
+### 7.2. Create-only PUT with If-None-Match condition
 
-Một hệ thống cho phép client đặt ID nhưng **không muốn ghi đè** tài nguyên đã tồn tại có thể dùng HTTP precondition:
+A system allowing the client to set the ID while **refusing to overwrite** an existing resource can use an HTTP precondition:
 
 ```http
 PUT /v1/partners/partner-a/orders/WEB-2026-1042 HTTP/1.1
@@ -351,59 +351,59 @@ If-None-Match: *
 {"items":[{"sku":"SKU-1042","quantity":2}]}
 ```
 
-Với `If-None-Match: *`, request có điều kiện theo trạng thái representation hiện tại của **target resource**. Nếu tài nguyên đã có representation hiện tại, precondition không thỏa và server thường phản hồi:
+With `If-None-Match: *`, the request is conditional on the current representation state of the **target resource**. If the resource already has a current representation, the precondition fails and the server typically responds:
 
 ```http
 HTTP/1.1 412 Precondition Failed
 ```
 
-Nếu chưa tồn tại và server cho phép tạo, `201 Created` phù hợp. Cơ chế này giúp thực hiện ý định **create-only**; nó **khác với** PUT upsert vô điều kiện. Khi thấy `412` sau một retry bị timeout, client cần truy vấn tài nguyên hoặc dùng cơ chế nhận diện request gốc để xác minh tài nguyên hiện có có đúng là kết quả lần gửi đầu không. `412` **không tự chứng minh** tài nguyên đó do chính request này tạo.
+If it does not exist yet and the server permits creation, `201 Created` is appropriate. This mechanism achieves **create-only** intent; it **differs from** unconditional PUT upsert. Upon seeing `412` after a timed-out retry, the client should query the resource or use an original request identifier to verify whether the existing resource was indeed created by the first attempt. `412` **does not by itself prove** that this specific request created the resource.
 
-### 7.3. Bảng lỗi và quyết định retry
+### 7.3. Error and retry decision table
 
-| Tình huống | Response/API outcome minh họa | Hành động của consumer |
+| Situation | Illustrative response/API outcome | Consumer action |
 | --- | --- | --- |
-| POST tạo xong, có response | `201 Created` + `Location` | Lưu ID và dùng URI được trả. |
-| POST timeout, không có response | Lỗi mạng, **không có status** | Retry **chỉ theo cơ chế chống trùng đã cam kết** hoặc tra cứu/đối soát. |
-| PUT tạo mới thành công | `201 Created` | Lưu URI và trạng thái nghiệp vụ. |
-| PUT thay thế thành công | `200 OK` hoặc `204 No Content` | Dùng response hoặc GET nếu cần representation mới. |
-| PUT có `If-None-Match: *` nhưng tài nguyên đã tồn tại | `412 Precondition Failed` | Kiểm tra tài nguyên hiện có; không ghi đè. |
-| ID trùng nhưng payload bất đồng hoặc xung đột nghiệp vụ | Thường `409 Conflict` theo contract | Làm rõ quyền sở hữu, mã tham chiếu và quy tắc conflict. |
-| ID sai định dạng hoặc payload không hợp lệ | `400`/`422` tùy ngữ nghĩa API | Sửa dữ liệu; không retry nguyên request vô hạn. |
-| Thiếu quyền với resource ID | `403` hoặc `404` theo chính sách không tiết lộ | Kiểm tra quyền, tenant và credential. |
+| POST succeeds with response | `201 Created` + `Location` | Save ID and use returned URI. |
+| POST times out, no response | Network error, **no status** | Retry **only using committed deduplication mechanism** or look up/reconcile. |
+| PUT creates new resource successfully | `201 Created` | Save URI and business state. |
+| PUT replaces successfully | `200 OK` or `204 No Content` | Use response or GET if fresh representation is needed. |
+| PUT with `If-None-Match: *` but resource exists | `412 Precondition Failed` | Inspect existing resource; do not overwrite. |
+| Duplicate ID with mismatched payload or business conflict | Usually `409 Conflict` per contract | Clarify ownership, reference code, and conflict rules. |
+| Malformed ID or invalid payload | `400`/`422` depending on API semantics | Fix data; do not endlessly retry the exact request. |
+| Insufficient permission for resource ID | `403` or `404` per non-disclosure policy | Check permissions, tenant, and credentials. |
 
-Không lấy bảng làm tiêu chuẩn status bất biến cho mọi API. **HTTP status thể hiện kết quả ở tầng giao thức**, còn lỗi trùng mã nghiệp vụ, trạng thái chờ và cách phục hồi phải được hợp đồng API mô tả đầy đủ.
+Do not treat this table as an immutable status standard for every API. **HTTP status reflects the protocol-level outcome**, while business code collisions, pending states, and recovery paths must be thoroughly described by the API contract.
 
-## 8. Tính duy nhất, phạm vi định danh và tính nhất quán
+## 8. Uniqueness, identifier scope, and consistency
 
-Một ID chỉ có ý nghĩa khi biết **nó duy nhất trong tập nào**.
+An ID only has meaning when knowing **which set it is unique within**.
 
-| Phạm vi | Ví dụ | Điều dễ xảy ra |
+| Scope | Example | What commonly happens |
 | --- | --- | --- |
-| Toàn hệ thống | `ord_81ac3` | Có thể dùng một URI chính không cần thêm mã tenant, nhưng vẫn phải phân quyền. |
-| Theo tenant | `(tenant-a, order-1001)` | `order-1001` có thể tồn tại ở tenant khác; cần composite key. |
-| Theo parent resource | `/projects/P-1/tasks/42` | `42` chỉ duy nhất trong project `P-1`. |
-| Theo đối tác và ngày | `(partner-a, 2026-11-27, 1001)` | Nếu bỏ ngày, các đơn tạo ở ngày khác có thể bị coi nhầm là trùng. |
+| System-wide | `ord_81ac3` | Can use a primary URI without adding a tenant code, yet still must authorize. |
+| Per-tenant | `(tenant-a, order-1001)` | `order-1001` can exist in another tenant; composite key needed. |
+| Per parent resource | `/projects/P-1/tasks/42` | `42` is only unique within project `P-1`. |
+| Per partner and date | `(partner-a, 2026-11-27, 1001)` | Omitting the date can misclassify orders created on other days as duplicates. |
 
-**Định danh trùng** có thể không chỉ gây lỗi create; nó còn gây truy cập dữ liệu sai bên, mất liên kết và tạo nhầm bản ghi. Vì vậy uniqueness cần được enforced tại storage/transaction hoặc một dịch vụ cấp ID có bảo đảm thích hợp, kể cả khi nhiều request đến cùng lúc.
+**Duplicate identifiers** do not merely cause create errors; they also cause cross-party data access, broken links, and miscreated records. Therefore uniqueness must be enforced at the storage/transaction layer or a suitably guaranteed ID issuance service, even when multiple requests arrive simultaneously.
 
-### 8.1. ID không phải một chỉ số thứ tự mặc định
+### 8.1. An ID is not a default sequence indicator
 
-Các dạng ID phổ biến:
+Common ID forms:
 
-| Kiểu | Điểm mạnh | Đánh đổi |
+| Type | Strengths | Trade-offs |
 | --- | --- | --- |
-| Số tăng dần `1042` | Ngắn, dễ index và đọc. | Dễ đoán, có thể tiết lộ quy mô/thứ tự tương đối; khó phối hợp khi nhiều node tự cấp. |
-| UUID ngẫu nhiên | Có thể cấp phân tán, xác suất trùng rất thấp khi dùng chuẩn và nguồn ngẫu nhiên phù hợp. | Dài; không gợi ý thứ tự nghiệp vụ; vẫn cần xử lý collision theo ràng buộc dữ liệu. |
-| UUID có yếu tố thời gian (ví dụ UUIDv7) | Có thể thuận tiện cho tính sắp xếp và locality khi triển khai đúng. | Có thể tiết lộ thông tin thời gian; không được dùng thay phân quyền hoặc đảm bảo thứ tự tuyệt đối giữa mọi node. |
-| ULID | Chuỗi có thành phần thời gian và randomness, tiện sắp xếp từ điển theo quy ước. | Không tự đảm bảo thứ tự toàn cục hoặc độc nhất tuyệt đối nếu cách cấp ID kém. |
-| Natural/business key | Dễ đối soát theo nghiệp vụ như mã chuyến bay hoặc SKU. | Quy tắc nghiệp vụ có thể thay đổi, có thể trùng theo scope hoặc chứa dữ liệu nhạy cảm. |
+| Sequential number `1042` | Short, easy to index and read. | Predictable, can leak scale/relative order; hard to coordinate across multiple self-issuing nodes. |
+| Random UUID | Can be issued distributedly; very low collision probability when using standard and proper randomness. | Long; implies no business ordering; still must handle collisions via data constraints. |
+| Time-ordered UUID (e.g., UUIDv7) | Can be convenient for sorting and locality when properly implemented. | Can leak timing info; must not replace authorization or guarantee strict global order across nodes. |
+| ULID | String with time and randomness components, convenient lexicographic sorting per spec. | Does not automatically guarantee global order or absolute uniqueness if issuance is poor. |
+| Natural/business key | Easy business reconciliation such as flight code or SKU. | Business rules can change, may collide by scope, or contain sensitive data. |
 
-**“Khó đoán” không phải mô hình bảo mật.** Một ID kiểu UUID có thể giảm khả năng quét tuần tự, nhưng vẫn phải kiểm soát **object-level authorization** với từng tài nguyên. Không sử dụng ID trong URI như mật khẩu hay bearer token. ID chứa email, số điện thoại, mã định danh cá nhân hoặc thông tin mật cũng có thể lộ trong browser history, access log, monitoring và liên kết được chia sẻ.
+**"Hard to guess" is not a security model.** A UUID-style ID can reduce sequential scanning, yet **object-level authorization** must still be enforced on every resource. Do not use IDs in URIs as passwords or bearer tokens. IDs containing email, phone number, personal ID number, or confidential data can also leak in browser history, access logs, monitoring, and shared links.
 
-### 8.2. Chữ hoa, encoding và tính ổn định
+### 8.2. Casing, encoding, and stability
 
-Trong URI, path không mặc định không phân biệt chữ hoa/thường. Vì thế `Order-A` và `order-a` có thể là hai ID khác nhau, trừ khi contract định nghĩa chuẩn hóa. Với ID chứa ký tự đặc biệt, client phải encode đúng cho **một path segment**:
+In URIs, paths are not case-insensitive by default. Thus `Order-A` and `order-a` can be two distinct IDs unless the contract defines normalization. For IDs containing special characters, clients must properly encode for **a single path segment**:
 
 ```javascript
 const rawId = "STORE A/ORDER #42";
@@ -412,27 +412,27 @@ console.log(encoded);
 // STORE%20A%2FORDER%20%2342
 ```
 
-Không nối trực tiếp mã có dấu `/`, `?`, `#` vào path: chúng có thể đổi cấu trúc URI. Dù `%2F` biểu diễn slash đã mã hóa, gateway/server có thể có chính sách chặn hoặc decode slash theo cách riêng. Cần chọn bộ ký tự ID an toàn và kiểm thử gateway-to-backend, tránh double decode/encode.
+Do not concatenate codes with `/`, `?`, `#` directly into a path: they can alter URI structure. Even though `%2F` represents an encoded slash, gateways/servers may have policies blocking or decoding slashes in their own ways. Choose a safe ID alphabet and test gateway-to-backend behavior, avoiding double decoding/encoding.
 
-**Không dùng URI ID dễ biến đổi theo tên hiển thị** nếu hệ thống phải giữ liên kết lâu dài. Chẳng hạn nếu tên sản phẩm đổi từ `coffee-250g` sang `coffee-premium-250g`, nên giữ một ID bất biến hoặc có redirect rõ ràng từ slug cũ.
+**Do not use URI IDs that vary with display names** if the system must preserve long-lived links. For instance, if a product name changes from `coffee-250g` to `coffee-premium-250g`, maintain an immutable ID or provide explicit redirects from the old slug.
 
-## 9. Vòng đời định danh: cập nhật, xóa và tái sử dụng
+## 9. Identifier lifecycle: updates, deletions, and reuse
 
-Một tài nguyên có thể đổi trạng thái, bị xóa mềm hoặc bị xóa khỏi lưu trữ. Nhưng **ID vẫn có thể xuất hiện ở hóa đơn, log, event, webhook, cache, bookmark và hệ thống đối tác**.
+A resource may change state, be soft-deleted, or be purged from storage. Yet **the ID may still appear in invoices, logs, events, webhooks, caches, bookmarks, and partner systems**.
 
-Do đó cần chọn chính sách:
+Policies must therefore be chosen:
 
-1. **Immutable resource ID:** không đổi ID chính khi sửa thuộc tính hoặc chuyển trạng thái.
-2. **Không tái sử dụng tùy tiện:** cấp lại ID cũ cho tài nguyên khác có thể làm link cũ trỏ nhầm dữ liệu mới và gây lỗi đối soát.
-3. **Delete semantics rõ ràng:** có thể trả `404 Not Found` hoặc `410 Gone` nếu biết tài nguyên từng tồn tại và muốn thông báo bị gỡ vĩnh viễn, theo chính sách API.
-4. **Lưu liên hệ với mã ngoài:** khi migration, giữ mapping `(partnerId, externalOrderId) -> serverId` và quy tắc giải quyết xung đột.
-5. **Idempotency retention tách riêng:** thời hạn lưu idempotency key có thể ngắn hơn vòng đời của ID tài nguyên; khi hết hạn key, cần cơ chế business uniqueness/đối soát dài hạn nếu nghiệp vụ yêu cầu.
+1. **Immutable resource ID:** do not change the primary ID when editing attributes or transitioning state.
+2. **No arbitrary reuse:** reissuing an old ID to another resource can make old links point to wrong new data and break reconciliation.
+3. **Clear delete semantics:** return `404 Not Found`, or `410 Gone` if known to have previously existed and intending to signal permanent removal, per API policy.
+4. **Preserve external code mappings:** during migrations, keep `(partnerId, externalOrderId) -> serverId` mappings and conflict resolution rules.
+5. **Separate idempotency retention:** idempotency key retention may be shorter than resource ID lifecycles; once a key expires, rely on long-term business uniqueness/reconciliation if required by the business.
 
-Một client không nên suy rằng `404` luôn có nghĩa “ID chưa từng tồn tại”: có thể tài nguyên đã xóa, caller không có quyền xem, hoặc endpoint/version không còn hỗ trợ. Một số API cố tình trả `404` thay vì `403` để tránh tiết lộ sự tồn tại tài nguyên.
+A client should not infer that `404` always means "the ID never existed": the resource may have been deleted, the caller may lack read permission, or the endpoint/version may no longer be supported. Some APIs deliberately return `404` instead of `403` to avoid disclosing resource existence.
 
-## 10. Mô hình hóa hợp đồng bằng OpenAPI
+## 10. Modeling the contract with OpenAPI
 
-Hai operation mẫu trong OpenAPI 3.1, rút gọn để tập trung vào chiến lược ID:
+Two sample operations in OpenAPI 3.1, condensed to focus on ID strategies:
 
 ```yaml
 openapi: 3.1.0
@@ -444,7 +444,7 @@ servers:
 paths:
   /orders:
     post:
-      summary: Tạo đơn với ID do server cấp
+      summary: Create order with server-assigned ID
       requestBody:
         required: true
         content:
@@ -470,7 +470,7 @@ paths:
                         minimum: 1
       responses:
         "201":
-          description: Đã tạo đơn mới
+          description: Created new order
           headers:
             Location:
               schema:
@@ -484,10 +484,10 @@ paths:
                   id:
                     type: string
         "409":
-          description: Mã đơn ngoài bị xung đột theo chính sách
+          description: External order code conflict per policy
   /partners/{partnerId}/orders/{externalOrderId}:
     put:
-      summary: Tạo hoặc thay thế đơn tại ID phía gọi
+      summary: Create or replace order at caller-supplied ID
       parameters:
         - name: partnerId
           in: path
@@ -520,113 +520,113 @@ paths:
                         minimum: 1
       responses:
         "201":
-          description: Đã tạo resource mới tại target URI
+          description: Created new resource at target URI
         "200":
-          description: Đã thay thế resource và trả representation
+          description: Replaced resource and returned representation
         "204":
-          description: Đã thay thế resource, không trả content
+          description: Replaced resource, no content returned
         "412":
-          description: Precondition của request không thỏa
+          description: Request precondition not met
 ```
 
-Đây là **hợp đồng minh họa**, chưa mô tả security scheme, business validation, behavior của `Idempotency-Key`, chính sách `If-Match`/`If-None-Match` và đầy đủ cấu trúc lỗi. API production cần bổ sung các chi tiết này trong tài liệu và kiểm thử.
+This is an **illustrative contract**, omitting security schemes, business validation, `Idempotency-Key` behavior, `If-Match`/`If-None-Match` policies, and full error structures. Production APIs must supplement these details in documentation and tests.
 
-### 10.1. Kiểm thử hợp đồng cần kiểm những gì?
+### 10.1. What should contract tests verify?
 
-| Trường hợp | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| POST tạo đơn lần đầu | Trả `201`, ID server không rỗng, `Location` hợp lệ, GET lại theo ID được. |
-| Hai POST cùng external ref từ **hai tenant khác nhau** | Không va chạm nếu scope là duy nhất theo tenant; phân quyền vẫn đúng. |
-| Hai request đồng thời cùng external ref trong **một tenant** | Chỉ một bản ghi thỏa unique policy, request còn lại có kết quả rõ ràng. |
-| Client gửi lại request cùng idempotency key | Không tạo resource thứ hai trong phạm vi/thời hạn đã cam kết. |
-| PUT vào URI chưa tồn tại, được phép tạo | `201`, resource truy vấn lại đúng ID phía gọi. |
-| PUT lặp lại cùng representation | Không nhân đôi side effect dự định; server xử lý idempotently. |
-| PUT với `If-None-Match: *` trên resource đã có | `412`, không ghi đè. |
-| Client đoán ID của tenant khác | Không thể truy cập/sửa dữ liệu không được cấp quyền, kể cả ID hợp lệ. |
-| ID chứa ký tự đặc biệt | Được encode/decode theo contract hoặc bị từ chối có lý do rõ. |
-| Resource bị xóa rồi tra cứu lại | Trả theo chính sách `404`/`410`, không gán ID cũ cho resource khác ngoài ý muốn. |
+| First-time POST order creation | Returns `201`, non-empty server ID, valid `Location`, subsequent GET by ID works. |
+| Two POSTs with same external ref from **two different tenants** | No collision if scope is unique per tenant; authorization remains intact. |
+| Two concurrent requests with same external ref within **one tenant** | Only one record satisfies unique policy; the other request gets a clear outcome. |
+| Client resends request with same idempotency key | Does not create a second resource within committed scope/window. |
+| PUT to non-existent URI, creation allowed | `201`, resource queryable under caller's ID. |
+| Repeated PUT with same representation | Does not duplicate intended side effects; server handles idempotently. |
+| PUT with `If-None-Match: *` on existing resource | `412`, no overwrite. |
+| Client guesses another tenant's ID | Cannot access/modify unauthorized data, even with a valid ID. |
+| ID contains special characters | Encoded/decoded per contract or rejected with a clear reason. |
+| Resource deleted then looked up again | Responds per `404`/`410` policy; old ID is not accidentally assigned to another resource. |
 
-Không chỉ kiểm tra response JSON; cần xác minh constraint lưu trữ và hành vi **dưới cạnh tranh**, vì lỗi trùng thường không xuất hiện ở một request đơn lẻ.
+Do not check only JSON responses; verify storage constraints and behavior **under concurrency**, because duplication bugs rarely surface in single-request runs.
 
-## 11. Thiết kế theo bối cảnh: ba tình huống điển hình
+## 11. Context-driven design: three typical scenarios
 
-### 11.1. Nền tảng nhiều đối tác nhận đơn hàng
+### 11.1. Multi-partner order ingestion platform
 
-**Nên cân nhắc:** server cấp ID chính cho mỗi order, giữ `externalOrderId` và `partnerId` như khóa đối soát, nhận `Idempotency-Key` cho POST nếu hỗ trợ retry. Lý do: nhiều đối tác có thể dùng mã trùng; provider cần một URI ổn định, phân quyền rõ và khả năng chuyển dữ liệu nội bộ.
+**Consider:** server assigns the primary ID for each order, keeps `externalOrderId` and `partnerId` as reconciliation keys, and accepts `Idempotency-Key` on POST if retries are supported. Reason: multiple partners can use overlapping codes; the provider needs a stable URI, clear authorization, and internal data migration capability.
 
-**Điểm kiểm tra:** uniqueness theo `(partnerId, externalOrderId)`, các quyền xem/sửa, cách tìm đơn khi mất response tạo, cách đồng bộ trạng thái và vòng đời mã ngoài.
+**Checkpoints:** uniqueness on `(partnerId, externalOrderId)`, view/edit permissions, how to find orders when creation responses are lost, status synchronization, and external code lifecycles.
 
-### 11.2. Ứng dụng offline đồng bộ bản ghi với server
+### 11.2. Offline app syncing records with server
 
-Ứng dụng trên thiết bị tạo dữ liệu khi chưa có mạng. Nếu cả client và server cùng thống nhất định dạng ID như UUID và phạm vi cấp phát, client có thể tạo ID trước rồi sử dụng `PUT /v1/notes/{noteId}` để đồng bộ. Tuy nhiên, cần thiết kế **xử lý xung đột khi nhiều thiết bị chỉnh cùng tài nguyên**, ví dụ `ETag` + `If-Match`, và quyền sở hữu dữ liệu. Client-generated ID không tự giải quyết conflict nội dung.
+An on-device app creates data while offline. If both client and server agree on an ID format like UUID and allocation scope, the client can generate IDs upfront and use `PUT /v1/notes/{noteId}` to sync. However, **conflict handling when multiple devices edit the same resource** must be designed, such as `ETag` + `If-Match`, along with data ownership. Client-generated IDs do not automatically resolve content conflicts.
 
-### 11.3. Tài nguyên có mã nghiệp vụ dễ đổi
+### 11.3. Resource with a mutable business code
 
-Một sản phẩm có SKU `P-OLD` rồi được đổi thành `P-NEW`. Nếu URI chính dùng SKU, liên kết cũ có thể hỏng và mọi consumer phải theo quy tắc đổi SKU. Provider có thể giữ ID bất biến `/v1/products/prod_a12`, lưu SKU như thuộc tính có thể thay đổi và cung cấp cách tra cứu theo SKU theo hợp đồng.
+A product has SKU `P-OLD` and is later changed to `P-NEW`. If the primary URI uses the SKU, old links can break and all consumers must follow SKU-change rules. The provider can keep an immutable ID `/v1/products/prod_a12`, store SKU as a mutable attribute, and offer SKU-based lookup per contract.
 
-**Trade-off:** thêm bước mapping/lookup nhưng giảm phụ thuộc vào mã nghiệp vụ biến động. Nếu SKU thực sự được quy định bất biến trong toàn hệ thống và mọi consumer cùng sử dụng, dùng SKU làm định danh cũng có thể hợp lý.
+**Trade-off:** adds a mapping/lookup step but reduces coupling to volatile business codes. If the SKU is strictly immutable system-wide and used by all consumers, using SKU as the identifier can also be reasonable.
 
-## 12. Các sai lầm dễ làm hỏng tích hợp
+## 12. Common mistakes that break integrations
 
-| Sai lầm | Rủi ro | Hướng sửa |
+| Mistake | Risk | Fix |
 | --- | --- | --- |
-| Dùng `email` hoặc số điện thoại làm resource ID chính | Có thể đổi, nhạy cảm, bị ghi log URL. | Dùng ID opaque, lưu email/phone làm thuộc tính được bảo vệ. |
-| Giả định số ID tăng dần là cơ chế phân quyền | ID dễ đoán và object-level authorization bị bỏ qua. | Kiểm tra quyền trên **từng resource** theo caller/tenant. |
-| POST sau timeout rồi tự thử lại với payload giống hệt | Có thể tạo hai đơn nếu chưa hỗ trợ idempotency. | Idempotency key/unique business key/tra cứu kết quả như hợp đồng. |
-| Coi trùng externalOrderId toàn cầu | Chặn nhầm hai đối tác khác nhau. | Xác định uniqueness scope và composite key. |
-| Client gửi ID tùy ý rồi server tin luôn | Có thể tạo URI ngoài namespace, ID quá dài hoặc giả mạo tenant. | Validate ID, xác thực scope, giới hạn độ dài/ký tự, encode. |
-| Đặt ID chứa dấu `/` trực tiếp vào URL | Path bị tách thành nhiều segment. | Encode đúng segment, hoặc quy định alphabet an toàn. |
-| PUT “tăng số lượng thêm 5” | Gửi lại nhiều lần tạo side effect cộng dồn. | PUT biểu diễn trạng thái đích hoặc lệnh riêng có chống trùng. |
-| Sửa resource ID khi đổi tên hiển thị | Link, webhook, cache, đối soát cũ bị mất. | Tách identity khỏi display name; giữ alias/migration khi cần. |
-| Trả `409` trùng ID nhưng không cho tra cứu | Consumer không thể biết liệu đây là retry đã thành công hay va chạm thật. | Công bố thông tin xung đột an toàn và cơ chế tra cứu/đối soát. |
+| Using `email` or phone number as primary resource ID | Mutable, sensitive, logged in URLs. | Use opaque IDs; store email/phone as protected attributes. |
+| Assuming sequential numeric IDs act as authorization | Predictable IDs and object-level authorization skipped. | Check permissions on **each resource** by caller/tenant. |
+| Retrying POST after timeout with identical payload | May create two orders if idempotency is unsupported. | Idempotency key/unique business key/result lookup per contract. |
+| Enforcing externalOrderId uniqueness globally | Wrongly blocks two different partners. | Define uniqueness scope and composite keys. |
+| Client sends arbitrary ID and server trusts it blindly | Can escape URI namespace, exceed length, or spoof tenant. | Validate ID, verify scope, bound length/charset, encode properly. |
+| Placing IDs containing `/` directly into URLs | Path splits into multiple segments. | Encode segment properly, or specify a safe alphabet. |
+| PUT "increase quantity by 5" | Repeated submissions create cumulative side effects. | PUT represents target state or a dedicated deduplicated command. |
+| Changing resource ID when display name changes | Old links, webhooks, caches, and reconciliations break. | Separate identity from display name; keep aliases/migrations when needed. |
+| Returning `409` on duplicate ID without lookup support | Consumer cannot tell if this was an earlier succeeded retry or a real collision. | Publish safe conflict details and lookup/reconciliation mechanisms. |
 
-## 13. Checklist trước khi quyết định ai cấp ID
+## 13. Checklist before deciding who assigns IDs
 
-1. Tài nguyên này do **một provider** sở hữu hay nhiều bên cần cùng đặt tên?
-2. Consumer có cần **biết URI trước khi online** hoặc trước khi tạo tài nguyên không?
-3. ID có **duy nhất toàn hệ thống** hay chỉ dưới tenant/parent/ngày/khoảng thời gian?
-4. Có **business reference** cần đối soát ngoài ID chính không?
-5. Sau timeout hoặc mất response, client làm sao **tìm lại đúng tài nguyên** và không tạo trùng?
-6. Với PUT, hành vi là **create-only**, **replace**, hay **upsert**? Có hỗ trợ precondition không?
-7. ID có chứa **PII hoặc thông tin có thể suy đoán** không? Cơ chế phân quyền đã kiểm tra theo tài nguyên chưa?
-8. Đã định nghĩa **case sensitivity, Unicode/percent-encoding, giới hạn độ dài** và xử lý ID lỗi chưa?
-9. Định danh có **giữ ổn định** khi đổi tên, phân vùng, database, version và xóa mềm không?
-10. Đã kiểm tra **uniqueness và concurrency** bằng constraints/transactions cùng hợp đồng lỗi chưa?
+1. Is this resource owned by **one provider** or do multiple parties need to name it?
+2. Does the consumer need to **know the URI before going online** or before creating the resource?
+3. Is the ID **unique system-wide** or only under a tenant/parent/date/time window?
+4. Is there a **business reference** needed for reconciliation besides the primary ID?
+5. After a timeout or lost response, how does the client **find the exact resource** without creating duplicates?
+6. For PUT, is the behavior **create-only**, **replace**, or **upsert**? Are preconditions supported?
+7. Does the ID contain **PII or guessable info**? Does authorization check at the resource level?
+8. Are **case sensitivity, Unicode/percent-encoding, length limits**, and malformed ID handling defined?
+9. Does the identifier **remain stable** across renames, partitioning, databases, versions, and soft deletes?
+10. Have **uniqueness and concurrency** been verified with constraints/transactions alongside the error contract?
 
-Không có một chiến lược áp dụng tối ưu cho mọi API. Quyết định cần dựa trên **quyền sở hữu dữ liệu, quy trình tích hợp, rủi ro giao dịch, cách phục hồi khi lỗi mạng và nhu cầu mở rộng**.
+No single strategy is optimal for every API. Decisions must rely on **data ownership, integration flows, transaction risks, network-failure recovery, and scaling needs**.
 
-## 14. Bài tập thực hành
+## 14. Practice exercises
 
-**Bài 1 — Chọn ID chính.** Ba đối tác gửi đơn với mã `1001`. Nếu API dùng `GET /v1/orders/1001` mà không có scope tenant, có những vấn đề gì? Đề xuất thiết kế URI và model dữ liệu.
+**Exercise 1 — Choosing a primary ID.** Three partners submit orders with code `1001`. If the API uses `GET /v1/orders/1001` without tenant scoping, what problems arise? Propose a URI design and data model.
 
-**Bài 2 — Mất phản hồi tạo đơn.** Client gửi `POST /v1/orders`, server đã tạo `ord_501` nhưng mạng đứt trước response. Client muốn thử lại. Hợp đồng nên hỗ trợ gì để tránh tạo `ord_502` ngoài ý muốn?
+**Exercise 2 — Lost order creation response.** A client sends `POST /v1/orders`, the server creates `ord_501`, but the network drops before the response. The client wants to retry. What should the contract support to avoid inadvertently creating `ord_502`?
 
-**Bài 3 — PUT và create-only.** Client muốn tạo `/v1/partners/P-7/orders/E-91` chỉ khi chưa tồn tại, và tuyệt đối không được ghi đè đơn cũ. Cần HTTP precondition nào? Nếu đã có tài nguyên, status phù hợp là gì?
+**Exercise 3 — PUT and create-only.** A client wants to create `/v1/partners/P-7/orders/E-91` only if it does not exist yet, and strictly avoid overwriting an old order. Which HTTP precondition is needed? If the resource already exists, what status is appropriate?
 
-**Bài 4 — ID có đủ an toàn?** Một API dùng UUID khó đoán trong `/v1/customers/{id}` nhưng không kiểm tra tenant khi GET. API có bảo mật tốt chỉ vì ID khó đoán không?
+**Exercise 4 — Is the ID secure enough?** An API uses hard-to-guess UUIDs in `/v1/customers/{id}` but omits tenant checks on GET. Is the API well-secured merely because IDs are hard to guess?
 
-**Bài 5 — Cập nhật theo version.** Client muốn thay thế đơn đang có ở `/v1/orders/ord_501` và không muốn ghi đè cập nhật của người khác. Cần phối hợp `ETag`, `If-Match` và response nào nếu version không khớp?
+**Exercise 5 — Versioned updates.** A client wants to replace an existing order at `/v1/orders/ord_501` without overwriting someone else's update. How should `ETag`, `If-Match`, and the response behave if the version mismatches?
 
-**Bài 6 — Business key và ID.** Một nhà bán lẻ đổi mã SKU sau khi đổi quy tắc phân loại. Nên giữ SKU làm ID chính cho mọi tài nguyên sản phẩm không? Khi nào tách ID sẽ có ích?
+**Exercise 6 — Business keys and IDs.** A retailer changes SKU codes after updating its classification rules. Should SKU remain the primary ID for all product resources? When does separating IDs help?
 
 <details>
-<summary>Gợi ý đáp án</summary>
+<summary>Answer hints</summary>
 
-1. Mã `1001` trùng giữa các đối tác, gây nhập nhằng, rò dữ liệu hoặc ghi nhầm. Có thể dùng server ID riêng `/v1/orders/ord_...` và `UNIQUE(partner_id, external_order_id)`, hoặc dùng URI có scope rõ `/v1/partners/{partnerId}/orders/{externalId}` với kiểm tra quyền.
-2. Hỗ trợ `Idempotency-Key` được server thực thi, định nghĩa scope, TTL và xử lý trùng/khác payload; hoặc mã nghiệp vụ duy nhất và endpoint tra cứu/đối soát. Không coi timeout là bằng chứng server chưa tạo.
-3. Dùng `If-None-Match: *` với PUT theo contract cho phép tạo. Nếu tài nguyên hiện đã có representation thì `412 Precondition Failed`; kiểm tra tài nguyên hiện có khi retry không chắc trạng thái.
-4. Không. Cần xác thực và **phân quyền cấp đối tượng** theo caller/tenant, dù ID khó đoán.
-5. Server trả `ETag` khi GET; client gửi `If-Match` với validator mạnh khi PUT/PATCH. Nếu không còn khớp, `412 Precondition Failed` phù hợp, client lấy dữ liệu mới và giải quyết xung đột.
-6. Nếu SKU có thể đổi mà link cần bền vững, tách ID opaque bất biến khỏi thuộc tính SKU. Nếu SKU ổn định, duy nhất trong scope và là định danh đã được các bên cam kết lâu dài, dùng SKU làm path ID cũng có thể hợp lý.
+1. Code `1001` collides across partners, causing ambiguity, data leaks, or mis-writes. Use a dedicated server ID `/v1/orders/ord_...` with `UNIQUE(partner_id, external_order_id)`, or a clearly scoped URI `/v1/partners/{partnerId}/orders/{externalId}` with permission checks.
+2. Support server-enforced `Idempotency-Key` with defined scope, TTL, and handling for matching/mismatched payloads; or unique business keys with lookup/reconciliation endpoints. Never treat a timeout as proof the server did not create the resource.
+3. Use `If-None-Match: *` with PUT under a create-allowing contract. If the resource already has a representation, `412 Precondition Failed` applies; inspect the existing resource when unsure on retry.
+4. No. Authentication and **object-level authorization** by caller/tenant are required regardless of ID unpredictability.
+5. Server returns `ETag` on GET; client sends `If-Match` with a strong validator on PUT/PATCH. On mismatch, `412 Precondition Failed` is appropriate; the client fetches fresh data and resolves the conflict.
+6. If SKUs can change while links must stay durable, separate an immutable opaque ID from the SKU attribute. If SKU is stable, unique within scope, and long-term committed across parties, using SKU as the path ID can also be reasonable.
 
 </details>
 
-## 15. Tài liệu tham khảo và ý chính
+## 15. References and key takeaways
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `POST`, `PUT`, idempotency, `201`, `409`, `412`, conditional requests và `Location`.
-- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI path, percent-encoding, URI references và chuẩn hóa.
-- [RFC 9562 — Universally Unique IDentifiers (UUIDs)](https://www.rfc-editor.org/rfc/rfc9562): các dạng UUID, bao gồm UUIDv7.
-- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): cấu trúc response lỗi có thể mở rộng bằng mã lỗi nghiệp vụ.
-- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): mô tả path parameters, request bodies, status codes và schema trong hợp đồng API.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): `POST`, `PUT`, idempotency, `201`, `409`, `412`, conditional requests, and `Location`.
+- [RFC 3986 — URI Generic Syntax](https://www.rfc-editor.org/rfc/rfc3986): URI paths, percent-encoding, URI references, and normalization.
+- [RFC 9562 — Universally Unique IDentifiers (UUIDs)](https://www.rfc-editor.org/rfc/rfc9562): UUID variants, including UUIDv7.
+- [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457): error response structure extensible with business error codes.
+- [OpenAPI Specification 3.1](https://spec.openapis.org/oas/v3.1.0.html): describing path parameters, request bodies, status codes, and schemas in API contracts.
 
-**Điểm ghi nhớ:** server-assigned ID cho provider kiểm soát URI chính; client-supplied ID giúp phía gọi xác định tài nguyên trước khi gửi. **Cả hai đều phải giải quyết tính duy nhất, phạm vi quyền, ổn định ID và rủi ro gửi lặp.** Trong tích hợp nhiều hệ thống, kết hợp server ID, external reference và cơ chế idempotency được công bố rõ thường giúp các bên độc lập hơn mà vẫn đối soát chính xác.
+**Key takeaway:** server-assigned IDs give the provider control over the primary URI; client-supplied IDs let callers identify resources prior to submission. **Both must solve uniqueness, permission scoping, ID stability, and duplicate-submission risks.** In multi-system integration, combining server IDs, external references, and well-published idempotency mechanisms usually keeps parties more decoupled while enabling accurate reconciliation.

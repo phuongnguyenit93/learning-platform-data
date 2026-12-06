@@ -1,87 +1,87 @@
-# Phân chia topology dùng chung với topology do từng dịch vụ sở hữu
+# Separating Shared Topology from Service-Owned Topology
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong hệ thống nhắn tin bất đồng bộ với RabbitMQ, nhiều dịch vụ cùng giao tiếp qua **exchange, queue, binding và routing key**. Nếu mọi dịch vụ đều có quyền tạo, sửa hoặc xóa mọi tài nguyên, một lần triển khai sai có thể làm gián đoạn các dịch vụ không liên quan. Nếu chỉ một ứng dụng quản lý toàn bộ topology thì thay đổi nhỏ của một consumer có thể buộc nhiều đội phối hợp phát hành.
+In an asynchronous messaging system with RabbitMQ, multiple services communicate through **exchanges, queues, bindings, and routing keys**. If every service has permission to create, modify, or delete every resource, a single bad deployment can disrupt unrelated services. Conversely, if a single application manages the entire topology, a minor change in one consumer can force multiple teams to coordinate releases.
 
-Bài này thuộc chương **Spring Boot và topology**, tập trung vào việc chia ranh giới quản lý RabbitMQ khi triển khai bằng **Spring AMQP**. Kết thúc bài, bạn có thể:
+This lesson belongs to the **Spring Boot and topology** chapter, focusing on partitioning RabbitMQ management boundaries when deploying with **Spring AMQP**. By the end, you will be able to:
 
-1. Phân biệt **topology dùng chung** với **topology thuộc quyền sở hữu của từng dịch vụ**, và chọn chủ sở hữu cụ thể cho exchange, queue, binding và DLQ.
-2. Thiết kế publisher chỉ phụ thuộc vào hợp đồng exchange/routing, còn consumer tự sở hữu queue nhận sự kiện của mình.
-3. Cấu hình Spring Boot để một consumer tự khai báo queue và binding **mà không khai báo lại exchange chung**.
-4. Xác định thứ tự triển khai, quyền RabbitMQ, kiểm thử tích hợp, quy trình đổi topology và cách thu hồi tài nguyên an toàn.
-5. Nhận diện những thiết kế làm tăng coupling, mất bản tin hoặc gây chia tải không mong muốn.
+1. Distinguish **shared topology** from **service-owned topology**, and assign clear owners for exchanges, queues, bindings, and DLQs.
+2. Design publishers that depend only on the exchange/routing contract, while consumers own their own event-receiving queues.
+3. Configure Spring Boot so a consumer auto-declares its queue and binding **without redeclaring the shared exchange**.
+4. Determine deployment ordering, RabbitMQ permissions, integration tests, topology change procedures, and safe resource retirement.
+5. Recognize designs that increase coupling, lose messages, or cause unintended load splitting.
 
-> Phạm vi ví dụ: **RabbitMQ AMQP 0-9-1** với `RabbitTemplate`, `Queue`, `Binding` và `RabbitAdmin`. Trên Spring Boot 3.x và 4.0–4.1, dùng `spring-boot-starter-amqp`; từ Spring Boot 4.2, dùng `spring-boot-starter-rabbitmq` cho AMQP 0-9-1. Những ví dụ không mô tả RabbitMQ Stream native producer/consumer.
+> Example scope: **RabbitMQ AMQP 0-9-1** with `RabbitTemplate`, `Queue`, `Binding`, and `RabbitAdmin`. On Spring Boot 3.x and 4.0–4.1, use `spring-boot-starter-amqp`; from Spring Boot 4.2 onward, use `spring-boot-starter-rabbitmq` for AMQP 0-9-1. These examples do not describe native RabbitMQ Stream producers/consumers.
 
-## 1. Một bài toán thực tế: Order, Billing và Notification
+## 1. A Realistic Problem: Order, Billing, and Notification
 
-Giả sử hệ thống thương mại điện tử có ba dịch vụ:
+Suppose an e-commerce system has three services:
 
-- **Order Service** phát `OrderCreated` và `OrderCancelled` khi trạng thái đơn hàng thay đổi.
-- **Billing Service** cần xử lý `OrderCreated` để lập hóa đơn.
-- **Notification Service** cần xử lý cả `OrderCreated` và `OrderCancelled` để gửi thông báo.
+- **Order Service** emits `OrderCreated` and `OrderCancelled` when order state changes.
+- **Billing Service** needs `OrderCreated` to generate an invoice.
+- **Notification Service** needs both `OrderCreated` and `OrderCancelled` to send notifications.
 
-Ta chọn **topic exchange** dùng chung `commerce.order.events.v1`. Order Service gửi sự kiện với routing key tương ứng `order.created.v1` hoặc `order.cancelled.v1`. Billing và Notification tạo queue riêng cùng binding riêng:
+We choose a shared **topic exchange** `commerce.order.events.v1`. Order Service sends events with routing keys `order.created.v1` or `order.cancelled.v1`. Billing and Notification each create their own queue and binding:
 
 ```mermaid
 flowchart LR
-    P["Order Service<br/>Publisher"] -->|"order.created.v1<br/>order.cancelled.v1"| X{{"Topic exchange dùng chung<br/>commerce.order.events.v1"}}
-    X -->|"binding: order.created.v1"| BQ[("billing.order-created.v1.q<br/>Billing sở hữu")]
-    X -->|"binding: order.*.v1"| NQ[("notification.order-events.v1.q<br/>Notification sở hữu")]
+    P["Order Service<br/>Publisher"] -->|"order.created.v1<br/>order.cancelled.v1"| X{{"Shared topic exchange<br/>commerce.order.events.v1"}}
+    X -->|"binding: order.created.v1"| BQ[("billing.order-created.v1.q<br/>Owned by Billing")]
+    X -->|"binding: order.*.v1"| NQ[("notification.order-events.v1.q<br/>Owned by Notification")]
     BQ --> B["Billing consumers"]
     NQ --> N["Notification consumers"]
 ```
 
-Với `order.created.v1`, **mỗi queue** nhận một bản tin được định tuyến đến nó. Với `order.cancelled.v1`, chỉ queue Notification khớp mẫu đã khai báo. Mẫu `order.*.v1` có dấu `*` khớp **đúng một segment** của topic routing key; nó khác `order.#` (khớp từ không đến nhiều segment).
+For `order.created.v1`, **each queue** receives a copy routed to it. For `order.cancelled.v1`, only the Notification queue matches its declared pattern. In `order.*.v1`, `*` matches **exactly one segment** of the topic routing key; it differs from `order.#` (which matches zero or more segments).
 
-Hệ thống có hai loại người tiêu thụ cần tách biệt:
+There are two consumer patterns that must stay separate:
 
-**Các dịch vụ khác nhau cần xử lý cùng sự kiện** → mỗi dịch vụ có **queue riêng**. RabbitMQ định tuyến message đến từng queue phù hợp.
+**Different services needing to process the same event** → each service has its **own queue**. RabbitMQ routes messages to each matching queue.
 
-**Nhiều replica của cùng một dịch vụ cần chia việc** → các replica thường dùng **chung queue của dịch vụ đó** và trở thành competing consumers. Mỗi lần delivery thông thường được giao cho một consumer; khi lỗi và redelivery, một message có thể được xử lý lại nên nghiệp vụ vẫn cần idempotency.
+**Multiple replicas of the same service needing to share work** → replicas normally share **that service's queue** as competing consumers. Each delivery is normally given to one consumer; on failure and redelivery, a message may be processed again, so business logic still requires idempotency.
 
-Đây là nguyên tắc định hình quyền sở hữu: **dịch vụ phát sự kiện không cần biết số lượng, tên hoặc cấu hình queue của những dịch vụ đang đăng ký**.
+This principle shapes ownership: **the event-emitting service does not need to know the count, names, or queue configurations of subscribing services**.
 
-## 2. Topology dùng chung là gì?
+## 2. What Is Shared Topology?
 
-**Topology dùng chung** là phần tài nguyên/hợp đồng mà nhiều dịch vụ cùng dựa vào. Trong ví dụ:
+**Shared topology** consists of the resources and contracts that multiple services rely on together. In the example:
 
-- **Domain exchange** `commerce.order.events.v1` và các thuộc tính như `topic`, `durable=true`, phạm vi vhost.
-- **Hợp đồng sự kiện**: các routing key `order.created.v1`, `order.cancelled.v1`; ý nghĩa nghiệp vụ, phiên bản schema, trường định danh, định dạng payload.
-- **Quy tắc đặt tên và phân quyền**: tên exchange duy nhất theo vhost, quyền publish, quyền tạo queue và bind.
-- **Chính sách vận hành toàn hệ thống**: giới hạn tài nguyên, TLS, permissions, monitoring, operator policies, quy trình thay đổi schema và sự cố.
+- **Domain exchange** `commerce.order.events.v1` and its properties (`topic`, `durable=true`, vhost scope).
+- **Event contract**: routing keys `order.created.v1`, `order.cancelled.v1`; business semantics, schema version, identifier fields, payload format.
+- **Naming and permission rules**: unique exchange names per vhost, publish permissions, queue creation and bind permissions.
+- **System-wide operational policies**: resource limits, TLS, permissions, monitoring, operator policies, schema change and incident procedures.
 
-Chủ sở hữu có thể là **đội sở hữu domain Order** hoặc **đội nền tảng vận hành message broker**. Quan trọng là **chỉ định rõ một nơi có trách nhiệm thay đổi** và thống nhất hợp đồng với các đội sử dụng. Không có quy tắc RabbitMQ bắt buộc mọi exchange phải do platform sở hữu; đó là quyết định kiến trúc.
+The owner can be either **the Order domain team** or **the platform team operating the message broker**. What matters is **designating one clear party responsible for changes** and agreeing on the contract with consuming teams. There is no RabbitMQ rule forcing every exchange to be platform-owned; that is an architectural decision.
 
-**Topology do dịch vụ sở hữu** là phần có thể thay đổi theo nhu cầu xử lý riêng của một dịch vụ:
+**Service-owned topology** is the part that can evolve with one service's internal processing needs:
 
-- Queue `billing.order-created.v1.q` của Billing, cùng cấu hình queue (type, durability, giới hạn tải, TTL nếu áp dụng).
-- Binding từ exchange chung đến queue Billing, bằng key `order.created.v1`.
-- DLQ / retry queue / retry binding do Billing sử dụng, nếu thiết kế yêu cầu.
-- Số lượng consumer, prefetch, ack, retry và idempotency trong Billing.
+- Billing's queue `billing.order-created.v1.q`, along with queue settings (type, durability, load limits, TTL if applicable).
+- Billing's binding from the shared exchange to Billing's queue using key `order.created.v1`.
+- Billing's DLQ / retry queue / retry bindings, if required by its design.
+- Billing's consumer count, prefetch, acks, retries, and idempotency.
 
-Notification sở hữu bộ tài nguyên tương tự với tên riêng. Các đội không xóa hoặc sửa queue của nhau.
+Notification owns an analogous set of resources under its own naming. Teams do not delete or modify each other's queues.
 
-### Bảng trách nhiệm mẫu
+### Sample Responsibility Matrix
 
-| Tài nguyên hoặc quyết định | Chủ sở hữu đề xuất | Ai được phép thay đổi? | Tác động khi đổi |
+| Resource or decision | Suggested owner | Who may modify? | Impact when changed |
 | --- | --- | --- | --- |
-| Vhost, tài khoản, TLS, quotas, operator policies | Platform/Broker Operations | Đội vận hành có thẩm quyền | Có thể ảnh hưởng nhiều dịch vụ |
-| `commerce.order.events.v1` (kiểu exchange, durable, alternate exchange) | Order Domain hoặc Platform theo hợp đồng | Đội chủ sở hữu exchange | Có thể ảnh hưởng mọi subscriber |
-| Event schema, routing key, version, event ID | Order Domain và người dùng sự kiện thống nhất | Đội quản lý hợp đồng, qua quy trình thay đổi | Có thể làm consumer không hiểu payload/không match |
-| `billing.order-created.v1.q` và queue arguments | Billing Service | Billing, trong giới hạn chính sách chung | Chủ yếu ảnh hưởng Billing |
-| Binding `order.created.v1` đến queue Billing | Billing Service | Billing | Điều chỉnh những sự kiện Billing nhận |
-| Queue và binding của Notification | Notification Service | Notification | Chủ yếu ảnh hưởng Notification |
-| DLQ và quy trình reprocess của Billing | Billing Service | Billing và vận hành phối hợp | Ảnh hưởng xử lý lỗi Billing |
-| Publisher confirms/mandatory/outbox | Order Service | Order Service | Ảnh hưởng độ tin cậy sự kiện nguồn |
-| Consumer ack, prefetch, concurrency, idempotency | Từng consumer service | Từng consumer service | Ảnh hưởng tiến độ và độ an toàn xử lý |
+| Vhosts, accounts, TLS, quotas, operator policies | Platform / Broker Operations | Authorized operations team | May affect many services |
+| `commerce.order.events.v1` (exchange type, durable, alternate exchange) | Order Domain or Platform per contract | Exchange owner team | May affect every subscriber |
+| Event schema, routing keys, versions, event ID | Agreed by Order Domain and event consumers | Contract owner, via change process | May break consumer payload parsing or routing matches |
+| `billing.order-created.v1.q` and queue arguments | Billing Service | Billing, within shared policy bounds | Primarily affects Billing |
+| Binding `order.created.v1` to Billing's queue | Billing Service | Billing | Controls which events Billing receives |
+| Notification's queue and binding | Notification Service | Notification | Primarily affects Notification |
+| Billing's DLQ and reprocessing workflow | Billing Service | Billing coordinated with ops | Affects Billing error handling |
+| Publisher confirms / mandatory / outbox | Order Service | Order Service | Affects source event reliability |
+| Consumer ack, prefetch, concurrency, idempotency | Each consumer service | Each consumer service | Affects processing progress and safety |
 
-Các quyền có thể được triển khai bằng RabbitMQ permissions, IaC và quy trình review. Tính năng **operator policy** do platform đặt ra có thể giới hạn tài nguyên dù dịch vụ tự tạo queue.
+Permissions can be enforced with RabbitMQ ACLs, IaC, and review processes. Platform-set **operator policies** can enforce resource caps even when services create their own queues.
 
-## 3. Vì sao không dùng chung một queue cho mọi dịch vụ?
+## 3. Why Not Share One Queue Across All Services?
 
-Giả sử Billing và Notification cùng `@RabbitListener(queues = "orders.q")`:
+Suppose Billing and Notification both use `@RabbitListener(queues = "orders.q")`:
 
 ```text
              +--> Billing instance 1
@@ -89,56 +89,56 @@ orders.q ----|
              +--> Notification instance 1
 ```
 
-Đây là mô hình **competing consumers**: các delivery được chia giữa consumer đang nhận từ **cùng một queue**. Một message `OrderCreated` có thể tới Billing nhưng không tới Notification, hoặc ngược lại. Kết quả không đáp ứng yêu cầu cả hai nghiệp vụ đều phải phản ứng với cùng sự kiện.
+This creates **competing consumers**: deliveries are divided among consumers reading from **the same queue**. An `OrderCreated` message might reach Billing without reaching Notification, or vice versa. That violates the requirement that both business capabilities react to the same event.
 
-| Cách tổ chức | Hành vi | Phù hợp khi |
+| Organization style | Behavior | When suitable |
 | --- | --- | --- |
-| Hai dịch vụ khác nhau dùng **một queue** | Chia delivery giữa các consumer; mỗi dịch vụ có thể bỏ lỡ sự kiện | Hiếm khi phù hợp; chỉ khi hai nhóm xử lý thực sự thay thế được cho nhau |
-| Mỗi dịch vụ có **queue riêng**, bind cùng exchange | Một publish có thể được đưa vào cả hai queue | Tích hợp các nghiệp vụ độc lập cần cùng sự kiện |
-| Nhiều replica của **một** dịch vụ dùng cùng queue | Chia tải xử lý cho cùng loại công việc | Scale ngang một consumer group logic |
-| Mỗi replica tự tạo queue tạm và bind riêng | Mỗi replica nhận bản sao theo binding | Thích hợp một số broadcast tạm thời, thường **không** phù hợp work queue bền vững |
+| Two different services sharing **one queue** | Splits deliveries across consumers; each service misses events | Rarely appropriate; only when both worker pools are genuinely interchangeable |
+| Each service has its **own queue**, bound to the same exchange | One publish can be routed into both queues | Integrating independent capabilities needing the same event |
+| Multiple replicas of **one** service sharing one queue | Load-balances work for the same job type | Horizontally scaling a single logical consumer group |
+| Each replica creates a temp queue and binds separately | Each replica receives its own copy per binding | Fits certain transient broadcasts; usually **wrong** for durable work queues |
 
-Đừng tự gán `exclusive=true` hay `autoDelete=true` cho queue nghiệp vụ bền vững để “thuận tiện” khi triển khai replica. Những thuộc tính đó phù hợp một số queue tạm thời, nhưng có thể khiến backlog bị mất khi connection kết thúc. Queue nghiệp vụ dài hạn thường cần tên ổn định và cấu hình độ bền rõ ràng.
+Do not mark durable business queues `exclusive=true` or `autoDelete=true` for "convenience" when deploying replicas. Those flags fit certain temporary queues, yet can wipe out backlogs when connections close. Long-lived business queues usually require stable names and explicit durability settings.
 
-## 4. Ranh giới contract giữa producer và consumer
+## 4. Contract Boundary Between Producer and Consumer
 
-Order Service chỉ cần biết:
+Order Service only needs to know:
 
 ```text
 exchange     = commerce.order.events.v1
 exchangeType = topic
 routingKey   = order.created.v1
 payload      = OrderCreatedV1
-eventId      = id duy nhất, giữ nguyên khi retry cùng sự kiện
+eventId      = unique ID, preserved when retrying the same event
 ```
 
-Không cần biết:
+It does not need to know:
 
 ```text
 billing.order-created.v1.q
 notification.order-events.v1.q
-DLQ hoặc retry queue của từng subscriber
-Số lượng replica của từng subscriber
+Each subscriber's DLQ or retry queue
+Replica count of each subscriber
 ```
 
-Consumer cần biết contract chung để bind đúng và giải mã đúng payload. Nên công bố tài liệu contract (ví dụ AsyncAPI/schema registry/tài liệu API nội bộ), bao gồm:
+Consumers must know the shared contract to bind correctly and decode payloads properly. Publish contract documentation (e.g., AsyncAPI / schema registry / internal API docs), including:
 
-1. **Tên, kiểu, vhost của exchange** và chủ sở hữu.
-2. **Routing key và ý nghĩa**, wildcard nào được phép dùng.
-3. **Schema sự kiện** và chính sách tương thích (thêm trường, đổi kiểu, bỏ trường, version).
-4. **Event ID, thời gian sự kiện, correlation/causation ID** để truy vết và xử lý trùng.
-5. **Phân loại dữ liệu**: trường nhạy cảm, bảo mật, retention và vùng triển khai.
-6. **Cam kết vận hành**: mức độ bền, độ trễ mục tiêu, phương án khi chưa có subscriber, cách phát lại/backfill và quy trình deprecate.
+1. **Exchange name, type, vhost**, and owner.
+2. **Routing keys and semantics**, plus permitted wildcards.
+3. **Event schema** and compatibility policy (adding fields, changing types, removing fields, versioning).
+4. **Event ID, event timestamp, correlation/causation IDs** for tracing and deduplication.
+5. **Data classification**: sensitive fields, security, retention, and deployment regions.
+6. **Operational commitments**: durability level, target latency, behavior when no subscribers exist yet, replay/backfill approach, and deprecation process.
 
-**Version của exchange** không bắt buộc phải tăng khi thêm một routing key mới. Ngược lại, khi thay đổi không tương thích đến kiểu exchange, quy tắc routing hoặc contract, một exchange mới như `commerce.order.events.v2` có thể giúp triển khai song song an toàn. Quyết định version dựa trên mức độ thay đổi thực tế, không chỉ dựa vào version của code.
+**The exchange version** does not have to increment just because a new routing key is added. Conversely, for incompatible changes to exchange type, routing rules, or contracts, a new exchange such as `commerce.order.events.v2` enables safe parallel rollout. Version based on real breaking scope, not just code release numbers.
 
-## 5. Phân tách việc khai báo bằng Spring Boot
+## 5. Separating Declarations in Spring Boot
 
-### Chọn dependency phù hợp
+### Selecting the Right Dependency
 
-Các đoạn code dưới đây dùng `org.springframework.amqp` và `RabbitTemplate` trên giao thức RabbitMQ **AMQP 0-9-1**.
+The snippets below use `org.springframework.amqp` and `RabbitTemplate` over RabbitMQ **AMQP 0-9-1**.
 
-**Spring Boot 3.x và 4.0–4.1**:
+**Spring Boot 3.x and 4.0–4.1**:
 
 ```xml
 <dependency>
@@ -156,11 +156,11 @@ Các đoạn code dưới đây dùng `org.springframework.amqp` và `RabbitTemp
 </dependency>
 ```
 
-Spring Boot parent/BOM quản lý version của starter và các thư viện Spring AMQP/RabbitMQ Java Client. Không cần tự ghi version của các dependency đã được BOM quản lý.
+The Spring Boot parent/BOM manages the starter, Spring AMQP, and RabbitMQ Java Client versions. You do not need to manually specify versions for BOM-managed dependencies.
 
-### 5.1. Đội sở hữu exchange: khai báo một lần có kiểm soát
+### 5.1. Exchange Owner: Declaring Once Under Control
 
-Trong môi trường thật, exchange chung thường được **provision bằng IaC/definitions** hoặc một bootstrap service được ủy quyền. Ví dụ đội chủ sở hữu chọn khai báo với Spring AMQP:
+In real environments, shared exchanges are often **provisioned via IaC/definitions** or an authorized bootstrap service. If the owning team chooses to declare it with Spring AMQP:
 
 ```java
 package com.example.order.topology;
@@ -182,11 +182,11 @@ public class SharedOrderExchangeTopology {
 }
 ```
 
-Spring AMQP `RabbitAdmin` có thể phát hiện bean `TopicExchange` để khai báo tài nguyên trên broker khi có connection phù hợp. **Chỉ deploy cấu hình này trong thành phần sở hữu việc khai báo exchange**. Nếu đóng gói `@Configuration` trên vào thư viện dùng chung rồi mọi microservice cùng import, tất cả sẽ cố declare exchange, dẫn tới đòi quyền `configure` rộng và gây phụ thuộc ngoài ý muốn.
+Spring AMQP's `RabbitAdmin` can detect the `TopicExchange` bean and declare the resource on the broker once connected. **Deploy this configuration only in the component that owns exchange declaration.** Packaging this `@Configuration` into a shared library imported by every microservice makes all services try to declare the exchange, requiring broad `configure` permissions and introducing unwanted coupling.
 
-Nếu exchange đã được khai báo bằng IaC, ứng dụng Order Service **không cần bean `TopicExchange`**. Nó chỉ cần biết tên exchange để publish. Không nên có hai nguồn cấu hình topology độc lập cùng tự sửa một tài nguyên.
+If the exchange is already declared via IaC, Order Service **does not need a `TopicExchange` bean**. It only needs the exchange name string to publish. Avoid having two independent topology configuration sources both mutating the same resource.
 
-### 5.2. Order Service: publish, không khai báo queue của consumer
+### 5.2. Order Service: Publish Without Declaring Consumer Queues
 
 ```java
 package com.example.order.messaging;
@@ -221,11 +221,11 @@ public class OrderEventPublisher {
 }
 ```
 
-Đoạn code chỉ minh họa API và ranh giới sở hữu. Trong production, dùng serializer JSON phù hợp để tránh ghép chuỗi thủ công, đặt event ID bền vững trong outbox, bật publisher confirms/returns theo yêu cầu và xử lý kết quả publish chưa chắc chắn. Tùy cấu hình `MessageConverter`, `convertAndSend` với `String` sẽ tạo body text; việc đặt `contentType` bằng tay không tự chuyển body thành JSON đã được xác thực hoặc thành byte theo một serializer khác.
+This snippet illustrates only the API and ownership boundary. In production, use a proper JSON serializer instead of string concatenation, persist a durable event ID in an outbox, enable publisher confirms/returns as required, and handle uncertain publish outcomes. Depending on the `MessageConverter`, `convertAndSend` with a `String` produces a text body; manually setting `contentType` does not validate JSON or switch serialization format.
 
-Điểm then chốt: **Order Service không khai báo `billing.order-created.v1.q` hoặc `notification.order-events.v1.q`**. Khi có consumer mới, producer không cần sửa code để thêm tên queue hay binding của dịch vụ đó.
+Key takeaway: **Order Service does not declare `billing.order-created.v1.q` or `notification.order-events.v1.q`**. When a new consumer arrives, the producer needs zero code changes to add that service's queue or binding.
 
-### 5.3. Billing Service: chỉ khai báo queue và binding của Billing
+### 5.3. Billing Service: Declaring Only Billing's Queue and Binding
 
 ```java
 package com.example.billing.messaging;
@@ -250,8 +250,8 @@ public class BillingTopology {
 
     @Bean
     Binding billingOrderCreatedBinding() {
-        // Queue do Billing sở hữu; exchange là tài nguyên dùng chung
-        // đã được provision bởi Order Domain/Platform.
+        // Queue owned by Billing; exchange is a shared resource
+        // already provisioned by Order Domain/Platform.
         return new Binding(
                 BILLING_QUEUE,
                 Binding.DestinationType.QUEUE,
@@ -262,11 +262,11 @@ public class BillingTopology {
 }
 ```
 
-Điểm đáng chú ý là bean `Binding` dùng **tên exchange dưới dạng chuỗi**; Billing **không khai báo bean `TopicExchange`**. Khi được cấu hình phù hợp, `RabbitAdmin` sẽ khai báo bean `Queue` và `Binding` của ứng dụng. Binding tham chiếu đến shared exchange đã tồn tại.
+Notice that the `Binding` bean references the **exchange name as a string**; Billing **does not declare a `TopicExchange` bean**. When properly configured, `RabbitAdmin` declares the application's `Queue` and `Binding` beans. The binding points to the already-existing shared exchange.
 
-**Nếu exchange chưa được tạo**, khai báo binding sẽ thất bại; đây là lỗi thứ tự triển khai hoặc dependency vận hành. Không giải quyết bằng cách để mọi consumer tự khai báo lại exchange nếu quyền sở hữu đã được phân chia rõ.
+**If the exchange has not been created yet**, declaring the binding fails; that is a deployment ordering or operational dependency issue. Do not work around it by having every consumer redeclare the exchange when ownership has been cleanly separated.
 
-Consumer dùng queue riêng:
+Consumer reading its own queue:
 
 ```java
 package com.example.billing.messaging;
@@ -278,15 +278,15 @@ import org.springframework.stereotype.Component;
 public class BillingOrderListener {
     @RabbitListener(queues = "billing.order-created.v1.q")
     public void onOrderCreated(String payload) {
-        // Parse JSON, kiểm tra eventId và xử lý nghiệp vụ idempotent.
-        System.out.println("Billing nhận: " + payload);
+        // Parse JSON, verify eventId, and run idempotent business logic.
+        System.out.println("Billing received: " + payload);
     }
 }
 ```
 
-Khi có ba replica Billing đang consume từ queue cùng tên, các replica chia tải nhận delivery của Billing. Việc xử lý bị retry/redelivery vẫn có thể xảy ra, do đó cần bảo vệ chống xử lý trùng ở tầng nghiệp vụ.
+When three Billing replicas consume from the same named queue, the replicas load-balance Billing deliveries. Retries/redeliveries can still occur, so business-layer duplicate protection remains essential.
 
-### 5.4. Notification Service: cùng exchange, queue và binding độc lập
+### 5.4. Notification Service: Same Exchange, Independent Queue and Binding
 
 ```java
 package com.example.notification.messaging;
@@ -321,224 +321,224 @@ public class NotificationTopology {
 }
 ```
 
-Notification chọn binding rộng hơn nên nhận các sự kiện `order.created.v1` và `order.cancelled.v1`. Nếu chỉ muốn nhận một loại, đội Notification thay đổi binding thuộc quyền quản lý của **mình**, không cần thay exchange chung hay queue của Billing. Cần kiểm tra wildcard để tránh vô tình đăng ký sự kiện ngoài mong muốn.
+Notification chooses a broader binding pattern so it receives both `order.created.v1` and `order.cancelled.v1`. If it later wants only one event type, the Notification team updates the binding under **its own ownership**, without touching the shared exchange or Billing's queue. Audit wildcard patterns carefully to avoid accidentally subscribing to unwanted events.
 
-**Chú ý khi thay đổi binding:** bỏ một bean `Binding` hoặc đổi routing pattern trong source **không mặc nhiên gỡ binding cũ trên broker**. `RabbitAdmin` có thể khai báo binding mới, còn binding cũ vẫn tồn tại và tiếp tục nhận message. Vì vậy quy trình đổi subscription cần kiểm tra danh sách binding thực tế và chủ động `unbind` binding cũ sau khi bảo đảm không còn subscriber nào phụ thuộc vào nó.
+**Note when changing bindings:** removing a `Binding` bean or changing its routing pattern in source **does not automatically unbind the old binding on the broker**. `RabbitAdmin` can declare the new binding while the old binding stays active and keeps receiving messages. Therefore, subscription changes must inspect the live bindings list and explicitly `unbind` the obsolete binding once no subscriber depends on it.
 
-### RabbitAdmin sẽ làm gì khi ứng dụng chạy?
+### What Will `RabbitAdmin` Do at Runtime?
 
-`RabbitAdmin` là triển khai `AmqpAdmin` của Spring AMQP. Trong cấu hình Spring Boot RabbitMQ thông thường với dynamic declaration được bật, nó tự phát hiện các bean `Queue`, `Exchange`, `Binding` và `Declarables` phù hợp; khi connection được thiết lập, nó cố gắng khai báo những đối tượng đó trên broker.
+`RabbitAdmin` is Spring AMQP's `AmqpAdmin` implementation. In a typical Spring Boot RabbitMQ setup with dynamic declaration enabled, it scans eligible `Queue`, `Exchange`, `Binding`, and `Declarables` beans and attempts to declare them on the broker once a connection opens.
 
-Do đó:
+Accordingly:
 
-1. Bean `Queue` trong Billing dẫn đến khai báo **queue Billing**.
-2. Bean `Binding` trong Billing dẫn đến khai báo **binding đến shared exchange**.
-3. Không có bean `TopicExchange` của shared exchange trong Billing, nên Billing không tự khai báo exchange qua bean này.
-4. Sau reconnect, `RabbitAdmin` có thể khai báo lại các bean topology do nó quản lý; việc thiết kế quyền sở hữu phải vẫn đúng sau recovery.
+1. The `Queue` bean in Billing triggers declaring **Billing's queue**.
+2. The `Binding` bean in Billing triggers declaring the **binding to the shared exchange**.
+3. Because Billing has no `TopicExchange` bean for the shared exchange, Billing does not declare that exchange through a bean.
+4. After a reconnect, `RabbitAdmin` can redeclare the topology beans it manages; ownership rules must still hold after recovery.
 
-Nếu một application có nhiều `RabbitAdmin` hoặc nhiều broker, Spring AMQP hỗ trợ khai báo có điều kiện bằng `Declarable.setAdminsThatShouldDeclare(...)`, `shouldDeclare` và `explicitDeclarationsOnly` để hạn chế admin nào được khai báo tài nguyên nào. Đây là công cụ phân vùng declaration **trong một ứng dụng**, không thay thế quyền truy cập RabbitMQ ở broker.
+If one application has multiple `RabbitAdmin` instances or brokers, Spring AMQP supports scoped declaration via `Declarable.setAdminsThatShouldDeclare(...)`, `shouldDeclare`, and `explicitDeclarationsOnly` to restrict which admin declares which resource. Those tools partition declarations **inside a single application**, and do not replace RabbitMQ broker permissions.
 
-Tránh cấu hình “bỏ qua tất cả declaration exceptions” trên production mà không có alert: startup có thể tiếp tục trong khi topology cần thiết không được tạo, khiến consumer không nhận được message.
+Avoid setting "ignore all declaration exceptions" in production without alerts: startup may proceed while vital topology goes uncreated, leaving consumers starved of messages.
 
-## 6. Phân quyền theo chủ sở hữu
+## 6. Permissions by Owner
 
-Với RabbitMQ AMQP 0-9-1, permissions được cấp theo **vhost** và ba nhóm `configure`, `write`, `read`. RabbitMQ kiểm tra quyền theo từng thao tác và từng tài nguyên, không theo tên class Java.
+In RabbitMQ AMQP 0-9-1, permissions are granted per **vhost** across `configure`, `write`, and `read`. RabbitMQ evaluates permissions per operation and per resource, not by Java class name.
 
-| Thao tác | Quyền cần trên tài nguyên |
+| Operation | Required permission on resource |
 | --- | --- |
-| `exchange.declare` | `configure` trên **exchange** |
-| `queue.declare` | `configure` trên **queue** |
-| `queue.bind` | `write` trên **queue**, `read` trên **exchange** nguồn |
-| `basic.publish` | `write` trên **exchange** |
-| `basic.consume` / `basic.get` | `read` trên **queue** |
-| `queue.delete` | `configure` trên **queue** |
+| `exchange.declare` | `configure` on the **exchange** |
+| `queue.declare` | `configure` on the **queue** |
+| `queue.bind` | `write` on the **queue**, `read` on the source **exchange** |
+| `basic.publish` | `write` on the **exchange** |
+| `basic.consume` / `basic.get` | `read` on the **queue** |
+| `queue.delete` | `configure` on the **queue** |
 
-Ví dụ chia tài khoản:
+Example account separation:
 
-- **Topology owner** có `configure` trên `commerce.order.events.v1` để tạo/đổi exchange, không cấp cho mọi dịch vụ.
-- **Order publisher** có `write` trên exchange chung để gửi; bình thường không cần `configure` các queue Billing/Notification.
-- **Billing runtime** có `configure` trên `billing.order-created.v1.q`, `write` trên queue đó và `read` trên exchange chung để tạo binding; có `read` trên queue của mình để consume.
-- **Notification runtime** có các quyền tương tự nhưng chỉ trên tài nguyên `notification.*` do Notification sở hữu.
+- **Topology owner** holds `configure` on `commerce.order.events.v1` to create/update the exchange; do not grant this to every service.
+- **Order publisher** holds `write` on the shared exchange to publish; normally needs no `configure` on Billing/Notification queues.
+- **Billing runtime** holds `configure` on `billing.order-created.v1.q`, `write` on that queue, and `read` on the shared exchange to bind; holds `read` on its queue to consume.
+- **Notification runtime** holds analogous permissions scoped strictly to `notification.*` resources owned by Notification.
 
-Nếu topology do platform/IaC triển khai **hoàn toàn** trước khi chạy ứng dụng, runtime có thể được cấp quyền hẹp hơn (chủ yếu publish/consume); khi đó nên tắt hoặc điều chỉnh auto-declaration của ứng dụng một cách chủ đích, vì `RabbitAdmin` có thể vẫn phát lệnh declare.
+If platform/IaC deploys the topology **completely** before apps run, runtime accounts can hold even narrower permissions (mostly publish/consume); in that case intentionally disable or scope application auto-declaration because `RabbitAdmin` may still attempt declare commands.
 
-Các mẫu regex quyền RabbitMQ phải được kiểm thử trên vhost thật, tránh prefix quá rộng khiến Billing có thể xóa queue Notification. Lưu ý quyền `queue.bind` cần **hai loại permission trên hai tài nguyên khác nhau**; chỉ có `configure` queue hoặc chỉ có `read` queue không đủ để bind. Tham khảo [RabbitMQ Access Control](https://www.rabbitmq.com/docs/access-control).
+Permission regexes must be tested on a real vhost to avoid overly broad prefixes that would let Billing delete Notification's queue. Remember `queue.bind` requires **two permission types on two different resources**; holding only `configure` or only `read` on the queue is insufficient to bind. See [RabbitMQ Access Control](https://www.rabbitmq.com/docs/access-control).
 
-### Ai quản lý DLX, retry queue và quorum queue?
+### Who Manages DLX, Retry Queues, and Quorum Queues?
 
-Một cách chia hợp lý:
+A sensible split:
 
-- **DLX chung của domain hoặc vhost** nếu nhiều ứng dụng được phép dùng theo cùng chính sách; cần chủ sở hữu rõ ràng.
-- **DLQ / retry queue của từng consumer** do consumer sở hữu, vì cách phân loại lỗi, retry và replay phụ thuộc nghiệp vụ của chính dịch vụ đó.
-- **Queue type** (classic/quorum), thời gian lưu, TTL và giới hạn dung lượng cần nằm trong hợp đồng vận hành giữa owner queue và platform.
-- Với tham số có thể thay bằng **policy**, ưu tiên dùng policy khi muốn thay đổi tập trung mà không redeploy; không áp dụng policy như phương án ép thay đổi mọi queue argument.
+- **Shared domain or vhost DLX** if multiple applications are allowed to share it under a common policy; requires a clear owner.
+- **Per-consumer DLQ / retry queues** owned by the consumer, because failure classification, retries, and replay depend on that service's domain logic.
+- **Queue type** (classic/quorum), retention, TTL, and capacity caps belong in the operational contract between the queue owner and platform.
+- For parameters changeable via **policies**, prefer policies when centralized updates without redeploys are desirable; do not treat policies as a way to force incompatible queue arguments.
 
-**Không thể chuyển queue classic hiện hữu thành quorum chỉ bằng cách redeclare cùng tên với `x-queue-type` khác.** Một số thuộc tính queue không thể đổi trực tiếp, và khai báo khác có thể dẫn đến `PRECONDITION_FAILED`. Cần kế hoạch tạo queue mới, chuyển xử lý và xử lý backlog.
+**You cannot convert an existing classic queue into quorum simply by redeclaring the same name with a different `x-queue-type`.** Certain queue attributes are immutable, and conflicting declarations trigger `PRECONDITION_FAILED`. Create a new queue, migrate processing, and handle backlog cleanly.
 
-## 7. Thứ tự triển khai và các điều kiện dễ mất message
+## 7. Deployment Ordering and Conditions That Easily Lose Messages
 
-### Quy trình triển khai tối thiểu
+### Minimal Deployment Workflow
 
 ```mermaid
 flowchart TD
-    A["1. Thống nhất exchange + contract + owner"] --> B["2. Platform/domain provision shared exchange"]
-    B --> C["3. Billing/Notification khai báo queue và binding"]
-    C --> D["4. Chạy smoke test: publish đúng routing key"]
-    D --> E["5. Mở lưu lượng production"]
-    E --> F["6. Theo dõi confirms/returns, queue depth, consumer lag"]
+    A["1. Agree on exchange + contract + owner"] --> B["2. Platform/domain provisions shared exchange"]
+    B --> C["3. Billing/Notification declare queues and bindings"]
+    C --> D["4. Run smoke test: publish with valid routing key"]
+    D --> E["5. Open production traffic"]
+    E --> F["6. Monitor confirms/returns, queue depth, consumer lag"]
 ```
 
-**Exchange phải tồn tại trước khi consumer bind.** Nếu binding được khai báo khi exchange chưa tồn tại, broker có thể đóng channel do lỗi thao tác AMQP. Nếu publisher phát khi exchange chưa tồn tại, publish có thể gây lỗi channel (exchange not found).
+**The exchange must exist before consumers bind.** If a binding is declared before the exchange exists, the broker may close the channel with an AMQP error. If a publisher sends before the exchange exists, publishing can raise a channel error (exchange not found).
 
-**Queue/binding cần có trước khi sự kiện phải được giữ lại.** Một **durable exchange không lưu backlog thay consumer**: exchange định tuyến đến queue đang được bind. Khi chưa có queue match, bản tin có thể bị bỏ, kể cả message persistent; trường hợp phù hợp có thể được phát hiện bằng `mandatory=true` + publisher returns hoặc điều hướng qua alternate exchange nếu đã cấu hình. **Publisher confirm ACK không bảo đảm có consumer queue nhận**, đặc biệt khi message unroutable.
+**Queues/bindings must exist before events must be retained.** A **durable exchange does not store backlog on behalf of consumers**: exchanges only route to bound queues. When no bound queue matches, messages can be dropped—even persistent ones; supported setups can detect this via `mandatory=true` + publisher returns or capture them with an alternate exchange if configured. **Publisher confirm ACK does not guarantee a consumer queue received the message**, especially for unroutable messages.
 
-Trong production, có thể chọn một trong các chiến lược tùy cam kết nghiệp vụ: tạo queue/subscription trước thời điểm mở publisher, sử dụng outbox để phát lại event, thiết lập alternate exchange/bãi chứa unroutable hoặc cung cấp nghiệp vụ backfill. Không có phương án “bật durable trên exchange” thay thế các bước này.
+In production, pick a strategy fitting your business SLAs: provision queues/subscriptions before opening the publisher, use an outbox to replay events, configure an alternate exchange/unroutable sink, or provide business backfill. There is no "enable durable on the exchange" shortcut that replaces these measures.
 
-### Khi thêm consumer mới
+### When Adding a New Consumer
 
-1. Consumer đăng ký contract, tên queue và routing pattern.
-2. Chủ sở hữu xác nhận quyền trên shared exchange và namespace queue.
-3. Consumer deploy queue + binding của mình; không sửa producer để thêm queue.
-4. Kiểm tra một event tương ứng có vào queue mới.
-5. Quy định rõ **điểm bắt đầu nhận dữ liệu**: subscriber mới thường chỉ nhận **các publish sau khi binding tồn tại**; RabbitMQ queue mới không tự replay lịch sử từ exchange.
+1. Consumer registers contract, queue name, and routing pattern.
+2. Owners verify permissions on the shared exchange and queue namespace.
+3. Consumer deploys its queue + binding; producer is not edited to add the queue.
+4. Verify a matching event reaches the new queue.
+5. Explicitly specify **the starting point**: new subscribers normally only receive **publishes sent after the binding exists**; a new RabbitMQ queue does not replay exchange history.
 
-Nếu cần các sự kiện cũ, phải có nguồn event history/backfill hay lưu trữ nghiệp vụ khác. RabbitMQ Streams có cơ chế lưu và replay riêng, nhưng nằm ngoài topology queue kiểu AMQP 0-9-1 trong ví dụ này.
+If historical events are needed, provide an event history/backfill source or separate business store. RabbitMQ Streams have their own storage and replay model, outside the AMQP 0-9-1 queue topology shown here.
 
-## 8. Thay đổi và xóa topology mà không gây sự cố dây chuyền
+## 8. Changing and Retiring Topology Without Cascading Failures
 
-### Thay đổi không tương thích
+### Incompatible Changes
 
-Không thay kiểu của exchange `topic` sang `direct` chỉ bằng việc deploy bean có cùng tên: broker kiểm tra tham số khai báo và có thể trả `PRECONDITION_FAILED`. Việc đổi routing key `order.created.v1` sang `order.created.v2` mà không phối hợp với binding đang dùng sẽ làm consumer không nhận những publish mới.
+Do not change an exchange from `topic` to `direct` simply by deploying a bean with the same name: the broker validates declaration arguments and can return `PRECONDITION_FAILED`. Changing routing key `order.created.v1` to `order.created.v2` without coordinating existing bindings will prevent consumers from receiving new events.
 
-Một kế hoạch an toàn khi thay đổi contract lớn:
+A safe plan for major contract changes:
 
-1. Định nghĩa `commerce.order.events.v2` hoặc routing key/schema v2 nếu cần; công bố thời điểm hỗ trợ song song.
-2. Tạo exchange/binding/queue mới theo owner và chính sách, tránh thay thuộc tính bất biến tại chỗ.
-3. Triển khai consumer có thể đọc v2 trước khi bắt đầu phát v2; chuẩn bị dữ liệu bù nếu cần.
-4. Trong thời gian chuyển tiếp, phát v1 và v2 có kiểm soát hoặc dùng bridge/định tuyến được kiểm thử, giữ **event ID** và đảm bảo side effect idempotent.
-5. Giám sát backlog, returns, confirm failures, số bản tin được xử lý và tính toàn vẹn nghiệp vụ.
-6. Chỉ ngừng v1 sau khi toàn bộ subscriber đã chuyển; sau đó thu hồi tài nguyên theo thủ tục có xác nhận từ các owner.
+1. Define `commerce.order.events.v2` or v2 routing keys/schemas as needed; publish a dual-support schedule.
+2. Create new exchanges/bindings/queues per owner and policy without mutating immutable properties in place.
+3. Deploy consumers capable of reading v2 before publishing v2; prepare backfill if needed.
+4. During the transition, publish v1 and v2 in a controlled way or use tested routing/bridging while keeping **event ID** and idempotent side effects.
+5. Monitor backlogs, returns, confirm failures, processed counts, and business integrity.
+6. Decommission v1 only after all subscribers have migrated; then retire resources via owner-approved procedures.
 
-### Queue cần đổi loại hoặc tham số bất biến
+### Queues Needing Type or Immutable Argument Changes
 
-Ví dụ Billing muốn chuyển từ queue classic sang quorum. Không redeclare `billing.order-created.v1.q` với cấu hình khác để mong broker tự đổi. Nên tạo queue mới, ví dụ `billing.order-created.v2.q`, bind phù hợp, triển khai consumer mới, quyết định cách drain queue cũ và chống xử lý trùng khi cả hai có thể nhận event tương đương.
+Suppose Billing wants to switch from a classic queue to a quorum queue. Do not redeclare `billing.order-created.v1.q` with different settings expecting the broker to convert it. Create a new queue such as `billing.order-created.v2.q`, bind it appropriately, deploy updated consumers, decide how to drain the old queue, and guard against duplicates while both queues can receive equivalent events.
 
-**Dual queue trong giai đoạn chuyển đổi** có thể làm **cùng một sự kiện được xử lý hai lần** nếu ứng dụng chạy đồng thời trên cả hai queue. Đây là vấn đề nghiệp vụ, không được giải quyết chỉ bằng publisher confirms.
+**Dual queues during cutover** can cause **the same event to be processed twice** if applications process both queues concurrently. That is an application-level concern not solved by publisher confirms alone.
 
-### Xóa tài nguyên khi dịch vụ dừng hoạt động
+### Deleting Resources When a Service Retires
 
-Khi Billing ngừng sử dụng sự kiện:
+When Billing stops subscribing to an event:
 
-- Billing và vận hành kiểm tra queue depth, DLQ, trạng thái xử lý còn pending và yêu cầu retention/audit.
-- Xác nhận không có consumer khác sử dụng queue hoặc binding mà Billing dự định gỡ.
-- Thu hồi binding/queue thuộc Billing theo lịch và quyền đã thống nhất; tránh xóa trong quá trình rollback.
-- Không xóa shared exchange chỉ vì Billing đã ngừng subscribe. Chủ sở hữu exchange phải kiểm tra tất cả subscriber.
+- Billing and operations verify queue depth, DLQ, pending processing state, and retention/audit obligations.
+- Confirm no other consumer uses the queue or binding Billing plans to remove.
+- Remove Billing's binding/queue on an agreed schedule and under authorized permissions; avoid deleting during a rollback window.
+- Never delete the shared exchange just because Billing unsubscribed. The exchange owner must check all subscribers.
 
-**Lưu ý:** RabbitMQ thường không tự xóa durable queue chỉ vì process Spring Boot dừng hoặc bean `Queue` bị xóa khỏi code. Mất bean declaration không phải là thao tác `queue.delete`. Nếu muốn xóa, cần quy trình thu hồi có kiểm soát.
+**Note:** RabbitMQ does not delete a durable queue simply because a Spring Boot process stopped or a `Queue` bean was removed from code. Dropping a bean declaration is not a `queue.delete` call. Deleting requires a controlled retirement workflow.
 
-## 9. Tổ chức source và cấu hình để giảm coupling
+## 9. Structuring Source Code and Configuration to Reduce Coupling
 
-Một cách chia source code:
+One way to split repositories/modules:
 
 ```text
 order-contracts/
   - Event schemas (OrderCreatedV1, OrderCancelledV1)
   - Exchange/routing key definitions; version policy
-  - KHÔNG chứa @Configuration tự declare mọi queue
+  - MUST NOT contain @Configuration auto-declaring all queues
 
 order-service/
   - Publisher / outbox
-  - Tham chiếu contract shared exchange và routing keys
+  - References shared exchange and routing key contract
 
 billing-service/
-  - BillingTopology (Queue + Binding riêng)
+  - BillingTopology (own Queue + Binding)
   - BillingOrderListener / DLQ / retry policy
 
 notification-service/
-  - NotificationTopology (Queue + Binding riêng)
+  - NotificationTopology (own Queue + Binding)
   - NotificationOrderListener / DLQ / retry policy
 
 platform-infrastructure/
-  - Vhost, users, permissions, policies, resource limits
-  - Shared exchange provisioning (nếu platform là owner)
+  - Vhosts, users, permissions, policies, resource limits
+  - Shared exchange provisioning (if platform is owner)
 ```
 
-Một thư viện contract chỉ nên chia sẻ những **giá trị và schema cần giao tiếp**, không tự động import tất cả bean `TopicExchange`, `Queue` và `Binding` của mọi service. Nếu dùng một JAR chung với `@Configuration`, việc nâng JAR ở một ứng dụng có thể vô tình khai báo lại topology của ứng dụng khác.
+A shared contract library should only distribute **constants and schemas needed to communicate**, never auto-importing all `TopicExchange`, `Queue`, and `Binding` beans of every service. If a shared JAR ships `@Configuration`, upgrading that JAR in one service can unexpectedly redeclare another service's topology.
 
-Ở quy mô lớn, có thể định nghĩa exchange/routing keys qua metadata/schema được version hóa trong IaC và sinh constant, kết hợp kiểm tra contract tương thích trên CI. Bất kể cách triển khai nào, phải có **một nguồn sự thật rõ ràng** cho thuộc tính shared exchange; nếu có nhiều công cụ cùng provision thì cần thống nhất thứ tự, quyền và cách phát hiện drift.
+At scale, exchanges and routing keys can be defined in versioned IaC metadata/schemas with generated constants and CI contract-compatibility checks. Regardless of tooling, keep **one clear source of truth** for shared exchange attributes; if multiple tools provision resources, agree on ordering, permissions, and drift detection.
 
-### Quyết định platform-managed hay application-managed
+### Choosing Platform-Managed vs. Application-Managed
 
-| Mô hình | Ưu điểm | Đổi lại phải quản lý |
+| Model | Advantages | Trade-offs to manage |
 | --- | --- | --- |
-| **Platform/IaC quản lý toàn bộ topology** | Quyền runtime hẹp, review và rollback tập trung | Mỗi queue/binding mới cần phối hợp pipeline hạ tầng, dễ chậm ra mắt consumer |
-| **Platform quản lý exchange chung, consumer quản lý queue/binding riêng** | Giữ contract shared ổn định nhưng dịch vụ tự triển khai subscription | Phân quyền hai chiều cho `queue.bind`, thứ tự deploy và kiểm tra policy |
-| **Mỗi service tự khai báo tất cả exchange, queue, binding** | Khởi tạo đơn giản ở demo/monolith nhỏ | Dễ xung đột thuộc tính, đòi quyền rộng, khó xác định owner và an toàn khi thay đổi |
+| **Platform/IaC manages all topology** | Narrow runtime permissions, centralized review and rollback | Every new queue/binding requires infra pipeline coordination, slowing consumer launches |
+| **Platform manages shared exchanges; consumers manage own queues/bindings** | Keeps shared contract stable while services self-serve subscriptions | Two-way `queue.bind` permissions, deploy ordering, and policy enforcement |
+| **Each service declares all exchanges, queues, bindings** | Simple setup for demos/small monoliths | Prone to attribute conflicts, requires broad permissions, unclear ownership and risky changes |
 
-Bài này dùng **mô hình thứ hai**. Đây là lựa chọn thường hợp lý cho event-driven microservices nhưng vẫn phụ thuộc tổ chức, yêu cầu bảo mật và mức độ tự động hóa hiện có.
+This lesson uses **the second model**. It is often well suited to event-driven microservices, though the best choice depends on organization structure, security policies, and existing automation.
 
-## 10. Thực hành và cách kiểm chứng
+## 10. Hands-On Verification
 
-Sử dụng **RabbitMQ lab** và ba ứng dụng độc lập (hoặc ba module có tài khoản/vhost phù hợp). Đặt exchange `commerce.order.events.v1` là topic durable, queue Billing và Notification durable như code ở trên.
+Use a **lab RabbitMQ broker** and three independent applications (or three modules with appropriate accounts/vhosts). Configure `commerce.order.events.v1` as a durable topic exchange and Billing/Notification queues as durable per the code above.
 
-**Bài 1 — Kiểm chứng định tuyến:** publish `order.created.v1` rồi `order.cancelled.v1`. Ghi lại số message vào từng queue. Kỳ vọng khi mỗi queue ban đầu rỗng và chưa có consumer: Billing nhận 1 message created, Notification nhận cả 2 message.
+**Exercise 1 — Verify routing:** publish `order.created.v1` then `order.cancelled.v1`. Record message counts entering each queue. Starting with empty queues and no active consumers: Billing receives 1 `created` message; Notification receives both messages.
 
-**Bài 2 — Kiểm chứng queue riêng:** chạy hai replica của Billing cùng nghe `billing.order-created.v1.q`. Gửi 10 message created khác ID. Quan sát cách 10 delivery được chia giữa hai replica (không cam kết chia đều tuyệt đối); Notification vẫn nhận message trong queue riêng.
+**Exercise 2 — Verify dedicated queues:** run two Billing replicas both listening on `billing.order-created.v1.q`. Send 10 `created` messages with distinct IDs. Observe the 10 deliveries distributed between the two replicas (strictly even distribution is not guaranteed); Notification still receives messages in its own queue.
 
-**Bài 3 — Kiểm chứng độc lập:** tắt Notification, tiếp tục publish created. Nếu queue Notification vẫn durable và binding tồn tại, message vẫn có thể tích lũy trong queue Notification, độc lập với Billing; chú ý publisher confirms, message persistence và cấu hình bảo đảm dữ liệu khi kiểm thử restart.
+**Exercise 3 — Verify independence:** stop Notification and continue publishing `created`. As long as Notification's queue is durable and its binding exists, messages accumulate in Notification's queue independently of Billing; account for publisher confirms, message persistence, and durability settings when testing restarts.
 
-**Bài 4 — Kiểm chứng quyền:** dùng tài khoản Billing chỉ có quyền tạo/bind/consume queue Billing và quyền cần để bind exchange chung. Thử khai báo một exchange chung mới bằng tài khoản đó. Kỳ vọng bị từ chối do thiếu `configure` exchange; việc bind queue Billing có thể vẫn thành công khi đủ quyền `write` queue và `read` exchange.
+**Exercise 4 — Verify permissions:** use a Billing account permitted only to create/bind/consume Billing's queue and bind the shared exchange. Try declaring a new shared exchange with that account. Expect rejection due to missing `configure` on the exchange; binding Billing's queue still succeeds with `write` on the queue and `read` on the exchange.
 
-**Bài 5 — Kiểm chứng thứ tự deploy:** tạo binding Billing khi exchange chưa tồn tại trong broker lab; ghi nhận lỗi. Sau khi tạo shared exchange, kết nối lại hoặc kích hoạt lại declaration và kiểm tra queue/binding hoạt động.
+**Exercise 5 — Verify deploy ordering:** declare Billing's binding before the exchange exists on the lab broker; record the error. After creating the shared exchange, reconnect or re-trigger declarations and verify the queue/binding work.
 
-**Bài 6 — Migration queue:** tạo queue Billing mới `billing.order-created.v2.q` rồi bind cùng routing key. Giải thích cách ngăn việc cập nhật hóa đơn hai lần nếu trong lúc chuyển đổi cả queue cũ và mới đều được xử lý.
+**Exercise 6 — Queue migration:** create a new Billing queue `billing.order-created.v2.q` and bind it to the same routing key. Explain how to prevent issuing two invoices if both the old and new queues are processed during transition.
 
-### Ma trận kiểm thử nên lưu lại
+### Test Matrix to Record
 
-| Sự kiện / tình huống | Billing queue | Notification queue | Điều cần xác minh |
+| Event / scenario | Billing queue | Notification queue | What to verify |
 | --- | --- | --- | --- |
-| Publish `order.created.v1` | Có | Có | Hai dịch vụ nhận bản sao độc lập |
-| Publish `order.cancelled.v1` | Không | Có | Topic pattern được áp dụng đúng |
-| Tắt consumer Notification | Không ảnh hưởng Billing | Backlog có thể tăng | Độc lập lifecycle consumer |
-| Billing redeclare exchange với tham số khác (cố ý trong lab) | Có thể fail channel | Không nên bị sửa tự động | Phát hiện vi phạm ownership |
-| Billing có quyền bind nhưng không có quyền configure shared exchange | Bind nếu có đủ `read` trên exchange và `write` trên queue | Không liên quan | Quyền tách biệt theo thao tác |
-| Xóa riêng binding Billing | Không nhận publish mới qua binding đó | Không đổi | Thay đổi subscriber không phá exchange |
+| Publish `order.created.v1` | Yes | Yes | Both services receive independent copies |
+| Publish `order.cancelled.v1` | No | Yes | Topic pattern applied correctly |
+| Stop Notification consumer | Billing unaffected | Backlog can grow | Independent consumer lifecycles |
+| Billing redeclares exchange with different settings (intentional lab test) | Channel may fail | Should not be auto-altered | Ownership violations are caught |
+| Billing has bind permission without configure on shared exchange | Binds if `read` exchange + `write` queue exist | Unrelated | Permissions isolated per operation |
+| Remove Billing's binding only | Stops receiving new publishes on that binding | Unchanged | Subscriber changes do not break the exchange |
 
-Kiểm tra bằng RabbitMQ Management UI, `rabbitmqctl`/API hoặc consumer test; ghi nhận số message theo queue, binding key, publish return/confirm, log declaration và quyền truy cập. Không chỉ dựa vào log `RabbitTemplate.convertAndSend(...)` để khẳng định queue đã nhận message.
+Verify via RabbitMQ Management UI, `rabbitmqctl`/API, or consumer tests; record per-queue counts, binding keys, publisher returns/confirms, declaration logs, and permissions. Never rely solely on `RabbitTemplate.convertAndSend(...)` logs to claim a queue received a message.
 
-## 11. Những lỗi thường gặp
+## 11. Common Errors
 
-| Triệu chứng | Nguyên nhân | Hướng xử lý |
+| Symptom | Cause | Resolution |
 | --- | --- | --- |
-| Hai service thay phiên nhận message thay vì mỗi service đều nhận | Cùng nghe một queue | Mỗi service tự tạo queue và binding riêng; chỉ replica cùng service mới chia queue |
-| Consumer không start được vì binding thất bại | Shared exchange chưa provision hoặc thiếu `read` exchange / `write` queue | Kiểm tra thứ tự deploy, vhost và permissions |
-| Chỉ deploy consumer mới nhưng không nhận lịch sử | Exchange không phải kho event có replay | Cần outbox/event history/backfill hoặc thiết kế stream replay riêng |
-| Một service redeclare exchange làm lỗi `PRECONDITION_FAILED` | Nhiều owner khai báo exchange khác kiểu/arguments | Một nguồn sự thật cho shared exchange; chỉ owner declare |
-| Queue classic/quorum không chuyển được bằng restart app | Thuộc tính queue không thể đổi in-place | Tạo queue mới và migration có kiểm soát |
-| Một lần event tạo hai hóa đơn trong giai đoạn migration | Hai queue cùng nhận và hai consumer cùng xử lý | Dùng idempotency key/unique constraint, điều phối chuyển đổi |
-| Dịch vụ xóa bean `Queue` nhưng queue vẫn tồn tại | Không còn khai báo bean khác với gửi lệnh delete | Thu hồi queue theo quy trình có kiểm soát |
-| Publisher nhận confirm ACK nhưng consumer không có message | Không có binding phù hợp, consumer queue chưa tồn tại, hoặc lỗi xử lý riêng | Theo dõi publisher returns/mandatory và bindings, kiểm tra consumer |
-| Consumer giữ queue vĩnh viễn khi ngừng dịch vụ | Không có owner/lifecycle policy rõ ràng | Theo dõi owner, backlog, retention và decommission |
-| Thư viện chung deploy kéo theo tất cả topology bean | Đóng gói cấu hình khai báo vào contract library | Chỉ chia sẻ schema/constant; bean khai báo nằm trong dịch vụ sở hữu |
+| Two services take turns getting messages instead of both receiving them | Listening on the same queue | Give each service its own queue and binding; only replicas of one service share a queue |
+| Consumer fails to start because binding fails | Shared exchange not provisioned yet or missing `read` exchange / `write` queue | Check deploy order, vhost, and permissions |
+| Newly deployed consumer receives no historical events | Exchanges are not replayable event stores | Use outbox/event history/backfill or design a stream replay solution |
+| A service redeclaring an exchange causes `PRECONDITION_FAILED` | Multiple owners declaring incompatible exchange types/arguments | Establish one source of truth for shared exchanges; only owner declares |
+| Classic/quorum queue won't switch on app restart | Queue type cannot change in place | Create a new queue and perform controlled migration |
+| One event creates two invoices during migration | Both queues receive and both consumers process | Use idempotency keys / unique constraints and coordinate cutover |
+| Service removes `Queue` bean, yet queue remains | Stopping bean declaration does not send `queue.delete` | Retire queue through a controlled deletion workflow |
+| Publisher gets confirm ACK, yet consumer has no messages | No matching binding, consumer queue missing, or separate handling error | Monitor publisher returns/mandatory, bindings, and consumer state |
+| Consumer leaves queues around forever after service retirement | No clear owner or lifecycle policy | Track owners, backlog, retention, and decommissioning |
+| Shared JAR deploy pulls in everyone's topology beans | Declaration configuration packaged inside contract library | Share only schemas/constants; keep declaration beans in the owning service |
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Trong mô hình Order/Billing/Notification, tại sao Billing và Notification cần hai queue khác nhau?
-2. Ai nên sở hữu shared exchange? Có bắt buộc đó là đội platform không?
-3. Chủ sở hữu binding nên là publisher hay consumer trong mô hình này? Vì sao?
-4. Nếu Billing có quyền `read` exchange nhưng không có quyền `write` queue, nó có tạo binding được không?
-5. Vì sao code Billing tạo `Binding` bằng tên exchange nhưng không cần tạo bean `TopicExchange`?
-6. Điều gì xảy ra với message published trước khi có queue/binding của một consumer mới?
-7. Vì sao durable exchange không đủ để tránh mất message chưa được định tuyến?
-8. Khi đổi queue classic sang quorum, vì sao phải tạo queue mới và có kế hoạch xử lý duplicate?
-9. Việc loại bean `Queue` khỏi Spring Boot code có đồng nghĩa broker xóa queue không?
-10. Làm sao bạn thiết kế quy trình deprecate exchange v1 mà không ngắt đột ngột các subscriber?
+1. In the Order/Billing/Notification model, why do Billing and Notification need two separate queues?
+2. Who should own the shared exchange? Must it always be the platform team?
+3. Should the binding owner be the publisher or the consumer in this model? Why?
+4. If Billing has `read` on the exchange without `write` on the queue, can it create the binding?
+5. Why does Billing's code create a `Binding` using the exchange name without creating a `TopicExchange` bean?
+6. What happens to messages published before a new consumer's queue and binding exist?
+7. Why is a durable exchange insufficient to prevent losing unrouted messages?
+8. When migrating a queue from classic to quorum, why must you create a new queue and plan for duplicates?
+9. Does removing a `Queue` bean from Spring Boot code cause the broker to delete the queue?
+10. How would you design a deprecation workflow for exchange v1 without abruptly breaking subscribers?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Exchanges, bindings và topic routing](https://www.rabbitmq.com/docs/exchanges)
-- [RabbitMQ — Access Control: quyền configure, write, read và queue.bind](https://www.rabbitmq.com/docs/access-control)
-- [RabbitMQ — Queues: types, declarations và lifecycle](https://www.rabbitmq.com/docs/queues)
+- [RabbitMQ — Exchanges, bindings, and topic routing](https://www.rabbitmq.com/docs/exchanges)
+- [RabbitMQ — Access Control: configure, write, read, and queue.bind permissions](https://www.rabbitmq.com/docs/access-control)
+- [RabbitMQ — Queues: types, declarations, and lifecycle](https://www.rabbitmq.com/docs/queues)
 - [RabbitMQ — Publisher Confirms and Consumer Acknowledgements](https://www.rabbitmq.com/docs/confirms)
-- [Spring AMQP — Configuring the Broker và RabbitAdmin](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
-- [Spring Boot — AMQP 0-9-1 và các starter theo giao thức](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)
+- [Spring AMQP — Configuring the Broker and RabbitAdmin](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html)
+- [Spring Boot — AMQP 0-9-1 and protocol starters](https://docs.spring.io/spring-boot/reference/messaging/amqp.html)

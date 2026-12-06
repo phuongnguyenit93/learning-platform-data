@@ -1,68 +1,68 @@
-# Tham số nội bộ và đối tượng nguồn _parameter
+# Internal Parameters and the Source Object _parameter
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Tham số** của module **MYBATIS**, `_parameter` giúp trả lời một câu hỏi quan trọng khi viết SQL động: đối tượng đầu vào gốc mà câu lệnh đang nhìn thấy thực sự là gì?
+In the **Parameters** chapter of the **MYBATIS** module, `_parameter` helps answer an essential question when writing dynamic SQL: what is the actual root input object that the statement sees?
 
-Một phương thức nhận đúng một đối số Java chưa chắc cung cấp chính đối số đó làm gốc. Khi thêm `@Param`, truyền collection hoặc dùng nhiều đối số, MyBatis có thể tạo một cấu trúc chứa các tên tham số. Nếu không nhận diện cấu trúc này, biểu thức kiểm tra NULL và đường dẫn thuộc tính rất dễ sai.
+A method accepting exactly one Java argument does not necessarily provide that argument itself as the root. When adding `@Param`, passing a collection, or using multiple arguments, MyBatis may build a structure holding parameter names. Without recognizing this shape, `NULL` checks and property paths easily go wrong.
 
-Bài học tập trung vào ngữ cảnh SQL động thông thường của MyBatis 3, nơi các thẻ như `if`, `choose`, `bind` và `foreach` được đánh giá. Việc hiểu đối tượng nguồn hỗ trợ mục tiêu của module: chủ động viết SQL đồng thời ánh xạ tham số và kết quả Java nhất quán, trước khi mở rộng sang TypeHandler, giao dịch, cache, batch và tích hợp Spring Boot.
+This lesson focuses on the standard MyBatis 3 dynamic SQL context, where tags such as `if`, `choose`, `bind`, and `foreach` are evaluated. Understanding the source object supports the module's goal: writing SQL deliberately while mapping Java parameters and results consistently, before expanding to `TypeHandler`s, transactions, caching, batching, and Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Mô tả `_parameter` với scalar, DTO, Map và tham số có tên.
-- Phân biệt NULL của đối tượng gốc với NULL của giá trị bên trong.
-- Sử dụng `_parameter` trong biểu thức động và bind một cách có chủ đích.
-- Nhận diện vai trò khác nhau của `_databaseId`, biến bind và biến foreach.
-- Tránh dùng các tên nội bộ làm tên tham số nghiệp vụ.
+- Describe `_parameter` for scalars, DTOs, `Map`s, and named parameters.
+- Distinguish `NULL` of the root object from `NULL` of a value inside it.
+- Use `_parameter` intentionally in dynamic expressions and `bind`.
+- Identify the distinct roles of `_databaseId`, `bind` variables, and `foreach` variables.
+- Avoid using internal names as business parameter names.
 
-## 2. Ngữ cảnh SQL động gồm những gì?
+## 2. What Does the Dynamic SQL Context Contain?
 
-Trước khi thực thi một câu lệnh động, MyBatis đánh giá các biểu thức để quyết định phần SQL nào xuất hiện và giá trị nào cần được bind.
+Before executing a dynamic statement, MyBatis evaluates expressions to decide which SQL fragments appear and which values need to be bound.
 
-Có thể hình dung:
+You can visualize it as:
 
 ```text
-Đối số phương thức Mapper
-    -> Phân giải và đặt tên tham số
-    -> Đối tượng tham số nguồn
-    -> Ngữ cảnh SQL động
+Mapper method arguments
+    -> Parameter resolution and naming
+    -> Source parameter object
+    -> Dynamic SQL context
          _parameter
          _databaseId
-         các tên truy cập tham số
-         biến tạo bởi bind
-         biến lặp của foreach
-    -> SQL cuối cùng cùng các mapping tham số
-    -> JDBC bind và thực thi
+         parameter access names
+         variables created by bind
+         loop variables of foreach
+    -> Final SQL and parameter mappings
+    -> JDBC bind and execution
 ```
 
-Đây là mô hình khái niệm. Các giá trị không nhất thiết đều là những trường được thêm vào DTO của ứng dụng.
+This is a conceptual model. These values are not fields added to your application's DTOs.
 
-Ví dụ, DTO `UserSearch` không cần khai báo một thuộc tính Java tên `_parameter`. MyBatis cung cấp tham chiếu đó trong ngữ cảnh đánh giá SQL động.
+For example, a `UserSearch` DTO does not need to declare a Java property named `_parameter`. MyBatis exposes that reference inside the dynamic SQL evaluation context.
 
-Trong XML, thuộc tính `test` và `value` của các thẻ tương ứng thường được diễn giải bằng OGNL. Chúng không phải chuỗi SQL được gửi nguyên vẹn đến cơ sở dữ liệu.
+In XML, attributes such as `test` and `value` on the relevant tags are typically interpreted via OGNL. They are not raw SQL strings sent directly to the database.
 
-## 3. _parameter là đối tượng nguồn của câu lệnh
+## 3. _parameter Is the Statement's Source Object
 
-`_parameter` tham chiếu đối tượng tham số gốc được đưa vào ngữ cảnh động sau bước xử lý đầu vào tương ứng.
+`_parameter` references the root parameter object supplied to the dynamic context after the corresponding input-processing step.
 
-Từ “gốc” ở đây có nghĩa là gốc mà câu lệnh MyBatis nhận được, không nhất thiết là biến đầu tiên trong mã Java của người gọi.
+"Root" here means the root received by the MyBatis statement, not necessarily the first variable in the caller's Java code.
 
-| Chữ ký/đầu vào | Hình dạng gốc thường gặp | Đường truy cập minh họa trong ngữ cảnh động |
+| Signature / Input | Typical Root Shape | Illustrative Path in Dynamic Context |
 | --- | --- | --- |
-| Một scalar trực tiếp, không @Param | Chính scalar đó | `_parameter` |
-| Một DTO trực tiếp, không @Param | Chính DTO đó | `_parameter.status` |
-| Một Map trực tiếp, không @Param | Map được truyền vào | `_parameter.status` theo key của Map |
-| Một scalar có @Param("status") | Cấu trúc tham số có tên | `_parameter.status` |
-| Một DTO có @Param("query") | Cấu trúc chứa entry query | `_parameter.query.status` |
-| Nhiều đối số có @Param | Cấu trúc chứa các tên tương ứng | `_parameter.tenantId`, `_parameter.status` |
-| Một collection hoặc mảng | Có thể được bọc theo quy tắc collection của MyBatis | Tham chiếu tên collection được hỗ trợ hoặc tên @Param |
+| Single direct scalar, no `@Param` | The scalar itself | `_parameter` |
+| Single direct DTO, no `@Param` | The DTO itself | `_parameter.status` |
+| Single direct `Map`, no `@Param` | The passed `Map` | `_parameter.status` via `Map` key |
+| Single scalar with `@Param("status")` | Named parameter structure | `_parameter.status` |
+| Single DTO with `@Param("query")` | Structure containing `query` entry | `_parameter.query.status` |
+| Multiple arguments with `@Param` | Structure containing matching names | `_parameter.tenantId`, `_parameter.status` |
+| Single collection or array | May be wrapped per MyBatis collection rules | Supported collection name or `@Param` name |
 
-Bảng mô tả các trường hợp Mapper thông thường. Nếu gọi `SqlSession` trực tiếp, đối tượng gốc còn phụ thuộc đối tượng thật mà lời gọi đó truyền vào và bước xử lý collection của API tương ứng.
+This table describes typical Mapper calls. When calling `SqlSession` directly, the root object also depends on the exact object passed to that call and the corresponding API's collection-wrapping behavior.
 
-Không suy ra rằng `_parameter` là một DTO hay một Map chỉ từ số lượng đối số.
+Do not assume `_parameter` is a DTO or a `Map` based solely on the number of arguments.
 
-## 4. Một scalar không có @Param
+## 4. Single Scalar Without @Param
 
 ### 4.1. Mapper
 
@@ -76,9 +76,9 @@ public interface UserMapper {
 }
 ```
 
-Ở trường hợp này, một giá trị String trực tiếp là nguồn tham số. Trong ngữ cảnh SQL động, `_parameter` có thể là `"ACTIVE"`, `"LOCKED"` hoặc null tùy lời gọi.
+In this case, a direct `String` value is the parameter source. In the dynamic SQL context, `_parameter` may be `"ACTIVE"`, `"LOCKED"`, or `null` depending on the call.
 
-### 4.2. Dùng bind để chuẩn hóa một lần
+### 4.2. Using bind to Normalize Once
 
 ```xml
 <select id="findByStatus" resultMap="userRowMap">
@@ -101,24 +101,24 @@ public interface UserMapper {
 </select>
 ```
 
-Đoạn này giả định statement nằm trong namespace phù hợp và `userRowMap` đã được định nghĩa. `bind` tạo tên `normalizedStatus` trong ngữ cảnh động; nó không thêm thuộc tính vào String.
+This snippet assumes the statement sits in the appropriate namespace and `userRowMap` is already defined. `bind` creates the name `normalizedStatus` in the dynamic context; it does not add a property to `String`.
 
-Chính sách ví dụ được chọn rõ ràng:
+The example policy is explicit:
 
-- Đầu vào có nội dung: bỏ khoảng trắng hai đầu rồi lọc trạng thái.
-- Đầu vào null hoặc chỉ có khoảng trắng: không trả bản ghi.
+- Non-blank input: trim leading/trailing whitespace and filter by status.
+- `null` or whitespace-only input: return no records.
 
-Nhánh `1 = 0` không phải yêu cầu bắt buộc của MyBatis. Nó thể hiện quyết định của ví dụ để một đầu vào rỗng không vô tình biến thành truy vấn toàn bảng. Ứng dụng cũng có thể từ chối đầu vào đó ngay tại service.
+The `1 = 0` branch is not a MyBatis requirement. It reflects an intentional decision in this example so an empty input does not accidentally turn into a full-table query. The application could also reject such input right in the service layer.
 
-### 4.3. Không diễn giải _parameter như tên cột
+### 4.3. Do Not Interpret _parameter as a Column Name
 
-Biểu thức `_parameter.trim()` chạy khi tạo SQL động trong Java. Cơ sở dữ liệu không nhận một tên cột `_parameter` và cũng không cần một hàm SQL `trim` cho bước này.
+The expression `_parameter.trim()` runs in Java while generating dynamic SQL. The database does not receive a column named `_parameter` and does not need a SQL `trim` function for this step.
 
-Ngược lại, `status = #{normalizedStatus}` tạo một placeholder để bind giá trị đã chuẩn hóa. MyBatis không ghép trực tiếp giá trị đó vào văn bản SQL.
+By contrast, `status = #{normalizedStatus}` creates a placeholder to bind the normalized value. MyBatis does not splice that value directly into the SQL text.
 
-## 5. Một DTO trực tiếp: tên biến Java không tạo lớp bao
+## 5. Single Direct DTO: Java Variable Name Creates No Wrapper
 
-Xét lớp yêu cầu:
+Consider the request class:
 
 ```java
 package example.persistence;
@@ -154,13 +154,13 @@ public class UserSearch {
 }
 ```
 
-Mapper nhận một DTO không có annotation:
+Mapper receiving an unannotated DTO:
 
 ```java
 List<UserRow> search(UserSearch query);
 ```
 
-Đối tượng gốc là `UserSearch`. Trong ngữ cảnh động, có thể dùng:
+The root object is `UserSearch`. In the dynamic context, you can write:
 
 ```xml
 <if test="_parameter != null and _parameter.status != null">
@@ -168,21 +168,21 @@ List<UserRow> search(UserSearch query);
 </if>
 ```
 
-Một cách đọc ngắn thường gặp là dùng trực tiếp thuộc tính `status` khi gốc là DTO tương ứng. Tên `_parameter` hữu ích khi muốn làm rõ đang nói đến toàn bộ đối tượng gốc.
+A common shorthand is accessing the `status` property directly when the root is that DTO. `_parameter` is helpful when you want to make clear you are referring to the entire root object.
 
-Không nên viết `_parameter.query.status` chỉ vì biến Java tên là `query`. Không có `@Param("query")` hoặc một đối tượng bao thật sự thì tên biến đó không tự trở thành thuộc tính của DTO.
+Do not write `_parameter.query.status` just because the Java variable is named `query`. Without `@Param("query")` or an actual wrapping object, that variable name does not become a property of the DTO.
 
-Đây là khác biệt giữa **tên biến trong chữ ký Java** và **hình dạng đối tượng mà câu SQL nhận được**.
+This is the difference between **a variable name in a Java signature** and **the object shape that SQL receives**.
 
-## 6. Thêm @Param làm thay đổi hình dạng gốc
+## 6. Adding @Param Changes the Root Shape
 
-### 6.1. Scalar được đặt tên
+### 6.1. Named Scalar
 
 ```java
 List<UserRow> findByStatus(@Param("status") String status);
 ```
 
-Lúc này, MyBatis có cấu trúc chứa tham số tên `status`. Trong ngữ cảnh động:
+Now MyBatis holds a structure containing the parameter named `status`. In the dynamic context:
 
 ```xml
 <if test="status != null">
@@ -190,7 +190,7 @@ Lúc này, MyBatis có cấu trúc chứa tham số tên `status`. Trong ngữ c
 </if>
 ```
 
-hoặc tham chiếu tường minh qua nguồn:
+or referencing explicitly via the source object:
 
 ```xml
 <if test="_parameter.status != null">
@@ -198,59 +198,59 @@ hoặc tham chiếu tường minh qua nguồn:
 </if>
 ```
 
-Điểm cần chú ý: khi gọi `findByStatus(null)`, cấu trúc chứa tham số vẫn có thể tồn tại. Vì vậy:
+Note carefully: when calling `findByStatus(null)`, the parameter-holder structure itself can still exist. Therefore:
 
 ```xml
 <if test="_parameter != null">
 ```
 
-không đủ để kết luận status bên trong khác null.
+is not enough to conclude that `status` inside it is non-null.
 
-Phải kiểm tra đúng giá trị nghiệp vụ:
+Check the actual business value:
 
 ```xml
 <if test="status != null and status.length() &gt; 0">
 ```
 
-### 6.2. DTO được đặt tên
+### 6.2. Named DTO
 
-Thay chữ ký thành:
+Changing the signature to:
 
 ```java
 List<UserRow> search(@Param("query") UserSearch query);
 ```
 
-thì gốc chứa entry `query`. Các đường dẫn phù hợp là:
+puts the entry `query` in the root. The appropriate paths are:
 
 ```text
 query.tenantId
 query.status
 query.keyword
 
-hoặc trong biểu thức động tường minh:
+or explicitly in dynamic expressions:
 _parameter.query.tenantId
 _parameter.query.status
 _parameter.query.keyword
 ```
 
-Giá trị `query` vẫn có thể null dù gốc không null. Cần kiểm tra `query != null` trước khi truy cập sâu nếu hợp đồng cho phép null.
+The value `query` can still be `null` even though the root is non-null. Check `query != null` before navigating deeper if the contract permits `null`.
 
-### 6.3. Bảng so sánh cần nhớ
+### 6.3. Comparison Table to Remember
 
-| Chữ ký | `_parameter` trong ngữ cảnh động | Phép kiểm tra giá trị chính |
+| Signature | `_parameter` in Dynamic Context | Primary Value Check |
 | --- | --- | --- |
-| `find(String status)` | String trực tiếp | `_parameter != null` |
-| `find(@Param("status") String status)` | Cấu trúc chứa status | `status != null` |
-| `search(UserSearch query)` | DTO trực tiếp | `_parameter != null` rồi kiểm tra thuộc tính |
-| `search(@Param("query") UserSearch query)` | Cấu trúc chứa query | `query != null` rồi kiểm tra thuộc tính |
+| `find(String status)` | Direct `String` | `_parameter != null` |
+| `find(@Param("status") String status)` | Structure containing `status` | `status != null` |
+| `search(UserSearch query)` | Direct DTO | `_parameter != null`, then check properties |
+| `search(@Param("query") UserSearch query)` | Structure containing `query` | `query != null`, then check properties |
 
-Khi thêm hoặc bỏ @Param, cần rà soát cả biểu thức `test`, `bind`, `foreach` và placeholder liên quan. Chữ ký Java vẫn có một đối số nhưng hợp đồng đường dẫn đã thay đổi.
+Whenever adding or removing `@Param`, review all related `test`, `bind`, `foreach` expressions, and placeholders. The Java signature still has one argument, yet the path contract has changed.
 
-## 7. Ví dụ hoàn chỉnh với DTO có tên
+## 7. Complete Example with a Named DTO
 
-Ví dụ này chỉ tìm dữ liệu trong một tenant được chỉ định. `tenantId` phải đến từ ngữ cảnh được ứng dụng xác thực; việc có một điều kiện SQL không tự xác nhận người gọi được phép chọn tenant tùy ý.
+This example only searches data within a specified tenant. `tenantId` must come from an application-authenticated context; having a SQL condition does not itself prove the caller is allowed to choose an arbitrary tenant.
 
-### 7.1. Đối tượng kết quả
+### 7.1. Result Object
 
 ```java
 package example.persistence;
@@ -344,17 +344,17 @@ public interface TenantUserMapper {
 </mapper>
 ```
 
-Bảng cần có các cột `id`, `display_name`, `email`, `tenant_id`, `status`; Mapper/XML phải được nạp vào factory cùng DataSource và JDBC driver thích hợp.
+The table needs columns `id`, `display_name`, `email`, `tenant_id`, and `status`; the Mapper/XML must be loaded into the factory with an appropriate `DataSource` and JDBC driver.
 
-Ví dụ dùng cả `query.status` và `_parameter.query.status` để thấy hai cách truy cập cùng nguồn trong ngữ cảnh động này. Trong mã dự án, nên chọn một cách viết nhất quán thay vì thay đổi hình thức tùy ý.
+The example uses both `query.status` and `_parameter.query.status` to show two ways of accessing the same source in this dynamic context. In project code, pick one consistent style rather than mixing forms arbitrarily.
 
-Nhánh chính kiểm tra `query` trước khi đi vào các biểu thức sâu hơn. Nếu thiếu query hoặc tenantId, câu SQL trả rỗng theo chính sách đã định, thay vì bỏ điều kiện tenant.
+The main branch checks `query` before entering deeper expressions. If `query` or `tenantId` is missing, the SQL returns empty per the chosen policy rather than dropping the tenant condition.
 
-`namePattern` được tạo từ keyword và đưa vào `#{...}`. Các ký tự `%` hoặc `_` vốn có trong keyword vẫn có ngữ nghĩa wildcard của LIKE; bind tham số không tự chuyển chúng thành ký tự tìm kiếm literal. Nếu nghiệp vụ cần tìm literal, phải có chiến lược escape LIKE phù hợp với hệ quản trị.
+`namePattern` is constructed from `keyword` and passed to `#{...}`. Any `%` or `_` characters originally inside `keyword` retain their `LIKE` wildcard semantics; binding the parameter does not automatically turn them into literal search characters. If literal matching is required, implement a `LIKE` escaping strategy compatible with your database engine.
 
-## 8. Nhiều đối số: gốc là cấu trúc chứa các tham số
+## 8. Multiple Arguments: The Root Is a Structure Holding the Parameters
 
-Ví dụ:
+For example:
 
 ```java
 List<UserRow> findByTenantAndStatus(
@@ -363,7 +363,7 @@ List<UserRow> findByTenantAndStatus(
 );
 ```
 
-Trong ngữ cảnh động có các giá trị được truy cập theo tên:
+In the dynamic context, the values are accessible by name:
 
 ```text
 _parameter.tenantId
@@ -373,7 +373,7 @@ tenantId
 status
 ```
 
-Một biểu thức thích hợp:
+An appropriate expression:
 
 ```xml
 <if test="status != null">
@@ -381,23 +381,23 @@ Một biểu thức thích hợp:
 </if>
 ```
 
-Không dùng `_parameter != null` như phép xác nhận rằng cả hai đối số đều có giá trị. Cấu trúc chứa chúng có thể tồn tại ngay cả khi một hoặc nhiều giá trị bên trong null.
+Do not use `_parameter != null` to verify that both arguments have values. The container structure exists even when one or more values inside it are `null`.
 
-MyBatis còn có thể tạo các tên chung như `param1`, `param2` theo quy tắc phân giải. Khi không dùng @Param, khả năng dùng tên đối số thực còn phụ thuộc cấu hình và metadata biên dịch.
+MyBatis may also generate generic names such as `param1` and `param2` per its resolution rules. Without `@Param`, the availability of actual parameter names depends on configuration and compiler metadata.
 
-Nên dùng tên nghiệp vụ tường minh cho nhiều đối số. Không phụ thuộc việc tham số đầu tiên ở một phiên bản chữ ký là `param1` nếu thao tác sẽ thường xuyên được refactor.
+Use explicit business names for multiple arguments. Do not rely on the first parameter in a given signature version being `param1` if the operation will be refactored frequently.
 
-`RowBounds` và `ResultHandler` là những tham số được MyBatis xử lý đặc biệt; không đơn giản đếm mọi đối số Java như một bộ giá trị SQL cùng loại.
+`RowBounds` and `ResultHandler` are handled specially by MyBatis; do not simply count all Java arguments as SQL data values of the same kind.
 
-## 9. Collection, foreach và đối tượng nguồn
+## 9. Collections, foreach, and the Source Object
 
-### 9.1. Một collection có thể được bọc
+### 9.1. A Collection Can Be Wrapped
 
-Trong các cách dùng MyBatis 3 hiện hành thông thường, một collection hoặc mảng đơn có thể được bọc vào cấu trúc với những tên quy ước như `collection`, `list` hoặc `array`, tùy loại đầu vào. Một số tên bổ sung còn phụ thuộc thông tin tham số và cấu hình.
+In standard MyBatis 3 usage, a single collection or array may be wrapped into a structure with conventional names such as `collection`, `list`, or `array`, depending on the input type. Additional names may also depend on parameter metadata and settings.
 
-Vì vậy, không nên luôn viết `_parameter.size()` với giả định gốc chắc chắn là chính List được truyền từ Java.
+Therefore, avoid always writing `_parameter.size()` assuming the root is definitely the raw `List` passed from Java.
 
-Khi cần hợp đồng dễ đọc, đặt tên collection:
+For a readable contract, name the collection:
 
 ```java
 List<UserRow> findByIds(
@@ -406,9 +406,9 @@ List<UserRow> findByIds(
 );
 ```
 
-### 9.2. Truy cập collection qua nguồn
+### 9.2. Accessing the Collection via the Source Object
 
-Đoạn SQL động minh họa bên trong một statement có result mapping phù hợp:
+Illustrative dynamic SQL inside a statement with proper result mapping:
 
 ```xml
 SELECT id, display_name, email
@@ -429,45 +429,45 @@ WHERE tenant_id = #{tenantId, jdbcType=BIGINT}
 </choose>
 ```
 
-Có thể viết `collection="ids"` cho trường hợp có @Param tương ứng. Phiên bản dùng `_parameter.ids` làm rõ List nằm trong đối tượng nguồn có tên.
+You can write `collection="ids"` when `@Param` is used. The `_parameter.ids` version highlights that the `List` sits inside the named source object.
 
-Trong vòng lặp:
+Inside the loop:
 
-- `ids` là collection đầu vào.
-- `itemId` là phần tử hiện tại.
-- `_parameter` vẫn tham chiếu nguồn của câu lệnh, không bị đổi thành từng phần tử.
+- `ids` is the input collection.
+- `itemId` is the current element.
+- `_parameter` still refers to the statement's source object; it is not replaced by each element.
 
-Không dùng `itemId` bên ngoài phạm vi vòng lặp như một biến tổng hợp có giá trị được bảo đảm. MyBatis có thể tạo các tên và mapping nội bộ để quản lý từng phần tử, nhưng ứng dụng không nên phụ thuộc các tên triển khai đó.
+Do not use `itemId` outside the loop scope as a general variable with a guaranteed value. MyBatis may generate internal names and mappings to manage each element, but applications should not rely on those implementation-specific names.
 
-Nhánh danh sách rỗng trong ví dụ chủ động không trả dữ liệu. Chỉ bỏ cả mệnh đề IN khi danh sách rỗng sẽ tạo một hợp đồng khác: trả mọi người dùng trong tenant. Cần chọn ý nghĩa trước khi viết điều kiện động.
+The empty-list branch in this example deliberately returns no data. Simply omitting the `IN` clause when the list is empty creates a different contract: returning every user in the tenant. Choose the intended meaning before writing dynamic conditions.
 
-## 10. bind tạo tham số bổ sung, không sửa DTO
+## 10. bind Creates an Additional Parameter, Does Not Mutate the DTO
 
-Ví dụ:
+For example:
 
 ```xml
 <bind name="normalizedKeyword"
       value="query.keyword == null ? null : query.keyword.trim()" />
 ```
 
-Giá trị mới có thể được dùng trong biểu thức hoặc placeholder sau đó. Tuy nhiên:
+The new value can be used in subsequent expressions or placeholders. However:
 
-- Thuộc tính `query.keyword` không tự bị thay đổi.
-- DTO Java không có thêm field `normalizedKeyword`.
-- Biến bind không tự trở thành dữ liệu dùng chung giữa mọi lần gọi Mapper.
-- Phải bảo đảm `query` đã khác null trước khi đánh giá biểu thức trên.
+- The `query.keyword` property is not mutated.
+- The Java DTO gains no `normalizedKeyword` field.
+- The `bind` variable does not become shared data across Mapper calls.
+- You must ensure `query` is non-null before evaluating that expression.
 
-Nên đặt tên bind để không trùng các tham số nghiệp vụ có sẵn. Nếu cùng một tên được tạo lại ở nhiều nơi, việc phân giải có thể gây nhầm lẫn giữa giá trị đầu vào và giá trị bổ sung của SQL động.
+Name `bind` variables so they do not collide with existing business parameters. If the same name is redefined in multiple places, resolution can become confusing between input values and dynamic SQL variables.
 
-Những giá trị tạo thêm khi dựng SQL có thể được MyBatis chuyển vào cấu trúc tham số bổ sung liên quan đến BoundSql. Điều đó giải thích vì sao `#{namePattern}` trong ví dụ vẫn bind được dù Mapper không có đối số tên `namePattern`.
+Values created while building SQL may be placed by MyBatis into the additional-parameters structure associated with `BoundSql`. That explains why `#{namePattern}` in the example binds cleanly even though the Mapper has no argument named `namePattern`.
 
-Không cần ghi giá trị này ngược vào DTO chỉ để JDBC đọc được nó.
+You do not need to write this derived value back onto the DTO just so JDBC can read it.
 
-## 11. _databaseId là ngữ cảnh loại database
+## 11. _databaseId Is the Database-Type Context
 
-Ngoài `_parameter`, MyBatis cung cấp `_databaseId` trong ngữ cảnh SQL động. Giá trị này liên quan đến database ID trong `Configuration`, thường được xác định qua `databaseIdProvider` khi được cấu hình.
+Besides `_parameter`, MyBatis exposes `_databaseId` in the dynamic SQL context. This value corresponds to the database ID in `Configuration`, typically determined via `databaseIdProvider` when configured.
 
-Ví dụ khai báo provider trong vị trí phù hợp của cấu hình MyBatis:
+Example declaring a provider in the appropriate section of MyBatis configuration:
 
 ```xml
 <databaseIdProvider type="DB_VENDOR">
@@ -476,142 +476,142 @@ Ví dụ khai báo provider trong vị trí phù hợp của cấu hình MyBatis
 </databaseIdProvider>
 ```
 
-Với tên sản phẩm mà driver báo phù hợp cấu hình trên, biểu thức như:
+When the product name reported by the driver matches this configuration, an expression like:
 
 ```text
 _databaseId == 'postgresql'
 ```
 
-có thể được dùng để lựa chọn phần SQL đặc thù. Nếu chưa thiết lập databaseId, không nên mặc định biến này luôn có chuỗi mong muốn; nó có thể null.
+can select vendor-specific SQL fragments. If no `databaseId` has been configured, do not assume this variable always holds a desired string; it may be `null`.
 
-Cần phân biệt:
+Distinguish these roles:
 
-| Tên | Vai trò |
+| Name | Role |
 | --- | --- |
-| `_parameter` | Nguồn tham số của lần gọi câu lệnh |
-| `_databaseId` | Thông tin database ID trong cấu hình |
-| Environment ID như dev/test | Chọn bộ DataSource và transaction khi xây dựng factory theo cơ chế tương ứng |
-| `tenantId` | Dữ liệu nghiệp vụ của lần truy vấn |
+| `_parameter` | Parameter source for the statement invocation |
+| `_databaseId` | Database ID configured on `Configuration` |
+| Environment ID such as `dev`/`test` | Selects the `DataSource` and transaction setup when building the factory |
+| `tenantId` | Business data for the query |
 
-Không dùng `_databaseId` như tenantId hoặc tên môi trường triển khai. Hai môi trường dev và production cùng chạy PostgreSQL có thể có cùng databaseId nhưng dữ liệu và cấu hình kết nối khác nhau.
+Do not use `_databaseId` as `tenantId` or a deployment environment name. Both `dev` and `production` running PostgreSQL may share the same `databaseId` while having different data and connection settings.
 
-Cơ chế này hỗ trợ viết biến thể SQL, không tự dịch mọi cú pháp, kiểu dữ liệu hay ngữ nghĩa giữa các hệ quản trị.
+This mechanism helps author SQL dialects; it does not automatically translate syntax, data types, or semantics across database engines.
 
-## 12. Không dùng tên nội bộ làm hợp đồng nghiệp vụ
+## 12. Do Not Use Internal Names as Business Contracts
 
-Nên tránh đặt tên @Param, key Map hoặc biến bind là `_parameter` hay `_databaseId`. Chúng đã có vai trò trong ngữ cảnh động.
+Avoid naming `@Param`, `Map` keys, or `bind` variables `_parameter` or `_databaseId`. They already have reserved roles in the dynamic context.
 
-Tương tự, những tên như `_parameter`, biến bind và biến foreach không phải thuộc tính mà ứng dụng nên tự chèn vào mọi DTO để chiều theo câu SQL.
+Likewise, `_parameter`, `bind` variables, and `foreach` variables are not properties that the application should add to every DTO just to match SQL.
 
-Một quy ước tên rõ ràng có thể là:
+A clean naming convention could be:
 
 ```text
-Đối số nghiệp vụ: tenantId, query, status, ids
-Biến bind: normalizedStatus, namePattern
-Biến foreach: itemId, item
-Ngữ cảnh MyBatis: _parameter, _databaseId
+Business arguments: tenantId, query, status, ids
+bind variables: normalizedStatus, namePattern
+foreach variables: itemId, item
+MyBatis context: _parameter, _databaseId
 ```
 
-Nếu đầu vào là Map từ một nguồn không kiểm soát tên key, nên chuyển sang một cấu trúc yêu cầu có hợp đồng rõ trước khi dùng trong Mapper. Một Map tùy ý dễ tạo tên trùng và làm đường dẫn dữ liệu khó theo dõi.
+If the input is a `Map` from a source whose key names you do not control, convert it into a request structure with an explicit contract before passing it to the Mapper. An unconstrained `Map` easily introduces colliding names and obscures data paths.
 
-## 13. Phạm vi SQL động và giới hạn của _parameter
+## 13. Dynamic SQL Scope and Limits of _parameter
 
-### 13.1. Không phải mọi statement đều cần tham chiếu nội bộ
+### 13.1. Not Every Statement Needs Internal References
 
-Với một DTO có thuộc tính `id`, câu SQL tĩnh thông thường có thể viết:
+For a DTO with an `id` property, ordinary static SQL can simply write:
 
 ```xml
 WHERE id = #{id}
 ```
 
-Không cần đổi thành `#{_parameter.id}` chỉ để trông tường minh hơn. `_parameter` là tên ngữ cảnh động; không nên coi nó là một thuộc tính thực luôn tồn tại trên đối tượng đầu vào của mọi statement.
+There is no need to rewrite it as `#{_parameter.id}` just to look more explicit. `_parameter` is a dynamic-context name; do not treat it as an actual property guaranteed to exist on the input object of every statement.
 
-Trong statement không đi qua cùng ngữ cảnh động, cách phân giải placeholder và tham số bổ sung có thể khác. Quy ước an toàn là dùng đường dẫn tham số nghiệp vụ trong `#{...}`, còn dùng `_parameter` khi cần tham chiếu rõ nguồn trong các biểu thức động.
+In statements that do not go through the same dynamic context, placeholder and additional-parameter resolution can behave differently. A safe convention is to use business parameter paths inside `#{...}`, and use `_parameter` when you need to explicitly reference the source inside dynamic expressions.
 
-### 13.2. Không thay thế statement ID hay TypeHandler
+### 13.2. Does Not Replace Statement IDs or TypeHandlers
 
-Biết đối tượng nguồn không giúp MyBatis tìm một statement chưa được đăng ký. Namespace và ID vẫn phải khớp phương thức Mapper.
+Knowing the source object does not help MyBatis find an unregistered statement. Namespace and ID must still match the Mapper method.
 
-Sau khi lấy đúng giá trị, TypeHandler vẫn phải chuyển kiểu Java sang JDBC. `_parameter` không tự làm một DTO phức tạp trở thành một giá trị scalar có thể bind vào một cột.
+After extracting the right value, a `TypeHandler` must still convert the Java type to JDBC. `_parameter` does not turn a complex DTO into a scalar value bindable to a single column.
 
-### 13.3. Không tự đổi ngữ nghĩa NULL trong SQL
+### 13.3. Does Not Change SQL NULL Semantics Automatically
 
-Biểu thức động có thể chọn có hay không một mệnh đề. Nhưng nếu cuối cùng vẫn tạo:
+Dynamic expressions can decide whether to include or omit a clause. Yet if the resulting SQL still emits:
 
 ```xml
 email = #{query.email, jdbcType=VARCHAR}
 ```
 
-với một giá trị null, phép bằng không tự trở thành `IS NULL`. Chính sách null phải được thiết kế cả ở điều kiện OGNL lẫn câu SQL kết quả.
+with a `null` value, equality does not automatically become `IS NULL`. Null handling must be designed in both OGNL conditions and the resulting SQL.
 
-Đoạn này là minh họa cho một DTO có thuộc tính email; `UserSearch` của ví dụ chính không khai báo thuộc tính đó.
+This snippet illustrates a DTO with an `email` property; the `UserSearch` in the main example did not declare that property.
 
-### 13.4. Không thay thế bind bằng ghép chuỗi
+### 13.4. Does Not Replace Binding with String Substitution
 
-Ngay cả khi `_parameter` cho phép truy cập dữ liệu gốc, không dùng `${...}` để chèn tùy ý giá trị vào SQL thay cho `#{...}`. Truy cập được giá trị và bind giá trị an toàn là hai bước khác nhau.
+Even when `_parameter` exposes root data, do not use `${...}` to splice arbitrary values into SQL instead of `#{...}`. Accessing a value and safely binding a value are two separate steps.
 
-Việc chuẩn hóa hoặc tính toán bằng bind cũng không tự cho phép dữ liệu đầu vào trở thành tên bảng, tên cột hoặc một đoạn SQL tùy ý.
+Normalizing or computing a value via `bind` also does not permit input data to become a table name, column name, or arbitrary SQL fragment.
 
-## 14. Gọi SqlSession trực tiếp và tích hợp Spring
+## 14. Direct SqlSession Calls and Spring Integration
 
-Nếu gọi:
+If calling:
 
 ```java
 session.selectList(statementId, search);
 ```
 
-thì phải xác định `search` thực sự là DTO, Map hay loại đầu vào nào. Annotation @Param trên một phương thức Mapper không tự áp dụng cho lời gọi trực tiếp bằng statementId, vì không có bước gọi phương thức Mapper đó.
+you must know whether `search` is actually a DTO, a `Map`, or another input shape. `@Param` on a Mapper method does not apply to a direct call by `statementId`, because the call never passes through that Mapper method's invocation proxy.
 
-Một statement viết cho `@Param("query")` thường mong cấu trúc chứa `query`; gọi trực tiếp với chính DTO cần được điều chỉnh theo hợp đồng thay vì mặc định nó có lớp bao như lời gọi Mapper.
+A statement written for `@Param("query")` expects a structure containing `query`; calling it directly with the bare DTO must be aligned with the contract rather than assuming it has the same wrapper as a Mapper call.
 
-Trong MyBatis-Spring hoặc Spring Boot, Mapper proxy vẫn có bước phân giải tham số trước khi SQL động được đánh giá. Cơ chế quản lý session/giao dịch của Spring không biến `_parameter` thành request HTTP hoặc tự thêm thông tin người dùng vào nguồn tham số.
+In MyBatis-Spring or Spring Boot, the Mapper proxy still performs parameter resolution before dynamic SQL is evaluated. Spring's session/transaction management does not turn `_parameter` into the HTTP request or inject user info into the parameter source.
 
-Dữ liệu như tenantId phải được truyền theo hợp đồng rõ ràng hoặc qua một cơ chế tích hợp được thiết kế riêng. Không suy đoán nguồn dữ liệu nghiệp vụ từ việc session đang nằm trong giao dịch Spring.
+Data such as `tenantId` must be passed via an explicit contract or a dedicated integration mechanism. Do not infer business data sources from the fact that the session runs inside a Spring transaction.
 
-## 15. Chẩn đoán và kiểm chứng
+## 15. Diagnostics and Verification
 
-| Biểu hiện | Điều cần kiểm tra |
+| Symptom | What to Check |
 | --- | --- |
-| `_parameter != null` nhưng vẫn lỗi khi đọc query | Gốc là cấu trúc chứa query còn query bên trong null |
-| Biểu thức `_parameter.status` lỗi sau khi thêm @Param("query") | Đường dẫn mới cần đi qua query |
-| `_parameter.query.status` không hoạt động với DTO trực tiếp | Đã giả định một lớp bao không tồn tại |
-| Foreach không tìm được collection | Tên @Param, quy tắc bọc collection và đường dẫn thực tế |
-| Biến bind không có trong DTO nhưng SQL vẫn dùng được | Đó là biến ngữ cảnh/bổ sung, không phải thuộc tính DTO |
-| `_databaseId` là null | DatabaseId chưa được thiết lập như mong đợi |
-| Null làm truy vấn trả quá nhiều dòng | Nhánh động đã bỏ điều kiện lọc quan trọng |
-| Tên đúng nhưng JDBC vẫn lỗi kiểu | Kiểu Java/JDBC và TypeHandler, sau bước phân giải nguồn |
+| `_parameter != null`, yet reading `query` fails | Root is the holder structure while `query` inside is `null` |
+| `_parameter.status` fails after adding `@Param("query")` | New path must go through `query` |
+| `_parameter.query.status` fails with a direct DTO | Assumed a wrapper that does not exist |
+| `foreach` cannot find collection | `@Param` name, collection wrapping rules, and actual path |
+| `bind` variable missing from DTO yet SQL works | It is a context/additional variable, not a DTO property |
+| `_databaseId` is `null` | `DatabaseId` was not configured as expected |
+| `null` makes query return too many rows | Dynamic branch omitted an important filter condition |
+| Name is right, yet JDBC reports type error | Java/JDBC types and `TypeHandler`, after source resolution |
 
-Khi kiểm chứng trong dự án, nên chọn các cặp tình huống làm lộ sự khác biệt:
+When verifying in a project, choose test pairs that expose differences:
 
-1. Scalar trực tiếp có giá trị và null.
-2. Scalar có @Param nhưng giá trị bên trong null.
-3. DTO trực tiếp và cùng DTO được bọc bằng @Param("query").
-4. DTO có keyword null, rỗng, có khoảng trắng và có ký tự wildcard.
-5. Collection null, rỗng và có nhiều phần tử.
-6. Thiếu tenantId không làm mất điều kiện phân vùng dữ liệu theo chính sách đã chọn.
+1. Direct scalar with a non-null value and with `null`.
+2. Named `@Param` scalar whose inner value is `null`.
+3. Direct DTO vs. the same DTO wrapped with `@Param("query")`.
+4. DTO with `keyword` `null`, empty, whitespace-only, and containing wildcards.
+5. `null`, empty, and multi-element collections.
+6. Missing `tenantId` does not drop the tenant partition filter under the chosen policy.
 
-Nên đối chiếu SQL cuối cùng, thứ tự/giá trị bind và dữ liệu kết quả. Mock Mapper không chứng minh OGNL đang nhìn đúng đối tượng nguồn.
+Compare the final SQL, bind order/values, and returned rows. Mocking the Mapper does not prove OGNL sees the right source object.
 
-Các ví dụ và tình huống kiểm chứng là hướng dẫn áp dụng trong dự án, chưa phải xác nhận rằng chúng đã được chạy trong môi trường hiện tại.
+The examples and verification cases are guidelines for applying in a project, not confirmation that they have been executed in the current environment.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. `_parameter` có luôn là đối số đầu tiên do người gọi truyền vào không?
-2. Với `search(UserSearch query)` không có @Param, tên biến query có tự tạo một thuộc tính query trong nguồn không?
-3. Vì sao `_parameter != null` không đủ để xác nhận giá trị của một đối số có @Param khác null?
-4. Trong foreach, `_parameter` có tự đổi thành phần tử hiện tại không?
-5. Bind tạo `namePattern` có sửa keyword trên DTO không?
-6. `_databaseId` có phải environment ID dev/test không?
-7. Có nên viết lại mọi placeholder thành `#{_parameter...}` không?
+1. Is `_parameter` always the first argument passed by the caller?
+2. For `search(UserSearch query)` without `@Param`, does the variable name `query` automatically create a `query` property in the source?
+3. Why is `_parameter != null` insufficient to check that a `@Param` argument's value is non-null?
+4. Inside `foreach`, does `_parameter` automatically change to the current element?
+5. Does `bind` creating `namePattern` modify `keyword` on the DTO?
+6. Is `_databaseId` the `dev`/`test` environment ID?
+7. Should you rewrite every placeholder as `#{_parameter...}`?
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. Không. Nó là đối tượng nguồn sau bước xử lý đầu vào tương ứng; có thể là scalar, DTO, Map hoặc cấu trúc chứa nhiều tên tham số.
-2. Không. DTO trực tiếp vẫn là gốc; truy cập các thuộc tính thật của DTO.
-3. Cấu trúc chứa tên có thể tồn tại dù giá trị entry bên trong null.
-4. Không. Biến item mới đại diện phần tử; nguồn câu lệnh vẫn giữ vai trò riêng.
-5. Không. Nó tạo giá trị trong ngữ cảnh động, không thêm hoặc sửa thuộc tính DTO theo cách tự động.
-6. Không. DatabaseId liên quan đến loại/định danh database trong cấu hình, còn environment ID chọn bộ kết nối/giao dịch theo cơ chế tương ứng.
-7. Không. Dùng đường dẫn tham số nghiệp vụ phù hợp; `_parameter` đặc biệt hữu ích khi cần tham chiếu nguồn trong SQL động.
+1. No. It is the source object after the corresponding input-processing step; it can be a scalar, DTO, `Map`, or a structure holding multiple named parameters.
+2. No. The direct DTO remains the root; access the DTO's actual properties.
+3. The named-parameter holder can exist even when the entry inside it is `null`.
+4. No. The `item` variable represents the element; the statement's source retains its own role.
+5. No. It creates a value in the dynamic context without adding or mutating DTO properties automatically.
+6. No. `databaseId` refers to the database type/identifier in configuration, whereas the environment ID selects the connection/transaction setup via its own mechanism.
+7. No. Use business parameter paths appropriately; `_parameter` is especially useful when explicitly referencing the source in dynamic SQL.
 
-Khi một biểu thức tham số khó hiểu, hãy vẽ lại **đối tượng gốc, các tên bao ngoài và thuộc tính cần đọc**. Việc xác định đúng hình dạng đó giúp viết điều kiện SQL động chính xác hơn, đồng thời giữ rõ trách nhiệm của binding JDBC, ánh xạ kết quả và quản lý giao dịch.
+When a parameter expression is confusing, sketch **the root object, any outer wrapper names, and the target property**. Pinpointing that exact shape helps you write accurate dynamic SQL conditions while keeping JDBC binding, result mapping, and transaction management clearly separated.

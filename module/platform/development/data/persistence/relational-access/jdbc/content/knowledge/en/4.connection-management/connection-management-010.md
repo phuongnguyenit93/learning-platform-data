@@ -1,70 +1,70 @@
-# Phạm vi an toàn khi chia sẻ Connection giữa nhiều luồng trong JDBC
+# Safe Scope for Sharing a Connection Across Multiple Threads in JDBC
 
-Trong chương **Quản lý kết nối**, câu hỏi quan trọng khi xây dựng ứng dụng chạy song song là: **có thể dùng chung một đối tượng `java.sql.Connection` giữa nhiều luồng Java không?** Câu trả lời thực hành là **không nên sử dụng đồng thời một `Connection` cho nhiều công việc độc lập**. Tùy driver và cách sử dụng, một số thao tác có thể được hỗ trợ, nhưng JDBC không đưa ra một cam kết chung rằng việc dùng đồng thời cùng một kết nối là an toàn cho mọi driver, mọi thao tác và mọi giao dịch.
+In the **Connection Management** chapter, a key question when building concurrent applications is: **can a single `java.sql.Connection` object be shared across multiple Java threads?** The practical answer is **do not concurrently use one `Connection` for multiple independent tasks**. Depending on the driver and usage, some operations may be supported, yet JDBC provides no general guarantee that concurrent use of the same connection is safe across all drivers, operations, and transactions.
 
-**JDBC (Java Database Connectivity)** là API Java để truy cập cơ sở dữ liệu quan hệ. `Connection` đại diện cho một phiên làm việc với cơ sở dữ liệu, mang theo nhiều trạng thái có thể thay đổi. Vì vậy, cần xác định rõ **ai sở hữu kết nối, ai có quyền kết thúc giao dịch và khi nào kết nối được trả về pool**. Bài học giải thích ranh giới an toàn, những lỗi cạnh tranh thường gặp và cách tổ chức mã đúng trong ứng dụng nhiều luồng.
+**JDBC (Java Database Connectivity)** is the Java API for accessing relational databases. A `Connection` represents a database session carrying mutable state. Therefore, you must clearly define **who owns the connection, who has authority to end the transaction, and when the connection returns to the pool**. This lesson explains safety boundaries, common concurrency bugs, and how to structure code properly in multi-threaded applications.
 
-## 1. Vì sao Connection là tài nguyên có trạng thái?
+## 1. Why Is `Connection` a Stateful Resource?
 
-Một `Connection` không đơn thuần là một “đường dây truyền SQL”. Nó có thể quản lý hoặc phản ánh các trạng thái như:
+A `Connection` is not merely a "wire for sending SQL." It can manage or reflect states such as:
 
-- **Auto-commit:** `setAutoCommit(false)` quyết định các câu SQL có tham gia cùng một giao dịch hay không.
-- **Transaction:** `commit()`, `rollback()` và `setSavepoint()` ảnh hưởng đến công việc chưa được xác nhận trên kết nối.
-- **Mức cô lập:** `setTransactionIsolation(...)` có thể thay đổi cách giao dịch quan sát dữ liệu đồng thời.
-- **Chế độ chỉ đọc, schema/catalog:** `setReadOnly(...)`, `setSchema(...)`, `setCatalog(...)` có thể thay đổi ngữ cảnh cho các lệnh tiếp theo tùy DBMS/driver.
-- **Trạng thái phiên trên máy chủ:** bảng tạm, biến phiên, thiết lập SQL, khóa, cursor và tài nguyên gắn với phiên, tùy hệ quản trị.
-- **Statement/ResultSet:** các câu lệnh và tập kết quả đang mở có vòng đời liên hệ với kết nối.
+- **Auto-commit:** `setAutoCommit(false)` determines whether SQL statements participate in the same transaction.
+- **Transaction:** `commit()`, `rollback()`, and `setSavepoint()` affect uncommitted work on the connection.
+- **Isolation level:** `setTransactionIsolation(...)` can change how transactions observe concurrent data.
+- **Read-only mode, schema/catalog:** `setReadOnly(...)`, `setSchema(...)`, and `setCatalog(...)` can change context for subsequent commands depending on DBMS/driver.
+- **Server-side session state:** temporary tables, session variables, SQL settings, locks, cursors, and session-bound resources, depending on the DBMS.
+- **Statements/ResultSets:** open statements and result sets have lifecycles tied to the connection.
 
-Ví dụ, luồng A gọi `connection.setAutoCommit(false)`, sau đó luồng B chạy `UPDATE` trên **chính** `connection` đó. Nếu luồng A gọi `rollback()`, thao tác của B có thể bị hoàn tác cùng giao dịch của A. Lệnh `rollback()` không phân biệt câu SQL do luồng Java nào gửi đi.
+For example, thread A calls `connection.setAutoCommit(false)`, and then thread B runs `UPDATE` on **that exact** `connection`. If thread A calls `rollback()`, B's operation can be undone along with A's transaction. `rollback()` does not distinguish which Java thread submitted which SQL statement.
 
-**Ranh giới giao dịch là ranh giới của phiên kết nối**, không tự động là ranh giới của từng luồng Java. Mức `TRANSACTION_SERIALIZABLE` cũng không biến hai luồng cùng dùng một `Connection` thành hai giao dịch độc lập.
+**Transaction boundaries are connection-session boundaries**, not automatically per-Java-thread boundaries. Even `TRANSACTION_SERIALIZABLE` does not turn two threads sharing one `Connection` into two independent transactions.
 
-## 2. Phân biệt đối tượng có thể chia sẻ và đối tượng cần có chủ sở hữu
+## 2. Distinguishing Shareable Objects from Owned Objects
 
-| Đối tượng | Quy tắc dùng trong ứng dụng nhiều luồng | Lý do |
+| Object | Rule in Multi-Threaded Applications | Reason |
 |---|---|---|
-| `DataSource` sử dụng pool hỗ trợ đồng thời | Có thể dùng làm điểm cấp kết nối chung cho nhiều luồng | Pool quản lý việc mượn/trả kết nối và phân phối tài nguyên |
-| `Connection` đang được sử dụng | Nên có **một chủ sở hữu tại một thời điểm**, theo phạm vi công việc/giao dịch | Có trạng thái giao dịch và phiên dùng chung |
-| `PreparedStatement` / `Statement` | Giữ trong phạm vi công việc sở hữu `Connection`; không gửi sang luồng khác tùy tiện | Gắn với kết nối và trạng thái thực thi câu SQL |
-| `ResultSet` | Đọc và đóng trong phạm vi đang sở hữu statement/kết nối | Cursor và dữ liệu có thể bị vô hiệu hóa khi statement/kết nối thay đổi |
-| Transaction manager của framework | Dùng theo hợp đồng framework, thường gắn ngữ cảnh transaction với luồng | Transaction có quy tắc truyền ngữ cảnh riêng |
+| `DataSource` backed by a concurrency-safe pool | Can be shared as a central connection source across threads | The pool manages borrowing/returning connections and resource distribution |
+| Active `Connection` in use | Should have **one owner at a time**, scoped to a unit of work/transaction | Carries shared transaction and session state |
+| `PreparedStatement` / `Statement` | Keep within the scope owning the `Connection`; do not pass arbitrarily to other threads | Tied to the connection and SQL execution state |
+| `ResultSet` | Read and close within the scope owning the statement/connection | Cursors and data can be invalidated when statement/connection state changes |
+| Framework transaction manager | Use per framework contract, typically binding transaction context to threads | Transactions have specific context-propagation rules |
 
-**Điểm phân biệt cốt lõi:** chia sẻ một **`DataSource` có pool được thiết kế thread-safe** khác với chia sẻ trực tiếp một **`Connection` đã mượn từ pool**. Nhiều luồng có thể đồng thời gọi `dataSource.getConnection()`; mỗi lần mượn thành công, pool phải bảo đảm không giao cùng một kết nối vật lý cho hai chủ sở hữu hoạt động đồng thời. Khi chủ sở hữu gọi `close()` trên proxy kết nối, pool thường nhận lại tài nguyên để cho lượt mượn kế tiếp.
+**Core distinction:** sharing a **thread-safe pooled `DataSource`** differs from directly sharing a **`Connection` borrowed from the pool**. Multiple threads can concurrently call `dataSource.getConnection()`; on each successful borrow, the pool must ensure it never hands the same physical connection to two active owners at the same time. When an owner calls `close()` on the connection proxy, the pool usually reclaims the resource for the next borrow.
 
-`DataSource` là một interface; khả năng dùng đồng thời và quy tắc vòng đời cụ thể phụ thuộc triển khai. Với ứng dụng sản xuất, hãy dùng pool được tài liệu nhà cung cấp xác nhận hỗ trợ truy cập đa luồng, thay vì mặc định rằng mọi triển khai `DataSource` có cùng đặc tính.
+`DataSource` is an interface; exact concurrency support and lifecycle rules depend on the implementation. For production applications, use a pool documented by its vendor to support multi-threaded access, rather than assuming every `DataSource` implementation shares the same guarantees.
 
-## 3. Các lỗi cạnh tranh khi hai luồng dùng chung Connection
+## 3. Concurrency Bugs When Two Threads Share a `Connection`
 
-Giả sử một ứng dụng giữ `Connection shared` trong đối tượng singleton, rồi hai request A và B chạy trên hai luồng khác nhau:
+Suppose an application holds `Connection shared` in a singleton, and requests A and B run on two different threads:
 
 ```text
-Thời điểm       Luồng A                         Luồng B
+Time            Thread A                        Thread B
 -------------------------------------------------------------------
 t1              shared.setAutoCommit(false)
-t2                                              UPDATE đơn hàng B
-t3              UPDATE đơn hàng A
+t2                                              UPDATE order B
+t3              UPDATE order A
 t4              shared.rollback()
-t5                                              B tưởng UPDATE thành công
+t5                                              B thinks UPDATE succeeded
 -------------------------------------------------------------------
-Thực tế: B có thể đã tham gia giao dịch của A và bị rollback.
+Reality: B may have joined A's transaction and been rolled back.
 ```
 
-Đây là lỗi *giao thoa transaction*: ý định của hai request khác nhau, nhưng `Connection` không tách chúng thành hai transaction riêng.
+This is a *transaction interference* bug: the two requests had separate intents, yet the `Connection` did not isolate them into two separate transactions.
 
-Các tình huống nguy hiểm khác:
+Other dangerous scenarios:
 
-1. **Commit nhầm công việc:** A đang ghi dở, B gọi `commit()` trên cùng kết nối khiến một phần thay đổi của A được xác nhận sớm.
-2. **Đổi trạng thái phiên:** A gọi `setSchema(...)` hoặc `setTransactionIsolation(...)`, B thực thi câu SQL trong ngữ cảnh khác dự kiến.
-3. **Đóng kết nối khi luồng khác đang dùng:** B gọi `close()` trong lúc A đang thực thi hoặc đọc `ResultSet`; A có thể nhận `SQLException` và mất tài nguyên.
-4. **Dùng chung statement/cursor:** hai luồng gọi `executeQuery()`, thay đổi tham số hoặc đóng cùng `PreparedStatement`/`ResultSet`, dẫn đến dữ liệu không nhất quán hoặc lỗi tài nguyên.
-5. **Giữ kết nối quá lâu:** một luồng chờ tác vụ bên ngoài trong khi vẫn giữ kết nối, gây thiếu kết nối cho phần còn lại của ứng dụng.
-6. **Hủy/timeout ngoài dự kiến:** một luồng tìm cách hủy một tác vụ đang chạy mà không có quy trình điều phối phù hợp, làm luồng khác nhận lỗi và khó xác định trạng thái transaction.
+1. **Prematurely committing work:** A is partway through writes when B calls `commit()` on the same connection, confirming partial changes from A too early.
+2. **Altering session state:** A calls `setSchema(...)` or `setTransactionIsolation(...)`, and B executes SQL in an unexpected context.
+3. **Closing while another thread uses it:** B calls `close()` while A is executing or reading a `ResultSet`; A can receive `SQLException` and lose resources.
+4. **Sharing statements/cursors:** two threads call `executeQuery()`, overwrite parameters, or close the same `PreparedStatement`/`ResultSet`, causing inconsistent data or resource errors.
+5. **Holding connections too long:** one thread waits on an external task while holding a connection, starving the rest of the application.
+6. **Unexpected cancellation/timeouts:** one thread tries to cancel a running task without proper coordination, causing the other thread to fail and leaving transaction state ambiguous.
 
-Đặc biệt, các lỗi này **không được loại bỏ chỉ bằng cách chuyển sang isolation level cao hơn**, vì isolation chủ yếu điều phối **các giao dịch khác nhau** ở phía cơ sở dữ liệu. Hai luồng chung một connection thường can thiệp vào **cùng trạng thái transaction**.
+Importantly, these bugs **are not eliminated merely by raising the isolation level**, because isolation primarily coordinates **different transactions** on the database side. Two threads sharing one connection usually interfere with **the very same transaction state**.
 
-## 4. Anti-pattern: lưu Connection trong singleton hoặc trường static
+## 4. Anti-Pattern: Storing `Connection` in a Singleton or Static Field
 
-Mã sau minh họa điều **không nên làm**:
+The following code illustrates what **not to do**:
 
 ```java
 import java.sql.Connection;
@@ -72,7 +72,7 @@ import java.sql.PreparedStatement;
 import java.sql.SQLException;
 
 public final class UnsafeOrderRepository {
-    // Cùng một Connection bị mọi request/luồng dùng chung.
+    // The exact same Connection is shared across all requests/threads.
     private final Connection sharedConnection;
 
     public UnsafeOrderRepository(Connection sharedConnection) {
@@ -95,35 +95,35 @@ public final class UnsafeOrderRepository {
 }
 ```
 
-Ngay cả khi mỗi lời gọi tạo một `PreparedStatement` mới, `sharedConnection` vẫn mang trạng thái transaction dùng chung. Nếu hai luồng đi vào `updateStatus` cùng lúc, một lời gọi có thể commit hoặc rollback thay đổi của lời gọi kia. Kết nối cũng không được trả về pool theo vòng đời request.
+Even though each call creates a new `PreparedStatement`, `sharedConnection` still carries shared transaction state. If two threads enter `updateStatus` concurrently, one call can commit or roll back the other call's changes. Nor is the connection returned to the pool per request lifecycle.
 
-Chuyển trường thành `static Connection` còn mở rộng phạm vi lỗi ra toàn ứng dụng; đặt `Connection` trong HTTP session hay cache dùng chung cũng có vấn đề tương tự.
+Making the field a `static Connection` widens the blast radius across the whole application; placing a `Connection` in an HTTP session or shared cache suffers from the same flaw.
 
-### Vì sao `synchronized` từng phương thức JDBC không đủ?
+### Why Is `synchronized` Around Individual JDBC Calls Insufficient?
 
-Giả sử chỉ khóa từng câu lệnh riêng lẻ:
+Suppose you lock only individual statements:
 
 ```java
 synchronized (connection) {
     connection.setAutoCommit(false);
 }
-// Luồng khác có thể chen vào đây.
+// Another thread can interleave right here.
 synchronized (connection) {
     doBusinessUpdate(connection);
 }
-// Luồng khác lại có thể chen vào trước commit.
+// Another thread can interleave before commit.
 synchronized (connection) {
     connection.commit();
 }
 ```
 
-Mọi thao tác riêng đều có khóa nhưng **toàn bộ transaction không còn nguyên tử theo góc nhìn các luồng**. Để điều phối trên một kết nối duy nhất, phải khóa trọn phạm vi công việc: mở transaction, toàn bộ statement và cursor, commit/rollback, khôi phục trạng thái và dọn tài nguyên. Làm vậy khiến các công việc phải chạy lần lượt và vẫn phụ thuộc vào đặc tính driver, cách xử lý lỗi và nguồn gốc của kết nối.
+Each individual operation holds the lock, yet **the whole transaction is no longer atomic across threads**. To coordinate on a single connection, you would have to lock the entire scope of work: opening the transaction, all statements and cursors, commit/rollback, state restoration, and resource cleanup. Doing so serializes all work sequentially and still depends on driver specifics, error handling, and the connection's origin.
 
-Trong phần lớn ứng dụng, **dùng kết nối riêng được pool cấp cho mỗi công việc** rõ ràng và hiệu quả hơn. Không dùng `synchronized` như một bản vá mặc định cho kết nối chia sẻ.
+In most applications, **using a separate pool-allocated connection per task** is cleaner and more efficient. Never use `synchronized` as a default bandage for a shared connection.
 
-## 5. Mẫu an toàn: chia sẻ DataSource, mượn Connection theo công việc
+## 5. Safe Pattern: Share `DataSource`, Borrow `Connection` per Unit of Work
 
-Một repository có thể được dùng chung bởi nhiều luồng nếu nó **không giữ `Connection` hoặc `PreparedStatement` đang hoạt động trong trường đối tượng**, mà chỉ giữ `DataSource` được phép gọi đồng thời:
+A repository can be safely shared across multiple threads if it **holds no active `Connection` or `PreparedStatement` in instance fields**, storing only a concurrency-safe `DataSource`:
 
 ```java
 import javax.sql.DataSource;
@@ -142,7 +142,7 @@ public final class OrderRepository {
     public long countOrdersByCustomer(long customerId) throws SQLException {
         String sql = "SELECT COUNT(*) FROM orders WHERE customer_id = ?";
 
-        // Mỗi lời gọi mượn một connection trong phạm vi riêng.
+        // Each call borrows a connection in its own scope.
         try (Connection connection = dataSource.getConnection();
              PreparedStatement statement = connection.prepareStatement(sql)) {
 
@@ -151,16 +151,16 @@ public final class OrderRepository {
                 resultSet.next();
                 return resultSet.getLong(1);
             }
-        } // Đóng ResultSet -> Statement -> Connection.
+        } // Closes ResultSet -> Statement -> Connection.
     }
 }
 ```
 
-Điều kiện của ví dụ: đã có bảng `orders` với cột `customer_id`, `DataSource` được cấu hình và triển khai hỗ trợ sử dụng đồng thời. Repository này chỉ đọc dữ liệu nên không cần mở giao dịch thủ công. `try-with-resources` bảo đảm hoàn trả kết nối ngay cả khi câu SQL phát sinh lỗi.
+Prerequisites for the example: table `orders` with column `customer_id` exists, and `DataSource` is configured and supports concurrent use. Since this repository only reads data, it does not need to open a manual transaction. `try-with-resources` ensures the connection is returned even when SQL throws an error.
 
-Với connection pool, gọi `connection.close()` thường **trả kết nối logic về pool** thay vì đóng ngay socket vật lý. Chi tiết này phụ thuộc pool và không cho phép giữ tham chiếu `Connection` để dùng lại sau `close()`.
+With a connection pool, calling `connection.close()` usually **returns the logical connection to the pool** rather than immediately closing the physical socket. That detail depends on the pool and never permits retaining a `Connection` reference for reuse after `close()`.
 
-### Ví dụ gọi repository từ nhiều luồng
+### Example Calling the Repository from Multiple Threads
 
 ```java
 import java.sql.SQLException;
@@ -188,7 +188,7 @@ public final class ConcurrentOrderQueries {
                     .toList();
 
             for (int i = 0; i < tasks.size(); i++) {
-                System.out.printf("Khách hàng %d có %d đơn hàng%n",
+                System.out.printf("Customer %d has %d orders%n",
                         customerIds.get(i), tasks.get(i).join());
             }
         } finally {
@@ -198,15 +198,15 @@ public final class ConcurrentOrderQueries {
 }
 ```
 
-Ví dụ dùng Java 16+ cho `Stream.toList()`; trên Java cũ có thể dùng `collect(Collectors.toList())`. Điểm an toàn nằm ở chỗ **mỗi task gọi phương thức tự lấy rồi đóng kết nối của riêng mình**. Không tạo `Connection` một lần bên ngoài rồi truyền tham chiếu đó vào bốn task.
+The example uses Java 16+ for `Stream.toList()`; on older Java versions, use `collect(Collectors.toList())`. Its safety lies in the fact that **each task calls the method to acquire and close its own connection**. Do not create one `Connection` outside and pass that reference into all four tasks.
 
-Pool phải được cấu hình có sức chứa phù hợp nhu cầu thực tế, không nhất thiết bằng số luồng. Nếu mọi kết nối đã được mượn, `getConnection()` có thể phải chờ rồi timeout theo cấu hình; đó là cơ chế giới hạn tài nguyên, không phải lý do để nhiều luồng dùng chung một connection đang hoạt động.
+The pool must be configured with capacity suited to actual demand, not necessarily matching thread count. If all connections are currently borrowed, `getConnection()` may wait and timeout per configuration; that is a resource-bounding mechanism, not a reason for multiple threads to share one active connection.
 
-## 6. Phạm vi giao dịch: một chủ sở hữu cho toàn bộ chuỗi thao tác
+## 6. Transaction Scope: One Owner for the Entire Sequence of Operations
 
-Một giao dịch nhiều câu SQL phải dùng **cùng connection**, nhưng điều này **không có nghĩa chia sẻ connection giữa các luồng**. Thay vào đó, một công việc/luồng mượn connection và thực hiện tuần tự toàn bộ các bước cần commit/rollback cùng nhau.
+A multi-statement transaction must use **the same connection**, but this **does not mean sharing a connection across threads**. Instead, one task/thread borrows a connection and sequentially executes all steps that must commit/rollback together.
 
-Ví dụ xử lý chuyển tiền đơn giản giữa hai tài khoản trong cùng cơ sở dữ liệu:
+Example of a simple money transfer between two accounts in the same database:
 
 ```java
 import javax.sql.DataSource;
@@ -225,14 +225,14 @@ public final class TransferService {
     public void transfer(long fromId, long toId, BigDecimal amount)
             throws SQLException {
         if (amount == null || amount.signum() <= 0 || fromId == toId) {
-            throw new IllegalArgumentException("Chuyển tiền không hợp lệ");
+            throw new IllegalArgumentException("Invalid transfer");
         }
 
         try (Connection connection = dataSource.getConnection()) {
             boolean originalAutoCommit = connection.getAutoCommit();
             boolean finished = false;
 
-            // Bắt đầu transaction thuộc quyền sở hữu của riêng lời gọi này.
+            // Start a transaction owned solely by this call.
             connection.setAutoCommit(false);
             try {
                 try {
@@ -247,7 +247,7 @@ public final class TransferService {
                         debit = stmt.executeUpdate();
                     }
                     if (debit != 1) {
-                        throw new SQLException("Tài khoản nguồn không đủ tiền/không tồn tại");
+                        throw new SQLException("Source account has insufficient funds or does not exist");
                     }
 
                     int credit;
@@ -258,7 +258,7 @@ public final class TransferService {
                         credit = stmt.executeUpdate();
                     }
                     if (credit != 1) {
-                        throw new SQLException("Không tìm thấy tài khoản đích");
+                        throw new SQLException("Target account not found");
                     }
 
                     connection.commit();
@@ -273,8 +273,8 @@ public final class TransferService {
                     throw error;
                 }
             } finally {
-                // Tránh bật auto-commit khi transaction chưa kết thúc:
-                // chuyển false -> true có thể khiến công việc còn lại được commit.
+                // Avoid enabling auto-commit when the transaction has not ended:
+                // switching false -> true can cause remaining work to commit.
                 if (finished) {
                     connection.setAutoCommit(originalAutoCommit);
                 }
@@ -284,21 +284,21 @@ public final class TransferService {
 }
 ```
 
-Ví dụ giả định bảng `accounts(id, balance)` với `balance` là `DECIMAL`, khóa chính trên `id` và ràng buộc số dư phù hợp. Với nghiệp vụ tiền thật cần kiểm tra thêm idempotency, chính sách số dư, ghi sổ, retry deadlock/timeout và trường hợp không biết chắc kết quả `commit()` vì mất kết nối.
+The example assumes table `accounts(id, balance)` with `balance` as `DECIMAL`, a primary key on `id`, and appropriate balance constraints. Real financial operations must also handle idempotency, balance policies, ledger entries, deadlock/timeout retries, and uncertain `commit()` outcomes on connection loss.
 
-Các điểm quan trọng:
+Key points:
 
-1. `TransferService` có thể được tạo một lần và gọi bởi nhiều request **nếu `DataSource` hỗ trợ mượn kết nối đồng thời**; nó không lưu connection làm trường.
-2. Một lời gọi `transfer(...)` mượn **một connection** cho cả bước trừ và cộng, giúp hai bước nằm cùng transaction.
-3. Phải kiểm tra số dòng được cập nhật; `executeUpdate()` có thể trả về `0` mà không ném lỗi.
-4. Khi có lỗi, `rollback()` cố hoàn tác toàn bộ phần việc chưa commit trên connection **thuộc lời gọi này**.
-5. Chỉ hoàn trả cấu hình auto-commit khi đã kết thúc giao dịch; nếu rollback thất bại, connection cần được xem là không an toàn để tiếp tục sử dụng.
+1. `TransferService` can be instantiated once and invoked by many requests **if `DataSource` supports concurrent borrowing**; it stores no connection as a field.
+2. One `transfer(...)` call borrows **one connection** for both debit and credit steps, keeping both in the same transaction.
+3. Updated row counts must be checked; `executeUpdate()` can return `0` without throwing an error.
+4. On error, `rollback()` attempts to undo all uncommitted work on the connection **belonging to this call**.
+5. Auto-commit is restored only after the transaction has ended; if rollback fails, the connection must be considered unsafe for continued use.
 
-Một sai lầm đối nghịch cũng cần tránh: mỗi helper trong cùng nghiệp vụ tự gọi `dataSource.getConnection()` rồi chạy `UPDATE` trên các connection khác nhau. Hai helper đó sẽ không tự động nằm trong cùng transaction JDBC thủ công; phải truyền **connection thuộc quyền sở hữu của một luồng giao dịch** vào các helper đồng bộ hoặc để transaction manager của framework điều phối.
+An opposite mistake must also be avoided: having each helper within the same business operation call `dataSource.getConnection()` separately and run `UPDATE`s on different connections. Those helpers will not automatically belong to the same manual JDBC transaction; pass **the connection owned by one transaction flow** to synchronous helpers or let a framework transaction manager coordinate.
 
-## 7. Connection pool: chia sẻ khả năng truy cập, không chia sẻ quyền sở hữu
+## 7. Connection Pool: Sharing Access Capability, Not Ownership
 
-Có thể hình dung pool như nơi cấp các phiên kết nối theo lượt:
+You can picture a pool as granting sessions sequentially by turn:
 
 ```text
                DataSource / Connection Pool
@@ -309,47 +309,47 @@ Có thể hình dung pool như nơi cấp các phiên kết nối theo lượt:
     Connection A    Connection B    Connection C
          |               |               |
          v               v               v
-     Task/luồng 1    Task/luồng 2    Task/luồng 3
+    Task/thread 1   Task/thread 2   Task/thread 3
          |               |               |
        close()         close()         close()
          \               |               /
-          +---- Trả kết nối về pool ----+
-                 (có thể tái sử dụng tuần tự)
+          +---- Return connections ------+
+                 (can be reused sequentially)
 ```
 
-Trong sơ đồ, các tên “Connection A/B/C” đại diện cho những lượt mượn riêng biệt. Pool có thể tái sử dụng cùng một kết nối vật lý **sau** khi lượt mượn trước đã kết thúc; điều đó khác với việc hai luồng cùng sở hữu tài nguyên vật lý vào một thời điểm.
+In the diagram, "Connection A/B/C" represent distinct borrows. A pool may reuse the same physical connection **after** the previous borrow has ended; that is fundamentally different from two threads sharing ownership of a physical resource at the same time.
 
-Mỗi lần mượn cần tuân thủ những nguyên tắc:
+Each borrow must follow these principles:
 
-- Lấy connection càng gần vị trí thực hiện SQL càng tốt, trả lại ngay khi hoàn tất.
-- Dùng `try-with-resources` để đóng cả `ResultSet`, `Statement` và `Connection`, kể cả lúc có lỗi.
-- Không giữ `Connection`, `PreparedStatement` hoặc `ResultSet` trong cache, singleton, đối tượng lâu sống, callback bất đồng bộ hay response gửi ra bên ngoài.
-- Kết thúc transaction bằng `commit()` hoặc `rollback()`; không dựa vào `close()` như một cách rollback mặc định.
-- Khi tự đổi isolation, read-only, schema hoặc auto-commit, xem xét phục hồi trạng thái an toàn trước khi trả về pool. Các pool phổ biến thường có cơ chế reset, nhưng ứng dụng vẫn phải làm theo hợp đồng của pool.
-- Khi sử dụng transaction manager, không tự gọi `commit()` hoặc `close()` trên connection do framework đang quản lý trừ khi tài liệu framework yêu cầu.
+- Acquire the connection as close as possible to SQL execution, and return it immediately upon completion.
+- Use `try-with-resources` to close `ResultSet`, `Statement`, and `Connection`, even on errors.
+- Never keep `Connection`, `PreparedStatement`, or `ResultSet` in caches, singletons, long-lived objects, asynchronous callbacks, or external responses.
+- End transactions with `commit()` or `rollback()`; never rely on `close()` as an implicit rollback.
+- When manually changing isolation, read-only, schema, or auto-commit, ensure safe state restoration before returning to the pool. Common pools have reset mechanisms, yet applications must still follow the pool's contract.
+- When using a transaction manager, never manually call `commit()` or `close()` on a framework-managed connection unless the framework documentation requires it.
 
-**Connection leak** xảy ra khi mượn kết nối nhưng không trả đúng lúc. Dưới tải song song, rò rỉ khiến pool cạn và request mới phải đợi/timeout. Cấu hình giám sát số kết nối đang hoạt động, số kết nối chờ và thời gian giữ connection thường hữu ích hơn tăng kích thước pool vô hạn.
+A **connection leak** happens when a connection is borrowed and not returned promptly. Under concurrent load, leaks exhaust the pool and cause new requests to wait/timeout. Configuring monitoring for active connections, waiting requests, and connection hold times is far more useful than endlessly increasing pool size.
 
-## 8. Các tình huống bất đồng bộ và truyền ngữ cảnh transaction
+## 8. Asynchronous Scenarios and Transaction Context Propagation
 
-### 8.1. Không đưa Connection vào một tác vụ khác chạy song song
+### 8.1. Do Not Pass a `Connection` into Another Task Running Concurrently
 
-Tránh cách viết này:
+Avoid writing this:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     CompletableFuture<Void> task = CompletableFuture.runAsync(() -> {
-        // Sai thiết kế: một task khác sử dụng connection mượn ở luồng hiện tại.
-        // Có thể chạy đồng thời hoặc chạy sau khi try-with-resources đã close.
+        // Bad design: another task uses a connection borrowed on the current thread.
+        // May run concurrently or after try-with-resources has already closed it.
         useConnection(connection);
     });
-    // Đường xử lý bên ngoài có thể còn tiếp tục dùng connection.
+    // Outer flow might also keep using the connection.
 }
 ```
 
-Ngay cả khi hiện tại tác vụ thường hoàn thành trước khi `close()` xảy ra, lịch chạy luồng có thể thay đổi. Vấn đề còn nghiêm trọng hơn nếu hai tác vụ cùng gọi `commit()`/`rollback()` hoặc cùng đọc một `ResultSet`.
+Even if the task currently happens to finish before `close()` runs, thread scheduling can change. The problem becomes even worse if both tasks call `commit()`/`rollback()` or read the same `ResultSet`.
 
-Thay thế bằng việc chuyển **dữ liệu đầu vào** (ID, tham số truy vấn, DTO bất biến) sang task, rồi để task tự lấy connection:
+Instead, pass **input data** (IDs, query parameters, immutable DTOs) to the task, and let the task acquire its own connection:
 
 ```java
 CompletableFuture<Long> task = CompletableFuture.supplyAsync(() -> {
@@ -361,97 +361,97 @@ CompletableFuture<Long> task = CompletableFuture.supplyAsync(() -> {
 }, executor);
 ```
 
-Nếu các tác vụ cần tạo thành **một transaction nguyên tử**, việc cho mỗi task mượn connection riêng không làm chúng thành một transaction chung. Cách đơn giản là thực thi các câu SQL liên quan **tuần tự trên cùng connection trong một đơn vị công việc**, hoặc chọn cơ chế giao dịch phân tán nếu kiến trúc thực sự cần nhiều tài nguyên giao dịch.
+If tasks must form **one atomic transaction**, letting each task borrow its own connection will not put them in a shared transaction. The simple approach is running related SQL statements **sequentially on one connection within a single unit of work**, or choosing a distributed transaction mechanism if the architecture genuinely requires multiple transactional resources.
 
-### 8.2. Spring `@Transactional` và `@Async`
+### 8.2. Spring `@Transactional` and `@Async`
 
-Nhiều framework quản lý transaction gắn trạng thái giao dịch với luồng hiện tại. Trong Spring, `@Transactional` kiểu thông thường sử dụng tài nguyên liên kết với luồng khi chạy theo mô hình transaction đồng bộ; khởi chạy `@Async`, `CompletableFuture` hoặc tạo luồng mới **không tự động chuyển transaction sang luồng mới**.
+Many transaction frameworks bind transaction state to the current thread. In standard Spring `@Transactional`, synchronous transaction models use thread-bound resources; launching `@Async`, `CompletableFuture`, or spawning a new thread **does not automatically propagate the transaction to the new thread**.
 
-Vì vậy:
+Therefore:
 
-- Không giả định tác vụ `@Async` tham gia cùng transaction của phương thức gọi.
-- Không truyền thủ công connection đang do transaction manager quản lý sang tác vụ async.
-- Nếu cần transaction riêng cho tác vụ async, để framework tạo ranh giới giao dịch trong chính tác vụ, theo cấu hình thích hợp.
-- Nếu một nghiệp vụ bắt buộc atomicity, thiết kế lại ranh giới công việc thay vì cố chia một `Connection` cho nhiều luồng.
+- Do not assume an `@Async` task joins the caller's transaction.
+- Do not manually pass a transaction-manager-owned connection into an async task.
+- If the async task needs its own transaction, let the framework establish a transaction boundary inside the task itself, per appropriate configuration.
+- If a business flow strictly requires atomicity, redesign the work boundary instead of trying to share one `Connection` across threads.
 
-Các mô hình reactive hoặc transaction manager không gắn trực tiếp với luồng có cơ chế context khác; cần tuân theo tài liệu của chính framework. Không áp dụng máy móc quy tắc `ThreadLocal` cho mọi kiến trúc.
+Reactive models or non-thread-bound transaction managers handle context differently; follow the specific framework documentation. Never mechanically apply `ThreadLocal` rules to every architecture.
 
-### 8.3. ThreadLocal không tự biến Connection thành an toàn
+### 8.3. `ThreadLocal` Does Not Automatically Make `Connection` Safe
 
-`ThreadLocal<Connection>` có thể khiến mỗi luồng thấy một tham chiếu riêng, nhưng **không tự tạo ra quản lý transaction, quyền sở hữu hay dọn tài nguyên đúng cách**. Trong executor hoặc web server, luồng thường được tái sử dụng cho nhiều request; nếu không `remove()` và `close()` ở `finally`, connection có thể bị rò rỉ hoặc trạng thái của request trước tràn sang request sau.
+`ThreadLocal<Connection>` may give each thread its own reference, yet **does not automatically provide transaction management, ownership, or proper resource cleanup**. In executors or web servers, threads are reused across requests; without `remove()` and `close()` in `finally`, connections can leak or prior requests' state can spill into subsequent requests.
 
-Ưu tiên pool và transaction manager đã được kiểm chứng thay vì tự viết cơ chế giữ connection theo luồng.
+Prefer proven pools and transaction managers over writing custom per-thread connection holders.
 
-## 9. Có trường hợp nào dùng một Connection từ nhiều luồng được không?
+## 9. Are There Any Cases Where One `Connection` Is Used from Multiple Threads?
 
-Cần phân biệt **truy cập đồng thời** và **bàn giao tuần tự**:
+Distinguish **concurrent access** from **sequential handoff**:
 
-| Tình huống | Đánh giá |
+| Scenario | Assessment |
 |---|---|
-| Hai luồng đồng thời thực thi SQL/commit/rollback trên cùng connection | Không nên; rất dễ giao thoa transaction và trạng thái phiên |
-| Luồng A hoàn tất, bảo đảm không còn statement/result set đang dùng; sau đó bàn giao connection cho luồng B | Có thể điều phối tuần tự theo hợp đồng driver, nhưng phức tạp và thường không cần thiết khi có pool |
-| Một luồng giữ connection và một luồng khác cố đóng connection để “hủy” nó | Không xem đây là cơ chế hủy chuẩn; có thể gây lỗi và trạng thái không xác định |
-| Một luồng hủy statement đang thực thi ở luồng khác bằng `Statement.cancel()` | JDBC cung cấp API cho tình huống này **nếu driver và DBMS hỗ trợ**; chỉ áp dụng cho thao tác hủy có chủ đích, không có nghĩa mọi thao tác trên connection đều thread-safe |
-| Các luồng cùng gọi `dataSource.getConnection()` trên pool hỗ trợ đa luồng | Cách tổ chức thông dụng và phù hợp |
+| Two threads concurrently executing SQL/commit/rollback on the same connection | Should be avoided; highly prone to transaction and session-state interference |
+| Thread A finishes, ensures no open statements/result sets remain, then hands connection to Thread B | Sequential coordination is possible per driver contract, though complex and usually unnecessary with a pool |
+| One thread holds a connection while another tries closing it to "cancel" it | Not a standard cancellation mechanism; can cause errors and indeterminate state |
+| One thread cancels a statement running on another thread via `Statement.cancel()` | JDBC provides this API **if supported by driver and DBMS**; applies strictly to intentional cancellation, not general thread-safety across connection operations |
+| Multiple threads calling `dataSource.getConnection()` on a thread-safe pool | Standard and appropriate architecture |
 
-`Statement.cancel()` có mục đích riêng: một luồng có thể yêu cầu hủy câu lệnh đang chạy ở luồng khác nếu được driver/DBMS hỗ trợ. Kết quả và thời điểm hủy có thể khác nhau, phải xử lý `SQLException` và xác định lại trạng thái transaction trước khi dùng tiếp. Có thể dùng timeout ở `Statement.setQueryTimeout(...)` và giới hạn thời gian ở tầng dịch vụ để giảm nhu cầu can thiệp xuyên luồng.
+`Statement.cancel()` serves a specific purpose: one thread can request cancelling a statement executing on another thread if supported by the driver/DBMS. Cancellation outcome and timing can vary; you must handle `SQLException` and re-verify transaction state before continuing. You can use `Statement.setQueryTimeout(...)` and service-layer time limits to reduce the need for cross-thread intervention.
 
-Một số driver có tài liệu nói rõ những thao tác nào được đồng bộ nội bộ, hoặc có thể hỗ trợ nhiều statement chạy trên cùng connection theo một số điều kiện. **Đó là bảo đảm riêng của driver và cấu hình cụ thể**, không biến việc chia sẻ tùy tiện thành quy tắc JDBC chung. Khi phải sử dụng, cần xem tài liệu phiên bản driver, định nghĩa rõ chủ sở hữu transaction, bảo vệ toàn bộ trạng thái liên quan và có integration test cạnh tranh thực tế.
+Some drivers document which operations are internally synchronized, or may support multiple statements running on one connection under specific conditions. **Those are guarantees specific to that driver and configuration**, not a general JDBC rule permitting arbitrary sharing. When required, read the exact driver version's documentation, clearly define the transaction owner, protect all shared state, and write real concurrency integration tests.
 
-## 10. Cách kiểm thử thiết kế nhiều luồng
+## 10. How to Test Multi-Threaded Designs
 
-Kiểm thử chỉ chứng minh hành vi trong những điều kiện đã chạy; không thể suy từ một lần chạy thành công rằng mọi lần chạy song song đều an toàn. Với ứng dụng JDBC có nhiều luồng, nên thực hiện:
+Testing only proves behavior under the conditions executed; you cannot conclude from one successful run that all concurrent executions are safe. For multi-threaded JDBC applications, perform:
 
-1. **Thử nhiều request đồng thời** thực hiện đọc/ghi bằng repository; xác minh mỗi request giữ transaction riêng và kết quả không bị giao thoa.
-2. **Chèn lỗi có chủ đích** vào bước giữa transaction; bảo đảm rollback chỉ tác động công việc của request đó, không hủy dữ liệu của request khác.
-3. **Thử pool nhỏ hơn số luồng**; xác minh luồng chờ kết nối hoạt động theo timeout, không chia một kết nối đang được mượn cho hai request.
-4. **Giám sát rò rỉ:** mọi nhánh, kể cả exception và hủy tác vụ, đều phải đóng statement/result set và trả connection.
-5. **Thử trạng thái phiên:** sau các giao dịch có đổi isolation/auto-commit/read-only/schema, xác nhận lượt mượn kế tiếp nhận cấu hình mong đợi.
-6. **Thử lỗi DBMS:** mất kết nối, deadlock, timeout và commit thất bại; không tiếp tục sử dụng connection không còn trạng thái đáng tin cậy.
+1. **Test concurrent requests** reading/writing through repositories; verify each request keeps an isolated transaction and results do not interfere.
+2. **Inject deliberate failures** mid-transaction; ensure rollback affects only that request's work and never undoes another request's data.
+3. **Test with pool smaller than thread count**; verify threads waiting on connections follow timeout rules rather than handing one active connection to two requests.
+4. **Check for leaks:** every path, including exceptions and cancellations, must close statements/result sets and return connections.
+5. **Test session state:** after transactions modifying isolation/auto-commit/read-only/schema, confirm the next borrow receives the expected baseline configuration.
+6. **Test DBMS failures:** connection loss, deadlocks, timeouts, and failed commits; never keep using connections whose state is no longer trustworthy.
 
-Một bài test đáng giá là chạy **hai giao dịch độc lập**, trong đó transaction A chủ động rollback còn B commit. Khi dùng pool đúng cách và logic SQL phù hợp, rollback của A không được hoàn tác thay đổi của B chỉ vì hai request chạy song song.
+A valuable test is running **two independent transactions** where transaction A intentionally rolls back while B commits. With proper pooling and SQL logic, A's rollback must never undo B's changes just because both requests ran concurrently.
 
-## 11. Checklist thiết kế Connection an toàn
+## 11. Safe Connection Design Checklist
 
-| Câu hỏi | Hướng lựa chọn |
+| Question | Recommended Direction |
 |---|---|
-| Repository/service có `static Connection` hoặc field `Connection` dùng chung không? | Loại bỏ; giữ `DataSource` được phép dùng đồng thời |
-| Một transaction cần nhiều câu SQL? | Dùng một connection thuộc một chủ sở hữu xuyên suốt chuỗi thao tác |
-| Nhiều tác vụ đọc/ghi song song? | Mỗi tác vụ mượn connection riêng từ pool |
-| Có chia sẻ `Statement` hoặc `ResultSet` qua luồng khác? | Đưa việc đọc/ghi về cùng phạm vi sở hữu; chuyển DTO sau khi đọc xong |
-| Có `CompletableFuture` hoặc `@Async`? | Xác định transaction độc lập của task; không truyền connection đang mở |
-| Có dùng `synchronized` để “vá” connection dùng chung? | Xem lại ranh giới transaction và ownership; ưu tiên pool |
-| Exception có dẫn đến connection không được trả lại? | Dùng `try-with-resources`, kết thúc transaction rõ ràng và giám sát pool |
-| Driver tuyên bố hỗ trợ thao tác đa luồng đặc thù? | Đọc điều kiện hỗ trợ chính thức và kiểm thử đúng phiên bản/DBMS |
+| Does a repository/service have a `static Connection` or shared `Connection` field? | Remove it; store a concurrency-safe `DataSource` |
+| Does one transaction need multiple SQL statements? | Use one connection under one owner throughout the sequence |
+| Multiple parallel read/write tasks? | Each task borrows its own connection from the pool |
+| Sharing `Statement` or `ResultSet` across threads? | Keep reading/writing within the same ownership scope; map to DTOs after reading |
+| Using `CompletableFuture` or `@Async`? | Define an independent transaction for the task; do not pass open connections |
+| Using `synchronized` to "patch" a shared connection? | Revisit transaction boundaries and ownership; prefer a pool |
+| Could exceptions prevent returning a connection? | Use `try-with-resources`, end transactions explicitly, and monitor the pool |
+| Does a driver claim specific multi-threaded support? | Read official support conditions and test against the exact version/DBMS |
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-**Câu 1.** Một service singleton chứa trường `private final DataSource dataSource`. Các luồng cùng gọi phương thức, mỗi lần đều lấy connection bằng `getConnection()` rồi đóng trong `try-with-resources`. Thiết kế có phù hợp không?
+**Question 1.** A singleton service holds `private final DataSource dataSource`. Multiple threads call its methods, each acquiring a connection with `getConnection()` and closing it in `try-with-resources`. Is this design appropriate?
 
-**Đáp án:** Có, nếu triển khai `DataSource`/pool hỗ trợ dùng đồng thời và mỗi lần mượn được quản lý đúng vòng đời. Mục đích chia sẻ là đầu mối cấp kết nối, không phải chính kết nối đang hoạt động.
+**Answer:** Yes, provided the `DataSource`/pool implementation supports concurrent use and each borrow is properly lifecycle-managed. What is shared is the connection provider, not an active connection itself.
 
-**Câu 2.** Luồng A gọi `setAutoCommit(false)` trên connection chung. Luồng B thực hiện `UPDATE` trên connection đó. Sau đó A gọi `rollback()`. B có độc lập với A không?
+**Question 2.** Thread A calls `setAutoCommit(false)` on a shared connection. Thread B runs an `UPDATE` on that connection. Then A calls `rollback()`. Is B independent of A?
 
-**Đáp án:** Không. `rollback()` áp dụng cho transaction của connection, vì vậy thay đổi của B có thể cũng bị hủy.
+**Answer:** No. `rollback()` applies to the connection's transaction, so B's changes can also be undone.
 
-**Câu 3.** Nếu dùng `synchronized (connection)` quanh từng lời gọi `executeUpdate()`, `commit()` và `rollback()`, đã an toàn chưa?
+**Question 3.** If you wrap individual calls to `executeUpdate()`, `commit()`, and `rollback()` with `synchronized (connection)`, is it safe?
 
-**Đáp án:** Chưa. Các lời gọi của transaction khác vẫn có thể chen giữa chúng. Bảo vệ từng thao tác không bảo đảm ranh giới nguyên tử của **toàn transaction**.
+**Answer:** Not yet. Calls from another transaction can still interleave between them. Protecting individual operations does not guarantee atomicity across **the whole transaction**.
 
-**Câu 4.** Muốn chạy bốn câu `SELECT` độc lập song song, cách tổ chức nào phù hợp?
+**Question 4.** You want to run four independent `SELECT` queries in parallel. What is the right structure?
 
-**Đáp án:** Dùng executor với bốn task; mỗi task mượn và đóng connection của riêng mình qua `DataSource`. Không truyền một connection đang mở cho cả bốn task.
+**Answer:** Use an executor with four tasks; each task borrows and closes its own connection via `DataSource`. Never pass one open connection to all four tasks.
 
-**Câu 5.** Có thể dùng bốn connection trong bốn luồng và gọi `commit()` trên mỗi cái để có một transaction JDBC nguyên tử chung không?
+**Question 5.** Can you use four connections across four threads and call `commit()` on each to form one shared atomic JDBC transaction?
 
-**Đáp án:** Không. Mỗi connection có ranh giới giao dịch riêng. Muốn một transaction thủ công JDBC, thực hiện công việc trên một connection; bài toán nhiều tài nguyên phải dùng cơ chế điều phối giao dịch phù hợp.
+**Answer:** No. Each connection has its own transaction boundary. For a manual JDBC transaction, execute the work on one connection; multi-resource problems require an appropriate transaction coordination mechanism.
 
-**Câu 6.** Việc `Statement.cancel()` có thể được gọi từ luồng khác chứng minh `Connection` hoàn toàn thread-safe không?
+**Question 6.** Does the ability to call `Statement.cancel()` from another thread prove `Connection` is completely thread-safe?
 
-**Đáp án:** Không. Đây là một khả năng hủy lệnh có mục đích rõ ràng và phụ thuộc driver/DBMS, không phải cam kết sử dụng đồng thời mọi API JDBC.
+**Answer:** No. It is a specific cancellation capability dependent on the driver/DBMS, not a guarantee of concurrent safety across all JDBC APIs.
 
-**Câu 7.** Vì sao không nên giữ connection trong `ThreadLocal` của thread pool nếu không có quy trình dọn dẹp?
+**Question 7.** Why should you avoid storing a connection in a `ThreadLocal` on a thread pool without cleanup?
 
-**Đáp án:** Luồng được tái sử dụng cho request khác; connection có thể bị rò rỉ, giữ transaction/thiết lập phiên cũ hoặc bị sử dụng ngoài phạm vi mong đợi.
+**Answer:** Threads are reused for other requests; connections can leak, retain old transactions/session settings, or be used outside their intended scope.
 
-Trong JDBC, lựa chọn an toàn nhất cho phần lớn ứng dụng đa luồng là **chia sẻ `DataSource` được thiết kế dùng đồng thời, nhưng cấp `Connection` theo từng đơn vị công việc hoặc transaction có chủ sở hữu rõ ràng**. Kết thúc transaction và đóng tài nguyên trước khi bàn giao khả năng truy cập cho công việc tiếp theo giúp tránh giao thoa trạng thái, rollback nhầm và cạn connection pool.
+In JDBC, the safest choice for most multi-threaded applications is **sharing a concurrency-safe `DataSource`, while allocating `Connection`s per unit of work or transaction with a clear owner**. Ending transactions and closing resources before handing access back for subsequent work prevents state interference, accidental rollbacks, and connection pool exhaustion.

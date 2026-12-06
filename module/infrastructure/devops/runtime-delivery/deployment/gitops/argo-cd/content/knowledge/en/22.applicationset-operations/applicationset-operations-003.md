@@ -1,36 +1,36 @@
-# Hiểu ownerReferences và chuỗi xóa khi ApplicationSet biến mất
+# Understanding ownerReferences and the Deletion Chain When an ApplicationSet Disappears
 
-## Mục tiêu và tình huống mở đầu
+## Objectives and Opening Scenario
 
-Một ApplicationSet bị xóa khỏi cluster. Vài giây sau, các Application con cũng biến mất và một số workload ở cluster đích bị dọn. Trong một trường hợp khác, parent đã mất nhưng Application vẫn còn, tiếp tục quản lý tài nguyên. Vì sao hai kết quả khác nhau?
+An ApplicationSet is deleted from the cluster. A few seconds later, its child Applications disappear too, and some workloads in the destination cluster are cleaned up. In another scenario, the parent is gone yet the Applications remain, continuing to manage resources. Why do these two outcomes differ?
 
-Cần phân biệt hai cơ chế nối tiếp:
+Two sequential mechanisms must be distinguished:
 
-1. **Kubernetes garbage collection** sử dụng ownerReferences để xử lý quan hệ ApplicationSet → Application.
-2. **Argo CD application controller** sử dụng resources finalizer của Application để xử lý tài nguyên mà Application quản lý.
+1. **Kubernetes garbage collection** uses `ownerReferences` to handle the ApplicationSet → Application relationship.
+2. **The Argo CD application controller** uses the Application's `resources` finalizer to handle the resources managed by that Application.
 
-Hai cơ chế này không phải một phép xóa đệ quy duy nhất. Chúng có policy, thời điểm, lỗi và chủ thể xử lý khác nhau.
+These two mechanisms are not a single recursive deletion. They have different policies, timing, failure modes, and responsible actors.
 
-Bài học thuộc phạm vi DEVOPS_ARGO_CD: dùng Git làm nguồn trạng thái mong muốn, phân phối Kubernetes bằng Argo CD và đối soát với cluster. Mục tiêu là dự đoán đúng tác động khi parent biến mất, giữ đúng thành phần cần giữ và kiểm chứng vòng đời thay vì chỉ nhìn một lệnh delete trả thành công.
+This lesson falls within the scope of DEVOPS_ARGO_CD: using Git as the source of desired state, delivering to Kubernetes with Argo CD, and reconciling against the cluster. The goal is to accurately predict the impact when a parent disappears, retain exactly the components meant to be kept, and verify lifecycle behavior rather than just seeing a delete command return success.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Đọc ownerReferences của Application theo đúng UID parent.
-- Phân biệt nhãn, owner reference và finalizer.
-- Giải thích foreground, background và orphan ở đúng tầng.
-- Phân biệt giữ Application với giữ workload.
-- Hiểu giới hạn của applicationsSync, preserveResourcesOnDeletion và prune.
-- Thực hành ba kết quả xóa trên ConfigMap lab dùng một lần.
-- Điều tra parent/child đang pending deletion mà không gỡ finalizer mù.
-- Đánh giá rủi ro khi tạo lại parent cùng tên, mất kết nối cluster hoặc xóa namespace.
+- Read an Application's `ownerReferences` using the exact parent UID.
+- Distinguish labels, owner references, and finalizers.
+- Explain foreground, background, and orphan propagation at the right layer.
+- Distinguish keeping an Application from keeping a workload.
+- Understand the limits of `applicationsSync`, `preserveResourcesOnDeletion`, and `prune`.
+- Practice all three deletion outcomes on disposable lab ConfigMaps.
+- Investigate a parent or child stuck in pending deletion without blindly stripping finalizers.
+- Assess risks when recreating a parent with the same name, losing cluster connectivity, or deleting a namespace.
 
-Các kết quả lab là kỳ vọng cần kiểm chứng trên phiên bản và cấu hình của người học. Bài không khẳng định đã thực hiện thao tác xóa trên một cluster cụ thể.
+Lab outcomes are expectations to be verified on the learner's own version and configuration. This lesson does not claim to have executed deletion operations on a specific cluster.
 
-## 1. Đọc đúng chuỗi ownership
+## 1. Reading the Ownership Chain Accurately
 
-### 1.1. Quan hệ ApplicationSet → Application
+### 1.1. The ApplicationSet → Application Relationship
 
-Application do ApplicationSet controller tạo thường có owner reference tới parent:
+Applications created by the ApplicationSet controller typically carry an owner reference pointing to their parent:
 
 ~~~yaml
 metadata:
@@ -40,72 +40,72 @@ metadata:
     - apiVersion: argoproj.io/v1alpha1
       kind: ApplicationSet
       name: owner-cascade
-      uid: "<UID-parent-thuc-te>"
+      uid: "<actual-parent-UID>"
       controller: true
       blockOwnerDeletion: true
 ~~~
 
-Đoạn trên minh họa hình dạng; không tự chép UID vào manifest để tạo quan hệ quản lý.
+The snippet above illustrates the shape; do not copy a UID manually into a manifest to fabricate management relationships.
 
-Các field cần hiểu:
+Fields to understand:
 
-| Field | Vai trò |
+| Field | Role |
 |---|---|
-| apiVersion/kind | Loại owner |
-| name | Tên owner để nhận diện |
-| uid | Định danh duy nhất của object owner cụ thể |
-| controller | Đánh dấu quan hệ owner đóng vai trò controller |
-| blockOwnerDeletion | Tham gia điều kiện chặn xóa owner trong foreground theo cơ chế Kubernetes |
+| `apiVersion`/`kind` | Owner resource type |
+| `name` | Owner name for identification |
+| `uid` | Unique identifier of the specific owner object instance |
+| `controller` | Marks the owner relationship acting as the controller |
+| `blockOwnerDeletion` | Participates in foreground owner-deletion blocking under Kubernetes mechanics |
 
-UID là quan trọng. Một ApplicationSet được xóa rồi tạo lại cùng tên có UID mới; tên giống nhau không làm nó tự trở thành chính object cũ.
+The UID is critical. An ApplicationSet deleted and recreated with the same name receives a new UID; matching names do not make it the exact same object.
 
-Kubernetes dùng ownerReferences cho quan hệ owner/dependent và garbage collection, không dùng tên label để thay thế quan hệ này. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
+Kubernetes uses `ownerReferences` for owner/dependent relationships and garbage collection, not labels as a substitute for that relationship. [Owners and Dependents](https://kubernetes.io/docs/concepts/overview/working-with-objects/owners-dependents/).
 
-### 1.2. Nhãn không phải owner reference
+### 1.2. Labels Are Not Owner References
 
-Một label như:
+A label such as:
 
 ~~~yaml
 app.kubernetes.io/part-of: owner-demo
 ~~~
 
-giúp tìm và phân loại. Nó không tự khiến Kubernetes dọn object khi một ApplicationSet cùng tên bị xóa.
+helps locate and categorize objects. It does not cause Kubernetes to clean up objects when an ApplicationSet of the same name is deleted.
 
-Ngược lại, bỏ label đó không tự ngăn GC nếu owner reference vẫn tồn tại. Khi kiểm kê child, dùng UID parent và ownerReferences, không chỉ selector nhãn.
+Conversely, removing that label does not prevent GC if the owner reference still exists. When inventorying children, use the parent UID and `ownerReferences`, not just label selectors.
 
-### 1.3. Quan hệ Application → workload thường là cơ chế khác
+### 1.3. The Application → Workload Relationship Usually Uses Another Mechanism
 
-Application có thể nằm ở namespace argocd, còn Deployment/ConfigMap ở namespace nghiệp vụ hoặc cluster remote. Kubernetes không cung cấp owner reference tùy ý xuyên namespace và xuyên cluster.
+An Application may reside in the `argocd` namespace while its Deployments/ConfigMaps live in an application namespace or a remote cluster. Kubernetes does not support arbitrary cross-namespace or cross-cluster owner references.
 
-Argo CD theo dõi tài nguyên bằng cơ chế tracking của nó và thực hiện cleanup qua controller/finalizer. Không nên tưởng tượng mọi Deployment remote đều có ownerReference trực tiếp hợp lệ trỏ tới Application CR trong cluster quản trị.
+Argo CD tracks resources via its tracking mechanism and performs cleanup via its controller and finalizer. Do not imagine that every remote Deployment holds a valid direct `ownerReference` pointing to an Application CR in the management cluster.
 
-Bên trong cluster đích, vẫn có các quan hệ Kubernetes riêng như Deployment → ReplicaSet → Pod. Khi Argo CD xóa Deployment, Kubernetes lại xử lý các dependent của Deployment theo cơ chế tương ứng.
+Inside the destination cluster, native Kubernetes ownership chains still exist, such as Deployment → ReplicaSet → Pod. When Argo CD deletes a Deployment, Kubernetes handles the Deployment's dependents under its own GC rules.
 
-## 2. Hai bộ điều khiển trong chuỗi xóa
+## 2. Two Controllers in the Deletion Chain
 
 ~~~mermaid
 flowchart TB
-    A[DELETE ApplicationSet] --> B[Kubernetes GC xét ownerReferences]
-    B --> C[Application nhận yêu cầu xóa nếu cascade phù hợp]
-    C --> D{Application có resources finalizer?}
-    D -->|Có| E[Argo CD dọn tài nguyên được quản lý]
-    E --> F[Kubernetes và controller đích xử lý dependent/finalizer]
-    F --> G[Argo CD hoàn tất cleanup và bỏ finalizer]
-    G --> H[Application biến mất]
-    D -->|Không| I[Application có thể bị xóa mà Argo CD không chạy cleanup này]
+    A[DELETE ApplicationSet] --> B[Kubernetes GC evaluates ownerReferences]
+    B --> C[Application receives delete request if cascade applies]
+    C --> D{Does Application have resources finalizer?}
+    D -->|Yes| E[Argo CD cleans up managed resources]
+    E --> F[Kubernetes and target controllers handle dependents/finalizers]
+    F --> G[Argo CD finishes cleanup and removes finalizer]
+    G --> H[Application disappears]
+    D -->|No| I[Application can be deleted without Argo CD running this cleanup]
 ~~~
 
-Sơ đồ mô tả trường hợp cơ bản. Những controller/finalizer bổ sung, policy giữ tài nguyên, lỗi kết nối và cấu hình theo phiên bản có thể làm chuỗi dừng hoặc thay đổi kết quả.
+This diagram illustrates the basic case. Additional controllers/finalizers, resource retention policies, connectivity failures, and version-specific configurations can pause the chain or alter outcomes.
 
-ApplicationSet controller duy trì các Application; Argo CD xử lý tài nguyên của từng Application. [ApplicationSet integration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
+The ApplicationSet controller maintains Applications; Argo CD processes the resources of each Application. [ApplicationSet integration](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Argo-CD-Integration/).
 
-Không thể suy ra “parent mất thì mọi thứ đã sạch”. Parent có thể mất trước khi dependent và tài nguyên remote được xử lý xong.
+You cannot conclude "parent is gone, so everything is clean." The parent can disappear before dependents and remote resources finish processing.
 
-## 3. Finalizer là điều kiện hoàn tất, không phải backup
+## 3. A Finalizer Is a Completion Condition, Not a Backup
 
-### 3.1. Resources finalizer trên Application
+### 3.1. The Resources Finalizer on an Application
 
-Hai dạng thường gặp:
+Two common forms:
 
 ~~~yaml
 metadata:
@@ -113,7 +113,7 @@ metadata:
     - resources-finalizer.argocd.argoproj.io
 ~~~
 
-Hoặc:
+Or:
 
 ~~~yaml
 metadata:
@@ -121,112 +121,112 @@ metadata:
     - resources-finalizer.argocd.argoproj.io/background
 ~~~
 
-Khi Application đang bị xóa và có finalizer tương ứng, application controller thực hiện việc xóa tài nguyên do Application quản lý theo cơ chế đó. [Argo CD Application deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
+When an Application is being deleted and holds the corresponding finalizer, the application controller deletes the resources managed by that Application using that mechanism. [Argo CD Application deletion](https://argo-cd.readthedocs.io/en/stable/user-guide/app_deletion/).
 
-Không tự gộp hai key vào cùng một ví dụ vận hành nếu chưa có lý do. Cần đọc giá trị live và ý nghĩa của release.
+Do not combine both keys into one operational example without a reason. Inspect the live value and your release's documented semantics.
 
-### 3.2. deletionTimestamp cho biết đã có yêu cầu xóa
+### 3.2. deletionTimestamp Indicates Deletion Has Been Requested
 
-Kubernetes đặt metadata.deletionTimestamp khi nhận yêu cầu xóa object có finalizer. Object có thể còn hiển thị trong trạng thái terminating cho tới khi các điều kiện được hoàn tất.
+Kubernetes sets `metadata.deletionTimestamp` upon receiving a delete request for an object with finalizers. The object remains visible in a terminating state until all conditions are cleared.
 
-Finalizer là key mà controller nhận biết, không chứa sẵn mã cleanup. Nếu controller không chạy hoặc không thể hoàn tất việc dọn, object có thể còn pending. [Kubernetes finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
+A finalizer is a key recognized by a controller; it does not contain cleanup code itself. If the controller is down or cannot finish cleanup, the object stays pending. [Kubernetes finalizers](https://kubernetes.io/docs/concepts/overview/working-with-objects/finalizers/).
 
-Một object đã được đánh dấu xóa không thể được “hủy delete” bằng cách sửa deletionTimestamp. Cũng không thể thêm tùy ý finalizer mới sau thời điểm đó. Đừng xóa rồi định thêm finalizer giữ lại sau khi quan sát thấy tác động ngoài ý định.
+An object already marked for deletion cannot be "undeleted" by editing `deletionTimestamp`. Nor can you arbitrarily add new finalizers after that point. Do not delete an object hoping to add a retention finalizer later after seeing unintended effects.
 
-### 3.3. Không gỡ mọi finalizer để làm giao diện sạch
+### 3.3. Do Not Strip Every Finalizer Just to Clean Up the UI
 
-Bỏ finalizer có thể cho phép object biến mất trong khi cleanup chưa hoàn tất. Nếu có tài nguyên remote hoặc dữ liệu còn lại, chúng có thể mất chủ thể theo dõi.
+Removing finalizers allows the object to disappear before cleanup finishes. If remote resources or data remain, they can lose their tracking owner.
 
-Trước mọi quyết định gỡ, cần biết:
+Before any decision to remove a finalizer, determine:
 
 ~~~text
-Finalizer nào đang giữ object?
-Controller nào chịu trách nhiệm?
-Cleanup nào đã hoàn tất/chưa hoàn tất?
-Tài nguyên và dữ liệu nào còn live?
-Ai sẽ quản lý phần còn lại nếu object biến mất?
+Which finalizer is holding the object?
+Which controller is responsible?
+Which cleanup steps have finished or remain unfinished?
+Which resources and data are still live?
+Who will manage what remains if the object disappears?
 ~~~
 
-Không dùng metadata.finalizers: null như thao tác mặc định trong bài lab hoặc runbook sự cố.
+Do not use `metadata.finalizers: null` as a default action in lab exercises or incident runbooks.
 
-## 4. Foreground, background và orphan ở tầng parent
+## 4. Foreground, Background, and Orphan at the Parent Layer
 
 ### 4.1. Foreground
 
-Khi xóa ApplicationSet theo foreground, Kubernetes giữ owner trong quá trình xử lý dependent theo cơ chế GC. Các dependent có blockOwnerDeletion và nằm trong tập GC biết tới có thể giữ owner chưa hoàn tất.
+When deleting an ApplicationSet with foreground propagation, Kubernetes keeps the owner while processing dependents under GC rules. Dependents carrying `blockOwnerDeletion` that are known to GC can keep the owner from completing deletion.
 
-Nếu Application con còn finalizer chờ Argo CD dọn workload, parent có thể cũng còn pending theo quan hệ đó.
+If child Applications hold a finalizer waiting for Argo CD to clean up workloads, the parent can remain pending due to that relationship.
 
-Không suy ra foreground bảo đảm một thứ tự tuyến tính chi tiết cho mọi tài nguyên remote. Nó là chính sách GC ở một tầng, phối hợp với các controller khác.
+Do not assume foreground guarantees a strict linear ordering for every remote resource. It is a GC policy at one layer coordinating with other controllers.
 
 ### 4.2. Background
 
-Với background, owner có thể biến mất trước, rồi GC xử lý dependent trong nền. Finalizer riêng của owner, nếu có, vẫn có thể giữ nó chưa hoàn tất.
+With background propagation, the owner can disappear first while GC processes dependents in the background. Any finalizers directly on the owner, if present, can still hold it pending.
 
-Parent không còn trong API chưa chứng minh Application hoặc workload remote đã mất. Cần kiểm tra từng tầng theo danh sách đã chụp trước.
+The parent disappearing from the API does not prove Applications or remote workloads are gone. Check every layer against your pre-captured inventory.
 
 ### 4.3. Orphan
 
-Khi xóa parent với orphan, mục tiêu là để lại dependent thay vì cascade xóa chúng. Với lab cơ bản:
+When deleting a parent with orphan propagation, the goal is to leave dependents behind rather than cascade-deleting them. For a basic lab:
 
 ~~~bash
 kubectl --context platform-lab -n argocd delete applicationset owner-orphan --cascade=orphan
 ~~~
 
-Sau khi cơ chế hoàn tất, Application con có thể còn và owner reference tới parent đó được xử lý theo orphan policy.
+Once completed, child Applications can remain, with the owner reference pointing to that parent handled according to orphan policy.
 
-Nhưng resources finalizer trên child không tự bị bỏ chỉ vì parent bị orphan. Nếu sau đó xóa child có finalizer, workload vẫn có thể bị dọn.
+However, the `resources` finalizer on the child is not automatically removed just because the parent was orphaned. If a child carrying that finalizer is deleted later, its workload can still be cleaned up.
 
-Application con cũng vẫn là Application của Argo CD. Auto-sync, manual sync và các tác động workload khác không tự dừng khi parent không còn.
+Child Applications also remain active Argo CD Applications. Auto-sync, manual sync, and other workload actions do not stop automatically when the parent vanishes.
 
-Kubernetes mô tả foreground, background và orphan với các điều kiện riêng; cần đọc theo version cluster. [Garbage collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
+Kubernetes documents foreground, background, and orphan propagation with specific conditions; check your cluster version. [Garbage collection](https://kubernetes.io/docs/concepts/architecture/garbage-collection/).
 
-## 5. Không nhầm propagation của hai tầng
+## 5. Do Not Confuse Propagation Across the Two Layers
 
-Có thể có:
+There can be:
 
 ~~~text
 ApplicationSet → Application:
-  Kubernetes propagation policy của yêu cầu xóa parent.
+  Kubernetes propagation policy of the parent delete request.
 
-Application → tài nguyên workload:
-  Resources finalizer và hành vi deletion của Argo CD.
+Application → workload resources:
+  Resources finalizer and Argo CD deletion behavior.
 
 Deployment → ReplicaSet/Pod:
-  Kubernetes GC ở cluster đích.
+  Kubernetes GC in the destination cluster.
 ~~~
 
-Ví dụ:
+For example:
 
-- Parent bị orphan nên Application còn.
-- Application vẫn có resources finalizer.
-- Một tuần sau, Application bị xóa cascade.
-- Workload được Argo CD dọn.
+- The parent is orphaned, so the Application remains.
+- The Application still carries its `resources` finalizer.
+- A week later, the Application is cascade-deleted.
+- Argo CD cleans up the workload.
 
-Kết quả này hoàn toàn phù hợp dù thao tác xóa parent ban đầu là orphan.
+This outcome is completely consistent even though the initial parent deletion used orphan.
 
-Tương tự, gọi:
+Similarly, running:
 
 ~~~bash
 kubectl delete application owner-demo-orphan --cascade=orphan
 ~~~
 
-không tự gỡ resources finalizer của Argo CD. Kubernetes orphan ở yêu cầu xóa Application không phải lựa chọn vô hiệu hóa cleanup do finalizer yêu cầu.
+does not automatically strip Argo CD's `resources` finalizer. Kubernetes orphan propagation on an Application delete request is not an option that disables finalizer-driven cleanup.
 
-Nếu mục tiêu là xóa Application nhưng giữ workload, cần dùng cơ chế non-cascade của Argo CD hoặc quy trình finalizer được review đúng, không suy từ cờ cùng tên ở công cụ khác.
+If your goal is to delete the Application while preserving the workload, use Argo CD's non-cascade mechanism or a properly reviewed finalizer workflow—do not infer behavior from similarly named flags in another tool.
 
-## 6. Bốn cơ chế giữ/xóa cần phân biệt
+## 6. Four Retention/Deletion Mechanisms to Distinguish
 
-| Cơ chế | Tác động chính | Không tự bảo đảm |
+| Mechanism | Primary Effect | What It Does Not Guarantee |
 |---|---|---|
-| Xóa parent với orphan | Giữ Application dependent theo GC | Dừng sync hoặc bỏ finalizer child |
-| applicationsSync: create-update/create-only | Hạn chế thao tác controller đối với tập child theo policy | Chặn mọi GC khi parent bị xóa |
-| preserveResourcesOnDeletion | Điều khiển việc thêm resources finalizer theo cơ chế ApplicationSet | Giữ Application, backup dữ liệu hoặc mọi đường xóa |
-| automated.prune của child | Xóa tài nguyên không còn trong source khi sync | Quyết định cascade cleanup khi Application bị xóa |
+| Delete parent with orphan | Retains dependent Applications under GC | Stopping sync or removing child finalizers |
+| `applicationsSync: create-update`/`create-only` | Restricts controller actions on the child set per policy | Preventing all GC if the parent is deleted |
+| `preserveResourcesOnDeletion` | Controls adding the `resources` finalizer via ApplicationSet | Keeping the Application, backing up data, or blocking other deletion paths |
+| Child `automated.prune` | Deletes resources absent from source during sync | Determining cascade cleanup when the Application itself is deleted |
 
-### 6.1. Preserve được kiểm chứng ở child live
+### 6.1. Verify Preservation on Live Children
 
-Ví dụ:
+Example:
 
 ~~~yaml
 spec:
@@ -234,43 +234,43 @@ spec:
     preserveResourcesOnDeletion: true
 ~~~
 
-Field này nằm ở ApplicationSet.spec.syncPolicy. Nó khác với template.spec.syncPolicy của Application con.
+This field belongs in `ApplicationSet.spec.syncPolicy`. It differs from a child Application's `template.spec.syncPolicy`.
 
-Tài liệu mô tả preserve true ngăn resources finalizer được thêm theo cơ chế đó. Với child đã tồn tại, controller policy, template finalizer và phiên bản có thể ảnh hưởng việc reconcile. Luôn đọc child live trước khi kết luận đã giữ workload.
+Documentation states that `preserve: true` prevents adding the `resources` finalizer through that mechanism. For pre-existing children, controller policy, template finalizers, and version can affect reconciliation. Always inspect live children before concluding workloads are preserved.
 
-Không chỉ nhìn một commit mới đổi preserve sang true rồi xóa parent ngay.
+Do not glance at a commit changing `preserve` to `true` and immediately delete the parent.
 
-### 6.2. Policy ngăn delete không thay mọi GC
+### 6.2. Policies Blocking Deletion Do Not Replace All GC
 
-ApplicationSet policy có thể ngăn controller xóa những Application không còn được sinh. Nhưng khi parent bị xóa, Kubernetes owner reference là một đường khác.
+An ApplicationSet policy can prevent the controller from deleting Applications no longer generated. But when the parent is deleted, Kubernetes owner references follow a separate path.
 
-Tài liệu có quy trình dùng finalizer trên parent cùng chính sách delete phù hợp và background để controller xử lý ownership trước khi parent mất; foreground có giới hạn riêng. Đây là thiết kế cần chuẩn bị và thử nghiệm trước, không phải lý do gắn finalizer vào mọi parent một cách máy móc. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
+Documentation covers workflows using a parent finalizer paired with appropriate delete policies and background propagation so the controller processes ownership before the parent vanishes; foreground has specific limitations. This is a design requiring preparation and pre-testing, not a reason to slap finalizers onto every parent mechanically. [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/).
 
-Nếu mục tiêu là giữ child qua một lần bỏ parent có chủ đích, explicit orphan và kiểm kê sau thao tác thường là lựa chọn dễ giải thích trong lab cơ bản.
+If the goal is to keep children during an intentional parent removal, explicit orphan plus post-operation inventory is usually the clearest approach in a basic lab.
 
-### 6.3. Finalizer trên parent khác finalizer trên child
+### 6.3. Parent Finalizers Differ from Child Finalizers
 
-Cùng chuỗi resources-finalizer có thể xuất hiện ở loại tài nguyên khác nhau theo tính năng của release. Phải xem object kind và controller chịu trách nhiệm.
+The same `resources-finalizer` string can appear on different resource kinds depending on release features. Always verify the object kind and responsible controller.
 
-Một số cấu hình deletion order hoặc controller policy cần parent finalizer để điều phối trước khi parent biến mất. Không gỡ finalizer parent dựa vào giả định nó có cùng công việc với Application finalizer.
+Some deletion order configurations or controller policies require a parent finalizer to coordinate before the parent disappears. Do not strip a parent finalizer assuming it performs the same job as an Application finalizer.
 
-Khi dùng Progressive Syncs hoặc deletion order đặc biệt, đọc tài liệu và ca kiểm tra riêng của release. Bài lab dưới đây dùng cấu hình đơn giản, không dựa vào các tính năng đó.
+When using Progressive Syncs or special deletion ordering, read the release-specific documentation and test cases. The lab below uses simple configurations that do not rely on those features.
 
-## 7. Kiểm kê trước khi parent biến mất
+## 7. Inventory Before the Parent Disappears
 
-### 7.1. Chụp danh tính parent
+### 7.1. Capture Parent Identity
 
 ~~~bash
 kubectl --context platform-lab -n argocd get applicationset owner-cascade -o yaml
 ~~~
 
-Ghi namespace, name, UID, finalizers, deletionTimestamp, policy và nguồn Git đang quản lý parent.
+Record namespace, name, UID, finalizers, `deletionTimestamp`, policy, and the Git source managing the parent.
 
-Nếu một Application quản trị đang tự đồng bộ parent từ Git, xóa live có thể khiến parent được tạo lại. Cần xử lý đúng nguồn trước khi thực hiện một lần bỏ parent có chủ đích.
+If a management Application is auto-syncing the parent from Git, deleting it live may cause it to be recreated. Handle the authoritative source properly before an intentional parent removal.
 
-### 7.2. Chụp child theo UID
+### 7.2. Capture Children by UID
 
-Nhãn giúp tìm nhanh, nhưng dùng UID để xác định child chính xác. Ví dụ Bash và jq:
+Labels speed up searches, but use UID to identify children accurately. Bash and `jq` example:
 
 ~~~bash
 PARENT_UID=$(kubectl --context platform-lab -n argocd get applicationset owner-cascade -o jsonpath='{.metadata.uid}')
@@ -290,40 +290,40 @@ kubectl --context platform-lab -n argocd get applications -o json | jq --arg uid
 '
 ~~~
 
-Chỉ tiếp tục khi lệnh lấy UID thành công và UID không rỗng. Trong script vận hành, xử lý lỗi và lưu snapshot đầy đủ ở nơi được bảo vệ.
+Only proceed if the UID lookup succeeds and the UID is non-empty. In operational scripts, handle errors and store the full snapshot in a protected location.
 
-Khi parent đã mất, không còn lấy UID từ API được. Đây là lý do cần giữ snapshot trước thao tác, gồm danh sách child và tài nguyên liên quan.
+Once the parent is gone, you can no longer fetch its UID from the API. That is why pre-operation snapshots—including child lists and related resources—are essential.
 
-### 7.3. Chụp workload và dữ liệu
+### 7.3. Capture Workloads and Data
 
-Đối với mỗi child:
+For each child:
 
 ~~~text
-Cluster và namespace đích:
-Tài nguyên được Argo CD tracking:
-Tài nguyên do controller khác sinh:
-Namespace có được Application quản lý không:
-PVC/PV, reclaim/retention và backup:
-Tài nguyên ngoài cluster:
-Delete/retention option đặc biệt:
-Tình trạng kết nối cluster:
+Destination cluster and namespace:
+Resources tracked by Argo CD:
+Resources spawned by other controllers:
+Is the Namespace itself managed by the Application?
+PVCs/PVs, reclaim/retention policies, and backups:
+External out-of-cluster resources:
+Special delete/retention options:
+Cluster connectivity health:
 ~~~
 
-Không chỉ chụp Deployment. Xóa namespace hoặc PVC có thể có tác động dữ liệu vượt ra ngoài những gì một ConfigMap lab thể hiện.
+Do not capture only Deployments. Deleting a namespace or PVC can have data impacts far beyond what a lab ConfigMap demonstrates.
 
-## 8. Lab ba kết quả xóa trên ConfigMap dùng một lần
+## 8. Lab: Three Deletion Outcomes on Disposable ConfigMaps
 
-### 8.1. Chuẩn bị
+### 8.1. Preparation
 
-Dùng cluster lab không có dữ liệu thật, Argo CD/ApplicationSet controller hoạt động và hai context:
+Use a lab cluster without real data, working Argo CD/ApplicationSet controllers, and two contexts:
 
 ~~~text
 Kubernetes: platform-lab
 Argo CD: lab
-Namespace điều khiển: argocd
+Control namespace: argocd
 ~~~
 
-Chuẩn bị một repository thật với `demo/config/configmap.yaml`:
+Prepare a real repository containing `demo/config/configmap.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -334,9 +334,9 @@ data:
   purpose: applicationset-deletion-lab
 ~~~
 
-Không ghi namespace trong source.
+Do not declare a namespace in the source manifest.
 
-Tạo trước ba namespace dùng một lần:
+Pre-create three disposable namespaces:
 
 ~~~bash
 kubectl --context platform-lab create namespace asg-cascade
@@ -346,15 +346,15 @@ kubectl --context platform-lab create namespace asg-orphan
 kubectl --context platform-lab create namespace asg-preserve
 ~~~
 
-Nếu tên đã tồn tại, xác minh owner và nội dung trước; không xóa namespace cũ để bắt đầu lại.
+If a name already exists, verify ownership and contents first; do not delete an existing namespace just to start over.
 
-AppProject owner-lab cần cho phép repository, cluster lab, ba namespace và loại ConfigMap. Không bật quyền Namespace hoặc namespace quản trị cho lab.
+The `owner-lab` AppProject must allow the repository, lab cluster, all three namespaces, and the `ConfigMap` kind. Do not grant `Namespace` resource rights or the management namespace to the lab.
 
-Parent lab không được một hệ thống khác tự tạo lại trong lúc thử. Controller policy cần được xác nhận; các ca giả định delete/update phù hợp và không có finalizer/logic parent đặc biệt ngoài điều đã kiểm tra.
+The lab parent must not be recreated automatically by another system during testing. Confirm controller policy; the cases assume suitable delete/update permissions and no special parent finalizers/logic beyond what was inspected.
 
-### 8.2. Manifest ca cascade
+### 8.2. Cascade Case Manifest
 
-Lưu owner-cascade.yaml:
+Save `owner-cascade.yaml`:
 
 ~~~yaml
 apiVersion: argoproj.io/v1alpha1
@@ -390,23 +390,23 @@ spec:
         namespace: '{{.targetNamespace}}'
 ~~~
 
-Thay URL bằng repository thật ở source và project.
+Replace the URL with your real repository in both the source and project.
 
-Tạo hai bản sao cho ca khác, chỉ điều chỉnh các giá trị đã liệt kê:
+Create two copies for the other cases, adjusting only the listed values:
 
-| File | Parent name | caseName | targetNamespace | Preserve |
+| File | Parent Name | `caseName` | `targetNamespace` | Preserve |
 |---|---|---|---|---|
-| owner-cascade.yaml | owner-cascade | cascade | asg-cascade | false |
-| owner-orphan.yaml | owner-orphan | orphan | asg-orphan | false |
-| owner-preserve.yaml | owner-preserve | preserve | asg-preserve | true |
+| `owner-cascade.yaml` | `owner-cascade` | `cascade` | `asg-cascade` | `false` |
+| `owner-orphan.yaml` | `owner-orphan` | `orphan` | `asg-orphan` | `false` |
+| `owner-preserve.yaml` | `owner-preserve` | `preserve` | `asg-preserve` | `true` |
 
-Ba child có tên owner-demo-cascade, owner-demo-orphan và owner-demo-preserve.
+The three children are named `owner-demo-cascade`, `owner-demo-orphan`, and `owner-demo-preserve`.
 
-Chưa bật auto-sync để kiểm soát bước triển khai. Trong lab, mỗi namespace chỉ có ConfigMap dùng một lần của ca tương ứng.
+Auto-sync is left disabled to control deployment steps. In the lab, each namespace holds only its case's disposable ConfigMap.
 
-### 8.3. Tạo và sync cả ba ca
+### 8.3. Create and Sync All Three Cases
 
-Áp dụng từng parent đã kiểm tra rồi đọc các child:
+Apply each verified parent and inspect the children:
 
 ~~~bash
 kubectl --context platform-lab apply -f owner-cascade.yaml
@@ -418,23 +418,23 @@ kubectl --context platform-lab apply -f owner-preserve.yaml
 kubectl --context platform-lab -n argocd get applications -l app.kubernetes.io/part-of=owner-demo -o yaml
 ~~~
 
-Xác nhận owner UID và finalizer:
+Verify owner UIDs and finalizers:
 
 ~~~text
 owner-demo-cascade:
-  Có owner reference đúng parent.
-  Có resources finalizer theo cấu hình lab.
+  Has owner reference to the right parent.
+  Has resources finalizer per lab config.
 
 owner-demo-orphan:
-  Có owner reference đúng parent.
-  Có resources finalizer theo cấu hình lab.
+  Has owner reference to the right parent.
+  Has resources finalizer per lab config.
 
 owner-demo-preserve:
-  Có owner reference đúng parent.
-  Không có resources finalizer từ cơ chế preserve của lab.
+  Has owner reference to the right parent.
+  Lacks resources finalizer due to the lab preserve setting.
 ~~~
 
-Nếu live khác kỳ vọng, dừng phần delete và điều tra. Không patch bỏ/thêm finalizer để ép kết quả mà không giải thích nguyên nhân.
+If live state differs from expectations, stop before deleting and investigate. Do not patch finalizers on or off to force an outcome without explaining the cause.
 
 Sync:
 
@@ -446,17 +446,17 @@ argocd app sync owner-demo-orphan --argocd-context lab
 argocd app sync owner-demo-preserve --argocd-context lab
 ~~~
 
-Kiểm tra ConfigMap trong đúng ba namespace trước khi bắt đầu xóa. Nếu ConfigMap chưa tồn tại, ca sau không đủ bằng chứng để nói nó đã được cleanup.
+Verify the ConfigMap exists in all three namespaces before starting deletions. If the ConfigMap does not exist yet, subsequent cases lack evidence that cleanup occurred.
 
-### 8.4. Ca A: xóa parent và cleanup workload
+### 8.4. Case A: Delete Parent and Clean Up Workload
 
-Chụp parent UID, child và ConfigMap trước. Sau đó:
+Snapshot parent UID, child, and ConfigMap first. Then:
 
 ~~~bash
 kubectl --context platform-lab -n argocd delete applicationset owner-cascade --cascade=foreground --wait=false
 ~~~
 
-Quan sát:
+Observe:
 
 ~~~bash
 kubectl --context platform-lab -n argocd get applicationset owner-cascade -o yaml
@@ -466,269 +466,269 @@ kubectl --context platform-lab -n argocd get application owner-demo-cascade -o y
 kubectl --context platform-lab -n asg-cascade get configmap owner-canary
 ~~~
 
-Kỳ vọng theo cấu hình lab:
+Expected behavior under lab config:
 
-1. Parent nhận yêu cầu xóa.
-2. Child được yêu cầu xóa qua quan hệ owner.
-3. Application finalizer yêu cầu Argo CD dọn ConfigMap.
-4. Child và parent hoàn tất xóa khi các điều kiện tương ứng đạt.
-5. Namespace asg-cascade còn vì nó được tạo riêng, không thuộc source child.
+1. Parent receives deletion request.
+2. Child is requested for deletion via owner relationship.
+3. Application finalizer instructs Argo CD to clean up the ConfigMap.
+4. Child and parent complete deletion once their respective conditions are satisfied.
+5. Namespace `asg-cascade` remains because it was created separately, outside the child's source.
 
-Không dựa vào thứ tự hiển thị của ba lệnh đọc để suy một trình tự thời gian tuyệt đối; cơ chế xử lý bất đồng bộ. Ghi timestamps/events khi cần.
+Do not rely on the display order of three read commands to infer a strict chronological sequence; processing is asynchronous. Record timestamps and events when needed.
 
-### 8.5. Ca B: orphan parent, giữ Application
+### 8.5. Case B: Orphan Parent, Keep Application
 
-Chụp trạng thái rồi:
+Capture state, then:
 
 ~~~bash
 kubectl --context platform-lab -n argocd delete applicationset owner-orphan --cascade=orphan
 ~~~
 
-Kỳ vọng:
+Expected state:
 
 ~~~text
-Parent owner-orphan không còn sau khi xóa hoàn tất.
-Application owner-demo-orphan còn.
-Owner reference tới parent đã được xử lý theo orphan policy.
-Resources finalizer của child vẫn cần được đọc và có thể còn.
-ConfigMap owner-canary ở asg-orphan còn.
+Parent owner-orphan is gone once deletion completes.
+Application owner-demo-orphan remains.
+Owner reference to the parent has been handled per orphan policy.
+The child's resources finalizer still needs checking and may remain.
+ConfigMap owner-canary in asg-orphan remains.
 ~~~
 
-Đọc child và ConfigMap để chứng minh, không chỉ nhìn parent đã mất.
+Inspect both the child and the ConfigMap to prove this, rather than checking only that the parent vanished.
 
-Nếu child từng auto-sync, nó vẫn có thể tiếp tục tác động workload theo policy. Trong lab auto-sync chưa bật; điều này giúp tách phép thử GC khỏi rollout.
+If a child had auto-sync enabled, it could still act on workloads per its policy. In the lab auto-sync is off; this isolates the GC test from rollouts.
 
-Để tiếp tục chứng minh “xóa Application nhưng giữ workload”, parent đã không còn, có thể dùng đường non-cascade của Argo CD:
+To demonstrate "delete Application while keeping workload" now that the parent is gone, you can use Argo CD's non-cascade path:
 
 ~~~bash
 argocd app delete owner-demo-orphan --cascade=false --argocd-context lab
 ~~~
 
-Xác nhận đúng mục tiêu trong prompt và đọc lại ConfigMap. Kỳ vọng Application mất còn ConfigMap ở lại theo thao tác này.
+Confirm the right target at the prompt and inspect the ConfigMap again. Expect the Application to disappear while the ConfigMap stays behind.
 
-Không thay lệnh trên bằng kubectl delete application --cascade=orphan rồi coi hai lựa chọn cùng nghĩa đối với Argo resources finalizer.
+Do not substitute `kubectl delete application --cascade=orphan` for the command above and treat both options as equivalent for Argo's `resources` finalizer.
 
-### 8.6. Ca C: parent cascade nhưng workload được giữ
+### 8.6. Case C: Cascade Parent While Retaining Workload
 
-Với ca preserve đã được tạo mới và xác nhận child không có resources finalizer tương ứng:
+For the preserve case—freshly created and verified to have no corresponding `resources` finalizer on the child:
 
 ~~~bash
 kubectl --context platform-lab -n argocd delete applicationset owner-preserve --cascade=background --wait=false
 ~~~
 
-Kỳ vọng sau khi hoàn tất:
+Expected state upon completion:
 
 ~~~text
-Parent owner-preserve mất.
-Application owner-demo-preserve bị GC theo quan hệ owner.
-ConfigMap owner-canary ở asg-preserve vẫn còn.
-Namespace asg-preserve còn.
+Parent owner-preserve is gone.
+Application owner-demo-preserve is garbage-collected via owner relationship.
+ConfigMap owner-canary in asg-preserve remains.
+Namespace asg-preserve remains.
 ~~~
 
-Đây là giữ workload, không phải giữ Application. ConfigMap còn lại không còn được child vừa xóa quản lý theo luồng đó.
+This preserves the workload, not the Application. The remaining ConfigMap is no longer managed by that deleted child through that flow.
 
-Nếu có tài nguyên tự quản lý bởi controller khác, chúng vẫn có vòng đời riêng. Đừng suy từ ConfigMap rằng mọi PVC, cloud resource hoặc operator CR sẽ có kết quả giống hệt.
+If resources are self-managed by other controllers, they keep their own lifecycles. Do not extrapolate from a ConfigMap that every PVC, cloud resource, or operator CR will behave identically.
 
-### 8.7. Dọn phần lab còn lại
+### 8.7. Clean Up Remaining Lab Objects
 
-Sau cả ba ca, kiểm kê:
+After all three cases, inventory:
 
-- Parent/child nào còn.
-- ConfigMap nào còn theo kết quả dự kiến.
-- Namespace nào thuộc riêng lab.
-- Có tài nguyên ngoài danh sách phát sinh không.
+- Which parents/children remain.
+- Which ConfigMaps remain as expected.
+- Which namespaces belong strictly to the lab.
+- Whether any unlisted resources were created.
 
-Xóa ConfigMap và namespace dùng một lần chỉ sau khi xác nhận đúng mục tiêu. Không xóa namespace argocd hoặc namespace dùng chung.
+Delete disposable ConfigMaps and namespaces only after confirming exact targets. Do not delete the `argocd` namespace or shared namespaces.
 
-Nếu một ca không đạt kỳ vọng, giữ bằng chứng và điều tra trước khi dọn sạch; xóa hết sẽ làm mất dấu lỗi.
+If a case failed expectations, preserve evidence and investigate before cleaning up; wiping everything erases failure clues.
 
-## 9. Cùng tên parent không có nghĩa cùng UID
+## 9. Same Parent Name Does Not Mean Same UID
 
-### 9.1. Tạo lại parent không hủy yêu cầu xóa cũ
+### 9.1. Recreating a Parent Does Not Cancel Old Deletion Requests
 
-Khi parent cũ đã bị xóa và được tạo lại cùng tên, object mới có UID khác. Child có thể vẫn tham chiếu UID cũ hoặc đã nhận deletionTimestamp.
+When an old parent is deleted and recreated with the same name, the new object gets a different UID. Children may still reference the old UID or already have a `deletionTimestamp`.
 
-Không kỳ vọng việc apply lại cùng YAML sẽ làm yêu cầu xóa của child tự biến mất. Kubernetes không “resurrect” object đang pending deletion chỉ vì một owner mới cùng tên xuất hiện.
+Do not expect re-applying the same YAML to clear a child's deletion request. Kubernetes does not "resurrect" an object pending deletion just because a new owner with the same name appears.
 
-### 9.2. Có thể có một giai đoạn ownership phức tạp
+### 9.2. A Complex Ownership Transition May Occur
 
-Controller có thể cần xử lý tài nguyên cùng tên, orphan hoặc conflict theo phiên bản và tình trạng live. Không tự patch UID để nhận lại child mà chưa đánh giá:
+Depending on version and live state, the controller may have to handle identically named resources, orphans, or conflicts. Never manually patch UIDs to adopt children without assessing:
 
 ~~~text
-Child đang pending deletion không?
-Owner reference cũ còn không?
-Parent mới muốn sinh đúng child đó không?
-Spec live có ngoại lệ cần giữ không?
-Workload đã bị xóa một phần chưa?
-Có writer khác quản lý child không?
+Is the child pending deletion?
+Does the old owner reference still exist?
+Does the new parent intend to generate that exact child?
+Does the live spec contain exceptions that must be kept?
+Has the workload already been partially deleted?
+Is another writer managing the child?
 ~~~
 
-Khôi phục sau xóa nhầm là một công việc điều tra, không chỉ một lệnh kubectl apply.
+Recovering from an accidental deletion is an investigation task, not a single `kubectl apply`.
 
-### 9.3. GitOps có thể tạo lại parent ngoài dự kiến
+### 9.3. GitOps Can Recreate a Parent Unexpectedly
 
-Nếu nguồn Git vẫn khai báo ApplicationSet và một Application quản trị self-heal, parent bị xóa live có thể được tạo lại. Có thể xuất hiện UID mới và tập child mới trong lúc tài nguyên cũ đang cleanup.
+If Git still declares the ApplicationSet and a management Application has self-heal enabled, a live-deleted parent can be recreated. A new UID and new child set may appear while old resources are still cleaning up.
 
-Trước thao tác bỏ parent có chủ đích, xử lý đúng nguồn quản lý và kế hoạch đồng bộ. Không dùng xóa lặp lại live để “thắng” controller.
+Before an intentional parent removal, handle the managing source and sync plan properly. Do not engage in repeated live deletes trying to "outpace" the controller.
 
-## 10. Parent hoặc child bị kẹt pending deletion
+## 10. Parent or Child Stuck Pending Deletion
 
-### 10.1. Xác định tầng đang chờ
+### 10.1. Identify the Waiting Layer
 
-| Object còn lại | Điều cần đọc |
+| Remaining Object | What to Inspect |
 |---|---|
-| ApplicationSet | deletionTimestamp, finalizer parent, dependent và delete policy |
-| Application | resources finalizer, operation deletion, target cluster, resource còn lại |
-| Workload | finalizer của loại tài nguyên, dependent, controller đích |
-| Namespace | nội dung còn lại, namespace finalization, API không khả dụng |
-| PVC/PV | protection, retention/reclaim và trạng thái sử dụng |
+| ApplicationSet | `deletionTimestamp`, parent finalizers, dependents, and delete policy |
+| Application | `resources` finalizer, deletion operation, target cluster, remaining resources |
+| Workload | Resource-type finalizers, dependents, target controller |
+| Namespace | Remaining contents, namespace finalization, unavailable APIs |
+| PVC/PV | Protection, retention/reclaim policies, and active usage |
 
-Không gọi mọi trường hợp “kẹt Argo CD”. Có thể Kubernetes đang chờ finalizer của một operator khác hoặc cluster đích không truy cập được.
+Do not call every case "Argo CD is stuck." Kubernetes may be waiting on another operator's finalizer, or the target cluster may be unreachable.
 
-### 10.2. Cluster đích không reachable
+### 10.2. Target Cluster Is Unreachable
 
-Application finalizer có thể cần truy cập cluster để dọn tài nguyên. Nếu kết nối, credential hoặc quyền đã mất, cleanup có thể không hoàn tất.
+The Application finalizer may require cluster access to clean up resources. If connectivity, credentials, or permissions were lost, cleanup may stall.
 
-Không unregister cluster hoặc xóa Secret đăng ký để “giải phóng” Application. Hành vi một số nhánh xử lý invalid destination phụ thuộc phiên bản và có thể để tài nguyên tồn dư; đó không phải quy trình phục hồi an toàn chung.
+Do not unregister the cluster or delete its registration Secret to "unblock" the Application. Behavior for invalid destinations in some versions varies and can leave orphaned resources behind; it is not a general safe recovery procedure.
 
-Khôi phục đường quan sát/credential đúng hoặc lập kế hoạch cleanup có chủ sở hữu. Ghi rõ tài nguyên chưa được xác nhận đã xóa.
+Restore observability/credentials properly, or build an owned cleanup plan. Explicitly document resources not yet confirmed deleted.
 
-### 10.3. Finalizer của tài nguyên con
+### 10.3. Child Resource Finalizers
 
-Một ConfigMap lab thường xóa đơn giản. Trong hệ thống thật, CR của operator, cloud resource hoặc PVC có thể giữ finalizer chờ việc khác.
+A lab ConfigMap usually deletes trivially. In real systems, operator CRs, cloud resources, or PVCs can hold finalizers waiting on other tasks.
 
-Cần đọc controller chịu trách nhiệm và lỗi của nó. Gỡ finalizer ở Application có thể chỉ che object quản lý trong khi tài nguyên con còn lại.
+Inspect the responsible controller and its errors. Stripping the Application's finalizer may merely hide the management object while leaving underlying resources intact.
 
-Nếu một tài nguyên cần giữ có chủ đích, dùng chính sách retention đúng và kiểm chứng bằng inventory, không bỏ finalizer như phản xạ.
+If a resource must be intentionally retained, use proper retention policies and verify via inventory rather than reflexively removing finalizers.
 
-### 10.4. Thứ tự kiểm tra
+### 10.4. Inspection Order
 
-Một trình tự điều tra:
+An investigation sequence:
 
-1. Chụp các object và UID/deletionTimestamp.
-2. Xác định owner reference và finalizer ở mỗi tầng.
-3. Đối chiếu policy/controller version.
-4. Kiểm tra kết nối, quyền và controller phụ trách.
-5. Liệt kê chính xác tài nguyên còn lại.
-6. Xác định cleanup cần hoàn tất hoặc retention được chấp thuận.
-7. Chỉ xử lý finalizer theo quyết định có bằng chứng.
-8. Đọc lại cả cluster quản trị và cluster đích.
+1. Snapshot objects, UIDs, and `deletionTimestamp`s.
+2. Identify owner references and finalizers at every layer.
+3. Cross-check policy and controller version.
+4. Check connectivity, permissions, and responsible controllers.
+5. List the exact remaining resources.
+6. Determine which cleanup must finish or which retention is approved.
+7. Touch finalizers only under an evidence-backed decision.
+8. Re-verify both management and destination clusters.
 
-Không dùng --force --grace-period=0 như lời giải chung cho chuỗi finalizer. Nó không tự thực thi công việc cleanup chưa làm.
+Do not use `--force --grace-period=0` as a generic fix for finalizer chains. It does not perform pending cleanup work.
 
-## 11. Dữ liệu và namespace nằm ngoài ví dụ ConfigMap
+## 11. Data and Namespaces Beyond the ConfigMap Example
 
-### 11.1. Namespace có thể kéo theo tài nguyên không thuộc child
+### 11.1. Namespaces Can Drag Along Non-Child Resources
 
-Nếu Application quản lý một Namespace và namespace bị xóa, Kubernetes dọn các tài nguyên trong đó theo cơ chế namespace. Một tài nguyên có lựa chọn giữ ở tầng Application vẫn cần được đánh giá trước đường xóa namespace.
+If an Application manages a Namespace and that namespace is deleted, Kubernetes cleans up everything inside it via namespace deletion mechanics. Even resources configured for retention at the Application layer must be evaluated against namespace deletion paths.
 
-Vì vậy, phải biết namespace được tạo riêng bởi nền tảng, bởi child hay bởi cơ chế CreateNamespace/metadata khác. Không suy ownership chỉ vì namespace có cùng tên Application.
+Therefore, know whether a namespace was pre-created by the platform, by a child, or via `CreateNamespace`/metadata options. Do not assume ownership just because a namespace shares the Application's name.
 
-### 11.2. PVC và PV cần quyết định riêng
+### 11.2. PVCs and PVs Require Separate Decisions
 
-PVC bị xóa có thể ảnh hưởng PV và storage bên ngoài theo reclaim policy. Giữ Application, giữ workload hoặc giữ PV là ba quyết định khác nhau.
+Deleting a PVC can affect PVs and external storage depending on reclaim policy. Keeping the Application, keeping the workload, or keeping the PV are three distinct decisions.
 
-Trước thao tác trên ứng dụng có dữ liệu:
+Before acting on stateful applications:
 
 ~~~text
-Có backup và kiểm thử restore phù hợp không?
-PVC nào có thể bị xóa?
-PV reclaim policy thực tế là gì?
-StatefulSet retention ảnh hưởng gì?
-Namespace deletion có chạm dữ liệu không?
-Tài nguyên ngoài cluster do ai dọn?
+Are valid backups and tested restores in place?
+Which PVCs can be deleted?
+What is the actual PV reclaim policy?
+How does StatefulSet retention behave?
+Could namespace deletion touch data?
+Who cleans up external out-of-cluster resources?
 ~~~
 
-Không áp dụng kết luận “preserve true nên dữ liệu an toàn” cho mọi hệ thống.
+Do not apply "preserve is true, so data is safe" universally across systems.
 
-### 11.3. Tài nguyên còn lại cần owner mới
+### 11.3. Retained Resources Need a New Owner
 
-Nếu bỏ Application nhưng giữ workload, phải quyết định:
+If you remove an Application while keeping its workload, decide:
 
-- Công cụ hoặc đội nào theo dõi drift.
-- Ai cập nhật/xóa workload về sau.
-- Credential và secret còn hiệu lực bao lâu.
-- Cách gắn lại quản lý nếu cần.
-- Những tài nguyên nào có chi phí hoặc dữ liệu cần giữ.
+- Which tool or team monitors drift.
+- Who updates or deletes the workload going forward.
+- How long existing credentials and secrets stay valid.
+- How to re-attach management if needed later.
+- Which resources carry ongoing cost or critical data.
 
-Orphan là một trạng thái vòng đời có chủ đích, không phải kết thúc mọi trách nhiệm vận hành.
+Orphaning is an intentional lifecycle state, not the end of operational responsibility.
 
-## 12. Những hiểu nhầm cần tránh
+## 12. Misconceptions to Avoid
 
-| Hiểu nhầm | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 |---|---|
-| Parent mất nghĩa mọi thứ đã sạch | Cleanup là bất đồng bộ, nhiều tầng |
-| Bỏ label sẽ ngăn GC | GC dựa vào ownerReferences |
-| Parent cùng tên là owner cũ | UID mới là object khác |
-| Orphan parent bỏ luôn finalizer child | Hai cơ chế khác nhau |
-| Tắt prune giữ workload khi Application xóa | Cascade finalizer là đường khác |
-| Preserve true giữ Application | Nó liên quan cleanup workload theo cơ chế finalizer |
-| Create-update chặn mọi xóa child | GC khi parent mất cần xét riêng |
-| Background luôn làm object mất ngay | Finalizer riêng có thể giữ object |
-| Foreground bảo đảm mọi thứ remote đã xóa theo thứ tự mong muốn | Chỉ có các bảo đảm theo từng cơ chế |
-| Xóa owner reference là cách pause an toàn | Có thể đổi ownership/vòng đời ngoài ý định |
-| Gỡ finalizer là cleanup | Có thể bỏ qua cleanup và để tài nguyên tồn dư |
-| Xóa namespace là cách dọn app đơn giản | Có thể xóa cả tài nguyên và dữ liệu ngoài phạm vi app |
+| Parent is gone means everything is clean | Cleanup is asynchronous and multi-layered |
+| Removing a label prevents GC | GC relies on `ownerReferences` |
+| A parent with the same name is the old owner | A new UID means a different object |
+| Orphaning parent removes child finalizers | Two separate mechanisms |
+| Disabling prune keeps workloads on Application delete | Cascade finalizer is a different path |
+| `preserve: true` keeps the Application | It governs workload cleanup via the finalizer mechanism |
+| `create-update` blocks all child deletions | GC upon parent deletion must be evaluated separately |
+| Background always deletes objects immediately | Object-level finalizers can hold objects pending |
+| Foreground guarantees every remote item deletes in desired order | Guarantees are scoped to each specific mechanism |
+| Deleting owner references is a safe pause | Can alter ownership and lifecycle unexpectedly |
+| Stripping finalizers equals cleanup | May skip cleanup and leave orphaned resources |
+| Deleting a namespace is a simple app cleanup | Can wipe out resources and data outside the app's scope |
 
-## 13. Báo cáo cho một lần bỏ ApplicationSet
+## 13. Report Template for Removing an ApplicationSet
 
 ~~~text
-Mục tiêu:
-  Giữ Application hay xóa Application?
-  Giữ workload hay dọn workload?
-  Giữ dữ liệu nào?
+Goal:
+  Keep Application or delete Application?
+  Keep workload or clean up workload?
+  Which data to retain?
 
 Parent:
   Namespace/name/UID:
-  Nguồn khai báo:
-  Finalizer:
-  Delete policy và feature liên quan:
+  Declarative source:
+  Finalizers:
+  Delete policy and related features:
 
-Child:
-  Danh sách namespace/name/UID:
-  Owner reference:
-  Resources finalizer:
-  Auto-sync/operation đang chạy:
+Children:
+  List of namespace/name/UID:
+  Owner references:
+  Resources finalizers:
+  Active auto-sync/operations:
   Cluster/destination:
 
-Phương án:
-  Propagation policy parent:
-  Cách xử lý Application:
-  Cách xử lý workload/namespace/data:
-  Người sở hữu phần giữ lại:
+Plan:
+  Parent propagation policy:
+  Application handling:
+  Workload/namespace/data handling:
+  Owner of retained components:
 
-Bằng chứng sau thao tác:
+Post-operation Evidence:
   Parent:
-  Child:
-  Workload:
-  PVC/PV và tài nguyên ngoài:
-  Blocker/pending cleanup:
+  Children:
+  Workloads:
+  PVCs/PVs and external resources:
+  Blockers/pending cleanup:
 ~~~
 
-Báo cáo phải cho phép người khác trả lời “cái gì được giữ và ai quản lý nó” mà không cần đoán từ một lệnh delete.
+The report must enable someone else to answer "what was kept and who manages it" without guessing from a delete command.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-Check Questions
 
-1. Kubernetes dùng label hay ownerReferences để xử lý dependent khi owner bị xóa?
-2. Vì sao UID quan trọng hơn chỉ tên parent?
-3. Application ở argocd có owner reference trực tiếp hợp lệ tới mọi workload remote không?
-4. Resources finalizer trên Application yêu cầu controller nào làm việc gì?
-5. Orphan parent có tự dừng auto-sync của child không?
-6. Foreground và background ở tầng parent khác lựa chọn finalizer child thế nào?
-7. Vì sao kubectl delete application --cascade=orphan không tự vô hiệu hóa Argo cleanup?
-8. PreserveResourcesOnDeletion có giữ Application không?
-9. Vì sao policy create-update chưa đủ để bỏ qua GC khi parent mất?
-10. Có thể hủy deletionTimestamp bằng cách apply lại object cùng tên không?
-11. Khi cluster mất kết nối, vì sao không nên xóa đăng ký cluster để giải phóng finalizer?
-12. Trước khi gỡ finalizer cần biết những thông tin nào?
-13. Namespace deletion có thể làm thay đổi quyết định giữ PVC như thế nào?
-14. Sau orphan, ai phải chịu trách nhiệm workload còn lại?
+1. Does Kubernetes use labels or `ownerReferences` to handle dependents when an owner is deleted?
+2. Why does UID matter more than just the parent's name?
+3. Does an Application in `argocd` hold valid direct owner references to every remote workload?
+4. Which controller does the `resources` finalizer on an Application instruct, and to do what?
+5. Does orphaning a parent automatically stop child auto-sync?
+6. How do foreground and background at the parent layer differ from child finalizer choices?
+7. Why does `kubectl delete application --cascade=orphan` not automatically disable Argo cleanup?
+8. Does `preserveResourcesOnDeletion` retain the Application?
+9. Why is `create-update` policy insufficient to bypass GC when the parent disappears?
+10. Can you cancel `deletionTimestamp` by re-applying an object with the same name?
+11. When a cluster loses connectivity, why shouldn't you unregister the cluster to unblock finalizers?
+12. What information must be known before removing a finalizer?
+13. How can namespace deletion change a decision to retain PVCs?
+14. After orphaning, who is responsible for remaining workloads?
 
-Bài thực hành đạt mục tiêu khi người học dự đoán và chứng minh được ba kết quả: xóa parent kéo theo dọn workload, orphan giữ Application, và xóa Application nhưng giữ workload theo cấu hình được kiểm chứng.
+The lab succeeds when learners can predict and prove three outcomes: deleting a parent triggers workload cleanup, orphan preserves the Application, and deleting an Application retains the workload under verified configuration.
 
-## Tài liệu đối chiếu
+## Reference Documentation
 
-Đối chiếu đúng phiên bản Argo CD/Kubernetes và policy live, đặc biệt khi dùng finalizer parent, deletion order hoặc tính năng quản lý Application nâng cao.
+Verify against your exact Argo CD/Kubernetes version and live policies, especially when using parent finalizers, deletion ordering, or advanced Application management features.
 
 - [ApplicationSet deletion](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Application-Deletion/)
 - [Controlling Resource Modification](https://argo-cd.readthedocs.io/en/stable/operator-manual/applicationset/Controlling-Resource-Modification/)

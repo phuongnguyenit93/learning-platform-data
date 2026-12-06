@@ -1,14 +1,14 @@
-# Theo dõi bộ đệm, nhu cầu nhận và dấu hiệu bên nhận chậm
+# Monitoring Buffers, Demand, and Slow Consumer Signals
 
-Một service RSocket có thể vẫn giữ connection khỏe trong khi một stream cụ thể đang bị nghẽn. Producer có thể phát dữ liệu nhanh hơn consumer xử lý; các payload tích lũy trong queue, thời gian chờ tăng và bộ nhớ bị chiếm dụng. Nếu consumer truyền demand ngược về producer đúng cách, tốc độ phát có thể giảm và backlog được giữ trong giới hạn. Vì vậy, chỉ theo dõi trạng thái connection hoặc số request thành công là chưa đủ để biết hệ thống có đang chịu áp lực từ bên nhận chậm hay không.
+An RSocket service can maintain a healthy connection while a specific stream is congested. A producer may emit data faster than a consumer can process it; payloads accumulate in queues, wait times increase, and memory is consumed. When a consumer propagates demand back to the producer properly, the emission rate can slow down and the backlog stays bounded. Therefore, monitoring only connection status or successful request counts is insufficient to tell whether the system is under pressure from slow consumers.
 
-Để quan sát đúng, cần theo dõi đồng thời ba nhóm tín hiệu: **demand** cho biết consumer cho phép producer gửi thêm bao nhiêu payload; **buffer/queue** cho biết dữ liệu thực tế đang chờ ở đâu và chiếm bao nhiêu byte; **processing/lag** cho biết consumer xử lý chậm đến mức nào. Với request-channel, phải tách các tín hiệu theo hai hướng vì mỗi chiều có consumer và demand riêng.
+To observe this properly, track three signal groups simultaneously: **demand** shows how many more payloads the consumer allows the producer to send; **buffer/queue** shows where data is actually waiting and how many bytes it occupies; **processing/lag** shows how slowly the consumer is processing. For request-channel, these signals must be separated across both directions because each direction has its own consumer and demand.
 
-Bài này hướng dẫn thiết kế metric, instrument publisher/subscriber bằng Reactor và Micrometer, dựng thí nghiệm consumer chậm, đọc dấu hiệu nghẽn, đặt cảnh báo và xây dựng runbook xử lý. Các metric minh họa là metric do ứng dụng tự định nghĩa; tên và cách thu thập frame protocol cụ thể phụ thuộc implementation RSocket đang dùng.
+This lesson guides you through designing metrics, instrumenting publishers/subscribers with Reactor and Micrometer, building a slow-consumer experiment, reading congestion signals, setting alerts, and building an incident runbook. Illustrative metrics are application-defined; specific protocol frame collection names and mechanisms depend on your RSocket implementation.
 
-## 1. Quan sát từ đầu đến cuối đường đi dữ liệu
+## 1. Observing the Data Path End to End
 
-Một payload có thể đi qua nhiều hàng đợi trước khi được xử lý xong. Nếu chỉ đo queue ở tầng ứng dụng, ta có thể bỏ sót buffer của Reactor, transport hoặc tầng reassembly.
+A payload may pass through several queues before processing finishes. Measuring only the application-layer queue can miss Reactor, transport, or reassembly buffers.
 
 ```mermaid
 flowchart LR
@@ -17,7 +17,7 @@ flowchart LR
     RP --> TX[Outbound transport buffers]
     TX -->|RSocket PAYLOAD| RX[Inbound transport buffers]
     RX --> RQ[Reactor / application queue]
-    RQ --> C[Consumer xử lý]
+    RQ --> C[Processing consumer]
     C -->|Demand / REQUEST_N| P
     AQ -. queue depth/bytes .-> M[Metrics]
     RP -. outstanding demand .-> M
@@ -25,123 +25,123 @@ flowchart LR
     C -. latency/errors .-> M
 ```
 
-Ở mỗi ranh giới, hãy xác định:
+At each boundary, identify:
 
-- Thành phần nào tạo payload?
-- Thành phần nào đang giữ payload nếu downstream chưa sẵn sàng?
-- Queue có giới hạn theo số phần tử, byte hay thời gian không?
-- Consumer phát demand ở đâu?
-- Khi buffer đầy thì hệ thống block, reject, drop hay phát lỗi?
-- Khi stream bị cancel hoặc connection đóng, phần tử đang chờ được giải phóng như thế nào?
+- Which component creates the payload?
+- Which component holds the payload if downstream is not ready?
+- Is the queue bounded by item count, bytes, or time?
+- Where does the consumer issue demand?
+- When the buffer is full, does the system block, reject, drop, or emit an error?
+- When the stream is cancelled or the connection closes, how are queued items released?
 
-Một queue depth bằng 0 không nhất thiết có nghĩa hệ thống khỏe. Producer có thể đang idle; consumer có thể chưa subscribe; hoặc buffer nằm ở một tầng khác. Cần đọc queue cùng demand, throughput, latency và trạng thái nguồn dữ liệu.
+A queue depth of 0 does not necessarily mean the system is healthy. The producer may be idle, the consumer may not have subscribed yet, or buffering may be happening at another layer. Read queue metrics alongside demand, throughput, latency, and data source state.
 
-## 2. Phân biệt demand, queue depth và consumer lag
+## 2. Distinguishing Demand, Queue Depth, and Consumer Lag
 
-Ba khái niệm này liên quan nhưng không thay thế cho nhau:
+These three concepts are related but not interchangeable:
 
-| Tín hiệu | Trả lời câu hỏi | Đơn vị thường dùng |
+| Signal | Question Answered | Common Unit |
 |---|---|---|
-| Demand/outstanding request | Consumer cho phép producer gửi thêm bao nhiêu payload? | Payload |
-| Queue depth | Có bao nhiêu payload đang chờ trong một queue cụ thể? | Payload |
-| Queue bytes | Dữ liệu đang chờ chiếm bao nhiêu bộ nhớ? | Byte |
-| Consumer lag | Bao nhiêu payload đã đến nhưng chưa được xử lý xong? | Payload hoặc byte |
-| Oldest item age | Payload cũ nhất đã chờ bao lâu? | Giây |
-| Processing latency | Consumer mất bao lâu để xử lý một payload? | Millisecond/second |
+| Demand/outstanding request | How many more payloads is the consumer allowing the producer to send? | Payloads |
+| Queue depth | How many payloads are currently waiting in a specific queue? | Payloads |
+| Queue bytes | How much memory is the queued data occupying? | Bytes |
+| Consumer lag | How many payloads have arrived but not yet finished processing? | Payloads or bytes |
+| Oldest item age | How long has the oldest payload been waiting? | Seconds |
+| Processing latency | How long does the consumer take to process one payload? | Milliseconds/seconds |
 
-Demand là quyền phát, không phải số phần tử đang nằm trong queue. Một subscriber có thể cấp demand 100 nhưng producer mới chỉ có 2 payload; queue vẫn bằng 0 sau khi hai payload được xử lý. Ngược lại, queue có thể tăng nếu nguồn không thể pause và đang buffer dữ liệu bên ngoài pipeline có backpressure.
+Demand is permission to emit, not the number of items sitting in a queue. A subscriber may grant a demand of 100 while the producer only has 2 payloads; the queue remains 0 after those two payloads are processed. Conversely, a queue can grow if the source cannot pause and buffers data outside the backpressure-aware pipeline.
 
-Consumer lag thường được ước lượng bằng số payload đã nhận trừ số payload đã xử lý. Chỉ số này có thể bao gồm payload đang xử lý, vì vậy không nên gọi nó là queue depth nếu không đo queue trực tiếp. Với hệ thống có nhiều stream hoặc counter reset, cần tính lag theo cùng một stream/partition/epoch hoặc dùng sequence nghiệp vụ.
+Consumer lag is often estimated as payloads received minus payloads processed. This figure can include in-flight payloads being processed, so do not call it queue depth unless you measure the queue directly. In systems with multiple streams or counter resets, compute lag within the same stream/partition/epoch or use a business sequence number.
 
-Một tín hiệu rất hữu ích là tuổi của payload cũ nhất trong queue. Queue depth 100 có thể bình thường nếu xử lý trong 10 ms; queue depth 5 có thể nghiêm trọng nếu payload đầu tiên đã chờ 30 giây và SLO chỉ cho phép 1 giây.
+A very useful signal is the age of the oldest payload in the queue. A queue depth of 100 may be normal if cleared in 10 ms; a queue depth of 5 may be severe if the first payload has been waiting 30 seconds against a 1-second SLO.
 
-## 3. `REQUEST_N` và demand trong RSocket
+## 3. `REQUEST_N` and Demand in RSocket
 
-RSocket dùng demand-based flow control. Consumer yêu cầu số payload muốn nhận; producer chỉ được phát thêm trong phạm vi demand đã cấp. Demand được truyền qua frame `REQUEST_N` ở tầng protocol.
+RSocket uses demand-based flow control. The consumer requests the number of payloads it wants to receive; the producer may only emit within the granted demand. Demand is transmitted via `REQUEST_N` frames at the protocol layer.
 
-Một số nguyên tắc khi quan sát:
+Key principles when observing:
 
-- `REQUEST_N` đếm payload, không đếm byte.
-- `initialRequestN` cấp demand ban đầu cho chiều response khi mở request-stream hoặc request-channel.
-- Khi cần thêm payload, consumer có thể gửi `REQUEST_N` bổ sung.
-- Demand mới được cộng vào demand còn lại theo semantics Reactive Streams.
-- Producer có thể phát ít hơn demand nếu chưa có dữ liệu.
-- `request(n)` ở tầng Reactor là tín hiệu demand trong publisher/subscriber pipeline; runtime có thể gộp hoặc chuyển đổi các yêu cầu thành frame protocol. Không mặc định mỗi lần `doOnRequest` tương ứng chính xác một frame `REQUEST_N` trên wire.
-- Demand không giới hạn (`Long.MAX_VALUE`) có nghĩa subscriber yêu cầu không giới hạn số phần tử; điều này có thể làm mất tác dụng bảo vệ nếu các tầng sau buffer không giới hạn.
+- `REQUEST_N` counts payloads, not bytes.
+- `initialRequestN` grants initial demand for the response direction when opening a request-stream or request-channel.
+- When more payloads are needed, the consumer can send additional `REQUEST_N` frames.
+- New demand adds to remaining demand per Reactive Streams semantics.
+- The producer may emit fewer items than demand if data is not yet available.
+- `request(n)` at the Reactor layer is a demand signal inside the publisher/subscriber pipeline; the runtime may coalesce or translate requests into protocol frames. Do not assume every `doOnRequest` invocation maps one-to-one to a wire `REQUEST_N` frame.
+- Unbounded demand (`Long.MAX_VALUE`) means the subscriber requests an unlimited number of items; this can neutralize backpressure protection if downstream layers buffer unboundedly.
 
-Trong request-channel, hai hướng có demand độc lập:
+In a request-channel, the two directions have independent demand:
 
-| Hướng dữ liệu | Producer | Consumer | Ai cấp demand? |
+| Data Direction | Producer | Consumer | Who Grants Demand? |
 |---|---|---|---|
-| Client → Server | Client | Server | Server gửi `REQUEST_N` để yêu cầu thêm command |
-| Server → Client | Server | Client | Client gửi `REQUEST_N` để yêu cầu thêm event/response |
+| Client → Server | Client | Server | Server sends `REQUEST_N` to request more commands |
+| Server → Client | Server | Client | Client sends `REQUEST_N` to request more events/responses |
 
-Đừng gộp hai chiều thành một metric `demand` chung. Server có thể tiêu thụ command nhanh nhưng client lại xử lý event chậm, hoặc ngược lại. Cần quan sát `client_to_server` và `server_to_client` riêng.
+Do not combine both directions into a single `demand` metric. The server may consume commands quickly while the client processes events slowly, or vice versa. Observe `client_to_server` and `server_to_client` separately.
 
-## 4. Bộ metric tối thiểu
+## 4. Minimal Metric Set
 
-Nên chia metric thành counter, gauge và timer/histogram.
+Divide metrics into counters, gauges, and timers/histograms.
 
-### 4.1. Counter: những gì đã xảy ra
+### 4.1. Counters: What Has Happened
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 |---|---|
-| `app_rsocket_payload_requested_total` | Tổng số payload được yêu cầu ở ranh giới publisher được instrument |
-| `app_rsocket_payload_emitted_total` | Tổng số payload publisher đã phát |
-| `app_rsocket_payload_received_total` | Tổng số payload subscriber nhận được ở tầng ứng dụng |
-| `app_rsocket_payload_processed_total` | Tổng số payload consumer xử lý xong |
-| `app_rsocket_payload_dropped_total` | Số payload bị drop theo policy |
-| `app_rsocket_buffer_overflow_total` | Số lần buffer đạt capacity hoặc overflow |
-| `app_rsocket_stream_cancelled_total` | Số stream bị cancel |
-| `app_rsocket_stream_error_total` | Số stream kết thúc do lỗi |
+| `app_rsocket_payload_requested_total` | Total payloads requested at the instrumented publisher boundary |
+| `app_rsocket_payload_emitted_total` | Total payloads emitted by the publisher |
+| `app_rsocket_payload_received_total` | Total payloads received by the subscriber at the application layer |
+| `app_rsocket_payload_processed_total` | Total payloads finished processing by the consumer |
+| `app_rsocket_payload_dropped_total` | Number of payloads dropped per policy |
+| `app_rsocket_buffer_overflow_total` | Number of times the buffer reached capacity or overflowed |
+| `app_rsocket_stream_cancelled_total` | Number of cancelled streams |
+| `app_rsocket_stream_error_total` | Number of streams terminated by error |
 
-Counter nên tăng đơn điệu trong vòng đời process. Khi tính rate, dùng hàm `rate()`/`increase()` của hệ thống metrics thay vì lưu counter hiện tại làm gauge.
+Counters should increase monotonically over the process lifetime. When calculating rates, use the metrics system's `rate()`/`increase()` functions rather than storing current rates in a gauge.
 
-### 4.2. Gauge: trạng thái đang tồn tại
+### 4.2. Gauges: Current State
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 |---|---|
-| `app_rsocket_demand_outstanding` | Demand còn lại tại ranh giới pipeline được instrument |
-| `app_rsocket_buffer_depth` | Số phần tử hiện đang chờ trong queue cụ thể |
-| `app_rsocket_buffer_bytes` | Tổng byte ước lượng đang chờ |
-| `app_rsocket_buffer_capacity` | Capacity tối đa của queue |
-| `app_rsocket_oldest_item_age_seconds` | Tuổi phần tử cũ nhất trong queue |
-| `app_rsocket_in_flight_payloads` | Số payload đã phát/nhận nhưng chưa hoàn tất xử lý |
-| `app_rsocket_active_streams` | Số stream đang hoạt động |
-| `app_rsocket_active_connections` | Số connection RSocket đang mở |
+| `app_rsocket_demand_outstanding` | Remaining demand at the instrumented pipeline boundary |
+| `app_rsocket_buffer_depth` | Number of items currently waiting in a specific queue |
+| `app_rsocket_buffer_bytes` | Estimated total bytes currently waiting |
+| `app_rsocket_buffer_capacity` | Maximum queue capacity |
+| `app_rsocket_oldest_item_age_seconds` | Age of the oldest item in the queue |
+| `app_rsocket_in_flight_payloads` | Payloads emitted/received whose processing has not yet completed |
+| `app_rsocket_active_streams` | Number of active streams |
+| `app_rsocket_active_connections` | Number of open RSocket connections |
 
-Gauge cần phản ánh trạng thái hiện tại. Nếu dùng `AtomicLong` hoặc `AtomicInteger`, phải cập nhật ở cả đường thành công, lỗi, cancel và overflow để tránh gauge bị kẹt ở giá trị cũ.
+Gauges must reflect current state. If using `AtomicLong` or `AtomicInteger`, update them across success, error, cancel, and overflow paths to avoid gauges getting stuck at stale values.
 
-### 4.3. Timer và histogram: tốc độ xử lý
+### 4.3. Timers and Histograms: Processing Speed
 
-| Metric gợi ý | Ý nghĩa |
+| Suggested Metric | Meaning |
 |---|---|
-| `app_rsocket_processing_duration` | Thời gian consumer xử lý một payload |
-| `app_rsocket_queue_wait_duration` | Thời gian payload nằm trong queue trước khi xử lý |
-| `app_rsocket_stream_lifetime` | Thời gian sống của một stream |
-| `app_rsocket_payload_size_bytes` | Phân bố kích thước payload |
-| `app_rsocket_request_latency` | Thời gian từ lúc gửi request đến response theo contract |
+| `app_rsocket_processing_duration` | Time taken by the consumer to process a payload |
+| `app_rsocket_queue_wait_duration` | Time a payload spends in the queue before processing |
+| `app_rsocket_stream_lifetime` | Lifetime of a stream |
+| `app_rsocket_payload_size_bytes` | Distribution of payload sizes |
+| `app_rsocket_request_latency` | Time from sending request to response per contract |
 
-Theo dõi p50/p95/p99 thay vì chỉ trung bình. Trung bình thấp có thể che giấu một nhóm payload chờ rất lâu hoặc một vài consumer bị nghẽn.
+Monitor p50/p95/p99 instead of just averages. A low average can hide a subset of payloads waiting a very long time or a few congested consumers.
 
-## 5. Chọn label để không làm metric bùng nổ cardinality
+## 5. Choosing Labels to Prevent Metric Cardinality Explosion
 
-Các label hữu ích thường có tập giá trị nhỏ:
+Useful labels typically have small value sets:
 
-- `route`: route RSocket đã được chuẩn hóa.
-- `interaction`: `request_response`, `request_stream`, `request_channel` hoặc `fire_and_forget`.
-- `direction`: `client_to_server` hoặc `server_to_client`.
-- `transport`: `tcp` hoặc `websocket`.
+- `route`: normalized RSocket route.
+- `interaction`: `request_response`, `request_stream`, `request_channel`, or `fire_and_forget`.
+- `direction`: `client_to_server` or `server_to_client`.
+- `transport`: `tcp` or `websocket`.
 - `outcome`: `success`, `error`, `cancel`, `overflow`.
-- `consumer_group` hoặc `service`: chỉ dùng nếu tập giá trị được kiểm soát.
+- `consumer_group` or `service`: use only if the value set is controlled.
 
-Tránh đưa `connectionId`, `streamId`, `deviceId`, `userId`, `transferId`, token hoặc correlation ID làm label metric. Các giá trị này thường có cardinality rất cao, làm tăng bộ nhớ của metrics backend và có thể lộ thông tin nhạy cảm. Dùng log/trace có sampling và masking để điều tra một phiên cụ thể.
+Avoid putting `connectionId`, `streamId`, `deviceId`, `userId`, `transferId`, tokens, or correlation IDs in metric labels. These values usually have very high cardinality, increase metrics backend memory usage, and may expose sensitive information. Use sampled and masked logs/traces to investigate an individual session.
 
-Nếu có nhiều route động, hãy chuẩn hóa route thành template hoặc nhóm capability, ví dụ `devices.status` thay vì nhúng ID thiết bị vào tên route.
+If you have many dynamic routes, normalize the route to a template or capability group, such as `devices.status`, instead of embedding device IDs in the route name.
 
-### 5.1. Đăng ký metric bằng Micrometer
+### 5.1. Registering Metrics with Micrometer
 
-Với queue do ứng dụng quản lý, có thể đăng ký gauge cho depth/bytes/capacity và counter/timer cho các sự kiện xử lý. Đăng ký metric một lần khi khởi tạo component; cập nhật giá trị backing object trong lúc chạy:
+For application-managed queues, register gauges for depth/bytes/capacity and counters/timers for processing events. Register metrics once during component initialization; update the backing objects at runtime:
 
 ```java
 AtomicInteger queueDepth = new AtomicInteger();
@@ -175,11 +175,11 @@ Timer processing = Timer.builder("app.rsocket.processing.duration")
     .register(meterRegistry);
 ```
 
-Các object `queueDepth`, `queuedBytes` và `queueCapacity` cần được cập nhật cùng thao tác enqueue/dequeue/drop để gauge phản ánh trạng thái thật. Ví dụ dùng tag cố định để minh họa; trong ứng dụng, route/direction nên đến từ cấu hình có cardinality hữu hạn. Không tạo meter mới cho từng connection hoặc stream.
+`queueDepth`, `queuedBytes`, and `queueCapacity` must be updated alongside enqueue/dequeue/drop operations so gauges reflect true state. The example uses fixed tags for illustration; in an application, route/direction should come from configuration with finite cardinality. Do not register new meters per connection or stream.
 
-## 6. Instrument demand và payload trong Reactor
+## 6. Instrumenting Demand and Payloads in Reactor
 
-`doOnRequest` và `doOnNext` có thể giúp quan sát demand và phần tử phát ở một ranh giới publisher. Ví dụ sau minh họa outstanding demand trong một subscription:
+`doOnRequest` and `doOnNext` can help observe demand and emitted items at a publisher boundary. The following example illustrates outstanding demand within a subscription:
 
 ```java
 static long addCap(long current, long n) {
@@ -222,51 +222,51 @@ Flux<TelemetryPoint> observeDemand(
 }
 ```
 
-`Flux.defer` tạo bộ đếm demand riêng cho từng subscription. `addCap` tránh overflow khi cộng demand lớn hoặc `Long.MAX_VALUE`. Khi phát một phần tử, bộ đếm giảm một đơn vị trừ trường hợp demand không giới hạn.
+`Flux.defer` creates a separate demand tracker for each subscription. `addCap` prevents overflow when adding large demand values or `Long.MAX_VALUE`. Upon emitting an item, the counter decrements by one unless demand is unbounded.
 
-Đoạn ví dụ này dành cho một subscription đang được quan sát; `outstandingDemand` là gauge gắn với subscription đó. Nếu một route có nhiều stream đồng thời, hãy giữ demand state riêng cho từng subscription rồi tổng hợp bằng một aggregator có xử lý đúng trường hợp unbounded/cancel, hoặc chỉ export histogram/counter theo route. Không ghi `Long.MAX_VALUE` như thể consumer đã yêu cầu một lượng payload hữu hạn lớn như vậy; ví dụ tách nó thành counter `unboundedRequestCounter`.
+This snippet is for a single observed subscription; `outstandingDemand` is a gauge tied to that subscription. If a route has multiple concurrent streams, maintain separate demand state per subscription and aggregate with an aggregator that handles unbounded/cancel cases properly, or export only histograms/counters per route. Do not record `Long.MAX_VALUE` as if the consumer requested a huge finite number of payloads; the example separates it into `unboundedRequestCounter`.
 
-Đây là quan sát ở ranh giới publisher mà bạn đặt operator. Nó không phải bộ giải mã frame protocol và không đảm bảo khớp một-một với số frame `REQUEST_N`. Nếu publisher có operator prefetch hoặc buffer ở trước/sau vị trí instrument, giá trị nhìn thấy có thể phản ánh demand của operator đó thay vì nhu cầu cuối cùng của ứng dụng. Hãy ghi rõ ranh giới đo trong tên dashboard và tài liệu vận hành.
+This observes the publisher boundary where you place the operator. It is not a protocol frame decoder and is not guaranteed to match wire `REQUEST_N` frames one-to-one. If the publisher has prefetch or buffer operators before or after the instrumentation point, the observed value may reflect that operator's demand rather than the application's final consumer demand. Document the measurement boundary clearly in dashboard titles and operational docs.
 
-Với stream dài hạn, nên tạo gauge theo subscription/route ở phạm vi có cardinality kiểm soát. Không đăng ký gauge mới với tag stream ID cho mỗi subscription rồi để lại trong registry sau khi stream kết thúc.
+For long-lived streams, scope gauges by subscription/route with controlled cardinality. Do not register a new gauge tagged with stream ID for every subscription and leave it in the registry after the stream terminates.
 
-## 7. Đo queue depth, queue bytes và tuổi dữ liệu
+## 7. Measuring Queue Depth, Queue Bytes, and Data Age
 
-Đếm số phần tử chưa đủ nếu payload có kích thước khác nhau. Một queue 100 phần tử có thể chiếm vài KiB hoặc hàng trăm MiB. Khi queue do ứng dụng quản lý, hãy duy trì ít nhất:
+Counting items alone is not enough when payloads vary in size. A 100-item queue might occupy a few KiB or hundreds of MiB. For application-managed queues, maintain at least:
 
-- `depth`: số phần tử hiện đang chờ.
-- `queuedBytes`: tổng byte ước lượng của các phần tử đang chờ.
-- `capacity`: số phần tử hoặc byte tối đa.
-- `oldestEnqueueTime`: thời điểm payload cũ nhất được đưa vào queue.
-- `overflowCount`: số lần không thể thêm phần tử mới.
+- `depth`: number of items currently waiting.
+- `queuedBytes`: estimated total bytes of waiting items.
+- `capacity`: maximum item count or byte capacity.
+- `oldestEnqueueTime`: timestamp when the oldest waiting payload entered the queue.
+- `overflowCount`: number of times a new item could not be added.
 
-Ví dụ wrapper có timestamp:
+Example timestamped wrapper:
 
 ```java
 record QueuedPayload<T>(T value, int sizeBytes, Instant enqueuedAt) {}
 ```
 
-Khi enqueue, tăng depth và queuedBytes; khi dequeue hoặc drop, giảm đúng số tương ứng. Nếu queue có nhiều consumer, cập nhật phải thread-safe và tránh giảm hai lần trong đường cancel/error. Có thể dùng `LongAdder` cho counter throughput cao, nhưng gauge cần một phép đọc nhất quán đủ tốt cho mục đích quan sát.
+On enqueue, increment depth and queuedBytes; on dequeue or drop, decrement by the corresponding amounts. If the queue has multiple consumers, updates must be thread-safe and avoid double-decrementing along cancel/error paths. `LongAdder` can be used for high-throughput counters, while gauges need a read consistent enough for observation.
 
-Tuổi phần tử cũ nhất:
+Age of the oldest item:
 
 \[
 age_{oldest} = now - enqueuedAt_{oldest}
 \]
 
-Độ trễ chờ gần đúng của queue có thể được ước lượng từ backlog và throughput xử lý:
+Approximate queue wait latency can be estimated from backlog and processing throughput:
 
 \[
 wait_{estimate} \approx \frac{queueDepth}{processingRate}
 \]
 
-Đây chỉ là ước lượng khi tốc độ xử lý tương đối ổn định. Khi workload burst hoặc processing time có phân bố lệch, `oldestEnqueueTime` và histogram queue wait đáng tin cậy hơn.
+This is only an approximation when processing rate is relatively steady. Under bursty workloads or skewed processing times, `oldestEnqueueTime` and a queue-wait histogram are more reliable.
 
-Nếu queue nằm bên trong operator/runtime và không có API để đọc trực tiếp, không nên bịa queue depth từ một counter khác. Có thể quan sát số payload nhận/trả, in-flight, demand và bộ nhớ; ghi rõ đây là proxy metric chứ không phải kích thước queue chính xác.
+If the queue resides inside an operator/runtime without a direct inspection API, do not fabricate queue depth from another counter. You can observe payloads received/emitted, in-flight counts, demand, and memory; explicitly label these as proxy metrics rather than exact queue sizes.
 
-## 8. Đo processing latency và in-flight
+## 8. Measuring Processing Latency and In-Flight Counts
 
-Consumer có thể chậm vì CPU, blocking I/O, lock contention, database, thread starvation hoặc downstream API. Đo thời gian xử lý ở đúng ranh giới:
+A consumer can be slow due to CPU, blocking I/O, lock contention, databases, thread starvation, or downstream APIs. Measure processing time at the right boundary:
 
 ```java
 Mono<ProcessedEvent> process(TelemetryPoint point) {
@@ -284,13 +284,13 @@ Flux<ProcessedEvent> handle(Flux<TelemetryPoint> inbound) {
 }
 ```
 
-Ví dụ này đo thời gian từ lúc bắt đầu xử lý một phần tử đến terminal signal của publisher con. `concatMap(..., 1)` giữ thứ tự và prefetch một phần tử trong pipeline minh họa. Nếu dùng `flatMap` có concurrency, hãy đo cả số tác vụ đang chạy và queue chờ; throughput có thể tăng nhưng memory và downstream pressure cũng tăng.
+This example measures from when processing begins on an item until the inner publisher's terminal signal. `concatMap(..., 1)` preserves order and prefetches one item in the illustrative pipeline. If using `flatMap` with concurrency, measure both active tasks and waiting queues; throughput may rise, but memory and downstream pressure rise too.
 
-`in_flight` có thể được tăng khi bắt đầu xử lý và giảm trong `doFinally`, để bao gồm cả complete, error và cancel. Không chỉ giảm trong `doOnSuccess`, vì lỗi hoặc cancellation sẽ để gauge bị kẹt.
+`in_flight` can be incremented when processing begins and decremented in `doFinally`, covering complete, error, and cancel. Do not decrement only in `doOnSuccess`, because errors or cancellations will leave the gauge stuck.
 
-## 9. Dựng thí nghiệm bên nhận chậm
+## 9. Building a Slow Consumer Experiment
 
-Một thí nghiệm dễ tái hiện là tạo nguồn phát 100 payload/giây và consumer xử lý khoảng 10 payload/giây. Mục tiêu là quan sát cách demand và buffer thay đổi khi tốc độ hai phía không cân bằng.
+An easily reproducible experiment creates a source emitting 100 payloads/second and a consumer processing roughly 10 payloads/second. The goal is to observe how demand and buffers change when the two sides operate at mismatched speeds.
 
 ```java
 Flux<Long> source = Flux.interval(Duration.ofMillis(10))
@@ -309,108 +309,108 @@ Flux<Long> slowConsumer = source
     .doOnNext(sequence -> metrics.recordProcessed());
 ```
 
-Nguồn interval tạo tick khoảng 100 lần/giây; consumer xử lý tuần tự khoảng 10 lần/giây. Buffer giới hạn 256 phần tử giúp quan sát backlog có capacity rõ ràng. Khi buffer đầy, operator sẽ báo overflow theo overload được dùng; ứng dụng cần ghi nhận lỗi và xử lý terminal signal.
+The interval source ticks roughly 100 times/second; the consumer processes sequentially at roughly 10 times/second. A bounded buffer of 256 items makes backlog behavior with an explicit capacity observable. When the buffer fills, the operator signals overflow according to the chosen overload policy; the application must record the error and handle the terminal signal.
 
-Để so sánh, chạy thêm các kịch bản:
+For comparison, run additional scenarios:
 
-1. Consumer nhanh hơn nguồn: queue gần 0, demand được cấp đều.
-2. Consumer chậm với publisher demand-aware: tốc độ phát giảm theo demand, memory ổn định.
-3. Nguồn không thể pause với bounded buffer: queue tăng đến capacity rồi overflow/drop theo policy.
-4. Nguồn không pause với buffer không giới hạn: chỉ chạy trong môi trường lab ngắn để quan sát backlog và memory tăng; không dùng cấu hình này trong production.
-5. Nhiều stream đồng thời: tăng concurrency theo từng bước để tìm ngưỡng capacity.
+1. Consumer faster than source: queue stays near 0, demand is granted steadily.
+2. Slow consumer with demand-aware publisher: emission rate slows to match demand, memory stays stable.
+3. Unpausable source with bounded buffer: queue grows to capacity, then overflows/drops per policy.
+4. Unpausable source with unbounded buffer: run only briefly in a lab environment to observe backlog and memory growth; never use this configuration in production.
+5. Multiple concurrent streams: step up concurrency to find capacity limits.
 
-Không dùng `Thread.sleep()` trong event-loop để mô phỏng consumer chậm. Dùng delay bất đồng bộ như `Mono.delay` hoặc một downstream test service có latency được kiểm soát.
+Do not use `Thread.sleep()` on the event loop to simulate a slow consumer. Use asynchronous delays like `Mono.delay` or a downstream test service with controlled latency.
 
-## 10. Quan sát riêng hai chiều request-channel
+## 10. Observing Request-Channel Directions Separately
 
-Trong request-channel, cùng một stream ID có hai dòng payload và hai consumer:
+In a request-channel, a single stream ID carries two payload streams and two consumers:
 
 ```mermaid
 flowchart TB
-    subgraph Up[Client gửi command lên]
+    subgraph Up[Client sends commands upstream]
         CP[Client producer] -->|PAYLOAD| SC[Server consumer]
         SC -->|REQUEST_N| CP
     end
-    subgraph Down[Server gửi event về]
+    subgraph Down[Server sends events downstream]
         SP[Server producer] -->|PAYLOAD| CC[Client consumer]
         CC -->|REQUEST_N| SP
     end
 ```
 
-Thiết kế metric theo direction:
+Design metrics by direction:
 
-| Metric dimension | Client → Server | Server → Client |
+| Metric Dimension | Client → Server | Server → Client |
 |---|---|---|
-| `payload_received` | Server nhận command | Client nhận event/response |
-| `payload_processed` | Server xử lý command xong | Client xử lý event xong |
-| `demand_outstanding` | Demand server cấp cho command | Demand client cấp cho event |
-| `buffer_depth/bytes` | Queue command ở server | Queue event ở client/server theo vị trí thực tế |
-| `processing_duration` | Thời gian xử lý command | Thời gian xử lý event |
-| `overflow_total` | Command bị từ chối/drop | Event bị từ chối/drop |
+| `payload_received` | Server receives command | Client receives event/response |
+| `payload_processed` | Server finishes processing command | Client finishes processing event |
+| `demand_outstanding` | Demand server grants for commands | Demand client grants for events |
+| `buffer_depth/bytes` | Command queue on server | Event queue on client/server at actual location |
+| `processing_duration` | Command processing time | Event processing time |
+| `overflow_total` | Commands rejected/dropped | Events rejected/dropped |
 
-Không nên dùng tên chung `inbound_queue` nếu dashboard không nói rõ inbound từ phía nào. Tên metric và tag cần giúp người trực ca biết producer, consumer và hướng đang nghẽn.
+Avoid generic names like `inbound_queue` unless dashboards specify inbound from which side. Metric names and tags should tell on-call engineers which producer, consumer, and direction is congested.
 
-Ví dụ, server xử lý command nhanh nhưng client UI tiêu thụ event chậm: queue command có thể ổn định, trong khi demand response từ client giảm và event buffer tăng. Nếu chỉ nhìn tổng số payload của channel, vấn đề sẽ bị che khuất.
+For example, the server might process commands quickly while the client UI consumes events slowly: the command queue stays steady while response demand from the client drops and the event buffer grows. Looking only at total channel payloads hides the problem.
 
-## 11. Kết hợp với heap, direct memory và Netty
+## 11. Correlating with Heap, Direct Memory, and Netty
 
-Queue depth tăng thường kéo theo memory tăng, nhưng bộ nhớ còn có thể nằm trong serialization, reassembly, Netty ByteBuf hoặc replay buffer của resumption.
+Rising queue depth usually drives memory growth, though memory may also sit in serialization, reassembly, Netty ByteBufs, or resumption replay buffers.
 
-Theo dõi đồng thời:
+Monitor simultaneously:
 
-- JVM heap used và live set sau GC.
-- Allocation rate và GC pause/count.
-- Direct buffer used/capacity qua JMX `BufferPoolMXBean`.
-- Netty allocator metrics nếu implementation cung cấp.
-- Process RSS và container memory.
-- Queue depth/bytes và số payload in-flight.
-- Replay bytes và số session chờ resume nếu có bật resumption.
+- JVM heap used and live set after GC.
+- Allocation rate and GC pauses/counts.
+- Direct buffer used/capacity via JMX `BufferPoolMXBean`.
+- Netty allocator metrics if exposed by the implementation.
+- Process RSS and container memory.
+- Queue depth/bytes and in-flight payload count.
+- Replay bytes and sessions awaiting resume if resumption is enabled.
 
-Heap ổn định nhưng RSS/direct memory tăng có thể liên quan Netty direct buffer hoặc native allocation. RSS không giảm ngay sau khi queue xả cũng chưa chắc là leak vì pooled allocator có thể giữ vùng nhớ để tái sử dụng. Hãy xem xu hướng qua nhiều chu kỳ tải, số buffer outstanding và allocator metrics.
+Stable heap alongside rising RSS/direct memory can point to Netty direct buffers or native allocations. RSS not dropping immediately after a queue drains is not automatically a leak, because pooled allocators retain arenas for reuse. Examine trends across multiple load cycles, outstanding buffer counts, and allocator metrics.
 
-Với payload lớn, demand đếm payload chứ không đếm byte. Vì vậy, một demand nhỏ vẫn có thể cho phép một payload rất lớn đi vào reassembly. Cần giới hạn payload size, fragment/reassembly concurrency và tổng byte in-flight riêng.
+With large payloads, demand counts payloads rather than bytes. Thus, even a small demand can permit a very large payload to enter reassembly. Enforce payload size limits, fragment/reassembly concurrency, and total in-flight bytes separately.
 
-## 12. Dashboard và câu hỏi cần trả lời
+## 12. Dashboards and Questions to Answer
 
-Một dashboard theo route/interaction/direction nên có các panel:
+A dashboard segmented by route/interaction/direction should include panels for:
 
-1. Payload requested, emitted, received và processed theo thời gian.
-2. Outstanding demand hiện tại.
-3. Queue depth, queued bytes và capacity.
-4. Oldest item age và queue wait p95/p99.
+1. Payloads requested, emitted, received, and processed over time.
+2. Current outstanding demand.
+3. Queue depth, queued bytes, and capacity.
+4. Oldest item age and p95/p99 queue wait time.
 5. Processing latency p50/p95/p99.
-6. In-flight payloads và active streams.
-7. Overflow/drop/error/cancel rate.
-8. Heap, direct memory, RSS và GC.
-9. Connection count, reconnect/resume và stream lifetime.
+6. In-flight payloads and active streams.
+7. Overflow/drop/error/cancel rates.
+8. Heap, direct memory, RSS, and GC.
+9. Connection count, reconnect/resume, and stream lifetime.
 
-Dashboard cần trả lời nhanh:
+The dashboard should quickly answer:
 
-- Producer có dữ liệu nhưng consumer không cấp demand không?
-- Consumer có cấp demand nhưng producer không phát dữ liệu không?
-- Payload đã nhận nhưng chưa xử lý đang tích lũy ở queue nào?
-- Queue tăng theo phần tử hay theo byte?
-- Consumer chậm vì xử lý lâu hay vì thread/dependency bị nghẽn?
-- Chỉ một route/tenant bị ảnh hưởng hay toàn process?
-- Bộ nhớ tăng theo queue hay do buffer/allocator khác?
-- Vấn đề nằm ở client → server hay server → client?
+- Does the producer have data while the consumer is not granting demand?
+- Is the consumer granting demand while the producer is not emitting data?
+- In which queue are received-but-unprocessed payloads accumulating?
+- Is the queue growing by item count or by bytes?
+- Is the consumer slow due to long processing or blocked threads/dependencies?
+- Is only one route/tenant affected or the entire process?
+- Is memory growing with the queue or due to another buffer/allocator?
+- Is the issue on client → server or server → client?
 
-## 13. Cảnh báo dựa trên SLO và capacity
+## 13. Alerting Based on SLO and Capacity
 
-Không có một ngưỡng queue depth phù hợp cho mọi route. Một route telemetry có thể chấp nhận buffer vài giây; route điều khiển thiết bị có thể cần phản hồi trong vài trăm mili giây. Hãy đặt threshold theo SLO, capacity và kích thước payload.
+No single queue depth threshold fits every route. A telemetry route might tolerate seconds of buffering; a device-control route may require responses within hundreds of milliseconds. Set thresholds based on SLO, capacity, and payload size.
 
-Các điều kiện cảnh báo có thể dùng:
+Useful alert conditions:
 
-- Queue depth hoặc queued bytes vượt 80% capacity liên tục trong một khoảng thời gian.
-- Oldest item age vượt ngưỡng latency của route.
-- Processing p95/p99 tăng liên tục so với baseline.
-- Outstanding demand bằng 0 kéo dài trong khi queue depth hoặc received-but-not-processed tăng.
-- Overflow/drop counter tăng khác 0 trong cửa sổ cảnh báo.
-- Consumer lag tăng liên tục và không giảm sau khi tải nguồn hạ.
-- Direct memory/RSS tiến gần container limit cùng với in-flight bytes tăng.
-- Active stream hoặc connection vượt quota đã đặt.
+- Queue depth or queued bytes exceeding 80% of capacity continuously over an interval.
+- Oldest item age exceeding the route's latency threshold.
+- Processing p95/p99 steadily rising above baseline.
+- Outstanding demand staying at 0 while queue depth or received-but-not-processed grows.
+- Overflow/drop counter greater than 0 within the alert window.
+- Consumer lag growing continuously and failing to drain after source load subsides.
+- Direct memory/RSS approaching container limits alongside rising in-flight bytes.
+- Active streams or connections exceeding configured quotas.
 
-Ví dụ PromQL với metric tùy chỉnh:
+Example PromQL queries using custom metrics:
 
 ```promql
 app_rsocket_buffer_depth / app_rsocket_buffer_capacity > 0.8
@@ -424,93 +424,93 @@ increase(app_rsocket_buffer_overflow_total[5m]) > 0
 app_rsocket_oldest_item_age_seconds > 2
 ```
 
-Các biểu thức chỉ minh họa; cần thêm label filter, `for` duration, xử lý capacity bằng 0 và ngưỡng riêng theo route. Không cảnh báo chỉ vì demand bằng 0: đó có thể là trạng thái idle bình thường nếu không có dữ liệu chờ.
+These expressions are illustrative; add label filters, `for` durations, zero-capacity guards, and route-specific thresholds. Do not alert merely because demand is 0: that can be a normal idle state when no data is waiting.
 
-## 14. Đọc các mẫu dấu hiệu
+## 14. Interpreting Signal Patterns
 
-| Quan sát | Diễn giải có thể | Kiểm tra tiếp |
+| Observation | Possible Interpretation | Next Check |
 |---|---|---|
-| Demand thấp, queue tăng, oldest age tăng | Consumer không yêu cầu thêm hoặc pipeline bị nghẽn | Processing latency, thread, downstream và cancellation |
-| Demand thấp, queue bằng 0, producer không có dữ liệu | Hệ thống idle hoặc nguồn chưa phát | Source rate và lịch tạo dữ liệu |
-| Demand cao, emitted thấp | Producer/source chậm hoặc không có dữ liệu | Source health, database, scheduler |
-| Emitted/received cao, processed thấp | Consumer chậm hoặc queue trung gian đang tích lũy | Queue bytes, processing time, concurrency |
-| Queue thấp nhưng processing p99 cao | Consumer xử lý từng payload lâu; backlog có thể chưa hình thành | CPU, blocking I/O, lock, downstream latency |
-| Queue và memory cùng tăng | Backpressure không xuyên suốt hoặc buffer không giới hạn | Operator prefetch, source không pause, payload size |
-| Heap ổn định, direct memory/RSS cao | Netty/native buffer hoặc allocator pool | BufferPoolMXBean, allocator metrics, nhiều chu kỳ tải |
-| Chỉ một hướng channel bị nghẽn | Consumer của hướng đó chậm | Tách metrics theo `direction` |
-| Overflow tăng nhưng latency vẫn thấp | Buffer đang drop/reject để bảo vệ hệ thống | Drop policy, business impact và source rate |
-| Demand cao và queue thấp nhưng timeout tăng | Vấn đề có thể nằm ở network hoặc handler downstream | Transport latency, request timer, trace |
+| Low demand, rising queue, rising oldest age | Consumer is not requesting more or pipeline is blocked | Processing latency, threads, downstream, and cancellation |
+| Low demand, queue at 0, producer has no data | System is idle or source has not emitted | Source rate and data generation schedule |
+| High demand, low emitted | Producer/source is slow or has no data | Source health, database, scheduler |
+| High emitted/received, low processed | Slow consumer or intermediate queue accumulating | Queue bytes, processing time, concurrency |
+| Low queue but high processing p99 | Consumer takes long per payload; backlog may not have formed yet | CPU, blocking I/O, locks, downstream latency |
+| Queue and memory rising together | Backpressure not end-to-end or unbounded buffer | Operator prefetch, unpausable source, payload size |
+| Stable heap, high direct memory/RSS | Netty/native buffers or allocator pool | BufferPoolMXBean, allocator metrics, multiple load cycles |
+| Only one channel direction congested | Consumer for that direction is slow | Split metrics by `direction` |
+| Rising overflow while latency stays low | Buffer is dropping/rejecting to protect the system | Drop policy, business impact, and source rate |
+| High demand and low queue but rising timeouts | Issue may be in network or downstream handler | Transport latency, request timers, traces |
 
-Đừng kết luận “backpressure hoạt động tốt” chỉ vì queue thấp. Có thể consumer đã ngừng cấp demand và hệ thống đang không xử lý dữ liệu. Luôn đối chiếu throughput/processed rate với input rate và SLO.
+Do not conclude “backpressure is working well” simply because the queue is low. The consumer might have stopped granting demand and the system could be stalled. Always cross-check throughput/processed rate against input rate and SLO.
 
-## 15. Tracing và log có cấu trúc
+## 15. Tracing and Structured Logs
 
-Metric cho biết xu hướng tổng thể; trace/log giúp tìm một request hoặc stream cụ thể. Các trường hữu ích:
+Metrics show aggregate trends; traces and logs help locate a specific request or stream. Useful fields:
 
-- Route và interaction type.
-- Direction của payload.
-- Transport và service peer.
-- Correlation ID hoặc trace ID đã được bảo vệ.
-- Payload size theo bucket, không ghi payload nhạy cảm.
-- Queue wait, processing duration và outcome.
+- Route and interaction type.
+- Payload direction.
+- Transport and service peer.
+- Protected correlation ID or trace ID.
+- Bucketed payload size, without logging sensitive payloads.
+- Queue wait, processing duration, and outcome.
 - Cancel/error/overflow reason.
 
-Với stream dài hạn, không nhất thiết giữ một span duy nhất mở hàng giờ. Có thể tạo span cho thời điểm mở stream, dùng metric cho throughput/lifetime và tạo span/event theo batch hoặc thao tác quan trọng. Sampling cần giới hạn để không biến mỗi payload thành một trace quá tốn kém.
+For long-lived streams, you do not need to keep a single span open for hours. You can create a span when opening the stream, rely on metrics for throughput/lifetime, and emit spans/events per batch or major operation. Sampling must be bounded so every payload does not generate an expensive trace.
 
-Không log resume token, access token, secret hoặc raw metadata có thể chứa credential. Khi cần chẩn đoán một stream, dùng ID đã làm mờ và lưu trong log có retention phù hợp, không biến nó thành metric label.
+Do not log resume tokens, access tokens, secrets, or raw metadata that may hold credentials. When diagnosing a specific stream, use an obfuscated ID stored in logs with appropriate retention rather than turning it into a metric label.
 
-## 16. Quy trình xử lý bên nhận chậm
+## 16. Slow Consumer Remediation Runbook
 
-Khi cảnh báo xuất hiện, thực hiện theo trình tự:
+When an alert fires, follow this sequence:
 
-1. **Xác định phạm vi:** route, interaction, direction, client/tenant group và thời điểm bắt đầu.
-2. **Kiểm tra throughput:** so sánh payload received với processed, không chỉ nhìn request rate.
-3. **Kiểm tra demand:** consumer có đang cấp demand không, demand có bằng 0 kéo dài không?
-4. **Tìm queue:** xác định queue nào tăng; xem depth, bytes, capacity và oldest age.
-5. **Kiểm tra xử lý:** xem processing p95/p99, CPU, thread, blocking call và downstream dependency.
-6. **Kiểm tra bộ nhớ:** heap, direct memory, RSS, GC, in-flight payload và replay buffer.
-7. **Giảm áp lực:** giới hạn concurrency, giảm producer rate, tạm dừng nguồn nếu có thể hoặc load shed theo policy.
-8. **Bảo toàn dữ liệu:** với command quan trọng, reject rõ ràng hoặc ghi bền vững; không drop âm thầm.
-9. **Khôi phục:** kiểm tra queue có giảm và oldest age có trở lại SLO sau khi tải hạ.
-10. **Ghi nhận nguyên nhân:** cập nhật capacity, prefetch, buffer limit, source rate hoặc downstream sizing dựa trên số liệu.
+1. **Identify scope:** route, interaction, direction, client/tenant group, and start time.
+2. **Check throughput:** compare payloads received against payloads processed, not just request rate.
+3. **Check demand:** is the consumer granting demand, or has demand stayed at 0?
+4. **Locate the queue:** identify which queue is growing; inspect depth, bytes, capacity, and oldest age.
+5. **Inspect processing:** check processing p95/p99, CPU, threads, blocking calls, and downstream dependencies.
+6. **Inspect memory:** heap, direct memory, RSS, GC, in-flight payloads, and replay buffers.
+7. **Relieve pressure:** cap concurrency, throttle producer rate, pause the source if possible, or shed load per policy.
+8. **Preserve critical data:** for important commands, reject explicitly or persist durably; do not drop silently.
+9. **Verify recovery:** confirm queues drain and oldest age returns within SLO after load subsides.
+10. **Record root cause:** adjust capacity, prefetch, buffer limits, source rate, or downstream sizing based on measurements.
 
-Không tăng buffer ngay khi thấy overflow mà chưa tính memory budget. Tăng capacity có thể trì hoãn lỗi nhưng làm payload chờ lâu hơn và tăng heap/direct memory. Nếu consumer xử lý lâu dài chậm hơn producer, cần giảm nguồn, tăng năng lực consumer hoặc thay đổi semantics dữ liệu.
+Do not immediately enlarge buffers upon seeing overflow without calculating your memory budget. Increasing capacity can delay failures while increasing payload wait times and heap/direct memory usage. If the consumer is persistently slower than the producer, throttle the source, scale consumer capacity, or adjust data semantics.
 
-## 17. Kiểm thử observability
+## 17. Testing Observability
 
-Một bộ kiểm thử tốt cần chứng minh metric thay đổi đúng khi điều kiện tải thay đổi:
+A solid test suite must prove metrics change accurately as load conditions change:
 
-1. Consumer nhanh: demand, emitted và processed tăng tương ứng; queue ổn định.
-2. Consumer chậm: processing latency tăng, demand giảm hoặc buffer tăng tùy source.
-3. Source demand-aware: producer không phát vượt demand; queue không tăng vô hạn.
-4. Source không pause: bounded buffer tăng đến capacity rồi overflow/drop theo policy.
-5. Cancel stream: active stream và in-flight gauge giảm; tài nguyên được giải phóng.
-6. Request-channel: metric của hai hướng thay đổi độc lập khi làm chậm từng consumer.
-7. Payload lớn: queued bytes và direct/heap memory phản ánh kích thước dữ liệu tốt hơn queue depth đơn thuần.
-8. Nhiều stream: metric label không tạo cardinality theo stream/client ID.
-9. Dependency chậm: processing timer và queue age chỉ ra đúng downstream bị nghẽn.
-10. Sau khi tải dừng: queue depth/bytes về 0 hoặc mức nền; allocator memory có thể giữ pool nhưng không tăng vô hạn qua nhiều chu kỳ.
+1. Fast consumer: demand, emitted, and processed rise in sync; queue remains steady.
+2. Slow consumer: processing latency rises, and demand drops or buffer grows depending on the source.
+3. Demand-aware source: producer does not emit beyond demand; queue does not grow unboundedly.
+4. Unpausable source: bounded buffer grows to capacity and overflows/drops per policy.
+5. Stream cancellation: active stream and in-flight gauges decrement; resources are released.
+6. Request-channel: metrics for the two directions change independently when slowing each consumer.
+7. Large payloads: queued bytes and direct/heap memory reflect data size better than queue depth alone.
+8. Multiple streams: metric labels do not create cardinality per stream/client ID.
+9. Slow dependency: processing timer and queue age pinpoint the congested downstream service.
+10. After load stops: queue depth/bytes return to 0 or baseline; allocator memory may remain pooled without growing indefinitely over multiple cycles.
 
-Có thể dùng `StepVerifier` để kiểm tra demand ở tầng Reactor và integration test RSocket client/server để xác minh hành vi stream thực tế. Khi kiểm tra frame `REQUEST_N`, bật protocol logging có chọn lọc trong môi trường test; không dựa vào `doOnRequest` để khẳng định chính xác số frame trên wire.
+You can use `StepVerifier` to verify Reactor-layer demand and RSocket client/server integration tests to validate actual stream behavior. When inspecting `REQUEST_N` frames, enable selective protocol logging in test environments; do not rely on `doOnRequest` to assert exact wire frame counts.
 
-## 18. Checklist triển khai
+## 18. Implementation Checklist
 
-- [ ] Mỗi route/interaction quan trọng có counter received và processed.
-- [ ] Demand được đo tại ranh giới publisher phù hợp và ghi rõ ý nghĩa.
-- [ ] Request-channel có metric tách theo hai hướng.
-- [ ] Queue có giới hạn và metric depth/capacity.
-- [ ] Payload có giới hạn kích thước; queue theo dõi cả byte.
-- [ ] Có oldest item age hoặc queue wait histogram.
-- [ ] Processing latency có p95/p99.
-- [ ] Có counter overflow/drop/reject/cancel/error.
-- [ ] Có heap, direct memory, RSS và GC metrics.
-- [ ] Label metric có cardinality thấp, không chứa ID/token.
-- [ ] Alert gắn với SLO/capacity, không cảnh báo chỉ vì demand bằng 0.
-- [ ] Có dashboard phân biệt producer chậm, consumer chậm và network chậm.
-- [ ] Có test consumer chậm, source nhanh, cancellation và hai chiều channel.
+- [ ] Every critical route/interaction has received and processed counters.
+- [ ] Demand is measured at an appropriate publisher boundary with its meaning documented.
+- [ ] Request-channel has metrics separated by both directions.
+- [ ] Queues are bounded and have depth/capacity metrics.
+- [ ] Payloads have size limits; queues track bytes as well.
+- [ ] Oldest item age or a queue-wait histogram is present.
+- [ ] Processing latency tracks p95/p99.
+- [ ] Counters exist for overflow/drop/reject/cancel/error.
+- [ ] Heap, direct memory, RSS, and GC metrics are collected.
+- [ ] Metric labels have low cardinality and contain no IDs/tokens.
+- [ ] Alerts are tied to SLO/capacity and do not fire solely on demand == 0.
+- [ ] Dashboards distinguish slow producers, slow consumers, and slow networks.
+- [ ] Tests cover slow consumers, fast sources, cancellations, and bidirectional channels.
 
-## 19. Kết luận
+## 19. Conclusion
 
-Theo dõi bên nhận chậm cần kết hợp demand, queue, consumer lag, processing latency và bộ nhớ. Demand cho biết consumer cho phép producer phát bao nhiêu payload; queue depth/bytes cho biết dữ liệu đang chờ; oldest item age và processing histogram cho biết tác động đến latency. Với request-channel, phải tách hai hướng vì client và server là consumer khác nhau ở mỗi chiều.
+Monitoring slow consumers requires combining demand, queues, consumer lag, processing latency, and memory. Demand reveals how many payloads the consumer permits the producer to emit; queue depth/bytes show waiting data; oldest item age and processing histograms show latency impact. For request-channel, the two directions must be separated because client and server act as different consumers in each direction.
 
-Hãy instrument tại ranh giới có ý nghĩa, ghi rõ metric phản ánh publisher hay queue nào, đặt buffer có giới hạn và theo dõi cả heap lẫn direct memory. Khi có dấu hiệu nghẽn, đối chiếu input rate, processed rate, outstanding demand, queue age và dependency latency trước khi tăng buffer hoặc concurrency. Observability tốt không chỉ phát hiện queue tăng; nó phải chỉ ra producer, consumer, hướng dữ liệu và tài nguyên đang tạo ra nút thắt.
+Instrument at meaningful boundaries, document which publisher or queue each metric reflects, enforce bounded buffers, and watch both heap and direct memory. When congestion signs appear, compare input rate, processed rate, outstanding demand, queue age, and dependency latency before increasing buffers or concurrency. Good observability does more than detect growing queues—it pinpoints the producer, consumer, data direction, and resource creating the bottleneck.

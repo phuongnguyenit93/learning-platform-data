@@ -1,25 +1,25 @@
-# Định tuyến theo trọng số, người dùng, tenant hoặc thuộc tính yêu cầu
+# Routing by Weight, User, Tenant, or Request Attributes
 
-Canary đưa phiên bản mới tới một phần lưu lượng trước khi mở rộng ra toàn bộ người dùng. Muốn giới hạn đúng phạm vi ảnh hưởng, hệ thống phải quyết định **request nào đi tới phiên bản Stable và request nào đi tới phiên bản Canary**. Quyết định đó có thể dựa trên trọng số traffic, nhóm người dùng, tenant hoặc thuộc tính của request như header, cookie, path và thông tin định danh đã xác thực.
+Canary exposes a new version to a portion of traffic before expanding to all users. To accurately bound the blast radius, the system must decide **which requests go to the Stable version and which requests go to the Canary version**. That decision can be based on traffic weights, user groups, tenants, or request attributes such as headers, cookies, paths, and authenticated identity claims.
 
-Các cách định tuyến này giải quyết những nhu cầu khác nhau. Định tuyến theo trọng số phù hợp để thử nghiệm một tỷ lệ request tổng thể; định tuyến theo user hoặc tenant giữ một nhóm người dùng nhất quán trong suốt quá trình thử nghiệm; định tuyến theo thuộc tính request giúp giới hạn một loại luồng nghiệp vụ hoặc nhóm request cụ thể. Trong thực tế có thể kết hợp chúng, nhưng cần xác định thứ tự ưu tiên, nguồn dữ liệu đáng tin cậy và cách đo kết quả.
+These routing methods address different needs. Weighted routing fits testing a share of overall requests; user- or tenant-based routing keeps a group consistent throughout the experiment; request-attribute routing isolates a specific business flow or request class. In practice, they can be combined, provided precedence order, trustworthy data sources, and measurement methods are clearly defined.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt weighted routing, user/tenant cohort và routing theo thuộc tính request.
-2. Tính trọng số backend và hiểu vì sao tỷ lệ thực tế chỉ xấp xỉ tỷ lệ cấu hình.
-3. Thiết kế cohort ổn định cho user hoặc tenant, tránh người dùng liên tục đổi phiên bản.
-4. Định tuyến theo header, cookie, path, method hoặc claim đã xác thực bằng Gateway/API gateway hoặc service mesh.
-5. Cấu hình ví dụ Canary bằng Kubernetes Gateway API và Istio.
-6. Bảo vệ routing metadata khỏi giả mạo, theo dõi kết quả theo phiên bản và rollback khi tiêu chí không đạt.
+1. Distinguish weighted routing, user/tenant cohorts, and request-attribute routing.
+2. Calculate backend weights and explain why actual ratios only approximate configured ratios.
+3. Design stable cohorts for users or tenants, preventing users from constantly flipping versions.
+4. Route by header, cookie, path, method, or verified claim using a Gateway/API gateway or service mesh.
+5. Configure Canary examples using Kubernetes Gateway API and Istio.
+6. Protect routing metadata from spoofing, track version-segmented outcomes, and roll back when criteria fail.
 
-## 1. Ba cách xác định request được vào Canary
+## 1. Three ways to decide which requests enter Canary
 
-### 1.1. Định tuyến theo trọng số (weighted routing)
+### 1.1. Weighted routing
 
-Router chia request giữa Stable và Canary theo tỷ lệ cấu hình. Ví dụ:
+The router splits requests between Stable and Canary according to configured ratios. For example:
 
 ```text
                   95% ┌────────────> Stable (v1)
@@ -27,18 +27,18 @@ Client ──> Router ────┤
                    5% └────────────> Canary (v2)
 ```
 
-Nếu tổng trọng số là 100, cấu hình 95/5 biểu thị tỷ lệ mục tiêu 95% request tới Stable và 5% tới Canary. Tỷ lệ này thường được thực hiện bằng cơ chế chọn backend ở tầng proxy hoặc load balancer. Nó không có nghĩa chính xác 5 trong mỗi 100 request liên tiếp sẽ vào Canary.
+If total weight is 100, a 95/5 configuration expresses a target ratio of 95% of requests to Stable and 5% to Canary. This ratio is typically enforced via backend selection at the proxy or load balancer layer. It does not mean exactly 5 out of every 100 consecutive requests will hit Canary.
 
-Weighted routing phù hợp khi:
+Weighted routing works well when:
 
-- Có lượng request đủ lớn để quan sát thống kê.
-- Muốn tăng dần mức phơi bày như 1%, 5%, 10%, 25%, 50% rồi 100%.
-- Request tương đối độc lập và việc một người dùng gặp hai phiên bản không gây lỗi trải nghiệm.
-- Metrics có thể phân biệt phiên bản và so sánh với baseline.
+- Request volume is large enough for statistical observation.
+- You want to step up exposure gradually, such as 1%, 5%, 10%, 25%, 50%, then 100%.
+- Requests are relatively independent and a user encountering both versions does not break the experience.
+- Metrics can separate versions and compare against baseline.
 
-### 1.2. Định tuyến theo user hoặc tenant
+### 1.2. User- or tenant-based routing
 
-Router xác định danh tính người dùng hoặc tenant rồi đưa toàn bộ request của cùng một nhóm vào một phiên bản trong thời gian thử nghiệm. Ví dụ, một danh sách tenant thí điểm luôn vào Canary, các tenant còn lại vào Stable.
+The router identifies the user or tenant and sends all requests from that group to one version for the duration of the experiment. For example, a list of pilot tenants always goes to Canary while remaining tenants go to Stable.
 
 ```text
 Tenant pilot-01 ───────────────> Canary (v2)
@@ -47,95 +47,95 @@ Tenant standard-03 ────────────> Stable (v1)
 Tenant standard-04 ────────────> Stable (v1)
 ```
 
-Ưu điểm là người dùng/tenant có trải nghiệm nhất quán giữa nhiều request, dễ thu thập phản hồi và kiểm tra nghiệp vụ xuyên suốt. Đổi lại, một tenant lớn có thể tạo phần lớn traffic Canary dù chỉ chiếm một mục trong danh sách; cần đánh giá quy mô, mức độ quan trọng và khả năng cô lập dữ liệu của từng tenant.
+The advantage is a consistent experience across multiple requests, making feedback collection and end-to-end business checks easier. Conversely, one large tenant can generate most of the Canary traffic despite being a single entry on the list; evaluate each tenant's scale, criticality, and data isolation.
 
-### 1.3. Định tuyến theo thuộc tính request
+### 1.3. Request-attribute routing
 
-Router xét đặc điểm của request để chọn backend, ví dụ:
+The router inspects request properties to select a backend, for example:
 
-- Header như `x-release-cohort`, `x-client-version` hoặc loại thiết bị.
-- Cookie hoặc session đã được xác thực.
-- Path như `/v2/preview/*`, method hoặc loại API.
-- Claim trong token đã được xác minh, ví dụ tenant tier hoặc nhóm thử nghiệm.
-- Vùng địa lý, region hoặc metadata do gateway đáng tin cậy bổ sung.
+- Headers such as `x-release-cohort`, `x-client-version`, or device type.
+- Authenticated cookies or sessions.
+- Paths like `/v2/preview/*`, HTTP methods, or API types.
+- Claims in a verified token, such as tenant tier or experiment group.
+- Geographic region or metadata added by a trusted gateway.
 
-Ví dụ, chỉ request đọc báo cáo của nhóm thử nghiệm được đưa tới Canary, trong khi request thanh toán vẫn ở Stable. Cách này cho phép thử nghiệm hẹp theo chức năng, nhưng đòi hỏi hiểu rõ dependency giữa các API. Một luồng nghiệp vụ có thể gọi nhiều endpoint; nếu mỗi endpoint chọn phiên bản độc lập, các bước trong cùng một giao dịch có thể đi vào hai phiên bản không tương thích.
+For instance, only report-reading requests from a test group go to Canary, while payment requests stay on Stable. This enables narrow feature testing, but requires understanding inter-API dependencies. A business flow may call multiple endpoints; if each endpoint picks its version independently, steps within the same transaction could hit two incompatible versions.
 
-### 1.4. So sánh nhanh
+### 1.4. Quick comparison
 
-| Cách định tuyến | Đơn vị được phân nhóm | Điểm mạnh | Rủi ro/cần lưu ý |
+| Routing method | Assignment unit | Strengths | Risks / considerations |
 | --- | --- | --- | --- |
-| Theo trọng số | Request hoặc connection tùy router | Tăng traffic theo tỷ lệ, dễ tự động hóa | Tỷ lệ quan sát là xấp xỉ; một user có thể gặp cả hai phiên bản |
-| Theo user | Người dùng đã xác thực | Giữ trải nghiệm nhất quán cho một user | Cần định danh tin cậy, xử lý user đăng nhập nhiều thiết bị |
-| Theo tenant | Tổ chức/khách hàng | Phù hợp thử nghiệm B2B và cô lập nhóm khách hàng | Tenant có quy mô rất khác nhau; phải tránh chia cắt một tenant |
-| Theo thuộc tính request | Loại request/luồng nghiệp vụ | Kiểm tra một tính năng hoặc endpoint cụ thể | Có thể làm luồng nghiệp vụ bị trộn phiên bản |
+| By weight | Request or connection depending on router | Percentage-based ramp-up, easy to automate | Observed ratio is approximate; one user may hit both versions |
+| By user | Authenticated user | Consistent experience for one user | Needs trusted identity; handle multi-device logins |
+| By tenant | Organization/customer | Fits B2B trials and isolates customer groups | Tenants vary widely in size; avoid splitting a single tenant |
+| By request attribute | Request class / business flow | Tests a specific feature or endpoint | Can cause mixed versions mid-workflow |
 
-## 2. Weighted routing và cách tính tỷ lệ
+## 2. Weighted routing and ratio calculation
 
-### 2.1. Trọng số là tỷ lệ tương đối
+### 2.1. Weights are relative proportions
 
-Giả sử router có hai backend với trọng số:
+Suppose a router has two backends with weights:
 
-| Backend | Weight | Tỷ lệ mục tiêu |
+| Backend | Weight | Target ratio |
 | --- | ---: | ---: |
 | Stable | 95 | 95% |
 | Canary | 5 | 5% |
 
-Tổng weight là 100, vì vậy tỷ lệ mục tiêu của Canary là:
+Total weight is 100, so Canary's target share is:
 
 \[
 P(\text{Canary}) = \frac{5}{95+5} = 0.05 = 5\%
 \]
 
-Trọng số có thể không cần cộng đúng 100. Cấu hình Stable 19 và Canary 1 cũng biểu thị tỷ lệ mục tiêu 95/5 vì tỷ lệ tương đối là 19:1. Một số công cụ hiển thị phần trăm, một số cấu hình weight nguyên; hãy đọc đúng ngữ nghĩa của router đang sử dụng.
+Weights do not have to sum to 100. Stable 19 and Canary 1 also expresses a 95/5 target ratio because the relative proportion is 19:1. Some tools display percentages while others take integer weights; verify the exact semantics of your router.
 
-### 2.2. Tỷ lệ thực tế không phải cam kết tuyệt đối
+### 2.2. Actual ratio is not an absolute guarantee
 
-Nếu có 100 request độc lập và router chọn backend ngẫu nhiên theo xác suất 5%, số request Canary kỳ vọng là 5, nhưng số thực tế có thể là 2, 7 hoặc một giá trị khác. Với số lượng request lớn, tỷ lệ thường tiến gần trọng số cấu hình; với traffic thấp, dao động tương đối lớn.
+With 100 independent requests and a router picking backends randomly at 5% probability, the expected Canary count is 5, but the actual count could be 2, 7, or something else. At high request volumes, the ratio tends toward the configured weight; at low traffic, relative fluctuations are larger.
 
-Ngoài số lượng request, kết quả còn bị ảnh hưởng bởi:
+Beyond sample size, results are also affected by:
 
-- **Connection reuse:** một kết nối keep-alive có thể gửi nhiều request tới cùng backend nếu router chọn backend ở lúc tạo connection.
-- **Session affinity:** cookie hoặc source IP có thể giữ một nhóm request trên cùng backend.
-- **Long-lived connection:** WebSocket, gRPC stream hoặc kết nối TCP dài hạn không được phân phối lại cho mỗi message.
-- **Retry:** proxy có thể retry request sang backend khác sau lỗi; metrics cần phân biệt request thử đầu tiên và lần retry.
-- **Tải không đồng đều:** 5% request có thể tiêu thụ 30% CPU nếu chúng thuộc luồng tính toán nặng.
-- **Nhiều router/lớp proxy:** mỗi lớp có thể áp dụng một thuật toán khác nhau.
+- **Connection reuse:** a keep-alive connection may send many requests to the same backend if the router selects backends on connection creation.
+- **Session affinity:** cookies or source IPs may pin a set of requests to the same backend.
+- **Long-lived connections:** WebSockets, gRPC streams, or persistent TCP connections are not redistributed per message.
+- **Retries:** proxies may retry failed requests on another backend; metrics must separate initial attempts from retries.
+- **Uneven load:** 5% of requests can consume 30% of CPU if they trigger heavy computation.
+- **Multiple routers/proxy hops:** each layer may apply a different algorithm.
 
-Do đó, phải đo cả tỷ lệ request, số user/tenant tiếp xúc và tài nguyên backend. Đừng kết luận Canary chỉ nhận 5% tải vì cấu hình weight là 5%.
+Therefore, measure request ratios, exposed users/tenants, and backend resources together. Do not assume Canary takes only 5% of load just because its weight is 5.
 
-### 2.3. Các nấc tăng traffic
+### 2.3. Traffic ramp-up steps
 
-Một kế hoạch minh họa có thể là:
+An illustrative plan might look like:
 
-| Giai đoạn | Stable | Canary | Mục đích |
+| Stage | Stable | Canary | Purpose |
 | --- | ---: | ---: | --- |
-| Baseline | 100% | 0% | Thu thập đường cơ sở và xác minh routing |
-| Thử nghiệm đầu | 99% | 1% | Kiểm tra lỗi nghiêm trọng với phạm vi nhỏ |
-| Mở rộng 1 | 95% | 5% | Thu thập đủ request ban đầu |
-| Mở rộng 2 | 90% | 10% | Kiểm tra dưới tải lớn hơn |
-| Mở rộng 3 | 75% | 25% | Xác minh hành vi và capacity |
-| Mở rộng 4 | 50% | 50% | So sánh hai phiên bản trong điều kiện gần cân bằng |
-| Hoàn tất | 0% | 100% | Promote Canary thành phiên bản phục vụ chính |
+| Baseline | 100% | 0% | Collect baseline and verify routing |
+| Initial trial | 99% | 1% | Check critical errors with narrow scope |
+| Expansion 1 | 95% | 5% | Gather sufficient initial requests |
+| Expansion 2 | 90% | 10% | Validate under higher load |
+| Expansion 3 | 75% | 25% | Verify behavior and capacity |
+| Expansion 4 | 50% | 50% | Compare both versions under near-balanced load |
+| Completion | 0% | 100% | Promote Canary to primary serving version |
 
-Đây là ví dụ, không phải lịch cố định. Mỗi nấc cần thời gian quan sát, số request tối thiểu và gate đã thống nhất. Không tăng tỷ lệ chỉ vì đã hết một khoảng thời gian nếu chưa đủ dữ liệu hoặc còn cảnh báo.
+This is an example, not a rigid schedule. Each step requires an observation window, minimum requests, and agreed gates. Do not ramp up simply because time elapsed if data is insufficient or alerts remain active.
 
-## 3. Cohort ổn định theo user và tenant
+## 3. Stable cohorts by user and tenant
 
-### 3.1. Vì sao cần cohort ổn định?
+### 3.1. Why are stable cohorts needed?
 
-Nếu router chọn backend ngẫu nhiên ở mỗi request, cùng một user có thể nhận trang mới ở request đầu nhưng API cũ ở request tiếp theo. Điều đó có thể gây lỗi khi:
+If a router chooses a backend randomly on every request, the same user might receive a new page on the first request and an old API on the next. That can cause failures when:
 
-- Response của phiên bản mới có cấu trúc khác phiên bản cũ.
-- Session hoặc cache được lưu theo định dạng riêng của phiên bản.
-- Một quy trình nhiều bước yêu cầu cùng một logic nghiệp vụ.
-- User đang thực hiện giao dịch dài hoặc tải nhiều tài nguyên liên quan.
+- The new version's response structure differs from the old version.
+- Sessions or caches are stored in version-specific formats.
+- A multi-step workflow requires consistent business logic.
+- A user executes a long transaction or loads multiple linked assets.
 
-Với định tuyến theo user/tenant, router nên giữ một định danh trong cùng cohort trong suốt thời gian rollout. Khi tỷ lệ Canary thay đổi, cohort đã chọn cần có quy tắc rõ ràng: giữ nguyên cho đến khi rollout kết thúc, hay tính lại theo release ID. Tránh thay đổi mapping liên tục khiến user nhảy qua lại giữa các phiên bản.
+With user/tenant routing, the router should keep an identifier in the same cohort throughout the rollout. When the Canary percentage changes, previously assigned cohorts need clear rules: stay fixed until rollout ends, or recompute by release ID. Avoid constantly shifting mappings that bounce users back and forth between versions.
 
-### 3.2. Hash định danh để phân nhóm ổn định
+### 3.2. Hashing identifiers for stable assignment
 
-Một cách thường dùng là hash định danh đã xác thực cùng release ID, sau đó lấy modulo 100:
+A common approach hashes an authenticated identifier with the release ID, then takes modulo 100:
 
 ```text
 bucket = hash(release_id + ":" + tenant_id + ":" + user_id) mod 100
@@ -146,101 +146,101 @@ else:
     route to Stable
 ```
 
-Ví dụ với `canary_percent = 5`, các bucket từ 0 đến 4 vào Canary. Khi cùng `release_id`, `tenant_id` và `user_id`, kết quả ổn định giữa các request. Dùng hash ổn định và có phân bố tốt; không dùng hàm hash ngẫu nhiên thay đổi theo process restart.
+For example, with `canary_percent = 5`, buckets 0 through 4 enter Canary. Given the same `release_id`, `tenant_id`, and `user_id`, the outcome remains stable across requests. Use a deterministic hash with uniform distribution; never use a randomized hash that changes on process restarts.
 
-Việc đưa `release_id` vào phép hash giúp mỗi đợt phát hành có thể tạo cohort mới. Nếu muốn giữ cohort qua nhiều release, bỏ hoặc quản lý thành phần này theo chính sách. Quyết định cần nhất quán để việc so sánh kết quả không bị nhiễu.
+Including `release_id` in the hash gives each release a fresh cohort. If you want to preserve cohorts across releases, omit or manage this component per policy. Decisions must stay consistent so results are not skewed.
 
-### 3.3. Chọn cấp user hay tenant?
+### 3.3. Choosing user level or tenant level?
 
-- **User-level:** phù hợp khi người dùng có thể độc lập thử tính năng; mỗi user được giữ ở cùng phiên bản. Nếu một tổ chức có nhiều user, một phần user có thể ở Canary và phần còn lại ở Stable.
-- **Tenant-level:** phù hợp khi dữ liệu, cấu hình, workflow hoặc hợp đồng API được quản lý ở cấp khách hàng. Tất cả user trong cùng tenant được giữ ở một phiên bản.
-- **Account/group-level:** có thể dùng khi sản phẩm có nhóm tài khoản, chi nhánh hoặc môi trường con cần được giữ cùng cohort.
+- **User-level:** appropriate when individuals can independently try a feature; each user stays on the same version. Within a multi-user org, some users may see Canary while others see Stable.
+- **Tenant-level:** appropriate when data, configuration, workflows, or API contracts are managed at the customer level. All users in the same tenant stay on one version.
+- **Account/group-level:** usable when products have account groups, branches, or sub-environments that must share a cohort.
 
-Với SaaS B2B, tenant-level thường giảm nguy cơ user trong cùng một tổ chức thấy hành vi khác nhau. Nhưng cần cân nhắc tenant rất lớn: một tenant duy nhất có thể vượt mức tải Canary dự kiến. Có thể chọn tenant thí điểm có quy mô vừa phải hoặc giới hạn thêm số request/feature.
+In B2B SaaS, tenant-level reduces the risk of colleagues in the same organization seeing inconsistent behavior. However, account for very large tenants: a single tenant might exceed expected Canary load. Pick medium-sized pilot tenants or add request/feature caps.
 
-### 3.4. Sticky session không giống cohort ổn định hoàn toàn
+### 3.4. Sticky sessions are not fully equivalent to stable cohorts
 
-Cookie affinity hoặc sticky session thường giữ một client/connection ở backend đã chọn. Nó không nhất thiết tương đương việc phân nhóm theo user/tenant:
+Cookie affinity or sticky sessions usually hold one client/connection to a chosen backend. That does not necessarily equal user/tenant cohorting:
 
-- Một user đăng nhập trên nhiều thiết bị có thể được gán vào các backend khác nhau.
-- Cookie hết hạn hoặc bị xóa có thể làm user đổi phiên bản.
-- Source IP có thể đại diện cho nhiều user sau NAT.
-- Sticky session có thể gây mất cân bằng tải khi một backend nhận nhóm session lớn.
+- A user logged in on multiple devices may land on different backends.
+- Expired or cleared cookies can switch a user's version.
+- Source IP may represent many users behind NAT.
+- Sticky sessions can unbalance load when one backend holds large session clusters.
 
-Nếu mục tiêu là giữ toàn bộ tenant trong cùng phiên bản, cần dùng tenant identity đã xác thực hoặc một cohort mapping đáng tin cậy; không chỉ dựa vào cookie hoặc IP affinity.
+If the goal is keeping an entire tenant on the same version, use authenticated tenant identity or a reliable cohort mapping; do not rely solely on cookies or IP affinity.
 
-## 4. Định tuyến theo thuộc tính request
+## 4. Routing by request attributes
 
-### 4.1. Những thuộc tính thường dùng
+### 4.1. Commonly used attributes
 
-| Thuộc tính | Ví dụ | Ứng dụng |
+| Attribute | Example | Use case |
 | --- | --- | --- |
-| HTTP header | `x-release-cohort: canary` | Nhóm thử nghiệm do gateway gán |
-| Cookie | `release_cohort=canary` | Giữ cohort của trình duyệt sau khi xác thực |
-| JWT claim | `tenant_tier=pilot` | Chọn nhóm khách hàng theo claim đã xác minh |
-| Path | `/preview/*`, `/v2/*` | Chỉ định tuyến một API hoặc tính năng |
-| HTTP method | `GET`, `POST` | Thử nghiệm luồng đọc trước luồng ghi |
-| Query parameter | `?preview=true` | Công cụ kiểm thử nội bộ; không dùng làm cơ chế bảo vệ quyền truy cập |
-| Region/zone | `region=ap-southeast-1` | Thử nghiệm trong một khu vực đã chọn |
-| Client version | `x-client-version` | Giới hạn phiên bản server mới cho client tương thích |
+| HTTP header | `x-release-cohort: canary` | Experiment group stamped by gateway |
+| Cookie | `release_cohort=canary` | Preserve browser cohort after authentication |
+| JWT claim | `tenant_tier=pilot` | Select customer group via verified claim |
+| Path | `/preview/*`, `/v2/*` | Route only a specific API or feature |
+| HTTP method | `GET`, `POST` | Test read flows before write flows |
+| Query parameter | `?preview=true` | Internal testing tool; never use as access control |
+| Region/zone | `region=ap-southeast-1` | Test within a chosen region |
+| Client version | `x-client-version` | Restrict new server version to compatible clients |
 
-Không phải mọi router đều hỗ trợ mọi loại match. Hãy kiểm tra khả năng của Ingress/Gateway, service mesh hoặc cloud load balancer cụ thể trước khi thiết kế chính sách.
+Not every router supports every match type. Verify the capabilities of your specific Ingress/Gateway, service mesh, or cloud load balancer before designing policies.
 
-### 4.2. Thứ tự ưu tiên chính sách
+### 4.2. Policy precedence order
 
-Khi kết hợp nhiều quy tắc, cần xác định thứ tự ưu tiên rõ ràng. Một thứ tự tham khảo:
+When combining multiple rules, establish an explicit precedence order. A reference order:
 
-1. **Quy tắc an toàn/holdback:** request đặc biệt hoặc tenant bị loại khỏi thử nghiệm luôn ở Stable.
-2. **Allowlist có kiểm soát:** tenant/user được phê duyệt cho Canary được định tuyến vào Canary.
-3. **Cohort ổn định:** user/tenant được gán vào cohort bằng hash hoặc mapping đã lưu.
-4. **Weighted default:** các request còn lại được chia theo tỷ lệ toàn cục.
-5. **Fallback:** nếu metadata không hợp lệ hoặc thiếu, định tuyến về Stable theo chính sách an toàn.
+1. **Safety/holdback rules:** special requests or excluded tenants always go to Stable.
+2. **Controlled allowlist:** approved Canary tenants/users route to Canary.
+3. **Stable cohort:** users/tenants assigned via hash or stored mapping.
+4. **Weighted default:** remaining requests split by global ratio.
+5. **Fallback:** if metadata is invalid or missing, route safely to Stable per policy.
 
-Quy tắc cụ thể phụ thuộc sản phẩm. Điều quan trọng là không để một match rộng ghi đè allowlist/holdback hoặc khiến request thiếu identity vô tình vào Canary.
+Specific rules depend on the product. Crucially, never let a broad match override an allowlist/holdback or accidentally send unauthenticated requests to Canary.
 
-### 4.3. Tránh trộn phiên bản trong một luồng nghiệp vụ
+### 4.3. Avoiding mixed versions within a business flow
 
-Giả sử trang checkout gọi ba API: `cart`, `price` và `payment`. Nếu `cart` được định tuyến theo user nhưng `payment` được định tuyến ngẫu nhiên theo trọng số, cùng một giao dịch có thể đi qua hai phiên bản. Nếu hợp đồng giữa chúng thay đổi, lỗi có thể xuất hiện dù từng endpoint riêng lẻ đều khỏe.
+Suppose a checkout page calls three APIs: `cart`, `price`, and `payment`. If `cart` is routed by user while `payment` is routed randomly by weight, a single transaction can traverse two versions. If contracts between them changed, errors can arise even when each individual endpoint looks healthy.
 
-Hãy chọn một trong các cách:
+Choose one of these approaches:
 
-- Giữ cohort ổn định ở cấp user/tenant cho tất cả API thuộc cùng luồng.
-- Gắn release context vào request nội bộ và xác thực context đó giữa các service.
-- Chỉ Canary một luồng độc lập có hợp đồng tương thích.
-- Dùng feature flag để bật logic mới trong cùng phiên bản khi không cần thay đổi backend routing.
+- Maintain stable user/tenant cohorts across all APIs in the flow.
+- Propagate release context on internal requests and validate it across services.
+- Canary only an independent flow with compatible contracts.
+- Use feature flags to toggle new logic inside the same version when backend routing changes are unnecessary.
 
-Không coi routing theo path là đủ để bảo đảm tính nhất quán xuyên service. Cần xem xét toàn bộ dependency graph và cách truyền cohort context.
+Do not assume path-based routing guarantees cross-service consistency. Examine the entire dependency graph and how cohort context propagates.
 
-## 5. Bảo mật routing metadata
+## 5. Securing routing metadata
 
-### 5.1. Không tin header do client tự gửi
+### 5.1. Do not trust client-supplied headers
 
-Header như `x-tenant-id`, `x-user-id` hoặc `x-release-cohort` có thể bị client giả mạo nếu gateway nhận nguyên trạng từ Internet. Nếu router dùng các header này để đưa request tới Canary hoặc mở tính năng thử nghiệm, người dùng có thể tự chọn cohort hoặc truy cập luồng chưa được phép.
+Headers like `x-tenant-id`, `x-user-id`, or `x-release-cohort` can be spoofed by clients if the gateway forwards them unmodified from the Internet. If routers use these headers to direct requests to Canary or unlock preview features, users can self-assign cohorts or access unauthorized flows.
 
-Thực hành an toàn:
+Safe practices:
 
-- Gateway biên xóa các header nội bộ do client gửi vào trước khi xác thực.
-- Sau khi xác minh token/session, gateway tạo lại metadata từ identity đã xác thực.
-- Chỉ cho phép backend nhận routing metadata từ gateway hoặc proxy tin cậy.
-- Dùng mTLS, network policy hoặc cơ chế xác thực service-to-service phù hợp.
-- Không dùng cohort assignment để thay thế authorization. User vào Canary vẫn phải qua kiểm tra quyền nghiệp vụ như bình thường.
-- Nếu metadata thiếu, sai định dạng hoặc không xác thực được, áp dụng fallback an toàn, thường là Stable hoặc từ chối request tùy chính sách.
+- Edge gateways strip incoming internal headers sent by clients prior to authentication.
+- After verifying tokens/sessions, the gateway regenerates metadata from authenticated identity.
+- Backends accept routing metadata only from trusted gateways or proxies.
+- Use mTLS, network policies, or appropriate service-to-service authentication.
+- Never replace authorization with cohort assignment. Canary users must still pass standard business permission checks.
+- If metadata is missing, malformed, or unverified, apply a safe fallback—typically Stable or rejecting the request per policy.
 
-### 5.2. JWT claim và tenant identity
+### 5.2. JWT claims and tenant identity
 
-Nếu dùng JWT claim, cần xác minh chữ ký, issuer, audience, thời hạn và các claim liên quan trước khi routing. Không đọc một chuỗi `tenant_id` từ header tùy ý rồi xem đó là danh tính thật. Với multi-tenant, backend vẫn phải kiểm tra user có quyền truy cập tenant được yêu cầu; việc route tới Canary không xác thực quyền truy cập dữ liệu.
+When using JWT claims, verify signature, issuer, audience, expiration, and relevant claims before routing. Never read an arbitrary `tenant_id` header string as true identity. In multi-tenant systems, backends must still verify the user is authorized for the requested tenant; routing to Canary does not authorize data access.
 
-### 5.3. Quyền riêng tư và dữ liệu quan sát
+### 5.3. Privacy and observability data
 
-Không đưa email, số điện thoại, tên hoặc ID cá nhân thô vào metric label. User ID và tenant ID có thể tạo cardinality rất cao, làm tăng chi phí telemetry và lộ dữ liệu. Nên dùng các chiều phân nhóm có giới hạn như `version`, `cohort`, `region`, `tenant_tier` hoặc `route_policy`. Nếu cần điều tra một request cụ thể, dùng trace/request ID có kiểm soát truy cập và chính sách retention.
+Do not put emails, phone numbers, names, or raw personal IDs into metric labels. User IDs and tenant IDs can create extreme cardinality, raising telemetry costs and exposing data. Use bounded grouping dimensions like `version`, `cohort`, `region`, `tenant_tier`, or `route_policy`. To investigate a specific request, use traces/request IDs with appropriate access control and retention policies.
 
-## 6. Ví dụ triển khai trên Kubernetes
+## 6. Deployment examples on Kubernetes
 
-Kubernetes Service tiêu chuẩn chọn endpoint theo label selector. Nó không cung cấp sẵn tỷ lệ phần trăm request giữa hai phiên bản và cũng không match header, cookie hoặc JWT claim. Để định tuyến Canary, cần một thành phần L7 hỗ trợ như Gateway API implementation, Ingress controller, service mesh hoặc cloud load balancer.
+A standard Kubernetes Service selects endpoints by label selector. It does not natively split request percentages between two versions or match headers, cookies, or JWT claims. To route Canary traffic, you need an L7-capable component such as a Gateway API implementation, Ingress controller, service mesh, or cloud load balancer.
 
-### 6.1. Chuẩn bị Stable và Canary Service
+### 6.1. Preparing Stable and Canary Services
 
-Hai Deployment có thể gắn nhãn phiên bản riêng:
+Two Deployments can carry distinct version labels:
 
 ```yaml
 apiVersion: apps/v1
@@ -292,7 +292,7 @@ spec:
               containerPort: 8080
 ```
 
-Tạo Service riêng cho từng phiên bản:
+Create a separate Service for each version:
 
 ```yaml
 apiVersion: v1
@@ -324,11 +324,11 @@ spec:
       targetPort: http
 ```
 
-Hai selector phải tách biệt để mỗi Service chỉ chọn đúng phiên bản. Không cấu hình một Service chung chọn cả hai label nếu router cần phân phối theo trọng số ở tầng L7.
+The two selectors must remain distinct so each Service targets only its version. Do not configure a shared Service selecting both labels if the router needs L7 weighted distribution.
 
-### 6.2. Weighted routing bằng Kubernetes Gateway API
+### 6.2. Weighted routing with Kubernetes Gateway API
 
-Nếu Gateway API implementation hỗ trợ weighted backend references, có thể khai báo tỷ lệ Stable/Canary trong HTTPRoute:
+If your Gateway API implementation supports weighted backend references, declare Stable/Canary ratios in an `HTTPRoute`:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -356,11 +356,11 @@ spec:
           weight: 5
 ```
 
-Trọng số là tỷ lệ tương đối giữa các backend. Implementation của Gateway cần hỗ trợ HTTPRoute và weighted backend routing; khả năng, hành vi khi backend lỗi và các tính năng bổ sung phụ thuộc controller. Trước khi dùng production, kiểm tra CRD/version, trạng thái route, policy và cách controller xử lý request thực tế.
+Weights represent relative ratios across backends. The Gateway implementation must support `HTTPRoute` and weighted backend routing; exact capabilities, backend failure behavior, and extra features depend on the controller. Before production use, check CRDs/versions, route status, policies, and how the controller handles real requests.
 
-### 6.3. Routing theo header và weight bằng Istio
+### 6.3. Header and weight routing with Istio
 
-Istio có thể định tuyến theo header và chia trọng số tới các subset của cùng một host. Khác với ví dụ Gateway API dùng hai Service riêng, ví dụ Istio này dùng **một Service chung** chọn cả hai phiên bản; `DestinationRule` tách subset theo label Pod. Tạo Service chung:
+Istio can route by header and split weights across subsets of the same host. Unlike the Gateway API example using two separate Services, this Istio example uses **one shared Service** selecting both versions; `DestinationRule` separates subsets by Pod label. Create the shared Service:
 
 ```yaml
 apiVersion: v1
@@ -377,7 +377,7 @@ spec:
       targetPort: http
 ```
 
-Sau đó, `DestinationRule` khai báo subset Stable/Canary theo label Pod:
+Next, `DestinationRule` declares Stable/Canary subsets by Pod label:
 
 ```yaml
 apiVersion: networking.istio.io/v1beta1
@@ -396,7 +396,7 @@ spec:
         version: canary
 ```
 
-`VirtualService` dưới đây đưa request có header cohort được gateway tin cậy gán là `canary` tới Canary; các request còn lại được chia 95/5:
+The `VirtualService` below sends requests carrying a trusted-gateway cohort header set to `canary` to Canary; remaining requests split 95/5:
 
 ```yaml
 apiVersion: networking.istio.io/v1beta1
@@ -430,11 +430,11 @@ spec:
           weight: 5
 ```
 
-Đây là ví dụ cấu hình theo Istio; cần bảo đảm Gateway, host, namespace, labels, TLS và policy thực tế khớp với cluster. Header `x-release-cohort` phải được gateway tin cậy xóa giá trị client gửi vào rồi tự gán sau khi xác minh danh tính. Nếu client có thể tự gửi header này trực tiếp tới mesh, họ có thể tự đưa request vào Canary.
+This is an Istio configuration example; ensure Gateway, host, namespace, labels, TLS, and policies match your cluster. The `x-release-cohort` header must have client-supplied values stripped by a trusted gateway and set only after identity verification. If clients can send this header directly into the mesh, they can force themselves into Canary.
 
-### 6.4. Routing theo tenant hoặc user
+### 6.4. Routing by tenant or user
 
-Một gateway có thể xác thực token, đọc claim tenant/user rồi gán header nội bộ như `x-release-cohort` hoặc `x-tenant-tier`. Router phía sau match header đã được gateway tạo. Có thể dùng danh sách tenant thí điểm:
+A gateway can validate tokens, read tenant/user claims, and attach an internal header like `x-release-cohort` or `x-tenant-tier`. Downstream routers match the gateway-generated header. You can use a pilot tenant allowlist:
 
 ```text
 if verified_tenant_id in approved_canary_tenants:
@@ -443,7 +443,7 @@ else:
     x-release-cohort = "default"
 ```
 
-Hoặc dùng hash ổn định để chọn một tỷ lệ tenant/user:
+Or use consistent hashing to select a percentage of tenants/users:
 
 ```text
 bucket = stable_hash(release_id + tenant_id) % 100
@@ -453,47 +453,47 @@ else:
     cohort = "stable"
 ```
 
-Đây là logic minh họa ở gateway/application, không phải manifest Kubernetes tự thực thi. Cần triển khai bằng plugin, policy engine, gateway filter, service mesh extension hoặc thành phần routing phù hợp. Không dùng raw header từ client làm nguồn định danh.
+This illustrates gateway/application logic, not a self-executing Kubernetes manifest. Implement it via an appropriate plugin, policy engine, gateway filter, service mesh extension, or routing component. Never use raw client headers as an identity source.
 
-## 7. Điều phối tăng traffic và quan sát Canary
+## 7. Orchestrating traffic ramp-up and observing Canary
 
-### 7.1. Gate cho từng nấc
+### 7.1. Gates for each step
 
-Trước khi tăng từ 5% lên 10%, nhóm phát hành cần trả lời:
+Before ramping from 5% to 10%, the release team must answer:
 
-- Canary đã nhận đủ request và đủ loại luồng nghiệp vụ để đánh giá chưa?
-- Tỷ lệ lỗi, timeout và latency có khác Stable đáng kể không?
-- Có regression riêng theo tenant tier, region, client version hoặc route không?
-- Backend Canary có đủ CPU, memory, connection pool và capacity không?
-- Dependency chung như database/queue có chịu được tải tăng không?
-- Có lỗi dữ liệu, bảo mật hoặc phân quyền không?
+- Has Canary received enough requests and business flow variety to evaluate?
+- Do error rate, timeouts, and latency differ significantly from Stable?
+- Are there regressions isolated to a tenant tier, region, client version, or route?
+- Does the Canary backend have sufficient CPU, memory, connection pools, and capacity?
+- Can shared dependencies like databases/queues handle increased load?
+- Are there any data, security, or authorization bugs?
 
-Nếu thiếu traffic hoặc telemetry, giữ nguyên tỷ lệ hoặc quay về Stable theo policy. Không promote chỉ vì một khoảng thời gian đã trôi qua.
+If traffic or telemetry is lacking, hold the current ratio or revert to Stable per policy. Never promote simply because a time window has elapsed.
 
-### 7.2. Metrics nên phân tách
+### 7.2. Metrics to segment
 
-Theo dõi tối thiểu:
+Monitor at minimum:
 
-| Nhóm | Chỉ số | Phân nhóm nên dùng |
+| Group | Metrics | Recommended dimensions |
 | --- | --- | --- |
-| Reliability | 5xx, timeout, retry, success rate | `version`, `cohort`, `route_policy` |
-| Latency | p50, p95, p99 | `version`, route hoặc loại request |
+| Reliability | 5xx, timeouts, retries, success rate | `version`, `cohort`, `route_policy` |
+| Latency | p50, p95, p99 | `version`, route, or request class |
 | Capacity | CPU, memory, throttling, connection pool | workload/version |
-| Dependency | DB errors, connection, replication lag, queue backlog | service/version, dependency |
-| Business | Thanh toán thành công, tạo đơn, hoàn tất workflow | cohort, tenant tier, luồng nghiệp vụ |
-| Routing | Số request và tỷ lệ thực tế theo backend | backend/version, policy |
+| Dependency | DB errors, connections, replication lag, queue backlog | service/version, dependency |
+| Business | Payment success, order creation, workflow completion | cohort, tenant tier, business flow |
+| Routing | Request counts and actual share per backend | backend/version, policy |
 
-Không gắn từng `user_id` hoặc `tenant_id` vào metric label vì cardinality và vấn đề riêng tư. Với phân tích theo một tenant cụ thể, dùng trace/log có quyền truy cập, sampling và retention phù hợp.
+Do not put raw `user_id` or `tenant_id` in metric labels due to cardinality and privacy issues. For tenant-specific analysis, use traces/logs with appropriate access controls, sampling, and retention.
 
-### 7.3. So sánh với Stable
+### 7.3. Comparing with Stable
 
-Canary và Stable cần được so sánh trong cùng khoảng thời gian, loại request và điều kiện tải càng tương đồng càng tốt. Nếu Canary chỉ nhận request đọc nhẹ còn Stable xử lý giao dịch ghi nặng, so sánh latency tổng thể sẽ gây hiểu nhầm. Hãy phân đoạn theo route, method, client version hoặc nhóm nghiệp vụ.
+Canary and Stable must be compared over the same time window, request types, and load conditions as closely as possible. If Canary only handles light read requests while Stable processes heavy writes, comparing overall latency is misleading. Segment by route, method, client version, or business flow.
 
-Một tỷ lệ lỗi thấp hơn không luôn chứng minh Canary tốt hơn nếu số mẫu quá ít. Cần quy định số request tối thiểu, thời gian quan sát, độ tin cậy và cách xử lý khi traffic không đủ. Với sự kiện hiếm nhưng nghiêm trọng, kết hợp kiểm thử chủ động và kiểm tra log/trace thay vì chỉ dựa vào tỷ lệ phần trăm.
+A lower error rate does not always prove Canary is better if sample counts are too small. Define minimum request counts, observation windows, confidence levels, and handling for low traffic. For rare but critical events, combine active testing and log/trace inspection rather than relying solely on percentages.
 
-### 7.4. Tự động promote và rollback
+### 7.4. Automated promotion and rollback
 
-Pipeline hoặc progressive delivery controller có thể thay đổi trọng số theo từng bước và đánh giá metrics. Ví dụ logic tổng quát:
+Pipelines or progressive delivery controllers can adjust weights step-by-step and evaluate metrics. Generalized logic example:
 
 ```text
 set canary_weight = 5
@@ -510,132 +510,132 @@ else:
     repeat analysis
 ```
 
-Đây là pseudocode mô tả quy trình, không phải lệnh của một công cụ cụ thể. Ngưỡng, thời gian và quyền promote cần được phê duyệt trước release. Đảm bảo có timeout, người nhận cảnh báo và hành vi an toàn nếu controller hoặc telemetry mất kết nối.
+This is workflow pseudocode, not commands for a specific tool. Thresholds, durations, and promotion permissions must be approved prior to release. Ensure timeouts, alert recipients, and safe fallback behavior if the controller or telemetry disconnects.
 
-## 8. Rollback và các giới hạn cần tính trước
+## 8. Rollback and limits to anticipate
 
-### 8.1. Đưa traffic Canary về 0
+### 8.1. Setting Canary traffic to 0
 
-Nếu Canary lỗi, hành động định tuyến thường là đưa weight Canary về 0 hoặc bỏ rule match Canary để mọi request quay về Stable. Với routing theo user/tenant, cần xóa hoặc vô hiệu cohort mapping theo cách có kiểm soát. Sau khi đổi route, xác minh traffic mới thực sự tới Stable và tiếp tục quan sát lỗi.
+If Canary fails, the usual routing action is setting Canary weight to 0 or removing the Canary match rule so all requests return to Stable. With user/tenant routing, delete or disable cohort mappings in a controlled manner. After updating routes, verify new requests actually reach Stable and continue watching errors.
 
-Không xóa Canary workload ngay lập tức nếu cần logs, traces, core dump hoặc điều tra. Giữ môi trường ở trạng thái không nhận traffic trong thời gian cần thiết, đồng thời bảo vệ dữ liệu nhạy cảm.
+Do not delete Canary workloads immediately if logs, traces, core dumps, or investigation are needed. Keep the environment idle without traffic as long as necessary while protecting sensitive data.
 
-### 8.2. Kết nối đang mở và retry
+### 8.2. Open connections and retries
 
-Đổi trọng số không di chuyển request đang xử lý. Connection keep-alive, WebSocket, gRPC stream và session affinity có thể tiếp tục gắn với Canary. Cần drain hoặc đóng kết nối theo cách ứng dụng hỗ trợ; client cần reconnect/retry an toàn.
+Changing weights does not migrate in-flight requests. Keep-alive connections, WebSockets, gRPC streams, and session affinity may remain pinned to Canary. Drain or close connections as supported by the application; clients should reconnect/retry safely.
 
-Retry tự động có thể khiến request lỗi ở Canary được thực hiện lại trên Stable. Điều đó cải thiện trải nghiệm trong một số trường hợp nhưng có thể che khuất lỗi và tạo giao dịch trùng nếu thao tác không idempotent. Theo dõi attempt, backend ban đầu và kết quả cuối; dùng idempotency key cho giao dịch cần bảo đảm không thực hiện lặp.
+Automatic retries can replay requests that failed on Canary onto Stable. While this improves user experience in some cases, it can mask errors and duplicate transactions if operations are not idempotent. Track attempts, initial backend, and final outcome; use idempotency keys for operations requiring single execution.
 
-### 8.3. Dữ liệu và side effect
+### 8.3. Data and side effects
 
-Đưa Canary về 0 không xóa những gì Canary đã làm:
+Setting Canary to 0 does not undo what Canary already did:
 
-- Database có thể đã ghi dữ liệu theo schema hoặc logic mới.
-- Message đã gửi vào queue vẫn có thể được consumer xử lý.
-- Email, webhook hoặc thanh toán đã phát ra không tự biến mất.
-- Cache hoặc file có thể chứa định dạng mới.
+- The database may have recorded data under a new schema or logic.
+- Messages published to queues can still be processed by consumers.
+- Sent emails, webhooks, or payments do not vanish automatically.
+- Caches or files may contain new formats.
 
-Giữ tương thích schema bằng lộ trình expand → migrate → contract. Trước release, xác định Stable có thể đọc dữ liệu Canary đã tạo không; nếu không, cần forward-fix, chuyển đổi dữ liệu hoặc phục hồi riêng. Không giả định đổi routing là rollback toàn bộ hệ thống.
+Maintain schema compatibility via expand → migrate → contract. Before release, verify whether Stable can read data created by Canary; if not, prepare forward-fix, data conversion, or separate recovery. Never assume a routing change rolls back the entire system.
 
-## 9. Tình huống lựa chọn routing
+## 9. Routing selection scenarios
 
-### Tình huống A — API công khai có lượng request lớn
+### Scenario A — High-volume public API
 
-API stateless có traffic ổn định, các request tương đối độc lập và metrics phân biệt được version.
+A stateless API with steady traffic, relatively independent requests, and version-tagged metrics.
 
-**Đề xuất:** bắt đầu weighted routing ở 1–5%, quan sát đủ request, sau đó tăng từng nấc. Đo tỷ lệ request và tải thực tế của Canary; kiểm tra retry và keep-alive để hiểu sai lệch giữa weight cấu hình và traffic thực.
+**Recommendation:** start weighted routing at 1–5%, observe sufficient requests, then ramp up in steps. Measure Canary's actual request share and load; check retries and keep-alive to explain variance between configured weights and real traffic.
 
-### Tình huống B — SaaS B2B thử nghiệm với một số khách hàng
+### Scenario B — B2B SaaS testing with selected customers
 
-Sản phẩm có 500 tenant, trong đó 10 tenant đã đồng ý tham gia thử nghiệm. User trong cùng tenant cần thấy cùng hành vi.
+A product has 500 tenants, 10 of which agreed to participate in a trial. Users within the same tenant must see consistent behavior.
 
-**Đề xuất:** dùng tenant allowlist từ nguồn identity đáng tin cậy, gán toàn bộ request của tenant pilot vào Canary và giữ tenant còn lại ở Stable. Đánh giá quy mô traffic của 10 tenant, không chỉ đếm số tenant; cung cấp cơ chế loại tenant khỏi thử nghiệm nếu phát sinh sự cố.
+**Recommendation:** use a tenant allowlist from a trusted identity source, route all requests from pilot tenants to Canary, and keep remaining tenants on Stable. Assess the traffic volume of those 10 tenants rather than merely counting tenants; provide a mechanism to remove a tenant from the trial if incidents occur.
 
-### Tình huống C — Thử nghiệm giao diện theo user
+### Scenario C — User-based UI experiment
 
-Một thay đổi giao diện không ảnh hưởng API contract hoặc dữ liệu. Nhóm sản phẩm muốn 5% user đăng nhập thấy giao diện mới trong suốt phiên sử dụng.
+A UI change with no API contract or data impact. The product team wants 5% of logged-in users to see the new interface throughout their session.
 
-**Đề xuất:** gán cohort ổn định theo user ID đã xác thực, lưu mapping hoặc dùng hash ổn định. Đảm bảo nhiều thiết bị của cùng user nhận cùng cohort nếu đó là yêu cầu. Không đưa user ID thô vào metrics.
+**Recommendation:** assign a stable cohort by authenticated user ID using a stored mapping or consistent hash. Ensure multiple devices for the same user receive the same cohort if required. Never place raw user IDs into metrics.
 
-### Tình huống D — Chỉ thử nghiệm API đọc
+### Scenario D — Testing read APIs only
 
-Phiên bản mới thay đổi cách tạo báo cáo; API ghi và thanh toán chưa sẵn sàng.
+The new version changes report generation; write and payment APIs are not ready.
 
-**Đề xuất:** match theo route/method hoặc feature flag để chỉ request đọc báo cáo được Canary xử lý. Kiểm tra các service downstream và luồng liên quan để tránh một request bắt đầu ở Stable nhưng gọi nội bộ sang Canary không tương thích.
+**Recommendation:** match by route/method or feature flag so only report-reading requests go to Canary. Check downstream services and linked flows to prevent a request starting on Stable from internally calling an incompatible Canary.
 
-### Tình huống E — Header cohort có thể bị giả mạo
+### Scenario E — Cohort header can be spoofed
 
-Gateway đang route `x-release-cohort: canary` vào Canary, nhưng client Internet có thể gửi header này.
+The gateway routes `x-release-cohort: canary` to Canary, but Internet clients can send this header.
 
-**Đề xuất:** xóa header từ request ngoài tại gateway, xác thực user/tenant, sau đó tạo header nội bộ từ claim đã xác minh. Chỉ cho phép backend nhận header từ proxy tin cậy; giữ nguyên authorization ở backend.
+**Recommendation:** strip client-sent headers at the gateway, authenticate user/tenant, then generate an internal header from verified claims. Allow backends to accept headers only from trusted proxies; retain full authorization checks at the backend.
 
-## 10. Checklist thiết kế Canary routing
+## 10. Canary routing design checklist
 
-### Trước khi phát hành
+### Before releasing
 
-- [ ] Xác định mục tiêu thử nghiệm và chọn đơn vị phân nhóm: request, user, tenant hay thuộc tính.
-- [ ] Xác định thứ tự ưu tiên giữa allowlist, holdback, cohort và weighted default.
-- [ ] Chọn router/controller hỗ trợ đúng kiểu match và weighted backend cần dùng.
-- [ ] Xác thực identity; xóa header client có thể giả mạo và tạo metadata tại trust boundary.
-- [ ] Đảm bảo cùng user/tenant hoặc workflow giữ cohort nhất quán theo yêu cầu.
-- [ ] Stable và Canary tương thích schema, session, cache, queue và API contract.
-- [ ] Metrics tách version/cohort, có baseline, số request tối thiểu và ngưỡng dừng.
-- [ ] Có người chịu trách nhiệm promote, pause, rollback và thời gian quan sát.
+- [ ] Defined experiment goal and selected assignment unit: request, user, tenant, or attribute.
+- [ ] Established precedence across allowlist, holdback, cohort, and weighted default.
+- [ ] Selected a router/controller supporting the required match types and weighted backends.
+- [ ] Authenticated identity; stripped spoofable client headers and generated metadata at the trust boundary.
+- [ ] Ensured users/tenants or workflows maintain consistent cohorts as required.
+- [ ] Verified Stable and Canary compatibility across schemas, sessions, caches, queues, and API contracts.
+- [ ] Separated metrics by version/cohort with baselines, minimum request counts, and stop thresholds.
+- [ ] Assigned owners for promotion, pause, rollback, and observation windows.
 
-### Trong khi tăng traffic
+### While ramping traffic
 
-- [ ] Xác minh tỷ lệ thực tế và backend nhận request.
-- [ ] Theo dõi 5xx, timeout, latency, retry, tài nguyên và KPI nghiệp vụ.
-- [ ] Phân tích theo route, region, client version hoặc tenant tier khi phù hợp.
-- [ ] Không tăng weight khi thiếu dữ liệu hoặc vượt ngưỡng.
-- [ ] Đưa Canary về 0 khi cần và xác minh request mới quay về Stable.
+- [ ] Verified actual ratios and which backends receive requests.
+- [ ] Monitored 5xx, timeouts, latency, retries, resources, and business KPIs.
+- [ ] Analyzed by route, region, client version, or tenant tier as appropriate.
+- [ ] Refrained from increasing weight when data is insufficient or thresholds are breached.
+- [ ] Dropped Canary to 0 when needed and confirmed new requests returned to Stable.
 
-### Sau khi hoàn tất hoặc rollback
+### After completion or rollback
 
-- [ ] Xác nhận route, cohort mapping và phiên bản đang nhận traffic.
-- [ ] Đối soát dữ liệu, queue và side effect phát sinh trong thời gian Canary.
-- [ ] Lưu trọng số từng giai đoạn, rule match, digest, metrics và quyết định.
-- [ ] Thu hồi Canary hoặc giữ lại để điều tra theo chính sách.
-- [ ] Xác minh không còn rule/header/cookie cũ làm người dùng vào nhầm cohort.
+- [ ] Confirmed routes, cohort mappings, and versions receiving traffic.
+- [ ] Reconciled data, queues, and side effects generated during Canary.
+- [ ] Recorded weights per stage, match rules, digests, metrics, and decisions.
+- [ ] Retired Canary or retained it for investigation per policy.
+- [ ] Verified no stale rules/headers/cookies leave users in the wrong cohort.
 
-## 11. Bài tập thực hành
+## 11. Practice exercises
 
-### Bài tập 1 — Tính weighted routing
+### Exercise 1 — Weighted routing math
 
-Router cấu hình Stable weight 18 và Canary weight 2. Tỷ lệ mục tiêu của Canary là bao nhiêu? Nếu có 250.000 request độc lập, số request Canary kỳ vọng là bao nhiêu? Vì sao số thực tế không nhất thiết đúng bằng kết quả kỳ vọng?
+A router is configured with Stable weight 18 and Canary weight 2. What is Canary's target ratio? Given 250,000 independent requests, what is the expected number of Canary requests? Why doesn't the actual number necessarily match the expected value?
 
-**Gợi ý:** tổng weight là 20, Canary chiếm 2/20 = 10%; số request kỳ vọng là 25.000. Tỷ lệ thực tế dao động do chọn backend, connection reuse, session affinity, retry và tải không đồng đều.
+**Hint:** total weight is 20, so Canary gets 2/20 = 10%; expected requests = 25,000. Actual ratio fluctuates due to backend selection, connection reuse, session affinity, retries, and uneven load.
 
-### Bài tập 2 — Chọn user hay tenant cohort
+### Exercise 2 — Choosing user or tenant cohort
 
-Một khách hàng doanh nghiệp có 200 user dùng chung dữ liệu và quy trình phê duyệt. Nếu chỉ 5 user được gán Canary, những rủi ro nào có thể xuất hiện? Khi nào nên chọn tenant-level cohort?
+An enterprise customer has 200 users sharing data and approval workflows. If only 5 users are assigned to Canary, what risks arise? When should you choose a tenant-level cohort?
 
-**Gợi ý:** user trong cùng tenant có thể thấy hành vi khác nhau, giao dịch được tạo ở một phiên bản nhưng người khác xử lý ở phiên bản còn lại. Nếu cần nhất quán cấp tổ chức, gán toàn bộ tenant vào một cohort và đánh giá lượng traffic của tenant đó.
+**Hint:** users within the same tenant may see differing behaviors—transactions created in one version might be processed by someone else in the other version. When organization-wide consistency is required, assign the entire tenant to one cohort and evaluate that tenant's traffic volume.
 
-### Bài tập 3 — Thiết kế routing theo thuộc tính
+### Exercise 3 — Designing attribute-based routing
 
-Chỉ API `GET /reports/*` được thử nghiệm ở Canary; tất cả `POST /payments/*` phải ở Stable. Hãy mô tả rule ưu tiên và fallback nếu request có nhiều thuộc tính match.
+Only `GET /reports/*` is tested on Canary; all `POST /payments/*` must stay on Stable. Describe rule precedence and fallback if requests match multiple attributes.
 
-**Gợi ý:** rule cụ thể cho GET reports có thể vào Canary; rule holdback cho payments phải luôn ưu tiên Stable; các request còn lại theo weighted default hoặc Stable. Xác minh thứ tự ưu tiên theo router implementation.
+**Hint:** a specific rule for GET reports routes to Canary; a holdback rule for payments must always prioritize Stable; remaining requests follow weighted default or Stable. Verify precedence order per your router implementation.
 
-### Bài tập 4 — Phát hiện header spoofing
+### Exercise 4 — Detecting header spoofing
 
-Một client gửi `x-release-cohort: canary` và được route vào phiên bản mới dù chưa nằm trong pilot list. Hãy mô tả cách sửa ở gateway và cách kiểm chứng.
+A client sends `x-release-cohort: canary` and gets routed to the new version despite not being on the pilot list. Describe the gateway fix and verification steps.
 
-**Gợi ý:** xóa header do client gửi, xác thực token, lấy cohort từ claim hoặc allowlist đáng tin cậy, tạo header nội bộ mới và chặn truy cập trực tiếp vào backend. Kiểm thử cả request có header giả và request hợp lệ.
+**Hint:** strip client-sent headers, validate tokens, derive cohort from verified claims or trusted allowlists, inject a fresh internal header, and block direct backend access. Test both spoofed-header requests and valid requests.
 
-### Bài tập 5 — Quyết định promote
+### Exercise 5 — Promotion decision
 
-Canary 5% có tỷ lệ 5xx tương đương Stable, nhưng chỉ có 120 request trong 15 phút; latency p99 cao hơn 60% và dashboard KPI chưa nhận dữ liệu. Có nên tăng lên 25% không?
+A 5% Canary has a 5xx rate matching Stable, but only 120 requests in 15 minutes; p99 latency is 60% higher and the KPI dashboard has no data yet. Should we ramp to 25%?
 
-**Gợi ý:** chưa đủ bằng chứng. Giữ tỷ lệ hoặc giảm về 0 theo policy, kiểm tra telemetry và nguyên nhân latency. Định nghĩa số mẫu và thời gian quan sát phù hợp với tải thực tế trước khi promote.
+**Hint:** insufficient evidence. Hold the ratio or drop to 0 per policy, investigate telemetry and latency causes. Define sample sizes and observation windows tailored to actual load before promoting.
 
-## Ghi nhớ
+## Key Takeaways
 
-- Weighted routing chia traffic theo tỷ lệ tương đối; tỷ lệ thực tế có thể lệch do connection, session, retry và đặc tính tải.
-- User/tenant cohort giúp giữ trải nghiệm nhất quán; chọn cấp phân nhóm theo ranh giới nghiệp vụ và dữ liệu.
-- Routing theo header, cookie, claim, path hoặc method cần router hỗ trợ và quy tắc ưu tiên rõ ràng.
-- Chỉ tin routing metadata được tạo từ identity đã xác thực tại gateway tin cậy; header client có thể bị giả mạo.
-- Kubernetes Service tiêu chuẩn không tự chia traffic theo weight hoặc match request attribute; cần Gateway API implementation, Ingress, service mesh hay cloud router phù hợp.
-- Metrics phải tách Stable/Canary và đủ mẫu; không dùng user ID thô làm metric label.
-- Rollback đưa traffic về Stable nhưng không hoàn tác dữ liệu, message hoặc side effect đã phát sinh.
+- Weighted routing splits traffic by relative ratios; actual shares can diverge due to connections, sessions, retries, and load characteristics.
+- User/tenant cohorts preserve consistent experiences; choose grouping granularity along business and data boundaries.
+- Routing by header, cookie, claim, path, or method requires router support and explicit precedence rules.
+- Trust only routing metadata generated from verified identity at a trusted gateway; client headers can be spoofed.
+- Standard Kubernetes Services do not natively split traffic by weight or match request attributes; use an appropriate Gateway API implementation, Ingress, service mesh, or cloud router.
+- Metrics must separate Stable/Canary and have enough samples; never use raw user IDs as metric labels.
+- Rollback shifts traffic back to Stable but does not undo data, messages, or side effects already created.

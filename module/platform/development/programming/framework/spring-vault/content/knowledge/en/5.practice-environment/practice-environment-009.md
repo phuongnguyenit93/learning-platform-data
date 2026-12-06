@@ -1,61 +1,61 @@
-# Kiểm tra kết nối và trạng thái máy chủ trước khi chạy ứng dụng
+# Verifying Connectivity and Server State Before Running the Application
 
-## 1. Vì sao cần kiểm tra Vault trước khi khởi động Java?
+## 1. Why Check Vault Before Starting Java?
 
-Ứng dụng dùng **Spring Vault** có thể gọi HashiCorp Vault qua **VaultTemplate** để đọc KV v2, thực hiện Transit encryption, xin chứng chỉ PKI hoặc làm việc với token và lease. Một lời gọi thất bại chưa chắc là lỗi code Java: có thể Vault chưa chạy, DNS chưa phân giải, certificate không được tin cậy, máy chủ còn **sealed**, token hết hạn hoặc policy không cho phép đúng endpoint.
+An application using **Spring Vault** can call HashiCorp Vault through **VaultTemplate** to read KV v2, perform Transit encryption, request PKI certificates, or work with tokens and leases. A failed call is not necessarily a Java code bug: Vault might not be running, DNS might not resolve, the certificate might be untrusted, the server might still be **sealed**, the token might be expired, or a policy might deny the exact endpoint.
 
-Trong chương **Môi trường thực hành**, chúng ta xây dựng quy trình **preflight**: kiểm tra các điều kiện tối thiểu theo thứ tự, trước khi khởi động hoặc kiểm thử ứng dụng. Quy trình này phải trả lời được ba câu hỏi:
+In the **Practice Environment** chapter, we establish a **preflight** procedure: checking minimum prerequisites in order before starting or testing the application. This procedure must answer three questions:
 
-1. **Kết nối được đúng Vault không?** Kiểm tra endpoint, mạng, TLS và danh tính máy chủ.
-2. **Vault đã sẵn sàng phục vụ chưa?** Phân biệt initialized, sealed/unsealed, active/standby và health endpoint.
-3. **Danh tính ứng dụng có làm được việc cần thiết không?** Thử bằng token/role của workload và một endpoint nghiệp vụ như đọc KV v2, thay vì chỉ dùng root token.
+1. **Are we connecting to the right Vault?** Verify endpoint, network, TLS, and server identity.
+2. **Is Vault ready to serve?** Distinguish initialized, sealed/unsealed, active/standby, and the health endpoint.
+3. **Can the application identity perform its required work?** Test using the workload's token/role against a business endpoint such as reading KV v2, instead of relying only on the root token.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Chạy kiểm tra theo các tầng **DNS/port → TLS → Vault health → authentication → authorization → API nghiệp vụ**.
-- Đọc đúng HTTP status từ **/v1/sys/health**, kể cả khi node là standby hoặc chưa unseal.
-- Dùng Vault CLI, curl và OpenSSL để phân biệt lỗi server, TLS và policy.
-- Cấu hình một phép smoke test **VaultTemplate** dùng token quyền tối thiểu.
-- Thiết kế liveness/readiness và quyết định fail-fast hay degrade khi Vault không sẵn sàng.
-- Viết các test và cảnh báo cho sự cố mất kết nối, sealed, token hết hạn, sai policy và sai certificate.
+- Run checks across layers: **DNS/port → TLS → Vault health → authentication → authorization → business API**.
+- Interpret HTTP statuses from **/v1/sys/health**, including standby and unsealed/sealed states.
+- Use the Vault CLI, curl, and OpenSSL to separate server, TLS, and policy failures.
+- Configure a **VaultTemplate** smoke test using a least-privilege token.
+- Design liveness/readiness probes and decide between fail-fast or controlled degradation when Vault is unavailable.
+- Write tests and alerts for connection loss, sealed state, expired tokens, wrong policies, and wrong certificates.
 
-**Nguyên tắc an toàn:** Chỉ dùng dữ liệu và credential giả trong lab. Vault dev mode, root token cố định và HTTP qua loopback không phù hợp production. Không in token, secret ID, unseal key, mật khẩu hoặc nội dung secret vào log của ứng dụng hay hệ thống CI.
+**Safety principle:** Use only mock data and mock credentials in the lab. Vault dev mode, fixed root tokens, and loopback HTTP are unsuitable for production. Never print tokens, secret IDs, unseal keys, passwords, or secret contents into application or CI logs.
 
-## 2. Quy trình kiểm tra từ ngoài vào trong
+## 2. Checking from the Outside In
 
-Không bắt đầu bằng cách thử lại **VaultTemplate** vô hạn. Hãy tìm lỗi ở tầng thấp nhất trước:
+Do not start by retrying **VaultTemplate** indefinitely. Isolate errors at the lowest layer first:
 
 ~~~mermaid
 flowchart TB
-    A["1. Đúng môi trường, URL, DNS và cổng?"] --> B{"TCP/HTTP có tới Vault?"}
-    B -- "Không" --> B1["Kiểm tra container, DNS,<br/>firewall, port, proxy"]
-    B -- "Có" --> C{"2. Nếu HTTPS:<br/>CA, SAN, certificate hợp lệ?"}
-    C -- "Không" --> C1["Sửa truststore / hostname / TLS"]
-    C -- "Có" --> D{"3. Vault đã init, unsealed,<br/>vai trò node phù hợp?"}
-    D -- "Không" --> D1["Quy trình init/unseal/HA<br/>của người vận hành"]
-    D -- "Có" --> E{"4. Token/login hợp lệ?"}
-    E -- "Không" --> E1["Kiểm tra auth method,<br/>TTL, identity, role binding"]
-    E -- "Có" --> F{"5. Policy cho phép<br/>API nghiệp vụ?"}
-    F -- "Không" --> F1["Kiểm tra API path,<br/>capability, mount, namespace"]
-    F -- "Có" --> G["6. Chạy smoke test Java<br/>và theo dõi readiness"]
+    A["1. Right environment, URL, DNS, and port?"] --> B{"Does TCP/HTTP reach Vault?"}
+    B -- "No" --> B1["Check container, DNS,<br/>firewall, port, proxy"]
+    B -- "Yes" --> C{"2. If HTTPS:<br/>Valid CA, SAN, certificate?"}
+    C -- "No" --> C1["Fix truststore / hostname / TLS"]
+    C -- "Yes" --> D{"3. Vault initialized, unsealed,<br/>expected node role?"}
+    D -- "No" --> D1["Operator init/unseal/HA<br/>procedure"]
+    D -- "Yes" --> E{"4. Valid token/login?"}
+    E -- "No" --> E1["Check auth method,<br/>TTL, identity, role binding"]
+    E -- "Yes" --> F{"5. Policy allows<br/>business API?"}
+    F -- "No" --> F1["Check API path,<br/>capabilities, mount, namespace"]
+    F -- "Yes" --> G["6. Run Java smoke test<br/>and monitor readiness"]
 ~~~
 
-| Tầng | Công cụ kiểm tra | Ví dụ kết quả lỗi | Không nên xử lý bằng |
+| Layer | Inspection tools | Example failure outputs | Do not "fix" by |
 | --- | --- | --- | --- |
-| Địa chỉ, mạng | Docker, DNS, TCP, curl | Connection refused, DNS không tìm thấy, timeout | Sửa Vault policy |
-| TLS | curl với CA, OpenSSL, JVM truststore | PKIX, hostname mismatch, certificate expired | Tắt xác minh chứng thư |
-| Trạng thái Vault | **vault status**, **/v1/sys/health** | Uninitialized, sealed, mất quorum, standby | Thay client token ngay lập tức |
-| Xác thực | Vault auth method, token lookup phù hợp | Token expired, AppRole secret ID hết lượt | Dùng root token trong ứng dụng |
-| Phân quyền | Policy và request nghiệp vụ | 403 tại KV data/Transit/PKI | Cấp quyền **\*** toàn mount |
-| Dữ liệu/API | CLI đúng mount, version, role | 404, key/role chưa tạo | Retry vô hạn |
+| Address, network | Docker, DNS, TCP, curl | Connection refused, DNS not found, timeout | Editing Vault policy |
+| TLS | curl with CA, OpenSSL, JVM truststore | PKIX, hostname mismatch, certificate expired | Disabling certificate verification |
+| Vault status | **vault status**, **/v1/sys/health** | Uninitialized, sealed, lost quorum, standby | Immediately swapping client token |
+| Authentication | Vault auth method, suitable token lookup | Token expired, AppRole secret ID exhausted | Using root token in the app |
+| Authorization | Policies and business requests | 403 on KV data/Transit/PKI | Granting **\*** across whole mount |
+| Data/API | CLI with right mount, version, role | 404, uncreated key/role | Infinite retries |
 
-**Kết nối được cổng 8200 chưa có nghĩa Vault đã sẵn sàng.** Ngược lại, một mã HTTP khác 200 cũng không nhất thiết là lỗi mạng: Vault có thể trả mã biểu thị trạng thái hợp lệ của một node standby.
+**Reaching port 8200 does not mean Vault is ready.** Conversely, a non-200 HTTP code is not necessarily a network error: Vault can return codes representing a healthy standby node.
 
-## 3. Dựng Vault local để quan sát các trạng thái
+## 3. Setting Up Local Vault to Observe States
 
-### 3.1. Khởi tạo máy chủ dev có thể tạo lại
+### 3.1. Initializing a Reproducible Dev Server
 
-Ví dụ cần Docker Engine hoặc Docker Desktop, Docker Compose v2 và cổng host **8200** chưa được dùng. Trong một thư mục lab riêng, tạo **compose.yaml**:
+The example requires Docker Engine or Docker Desktop, Docker Compose v2, and an unused host port **8200**. In a dedicated lab directory, create **compose.yaml**:
 
 ~~~yaml
 services:
@@ -73,7 +73,7 @@ services:
     restart: "no"
 ~~~
 
-Chạy từ thư mục có file Compose:
+Run from the directory containing the Compose file:
 
 ~~~bash
 docker compose up -d
@@ -82,21 +82,21 @@ docker compose logs --tail=60 vault
 docker compose exec -T vault vault status
 ~~~
 
-Kỳ vọng dev server báo **Initialized: true**, **Sealed: false**. Vault dev mode thường tự khởi tạo và unseal; **không** dùng trạng thái đó để suy ra một Vault non-dev đã được triển khai với storage bền vững, HA hay TLS.
+Expected: dev server reports **Initialized: true**, **Sealed: false**. Vault dev mode automatically initializes and unseals; **never** extrapolate from that state that a non-dev Vault has persistent storage, HA, or TLS configured.
 
-Lệnh **docker compose exec -T vault vault ...** chạy Vault CLI ngay trong container, nên không bắt buộc cài Vault CLI trên host. Cổng host chỉ được công bố trên loopback **127.0.0.1**, còn Vault lắng nghe trên mọi interface **bên trong container** để Docker chuyển tiếp cổng.
+**docker compose exec -T vault vault ...** executes the Vault CLI inside the container, so installing the Vault CLI on the host is optional. The host port is published only on loopback **127.0.0.1**, while Vault listens on all interfaces **inside the container** so Docker can forward traffic.
 
-**Cảnh báo:** Giá trị **dev-root-only** chỉ là root token giả có thể đoán được. Nó phục vụ việc tạo fixture lab và không bao giờ được dùng làm credential của Java trong staging/production. Các bài kiểm tra phân quyền bắt buộc thay bằng token giới hạn.
+**Warning:** **dev-root-only** is a predictable mock root token. It is strictly for creating lab fixtures and must never serve as Java's credential in staging/production. Permission tests must override it with a restricted token.
 
-### 3.2. Tạo một endpoint nghiệp vụ để smoke test
+### 3.2. Creating a Business Endpoint for Smoke Testing
 
-Trước khi bật mount, liệt kê các secrets engine hiện có:
+Before enabling a mount, list existing secrets engines:
 
 ~~~bash
 docker compose exec -T vault vault secrets list -detailed
 ~~~
 
-Nếu chưa có **preflight-kv/**, tạo KV v2 mount và dữ liệu giả:
+If **preflight-kv/** does not exist yet, create the KV v2 mount and mock data:
 
 ~~~bash
 docker compose exec -T vault vault secrets enable -path=preflight-kv kv-v2
@@ -104,155 +104,155 @@ docker compose exec -T vault vault kv put -mount=preflight-kv apps/orders/config
 docker compose exec -T vault vault kv get -mount=preflight-kv apps/orders/config
 ~~~
 
-Không lặp lại **secrets enable** trên mount đã tồn tại. Lệnh **kv put** chạy lại trên một key KV v2 sẽ tạo **version mới**, do đó cần xác định bạn đang bootstrap lab sạch hay đang kiểm tra một lab đã có dữ liệu. **preflight-kv/** là mount dành riêng cho bài, không dùng secret thật hoặc mount của ứng dụng khác.
+Do not repeat **secrets enable** on an existing mount. Re-running **kv put** on a KV v2 key creates a **new version**, so know whether you are bootstrapping a clean lab or checking an already seeded lab. **preflight-kv/** is dedicated to this lesson; never use real secrets or another application's mount.
 
-Kiểm tra danh sách mount và key giúp xác nhận hai tầng độc lập: máy chủ có sẵn sàng hay không, và dữ liệu cần đọc đã được khởi tạo hay chưa.
+Checking mounts and keys verifies two independent layers: whether the server is ready, and whether required data has been seeded.
 
-## 4. Kiểm tra kết nối, DNS và phạm vi mạng
+## 4. Checking Connectivity, DNS, and Network Scope
 
-### 4.1. Xác định VAULT_ADDR theo nơi chạy client
+### 4.1. Determining `VAULT_ADDR` by Where the Client Runs
 
-| Nơi chạy client | Ví dụ địa chỉ | Lý do |
+| Client location | Example address | Reason |
 | --- | --- | --- |
-| Vault CLI hoặc Java **trên host** | **http://127.0.0.1:8200** | Docker publish cổng lên loopback host |
-| CLI **bên trong container Vault** | **http://127.0.0.1:8200** | Loopback của chính container Vault |
-| Java **trong container khác cùng Compose network** | **http://vault:8200** | Dùng DNS service name **vault**, không dùng localhost của container Java |
-| Java trên VM hoặc Kubernetes | HTTPS hostname được nền tảng cấp | Dùng DNS/service discovery và mạng của môi trường triển khai |
+| Vault CLI or Java **on host** | **http://127.0.0.1:8200** | Docker publishes the port to host loopback |
+| CLI **inside the Vault container** | **http://127.0.0.1:8200** | The Vault container's own loopback |
+| Java **in another container on the same Compose network** | **http://vault:8200** | Uses service DNS name **vault**, not the Java container's localhost |
+| Java on a VM or Kubernetes | Platform-provisioned HTTPS hostname | Uses environment DNS/service discovery and networking |
 
-Không dùng **localhost** trong container Java để trỏ đến container Vault khác. **127.0.0.1** luôn chỉ interface loopback của **môi trường mạng hiện tại**, không có nghĩa “máy cài Docker” trong mọi trường hợp.
+Never use **localhost** inside a Java container to reach a separate Vault container. **127.0.0.1** always refers to the loopback interface of the **current network namespace**, not "the Docker host" in every context.
 
-Trên máy host, thử:
+On the host machine, test:
 
 ~~~bash
 curl -i http://127.0.0.1:8200/v1/sys/health
 ~~~
 
-Nếu nhận được phản hồi HTTP từ Vault, kết nối qua Docker port mapping đã hoạt động. Nếu **connection refused**, kiểm tra container có chạy, port mapping đúng và cổng có bị dịch vụ khác chiếm không:
+If Vault returns an HTTP response, connectivity across Docker port mapping works. On **connection refused**, check whether the container is running, port mappings match, and nothing else occupies port 8200:
 
 ~~~bash
 docker compose ps
 docker compose logs --tail=80 vault
 ~~~
 
-**Connection timeout** và **connection refused** là hai hiện tượng khác nhau: timeout có thể do tuyến mạng/firewall hoặc dịch vụ không đáp ứng; refused thường cho thấy không có listener tại địa chỉ và cổng đã kết nối tới. Chúng đều chưa chứng minh token hoặc policy sai.
+**Connection timeout** and **connection refused** are distinct symptoms: a timeout can indicate network routing/firewall drops or an unresponsive service; refused usually means no listener exists at the target address and port. Neither proves a wrong token or policy.
 
-### 4.2. Tránh kết nối nhầm môi trường
+### 4.2. Avoiding Connecting to the Wrong Environment
 
-Trước khi chạy CLI hoặc ứng dụng, đối chiếu **scheme**, **host**, **port**, **Vault namespace nếu có**, **mount** và **auth method** với bảng cấu hình của môi trường. Một URI đúng cú pháp nhưng trỏ đến Vault khác vẫn là lỗi nghiêm trọng.
+Before running the CLI or app, cross-check **scheme**, **host**, **port**, **Vault namespace if any**, **mount**, and **auth method** against the environment's config matrix. A syntactically valid URI pointing to the wrong Vault is still a serious error.
 
-Trên Bash/zsh:
+On Bash/zsh:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 printf 'Vault endpoint for this lab: %s\n' "$VAULT_ADDR"
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:VAULT_ADDR = "http://127.0.0.1:8200"
 Write-Output ("Vault endpoint for this lab: " + $env:VAULT_ADDR)
 ~~~
 
-Đoạn này chỉ in endpoint của **lab**, không in token. Nếu chạy kiểm thử tích hợp với Testcontainers, ứng dụng phải nhận host/port do container test cấp, không có fallback tự động về Vault trên máy người học hoặc Vault production.
+This prints only the **lab** endpoint, never tokens. When running integration tests with Testcontainers, the app must receive the dynamic host/port allocated by the test container, with zero automatic fallback to a learner's local Vault or production Vault.
 
-## 5. Phân tích trạng thái máy chủ bằng Vault CLI và health API
+## 5. Analyzing Server State with Vault CLI and Health API
 
-### 5.1. Trạng thái initialized, sealed và vai trò HA
+### 5.1. Initialized, Sealed, and HA Roles
 
-Các khái niệm này không đồng nghĩa:
+These concepts are not synonymous:
 
-- **Initialized:** Cụm Vault đã được khởi tạo cấu trúc khóa gốc và storage cần thiết. Vault non-dev mới thường chưa initialized; dev mode tự khởi tạo.
-- **Sealed:** Vault không có đủ quyền truy cập vật liệu khóa để phục vụ các API nghiệp vụ. Non-dev có thể cần thao tác unseal hoặc auto-unseal tùy cấu hình.
-- **Unsealed:** Vault đã mở khóa, nhưng còn cần kiểm tra vai trò node, storage, quorum và khả năng xử lý request.
-- **Active / standby:** Trong mô hình HA, node active phục vụ thao tác chính; standby có vai trò khác theo cấu hình, có thể chuyển tiếp hoặc tham gia xử lý một số request tùy loại node/tính năng.
-- **Healthy/ready:** Đánh giá *từ góc nhìn của client* rằng request cụ thể có thể được phục vụ, không chỉ rằng tiến trình còn chạy.
+- **Initialized:** The Vault cluster has initialized its root key structure and required storage. Fresh non-dev Vaults start uninitialized; dev mode auto-initializes.
+- **Sealed:** Vault lacks access to the key material needed to serve business APIs. Non-dev requires unseal or auto-unseal depending on configuration.
+- **Unsealed:** Vault has unlocked its keys, though you must still verify node role, storage, quorum, and request readiness.
+- **Active / standby:** In HA models, the active node serves primary operations; standby nodes take other roles per config and may forward or handle select requests depending on node type/features.
+- **Healthy/ready:** An assessment *from the client's perspective* that a specific request can be served—not merely that the process is alive.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Uninitialized: non-dev cluster mới
+    [*] --> Uninitialized: new non-dev cluster
     Uninitialized --> Sealed: operator init
-    Sealed --> Unsealed: unseal / auto-unseal thành công
-    Unsealed --> Active: được bầu làm active
-    Unsealed --> Standby: node dự phòng
-    Active --> Sealed: seal / mất điều kiện giải khóa
-    Standby --> Active: chuyển vai khi đủ điều kiện HA
+    Sealed --> Unsealed: unseal / auto-unseal succeeds
+    Unsealed --> Active: elected active
+    Unsealed --> Standby: standby node
+    Active --> Sealed: seal / lost unseal condition
+    Standby --> Active: failover when HA conditions met
 ~~~
 
-Sơ đồ mô tả một vòng đời điển hình; không phải mọi cách cấu hình đều sử dụng Shamir unseal thủ công. Một cluster Raft cũng cần quorum, storage và mạng phù hợp. Một node unsealed nhưng mất khả năng phục vụ API không nên được coi là ready chỉ từ trạng thái unsealed.
+This state diagram illustrates a typical lifecycle; not every setup uses manual Shamir unsealing. A Raft cluster also requires quorum, storage, and healthy networking. An unsealed node that cannot serve APIs should not be marked ready solely from its unsealed state.
 
-### 5.2. Lệnh vault status
+### 5.2. The `vault status` Command
 
-Trong container lab:
+Inside the lab container:
 
 ~~~bash
 docker compose exec -T vault vault status
 ~~~
 
-Hoặc trên host có Vault CLI:
+Or on a host with Vault CLI installed:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
 vault status
 ~~~
 
-**vault status** hiển thị các trường quan trọng như **Initialized**, **Sealed**, phiên bản, seal type và thông tin HA khi phù hợp. Lệnh này không nhất thiết cần client token để lấy trạng thái cơ bản, nhưng cần kết nối và TLS trust đúng nếu server sử dụng HTTPS.
+**vault status** reports key fields including **Initialized**, **Sealed**, version, seal type, and HA info when applicable. It does not strictly need a client token for basic status, yet requires connectivity and valid TLS trust when the server uses HTTPS.
 
-**Đừng nhầm exit code khác 0 từ vault status với lỗi kết nối.** Vault CLI có thể dùng exit code để biểu thị trạng thái sealed hoặc lỗi khác; hãy đọc cả nội dung và nguyên nhân, không tự động khởi tạo lại cụm khi chỉ thấy lệnh trả mã khác 0.
+**Do not confuse a non-zero exit code from `vault status` with a connection error.** The Vault CLI uses exit codes to indicate sealed status or other conditions; read both the output and cause rather than blindly re-initializing a cluster just because the command exited non-zero.
 
-### 5.3. Endpoint /v1/sys/health và mã HTTP
+### 5.3. `/v1/sys/health` Endpoint and HTTP Status Codes
 
 ~~~bash
 curl -i http://127.0.0.1:8200/v1/sys/health
 ~~~
 
-Các mã trạng thái **mặc định thường gặp**:
+Common **default** status codes:
 
-| HTTP status | Ý nghĩa mặc định | Cách diễn giải |
+| HTTP status | Default meaning | How to interpret |
 | --- | --- | --- |
-| **200** | Node active và sẵn sàng theo health API | Có thể tiếp tục kiểm tra credential/API nghiệp vụ |
-| **429** | Standby node | Không đồng nghĩa service đã chết; xem chính sách traffic/failover |
-| **472** | Disaster recovery secondary | Có vai trò DR; không mặc định nhận request nghiệp vụ như active |
-| **473** | Performance standby khi cấu hình/tính năng hỗ trợ | Trạng thái phụ thuộc cách triển khai và loại request |
-| **501** | Vault chưa initialized | Cụm mới cần quy trình init của người vận hành |
-| **503** | Vault sealed | Cần unseal/auto-unseal hoặc khắc phục seal backend |
+| **200** | Active node and ready per health API | Safe to proceed to credential/business API checks |
+| **429** | Standby node | Does not mean the service is dead; review traffic/failover policy |
+| **472** | Disaster recovery secondary | DR role; does not serve business requests like active by default |
+| **473** | Performance standby when supported by config/features | Status depends on deployment and request type |
+| **501** | Vault uninitialized | Fresh cluster requires operator init procedure |
+| **503** | Vault sealed | Needs unseal/auto-unseal or fixing seal backend |
 
-Các mã có thể được tùy chỉnh qua tham số health endpoint và thay đổi theo phiên bản/tính năng Vault. Vì vậy bảng là mốc để giải thích **mã mặc định**, không phải hợp đồng bất biến cho mọi hệ thống. Khi cấu hình load balancer, cần định nghĩa rõ health check muốn đo **node active**, **node chấp nhận request**, hay **tính sẵn sàng của cả cụm**.
+Codes can be customized via health endpoint query parameters and vary by Vault version/features. Treat this table as a reference for **default codes**, not an immutable contract for every deployment. When configuring a load balancer, clarify whether the health check measures an **active node**, a **request-accepting node**, or **cluster-wide availability**.
 
-Tham số health API như **standbyok=true** có thể được dùng trong một số cấu hình để coi standby là trạng thái chấp nhận được. Không thêm tham số này bừa bãi: một request tới standby có khả năng chuyển tiếp không có nghĩa mọi kết nối ứng dụng qua load balancer đã được kiểm chứng. Đối với performance standby, hành vi có thể khác theo cấu hình.
+Health API parameters such as **standbyok=true** may be used in some setups to treat standby nodes as acceptable. Do not add this flag indiscriminately: a standby node's ability to forward requests does not mean every app connection through a load balancer behaves as expected. Performance standby behavior also varies by configuration.
 
-**Cẩn trọng với curl --fail:** Tùy chọn này có thể khiến công cụ trả exit code lỗi cho các HTTP status như 429, 501 hoặc 503. Khi đang chẩn đoán trạng thái, dùng **curl -i** để thấy **mã HTTP thật**, không suy ra mọi kết quả khác 200 đều là lỗi TCP/TLS.
+**Be careful with `curl --fail`:** This option makes curl exit with an error code on HTTP statuses such as 429, 501, or 503. When diagnosing server state, use **curl -i** to see the **actual HTTP status code** rather than assuming every non-200 result is a TCP/TLS failure.
 
-### 5.4. Health check không thay thế request nghiệp vụ
+### 5.4. Health Checks Do Not Replace Business Requests
 
-Một phản hồi **HTTP 200** từ **/sys/health** không chứng minh:
+An **HTTP 200** response from **/sys/health** does **not** prove:
 
-- Client đã dùng đúng token hoặc AppRole của workload.
-- Policy đã cho phép **preflight-kv/data/apps/orders/config**.
-- KV v2 mount, key và version đang tồn tại.
-- Transit key và PKI role phù hợp đã được tạo.
-- Token còn đủ TTL để phục vụ workload trong khoảng thời gian cần thiết.
+- The client is using the workload's right token or AppRole.
+- Policies permit **preflight-kv/data/apps/orders/config**.
+- The KV v2 mount, key, and version exist.
+- The needed Transit key and PKI role exist.
+- The token has enough remaining TTL to serve the workload over its required window.
 
-Health endpoint cần được dùng cùng một **smoke test có quyền tối thiểu**. Tránh gửi root token vào request chỉ để thấy HTTP 200.
+Pair the health endpoint with a **least-privilege smoke test**. Avoid sending the root token just to observe an HTTP 200.
 
-## 6. Kiểm tra TLS trên Vault non-dev
+## 6. Checking TLS on Non-Dev Vault
 
-Vault dev local mặc định dùng HTTP, nhưng Vault vận hành cần HTTPS với certificate được tin cậy và hostname khớp SAN. Một kiểm tra endpoint production hoặc staging phải kiểm tra TLS **trước** khi xem token/policy.
+Local dev Vault defaults to HTTP, whereas operational Vault requires HTTPS with a trusted certificate and a hostname matching SANs. Preflight checks against staging or production endpoints must verify TLS **before** checking tokens or policies.
 
-### 6.1. Kiểm tra CA và SAN với curl
+### 6.1. Checking CA and SANs with `curl`
 
-Với máy chủ minh họa **https://vault.lab.internal:8200** và CA đã được người quản trị cung cấp qua kênh tin cậy:
+With an illustrative server **https://vault.lab.internal:8200** and a CA supplied by the administrator via a trusted channel:
 
 ~~~bash
 curl -i --cacert /path/to/vault-ca.pem \
   https://vault.lab.internal:8200/v1/sys/health
 ~~~
 
-Địa chỉ, CA và đường dẫn file là placeholder; không thể chạy nếu bạn chưa có Vault TLS server thật. **curl --cacert** xác minh chuỗi certificate và hostname theo tên trong URL; với chứng chỉ tự ký phòng lab, phải chọn đúng CA thay vì tin mặc định.
+The address, CA, and file paths are placeholders; you cannot run this without a real TLS Vault server. **curl --cacert** verifies the certificate chain and hostname against the URL; for lab self-signed certificates, explicitly select the right CA rather than trusting system defaults.
 
-Nếu lỗi **certificate verify failed**, hãy xác định CA hoặc chain có đúng, server certificate còn hạn và SAN khớp **vault.lab.internal** không. Không dùng **curl -k** hoặc **--insecure** để biến phép kiểm tra này thành đạt; các tùy chọn đó bỏ qua cơ chế xác minh server.
+On **certificate verify failed**, check whether the CA or chain is right, whether the server certificate is still valid, and whether SANs include **vault.lab.internal**. Never use **curl -k** or **--insecure** to force this check to pass; those flags disable server verification.
 
-### 6.2. Kiểm tra độc lập bằng OpenSSL
+### 6.2. Independent Verification with OpenSSL
 
 ~~~bash
 openssl s_client \
@@ -263,13 +263,13 @@ openssl s_client \
   -verify_hostname vault.lab.internal
 ~~~
 
-Tìm kết quả **Verify return code: 0 (ok)** và kiểm tra certificate SAN, issuer, validity. **-servername** cung cấp SNI; **-verify_hostname** xác minh hostname. Không chỉ dựa vào việc OpenSSL in ra certificate rồi kết luận đã xác minh thành công.
+Look for **Verify return code: 0 (ok)** and inspect certificate SANs, issuer, and validity. **-servername** sends SNI; **-verify_hostname** validates the hostname. Never assume verification succeeded merely because OpenSSL printed a certificate.
 
-Nếu URL dùng **địa chỉ IP** thay tên DNS, server certificate cần SAN loại **IP**, không chỉ DNS SAN hoặc Common Name. Trên Java, lỗi CA thường có dạng **PKIX path building failed**, còn hostname sai thường thể hiện qua lỗi certificate/SAN mismatch.
+If the URL uses an **IP address** instead of DNS, the server certificate requires an **IP** SAN entry, not merely a DNS SAN or Common Name. In Java, CA issues usually show up as **PKIX path building failed**, whereas wrong hostnames manifest as certificate/SAN mismatch errors.
 
-### 6.3. Phân biệt CA của Vault CLI và JVM
+### 6.3. Separating Vault CLI CA Settings from the JVM
 
-Vault CLI trên host có thể dùng:
+The Vault CLI on the host may use:
 
 ~~~bash
 export VAULT_ADDR="https://vault.lab.internal:8200"
@@ -277,15 +277,15 @@ export VAULT_CACERT="/path/to/vault-ca.pem"
 vault status
 ~~~
 
-**VAULT_CACERT** ảnh hưởng tới Vault CLI, không tự động cấu hình JSSE truststore cho JVM chạy Spring Vault. Với Java cần truststore/HTTP client SSL configuration phù hợp, ví dụ PKCS#12 chứa CA được tin cậy. Đường dẫn truststore phải tồn tại **trong môi trường chạy JVM**; một đường dẫn có thật trên host có thể không tồn tại trong container Java.
+**VAULT_CACERT** affects the Vault CLI and does not automatically configure the JSSE truststore for the JVM running Spring Vault. Java needs an appropriate truststore or HTTP client SSL configuration, such as a PKCS#12 file holding the trusted CA. The truststore path must exist **inside the JVM's runtime environment**; a path valid on the host may not exist inside a Java container.
 
-Mật khẩu truststore (nếu được yêu cầu), client token và private key cần được phân phối an toàn. Không viết mật khẩu truststore vào dòng lệnh có thể bị ghi history/process listing khi triển khai thật.
+Truststore passwords (when required), client tokens, and private keys must be distributed securely. Never put truststore passwords directly on command lines that may appear in shell history or process listings in real deployments.
 
-## 7. Kiểm tra token, policy và API nghiệp vụ
+## 7. Checking Tokens, Policies, and Business APIs
 
-### 7.1. Dùng policy chỉ đọc thay cho root token
+### 7.1. Using a Read-Only Policy Instead of the Root Token
 
-Tạo thư mục **policies/** ở cạnh tệp Compose và tạo **policies/preflight-reader.hcl**:
+Create **policies/** next to the Compose file and create **policies/preflight-reader.hcl**:
 
 ~~~hcl
 path "preflight-kv/data/apps/orders/config" {
@@ -293,7 +293,7 @@ path "preflight-kv/data/apps/orders/config" {
 }
 ~~~
 
-Nạp policy và tạo token ngắn hạn bằng CLI quản trị của Vault dev:
+Load the policy and create a short-lived token using the dev Vault admin CLI:
 
 ~~~bash
 docker compose cp policies/preflight-reader.hcl vault:/tmp/preflight-reader.hcl
@@ -302,23 +302,23 @@ docker compose exec -T vault vault policy read preflight-reader
 docker compose exec -T vault vault token create -policy=preflight-reader -ttl=15m -field=token
 ~~~
 
-Lệnh cuối in ra một **client token dành cho lab**. Không đưa token này vào file Compose, Java source hoặc Git. Với Bash/zsh, lưu token ở biến của phiên terminal:
+The final command prints a **lab-only client token**. Do not place this token into Compose files, Java sources, or Git. In Bash/zsh, store the token in a terminal session variable:
 
 ~~~bash
-export APP_VAULT_TOKEN="<token-preflight-reader-vua-tao>"
+export APP_VAULT_TOKEN="<newly-created-preflight-reader-token>"
 ~~~
 
 PowerShell:
 
 ~~~powershell
-$env:APP_VAULT_TOKEN = "<token-preflight-reader-vua-tao>"
+$env:APP_VAULT_TOKEN = "<newly-created-preflight-reader-token>"
 ~~~
 
-Một token có thể được gắn thêm **default policy** hoặc các chính sách khác; khi kiểm tra phân quyền, hãy biết **tập policy thực tế** của token. Tạo token bằng root ở phòng lab là thao tác bootstrap, không có nghĩa Java cần root token.
+A token may also carry the **default policy** or other policies; when testing authorization, know the **exact effective policy set** on the token. Creating a token with root in the lab is a bootstrap step, not a sign that Java needs the root token.
 
-### 7.2. Chứng minh token đọc được secret cần thiết
+### 7.2. Proving the Token Can Read the Required Secret
 
-Compose đã cấu hình root token trong môi trường container. Vì vậy phải **ghi đè VAULT_TOKEN** trong mỗi lệnh thử:
+Compose sets the root token in the container environment. Therefore, **override `VAULT_TOKEN`** on every test command:
 
 ~~~bash
 # Bash / zsh
@@ -326,67 +326,67 @@ docker compose exec -T -e "VAULT_TOKEN=$APP_VAULT_TOKEN" vault vault kv get -mou
 docker compose exec -T -e "VAULT_TOKEN=$APP_VAULT_TOKEN" vault vault kv put -mount=preflight-kv apps/orders/config app_name=should-not-write
 ~~~
 
-Tương đương với PowerShell:
+PowerShell equivalent:
 
 ~~~powershell
 docker compose exec -T -e "VAULT_TOKEN=$env:APP_VAULT_TOKEN" vault vault kv get -mount=preflight-kv apps/orders/config
 docker compose exec -T -e "VAULT_TOKEN=$env:APP_VAULT_TOKEN" vault vault kv put -mount=preflight-kv apps/orders/config app_name=should-not-write
 ~~~
 
-Kỳ vọng: **kv get** trả secret giả đã seed; **kv put** bị **403 permission denied** vì token chỉ có **read**. Nếu put vẫn thành công, dừng phép thử và kiểm tra lại token/policy: rất có thể request vẫn đang dùng root token hoặc một token có quyền rộng.
+Expected: **kv get** returns the seeded mock secret; **kv put** fails with **403 permission denied** because the token only has **read**. If the write succeeds, stop and check the token/policy: the request likely still used the root token or an overly broad token.
 
-Đối chiếu đường dẫn:
+Path cross-reference:
 
-| Cách gọi | Giá trị đúng |
+| Call form | Exact value |
 | --- | --- |
-| Mount KV v2 | **preflight-kv/** |
+| KV v2 mount | **preflight-kv/** |
 | Logical key | **apps/orders/config** |
-| CLI đọc | **vault kv get -mount=preflight-kv apps/orders/config** |
+| CLI read | **vault kv get -mount=preflight-kv apps/orders/config** |
 | HTTP GET | **/v1/preflight-kv/data/apps/orders/config** |
 | Vault policy | **path "preflight-kv/data/apps/orders/config"** |
 | Spring Vault | **opsForVersionedKeyValue("preflight-kv").get("apps/orders/config")** |
 
-Đối với KV v2, API path phải chứa **data/**, còn logical key truyền vào **vault kv** hoặc **opsForVersionedKeyValue** không có **data/**. Sai phân đoạn này có thể tạo ra **403/404** dù Vault health là 200.
+For KV v2, the API path must include **data/**, whereas the logical key passed to **vault kv** or **opsForVersionedKeyValue** omits **data/**. Getting this segment wrong can cause **403/404** even when Vault health returns 200.
 
-### 7.3. Token hợp lệ khác với quyền trên mọi endpoint
+### 7.3. A Valid Token Does Not Imply Access to Every Endpoint
 
-Có thể kiểm tra token bằng:
+You can inspect the token with:
 
 ~~~bash
 docker compose exec -T -e "VAULT_TOKEN=$APP_VAULT_TOKEN" vault vault token lookup
 ~~~
 
-Lệnh thường cho thấy **policies**, **ttl**, **renewable** và một số metadata, khi token được phép gọi endpoint **lookup-self**. Nếu tổ chức đã bỏ default policy hoặc thu hẹp quyền lookup, thao tác này có thể bị chặn; khi đó không thể kết luận token hoàn toàn vô dụng chỉ từ lỗi lookup. **Request đọc KV thực tế** là phép thử quan trọng nhất cho chức năng nghiệp vụ.
+This usually shows **policies**, **ttl**, **renewable**, and metadata when the token is allowed to call **lookup-self**. If an organization strips the default policy or restricts lookup permissions, this check may be blocked; in that case, do not conclude the token is completely invalid solely from a lookup error. **The actual KV read request** is the decisive test for business functionality.
 
-Phân biệt:
+Distinguish:
 
-- **Xác thực:** token được Vault chấp nhận, hoặc workload đăng nhập AppRole/Kubernetes/JWT/cloud auth thành công.
-- **Phân quyền:** token được cấp capability **read**, **update**, **create** hay thao tác cụ thể trên đúng API path.
-- **Dữ liệu sẵn có:** engine, logical key và version yêu cầu thực sự tồn tại.
+- **Authentication:** the token is accepted by Vault, or the workload successfully logs in via AppRole/Kubernetes/JWT/cloud auth.
+- **Authorization:** the token holds **read**, **update**, **create**, or other required capabilities on the exact API path.
+- **Data availability:** the engine, logical key, and requested version actually exist.
 
-Ví dụ: token hợp lệ nhưng không có quyền **preflight-kv/data/apps/orders/config** sẽ không đọc được KV. Một token có quyền đọc KV cũng không tự có quyền **lab-transit/encrypt/...** hoặc **lab-pki/issue/...**.
+For example, a valid token lacking permission on **preflight-kv/data/apps/orders/config** cannot read KV. A token authorized to read KV does not automatically gain access to **lab-transit/encrypt/...** or **lab-pki/issue/...** either.
 
-### 7.4. Auth method theo workload
+### 7.4. Workload Auth Methods
 
-Ở local, token cấp thủ công là công cụ kiểm tra nhanh. Với môi trường triển khai, danh tính workload có thể được xác thực bằng **AppRole**, **Kubernetes**, **JWT/OIDC** hoặc phương thức cloud auth phù hợp:
+Locally, manually issued tokens are quick diagnostic tools. In deployments, workload identity may authenticate via **AppRole**, **Kubernetes**, **JWT/OIDC**, or an appropriate cloud auth method:
 
 ~~~text
 Workload identity
    -> auth/<mount>/login
-   -> Vault client token có policy
-   -> request KV / Transit / PKI
-   -> Vault kiểm tra capability tại path cụ thể
+   -> Vault client token with policies
+   -> KV / Transit / PKI request
+   -> Vault checks capabilities on specific path
 ~~~
 
-Đối với AppRole, **role_id + secret_id** dùng để lấy token; secret ID có TTL và giới hạn lượt dùng riêng. Token mới có TTL/renewal policy riêng, có thể hết hạn hoặc bị revoke sau khi login. Không đặt AppRole secret ID, root token hoặc unseal key vào source code để “kiểm tra kết nối” ở startup.
+With AppRole, **role_id + secret_id** are exchanged for a token; the secret ID has its own TTL and use limit. The resulting token has its own TTL/renewal policy and can expire or be revoked after login. Never embed an AppRole secret ID, root token, or unseal key in source code just to "check connectivity" at startup.
 
-## 8. Smoke test tối thiểu bằng Spring Vault
+## 8. Minimal Smoke Test with Spring Vault
 
-### 8.1. Kết nối Java tới đúng endpoint
+### 8.1. Connecting Java to the Right Endpoint
 
-Sau khi các kiểm tra CLI thành công, dùng **Spring Vault Core** (dependency **org.springframework.vault:spring-vault-core** với phiên bản tương thích dự án) để truy cập cùng KV v2 key.
+Once CLI checks pass, use **Spring Vault Core** (dependency **org.springframework.vault:spring-vault-core** at a version compatible with your project) to read the same KV v2 key.
 
-Ví dụ Java độc lập:
+Standalone Java example:
 
 ~~~java
 import java.net.URI;
@@ -432,81 +432,81 @@ public class VaultPreflightCheck {
                     "Unexpected preflight dataset");
         }
 
-        // Không in giá trị secret, raw Vault response hoặc token.
+        // Do not print secret values, raw Vault responses, or tokens.
         System.out.println("Vault preflight KV read: OK");
     }
 }
 ~~~
 
-Ví dụ này dùng **TokenAuthentication** để tách biệt vấn đề kết nối/đọc KV; nó **không** tự gia hạn token hoặc đăng nhập lại. Ứng dụng chạy dài hạn cần **ClientAuthentication** và **SessionManager** phù hợp với auth method, TTL và vòng đời credential được cấp.
+This example uses **TokenAuthentication** to isolate connectivity/KV reading; it does **not** automatically renew tokens or re-authenticate. Long-running applications need **ClientAuthentication** and a **SessionManager** tailored to their auth method, TTL, and credential lifecycle.
 
-Trên Bash/zsh, đặt URI của Vault local:
+On Bash/zsh, set the local Vault URI:
 
 ~~~bash
 export VAULT_ADDR="http://127.0.0.1:8200"
-# APP_VAULT_TOKEN đã được cấp bằng policy preflight-reader.
+# APP_VAULT_TOKEN was issued with the preflight-reader policy.
 ~~~
 
-Trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $env:VAULT_ADDR = "http://127.0.0.1:8200"
-# APP_VAULT_TOKEN đã được cấp bằng policy preflight-reader.
+# APP_VAULT_TOKEN was issued with the preflight-reader policy.
 ~~~
 
-Khi cả mạng, TLS (nếu dùng HTTPS), Vault state, auth token, policy và secret đều phù hợp, chương trình in thông báo **Vault preflight KV read: OK**. Cần nhớ rằng root token hoặc endpoint khác có thể làm test “thành công giả”; dùng đúng token hạn chế đã thử ở mục 7.
+When networking, TLS (if HTTPS), Vault state, auth token, policy, and secret all align, the program prints **Vault preflight KV read: OK**. Remember that a root token or another endpoint can produce a "false pass"; use the exact restricted token tested in section 7.
 
-### 8.2. Với HTTPS, JVM phải có truststore phù hợp
+### 8.2. With HTTPS, the JVM Needs a Matching Truststore
 
-Trường hợp Vault non-dev dùng CA riêng, JVM phải tin CA phát hành server certificate và đối chiếu SAN với hostname. Ví dụ cấu hình cho một Java process thông qua JVM properties (chỉ minh họa):
+When a non-dev Vault uses a custom CA, the JVM must trust the CA that signed the server certificate and validate SANs against the hostname. Example configuration for a Java process via JVM properties (illustrative only):
 
 ~~~text
 -Djavax.net.ssl.trustStore=/path/inside/runtime/vault-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Khi cần mật khẩu để tải truststore, hãy cung cấp nó an toàn qua cơ chế của runtime; không ghi mật khẩu vào script hoặc file được commit. Nếu Spring Vault sử dụng một HTTP client có **SSLContext riêng**, phải cấu hình truststore trên đúng client đó; JVM system properties không tự tác động lên mọi SSLContext tùy chỉnh.
+When a password is required to load the truststore, supply it securely via runtime mechanisms; never commit passwords in scripts or config files. If Spring Vault uses an HTTP client with a **custom SSLContext**, configure the truststore on that client directly; JVM system properties do not automatically apply to every custom SSLContext.
 
-Một request thành công bằng **Vault CLI** với **VAULT_CACERT** không có nghĩa Java tự tin CA. Trước khi sửa code KV, hãy xác minh quá trình tạo **VaultTemplate** và HTTP client đang dùng cấu hình TLS đúng.
+A successful **Vault CLI** request with **VAULT_CACERT** does not mean Java trusts the CA. Before editing KV code, verify that `VaultTemplate` construction and the underlying HTTP client use the intended TLS configuration.
 
-### 8.3. Smoke test không được gây tác dụng phụ ngoài ý muốn
+### 8.3. Smoke Tests Must Not Cause Unintended Side Effects
 
-Phép kiểm tra trước startup nên **chỉ đọc dữ liệu giả hoặc key thực sự cần thiết**. Đừng đặt lệnh tạo KV version, cấp PKI certificate, xoay Transit key hoặc tạo dynamic credential chỉ để biết Vault có hoạt động. Những thao tác đó có thể phát sinh tài nguyên/lease và bị lặp lại mỗi lần pod khởi động hoặc health checker chạy.
+Startup preflight checks should **only read mock data or genuinely needed keys**. Never execute commands that create KV versions, issue PKI certificates, rotate Transit keys, or generate dynamic credentials just to test whether Vault is alive. Those operations allocate resources/leases and repeat on every pod restart or health check.
 
-Nếu ứng dụng không cần một secret cụ thể cho chức năng cốt lõi, không nhất thiết phải bắt cả ứng dụng fail startup khi secret ấy vắng mặt. Ngược lại, nếu một secret bắt buộc để bảo vệ dữ liệu hoặc xác thực database, khởi động “thành công” nhưng tiếp tục hoạt động khi thiếu secret có thể gây lỗi hoặc rủi ro. Phải xác định yêu cầu nghiệp vụ để chọn chiến lược readiness.
+If an application does not need a specific secret for its core function, failing the entire startup when that secret is absent may be unnecessary. Conversely, if a secret is mandatory to protect data or authenticate to a database, "succeeding" startup and continuing without it causes runtime errors or security risks. Decide readiness strategy from business requirements.
 
-## 9. Thiết kế fail-fast, readiness và liveness
+## 9. Designing Fail-Fast, Readiness, and Liveness
 
-### 9.1. Không trộn lẫn ba mục tiêu kiểm tra
+### 9.1. Do Not Conflate the Three Check Goals
 
-| Kiểm tra | Câu hỏi trả lời | Nên phụ thuộc vào Vault đến mức nào? |
+| Check | Question answered | How heavily should it depend on Vault? |
 | --- | --- | --- |
-| **Preflight trước deploy/start** | Môi trường, endpoint, TLS, Vault status và credential có đúng? | Có thể kiểm tra sâu, bao gồm một read nghiệp vụ được cấp quyền |
-| **Readiness** | Instance này có nhận request cần Vault ngay lúc này không? | Theo tính năng cốt lõi, trạng thái cache và cơ chế phục hồi |
-| **Liveness** | Tiến trình có bị kẹt đến mức cần restart không? | Không nên phụ thuộc trực tiếp vào tình trạng tạm thời của Vault |
+| **Pre-deploy/start preflight** | Are environment, endpoint, TLS, Vault state, and credentials right? | Can probe deeply, including an authorized business read |
+| **Readiness** | Can this instance accept Vault-dependent requests right now? | Based on core features, cache state, and recovery mechanisms |
+| **Liveness** | Is the process stuck and in need of restart? | Should not directly depend on transient Vault availability |
 
-Nếu liveness của mọi instance liên tục gọi Vault và coi một lần timeout là “process chết”, một sự cố Vault ngắn có thể tạo **restart storm** ở toàn bộ ứng dụng. Readiness nên phản ánh khả năng phục vụ người dùng, còn liveness chủ yếu xác định tiến trình có còn hoạt động đủ để tự phục hồi hay không.
+If every instance's liveness probe calls Vault continuously and treats one timeout as a "dead process," a brief Vault hiccup can trigger a **restart storm** across all apps. Readiness should reflect ability to serve traffic, while liveness mainly confirms the process is healthy enough to recover.
 
-### 9.2. Chọn fail-fast hay degrade có kiểm soát
+### 9.2. Choosing Fail-Fast vs. Controlled Degradation
 
-**Fail-fast phù hợp khi**:
+**Fail-fast fits when**:
 
-- Thiếu secret bắt buộc để ứng dụng vận hành an toàn.
-- Không thể xác minh chứng thư server hoặc đang trỏ đến sai môi trường.
-- Workload không thể lấy token vì sai cấu hình danh tính.
-- Policy cần thiết bị từ chối và ứng dụng không có phương án thay thế hợp lệ.
+- A secret mandatory for safe operation is missing.
+- The server certificate cannot be verified or the app points to the wrong environment.
+- The workload cannot obtain a token due to identity misconfiguration.
+- A required policy is denied and the app has no valid fallback.
 
-**Degrade có kiểm soát có thể phù hợp khi**:
+**Controlled degradation can fit when**:
 
-- Một tính năng phụ cần Vault nhưng phần còn lại không phụ thuộc vào nó.
-- Ứng dụng đã có dữ liệu được cache hợp lệ trong thời hạn mà chính sách cho phép.
-- Cơ chế làm mới credential có thể thử lại có giới hạn mà không làm lộ hoặc dùng credential đã hết hạn.
+- A secondary feature needs Vault while the rest of the service does not.
+- The app already holds valid cached data within policy-allowed lifetimes.
+- Credential refresh can retry within bounds without exposing or using expired credentials.
 
-Không đưa secret từ cache vào log để “chữa” lỗi Vault. Với credential động, TTL của credential bên ngoài và lease trong Vault cần được theo dõi, không thể giả định giá trị cache dùng được vô hạn.
+Never dump secrets from cache into logs to "work around" Vault errors. With dynamic credentials, track both external credential lifetimes and Vault leases rather than assuming cached values remain valid indefinitely.
 
-### 9.3. Mẫu preflight khi khởi động Spring Boot
+### 9.3. Startup Preflight Pattern in Spring Boot
 
-Nếu nghiệp vụ cần đọc secret ngay lúc startup, có thể dùng **ApplicationRunner** để thực hiện một read đã biết. Ví dụ:
+If business logic needs to verify a secret at startup, an **ApplicationRunner** can perform a known read. Example:
 
 ~~~java
 import java.util.Map;
@@ -542,199 +542,199 @@ public class LocalVaultStartupGate implements ApplicationRunner {
 }
 ~~~
 
-Đây là **ví dụ dành cho local**, yêu cầu ứng dụng đã có một bean **VaultTemplate** được cấu hình theo môi trường. Ném exception từ runner có thể khiến startup của Spring Boot thất bại, phù hợp với kiểu preflight có tính bắt buộc. Không đưa mount/key lab vào production bằng cách gỡ **@Profile("local")** mà chưa thiết kế cấu hình và readiness riêng.
+This is a **local-only example**, assuming the app already provides an environment-configured **VaultTemplate** bean. Throwing an exception from the runner fails Spring Boot startup, fitting a mandatory preflight gate. Never promote lab mounts/keys to production by removing **@Profile("local")** without designing dedicated configuration and readiness checks.
 
-Nếu ứng dụng cần đọc nhiều loại secret, không nên thực hiện một loạt thao tác có tác dụng phụ tại startup. Nên xác định tập kiểm tra tối thiểu và timeout hợp lý, đo độ trễ và giới hạn retry để tránh tăng tải Vault khi một nhóm instance được triển khai cùng lúc.
+If the app reads multiple secrets, avoid running side-effect-heavy operations at startup. Define a minimal check set with sensible timeouts, measure latency, and bound retries so simultaneous rollouts do not spike load on Vault.
 
-### 9.4. Health probe không nên có credential rộng
+### 9.4. Health Probes Must Not Carry Broad Credentials
 
-Khi triển khai, load balancer hoặc orchestrator có thể gọi **/sys/health** của Vault hoặc endpoint health của ứng dụng. Không dùng root token để poll health; Health API được thiết kế để cung cấp trạng thái thích hợp mà không cần đọc secret.
+In deployment, load balancers or orchestrators may call Vault's **/sys/health** or the application's health endpoint. Never use a root token to poll health; the Health API is designed to report status without reading secrets.
 
-Nếu readiness phía ứng dụng cần biết workload có đọc được secret, nên thực hiện kiểm tra phù hợp với **quyền hiện có của workload**, đặt tần suất, timeout và cache kết quả hợp lý. Không cấp quyền **list**, **update**, **delete** hay quản trị Vault chỉ vì health probe yêu cầu một kết quả thành công.
+If application readiness must confirm the workload can read a secret, perform a check scoped to the **workload's existing permissions**, with reasonable intervals, timeouts, and caching. Never grant **list**, **update**, **delete**, or admin Vault privileges solely to satisfy a health probe.
 
-Với HA Vault, quyết định chấp nhận active/standby phải căn cứ kiến trúc traffic và cách proxy/load balancer route request; không tự coi 429 từ một node standby là bằng chứng toàn cụm đã mất khả năng phục vụ.
+With HA Vault, deciding whether standby responses are acceptable depends on traffic architecture and proxy/load-balancer routing; never treat a 429 from a single standby node as proof that the whole cluster is down.
 
-## 10. Diễn giải lỗi theo nguyên nhân, không theo suy đoán
+## 10. Interpreting Errors by Root Cause, Not Guesswork
 
-| Hiện tượng | Nhóm nguyên nhân ưu tiên | Hướng xác minh |
+| Symptom | Primary root-cause group | Verification direction |
 | --- | --- | --- |
-| **Connection refused** | Container/listener chưa chạy hoặc sai host/port | **docker compose ps**, log Vault, VAULT_ADDR |
-| **Timeout** | DNS, firewall, network policy, Vault quá tải hoặc mạng gián đoạn | Thử host/port, log, métrics network |
-| **SSLHandshakeException / PKIX** | JVM không tin CA hoặc chain không hợp lệ | Truststore, certificate issuer/chain |
-| **Hostname mismatch** | URL không khớp SAN | Tên DNS/IP trong URL và SAN certificate |
-| **HTTP 501** từ health | Vault chưa initialized | Quy trình operator init do người quản trị thực hiện |
-| **HTTP 503** từ health | Vault sealed | Operator unseal/auto-unseal, seal backend |
-| **HTTP 429** từ health | Node standby theo mã mặc định | Topology HA, health policy, redirect/forwarding |
-| **HTTP 403** khi đăng nhập | Sai role binding, secret ID/JWT/token hoặc chính sách auth | Auth mount, TTL, workload identity |
-| **HTTP 403** khi đọc KV | Thiếu **read** trên KV v2 **data/** hoặc token không hợp lệ | Policy, mount, path, token TTL |
-| **HTTP 404** hoặc null | KV key/version không tồn tại hoặc endpoint sai | CLI với đúng mount, metadata/version |
-| **Transit encrypt/decrypt lỗi** | Key/role/capability sai | Path **transit/encrypt/** hoặc **transit/decrypt/** |
-| **PKI issue lỗi** | Role hạn chế common name/TTL hoặc thiếu quyền | PKI role, API **issue/**, policy |
-| Token hoạt động rồi hết hạn | TTL hết, revoke hoặc session không renew/re-login | SessionManager, auth method, token lifecycle |
+| **Connection refused** | Container/listener not running or wrong host/port | **docker compose ps**, Vault logs, `VAULT_ADDR` |
+| **Timeout** | DNS, firewall, network policy, overloaded Vault, or network drop | Test host/port, logs, network metrics |
+| **SSLHandshakeException / PKIX** | JVM untrusted CA or invalid chain | Truststore, certificate issuer/chain |
+| **Hostname mismatch** | URL does not match SAN | DNS/IP in URL vs. certificate SAN |
+| **HTTP 501** from health | Vault uninitialized | Operator `init` procedure by admin |
+| **HTTP 503** from health | Vault sealed | Operator unseal/auto-unseal, seal backend |
+| **HTTP 429** from health | Standby node per default code | HA topology, health policy, redirect/forwarding |
+| **HTTP 403** on login | Wrong role binding, secret ID/JWT/token, or auth policy | Auth mount, TTL, workload identity |
+| **HTTP 403** on KV read | Missing **read** on KV v2 **data/** or invalid token | Policy, mount, path, token TTL |
+| **HTTP 404** or null | Non-existent KV key/version or wrong endpoint | CLI with right mount, metadata/version |
+| **Transit encrypt/decrypt error** | Wrong key/role/capability | Path **transit/encrypt/** or **transit/decrypt/** |
+| **PKI issue error** | Role restricts common name/TTL or missing permission | PKI role, **issue/** API, policy |
+| Token worked then expired | TTL elapsed, revoked, or session failed to renew/re-login | `SessionManager`, auth method, token lifecycle |
 
-Một lỗi **403** không chắc phản ánh secret tồn tại hay không; Vault có thể từ chối trước khi công bố thông tin về key. Khi token có quyền nhưng key không tồn tại, Spring Vault có thể trả **null**, exception hoặc kết quả khác tùy endpoint/client. Không dùng 404/403 để kích hoạt việc cấp quyền rộng hoặc tự tạo secret trong production.
+A **403** error does not confirm whether a secret exists; Vault may reject access before disclosing key existence. When an authorized token reads a non-existent key, Spring Vault may return **null**, an exception, or another result depending on endpoint/client. Never use 404/403 responses as triggers to widen permissions or auto-create secrets in production.
 
-**Retry:** Với lỗi mạng hoặc một số lỗi 5xx tạm thời, có thể retry hữu hạn với backoff và jitter. Với sai CA, thiếu policy, role sai hoặc key chưa seed, retry nhiều lần không sửa được nguyên nhân. Với thao tác **ghi KV**, **Transit**, **PKI issue** hoặc cấp credential động, cần xét idempotency và khả năng request trước đã thành công dù client bị timeout.
+**Retries:** For transient network issues or select 5xx errors, bounded retries with backoff and jitter can help. For wrong CAs, missing policies, wrong roles, or unseeded keys, repeated retries cannot fix the root cause. For **KV writes**, **Transit**, **PKI issue**, or dynamic credential generation, consider idempotency and whether an earlier timed-out request might have already succeeded.
 
-## 11. Runbook preflight trước khi chạy ứng dụng
+## 11. Preflight Runbook Before Running the Application
 
-### 11.1. Kiểm tra từ máy host
+### 11.1. Checks from the Host
 
-Trên máy cá nhân đang chạy Vault dev của bài:
+On a personal machine running this lesson's dev Vault:
 
 ~~~bash
-# 1. Tiến trình và port mapping
+# 1. Process and port mapping
 docker compose ps
 
-# 2. Vault trả health status gì?
+# 2. What health status does Vault return?
 curl -i http://127.0.0.1:8200/v1/sys/health
 
-# 3. CLI đọc trạng thái Vault trong container
+# 3. CLI reads Vault status inside the container
 docker compose exec -T vault vault status
 
-# 4. Mount KV v2 đã được enable?
+# 4. Is the KV v2 mount enabled?
 docker compose exec -T vault vault secrets list -detailed
 
-# 5. Data fixture có tồn tại?
+# 5. Does the data fixture exist?
 docker compose exec -T vault vault kv get -mount=preflight-kv apps/orders/config
 ~~~
 
-Các lệnh từ bước 4–5 dùng **root token dev để kiểm tra bootstrap**; chúng không thay thế phép thử với token ứng dụng. Sau khi xác minh fixture, chạy với token **APP_VAULT_TOKEN** theo mục 7 rồi mới thực hiện smoke test Java.
+Steps 4–5 use the **dev root token to verify bootstrap state**; they do not replace testing with the application token. After confirming fixtures, test with **APP_VAULT_TOKEN** per section 7 before running the Java smoke test.
 
-### 11.2. Bảng quyết định chạy/không chạy
+### 11.2. Go / No-Go Decision Table
 
-| Kết quả kiểm tra | Quyết định đối với bài thực hành | Hành động |
+| Check result | Decision for the exercise | Action |
 | --- | --- | --- |
-| Container chưa chạy | **Chưa chạy Java** | Sửa Compose, log, port |
-| Không kết nối được HTTP/TLS | **Chưa chạy Java** | Sửa endpoint, mạng, DNS, CA/SAN |
-| **501** chưa initialized | **Chưa chạy workload** | Người quản trị init cụm mới theo quy trình |
-| **503** sealed | **Chưa chạy workload phụ thuộc Vault** | Người vận hành unseal/khắc phục seal backend |
-| **429** từ standby | **Chưa kết luận cả cụm lỗi** | Kiểm tra kiến trúc HA, active endpoint, routing |
-| Health **200**, mount thiếu | **Chưa chạy smoke test nghiệp vụ** | Bootstrap đúng mount trên lab |
-| Health **200**, token đọc bị 403 | **Chưa chạy app phụ thuộc key** | Kiểm tra auth/policy, không dùng root |
-| Health **200**, token đọc key đúng | **Có thể chạy smoke test Java** | Đối chiếu Java URI, mount, TLS, policy |
-| Java đọc thành công, readiness phù hợp | **Đạt preflight theo phạm vi bài** | Bắt đầu thực hành KV/Transit/PKI |
+| Container not running | **Do not run Java yet** | Fix Compose, logs, port |
+| HTTP/TLS connection fails | **Do not run Java yet** | Fix endpoint, network, DNS, CA/SAN |
+| **501** uninitialized | **Do not run workload yet** | Admin initializes new cluster per runbook |
+| **503** sealed | **Do not run Vault-dependent workload** | Operator unseals/fixes seal backend |
+| **429** from standby | **Do not assume whole cluster failed** | Check HA topology, active endpoint, routing |
+| Health **200**, missing mount | **Do not run business smoke test yet** | Bootstrap right mount in the lab |
+| Health **200**, token read returns 403 | **Do not run key-dependent app yet** | Check auth/policy; do not use root |
+| Health **200**, token reads key properly | **Ready for Java smoke test** | Cross-check Java URI, mount, TLS, policy |
+| Java reads cleanly, readiness matches | **Preflight passed for lesson scope** | Begin KV/Transit/PKI exercises |
 
-Ở production, “chưa chạy” có thể nghĩa **không đưa instance vào readiness**, thay vì luôn dừng toàn bộ quy trình deploy. Đội vận hành cần xác định ngưỡng chấp nhận và phương án khôi phục theo chức năng nghiệp vụ; bài này không mặc định mọi sự cố Vault đều yêu cầu restart ứng dụng.
+In production, "do not run" may mean **keep the instance out of readiness** rather than halting an entire deployment. Operations teams must define acceptance thresholds and recovery steps per business function; this lesson does not imply every Vault incident requires restarting applications.
 
-### 11.3. Khi Vault dùng HTTPS ở staging/production
+### 11.3. When Vault Uses HTTPS in Staging/Production
 
-Thay bước kiểm tra HTTP bằng:
+Replace the HTTP check with:
 
 ~~~bash
-# Tất cả đường dẫn và hostname sau là ví dụ; cần CA/endpoint thật.
+# All paths and hostnames below are examples; real CA/endpoint required.
 curl -i --cacert /path/to/vault-ca.pem \
   https://vault.lab.internal:8200/v1/sys/health
 ~~~
 
-Tiếp theo xác minh **đúng credential của workload** có thể đọc một endpoint được phép. Nếu workload dùng AppRole, Kubernetes hoặc JWT auth, nên thực hiện đăng nhập bằng cơ chế đó rồi mới đọc KV; một token quản trị nhập bằng tay không chứng minh cấu hình workload đã đúng.
+Next, verify the **workload's actual credentials** can read an authorized endpoint. If the workload uses AppRole, Kubernetes, or JWT auth, log in using that mechanism before reading KV; a manually entered admin token does not prove workload configuration is correct.
 
-Để tránh chẩn đoán sai: kiểm tra **Vault server endpoint** không thay cho kiểm tra **chứng thư và kết nối từ nơi ứng dụng thật chạy**. Lệnh curl chạy trên máy quản trị có thể thành công, còn pod Java vẫn thiếu DNS/network route hoặc truststore trong container.
+To avoid misdiagnosis: checking the **Vault server endpoint** from an admin laptop does not replace verifying **certificates and connectivity from where the app actually runs**. `curl` may succeed from an admin host while a Java pod still lacks DNS/network routes or the container truststore.
 
-## 12. Giám sát và cảnh báo trạng thái Vault/Spring Vault
+## 12. Monitoring and Alerting Vault / Spring Vault State
 
-Preflight chỉ kiểm tra một thời điểm. Khi ứng dụng chạy lâu dài, Vault có thể đổi vai trò active/standby, token có thể hết hạn, mạng có thể lỗi hoặc certificate có thể gần hết hạn. Cần quan sát liên tục nhưng không lạm dụng health polling.
+Preflight checks only a single point in time. Over long runtimes, Vault can change active/standby roles, tokens can expire, networks can drop, or certificates can approach expiration. Continuous observability is essential without abusing health polling.
 
-| Tín hiệu | Nguồn tham khảo | Cần theo dõi |
+| Signal | Reference source | What to monitor |
 | --- | --- | --- |
-| Trạng thái init/seal/HA | Vault health, log và metrics phù hợp | Sealed, mất active/quorum, thay đổi vai trò |
-| Kết nối HTTPS | HTTP client/JVM, TLS monitoring | TLS handshake error, certificate sắp hết hạn |
-| Request tới Vault | Metrics của HTTP client Spring Vault | Thời gian gọi, tỉ lệ timeout, lỗi 403/404/5xx |
-| Token/session | SessionManager/auth integration | Login fail, renew fail, TTL gần hết nếu quan sát được an toàn |
-| KV/Transit/PKI | Tracing và audit có kiểm soát | Thao tác thường lỗi, role/policy bị từ chối |
-| Độ sẵn sàng ứng dụng | Spring Boot health/readiness và endpoint nghiệp vụ | Khả năng phục vụ request phụ thuộc Vault |
+| Init/seal/HA state | Vault health, logs, and relevant metrics | Sealed state, loss of active/quorum, role changes |
+| HTTPS connectivity | HTTP client/JVM, TLS monitoring | TLS handshake errors, expiring certificates |
+| Requests to Vault | Spring Vault HTTP client metrics | Latency, timeout rates, 403/404/5xx errors |
+| Token/session | `SessionManager`/auth integration | Login failures, renew failures, near-expiry TTL if safely observable |
+| KV/Transit/PKI | Controlled tracing and auditing | Frequent operation failures, denied roles/policies |
+| App availability | Spring Boot health/readiness and business endpoints | Ability to serve Vault-dependent traffic |
 
-Vault có các cơ chế audit và telemetry nhưng **không tự bật đầy đủ** chỉ vì server chạy non-dev. Khi dùng audit log, cần cấu hình device, độ tin cậy của đích ghi, retention và quyền truy cập. Không ghi token, raw secret, mật khẩu, private key hoặc plaintext Transit vào application log.
+Vault provides audit and telemetry mechanisms, though they are **not all enabled automatically** just by running non-dev. When using audit logs, configure devices, sink reliability, retention, and access control. Never write tokens, raw secrets, passwords, private keys, or Transit plaintext into application logs.
 
-Một hệ thống giám sát hữu ích cần phân biệt:
+A useful monitoring setup distinguishes:
 
-- **Một node standby trả 429** với **cả cụm không có active phục vụ**.
-- **Một yêu cầu bị policy từ chối 403** với **dịch vụ mạng không kết nối được**.
-- **KV key không có** với **workload không có quyền biết key ấy tồn tại**.
-- **Token cần renew/re-login** với **Vault cần unseal hoặc certificate cần cấp lại**.
+- **One standby node returning 429** vs. **the entire cluster having no active node**.
+- **A policy-denied 403 request** vs. **an unreachable network service**.
+- **A missing KV key** vs. **a workload lacking permission to know the key exists**.
+- **A token needing renewal/re-login** vs. **Vault needing unseal or a certificate needing re-issuance**.
 
-Với sự cố phụ thuộc chung như Vault không sẵn sàng, nên giới hạn retry, có backoff/jitter và cảnh báo ở mức cụm để tránh quá nhiều instance cùng liên tục đăng nhập lại hoặc poll health.
+For shared failures such as Vault unavailability, bound retries with backoff/jitter and alert at cluster level so dozens of instances do not storm Vault with simultaneous re-logins or health polls.
 
-## 13. Thiết kế kiểm thử trạng thái và sự cố
+## 13. Designing State and Failure Tests
 
-### 13.1. Không dùng production Vault cho test phá hoại
+### 13.1. Never Use Production Vault for Destructive Tests
 
-Có thể dùng **Testcontainers VaultContainer** để chạy một Vault dev riêng mỗi test suite và seed dữ liệu/policy giả trước khi khởi tạo ứng dụng. Endpoint phải được inject theo host/port động, không hardcode **127.0.0.1:8200**. Test runner cần bảo đảm:
+Use **Testcontainers VaultContainer** to run an isolated dev Vault per test suite and seed mock data/policies before initializing the application. Inject endpoints via dynamic host/port rather than hardcoding **127.0.0.1:8200**. The test runner must ensure:
 
-1. Có một Vault độc lập với data fixture của suite.
-2. Policy và client token được cấp riêng cho test, không lấy từ môi trường production.
-3. Spring Vault client kết nối đúng test container.
-4. Sau khi test, container và credential được dọn đúng phạm vi.
+1. An independent Vault exists with the suite's own data fixtures.
+2. Policies and client tokens are created strictly for tests, never borrowed from production.
+3. The Spring Vault client connects to the intended test container.
+4. Containers and credentials are cleaned up within scope after tests finish.
 
-Các bài kiểm tra **sealed**, **uninitialized**, **HA standby** nên sử dụng môi trường kiểm thử phù hợp với trạng thái cần mô phỏng. Dev mode thường tự init/unseal nên không thể dùng nó để kiểm chứng mọi nhánh trong vòng đời non-dev hoặc failover HA. Không cố **seal** một Vault dùng chung chỉ để tạo lỗi cho test.
+Tests for **sealed**, **uninitialized**, and **HA standby** should use an environment suitable for simulating those states. Dev mode auto-initializes/unseals, so it cannot verify every non-dev lifecycle branch or HA failover. Never intentionally **seal** a shared Vault just to force a test error.
 
-### 13.2. Ma trận kiểm thử đề xuất
+### 13.2. Recommended Test Matrix
 
-| Tình huống | Cách tạo điều kiện trong môi trường sở hữu | Kết quả mong đợi |
+| Scenario | How to set up in an owned environment | Expected outcome |
 | --- | --- | --- |
-| Vault chạy, fixture có sẵn | Seed KV v2 + policy reader | Health phù hợp, Java read thành công |
-| Vault chưa chạy | Dừng test container riêng | Connection error hoặc timeout, phân loại đúng |
-| Token hết hạn/revoke | Dùng TTL ngắn hoặc revoke token test | Request bị từ chối hoặc session xử lý theo thiết kế |
-| Token thiếu quyền | Token chỉ có policy khác | KV read trả lỗi quyền, không fallback root |
-| Key không tồn tại | Dùng logical key chưa seed | Null/404 được xử lý rõ ràng |
-| Mount không tồn tại | Chỉ đổi mount trong test config | Không kết luận nhầm là TLS lỗi |
-| TLS CA sai | Dùng truststore không chứa CA server test | Handshake bị từ chối |
-| Hostname SAN sai | Kết nối server TLS test bằng hostname không có trong SAN | Handshake bị từ chối |
-| Vault sealed | Non-dev lab riêng và quy trình seal an toàn | Health phản ánh sealed, app không nhận request cần Vault |
-| HA standby | Cụm test HA thực tế | Phân biệt standby/active và routing |
-| Transit/PKI policy | Gọi bằng token không có quyền endpoint | 403 đúng path; không tạo secret/certificate ngoài ý muốn |
-| Lỗi lease/token renewal | Test fixture có credential ngắn hạn phù hợp | Renewal/re-login có giới hạn, không leak credential |
+| Vault running, fixture ready | Seed KV v2 + reader policy | Healthy status; Java read succeeds |
+| Vault not running | Stop dedicated test container | Connection error or timeout, properly categorized |
+| Token expired/revoked | Use short TTL or revoke test token | Request rejected or session handles per design |
+| Token lacks permission | Token carries only another policy | KV read returns permission error; no root fallback |
+| Key does not exist | Use unseeded logical key | Null/404 handled clearly |
+| Mount does not exist | Change only mount in test config | Not misclassified as TLS error |
+| Wrong TLS CA | Use truststore without test server CA | Handshake rejected |
+| Wrong SAN hostname | Connect to TLS test server via unlisted hostname | Handshake rejected |
+| Vault sealed | Dedicated non-dev lab and safe seal procedure | Health reflects sealed; app stops serving Vault requests |
+| HA standby | Real HA test cluster | Distinguishes standby/active and routing |
+| Transit/PKI policy | Call with token lacking endpoint permission | 403 on exact path; no unintended secrets/certs created |
+| Lease/token renewal failure | Fixture with short-lived credentials | Bounded renewal/re-login; no credential leaks |
 
-Với bài test timeout, không retry vô hạn và không tạo loop quá ngắn. Khi một request có tác dụng thay đổi dữ liệu bị timeout, cần kiểm tra tính idempotent hoặc dùng cơ chế đối chiếu kết quả để tránh tạo thêm version, certificate hay credential không mong muốn.
+For timeout tests, avoid infinite retries and tight retry loops. When a mutating request times out, account for idempotency or reconcile results so you do not generate unintended extra versions, certificates, or credentials.
 
-## 14. Dọn dẹp và khôi phục lab
+## 14. Lab Cleanup and Recovery
 
-Kết thúc bài, nếu không còn ứng dụng nào cần Vault dev:
+At the end of the lesson, when no app still needs dev Vault:
 
 ~~~bash
 docker compose down
 ~~~
 
-Với **dev mode** của bài này, tiến trình Vault lưu trạng thái trong bộ nhớ nên mount, secret giả và token tạo ở phiên cũ có thể không còn khi khởi động lại. Cần chạy lại các bước enable/seed nếu muốn lặp lại bài.
+With this lesson's **dev mode**, the Vault process keeps state in memory, so mounts, mock secrets, and tokens created in the session disappear on restart. Re-run enable/seed steps to repeat the lesson.
 
-Không hiểu nhầm **docker compose down** là thao tác xoá toàn bộ dữ liệu ở mọi kiểu Vault. Với Vault non-dev dùng storage bền vững, dữ liệu có thể còn sau khi dừng container; xóa volume hoặc tháo mount là thao tác có hậu quả khác hẳn. Không chạy **vault secrets disable**, xóa mount/volume hoặc **vault operator init** lặp lại trên một cụm không rõ trạng thái chỉ để sửa lỗi preflight.
+Do not mistake **docker compose down** for wiping data across every Vault deployment type. With non-dev Vault using persistent storage, data can survive container stops; deleting volumes or disabling mounts carries far heavier consequences. Never repeatedly run **vault secrets disable**, delete mounts/volumes, or run **vault operator init** on a cluster of unknown state just to troubleshoot preflight failures.
 
-Đối với token ứng dụng, sau khi đã xác minh biến chứa **đúng token lab không phải root token**, bạn có thể revoke token đó theo quy trình thử nghiệm hoặc để nó hết TTL ngắn. Thu hồi token không xóa KV secret; xóa KV version cũng không tự thu hồi mọi token. Nếu bạn đã sao chép token ra file hoặc log, dọn container không làm bản sao đó biến mất.
+For the application token, after confirming the variable holds **this lab's non-root test token**, revoke it as practiced or let its short TTL expire. Revoking a token does not delete KV secrets; deleting a KV version does not revoke all tokens either. If you copied a token into files or logs, cleaning up containers does not erase those copies.
 
-**Kiểm tra cuối cùng** gồm việc không còn process Java/test đang dùng lab, không còn credential test cần sử dụng, và không có file cấu hình local chứa bí mật thật. Không dọn Vault server hoặc mount mà người học/nhóm khác đang sử dụng.
+**Final check:** confirm no Java/test processes still depend on the lab, no test credentials remain active unnecessarily, and no local config files contain real secrets. Never clean up a Vault server or mount used by other learners or teams.
 
-## 15. Bài tập áp dụng
+## 15. Applied Exercises
 
-**Bài 1 — Chẩn đoán ba tầng đầu.** Tắt Vault dev container riêng của bạn, chạy curl tới **/v1/sys/health** và ghi nhận lỗi mạng. Khởi động lại, so sánh kết quả. Giải thích vì sao hai kết quả chưa nói gì về policy của token Java.
+**Exercise 1 — Diagnosing the First Three Layers.** Stop your dedicated dev Vault container, run curl against **/v1/sys/health**, and record the network error. Start it again and compare outcomes. Explain why neither result tells you anything yet about the Java token's policies.
 
-**Bài 2 — Health khác quyền đọc KV.** Tạo token chỉ có policy **preflight-reader**, gọi **/v1/sys/health**, đọc **apps/orders/config**, rồi thử ghi cùng key. Chứng minh health hoạt động và read thành công nhưng write bị 403.
+**Exercise 2 — Health vs. KV Read Permission.** Create a token with only the **preflight-reader** policy, call **/v1/sys/health**, read **apps/orders/config**, then try writing the same key. Prove that health works and reading succeeds while writing returns 403.
 
-**Bài 3 — Đường dẫn KV v2.** Viết bốn cách biểu diễn của cùng secret: lệnh CLI, HTTP path, policy path và lời gọi VaultTemplate. Cố ý bỏ **data/** khỏi policy và giải thích nguyên nhân request bị từ chối.
+**Exercise 3 — KV v2 Paths.** Write out all four representations of the same secret: CLI command, HTTP path, policy path, and `VaultTemplate` call. Intentionally remove **data/** from the policy and explain why the request gets rejected.
 
-**Bài 4 — TLS tin cậy.** Với một Vault HTTPS lab riêng có certificate hợp lệ, dùng curl và OpenSSL xác minh CA/SAN. Thử CA hoặc hostname sai và xác minh lỗi xảy ra **trước** giai đoạn kiểm tra policy; không sử dụng tùy chọn bỏ qua TLS verification.
+**Exercise 4 — Trusted TLS.** Against a dedicated HTTPS lab Vault with a valid certificate, use curl and OpenSSL to verify CA/SAN. Test a wrong CA or hostname and verify the failure occurs **before** policy evaluation; do not use flags that bypass TLS verification.
 
-**Bài 5 — Node standby và sealed.** Vẽ bảng giải thích các mã **200, 429, 472, 473, 501, 503** mặc định. Với một Vault non-dev lab riêng, mô tả bước cần thiết để khởi tạo/unseal. Chỉ kiểm chứng thực tế khi có môi trường sở hữu; không tác động cụm chia sẻ.
+**Exercise 5 — Standby and Sealed Nodes.** Build a table explaining the default **200, 429, 472, 473, 501, 503** codes. For a dedicated non-dev lab Vault, describe the steps required to initialize/unseal. Verify hands-on only in an environment you own; never touch shared clusters.
 
-**Bài 6 — Readiness và liveness.** Thiết kế hai endpoint sức khỏe cho Orders API: liveness không phụ thuộc trực tiếp Vault tạm thời mất kết nối; readiness phụ thuộc khả năng phục vụ chức năng bắt buộc. Giải thích ngưỡng timeout, tần suất kiểm tra và cách tránh restart storm.
+**Exercise 6 — Readiness and Liveness.** Design two health endpoints for the Orders API: liveness does not depend directly on transient Vault outages; readiness reflects ability to serve mandatory features. Explain timeout thresholds, check intervals, and how to prevent a restart storm.
 
-**Bài 7 — Vòng đời credential.** Tạo một token ngắn hạn cho lab và quan sát khi token không còn hợp lệ. So sánh với AppRole secret ID hết lượt dùng, credential động có lease và chứng chỉ PKI hết hiệu lực; đề xuất cơ chế renew/re-login hoặc cấp mới theo đúng loại tài nguyên.
+**Exercise 7 — Credential Lifecycles.** Create a short-lived lab token and observe when it becomes invalid. Compare this with an exhausted AppRole secret ID, a leased dynamic credential, and an expired PKI certificate; propose renewal/re-login or re-issuance handling appropriate to each resource type.
 
-**Bài 8 — Kiểm thử tích hợp.** Thiết kế một suite dùng Vault Testcontainers có ít nhất bốn ca: read KV thành công, thiếu quyền 403, secret không tồn tại và Vault container dừng. Chỉ ra cách truyền URI/port động và token test cho Spring Vault mà không dùng root token làm credential nghiệp vụ.
+**Exercise 8 — Integration Testing.** Design a suite using Vault Testcontainers with at least four cases: successful KV read, 403 permission error, missing secret, and stopped Vault container. Show how to inject dynamic URI/port and test tokens into Spring Vault without using a root token as a runtime credential.
 
-## 16. Checklist trước khi chạy ứng dụng
+## 16. Pre-Run Checklist
 
-- [ ] Đã xác định đúng **môi trường**, **VAULT_ADDR**, cổng, namespace (nếu có) và mount.
-- [ ] Đã kiểm tra DNS/TCP/HTTP hoặc HTTPS từ **chính nơi Java sẽ chạy**.
-- [ ] Với HTTPS, CA chain và hostname SAN hợp lệ; JVM sử dụng truststore đúng.
-- [ ] Đã đọc **vault status** và **/v1/sys/health**; biết diễn giải active, standby, uninitialized và sealed.
-- [ ] Không nhầm trạng thái health của Vault với quyền truy cập secret của workload.
-- [ ] Đã tạo dữ liệu giả trong **preflight-kv/** và biết API path KV v2 có **data/**.
-- [ ] Token/role của ứng dụng chỉ có quyền cần thiết; phép thử ghi trái quyền bị từ chối.
-- [ ] Đã thực hiện read smoke test bằng CLI và **VaultTemplate** với **đúng token hạn chế**.
-- [ ] Không dùng root token, unseal key, AppRole secret ID hoặc private key trong code/log.
-- [ ] Phân biệt được lỗi kết nối, TLS, sealed, auth, policy, secret không tồn tại và TTL/lease.
-- [ ] Đã quyết định rõ khi nào fail-fast, khi nào degrade, và readiness khác liveness ra sao.
-- [ ] Có giới hạn timeout/retry và kịch bản kiểm thử cho những lỗi quan trọng.
-- [ ] Dọn môi trường đúng phạm vi và không xóa tài nguyên Vault không thuộc bài.
+- [ ] Identified the exact **environment**, **VAULT_ADDR**, port, namespace (if any), and mount.
+- [ ] Checked DNS/TCP/HTTP or HTTPS from **where Java will actually run**.
+- [ ] For HTTPS, CA chain and SAN hostnames are valid; JVM uses the proper truststore.
+- [ ] Read **vault status** and **/v1/sys/health**; know how to interpret active, standby, uninitialized, and sealed.
+- [ ] Do not confuse Vault health status with workload secret permissions.
+- [ ] Seeded mock data in **preflight-kv/** and understand that KV v2 API paths contain **data/**.
+- [ ] Application token/role holds only required permissions; unauthorized write checks are denied.
+- [ ] Ran read smoke tests via CLI and **VaultTemplate** with the **exact restricted token**.
+- [ ] No root tokens, unseal keys, AppRole secret IDs, or private keys in code or logs.
+- [ ] Can distinguish connection, TLS, sealed, auth, policy, missing secret, and TTL/lease errors.
+- [ ] Clearly decided when to fail-fast, when to degrade, and how readiness differs from liveness.
+- [ ] Timeout/retry bounds and test scenarios exist for critical failure modes.
+- [ ] Scoped cleanup properly without deleting out-of-scope Vault resources.
 
-**Kết luận:** Preflight hiệu quả cho Spring Vault là kiểm tra theo thứ tự **đúng đích → kết nối/TLS → trạng thái Vault → danh tính workload → policy/API path → VaultTemplate**. Khi các tầng được xác minh riêng, bạn sẽ biết lúc nào cần sửa hạ tầng, certificate, token, policy hoặc dữ liệu KV, thay vì thay đổi mã Java hoặc mở rộng quyền một cách thiếu kiểm soát.
+**Conclusion:** Effective preflight for Spring Vault checks layers in order: **right target → connectivity/TLS → Vault state → workload identity → policy/API path → `VaultTemplate`**. When each layer is verified independently, you know precisely whether to fix infrastructure, certificates, tokens, policies, or KV data—rather than editing Java code or widening permissions blindly.

@@ -1,10 +1,10 @@
-# DNS nội bộ và tìm dịch vụ theo tên trên mạng phù hợp
+# Embedded DNS and Name-Based Service Discovery on the Right Network
 
-## 1. Vì sao container cần tìm nhau bằng tên thay vì IP?
+## 1. Why Should Containers Find Each Other by Name Instead of IP?
 
-Giả sử một hệ thống gồm `frontend`, `api` và `database`. Container có thể bị xóa rồi tạo lại sau mỗi lần deploy, khiến **địa chỉ IP nội bộ thay đổi**. Nếu ứng dụng lưu cứng IP cũ của `api` trong source code hoặc biến môi trường, request có thể thất bại dù service mới đã khởi động đúng.
+Suppose a system consists of `frontend`, `api`, and `database`. Containers can be removed and recreated on every deployment, causing their **internal IP addresses to change**. If an application hardcodes `api`'s old IP in source code or environment variables, requests can fail even when the new service starts cleanly.
 
-Docker giải quyết phần quan trọng của vấn đề bằng **DNS nội bộ trên các mạng hỗ trợ tự động phân giải tên**: container có thể truy cập một service bằng tên ổn định trong phạm vi mạng chung, ví dụ:
+Docker solves a key part of this problem with **embedded DNS on networks that support automatic name resolution**: a container can reach a service using a stable name within a shared network, such as:
 
 ```text
 http://api:8080
@@ -12,187 +12,187 @@ postgresql://database:5432
 http://web:80
 ```
 
-Tên trong ví dụ là tên logic; port là **cổng mà tiến trình lắng nghe bên trong container đích**, không tự động là port được publish ra host.
+Names in these examples are logical identifiers; the port is the **port the process listens on inside the target container**, not necessarily a port published to the host.
 
-Bài thuộc chương **Mạng container** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Hiểu phạm vi DNS giúp phát triển và triển khai bằng Docker Engine/Compose, lựa chọn mạng phù hợp giữa các dịch vụ, giảm phụ thuộc IP ngẫu nhiên, chẩn đoán lỗi kết nối và xây dựng nguyên tắc phân đoạn mạng an toàn. Kiến thức này kết nối với image, container lifecycle, runtime configuration, logging và security assurance khi vận hành ứng dụng.
+This lesson belongs to the **Container Networking** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Understanding DNS scope aids development and deployment with Docker Engine/Compose, choosing proper networks between services, avoiding reliance on ephemeral IPs, diagnosing connectivity issues, and establishing safe network segmentation. This connects directly with images, container lifecycle, runtime config, logging, and operational security assurance.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt mạng `bridge` mặc định với **user-defined bridge network** về phân giải tên tự động.
-2. Mô tả vai trò của **Docker embedded DNS** trên mạng tự định nghĩa và quan hệ với DNS bên ngoài.
-3. Dùng **container name**, **Compose service name** và **network alias** đúng phạm vi.
-4. Tạo mạng, kết nối container, thử `nslookup`/`wget` và kiểm tra network qua Docker CLI.
-5. Chọn đúng network khi một service kết nối nhiều mạng, không nhầm `localhost` hay host-published port với địa chỉ service.
-6. Hiểu vì sao giải quyết DNS thành công **không đồng nghĩa** TCP connection hoặc ứng dụng đã sẵn sàng.
-7. Xác định lỗi do thiếu mạng chung, sai tên/alias, sai port, container chưa khởi động, ứng dụng bind loopback, DNS cache hoặc phân quyền.
-8. Áp dụng Docker Compose với `networks`, `aliases`, kiểm thử và các lưu ý bảo mật.
+1. Distinguish the default `bridge` network from a **user-defined bridge network** regarding automatic name resolution.
+2. Describe the role of **Docker embedded DNS** on user-defined networks and its relationship with external DNS.
+3. Use **container names**, **Compose service names**, and **network aliases** within their proper scopes.
+4. Create networks, attach containers, test with `nslookup`/`wget`, and inspect networks via the Docker CLI.
+5. Choose the right network when a service attaches to multiple networks, without confusing `localhost` or host-published ports with service addresses.
+6. Understand why successful DNS resolution **does not mean** TCP connectivity or application readiness is guaranteed.
+7. Identify errors caused by missing shared networks, wrong names/aliases, wrong ports, unstarted containers, loopback-bound apps, DNS caching, or authorization.
+8. Apply Docker Compose with `networks`, `aliases`, testing, and security considerations.
 
-> **Phạm vi:** Ví dụ dùng Linux containers, Docker Engine chạy ở chế độ bridge network phổ biến và Docker Compose v2. Hành vi chi tiết có thể khác với `network_mode: host`, `none`, network plugins, Swarm overlay hoặc các nền tảng orchestration khác. Các bước thực hành chỉ nên chạy trong môi trường lab, không xóa hoặc kết nối lại mạng đang phục vụ production.
+> **Scope:** Examples use Linux containers, Docker Engine in standard bridge mode, and Docker Compose v2. Detailed behavior can differ with `network_mode: host`, `none`, network plugins, Swarm overlay, or other orchestrators. Run hands-on steps only in a lab environment; never delete or reconnect networks serving production.
 
-## 2. Mô hình: tên → DNS → IP trong phạm vi mạng → cổng dịch vụ
+## 2. Model: Name → DNS → Network-Scoped IP → Service Port
 
-Khi một container truy cập `http://web:80`, có ít nhất **hai cơ chế riêng**:
+When a container accesses `http://web:80`, at least **two separate mechanisms** occur:
 
-1. **Phân giải tên**: client cố chuyển tên `web` thành một hoặc nhiều địa chỉ IP có thể định tuyến trong mạng mà container tham gia.
-2. **Kết nối ứng dụng**: client mở kết nối TCP tới địa chỉ vừa nhận ở **port 80**; tiến trình web phải lắng nghe trên interface phù hợp và chấp nhận request.
+1. **Name resolution:** the client attempts to translate `web` into one or more IP addresses routable within the networks the container belongs to.
+2. **Application connection:** the client opens a TCP connection to the returned address on **port 80**; the web process must listen on a suitable interface and accept the request.
 
 ```mermaid
 flowchart LR
-    Client["Container probe\nmạng app_net"] --> Resolver["Docker embedded DNS\nphân giải tên web"]
-    Resolver --> Record["IP của web\ntrên app_net"]
-    Client --> TCP["TCP tới IP:80"]
+    Client["Container probe\napp_net network"] --> Resolver["Docker embedded DNS\nresolves name web"]
+    Resolver --> Record["IP of web\non app_net"]
+    Client --> TCP["TCP to IP:80"]
     Record --> TCP
-    TCP --> Web["Container web\nứng dụng lắng nghe :80"]
+    TCP --> Web["Container web\napp listening :80"]
 ```
 
-Nếu **DNS không tìm thấy tên**, request thường lỗi trước khi thử kết nối. Nếu **DNS tìm được IP nhưng cổng không lắng nghe**, lỗi thường là `connection refused` hoặc timeout tùy tình huống. Nếu TCP kết nối được mà HTTP vẫn lỗi, cần xem ứng dụng, URL/path, quyền, TLS hoặc dependency khác.
+If **DNS cannot find the name**, the request typically fails before attempting a connection. If **DNS finds an IP but the port is not listening**, the error is typically `connection refused` or a timeout depending on the scenario. If TCP connects yet HTTP still fails, examine the application, URL/path, permissions, TLS, or downstream dependencies.
 
-Câu hỏi trọng tâm của bài: **“Client và đích có thực sự cùng tham gia một Docker network cho phép chúng tìm nhau theo tên không?”**
+Central diagnostic question for this lesson: **“Do the client and target truly share a Docker network that allows them to find each other by name?”**
 
-### 2.1. DNS không phải cơ chế mạng duy nhất
+### 2.1. DNS Is Not the Only Networking Mechanism
 
-Có thể truy cập container bằng IP nếu hai bên có đường đi phù hợp, nhưng IP container **không phải định danh ổn định** để lưu cứng. Ngoài DNS, một kết nối còn phụ thuộc mạng ảo, route, firewall/policy, port, tiến trình lắng nghe và giao thức.
+Containers can reach one another by IP when a path exists, but container IPs are **not stable identifiers** to hardcode. Beyond DNS, a connection depends on virtual networking, routes, firewalls/policies, ports, listening processes, and protocols.
 
-DNS nội bộ giải bài toán **tên ↔ địa chỉ**, không tự mở port, không thay cấu hình `listen` của ứng dụng, không xác thực TLS, không cấp quyền đăng nhập database và không tự bảo đảm tải cân bằng hay độ sẵn sàng.
+Embedded DNS solves **name ↔ address** lookup; it does not open ports, alter an app's `listen` address, validate TLS, grant database login permissions, or guarantee load balancing or availability.
 
-## 3. Default bridge khác user-defined bridge về DNS như thế nào?
+## 3. How Default Bridge Differs from User-Defined Bridge on DNS
 
-Docker Engine trên Linux thường có network tên `bridge` (default bridge). Tuy nhiên, nếu muốn hai container **tự phân giải nhau bằng tên** một cách rõ ràng, cách khuyến nghị là tạo **user-defined bridge network**.
+Linux Docker Engine typically provides a network named `bridge` (the default bridge). However, if you want two containers to **resolve each other cleanly by name**, the recommended approach is creating a **user-defined bridge network**.
 
-| Tiêu chí | Default `bridge` | User-defined `bridge` |
+| Criterion | Default `bridge` | User-defined `bridge` |
 | --- | --- | --- |
-| Ví dụ kết nối | `docker run --network bridge ...` hoặc dùng mặc định | `docker network create team-net` rồi `--network team-net` |
-| Tự phân giải container name qua DNS nội bộ | **Không có cơ chế tự động như user-defined** | **Có**, với tên/alias trong phạm vi mạng |
-| Container giao tiếp bằng IP | Có thể, nếu kết nối mạng cho phép | Có thể |
-| Thêm/bớt container vào mạng | Mô hình cấu hình hạn chế hơn; nên dùng mạng riêng | Có `docker network connect`/`disconnect` |
-| Phạm vi phân đoạn dịch vụ | Mọi container sử dụng bridge mặc định cùng mạng chung | Có thể tạo nhiều mạng cho từng nhóm |
-| Khuyến nghị cho ứng dụng nhiều service | Không nên dựa vào tên container tự động | **Ưu tiên** user-defined networks/Compose networks |
+| Connection example | `docker run --network bridge ...` or omitted | `docker network create team-net` then `--network team-net` |
+| Automatic container-name resolution via embedded DNS | **No automatic mechanism like user-defined** | **Yes**, for names/aliases within the network scope |
+| Container communication by IP | Yes, if network policy allows | Yes |
+| Adding/removing containers from network | More limited configuration model; prefer custom networks | Supports `docker network connect`/`disconnect` |
+| Service segmentation scope | All containers on default bridge share one network | Multiple networks can separate groups |
+| Recommendation for multi-service apps | Do not rely on automatic container-name DNS | **Prefer** user-defined networks / Compose networks |
 
-**Lưu ý lịch sử:** Legacy `--link` từng hỗ trợ một số cách khám phá tên trên default bridge, nhưng không phải thiết kế mới được khuyến nghị. Với hệ thống hiện đại, dùng **user-defined networks** và DNS nội bộ thay vì `--link` hoặc sửa `/etc/hosts` bằng tay.
+**Historical note:** Legacy `--link` used to enable some name discovery on the default bridge, but it is not recommended for modern designs. Use **user-defined networks** and embedded DNS instead of `--link` or editing `/etc/hosts` manually.
 
-### 3.1. Tạo network riêng
+### 3.1. Creating a Dedicated Network
 
 ```bash
 docker network create --driver bridge dns-lesson-net
 docker network inspect dns-lesson-net
 ```
 
-Lệnh tạo network tạo **một đối tượng Docker network mới** trong daemon được kết nối; không liên quan trực tiếp tới mạng của laptop nếu CLI đang trỏ daemon từ xa. Network này có thể có subnet/gateway riêng do Docker quản lý.
+`network create` creates **a new Docker network object** on the connected daemon; it does not directly alter your laptop's network if the CLI points to a remote daemon. The network receives its own Docker-managed subnet/gateway.
 
-Nếu mạng `dns-lesson-net` đã tồn tại, lệnh tạo lại sẽ lỗi; không xóa network cũ khi chưa chắc nó thuộc bài lab. Nếu làm việc trên host dùng chung, nên chọn tên tiền tố lab đủ riêng và kiểm tra `docker network ls` trước.
+If `dns-lesson-net` already exists, re-creating it fails; do not delete an existing network unless you are sure it belongs to your lab. On shared hosts, pick distinctive lab prefixes and run `docker network ls` first.
 
-### 3.2. Vì sao nên dùng network riêng cho từng nhóm dịch vụ?
+### 3.2. Why Use Separate Networks per Service Group?
 
-Giả sử có hệ thống:
+Consider this architecture:
 
 ```mermaid
 flowchart TD
-    Browser["Trình duyệt/host"] --> Front["Frontend\nfront_net"]
+    Browser["Browser/host"] --> Front["Frontend\nfront_net"]
     Front --> API["API\nfront_net + data_net"]
     API --> DB["Database\ndata_net"]
-    Other["Container thuộc mạng khác"] -. "Không tự dùng DNS name db" .-> DB
+    Other["Container on another network"] -. "Does not automatically use DNS name db" .-> DB
 ```
 
-Nếu frontend chỉ tham gia `front_net`, database chỉ tham gia `data_net`, và API là service được kết nối **cả hai**, thì:
+If `frontend` joins only `front_net`, `database` joins only `data_net`, and `API` connects to **both**, then:
 
-- Frontend có thể tìm `api` trên `front_net`.
-- API có thể tìm `db` trên `data_net`.
-- Frontend **không tự động** phân giải `db` hoặc trực tiếp kết nối database qua network `data_net`, vì hai bên không có mạng chung.
-- API là tiến trình ứng dụng có quyền kết nối hai mạng; điều này không đồng nghĩa Docker tự động biến API thành router/L3 forwarding giữa hai mạng.
+- Frontend can find `api` on `front_net`.
+- API can find `db` on `data_net`.
+- Frontend **does not automatically** resolve `db` or connect directly to the database over `data_net`, because they share no network.
+- API is an application process authorized on both networks; Docker does not automatically turn API into a Layer 3 forwarding router between those two networks.
 
-Đây là phân tách theo **nhu cầu giao tiếp**, hữu ích cho nguyên tắc least privilege. Tuy vậy, có mạng chung cũng không đủ chứng minh dịch vụ được phép truy cập dữ liệu; authentication, authorization và TLS vẫn quan trọng.
+This segments networks by **communication need**, supporting least privilege. Still, sharing a network does not prove a service is authorized to access data; authentication, authorization, and TLS remain essential.
 
-## 4. Docker embedded DNS hoạt động ở đâu?
+## 4. Where Does Docker Embedded DNS Operate?
 
-Trên **user-defined Docker networks** hỗ trợ discovery, Docker cung cấp bộ phân giải DNS nội bộ cho container. Trong môi trường Linux container thông thường, địa chỉ resolver được thể hiện là `127.0.0.11` trong `/etc/resolv.conf` của container:
+On **user-defined Docker networks** supporting discovery, Docker provides an internal DNS resolver for containers. In standard Linux containers, the resolver address appears as `127.0.0.11` in `/etc/resolv.conf`:
 
 ```bash
-# Chỉ cần chạy trên môi trường lab.
+# Run only in a lab environment.
 docker run --rm --network dns-lesson-net \
   busybox:1.36 cat /etc/resolv.conf
 ```
 
-Bạn có thể thấy:
+You may see:
 
 ```text
 nameserver 127.0.0.11
 ```
 
-Đây là **dạng output minh họa**, không phải yêu cầu mọi môi trường/version đều phải có nội dung y hệt. Các dòng `search`, `options` và cách daemon/rootless/host network cấu hình DNS có thể khác nhau.
+This is **illustrative output**, not a guarantee that every environment or version prints identical contents. `search`, `options`, and daemon/rootless/host network DNS configurations can differ.
 
-### 4.1. `127.0.0.11` không phải DNS public
+### 4.1. `127.0.0.11` Is Not a Public DNS Server
 
-`127.0.0.11` là địa chỉ loopback đặc biệt được Docker dùng cho embedded DNS **bên trong network namespace của container**, không phải máy chủ DNS public để cấu hình trên laptop. Docker có thể trả lời tên container/alias thuộc các user-defined networks mà container client tham gia.
+`127.0.0.11` is a special loopback address used by Docker for embedded DNS **inside the container's network namespace**, not a public DNS server to configure on your laptop. Docker answers queries for container names/aliases on user-defined networks that the client container participates in.
 
-Đối với tên ngoài Docker như `example.org`, DNS nội bộ thường **chuyển tiếp** truy vấn không thuộc tên nội bộ tới DNS upstream được daemon/container cấu hình, nếu policy và network cho phép. Embedded DNS không bảo đảm container có Internet hoặc mọi upstream đều reachable.
+For external names like `example.org`, embedded DNS typically **forwards** non-internal queries to upstream DNS servers configured for the daemon/container, if policy and networking allow. Embedded DNS does not guarantee the container has Internet access or reachable upstreams.
 
-### 4.2. Cấu hình DNS upstream khác service discovery nội bộ
+### 4.2. Upstream DNS Settings Differ from Internal Service Discovery
 
-Các tùy chọn như `--dns` hoặc cấu hình `dns:` của Compose ảnh hưởng đến DNS servers cho truy vấn tên bên ngoài theo cơ chế Docker/driver. Chúng **không tạo network chung** giữa hai container, và không phải giải pháp khi service name `db` không tồn tại trong mạng client đang tham gia.
+Flags such as `--dns` or Compose `dns:` affect DNS servers for external name queries per Docker/driver mechanics. They **do not create a shared network** between two containers and do not fix `db` failing to resolve when the client is not on `db`'s network.
 
-Tương tự, `--dns-search` hay `--dns-opt` có thể tác động cách client resolver thử tên; nó không cấp thêm kết nối mạng. Khi gỡ lỗi, phải phân biệt **tên Docker service nội bộ** với **FQDN bên ngoài**.
+Similarly, `--dns-search` or `--dns-opt` affect how the client resolver probes names; they grant no network connectivity. When debugging, distinguish **internal Docker service names** from **external FQDNs**.
 
-### 4.3. `/etc/hosts` khác dynamic Docker DNS
+### 4.3. `/etc/hosts` Differs from Dynamic Docker DNS
 
-Docker cũng tạo `/etc/hosts` trong container để quản lý hostname/loopback và có thể thêm mục từ `--add-host` hoặc Compose `extra_hosts`. Tuy nhiên, file này **không phải danh sách cập nhật động của tất cả service** như DNS được Docker cung cấp.
+Docker also populates `/etc/hosts` inside containers for hostname/loopback entries and can add entries via `--add-host` or Compose `extra_hosts`. However, that file **is not a dynamically updated directory of all services** like Docker's DNS.
 
 ```bash
 docker run --rm --network dns-lesson-net \
   busybox:1.36 cat /etc/hosts
 ```
 
-Một entry tĩnh từ `--add-host myserver:192.0.2.10` chỉ tạo mapping hostname/IP ở container đó. Nó **không** nối container vào `myserver` network, không bảo đảm IP còn đúng sau redeploy và không tự mở route/cổng kết nối.
+A static entry from `--add-host myserver:192.0.2.10` creates only a local hostname/IP mapping in that container. It **does not** attach the container to `myserver`'s network, keep the IP accurate after redeploys, or open routes/ports.
 
-## 5. Tên container, tên service và network alias
+## 5. Container Names, Service Names, and Network Aliases
 
-Docker cho phép nhiều loại tên; chúng có phạm vi và vòng đời khác nhau.
+Docker supports several kinds of names with distinct scopes and lifecycles.
 
-| Loại tên | Ví dụ | Được dùng như thế nào? |
+| Name type | Example | How it is used |
 | --- | --- | --- |
-| Container name | `dns-lesson-web` | Có thể phân giải từ container cùng user-defined network khi Docker hỗ trợ |
-| Compose service name | `web`, `api`, `db` | Cách đặt địa chỉ khuyến nghị giữa services **cùng Compose network** |
-| Network alias | `backend`, `database-ro` | Tên phụ cho endpoint **trong từng network** cụ thể |
-| Container hostname | `hostname: worker-01` | Tên host bên trong container; không nên giả định tự tạo alias tìm được trên mọi network |
-| Hostname tĩnh từ `extra_hosts` | `legacy-db` | Mapping IP tĩnh trong `/etc/hosts` của container đã cấu hình |
-| Public DNS name | `api.example.com` | Phân giải qua DNS bên ngoài, chịu DNS upstream/route/firewall khác |
+| Container name | `dns-lesson-web` | Resolvable from containers on the same user-defined network where Docker supports it |
+| Compose service name | `web`, `api`, `db` | Recommended addressing between services on the **same Compose network** |
+| Network alias | `backend`, `database-ro` | Alternate endpoint name **scoped to a specific network** |
+| Container hostname | `hostname: worker-01` | Hostname inside the container; do not assume it auto-registers as a cross-network alias |
+| Static hostname from `extra_hosts` | `legacy-db` | Static IP mapping in `/etc/hosts` of that configured container |
+| Public DNS name | `api.example.com` | Resolved via external DNS, subject to upstream DNS/routing/firewalls |
 
-### 5.1. Name scope: phải có mạng chung
+### 5.1. Name Scope: A Shared Network Is Required
 
-Giả sử container `web` tham gia network `frontend` còn `db` tham gia network `backend`. Một container `client` chỉ ở `frontend` có thể phân giải `web`, nhưng không tự nhận DNS record `db` thuộc mạng `backend`.
+Suppose container `web` joins `frontend` and `db` joins `backend`. A `client` container attached only to `frontend` can resolve `web`, yet does not receive a DNS record for `db` from `backend`.
 
-Nếu muốn `client` tìm `db`, cần một thiết kế mạng có **shared network** được phép, hoặc cung cấp endpoint thông qua gateway/proxy/service khác. Không “chữa lỗi DNS” bằng cách thêm IP tĩnh vào `/etc/hosts` để vượt qua ranh giới mạng không phù hợp.
+If `client` needs to find `db`, design an authorized **shared network** or expose an endpoint through a gateway/proxy/service. Do not “fix DNS errors” by injecting static IPs into `/etc/hosts` to bypass intended network boundaries.
 
-### 5.2. Network alias chỉ có ý nghĩa trên network được gắn
+### 5.2. Network Aliases Apply Only on the Attached Network
 
-Ví dụ một container có tên `api-service` và alias `backend` trên network `app_net`. Các container khác **cùng app_net** có thể dùng `backend` như một tên để tìm endpoint đó. Nhưng một container chỉ ở `isolated_net` không tự phân giải `backend`.
+Suppose a container named `api-service` has alias `backend` on network `app_net`. Other containers on **`app_net`** can use `backend` to reach that endpoint. A container attached only to `isolated_net` will not automatically resolve `backend`.
 
-Tương tự, một container kết nối hai mạng có thể có **alias khác nhau cho từng mạng**. Điều này hữu ích khi cùng một service xuất hiện dưới các vai trò logic khác nhau, nhưng cần thiết kế alias tránh gây nhầm lẫn.
+Likewise, a container connected to two networks can hold **different aliases per network**. This is useful when one service presents different logical roles across networks, though aliases should be designed clearly to avoid confusion.
 
-### 5.3. Không dựa vào alias trùng tên để chọn container chính xác
+### 5.3. Do Not Rely on Duplicate Aliases to Pick a Specific Container
 
-Có thể có nhiều endpoint cùng đăng ký một alias trên cùng network. Docker có thể trả về nhiều địa chỉ hoặc chọn các record tương ứng, nhưng **không bảo đảm thứ tự ổn định hoặc health-aware load balancing** cho mọi chế độ network. Nếu cần routing dựa trên health, session affinity, retry, TLS hoặc policy phức tạp, hãy dùng load balancer/service mesh/proxy phù hợp.
+Multiple endpoints can register the same alias on the same network. Docker can return multiple addresses or select records accordingly, but **does not guarantee deterministic ordering or health-aware load balancing** across all network modes. If you need health-based routing, session affinity, retries, TLS, or complex policies, use an appropriate load balancer, service mesh, or proxy.
 
-Đặc biệt, hai Compose projects cùng nối vào một external network và cùng dùng alias `api` có thể tạo **xung đột tên** không rõ ràng. Nên đặt tên dịch vụ/alias theo phạm vi đã quản trị, tránh coi service name là namespace toàn cục.
+In particular, two Compose projects attaching to the same external network and both declaring alias `api` can create ambiguous **name collisions**. Namespace service names/aliases carefully and avoid treating service names as a global namespace.
 
-## 6. Lab Docker CLI: cùng network thì tìm được tên, khác network thì không
+## 6. Docker CLI Lab: Same Network Resolves Names; Different Network Does Not
 
-Bài thực hành này sử dụng hai mạng `bridge` do bạn tự tạo, một container `nginx` làm web server và các container `busybox` ngắn hạn làm client. Không cần viết Dockerfile, không bind mount, không publish cổng ra host và không truy cập dữ liệu ứng dụng thật.
+This lab uses two self-created `bridge` networks, an `nginx` container as web server, and short-lived `busybox` containers as clients. No Dockerfile, bind mount, host port publishing, or real app data is needed.
 
-### 6.1. Xác nhận Docker context và tạo mạng
+### 6.1. Verify Docker Context and Create Networks
 
 ```bash
 docker context ls
 docker version
 docker network ls
 
-# Nếu đã tạo dns-lesson-net ở mục 3, không tạo lại.
+# Skip re-creating dns-lesson-net if already created in Section 3.
 docker network create --driver bridge dns-lesson-net
 docker network create --driver bridge dns-lesson-isolated
 ```
 
-Các lệnh `network create` tạo mạng trong **Docker Engine đang kết nối**. Nếu tên đã tồn tại, kiểm tra bằng `docker network inspect`; không xóa mạng của người khác vì lệnh tạo báo trùng.
+`network create` creates networks on the **connected Docker Engine**. If a name already exists, inspect it with `docker network inspect`; never delete someone else's network just because creation reported a conflict.
 
-### 6.2. Chạy web container trên mạng chính
+### 6.2. Run the Web Container on the Main Network
 
 ```bash
 docker run -d --rm \
@@ -201,16 +201,16 @@ docker run -d --rm \
   nginx:alpine
 ```
 
-Image `nginx:alpine` thường chạy Nginx lắng nghe trên **port 80 bên trong container**. Lệnh không có `-p`, vì client sẽ truy cập **từ cùng Docker network**.
+`nginx:alpine` normally listens on **port 80 inside the container**. There is no `-p` because clients will connect **from the same Docker network**.
 
 ```bash
 docker ps --filter name=dns-lesson-web
 docker network inspect dns-lesson-net
 ```
 
-Nếu Nginx không khởi động, kiểm tra `docker logs dns-lesson-web` trước khi thử DNS/HTTP. Nếu container name đã có, chọn tên lab khác hoặc xác minh quyền sở hữu; không buộc xóa một container ngoài bài học.
+If Nginx fails to start, inspect `docker logs dns-lesson-web` before testing DNS/HTTP. If the container name already exists, choose another lab name or verify ownership; do not force-remove an unrelated container.
 
-### 6.3. Phân giải tên từ client cùng mạng
+### 6.3. Resolve the Name from a Client on the Same Network
 
 ```bash
 docker run --rm \
@@ -218,9 +218,9 @@ docker run --rm \
   busybox:1.36 nslookup dns-lesson-web
 ```
 
-Kết quả thường gồm một địa chỉ IP thuộc subnet `dns-lesson-net`. IP có thể thay đổi sau khi tạo lại web container, nhưng **tên `dns-lesson-web`** có thể tiếp tục phân giải miễn là container/endpoint tương ứng có mặt trên mạng.
+Output normally shows an IP address from the `dns-lesson-net` subnet. The IP can change if the web container is recreated, yet **`dns-lesson-web`** continues to resolve as long as the endpoint is on the network.
 
-Thử HTTP qua tên:
+Test HTTP by name:
 
 ```bash
 docker run --rm \
@@ -228,26 +228,26 @@ docker run --rm \
   busybox:1.36 wget -qO- http://dns-lesson-web:80
 ```
 
-Kết quả mong đợi là HTML trang Nginx mặc định. Tại đây:
+Expected output is Nginx's default HTML page. Here:
 
-- `dns-lesson-web` là **hostname do Docker DNS giải quyết trong mạng**.
-- `80` là cổng container Nginx lắng nghe.
-- Không cần `docker run -p 8080:80` để hai container trên cùng mạng trò chuyện.
+- `dns-lesson-web` is the **hostname resolved by Docker DNS within the network**.
+- `80` is the container port Nginx listens on.
+- `docker run -p 8080:80` is not needed for two containers on the same network to communicate.
 
-### 6.4. Cố ý kiểm tra từ một network khác
+### 6.4. Intentionally Test from a Different Network
 
 ```bash
-# Thử nghiệm dự kiến không tìm thấy tên nội bộ từ mạng tách biệt.
+# Test expected not to find internal name from an isolated network.
 docker run --rm \
   --network dns-lesson-isolated \
   busybox:1.36 nslookup dns-lesson-web
 ```
 
-Thông thường truy vấn không nhận được bản ghi Docker DNS nội bộ cho `dns-lesson-web`, vì client không tham gia `dns-lesson-net`. Công cụ `nslookup` có thể trả mã thoát khác 0: đây là **kết quả dự kiến của bài kiểm tra cô lập**.
+Normally the query gets no internal Docker DNS record for `dns-lesson-web` because the client is not on `dns-lesson-net`. `nslookup` may exit non-zero: this is the **expected result of the isolation test**.
 
-**Ngoại lệ cần hiểu:** Nếu một DNS upstream ngoài Docker tình cờ phân giải được chính chuỗi tên ấy, một công cụ có thể hiện IP bên ngoài. Điều đó **không chứng minh** container đã tham gia mạng của web. Phải kiểm tra địa chỉ IP và network membership, không kết luận chỉ từ việc `nslookup` in ra một địa chỉ.
+**Caveat to understand:** If an external upstream DNS happens to resolve that same string, a tool might print an external IP. That **does not prove** the container joined the web network. Always check the returned IP address and network membership instead of relying on `nslookup` printing any address.
 
-Một client nằm ở default bridge cũng không được tự động cấp cơ chế tìm container name của `dns-lesson-net`:
+A client on the default `bridge` also does not automatically receive name discovery for `dns-lesson-net`:
 
 ```bash
 docker run --rm \
@@ -255,9 +255,9 @@ docker run --rm \
   busybox:1.36 nslookup dns-lesson-web
 ```
 
-Đừng chuyển toàn bộ dịch vụ sang default bridge chỉ vì muốn “một mạng chung”. Hãy khai báo chính xác network thực sự cần chia sẻ.
+Do not move every service onto the default bridge just to get “one shared network.” Explicitly declare the exact networks that must be shared.
 
-### 6.5. Đọc metadata kết nối mạng
+### 6.5. Read Network Attachment Metadata
 
 ```bash
 docker inspect --format \
@@ -268,19 +268,19 @@ docker network inspect \
   dns-lesson-net
 ```
 
-`.NetworkSettings.Networks` của container cho thấy các network endpoint, IP và aliases liên quan. `docker network inspect` cho thấy cấu hình network và những container đang kết nối theo driver/phiên bản.
+The container's `.NetworkSettings.Networks` lists attached network endpoints, IPs, and aliases. `docker network inspect` shows network settings and connected containers per driver/version.
 
-Khi điều tra, đối chiếu cả hai phía: **client có tham gia network nào** và **server có tham gia network nào**. Một network cùng subnet hoặc tên na ná **không đồng nghĩa** hai container đang ở chung một Docker network.
+When investigating, verify both sides: **which networks the client belongs to** and **which networks the server belongs to**. Similar names or subnets **do not mean** two containers share the same Docker network.
 
-### 6.6. Thử thêm network alias trên một mạng mới
+### 6.6. Try Adding a Network Alias on a New Network
 
-Sau khi đã chạy `dns-lesson-web`:
+With `dns-lesson-web` still running:
 
 ```bash
 docker network create --driver bridge dns-lesson-extra
 
-# Gắn container web đang chạy vào mạng thứ hai,
-# với alias chỉ có ý nghĩa trên dns-lesson-extra.
+# Attach the running web container to a second network,
+# with an alias meaningful only on dns-lesson-extra.
 docker network connect \
   --alias private-web \
   dns-lesson-extra \
@@ -295,20 +295,20 @@ docker run --rm \
   busybox:1.36 wget -qO- http://private-web:80
 ```
 
-Alias `private-web` được đăng ký **trên `dns-lesson-extra`**. Client chỉ ở `dns-lesson-net` không tự được cấp alias đó chỉ vì cả hai network cùng chứa một container web:
+The alias `private-web` is registered **on `dns-lesson-extra`**. A client attached only to `dns-lesson-net` does not automatically receive that alias just because the web container sits on both networks:
 
 ```bash
-# Dự kiến alias private-web không thuộc scope mạng này.
+# Expected: alias private-web is not in scope on this network.
 docker run --rm \
   --network dns-lesson-net \
   busybox:1.36 nslookup private-web
 ```
 
-Container web giờ có **hai network endpoints**. Docker không tự động biến nó thành router hoặc DNS server cho toàn bộ các network khác.
+The web container now has **two network endpoints**. Docker does not automatically turn it into a router or DNS server bridging all networks.
 
-### 6.7. Dọn đối tượng đúng phạm vi bài lab
+### 6.7. Clean Up Only the Lab Objects
 
-Sau khi đã xong, chỉ dọn những container và network **bạn vừa tạo**:
+When done, remove only the containers and networks **you created**:
 
 ```bash
 docker stop dns-lesson-web
@@ -317,17 +317,17 @@ docker network rm dns-lesson-isolated
 docker network rm dns-lesson-net
 ```
 
-Container được chạy với `--rm` sẽ tự xóa sau khi dừng. Nếu network báo `has active endpoints`, nghĩa là còn container kết nối: **kiểm tra `docker network inspect` rồi xác định quyền sở hữu**, không dùng lệnh cưỡng bức xóa tài nguyên đang phục vụ workload khác.
+Containers launched with `--rm` are removed automatically upon stopping. If `network rm` reports `has active endpoints`, containers remain attached: **check `docker network inspect` and verify ownership** rather than force-deleting resources serving other workloads.
 
-Không dùng `docker network prune` hoặc `docker system prune` để dọn một lab nhỏ trên máy dùng chung.
+Do not run `docker network prune` or `docker system prune` to clean up a small lab on a shared machine.
 
-## 7. Trong Docker Compose, tên service là địa chỉ nội bộ ưu tiên
+## 7. In Docker Compose, Service Name Is the Preferred Internal Address
 
-Docker Compose thường tạo một **user-defined network mặc định** cho project khi service không khai báo `networks` riêng. Các service cùng network đó có thể truy cập nhau bằng **service name**, không cần biết IP container được cấp.
+Docker Compose usually creates a **default user-defined network** for a project when services do not specify custom `networks`. Services on that network reach each other by **service name** without needing container IPs.
 
-### 7.1. Một Compose project nhỏ có web và client
+### 7.1. A Small Compose Project with Web and Client
 
-Tạo `compose.yaml` trong một thư mục lab riêng:
+Create `compose.yaml` in a separate lab directory:
 
 ```yaml
 services:
@@ -339,7 +339,7 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Khởi tạo:
+Start it:
 
 ```bash
 docker compose config
@@ -347,50 +347,50 @@ docker compose up -d
 docker compose ps
 ```
 
-Compose thường tạo network tên gần dạng `<project>_default` (tên chính xác phụ thuộc project name và cấu hình). Container web và probe cùng tham gia network này.
+Compose normally creates a network named roughly `<project>_default` (exact name depends on project name and config). Both `web` and `probe` join this network.
 
-Từ container `probe`:
+From `probe`:
 
 ```bash
 docker compose exec probe nslookup web
 docker compose exec probe wget -qO- http://web:80
 ```
 
-**Tên `web` là service name Compose**, không phải IP cố định và cũng không cần trùng với một `container_name` thủ công. Đây là cách thường được khuyến nghị trong cấu hình kết nối container nội bộ.
+**`web` is the Compose service name**, not a fixed IP and not dependent on a manual `container_name`. This is the standard recommended approach for internal container connectivity.
 
-Dọn riêng project lab sau khi thử:
+Clean up only this lab project afterward:
 
 ```bash
 docker compose down
 ```
 
-`docker compose down` thông thường xóa các container và network do project này tạo. Tránh thêm `--volumes` nếu không chủ động muốn xóa các volume do project quản lý. Nếu cùng thư mục/project name đang được ứng dụng khác dùng, không chạy `down` trước khi xác nhận phạm vi.
+`docker compose down` normally removes containers and networks created by this project. Avoid adding `--volumes` unless you intend to delete project-managed volumes. If another app uses the same directory/project name, confirm scope before running `down`.
 
-### 7.2. Không nhất thiết phải đặt `container_name`
+### 7.2. Setting `container_name` Is Usually Unnecessary
 
-Với Compose, service `web` có thể được Docker đặt tên container thực tế gồm project/service/index. Các tên container có thể thay đổi sau `up --force-recreate`, và nhiều bản sao cùng service có thể tồn tại khi scale.
+In Compose, the `web` service gets a Docker container name incorporating project/service/index. Container names can change on `up --force-recreate`, and multiple replicas may exist when scaling.
 
-Ứng dụng khác trong Compose nên dùng:
+Other apps in Compose should use:
 
 ```text
 http://web:80
 ```
 
-thay vì cố đoán tên như `project-web-1` hoặc chép IP từ `docker inspect`. Đặt `container_name` cố định không cần thiết còn có thể gây xung đột và hạn chế khả năng scale service của Compose.
+instead of guessing names like `project-web-1` or copying an IP from `docker inspect`. Unnecessarily hardcoding `container_name` can also cause conflicts and block Compose scaling.
 
-### 7.3. Khi service đổi IP sau recreate
+### 7.3. When a Service Changes IP After Recreation
 
-Ví dụ bạn cập nhật image web và chạy lại `docker compose up -d`, Compose có thể tạo container web mới với IP khác nhưng **service name `web` vẫn là điểm khám phá logic** trên network.
+If you update the web image and run `docker compose up -d`, Compose may create a new web container with a different IP, yet **service name `web` remains the logical discovery endpoint** on the network.
 
-Client không nên cache IP vô thời hạn; cách xử lý kết nối tới service đã bị thay còn phụ thuộc DNS TTL, cache resolver của ngôn ngữ lập trình và connection pools. Khi kết nối cũ bị đóng, ứng dụng cần retry/re-resolve phù hợp thay vì giữ một socket tới địa chỉ đã mất.
+Clients should not cache IPs indefinitely; handling replaced service containers also depends on DNS TTL, language/runtime resolver caches, and connection pools. When an old connection closes, apps must retry and re-resolve properly rather than holding onto a socket to a vanished address.
 
-## 8. Compose custom networks: service nào được phép tìm service nào?
+## 8. Compose Custom Networks: Which Service May Find Which Service?
 
-Với ứng dụng có nhiều nhóm mạng, khai báo `networks` để phản ánh đúng sơ đồ kết nối.
+For multi-tier apps, declare `networks` to reflect the desired connectivity graph.
 
-### 8.1. Ví dụ cô lập service ở hai mạng
+### 8.1. Example Isolating a Service Across Two Networks
 
-Nếu đã làm lab ở mục 7, hãy chạy `docker compose down` cho project thử nghiệm, rồi **thay** nội dung `compose.yaml` bằng ví dụ sau, không ghép hai cấu hình vào một file.
+If you ran the Section 7 lab, run `docker compose down` on that test project, then **replace** `compose.yaml` with the following rather than merging both examples into one file.
 
 ```yaml
 services:
@@ -418,17 +418,17 @@ networks:
   backend:
 ```
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 flowchart LR
     Probe["probe"] --> Front["frontend network"]
     Web["web\nalias public-web"] --> Front
     Iso["isolated"] --> Back["backend network"]
-    Front -. "Không tự động phân giải tên qua mạng khác" .-> Back
+    Front -. "Does not auto-resolve names across networks" .-> Back
 ```
 
-Trong cùng thư mục chỉ có một file Compose lab này, thử:
+In a directory with only this lab Compose file, test:
 
 ```bash
 docker compose config
@@ -438,21 +438,21 @@ docker compose exec probe nslookup web
 docker compose exec probe nslookup public-web
 docker compose exec probe wget -qO- http://public-web:80
 
-# Thử nghiệm thường thất bại vì isolated không tham gia frontend.
+# Expected to fail because isolated is not on frontend.
 docker compose exec isolated nslookup web
 ```
 
-Kết quả mong đợi:
+Expected outcomes:
 
-- `probe` phân giải được cả `web` và alias `public-web`; HTTP kết nối thành công.
-- `isolated` **không được Docker DNS cấp record của web từ frontend network**, vì nó chỉ ở backend.
-- Trong một số môi trường có DNS upstream đặc biệt, truy vấn tên trùng với tên bên ngoài có thể tạo output không mong đợi; xác nhận thêm network membership thay vì suy diễn từ một lệnh đơn.
+- `probe` resolves both `web` and alias `public-web`; HTTP succeeds.
+- `isolated` **does not receive Docker DNS records for `web` from `frontend`**, because it is only on `backend`.
+- In environments with unusual upstream DNS, querying a name that matches an external name might behave unexpectedly; verify network membership rather than inferring from one command alone.
 
-Sau lab, dùng `docker compose down` chỉ trên project thử nghiệm.
+After the lab, run `docker compose down` only on this test project.
 
-### 8.2. Container/service tham gia hai mạng
+### 8.2. A Container/Service Joining Two Networks
 
-Trong hệ thống ba tầng, API có thể cần frontend và backend cùng lúc:
+In a three-tier system, the API may need both frontend and backend simultaneously:
 
 ```yaml
 services:
@@ -477,11 +477,11 @@ networks:
   backend:
 ```
 
-**Đây là sơ đồ cấu trúc, không phải stack chạy được nguyên văn:** `example/api:1.0` là image giả định, PostgreSQL còn cần thông tin khởi tạo/secret và data volume phù hợp. Không dùng cấu hình này để triển khai production khi chưa hoàn thiện credential, persistence và healthcheck.
+**This is a structural diagram, not a runnable stack verbatim:** `example/api:1.0` is a hypothetical image, and PostgreSQL requires initialization credentials/secrets and persistent data volumes. Do not deploy this to production without credentials, persistence, and healthchecks.
 
-Từ `web`, tên `api` thuộc `frontend` có thể phân giải; từ `api`, tên `db` thuộc `backend` có thể phân giải. `web` không cần trực tiếp nhìn thấy `db`. Khi một service tham gia nhiều network, Docker DNS có thể trả lời các tên mà client được phép thấy trên những mạng nó kết nối.
+From `web`, `api` on `frontend` resolves; from `api`, `db` on `backend` resolves. `web` does not need direct visibility to `db`. When a service joins multiple networks, Docker DNS answers with the names visible to that client across its attached networks.
 
-### 8.3. Network alias trong Compose là network-scoped
+### 8.3. Network Aliases in Compose Are Network-Scoped
 
 ```yaml
 services:
@@ -500,19 +500,19 @@ networks:
   backend:
 ```
 
-Ở đây `public-api` chỉ dành cho các client cùng `frontend`, còn `internal-api` chỉ dành cho client cùng `backend`. Một client tham gia cả hai có thể nhìn thấy cả hai alias, nhưng Docker không bắt buộc trả một địa chỉ duy nhất khi nhiều endpoints/aliases trùng tên.
+Here `public-api` exists for clients on `frontend`, and `internal-api` exists for clients on `backend`. A client attached to both sees both aliases, though Docker does not guarantee returning a single address if multiple endpoints/aliases share a name.
 
-### 8.4. Compose default network và custom networks không tự trộn
+### 8.4. Compose Default Networks and Custom Networks Do Not Mix Automatically
 
-Nếu một service khai báo rõ `networks: [frontend]` còn một service khác **không** khai báo `networks`, Compose sẽ gắn service thứ hai vào **default network** của project, không mặc nhiên gắn thêm vào `frontend`.
+If one service explicitly declares `networks: [frontend]` while another service **omits** `networks`, Compose attaches the second service to the project's **default network**, not to `frontend`.
 
-Do đó, hai service có thể ở **cùng Compose project nhưng không có network chung**. Khi gặp lỗi `no such host`, không dừng ở việc “hai service nằm trong cùng file Compose”; hãy kiểm tra chính xác `docker compose config` và network attachments của từng container.
+Consequently, two services can sit in the **same Compose project yet share no network**. When facing `no such host`, do not stop at “both services are in the same Compose file”; check `docker compose config` and each container's actual network attachments.
 
-## 9. DNS name, container port, host port và localhost khác nhau
+## 9. DNS Name, Container Port, Host Port, and `localhost` Are Distinct
 
-Một lỗi rất phổ biến là service trong container cố gọi `http://localhost:8080` vì host máy tính truy cập ứng dụng bằng port 8080. Trong network namespace của container, `localhost` / `127.0.0.1` thường là **chính container đang gọi**, không phải container web và không phải Docker host.
+A very common mistake is a containerized service trying `http://localhost:8080` because the user accesses the app on port 8080 from the host. Inside the container's network namespace, `localhost` / `127.0.0.1` refers to **the calling container itself**, neither the web container nor the Docker host.
 
-### 9.1. Ví dụ publish port
+### 9.1. Port Publishing Example
 
 ```yaml
 services:
@@ -526,53 +526,53 @@ services:
     command: ["sh", "-c", "sleep 3600"]
 ```
 
-Trong cấu hình này:
+In this configuration:
 
-| Nơi gửi request | URL phù hợp | Vì sao? |
+| Request origin | Appropriate URL | Why? |
 | --- | --- | --- |
-| Từ **container `probe`** cùng Compose network | `http://web:80` | Docker DNS giải `web`, port 80 là **container port** |
-| Từ **Docker host** hỗ trợ mapping này | `http://127.0.0.1:8080` | Port 8080 của host được publish tới port 80 container |
-| Từ **container `probe`** gọi `http://localhost:8080` | **Không đúng** để truy cập web | `localhost` là network namespace của probe |
-| Từ service ở network khác chỉ biết `web` | Thường không giải được tên | Không có Docker network chung để discovery |
+| From **container `probe`** on the same Compose network | `http://web:80` | Docker DNS resolves `web`, port 80 is the **container port** |
+| From the **Docker host** supporting this mapping | `http://127.0.0.1:8080` | Host port 8080 is published to container port 80 |
+| From **container `probe`** calling `http://localhost:8080` | **Wrong** for reaching `web` | `localhost` is `probe`'s own network namespace |
+| From a service on a different network knowing only `web` | Usually fails resolution | No shared Docker network for discovery |
 
-Cú pháp `127.0.0.1:8080:80` giới hạn publish port ở loopback host (trong các điều kiện/version hỗ trợ). Đây là mẫu **an toàn hơn** khi chỉ cần host local thử nghiệm, nhưng các chi tiết Docker Desktop, host routing, network gateway và policy có thể ảnh hưởng khả năng truy cập; vẫn cần review cấu hình firewall và runtime.
+`127.0.0.1:8080:80` limits port publishing to the host loopback (where supported by Engine version/conditions). That is a **safer** pattern for local host testing, yet Docker Desktop details, host routing, network gateways, and policies can affect reachability; always review firewall and runtime settings.
 
-### 9.2. Không cần publish port cho giao tiếp nội bộ
+### 9.2. Internal Communication Needs No Published Ports
 
-Hai container trên cùng user-defined network có thể kết nối tới **cổng lắng nghe bên trong container** mà không cần khai báo `ports`. `EXPOSE` trong Dockerfile hoặc `expose` trong Compose là thông tin/documentation/metadata; nó **không phải firewall rule** và không thay thế việc ứng dụng thực sự lắng nghe.
+Two containers on the same user-defined network can connect to each other's **internal listening container port** without declaring `ports`. `EXPOSE` in a Dockerfile or `expose` in Compose provides documentation/metadata; it **is not a firewall rule** and does not substitute for the app actually listening.
 
-Mặt khác, khai báo `ports` không tự tạo bản ghi DNS cho một container vốn không chia sẻ mạng với client. Host publishing và service discovery là hai chuyện khác nhau.
+Conversely, declaring `ports` does not create DNS records for a container that shares no network with the client. Host publishing and service discovery are two separate mechanisms.
 
-### 9.3. Ứng dụng phải lắng nghe ở interface phù hợp
+### 9.3. The Application Must Listen on the Appropriate Interface
 
-Nếu ứng dụng trong web container chỉ bind `127.0.0.1:8080` **bên trong chính web container**, client ở container khác thường không thể kết nối tới IP network của web ở cổng 8080, kể cả DNS `web` đã phân giải đúng.
+If the app inside the web container binds only `127.0.0.1:8080` **inside that web container**, clients in other containers cannot connect to `web`'s network IP on port 8080 even when DNS resolves `web` properly.
 
-Trong môi trường container, ứng dụng cần lắng nghe trên interface/địa chỉ thích hợp, thường là `0.0.0.0:8080` khi phải nhận kết nối từ container khác. Không nhầm `0.0.0.0` của tiến trình trong container với việc tự publish cổng đó ra Internet: ranh giới host exposure còn phụ thuộc `ports`, các network attachments và policy.
+Inside containers, apps normally need to listen on `0.0.0.0:8080` (or the appropriate network interface) when accepting connections from other containers. Do not confuse `0.0.0.0` inside the container with publishing to the Internet: host exposure still depends on `ports`, network attachments, and policies.
 
-### 9.4. Hostname của Docker host không phải Compose service name
+### 9.4. The Docker Host's Hostname Is Not a Compose Service Name
 
-`host.docker.internal` thường dùng cho mục đích truy cập dịch vụ **trên host** ở một số môi trường Docker Desktop hoặc khi được cấu hình hỗ trợ. Nó không thay thế `web`/`api` trên Compose network. Trên Linux Engine thuần, tính khả dụng và cách cấu hình hostname này có thể khác; không nên mặc định ở mọi hệ thống.
+`host.docker.internal` is typically used to reach services **on the host** in Docker Desktop or when explicitly configured. It does not replace `web`/`api` on a Compose network. On plain Linux Engine, availability and setup for this hostname differ; do not assume it exists universally.
 
-Nếu cần một container nói chuyện với service khác trong Compose, ưu tiên `http://ten-service:container-port` khi cả hai thuộc network thích hợp, thay vì vòng qua host-published port.
+For one container to talk to another service in Compose, prefer `http://service-name:container-port` when both share an appropriate network, rather than looping out through a host-published port via `host.docker.internal`.
 
-## 10. DNS discovery không đồng nghĩa service đã sẵn sàng
+## 10. DNS Discovery Does Not Mean the Service Is Ready
 
-Tên service có thể phân giải thành công trước khi ứng dụng đã mở port hoặc hoàn tất khởi tạo. Ví dụ database container bắt đầu chạy nhưng vẫn còn thực hiện recovery, tạo schema hoặc đọc file cấu hình; client tìm được hostname `db` nhưng kết nối ban đầu vẫn thất bại.
+A service name can resolve before the application has opened its port or finished initializing. For example, a database container may be running while still performing crash recovery, initializing schemas, or reading config files; clients resolve `db`, yet initial connections still fail.
 
-### 10.1. Phân biệt bốn trạng thái
+### 10.1. Distinguish Four States
 
-| Trạng thái | Điều nó xác nhận | Điều nó chưa xác nhận |
+| State | What it confirms | What it does not confirm |
 | --- | --- | --- |
-| Có endpoint trong Docker network | Container được nối vào một network | Service đã lắng nghe đúng port |
-| `nslookup db` thành công | Tên phân giải được từ client đang thử | TCP/UDP port đích mở, app đã ready |
-| TCP connect thành công | Có tiến trình/phần mềm nhận kết nối | Giao thức/đăng nhập/truy vấn nghiệp vụ thành công |
-| Healthcheck ứng dụng thành công | Một phép kiểm tra được thiết kế báo trạng thái tốt | Mọi dependency/tình huống nghiệp vụ đều bảo đảm 100% |
+| Has an endpoint in Docker network | Container is attached to a network | Service is listening on the right port |
+| `nslookup db` succeeds | Name resolves from the tested client | Target TCP/UDP port is open or app is ready |
+| TCP connect succeeds | A process/software accepts connections | Protocol handshake, auth, or business queries succeed |
+| App healthcheck succeeds | A designed check reports healthy status | 100% of dependencies/business edge cases work |
 
-**Ví dụ lỗi kinh điển:** backend khởi động và truy cập `http://api:8080`; DNS trả IP nhưng API chưa listen. Bắt lỗi “connection refused” là vấn đề readiness/network port, không nên giải bằng cách hard-code IP container.
+**Classic failure:** backend starts and calls `http://api:8080`; DNS returns an IP, yet API is not listening yet. Getting “connection refused” is a readiness/port issue—do not try to solve it by hardcoding container IPs.
 
-### 10.2. `depends_on` chỉ là cơ chế thứ tự, không phải DNS router
+### 10.2. `depends_on` Is an Ordering Mechanism, Not a DNS Router
 
-Trong Compose, khai báo:
+In Compose:
 
 ```yaml
 services:
@@ -585,9 +585,9 @@ services:
     image: example/database:1.0
 ```
 
-giúp Compose điều phối **thứ tự tạo/start** của service phụ thuộc theo semantics hỗ trợ; nó **không tự bảo đảm database đã sẵn sàng nhận truy vấn**. Hai image ở trên chỉ là placeholder về cấu trúc, không chạy nguyên văn.
+coordinates **creation/startup order** per supported semantics; it **does not guarantee the database is ready to accept queries**. Both images above are structural placeholders, not runnable verbatim.
 
-Nếu cần chờ readiness ở lúc khởi tạo, Compose hỗ trợ điều kiện theo `healthcheck` trên những phiên bản phù hợp. Ví dụ ở dạng mẫu:
+To wait on readiness during startup, Compose supports `healthcheck` conditions on compatible versions. Pattern example:
 
 ```yaml
 services:
@@ -607,41 +607,41 @@ services:
         condition: service_healthy
 ```
 
-Cơ chế trên yêu cầu `web` có healthcheck được thực thi thành công trước khi Compose khởi tạo service phụ thuộc theo điều kiện. Công cụ `wget` phải có sẵn trong image web được dùng; image/tag thay đổi có thể làm healthcheck cần chỉnh sửa. Cách kiểm tra thực tế phải phù hợp ứng dụng, chứ không mặc định endpoint `/` phản ánh mọi dependency.
+This requires `web`'s healthcheck to pass before Compose starts the dependent service under that condition. `wget` must exist in the web image used; image/tag changes can require updating the healthcheck command. Real checks must match application semantics rather than assuming `/` reflects every dependency.
 
-**Quan trọng:** Ngay cả khi khởi động có readiness gate, một service vẫn có thể trở nên unhealthy sau đó. Ứng dụng client nên có **timeout, retry có giới hạn, backoff** và cơ chế reconnect; không giả định DNS hay `depends_on` tự bảo đảm kết nối vĩnh viễn.
+**Important:** Even with startup readiness gates, a service can become unhealthy later. Client applications should implement **timeouts, bounded retries, backoff**, and reconnect logic rather than assuming DNS or `depends_on` guarantees permanent connectivity.
 
-### 10.3. IP thay đổi khi recreate: đừng cache mãi
+### 10.3. IPs Change on Recreation: Do Not Cache Forever
 
-Khi container được thay thế, địa chỉ của endpoint có thể thay. DNS logic service name có thể cập nhật theo endpoint mới, nhưng:
+When a container is replaced, its endpoint address can change. The logical service-name DNS updates to the new endpoint, yet:
 
-- Ứng dụng có thể lưu IP trong cache/resolver quá lâu.
-- HTTP client hoặc database connection pool có thể giữ một kết nối TCP cũ.
-- Một tiến trình có thể chỉ phân giải DNS một lần lúc khởi động.
-- Nhiều service replicas có thể tạo nhiều bản ghi; thứ tự trả về không phải cam kết routing ổn định.
+- The application may cache the IP in its resolver too long.
+- HTTP clients or database connection pools may hold stale TCP sockets.
+- A process may resolve DNS only once at startup.
+- Multiple service replicas can produce multiple records; returned order is not a stable routing guarantee.
 
-Do đó, chiến lược đúng là **dùng tên service**, cấu hình cache phù hợp với runtime của ngôn ngữ/framework, đóng/bỏ kết nối hỏng và thử phân giải lại. Không sửa file `/etc/hosts` bằng IP vừa đọc được từ một lần `docker inspect` để “ổn định” kết nối.
+Therefore, **use the service name**, configure resolver caching sensibly for your language/framework, close/discard broken connections, and re-resolve. Never edit `/etc/hosts` with an IP copied from one `docker inspect` run to “stabilize” connections.
 
-### 10.4. Khi scale service, DNS không phải load balancer đầy đủ
+### 10.4. When Scaling a Service, DNS Is Not a Full Load Balancer
 
-Compose có thể tạo nhiều bản sao của một service nếu cấu hình/driver cho phép, ví dụ:
+Compose can create multiple replicas of a service where supported by config/driver, for example:
 
 ```bash
-# Ví dụ trên project có service web và không đặt container_name cố định.
+# Example for a project with service web and no hardcoded container_name.
 docker compose up -d --scale web=2
 ```
 
-Các endpoint `web` có thể được DNS trả về như nhiều địa chỉ tùy cơ chế network và phiên bản Docker. Tuy nhiên, DNS resolution **không bảo đảm** lựa chọn endpoint khỏe mạnh, cân bằng yêu cầu công bằng, session affinity, retry hoặc bảo vệ kết nối cũ. Với production cần availability/load balancing rõ ràng, cân nhắc reverse proxy/load balancer hoặc nền tảng orchestration tương ứng.
+The `web` DNS name can return multiple addresses depending on network mechanics and Docker version. However, DNS resolution **does not guarantee** picking only healthy endpoints, fair request balancing, session affinity, retries, or draining old connections. For production needing explicit availability/load balancing, use a reverse proxy, load balancer, or full orchestrator.
 
-Nếu service publish một host port cố định, scale nhiều replica có thể gặp **xung đột host port**; cần thay thiết kế exposure qua proxy/ingress thay vì giả định Compose tự cho cả hai nghe cùng host:port.
+If a service publishes a fixed host port, scaling multiple replicas triggers **host port conflicts**; redesign exposure through a proxy/ingress instead of expecting Compose to bind two containers to the same `host:port`.
 
-## 11. Chẩn đoán lỗi DNS nội bộ theo thứ tự
+## 11. Diagnosing Embedded DNS Errors Step by Step
 
-Một lỗi “không gọi được service” cần được tách thành ba nhóm: **không có record DNS**, **không có đường đi/port**, và **ứng dụng không phục vụ**.
+A “cannot call service” error should be separated into three buckets: **missing DNS record**, **missing network path/port**, and **application not serving**.
 
-### 11.1. Quy trình kiểm tra theo lớp
+### 11.1. Layered Troubleshooting Steps
 
-**Bước 1 — Kiểm tra Docker daemon, service và network.** Đừng giả định Docker CLI và service đang nằm trên cùng daemon chỉ vì dùng cùng một terminal.
+**Step 1 — Check Docker daemon, services, and networks.** Do not assume the Docker CLI and services live on the same daemon just because you are in one terminal.
 
 ```bash
 docker context ls
@@ -650,14 +650,14 @@ docker network ls
 docker ps
 ```
 
-Nếu dùng Compose:
+If using Compose:
 
 ```bash
 docker compose config
 docker compose ps
 ```
 
-**Bước 2 — Xác minh client và đích có mạng chung.** Với container cụ thể:
+**Step 2 — Verify client and target share a network.** For specific containers:
 
 ```bash
 docker inspect \
@@ -667,101 +667,101 @@ docker inspect \
 docker network inspect dns-lesson-net
 ```
 
-Với Compose, tìm tên container thực tế bằng `docker compose ps` rồi kiểm tra network attachments. Nếu hai bên không chung network, sửa **cấu hình network**, không thêm DNS server bên ngoài để thử may rủi.
+In Compose, find actual container names with `docker compose ps` and inspect their network attachments. If the two sides share no network, fix the **network configuration** rather than blindly adding external DNS servers.
 
-**Bước 3 — Kiểm tra resolver và tên từ bên trong client.**
+**Step 3 — Check the resolver and name from inside the client.**
 
 ```bash
-# Với Compose project có service probe và web:
+# For a Compose project with services probe and web:
 docker compose exec probe cat /etc/resolv.conf
 docker compose exec probe nslookup web
 ```
 
-`nslookup` giúp kiểm tra DNS trực tiếp. Một số ứng dụng dùng resolver/`/etc/hosts` khác nhau, nên kết quả `nslookup` và cách thư viện phân giải tên trong ứng dụng có thể khác khi có static hosts entries hoặc cache.
+`nslookup` checks DNS directly. Some apps use different resolvers or `/etc/hosts` lookup rules, so `nslookup` and an app library's behavior can diverge when static hosts entries or caches exist.
 
-**Bước 4 — Kiểm tra kết nối tới cổng trong container.**
+**Step 4 — Test connecting to the container port.**
 
 ```bash
 docker compose exec probe wget -qO- http://web:80
 ```
 
-Nếu DNS ra IP nhưng HTTP báo refused/timeout, tìm hiểu web process đang listen ở đâu, container port có đúng không, network/firewall có cho đi qua không, app đã sẵn sàng chưa.
+If DNS returns an IP yet HTTP gets refused or times out, investigate where the web process listens, whether the container port is right, whether firewalls/networks allow traffic, and whether the app is ready.
 
-**Bước 5 — Kiểm tra ứng dụng và log.**
+**Step 5 — Inspect the application and logs.**
 
 ```bash
 docker compose logs --tail=100 web
 docker compose ps
 ```
 
-Nếu dùng container độc lập, có thể dùng `docker logs dns-lesson-web`. Log ứng dụng giúp phân biệt lỗi startup, thiếu config, crash loop, TLS hoặc dependency.
+For standalone containers, run `docker logs dns-lesson-web`. Application logs distinguish startup errors, missing config, crash loops, TLS issues, and dependency failures.
 
-**Bước 6 — Kiểm tra cache, thời điểm recreate và alias.** Nếu vừa thay container hoặc thay mạng, thử query mới, kiểm tra record IP, xung đột alias và cách app giữ connection pool.
+**Step 6 — Check caching, recreation timing, and aliases.** If you just replaced a container or changed networks, run a fresh query, inspect IP records, check for alias collisions, and review how the app manages connection pools.
 
-### 11.2. Bảng triệu chứng → nguyên nhân
+### 11.2. Symptom → Cause Table
 
-| Triệu chứng | Nghi vấn chính | Kiểm tra/sửa |
+| Symptom | Primary suspect | Check/fix |
 | --- | --- | --- |
-| `lookup web on 127.0.0.11:53: no such host` | Service name không có trên network client, service chưa có endpoint hoặc gõ sai tên | `docker compose config`, `network inspect`, service/aliases |
-| `nslookup db` lỗi từ frontend | Frontend không cùng network với db | Xem topology, chỉ nối các service thực sự cần giao tiếp |
-| Hai service cùng Compose file nhưng không phân giải được | Một service dùng default, một service dùng network riêng | Kiểm tra `services.*.networks` và default network |
-| Cùng mạng mà `nslookup` không thấy alias | Alias khai báo trên network khác hoặc container chưa recreate | `docker inspect` endpoints, alias per-network |
-| `nslookup web` thành công, `wget` refused | Ứng dụng chưa listen hoặc bind `127.0.0.1` trong container | Kiểm tra listening address/port, healthcheck, logs |
-| DNS thành công nhưng request timeout | Firewall/route, kết nối treo, backend quá tải hoặc port sai | Kiểm tra TCP path, resource, logs và timeout |
-| Từ host truy cập `localhost:8080` được, từ container thì không | `localhost` trong client container là chính client | Dùng `http://web:80` trên network chung |
-| Truy cập `web:8080` không được khi publish `8080:80` | Dùng **host port** thay vì **container port** | Dùng `web:80`; host dùng `127.0.0.1:8080` |
-| `127.0.0.11` xuất hiện nhưng DNS ngoài Internet lỗi | Không có upstream/egress, DNS policy hoặc proxy bị hạn chế | Kiểm tra daemon DNS/upstream và network/firewall; không suy service discovery hỏng |
-| Tên resolve đến IP lạ | Trùng alias, network khác, DNS upstream hoặc stale cache | Xem record và network attachment, tránh tên quá chung |
-| Kết nối đứt sau recreate | Client giữ IP/socket cũ | Retry/re-resolve, timeout và lifecycle handling |
-| `docker compose exec probe` không chạy | Service probe chưa chạy hoặc đã thoát | `docker compose ps`, start đúng service, xem log |
-| Service khởi động theo `depends_on` mà vẫn kết nối DB lỗi | Startup order không phải readiness | Healthcheck gate và retry/backoff |
-| DNS nội bộ không hoạt động với default `bridge` | Không tự động giải container name như mạng do người dùng tạo | Chuyển sang user-defined bridge |
-| Container dùng `network_mode: host` nhưng không resolve `web` | Không tham gia Compose user-defined network DNS scope | Dùng đúng network mode/topology; host mode có DNS khác |
-| Có record DNS nhưng HTTP trả 401/403/500 | Đây là lỗi auth/ứng dụng, không phải phân giải tên | Xem service logs, credentials và protocol |
+| `lookup web on 127.0.0.11:53: no such host` | Service name absent on client's network, missing endpoint, or typo | `docker compose config`, `network inspect`, service/aliases |
+| `nslookup db` fails from frontend | Frontend and `db` share no network | Review topology; connect only services that truly must talk |
+| Two services in same Compose file cannot resolve each other | One uses default network while the other uses a custom network | Inspect `services.*.networks` and default network |
+| Same network yet `nslookup` misses alias | Alias declared on a different network or container not recreated | `docker inspect` endpoints, per-network aliases |
+| `nslookup web` succeeds, `wget` refused | App not listening yet or bound to `127.0.0.1` inside container | Check listening address/port, healthcheck, logs |
+| DNS succeeds but request times out | Firewall/route, hung connection, overloaded backend, or wrong port | Check TCP path, resources, logs, and timeouts |
+| Host reaches `localhost:8080`, container fails | `localhost` inside client container is client itself | Use `http://web:80` on the shared network |
+| Calling `web:8080` fails when publishing `8080:80` | Using **host port** instead of **container port** | Use `web:80`; host uses `127.0.0.1:8080` |
+| `127.0.0.11` appears but Internet DNS fails | No upstream/egress, DNS policy, or proxy restriction | Check daemon DNS/upstreams and network/firewall; do not blame internal discovery |
+| Name resolves to unexpected IP | Duplicate alias, different network, external DNS, or stale cache | Inspect records and network attachments; avoid overly generic names |
+| Connection breaks after recreate | Client holds stale IP/socket | Implement retry/re-resolve, timeouts, and lifecycle handling |
+| `docker compose exec probe` fails to run | `probe` service is not running or exited | `docker compose ps`, start service, check logs |
+| Service started via `depends_on` still fails DB connection | Startup order is not readiness | Healthcheck condition and retry/backoff |
+| Embedded DNS fails on default `bridge` | Does not resolve container names automatically like user-defined bridges | Switch to a user-defined bridge |
+| Container with `network_mode: host` cannot resolve `web` | Does not join Compose user-defined network DNS scope | Choose proper network mode/topology; host mode uses host DNS |
+| DNS record exists yet HTTP returns 401/403/500 | Auth/application error, not name resolution | Check service logs, credentials, and protocol |
 
-### 11.3. Đừng xử lý mọi lỗi bằng cách ghi đè DNS
+### 11.3. Do Not Fix Every Error by Overriding DNS
 
-Các cách sửa dễ gây nợ kỹ thuật:
+Workarounds that accrue technical debt:
 
-- Thêm IP container hiện tại vào `extra_hosts` hoặc `/etc/hosts` để “ổn định” service discovery.
-- Thêm `--dns=8.8.8.8` khi lỗi thực ra do hai container **không chung network**.
-- Publish database ra toàn bộ host interfaces chỉ để frontend gọi được `db`.
-- Mặc định mở firewall hoặc dùng `--privileged` khi nguyên nhân là app chưa listen.
-- Xóa toàn bộ Docker networks/containers trên host khi một Compose project cấu hình sai `networks`.
+- Adding current container IPs into `extra_hosts` or `/etc/hosts` to “stabilize” service discovery.
+- Adding `--dns=8.8.8.8` when the bug is actually two containers **not sharing a network**.
+- Publishing a database across all host interfaces just so `frontend` can reach `db`.
+- Disabling firewalls or passing `--privileged` when the app simply isn't listening.
+- Deleting all Docker networks/containers on a host because one Compose project misconfigured `networks`.
 
-Thay vào đó, **xác định đúng tầng xảy ra lỗi** và thay đổi có phạm vi nhỏ nhất có thể kiểm chứng.
+Instead, **pinpoint the exact failing layer** and make the smallest verifiable change.
 
-## 12. Giới hạn, bảo mật và quyền truy cập qua network
+## 12. Limits, Security, and Network Access Controls
 
-### 12.1. Tên DNS không phải quyền truy cập
+### 12.1. A DNS Name Is Not Access Authorization
 
-Nếu client phân giải được `db` và kết nối tới port 5432, điều đó chỉ cho biết đường mạng cho phép; nó **không có nghĩa** client được phép đọc dữ liệu database. Hệ thống vẫn cần:
+If a client resolves `db` and connects to port 5432, that proves only that the network path permits it; it **does not mean** the client is authorized to read database records. Systems still require:
 
-- Xác thực người dùng/service và quyền tối thiểu trên database/API.
-- Mã hóa kết nối/TLS phù hợp, kiểm tra certificate/hostname khi cần.
-- Secrets management; không nhúng password vào image, Compose file công khai hay log.
-- Giới hạn kết nối, timeout, rate limiting và audit logs.
-- Phân đoạn network theo chức năng và quản trị lifecycle aliases.
+- User/service authentication and least privilege on databases and APIs.
+- Appropriate connection encryption/TLS, verifying certificates/hostnames when needed.
+- Secrets management; never bake passwords into images, public Compose files, or logs.
+- Connection limits, timeouts, rate limiting, and audit logs.
+- Functional network segmentation and lifecycle management of aliases.
 
-**Không coi DNS service name là một danh tính bảo mật có thể dùng thay chứng chỉ hoặc token.** Tên DNS có thể xung đột, thay đổi endpoint hoặc bị cấu hình sai; authentication phải được xác định bằng chính sách riêng.
+**Never treat a DNS service name as a security identity in place of certificates or tokens.** DNS names can collide, shift endpoints, or be misconfigured; authentication must be enforced by dedicated policies.
 
-### 12.2. Kết nối mạng tối thiểu theo chức năng
+### 12.2. Minimal Network Membership by Function
 
-Một cách bố trí hợp lý cho ứng dụng ba tầng:
+A sound layout for a three-tier app:
 
-| Service | Network nên tham gia | Dịch vụ thường cần tìm |
+| Service | Networks it should join | Services it typically needs to find |
 | --- | --- | --- |
 | Frontend / reverse proxy | `frontend` | `api` |
-| API | `frontend` và `backend` | `db`, cache hoặc các service nền |
-| Database | `backend` | Không cần kết nối vào `frontend` |
-| Job worker có nhiệm vụ backend | `backend` | `db`, queue theo nhu cầu |
-| Công cụ giám sát | Network chuyên dụng hoặc endpoint thu thập riêng | Chỉ các target telemetry được cho phép |
+| API | `frontend` and `backend` | `db`, cache, or backend services |
+| Database | `backend` | Does not need to join `frontend` |
+| Backend job worker | `backend` | `db`, queues as needed |
+| Monitoring tool | Dedicated network or specific scrape endpoint | Only authorized telemetry targets |
 
-Không để mọi container cùng `default` network chỉ cho dễ DNS nếu như vậy mở rộng bề mặt truy cập không cần thiết. Nhưng cũng không tách quá mức mà không xác định đường giao tiếp ứng dụng, vì service có thể không tìm thấy dependency.
+Do not put every container on the `default` network just for easy DNS if doing so needlessly widens access. Conversely, do not over-segment without mapping real application communication paths, or services will fail to reach dependencies.
 
-### 12.3. `internal: true` không phải biện pháp cô lập toàn diện
+### 12.3. `internal: true` Is Not a Total Isolation Control
 
-Compose hỗ trợ:
+Compose supports:
 
 ```yaml
 networks:
@@ -769,134 +769,134 @@ networks:
     internal: true
 ```
 
-Tùy driver, internal network giảm/giới hạn khả năng kết nối ra ngoài mạng đó. **Không đồng nghĩa** service tuyệt đối không có kết nối bên ngoài khi cùng container còn tham gia một network khác có egress, và không thay thế firewall/security policy toàn hệ thống. Tính năng này cũng không tự tạo DNS record cho các service **không tham gia backend**.
+Depending on driver, an internal network reduces/restricts external connectivity out of that network. **It does not mean** a service has zero external connectivity when that container also joins another network with egress, nor does it replace system-wide firewall/security policies. Nor does it create DNS records for services **not attached to `backend`**.
 
-### 12.4. Không publish database chỉ để hỗ trợ DNS
+### 12.4. Do Not Publish a Database Just to Support DNS
 
-Với app và database trên một user-defined network, app có thể dùng `db:5432` khi database lắng nghe đúng interface/port. Không bắt buộc khai báo:
+With an app and database on the same user-defined network, the app uses `db:5432` when the database listens on the right interface/port. You do not have to declare:
 
 ```yaml
 ports:
   - "5432:5432"
 ```
 
-cho database chỉ phục vụ nội bộ. Publish port có thể làm dịch vụ tiếp cận được từ host hoặc các interface khác tùy bind address/firewall, tạo bề mặt tấn công không cần thiết. Chỉ publish khi thật sự có consumer bên ngoài Docker network và có policy bảo vệ rõ ràng.
+for an internal-only database. Publishing a port can expose the service via the host or other interfaces depending on bind address/firewall, creating an unnecessary attack surface. Publish only when there is a real external consumer outside the Docker network and explicit protective controls are in place.
 
-### 12.5. DNS aliases trùng nhau có thể gây lỗi routing hoặc nhầm dữ liệu
+### 12.5. Duplicate DNS Aliases Can Cause Routing Errors or Data Mix-ups
 
-Khi nhiều container chia sẻ alias `db` trên cùng network, client có thể nhận endpoint không mong đợi. Đặc biệt trong external network được nhiều Compose projects dùng chung, tránh alias quá chung như `prod`, `api`, `db` nếu không có quản trị namespace.
+When multiple containers share the `db` alias on the same network, clients may hit unexpected endpoints. Especially on external networks shared by multiple Compose projects, avoid overly generic aliases like `prod`, `api`, or `db` without namespace governance.
 
-Một đường phân tích an toàn là xác định owner của network, các endpoint đang attached và aliases mà Docker ghi nhận; không giả định tên trong Compose file mang tính duy nhất trên toàn host hoặc toàn tổ chức.
+A safe analysis checks who owns the network, which endpoints are attached, and which aliases Docker tracks; never assume names inside a Compose file are unique across a host or organization.
 
-## 13. Các chế độ network khác và giới hạn phạm vi Docker DNS
+## 13. Other Network Modes and Docker DNS Scope Limits
 
 ### 13.1. `--network none`
 
-Container có `--network none` không có kết nối Docker network thông thường ngoài loopback; vì vậy không thể dựa vào user-defined network service discovery để truy cập một container khác.
+A container with `--network none` has no standard Docker network connectivity beyond loopback; thus it cannot use user-defined network service discovery to reach another container.
 
 ```bash
-# Lab ngắn: chỉ xem interface/hosts, không thực hiện kết nối.
+# Short lab: read interfaces/hosts only; makes no connections.
 docker run --rm --network none busybox:1.36 cat /etc/hosts
 ```
 
-Nếu cần dùng service discovery nội bộ, phải chọn một network mode thực sự kết nối container vào mạng chung.
+If internal service discovery is needed, pick a network mode that actually connects containers to a shared network.
 
 ### 13.2. `--network host`
 
-Ở chế độ host network trên những nền tảng hỗ trợ, container dùng network stack của host thay vì network namespace bridge riêng. Điều này làm thay đổi semantics của `localhost`, port binding và DNS resolver; nó **không tự tham gia** Compose bridge network để sử dụng service name `web`.
+In host network mode on supported platforms, the container uses the host's network stack instead of a separate bridge network namespace. This changes `localhost` semantics, port binding, and the DNS resolver; it **does not join** the Compose bridge network to resolve service name `web`.
 
-Đừng dùng host mode chỉ để tránh hiểu Docker DNS. Nó làm giảm mức cách ly network và có các hạn chế/phụ thuộc platform, nhất là trên Docker Desktop. Cần cân nhắc security, port collisions và mục tiêu vận hành trước khi sử dụng.
+Never use host mode merely to avoid understanding Docker DNS. It reduces network isolation and carries platform limitations/dependencies, especially on Docker Desktop. Weigh security, port collisions, and operational goals carefully before using it.
 
-### 13.3. User-defined bridge là phạm vi Docker Engine, không phải toàn bộ cluster
+### 13.3. User-Defined Bridges Are Scoped to One Docker Engine, Not a Cluster
 
-Hai Docker Engines trên hai host khác nhau có thể đều có mạng tên `app_net` nhưng đó **không tự động** là một mạng L2/L3 chung hoặc một DNS namespace dùng chung. Embedded DNS của bridge network cục bộ không biến thành service discovery xuyên host chỉ nhờ mạng trùng tên.
+Two Docker Engines on two different hosts can both have a network named `app_net`, yet that **does not automatically** create a shared L2/L3 network or shared DNS namespace. Embedded DNS on a local bridge does not become cross-host service discovery merely through matching network names.
 
-Để kết nối nhiều node, cần giải pháp được thiết kế cho multi-host: registry và endpoint networking đúng kiến trúc, orchestrator như Swarm/Kubernetes, overlay network tương ứng hoặc external service discovery/load balancer. Không áp dụng trực tiếp tất cả quy tắc container name của bridge cho Kubernetes Service DNS.
+Connecting multiple nodes requires multi-host solutions: properly architected registries and endpoint networking, orchestrators like Swarm/Kubernetes, corresponding overlay networks, or external service discovery/load balancers. Do not apply Docker bridge container-name rules directly to Kubernetes Service DNS.
 
-### 13.4. Swarm overlay có cơ chế discovery riêng
+### 13.4. Swarm Overlays Have Their Own Discovery Mechanism
 
-Trong Docker Swarm, service discovery có thể sử dụng **virtual IP (VIP)** hoặc chế độ **DNS round robin** tùy endpoint mode. Khi đó tên **Swarm service** và cách client nhận IP có thể khác với container name trên user-defined bridge.
+In Docker Swarm, service discovery can use a **virtual IP (VIP)** or **DNS round-robin** depending on endpoint mode. In that case, **Swarm service** names and how clients receive IPs differ from container names on a user-defined bridge.
 
-Bài này tập trung DNS nội bộ của Docker Engine và Docker Compose trên các network phù hợp; nếu triển khai Swarm, cần đọc endpoint mode, overlay network và policy riêng của môi trường, không suy từ một thử nghiệm `docker network create --driver bridge`.
+This lesson focuses on embedded DNS of Docker Engine and Docker Compose on compatible networks; when deploying Swarm, read endpoint modes, overlay networks, and environment policies rather than extrapolating from `docker network create --driver bridge`.
 
-## 14. Bài tập tình huống và thiết kế mạng
+## 14. Scenario Exercises and Network Design
 
-### 14.1. Tình huống A — Frontend tìm được API nhưng không thấy database
+### 14.1. Scenario A — Frontend Finds API but Cannot See Database
 
-Compose có ba service: frontend trên network `public`, database trên network `private`, API trên **cả hai**. Frontend gọi `http://api:8080` thành công nhưng `nslookup db` thất bại.
+Compose has three services: `frontend` on `public`, `database` on `private`, and `api` on **both**. `frontend` calls `http://api:8080` successfully, while `nslookup db` fails.
 
-**Câu hỏi:** Đây có phải lỗi không? Nếu frontend không có nhu cầu trực tiếp truy cập database, việc không thấy `db` là **kết quả phù hợp với phân đoạn mạng**. Hãy vẽ sơ đồ và chỉ ra client nào nên kết nối network nào. Vì sao không cần publish database ra host?
+**Question:** Is this a bug? If `frontend` has no need to contact the database directly, not seeing `db` is the **desired result of network segmentation**. Draw the diagram and indicate which client connects to which network. Why is there no need to publish the database to the host?
 
-### 14.2. Tình huống B — HTTP qua host được nhưng container-to-container không được
+### 14.2. Scenario B — HTTP via Host Works, Container-to-Container Fails
 
-Trên host, `curl http://127.0.0.1:8080` thành công với mapping `127.0.0.1:8080:80`. Trong container `probe`, request `http://localhost:8080` bị refused.
+On the host, `curl http://127.0.0.1:8080` succeeds with mapping `127.0.0.1:8080:80`. Inside container `probe`, `http://localhost:8080` is refused.
 
-**Câu hỏi:** `localhost` của container `probe` đang chỉ đâu? Nếu `probe` và `web` cùng Compose network, URL nào dùng đúng **service name và container port**? Vì sao `EXPOSE 80` trong Dockerfile không phải điều kiện đủ hay cần cho service discovery?
+**Question:** Where does `localhost` inside `probe` point? If `probe` and `web` share a Compose network, which URL uses the right **service name and container port**? Why is `EXPOSE 80` in a Dockerfile neither sufficient nor required for service discovery?
 
-### 14.3. Tình huống C — Đổi container không làm service name đổi
+### 14.3. Scenario C — Recreating a Container Keeps the Service Name Stable
 
-CI tái tạo `api`, IP thay đổi từ địa chỉ cũ sang địa chỉ mới. Một Java client giữ DNS cache lâu và connection pool không tự kết nối lại, gây timeout.
+CI recreates `api`, changing its IP from the old address to a new one. A Java client holds a long DNS cache and its connection pool fails to reconnect, causing timeouts.
 
-**Câu hỏi:** Vì sao lưu IP không phù hợp với container lifecycle? Bạn sẽ thiết kế timeout/retry và cache/re-resolve thế nào? Khi nào cần kiểm tra TTL, thư viện HTTP hoặc database driver?
+**Question:** Why is storing IPs unsuitable for the container lifecycle? How would you design timeouts/retries and cache/re-resolution? When should you inspect TTLs, HTTP clients, or database drivers?
 
-### 14.4. Tình huống D — Hai Compose projects chung external network
+### 14.4. Scenario D — Two Compose Projects Share an External Network
 
-Project A và B đều định nghĩa alias `api` trên một external network. Sau một đợt deploy, client đôi lúc kết nối sai môi trường.
+Projects A and B both define alias `api` on a shared external network. After a deployment, clients occasionally connect to the wrong environment.
 
-**Câu hỏi:** Tại sao alias có thể xung đột? Có nên dựa vào thứ tự IP DNS trả về để chọn đúng project không? Đề xuất quy tắc đặt alias có namespace và mạng tách biệt cho môi trường.
+**Question:** Why can aliases collide? Should you rely on the order of DNS-returned IPs to pick the right project? Propose namespaced alias conventions and separate networks per environment.
 
-### 14.5. Tình huống E — DNS trả IP đúng nhưng ứng dụng không mở port
+### 14.5. Scenario E — DNS Returns the Right IP, App Does Not Open Port
 
-`nslookup api` thành công nhưng `wget http://api:8080` báo `connection refused`. Log API cho thấy ứng dụng chỉ bind `127.0.0.1:8080` bên trong container.
+`nslookup api` succeeds yet `wget http://api:8080` returns `connection refused`. API logs show the app bound only `127.0.0.1:8080` inside the container.
 
-**Câu hỏi:** Vì sao truy cập bằng container IP không tới loopback-only listener? Cấu hình listen address nào phù hợp khi service cần nhận kết nối từ container khác? Có cần publish port ra host không?
+**Question:** Why does calling the container IP fail to reach a loopback-only listener? What listen address is appropriate when a service must accept connections from other containers? Does a port need to be published to the host?
 
-### 14.6. Tình huống F — DNS nội bộ chạy, DNS Internet thất bại
+### 14.6. Scenario F — Internal DNS Works, Internet DNS Fails
 
-Container nằm trên user-defined bridge và phân giải `web` thành công, nhưng `nslookup example.org` thất bại.
+A container on a user-defined bridge resolves `web` cleanly, yet `nslookup example.org` fails.
 
-**Câu hỏi:** Sự khác nhau giữa embedded DNS nội bộ và upstream DNS là gì? Cần kiểm tra egress, internal network, DNS upstream, firewall/proxy ở tầng nào? Vì sao thêm Docker service vào `/etc/hosts` không giải quyết vấn đề tên công khai?
+**Question:** What is the difference between internal embedded DNS and upstream DNS? At which layers should you check egress, internal networks, upstream DNS, firewalls, or proxies? Why does adding Docker services to `/etc/hosts` not solve public domain resolution?
 
-## 15. Câu hỏi ôn tập và checklist trước triển khai
+## 15. Review Questions and Pre-Deployment Checklist
 
-### 15.1. Câu hỏi tự kiểm tra
+### 15.1. Self-Check Questions
 
-1. Vì sao IP container không nên được lưu cứng trong cấu hình giữa các service?
-2. User-defined bridge khác default `bridge` thế nào về container name resolution?
-3. Docker embedded DNS thường được thấy ở địa chỉ nào trong Linux container có user-defined network?
-4. `127.0.0.11` thuộc DNS public hay resolver nội bộ của Docker?
-5. Khi truy vấn tên công khai, Docker có thể sử dụng DNS upstream ra sao?
-6. Container name, Compose service name và network alias khác nhau thế nào?
-7. Một alias được khai báo trên `frontend` có được tự dùng từ container chỉ ở `backend` không?
-8. Hai service cùng file Compose nhưng không cùng network có tự tìm được tên nhau không?
-9. Vì sao client ở container không nên gọi `localhost:8080` để tìm service `web`?
-10. Trong mapping `8080:80`, client cùng Compose network nên dùng port nào?
-11. `EXPOSE` và `ports` có tự kích hoạt DNS service discovery không?
-12. App chỉ bind `127.0.0.1` bên trong container có nhận được kết nối từ container khác bằng container IP không?
-13. Vì sao `nslookup` thành công chưa chứng minh API/database đã sẵn sàng?
-14. `depends_on` và `healthcheck` phục vụ những mục đích nào?
-15. Vì sao cần thiết kế retry/re-resolve sau khi container được recreate?
-16. Khi scale service, DNS có bảo đảm cân bằng tải theo health và session không?
-17. `docker inspect .NetworkSettings.Networks` và `docker network inspect` giúp xác minh điều gì?
-18. Vì sao `--dns` không giải quyết lỗi thiếu network chung giữa container?
-19. Có thể dùng một user-defined bridge cùng tên trên hai Docker Engines để tự động khám phá service xuyên host không?
-20. Vì sao service DNS name không tự thay thế authentication/TLS hoặc network security policy?
+1. Why should container IPs not be hardcoded in inter-service configuration?
+2. How does a user-defined bridge differ from the default `bridge` in container name resolution?
+3. At what address is Docker embedded DNS typically seen inside a Linux container on a user-defined network?
+4. Is `127.0.0.11` a public DNS server or Docker's internal resolver?
+5. When querying public domain names, how can Docker use upstream DNS?
+6. How do container names, Compose service names, and network aliases differ?
+7. Can an alias declared on `frontend` automatically be used by a container attached only to `backend`?
+8. Can two services in the same Compose file on different networks automatically resolve each other's names?
+9. Why shouldn't a containerized client call `localhost:8080` to reach service `web`?
+10. With mapping `8080:80`, which port should a client on the same Compose network use?
+11. Do `EXPOSE` and `ports` automatically enable DNS service discovery?
+12. Can an app bound only to `127.0.0.1` inside a container accept connections from another container via its container IP?
+13. Why does a successful `nslookup` not prove an API or database is ready?
+14. What distinct purposes do `depends_on` and `healthcheck` serve?
+15. Why must retry/re-resolve logic be designed for container recreations?
+16. When scaling a service, does DNS guarantee health-aware load balancing and session affinity?
+17. What do `docker inspect .NetworkSettings.Networks` and `docker network inspect` verify?
+18. Why does `--dns` not fix two containers lacking a shared network?
+19. Can a user-defined bridge with the same name on two Docker Engines automatically discover services across hosts?
+20. Why does a DNS service name not replace authentication/TLS or network security policies?
 
-### 15.2. Checklist tìm dịch vụ bằng tên đúng mạng
+### 15.2. Checklist for Discovering Services by Name on the Right Network
 
-- [ ] Đã xác nhận Docker context và daemon chứa các container cần kết nối.
-- [ ] Các service tham gia **ít nhất một user-defined network chung** theo đúng topology.
-- [ ] Không dựa vào tính năng tự phân giải tên của default `bridge` hoặc legacy `--link`.
-- [ ] Tên client sử dụng là container name/service name/network alias hợp lệ trên mạng client tham gia.
-- [ ] Không có alias trùng gây mơ hồ trên external networks hoặc giữa Compose projects.
-- [ ] `docker compose config` và `docker network inspect` phản ánh đúng network attachments.
-- [ ] `nslookup ten-service` chạy **từ container client**, không chỉ từ host.
-- [ ] URL dùng **container port**, không lẫn host-published port và `localhost`.
-- [ ] Ứng dụng đích lắng nghe ở interface có thể kết nối từ network.
-- [ ] Có readiness/healthcheck phù hợp và retry/reconnect khi service khởi động chậm hoặc bị recreate.
-- [ ] Không publish cổng nội bộ ra host nếu không có nhu cầu rõ ràng.
-- [ ] Các network được phân đoạn theo quyền truy cập tối thiểu; secrets và TLS được quản trị riêng.
-- [ ] Đã xác minh hành vi DNS cache, scale và xung đột alias trong môi trường vận hành thực tế.
-- [ ] Không suy diễn cơ chế discovery xuyên host từ bridge network cục bộ.
+- [ ] Verified the Docker context and daemon hosting the containers to connect.
+- [ ] Services share **at least one common user-defined network** matching the intended topology.
+- [ ] Not relying on default `bridge` automatic name resolution or legacy `--link`.
+- [ ] Names used by clients are valid container names, service names, or network aliases on the client's attached network.
+- [ ] No duplicate aliases creating ambiguity on external networks or across Compose projects.
+- [ ] `docker compose config` and `docker network inspect` accurately reflect network attachments.
+- [ ] `nslookup service-name` runs **from the client container**, not just from the host.
+- [ ] URLs use **container ports**, without mixing up host-published ports and `localhost`.
+- [ ] Target apps listen on an interface reachable from the network.
+- [ ] Readiness/healthchecks and retry/reconnect behavior handle slow startups or recreations.
+- [ ] Internal ports are not published to the host without clear justification.
+- [ ] Networks are segmented by least privilege; secrets and TLS are managed separately.
+- [ ] Verified DNS caching, scaling, and alias collision behavior in real runtime environments.
+- [ ] Not extrapolating cross-host discovery from a local bridge network.
 
-**Ghi nhớ:** Docker giúp các container **cùng user-defined network** tìm nhau bằng **tên container, Compose service name hoặc network alias** trong phạm vi mạng phù hợp. Trên những mạng này, Docker embedded DNS thường được container nhìn thấy ở `127.0.0.11`. Để gọi service, hãy dùng **`ten-service:container-port`**, không hard-code IP và không nhầm `localhost`/host port. DNS chỉ giải tên; một kết nối thành công còn phụ thuộc network, listener, readiness, quyền truy cập và khả năng phục hồi khi container thay đổi.
+**Takeaway:** Docker lets containers **on the same user-defined network** locate each other by **container name, Compose service name, or network alias** within that network's scope. On these networks, Docker embedded DNS typically appears to containers at `127.0.0.11`. To call a service, use **`service-name:container-port`**, avoid hardcoding IPs, and do not confuse `localhost` or host ports. DNS only resolves names; a successful connection still depends on networking, listeners, readiness, authorization, and resilience to container changes.

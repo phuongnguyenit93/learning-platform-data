@@ -1,67 +1,67 @@
-# Sử dụng provider phù hợp để quản lý Kubernetes hoặc dịch vụ bên ngoài
+# Choosing the Right Provider to Manage Kubernetes or External Services
 
-Terraform quản lý hạ tầng bằng cách mô tả trạng thái mong muốn trong các tệp cấu hình. Để giao tiếp với từng nền tảng, Terraform sử dụng **provider**: các plugin hiểu API, kiểu tài nguyên và quy trình xác thực của nền tảng đó. Trong module Terraform, việc chọn đúng provider quyết định những đối tượng có thể quản lý, cách Terraform đọc trạng thái thực tế và cách thay đổi được gửi đến hệ thống.
+Terraform manages infrastructure by describing the desired state in configuration files. To communicate with each platform, Terraform uses **providers**: plugins that understand the APIs, resource types, and authentication workflows of that platform. In a Terraform module, choosing the right provider determines which objects can be managed, how Terraform reads actual state, and how changes are sent to the system.
 
-Module này hướng đến việc quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình plan/apply và đồ thị phụ thuộc. Khi làm việc với Kubernetes hoặc các dịch vụ bên ngoài, cần xác định rõ provider nào chịu trách nhiệm cho từng lớp tài nguyên, cấu hình quyền truy cập an toàn và kiểm soát phiên bản provider để thay đổi có thể lặp lại.
+This module focuses on managing infrastructure with Terraform and HCL, from providers, resources, and modules to plan/apply workflows and the dependency graph. When working with Kubernetes or external services, you must clearly identify which provider is responsible for each resource layer, configure secure access permissions, and control provider versions so changes are repeatable.
 
-## 1. Provider làm gì trong Terraform?
+## 1. What Does a Provider Do in Terraform?
 
-Provider là cầu nối giữa Terraform và một nền tảng hoặc API. Provider cung cấp ba nhóm khả năng chính:
+A provider is the bridge between Terraform and a platform or API. A provider offers three main categories of capabilities:
 
-- **Resource** mô tả đối tượng Terraform có thể tạo, đọc, cập nhật hoặc xóa, chẳng hạn namespace, deployment, repository hay bản ghi DNS.
-- **Data source** truy vấn thông tin của đối tượng đã tồn tại để cấu hình khác có thể sử dụng. Data source không nhận quyền sở hữu vòng đời đối tượng đó.
-- **Cấu hình provider** xác định cách kết nối với nền tảng, ví dụ endpoint, cluster context, region, tài khoản và cơ chế xác thực.
+- **Resource** describes an object Terraform can create, read, update, or delete, such as a namespace, deployment, repository, or DNS record.
+- **Data source** queries information about an already existing object so other configurations can use it. A data source does not take lifecycle ownership of that object.
+- **Provider configuration** defines how to connect to the platform, such as endpoint, cluster context, region, account, and authentication mechanism.
 
-Hai phần cấu hình thường đi cùng nhau nhưng có mục đích khác nhau:
+The two configuration parts often go together but serve different purposes:
 
-| Thành phần | Vai trò | Ví dụ |
+| Component | Role | Example |
 | --- | --- | --- |
-| `required_providers` trong khối `terraform` | Khai báo provider nguồn nào cần dùng và giới hạn phiên bản | `hashicorp/kubernetes`, `hashicorp/helm` |
-| Khối `provider` | Cấu hình kết nối và danh tính để provider gọi API | kubeconfig, context hoặc token |
-| Khối `resource` | Khai báo đối tượng mà Terraform quản lý vòng đời | `kubernetes_namespace_v1`, `helm_release` |
-| Khối `data` | Đọc thông tin từ đối tượng hiện có | Namespace hoặc thông tin tài khoản đã được tạo trước |
+| `required_providers` in the `terraform` block | Declares which source provider to use and constrains versions | `hashicorp/kubernetes`, `hashicorp/helm` |
+| `provider` block | Configures connection and identity for the provider to call the API | kubeconfig, context, or token |
+| `resource` block | Declares an object whose lifecycle Terraform manages | `kubernetes_namespace_v1`, `helm_release` |
+| `data` block | Reads information from an existing object | Pre-created namespace or account information |
 
-Tên provider cục bộ ở bên trái trong `required_providers` được dùng trong cấu hình HCL. Nguồn provider ở thuộc tính `source` xác định nhà phát hành và tên provider trên Terraform Registry. Ví dụ, tên cục bộ `kubernetes` ánh xạ tới `hashicorp/kubernetes`.
+The local provider name on the left in `required_providers` is used in HCL configuration. The provider source in the `source` attribute identifies the publisher and provider name on the Terraform Registry. For example, the local name `kubernetes` maps to `hashicorp/kubernetes`.
 
-## 2. Chọn provider theo đối tượng cần quản lý
+## 2. Choosing a Provider Based on the Objects to Manage
 
-Không nên chọn provider chỉ dựa trên tên nền tảng. Hãy bắt đầu từ câu hỏi: đối tượng nào cần được Terraform quản lý, và API nào là nguồn sự thật của đối tượng đó?
+You should not choose a provider based solely on the platform name. Start with the question: which objects need to be managed by Terraform, and which API is the source of truth for those objects?
 
-| Nhu cầu | Provider thường phù hợp | Phạm vi quản lý |
+| Need | Typically Suitable Provider | Management Scope |
 | --- | --- | --- |
-| Quản lý trực tiếp các đối tượng Kubernetes | Kubernetes provider | Namespace, Deployment, Service, ConfigMap, Ingress và các đối tượng Kubernetes được provider hỗ trợ |
-| Cài đặt ứng dụng được đóng gói thành Helm chart | Helm provider | Vòng đời của một Helm release, giá trị cấu hình và phiên bản chart |
-| Tạo cluster và tài nguyên hạ tầng cloud | Provider của cloud tương ứng | Network, máy ảo, cluster Kubernetes được cung cấp bởi cloud và các dịch vụ nền tảng |
-| Quản lý API của dịch vụ SaaS hoặc hệ thống bên ngoài | Provider do nhà cung cấp dịch vụ phát hành hoặc duy trì | Repository, DNS, chính sách truy cập, giám sát hoặc tài nguyên riêng của dịch vụ |
+| Directly managing Kubernetes objects | Kubernetes provider | Namespaces, Deployments, Services, ConfigMaps, Ingresses, and other Kubernetes objects supported by the provider |
+| Installing applications packaged as Helm charts | Helm provider | Lifecycle of a Helm release, configuration values, and chart version |
+| Creating clusters and cloud infrastructure resources | Corresponding cloud provider | Networks, virtual machines, cloud-managed Kubernetes clusters, and foundational services |
+| Managing APIs of SaaS services or external systems | Provider published or maintained by the service vendor | Repositories, DNS, access policies, monitoring, or service-specific resources |
 
-Ví dụ, khi triển khai ứng dụng trên một cluster Kubernetes chạy trong cloud, có thể cần provider cloud để tạo network và cluster, Kubernetes provider để tạo namespace và deployment, cùng Helm provider để cài một chart. Mỗi provider quản lý một lớp đối tượng khác nhau.
+For example, when deploying an application on a Kubernetes cluster running in the cloud, you may need a cloud provider to create the network and cluster, the Kubernetes provider to create namespaces and deployments, and the Helm provider to install a chart. Each provider manages a different layer of objects.
 
-Sơ đồ quan hệ điển hình:
+Typical relationship diagram:
 
 ```mermaid
 flowchart TD
-    A[Cloud provider] --> B[Cluster Kubernetes]
+    A[Cloud provider] --> B[Kubernetes cluster]
     B --> C[Kubernetes provider]
     B --> D[Helm provider]
     C --> E[Namespace, Deployment, Service]
     D --> F[Helm release]
-    G[Provider của dịch vụ bên ngoài] --> H[DNS, repository hoặc tài nguyên SaaS]
+    G[External service provider] --> H[DNS, repository, or SaaS resources]
 ```
 
-Trước khi quyết định, hãy kiểm tra các tiêu chí sau:
+Before deciding, check the following criteria:
 
-1. **Độ bao phủ API:** provider có resource và data source cho đúng đối tượng cần quản lý hay không? Có hỗ trợ thuộc tính quan trọng và phiên bản API đang dùng không?
-2. **Nguồn và mức độ duy trì:** provider có nguồn phát hành rõ ràng, tài liệu, lịch sử phiên bản và quy trình xử lý lỗi đủ tin cậy không?
-3. **Xác thực:** provider hỗ trợ danh tính workload, cơ chế đăng nhập của nền tảng hoặc cách cấp token phù hợp với môi trường chạy Terraform không?
-4. **Vòng đời và state:** resource có thể đọc lại trạng thái thực tế ổn định không? Provider xử lý import, cập nhật và xóa như thế nào?
-5. **Tính tương thích:** phiên bản provider có tương thích với phiên bản Terraform, API server, chart hoặc dịch vụ đang sử dụng không?
-6. **Ranh giới sở hữu:** có công cụ khác đang quản lý cùng đối tượng không? Một đối tượng nên có một chủ sở hữu vòng đời rõ ràng để tránh các công cụ ghi đè lẫn nhau.
+1. **API coverage:** Does the provider have resources and data sources for the exact objects you need to manage? Does it support the important attributes and the API version currently in use?
+2. **Source and maintenance level:** Does the provider have a clear release source, documentation, version history, and sufficiently reliable bug-handling process?
+3. **Authentication:** Does the provider support workload identity, the platform's login mechanism, or token issuance suitable for the environment where Terraform runs?
+4. **Lifecycle and state:** Can the resource stably read back actual state? How does the provider handle import, updates, and deletion?
+5. **Compatibility:** Is the provider version compatible with the Terraform version, API server, charts, or services currently in use?
+6. **Ownership boundaries:** Is another tool managing the same object? Each object should have one clear lifecycle owner so tools do not overwrite each other.
 
-Với Kubernetes, Kubernetes provider phù hợp khi muốn mô tả từng đối tượng bằng HCL. Helm provider phù hợp khi đơn vị triển khai là một chart đã đóng gói nhiều tài nguyên. Nếu một chart đã quản lý Deployment và Service, không nên đồng thời khai báo các đối tượng đó thành resource Kubernetes độc lập trong Terraform, trừ khi đã thiết kế rõ cách chuyển giao quyền sở hữu.
+For Kubernetes, the Kubernetes provider fits when you want to describe individual objects in HCL. The Helm provider fits when the deployment unit is a chart that already packages multiple resources. If a chart already manages a Deployment and Service, you should not simultaneously declare those objects as standalone Kubernetes resources in Terraform unless a clear ownership handoff has been designed.
 
-## 3. Khai báo và cấu hình Kubernetes provider
+## 3. Declaring and Configuring the Kubernetes Provider
 
-Khai báo provider trong khối `terraform` giúp Terraform biết nguồn tải plugin và phiên bản được phép sử dụng. Ví dụ sau dùng Kubernetes provider và Helm provider thuộc nhóm phiên bản 2.x:
+Declaring providers in the `terraform` block tells Terraform where to download plugins and which versions are permitted. The following example uses the Kubernetes provider and Helm provider in the 2.x version family:
 
 ```hcl
 terraform {
@@ -82,12 +82,12 @@ terraform {
 
 variable "kubeconfig_path" {
   type        = string
-  description = "Đường dẫn đến kubeconfig được cấp cho tiến trình Terraform"
+  description = "Path to the kubeconfig provided to the Terraform process"
 }
 
 variable "kube_context" {
   type        = string
-  description = "Context của cluster cần quản lý"
+  description = "Context of the cluster to manage"
 }
 
 provider "kubernetes" {
@@ -103,17 +103,17 @@ provider "helm" {
 }
 ```
 
-Trong ví dụ, `~> 2.0` cho phép các phiên bản tương thích trong nhánh 2.x theo quy tắc version constraint của Terraform. Ràng buộc phiên bản cần phản ánh phiên bản đã được kiểm thử trong dự án. Với hệ thống có yêu cầu tái lập cao, hãy kiểm soát thay đổi constraint và commit tệp `.terraform.lock.hcl` để các lần khởi tạo sử dụng cùng lựa chọn provider đã được khóa.
+In this example, `~> 2.0` allows compatible versions within the 2.x branch according to Terraform's version constraint rules. Version constraints should reflect versions tested in the project. For systems with high reproducibility requirements, control constraint changes and commit the `.terraform.lock.hcl` file so initializations use the same locked provider selections.
 
-Khi chạy `terraform init`, Terraform tải các provider cần thiết và ghi lựa chọn phiên bản vào lock file. Chỉ dùng `terraform init -upgrade` khi chủ động nâng cấp và đã sẵn sàng kiểm tra thay đổi trong plan. Không nên dùng ràng buộc phiên bản quá rộng mà không có quy trình kiểm thử tương ứng.
+When running `terraform init`, Terraform downloads the required providers and records the selected versions in the lock file. Only run `terraform init -upgrade` when intentionally upgrading and ready to inspect changes in a plan. Avoid overly broad version constraints without a corresponding testing process.
 
-Kubeconfig cho phép Kubernetes client xác định cluster, user và context. Context giúp chọn đúng cluster khi một kubeconfig chứa nhiều môi trường. Trong CI/CD, đường dẫn kubeconfig có thể được tạo tạm từ danh tính của pipeline hoặc từ hệ thống cấp thông tin xác thực. Không commit kubeconfig có thông tin đăng nhập vào repository và không đưa token trực tiếp vào mã nguồn.
+A kubeconfig allows a Kubernetes client to identify the cluster, user, and context. Context helps select the right cluster when one kubeconfig contains multiple environments. In CI/CD, the kubeconfig path can be generated temporarily from the pipeline's identity or a credential-issuing system. Do not commit kubeconfigs containing credentials to a repository, and do not place tokens directly into source code.
 
-## 4. Quản lý đối tượng Kubernetes bằng resource
+## 4. Managing Kubernetes Objects with Resources
 
-Kubernetes provider cung cấp các resource có hậu tố phiên bản, ví dụ `kubernetes_namespace_v1` và `kubernetes_deployment_v1`. Hậu tố giúp cấu hình thể hiện rõ nhóm phiên bản API mà resource hỗ trợ.
+The Kubernetes provider offers resources with version suffixes, such as `kubernetes_namespace_v1` and `kubernetes_deployment_v1`. The suffix helps configuration explicitly show the API version group supported by the resource.
 
-Ví dụ sau tạo namespace và một Deployment trong namespace đó:
+The following example creates a namespace and a Deployment inside that namespace:
 
 ```hcl
 resource "kubernetes_namespace_v1" "payments" {
@@ -167,15 +167,15 @@ resource "kubernetes_deployment_v1" "api" {
 }
 ```
 
-Thuộc tính namespace của Deployment tham chiếu tới output của resource namespace. Tham chiếu này tạo cạnh phụ thuộc trong đồ thị Terraform: namespace được tạo trước Deployment và Terraform có thể xác định thứ tự xóa ngược lại. Cách viết tham chiếu cũng giúp tránh lặp lại tên namespace ở nhiều nơi.
+The Deployment's `namespace` attribute references the output of the namespace resource. This reference creates a dependency edge in the Terraform graph: the namespace is created before the Deployment, and Terraform can determine the reverse order for deletion. Writing references this way also avoids repeating the namespace name in multiple places.
 
-Khi cần đọc một đối tượng đã tồn tại, dùng data source nếu provider hỗ trợ. Ví dụ, có thể đọc metadata của namespace hệ thống để sử dụng tên hoặc nhãn trong cấu hình khác. Data source không có nghĩa Terraform sẽ tạo hay xóa namespace đó. Trước khi dùng, cần xác minh cú pháp data source trong tài liệu của đúng phiên bản provider đã khóa.
+When you need to read an existing object, use a data source if the provider supports it. For example, you can read the metadata of a system namespace to use its name or labels in other configurations. A data source does not mean Terraform will create or delete that namespace. Before using one, verify the data source syntax in the documentation for the exact locked provider version.
 
-Provider chỉ quản lý những trường được khai báo hoặc được API trả về theo cách provider hỗ trợ. Một số trường do Kubernetes tự điền, chuẩn hóa hoặc thay đổi khi admission controller hoạt động. Vì vậy, hãy xem kỹ plan khi provider đề xuất thay đổi lặp lại ở các trường do hệ thống điều khiển. Chỉ dùng `ignore_changes` cho những trường đã xác định rõ chủ sở hữu và lý do bỏ qua drift.
+The provider only manages fields that are declared or returned by the API in the manner supported by the provider. Some fields are auto-populated, normalized, or modified by Kubernetes when admission controllers run. Therefore, inspect the plan carefully if the provider proposes repeated changes on system-controlled fields. Only use `ignore_changes` for fields whose owner and reason for ignoring drift are clearly defined.
 
-## 5. Dùng Helm provider cho ứng dụng đóng gói
+## 5. Using the Helm Provider for Packaged Applications
 
-Helm chart thường chứa nhiều manifest và cho phép cấu hình ứng dụng bằng values. Khi muốn quản lý vòng đời chart như một đơn vị, Helm provider và resource `helm_release` thường phù hợp hơn việc tách mọi manifest thành resource riêng.
+A Helm chart typically contains multiple manifests and allows configuring the application using values. When you want to manage a chart's lifecycle as a single unit, the Helm provider and the `helm_release` resource are usually more suitable than splitting every manifest into separate resources.
 
 ```hcl
 resource "helm_release" "metrics_server" {
@@ -184,7 +184,7 @@ resource "helm_release" "metrics_server" {
   chart      = "metrics-server"
   namespace  = "kube-system"
 
-  # Trong môi trường thật, hãy khóa chart version đã được kiểm thử.
+  # In a real environment, pin a tested chart version.
   values = [
     yamlencode({
       replicas = 1
@@ -193,15 +193,15 @@ resource "helm_release" "metrics_server" {
 }
 ```
 
-Helm provider sử dụng cấu hình Kubernetes lồng bên trong để kết nối cluster. Resource `helm_release` đại diện cho release Helm; chart có thể tạo Deployment, Service, ServiceAccount và nhiều đối tượng khác. Terraform theo dõi release thông qua Helm provider, vì vậy cần tránh khai báo lại các đối tượng do chart sở hữu bằng Kubernetes provider.
+The Helm provider uses the nested `kubernetes` configuration to connect to the cluster. The `helm_release` resource represents a Helm release; the chart may create Deployments, Services, ServiceAccounts, and many other objects. Terraform tracks the release through the Helm provider, so avoid re-declaring objects owned by the chart using the Kubernetes provider.
 
-Hãy khóa phiên bản chart và kiểm tra values trước khi áp dụng. Chart có thể thay đổi tên resource, selector, mặc định bảo mật hoặc cấu trúc values giữa các phiên bản. Một plan chỉ hiển thị thay đổi release không có nghĩa mọi thay đổi bên trong chart đều dễ đọc; cần xem diff values, phiên bản chart và ghi chú phát hành của chart.
+Pin the chart version and inspect values before applying. Charts can change resource names, selectors, security defaults, or values structure between versions. A plan that only shows a release change does not mean every change inside the chart is immediately obvious; review the values diff, chart version, and chart release notes.
 
-## 6. Quản lý dịch vụ bên ngoài Kubernetes
+## 6. Managing Services Outside Kubernetes
 
-Provider không bị giới hạn ở Kubernetes. Nhiều dịch vụ bên ngoài cung cấp provider để Terraform quản lý tài nguyên thông qua API riêng. Ví dụ, provider GitHub có thể quản lý repository, quyền truy cập và một số thiết lập của tổ chức.
+Providers are not limited to Kubernetes. Many external services offer providers so Terraform can manage resources through their own APIs. For example, the GitHub provider can manage repositories, access permissions, and certain organization settings.
 
-Ví dụ độc lập dưới đây minh họa cách khai báo provider GitHub. Trong dự án thật, hãy gộp khai báo này vào khối `required_providers` hiện có thay vì tạo nhiều khối khai báo trùng lặp:
+The standalone example below illustrates how to declare the GitHub provider. In a real project, merge this declaration into the existing `required_providers` block rather than creating duplicate blocks:
 
 ```hcl
 terraform {
@@ -216,12 +216,12 @@ terraform {
 variable "github_token" {
   type        = string
   sensitive   = true
-  description = "Token được cấp quyền phù hợp để Terraform quản lý repository"
+  description = "Token granted appropriate permissions for Terraform to manage repositories"
 }
 
 variable "github_owner" {
   type        = string
-  description = "Tổ chức hoặc tài khoản sở hữu repository"
+  description = "Organization or account owning the repository"
 }
 
 provider "github" {
@@ -231,23 +231,23 @@ provider "github" {
 
 resource "github_repository" "platform_docs" {
   name        = "platform-docs"
-  description = "Tài liệu vận hành nền tảng"
+  description = "Platform operations documentation"
   visibility  = "private"
 }
 ```
 
-Ví dụ cho thấy cùng một mô hình cấu hình được áp dụng cho API bên ngoài: khai báo nguồn provider, giới hạn phiên bản, cung cấp danh tính và tạo resource tương ứng. Trước khi dùng một provider cụ thể, cần kiểm tra tên nguồn, thuộc tính xác thực và schema resource trong tài liệu phiên bản đó; các provider khác nhau có thể dùng tên thuộc tính hoặc cách cấp token khác nhau.
+This example shows that the same configuration pattern applies to external APIs: declare the provider source, constrain the version, supply an identity, and create the corresponding resources. Before using a specific provider, check the source name, authentication attributes, and resource schema in that version's documentation; different providers may use different attribute names or token mechanisms.
 
-Khi một thay đổi liên quan đến nhiều hệ thống, hãy chia ranh giới theo quyền sở hữu. Ví dụ, Terraform có thể tạo bản ghi DNS bằng provider DNS và triển khai ứng dụng bằng Kubernetes provider. Việc tạo DNS không tự đảm bảo ứng dụng đã sẵn sàng nhận traffic; cần thêm bước kiểm tra endpoint hoặc health check phù hợp với kiến trúc.
+When a change spans multiple systems, divide boundaries by ownership. For instance, Terraform might create a DNS record with a DNS provider and deploy the application with the Kubernetes provider. Creating DNS does not automatically guarantee the application is ready to receive traffic; add endpoint verification or health checks appropriate to the architecture.
 
-## 7. Dùng nhiều cấu hình provider với alias
+## 7. Using Multiple Provider Configurations with `alias`
 
-Một cấu hình provider mặc định có thể không đủ khi cần quản lý nhiều cluster, tài khoản hoặc region. Terraform cho phép khai báo nhiều cấu hình cho cùng một provider bằng thuộc tính `alias`.
+A single default provider configuration may not suffice when managing multiple clusters, accounts, or regions. Terraform allows declaring multiple configurations for the same provider using the `alias` attribute.
 
 ```hcl
 provider "kubernetes" {
-  alias         = "production"
-  config_path   = var.production_kubeconfig_path
+  alias          = "production"
+  config_path    = var.production_kubeconfig_path
   config_context = var.production_kube_context
 }
 
@@ -260,9 +260,9 @@ resource "kubernetes_namespace_v1" "platform" {
 }
 ```
 
-Thuộc tính `provider` trên resource chỉ rõ cấu hình nào sẽ thực hiện thao tác. Điều này hữu ích khi cùng một repository quản lý môi trường staging và production hoặc khi một module triển khai workload lên cluster được chọn từ bên ngoài.
+The `provider` attribute on a resource specifies which configuration will perform the operation. This is useful when a single repository manages staging and production environments, or when a module deploys workloads onto an externally selected cluster.
 
-Khi gọi child module, có thể truyền provider đã cấu hình qua thuộc tính `providers`:
+When calling a child module, you can pass configured providers via the `providers` attribute:
 
 ```hcl
 module "production_workloads" {
@@ -274,102 +274,102 @@ module "production_workloads" {
 }
 ```
 
-Child module cần khai báo yêu cầu provider tương ứng và sử dụng tên cục bộ được truyền vào. Nếu module chỉ nhận provider từ bên gọi, không nên tự tạo một cấu hình xác thực khác bên trong module. Cách này làm rõ nơi quyết định cluster đích và giúp tái sử dụng module.
+The child module must declare its corresponding provider requirements and use the local name passed in. If a module only receives its provider from the caller, it should not construct a separate authentication configuration inside the module. This makes it clear where the target cluster is decided and improves module reusability.
 
-Khi chỉ khai báo các cấu hình có alias, Terraform có thể tạo một cấu hình mặc định không có thuộc tính cấu hình. Resource không chỉ định alias sẽ dùng cấu hình mặc định đó và có thể thất bại khi kết nối. Vì vậy, hãy kiểm tra mọi resource và module có dùng đúng provider alias.
+When only aliased configurations are declared, Terraform may synthesize a default configuration with no configuration attributes. A resource that does not specify an alias will use that default configuration and may fail to connect. Therefore, verify that every resource and module uses the intended provider alias.
 
-## 8. Xử lý phụ thuộc giữa cluster và tài nguyên Kubernetes
+## 8. Handling Dependencies Between the Cluster and Kubernetes Resources
 
-Một tình huống phổ biến là dùng cloud provider để tạo cluster, sau đó dùng Kubernetes provider để triển khai workload. Hai lớp này có phụ thuộc về mặt vận hành:
+A common scenario is using a cloud provider to create a cluster, then using the Kubernetes provider to deploy workloads. These two layers have operational dependencies:
 
-1. Cloud provider tạo network, identity và cluster.
-2. Cluster hoàn tất khởi tạo, API endpoint có thể truy cập và danh tính triển khai có quyền phù hợp.
-3. Kubernetes provider kết nối cluster để tạo namespace, workload và service.
-4. Helm provider cài chart sau khi cluster sẵn sàng và các namespace cần thiết đã tồn tại.
+1. The cloud provider creates the network, identity, and cluster.
+2. The cluster finishes initializing, the API endpoint is reachable, and the deployment identity has appropriate permissions.
+3. The Kubernetes provider connects to the cluster to create namespaces, workloads, and services.
+4. The Helm provider installs charts once the cluster is ready and required namespaces exist.
 
-Provider configuration thường cần thông tin kết nối ngay trong quá trình Terraform lập kế hoạch và khởi tạo thao tác. Nếu cluster chưa tồn tại hoặc endpoint chưa sẵn sàng, chỉ thêm `depends_on` vào resource Kubernetes không phải lúc nào cũng giải quyết được vấn đề kết nối của provider.
+Provider configurations typically require connection details right when Terraform plans and initializes operations. If the cluster does not yet exist or the endpoint is not ready, merely adding `depends_on` to a Kubernetes resource does not always solve the provider connection issue.
 
-Với môi trường quan trọng, nên tách việc tạo cluster và triển khai workload thành các root module hoặc state riêng, có đầu ra rõ ràng như endpoint, certificate authority và thông tin định danh cần thiết. Pipeline thực hiện giai đoạn tạo cluster trước, kiểm tra cluster hoạt động, sau đó mới chạy Terraform cho workload. Cách này cũng giới hạn phạm vi plan và quyền truy cập của từng giai đoạn.
+For critical environments, separate cluster creation and workload deployment into distinct root modules or states, with clear outputs such as endpoint, certificate authority, and necessary identity details. The pipeline executes the cluster creation stage first, verifies the cluster is operational, and only then runs Terraform for workloads. This also limits the plan scope and access permissions of each stage.
 
-Nếu hai resource có quan hệ phụ thuộc mà Terraform không thể suy ra từ tham chiếu thuộc tính, có thể dùng `depends_on` để khai báo thứ tự. Chỉ thêm phụ thuộc tường minh khi có lý do thực tế; phụ thuộc quá rộng làm đồ thị khó hiểu và giảm khả năng thực hiện song song.
+If two resources have a dependency that Terraform cannot infer from attribute references, you can use `depends_on` to declare ordering. Only add explicit dependencies when there is a real operational reason; overly broad dependencies make the graph harder to understand and reduce parallelism.
 
-## 9. Bảo vệ thông tin xác thực và state
+## 9. Protecting Credentials and State
 
-Provider cần danh tính có quyền truy cập API. Hãy cấp quyền tối thiểu theo công việc Terraform thực hiện, tách danh tính giữa môi trường và ưu tiên cơ chế xác thực ngắn hạn hoặc danh tính workload do nền tảng hỗ trợ.
+A provider requires an identity with permission to access the API. Grant least-privilege permissions tailored to what Terraform does, separate identities across environments, and prefer short-lived authentication mechanisms or workload identities supported by the platform.
 
-Một số nguyên tắc thực hành:
+Practical guidelines:
 
-- Lấy token hoặc thông tin đăng nhập từ biến môi trường, secret manager hoặc cơ chế identity của CI/CD. Không ghi bí mật vào tệp HCL, tệp biến được commit hoặc câu lệnh hiển thị trong log.
-- Đánh dấu biến nhạy cảm bằng `sensitive = true` để Terraform hạn chế hiển thị giá trị trong một số đầu ra. Thuộc tính này không mã hóa hay loại bỏ giá trị khỏi state.
-- Dùng remote backend có mã hóa khi lưu trữ, kiểm soát quyền đọc/ghi, bật khóa state nếu backend hỗ trợ và giới hạn người có thể truy cập state.
-- Xem state như dữ liệu nhạy cảm. Resource Kubernetes Secret hoặc thuộc tính do API trả về có thể làm lộ dữ liệu nhạy cảm trong state, kể cả khi đầu ra được đánh dấu sensitive.
-- Cân nhắc dùng hệ thống quản lý secret chuyên dụng và cơ chế đồng bộ secret vào cluster. Chỉ đưa giá trị secret trực tiếp vào Terraform khi đã hiểu rõ nơi lưu, quyền truy cập và thời hạn lưu giữ.
-- Không chia sẻ kubeconfig hoặc token production giữa người dùng và pipeline nếu không cần thiết. Ghi rõ danh tính, cluster và môi trường đích trong quy trình triển khai.
+- Retrieve tokens or credentials from environment variables, a secret manager, or CI/CD identity mechanisms. Do not write secrets into HCL files, committed variable files, or commands visible in logs.
+- Mark sensitive variables with `sensitive = true` so Terraform suppresses displaying the value in certain outputs. This attribute does not encrypt or remove the value from state.
+- Use a remote backend with encryption at rest, control read/write permissions, enable state locking if supported by the backend, and restrict who can access state.
+- Treat state as sensitive data. Kubernetes Secret resources or attributes returned by an API can expose sensitive data in state, even when outputs are marked sensitive.
+- Consider using a dedicated secret management system and a mechanism to sync secrets into the cluster. Only pass secret values directly through Terraform when you clearly understand where they are stored, who has access, and their retention period.
+- Do not share production kubeconfigs or tokens across users and pipelines unnecessarily. Explicitly record the identity, cluster, and target environment in the deployment workflow.
 
-Ví dụ `github_token` ở trên được đánh dấu sensitive để hạn chế hiển thị trong plan và log. Tuy vậy, token vẫn phải được truyền từ nguồn bí mật an toàn và state vẫn cần được bảo vệ. Không nên xem `sensitive` là biện pháp thay thế cho quản lý bí mật.
+The `github_token` example above is marked sensitive to limit display in plans and logs. However, the token must still be passed from a secure secret source and state must still be protected. Do not treat `sensitive` as a substitute for secret management.
 
-## 10. Quy trình làm việc với provider
+## 10. Working Workflow with Providers
 
-Một quy trình có kiểm soát giúp phát hiện lỗi xác thực, sai cluster hoặc thay đổi ngoài dự kiến trước khi tác động đến hệ thống:
+A controlled workflow helps detect authentication errors, wrong clusters, or unexpected changes before impacting the system:
 
-1. **Xác định đối tượng và chủ sở hữu.** Liệt kê đối tượng cần quản lý, API tạo ra đối tượng và công cụ đang quản lý chúng. Chọn một provider chịu trách nhiệm cho mỗi vòng đời.
-2. **Kiểm tra provider.** Xác nhận nguồn phát hành, resource/data source, phiên bản Terraform tương thích, cách xác thực và các giới hạn API.
-3. **Khai báo phiên bản.** Đặt source và version constraint trong `required_providers`; chạy `terraform init` để tạo hoặc cập nhật lock file theo quy trình của dự án.
-4. **Cấu hình danh tính và đích kết nối.** Xác nhận account, region, cluster context, namespace và quyền của danh tính đang chạy Terraform.
-5. **Định dạng và xác thực cấu hình.** Chạy `terraform fmt -check` và `terraform validate` trong quy trình kiểm tra mã.
-6. **Đọc plan.** Chạy `terraform plan`, kiểm tra resource được tạo, cập nhật, thay thế hoặc xóa. Xác nhận mọi thay đổi thuộc đúng môi trường và đúng provider.
-7. **Áp dụng có kiểm soát.** Chỉ áp dụng plan đã được người có trách nhiệm xem xét và phê duyệt theo quy trình của nhóm.
-8. **Kiểm tra trạng thái sau triển khai.** Đọc lại trạng thái bằng Terraform và kiểm tra đối tượng qua công cụ của nền tảng, ví dụ Kubernetes API hoặc giao diện dịch vụ bên ngoài.
-9. **Quản lý đối tượng đã tồn tại.** Nếu cần đưa một đối tượng có sẵn vào Terraform, hãy dùng quy trình import phù hợp với resource và phiên bản Terraform, sau đó đối chiếu cấu hình với trạng thái thực tế trước khi áp dụng.
-10. **Nâng cấp có kế hoạch.** Khi đổi phiên bản provider hoặc chart, đọc ghi chú phát hành, cập nhật lock file có chủ đích, tạo plan và kiểm thử trong môi trường phù hợp.
+1. **Identify objects and owners.** List the objects to manage, the APIs that create them, and the tools currently managing them. Choose one provider responsible for each lifecycle.
+2. **Inspect the provider.** Confirm the release source, resources/data sources, compatible Terraform version, authentication method, and API limits.
+3. **Declare versions.** Set source and version constraints in `required_providers`; run `terraform init` to create or update the lock file per the project's process.
+4. **Configure identity and connection target.** Confirm the account, region, cluster context, namespace, and permissions of the identity running Terraform.
+5. **Format and validate configuration.** Run `terraform fmt -check` and `terraform validate` in code check workflows.
+6. **Review the plan.** Run `terraform plan`, inspecting resources created, updated, replaced, or destroyed. Confirm all changes belong to the right environment and provider.
+7. **Apply under control.** Only apply plans reviewed and approved by responsible team members per team process.
+8. **Verify post-deployment state.** Re-read state with Terraform and verify objects via platform tools, such as the Kubernetes API or the external service interface.
+9. **Manage existing objects.** If you need to bring an existing object into Terraform, follow the import workflow appropriate to the resource and Terraform version, then reconcile the configuration with actual state before applying.
+10. **Upgrade on schedule.** When changing provider or chart versions, read release notes, update the lock file intentionally, generate a plan, and test in an appropriate environment.
 
-Không nên chạy plan bằng một kubeconfig rồi apply bằng một context khác. Cùng một địa chỉ resource trong state có thể trỏ tới các cluster khác nhau tùy cấu hình provider. Vì vậy, phải cố định và ghi nhận môi trường đích trong pipeline, đồng thời hạn chế thay đổi provider alias giữa các lần áp dụng.
+Never run a plan using one kubeconfig and apply with a different context. The same resource address in state could point to different clusters depending on provider configuration. Therefore, pin and record the target environment in the pipeline, and avoid altering provider aliases between apply runs.
 
-## 11. Lỗi thường gặp và cách xử lý
+## 11. Common Errors and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra và xử lý |
+| Symptom | Common Cause | How to Check and Resolve |
 | --- | --- | --- |
-| Provider không tải được hoặc không tìm thấy | Sai source, version constraint không phù hợp hoặc registry không truy cập được | Kiểm tra `required_providers`, lock file, mạng và nguồn phát hành |
-| Kubernetes API trả về lỗi xác thực | Kubeconfig hết hạn, context sai hoặc danh tính thiếu quyền | Xác minh context, cơ chế cấp token và quyền RBAC của danh tính pipeline |
-| Resource bị tạo ở cluster không mong muốn | Provider alias hoặc biến context trỏ nhầm môi trường | Đối chiếu provider được gắn vào resource, context và thông tin endpoint trước plan |
-| Plan lặp lại thay đổi không cần thiết | API server chuẩn hóa giá trị, controller thay đổi trường hoặc provider xử lý default khác nhau | Xem diff chi tiết, xác định chủ sở hữu của trường và kiểm tra tài liệu provider |
-| Helm release không cài được | Sai repository/chart/version, namespace chưa tồn tại hoặc cluster chưa sẵn sàng | Kiểm tra thông tin chart, quyền truy cập, namespace và trạng thái API server |
-| Provider bên ngoài trả lỗi giới hạn hoặc quyền | Token thiếu scope, hết hạn hoặc API áp dụng rate limit | Thu hẹp quyền đúng mức, cấp lại danh tính theo quy trình và điều chỉnh tần suất thao tác |
-| Xóa resource gây ảnh hưởng workload | Terraform đang sở hữu đối tượng quan trọng hoặc chart bị thay thế | Đọc plan, kiểm tra quan hệ phụ thuộc và chính sách bảo vệ trước khi apply |
+| Provider fails to download or is not found | Wrong source, incompatible version constraint, or unreachable registry | Check `required_providers`, lock file, network, and release source |
+| Kubernetes API returns authentication error | Expired kubeconfig, wrong context, or identity lacks permissions | Verify context, token issuance mechanism, and pipeline identity RBAC |
+| Resource created in the wrong cluster | Provider alias or context variable pointing to the wrong environment | Cross-check the provider attached to the resource, context, and endpoint before planning |
+| Plan repeatedly proposes unnecessary changes | API server normalizes values, a controller modifies fields, or provider handles defaults differently | Inspect the detailed diff, determine field ownership, and check provider documentation |
+| Helm release fails to install | Wrong repository/chart/version, missing namespace, or cluster not ready | Check chart details, access permissions, namespace, and API server status |
+| External provider returns limit or permission error | Token lacks scope, expired, or API applies rate limiting | Narrow permissions appropriately, re-issue identity per process, and adjust operation rate |
+| Deleting a resource impacts workloads | Terraform owns a critical object or chart is being replaced | Read the plan, check dependency relationships, and apply protection policies before applying |
 
-Khi gặp lỗi, nên phân loại trước: lỗi tải plugin, lỗi cấu hình provider, lỗi xác thực, lỗi API/schema hay lỗi phụ thuộc. Phân loại đúng giúp tránh thay đổi resource khi vấn đề thực tế nằm ở kết nối hoặc danh tính.
+When encountering errors, classify them first: plugin download error, provider configuration error, authentication error, API/schema error, or dependency error. Proper classification prevents modifying resources when the actual issue lies in connectivity or identity.
 
-## 12. Tình huống thực hành
+## 12. Practical Scenario
 
-Một nhóm nền tảng cần triển khai ứng dụng thanh toán lên cluster production và tạo repository chứa cấu hình vận hành. Nhóm quyết định:
+A platform team needs to deploy a payments application to a production cluster and create a repository containing operational documentation/configuration. The team decides:
 
-- Cloud team đã tạo cluster và quản lý vòng đời cluster bằng cloud provider.
-- Terraform workload stack dùng Kubernetes provider để tạo namespace và Deployment.
-- Một chart giám sát được cài bằng Helm provider.
-- GitHub provider tạo repository riêng cho tài liệu vận hành.
+- The cloud team has created the cluster and manages the cluster lifecycle using the cloud provider.
+- The Terraform workload stack uses the Kubernetes provider to create the namespace and Deployment.
+- A monitoring chart is installed using the Helm provider.
+- The GitHub provider creates a dedicated repository for operational documentation.
 
-Trước khi viết HCL, nhóm lập bảng sở hữu:
+Before writing HCL, the team builds an ownership table:
 
-| Đối tượng | Provider | Chủ sở hữu vòng đời |
+| Object | Provider | Lifecycle Owner |
 | --- | --- | --- |
-| Cluster production | Cloud provider | Cloud infrastructure stack |
-| Namespace và Deployment của ứng dụng | Kubernetes provider | Workload stack |
-| Release của chart giám sát | Helm provider | Workload stack |
-| Repository tài liệu vận hành | GitHub provider | Repository stack |
+| Production cluster | Cloud provider | Cloud infrastructure stack |
+| Application Namespace and Deployment | Kubernetes provider | Workload stack |
+| Monitoring chart release | Helm provider | Workload stack |
+| Operational documentation repository | GitHub provider | Repository stack |
 
-Nhóm cấu hình danh tính riêng cho pipeline production và pipeline repository. Workload stack chỉ chạy sau khi cluster health check thành công. Các resource do Helm chart tạo không được khai báo lại thành resource Kubernetes độc lập. State được lưu trong backend có kiểm soát quyền truy cập và khóa.
+The team configures separate identities for the production pipeline and the repository pipeline. The workload stack only runs after cluster health checks pass. Resources created by the Helm chart must not be re-declared as standalone Kubernetes resources. State is stored in a backend with access controls and locking.
 
-Khi review plan, người vận hành cần xác nhận Kubernetes provider đang trỏ đúng context production, Deployment chỉ thay đổi số replica hoặc image theo yêu cầu, Helm release dùng đúng chart version đã kiểm thử và GitHub provider chỉ thay đổi repository thuộc tổ chức được chỉ định. Sau apply, nhóm kiểm tra Deployment rollout, trạng thái release Helm và quyền truy cập repository.
+When reviewing the plan, operators must verify that the Kubernetes provider points to the production context, the Deployment only changes replica count or image as requested, the Helm release uses the tested chart version, and the GitHub provider only modifies repositories within the specified organization. After apply, the team verifies the Deployment rollout, Helm release status, and repository access permissions.
 
-Nếu cần chuyển một Deployment từ cách quản lý thủ công sang Terraform, nhóm phải xác định resource address, import đối tượng theo hướng dẫn của provider và so sánh cấu hình HCL với trạng thái hiện có. Việc import chỉ đưa đối tượng vào state; nó không tự tạo ra cấu hình chính xác và không bảo đảm plan tiếp theo không thay đổi đối tượng. Chỉ áp dụng sau khi plan đã được rà soát.
+If an existing Deployment needs to move from manual management to Terraform, the team must identify the resource address, import the object according to provider instructions, and compare the HCL configuration against current state. Importing only brings the object into state; it does not automatically generate exact configuration and does not guarantee the next plan will make zero changes to the object. Only apply after the plan has been thoroughly reviewed.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. `required_providers` và khối `provider` giải quyết hai nhiệm vụ nào khác nhau?
-2. Trong trường hợp nào Kubernetes provider phù hợp hơn Helm provider, và ngược lại?
-3. Vì sao nên tách giai đoạn tạo cluster khỏi giai đoạn triển khai workload trong một số kiến trúc?
-4. Khi dùng provider alias cho nhiều cluster, thuộc tính nào trên resource xác định cấu hình provider cần dùng?
-5. Vì sao `sensitive = true` không đủ để bảo vệ token hoặc Kubernetes Secret?
-6. Nếu một Helm chart tạo Deployment, điều gì có thể xảy ra nếu Terraform đồng thời quản lý Deployment đó bằng Kubernetes provider?
+1. What two distinct tasks do `required_providers` and the `provider` block solve?
+2. Under what circumstances is the Kubernetes provider more suitable than the Helm provider, and vice versa?
+3. Why should the cluster creation stage be separated from the workload deployment stage in certain architectures?
+4. When using provider aliases for multiple clusters, which attribute on a resource specifies the provider configuration to use?
+5. Why is `sensitive = true` insufficient to protect a token or Kubernetes Secret?
+6. If a Helm chart creates a Deployment, what can happen if Terraform simultaneously manages that Deployment with the Kubernetes provider?
 
-Khi trả lời, hãy liên hệ mỗi lựa chọn provider với đối tượng được quản lý, danh tính truy cập, state và quy trình thay đổi. Một cấu hình tốt phải giúp người review xác định được Terraform sẽ gọi API nào, tác động tới môi trường nào và ai chịu trách nhiệm cho vòng đời của từng đối tượng.
+When answering, connect each provider choice to the managed objects, access identity, state, and change workflow. A sound configuration enables reviewers to determine which APIs Terraform will call, which environment will be impacted, and who is responsible for the lifecycle of each object.

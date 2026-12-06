@@ -1,455 +1,455 @@
-# Vai trò trưởng nhóm kỹ thuật và người trực tiếp thực hiện thay đổi
+# The Technical Lead and Change Executor Roles
 
-Khi một dịch vụ đang gặp sự cố nghiêm trọng, việc biết *cần làm gì* và việc *thực sự thay đổi hệ thống* là hai trách nhiệm liên quan nhưng khác nhau. **Trưởng nhóm kỹ thuật** (Technical Lead, viết tắt **TL**) dẫn dắt điều tra, đề xuất hướng giảm thiểu và xác định cách kiểm chứng. **Người thực thi thay đổi** (Change Executor hoặc Operator) thao tác trên hệ thống theo phạm vi, điều kiện an toàn và quyền truy cập được cấp. Hai vai trò phối hợp dưới nhịp điều phối của **Incident Commander (IC)** để khôi phục dịch vụ có kiểm soát.
+During a critical service incident, knowing *what needs to be done* and *actually modifying the system* are two related yet distinct responsibilities. The **Technical Lead (TL)** guides the investigation, proposes mitigation options, and defines verification methods. The **Change Executor** (or Operator) acts on the system within the agreed scope, safety conditions, and granted access permissions. Both roles operate under the coordination cadence of the **Incident Commander (IC)** to restore service in a controlled manner.
 
-Bài thuộc chương **Tổ chức chỉ huy** trong module **DEVOPS_INCIDENT_MANAGEMENT**. Phạm vi kiến thức của module là quản lý sự cố dịch vụ từ phát hiện, phân cấp mức độ ảnh hưởng, Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp đến postmortem không đổ lỗi, cải tiến runbook và diễn tập. Nội dung dưới đây tập trung vào trách nhiệm kỹ thuật và hoạt động thay đổi trong thời gian ứng cứu. Cơ chế cấp quyền, phê duyệt thay đổi khẩn cấp và phân cấp SEV phải tuân theo chính sách cụ thể của từng tổ chức.
+This lesson belongs to the **Incident Command** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module covers service incident management from detection, impact classification, Incident Command, investigation, mitigation, recovery verification, and emergency communications to blameless postmortems, runbook improvements, and drills. The material below focuses on technical responsibilities and change operations during response. Access provisioning, emergency change approvals, and SEV classification must follow each organization's specific policies.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt trách nhiệm của IC, TL, người thực thi và người phê duyệt thay đổi khẩn cấp.
-2. Chuyển một giả thuyết kỹ thuật thành kế hoạch giảm thiểu có phạm vi, người phụ trách, điều kiện dừng, phương án quay lui và tiêu chí xác minh.
-3. Thực thi thay đổi an toàn trong lúc sự cố đang diễn ra, đặc biệt với rollback, feature flag, điều chỉnh lưu lượng và các thao tác có nguy cơ ảnh hưởng dữ liệu.
-4. Báo cáo tiến độ, xử lý bất đồng, phối hợp nhiều nhóm, bàn giao ca và cung cấp bằng chứng cho postmortem.
-5. Nhận biết khi nào cần dừng thao tác hoặc chuyển cấp vì vượt giới hạn quyền, rủi ro hoặc dữ liệu quan sát.
+1. Distinguish the responsibilities of the IC, TL, change executor, and emergency change approver.
+2. Turn a technical hypothesis into a mitigation plan with scope, owner, abort conditions, fallback plan, and verification criteria.
+3. Execute changes safely during an active incident, particularly rollbacks, feature flags, traffic shifts, and operations with data-impact risk.
+4. Report progress, handle disagreements, coordinate across multiple teams, hand off shifts, and provide evidence for postmortems.
+5. Recognize when to halt an operation or escalate because it exceeds permission boundaries, risk limits, or observed data.
 
-## 1. Ba tầng trách nhiệm trong Incident Command
+## 1. Three Layers of Responsibility in Incident Command
 
-Giả sử API thanh toán bắt đầu trả lỗi hàng loạt sau một lần triển khai. Trong kênh xử lý có thể có nhiều kỹ sư, nhưng nhóm cần trả lời rõ:
+Suppose the payment API begins returning widespread errors after a deployment. Multiple engineers may be in the response channel, but the team must clearly answer:
 
-- **IC:** “Ta ưu tiên khôi phục tác động nào trước, ai đang làm gì, khi nào cập nhật, và cần chuyển cấp cho ai?”
-- **TL:** “Bằng chứng đang chỉ đến những hướng nào, phương án nào giảm tác động an toàn nhất, làm sao biết nó hiệu quả?”
-- **Người thực thi:** “Lệnh và thao tác chính xác là gì, tôi có quyền và phê duyệt cần thiết chưa, điều kiện nào buộc tôi dừng, tôi sẽ xác nhận kết quả bằng cách nào?”
+- **IC:** "Which impact do we prioritize restoring first, who is doing what, when is the next update, and to whom do we escalate?"
+- **TL:** "What directions does the evidence point to, which option reduces impact most safely, and how do we know it worked?"
+- **Change Executor:** "What are the exact commands and steps, do I have the necessary permissions and approvals, what condition forces me to stop, and how will I confirm the outcome?"
 
-**TL chịu trách nhiệm chuyên môn cho hướng xử lý**, trong khi **người thực thi chịu trách nhiệm thao tác chính xác và báo cáo kết quả thực tế**. Hai người có thể là cùng một cá nhân trong sự cố nhỏ, nhưng vẫn phải phân biệt hai loại quyết định. Nếu chính sách yêu cầu phê duyệt độc lập hoặc kiểm tra hai người, không được bỏ qua chỉ vì một người đang kiêm nhiều vai.
+**The TL holds technical domain accountability for the chosen approach**, while **the change executor is accountable for accurate execution and reporting actual outcomes**. Both roles may fall on one individual in a minor incident, yet the two decision types must still be separated. If policy mandates independent approval or two-person verification, it must never be skipped simply because one person is wearing multiple hats.
 
-| Vai trò | Trọng tâm trách nhiệm | Điều không tự động đi kèm |
+| Role | Primary responsibility focus | What does not automatically come with it |
 | --- | --- | --- |
-| **Incident Commander (IC)** | Nhịp điều phối, phân vai, ưu tiên công việc, escalations, trạng thái sự cố và truyền thông tổng thể. | Không tự có thẩm quyền chuyên môn cho mọi thay đổi, không tự có quyền production. |
-| **Technical Lead (TL)** | Đánh giá dữ liệu, tổ chức điều tra, so sánh phương án giảm thiểu, đưa ra khuyến nghị và tiêu chí xác minh. | Không tự được miễn chính sách change management, kiểm soát quyền hoặc quy trình bảo mật. |
-| **Change Executor / Operator** | Chuẩn bị, xác minh điều kiện, thực thi thay đổi được giao, theo dõi tín hiệu an toàn, dừng/rollback theo quy trình và ghi bằng chứng. | Không tự được mở rộng phạm vi, thay đổi mục tiêu hoặc tiếp tục khi điều kiện an toàn không còn đúng. |
-| **Approver / chủ hệ thống / người chịu trách nhiệm rủi ro** | Phê duyệt những thay đổi mà quy trình yêu cầu, nhất là thao tác ảnh hưởng lớn hoặc có thể mất dữ liệu. | Không mặc nhiên trực tiếp thực thi hay thay thế điều phối của IC. |
-| **Communications Lead / Scribe** | Thông tin có kiểm chứng cho stakeholder; ghi timeline, người quyết định, hành động, kết quả và liên kết chứng cứ. | Không tự diễn giải giả thuyết thành nguyên nhân đã xác nhận. |
+| **Incident Commander (IC)** | Coordination cadence, role assignment, work prioritization, escalations, incident status, and overall communication. | Does not automatically hold domain authority for every change or production permissions. |
+| **Technical Lead (TL)** | Evaluating data, organizing investigation, comparing mitigation options, making recommendations, and defining verification criteria. | Not automatically exempt from change management policy, access controls, or security procedures. |
+| **Change Executor / Operator** | Preparing, verifying preconditions, executing the assigned change, watching safety signals, halting/rolling back per procedure, and recording evidence. | Cannot unilaterally expand scope, alter the objective, or continue when safety conditions no longer hold. |
+| **Approver / system owner / risk owner** | Approving changes required by process, especially high-impact or potentially data-losing operations. | Does not automatically execute directly or replace IC coordination. |
+| **Communications Lead / Scribe** | Verified stakeholder updates; recording timeline, decision makers, actions, results, and evidence links. | Cannot unilaterally interpret hypotheses as confirmed causes. |
 
-Quyền **khuyến nghị**, **phê duyệt**, **thực thi** và **xác nhận hiệu quả** cần được phân biệt. Tổ chức có thể gộp một số vai trong tình huống ít người, nhưng không nên gộp các kiểm soát độc lập bắt buộc.
+Authority to **recommend**, **approve**, **execute**, and **verify effectiveness** must remain distinct. Organizations may combine some roles when staffing is lean, but mandatory independent controls should not be merged.
 
-## 2. Trưởng nhóm kỹ thuật: dẫn dắt điều tra và giảm thiểu
+## 2. Technical Lead: Guiding Investigation and Mitigation
 
-TL là đầu mối kỹ thuật giúp IC đưa ra quyết định điều phối dựa trên bằng chứng. Điều này bao gồm tổ chức chuyên gia của các thành phần liên quan, phân công giả thuyết, đánh giá phương án và định nghĩa cách nhận biết hệ thống đã phục hồi. TL không nhất thiết là người có thâm niên hoặc cấp bậc cao nhất; điều quan trọng là đủ hiểu kiến trúc, biết cách tìm chuyên gia đúng và có khả năng tổng hợp thông tin dưới áp lực.
+The TL is the technical focal point helping the IC make evidence-based coordination decisions. This includes organizing specialists for relevant components, assigning hypotheses, evaluating options, and defining how recovery will be recognized. The TL need not be the most senior or highest-ranking engineer; what matters is understanding the architecture well enough, knowing how to pull in the right specialists, and synthesizing information under pressure.
 
-### 2.1. Tạo bức tranh kỹ thuật chung
+### 2.1. Creating a Shared Technical Picture
 
-Trong vài phút đầu, TL nên tóm tắt:
+In the first few minutes, the TL should summarize:
 
-| Câu hỏi | Ví dụ câu trả lời có ích |
+| Question | Example helpful answer |
 | --- | --- |
-| **Tác động quan sát được?** | 18% yêu cầu checkout trả 5xx; p95 latency tăng từ 450 ms lên 4,2 giây. |
-| **Phạm vi?** | Chỉ phiên bản API mới tại vùng A; vùng B chưa thấy cùng triệu chứng. |
-| **Thời điểm?** | Triệu chứng bắt đầu lúc 14:06, khoảng ba phút sau thay đổi cấu hình. |
-| **Nguồn dữ liệu?** | Dashboard tỷ lệ lỗi theo phiên bản, trace request, log không chứa bí mật, báo cáo hỗ trợ khách hàng. |
-| **Điều chưa rõ?** | Cấu hình mới có phải nguyên nhân hay chỉ trùng thời điểm? Có giao dịch nào xử lý lặp không? |
-| **Mục tiêu trước mắt?** | Đưa checkout về trạng thái có thể giao dịch ổn định, chưa yêu cầu xác định root cause. |
+| **Observed impact?** | 18% of checkout requests return 5xx; p95 latency rose from 450 ms to 4.2 seconds. |
+| **Scope?** | Only the new API version in region A; region B has not shown the same symptom yet. |
+| **Timing?** | Symptoms started at 14:06, about three minutes after a configuration change. |
+| **Data sources?** | Error-rate dashboard by version, request traces, secret-free logs, customer support reports. |
+| **Unknowns?** | Is the new configuration the cause or merely coincidental in time? Are any transactions being processed twice? |
+| **Immediate objective?** | Return checkout to stable transaction capability; root cause identification not required yet. |
 
-Sự tương quan thời gian **không đủ chứng minh quan hệ nhân quả**. TL nên nói rõ điều gì đã được đo, điều gì còn là giả thuyết và bằng chứng nào có thể loại trừ giả thuyết đó.
+Temporal correlation **is insufficient to prove causality**. The TL must clearly separate what has been measured, what remains a hypothesis, and what evidence could disprove that hypothesis.
 
-### 2.2. Chia điều tra thành các nhánh độc lập
+### 2.2. Splitting Investigation into Independent Tracks
 
-Ví dụ khi checkout lỗi:
+For example, when checkout is failing:
 
-- **Nhánh ứng dụng:** so sánh phiên bản đang chạy, cấu hình, log và trace của request lỗi.
-- **Nhánh phụ thuộc:** trạng thái cơ sở dữ liệu, dịch vụ thanh toán, DNS, hàng đợi hoặc mạng.
-- **Nhánh trải nghiệm người dùng:** tỷ lệ thành công thực tế, số đơn đang treo, hành vi retry và tác động theo nhóm khách hàng.
+- **Application track:** compare running versions, configs, logs, and traces of failing requests.
+- **Dependency track:** database state, payment provider, DNS, queues, or network.
+- **User experience track:** actual transaction success rate, stuck orders, retry behavior, and impact by customer segment.
 
-Mỗi nhánh có **một owner**, câu hỏi cần trả lời, nguồn bằng chứng và thời điểm báo cáo. Nếu hai nhánh cần cùng thay đổi một tài nguyên, TL phải phối hợp để tránh một nhánh làm mất tín hiệu của nhánh kia.
+Each track has **one owner**, a question to answer, evidence sources, and a reporting time. If two tracks need to modify the same resource, the TL must coordinate so one track does not corrupt the other's signal.
 
-TL cũng cần định kỳ thu hẹp ưu tiên: nếu xác suất cao đã có biện pháp giảm thiểu an toàn, việc điều tra sâu nên được giao cho một phần nhóm, tránh kéo dài sự cố để “tìm đúng lỗi” trước khi bảo vệ người dùng.
+The TL should also periodically narrow priorities: if a high-probability safe mitigation exists, deep investigation should be delegated to a subset of the team, avoiding prolonging the incident to "find the exact bug" before protecting users.
 
-### 2.3. So sánh các phương án giảm thiểu
+### 2.3. Comparing Mitigation Options
 
-Trong incident, **mitigation** nhằm giảm tác động hiện tại; **permanent fix** nhằm loại bỏ nguyên nhân lâu dài. Chúng có thể trùng nhau nhưng không bắt buộc. TL cần so sánh các lựa chọn theo:
+During an incident, **mitigation** aims to reduce current impact; a **permanent fix** aims to eliminate the long-term cause. They may overlap, though not necessarily. The TL should compare options by:
 
-1. **Tác động dự kiến:** giảm bao nhiêu lỗi, khôi phục chức năng nào, còn nhóm người dùng nào bị ảnh hưởng?
-2. **Thời gian thực hiện và kiểm chứng:** có thể thử trong bao lâu, cần bao lâu để metric phản ánh?
-3. **Blast radius:** chỉ một instance, một availability zone, một vùng hay toàn bộ hệ thống?
-4. **Khả năng hoàn tác:** rollback được bằng thao tác rõ ràng hay có bước mất dữ liệu/không thể đảo ngược?
-5. **Rủi ro dữ liệu và bảo mật:** giao dịch lặp, mất sự kiện, sai lệch trạng thái, rò rỉ dữ liệu, mất nhật ký kiểm toán?
-6. **Điều kiện tiên quyết:** quyền truy cập, sự phụ thuộc giữa dịch vụ, trạng thái migration, phê duyệt change khẩn cấp?
-7. **Tín hiệu kiểm chứng:** biểu đồ, log, trace, health check, synthetic transaction hay xác nhận từ người dùng?
+1. **Expected impact:** how much error reduction, which function is restored, which user groups remain affected?
+2. **Execution and verification time:** how long to try, how long until metrics reflect the effect?
+3. **Blast radius:** single instance, one availability zone, one region, or the entire system?
+4. **Reversibility:** cleanly reversible via a clear operation, or does it involve data loss / irreversible steps?
+5. **Data and security risk:** duplicate transactions, lost events, state drift, data exposure, lost audit logs?
+6. **Prerequisites:** access permissions, cross-service dependencies, migration state, emergency change approval?
+7. **Verification signals:** charts, logs, traces, health checks, synthetic transactions, or user confirmation?
 
-| Phương án ví dụ | Lợi ích có thể có | Rủi ro cần kiểm tra |
+| Example option | Potential benefit | Risks to check |
 | --- | --- | --- |
-| Tắt **feature flag** cho chức năng mới | Giảm nhanh phạm vi tác động nếu flag được thiết kế đúng. | Flag có ảnh hưởng giao dịch đang dở, dữ liệu đã được ghi hay đường dẫn cũ không? |
-| **Rollback** release | Trở lại phiên bản trước đã hoạt động ổn định. | Schema, migration, message format, cache và dữ liệu có tương thích ngược không? |
-| Chuyển/giảm **lưu lượng** | Cô lập vùng hoặc phiên bản lỗi. | Vùng dự phòng có đủ năng lực, độ trễ dữ liệu, giới hạn quota và cơ chế session không? |
-| **Tăng số replica** | Có thể giảm quá tải ứng dụng. | Nếu nghẽn ở database hoặc API phụ thuộc, tăng replica có thể làm nghẽn nặng hơn. |
-| **Restart** thành phần | Có thể giải phóng trạng thái lỗi tạm thời. | Mất bằng chứng điều tra, gây thundering herd, làm mất kết nối hoặc gia tăng tải. |
-| **Failover** dữ liệu | Có thể phục hồi khi thành phần chính không sẵn sàng. | RPO/RTO, replication lag, split-brain, tính nhất quán và thẩm quyền phê duyệt. |
+| Disable **feature flag** for new feature | Rapidly reduces blast radius if the flag is well-designed. | Does the flag affect in-flight transactions, already written data, or legacy code paths? |
+| **Roll back** release | Returns to a previously stable version. | Are schemas, migrations, message formats, caches, and data backward-compatible? |
+| Shift/reduce **traffic** | Isolates a failing region or version. | Does the backup region have capacity, acceptable data lag, quota headroom, and session handling? |
+| **Scale up replicas** | Can relieve application overload. | If the bottleneck is the database or a downstream API, adding replicas may worsen contention. |
+| **Restart** component | Can clear transient bad state. | Loses investigative evidence, risks thundering herd, drops connections, or increases load. |
+| Data **failover** | Can restore availability when primary is down. | RPO/RTO, replication lag, split-brain, consistency, and approval authority. |
 
-Không có “rollback luôn an toàn” hoặc “restart luôn nhanh”. TL phải đánh giá dựa trên kiến trúc và trạng thái thực tế.
+There is no rule that "rollback is always safe" or "restart is always fast." The TL must evaluate based on actual architecture and system state.
 
-## 3. Người thực thi: bảo đảm thay đổi đúng, có kiểm soát và có vết
+## 3. Change Executor: Ensuring Accurate, Controlled, and Auditable Changes
 
-Người thực thi là người có quyền và kỹ năng thao tác trên hệ thống liên quan: SRE/on-call, kỹ sư ứng dụng, database operator, network operator hoặc người quản trị nền tảng. Trong sự cố, người thực thi không chỉ “chạy lệnh”, mà phải xác nhận đầu vào an toàn, làm đúng phạm vi đã thống nhất, quan sát hậu quả và báo cáo kết quả.
+The change executor is someone with permissions and skills to operate on the relevant system: SRE/on-call, application engineer, database operator, network operator, or platform administrator. During an incident, the executor does not merely "run commands"; they must verify safe inputs, adhere to the agreed scope, observe consequences, and report actual outcomes.
 
-### 3.1. Trước thay đổi: readback kế hoạch
+### 3.1. Pre-Change: Plan Readback
 
-Người thực thi cần biết tối thiểu:
+The executor needs to know at minimum:
 
-- **Incident và mục tiêu:** thay đổi nhằm giảm tác động nào, mã sự cố và kênh phối hợp là gì?
-- **Đích thay đổi:** môi trường, cluster, account, region, namespace, service, version, số lượng instance và phạm vi lưu lượng?
-- **Thao tác cụ thể:** runbook nào, phiên bản/cấu hình nguồn và đích, thứ tự từng bước?
-- **Quyền và phê duyệt:** ai là người cho phép thao tác, cần approver độc lập không, quyền truy cập còn hợp lệ không?
-- **Rủi ro và ranh giới:** thao tác có thể gây mất dữ liệu, xử lý trùng, cache inconsistency hay downtime bổ sung không?
-- **Điều kiện dừng:** metric nào xấu đi thì dừng mở rộng hoặc hoàn tác; ai có quyền ra lệnh dừng?
-- **Cách xác minh và rollback:** ai đo, đo ở đâu, thời điểm đánh giá lại, làm sao quay về trạng thái trước?
+- **Incident and objective:** what impact the change reduces, incident ID, and coordination channel?
+- **Change target:** environment, cluster, account, region, namespace, service, version, instance count, and traffic scope?
+- **Specific action:** which runbook, source and target version/config, step order?
+- **Permissions and approvals:** who authorized the action, is an independent approver required, are credentials valid?
+- **Risks and boundaries:** could the operation cause data loss, duplicate processing, cache inconsistency, or additional downtime?
+- **Abort conditions:** which degrading metric triggers halting rollout or reverting; who holds stop authority?
+- **Verification and rollback:** who measures, where, re-evaluation timestamp, and how to revert to the prior state?
 
-Ví dụ xác nhận lặp lại (*readback*) trước thao tác:
+Example *readback* confirmation before execution:
 
-> “Tôi sẽ rollback riêng deployment \`checkout-api\` tại vùng A từ release r42 về r41 theo runbook đã liên kết. Không thay đổi vùng B. Đã xác nhận migration tương thích và phê duyệt từ change approver. Tôi sẽ kiểm tra rollout status, 5xx, p95, giao dịch thử nghiệm, và dừng nếu tỷ lệ lỗi hoặc số giao dịch lỗi tăng thêm. TL xác nhận phạm vi chứ?”
+> "I will roll back only the `checkout-api` deployment in region A from release r42 to r41 per the linked runbook. No changes to region B. Confirmed migration compatibility and approval from the change approver. I will check rollout status, 5xx, p95, and test transactions, and halt if error rate or failed transactions increase. TL, confirm scope?"
 
-Readback giúp phát hiện nhầm cluster, region, release hoặc mục tiêu. Nó đặc biệt hữu ích khi cuộc gọi nhiều người và các thao tác có tên gần giống nhau.
+Readbacks catch mistaken clusters, regions, releases, or targets. They are especially valuable on crowded calls where operations have similar names.
 
-### 3.2. Trong thay đổi: một owner điều khiển mỗi tài nguyên
+### 3.2. During Change: One Owner Controls Each Resource
 
-Nguyên tắc vận hành:
+Operating principles:
 
-1. **Ghi trạng thái trước thay đổi:** revision/config hiện tại, metric baseline, link change, thời điểm thao tác.
-2. **Xác nhận đúng môi trường:** đặc biệt khi terminal có nhiều context, cluster, account hoặc namespace.
-3. **Giới hạn phạm vi:** ưu tiên canary, một vùng hoặc một phân đoạn lưu lượng khi kiến trúc hỗ trợ; không đồng thời thay mọi thành phần.
-4. **Thông báo bắt đầu và kết thúc từng bước:** không để các nhóm khác thao tác chồng lên cùng resource.
-5. **Đọc kết quả thực:** kiểm tra exit status, trạng thái rollout/health, telemetry và lỗi nghiệp vụ; lệnh chạy xong chưa chắc dịch vụ đã khỏe.
-6. **Dừng đúng ngưỡng:** nếu kết quả bất ngờ, phạm vi sai hoặc vượt quyền, dừng thay đổi kế tiếp và báo ngay cho TL/IC.
-7. **Lưu vết:** người, thời điểm, bản thay đổi, yêu cầu phê duyệt, kết quả, dashboard và rollback nếu có.
+1. **Record pre-change state:** current revision/config, metric baseline, change link, execution timestamp.
+2. **Verify the exact environment:** especially when terminals hold multiple contexts, clusters, accounts, or namespaces.
+3. **Limit scope:** prefer canary, single region, or traffic slice where architecture supports it; never change every component simultaneously.
+4. **Announce start and completion of each step:** prevent other groups from operating on the same resource concurrently.
+5. **Read actual outcomes:** verify exit status, rollout/health state, telemetry, and business errors; command completion does not guarantee a healthy service.
+6. **Stop at thresholds:** if results are unexpected, scope is wrong, or permissions are exceeded, stop further changes and report immediately to TL/IC.
+7. **Leave an audit trail:** actor, timestamp, change artifact, approval record, outcome, dashboard, and rollback if performed.
 
-Với thay đổi nguy cơ cao, áp dụng kiểm tra chéo (peer check/two-person verification) nếu quy trình yêu cầu; đặc biệt với quyền xóa, thay đổi dữ liệu, failover hoặc thao tác vượt một vùng.
+For high-risk changes, apply peer check / two-person verification if required by procedure—especially for deletions, data edits, failovers, or cross-region operations.
 
-### 3.3. Sau thay đổi: kiểm chứng độc lập với trạng thái lệnh
+### 3.3. Post-Change: Verify Independently of Command Exit Status
 
-Một thông báo kiểu “deploy successful” chỉ chứng minh công cụ đã hoàn thành thao tác được yêu cầu. Nhóm còn phải xác nhận:
+A message like "deploy successful" only proves the tool finished the requested operation. The team must also confirm:
 
-- **Hạ tầng:** pod/instance ready, health check, connection, tài nguyên, lỗi restart.
-- **Sức khỏe dịch vụ:** error rate, latency (p95/p99), throughput, queue lag, saturation.
-- **Hành trình nghiệp vụ:** đăng nhập, thanh toán, đặt hàng, ghi/đọc dữ liệu, khả năng hoàn tất giao dịch mới.
-- **Tác động phụ:** backlog tích tụ, giao dịch treo, duplicate, retry storm, dữ liệu chưa đồng bộ, ảnh hưởng vùng khác.
-- **Độ bền phục hồi:** các chỉ số ổn định trong khoảng quan sát phù hợp với service và tiêu chí đóng incident.
+- **Infrastructure:** pods/instances ready, health checks, connections, resources, restart errors.
+- **Service health:** error rate, latency (p95/p99), throughput, queue lag, saturation.
+- **Business journeys:** login, payment, ordering, data read/write, ability to complete new transactions.
+- **Side effects:** accumulated backlog, stuck orders, duplicates, retry storms, unsynced data, impact on other regions.
+- **Recovery durability:** metrics stay stable over an observation period matching the service and incident closure criteria.
 
-Người thực thi báo cáo **điều đã làm và quan sát được**; TL diễn giải liệu bằng chứng có đủ để khuyến nghị IC chuyển trạng thái hay chưa.
+The executor reports **what was done and observed**; the TL interprets whether evidence suffices to recommend a status transition to the IC.
 
-## 4. Luồng phối hợp từ khuyến nghị đến thay đổi
+## 4. Coordination Flow from Recommendation to Change
 
 ~~~mermaid
 sequenceDiagram
     participant IC as Incident Commander
     participant TL as Technical Lead
-    participant AP as Approver (nếu yêu cầu)
+    participant AP as Approver (if required)
     participant OP as Change Executor
     participant MO as Monitoring/Validation
-    IC->>TL: Đặt mục tiêu giảm tác động và mốc checkpoint
-    TL->>TL: Phân tích triệu chứng, giả thuyết, phương án
-    TL->>IC: Khuyến nghị + tác động + rủi ro + thời gian xác minh
-    IC->>AP: Điều phối xin phê duyệt theo chính sách
-    AP-->>IC: Phê duyệt/từ chối hoặc yêu cầu bổ sung
-    IC->>OP: Xác nhận ưu tiên thực hiện và phạm vi đã được duyệt
-    TL->>OP: Kế hoạch kỹ thuật, điều kiện dừng, rollback
-    OP-->>TL: Readback đích, phiên bản, quyền và điều kiện an toàn
-    TL-->>OP: Xác nhận kỹ thuật
-    OP->>OP: Thực thi thay đổi có ghi vết
-    OP->>MO: Kiểm tra rollout và metric
-    MO-->>TL: Kết quả quan sát + rủi ro tồn dư
-    TL-->>IC: Khuyến nghị tiếp tục/hoàn tác/theo dõi
-    IC->>IC: Cập nhật trạng thái và truyền thông
+    IC->>TL: Set impact-reduction objective and checkpoint
+    TL->>TL: Analyze symptoms, hypotheses, options
+    TL->>IC: Recommendation + impact + risks + verification time
+    IC->>AP: Coordinate approval request per policy
+    AP-->>IC: Approve/reject or request additions
+    IC->>OP: Confirm execution priority and approved scope
+    TL->>OP: Technical plan, abort conditions, rollback
+    OP-->>TL: Readback target, version, permissions, safety conditions
+    TL-->>OP: Technical confirmation
+    OP->>OP: Execute change with audit trail
+    OP->>MO: Check rollout and metrics
+    MO-->>TL: Observed results + residual risks
+    TL-->>IC: Recommend continue/revert/monitor
+    IC->>IC: Update status and communicate
 ~~~
 
-Đây là ví dụ cấu trúc trách nhiệm, không phải một chuỗi chờ bắt buộc cho mọi mức SEV. Trong một số tổ chức, TL có thể trực tiếp điều phối thao tác đã được ủy quyền và IC chỉ nắm quyết định lớn. Ngược lại, thay đổi rủi ro cao có thể phải xin cấp chấp thuận chuyên trách. Điều cốt lõi là **không bỏ qua quyền hạn và không để người thực thi phải đoán ý định**.
+This illustrates a responsibility structure, not a mandatory serial wait chain for every SEV level. In some organizations, the TL may directly coordinate pre-authorized actions while the IC holds major decisions. Conversely, high-risk changes may require specialized approval authorities. The core point is **never bypass authority and never leave the executor guessing intent**.
 
-### Mẫu quyết định thay đổi (ghi trong incident record)
+### Sample Change Decision Record (Logged in Incident Record)
 
 ~~~yaml
 incident: INC-042
-observed_impact: "Checkout 5xx 18%, p95 4.2s tại region-a"
-hypothesis: "Sự cố có tương quan với release r42; chưa kết luận root cause"
-goal: "Giảm lỗi checkout và xác nhận giao dịch hoạt động"
-proposal: "Rollback checkout-api region-a từ r42 về r41"
-technical_lead: "TL phụ trách ứng dụng"
-executor: "On-call có quyền triển khai region-a"
-approval: "Change approver theo quy trình khẩn cấp"
+observed_impact: "Checkout 5xx 18%, p95 4.2s in region-a"
+hypothesis: "Incident correlates with release r42; root cause not concluded"
+goal: "Reduce checkout errors and confirm working transactions"
+proposal: "Roll back checkout-api region-a from r42 to r41"
+technical_lead: "Application TL"
+executor: "On-call with region-a deployment permissions"
+approval: "Change approver per emergency process"
 preconditions:
-  - "Xác nhận region, namespace, revision r42/r41"
-  - "Xác minh schema và dữ liệu tương thích với r41"
-  - "Đã ghi baseline và chuẩn bị rollback của thao tác"
+  - "Confirm region, namespace, revisions r42/r41"
+  - "Verify schema and data compatibility with r41"
+  - "Record baseline and prepare rollback of the operation"
 guardrails:
-  - "Không chạm vào region-b"
-  - "Dừng mở rộng nếu lỗi/tác động tăng"
-  - "Không thực hiện migration dữ liệu trong bước này"
+  - "Do not touch region-b"
+  - "Halt rollout if errors/impact increase"
+  - "Do not run data migrations in this step"
 success_criteria:
-  - "5xx và p95 trở lại ngưỡng vận hành đã thống nhất"
-  - "Giao dịch thử nghiệm mới hoàn tất đúng"
+  - "5xx and p95 return to agreed operational thresholds"
+  - "New test transactions complete cleanly"
 verification_time: "14:25"
-fallback: "Dừng thay đổi, báo IC/TL và đánh giá phương án khác"
-evidence: "Liên kết dashboard, change ticket, timeline"
+fallback: "Stop change, report to IC/TL, evaluate alternative options"
+evidence: "Links to dashboard, change ticket, timeline"
 ~~~
 
-Đây là **mẫu ghi chép minh họa**, không phải cấu hình triển khai dùng trực tiếp. Không nên lưu mật khẩu, access token, dữ liệu khách hàng hay chuỗi kết nối bí mật trong incident record.
+This is an **illustrative recording template**, not a direct deployment configuration. Never store passwords, access tokens, customer data, or secret connection strings in the incident record.
 
-## 5. Quy trình thay đổi an toàn trong ứng cứu
+## 5. Safe Change Process During Response
 
-Có thể diễn đạt quy trình bằng chuỗi: **quan sát → lựa chọn → kiểm tra trước → phê duyệt → thực hiện → xác minh → tiếp tục, hoàn tác hoặc chuyển hướng**.
+The workflow can be expressed as: **observe → choose → preflight → approve → execute → verify → proceed, revert, or pivot**.
 
 ~~~mermaid
 flowchart TD
-    A["TL đề xuất thay đổi và bằng chứng"] --> B{"Đủ phạm vi, quyền, rủi ro và phương án kiểm chứng?"}
-    B -- "Chưa" --> C["Bổ sung dữ kiện hoặc chuyển cấp"]
+    A["TL proposes change and evidence"] --> B{"Sufficient scope, permissions, risk assessment, and verification plan?"}
+    B -- "No" --> C["Gather missing facts or escalate"]
     C --> B
-    B -- "Đủ" --> D{"Phê duyệt theo chính sách đã có?"}
-    D -- "Chưa" --> E["Chờ/phối hợp approver hoặc chọn phương án trong quyền"]
+    B -- "Yes" --> D{"Policy-required approval obtained?"}
+    D -- "No" --> E["Wait/coordinate approver or pick option within existing authority"]
     E --> D
-    D -- "Có" --> F["Executor readback, ghi baseline, kiểm tra đích"]
-    F --> G["Thao tác theo phạm vi giới hạn"]
-    G --> H{"Kết quả đúng và guardrail vẫn đạt?"}
-    H -- "Không" --> I["Dừng/hoàn tác theo runbook, báo TL và IC"]
+    D -- "Yes" --> F["Executor readback, record baseline, verify target"]
+    F --> G["Execute within bounded scope"]
+    G --> H{"Result matches expectations and guardrails hold?"}
+    H -- "No" --> I["Halt/revert per runbook, notify TL and IC"]
     I --> A
-    H -- "Có" --> J["Xác minh metric và luồng nghiệp vụ"]
-    J --> K{"Đủ tiêu chí khôi phục?"}
-    K -- "Chưa" --> A
-    K -- "Rồi" --> L["TL báo bằng chứng, IC tổ chức giai đoạn theo dõi"]
+    H -- "Yes" --> J["Verify metrics and business flows"]
+    J --> K{"Recovery criteria met?"}
+    K -- "No" --> A
+    K -- "Yes" --> L["TL reports evidence, IC organizes monitoring phase"]
 ~~~
 
-### 5.1. Kiểm tra trước thay đổi (*preflight*)
+### 5.1. Pre-Change Checks (*Preflight*)
 
-Một preflight tốt phải đủ cụ thể để người thực thi có thể đọc lại trong 30–60 giây:
+A good preflight is specific enough for the executor to read back in 30–60 seconds:
 
-| Kiểm tra | Câu hỏi cần xác nhận |
+| Check | Question to confirm |
 | --- | --- |
-| **Target** | Đúng production account, cluster, region, namespace, service, resource, version? |
-| **Change scope** | Thay đổi những gì? Những thành phần nào tuyệt đối không chạm đến? |
-| **Concurrent changes** | Có ai khác đang sửa cùng hệ thống hoặc đang rollout không? Có freeze hoặc lock theo quy trình chưa? |
-| **Compatibility** | Version cũ có tương thích schema, protocol, message và dữ liệu đang phát sinh không? |
-| **Authority** | Operator có quyền? Approver, ticket, emergency change record đã đủ chưa? |
-| **Risk/abort** | Nguy cơ và ngưỡng dừng là gì? Nếu thao tác bị gián đoạn giữa chừng thì xử lý ra sao? |
-| **Fallback** | Có bản cấu hình trước, đường rollback và khả năng khôi phục dữ liệu cần thiết không? |
-| **Evidence** | Dashboard, alert, synthetic check nào sẽ chứng minh kết quả? Ai quan sát? |
+| **Target** | Exact production account, cluster, region, namespace, service, resource, version? |
+| **Change scope** | What is changing? Which components must absolutely remain untouched? |
+| **Concurrent changes** | Is anyone else modifying the same system or rolling out? Is a process freeze or lock active? |
+| **Compatibility** | Is the older version compatible with current schemas, protocols, messages, and newly written data? |
+| **Authority** | Does the operator hold access? Are approver, ticket, and emergency change record in place? |
+| **Risk/abort** | What are the risks and abort thresholds? What happens if interrupted mid-flight? |
+| **Fallback** | Do we have the previous config, rollback path, and required data recovery capability? |
+| **Evidence** | Which dashboard, alert, or synthetic check proves the outcome? Who is watching? |
 
-Nếu không rõ preflight với thao tác có khả năng gây mất dữ liệu, đổi định tuyến toàn hệ thống hoặc cắt nguồn dữ liệu, **không thể lấy lý do “đang khẩn cấp” để tự bỏ qua bước đánh giá rủi ro**. TL cần tìm chuyên gia và người phê duyệt có thẩm quyền để quyết định hành động an toàn.
+If preflight is unclear for an operation capable of causing data loss, system-wide routing shifts, or cutting data feeds, **claiming "it is an emergency" is never a valid reason to skip risk evaluation**. The TL must engage specialists and authorized approvers to decide on a safe action.
 
-### 5.2. Thực thi thay đổi theo lô nhỏ
+### 5.2. Executing Changes in Small Batches
 
-Nếu hệ thống hỗ trợ, hãy chọn mức thay đổi nhỏ nhất có thể tạo ra tín hiệu kiểm chứng. Ví dụ khôi phục cấu hình cho một nhóm instance trước khi thay toàn bộ cluster, hoặc chuyển một phần lưu lượng trước khi chuyển cả vùng. Việc chia nhỏ có thể không phù hợp với mọi sự cố: failover cần tính nhất quán hoặc sự cố liên quan dữ liệu có thể đòi hỏi quy trình nguyên tử riêng. TL quyết định thiết kế kỹ thuật; Operator tuân thủ phạm vi đã thống nhất.
+Where the system supports it, choose the smallest change increment capable of producing a verification signal. For example, restore config on one instance group before updating the whole cluster, or shift a fraction of traffic before shifting an entire region. Batching may not fit every incident: consistency-sensitive failovers or data incidents may require dedicated atomic procedures. The TL owns the technical design; the Operator follows the agreed scope.
 
-Để tránh hai người sửa cùng một đối tượng:
+To avoid two people modifying the same object:
 
-- Chỉ định **một operator chính cho mỗi tài nguyên đang đổi**; operator khác có thể hỗ trợ quan sát hoặc chuẩn bị.
-- Ghi rõ khi bắt đầu, kết thúc và khi thao tác thất bại.
-- Không tự mở rộng sang resource khác chỉ vì thấy cùng lỗi.
-- Không “thử lệnh thứ hai” nếu lệnh thứ nhất có thể vẫn đang xử lý bất đồng bộ; phải kiểm tra trạng thái trước.
-- Không chạy lặp thao tác khi chưa biết nó có tính **idempotent** (thực hiện lặp không gây tác dụng phụ) hay không.
+- Assign **one primary operator per resource being changed**; other operators may assist by observing or preparing.
+- Announce clearly when each step starts, finishes, and fails.
+- Never expand to other resources solely because they show similar errors.
+- Never "try a second command" if the first may still be processing asynchronously; check actual state first.
+- Never retry an operation without knowing whether it is **idempotent** (safe to repeat without side effects).
 
-### 5.3. Tiêu chí dừng/hoàn tác
+### 5.3. Abort / Revert Criteria
 
-Điều kiện dừng nên định nghĩa **trước khi thao tác**, ví dụ:
+Stop conditions should be defined **before execution**, for example:
 
-- Lỗi hoặc độ trễ tăng vượt ngưỡng đã thống nhất sau từng bước.
-- Xuất hiện lỗi ghi dữ liệu, nhân đôi giao dịch, replication lag hoặc tín hiệu mất tính nhất quán.
-- Kết quả khác hẳn dự kiến, thao tác tác động sai vùng hoặc quyền/phê duyệt không còn hợp lệ.
-- Công cụ báo lỗi giữa chừng, trạng thái cuối không xác định hoặc mất khả năng quan sát.
+- Errors or latency rise past agreed thresholds after each step.
+- Data write errors, duplicate transactions, replication lag, or inconsistency signals appear.
+- Results differ sharply from expectations, the action hits the wrong region, or permissions/approvals become invalid.
+- Tooling errors mid-flight, final state is indeterminate, or observability is lost.
 
-Lúc đó, người thực thi phải **ngừng mở rộng thay đổi**, báo cho TL/IC và thực hiện bước dừng/hoàn tác đã được cho phép. Trong tình huống rollback cũng có thể nguy hiểm, phải chuyển cấp để chọn hướng an toàn; “thấy lỗi thì rollback ngay” không phải nguyên tắc phổ quát.
+At that point, the executor must **halt further rollout**, notify TL/IC, and execute the authorized stop/revert procedure. In scenarios where reverting is itself dangerous, escalate to pick a safe direction; "roll back immediately on error" is not a universal rule.
 
-## 6. Đặc biệt thận trọng với thay đổi dữ liệu, failover và bảo mật
+## 6. Extra Caution with Data Changes, Failover, and Security
 
-Không phải mọi thao tác ứng cứu đều có mức rủi ro như nhau. TL và người thực thi cần nhận biết các trường hợp đòi hỏi kiểm soát đặc biệt:
+Not all response operations carry equal risk. The TL and executor must recognize cases requiring special controls:
 
-**Database và migration.** Rollback ứng dụng chưa chắc rollback được schema; cấu trúc dữ liệu do version mới ghi có thể không đọc được bởi version cũ. Xóa dữ liệu, sửa trực tiếp bảng production hoặc replay sự kiện có thể tạo sai lệch nghiệp vụ. Cần DBA/data owner, bản sao lưu hoặc kế hoạch recovery đã được kiểm chứng, và quy trình phê duyệt tương ứng. Mục tiêu khôi phục nhanh không được tự động cho phép chấp nhận mất dữ liệu.
+**Databases and migrations.** Rolling back an application does not automatically roll back a schema; data structures written by the new version may be unreadable by the old version. Deleting data, editing production tables directly, or replaying events can create business discrepancies. Engage the DBA/data owner, verify backups or tested recovery plans, and obtain corresponding approvals. Recovering quickly never automatically authorizes accepting data loss.
 
-**Failover và chuyển lưu lượng.** Phải biết nguồn dữ liệu nào là authoritative, replication lag, RPO/RTO, read/write routing và nguy cơ split-brain. Chuyển sang vùng dự phòng khi chưa bảo đảm tính nhất quán có thể làm tình trạng nặng hơn. Những thuật ngữ và ngưỡng này phải có giá trị đã được đội xác lập.
+**Failover and traffic shifting.** Know which data source is authoritative, replication lag, RPO/RTO, read/write routing, and split-brain risks. Switching to a backup region without guaranteeing consistency can worsen the outage. These terms and thresholds must have values established by the team.
 
-**Hàng đợi và retry.** Khi dịch vụ hồi phục, backlog dồn lại có thể gây quá tải thứ cấp. Reprocess message cần tính đến at-least-once delivery, deduplication, idempotency key và khả năng tạo giao dịch trùng.
+**Queues and retries.** As a service recovers, accumulated backlog can trigger secondary overload. Reprocessing messages requires accounting for at-least-once delivery, deduplication, idempotency keys, and duplicate transaction risks.
 
-**Bảo mật và quyền truy cập.** Nếu phát hiện dấu hiệu bị xâm nhập hoặc rò rỉ dữ liệu, TL cần phối hợp đầu mối Security Incident Response. Operator sử dụng cơ chế truy cập khẩn cấp có ghi vết nếu được cấp; không chia sẻ tài khoản, bỏ audit log hoặc đưa secret vào kênh chat. Không xóa bằng chứng điều tra nếu chưa được đầu mối phù hợp đánh giá.
+**Security and access permissions.** If signs of intrusion or data leakage appear, the TL must coordinate with Security Incident Response. Operators use audited emergency access mechanisms if granted; never share accounts, disable audit logs, or paste secrets into chat channels. Never delete investigative evidence without evaluation by the appropriate lead.
 
-**Giao tiếp với nhà cung cấp.** Một sự cố ở hệ thống bên ngoài có thể cần escalation với vendor. TL xác nhận dữ kiện và giới hạn phụ thuộc; IC điều phối quyền ưu tiên, liên hệ và cập nhật stakeholder. Không hứa thời gian khôi phục dựa trên suy đoán.
+**Vendor communication.** An outage in an external system may require vendor escalation. The TL confirms technical facts and dependency bounds; the IC coordinates priorities, contacts, and stakeholder updates. Never promise recovery times based on guesses.
 
-## 7. Hợp tác và cập nhật trong kênh chỉ huy
+## 7. Collaborating and Updating in the Command Channel
 
-TL nên cập nhật cho IC theo nhịp đã thống nhất, ngắn nhưng đủ để ra quyết định. Một khuôn mẫu hữu ích:
+The TL should update the IC on the agreed cadence, briefly yet thoroughly enough to support decisions. A useful template:
 
 ~~~text
-TÁC ĐỘNG: 18% checkout trả 5xx ở region-a, các vùng khác ổn định.
-QUAN SÁT: lỗi xuất hiện cùng thời điểm release r42, trace chỉ timeout DB.
-GIẢ THUYẾT: cấu hình connection pool mới có thể gây bão kết nối; chưa xác minh.
-LỰA CHỌN: rollback r42 -> r41 tại region-a, dự kiến thấy tín hiệu sau rollout.
-RỦI RO: cần xác nhận r41 tương thích dữ liệu/schema.
-QUYỀN/PHÊ DUYỆT: change approver [vai trò] cần xác nhận trước thực thi.
-OWNER: TL kiểm chứng tương thích; Operator thực thi và báo rollout;
-       người theo dõi metric kiểm tra 5xx/p95 và giao dịch thực.
+IMPACT: 18% of checkout returning 5xx in region-a; other regions stable.
+OBSERVATION: Errors began alongside release r42; traces show DB timeouts.
+HYPOTHESIS: New connection pool config may be causing connection storm; unverified.
+OPTION: Roll back r42 -> r41 in region-a; signal expected after rollout.
+RISK: Need to confirm r41 schema/data compatibility.
+AUTHORITY/APPROVAL: Change approver [role] must confirm before execution.
+OWNERS: TL verifies compatibility; Operator executes and reports rollout;
+        metrics watcher checks 5xx/p95 and live transactions.
 CHECKPOINT: 14:25.
-YÊU CẦU IC: xác nhận ưu tiên rollback và phối hợp approver.
+ASK FOR IC: Confirm rollback priority and coordinate approver.
 ~~~
 
-Các vai trò phản hồi theo **closed-loop communication**: người phát chỉ thị nêu phạm vi và mục tiêu; người nhận **nhắc lại** (readback); người giao việc **xác nhận**; sau đó người thực hiện thông báo kết quả thực tế. Phương pháp này giảm nhầm lẫn khi nhiều người nói cùng lúc.
+Roles respond using **closed-loop communication**: the issuer states scope and objective; the recipient **repeats it back** (readback); the issuer **confirms**; and the executor later reports actual results. This method reduces confusion when many people speak at once.
 
-### Ví dụ hội thoại
+### Sample Dialogue
 
 ~~~text
-IC: Ưu tiên giảm lỗi thanh toán. TL, phương án ít rủi ro nhất hiện là gì?
-TL: Dữ liệu cho thấy region-a sau release r42 lỗi cao. Tôi đề xuất rollback
-    đúng region-a, trước tiên xác nhận tương thích schema và approval.
-IC: Đồng ý ưu tiên đánh giá phương án đó. Ai là người thực thi?
-Operator: Tôi có quyền triển khai region-a. Tôi sẽ kiểm tra revision hiện tại,
-          approval và runbook; chỉ thao tác sau khi TL xác nhận preflight.
-TL: Đúng, không đổi region-b. Metric cần theo dõi là 5xx, p95,
-    đơn hàng hoàn tất và sai lệch giao dịch.
-Operator: Đã rõ, tôi sẽ công bố thời điểm bắt đầu và kết quả sau từng bước.
-IC: Communications cập nhật mức ảnh hưởng hiện tại, chưa nêu nguyên nhân gốc.
+IC: Prioritize reducing payment errors. TL, what is the lowest-risk option right now?
+TL: Data shows high errors in region-a after release r42. I propose rolling back
+    only region-a, first confirming schema compatibility and approval.
+IC: Agreed on prioritizing evaluation of that option. Who is the executor?
+Operator: I have deployment permissions for region-a. I will verify current revision,
+          approval, and runbook; will act only after TL confirms preflight.
+TL: Correct, do not touch region-b. Metrics to watch are 5xx, p95,
+    completed orders, and transaction discrepancies.
+Operator: Understood, I will announce start time and outcomes after each step.
+IC: Communications, update current impact level without stating root cause.
 ~~~
 
-Nếu operator phát hiện phạm vi sai hoặc plan không khả thi, họ cần **nói rõ blocker**, không im lặng thực hiện một thao tác khác. TL có trách nhiệm điều chỉnh phương án và thông báo IC nếu điều đó thay đổi ưu tiên hoặc thời gian khôi phục.
+If the operator discovers an incorrect scope or unfeasible plan, they must **state the blocker explicitly**, never silently run an alternative command. The TL is responsible for adjusting the plan and notifying the IC if it alters priorities or recovery time.
 
-## 8. Tình huống minh họa: rollback có kiểm soát cho checkout API
+## 8. Illustrative Scenario: Controlled Rollback for the Checkout API
 
-*Tình huống giả định nhằm luyện vai trò; số liệu, nhân sự, thời gian và tiêu chí chỉ mang tính minh họa, không thay thế ngưỡng thực tế.*
+*Hypothetical scenario for role practice; metrics, personnel, timestamps, and criteria are illustrative only and do not replace real thresholds.*
 
-### Bối cảnh
+### Context
 
-Lúc **14:06**, tỷ lệ HTTP 5xx tại endpoint checkout của vùng A tăng từ **0,3% lên 18%**; p95 latency tăng từ **450 ms lên 4,2 giây**. Một bản release \`r42\` có thay đổi connection pool vừa triển khai lúc 14:03. Vùng B và các API đọc chưa thấy lỗi tương tự. Hệ thống xử lý thanh toán có yêu cầu tránh giao dịch lặp.
+At **14:06**, the HTTP 5xx rate at the region A checkout endpoint jumps from **0.3% to 18%**; p95 latency rises from **450 ms to 4.2 seconds**. Release `r42`, containing connection pool changes, was deployed at 14:03. Region B and read APIs show no similar errors. The payment system requires preventing duplicate transactions.
 
-IC đã tuyên bố sự cố, thiết lập kênh ứng cứu, chọn mục tiêu *khôi phục khả năng checkout của vùng A* và chỉ định TL, Operator, người theo dõi metric, Communications/Scribe.
+The IC has declared the incident, set up the response channel, chosen the objective *restore region A checkout capability*, and assigned TL, Operator, metrics watcher, and Communications/Scribe.
 
-| Mốc | TL quyết định/đánh giá | Operator thực hiện/ghi nhận | Ý nghĩa |
+| Time | TL decisions/assessments | Operator actions/records | Significance |
 | --- | --- | --- | --- |
-| **14:09** | Thu thập dashboard theo phiên bản, vùng, trace timeout; giao một nhánh xem dependency DB. | Chỉ kiểm tra read-only: revision, số replica, rollout status, recent changes. | Tách dữ kiện khỏi giả thuyết. |
-| **14:12** | Đề xuất rollback riêng vùng A về r41; yêu cầu kiểm chứng khả năng tương thích schema và giao dịch. | Kiểm tra runbook, quyền, namespace, phiên bản đích, cách quan sát và kế hoạch dừng. | Có phạm vi và điều kiện an toàn. |
-| **14:15** | Tổng hợp rủi ro cho IC, làm rõ điều gì vẫn chưa biết; approver phê duyệt theo quy trình. | Readback kế hoạch, chờ phê duyệt được ghi nhận; ghi baseline metric. | Phân biệt quyết định kỹ thuật, quyền phê duyệt, thao tác. |
-| **14:17** | Xác nhận điều kiện bắt đầu, giao theo dõi 5xx/p95 và success rate. | Thực hiện rollback đúng vùng A, ghi thời gian, change ticket và trạng thái rollout. | Một owner thay đổi, có timeline. |
-| **14:23** | So sánh trước/sau: 5xx còn 0,8%, p95 600 ms; yêu cầu kiểm tra giao dịch thực. | Báo rollout hoàn tất, cung cấp link log/metric, không tự tuyên bố incident resolved. | Command success khác với service recovery. |
-| **14:30** | Nhận kết quả giao dịch thử nghiệm thành công và không phát hiện duplicate trong phạm vi kiểm tra; đề xuất theo dõi thêm. | Giữ trạng thái ổn định, hỗ trợ kiểm tra backlog/queue và vùng B. | Cần quan sát tác động phụ. |
-| **14:42** | Xác nhận tín hiệu phục hồi ổn định theo tiêu chí đã thỏa thuận; báo IC có thể chuyển resolved khi đủ điều kiện. | Lưu bằng chứng change, phiên bản hiện tại, vấn đề còn lại và handoff. | IC đóng incident dựa trên bằng chứng tổng hợp. |
+| **14:09** | Pulls dashboards by version, region, timeout traces; assigns one track to inspect DB dependencies. | Read-only checks only: revision, replica count, rollout status, recent changes. | Separates facts from hypotheses. |
+| **14:12** | Proposes rolling back only region A to r41; requests verifying schema and transaction compatibility. | Checks runbook, permissions, namespace, target version, observability, and stop plan. | Establishes scope and safety conditions. |
+| **14:15** | Summarizes risks for IC, clarifies unknowns; approver approves per process. | Reads back plan, waits for recorded approval; records metric baseline. | Separates technical judgment, approval authority, execution. |
+| **14:17** | Confirms start conditions, assigns monitoring of 5xx/p95 and success rate. | Executes rollback strictly in region A, logs time, change ticket, rollout status. | Single change owner, timeline maintained. |
+| **14:23** | Compares before/after: 5xx down to 0.8%, p95 600 ms; requests live transaction check. | Reports rollout complete, provides log/metric links, does not self-declare resolved. | Command success differs from service recovery. |
+| **14:30** | Receives passing test transaction results and no duplicates within checked scope; recommends continued monitoring. | Maintains stable state, helps check backlog/queues and region B. | Must watch for side effects. |
+| **14:42** | Confirms recovery signals stable per agreed criteria; informs IC incident can transition to resolved when conditions met. | Saves change evidence, current version, remaining issues, and handoff. | IC closes incident based on combined evidence. |
 
-Sau khi phục hồi, nhóm **chưa được kết luận chắc chắn** connection pool là root cause chỉ vì rollback có ích. Postmortem cần kiểm tra diff của r42, saturation ở DB, cơ chế retry, trace và thử nghiệm có kiểm soát.
+After recovery, the team **still must not definitively conclude** the connection pool was the root cause solely because the rollback helped. The postmortem must inspect the r42 diff, DB saturation, retry behavior, traces, and controlled testing.
 
-### Nếu phương án không có hiệu quả
+### If the Option Does Not Work
 
-Giả sử 14:23 tỷ lệ lỗi **vẫn 18%** hoặc xấu hơn:
+Suppose at 14:23 the error rate **is still 18%** or worse:
 
-1. Operator báo nguyên văn kết quả, xác nhận vùng/phiên bản và không triển khai tiếp sang vùng khác.
-2. TL kiểm tra rollback có thực sự đưa toàn bộ phiên bản mục tiêu về r41 chưa và có tác dụng trễ do connection draining/cache không.
-3. TL đánh giá lại giả thuyết, chuyển nhánh ưu tiên sang DB, payment provider hoặc traffic bất thường; tránh lặp cùng thao tác không có cơ sở.
-4. IC điều phối người và deadline mới, thông báo stakeholder đúng nhịp; các thao tác khác cần phạm vi và phê duyệt mới nếu kế hoạch thay đổi đáng kể.
+1. The Operator reports the exact result, confirms region/version, and halts rollout to any other region.
+2. The TL verifies whether the rollback actually moved all target instances to r41 and whether delayed effects exist due to connection draining/caching.
+3. The TL re-evaluates hypotheses, pivoting priority tracks to DB, payment provider, or anomalous traffic; avoids repeating the same action without basis.
+4. The IC coordinates new owners and deadlines and updates stakeholders on cadence; further actions require new scope and approval if the plan changes significantly.
 
-Một thay đổi thất bại vẫn cung cấp thông tin có ích nếu được thực thi có giới hạn và quan sát đầy đủ. Nó không phải lý do để đổ lỗi cho operator.
+A failed change still yields useful information if executed within bounds and thoroughly observed. It is not a reason to blame the operator.
 
-## 9. Ma trận tình huống và quyết định trách nhiệm
+## 9. Scenario Matrix and Responsibility Decisions
 
-Các trường hợp sau giúp phân biệt ai nên làm gì. Chúng là quy tắc tham khảo; chính sách chính thức của tổ chức có ưu tiên cao hơn.
+The cases below help distinguish who should do what. They are reference guidelines; formal organizational policy takes precedence.
 
-| Tình huống | TL | Operator | IC / approver |
+| Scenario | TL | Operator | IC / approver |
 | --- | --- | --- | --- |
-| Alert tăng nhưng chưa rõ phạm vi | Xác định dấu hiệu cần điều tra, chỉ số và độ tin cậy. | Lấy dữ liệu read-only, xác nhận trạng thái hiện tại. | IC phân cấp tác động và triệu tập người cần thiết. |
-| Hai giả thuyết cạnh tranh | Chia nhánh, đặt phép kiểm tra có thể phân biệt giả thuyết. | Thu thập bằng chứng theo yêu cầu, tránh thay đổi không phối hợp. | IC quyết định nhịp, ưu tiên và escalations. |
-| Rollback được đề xuất | Xác minh tương thích và tác động dự kiến, tiêu chí thành công. | Preflight, readback, thao tác đúng đích, theo dõi. | IC điều phối ưu tiên; approver cho phép nếu cần. |
-| Operator thấy nhầm production target | Đánh giá lại hướng thay đổi và phạm vi. | **Dừng trước khi chạy**, thông báo sai lệch. | IC cập nhật kế hoạch nếu ảnh hưởng thời gian. |
-| Metric xấu hơn sau change | Phân tích, khuyến nghị dừng/hoàn tác/chuyển hướng. | Dừng mở rộng, thực hiện fallback đã được phê duyệt nếu an toàn. | IC quyết định điều phối, chuyển cấp khi cần. |
-| Cần sửa trực tiếp dữ liệu production | Mời DBA/data owner; đánh giá mất dữ liệu, khả năng khôi phục. | Không tự chạy script chưa được duyệt; ghi tính chính xác và vết thao tác. | Người có thẩm quyền chấp nhận rủi ro/phê duyệt; IC phối hợp. |
-| Dịch vụ có vẻ phục hồi | Xác nhận bằng kỹ thuật và nghiệp vụ, rà soát tác động tồn dư. | Cung cấp trạng thái cuối, bằng chứng và các thay đổi cần dọn dẹp. | IC xác nhận trạng thái ứng cứu và truyền thông. |
+| Alerts rise with unclear scope | Identifies signals to investigate, metrics, and reliability. | Gathers read-only data, confirms current state. | IC classifies impact and summons required people. |
+| Two competing hypotheses | Splits tracks, defines tests that discriminate hypotheses. | Collects requested evidence, avoids uncoordinated changes. | IC decides cadence, priorities, and escalations. |
+| Rollback proposed | Verifies compatibility, expected impact, success criteria. | Preflight, readback, executes on exact target, monitors. | IC coordinates priority; approver authorizes if needed. |
+| Operator spots wrong production target | Re-evaluates change direction and scope. | **Stops before running**, reports discrepancy. | IC updates plan if timeline is impacted. |
+| Metrics worsen after change | Analyzes, recommends halt/revert/pivot. | Halts expansion, executes approved fallback if safe. | IC makes coordination decisions, escalates if needed. |
+| Direct production data fix needed | Engages DBA/data owner; assesses data loss, recoverability. | Does not run unapproved scripts; logs accuracy and audit trail. | Risk-acceptance/approval authority decides; IC coordinates. |
+| Service appears recovered | Confirms via technical and business checks, reviews residual impact. | Provides final state, evidence, and cleanup items. | IC confirms response status and communications. |
 
-## 10. Bàn giao ca và bảo toàn ngữ cảnh kỹ thuật
+## 10. Shift Handoff and Preserving Technical Context
 
-Khi TL hoặc Operator thay ca, **bàn giao phải nói rõ cả trạng thái thao tác đang diễn ra**, tránh trường hợp người mới “chạy lại cho chắc” một hành động chưa biết đã hoàn tất hay chưa.
+When the TL or Operator changes shifts, **the handoff must explicitly cover in-flight operation states**, preventing the incoming responder from "re-running just to be sure" on an action whose completion status is unknown.
 
-**TL bàn giao:** triệu chứng đã xác minh, tác động, giả thuyết và bằng chứng ủng hộ/bác bỏ, nhánh điều tra, mục tiêu ưu tiên, quyết định pending, rủi ro tồn dư, metric/tiêu chí khôi phục và mốc cập nhật kế tiếp.
+**TL handoff:** verified symptoms, impact, hypotheses and supporting/refuting evidence, investigation tracks, priority objectives, pending decisions, residual risks, recovery metrics/criteria, and next update time.
 
-**Operator bàn giao:** môi trường/đích, revision và cấu hình trước/sau, thao tác đã phát lệnh, tiến độ bất đồng bộ, kết quả, approval, lock/change freeze, fallback sẵn có, vấn đề chưa xác định và người đang theo dõi.
+**Operator handoff:** environment/target, prior and current revisions/configs, issued commands, asynchronous progress, results, approvals, locks/change freezes, available fallback, unresolved issues, and active observers.
 
-Mẫu ngắn dùng trong kênh:
+Short channel template:
 
 ~~~text
-INCIDENT: [ID] | SEV hiện tại: [...] | IC: [...]
-TL cũ -> TL mới: [...]
-Operator cũ -> Operator mới: [...]
-TÁC ĐỘNG HIỆN TẠI: [...]
-ĐÃ XÁC MINH / GIẢ THUYẾT: [...]
-THAY ĐỔI ĐÃ THỰC THI: [target, version, time, ticket, result]
-THAO TÁC ĐANG CHẠY: [ai điều khiển, trạng thái, chờ gì]
-PHÊ DUYỆT CÒN HIỆU LỰC: [...]
-GUARDRAILS / RỦI RO / FALLBACK: [...]
-CHỈ SỐ XÁC NHẬN / CHECKPOINT KẾ TIẾP: [...]
-LIÊN KẾT DASHBOARD, LOG VÀ TIMELINE: [...]
-XÁC NHẬN: "Tôi nhận vai TL/Operator từ [thời gian]".
+INCIDENT: [ID] | Current SEV: [...] | IC: [...]
+Outgoing TL -> Incoming TL: [...]
+Outgoing Operator -> Incoming Operator: [...]
+CURRENT IMPACT: [...]
+VERIFIED / HYPOTHESES: [...]
+EXECUTED CHANGES: [target, version, time, ticket, result]
+IN-FLIGHT OPERATIONS: [who controls, status, waiting on what]
+VALID APPROVALS: [...]
+GUARDRAILS / RISKS / FALLBACK: [...]
+VERIFICATION METRICS / NEXT CHECKPOINT: [...]
+LINKS TO DASHBOARDS, LOGS, AND TIMELINE: [...]
+CONFIRMATION: "I assume the TL/Operator role as of [time]".
 ~~~
 
-IC cần biết rõ ai đã nhận vai, ai còn nắm thao tác và khi nào các đường điều phối được nối lại. Không bàn giao quyền thao tác production bằng cách gửi token hoặc dùng chung tài khoản.
+The IC must clearly know who accepted the role, who still holds active operations, and when coordination loops resume. Never hand off production execution authority by sending tokens or sharing accounts.
 
-## 11. Sau sự cố: dữ liệu kỹ thuật cho postmortem không đổ lỗi
+## 11. Post-Incident: Technical Data for a Blameless Postmortem
 
-Khi dịch vụ đã ổn định, TL và Operator cung cấp bằng chứng để nhóm tìm **điều kiện hệ thống** dẫn đến sự cố và cơ hội phòng ngừa, không tìm cá nhân để quy trách nhiệm:
+Once service stabilizes, the TL and Operator provide evidence so the team finds **systemic conditions** leading to the incident and prevention opportunities—not individuals to blame:
 
-- **Timeline có timestamp:** thời gian phát hiện, giả thuyết, thay đổi, phê duyệt, tác động, thời điểm metric đổi và lúc xác nhận phục hồi.
-- **Bằng chứng:** dashboard, trace/log được bảo vệ dữ liệu nhạy cảm, revision, diff cấu hình, event liên quan và kết quả giao dịch thử nghiệm.
-- **Những quyết định dưới bất định:** vì sao chọn rollback/flag/failover; dữ liệu nào có, dữ liệu nào thiếu; điều kiện nào buộc nhóm chuyển hướng.
-- **Rào cản ứng cứu:** permission thiếu, runbook lỗi thời, deployment chưa có safe rollback, dashboard mù, thiếu test giao dịch, tài nguyên phụ thuộc không có người trực.
-- **Hành động cải tiến có thể kiểm chứng:** bổ sung guardrails, canary, circuit breaker, auto-detection, script kiểm tra target, đường phê duyệt khẩn cấp, game day/drill và cập nhật runbook.
+- **Timestamped timeline:** detection time, hypotheses, changes, approvals, impact, metric shifts, and recovery confirmation time.
+- **Evidence:** dashboards, scrubbed traces/logs, revisions, config diffs, related events, and test transaction results.
+- **Decisions under uncertainty:** why rollback/flag/failover was chosen; what data existed, what was missing; what forced pivots.
+- **Response friction:** missing permissions, outdated runbooks, deployments lacking safe rollback, blind dashboards, missing transaction tests, unstaffed dependencies.
+- **Verifiable improvement actions:** adding guardrails, canaries, circuit breakers, auto-detection, target-verification scripts, emergency approval paths, game days/drills, and runbook updates.
 
-Ví dụ thay câu “Operator rollback chậm” bằng câu hỏi “Quy trình khẩn cấp yêu cầu những xác nhận nào và tại sao chúng mất 10 phút; có thể chuẩn bị preflight trước và tự động hóa kiểm tra target không?”. Cách mô tả này tạo tiền đề cải thiện hệ thống và giảm thời gian phục hồi lần sau.
+For instance, replace "Operator rolled back slowly" with "What confirmations does the emergency process require and why did they take 10 minutes; can we pre-stage preflight checks and automate target validation?" This framing creates the foundation for system improvement and faster future recovery.
 
-## 12. Các lỗi vận hành phổ biến
+## 12. Common Operational Mistakes
 
-| Lỗi thường gặp | Vì sao nguy hiểm | Cách khắc phục |
+| Common mistake | Why it is dangerous | How to fix |
 | --- | --- | --- |
-| TL vừa debug mọi thành phần, vừa tự điều phối tất cả người thực thi | Bỏ sót bất đồng, tăng tắc nghẽn và thiếu bằng chứng tổng hợp. | Chia nhánh điều tra, có owner và checkpoint; TL tập trung tổng hợp. |
-| Operator chạy lệnh theo một câu “rollback đi” | Không rõ đích, version, approval, guardrail và rollback plan. | Readback một kế hoạch thay đổi cụ thể trước thao tác. |
-| Nhiều người đồng thời sửa cùng resource | Tín hiệu quan sát nhiễu, thay đổi xung đột, khó hoàn tác. | Một operator điều khiển mỗi resource; công khai thao tác trên kênh. |
-| Thấy release mới nên khẳng định ngay root cause | Anchoring bias, bỏ qua phụ thuộc hoặc lỗi đồng thời. | Ghi rõ giả thuyết và bằng chứng loại trừ; cập nhật khi giả thuyết sai. |
-| Tăng replica khi nút cổ chai ở DB | Có thể tăng kết nối, làm tình trạng phụ thuộc tệ hơn. | Kiểm tra saturation và giới hạn phụ thuộc trước khi scale. |
-| Rollback khi schema không tương thích | Dịch vụ cũ không đọc/ghi đúng dữ liệu mới. | TL/DBA xác nhận tương thích và cách khôi phục trước khi thao tác. |
-| Chạy lại lệnh có thể không idempotent | Tạo đơn/giao dịch lặp hoặc làm lệch cấu hình. | Xác nhận trạng thái thực và đặc tính idempotency trước khi retry. |
-| Kết luận “đã xong” từ exit code 0 | Bỏ sót tác động người dùng, queue và lỗi nền. | Xác minh metric và luồng nghiệp vụ trong khoảng theo dõi. |
-| Thiếu timeline và approval | Không tái dựng được quá trình, khó học từ sự cố. | Ghi incident ID, owner, change, approver, timestamp, bằng chứng. |
-| Cố tiếp tục khi phát hiện nhầm cluster hoặc mất quyền | Mở rộng tác động và vi phạm ranh giới kiểm soát. | Dừng thao tác, báo rõ blocker và chuyển cấp. |
+| TL debugs every component while coordinating every executor | Misses disagreements, increases bottlenecks, lacks synthesized evidence. | Split investigation tracks with owners and checkpoints; TL focuses on synthesis. |
+| Operator runs a command from a vague "roll back now" | Unclear target, version, approval, guardrails, and fallback plan. | Read back a concrete change plan before execution. |
+| Multiple people edit the same resource concurrently | Noisy observability signals, conflicting changes, hard to revert. | One operator controls each resource; announce actions in channel. |
+| Declaring root cause immediately upon spotting a recent release | Anchoring bias; overlooks dependencies or concurrent failures. | Record hypotheses and disproving evidence explicitly; update when wrong. |
+| Scaling replicas when the bottleneck is the DB | Increases connection load, worsening dependency strain. | Check saturation and dependency limits before scaling. |
+| Rolling back with incompatible schema | Older version cannot read/write new data properly. | TL/DBA confirm compatibility and recovery path prior to action. |
+| Re-running commands without knowing idempotency | Creates duplicate orders/transactions or config drift. | Confirm actual state and idempotency before retrying. |
+| Concluding "done" from exit code 0 | Misses user impact, queues, and background errors. | Verify metrics and business flows across an observation window. |
+| Missing timeline and approvals | Cannot reconstruct history; hard to learn from the incident. | Record incident ID, owner, change, approver, timestamp, evidence. |
+| Pressing on after spotting wrong cluster or lost permissions | Expands blast radius and violates control boundaries. | Halt action, report blocker clearly, and escalate. |
 
-## 13. Checklist thực hành
+## 13. Practical Checklists
 
-### Dành cho Technical Lead
+### For the Technical Lead
 
-- [ ] Tôi đã phân biệt **quan sát**, **giả thuyết** và **kết luận được kiểm chứng**.
-- [ ] Tôi biết tác động người dùng, phạm vi hệ thống và mục tiêu khôi phục trước mắt.
-- [ ] Mỗi nhánh điều tra hoặc phương án có owner và thời gian checkpoint.
-- [ ] Tôi đã so sánh lợi ích, blast radius, khả năng hoàn tác, tính nhất quán dữ liệu và rủi ro bảo mật.
-- [ ] Kế hoạch thay đổi có đích, version, preconditions, guardrails, fallback và tín hiệu thành công.
-- [ ] Tôi đã chỉ ra approval cần thiết và hỗ trợ IC chuyển cấp nếu vượt phạm vi.
-- [ ] Người thực thi đã readback đúng kế hoạch và có nguồn quan sát riêng.
-- [ ] Tôi đã đánh giá kết quả bằng metric và kiểm thử nghiệp vụ, kể cả tác động phụ.
-- [ ] Tôi đã cung cấp cho IC khuyến nghị có mức chắc chắn và mốc cập nhật.
-- [ ] Tôi đã lưu chứng cứ và bàn giao các việc chưa giải quyết.
+- [ ] I have separated **observations**, **hypotheses**, and **verified conclusions**.
+- [ ] I know user impact, system scope, and immediate recovery objective.
+- [ ] Every investigation track or option has an owner and checkpoint time.
+- [ ] I have compared benefits, blast radius, reversibility, data consistency, and security risks.
+- [ ] The change plan includes target, version, preconditions, guardrails, fallback, and success signals.
+- [ ] I have identified required approvals and supported the IC in escalating if out of bounds.
+- [ ] The executor read back the exact plan and has independent observability sources.
+- [ ] I evaluated outcomes via metrics and business testing, including side effects.
+- [ ] I provided the IC with recommendations stating confidence level and update timestamp.
+- [ ] I saved evidence and handed off unresolved work.
 
-### Dành cho Change Executor / Operator
+### For the Change Executor / Operator
 
-- [ ] Tôi biết chính xác incident ID, môi trường, account, region, namespace, resource, version.
-- [ ] Tôi đã kiểm tra quyền và phê duyệt cần thiết, không dùng chung credential.
-- [ ] Tôi đã xem runbook, điều kiện tương thích, thứ tự thao tác, rollback/abort plan.
-- [ ] Tôi đã thông báo và readback phạm vi trước khi chạy.
-- [ ] Tôi biết ai đang thao tác cùng hệ thống để tránh thay đổi chồng chéo.
-- [ ] Tôi đã ghi trạng thái trước, thời điểm bắt đầu, kết quả từng bước và link change.
-- [ ] Tôi quan sát metric/health và dừng khi guardrail bị vi phạm.
-- [ ] Tôi không tự mở rộng phạm vi hoặc lặp một lệnh khi chưa biết tác dụng phụ.
-- [ ] Tôi đã báo TL/IC các kết quả thực tế, bất thường và rủi ro còn lại.
-- [ ] Tôi đã chuẩn bị đủ trạng thái và chứng cứ cho bàn giao.
+- [ ] I know the exact incident ID, environment, account, region, namespace, resource, version.
+- [ ] I checked required permissions and approvals without sharing credentials.
+- [ ] I reviewed the runbook, compatibility conditions, execution order, and rollback/abort plan.
+- [ ] I announced and read back the scope before running.
+- [ ] I know who else is operating on the system to avoid overlapping changes.
+- [ ] I recorded prior state, start time, step outcomes, and change link.
+- [ ] I watch metrics/health and stop if guardrails are violated.
+- [ ] I do not unilaterally expand scope or repeat commands with unknown side effects.
+- [ ] I reported actual results, anomalies, and residual risks to TL/IC.
+- [ ] I prepared full state and evidence for handoff.
 
-## 14. Bài tập tự kiểm tra trong buổi diễn tập
+## 14. Drill Self-Check Exercises
 
-**Bài tập A — Ai quyết định?** Checkout lỗi sau release, IC yêu cầu khôi phục nhanh, TL cho rằng cần rollback, operator phát hiện release cũ không tương thích migration vừa áp dụng. Operator có nên rollback ngay không?
+**Exercise A — Who decides?** Checkout fails after a release; the IC demands fast recovery, the TL thinks rollback is needed, and the operator discovers the old release is incompatible with an applied migration. Should the operator roll back immediately?
 
-*Gợi ý đáp án:* Không. Operator báo blocker và dừng; TL cùng chủ dữ liệu đánh giá rủi ro và phương án khác, IC điều phối mức ưu tiên và người phê duyệt. Khẩn cấp không làm mất yêu cầu an toàn dữ liệu.
+*Suggested answer:* No. The operator reports the blocker and halts; the TL and data owner evaluate risks and alternative options, while the IC coordinates priorities and approvers. Urgency does not eliminate data-safety requirements.
 
-**Bài tập B — Hết lỗi nhưng chưa khôi phục?** Rollback thành công, 5xx về 0,2%, nhưng hàng đợi xử lý đơn tăng liên tục. TL nên báo gì?
+**Exercise B — Errors stopped, yet not recovered?** Rollback succeeds, 5xx drops to 0.2%, but the order processing queue keeps growing. What should the TL report?
 
-*Gợi ý đáp án:* Dịch vụ có tín hiệu cải thiện nhưng chưa đủ bằng chứng phục hồi nghiệp vụ. Cần kiểm tra queue lag, đơn chưa xử lý, tỷ lệ thành công, duplicate và khoảng ổn định; thông báo IC giữ trạng thái phù hợp đến khi thỏa tiêu chí.
+*Suggested answer:* The service shows signs of improvement, but business recovery evidence is not yet sufficient. Check queue lag, unprocessed orders, success rate, duplicates, and stability duration; inform the IC to keep an appropriate status until criteria are met.
 
-**Bài tập C — Hai operator cùng thao tác.** Một người đang chạy failover, người khác định restart kết nối để “tăng tốc”. Phải làm gì?
+**Exercise C — Two operators acting at once.** One person is executing a failover while another plans to restart connections to "speed things up." What should be done?
 
-*Gợi ý đáp án:* Làm rõ owner duy nhất, dừng thao tác thứ hai cho đến khi biết trạng thái failover và nguy cơ ảnh hưởng tính nhất quán. TL điều phối kỹ thuật, IC cập nhật ưu tiên và escalations.
+*Suggested answer:* Clarify the single owner, halt the second operation until failover status and consistency risks are known. The TL coordinates technical steps; the IC updates priorities and escalations.
 
-Sau diễn tập, nhóm nên ghi lại thời gian readback, xác nhận phê duyệt, phát hiện sai target, độ trễ telemetry và khả năng bàn giao; dùng các phát hiện này để cập nhật runbook và công cụ an toàn.
+After a drill, the team should record readback duration, approval confirmation, wrong-target catches, telemetry lag, and handoff readiness; use these findings to update runbooks and safety tooling.
 
-## Ghi nhớ
+## Key Takeaways
 
-**TL biến dữ liệu và giả thuyết thành một phương án kỹ thuật có thể kiểm chứng. Người thực thi biến phương án đã được phép thành thao tác đúng, có giới hạn và có bằng chứng. IC giữ nhịp điều phối và quyết định ưu tiên ứng cứu.** Tách rõ ba trách nhiệm này giúp nhóm khôi phục nhanh hơn trong phạm vi kiểm soát được, giảm rủi ro của thay đổi khẩn cấp và để lại timeline đáng tin cậy cho postmortem không đổ lỗi.
+**The TL turns data and hypotheses into a verifiable technical plan. The Change Executor turns an authorized plan into an accurate, bounded, and evidenced operation. The IC maintains coordination cadence and decides response priorities.** Separating these three responsibilities helps the team recover faster within controlled bounds, lowers emergency change risks, and leaves a reliable timeline for a blameless postmortem.

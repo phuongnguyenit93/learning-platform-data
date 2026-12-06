@@ -1,122 +1,122 @@
-# Xác định dữ liệu nguồn chuẩn và phạm vi trách nhiệm
+# Identifying the Authoritative Source Data and Scope of Responsibility
 
-> **Chương:** Hợp đồng xử lý  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Processing Contracts  
+> **Module:** DATA_PROCESSING — Designing data pipelines through normalization, filtering, transformation, grouping, joining, and aggregation with Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while handling state, time windows, backpressure, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **dữ liệu nguồn chuẩn có thẩm quyền** (authoritative source/source of truth), dữ liệu thô tiếp nhận, dữ liệu đã chuẩn hóa và dữ liệu dẫn xuất.
-2. Xác định **nguồn nào được quyền quyết định từng dữ kiện nghiệp vụ**, ở thời điểm nào và trong phạm vi nào; xử lý khi nhiều nguồn đưa ra giá trị mâu thuẫn.
-3. Viết một **hợp đồng đầu vào và đầu ra** cho pipeline, gồm schema, khóa, ngữ nghĩa sự kiện, thời gian, chất lượng, phiên bản và cách xử lý ngoại lệ.
-4. Phân định trách nhiệm giữa hệ thống phát sinh dữ liệu, nhóm tiếp nhận, các bước chuẩn hóa/biến đổi/join/tổng hợp, nơi ghi kết quả và nhóm vận hành.
-5. Thiết kế quy tắc **idempotency, cập nhật, phát lại, lineage và đối soát** để dữ liệu vẫn đúng khi chuyển từ Java Collections/Stream API sang batch, micro-batch hoặc xử lý luồng phân tán.
+1. Distinguish **authoritative source data** (source of truth), raw landing data, normalized/canonical data, and derived data.
+2. Identify **which source has authority over each business fact**, at what point in time, and within what scope; resolve conflicts when multiple sources provide contradicting values.
+3. Write an **input and output contract** for a pipeline, covering schema, keys, event semantics, time, quality, versioning, and exception handling.
+4. Allocate responsibilities across data producers, ingestion, normalization/transformation/join/aggregation steps, sinks, and operations.
+5. Design **idempotency, updates, replay, lineage, and reconciliation** rules so data stays accurate when moving from Java Collections/Stream API to batch, micro-batch, or distributed stream processing.
 
-## 2. Vì sao phải xác định nguồn chuẩn trước khi viết code?
+## 2. Why Identify the Authoritative Source Before Writing Code?
 
-Giả sử một nền tảng thương mại có ba hệ thống cùng chứa thông tin thanh toán:
+Suppose an e-commerce platform has three systems holding payment information:
 
-- **Dịch vụ thanh toán nội bộ (Payment Ledger)** ghi nhận các lần thu tiền đã xác nhận, phiên bản điều chỉnh và khoản hoàn tiền.
-- **Dịch vụ đơn hàng (Order Service)** lưu trạng thái đơn và giá trị giỏ hàng.
-- **Kho phân tích (Analytics Warehouse)** lưu số tiền đã tổng hợp theo ngày để lập dashboard.
+- **Internal Payment Ledger** records confirmed payment captures, adjustment revisions, and refunds.
+- **Order Service** stores order status and shopping cart value.
+- **Analytics Warehouse** stores daily aggregated amounts for dashboards.
 
-Yêu cầu nghiệp vụ: **“Tính tổng số tiền thu thành công theo tài khoản và phút phát sinh giao dịch.”**
+Business requirement: **“Compute total successful payment amount by account and transaction occurrence minute.”**
 
-Nếu pipeline đọc cột `totalAmount` từ Order Service thay vì số tiền đã thu từ Payment Ledger, nó có thể tính cả các đơn chưa trả tiền, đơn trả một phần hoặc giao dịch đã được điều chỉnh. Nếu đọc bảng tổng hợp từ Analytics Warehouse rồi tổng hợp thêm, dữ liệu có thể cũ hoặc bị tính hai lần. Nếu ghép trạng thái mới nhất của một hệ thống với số tiền cũ từ hệ thống khác, kết quả cũng có thể không nhất quán.
+If the pipeline reads `totalAmount` from the Order Service instead of captured amounts from the Payment Ledger, it may include unpaid orders, partial payments, or adjusted transactions. If it reads pre-aggregated tables from the Analytics Warehouse and re-aggregates them, data may be stale or double-counted. Joining the latest status from one system with an older amount from another can also produce inconsistent results.
 
-Điểm mấu chốt: **pipeline phải biết dữ kiện nào do hệ thống nào chịu trách nhiệm xác nhận**, thay vì chọn nguồn theo tên trường giống nhau hoặc nơi truy vấn thuận tiện nhất.
+The key point: **the pipeline must know which system has authority to confirm each fact**, rather than picking a source by matching field names or whichever database is easiest to query.
 
-### 2.1. Các khái niệm thường nhầm lẫn
+### 2.1. Frequently Confused Concepts
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Authoritative source** / nguồn có thẩm quyền | Nơi chịu trách nhiệm xác nhận tính đúng đắn của một dữ kiện trong phạm vi quy định | Payment Ledger quyết định số tiền đã thu và phiên bản điều chỉnh |
-| **System of record** / hệ thống ghi nhận chính | Nơi quản lý bản ghi nghiệp vụ và vòng đời cập nhật của nó | Order Service quản lý đơn hàng; Payment Ledger quản lý bút toán thanh toán |
-| **Raw/landing data** / dữ liệu thô | Bản sao dữ liệu khi nhận, giữ thông tin nguồn và khả năng truy vết | Kafka message hoặc CDC record lưu tại vùng raw |
-| **Canonical data** / dữ liệu chuẩn hóa | Biểu diễn thống nhất về kiểu, tên trường, đơn vị và ngữ nghĩa | `CapturedPayment` có `amountVnd`, `occurredAt`, `revision` |
-| **Derived data** / dữ liệu dẫn xuất | Kết quả lọc, join, tính toán hoặc tổng hợp từ dữ liệu khác | Doanh thu theo tài khoản và phút |
-| **Materialized view/cache** | Bản dữ liệu sao chép hoặc đã tính sẵn để đọc nhanh | Dashboard cache cập nhật theo chu kỳ |
+| **Authoritative source** | The source responsible for confirming correctness of a fact within a defined scope | Payment Ledger decides captured amounts and adjustment revisions |
+| **System of record** | The system managing a business entity and its update lifecycle | Order Service manages orders; Payment Ledger manages payment entries |
+| **Raw/landing data** | Copy of data as received, preserving source metadata and traceability | Kafka message or CDC record stored in a raw zone |
+| **Canonical data** | Unified representation of types, field names, units, and semantics | `CapturedPayment` with `amountVnd`, `occurredAt`, `revision` |
+| **Derived data** | Results of filtering, joining, computing, or aggregating other data | Revenue by account and minute |
+| **Materialized view/cache** | Copied or precomputed data for fast reads | Dashboard cache refreshed periodically |
 
-Một bản ghi có thể là **system of record cho đối tượng này** nhưng chỉ là **bản sao tham khảo cho thuộc tính khác**. Vì thế không nên tuyên bố một database là nguồn chuẩn của *mọi* trường trong toàn bộ bài toán. Mức đủ chính xác để ký hợp đồng thường là **thực thể, trường, trạng thái, thời điểm hiệu lực và phạm vi nghiệp vụ**.
+A record can be the **system of record for one entity** while serving only as a **reference copy for another attribute**. Therefore, never declare an entire database the source of truth for *every* field across the domain. The right precision for a contract is **entity, field, state, effective time, and business scope**.
 
-### 2.2. Quyền quyết định từng trường
+### 2.2. Field-Level Authority
 
-Với yêu cầu ở trên, có thể lập bảng:
+For the requirement above, we can build an authority table:
 
-| Dữ kiện | Nguồn có thẩm quyền | Ngữ nghĩa | Khi mâu thuẫn |
+| Fact | Authoritative source | Semantics | On conflict |
 | --- | --- | --- | --- |
-| `paymentId`, `capturedAmountVnd` | Payment Ledger | Danh tính khoản thu và số tiền đã thu | Ưu tiên bản ghi Ledger hợp lệ; điều tra nếu trùng khóa khác giá trị |
-| `paymentStatus`, `revision` | Payment Ledger | Trạng thái và phiên bản giao dịch | Áp dụng phiên bản hợp lệ theo thứ tự đã cam kết |
-| `occurredAt` | Payment Ledger | Thời điểm nghiệp vụ ghi nhận khoản thu | Không thay bằng thời gian nhận ở consumer |
-| `accountId` gắn với thanh toán | Payment Ledger, theo hợp đồng của Ledger | Chủ tài khoản được tính khoản thu | Đối soát ánh xạ nếu khác Order Service |
-| `orderId` và thông tin đơn | Order Service | Khóa tham chiếu, loại hàng, đơn đặt | Join theo khóa và phiên bản dữ liệu thích hợp |
-| Tên/nhóm khách hàng hiện tại | Customer Service | Thuộc tính khách hàng hiện hành | Quyết định rõ join theo hiện tại hay theo lịch sử |
-| Tổng tiền theo phút | Pipeline tổng hợp | Kết quả dẫn xuất từ phiên bản giao dịch đã chọn | Có thể tái tính; không coi bản cache là nguồn nghiệp vụ gốc |
+| `paymentId`, `capturedAmountVnd` | Payment Ledger | Payment identity and captured amount | Prefer valid Ledger record; investigate same-key value mismatches |
+| `paymentStatus`, `revision` | Payment Ledger | Transaction status and revision | Apply valid revision per committed ordering |
+| `occurredAt` | Payment Ledger | Business time when capture was recorded | Never replace with consumer ingestion time |
+| `accountId` tied to payment | Payment Ledger, per Ledger contract | Account credited with the payment | Reconcile mapping if different from Order Service |
+| `orderId` and order details | Order Service | Reference key, product type, placed order | Join by key and appropriate data version |
+| Current customer name/segment | Customer Service | Current customer attributes | Explicitly decide current-state vs. historical join |
+| Per-minute total amount | Aggregation pipeline | Derived result from selected transaction revisions | Recomputable; never treat cache as original business source |
 
-**Lưu ý:** Đây là một **hợp đồng giả định để học**, không phải khẳng định mọi doanh nghiệp đều có Payment Ledger hoặc cùng một cách định nghĩa “thu thành công”. Nếu nghiệp vụ yêu cầu “doanh thu đã quyết toán”, “doanh thu sau hoàn tiền” hay “giá trị đơn đặt”, nguồn và công thức phải được chốt lại với chủ sở hữu nghiệp vụ.
+**Note:** This is an **illustrative contract for learning**, not an assertion that every company has a Payment Ledger or defines “successful capture” identically. If the business requires “settled revenue”, “net revenue after refunds”, or “order booking value”, sources and formulas must be finalized with the business owner.
 
-## 3. Phạm vi trách nhiệm của pipeline
+## 3. Pipeline Scope of Responsibility
 
-Trong DATA_PROCESSING, pipeline có thể chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp. Nhưng **quyền biến đổi dữ liệu không có nghĩa là quyền tự quyết định sự thật nghiệp vụ**.
+In DATA_PROCESSING, a pipeline can normalize, filter, transform, group, join, and aggregate. However, **having permission to transform data does not mean having authority to invent business truth**.
 
-Hãy phân ranh giới theo đường đi của dữ liệu:
+Separate boundaries along the data path:
 
 ~~~mermaid
 flowchart LR
-    P["Hệ thống nguồn\nxác nhận sự kiện"] --> I["Ingestion\nnhận và ghi raw"]
-    I --> V["Validation & normalization\nkiểm tra hợp đồng"]
-    V --> D["Dedup & versioning\nnhận diện sự kiện/phiên bản"]
-    D --> J["Enrichment/Join\ntham chiếu theo quy tắc"]
-    J --> A["Aggregation\náp dụng cửa sổ và trạng thái"]
-    A --> O["Serving/Sink\nghi idempotent"]
-    V --> Q["Quarantine\nbản ghi lỗi + lý do"]
-    A --> R["Reconciliation\nđối soát và backfill"]
+    P["Source system\nconfirms events"] --> I["Ingestion\nreceives and stores raw"]
+    I --> V["Validation & normalization\nchecks contract"]
+    V --> D["Dedup & versioning\nidentifies events/revisions"]
+    D --> J["Enrichment/Join\nreferences per rules"]
+    J --> A["Aggregation\napplies windows and state"]
+    A --> O["Serving/Sink\nidempotent writes"]
+    V --> Q["Quarantine\ninvalid records + reasons"]
+    A --> R["Reconciliation\naudit and backfill"]
     O --> R
 ~~~
 
-Mỗi mũi tên cần một **hợp đồng bàn giao**: dữ liệu đã đạt điều kiện nào, ai chịu trách nhiệm ở bước kế tiếp, cần giữ thông tin gì để truy vết và chạy lại.
+Each arrow represents a **handoff contract**: what conditions the data satisfies, who owns the next step, and what metadata must be preserved for lineage and reprocessing.
 
-| Thành phần / vai trò | Chịu trách nhiệm chính | Không nên tự ý làm |
+| Component / role | Primary responsibility | Must not do unilaterally |
 | --- | --- | --- |
-| **Chủ sở hữu nghiệp vụ** | Phê duyệt định nghĩa KPI, trạng thái hợp lệ, điều chỉnh và sai số có thể chấp nhận | Chuyển nghĩa “đã thu” thành “đã đặt” chỉ vì có dữ liệu sẵn |
-| **Hệ thống nguồn và chủ dữ liệu** | Tính đúng của dữ kiện gốc, danh tính bản ghi, schema, phiên bản, thông báo thay đổi | Sửa lặng lẽ định nghĩa trường mà không báo downstream |
-| **Ingestion / connector** | Nhận dữ liệu, lưu bản gốc/metadata, offset hoặc cursor, retry và khả năng phát lại | Diễn giải sai sự kiện hoặc “sửa” số tiền không có quy tắc |
-| **Validation / normalization** | Kiểm tra bắt buộc, ép kiểu có kiểm soát, chuẩn hóa tên, đơn vị, thời gian; đưa lỗi vào vùng cách ly | Tự điền số tiền hoặc khóa định danh bị thiếu bằng phỏng đoán |
-| **Dedup / versioning** | Phân biệt gửi lặp với cập nhật hợp lệ; áp dụng khóa và thứ tự phiên bản | Loại bỏ mọi sự kiện có cùng `paymentId` nếu đó là cập nhật hợp pháp |
-| **Enrichment / join** | Ghép khóa, kiểm tra độ đầy đủ, chọn snapshot/as-of join đúng quy tắc | Coi giá trị join từ bảng tham chiếu là sự thật thay thế cho trường có thẩm quyền |
-| **Aggregation / state** | Tính cửa sổ, tổng hợp, phản ánh các hiệu chỉnh, xử lý dữ liệu muộn | Tự ý đóng cửa sổ theo processing time khi yêu cầu dùng event time |
-| **Sink / hệ thống phục vụ** | Ghi đúng khóa, idempotency, phiên bản, tính khả dụng và quyền truy cập kết quả | Cộng lặp số liệu sau restart/replay |
-| **Vận hành / độ tin cậy** | Theo dõi độ trễ, tỷ lệ lỗi, backpressure, checkpoint, khôi phục và đối soát | Xác nhận kết quả “đúng” chỉ dựa trên việc job chạy xanh |
+| **Business owner** | Approves KPI definitions, valid statuses, adjustments, and acceptable tolerances | Change “captured” to “ordered” simply because order data is available |
+| **Source systems & data owners** | Accuracy of original facts, record identity, schema, versioning, change notices | Silently alter field meanings without notifying downstream |
+| **Ingestion / connector** | Receives data, persists raw copy/metadata, offsets or cursors, retries, replayability | Misinterpret events or arbitrarily “fix” amounts |
+| **Validation / normalization** | Checks required fields, controlled type parsing, normalizes names, units, time; quarantines errors | Guess missing monetary amounts or identity keys |
+| **Dedup / versioning** | Distinguishes redeliveries from valid updates; applies keys and revision ordering | Drop all events sharing a `paymentId` if they are legitimate updates |
+| **Enrichment / join** | Matches keys, checks completeness, applies snapshot/as-of join rules | Treat joined reference attributes as overriding authoritative fields |
+| **Aggregation / state** | Computes windows, aggregates, reflects adjustments, handles late data | Close windows by processing time when event time is required |
+| **Sink / serving layer** | Writes exact keys, idempotency, versioning, availability, and access control | Double-count figures on restart/replay |
+| **Operations / reliability** | Monitors lag, error rates, backpressure, checkpoints, recovery, and reconciliation | Declare results “correct” solely because a job succeeded green |
 
-Trong tổ chức nhỏ, một nhóm có thể đảm nhiệm nhiều vai trò. Điều quan trọng là **mỗi quyết định có người chịu trách nhiệm rõ ràng**: ai cấp quyền chọn nguồn, ai phê duyệt thay đổi schema, ai xử lý sai lệch và ai quyết định chạy lại dữ liệu lịch sử.
+In smaller organizations, one team may wear several hats. What matters is that **every decision has a clear owner**: who approves source selection, who signs off on schema changes, who resolves discrepancies, and who authorizes historical backfills.
 
-## 4. Bản hợp đồng xử lý cần mô tả những gì?
+## 4. What Must a Processing Contract Describe?
 
-Hợp đồng đủ sử dụng phải trả lời được **đọc gì, tin gì, biến đổi ra sao, ghi gì, khi nào và làm gì lúc sai**.
+A usable contract answers **what to read, what to trust, how to transform, what to write, when, and what to do when things fail**.
 
-### 4.1. Danh mục hợp đồng
+### 4.1. Contract Checklist Categories
 
-| Nhóm | Nội dung cần ghi rõ | Ví dụ |
+| Category | Details to specify | Example |
 | --- | --- | --- |
-| **Mục đích nghiệp vụ** | Metric, công thức, trường hợp tính/không tính | Tổng số tiền thanh toán đã thu; hoàn tiền tính riêng |
-| **Nguồn và thẩm quyền** | Tên hệ thống, dataset/topic, chủ sở hữu, mức trường | Payment Ledger, sự kiện `PaymentCaptured` |
-| **Phạm vi** | Môi trường, tenant, vùng, điều kiện lọc | Chỉ giao dịch VND của tenant X |
-| **Schema** | Field, kiểu, nullability, đơn vị, enum, version | `amountVnd: long`, dương, không null |
-| **Định danh** | Khóa nghiệp vụ, ID sự kiện, revision, cách nhận diện trùng | `eventId` cho delivery; `paymentId+revision` cho phiên bản |
-| **Ngữ nghĩa thời gian** | `eventTime`, timezone, processing time, cửa sổ, dữ liệu muộn | UTC, cửa sổ `[t, t+1 phút)` |
-| **Chất lượng và ngoại lệ** | Luật validate, ngưỡng lỗi, quarantine, retry | Thiếu `paymentId` → cách ly; mạng lỗi → retry |
-| **Biến đổi và join** | Quy tắc làm sạch, bảng ánh xạ, snapshot và cardinality | Join `orderId` một-một tại event time |
-| **Tính nhất quán** | Upsert/delete, cập nhật, checkpoint, replay, idempotency | Latest valid revision per payment |
-| **Đầu ra** | Khóa đích, schema, lịch publish, update/correction | `(accountId, minuteStart) → amountVnd` |
-| **Vận hành** | Freshness, SLA/SLO, retention, backfill, cảnh báo | Báo động khi lag vượt ngưỡng thỏa thuận |
-| **Truy vết và bảo vệ** | Lineage, audit, owner, phân quyền, dữ liệu nhạy cảm | Trace từ bản ghi đích về các event nguồn |
+| **Business purpose** | Metric, formula, inclusion/exclusion cases | Total captured payment amount; refunds tracked separately |
+| **Source and authority** | System name, dataset/topic, owner, field level | Payment Ledger, `PaymentCaptured` events |
+| **Scope** | Environment, tenant, region, filter conditions | Only VND transactions for tenant X |
+| **Schema** | Fields, types, nullability, units, enums, version | `amountVnd: long`, positive, non-null |
+| **Identity** | Business key, event ID, revision, duplicate detection | `eventId` for delivery; `paymentId+revision` for versions |
+| **Time semantics** | `eventTime`, timezone, processing time, windows, late data | UTC, windows `[t, t+1 minute)` |
+| **Quality & exceptions** | Validation rules, error thresholds, quarantine, retry | Missing `paymentId` → quarantine; network error → retry |
+| **Transforms & joins** | Cleaning rules, lookup tables, snapshots, cardinality | One-to-one `orderId` join at event time |
+| **Consistency** | Upsert/delete, updates, checkpoints, replay, idempotency | Latest valid revision per payment |
+| **Output** | Target key, schema, publish schedule, updates/corrections | `(accountId, minuteStart) → amountVnd` |
+| **Operations** | Freshness, SLA/SLO, retention, backfill, alerting | Alert when lag exceeds agreed threshold |
+| **Lineage & protection** | Lineage, audit, owner, permissions, sensitive data | Trace target rows back to source events |
 
-Đặc tả kiểu dữ liệu chỉ là **một phần** của hợp đồng. Hai hệ thống đều có trường `amount: long` vẫn có thể khác nghĩa: tiền đơn đặt, tiền đã thu, tiền sau chiết khấu hoặc tiền đã hoàn.
+Data type specification is only **one part** of a contract. Two systems both having `amount: long` can still mean different things: order amount, captured amount, net-of-discount amount, or refunded amount.
 
-### 4.2. Ví dụ hợp đồng minh họa
+### 4.2. Illustrative Contract Example
 
-Đây là **ví dụ mô tả nghiệp vụ** nằm trong tài liệu, không phải file metadata của bài học hay cấu hình bắt buộc của framework nào.
+This is a **business specification example** inside the documentation, not lesson metadata or mandatory configuration for any specific framework.
 
 ~~~yaml
 contract: captured-payments-v1
@@ -164,42 +164,42 @@ checks:
   - reconciliation-with-ledger-by-period
 ~~~
 
-Các trường `ordering`, `lateEvents` và cách checkpoint phải được **kiểm chứng theo hạ tầng thực tế**. Ví dụ trên chưa gán SLA số học; không thể tự tuyên bố “đúng thời gian thực” chỉ vì nguồn là event log. Khi triển khai, cần bổ sung giá trị được thỏa thuận về độ trễ tối đa, tỷ lệ bản ghi lỗi cho phép và thời gian lưu dữ liệu.
+Fields like `ordering`, `lateEvents`, and checkpoint mechanics must be **verified against the actual infrastructure**. This example assigns no numeric SLAs; you cannot claim “real-time” merely because the source is an event log. In implementation, add agreed numbers for max latency, allowable error rate, and data retention.
 
-### 4.3. Xác định khóa: ID sự kiện khác ID đối tượng
+### 4.3. Key Identity: Event ID vs. Entity ID
 
-Giả sử Payment Ledger phát ra:
+Suppose Payment Ledger emits:
 
-| `eventId` | `paymentId` | `revision` | `capturedAmountVnd` | Ý nghĩa |
+| `eventId` | `paymentId` | `revision` | `capturedAmountVnd` | Meaning |
 | --- | --- | ---: | ---: | --- |
-| EVT-101 | PAY-01 | 1 | 100000 | Khoản thu ban đầu |
-| EVT-102 | PAY-02 | 1 | 200000 | Khoản thu ban đầu |
-| EVT-102 | PAY-02 | 1 | 200000 | Cùng sự kiện được gửi lại |
-| EVT-103 | PAY-02 | 2 | 180000 | Điều chỉnh khoản thu PAY-02 |
-| EVT-104 | PAY-03 | 1 | 50000 | Một khoản thu khác |
+| EVT-101 | PAY-01 | 1 | 100000 | Initial capture |
+| EVT-102 | PAY-02 | 1 | 200000 | Initial capture |
+| EVT-102 | PAY-02 | 1 | 200000 | Same event redelivered |
+| EVT-103 | PAY-02 | 2 | 180000 | Adjustment to payment PAY-02 |
+| EVT-104 | PAY-03 | 1 | 50000 | Another capture |
 
-**Quy tắc quan trọng:**
+**Important rules:**
 
-- Hai bản ghi có cùng `eventId` và nội dung giống nhau: **bản gửi lại**, chỉ xử lý một lần.
-- Hai bản ghi có cùng `paymentId` nhưng `revision` khác nhau: **các phiên bản của cùng khoản thu**; không được loại bỏ bản điều chỉnh.
-- Hai bản ghi có cùng `(paymentId, revision)` nhưng số tiền khác: **xung đột dữ liệu**; không thể chọn bừa một bản rồi xem như đúng.
-- Các `revision` có thể đến không theo thứ tự; **thứ tự nhận bản ghi** không đồng nghĩa với **phiên bản mới nhất**.
+- Two records with the same `eventId` and identical content: **redelivery**, process once.
+- Two records with the same `paymentId` but different `revision`: **versions of the same payment**; do not drop the adjustment.
+- Two records with the same `(paymentId, revision)` but different amounts: **data conflict**; never pick one arbitrarily as truth.
+- `revision`s may arrive out of order; **arrival order** does not equal **latest version**.
 
-Trong ví dụ, tổng giá trị trạng thái cuối cùng của PAY-01, PAY-02 và PAY-03 là:
+In this example, the final-state sum for PAY-01, PAY-02, and PAY-03 is:
 
 ~~~text
 100000 + 180000 + 50000 = 330000 VND
 ~~~
 
-Nếu chỉ loại trùng theo `paymentId` và giữ bản đầu, PAY-02 vẫn là 200000 VND. Nếu chỉ loại trùng `eventId` rồi cộng mọi sự kiện, PAY-02 sẽ bị tính cả revision 1 và 2: 200000 + 180000. Cả hai cách đều sai đối với **tổng tiền của phiên bản hiện hành**.
+If you deduplicate only by `paymentId` keeping the first seen, PAY-02 stays 200000 VND. If you deduplicate only by `eventId` and sum all events, PAY-02 counts both revision 1 and revision 2: 200000 + 180000. Both are wrong for **total amount of the current state**.
 
-Ngược lại, nếu nguồn phát **sự kiện biến động (delta)** thay vì snapshot số tiền hiện hành, việc cộng giá trị có thể hợp lệ. Hợp đồng phải ghi rõ sự kiện mang **giá trị thay thế (snapshot/upsert)** hay **thay đổi cộng dồn (delta)**; không suy ra điều đó từ tên trường.
+Conversely, if the source emits **delta events** rather than current-amount snapshots, summing values can be valid. The contract must specify whether events carry **replacement state (snapshot/upsert)** or **incremental change (delta)**; never infer this from field names.
 
-## 5. Ví dụ Java: tách dữ liệu nguồn, chuẩn hóa và tổng hợp
+## 5. Java Example: Separating Source Data, Normalization, and Aggregation
 
-Đoạn Java 17 sau mô phỏng một **batch hữu hạn** đã được nhận từ Ledger, bao gồm bản gửi lặp và bản điều chỉnh. Nó minh họa các ranh giới trách nhiệm: dữ liệu thô giữ nguyên, hàm chuẩn hóa kiểm tra hợp đồng, lựa chọn phiên bản mới nhất và tổng hợp theo khóa.
+The Java 17 code below simulates a **bounded batch** received from the Ledger, including redeliveries and adjustments. It illustrates responsibility boundaries: raw data remains intact, normalization checks the contract, latest-revision selection resolves versions, and aggregation sums by key.
 
-Trong ví dụ này, mọi khoản thu thuộc cùng một thời điểm chốt báo cáo; mã chọn phiên bản cuối cùng trước khi tổng hợp. Pipeline streaming thực sự còn cần state bền vững, checkpoint, late-event policy và xử lý việc một bản cập nhật chuyển `accountId` hoặc `occurredAt` sang cửa sổ khác.
+In this example, all captures belong to the same reporting cutoff; the code selects the latest revision before aggregating. A real streaming pipeline also needs durable state, checkpoints, late-event policies, and handling when an update moves `accountId` or `occurredAt` to a different window.
 
 ~~~java
 import java.time.Instant;
@@ -212,7 +212,7 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 
 public class SourceContractExample {
-    // Dữ liệu nhận từ nguồn: còn là chuỗi, chưa được xác thực.
+    // Raw data from source: still strings, not yet validated.
     record RawPayment(
         String eventId,
         String paymentId,
@@ -223,7 +223,7 @@ public class SourceContractExample {
         String currency
     ) {}
 
-    // Dữ liệu canonical sau khi kiểm tra hợp đồng.
+    // Canonical data after contract validation.
     record Payment(
         String eventId,
         String paymentId,
@@ -265,7 +265,7 @@ public class SourceContractExample {
 
     static Payment selectLatest(Payment left, Payment right) {
         if (left.revision() == right.revision()) {
-            // Cùng version phải phản ánh cùng một trạng thái nghiệp vụ.
+            // Same revision must reflect the same business state.
             if (!Objects.equals(left.accountId(), right.accountId())
                     || left.amountVnd() != right.amountVnd()
                     || !left.occurredAt().equals(right.occurredAt())) {
@@ -292,12 +292,12 @@ public class SourceContractExample {
                 "50000", "2026-11-29T10:01:10Z", "VND")
         );
 
-        // Dữ liệu sản xuất cần cách ly record lỗi thay vì làm hỏng cả job.
+        // Production pipelines should quarantine invalid records instead of failing the whole job.
         List<Payment> canonical = raw.stream()
             .map(SourceContractExample::normalize)
             .toList();
 
-        // Gộp phiên bản theo paymentId: retry và revision không bị nhầm.
+        // Merge revisions by paymentId: retries and revisions are not confused.
         Map<String, Payment> latestByPayment = canonical.stream()
             .collect(Collectors.toMap(
                 Payment::paymentId,
@@ -326,195 +326,195 @@ public class SourceContractExample {
 }
 ~~~
 
-Kết quả mong đợi:
+Expected output:
 
 ~~~text
 A | 2026-11-29T10:00:00Z | 280000 VND
 A | 2026-11-29T10:01:00Z | 50000 VND
 ~~~
 
-Đối chiếu: PAY-01 = 100000 VND; PAY-02 phiên bản 2 = 180000 VND; PAY-03 = 50000 VND.
+Reconciliation: PAY-01 = 100000 VND; PAY-02 revision 2 = 180000 VND; PAY-03 = 50000 VND.
 
-### 5.1. Phân biệt ví dụ học tập với thiết kế production
+### 5.1. Distinguishing a Learning Example from Production Design
 
-- `java.util.stream.Stream` ở đây là **Stream API chạy trên collection trong JVM**, không tự cung cấp event log, watermark, state backend hoặc exactly-once của hệ thống streaming phân tán.
-- `normalize` đang **ném exception** khi gặp dữ liệu hỏng để bài ngắn và dễ đọc. Pipeline thực tế nên ghi bản lỗi kèm tên nguồn, `eventId`, lý do, thời điểm nhận vào **quarantine/dead-letter queue**, theo ngưỡng lỗi được hợp đồng phê duyệt.
-- Mã chọn revision lớn nhất theo `paymentId` và giả định dữ liệu là **snapshot toàn bộ trạng thái khoản thu**. Nếu một bản cập nhật có thể chuyển khoản thu sang phút/tài khoản khác, streaming phải **rút đóng góp ở khóa cũ và ghi đóng góp mới** hoặc tái tính cửa sổ liên quan.
-- Ví dụ không mô hình hóa **hoàn tiền, hủy, chargeback, thay đổi tỷ giá hay thanh toán đa tiền tệ**. Những loại này cần sự kiện và công thức riêng; không được tự ép số âm thành “captured amount”.
-- `long` đủ cho phạm vi ví dụ nhưng có thể **tràn khi tổng hợp dữ liệu lớn**. Hệ thống thực tế phải kiểm soát overflow (ví dụ `Math.addExact`, `BigInteger` hoặc kiểu thập phân chính xác theo hợp đồng).
-- `Instant.parse` yêu cầu thời điểm theo định dạng ISO-8601 được chấp nhận. Các nguồn dùng múi giờ địa phương phải được chuyển đổi theo **quy tắc được phê duyệt**, không đoán timezone từ máy đang chạy.
-- Để lưu trạng thái qua retry/restart và giữa nhiều phân vùng, cần triển khai **idempotency, checkpoint và phiên bản ghi đích** bằng khả năng giao dịch tương ứng của nền tảng.
+- `java.util.stream.Stream` here is the **in-JVM collection Stream API**; it does not provide an event log, watermarks, a state backend, or distributed streaming exactly-once guarantees.
+- `normalize` **throws an exception** on malformed data to keep the example short and readable. Real pipelines should write invalid records with source name, `eventId`, reason, and receipt time to a **quarantine/dead-letter queue**, governed by contract-approved error thresholds.
+- The code picks the highest revision per `paymentId` and assumes each event is a **full snapshot of the payment's state**. If an update moves a payment to a different minute or account, streaming must **retract the old key's contribution and apply the new one** or recompute affected windows.
+- The example does not model **refunds, cancellations, chargebacks, exchange-rate shifts, or multi-currency payments**. Those require dedicated events and formulas; never coerce negative numbers into a “captured amount”.
+- `long` suffices for the example scope but can **overflow when aggregating large volumes**. Production systems must guard against overflow (e.g., `Math.addExact`, `BigInteger`, or exact decimal types per the contract).
+- `Instant.parse` expects an accepted ISO-8601 instant format. Sources using local time zones must convert using **approved rules**, never guessing the host machine's timezone.
+- Persisting state across retries/restarts and multiple partitions requires **idempotency, checkpoints, and target versioning** backed by the platform's transactional capabilities.
 
-### 5.2. Vì sao ranh giới giữa chuẩn hóa và tính toán quan trọng?
+### 5.2. Why the Boundary Between Normalization and Computation Matters
 
-Hàm `normalize(RawPayment)` có thể kiểm thử riêng: nguồn phát giá trị nào thì parser, kiểu dữ liệu, timezone và ràng buộc xử lý ra sao. Phần `latestByPayment` chỉ giải quyết **ngữ nghĩa phiên bản**. Phần `groupingBy` chỉ giải quyết **phép tổng hợp** trên các khoản thu đã hợp lệ.
+`normalize(RawPayment)` can be unit-tested independently: given source inputs, how parsers, types, time zones, and constraints behave. `latestByPayment` handles **version semantics** alone. `groupingBy` handles **aggregation** over valid payments alone.
 
-Khi một báo cáo sai, cách phân tách này giúp điều tra có căn cứ: lỗi ở dữ liệu nguồn, chuyển kiểu, loại trùng, lựa chọn revision, ghép dữ liệu tham chiếu hay cửa sổ thời gian? Nếu trộn tất cả vào một hàm “lấy dữ liệu rồi cộng”, rất khó xác định bên nào chịu trách nhiệm.
+When a report is wrong, this separation makes root-cause analysis systematic: was the bug in source data, type conversion, deduplication, revision selection, reference enrichment, or time windowing? Mixing everything into a single “fetch and sum” function obscures accountability.
 
-## 6. Xử lý mâu thuẫn giữa các nguồn
+## 6. Resolving Conflicts Between Sources
 
-Một nguồn có thẩm quyền **không đồng nghĩa với nguồn luôn đúng tuyệt đối hoặc luôn sẵn sàng**. Hợp đồng cần mô tả cách phát hiện và phân xử mâu thuẫn.
+An authoritative source **does not mean the source is infallible or always available**. The contract must describe how conflicts are detected and arbitrated.
 
-### 6.1. Quy trình ra quyết định
+### 6.1. Decision Workflow
 
-1. **Xác định dữ kiện đang tranh chấp:** ví dụ số tiền đã thu, trạng thái giao dịch, tên khách hàng hay ngày tạo đơn.
-2. **Tra bảng thẩm quyền theo trường và ngữ cảnh:** nguồn nào quyết định sự kiện đó, phiên bản nào có hiệu lực?
-3. **Kiểm tra danh tính và thời điểm:** hai bản ghi có cùng `paymentId`, `revision`, `eventId` không? Chúng đang nói về snapshot hay biến động?
-4. **Xác minh đường truyền dữ liệu:** có bị trễ đồng bộ, mất thông điệp, gửi lặp, đổi schema, đổi múi giờ hoặc cache chưa cập nhật không?
-5. **Áp dụng chính sách đã phê duyệt:** nhận phiên bản mới hợp lệ; cách ly xung đột; yêu cầu chủ dữ liệu sửa nguồn; chạy đối soát/backfill nếu cần.
-6. **Ghi dấu quyết định:** nguồn, phiên bản, bằng chứng, người/nhóm chấp thuận và phạm vi dữ liệu bị ảnh hưởng.
+1. **Identify the disputed fact:** e.g., captured amount, transaction status, customer name, or order creation date.
+2. **Consult the field- and context-level authority table:** which source governs that fact, and which version is effective?
+3. **Check identity and timestamps:** do two records share `paymentId`, `revision`, `eventId`? Are they snapshots or deltas?
+4. **Verify the transport path:** was there sync lag, dropped messages, redeliveries, schema drift, time zone drift, or stale caches?
+5. **Apply the approved policy:** accept valid newer revisions; quarantine conflicts; ask the data owner to fix the source; run reconciliation/backfill if needed.
+6. **Record the decision:** source, version, evidence, approver, and affected data scope.
 
-Ví dụ: Order Service nói đơn hàng trị giá 200000 VND, nhưng Payment Ledger ghi đã thu 180000 VND. Đối với chỉ số **tiền đã thu**, pipeline dùng 180000 VND theo hợp đồng. Sai lệch còn lại có thể là trả một phần, giảm giá, điều chỉnh hoặc lỗi cần điều tra; pipeline không tự sửa Ledger thành 200000 VND.
+For example: Order Service shows an order value of 200000 VND, while Payment Ledger records 180000 VND captured. For the **captured amount** metric, the pipeline uses 180000 VND per the contract. The remaining difference may be a partial payment, discount, adjustment, or bug requiring investigation; the pipeline never unilaterally overwrites the Ledger with 200000 VND.
 
-### 6.2. Khi nguồn chuẩn bị lỗi hoặc mất kết nối
+### 6.2. When the Authoritative Source Fails or Disconnects
 
-Có ba cách ứng xử thông dụng, cần chọn từ trước:
+Three common fallback strategies—choose in advance:
 
-| Cách xử lý | Khi phù hợp | Hệ quả |
+| Approach | When appropriate | Consequence |
 | --- | --- | --- |
-| **Chờ hoặc retry có giới hạn** | Cần độ đúng cao và có thể chấp nhận độ trễ | Freshness giảm; phải theo dõi lag và timeout |
-| **Dùng snapshot/copy được phê duyệt** | Bản sao có provenance, watermark và giới hạn độ cũ rõ ràng | Đầu ra phải thể hiện tính tạm thời/độ cũ |
-| **Cách ly hoặc ngừng công bố phần bị ảnh hưởng** | Mâu thuẫn không thể giải quyết tự động | Tránh công bố số liệu không có căn cứ; cần kênh xử lý sự cố |
+| **Wait or bounded retry** | High correctness required and latency is tolerable | Lower freshness; monitor lag and timeouts |
+| **Use an approved snapshot/copy** | Copy has clear provenance, watermark, and staleness bounds | Output must expose provisional/staleness status |
+| **Quarantine or halt publication of affected scope** | Conflict cannot be resolved automatically | Prevents publishing unsubstantiated numbers; requires incident response |
 
-**Không nên tự động lấy “giá trị bất kỳ còn truy vấn được” làm nguồn thay thế.** Nếu nghiệp vụ cần fallback, hợp đồng phải nêu **thứ tự nguồn, giới hạn độ cũ, điều kiện dùng, cách gắn nhãn kết quả và cách tái đối soát** khi nguồn chuẩn phục hồi.
+**Never automatically pick “whatever value is still queryable” as a substitute source.** If the business needs a fallback, the contract must specify **source priority order, staleness limits, activation conditions, output labeling, and re-reconciliation** once the authoritative source recovers.
 
-## 7. Thời gian, phiên bản và join là một phần của hợp đồng
+## 7. Time, Versioning, and Joins Are Part of the Contract
 
-### 7.1. Ba thời điểm phải phân biệt
+### 7.1. Three Timestamps to Distinguish
 
-| Thời điểm | Mô tả | Dùng để làm gì |
+| Timestamp | Description | Used for |
 | --- | --- | --- |
-| **Event time** | Lúc nghiệp vụ xảy ra theo nguồn có thẩm quyền | Xác định cửa sổ báo cáo theo phút giao dịch |
-| **Ingestion time** | Lúc hệ thống dữ liệu nhận bản ghi | Đo độ trễ truyền nhận và giám sát nguồn |
-| **Processing time** | Lúc bộ xử lý tính toán bản ghi | Theo dõi vận hành và xử lý theo lịch máy |
+| **Event time** | When the business event occurred per the authoritative source | Assigning reporting windows by transaction minute |
+| **Ingestion time** | When the data platform received the record | Measuring transport latency and monitoring sources |
+| **Processing time** | When the processor computed the record | Operational monitoring and machine-scheduled execution |
 
-Với yêu cầu “tiền thu theo phút phát sinh”, **event time là thời gian để nhóm**. Bản ghi có `occurredAt=10:00:40Z` nhưng đến lúc 10:02:15Z vẫn thuộc cửa sổ `[10:00, 10:01)` nếu chính sách dữ liệu muộn cho phép.
+For “captures by occurrence minute”, **event time is the grouping timestamp**. A record with `occurredAt=10:00:40Z` arriving at `10:02:15Z` still belongs to `[10:00, 10:01)` if the late-data policy allows it.
 
-**Watermark** trong streaming là cơ chế ước lượng tiến triển thời gian sự kiện để điều khiển phát kết quả/đóng cửa sổ theo chính sách. Nó **không chứng minh chắc chắn mọi sự kiện cũ đã đến**. Hợp đồng cần quyết định: cho phép cập nhật cửa sổ cũ, cách ly sự kiện quá muộn hay xử lý lại bằng batch.
+A **watermark** in streaming estimates event-time progress to control window emission/closing per policy. It **does not strictly prove all older events have arrived**. The contract must decide whether to update old windows, quarantine overly late events, or recompute via batch.
 
-### 7.2. Event sourcing, CDC và snapshot
+### 7.2. Event Sourcing, CDC, and Snapshots
 
-Nguồn có thể cung cấp nhiều dạng dữ liệu, và mỗi dạng có cách diễn giải riêng:
+Sources provide data in different forms, each with distinct semantics:
 
-- **Event log:** chuỗi sự kiện nghiệp vụ đã xảy ra. Cần chỉ rõ sự kiện là thay đổi trạng thái, delta hay snapshot.
-- **CDC (Change Data Capture):** thay đổi của bảng dữ liệu, thường biểu diễn `insert/update/delete`. Một `update` có thể thay thế giá trị cũ; `delete` hoặc tombstone cần được xử lý theo ngữ nghĩa, không tự cộng vào báo cáo.
-- **Snapshot định kỳ:** trạng thái tại một thời điểm chốt. Hai snapshot liên tiếp có thể khác nhau dù không có event riêng được consumer nhìn thấy.
+- **Event log:** sequence of business events that occurred. Must clarify whether events are state transitions, deltas, or snapshots.
+- **CDC (Change Data Capture):** table row changes, typically `insert/update/delete`. An `update` may replace old values; `delete` or tombstone records must be handled semantically, not summed blindly into reports.
+- **Periodic snapshot:** state at a cutoff point. Two consecutive snapshots can differ even if no individual event was observed by the consumer.
 
-Đừng cộng toàn bộ bản ghi CDC `UPDATE` như thể chúng là khoản thu mới. Nếu đối tượng PAY-02 đổi từ 200000 sang 180000 VND, đây là **trạng thái mới thay thế trạng thái cũ**, nên kết quả cần giảm 20000 VND ở nhóm liên quan, không tăng thêm 180000 VND.
+Never sum all CDC `UPDATE` records as if each were a new payment. If PAY-02 updates from 200000 to 180000 VND, that is a **new state replacing an old state**, so the group total must decrease by 20000 VND rather than increase by 180000 VND.
 
-### 7.3. Join theo thời điểm hiệu lực
+### 7.3. Time-Effective Joins
 
-Giả sử tài khoản A được đổi nhóm khách hàng từ “Standard” sang “Premium” vào ngày D. Tính doanh thu lịch sử theo **nhóm tại thời điểm giao dịch** cần phiên bản khách hàng có hiệu lực ở event time, thường gọi là **temporal/as-of join**.
+Suppose account A moved from “Standard” to “Premium” customer segment on day D. Computing historical revenue by **segment at transaction time** requires the customer version effective at event time, commonly called a **temporal/as-of join**.
 
-Nếu nghiệp vụ muốn báo cáo “toàn bộ doanh thu lịch sử của khách hiện đang Premium”, join với **giá trị hiện hành** lại là đúng. Cả hai kiểu join có thể được triển khai hợp lệ, nhưng trả lời **hai câu hỏi khác nhau**. Vì thế hợp đồng phải nêu:
+If the business wants “all historical revenue of customers who are currently Premium”, joining against **current state** is right instead. Both join types can be implemented validly, yet they answer **two different questions**. Hence the contract must specify:
 
-- **Khóa join:** `accountId`, `orderId` hay composite key?
-- **Quan hệ:** một-một, một-nhiều, nhiều-một; xử lý trùng bên tham chiếu?
-- **Mốc hiệu lực:** current state, snapshot ngày chốt hay phiên bản tại event time?
-- **Thiếu dữ liệu tham chiếu:** chờ bổ sung, dùng `UNKNOWN` đã thỏa thuận hay cách ly?
-- **Nguồn chuẩn của thuộc tính join:** ví dụ Customer Service cho phân nhóm, Order Service cho loại hàng.
+- **Join key:** `accountId`, `orderId`, or composite key?
+- **Cardinality:** one-to-one, one-to-many, many-to-one; handling duplicates on the reference side?
+- **Effective time:** current state, cutoff-day snapshot, or version at event time?
+- **Missing reference:** wait for enrichment, map to an agreed `UNKNOWN`, or quarantine?
+- **Authoritative source of joined attributes:** e.g., Customer Service for segments, Order Service for product category.
 
-Một join một-nhiều ngoài ý muốn có thể **nhân đôi số tiền** dù nguồn giao dịch không trùng; cần kiểm tra cardinality trước và sau join.
+An unintended one-to-many join can **double monetary totals** even when transaction events have zero duplicates; verify cardinality before and after joining.
 
-## 8. Batch, micro-batch và streaming chia sẻ cùng hợp đồng
+## 8. Batch, Micro-Batch, and Streaming Share the Same Contract
 
-Một khi chốt được nguồn chuẩn và trách nhiệm, hợp đồng phải giữ ngữ nghĩa thống nhất qua ba kiểu thực thi.
+Once authoritative sources and responsibilities are locked in, the contract must preserve consistent semantics across all three execution styles.
 
-| Khía cạnh | Batch | Micro-batch | Streaming liên tục |
+| Aspect | Batch | Micro-batch | Continuous streaming |
 | --- | --- | --- | --- |
-| **Phạm vi đầu vào** | Snapshot hoặc tập bản ghi đến mốc chốt | Nhiều lô nhỏ từ nguồn đang tăng | Dòng sự kiện liên tục |
-| **Cách ghi nhận đã đọc** | Manifest, partition, job run, snapshot ID | Offset/batch ID và checkpoint | Offset/cursor, state và checkpoint |
-| **Quy tắc chuẩn hóa** | Theo version hợp đồng và dữ liệu lô | Áp dụng mỗi lô | Áp dụng mỗi sự kiện |
-| **Loại trùng/phiên bản** | Trên toàn phạm vi dữ liệu được chốt | Cần trạng thái qua các lô | Cần trạng thái bền vững theo khóa |
-| **Dữ liệu đến muộn** | Backfill/tái tính phân vùng | Cập nhật cửa sổ qua nhiều lô | Event-time windows, watermark, correction |
-| **Đầu ra có thể ghi lại** | Partition overwrite hoặc upsert xác định | Upsert/checkpoint nhất quán | Upsert/transaction hoặc idempotent sink |
-| **Đối soát** | Kiểm theo job/snapshot | Theo batch và theo kỳ nghiệp vụ | Theo cửa sổ, offset và kỳ nghiệp vụ |
+| **Input scope** | Snapshot or records up to cutoff | Small batches from a growing source | Continuous event stream |
+| **Progress tracking** | Manifest, partition, job run, snapshot ID | Offset/batch ID and checkpoint | Offset/cursor, state, and checkpoint |
+| **Normalization rules** | By contract version and batch data | Applied per micro-batch | Applied per event |
+| **Dedup/versioning** | Across the entire bounded dataset | Requires state across micro-batches | Requires durable keyed state |
+| **Late data** | Backfill/recompute partitions | Update windows across micro-batches | Event-time windows, watermarks, corrections |
+| **Idempotent output** | Partition overwrite or deterministic upsert | Consistent upsert/checkpoint | Upsert/transaction or idempotent sink |
+| **Reconciliation** | Verify per job/snapshot | Per micro-batch and business period | Per window, offset, and business period |
 
-Hợp đồng không nhất thiết bắt buộc cùng engine. Có thể dùng Java Collections/Stream API để mô phỏng hoặc xử lý batch nhỏ; hệ thống phân tán giúp mở rộng năng lực nhưng vẫn cần các quy tắc nghiệp vụ và chất lượng dữ liệu như trên.
+The contract does not necessarily mandate the same engine. Java Collections/Stream API can prototype or run small batches; distributed systems scale capacity while upholding the exact same business and data quality rules.
 
-### 8.1. Khả năng chạy lại và tính đúng một lần
+### 8.1. Replayability and Exactly-Once Semantics
 
-Nguồn cung cấp **at-least-once delivery** có thể gửi lại thông điệp sau khi consumer lỗi. Nếu sink ghi xong nhưng checkpoint chưa được commit, lô/sự kiện có thể được xử lý lại.
+Sources providing **at-least-once delivery** may redeliver messages after consumer failures. If the sink commits writes before the checkpoint commits, the batch/events may be reprocessed.
 
-Để kết quả cuối cùng không đổi khi replay, một thiết kế có thể dùng:
+To ensure final results remain unchanged on replay, a design may combine:
 
-1. **Khóa nhận diện ổn định** cho bản ghi hoặc trạng thái nghiệp vụ.
-2. **State/checkpoint nhất quán**, lưu phiên bản cuối đã áp dụng theo khóa.
-3. **Upsert phiên bản** vào bảng đích hoặc transaction có phạm vi phù hợp với nguồn, state và sink.
-4. **Backfill có phiên bản và ranh giới rõ ràng**, cho phép tính lại mà không cộng hai lần.
+1. **Stable identity keys** for records or business state.
+2. **Consistent state/checkpoints**, tracking the latest applied version per key.
+3. **Versioned upserts** to target tables or transactions spanning source, state, and sink appropriately.
+4. **Versioned and bounded backfills**, enabling recomputation without double counting.
 
-“Exactly once” phải được kiểm tra **end-to-end**. Engine đảm bảo exactly-once cho trạng thái nội bộ vẫn không tự động khiến mọi hệ thống API ngoài cũng hỗ trợ exactly-once. Nếu sink chỉ hỗ trợ lệnh cộng dồn không idempotent, cần thêm một lớp bảo vệ hoặc thay cách ghi.
+“Exactly once” must be verified **end-to-end**. An engine guaranteeing exactly-once for internal state does not automatically make external APIs support exactly-once. If a sink only provides non-idempotent increment calls, add a protective layer or change the write pattern.
 
-## 9. Truy vết nguồn gốc, độ tin cậy và thay đổi hợp đồng
+## 9. Lineage, Trustworthiness, and Contract Evolution
 
-### 9.1. Lineage và metadata tối thiểu
+### 9.1. Minimum Lineage and Metadata
 
-Một kết quả tổng hợp không nên chỉ có `accountId` và `sum`. Tùy yêu cầu lưu trữ, nên có metadata hoặc liên kết truy vết:
+An aggregated result should not contain only `accountId` and `sum`. Depending on storage requirements, include lineage metadata or trace links:
 
 - `contractVersion`, `sourceSystem`, `sourceDataset`, `schemaVersion`.
-- `sourceEventId` hoặc manifest/offset phạm vi đọc; `paymentId`, `revision` khi phù hợp.
+- `sourceEventId` or read manifest/offset range; `paymentId`, `revision` where appropriate.
 - `jobRunId` / `checkpointId` / `batchId`.
 - `eventTimeRange`, `ingestedAt`, `processedAt`, `publishedAt`.
-- `outputRevision`, trạng thái kết quả (tạm thời/đã chốt/đã hiệu chỉnh).
-- Bằng chứng kiểm định: số đầu vào, số lỗi, số trùng, số điều chỉnh, tổng tiền đối soát.
+- `outputRevision`, result status (provisional/final/revised).
+- Verification evidence: input count, error count, duplicate count, adjustment count, reconciliation totals.
 
-Không nhất thiết sao chép danh sách mọi `eventId` vào từng dòng tổng hợp vì có thể quá lớn. Thay vào đó, có thể lưu **manifest, partition, offsets, run ID và chỉ mục truy vết** đủ để tái dựng nguồn đã đóng góp.
+You do not need to copy every `eventId` into every summary row, which can blow up storage. Instead, persist **manifests, partitions, offsets, run IDs, and trace indices** sufficient to reconstruct contributing inputs.
 
-Đối với dữ liệu cá nhân hoặc tài chính nhạy cảm, cần giới hạn quyền truy cập, thời gian lưu, mức chi tiết trong log và xử lý xóa/ẩn danh phù hợp với chính sách hiện hành. **Khả năng truy vết không đồng nghĩa với việc log toàn bộ payload nhạy cảm**.
+For personal or sensitive financial data, restrict access permissions, retention windows, and log verbosity, and support deletion/anonymization per active policies. **Lineage does not mean logging full sensitive payloads**.
 
-### 9.2. Thay đổi hợp đồng: phiên bản và tương thích
+### 9.2. Contract Evolution: Versioning and Compatibility
 
-| Thay đổi từ producer | Khả năng tương thích | Việc cần làm |
+| Producer change | Compatibility | Required action |
 | --- | --- | --- |
-| Thêm trường tùy chọn có default rõ ràng | Thường có thể tương thích | Xác nhận parser cũ vẫn hoạt động; cập nhật tài liệu |
-| Đổi tên/xóa trường đang bắt buộc | Có thể phá vỡ consumer | Version mới, kế hoạch chuyển đổi hoặc giai đoạn hỗ trợ song song |
-| Đổi đơn vị từ VND sang nghìn VND | Thay đổi ngữ nghĩa nguy hiểm dù kiểu không đổi | Bắt buộc sửa hợp đồng, kiểm tra và chuyển đổi có kiểm soát |
-| Đổi `eventTime` từ UTC sang giờ địa phương | Nguy cơ lệch cửa sổ | Version/luật timezone và kiểm thử ngày chuyển múi giờ |
-| Đổi sự kiện snapshot thành delta | Nguy cơ cộng trùng hoặc thiếu | Phân biệt loại event, cập nhật logic trạng thái và backfill |
-| Thêm trạng thái hoàn/hủy | Ảnh hưởng công thức KPI | Phê duyệt định nghĩa mới, bổ sung xử lý và đối soát |
+| Add optional field with clear default | Usually compatible | Confirm old parsers still work; update docs |
+| Rename/remove required field | Breaking for consumers | New version, migration plan, or parallel support window |
+| Change unit from VND to thousand VND | Dangerous semantic break despite unchanged type | Mandatory contract update, checks, and controlled conversion |
+| Change `eventTime` from UTC to local time | Risk of shifted windows | Version/timezone rules and DST/offset boundary tests |
+| Change snapshot events to deltas | Risk of double counting or undercounting | Distinguish event types, update state logic, and backfill |
+| Add refund/cancel status | Affects KPI formula | Approve new definition, implement handling, and reconcile |
 
-Thay đổi **tên hay kiểu** có thể phát hiện bằng schema registry; thay đổi **ý nghĩa** thường cần người sở hữu nghiệp vụ ký xác nhận. Contract test nên kiểm tra cả trường hợp đúng, sai, trùng, đến muộn, phiên bản không theo thứ tự và nguồn thay đổi bất thường.
+Changes in **names or types** can be caught by a schema registry; changes in **meaning** generally require business owner sign-off. Contract tests should cover valid, invalid, duplicate, late, out-of-order revision, and anomalous source behaviors.
 
-### 9.3. Các tín hiệu vận hành cần đo
+### 9.3. Operational Signals to Measure
 
-Định nghĩa “chất lượng tốt” phải được biến thành phép đo. Ví dụ:
+Turn “good quality” into concrete metrics. Examples:
 
-| Chỉ số | Mục đích |
+| Metric | Purpose |
 | --- | --- |
-| Số bản ghi nhận/đọc thành công | Biết phạm vi thực xử lý |
-| Tỷ lệ sai schema/trường bắt buộc | Phát hiện producer thay đổi hoặc dữ liệu hỏng |
-| Số delivery duplicate và version conflict | Phân biệt retry với lỗi nguồn |
-| Source lag, processing lag, output freshness | Phát hiện dữ liệu cũ hoặc backlog |
-| Sự kiện muộn/quá muộn, số cửa sổ bị chỉnh sửa | Đánh giá chính sách thời gian |
-| Sai lệch đối soát theo kỳ và nguồn | Phát hiện lỗi logic hoặc mất dữ liệu |
-| Số lỗi retry, DLQ, backfill đang chờ | Theo dõi nợ xử lý và khôi phục |
-| Dung lượng state, checkpoint duration, sink errors | Theo dõi năng lực và độ bền pipeline |
+| Records received/read successfully | Tracks actual processed volume |
+| Schema/required-field failure rate | Detects producer drift or corrupted payloads |
+| Delivery duplicates and version conflicts | Separates retries from source anomalies |
+| Source lag, processing lag, output freshness | Detects stale data or backlogs |
+| Late/too-late events, revised window counts | Evaluates time-window policies |
+| Periodic reconciliation discrepancies vs. source | Catches logic bugs or lost data |
+| Retry errors, DLQ counts, pending backfills | Tracks remediation debt and recovery |
+| State size, checkpoint duration, sink errors | Monitors pipeline capacity and durability |
 
-Không đặt ngưỡng cảnh báo kiểu “lag 5 phút là lỗi” nếu nghiệp vụ và độ trễ nguồn chưa thống nhất; ngưỡng phải dựa trên **SLO và đặc điểm thực tế của nguồn**.
+Do not hardcode alerts like “5-minute lag is an error” without aligning on business needs and source latency characteristics; thresholds must reflect **SLOs and actual source behavior**.
 
-## 10. Checklist nghiệm thu hợp đồng
+## 10. Contract Acceptance Checklist
 
-Trước khi công bố kết quả pipeline, hãy xác nhận các câu sau bằng bằng chứng:
+Before releasing pipeline outputs, verify each question with concrete evidence:
 
-| Câu hỏi | Bằng chứng chấp nhận |
+| Question | Acceptance evidence |
 | --- | --- |
-| Dữ liệu nguồn chuẩn đã được xác nhận theo từng trường chưa? | Bảng authority, chủ dữ liệu và chủ nghiệp vụ phê duyệt |
-| Schema, đơn vị, thời gian, khóa, nullability rõ ràng chưa? | Contract version, mẫu hợp lệ/sai và test parser |
-| Có phân biệt retry với bản cập nhật chính đáng chưa? | Test trùng `eventId`; nhiều `revision`; xung đột cùng version |
-| Join có làm nhân số tiền hoặc gắn sai lịch sử không? | Test cardinality, missing key và as-of join |
-| Pipeline phản ứng ra sao khi record lỗi hoặc nguồn gián đoạn? | Quarantine, retry giới hạn, cảnh báo và quy trình khôi phục |
-| Kết quả có ổn định khi restart/replay/backfill không? | Test ghi rồi lỗi trước checkpoint; chạy lại cùng snapshot |
-| Dữ liệu đến muộn ảnh hưởng output như thế nào? | Test cửa sổ event time, quá muộn và output correction |
-| Có thể truy ngược một dòng tổng hợp về nguồn không? | Run ID, offsets/manifest, source ID và contract version |
-| KPI có đối soát được với nguồn chuẩn không? | Tổng theo kỳ, số bản ghi hợp lệ, độ lệch và biên bản xử lý |
-| Ai giải quyết dữ liệu mâu thuẫn và phê duyệt đổi nghĩa? | Owner và kênh escalation được ghi trong hợp đồng |
+| Is the authoritative source confirmed per field? | Authority table signed off by data and business owners |
+| Are schema, units, time, keys, and nullability explicit? | Contract version, valid/invalid samples, parser tests |
+| Are retries distinguished from valid updates? | Tests for duplicate `eventId`, multiple `revision`s, same-version conflicts |
+| Can joins multiply amounts or misalign history? | Cardinality, missing-key, and as-of join tests |
+| How does the pipeline react to bad records or source outages? | Quarantine, bounded retries, alerts, and recovery runbooks |
+| Are results stable across restarts, replays, and backfills? | Crash-after-sink-before-checkpoint tests; snapshot reruns |
+| How does late data affect outputs? | Event-time window, too-late, and output-correction tests |
+| Can an aggregate row be traced back to sources? | Run ID, offsets/manifest, source ID, and contract version |
+| Does the KPI reconcile against the authoritative source? | Period totals, valid counts, variance, and reconciliation sign-off |
+| Who resolves conflicting data and approves semantic changes? | Named owners and escalation paths documented in the contract |
 
-Ví dụ các bài kiểm tra cụ thể cho bộ dữ liệu ở mục 4:
+Concrete test cases for the dataset in Section 4:
 
 ~~~text
 Input: PAY-01 rev1 = 100000
        PAY-02 rev1 = 200000
-       PAY-02 rev1 gửi lại = 200000
+       PAY-02 rev1 redelivery = 200000
        PAY-02 rev2 = 180000
        PAY-03 rev1 = 50000
 
@@ -524,35 +524,35 @@ Expected:
   Sum = 330000 VND
 
 Additional checks:
-  - PAY-02 rev2 đến trước rev1 -> vẫn chọn rev2.
-  - PAY-02 rev2 cùng version nhưng khác amount -> báo conflict.
-  - Sai currency hoặc thiếu paymentId -> quarantine.
-  - Replay toàn bộ tập -> kết quả cuối không thay đổi.
-  - Join nhân đôi account -> phát hiện, không nhân đôi amount.
+  - PAY-02 rev2 arrives before rev1 -> rev2 still selected.
+  - PAY-02 rev2 same revision but different amount -> conflict flagged.
+  - Wrong currency or missing paymentId -> quarantined.
+  - Replay entire batch -> final output unchanged.
+  - Join multiplying account rows -> detected, amount not doubled.
 ~~~
 
-## 11. Tự kiểm tra
+## 11. Self-Check
 
-**Câu 1.** Order Service ghi giá trị đơn là 500000 VND, Payment Ledger ghi mới thu 300000 VND. Nếu yêu cầu là “tiền đã thu”, pipeline nên dùng nguồn nào và vì sao?
+**Question 1.** Order Service records an order value of 500000 VND, while Payment Ledger records only 300000 VND captured. If the requirement is “captured payments”, which source should the pipeline use and why?
 
-**Gợi ý đáp án:** Theo hợp đồng giả định, Payment Ledger có thẩm quyền với khoản thu đã xác nhận. Giá trị đơn là dữ kiện khác; cần giữ cả hai để giải thích hoặc đối soát, không thay thế một giá trị bằng giá trị còn lại.
+**Suggested answer:** Under the illustrative contract, Payment Ledger has authority over confirmed captures. Order value is a different fact; retain both for explanation or reconciliation rather than substituting one for the other.
 
-**Câu 2.** Một record CDC của PAY-02 đổi số tiền từ 200000 thành 180000. Có nên cộng thêm 180000 vào báo cáo không?
+**Question 2.** A CDC record for PAY-02 changes the amount from 200000 to 180000. Should 180000 be added to the report?
 
-**Gợi ý đáp án:** Không, nếu CDC mô tả **trạng thái thay thế**. Cần rút/điều chỉnh 200000 cũ và áp dụng 180000 mới; chỉ cộng delta khi hợp đồng nói rõ sự kiện là delta.
+**Suggested answer:** No, if CDC represents **replacement state**. Retract/adjust the previous 200000 and apply the new 180000; only add as a delta when the contract explicitly specifies delta events.
 
-**Câu 3.** Hai event có cùng `paymentId` nhưng khác `revision` có nhất thiết là trùng cần loại bỏ không?
+**Question 3.** Are two events with the same `paymentId` but different `revision`s necessarily duplicates to drop?
 
-**Gợi ý đáp án:** Không. Có thể là các phiên bản hợp lệ của cùng khoản thanh toán. Khóa loại trùng theo lần giao (`eventId`) khác với khóa bản ghi nghiệp vụ và phiên bản.
+**Suggested answer:** No. They may be legitimate revisions of the same payment. The delivery deduplication key (`eventId`) differs from the business entity key and revision.
 
-**Câu 4.** Dịch vụ báo cáo cần phân nhóm khách hàng theo trạng thái **tại ngày giao dịch**. Join với bảng customer hiện hành đã đủ chưa?
+**Question 4.** A report needs to group customers by their status **on the transaction date**. Is joining with the current customer table sufficient?
 
-**Gợi ý đáp án:** Chưa. Cần lịch sử phiên bản hoặc snapshot tại thời điểm hiệu lực phù hợp để thực hiện temporal/as-of join.
+**Suggested answer:** No. You need historical versions or snapshots at the relevant effective time to perform a temporal/as-of join.
 
-**Câu 5.** Batch và streaming đọc cùng một nguồn đã chuẩn hóa nhưng đưa ra tổng khác nhau. Bắt đầu điều tra từ đâu?
+**Question 5.** Batch and streaming pipelines read the same normalized source yet produce different totals. Where should you start investigating?
 
-**Gợi ý đáp án:** So sánh định nghĩa metric, snapshot/offset phạm vi đọc, phiên bản hợp đồng, khóa dedup, lịch sử revision, event time và chính sách late event, quy tắc join, thời điểm chốt/correction, sau đó đối soát từng cấp với nguồn có thẩm quyền.
+**Suggested answer:** Compare metric definitions, read snapshot/offset scopes, contract versions, deduplication keys, revision histories, event time and late-event policies, join rules, cutoff/correction timestamps, and reconcile layer by layer against the authoritative source.
 
 ---
 
-**Ghi nhớ:** Trước khi chuẩn hóa, lọc, biến đổi, join hay tổng hợp, phải xác định **nguồn có thẩm quyền cho từng dữ kiện, ngữ nghĩa và phiên bản của dữ liệu, cùng trách nhiệm của từng bước**. Một pipeline có thể chạy rất nhanh, phân tán và không phát sinh lỗi kỹ thuật nhưng vẫn tính sai nếu đọc nhầm nguồn, hiểu sai sự kiện hoặc không có hợp đồng để đối soát.
+**Key Takeaway:** Before normalizing, filtering, transforming, joining, or aggregating, you must establish **the authoritative source for each fact, the semantics and versioning of the data, and the responsibilities of every stage**. A pipeline can run fast, scale across machines, and throw zero technical errors yet still compute wrong numbers if it reads the wrong source, misinterprets events, or lacks a contract to reconcile against.

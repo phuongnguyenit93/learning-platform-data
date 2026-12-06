@@ -1,125 +1,125 @@
-# Cập nhật sổ tay vận hành, chủ sở hữu và quy trình bàn giao ứng dụng
+# Updating Operational Runbooks, Ownership, and Application Handover Processes
 
-Trong chương **Bảo trì và nâng cấp** thuộc module **DEVOPS_DOCKER_COMPOSE**, biết viết `compose.yaml` và chạy `docker compose up -d` mới là một nửa công việc. Phần còn lại là **duy trì khả năng vận hành khi người triển khai ban đầu không có mặt**: người trực ca biết mình đang phụ trách dịch vụ nào, dùng đúng Docker host/context và project nào, chẩn đoán từ healthcheck/log ở đâu, bảo vệ volume và secrets thế nào, khi nào cần gọi chủ sở hữu khác, và làm sao chuyển giao quyền quyết định sau một lần nâng cấp.
+In the **Maintenance and Upgrades** chapter of module **DEVOPS_DOCKER_COMPOSE**, knowing how to write `compose.yaml` and run `docker compose up -d` is only half the job. The other half is **sustaining operability when the original deployer is unavailable**: the on-call engineer knows which services they own, targets the exact right Docker host/context and project, diagnoses via healthchecks/logs, protects volumes and secrets, knows when to page other owners, and transfers decision authority cleanly after an upgrade.
 
-Một sổ tay vận hành (*operational runbook*) không nên chỉ là danh sách lệnh Docker không có ngữ cảnh. Nó là **giao diện giữa hệ thống kỹ thuật và con người**: nêu phạm vi, quyền hạn, quy trình kiểm tra, bằng chứng cần ghi lại và những điểm phải dừng để xin quyết định. Một quy trình bàn giao (*handover*) tốt cũng không kết thúc ở việc gửi đường dẫn tài liệu. Người nhận phải **xác minh được quy trình trên một môi trường được phép**, hiểu rủi ro dữ liệu và chấp nhận trách nhiệm thông qua một tiêu chí nghiệm thu rõ ràng.
+An operational runbook should never be a bare list of Docker commands stripped of context. It is the **interface between technical systems and people**: specifying scope, authority, verification steps, required evidence, and hard stop points requiring escalation. Nor does a solid handover end by sending a documentation link. Recipients must **verify procedures on an authorized environment**, understand data risks, and accept ownership through explicit acceptance criteria.
 
-Bài này hướng dẫn cách quản lý **sổ tay có phiên bản, chủ sở hữu chính/dự phòng, ma trận trách nhiệm, kênh trực ca, escalation, thay đổi/rollback, backup/restore và biên bản bàn giao**. Lab sử dụng Python HTTP + Redis AOF với service, network, volume, file-backed secret, healthcheck và one-shot smoke test. Đường baseline chạy trên một Docker Engine hỗ trợ Linux containers; các bước dừng dependency chỉ được làm **trên dữ liệu lab**.
+This lesson explains managing **versioned runbooks, primary/backup owners, responsibility matrices, on-call channels, escalation, changes/rollbacks, backups/restores, and handover records**. The lab uses Python HTTP + Redis AOF with services, networks, volumes, file-backed secrets, healthchecks, and a one-shot smoke test. Baseline steps run on a Docker Engine supporting Linux containers; dependency stop drills run strictly **against lab data**.
 
-> **Giới hạn:** Ví dụ tên đội, vai trò, thời gian và mã phiên bản trong bài chỉ để minh họa; không đại diện cho người thật hoặc quy định nội bộ của một công ty. Hãy điền người/kênh/địa chỉ tài liệu bằng **nguồn chính thức của tổ chức**, không công bố số điện thoại cá nhân, token, mật khẩu hay đường dẫn vault nhạy cảm trong runbook được chia sẻ rộng.
+> **Scope note:** Team names, roles, timings, and version codes in this lesson are illustrative only and represent no real people or internal company policies. Fill real contacts, channels, and document URLs from **your organization's official directories**, and never publish personal phone numbers, tokens, passwords, or sensitive vault paths in broadly shared runbooks.
 
-## 1. Mục tiêu của một sổ tay vận hành tốt
+## 1. Objectives of a Strong Operational Runbook
 
-Một người vận hành được phân quyền nhưng chưa từng viết Compose file phải có thể trả lời:
+An authorized operator who did not author the Compose file must be able to answer:
 
-1. **Tôi đang vận hành cái gì?** Chức năng nghiệp vụ, SLA/SLO liên quan, service nào là điểm vào, service nào giữ trạng thái, dependency nội bộ và bên ngoài.
-2. **Hệ thống ở đâu?** Docker context, host/Engine, Compose project, Git repository, file base/override, môi trường và image digest được phát hành.
-3. **Tình trạng tốt là gì?** Endpoints health/readiness, tình trạng container, Redis/PostgreSQL connection, queue lag, error rate, latency và phép smoke test nghiệp vụ.
-4. **Nếu lỗi, tôi được làm gì?** Lệnh chẩn đoán ít tác động; trình tự khoanh vùng; ngưỡng escalation; điều **không được tự ý thực hiện**.
-5. **Nếu phải thay đổi, quy trình là gì?** Cửa sổ bảo trì, preflight, quyền phê duyệt, backup, test, khả năng gián đoạn, rollback và truyền thông.
-6. **Dữ liệu được bảo vệ thế nào?** Named volume, backup ID, RTO/RPO, kiểm tra restore, migration compatibility, secret references.
-7. **Ai chịu trách nhiệm quyết định?** Owner chính, người thay thế, trực ca, DB/platform/security owner, người có quyền approve, người được thông báo.
-8. **Làm sao biết tài liệu còn đúng?** Phiên bản, ngày review, người xác thực, bằng chứng lần diễn tập cuối và cơ chế cập nhật sau thay đổi/sự cố.
+1. **What am I operating?** Business purpose, relevant SLAs/SLOs, entrypoint services, stateful services, and internal/external dependencies.
+2. **Where does it live?** Docker context, host/Engine, Compose project, Git repository, base/override files, environment, and released image digests.
+3. **What does healthy look like?** Health/readiness endpoints, container state, Redis/PostgreSQL connectivity, queue lag, error rates, latency, and business smoke checks.
+4. **If it breaks, what may I do?** Low-impact diagnostic commands, isolation steps, escalation thresholds, and what I **must never do unilaterally**.
+5. **If it must change, what is the process?** Maintenance windows, preflight, approvals, backups, testing, disruption expectations, rollback, and communication.
+6. **How is data protected?** Named volumes, backup IDs, RTO/RPO, restore tests, migration compatibility, secret references.
+7. **Who makes decisions?** Primary owner, backup owner, on-call, DB/platform/security owners, change approvers, and stakeholders to inform.
+8. **How do I know the docs are current?** Version, review date, verifier, latest drill evidence, and update triggers post-change/post-incident.
 
-**“Có wiki” chưa đủ.** Tài liệu có thể đã hết hạn nếu Compose project được đổi tên, port mapping được tách sang override, image registry di chuyển, quyền secret manager thay đổi, người trực ca nghỉ việc hoặc schema migration làm rollback cũ không còn dùng được.
+**"We have a wiki" is not enough.** Documentation goes stale the moment a Compose project renames, port mappings move to an override, registries migrate, secret manager permissions shift, an on-call leaves, or a schema migration invalidates an old rollback.
 
-### Ba tài sản nên quản lý cùng nhau
+### Three Assets to Manage Together
 
-| Tài sản | Nội dung | Đối tượng sử dụng |
+| Asset | Contents | Primary Audience |
 |---|---|---|
-| **Service card / inventory** | Mô tả ứng dụng, môi trường, owner role, kênh trực ca, RTO/RPO, repository, Docker host/context, đường dẫn runbook. | On-call, SRE/platform, quản lý thay đổi. |
-| **Operational runbook** | Lệnh và điều kiện sử dụng, kiểm tra baseline, sự cố, deploy, rollback, backup/restore, cảnh báo không an toàn. | Người trực tiếp thao tác theo quyền. |
-| **Handover record** | Ai chuyển/nhận, phạm vi, thay đổi đang mở, access checklist, kết quả diễn tập, rủi ro còn lại, ngày/phiên bản nghiệm thu. | Owner cũ/mới, người phê duyệt, audit. |
+| **Service card / inventory** | App summary, environment, owner roles, on-call channel, RTO/RPO, repository, Docker host/context, runbook link. | On-call, SRE/platform, change management. |
+| **Operational runbook** | Commands and preconditions, baseline checks, incident triage, deploy, rollback, backup/restore, unsafe-action warnings. | Operators acting within granted permissions. |
+| **Handover record** | Giver/receiver, scope, open changes, access checklist, drill results, residual risks, acceptance date/revision. | Outgoing/incoming owners, approvers, audits. |
 
-Có thể lưu phần **không nhạy cảm** trong repository cùng Compose files và liên kết tới hệ thống ticket/CMDB/on-call roster. Không sao chép toàn bộ bí mật hoặc thông tin liên hệ riêng tư vào nhiều bản runbook không kiểm soát.
+Store **non-sensitive** portions in the repository alongside Compose files, linking to official ticketing/CMDB/on-call rosters. Never duplicate secrets or private contact details across uncontrolled runbook copies.
 
-## 2. Owner không chỉ là người đã tạo container
+## 2. Owners Are Not Just Whoever Created the Container
 
-Một Compose project có thể có các vai trò chủ sở hữu khác nhau:
+A Compose project involves distinct ownership roles:
 
-| Vai trò | Trách nhiệm tiêu biểu | Không nên mặc định đồng nhất với |
+| Role | Typical Responsibilities | Should Not Automatically Be Equated With |
 |---|---|---|
-| **Service owner (accountable)** | Tính đúng nghiệp vụ, mức độ chấp nhận rủi ro, SLO/SLA, quyết định release/rollback và thứ tự ưu tiên. | Người chạy `docker compose up` lần gần nhất. |
-| **Technical owner / maintainer** | Sửa app, review image/Compose config, integration tests, schema compatibility, release notes. | Chủ tài khoản root của Docker host. |
-| **Platform/host owner** | Docker Engine, OS patches, disk/cgroup/network, registry access, host backups, bảo vệ daemon và runbook host. | Người sở hữu logic của app. |
-| **Data owner / DBA** | Backup/restore database, migration, retention, data access, RPO và kiểm tra tính nhất quán. | Người đang trực app lúc 2 giờ sáng. |
-| **Security/IAM owner** | Secret management, cấp/thu hồi quyền, incident security, chứng chỉ và audit. | Người biết mật khẩu production. |
-| **On-call primary/secondary** | Tiếp nhận alert, triage, khôi phục trong runbook, escalation và bàn giao ca. | Người có quyền thay đổi schema hoặc phá dữ liệu. |
-| **Incident commander/change approver** | Điều phối liên nhóm, chấp thuận hành động rủi ro, truyền thông và quyết định đóng sự cố. | Người có shell mở sẵn trên host. |
+| **Service owner (accountable)** | Business correctness, risk tolerance, SLO/SLA, release/rollback decisions, prioritization. | Whoever ran `docker compose up` most recently. |
+| **Technical owner / maintainer** | Code changes, image/Compose config reviews, integration tests, schema compatibility, release notes. | Root user on the Docker host. |
+| **Platform/host owner** | Docker Engine, OS patches, disk/cgroup/network, registry access, host backups, daemon security, host runbooks. | Owner of application business logic. |
+| **Data owner / DBA** | Database backup/restore, migrations, retention, data access, RPO, consistency checks. | Whoever happens to be on-call for the app at 2 a.m. |
+| **Security/IAM owner** | Secret management, access grant/revocation, security incidents, certificates, audits. | Anyone who knows a production password. |
+| **On-call primary/secondary** | Alert intake, triage, runbook-bounded recovery, escalation, shift handoff. | Authorized to alter schemas or delete data. |
+| **Incident commander / change approver** | Cross-team coordination, approving risky actions, communications, closing incidents. | Anyone with an open root shell on the host. |
 
-Có thể một nhóm nhỏ kiêm nhiều vai trò, nhưng **trách nhiệm và quyền thực thi phải được ghi rõ**. Người on-call không nên phải đoán ai được quyền chạy `down --volumes`, restore database hay rotate encryption key. Mỗi quy trình rủi ro cao cần **đầu mối có thẩm quyền** và phương án thay thế.
+Small teams may wear multiple hats, yet **responsibilities and execution authority must be explicit**. On-call engineers should never guess who may run `down --volumes`, restore a database, or rotate encryption keys. Every high-risk action needs an **accountable authority** and a backup contact.
 
-### Ma trận RACI tham khảo
+### Reference RACI Matrix
 
-`R` = Responsible (thực hiện), `A` = Accountable (chịu trách nhiệm cuối), `C` = Consulted (cần tham vấn), `I` = Informed (được thông báo).
+`R` = Responsible (executes), `A` = Accountable (final sign-off), `C` = Consulted, `I` = Informed.
 
-| Hoạt động | Service owner | Platform/host | Data owner | Security/IAM | On-call |
+| Activity | Service owner | Platform/host | Data owner | Security/IAM | On-call |
 |---|---|---|---|---|---|
-| Phê duyệt release ứng dụng | **A** | C | C khi đụng schema | C khi tăng rủi ro | R trong cửa sổ đã phê duyệt |
-| Sửa Engine, disk, network host | I | **A/R** | C khi đụng storage | C khi thay quyền | R cho bước triage được phép |
-| Backup/restore dữ liệu | C | R cho storage nếu cần | **A/R** | C nếu dữ liệu nhạy cảm | I hoặc R theo runbook |
-| Rotate secret production | C | C | C nếu DB credential | **A/R** | I và xác nhận smoke |
-| Tiếp nhận và điều phối alert | A về tác động nghiệp vụ | C | C khi DB lỗi | C khi security incident | **R** cho triage |
-| Review runbook và nghiệm thu bàn giao | **A** | R/C phần host | R/C phần data | R/C phần quyền | **R** diễn tập |
+| Approve application release | **A** | C | C if touching schema | C if risk increases | R within approved window |
+| Fix Engine, disk, host network | I | **A/R** | C if touching storage | C if altering permissions | R for permitted triage |
+| Data backup/restore | C | R for storage if needed | **A/R** | C if data sensitive | I or R per runbook |
+| Rotate production secret | C | C | C if DB credential | **A/R** | I and verify smoke |
+| Handle and coordinate alerts | A for business impact | C | C on DB error | C on security incident | **R** for triage |
+| Review runbook and accept handover | **A** | R/C for host | R/C for data | R/C for access | **R** for drills |
 
-Đây là **mẫu để thảo luận**, không phải sơ đồ phân quyền tự áp dụng cho mọi tổ chức. Một dòng công việc nên có **đầu mối A rõ ràng**, đặc biệt khi hành động có thể làm mất dữ liệu hoặc gián đoạn dịch vụ. Ghi quyết định thật ở hệ thống quản trị chính thức, không chỉ trong một bảng Markdown sao chép nhiều nơi.
+This is a **discussion template**, not a one-size-fits-all permissions scheme. Every row needs **one clear A owner**, especially where data loss or service outage is possible. Record real decisions in official governance systems rather than copying Markdown tables across places.
 
-## 3. Cấu trúc một runbook có thể kiểm tra được
+## 3. Structure of an Auditable Runbook
 
-Thay vì một trang dài toàn kinh nghiệm cá nhân, tổ chức tài liệu theo các phần ổn định:
+Instead of a long prose dump of personal tips, structure docs into stable sections:
 
-1. **Header quản trị tài liệu:** mã/tên runbook, ứng dụng, môi trường, revision, ngày review, owner role, reviewer, trạng thái hiệu lực.
-2. **Service inventory và sơ đồ phụ thuộc:** entrypoint, service, database/cache/queue, external APIs, network, ports, volumes, secrets.
-3. **Danh tính triển khai:** Docker context/host, project name, working directory, source commit, image digest, tập cờ `-f`, `--env-file`, `--profile`.
-4. **Access policy:** ai được đọc log, ai được exec, ai có quyền deploy/restore, kênh cấp quyền tạm thời và audit.
-5. **Healthy baseline:** lệnh `ps`/`logs`/`port`, healthcheck, readiness, số liệu SLO, smoke tests, ngưỡng chấp nhận.
-6. **Triage theo triệu chứng:** app down, dependency unhealthy, OOM, disk full, port conflict, secrets/registry failure.
-7. **Standard operations:** xem status, đọc log, khởi chạy/sửa config, restart có kiểm soát, quản lý profiles, cleanup.
-8. **Release/rollback:** preflight, backup, maintenance window, cấu hình/app version, health/smoke gates, dữ liệu tương thích.
-9. **Backup/restore:** loại dữ liệu, backup ID/khả năng truy xuất, thời điểm, RPO/RTO, quyền restore, kiểm thử.
-10. **Escalation và communication:** severities, kênh trực, thời hạn phản hồi theo policy, người phê duyệt, update sau sự cố.
-11. **Change history, known issues và review cadence:** thay đổi gần nhất, rủi ro chưa đóng, drift, bản runbook đã diễn tập.
+1. **Document control header:** runbook ID/title, application, environment, revision, review date, owner role, reviewer, validity status.
+2. **Service inventory and dependency map:** entrypoints, services, databases/caches/queues, external APIs, networks, ports, volumes, secrets.
+3. **Deployment identity:** Docker context/host, project name, working directory, source commit, image digests, exact `-f`, `--env-file`, `--profile` flags.
+4. **Access policy:** who reads logs, who can `exec`, who deploys/restores, temporary elevation channel, and auditing.
+5. **Healthy baseline:** `ps`/`logs`/`port` commands, healthchecks, readiness, SLO metrics, smoke tests, acceptance thresholds.
+6. **Symptom-based triage:** app down, dependency unhealthy, OOM, disk full, port conflicts, secret/registry failures.
+7. **Standard operations:** status checks, log inspection, starting/config updates, controlled restarts, profile runs, cleanup.
+8. **Release/rollback:** preflight, backups, maintenance window, config/app versions, health/smoke gates, data compatibility.
+9. **Backup/restore:** data types, backup ID/retrieval path, point-in-time, RPO/RTO, restore authority, test verification.
+10. **Escalation and communication:** severities, on-call channels, policy response SLAs, approvers, post-incident updates.
+11. **Change history, known issues, and review cadence:** recent changes, open risks, drift notes, last rehearsed revision.
 
-### Một dòng lệnh cần đi cùng điều kiện và xác nhận
+### Every Command Needs Preconditions and Verification
 
-Không đủ nếu viết:
+Writing only:
 
 ```bash
 docker compose down
 ```
 
-Một đoạn runbook tốt phải nêu:
+is insufficient. A solid runbook entry states:
 
-- **Khi nào được dùng:** project cần tháo trong cửa sổ có phê duyệt; không đang phục vụ traffic hoặc job chưa checkpoint.
-- **Phạm vi chính xác:** context, project name, bộ `-f`, `--env-file` và profile áp dụng.
-- **Dữ liệu nào bị tác động:** `down` thông thường giữ named volume, nhưng container và network bị tháo; external dependencies vẫn là bài toán khác.
-- **Điều cấm:** không thêm `--volumes`, không xóa volume hoặc chạy `docker system prune` theo phản xạ.
-- **Bằng chứng sau lệnh:** `ps --all`, health/monitoring, trạng thái upstream và bản ghi ticket.
-- **Điểm gọi người có thẩm quyền:** nếu phát hiện sai context, dữ liệu chưa backup, gateway còn nhận traffic hoặc số liệu không đạt.
+- **When to use:** project scheduled for teardown within an approved window; serving no active traffic or un-checkpointed jobs.
+- **Exact scope:** context, project name, `-f` set, `--env-file`, and active profiles.
+- **Data impact:** standard `down` keeps named volumes while tearing down containers and networks; external dependencies remain separate.
+- **Prohibitions:** never pass `--volumes`, delete volumes, or run `docker system prune` reflexively.
+- **Post-command evidence:** `ps --all`, health/monitoring, upstream status, and ticket entry.
+- **Stop/escalate triggers:** wrong context, unverified backups, gateway still receiving traffic, or failing metrics.
 
-**Sổ tay không nên biến một thao tác nguy hiểm thành một dòng lệnh dễ dán chạy mà thiếu cảnh báo.**
+**A runbook must never turn a hazardous action into a context-free copy-paste one-liner.**
 
-## 4. Định danh stack Compose: ngăn thao tác nhầm project
+## 4. Identifying the Compose Stack: Preventing Wrong-Project Operations
 
-Một runbook phải chỉ ra **đầy đủ những gì quyết định Compose model và phạm vi thao tác**.
+A runbook must document **everything governing the Compose model and operational boundary**.
 
-| Thành phần | Ví dụ | Vì sao cần ghi |
+| Component | Example | Why Record It |
 |---|---|---|
-| Docker context | `docker context show` | CLI có thể trỏ tới remote Engine, không phải laptop. |
-| Working directory | Thư mục repo được checkout từ commit release | Ảnh hưởng đường dẫn CLI `--env-file` và file tương đối. |
-| Base file | `-f compose.yaml` | Nguồn định nghĩa service/network/volume. |
-| Override | `-f overlays/local.yaml` | Có thể mở host port, đổi image, mount, policy. |
-| Input interpolation | `--env-file ./env/lab.env` | Nội suy biến như `${HOST_PORT}`, `${RELEASE_ID}`. |
-| Project name | `-p ops-handover-demo` | Scope container/network/named volume mặc định. |
-| Optional profiles | `--profile test` | Chọn smoke/debug jobs; không phải môi trường độc lập. |
-| Artifact | Image tag, digest, commit | Quyết định version thực tế có thể deploy/rollback. |
-| External resources | Network/volume external, registry, secret store | Không nhất thiết bị Compose project quản lý vòng đời. |
+| Docker context | `docker context show` | CLI might target a remote Engine rather than your laptop. |
+| Working directory | Repo directory checked out at release commit | Affects `--env-file` and relative paths. |
+| Base file | `-f compose.yaml` | Defines core services/networks/volumes. |
+| Override | `-f overlays/local.yaml` | Can open host ports, change images, mounts, policies. |
+| Interpolation input | `--env-file ./env/lab.env` | Resolves variables such as `${HOST_PORT}`, `${RELEASE_ID}`. |
+| Project name | `-p ops-handover-demo` | Scopes default containers/networks/named volumes. |
+| Optional profiles | `--profile test` | Selects smoke/debug jobs; not a separate environment. |
+| Artifacts | Image tags, digests, commits | Determines deployable/rollback versions. |
+| External resources | External networks/volumes, registries, secret stores | Lifecycles may sit outside the Compose project. |
 
-**`docker compose ps` và `docker compose -p other-project down` không phải hai lệnh nhắm cùng tài nguyên.** Không suy project name từ tên folder nếu runbook đã chọn `-p` tường minh. Nếu file có `name:`, hoặc environment đặt `COMPOSE_PROJECT_NAME`, phải hiểu thứ tự ưu tiên của CLI/project settings.
+**`docker compose ps` and `docker compose -p other-project down` do not target the same resources.** Never infer project names from folder names if the runbook specifies `-p` explicitly. If files declare `name:` or environments set `COMPOSE_PROJECT_NAME`, know CLI/project precedence rules.
 
-### Bộ cờ canonical
+### Canonical Invocation Block
 
-Một mẫu lệnh nên được ghi **đúng thứ tự và dùng lại nguyên bộ**:
+Write a canonical command **in exact order and reuse it identically**:
 
 ```bash
 docker compose \
@@ -129,29 +129,29 @@ docker compose \
   config --quiet
 ```
 
-Từ `config` sang `up`, `ps`, `logs`, `exec`, `run` hay `down` phải giữ cùng `--env-file`, `-p` và `-f` trừ khi có lý do được duyệt. Đặc biệt, **biến nội suy được giải quyết trước khi service chạy** và thứ tự `-f` ảnh hưởng merge/đường dẫn.
+From `config` through `up`, `ps`, `logs`, `exec`, `run`, and `down`, keep the exact `--env-file`, `-p`, and `-f` flags unless approved otherwise. Specifically, **interpolation resolves before services start**, and `-f` order controls merging and relative paths.
 
-### Không nhầm “có container” với “đúng trạng thái ứng dụng”
+### Never Equate "Container Exists" with "Healthy Application"
 
-- `running` chỉ chứng minh process container còn chạy.
-- `healthy` chứng minh healthcheck đã đạt điều kiện được cấu hình tại thời điểm đó.
-- `depends_on: condition: service_healthy` giúp điều phối startup, **không tự chữa dependency chết về sau**.
-- `up -d` có thể recreate container và tạo khoảng không sẵn sàng; `--wait` nếu hỗ trợ chỉ chờ trạng thái running/healthy, **không đảm bảo không gián đoạn**.
-- Log một request thành công chưa chứng minh mọi luồng nghiệp vụ hoạt động; cần smoke/integration tests và metrics.
+- `running` proves only that the container process is alive.
+- `healthy` proves the configured healthcheck passed at that check interval.
+- `depends_on: condition: service_healthy` coordinates startup, **without healing dependencies that crash later**.
+- `up -d` can recreate containers and cause brief unavailability; `--wait` (where supported) waits only for running/healthy state, **not guaranteeing zero downtime**.
+- One HTTP 200 in logs does not prove all business flows work; use smoke/integration tests and metrics.
 
-## 5. Lab mô phỏng bàn giao một ứng dụng Compose
+## 5. Lab Simulating Application Handover
 
-Lab có hai service lõi:
+The lab has two core services:
 
-- **`cache`** dùng Redis AOF, healthcheck và named volume để lưu `lab:counter`.
-- **`web`** là Python HTTP API, có `/live`, `/ready`, `/info`, `/counter` và endpoint `/ops` yêu cầu token demo. Nó kết nối Redis qua network backend.
-- **`smoke`** là test một lần, thuộc profile `test`, kiểm tra health/version **không thay dữ liệu**.
-- **`secrets/ops_token.txt`** chỉ cấp cho web, không đưa giá trị vào YAML, log hoặc runbook.
-- **Override** riêng chỉ publish web trên loopback Docker host.
+- **`cache`** runs Redis AOF with a healthcheck and named volume storing `lab:counter`.
+- **`web`** is a Python HTTP API exposing `/live`, `/ready`, `/info`, `/counter`, and `/ops` requiring a demo token. It reaches Redis over the backend network.
+- **`smoke`** is a one-shot test under profile `test`, verifying health/version **without mutating data**.
+- **`secrets/ops_token.txt`** is granted only to `web`; never put its value in YAML, logs, or runbooks.
+- A separate **override** publishes `web` only on Docker host loopback.
 
-Mục tiêu là để **người bàn giao và người nhận** cùng thực hành: kiểm tra đúng Engine/project, tìm service unhealthy, gọi smoke, đối chiếu dữ liệu bền vững, thấy giới hạn của restart/rollback và hoàn thiện biên bản trách nhiệm. Không bắt buộc cài Python trên host vì Python chạy trong container.
+The goal is for **outgoing and incoming operators** to practice together: verifying Engine/project, spotting unhealthy services, running smoke checks, checking persistent data, seeing limits of restart/rollback, and completing an ownership record. No host Python installation is required since Python runs inside containers.
 
-### 5.1. Cấu trúc thư mục
+### 5.1. Directory Structure
 
 ```text
 ops-handover-lab/
@@ -161,17 +161,17 @@ ops-handover-lab/
 ├── env/
 │   └── lab.env
 ├── secrets/
-│   └── ops_token.txt           # KHÔNG commit, không đưa vào runbook
+│   └── ops_token.txt           # DO NOT commit, DO NOT put in runbooks
 ├── app/
 │   └── server.py
-└── RUNBOOK.md                  # mẫu nội dung ở phần 9, tạo khi thực hành
+└── RUNBOOK.md                  # template content in Section 9, created during lab
 ```
 
-Lệnh shell trong lab ưu tiên **Bash trên Linux/macOS/WSL2** với `openssl` và `curl`. Nếu dùng PowerShell, điều chỉnh cú pháp tạo token, biến môi trường và vòng lặp. Các lệnh `curl` dùng loopback của **Docker host**; với remote Engine, bạn phải truy cập đúng host hoặc sử dụng đường kết nối được phép, không tự mở cổng production.
+Lab shell commands assume **Bash on Linux/macOS/WSL2** with `openssl` and `curl`. In PowerShell, adjust token generation, env syntax, and loops accordingly. `curl` targets the **Docker host's** loopback; on remote Engines, connect through an authorized path rather than exposing production ports publicly.
 
-### 5.2. Biến môi trường không nhạy cảm
+### 5.2. Non-Sensitive Environment Variables
 
-Tạo `env/lab.env`:
+Create `env/lab.env`:
 
 ```dotenv
 APP_ENV=handover-lab
@@ -179,11 +179,11 @@ RELEASE_ID=r1
 HOST_PORT=8092
 ```
 
-Đây là nguồn giá trị để Compose CLI nội suy. Nó **không phải secret manager** và không mặc nhiên nạp mọi biến vào container. Các giá trị trong file đều là dữ liệu demo không bí mật; nếu về sau một biến được thay thành password/token, file phải được phân loại lại.
+This feeds Compose CLI interpolation. It **is not a secret manager** and does not inject every variable into containers by default. All values here are non-secret demo strings; if a variable ever holds a password/token, reclassify the file immediately.
 
-### 5.3. Token lab riêng, không xuất vào log
+### 5.3. Isolated Lab Token, Never Printed to Logs
 
-Từ gốc `ops-handover-lab`:
+From the `ops-handover-lab` root:
 
 ```bash
 mkdir -p secrets
@@ -191,11 +191,11 @@ umask 077
 openssl rand -hex 32 > secrets/ops_token.txt
 ```
 
-Secret này chỉ dùng để chứng minh rằng một runbook nên ghi **cách cấp quyền/khôi phục secret** chứ không sao chép secret value. Không gửi file token vào ticket, chat hoặc kho Git; thêm `secrets/` vào `.gitignore` của repository thực hành nếu bạn tạo Git repo. `.gitignore` không xóa secret đã từng được Git track.
+This secret exists solely to demonstrate that a runbook documents **how to request/recover secrets** rather than copying secret values. Never paste token files into tickets, chats, or Git repos; add `secrets/` to `.gitignore` if you initialize a Git repo. `.gitignore` does not remove previously tracked secrets.
 
-Với Docker Desktop/rootless Engine, quyền file-backed secrets có thể khác Linux native; bảo đảm process được cấp quyền đọc mà không mở quyền quá rộng trên host. Không sử dụng token thật từ môi trường khác để thử lab.
+On Docker Desktop or rootless Engines, file-backed secret permissions can differ from native Linux; ensure the container process can read it without granting overly broad host permissions. Never use real tokens from other environments in this lab.
 
-### 5.4. Python API: app/server.py
+### 5.4. Python API: `app/server.py`
 
 ```python
 import hmac
@@ -311,17 +311,17 @@ if __name__ == "__main__":
     main()
 ```
 
-Giải thích cho runbook:
+Runbook notes:
 
-- `/live` chỉ xác nhận HTTP process đang lắng nghe; **không kiểm tra Redis**.
-- `/ready` mới thử kết nối `cache:6379` và phản ánh dependency readiness; nếu Redis lỗi, web vẫn có thể `running` nhưng healthcheck báo unhealthy.
-- `/info` cho biết phiên bản logic, **không xuất token**.
-- `/counter` là thao tác **có ghi dữ liệu Redis**. Không dùng endpoint ghi để làm smoke test lặp liên tục trên dữ liệu thật.
-- `/ops` nhận token qua header; trả 403 nếu thiếu/sai. Đây là ví dụ authentication rất đơn giản, **không phải mẫu admin API an toàn cho Internet**: thiếu TLS, quyền theo người dùng, rate limit và audit chi tiết.
-- SIGTERM có xử lý để HTTP server dừng gọn hơn, nhưng **không cam kết hoàn tất mọi request dài** hoặc zero downtime.
-- Lệnh Redis RESP tối giản dùng chỉ để minh họa; workload production cần client library, timeout/retry/idempotency và auth phù hợp.
+- `/live` confirms only that the HTTP process listens; **it does not check Redis**.
+- `/ready` probes `cache:6379` and reflects dependency readiness; if Redis fails, `web` stays `running` while its healthcheck turns unhealthy.
+- `/info` reports logical version **without exposing tokens**.
+- `/counter` **writes data to Redis**. Never use write endpoints as repeated smoke tests against live data.
+- `/ops` reads a header token and returns 403 if missing/wrong. This is a minimal auth example, **not an Internet-safe admin API**: it lacks TLS, per-user RBAC, rate limits, and detailed auditing.
+- `SIGTERM` triggers cleaner shutdown, yet **does not guarantee finishing long requests** or zero downtime.
+- Minimal RESP Redis calls are for illustration only; production workloads need proper client libraries, timeouts/retries/idempotency, and authentication.
 
-### 5.5. File compose.yaml
+### 5.5. `compose.yaml`
 
 ```yaml
 name: ops-handover-lab
@@ -423,15 +423,15 @@ secrets:
     file: ./secrets/ops_token.txt
 ```
 
-**Lưu ý về metadata ownership:** Labels `com.example.ops.owner-role` chỉ để **giúp tìm nguồn runbook**, không tự thực thi RBAC, không tự tạo ca trực và không chứng minh ai có quyền xử lý sự cố. Các label có thể đọc qua Compose config/inspect. Không đưa số điện thoại cá nhân, bearer token, password hay thông tin liên hệ riêng tư vào Docker labels.
+**Note on ownership metadata:** Labels like `com.example.ops.owner-role` help **locate the right runbook**; they do not enforce RBAC, build on-call rotations, or prove incident permissions. Labels are readable via `config`/`inspect`. Never put personal phone numbers, bearer tokens, passwords, or private contact info into Docker labels.
 
-Trong lab, `web` tham gia `web_net` và `backend_net` vì cần phục vụ smoke và kết nối cache; `cache` chỉ ở backend. Redis không publish host port 6379. `backend_net.internal: true` là một lớp cách ly mạng theo backend, không thay xác thực Redis hay phân quyền app.
+In the lab, `web` joins `web_net` and `backend_net` to serve smoke checks and reach cache; `cache` sits strictly on backend. Redis publishes no host port 6379. `backend_net.internal: true` adds network isolation, not a substitute for Redis auth or app authorization.
 
-**Vòng đời dữ liệu:** Named volume `redis_data` lưu AOF để bộ đếm còn qua recreate/down thông thường. Nó không phải backup độc lập và không bảo vệ khỏi host disk failure hoặc thao tác xóa volume.
+**Data lifecycle:** Named volume `redis_data` persists AOF across recreates and standard `down`. It is not an independent backup and does not protect against host disk failure or volume deletion.
 
-### 5.6. Override và port cục bộ
+### 5.6. Override and Local Port
 
-Tạo `overlays/local.yaml`:
+Create `overlays/local.yaml`:
 
 ```yaml
 services:
@@ -440,13 +440,13 @@ services:
       - "127.0.0.1:${HOST_PORT:-8092}:8000"
 ```
 
-Chúng ta **không publish web trong file base**; override phục vụ lab mới gắn loopback port. Không đưa cấu hình demo hoặc endpoint `/ops` lên Internet. Trong production, một ingress/gateway có TLS, authentication, audit, network policy và quyền ứng dụng phù hợp là bài toán riêng.
+We **do not publish `web` in the base file**; the lab overlay attaches only a loopback port. Never expose demo configs or `/ops` onto the Internet. Production requires a proper ingress/gateway with TLS, authentication, auditing, network policies, and app-level authorization.
 
-Nếu Docker context trỏ remote host, `127.0.0.1` của published port thuộc **host chạy Engine**, không mặc định laptop chạy Docker CLI. Runbook phải nêu rõ nơi kiểm tra và đường truy cập được phép.
+If your Docker context targets a remote host, `127.0.0.1` binds on the **host running the Engine**, not automatically on your CLI laptop. Runbooks must state where to test and authorized access paths.
 
-## 6. Chạy và ghi baseline cho người nhận bàn giao
+## 6. Run and Capture Baseline for the Incoming Owner
 
-Tất cả lệnh trong mục này chạy **từ gốc `ops-handover-lab`**. Trong lab dùng project `ops-handover-demo` tường minh để tránh nhầm với những Compose project khác.
+All commands in this section run **from `ops-handover-lab` root**. The lab explicitly uses `-p ops-handover-demo` to avoid colliding with other Compose projects.
 
 ### 6.1. Preflight
 
@@ -461,9 +461,9 @@ docker compose --env-file ./env/lab.env \
   config --quiet
 ```
 
-Chỉ khi YAML và file secret/source tồn tại, Docker Engine đang hỗ trợ Linux containers và cổng 8092 chưa bị chiếm, mới tiếp tục. `config --quiet` **không xác nhận ứng dụng healthy**; nó chỉ xác nhận Compose model parse/nội suy hợp lệ.
+Proceed only when YAML, secrets, and source files exist, Docker Engine supports Linux containers, and port 8092 is free. `config --quiet` **does not confirm the app is healthy**; it verifies only that the Compose model parses and interpolates cleanly.
 
-### 6.2. Start service và đọc trạng thái
+### 6.2. Start Services and Inspect Status
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -477,9 +477,9 @@ docker compose --env-file ./env/lab.env \
   ps --all
 ```
 
-Trên project mới, `web` và `cache` được start; `smoke` không tự chạy nếu profile `test` chưa được chọn. Redis có thể cần vài giây để healthy, web có thể còn trong trạng thái starting.
+On a fresh project, `web` and `cache` start; `smoke` stays off unless profile `test` is enabled. Redis may need a few seconds to turn healthy while `web` reports starting.
 
-Kiểm tra log có giới hạn:
+Inspect bounded logs:
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -488,9 +488,9 @@ docker compose --env-file ./env/lab.env \
   logs --timestamps --tail=80 web cache
 ```
 
-**Không dump toàn bộ log nếu có dữ liệu nhạy cảm**; đánh giá xem app có vô tình log token, query hoặc dữ liệu người dùng không trước khi chia sẻ.
+**Never dump full logs if sensitive data may exist**; check whether the app inadvertently logged tokens, queries, or user data before sharing.
 
-### 6.3. Xác minh cổng và endpoint
+### 6.3. Verify Ports and Endpoints
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -504,19 +504,19 @@ curl -i http://127.0.0.1:8092/info
 curl -i http://127.0.0.1:8092/ops
 ```
 
-Kết quả mong đợi khi service bình thường:
+Expected healthy outputs:
 
-| Kiểm tra | Kết quả dự kiến | Phạm vi chứng minh |
+| Check | Expected Result | What It Proves |
 |---|---|---|
-| `/live` | HTTP 200 | Web process nhận request. |
-| `/ready` | HTTP 200, `ready=true` | Web ↔ Redis PING hoạt động tại thời điểm gọi. |
-| `/info` | `release=r1`, `environment=handover-lab` | Version/config runtime đúng với `env/lab.env`. |
-| `/ops` không token | HTTP 403 | Endpoint không trả thông tin ops khi không có token. |
-| `docker compose port web 8000` | `127.0.0.1:8092` | Port binding hiện tại phía Docker host. |
+| `/live` | HTTP 200 | Web process accepts HTTP requests. |
+| `/ready` | HTTP 200, `ready=true` | Web ↔ Redis `PING` succeeded at call time. |
+| `/info` | `release=r1`, `environment=handover-lab` | Runtime version/config matches `env/lab.env`. |
+| `/ops` without token | HTTP 403 | Ops endpoint refuses unauthenticated callers. |
+| `docker compose port web 8000` | `127.0.0.1:8092` | Current port binding on the Docker host. |
 
-Nếu đã export `RELEASE_ID` hoặc `HOST_PORT` trong shell, giá trị đó có thể được Compose dùng ưu tiên hơn file env. **Không coi bảng kỳ vọng là bằng chứng**, luôn đối chiếu `config` và runtime.
+If `RELEASE_ID` or `HOST_PORT` is exported in the shell, Compose prioritizes shell values over the env file. **Never treat expected tables as proof**—always verify `config` and live runtime.
 
-### 6.4. Smoke test one-shot
+### 6.4. One-Shot Smoke Test
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -525,11 +525,11 @@ docker compose --env-file ./env/lab.env \
   --profile test run --rm smoke
 ```
 
-Smoke kiểm tra `/ready` và `/info` qua Docker DNS `web:8000`. Kết quả có `SMOKE_OK` và exit code 0 khi pass. Nó **không tăng counter và không cần secret**. Trong production, nên có một tập smoke test **không thay đổi dữ liệu thật** và bộ test nghiệp vụ riêng ở staging/CI.
+Smoke verifies `/ready` and `/info` over Docker DNS `web:8000`, printing `SMOKE_OK` and exiting 0 on pass. It **does not increment the counter or need secrets**. Production should similarly maintain non-mutating smoke tests plus separate staging/CI business tests.
 
-### 6.5. Kiểm tra dữ liệu bền vững bằng key vô hại
+### 6.5. Verify Persistent Data with a Harmless Key
 
-Chỉ trong lab:
+Lab only:
 
 ```bash
 curl -i http://127.0.0.1:8092/counter
@@ -540,63 +540,63 @@ docker compose --env-file ./env/lab.env \
   exec cache redis-cli GET lab:counter
 ```
 
-Counter lưu trên Redis `redis_data`. Nếu thay `RELEASE_ID` và recreate web, counter không phải reset. Bản runbook cần nêu **dữ liệu cần giữ nằm ở đâu** và những thao tác nào là thay đổi dữ liệu, để người nhận không vô tình dùng `down --volumes` như một bước sửa lỗi.
+The counter resides on Redis `redis_data`. If `RELEASE_ID` changes and `web` recreates, the counter is preserved. Runbooks must state **where persistent data lives** and which operations mutate data so recipients never run `down --volumes` as a troubleshooting step.
 
-## 7. Sổ tay thao tác: mô tả lệnh, bằng chứng và điểm dừng
+## 7. Operational Playbook: Document Commands, Evidence, and Stop Points
 
-### 7.1. Khung chuẩn cho một thao tác
+### 7.1. Standard Template for Every Procedure
 
-Mỗi mục runbook nên có những trường sau:
+Every runbook procedure should specify:
 
-| Trường | Cần ghi |
+| Field | Required Details |
 |---|---|
-| **Mục đích** | Khắc phục triệu chứng nào, dữ liệu/service nào được phép tác động. |
-| **Điều kiện** | Context, project, account/role, change window và backup status. |
-| **Lệnh** | Bộ cờ Compose đầy đủ, không có credential inline; phân biệt read-only/mutating. |
-| **Tác động** | Có recreate/downtime/ghi dữ liệu/xóa container hay không. |
-| **Xác minh** | Health, smoke, metrics, logs, phiên bản, DB consistency. |
-| **Stop/escalate** | Điều kiện bất thường, ngưỡng lỗi, ai quyết định. |
-| **Ghi nhận** | Ticket, thời gian, artifact, kết quả, người thao tác/reviewer. |
+| **Purpose** | Which symptom it addresses; which services/data may be affected. |
+| **Preconditions** | Context, project, account/role, change window, and backup status. |
+| **Command** | Full Compose flags, no inline credentials; distinguish read-only vs. mutating. |
+| **Impact** | Whether recreation, downtime, data writes, or container removal occur. |
+| **Verification** | Health, smoke, metrics, logs, version, DB consistency. |
+| **Stop/escalate** | Abnormal conditions, failure thresholds, who decides next. |
+| **Recording** | Ticket, timestamps, artifacts, outcomes, operator/reviewer. |
 
-Ví dụ, `docker compose restart web` có thể **làm gián đoạn** và **không áp image/environment mới đã sửa trong YAML**. Không được mô tả nó như một “refresh config không ảnh hưởng người dùng”.
+For instance, `docker compose restart web` can **disrupt traffic** and **does not apply new YAML image/environment edits**. Never label it a "zero-impact config refresh".
 
-### 7.2. Phân loại lệnh theo mức rủi ro
+### 7.2. Risk Classification of Commands
 
-| Nhóm | Lệnh ví dụ | Kiểm soát |
+| Tier | Example Commands | Controls |
 |---|---|---|
-| **Đọc mô hình** | `config --quiet`, `config` nếu không chứa secret, `ps --all`, `port` | Thường dùng trong triage; không phát tán output nhạy cảm. |
-| **Đọc runtime** | `logs --tail=80`, `docker inspect` theo trường cần thiết | Log/inspect có thể lộ metadata/secret; phân quyền và lọc. |
-| **Đọc qua API** | `GET /live`, `GET /ready`, `GET /info` | Theo luồng ingress được phép, không giả định localhost nằm trên laptop. |
-| **Tác động có thể gián đoạn** | `up -d`, `restart`, `stop`, `start`, `down` | Change/incident runbook, thông báo và quan sát tác động. |
-| **Tác động dữ liệu** | Migration, Redis `SET/DEL`, `rm`, restore từ backup | Quyền data owner, backup/consistency và rollback rõ. |
-| **Phá hủy cao** | `down --volumes`, volume prune, system prune, xóa DB cluster | Không dùng như “khắc phục nhanh”; phê duyệt chuyên biệt. |
-| **Quyền truy cập** | Docker socket, privileged, secrets rotation, daemon permissions | Theo IAM/security và audit; không đưa token vào ticket. |
+| **Model read** | `config --quiet`, `config` (when secret-free), `ps --all`, `port` | Safe for triage; never leak sensitive output. |
+| **Runtime read** | `logs --tail=80`, targeted `docker inspect` | Logs/inspect can reveal metadata/secrets; restrict and filter. |
+| **API read** | `GET /live`, `GET /ready`, `GET /info` | Follow permitted ingress paths; never assume localhost is your laptop. |
+| **Potentially disruptive** | `up -d`, `restart`, `stop`, `start`, `down` | Change/incident runbook, notifications, impact observation. |
+| **Data-mutating** | Migrations, Redis `SET/DEL`, `rm`, backup restores | Data owner approval, consistency checks, clear rollback. |
+| **High destruction** | `down --volumes`, volume prune, system prune, DB cluster deletion | Never a "quick fix"; dedicated senior approval required. |
+| **Access/privilege** | Docker socket, `privileged`, secret rotation, daemon permissions | Governed by IAM/security and audited; never paste tokens in tickets. |
 
-**Lưu ý:** `docker compose config` có thể hiện giá trị environment đã nội suy; với môi trường có secret, chỉ xuất phần cần thiết hoặc dùng `config --quiet` khi đủ. `docker inspect` không phải một bản ghi có thể chia sẻ công khai vô điều kiện.
+**Note:** `docker compose config` can expose interpolated environment values; when secrets exist, extract only required sections or use `config --quiet`. `docker inspect` is never safe for unconditional public sharing.
 
-## 8. Runbook triage theo triệu chứng
+## 8. Symptom-Driven Triage Runbook
 
-Một runbook có giá trị cần thể hiện cả **trình tự** lẫn **điểm dừng**, tránh “restart toàn bộ” trước khi biết nguyên nhân.
+A valuable runbook provides both **order of operations** and **stop conditions**, preventing knee-jerk "restart everything" before knowing the cause.
 
-### 8.1. Web unavailable
+### 8.1. Web Unavailable
 
-**Triệu chứng:** request timeout, 502/503 từ gateway hoặc `/live` không nhận HTTP.
+**Symptom:** request timeouts, 502/503 from gateway, or `/live` stops answering HTTP.
 
-Quy trình:
+Procedure:
 
-1. Xác nhận **Docker context, host, project** và trạng thái incident/change.
-2. Dùng `ps --all` để xem `web` có đang restart/exit/recreate không.
-3. Xem `logs --timestamps --tail=... web`, tìm lỗi bind port, thiếu file, không đọc được secret, OOM.
-4. Xem `port web 8000` và mapping gateway, phân biệt localhost của Engine với laptop.
-5. Nếu web running, gọi `/live` và `/ready` để phân biệt process với dependency.
-6. Chỉ sau khi xác định nguyên nhân và quyền, cân nhắc `up -d`/restart hoặc rollback; **ghi nhận tác động gián đoạn**.
-7. Chạy smoke + metrics; nếu không đạt trong timeout đã quy định, **escalate** thay vì retry vô hạn.
+1. Confirm **Docker context, host, project**, and active incident/change status.
+2. Run `ps --all` to see if `web` is restarting, exited, or recreating.
+3. Read `logs --timestamps --tail=... web` for port-bind errors, missing files, unreadable secrets, or OOM.
+4. Check `port web 8000` and gateway mappings, distinguishing Engine localhost from laptop.
+5. If `web` is running, query `/live` and `/ready` to separate process failure from dependency failure.
+6. Only after identifying cause and verifying authority, consider `up -d`/restart or rollback; **record disruption impact**.
+7. Run smoke + metrics checks; if unmet within the defined timeout, **escalate** instead of retrying endlessly.
 
-### 8.2. Web running nhưng unhealthy
+### 8.2. Web Running Yet Unhealthy
 
-**Triệu chứng:** `web` vẫn running, `/live` 200 nhưng `/ready` 503.
+**Symptom:** `web` is running and `/live` returns 200, yet `/ready` returns 503.
 
-Trong lab, khả năng cao Redis không sẵn sàng. **`depends_on` chờ dependency lúc start, không bảo đảm dependency luôn chạy tốt về sau**. Kiểm tra `cache` trước:
+In the lab, Redis is likely down. **`depends_on` waits only at startup; it does not keep dependencies healthy forever.** Check `cache` first:
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -610,11 +610,11 @@ docker compose --env-file ./env/lab.env \
   logs --timestamps --tail=100 cache
 ```
 
-Nếu Redis có vấn đề về disk/AOF/permission hoặc resource, **restart web không chữa nguồn lỗi**. Nếu là môi trường production có data quan trọng, cần data owner trước khi can thiệp vào Redis persistence.
+If Redis has disk/AOF/permission or resource failures, **restarting `web` fixes nothing**. In production with critical data, contact the data owner before intervening in Redis persistence.
 
-### 8.3. Diễn tập sự cố dependency chỉ trong lab
+### 8.3. Dependency Failure Drill in the Lab Only
 
-Đây là bước **tùy chọn, chỉ trên project demo**. Không dừng cache trên project có người dùng thật:
+This is an **optional step strictly for the demo project**. Never stop `cache` on a project serving real users:
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -623,14 +623,14 @@ docker compose --env-file ./env/lab.env \
   stop cache
 ```
 
-Kiểm tra `/live` và `/ready`:
+Check `/live` and `/ready`:
 
 ```bash
 curl -i http://127.0.0.1:8092/live
 curl -i http://127.0.0.1:8092/ready
 ```
 
-Trong lab, `/live` có thể vẫn 200 trong khi `/ready` trả 503 do Redis mất kết nối. Đây là bằng chứng **process liveness khác dependency readiness**. Khôi phục cache của lab:
+In the lab, `/live` still returns 200 while `/ready` returns 503 because Redis disconnected. This demonstrates **process liveness differs from dependency readiness**. Recover lab cache:
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -639,220 +639,220 @@ docker compose --env-file ./env/lab.env \
   start cache
 ```
 
-Chờ Redis healthy, gọi lại `/ready` và chạy smoke. **Không giả định `start` tự khôi phục một Redis AOF bị hỏng**; nếu log báo lỗi dữ liệu, escalation tới data owner theo runbook.
+Wait for Redis healthy, re-call `/ready`, and run smoke. **Never assume `start` repairs a corrupted Redis AOF**; if logs report data corruption, escalate to the data owner per runbook.
 
-### 8.4. Host đầy disk hoặc container bị OOM
+### 8.4. Host Disk Full or Container OOM
 
-Trước khi làm lệnh dọn:
+Before running any cleanup command:
 
-- Xác định có nhiều Compose projects trên cùng Engine không.
-- Kiểm tra memory/cgroup limits, `docker stats --no-stream` (đọc số liệu ở thời điểm đo), logs sự kiện OOM/disk.
-- Kiểm tra volume data, log rotation, image layers và filesystem backing Docker data.
-- Đánh giá image pull/build gần đây và backup jobs đang tranh disk.
-- Nếu cần giải phóng dung lượng, chọn **đúng đối tượng an toàn** và có quyền; không chạy `docker system prune -a` hoặc `docker volume prune` trên host có nhiều ứng dụng thiếu review.
-- Sau thay đổi, quan sát error rate, latency, Redis AOF và health; không chỉ nhìn container running.
+- Determine whether multiple Compose projects share the Engine.
+- Check memory/cgroup limits, `docker stats --no-stream` (point-in-time snapshot), and OOM/disk logs.
+- Check volume data, log rotation, image layers, and backing Docker filesystems.
+- Check recent image pulls/builds and backup jobs competing for disk.
+- If reclaiming space is needed, target **only safe, authorized objects**; never run `docker system prune -a` or `docker volume prune` on multi-app hosts without review.
+- Afterward, monitor error rates, latency, Redis AOF, and health—not just container `running` state.
 
-Runbook host cần liên kết tới **quy trình platform owner**, không tự hướng dẫn mọi on-call can thiệp vào filesystem của Docker daemon.
+Host runbooks should link to the **platform owner's procedures** rather than instructing every on-call engineer to touch the Docker daemon filesystem.
 
-### 8.5. Secret hoặc registry access lỗi
+### 8.5. Secret or Registry Access Failure
 
-Một lỗi `permission denied` khi đọc secret file, image pull `unauthorized` hay certificate hết hạn cần:
+`permission denied` reading a secret file, `unauthorized` image pulls, or expired certificates require:
 
-1. Xác định service nào chịu ảnh hưởng, source file/secret reference nào cần dùng.
-2. Kiểm tra quyền theo IAM/secret manager của môi trường, **không in giá trị secret**.
-3. Liên hệ security/platform owner nếu thiếu quyền hoặc cần rotation.
-4. Nếu phải thay password DB, **đổi credential trong DB thật**, không chỉ thay file env/secret trong Compose.
-5. Chạy smoke và kiểm tra consumer sau khi hoàn tất thay đổi.
-6. Ghi incident/change ID và audit mà không đính kèm token/private key.
+1. Identifying the affected service and exact source file/secret reference.
+2. Checking permissions in the environment's IAM/secret manager **without printing secret values**.
+3. Contacting security/platform owners if permissions are missing or rotation is needed.
+4. When rotating a DB password, **update the credential inside the live DB** too, not only the Compose env/secret file.
+5. Running smoke tests and consumer checks once updated.
+6. Recording incident/change IDs and audit trails without attaching tokens/private keys.
 
-## 9. Mẫu nội dung RUNBOOK.md cho lab
+## 9. Sample `RUNBOOK.md` Content for the Lab
 
-Phần dưới đây là mẫu có thể dùng làm **khung** để người nhận điền các đầu mối thật qua nguồn nội bộ. Trong học tập, tạo `RUNBOOK.md` nếu cần; đây không phải yêu cầu sửa file ngoài bài được giao trong STEP 4.
+Below is a **starter skeleton** for recipients to populate with real contacts from internal directories. For study, create `RUNBOOK.md` if desired; this does not require editing files outside the assigned STEP 4 task.
 
-### 9.1. Thẻ nhận dạng
+### 9.1. Identification Card
 
 ```markdown
 # Runbook: ops-handover-demo
 
 - Service: Python web + Redis (lab)
-- Purpose: demo handover, không có dữ liệu khách hàng
+- Purpose: handover demo, zero customer data
 - Environment: local lab, Linux containers
-- Source of truth: repository/commit đã review (điền khi áp dụng)
-- Docker context: kiểm tra bằng docker context show
+- Source of truth: reviewed repository/commit (fill when applied)
+- Docker context: verify via docker context show
 - Working directory: ops-handover-lab/
 - Project: ops-handover-demo
 - Files: compose.yaml + overlays/local.yaml
 - CLI inputs: --env-file ./env/lab.env
-- Normal profiles: không cần; smoke dùng --profile test
+- Normal profiles: none required; smoke uses --profile test
 - Owner role: application-operations
 - Backup owner role: platform-operations
 - Data escalation: data-operations
 - Secret owner role: security-iam
-- On-call contacts: tra cứu trong hệ thống trực ca được bảo vệ
-- Last reviewed: [ngày và reviewer thật]
-- Last restore drill: [mã diễn tập và kết quả thật]
-- Image/version baseline: [digest/commit thật khi triển khai]
-- Data policy: redis_data là dữ liệu demo; không dùng production
+- On-call contacts: look up in protected on-call roster
+- Last reviewed: [actual date and reviewer]
+- Last restore drill: [actual drill ID and result]
+- Image/version baseline: [actual digest/commit at deployment]
+- Data policy: redis_data is demo data; never use in production
 ```
 
-Các trường trong ngoặc là **chỗ cần điền**, không giả vờ tài liệu đã được nghiệm thu. Với project thật, runbook phải có **link ổn định tới service card**, kênh trực và escalation. Không đặt số điện thoại cá nhân, mật khẩu hoặc private URL chứa bearer token vào repository công khai.
+Bracketed fields are **placeholders to fill**, never pretend acceptance. Real projects must maintain **stable links to service cards**, on-call channels, and escalations. Never store personal phone numbers, passwords, or private URLs containing bearer tokens in public repositories.
 
-### 9.2. Khối lệnh chuẩn
+### 9.2. Standard Command Block
 
 ```markdown
 ## Canonical Compose invocation
 
-Tại ops-handover-lab/ và đúng Docker context:
+From ops-handover-lab/ on the right Docker context:
 
 docker compose --env-file ./env/lab.env \
   -p ops-handover-demo \
   -f compose.yaml -f overlays/local.yaml \
   config --quiet
 
-Kiểm tra:
-- ps --all: web, cache ở trạng thái đúng
-- port web 8000: 127.0.0.1:8092 trên Docker host
+Checks:
+- ps --all: web and cache in expected state
+- port web 8000: 127.0.0.1:8092 on Docker host
 - GET /live: 200
-- GET /ready: 200 khi Redis sẵn sàng
-- GET /info: release khớp bản dự kiến
+- GET /ready: 200 when Redis ready
+- GET /info: release matches expected build
 - --profile test run --rm smoke: exit 0
-- redis_data: named volume dữ liệu, KHÔNG xóa để chữa lỗi
+- redis_data: persistent named volume, NEVER delete to fix errors
 ```
 
-**Sổ tay được sử dụng trực tiếp nên đặt mỗi lệnh vào code fence đúng định dạng**, có nhãn thao tác và điều kiện. Đoạn mẫu ở trên nhấn mạnh nội dung; phần 6–8 đã đưa các lệnh Bash hoàn chỉnh.
+**Operational runbooks meant for direct execution should place every command in proper code fences** with operation labels and preconditions. The snippet above highlights content; Sections 6–8 provide full Bash commands.
 
-### 9.3. Sự cố và escalation
+### 9.3. Incidents and Escalation
 
 ```markdown
 ## Incident quick reference
 
-P1 (theo policy tổ chức): mất chức năng chính / có khả năng mất dữ liệu
-- Primary: trực ca hiện hành theo roster
-- Commander/owner: điều phối theo quy trình incident
-- Data owner: gọi trước mọi restore/migration/sửa data
-- Security owner: gọi khi nghi lộ secret hoặc truy cập trái phép
-- Communication: cập nhật qua kênh incident được duyệt
-- Stop conditions: sai project/context, backup chưa kiểm tra,
-  xung đột phiên bản schema, thiếu người approve
+P1 (per organizational policy): loss of core function / potential data loss
+- Primary: active on-call per roster
+- Commander/owner: coordinate per incident process
+- Data owner: page BEFORE any restore/migration/data edit
+- Security owner: page on suspected secret leak or unauthorized access
+- Communication: post updates in approved incident channel
+- Stop conditions: wrong project/context, unverified backup,
+  schema version conflict, missing approver
 
-P2/P3: tham chiếu severity policy thực tế, không đoán SLA
+P2/P3: consult actual severity policy; never guess SLAs
 
-Không tự chạy:
+Never run unilaterally:
 - docker compose down --volumes
 - docker volume prune
 - docker system prune -a
-- chmod/chown rộng hoặc mount Docker socket
-- sửa secret trong log/ticket, restore dữ liệu production thiếu phê duyệt
+- broad chmod/chown or mounting Docker socket
+- editing secrets in logs/tickets, restoring prod data unapproved
 ```
 
-Mức độ nghiêm trọng, thời gian phản hồi và các kênh liên lạc phải lấy từ **policy đang có hiệu lực**. Không chép ví dụ “P1 = 15 phút” nếu tổ chức chưa xác nhận.
+Severity tiers, response SLAs, and contact channels must come from **active policy**. Never copy examples like "P1 = 15 min" unless confirmed by your organization.
 
-## 10. Bàn giao sau một lần nâng cấp: cần bàn giao cái gì?
+## 10. Post-Upgrade Handover: What Must Be Handed Over?
 
-Giả sử team A thay image/app config từ release `r1` sang `r2` và team B sẽ nhận trực sau triển khai. Một bản bàn giao có chất lượng cần chứa **thông tin thay đổi** và **bằng chứng hệ thống ổn định**, không phải chỉ “deploy thành công”.
+Suppose Team A upgrades image/app config from release `r1` to `r2` and Team B takes over on-call post-deploy. A quality handover includes **what changed** and **proof of system stability**—never just "deploy succeeded".
 
-### Thông tin release
+### Release Information
 
-- Change/ticket ID, repository commit, image digest trước và sau, Docker Engine/context/project.
-- Compose files và thứ tự `-f`, input `--env-file`, profiles đã bật.
-- Những service bị recreate hoặc restart; thời điểm bắt đầu/kết thúc, downtime quan sát được, thay đổi port/network/volume.
-- Schema migrations và khả năng tương thích app cũ/mới.
-- Thay đổi secrets/certificates/registry permissions, không ghi secret value.
-- Backups và restore point tương ứng; nếu thay data, nêu ai phê duyệt và cách đối chiếu.
-- Smoke/integration tests, health, error rate và độ trễ sau triển khai.
-- Những alert tạm thời/suppressions đã bật và **thời điểm phải gỡ**.
-- Rollback path: image/config bản cũ, giới hạn schema/data và người có quyền quyết định.
-- Known issues, lịch theo dõi và đầu mối giải quyết.
+- Change/ticket ID, repo commit, before/after image digests, Docker Engine/context/project.
+- Compose files and `-f` order, `--env-file` inputs, enabled profiles.
+- Services recreated or restarted; start/end timestamps, observed downtime, port/network/volume changes.
+- Schema migrations and compatibility with old/new apps.
+- Secret/certificate/registry permission changes, without recording secret values.
+- Backups and matching restore points; if data changed, who approved and how it was verified.
+- Post-deploy smoke/integration tests, health, error rates, and latency.
+- Any temporary alert silences/suppressions enabled and **when they must expire**.
+- Rollback path: old image/config, schema/data constraints, and authorized decision-maker.
+- Known issues, monitoring schedule, and resolution owners.
 
-### Một mẫu biên bản chuyển giao
+### Sample Handover Record
 
-| Trường | Cách ghi |
+| Field | How to Fill |
 |---|---|
-| Mã thay đổi | `CHG-...` trong hệ thống ticket; không bịa ticket thật. |
-| Người chuyển giao | Vai trò/đầu mối chính thức, thời điểm và link liên hệ trong directory. |
-| Người nhận | On-call primary/secondary và người approve ownership. |
-| Phạm vi | Service/project/host/environment, những tài nguyên không thuộc phạm vi. |
+| Change ID | `CHG-...` from ticketing system; never invent ticket numbers. |
+| Outgoing owner | Official role/contact, timestamp, directory profile link. |
+| Incoming owner | Primary/secondary on-call and ownership approver. |
+| Scope | Services/projects/hosts/environments, plus explicit exclusions. |
 | Release | Source commit, image digest, Compose config revision. |
-| Tác động | Có hoặc không có downtime quan sát; không suy ra zero downtime chỉ từ `up`. |
-| Health/metrics | Kết quả `ps`, smoke, SLO/error rate, kiểm tra dữ liệu theo timestamp. |
-| Backup/restore | Backup ID, điểm phục hồi, lần diễn tập gần nhất, người phụ trách. |
-| Secrets/permissions | Xác nhận quyền được cấp/thu hồi; **không đính kèm password**. |
-| Vấn đề chưa đóng | Severity, owner, deadline, workaround và ngưỡng escalation. |
-| Rollback | Quy trình đã review, điều kiện dừng và tương thích data. |
-| Nghiệm thu | Người nhận kiểm tra thực tế và ghi ACCEPTED/BLOCKED cùng lý do. |
+| Impact | Observed downtime or none; never infer zero downtime solely from `up`. |
+| Health/metrics | `ps`, smoke, SLO/error rate, timestamped data checks. |
+| Backup/restore | Backup ID, restore point, latest drill, owner. |
+| Secrets/permissions | Confirmed granted/revoked access; **never attach passwords**. |
+| Open issues | Severity, owner, deadline, workaround, escalation trigger. |
+| Rollback | Reviewed procedure, stop conditions, data compatibility. |
+| Sign-off | Incoming operator verifies live and marks `ACCEPTED`/`BLOCKED` with reason. |
 
-**Bản ghi phải tránh mô tả sai thực tế**: nếu chưa từng restore data, ghi “restore chưa diễn tập” thay vì “backup bảo đảm khôi phục”; nếu image vẫn dùng tag mutable, ghi hạn chế đó. Những khoảng trống này có thể là blocker hoặc rủi ro được chấp thuận theo severity.
+**Records must never misrepresent reality**: if data restore was never rehearsed, write "restore unverified" rather than "backups guaranteed"; if an image still uses a mutable tag, record that limitation. Such gaps may be blockers or time-bound accepted risks depending on severity.
 
-## 11. Quy trình handover theo ba chặng
+## 11. Three-Stage Handover Process
 
-### Chặng A — chuẩn bị từ người bàn giao
+### Stage A — Preparation by Outgoing Owner
 
-1. **Đối chiếu service inventory** với Compose/CMDB/on-call roster thực tế.
-2. **Cố định revision** của runbook, release manifest và cấu hình được review.
-3. **Liệt kê dependency và data resources**: Redis/DB, volume, external services, secret manager, registry, DNS/TLS.
-4. **Xác nhận quyền** cho người nhận trên đúng Docker host, pipeline, dashboard, log storage và secret store thông qua IAM; không gửi tài khoản dùng chung.
-5. **Chuẩn bị kịch bản sự cố** có thể diễn tập trên lab/staging mà không phá dữ liệu.
-6. **Ghi rủi ro còn mở**: thiếu backup drill, image chưa pin digest, alarm noise, schema rollback chưa được xác nhận.
-7. **Xác nhận lịch và kênh trực**: người nhận chính và dự phòng đã được tổ chức chỉ định.
+1. **Cross-check service inventory** against live Compose/CMDB/on-call rosters.
+2. **Freeze revisions** of reviewed runbooks, release manifests, and configs.
+3. **List dependencies and data assets**: Redis/DB, volumes, external services, secret managers, registries, DNS/TLS.
+4. **Provision IAM access** for incoming owners across the exact Docker hosts, pipelines, dashboards, log stores, and secret stores—never share accounts.
+5. **Prepare incident scenarios** executable safely on lab/staging without risking data.
+6. **Document open risks**: missing backup drills, unpinned tags, alert noise, unverified schema rollback.
+7. **Confirm schedule and on-call routing**: primary and backup recipients formally assigned.
 
-### Chặng B — người nhận diễn tập, không chỉ xem tài liệu
+### Stage B — Incoming Owner Rehearses, Not Just Reads
 
-1. Đăng nhập bằng **tài khoản của mình** và xác nhận quyền tối thiểu theo role.
-2. Chạy `docker context show`, xác định project qua `ps`, xem mô hình `config --quiet`.
-3. Kiểm tra port/health và chạy one-shot smoke test trong môi trường được phép.
-4. Chứng minh mình biết phân biệt web process lỗi và Redis dependency lỗi.
-5. Diễn tập một incident nhẹ trên **môi trường cô lập**; người nhận tự đọc log và giải thích phương án escalate.
-6. Đối chiếu volume/data backup ID, biết ai có quyền restore và giới hạn RPO/RTO.
-7. Kiểm tra secret references và cách xin quyền/rotation, **không cần biết giá trị token production**.
-8. Trình bày rollback decision tree: lỗi app thuần vs migration không tương thích vs mất dữ liệu.
-9. Ghi câu hỏi, bước không đúng hoặc thiếu; người bàn giao cập nhật runbook qua review.
+1. Log in using **personal credentials** and verify least-privilege role access.
+2. Run `docker context show`, locate project via `ps`, inspect model via `config --quiet`.
+3. Check ports/health and execute one-shot smoke tests in an authorized environment.
+4. Demonstrate distinguishing web process failures from Redis dependency failures.
+5. Run a mild incident drill in an **isolated environment**; read logs independently and explain escalation.
+6. Locate volume/data backup IDs, verify who holds restore authority, and state RPO/RTO limits.
+7. Check secret references and access/rotation procedures **without needing production token values**.
+8. Walk through the rollback decision tree: pure app bug vs. incompatible migration vs. data loss.
+9. Flag questions, inaccurate steps, or gaps; outgoing owner updates the runbook via review.
 
-### Chặng C — nghiệm thu và chuyển ownership
+### Stage C — Acceptance and Ownership Transfer
 
-1. Người nhận chứng minh **baseline, triage và escalation** theo checklist.
-2. Owner chính/dự phòng được cập nhật trong nguồn chính thức (on-call schedule, service catalog, repository ownership, change approvals).
-3. IAM thu hồi quyền không còn cần của người rời vai trò; **không giữ tài khoản dùng chung** chỉ để “dễ bàn giao”.
-4. Những blocker được giải quyết hoặc rủi ro được cấp có thẩm quyền chấp thuận và có thời hạn.
-5. Ghi ACCEPTED/BLOCKED, ngày giờ, revision runbook, người xác nhận và bằng chứng vào hệ thống ticket.
-6. Theo dõi một khoảng chuyển tiếp theo chính sách; không kết thúc handover trước khi người trực mới có thể tiếp nhận alert.
+1. Incoming owner proves **baseline, triage, and escalation** against checklist.
+2. Primary/backup owners updated in official sources (on-call schedule, service catalog, repo ownership, change approvals).
+3. IAM revokes unneeded permissions of departing owners; **never retain shared accounts** for "easy handover".
+4. Blockers resolved or risks formally accepted by authorized leadership with expiration dates.
+5. Record `ACCEPTED`/`BLOCKED`, timestamps, runbook revision, signers, and evidence in ticketing.
+6. Maintain a policy-defined transition overlap; never close handover until the new on-call successfully receives test alerts.
 
-**Chỉ gửi link runbook không phải bàn giao hoàn tất.** “Đã được share quyền vào dashboard” cũng chưa chứng minh người nhận có quyền hoặc khả năng deploy/rollback đúng host.
+**Sending a runbook link is not a completed handover.** Being "shared on a dashboard" does not prove the recipient can deploy or roll back on the right host either.
 
-## 12. Bàn giao theo ca và bàn giao giữa hai nhóm khác nhau
+## 12. Shift Handoff vs. Ownership Transfer
 
-Hai kiểu handover thường bị gộp chung:
+Two handover modes are often conflated:
 
-| Kiểu | Thời hạn | Tập trung |
+| Type | Horizon | Focus |
 |---|---|---|
-| **Shift handoff** | Theo ca trực hằng ngày/tuần | Alert đang mở, sự cố chưa đóng, change trong ca, thời gian chờ, ai đang xử lý, tình trạng backup/jobs. |
-| **Ownership transfer** | Khi đổi nhóm duy trì/dịch vụ | Trách nhiệm dài hạn, quyền IAM, ngân sách/SLO, kiến trúc, source/registry, backlog, runbook, DR, escalation và sign-off. |
+| **Shift handoff** | Daily/weekly on-call rotation | Open alerts, ongoing incidents, active changes, pending wait times, current responders, backup/job status. |
+| **Ownership transfer** | Changing owning team/service | Long-term accountability, IAM access, budgets/SLOs, architecture, source/registry, backlog, runbooks, DR, escalation, sign-off. |
 
-### Handoff theo ca: tối thiểu cần có
+### Minimum Shift Handoff Contents
 
-- Dịch vụ nào đang degraded, ticket/incident ID và timeline.
-- Những điều đã kiểm tra, điều đã thử và hệ quả; tránh lặp một thao tác nguy hiểm.
-- Alert bị tắt/silence và thời gian hết hạn.
-- Change/backup/restore/migration đang chạy, bước kế tiếp, **ai được phép tiếp tục**.
-- Rủi ro nếu chờ hoặc restart, cửa sổ bảo trì còn lại.
-- Người trực thay thế xác nhận đã nhận và có thể truy cập dashboard.
+- Which services are degraded, ticket/incident IDs, and timelines.
+- What was checked, what was tried, and outcomes—preventing repeating risky actions.
+- Silenced/suppressed alerts and their expiration timestamps.
+- In-flight changes/backups/restores/migrations, next step, and **who is authorized to proceed**.
+- Risks of waiting or restarting, remaining maintenance window.
+- Confirmation that the incoming on-call acknowledged and has working dashboard access.
 
-### Ownership transfer: đừng quên quyền và dữ liệu
+### Ownership Transfer: Never Forget Access and Data
 
-- Chuyển quyền phê duyệt release, không chỉ quyền `docker ps`.
-- Đảm bảo người nhận được quyền registry, secrets, backups và observability đúng role.
-- Xác nhận ai chi trả/vận hành host và ai được quyền nâng Docker Engine.
-- Rà lại RTO/RPO và phương án restore; runbook chỉ có `down/up` không đủ cho dữ liệu quan trọng.
-- Phân rõ dữ liệu/trách nhiệm bên thứ ba như managed DB và cloud load balancer.
-- Chốt backlog kỹ thuật: image update, CVE, capacity, log retention, dependency EOL.
-- Gỡ hoặc chuyển giao các robot credentials/service accounts theo IAM policy; không lấy secret từ tài khoản cá nhân cũ.
+- Transfer release approval authority, not just `docker ps` access.
+- Ensure recipients hold role-scoped access to registries, secrets, backups, and observability.
+- Confirm who pays for/operates hosts and who can upgrade Docker Engine.
+- Re-verify RTO/RPO and restore procedures; `down/up` alone in a runbook never covers critical data.
+- Clarify third-party data/responsibilities such as managed DBs and cloud load balancers.
+- Hand off technical backlog: image updates, CVEs, capacity, log retention, dependency EOLs.
+- Rotate or transfer robot credentials/service accounts per IAM policy; never pull secrets from a departing individual's personal account.
 
-## 13. Release và rollback: cập nhật runbook ngay lúc thay đổi
+## 13. Releases and Rollbacks: Update the Runbook at Change Time
 
-Một thay đổi cấu hình không chỉ là chỉnh YAML. Nếu thay `RELEASE_ID`, image, Docker Engine, port, healthcheck hoặc secrets, người nhận cần biết **cái gì khác** và **cách kiểm tra lại**.
+A configuration change is never just editing YAML. Changing `RELEASE_ID`, images, Docker Engine, ports, healthchecks, or secrets requires telling recipients **what changed** and **how to re-verify**.
 
-### 13.1. Minh họa thay release ID trong lab
+### 13.1. Demonstrating a Release ID Change in the Lab
 
-Từ `env/lab.env`:
+From `env/lab.env`:
 
 ```dotenv
 APP_ENV=handover-lab
@@ -860,7 +860,7 @@ RELEASE_ID=r1
 HOST_PORT=8092
 ```
 
-Sau khi ghi baseline r1, chỉnh thành:
+After recording the `r1` baseline, update to:
 
 ```dotenv
 APP_ENV=handover-lab
@@ -868,7 +868,7 @@ RELEASE_ID=r2
 HOST_PORT=8092
 ```
 
-Sau đó:
+Then run:
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -887,110 +887,110 @@ docker compose --env-file ./env/lab.env \
   --profile test run --rm smoke
 ```
 
-`/info` sẽ trả `release=r2` nếu web đã được recreate/áp environment mới. **`docker compose up -d` có thể gây gián đoạn trong thời điểm thay container**, ngay cả khi smoke sau đó pass. Lab chỉ thay **nhãn logic trong environment**, không phải thay binary/image thật. Một release production cần artifact/digest đã test, migration plan và monitoring.
+`/info` returns `release=r2` once `web` recreates with the updated environment. **`docker compose up -d` can cause brief disruption while swapping containers**, even though smoke passes afterward. The lab changes only a **logical environment label**, not a real binary/image. Production releases require tested artifacts/digests, migration plans, and monitoring.
 
-### 13.2. Cập nhật sổ tay sau thay đổi
+### 13.2. Update the Runbook After Changes
 
-Người thực hiện cập nhật:
+The implementer updates:
 
-- `Last reviewed`, release ID/digest, Compose file order và môi trường.
-- Healthcheck/readiness path, port hay dependency nếu thay đổi.
-- Các lệnh không còn chính xác, ảnh chụp màn hình bị lỗi thời.
-- Known issues và điều kiện rollback thực tế của bản r2.
-- Backup/restore dependencies và secret access nếu có thay đổi.
-- Contact ownership, lịch trực/đầu mối escalation, không copy giá trị bí mật.
-- Bằng chứng smoke/integration/metrics và liên kết tới ticket phát hành.
-- Bước mới cần bổ sung vào checklist của người nhận trực.
+- `Last reviewed`, release ID/digest, Compose file order, and environment.
+- Healthcheck/readiness paths, ports, or dependencies if changed.
+- Outdated commands and stale screenshots.
+- Known issues and real rollback constraints for `r2`.
+- Backup/restore dependencies and secret access changes.
+- Ownership contacts, on-call/escalation paths, without copying secret values.
+- Smoke/integration/metrics evidence and release ticket links.
+- Any new verification steps for the incoming on-call checklist.
 
-**Không sửa runbook chỉ ở nhánh local rồi tuyên bố đã bàn giao.** Nó cần được review/merge/publish theo luồng tài liệu chính thức, và người on-call biết **revision nào hiện hành**.
+**Never edit a runbook only on a local branch and declare handover done.** Review, merge, and publish it through official channels so on-call knows **which revision is canonical**.
 
-### 13.3. Rollback nhãn r2 → r1 không khôi phục dữ liệu
+### 13.3. Rolling Back `r2 → r1` Does Not Restore Data
 
-Chỉnh `RELEASE_ID=r1` rồi `up -d` có thể recreate web thêm lần nữa. Redis counter còn vì volume `redis_data` không bị xóa. Nhưng nếu trong production r2 đã thay database schema hoặc format message, rollback image r1 **có thể không tương thích**. Runbook phải nêu:
+Setting `RELEASE_ID=r1` and running `up -d` recreates `web` again. The Redis counter persists because `redis_data` was untouched. Yet if `r2` in production altered a database schema or message format, rolling back to `r1` **may be incompatible**. Runbooks must state:
 
-- App cũ có đọc/ghi được schema mới không?
-- Cần expand–migrate–contract, roll-forward hay restore riêng?
-- Backup ID và RPO/RTO đã kiểm chứng?
-- Khi nào dừng xử lý traffic mới hoặc pause worker?
-- Ai được phê duyệt rollback có ảnh hưởng dữ liệu?
+- Can the older app read/write the new schema?
+- Do we need expand–migrate–contract, roll-forward, or separate restore?
+- Verified backup ID and RPO/RTO?
+- When to pause new traffic or stop workers?
+- Who approves a rollback that impacts data?
 
-**Không dùng `docker compose down --volumes` làm phương án rollback**. Nó có thể xóa named volume dữ liệu, không khôi phục schema hay dữ liệu đúng phiên bản.
+**Never use `docker compose down --volumes` as a rollback procedure.** It wipes named volume data without restoring the previous version's schema or records.
 
-## 14. Secrets và access trong handover
+## 14. Secrets and Access in Handovers
 
-Runbook nên ghi **tham chiếu và quy trình**:
+Runbooks should document **references and workflows**:
 
-| Câu hỏi | Cần có trong runbook | Không cần xuất vào tài liệu |
+| Question | Must Appear in Runbook | Must Never Appear in Docs |
 |---|---|---|
-| Secret nào cần? | Tên/ID tham chiếu, service dùng, owner role, nơi xin quyền. | Plaintext password/token/private key. |
-| Đổi secret khi nào? | Lịch rotation, trigger sự cố, thông báo dependencies. | Chỉ dẫn paste secret lên chat. |
-| Nếu secret mất? | Khôi phục key gốc hoặc rotate tùy loại và ảnh hưởng. | Giả định tạo key mới giải mã được dữ liệu cũ. |
-| Ai được phép đọc? | Role tối thiểu và cách cấp quyền tạm thời có audit. | Tài khoản chia sẻ lâu dài. |
-| Nếu quyền không hoạt động? | Ticket/IAM escalation, kiểm tra ứng dụng sau cấp quyền. | Bỏ authentication hoặc `chmod 777`. |
+| Which secrets are needed? | Reference name/ID, consuming service, owner role, how to request access. | Plaintext passwords/tokens/private keys. |
+| When are secrets rotated? | Rotation schedule, incident triggers, dependency notifications. | Instructions to paste secrets into chat. |
+| What if a secret is lost? | Recover original key or rotate depending on type/impact. | Assuming a freshly generated key decrypts old data. |
+| Who may read it? | Least-privilege role and audited temporary access process. | Long-lived shared accounts. |
+| What if access fails? | Ticket/IAM escalation, post-grant app checks. | Disabling auth or `chmod 777`. |
 
-File-backed secret trong lab nằm ở `./secrets/ops_token.txt` và được mount `/run/secrets/ops_token`. File nguồn trên host vẫn cần bảo vệ; **Compose local secrets không tự biến plaintext thành encrypted vault**. Người bàn giao không được lấy file đó rồi đính kèm email để “người nhận khỏi phải xin quyền”.
+In the lab, the file-backed secret sits at `./secrets/ops_token.txt` and mounts at `/run/secrets/ops_token`. The host source file still requires protection; **Compose local secrets do not turn plaintext into an encrypted vault**. Outgoing owners must never email that file so "the new team won't have to request access".
 
-Đối với khóa mã hóa dữ liệu cũ, có thể phải phục hồi **đúng key/version gốc** từ escrow được bảo vệ, không tùy tiện rotate rồi mong giải mã được dữ liệu cũ. Với database password, chỉ đổi file secret chưa chắc đổi account DB đã khởi tạo. Đây là các **điểm escalations chuyên môn**, không phải lỗi có thể giải quyết bằng restart ngẫu nhiên.
+For legacy data-encryption keys, you may need to restore **the exact original key/version** from secure escrow rather than blindly rotating and breaking decryption of old data. For database passwords, editing a secret file alone does not update an already-initialized DB account. These are **specialist escalation triggers**, not bugs cured by random restarts.
 
-## 15. Dữ liệu bền vững và runbook phục hồi
+## 15. Persistent Data and Recovery Runbooks
 
-### 15.1. Ghi rõ RTO, RPO và bằng chứng backup
+### 15.1. Record RTO, RPO, and Backup Proof
 
-- **RTO:** mục tiêu thời gian phục hồi chức năng.
-- **RPO:** mức mất dữ liệu có thể chấp nhận khi khôi phục từ điểm backup.
-- **Restore drill:** lần thực hành phục hồi thật trên project/host cô lập và kết quả đối chiếu dữ liệu.
-- **Backup ID/location:** tham chiếu tới kho backup được bảo vệ; không sao chép dump vào runbook.
+- **RTO:** target time to restore service functionality.
+- **RPO:** maximum acceptable data loss when recovering from a backup point.
+- **Restore drill:** real recovery exercise on an isolated project/host with data-verification results.
+- **Backup ID/location:** reference to a protected backup store; never paste dumps into runbooks.
 
-Với Redis AOF trong lab, `redis_data` giữ counter qua việc recreate web hoặc `down` thông thường. Nhưng **named volume không phải backup**: dữ liệu vẫn có thể mất khi host hỏng, disk lỗi, người vận hành xóa volume hoặc ứng dụng ghi sai.
+With Redis AOF in the lab, `redis_data` preserves the counter across `web` recreates or standard `down`. Still, **a named volume is not a backup**: data remains vulnerable to host failures, disk errors, accidental volume deletion, or buggy app writes.
 
-### 15.2. Sổ tay backup không được chỉ là “nén thư mục”
+### 15.2. Backup Procedures Must Never Be Just "Zip the Folder"
 
-Nếu một project dùng database thật:
+When a project runs a real database:
 
-1. Chọn backup method nhất quán theo công nghệ DB (logical/physical/snapshot có phối hợp).
-2. Xác định encryption, storage separation, retention và key recovery.
-3. Ghi backup ID/timestamp, người chịu trách nhiệm và bước verify checksum/restore.
-4. Diễn tập phục hồi ở môi trường riêng; kiểm tra schema và dữ liệu nghiệp vụ.
-5. Biết tác động của migration và khi nào phải lock writes.
-6. Không đính kèm dump dữ liệu khách hàng vào ticket handover.
+1. Use a DB-consistent backup method (logical, physical, or coordinated snapshot).
+2. Define encryption, separate failure-domain storage, retention, and key recovery.
+3. Record backup ID/timestamp, owner, and checksum/restore verification steps.
+4. Rehearse recovery in an isolated environment; validate schemas and business data.
+5. Understand migration impacts and when write locks are needed.
+6. Never attach customer data dumps to handover tickets.
 
-**Không copy trực tiếp data directory của PostgreSQL/Redis đang ghi rồi mặc định có thể restore được**. Sự nhất quán phụ thuộc database, cơ chế WAL/AOF, checkpoint và quy trình được hỗ trợ.
+**Never copy live PostgreSQL/Redis data directories while writing and assume they are restorable.** Consistency depends on DB mechanisms, WAL/AOF, checkpoints, and supported backup workflows.
 
-### 15.3. Thời điểm cần data owner
+### 15.3. When to Page the Data Owner
 
-Hãy escalate trước các hành động:
+Escalate before:
 
-- Sửa trực tiếp Redis keys/DB tables phục vụ nghiệp vụ.
-- Chạy migration phá tương thích hoặc cần rollback dữ liệu.
-- Khôi phục snapshot làm mất ghi mới hơn điểm backup.
-- Đổi credential quản trị database hoặc encryption key.
-- Dùng lệnh xóa volume/storage.
-- Tắt queue/worker có job chưa hoàn tất và không có checkpoint.
+- Editing live business Redis keys or DB tables directly.
+- Running breaking migrations or data rollbacks.
+- Restoring snapshots that discard writes newer than the backup point.
+- Changing DB admin credentials or encryption keys.
+- Running volume/storage deletion commands.
+- Killing queues/workers holding uncheckpointed in-flight jobs.
 
-**Người trực có quyền `docker exec` không có nghĩa được quyền ra quyết định phá dữ liệu**. Runbook phải phân biệt quyền kỹ thuật và quyền nghiệp vụ/phê duyệt.
+**Having `docker exec` access does not authorize an on-call engineer to destroy data.** Runbooks must separate technical access from business/data approval authority.
 
-## 16. Lịch cập nhật runbook và nguồn sự thật
+## 16. Runbook Update Cadence and Source of Truth
 
-Một runbook tốt có **chu kỳ review** và **trigger cập nhật theo sự kiện**. Không cần đoán một số ngày cố định cho mọi dự án; lịch nên dựa trên mức độ rủi ro của dịch vụ.
+A good runbook has both a **periodic review cadence** and **event-driven update triggers**. Rather than inventing a universal number of days for every project, tie cadence to service risk.
 
-| Trigger | Những mục thường phải cập nhật | Ai phải xác nhận |
+| Trigger | Sections Usually Requiring Updates | Who Must Verify |
 |---|---|---|
-| Release app/config | Image digest, file order, env, health, smoke, rollback, known issues. | Technical owner + on-call. |
-| Docker Engine/OS upgrade | Compatibility flags, network/volume permissions, CLI version, rootless/VM differences. | Platform owner. |
-| Data migration/backup policy | Schema, RTO/RPO, restore instructions, backup ID, data access. | Data owner. |
-| Secret rotation hoặc thay IAM | Vault references, service accounts, quyền, quy trình khôi phục. | Security/IAM owner. |
-| Sự cố P1/P2 hoặc postmortem | Bước triage sai/thiếu, alarm routing, escalation, stop conditions. | Incident owner + service owner. |
-| Thay người trực/nhóm sở hữu | Roster, primary/secondary, approval chain, access inventory. | Service owner + quản lý trực. |
-| Thay network/port/DNS/TLS | Routing, ingress, firewall, endpoint tests và tác động đến khách hàng. | Platform/network + service owner. |
-| Kiểm tra DR thất bại | Các dependency thiếu, restore gap, RTO/RPO thực tế, workaround. | Data/platform owner và người approve. |
+| App/config release | Image digest, file order, env, health, smoke, rollback, known issues. | Technical owner + on-call. |
+| Docker Engine/OS upgrade | Compatibility flags, network/volume permissions, CLI version, rootless/VM quirks. | Platform owner. |
+| Data migration/backup policy | Schema, RTO/RPO, restore steps, backup ID, data access. | Data owner. |
+| Secret rotation or IAM change | Vault references, service accounts, permissions, recovery steps. | Security/IAM owner. |
+| P1/P2 incident or postmortem | Missing/wrong triage steps, alert routing, escalation, stop conditions. | Incident owner + service owner. |
+| On-call/team change | Roster, primary/secondary, approval chain, access inventory. | Service owner + direct manager. |
+| Network/port/DNS/TLS change | Routing, ingress, firewalls, endpoint tests, customer impact. | Platform/network + service owner. |
+| Failed DR drill | Missing dependencies, restore gaps, actual RTO/RPO, workarounds. | Data/platform owners + approver. |
 
-Có thể đặt **review định kỳ mỗi quý hoặc mỗi kỳ release lớn** làm ví dụ, nhưng bắt buộc phải có trigger cập nhật ngay khi thay đổi làm tài liệu không còn đúng. Một trang đánh dấu “reviewed hôm qua” chưa chắc có giá trị nếu các lệnh chưa được diễn tập trên phiên bản Engine hiện hành.
+A **quarterly or per-major-release review** can serve as a baseline, yet immediate updates on breaking changes remain mandatory. A page marked "reviewed yesterday" means little if its commands haven't been exercised on the current Engine version.
 
-### Metadata revision khuyến nghị
+### Recommended Revision Metadata
 
 ```text
 Runbook ID       : OPS-HANDOVER-LAB
-Revision         : v1.2 (ví dụ)
+Revision         : v1.2 (example)
 Repository commit: <approved reference>
 Applies to       : Docker context + Compose project + release set
 Owner role       : application-operations
@@ -1001,30 +1001,30 @@ Next review      : <policy-driven schedule>
 Known limitations: <unresolved risks with owners>
 ```
 
-Các placeholder trên phải được điền bằng thông tin thật khi sử dụng. Không ghi “đã kiểm tra” nếu không có bằng chứng về lệnh/monitoring/test.
+Replace all placeholders with real values in use. Never mark "verified" without command, monitoring, or test evidence.
 
-## 17. Chất lượng handover: kiểm tra thực tế thay vì kiểm tra có file
+## 17. Handover Quality: Verify Live Operations Instead of File Existence
 
-### 17.1. Checklist nghiệm thu người nhận
+### 17.1. Recipient Acceptance Checklist
 
-| Tiêu chí | Bằng chứng cần xuất trình | Trạng thái |
+| Criterion | Required Evidence | Status |
 |---|---|---|
-| Đúng scope service/owner | Service card + on-call roster + project identification. | PASS/BLOCKED |
-| Có quyền tối thiểu | Người nhận tự truy cập được Engine, CI, dashboard, ticket theo role. | PASS/BLOCKED |
-| Xem được model hiệu lực | `config --quiet` và xác nhận đúng bộ `-f`/`--env-file`/`-p`. | PASS/BLOCKED |
-| Nhận diện runtime | `ps --all`, `port`, healthcheck và log có giới hạn. | PASS/BLOCKED |
-| Chạy được smoke | Test one-shot exit 0 trên lab/staging được phép. | PASS/BLOCKED |
-| Phân biệt dependency failure | Giải thích `/live` vs `/ready` và triage Redis. | PASS/BLOCKED |
-| Biết dữ liệu nằm đâu | Named volume, backup ID, restore owner, RTO/RPO. | PASS/BLOCKED |
-| Biết vòng đời secrets | Vault reference, rotation/restore, quyền và audit. | PASS/BLOCKED |
-| Biết rollback limitations | Image/digest, schema/data compatibility, stop conditions. | PASS/BLOCKED |
-| Biết escalation | Primary/secondary, severity, người phê duyệt và kênh liên lạc. | PASS/BLOCKED |
-| Known issues có owner | Backlog, deadline, workaround và risk acceptance có hạn. | PASS/BLOCKED |
-| Có biên bản nghiệm thu | Ngày giờ, revision, người chuyển/nhận và người duyệt. | ACCEPTED/BLOCKED |
+| Right service/owner scope | Service card + on-call roster + project ID. | PASS/BLOCKED |
+| Least-privilege access | Recipient independently accesses Engine, CI, dashboards, tickets per role. | PASS/BLOCKED |
+| Reads effective model | Runs `config --quiet` and confirms exact `-f`/`--env-file`/`-p`. | PASS/BLOCKED |
+| Identifies live runtime | Checks `ps --all`, `port`, healthchecks, and bounded logs. | PASS/BLOCKED |
+| Runs smoke checks | One-shot test exits 0 on authorized lab/staging. | PASS/BLOCKED |
+| Separates dependency faults | Explains `/live` vs. `/ready` and triages Redis. | PASS/BLOCKED |
+| Locates data & backups | Named volumes, backup ID, restore owner, RTO/RPO. | PASS/BLOCKED |
+| Understands secret lifecycle | Vault references, rotation/recovery, access & auditing. | PASS/BLOCKED |
+| Understands rollback limits | Image/digest, schema/data compatibility, stop conditions. | PASS/BLOCKED |
+| Knows escalation | Primary/secondary, severities, approvers, channels. | PASS/BLOCKED |
+| Open issues owned | Backlog, deadlines, workarounds, time-bound risk acceptance. | PASS/BLOCKED |
+| Acceptance recorded | Timestamp, revision, outgoing/incoming signers, approver. | ACCEPTED/BLOCKED |
 
-### 17.2. Một blocker thật phải được ghi rõ
+### 17.2. Real Blockers Must Be Recorded Explicitly
 
-Ví dụ:
+Example:
 
 ```text
 HANDOVER_STATUS=BLOCKED
@@ -1035,26 +1035,26 @@ NEXT_ACTION=Run isolated restore drill with approved test data
 EVIDENCE=Ticket link / drill result when completed
 ```
 
-Không cần nêu tên người thật hoặc tạo ticket giả. Một blocker có owner và next action tốt hơn ô checklist được tích “PASS” vì áp lực bàn giao nhanh.
+No need to name real individuals or fabricate tickets. A documented blocker with an owner and next action beats checking "PASS" under pressure to hand over quickly.
 
-### 17.3. Quyền bàn giao phải chuyển theo kênh chính thức
+### 17.3. Transfer Permissions Only Through Official Channels
 
-Người chuyển giao không nên copy SSH private key hoặc credential registry cá nhân cho người nhận. IAM/platform owner cấp **identity riêng, MFA/SSO, role tối thiểu**, ghi audit, rồi thu hồi quyền thừa của người cũ theo chính sách. Trong project dùng Docker daemon, cần hiểu rằng quyền quản lý Docker trên host thường rất mạnh; không cấp cho tất cả người chỉ cần đọc metrics.
+Outgoing owners must never copy SSH private keys or personal registry tokens to recipients. IAM/platform owners issue **individual identities, MFA/SSO, and least-privilege roles**, log the audit trail, and revoke obsolete permissions of departing staff per policy. For Docker daemon projects, remember host Docker control carries immense privilege—never grant it to people who only need to view metrics.
 
-## 18. CI/CD: duy trì tài liệu cùng pipeline phát hành
+## 18. CI/CD: Keep Documentation Aligned with Release Pipelines
 
-Một số kiểm tra có thể tự động hóa để phát hiện runbook drift trước khi triển khai:
+Several checks can be automated to catch runbook drift before deployment:
 
-- **Kiểm tra file tồn tại:** đường dẫn runbook, Compose files, override, script health/smoke.
-- **Parse mô hình:** `docker compose config --quiet` với bộ file/biến và project tương ứng.
-- **Kiểm tra port/secrets references:** xác minh không mở admin/debug host port ngoài ý muốn; không lộ value trong `environment`.
-- **Kiểm tra nhãn version/owner role:** kiểm tra có service card và owner role hợp lệ; Docker labels là gợi ý, nguồn ownership chính vẫn là hệ thống quản trị.
-- **Kiểm tra image:** tag/digest phù hợp chính sách, không dùng tag mutable để giả định rollback.
-- **Thử smoke:** chạy trên project CI riêng và lấy exit code.
-- **Theo dõi doc change:** khi Compose/image/schema thay mà runbook không cập nhật, yêu cầu reviewer xác minh; không tự tuyên bố doc đã chính xác chỉ vì có commit.
-- **DR drill có lịch:** diễn tập restore vào môi trường cô lập và ghi kết quả/điểm thiếu.
+- **File presence:** runbook paths, Compose files, overrides, health/smoke scripts.
+- **Model parsing:** `docker compose config --quiet` with the matching files, vars, and project.
+- **Port/secret references:** verify no unintended admin/debug host ports open and no secret values appear in `environment`.
+- **Version/owner labels:** verify service card and valid owner role; Docker labels are hints while governance systems remain canonical.
+- **Image checks:** tags/digests satisfy policy; never rely on mutable tags for rollback.
+- **Smoke run:** run inside an isolated CI project and check exit code.
+- **Doc-change alerts:** if Compose/images/schemas change without runbook updates, ask reviewers to verify—never auto-approve accuracy solely because a doc commit exists.
+- **Scheduled DR drills:** test restores in isolated environments and log results/gaps.
 
-### Ví dụ khung CI smoke không đủ để thay handover
+### Example CI Smoke Skeleton (Insufficient to Replace Handover)
 
 ```bash
 #!/usr/bin/env bash
@@ -1090,86 +1090,86 @@ compose --profile test run --rm smoke
 echo "CI_SMOKE_PASS"
 ```
 
-**Đây là khung, chưa phải pipeline production hoàn chỉnh.** Với mỗi CI job, cần cấp **secret test riêng** cho file `secrets/ops_token.txt` theo phương pháp an toàn; không chia sẻ token production cho PR/fork không tin cậy. File `RUNBOOK.md` trong ví dụ được tạo khi thực hành theo mục 9; nếu chưa tạo, `test -f RUNBOOK.md` sẽ fail — đó là một gate cố ý.
+**This is a skeleton, not a complete production pipeline.** Provision **isolated per-job test secrets** for `secrets/ops_token.txt` securely; never expose production tokens to untrusted PRs/forks. `RUNBOOK.md` in this check is created during Section 9 practice; if missing, `test -f RUNBOOK.md` intentionally fails as a gate.
 
-Hai CI jobs có project name khác nhau nhưng cùng host port `8092` vẫn có thể xung đột, vì project name không namespace host ports. CI thật nên **dùng override CI không publish web port** và cho smoke gọi nội bộ `web:8000`, hoặc cấp port host duy nhất mỗi job, thay vì chạy nhiều job với file local override trên một Engine.
+Two CI jobs with different project names publishing the same host port `8092` will still collide, because project names do not namespace host ports. Real CI should **use a CI overlay that does not publish `web` ports** and point `smoke` internally at `web:8000`, or assign unique per-job ports instead of running concurrent jobs with the local overlay on one Engine.
 
-**CI PASS không đồng nghĩa handover ACCEPTED**: pipeline không thể chứng minh người nhận đã hiểu escalation, có quyền restore đúng role hoặc đã xem tài liệu nghiệp vụ.
+**CI PASS never equals handover ACCEPTED**: pipelines cannot prove recipients understand escalation, hold restore permissions, or have walked through business procedures.
 
-## 19. Một số tình huống bàn giao thất bại
+## 19. Common Handover Failure Modes
 
-| Tình huống | Vì sao nguy hiểm | Cách sửa |
-|---|---|---|
-| “Người tạo container là owner” | Người đó có thể đã rời nhóm hoặc không có quyền quyết định nghiệp vụ. | Dùng service catalog và accountable owner/backup role chính thức. |
-| Runbook chỉ có `up`/`down` | Thiếu context, project, biến, volume, data, xác minh và stop conditions. | Thêm bộ cờ canonical, triage, backup, rollback, escalation. |
-| Owner được ghi trong Docker label là email cá nhân | Label không thực thi RBAC và có thể lộ qua inspect. | Dùng role ID/lookup tới directory được bảo vệ, không nhét PII. |
-| Thiếu secondary on-call | Khi người chính vắng mặt, alert không ai nhận. | Cập nhật roster, backup owner, diễn tập escalation. |
-| Bàn giao quyền bằng SSH key dùng chung | Không audit được cá nhân, khó thu hồi khi thay người. | Identity/role riêng và quyền tối thiểu qua IAM. |
-| Chỉ nhìn `up -d` exit 0 | Container có thể chưa ready hoặc business APIs lỗi. | Health, smoke, metrics và kiểm tra dữ liệu. |
-| Runbook nêu port cũ | Override/env thay đổi mà tài liệu chưa sửa. | Đối chiếu `config` và `port` thực tế, review mỗi release. |
-| Xóa volume khi muốn reset lỗi | Mất Redis/PostgreSQL data. | Dừng đúng service, kiểm tra backup và data owner. |
-| Restore không có người phê duyệt | RPO, schema và dữ liệu mới có thể bị mất. | Data owner, DR runbook và change approval. |
-| Lộ secret trong ticket/log | Token có thể bị phát tán qua artifact/channels. | Không in secret; rotate/revoke và điều tra theo quy trình. |
-| “Rollback bằng image cũ chắc chắn an toàn” | Migration hoặc message format mới có thể phá tương thích. | Ghi compatibility và kế hoạch roll-forward/restore. |
-| Sổ tay sửa nhưng chưa merge | Người trực mới vẫn dùng revision cũ. | Review, publish và chỉ rõ source of truth. |
-| Không diễn tập trên đúng Engine | CLI option/backend khác khiến command thất bại lúc cần. | Review phiên bản Engine/Compose và thử trên staging phù hợp. |
-| Ghi ACCEPTED dù thiếu backup drill | Tạo cảm giác an toàn sai về dữ liệu. | BLOCKED hoặc risk acceptance có thẩm quyền và deadline. |
-| Sau bàn giao quyền người cũ vẫn còn | Rủi ro truy cập trái phép, on-call routing bị lệch. | IAM access review, revoke và audit. |
-| Đổi nhóm sở hữu nhưng alerts vẫn route nhóm cũ | Incident thực tế bị bỏ lỡ. | Kiểm tra end-to-end alert routing và ca trực sau chuyển. |
+| Failure Mode | Why It Is Dangerous | Fix |
+| --- | --- | --- |
+| "Whoever made the container owns it" | They may have left the team or lack business decision authority. | Maintain an official service catalog and accountable/backup owners. |
+| Runbook contains only `up`/`down` | Missing context, project, vars, volumes, data, verification, and stop conditions. | Add canonical flags, triage, backups, rollback, escalation. |
+| Personal email placed in Docker owner label | Labels don't enforce RBAC and leak via `inspect`. | Use role IDs/protected directory lookups; keep PII out. |
+| No secondary on-call | Alerts go unanswered when primary is unavailable. | Keep roster, backup owners, and escalation drills current. |
+| Permissions shared via shared SSH keys | No individual audit trail; hard to revoke on turnover. | Issue individual IAM identities/roles with least privilege. |
+| Checking only `up -d` exit 0 | Containers may not be ready or business APIs may fail. | Check health, smoke, metrics, and data. |
+| Runbook lists stale port | Overrides/env changed while docs stayed old. | Cross-check `config` and live `port` on every release. |
+| Deleting volumes to "reset errors" | Wipes Redis/PostgreSQL data. | Stop targeted service, verify backups and data owner. |
+| Unapproved restore | Can lose newer writes or break RPO/schema. | Enforce data owner sign-off, DR runbook, and change approval. |
+| Secret pasted in ticket/log | Token spreads through artifacts/chat channels. | Never print secrets; rotate/revoke and investigate per security process. |
+| "Rolling back to old image is always safe" | New migrations or message formats can break compatibility. | Document compatibility and roll-forward/restore plans. |
+| Runbook edited on local branch only | New on-call follows outdated revision. | Review, merge, publish, and link canonical source of truth. |
+| Never rehearsed on target Engine | Flag/backend differences fail mid-incident. | Verify Engine/Compose versions and practice on matching staging. |
+| Marked `ACCEPTED` without backup drill | Creates false confidence in data safety. | Mark `BLOCKED` or require formal time-bound risk acceptance. |
+| Departing owner keeps access post-handover | Unauthorized access risk and broken alert routing. | Conduct IAM access review, revoke, and audit. |
+| Ownership moved while alerts still page old team | Real incidents get missed. | Test alert routing end-to-end and verify first shifts post-transfer. |
 
-## 20. Bài tập và câu hỏi tự kiểm tra
+## 20. Practice Exercises and Self-Check Questions
 
-**Bài 1 — Chủ sở hữu.** Phân biệt service owner, technical owner, platform owner, data owner, security owner và on-call. Ai có quyền quyết định restore dữ liệu production?
+**Exercise 1 — Ownership roles.** Distinguish service owner, technical owner, platform owner, data owner, security owner, and on-call. Who holds authority to approve restoring production data?
 
-**Bài 2 — Mục tiêu runbook.** Một README chỉ chứa `docker compose up -d` và `down` đã đủ bàn giao chưa? Hãy liệt kê những thông tin còn thiếu.
+**Exercise 2 — Runbook completeness.** Is a README containing only `docker compose up -d` and `down` sufficient for handover? List the missing details.
 
-**Bài 3 — Project identity.** Tại sao phải ghi `docker context show`, `-p`, `-f`, `--env-file` và working directory cùng nhau trong runbook? Rủi ro nếu `down` dùng cờ khác `up`?
+**Exercise 3 — Project identity.** Why must `docker context show`, `-p`, `-f`, `--env-file`, and working directory all appear together in a runbook? What is the risk if `down` uses different flags than `up`?
 
-**Bài 4 — Trạng thái.** So sánh `running`, `healthy`, `/live` và `/ready`. Nếu Redis chết sau khi web start, `depends_on` có tự chữa không?
+**Exercise 4 — Health vs. state.** Compare `running`, `healthy`, `/live`, and `/ready`. If Redis dies after `web` starts, does `depends_on` fix it automatically?
 
-**Bài 5 — Smoke test.** Chạy smoke profile `test` trong lab. Vì sao smoke không dùng `/counter` làm healthcheck liên tục?
+**Exercise 5 — Smoke tests.** Run `smoke` under profile `test` in the lab. Why shouldn't `/counter` be used as a continuous healthcheck endpoint?
 
-**Bài 6 — Dữ liệu.** Tăng counter của lab rồi recreate web. Vì sao dữ liệu thường còn? Nó có đồng nghĩa đã có database backup không?
+**Exercise 6 — Data persistence.** Increment the lab counter then recreate `web`. Why does the counter survive? Does that mean you have a database backup?
 
-**Bài 7 — Label owner.** Vì sao nhãn `com.example.ops.owner-role` có ích cho discovery nhưng không tự cấp quyền hay tạo ca trực? Tại sao không ghi mật khẩu và số điện thoại vào labels?
+**Exercise 7 — Owner labels.** Why is `com.example.ops.owner-role` useful for discovery yet unable to grant access or build on-call rotations? Why must passwords and phone numbers stay out of labels?
 
-**Bài 8 — Secret scope.** Tại sao web có quyền đọc `ops_token` nhưng smoke không cần? Người nhận bàn giao nên biết giá trị token hay chỉ cần biết cách xin quyền/rotation?
+**Exercise 8 — Secret scoping.** Why does `web` get `ops_token` while `smoke` does not? Should an incoming operator receive the token value itself or instructions on requesting access/rotation?
 
-**Bài 9 — Incident triage.** Web `running` nhưng `/ready` trả 503. Hãy đề xuất thứ tự kiểm tra service, log, network, Redis persistence và thời điểm escalation.
+**Exercise 9 — Incident triage.** `web` is `running` yet `/ready` returns 503. Propose the exact inspection order across services, logs, networks, Redis persistence, and escalation timing.
 
-**Bài 10 — Sự cố lab.** Trên project test, dừng cache rồi kiểm tra `/live` và `/ready`. Tại sao kết quả khác nhau? Làm gì để khôi phục an toàn?
+**Exercise 10 — Lab failure drill.** On the test project, stop `cache` then call `/live` and `/ready`. Why do they return different responses? How do you recover safely?
 
-**Bài 11 — Lệnh rủi ro cao.** Vì sao `down --volumes`, `docker volume prune` hoặc `docker system prune -a` không thể nằm ở mục “thử đầu tiên khi lỗi”?
+**Exercise 11 — High-risk commands.** Why must `down --volumes`, `docker volume prune`, or `docker system prune -a` never appear under "try first on errors"?
 
-**Bài 12 — Bàn giao sau release.** Khi thay `RELEASE_ID=r1` thành `r2`, người triển khai phải chuyển giao những bằng chứng gì ngoài việc `up -d` trả mã 0?
+**Exercise 12 — Post-release handover.** When bumping `RELEASE_ID=r1` to `r2`, what evidence must the deployer hand over besides `up -d` returning 0?
 
-**Bài 13 — Rollback.** Vì sao rollback image r1 có thể thất bại nếu r2 đã thay schema hoặc job payload? Ai cần tham gia quyết định?
+**Exercise 13 — Rollback.** Why can rolling back to image `r1` fail if `r2` altered schemas or job payloads? Who must participate in that decision?
 
-**Bài 14 — RACI.** Xây dựng RACI cho release, backup/restore, secret rotation và incident response. Mỗi hoạt động phải có accountable owner nào?
+**Exercise 14 — RACI.** Draft a RACI for releases, backup/restore, secret rotation, and incident response. Who is the single accountable (`A`) owner for each row?
 
-**Bài 15 — Shift handoff.** Một incident còn mở vào cuối ca và alert đang bị silence. Người bàn giao cần ghi gì để người nhận không bỏ lỡ bước xử lý?
+**Exercise 15 — Shift handoff.** An incident remains open at shift end with an alert silenced. What must the outgoing responder record so the next shift doesn't miss it?
 
-**Bài 16 — Ownership transfer.** Một nhóm mới tiếp nhận app. Ngoài runbook, cần thay những gì trong IAM, roster, repository ownership, dashboard và change approvals?
+**Exercise 16 — Ownership transfer.** A new team adopts an app. Beyond the runbook, what must change across IAM, rosters, repo ownership, dashboards, and change approvals?
 
-**Bài 17 — BLOCKED.** Nếu backup tồn tại nhưng chưa có restore drill, nên ký ACCEPTED vô điều kiện không? Hãy viết một bản ghi blocker có owner và next action.
+**Exercise 17 — `BLOCKED`.** Backups exist, yet no restore drill has passed. Should you sign `ACCEPTED` unconditionally? Draft a blocker record with owner and next action.
 
-**Bài 18 — Docs as code.** Khi Compose override đổi port hoặc healthcheck, CI có thể phát hiện drift ở mức nào? Phần nào vẫn cần reviewer/diễn tập của con người?
+**Exercise 18 — Docs as code.** When a Compose override changes a port or healthcheck, how much drift can CI detect automatically, and what still needs human review/rehearsal?
 
-**Bài 19 — Không chia sẻ secrets.** Một operator paste `docker inspect`, file token và database URL vào chat handover. Rủi ro gì xuất hiện và cần xử lý như một incident bảo mật thế nào?
+**Exercise 19 — Never share secrets.** An operator pastes `docker inspect`, a token file, and a database URL into handover chat. What risks arise and how should this be handled as a security incident?
 
-**Bài 20 — Runbook freshness.** Đề xuất chu kỳ review và trigger cập nhật khi đổi Engine/OS, image, schema, secrets, owner hoặc sau postmortem.
+**Exercise 20 — Runbook freshness.** Propose a review cadence and update triggers across Engine/OS upgrades, images, schemas, secrets, owners, and postmortems.
 
-**Bài 21 — Port CI.** Hai CI jobs có `-p` khác nhau nhưng đều publish `127.0.0.1:8092`. Tại sao vẫn xung đột và cách viết override CI tốt hơn là gì?
+**Exercise 21 — CI port collision.** Two CI jobs with different `-p` names both publish `127.0.0.1:8092`. Why do they still collide, and how do you write a cleaner CI override?
 
-**Bài 22 — Nghiệm thu thực tế.** Hãy thiết kế buổi handover 30–60 phút trên lab/staging để người nhận tự chứng minh khả năng quan sát, triage, biết stop conditions và escalation.
+**Exercise 22 — Practical sign-off.** Design a 30–60 minute handover session on lab/staging where the recipient demonstrates inspection, triage, stop conditions, and escalation.
 
-**Bài 23 — Backup và phục hồi.** Vì sao named volume không phải backup? Runbook cần ghi RTO, RPO, backup ID và restore drill thế nào?
+**Exercise 23 — Backups and recovery.** Why is a named volume not a backup? How should a runbook document RTO, RPO, backup IDs, and restore drills?
 
-**Bài 24 — Đánh giá rủi ro.** Một service owner yêu cầu bàn giao nhanh khi người nhận chưa có quyền vào secret manager và không biết ai phụ trách database. Bạn ghi ACCEPTED hay BLOCKED, và ai được phép chấp nhận rủi ro?
+**Exercise 24 — Risk evaluation.** A service owner pushes for a fast handover before the recipient has secret-manager access or knows who owns the database. Do you mark `ACCEPTED` or `BLOCKED`, and who may formally accept residual risk?
 
-### Dọn lab sau buổi bàn giao
+### Lab Cleanup After Handover Practice
 
-Nếu đang ở đúng `ops-handover-lab`, dùng cùng bộ cờ đã dựng stack:
+In `ops-handover-lab`, reuse the exact flags that started the stack:
 
 ```bash
 docker compose --env-file ./env/lab.env \
@@ -1178,16 +1178,16 @@ docker compose --env-file ./env/lab.env \
   --profile test down
 ```
 
-`down` thông thường dừng/xóa container và network thuộc project, nhưng **giữ named volume `redis_data`**. File `secrets/ops_token.txt` trên host vẫn tồn tại; quản lý và xóa token thử nghiệm theo chính sách workspace. Không dùng `down --volumes` chỉ để tắt lab nếu còn cần đối chiếu dữ liệu. Nếu môi trường dùng external volume/network, runbook phải ghi vòng đời riêng của chúng.
+Standard `down` stops/removes project containers and networks while **preserving named volume `redis_data`**. `secrets/ops_token.txt` stays on the host; manage and clean up test tokens per workspace policy. Never pass `down --volumes` just to shut down the lab if data inspection is still needed. If an environment uses external volumes/networks, document their separate lifecycles in the runbook.
 
-## 21. Ghi nhớ
+## 21. Key Takeaways
 
-- **Runbook là sản phẩm vận hành có người sở hữu, revision và bằng chứng kiểm tra**, không phải danh sách lệnh Docker rời rạc.
-- **Service owner, platform owner, data owner, security owner và on-call có trách nhiệm khác nhau**; cần accountable role, primary/backup và escalation rõ ràng.
-- **Danh tính Compose phải chính xác:** context/host, project name, thứ tự `-f`, `--env-file`, profiles, image/digest và các resource ngoài project.
-- **Running không đồng nghĩa healthy; healthy không đồng nghĩa mọi nghiệp vụ đều tốt.** Health, smoke, metrics và dữ liệu cần được xem cùng nhau.
-- **Handover là một phép nghiệm thu có thực hành**: người nhận tự kiểm tra quyền, triage, backup/rollback limitations và ký ACCEPTED/BLOCKED dựa trên bằng chứng.
-- **Secrets cần cấp qua IAM/vault, không chuyển bằng chat hoặc file runbook**; đừng đưa token, email cá nhân hay private key vào Docker labels.
-- **Named volume không phải backup**; những bước phá dữ liệu/migration/restore phải có data owner, RTO/RPO và quyền phê duyệt.
-- **Sau release, incident hoặc thay đổi người trực, phải cập nhật và publish runbook**. Không để tài liệu “đã review” nhưng lệnh/port/owner đã lỗi thời.
-- **Không coi `docker compose up -d` là zero-downtime**; mọi can thiệp có thể ảnh hưởng service phải có phạm vi, xác minh sau thay đổi và kế hoạch rollback phù hợp.
+- **A runbook is an operational product with owners, revisions, and verified evidence**, never a scattered list of Docker commands.
+- **Service owners, platform owners, data owners, security owners, and on-call have distinct duties**; establish explicit accountable roles, primary/backup contacts, and escalation paths.
+- **Compose identity must be exact:** context/host, project name, `-f` order, `--env-file`, profiles, images/digests, and external resources.
+- **Running does not equal healthy; healthy does not equal business-correct.** Combine health, smoke tests, metrics, and data checks.
+- **Handover is a practical acceptance test**: recipients verify access, triage, backup/rollback limits, and sign `ACCEPTED`/`BLOCKED` based on evidence.
+- **Provision secrets via IAM/vaults, never chat or runbooks**; keep tokens, personal emails, and private keys out of Docker labels.
+- **Named volumes are not backups**; data-destructive actions, migrations, and restores require data owners, RTO/RPO checks, and formal approvals.
+- **After releases, incidents, or on-call changes, update and publish the runbook.** Never leave "reviewed" docs carrying stale commands, ports, or owners.
+- **Never assume `docker compose up -d` is zero-downtime**; any service intervention needs defined scope, post-change verification, and a realistic rollback plan.

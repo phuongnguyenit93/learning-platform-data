@@ -1,32 +1,23 @@
-# Mô tả quy tắc nghiệp vụ vượt ngoài khả năng biểu đạt của schema
+# Documenting Business Rules Beyond Schema Expressiveness
 
-Một đặc tả OpenAPI có thể cho biết `quantity` là số nguyên từ 1 đến 20, `currency` phải là `VND` và `shippingAddress` bắt buộc khi khách hàng chọn giao hàng tận nơi. Thế nhưng schema không thể tự biết tài khoản có bị khóa, kho còn hàng tại thời điểm chốt đơn, mã khuyến mãi đã hết lượt sử dụng hay giá báo trước đã hết hiệu lực. Những điều đó phụ thuộc **trạng thái nghiệp vụ, thời điểm, danh tính và các hệ thống khác**.
+An OpenAPI specification can state that `quantity` is an integer from 1 to 20, `currency` must be `VND`, and `shippingAddress` is required when the customer selects home delivery. Yet a schema cannot know whether the account is suspended, whether inventory remains in stock at order lock time, whether a promo code has exhausted its usage quota, or whether a quoted price has expired. Those constraints depend on **business state, timing, identity, and external systems**.
 
-Nếu chỉ có schema, client có thể gửi một JSON hoàn toàn hợp lệ nhưng vẫn nhận `409 Conflict` hoặc `422 Unprocessable Content`. Không có tài liệu quy tắc bổ sung, người tích hợp phải đoán vì sao và nên làm gì tiếp theo. Ngược lại, nếu chỉ viết tài liệu bằng văn xuôi mà không chuẩn hóa schema, SDK và công cụ kiểm thử khó tự động phát hiện lỗi cú pháp. **Tài liệu tích hợp đáng tin phải kết hợp mô hình dữ liệu và hợp đồng hành vi nghiệp vụ**.
+With schemas alone, a client can send completely valid JSON and still receive `409 Conflict` or `422 Unprocessable Content`. Without supplemental business-rule documentation, integrators have to guess why and what to do next. Conversely, prose-only documentation without standardized schemas prevents SDKs and test tools from catching syntax errors automatically. **Trustworthy integration documentation combines structured data models with behavioral business contracts.**
 
-Bài thuộc chương **Đặc tả và tài liệu phục vụ tích hợp** của module **INTEGRATION_API_FUNDAMENTALS**. Trong mục tiêu thiết kế API như hợp đồng giao tiếp giữa các hệ thống, ta sẽ kết nối mô hình request-response, HTTP, điều kiện dữ liệu, lỗi, phân quyền, đồng thời, bảo mật, độ tin cậy và khả năng tương thích vào một phương pháp mô tả quy tắc dễ đọc, kiểm thử và duy trì.
+This lesson belongs to the chapter **Specifications and Documentation for Integration** in the **INTEGRATION_API_FUNDAMENTALS** module. Aligned with treating APIs as communication contracts between systems, we connect request-response models, HTTP, data constraints, errors, authorization, concurrency, security, reliability, and compatibility into a practical method for documenting rules that are readable, testable, and maintainable.
 
-Sau bài học, bạn sẽ có thể:
+After completing this lesson, you will be able to:
 
-- Nhận diện chính xác điều gì JSON Schema/OpenAPI biểu đạt được và giới hạn nào đòi tài liệu nghiệp vụ.
-- Viết quy tắc có mã ổn định, điều kiện áp dụng, nguồn sự thật, thời điểm đánh giá, ngoại lệ và phản hồi lỗi.
-- Diễn đạt điều kiện nhiều nhánh bằng bảng quyết định, ví dụ và sơ đồ trạng thái.
-- Gắn quy tắc nghiệp vụ với endpoint, auth, idempotency, concurrency và vòng đời thao tác.
-- Thiết kế tài liệu có thể chuyển thành các kiểm thử contract/behavior và được quản lý phiên bản.
-- Tránh tài liệu mơ hồ khiến client retry sai, tính tiền sai hoặc tự suy đoán quyền.
+- Distinguish accurately what JSON Schema/OpenAPI can express versus what requires business-rule documentation.
+- Author rules with stable IDs, applicability conditions, sources of truth, evaluation timing, exceptions, and error responses.
+- Express multi-branch conditions cleanly using decision tables, examples, and state diagrams.
+- Tie business rules to endpoints, auth, idempotency, concurrency, and operation lifecycles.
+- Structure documentation so it translates into contract/behavior tests and remains versioned.
+- Avoid ambiguous documentation that causes clients to mis-retry, miscalculate totals, or assume permissions.
 
-## 1. Schema mô tả hình dạng; hợp đồng còn mô tả hành vi
+## 1. Schemas Describe Shape; Contracts Also Describe Behavior
 
-Xét hai request cùng có cấu trúc hợp lệ:
-
-```json
-{
-  "currency": "VND",
-  "items": [
-    {"sku": "SKU-001", "quantity": 2}
-  ]
-}
-```
+Consider two structurally valid requests:
 
 ```json
 {
@@ -37,42 +28,51 @@ Xét hai request cùng có cấu trúc hợp lệ:
 }
 ```
 
-Về dữ liệu gửi, hai JSON này giống nhau. Nhưng tại thời điểm thứ nhất, kho còn 10 sản phẩm; tại thời điểm thứ hai, kho đã hết. Hai response có thể khác vì **trạng thái hệ thống thay đổi**, không phải JSON đổi.
+```json
+{
+  "currency": "VND",
+  "items": [
+    {"sku": "SKU-001", "quantity": 2}
+  ]
+}
+```
 
-Một hợp đồng API vì thế có ít nhất ba lớp:
+In terms of sent payload, these two JSON bodies are identical. Yet at the first timestamp, inventory held 10 units; at the second timestamp, inventory was empty. Responses differ because **system state changed**, not because JSON changed.
 
-| Lớp | Nội dung chính | Cách mô tả |
+An API contract therefore spans at least three layers:
+
+| Layer | Core contents | How to document |
 |---|---|---|
-| **Cấu trúc** | Kiểu, trường bắt buộc, độ dài, format, enum, cấu trúc lồng nhau | JSON Schema trong OpenAPI |
-| **Ngữ nghĩa nghiệp vụ** | Ai được làm gì, khi nào, với điều kiện nào, cách tính và phản ứng khi không hợp lệ | Mô tả quy tắc, bảng quyết định, state machine, ví dụ |
-| **Hành vi giao tiếp** | Endpoint, HTTP status, header, retry, idempotency, xử lý đồng thời và lỗi | OpenAPI operation, response contracts, quy tắc và luồng tương tác |
+| **Structure** | Types, required fields, lengths, formats, enums, nesting | JSON Schema inside OpenAPI |
+| **Business semantics** | Who can do what, when, under what conditions, calculations, invalid reactions | Rule specs, decision tables, state machines, examples |
+| **Interaction behavior** | Endpoints, HTTP statuses, headers, retries, idempotency, concurrency, errors | OpenAPI operations, response contracts, interaction rules and flows |
 
-Không thể thay thế lớp này bằng lớp khác. **Request đúng schema chưa chắc được phép**, và một lời mô tả hay cũng không thay thế việc validate dữ liệu đầu vào ở runtime.
+One layer cannot substitute for another. **A schema-valid request is not guaranteed to be permitted**, and great prose never replaces runtime input validation.
 
-## 2. JSON Schema thực sự diễn đạt được những gì?
+## 2. What Can JSON Schema Actually Express?
 
-Tránh nhận định sai rằng “schema chỉ kiểm tra type”. **JSON Schema có khả năng biểu đạt nhiều ràng buộc tương đối phong phú**, nhất là trong OpenAPI 3.1 dùng mô hình dựa trên JSON Schema 2020-12.
+Avoid the misconception that "schemas only check types." **JSON Schema expresses a rich set of structural constraints**, especially in OpenAPI 3.1 built on JSON Schema 2020-12.
 
-| Nhóm điều kiện | Ví dụ | Khả năng schema tiêu chuẩn |
+| Condition category | Example | Standard schema capability |
 |---|---|---|
-| Kiểu dữ liệu | `quantity` là integer | `type` |
-| Giá trị giới hạn | `quantity` từ 1 đến 20 | `minimum`, `maximum` |
-| Độ dài và mẫu chuỗi | `clientOrderRef` dài tối đa 64 | `minLength`, `maxLength`, `pattern` |
-| Danh sách giá trị | `currency` là `VND` | `enum`, `const` |
-| Trường bắt buộc | Phải có `items` | `required` |
-| Kích thước mảng | 1–50 dòng hàng | `minItems`, `maxItems` |
-| Tính duy nhất **toàn phần tử** | Không có hai object giống hệt trong mảng | `uniqueItems` |
-| Điều kiện dựa trên dữ liệu trong một object | Nếu giao tận nơi thì có địa chỉ | `if` / `then` / `else` |
-| Phụ thuộc sự hiện diện của trường | Có trường A thì phải có B | `dependentRequired` |
-| Các cấu trúc thay thế | Body thuộc một trong vài dạng | `oneOf`, `anyOf`, `not` |
-| Ràng buộc cấu trúc tổ hợp | Một số nhánh dữ liệu cùng tuân quy tắc | `allOf`, `dependentSchemas` |
-| Dạng dữ liệu ngày giờ | Chuỗi định dạng date-time | `format`, **phụ thuộc chế độ validation/tooling** |
+| Data types | `quantity` is integer | `type` |
+| Value bounds | `quantity` between 1 and 20 | `minimum`, `maximum` |
+| String length & patterns | `clientOrderRef` max length 64 | `minLength`, `maxLength`, `pattern` |
+| Allowed values | `currency` is `VND` | `enum`, `const` |
+| Required fields | `items` must be present | `required` |
+| Array size | 1–50 order lines | `minItems`, `maxItems` |
+| **Whole-element** uniqueness | No two identical objects in array | `uniqueItems` |
+| Intra-object conditional rules | Delivery requires shipping address | `if` / `then` / `else` |
+| Field presence dependencies | Presence of A requires B | `dependentRequired` |
+| Alternative structures | Body matches one of several shapes | `oneOf`, `anyOf`, `not` |
+| Combined structural constraints | Sub-branches share constraints | `allOf`, `dependentSchemas` |
+| Date/time formats | `date-time` string format | `format`, **depends on validation mode/tooling** |
 
-Đặc biệt, **`format` không phải lúc nào cũng được runtime validator thực thi như một assertion**: tùy dialect, cấu hình và implementation, nó có thể chủ yếu là annotation. Không được giả định chỉ viết `format: date-time` trong OpenAPI là backend chắc chắn từ chối mọi chuỗi thời gian sai.
+Notably, **`format` is not always enforced as an assertion by runtime validators**: depending on dialect, config, and implementation, it may act primarily as an annotation. Never assume writing `format: date-time` in OpenAPI guarantees the backend rejects malformed timestamps.
 
-### 2.1. Ví dụ schema đã diễn đạt được quy tắc có điều kiện
+### 2.1. Example: Schema Expressing a Conditional Rule
 
-Một request đặt hàng có trường `fulfillmentMethod` và địa chỉ giao hàng. Dùng `if/then` là hoàn toàn hợp lệ:
+An order request includes `fulfillmentMethod` and a shipping address. Using `if/then` is completely valid:
 
 ```yaml
 type: object
@@ -102,50 +102,50 @@ allOf:
         - shippingAddress
 ```
 
-Schema này mô tả được: **khi `fulfillmentMethod=delivery` thì `shippingAddress` phải xuất hiện**. Không cần đưa một quy tắc thuần cấu trúc như vậy ra ngoài schema chỉ vì nó phụ thuộc một field khác.
+This schema expresses: **when `fulfillmentMethod=delivery`, `shippingAddress` must appear**. There is no need to pull purely structural rules out of the schema just because they depend on another field.
 
-Nhưng schema trên **không tự kiểm tra** địa chỉ có nằm trong vùng giao được hỗ trợ hôm nay hay không, người gọi có quyền đặt đơn cho tenant này hay không, hoặc phí vận chuyển tính theo bảng giá hiện hành.
+However, the schema **does not check** whether the address lies in an active delivery zone today, whether the caller is authorized to order for this tenant, or how shipping fees calculate against current rate tables.
 
-### 2.2. Những giới hạn đáng chú ý
+### 2.2. Notable Limitations
 
-Với JSON Schema tiêu chuẩn, một số điều kiện khó hoặc không thể biểu đạt một cách tổng quát, portable:
+With standard JSON Schema, several conditions are hard or impossible to express portably:
 
-- **Trạng thái ngoài document**: tài khoản đang hoạt động, kho hiện còn bao nhiêu, coupon có còn lượt sử dụng.
-- **So sánh động hai trường bất kỳ**: ví dụ `endAt` phải lớn hơn `startAt` với hai thời điểm bất kỳ; các cấu trúc tiêu chuẩn không có toán tử tham chiếu giá trị trường khác để so sánh tổng quát.
-- **Tổng hợp nhiều phần tử**: tổng `quantity` của mọi item phải không vượt 30, dù từng dòng hợp lệ.
-- **Duy nhất theo thuộc tính con**: mọi `sku` phải khác nhau, dù hai item có số lượng khác nhau; `uniqueItems` chỉ so sánh **toàn phần tử**, không phải khóa `sku`.
-- **Tương tác liên request**: một đơn chỉ được xác nhận một lần, một mã khuyến mãi chỉ được dùng tối đa N lần trên toàn hệ thống.
-- **Quyền theo người gọi**: chỉ admin của tenant mới được hủy đơn.
-- **Điều kiện theo thời gian và giao dịch**: coupon hết hiệu lực tại thời điểm commit, payment phải captured trước khi ship.
-- **Tác dụng phụ và phối hợp**: trừ tồn kho nguyên tử, gửi webhook, rollback hoặc compensation.
+- **External state:** whether an account is active, current stock levels, or remaining coupon uses.
+- **Dynamic cross-field comparisons:** e.g., `endAt` must exceed `startAt` for arbitrary timestamps; standard keywords lack general field-value comparison operators.
+- **Cross-element aggregations:** total `quantity` across all items must not exceed 30, even when each line is valid.
+- **Sub-property uniqueness:** every `sku` must be unique even when quantities differ; `uniqueItems` compares **entire elements**, not a `sku` key.
+- **Cross-request interactions:** an order can be confirmed only once; a promo code has a global cap of N redemptions.
+- **Caller permissions:** only tenant admins may cancel orders.
+- **Time- and transaction-bound rules:** coupon expires at commit time; payment must be captured before shipping.
+- **Side effects and coordination:** atomic inventory reservation, webhook dispatch, rollbacks, or compensation.
 
-Có thể xây các **custom keyword**, rule engine hay extension để kiểm tra thêm, nhưng **không phải là một phần tự động của JSON Schema chuẩn**; tool bên thứ ba có thể không hiểu và không thực thi. Do đó những quy tắc có ngữ nghĩa nghiệp vụ phải được **mô tả công khai** dù triển khai sử dụng công nghệ nào.
+You can build **custom keywords**, rule engines, or extensions to enforce extra checks, yet they are **not automatic parts of standard JSON Schema**; third-party tools may ignore or fail to enforce them. Therefore, business-semantic rules must be **published explicitly** regardless of implementation technology.
 
-## 3. Phân loại quy tắc trước khi viết tài liệu
+## 3. Classifying Rules Before Writing Documentation
 
-Một hệ thống dễ bảo trì hơn nếu tách quy tắc theo loại. Việc này giúp chọn vị trí tài liệu, HTTP status và kiểm thử phù hợp.
+Systems are easier to maintain when rules are grouped by category, guiding documentation placement, HTTP statuses, and tests.
 
-| Loại quy tắc | Câu hỏi | Ví dụ |
+| Rule category | Question | Example |
 |---|---|---|
-| **Định dạng/structure** | Dữ liệu có đúng shape không? | Mỗi item có `sku` và `quantity` |
-| **Cross-field/intra-request** | Các trường cùng request có nhất quán? | `delivery` phải có `shippingAddress`; tổng quantity ≤ 30 |
-| **Reference integrity** | ID có tồn tại và thuộc phạm vi không? | `sku` phải tồn tại trong catalog của tenant |
-| **Authorization/business permission** | Người gọi có được phép thực hiện? | Chỉ chủ đơn được yêu cầu hủy |
-| **Dynamic eligibility** | Có đủ điều kiện hiện hành không? | Coupon áp dụng cho mặt hàng và thời gian hiện tại |
-| **State transition** | Trạng thái có cho phép chuyển tiếp? | Chỉ đơn đã paid được ship |
-| **Uniqueness/idempotency** | Thao tác có bị lặp/trùng? | Cùng `clientOrderRef` không tạo hai đơn |
-| **Concurrency/consistency** | Điều gì xảy ra khi có nhiều request đồng thời? | Hai client tranh kiện hàng tồn cuối |
-| **Calculation** | Tính tiền/thuế/phí như thế nào? | Làm tròn về đơn vị tiền tệ |
-| **Temporal** | Quy tắc có hiệu lực trong khoảng nào? | Coupon hết hạn lúc 23:59:59 theo timezone cửa hàng |
-| **External dependency** | Kết quả có phụ thuộc hệ thống khác? | Provider thanh toán trả trạng thái pending |
-| **Operational limit** | Giới hạn sử dụng và timeout ra sao? | Quota theo tenant, batch size |
-| **Privacy/data lifecycle** | Dữ liệu được lưu, che, trả ra khi nào? | Ẩn email khi quyền người dùng thay đổi |
+| **Format/structure** | Does data match expected shape? | Every item has `sku` and `quantity` |
+| **Cross-field/intra-request** | Are fields within one request consistent? | `delivery` requires `shippingAddress`; total quantity ≤ 30 |
+| **Reference integrity** | Does the ID exist within scope? | `sku` exists in the tenant's catalog |
+| **Authorization/business permission** | Is the caller allowed to act? | Only the order owner may request cancellation |
+| **Dynamic eligibility** | Are current criteria satisfied? | Coupon applies to these items at the current time |
+| **State transition** | Does current state allow this transition? | Only paid orders may ship |
+| **Uniqueness/idempotency** | Is the operation duplicated? | Same `clientOrderRef` does not create two orders |
+| **Concurrency/consistency** | What happens under simultaneous requests? | Two clients race for the last item in stock |
+| **Calculation** | How are totals, taxes, and fees computed? | Rounding to currency minor units |
+| **Temporal** | When is the rule active? | Coupon expires at 23:59:59 store time |
+| **External dependency** | Does outcome depend on another system? | Payment provider returns pending status |
+| **Operational limits** | What usage caps and timeouts apply? | Per-tenant quotas, batch sizes |
+| **Privacy/data lifecycle** | When is data stored, masked, or exposed? | Mask email when caller permissions change |
 
-Một quy tắc có thể thuộc nhiều nhóm. Ví dụ “mã giảm giá tối đa 100 lượt” vừa là điều kiện eligibility vừa cần **atomic counter/transaction** khi hai request dùng lượt cuối cùng.
+One rule can span multiple categories. For example, "a promo code is limited to 100 total uses" is both an eligibility condition and requires an **atomic counter/transaction** when two requests race for the last redemption.
 
-## 4. Ca xuyên suốt: API tạo đơn hàng
+## 4. Running Case Study: Order Creation API
 
-Giả sử hệ thống có endpoint:
+Suppose the system exposes:
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -161,7 +161,7 @@ Content-Type: application/json
   "shippingAddress": {
     "country": "VN",
     "provinceCode": "HCM",
-    "line1": "12 Đường Mẫu"
+    "line1": "12 Sample Street"
   },
   "items": [
     {"sku": "SKU-001", "quantity": 2},
@@ -171,30 +171,30 @@ Content-Type: application/json
 }
 ```
 
-Những ví dụ trong bài dùng miền `example.test` và mã dữ liệu giả, không phản ánh giao dịch thật. Server tính giá dựa trên bảng giá của mình, kiểm tra quyền tenant và dự trữ tồn kho trước khi xác nhận tiếp nhận đơn.
+Examples here use the `example.test` domain and synthetic IDs, not live transactions. The server calculates totals from its authoritative price catalog, checks tenant permissions, and reserves stock before confirming order acceptance.
 
-### 4.1. Điều gì là schema, điều gì là nghiệp vụ?
+### 4.1. What Belongs to Schema vs Business Rules?
 
-| Điều kiện | Schema giải quyết được? | Cần tài liệu/logic thêm? |
+| Condition | Solvable by schema? | Needs extra docs/logic? |
 |---|---|---|
-| `currency` là `VND` | Có: enum | Cần giải thích đơn vị tiền và hành vi khi đổi currency |
-| `items` có từ 1 đến 50 phần tử | Có: `minItems/maxItems` | Cần nếu batch có giới hạn tác dụng khác |
-| `quantity` mỗi dòng từ 1 đến 20 | Có | Không, nếu chỉ là ràng buộc cố định |
-| `delivery` phải có `shippingAddress` | Có: `if/then` | Có nếu phải xác định vùng giao thực tế |
-| Hai dòng có cùng `sku` nhưng quantity khác | `uniqueItems` không đủ | Có: không lặp SKU theo khóa nghiệp vụ |
-| Tổng quantity mọi dòng ≤ 30 | Không biểu đạt tổng tùy ý bằng keyword chuẩn phổ thông | Có: cách tính và lỗi |
-| Kho còn đủ tại lúc commit | Không | Có: nguồn sự thật và tính nguyên tử |
-| Coupon còn thời hạn và còn quota | Không | Có: timezone, quota, ưu tiên áp dụng |
-| Giá từ quote được giữ trong bao lâu | Không | Có: snapshot/price version và stale quote |
-| Tenant đang được phép đặt hàng | Không chỉ bằng schema | Có: authorization và visibility |
-| Một ý định không tạo hai đơn khi retry | Không | Có: idempotency key và dedup |
-| Khi thanh toán chưa xác định thì trạng thái đơn là gì | Không | Có: workflow, 202/200/status endpoint |
+| `currency` is `VND` | Yes: enum | Explain currency units and behavior on currency changes |
+| `items` has 1 to 50 elements | Yes: `minItems/maxItems` | Needed if batches have distinct side-effect limits |
+| Per-line `quantity` from 1 to 20 | Yes | No, if purely a static bound |
+| `delivery` requires `shippingAddress` | Yes: `if/then` | Yes, to define supported delivery zones |
+| Two lines share `sku` with different quantities | `uniqueItems` is insufficient | Yes: disallow duplicate SKUs by business key |
+| Sum of `quantity` across lines ≤ 30 | Not expressible with common standard keywords | Yes: calculation rule and error |
+| Inventory sufficient at commit | No | Yes: authoritative source and atomicity |
+| Coupon valid and within quota | No | Yes: timezone, quota, stacking priority |
+| How long quoted prices remain valid | No | Yes: snapshot/price version and stale-quote handling |
+| Tenant permitted to place orders | Not by schema alone | Yes: authorization and visibility |
+| One intent never creates two orders on retry | No | Yes: idempotency key and dedup |
+| Order status when payment is uncertain | No | Yes: workflow, `202`/`200`/status endpoint |
 
-Mục đích không phải chuyển mọi điều kiện sang văn xuôi. **Cấu trúc ổn định nên để ở schema; điều kiện động và hành vi phải có quy tắc được định nghĩa, ví dụ và test riêng.**
+The goal is not turning every constraint into prose. **Keep stable structural rules in schemas; define dynamic conditions and behaviors as explicit rules with examples and dedicated tests.**
 
-## 5. Dùng OpenAPI cho phần schema và gắn liên kết tới business rules
+## 5. Using OpenAPI for Schemas and Linking to Business Rules
 
-Đoạn OpenAPI 3.1 sau là hợp đồng **rút gọn minh họa**; các rule động được tham chiếu trong `description` và tài liệu bổ sung, không được giả định OpenAPI tự thực thi chúng.
+The OpenAPI 3.1 snippet below is an **illustrative abbreviated contract**; dynamic rules are referenced in `description` and supplemental docs rather than expecting OpenAPI to enforce them.
 
 ```yaml
 openapi: 3.1.0
@@ -205,18 +205,18 @@ paths:
   /v1/orders:
     post:
       operationId: createOrder
-      summary: Tạo đơn và yêu cầu dự trữ tồn kho
+      summary: Create an order and request inventory reservation
       description: |
-        Quy tắc nghiệp vụ áp dụng:
-        - BR-ORDER-001: tài khoản/tenant hợp lệ.
-        - BR-ORDER-002: tổng số lượng tối đa 30.
-        - BR-ORDER-003: mỗi SKU xuất hiện tối đa một lần.
-        - BR-ORDER-004: tồn kho được dự trữ nguyên tử.
-        - BR-ORDER-005: coupon phải hợp lệ khi chốt.
-        - BR-ORDER-006: giá được chốt từ nguồn đáng tin.
-        - BR-ORDER-007: retry cùng ý định không tạo đơn trùng.
-        Xem tài liệu quy tắc chi tiết để biết thời điểm
-        đánh giá, ngoại lệ, mã lỗi và cách client khôi phục.
+        Applicable business rules:
+        - BR-ORDER-001: valid active account/tenant.
+        - BR-ORDER-002: maximum total quantity 30.
+        - BR-ORDER-003: each SKU appears at most once.
+        - BR-ORDER-004: inventory is reserved atomically.
+        - BR-ORDER-005: coupon must be valid at confirmation.
+        - BR-ORDER-006: prices are locked from authoritative source.
+        - BR-ORDER-007: retries for the same intent do not create duplicate orders.
+        See detailed business rules documentation for evaluation timing,
+        exceptions, error codes, and client recovery steps.
       security:
         - bearerAuth: []
       parameters:
@@ -235,21 +235,21 @@ paths:
               $ref: '#/components/schemas/CreateOrderRequest'
       responses:
         '201':
-          description: Đơn được tạo, tồn kho dự trữ thành công
+          description: Order created and inventory reserved
         '400':
-          description: Dữ liệu gửi không hợp lệ theo hợp đồng
+          description: Payload fails contract validation
         '401':
-          description: Chưa được xác thực
+          description: Unauthenticated
         '403':
-          description: Không có quyền thực hiện
+          description: Forbidden
         '409':
-          description: Trạng thái/nguồn lực xung đột
+          description: State/resource conflict
         '422':
-          description: Yêu cầu có cú pháp hợp lệ nhưng vi phạm quy tắc
+          description: Syntactically valid request violating business rules
         '429':
-          description: Vượt giới hạn tần suất
+          description: Rate limit exceeded
         '503':
-          description: Tạm thời không thể tiếp nhận an toàn
+          description: Temporarily unable to accept safely
 components:
   securitySchemes:
     bearerAuth:
@@ -319,124 +319,124 @@ components:
           minLength: 1
 ```
 
-Những phần cần được bổ sung trong một đặc tả production bao gồm response body/schema đầy đủ, Problem Details, `Location`/identifier, bảo đảm idempotency, xác định chính xác security scheme/scopes và ví dụ. Ở đây trọng tâm là **cách liên kết rule ID với operation**.
+Production specs must still add full response bodies/schemas, Problem Details, `Location`/identifiers, idempotency guarantees, exact security schemes/scopes, and examples. Here the focus is **linking rule IDs to operations**.
 
-### 5.1. Schema không thay cho rule engine
+### 5.1. Schemas Do Not Replace Rule Engines
 
-Backend phải thực thi các điều kiện nghiệp vụ dù client/SDK đã validate schema. Một client có thể bỏ qua SDK và gọi API trực tiếp; một schema tốt cũng không bảo đảm dữ liệu ở DB giữ nguyên giữa khi kiểm tra và khi commit.
+The backend must enforce business rules even if a client or SDK already validated the schema. Clients can bypass SDKs and call the API directly, and a valid schema cannot guarantee database state remains unchanged between check time and commit time.
 
-Đừng viết trong tài liệu “Rule BR-ORDER-004 được bảo vệ bởi JSON Schema” nếu thực chất kiểm tra kho diễn ra trong service khác.
+Never write "Rule BR-ORDER-004 is enforced by JSON Schema" when inventory checking actually happens in another service.
 
-## 6. Lập danh mục quy tắc có ID ổn định
+## 6. Building a Rule Catalog with Stable IDs
 
-Thay vì rải những câu như “đơn phải hợp lệ” ở nhiều trang, hãy lập **rule catalog** với định danh mà API, tests, error code và tài liệu có thể tham chiếu.
+Instead of scattering vague sentences like "the order must be valid" across pages, maintain a **rule catalog** with identifiers that APIs, tests, error codes, and docs can reference.
 
-| ID | Quy tắc tóm tắt | Nguồn sự thật | Thời điểm xét | Kết quả từ chối thường dùng |
+| ID | Summary rule | Source of truth | Evaluation time | Typical rejection |
 |---|---|---|---|---|
-| `BR-ORDER-001` | Caller thuộc tenant đang hoạt động và có quyền tạo đơn | Identity/tenant policy | Trước xử lý nghiệp vụ | `403` hoặc `404` theo visibility |
-| `BR-ORDER-002` | Tổng quantity các dòng ≤ 30 | Payload đã validate | Khi tiếp nhận request | `422 TOTAL_QUANTITY_EXCEEDED` |
-| `BR-ORDER-003` | Không có hai item cùng SKU | Payload đã chuẩn hóa | Khi tiếp nhận request | `422 DUPLICATE_SKU` |
-| `BR-ORDER-004` | Mỗi SKU có đủ tồn kho để dự trữ | Inventory ledger/reservation | Tại bước đặt reservation nguyên tử | `409 INSUFFICIENT_STOCK` |
-| `BR-ORDER-005` | Coupon có hiệu lực, đúng phạm vi, còn quota | Promotion service và usage ledger | Tại bước chốt áp dụng | `422 COUPON_NOT_APPLICABLE` hoặc conflict theo lý do |
-| `BR-ORDER-006` | Số tiền được tính từ giá và chính sách đáng tin | Price catalog/quote version | Khi chốt giá | `409 PRICE_QUOTE_STALE` khi quote cũ |
-| `BR-ORDER-007` | Cùng idempotency key/cùng ý định không tạo hai đơn | Idempotency store + business ref | Claim trước side effect; kiểm tra khi retry | Replay, `409` in-progress, mismatch theo contract |
-| `BR-ORDER-008` | Chỉ chuyển trạng thái hợp lệ | Order state machine | Trước khi chuyển và tại commit | `409 INVALID_ORDER_STATE` |
-| `BR-ORDER-009` | Chỉ giao hàng tới vùng đang hỗ trợ | Shipping policy | Khi chốt đơn | `422 DELIVERY_REGION_UNSUPPORTED` |
-| `BR-ORDER-010` | Không gửi notification trước khi order commit | Order transaction/outbox | Sau chốt nghiệp vụ | Không tự tạo HTTP error; là invariant nội bộ |
+| `BR-ORDER-001` | Caller belongs to active tenant with create permission | Identity/tenant policy | Before business processing | `403` or `404` per visibility |
+| `BR-ORDER-002` | Sum of line quantities ≤ 30 | Validated payload | On request intake | `422 TOTAL_QUANTITY_EXCEEDED` |
+| `BR-ORDER-003` | No two items share the same SKU | Normalized payload | On request intake | `422 DUPLICATE_SKU` |
+| `BR-ORDER-004` | Each SKU has enough available stock to reserve | Inventory ledger/reservation | Atomic reservation step | `409 INSUFFICIENT_STOCK` |
+| `BR-ORDER-005` | Coupon active, eligible, and within quota | Promotion service & usage ledger | At order confirmation | `422 COUPON_NOT_APPLICABLE` or conflict per reason |
+| `BR-ORDER-006` | Totals computed from trusted prices and policies | Price catalog/quote version | At price lock | `409 PRICE_QUOTE_STALE` when quote expired |
+| `BR-ORDER-007` | Same idempotency key/intent never creates two orders | Idempotency store + business ref | Claim before side effects; check on retry | Replay, `409` in-progress, mismatch per contract |
+| `BR-ORDER-008` | Only valid state transitions allowed | Order state machine | Before transition and at commit | `409 INVALID_ORDER_STATE` |
+| `BR-ORDER-009` | Delivery only to supported regions | Shipping policy | At order confirmation | `422 DELIVERY_REGION_UNSUPPORTED` |
+| `BR-ORDER-010` | Never send notifications before order commits | Order transaction/outbox | Post business commit | Internal invariant; no HTTP error by itself |
 
-**Mã BR ổn định**, còn HTTP code và error code được mô tả riêng. Rule catalog không nên trở thành nơi thay đổi hành vi tùy ý mà không qua quản lý phiên bản.
+**BR IDs stay stable**, while HTTP statuses and error codes are documented explicitly. The rule catalog should never become a place to alter behavior arbitrarily without version management.
 
-Một rule ID có thể được liên kết từ mô tả OpenAPI, tài liệu nghiệp vụ, kiểm thử và nhật ký có quyền truy cập. Nếu quy tắc thay đổi ý nghĩa đáng kể, phải đánh giá liệu có cần **phiên bản rule** hoặc rule ID mới để tránh phá client.
+Rule IDs can cross-link OpenAPI descriptions, business docs, tests, and authorized logs. If a rule changes meaning substantially, evaluate whether a **rule version** or a new rule ID is needed to avoid breaking clients.
 
-## 7. Mẫu mô tả một quy tắc nghiệp vụ đầy đủ
+## 7. Template for Documenting a Complete Business Rule
 
-Một quy tắc hữu ích hơn một câu “mã giảm giá phải hợp lệ”. Mẫu nên có những trường sau:
+A useful rule says far more than "promo code must be valid." Include these fields:
 
-| Trường | Nội dung |
+| Field | Content |
 |---|---|
-| **Rule ID / tên** | Định danh ổn định, ví dụ `BR-ORDER-005` |
-| **Mục đích** | Vì sao phải có quy tắc |
-| **Scope** | Operation, đối tượng, tenant, actor áp dụng |
-| **Trigger** | Hành động nào khiến quy tắc được đánh giá |
-| **Inputs** | Field request và dữ liệu ngoài cần dùng |
-| **Source of truth** | Hệ thống có thẩm quyền cho từng dữ liệu |
-| **Preconditions** | Điều kiện cần có trước khi xét |
-| **Decision/logic** | Quy tắc được diễn đạt đủ chính xác |
-| **Evaluation time** | Mốc thời gian dùng để quyết định |
-| **Atomicity/concurrency** | Tranh quota/stock được giải quyết ra sao |
-| **Exceptions** | Trường hợp loại trừ, ưu tiên, chính sách ngoại lệ |
-| **Success effect** | Thay đổi hệ thống khi chấp nhận |
-| **Failure contract** | HTTP status, `type`/`code`, phản ứng client |
-| **Examples/boundaries** | Tình huống đạt, không đạt, sát ngưỡng |
-| **Owner/version** | Ai quản lý và phiên bản hiệu lực |
-| **Test mapping** | Test IDs chứng minh quy tắc |
+| **Rule ID / name** | Stable identifier, e.g., `BR-ORDER-005` |
+| **Purpose** | Why the rule exists |
+| **Scope** | Applicable operations, entities, tenants, actors |
+| **Trigger** | Which action causes evaluation |
+| **Inputs** | Request fields and external data used |
+| **Source of truth** | Authoritative system for each input |
+| **Preconditions** | Conditions required before evaluating |
+| **Decision/logic** | Rule stated with precision |
+| **Evaluation time** | Timestamp/point used for the decision |
+| **Atomicity/concurrency** | How quota/stock races are resolved |
+| **Exceptions** | Exclusions, precedence, exception policies |
+| **Success effect** | System state changes when accepted |
+| **Failure contract** | HTTP status, `type`/`code`, expected client response |
+| **Examples/boundaries** | Passing, failing, and threshold cases |
+| **Owner/version** | Responsible team and effective version |
+| **Test mapping** | Test IDs proving enforcement |
 
-Không phải quy tắc đơn giản nào cũng cần tài liệu dài; nhưng với quy tắc ảnh hưởng tiền, quyền, tồn kho hoặc tích hợp nhiều hệ thống, những trường trên làm rõ các giả định dễ bị bỏ sót.
+Simple rules do not need lengthy write-ups; for rules touching money, permissions, inventory, or cross-system integration, these fields expose hidden assumptions before they cause bugs.
 
-### 7.1. Ví dụ thẻ quy tắc BR-ORDER-005: mã giảm giá
+### 7.1. Example Rule Card: BR-ORDER-005 (Coupon Validation)
 
-**Mô tả chuẩn tắc minh họa:**
+**Illustrative normative specification:**
 
-> Khi một đơn hàng được chốt, mã giảm giá chỉ được áp dụng nếu mã tồn tại trong tenant của đơn, đang ở trạng thái active, thời điểm chốt nằm trong khoảng hiệu lực, các sản phẩm trong đơn đáp ứng điều kiện và số lượt sử dụng chưa vượt hạn mức. Việc giữ một lượt coupon phải được phân xử nguyên tử với việc ghi nhận chốt đơn. Client không được tự tính tổng tiền cuối bằng cách trừ phần trăm từ body; server trả tổng tiền đã chốt.
+> When an order is finalized, a coupon applies only if the code exists within the order's tenant, is active, the finalization instant falls within its validity window, order items meet eligibility rules, and redemption count has not hit its cap. Holding a coupon redemption must be arbitrated atomically alongside persisting the order confirmation. Clients must never compute the final payable total by subtracting percentages locally; the server returns the finalized total.
 
-Cần làm rõ thêm:
+Additional clarifications needed:
 
-- **Nguồn:** Promotion service định nghĩa policy; usage ledger theo dõi quota.
-- **Mốc thời gian:** thời điểm quy tắc được áp tại transaction/chốt nghiệp vụ, không phải giờ trên thiết bị client.
-- **Timezone:** ngày hiệu lực theo timezone cửa hàng hay UTC? Nếu quy tắc dùng giờ địa phương, phải nói rõ cách chuyển đổi và DST khi áp dụng.
-- **Ranh giới:** `validFrom <= evaluatedAt < validUntil` trong ví dụ này; giới hạn cuối **không bao gồm**.
-- **Eligibility:** coupon áp dụng tất cả item hay một tập SKU/category? Có tính phí vận chuyển vào ngưỡng tối thiểu?
-- **Kết hợp:** có được dùng hai coupon/điểm thưởng cùng lúc không?
-- **Concurrency:** nếu chỉ còn một lượt và có hai request đồng thời, chỉ một được giữ quota.
-- **Hậu quả:** nếu coupon không hợp lệ, trả lỗi để client xin lựa chọn mới, **không âm thầm tính đơn không giảm giá** nếu hợp đồng yêu cầu người dùng xác nhận tổng tiền.
-- **Bảo mật:** không tiết lộ toàn bộ quota, danh sách người dùng hoặc chiến lược khuyến mãi bí mật trong lỗi public.
-- **Owner:** nhóm pricing/promotion; kiểm thử theo rule ID và các mốc biên.
+- **Sources:** Promotion service owns policy; usage ledger tracks quota.
+- **Evaluation instant:** evaluated at transaction/business commit time on the server, not the client device clock.
+- **Timezone:** validity dates use store timezone or UTC? If local time applies, specify conversion and DST handling.
+- **Boundaries:** `validFrom <= evaluatedAt < validUntil` in this example; the upper bound is **exclusive**.
+- **Eligibility:** applies to all items or specific SKUs/categories? Does shipping count toward minimum spend?
+- **Stacking:** can two coupons or loyalty points be combined?
+- **Concurrency:** if one redemption remains and two requests arrive simultaneously, only one secures the quota.
+- **Failure outcome:** if invalid, return an error so the client can prompt the user—**do not silently price the order at full price** if the contract requires user confirmation of totals.
+- **Security:** never leak remaining global quota, user lists, or secret promo rules in public errors.
+- **Owner:** pricing/promotion team; tested by rule ID and boundary timestamps.
 
-Như vậy, một câu “couponCode là string” trong schema chỉ là điểm khởi đầu.
+Thus a schema line saying "`couponCode` is a string" is merely the starting point.
 
-## 8. Bảng quyết định: giảm mơ hồ giữa các điều kiện
+## 8. Decision Tables: Eliminating Ambiguity Across Conditions
 
-Khi nhiều điều kiện phối hợp, văn xuôi dài dễ tạo câu hỏi “điều kiện nào được ưu tiên?”. Bảng quyết định làm rõ các nhánh.
+When multiple conditions interact, long prose invites the question "which rule takes precedence?" Decision tables make every branch explicit.
 
-Ví dụ cho coupon:
+Coupon example:
 
-| Coupon tồn tại? | Đang active? | Trong khoảng hiệu lực? | Hàng đủ điều kiện? | Còn quota? | Kết quả |
+| Coupon exists? | Active? | Within validity window? | Items eligible? | Quota remaining? | Outcome |
 |---|---|---|---|---|---|
-| Không | — | — | — | — | `COUPON_NOT_FOUND` hoặc thông báo che giấu theo policy |
-| Có | Không | — | — | — | `COUPON_NOT_APPLICABLE` |
-| Có | Có | Không | — | — | `COUPON_EXPIRED` |
-| Có | Có | Có | Không | — | `COUPON_NOT_ELIGIBLE` |
-| Có | Có | Có | Có | Không | `COUPON_LIMIT_REACHED` |
-| Có | Có | Có | Có | Có | Áp coupon khi giữ quota thành công |
+| No | — | — | — | — | `COUPON_NOT_FOUND` or masked message per policy |
+| Yes | No | — | — | — | `COUPON_NOT_APPLICABLE` |
+| Yes | Yes | No | — | — | `COUPON_EXPIRED` |
+| Yes | Yes | Yes | No | — | `COUPON_NOT_ELIGIBLE` |
+| Yes | Yes | Yes | Yes | No | `COUPON_LIMIT_REACHED` |
+| Yes | Yes | Yes | Yes | Yes | Apply coupon once quota hold succeeds |
 
-Dấu “—” nghĩa là không cần xét thêm **để quyết định nhánh minh họa đó**, không phải giá trị dữ liệu đầu vào được phép bỏ trống.
+A dash ("—") means the condition does not affect **that illustrative branch's decision**, not that the input field may be omitted.
 
-### 8.1. Bảng quyết định không tự chứng minh ưu tiên lỗi
+### 8.1. Decision Tables Do Not Automatically Justify Error Precedence
 
-Nếu coupon vừa expired vừa hết quota, bảng trên chọn **expired** khi xét trước. Đó là một quyết định hợp đồng cần được công bố nếu client phụ thuộc error code. Một API khác có thể cố ý trả chung `COUPON_NOT_APPLICABLE` để không làm lộ trạng thái khuyến mãi.
+If a coupon is both expired and out of quota, the table above evaluates **expired** first. That is a contract decision to publish if clients branch on error codes. Another API might intentionally return a generic `COUPON_NOT_APPLICABLE` to avoid leaking promo state.
 
-Có hai góc nhìn:
+Separate two concerns:
 
-1. **Quyết định nghiệp vụ:** Có chấp nhận đơn với coupon không?
-2. **Thông báo ra ngoài:** Cho client thấy chi tiết gì, theo thứ tự ưu tiên nào?
+1. **Business decision:** should the order accept this coupon?
+2. **External signal:** what details are exposed to the client, and in what precedence?
 
-Không nên để thứ tự các lệnh `if` trong code quyết định ngầm ngữ nghĩa lỗi public. Với thông tin nhạy cảm, một mã lỗi tổng quát có thể phù hợp hơn, nhưng tài liệu nội bộ và tests vẫn cần biết lý do thực.
+Do not let accidental `if`-statement order in code dictate public error semantics. For sensitive policies, a generic public error code may be safer, while internal docs and tests record exact reasons.
 
-### 8.2. Trường hợp sát ngưỡng cần định nghĩa rõ
+### 8.2. Boundary Cases Must Be Explicit
 
-Nếu coupon hết hạn tại `2026-11-30T00:00:00+07:00`, câu “dùng đến hết ngày 29/11” chưa đủ khi client chạy ở timezone khác.
+If a coupon expires at `2026-11-30T00:00:00+07:00`, saying "valid through November 29" is ambiguous for clients in other time zones.
 
-Quy tắc nên xác định thời gian dưới dạng instant, timezone nguồn và phép so sánh:
+State time comparisons in terms of instants, authoritative timezone, and inequality operators:
 
 ```text
 validFrom <= serverDecisionInstant < validUntil
 ```
 
-Nếu có khoảng ân hạn, ưu tiên timezone cửa hàng, hoặc chốt theo thời điểm đặt hàng thay vì commit, đó phải là một nhánh quy tắc rõ ràng, không để client đoán.
+If grace periods, store-local timezones, or order-placement vs commit timestamps apply, model them explicitly rather than letting clients guess.
 
-## 9. Định nghĩa trạng thái và chuyển tiếp thay cho văn xuôi mơ hồ
+## 9. Defining States and Transitions Instead of Vague Prose
 
-Schema có thể liệt kê `status`:
+A schema can enumerate `status`:
 
 ```yaml
 status:
@@ -444,84 +444,84 @@ status:
   enum: [reserved, payment_pending, paid, shipping, cancelled]
 ```
 
-Nhưng enum không cho biết **từ trạng thái nào có thể chuyển tới trạng thái nào** hay điều kiện, tác dụng phụ của mỗi bước.
+Yet an enum tells nothing about **which state can transition to which**, nor the preconditions and side effects of each step.
 
-Một state machine minh họa:
+Illustrative state machine:
 
 ```mermaid
 stateDiagram-v2
-  [*] --> Reserved: tạo đơn, giữ tồn kho
-  Reserved --> PaymentPending: gửi yêu cầu thanh toán
-  PaymentPending --> Paid: provider xác nhận kết quả
-  Reserved --> Cancelled: hủy theo quy tắc
-  PaymentPending --> Cancelled: chỉ sau xác nhận không thu tiền hoặc bù trừ
-  Paid --> Shipping: đơn được phép giao
-  Paid --> Cancelled: sau workflow hoàn tiền/hoàn kho
+  [*] --> Reserved: create order, hold inventory
+  Reserved --> PaymentPending: submit payment request
+  PaymentPending --> Paid: provider confirms outcome
+  Reserved --> Cancelled: cancel per policy
+  PaymentPending --> Cancelled: only after confirming no capture or compensating
+  Paid --> Shipping: order cleared for dispatch
+  Paid --> Cancelled: after verified refund/restock workflow
 ```
 
-Sơ đồ trên là **mô hình rút gọn**; hệ thống thật có thể cần trạng thái `cancel_pending`, partial refund, fraud review hoặc unknown outcome.
+This diagram is a **simplified model**; real systems may need `cancel_pending`, partial refunds, fraud review, or unknown outcomes.
 
-### 9.1. Ghi kèm điều kiện và tác dụng phụ
+### 9.1. Document Preconditions and Side Effects Alongside Transitions
 
-| Transition | Preconditions | Action/side effect | Lỗi khi không hợp lệ |
+| Transition | Preconditions | Action/side effect | Error when invalid |
 |---|---|---|---|
-| `Reserved → PaymentPending` | Đơn chưa bị hủy | Ghi payment operation/outbox | `409 INVALID_ORDER_STATE` |
-| `PaymentPending → Paid` | Kết quả thanh toán có thẩm quyền, amount/currency khớp | Ghi sổ/đánh dấu paid đúng một lần | Giữ UNKNOWN/đối soát nếu chưa rõ |
-| `Paid → Shipping` | Giao hàng được phép, tồn kho đã giữ, chính sách fraud đạt | Phát lệnh fulfillment có ID ổn định | `409 NOT_READY_TO_SHIP` |
-| `Reserved → Cancelled` | Chưa có charge hoặc quy tắc hủy cho phép | Giải phóng reservation | `409 CANNOT_CANCEL` khi xung đột |
-| `Paid → Cancelled` | Có quy trình hoàn tiền xác minh | Refund/compensation với audit | Không coi timeout refund là hoàn tiền thành công |
+| `Reserved → PaymentPending` | Order not cancelled | Write payment operation/outbox | `409 INVALID_ORDER_STATE` |
+| `PaymentPending → Paid` | Authoritative payment confirmation, matching amount/currency | Post ledger / mark paid exactly once | Keep UNKNOWN / reconcile if unclear |
+| `Paid → Shipping` | Delivery allowed, stock held, fraud checks passed | Emit fulfillment command with stable ID | `409 NOT_READY_TO_SHIP` |
+| `Reserved → Cancelled` | No charge exists or cancellation allowed | Release reservation | `409 CANNOT_CANCEL` on conflict |
+| `Paid → Cancelled` | Verified refund flow available | Refund/compensation with audit trail | Never treat refund timeout as refund success |
 
-**Một transition là hợp đồng nghiệp vụ**, gồm quyền, precondition, hậu quả, lỗi và khả năng phục hồi. Trường `status` trong response là dữ liệu phản ánh hợp đồng đó, không phải bản thân toàn bộ hợp đồng.
+**A transition is a business contract** spanning permissions, preconditions, outcomes, errors, and recovery. The `status` field reflects that contract—it is not the contract itself.
 
-## 10. Quy tắc phụ thuộc thời gian, dữ liệu động và nguồn bên ngoài
+## 10. Rules Depending on Time, Dynamic Data, and External Sources
 
-Khác với `maxLength: 64` cố định, một quy tắc “đủ tồn kho” biến đổi từng giây. Tài liệu phải cho client biết **khi nào kết luận còn đáng tin**.
+Unlike a fixed `maxLength: 64`, an "in stock" rule changes every second. Docs must tell clients **when an observation remains trustworthy**.
 
-Ví dụ:
+Examples:
 
-| Quy tắc | Dữ liệu động | Điểm xác nhận | Điều không nên hứa |
+| Rule | Dynamic source | Confirmation point | What must not be promised |
 |---|---|---|---|
-| Tồn kho đủ | Reservation ledger | Lúc giữ tồn kho nguyên tử | GET stock trước đó bảo đảm POST sẽ thành công |
-| Giá báo trước còn hiệu lực | Price catalog/quote snapshot | Lúc chốt quote/order | Giá ở UI luôn giữ mãi |
-| Coupon còn lượt | Promotion usage ledger | Lúc claim quota | Check coupon trước đó bảo đảm được áp |
-| Quyền tạo đơn | IAM/tenant policy | Khi server xử lý request | Token hợp lệ luôn có quyền đối với mọi đơn |
-| Địa chỉ được giao | Shipping coverage policy | Lúc chốt đơn | Mã tỉnh hợp lệ đồng nghĩa luôn được ship |
-| Payment đã hoàn tất | Provider/ledger | Khi provider xác nhận | Client timeout đồng nghĩa chưa thu tiền |
+| Stock sufficient | Reservation ledger | At atomic inventory hold | Prior `GET` stock guarantees `POST` succeeds |
+| Quoted price valid | Price catalog/quote snapshot | At quote/order lock | UI prices stay locked forever |
+| Coupon has quota | Promotion usage ledger | At atomic quota claim | Checking a coupon earlier guarantees application |
+| Order creation permission | IAM/tenant policy | When server processes request | Valid token grants access to every order |
+| Address deliverable | Shipping coverage policy | At order confirmation | Valid province code guarantees shippability |
+| Payment completed | Provider/ledger | When provider confirms | Client timeout means no charge occurred |
 
-### 10.1. Tránh hiện tượng “check trước, dùng sau”
+### 10.1. Avoid the "Check First, Use Later" Trap
 
-Một API có thể cung cấp:
+An API may expose:
 
 ```http
 GET /v1/products/SKU-001/availability HTTP/1.1
 ```
 
-và trả `available: true`. Nhưng từ lúc GET đến lúc POST, một người khác có thể mua nốt sản phẩm. **GET availability chỉ là thông tin ở thời điểm quan sát**, không phải giữ chỗ.
+and return `available: true`. Between that `GET` and the subsequent `POST`, someone else may buy the last unit. **`GET` availability reflects state at observation time**, not a hold.
 
-Nếu muốn cung cấp bảo đảm, API cần một operation **reservation** với thời hạn, mã reservation và điều kiện sử dụng, hoặc kiểm tra/giữ tồn kho nguyên tử khi đặt đơn.
+To provide guarantees, expose an explicit **reservation** operation with an expiry, reservation ID, and usage rules—or validate and hold stock atomically during order creation.
 
-Tài liệu nên nói rõ:
+Documentation should state clearly:
 
-> Dữ liệu tồn kho trả qua GET là thông tin tham khảo. Chỉ response tạo đơn thành công cùng reservation reference mới xác nhận đơn đã giữ tồn kho theo chính sách tại thời điểm xử lý.
+> Inventory returned by GET is informational only. Only a successful order-creation response carrying a reservation reference confirms inventory has been held under current policy.
 
-Câu này giúp client không tự hứa với người dùng điều mà API chưa bảo đảm.
+This prevents clients from making promises to end users that the API never guaranteed.
 
-### 10.2. Giá và rounding phải là hợp đồng
+### 10.2. Pricing and Rounding Must Be Contractual
 
-Đối với tiền, cần tài liệu:
+For money, document:
 
-- Đơn vị `amountMinor` theo currency, có quy tắc riêng cho tiền tệ không có hai chữ số thập phân.
-- Giá đã gồm thuế/phí hay chưa.
-- Thứ tự áp coupon, thuế và phí vận chuyển.
-- Quy tắc rounding và điểm áp rounding.
-- Có khóa giá theo `quoteId/quoteVersion` hay tính lại lúc commit.
-- Nếu giá thay đổi sau xác nhận của người dùng, server trả lỗi gì và client phải làm gì.
+- `amountMinor` scaling per currency, with explicit rules for zero-decimal or three-decimal currencies.
+- Whether prices are tax/fee inclusive or exclusive.
+- Order of applying coupons, taxes, and shipping fees.
+- Rounding rules and at which step rounding occurs.
+- Whether prices lock via `quoteId`/`quoteVersion` or recalculate at commit.
+- When prices change after user confirmation, what error the server returns and what the client does next.
 
-Không chỉ viết “server calculates total” rồi để client và server tự triển khai hai phép tính khác nhau.
+Never write simply "server calculates total" and leave client and server implementing divergent math.
 
-## 11. Quy tắc quyền truy cập khác validation schema
+## 11. Access Rules Differ from Schema Validation
 
-Một request hợp lệ về hình dạng vẫn có thể không được phép:
+A structurally valid request can still be unauthorized:
 
 ```http
 POST /v1/tenants/tenant-B/orders HTTP/1.1
@@ -531,47 +531,47 @@ Content-Type: application/json
 {"currency":"VND","items":[{"sku":"SKU-001","quantity":1}]}
 ```
 
-Nếu token không được thao tác trên tenant B, server phải từ chối theo chính sách quyền/visibility. Việc body khớp schema không làm caller có quyền.
+If the token cannot operate on Tenant B, the server rejects it per access and visibility policy. Matching the JSON schema does not grant permission.
 
-Một tài liệu rule quyền nên chỉ rõ:
+An access-rule doc should clarify:
 
-| Chiều quyền | Câu hỏi |
+| Permission dimension | Question |
 |---|---|
-| Identity | Caller là người dùng, app hay service account nào? |
-| Tenant scope | Resource thuộc tenant nào? Nguồn tenant đáng tin ở đâu? |
-| Operation permission | Caller có quyền tạo/hủy/hoàn đơn không? |
-| Object-level permission | Có quyền với **đơn cụ thể** không? |
-| Field-level permission | Có quyền xem/sửa từng trường không? |
-| Time/context | Quyền có điều kiện theo trạng thái, môi trường hay thời hạn không? |
-| Error visibility | Dùng 403 hay 404 để tránh lộ tồn tại của resource? |
+| Identity | Is caller a user, application, or service account? |
+| Tenant scope | Which tenant owns the resource? Where is the trusted tenant source? |
+| Operation permission | May caller create/cancel/refund orders? |
+| Object-level permission | Does caller have rights to **this specific order**? |
+| Field-level permission | May caller view/edit each field? |
+| Time/context | Do permissions depend on state, environment, or expiry? |
+| Error visibility | Return `403` or `404` to avoid leaking resource existence? |
 
-Không đặt tất cả nội dung này vào `description` của mỗi field; nên có phần **Authorization and access rules** dùng chung và tham chiếu từ từng operation.
+Do not repeat all of this inside every field's `description`; keep a shared **Authorization and Access Rules** section and link to it from operations.
 
-**Không tiết lộ chi tiết quy tắc phân quyền nội bộ có thể giúp vượt kiểm soát**. Hợp đồng public cần nói đủ để caller biết phạm vi được phép, loại quyền và cách xử lý lỗi, không cung cấp thông tin nhạy cảm về chiến lược phát hiện gian lận.
+**Never disclose internal authorization logic that helps attackers bypass controls.** Public contracts must clarify permitted scopes, roles, and error handling without revealing sensitive fraud-detection heuristics.
 
-## 12. Chuyển quy tắc thành hợp đồng lỗi HTTP có thể dùng được
+## 12. Turning Rules into Actionable HTTP Error Contracts
 
-Một phản hồi “business rule failed” không đủ để client biết nên sửa dữ liệu, tải lại trạng thái hay chờ thử lại. Nên mô tả cả **HTTP status**, **machine-readable error code** và **hành động tiếp theo**.
+A response saying "business rule failed" does not tell the client whether to fix input, reload state, or wait and retry. Document **HTTP status**, **machine-readable error code**, and **next client action**.
 
-| Trường hợp | HTTP thường cân nhắc | Mã lỗi miền | Hành động client |
+| Case | Typical HTTP consideration | Domain error code | Client action |
 |---|---|---|---|
-| JSON không parse được hoặc field sai cấu trúc | `400 Bad Request` | `INVALID_REQUEST` | Sửa request |
-| Request đúng cấu trúc nhưng quantity vượt tổng 30 | `422 Unprocessable Content` | `TOTAL_QUANTITY_EXCEEDED` | Giảm số lượng, gửi ý định phù hợp |
-| SKU trùng trong body | `422` | `DUPLICATE_SKU` | Gộp/sửa các dòng |
-| Coupon không đủ điều kiện | `422` hoặc mã được contract chọn | `COUPON_NOT_APPLICABLE` | Yêu cầu người dùng chọn lại |
-| Tồn kho đã đổi | `409 Conflict` | `INSUFFICIENT_STOCK` | Đọc lại availability, sửa đơn |
-| Quote/version hết hiệu lực | `409` hoặc `412` nếu dùng HTTP precondition | `PRICE_QUOTE_STALE` | Lấy quote mới, xác nhận lại |
-| Không có quyền trên tenant/order | `403` hoặc `404` theo visibility | `ACCESS_DENIED` | Không retry nguyên request |
-| Key idempotency đang processing | `409` theo contract | `IDEMPOTENCY_IN_PROGRESS` | Dùng cùng key, chờ/poll |
-| Key idempotency gắn với payload khác | `422` hoặc `409` theo contract | `IDEMPOTENCY_KEY_MISMATCH` | Dừng retry, tạo ý định mới nếu thật sự cần |
-| Quá tải hoặc quota | `429`/`503` khi phù hợp | `RATE_LIMITED` / `TEMPORARILY_UNAVAILABLE` | Backoff/deadline theo hướng dẫn |
-| Hệ thống ngoài chưa rõ kết quả | `202`/status endpoint hoặc lỗi đã mô tả | `OUTCOME_UNKNOWN` | Tra cứu/đối soát, không nhân thao tác |
+| Unparseable JSON or malformed structure | `400 Bad Request` | `INVALID_REQUEST` | Fix request syntax |
+| Valid structure, total quantity > 30 | `422 Unprocessable Content` | `TOTAL_QUANTITY_EXCEEDED` | Reduce quantities, resubmit valid intent |
+| Duplicate SKU in body | `422` | `DUPLICATE_SKU` | Merge or fix line items |
+| Ineligible coupon | `422` or contract-chosen code | `COUPON_NOT_APPLICABLE` | Prompt user to adjust |
+| Stock changed | `409 Conflict` | `INSUFFICIENT_STOCK` | Re-read availability, adjust order |
+| Stale quote/version | `409` or `412` with HTTP preconditions | `PRICE_QUOTE_STALE` | Fetch fresh quote, re-confirm |
+| Unauthorized on tenant/order | `403` or `404` per visibility | `ACCESS_DENIED` | Do not retry same request |
+| Idempotency key currently processing | `409` per contract | `IDEMPOTENCY_IN_PROGRESS` | Keep same key, wait/poll |
+| Idempotency key bound to different payload | `422` or `409` per contract | `IDEMPOTENCY_KEY_MISMATCH` | Stop retrying; mint new key only if truly new intent |
+| Overload or quota | `429`/`503` as appropriate | `RATE_LIMITED` / `TEMPORARILY_UNAVAILABLE` | Backoff/deadline per guide |
+| External system outcome uncertain | `202`/status endpoint or documented error | `OUTCOME_UNKNOWN` | Lookup/reconcile; never duplicate operations |
 
-Các mã là **lựa chọn minh họa**, không phải mọi API bắt buộc dùng một status cố định cho mọi business rule. Điều phải giữ là **cùng một tình huống được định nghĩa nhất quán**, status hợp ngữ nghĩa HTTP và client nhận được tín hiệu đủ để hành động an toàn.
+These codes are **illustrative choices**, not a universal mandate forcing one status for all business rules. What must hold is **consistent mapping for identical situations**, HTTP-appropriate semantics, and clear signals guiding safe client recovery.
 
-### 12.1. Dùng Problem Details có cấu trúc
+### 12.1. Using Structured Problem Details
 
-RFC 9457 định nghĩa định dạng `application/problem+json` cho lỗi HTTP API. Ví dụ:
+RFC 9457 defines `application/problem+json` for HTTP API errors. Example:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -580,41 +580,41 @@ Cache-Control: no-store
 
 {
   "type": "https://api.example.test/problems/insufficient-stock",
-  "title": "Không đủ tồn kho",
+  "title": "Insufficient stock",
   "status": 409,
-  "detail": "Một hoặc nhiều mặt hàng không còn đủ số lượng tại thời điểm đặt đơn.",
+  "detail": "One or more items do not have sufficient quantity available when placing the order.",
   "code": "INSUFFICIENT_STOCK",
   "ruleId": "BR-ORDER-004",
   "instance": "/v1/operations/op_123"
 }
 ```
 
-Trong đó:
+Here:
 
-- `type` là định danh loại vấn đề; URL ví dụ không phải endpoint thật.
-- `title` mô tả ngắn; `detail` giúp hiểu tình huống nhưng không phải giao thức để client parse.
-- `status` là status HTTP được lặp lại trong body theo Problem Details.
-- `code` và `ruleId` là **extension members do API này định nghĩa**, không phải field bắt buộc của RFC.
-- `instance` là URI tham chiếu tới lần xảy ra lỗi/thao tác, không tự cấp quyền truy cập resource.
+- `type` identifies the problem category; example URLs are not live endpoints.
+- `title` summarizes; `detail` aids human reading and is not a machine protocol for client branching.
+- `status` echoes the HTTP status per Problem Details.
+- `code` and `ruleId` are **API-defined extension members**, not required by the RFC.
+- `instance` points to the error occurrence/operation and grants no resource permissions by itself.
 
-Client nên dựa vào `type/code` có hợp đồng rõ để phân nhánh, **không parse text tiếng Việt của `detail`**. Lỗi public không nên đưa ra số tồn kho nội bộ, danh sách tenant, điều kiện fraud hoặc dữ liệu nhạy cảm không cần thiết.
+Clients should branch on contracted `type`/`code` fields, **never by parsing `detail` prose**. Public errors must never leak exact internal stock counts, tenant lists, fraud signals, or sensitive internals.
 
-### 12.2. Định nghĩa lỗi cho nhiều quy tắc cùng vi phạm
+### 12.2. Defining Errors When Multiple Rules Fail Together
 
-Nếu request vừa vượt tổng quantity vừa có SKU trùng, server nên trả lỗi nào?
+If a request both exceeds total quantity and contains duplicate SKUs, which error should the server return?
 
-Các phương án hợp lệ cần được công bố:
+Publish one explicit strategy:
 
-1. **First-error:** trả lỗi ưu tiên cao nhất theo một thứ tự có chủ đích.
-2. **Multiple violations:** trả nhiều lỗi validation/business độc lập trong một cấu trúc extension.
-3. **Security-first:** kiểm tra quyền trước và không tiết lộ validation detail của resource không được phép xem.
+1. **First-error:** return the highest-priority failure under a deliberate evaluation order.
+2. **Multiple violations:** return all independent validation/business failures inside a structured extension array.
+3. **Security-first:** check authorization first and avoid revealing validation details for resources the caller cannot access.
 
-Nếu trả nhiều lỗi, cần một schema error extension rõ ràng và tránh thông tin mâu thuẫn; ví dụ chỉ có thể xét coupon/stock sau khi request đã qua validation cấu trúc.
+When returning multiple violations, define an explicit error-extension schema and avoid contradictory reports—for instance, evaluate coupons and inventory only after structural validation passes.
 
 ```json
 {
   "type": "https://api.example.test/problems/business-rule-violation",
-  "title": "Yêu cầu không đạt điều kiện đặt hàng",
+  "title": "Order request failed validation rules",
   "status": 422,
   "code": "BUSINESS_RULE_VIOLATION",
   "violations": [
@@ -632,102 +632,102 @@ Nếu trả nhiều lỗi, cần một schema error extension rõ ràng và trá
 }
 ```
 
-`violations`/`pointer` ở đây là extension do API tự định nghĩa. Nếu dùng JSON Pointer, nên nói rõ cú pháp; không phải mọi lỗi nghiệp vụ đều gắn được với một field JSON đơn lẻ.
+`violations`/`pointer` are custom API extensions here. If using JSON Pointers, specify the syntax clearly; remember not every business violation maps neatly to a single JSON field.
 
-## 13. Quy tắc nghiệp vụ và hành vi retry
+## 13. Business Rules and Retry Behavior
 
-Một lỗi nghiệp vụ thường không được giải quyết bằng cách gửi lại nguyên request liên tục.
+Business-rule failures are rarely fixed by resending the exact same request repeatedly.
 
-| Loại lỗi | Có nên tự retry? | Vì sao |
+| Error type | Auto-retry? | Why |
 |---|---|---|
-| `DUPLICATE_SKU` | Không | Body không thay đổi thì vẫn sai |
-| `COUPON_NOT_APPLICABLE` | Thường không | Cần sửa ý định hoặc chờ policy rõ |
-| `INSUFFICIENT_STOCK` | Không tự retry vô hạn | Có thể cần người dùng chọn số lượng mới |
-| `PRICE_QUOTE_STALE` | Không tự dùng giá mới | Cần nhận lại quote/được xác nhận |
-| `IDEMPOTENCY_IN_PROGRESS` | Có thể chờ/poll cùng key | Một ý định đang được xử lý |
-| `429` / `503` | Có thể theo chính sách và an toàn ngữ nghĩa | Cần backoff, retry budget |
-| Timeout sau `POST` tạo đơn | Kết quả chưa xác định | Dùng idempotency/status lookup, không tự tạo key mới |
+| `DUPLICATE_SKU` | No | Unchanged payload remains invalid |
+| `COUPON_NOT_APPLICABLE` | Usually no | Must change intent or confirm policy |
+| `INSUFFICIENT_STOCK` | No unbounded retries | User may need to choose a lower quantity |
+| `PRICE_QUOTE_STALE` | Never silently accept new price | Must fetch new quote and confirm |
+| `IDEMPOTENCY_IN_PROGRESS` | Wait/poll with same key | Intent is actively processing |
+| `429` / `503` | Within policy and safety semantics | Requires backoff and retry budget |
+| Timeout after `POST` order creation | Outcome uncertain | Use idempotency/status lookup; never mint new key |
 
-Nếu tài liệu viết “Thử lại sau lỗi 409” mà không phân biệt `INSUFFICIENT_STOCK`, `PRICE_QUOTE_STALE` và `IDEMPOTENCY_IN_PROGRESS`, client dễ retry sai.
+Documentation saying "Retry on 409" without distinguishing `INSUFFICIENT_STOCK`, `PRICE_QUOTE_STALE`, and `IDEMPOTENCY_IN_PROGRESS` leads clients into dangerous retries.
 
-**Quy tắc lỗi phải có chỉ dẫn hành động**, ví dụ: “giữ nguyên key”, “lấy giá mới và yêu cầu xác nhận”, “sửa payload”, “không được retry tự động” hoặc “poll status endpoint”.
+**Error rules must give concrete guidance**, such as: "keep the same key," "fetch fresh price and re-confirm," "fix payload," "do not auto-retry," or "poll status endpoint."
 
-## 14. Ghi rõ bất biến, tính nguyên tử và kiểm soát đồng thời
+## 14. Documenting Invariants, Atomicity, and Concurrency Control
 
-Một quy tắc viết “không bán vượt tồn kho” không đủ nếu hai người mua cùng lúc.
+Saying "do not oversell stock" is insufficient when two buyers check out concurrently.
 
 ```text
 Inventory SKU-001 = 1
 
-Request A: đọc tồn = 1 → hợp lệ
-Request B: đọc tồn = 1 → hợp lệ
-Request A: tạo reservation 1
-Request B: tạo reservation 1
-→ Nếu không phân xử nguyên tử, đã giữ 2 sản phẩm từ tồn 1
+Request A: reads stock = 1 → valid
+Request B: reads stock = 1 → valid
+Request A: creates reservation 1
+Request B: creates reservation 1
+→ Without atomic arbitration, 2 units were reserved from stock of 1
 ```
 
-Rule **BR-ORDER-004** phải diễn đạt bất biến:
+Rule **BR-ORDER-004** must state the invariant:
 
-> Tổng số lượng đã giữ còn hiệu lực cộng số lượng đã xuất không được vượt nguồn tồn hợp lệ tại điểm phân xử nghiệp vụ. Việc kiểm tra và ghi reservation cho cùng SKU phải được thực hiện với cơ chế concurrency control bảo đảm không có hai request độc lập cùng tiêu thụ một đơn vị hàng cuối.
+> Total active reserved quantity plus dispatched quantity must never exceed available inventory at the business arbitration point. Checking and persisting reservations for a SKU must execute under concurrency control ensuring no two independent requests consume the same final unit.
 
-Đây là mô tả **bảo đảm quan sát được**; tài liệu public không nhất thiết phải lộ chính xác DB lock hay thuật toán nội bộ, nhưng nên quy định phản hồi khi request thua cuộc (ví dụ `409 INSUFFICIENT_STOCK`) và điều client có thể tin sau 201.
+This specifies the **observable guarantee**; public docs need not expose exact DB locks or internal algorithms, yet must define the response given to the losing request (e.g., `409 INSUFFICIENT_STOCK`) and what clients can rely on after `201`.
 
-### 14.1. Định nghĩa rõ khi nào thành công được coi là đã chốt
+### 14.1. Define Exactly When Success Is Committed
 
-Nếu `POST /v1/orders` trả `201 Created` với `status: reserved`, phải nói rõ:
+If `POST /v1/orders` returns `201 Created` with `status: reserved`, clarify:
 
-- Order record đã được commit chưa?
-- Inventory reservation đã bền vững chưa, có thời hạn bao lâu?
-- Giá/tổng tiền đã được khóa hay có thể đổi trước thanh toán?
-- Chưa trả tiền thì có được giao hàng không?
-- Callback thanh toán đến muộn thì trạng thái ra sao?
+- Is the order record durably committed?
+- Is the inventory reservation durable, and when does it expire?
+- Is the price locked or recalculated before payment?
+- Can unpaid orders enter fulfillment?
+- What happens if a payment callback arrives late?
 
-Nếu endpoint chỉ **nhận yêu cầu để xử lý về sau**, dùng `202 Accepted` cùng status endpoint là một mô hình khác. **Không lẫn 202 với cam kết side effect đã hoàn tất**.
+If the endpoint merely **accepts a request for later processing**, returning `202 Accepted` with a status endpoint is a different pattern. **Never confuse `202` with completed side effects.**
 
-### 14.2. Precondition và version
+### 14.2. Preconditions and Versioning
 
-Nếu một thao tác chỉ hợp lệ khi order còn ở version 7, có thể dùng `ETag`/`If-Match` hoặc trường version với semantics rõ. Lỗi `412 Precondition Failed` báo điều kiện HTTP không thỏa; lỗi `409` có thể báo xung đột business state.
+If an operation succeeds only while the order is at version 7, use `ETag`/`If-Match` or a version field with clear semantics. `412 Precondition Failed` signals an unmet HTTP precondition; `409` signals a business state conflict.
 
-Đừng nói chung “gửi lại request nếu version cũ” mà không mô tả client phải đọc lại dữ liệu và giải quyết xung đột hay không.
+Never vaguely advise "resend if version is stale" without specifying whether the client must re-read data and resolve conflicts first.
 
-## 15. Idempotency là một quy tắc nghiệp vụ liên request
+## 15. Idempotency Is a Cross-Request Business Rule
 
-Schema của một request không thể tự kiểm tra xem **một request giống hệt đã được xử lý ở lần trước**. Hợp đồng idempotency nên ghi:
+A single request schema cannot verify whether **an identical request was already processed previously**. Idempotency contracts should specify:
 
-| Thuộc tính | Cần nêu rõ |
+| Property | What must be clear |
 |---|---|
-| Header/định dạng | `Idempotency-Key`, giới hạn độ dài/cú pháp |
-| Phạm vi | Tenant, client application, operation |
-| Một ý định là gì | Cùng đơn hàng/chốt giá/cùng tập item |
-| Request fingerprint | Field nghiệp vụ nào phải giống nhau |
-| In-progress | Chờ, `409` hay `202`/polling |
-| Completed replay | Trả kết quả/ID đã chốt ra sao |
-| Payload mismatch | HTTP status/error code |
-| TTL/retention | Khóa được nhớ bao lâu; sau TTL có rủi ro gì |
-| Khôi phục | Timeout sau commit hoặc downstream unknown xử lý thế nào |
+| Header/format | `Idempotency-Key`, length and syntax limits |
+| Scope | Tenant, client application, operation |
+| What defines an intent | Same order, locked quote, same item set |
+| Request fingerprint | Which business fields must match |
+| In-progress | Wait, `409`, or `202`/polling |
+| Completed replay | How stored result/ID is returned |
+| Payload mismatch | HTTP status and error code |
+| TTL/retention | How long keys are remembered; risks after TTL |
+| Recovery | Timeout after commit or unknown downstream outcome |
 
-Ví dụ hai request có cùng key nhưng khác quantity không được được coi là “cùng ý định” chỉ vì cùng `clientOrderRef`. Nếu client retry sau timeout, **giữ cùng key và cùng payload** theo hợp đồng; đổi key có thể tạo đơn trùng.
+For example, two requests sharing a key with different quantities must not count as "the same intent" merely because `clientOrderRef` matches. When retrying after a timeout, **keep the same key and payload** per contract; changing the key risks creating duplicate orders.
 
-Các chi tiết lưu trữ nội bộ có thể thay đổi, nhưng những hành vi quan sát được bởi client phải ổn định.
+Internal storage details may evolve, while client-observable behavior must remain stable.
 
-## 16. Phân biệt mô tả cho người đọc và khả năng thực thi
+## 16. Distinguishing Human Descriptions from Executable Enforcement
 
-Có nhiều cách biểu diễn business rule:
+Different tools serve different roles for business rules:
 
-| Phương tiện | Mạnh ở đâu | Hạn chế |
+| Medium | Strengths | Limitations |
 |---|---|---|
-| OpenAPI/JSON Schema | Hợp đồng dữ liệu, tài liệu máy đọc được, sinh SDK | Không thay thế stateful business logic |
-| Markdown/description có cấu trúc | Ngữ nghĩa, ngoại lệ, ví dụ, chủ sở hữu | Không tự được runtime thực thi |
-| Bảng quyết định | Nhiều tổ hợp điều kiện, thứ tự ưu tiên | Cần định nghĩa đầy đủ đầu vào và tác dụng |
-| State machine / Mermaid | Trạng thái và chuyển tiếp | Cần bổ sung guard/side effect và race |
-| Gherkin/BDD | Kịch bản có thể nối với test | Không chứng minh phủ hết trường hợp |
-| Policy/rule engine | Có thể thực thi quy tắc động, version rule | Cần quản lý DSL, testing, audit và bảo mật |
-| DMN/decision model | Mô hình bảng quyết định có cấu trúc | Cần công cụ/runtime và thống nhất ngữ nghĩa |
-| Contract tests | Bằng chứng backend đáp ứng ví dụ/quy tắc đã mô tả | Không thay thế đầy đủ kiểm thử concurrency/sự cố |
+| OpenAPI / JSON Schema | Data contracts, machine-readable specs, SDK generation | Does not replace stateful business logic |
+| Structured Markdown / descriptions | Semantics, exceptions, examples, ownership | Not directly executed at runtime |
+| Decision tables | Multi-condition combinations, precedence | Requires complete inputs and outcomes |
+| State machines / Mermaid | States and transitions | Needs guards, side effects, and race notes |
+| Gherkin / BDD | Scenarios directly linkable to tests | Does not prove full coverage |
+| Policy / rule engine | Executes dynamic versioned rules | Needs DSL governance, testing, audit, security |
+| DMN / decision model | Structured decision tables | Needs tooling/runtime and shared semantics |
+| Contract tests | Evidence backend honors documented rules/examples | Does not replace concurrency/fault testing |
 
-### 16.1. Vendor extensions trong OpenAPI
+### 16.1. Vendor Extensions in OpenAPI
 
-OpenAPI cho phép các **specification extensions** bắt đầu bằng `x-`. Một nhóm có thể dùng:
+OpenAPI supports **specification extensions** prefixed with `x-`. Teams might include:
 
 ```yaml
 x-business-rules:
@@ -739,137 +739,137 @@ x-business-rules:
     errorCode: COUPON_NOT_APPLICABLE
 ```
 
-Đây là **extension tự định nghĩa**, không phải chuẩn OAS buộc tools phải hiểu. Nếu không có linter/test/runtime sử dụng extension, nó vẫn chỉ là metadata mô tả.
+These are **custom extensions**, not OAS standards every tool understands. Without linters, tests, or runtime tooling reading them, they remain purely descriptive metadata.
 
-Không ghi một custom keyword rồi giả định validator độc lập, SDK generator hay đối tác sẽ tự thực thi đúng quy tắc nghiệp vụ.
+Never add a custom keyword assuming independent validators, SDK generators, or partners will automatically enforce the rule.
 
-### 16.2. Quy tắc nên có bản nguồn duy nhất về ý nghĩa
+### 16.2. Rules Need a Single Source of Truth for Meaning
 
-Nếu wiki viết “coupon hiệu lực tới hết 23:59”, OpenAPI ghi `validUntil` bao gồm, còn code dùng `evaluatedAt < validUntil`, ba nơi đã mâu thuẫn.
+If the wiki says "coupon valid through 23:59," OpenAPI says `validUntil` inclusive, and code executes `evaluatedAt < validUntil`, three sources disagree.
 
-Một nguồn hợp đồng được quản lý rõ phải xác định:
+A governed contract source defines:
 
-- **Rule owner** chịu trách nhiệm ngữ nghĩa.
-- Mô tả chuẩn tắc và version.
-- Các trích đoạn OpenAPI và tài liệu công khai liên kết cùng ID.
-- Test cases kiểm tra cùng ngưỡng/biên.
-- Quy trình review khi đổi quy tắc.
-- Cơ chế phát hành tài liệu cùng phiên bản API.
+- **Rule owner** accountable for semantics.
+- Normative definition and version.
+- OpenAPI snippets and public docs linked by the same ID.
+- Test cases checking identical thresholds and boundaries.
+- Review workflow for rule edits.
+- Documentation release synchronized with API releases.
 
-Không nhất thiết mọi thứ phải được “sinh tự động từ một YAML”; mục tiêu là **tránh hai nguồn sự thật xung đột**.
+Everything need not be "generated from a single YAML file"; the goal is **eliminating conflicting sources of truth**.
 
-## 17. Tài liệu business rule phải dự đoán góc nhìn client
+## 17. Business-Rule Docs Must Anticipate the Client's Perspective
 
-Một đối tác tích hợp thường muốn biết:
+An integrating partner typically asks:
 
-1. **Tôi cần gửi field gì?** — schema, required, pattern, media type.
-2. **Tôi có được phép thực hiện không?** — auth, scope, tenant, object/field permission.
-3. **Server quyết định dựa trên dữ liệu nào?** — tồn kho, giá, coupon, trạng thái.
-4. **Khi nào quyết định được chốt?** — tại receive, khi commit, khi provider xác nhận.
-5. **Có thể thay đổi giữa GET và POST không?** — tính động và consistency.
-6. **Nếu lỗi thì làm gì?** — sửa dữ liệu, refresh quote, poll, retry, dừng.
-7. **Nếu response thất lạc thì sao?** — idempotency key, operation ID, status lookup.
-8. **Tôi biết thao tác thành công ở mức nào?** — `201`, `202`, state terminal, side effects.
-9. **Điều gì được cam kết ổn định khi phiên bản thay đổi?** — status, rule IDs, aliases, deprecation.
+1. **What fields must I send?** — schema, requiredness, patterns, media types.
+2. **Am I authorized to do this?** — auth, scopes, tenant, object/field permissions.
+3. **What data drives the server's decision?** — stock, price, coupon, state.
+4. **When is the decision locked in?** — on intake, at commit, on provider confirmation.
+5. **Can things change between GET and POST?** — dynamism and consistency.
+6. **What do I do on failure?** — fix data, refresh quote, poll, retry, or stop.
+7. **What if the response is lost?** — idempotency key, operation ID, status lookup.
+8. **How sure am I the operation succeeded?** — `201`, `202`, terminal states, side effects.
+9. **What stays stable across versions?** — statuses, rule IDs, aliases, deprecations.
 
-Nếu tài liệu chỉ nói “yêu cầu phải thỏa mãn chính sách kinh doanh hiện hành”, hầu như không câu nào ở trên được trả lời.
+Documentation saying only "requests must satisfy current business policies" answers almost none of these.
 
-### 17.1. Công bố hợp đồng, không nhất thiết công bố thuật toán bí mật
+### 17.1. Publish the Observable Contract Without Exposing Secret Algorithms
 
-Đối với fraud/risk rules, không nên đưa công thức điểm rủi ro hoặc ngưỡng nội bộ ra công khai. Có thể mô tả an toàn:
+For fraud/risk rules, never publish scoring formulas or internal thresholds. Document safely instead:
 
-> Yêu cầu có thể được từ chối nếu tài khoản không đủ điều kiện theo chính sách rủi ro. API trả mã `ORDER_REVIEW_REQUIRED` hoặc `ORDER_REJECTED` theo trường hợp; client không được retry bằng cách thay thông tin định danh để vượt kiểm soát. Hỗ trợ tra cứu trạng thái hoặc liên hệ quy trình xác minh khi được phép.
+> Requests may be rejected if the account is ineligible under risk policy. The API returns `ORDER_REVIEW_REQUIRED` or `ORDER_REJECTED` accordingly; clients must not retry by altering identity fields to bypass controls. Status lookup or authorized verification workflows are provided where permitted.
 
-Hợp đồng vẫn phải cung cấp **hành vi quan sát được và đường xử lý hợp lệ**, đồng thời bảo vệ thuật toán an ninh.
+Contracts still disclose **observable behavior and valid recovery paths** while protecting security algorithms.
 
-## 18. Vòng đời tài liệu: viết cùng API, không viết sau deploy
+## 18. Documentation Lifecycle: Author Alongside the API, Not Post-Deploy
 
-Một quy trình thiết kế tốt:
+A sound design lifecycle:
 
 ```mermaid
 flowchart TD
-  A["Xác định use case, actor, trạng thái và invariants"] --> B["Phân loại: schema vs business rules"]
-  B --> C["Viết JSON Schema/OpenAPI và rule IDs"]
-  C --> D["Bảng quyết định, state machine, HTTP/error contracts"]
-  D --> E["Ví dụ positive/negative/boundary"]
-  E --> F["Sinh SDK, kiểm tra parser và contract tests"]
-  F --> G["Review product + domain + security + vận hành"]
-  G --> H["Deploy có canary/monitoring"]
-  H --> I["Đối chiếu behavior và tài liệu sau phát hành"]
+  A["Define use cases, actors, states, and invariants"] --> B["Classify: schema vs business rules"]
+  B --> C["Write JSON Schema/OpenAPI and rule IDs"]
+  C --> D["Decision tables, state machines, HTTP/error contracts"]
+  D --> E["Positive/negative/boundary examples"]
+  E --> F["Generate SDKs, run parsers and contract tests"]
+  F --> G["Product + domain + security + ops review"]
+  G --> H["Deploy with canary/monitoring"]
+  H --> I["Reconcile live behavior and docs post-release"]
 ```
 
-### 18.1. Review đa chức năng
+### 18.1. Cross-Functional Review
 
-| Vai trò | Điều cần xác nhận |
+| Role | What to confirm |
 |---|---|
-| Product/domain owner | Quy tắc đúng ý nghĩa, ngoại lệ, ranh giới |
-| API designer | HTTP method/status/header, schema và khả năng tương thích |
-| Backend engineer | Tính thực thi, giao dịch, nguồn sự thật, concurrency |
-| Security/Privacy | Quyền, tenant isolation, dữ liệu nhạy cảm, thông tin lỗi |
-| QA/test engineer | Bảng quyết định, boundary, race, các tình huống lỗi |
-| SRE/Operations | Timeout, idempotency, logging, metric, khôi phục |
-| Client/SDK maintainer | Hành vi parse, retry, sample code và migration |
-| Partner representative | Tài liệu đủ để tích hợp không cần suy đoán |
+| Product/domain owner | Accurate rule intent, exceptions, boundaries |
+| API designer | HTTP methods/statuses/headers, schemas, compatibility |
+| Backend engineer | Feasibility, transactions, sources of truth, concurrency |
+| Security/Privacy | Permissions, tenant isolation, sensitive data, error exposure |
+| QA/test engineer | Decision tables, boundaries, races, failure scenarios |
+| SRE/Operations | Timeouts, idempotency, logging, metrics, recovery |
+| Client/SDK maintainer | Parsing, retries, sample code, migration paths |
+| Partner representative | Docs clear enough to integrate without guessing |
 
-Một tài liệu chính xác ở thời điểm ký duyệt nhưng không cập nhật khi policy đổi vẫn là một lỗi hợp đồng.
+Documentation that was accurate at sign-off yet un-updated when policy changes is still a contract defect.
 
-## 19. Business rule thay đổi: phân biệt dữ liệu cấu hình và breaking change
+## 19. Changing Business Rules: Config Data vs Breaking Changes
 
-Một số business rules thay đổi thường xuyên:
+Some business rules change frequently:
 
-- Hạn mức tối đa đơn hàng.
-- Danh sách khu vực giao hàng.
-- Chính sách giảm giá.
-- Trạng thái được phép giao hàng.
-- Yêu cầu xác minh cho từng loại account.
+- Maximum order limits.
+- Supported delivery regions.
+- Discount policies.
+- Shippable statuses.
+- Account verification rules.
 
-Không phải mọi thay đổi cấu hình là breaking về schema, nhưng có thể là **breaking về hành vi**.
+Not every configuration change breaks schemas, yet it can be **behaviorally breaking**.
 
-Ví dụ API trước cho phép tổng `quantity <= 30`, sau đổi còn `<= 10`. Schema vẫn để mỗi dòng `maximum: 20` và list `maxItems: 50`; mọi client vẫn gửi JSON hợp lệ nhưng request trước đây được chấp nhận nay bị từ chối. Đây là **semantic compatibility concern**.
+For example, the API used to allow total `quantity <= 30`, then tightens to `<= 10`. Schemas still specify per-line `maximum: 20` and `maxItems: 50`; clients still send valid JSON, yet previously accepted requests now fail. That is a **semantic compatibility concern**.
 
-### 19.1. Phân loại tác động
+### 19.1. Impact Classification
 
-| Thay đổi | Schema diff | Business/SDK impact |
+| Change | Schema diff | Business/SDK impact |
 |---|---|---|
-| Giảm hạn mức tổng quantity 30 → 10 | Có thể không thay đổi | Client cũ có request hợp lệ trước đây nhưng bị lỗi |
-| Thêm vùng giao hàng mới | Có thể không đổi | Thường mở rộng eligibility |
-| Loại bỏ vùng giao hàng | Có thể không đổi | Có khách hàng/đơn trước đó bị ảnh hưởng |
-| Đổi cách tính thuế | Có thể không đổi | Total/billing semantics thay đổi |
-| Thêm trạng thái order `risk_review` | Có thể đổi enum | Old SDK có thể không parse hoặc xử lý |
-| Đổi `409` sang `422` cho cùng rule | Đổi response docs | Client retry/error handling có thể khác |
-| Đổi timezone hiệu lực coupon | Không nhất thiết đổi schema | Edge cases thay đổi |
-| Đổi thời hạn reservation | Có thể không đổi | Retry, payment workflow và UX chịu tác động |
+| Lower total quantity cap 30 → 10 | Possibly unchanged | Legacy clients' valid requests start failing |
+| Add new delivery region | Possibly unchanged | Typically widens eligibility |
+| Remove delivery region | Possibly unchanged | Existing customers/orders impacted |
+| Change tax calculation | Possibly unchanged | Totals/billing semantics shift |
+| Add `risk_review` order status | May alter enum | Legacy SDKs may fail parsing or handling |
+| Switch `409` to `422` for same rule | Changes response docs | Client retry/error logic may diverge |
+| Change coupon timezone | Schema unchanged | Edge behaviors change |
+| Change reservation TTL | Possibly unchanged | Retries, payment flows, and UX impacted |
 
-Do đó version review phải kiểm tra **quy tắc hành vi và các client được triển khai**, không chỉ tính additive của field trong JSON.
+Version reviews must inspect **behavioral rules and deployed clients**, not merely whether JSON fields are additive.
 
-### 19.2. Grandfathering và rule version
+### 19.2. Grandfathering and Rule Versioning
 
-Khi policy mới được áp dụng, cần quyết định các operation đã tạo trước đó có dùng quy tắc cũ không.
+When a new policy rolls out, decide whether previously created operations follow the old rule.
 
-Ví dụ:
+Example:
 
 ```text
-Policy v1: giữ giá 30 phút.
-Policy v2: giữ giá 10 phút.
+Policy v1: lock price quote for 30 minutes.
+Policy v2: lock price quote for 10 minutes.
 
-Order quote Q1 tạo khi v1 còn hiệu lực.
-Client xác nhận Q1 sau 12 phút, khi v2 đã bật.
+Order quote Q1 created while v1 was active.
+Client confirms Q1 after 12 minutes, once v2 is active.
 ```
 
-Không thể chỉ “đọc cấu hình mới nhất rồi tính” nếu hợp đồng đã hứa Q1 có 30 phút. Có thể:
+You cannot just "read the latest config" if the contract promised Q1 30 minutes. Options include:
 
-- **Grandfather** quote tạo trước thời điểm đổi theo v1.
-- Áp v2 cho mọi order chưa chốt nhưng phải công bố và xử lý kỳ vọng khách hàng.
-- Gắn `policyVersion`/`quoteExpiresAt` vào bản ghi để quyết định ổn định.
-- Yêu cầu client lấy quote mới nếu rule thay đổi có tác động đáng kể.
+- **Grandfather** quotes created before the cutoff under v1.
+- Apply v2 to all unfinalized orders while publishing notices and handling customer expectations.
+- Persist `policyVersion`/`quoteExpiresAt` on the record for deterministic evaluation.
+- Require clients to fetch a new quote when impactful rules change.
 
-**Version rule** có thể là metadata nội bộ hoặc trường public nếu client cần quan sát. Nó không tự tạo tính nhất quán; vẫn cần dữ liệu và logic thực thi.
+**Rule versions** can be internal metadata or public fields if clients inspect them. Metadata alone creates no consistency; supporting data and execution logic are still required.
 
-## 20. Ví dụ tích hợp: từ request hợp schema tới business response
+## 20. Integration Examples: From Schema-Valid Request to Business Response
 
-Hãy xét ba tình huống.
+Consider three cases.
 
-### 20.1. Case A — Hình dạng không hợp lệ
+### 20.1. Case A — Invalid Shape
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -884,9 +884,9 @@ Idempotency-Key: "checkout-case-a"
 }
 ```
 
-Vi phạm cấu trúc: thiếu `shippingAddress` khi `delivery` và `quantity=0` dưới `minimum: 1`. Server có thể trả `400` với các vi phạm schema. Không cần truy vấn tồn kho/coupon trước khi request đạt điều kiện cấu trúc và quyền phù hợp.
+Structural violations: `shippingAddress` missing for `delivery`, and `quantity=0` below `minimum: 1`. The server can return `400` detailing schema violations. There is no need to query inventory or coupons before structural validation and authorization pass.
 
-### 20.2. Case B — Đúng schema, sai quy tắc động
+### 20.2. Case B — Schema-Valid, Violates Dynamic Rule
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -901,7 +901,7 @@ Idempotency-Key: "checkout-case-b"
 }
 ```
 
-Giả sử SKU-001 chỉ còn 1 đơn vị có thể giữ. JSON **hợp lệ về cấu trúc**, nhưng server trả lỗi:
+Suppose SKU-001 has only 1 reservable unit left. The JSON is **structurally valid**, yet the server responds:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -909,16 +909,16 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.test/problems/insufficient-stock",
-  "title": "Không đủ tồn kho",
+  "title": "Insufficient stock",
   "status": 409,
   "code": "INSUFFICIENT_STOCK",
   "ruleId": "BR-ORDER-004"
 }
 ```
 
-Client không nên retry vô hạn cùng quantity=2. Có thể đọc lại trạng thái và yêu cầu người dùng giảm số lượng.
+The client must not retry `quantity=2` endlessly. It can refresh availability and prompt the user to lower the quantity.
 
-### 20.3. Case C — Đủ điều kiện, chốt đơn
+### 20.3. Case C — Eligible, Order Confirmed
 
 ```http
 POST /v1/orders HTTP/1.1
@@ -933,7 +933,7 @@ Idempotency-Key: "checkout-case-c"
 }
 ```
 
-Khi kiểm tra và giữ tồn kho nguyên tử thành công, server có thể trả:
+Once atomic stock check and hold succeed, the server may return:
 
 ```http
 HTTP/1.1 201 Created
@@ -950,50 +950,50 @@ Cache-Control: no-store
 }
 ```
 
-Hợp đồng cần nói `reservationExpiresAt` là deadline nào: hệ thống sẽ tự hủy reservation sau mốc, có còn cho thanh toán thành công sau mốc không, và client dùng GET status để xác nhận trạng thái ra sao. Một field kiểu `date-time` trong schema không tự giải thích bất kỳ điều nào trong đó.
+The contract must clarify what deadline `reservationExpiresAt` represents: whether the system auto-cancels the reservation afterward, whether late payments can still succeed, and how clients verify state via `GET`. A `date-time` schema field conveys none of that on its own.
 
-### 20.4. Mất response không tạo ý định mới
+### 20.4. Lost Response Does Not Create a New Intent
 
-Nếu Case C đã commit nhưng HTTP response bị mất, client retry **cùng idempotency key và cùng payload** để nhận lại `ord_803` theo hợp đồng. Không sinh khóa mới chỉ vì timeout. Một rule tài liệu đầy đủ phải xác định cách tra cứu order bằng `clientOrderRef` hoặc operation ID khi cần.
+If Case C committed yet the HTTP response was lost, the client retries **with the same idempotency key and payload** to receive `ord_803` per contract. Never mint a new key solely due to timeout. Complete rule documentation also specifies how to look up orders by `clientOrderRef` or operation ID when needed.
 
-## 21. Chuyển business rules thành kịch bản kiểm thử
+## 21. Turning Business Rules into Test Scenarios
 
-Mỗi rule ID nên có trường hợp đạt, không đạt và ranh giới. Ví dụ dùng kiểu Given–When–Then:
-
-```gherkin
-Feature: BR-ORDER-004 - Dự trữ tồn kho khi tạo đơn
-
-  Scenario: Có đủ tồn kho
-    Given tenant A được phép đặt hàng
-    And SKU-001 còn 2 đơn vị có thể giữ
-    When client tạo đơn cho 2 đơn vị SKU-001
-    Then API trả 201
-    And chỉ một reservation có giá trị 2 được chốt
-
-  Scenario: Không đủ tồn kho
-    Given SKU-001 còn 1 đơn vị có thể giữ
-    When client tạo đơn cho 2 đơn vị SKU-001
-    Then API trả 409 với code INSUFFICIENT_STOCK
-    And không có reservation cho ý định này được chốt
-```
-
-### 21.1. Kiểm thử đồng thời không thể bỏ qua
+Every rule ID should have passing, failing, and boundary tests. Example using Given–When–Then:
 
 ```gherkin
-Scenario: Hai request tranh một đơn vị tồn cuối
-  Given SKU-001 còn 1 đơn vị có thể giữ
-  And hai client đã được xác thực gửi hai ý định đặt hàng khác nhau
-  When hai request cùng cố đặt mỗi đơn 1 SKU-001 đồng thời
-  Then tối đa một ý định được dự trữ thành công
-  And không tồn tại tổng reservation vượt 1 đơn vị
-  And request còn lại nhận kết quả theo conflict contract
+Feature: BR-ORDER-004 - Reserve inventory on order creation
+
+  Scenario: Sufficient inventory
+    Given tenant A is permitted to place orders
+    And SKU-001 has 2 reservable units
+    When client creates an order for 2 units of SKU-001
+    Then API returns 201
+    And exactly one reservation of quantity 2 is committed
+
+  Scenario: Insufficient inventory
+    Given SKU-001 has 1 reservable unit
+    When client creates an order for 2 units of SKU-001
+    Then API returns 409 with code INSUFFICIENT_STOCK
+    And no reservation is committed for this intent
 ```
 
-Một unit test “gọi A rồi B” không chứng minh concurrency control. Cần stress/transaction/chaos test và kiểm tra **trạng thái thực tế** sau race.
+### 21.1. Concurrency Tests Cannot Be Skipped
 
-### 21.2. Rule ID nối tài liệu, kiểm thử và log
+```gherkin
+Scenario: Two requests race for the last available unit
+  Given SKU-001 has 1 reservable unit
+  And two authenticated clients submit distinct order intents
+  When both requests attempt to order 1 unit of SKU-001 concurrently
+  Then at most one intent reserves inventory successfully
+  And total reservations never exceed 1 unit
+  And the losing request receives the documented conflict response
+```
 
-Một trace nội bộ có thể ghi:
+A sequential unit test ("call A then B") does not prove concurrency control. Run stress, transaction, and chaos tests, and inspect **final persistent state** after races.
+
+### 21.2. Rule IDs Link Docs, Tests, and Logs
+
+An internal trace record might log:
 
 ```json
 {
@@ -1005,128 +1005,128 @@ Một trace nội bộ có thể ghi:
 }
 ```
 
-Không nên ghi raw Authorization, payment token hoặc thông tin nhạy cảm. Nếu rule ID bộc lộ cơ chế phát hiện fraud nội bộ, log/response công khai có thể chỉ sử dụng mã tổng quát; bản chi tiết dành cho hệ thống vận hành có quyền.
+Never log raw `Authorization` headers, payment tokens, or sensitive PII. If a `ruleId` reveals internal fraud heuristics, public logs/responses should emit only a generic code while reserving details for authorized operational telemetry.
 
-## 22. Ma trận kiểm thử business rules
+## 22. Business Rule Test Matrix
 
-| Nhóm test | Tình huống | Kỳ vọng |
+| Test group | Scenario | Expected outcome |
 |---|---|---|
-| Schema | Thiếu `items` | Lỗi cấu trúc theo contract |
-| Schema có điều kiện | `delivery` không có địa chỉ | Từ chối theo `if/then` |
-| Duplicate SKU | Hai item cùng SKU nhưng khác quantity | `BR-ORDER-003` từ chối |
-| Tổng quantity | Mỗi item hợp lệ, tổng vượt 30 | `BR-ORDER-002` từ chối |
-| Boundary | Tổng đúng 30 | Chấp nhận nếu các quy tắc khác đạt |
-| Coupon trước hạn | `evaluatedAt < validFrom` | Không áp |
-| Coupon tại `validUntil` | Giới hạn cuối loại trừ | Không áp |
-| Coupon quota | Hai yêu cầu tranh lượt cuối | Không dùng quota quá hạn mức |
-| Stock race | Hai đơn tranh tồn cuối | Không over-reserve |
-| Reference integrity | SKU không thuộc tenant | Theo visibility/lookup contract |
-| Authorization | Caller tenant A tạo cho tenant B | Từ chối, không rò rỉ |
-| Price changed | Quote cũ sau thay giá | Lỗi stale quote/confirm lại |
-| Timezone | Coupon ở giờ địa phương qua ngày | Đúng instant/timezone |
-| Idempotency | Retry sau mất response | Một đơn, cùng result ID |
-| Payload mismatch | Cùng key, quantity khác | Từ chối |
-| Order status | Hủy đơn đã shipped | Theo state machine, không tự rollback |
-| Payment unknown | Provider timeout sau charge | Không charge lại mù quáng |
-| Error precedence | Body vừa sai schema vừa sai business | Thứ tự validation nhất quán |
-| Privacy | Public error không lộ quota/fraud | Dữ liệu nhạy cảm không lộ |
-| Rule version | Quote v1 được chốt khi v2 đã áp dụng | Theo grandfathering policy |
-| Client legacy | Client cũ không hiểu error code mới | Fallback an toàn |
-| Monitoring | Rule conflict tăng sau rollout | Dashboard và cảnh báo đúng |
-| Reconciliation | Operation trạng thái chưa rõ | Có trạng thái/polling/đối soát |
-| Documentation drift | Backend rule đổi nhưng docs chưa đổi | Pipeline review/test phát hiện |
+| Schema | Missing `items` | Structural error per contract |
+| Conditional schema | `delivery` without address | Rejected via `if/then` |
+| Duplicate SKU | Two items with same SKU, different quantities | Rejected by `BR-ORDER-003` |
+| Total quantity | Valid per-line, sum > 30 | Rejected by `BR-ORDER-002` |
+| Boundary | Sum equals 30 | Accepted if other rules pass |
+| Coupon before start | `evaluatedAt < validFrom` | Not applied |
+| Coupon at `validUntil` | Exclusive upper bound | Not applied |
+| Coupon quota | Two requests race for last use | Quota cap never exceeded |
+| Stock race | Two orders race for last unit | No over-reservation |
+| Reference integrity | SKU outside tenant | Handled per visibility/lookup contract |
+| Authorization | Tenant A caller creates for Tenant B | Rejected without leaking info |
+| Price changed | Stale quote after price update | Stale quote error / re-confirm |
+| Timezone | Coupon across local midnight | Correct instant/timezone evaluation |
+| Idempotency | Retry after lost response | Single order, same result ID |
+| Payload mismatch | Same key, different quantity | Rejected |
+| Order status | Cancel already-shipped order | Follows state machine, no blind rollback |
+| Payment unknown | Provider times out after charge | Never blindly double-charge |
+| Error precedence | Payload fails both schema and business rules | Consistent validation order |
+| Privacy | Public errors omit quota/fraud details | Sensitive details undisclosed |
+| Rule version | Quote v1 confirmed after v2 activated | Follows grandfathering policy |
+| Legacy clients | Old client encounters new error code | Safe fallback |
+| Monitoring | Rule rejections spike post-rollout | Dashboards and alerts trigger |
+| Reconciliation | Operation in uncertain state | Status/polling/reconciliation available |
+| Documentation drift | Backend rule changes without doc update | Review/CI pipeline catches mismatch |
 
-Với các quy tắc động, nên dùng test data clock/provisioning có kiểm soát, không phụ thuộc vào “ngày hôm nay” hoặc số tồn kho môi trường chung. Test theo boundary và race cho độ tin cậy cao hơn việc chỉ thử vài payload happy path.
+For dynamic rules, use controlled test clocks and isolated test provisioning rather than depending on "today's date" or shared-environment stock counts. Boundary and race tests yield far higher confidence than happy-path payloads alone.
 
-## 23. Các lỗi tài liệu thường gặp
+## 23. Common Documentation Mistakes
 
-**“Schema không viết được điều kiện nhiều trường.”** Nhận định quá rộng: JSON Schema có `if/then/else`, `dependentRequired`, `oneOf` và những ràng buộc khác. Cần phân biệt điều kiện nội document với stateful business rules.
+**"Schemas cannot express multi-field conditions."** Overstated: JSON Schema supports `if/then/else`, `dependentRequired`, `oneOf`, and more. Distinguish intra-document structural rules from stateful business rules.
 
-**“Thêm description là đã đủ.”** Description mơ hồ không chỉ rõ nguồn sự thật, thời điểm đánh giá, ngoại lệ, lỗi và cách retry.
+**"Adding a `description` is enough."** Vague descriptions omit sources of truth, evaluation times, exceptions, error codes, and retry rules.
 
-**“Hợp schema tức request sẽ thành công.”** Quyền, inventory, coupon, quote và concurrency có thể khiến request bị từ chối.
+**"Passing schema means the request will succeed."** Permissions, stock, coupons, quotes, and concurrency can all reject valid JSON.
 
-**“JSON Schema uniqueItems cấm trùng SKU.”** Nó so toàn phần tử, không ràng buộc duy nhất theo `sku` khi các trường khác nhau.
+**"JSON Schema `uniqueItems` forbids duplicate SKUs."** It compares whole elements, not uniqueness by `sku` when other properties differ.
 
-**“Mã giảm giá hợp lệ vì GET check coupon trả true.”** Quota và điều kiện có thể đổi trước lúc commit; cần xác nhận lại theo bảo đảm đã công bố.
+**"Coupon is valid because GET check coupon returned true."** Quotas and conditions can shift before commit; verify under published guarantees.
 
-**“Nếu hai điều kiện sai thì trả lỗi nào cũng được.”** Error precedence hoặc multi-violation contract cần rõ để client không phụ thuộc vào thứ tự ngẫu nhiên.
+**"If two rules fail, returning any error is fine."** Error precedence or multi-violation contracts must be explicit so clients do not depend on accidental code order.
 
-**“Bảng quyết định là executable rule.”** Bảng văn bản chỉ diễn tả; muốn thực thi cần mapping/runtime/test.
+**"A decision table is an executable rule."** Prose tables only describe logic; enforcement requires mappings, runtime code, and tests.
 
-**“Chỉ cần enum trạng thái.”** Enum không nói gì về guard, transition, side effect hay compensation.
+**"Just list a status enum."** Enums reveal nothing about guards, transitions, side effects, or compensation.
 
-**“Chính sách lỗi chỉ ghi 400 cho mọi trường hợp.”** Client không biết nên sửa input, đọc lại state, chờ hay dừng retry.
+**"Document 400 for every error."** Clients cannot tell whether to fix data, re-read state, wait, or stop retrying.
 
-**“Business rule có thể bỏ qua phân quyền vì đó là chính sách nội bộ.”** Quyền là một phần hành vi API; cần mô tả đủ rõ và bảo vệ dữ liệu.
+**"Business rules can omit permissions as internal policy."** Authorization is integral to API behavior; document it clearly while protecting sensitive data.
 
-**“Có idempotency key thì khỏi nói khi nào thành công.”** Key không tự chứng minh downstream đã thực hiện đúng một lần hoặc status terminal ra sao.
+**"Having an Idempotency-Key means success semantics need no explanation."** Keys do not clarify downstream exactly-once bounds or terminal states on their own.
 
-**“Chính sách thay đổi mà schema không đổi thì không breaking.”** Giảm hạn mức, đổi giá hoặc đổi timezone có thể phá hành vi client.
+**"Policy changes without schema changes are non-breaking."** Tightening caps, altering prices, or changing time zones can break live clients.
 
-**“Mọi chi tiết fraud/risk đều phải công bố.”** Chỉ công bố contract quan sát được và đường xử lý; bảo vệ thuật toán bí mật.
+**"Every fraud/risk detail must be published."** Publish observable contracts and valid remediation paths while keeping secret heuristics protected.
 
-**“Test schema đã phủ đủ rule.”** Race, time, external state và idempotency cần test riêng.
+**"Schema tests cover all rules."** Concurrency races, time windows, external state, and idempotency demand dedicated tests.
 
-## 24. Bài tập: viết lại một tài liệu còn mơ hồ
+## 24. Exercise: Rewriting Ambiguous Documentation
 
-Một endpoint cho phép đặt hàng với mô tả ban đầu:
+An order endpoint originally says:
 
-> “Gửi danh sách sản phẩm hợp lệ. Hệ thống kiểm tra tồn kho, mã giảm giá và trạng thái khách hàng. Nếu đạt, đơn được tạo. Nếu không, trả lỗi.”
+> "Send a valid product list. The system checks inventory, coupon codes, and customer status. If valid, the order is created. Otherwise, an error is returned."
 
-Hãy biến nó thành hợp đồng có thể tích hợp bằng cách trả lời:
+Turn it into an integrable contract by answering:
 
-1. Thế nào là item hợp lệ? Schema nào dùng cho `sku`/`quantity`?
-2. Có giới hạn **tổng** quantity và SKU trùng không?
-3. Tồn kho được quan sát hay **dự trữ** tại điểm nào?
-4. Coupon có hiệu lực theo thời gian nào, có cộng dồn không, quota phân xử ra sao?
-5. Nếu account bị hạn chế, client thấy `403` hay lỗi nghiệp vụ nào?
-6. Nếu quote không còn hiệu lực, server có tự dùng giá mới không?
-7. Nếu hai request đồng thời tranh tồn cuối, phản hồi và bất biến là gì?
-8. Nếu POST timeout, client dùng mã nào để tìm kết quả cũ?
-9. Nếu thanh toán bất đồng bộ, `201/202` và state terminal được định nghĩa ra sao?
-10. Khi policy đổi, đơn đã tạo trước đó dùng version nào?
+1. What makes an item valid? Which schema governs `sku`/`quantity`?
+2. Are there caps on **total** quantity or duplicate SKUs?
+3. Is inventory merely checked or **reserved** at a specific step?
+4. In which timezone are coupons valid, can they stack, and how are quotas arbitrated?
+5. If an account is restricted, does the client see `403` or a domain error?
+6. If a quote expires, does the server silently recalculate at the new price?
+7. If two concurrent requests claim the last stock unit, what are the responses and invariants?
+8. If POST times out, which identifier lets the client check for the existing result?
+9. If payment is asynchronous, how are `201/202` and terminal states defined?
+10. When policies change, which rule version applies to previously created orders?
 
-**Một đáp án đạt yêu cầu** phải có: JSON Schema cho điều kiện cấu trúc; rule ID cho điều kiện động; nguồn dữ liệu và thời điểm ra quyết định; bảng decision cho coupon; state machine cho order; error table và ví dụ `application/problem+json`; chính sách idempotency/timeout; và ít nhất một bài test race.
+**A complete solution** includes: JSON Schema for structural rules; rule IDs for dynamic rules; sources of truth and evaluation timestamps; a coupon decision table; an order state machine; an error matrix and `application/problem+json` examples; idempotency/timeout policies; and at least one race-condition test.
 
-Không cần nêu tên DB lock/queue cụ thể nếu đó là chi tiết triển khai nội bộ; nhưng **không được lược bỏ bảo đảm quan sát được** mà client cần dựa vào.
+Internal DB lock or queue names are unnecessary if they are implementation details, yet **observable guarantees that clients rely on must never be omitted**.
 
-## 25. Checklist tài liệu hóa quy tắc nghiệp vụ ngoài schema
+## 25. Checklist for Documenting Business Rules Beyond Schemas
 
-- [ ] Đã phân biệt rõ điều kiện JSON Schema có thể diễn đạt với quy tắc động/liên request.
-- [ ] Có schema cho type, required, bounds, enum, cấu trúc và các điều kiện phù hợp.
-- [ ] Không dùng `format`/custom keyword mà giả định mọi validator tự thực thi.
-- [ ] Các quy tắc ngoài schema có ID ổn định, scope và chủ sở hữu.
-- [ ] Có mô tả mục đích, trigger, input và nguồn sự thật.
-- [ ] Có thời điểm đánh giá, timezone, ranh giới bao gồm/loại trừ khi cần.
-- [ ] Có bảng quyết định nếu nhiều điều kiện chồng nhau.
-- [ ] Có policy rõ cho hai lỗi xuất hiện đồng thời và thông tin lỗi được công bố.
-- [ ] Có state machine/transition và tác dụng phụ với workflow dài.
-- [ ] Có mô tả atomicity/concurrency cho quota, stock, uniqueness và payment.
-- [ ] Có idempotency/retry/unknown outcome contract cho thao tác có tác dụng phụ.
-- [ ] Có auth/tenant/object/field permission và chính sách visibility.
-- [ ] Có quy tắc tính tiền, precision, rounding, quote và giá trị server chốt.
-- [ ] Có response/error schemas, HTTP status, mã lỗi ổn định và hướng xử lý client.
-- [ ] Có positive, negative, boundary, race và failure-recovery examples.
-- [ ] Có test mapping từ rule ID tới regression/contract tests.
-- [ ] Có tài liệu phân biệt guarantee public với implementation detail bí mật.
-- [ ] Có chính sách tương thích, deprecation, grandfathering và rule version.
-- [ ] Các phần OpenAPI, hướng dẫn SDK và tài liệu nghiệp vụ không mâu thuẫn.
-- [ ] Có quy trình review khi code/policy đổi để tránh documentation drift.
-- [ ] Không công bố PII, quota nhạy cảm hoặc thuật toán bảo mật vượt nhu cầu tích hợp.
-- [ ] Có metrics/alerting cho rule reject, retry, trạng thái chưa rõ và sai lệch.
-- [ ] Đã kiểm thử với client thực, không chỉ validator schema trên mẫu request.
-- [ ] Tất cả quy tắc có thể trả lời được câu hỏi: “client cần làm gì tiếp theo?”
+- [ ] Clearly separated JSON Schema constraints from dynamic/cross-request rules.
+- [ ] Schemas cover types, requiredness, bounds, enums, structure, and conditional fields.
+- [ ] Did not assume `format` or custom keywords auto-enforce in every validator.
+- [ ] Rules beyond schema have stable IDs, scopes, and owners.
+- [ ] Purpose, trigger, inputs, and sources of truth are documented.
+- [ ] Evaluation timing, timezone, and inclusive/exclusive bounds are stated where needed.
+- [ ] Decision tables clarify overlapping conditions.
+- [ ] Clear policy defines precedence for simultaneous violations and safe error disclosure.
+- [ ] State machines/transitions and side effects cover multi-step workflows.
+- [ ] Atomicity/concurrency guarantees cover quotas, stock, uniqueness, and payments.
+- [ ] Idempotency, retries, and unknown outcomes cover side-effecting operations.
+- [ ] Auth, tenant, object, and field permissions plus visibility policies are documented.
+- [ ] Monetary calculations, precision, rounding, quotes, and server-authoritative totals are defined.
+- [ ] Response/error schemas, HTTP statuses, stable error codes, and client actions are specified.
+- [ ] Positive, negative, boundary, race, and failure-recovery examples exist.
+- [ ] Rule IDs map directly to regression and contract tests.
+- [ ] Docs distinguish public guarantees from confidential implementation internals.
+- [ ] Compatibility, deprecation, grandfathering, and rule versioning policies exist.
+- [ ] OpenAPI, SDK guides, and business docs contain zero contradictions.
+- [ ] Change reviews update docs alongside code/policy edits to prevent drift.
+- [ ] Public errors and examples omit PII, sensitive quotas, and security heuristics.
+- [ ] Metrics/alerts track rule rejections, retries, unknown states, and drift.
+- [ ] Tested against real clients, not merely schema validators on static payloads.
+- [ ] Every rule answers the core question: "what should the client do next?"
 
-**Kết luận:** Schema là nền tảng cần thiết để mô tả **cấu trúc và một số điều kiện trong payload**, nhưng hợp đồng API còn phải giải thích **ai được thực hiện, khi nào, theo trạng thái và nguồn dữ liệu nào, với bảo đảm gì, lỗi gì và cách khôi phục ra sao**. Một quy tắc nghiệp vụ có ID, phạm vi, điều kiện, thời điểm, mã lỗi, ví dụ và kiểm thử rõ ràng sẽ giúp đội backend, SDK, QA và đối tác hiểu cùng một hành vi. Đó mới là tài liệu tích hợp đủ tin cậy khi hệ thống thay đổi hoặc xảy ra sự cố.
+**Conclusion:** Schemas are the essential foundation for describing **payload structure and intra-document conditions**, yet an API contract must also explain **who may act, when, against which state and authoritative data, under what guarantees, with which errors, and how to recover**. Giving business rules clear IDs, scopes, conditions, timing, error codes, examples, and tests aligns backend, SDK, QA, and partners on the exact same behavior—making integrations reliable when systems change or fail.
 
-### Tài liệu tham khảo
+### References
 
-- **OpenAPI Specification 3.1** — paths, request/response, schema, description, security và specification extensions: https://spec.openapis.org/oas/v3.1.1.html
+- **OpenAPI Specification 3.1** — paths, requests/responses, schemas, descriptions, security, and specification extensions: https://spec.openapis.org/oas/v3.1.1.html
 - **JSON Schema Draft 2020-12** — validation, conditionals `if/then/else`, `dependentRequired`, `uniqueItems`, `format`: https://json-schema.org/draft/2020-12
-- **RFC 9110 — HTTP Semantics** — phương thức, status, preconditions và ngữ nghĩa giao tiếp: https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9457 — Problem Details for HTTP APIs** — lỗi có cấu trúc, extension members: https://www.rfc-editor.org/rfc/rfc9457
-- **RFC 7396 — JSON Merge Patch** — khác biệt giữa thiếu field và `null` trong cập nhật: https://www.rfc-editor.org/rfc/rfc7396
-- **OWASP API Security Top 10 (2023)** — object/function-level authorization, giới hạn tài nguyên và business flows: https://owasp.org/API-Security/editions/2023/en/0x00-header/
-- **OMG Decision Model and Notation (DMN)** — tham khảo cách biểu diễn bảng quyết định và policy: https://www.omg.org/dmn/
-- **Consumer-driven contract testing (Pact)** — kiểm chứng kỳ vọng client/provider: https://docs.pact.io/
+- **RFC 9110 — HTTP Semantics** — methods, statuses, preconditions, and communication semantics: https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9457 — Problem Details for HTTP APIs** — structured errors and extension members: https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 7396 — JSON Merge Patch** — difference between omitted fields and `null` in partial updates: https://www.rfc-editor.org/rfc/rfc7396
+- **OWASP API Security Top 10 (2023)** — object/function-level authorization, resource limits, and business flows: https://owasp.org/API-Security/editions/2023/en/0x00-header/
+- **OMG Decision Model and Notation (DMN)** — reference for structuring decision tables and policies: https://www.omg.org/dmn/
+- **Consumer-driven contract testing (Pact)** — verifying client/provider expectations: https://docs.pact.io/

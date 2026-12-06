@@ -1,102 +1,102 @@
-# Lựa chọn client Lettuce hoặc Jedis và tích hợp vòng đời trong Spring
+# Choosing Lettuce or Jedis Client and Lifecycle Integration in Spring
 
-## 1. Bối cảnh: vì sao chọn Redis client không chỉ là chọn tên thư viện?
+## 1. Context: Why Is Choosing a Redis Client Not Just Choosing a Library Name?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java khám phá các cách truy cập NoSQL: MongoDB cho document, Redis cho key-value, Cassandra cho wide-column và Neo4j cho graph. Ở chương **Java và Redis**, bước đầu tiên là biết **chọn Lettuce hoặc Jedis và tổ chức vòng đời kết nối đúng trong Spring**.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications explore NoSQL access patterns: MongoDB for document, Redis for key-value, Cassandra for wide-column, and Neo4j for graph. In the **Java and Redis** chapter, the first step is knowing how to **choose Lettuce or Jedis and organize the connection lifecycle properly in Spring**.
 
-Giả sử một hệ thống đơn hàng có MongoDB là nguồn dữ liệu gốc, còn Redis chứa các bản sao đọc nhanh:
+Suppose an order system has MongoDB as its authoritative data source, while Redis holds fast-read copies:
 
-- API lấy thông tin sản phẩm từ Redis trước, khi cache miss thì tải từ MongoDB.
-- API đếm lượt truy cập theo cửa sổ thời gian.
-- Một tác vụ background ghi cache theo sự kiện <code>ProductUpdated</code>.
-- Một hệ thống Spring Boot chạy đồng thời nhiều HTTP request trên nhiều instance.
+- An API fetches product information from Redis first, and on cache miss loads it from MongoDB.
+- An API counts visits over a time window.
+- A background task writes to the cache upon a <code>ProductUpdated</code> event.
+- A Spring Boot system handles multiple concurrent HTTP requests across multiple instances.
 
-Ở ứng dụng nhỏ, cả Lettuce và Jedis đều có thể đáp ứng một lệnh đơn giản như <code>GET</code> hoặc <code>SET</code>. Nhưng cách chọn client ảnh hưởng trực tiếp đến **thread safety, connection reuse, blocking, pipeline, pool sizing, failover, shutdown và khả năng quan sát**. Những lỗi như đóng client sau mỗi request, dùng một Jedis connection thô cho nhiều thread hoặc blocking event loop có thể chỉ lộ ra khi tải tăng.
+In a small application, both Lettuce and Jedis can handle a simple command like <code>GET</code> or <code>SET</code>. However, the client choice directly affects **thread safety, connection reuse, blocking, pipelining, pool sizing, failover, shutdown, and observability**. Bugs such as closing the client after every request, sharing a raw Jedis connection across multiple threads, or blocking the event loop may only surface under increased load.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt trách nhiệm của **Redis server**, **client library**, **Spring Data Redis** và **Spring Boot auto-configuration**.
-2. So sánh Lettuce với Jedis theo API sync/async/reactive, threading, connection pool, standalone, Sentinel và Cluster.
-3. Tạo client trực tiếp bằng Java, thực hiện <code>SET</code>/<code>GET</code> và giải phóng tài nguyên đúng thứ tự.
-4. Hiểu vì sao <code>StatefulRedisConnection</code> thông thường của Lettuce có thể chia sẻ cho nhiều thread nhưng <code>Jedis</code> mượn từ pool không được dùng đồng thời ở nhiều thread.
-5. Sử dụng <code>StringRedisTemplate</code>, <code>RedisTemplate</code> và <code>RedisConnectionFactory</code> như Spring-managed beans.
-6. Cấu hình Redis URI, TLS, ACL, serializer, timeout, pool và cache TTL phù hợp use case.
-7. Phân biệt timeout, failover, retry và kết quả ghi **chưa xác định** để tránh duplicate business effects.
-8. Viết integration test với Redis thật và Testcontainers, kiểm tra resource leaks, concurrency và cache semantics.
-9. Chọn hợp đồng nhất quán phù hợp giữa Redis và MongoDB/Cassandra/Neo4j mà không giả định transaction đa kho.
+1. Distinguish the responsibilities of the **Redis server**, **client library**, **Spring Data Redis**, and **Spring Boot auto-configuration**.
+2. Compare Lettuce and Jedis across sync/async/reactive APIs, threading, connection pooling, standalone, Sentinel, and Cluster.
+3. Create a client directly in Java, execute <code>SET</code>/<code>GET</code>, and release resources in the right order.
+4. Understand why a regular Lettuce <code>StatefulRedisConnection</code> can be shared across multiple threads while a <code>Jedis</code> instance borrowed from a pool must not be used concurrently by multiple threads.
+5. Use <code>StringRedisTemplate</code>, <code>RedisTemplate</code>, and <code>RedisConnectionFactory</code> as Spring-managed beans.
+6. Configure Redis URI, TLS, ACL, serializers, timeouts, pooling, and cache TTL suited to the use case.
+7. Distinguish timeouts, failover, retries, and **indeterminate** write outcomes to prevent duplicate business effects.
+8. Write integration tests with a real Redis and Testcontainers, checking for resource leaks, concurrency, and cache semantics.
+9. Choose an appropriate consistency contract between Redis and MongoDB/Cassandra/Neo4j without assuming cross-store transactions.
 
-## 2. Kiến trúc: những tầng nào chịu trách nhiệm điều gì?
+## 2. Architecture: Which Layers Are Responsible for What?
 
 ~~~mermaid
 flowchart TD
     A["HTTP / Scheduled job / Event consumer"] --> B["Service"]
-    B --> C["Repository hoặc cache adapter"]
+    B --> C["Repository or cache adapter"]
     C --> T["StringRedisTemplate / RedisTemplate"]
     T --> F["RedisConnectionFactory"]
-    F --> L["Lettuce hoặc Jedis"]
+    F --> L["Lettuce or Jedis"]
     L --> P["Connection / pool / topology"]
     P --> R[("Redis standalone / Sentinel / Cluster")]
 ~~~
 
-Có hai đường sử dụng chủ yếu:
+There are two primary usage paths:
 
-**Đường trực tiếp:** application tạo <code>RedisClient</code> của Lettuce hoặc <code>JedisPool</code>/<code>JedisPooled</code> của Jedis và tự điều phối lifecycle. Cách này hợp lý khi cần một API đặc thù của client, pipeline/stream handling riêng hoặc không dùng Spring Data Redis.
+**Direct path:** The application creates a Lettuce <code>RedisClient</code> or a Jedis <code>JedisPool</code>/<code>JedisPooled</code> and orchestrates the lifecycle itself. This makes sense when a client-specific API, custom pipeline/stream handling, or avoiding Spring Data Redis is needed.
 
-**Đường Spring Data Redis:** application viết code với <code>RedisTemplate</code>, <code>StringRedisTemplate</code>, Spring Cache hoặc repository abstraction; Spring giữ <code>RedisConnectionFactory</code> có backend Lettuce/Jedis. Phần lớn code nghiệp vụ không cần biết driver nằm dưới template là client nào.
+**Spring Data Redis path:** The application writes code against <code>RedisTemplate</code>, <code>StringRedisTemplate</code>, Spring Cache, or repository abstractions; Spring holds a <code>RedisConnectionFactory</code> backed by Lettuce or Jedis. Most business code does not need to know which client driver sits beneath the template.
 
-| Tầng | Quyết định chính | Không tự bảo đảm |
+| Layer | Key Decisions | Not Automatically Guaranteed |
 |---|---|---|
-| Redis server | Dữ liệu key-value, TTL, persistence, replication, cluster | ACID transaction với MongoDB |
-| Lettuce/Jedis | Kết nối, protocol, API đồng bộ/bất đồng bộ, pool | Dữ liệu không thể mất sau mọi lỗi |
-| Spring Data Redis | Template, serialization, transaction support trong Redis, cache integration | Một Redis connection cho mọi business transaction |
-| Spring Boot | Cấu hình và vòng đời bean theo dependency/setting | Tự tối ưu pool/timeout cho mọi workload |
-| Application | Ownership dữ liệu, key schema, TTL, idempotency, retry | Chính xác chỉ vì gọi <code>SET</code> thành công |
+| Redis server | Key-value data, TTL, persistence, replication, cluster | ACID transactions with MongoDB |
+| Lettuce/Jedis | Connections, protocol, sync/async APIs, pooling | Data cannot be lost after every failure |
+| Spring Data Redis | Templates, serialization, Redis transaction support, cache integration | A single Redis connection for every business transaction |
+| Spring Boot | Bean configuration and lifecycle based on dependencies/settings | Self-tuning pool/timeouts for every workload |
+| Application | Data ownership, key schema, TTL, idempotency, retries | Correctness just because <code>SET</code> succeeded |
 
-Cần luôn phân biệt **thread-safe client**, **thread-safe connection** và **thread-safe business operation**. Một connection có thể dùng đồng thời để gửi command, nhưng chuỗi “GET → kiểm tra Java → SET” vẫn dễ bị race nếu không có primitive Redis thích hợp.
+Always distinguish between a **thread-safe client**, a **thread-safe connection**, and a **thread-safe business operation**. A connection can be used concurrently to send commands, yet a “GET → Java check → SET” sequence is still prone to races without an appropriate Redis primitive.
 
-## 3. Lettuce và Jedis: so sánh có điều kiện
+## 3. Lettuce and Jedis: A Conditional Comparison
 
-| Tiêu chí | Lettuce | Jedis |
+| Criterion | Lettuce | Jedis |
 |---|---|---|
-| Phong cách API chủ đạo | Sync, async và Reactive Streams | Sync/blocking phổ biến; API/capability mở rộng tùy version |
-| Nền tảng I/O | Kiến trúc dựa trên Netty và I/O bất đồng bộ | Client đồng bộ trực quan; pooling cho concurrent calls |
-| Kết nối cho lệnh thông thường | <code>StatefulRedisConnection</code> được thiết kế để có thể chia sẻ giữa các thread với điều kiện sử dụng phù hợp | Không chia sẻ một đối tượng <code>Jedis</code> connection thô đồng thời giữa thread |
-| Tái sử dụng tài nguyên | <code>RedisClient</code>, connection và <code>ClientResources</code> (nếu cấu hình) | <code>JedisPool</code> hoặc <code>JedisPooled</code> làm chủ quản lý pool |
-| Pool có bắt buộc? | Không bắt buộc cho mọi command thông thường; dùng pool khi cần connection độc lập | Pool là lựa chọn tiêu biểu khi nhiều thread cần mượn Jedis connection |
-| Lệnh đặc biệt | Cần connection riêng hoặc quản lý riêng cho transaction state, Pub/Sub, blocking command tùy use case | Mượn dedicated connection phù hợp với transaction/Pub/Sub/blocking |
+| Primary API style | Sync, async, and Reactive Streams | Sync/blocking is common; expanded APIs/capabilities vary by version |
+| I/O foundation | Netty-based architecture and asynchronous I/O | Straightforward synchronous client; pooling for concurrent calls |
+| Connections for regular commands | <code>StatefulRedisConnection</code> is designed to be shareable across threads under proper usage | Do not share a raw <code>Jedis</code> connection object concurrently across threads |
+| Resource reuse | <code>RedisClient</code>, connections, and <code>ClientResources</code> (if configured) | <code>JedisPool</code> or <code>JedisPooled</code> owns pool management |
+| Is a pool required? | Not required for all regular commands; use a pool when dedicated connections are needed | Pooling is the standard choice when multiple threads need to borrow Jedis connections |
+| Special commands | Requires dedicated connections or separate management for transaction state, Pub/Sub, or blocking commands depending on use case | Borrowing a dedicated connection suits transactions/Pub/Sub/blocking |
 | Spring Data Redis | <code>LettuceConnectionFactory</code> | <code>JedisConnectionFactory</code> |
-| Spring Boot tự cấu hình | Thường là lựa chọn mặc định khi dùng starter phù hợp | Thường cần bổ sung dependency và chọn client-type rõ ràng |
-| Standalone, Sentinel, Cluster | Có API/cấu hình chuyên biệt | Có API/cấu hình chuyên biệt |
-| Quyết định cuối | Khi cần async/reactive, chia sẻ kết nối thông thường, tích hợp Netty | Khi ứng dụng sync và đội ngũ ưu tiên API/pool của Jedis hoặc đã có nền tảng phù hợp |
+| Spring Boot auto-configuration | Usually the default choice when using the appropriate starter | Typically requires adding the Jedis dependency and explicitly selecting the client-type |
+| Standalone, Sentinel, Cluster | Has dedicated APIs/configuration | Has dedicated APIs/configuration |
+| Final decision | When async/reactive, shared regular connections, or Netty integration is needed | When the app is sync and the team prefers Jedis APIs/pooling or already has an established setup |
 
-Bảng trên phản ánh kiểu tích hợp điển hình, **không khẳng định tính năng của tất cả phiên bản luôn giống nhau**. Khi chọn thư viện, kiểm tra driver version, Redis server compatibility, TLS/auth, support Sentinel/Cluster, metrics, timeout và những command thực sự cần dùng.
+The table above reflects typical integration patterns and **does not claim that features across all versions are always identical**. When choosing a library, verify driver version, Redis server compatibility, TLS/auth, Sentinel/Cluster support, metrics, timeouts, and the exact commands required.
 
-### 3.1. Không chọn theo tuyên bố “Lettuce luôn nhanh hơn Jedis”
+### 3.1. Do Not Choose Based on Claims That “Lettuce Is Always Faster Than Jedis”
 
-Hiệu năng thay đổi theo kích thước value, số round trip, network, serialization, concurrency, pipelining, Redis server CPU, pool sizing và workload. Một benchmark một thread với key nhỏ không chứng minh p99 của HTTP service nhiều instance.
+Performance varies by value size, round trips, network, serialization, concurrency, pipelining, Redis server CPU, pool sizing, and workload. A single-threaded benchmark with small keys does not prove the p99 of a multi-instance HTTP service.
 
-Hãy bắt đầu từ **mô hình thực thi của ứng dụng**:
+Start from the **application execution model**:
 
-- Spring MVC/Servlet đồng bộ: hai client đều có thể phù hợp.
-- Reactor/WebFlux/reactive end-to-end: API reactive phù hợp của Lettuce thường dễ tích hợp hơn; không gọi blocking Redis sync trên event loop.
-- Worker xử lý job cần nhiều connection độc lập: đánh giá pool, connection ownership và tính năng theo loại lệnh.
-- Đã dùng Spring Data Redis: ưu tiên khai báo backend ở cấu hình, viết domain adapter trên <code>RedisOperations</code>/<code>StringRedisTemplate</code> trừ khi có lý do kỹ thuật cần driver trực tiếp.
+- Synchronous Spring MVC/Servlet: either client can fit.
+- Reactor/WebFlux/end-to-end reactive: Lettuce's reactive API typically integrates more smoothly; never call blocking sync Redis on the event loop.
+- Job workers needing many independent connections: evaluate pooling, connection ownership, and command-type capabilities.
+- Already using Spring Data Redis: prefer declaring the backend in configuration and writing domain adapters against <code>RedisOperations</code>/<code>StringRedisTemplate</code> unless there is a technical reason to use the direct driver.
 
-### 3.2. Phạm vi thread safety thường bị hiểu sai
+### 3.2. Commonly Misunderstood Thread-Safety Scope
 
-**Lettuce:** một <code>StatefulRedisConnection</code> thông thường được thiết kế để có thể dùng bởi nhiều thread cho các lệnh thông thường; tuy nhiên transaction <code>MULTI/EXEC</code>, <code>WATCH</code>, các thao tác connection-scoped, blocking commands hoặc Pub/Sub cần phân tích connection ownership riêng. Đừng để hai luồng đan xen trạng thái transaction trên một connection chung.
+**Lettuce:** A regular <code>StatefulRedisConnection</code> is designed to be used by multiple threads for standard commands; however, <code>MULTI/EXEC</code> transactions, <code>WATCH</code>, connection-scoped operations, blocking commands, or Pub/Sub require separate connection-ownership analysis. Do not let two threads interleave transaction state on a shared connection.
 
-**Jedis:** một đối tượng <code>Jedis</code> connection mượn từ pool phải được giữ riêng trong thời gian một thread/operation sử dụng rồi trả về pool. Pool có thể được nhiều thread cùng dùng. Trong các bản Jedis mới, abstraction <code>JedisPooled</code> cung cấp API dùng pool; không đồng nhất nó với việc cho nhiều thread gọi trên **cùng một Jedis connection thô**.
+**Jedis:** A <code>Jedis</code> connection object borrowed from a pool must be held exclusively for the duration of a single thread/operation and then returned to the pool. The pool itself can be shared by multiple threads. In newer Jedis versions, the <code>JedisPooled</code> abstraction provides a pool-backed API; do not equate it with letting multiple threads call on **the same raw Jedis connection**.
 
-**Spring Data Redis:** <code>RedisTemplate</code> có thể chia sẻ sau khi cấu hình, nhưng một <code>RedisConnection</code> lấy từ factory không nên được giữ trong singleton rồi truyền đồng thời qua nhiều thread. Template quản lý cách mượn, bind và giải phóng connection theo operation/transaction tương ứng.
+**Spring Data Redis:** <code>RedisTemplate</code> can be shared once configured, but a <code>RedisConnection</code> obtained from the factory should not be stored in a singleton and passed concurrently across multiple threads. The template manages borrowing, binding, and releasing connections per operation or transaction.
 
-## 4. Chuẩn bị dependency Java
+## 4. Preparing Java Dependencies
 
-### 4.1. Dùng Lettuce trực tiếp
+### 4.1. Using Lettuce Directly
 
-Maven minh họa:
+Illustrative Maven dependency:
 
 ~~~xml
 <dependency>
@@ -114,9 +114,9 @@ dependencies {
 }
 ~~~
 
-Version chỉ là **ví dụ thuộc dòng Lettuce 6.x**, không phải khẳng định bản mới nhất. Chọn bản tương thích Java, Netty và Redis server; theo dependency management/BOM nếu dùng Spring Boot.
+The version is only an **example from the Lettuce 6.x line**, not a claim that it is the latest release. Choose a version compatible with Java, Netty, and your Redis server; follow dependency management/BOM if using Spring Boot.
 
-### 4.2. Dùng Jedis trực tiếp
+### 4.2. Using Jedis Directly
 
 ~~~xml
 <dependency>
@@ -132,9 +132,9 @@ dependencies {
 }
 ~~~
 
-Đây cũng chỉ là ví dụ phiên bản; có khác biệt API giữa Jedis cũ, JedisPooled và UnifiedJedis ở các dòng phát hành. Không copy API của bản cũ vào bản mới mà không đối chiếu dependency và Javadoc của bản đang dùng.
+This is also only an example version; there are API differences between older Jedis, JedisPooled, and UnifiedJedis across release lines. Do not copy APIs from an older version into a newer one without checking the dependency and Javadoc of the version in use.
 
-### 4.3. Trong Spring Boot dùng Spring Data Redis
+### 4.3. Using Spring Data Redis in Spring Boot
 
 ~~~xml
 <dependency>
@@ -143,15 +143,15 @@ dependencies {
 </dependency>
 ~~~
 
-Starter thường kéo theo Lettuce và Spring Data Redis với các phiên bản được quản lý. Nếu muốn Jedis, cần bổ sung dependency Jedis và chọn backend tương ứng; không cần đưa cả hai driver vào service nếu không dùng.
+The starter typically pulls in Lettuce and Spring Data Redis with managed versions. If you want Jedis, add the Jedis dependency and select the corresponding backend; do not include both drivers in a service if one is unused.
 
-### 4.4. Mỗi bài code thuộc một đường tích hợp
+### 4.4. Keep Each Piece of Code on One Integration Path
 
-Nếu code dùng <code>RedisClient</code> và <code>RedisCommands</code>, đó là Lettuce trực tiếp. Nếu code dùng <code>JedisPool</code>, đó là Jedis trực tiếp. Nếu code dùng <code>StringRedisTemplate</code>, Spring Data quyết định backend thông qua factory. Không import lẫn kiểu operation của hai client vào một repository rồi cho rằng có thể cast qua lại.
+If the code uses <code>RedisClient</code> and <code>RedisCommands</code>, that is direct Lettuce. If it uses <code>JedisPool</code>, that is direct Jedis. If it uses <code>StringRedisTemplate</code>, Spring Data determines the backend via the factory. Do not mix operation types from both clients into one repository and assume they can be cast back and forth.
 
-## 5. URI, TLS, Redis ACL và cấu hình truy cập
+## 5. URI, TLS, Redis ACL, and Access Configuration
 
-Các dạng endpoint minh họa:
+Illustrative endpoint formats:
 
 ~~~text
 redis://localhost:6379
@@ -159,22 +159,22 @@ redis://app_user:REDACTED@redis.internal:6379/0
 rediss://app_user:REDACTED@redis.internal:6380/0
 ~~~
 
-<code>redis://</code> thường chỉ kết nối TCP không dùng TLS; <code>rediss://</code> biểu thị kết nối TLS ở những client hỗ trợ cú pháp này. Cần kiểm tra cipher, CA trust, hostname verification và network policy. Không tắt certificate verification để xử lý lỗi production.
+<code>redis://</code> typically denotes a plain TCP connection without TLS; <code>rediss://</code> indicates a TLS connection in clients supporting this syntax. Verify ciphers, CA trust, hostname verification, and network policies. Never disable certificate verification to work around production errors.
 
-Redis phiên bản hỗ trợ ACL có username/password. Để quản lý secret an toàn:
+Redis versions supporting ACLs have username/password credentials. To manage secrets safely:
 
-- Dùng secret manager hoặc biến môi trường được kiểm soát.
-- Không in nguyên URI có mật khẩu trong log.
-- Nếu secret có ký tự đặc biệt trong URI, encode đúng theo quy tắc URI.
-- Cấp đúng quyền command và key patterns cho từng dịch vụ.
-- Tách môi trường dev/staging/prod, không để container test vô tình truy cập Redis production.
-- Chọn database index phù hợp với deployment; Redis Cluster có giới hạn và cách tổ chức logical database khác standalone, không mặc định <code>/1</code> dùng được trong mọi cluster.
+- Use a secret manager or controlled environment variables.
+- Never print full URIs containing passwords in logs.
+- If a secret contains special characters in a URI, encode it properly according to URI rules.
+- Grant appropriate command permissions and key patterns per service.
+- Separate dev/staging/prod environments so test containers cannot accidentally hit production Redis.
+- Choose a database index compatible with the deployment; Redis Cluster has limitations and logical database organization different from standalone, so do not assume <code>/1</code> works in every cluster.
 
-Không giả định Redis xác thực thành công nghĩa là mọi command/keys đều được phép. <code>AUTH</code>/<code>HELLO</code> và quyền thực hiện <code>SET</code>, <code>SCAN</code>, <code>FLUSHDB</code> là các vấn đề khác nhau. Tài khoản ứng dụng bình thường không nên có quyền chạy command phá hủy toàn database.
+Do not assume successful Redis authentication means every command or key is allowed. <code>AUTH</code>/<code>HELLO</code> and permissions to run <code>SET</code>, <code>SCAN</code>, or <code>FLUSHDB</code> are separate concerns. Normal application accounts should not have permissions to run commands that wipe the entire database.
 
-## 6. Lettuce trực tiếp: client, connection và commands
+## 6. Direct Lettuce: Client, Connection, and Commands
 
-Lettuce có ba tầng quan trọng:
+Lettuce has three important layers:
 
 ~~~text
 RedisClient
@@ -184,7 +184,7 @@ RedisClient
        -> RedisReactiveCommands<K,V> reactive()
 ~~~
 
-Ví dụ một chương trình Java đồng bộ:
+Example of a synchronous Java program:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -213,30 +213,30 @@ public class LettuceHello {
 }
 ~~~
 
-Ở đây <code>RedisClient</code> quản lý cấu hình và tài nguyên, <code>StatefulRedisConnection</code> là kết nối đã mở tới Redis, còn <code>sync()</code> cung cấp facade lệnh đồng bộ. Gọi <code>connection.close()</code> (qua try-with-resources) trước khi <code>client.shutdown()</code> tránh rò rỉ tài nguyên.
+Here <code>RedisClient</code> manages configuration and resources, <code>StatefulRedisConnection</code> is the open connection to Redis, and <code>sync()</code> provides the synchronous command facade. Calling <code>connection.close()</code> (via try-with-resources) before <code>client.shutdown()</code> prevents resource leaks.
 
-### 6.1. Vì sao không tạo RedisClient trong mỗi HTTP request?
+### 6.1. Why Not Create a RedisClient per HTTP Request?
 
-Một RedisClient mới có thể tạo Netty resources, timer, connection, handshake và cơ chế reconnect mới. Với hàng nghìn request, cách này gây quá tải, tăng latency và khó shutdown an toàn. Thông thường nên tạo một client theo lifecycle application và quản lý các connection cần thiết theo use case.
+Each new RedisClient can allocate new Netty resources, timers, connections, handshakes, and reconnect mechanisms. Under thousands of requests, this causes overload, higher latency, and unsafe shutdown behavior. Typically, create one client per application lifecycle and manage the required connections according to the use case.
 
-### 6.2. Một StatefulRedisConnection thường có thể dùng chung
+### 6.2. A StatefulRedisConnection Can Usually Be Shared
 
-Với command GET/SET thông thường, Lettuce connection được thiết kế để có thể được nhiều thread dùng đồng thời; các lời gọi đồng bộ sẽ chờ kết quả riêng. Tuy nhiên:
+For standard GET/SET commands, a Lettuce connection is designed to be used concurrently by multiple threads; synchronous calls await their own individual results. However:
 
-- Không dùng một shared connection cho các thao tác có **trạng thái per-connection** như <code>MULTI</code>/<code>EXEC</code>/<code>WATCH</code> khi nhiều thread có thể đan xen.
-- Không để blocking command giữ connection chung làm nghẽn luồng thao tác khác.
-- Không dùng chung kết nối Pub/Sub/transaction/long-running stream listener theo giả định mọi API đều như GET.
-- Không biến concurrency của connection thành bảo đảm atomicity cho chuỗi GET-then-SET ở Java.
+- Do not use a shared connection for operations with **per-connection state** such as <code>MULTI</code>/<code>EXEC</code>/<code>WATCH</code> when multiple threads may interleave.
+- Do not let blocking commands hold a shared connection and stall other operations.
+- Do not share Pub/Sub/transaction/long-running stream listener connections under the assumption that every API behaves like GET.
+- Do not turn connection thread-safety into an atomicity guarantee for a Java-side GET-then-SET sequence.
 
-### 6.3. Sync, async và reactive
+### 6.3. Sync, Async, and Reactive
 
-Đồng bộ:
+Synchronous:
 
 ~~~java
 String value = connection.sync().get("cache:product:P-101");
 ~~~
 
-Bất đồng bộ:
+Asynchronous:
 
 ~~~java
 import io.lettuce.core.RedisFuture;
@@ -245,8 +245,8 @@ import java.util.concurrent.TimeUnit;
 RedisFuture<String> result =
         connection.async().get("cache:product:P-101");
 
-// Minh họa đợi có giới hạn. Trong code async thực,
-// nên compose callback/future thay vì block trên event loop.
+// Illustrates bounded waiting. In real async code,
+// compose callbacks/futures rather than blocking on the event loop.
 String value = result.get(2, TimeUnit.SECONDS);
 ~~~
 
@@ -259,13 +259,13 @@ Mono<String> value =
         connection.reactive().get("cache:product:P-101");
 ~~~
 
-Đoạn reactive giả định dependency Reactor phù hợp và connection còn sống tới khi subscription hoàn tất. API reactive không tự xử lý backpressure bên ngoài hoặc làm business flow chính xác nếu upstream/downstream đang blocking.
+The reactive snippet assumes the appropriate Reactor dependency and that the connection stays alive until the subscription completes. A reactive API does not automatically handle external backpressure or make a business flow correct if upstream/downstream components are blocking.
 
-**Cảnh báo quan trọng:** một lời gọi <code>future.get()</code> hoặc <code>sync().get()</code> block thread hiện tại. Không gọi nó trên chính Netty event-loop hoặc thread reactor event loop rồi kỳ vọng service vẫn non-blocking.
+**Important warning:** Calling <code>future.get()</code> or <code>sync().get()</code> blocks the current thread. Do not call it on the Netty event-loop thread or a Reactor event-loop thread and expect the service to remain non-blocking.
 
-## 7. Jedis trực tiếp: mượn connection từ pool
+## 7. Direct Jedis: Borrowing Connections from a Pool
 
-Với Jedis truyền thống, một đối tượng <code>Jedis</code> kết nối không nên được chia sẻ đồng thời giữa các thread. Dùng <code>JedisPool</code> cho nhiều worker:
+In traditional Jedis, a <code>Jedis</code> connection object should not be shared concurrently across threads. Use <code>JedisPool</code> for multiple workers:
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -280,17 +280,17 @@ public class JedisHello {
                 jedis.set("demo:welcome", "hello");
                 String value = jedis.get("demo:welcome");
                 System.out.println(value);
-            } // Trả resource về pool.
-        } // Đóng pool khi chương trình kết thúc.
+            } // Return resource to the pool.
+        } // Close the pool when the program exits.
     }
 }
 ~~~
 
-Trong service web, <code>JedisPool</code> sống cho toàn application, còn mỗi operation dùng <code>try-with-resources</code> để mượn và trả connection. Một request không được gọi <code>pool.close()</code> khi còn các request khác cần pool.
+In a web service, <code>JedisPool</code> lives for the entire application lifetime, while each operation uses <code>try-with-resources</code> to borrow and return a connection. A single request must never call <code>pool.close()</code> while other requests still need the pool.
 
 ### 7.1. JedisPooled
 
-Các dòng Jedis mới cung cấp abstraction như <code>JedisPooled</code> để thao tác qua pool:
+Newer Jedis releases provide abstractions such as <code>JedisPooled</code> to operate through a pool:
 
 ~~~java
 import redis.clients.jedis.JedisPooled;
@@ -306,12 +306,12 @@ public class JedisPooledHello {
 }
 ~~~
 
-Cần xác nhận constructor, URI/auth/TLS, timeout và cách đóng của **phiên bản Jedis cụ thể**. Không nhầm <code>JedisPooled</code> có thể chia sẻ với <code>Jedis</code> connection thô có thể chia sẻ: chính abstraction pool chịu trách nhiệm cấp connection riêng cho từng thao tác.
+Verify constructors, URI/auth/TLS, timeouts, and closing behavior for your **specific Jedis version**. Do not confuse a shareable <code>JedisPooled</code> with a shareable raw <code>Jedis</code> connection: the pool abstraction itself is responsible for allocating a separate connection per operation.
 
-### 7.2. Pitfall: giữ Jedis resource trong singleton
+### 7.2. Pitfall: Holding a Jedis Resource in a Singleton
 
 ~~~java
-// ANTI-PATTERN: nhiều request cùng dùng raw Jedis instance.
+// ANTI-PATTERN: multiple requests share a raw Jedis instance.
 class UnsafeCache {
     private final Jedis jedis;
 
@@ -325,7 +325,7 @@ class UnsafeCache {
 }
 ~~~
 
-Class này giữ một Jedis resource rất lâu, không trả connection về pool và có nguy cơ nhiều thread dùng đồng thời. Đúng hơn là inject pool, rồi mượn resource ngay trong phương thức:
+This class holds onto a Jedis resource indefinitely, never returns it to the pool, and risks concurrent access from multiple threads. Instead, inject the pool and borrow the resource inside each method:
 
 ~~~java
 class JedisCache {
@@ -343,23 +343,23 @@ class JedisCache {
 }
 ~~~
 
-Khi pool bão hòa, thread có thể chờ checkout connection hoặc nhận lỗi theo timeout/pool policy. Pool càng lớn không phải càng tốt: Redis server có giới hạn kết nối, CPU và mức concurrency chấp nhận được.
+When the pool saturates, threads may wait to check out a connection or fail according to the timeout/pool policy. A larger pool is not automatically better: the Redis server has connection limits, CPU limits, and a finite concurrency budget.
 
-## 8. Thứ tự sở hữu và đóng tài nguyên (resource ownership)
+## 8. Resource Ownership and Shutdown Order
 
-Trước khi tạo bean, cần trả lời **ai tạo tài nguyên, ai đóng và khi nào**.
+Before creating beans, answer **who creates the resource, who closes it, and when**.
 
-| Kiểu tích hợp | Tài nguyên sở hữu lâu dài | Mỗi request làm gì? | Khi shutdown |
+| Integration Style | Long-Lived Owned Resource | What Happens per Request? | On Shutdown |
 |---|---|---|---|
-| Lettuce trực tiếp, kết nối thông thường chia sẻ | Một RedisClient và connection có vòng đời rõ | Gọi facade sync/async/reactive phù hợp | Đóng connection, sau đó shutdown client |
-| Lettuce với pool connection đặc thù | RedisClient + pool/connection provider | Mượn và trả connection chuyên dụng | Dừng nhận traffic, đóng connection/pool, shutdown client |
-| JedisPool trực tiếp | Một JedisPool | Mượn Jedis trong try-with-resources rồi trả lại | Đóng pool khi mọi worker đã dừng |
-| JedisPooled | Một JedisPooled bean | Gọi API qua abstraction có pool | Đóng abstraction/pool ở application shutdown |
-| Spring Data Redis | RedisConnectionFactory + templates và driver backend | Inject StringRedisTemplate/RedisTemplate; template quản lý connection | Spring đóng các bean do container sở hữu |
+| Direct Lettuce, shared regular connection | One RedisClient and lifecycle-managed connection | Call the appropriate sync/async/reactive facade | Close connection, then shut down client |
+| Lettuce with dedicated connection pool | RedisClient + pool/connection provider | Borrow and return dedicated connection | Stop accepting traffic, close connections/pool, shut down client |
+| Direct JedisPool | One JedisPool | Borrow Jedis in try-with-resources and return it | Close pool after all workers have stopped |
+| JedisPooled | One JedisPooled bean | Call API via the pool-backed abstraction | Close abstraction/pool at application shutdown |
+| Spring Data Redis | RedisConnectionFactory + templates and driver backend | Inject StringRedisTemplate/RedisTemplate; template manages connections | Spring closes container-owned beans |
 
-Một nguyên tắc: **các tài nguyên có ownership khác nhau thì không được đóng thay nhau**. Repository không đóng <code>RedisConnectionFactory</code>; một request không shutdown RedisClient singleton; một worker Jedis không giữ raw Jedis resource mãi sau khi method đã trả.
+One rule: **resources with different ownership must not close one another**. A repository does not close <code>RedisConnectionFactory</code>; a single request does not shut down a singleton RedisClient; a Jedis worker does not keep a raw Jedis resource after the method returns.
 
-### 8.1. Vòng đời ở startup
+### 8.1. Startup Lifecycle
 
 ~~~mermaid
 sequenceDiagram
@@ -368,34 +368,34 @@ sequenceDiagram
     participant Pool as Connection or pool
     participant Redis as Redis server
 
-    Spring->>Client: Khởi tạo bean
-    Client->>Pool: Tạo hoặc chuẩn bị resource
-    Spring->>Client: Inject vào adapter
-    Spring->>Client: Thực hiện command / health check
-    Client->>Redis: PING hoặc GET
-    Redis-->>Client: Kết quả hoặc lỗi
-    Spring->>Spring: Chấp nhận traffic khi readiness đạt
+    Spring->>Client: Initialize bean
+    Client->>Pool: Create or prepare resources
+    Spring->>Client: Inject into adapter
+    Spring->>Client: Execute command / health check
+    Client->>Redis: PING or GET
+    Redis-->>Client: Result or error
+    Spring->>Spring: Accept traffic once readiness is met
 ~~~
 
-Việc **tạo bean** không chứng minh mạng Redis reachable. Lệnh PING hoặc thao tác đọc/ghi thực mới kiểm tra đường kết nối và ACL tương ứng. PING thành công vẫn không chứng minh quyền ghi key, TTL hay failover behavior như mong đợi.
+Simply **creating a bean** does not prove Redis is reachable over the network. A PING command or actual read/write tests connectivity and the corresponding ACLs. Even a successful PING does not prove key write permissions, TTL handling, or expected failover behavior.
 
-### 8.2. Vòng đời ở shutdown
+### 8.2. Shutdown Lifecycle
 
 ~~~text
-1. Đánh dấu service không còn nhận traffic mới
-2. Đợi request/consumer đang chạy thoát theo deadline
-3. Đóng kết nối/worker đặc biệt như Pub/Sub, stream reader
-4. Trả các connection Jedis mượn từ pool
-5. Đóng pool / Lettuce connection theo owner
-6. Shutdown RedisClient và các ClientResources riêng nếu owned
-7. Kết thúc process
+1. Mark the service as no longer accepting new traffic
+2. Wait for in-flight requests/consumers to drain within a deadline
+3. Close special connections/workers such as Pub/Sub, stream readers
+4. Return borrowed Jedis connections to the pool
+5. Close the pool / Lettuce connections according to ownership
+6. Shut down RedisClient and any custom owned ClientResources
+7. Terminate the process
 ~~~
 
-Nếu tự tạo <code>ClientResources</code> Lettuce rồi truyền vào nhiều RedisClient, phải phân biệt owner để không shutdown resource chia sẻ khi một client khác còn sử dụng. Các tài nguyên do Spring quản lý thường được đóng qua bean destruction callback, không cần repository gọi thủ công.
+If you manually create Lettuce <code>ClientResources</code> and pass it to multiple RedisClients, clearly track ownership so you do not shut down the shared resource while another client is still using it. Spring-managed resources are typically closed via bean destruction callbacks, without requiring manual calls from repositories.
 
-## 9. Tích hợp Lettuce trực tiếp bằng Spring bean
+## 9. Integrating Direct Lettuce via Spring Beans
 
-Ví dụ dành cho ứng dụng muốn dùng API Lettuce **trực tiếp**, thay vì chỉ dùng RedisTemplate. Với Spring Boot 3.x, có thể khai báo configuration properties cho URI (ví dụ tên <code>app.redis.uri</code> được cung cấp từ cấu hình an toàn):
+This example is for applications wanting to use the Lettuce API **directly**, instead of only via RedisTemplate. With Spring Boot 3.x, you can declare configuration properties for the URI (e.g. <code>app.redis.uri</code> supplied from secure configuration):
 
 ~~~java
 import org.springframework.boot.context.properties.ConfigurationProperties;
@@ -404,7 +404,7 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 public record RedisAccessProperties(String uri) {}
 ~~~
 
-Trong ví dụ thực, nên thêm validation và cơ chế secret management phù hợp. Bean setup:
+In production code, add validation and an appropriate secrets management mechanism. Bean setup:
 
 ~~~java
 import io.lettuce.core.RedisClient;
@@ -430,11 +430,11 @@ public class NativeLettuceConfig {
 }
 ~~~
 
-Cách này tạo một <code>RedisClient</code> và một connection theo vòng đời Spring; khi context đóng, Spring gọi destruction callbacks theo thứ tự phụ thuộc bean thông thường. Đừng gọi <code>nativeRedisClient.shutdown()</code> trong từng request.
+This creates one <code>RedisClient</code> and one connection managed by the Spring lifecycle; when the context closes, Spring invokes destruction callbacks in standard bean dependency order. Never call <code>nativeRedisClient.shutdown()</code> inside individual requests.
 
-Nếu cùng lúc Spring Boot cũng tạo <code>LettuceConnectionFactory</code> cho RedisTemplate, có thể tồn tại **hai bộ client/connection resources**. Cần cân nhắc tái sử dụng Spring Data hoặc tách đường truy cập trực tiếp có chủ đích, tránh lãng phí connection mà không nhận biết.
+If Spring Boot also creates a <code>LettuceConnectionFactory</code> for RedisTemplate at the same time, **two sets of client/connection resources** may exist. Consider reusing Spring Data or intentionally separating direct access to avoid wasting connections unknowingly.
 
-### 9.1. Adapter dùng connection bean
+### 9.1. Adapter Using the Connection Bean
 
 ~~~java
 import io.lettuce.core.api.StatefulRedisConnection;
@@ -455,13 +455,13 @@ public final class LettuceCounterAdapter {
 }
 ~~~
 
-Đây là command atomic trên **một key Redis** theo ngữ nghĩa Redis, nhưng không idempotent dưới retry sau timeout. Vì ứng dụng có thể nhận lỗi sau khi server đã tăng, một sự kiện có thể bị đếm hai lần nếu caller retry mà không có operation ID/deduplication.
+This command is atomic on **a single Redis key** under Redis semantics, yet it is not idempotent under retries after a timeout. Since the application may receive an error after the server has already incremented, an event could be counted twice if the caller retries without an operation ID/deduplication.
 
-Không dùng connection chung cho transaction state <code>MULTI/EXEC</code> giữa các thread; nên tách connection được sở hữu riêng khi cần các chuỗi connection-scoped.
+Do not use a shared connection for <code>MULTI/EXEC</code> transaction state across threads; allocate a separately owned connection when connection-scoped sequences are needed.
 
-### 9.2. Cấu hình JedisPool bean thủ công
+### 9.2. Manual JedisPool Bean Configuration
 
-Nếu chọn **Jedis trực tiếp**, có thể để Spring sở hữu pool:
+If choosing **direct Jedis**, Spring can own the pool:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -478,31 +478,31 @@ public class NativeJedisConfig {
 }
 ~~~
 
-Host/port ở đây là **local demo**; production phải lấy từ configuration/secret, có TLS/ACL/timeouts/pool tuning và topology tương ứng. Repository inject pool, mượn Jedis trong mỗi phương thức và trả về bằng try-with-resources.
+The host/port here are **for a local demo**; production must read from configuration/secrets, with appropriate TLS/ACL/timeouts/pool tuning and topology. The repository injects the pool, borrows Jedis per method, and returns it via try-with-resources.
 
-Không tạo bean Lettuce native và Jedis native đồng thời chỉ để “dự phòng” nếu không có use case thật; điều đó có thể tạo connection pools dư thừa và nhiều cấu hình security bị lệch.
+Do not create both native Lettuce and native Jedis beans just as a “backup” without a real use case; that creates redundant connection pools and divergent security configurations.
 
-## 10. Spring Data Redis: ưu tiên abstraction khi nghiệp vụ không cần API riêng
+## 10. Spring Data Redis: Prefer the Abstraction When Business Logic Needs No Driver-Specific API
 
-Trong một ứng dụng Spring Boot dùng <code>spring-boot-starter-data-redis</code>, Spring thường cấu hình <code>RedisConnectionFactory</code> và các template khi có dependency phù hợp.
+In a Spring Boot application using <code>spring-boot-starter-data-redis</code>, Spring typically configures a <code>RedisConnectionFactory</code> and templates when matching dependencies are present.
 
-Các interface và lớp chính:
+Key interfaces and classes:
 
-| Spring Data Redis | Vai trò |
+| Spring Data Redis | Role |
 |---|---|
-| <code>RedisConnectionFactory</code> | Cấp connection theo driver backend |
-| <code>LettuceConnectionFactory</code> | Backend Lettuce |
-| <code>JedisConnectionFactory</code> | Backend Jedis |
-| <code>StringRedisTemplate</code> | RedisTemplate chuyên key/value dạng chuỗi |
-| <code>RedisTemplate&lt;K,V&gt;</code> | Redis operations với serializers do application chọn |
-| <code>ValueOperations</code> | GET/SET, increment, compare-and-set qua API phù hợp |
-| <code>HashOperations</code> | Truy cập Redis hashes |
+| <code>RedisConnectionFactory</code> | Supplies connections for the driver backend |
+| <code>LettuceConnectionFactory</code> | Lettuce backend |
+| <code>JedisConnectionFactory</code> | Jedis backend |
+| <code>StringRedisTemplate</code> | RedisTemplate specialized for String keys/values |
+| <code>RedisTemplate&lt;K,V&gt;</code> | Redis operations with application-chosen serializers |
+| <code>ValueOperations</code> | GET/SET, increment, compare-and-set via the appropriate API |
+| <code>HashOperations</code> | Access to Redis hashes |
 | <code>ListOperations</code> | List push/pop |
 | <code>SetOperations</code> | Redis set membership |
-| <code>ZSetOperations</code> | Redis sorted set |
-| <code>RedisCacheManager</code> | Spring Cache abstraction với Redis backend |
+| <code>ZSetOperations</code> | Redis sorted sets |
+| <code>RedisCacheManager</code> | Spring Cache abstraction with Redis backend |
 
-### 10.1. StringRedisTemplate: một lựa chọn dễ kiểm soát
+### 10.1. StringRedisTemplate: An Easy-to-Control Choice
 
 ~~~java
 import org.springframework.data.redis.core.StringRedisTemplate;
@@ -536,21 +536,21 @@ public final class ProductCacheAdapter {
 }
 ~~~
 
-Ví dụ lưu **JSON string đã được serialize ở lớp khác**. StringRedisTemplate dùng serializers chuỗi thích hợp, giúp key/value dễ quan sát bằng Redis CLI hơn so với Java native serialization mặc định của một số cấu hình RedisTemplate.
+This example stores a **JSON string already serialized in another layer**. StringRedisTemplate uses string serializers, making keys/values much easier to inspect via Redis CLI than the Java native serialization default of some RedisTemplate configurations.
 
-Khi cache miss, <code>get()</code> trả null. Nhưng timeout, authentication error hoặc network failure không nên bị bắt bừa thành null nếu nghiệp vụ cần phân biệt **cache miss bình thường** với **Redis unavailable**.
+On a cache miss, <code>get()</code> returns null. However, timeouts, authentication errors, or network failures should not be blindly caught and turned into null if the business needs to distinguish a **normal cache miss** from **Redis unavailable**.
 
-### 10.2. Spring Data template có thể chia sẻ giữa nhiều thread
+### 10.2. Spring Data Templates Can Be Shared Across Threads
 
-<code>StringRedisTemplate</code> và <code>RedisTemplate</code> có thể được dùng chung sau khi cấu hình; chúng điều phối connection qua factory. Tuy nhiên, **không giữ một <code>RedisConnection</code> low-level vào singleton** rồi chia sẻ trên nhiều thread.
+<code>StringRedisTemplate</code> and <code>RedisTemplate</code> can be shared once configured; they coordinate connections through the factory. However, **never store a low-level <code>RedisConnection</code> in a singleton** and share it across multiple threads.
 
-Đặc biệt, <code>LettuceConnectionFactory</code> có chính sách chia sẻ native Lettuce connection cho các thao tác non-blocking thông thường tùy cấu hình; với blocking/transaction commands hoặc pooling, Spring Data có những đường xử lý riêng. Không suy từ khả năng chia sẻ native connection của Lettuce rằng mọi Spring RedisConnection đều an toàn để dùng đồng thời.
+Specifically, <code>LettuceConnectionFactory</code> has a policy for sharing native Lettuce connections for regular non-blocking operations depending on configuration; for blocking/transaction commands or pooling, Spring Data takes different code paths. Do not infer from Lettuce's shareable native connection that every Spring RedisConnection is safe for concurrent use.
 
-### 10.3. RedisTemplate và serializers
+### 10.3. RedisTemplate and Serializers
 
-Nếu dùng <code>RedisTemplate&lt;String, Object&gt;</code>, phải chọn serializers cho **key, value, hash key và hash value**. Java native serialization có thể khó tương thích, khó xem bằng redis-cli, có rủi ro khi schema thay đổi và không nên dùng cho dữ liệu không đáng tin cậy mà thiếu chính sách bảo mật phù hợp.
+If using <code>RedisTemplate&lt;String, Object&gt;</code>, you must select serializers for **key, value, hash key, and hash value**. Java native serialization can have compatibility issues, is hard to inspect in redis-cli, carries risks during schema changes, and must not be used for untrusted data without proper security policies.
 
-Một mẫu đơn giản là dùng <code>StringRedisTemplate</code> và <code>ObjectMapper</code> **được cấu hình rõ ràng** ở adapter:
+A simple pattern is to use <code>StringRedisTemplate</code> and an **explicitly configured** <code>ObjectMapper</code> in the adapter:
 
 ~~~java
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -587,11 +587,11 @@ final class JsonProductCache {
 }
 ~~~
 
-Trong production, phân biệt exception do lỗi Redis với lỗi parse JSON, và chọn cách xử lý phù hợp. Đặt schema version trong key hoặc payload; không cho client gửi class name để Jackson deserialize thành kiểu bất kỳ. Tránh cấu hình polymorphic default typing không giới hạn trên dữ liệu đến từ nguồn không tin cậy.
+In production, separate Redis exceptions from JSON parsing errors and handle each appropriately. Put schema versions in the key or payload; never let clients supply class names for Jackson to deserialize into arbitrary types. Avoid enabling unrestricted polymorphic default typing on data from untrusted sources.
 
-## 11. Spring Boot chọn Lettuce hoặc Jedis
+## 11. Selecting Lettuce or Jedis in Spring Boot
 
-Ví dụ cấu hình Spring Boot 3.x dùng Lettuce:
+Example Spring Boot 3.x configuration using Lettuce:
 
 ~~~yaml
 spring:
@@ -604,7 +604,7 @@ spring:
       timeout: 2s
 ~~~
 
-Ví dụ chuyển backend sang Jedis nếu đã bổ sung dependency tương ứng:
+Example switching the backend to Jedis once the corresponding dependency is added:
 
 ~~~yaml
 spring:
@@ -617,58 +617,58 @@ spring:
       timeout: 2s
 ~~~
 
-Các key này là ví dụ cho Spring Boot 3.x; khi dùng Boot major khác, phải kiểm tra tên property và precedence của URI/host/port, các cấu hình Sentinel/Cluster và TLS. **Chuyển client-type không đổi ngữ nghĩa Redis server**, nhưng có thể thay đổi pool, timeout, metrics và hành vi connection.
+These keys are examples for Spring Boot 3.x; when using another Boot major version, verify property names, precedence between URI and host/port, and Sentinel/Cluster and TLS configurations. **Switching client-type does not change Redis server semantics**, though it can change pooling, timeouts, metrics, and connection behavior.
 
-### 11.1. Vì sao thường không cần tự khai báo LettuceConnectionFactory?
+### 11.1. Why You Usually Do Not Need to Declare LettuceConnectionFactory Manually
 
-Nếu Spring Boot đã auto-configure đúng factory, việc khai báo thêm một factory không chủ đích có thể khiến auto-configuration back off, tạo hai factory, sai template injection hoặc mất setting từ application configuration. Trước khi tự tạo factory, kiểm tra use case cần customizer/pool/SSL đặc biệt hay không.
+If Spring Boot already auto-configures the right factory, declaring an unintended extra factory can cause auto-configuration to back off, create two factories, break template injection, or drop settings from application configuration. Before manually creating a factory, check whether the use case truly requires customizers, pooling, or special SSL settings.
 
-Khi tự khai báo Spring bean:
+When declaring Spring beans manually:
 
-- Spring quản lý lifecycle, init/destroy callbacks.
-- Chỉ một factory được chọn cho các template trừ khi cần multiple Redis connections có qualifier rõ.
-- Các test phải dùng factory của test environment, không vô tình nối prod.
-- Không gọi <code>destroy()</code> hay <code>shutdown()</code> của factory trong business method.
+- Spring manages the lifecycle and init/destroy callbacks.
+- Only one factory should be selected for templates unless multiple Redis connections with explicit qualifiers are required.
+- Tests must use the test environment's factory, never accidentally connecting to prod.
+- Never invoke <code>destroy()</code> or <code>shutdown()</code> on the factory inside a business method.
 
-### 11.2. Khi ứng dụng cần nhiều Redis endpoints
+### 11.2. When an Application Needs Multiple Redis Endpoints
 
-Ví dụ một Redis dùng cache và một Redis khác dùng counter nghiệp vụ. Có thể cấu hình **hai connection factories và hai template có tên/qualifier riêng**, cùng key namespace, serializer, TTL và health check riêng. Không để <code>@Primary</code> tình cờ định tuyến một repository sang endpoint sai.
+For example, one Redis for caching and another Redis for business counters. You can configure **two connection factories and two templates with distinct names/qualifiers**, along with separate key namespaces, serializers, TTLs, and health checks. Do not let <code>@Primary</code> accidentally route a repository to the wrong endpoint.
 
-Nếu chỉ có một Redis deployment, tránh phức tạp hóa bằng nhiều factory không cần thiết. Đa endpoint không tự tạo transaction chung hay bảo đảm cross-Redis consistency.
+If there is only one Redis deployment, avoid unnecessary complexity with multiple factories. Multiple endpoints do not automatically create shared transactions or guarantee cross-Redis consistency.
 
-## 12. Kết nối pool và lựa chọn cấu hình phù hợp workload
+## 12. Connection Pooling and Workload-Appropriate Configuration
 
-### 12.1. Vì sao Jedis thường cần pool?
+### 12.1. Why Does Jedis Typically Need a Pool?
 
-Một raw Jedis connection không nên được nhiều thread sử dụng đồng thời. Khi một service có nhiều HTTP worker, pool cho phép mỗi operation mượn connection riêng, rồi trả lại. Pool quản lý giới hạn concurrent connections và thời gian chờ.
+A raw Jedis connection must not be used concurrently by multiple threads. When a service has multiple HTTP workers, a pool lets each operation borrow its own connection and return it afterward. The pool manages the concurrent connection limit and wait time.
 
-Các khái niệm pool:
+Pool parameters:
 
-| Thông số | Ý nghĩa | Rủi ro khi đặt sai |
+| Parameter | Meaning | Risk If Misconfigured |
 |---|---|---|
-| maxTotal / max-active | Số connection tối đa được cấp cùng lúc | Quá thấp gây chờ; quá cao làm quá tải Redis |
-| maxIdle | Số connection idle có thể giữ | Quá lớn lãng phí tài nguyên |
-| minIdle | Số connection idle tối thiểu duy trì theo chính sách | Quá cao giữ connection không cần |
-| maxWait / max-wait | Thời gian đợi lấy connection | Quá dài tăng p99 request; quá ngắn báo lỗi khi burst |
-| Test on borrow / validation | Kiểm tra connection trước khi dùng trong những cấu hình áp dụng | Validation quá nặng tăng latency |
-| Close resource | Trả Jedis connection về pool | Rò rỉ dẫn tới cạn pool |
+| maxTotal / max-active | Maximum connections allocated simultaneously | Too low causes waiting; too high overloads Redis |
+| maxIdle | Number of idle connections retained | Too large wastes resources |
+| minIdle | Minimum idle connections maintained per policy | Too high holds unused connections open |
+| maxWait / max-wait | Time spent waiting to acquire a connection | Too long inflates request p99; too short fails on bursts |
+| Test on borrow / validation | Checks connection health before use where applicable | Heavy validation increases latency |
+| Close resource | Returns the Jedis connection to the pool | Leaks lead to pool exhaustion |
 
-Pool là cơ chế quản lý tài nguyên, không thay Redis retry, server capacity hoặc bảo đảm dữ liệu.
+A pool is a resource management mechanism, not a substitute for Redis retries, server capacity, or data guarantees.
 
-### 12.2. Lettuce có cần pool không?
+### 12.2. Does Lettuce Need a Pool?
 
-Không phải lúc nào cũng cần. Đối với lệnh GET/SET thông thường, một Lettuce StatefulRedisConnection có thể xử lý lệnh của nhiều thread, với kiến trúc I/O non-blocking bên dưới. Tuy nhiên pool có thể hợp lý nếu:
+Not always. For standard GET/SET commands, a single Lettuce StatefulRedisConnection can handle commands from multiple threads over non-blocking I/O underneath. However, pooling may be justified if:
 
-- Dùng transaction/watch có trạng thái per-connection.
-- Có blocking commands hoặc luồng subscriber/stream consumer chuyên dụng.
-- Cần giới hạn concurrency hoặc các connection với cấu hình/ACL khác nhau.
-- Spring Data Redis chọn pooling vì yêu cầu cụ thể.
+- Using transactions/WATCH with per-connection state.
+- Having blocking commands or dedicated subscriber/stream consumer threads.
+- Needing concurrency limits or connections with different configs/ACLs.
+- Spring Data Redis requires pooling for a specific need.
 
-Không bật pool Lettuce chỉ vì “Jedis cũng có pool” rồi cho rằng hiệu năng chắc chắn tăng. Pool tạo thêm tài nguyên và thời gian checkout; đo throughput, latency p95/p99 và connection usage.
+Do not enable Lettuce pooling simply because “Jedis has a pool” and assume performance will inevitably improve. Pooling adds resource overhead and checkout wait time; measure throughput, p95/p99 latency, and connection usage.
 
-### 12.3. Spring Boot pool configuration minh họa
+### 12.3. Illustrative Spring Boot Pool Configuration
 
-Nếu sử dụng Lettuce pooling với dependency Commons Pool 2 phù hợp:
+If using Lettuce pooling with the appropriate Commons Pool 2 dependency:
 
 ~~~yaml
 spring:
@@ -684,63 +684,63 @@ spring:
           max-wait: 2s
 ~~~
 
-Giá trị chỉ để thảo luận. Việc tính max-active phải xét **số pod, số worker, loại command và số Redis node**. 20 pod × 16 connections không tự có nghĩa hệ thống chỉ mở đúng 320 socket trong mọi topology, vì còn kết nối quản lý/failover/cluster và pool theo loại node.
+These values are for discussion only. Calculating max-active must account for **pod count, worker count, command types, and Redis node count**. 20 pods × 16 connections does not automatically mean the system opens exactly 320 sockets in every topology, because there are also management/failover/cluster connections and per-node-type pools.
 
-### 12.4. Pool saturation và backpressure
+### 12.4. Pool Saturation and Backpressure
 
-Nếu Redis chậm, mỗi request giữ connection lâu hơn, pool checkout wait tăng, nhiều request đợi và p99 xấu đi. Tăng pool quá mạnh có thể đẩy nhiều concurrent commands vào Redis làm server càng chậm.
+If Redis slows down, each request holds a connection longer, pool checkout wait grows, more requests queue up, and p99 degrades. Increasing pool size too aggressively can push more concurrent commands into Redis and slow the server down even further.
 
-Đôi khi biện pháp tốt là:
+Often better measures are:
 
-- Giảm query/command time hoặc gộp round trips.
-- Dùng caching hợp lý và TTL.
-- Đặt bounded concurrency, bulkhead/circuit breaker hoặc fail-fast khi cache optional.
-- Tối ưu Redis workload, key size, pipeline và server capacity.
-- Đo pool wait và Redis latency thay vì chỉ tăng maxTotal.
+- Reducing query/command time or combining round trips.
+- Using sensible caching and TTLs.
+- Setting bounded concurrency, bulkheads/circuit breakers, or failing fast when the cache is optional.
+- Optimizing Redis workload, key sizes, pipelining, and server capacity.
+- Measuring pool wait and Redis latency rather than just raising maxTotal.
 
-## 13. Timeout: không phải mọi timeout là một
+## 13. Timeouts: Not Every Timeout Is the Same
 
-| Timeout / giới hạn | Giai đoạn | Điều cần hiểu |
+| Timeout / Limit | Phase | What Must Be Understood |
 |---|---|---|
-| TCP connect timeout | Thiết lập kết nối | Không bao phủ thời gian lệnh đã gửi |
-| Redis command timeout | Đợi phản hồi lệnh | Có thể timeout khi server đã thực thi |
-| Pool max-wait | Chờ checkout connection | Không phải server command timeout |
-| Sentinel/Cluster topology timeout | Tìm node/failover/redirect | Không phải transaction deadline |
-| HTTP request deadline | Tổng thời gian còn lại của client | Cần phân bổ budget cho Redis + source DB |
-| Application retry budget | Số lần thử và backoff | Có thể nhân tổng thời gian khi có retry nhiều tầng |
+| TCP connect timeout | Establishing connection | Does not cover commands already sent |
+| Redis command timeout | Waiting for command response | Can time out even after the server executed it |
+| Pool max-wait | Waiting to check out a connection | Not a server command timeout |
+| Sentinel/Cluster topology timeout | Node discovery/failover/redirects | Not a transaction deadline |
+| HTTP request deadline | Total remaining client time budget | Budget must be split across Redis + source DB |
+| Application retry budget | Attempt count and backoff | Multi-layer retries can multiply total duration |
 
-Ví dụ: Redis command timeout sau 2 giây không chứng minh <code>INCR</code> không xảy ra. Nếu lệnh đã gửi đến Redis và response mất, client không chắc kết quả. Tự retry <code>INCR</code> có thể cộng hai lần.
+For example: a Redis command timeout after 2 seconds does not prove <code>INCR</code> did not happen. If the command reached Redis and the response was lost, the client cannot be sure of the outcome. Automatically retrying <code>INCR</code> can increment twice.
 
-### 13.1. Redis GET và cache optional
+### 13.1. Redis GET and Optional Cache
 
-Khi Redis dùng thuần cache, lỗi đọc có thể cho phép **fallback** sang MongoDB theo hợp đồng, nhưng:
+When Redis is used purely as a cache, read errors may allow **fallback** to MongoDB under the contract, provided that:
 
-- Phải giới hạn tải fallback để tránh cache stampede.
-- Không được nuốt mọi lỗi rồi báo “cache miss” trong observability.
-- Tách metric cache miss bình thường và Redis unavailable.
-- Với API quan trọng, deadline tổng và tải của MongoDB phải được bảo vệ.
+- Fallback load is bounded to prevent a cache stampede.
+- Errors are not swallowed and reported as “cache miss” in observability.
+- Metrics distinguish normal cache misses from Redis unavailable.
+- For critical APIs, the overall deadline and MongoDB load are protected.
 
-### 13.2. Redis chứa dữ liệu authoritative
+### 13.2. Redis Holding Authoritative Data
 
-Nếu Redis là nguồn dữ liệu duy nhất cho một tính năng, fallback “không có giá trị” có thể mất dữ liệu nghiệp vụ. Khi đó cần chiến lược durability, backup, replication, idempotency và xử lý lỗi khác với một cache có thể tạo lại. Quyết định phải xuất phát từ **vai trò của dữ liệu**, không từ tên công nghệ.
+If Redis is the sole source of data for a feature, falling back to “no value found” can lose business data. That requires durability strategies, backups, replication, idempotency, and error handling different from a regenerable cache. Decisions must stem from the **role of the data**, not the name of the technology.
 
-### 13.3. Retry không được vô hạn
+### 13.3. Retries Must Not Be Unbounded
 
-Retry có thể hữu ích khi lỗi kết nối tạm thời, nhưng cần backoff, jitter, deadline và budget. Không cho Spring Retry, Redis driver, HTTP client và event consumer cùng retry không giới hạn vì các tầng đó có thể nhân số lần thực thi và làm tình trạng overload nặng thêm.
+Retries can help with transient connection errors, but require backoff, jitter, deadlines, and a budget. Do not let Spring Retry, the Redis driver, the HTTP client, and an event consumer all retry without bounds, because layered retries multiply executions and worsen overload.
 
-Cần phân biệt lệnh **read-only/idempotent** như GET, SET cùng giá trị với TTL/điều kiện có thể có tác dụng phụ, và lệnh **không idempotent** như INCR, LPUSH, XADD (nếu ID không ổn định). Khi có kết quả chưa xác định, cần operation ID hoặc thiết kế đối soát.
+Distinguish between **read-only/idempotent** commands like GET, or SET with the same value (accounting for TTL/conditional side effects), and **non-idempotent** commands like INCR, LPUSH, or XADD (if IDs are not stable). When outcomes are indeterminate, operation IDs or reconciliation design is needed.
 
-## 14. Redis topology: standalone, Sentinel và Cluster
+## 14. Redis Topology: Standalone, Sentinel, and Cluster
 
 ### 14.1. Standalone
 
-Redis một node phù hợp dev hoặc dịch vụ được chấp nhận rủi ro tương ứng. Một node duy nhất là điểm lỗi nếu không có replication/backup/recovery plan. Spring Boot cấu hình host/port đơn giản thường nhắm tới mode này.
+Single-node Redis fits development or services where that risk profile is accepted. A single node is a single point of failure without replication/backup/recovery plans. Simple Spring Boot host/port configurations usually target this mode.
 
 ### 14.2. Sentinel
 
-Sentinel giám sát primary/replicas và hỗ trợ phát hiện/failover trong cấu hình phù hợp. Client phải biết Sentinel endpoints, master name và cơ chế refresh master endpoint, thay vì cố gắng giữ IP primary cũ sau failover.
+Sentinel monitors primary/replicas and supports discovery/failover in properly configured deployments. The client must know the Sentinel endpoints, master name, and master-endpoint refresh mechanism instead of clinging to an old primary IP after failover.
 
-Ví dụ cấu hình Boot cho một môi trường Sentinel:
+Illustrative Boot configuration for a Sentinel environment:
 
 ~~~yaml
 spring:
@@ -752,13 +752,13 @@ spring:
         nodes: sentinel-a:26379,sentinel-b:26379,sentinel-c:26379
 ~~~
 
-Trong môi trường thật, xác thực Redis và Sentinel có thể khác nhau. Không mặc định một mật khẩu Redis đủ cho mọi endpoint; TLS/firewall và placement các Sentinel node cũng cần kiểm tra.
+In real environments, Redis and Sentinel authentication may differ. Do not assume a single Redis password suffices for every endpoint; TLS/firewalls and Sentinel node placement must also be verified.
 
 ### 14.3. Redis Cluster
 
-Redis Cluster phân vùng key theo hash slots, cho phép scale/shard nhưng có giới hạn với multi-key commands, transaction và scripts. Client cần hiểu topology, redirect <code>MOVED</code>/<code>ASK</code> và khả năng cập nhật địa chỉ node.
+Redis Cluster partitions keys across hash slots, enabling scaling/sharding, but places constraints on multi-key commands, transactions, and scripts. The client must understand cluster topology, <code>MOVED</code>/<code>ASK</code> redirects, and node address updates.
 
-Ví dụ cấu hình Boot:
+Illustrative Boot configuration:
 
 ~~~yaml
 spring:
@@ -770,11 +770,11 @@ spring:
         max-redirects: 5
 ~~~
 
-Chỉ sử dụng một trong các cấu hình standalone/Sentinel/Cluster theo topology thật. Đừng gộp lẫn Sentinel và Cluster dưới một giả định failover giống nhau.
+Use only one of standalone/Sentinel/Cluster configurations matching the real topology. Do not conflate Sentinel and Cluster under identical failover assumptions.
 
-### 14.4. Hash tags trong Redis Cluster
+### 14.4. Hash Tags in Redis Cluster
 
-Các key có hash tag giống nhau, ví dụ:
+Keys with the same hash tag, for example:
 
 ~~~text
 cart:{cust-01}:items
@@ -782,17 +782,17 @@ cart:{cust-01}:version
 cart:{cust-01}:updatedAt
 ~~~
 
-có thể được đặt vào cùng hash slot để hỗ trợ một số thao tác multi-key hợp lệ. Nhưng điều này không tự tạo distributed transaction, và gom quá nhiều key vào một slot có thể gây hotspot. Không khuyến khích dùng hash tag một cách máy móc cho mọi key.
+can be placed in the same hash slot to support certain valid multi-key operations. However, this does not automatically create a distributed transaction, and packing too many keys into one slot can cause hotspots. Using hash tags mechanically on every key is discouraged.
 
-### 14.5. Failover và dữ liệu đang ghi
+### 14.5. Failover and In-Flight Writes
 
-Redis replication thường bất đồng bộ; ngay cả khi client nhận ACK từ primary, một failover có thể khiến dữ liệu chưa đến replica được chọn bị mất theo failure model. Không suy từ “client tự reconnect” rằng mọi ghi đã xác nhận sẽ survive failover.
+Redis replication is typically asynchronous; even when a client receives an ACK from the primary, a failover can cause writes that had not yet reached the newly promoted replica to be lost under the failure model. Do not infer from “the client reconnects automatically” that every acknowledged write will survive failover.
 
-Lettuce/Jedis có cơ chế xử lý connection và topology theo chế độ tương ứng; vẫn phải test network partition, failover, retry và unknown outcome với cấu hình Redis thực tế.
+Lettuce/Jedis handle connections and topology according to their respective modes; you must still test network partitions, failover, retries, and indeterminate outcomes against realistic Redis configurations.
 
-## 15. Key schema, TTL và serialization là hợp đồng ứng dụng
+## 15. Key Schema, TTL, and Serialization Are an Application Contract
 
-Một Redis key không có schema bắt buộc từ server, nhưng application vẫn cần schema **ổn định và có version**:
+A Redis key has no server-enforced schema, yet the application still needs a **stable, versioned** schema:
 
 ~~~text
 catalog:v1:product:P-101
@@ -801,13 +801,13 @@ rate-limit:v1:tenant-a:login:hashed-client
 session:v1:opaque-session-id
 ~~~
 
-Không đặt email/password/access token thô trong key; key có thể xuất hiện trong log, dashboard và công cụ vận hành. Nếu nhận ID từ input, kiểm tra hợp lệ và giới hạn chiều dài.
+Never put raw emails/passwords/access tokens in keys; keys can appear in logs, dashboards, and operational tools. When accepting IDs from input, validate format and bound length.
 
-### 15.1. Key naming và tenant isolation
+### 15.1. Key Naming and Tenant Isolation
 
-Một key <code>order-view:ord-1001</code> thiếu tenant có thể va chạm hoặc lộ dữ liệu nếu ID không duy nhất toàn cục. Dùng namespace tenant từ **identity đáng tin**, không lấy từ tham số do người dùng tự gửi. Chỉ đặt tenant trong key không thay authorization của endpoint.
+A key like <code>order-view:ord-1001</code> lacking a tenant can collide or leak data if IDs are not globally unique. Derive the tenant namespace from a **trusted identity**, not from user-supplied parameters. Including a tenant in the key does not replace endpoint authorization.
 
-### 15.2. TTL phải được chọn theo khả năng chấp nhận stale
+### 15.2. TTL Must Be Chosen Based on Staleness Tolerance
 
 ~~~java
 redis.opsForValue().set(
@@ -816,21 +816,21 @@ redis.opsForValue().set(
         Duration.ofMinutes(5));
 ~~~
 
-TTL làm key có thể biến mất theo cơ chế Redis. Nó **không chứng minh** dữ liệu gốc đã bị xóa; chỉ là chính sách cache. Nếu TTL hết ngay khi request tới, có thể cache miss và cần fallback. Nếu Redis có eviction policy khi gần giới hạn memory, key có thể bị xóa **trước TTL**.
+TTL allows keys to disappear under Redis mechanisms. It **does not prove** the source data was deleted; it is strictly a cache policy. If the TTL expires right as a request arrives, a cache miss occurs and fallback is needed. If Redis applies an eviction policy near memory limits, keys can be removed **before their TTL expires**.
 
-Nếu nghiệp vụ yêu cầu token hết hạn chính xác, API cần tự kiểm tra <code>expiresAt</code>, không chỉ dựa vào Redis TTL/eviction như bằng chứng cho mọi kịch bản bảo mật.
+If the business requires exact token expiration, the API must check <code>expiresAt</code> itself rather than relying solely on Redis TTL/eviction as proof for security scenarios.
 
-### 15.3. Không đánh đổi schema version để “đọc được object Java”
+### 15.3. Do Not Trade Away Schema Versioning Just to “Read Java Objects”
 
-Key phiên bản <code>catalog:v1</code> cho phép triển khai schema mới bên cạnh key cũ, giảm rủi ro parse payload không tương thích. Với JSON, nên có hợp đồng field, kiểu tiền, timestamp và null/missing. Với JDK serialization, class evolution/serialVersionUID và nguy cơ deserialize dữ liệu không tin cậy khiến vận hành khó hơn.
+Versioned keys like <code>catalog:v1</code> let you roll out new schemas alongside old keys, reducing incompatible payload parsing failures. With JSON, maintain contracts for fields, monetary types, timestamps, and null/missing values. With JDK serialization, class evolution/serialVersionUID and untrusted deserialization risks make operations harder.
 
-### 15.4. Serializer giữa các service phải nhất quán
+### 15.4. Serializers Must Be Consistent Across Services
 
-Nếu service A ghi key bằng <code>StringRedisTemplate</code> và service B dùng RedisTemplate với JDK serializer mặc định, B có thể không đọc được A dù cả hai đều gọi <code>GET</code>. Tương tự hash field serializer và key serializer phải tương thích. Đừng chỉ kiểm tra command success; test **đọc–ghi vòng tròn giữa chính các adapter sẽ sử dụng dữ liệu**.
+If Service A writes keys with <code>StringRedisTemplate</code> and Service B uses RedisTemplate with the default JDK serializer, B may fail to read A even though both call <code>GET</code>. Likewise, hash field serializers and key serializers must be compatible. Do not just test command success; test **round-trip reads and writes across the exact adapters that will consume the data**.
 
-## 16. Spring Cache abstraction và vòng đời cache
+## 16. Spring Cache Abstraction and Cache Lifecycle
 
-Với tính năng cache đơn giản, Spring Cache cho phép application không viết trực tiếp mọi Redis GET/SET.
+For simple caching, Spring Cache lets the application avoid writing every Redis GET/SET directly.
 
 ~~~java
 import org.springframework.cache.annotation.Cacheable;
@@ -851,7 +851,7 @@ public class CatalogService {
 }
 ~~~
 
-Muốn annotation hoạt động, cần bật caching, cấu hình một CacheManager phù hợp và đảm bảo Spring AOP proxy áp dụng với lời gọi qua Spring bean (self-invocation có thể bypass proxy).
+For the annotation to work, caching must be enabled, an appropriate CacheManager configured, and Spring AOP proxies must apply to bean calls (self-invocation can bypass the proxy).
 
 ~~~java
 import org.springframework.cache.annotation.EnableCaching;
@@ -862,7 +862,7 @@ import org.springframework.context.annotation.Configuration;
 class CacheConfiguration {}
 ~~~
 
-TTL có thể được cấu hình qua <code>RedisCacheManager</code>:
+TTL can be configured via <code>RedisCacheManager</code>:
 
 ~~~java
 import org.springframework.context.annotation.Bean;
@@ -891,60 +891,60 @@ class RedisCacheManagerConfig {
 }
 ~~~
 
-Đây là cấu hình đơn giản; serializer của cache value, key prefix, null caching, per-cache TTL, transaction awareness và failover phải được chọn rõ cho production.
+This is a minimal configuration; cache value serializers, key prefixes, null caching, per-cache TTLs, transaction awareness, and failover must be explicitly chosen for production.
 
-### 16.1. Hành vi @Cacheable không tự nhất quán với MongoDB
+### 16.1. @Cacheable Behavior Is Not Automatically Consistent with MongoDB
 
-Nếu nguồn sản phẩm là MongoDB và một service cập nhật sản phẩm, cache có thể stale cho tới TTL hoặc đến khi bị invalidate. <code>@CacheEvict</code> ở cùng service có thể hữu ích nhưng **không giải quyết hoàn toàn** cửa sổ lỗi “MongoDB commit, Redis evict thất bại”.
+If MongoDB is the product source and a service updates a product, the cache can stay stale until TTL expiry or explicit invalidation. <code>@CacheEvict</code> in the same service can help, but **does not completely eliminate** the failure window where “MongoDB commits, Redis eviction fails”.
 
-Nếu dữ liệu quan trọng, cân nhắc outbox event từ MongoDB, consumer xóa/cập nhật cache, version guard và reconciliation. Không kỳ vọng annotation cache tạo transaction giữa MongoDB và Redis.
+For important data, consider outbox events from MongoDB, consumers deleting/updating the cache, version guards, and reconciliation. Do not expect cache annotations to create a transaction between MongoDB and Redis.
 
-### 16.2. Cache stampede
+### 16.2. Cache Stampede
 
-Khi một key hot hết TTL, nhiều request có thể cùng đọc nguồn, làm MongoDB quá tải. Cân nhắc TTL jitter, local request coalescing, giới hạn concurrency, stale-while-revalidate có điều kiện hoặc warm-up. Không áp dụng distributed lock ngây thơ mà thiếu timeout, token ownership/fencing và hiểu biết failover.
+When a hot key's TTL expires, many concurrent requests may hit the source database simultaneously and overload MongoDB. Consider TTL jitter, local request coalescing, concurrency limits, conditional stale-while-revalidate, or cache warm-up. Do not slap on naive distributed locks lacking timeouts, ownership/fencing tokens, and failover awareness.
 
-## 17. Đường xử lý với lỗi Redis: cache optional hay dữ liệu gốc?
+## 17. Redis Failure Handling Paths: Optional Cache or Authoritative Data?
 
-Giả sử application đọc cache:
+Suppose an application reads from cache:
 
 ~~~mermaid
 flowchart TD
     A["HTTP request"] --> B["GET Redis"]
-    B -->|Hit| C["Dùng cache value"]
-    B -->|Miss| D["Đọc MongoDB nguồn"]
-    B -->|Timeout / unavailable| E{"Cache có optional?"}
-    E -->|Có| F["Fallback có giới hạn"]
-    E -->|Không| G["Báo lỗi / xử lý recovery"]
-    D --> H["SET cache với TTL"]
+    B -->|Hit| C["Use cached value"]
+    B -->|Miss| D["Read authoritative MongoDB"]
+    B -->|Timeout / unavailable| E{"Is cache optional?"}
+    E -->|Yes| F["Bounded fallback"]
+    E -->|No| G["Return error / run recovery"]
+    D --> H["SET cache with TTL"]
     F --> H
-    H --> I["Trả dữ liệu"]
+    H --> I["Return data"]
     C --> I
 ~~~
 
-Một hệ chỉ dùng Redis làm cache có thể chọn fallback khi lỗi, nhưng phải **phân biệt miss và infrastructure failure** trong log/metric. Hạn chế concurrency fallback và đặt deadline để MongoDB không chịu bão tải khi Redis gặp sự cố.
+A system using Redis purely as a cache can fall back on error, but must **distinguish misses from infrastructure failures** in logs and metrics. Limit fallback concurrency and enforce deadlines so MongoDB is not overwhelmed when Redis has an outage.
 
-Nếu Redis giữ dữ liệu gốc duy nhất, fallback “coi như không có dữ liệu” có thể tạo sai nghiệp vụ. Khi đó phải đánh giá AOF/RDB, replication/failover, backup, restoration và idempotency cụ thể, không chỉ thêm try/catch.
+If Redis holds the sole authoritative data, falling back to “treat as absent” can cause business corruption. In that case, evaluate AOF/RDB, replication/failover, backups, restoration, and idempotency specifically—do not just add a try/catch.
 
-### 17.1. Retry sau timeout: vì sao INCR khác GET?
+### 17.1. Retries After Timeout: Why Is INCR Different from GET?
 
 ~~~text
-T0 client gửi INCR counter
-T1 Redis áp dụng INCR
-T2 mạng làm mất response
-T3 Java thấy timeout
-T4 Java retry INCR
-=> counter có thể tăng hai lần
+T0 client sends INCR counter
+T1 Redis applies INCR
+T2 network drops response
+T3 Java sees timeout
+T4 Java retries INCR
+=> counter may increment twice
 ~~~
 
-<code>GET</code> thường có thể retry theo cách không thay state, còn <code>INCR</code> thay state mỗi lần. Các lệnh có TTL hoặc điều kiện NX cũng cần phân tích semantic/idempotency cụ thể. Kết quả chưa xác định phải được theo dõi; nếu nghiệp vụ đòi chính xác, dùng operation ID và một cách ghi nhận duy nhất hoặc thiết kế lại ownership.
+<code>GET</code> can usually be retried without changing state, whereas <code>INCR</code> mutates state on every execution. Commands with TTLs or NX conditions also require specific semantic/idempotency analysis. Indeterminate outcomes must be tracked; if the business requires exactness, use an operation ID and single recording mechanism or redesign ownership.
 
-### 17.2. Reconnect không là replay an toàn
+### 17.2. Reconnect Is Not Safe Replay
 
-Lettuce có cơ chế reconnect tự động ở những chế độ thích hợp; Jedis/pool cũng có logic tạo/mượn connection theo cấu hình. Tuy vậy, reconnect **không chứng minh** command cũ đã thành công hay thất bại. Không bật retry/replay mọi write mù quáng trong service chỉ vì Redis connection vừa hồi phục.
+Lettuce has automatic reconnection in appropriate modes; Jedis/pools also have logic to create/borrow connections per config. Still, reconnecting **does not prove** whether an earlier command succeeded or failed. Never turn on blind retries/replays for all writes in a service just because the Redis connection recovered.
 
-## 18. Atomic command, pipeline và transaction: đừng nhầm thread safety với tính nguyên tử nghiệp vụ
+## 18. Atomic Commands, Pipelining, and Transactions: Do Not Confuse Thread Safety with Business Atomicity
 
-Dù chọn Lettuce hay Jedis, hai command Redis riêng biệt có thể bị command khác chen vào:
+Whether using Lettuce or Jedis, two separate Redis commands can have other commands interleaved between them:
 
 ~~~text
 Worker A: GET counter = 5
@@ -954,33 +954,33 @@ Worker B: SET counter = 6
 Expected 7, actual 6.
 ~~~
 
-**Không sửa lỗi này bằng cách thêm connection pool.** Pool có thể làm hai worker có hai connection riêng, nhưng race ở Redis vẫn tồn tại. Nếu cần tăng counter, dùng lệnh atomic của Redis:
+**Do not fix this by adding a connection pool.** A pool gives two workers two separate connections, but the race inside Redis still remains. To increment a counter, use Redis's atomic command:
 
 ~~~java
 long value = connection.sync().incr("stats:v1:page-views");
 ~~~
 
-hoặc với Spring Data:
+or with Spring Data:
 
 ~~~java
 Long value = redis.opsForValue()
         .increment("stats:v1:page-views");
 ~~~
 
-Cần xem kiểu trả về <code>Long</code> có thể null trong một số chế độ giao dịch/pipeline Spring Data Redis; không unbox vô điều kiện nếu logic chạy trong context ấy.
+Note that the returned <code>Long</code> can be null in some Spring Data Redis transaction/pipeline modes; do not unbox unconditionally if logic runs in such contexts.
 
-### 18.1. SET có TTL trong cùng command
+### 18.1. SET with TTL in the Same Command
 
-Nếu muốn một key có thời hạn, tốt hơn là yêu cầu Redis đặt key và TTL bằng thao tác được hỗ trợ trong một lệnh phù hợp thay vì:
+If a key needs an expiration, it is better to ask Redis to set the key and TTL in one supported command rather than:
 
 ~~~text
 SET token value
 EXPIRE token 60
 ~~~
 
-nếu khoảng giữa hai command có thể bị lỗi khiến key không có TTL như dự tính.
+where a failure between the two commands can leave the key without its intended TTL.
 
-Với Lettuce:
+With Lettuce:
 
 ~~~java
 import io.lettuce.core.SetArgs;
@@ -991,9 +991,9 @@ String response = connection.sync().set(
         SetArgs.Builder.ex(60).nx());
 ~~~
 
-<code>NX</code> chỉ đặt khi key chưa tồn tại, <code>EX</code> đặt thời gian sống theo semantics lệnh SET. Tuy nhiên, một lock/rate-limit/token nghiệp vụ cần thiết kế logic đầy đủ; không coi <code>SET NX EX</code> là thuật toán distributed lock hoàn hảo dưới failover/partition.
+<code>NX</code> sets only when the key does not exist, and <code>EX</code> sets the time-to-live per SET command semantics. Still, a business lock, rate-limiter, or token requires full logical design; do not treat <code>SET NX EX</code> as a flawless distributed lock algorithm under failover/partition.
 
-Với Spring Data:
+With Spring Data:
 
 ~~~java
 Boolean created = redis.opsForValue().setIfAbsent(
@@ -1002,62 +1002,62 @@ Boolean created = redis.opsForValue().setIfAbsent(
         Duration.ofSeconds(60));
 ~~~
 
-Kết quả <code>Boolean</code> cần được xử lý theo context Spring Data; nếu lệnh đi qua pipeline/transaction, một số API có thể trả null đến khi lệnh được thực thi/flush theo cơ chế tương ứng.
+The <code>Boolean</code> result must be handled per Spring Data context; if the command passes through a pipeline/transaction, some APIs may return null until execution/flushing completes.
 
-### 18.2. Pipeline giảm round trip nhưng không phải một transaction
+### 18.2. Pipelining Reduces Round Trips, Not a Transaction
 
-Pipelining gửi nhiều command với ít round trips hơn, có thể tăng throughput cho nhiều thao tác độc lập. Nhưng pipeline **không đồng nghĩa atomicity**: không bảo đảm command khác không quan sát trạng thái trung gian, không tự rollback toàn bộ khi một command lỗi.
+Pipelining sends multiple commands with fewer round trips, improving throughput for independent operations. However, pipelining **does not mean atomicity**: it does not stop other commands from observing intermediate states, and it does not roll back everything if one command fails.
 
-Ngoài ra, nếu gửi hàng triệu command vào pipeline, memory của client/server và hàng đợi response có thể tăng mạnh. Chia batch, giới hạn backpressure và đo số byte khi sử dụng.
+Additionally, pushing millions of commands into a pipeline can bloat client/server memory and response queues. Batch operations, bound backpressure, and measure byte sizes when using it.
 
-### 18.3. MULTI/EXEC, WATCH và Lua scripts
+### 18.3. MULTI/EXEC, WATCH, and Lua Scripts
 
-Redis hỗ trợ <code>MULTI/EXEC</code> để gom command theo semantics transaction Redis; <code>WATCH</code> hỗ trợ optimistic concurrency trên key. Những công cụ này hoạt động trong phạm vi Redis, cần connection ownership phù hợp và **không rollback toàn bộ lệnh đã thực thi thành công khi một lệnh riêng xảy ra lỗi runtime trong EXEC** theo kiểu ACID transaction của RDBMS.
+Redis supports <code>MULTI/EXEC</code> to batch commands under Redis transaction semantics; <code>WATCH</code> supports optimistic concurrency on keys. These tools operate within Redis scope, require proper connection ownership, and **do not roll back all already-executed commands when an individual command hits a runtime error during EXEC** like an RDBMS ACID transaction.
 
-Lettuce shared connection không phù hợp để nhiều thread đan xen một transaction vì transaction state gắn với connection. Jedis cũng cần dùng một resource mượn riêng cho chuỗi lệnh đó. Spring Data Redis có cơ chế transaction support nhưng phải cấu hình và hiểu thread-bound connection; không giả định mọi <code>RedisTemplate</code> call tự ở cùng transaction.
+A shared Lettuce connection is unsuitable for interleaving transactions across multiple threads because transaction state is bound to the connection. Jedis likewise requires borrowing a dedicated resource for the sequence. Spring Data Redis provides transaction support, but it must be configured and thread-bound connections understood; do not assume every <code>RedisTemplate</code> call automatically joins the same transaction.
 
-Lua script có thể thực thi các bước theo cơ chế nguyên tử của Redis trong phạm vi phù hợp, nhưng script không làm MongoDB hay HTTP payment service tham gia transaction. Ở Redis Cluster, các key trong script/transaction còn chịu ràng buộc hash slot.
+A Lua script can execute steps atomically under Redis mechanisms within supported scope, yet a script cannot make MongoDB or an HTTP payment service join the transaction. In Redis Cluster, keys in a script/transaction are also subject to hash-slot constraints.
 
-### 18.4. Redis Cluster và multi-key
+### 18.4. Redis Cluster and Multi-Key Operations
 
-Không giả định hai key bất kỳ trên hai slot có thể được cập nhật nguyên tử cùng nhau bằng một command. Nếu cần multi-key operation trong một slot, hash tag có thể giúp đặt key liên quan cùng slot, nhưng có thể tạo hotspot. Nếu bất biến cần phối hợp giữa nhiều nguồn dữ liệu độc lập, cân nhắc chuyển ownership về một nguồn transaction phù hợp hoặc thiết kế workflow idempotent/eventual.
+Do not assume any two keys across two slots can be updated atomically together in one command. If a multi-key operation needs to target one slot, hash tags can co-locate related keys in the same slot, though this can create hotspots. If an invariant spans multiple independent data stores, consider moving ownership to a store with appropriate transactions or designing an idempotent/eventual workflow.
 
-## 19. Giám sát, health check và truy vết tài nguyên
+## 19. Monitoring, Health Checks, and Resource Tracking
 
-Một service Redis khỏe không chỉ có <code>PING</code> thành công. Cần quan sát độ trễ, lỗi, tải, pool saturation và khả năng đồng bộ dữ liệu.
+A healthy Redis integration is more than a successful <code>PING</code>. You must monitor latency, errors, load, pool saturation, and data synchronization.
 
-| Lớp | Metric / dấu hiệu | Điều cần hỏi |
+| Layer | Metrics / Signals | Questions to Ask |
 |---|---|---|
-| Application | Cache hit, miss, fallback, stale read, data mismatch | Có đang dùng Redis đúng vai trò không? |
-| Java client | Redis command latency p50/p95/p99, timeout, reconnect, in-flight | Driver có nghẽn hoặc mất kết nối không? |
-| Jedis pool | Active, idle, waiters, borrow wait, exhausted count | Có resource leak hoặc pool quá nhỏ không? |
-| Lettuce | Command completion/reconnect, event-loop load, connection count | Có blocking event-loop hoặc queue quá lớn không? |
-| Spring Data | RedisConnectionFactory failures, serializer errors, cache operation failures | Template đã chọn đúng backend/config chưa? |
-| Redis server | Connected clients, blocked clients, latency, memory, eviction, CPU | Server có quá tải hoặc hot key không? |
-| Sentinel/Cluster | Failover, topology changes, slot migration, redirects | Client có cập nhật được topology không? |
-| Data durability | RDB/AOF persistence errors, replication lag, backup/restore | Dữ liệu có thể giữ/khôi phục theo RPO không? |
+| Application | Cache hit, miss, fallback, stale read, data mismatch | Is Redis being used in its proper role? |
+| Java client | Redis command latency p50/p95/p99, timeouts, reconnects, in-flight | Is the driver bottlenecking or dropping connections? |
+| Jedis pool | Active, idle, waiters, borrow wait, exhausted count | Are there resource leaks or is the pool too small? |
+| Lettuce | Command completion/reconnects, event-loop load, connection count | Is the event loop blocked or the queue too large? |
+| Spring Data | RedisConnectionFactory failures, serializer errors, cache operation failures | Does the template have the right backend/config? |
+| Redis server | Connected clients, blocked clients, latency, memory, evictions, CPU | Is the server overloaded or hitting a hot key? |
+| Sentinel/Cluster | Failovers, topology changes, slot migrations, redirects | Is the client updating topology properly? |
+| Data durability | RDB/AOF persistence errors, replication lag, backups/restores | Can data survive/recover within RPO? |
 
-### 19.1. Actuator health và readiness
+### 19.1. Actuator Health and Readiness
 
-Spring Boot Actuator có thể cung cấp Redis health indicator khi điều kiện cấu hình phù hợp. Health dựa trên Redis command cơ bản hữu ích để phát hiện connection/auth problems, nhưng **không chứng minh** tất cả key patterns, quyền ghi, TTL, HA hay business invariant hoạt động.
+Spring Boot Actuator can expose a Redis health indicator when appropriately configured. Health checks based on basic Redis commands are useful for catching connection/auth problems, yet **do not prove** all key patterns, write permissions, TTLs, HA, or business invariants are working.
 
-Với một dịch vụ mà Redis **chỉ là cache optional**, nếu Redis unavailable có thể vẫn phục vụ từ nguồn chính, cần cân nhắc readiness có nên đánh dấu toàn service không sẵn sàng hay không. Nếu Redis là dependency bắt buộc, policy khác có thể đúng. Không để health check tạo vòng restart vô ích khi Redis gặp sự cố tạm thời.
+For a service where Redis is **purely an optional cache**—meaning if Redis is unavailable, the service can still serve from the primary source—consider whether readiness should mark the entire service down. If Redis is a mandatory dependency, a different policy makes sense. Avoid letting health checks trigger pointless restart loops during transient Redis incidents.
 
-### 19.2. Resource lifecycle metrics
+### 19.2. Resource Lifecycle Metrics
 
-Một lỗi dùng JedisPool dễ thấy qua active connections tăng đều nhưng không giảm về idle sau request. Với Lettuce, tạo RedisClient trong mỗi request có thể làm số thread, event loop resources hoặc số connection tăng dần. Quan sát cả server <code>connected_clients</code> và tài nguyên của JVM/Netty.
+A JedisPool bug commonly shows up as active connections rising steadily without returning to idle after requests finish. With Lettuce, creating a RedisClient per request causes thread counts, event-loop resources, or connection counts to climb over time. Monitor both server <code>connected_clients</code> and JVM/Netty resources.
 
-### 19.3. Log an toàn
+### 19.3. Safe Logging
 
-Có thể log loại command, operation type, duration bucket, outcome và correlation ID; **không** log password, raw Redis URI, session token, PII hoặc giá trị key nhạy cảm. Tránh dùng từng user ID/order ID làm metric label vì cardinality cao; dùng trace/log có kiểm soát truy cập khi cần điều tra.
+You may log command category, operation type, duration bucket, outcome, and correlation ID; **never** log passwords, raw Redis URIs, session tokens, PII, or sensitive key values. Avoid using individual user IDs or order IDs as metric labels due to high cardinality; use access-controlled traces/logs when investigating specifics.
 
-## 20. Test với Redis thật bằng Testcontainers
+## 20. Testing Against Real Redis with Testcontainers
 
-Unit test với mock <code>StringRedisTemplate</code> có thể kiểm tra key được tạo đúng, nhưng không chứng minh TTL, serializer, type mismatch, Jedis pool hoặc Lettuce connection thực hoạt động.
+Unit tests mocking <code>StringRedisTemplate</code> can verify that keys are constructed properly, but cannot prove that TTLs, serializers, type mismatches, Jedis pools, or real Lettuce connections work.
 
 ### 20.1. JUnit 5 + Spring Boot + Testcontainers
 
-Ví dụ Spring Boot 3.x với Testcontainers:
+Spring Boot 3.x example with Testcontainers:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1126,145 +1126,145 @@ class RedisIntegrationTest {
 }
 ~~~
 
-Image tag và dependency cần được pin theo security/CI policy; ví dụ không khẳng định Redis 7.2 là bản mới nhất. Testcontainers cần Docker runtime, các artifact JUnit Jupiter và dependency tương ứng. Nếu ứng dụng có thêm các <code>@Configuration</code> hoặc custom connection factory, bảo đảm test dùng factory được cấu hình cho container chứ không truy cập Redis prod.
+Image tags and dependencies should be pinned per security/CI policies; the example does not assert Redis 7.2 is the latest version. Testcontainers requires a Docker runtime, JUnit Jupiter artifacts, and matching dependencies. If the application defines additional <code>@Configuration</code> classes or custom connection factories, ensure tests use the container-configured factory rather than hitting production Redis.
 
-### 20.2. Vì sao không cố dùng sleep chính xác để test TTL?
+### 20.2. Why Not Use Exact Sleeps to Test TTL?
 
-Redis expiration là kết quả xử lý theo semantics server và có thể được phát hiện khi đọc key hoặc qua cơ chế dọn nền. Test nên:
+Redis expiration follows server semantics and may be detected on key reads or via background cleanup. Tests should:
 
-1. Ghi key với TTL ngắn.
-2. Kiểm tra TTL đang tồn tại và value đúng.
-3. Poll trong deadline phù hợp để xác minh key không còn được trả.
-4. Không khẳng định đúng một mili giây sau hạn key phải bị xóa vật lý.
+1. Write a key with a short TTL.
+2. Verify the TTL exists and the value matches.
+3. Poll within a reasonable deadline to verify the key is no longer returned.
+4. Never assert that the key must be physically purged at the exact millisecond of expiry.
 
-Với security session, test thêm logic API không chấp nhận token đã quá <code>expiresAt</code>, bất kể key có còn trên server trong thời gian ngắn hay không.
+For security sessions, also test that the API rejects tokens past <code>expiresAt</code>, regardless of whether the key briefly remains on the server.
 
-### 20.3. Kiểm thử Jedis pool
+### 20.3. Testing Jedis Pooling
 
-Tạo một <code>JedisPool</code> cho test, chạy nhiều worker đồng thời, mỗi worker mượn <code>Jedis</code> trong try-with-resources và trả về. Kiểm tra:
+Create a <code>JedisPool</code> for the test, run multiple concurrent workers where each borrows <code>Jedis</code> inside try-with-resources and returns it. Verify:
 
-- Không dùng một Jedis resource ở hai thread.
-- Active connections trở lại mức ổn định sau test.
-- Khi pool nhỏ, có bounded wait/failure đúng policy.
-- Hủy request giữa chừng không làm rò connection.
-- Test đóng pool sau khi các worker dừng, không trong khi còn resource đang được dùng.
+- One Jedis resource is never used by two threads.
+- Active connections return to baseline after the test.
+- With a small pool, bounded wait/failures follow policy.
+- Aborting a request midway does not leak connections.
+- The test closes the pool after all workers stop, never while resources are still in use.
 
-### 20.4. Kiểm thử Lettuce connection shared
+### 20.4. Testing Shared Lettuce Connections
 
-Tạo một <code>RedisClient</code> và connection thử nghiệm rồi chạy concurrent GET/SET/INCR thông thường. Cần phân biệt:
+Create a test <code>RedisClient</code> and connection, then run concurrent standard GET/SET/INCR operations. Distinguish:
 
-- Lệnh INCR ở Redis không mất update nội bộ một key khi nhiều worker cùng tăng.
-- Chuỗi GET rồi SET ở Java **có thể** lost update, không phải lỗi thread safety của Lettuce.
-- Không chạy <code>MULTI/EXEC</code> của nhiều thread trên shared connection như một bài kiểm chứng “transaction an toàn”.
-- Đóng connection/client sau khi mọi future/worker đã hoàn tất.
+- Redis <code>INCR</code> does not lose updates on a single key under concurrent increments.
+- A Java-side GET-then-SET sequence **can** lose updates—that is not a Lettuce thread-safety bug.
+- Do not run multi-threaded <code>MULTI/EXEC</code> on a shared connection as a test for “safe transactions”.
+- Close the connection/client after all futures/workers have completed.
 
-## 21. Fault injection: kết nối, failover và timeout
+## 21. Fault Injection: Connections, Failover, and Timeouts
 
-Một bài test “PING thành công” không đủ. Thiết kế ma trận:
+A test checking “PING succeeds” is insufficient. Design a matrix:
 
-| Sự cố | Kỳ vọng với client/application | Bằng chứng |
+| Fault | Expected Client/Application Behavior | Evidence |
 |---|---|---|
-| Redis chưa chạy khi startup | Factory/client báo lỗi ở command hoặc readiness theo chính sách | Connection exception, server selection/connect timeout |
-| Redis dừng giữa GET | Cache optional fallback có giới hạn | Request deadline, miss/error metric tách biệt |
-| Redis dừng sau INCR nhưng trước ACK | Outcome chưa xác định; không retry bừa | Operation ID, counter readback và log |
-| Pool Jedis cạn connection | Timeout checkout hoặc backpressure | Active/idle/wait stats |
-| Lettuce async bị chặn event loop | Tail latency tăng hoặc stalled I/O | Thread dump, event-loop/command metrics |
-| Sentinel failover | Client cập nhật primary và phục hồi trong deadline | Failover log, reconnect, dữ liệu đọc lại |
-| Redis Cluster MOVED/ASK | Cluster-aware client định tuyến lại theo topology | Redirect metrics, slot map |
-| Replica lag hoặc data loss khi failover | Không tự khẳng định write đã durable | ACKed operation IDs và recovered data |
-| Redis cache bị flush trên test | Rebuild từ MongoDB nguồn | Độ trễ fallback và tải nguồn |
-| Key serializer lệch giữa service | Không đọc được value cũ | Cross-service round-trip test |
-| Spring app shutdown | Không rò resources, không close khi còn request hợp lệ | Logs, pool/client close metrics |
+| Redis down at startup | Factory/client fails on command or readiness per policy | Connection exception, server selection/connect timeout |
+| Redis stops mid-GET | Optional cache falls back within bounds | Request deadline, separate miss/error metrics |
+| Redis stops after INCR, before ACK | Outcome indeterminate; no blind retry | Operation ID, counter readback, and logs |
+| Jedis pool exhausted | Checkout timeout or backpressure | Active/idle/wait stats |
+| Lettuce async event loop blocked | Tail latency spikes or stalled I/O | Thread dumps, event-loop/command metrics |
+| Sentinel failover | Client refreshes primary and recovers within deadline | Failover logs, reconnects, readback data |
+| Redis Cluster MOVED/ASK | Cluster-aware client reroutes per topology | Redirect metrics, slot map |
+| Replica lag or data loss on failover | Do not blindly claim writes are durable | ACKed operation IDs and recovered data |
+| Redis cache flushed in test | Rebuilds from MongoDB source | Fallback latency and source load |
+| Key serializer mismatch across services | Unable to read old values | Cross-service round-trip test |
+| Spring app shutdown | No resource leaks, does not close mid-valid-request | Logs, pool/client close metrics |
 
-Fault injection phải chạy trong môi trường cô lập, **không** cố ý tắt Redis production để thử. Nếu cần kiểm tra network partition/cluster migration, chuẩn bị topology test phản ánh production.
+Fault injection must run in isolated environments—**never** intentionally shut down production Redis to test. If testing network partitions/cluster migrations, set up a test topology reflecting production.
 
-### 21.1. Thử latency và ngân sách deadline
+### 21.1. Testing Latency and Deadline Budgets
 
-Giả sử HTTP deadline tổng 1,5 giây nhưng Redis command timeout 3 giây, ứng dụng có thể giữ request lâu hơn deadline của caller. Phân bổ budget rõ:
+Suppose the total HTTP deadline is 1.5 seconds while the Redis command timeout is 3 seconds; the application could hold requests past the caller's deadline. Allocate the budget explicitly:
 
 ~~~text
 HTTP total deadline = 1500 ms
-  + Redis lookup = 150 ms tối đa cho cache optional
+  + Redis lookup = 150 ms max for optional cache
   + Source DB fallback = 900 ms
   + Transform/network margin = 450 ms
 ~~~
 
-Đây là ví dụ thiết kế, không phải ngưỡng khuyến nghị chung. Khi Redis unavailable, circuit breaker/bulkhead có thể tránh mọi request cùng đợi hết timeout rồi mới fallback. Phải cân nhắc khả năng source DB chịu tải fallback.
+This is an illustrative design example, not a universal threshold recommendation. When Redis is unavailable, circuit breakers/bulkheads prevent every request from waiting out the entire timeout before falling back. Always verify the source DB can sustain fallback load.
 
-### 21.2. Unknown outcome khi failover
+### 21.2. Unknown Outcomes During Failover
 
-Một <code>SET</code> hoặc <code>INCR</code> có thể được primary áp dụng trước khi client nhận kết quả, rồi failover xảy ra. Sau failover, trạng thái ở replica mới có thể khác tùy replication/durability và failure model. Đừng suy từ exception hoặc retry success rằng lệnh đã được áp dụng đúng một lần ở toàn hệ.
+A <code>SET</code> or <code>INCR</code> may be applied by the primary before the client receives the result, followed immediately by failover. After failover, the state on the new replica may differ depending on replication/durability and the failure model. Never infer from an exception or a successful retry that the command was applied exactly once system-wide.
 
-Với dữ liệu có bất biến nghiêm ngặt, chọn một nguồn sự thật có transaction phù hợp và cơ chế đồng bộ/đối soát thay vì tin vào reconnect của Redis client.
+For data with strict invariants, choose a source of truth with appropriate transactions and a sync/reconciliation mechanism rather than trusting Redis client reconnects.
 
-## 22. Bảng quyết định: chọn Lettuce, Jedis hay Spring Data abstraction?
+## 22. Decision Matrix: Choosing Lettuce, Jedis, or Spring Data Abstractions?
 
-| Yêu cầu | Lựa chọn nên xem xét | Điều cần xác minh |
+| Requirement | Option to Consider | What to Verify |
 |---|---|---|
-| Spring MVC đơn giản với String GET/SET | <code>StringRedisTemplate</code>, backend mặc định Lettuce hoặc Jedis phù hợp | TTL, serializer, error policy |
-| Ứng dụng reactive end-to-end | Lettuce reactive / ReactiveRedisTemplate | Không blocking event loop; subscription/lifecycle |
-| Direct async commands và composition future | Lettuce async | Future completion, backpressure, timeout, reconnect |
-| Legacy sync code dùng Jedis và pool đã vận hành tốt | Giữ Jedis/JedisPooled nếu phù hợp | Version, pool leak, failover, support |
-| Nhiều HTTP thread, muốn API sync Jedis rõ ràng | JedisPool hoặc JedisPooled | Mượn/trả resource, maxTotal, maxWait |
-| Đa số nghiệp vụ cần cache annotations | Spring Cache + RedisCacheManager | TTL, key prefix, invalidation, AOP proxy |
-| Redis Cluster nhiều slot | Redis Cluster-aware driver qua Spring Data hoặc trực tiếp | MOVED/ASK, hash slots, multi-key limits |
-| Sentinel failover | Client/connection factory Sentinel-aware | Master name, ACL/TLS, failover timing |
-| Redis transaction state hoặc blocking command | Dedicated connection/pool theo use case | Không chia sẻ connection có state giữa threads |
-| Dữ liệu nguyên tử xuyên MongoDB và Redis | Không chọn theo tên client; xem outbox/saga/ownership | Atomicity boundary, idempotency, reconciliation |
+| Simple Spring MVC with String GET/SET | <code>StringRedisTemplate</code>, default Lettuce or Jedis backend as appropriate | TTL, serializer, error policy |
+| End-to-end reactive application | Lettuce reactive / ReactiveRedisTemplate | Do not block event loop; subscription/lifecycle |
+| Direct async commands and future composition | Lettuce async | Future completion, backpressure, timeouts, reconnect |
+| Legacy sync code using Jedis with working pooling | Keep Jedis/JedisPooled if appropriate | Version, pool leaks, failover, support |
+| Many HTTP threads, explicit sync Jedis API desired | JedisPool or JedisPooled | Borrow/return resources, maxTotal, maxWait |
+| Mostly standard cache annotations needed | Spring Cache + RedisCacheManager | TTL, key prefix, invalidation, AOP proxy |
+| Multi-slot Redis Cluster | Cluster-aware driver via Spring Data or directly | MOVED/ASK, hash slots, multi-key limits |
+| Sentinel failover | Sentinel-aware client/connection factory | Master name, ACL/TLS, failover timing |
+| Redis transaction state or blocking commands | Dedicated connection/pool per use case | Do not share stateful connections across threads |
+| Atomic data across MongoDB and Redis | Do not pick by client name; use outbox/saga/ownership | Atomicity boundaries, idempotency, reconciliation |
 
-### 22.1. Một ADR minh họa
+### 22.1. An Illustrative ADR
 
-> **Bối cảnh:** Spring Boot Order Service chạy trên Spring MVC, Redis chỉ là cache sản phẩm và order summary; MongoDB giữ dữ liệu gốc. Dịch vụ cần hàng nghìn request đồng thời, ít command đặc biệt, TTL năm phút và fallback được kiểm soát.
+> **Context:** The Spring Boot Order Service runs on Spring MVC; Redis only caches products and order summaries while MongoDB holds authoritative data. The service handles thousands of concurrent requests, few special commands, a 5-minute TTL, and bounded fallback.
 >
-> **Quyết định:** Dùng <code>spring-boot-starter-data-redis</code> với Lettuce backend theo dependency management, inject singleton <code>StringRedisTemplate</code>; key có namespace/version và serializer chuỗi/JSON rõ. Spring quản lý factory, client và shutdown. Không tạo RedisClient trong từng request.
+> **Decision:** Use <code>spring-boot-starter-data-redis</code> with the managed Lettuce backend, injecting singleton <code>StringRedisTemplate</code>; keys have namespaces/versions and explicit string/JSON serializers. Spring manages the factory, client, and shutdown. Do not create a RedisClient per request.
 >
-> **Không cam kết:** Redis cache không giữ dữ liệu gốc; không có transaction giữa Redis và MongoDB; timeout của SET không chứng minh command chưa áp dụng.
+> **Non-guarantees:** Redis cache does not hold authoritative data; there are no transactions between Redis and MongoDB; a SET timeout does not prove the command was not applied.
 >
-> **Rủi ro và biện pháp:** Redis outage → fallback có giới hạn + metrics; cache stale → TTL, event invalidation từ outbox; reconnect/failover → bounded timeout, retry có phân loại; serializer drift → versioned keys và integration test.
+> **Risks & Mitigations:** Redis outage → bounded fallback + metrics; stale cache → TTL, outbox event invalidation; reconnect/failover → bounded timeouts, categorized retries; serializer drift → versioned keys and integration tests.
 >
-> **Khi xem xét lại:** Nếu phải dùng blocking commands, transaction/watch hoặc dòng xử lý reactive, đánh giá dedicated connections, Lettuce native API hoặc Jedis theo workload thực.
+> **When to Revisit:** If blocking commands, transactions/WATCH, or reactive pipelines become necessary, evaluate dedicated connections, native Lettuce APIs, or Jedis against actual workloads.
 
-Một quyết định khác dùng Jedis cũng hợp lý nếu hệ sinh thái, driver version, vận hành pool và nhu cầu đồng bộ ủng hộ nó. Bài học không nhằm tuyên bố một thư viện thắng trong mọi bối cảnh.
+An alternative decision choosing Jedis is equally valid if the ecosystem, driver version, pool operations, and synchronous requirements favor it. This lesson is not meant to declare a universal winner for every context.
 
-## 23. Checklist triển khai và vận hành
+## 23. Implementation and Operations Checklist
 
-### 23.1. Client và lifecycle
+### 23.1. Client and Lifecycle
 
-- [ ] Chọn backend và version tương thích với Redis server/JDK/Spring Boot.
-- [ ] Có một owner rõ ràng cho client/factory và connection pool.
-- [ ] Không tạo client mới theo từng HTTP request.
-- [ ] Jedis resource mượn từ pool luôn được trả bằng try-with-resources.
-- [ ] Lettuce shared connection chỉ dùng cho những thao tác phù hợp.
-- [ ] Dùng connection riêng cho transaction state, blocking command hoặc Pub/Sub khi cần.
-- [ ] Spring singleton templates/factory được container quản lý và đóng khi shutdown.
-- [ ] Không tạo thêm native client chỉ vì auto-configuration đã tạo một factory mà không nhận ra.
+- [ ] Choose a backend and version compatible with Redis server/JDK/Spring Boot.
+- [ ] Establish clear ownership for the client/factory and connection pool.
+- [ ] Never create a new client per HTTP request.
+- [ ] Jedis resources borrowed from a pool are always returned via try-with-resources.
+- [ ] Lettuce shared connections are only used for suitable operations.
+- [ ] Use dedicated connections for transaction state, blocking commands, or Pub/Sub when needed.
+- [ ] Spring singleton templates/factories are container-managed and closed on shutdown.
+- [ ] Do not instantiate extra native clients unknowingly when auto-configuration already creates a factory.
 
-### 23.2. Kết nối và hiệu năng
+### 23.2. Connectivity and Performance
 
-- [ ] TLS, ACL, host/DNS và network policy đáp ứng yêu cầu.
-- [ ] Timeout connect/command/pool và deadline HTTP không mâu thuẫn.
-- [ ] Pool max/idle/wait dựa trên số pod và workload, không dựa trên cảm giác.
-- [ ] Có bounded concurrency và fallback policy khi Redis optional.
-- [ ] Key namespace/version, serializer và TTL có contract rõ.
-- [ ] Test Redis Cluster/Sentinel nếu production thực sự sử dụng.
-- [ ] Theo dõi latency, errors, reconnect, pool wait, server memory và evictions.
+- [ ] TLS, ACLs, host/DNS, and network policies meet requirements.
+- [ ] Connect/command/pool timeouts and HTTP deadlines do not conflict.
+- [ ] Pool max/idle/wait values are based on pod count and workload, not guesswork.
+- [ ] Bounded concurrency and fallback policies exist when Redis is optional.
+- [ ] Key namespace/version, serializers, and TTLs have explicit contracts.
+- [ ] Test Redis Cluster/Sentinel if production actually uses them.
+- [ ] Monitor latency, errors, reconnects, pool wait, server memory, and evictions.
 
-### 23.3. Tính đúng đắn dữ liệu
+### 23.3. Data Correctness
 
-- [ ] Phân biệt cache miss với Redis unavailable.
-- [ ] Không dùng GET-then-SET để thực hiện counter update đồng thời.
-- [ ] Không retry INCR, LPUSH hoặc side effect khác vô điều kiện sau timeout.
-- [ ] Multi-command transaction không bị đan xen trên shared connection.
-- [ ] TTL/eviction không được coi là xác nhận dữ liệu gốc đã bị xóa.
-- [ ] Có cách đồng bộ Redis với MongoDB qua event/invalidation và đối soát khi cần.
-- [ ] Không tuyên bố exactly-once hoặc durability vượt failure model.
-- [ ] Test Redis thật, cạnh tranh đồng thời, shutdown và fault injection.
+- [ ] Distinguish cache misses from Redis unavailable.
+- [ ] Never use GET-then-SET for concurrent counter updates.
+- [ ] Never unconditionally retry INCR, LPUSH, or other side effects after timeouts.
+- [ ] Multi-command transactions are never interleaved on a shared connection.
+- [ ] TTL/eviction is not treated as proof that authoritative data was deleted.
+- [ ] Sync Redis with MongoDB via events/invalidation and reconciliation where needed.
+- [ ] Do not claim exactly-once or durability beyond the failure model.
+- [ ] Test against real Redis, concurrency, shutdown, and fault injection.
 
-## 24. Bài thực hành: xây ProductCachePort với hai backend
+## 24. Lab Exercise: Building ProductCachePort with Two Backends
 
-**Đề bài:** một Java service có MongoDB là nguồn sự thật của catalog, Redis cache sản phẩm đã serialize JSON với TTL năm phút. Viết cùng một contract ứng dụng và hai adapter để so sánh **Lettuce** và **Jedis**, sau đó tích hợp với Spring Data Redis.
+**Prompt:** A Java service has MongoDB as its catalog source of truth, and Redis caches JSON-serialized products with a 5-minute TTL. Implement a single application contract and two adapters comparing **Lettuce** and **Jedis**, then integrate with Spring Data Redis.
 
-### Phần A — Contract
+### Part A — Contract
 
 ~~~java
 import java.time.Duration;
@@ -1282,92 +1282,92 @@ public interface ProductCachePort {
 }
 ~~~
 
-Quy ước key <code>catalog:v1:product:{id}</code>, kiểm tra <code>productId</code>, không chứa PII/credentials. Phải xác định behavior khi Redis unavailable: cache optional → fallback và metric; key miss → Optional.empty.
+Key convention <code>catalog:v1:product:{id}</code>; validate <code>productId</code> and avoid PII/credentials. Define behavior when Redis is unavailable: optional cache → fallback and metrics; key miss → Optional.empty.
 
-### Phần B — Lettuce adapter
+### Part B — Lettuce Adapter
 
-1. Tạo một RedisClient, connection phù hợp theo lifecycle Spring.
-2. Dùng <code>connection.sync()</code> cho GET/SET với TTL trong demo MVC, hoặc async/reactive nếu kiến trúc cần.
-3. Không shutdown client trong repository method.
-4. Test nhiều thread cùng GET/SET trên connection thông thường.
-5. Nếu dùng transaction/watch, chuyển sang connection riêng và ghi rõ lý do.
+1. Create one RedisClient and an appropriately managed connection tied to Spring's lifecycle.
+2. Use <code>connection.sync()</code> for GET/SET with TTL in an MVC demo, or async/reactive if the architecture requires it.
+3. Never shut down the client inside a repository method.
+4. Test multiple threads performing concurrent GET/SET on a regular connection.
+5. If using transactions/WATCH, switch to a dedicated connection and document why.
 
-### Phần C — Jedis adapter
+### Part C — Jedis Adapter
 
-1. Tạo một JedisPool duy nhất và inject vào adapter.
-2. Mỗi method mượn Jedis trong try-with-resources.
-3. Đặt pool sizing và max wait có kiểm chứng, không hard-code production host.
-4. Test đồng thời nhiều request, đảm bảo active connections không tăng vĩnh viễn.
-5. Thử pool exhaustion và phân biệt timeout checkout với Redis command timeout.
+1. Create a single JedisPool and inject it into the adapter.
+2. Each method borrows a Jedis resource inside try-with-resources.
+3. Configure verified pool sizing and max wait; do not hard-code production hosts.
+4. Test concurrent requests and verify active connections do not grow permanently.
+5. Simulate pool exhaustion and distinguish checkout timeout from Redis command timeout.
 
-### Phần D — Spring Data Redis
+### Part D — Spring Data Redis
 
-1. Dùng Spring Boot starter với Lettuce mặc định hoặc client-type explicit.
-2. Inject <code>StringRedisTemplate</code> và triển khai lại ProductCachePort.
-3. Chọn JSON serializer có schema/version rõ và TTL theo use case.
-4. Nếu dùng Spring Cache, thêm <code>@EnableCaching</code>, <code>@Cacheable</code> và RedisCacheManager với TTL; test self-invocation proxy.
-5. Đưa Redis host/port, TLS/ACL, timeout ra external configuration và quản lý secrets.
+1. Use the Spring Boot starter with default Lettuce or an explicit client-type.
+2. Inject <code>StringRedisTemplate</code> and re-implement ProductCachePort.
+3. Choose a JSON serializer with an explicit schema/version and a use-case-appropriate TTL.
+4. If using Spring Cache, add <code>@EnableCaching</code>, <code>@Cacheable</code>, and RedisCacheManager with TTL; test self-invocation proxy behavior.
+5. Move Redis host/port, TLS/ACL, and timeouts into external configuration and secret management.
 
-### Phần E — Tạo lỗi có chủ đích
+### Part E — Intentional Fault Injection
 
-- Tắt Redis test trước một cache GET rồi quan sát fallback có giới hạn.
-- Làm Redis mất kết nối giữa lúc INCR và nhận response; giải thích unknown outcome.
-- Gửi nhiều request vượt Jedis pool maxTotal và đo pool wait.
-- Dùng một raw Jedis connection trên nhiều thread trong ví dụ **chỉ để nhận diện anti-pattern**, không dùng code không an toàn trong production.
-- Chạy thao tác MULTI/EXEC có state trên connection dành riêng; giải thích vì sao không dùng shared Lettuce connection đa thread.
-- Đổi serializer giữa hai adapter và kiểm tra khả năng đọc key cũ.
-- Giả lập cache miss hàng loạt, đo tải MongoDB nguồn.
-- Khởi động/dừng Spring context lặp lại trong test, kiểm tra client/pool được đóng.
+- Shut down test Redis before a cache GET and observe bounded fallback.
+- Drop the Redis connection between INCR and receiving the response; explain the unknown outcome.
+- Send concurrent requests exceeding Jedis pool maxTotal and measure pool wait.
+- Use a raw Jedis connection across multiple threads in an example **strictly to demonstrate the anti-pattern**; never ship unsafe code to production.
+- Run stateful MULTI/EXEC operations on a dedicated connection; explain why a multi-threaded shared Lettuce connection must not be used.
+- Change the serializer between two adapters and test reading older keys.
+- Simulate a massive cache miss burst and measure load on the MongoDB source.
+- Repeatedly start/stop the Spring context in tests and verify clients/pools close cleanly.
 
-### Phần F — Báo cáo kết quả
+### Part F — Result Report
 
-| Tiêu chí | Bằng chứng cần nộp |
+| Criterion | Required Evidence |
 |---|---|
-| Client selection | ADR so sánh sync/async/reactive và thread safety |
-| Lifecycle | Ai tạo, ai đóng RedisClient, connection, JedisPool |
-| Connection reuse | Số connection, latency, checkout wait |
-| Spring integration | RedisConnectionFactory, StringRedisTemplate, cấu hình backend |
+| Client selection | ADR comparing sync/async/reactive and thread safety |
+| Lifecycle | Who creates and closes RedisClient, connections, JedisPool |
+| Connection reuse | Connection count, latency, checkout wait |
+| Spring integration | RedisConnectionFactory, StringRedisTemplate, backend configuration |
 | Serialization | Key namespace, JSON round-trip, schema version |
-| TTL | Redis expiration và kiểm tra cache miss |
-| Resilience | Timeout/fallback/reconnect/unknown outcome |
-| Concurrency | GET-then-SET race so với INCR; pool thread safety |
-| Topology | Standalone/Sentinel/Cluster theo deployment |
-| Testing | Integration test Redis thật và fault injection |
+| TTL | Redis expiration and cache miss verification |
+| Resilience | Timeouts/fallback/reconnect/unknown outcomes |
+| Concurrency | GET-then-SET race vs INCR; pool thread safety |
+| Topology | Standalone/Sentinel/Cluster matching deployment |
+| Testing | Integration tests against real Redis and fault injection |
 | Multi-store consistency | MongoDB source-of-truth, invalidation/rebuild |
 
-**Tiêu chí đạt:** hệ thống có thể thay backend Lettuce/Jedis ở adapter mà không làm thay đổi contract nghiệp vụ, quản lý pool/connection đúng ownership, không rò tài nguyên sau request/shutdown, xử lý TTL/serialization an toàn và cung cấp bằng chứng đo lường thay vì chọn client theo cảm tính.
+**Passing Criteria:** The system can swap Lettuce/Jedis backends in the adapter without altering the business contract, manages pool/connection ownership properly, leaks zero resources across requests/shutdowns, handles TTL/serialization safely, and provides measurement evidence rather than picking a client on gut feeling.
 
-## 25. Câu hỏi tự đánh giá
+## 25. Self-Assessment Questions
 
-1. Lettuce và Jedis khác nhau như thế nào về phong cách đồng bộ, bất đồng bộ và reactive?
-2. Vì sao một Lettuce RedisClient thường nên tồn tại theo lifecycle ứng dụng?
-3. Một StatefulRedisConnection thông thường có thể chia sẻ giữa nhiều thread cho mọi loại command hay không?
-4. Vì sao MULTI/EXEC hoặc WATCH không phù hợp trên shared connection có nhiều thread đan xen?
-5. JedisPool khác raw Jedis connection về thread safety ở đâu?
-6. Try-with-resources trên một Jedis resource mượn từ pool có ý nghĩa gì?
-7. JedisPooled có giống việc chia sẻ một raw Jedis connection không?
-8. RedisTemplate/StringRedisTemplate có thể dùng chung giữa các request không? RedisConnection low-level thì sao?
-9. Nếu Spring Boot đã auto-configure RedisConnectionFactory, khi nào nên tự tạo factory khác?
-10. Cấu hình client-type trong Spring Boot ảnh hưởng tầng nào và không thay đổi điều gì ở Redis server?
-11. Khi nào nên chọn Lettuce reactive thay vì gọi sync() trên WebFlux event-loop?
-12. Pool wait khác command timeout và connect timeout thế nào?
-13. Pool max-active lớn có luôn làm p99 giảm không? Vì sao?
-14. Trong Redis Cluster, MOVED/ASK và hash slots ảnh hưởng client ra sao?
-15. Vì sao dùng Redis Sentinel cần master name và endpoints phù hợp?
-16. Vì sao client reconnect thành công không chứng minh command đã ghi trước đó được áp dụng đúng một lần?
-17. SET NX EX giải quyết vấn đề nào, và không chứng minh distributed lock an toàn dưới mọi failover ở đâu?
-18. GET-then-SET có thể gây lost update dù Redis command đơn lẻ là atomic không?
-19. INCR atomic có idempotent dưới retry sau timeout không?
-20. Pipelining khác MULTI/EXEC ở semantics nào?
-21. Vì sao JSON/key serializer cần đồng nhất giữa các service?
-22. TTL và eviction có nghĩa dữ liệu ở MongoDB cũng bị xóa không?
-23. Khi Redis là cache optional, tại sao không nên đếm Redis unavailable như cache miss bình thường?
-24. Spring Cache @Cacheable có tự giải quyết cache invalidation sau MongoDB commit không?
-25. Vì sao một Jedis connection được lưu trong singleton repository là anti-pattern?
-26. Những metric nào cho biết JedisPool đang bị leak?
-27. Vì sao test mock StringRedisTemplate không thể chứng minh TLS, serializer, TTL và pool lifecycle?
-28. Nếu Redis cache fail, cách fallback nào tránh gây cache stampede lên MongoDB?
-29. Khi Redis là nguồn duy nhất của dữ liệu, chính sách persistence/backup cần thay đổi thế nào?
-30. Vì sao không tồn tại “một client Redis tối ưu cho mọi kiến trúc Java”?
+1. How do Lettuce and Jedis differ in synchronous, asynchronous, and reactive styles?
+2. Why should a Lettuce RedisClient typically live for the application lifecycle?
+3. Can a regular StatefulRedisConnection be shared across multiple threads for every kind of command?
+4. Why are MULTI/EXEC or WATCH unsuitable on a shared connection with interleaving threads?
+5. How does JedisPool differ from a raw Jedis connection regarding thread safety?
+6. What does try-with-resources on a Jedis resource borrowed from a pool accomplish?
+7. Is JedisPooled the same as sharing a raw Jedis connection?
+8. Can RedisTemplate/StringRedisTemplate be shared across requests? What about a low-level RedisConnection?
+9. If Spring Boot already auto-configures a RedisConnectionFactory, when should you declare a custom factory?
+10. Which layer does Spring Boot's client-type property affect, and what does it leave unchanged on the Redis server?
+11. When should you choose Lettuce reactive instead of calling sync() on a WebFlux event loop?
+12. How does pool wait differ from command timeout and connect timeout?
+13. Does a large pool max-active always lower p99? Why or why not?
+14. In Redis Cluster, how do MOVED/ASK and hash slots affect the client?
+15. Why does using Redis Sentinel require the proper master name and endpoints?
+16. Why does a successful client reconnect not prove a previously sent write command applied exactly once?
+17. What problem does SET NX EX solve, and where does it fail to prove a safe distributed lock across all failovers?
+18. Can GET-then-SET cause lost updates even though each individual Redis command is atomic?
+19. Is atomic INCR idempotent under retries after a timeout?
+20. How does pipelining differ from MULTI/EXEC semantically?
+21. Why must JSON/key serializers match across services?
+22. Does TTL expiration or eviction mean the corresponding data in MongoDB was also deleted?
+23. When Redis is an optional cache, why should Redis unavailable not be counted as a normal cache miss?
+24. Does Spring Cache @Cacheable automatically solve cache invalidation after a MongoDB commit?
+25. Why is storing a Jedis connection in a singleton repository an anti-pattern?
+26. Which metrics indicate a JedisPool connection leak?
+27. Why can't unit tests mocking StringRedisTemplate prove TLS, serialization, TTL, and pool lifecycle?
+28. If Redis cache fails, how can fallback avoid triggering a cache stampede against MongoDB?
+29. When Redis is the sole source of data, how must persistence and backup policies change?
+30. Why is there no single “optimal Redis client for every Java architecture”?
 
-**Kết luận:** Lettuce và Jedis đều có thể là lựa chọn tốt cho Java kết nối Redis nếu được dùng **đúng mô hình concurrency và vòng đời tài nguyên**. Lettuce phù hợp khi cần sync/async/reactive trên kiến trúc Netty và có thể chia sẻ connection cho những lệnh thông thường; Jedis phù hợp với API đồng bộ và mô hình mượn–trả connection qua pool. Trong ứng dụng Spring, <code>RedisConnectionFactory</code> và <code>StringRedisTemplate</code> giúp tách code nghiệp vụ khỏi client backend, còn Spring container chịu trách nhiệm tạo và đóng tài nguyên. Quyết định cuối phải dựa trên topology, workload, timeout, serializer, TTL, failover và test thực tế, không chỉ tên thư viện. Dù chọn client nào, Redis vẫn không tự tạo giao dịch chung với MongoDB, Cassandra hay Neo4j; tính đúng đắn xuyên kho đòi hỏi hợp đồng nhất quán, idempotency và khả năng phục hồi riêng.
+**Conclusion:** Both Lettuce and Jedis can be strong choices for connecting Java to Redis when used with **the right concurrency model and resource lifecycle**. Lettuce excels when sync/async/reactive on Netty and connection sharing for standard commands are needed; Jedis fits synchronous APIs and the pool borrow-and-return model. In Spring applications, <code>RedisConnectionFactory</code> and <code>StringRedisTemplate</code> decouple business code from the client backend, while the Spring container handles creation and shutdown of resources. The final choice should rest on topology, workload, timeouts, serialization, TTL, failover, and real tests—not just library names. Regardless of the client chosen, Redis never creates cross-store transactions with MongoDB, Cassandra, or Neo4j; cross-store correctness requires explicit consistency contracts, idempotency, and dedicated recovery mechanisms.

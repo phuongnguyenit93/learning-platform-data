@@ -1,35 +1,35 @@
-# Phân biệt SQL builder lõi với thư viện MyBatis Dynamic SQL
+# Distinguishing the Core SQL Builder from the MyBatis Dynamic SQL Library
 
-`org.apache.ibatis.jdbc.SQL` và MyBatis Dynamic SQL đều giúp tạo SQL bằng Java, nhưng chúng là hai công cụ khác nhau. Builder lõi tổ chức các mệnh đề từ các mảnh chuỗi SQL; thư viện MyBatis Dynamic SQL cung cấp DSL với đối tượng bảng, cột, điều kiện và bước render SQL cùng tham số.
+`org.apache.ibatis.jdbc.SQL` and MyBatis Dynamic SQL both help generate SQL in Java, but they are two different tools. The core builder organizes clauses from SQL string fragments; the MyBatis Dynamic SQL library provides a DSL with table, column, and condition objects along with a SQL and parameter rendering step.
 
-Phân biệt đúng giúp chọn dependency, import, kiểu đối tượng trả về và cách kết nối với mapper. Cũng cần tách tên thư viện MyBatis Dynamic SQL khỏi khái niệm SQL động nói chung, chẳng hạn các thẻ `<if>` và `<foreach>` trong XML của MyBatis.
+Distinguishing them properly helps you choose dependencies, imports, return types, and how to connect with mappers. It is also necessary to separate the MyBatis Dynamic SQL library name from the general concept of dynamic SQL, such as `<if>` and `<foreach>` tags in MyBatis XML.
 
-## 1. Ba khái niệm dễ bị gọi chung là “SQL động”
+## 1. Three Concepts Often Lumped Together as "Dynamic SQL"
 
-| Khái niệm | Ví dụ | Đặc điểm |
+| Concept | Example | Characteristics |
 | --- | --- | --- |
-| Dynamic SQL trong XML hoặc script annotation | `<if>`, `<where>`, `<foreach>` | Dùng các tag để tạo SQL theo tham số |
-| SQL builder của MyBatis core | `org.apache.ibatis.jdbc.SQL` | Dùng method Java để ghép mệnh đề và các fragment chuỗi |
-| Thư viện MyBatis Dynamic SQL | `SqlBuilder`, `SqlColumn`, `RenderingStrategies` | Dùng DSL Java, metadata và mô hình câu lệnh có bước render |
+| Dynamic SQL in XML or script annotations | `<if>`, `<where>`, `<foreach>` | Uses tags to generate SQL based on parameters |
+| MyBatis core SQL builder | `org.apache.ibatis.jdbc.SQL` | Uses Java methods to assemble clauses and string fragments |
+| MyBatis Dynamic SQL library | `SqlBuilder`, `SqlColumn`, `RenderingStrategies` | Uses a Java DSL, metadata, and a statement model with a rendering step |
 
-Việc một provider dùng `if` để chọn thêm `WHERE` cũng là tạo SQL động theo nghĩa thông thường. Nó không có nghĩa dự án đang dùng thư viện có tên MyBatis Dynamic SQL.
+Using an `if` in a provider to conditionally add `WHERE` is also building dynamic SQL in the general sense. It does not mean the project is using the library named MyBatis Dynamic SQL.
 
-## 2. Dependency và import nhận diện công cụ
+## 2. Dependencies and Imports Identify the Tool
 
-| Công cụ | Maven coordinates | Import tiêu biểu |
+| Tool | Maven Coordinates | Typical Imports |
 | --- | --- | --- |
-| Builder lõi | `org.mybatis:mybatis` | `org.apache.ibatis.jdbc.SQL` |
+| Core builder | `org.mybatis:mybatis` | `org.apache.ibatis.jdbc.SQL` |
 | MyBatis Dynamic SQL | `org.mybatis.dynamic-sql:mybatis-dynamic-sql` | `org.mybatis.dynamic.sql.SqlBuilder`, `org.mybatis.dynamic.sql.SqlColumn` |
 
-Builder lõi có trong artifact MyBatis. MyBatis Dynamic SQL là một thư viện riêng trong hệ sinh thái MyBatis; khi dùng cùng mapper MyBatis, ứng dụng cần có các dependency và cấu hình tích hợp tương ứng.
+The core builder is included in the MyBatis artifact. MyBatis Dynamic SQL is a separate library in the MyBatis ecosystem; when used with MyBatis mappers, the application needs the corresponding dependencies and integration configuration.
 
-Không chỉ nhìn tên lớp ngắn trong IDE. Hai đoạn code đều có thể được gọi là “SQL builder” trong thảo luận, nhưng import `org.apache.ibatis.jdbc.SQL` khác hoàn toàn với import tĩnh từ `org.mybatis.dynamic.sql.SqlBuilder`.
+Do not look only at short class names in your IDE. Both codebases might be called "SQL builder" in conversation, yet importing `org.apache.ibatis.jdbc.SQL` is completely different from statically importing from `org.mybatis.dynamic.sql.SqlBuilder`.
 
-Các ví dụ sau thể hiện hai API Java phổ biến; dự án cần chọn phiên bản dependency tương thích với cấu hình Java và MyBatis đang dùng. Không cần thay phiên bản dependency chỉ để chạy một cách viết cú pháp khác nếu mục tiêu hiện tại chưa yêu cầu.
+The examples below demonstrate two common Java APIs; projects must select dependency versions compatible with their Java and MyBatis setup. Do not change dependency versions just to follow a different syntax style if your current goal does not call for it.
 
-## 3. SQL builder lõi: nhận fragment, trả chuỗi SQL
+## 3. Core SQL Builder: Accepts Fragments, Returns an SQL String
 
-Ví dụ provider dùng builder lõi:
+Provider example using the core builder:
 
 ```java
 package example.persistence;
@@ -52,15 +52,15 @@ public final class CoreProductSqlProvider {
 }
 ```
 
-Builder quản lý vị trí của `SELECT`, `FROM`, `WHERE`, `ORDER BY` và việc kết hợp các phần. Tuy nhiên, tên bảng, tên cột và biểu thức đều là chuỗi.
+The builder manages the placement of `SELECT`, `FROM`, `WHERE`, `ORDER BY`, and how parts are combined. However, table names, column names, and expressions are all strings.
 
-Ví dụ `sql.WHERE("dispay_name = #{name}")` vẫn có thể biên dịch vì compiler không biết `dispay_name` là một tên cột bị viết sai. Lỗi chỉ xuất hiện khi truy vấn gặp schema thật.
+For example, `sql.WHERE("dispay_name = #{name}")` still compiles because the compiler does not know `dispay_name` is a misspelled column name. The error only surfaces when the query meets the real schema.
 
-Giá trị tên sản phẩm chưa nằm trong builder. Chuỗi trả về giữ placeholder `#{name}`; MyBatis sẽ lấy giá trị từ tham số mapper để bind sau đó.
+The product name value is not inside the builder yet. The returned string retains the `#{name}` placeholder; MyBatis extracts the value from the mapper parameter to bind afterward.
 
-## 4. Kết nối builder lõi với mapper
+## 4. Connecting the Core Builder to a Mapper
 
-Đối tượng kết quả dùng chung cho cả hai cách:
+Result object shared by both approaches:
 
 ```java
 package example.model;
@@ -90,7 +90,7 @@ public class ProductView {
 }
 ```
 
-Mapper cho provider lõi:
+Mapper for the core provider:
 
 ```java
 package example.persistence;
@@ -113,26 +113,26 @@ public interface CoreProductMapper {
 }
 ```
 
-Lời gọi:
+Invocation:
 
 ```java
 List<ProductView> products = coreMapper.findByName("Bàn phím");
 ```
 
-Luồng là:
+The flow is:
 
 ```text
-Builder lõi
-    -> String có #{name}
-    -> MyBatis lấy name từ tham số mapper
-    -> PreparedStatement và result mapping
+Core builder
+    -> String with #{name}
+    -> MyBatis reads name from mapper parameter
+    -> PreparedStatement and result mapping
 ```
 
-Provider không phải nhận `name` nếu cấu trúc SQL luôn giống nhau. Khi cần thêm hoặc bỏ điều kiện, provider có thể nhận tham số phù hợp và dùng `if` Java, nhưng nó vẫn trả một chuỗi SQL.
+The provider does not have to take `name` if the SQL structure is always identical. When conditions need to be added or omitted, the provider can accept appropriate parameters and use Java `if` statements, yet it still returns an SQL string.
 
-## 5. MyBatis Dynamic SQL: mô tả bảng và cột bằng đối tượng
+## 5. MyBatis Dynamic SQL: Modeling Tables and Columns as Objects
 
-Với thư viện MyBatis Dynamic SQL, thường có một lớp hỗ trợ chứa metadata bảng và cột:
+With the MyBatis Dynamic SQL library, there is typically a support class containing table and column metadata:
 
 ```java
 package example.persistence;
@@ -161,13 +161,13 @@ public final class ProductDynamicSqlSupport {
 }
 ```
 
-Ở đây `id` không chỉ là chuỗi `"id"`; nó là một `SqlColumn<Long>` thuộc mô hình bảng `product`. `displayName` là một `SqlColumn<String>` mô tả cột `display_name`.
+Here `id` is not merely the string `"id"`; it is a `SqlColumn<Long>` belonging to the `product` table model. `displayName` is a `SqlColumn<String>` describing the `display_name` column.
 
-Metadata giúp DSL biểu diễn quan hệ giữa cột, kiểu Java và điều kiện. Nó có thể được viết thủ công hoặc được tạo bởi công cụ sinh mã đã cấu hình cho dự án.
+Metadata lets the DSL express relationships between columns, Java types, and conditions. It can be written by hand or generated by a code generator configured for the project.
 
-Metadata không tự đọc và xác nhận schema mỗi lần biên dịch. Nếu khai báo tên cột sai hoặc metadata đã cũ so với migration, lỗi vẫn có thể xuất hiện khi chạy SQL trên cơ sở dữ liệu.
+Metadata does not read and verify the schema on every compile. If a column name is mistyped or the metadata has drifted out of date with migrations, errors can still occur when executing SQL against the database.
 
-## 6. Dựng và render câu SELECT bằng DSL
+## 6. Building and Rendering a SELECT with the DSL
 
 ```java
 import static example.persistence.ProductDynamicSqlSupport.displayName;
@@ -187,19 +187,19 @@ SelectStatementProvider statement = select(id, displayName)
         .render(RenderingStrategies.MYBATIS3);
 ```
 
-Có ba mức cần phân biệt:
+Three levels must be distinguished:
 
-1. DSL mô tả lựa chọn cột, bảng, điều kiện và thứ tự.
-2. `build()` tạo mô hình câu lệnh.
-3. `render(...)` tạo đối tượng chứa SQL cùng tham số theo chiến lược đích.
+1. The DSL describes column selection, table, conditions, and ordering.
+2. `build()` constructs the statement model.
+3. `render(...)` produces an object containing SQL along with parameters according to the target strategy.
 
-Đối tượng `SelectStatementProvider` có thể cung cấp SQL và map tham số, chẳng hạn qua `getSelectStatement()` và `getParameters()`. Placeholder được render cho MyBatis thường có dạng đường dẫn vào map tham số, ví dụ `#{parameters.p1,jdbcType=VARCHAR}`; cách đặt tên cụ thể là chi tiết do renderer quản lý.
+The `SelectStatementProvider` object can supply the SQL and parameter map, for instance via `getSelectStatement()` and `getParameters()`. Placeholders rendered for MyBatis typically take the form of paths into the parameter map, such as `#{parameters.p1,jdbcType=VARCHAR}`; specific naming details are managed by the renderer.
 
-Giá trị `"Bàn phím"` được truyền vào điều kiện DSL và được quản lý trong mô hình tham số, không phải tự ghép thành một literal SQL có dấu nháy.
+The value `"Bàn phím"` is passed into the DSL condition and managed within the parameter model, rather than concatenated into a quoted SQL literal.
 
-`build()` và `render()` chưa chạy truy vấn. Bước thực thi vẫn cần mapper hoặc một cơ chế tích hợp mà thư viện hỗ trợ.
+`build()` and `render()` do not execute the query yet. Execution still requires a mapper or an integration mechanism supported by the library.
 
-## 7. Mapper sử dụng statement provider và adapter
+## 7. Mapper Using Statement Provider and Adapter
 
 ```java
 package example.persistence;
@@ -223,59 +223,59 @@ public interface DynamicProductMapper {
 }
 ```
 
-Sử dụng statement đã render:
+Using the rendered statement:
 
 ```java
 List<ProductView> products = dynamicMapper.selectMany(statement);
 ```
 
-Luồng tương ứng:
+Corresponding flow:
 
 ```text
-Metadata + DSL + giá trị
-    -> Mô hình câu lệnh
-    -> Render thành SQL và map tham số
+Metadata + DSL + values
+    -> Statement model
+    -> Rendered to SQL and parameter map
     -> SelectStatementProvider
     -> SqlProviderAdapter
     -> MyBatis / JDBC / result mapping
 ```
 
-Không thay mapper này thành `findByName(@Param("name") String name)` mà vẫn giữ nguyên adapter rồi kỳ vọng mọi thứ tự tương đương. Adapter làm việc với hình dạng đầu vào mà API MyBatis Dynamic SQL quy định.
+Do not change this mapper to `findByName(@Param("name") String name)` while keeping the adapter and expect everything to be equivalent automatically. The adapter works with the input shape specified by the MyBatis Dynamic SQL API.
 
-Cũng không tự thêm hoặc đổi `@Param` tùy ý quanh đối tượng statement provider: việc đó có thể thay đổi đường dẫn tham số mà SQL đã render sử dụng. Giữ mapper signature phù hợp với adapter và kiểu câu lệnh của thư viện.
+Nor should you arbitrarily add or change `@Param` around the statement provider object: doing so can alter the parameter paths used by the rendered SQL. Keep the mapper signature aligned with the library's adapter and statement type.
 
-## 8. Ba vai trò có chữ Provider
+## 8. Three Roles Containing the Word "Provider"
 
-| Tên | Vai trò |
+| Name | Role |
 | --- | --- |
-| `CoreProductSqlProvider` trong ví dụ | Lớp do ứng dụng viết, có method trả `String` |
-| `SelectStatementProvider` | Đối tượng của MyBatis Dynamic SQL mang SQL và tham số đã render |
-| `SqlProviderAdapter` | Lớp tích hợp của thư viện để annotation provider MyBatis sử dụng statement đó |
+| `CoreProductSqlProvider` in the example | An application-written class with methods returning `String` |
+| `SelectStatementProvider` | A MyBatis Dynamic SQL object carrying rendered SQL and parameters |
+| `SqlProviderAdapter` | The library's integration class allowing MyBatis provider annotations to consume that statement |
 
-Chúng không phải ba cách viết tên cho cùng một lớp. Trong ví dụ lõi, ứng dụng tự cung cấp method trả SQL. Trong ví dụ DSL, ứng dụng dựng statement còn adapter đảm nhiệm bước nối với cơ chế provider của MyBatis.
+These are not three ways of naming the same class. In the core example, the application itself supplies a method returning SQL. In the DSL example, the application builds the statement while the adapter handles connecting to MyBatis's provider mechanism.
 
-Phân biệt này đặc biệt hữu ích khi chẩn đoán lỗi. Một lỗi thiếu method trong `CoreProductSqlProvider` khác với lỗi truyền sai kiểu đầu vào vào mapper đang dùng `SqlProviderAdapter`.
+This distinction is especially helpful when diagnosing errors. An error about a missing method in `CoreProductSqlProvider` differs from an error passing the wrong input type into a mapper using `SqlProviderAdapter`.
 
-## 9. So sánh theo trách nhiệm
+## 9. Comparing by Responsibility
 
-| Tiêu chí | Builder lõi `SQL` | MyBatis Dynamic SQL |
+| Criterion | Core Builder `SQL` | MyBatis Dynamic SQL |
 | --- | --- | --- |
-| Nơi cung cấp | Artifact MyBatis core | Thư viện riêng |
-| Đơn vị xây truy vấn | Mảnh chuỗi SQL | Metadata cột/bảng và các thành phần DSL |
-| Kết quả xây dựng phổ biến | `String` | Mô hình câu lệnh, rồi statement provider sau render |
-| Giá trị đầu vào | Thường nằm trong tham số mapper, SQL giữ placeholder do developer viết | Điều kiện DSL thu nhận giá trị, renderer tạo tham số phù hợp |
-| Tên cột | Chuỗi do developer quản lý | Thường được gom trong `SqlColumn` và lớp hỗ trợ |
-| Kiểm tra kiểu | Ít ràng buộc giữa chuỗi biểu thức với kiểu Java | Có kiểm tra kiểu ở nhiều thao tác DSL thông qua generic |
-| Tích hợp mapper | Provider do ứng dụng viết hoặc cơ chế khai báo SQL thích hợp | Adapter và statement provider của thư viện |
-| Result mapping | Vẫn cần thiết | Vẫn cần thiết |
+| Where provided | MyBatis core artifact | Separate library |
+| Query-building unit | SQL string fragments | Column/table metadata and DSL components |
+| Typical build output | `String` | Statement model, then statement provider after rendering |
+| Input values | Usually in mapper parameters; SQL holds author-written placeholders | DSL conditions capture values; renderer generates matching parameters |
+| Column names | Strings managed by the developer | Usually grouped in `SqlColumn` and support classes |
+| Type checking | Minimal constraints between string expressions and Java types | Type checking across many DSL operations via generics |
+| Mapper integration | Application-written provider or suitable SQL declaration | Library's adapter and statement providers |
+| Result mapping | Still required | Still required |
 
-DSL có thể giúp compiler phát hiện một số cách kết hợp kiểu không hợp lệ, chẳng hạn dùng điều kiện không phù hợp với kiểu cột đã khai báo. Tuy vậy, không nên diễn giải “có kiểu” thành “mọi câu SQL đều đúng”.
+The DSL helps the compiler catch certain invalid type combinations, such as using a condition incompatible with the declared column type. However, do not interpret "typed" as "every SQL statement is valid".
 
-Schema thực tế, ràng buộc dữ liệu, ngữ nghĩa join, dialect và các fragment tùy chỉnh vẫn cần kiểm thử. Cả hai công cụ đều có thể bị sử dụng sai nếu cấu trúc SQL và hợp đồng dữ liệu không rõ.
+Actual schema, data constraints, join semantics, dialect, and custom fragments still need testing. Both tools can be misused if SQL structure and data contracts are unclear.
 
-## 10. SQL động với điều kiện tùy chọn
+## 10. Dynamic SQL with Optional Conditions
 
-Với builder lõi, một điều kiện tùy chọn thường được thể hiện bằng `if`:
+With the core builder, an optional condition is typically expressed using `if`:
 
 ```java
 if (name != null) {
@@ -283,22 +283,22 @@ if (name != null) {
 }
 ```
 
-Với MyBatis Dynamic SQL, thư viện có các điều kiện hỗ trợ xử lý sự hiện diện, chẳng hạn:
+With MyBatis Dynamic SQL, the library provides conditions that handle presence, such as:
 
 ```java
 .where(displayName,
        org.mybatis.dynamic.sql.SqlBuilder.isEqualToWhenPresent(name))
 ```
 
-Không nên thay một cú pháp sang cú pháp kia chỉ bằng cách đổi tên method. Cần xác nhận chính sách khi `name` null, khi mọi điều kiện đều bị loại và khi đầu vào là một collection rỗng.
+Do not convert one syntax to the other merely by renaming methods. Verify the policy when `name` is null, when all conditions are omitted, and when an input is an empty collection.
 
-Thư viện có các cơ chế kiểm tra bảo vệ ở những trường hợp tạo câu lệnh nhất định, bao gồm các tình huống điều kiện không render. Hành vi cụ thể phải được kiểm tra với API và cấu hình dự án đang dùng; không coi sự hiện diện của thư viện là bảo đảm mọi update/delete luôn có điều kiện mong muốn.
+The library includes protective checks in certain statement-building scenarios, including situations where conditions do not render. Specific behavior must be verified against your project's API version and configuration; do not treat the library's presence as a guarantee that every update/delete always has the intended conditions.
 
-Với cả hai công cụ, cần xác định rõ “không lọc”, “không có kết quả” và “đầu vào không hợp lệ”. Ba ý nghĩa này không được đồng nhất chỉ vì một giá trị là null hoặc một danh sách rỗng.
+With both tools, define clearly what "do not filter", "no results", and "invalid input" mean. These three meanings must not be conflated simply because a value is null or a list is empty.
 
-## 11. INSERT, UPDATE và DELETE cũng có hai mô hình API
+## 11. INSERT, UPDATE, and DELETE Also Have Two API Models
 
-Builder lõi dùng các method như:
+The core builder uses methods such as:
 
 ```java
 new org.apache.ibatis.jdbc.SQL()
@@ -307,7 +307,7 @@ new org.apache.ibatis.jdbc.SQL()
         .toString();
 ```
 
-Hoặc:
+Or:
 
 ```java
 new org.apache.ibatis.jdbc.SQL()
@@ -317,66 +317,66 @@ new org.apache.ibatis.jdbc.SQL()
         .toString();
 ```
 
-MyBatis Dynamic SQL có các DSL và statement provider riêng cho insert, update, delete, với cách ánh xạ giá trị, điều kiện và render tương ứng. Không đưa một đối tượng statement của thư viện vào một provider lõi đang kỳ vọng `Map` tham số tùy ý rồi coi chúng hoán đổi trực tiếp được.
+MyBatis Dynamic SQL has dedicated DSLs and statement providers for insert, update, and delete, with corresponding value mapping, conditions, and rendering. Do not pass a library statement object into a core provider expecting an arbitrary parameter `Map` and treat them as directly interchangeable.
 
-Khi chuyển một thao tác ghi từ công cụ này sang công cụ kia, phải kiểm tra lại generated keys nếu có, tên/đường dẫn tham số, nullability, điều kiện định danh và số dòng bị tác động. Giao dịch vẫn do ứng dụng cùng thành phần tích hợp MyBatis quản lý.
+When migrating a write operation from one tool to the other, re-verify generated keys if any, parameter names/paths, nullability, identifying conditions, and affected row counts. Transactions remain managed by the application and its MyBatis integration layer.
 
-## 12. Những gì hai công cụ đều không tự làm
+## 12. What Neither Tool Does Automatically
 
-Cả `.toString()` của builder lõi lẫn `.render(...)` của DSL đều không tự commit dữ liệu. Chúng tạo biểu diễn câu lệnh để một thành phần khác thực thi.
+Neither the core builder's `.toString()` nor the DSL's `.render(...)` commits data automatically. Both create a statement representation for another component to execute.
 
-Cả hai cũng không tự quyết định:
+Neither tool automatically decides:
 
-- Người gọi có quyền đọc hoặc sửa dữ liệu nào.
-- Giá trị null có nghĩa là bỏ qua, tìm null hay xóa nội dung.
-- Một dòng dữ liệu có đáp ứng điều kiện hợp lệ của đối tượng nghiệp vụ không.
-- Truy vấn có dùng chỉ mục hiệu quả và trả đủ ít dữ liệu không.
-- Một màn hình danh sách có cần phân trang hoặc tải quan hệ theo lô không.
+- Which data the caller is authorized to read or modify.
+- Whether null means skip, search for null, or clear content.
+- Whether a data row satisfies business validity constraints.
+- Whether the query uses indexes effectively and returns sufficiently little data.
+- Whether a list screen needs pagination or batch loading of relationships.
 
-MyBatis Dynamic SQL không thay thế `SqlSessionFactory`, mapper và result mapping chỉ vì nó cung cấp DSL. Tương tự, builder lõi không tự có metadata schema hoặc bảo đảm kiểu chỉ vì SQL được dựng bằng method Java.
+MyBatis Dynamic SQL does not replace `SqlSessionFactory`, mappers, and result mapping just because it provides a DSL. Similarly, the core builder does not gain schema metadata or type safety just because SQL is built with Java methods.
 
-## 13. Chọn công cụ theo nhu cầu thực tế
+## 13. Choosing a Tool Based on Actual Needs
 
-Builder lõi phù hợp khi dự án đã dùng MyBatis, số truy vấn dựng bằng Java còn gọn và nhóm muốn giữ kiểm soát trực tiếp các fragment SQL mà không thêm một thư viện DSL.
+The core builder fits when the project already uses MyBatis, the number of Java-built queries is modest, and the team wants direct control over SQL fragments without adding a DSL library.
 
-MyBatis Dynamic SQL đáng cân nhắc khi dự án cần mô hình bảng/cột có thể tái sử dụng, nhiều truy vấn được kết hợp bằng Java và lợi ích từ metadata cùng kiểm tra kiểu đủ lớn để bù chi phí học API và quản lý lớp hỗ trợ.
+MyBatis Dynamic SQL is worth considering when the project benefits from reusable table/column models, many queries are composed in Java, and the gains from metadata and type checking outweigh the cost of learning the API and maintaining support classes.
 
-| Nhu cầu | Hướng cân nhắc |
+| Need | Direction to Consider |
 | --- | --- |
-| Một provider nhỏ có vài điều kiện | Builder lõi thường đủ để tổ chức câu lệnh |
-| Nhiều thao tác lặp lại trên cùng metadata cột | DSL có thể giúp tập trung hóa định nghĩa |
-| SQL đặc thù đã rõ và dài | XML hoặc SQL viết trực tiếp vẫn có thể dễ đọc hơn |
-| Dự án đã có mã sinh cho MyBatis Dynamic SQL | Tiếp tục theo hợp đồng statement provider và mapper được sinh |
-| Chỉ muốn bỏ việc tự nối `AND`/dấu phẩy | Không nhất thiết cần đổi toàn bộ mô hình truy vấn |
+| A small provider with a few conditions | The core builder is usually sufficient to organize the statement |
+| Many repetitive operations over the same column metadata | A DSL can help centralize definitions |
+| Well-understood, long specialized SQL | XML or directly written SQL may still be easier to read |
+| Project already has generated code for MyBatis Dynamic SQL | Continue following the generated statement provider and mapper contract |
+| Only want to avoid manually joining `AND`/commas | Does not necessarily require changing the entire query model |
 
-Không nên thêm dependency chỉ vì tên hai công cụ gần giống nhau hoặc có quan niệm rằng DSL tự làm SQL chạy nhanh hơn. Hiệu năng chủ yếu phụ thuộc SQL cuối cùng, giá trị bind, schema và dữ liệu.
+Do not add a dependency merely because the two tool names sound similar or out of a belief that a DSL automatically makes SQL run faster. Performance primarily depends on the final SQL, bound values, schema, and data.
 
-## 14. Kiểm thử và chuyển đổi có kiểm soát
+## 14. Controlled Testing and Migration
 
-Với builder lõi, có thể kiểm tra chuỗi SQL provider trả về, sau đó gọi mapper thật để xác nhận bind và mapping.
+With the core builder, you can verify the SQL string returned by the provider, then call the real mapper to confirm binding and mapping.
 
-Với MyBatis Dynamic SQL, có thể kiểm tra SQL đã render cùng map tham số, rồi gọi mapper dùng adapter để xác nhận toàn bộ luồng.
+With MyBatis Dynamic SQL, you can verify the rendered SQL along with the parameter map, then call the adapter-backed mapper to verify the full flow.
 
-Khi chuyển đổi, nên chọn một truy vấn nhỏ và so sánh:
+When migrating, pick one small query and compare:
 
-1. Projection gồm những cột nào và dùng alias nào.
-2. Tập điều kiện, ngoặc nhóm và cách xử lý null.
-3. Thứ tự sắp xếp, giới hạn và phân trang nếu có.
-4. Giá trị bind và kiểu JDBC quan trọng.
-5. Đối tượng hoặc số dòng nhận được từ mapper thật.
+1. Which columns are projected and which aliases are used.
+2. The condition set, grouping parentheses, and null handling.
+3. Sort order, limits, and pagination if applicable.
+4. Bound values and important JDBC types.
+5. Objects or row counts received from the real mapper.
 
-Tên tham số do renderer tạo có thể khác tên placeholder cũ; đây không nhất thiết là lỗi nếu câu lệnh và dữ liệu bind vẫn tương đương. Ngược lại, SQL nhìn gần giống nhau nhưng bỏ một điều kiện bắt buộc là thay đổi hành vi cần phát hiện.
+Renderer-generated parameter names may differ from legacy placeholder names; this is not necessarily a bug if the statement and bound data remain equivalent. Conversely, nearly identical SQL that drops a mandatory condition is a behavioral change that must be caught.
 
-## 15. Các nhầm lẫn thường gặp
+## 15. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| Dùng `<if>` nghĩa là đang dùng thư viện MyBatis Dynamic SQL | Đó có thể chỉ là dynamic SQL của core/XML language driver |
-| Import `SQL` là đủ để dùng `SqlColumn` và `RenderingStrategies` | Các kiểu DSL nằm trong dependency riêng |
-| `SQL.toString()` trả cả map giá trị | Builder lõi trả chuỗi; tham số mapper được quản lý riêng |
-| Statement provider đã render là kết quả truy vấn | Nó mô tả SQL và tham số, chưa phải dữ liệu đọc từ bảng |
-| DSL có kiểu nên schema luôn đúng | Metadata vẫn có thể sai hoặc lạc hậu so với cơ sở dữ liệu |
-| Dùng DSL thì không cần result mapping | MyBatis vẫn cần ánh xạ cột về đối tượng Java |
-| Có builder là không cần quan tâm bind parameter | Các fragment tùy chỉnh vẫn phải giữ cấu trúc tách khỏi dữ liệu |
+| Using `<if>` means using the MyBatis Dynamic SQL library | That may simply be core/XML language driver dynamic SQL |
+| Importing `SQL` is enough to use `SqlColumn` and `RenderingStrategies` | DSL types belong to a separate dependency |
+| `SQL.toString()` also returns the value map | The core builder returns a string; mapper parameters are managed separately |
+| A rendered statement provider is the query result | It describes SQL and parameters, not rows read from a table |
+| Because the DSL is typed, the schema is always accurate | Metadata can still be wrong or out of date relative to the database |
+| Using the DSL removes the need for result mapping | MyBatis still needs to map columns to Java objects |
+| Having a builder removes concerns about parameter binding | Custom fragments must still keep structure separate from data |
 
-Điểm phân biệt thực hành là xem dữ liệu được tạo ra sau bước xây câu lệnh. Builder lõi cho một chuỗi SQL có các placeholder do ứng dụng quản lý. MyBatis Dynamic SQL cho một mô hình rồi render thành SQL cùng tham số theo API thư viện. Từ đó, chọn mapper, adapter và cách kiểm thử đúng với công cụ đang dùng.
+The practical distinction lies in inspecting what is produced after statement construction. The core builder yields an SQL string with application-managed placeholders. MyBatis Dynamic SQL yields a model that renders into SQL and parameters according to the library API. From there, choose the mapper, adapter, and testing approach matching the tool in use.

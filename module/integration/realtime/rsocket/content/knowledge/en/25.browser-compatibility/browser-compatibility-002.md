@@ -1,12 +1,12 @@
-# Lựa chọn thư viện phía trình duyệt và kiểm tra phiên bản tương thích
+# Choosing Browser-Side Libraries and Checking Version Compatibility
 
-JavaScript chạy trong trình duyệt có thể dùng RSocket để giao tiếp hai chiều với server, nhưng không thể mở raw TCP socket như một ứng dụng Node.js hoặc Java. Vì vậy, lựa chọn thực tế cho browser là thư viện RSocket JavaScript đi kèm WebSocket transport. Khi chọn thư viện, cần kiểm tra đồng thời API của phiên bản, khả năng đóng gói cho browser, transport server, MIME type và các giới hạn của WebSocket API.
+JavaScript running in a browser can use RSocket for bidirectional communication with a server, but it cannot open raw TCP sockets like a Node.js or Java application. Therefore, the practical choice for browsers is an RSocket JavaScript library paired with a WebSocket transport. When choosing a library, you must simultaneously check the version's API, browser bundling support, server transport, MIME types, and limitations of the WebSocket API.
 
-Điểm quan trọng là không có một ma trận phiên bản trình duyệt chính thức, đầy đủ cho từng bản phát hành `rsocket-js`. Tài liệu dự án xác nhận thư viện dành cho browser và Node.js, còn khả năng chạy trên từng browser phụ thuộc vào WebSocket API, gói JavaScript được chọn, cú pháp JavaScript mà build tạo ra và cách ứng dụng xử lý vòng đời kết nối. Vì thế, cần xác định rõ browser tối thiểu của sản phẩm và kiểm thử trên chính các phiên bản đó.
+An important point is that there is no official, comprehensive browser version matrix for every `rsocket-js` release. The project documentation confirms that the library targets browsers and Node.js, while runtime behavior on each browser depends on the WebSocket API, the chosen JavaScript packages, the JavaScript syntax produced by the build, and how the application manages connection lifecycle. Therefore, you should clearly define the product's minimum supported browsers and test on those exact versions.
 
-## 1. Kiến trúc RSocket trong trình duyệt
+## 1. RSocket Architecture in the Browser
 
-Browser cung cấp WebSocket API, còn RSocket là giao thức ứng dụng chạy bên trên transport. Client JavaScript đóng gói RSocket frame thành binary WebSocket message; server giải mã frame rồi xử lý các interaction như request-response, fire-and-forget, request-stream hoặc request-channel.
+The browser provides the WebSocket API, while RSocket is the application protocol running on top of the transport. The JavaScript client packs RSocket frames into binary WebSocket messages; the server decodes frames and processes interactions such as request-response, fire-and-forget, request-stream, or request-channel.
 
 ```text
 Browser
@@ -32,51 +32,51 @@ Browser
   @MessageMapping handlers
 ```
 
-Các thành phần có nhiệm vụ khác nhau:
+Each component has a distinct responsibility:
 
-- `rsocket-core`: quản lý setup, payload, stream ID, interaction model và protocol frame.
-- `rsocket-websocket-client`: chuyển RSocket frame qua WebSocket transport; trong browser, thư viện dùng WebSocket API có sẵn.
-- `WebSocket`: mở kết nối hai chiều qua HTTP Upgrade và chuyển binary message giữa browser và server.
-- Spring RSocket: nhận WebSocket connection, giải mã RSocket frame và chuyển request tới handler.
+- `rsocket-core`: manages setup, payloads, stream IDs, interaction models, and protocol frames.
+- `rsocket-websocket-client`: transfers RSocket frames over the WebSocket transport; in the browser, the library uses the built-in WebSocket API.
+- `WebSocket`: opens a bidirectional connection via HTTP Upgrade and transfers binary messages between browser and server.
+- Spring RSocket: accepts WebSocket connections, decodes RSocket frames, and dispatches requests to handlers.
 
-Không nhầm WebSocket với RSocket. WebSocket chỉ cung cấp transport hai chiều; route, request-response, stream, channel, metadata và flow control là chức năng của RSocket.
+Do not confuse WebSocket with RSocket. WebSocket only provides a bidirectional transport; routing, request-response, streams, channels, metadata, and flow control are RSocket features.
 
-## 2. Chọn transport đúng cho browser
+## 2. Choosing the Right Transport for the Browser
 
-RSocket JavaScript có nhiều transport, nhưng browser không có API raw TCP tùy ý. Do đó:
+RSocket JavaScript has multiple transports, but browsers lack an arbitrary raw TCP API. Therefore:
 
-| Transport package | Môi trường phù hợp | Lựa chọn cho browser |
+| Transport package | Suitable environment | Choice for browser |
 | --- | --- | --- |
-| `rsocket-websocket-client` | Browser và Node.js với WebSocket implementation | Dùng cho web app |
-| `rsocket-tcp-client` | Node.js hoặc môi trường có quyền mở TCP socket | Không dùng trong browser |
-| Transport tùy chỉnh | Môi trường có API mạng riêng | Chỉ dùng khi đã triển khai và kiểm thử adapter tương thích |
+| `rsocket-websocket-client` | Browsers and Node.js with a WebSocket implementation | Use for web apps |
+| `rsocket-tcp-client` | Node.js or environments permitted to open TCP sockets | Do not use in browsers |
+| Custom transport | Environments with dedicated network APIs | Use only when a compatible adapter is implemented and tested |
 
-Tài liệu `rsocket-js` ghi rõ `RSocketTCPClient` không được hỗ trợ trong browser và khuyến nghị `RSocketWebsocketClient` cho môi trường này. Không thể khắc phục giới hạn đó bằng cách đổi URL từ `ws://` sang `tcp://`; browser sandbox không cung cấp raw TCP API cho JavaScript trang web.
+The `rsocket-js` documentation explicitly notes that `RSocketTCPClient` is not supported in browsers and recommends `RSocketWebsocketClient` for this environment. You cannot work around that limitation by changing the URL from `ws://` to `tcp://`; the browser sandbox does not expose raw TCP APIs to web page JavaScript.
 
-Nếu ứng dụng web cần kết nối tới server RSocket Java, hãy mở endpoint WebSocket ở server và cấu hình client dùng đúng URL, ví dụ `wss://api.example.com/rsocket`.
+If a web application needs to connect to a Java RSocket server, expose a WebSocket endpoint on the server and configure the client to use the matching URL, such as `wss://api.example.com/rsocket`.
 
-## 3. Chọn dòng phiên bản rsocket-js
+## 3. Choosing an rsocket-js Version Line
 
-`rsocket-js` có hai dòng API cần phân biệt:
+`rsocket-js` has two API lines to distinguish:
 
-| Dòng | Đặc điểm | Lưu ý tương thích |
+| Line | Characteristics | Compatibility notes |
 | --- | --- | --- |
-| `0.x.x` | API Flow cũ, hướng dẫn browser hiện có dùng `RSocketClient` và `RSocketWebsocketClient` | Các ví dụ 0.x chỉ áp dụng cho các package cùng dòng API tương thích |
-| `1.0.0-alpha.x` | Bản viết lại bằng TypeScript, có thay đổi API đáng kể | Dự án đánh dấu artifact là unstable/preview và cảnh báo breaking changes |
+| `0.x.x` | Legacy Flow API; existing browser guides use `RSocketClient` and `RSocketWebsocketClient` | 0.x examples apply only to packages in the same compatible API line |
+| `1.0.0-alpha.x` | TypeScript rewrite with significant API changes | The project marks artifacts as unstable/preview and warns of breaking changes |
 
-Hướng dẫn client trên rsocket.io hiện vẫn ghi rõ áp dụng cho `0.x` và yêu cầu không dùng package `1.0.0-alpha` khi sao chép ví dụ. Bản viết lại TypeScript đã thay đổi API của các package hiện có, bổ sung các package như `rsocket-messaging`, `rsocket-composite-metadata`, `rsocket-adapter-rxjs` và loại bỏ `rsocket-flowable` khỏi nhánh mới.
+Client guides on rsocket.io currently state they apply to `0.x` and instruct not to use `1.0.0-alpha` packages when copying those examples. The TypeScript rewrite changed the API of existing packages, added packages such as `rsocket-messaging`, `rsocket-composite-metadata`, and `rsocket-adapter-rxjs`, and removed `rsocket-flowable` from the new branch.
 
-Tại thời điểm biên soạn, npm hiển thị `0.0.29-alpha.0` là tag `latest` cho `rsocket-core` và `rsocket-websocket-client`, nhưng đây vẫn là bản pre-release và đã được phát hành từ năm 2024. Nhánh TypeScript mới cũng đang ở trạng thái alpha. Từ `latest` trên npm không đồng nghĩa với một bản stable được hỗ trợ dài hạn.
+At the time of writing, npm shows `0.0.29-alpha.0` under the `latest` tag for `rsocket-core` and `rsocket-websocket-client`, yet this is still a pre-release published in 2024. The new TypeScript branch is also in alpha status. The `latest` tag on npm does not imply a stable long-term-supported release.
 
-Các package trong monorepo được phát hành độc lập. Khi chọn phiên bản:
+Packages in the monorepo are published independently. When choosing versions:
 
-1. Chọn một dòng API (`0.x` hoặc `1.0-alpha`) trước.
-2. Đọc ví dụ và changelog đúng dòng đó.
-3. Kiểm tra phiên bản của `rsocket-core`, transport và các package metadata/adapter được sử dụng.
-4. Pin phiên bản chính xác trong `package.json` và commit lockfile.
-5. Không trộn `rsocket-core` 0.x với transport hoặc adapter 1.0-alpha chỉ vì tên package giống nhau.
+1. Choose one API line (`0.x` or `1.0-alpha`) first.
+2. Read the examples and changelog for that exact line.
+3. Check the versions of `rsocket-core`, the transport, and any metadata/adapter packages used.
+4. Pin exact versions in `package.json` and commit the lockfile.
+5. Do not mix `rsocket-core` 0.x with 1.0-alpha transports or adapters just because the package names look similar.
 
-Ví dụ cài đặt theo API 0.x mà hướng dẫn browser đang sử dụng:
+Example installation for the 0.x API used in the browser guide:
 
 ```bash
 npm install --save-exact \
@@ -84,26 +84,26 @@ npm install --save-exact \
   rsocket-websocket-client@0.0.29-alpha.0
 ```
 
-Đây là ví dụ pin theo phiên bản được công bố, không phải khuyến nghị rằng bản alpha này phù hợp cho mọi ứng dụng production. Trước khi đưa vào sản phẩm, hãy đánh giá tình trạng bảo trì, issue đã biết, dependency tree, yêu cầu bảo mật và khả năng nâng cấp. Nếu chọn API TypeScript alpha, phải dùng đúng ví dụ và package set của nhánh đó thay vì sao chép code 0.x bên dưới.
+This is an example of pinning published versions, not a recommendation that this alpha release suits every production application. Before shipping to production, evaluate maintenance status, known issues, dependency tree, security requirements, and upgradeability. If you choose the TypeScript alpha API, use the examples and package set for that branch instead of copying the 0.x code below.
 
-## 4. Kiểm tra package có thể build cho browser
+## 4. Verifying That Packages Can Build for the Browser
 
-Không phải package JavaScript nào cũng được thiết kế cho browser. Một số package có thể tham chiếu Node built-in như `net`, `Buffer` hoặc module `ws`. Hãy kiểm tra entry point và dependency graph trước khi đưa vào bundle web.
+Not every JavaScript package is designed for browsers. Some packages reference Node built-ins such as `net`, `Buffer`, or the `ws` module. Inspect entry points and the dependency graph before adding them to a web bundle.
 
-Với browser client:
+For a browser client:
 
-- Chỉ thêm `rsocket-core` và `rsocket-websocket-client` nếu đó là các package cần thiết.
-- Không import `rsocket-tcp-client` vào bundle web.
-- Không thêm `ws` chỉ để tạo WebSocket trong browser; browser đã có `WebSocket` global.
-- Không polyfill Node TCP APIs để cố chạy transport TCP trong browser.
-- Kiểm tra package build có ESM/CJS entry phù hợp với bundler và target browser.
-- Kiểm tra bundle cuối không chứa shim Node không cần thiết hoặc package server-side.
+- Add only `rsocket-core` and `rsocket-websocket-client` if those are the required packages.
+- Do not import `rsocket-tcp-client` into the web bundle.
+- Do not add `ws` just to create WebSockets in the browser; browsers already have the global `WebSocket`.
+- Do not polyfill Node TCP APIs to try running the TCP transport in the browser.
+- Verify that the package build exposes ESM/CJS entry points compatible with your bundler and target browsers.
+- Inspect the final bundle to ensure it contains no unnecessary Node shims or server-side packages.
 
-Tài liệu WebSocket client của rsocket-js cho biết `wsCreator` được dùng ở môi trường non-browser để cung cấp một WebSocket implementation. Browser đã có WebSocket sẵn nên không cần tự truyền `wsCreator` trong cấu hình browser.
+The rsocket-js WebSocket client documentation notes that `wsCreator` is used in non-browser environments to supply a WebSocket implementation. Browsers already provide WebSocket natively, so you do not need to pass `wsCreator` in browser configurations.
 
-## 5. Tạo client WebSocket trong browser
+## 5. Creating a WebSocket Client in the Browser
 
-Ví dụ dưới đây dùng API 0.x theo hướng dẫn chính thức. `RSocketWebsocketClient` nhận URL endpoint; browser tự cung cấp WebSocket implementation.
+The example below uses the 0.x API per the official guide. `RSocketWebsocketClient` takes the endpoint URL; the browser provides the WebSocket implementation automatically.
 
 ```javascript
 import {
@@ -122,7 +122,7 @@ export function createBrowserRSocketClient(endpoint) {
   const client = new RSocketClient({
     serializers: {
       data: JsonSerializer,
-      // Composite metadata đã là binary buffer được encode sẵn.
+      // Composite metadata is already an encoded binary buffer.
       metadata: IdentitySerializer,
     },
     setup: {
@@ -140,7 +140,7 @@ export function createBrowserRSocketClient(endpoint) {
 }
 ```
 
-Khởi tạo kết nối từ một endpoint an toàn:
+Initializing a connection from a secure endpoint:
 
 ```javascript
 const endpoint = new URL("/rsocket", window.location.href);
@@ -150,7 +150,7 @@ const client = createBrowserRSocketClient(endpoint.toString());
 client.connect().subscribe({
   onComplete(rsocket) {
     console.log("RSocket setup completed");
-    // Lưu rsocket trong service/provider để các component dùng chung.
+    // Store rsocket in a service/provider for shared use across components.
   },
   onError(error) {
     console.error("RSocket connection failed", error);
@@ -158,15 +158,15 @@ client.connect().subscribe({
 });
 ```
 
-`connect()` của API 0.x trả về `Single<RSocket>` theo Flow API của thư viện. Ứng dụng subscribe vào `Single` để nhận RSocket sau khi setup hoàn tất và xử lý lỗi kết nối theo API Flow tương ứng. Không coi việc tạo object `RSocketClient` là kết nối đã mở; transport chỉ được mở khi gọi `connect()`.
+In the 0.x API, `connect()` returns a `Single<RSocket>` according to the library's Flow API. The application subscribes to the `Single` to receive the RSocket once setup finishes and handles connection errors according to that Flow API. Do not treat creating the `RSocketClient` object as an open connection; the transport is only opened when `connect()` is called.
 
-Ví dụ dùng `JsonSerializer` cho data và `IdentitySerializer` cho metadata. Nếu ứng dụng truyền `String` hoặc binary trực tiếp, có thể dùng identity serializer cho data và khai báo `dataMimeType` tương ứng. Metadata cũng cần được encode theo đúng MIME type; nếu dùng routing metadata chuẩn của Spring, hãy dùng `encodeCompositeMetadata` cùng `encodeRoute` như ví dụ tiếp theo thay vì tự đặt route vào data JSON.
+The example uses `JsonSerializer` for data and `IdentitySerializer` for metadata. If the application passes `String` or binary directly, you can use an identity serializer for data and declare the matching `dataMimeType`. Metadata must also be encoded according to its MIME type; when using standard Spring routing metadata, use `encodeCompositeMetadata` together with `encodeRoute` as shown next rather than placing the route inside JSON data.
 
-## 6. Gửi request tới Spring RSocket
+## 6. Sending Requests to Spring RSocket
 
-Sau khi kết nối thành công, RSocket client có các interaction API như `requestResponse`, `fireAndForget`, `requestStream` và `requestChannel`. Trong API 0.x, `requestResponse` trả về `Single`, còn `requestStream` trả về `Flowable`; subscriber cần đăng ký và yêu cầu demand để nhận phần tử.
+Once connected, the RSocket client exposes interaction APIs such as `requestResponse`, `fireAndForget`, `requestStream`, and `requestChannel`. In the 0.x API, `requestResponse` returns a `Single`, while `requestStream` returns a `Flowable`; the subscriber must subscribe and request demand to receive items.
 
-Ví dụ tạo routing metadata theo API 0.x của `rsocket-core`:
+Example creating routing metadata with the 0.x API of `rsocket-core`:
 
 ```javascript
 const routeMetadata = encodeCompositeMetadata([
@@ -188,9 +188,9 @@ rsocket.requestResponse(payload).subscribe({
 });
 ```
 
-`encodeRoute` tạo entry routing theo extension `message/x.rsocket.routing.v0`; `encodeCompositeMetadata` đóng gói entry thành composite metadata binary. `IdentitySerializer` giữ nguyên buffer đã encode. Không gửi chuỗi route thuần vào `metadata` khi server đang chờ composite metadata binary.
+`encodeRoute` creates a routing entry under the `message/x.rsocket.routing.v0` extension; `encodeCompositeMetadata` wraps the entry into binary composite metadata. `IdentitySerializer` preserves the encoded buffer as-is. Do not send a plain route string in `metadata` when the server expects binary composite metadata.
 
-Với request-stream, client cần quản lý demand:
+For request-stream, the client must manage demand:
 
 ```javascript
 const stream = rsocket.requestStream({
@@ -208,7 +208,7 @@ stream.subscribe({
   },
   onNext(reading) {
     renderReading(reading);
-    // Yêu cầu thêm khi UI đã xử lý đủ số phần tử.
+    // Request more once the UI has processed enough items.
     subscription.request(1);
   },
   onError(error) {
@@ -220,11 +220,11 @@ stream.subscribe({
 });
 ```
 
-Đây là ví dụ theo subscriber contract của `Flowable` 0.x. Trong code thật, giữ reference subscription ở đúng scope để tránh yêu cầu demand sau khi đã cancel hoặc stream kết thúc.
+This follows the `Flowable` 0.x subscriber contract. In production code, keep the subscription reference in the proper scope to avoid requesting demand after cancellation or stream completion.
 
-## 7. Cấu hình Spring Boot mở endpoint WebSocket
+## 7. Configuring Spring Boot to Expose a WebSocket Endpoint
 
-Spring Boot hỗ trợ expose RSocket qua WebSocket từ ứng dụng WebFlux. Ví dụ cấu hình:
+Spring Boot supports exposing RSocket over WebSocket from a WebFlux application. Example configuration:
 
 ```yaml
 spring:
@@ -234,11 +234,11 @@ spring:
       mapping-path: /rsocket
 ```
 
-Khi đó browser có thể kết nối tới `wss://api.example.com/rsocket` sau khi ứng dụng được triển khai sau TLS termination phù hợp.
+Then the browser can connect to `wss://api.example.com/rsocket` once the application is deployed behind proper TLS termination.
 
-Điều kiện quan trọng: việc gắn RSocket WebSocket transport vào web server được Spring Boot hỗ trợ cho ứng dụng reactive WebFlux và Reactor Netty. Nếu chạy RSocket server độc lập, cấu hình `spring.rsocket.server.port` để mở server embedded riêng và thiết lập endpoint WebSocket theo transport đó.
+Important condition: attaching the RSocket WebSocket transport to the web server is supported by Spring Boot for reactive WebFlux and Reactor Netty applications. If running a standalone RSocket server, configure `spring.rsocket.server.port` to start a separate embedded server and configure the WebSocket endpoint on that transport.
 
-Ví dụ handler phía server:
+Server-side handler example:
 
 ```java
 @Controller
@@ -256,34 +256,34 @@ public class BrowserController {
 }
 ```
 
-Client và server phải thống nhất route, data MIME type, metadata MIME type, cấu trúc payload và protocol version. WebSocket handshake thành công chỉ chứng minh transport đã được nâng cấp; RSocket `SETUP` vẫn phải được gửi và chấp nhận trước khi interaction hoạt động.
+Client and server must agree on routes, data MIME type, metadata MIME type, payload structure, and protocol version. A successful WebSocket handshake only proves the transport upgraded; RSocket `SETUP` must still be sent and accepted before interactions work.
 
-## 8. Browser compatibility: API nào cần có?
+## 8. Browser Compatibility: Which APIs Are Required?
 
-RSocket JS browser client dựa vào WebSocket API và các primitive JavaScript để xử lý binary data. WebSocket API được MDN đánh dấu Baseline/Widely available và có mặt trên các browser phổ biến trong nhiều năm. `WebSocket.binaryType` cho phép nhận binary message dưới dạng `ArrayBuffer` thay vì `Blob` và cũng được hỗ trợ rộng rãi.
+The RSocket JS browser client relies on the WebSocket API and JavaScript primitives for handling binary data. The WebSocket API is marked Baseline/Widely available on MDN and has been present across major browsers for many years. `WebSocket.binaryType` allows receiving binary messages as `ArrayBuffer` instead of `Blob` and is also widely supported.
 
-Tuy nhiên, tài liệu rsocket-js không cung cấp bảng phiên bản tối thiểu cho Chrome, Edge, Firefox, Safari hoặc browser mobile. Vì vậy bảng dưới đây là ma trận kiểm thử đề xuất cho ứng dụng, không phải cam kết hỗ trợ chính thức của thư viện:
+However, the rsocket-js documentation does not provide a minimum version table for Chrome, Edge, Firefox, Safari, or mobile browsers. Therefore, the table below is a recommended testing matrix for applications, not an official library support guarantee:
 
-| Browser / runtime | Kiểm tra chính | Lưu ý |
+| Browser / runtime | Primary checks | Notes |
 | --- | --- | --- |
-| Chrome desktop | WebSocket binary, TLS, reconnect, request-stream | Kiểm tra browser hiện hành và phiên bản thấp nhất sản phẩm hỗ trợ |
-| Edge desktop | Handshake, binary frame, proxy và enterprise policy | Kiểm tra môi trường proxy/VPN doanh nghiệp |
-| Firefox desktop | WebSocket lifecycle, binary payload, stream cancel | Kiểm tra xử lý khi tab ngủ hoặc mạng đổi |
-| Safari macOS | WSS, binary message, reconnect, page lifecycle | Kiểm tra idle timeout và sleep/wake |
-| Safari trên iOS/iPadOS | Background/foreground, chuyển Wi-Fi/mobile, reconnect | Mobile browser có thể suspend tab và timer |
-| Chrome Android | WSS, mạng di động, tab background, reconnect | Kiểm tra thiết bị thật với mạng yếu |
-| Firefox Android / Samsung Internet | WebSocket và bundle compatibility | Chạy smoke test trên browser nằm trong support policy |
-| WebView / browser nhúng | WebSocket API, TLS trust, proxy và cookie policy | Phải kiểm thử theo phiên bản WebView do ứng dụng phân phối |
+| Chrome desktop | WebSocket binary, TLS, reconnect, request-stream | Test current version and lowest product-supported version |
+| Edge desktop | Handshake, binary frames, proxy and enterprise policies | Test corporate proxy/VPN environments |
+| Firefox desktop | WebSocket lifecycle, binary payloads, stream cancel | Test handling when tabs sleep or networks change |
+| Safari macOS | WSS, binary messages, reconnect, page lifecycle | Test idle timeout and sleep/wake |
+| Safari on iOS/iPadOS | Background/foreground, Wi-Fi/mobile switch, reconnect | Mobile browsers may suspend tabs and timers |
+| Chrome Android | WSS, cellular network, background tabs, reconnect | Test on real devices with poor networks |
+| Firefox Android / Samsung Internet | WebSocket and bundle compatibility | Run smoke tests on browsers in the support policy |
+| WebView / embedded browsers | WebSocket API, TLS trust, proxy, and cookie policies | Must test against the WebView version shipped by the app |
 
-Hãy ghi rõ phiên bản tối thiểu được sản phẩm hỗ trợ trong tài liệu phát hành. Không suy ra browser minimum chỉ từ việc `WebSocket` được hỗ trợ; bundler target, syntax JavaScript, dependency và tính năng browser khác cũng có thể nâng mức tối thiểu.
+Document the product's minimum supported browser versions in release notes. Do not infer a browser minimum solely from `WebSocket` support; bundler targets, JavaScript syntax, dependencies, and other browser features can raise the minimum version.
 
-Trong source của `rsocket-core` 0.x có cảnh báo riêng rằng Internet Explorer và Microsoft Edge đời cũ có thể không ổn định với WebSocket nếu `keepAlive` lớn hơn 30 giây. Ví dụ ở trên dùng 30 giây. Nếu sản phẩm còn hỗ trợ các browser legacy này, hãy kiểm tra cảnh báo theo đúng bản package và đo lại timeout của proxy/server; không áp dụng cảnh báo Edge Legacy cho mọi phiên bản Edge Chromium hiện nay.
+In the `rsocket-core` 0.x source code, there is a specific warning that Internet Explorer and legacy Microsoft Edge may have unstable WebSockets if `keepAlive` exceeds 30 seconds. The example above uses 30 seconds. If your product still supports these legacy browsers, verify the warning in the exact package version and re-measure proxy/server timeouts; do not apply the Edge Legacy warning to modern Chromium-based Edge versions.
 
-## 9. Kiểm tra binary WebSocket và WebSocket API
+## 9. Checking Binary WebSocket and the WebSocket API
 
-Browser nhận binary WebSocket message dưới dạng `Blob` mặc định hoặc `ArrayBuffer` khi `binaryType` được đặt tương ứng. RSocket transport phải xử lý đúng binary frame. Không được chuyển frame thành text UTF-8 tùy tiện vì RSocket là giao thức binary.
+Browsers receive binary WebSocket messages as `Blob` by default or as `ArrayBuffer` when `binaryType` is configured accordingly. The RSocket transport must handle binary frames properly. Never arbitrarily convert frames to UTF-8 text because RSocket is a binary protocol.
 
-Có thể kiểm tra khả năng cơ bản trước khi tạo client:
+You can check basic capabilities before creating a client:
 
 ```javascript
 export function hasBrowserWebSocketSupport() {
@@ -293,7 +293,7 @@ export function hasBrowserWebSocketSupport() {
 }
 ```
 
-Nếu cần kiểm tra handshake ở môi trường test, có thể tạo một WebSocket thuần:
+If you need to verify the handshake in a test environment, you can create a raw WebSocket:
 
 ```javascript
 const socket = new WebSocket("wss://api.example.com/rsocket");
@@ -309,159 +309,159 @@ socket.addEventListener("error", () => {
 });
 ```
 
-Đoạn kiểm tra này chỉ xác nhận WebSocket handshake. Nó không gửi RSocket `SETUP`, không kiểm tra MIME type, route hay interaction. Muốn kiểm tra end-to-end phải dùng `RSocketClient` và chờ kết nối RSocket được thiết lập.
+This check only verifies the WebSocket handshake. It does not send RSocket `SETUP`, nor does it check MIME types, routes, or interactions. To test end-to-end, use `RSocketClient` and wait for the RSocket connection to be established.
 
-## 10. HTTPS, WSS và Content Security Policy
+## 10. HTTPS, WSS, and Content Security Policy
 
-Nếu trang web được tải bằng HTTPS, hãy dùng `wss://` cho WebSocket. Kết nối `ws://` từ trang bảo mật có thể bị browser chặn như mixed content.
+If the web page is loaded over HTTPS, use `wss://` for WebSocket. A `ws://` connection from a secure page may be blocked by the browser as mixed content.
 
-Nếu ứng dụng có Content Security Policy, directive `connect-src` phải cho phép endpoint WebSocket:
+If the application has a Content Security Policy, the `connect-src` directive must allow the WebSocket endpoint:
 
 ```http
 Content-Security-Policy: default-src 'self'; connect-src 'self' wss://api.example.com
 ```
 
-Đừng chỉ kiểm tra local development qua `ws://localhost`. Môi trường staging và production cần chứng thư TLS hợp lệ, hostname khớp, proxy cho phép HTTP Upgrade và route WebSocket được chuyển tiếp tới đúng server.
+Do not test only in local development over `ws://localhost`. Staging and production environments need valid TLS certificates, matching hostnames, proxies allowing HTTP Upgrade, and WebSocket routes forwarded to the right server.
 
-Reverse proxy/load balancer cần:
+A reverse proxy/load balancer needs to:
 
-- Hỗ trợ WebSocket Upgrade và giữ kết nối hai chiều.
-- Chuyển tiếp binary message mà không biến đổi nội dung.
-- Có idle timeout tương thích với RSocket keepalive.
-- Không buffer toàn bộ response stream theo cách làm tăng độ trễ.
-- Có giới hạn frame/message phù hợp với payload lớn.
-- Cho phép cấu hình giới hạn số kết nối và thời gian sống kết nối.
+- Support WebSocket Upgrade and keep bidirectional connections open.
+- Forward binary messages without modifying their contents.
+- Have an idle timeout compatible with RSocket keepalive.
+- Avoid buffering entire response streams in ways that add latency.
+- Have frame/message size limits appropriate for large payloads.
+- Allow configuring connection count limits and connection lifetimes.
 
-## 11. CORS, Origin và xác thực browser
+## 11. CORS, Origin, and Browser Authentication
 
-WebSocket handshake không sử dụng cơ chế CORS/preflight giống `fetch` thông thường. Browser gửi header `Origin` trong handshake; server cần kiểm tra origin theo allowlist rõ ràng. Không coi `Access-Control-Allow-Origin` là biện pháp thay thế cho kiểm tra Origin trên WebSocket handshake.
+The WebSocket handshake does not use the same CORS/preflight mechanism as ordinary `fetch`. The browser sends an `Origin` header in the handshake; the server must check the origin against an explicit allowlist. Do not treat `Access-Control-Allow-Origin` as a substitute for Origin checks on the WebSocket handshake.
 
-`Origin` giúp bảo vệ khỏi Cross-Site WebSocket Hijacking khi browser tự gửi cookie phiên, nhưng không phải authentication. Client không phải browser có thể giả mạo Origin. Server vẫn phải xác thực credential và phân quyền request.
+`Origin` helps protect against Cross-Site WebSocket Hijacking when the browser automatically sends session cookies, but it is not authentication. Non-browser clients can spoof Origin. The server must still authenticate credentials and authorize requests.
 
-Browser `WebSocket` constructor không cho phép ứng dụng tùy ý thêm HTTP header như `Authorization` vào handshake. Vì vậy với RSocket browser client, thường dùng:
+The browser `WebSocket` constructor does not allow applications to arbitrarily add HTTP headers such as `Authorization` to the handshake. Therefore, RSocket browser clients commonly use:
 
-- Cookie phiên được browser gửi tự động, kèm SameSite phù hợp và kiểm tra Origin nghiêm ngặt.
-- Authentication metadata trong RSocket `SETUP` để xác thực danh tính gắn với kết nối.
-- Authentication metadata trong request để xác thực từng interaction khi kết nối được chia sẻ.
-- Vé kết nối ngắn hạn, dùng một lần nếu cần kiểm soát trước khi chấp nhận WebSocket handshake.
+- Session cookies sent automatically by the browser, with appropriate SameSite settings and strict Origin validation.
+- Authentication metadata in RSocket `SETUP` to authenticate the identity bound to the connection.
+- Authentication metadata per request to authenticate each interaction when a connection is shared.
+- Short-lived, single-use connection tickets if verification is needed before accepting the WebSocket handshake.
 
-Lưu ý thứ tự: RSocket `SETUP` chỉ được gửi sau khi WebSocket handshake thành công. Nếu server cần xác thực trước khi nâng cấp WebSocket, phải dùng cơ chế ở tầng handshake (ví dụ cookie hoặc ticket) và vẫn xác thực RSocket theo chính sách ứng dụng. Không đặt access token dài hạn trong query string vì URL có thể xuất hiện trong log, proxy hoặc công cụ giám sát.
+Note the ordering: RSocket `SETUP` is only sent after the WebSocket handshake succeeds. If the server needs to authenticate before upgrading the WebSocket, you must use a handshake-layer mechanism (such as cookies or tickets) and still enforce RSocket authentication per application policy. Do not place long-lived access tokens in query strings because URLs can appear in logs, proxies, or monitoring tools.
 
-## 12. Backpressure và giới hạn của WebSocket trong browser
+## 12. Backpressure and Browser WebSocket Limitations
 
-RSocket hỗ trợ flow control bằng `REQUEST_N`, vì vậy request-stream và request-channel có thể điều tiết số payload logic mà subscriber muốn nhận. Tuy nhiên, WebSocket API tiêu chuẩn của browser không cung cấp backpressure cho message event. Nếu server gửi nhanh hơn khả năng xử lý JavaScript, browser có thể tích lũy message trong bộ nhớ hoặc làm event loop quá tải.
+RSocket supports flow control via `REQUEST_N`, so request-stream and request-channel can regulate how many logical payloads a subscriber wants to receive. However, the standard browser WebSocket API does not provide backpressure for message events. If the server sends faster than JavaScript can process, the browser can accumulate messages in memory or overload the event loop.
 
-Do đó, cần áp dụng cả hai lớp:
+Therefore, apply both layers:
 
-1. **RSocket demand:** chỉ yêu cầu số payload mà ứng dụng có thể xử lý; tiếp tục gọi `request(n)` sau khi tiêu thụ.
-2. **Application queue:** giới hạn queue trong UI/store/worker; khi đầy, tạm dừng demand, drop dữ liệu có thể bỏ hoặc hủy stream theo chính sách.
+1. **RSocket demand:** request only as many payloads as the application can process; call `request(n)` again after consuming them.
+2. **Application queue:** bound queues in the UI/store/worker; when full, pause demand, drop droppable data, or cancel the stream according to policy.
 
-Ví dụ dashboard chỉ cần giá trị mới nhất có thể gộp các update chưa render thành một giá trị cuối thay vì lưu vô hạn mọi mẫu. Ngược lại, ứng dụng giao dịch không được tự ý drop sự kiện; cần buffer có giới hạn và lưu bền ở server nếu client mất kết nối.
+For example, a dashboard that only needs the latest value can coalesce unrendered updates into one final value instead of storing every sample indefinitely. Conversely, a trading application must not arbitrarily drop events; it needs bounded buffers and server-side persistence if the client disconnects.
 
-RSocket flow control không làm WebSocket browser API tự có backpressure. Đây là hai tầng khác nhau và cần kiểm thử riêng.
+RSocket flow control does not magically give the browser WebSocket API backpressure. These are two separate layers and must be tested independently.
 
-## 13. Keepalive, reconnect và vòng đời trang
+## 13. Keepalive, Reconnect, and Page Lifecycle
 
-Browser có thể chuyển tab sang background, suspend JavaScript timer, chuyển mạng hoặc đóng kết nối khi thiết bị ngủ. Server/proxy cũng có thể đóng kết nối idle. Ứng dụng cần quản lý vòng đời RSocket theo trang và theo phiên người dùng.
+Browsers may move tabs to the background, suspend JavaScript timers, switch networks, or close connections when a device sleeps. Servers/proxies may also close idle connections. Applications need to manage the RSocket lifecycle alongside page and user session lifecycles.
 
-Các nguyên tắc:
+Principles:
 
-- Chọn `keepAlive` và `lifetime` phù hợp với timeout của proxy/load balancer.
-- Không dùng timer phía browser làm nguồn thời gian chính xác khi tab có thể bị throttle.
-- Xử lý `close`, `error` và lỗi terminal của RSocket; tránh tạo reconnect loop không giới hạn.
-- Dùng exponential backoff có jitter và giới hạn số lần thử liên tiếp.
-- Khi reconnect, tạo connection mới và thực hiện SETUP/authentication lại; không giả định các stream cũ tự tiếp tục.
-- Nếu cần phục hồi vị trí dữ liệu, dùng sequence/cursor hoặc durable subscription ở cấp ứng dụng.
-- Đóng connection khi người dùng logout hoặc khi trang kết thúc phiên làm việc; cân nhắc `pagehide` và lifecycle của SPA.
+- Choose `keepAlive` and `lifetime` compatible with proxy/load balancer timeouts.
+- Do not rely on browser timers as an accurate time source when tabs may be throttled.
+- Handle `close`, `error`, and RSocket terminal errors; avoid unbounded reconnect loops.
+- Use exponential backoff with jitter and cap consecutive attempts.
+- On reconnect, create a new connection and re-perform SETUP/authentication; do not assume old streams resume automatically.
+- If data position recovery is needed, use application-level sequences/cursors or durable subscriptions.
+- Close the connection on user logout or session end; consider `pagehide` and SPA lifecycle hooks.
 
-Không tạo một RSocket connection mới mỗi lần component UI render. Quản lý một connection ở tầng service/provider phù hợp, chia sẻ nó cho các component và đóng đúng lúc.
+Do not create a new RSocket connection every time a UI component renders. Manage a single connection at an appropriate service/provider layer, share it across components, and close it at the right time.
 
-## 14. Kiểm tra tương thích giữa client và server
+## 14. Verifying Compatibility Between Client and Server
 
-Hai phía phải tương thích ở nhiều lớp hơn là chỉ cùng transport:
+Both sides must be compatible across more layers than just sharing the same transport:
 
-| Lớp | Cần khớp |
+| Layer | Must match |
 | --- | --- |
-| RSocket protocol | Phiên bản protocol và các extension được sử dụng |
-| Transport | Browser WebSocket client và server WebSocket endpoint |
-| Data MIME type | JSON, CBOR, Protobuf hoặc binary theo hợp đồng |
-| Metadata MIME type | Composite metadata, routing metadata và custom metadata |
-| Route | Tên route phía client và `@MessageMapping` phía Spring |
-| Interaction | Request-response, FNF, stream hoặc channel được cả hai phía hỗ trợ |
-| Flow control | Cách yêu cầu demand, cancel và xử lý slow consumer |
-| Security | Authentication metadata, TLS, Origin policy và authorization |
-| Payload size | Giới hạn frame/payload của client, server và proxy |
+| RSocket protocol | Protocol version and extensions in use |
+| Transport | Browser WebSocket client and server WebSocket endpoint |
+| Data MIME type | JSON, CBOR, Protobuf, or binary per contract |
+| Metadata MIME type | Composite metadata, routing metadata, and custom metadata |
+| Route | Client-side route names and Spring `@MessageMapping` |
+| Interaction | Request-response, FNF, stream, or channel supported by both sides |
+| Flow control | How demand is requested, cancellation, and slow-consumer handling |
+| Security | Authentication metadata, TLS, Origin policy, and authorization |
+| Payload size | Frame/payload limits of client, server, and proxy |
 
-Bảng implementations công khai của RSocket (trang được cập nhật ngày 13-10-2024) phân biệt core protocol support, resumption, leasing và RPC. Không giả định mọi implementation hoặc mọi release đều hỗ trợ tất cả extension. Nếu ứng dụng phụ thuộc leasing, resumption hoặc một extension cụ thể, hãy xác nhận trong implementation matrix và chạy interoperability test với đúng version đã pin.
+The public RSocket implementations table (page updated 2024-10-13) distinguishes core protocol support, resumption, leasing, and RPC. Do not assume every implementation or every release supports all extensions. If an application depends on leasing, resumption, or a specific extension, verify it in the implementation matrix and run interoperability tests against the exact pinned versions.
 
-Implementation matrix hiện đánh dấu RSocket JS hỗ trợ core protocol và resumption, nhưng không đánh dấu leasing. Nếu thiết kế phụ thuộc LEASE để điều tiết số request, hãy xác minh lại matrix và source của đúng release; không suy ra hỗ trợ chỉ từ việc một implementation hỗ trợ các interaction model cơ bản.
+The implementation matrix currently marks RSocket JS as supporting core protocol and resumption, but does not mark leasing. If a design relies on LEASE to throttle request counts, verify the matrix and the source of the exact release; do not infer support merely because an implementation supports basic interaction models.
 
-## 15. Ma trận kiểm thử browser thực tế
+## 15. Practical Browser Testing Matrix
 
-Tạo một ma trận test dựa trên support policy của sản phẩm. Tối thiểu nên có:
+Build a test matrix based on the product's support policy. At minimum, include:
 
-| Nhóm test | Chrome/Edge | Firefox | Safari/iOS | Android/WebView |
+| Test group | Chrome/Edge | Firefox | Safari/iOS | Android/WebView |
 | --- | --- | --- | --- | --- |
-| WebSocket handshake qua WSS | ✓ | ✓ | ✓ | ✓ |
-| RSocket SETUP và request-response | ✓ | ✓ | ✓ | ✓ |
-| Binary payload lớn/fragmentation | ✓ | ✓ | ✓ | ✓ |
-| Request-stream và demand | ✓ | ✓ | ✓ | ✓ |
-| Request-channel nếu sử dụng | ✓ | ✓ | ✓ | ✓ |
+| WebSocket handshake over WSS | ✓ | ✓ | ✓ | ✓ |
+| RSocket SETUP and request-response | ✓ | ✓ | ✓ | ✓ |
+| Large binary payloads/fragmentation | ✓ | ✓ | ✓ | ✓ |
+| Request-stream and demand | ✓ | ✓ | ✓ | ✓ |
+| Request-channel if used | ✓ | ✓ | ✓ | ✓ |
 | Authentication metadata | ✓ | ✓ | ✓ | ✓ |
-| Reconnect sau offline/online | ✓ | ✓ | ✓ | ✓ |
+| Reconnect after offline/online | ✓ | ✓ | ✓ | ✓ |
 | Tab background/foreground | ✓ | ✓ | ✓ | ✓ |
 | Proxy/idle timeout | ✓ | ✓ | ✓ | ✓ |
-| CSP và Origin allowlist | ✓ | ✓ | ✓ | ✓ |
+| CSP and Origin allowlist | ✓ | ✓ | ✓ | ✓ |
 
-Một quy trình kiểm thử hiệu quả:
+An effective testing workflow:
 
-1. Xây dựng production bundle bằng đúng bundler và target browser.
-2. Mở trang trên từng browser/device được hỗ trợ.
-3. Xác nhận handshake WSS tới đúng path.
-4. Xác nhận RSocket SETUP thành công và kiểm tra data/metadata MIME type.
-5. Gọi request-response để xác minh route và codec.
-6. Mở request-stream, kiểm soát demand và hủy subscription.
-7. Gửi payload lớn để kiểm tra fragmentation và giới hạn message.
-8. Mô phỏng mất mạng, đổi Wi-Fi sang mobile data, sleep/wake và reconnect.
-9. Kiểm tra token hết hạn, logout, origin không hợp lệ và CSP từ chối.
-10. Quan sát memory, queue depth, số connection và tốc độ phát/nhận dưới tải.
+1. Build the production bundle with the exact bundler and browser targets.
+2. Open the page on each supported browser/device.
+3. Verify the WSS handshake to the right path.
+4. Verify RSocket SETUP succeeds and check data/metadata MIME types.
+5. Call request-response to verify routing and codecs.
+6. Open request-stream, control demand, and cancel the subscription.
+7. Send large payloads to test fragmentation and message size limits.
+8. Simulate network loss, switching from Wi-Fi to mobile data, sleep/wake, and reconnect.
+9. Test expired tokens, logout, disallowed origins, and CSP rejections.
+10. Observe memory, queue depth, connection count, and send/receive rates under load.
 
-Không chỉ chạy test trong Chrome desktop rồi kết luận tương thích mọi browser. Safari trên iOS, WebView và browser doanh nghiệp có thể có chính sách mạng, lifecycle hoặc proxy khác biệt.
+Do not run tests only on desktop Chrome and conclude compatibility across all browsers. Safari on iOS, WebViews, and enterprise browsers may have distinct network, lifecycle, or proxy behaviors.
 
-## 16. Chẩn đoán lỗi thường gặp
+## 16. Troubleshooting Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Investigation approach |
 | --- | --- | --- |
-| `WebSocket is not supported` hoặc lỗi module `net` | Bundle đã import TCP transport hoặc dependency Node-only | Loại `rsocket-tcp-client`, kiểm tra dependency graph |
-| Handshake 404 | Sai `mapping-path` hoặc reverse proxy path | So khớp URL client với Spring Boot mapping path |
-| Handshake 400/403 | Origin policy, cookie hoặc proxy từ chối | Kiểm tra request Upgrade và allowlist Origin |
-| Trang HTTPS không kết nối được | Client dùng `ws://` gây mixed content | Dùng `wss://` và chứng thư TLS hợp lệ |
-| WebSocket mở nhưng RSocket setup lỗi | MIME type, protocol version, setup metadata hoặc server transport sai | Kiểm tra SETUP frame và server log |
-| Route không tìm thấy | Metadata route chưa encode đúng composite format | Kiểm tra metadata MIME type và route encoder |
-| JSON decode lỗi | Serializer hoặc data MIME type hai phía không khớp | Kiểm tra `JsonSerializer`, codec và payload thực tế |
-| Kết nối bị đóng khi tab nền | Browser suspend hoặc proxy idle timeout | Điều chỉnh keepalive và reconnect policy |
-| UI lag hoặc tăng memory | Stream nhận nhanh hơn tốc độ xử lý; WebSocket API không có backpressure | Giảm demand, giới hạn queue và cancel khi không cần |
-| API import không tồn tại | Trộn ví dụ 0.x và package 1.0-alpha | Kiểm tra lockfile, package version và docs cùng dòng |
+| `WebSocket is not supported` or missing `net` module error | Bundle imported TCP transport or Node-only dependency | Remove `rsocket-tcp-client`, inspect dependency graph |
+| Handshake 404 | Wrong `mapping-path` or reverse proxy path | Match client URL against Spring Boot mapping path |
+| Handshake 400/403 | Origin policy, cookie, or proxy rejection | Inspect Upgrade request and Origin allowlist |
+| HTTPS page cannot connect | Client uses `ws://` causing mixed content | Use `wss://` and valid TLS certificates |
+| WebSocket opens but RSocket setup fails | Wrong MIME type, protocol version, setup metadata, or server transport | Inspect SETUP frame and server logs |
+| Route not found | Route metadata not encoded in proper composite format | Check metadata MIME type and route encoder |
+| JSON decode error | Mismatched serializer or data MIME type across sides | Check `JsonSerializer`, codec, and actual payload |
+| Connection closes in background tab | Browser suspension or proxy idle timeout | Adjust keepalive and reconnect policy |
+| UI lag or memory growth | Stream arrives faster than processing; WebSocket API lacks backpressure | Reduce demand, bound queue, and cancel when unneeded |
+| Non-existent API imports | Mixed 0.x examples and 1.0-alpha packages | Check lockfile, package versions, and matching docs |
 
-## 17. Checklist chọn thư viện và phát hành
+## 17. Library Selection and Release Checklist
 
-- [ ] Xác định browser tối thiểu và thiết bị thực tế nằm trong support policy.
-- [ ] Chọn `rsocket-websocket-client` cho browser; không dùng TCP client.
-- [ ] Chọn một dòng API `rsocket-js` và đọc đúng tài liệu của dòng đó.
-- [ ] Pin version chính xác cho `rsocket-core`, WebSocket transport và metadata/adapter packages.
-- [ ] Không trộn API 0.x Flow với API TypeScript 1.0-alpha.
-- [ ] Xác nhận bundle không kéo Node TCP modules hoặc `ws` vào browser.
-- [ ] Cấu hình Spring Boot WebSocket mapping path đúng với URL client.
-- [ ] Dùng `wss://`, cấu hình CSP `connect-src` và kiểm tra Origin allowlist.
-- [ ] Xác thực bằng cookie/ticket hoặc RSocket metadata; không dựa riêng vào Origin.
-- [ ] Thống nhất protocol, data MIME type, metadata MIME type, route và interaction model.
-- [ ] Giới hạn demand và application queue vì WebSocket browser API không có backpressure.
-- [ ] Kiểm thử reconnect, background tab, mobile network, proxy và payload lớn.
-- [ ] Đánh giá tình trạng bảo trì, dependency, security issue và khả năng nâng cấp của package trước production.
+- [ ] Identify minimum supported browsers and real devices in the support policy.
+- [ ] Choose `rsocket-websocket-client` for browsers; do not use the TCP client.
+- [ ] Choose one `rsocket-js` API line and follow documentation for that line.
+- [ ] Pin exact versions for `rsocket-core`, WebSocket transport, and metadata/adapter packages.
+- [ ] Do not mix the 0.x Flow API with the 1.0-alpha TypeScript API.
+- [ ] Verify the bundle does not pull Node TCP modules or `ws` into the browser.
+- [ ] Configure Spring Boot WebSocket mapping path to match the client URL.
+- [ ] Use `wss://`, configure CSP `connect-src`, and enforce an Origin allowlist.
+- [ ] Authenticate with cookies/tickets or RSocket metadata; do not rely solely on Origin.
+- [ ] Agree on protocol, data MIME type, metadata MIME type, routes, and interaction models.
+- [ ] Bound demand and application queues because the browser WebSocket API lacks backpressure.
+- [ ] Test reconnect, background tabs, mobile networks, proxies, and large payloads.
+- [ ] Evaluate maintenance status, dependencies, security issues, and upgrade path before production.
 
-Với browser, lựa chọn thực tế là RSocket JavaScript chạy trên WebSocket transport. Khả năng tương thích cần được đánh giá ở cả browser API, dòng phiên bản thư viện, bundler, endpoint Spring và chính sách mạng/bảo mật. Khi pin đúng package set, dùng WSS, giới hạn demand và kiểm thử trên ma trận browser thực tế, ứng dụng có thể khai thác các interaction model RSocket mà vẫn kiểm soát được khác biệt giữa desktop, mobile và WebView.
+For browsers, the practical choice is RSocket JavaScript running over the WebSocket transport. Compatibility must be evaluated across browser APIs, library version lines, bundlers, Spring endpoints, and network/security policies. When the right package set is pinned, WSS is used, demand is bounded, and tests run on a real browser matrix, applications can leverage RSocket interaction models while keeping differences across desktop, mobile, and WebView under control.
 
-## Tài liệu tham khảo
+## References
 
 - [RSocket JS — Client guide](https://rsocket.io/guides/rsocket-js/client/)
 - [RSocket JS — WebSocket client](https://rsocket.io/guides/rsocket-js/client/rsocket-websocket-client/)

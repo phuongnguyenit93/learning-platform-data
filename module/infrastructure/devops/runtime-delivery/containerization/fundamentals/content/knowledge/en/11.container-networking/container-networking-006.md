@@ -1,80 +1,80 @@
-# Phân giải tên container và network alias trong mạng hỗ trợ DNS
+# Resolving Container Names and Network Aliases in DNS-Enabled Networks
 
-Trong chương **Mạng container, DNS và công bố dịch vụ**, bài học này giải thích cách các container tìm thấy nhau bằng tên trên những network có hỗ trợ DNS của Docker. Nội dung tập trung vào tên container, tên service, network alias, phạm vi của alias và cách kiểm tra khi phân giải tên không hoạt động.
+In the **Container Networking, DNS, and Service Publishing** chapter, this lesson explains how containers locate each other by name on Docker networks that support DNS. The content focuses on container names, service names, network aliases, alias scoping, and how to troubleshoot when name resolution fails.
 
-Module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** giúp người học hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups, đồng thời phân biệt container với máy ảo. Khi triển khai nhiều dịch vụ, DNS nội bộ giúp ứng dụng kết nối với nhau bằng tên ổn định thay vì phụ thuộc vào địa chỉ IP có thể thay đổi khi container được tạo lại.
+The **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module helps learners understand how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, as well as distinguish containers from virtual machines. When deploying multiple services, internal DNS enables applications to connect using stable names rather than depending on IP addresses that can change when containers are recreated.
 
-## 1. Vì sao cần phân giải tên container?
+## 1. Why Is Container Name Resolution Needed?
 
-Một ứng dụng thường gồm nhiều thành phần, chẳng hạn API, database, cache và message broker. Các thành phần này cần giao tiếp qua mạng. Nếu cấu hình ứng dụng bằng IP của container, cấu hình có thể nhanh chóng lỗi thời vì địa chỉ IP thường được cấp động khi container kết nối vào network.
+An application often consists of multiple components, such as an API, database, cache, and message broker. These components need to communicate over the network. If an application is configured with a container's IP address, that configuration can quickly become stale because IP addresses are typically assigned dynamically when containers join a network.
 
-Ví dụ, API cần kết nối database. Nếu cấu hình trực tiếp `172.20.0.4`, khi database bị tạo lại và nhận IP khác, API vẫn cố kết nối đến địa chỉ cũ. Việc dùng tên như `database` cho phép Docker phân giải tên sang địa chỉ hiện tại trong network phù hợp.
+For example, an API needs to connect to a database. If `172.20.0.4` is configured directly, when the database is recreated and receives a different IP, the API keeps trying to connect to the old address. Using a name such as `database` allows Docker to resolve the name to the current address within the appropriate network.
 
-DNS nội bộ cung cấp các lợi ích:
+Internal DNS provides several benefits:
 
-- Dịch vụ có thể tìm nhau bằng tên dễ nhớ.
-- Container có thể được thay thế và nhận IP mới mà cấu hình ứng dụng vẫn giữ nguyên.
-- Một service có thể được gọi bằng tên service hoặc alias đã khai báo.
-- Network tạo ranh giới kết nối; chỉ các container cùng tham gia network phù hợp mới có thể sử dụng DNS nội bộ của network đó.
-- Ứng dụng có thể tách cấu hình địa chỉ dịch vụ khỏi vòng đời của từng container instance.
+- Services can locate each other using memorable names.
+- Containers can be replaced and receive new IPs while application configuration remains unchanged.
+- A service can be called by its service name or a declared alias.
+- Networks establish connectivity boundaries; only containers participating in the relevant network can use that network's internal DNS.
+- Applications decouple service address configuration from the lifecycle of individual container instances.
 
-Tên DNS là điểm truy cập logic. Nó không có nghĩa địa chỉ IP luôn cố định, cũng không thay thế cơ chế retry, health check hoặc quản lý kết nối của ứng dụng.
+A DNS name is a logical access point. It does not guarantee the IP address stays fixed, nor does it replace application retry logic, health checks, or connection management.
 
-## 2. DNS nội bộ trên Docker network
+## 2. Internal DNS on Docker Networks
 
-Docker cung cấp DNS service discovery cho các user-defined network. Trên Linux Docker Engine, các container kết nối vào user-defined bridge network có thể phân giải tên container và network alias thông qua DNS tích hợp của Docker. Các overlay network cũng hỗ trợ service discovery trong những chế độ triển khai phù hợp.
+Docker provides DNS service discovery for user-defined networks. On Linux Docker Engine, containers connected to a user-defined bridge network can resolve container names and network aliases through Docker's embedded DNS. Overlay networks also support service discovery in applicable deployment modes.
 
-Với container Linux kết nối vào user-defined network, Docker thường cấu hình resolver nội bộ tại `127.0.0.11`. Resolver này xử lý tên container, service hoặc alias trong phạm vi network và chuyển tiếp truy vấn DNS bên ngoài theo cấu hình của host.
+For Linux containers connected to a user-defined network, Docker typically configures an internal resolver at `127.0.0.11`. This resolver handles container, service, or alias names within the network scope and forwards external DNS queries according to host configuration.
 
 ```mermaid
 flowchart LR
-    API[Container API]
+    API[API container]
     DNS[Docker embedded DNS]
-    DB[Container database]
-    CACHE[Container cache]
-    EXT[DNS bên ngoài]
-    API -->|Tra cứu database| DNS
-    DNS -->|Địa chỉ trong network| DB
-    API -->|Tra cứu cache| DNS
-    DNS -->|Địa chỉ trong network| CACHE
-    API -->|Tên miền Internet| DNS
+    DB[Database container]
+    CACHE[Cache container]
+    EXT[External DNS]
+    API -->|Lookup database| DNS
+    DNS -->|Address on network| DB
+    API -->|Lookup cache| DNS
+    DNS -->|Address on network| CACHE
+    API -->|Internet domain| DNS
     DNS -->|Forward query| EXT
 ```
 
-Khi API truy vấn `database`, resolver Docker tìm endpoint phù hợp trong network mà API đang tham gia. Khi API truy vấn một tên miền bên ngoài, Docker có thể chuyển tiếp truy vấn đến DNS upstream đã cấu hình.
+When the API queries `database`, the Docker resolver finds the matching endpoint on the network the API participates in. When the API queries an external domain, Docker can forward the query to configured upstream DNS servers.
 
-### 2.1. User-defined bridge network và default bridge
+### 2.1. User-Defined Bridge Networks vs. the Default Bridge
 
-Không phải mọi Docker network đều có cùng hành vi DNS.
+Not all Docker networks share the same DNS behavior.
 
-| Loại network | Phân giải tên container |
+| Network type | Container name resolution |
 |---|---|
-| User-defined bridge | Hỗ trợ phân giải tên container và network alias giữa các container cùng network |
-| Default `bridge` | Không cung cấp cơ chế DNS tự động theo tên container như user-defined bridge; cơ chế `--link` cũ không nên dùng cho thiết kế mới |
-| User-defined overlay | Hỗ trợ service discovery giữa các workload tham gia overlay theo cấu hình Docker Swarm |
-| Host network | Container dùng network namespace của host; không có DNS service discovery riêng của bridge network |
+| User-defined bridge | Supports resolving container names and network aliases among containers on the same network |
+| Default `bridge` | Does not provide automatic container-name DNS like user-defined bridges; legacy `--link` should not be used for new designs |
+| User-defined overlay | Supports service discovery among workloads joining the overlay per Docker Swarm configuration |
+| Host network | Container uses the host's network namespace; lacks the dedicated DNS service discovery of a bridge network |
 
-Với ứng dụng mới, nên tạo user-defined network thay vì dựa vào default bridge. Network do người dùng tạo giúp quản lý phạm vi kết nối và DNS theo nhóm dịch vụ.
+For new applications, create user-defined networks rather than relying on the default bridge. User-created networks make it easier to manage connectivity boundaries and DNS by service group.
 
-## 3. Tên container và network alias
+## 3. Container Names and Network Aliases
 
-### 3.1. Tên container
+### 3.1. Container Names
 
-Khi tạo container, có thể đặt tên bằng `--name`:
+When creating a container, you can set its name with `--name`:
 
 ```bash
 docker run -d --name orders-db --network app-net postgres:16
 ```
 
-Tên `orders-db` là định danh container trong Docker Engine. Trên user-defined network `app-net`, các container khác cùng network có thể dùng tên này để phân giải địa chỉ container.
+The name `orders-db` is the container identifier in Docker Engine. On the user-defined network `app-net`, other containers on the same network can use this name to resolve the container's address.
 
-Tên container phải duy nhất trong phạm vi Docker daemon. Nếu tạo container mới với cùng tên trong khi container cũ vẫn tồn tại, Docker sẽ báo xung đột tên. Sau khi xóa container cũ, có thể tạo container mới với cùng tên.
+Container names must be unique within a Docker daemon. If you create a new container with the same name while the old container still exists, Docker reports a name conflict. After removing the old container, you can create a new container with the same name.
 
-### 3.2. Network alias
+### 3.2. Network Aliases
 
-Network alias là tên bổ sung được gắn cho một endpoint của container trên một network cụ thể. Alias giúp tách tên dịch vụ mà client sử dụng khỏi tên instance hoặc tên container.
+A network alias is an additional name attached to a container's endpoint on a specific network. Aliases decouple the service name clients use from the instance name or container name.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d \
@@ -84,9 +84,9 @@ docker run -d \
   postgres:16
 ```
 
-Container có tên `orders-db-instance-1`, nhưng trên network `app-net`, các container khác có thể tra cứu tên `database`. Alias `database` không đổi tên container trong Docker Engine; nó là một tên bổ sung dùng cho DNS trong network đã gắn alias.
+The container is named `orders-db-instance-1`, while on `app-net` other containers can look up `database`. The alias `database` does not rename the container in Docker Engine; it is an additional DNS name on the network where the alias is attached.
 
-Một container có thể có nhiều alias trên cùng network:
+A single container can have multiple aliases on the same network:
 
 ```bash
 docker run -d \
@@ -97,11 +97,11 @@ docker run -d \
   postgres:16
 ```
 
-Client trong `app-net` có thể sử dụng `database` hoặc `orders-store` để tìm endpoint đó. Alias chỉ có hiệu lực trong phạm vi network được khai báo; container ở network khác không tự động phân giải được tên này.
+Clients on `app-net` can use either `database` or `orders-store` to reach that endpoint. Aliases are valid only within the scope of the declared network; containers on other networks do not automatically resolve these names.
 
-### 3.3. Gắn alias sau khi container đã chạy
+### 3.3. Attaching Aliases After a Container Is Running
 
-Có thể kết nối một container vào network và đặt alias bằng `docker network connect`:
+You can connect a container to a network and set an alias using `docker network connect`:
 
 ```bash
 docker network connect \
@@ -110,19 +110,19 @@ docker network connect \
   orders-db-instance-1
 ```
 
-Lệnh này kết nối container vào `app-net` và đăng ký alias `database` trên network đó. Nếu container đã ở trong network, không thể thêm lại cùng một kết nối như thể đây là một thao tác cập nhật độc lập; hãy kiểm tra trạng thái bằng `docker network inspect` và điều chỉnh theo vòng đời kết nối.
+This command connects the container to `app-net` and registers the alias `database` on that network. If the container is already in the network, you cannot re-add the same connection as if it were an independent update operation; inspect the state with `docker network inspect` and adjust according to the connection lifecycle.
 
-Để bỏ kết nối khỏi network:
+To remove the connection from the network:
 
 ```bash
 docker network disconnect app-net orders-db-instance-1
 ```
 
-Khi endpoint bị ngắt khỏi network hoặc container bị xóa, bản ghi DNS tương ứng sẽ không còn được cung cấp như endpoint đang tham gia network đó. Client có thể vẫn giữ kết quả cũ trong DNS cache hoặc connection pool trong một khoảng thời gian, nên ứng dụng cần xử lý lỗi kết nối và tra cứu lại.
+When an endpoint is disconnected from a network or the container is removed, the corresponding DNS record is no longer served as an active endpoint on that network. Clients may still hold stale results in a DNS cache or connection pool for a period, so applications must handle connection errors and re-resolve names.
 
-## 4. Phạm vi của network alias
+## 4. Scope of a Network Alias
 
-Alias gắn với một endpoint trên một network, không phải tên toàn cục của Docker host. Nếu một container tham gia hai network, nó có thể có các alias khác nhau trên từng network.
+An alias is tied to an endpoint on a specific network, not a global name across the Docker host. If a container participates in two networks, it can have different aliases on each network.
 
 ```bash
 docker network create frontend-net
@@ -138,15 +138,15 @@ docker network connect \
   backend-net api
 ```
 
-Trong ví dụ, container `api` có alias `public-api` trên `frontend-net` và alias `orders-api` trên `backend-net`. Một container chỉ tham gia `frontend-net` không thể dùng alias `orders-api` trên `backend-net` để tìm `api`.
+In this example, container `api` has alias `public-api` on `frontend-net` and alias `orders-api` on `backend-net`. A container participating only in `frontend-net` cannot use the `backend-net` alias `orders-api` to locate `api`.
 
-Việc tham gia chung network cũng là một phần của ranh giới bảo mật. Không nên kết nối tất cả container vào một network duy nhất nếu các nhóm dịch vụ cần được cô lập. Hãy tạo network theo nhu cầu giao tiếp, ví dụ frontend và backend, rồi chỉ kết nối container vào những network cần thiết.
+Sharing a network is also part of the security boundary. Do not connect all containers to a single network if service groups need isolation. Create networks based on communication needs, such as frontend and backend, and connect containers only to the networks they require.
 
-## 5. Phân giải tên trong Docker Compose
+## 5. Name Resolution in Docker Compose
 
-Docker Compose tạo network cho ứng dụng và cung cấp DNS service discovery dựa trên tên service. Các service trong cùng network có thể giao tiếp bằng tên khai báo dưới `services`.
+Docker Compose creates networks for an application and provides DNS service discovery based on service names. Services on the same network can communicate using the names declared under `services`.
 
-Ví dụ:
+Example:
 
 ```yaml
 services:
@@ -172,19 +172,19 @@ networks:
     driver: bridge
 ```
 
-Trong ví dụ:
+In this example:
 
-- Compose tạo user-defined network `backend`.
-- Service `api` và `db` cùng kết nối vào network này.
-- Tên service `db` được dùng làm tên DNS nội bộ.
-- Alias bổ sung `database` cũng trỏ đến endpoint của service `db` trong network `backend`.
-- API dùng `DB_HOST=database`, không cần biết IP của container database.
+- Compose creates the user-defined network `backend`.
+- Services `api` and `db` both connect to this network.
+- Service name `db` serves as an internal DNS name.
+- The additional alias `database` also points to the `db` service's endpoint on the `backend` network.
+- The API uses `DB_HOST=database` without needing to know the database container's IP.
 
-Trong Compose, tên service thường là lựa chọn tốt để các service gọi nhau. Không cần đặt `container_name` chỉ để có một tên DNS dễ nhớ; `container_name` có thể hạn chế khả năng scale service thành nhiều container. Nếu cần tên tương thích khác, khai báo network alias rõ ràng.
+In Compose, service names are usually the right choice for services to call each other. Avoid setting `container_name` solely to get a friendly DNS name; `container_name` can restrict scaling a service to multiple containers. When an alternative compatibility name is needed, declare network aliases explicitly.
 
-### 5.1. Alias trong nhiều network
+### 5.1. Aliases Across Multiple Networks
 
-Một service có thể tham gia nhiều network và có alias riêng theo network:
+A service can participate in multiple networks with distinct aliases per network:
 
 ```yaml
 services:
@@ -210,31 +210,31 @@ networks:
   backend:
 ```
 
-Container thuộc service `api` có alias `orders-api` trên network `frontend` và `api-internal` trên network `backend`. Service `db` chỉ tham gia `backend`; do đó các container ở `frontend` không tự động truy cập được database qua DNS hoặc network đó.
+Containers belonging to service `api` have alias `orders-api` on network `frontend` and `api-internal` on network `backend`. Service `db` joins only `backend`; therefore, containers on `frontend` cannot automatically reach the database via DNS or that network.
 
-### 5.2. Tên service ổn định khi container được tạo lại
+### 5.2. Service Names Remain Stable When Containers Are Recreated
 
-Compose có thể thay thế container khi cấu hình hoặc image thay đổi. Container mới có thể nhận IP khác, nhưng tên service vẫn giữ nguyên trong cấu hình. Client tiếp tục sử dụng tên service và DNS cung cấp địa chỉ endpoint hiện tại.
+Compose may replace containers when configuration or images change. The new container may receive a different IP, yet the service name remains unchanged in the configuration. Clients continue using the service name, and DNS returns the current endpoint address.
 
-Điều này không có nghĩa kết nối TCP đang mở sẽ tự chuyển sang container mới. Khi database hoặc API được recreate, connection cũ có thể bị reset. Ứng dụng cần reconnect, retry có backoff và xử lý trạng thái dịch vụ chưa sẵn sàng.
+This does not mean open TCP connections automatically migrate to the new container. When a database or API is recreated, old connections can be reset. Applications need reconnect logic, backoff retries, and handling for temporarily unavailable services.
 
-## 6. Thực hành: tạo network và phân giải alias
+## 6. Hands-On: Creating a Network and Resolving Aliases
 
-Bài thực hành dùng hai container đơn giản để quan sát DNS trên user-defined bridge network.
+This lab uses two simple containers to observe DNS on a user-defined bridge network.
 
-### 6.1. Tạo network
+### 6.1. Create the Network
 
 ```bash
 docker network create demo-net
 ```
 
-Kiểm tra network:
+Inspect the network:
 
 ```bash
 docker network inspect demo-net
 ```
 
-### 6.2. Chạy container có alias
+### 6.2. Run a Container with an Alias
 
 ```bash
 docker run -d \
@@ -244,11 +244,11 @@ docker run -d \
   nginx:alpine
 ```
 
-Container có tên `web-one` và alias `frontend` trên `demo-net`.
+The container has name `web-one` and alias `frontend` on `demo-net`.
 
-### 6.3. Tra cứu tên từ container khác
+### 6.3. Look Up Names from Another Container
 
-Chạy BusyBox trên cùng network và tra cứu cả tên container lẫn alias:
+Run BusyBox on the same network and look up both the container name and the alias:
 
 ```bash
 docker run --rm \
@@ -260,17 +260,17 @@ docker run --rm \
   busybox:1.36 nslookup frontend
 ```
 
-Cả hai truy vấn đều có thể trả về địa chỉ IP của endpoint `web-one` trên `demo-net`. Image BusyBox được dùng vì có công cụ `nslookup` sẵn có trong ví dụ này; các image ứng dụng tối giản khác có thể không cài công cụ DNS.
+Both queries return the IP address of `web-one`'s endpoint on `demo-net`. The BusyBox image is used because `nslookup` is built into it in this example; other minimal application images may not include DNS tools.
 
-### 6.4. Kiểm tra tên từ network khác
+### 6.4. Test Name Resolution from Another Network
 
-Tạo network thứ hai:
+Create a second network:
 
 ```bash
 docker network create isolated-net
 ```
 
-Tra cứu alias từ container chỉ tham gia network `isolated-net`:
+Look up the alias from a container participating only in `isolated-net`:
 
 ```bash
 docker run --rm \
@@ -278,22 +278,22 @@ docker run --rm \
   busybox:1.36 nslookup frontend
 ```
 
-Truy vấn này không tìm được alias `frontend` của `web-one` vì container tra cứu không tham gia `demo-net`. Đây là cách quan sát phạm vi network của DNS alias.
+This query fails to find `web-one`'s alias `frontend` because the lookup container does not participate in `demo-net`. This demonstrates the network scope of DNS aliases.
 
-### 6.5. Dọn dẹp
+### 6.5. Clean Up
 
 ```bash
 docker rm -f web-one
 docker network rm demo-net isolated-net
 ```
 
-Chỉ xóa network sau khi các container không còn kết nối vào network đó.
+Remove networks only after containers are no longer connected to them.
 
-## 7. Nhiều container dùng chung một alias
+## 7. Multiple Containers Sharing One Alias
 
-Docker cho phép nhiều endpoint trên cùng network dùng cùng một alias. Điều này có thể hữu ích khi một tên logic đại diện cho nhiều instance của cùng một thành phần.
+Docker allows multiple endpoints on the same network to share the same alias. This can be useful when one logical name represents multiple instances of the same component.
 
-Ví dụ:
+Example:
 
 ```bash
 docker run -d --name web-a \
@@ -307,24 +307,24 @@ docker run -d --name web-b \
   nginx:alpine
 ```
 
-Các container khác trên `demo-net` có thể tra cứu alias `web`. Khi alias được chia sẻ bởi nhiều endpoint, Docker không bảo đảm client luôn nhận một container cụ thể. Không nên dựa vào thứ tự trả về hoặc xem alias trùng như một cơ chế load balancing đầy đủ.
+Other containers on `demo-net` can look up the alias `web`. When an alias is shared by multiple endpoints, Docker does not guarantee clients always receive a specific container. Do not rely on return ordering or treat duplicate aliases as a full load-balancing solution.
 
-Nếu cần phân phối tải và kiểm tra sức khỏe instance, hãy sử dụng reverse proxy, load balancer hoặc nền tảng điều phối có service discovery phù hợp. Network alias chỉ cung cấp tên để tìm endpoint; nó không tự thực hiện health check, cân bằng tải theo trạng thái hay quản lý phiên.
+If load distribution and instance health checks are needed, use a reverse proxy, load balancer, or an orchestration platform with proper service discovery. A network alias only provides a name to locate endpoints; it does not perform health checks, stateful load balancing, or session management.
 
-## 8. Phân biệt DNS alias với các cơ chế khác
+## 8. Distinguishing DNS Aliases from Other Mechanisms
 
-| Cơ chế | Chức năng | Đặc điểm |
+| Mechanism | Function | Characteristics |
 |---|---|---|
-| Container name | Định danh container trong Docker và có thể dùng làm tên trên user-defined network | Gắn với vòng đời instance |
-| Network alias | Tên bổ sung của endpoint trên một network | Phạm vi theo network, có thể thay đổi theo kết nối |
-| Compose service name | Tên service được Compose cung cấp qua DNS trên network chung | Ổn định hơn tên/IP của từng container instance |
-| `extra_hosts` | Thêm ánh xạ tên–IP tĩnh vào hosts file của container | Không tự cập nhật khi IP endpoint thay đổi |
-| `ports` / publish port | Công bố cổng container ra host hoặc địa chỉ host | Không tạo DNS alias nội bộ |
-| `host.docker.internal` | Tên đặc biệt thường dùng từ container Docker Desktop để truy cập host | Không phải alias của một container khác |
+| Container name | Identifies a container in Docker and can be used as a name on a user-defined network | Tied to the instance lifecycle |
+| Network alias | Additional name for an endpoint on a network | Scoped to the network; can change with connections |
+| Compose service name | Service name provided by Compose via DNS on shared networks | More stable than individual container instance names/IPs |
+| `extra_hosts` | Adds static name-to-IP mappings to the container's hosts file | Does not update automatically when endpoint IPs change |
+| `ports` / port publishing | Exposes a container port on the host or a host address | Does not create an internal DNS alias |
+| `host.docker.internal` | Special name commonly used from Docker Desktop containers to reach the host | Not an alias for another container |
 
-### 8.1. `extra_hosts` không phải service discovery động
+### 8.1. `extra_hosts` Is Not Dynamic Service Discovery
 
-Compose hỗ trợ `extra_hosts` để thêm ánh xạ tĩnh vào hosts file:
+Compose supports `extra_hosts` to add static mappings to the hosts file:
 
 ```yaml
 services:
@@ -334,113 +334,113 @@ services:
       - "legacy-db=192.0.2.20"
 ```
 
-Đây là ánh xạ cố định theo cấu hình, không tự theo dõi IP khi container đích được tạo lại. Với dịch vụ container trên cùng user-defined network, nên dùng service name hoặc network alias thay vì hardcode IP trong `extra_hosts`.
+This is a static configuration mapping that does not track IP changes when a target container is recreated. For containerized services on the same user-defined network, use service names or network aliases instead of hardcoding IPs in `extra_hosts`.
 
-### 8.2. Publish port không cần cho giao tiếp nội bộ cùng network
+### 8.2. Port Publishing Is Unnecessary for Same-Network Internal Communication
 
-Hai container cùng network có thể giao tiếp trực tiếp qua địa chỉ và cổng mà ứng dụng lắng nghe bên trong container. Không cần publish cổng ra host chỉ để container khác truy cập.
+Two containers on the same network can communicate directly via the address and port the application listens on inside the container. You do not need to publish ports to the host just so other containers can reach the service.
 
-Ví dụ, API kết nối database qua `database:5432` trong network chung. Publish `-p 5432:5432` chỉ cần khi một client bên ngoài network, chẳng hạn công cụ trên host, cần truy cập database qua host port và chính sách triển khai cho phép.
+For instance, the API connects to the database via `database:5432` on a shared network. Publishing `-p 5432:5432` is only needed if a client outside the network, such as a tool on the host, needs to access the database through a host port and deployment policy allows it.
 
-## 9. Phạm vi DNS, cache và khả năng kết nối
+## 9. DNS Scope, Caching, and Reachability
 
-### 9.1. Tên chỉ phân giải trong network phù hợp
+### 9.1. Names Resolve Only Within Applicable Networks
 
-Container cần tham gia network có endpoint hoặc alias tương ứng. Nếu hai container không cùng network, việc biết tên của nhau không tự tạo kết nối. Cần kiểm tra cả DNS và network membership.
+A container must join the network that holds the corresponding endpoint or alias. If two containers do not share a network, knowing each other's name does not establish connectivity. Check both DNS and network membership.
 
-Một container tham gia nhiều network có thể có nhiều địa chỉ IP, mỗi địa chỉ gắn với một network. Tên được phân giải trong network của client đến endpoint phù hợp với network đó; không nên giả định mọi client luôn nhận cùng một IP.
+A container participating in multiple networks can have multiple IP addresses, one per network. Names are resolved within the client's network to the endpoint matching that network; do not assume every client always receives the same IP.
 
-### 9.2. DNS cache và IP thay đổi
+### 9.2. DNS Caching and IP Changes
 
-Ứng dụng, runtime hoặc thư viện DNS có thể cache kết quả phân giải. Khi container được recreate, DNS nội bộ có thể cập nhật endpoint nhưng client vẫn giữ IP cũ cho đến khi cache hết hạn hoặc ứng dụng tra cứu lại.
+Applications, runtimes, or DNS libraries can cache resolution results. When a container is recreated, internal DNS may update the endpoint while a client retains the old IP until the cache expires or the application re-queries.
 
-Vì vậy:
+Therefore:
 
-- Dùng tên service hoặc alias thay vì lưu IP container lâu dài.
-- Thiết kế client có khả năng reconnect khi connection bị reset.
-- Không giả định một truy vấn DNS chỉ chạy đúng một lần khi process khởi động.
-- Chọn timeout và retry có backoff để tránh tạo tải lớn khi dịch vụ chưa sẵn sàng.
-- Phân biệt lỗi DNS (không tìm được tên) với lỗi TCP (đã có IP nhưng không kết nối được cổng).
+- Use service names or aliases rather than persisting container IPs long-term.
+- Design clients to reconnect when connections reset.
+- Do not assume a DNS lookup happens only once at process startup.
+- Choose timeouts and retries with backoff to avoid overwhelming services that are not ready yet.
+- Distinguish DNS errors (name cannot be found) from TCP errors (IP resolved, but port cannot be reached).
 
-### 9.3. DNS không chứng minh dịch vụ đã sẵn sàng
+### 9.3. DNS Does Not Prove Service Readiness
 
-Tên phân giải thành công chỉ cho biết có bản ghi endpoint phù hợp. Nó không chứng minh ứng dụng đã hoàn tất khởi động, database đã chấp nhận kết nối hay health check đang thành công.
+A successful name resolution only indicates a matching endpoint record exists. It does not prove the application has finished starting, the database is accepting connections, or health checks are passing.
 
-Compose có thể dùng healthcheck và điều kiện phụ thuộc để điều phối thứ tự khởi động ở mức phù hợp, nhưng ứng dụng vẫn nên retry kết nối. Các dịch vụ có thể restart hoặc tạm thời không sẵn sàng sau khi đã khởi động.
+Compose can use healthchecks and dependency conditions to coordinate startup order as appropriate, but applications should still retry connections. Services may restart or become temporarily unavailable after initial startup.
 
-## 10. Kiểm tra cấu hình network và DNS
+## 10. Inspecting Network and DNS Configuration
 
-Các lệnh sau giúp xác định container đang tham gia network nào và alias nào được khai báo.
+The following commands help identify which networks a container participates in and which aliases are declared.
 
-Liệt kê network:
+List networks:
 
 ```bash
 docker network ls
 ```
 
-Xem chi tiết network:
+Inspect network details:
 
 ```bash
 docker network inspect app-net
 ```
 
-Xem cấu hình network của container:
+Inspect a container's network configuration:
 
 ```bash
 docker inspect orders-api \
   --format '{{json .NetworkSettings.Networks}}'
 ```
 
-Xem DNS resolver trong container nếu image có shell:
+View the DNS resolver inside a container if the image has a shell:
 
 ```bash
 docker exec orders-api cat /etc/resolv.conf
 ```
 
-Kiểm tra phân giải tên:
+Test name resolution:
 
 ```bash
 docker exec orders-api getent hosts database
 ```
 
-Nếu image không có `getent`, `nslookup`, `dig` hoặc shell, có thể chạy một container chẩn đoán tạm thời trên cùng network:
+If the image lacks `getent`, `nslookup`, `dig`, or a shell, run a temporary diagnostic container on the same network:
 
 ```bash
 docker run --rm --network app-net busybox:1.36 nslookup database
 ```
 
-Container chẩn đoán phải tham gia đúng network cần kiểm tra. Nếu chạy nó trên network khác, kết quả không phản ánh DNS của network ứng dụng.
+The diagnostic container must join the exact network being tested. Running it on a different network will not reflect the application network's DNS.
 
-## 11. Xử lý lỗi thường gặp
+## 11. Troubleshooting Common Errors
 
-| Hiện tượng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | What to check |
 |---|---|---|
-| Không phân giải được tên container | Container không cùng user-defined network hoặc dùng default bridge | Kiểm tra `docker network inspect` và network membership của hai container |
-| Tên container phân giải được nhưng alias không được | Alias chưa gắn vào network mà client đang dùng | Kiểm tra `--network-alias`, `docker network connect --alias` và network scope |
-| Alias hoạt động trên network này nhưng không hoạt động ở network khác | Alias chỉ có hiệu lực trên network được khai báo | Kết nối client vào đúng network hoặc khai báo alias trên network cần dùng |
-| Tên phân giải ra IP cũ sau khi recreate | Client hoặc thư viện DNS cache kết quả cũ | Kiểm tra DNS cache, reconnect và tra cứu lại tên |
-| DNS phân giải thành công nhưng kết nối bị từ chối | Ứng dụng chưa lắng nghe, sai port hoặc bind sai interface | Kiểm tra log, health, port lắng nghe và cấu hình ứng dụng |
-| Container gọi `localhost` nhưng không đến được service khác | `localhost` trỏ đến chính container hiện tại | Dùng service name hoặc network alias của container đích |
-| Hai endpoint cùng alias nhưng client kết nối instance không mong muốn | Alias được chia sẻ và DNS không bảo đảm endpoint cụ thể | Dùng service discovery/load balancer phù hợp hoặc alias riêng |
-| Compose service không tìm thấy nhau | Hai service không cùng network hoặc tên service/alias sai | Kiểm tra `networks` trong Compose và tên khai báo dưới `services` |
-| `extra_hosts` vẫn trỏ IP cũ | Hosts mapping là tĩnh | Chuyển sang DNS service discovery trên user-defined network |
+| Cannot resolve container name | Containers not on the same user-defined network or using default bridge | Check `docker network inspect` and network membership of both containers |
+| Container name resolves, but alias does not | Alias not attached to the network the client uses | Check `--network-alias`, `docker network connect --alias`, and network scope |
+| Alias works on one network, fails on another | Aliases are valid only on the network where declared | Connect client to the right network or declare the alias on the needed network |
+| Name resolves to old IP after recreate | Client or DNS library cached stale result | Check DNS cache, reconnect, and re-query the name |
+| DNS resolves, but connection is refused | Application not yet listening, wrong port, or bound to wrong interface | Check logs, health, listening ports, and application config |
+| Container calls `localhost` and cannot reach other service | `localhost` points to the current container itself | Use the target container's service name or network alias |
+| Two endpoints share an alias, client hits unintended instance | Shared alias and DNS does not guarantee a specific endpoint | Use appropriate service discovery/load balancer or distinct aliases |
+| Compose services cannot find each other | Two services not on the same network or wrong service/alias name | Check `networks` in Compose and names declared under `services` |
+| `extra_hosts` still points to old IP | Hosts mapping is static | Switch to DNS service discovery on a user-defined network |
 
-Khi chẩn đoán, hãy đi theo thứ tự: kiểm tra container đang chạy, xác nhận hai endpoint cùng network, kiểm tra tên/alias, thử DNS query từ đúng network, rồi mới kiểm tra cổng và trạng thái ứng dụng. Cách này giúp tách lỗi phân giải tên khỏi lỗi kết nối hoặc lỗi ứng dụng.
+When diagnosing, proceed in order: verify containers are running, confirm both endpoints share a network, check names/aliases, run a DNS query from the right network, and only then inspect ports and application state. This separates name-resolution failures from connectivity or application failures.
 
-## 12. Nguyên tắc thiết kế tên dịch vụ
+## 12. Service Naming Design Principles
 
-- Chọn tên ngắn, rõ nghĩa theo vai trò như `database`, `cache`, `orders-api`.
-- Dùng Compose service name làm tên mặc định khi các thành phần được quản lý bằng Compose.
-- Chỉ thêm network alias khi cần tên tương thích hoặc tên logic khác với tên service/container.
-- Giữ alias trong phạm vi network cần thiết; không gắn mọi alias vào mọi network.
-- Tránh phụ thuộc IP container vì IP có thể thay đổi sau recreate hoặc reconnect.
-- Không dùng `extra_hosts` cho địa chỉ động nếu có thể dùng DNS nội bộ.
-- Không xem alias là load balancer hoặc health check.
-- Thiết kế ứng dụng có retry, timeout và reconnect khi DNS hoặc endpoint thay đổi.
-- Không publish port nếu chỉ cần giao tiếp nội bộ giữa các container cùng network.
+- Choose short, clear, role-based names such as `database`, `cache`, and `orders-api`.
+- Use Compose service names as the default when components are managed by Compose.
+- Add network aliases only when compatibility names or logical names distinct from the service/container name are needed.
+- Keep aliases scoped to the necessary networks; do not attach every alias to every network.
+- Avoid depending on container IPs since IPs can change after recreation or reconnection.
+- Do not use `extra_hosts` for dynamic addresses if internal DNS can be used.
+- Do not treat aliases as load balancers or health checks.
+- Design applications with retries, timeouts, and reconnect handling when DNS or endpoints change.
+- Do not publish ports if only internal communication between containers on the same network is required.
 
-## 13. Kết luận
+## 13. Conclusion
 
-Trong user-defined network có hỗ trợ DNS, Docker cho phép các container tìm nhau bằng container name và network alias. Alias là tên bổ sung gắn với endpoint trên một network cụ thể; một container có thể có alias khác nhau trên nhiều network. Docker Compose còn cung cấp DNS service discovery bằng tên service, giúp client tiếp tục sử dụng tên ổn định khi container instance được thay thế.
+On DNS-enabled user-defined networks, Docker lets containers locate each other using container names and network aliases. An alias is an additional name attached to an endpoint on a specific network; one container can have different aliases across multiple networks. Docker Compose also provides DNS service discovery by service name, letting clients continue using stable names when container instances are replaced.
 
-Để phân giải tên hoạt động đúng, các container phải tham gia network phù hợp, alias phải được khai báo đúng phạm vi và ứng dụng cần xử lý việc IP hoặc endpoint thay đổi. DNS giúp tìm địa chỉ dịch vụ; network membership kiểm soát phạm vi kết nối; health check, retry và load balancing vẫn là những trách nhiệm riêng trong thiết kế vận hành.
+For name resolution to work properly, containers must join the appropriate networks, aliases must be declared with the right scope, and applications must handle IP or endpoint changes. DNS locates service addresses; network membership controls connectivity boundaries; health checks, retries, and load balancing remain separate responsibilities in operational design.

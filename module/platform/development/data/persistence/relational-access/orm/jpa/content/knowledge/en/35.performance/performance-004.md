@@ -1,58 +1,58 @@
-# Tránh nhân dữ liệu khi tải nhiều quan hệ tập hợp
+# Avoiding Row Multiplication When Fetching Multiple Collection Associations
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Hiệu năng
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Performance
 
-Một ứng dụng JPA có thể giảm số câu SQL từ hàng trăm xuống chỉ còn một câu bằng cách sử dụng `JOIN FETCH`. Tuy nhiên, **ít SQL hơn không đồng nghĩa ít dữ liệu truyền hơn hoặc nhanh hơn**. Khi một entity cha có nhiều quan hệ tập hợp độc lập — chẳng hạn `PurchaseOrder.lines` và `PurchaseOrder.shipments` — việc fetch join đồng thời hai tập hợp có thể tạo ra **phép nhân số hàng kết quả** (*row multiplication*, thường được gọi là *Cartesian product* giữa các collection con theo mỗi cha).
+A JPA application can cut SQL statement count from hundreds down to just one by using `JOIN FETCH`. However, **fewer SQL queries does not automatically mean less data transferred or faster execution**. When a parent entity has multiple independent collection associations—such as `PurchaseOrder.lines` and `PurchaseOrder.shipments`—fetch-joining both collections simultaneously can cause **row multiplication** (often called a *Cartesian product* across child collections per parent).
 
-Ví dụ một đơn hàng chứa **10 dòng hàng** và **8 kiện giao**, query nối cả hai tập hợp có thể tạo **80 hàng SQL** cho đúng **1 đơn hàng**, **10 dòng hàng** và **8 kiện giao**. Nếu tải 100 đơn hàng có cấu trúc tương tự, database có thể phải xử lý/truyền khoảng **8.000 hàng**, thay vì lượng dữ liệu logic chỉ gồm 100 đơn hàng + 1.000 dòng hàng + 800 kiện giao.
+For example, if an order contains **10 order lines** and **8 shipments**, a query joining both collections can produce **80 SQL rows** for just **1 order**, **10 order lines**, and **8 shipments**. If loading 100 orders of similar shape, the database may have to process/transfer roughly **8,000 rows**, whereas the logical data consists only of 100 orders + 1,000 order lines + 800 shipments.
 
-Ở Hibernate, còn một lỗi quan trọng: fetch đồng thời nhiều collection được ánh xạ theo **bag semantics** có thể gây `MultipleBagFetchException`. Dù tránh được lỗi bằng mapping kiểu Set hoặc indexed List, **phép nhân số hàng vẫn tồn tại**; việc đổi kiểu collection không tự chữa vấn đề hiệu năng.
+In Hibernate, there is also an important error: simultaneously fetching multiple collections mapped with **bag semantics** can throw `MultipleBagFetchException`. Even if the error is avoided by mapping as a `Set` or indexed `List`, **row multiplication still exists**; changing the collection type does not cure the performance problem by itself.
 
-Bài này hướng dẫn cách nhận diện, đo lường và giải quyết các vấn đề ấy trong JPA/Hibernate, đặc biệt khi kết hợp với **phân trang, DTO projection, batch fetching, subselect fetching và việc tải nhiều query trong cùng persistence context**.
+This lesson shows how to identify, measure, and solve these issues in JPA/Hibernate, especially when combined with **pagination, DTO projections, batch fetching, subselect fetching, and loading via multiple queries within the same persistence context**.
 
-Các ví dụ dựa trên Jakarta Persistence (`jakarta.persistence.*`), JPQL và một số extension của Hibernate ORM. Khi hành vi phụ thuộc Hibernate version, bài sẽ ghi rõ thay vì khẳng định đó là bảo đảm portable của JPA.
-
----
-
-## 1. Mục tiêu học tập
-
-Sau bài này, bạn có thể:
-
-1. Phân biệt **N+1 query problem** với **row multiplication khi JOIN FETCH nhiều collections**.
-2. Giải thích vì sao hai quan hệ `@OneToMany` độc lập tạo số hàng gần bằng tích số phần tử.
-3. Ước lượng số SQL rows trước khi chọn fetch plan.
-4. Phân biệt số **hàng SQL** với số **Java entity instances** và số phần tử collection.
-5. Hiểu vì sao `DISTINCT` có thể khử entity references trùng trong result list nhưng không xóa chi phí SQL JOIN.
-6. Phân biệt Hibernate `MultipleBagFetchException` với bản thân row explosion.
-7. Hiểu bag, Set, List có order column và giới hạn của từng lựa chọn.
-8. Biết tại sao không nên đổi `List` sang `Set` chỉ để “làm biến mất exception”.
-9. Sử dụng `JOIN FETCH` một collection kết hợp với secondary queries cho collection còn lại.
-10. Tận dụng first-level cache/persistence context để kết hợp những lần tải của cùng entity cha.
-11. Thiết kế phương án **lấy trang ID trước rồi tải đồ thị sau**.
-12. Giữ thứ tự phân trang đúng khi query thứ hai dùng `WHERE id IN :ids`.
-13. Tránh fetch-join collection trực tiếp với `setFirstResult`/`setMaxResults` mà không hiểu giới hạn.
-14. Hiểu cấu hình Hibernate `hibernate.query.fail_on_pagination_over_collection_fetch`.
-15. Giải thích `@BatchSize`, `hibernate.default_batch_fetch_size` và trade-off của batch fetching.
-16. Hiểu Hibernate `@Fetch(FetchMode.SUBSELECT)` và giới hạn memory/session scope.
-17. Phân biệt `@EntityGraph` và `JOIN FETCH` về mục tiêu fetch plan so với số SQL rows.
-18. Sử dụng DTO projections và nhiều truy vấn phẳng để tránh nhân dữ liệu.
-19. Tránh N+1 khi dựng response DTO chứa nhiều collection.
-20. Dùng `EXISTS` để lọc parent theo child mà không làm nở parent rows không cần thiết.
-21. Hiểu tác động của `@ManyToOne`, các quan hệ đơn trị và chuỗi quan hệ lồng nhau.
-22. Đo số SQL statements, số rows, bytes transferred, entity loads và latency thay vì chỉ đo thời gian.
-23. Viết integration test có fixture kiểm tra số child records sau khi tải.
-24. Nhận diện rủi ro do dirty collection, duplicate objects và `equals/hashCode` khi dùng `Set`.
-25. Thiết kế fetch plan phù hợp với endpoint list, endpoint detail, report và export.
-26. Nhận biết khi nào dùng aggregate queries, pagination hoặc mô hình đọc chuyên dụng thay vì tải cả object graph.
-27. Đánh giá mức độ nhất quán giữa nhiều queries trong một transaction.
-28. Phân biệt entity graph loading với nhu cầu lấy toàn bộ dữ liệu thật sự của API.
+Examples are based on Jakarta Persistence (`jakarta.persistence.*`), JPQL, and selected Hibernate ORM extensions. Whenever behavior depends on Hibernate version, the lesson explicitly states so rather than claiming it as a portable JPA guarantee.
 
 ---
 
-## 2. Mô hình ví dụ: một đơn hàng, hai tập hợp độc lập
+## 1. Learning Objectives
 
-Giả sử domain:
+After this lesson, you will be able to:
+
+1. Distinguish the **N+1 query problem** from **row multiplication when `JOIN FETCH`ing multiple collections**.
+2. Explain why two independent `@OneToMany` relationships produce roughly the product of their element counts in rows.
+3. Estimate SQL row counts before choosing a fetch plan.
+4. Distinguish **SQL rows** from **Java entity instances** and collection elements.
+5. Understand why `DISTINCT` can deduplicate entity references in the result list yet does not eliminate SQL `JOIN` cost.
+6. Distinguish Hibernate's `MultipleBagFetchException` from row explosion itself.
+7. Understand bags, `Set`s, `List`s with order columns, and the limits of each choice.
+8. Know why you should not change `List` to `Set` merely to "make the exception go away".
+9. Use `JOIN FETCH` on one collection paired with secondary queries for the remaining collection.
+10. Leverage the first-level cache / persistence context to merge multiple loads of the same parent entity.
+11. Design an approach that **pages IDs first and loads the graph afterward**.
+12. Preserve accurate pagination order when the second query uses `WHERE id IN :ids`.
+13. Avoid fetch-joining a collection directly with `setFirstResult`/`setMaxResults` without understanding its limitations.
+14. Understand Hibernate's `hibernate.query.fail_on_pagination_over_collection_fetch` setting.
+15. Explain `@BatchSize`, `hibernate.default_batch_fetch_size`, and batch-fetching trade-offs.
+16. Understand Hibernate's `@Fetch(FetchMode.SUBSELECT)` and its memory/session scope limits.
+17. Distinguish `@EntityGraph` from `JOIN FETCH` regarding fetch-plan intent vs. SQL row count.
+18. Use DTO projections and multiple flat queries to avoid data multiplication.
+19. Avoid N+1 when assembling a response DTO containing multiple collections.
+20. Use `EXISTS` to filter parents by children without unnecessarily expanding parent rows.
+21. Understand the impact of `@ManyToOne`, single-valued relationships, and nested relationship chains.
+22. Measure SQL statement count, row count, bytes transferred, entity loads, and latency rather than timing alone.
+23. Write integration tests with fixtures that verify child record counts after loading.
+24. Spot risks from dirty collections, duplicate objects, and `equals`/`hashCode` when using `Set`.
+25. Design fetch plans matching list endpoints, detail endpoints, reports, and exports.
+26. Recognize when to use aggregate queries, pagination, or dedicated read models instead of loading full object graphs.
+27. Evaluate consistency across multiple queries within a transaction.
+28. Distinguish entity graph loading from the actual full data needs of an API.
+
+---
+
+## 2. Example Model: One Order, Two Independent Collections
+
+Suppose a domain:
 
 ```text
                   PurchaseOrder
@@ -65,17 +65,17 @@ Giả sử domain:
               quantity      carrier
 ```
 
-Quan hệ:
+Relationships:
 
-- Một `PurchaseOrder` có nhiều `OrderLine`.
-- Một `PurchaseOrder` có nhiều `Shipment`.
-- Mỗi `OrderLine` thuộc đúng một `PurchaseOrder`.
-- Mỗi `Shipment` thuộc đúng một `PurchaseOrder`.
-- `OrderLine` và `Shipment` **không có tương ứng một-một theo vị trí**. Ví dụ line #1 không gắn độc quyền với shipment #1.
+- A `PurchaseOrder` has many `OrderLine`s.
+- A `PurchaseOrder` has many `Shipment`s.
+- Each `OrderLine` belongs to exactly one `PurchaseOrder`.
+- Each `Shipment` belongs to exactly one `PurchaseOrder`.
+- `OrderLine` and `Shipment` **have no positional one-to-one correspondence**. For example, line #1 is not exclusively tied to shipment #1.
 
-Điều cuối là trọng tâm. Hai tập hợp này là **hai chiều độc lập**, nên một JOIN trên cả hai buộc SQL tạo từng kết hợp `(line, shipment)` cho mỗi order.
+The last point is central. These two collections are **two independent dimensions**, so joining across both forces SQL to emit every `(line, shipment)` combination per order.
 
-### 2.1. Một bộ dữ liệu nhỏ
+### 2.1. A Small Dataset
 
 ```text
 PurchaseOrder #42: PO-2026-042
@@ -92,15 +92,15 @@ Shipment:
   S4: VNPOST, tracking=VN-004
 ```
 
-Dữ liệu nghiệp vụ có **1 Order + 3 Lines + 4 Shipments = 8 đối tượng logic**.
+The business data comprises **1 Order + 3 Lines + 4 Shipments = 8 logical objects**.
 
-Nếu SQL JOIN đồng thời hai tập hợp, số hàng kết quả không phải 8.
+If SQL joins both collections simultaneously, the result row count is not 8.
 
 ---
 
-## 3. Phép nhân hàng SQL xuất hiện thế nào?
+## 3. How Does SQL Row Multiplication Occur?
 
-Một phép nối minh họa:
+An illustrative join:
 
 ```sql
 SELECT
@@ -119,7 +119,7 @@ WHERE o.id = 42
 ORDER BY l.id, s.id;
 ```
 
-Các hàng:
+Rows:
 
 | Order | Line | Shipment |
 |---|---|---|
@@ -136,28 +136,28 @@ Các hàng:
 | #42 | L3 | S3 |
 | #42 | L3 | S4 |
 
-**12 hàng SQL**, vì:
+**12 SQL rows**, because:
 
 \[
 3\ \text{lines} \times 4\ \text{shipments} = 12\ \text{rows}
 \]
 
-Các cột của Order được lặp 12 lần; mỗi Line xuất hiện 4 lần; mỗi Shipment xuất hiện 3 lần.
+The Order's columns repeat 12 times; each Line appears 4 times; each Shipment appears 3 times.
 
-### 3.1. Vì sao gọi là Cartesian product?
+### 3.1. Why Is It Called a Cartesian Product?
 
-Với mỗi order, `order_lines` và `shipments` được nối độc lập qua `order_id`. Về mặt tổ hợp, mỗi Line kết hợp với mỗi Shipment thuộc order đó. Đây không phải lỗi SQL optimizer; SQL làm đúng quan hệ JOIN đã yêu cầu.
+For each order, `order_lines` and `shipments` are joined independently via `order_id`. Combinatorially, each Line pairs with every Shipment belonging to that order. This is not an SQL optimizer bug; SQL faithfully evaluates the requested `JOIN` relation.
 
-### 3.2. Không có child nào thì sao?
+### 3.2. What If There Are No Children?
 
-Với `LEFT JOIN`, nếu một collection rỗng thì vẫn có một nhóm NULL được dùng để giữ parent. Với một parent có:
+With `LEFT JOIN`, if a collection is empty, a NULL-extended group is still used to preserve the parent. For a parent with:
 
-- 0 Lines, 4 Shipments: thường 4 rows.
-- 3 Lines, 0 Shipments: thường 3 rows.
-- 0 Lines, 0 Shipments: thường 1 row.
+- 0 Lines, 4 Shipments: usually 4 rows.
+- 3 Lines, 0 Shipments: usually 3 rows.
+- 0 Lines, 0 Shipments: usually 1 row.
 - 3 Lines, 4 Shipments: 12 rows.
 
-Có thể ước lượng:
+We can estimate:
 
 \[
 R_{\text{parent}} \approx
@@ -166,33 +166,33 @@ R_{\text{parent}} \approx
 \max(1,\lvert Shipments\rvert)
 \]
 
-Công thức này xét hai **LEFT JOINs đơn giản, độc lập**, không thêm bộ lọc, DISTINCT, aggregation hay quan hệ phức tạp khác.
+This formula considers two **simple, independent `LEFT JOIN`s**, without extra filters, `DISTINCT`, aggregation, or other complex relationships.
 
-### 3.3. Cùng tổng số child entities nhưng chi phí khác nhau
+### 3.3. Same Total Child Entities, Very Different Cost
 
-| Lines | Shipments | Hai LEFT JOINs | Tổng child objects |
+| Lines | Shipments | Two `LEFT JOIN`s | Total child objects |
 |---:|---:|---:|---:|
 | 1 | 1 | 1 row | 2 |
 | 3 | 4 | 12 rows | 7 |
 | 10 | 8 | 80 rows | 18 |
-| 100 | 100 | 10.000 rows | 200 |
-| 1.000 | 50 | 50.000 rows | 1.050 |
+| 100 | 100 | 10,000 rows | 200 |
+| 1,000 | 50 | 50,000 rows | 1,050 |
 
-**Tăng tuyến tính trong từng collection nhưng tăng theo tích khi JOIN cả hai.**
+**Linear growth in each collection turns into multiplicative growth when joining both.**
 
 ---
 
-## 4. Chi phí không chỉ nằm ở số Java objects
+## 4. Cost Is Not Only in the Number of Java Objects
 
-Một Hibernate persistence context có identity map, vì vậy một entity có ID #42 được materialize thành một managed instance phù hợp trong context. Điều này không khiến database khỏi tạo/truyền các JOIN rows.
+A Hibernate persistence context has an identity map, so an entity with ID #42 is materialized into one managed instance within the context. That does not stop the database from generating and transferring the joined rows.
 
-### 4.1. Tách ba đại lượng
+### 4.1. Separate Three Quantities
 
-1. **SQL result rows:** số dòng trả ra trên JDBC result set.
-2. **Entity instances:** số entities thực tế được quản lý bởi persistence context.
-3. **Collection members:** số phần tử logic trong `lines` và `shipments`.
+1. **SQL result rows:** number of rows returned on the JDBC result set.
+2. **Entity instances:** number of entities actually managed by the persistence context.
+3. **Collection members:** number of logical elements inside `lines` and `shipments`.
 
-Khi JOIN hai tập hợp:
+When joining two collections:
 
 ```text
 SQL result rows:    12
@@ -201,39 +201,39 @@ Unique OrderLines:   3
 Unique Shipments:    4
 ```
 
-Nếu provider xử lý trùng lặp phù hợp mapping, result graph có thể đúng về số entities nhưng vẫn chịu toàn bộ chi phí xử lý 12 rows.
+If the provider handles deduplication per the mapping, the result graph may have the right entity counts while still paying the full cost of processing 12 rows.
 
-### 4.2. Các nguồn chi phí
+### 4.2. Sources of Cost
 
-- Database phải đọc/join/sắp xếp/hash rows theo execution plan.
-- JDBC driver nhận thêm rows và bytes.
-- Giá trị của parent bị lặp, kể cả các cột dài.
-- ORM phải đọc từng row, so sánh entity keys và dựng association state.
-- Bộ nhớ tạm chứa row buffers, collection loading state và kết quả.
-- Network/serialization cost tăng.
-- GC pressure và CPU xử lý hydration có thể tăng.
-- Khi nhiều orders được xử lý, độ trễ request có thể tăng khó lường.
+- The database must read, join, sort, or hash rows according to the execution plan.
+- The JDBC driver receives more rows and bytes.
+- Parent values repeat, including wide columns.
+- The ORM must read every row, compare entity keys, and assemble association state.
+- Temporary memory holds row buffers, collection loading state, and results.
+- Network/serialization costs rise.
+- GC pressure and hydration CPU can increase.
+- When many orders are processed, request latency can spike unpredictably.
 
-### 4.3. Vì sao SQL statement count có thể đánh lừa?
+### 4.3. Why SQL Statement Count Can Mislead
 
-Một request với **1 SQL SELECT tải 100.000 rows** có thể nặng hơn một request với **3 SQL SELECT tổng cộng 2.000 rows**.
+A request with **1 SQL `SELECT` loading 100,000 rows** can be heavier than a request with **3 SQL `SELECT`s totaling 2,000 rows**.
 
-Mục tiêu không phải **ít câu SQL nhất**, mà là **đúng dữ liệu, đúng mức consistency, với tổng chi phí chấp nhận được**.
+The goal is not **the fewest SQL statements**, but **the right data, at the right consistency level, for an acceptable total cost**.
 
 ---
 
-## 5. N+1 và row multiplication là hai đầu của bài toán fetch
+## 5. N+1 and Row Multiplication Are Two Ends of the Fetch Problem
 
 ### 5.1. N+1
 
-Một query lấy N orders:
+One query fetches N orders:
 
 ```jpql
 SELECT o FROM PurchaseOrder o
 ORDER BY o.id
 ```
 
-Sau đó:
+Then:
 
 ```java
 for (PurchaseOrder order : orders) {
@@ -241,7 +241,7 @@ for (PurchaseOrder order : orders) {
 }
 ```
 
-Nếu các collections LAZY và không có batch/cache optimization, có thể phát thêm N SELECT tải Lines.
+If collections are `LAZY` and no batch/cache optimization applies, N additional `SELECT`s may fire to load Lines.
 
 ```text
 1 SELECT orders
@@ -250,9 +250,9 @@ N SELECT order_lines by order_id
 N+1 statements
 ```
 
-### 5.2. Join-fetch nhiều tập hợp
+### 5.2. Fetch-Joining Multiple Collections
 
-Người phát triển phản ứng bằng cách fetch tất cả:
+Developers react by fetching everything:
 
 ```jpql
 SELECT o
@@ -261,31 +261,31 @@ LEFT JOIN FETCH o.lines
 LEFT JOIN FETCH o.shipments
 ```
 
-Số SELECT có thể giảm, nhưng:
+`SELECT` count may drop, yet:
 
-- SQL rows tăng theo tích của collection sizes.
-- Hibernate có thể từ chối khi cả hai là bags.
-- Phân trang collection fetch có thể trở nên sai/chạy trong memory.
+- SQL rows grow by the product of collection sizes.
+- Hibernate may reject it when both are bags.
+- Paginating a collection fetch can become inaccurate or run in memory.
 
-### 5.3. Cần tìm phương án giữa hai cực
+### 5.3. Find a Middle Ground Between the Extremes
 
-Giải pháp thường tốt hơn:
+A generally better solution:
 
 ```text
 1 SELECT page orders
 1 SELECT lines for those order IDs
 1 SELECT shipments for those order IDs
 --------------------------------------
-3 SQL queries, không tạo phép nhân lines × shipments
+3 SQL queries, no lines × shipments multiplication
 ```
 
-Hoặc batch/subselect fetching giảm số SELECT mà không cần JOIN tất cả.
+Or batch/subselect fetching reduces `SELECT` count without joining everything.
 
 ---
 
-## 6. Entity mẫu: PurchaseOrder
+## 6. Sample Entities: PurchaseOrder
 
-Các ví dụ tiếp theo dùng một entity mapping đơn giản.
+The following examples use a simple entity mapping.
 
 ```java
 package demo.domain;
@@ -342,7 +342,7 @@ public class PurchaseOrder {
 }
 ```
 
-Với Hibernate và mapping `List` không có persistent order index, các collections có thể có **bag semantics**. Tên Java type `List` không tự bảo đảm Hibernate lưu thứ tự trong database.
+With Hibernate and a `List` mapping lacking a persistent order index, collections can have **bag semantics**. The Java type `List` does not guarantee Hibernate stores order in the database.
 
 ### 6.1. OrderLine
 
@@ -424,19 +424,19 @@ public class Shipment {
 }
 ```
 
-### 6.3. Ai sở hữu quan hệ?
+### 6.3. Who Owns the Relationship?
 
-Ở cả hai collections, `mappedBy = "order"` chỉ ra phía child có `@ManyToOne order` và foreign key. Trong demo, chúng ta tập trung vào đọc; nếu xây đầy đủ API tạo order/line/shipment, cần helper methods để giữ hai chiều in-memory nhất quán và transaction/`cascade` phù hợp.
+In both collections, `mappedBy = "order"` indicates the child side holds `@ManyToOne order` and the foreign key. In this demo, we focus on reads; when building full APIs to create orders/lines/shipments, helper methods are needed to keep both in-memory sides consistent along with proper transactions/`cascade`.
 
-### 6.4. Những ví dụ cần dữ liệu fixture
+### 6.4. Examples Require Fixture Data
 
-Mẫu code entity không có constructor public để tự thêm child trong từng snippet; fixture có thể tạo bằng repository factory, test builders, SQL setup hoặc constructor domain thích hợp trong dự án thật. Phần performance không phụ thuộc vào cách seed dữ liệu cụ thể.
+The sample entity code omits public constructors for adding children in each snippet; fixtures can be created via repository factories, test builders, SQL setup, or appropriate domain constructors in a real project. The performance concepts do not depend on how data is seeded.
 
 ---
 
-## 7. DDL logic và index nền
+## 7. Logical DDL and Baseline Indexes
 
-Một schema minh họa:
+An illustrative schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -472,15 +472,15 @@ CREATE INDEX idx_orders_status_created_id
     ON purchase_orders(status, created_at, id);
 ```
 
-DDL không bao gồm cách sinh ID cụ thể; provider/DBMS có thể sử dụng IDENTITY/sequence theo dialect. Index trên FK giúp các query `WHERE order_id IN (...)` và JOIN theo parent ID, nhưng **không làm phép nhân kết quả biến mất**.
+The DDL omits specific ID generation; the provider/DBMS can use IDENTITY/sequences per dialect. FK indexes help `WHERE order_id IN (...)` queries and joins by parent ID, yet **do not make result multiplication vanish**.
 
-### 7.1. Index có thể cải thiện I/O, không thay số kết hợp logic
+### 7.1. Indexes Improve I/O, Not Logical Combination Count
 
-Ngay cả khi mỗi bảng con có index tốt, với 3 Lines × 4 Shipments query vẫn có 12 combinations. Optimizer có thể thực thi nhanh hơn nhưng không thể biến một kết quả gồm 12 tuples khác nhau thành 7 rows mà vẫn giữ đầy đủ projection gốc.
+Even when every child table is well indexed, 3 Lines × 4 Shipments still has 12 combinations. The optimizer may execute faster, yet cannot turn 12 distinct tuples into 7 rows while preserving the original projection.
 
 ---
 
-## 8. JOIN FETCH một collection: khi nào hợp lý?
+## 8. JOIN FETCHing One Collection: When Is It Reasonable?
 
 JPQL:
 
@@ -491,29 +491,29 @@ LEFT JOIN FETCH o.lines
 WHERE o.id = :id
 ```
 
-Nếu Order #42 có 3 Lines, SQL result thường có khoảng 3 rows đối với parent này.
+If Order #42 has 3 Lines, the SQL result typically has about 3 rows for this parent.
 
-Đây là cách hữu ích để tải một aggregate phần cần thiết khi số child nhỏ và một query detail fetch có giới hạn.
+This is a useful way to load a needed part of an aggregate when child counts are small and a single detail fetch query is bounded.
 
-### 8.1. Vì sao SELECT DISTINCT o?
+### 8.1. Why `SELECT DISTINCT o`?
 
-JPQL `DISTINCT` yêu cầu khử duplicate entity results theo query semantics. Một `LEFT JOIN FETCH o.lines` có thể khiến mỗi parent xuất hiện trên nhiều SQL rows. `DISTINCT` giúp thể hiện rõ mong muốn mỗi Order chỉ xuất hiện một lần trong result list.
+JPQL `DISTINCT` asks to deduplicate entity results per query semantics. A `LEFT JOIN FETCH o.lines` can cause each parent to appear across multiple SQL rows. `DISTINCT` clearly expresses the intent that each Order appears once in the result list.
 
-Các Hibernate versions khác nhau xử lý duplicate root entity references theo những chi tiết khác nhau. Với Hibernate 6, duplicate root entity references do join fetching có thể được loại tự động trong memory; `DISTINCT` không phải luôn cần chỉ để giải quyết duplicate roots. Tuy nhiên, **không phiên bản nào tự loại chi phí SQL rows đã được JOIN**.
+Different Hibernate versions handle duplicate root entity references with slightly different details. In Hibernate 6, duplicate root entity references caused by join fetching can be deduplicated automatically in memory; `DISTINCT` is not always needed solely to resolve duplicate roots. However, **no version automatically eliminates the cost of SQL rows already joined**.
 
-### 8.2. Một-to-one hoặc many-to-one thường an toàn hơn
+### 8.2. One-to-One or Many-to-One Is Usually Safer
 
-`LEFT JOIN FETCH o.customer` với mỗi Order chỉ có tối đa một Customer không nhân số rows Order lên theo chiều Customer. Fetch join nhiều **to-one** associations thường ít nguy cơ bùng nổ số rows hơn nhiều **to-many** collections, dù vẫn tăng kích thước mỗi SQL row.
+`LEFT JOIN FETCH o.customer` when each Order has at most one Customer does not multiply Order rows along the Customer dimension. Fetch-joining multiple **to-one** associations generally carries far less risk of row explosion than multiple **to-many** collections, though it still widens each SQL row.
 
-### 8.3. Không phải mọi to-many JOIN FETCH đều xấu
+### 8.3. Not Every To-Many `JOIN FETCH` Is Bad
 
-Một Order có tối đa 3 Lines và endpoint chỉ tải 1 Order có thể rất hợp lý để join fetch. Vấn đề nằm ở **cardinality**, số tập hợp độc lập, số parent và row width.
+An Order with at most 3 Lines on an endpoint loading only 1 Order can be very reasonable to join-fetch. The issue lies in **cardinality**, number of independent collections, parent count, and row width.
 
 ---
 
-## 9. JOIN FETCH hai collections: lỗi thiết kế hiệu năng
+## 9. JOIN FETCHing Two Collections: A Performance Design Flaw
 
-Một query hấp dẫn:
+A tempting query:
 
 ```jpql
 SELECT DISTINCT o
@@ -523,18 +523,18 @@ LEFT JOIN FETCH o.shipments
 WHERE o.id = :id
 ```
 
-Có hai vấn đề tách biệt:
+There are two separate issues:
 
-1. **Row multiplication**: dữ liệu quan hệ SQL phình theo tích.
-2. **Bag semantics**: với Hibernate, nhiều bag fetches trong cùng query có thể bị từ chối.
+1. **Row multiplication**: SQL relational data inflates multiplicatively.
+2. **Bag semantics**: in Hibernate, multiple bag fetches in the same query may be rejected.
 
-### 9.1. Hai vấn đề không phải một
+### 9.1. Two Issues, Not One
 
-Nếu đổi mapping để Hibernate chấp nhận query, SQL có thể vẫn trả 12 rows cho 3 × 4. Nếu query bị `MultipleBagFetchException`, bạn chưa quan sát row multiplication vì Hibernate có thể từ chối từ giai đoạn xây query plan; nhưng nguy cơ về cardinality vẫn là lý do quan trọng để đổi fetch plan.
+If you alter the mapping so Hibernate accepts the query, SQL may still return 12 rows for 3 × 4. If the query hits `MultipleBagFetchException`, you have not yet seen row multiplication because Hibernate rejected it at query-plan construction; yet the cardinality risk remains a decisive reason to change the fetch plan.
 
-### 9.2. Vì sao `DISTINCT` chưa đủ?
+### 9.2. Why Is `DISTINCT` Not Enough?
 
-Ngay cả với SQL:
+Even with SQL:
 
 ```sql
 SELECT DISTINCT
@@ -547,56 +547,56 @@ SELECT DISTINCT
 ...
 ```
 
-các tuples `(o,L1,S1)` và `(o,L1,S2)` **khác nhau ở s.id**, nên DISTINCT không loại chúng.
+the tuples `(o,L1,S1)` and `(o,L1,S2)` **differ in `s.id`**, so `DISTINCT` does not eliminate them.
 
-### 9.3. Bảng tổng hợp cho 100 orders
+### 9.3. Summary Table for 100 Orders
 
-Giả sử mỗi order có 10 Lines và 8 Shipments:
+Suppose each order has 10 Lines and 8 Shipments:
 
-| Cách tải | Số SQL queries | Rows quan hệ ước lượng |
+| Loading Approach | SQL Queries | Estimated Relational Rows |
 |---|---:|---:|
-| JOIN FETCH hai collections | 1 | ~8.000 |
-| Query Orders, query Lines, query Shipments | 3 | ~100 + 1.000 + 800 = 1.900 |
-| Join Orders–Lines, query Shipments riêng | 2 | ~1.000 + 800 = 1.800 |
-| LAZY từng order không batch | ~201 | ~1.900, nhưng nhiều round trips |
+| `JOIN FETCH` two collections | 1 | ~8,000 |
+| Query Orders, query Lines, query Shipments | 3 | ~100 + 1,000 + 800 = 1,900 |
+| Join Orders–Lines, query Shipments separately | 2 | ~1,000 + 800 = 1,800 |
+| `LAZY` per order without batching | ~201 | ~1,900, yet many round trips |
 
-Các con số là ví dụ đơn giản, bỏ qua các JOIN của to-one relations, filtering và provider-specific extra loads. Chúng minh họa rằng **2–3 queries có thể vận chuyển ít dữ liệu hơn 1 query**.
+These figures are simplified examples omitting to-one joins, filtering, and provider-specific extra loads. They illustrate that **2–3 queries can transfer less data than 1 query**.
 
 ---
 
-## 10. MultipleBagFetchException trong Hibernate
+## 10. `MultipleBagFetchException` in Hibernate
 
-Khi hai `List` được Hibernate ánh xạ như bags, query fetch cả hai có thể dẫn tới:
+When two `List`s are mapped by Hibernate as bags, a query fetching both can throw:
 
 ```text
 org.hibernate.loader.MultipleBagFetchException:
 cannot simultaneously fetch multiple bags
 ```
 
-Cách wrap thành exception ở JPA/Spring và stack trace khác nhau theo Hibernate version.
+Exact exception wrapping in JPA/Spring and stack traces vary across Hibernate versions.
 
-### 10.1. “Bag” là gì?
+### 10.1. What Is a "Bag"?
 
-Bag là collection có thể có phần tử trùng và **không có persistent collection index đủ để phân biệt vị trí**. Một Java `List` không khai báo `@OrderColumn` trong nhiều cấu hình Hibernate thường là bag.
+A bag is a collection that can contain duplicate elements and **lacks a persistent collection index sufficient to distinguish positions**. A Java `List` without `@OrderColumn` in many Hibernate configurations is a bag.
 
-`@OrderBy` chỉ chỉ định thứ tự SQL khi load, **không nhất thiết biến bag thành indexed List có position key**. Đừng coi `@OrderBy` là cách sửa mọi MultipleBagFetchException.
+`@OrderBy` only specifies the SQL order on load; **it does not turn a bag into an indexed `List` with a position key**. Do not treat `@OrderBy` as a fix for every `MultipleBagFetchException`.
 
-### 10.2. Vì sao ORM gặp khó?
+### 10.2. Why Does the ORM Struggle?
 
-Khi SQL rows bị nhân chéo, mỗi Line và mỗi Shipment lặp lại nhiều lần. Với bags không có index/identity semantics phù hợp cho từng phần tử theo collection model, việc khôi phục đúng contents mà không vô tình chèn duplicates không đơn giản.
+When SQL rows cross-multiply, each Line and each Shipment repeats multiple times. For bags lacking index/identity semantics per element in the collection model, reconstructing exact contents without accidentally inserting duplicates is nontrivial.
 
-### 10.3. Hai phương án đúng về ý nghĩa
+### 10.3. Two Meaningful Solutions
 
-- **Tối ưu fetch plan**: tải mỗi to-many collection bằng query riêng hoặc batching; đây thường là phương án ưu tiên.
-- **Thay collection semantics có lý do nghiệp vụ**: nếu quan hệ thực sự là Set hoặc indexed List, map như vậy. Tuy nhiên phải vẫn kiểm soát row multiplication.
+- **Fix the fetch plan**: load each to-many collection in a separate query or via batching; this is usually the preferred approach.
+- **Change collection semantics for a business reason**: if the relation is genuinely a `Set` or indexed `List`, map it as such. Still, you must control row multiplication.
 
-Không chuyển `List` thành `Set` chỉ để Hibernate “hết báo lỗi” mà không xét equality, ordering và side effects.
+Do not convert `List` to `Set` just to make Hibernate "stop throwing the error" without evaluating equality, ordering, and side effects.
 
 ---
 
-## 11. Vì sao đổi List thành Set không phải thuốc chữa?
+## 11. Why Changing `List` to `Set` Is Not a Cure-All
 
-Có thể thấy một đề xuất:
+You may see a suggestion:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -606,33 +606,33 @@ private Set<OrderLine> lines = new HashSet<>();
 private Set<Shipment> shipments = new HashSet<>();
 ```
 
-Nếu semantics hợp lệ, Hibernate có thể xử lý multiple set fetch joins khác multiple bags. Nhưng:
+If semantics are valid, Hibernate may handle multiple `Set` fetch joins differently than multiple bags. However:
 
-- JOIN vẫn có tối đa `lines × shipments` rows.
-- Set không giữ thứ tự List theo hợp đồng thông thường.
-- `equals/hashCode` của entity phải được thiết kế cẩn trọng.
-- Với generated IDs, equality/hashCode sai có thể làm Set mất phần tử hoặc thay đổi behavior sau persist.
-- Memory/hash computation có chi phí.
-- Nếu domain cần duplicate elements hoặc thứ tự cố định, Set thay đổi ý nghĩa.
-- Hibernate/provider vẫn có thể phát SQL lớn dù Java collections không có duplicates.
+- The `JOIN` still produces up to `lines × shipments` rows.
+- `Set` does not preserve `List` ordering under its standard contract.
+- Entity `equals`/`hashCode` must be designed carefully.
+- With generated IDs, flawed `equals`/`hashCode` can cause a `Set` to lose elements or change behavior after persist.
+- Memory/hash computation has overhead.
+- If the domain allows duplicate elements or fixed ordering, `Set` changes the meaning.
+- Hibernate/the provider can still emit huge SQL even when Java collections hold no duplicates.
 
-### 11.1. Khi Set là đúng
+### 11.1. When `Set` Is Right
 
-Một relationship thể hiện tập các memberships duy nhất, không có vị trí và domain logic dựa trên uniqueness có thể phù hợp Set.
+A relationship representing a set of unique memberships without position, where domain logic relies on uniqueness, can suit `Set`.
 
-### 11.2. Khi List là đúng
+### 11.2. When `List` Is Right
 
-Một collection có thứ tự nghiệp vụ (ví dụ lines theo vị trí hiển thị) có thể cần indexed List với `@OrderColumn` hoặc field `lineNumber`. Tuy nhiên order column có thể thêm chi phí UPDATE khi reorder và đòi hỏi mapping ownership đúng.
+A collection with business ordering (such as lines by display position) may need an indexed `List` with `@OrderColumn` or a `lineNumber` field. However, an order column adds `UPDATE` cost on reorder and requires proper ownership mapping.
 
-### 11.3. Khi không cần đổi collection
+### 11.3. When Collection Types Do Not Need to Change
 
-Nếu chỉ cần chặn fetch explosion, **tách query** hiệu quả hơn và ít thay đổi domain semantics hơn.
+If the only goal is preventing fetch explosion, **splitting queries** is more effective and changes domain semantics less.
 
 ---
 
-## 12. @OrderColumn không đồng nghĩa tối ưu fetch
+## 12. `@OrderColumn` Does Not Equal Fetch Optimization
 
-Một List có thể được ánh xạ với persistent index:
+A `List` can be mapped with a persistent index:
 
 ```java
 @OneToMany
@@ -640,28 +640,28 @@ Một List có thể được ánh xạ với persistent index:
 private List<OrderLine> lines;
 ```
 
-Đây là ví dụ cấu trúc ý tưởng, cần ánh xạ owner/join column/join table cụ thể. Không nhất thiết dùng nguyên annotation này với quan hệ `mappedBy` trong ví dụ ở phần 6 mà không kiểm tra mapping.
+This is a conceptual structural example requiring concrete owner/join-column/join-table mapping. Do not blindly apply this annotation to the `mappedBy` relationship in Section 6 without verifying the mapping.
 
-### 12.1. Vai trò @OrderColumn
+### 12.1. Role of `@OrderColumn`
 
-Nó cho provider biết vị trí phần tử trong List ở persistent storage. Đây là semantics khác bag không thứ tự.
+It tells the provider each element's position in the `List` in persistent storage. This differs semantically from an unordered bag.
 
-### 12.2. Các trade-offs
+### 12.2. Trade-Offs
 
-- Reorder có thể cập nhật nhiều row positions.
-- Database cần lưu thêm index column.
-- SQL JOIN hai indexed Lists vẫn có multiplication.
-- Cần nhất quán với business sorting/pagination của child entities.
+- Reordering can update multiple row positions.
+- The database must store an extra index column.
+- SQL joining two indexed `List`s still multiplies rows.
+- Must remain consistent with business sorting/pagination of child entities.
 
-### 12.3. @OrderBy khác @OrderColumn
+### 12.3. `@OrderBy` Differs from `@OrderColumn`
 
-`@OrderBy("lineNumber ASC")` dùng thứ tự theo attribute; `@OrderColumn` lưu thứ tự vị trí của List như persistent index. Hai khái niệm không đồng nghĩa và không phải đều sửa được MultipleBagFetchException.
+`@OrderBy("lineNumber ASC")` orders by an attribute; `@OrderColumn` persists the `List`'s positional index. The two concepts are not synonymous and do not both resolve `MultipleBagFetchException`.
 
 ---
 
-## 13. DISTINCT ở JPQL và DISTINCT ở SQL
+## 13. `DISTINCT` in JPQL and `DISTINCT` in SQL
 
-Xét một query:
+Consider a query:
 
 ```jpql
 SELECT DISTINCT o
@@ -671,31 +671,31 @@ LEFT JOIN FETCH o.shipments
 WHERE o.id = :id
 ```
 
-### 13.1. DISTINCT trong kết quả entity
+### 13.1. `DISTINCT` in Entity Results
 
-JPA `DISTINCT` diễn đạt không muốn duplicate root entities trong query result. Khi result graph đã được materialize, cùng Order identity có thể xuất hiện qua nhiều rows.
+JPA `DISTINCT` expresses that duplicate root entities are unwanted in the query result. When the result graph is materialized, the same `Order` identity can span multiple rows.
 
-### 13.2. DISTINCT không làm thay đổi JOIN multiplicity
+### 13.2. `DISTINCT` Does Not Change `JOIN` Multiplicity
 
-Ngay cả nếu provider pass DISTINCT xuống SQL, các rows có child columns khác nhau vẫn không giống nhau. Không thể kỳ vọng `DISTINCT` giảm 80 rows về 1 mà vẫn fetch đủ 10 Lines và 8 Shipments từ cùng query.
+Even if the provider passes `DISTINCT` down to SQL, rows with differing child columns remain distinct. You cannot expect `DISTINCT` to shrink 80 rows down to 1 while still fetching all 10 Lines and 8 Shipments from the same query.
 
-### 13.3. Hibernate 5 và Hibernate 6 khác nhau về duplicate root handling
+### 13.3. Hibernate 5 and Hibernate 6 Differ on Duplicate Root Handling
 
-Ở Hibernate 6, duplicate root entity references do JOIN FETCH được tự động loại trong memory theo cơ chế query processing. Ở các versions trước có các thực hành `SELECT DISTINCT` và hints liên quan việc pass-through DISTINCT. Không copy các hints/version-specific workarounds cũ vào Hibernate mới mà chưa kiểm tra tài liệu của version đang dùng.
+In Hibernate 6, duplicate root entity references from `JOIN FETCH` are deduplicated automatically in memory by query processing. Earlier versions relied on `SELECT DISTINCT` practices and pass-through `DISTINCT` hints. Do not copy old hints/version-specific workarounds into newer Hibernate without checking documentation for your version.
 
-### 13.4. Đừng đo hiệu quả bằng `result.size()`
+### 13.4. Do Not Measure Efficiency by `result.size()`
 
-`result.size() == 1` không nói gì về số JDBC rows database đã trả. Đo rows/bytes/CPU/SQL execution plan để nhìn thấy vấn đề thật.
+`result.size() == 1` says nothing about how many JDBC rows the database returned. Measure rows/bytes/CPU/SQL execution plans to see the real issue.
 
 ---
 
-## 14. Giải pháp 1: JOIN FETCH một collection, tải collection còn lại riêng
+## 14. Solution 1: JOIN FETCH One Collection, Load the Other Separately
 
-Với Order detail, một chiến lược thực tế:
+For an Order detail view, a practical strategy:
 
 1. Query Order + Lines.
-2. Trong cùng EntityManager, query Order + Shipments.
-3. Trả về cùng managed Order instance với cả hai collections được initialized.
+2. In the same `EntityManager`, query Order + Shipments.
+3. Return the same managed Order instance with both collections initialized.
 
 JPQL:
 
@@ -723,21 +723,21 @@ em.createQuery(
  .getResultList();
 ```
 
-### 14.1. Vì sao query thứ hai có thể bổ sung vào cùng object?
+### 14.1. Why Can the Second Query Populate the Same Object?
 
-JPA persistence context quản lý entity identity. Nếu Order#42 đã managed, việc provider materialize lại cùng entity identity theo query thứ hai dùng cùng persistence context sẽ tham chiếu cùng managed entity; fetch join có thể initialize `shipments` của instance đó.
+The JPA persistence context manages entity identity. Since `Order#42` is already managed, when the provider re-materializes the same entity identity in the second query within the same persistence context, it references the same managed entity; the fetch join can initialize `shipments` on that instance.
 
-### 14.2. Không clear giữa hai queries
+### 14.2. Do Not `clear` Between the Two Queries
 
-Nếu gọi `em.clear()` sau query thứ nhất, Order trở thành detached và query thứ hai có thể trả một instance managed khác; code không còn đơn giản ghép hai collections vào cùng object như dự kiến.
+If you call `em.clear()` after the first query, `Order` becomes detached and the second query returns a different managed instance; the code will no longer merge both collections onto the same object as intended.
 
-### 14.3. Chỉ dùng một persistence context/transaction phù hợp
+### 14.3. Use One Persistence Context / Appropriate Transaction
 
-Code ví dụ phải chạy trong cùng persistence context. Với Spring, thường đặt tại service method `@Transactional(readOnly=true)` hoặc một transaction boundary tương ứng; không tự động chia mỗi repository call sang một EntityManager khác khi logic dựa trên identity map.
+The example code must run inside the same persistence context. In Spring, this is typically placed in a `@Transactional(readOnly=true)` service method or an equivalent transaction boundary; do not split each repository call onto a separate `EntityManager` when relying on the identity map.
 
-### 14.4. Chi phí số rows
+### 14.4. Row Cost
 
-Với 3 Lines và 4 Shipments:
+With 3 Lines and 4 Shipments:
 
 ```text
 Query 1: ~3 rows
@@ -745,25 +745,25 @@ Query 2: ~4 rows
 Total:   ~7 rows
 ```
 
-Thay vì một query ~12 rows. Cùng dùng 2 SQL, nhưng rows không bị nhân.
+Instead of one ~12-row query. Using 2 SQLs, yet rows are not multiplied.
 
-### 14.5. Có cần query thứ hai trả result list?
+### 14.5. Must the Second Query's Return List Be Used?
 
-Ở phương án này, query được thực thi để fetch collection; nếu Order#42 tồn tại, its managed state được bổ sung. Dù code không giữ danh sách kết quả thứ hai, phải bảo đảm query chạy hoàn tất trong context trước khi sử dụng/serialize graph.
+In this pattern, the query runs to fetch the collection; if `Order#42` exists, its managed state is populated. Even if code ignores the second returned list, ensure the query executes completely in context before using/serializing the graph.
 
 ---
 
-## 15. Giải pháp 2: lấy parent IDs của trang trước, rồi fetch collections
+## 15. Solution 2: Fetch Page Parent IDs First, Then Fetch Collections
 
-Đây là phương án quan trọng cho endpoint list với pagination.
+This is an essential approach for paginated list endpoints.
 
-Ví dụ yêu cầu:
+Example request:
 
 ```http
 GET /orders?status=PAID&page=2&size=20
 ```
 
-### 15.1. Bước 1: query chỉ IDs để phân trang
+### 15.1. Step 1: Query Only IDs for Pagination
 
 ```java
 List<Long> orderIds = em.createQuery(
@@ -781,9 +781,9 @@ List<Long> orderIds = em.createQuery(
 .getResultList();
 ```
 
-Phân trang lúc này hoạt động ở **parent rows**, không phải rows đã bị nhân bởi collection JOIN.
+Pagination now operates on **parent rows**, not rows multiplied by collection `JOIN`s.
 
-### 15.2. Bước 2: kiểm tra trang rỗng
+### 15.2. Step 2: Check for Empty Page
 
 ```java
 if (orderIds.isEmpty()) {
@@ -791,9 +791,9 @@ if (orderIds.isEmpty()) {
 }
 ```
 
-Đừng thực hiện `WHERE o.id IN :ids` khi danh sách rỗng rồi giả định mọi provider/DBMS chấp nhận `IN ()`.
+Do not execute `WHERE o.id IN :ids` on an empty list assuming every provider/DBMS accepts `IN ()`.
 
-### 15.3. Bước 3: fetch Lines cho đúng parents
+### 15.3. Step 3: Fetch Lines for Those Exact Parents
 
 ```java
 List<PurchaseOrder> ordersWithLines =
@@ -810,7 +810,7 @@ List<PurchaseOrder> ordersWithLines =
     .getResultList();
 ```
 
-### 15.4. Bước 4: fetch Shipments riêng
+### 15.4. Step 4: Fetch Shipments Separately
 
 ```java
 em.createQuery(
@@ -826,9 +826,9 @@ em.createQuery(
 .getResultList();
 ```
 
-### 15.5. Bước 5: phục hồi thứ tự trang
+### 15.5. Step 5: Restore Page Order
 
-SQL `WHERE id IN (...)` không bảo đảm trả đúng thứ tự của `orderIds`. Giữ order bằng Java:
+SQL `WHERE id IN (...)` does not guarantee returning rows in `orderIds` order. Preserve order in Java:
 
 ```java
 Map<Long, PurchaseOrder> byId =
@@ -855,54 +855,54 @@ import java.util.function.Function;
 import java.util.stream.Collectors;
 ```
 
-Nếu dữ liệu không đổi và không có filters khác giữa hai phases, mọi ID từ bước 1 phải có parent tương ứng. `filter(Objects::nonNull)` chỉ là defensive behavior cho trường hợp concurrent deletion; trong production cần quyết định **retry, trả thiếu, snapshot consistency hay error** thay vì âm thầm trả thiếu trang nếu contract yêu cầu stable page.
+If data did not change and no differing filters apply between phases, every ID from step 1 should have a matching parent. `filter(Objects::nonNull)` is merely defensive against concurrent deletion; in production, decide on **retry, partial page, snapshot consistency, or error** rather than silently dropping items if the contract demands a stable page.
 
-### 15.6. Phức tạp thêm nhưng an toàn cho pagination
+### 15.6. Slightly More Complex, Yet Safe for Pagination
 
-Phương án cần khoảng ba queries theo page (IDs, Lines fetch, Shipments fetch) nhưng không nhân rows giữa tập hợp con. Đây là đánh đổi tốt cho nhiều workloads.
+This approach takes roughly three queries per page (IDs, Lines fetch, Shipments fetch) without multiplying rows across child collections. It is a good trade-off for many workloads.
 
 ---
 
-## 16. Vì sao query fetch thứ hai không được quyết định pagination?
+## 16. Why Must the Second Fetch Query Not Control Pagination?
 
-Không đặt:
+Do not put:
 
 ```java
 .setFirstResult(20)
 .setMaxResults(20)
 ```
 
-trên query `LEFT JOIN FETCH o.lines` và mong “20 đơn hàng”. Limit SQL rows có thể cắt giữa collection của một Order.
+on a `LEFT JOIN FETCH o.lines` query expecting "20 orders". Limiting SQL rows can slice mid-collection on an Order.
 
-### 16.1. Ví dụ
+### 16.1. Example
 
-Một Order đầu có 100 Lines. SQL `LIMIT 20` trên join rows có thể chỉ chứa 20/100 Lines. Nếu provider coi collection đã initialized từ phần này, có nguy cơ một graph không đầy đủ; vì thế các ORMs thường không áp SQL row pagination đơn giản khi fetch collections.
+The first Order has 100 Lines. SQL `LIMIT 20` on joined rows might contain only 20/100 Lines. If the provider treated the collection as initialized from that slice, an incomplete graph would result; thus ORMs generally avoid naive SQL row pagination when fetching collections.
 
-### 16.2. Hibernate có thể phân trang trong memory
+### 16.2. Hibernate Can Paginate in Memory
 
-Trong một số trường hợp Hibernate nhận ra pagination kết hợp collection fetch và phải tải toàn bộ matching result rows rồi áp pagination ở memory. Điều này có thể rất tốn bộ nhớ/độ trễ, dù API chỉ xin `size=20`.
+In some cases, Hibernate detects pagination combined with a collection fetch and loads all matching result rows before applying pagination in memory. This can consume huge memory/latency even when the API only asked for `size=20`.
 
-### 16.3. Fail fast thay vì trả về performance bất ngờ
+### 16.3. Fail Fast Rather Than Suffering Surprise Performance
 
-Có thể cấu hình Hibernate:
+You can configure Hibernate:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-Khi query cố phân trang trên collection fetch không hỗ trợ như mong muốn, Hibernate có thể báo lỗi thay vì silently thực thi pagination trong memory. Đây là property của Hibernate, kiểm tra tên/behavior theo version đang dùng.
+When a query attempts unsupported pagination over a collection fetch, Hibernate can throw an error instead of silently paginating in memory. This is a Hibernate property; check exact name/behavior for your version.
 
-### 16.4. Cách đúng thường là parent IDs trước
+### 16.4. Parent IDs First Is Usually the Right Way
 
-Phân trang parent IDs (hoặc keyset) rồi fetch graph của đúng IDs, như phần 15. Không cố chữa bằng việc thêm `DISTINCT` vào paginated fetch join.
+Paginate parent IDs (or keyset) and then fetch the graph for those exact IDs, as in Section 15. Do not try to fix it by adding `DISTINCT` to a paginated fetch join.
 
 ---
 
-## 17. Lọc parent theo child mà không làm nhân rows vô ích
+## 17. Filtering Parents by Children Without Pointlessly Multiplying Rows
 
-Ví dụ tìm các Order có ít nhất một Line SKU `"JAVA-BOOK"`.
+For example, finding Orders that have at least one Line with SKU `"JAVA-BOOK"`.
 
-Một query dùng JOIN:
+A query using `JOIN`:
 
 ```jpql
 SELECT DISTINCT o.id
@@ -912,9 +912,9 @@ WHERE l.sku = :sku
 ORDER BY o.id
 ```
 
-Nếu một Order có nhiều Lines cùng SKU, JOIN có thể trả cùng Order ID nhiều lần trước DISTINCT.
+If an Order has multiple Lines with that SKU, the `JOIN` returns the same Order ID multiple times before `DISTINCT`.
 
-### 17.1. Dùng EXISTS khi chỉ cần xét điều kiện
+### 17.1. Use `EXISTS` When Only Checking a Condition
 
 ```jpql
 SELECT o.id
@@ -928,9 +928,9 @@ WHERE EXISTS (
 ORDER BY o.id
 ```
 
-`EXISTS` diễn đạt đúng câu hỏi “có ít nhất một child khớp không?” mà không yêu cầu join all matching child rows vào top-level result.
+`EXISTS` expresses the exact question "does at least one matching child exist?" without requiring all matching child rows to be joined into the top-level result.
 
-### 17.2. Kết hợp pagination
+### 17.2. Combining with Pagination
 
 ```java
 List<Long> ids = em.createQuery(
@@ -955,51 +955,51 @@ List<Long> ids = em.createQuery(
 .getResultList();
 ```
 
-Sau đó fetch collections cho IDs như phần trước.
+Then fetch collections for those IDs as in the previous section.
 
-### 17.3. Khi cần lọc child collection được fetch
+### 17.3. When Filtering Fetched Child Collections
 
-Đừng mặc định rằng `JOIN FETCH` với điều kiện ở WHERE trên child sẽ trả **đầy đủ collection**. Nó có thể chỉ giữ child rows thỏa điều kiện trong kết quả, gây hiểu nhầm collection đã được initialized với tập con.
+Do not assume that `JOIN FETCH` with a `WHERE` condition on the child will return **the complete collection**. It may retain only child rows matching the condition, misleading code into thinking the collection was initialized with all children.
 
-Nếu nghiệp vụ cần vừa lọc parent theo một child predicate **vừa lấy toàn bộ children**, dùng `EXISTS` để lọc parent rồi fetch collection độc lập.
+If business logic needs both to filter parents by a child predicate **and fetch all children**, use `EXISTS` to filter parents and then fetch the collection independently.
 
 ---
 
-## 18. Tách query nhưng giữ đúng ranh giới transaction
+## 18. Splitting Queries While Preserving Transaction Boundaries
 
-Với nhiều queries, dữ liệu có thể thay đổi giữa các bước.
+With multiple queries, data can change between steps.
 
 ```text
 T1: Query parent IDs [42, 43]
-T2: Transaction khác thêm một Shipment cho Order#42, commit
+T2: Another transaction inserts a Shipment for Order#42, commits
 T3: Query Lines
 T4: Query Shipments
 ```
 
-Dưới một số isolation levels, response có thể phản ánh trạng thái ở các thời điểm khác nhau.
+Under some isolation levels, the response may reflect states from different timestamps.
 
-### 18.1. Đừng hứa snapshot consistency từ @Transactional(readOnly=true)
+### 18.1. Do Not Promise Snapshot Consistency from `@Transactional(readOnly=true)`
 
-Spring `@Transactional(readOnly=true)` chủ yếu là hint/cấu hình transaction phù hợp stack; không tự nâng isolation thành REPEATABLE READ hoặc SERIALIZABLE. Consistency phụ thuộc DBMS, transaction settings và concurrency.
+Spring `@Transactional(readOnly=true)` is mainly a transaction hint/config appropriate to the stack; it does not automatically elevate isolation to `REPEATABLE READ` or `SERIALIZABLE`. Consistency depends on the DBMS, transaction settings, and concurrency.
 
-### 18.2. Chọn freshness contract theo endpoint
+### 18.2. Choose a Freshness Contract per Endpoint
 
-- Dashboard gần thời gian thực có thể chấp nhận một snapshot không tuyệt đối.
-- Trang chi tiết đơn hàng dùng để thực hiện thanh toán có thể cần version/lock hoặc transaction-level consistency.
-- Export tài chính có thể cần stable snapshot hoặc một reporting job.
-- API pagination nhiều trang chịu concurrent inserts/updates cần keyset/snapshot strategy.
+- Near-real-time dashboards may accept a non-strict snapshot.
+- An order detail page used to process payment may need version/locks or transaction-level consistency.
+- Financial exports may need a stable snapshot or a reporting job.
+- Multi-page paginated APIs facing concurrent inserts/updates need a keyset/snapshot strategy.
 
-### 18.3. Một query lớn cũng không tự là giải pháp mọi consistency issue
+### 18.3. One Large Query Does Not Solve Every Consistency Issue Either
 
-JOIN FETCH một query không đảm bảo toàn bộ workflow nhiều requests có cùng snapshot. Đúng consistency cần thiết kế transaction và concurrency policy, không chỉ chọn một câu SQL.
+A single `JOIN FETCH` query does not guarantee an entire multi-request workflow shares the same snapshot. True consistency requires designing transaction and concurrency policies, not merely picking one SQL statement.
 
 ---
 
-## 19. Giải pháp 3: LAZY collections kết hợp batch fetching
+## 19. Solution 3: LAZY Collections Combined with Batch Fetching
 
-Khi số Orders mỗi trang vừa phải và không muốn viết explicit fetch queries cho mọi associations, Hibernate hỗ trợ **batch fetching**.
+When Orders per page are moderate and you do not want to write explicit fetch queries for every association, Hibernate supports **batch fetching**.
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -1011,9 +1011,9 @@ private List<OrderLine> lines;
 private List<Shipment> shipments;
 ```
 
-### 19.1. Cơ chế khái niệm
+### 19.1. Conceptual Mechanism
 
-Thay vì:
+Instead of:
 
 ```text
 SELECT lines WHERE order_id=1
@@ -1022,7 +1022,7 @@ SELECT lines WHERE order_id=2
 SELECT lines WHERE order_id=20
 ```
 
-Hibernate có thể batch collection loads:
+Hibernate can batch collection loads:
 
 ```sql
 SELECT *
@@ -1030,38 +1030,38 @@ FROM order_lines
 WHERE order_id IN (1,2,...,20);
 ```
 
-Nhờ đó, truy cập LAZY collections của nhiều Orders trong cùng persistence context có thể cần ít SELECT hơn.
+Thus, accessing `LAZY` collections of multiple Orders in the same persistence context can require fewer `SELECT`s.
 
-### 19.2. BatchSize không biến collections thành EAGER
+### 19.2. `BatchSize` Does Not Make Collections `EAGER`
 
-Nó chỉ thay **cách tối ưu loading khi collection được truy cập** theo mechanism Hibernate. Không cần fetch mọi collection ở mọi endpoint.
+It only changes **how loading is optimized when a collection is accessed** per Hibernate's mechanism. There is no need to fetch every collection on every endpoint.
 
-### 19.3. Có thể cấu hình toàn cục
+### 19.3. Can Be Configured Globally
 
 ```properties
 hibernate.default_batch_fetch_size=32
 ```
 
-Đây là property Hibernate, không thuộc JPA standard. Config có thể được áp vào proxies/collections theo mapping/version. Nên đo SQL thật và điều chỉnh batch size theo workload.
+This is a Hibernate property, not a JPA standard. The config applies to proxies/collections per mapping/version. Measure real SQL and tune batch size to the workload.
 
-### 19.4. Chi phí và giới hạn
+### 19.4. Costs and Limitations
 
-- Batch size lớn tạo `IN` lists dài; có giới hạn placeholders/bind parameters theo DBMS.
-- Nếu persistence context có rất nhiều entities, batch fetch target có thể khác trực giác.
-- Số SQL statements vẫn phụ thuộc số owners/size/batch strategy.
-- Nếu ứng dụng truy cập collections ngoài transaction/persistence context, LAZY loading có thể fail; batch size không chữa `LazyInitializationException`.
+- Large batch sizes create long `IN` lists; DBMSs limit placeholders/bind parameters.
+- If the persistence context holds very many entities, batch-fetch targets can be unintuitive.
+- SQL count still depends on owner counts, sizes, and batch strategy.
+- If the application accesses collections outside the transaction/persistence context, `LAZY` loading still fails; batch size does not cure `LazyInitializationException`.
 
-### 19.5. Khi nào phù hợp?
+### 19.5. When Does It Fit?
 
-Endpoint page 20–100 parents, cần đọc một vài collections tùy điều kiện và không muốn JOIN fetch nhiều tập hợp có thể rất phù hợp để benchmark.
+Endpoints paging 20–100 parents that conditionally read a few collections without wanting to join-fetch multiple sets are strong candidates to benchmark.
 
 ---
 
-## 20. Batch fetching và N+1: cách đo
+## 20. Batch Fetching and N+1: How to Measure
 
-Giả sử 50 Orders, mỗi Order có Lines/Shipments.
+Suppose 50 Orders, each with Lines/Shipments.
 
-Không batch:
+Without batching:
 
 ```text
 1 SELECT orders
@@ -1071,7 +1071,7 @@ Không batch:
 ~101 SQL statements
 ```
 
-Batch size 25, access trong cùng context:
+Batch size 25, accessed in the same context:
 
 ```text
 1 SELECT orders
@@ -1081,25 +1081,25 @@ Batch size 25, access trong cùng context:
 ~5 SQL statements (illustrative)
 ```
 
-Đây chỉ là **ước lượng lý tưởng**; Hibernate version, session state, loading patterns, filters và cache có thể tạo số SELECT khác. Test phải dựa vào SQL/metrics quan sát được.
+This is only an **idealized estimate**; Hibernate version, session state, loading patterns, filters, and caches can produce different `SELECT` counts. Tests must rely on observed SQL/metrics.
 
-### 20.1. Batching giảm round trips, không nhân các collections
+### 20.1. Batching Cuts Round Trips Without Multiplying Collections
 
-Mỗi query Lines trả Lines; mỗi query Shipments trả Shipments, không tạo `Lines × Shipments` trên cùng row set.
+Each Lines query returns Lines; each Shipments query returns Shipments, never creating `Lines × Shipments` in the same row set.
 
-### 20.2. Đọc thứ tự truy cập ảnh hưởng behavior
+### 20.2. Access Order Affects Behavior
 
-Nếu code truy cập `order.getLines()` sau khi session đã đóng, không có batch fetching. Nếu dùng nhiều EntityManagers riêng cho từng Order, cơ hội batch giảm.
+If code accesses `order.getLines()` after the session closes, batch fetching does not happen. If separate `EntityManager`s are used per Order, batching opportunities shrink.
 
-### 20.3. Batch size không phải càng lớn càng tốt
+### 20.3. Larger Batch Size Is Not Always Better
 
-Thử 16/32/64/128 với dữ liệu và DB mục tiêu. Đo bytes, query latency, parameters count và memory. Chọn theo workload, không dựa vào một con số “magic”.
+Test 16/32/64/128 against your target data and DB. Measure bytes, query latency, parameter counts, and memory. Choose by workload, not a "magic" number.
 
 ---
 
-## 21. Giải pháp 4: Hibernate SUBSELECT fetching
+## 21. Solution 4: Hibernate SUBSELECT Fetching
 
-Một extension Hibernate:
+A Hibernate extension:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
@@ -1109,9 +1109,9 @@ Một extension Hibernate:
 private List<OrderLine> lines;
 ```
 
-### 21.1. Ý tưởng
+### 21.1. Idea
 
-Khi một collection trên một Order được truy cập, Hibernate có thể tải collections cùng role của nhiều parent entities đã được lựa chọn trong cùng context, bằng SQL chứa subselect tương ứng với cách cha đã được lấy.
+When a collection on one Order is accessed, Hibernate can load collections of the same role for many parent entities selected in the same context using SQL containing a subselect mirroring how the parents were fetched.
 
 ```text
 SELECT orders WHERE status='PAID'
@@ -1126,30 +1126,30 @@ SUBSELECT-based load lines for selected parents
 Several orders' lines initialized
 ```
 
-### 21.2. Lợi ích
+### 21.2. Benefit
 
-Giảm N+1 của collection loading mà không JOIN đồng thời nhiều collections. Hữu ích khi cần đọc cùng một collection role trên phần lớn parents vừa được query.
+Reduces collection-loading N+1 without joining multiple collections simultaneously. Useful when reading the same collection role across most of the recently queried parents.
 
-### 21.3. Giới hạn
+### 21.3. Limitations
 
-- Hibernate-specific, không portable JPA.
-- Có thể tải nhiều collections hơn application thực sự cần.
-- Kết quả phụ thuộc parent selection/subselect scope và persistence context.
-- Không mặc định phù hợp với session chứa rất nhiều parent entities.
-- Với pagination, phải kiểm tra SQL thật để biết subselect bao gồm parents nào và có ảnh hưởng đến memory/IO.
-- Filter/tenant/session state có thể ảnh hưởng.
+- Hibernate-specific, not portable JPA.
+- Can load more collections than the application actually needs.
+- Behavior depends on parent selection/subselect scope and persistence context.
+- Not suitable by default for sessions holding huge numbers of parent entities.
+- With pagination, inspect actual SQL to verify which parents the subselect includes and its memory/I/O impact.
+- Filters/tenants/session state can affect it.
 
-### 21.4. Batch fetch vs SUBSELECT
+### 21.4. Batch Fetch vs. SUBSELECT
 
-Batch dùng group parent IDs; subselect liên hệ selection query của parents theo cơ chế provider. Cả hai giảm số queries cho LAZY collections nhưng profile chi phí khác nhau. Chọn dựa trên SQL thực tế, không chỉ annotation.
+Batch fetching uses groups of parent IDs; subselect ties into the parents' selection query per provider mechanics. Both reduce queries for `LAZY` collections yet have different cost profiles. Choose based on actual SQL, not just annotations.
 
 ---
 
-## 22. Giải pháp 5: DTO projection và nhiều truy vấn phẳng
+## 22. Solution 5: DTO Projections and Multiple Flat Queries
 
-Nhiều API chỉ cần JSON summary, không cần managed entities với lifecycle/cascades/dirty checking.
+Many APIs only need a JSON summary rather than managed entities with lifecycles/cascades/dirty checking.
 
-Ví dụ response:
+Example response:
 
 ```json
 {
@@ -1166,9 +1166,9 @@ Ví dụ response:
 }
 ```
 
-Thay vì tải cả entity graph, có thể query **ba tập dữ liệu phẳng** rồi group trong service.
+Instead of loading the entire entity graph, you can query **three flat datasets** and group them in the service.
 
-### 22.1. DTO records
+### 22.1. DTO Records
 
 ```java
 package demo.dto;
@@ -1192,9 +1192,9 @@ public record ShipmentRow(
 ) {}
 ```
 
-Các record trên là ba declarations minh họa; trong Java thật thường đặt mỗi public record ở file riêng tương ứng tên.
+These records are three illustrative declarations; in real Java, each public record typically lives in its own matching file.
 
-### 22.2. Query trang Orders
+### 22.2. Query Orders Page
 
 ```jpql
 SELECT NEW demo.dto.OrderRow(o.id, o.code)
@@ -1203,7 +1203,7 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-### 22.3. Query Lines theo Order IDs
+### 22.3. Query Lines by Order IDs
 
 ```jpql
 SELECT NEW demo.dto.LineRow(
@@ -1217,7 +1217,7 @@ WHERE l.order.id IN :ids
 ORDER BY l.order.id, l.id
 ```
 
-### 22.4. Query Shipments theo Order IDs
+### 22.4. Query Shipments by Order IDs
 
 ```jpql
 SELECT NEW demo.dto.ShipmentRow(
@@ -1230,25 +1230,25 @@ WHERE s.order.id IN :ids
 ORDER BY s.order.id, s.id
 ```
 
-### 22.5. Ưu điểm
+### 22.5. Benefits
 
-- Không cần Hibernate materialize entire managed graph.
-- Không cần fetch join hai bags.
-- Không sinh tích Line × Shipment.
-- Tránh serialize lazy proxies.
-- Chỉ lấy columns cần thiết.
-- Dễ kiểm soát shape/size response.
-- Có thể kiểm soát thứ tự child rows.
+- No need for Hibernate to materialize an entire managed graph.
+- No need to fetch-join two bags.
+- No `Line × Shipment` product generated.
+- Avoids serializing lazy proxies.
+- Selects only necessary columns.
+- Easy to control response shape/size.
+- Easy to control child row ordering.
 
-### 22.6. Lưu ý JPQL constructor expression
+### 22.6. JPQL Constructor Expression Notes
 
-Tên class DTO phải đầy đủ package và constructor/record canonical constructor có types khớp query results. Nếu project dùng JPQL/JPA version có hạn chế với một kiểu expression, kiểm tra compatibility provider/version.
+The DTO class name must be package-qualified, and its constructor / canonical record constructor must have parameter types matching the query results. If a project uses a JPQL/JPA version with limits on certain expressions, check provider/version compatibility.
 
 ---
 
-## 23. Dựng DTO graph từ ba result lists
+## 23. Assembling the DTO Graph from Three Result Lists
 
-Ví dụ:
+Example:
 
 ```java
 Map<Long, List<LineRow>> linesByOrder =
@@ -1285,13 +1285,13 @@ public record OrderResponse(
 ) {}
 ```
 
-### 23.1. Độ phức tạp nhóm dữ liệu
+### 23.1. Data-Grouping Complexity
 
-Dùng hash maps theo parent ID giúp nối các child result lists trong memory mà **không tạo SQL Cartesian product**. Chi phí phụ thuộc tổng child rows, không phụ thuộc tích của hai collection sizes.
+Using hash maps keyed by parent ID joins the child result lists in memory without **producing an SQL Cartesian product**. Cost scales with total child rows, not the product of the two collection sizes.
 
-### 23.2. Tránh nested loop không cần thiết
+### 23.2. Avoid Unnecessary Nested Loops
 
-Không viết:
+Do not write:
 
 ```java
 for (OrderRow order : orderRows) {
@@ -1304,17 +1304,17 @@ for (OrderRow order : orderRows) {
 }
 ```
 
-nếu có thể group theo ID một lần. Cách nested loop có thể tạo chi phí CPU `O(orders × children)` không cần thiết.
+when you can group by ID once. Nested loops incur unnecessary `O(orders × children)` CPU cost.
 
-### 23.3. Response DTO và authorization
+### 23.3. Response DTOs and Authorization
 
-Đừng vì có DTO projection mà bỏ kiểm tra quyền theo tenant/user. Query Orders phải được lọc hợp lệ; child queries dùng IDs từ tập đã được cho phép. Với dữ liệu nhạy cảm, có thể thêm tenant predicate ở mỗi query như defense-in-depth.
+Do not drop tenant/user authorization checks just because you use DTO projections. The Orders query must be filtered properly; child queries use IDs from the authorized set. For sensitive data, also add the tenant predicate to each child query as defense-in-depth.
 
 ---
 
-## 24. Đếm child counts mà không tải toàn bộ child objects
+## 24. Computing Child Counts Without Loading Child Objects
 
-Nếu endpoint danh sách chỉ hiển thị:
+If a list endpoint only shows:
 
 ```text
 PO-042
@@ -1322,9 +1322,9 @@ PO-042
   8 shipments
 ```
 
-thì không cần nạp `lines` và `shipments` để gọi `.size()` cho mỗi Order.
+there is no need to load `lines` and `shipments` just to call `.size()` on each Order.
 
-### 24.1. Một query GROUP BY riêng cho Lines
+### 24.1. A Separate `GROUP BY` Query for Lines
 
 ```jpql
 SELECT l.order.id, COUNT(l.id)
@@ -1333,7 +1333,7 @@ WHERE l.order.id IN :ids
 GROUP BY l.order.id
 ```
 
-### 24.2. Một query GROUP BY riêng cho Shipments
+### 24.2. A Separate `GROUP BY` Query for Shipments
 
 ```jpql
 SELECT s.order.id, COUNT(s.id)
@@ -1342,15 +1342,15 @@ WHERE s.order.id IN :ids
 GROUP BY s.order.id
 ```
 
-Sau đó map `orderId -> count`, mặc định 0 nếu không có row aggregate cho ID đó.
+Then map `orderId -> count`, defaulting to `0` if no aggregate row exists for an ID.
 
-### 24.3. Không cần fetch collection để lấy count
+### 24.3. Do Not Fetch Collections Just to Get Counts
 
-Nạp 10.000 OrderLines chỉ để hiển thị số 10.000 là rất tốn. Aggregate query giảm dữ liệu được truyền.
+Loading 10,000 `OrderLine`s just to display the number `10,000` is expensive. Aggregate queries reduce transferred data.
 
-### 24.4. COUNT(DISTINCT child.id) với hai joins vẫn có chi phí
+### 24.4. `COUNT(DISTINCT child.id)` with Two Joins Still Has Cost
 
-Một query:
+A query:
 
 ```jpql
 SELECT o.id,
@@ -1362,13 +1362,13 @@ LEFT JOIN o.shipments s
 GROUP BY o.id
 ```
 
-có thể trả đúng counts, nhưng database **vẫn phải xử lý join multiplication** trước aggregation tùy plan. Với collections lớn, hai independent aggregate queries có thể hiệu quả hơn; phải đo trên database mục tiêu.
+can return accurate counts, yet the database **still has to process join multiplication** before aggregation depending on the plan. With large collections, two independent aggregate queries can be faster; measure on the target database.
 
 ---
 
-## 25. EntityGraph: có thể thuận tiện nhưng vẫn làm nở rows
+## 25. EntityGraph: Convenient Yet Still Expands Rows
 
-JPA EntityGraph cho phép chỉ định các attributes cần load trong use case:
+JPA `EntityGraph` lets you specify attributes to load in a use case:
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -1384,56 +1384,56 @@ PurchaseOrder order = em.find(
 );
 ```
 
-### 25.1. EntityGraph diễn đạt fetch plan, không cam kết SQL shape
+### 25.1. EntityGraph Expresses Fetch Intent, Not SQL Shape
 
-Provider có thể dùng joins hoặc secondary selects tùy mapping/provider/version. Không khẳng định một graph có hai collections luôn tạo một SQL query hay luôn tránh cartesian multiplication.
+Providers may use joins or secondary selects depending on mapping/provider/version. Never claim a graph with two collections always emits one SQL query or always avoids Cartesian multiplication.
 
-### 25.2. Graph fetch cả hai collections vẫn có rủi ro
+### 25.2. Graphs Fetching Two Collections Still Carry Risk
 
-Nếu Hibernate triển khai graph bằng fetch joins của hai bags, có thể gặp MultipleBagFetchException hoặc row explosion. Chuyển JPQL `JOIN FETCH` thành graph không tự chữa vấn đề.
+If Hibernate implements the graph via fetch joins over two bags, `MultipleBagFetchException` or row explosion can occur. Rewriting JPQL `JOIN FETCH` as a graph does not automatically cure the problem.
 
-### 25.3. Graph phù hợp để mô tả tập attributes cần dùng
+### 25.3. Graphs Fit Describing Needed Attribute Sets
 
-Ví dụ detail view cần Customer và Payment (to-one) có thể là candidate tốt. Nếu graph có nhiều to-many, kiểm tra SQL thực tế và cân nhắc split graph/secondary loads.
+For example, a detail view needing Customer and Payment (to-one) can be a good candidate. If the graph has multiple to-many relationships, inspect actual SQL and consider splitting graphs/secondary loads.
 
-### 25.4. @EntityGraph trong Spring Data JPA
+### 25.4. `@EntityGraph` in Spring Data JPA
 
-`@EntityGraph(attributePaths={"lines","shipments"})` trên repository method là cách tiện để yêu cầu fetching, nhưng vấn đề cardinality vẫn y như trên. Không coi annotation là performance guarantee.
+`@EntityGraph(attributePaths={"lines","shipments"})` on a repository method is a convenient way to request fetching, yet the cardinality issues remain identical. Do not treat the annotation as a performance guarantee.
 
 ---
 
-## 26. FetchType.EAGER không phải giải pháp
+## 26. `FetchType.EAGER` Is Not a Solution
 
-Một phản ứng với `LazyInitializationException` là chuyển mọi collection sang EAGER:
+One reaction to `LazyInitializationException` is switching every collection to `EAGER`:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.EAGER)
 private List<OrderLine> lines;
 ```
 
-### 26.1. Vấn đề
+### 26.1. The Problem
 
-EAGER biểu thị dữ liệu cần được tải theo mapping contract, nhưng provider có thể thực hiện bằng joins hoặc secondary selects. Nó có thể khiến **mọi endpoint** tải Lines dù chỉ cần Order code.
+`EAGER` specifies that data must be loaded per the mapping contract, yet the provider may fulfill it via joins or secondary selects. It can force **every endpoint** to load Lines even when only the Order code is needed.
 
-### 26.2. N+1 vẫn có thể xuất hiện
+### 26.2. N+1 Can Still Happen
 
-EAGER không đồng nghĩa “tự động đúng một SQL”. Một JPQL query không fetch join association EAGER có thể cần thêm selects để đáp ứng eager loading semantics, tùy provider.
+`EAGER` does not mean "automatically one SQL statement". A JPQL query that does not fetch-join an `EAGER` association may require extra selects to satisfy eager-loading semantics, depending on the provider.
 
-### 26.3. Chiến lược thường tốt hơn
+### 26.3. Usually Better Strategy
 
-Đặt collection LAZY theo use case và thiết kế fetch plan cụ thể cho service/endpoint. Với các to-one relations cũng nên quyết định theo access pattern, tránh mặc định EAGER khi không cần.
+Keep collections `LAZY` per use case and design explicit fetch plans per service/endpoint. For to-one relationships, also decide by access pattern rather than leaving `EAGER` by default when unneeded.
 
-### 26.4. Đừng dùng Open Session in View thay thiết kế
+### 26.4. Do Not Use Open Session in View Instead of Design
 
-Giữ persistence context mở xuyên qua web serialization có thể che lazy loading trong controller nhưng tạo queries bất ngờ/N+1 khi render JSON. Nên load hoặc project dữ liệu cần thiết **trước khi trả response**, với transaction boundaries và fetch plan rõ ràng.
+Keeping the persistence context open across web serialization can hide lazy loading in the controller while generating surprise queries / N+1 during JSON rendering. Load or project needed data **before returning the response**, with clear transaction boundaries and fetch plans.
 
 ---
 
-## 27. Một-to-many độc lập khác nested one-to-many
+## 27. Independent One-to-Many vs. Nested One-to-Many
 
-Xét hai mô hình:
+Consider two models:
 
-**Hai sibling collections:**
+**Two sibling collections:**
 
 ```text
 Order
@@ -1441,13 +1441,13 @@ Order
   +-- Shipments
 ```
 
-Số row JOIN gần:
+Join row count is roughly:
 
 \[
 \lvert Lines\rvert \cdot \lvert Shipments\rvert
 \]
 
-**Một chuỗi lồng nhau:**
+**A nested chain:**
 
 ```text
 Order
@@ -1455,7 +1455,7 @@ Order
           +-- Discounts
 ```
 
-Khi JOIN fetch `order.lines` và `line.discounts`, rows gần tổng số discounts trên từng Line (với LEFT JOIN giữ Line không có Discount):
+When join-fetching `order.lines` and `line.discounts`, rows are roughly the total number of discounts across each Line (with `LEFT JOIN` keeping Lines without Discounts):
 
 \[
 R \approx
@@ -1463,30 +1463,30 @@ R \approx
 \max(1,\lvert Discounts(line)\rvert)
 \]
 
-### 27.1. Không phải mọi JOIN hai to-many đều nhân theo hai tổng độc lập
+### 27.1. Not Every Two-To-Many JOIN Multiplies Two Independent Totals
 
-Một chuỗi parent→child→grandchild có cardinality khác hai collections cùng thuộc parent. Tuy nhiên graph quá sâu vẫn có thể bùng dữ liệu nếu mỗi bước có fan-out lớn.
+A parent → child → grandchild chain has different cardinality than two collections attached to the same parent. Still, overly deep graphs can explode data if each hop has large fan-out.
 
-### 27.2. Khi thêm Shipments vào chuỗi
+### 27.2. Adding Shipments to the Chain
 
-Nếu vừa fetch Lines→Discounts vừa fetch Shipments của Order, các rows cho nhánh Lines/Discounts lại có thể nhân với số Shipments.
+If you fetch both `Lines → Discounts` and `Order.shipments`, rows for the `Lines/Discounts` branch will multiply by the number of Shipments.
 
-### 27.3. Ước lượng theo đồ thị
+### 27.3. Estimate from the Graph
 
-Trước mỗi fetch plan, vẽ association graph và đánh dấu:
+Before every fetch plan, sketch the association graph and mark:
 
-- To-one: 0 hoặc 1.
-- To-many: số lượng trung bình/tối đa.
-- Các nhánh to-many độc lập.
-- Depth của nested collections.
-- Bảng có cột lớn/LOB.
+- To-one: 0 or 1.
+- To-many: average/maximum count.
+- Independent to-many branches.
+- Depth of nested collections.
+- Tables with large columns / LOBs.
 - Pagination/filters.
 
 ---
 
-## 28. LOB và cột lớn làm tác hại nặng hơn
+## 28. LOBs and Wide Columns Magnify the Damage
 
-Một parent có column `description TEXT` lớn:
+A parent has a large `description TEXT` column:
 
 ```text
 Order.description ~ 20 KB
@@ -1495,25 +1495,25 @@ Shipments = 8
 JOIN rows = 80
 ```
 
-Nếu description bị lặp trong mỗi row, riêng parent description có thể được truyền nhiều lần theo SQL projection/driver behavior. Đây là ví dụ về **row width amplification**.
+If `description` repeats on every row, the parent description alone may be transferred repeatedly depending on SQL projection/driver behavior. This is an example of **row width amplification**.
 
-### 28.1. Đừng fetch LOB không cần
+### 28.1. Do Not Fetch Unneeded LOBs
 
-Một endpoint list chỉ cần Order ID/code/status thì projection nên chỉ chọn các fields đó. Không load `@Lob` content để đưa vào query result mà UI không dùng.
+If a list endpoint only needs Order ID/code/status, the projection should select only those fields. Do not pull `@Lob` content into query results the UI ignores.
 
-### 28.2. @Basic(fetch=LAZY) với LOB không bảo đảm luôn lazy
+### 28.2. `@Basic(fetch=LAZY)` on LOBs Does Not Guarantee Laziness
 
-Lazy basic attribute loading có thể cần bytecode enhancement/provider support. Hãy kiểm tra SQL thực tế; projection là cách chắc chắn để chỉ chọn columns cần dùng cho read-only API.
+Lazy basic attribute loading can require bytecode enhancement / provider support. Inspect actual SQL; projections are a reliable way to select only needed columns for read-only APIs.
 
-### 28.3. Kết hợp row count với bytes
+### 28.3. Pair Row Count with Bytes
 
-Khi đo, đừng chỉ đếm rows. 1.000 rows × 5 KB có thể tốn hơn 5.000 rows × 50 bytes. Network/heap/cpu phải được xem cùng nhau.
+When measuring, do not count rows alone. 1,000 rows × 5 KB can cost more than 5,000 rows × 50 bytes. Network/heap/CPU must be evaluated together.
 
 ---
 
-## 29. Pagination còn liên quan thứ tự ổn định
+## 29. Pagination Also Requires Stable Ordering
 
-Bước query IDs:
+ID-query step:
 
 ```jpql
 SELECT o.id
@@ -1522,17 +1522,17 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-### 29.1. Vì sao thêm id vào ORDER BY?
+### 29.1. Why Add `id` to `ORDER BY`?
 
-Nếu nhiều Orders có cùng `createdAt`, chỉ sort theo thời gian không cho thứ tự ổn định khi chia trang. ID làm tie-breaker.
+If multiple Orders share the same `createdAt`, sorting by timestamp alone does not give deterministic paging order. The ID acts as a tie-breaker.
 
-### 29.2. Offset pagination dưới concurrent writes
+### 29.2. Offset Pagination Under Concurrent Writes
 
-Nếu một Order mới được thêm vào đầu danh sách giữa page 1 và page 2, offset-based pages có thể lặp/bỏ sót records. Đây là vấn đề pagination semantics độc lập với fetch strategy.
+If a new Order is inserted at the top of the list between page 1 and page 2, offset-based pages can duplicate or skip records. This is a pagination semantics issue independent of fetch strategy.
 
-### 29.3. Keyset pagination
+### 29.3. Keyset Pagination
 
-Có thể dùng last seen `(createdAt,id)` làm cursor:
+You can use the last seen `(createdAt, id)` as a cursor:
 
 ```jpql
 SELECT o.id
@@ -1548,57 +1548,57 @@ WHERE o.status = :status
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Sau đó fetch child graph theo page IDs. Query minh họa cho sort DESC và cursor hợp lệ; xử lý page đầu, nulls và input validation trong code production.
+Then fetch the child graph by page IDs. The query illustrates `DESC` sorting with a valid cursor; handle the first page, nulls, and input validation in production code.
 
-### 29.4. Keyset không tự tránh join multiplication
+### 29.4. Keyset Does Not Automatically Avoid Join Multiplication
 
-Dù dùng cursor, vẫn nên tách bước parent IDs khỏi các to-many fetches. Keyset giải quyết traversal/offset issues, không phải cartesian product.
+Even with a cursor, still separate the parent IDs step from to-many fetches. Keyset solves traversal/offset issues, not Cartesian products.
 
 ---
 
-## 30. Khi cần sort parent theo thông tin child
+## 30. When You Must Sort Parents by Child Data
 
-Ví dụ: “Orders có shipment gần nhất trước”.
+For example: "Orders with the most recent shipment first".
 
-Nếu query JOIN nhiều Shipments rồi ORDER BY `s.createdAt`, một Order có nhiều shipment timestamps. Thế nào là vị trí **của Order** trong danh sách?
+If a query joins multiple Shipments and orders by `s.createdAt`, one Order has multiple shipment timestamps. What is **the Order's** position in the list?
 
-### 30.1. Phải định nghĩa aggregate sort key
+### 30.1. An Aggregate Sort Key Must Be Defined
 
-Ví dụ:
+For example:
 
 - Max shipment timestamp.
 - Min shipment timestamp.
-- Count shipments.
-- Tổng quantity.
-- Một trạng thái đã được tính sẵn.
+- Shipment count.
+- Total quantity.
+- A precomputed status.
 
-### 30.2. Tách query chọn parent IDs
+### 30.2. Separate the Parent-ID Selection Query
 
-Dùng aggregate/grouping hoặc một view/reporting table phù hợp để chọn IDs theo aggregate sort key. Sau đó fetch các collections cho IDs đã chọn.
+Use aggregation/grouping or an appropriate view/reporting table to select IDs by the aggregate sort key. Then fetch collections for those selected IDs.
 
-### 30.3. Tránh paginate thẳng trên joined child rows
+### 30.3. Avoid Paginating Directly Over Joined Child Rows
 
-Nếu SQL có 20 rows nhưng chỉ 5 Orders unique sau khử trùng lặp, `LIMIT 20` không nghĩa “20 Orders”. Cần query parent-level selection đúng.
+If SQL returns 20 rows representing only 5 unique Orders after deduplication, `LIMIT 20` does not mean "20 Orders". You need proper parent-level selection.
 
 ---
 
-## 31. Query chunking với WHERE IN
+## 31. Query Chunking with `WHERE IN`
 
-Một trang 20–50 IDs thường đơn giản. Nhưng nếu export 50.000 Orders rồi dùng:
+A page of 20–50 IDs is usually simple. However, when exporting 50,000 Orders and using:
 
 ```jpql
 WHERE o.id IN :ids
 ```
 
-với 50.000 bind values, có thể gặp:
+with 50,000 bind values, you can hit:
 
-- DB parameter limit.
+- DB parameter limits.
 - SQL length/preparation overhead.
-- Execution plan không ổn định.
-- Network/driver memory.
+- Unstable execution plans.
+- Network/driver memory limits.
 - Provider parameter expansion limits.
 
-### 31.1. Chia IDs thành chunks
+### 31.1. Split IDs into Chunks
 
 ```text
 IDs [1..50000]
@@ -1607,32 +1607,32 @@ IDs [1..50000]
   ...
 ```
 
-Mỗi chunk tải Lines và Shipments theo fetch plan tương ứng.
+Each chunk loads Lines and Shipments per its fetch plan.
 
-### 31.2. Không dùng chunk size vô hạn
+### 31.2. Do Not Use Unbounded Chunk Sizes
 
-Chọn theo DBMS/driver, connection pool, memory, latency, query plan. Có thể bắt đầu benchmark với 100–1000 IDs nhưng không xem đó là rule cố định.
+Choose based on DBMS/driver, connection pool, memory, latency, and query plans. You can start benchmarking with 100–1,000 IDs without treating that as a fixed rule.
 
-### 31.3. Giữ original parent order
+### 31.3. Preserve Original Parent Order
 
-Sau nhiều chunk queries, gom kết quả vào Map theo ID rồi sắp lại theo thứ tự parent IDs ban đầu. `IN` không bảo đảm thứ tự.
+Across multiple chunk queries, collect results into a `Map` by ID and reorder according to the original parent IDs. `IN` does not guarantee order.
 
-### 31.4. Export lớn có thể cần streaming
+### 31.4. Large Exports May Need Streaming
 
-Thay vì nạp tất cả Orders và collections vào persistence context rồi giữ đến cuối, đọc theo pages/chunks, chuyển sang DTO, giải phóng memory theo transaction boundaries phù hợp. Nếu dùng `em.clear()`, phải đảm bảo không cần các managed instances đã bị detach; xử lý từng chunk độc lập.
+Instead of loading all Orders and collections into the persistence context and holding them until the end, read in pages/chunks, convert to DTOs, and release memory across appropriate transaction boundaries. If calling `em.clear()`, ensure no detached managed instances are needed later; process each chunk independently.
 
 ---
 
-## 32. Count query riêng cho Page
+## 32. Separate Count Query for `Page`
 
-Một UI phân trang có thể cần:
+A paginated UI may need:
 
 ```text
 content: 20 Orders
-totalElements: 6.420 Orders
+totalElements: 6,420 Orders
 ```
 
-### 32.1. Đếm trên parent
+### 32.1. Count on the Parent
 
 ```jpql
 SELECT COUNT(o)
@@ -1640,7 +1640,7 @@ FROM PurchaseOrder o
 WHERE o.status = :status
 ```
 
-Nếu lọc theo child:
+If filtering by child:
 
 ```jpql
 SELECT COUNT(o)
@@ -1654,53 +1654,53 @@ WHERE o.status = :status
   )
 ```
 
-### 32.2. Không COUNT trên fetch join
+### 32.2. Do Not `COUNT` Over a Fetch Join
 
-JPQL fetch join nhằm load association của entity được chọn; sử dụng fetch join trong count query không phù hợp và có thể gây lỗi. Count query nên độc lập với fetch graph.
+JPQL fetch joins exist to load associations of selected entities; using a fetch join in a count query is inappropriate and can cause errors. Count queries should be independent of fetch graphs.
 
-### 32.3. Pageable của Spring Data JPA
+### 32.3. Spring Data JPA `Pageable`
 
-Với custom `@Query` có join/filter phức tạp, cần xác nhận count query đúng parent-level semantics. Không để framework tự suy count query sai từ một content query có fetch join/multiple joins.
+With complex custom `@Query` joins/filters, verify the count query matches parent-level semantics. Do not let the framework infer an incorrect count query from a content query containing fetch joins or multiple joins.
 
-### 32.4. Khi không cần total count
+### 32.4. When Total Count Is Not Needed
 
-Một `Slice` hoặc logic lấy `pageSize+1` IDs có thể tránh count query lớn, nếu API chỉ cần biết `hasNext`.
+A `Slice` or fetching `pageSize + 1` IDs avoids an expensive count query if the API only needs to know `hasNext`.
 
 ---
 
-## 33. Projection phẳng bằng SQL: khi nào cần JDBC?
+## 33. Flat Projections via SQL: When Is JDBC Needed?
 
-JPA/JPQL có thể đủ cho phần lớn read flows. Nhưng báo cáo phức tạp có thể dùng:
+JPA/JPQL suffices for most read flows. Yet complex reports may use:
 
 - Native SQL projections.
-- JDBC/JdbcTemplate.
-- jOOQ hoặc SQL query builder tương ứng.
-- Database views/materialized views.
-- Reporting read model.
+- JDBC / `JdbcTemplate`.
+- jOOQ or an equivalent SQL query builder.
+- Database views / materialized views.
+- Reporting read models.
 
-### 33.1. Lợi ích
+### 33.1. Benefits
 
-Cho phép dùng SQL aggregation/window functions, JSON aggregation và strategies đặc thù DBMS để giảm round trips hoặc trả đúng shape cần thiết.
+Allows using SQL aggregation/window functions, JSON aggregation, and DBMS-specific strategies to cut round trips or return the exact required shape.
 
-### 33.2. JSON aggregation cần đo
+### 33.2. JSON Aggregation Must Be Measured
 
-Một PostgreSQL query dùng `json_agg` để gom Lines và Shipments độc lập có thể trả một row per Order, nhưng nếu JOIN trực tiếp hai collections rồi `json_agg`, JSON arrays có thể vẫn bị duplicate elements vì nhân rows.
+A PostgreSQL query using `json_agg` to aggregate Lines and Shipments independently can return one row per Order, yet if you join two collections directly and then call `json_agg`, JSON arrays can still receive duplicate elements from row multiplication.
 
-Thường cần aggregate **mỗi collection trong subquery/lateral query độc lập** rồi join aggregates vào Order.
+Usually you must aggregate **each collection in an independent subquery/lateral query** and then join the aggregates onto `Order`.
 
-### 33.3. Database-side aggregation không miễn phí
+### 33.3. Database-Side Aggregation Is Not Free
 
-Nó chuyển công việc assembly sang DB, có thể tăng DB CPU/memory. So sánh với ba flat queries và Java grouping; không mặc định native JSON aggregation luôn nhanh hơn.
+It shifts assembly work onto the DB, potentially raising DB CPU/memory. Compare against three flat queries plus Java grouping; never assume native JSON aggregation is always faster.
 
-### 33.4. Khi JPA entity management không cần thiết
+### 33.4. When JPA Entity Management Is Unnecessary
 
-Với read-only report, DTO/SQL projection có thể rõ và rẻ hơn managed entity graph, đặc biệt nếu response rất rộng.
+For read-only reports, DTO/SQL projections can be clearer and cheaper than managed entity graphs, especially when responses are wide.
 
 ---
 
-## 34. Không lạm dụng serialization trực tiếp entity graph
+## 34. Do Not Overuse Direct Entity-Graph Serialization
 
-Một controller:
+A controller:
 
 ```java
 @GetMapping("/orders")
@@ -1709,26 +1709,26 @@ public List<PurchaseOrder> listOrders() {
 }
 ```
 
-có thể khiến JSON serializer truy cập nhiều LAZY collections. Tùy persistence context/OSIV, kết quả là:
+can cause the JSON serializer to access many `LAZY` collections. Depending on persistence context/OSIV, outcomes include:
 
-- `LazyInitializationException` nếu context đã đóng.
-- N+1 queries nếu context còn mở.
-- Dữ liệu graph quá rộng.
-- Cyclic associations gây recursion.
-- Payload lớn hơn yêu cầu.
-- Exposure các fields không nên public.
+- `LazyInitializationException` if the context is closed.
+- N+1 queries if the context remains open.
+- Overly broad graph data.
+- Cyclic associations causing recursion.
+- Larger payloads than required.
+- Exposure of fields that should not be public.
 
-### 34.1. Tách read model
+### 34.1. Separate Read Models
 
-Dùng `OrderCardResponse` cho danh sách, `OrderDetailResponse` cho chi tiết, `OrderExportRow` cho export. Mỗi use case có fetch plan phù hợp.
+Use `OrderCardResponse` for lists, `OrderDetailResponse` for detail, and `OrderExportRow` for exports. Each use case has its own fetch plan.
 
-### 34.2. Không giải quyết bằng EAGER tất cả associations
+### 34.2. Do Not Fix by Making All Associations `EAGER`
 
-EAGER default có thể làm mọi request tải graph quá lớn.
+`EAGER` defaults can force every request to load overly large graphs.
 
-### 34.3. Định nghĩa giới hạn response
+### 34.3. Define Response Bounds
 
-Ví dụ một Order có 100.000 Lines, detail endpoint có thể cần child pagination riêng:
+For example, if an Order has 100,000 Lines, the detail endpoint may need separate child pagination:
 
 ```http
 GET /orders/42
@@ -1736,50 +1736,50 @@ GET /orders/42/lines?page=0&size=100
 GET /orders/42/shipments?page=0&size=50
 ```
 
-Tránh mong một response detail duy nhất chứa dữ liệu vô hạn.
+Avoid expecting a single detail response to hold unbounded data.
 
 ---
 
-## 35. Một bảng so sánh các chiến lược
+## 35. Strategy Comparison Table
 
-| Chiến lược | Số queries | Row multiplication | Pagination parent | Tính portable |
+| Strategy | Query Count | Row Multiplication | Parent Pagination | Portability |
 |---|---|---|---|---|
-| JOIN FETCH một to-many | Ít | Theo một collection | Cẩn thận với paging | JPQL/JPA |
-| JOIN FETCH hai to-many | Rất ít | **Cao: tích các sizes** | Dễ gặp vấn đề | JPQL hợp lệ tùy mapping; Hibernate có multiple-bag limitation |
-| Tách fetch từng collection | Thường 2–3 | Tránh tích giữa các sibling collections | Tốt khi IDs selected trước | JPA |
-| LAZY + batch fetching | Giảm N+1 | Không JOIN các sibling collections | Tốt | Hibernate-specific config |
-| SUBSELECT fetching | Ít hơn N+1 trong use case phù hợp | Không JOIN sibling collections | Cần đo scope | Hibernate-specific |
-| EntityGraph nhiều collections | Phụ thuộc provider | **Có thể cao** | Cần kiểm tra | JPA graph API, execution provider-dependent |
-| DTO flat queries | Thường 2–3 | Không có sibling cross product | Tốt | JPQL/JPA |
-| Aggregated counts | Ít | Tránh tải children | Tốt | JPQL/JPA |
-| JSON aggregation độc lập | Có thể 1 | Không nếu SQL đúng | Phụ thuộc design | DBMS-specific |
-| Secondary child pagination | Theo endpoint | Không bắt buộc | Parent và child paging tách | JPA/SQL |
+| `JOIN FETCH` one to-many | Few | Proportional to one collection | Careful with paging | JPQL/JPA |
+| `JOIN FETCH` two to-many | Very few | **High: product of sizes** | Prone to issues | Valid JPQL depending on mapping; Hibernate has multiple-bag limit |
+| Split fetch per collection | Usually 2–3 | Avoids product across sibling collections | Good when IDs selected first | JPA |
+| `LAZY` + batch fetching | Cuts N+1 | Does not join sibling collections | Good | Hibernate-specific config |
+| `SUBSELECT` fetching | Fewer than N+1 in matching cases | Does not join sibling collections | Needs scope measurement | Hibernate-specific |
+| `EntityGraph` multiple collections | Provider-dependent | **Can be high** | Must verify | JPA graph API, provider-dependent execution |
+| DTO flat queries | Usually 2–3 | No sibling cross-product | Good | JPQL/JPA |
+| Aggregated counts | Few | Avoids loading children | Good | JPQL/JPA |
+| Independent JSON aggregation | Potentially 1 | None if SQL is right | Design-dependent | DBMS-specific |
+| Secondary child pagination | Per endpoint | Optional | Parent and child paging separated | JPA/SQL |
 
-**Lựa chọn ưu tiên thường phụ thuộc cardinality, query frequency, loại response, transaction consistency và database workload**, không phụ thuộc số queries thuần túy.
+**The preferred choice depends on cardinality, query frequency, response type, transaction consistency, and database workload**, not pure query count alone.
 
 ---
 
-## 36. Case study: endpoint Order detail
+## 36. Case Study: Order Detail Endpoint
 
-### Yêu cầu
+### Requirements
 
 ```text
 GET /orders/42
-Hiển thị:
+Display:
   code, status, customerName
   3 Lines
   4 Shipments
 ```
 
-### 36.1. Cách kém hiệu quả
+### 36.1. Inefficient Approach
 
-Fetch `customer` (to-one), `lines` (to-many), `shipments` (to-many) cùng một query. Nếu Hibernate cho phép, rows có thể 12; nếu bags, có thể exception.
+Fetch `customer` (to-one), `lines` (to-many), and `shipments` (to-many) in one query. If Hibernate permits it, rows may be 12; if bags, it may throw an exception.
 
-### 36.2. Phương án đề xuất
+### 36.2. Recommended Approach
 
 - Query Order + Customer + Lines.
 - Query Order + Shipments.
-- Map sang DTO trong service transaction.
+- Map to DTO inside the service transaction.
 
 ```jpql
 SELECT DISTINCT o
@@ -1789,9 +1789,9 @@ LEFT JOIN FETCH o.lines
 WHERE o.id = :id
 ```
 
-Lưu ý `customer` là một association to-one **giả định thêm vào model Order**; ví dụ phần 6 chưa khai báo property ấy. Query chỉ dùng được sau khi có mapping tương ứng.
+Note that `customer` is a to-one association **assumed added to the Order model**; Section 6 did not declare that property. The query works only after adding the corresponding mapping.
 
-Query thứ hai:
+Second query:
 
 ```jpql
 SELECT DISTINCT o
@@ -1800,59 +1800,59 @@ LEFT JOIN FETCH o.shipments
 WHERE o.id = :id
 ```
 
-### 36.3. Khi nào không cần fetch Lines?
+### 36.3. When Are Lines Not Needed?
 
-Nếu endpoint chỉ hiển thị order header/status, đừng fetch Lines/Shipments chỉ vì có mapping. Một DTO projection của Order headers có thể rẻ nhất.
+If the endpoint only displays order header/status, do not fetch Lines/Shipments merely because the mapping exists. A DTO projection of Order headers can be cheapest.
 
 ---
 
-## 37. Case study: trang 50 Orders
+## 37. Case Study: Page of 50 Orders
 
-### Yêu cầu
+### Requirements
 
 ```text
 GET /orders?status=PAID&page=0&size=50
 
-Mỗi row hiển thị:
+Each row displays:
   id, code, createdAt, totalLines, totalShipments
 ```
 
-### 37.1. Phương án tệ
+### 37.1. Poor Approach
 
-Fetch 50 Orders cùng toàn bộ Lines và Shipments để gọi `.size()`.
+Fetch 50 Orders along with all Lines and Shipments just to call `.size()`.
 
-Với trung bình 20 Lines và 5 Shipments:
+With an average of 20 Lines and 5 Shipments:
 
 ```text
-Join rows ≈ 50 × 20 × 5 = 5.000
-Logical children ≈ 50 × (20 + 5) = 1.250
+Join rows ≈ 50 × 20 × 5 = 5,000
+Logical children ≈ 50 × (20 + 5) = 1,250
 ```
 
-### 37.2. Phương án phù hợp hơn
+### 37.2. Better Approach
 
 1. Query 50 Order IDs + headers.
 2. Query `COUNT(lines) GROUP BY orderId`.
 3. Query `COUNT(shipments) GROUP BY orderId`.
-4. Ghép counts theo ID.
-5. Không load collection entities.
+4. Merge counts by ID.
+5. Do not load collection entities.
 
-### 37.3. Đo điểm hòa vốn
+### 37.3. Measure the Break-Even Point
 
-Nếu payload chỉ vài columns và số Orders nhỏ, nhiều approaches có thể đủ nhanh. Benchmark vẫn cần thiết; không nâng complexity quá mức khi chưa có bottleneck.
+If payloads have only a few columns and Order count is small, many approaches may be fast enough. Benchmarks remain necessary; do not overcomplicate before a bottleneck exists.
 
 ---
 
-## 38. Case study: export 10.000 Orders
+## 38. Case Study: Exporting 10,000 Orders
 
-### Yêu cầu
+### Requirements
 
-Xuất file report chứa Order, Lines và Shipments.
+Export a report file containing Orders, Lines, and Shipments.
 
-### 38.1. Không JOIN tất cả và hold managed graph
+### 38.1. Do Not Join Everything and Hold a Managed Graph
 
-Một join rows với trung bình 10 × 8 có thể tạo ~800.000 result rows. Nếu thêm một association to-many nữa, kích thước có thể tăng theo cấp số nhân.
+Join rows averaging 10 × 8 can generate ~800,000 result rows. Adding one more to-many association scales size exponentially.
 
-### 38.2. Một pipeline khả thi
+### 38.2. A Feasible Pipeline
 
 ```text
 Get next 200 Order IDs by keyset
@@ -1876,40 +1876,40 @@ Release chunk memory
 Next cursor / chunk
 ```
 
-### 38.3. Memory và transaction boundaries
+### 38.3. Memory and Transaction Boundaries
 
-Với export dài, cần thiết kế snapshot/freshness policy, streaming output, chunk boundaries và retryability. Không giữ một EntityManager với hàng chục nghìn managed entities vô thời hạn nếu không cần.
+For long exports, design snapshot/freshness policies, streaming output, chunk boundaries, and retryability. Do not hold an `EntityManager` with tens of thousands of managed entities indefinitely when unneeded.
 
-### 38.4. Không tự clear khi vẫn cần lazy fields
+### 38.4. Do Not Clear If Lazy Fields Are Still Needed
 
-Sau khi detach entities, lazy associations chưa loaded có thể không truy cập được. Với DTO flat projections, giảm phụ thuộc vào persistence context giúp xử lý chunk dễ hơn.
+After detaching entities, unloaded lazy associations become inaccessible. With flat DTO projections, reducing reliance on the persistence context makes chunk processing easier.
 
 ---
 
-## 39. Query plan và optimizer khi JOIN nhiều collections
+## 39. Query Plans and Optimizer When Joining Multiple Collections
 
-Một query nhiều JOIN có thể dùng:
+A multi-join query can use:
 
 - Nested loop joins.
 - Hash joins.
 - Merge joins.
 - Index scans.
 - Sequential scans.
-- Sort/aggregate.
+- Sorts/aggregates.
 
-Cách thực thi phụ thuộc DBMS, statistics, indexes và cardinality estimates.
+Execution depends on the DBMS, statistics, indexes, and cardinality estimates.
 
-### 39.1. EXPLAIN giúp xác định điều gì?
+### 39.1. What Does EXPLAIN Help Identify?
 
-- Cardinality ước tính và thực tế của từng bước.
-- JOIN algorithm.
-- Số rows trước/ sau JOIN.
+- Estimated vs. actual cardinality at each step.
+- Join algorithm.
+- Row counts before/after joins.
 - Filter selectivity.
 - Sort/hash memory.
 - Table/index access.
-- Timing/IO nếu dùng explain analyze theo DBMS.
+- Timing/I/O when using `EXPLAIN ANALYZE` per DBMS.
 
-### 39.2. Ví dụ PostgreSQL
+### 39.2. PostgreSQL Example
 
 ```sql
 EXPLAIN (ANALYZE, BUFFERS)
@@ -1920,34 +1920,34 @@ LEFT JOIN shipments s ON s.order_id = o.id
 WHERE o.status = 'PAID';
 ```
 
-Chỉ chạy `EXPLAIN ANALYZE` trên môi trường/khối lượng được phép vì nó **thực thi query**. Đối với SELECT thường an toàn về dữ liệu, nhưng vẫn có thể tiêu tốn đáng kể tài nguyên trên production.
+Run `EXPLAIN ANALYZE` only in permitted environments/volumes because it **executes the query**. For `SELECT`s it is normally safe for data, yet can still consume substantial resources in production.
 
-### 39.3. DBA thống kê sai có thể làm nặng hơn
+### 39.3. Bad DBA Statistics Can Make It Worse
 
-Nếu optimizer đánh giá thấp kích thước JOIN result, nó có thể chọn kế hoạch kém. Indexes/stats có thể cải thiện plan, nhưng phải giải quyết **fetch shape** khi cardinality logic quá cao.
+If the optimizer underestimates the size of a `JOIN` result, it may pick a poor plan. Indexes/stats can improve the plan, yet you must fix the **fetch shape** when logical cardinality is too high.
 
 ---
 
-## 40. Đo đúng: query count và row count
+## 40. Measuring Properly: Query Count and Row Count
 
-Các metrics nên thu:
+Metrics to collect:
 
-1. Số SQL statements phát ra.
-2. Số rows thực tế được JDBC đọc hoặc DB trả.
-3. Kích thước payload SQL/bytes.
-4. Latency p50/p95/p99 ở endpoint.
-5. DB execution time và plans.
-6. Database CPU/IO.
-7. Entity load/collection fetch counts.
+1. Number of SQL statements emitted.
+2. Actual rows read by JDBC or returned by the DB.
+3. SQL payload size / bytes.
+4. Endpoint p50/p95/p99 latency.
+5. DB execution time and plans.
+6. Database CPU/I/O.
+7. Entity load / collection fetch counts.
 8. JVM heap/GC/hydration cost.
-9. Result entity IDs và collection sizes.
-10. Độ đúng của pagination/order.
-11. Tần suất cache hits và ảnh hưởng cold/warm.
-12. Concurrent load/connection pool behavior.
+9. Result entity IDs and collection sizes.
+10. Pagination/ordering correctness.
+11. Cache hit rate and cold/warm effects.
+12. Concurrent load / connection pool behavior.
 
-### 40.1. Hibernate statistics
+### 40.1. Hibernate Statistics
 
-Hibernate có `SessionFactory.getStatistics()` và các counters như query execution count, entity load count, collection fetch/load counts theo version.
+Hibernate provides `SessionFactory.getStatistics()` and counters such as query execution count, entity load count, and collection fetch/load counts depending on version.
 
 ```java
 org.hibernate.SessionFactory sf =
@@ -1974,23 +1974,23 @@ System.out.println(
         + stats.getCollectionLoadCount());
 ```
 
-Các APIs/counters là Hibernate-specific. Cần đối chiếu version và hiểu rằng chúng **không luôn cung cấp trực tiếp số JDBC rows** cho mọi SQL query.
+These APIs/counters are Hibernate-specific. Cross-check your version and understand that they **do not always directly provide JDBC row counts** for every SQL query.
 
-### 40.2. Muốn đo SQL rows cần công cụ phù hợp
+### 40.2. Measuring SQL Rows Requires the Right Tool
 
-Sử dụng JDBC proxy/instrumentation, SQL logging kết hợp DB profiler, execution statistics, driver instrumentation hoặc query plan với actual rows. Chỉ bật `hibernate.show_sql=true` chưa chắc cho biết mỗi query trả bao nhiêu rows.
+Use a JDBC proxy/instrumentation, SQL logging paired with a DB profiler, execution statistics, driver instrumentation, or query plans with actual rows. Enabling `hibernate.show_sql=true` alone does not tell you how many rows each query returned.
 
-### 40.3. Không chỉ nhìn Java result list
+### 40.3. Do Not Look Only at the Java Result List
 
-Một query nhiều JOIN có thể trả List chỉ 20 Orders unique nhưng JDBC đã xử lý 10.000 rows.
+A multi-join query might return a `List` of only 20 unique Orders while JDBC processed 10,000 rows.
 
-### 40.4. So sánh công bằng
+### 40.4. Fair Comparisons
 
-Giữ cố định dataset, DB statistics, transaction isolation, fetch columns, page size, cache warm state và concurrency. Nếu phương án A trả toàn bộ children còn B chỉ trả counts, chúng **không tương đương về requirements**, không so sánh như hai cách hoàn thành cùng một chức năng.
+Hold constant the dataset, DB statistics, transaction isolation, fetched columns, page size, cache warmth, and concurrency. If approach A returns all children while B returns only counts, they are **not functionally equivalent** and must not be compared as two ways of doing the same job.
 
 ---
 
-## 41. Thí nghiệm A: tái hiện row multiplication bằng SQL
+## 41. Experiment A: Reproducing Row Multiplication in SQL
 
 Fixture:
 
@@ -2000,7 +2000,7 @@ Order #42
   4 Shipments
 ```
 
-Chạy:
+Run:
 
 ```sql
 SELECT COUNT(*) AS joined_rows
@@ -2010,9 +2010,9 @@ LEFT JOIN shipments s ON s.order_id = o.id
 WHERE o.id = 42;
 ```
 
-Expected `joined_rows = 12` nếu dữ liệu đúng và không có filter khác.
+Expected `joined_rows = 12` if data is valid and no other filters exist.
 
-### 41.1. So sánh với các truy vấn tách
+### 41.1. Compare with Split Queries
 
 ```sql
 SELECT COUNT(*)
@@ -2024,26 +2024,26 @@ FROM shipments
 WHERE order_id = 42;
 ```
 
-Expected 3 và 4.
+Expected 3 and 4.
 
-### 41.2. Thử các trường hợp rỗng
+### 41.2. Test Empty Cases
 
 - 0 Lines / 4 Shipments.
 - 3 Lines / 0 Shipments.
 - 0 Lines / 0 Shipments.
 - 1 Line / 1 Shipment.
 
-Xác nhận công thức `max(1, lines) × max(1, shipments)` trong tình huống LEFT JOIN đơn giản.
+Confirm the formula `max(1, lines) × max(1, shipments)` for simple `LEFT JOIN` cases.
 
-### 41.3. Không dùng COUNT(*) của JOIN để đếm Lines
+### 41.3. Do Not Use `COUNT(*)` Over the `JOIN` to Count Lines
 
-Nếu query có cả Shipments join, `COUNT(l.id)` sẽ đếm lặp Lines theo số Shipments. Dùng aggregation strategy phù hợp hoặc query Lines riêng.
+If the query also joins Shipments, `COUNT(l.id)` counts Lines repeatedly per Shipment. Use an appropriate aggregation strategy or query Lines separately.
 
 ---
 
-## 42. Thí nghiệm B: MultipleBagFetchException
+## 42. Experiment B: `MultipleBagFetchException`
 
-Dùng Hibernate với hai collections theo bag semantics.
+Use Hibernate with two collections having bag semantics.
 
 ```jpql
 SELECT o
@@ -2053,107 +2053,107 @@ LEFT JOIN FETCH o.shipments
 WHERE o.id = :id
 ```
 
-### 42.1. Điều cần ghi
+### 42.1. What to Record
 
 - Hibernate ORM version.
-- Mapping `List` có `@OrderColumn` hay không.
-- Exception type/root cause.
-- Exception xảy ra trước SQL hay sau SQL.
-- Đã có một query fetch join khác không.
-- Graph `@EntityGraph` có thay đổi behavior không.
+- Whether `List` mappings have `@OrderColumn`.
+- Exception type / root cause.
+- Whether the exception fires before or after SQL.
+- Whether another fetch-join query already ran.
+- Whether `@EntityGraph` changes behavior.
 
-### 42.2. Điều cần kết luận
+### 42.2. What to Conclude
 
-Exception phản ánh giới hạn Hibernate khi đồng thời fetch nhiều bag collections, không phải JPA portable exception bắt buộc mọi provider ném cùng class.
+The exception reflects a Hibernate restriction when fetching multiple bag collections simultaneously, not a portable JPA exception that every provider is required to throw under the same class.
 
-### 42.3. Không dùng Set conversion làm “đáp án tối ưu” duy nhất
+### 42.3. Do Not Use Set Conversion as the Sole "Optimal Answer"
 
-Có thể thử Set mapping trong một mô hình riêng **với equality đúng**, rồi đo SQL row count. Nếu query chạy được nhưng vẫn trả 12 rows, chứng minh hai vấn đề khác nhau.
-
----
-
-## 43. Thí nghiệm C: DISTINCT không xóa chi phí JOIN
-
-Chuẩn bị một mapping/query hợp lệ cho provider để JOIN hai collections, ví dụ hai Set associations trong sandbox có test `equals/hashCode` phù hợp.
-
-1. Chạy query không `DISTINCT`.
-2. Ghi SQL và rows.
-3. Chạy query có `DISTINCT`.
-4. Ghi SQL và rows.
-5. So sánh số Order IDs unique.
-6. So sánh collection sizes thực tế.
-7. Ghi Hibernate version.
-8. Đo latency/memory.
-
-### 43.1. Kỳ vọng khái niệm
-
-`DISTINCT` có thể làm result list root entities unique theo semantics, nhưng khi child columns khác nhau, SQL join rows vẫn có thể bằng phép nhân.
-
-### 43.2. Không suy SQL DISTINCT được đẩy xuống DB ở mọi version
-
-Provider/version có thể xử lý duplicate root references theo cơ chế khác nhau. Quan sát actual SQL và kế hoạch thay vì đoán từ JPQL text.
+You can test `Set` mapping in a separate model **with proper equality**, and measure SQL row count. If the query runs yet still returns 12 rows, it proves the two problems are distinct.
 
 ---
 
-## 44. Thí nghiệm D: tải hai collections bằng hai queries
+## 43. Experiment C: `DISTINCT` Does Not Eliminate `JOIN` Cost
 
-1. Dùng cùng EntityManager.
+Prepare a mapping/query valid for the provider to join two collections, such as two `Set` associations in a sandbox with proper test `equals`/`hashCode`.
+
+1. Run the query without `DISTINCT`.
+2. Record SQL and rows.
+3. Run the query with `DISTINCT`.
+4. Record SQL and rows.
+5. Compare unique Order ID counts.
+6. Compare actual collection sizes.
+7. Record Hibernate version.
+8. Measure latency/memory.
+
+### 43.1. Conceptual Expectation
+
+`DISTINCT` can keep the root entity result list unique per semantics, yet when child columns differ, SQL join rows can still equal the product.
+
+### 43.2. Do Not Assume SQL `DISTINCT` Is Pushed Down Everywhere
+
+Providers/versions handle duplicate root references via different mechanisms. Inspect actual SQL and plans rather than guessing from JPQL text.
+
+---
+
+## 44. Experiment D: Loading Two Collections via Two Queries
+
+1. Use the same `EntityManager`.
 2. Query `LEFT JOIN FETCH o.lines`.
 3. Query `LEFT JOIN FETCH o.shipments`.
-4. Kiểm tra cả hai collections initialized.
-5. Assert mỗi collection có đúng số phần tử.
-6. Ghi SQL statement count.
-7. Ghi tổng SQL rows.
-8. Thử gọi `em.clear()` giữa queries và giải thích behavior khác.
-9. Thử đổi thứ tự hai fetch queries.
-10. So sánh với single multi-collection JOIN query.
+4. Verify both collections are initialized.
+5. Assert each collection has the exact element count.
+6. Record SQL statement count.
+7. Record total SQL rows.
+8. Try calling `em.clear()` between queries and explain the differing behavior.
+9. Try swapping the order of the two fetch queries.
+10. Compare against a single multi-collection `JOIN` query.
 
-### 44.1. Kết quả logic
+### 44.1. Logical Result
 
-Một Order 3 Lines + 4 Shipments nên có đúng các child IDs:
+An Order with 3 Lines + 4 Shipments must have exact child IDs:
 
 ```text
 lines: [L1, L2, L3]
 shipments: [S1, S2, S3, S4]
 ```
 
-Không chấp nhận list duplicates do join explosion.
+List duplicates caused by join explosion are unacceptable.
 
-### 44.2. Độ đúng trước hiệu năng
+### 44.2. Correctness Before Performance
 
-Một test thành công khi data graph đúng, sau đó mới so SQL rows. Không đánh đổi graph incomplete lấy response nhanh.
+A test succeeds only when the data graph is accurate; only then compare SQL rows. Do not trade an incomplete graph for a fast response.
 
 ---
 
-## 45. Thí nghiệm E: page IDs rồi fetch graph
+## 45. Experiment E: Page IDs Then Fetch Graph
 
 Dataset:
 
 ```text
 100 Orders
-mỗi Order 10 Lines
-mỗi Order 8 Shipments
+each Order has 10 Lines
+each Order has 8 Shipments
 ```
 
-Thực hiện:
+Procedure:
 
-1. Chọn page size 20.
-2. Query 20 Order IDs theo createdAt DESC, id DESC.
-3. Fetch Lines cho IDs.
-4. Fetch Shipments cho IDs.
-5. Phục hồi thứ tự Java result.
-6. Assert result có đúng 20 unique Orders.
-7. Assert mỗi Order có 10 Lines và 8 Shipments.
-8. Ghi statement count/row count/memory.
-9. Thử trang 2.
-10. So sánh với pagination trên collection fetch join (sandbox only).
+1. Pick page size 20.
+2. Query 20 Order IDs ordered by `createdAt DESC, id DESC`.
+3. Fetch Lines for those IDs.
+4. Fetch Shipments for those IDs.
+5. Restore Java result ordering.
+6. Assert the result has exactly 20 unique Orders.
+7. Assert each Order has 10 Lines and 8 Shipments.
+8. Record statement count / row count / memory.
+9. Try page 2.
+10. Compare against pagination over a collection fetch join (sandbox only).
 
-### 45.1. Số rows mong đợi
+### 45.1. Expected Row Counts
 
-Multi-join fetch 20 Orders:
+Multi-join fetching 20 Orders:
 
 ```text
-20 × 10 × 8 = 1.600 joined rows
+20 × 10 × 8 = 1,600 joined rows
 ```
 
 Split fetch:
@@ -2165,111 +2165,111 @@ Split fetch:
 total ~380 rows
 ```
 
-Nếu query fetch Lines và Shipments theo JOIN với parent, mỗi collection query có số rows tương ứng (với empty collections có thêm preserved-parent rows), không nhân chéo.
+If queries fetch Lines and Shipments by joining with parent, each collection query returns its corresponding row count (with empty collections adding preserved-parent rows), without cross-multiplication.
 
 ---
 
-## 46. Thí nghiệm F: fail-on-pagination guard
+## 46. Experiment F: Fail-on-Pagination Guard
 
-1. Bật `hibernate.query.fail_on_pagination_over_collection_fetch=true`.
-2. Viết JPQL query `LEFT JOIN FETCH o.lines`.
-3. Gọi `setFirstResult(0)` và `setMaxResults(20)`.
-4. Thực thi trong test DB có nhiều Orders/Lines.
-5. Ghi Hibernate exception/warning behavior.
-6. Thay bằng two-step parent IDs.
-7. Đảm bảo guard không còn bị kích hoạt.
-8. Assert đúng số unique parents.
+1. Enable `hibernate.query.fail_on_pagination_over_collection_fetch=true`.
+2. Write a JPQL query `LEFT JOIN FETCH o.lines`.
+3. Call `setFirstResult(0)` and `setMaxResults(20)`.
+4. Execute against a test DB with multiple Orders/Lines.
+5. Record Hibernate exception/warning behavior.
+6. Replace with two-step parent IDs.
+7. Confirm the guard no longer triggers.
+8. Assert exact unique parent count.
 
-### 46.1. Vì sao fail fast quan trọng?
+### 46.1. Why Failing Fast Matters
 
-Nó giúp biến một lỗi hiệu năng âm thầm (pagination trong memory) thành lỗi test dễ phát hiện sớm.
+It turns a silent performance bug (in-memory pagination) into a test failure caught early.
 
-### 46.2. Không bắt buộc dùng guard ở mọi JPA provider
+### 46.2. Not Mandatory on Every JPA Provider
 
-Property là Hibernate-specific. Với provider khác, tìm cơ chế tương đương hoặc viết integration tests để bảo đảm pagination semantics.
+The property is Hibernate-specific. On other providers, look for equivalent settings or write integration tests enforcing pagination semantics.
 
 ---
 
-## 47. Thí nghiệm G: batch fetching
+## 47. Experiment G: Batch Fetching
 
-Fixture 60 Orders và hai LAZY collections.
+Fixture of 60 Orders and two `LAZY` collections.
 
-1. Tắt batch fetching.
+1. Disable batch fetching.
 2. Load 60 Orders.
-3. Truy cập `lines` và `shipments` trong cùng context.
-4. Ghi SQL count.
-5. Bật `hibernate.default_batch_fetch_size=16`.
-6. Lặp lại với EntityManager/cache state tương đương.
-7. Ghi số batched SELECTs.
-8. Thử batch size 32, 64.
-9. Kiểm tra SQL `IN` clauses.
-10. Đo latency/DB plan/parameter count.
-11. So sánh với explicit split query.
+3. Access `lines` and `shipments` in the same context.
+4. Record SQL count.
+5. Enable `hibernate.default_batch_fetch_size=16`.
+6. Repeat with equivalent `EntityManager`/cache state.
+7. Record batched `SELECT` count.
+8. Try batch sizes 32 and 64.
+9. Inspect SQL `IN` clauses.
+10. Measure latency / DB plan / parameter count.
+11. Compare against explicit split queries.
 
-### 47.1. Không dùng sleep để đo “nhanh hơn”
+### 47.1. Do Not Use `sleep` to Measure "Faster"
 
-Dùng warm-up và nhiều repetitions với profiler/benchmark harness phù hợp, không một phép đo wall-clock duy nhất rồi khẳng định performance.
-
----
-
-## 48. Thí nghiệm H: SUBSELECT fetching
-
-1. Map Lines bằng Hibernate `@Fetch(SUBSELECT)`.
-2. Load 50 Orders qua một query.
-3. Truy cập Lines của một Order.
-4. Quan sát có những collections nào được tải cùng.
-5. Truy cập Lines của các Orders còn lại.
-6. Ghi SQL statements.
-7. Lặp với page size nhỏ.
-8. Lặp với persistence context chứa thêm nhiều Orders.
-9. Đánh giá overfetch và memory.
-10. So sánh với batch fetching.
-
-### 48.1. Điều quan trọng
-
-SUBSELECT có thể giảm N+1 nhưng không đảm bảo nó luôn tải đúng chỉ các Orders bạn dự định serialize. Hãy quan sát SQL/role/session scope thực tế.
+Use warm-up and multiple repetitions with an appropriate profiler/benchmark harness, not a single wall-clock reading to claim performance.
 
 ---
 
-## 49. Thí nghiệm I: DTO projection với ba flat queries
+## 48. Experiment H: SUBSELECT Fetching
 
-1. Tạo OrderRow, LineRow và ShipmentRow.
-2. Query page OrderRows.
-3. Query LineRows theo IDs.
-4. Query ShipmentRows theo IDs.
-5. Group theo orderId.
-6. Dựng OrderResponse.
-7. Assert đúng số Orders/Lines/Shipments.
-8. Kiểm tra response không chứa JPA proxies.
-9. Đo memory và JDBC rows.
-10. So sánh với managed graph approach.
-11. Thử dữ liệu child lớn và chỉ chọn columns cần.
-12. Thử no children để bảo đảm arrays rỗng.
+1. Map Lines with Hibernate `@Fetch(SUBSELECT)`.
+2. Load 50 Orders via one query.
+3. Access Lines of one Order.
+4. Observe which collections are loaded alongside it.
+5. Access Lines of the remaining Orders.
+6. Record SQL statements.
+7. Repeat with a small page size.
+8. Repeat with a persistence context holding many additional Orders.
+9. Evaluate overfetch and memory.
+10. Compare against batch fetching.
 
-### 49.1. Lưu ý thứ tự
+### 48.1. Key Point
 
-`Collectors.groupingBy` không tự diễn đạt business sorting của Lines/Shipments. Query ORDER BY theo `lineNumber` hoặc `id` và giữ insertion order trong lists, hoặc sort riêng sau grouping theo business rule.
+`SUBSELECT` can cut N+1, yet does not guarantee loading only the exact Orders you intend to serialize. Observe actual SQL, role, and session scope.
 
 ---
 
-## 50. Thí nghiệm J: counts-only dashboard
+## 49. Experiment I: DTO Projection with Three Flat Queries
 
-1. Tạo 1.000 Orders.
-2. Mỗi Order có 100 Lines, 5 Shipments.
-3. Dựng trang chỉ cần `lineCount` và `shipmentCount`.
-4. Thử fetch graph rồi `getLines().size()`.
-5. Thử hai `COUNT GROUP BY` queries.
-6. So sánh SQL rows/bytes/latency.
-7. Assert counts giống nhau.
-8. Thử parent không có children.
-9. Thử filter theo child bằng EXISTS.
-10. So sánh EXPLAIN plans.
+1. Create `OrderRow`, `LineRow`, and `ShipmentRow`.
+2. Query a page of `OrderRow`s.
+3. Query `LineRow`s by IDs.
+4. Query `ShipmentRow`s by IDs.
+5. Group by `orderId`.
+6. Assemble `OrderResponse`.
+7. Assert exact Orders/Lines/Shipments counts.
+8. Verify responses contain no JPA proxies.
+9. Measure memory and JDBC rows.
+10. Compare with the managed-graph approach.
+11. Try large child data selecting only needed columns.
+12. Try zero children to verify empty arrays.
+
+### 49.1. Ordering Note
+
+`Collectors.groupingBy` does not express business ordering of Lines/Shipments by itself. Query `ORDER BY lineNumber` or `id` and preserve insertion order in lists, or sort explicitly after grouping per business rules.
 
 ---
 
-## 51. Thí nghiệm K: nested to-many vs sibling to-many
+## 50. Experiment J: Counts-Only Dashboard
 
-Tạo:
+1. Create 1,000 Orders.
+2. Give each Order 100 Lines and 5 Shipments.
+3. Build a page needing only `lineCount` and `shipmentCount`.
+4. Try fetching the graph and calling `getLines().size()`.
+5. Try two `COUNT GROUP BY` queries.
+6. Compare SQL rows/bytes/latency.
+7. Assert identical counts.
+8. Test a parent without children.
+9. Test filtering by child using `EXISTS`.
+10. Compare `EXPLAIN` plans.
+
+---
+
+## 51. Experiment K: Nested To-Many vs. Sibling To-Many
+
+Build:
 
 ```text
 Order
@@ -2278,398 +2278,397 @@ Order
   Shipments
 ```
 
-1. Với 3 Lines, mỗi Line 2 Discounts, JOIN Order→Lines→Discounts.
-2. Đếm rows: khoảng 6 cho branch này.
-3. Thêm JOIN Order→Shipments với 4 Shipments.
-4. Đếm rows: có thể khoảng 24.
-5. Giải thích vì sao nhánh sibling nhân kết quả của nhánh nested.
-6. Thiết kế fetch split: một query Lines/Discounts, một query Shipments.
-7. Thử mức fan-out lớn và quan sát cardinality.
-8. So sánh các chiến lược batch/subselect.
+1. With 3 Lines, each Line having 2 Discounts, join `Order → Lines → Discounts`.
+2. Count rows: around 6 for this branch.
+3. Add `JOIN Order → Shipments` with 4 Shipments.
+4. Count rows: potentially around 24.
+5. Explain why the sibling branch multiplies the nested branch's result.
+6. Design a fetch split: one query for Lines/Discounts, one query for Shipments.
+7. Test high fan-out and observe cardinality.
+8. Compare batch/subselect strategies.
 
-### 51.1. Không biến mọi graph thành công thức duy nhất
+### 51.1. Do Not Force Every Graph into One Formula
 
-Các JOIN types, filters, conditions và optionality làm số rows thực tế thay đổi. Công thức là công cụ ước lượng, không thay SQL EXPLAIN/test.
-
----
-
-## 52. Thí nghiệm L: kiểm tra tính nhất quán giữa hai queries
-
-1. Query page IDs trong Transaction A.
-2. Trước khi fetch Shipments, cho Transaction B insert một Shipment và commit.
-3. Query Shipments trong A.
-4. Quan sát kết quả dưới READ COMMITTED.
-5. Lặp với REPEATABLE READ theo DBMS.
-6. So sánh MVCC/locking semantics.
-7. Xác định freshness requirement cho endpoint.
-8. Nếu cần, sử dụng snapshot/transaction isolation/optimistic version policy phù hợp.
-9. Không chỉ dùng readOnly=true rồi mặc định cùng snapshot.
+`JOIN` types, filters, conditions, and optionality change actual row counts. Formulas are estimation tools, not substitutes for SQL `EXPLAIN`/testing.
 
 ---
 
-## 53. Thí nghiệm M: giới hạn của Set workaround
+## 52. Experiment L: Checking Consistency Between Two Queries
 
-1. Tạo mapping với `Set<OrderLine>` và `Set<Shipment>`.
-2. Chọn equality/hashCode strategy phù hợp entity lifecycle.
-3. Fetch join hai Sets.
-4. Assert số phần tử collection.
-5. Đo SQL row count.
-6. Dùng 10×8 children, kiểm tra khoảng 80 rows.
-7. Thử refactor sang hai queries mà vẫn giữ Set semantics.
-8. So sánh SQL rows/memory.
-9. Đánh giá có cần sort order hay không.
-10. Ghi kết luận “không ném exception” không đồng nghĩa “tối ưu”.
-
----
-
-## 54. Thí nghiệm N: truy vấn lọc parent bằng EXISTS
-
-1. Tạo Orders có nhiều Lines cùng SKU.
-2. Query parent IDs bằng JOIN + DISTINCT.
-3. Query parent IDs bằng EXISTS.
-4. Assert tập IDs giống nhau.
-5. Đo SQL plans/row counts.
-6. Phân trang 20 IDs.
-7. Fetch full Lines/Shipments riêng.
-8. Đảm bảo parent filter không khiến collection chỉ chứa Lines matching SKU.
-9. Ghi behavior khi không có matching child.
+1. Query page IDs in Transaction A.
+2. Before fetching Shipments, have Transaction B insert a Shipment and commit.
+3. Query Shipments in A.
+4. Observe results under `READ COMMITTED`.
+5. Repeat under `REPEATABLE READ` per DBMS.
+6. Compare MVCC/locking semantics.
+7. Determine freshness requirements for the endpoint.
+8. If needed, apply suitable snapshot / transaction isolation / optimistic version policies.
+9. Do not just use `readOnly=true` and assume the same snapshot.
 
 ---
 
-## 55. Thí nghiệm O: export theo chunks
+## 53. Experiment M: Limits of the `Set` Workaround
 
-1. Tạo 10.000 Orders trong test database.
-2. Dùng keyset pagination 200 IDs/chunk.
-3. Query flat OrderRows, LineRows, ShipmentRows.
-4. Dựng output từng chunk.
-5. Giải phóng chunk buffers.
-6. Đo peak memory.
-7. Thử failure giữa chunks và resume cursor policy.
-8. Kiểm tra không duplicate/skip IDs khi dataset ổn định.
-9. Đánh giá isolation/freshness khi có concurrent writes.
-10. So sánh với một multi-join fetch toàn bộ dữ liệu.
+1. Create mappings with `Set<OrderLine>` and `Set<Shipment>`.
+2. Choose an equality/`hashCode` strategy suited to entity lifecycle.
+3. Fetch-join both `Set`s.
+4. Assert collection element counts.
+5. Measure SQL row count.
+6. With 10×8 children, verify ~80 rows.
+7. Refactor to two queries while keeping `Set` semantics.
+8. Compare SQL rows/memory.
+9. Evaluate whether sort order is needed.
+10. Document that "does not throw an exception" does not mean "optimal".
 
 ---
 
-## 56. Những lỗi thường gặp và cách chẩn đoán
+## 54. Experiment N: Query Filtering Parents with `EXISTS`
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng xử lý |
+1. Create Orders with multiple Lines sharing the same SKU.
+2. Query parent IDs using `JOIN` + `DISTINCT`.
+3. Query parent IDs using `EXISTS`.
+4. Assert identical ID sets.
+5. Measure SQL plans/row counts.
+6. Paginate 20 IDs.
+7. Fetch full Lines/Shipments separately.
+8. Verify parent filtering does not leave collections containing only SKU-matching Lines.
+9. Record behavior when no matching child exists.
+
+---
+
+## 55. Experiment O: Chunked Export
+
+1. Create 10,000 Orders in the test database.
+2. Use keyset pagination of 200 IDs/chunk.
+3. Query flat `OrderRow`s, `LineRow`s, and `ShipmentRow`s.
+4. Build output chunk by chunk.
+5. Release chunk buffers.
+6. Measure peak memory.
+7. Simulate mid-chunk failure and resume-cursor policy.
+8. Verify no duplicated or skipped IDs when dataset is stable.
+9. Evaluate isolation/freshness under concurrent writes.
+10. Compare against one multi-join fetching all data.
+
+---
+
+## 56. Common Errors and How to Diagnose Them
+
+| Symptom | Likely Cause | Fix Direction |
 |---|---|---|
-| Một query rất chậm dù SQL count=1 | JOIN nhiều to-many sinh quá nhiều rows | Split fetch, DTO, đo rows |
-| `MultipleBagFetchException` | Fetch nhiều bags cùng lúc trong Hibernate | Tách queries, xét mapping semantics |
-| `DISTINCT` không giảm network | Child tuples khác nhau nên SQL rows vẫn nhiều | Tránh sibling joins |
-| Page size=20 nhưng Hibernate nạp hàng nghìn Orders/Lines | Collection fetch + pagination trong memory | Page IDs trước, bật fail-on-pagination guard |
-| Trang trả ít hơn 20 Orders | Paginate JOIN rows rồi dedup parents | Paginate parent IDs |
-| `Set` làm query chạy nhưng vẫn chậm | Không chữa row multiplication | Split queries |
-| Dữ liệu List mất thứ tự sau đổi Set | Thay semantics domain | Dùng đúng collection type |
-| Set bỏ sót child sau persist | equals/hashCode với generated ID sai | Thiết kế equality ổn định |
-| @OrderBy không sửa bag exception | Không có persistent list index | Không dựa vào @OrderBy như @OrderColumn |
-| @EntityGraph vẫn tạo SQL lớn | Provider JOIN nhiều collections | Quan sát SQL; split fetch |
-| EAGER tạo SELECTs bất ngờ | Mapping yêu cầu fetch rộng | LAZY + use-case fetch plans |
-| Controller ném LazyInitializationException | DTO/entity đọc LAZY ngoài context | Load trong service transaction, DTO |
-| N+1 khi serialize JSON | Serializer truy cập LAZY | DTO + batch/split fetching |
-| Query thứ hai không bổ sung collections trên object cũ | Khác EM hoặc clear/detach giữa queries | Giữ cùng persistence context |
-| Order trả sai thứ tự sau query IN | SQL IN không bảo đảm order | Reorder theo original page IDs |
-| IN có quá nhiều params | Page/export chunk quá lớn | Chunk IDs, benchmark |
-| Parent lọc theo child nhưng collection thiếu rows | Dùng fetch join + child filter sai semantics | EXISTS lọc parent, fetch collection riêng |
-| Count query nhân giá trị | COUNT trên multi-join | Aggregate riêng hoặc DISTINCT thích hợp |
-| Cache hit nhưng SQL query vẫn nặng | Query plan/fetch shape tạo nhiều rows | Đo JDBC rows, không dựa cache |
-| SUBSELECT load quá nhiều collections | Parent selection/session scope rộng | Benchmark, dùng batch/explicit queries |
-| READ COMMITTED trả snapshot khác giữa queries | Concurrent write | Xác định isolation/freshness contract |
-| Hibernate stats không cho SQL row count | Counter không phải row count | JDBC proxy/DB profiler |
-| Có index nhưng SQL vẫn phình | Index không đổi join cardinality | Sửa fetch strategy |
-| Không nhận diện multiple bag trong test H2 | Mapping/Provider/config khác | Integration test stack mục tiêu |
-| Query DTO báo constructor error | Types/FQCN không khớp | Kiểm tra JPQL constructor projection |
-| Page sort theo createdAt không ổn định | Nhiều parent cùng timestamp | Thêm unique ID tie-breaker |
-| CountQuery từ Spring Data sai | Content query có joins/fetch khác count semantics | Viết countQuery riêng |
+| One query very slow despite SQL count=1 | Joining multiple to-many generates too many rows | Split fetch, DTO, measure rows |
+| `MultipleBagFetchException` | Fetching multiple bags at once in Hibernate | Split queries, review mapping semantics |
+| `DISTINCT` fails to reduce network | Child tuples differ so SQL rows stay high | Avoid sibling joins |
+| Page size=20 yet Hibernate loads thousands of Orders/Lines | Collection fetch + in-memory pagination | Page IDs first, enable fail-on-pagination guard |
+| Page returns fewer than 20 Orders | Paginating `JOIN` rows then deduplicating parents | Paginate parent IDs |
+| `Set` lets query run yet remains slow | Does not cure row multiplication | Split queries |
+| `List` loses ordering after switching to `Set` | Changed domain semantics | Use proper collection type |
+| `Set` loses child after persist | Broken `equals`/`hashCode` with generated IDs | Design stable equality |
+| `@OrderBy` does not fix bag exception | No persistent list index | Do not rely on `@OrderBy` as `@OrderColumn` |
+| `@EntityGraph` still generates huge SQL | Provider joins multiple collections | Inspect SQL; split fetch |
+| `EAGER` triggers unexpected `SELECT`s | Mapping mandates broad fetch | `LAZY` + use-case fetch plans |
+| Controller throws `LazyInitializationException` | DTO/entity reads `LAZY` outside context | Load in service transaction, DTO |
+| N+1 during JSON serialization | Serializer accesses `LAZY` | DTO + batch/split fetching |
+| Second query fails to populate collections on existing object | Different EM or `clear`/`detach` between queries | Keep same persistence context |
+| Orders returned out of order after `IN` query | SQL `IN` does not guarantee order | Reorder by original page IDs |
+| `IN` has too many params | Page/export chunk too large | Chunk IDs, benchmark |
+| Parent filtered by child yet collection misses rows | Misusing fetch join + child filter | `EXISTS` to filter parent, fetch collection separately |
+| Count query inflates numbers | `COUNT` over multi-join | Aggregate separately or appropriate `DISTINCT` |
+| Cache hits yet SQL query remains heavy | Query plan/fetch shape produces many rows | Measure JDBC rows, do not rely on cache |
+| `SUBSELECT` loads too many collections | Broad parent selection / session scope | Benchmark, use batch/explicit queries |
+| `READ COMMITTED` returns different snapshots across queries | Concurrent writes | Define isolation/freshness contract |
+| Hibernate stats omit SQL row count | Counter is not row count | JDBC proxy / DB profiler |
+| Index exists yet SQL still bloats | Index does not change join cardinality | Fix fetch strategy |
+| Multiple bag missed in H2 tests | Different mapping/provider/config | Integration test on target stack |
+| DTO query throws constructor error | Mismatched types/FQCN | Check JPQL constructor projection |
+| Page sort by `createdAt` unstable | Multiple parents share timestamp | Add unique ID tie-breaker |
+| Spring Data `countQuery` wrong | Content query has joins/fetches altering count semantics | Write dedicated `countQuery` |
 
 ---
 
-## 57. Checklist thiết kế fetch plan trước khi merge
+## 57. Pre-Merge Fetch-Plan Design Checklist
 
-| Câu hỏi | Cần xác nhận |
+| Question | Confirm |
 |---|---|
-| Endpoint cần parent fields nào? | Chỉ select fields cần |
-| Endpoint cần bao nhiêu child collections? | Có thể tách/cắt pagination? |
-| Collections là siblings độc lập? | Có nguy cơ tích cardinality |
-| Số child trung bình/tối đa? | Dùng real data distribution |
-| Một parent có thể có collection cực lớn? | Pagination/chunking riêng |
-| List mapping có bag semantics không? | Test với Hibernate version |
-| Có MultipleBagFetchException? | Tách fetch/đánh giá mapping |
-| Dùng Set chỉ vì exception? | Không đổi semantics vô cớ |
-| Có @OrderColumn/@OrderBy? | Hiểu khác biệt |
-| Query có DISTINCT? | Không coi là chữa row explosion |
-| Query phân trang parent? | IDs trước, không join row LIMIT |
-| Hibernate pagination guard bật? | Khuyến khích kiểm tra |
-| Thứ tự parent sau IN được phục hồi? | Sort/map theo IDs |
-| Query lọc theo child? | EXISTS hoặc parent-level selection |
-| Có cần full children hay chỉ count? | Aggregate nếu chỉ cần count |
-| To-one associations có fetch được cùng parent? | Cân nhắc single-valued joins |
-| @EntityGraph có nhiều collections? | Kiểm SQL thực tế |
-| BatchSize/default batch fetch size đo chưa? | Compare SQL count/rows |
-| SUBSELECT scope rõ chưa? | Test parent selection |
-| DTO projection có phù hợp không? | Tránh managed graph nếu read-only |
-| Collection loaded cùng persistence context? | Không clear giữa queries |
-| Có thể gặp LazyInitializationException? | DTO trong transaction |
-| Có cache layers không? | Tách cache effects khi đo |
-| SQL row count được đo? | JDBC/DB execution metrics |
-| Chỉ số p95/p99 latency? | Đo dưới realistic load |
-| Database JOIN plan đã xem? | EXPLAIN |
-| Index foreign keys có phù hợp? | Có thể hỗ trợ split queries |
-| LOB columns bị lặp? | Projection hạn chế row width |
-| Page count query đúng? | Count parents |
-| Concurrency giữa queries có chấp nhận? | Isolation/freshness |
-| Tenant authorization có đúng ở các child queries? | Không rò dữ liệu |
-| Export có chia chunks? | Memory bounded |
-| Integration test với DB mục tiêu? | Tránh chỉ dùng H2 |
-| Có regression test cardinality lớn? | Fixture 10×8, 100×100 |
-| Có test empty collections? | LEFT JOIN behavior |
-| Kết quả có duplicate child IDs? | Assert set/sequence theo business |
-| Có test sort/order deterministic? | Có |
-| Code chỉ trả đúng dữ liệu business cần? | Không overfetch |
+| Which parent fields does the endpoint need? | Select only needed fields |
+| How many child collections does the endpoint need? | Can they be split or paginated? |
+| Are collections independent siblings? | Risk of cardinality product |
+| Average/max child counts? | Use realistic data distributions |
+| Can one parent hold an enormous collection? | Separate pagination/chunking |
+| Do `List` mappings have bag semantics? | Test on target Hibernate version |
+| Is there a `MultipleBagFetchException`? | Split fetch / evaluate mapping |
+| Using `Set` just because of the exception? | Do not alter semantics lightly |
+| Using `@OrderColumn`/`@OrderBy`? | Understand the difference |
+| Does the query use `DISTINCT`? | Do not assume it cures row explosion |
+| Does the query paginate parents? | IDs first, never `LIMIT` join rows |
+| Is Hibernate pagination guard enabled? | Recommended to verify |
+| Is parent ordering restored after `IN`? | Sort/map by IDs |
+| Does the query filter by child? | `EXISTS` or parent-level selection |
+| Need full children or only counts? | Aggregate if counts suffice |
+| Can to-one associations be fetched with parent? | Consider single-valued joins |
+| Does `@EntityGraph` span multiple collections? | Inspect actual SQL |
+| Measured `BatchSize`/`default_batch_fetch_size`? | Compare SQL count/rows |
+| Is `SUBSELECT` scope clear? | Test parent selection |
+| Does DTO projection fit? | Avoid managed graph if read-only |
+| Are collections loaded in the same persistence context? | Do not `clear` between queries |
+| Risk of `LazyInitializationException`? | DTO inside transaction |
+| Are cache layers present? | Isolate cache effects when measuring |
+| Measured SQL row count? | JDBC/DB execution metrics |
+| Measured p95/p99 latency? | Measure under realistic load |
+| Inspected database `JOIN` plan? | `EXPLAIN` |
+| Are foreign keys properly indexed? | Helps split queries |
+| Are LOB columns duplicated? | Projections limit row width |
+| Is page count query accurate? | Count parents |
+| Is concurrency across queries acceptable? | Isolation/freshness |
+| Is tenant authorization enforced on child queries? | Prevent data leaks |
+| Are exports chunked? | Bounded memory |
+| Integration tested against target DB? | Avoid relying solely on H2 |
+| Regression tested with large cardinality? | 10×8, 100×100 fixtures |
+| Tested empty collections? | `LEFT JOIN` behavior |
+| Any duplicate child IDs in results? | Assert set/sequence per business rules |
+| Tested deterministic sort/order? | Yes |
+| Does code return only business-required data? | No overfetch |
 
 ---
 
-## 58. Những hiểu lầm cần tránh
+## 58. Misconceptions to Avoid
 
-### 58.1. “Một SQL luôn nhanh hơn ba SQL”
+### 58.1. "One SQL is always faster than three SQLs"
 
-Không. Một SQL JOIN có thể vận chuyển và hydrate hàng chục nghìn rows trùng lặp trong khi ba queries vận chuyển tổng dữ liệu tuyến tính.
+False. A single SQL `JOIN` can transfer and hydrate tens of thousands of duplicated rows, whereas three queries transfer linear total data.
 
-### 58.2. “JOIN FETCH mọi collection là cách dứt điểm N+1”
+### 58.2. "`JOIN FETCH`ing every collection permanently fixes N+1"
 
-Nó có thể đổi N+1 thành row explosion và multiple bag problems. Tối ưu fetching cần kiểm soát cả statement count lẫn cardinality.
+It can swap N+1 for row explosion and multiple-bag issues. Fetch optimization must control both statement count and cardinality.
 
-### 58.3. “DISTINCT xóa hết duplicated JOIN rows”
+### 58.3. "`DISTINCT` removes all duplicated `JOIN` rows"
 
-Không. Khi Line/Shipment columns khác nhau, SQL rows là những tuples khác nhau. Root entity dedup không loại network/DB work.
+False. When Line/Shipment columns differ, SQL rows are distinct tuples. Root entity deduplication does not eliminate network/DB work.
 
-### 58.4. “Result list có một Order nghĩa SQL chỉ trả một row”
+### 58.4. "Result list having one Order means SQL returned only one row"
 
-Không. Entity identity map có thể materialize một Order từ nhiều JDBC rows.
+False. The entity identity map can materialize one Order from many JDBC rows.
 
-### 58.5. “Hibernate MultipleBagFetchException là lỗi của mọi JPA provider”
+### 58.5. "Hibernate `MultipleBagFetchException` is an error in every JPA provider"
 
-Không. Đó là một giới hạn/exception của Hibernate. JPA không buộc mọi provider phát cùng class lỗi.
+False. It is a Hibernate limitation/exception. JPA does not require every provider to throw the same exception class.
 
-### 58.6. “Đổi List thành Set là sửa hết hiệu năng”
+### 58.6. "Changing `List` to `Set` fixes all performance problems"
 
-Không. Nó thay collection semantics và có thể tránh exception nhưng SQL rows vẫn nhân.
+False. It changes collection semantics and may avoid the exception, yet SQL rows still multiply.
 
-### 58.7. “@OrderBy và @OrderColumn là một”
+### 58.7. "`@OrderBy` and `@OrderColumn` are the same"
 
-Không. `@OrderBy` sắp theo attribute; `@OrderColumn` duy trì index/position của List.
+False. `@OrderBy` sorts by an attribute; `@OrderColumn` maintains a persistent `List` index/position.
 
-### 58.8. “@EntityGraph luôn tránh Cartesian product”
+### 58.8. "`@EntityGraph` always avoids Cartesian products"
 
-Không. EntityGraph mô tả attributes cần fetch; provider vẫn quyết định SQL shapes.
+False. `EntityGraph` describes attributes to fetch; the provider still decides SQL shapes.
 
-### 58.9. “FetchType.EAGER luôn làm một SQL”
+### 58.9. "`FetchType.EAGER` always executes one SQL"
 
-Không. EAGER có thể dùng secondary selects và overfetch dữ liệu trên mọi use cases.
+False. `EAGER` can use secondary selects and overfetch data across all use cases.
 
-### 58.10. “Pagination JOIN FETCH collection luôn LIMIT đúng số parent ở DB”
+### 58.10. "Paginated collection `JOIN FETCH` always `LIMIT`s the exact parent count in DB"
 
-Không. Hibernate có thể paginate in memory hoặc báo lỗi; một SQL LIMIT trên JOIN rows không tương đương LIMIT parent count.
+False. Hibernate may paginate in memory or error out; an SQL `LIMIT` on `JOIN` rows does not equate to `LIMIT`ing parent count.
 
-### 58.11. “Thêm DISTINCT vào paginated fetch join sẽ sửa paging”
+### 58.11. "Adding `DISTINCT` to a paginated fetch join fixes paging"
 
-Không. Phải thiết kế parent-level pagination (IDs/keyset) trước khi fetch collections.
+False. You must design parent-level pagination (IDs/keyset) before fetching collections.
 
-### 58.12. “WHERE IN :ids bảo đảm thứ tự IDs”
+### 58.12. "`WHERE IN :ids` guarantees ID order"
 
-Không. SQL không bảo đảm order nếu không có ORDER BY. Phục hồi thứ tự theo ID page hoặc dùng CASE ordering phù hợp DBMS.
+False. SQL does not guarantee ordering without `ORDER BY`. Restore order by page IDs or use DBMS-appropriate `CASE` ordering.
 
-### 58.13. “Tách hai queries sẽ tạo hai Order objects khác nhau”
+### 58.13. "Splitting into two queries creates two different Order objects"
 
-Không nếu cùng persistence context quản lý cùng entity identity. `em.clear()`/transaction boundaries có thể thay đổi điều đó.
+False if the same persistence context manages the same entity identity. `em.clear()` / transaction boundaries can alter that.
 
-### 58.14. “Batch fetching làm collection EAGER”
+### 58.14. "Batch fetching makes collections `EAGER`"
 
-Không. Nó tối ưu cách LAZY collection loads được gom nhóm khi truy cập.
+False. It optimizes how `LAZY` collection loads are batched when accessed.
 
-### 58.15. “SUBSELECT chỉ tải đúng một collection đang cần”
+### 58.15. "`SUBSELECT` loads only the single needed collection"
 
-Không mặc nhiên. Nó có thể tải cùng collection role cho nhiều parents trong context/subselect selection.
+Not by default. It can load the same collection role for many parents in context / subselect selection.
 
-### 58.16. “DTO projection luôn phải qua entity graph trước”
+### 58.16. "DTO projections must always pass through an entity graph first"
 
-Không. JPQL constructor queries có thể trả scalar fields từ DB trực tiếp, không cần hydrate managed entity graph.
+False. JPQL constructor queries can return scalar fields directly from the DB without hydrating a managed entity graph.
 
-### 58.17. “Muốn count Lines phải nạp toàn bộ Lines”
+### 58.17. "To count Lines, you must load all Lines"
 
-Không. Dùng COUNT/GROUP BY query.
+False. Use a `COUNT`/`GROUP BY` query.
 
-### 58.18. “COUNT(DISTINCT) luôn làm database bỏ qua row multiplication”
+### 58.18. "`COUNT(DISTINCT)` always lets the database skip row multiplication"
 
-Không. Database có thể vẫn phải xử lý join combinations trước aggregation. Đo plans.
+False. The database may still have to process join combinations prior to aggregation. Measure plans.
 
-### 58.19. “Index trên FK xóa được phép nhân rows”
+### 58.19. "An index on FK eliminates row multiplication"
 
-Không. Index cải thiện truy cập, không đổi số combinations trong SQL JOIN.
+False. Indexes speed up access, not the number of combinations in an SQL `JOIN`.
 
-### 58.20. “readOnly transaction tự tạo snapshot nhất quán giữa các queries”
+### 58.20. "`readOnly` transactions automatically create a consistent snapshot across queries"
 
-Không. Isolation semantics thuộc DBMS/transaction config, không do readOnly hint một mình quyết định.
+False. Isolation semantics belong to DBMS/transaction configuration, not the `readOnly` hint alone.
 
-### 58.21. “LazyInitializationException nên sửa bằng OSIV hoặc EAGER tất cả”
+### 58.21. "`LazyInitializationException` should be fixed with OSIV or all-`EAGER`"
 
-Không phải giải pháp hiệu năng bền vững. Dùng DTO/service-level fetch kế hoạch rõ.
+Not a sustainable performance solution. Use DTOs / explicit service-level fetch plans.
 
-### 58.22. “JOIN parent→child→grandchild luôn giống JOIN hai sibling collections”
+### 58.22. "Joining parent→child→grandchild is always like joining two sibling collections"
 
-Không. Chuỗi nested có cardinality theo child grandchildren; sibling branches độc lập nhân lẫn nhau.
+False. A nested chain scales with child grandchildren; independent sibling branches multiply each other.
 
-### 58.23. “Một phép đo latency là đủ chọn fetch strategy”
+### 58.23. "One latency measurement is enough to choose a fetch strategy"
 
-Không. Warm/cold cache, dataset cardinality, DB plan, concurrency và GC đều ảnh hưởng.
+False. Warm/cold cache, dataset cardinality, DB plans, concurrency, and GC all matter.
 
-### 58.24. “Có 20 Orders trong JSON thì chi phí JOIN nhỏ”
+### 58.24. "If JSON has 20 Orders, the `JOIN` cost is small"
 
-Không. Một Order có hàng nghìn child records có thể nhân khổng lồ ngay cả khi page nhỏ.
-
----
-
-## 59. Câu hỏi ôn tập
-
-1. N+1 problem là gì?
-2. Row multiplication khác N+1 ở đâu?
-3. Hai collections độc lập mỗi tập 3 và 4 phần tử sinh khoảng bao nhiêu LEFT JOIN rows?
-4. Vì sao 3 Lines và 4 Shipments không cho 7 JOIN rows?
-5. Công thức ước lượng cho hai sibling LEFT JOIN collections là gì?
-6. Trường hợp collection rỗng ảnh hưởng LEFT JOIN result ra sao?
-7. Vì sao số Java entities unique có thể ít hơn SQL rows rất nhiều?
-8. Những loại overhead nào tăng khi JDBC rows tăng?
-9. Vì sao số SQL statements không phải thước đo hiệu năng duy nhất?
-10. `JOIN FETCH` một collection phù hợp khi nào?
-11. `JOIN FETCH` hai collections có hai rủi ro gì?
-12. MultipleBagFetchException có phải JPA standard exception không?
-13. Bag semantics là gì?
-14. Java `List` có luôn là indexed persistent List không?
-15. @OrderColumn khác @OrderBy thế nào?
-16. Vì sao đổi List sang Set không xóa phép nhân SQL?
-17. Set entity equality/hashCode cần lưu ý điều gì?
-18. SELECT DISTINCT root làm gì ở JPQL?
-19. Vì sao SQL DISTINCT không loại các rows có khác Line/Shipment ID?
-20. Hibernate 6 khác các versions cũ thế nào trong root duplicate handling?
-21. Làm sao tải Lines rồi Shipments trong cùng EntityManager?
-22. Vì sao không em.clear giữa hai fetch queries?
-23. Khi tách hai queries, số rows thay đổi thế nào với 3×4 collections?
-24. Vì sao phân trang trực tiếp trên JOIN FETCH collection nguy hiểm?
-25. Property Hibernate nào giúp fail sớm với pagination over collection fetch?
-26. Bước đầu của two-phase page fetching là gì?
-27. Vì sao cần sort theo createdAt và ID?
-28. `IN :ids` có bảo đảm thứ tự không?
-29. Làm sao phục hồi thứ tự parent page IDs?
-30. Vì sao phải xử lý list IDs rỗng trước query IN?
-31. Khi nào cần chia IN list thành chunks?
-32. BatchSize giải quyết vấn đề gì?
-33. Hibernate.default_batch_fetch_size dùng cho mục đích gì?
-34. Batch fetching có làm fetch type thành EAGER không?
-35. SUBSELECT fetching là gì?
-36. SUBSELECT có thể overfetch ra sao?
-37. EntityGraph có bảo đảm join strategy không?
-38. EAGER có loại trừ N+1 hoàn toàn không?
-39. Vì sao DTO flat queries thường phù hợp read-only response?
-40. Cách group LineRow và ShipmentRow theo orderId?
-41. Vì sao không cần fetch Lines để hiển thị lineCount?
-42. Dùng COUNT DISTINCT với hai joins có thể vẫn tốn chi phí gì?
-43. Khi lọc parent theo một matching child, EXISTS có lợi gì?
-44. Vì sao filter child ngay trên fetch join có thể làm collection incomplete?
-45. Parent-to-child-to-grandchild khác hai sibling branches thế nào?
-46. Nếu thêm third sibling collection, row explosion tăng thế nào?
-47. Tại sao LOB columns làm chi phí duplicate rows nặng hơn?
-48. EXPLAIN ANALYZE giúp quan sát thông tin gì?
-49. Hibernate Statistics có trực tiếp cho chính xác JDBC rows của mọi query không?
-50. Có những công cụ nào đo rows/bytes thực tế?
-51. Trình tự benchmark hai fetch plans công bằng là gì?
-52. Vì sao trả entity trực tiếp từ controller có rủi ro?
-53. Khi nào nên dùng child pagination riêng?
-54. Khi nào DTO counts-only là lựa chọn phù hợp?
-55. Một export lớn nên tổ chức memory và page/chunk thế nào?
-56. Có thể có inconsistent response giữa hai SELECT dưới READ COMMITTED không?
-57. @Transactional(readOnly=true) có bảo đảm REPEATABLE READ không?
-58. Vì sao keyset pagination vẫn cần split child fetches?
-59. Làm sao kiểm thử đúng child counts sau multi-query loads?
-60. Với 50 Orders, mỗi Order 20 Lines và 5 Shipments, hãy ước lượng JOIN rows và split-fetch rows.
-61. Vì sao một query không ném exception vẫn có thể rất chậm?
-62. Một query COUNT(parent) có nên chứa FETCH JOIN không?
-63. Vì sao cache hit không tự chữa query shape gây nhân dữ liệu?
-64. Khi nào phương án JOIN một collection + secondary select phù hợp hơn DTO projection?
-65. Làm sao xác định fetch plan tốt nhất cho endpoint của bạn?
+False. One Order with thousands of child records can multiply massively even on a small page.
 
 ---
 
-## 60. Bảng ghi nhớ cuối bài
+## 59. Review Questions
 
-| Tình huống | Nguyên tắc | Hướng đi |
+1. What is the N+1 problem?
+2. How does row multiplication differ from N+1?
+3. Roughly how many `LEFT JOIN` rows do two independent collections of 3 and 4 elements produce?
+4. Why do 3 Lines and 4 Shipments not produce 7 `JOIN` rows?
+5. What is the estimation formula for two sibling `LEFT JOIN` collections?
+6. How do empty collections affect `LEFT JOIN` results?
+7. Why can unique Java entities be far fewer than SQL rows?
+8. What types of overhead increase as JDBC rows grow?
+9. Why is SQL statement count not the sole performance metric?
+10. When is `JOIN FETCH` of a single collection appropriate?
+11. What are the two risks of `JOIN FETCH`ing two collections?
+12. Is `MultipleBagFetchException` a standard JPA exception?
+13. What are bag semantics?
+14. Is a Java `List` always an indexed persistent `List`?
+15. How does `@OrderColumn` differ from `@OrderBy`?
+16. Why does changing `List` to `Set` not remove SQL multiplication?
+17. What must be considered for `Set` entity `equals`/`hashCode`?
+18. What does `SELECT DISTINCT root` do in JPQL?
+19. Why does SQL `DISTINCT` not remove rows that have differing Line/Shipment IDs?
+20. How does Hibernate 6 differ from older versions in root duplicate handling?
+21. How do you load Lines and then Shipments within the same `EntityManager`?
+22. Why must you not call `em.clear()` between the two fetch queries?
+23. When splitting into two queries, how do row counts change for 3×4 collections?
+24. Why is paginating directly on a collection `JOIN FETCH` dangerous?
+25. Which Hibernate property helps fail fast on pagination over collection fetch?
+26. What is the first step of two-phase page fetching?
+27. Why sort by both `createdAt` and ID?
+28. Does `IN :ids` guarantee order?
+29. How do you restore the order of parent page IDs?
+30. Why must an empty IDs list be handled before an `IN` query?
+31. When must an `IN` list be split into chunks?
+32. What problem does `BatchSize` solve?
+33. What is `hibernate.default_batch_fetch_size` used for?
+34. Does batch fetching turn fetch type into `EAGER`?
+35. What is `SUBSELECT` fetching?
+36. How can `SUBSELECT` overfetch?
+37. Does `EntityGraph` guarantee a join strategy?
+38. Does `EAGER` completely eliminate N+1?
+39. Why do flat DTO queries usually fit read-only responses?
+40. How do you group `LineRow` and `ShipmentRow` by `orderId`?
+41. Why is fetching Lines unnecessary to display `lineCount`?
+42. What cost can `COUNT DISTINCT` with two joins still incur?
+43. When filtering parents by a matching child, what benefit does `EXISTS` provide?
+44. Why can filtering children directly on a fetch join leave the collection incomplete?
+45. How does parent-to-child-to-grandchild differ from two sibling branches?
+46. If a third sibling collection is added, how does row explosion grow?
+47. Why do LOB columns worsen duplicated-row costs?
+48. What information does `EXPLAIN ANALYZE` help observe?
+49. Does Hibernate Statistics directly report exact JDBC row counts for every query?
+50. What tools measure actual rows/bytes?
+51. What is the sequence for benchmarking two fetch plans fairly?
+52. Why is returning entities directly from a controller risky?
+53. When should separate child pagination be used?
+54. When are counts-only DTOs an appropriate choice?
+55. How should a large export organize memory and pages/chunks?
+56. Can inconsistent responses happen between two `SELECT`s under `READ COMMITTED`?
+57. Does `@Transactional(readOnly=true)` guarantee `REPEATABLE READ`?
+58. Why does keyset pagination still need split child fetches?
+59. How do you test child counts properly after multi-query loads?
+60. For 50 Orders, each with 20 Lines and 5 Shipments, estimate `JOIN` rows vs. split-fetch rows.
+61. Why can a query that throws no exception still be very slow?
+62. Should a `COUNT(parent)` query contain `FETCH JOIN`?
+63. Why do cache hits not fix a query shape causing data multiplication?
+64. When is `JOIN`ing one collection + secondary select better than DTO projection?
+65. How do you determine the best fetch plan for your endpoint?
+
+---
+
+## 60. End-of-Lesson Cheat Sheet
+
+| Situation | Principle | Direction |
 |---|---|---|
-| 1 parent, 1 collection nhỏ | JOIN FETCH có thể hợp lý | Đo rows |
-| 1 parent, 2 sibling collections | Rows ≈ tích số child | Split fetch |
-| Hibernate hai bags | MultipleBagFetchException | Không multi-join bags |
-| Đổi List sang Set | Không chữa row explosion | Chỉ đổi khi domain semantics đúng |
-| Dùng DISTINCT | Khử duplicate roots, không giảm JOIN work | Tối ưu query shape |
-| Page parents + collections | Không paginate SQL join rows | Page IDs trước |
-| `WHERE id IN :ids` | Không giữ order | Reorder theo original IDs |
-| N+1 ở nhiều LAZY collections | Batch/Subselect/explicit fetch | Benchmark |
-| JPA EntityGraph nhiều to-many | Không bảo đảm tránh multiplication | Inspect SQL |
-| Endpoint summary chỉ cần counts | Không tải full collections | COUNT GROUP BY |
-| API chỉ cần vài fields | Không hydrate managed graph | DTO projection |
-| Lọc parent theo child | Tránh nhân top-level rows | EXISTS |
-| Một chain to-many | Cardinality theo nested branch | Tính theo graph |
-| LOB lớn ở parent | Row width amplification | Projection |
-| Export nhiều Orders | Không giữ huge managed graph | Chunk + DTO |
-| Need consistent snapshot | Nhiều queries có thể thấy data khác | Isolation/transaction policy |
-| Phân tích thực tế | SQL count chưa đủ | Rows, bytes, plan, heap, latency |
-| Hibernate pagination warning | Có thể paginate in memory | Fail-on-pagination guard |
-| Nghi ngờ child duplicates | Kiểm IDs/size trong test | Xác minh mapping/queries |
+| 1 parent, 1 small collection | `JOIN FETCH` can be reasonable | Measure rows |
+| 1 parent, 2 sibling collections | Rows ≈ product of child counts | Split fetch |
+| Hibernate two bags | `MultipleBagFetchException` | Do not multi-join bags |
+| Change `List` to `Set` | Does not fix row explosion | Change only if domain semantics fit |
+| Use `DISTINCT` | Deduplicates roots, does not cut `JOIN` work | Optimize query shape |
+| Page parents + collections | Never paginate SQL join rows | Page IDs first |
+| `WHERE id IN :ids` | Does not preserve order | Reorder by original IDs |
+| N+1 across many `LAZY` collections | Batch / Subselect / explicit fetch | Benchmark |
+| JPA `EntityGraph` multiple to-many | No guarantee against multiplication | Inspect SQL |
+| Summary endpoint needs only counts | Never load full collections | `COUNT GROUP BY` |
+| API needs only a few fields | Do not hydrate managed graph | DTO projection |
+| Filter parent by child | Avoid multiplying top-level rows | `EXISTS` |
+| One to-many chain | Cardinality follows nested branch | Calculate from graph |
+| Large LOB on parent | Row width amplification | Projection |
+| Export many Orders | Do not hold huge managed graph | Chunk + DTO |
+| Need consistent snapshot | Multiple queries can see differing data | Isolation / transaction policy |
+| Realistic analysis | SQL count is not enough | Rows, bytes, plan, heap, latency |
+| Hibernate pagination warning | May paginate in memory | Fail-on-pagination guard |
+| Suspected child duplicates | Check IDs/sizes in tests | Verify mapping/queries |
 
-### Sơ đồ quyết định
+### Decision Diagram
 
 ```text
-                  CẦN TẢI ORDER VÀ QUAN HỆ
+                  NEED TO LOAD ORDER AND RELATIONS
                               |
                               v
-                     Chỉ cần vài columns?
+                     Need only a few columns?
                          /          \
-                       CÓ           KHÔNG
+                       YES           NO
                         |              |
                         v              v
-                 DTO projection    Cần mấy to-many?
+                 DTO projection   How many to-many?
                         |          /           \
-                        |       0 hoặc 1      2 trở lên
+                        |       0 or 1       2 or more
                         |          |             |
                         |          v             v
-                        |       Consider     Có sibling sets?
+                        |       Consider    Sibling sets?
                         |       JOIN FETCH       |
                         |                        v
-                        |                 Tránh JOIN cùng lúc
+                        |                 Avoid simultaneous JOIN
                         |                        |
                         |                        v
-                        |              Có pagination parent?
+                        |              Parent pagination?
                         |                 /             \
-                        |               CÓ             KHÔNG
+                        |               YES             NO
                         |                |                |
                         |                v                v
                         |          Query page IDs      Split fetch
                         |                |             / batch
                         |                v
                         |        Fetch collections
-                        |        bằng query riêng
+                        |        in separate queries
                         |                |
                         +----------------+
                               |
                               v
-                 Kiểm tra dữ liệu đầy đủ/đúng
+                 Verify complete/accurate data
                               |
                               v
-                  Đo SQL rows, query count,
+                  Measure SQL rows, query count,
                     network, heap, latency
                               |
                               v
-                   Chọn fetch plan theo
-                      workload thực tế
+                   Select fetch plan based on
+                      realistic workload
 ```
 
-**Nguyên tắc cuối bài:** Mục tiêu của JPA performance không phải đưa mọi quan hệ vào **một câu SELECT**, mà là **trả đúng dữ liệu với tổng số hàng, round trips và bộ nhớ hợp lý**. Khi nhiều to-many collections độc lập được JOIN FETCH cùng lúc, số SQL rows có thể tăng theo tích, dù Java chỉ có một managed parent và dù `DISTINCT` đã khử duplicates trong result list. Hibernate `MultipleBagFetchException` là một dấu hiệu khác của cùng fetch-plan risk, nhưng đổi `List` thành `Set` không loại chi phí JOIN. Với endpoint phân trang, hãy **chọn trang parent IDs trước**, rồi **fetch từng collection độc lập trong cùng persistence context** hoặc dùng batch/subselect; với read-only API, cân nhắc **DTO/aggregate projections** và chỉ tải fields thực sự cần. Cuối cùng, chứng minh lựa chọn bằng **SQL row count, query plans, cache-aware benchmark và integration tests có cardinality lớn**, thay vì tối ưu theo số SQL statements đơn lẻ.
-
+**Final principle:** The goal of JPA performance is not stuffing every relationship into **a single `SELECT` statement**, but **returning accurate data with reasonable total rows, round trips, and memory**. When multiple independent to-many collections are `JOIN FETCH`ed simultaneously, SQL row counts can grow multiplicatively even though Java holds a single managed parent and `DISTINCT` deduplicates the result list. Hibernate's `MultipleBagFetchException` is another symptom of the same fetch-plan risk, yet changing `List` to `Set` does not remove `JOIN` cost. For paginated endpoints, **page parent IDs first**, then **fetch each collection independently within the same persistence context** or use batching/subselect; for read-only APIs, consider **DTO/aggregate projections** and load only genuinely needed fields. Finally, prove your choice with **SQL row counts, query plans, cache-aware benchmarks, and high-cardinality integration tests**, rather than optimizing by SQL statement count alone.

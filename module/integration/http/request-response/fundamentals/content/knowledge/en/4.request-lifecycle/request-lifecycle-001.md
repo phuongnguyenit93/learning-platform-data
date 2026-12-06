@@ -1,12 +1,12 @@
-# Từ URL đến phân giải DNS và lựa chọn điểm kết nối
+# From URL to DNS Resolution and Connection Endpoint Selection
 
-Khi người dùng nhập một URL hoặc ứng dụng gọi API, client chưa thể gửi HTTP request chỉ bằng tên miền trong URL. Client phải xác định **đang yêu cầu tài nguyên nào**, **cần liên lạc với host nào**, **qua cổng và giao thức truyền tải nào**, rồi mới có thể tạo hoặc tái sử dụng kết nối để trao đổi thông điệp HTTP.
+When a user enters a URL or an application calls an API, the client cannot send an HTTP request using only the domain name in the URL. The client must determine **which resource is being requested**, **which host it needs to contact**, and **over which port and transport protocol**, before it can create or reuse a connection to exchange HTTP messages.
 
-Bài này đi theo phần đầu của **hành trình yêu cầu (request lifecycle)**: **URL → xác định đích logic → phân giải tên (khi cần) → chọn địa chỉ/điểm kết nối → thiết lập hoặc tái sử dụng kết nối**. Đây là nền tảng để hiểu đúng cách client và server giao tiếp qua HTTP, cũng như phân biệt lỗi DNS, lỗi kết nối, lỗi TLS và lỗi HTTP.
+This lesson covers the beginning of the **request lifecycle**: **URL → determine logical target → name resolution (when needed) → select address/connection endpoint → establish or reuse a connection**. This is the foundation for properly understanding how clients and servers communicate over HTTP, as well as distinguishing between DNS errors, connection errors, TLS errors, and HTTP errors.
 
-## 1. URL chỉ ra tài nguyên và origin, không nhất thiết chỉ ra một máy chủ cụ thể
+## 1. A URL specifies a resource and an origin, not necessarily a specific server
 
-Xét URL giả định:
+Consider a hypothetical URL:
 
 ```text
 https://api.example.com:8443/v1/orders?limit=10#results
@@ -14,103 +14,103 @@ https://api.example.com:8443/v1/orders?limit=10#results
 scheme       hostname     port    path      query   fragment
 ```
 
-| Thành phần | Giá trị | Ý nghĩa ở bước đầu |
+| Component | Value | Meaning at the initial step |
 | --- | --- | --- |
-| Scheme | `https` | Xác định cách truy cập, mặc định yêu cầu kết nối bảo mật cho HTTPS. |
-| Hostname | `api.example.com` | Tên đích logic; có thể cần tra DNS để tìm địa chỉ mạng. |
-| Port | `8443` | Cổng dịch vụ mà client sẽ hướng tới, trừ khi cơ chế chọn dịch vụ hợp lệ quyết định khác. |
-| Path | `/v1/orders` | Đường dẫn tài nguyên ở phía dịch vụ HTTP; **không** tham gia truy vấn DNS. |
-| Query | `limit=10` | Tham số truy vấn của tài nguyên; **không** tham gia truy vấn DNS. |
-| Fragment | `results` | Phần dùng ở phía client, **không được gửi trong HTTP request**. |
+| Scheme | `https` | Specifies the access method, defaulting to requiring a secure connection for HTTPS. |
+| Hostname | `api.example.com` | Logical target name; may require a DNS lookup to find network addresses. |
+| Port | `8443` | Service port the client will target, unless a valid service selection mechanism decides otherwise. |
+| Path | `/v1/orders` | Resource path on the HTTP service side; does **not** participate in DNS queries. |
+| Query | `limit=10` | Query parameter of the resource; does **not** participate in DNS queries. |
+| Fragment | `results` | Client-side portion, **not sent in the HTTP request**. |
 
-Khi không ghi cổng, client dùng cổng mặc định theo scheme: **80 cho `http`**, **443 cho `https`**. Nếu ghi rõ `:8443`, cổng này có ý nghĩa dù hostname không đổi. Đổi `https` thành `http` làm thay đổi yêu cầu bảo mật ngay cả khi vẫn ghi cổng `443`: số cổng **không tự bật TLS**.
+When no port is specified, the client uses the default port for the scheme: **80 for `http`**, **443 for `https`**. If `:8443` is explicitly specified, this port is significant even though the hostname does not change. Changing `https` to `http` changes the security requirement even when port `443` is still written: the port number **does not automatically enable TLS**.
 
-**Origin** thường được xác định bởi bộ ba **scheme + host + port** (với cổng mặc định được chuẩn hóa). Ví dụ `https://api.example.com` và `https://api.example.com:8443` thuộc hai origin khác nhau, dù tra cùng một hostname. Origin giúp client quyết định chính sách bảo mật và khả năng tái sử dụng kết nối; nó không phải là địa chỉ IP.
+An **origin** is typically defined by the tuple **scheme + host + port** (with the default port normalized). For example, `https://api.example.com` and `https://api.example.com:8443` belong to two different origins, even though they resolve the same hostname. The origin helps the client determine security policies and connection reuse eligibility; it is not an IP address.
 
-Một vài trường hợp cần phân biệt:
+A few cases to distinguish:
 
-- URL tương đối như `/v1/orders` phải được ghép với base URL trước khi biết host/scheme.
-- URL có IP trực tiếp, như `https://192.0.2.10:8443/` hoặc `https://[2001:db8::10]/`, đã có địa chỉ đích nên **không cần phân giải DNS cho host đó**. Dấu `[ ]` là bắt buộc để bao IPv6 literal trong URL.
-- Hostname quốc tế có thể được chuẩn hóa sang dạng DNS ASCII (IDNA) khi tra cứu. Việc hiển thị tên Unicode và tên dùng trong DNS có thể khác nhau.
-- Một URL được phân tích cú pháp đúng chưa chắc kết nối được: host có thể không tồn tại, mạng không tới được, hoặc server không lắng nghe cổng đã chỉ định.
+- Relative URLs such as `/v1/orders` must be resolved against a base URL before the host/scheme is known.
+- URLs with a direct IP, such as `https://192.0.2.10:8443/` or `https://[2001:db8::10]/`, already have a target address and therefore **do not require DNS resolution for that host**. Square brackets `[ ]` are required to enclose an IPv6 literal in a URL.
+- Internationalized hostnames may be normalized to DNS ASCII form (IDNA) during lookup. The Unicode display name and the name used in DNS may differ.
+- A syntactically valid URL does not guarantee connectivity: the host may not exist, the network may be unreachable, or the server may not be listening on the specified port.
 
-> **Phân biệt:** DNS xử lý tên host; TCP/QUIC xử lý kết nối tới địa chỉ mạng và cổng; HTTP xử lý request với method, path, header, body và response. Ba tầng này liên quan nhau nhưng có kiểu lỗi khác nhau.
+> **Distinction:** DNS handles hostnames; TCP/QUIC handles connections to network addresses and ports; HTTP handles requests with methods, paths, headers, bodies, and responses. These three layers are related, but they have different failure modes.
 
-## 2. Client làm gì trước khi tra DNS?
+## 2. What does the client do before querying DNS?
 
-Không phải mỗi HTTP request đều dẫn đến một lần tra DNS hoặc mở socket mới. Trình duyệt, HTTP client hay thư viện kết nối thường kiểm tra:
+Not every HTTP request results in a DNS lookup or opening a new socket. Browsers, HTTP clients, or networking libraries typically check:
 
-1. **URL đã được chuẩn hóa và hợp lệ chưa?** Client phân tích scheme, hostname, cổng, path, query; kiểm tra chính sách URL.
-2. **Có proxy hay cấu hình mạng đặc biệt không?** Proxy có thể là điểm kết nối trực tiếp và là bên phân giải tên origin thay cho client.
-3. **Có kết nối đang mở và được phép tái sử dụng không?** Connection pool có thể phục vụ request mà không cần lặp lại bước DNS/kết nối mới.
-4. **Nếu cần kết nối mới, có sẵn kết quả phân giải còn hiệu lực không?** Cache/`hosts` hoặc bộ phân giải đã cấu hình có thể cung cấp địa chỉ mà không phát sinh truy vấn DNS ra Internet.
+1. **Has the URL been normalized and validated?** The client parses the scheme, hostname, port, path, and query, and checks URL policies.
+2. **Is there a proxy or special network configuration?** A proxy can act as the direct connection endpoint and be the party that resolves the origin name on behalf of the client.
+3. **Is there an open connection eligible for reuse?** A connection pool may serve the request without repeating DNS/connection setup steps.
+4. **If a new connection is needed, is there an existing valid resolution result?** Cache/`hosts` or the configured resolver may provide addresses without issuing a DNS query to the Internet.
 
-Sơ đồ dưới đây mô tả trường hợp thông thường khi client kết nối trực tiếp đến origin; nhánh proxy được giải thích riêng ở phần 6.
+The diagram below illustrates the typical case when a client connects directly to the origin; the proxy branch is explained separately in Section 6.
 
 ```mermaid
 flowchart TD
-    A["Nhận URL và phân tích scheme, host, port"] --> B{"Có kết nối phù hợp để tái sử dụng?"}
-    B -- "Có" --> Z["Gửi HTTP request trên kết nối sẵn có"]
-    B -- "Không" --> C{"Host đã là IP literal?"}
-    C -- "Có" --> E["Lấy địa chỉ IP từ URL"]
-    C -- "Không" --> D["Phân giải hostname qua cấu hình/cache/DNS"]
+    A["Receive URL and parse scheme, host, port"] --> B{"Suitable connection available for reuse?"}
+    B -- "Yes" --> Z["Send HTTP request over existing connection"]
+    B -- "No" --> C{"Is host already an IP literal?"}
+    C -- "Yes" --> E["Take IP address from URL"]
+    C -- "No" --> D["Resolve hostname via config/cache/DNS"]
     D --> E
-    E --> F["Lập danh sách địa chỉ ứng viên và chọn đường kết nối"]
-    F --> G{"Transport/protocol khả dụng?"}
-    G -- "TCP" --> H["TCP handshake; TLS nếu dùng HTTPS"]
-    G -- "QUIC" --> I["Thiết lập QUIC + TLS cho HTTP/3"]
+    E --> F["Build candidate address list and choose connection path"]
+    F --> G{"Available transport/protocol?"}
+    G -- "TCP" --> H["TCP handshake; TLS if using HTTPS"]
+    G -- "QUIC" --> I["Establish QUIC + TLS for HTTP/3"]
     H --> Z
     I --> Z
 ```
 
-Sơ đồ là mô hình học tập, không phải quy trình bắt buộc của mọi client. Browser có thể xử lý DNS song song, thử IPv4/IPv6 gần đồng thời, dự đoán kết nối hoặc dùng kết quả `Alt-Svc`/bản ghi `HTTPS` đã biết.
+This diagram is an educational model, not a mandatory sequence for every client. Browsers may handle DNS in parallel, race IPv4/IPv6 nearly simultaneously, preconnect, or use known `Alt-Svc`/`HTTPS` record results.
 
-## 3. Phân giải DNS: từ hostname sang tập địa chỉ ứng viên
+## 3. DNS resolution: from hostname to a set of candidate addresses
 
-**DNS (Domain Name System)** là hệ thống phân giải tên phân tán. Với hostname `api.example.com`, mục tiêu phổ biến của client là nhận các địa chỉ IP thích hợp để thử kết nối. DNS không tự gửi HTTP request và cũng không kiểm tra ứng dụng có trả về `200 OK` hay không.
+**DNS (Domain Name System)** is a distributed name resolution system. For the hostname `api.example.com`, the client's common goal is to obtain suitable IP addresses to attempt connections. DNS does not send HTTP requests itself, nor does it check whether the application returns `200 OK`.
 
-### 3.1. Vai trò của bộ phân giải và cache
+### 3.1. Role of the resolver and cache
 
-Quy trình điển hình khi cần phân giải:
+Typical flow when resolution is needed:
 
-1. Client hỏi bộ phân giải được cấu hình (qua hệ điều hành, thư viện, browser hoặc dịch vụ DNS của chính ứng dụng). Tùy môi trường, `hosts`/cache cục bộ có thể được dùng trước.
-2. Nếu chưa có đáp án phù hợp, **recursive resolver** kiểm tra cache của chính nó. Khi cần, nó thực hiện các truy vấn DNS để tìm dữ liệu tên miền, có thể đi qua hệ thống root, TLD và máy chủ có thẩm quyền (**authoritative nameserver**).
-3. Resolver trả lại kết quả hoặc lỗi. Client nhận **một hoặc nhiều** địa chỉ, hoặc một phản hồi DNS khác cần xử lý.
+1. The client queries the configured resolver (via the operating system, library, browser, or the application's own DNS service). Depending on the environment, `hosts`/local cache may be consulted first.
+2. If no suitable answer is present, the **recursive resolver** checks its own cache. When necessary, it performs DNS queries to locate domain data, potentially traversing the root, TLD, and **authoritative nameserver**.
+3. The resolver returns a result or error. The client receives **one or more** addresses, or another DNS response that must be handled.
 
 ```mermaid
 sequenceDiagram
     participant C as HTTP client
-    participant L as Bộ phân giải cục bộ/cache
+    participant L as Local resolver/cache
     participant R as Recursive resolver
     participant A as Authoritative DNS
-    C->>L: Cần địa chỉ cho api.example.com
-    alt Có kết quả phù hợp còn hạn
-        L-->>C: Địa chỉ ứng viên
-    else Cần truy vấn tiếp
-        L->>R: Tra tên và loại bản ghi
-        alt Resolver đã có cache
-            R-->>L: Kết quả cache
-        else Resolver cần tìm dữ liệu
-            R->>A: Truy vấn DNS cần thiết
-            A-->>R: Bản ghi hoặc phản hồi lỗi
-            R-->>L: Phản hồi DNS
+    C->>L: Need address for api.example.com
+    alt Valid cached result available
+        L-->>C: Candidate addresses
+    else Further query needed
+        L->>R: Look up name and record type
+        alt Resolver has cache hit
+            R-->>L: Cached result
+        else Resolver needs to fetch data
+            R->>A: Necessary DNS queries
+            A-->>R: Records or error response
+            R-->>L: DNS response
         end
-        L-->>C: Kết quả phân giải
+        L-->>C: Resolution result
     end
 ```
 
-Máy khách **không nhất thiết tự hỏi root/TLD**; phần lớn quá trình đó do recursive resolver đảm nhiệm, và cache có thể làm nhiều bước không xảy ra. Việc phân giải có thể dùng DNS truyền thống, DNS over TLS hoặc DNS over HTTPS tùy cấu hình; đó là cách vận chuyển truy vấn DNS, **không phải giao thức của HTTP request tới API**.
+The client **does not necessarily query root/TLD servers itself**; most of that work is handled by the recursive resolver, and caching can skip many steps. Resolution may use traditional DNS, DNS over TLS, or DNS over HTTPS depending on configuration; that is the transport for DNS queries, **not the protocol of the HTTP request to the API**.
 
-### 3.2. Những bản ghi liên quan
+### 3.2. Relevant DNS records
 
-| Loại | Cung cấp gì? | Ứng dụng trong lựa chọn đích |
+| Type | What does it provide? | Application in target selection |
 | --- | --- | --- |
-| `A` | Một địa chỉ IPv4. | Ứng viên để thử kết nối IPv4. |
-| `AAAA` | Một địa chỉ IPv6. | Ứng viên để thử kết nối IPv6. |
-| `CNAME` | Bí danh đến một tên DNS khác. | Resolver theo chuỗi tên để lấy dữ liệu đích; tên trong URL vẫn là tên logic của dịch vụ. |
-| `HTTPS`/`SVCB` | Thông tin ràng buộc dịch vụ, chẳng hạn gợi ý endpoint hoặc giao thức hỗ trợ. | Một số client hiện đại có thể dùng để tối ưu cách kết nối; mức hỗ trợ phụ thuộc client. |
+| `A` | An IPv4 address. | Candidate for attempting an IPv4 connection. |
+| `AAAA` | An IPv6 address. | Candidate for attempting an IPv6 connection. |
+| `CNAME` | Alias to another DNS name. | Resolver follows the chain of names to retrieve target data; the name in the URL remains the logical service name. |
+| `HTTPS`/`SVCB` | Service binding information, such as endpoint hints or supported protocols. | Some modern clients can use it to optimize how they connect; support depends on the client. |
 
-Ví dụ **minh họa**, không phải kết quả DNS thực tế của `api.example.com`:
+An **illustrative** example, not actual DNS results for `api.example.com`:
 
 ```text
 api.example.com.     CNAME edge.example.net.
@@ -118,126 +118,126 @@ edge.example.net.    A     192.0.2.20
 edge.example.net.    AAAA  2001:db8::20
 ```
 
-Các địa chỉ `192.0.2.0/24` và `2001:db8::/32` dành cho tài liệu; **không dùng chúng làm IP dịch vụ thực để thử kết nối**. Một hostname có thể có nhiều bản ghi A/AAAA, có thể chỉ có một họ địa chỉ, hoặc không có đáp án khả dụng.
+The ranges `192.0.2.0/24` and `2001:db8::/32` are reserved for documentation; **do not use them as real service IPs to test connectivity**. A hostname may have multiple A/AAAA records, may have only one address family, or may have no usable answer.
 
-**CNAME không đổi URL:** với `https://api.example.com/`, tên mà người dùng yêu cầu vẫn là `api.example.com` ngay cả khi DNS dẫn tới `edge.example.net`. Đây là điều quan trọng khi xác thực chứng chỉ TLS và khi gửi `Host` hoặc `:authority`.
+**CNAME does not change the URL:** for `https://api.example.com/`, the name requested by the user remains `api.example.com` even if DNS leads to `edge.example.net`. This matters when validating the TLS certificate and when sending `Host` or `:authority`.
 
-### 3.3. TTL và các loại kết quả lỗi
+### 3.3. TTL and error result types
 
-Bản ghi DNS thường có **TTL (Time To Live)**, cho biết dữ liệu có thể được cache trong bao lâu theo quy tắc DNS và chính sách của bộ phân giải. TTL không bảo đảm client sẽ đổi IP ngay khi cấu hình DNS đổi: ứng dụng có thể có cache riêng, resolver có thể áp chính sách cache, và kết nối cũ có thể vẫn hoạt động.
+DNS records typically carry a **TTL (Time To Live)**, indicating how long the data may be cached according to DNS rules and resolver policy. TTL does not guarantee that clients will switch IPs immediately when DNS configuration changes: applications may have their own caches, resolvers may enforce cache policies, and existing open connections may continue running.
 
-Một số kết quả cần phân biệt:
+Some results to distinguish:
 
-- **`NXDOMAIN`:** tên DNS được hỏi không tồn tại theo phản hồi DNS.
-- **`NOERROR` nhưng không có A/AAAA phù hợp:** tên có thể tồn tại mà không có bản ghi thuộc loại đang hỏi; không đồng nghĩa với `NXDOMAIN`.
-- **`SERVFAIL`:** resolver không hoàn thành được việc xử lý truy vấn; không thể kết luận hostname không tồn tại.
-- **Timeout DNS:** không nhận được phản hồi trong thời gian chờ; có thể do mạng, resolver hoặc chính sách truy cập.
-- **Cache âm (negative caching):** một số phản hồi không tìm thấy cũng được cache, vì vậy sửa bản ghi DNS chưa chắc có hiệu lực lập tức ở mọi nơi.
+- **`NXDOMAIN`:** the queried DNS name does not exist according to the DNS response.
+- **`NOERROR` without matching A/AAAA:** the name may exist without having records of the requested type; not synonymous with `NXDOMAIN`.
+- **`SERVFAIL`:** the resolver could not complete processing the query; one cannot conclude the hostname does not exist.
+- **DNS timeout:** no response was received within the wait period; may be due to the network, resolver, or access policy.
+- **Negative caching:** certain not-found responses are also cached, so fixing a DNS record may not take effect immediately everywhere.
 
-DNS trả về địa chỉ **không có nghĩa** địa chỉ đó đang reachable, cổng đang mở, chứng chỉ hợp lệ hay ứng dụng HTTP đang khỏe.
+DNS returning an address **does not mean** that address is reachable, the port is open, the certificate is valid, or the HTTP application is healthy.
 
-## 4. Từ tập IP đến điểm kết nối thực tế
+## 4. From an IP set to an actual connection endpoint
 
-Giả sử client đã có danh sách gồm IPv4 và IPv6. Hành động tiếp theo không đơn giản là “lấy IP đầu tiên”.
+Suppose the client has a list containing IPv4 and IPv6 addresses. The next action is not simply “pick the first IP”.
 
-### 4.1. Lựa chọn địa chỉ ứng viên
+### 4.1. Candidate address selection
 
-Client và hệ điều hành có thể cân nhắc hỗ trợ IPv6/IPv4, trạng thái mạng, thứ tự địa chỉ, lịch sử kết nối và chính sách địa chỉ. Cơ chế thường gặp là **Happy Eyeballs**: thử kết nối bằng các họ địa chỉ theo cách có điều phối để tránh chờ quá lâu khi một đường IPv6 hoặc IPv4 không hoạt động. Chi tiết và thời gian thử phụ thuộc implementation.
+The client and operating system may consider IPv6/IPv4 support, network state, address ordering, connection history, and address policies. A common mechanism is **Happy Eyeballs**: attempting connections across address families in a coordinated way to avoid waiting too long when either an IPv6 or IPv4 path is not working. Details and timing depend on the implementation.
 
-Ví dụ minh họa:
+Illustrative example:
 
 ```text
 URL: https://api.example.com:8443/orders
-Đáp án DNS:
+DNS response:
   IPv6: 2001:db8::20
   IPv4: 192.0.2.20
 
-Client chọn hoặc thử:
-  TCP  [2001:db8::20]:8443   → nếu đường này thất bại/chậm
-  TCP  192.0.2.20:8443        → có thể tiếp tục thử
+Client selects or attempts:
+  TCP  [2001:db8::20]:8443   → if this path fails/is slow
+  TCP  192.0.2.20:8443       → may continue attempting
 ```
 
-Đây chỉ là mô hình cho HTTPS chạy trên TCP; thứ tự, số lần thử và kết quả thực tế không cố định. Khi HTTP/3 được dùng, client kết nối bằng **QUIC trên UDP**, không phải TCP.
+This only models HTTPS running over TCP; the actual order, attempt count, and outcome are not fixed. When HTTP/3 is used, the client connects via **QUIC over UDP**, not TCP.
 
-### 4.2. Điểm kết nối gồm những thành phần nào?
+### 4.2. What components make up a connection endpoint?
 
-Ở mức vận chuyển, một lần thử kết nối hướng đến **địa chỉ IP + cổng + giao thức vận chuyển**; hệ điều hành đồng thời chọn địa chỉ/cổng nguồn và đường mạng phù hợp. Với URL minh họa:
+At the transport layer, a connection attempt targets an **IP address + port + transport protocol**; the operating system simultaneously selects the source IP/port and an appropriate network path. For the illustrative URL:
 
-| Quyết định | Giá trị |
+| Decision | Value |
 | --- | --- |
-| Đích logic HTTP | `https://api.example.com:8443` |
-| IP đích thực tế | Một địa chỉ có thể kết nối được từ tập ứng viên |
-| Cổng đích | `8443`, trừ khi dùng cơ chế điều hướng endpoint hợp lệ |
-| Transport | TCP cho HTTPS qua HTTP/1.1 hoặc HTTP/2; UDP/QUIC cho HTTP/3 |
-| Bảo mật | TLS cho HTTPS (trong TCP hoặc tích hợp vào QUIC) |
+| Logical HTTP target | `https://api.example.com:8443` |
+| Actual target IP | A reachable address from the candidate set |
+| Target port | `8443`, unless a valid endpoint steering mechanism is used |
+| Transport | TCP for HTTPS via HTTP/1.1 or HTTP/2; UDP/QUIC for HTTP/3 |
+| Security | TLS for HTTPS (over TCP or integrated into QUIC) |
 
-Sau khi chọn IP, hệ điều hành dùng bảng định tuyến để tìm đường đến đích. **DNS không quyết định tuyến mạng**, và cùng một IP có thể được mạng định tuyến tới những địa điểm vật lý khác nhau (ví dụ anycast). Load balancer ở phía server còn có thể chuyển tiếp lưu lượng tới backend khác. Vì vậy, **hostname ≠ một IP cố định ≠ một máy vật lý cố định**.
+After choosing an IP, the operating system uses its routing table to find a path to the destination. **DNS does not decide network routing**, and the same IP can be routed by the network to different physical locations (for example, anycast). A server-side load balancer can also forward traffic to different backends. Therefore, **hostname ≠ a fixed IP ≠ a fixed physical machine**.
 
-Nhiều địa chỉ DNS có thể dùng để phân tải, tăng sẵn sàng hoặc hỗ trợ CDN. Client không nên giả định thứ tự bản ghi A/AAAA đại diện cho mức ưu tiên, cũng không nên ghi cứng IP lấy từ một lần truy vấn.
+Multiple DNS addresses may be used for load distribution, high availability, or CDN support. Clients should not assume the order of A/AAAA records represents priority, nor hardcode an IP obtained from a single lookup.
 
-## 5. Kết nối mạng và việc chọn HTTP/1.1, HTTP/2, HTTP/3
+## 5. Network connection and selecting HTTP/1.1, HTTP/2, HTTP/3
 
-Sau phân giải và lựa chọn endpoint, các bước thực tế phụ thuộc giao thức được client/server hỗ trợ:
+After resolution and endpoint selection, the actual steps depend on the protocols supported by client and server:
 
-| Kịch bản | Kết nối trước HTTP request | Điểm cần nhớ |
+| Scenario | Connection before HTTP request | Key points to remember |
 | --- | --- | --- |
-| HTTP/1.1 qua `http://` thông thường | TCP handshake. | Không có TLS chỉ vì dùng TCP. |
-| HTTPS dùng HTTP/1.1 hoặc HTTP/2 | TCP handshake → TLS handshake. | Qua **ALPN** trong TLS, các bên có thể thống nhất HTTP/2 hoặc HTTP/1.1. |
-| HTTPS dùng HTTP/3 | Thiết lập **QUIC trên UDP**, có TLS 1.3 tích hợp. | Client thường cần biết khả năng HTTP/3 từ cấu hình, bản ghi `HTTPS` hoặc `Alt-Svc` đã học được. |
+| HTTP/1.1 over plain `http://` | TCP handshake. | There is no TLS simply because TCP is used. |
+| HTTPS using HTTP/1.1 or HTTP/2 | TCP handshake → TLS handshake. | Via **ALPN** in TLS, both sides can agree on HTTP/2 or HTTP/1.1. |
+| HTTPS using HTTP/3 | Establish **QUIC over UDP**, with integrated TLS 1.3. | The client typically needs to learn HTTP/3 capability from configuration, an `HTTPS` record, or a learned `Alt-Svc`. |
 
-Không thể suy ra “`https` luôn là HTTP/2” hay “`443` luôn là TCP”. HTTP version được thương lượng hoặc chọn theo khả năng và cấu hình của các bên. Ở HTTPS qua TCP, client thường gửi **SNI** trong TLS handshake để báo tên máy chủ mong muốn; client cũng xác minh chứng chỉ phù hợp với tên trong URL. Với HTTP/2 và HTTP/3, tên authority còn được biểu diễn ở pseudo-header `:authority`; với HTTP/1.1 là header `Host`.
+One cannot deduce “`https` is always HTTP/2” or “`443` is always TCP”. The HTTP version is negotiated or chosen according to both parties' capabilities and configuration. In HTTPS over TCP, the client typically sends **SNI** in the TLS handshake to indicate the desired server name; the client also verifies that the certificate matches the name in the URL. With HTTP/2 and HTTP/3, the authority name is also represented in the `:authority` pseudo-header; with HTTP/1.1, it is the `Host` header.
 
-**IP để nối mạng và tên để định danh dịch vụ là hai thứ khác nhau.** Ví dụ client có thể kết nối đến `192.0.2.20:8443` nhưng vẫn dùng hostname `api.example.com` để xác thực chứng chỉ và định tuyến virtual host ở ứng dụng. Thay hostname trong TLS/HTTP bằng IP tùy tiện thường gây lỗi chứng chỉ hoặc chọn sai dịch vụ.
+**An IP for network connectivity and a name for service identification are two different things.** For example, a client can connect to `192.0.2.20:8443` while still using the hostname `api.example.com` for certificate validation and application-level virtual host routing. Arbitrarily replacing the hostname in TLS/HTTP with an IP often causes certificate errors or selects the wrong service.
 
-Khi kết nối đã sẵn sàng, client mới gửi HTTP request theo giao thức đã chọn. Server xử lý và trả HTTP response; các status như `200`, `301` hay `404` thuộc giai đoạn **sau** phân giải DNS và thiết lập kết nối. Redirect sang origin khác có thể kích hoạt một chuỗi lựa chọn đích mới.
+Only when the connection is ready does the client send the HTTP request according to the chosen protocol. The server processes it and returns an HTTP response; statuses such as `200`, `301`, or `404` belong to the phase **after** DNS resolution and connection establishment. Redirecting to a different origin can trigger a new target-selection sequence.
 
-## 6. Những ngoại lệ làm hành trình thay đổi
+## 6. Exceptions that change the lifecycle
 
-### 6.1. Proxy: ai thực sự phân giải hostname đích?
+### 6.1. Proxy: who actually resolves the target hostname?
 
-Với **HTTP proxy** cấu hình rõ, client thường kết nối tới **proxy** trước. Để truy cập HTTPS origin, client có thể gửi `CONNECT api.example.com:8443` cho proxy, tạo đường hầm rồi thực hiện TLS tới origin qua đường hầm. Khi đó **proxy có thể là bên phân giải `api.example.com` và chọn IP origin**; client chỉ cần phân giải địa chỉ proxy (nếu proxy được chỉ bằng hostname).
+With an explicitly configured **HTTP proxy**, the client usually connects to the **proxy** first. To reach an HTTPS origin, the client can send `CONNECT api.example.com:8443` to the proxy, establish a tunnel, and perform TLS to the origin through the tunnel. In that case, **the proxy may be the party that resolves `api.example.com` and chooses the origin IP**; the client only needs to resolve the proxy's address (if the proxy is specified by hostname).
 
-Tùy loại proxy, cấu hình và cách dùng SOCKS, hostname origin có thể được phân giải ở client hoặc ở proxy. Khi quan sát log DNS trên máy client, **không thấy truy vấn tên origin không có nghĩa HTTP request không chạy**.
+Depending on the proxy type, configuration, and SOCKS usage, the origin hostname may be resolved on the client or on the proxy. When inspecting DNS logs on the client machine, **not seeing a query for the origin name does not mean the HTTP request is not running**.
 
-### 6.2. Cache, pool, kết nối đã tồn tại
+### 6.2. Cache, pool, and existing connections
 
-- **DNS cache** giúp tránh hỏi lại bản ghi; nó không phải là cache HTTP response.
-- **Connection pooling/keep-alive** giúp tránh mở lại socket cho mỗi request.
-- **HTTP/2 và HTTP/3 multiplexing** cho phép nhiều request chia sẻ một kết nối; không phải mỗi request có một IP lookup hay handshake riêng.
-- Một số client có thể **tái sử dụng kết nối cho nhiều origin** khi thỏa những điều kiện chặt chẽ về chứng chỉ, định tuyến và chính sách; không được mặc định rằng khác hostname thì luôn có socket mới.
-- Khi DNS đổi địa chỉ, **kết nối đang mở không tự đổi endpoint ngay**; ứng dụng có thể tiếp tục dùng kết nối cũ đến khi đóng hoặc cần thiết lập kết nối mới.
+- **DNS cache** avoids re-querying records; it is not an HTTP response cache.
+- **Connection pooling/keep-alive** avoids reopening a socket for every request.
+- **HTTP/2 and HTTP/3 multiplexing** allow multiple requests to share a single connection; not every request has its own IP lookup or handshake.
+- Some clients can **reuse a connection across multiple origins** when strict conditions regarding certificates, routing, and policy are met; do not assume different hostnames always mean a new socket.
+- When DNS changes an address, **open connections do not immediately switch endpoints**; the application may continue using the old connection until it closes or a new connection is needed.
 
-### 6.3. Tên riêng trong mạng nội bộ
+### 6.3. Private names in internal networks
 
-`localhost`, tên máy nội bộ, bản ghi `hosts`, split-horizon DNS và VPN có thể tạo kết quả khác DNS công cộng. Cùng một hostname có thể nhận IP khác khi ở mạng công ty và khi ở mạng ngoài. Khi debug, luôn xác định **client đang dùng resolver, mạng và proxy nào**.
+`localhost`, internal machine names, `hosts` entries, split-horizon DNS, and VPNs can produce results different from public DNS. The same hostname may receive a different IP on a corporate network versus an external network. When debugging, always determine **which resolver, network, and proxy the client is using**.
 
-## 7. Theo dõi một request từ đầu đến trước khi gửi HTTP
+## 7. Tracing a request from the start until before sending HTTP
 
-Giả sử ứng dụng gọi:
+Suppose the application invokes:
 
 ```http
 GET https://api.example.com:8443/v1/orders?limit=10
 ```
 
-Dòng trên dùng để **diễn tả URL + method ở mức ứng dụng**, không phải request-line HTTP/1.1 thực tế. Trong HTTP/1.1, request-target thường là path/query, ví dụ `GET /v1/orders?limit=10 HTTP/1.1`, kèm `Host: api.example.com:8443` khi gửi trực tiếp đến origin.
+The line above is used to **express the URL + method at the application level**, not an actual HTTP/1.1 request-line. In HTTP/1.1, the request-target is typically the path/query, e.g., `GET /v1/orders?limit=10 HTTP/1.1`, accompanied by `Host: api.example.com:8443` when sent directly to the origin.
 
-Hành trình điển hình nếu chưa có kết nối có thể tái sử dụng:
+Typical journey if no reusable connection exists yet:
 
-1. **Phân tích URL:** ghi nhận `https`, host `api.example.com`, port `8443`, path `/v1/orders` và query `limit=10`.
-2. **Kiểm tra cấu hình mạng:** xác định có kết nối qua proxy hay trực tiếp, có chính sách/endpoint thay thế nào được client hỗ trợ.
-3. **Tìm địa chỉ:** nếu kết nối trực tiếp và host chưa là IP, hỏi bộ phân giải để lấy A/AAAA (có thể qua CNAME/cache); nếu thất bại, HTTP request chưa đến server.
-4. **Chọn đường kết nối:** lấy một hoặc nhiều IP ứng viên, thử kết nối tới cổng thích hợp; hệ điều hành định tuyến gói tin.
-5. **Thiết lập giao thức:** dùng TCP và TLS cho HTTPS qua HTTP/1.1 hoặc HTTP/2, hoặc QUIC/TLS cho HTTP/3; thương lượng giao thức và xác thực hostname.
-6. **Gửi request:** giữ đúng authority của URL ở tầng HTTP và gửi path/query theo phiên bản HTTP tương ứng.
-7. **Nhận response:** chỉ sau đó mới có HTTP status, header và body để client xử lý.
+1. **Parse URL:** record `https`, host `api.example.com`, port `8443`, path `/v1/orders`, and query `limit=10`.
+2. **Check network configuration:** determine whether to connect via a proxy or directly, and whether any alternative policies/endpoints are supported by the client.
+3. **Find address:** if connecting directly and the host is not already an IP, query the resolver for A/AAAA (possibly via CNAME/cache); if this fails, the HTTP request has not reached the server.
+4. **Select connection path:** obtain one or more candidate IPs and attempt to connect to the appropriate port; the OS routes the packets.
+5. **Establish protocol:** use TCP and TLS for HTTPS over HTTP/1.1 or HTTP/2, or QUIC/TLS for HTTP/3; negotiate the protocol and validate the hostname.
+6. **Send request:** preserve the URL's authority at the HTTP layer and send the path/query according to the respective HTTP version.
+7. **Receive response:** only then are there an HTTP status, headers, and body for the client to process.
 
-Nếu API trả `404`, có thể URL path hoặc tài nguyên không tồn tại, nhưng điều đó cho thấy **đã có HTTP response**. Nếu DNS trả `NXDOMAIN`, client chưa có đích phù hợp để gửi request tới API. Hai tình huống xảy ra ở những tầng khác nhau.
+If the API returns `404`, the URL path or resource may not exist, but it shows that **an HTTP response was already received**. If DNS returns `NXDOMAIN`, the client does not yet have a suitable destination to send the request to the API. The two situations occur at different layers.
 
-## 8. Thực hành kiểm tra DNS và kết nối
+## 8. Hands-on: checking DNS and connectivity
 
-Dùng `example.com` cho các câu lệnh minh họa; đây là domain dành cho ví dụ tài liệu. Địa chỉ DNS, thứ tự IP, HTTP version và nội dung log có thể thay đổi theo mạng và thời điểm.
+Use `example.com` for the illustrative commands; this domain is reserved for documentation examples. DNS addresses, IP order, HTTP version, and log contents may vary by network and time.
 
-**Trên Windows PowerShell:**
+**On Windows PowerShell:**
 
 ```powershell
 Resolve-DnsName example.com -Type A
@@ -246,7 +246,7 @@ Test-NetConnection example.com -Port 443
 curl.exe -v https://example.com/
 ```
 
-**Trên Linux/macOS** (khi đã cài `dig` và `curl`):
+**On Linux/macOS** (when `dig` and `curl` are installed):
 
 ```bash
 dig +short A example.com
@@ -254,60 +254,60 @@ dig +short AAAA example.com
 curl -v https://example.com/
 ```
 
-Đọc kết quả theo thứ tự:
+Read the results in order:
 
-- Kết quả `A`/`AAAA` là **ứng viên địa chỉ**, không mặc định là địa chỉ client chắc chắn sử dụng.
-- Kiểm tra TCP đến cổng 443 thành công chỉ xác nhận **khả năng thiết lập kết nối TCP** ở thời điểm đó; chưa chứng minh TLS hay HTTP thành công.
-- Trong `curl -v`, tìm các dòng biểu thị đang thử địa chỉ, kết nối, TLS/ALPN và HTTP response. Cú pháp log thay đổi theo phiên bản `curl`.
-- Khi chạy sau proxy, dấu vết kết nối có thể chỉ ra địa chỉ proxy thay cho IP origin.
-- Đừng dùng mỗi kết quả DNS để kết luận backend API đang hoạt động.
+- `A`/`AAAA` results are **address candidates**, not guaranteed to be the exact address the client will use.
+- A successful TCP check to port 443 only confirms **TCP connection establishment capability** at that moment; it does not prove TLS or HTTP will succeed.
+- In `curl -v`, look for lines indicating address attempts, connecting, TLS/ALPN, and the HTTP response. Log syntax varies across `curl` versions.
+- When running behind a proxy, connection traces may show the proxy address instead of the origin IP.
+- Do not rely solely on DNS results to conclude the backend API is healthy.
 
-Bảng đối chiếu sự cố thường gặp:
+Common troubleshooting reference table:
 
-| Hiện tượng | Nên kiểm tra | Không nên kết luận vội |
+| Symptom | What to check | What not to jump to concluding |
 | --- | --- | --- |
-| Không phân giải được hostname | Host gõ sai, `hosts`, resolver, kết nối tới DNS, VPN và DNS nội bộ. | Server HTTP chắc chắn đã nhận request. |
-| `NXDOMAIN` | Tên có tồn tại trong vùng DNS đang dùng hay không. | Mọi tên trên mạng công cộng và nội bộ đều không tồn tại. |
-| Có IP nhưng kết nối timeout | Tuyến mạng, firewall, khả năng reachability, cổng và tình trạng endpoint. | DNS là nguyên nhân duy nhất. |
-| `Connection refused` | Có dịch vụ lắng nghe IP:cổng, firewall trả từ chối, cấu hình port. | Đây là HTTP `4xx`/`5xx`. |
-| TLS/certificate error | Hostname của URL, SNI, chứng chỉ, chuỗi tin cậy và thời gian hệ thống. | Chỉ cần đổi sang IP khác là hết lỗi. |
-| Nhận HTTP `301`/`404`/`503` | Redirect, path, route, ứng dụng và upstream. | DNS chưa phân giải được. |
+| Cannot resolve hostname | Typo in host, `hosts`, resolver, connectivity to DNS, VPN, and internal DNS. | The HTTP server definitely received the request. |
+| `NXDOMAIN` | Whether the name exists in the DNS zone being used. | All names on public and internal networks do not exist. |
+| Have IP but connection times out | Network route, firewall, reachability, port, and endpoint status. | DNS is the sole cause. |
+| `Connection refused` | Whether a service is listening on IP:port, firewall rejection, port configuration. | This is an HTTP `4xx`/`5xx`. |
+| TLS/certificate error | URL hostname, SNI, certificate, trust chain, and system clock. | Simply switching to another IP will fix it. |
+| Received HTTP `301`/`404`/`503` | Redirect, path, route, application, and upstream. | DNS has not resolved yet. |
 
-### Bài tập tự kiểm tra
+### Self-check exercises
 
-**Tình huống 1:** URL là `https://shop.example.org:9443/cart?qty=2#items`. Hãy chỉ ra hostname cần phân giải, cổng kết nối, dữ liệu nào không đi qua DNS và phần nào không xuất hiện trong HTTP request.
+**Scenario 1:** The URL is `https://shop.example.org:9443/cart?qty=2#items`. Identify the hostname to resolve, the connection port, which data does not go through DNS, and which part does not appear in the HTTP request.
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-Hostname là `shop.example.org`; cổng là `9443`. DNS chỉ quan tâm tên host và loại bản ghi cần tra, không xử lý `/cart` hay `qty=2`. Fragment `items` không được gửi trong HTTP request; path và query sẽ được gửi ở tầng HTTP.
+The hostname is `shop.example.org`; the port is `9443`. DNS only cares about the hostname and the record type to query, not `/cart` or `qty=2`. The fragment `items` is not sent in the HTTP request; the path and query will be sent at the HTTP layer.
 
 </details>
 
-**Tình huống 2:** DNS trả một địa chỉ A và một địa chỉ AAAA. Máy client không có đường IPv6 hoạt động nhưng IPv4 hoạt động tốt. Vì sao request vẫn có thể thành công?
+**Scenario 2:** DNS returns one A record and one AAAA record. The client machine has no working IPv6 route, while IPv4 works fine. Why can the request still succeed?
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-Client có thể thử địa chỉ IPv4 sau hoặc song song có điều phối với IPv6, chẳng hạn bằng chiến lược Happy Eyeballs. Việc nhận AAAA không bắt buộc client phải dùng IPv6 thành công trước khi thử IPv4.
+The client can try the IPv4 address afterward or in coordinated parallel with IPv6, such as with a Happy Eyeballs strategy. Receiving AAAA does not force the client to succeed on IPv6 before attempting IPv4.
 
 </details>
 
-**Tình huống 3:** Quản trị viên đổi bản ghi A sang IP mới, nhưng một client vẫn liên lạc với IP cũ. Nêu hai nguyên nhân hợp lý.
+**Scenario 3:** An administrator updates an A record to a new IP, yet one client still contacts the old IP. Give two plausible reasons.
 
 <details>
-<summary>Đáp án</summary>
+<summary>Answer</summary>
 
-Client/resolver có thể còn cache DNS (theo TTL và chính sách cache), hoặc ứng dụng đang tái sử dụng một kết nối tới IP cũ. Cũng có thể tồn tại cấu hình `hosts`, VPN/split-horizon DNS hay proxy làm thay đổi kết quả phân giải.
+The client/resolver may still have a cached DNS entry (according to TTL and cache policy), or the application may be reusing an existing connection to the old IP. There could also be a `hosts` configuration, VPN/split-horizon DNS, or a proxy altering resolution results.
 
 </details>
 
-## 9. Các điểm cần nhớ
+## 9. Key takeaways
 
-1. **URL nêu đích logic và tài nguyên**; scheme, host và port quyết định origin, còn path/query không dùng để tra DNS.
-2. **DNS trả dữ liệu phân giải, không bảo đảm kết nối thành công**. Một hostname có thể dẫn tới nhiều địa chỉ; cache, CNAME, IPv4/IPv6 và resolver đều ảnh hưởng kết quả.
-3. **Client chọn điểm kết nối theo khả năng mạng và giao thức**; DNS không quyết định toàn bộ đường đi hay máy backend thực sự.
-4. **HTTPS còn cần TLS và xác thực hostname**. Địa chỉ IP dùng để nối mạng không thay thế danh tính host của URL.
-5. **Một request không luôn có DNS lookup hoặc handshake mới** vì kết nối, cache và proxy có thể đã xử lý phần việc đó.
+1. **A URL specifies a logical target and resource**; scheme, host, and port determine the origin, while path/query are not used for DNS lookups.
+2. **DNS returns resolution data, not a guarantee of connection success**. One hostname can lead to multiple addresses; caching, CNAMEs, IPv4/IPv6, and resolvers all affect the outcome.
+3. **The client chooses the connection endpoint based on network and protocol capabilities**; DNS does not determine the entire network path or the actual backend machine.
+4. **HTTPS also requires TLS and hostname validation**. An IP address used for network connectivity does not replace the URL's host identity.
+5. **A request does not always trigger a new DNS lookup or handshake** because existing connections, caches, and proxies may already handle part of that work.
 
-Khi phân tích một lỗi giao tiếp client–server, hãy lần theo **URL → phân giải tên → IP/cổng/transport → TLS (nếu có) → HTTP request/response**. Xác định lỗi nằm ở đoạn nào sẽ giúp debug đúng nguyên nhân, thay vì quy mọi vấn đề về “mạng” hoặc “server”.
+When analyzing a client–server communication error, trace **URL → name resolution → IP/port/transport → TLS (if any) → HTTP request/response**. Pinpointing which segment failed helps debug the true root cause rather than blaming everything on “the network” or “the server”.

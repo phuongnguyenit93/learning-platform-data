@@ -1,40 +1,40 @@
-# Kiểm thử cascade, orphanRemoval, xóa mềm và dữ liệu lịch sử
+# Testing Cascade, orphanRemoval, Soft Delete, and Historical Data
 
-Một entity có thể được lưu thành công trong unit test nhưng vẫn làm sai dữ liệu khi chạy thật: lưu Order mà không lưu OrderLine, xóa parent nhưng để lại child, bỏ một phần tử khỏi collection nhưng database không xóa orphan, soft delete làm bản ghi biến mất khỏi truy vấn hiện tại nhưng audit history không ghi đúng, hoặc rollback nghiệp vụ nhưng lịch sử vẫn còn revision không mong muốn.
+An entity can save cleanly in a unit test and still corrupt data in production: saving an Order without its OrderLines, deleting a parent while leaving children behind, removing an element from a collection without the database deleting the orphan, soft delete hiding records from current queries while audit history fails to record properly, or a business rollback leaving unwanted revisions in history.
 
-Những lỗi này thường xuất hiện ở ranh giới giữa **mapping quan hệ, Hibernate persistence context, SQL thực thi, transaction và cơ chế lịch sử**. Vì vậy, chỉ gọi setter rồi assert trên object trong memory là chưa đủ. Cần kiểm tra kết quả sau flush, sau khi persistence context được làm mới, trong database thật và trong lịch sử audit nếu ứng dụng dùng Envers.
+These bugs typically emerge at the boundary between **relationship mappings, the Hibernate persistence context, executed SQL, transactions, and history mechanisms**. Consequently, calling setters and asserting on in-memory objects is insufficient. Tests must verify outcomes after flush, after refreshing the persistence context, in the real database, and in audit history if the application uses Envers.
 
-Bài học trình bày cách xây dựng kiểm thử cho bốn nhóm hành vi:
+This lesson presents how to build tests for four behavioral groups:
 
-- **Cascade:** thao tác trên parent có lan sang associated entities theo cấu hình hay không?
-- **orphanRemoval:** child bị loại khỏi quan hệ sở hữu có bị xóa khỏi database khi flush không?
-- **Soft delete:** thao tác xóa có đánh dấu bản ghi, ẩn nó khỏi truy vấn hiện tại và giữ dữ liệu theo policy không?
-- **Dữ liệu lịch sử:** các thay đổi được ghi lại đúng revision, đúng trạng thái và đúng loại thêm/sửa/xóa không?
+- **Cascade:** do operations on a parent propagate to associated entities as configured?
+- **orphanRemoval:** is a child removed from an owning relationship deleted from the database on flush?
+- **Soft delete:** does deletion mark the record, hide it from current queries, and retain data per policy?
+- **Historical data:** are changes recorded under the right revision, state, and add/modify/delete type?
 
-Mục tiêu là kiểm thử cả hành vi mong muốn lẫn những đường dễ gây lỗi: thay đổi owning side, rollback, bulk DML, native SQL, concurrency, cache và migration. Ví dụ dùng Jakarta Persistence, Hibernate ORM, JUnit 5 và Spring Data JPA ở mức khái niệm; annotation/API soft delete và Envers cần khớp Hibernate version thực tế.
+The goal is testing both intended behavior and failure-prone paths: mutating the owning side, rollbacks, bulk DML, native SQL, concurrency, caching, and migrations. Examples use Jakarta Persistence, Hibernate ORM, JUnit 5, and Spring Data JPA conceptually; soft-delete and Envers annotations/APIs must match your exact Hibernate version.
 
-## 1. Phân biệt bốn khái niệm trước khi viết test
+## 1. Distinguish the Four Concepts Before Writing Tests
 
-| Cơ chế | Câu hỏi nó trả lời | Hành vi cần kiểm thử |
+| Mechanism | Question it answers | Behaviors to test |
 |---|---|---|
-| Cascade | Thao tác lifecycle trên entity này có truyền sang entity liên quan không? | persist, merge, remove, refresh, detach |
-| orphanRemoval | Child bị bỏ khỏi quan hệ sở hữu có trở thành orphan và bị xóa không? | Collection diff, owning side, flush |
-| Soft delete | Xóa logic được lưu và lọc như thế nào? | Flag update, visibility, uniqueness, restore |
-| Audit/history | Những phiên bản đã commit được ghi lại ra sao? | Revision, before/after, ADD/MOD/DEL, rollback |
+| Cascade | Do lifecycle operations on this entity propagate to related entities? | persist, merge, remove, refresh, detach |
+| orphanRemoval | Does a child dropped from an owning relationship become an orphan and get deleted? | Collection diff, owning side, flush |
+| Soft delete | How is logical deletion stored and filtered? | Flag updates, visibility, uniqueness, restore |
+| Audit/history | How are committed versions recorded? | Revisions, before/after, ADD/MOD/DEL, rollback |
 
-Chúng có thể cùng xuất hiện nhưng không thay thế nhau:
+They can coexist, yet do not replace one another:
 
-- Cascade REMOVE không đồng nghĩa orphanRemoval.
-- orphanRemoval không đồng nghĩa soft delete.
-- Soft delete không tự bảo đảm Envers ghi đủ lịch sử.
-- Envers không tự biến bulk SQL thành entity lifecycle operations.
-- Database ON DELETE CASCADE là một cơ chế khác với JPA cascade.
+- Cascade REMOVE does not equal `orphanRemoval`.
+- `orphanRemoval` does not equal soft delete.
+- Soft delete does not guarantee Envers records complete history automatically.
+- Envers does not turn bulk SQL into entity lifecycle operations.
+- Database `ON DELETE CASCADE` is a separate mechanism from JPA cascade.
 
-Một test suite tốt phải xác định chính xác mỗi behavior được giao cho tầng nào.
+A solid test suite identifies exactly which layer owns each behavior.
 
-## 2. Ví dụ domain dùng trong bài
+## 2. Domain Example Used in This Lesson
 
-Giả sử hệ thống quản lý đơn hàng:
+Suppose an order management system:
 
 ```text
 PurchaseOrder (1) -------- (*) OrderLine
@@ -46,9 +46,9 @@ PurchaseOrder (1) -------- (*) OrderLine
 OrderLine (*) -------- (1) Product
 ```
 
-Một đơn hàng sở hữu các dòng hàng. Khi đơn hàng bị xóa theo nghiệp vụ, các dòng hàng cũng phải được xử lý theo policy. Khi người dùng bỏ một dòng khỏi đơn, dòng đó có thể trở thành orphan và bị xóa. Customer và Product là các entity được tham chiếu, không nhất thiết thuộc quyền sở hữu của Order.
+An order owns its order lines. When an order is deleted per business rules, its lines must also be handled per policy. When a user removes a line from an order, that line can become an orphan and get deleted. Customer and Product are referenced entities, not necessarily owned by Order.
 
-Ví dụ entity:
+Entity examples:
 
 ```java
 @Entity
@@ -115,24 +115,24 @@ public class OrderLine {
 }
 ```
 
-Ví dụ biểu diễn quan hệ one-to-many mà Order là aggregate owner theo nghiệp vụ. `mappedBy = "order"` cho biết `OrderLine.order` là owning side của quan hệ trong JPA mapping.
+This example models a one-to-many relationship where Order is the business aggregate owner. `mappedBy = "order"` indicates `OrderLine.order` is the owning side of the JPA mapping.
 
-## 3. Cascade là gì?
+## 3. What Is Cascade?
 
-Cascade cho phép một số thao tác lifecycle trên entity nguồn được truyền sang entity đích.
+Cascade allows specific lifecycle operations on a source entity to propagate to target entities.
 
-Các loại cascade JPA:
+JPA cascade types:
 
-| Cascade type | Ý nghĩa |
+| Cascade type | Meaning |
 |---|---|
-| PERSIST | persist nguồn có thể persist target liên quan |
-| MERGE | merge nguồn có thể merge target liên quan |
-| REMOVE | remove nguồn có thể remove target liên quan |
-| REFRESH | refresh nguồn có thể refresh target liên quan |
-| DETACH | detach nguồn có thể detach target liên quan |
-| ALL | Bao gồm các loại trên |
+| `PERSIST` | persisting source can persist related targets |
+| `MERGE` | merging source can merge related targets |
+| `REMOVE` | removing source can remove related targets |
+| `REFRESH` | refreshing source can refresh related targets |
+| `DETACH` | detaching source can detach related targets |
+| `ALL` | Includes all types above |
 
-Ví dụ:
+Example:
 
 ```java
 @OneToMany(
@@ -142,13 +142,13 @@ Ví dụ:
 private List<OrderLine> lines;
 ```
 
-Khi gọi `entityManager.persist(order)`, Hibernate có thể persist các OrderLine được nối đúng quan hệ và được cascade PERSIST.
+Calling `entityManager.persist(order)` lets Hibernate persist properly linked `OrderLine`s via cascade PERSIST.
 
-**Cascade là quy tắc truyền lifecycle operation trong ORM**, không phải tuyên bố rằng hai bảng có cùng vòng đời vật lý ở mọi đường SQL.
+**Cascade is an ORM lifecycle propagation rule**, not a claim that two tables share the same physical lifecycle across all SQL paths.
 
-## 4. Cascade REMOVE khác orphanRemoval
+## 4. Cascade REMOVE Differs from orphanRemoval
 
-Hai cấu hình sau không có cùng ý nghĩa:
+These two configurations do not mean the same thing:
 
 ```java
 @OneToMany(
@@ -166,16 +166,16 @@ private List<OrderLine> lines;
 private List<OrderLine> lines;
 ```
 
-- `cascade = REMOVE`: khi remove Order, thao tác remove có thể truyền tới OrderLine.
-- `orphanRemoval = true`: khi OrderLine bị loại khỏi quan hệ sở hữu, child trở thành orphan và có thể bị xóa khi flush.
-- Có thể dùng cả hai cùng với `CascadeType.ALL`, nhưng phải hiểu rõ ownership và lifecycle.
-- orphanRemoval không phải một cascade type độc lập trong enum `CascadeType`.
+- `cascade = REMOVE`: when removing Order, the remove operation propagates to `OrderLine`.
+- `orphanRemoval = true`: when an `OrderLine` is dropped from the owning relationship, the child becomes an orphan and may be deleted on flush.
+- Both can be combined with `CascadeType.ALL`, provided ownership and lifecycle are clearly understood.
+- `orphanRemoval` is not a standalone constant in the `CascadeType` enum.
 
-Một test chỉ remove parent sẽ không chứng minh orphanRemoval hoạt động. Cần test riêng việc remove child khỏi collection trong khi parent vẫn tồn tại.
+A test that only removes the parent does not prove `orphanRemoval` works. Write a separate test removing a child from the collection while the parent still exists.
 
-## 5. Owning side và inverse side
+## 5. Owning Side and Inverse Side
 
-Trong mapping hai chiều:
+In a bidirectional mapping:
 
 ```java
 @OneToMany(mappedBy = "order")
@@ -188,18 +188,18 @@ private List<OrderLine> lines;
 private PurchaseOrder order;
 ```
 
-`OrderLine.order` là owning side vì nó ánh xạ foreign key `order_id`. `PurchaseOrder.lines` là inverse side vì `mappedBy` trỏ về property owning side.
+`OrderLine.order` is the owning side because it maps the `order_id` foreign key. `PurchaseOrder.lines` is the inverse side because `mappedBy` points to the owning-side property.
 
-Một lỗi thường gặp:
+A common mistake:
 
 ```java
 order.getLines().add(line);
-// Quên line.setOrder(order)
+// Forgot line.setOrder(order)
 ```
 
-Collection trong memory có thể hiển thị child, nhưng foreign key không được thiết lập đúng. Test chỉ assert `order.getLines().size()` trước flush có thể pass trong khi database không có quan hệ như mong muốn.
+The in-memory collection shows the child, yet the foreign key is not set properly. A test asserting only `order.getLines().size()` before flush can pass while the database lacks the intended relationship.
 
-Dùng helper methods để cập nhật đồng thời hai phía:
+Use helper methods to keep both sides in sync:
 
 ```java
 public void addLine(OrderLine line) {
@@ -213,11 +213,11 @@ public void removeLine(OrderLine line) {
 }
 ```
 
-Test cần xác nhận cả hai phía và foreign key sau khi flush/reload.
+Tests must confirm both sides and the foreign key after flush/reload.
 
-## 6. Database cascade khác JPA cascade
+## 6. Database Cascade Differs from JPA Cascade
 
-Database có thể khai báo:
+A database can declare:
 
 ```sql
 foreign key (order_id)
@@ -225,48 +225,48 @@ references purchase_orders(id)
 on delete cascade
 ```
 
-Đây là hành vi của DBMS khi xóa parent row. Trong khi đó:
+This is a DBMS behavior when deleting a parent row. Meanwhile:
 
 ```java
 cascade = CascadeType.REMOVE
 ```
 
-là hành vi ORM lifecycle.
+is an ORM lifecycle behavior.
 
-Hai cơ chế có thể được dùng cùng nhau, nhưng semantics và quan sát khác nhau:
+Both mechanisms can coexist, yet semantics and observability differ:
 
-| Đặc điểm | JPA cascade REMOVE | DB ON DELETE CASCADE |
+| Aspect | JPA cascade REMOVE | DB ON DELETE CASCADE |
 |---|---|---|
-| ORM biết child lifecycle | Có thể biết và xử lý child entities | DB tự xóa child rows |
-| Entity callbacks | Có thể được gọi theo lifecycle ORM | Không chạy JPA callbacks cho từng child bị DB xóa |
-| Envers | Có thể ghi child changes qua Hibernate events | DB cascade trực tiếp có thể không tạo child audit entries |
-| SQL | Có thể phát DELETE cho child và parent | DB có thể xóa child nội bộ khi parent DELETE |
-| Native SQL | Không tự kích hoạt JPA cascade | DB constraint vẫn có thể áp dụng |
+| ORM knows child lifecycle | Can inspect and process child entities | DB deletes child rows internally |
+| Entity callbacks | Invoked per ORM lifecycle | Does not run JPA callbacks per DB-deleted child |
+| Envers | Can record child changes via Hibernate events | Direct DB cascade may skip child audit entries |
+| SQL | Emits DELETEs for children and parent | DB deletes children internally when parent is DELETEd |
+| Native SQL | Does not auto-trigger JPA cascade | DB constraint still applies |
 
-Không bật cả hai một cách vô thức. Hãy xác định audit/callback requirements rồi kiểm thử behavior thật trên DBMS.
+Do not enable both blindly. Define audit/callback requirements first, then test real behavior on the DBMS.
 
-## 7. Vì sao cần integration test với database thật?
+## 7. Why Integration Tests with a Real Database Are Needed
 
-Hành vi cascade/orphan removal phụ thuộc vào:
+Cascade/orphan-removal behavior depends on:
 
 - Mapping metadata.
-- Hibernate action queue và flush order.
+- Hibernate action queue and flush ordering.
 - Foreign key constraints.
 - Database dialect.
-- ON DELETE behavior.
+- `ON DELETE` behavior.
 - Soft-delete implementation.
 - Audit listeners.
 - Transaction isolation.
 - Cache provider.
-- Migration schema.
+- Schema migrations.
 
-H2 có thể hữu ích cho test nhanh, nhưng không chứng minh PostgreSQL, MySQL, Oracle hoặc SQL Server sẽ có cùng SQL, constraint semantics và trigger behavior.
+H2 helps with fast tests, yet does not prove PostgreSQL, MySQL, Oracle, or SQL Server will behave identically regarding SQL, constraint semantics, and triggers.
 
-Với logic xóa dữ liệu quan trọng, nên dùng Testcontainers hoặc database integration environment cùng loại với production.
+For critical deletion logic, use Testcontainers or an integration environment matching the production database vendor.
 
-## 8. Thiết lập integration test với JUnit và Testcontainers
+## 8. Setting Up Integration Tests with JUnit and Testcontainers
 
-Một dependency minh họa với Gradle:
+Illustrative Gradle dependencies:
 
 ```kotlin
 dependencies {
@@ -277,9 +277,9 @@ dependencies {
 }
 ```
 
-Version nên được quản lý bằng BOM/dependency management phù hợp dự án.
+Versions should be managed via a project-appropriate BOM/dependency management.
 
-Ví dụ container:
+Container example:
 
 ```java
 @Testcontainers
@@ -294,15 +294,15 @@ class OrderLifecycleIntegrationTest {
 }
 ```
 
-Đây là skeleton. Cần kết nối container properties vào Spring datasource, chạy migrations và bootstrap Hibernate trước khi test.
+This is a skeleton. Wire container properties into the Spring datasource, run migrations, and bootstrap Hibernate before testing.
 
-**Không coi test chỉ dùng create-drop là tương đương migrations production.** Nếu ứng dụng dùng Flyway/Liquibase, test nên chạy cùng migrations.
+**Never treat tests using `create-drop` as equivalent to production migrations.** If the app uses Flyway/Liquibase, tests must run the same migrations.
 
-## 9. Vì sao test phải flush rồi clear?
+## 9. Why Must Tests Flush Then Clear?
 
-Hibernate dùng persistence context để quản lý entities. Sau khi thay đổi object, dữ liệu có thể chỉ nằm trong memory và chưa được gửi SQL.
+Hibernate uses a persistence context to manage entities. After mutating objects, changes may sit only in memory with no SQL sent yet.
 
-Ví dụ:
+Example:
 
 ```java
 order.addLine(new OrderLine(2));
@@ -310,9 +310,9 @@ order.addLine(new OrderLine(2));
 assertEquals(1, order.getLines().size());
 ```
 
-Assertion này chỉ xác nhận Java collection thay đổi. Nó không chứng minh cascade PERSIST đã chạy.
+This assertion only confirms the Java collection changed. It does not prove cascade PERSIST ran.
 
-Mẫu kiểm thử:
+Test pattern:
 
 ```java
 entityManager.persist(order);
@@ -325,16 +325,16 @@ PurchaseOrder reloaded =
 assertEquals(1, reloaded.getLines().size());
 ```
 
-- `flush()` buộc Hibernate đồng bộ pending changes xuống database.
-- `clear()` xóa managed entities khỏi L1 persistence context.
-- `find()` sau đó phải load state mới từ cache/database theo cấu hình.
-- Nếu cần chứng minh database state, hãy kiểm tra SQL/JDBC hoặc query DB độc lập, đồng thời kiểm soát L2 cache.
+- `flush()` forces Hibernate to sync pending changes to the database.
+- `clear()` removes managed entities from the L1 persistence context.
+- Subsequent `find()` must load fresh state from cache/database per config.
+- To prove raw database state, verify via SQL/JDBC or an independent DB query while controlling L2 cache.
 
-Đây là một trong những mẫu quan trọng nhất khi kiểm thử ORM.
+This is one of the most important patterns for testing an ORM.
 
-## 10. Test cascade PERSIST
+## 10. Testing Cascade PERSIST
 
-Giả sử Order có hai OrderLines mới và mapping có `cascade = PERSIST` hoặc `ALL`.
+Suppose Order has two new OrderLines and the mapping has `cascade = PERSIST` or `ALL`.
 
 ```java
 @Test
@@ -359,21 +359,21 @@ void persistOrderAlsoPersistsNewLines() {
 }
 ```
 
-Để test mạnh hơn, query số rows ở bảng `order_lines` bằng JDBC hoặc repository mới, thay vì chỉ nhìn collection vừa được Hibernate load theo cùng mapping.
+To make the test stronger, query row counts in `order_lines` via JDBC or a fresh repository instead of relying solely on the collection loaded by Hibernate under the same mapping.
 
-Test case cần có:
+Test cases to cover:
 
-- Parent mới với 0 children.
-- Parent mới với 1 child.
-- Parent mới với nhiều children.
-- Child đã gắn với parent khác.
-- Child thiếu owning side.
-- Vi phạm NOT NULL/FK.
-- Transaction rollback sau persist.
+- New parent with 0 children.
+- New parent with 1 child.
+- New parent with multiple children.
+- Child already attached to another parent.
+- Child missing the owning side.
+- NOT NULL/FK violations.
+- Transaction rollback after persist.
 
-## 11. Test không có cascade PERSIST
+## 11. Testing Missing Cascade PERSIST
 
-Một test âm giúp xác nhận mapping không vô tình cascade:
+A negative test confirms a mapping does not accidentally cascade:
 
 ```java
 @Test
@@ -393,13 +393,13 @@ void persistParentWithoutCascadeDoesNotSilentlyPersistChild() {
 }
 ```
 
-Kết quả cụ thể phụ thuộc mapping và cách owning side được cập nhật. Nếu child transient được tham chiếu qua association không cascade, Hibernate có thể báo transient object exception khi flush. Không hardcode exception class cụ thể nếu Hibernate version/wrapper có thể bọc exception; assert cause phù hợp.
+Exact behavior depends on mappings and how the owning side was set. If a transient child is referenced via a non-cascading association, Hibernate may raise a transient object exception on flush. Do not hard-code one specific exception class if Hibernate versions/wrappers wrap exceptions; assert the appropriate cause.
 
-Test này giúp phát hiện developer thêm child vào collection rồi kỳ vọng ORM tự lưu dù mapping không có cascade.
+This test catches developers adding a child to a collection and expecting the ORM to save it even when cascade is disabled.
 
-## 12. Test cascade MERGE
+## 12. Testing Cascade MERGE
 
-MERGE áp dụng với detached state. Ví dụ:
+MERGE applies to detached state. Example:
 
 ```java
 @Test
@@ -431,19 +431,19 @@ void mergeDetachedOrderMergesCascadedLines() {
 }
 ```
 
-`changeLineQuantity` là domain helper minh họa cần định nghĩa trong entity. Điểm quan trọng:
+`changeLineQuantity` is an illustrative domain helper defined on the entity. Key points:
 
-- `merge()` copy state từ object detached sang managed instance.
-- Object trả về từ `merge()` là managed instance.
-- Không giả định object đầu vào trở thành managed.
-- Cascade MERGE chỉ áp dụng theo mapping liên quan.
-- Collections và orphan removal cần test riêng.
+- `merge()` copies state from the detached object into a managed instance.
+- The object returned by `merge()` is the managed instance.
+- Do not assume the input object becomes managed.
+- Cascade MERGE applies only per relevant mappings.
+- Collections and orphan removal need separate tests.
 
-Không gọi `merge()` rồi tiếp tục sửa object detached và nghĩ những sửa đổi sau đó tự được lưu.
+Never call `merge()`, keep editing the detached object, and expect those edits to save automatically.
 
-## 13. Test cascade REMOVE
+## 13. Testing Cascade REMOVE
 
-Nếu mapping dùng `cascade = REMOVE` hoặc `ALL`:
+If the mapping uses `cascade = REMOVE` or `ALL`:
 
 ```java
 @Test
@@ -461,21 +461,21 @@ void removingOrderRemovesOwnedLines() {
 }
 ```
 
-`countOrderLinesFor` và `countOrdersById` là helpers query database độc lập.
+`countOrderLinesFor` and `countOrdersById` are helpers querying the database independently.
 
-Cần xác định chính sách khi parent bị xóa:
+Clarify the policy when a parent is deleted:
 
-- Child physical delete?
-- Child soft delete?
-- Child được giữ lại và detach khỏi parent?
-- DB ON DELETE CASCADE?
-- Có audit record cho từng child không?
+- Physical delete of children?
+- Soft delete of children?
+- Children kept and detached from parent?
+- DB `ON DELETE CASCADE`?
+- Audit records for each child?
 
-Không chỉ assert parent biến mất; kiểm tra child rows, FK và history.
+Do not only assert the parent vanished; verify child rows, FKs, and history.
 
-## 14. Test orphanRemoval khi bỏ child khỏi collection
+## 14. Testing orphanRemoval When Dropping a Child from a Collection
 
-Đây là test riêng với cascade REMOVE.
+This test is distinct from cascade REMOVE.
 
 ```java
 @Test
@@ -500,111 +500,111 @@ void removingLineFromCollectionDeletesOrphan() {
 }
 ```
 
-Sau flush, child bị orphan được xử lý theo `orphanRemoval=true`. Kiểm tra bằng query database hoặc clear/reload để tránh chỉ assert collection trong memory.
+After flush, the orphaned child is handled per `orphanRemoval=true`. Verify via database query or clear/reload to avoid asserting only on the in-memory collection.
 
-### Đừng nhầm với set foreign key null
+### Do Not Confuse with Setting Foreign Key to Null
 
-Nếu foreign key là NOT NULL, Hibernate không thể chỉ update `order_id=null` rồi giữ child. orphanRemoval biểu đạt child không còn được sở hữu và cần được remove theo semantics của JPA.
+If the foreign key is NOT NULL, Hibernate cannot simply update `order_id=null` and keep the child. `orphanRemoval` expresses that the child is no longer owned and must be removed per JPA semantics.
 
-## 15. Test thay collection reference
+## 15. Testing Collection Reference Replacement
 
-Một lỗi có thể xảy ra khi developer thay toàn bộ collection:
+A common mistake happens when a developer replaces the entire collection:
 
 ```java
 order.setLines(new ArrayList<>(newLines));
 ```
 
-Hibernate theo dõi persistent collection wrapper; thay reference collection trong entity có orphanRemoval có thể gây lỗi hoặc semantics không như mong muốn tùy version/mapping.
+Hibernate wraps collections in persistent collection trackers; replacing the collection reference on an entity with `orphanRemoval` can throw errors or yield unexpected semantics depending on version/mapping.
 
-Ưu tiên mutate collection đã được quản lý qua helper methods:
+Prefer mutating the already-managed collection via helper methods:
 
 ```java
 order.removeLine(oldLine);
 order.addLine(newLine);
 ```
 
-Test cần xác nhận old child bị xử lý đúng và new child được persist đúng. Không chỉ assert collection size bằng nhau trước flush.
+Tests must confirm the old child is handled properly and the new child is persisted properly. Do not merely assert equal collection sizes before flush.
 
-## 16. Test child bị chuyển từ parent này sang parent khác
+## 16. Testing Moving a Child from One Parent to Another
 
-Một child bị loại khỏi parent A và thêm vào parent B có thể có semantics nhạy cảm khi orphanRemoval được bật. Theo ownership model, child bị orphan khỏi A có thể bị đánh dấu xóa; tái gắn cùng child sang B trong cùng unit of work không nên được coi là hành vi an toàn mặc định.
+Removing a child from parent A and adding it to parent B can have sensitive semantics when `orphanRemoval` is enabled. Under the ownership model, a child orphaned from A may be scheduled for deletion; re-attaching the exact same child to B in the same unit of work should not be assumed safe by default.
 
-Thiết kế domain nên làm rõ:
+Domain design should clarify:
 
-- OrderLine có thực sự được phép chuyển giữa Orders không?
-- Có phải xóa line cũ rồi tạo line mới?
-- Có giữ nguyên ID và lịch sử không?
-- Có cần một thao tác reassign được hỗ trợ rõ ràng?
+- Should `OrderLine` genuinely be allowed to move between Orders?
+- Should the old line be deleted and a new line created?
+- Should ID and history be preserved?
+- Does it need an explicitly supported reassign operation?
 
-Nếu nghiệp vụ cho phép move, hãy viết integration test riêng trên Hibernate version thực tế. Không giả định remove khỏi collection A rồi add vào B sẽ tự triệt tiêu orphan removal theo ý muốn.
+If business rules allow moves, write a dedicated integration test on the real Hibernate version. Never assume removing from collection A and adding to B automatically cancels orphan removal as desired.
 
-## 17. Cascade không nên lan qua mọi quan hệ
+## 17. Cascades Should Not Propagate Across Every Relationship
 
-Một cấu hình nguy hiểm:
+A dangerous configuration:
 
 ```java
 @ManyToMany(cascade = CascadeType.ALL)
 private Set<Product> products;
 ```
 
-Khi xóa một Order, Product có thể bị remove dù Product được chia sẻ bởi nhiều Orders. Đối với many-to-many, thường không cascade REMOVE tới shared target entities; xóa association/join rows là đủ.
+When deleting an Order, a Product may be deleted even though multiple Orders share that Product. For many-to-many, normally do not cascade REMOVE to shared target entities; removing the association/join rows suffices.
 
-Test negative:
+Negative test:
 
-- Hai Orders tham chiếu cùng Product.
-- Xóa một Order.
-- Product vẫn tồn tại.
-- Association của Order còn lại vẫn hợp lệ.
-- Join row tương ứng chỉ bị xóa theo policy.
+- Two Orders reference the same Product.
+- Delete one Order.
+- The Product still exists.
+- The remaining Order's association stays intact.
+- Only the relevant join row is deleted per policy.
 
-Cascade REMOVE chỉ nên áp dụng khi nguồn thật sự sở hữu vòng đời target.
+Cascade REMOVE should only apply when the source truly owns the target's lifecycle.
 
-## 18. Cascade và ManyToOne
+## 18. Cascades and ManyToOne
 
-Thông thường không đặt `CascadeType.REMOVE` từ OrderLine lên Product hoặc Customer nếu chúng là dữ liệu dùng chung.
+Typically, do not place `CascadeType.REMOVE` from `OrderLine` to `Product` or `Customer` when they are shared data.
 
-Ví dụ:
+Example:
 
 ```java
 @ManyToOne(fetch = FetchType.LAZY)
 private Product product;
 ```
 
-Xóa OrderLine không nên xóa Product. Test phải xác nhận:
+Deleting an `OrderLine` should not delete the `Product`. Tests must confirm:
 
-- OrderLine bị xóa.
-- Product vẫn tồn tại.
-- Các OrderLines khác vẫn tham chiếu Product.
-- FK không bị phá.
+- The `OrderLine` is deleted.
+- The `Product` still exists.
+- Other `OrderLine`s still reference the `Product`.
+- FKs remain intact.
 
-Đây là test bảo vệ khỏi cascade overreach.
+This test guards against cascade overreach.
 
-## 19. CascadeType.ALL không phải lựa chọn mặc định cho mọi association
+## 19. CascadeType.ALL Is Not the Default Choice for Every Association
 
-`ALL` bao gồm persist, merge, remove, refresh và detach. Một số operations có thể không phù hợp cho target entity được chia sẻ.
+`ALL` includes persist, merge, remove, refresh, and detach. Several of these operations are inappropriate for shared target entities.
 
-Ví dụ, nếu Order tham chiếu Customer tồn tại độc lập, `CascadeType.ALL` có thể làm thao tác remove Order lan sang Customer. Điều này nguy hiểm hơn nhiều so với việc chỉ cascade PERSIST.
+For instance, if an Order references an independently existing Customer, `CascadeType.ALL` can propagate removing an Order to deleting the Customer. That is far more dangerous than cascading only PERSIST.
 
-Khi review/test mapping, hãy liệt kê lifecycle owner cho từng relationship và kiểm thử operation cụ thể. Không dùng ALL chỉ để tránh lỗi transient child khi persist.
+When reviewing/testing mappings, list the lifecycle owner for each relationship and test specific operations. Never use `ALL` just to silence a transient-child error on persist.
 
-## 20. Flush ordering và constraint violations
+## 20. Flush Ordering and Constraint Violations
 
-Hibernate có action queue, nên SQL execution order có thể khác thứ tự gọi method trong Java. Khi orphan removal và insert/update cùng transaction, DB constraints có thể ảnh hưởng kết quả.
+Hibernate maintains an action queue, so SQL execution order can differ from Java method call order. When orphan removal and insert/update occur in the same transaction, DB constraints can affect outcomes.
 
-Ví dụ thay một line bằng line mới có cùng unique business key:
+Example: replacing a line with a new line sharing the same unique business key:
 
-- Xóa line cũ.
-- Insert line mới.
-- Unique constraint có thể được kiểm tra tại thời điểm cụ thể.
-- Hibernate có thể xếp SQL actions theo ordering khác mong đợi.
+- Delete the old line.
+- Insert the new line.
+- The unique constraint may be checked at a specific moment.
+- Hibernate may order SQL actions differently than expected.
 
-Test trên DBMS thật để xác nhận behavior. Nếu cần thứ tự cụ thể, có thể phải thiết kế operation/mapping/transaction rõ hơn, không phụ thuộc incidental SQL order.
+Test on a real DBMS to confirm behavior. If strict ordering is required, design operations/mappings/transactions explicitly instead of relying on incidental SQL ordering.
 
-Không viết test assert chính xác thứ tự mọi câu DELETE/INSERT nếu ordering đó không phải contract cần bảo vệ. Ưu tiên assert trạng thái database và constraints.
+Do not write tests asserting exact ordering of every DELETE/INSERT statement unless ordering itself is a required contract. Prefer asserting database state and constraints.
 
-## 21. Soft delete là gì?
+## 21. What Is Soft Delete?
 
-Soft delete đánh dấu một bản ghi không còn active mà vẫn giữ row trong database.
+Soft delete marks a record inactive while keeping the row in the database.
 
 ```sql
 update purchase_orders
@@ -613,46 +613,46 @@ set deleted = true,
 where id = ?;
 ```
 
-Thay vì:
+Instead of:
 
 ```sql
 delete from purchase_orders
 where id = ?;
 ```
 
-Entity có thể có flag:
+The entity may have a flag:
 
 ```java
 @Column(name = "deleted", nullable = false)
 private boolean deleted;
 ```
 
-Soft delete hữu ích khi cần khôi phục dữ liệu, giữ reference lịch sử, tránh mất thông tin nghiệp vụ, hỗ trợ audit/retention và phân biệt inactive records với hard-deleted rows.
+Soft delete helps when data recovery, preserving historical references, preventing loss of business records, supporting audit/retention, and distinguishing inactive records from hard-deleted rows are needed.
 
-Nhưng soft delete tạo yêu cầu mới: mọi query hiện tại, unique constraints, associations, reports và background jobs phải hiểu deleted state.
+However, soft delete adds new requirements: all current queries, unique constraints, associations, reports, and background jobs must understand the deleted state.
 
-## 22. Phân biệt soft delete ở application và Hibernate
+## 22. Distinguishing Application-Level vs. Hibernate Soft Delete
 
-Có nhiều cách triển khai:
+Multiple implementations exist:
 
-1. Application gọi domain method `markDeleted()` và cập nhật flag.
-2. Hibernate `@SoftDelete` trong các versions hỗ trợ.
-3. Legacy/custom `@SQLDelete` kết hợp filter/restriction.
-4. Database trigger hoặc stored procedure.
-5. Soft delete ở service/repository với SQL tường minh.
+1. Application calls domain method `markDeleted()` and updates a flag.
+2. Hibernate `@SoftDelete` in supported versions.
+3. Legacy/custom `@SQLDelete` paired with filters/restrictions.
+4. Database triggers or stored procedures.
+5. Soft delete in services/repositories via explicit SQL.
 
-Những cách này không tương đương về lifecycle và Envers.
+These approaches are not equivalent in lifecycle and Envers behavior.
 
-- Application update flag có thể tạo UPDATE event và audit MOD.
-- Hibernate `@SoftDelete` có semantics ORM/provider-specific, có thể được biểu diễn như logical remove.
-- `@SQLDelete` thay SQL khi remove, nhưng mapping/filter vẫn cần thiết.
-- Direct SQL/trigger có thể bypass Hibernate listeners và cache invalidation.
+- Application flag updates generate UPDATE events and MOD audits.
+- Hibernate `@SoftDelete` has ORM/provider-specific semantics and can be modeled as logical removal.
+- `@SQLDelete` replaces SQL on remove, yet mappings/filters remain necessary.
+- Direct SQL/triggers can bypass Hibernate listeners and cache invalidation.
 
-Test cần xác nhận đường xóa cụ thể của dự án, không chỉ kiểm tra cột deleted có tồn tại.
+Tests must verify your project's specific deletion path, not merely check that a `deleted` column exists.
 
-## 23. Test soft delete bằng domain flag
+## 23. Testing Soft Delete via Domain Flags
 
-Một cách đơn giản:
+A straightforward approach:
 
 ```java
 @Entity
@@ -700,11 +700,11 @@ void markingOrderDeletedKeepsPhysicalRow() {
 }
 ```
 
-Đây là test soft-delete state, nhưng chưa kiểm tra visibility filtering. Nếu `find` theo ID vẫn trả deleted row thì application phải đảm bảo API/repository không lộ bản ghi đã xóa khi không được phép.
+This verifies soft-delete state, yet does not verify visibility filtering. If `find` by ID still returns the deleted row, the application must ensure APIs/repositories do not expose deleted records where prohibited.
 
-## 24. Test query hiện tại ẩn soft-deleted rows
+## 24. Testing That Current Queries Hide Soft-Deleted Rows
 
-Nếu dùng filter/restriction hoặc repository predicate:
+If using filters/restrictions or repository predicates:
 
 ```java
 List<PurchaseOrder> findByDeletedFalse();
@@ -734,24 +734,24 @@ void activeOrderQueryExcludesSoftDeletedRows() {
 }
 ```
 
-Đừng chỉ test một repository method. Cần kiểm tra các đường đọc khác:
+Do not test only one repository method. Check other read paths:
 
-- findAll.
+- `findAll`.
 - Query by example/specification.
 - JPQL/Criteria.
 - Entity associations.
 - Count queries.
 - Native SQL.
 - Reporting/export jobs.
-- Admin endpoints có quyền xem deleted rows.
+- Admin endpoints authorized to view deleted rows.
 
-Nếu filter chỉ được bật theo Session, test phải xác nhận mọi code path kích hoạt filter đúng.
+If filters are enabled per Session, tests must verify every code path enables the filter properly.
 
 ## 25. Hibernate @SoftDelete
 
-Các Hibernate versions mới có annotation `org.hibernate.annotations.SoftDelete` để biểu diễn soft-delete mapping ở ORM level. Tính năng này được giới thiệu trong các Hibernate releases hiện đại (thường từ dòng 6.4); status, package APIs và supported mappings cần kiểm tra theo version cụ thể.
+Recent Hibernate versions provide `org.hibernate.annotations.SoftDelete` to express soft-delete mapping at the ORM level. Introduced in modern Hibernate releases (generally starting in the 6.4 line); exact status, package APIs, and supported mappings must be verified against your specific version.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Entity
@@ -765,24 +765,24 @@ public class PurchaseOrder {
 }
 ```
 
-Có thể tùy chỉnh strategy/column/converter theo API của version đang dùng. Không copy ví dụ từ version khác mà không đối chiếu Javadocs.
+Strategy/column/converter can be customized per your version's API. Never copy examples from another version without consulting the Javadocs.
 
-### Những điều phải test
+### What Must Be Tested
 
-- `remove()` tạo SQL UPDATE flag hay DELETE?
-- `find()` theo ID có ẩn deleted entity không?
-- JPQL/Criteria có tự loại deleted rows không?
-- Associations và collection loads có lọc đúng không?
-- Unique constraints xử lý deleted rows ra sao?
-- Envers ghi loại revision nào?
-- Bulk DML có đi qua soft-delete semantics không?
-- Restore/undelete có được hỗ trợ bằng ORM mapping hay cần custom SQL?
+- Does `remove()` emit a flag UPDATE or a DELETE?
+- Does `find()` by ID hide the deleted entity?
+- Do JPQL/Criteria automatically exclude deleted rows?
+- Do associations and collection loads filter properly?
+- How do unique constraints treat deleted rows?
+- Which revision type does Envers record?
+- Does bulk DML go through soft-delete semantics?
+- Is restore/undelete supported by the ORM mapping or does it require custom SQL?
 
-Đừng coi annotation là thay thế cho integration tests.
+Never treat an annotation as a substitute for integration tests.
 
-## 26. Legacy @SQLDelete và filter/restriction
+## 26. Legacy @SQLDelete and Filters/Restrictions
 
-Một mapping legacy có thể định nghĩa custom SQL khi Hibernate remove:
+Legacy mappings may define custom SQL on Hibernate remove:
 
 ```java
 @SQLDelete(
@@ -790,22 +790,22 @@ Một mapping legacy có thể định nghĩa custom SQL khi Hibernate remove:
 )
 ```
 
-Sau đó cần filter/restriction để truy vấn bình thường bỏ qua deleted rows, ví dụ cơ chế Hibernate-specific tùy version.
+Filters/restrictions are then needed so normal queries ignore deleted rows, using Hibernate-specific mechanisms per version.
 
-Cần lưu ý:
+Points to note:
 
-- Số lượng/thứ tự JDBC placeholders phải khớp mapping và version.
-- Entity có `@Version` có thể cần version column trong custom SQL.
-- Row count expectation cần được xử lý đúng.
-- Custom SQL chỉ thay statement của ORM remove; nó không tự đảm bảo mọi native query bị lọc.
-- Cache và Envers cần được kiểm tra.
-- Annotation `@Where` có thay đổi/deprecation status theo Hibernate versions; API mới có thể dùng `@SQLRestriction` hoặc filter tương ứng.
+- Placeholder count/order must match the mapping and version.
+- Entities with `@Version` may require the version column in custom SQL.
+- Row count expectations must be handled properly.
+- Custom SQL only overrides ORM remove statements; it does not ensure all native queries filter deleted rows.
+- Caches and Envers must be verified.
+- Annotations like `@Where` have changing/deprecated status across Hibernate versions; newer APIs may use `@SQLRestriction` or equivalent filters.
 
-Đây là vùng dễ lỗi khi upgrade Hibernate. Test cần chạy với chính version production.
+This area is error-prone during Hibernate upgrades. Always run tests on the exact production version.
 
-## 27. Test custom soft-delete SQL
+## 27. Testing Custom Soft-Delete SQL
 
-Không chỉ assert entity không còn trong repository. Cần kiểm tra database:
+Do not only assert the entity disappears from the repository. Inspect the database:
 
 ```java
 @Test
@@ -824,30 +824,30 @@ void removeUsesSoftDeleteSql() {
 }
 ```
 
-Nếu mapping lọc deleted rows, `find()` có thể trả null sau clear. Đó là behavior mong muốn nếu contract của ứng dụng yêu cầu deleted rows không xuất hiện trong current view.
+If the mapping filters deleted rows, `find()` may return null after clear. That is intended behavior when the application contract requires deleted rows to stay hidden from current views.
 
-Ngoài ra, kiểm tra SQL log/proxy để xác nhận ORM phát UPDATE flag thay vì DELETE vật lý nếu đây là requirement của mapping.
+Also inspect SQL logs/proxies to confirm the ORM emits a flag UPDATE rather than a physical DELETE if that is a mapping requirement.
 
-## 28. Unique constraints với soft delete
+## 28. Unique Constraints with Soft Delete
 
-Giả sử `order_code` unique:
+Suppose `order_code` is unique:
 
 ```sql
 create unique index uk_order_code
 on purchase_orders(order_code);
 ```
 
-Nếu soft delete giữ row, tạo đơn mới dùng cùng order_code vẫn có thể vi phạm unique constraint dù đơn cũ đã bị đánh dấu deleted.
+Because soft delete retains the row, creating a new order with the same `order_code` still violates the unique constraint even though the old order is marked deleted.
 
-Các policy có thể là:
+Policies may be:
 
-- Mã đơn không bao giờ được tái sử dụng.
-- Unique theo active rows bằng partial/filtered unique index nếu DBMS hỗ trợ.
-- Thêm tenant + deleted state vào business key theo schema strategy.
-- Tạo mã mới khi restore/recreate.
-- Giữ deleted row trong namespace lịch sử riêng.
+- Order codes may never be reused.
+- Unique across active rows via partial/filtered unique index if DBMS supports it.
+- Include tenant + deleted state in business keys per schema strategy.
+- Generate new codes when restoring/recreating.
+- Move deleted rows into a separate history namespace.
 
-Ví dụ PostgreSQL partial unique index:
+PostgreSQL partial unique index example:
 
 ```sql
 create unique index uk_active_order_code
@@ -857,59 +857,59 @@ where deleted = false;
 
 Test:
 
-1. Tạo active row A100.
-2. Soft delete A100.
-3. Tạo active row mới cùng mã nếu policy cho phép.
-4. Xác nhận DB constraint chấp nhận.
-5. Restore row cũ và kiểm tra conflict policy.
+1. Create active row A100.
+2. Soft-delete A100.
+3. Create a new active row with the same code if policy permits.
+4. Confirm DB constraint accepts it.
+5. Restore old row and verify conflict policy.
 
-Không chỉ test repository; DB constraint mới là nguồn bảo đảm uniqueness khi concurrent requests.
+Do not only test the repository; the DB constraint is what guarantees uniqueness under concurrent requests.
 
-## 29. Soft delete parent và child: policy phải rõ
+## 29. Soft-Deleting Parent and Child: Policy Must Be Explicit
 
-Khi Order bị soft delete, OrderLines nên được xử lý thế nào?
+When an Order is soft-deleted, how should its `OrderLine`s be handled?
 
-Các policy phổ biến:
+Common policies:
 
-- Soft delete parent và tất cả owned children.
-- Soft delete parent, giữ child rows nhưng ẩn qua parent association.
-- Soft delete parent và physical delete ephemeral children.
-- Chỉ đánh dấu parent; child vẫn tồn tại cho báo cáo.
-- Archive toàn aggregate sang schema/table lịch sử.
+- Soft-delete parent and all owned children.
+- Soft-delete parent, keep child rows yet hide them via parent association.
+- Soft-delete parent and physically delete ephemeral children.
+- Only mark parent; children stay intact for reporting.
+- Archive the whole aggregate to a history schema/table.
 
-Không có một lựa chọn đúng cho mọi domain. Mapping và service code phải thực thi đúng policy.
+No single choice fits every domain. Mappings and service code must enforce the chosen policy.
 
-| Hành động | Parent | Child rows | Current query | History |
+| Action | Parent | Child rows | Current query | History |
 |---|---|---|---|---|
-| Soft delete Order | deleted=true | Theo policy | Ẩn Order | Ghi delete event/state |
-| Remove one line | Active | Child xử lý theo orphan policy | Line biến mất | Ghi thay đổi line |
-| Restore Order | deleted=false | Theo restore policy | Order hiện lại | Ghi revision mới |
-| Hard purge | Row bị xóa | FK/cleanup theo policy | Không còn | Retention/audit policy riêng |
+| Soft-delete Order | `deleted=true` | Per policy | Hides Order | Records delete event/state |
+| Remove one line | Active | Child handled per orphan policy | Line disappears | Records line change |
+| Restore Order | `deleted=false` | Per restore policy | Order reappears | Records new revision |
+| Hard purge | Row deleted | FK/cleanup per policy | Gone | Separate retention/audit policy |
 
-Đừng giả định `cascade=REMOVE` sẽ tự chuyển mọi child thành soft-deleted theo đúng ý nghiệp vụ. Phải test trên mapping và provider thực tế.
+Do not assume `cascade=REMOVE` automatically converts every child into a soft-deleted record as business intends. Test against the real mapping and provider.
 
-## 30. orphanRemoval kết hợp soft delete có phức tạp gì?
+## 30. What Complexity Arises Combining orphanRemoval and Soft Delete?
 
-`orphanRemoval=true` có nghĩa child bị orphan sẽ được remove theo JPA lifecycle. Nhưng nếu child có soft-delete mapping, remove có thể được chuyển thành UPDATE flag thay vì physical DELETE.
+`orphanRemoval=true` means an orphaned child is removed per JPA lifecycle. However, if the child has a soft-delete mapping, removal may translate into a flag UPDATE rather than a physical DELETE.
 
-Điều này phụ thuộc Hibernate version/mapping và cần integration test.
+This depends on Hibernate version/mapping and requires integration tests.
 
-Một kịch bản:
+Scenario:
 
-1. Tạo Order có 2 Lines.
-2. Bỏ Line A khỏi collection.
+1. Create Order with 2 Lines.
+2. Drop Line A from the collection.
 3. Flush.
-4. Xác nhận Line A được soft-delete hoặc physical-delete đúng policy.
-5. Xác nhận Line B còn active.
-6. Query collection của Order.
+4. Confirm Line A is soft-deleted or physically deleted per policy.
+5. Confirm Line B stays active.
+6. Query Order's collection.
 7. Query physical child rows.
-8. Kiểm tra Envers history cho Line A nếu audit bật.
+8. Check Envers history for Line A if auditing is enabled.
 
-Đừng chỉ assert collection còn một item; cần biết row cũ đã bị xóa vật lý hay vẫn tồn tại với deleted flag.
+Do not only assert the collection holds one item; know whether the old row was physically deleted or remains with a deleted flag.
 
-## 31. Restore soft-deleted entity
+## 31. Restoring a Soft-Deleted Entity
 
-Restore có thể là domain operation:
+Restore can be a domain operation:
 
 ```java
 public void restore() {
@@ -943,11 +943,11 @@ void restoreMakesOrderVisibleAgain() {
 }
 ```
 
-Phải quyết định restore có khôi phục children hay không, có thể conflict unique key hay không và ai có quyền restore. Nếu soft delete dùng Hibernate `@SoftDelete` mà API không hỗ trợ đơn giản việc clear indicator, cần explicit strategy tương thích mapping/provider, không dùng native update tùy tiện mà bỏ qua cache/history.
+Decide whether restore restores children, whether unique keys can conflict, and who is authorized to restore. If soft delete uses Hibernate `@SoftDelete` whose API does not trivially clear the indicator, use an explicit strategy compatible with the mapping/provider rather than arbitrary native updates bypassing caches/history.
 
-## 32. Envers ghi lịch sử như thế nào?
+## 32. How Does Envers Record History?
 
-Nếu entity được đánh dấu:
+If an entity is marked:
 
 ```java
 @Entity
@@ -957,28 +957,28 @@ public class PurchaseOrder {
 }
 ```
 
-Envers có thể ghi các phiên bản lịch sử vào bảng audit như `purchase_orders_AUD` và metadata revisions như `REVINFO` (tên/cấu trúc tùy cấu hình).
+Envers can record historical versions in audit tables like `purchase_orders_AUD` and revision metadata in `REVINFO` (exact names/structure depend on config).
 
-Các revision types:
+Revision types:
 
-| Type | Ý nghĩa |
+| Type | Meaning |
 |---|---|
-| `RevisionType.ADD` | Entity được thêm |
-| `RevisionType.MOD` | Entity được sửa |
-| `RevisionType.DEL` | Entity được remove theo Envers semantics |
+| `RevisionType.ADD` | Entity added |
+| `RevisionType.MOD` | Entity modified |
+| `RevisionType.DEL` | Entity removed per Envers semantics |
 
-Một transaction có thể tạo một revision dùng chung cho nhiều audited entity changes. Revision number không phải số lần setter được gọi và không nhất thiết liên tiếp.
+One transaction can create a single revision shared by multiple audited entity changes. Revision numbers do not equal setter call counts and are not necessarily consecutive.
 
-## 33. Test ADD/MOD/DEL history
+## 33. Testing ADD/MOD/DEL History
 
-Một test cần tách các hành động thành transactions đã commit:
+Tests must separate actions into committed transactions:
 
 1. Transaction A: persist Order.
-2. Transaction B: sửa status.
-3. Transaction C: remove/soft-delete theo mapping.
-4. Transaction D: đọc Envers history.
+2. Transaction B: modify status.
+3. Transaction C: remove/soft-delete per mapping.
+4. Transaction D: read Envers history.
 
-Ví dụ query:
+Query example:
 
 ```java
 AuditReader reader =
@@ -999,13 +999,13 @@ List<RevisionType> types = rows.stream()
     .toList();
 ```
 
-Với đường hard delete thông thường, test có thể kỳ vọng ADD → MOD → DEL nếu mỗi operation nằm trong một committed transaction và Envers mapping hoạt động.
+On a standard hard-delete path, tests may expect ADD → MOD → DEL when each operation runs in a committed transaction and Envers mapping works.
 
-**Với soft delete, không mặc định event là DEL.** Hibernate `@SoftDelete`, custom `@SQLDelete`, explicit flag update và Envers integration có thể tạo audit semantics khác nhau theo version. Hãy ghi expectation dựa trên behavior đã xác nhận bằng test, không dựa trên tên method `remove()`.
+**With soft delete, do not assume the event is DEL.** Hibernate `@SoftDelete`, custom `@SQLDelete`, explicit flag updates, and Envers integration can produce different audit semantics per version. Base expectations on tested behavior rather than the method name `remove()`.
 
-## 34. Test historical snapshot trước và sau thay đổi
+## 34. Testing Historical Snapshots Before and After Changes
 
-`AuditReader.find()` lấy state hiệu lực tại revision:
+`AuditReader.find()` retrieves state effective at a revision:
 
 ```java
 PurchaseOrder atRevision =
@@ -1016,40 +1016,40 @@ PurchaseOrder atRevision =
     );
 ```
 
-Test nên kiểm tra:
+Tests should verify:
 
-- Trước update, status có giá trị cũ.
-- Tại revision update, status có giá trị mới.
-- Ở revision khác không có thay đổi của Order, snapshot vẫn là state có hiệu lực trước đó.
-- Sau deletion revision, entity có thể không còn snapshot.
-- Với soft delete, state/visibility cần xác nhận theo Envers mapping.
+- Before update, status holds the old value.
+- At the update revision, status holds the new value.
+- At another revision where Order did not change, the snapshot matches the earlier effective state.
+- After a deletion revision, the entity may no longer have a snapshot.
+- With soft delete, confirm state/visibility per Envers mapping.
 
-Đừng nhầm as-of snapshot query với event query. `find()` không trả `RevisionType` và có thể trả entity ở revision mà entity không thay đổi.
+Do not confuse as-of snapshot queries with event queries. `find()` does not return `RevisionType` and can return an entity at a revision in which that entity did not change.
 
-## 35. Deletion audit row có thể không lưu toàn bộ fields
+## 35. Deletion Audit Rows May Not Store All Fields
 
-Với Envers, cấu hình phổ biến `store_data_at_delete=false` có thể khiến DEL audit row chỉ giữ identifier/revision metadata, các audited property values còn lại null.
+In Envers, the common setting `store_data_at_delete=false` can cause DEL audit rows to retain only identifier/revision metadata while remaining audited property values are null.
 
-Property thường gặp:
+Common property:
 
 ```properties
 org.hibernate.envers.store_data_at_delete=true
 ```
 
-Khi bật theo version/config, Envers có thể lưu state trước khi xóa trong DEL row.
+When enabled per version/config, Envers can store pre-deletion state inside the DEL row.
 
-Test cần xác định policy:
+Tests must clarify policy:
 
-- Nếu DEL row phải có fields, bật cấu hình và assert dữ liệu.
-- Nếu DEL row chỉ có ID, lấy previous snapshot để hiển thị state trước xóa.
-- Với history cũ, không giả định bật config hôm nay backfill DEL rows trước đó.
-- Không diễn giải null trong DEL row như một update đặt fields thành null.
+- If DEL rows must hold fields, enable the setting and assert data.
+- If DEL rows hold only IDs, fetch the previous snapshot to display pre-delete state.
+- For older history, do not assume enabling the setting today backfills earlier DEL rows.
+- Never interpret nulls in a DEL row as an update setting all fields to null.
 
-## 36. Test rollback không để lại committed audit revision
+## 36. Testing That Rollbacks Leave No Committed Audit Revisions
 
-Envers audit writes thường tham gia cùng transaction database. Nếu transaction rollback, audit records của transaction đó cũng rollback theo transactional semantics.
+Envers audit writes typically participate in the same database transaction. If the transaction rolls back, that transaction's audit records also roll back per transactional semantics.
 
-Ví dụ:
+Example:
 
 ```java
 @Test
@@ -1076,64 +1076,64 @@ void rolledBackUpdateDoesNotRemainInHistory() {
 }
 ```
 
-Helper `readRevisionCountInNewTransaction` phải dùng transaction/persistence context mới sau rollback.
+The helper `readRevisionCountInNewTransaction` must use a fresh transaction/persistence context after rollback.
 
-Revision ID sequence vẫn có thể có gaps do sequence allocation. Không assert revision numbers liên tiếp để suy ra rollback có/không xảy ra.
+Revision ID sequences can still gap due to sequence allocation. Do not assert consecutive revision numbers to infer whether rollback occurred.
 
-## 37. Test soft delete có tạo audit history không?
+## 37. Testing Whether Soft Delete Creates Audit History
 
-Đây là test rất quan trọng vì semantics có thể khác theo mapping/version.
+This is a critical test because semantics vary by mapping/version.
 
-Kịch bản:
+Scenario:
 
-1. Tạo entity audited.
+1. Create audited entity.
 2. Commit.
-3. Gọi thao tác soft delete theo đường application/ORM đang dùng.
+3. Invoke soft delete via the application/ORM path in use.
 4. Commit.
-5. Query bảng current và xác nhận deleted visibility.
+5. Query current table and verify deleted visibility.
 6. Query Envers history.
-7. Kiểm tra revision number và RevisionType.
-8. Kiểm tra deleted flag/value ở historical snapshot.
-9. Kiểm tra audit row có fields hay null.
-10. Lặp với restore nếu hệ thống hỗ trợ.
+7. Inspect revision number and `RevisionType`.
+8. Inspect deleted flag/value in historical snapshots.
+9. Check whether audit rows hold fields or nulls.
+10. Repeat for restore if supported.
 
-Nếu soft delete thực hiện bằng native SQL hoặc trigger, Envers có thể không nhận event. Khi đó test phải ghi rõ history được tạo bởi cơ chế nào (trigger, CDC, outbox hoặc audit table riêng).
+If soft delete runs via native SQL or triggers, Envers may receive no event. Tests must then document which mechanism generates history (triggers, CDC, outbox, or a separate audit table).
 
-## 38. Test cascade và history của child entities
+## 38. Testing Cascade and Child Entity History
 
-Nếu Order và OrderLine đều `@Audited`, remove parent có cascade tới children có thể tạo audit changes cho từng entity theo đường Hibernate lifecycle.
+If both Order and OrderLine are `@Audited`, removing a parent with cascade to children can create audit changes for each entity along the Hibernate lifecycle.
 
-Test nên đọc lịch sử riêng cho:
+Tests should inspect history individually for:
 
-- PurchaseOrder.
-- Mỗi OrderLine.
-- Có thể Customer/Product nếu mapping/cascade thực sự audit chúng.
+- `PurchaseOrder`.
+- Each `OrderLine`.
+- `Customer`/`Product` too if mappings/cascades actually audit them.
 
-Đừng chỉ query history của parent rồi kết luận child rows cũng được audit. Association/collection audit semantics và cascade mapping cần được xác minh riêng.
+Do not query only the parent's history and conclude child rows were audited. Association/collection audit semantics and cascade mappings need individual verification.
 
-Nếu database `ON DELETE CASCADE` xóa child rows mà Hibernate không thực hiện child lifecycle, Envers có thể không ghi child DEL revisions.
+If database `ON DELETE CASCADE` deletes child rows without Hibernate executing child lifecycles, Envers may not record child DEL revisions.
 
-## 39. Test collection changes với Envers
+## 39. Testing Collection Changes with Envers
 
-Một OrderLine được thêm/bỏ có thể ảnh hưởng:
+Adding/removing an `OrderLine` can affect:
 
-- Audit row của OrderLine.
-- Collection audit table nếu mapping collection được audit.
+- `OrderLine`'s audit row.
+- The collection audit table if the collection mapping is audited.
 - Revision metadata.
-- Parent entity audit row (tùy thay đổi persistent fields/version/mapping).
+- The parent entity's audit row (depending on persistent field/version/mapping changes).
 
-Không mặc định thay đổi collection luôn tạo parent MOD row. Test cần hỏi chính xác dữ liệu lịch sử nào là requirement:
+Do not assume modifying a collection always creates a parent MOD row. Tests must ask precisely what historical data is required:
 
-- Có cần biết membership của collection ở revision cũ không?
-- Có cần biết child entity state không?
-- Có cần parent revision cho mỗi line addition/removal không?
-- Có cần domain event như `OrderLineRemoved` không?
+- Do you need collection membership at older revisions?
+- Do you need child entity state?
+- Do you need a parent revision per line addition/removal?
+- Do you need a domain event like `OrderLineRemoved`?
 
-Envers là entity state auditing, không tự trở thành domain event stream chi tiết.
+Envers is entity-state auditing; it does not automatically become a fine-grained domain event stream.
 
-## 40. Test bulk JPQL DML và native SQL bypass
+## 40. Testing Bulk JPQL DML and Native SQL Bypasses
 
-Ví dụ bulk delete:
+Bulk delete example:
 
 ```java
 entityManager.createQuery("""
@@ -1144,67 +1144,67 @@ entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Bulk JPQL/HQL DML không tải từng entity và không chạy cascade/orphanRemoval/callback theo cách `entityManager.remove(entity)` cho từng object. Native SQL/JDBC cũng có thể bypass ORM lifecycle và Envers event listeners.
+Bulk JPQL/HQL DML does not load individual entities and does not run cascade/orphanRemoval/callbacks the way `entityManager.remove(entity)` does per object. Native SQL/JDBC can also bypass ORM lifecycles and Envers event listeners.
 
-Test negative:
+Negative test:
 
-1. Tạo parent và children.
-2. Chạy bulk DELETE parent.
-3. Kiểm tra FK/child rows theo DB constraint.
-4. Kiểm tra soft-delete semantics có bị bỏ qua không.
-5. Kiểm tra Envers có/không ghi revisions.
-6. Kiểm tra L1/L2 cache stale sau bulk mutation.
-7. Ghi rõ bulk path có được phép dùng trong domain đó không.
+1. Create parent and children.
+2. Run bulk DELETE on parent.
+3. Check FK/child rows per DB constraints.
+4. Check whether soft-delete semantics were bypassed.
+5. Check whether Envers wrote revisions or skipped them.
+6. Check for stale L1/L2 caches after bulk mutation.
+7. Document whether the bulk path is allowed in that domain.
 
-Nếu audit/cascade là bắt buộc, không dùng bulk DML như thể nó tương đương loop `remove()`.
+If auditing/cascading is mandatory, never use bulk DML as if it were equivalent to looping `remove()`.
 
-## 41. Test database FK restrictions
+## 41. Testing Database FK Restrictions
 
-FK constraints là lớp bảo vệ dữ liệu độc lập ORM.
+FK constraints are a data protection layer independent of the ORM.
 
-Nếu child còn tồn tại mà parent bị hard delete:
+If children exist when a parent is hard-deleted:
 
-- FK RESTRICT/NO ACTION có thể từ chối.
-- ON DELETE CASCADE có thể xóa child.
-- FK SET NULL có thể detach child nếu nullable.
+- FK `RESTRICT`/`NO ACTION` rejects it.
+- `ON DELETE CASCADE` deletes children.
+- FK `SET NULL` detaches children if nullable.
 
-Test nên chạy với constraints thật trong migration. Không tắt FK trong test chỉ để test pass.
+Tests should run with real constraints from migrations. Never disable FKs in tests just to pass.
 
-Một test negative có thể cố xóa parent bằng native SQL khi child còn tồn tại và xác nhận database từ chối theo policy. Điều này chứng minh DB invariant vẫn bảo vệ dữ liệu ngay cả khi ORM bị bypass.
+A negative test can attempt deleting a parent via native SQL while children exist and verify the database rejects it per policy. This proves DB invariants still guard data even when the ORM is bypassed.
 
-## 42. Test transaction boundary trong Spring Data JPA
+## 42. Testing Transaction Boundaries in Spring Data JPA
 
-`@DataJpaTest` thường chạy test trong transaction và rollback sau test. Điều này hữu ích để cô lập dữ liệu, nhưng có thể che giấu khác biệt commit behavior:
+`@DataJpaTest` normally runs tests in a transaction and rolls back afterward. This aids data isolation, yet can mask commit behavior differences:
 
-- Envers revision có thể được tạo khi flush, nhưng transaction cuối cùng rollback.
-- After-commit listeners không chạy như một transaction commit thật.
-- Cache state có thể bị ảnh hưởng bởi transaction rollback.
-- Deferred constraints có thể chỉ được kiểm tra khi commit.
+- Envers revisions may be generated at flush while the transaction ultimately rolls back.
+- After-commit listeners do not run as in a real committed transaction.
+- Cache state can be affected by transaction rollback.
+- Deferred constraints may only be checked at commit.
 
-Với test cần chứng minh behavior **sau commit**, dùng TransactionTemplate/programmatic transactions hoặc test setup phù hợp để commit thật, sau đó mở EntityManager mới để đọc.
+For tests needing to prove **post-commit behavior**, use `TransactionTemplate`/programmatic transactions or suitable test setups to commit for real, then open a fresh EntityManager to read.
 
-Không giả định `flush()` tương đương `commit()`.
+Do not assume `flush()` equals `commit()`.
 
-## 43. Test rollback cascade
+## 43. Testing Cascade Rollback
 
-Kịch bản:
+Scenario:
 
-1. Tạo Order và hai Lines, commit.
-2. Mở transaction mới.
+1. Create Order and two Lines, commit.
+2. Open a new transaction.
 3. Remove Order.
-4. Flush để Hibernate phát DELETE/soft-delete statements.
-5. Ném exception để rollback.
-6. Mở transaction khác.
-7. Xác nhận parent và children trở lại trạng thái ban đầu.
-8. Xác nhận không có committed audit revision của thao tác rollback.
+4. Flush so Hibernate emits DELETE/soft-delete statements.
+5. Throw an exception to roll back.
+6. Open another transaction.
+7. Confirm parent and children returned to their initial state.
+8. Confirm no committed audit revision exists for the rolled-back operation.
 
-Test này phát hiện side effects ngoài DB không được rollback. Ví dụ entity listener gửi message/email trước commit sẽ không tự bị thu hồi khi transaction rollback.
+This test catches non-DB side effects that fail to roll back. For instance, an entity listener sending a message/email before commit will not automatically retract on transaction rollback.
 
-Nếu cần publish event sau commit, dùng transactional outbox hoặc after-commit mechanism được kiểm thử riêng.
+To publish events after commit, use a transactional outbox or after-commit mechanism tested separately.
 
-## 44. Test flush, clear và reload cho từng lifecycle
+## 44. Testing Flush, Clear, and Reload for Each Lifecycle
 
-Một pattern:
+A pattern:
 
 ```java
 entityManager.flush();
@@ -1214,15 +1214,15 @@ PurchaseOrder reloaded =
     entityManager.find(PurchaseOrder.class, orderId);
 ```
 
-Dùng sau persist cascade, merge cascade, orphan removal, hard delete, soft delete, restore và update audited fields.
+Use after cascade persist, cascade merge, orphan removal, hard delete, soft delete, restore, and updates to audited fields.
 
-Nhưng `clear()` chỉ loại L1. Nếu L2 cache đang bật, entity có thể được lấy từ L2 thay vì database. Để chứng minh row-level DB state, có thể dùng JDBC query độc lập hoặc evict L2 trong test cô lập và kiểm tra DB.
+However, `clear()` only clears L1. If L2 cache is enabled, the entity may come from L2 rather than the database. To prove row-level DB state, use an independent JDBC query or evict L2 in an isolated test and inspect the DB.
 
-Không xóa cache production để kiểm thử; các thao tác eviction chỉ dùng trong environment/test phạm vi kiểm soát.
+Never clear production caches for testing; eviction belongs strictly to controlled test environments/scopes.
 
-## 45. Kiểm tra database bằng JDBC
+## 45. Verifying the Database via JDBC
 
-Ví dụ helper:
+Helper example:
 
 ```java
 int countLinesForOrder(Long orderId) {
@@ -1238,7 +1238,7 @@ int countLinesForOrder(Long orderId) {
 }
 ```
 
-Với soft delete:
+With soft delete:
 
 ```java
 boolean readDeletedFlag(Long id) {
@@ -1254,51 +1254,51 @@ boolean readDeletedFlag(Long id) {
 }
 ```
 
-JDBC assertion giúp kiểm tra physical database rows, không chỉ ORM-filtered view. Nhưng hãy dùng cùng transaction visibility có chủ đích: nếu cùng transaction chưa commit, JDBC connection khác có thể không thấy changes tùy isolation. Đối với post-commit assertions, mở transaction mới.
+JDBC assertions inspect physical database rows rather than ORM-filtered views. Still, use deliberate transaction visibility: inside an uncommitted transaction, a different JDBC connection may not see changes depending on isolation. For post-commit assertions, open a fresh transaction.
 
-## 46. Capture SQL để xác nhận loại thao tác
+## 46. Capturing SQL to Confirm Operation Types
 
-Có thể dùng Hibernate SQL logging, `StatementInspector`, datasource-proxy hoặc P6Spy để quan sát SQL.
+Use Hibernate SQL logging, `StatementInspector`, `datasource-proxy`, or P6Spy to observe SQL.
 
-Một test có thể muốn xác nhận:
+A test might confirm:
 
-- Hard delete phát DELETE.
-- Soft delete phát UPDATE flag.
-- Orphan removal phát thao tác xóa child.
-- Cascade persist phát INSERT cho parent/children.
-- Bulk DML phát một statement set-based.
-- Envers phát audit table writes.
+- Hard delete emits DELETE.
+- Soft delete emits flag UPDATE.
+- Orphan removal emits child deletion.
+- Cascade persist emits INSERTs for parent/children.
+- Bulk DML emits a set-based statement.
+- Envers emits audit table writes.
 
-Không nên assert toàn bộ SQL string byte-for-byte nếu alias/format/quoting có thể thay đổi theo Hibernate version. Ưu tiên assertions về statement category, table target, affected row count và database state.
+Avoid byte-for-byte SQL string assertions where aliases/formatting/quoting can vary by Hibernate version. Favor assertions on statement category, target table, affected row count, and final database state.
 
-SQL capture là công cụ quan sát, không thay thế kiểm tra correctness ở database.
+SQL capture is an observation aid, not a replacement for verifying database correctness.
 
-## 47. Test entity callbacks và listeners
+## 47. Testing Entity Callbacks and Listeners
 
-Nếu application dùng `@PreRemove`, `@PostRemove`, entity listeners hoặc auditing callbacks, cần kiểm tra:
+If the application uses `@PreRemove`, `@PostRemove`, entity listeners, or auditing callbacks, verify:
 
-- Callback có chạy trên ORM remove path không?
-- Orphan removal có kích hoạt lifecycle callbacks cho child theo mapping/provider semantics không?
-- Bulk JPQL/native SQL có bypass callbacks không?
-- Callback có side effects không thể rollback không?
-- Callback có thay đổi persistent state ở thời điểm không phù hợp không?
+- Does the callback run on the ORM remove path?
+- Does orphan removal trigger lifecycle callbacks for children per mapping/provider semantics?
+- Do bulk JPQL/native SQL bypass callbacks?
+- Does the callback cause un-rollbackable side effects?
+- Does the callback mutate persistent state at an inappropriate moment?
 
-Ví dụ:
+Example:
 
 ```java
 @PreRemove
 void beforeRemove() {
-    // Chỉ thực hiện logic phù hợp với lifecycle callback.
+    // Perform only logic suited to a lifecycle callback.
 }
 ```
 
-Không gửi HTTP request, email hoặc message broker trực tiếp trong callback với giả định database transaction chắc chắn commit. Callback có thể chạy trước khi transaction hoàn tất.
+Never fire HTTP requests, emails, or message brokers directly inside callbacks assuming the database transaction is guaranteed to commit. Callbacks can run before transaction completion.
 
-Test rollback phải xác minh side effect policy riêng.
+Rollback tests must verify side-effect policies separately.
 
-## 48. Test concurrent updates và delete
+## 48. Testing Concurrent Updates and Deletes
 
-Hai transactions có thể cùng thao tác Order:
+Two transactions can act on the same Order simultaneously:
 
 ```text
 T1: load Order#10
@@ -1309,41 +1309,41 @@ T1: commit
 T2: flush/commit
 ```
 
-Kết quả phụ thuộc optimistic locking, row locks, FK và transaction isolation. Nếu entity có `@Version`, test nên xác định transaction nào thất bại và dữ liệu cuối cùng ra sao.
+Outcomes depend on optimistic locking, row locks, FKs, and transaction isolation. If entities carry `@Version`, tests should clarify which transaction fails and what the final data looks like.
 
-Test concurrency cần:
+Concurrency tests must:
 
-- Dùng hai EntityManagers/transactions thật.
-- Synchronize bằng latches/barriers thay vì sleep tùy tiện.
-- Assert optimistic lock exception hoặc kết quả theo policy.
-- Xác minh không còn orphan/child row ngoài ý muốn.
-- Xác minh audit history chỉ chứa committed changes.
-- Chạy trên DBMS production-equivalent.
+- Use two real EntityManagers/transactions.
+- Synchronize via latches/barriers instead of arbitrary sleeps.
+- Assert optimistic lock exceptions or outcomes per policy.
+- Confirm no unintended orphan/child rows remain.
+- Confirm audit history contains only committed changes.
+- Run on a production-equivalent DBMS.
 
-Một test tuần tự không thể chứng minh race conditions đã được xử lý.
+A sequential test cannot prove race conditions are handled.
 
-## 49. Test soft-delete visibility qua associations
+## 49. Testing Soft-Delete Visibility Through Associations
 
-Giả sử Customer có Orders:
+Suppose Customer has Orders:
 
 ```java
 @OneToMany(mappedBy = "customer")
 private List<PurchaseOrder> orders;
 ```
 
-Khi một Order bị soft delete, test cần xác nhận:
+When an Order is soft-deleted, tests must verify:
 
-- Query `Customer.orders` có loại Order deleted không?
-- JPQL join có lọc deleted entity không?
-- `size()` của collection có phản ánh active orders hay physical rows?
-- Native report có lọc flag không?
-- Count query có cùng semantics với content query không?
+- Does querying `Customer.orders` exclude the deleted Order?
+- Do JPQL joins filter deleted entities?
+- Does collection `size()` reflect active orders or physical rows?
+- Do native reports filter the flag?
+- Do count queries share the same semantics as content queries?
 
-Nếu filter được áp dụng ở Session scope, test mở Session mới và test lazy loading sau khi filter enabled/disabled. Đừng giả định mọi association loads tự động áp cùng filter trong mọi cấu hình.
+If filters apply at Session scope, test opening a new Session and testing lazy loading with filters enabled/disabled. Never assume every association load applies the same filter automatically in all configurations.
 
-## 50. Test restore và lịch sử không bị viết đè
+## 50. Testing Restore Without Overwriting History
 
-Restore không nên sửa audit rows cũ. Nó là một thay đổi mới của current state.
+Restore must not edit old audit rows. It is a new transition of current state.
 
 ```text
 REV 10: ADD, deleted=false
@@ -1352,79 +1352,79 @@ REV 20: soft-delete state
 REV 25: restore, deleted=false
 ```
 
-Test cần xác nhận:
+Tests must confirm:
 
-- Revision 20 vẫn tồn tại.
-- Revision 25 được ghi mới.
-- Snapshot ở 20 vẫn phản ánh deleted state.
-- Snapshot ở 25 phản ánh restored state.
-- Current query nhìn thấy entity theo policy.
-- Không cập nhật/xóa historical audit records để giả vờ entity chưa từng bị xóa.
+- Revision 20 still exists.
+- Revision 25 is newly recorded.
+- Snapshot at 20 still reflects deleted state.
+- Snapshot at 25 reflects restored state.
+- Current queries see the entity per policy.
+- Historical audit records are never updated/deleted to pretend the entity was never deleted.
 
-Với explicit flag update, Envers có thể ghi MOD thay vì DEL/ADD. Điều đó không sai nếu contract audit định nghĩa soft delete là một state transition. Điều quan trọng là semantics được document và test nhất quán.
+With explicit flag updates, Envers may record MOD instead of DEL/ADD. That is valid if the audit contract defines soft delete as a state transition. What matters is documenting and consistently testing the semantics.
 
-## 51. Test unique key sau restore
+## 51. Testing Unique Keys After Restore
 
-Nếu deleted row cho phép tạo row mới cùng business key, restore row cũ có thể tạo conflict.
+If a deleted row allows creating a new row with the same business key, restoring the old row can cause a conflict.
 
-Ví dụ:
+Example:
 
-1. Tạo Order A100.
-2. Soft delete A100.
-3. Tạo Order mới A100.
-4. Restore Order cũ.
-5. Kiểm tra unique constraint/policy.
+1. Create Order A100.
+2. Soft-delete A100.
+3. Create new Order A100.
+4. Restore old Order.
+5. Verify unique constraint/policy.
 
-Ứng dụng phải chọn một hành vi:
+The application must choose one behavior:
 
-- Từ chối restore vì key đã được sử dụng.
-- Yêu cầu đổi mã.
-- Không cho phép reuse key dù row deleted.
-- Dùng unique partial index cho active rows và xử lý restore conflict.
+- Reject restore because the key is in use.
+- Require renaming the code.
+- Disallow key reuse even for deleted rows.
+- Use a unique partial index for active rows and handle restore conflicts.
 
-Test DB constraint là bắt buộc; chỉ kiểm tra repository trước khi update có thể gặp race condition.
+DB constraint tests are mandatory; pre-checking the repository before updating is vulnerable to race conditions.
 
-## 52. Test tenant isolation với cascade và history
+## 52. Testing Tenant Isolation with Cascade and History
 
-Trong hệ thống multi-tenant, hai tenants có thể có cùng entity ID. Test:
+In multi-tenant systems, two tenants can share the same entity ID. Test:
 
-- Tenant A có Order#10 và Lines A.
-- Tenant B có Order#10 và Lines B.
-- Xóa Order#10 ở A.
-- Xác nhận B không thay đổi.
-- Query Envers history ở A chỉ thấy lịch sử A.
-- Query history ở B không thấy audit records A.
-- Cache không trả state của tenant khác.
-- Native SQL/bulk paths tuân thủ tenant boundary.
+- Tenant A has Order#10 and Lines A.
+- Tenant B has Order#10 and Lines B.
+- Delete Order#10 in A.
+- Confirm B is untouched.
+- Query Envers history in A and see only A's history.
+- Query history in B and see none of A's audit records.
+- Caches do not return another tenant's state.
+- Native SQL/bulk paths respect tenant boundaries.
 
-Nếu dùng schema/database per tenant, test đúng connection routing. Nếu dùng shared table, test tenant predicates/RLS.
+If using schema/database per tenant, test connection routing. If using shared tables, test tenant predicates/RLS.
 
-Cascade và orphan removal không tự tạo tenant isolation; mapping và connection/query policy phải đúng.
+Cascade and orphan removal do not provide tenant isolation on their own; mappings and connection/query policies must be right.
 
-## 53. Test với L2 cache bật và tắt
+## 53. Testing with L2 Cache Enabled and Disabled
 
-Cache có thể che giấu state stale sau native SQL, bulk DML hoặc soft delete custom.
+Caches can mask stale state after native SQL, bulk DML, or custom soft deletes.
 
-Một test hữu ích chạy hai cấu hình:
+A useful test runs two configurations:
 
-- L2 off: kiểm tra semantics database/ORM cơ bản.
-- L2 on: kiểm tra invalidation và read visibility.
+- L2 off: verifies baseline database/ORM semantics.
+- L2 on: verifies invalidation and read visibility.
 
-Sau thao tác xóa/restore:
+After delete/restore operations:
 
-1. Warm cache bằng Session A.
-2. Xóa/soft-delete bằng Session B.
+1. Warm cache in Session A.
+2. Delete/soft-delete in Session B.
 3. Commit.
-4. Đọc bằng Session C mới.
-5. Xác nhận deleted entity không xuất hiện.
-6. Nếu có native SQL, xác nhận cache eviction được thực hiện.
-7. Lặp với query cache và associations.
+4. Read in fresh Session C.
+5. Confirm deleted entity does not appear.
+6. If using native SQL, confirm cache eviction executed.
+7. Repeat for query cache and associations.
 
-Không chỉ test khi cache lạnh; production thường có entries đã được warm.
+Do not test only on cold caches; production normally holds warm entries.
 
-## 54. Test bulk delete khác explicit remove
+## 54. Testing Bulk Delete vs. Explicit Remove
 
-So sánh hai đường:
+Compare the two paths:
 
 **ORM lifecycle:**
 
@@ -1446,29 +1446,29 @@ entityManager.createQuery("""
     .executeUpdate();
 ```
 
-Hai đường có thể khác về cascade, orphanRemoval, entity callbacks, Envers, soft-delete mapping, L1 state, L2/query cache invalidation và DB FK cascade.
+These two paths can differ in cascades, orphanRemoval, entity callbacks, Envers, soft-delete mapping, L1 state, L2/query cache invalidation, and DB FK cascades.
 
-Sau bulk DML, persistence context có thể chứa stale managed entities. Cần clear/refresh đúng cách và cache eviction theo policy. Nếu application yêu cầu lifecycle/audit, không thay explicit remove bằng bulk query mà không thiết kế lại semantics.
+After bulk DML, the persistence context may hold stale managed entities. Clear/refresh appropriately and evict caches per policy. If the application requires lifecycle/auditing, never swap explicit remove for a bulk query without redesigning semantics.
 
-## 55. Test soft delete với custom SQL row count
+## 55. Testing Soft Delete with Custom SQL Row Counts
 
-Custom `@SQLDelete` phải khớp số placeholder, identifier và version columns của mapping. Nếu câu UPDATE không ảnh hưởng row như Hibernate mong đợi, stale state hoặc row-count verification có thể phát hiện lỗi.
+Custom `@SQLDelete` must match the mapping's placeholder count, identifier, and version columns. If the UPDATE does not affect the expected row count, stale-state or row-count verification will catch the error.
 
 Test:
 
-- Delete entity tồn tại.
-- Delete entity đã bị xóa trước đó.
-- Delete entity đồng thời bị update.
-- Version column thay đổi.
+- Delete existing entity.
+- Delete already-deleted entity.
+- Delete concurrently updated entity.
+- Version column incremented.
 - Wrong ID/tenant.
 - DB constraint/trigger error.
 - Transaction rollback.
 
-Không chỉ kiểm tra flag cuối; xác nhận optimistic locking và affected row behavior theo mapping.
+Do not check only the final flag; verify optimistic locking and affected-row behavior per mapping.
 
-## 56. Test dữ liệu lịch sử khi cascade xóa aggregate
+## 56. Testing Historical Data When Cascading Aggregate Deletion
 
-Một aggregate có thể tạo nhiều history rows khi parent/children bị remove.
+An aggregate can create multiple history rows when parent/children are removed.
 
 ```text
 PurchaseOrder#10:
@@ -1481,20 +1481,20 @@ OrderLine#21:
   ADD -> DEL
 ```
 
-Test không nên chỉ assert số revisions tổng thể vì một transaction có thể dùng chung revision number cho nhiều entities. Thay vào đó, query lịch sử theo từng entity ID và kiểm tra:
+Tests should not assert only overall revision counts because one transaction can share a revision number across multiple entities. Instead, query history per entity ID and check:
 
 - Revision numbers.
-- RevisionType.
+- `RevisionType`.
 - Snapshot values.
 - Revision metadata.
 - Delete data policy.
 - Transaction commit/rollback.
 
-Nếu business yêu cầu một sự kiện aggregate OrderCancelled, Envers entity histories có thể chưa đủ để diễn đạt event đó; dùng domain event/outbox song song.
+If business requires an aggregate event `OrderCancelled`, Envers entity histories may be insufficient to express that event; use domain events/outbox alongside it.
 
-## 57. Test audit listener metadata
+## 57. Testing Audit Listener Metadata
 
-Nếu custom revision entity lưu actor:
+If a custom revision entity stores the actor:
 
 ```java
 @RevisionEntity(ActorRevisionListener.class)
@@ -1503,117 +1503,117 @@ public class ActorRevisionEntity {
 }
 ```
 
-Test nên:
+Tests should:
 
-1. Set actor context đã xác thực.
-2. Tạo/cập nhật/xóa entity.
+1. Set an authenticated actor context.
+2. Create/update/delete entity.
 3. Commit.
 4. Query revision metadata.
 5. Assert actor/correlation ID.
 6. Test background job actor.
-7. Test không có context (phải fail hoặc dùng system identity theo policy).
-8. Test context cleanup giữa hai requests.
-9. Test rollback không tạo committed revision.
-10. Test một transaction sửa nhiều entities có metadata đúng.
+7. Test missing context (must fail or use system identity per policy).
+8. Test context cleanup between two requests.
+9. Test rollback creates no committed revision.
+10. Test one transaction modifying multiple entities has accurate metadata.
 
-Không lấy actor từ input không đáng tin. Listener chạy khi revision được tạo, không phải after-commit.
+Never take the actor from untrusted input. Listeners run when the revision is created, not after commit.
 
-## 58. Kiểm thử migration và schema constraints
+## 58. Testing Migrations and Schema Constraints
 
-Migrations phải tạo đúng:
+Migrations must properly create:
 
 - Parent/child tables.
 - Foreign keys.
 - Unique constraints.
 - Soft-delete columns/defaults.
-- Indexes và partial indexes nếu DBMS hỗ trợ.
-- Audit tables và revision metadata.
+- Indexes and partial indexes if supported by DBMS.
+- Audit tables and revision metadata.
 - Version columns.
 - Sequences/identity generators.
-- Triggers/functions nếu có.
+- Triggers/functions if present.
 
-Integration test nên khởi tạo database rỗng, chạy migrations theo thứ tự thật, sau đó chạy cascade/orphan/soft-delete/history tests.
+Integration tests should start an empty database, run migrations in real order, and then run cascade/orphan/soft-delete/history tests.
 
-Không để Hibernate tự sửa schema trong test rồi bỏ qua migration bị thiếu ở production. Có thể dùng `ddl-auto=validate` sau migration để xác nhận mapping/schema tương thích.
+Never let Hibernate generate schemas in tests and miss missing migrations in production. Use `ddl-auto=validate` after migrations to confirm mapping/schema compatibility.
 
-## 59. Test data setup và cleanup
+## 59. Test Data Setup and Cleanup
 
-Dữ liệu test nên được tạo theo từng test hoặc fixture rõ ràng. Tránh dùng chung IDs cố định giữa tests nếu DB sequence/caching/parallel execution có thể tạo collision.
+Test data should be created per test or explicit fixture. Avoid sharing fixed IDs across tests where DB sequences/caching/parallel execution can collide.
 
-Một số nguyên tắc:
+Principles:
 
-- Dùng factory/builder tạo parent và child hợp lệ.
-- Tạo quan hệ qua helper methods cập nhật hai phía.
-- Không dùng repository save lặp lại một cách mù quáng để làm cho test pass.
-- Flush để phát hiện constraint violations sớm.
-- Dọn dữ liệu theo FK order hoặc rollback transaction.
-- Khi test commit thật, cleanup bằng transaction riêng.
-- Với Envers, lưu ý cleanup data có thể tạo thêm audit history nếu đi qua ORM.
-- Nếu dùng SQL truncate, test đó đang bypass ORM lifecycle; giữ rõ mục đích.
+- Use factories/builders to create valid parents and children.
+- Build relationships via helper methods updating both sides.
+- Never blindly call repository save repeatedly to force tests green.
+- Flush to catch constraint violations early.
+- Clean up data in FK order or via transaction rollback.
+- When tests commit for real, clean up in a separate transaction.
+- With Envers, note that ORM-based data cleanup generates extra audit history.
+- If using SQL truncate, that test bypasses the ORM lifecycle; keep intent clear.
 
-Test data phải đủ đa dạng để bắt lỗi unique/FK/orphan/soft-delete.
+Test data must be diverse enough to catch unique/FK/orphan/soft-delete bugs.
 
-## 60. Không assert SQL string quá mong manh
+## 60. Do Not Assert Overly Fragile SQL Strings
 
-SQL của Hibernate có thể đổi alias, whitespace, quoting và thứ tự columns giữa versions/Dialects.
+Hibernate SQL can change aliases, whitespace, quoting, and column order across versions/dialects.
 
-Thay vì assert toàn bộ SQL string byte-for-byte, cân nhắc assert:
+Instead of asserting full SQL strings byte-for-byte, consider asserting:
 
-- Có statement nhắm đúng table.
-- Statement category là DELETE hay UPDATE theo policy.
-- Bind identifier đúng.
-- Affected row count phù hợp.
-- Database state cuối đúng.
-- Audit revision đúng.
+- Statement targets the right table.
+- Statement category is DELETE or UPDATE per policy.
+- Identifier bound properly.
+- Affected row count matches.
+- Final database state is right.
+- Audit revision is right.
 
-Nếu SQL shape là contract performance/locking quan trọng, có thể kiểm tra normalized SQL hoặc plan trên DBMS cụ thể, nhưng cần version-specific test và lý do rõ ràng.
+If SQL shape is a critical performance/locking contract, inspect normalized SQL or plans on the specific DBMS, with version-specific tests and clear rationale.
 
-## 61. Ma trận test gợi ý
+## 61. Suggested Test Matrix
 
-| Nhóm | Kịch bản | Assertion chính |
+| Group | Scenario | Key assertion |
 |---|---|---|
-| Cascade PERSIST | Persist parent + transient children | Child rows tồn tại, FK đúng |
-| Cascade MERGE | Merge detached aggregate | Managed state và DB state đúng |
-| Cascade REMOVE | Remove parent | Children xử lý theo policy |
-| Orphan removal | Bỏ một child khỏi collection | Child bị remove/soft-delete |
-| Owning side | Add child qua helper | FK trỏ đúng parent |
-| Many-to-many | Remove parent dùng chung target | Target không bị xóa |
-| Soft delete | Remove qua ORM | Flag/visibility đúng |
-| Soft delete restore | Restore entity | Current query thấy lại, history mới |
-| Unique key | Reuse key sau delete | DB constraint theo policy |
-| Envers | ADD/MOD/DEL | RevisionType/snapshots đúng |
-| Rollback | Flush rồi rollback | Không có committed state/history |
-| Bulk DML | JPQL/native update/delete | Bypass semantics được nhận diện |
-| Cache | Warm L2 rồi delete | No stale reads |
-| Multi-tenant | Same ID ở A/B | Không lẫn rows/history |
-| Concurrency | Update và remove song song | Optimistic lock/FK policy đúng |
-| Migration | DB mới từ migrations | Schema và behavior hợp lệ |
+| Cascade PERSIST | Persist parent + transient children | Child rows exist, FK right |
+| Cascade MERGE | Merge detached aggregate | Managed state and DB state right |
+| Cascade REMOVE | Remove parent | Children handled per policy |
+| Orphan removal | Drop one child from collection | Child removed/soft-deleted |
+| Owning side | Add child via helper | FK points to parent |
+| Many-to-many | Remove parent sharing target | Target not deleted |
+| Soft delete | Remove via ORM | Flag/visibility right |
+| Soft delete restore | Restore entity | Visible to current queries, new history |
+| Unique key | Reuse key after delete | DB constraint matches policy |
+| Envers | ADD/MOD/DEL | `RevisionType`/snapshots right |
+| Rollback | Flush then roll back | No committed state/history |
+| Bulk DML | JPQL/native update/delete | Bypass semantics recognized |
+| Cache | Warm L2 then delete | No stale reads |
+| Multi-tenant | Same ID in A/B | No mixed rows/history |
+| Concurrency | Parallel update and remove | Optimistic lock/FK policy right |
+| Migration | Fresh DB from migrations | Valid schema and behavior |
 
-Ma trận này là điểm xuất phát. Chỉ chọn tests liên quan đến mapping và business contract thật; không cần tạo mọi tổ hợp vô nghĩa.
+This matrix is a starting point. Select only tests relevant to real mappings and business contracts; avoid creating meaningless combinations.
 
-## 62. Sơ đồ luồng kiểm thử lifecycle
+## 62. Lifecycle Testing Flow Diagram
 
 ```mermaid
 flowchart TD
-    A["Tạo parent + children"] --> B["Persist / cascade PERSIST"]
+    A["Create parent + children"] --> B["Persist / cascade PERSIST"]
     B --> C["Flush"]
     C --> D["Clear persistence context"]
-    D --> E["Reload và kiểm tra FK/rows"]
-    E --> F["Remove một child khỏi collection"]
+    D --> E["Reload and check FK/rows"]
+    E --> F["Remove one child from collection"]
     F --> G["Flush orphanRemoval"]
-    G --> H["Kiểm tra child row/soft-delete flag"]
-    H --> I["Soft delete parent theo policy"]
+    G --> H["Verify child row/soft-delete flag"]
+    H --> I["Soft-delete parent per policy"]
     I --> J["Commit transaction"]
-    J --> K["Session mới: kiểm tra current visibility"]
-    K --> L["AuditReader: đọc revisions/snapshots"]
+    J --> K["New Session: check current visibility"]
+    K --> L["AuditReader: read revisions/snapshots"]
     L --> M["Test rollback/concurrency/bulk bypass"]
 ```
 
-Điểm quan trọng là không dừng ở bước persist khi object graph trông đúng trong memory. Những assertions quan trọng nằm sau flush, clear, commit và query bằng context mới.
+The takeaway is not stopping at `persist` when the in-memory object graph looks right. Critical assertions happen after flush, clear, commit, and querying in a fresh context.
 
-## 63. Mẫu helper tạo aggregate cho test
+## 63. Sample Aggregate Helper for Tests
 
-Một factory đơn giản:
+A simple factory:
 
 ```java
 private PurchaseOrder createOrderWithLines(int... quantities) {
@@ -1630,9 +1630,9 @@ private PurchaseOrder createOrderWithLines(int... quantities) {
 }
 ```
 
-Nếu test cần commit thật, helper này phải được gọi trong transaction riêng hoặc dùng transaction template.
+If tests need real commits, call this helper in a dedicated transaction or via `TransactionTemplate`.
 
-Tránh trả managed entity ra khỏi transaction rồi dùng như detached fixture mà không rõ state. Tốt hơn trả ID:
+Avoid returning managed entities out of a transaction and treating them as detached fixtures without clear state. Returning the ID is cleaner:
 
 ```java
 Long createOrderAndCommit(int... quantities) {
@@ -1648,11 +1648,11 @@ Long createOrderAndCommit(int... quantities) {
 }
 ```
 
-Sau đó test mở transaction mới để thao tác.
+Then the test opens a new transaction to operate.
 
-## 64. Test commit thật với TransactionTemplate
+## 64. Testing Real Commits with TransactionTemplate
 
-Spring `TransactionTemplate` cho phép điều khiển boundaries:
+Spring `TransactionTemplate` lets you control boundaries:
 
 ```java
 Long id = transactionTemplate.execute(status -> {
@@ -1661,10 +1661,10 @@ Long id = transactionTemplate.execute(status -> {
     return order.getId();
 });
 
-// Transaction callback kết thúc bình thường => commit
+// Transaction callback finishes normally => commit
 ```
 
-Đọc ở transaction mới:
+Read in a fresh transaction:
 
 ```java
 transactionTemplate.executeWithoutResult(status -> {
@@ -1677,105 +1677,105 @@ transactionTemplate.executeWithoutResult(status -> {
 });
 ```
 
-Nếu test cần chứng minh after-commit listener, hãy xác nhận transaction thật sự commit, không chỉ flush trong transaction test sẽ rollback ở cuối.
+When a test must prove after-commit listeners, verify the transaction genuinely committed rather than merely flushing inside a test transaction that rolls back at the end.
 
-## 65. Test no-op và double delete
+## 65. Testing No-Op and Double Delete
 
-Một số edge cases:
+Edge cases:
 
-- Remove child đã không còn trong collection.
-- Gọi soft delete hai lần.
-- Restore entity đang active.
-- Remove parent không tồn tại.
-- Xóa child đã bị soft-delete.
-- Hai requests cùng xóa một entity.
-- Orphan removal cùng explicit remove child.
-- Delete parent khi child đã bị archive.
+- Removing a child no longer in the collection.
+- Calling soft delete twice.
+- Restoring an already-active entity.
+- Removing a non-existent parent.
+- Deleting a child already soft-deleted.
+- Two requests concurrently deleting the same entity.
+- Orphan removal combined with explicit child remove.
+- Deleting parent when child was already archived.
 
-Domain có thể chọn idempotent behavior hoặc từ chối operation. Test cần assert đúng contract, không để behavior ngẫu nhiên theo persistence provider.
+Domains can choose idempotent behavior or rejection. Tests must assert the chosen contract instead of leaving behavior accidental per persistence provider.
 
-Với custom SQL, double delete có thể ảnh hưởng row-count checks và optimistic locking. Kiểm tra trên Hibernate version thật.
+With custom SQL, double deletes can affect row-count checks and optimistic locking. Verify against the real Hibernate version.
 
-## 66. Test association loading sau soft delete
+## 66. Testing Association Loading After Soft Delete
 
-Soft-deleted child có thể vẫn physical tồn tại. Khi load parent collection, ORM có lọc nó ra không?
+A soft-deleted child may physically remain. When loading the parent's collection, does the ORM filter it out?
 
 Test:
 
-1. Tạo parent với 3 children.
-2. Soft delete một child.
+1. Create parent with 3 children.
+2. Soft-delete one child.
 3. Clear Session.
 4. Load parent.
-5. Đọc collection.
-6. Xác nhận chỉ children active xuất hiện.
-7. Query physical child rows bằng JDBC để xác nhận deleted child vẫn tồn tại nếu policy yêu cầu.
-8. Query historical snapshot nếu cần.
+5. Read collection.
+6. Confirm only active children appear.
+7. Query physical child rows via JDBC to confirm the deleted child still exists if policy requires.
+8. Query historical snapshots if needed.
 
-Nếu filter không được áp dụng cho collection load, có thể cần điều chỉnh mapping/filter hoặc repository query. Không chỉ test direct `find(Child.class,id)`.
+If filters do not apply to collection loads, adjust mappings/filters or repository queries. Do not test only direct `find(Child.class, id)`.
 
-## 67. Test Envers với bulk SQL và cache
+## 67. Testing Envers with Bulk SQL and Cache
 
-Nếu application có bulk path để archive orders:
+If the application has a bulk path to archive orders:
 
-- Query current entities trước để warm L2.
-- Chạy bulk update/delete.
+- Query current entities first to warm L2.
+- Run bulk update/delete.
 - Clear L1.
-- Đọc lại qua Session mới.
-- Kiểm tra L2/query cache có stale không.
-- Kiểm tra Envers history có ghi không.
-- Kiểm tra database physical state.
-- Kiểm tra audit alternative (trigger/outbox/CDC) nếu được thiết kế.
+- Reload in a fresh Session.
+- Check whether L2/query cache is stale.
+- Check whether Envers recorded history.
+- Check physical database state.
+- Check alternative audit mechanisms (triggers/outbox/CDC) if designed.
 
-Bulk SQL có thể bỏ qua ORM lifecycle và Envers. Test này giúp tài liệu hóa khoảng trống audit để không có kỳ vọng sai từ developer.
+Bulk SQL can skip the ORM lifecycle and Envers. This test documents audit gaps so developers hold no false expectations.
 
-## 68. Observability khi test lỗi lifecycle
+## 68. Observability When Lifecycle Tests Fail
 
-Khi một test cascade/orphan/soft-delete fail, thu thập:
+When a cascade/orphan/soft-delete test fails, collect:
 
 - Hibernate SQL logs.
-- Bind parameter types/values đã được redact.
-- Transaction boundary và commit/rollback outcome.
-- Hibernate version và Dialect.
+- Redacted bind parameter types/values.
+- Transaction boundary and commit/rollback outcome.
+- Hibernate version and Dialect.
 - Schema migration version.
 - Database FK/unique constraints.
-- Row counts trước/sau.
-- Cache state và L2 metrics nếu bật.
-- Envers revision rows và RevisionType.
+- Row counts before/after.
+- Cache state and L2 metrics if enabled.
+- Envers revision rows and `RevisionType`.
 - Correlation/test ID.
 
-Không bật TRACE bind values toàn cục trong production vì có thể lộ PII/secrets. Trong test environment có dữ liệu synthetic, logging chi tiết hữu ích hơn.
+Never enable TRACE bind values globally in production as it can expose PII/secrets. In test environments using synthetic data, detailed logging is valuable.
 
-## 69. Quy tắc khi viết test cho lifecycle ORM
+## 69. Rules for Writing ORM Lifecycle Tests
 
-- **Test behavior ở database**, không chỉ object graph trong memory.
-- **Flush rồi clear/reload** để tránh L1 che giấu kết quả.
-- **Tách cascade REMOVE và orphanRemoval** thành hai kịch bản.
-- **Kiểm tra owning side và FK** ở cả add/remove.
-- **Không cascade REMOVE tới shared entities** như Product/Customer nếu chúng không thuộc quyền sở hữu.
-- **Test hard delete và soft delete riêng**; không coi chúng là cùng một SQL behavior.
-- **Kiểm tra current visibility và physical rows** cho soft delete.
-- **Đọc Envers history theo entity/revision** và xác định semantics DEL của mapping.
-- **Tạo transaction commit thật** khi kiểm tra dữ liệu lịch sử đã commit.
-- **Rollback phải được kiểm tra sau khi mở context mới**.
-- **Bulk DML/native SQL là đường riêng** và có thể bypass cascade, callbacks, Envers, cache invalidation.
-- **Dùng DBMS production-equivalent** cho FK, custom SQL, partial indexes và concurrency.
-- **Test cache/tenant isolation** nếu ứng dụng có các tính năng đó.
-- **Không assert incidental SQL formatting** nếu nó không phải contract.
-- **Giữ migration schema đồng bộ** với mapping trong test.
+- **Test behavior in the database**, not just the in-memory object graph.
+- **Flush then clear/reload** so L1 never masks outcomes.
+- **Separate cascade REMOVE and `orphanRemoval`** into two scenarios.
+- **Verify owning side and FKs** on both add and remove.
+- **Never cascade REMOVE onto shared entities** like Product/Customer unless owned.
+- **Test hard delete and soft delete separately**; do not treat them as the same SQL behavior.
+- **Check both current visibility and physical rows** for soft delete.
+- **Read Envers history per entity/revision** and verify the mapping's DEL semantics.
+- **Use real committed transactions** when testing committed historical data.
+- **Verify rollbacks after opening a fresh context**.
+- **Treat bulk DML/native SQL as distinct paths** that may bypass cascades, callbacks, Envers, and cache invalidation.
+- **Use a production-equivalent DBMS** for FKs, custom SQL, partial indexes, and concurrency.
+- **Test cache/tenant isolation** if the application uses those features.
+- **Do not assert incidental SQL formatting** if it is not a contract.
+- **Keep migration schemas aligned** with mappings in tests.
 
-## 70. Tổng kết
+## 70. Summary
 
-Kiểm thử cascade, orphanRemoval, xóa mềm và dữ liệu lịch sử cần bao phủ nhiều tầng của persistence:
+Testing cascade, `orphanRemoval`, soft delete, and historical data must span multiple persistence layers:
 
-1. **Cascade** kiểm tra việc persist/merge/remove/refresh/detach được truyền sang associations theo mapping.
-2. **orphanRemoval** kiểm tra child bị loại khỏi quan hệ sở hữu có được remove khi flush, trong khi parent vẫn tồn tại.
-3. **Owning side** kiểm tra foreign key thực sự được ghi đúng; thay đổi inverse collection trong memory chưa đủ.
-4. **Database cascade** là cơ chế FK riêng và có thể bypass JPA callbacks/Envers cho child rows.
-5. **Soft delete** kiểm tra flag/SQL, current visibility, association filtering, unique constraints, restore và physical row retention.
-6. **Envers/history** kiểm tra revision types, snapshots, deletion data policy và metadata actor nếu có.
-7. **Transaction tests** phân biệt flush với commit, xác nhận rollback không để lại committed history.
-8. **Bulk/native paths** phải được test riêng vì có thể bypass cascade, orphanRemoval, lifecycle callbacks, Envers và cache invalidation.
-9. **Cache và multi-tenancy** có thể che giấu stale state hoặc tạo rò rỉ dữ liệu; test cùng IDs ở nhiều tenants và L2 warm state.
-10. **Production-equivalent DBMS và migrations** là cần thiết cho FK, custom SQL, soft-delete mapping, uniqueness và concurrency.
+1. **Cascade** verifies persist/merge/remove/refresh/detach propagate across associations per mapping.
+2. **`orphanRemoval`** verifies a child dropped from an owning relationship is removed at flush while the parent remains.
+3. **Owning side** verifies foreign keys are actually written properly; mutating inverse collections in memory is insufficient.
+4. **Database cascade** is a separate FK mechanism that can bypass JPA callbacks/Envers for child rows.
+5. **Soft delete** verifies flags/SQL, current visibility, association filtering, unique constraints, restore, and physical row retention.
+6. **Envers/history** verifies revision types, snapshots, deletion data policy, and actor metadata if present.
+7. **Transaction tests** distinguish flush from commit and confirm rollbacks leave no committed history.
+8. **Bulk/native paths** must be tested separately because they can bypass cascades, `orphanRemoval`, lifecycle callbacks, Envers, and cache invalidation.
+9. **Caches and multi-tenancy** can mask stale state or leak data; test identical IDs across tenants and warm L2 states.
+10. **Production-equivalent DBMSs and migrations** are essential for FKs, custom SQL, soft-delete mappings, uniqueness, and concurrency.
 
-Một bài test ORM đáng tin cậy không kết thúc ở câu assert trên collection vừa được sửa. Nó chứng minh rằng sau khi transaction hoàn tất, database chứa đúng rows, foreign keys đúng, truy vấn hiện tại nhìn thấy đúng dữ liệu, các bản ghi đã xóa tuân thủ policy, và lịch sử phản ánh chính xác những thay đổi đã commit. Đó là nền tảng để thay đổi mapping hoặc Hibernate version mà không âm thầm làm hỏng vòng đời dữ liệu.
+A trustworthy ORM test does not stop at asserting on a freshly modified collection. It proves that after the transaction finishes, the database holds the right rows, foreign keys are valid, current queries see the right records, deleted records obey policy, and history accurately mirrors committed changes. That provides the foundation to change mappings or Hibernate versions without silently corrupting data lifecycles.

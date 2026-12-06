@@ -1,12 +1,12 @@
-# Rủi ro thay thế trực tiếp chuỗi bằng `${...}`
+# Risks of Direct String Substitution with `${...}`
 
-Trong MyBatis, `${...}` chèn giá trị vào văn bản SQL. Nếu giá trị đó chịu ảnh hưởng từ dữ liệu không đáng tin cậy, nó có thể thay đổi cấu trúc câu lệnh thay vì chỉ đóng vai trò dữ liệu. Đây là một nguồn SQL injection quan trọng trong ứng dụng dùng mapper XML, annotation hoặc SQL provider.
+In MyBatis, `${...}` inserts a value directly into the SQL text. If that value can be influenced by untrusted data, it can alter the statement's structure instead of acting merely as data. This is a major source of SQL injection in applications using XML mappers, annotations, or SQL providers.
 
-Quy tắc xuất phát là: **giá trị dữ liệu dùng `#{...}`; các thành phần cấu trúc SQL phải được lựa chọn từ một tập đã kiểm soát**. Không thay `${...}` bằng một bước nối chuỗi khác rồi coi rủi ro đã được xử lý.
+The starting rule is: **use `#{...}` for data values; SQL structural elements must be selected from a controlled set**. Do not replace `${...}` with another string-concatenation step and assume the risk has been addressed.
 
-## 1. `${...}` và `#{...}` khác nhau ở thời điểm tạo SQL
+## 1. `${...}` and `#{...}` differ at SQL construction time
 
-Xét hai mapper:
+Consider two mappers:
 
 ```xml
 <select id="findByEmailUnsafe"
@@ -26,93 +26,93 @@ Xét hai mapper:
 </select>
 ```
 
-Luồng xử lý khác nhau:
+Their processing flows differ:
 
 ```text
 ${email}
     |
     v
-Đưa nội dung email vào chuỗi SQL
+Inserts email content into the SQL string
     |
     v
-JDBC nhận một câu SQL đã chứa nội dung đó
+JDBC receives a SQL statement already containing that content
 ```
 
 ```text
 #{email}
     |
     v
-Tạo vị trí tham số trong SQL, thường là ?
+Creates a parameter slot in SQL, typically ?
     |
     v
-ParameterHandler/TypeHandler gán giá trị riêng qua JDBC
+ParameterHandler/TypeHandler binds the value separately via JDBC
 ```
 
-Với `#{email}`, nội dung giá trị không được dùng để tạo thêm toán tử, từ khóa hoặc comment trong câu SQL. Với `${email}`, nội dung đã trở thành một phần của văn bản mà database sẽ phân tích.
+With `#{email}`, the value's content cannot introduce operators, keywords, or comments into the SQL statement. With `${email}`, the content becomes part of the text parsed by the database.
 
-| Đặc điểm | `#{...}` | `${...}` |
+| Characteristic | `#{...}` | `${...}` |
 |---|---|---|
-| Vai trò chính | Gán giá trị tham số | Thay văn bản trực tiếp |
-| SQL nhận giá trị qua binding | Có trong cơ chế prepared statement thông thường | Không nhờ chính token `${...}` |
-| Nội dung được coi là cú pháp SQL | Không, giá trị được bind riêng | Có thể |
-| Dùng cho email, ID, ngày, số tiền | Nên dùng | Không dùng với dữ liệu bên ngoài |
-| Dùng để thay tên bảng/cột | Không phải cơ chế thay identifier | Có thể thay văn bản nhưng phải kiểm soát nghiêm ngặt |
+| Primary role | Parameter value binding | Direct text substitution |
+| SQL receives value via binding | Yes, in standard prepared statement flow | Not via the `${...}` token itself |
+| Content interpreted as SQL syntax | No, value is bound separately | Possible |
+| Use for email, ID, date, amount | Recommended | Never use with external data |
+| Use for table/column names | Not an identifier substitution mechanism | Can substitute text, but must be strictly controlled |
 
-## 2. Một ví dụ cho thấy cấu trúc truy vấn bị đổi
+## 2. An example showing how query structure is altered
 
-Giả sử mapper không an toàn nhận giá trị giả lập sau trong một bài kiểm thử:
+Suppose the unsafe mapper receives the following simulated value in a test:
 
 ```text
 x' OR '1'='1
 ```
 
-Với:
+With:
 
 ```sql
 WHERE email = '${email}'
 ```
 
-SQL sau thay thế có thể là:
+The resulting SQL after substitution can be:
 
 ```sql
 WHERE email = 'x' OR '1'='1'
 ```
 
-Truy vấn không còn chỉ so sánh email. Một biểu thức luôn đúng đã trở thành một phần của điều kiện SQL, làm tập kết quả mở rộng ngoài dự kiến.
+The query no longer compares only the email. An always-true expression has become part of the SQL condition, expanding the result set unexpectedly.
 
-Với mapper tham số hóa:
+With the parameterized mapper:
 
 ```sql
 WHERE email = ?
 ```
 
-JDBC nhận toàn bộ chuỗi `x' OR '1'='1` như một giá trị cần so sánh. Các ký tự dấu nháy và từ `OR` không được phân tích như một điều kiện mới của truy vấn.
+JDBC receives the entire string `x' OR '1'='1` as a value to compare against. The quote characters and the word `OR` are not parsed as a new condition in the query.
 
-Ví dụ dùng dữ liệu giả để minh họa ranh giới giữa cú pháp và giá trị. Không cần nhiều câu lệnh hoặc khả năng thực thi nhiều statement để SQL injection gây hại; thay đổi một điều kiện trong một câu SELECT đã đủ làm sai phạm vi dữ liệu được đọc.
+This example uses dummy data to illustrate the boundary between syntax and value. Multiple statements or multi-statement execution support are not needed for SQL injection to cause harm; altering a condition in a single `SELECT` is enough to violate the allowed data scope.
 
-## 3. Prepared statement không cứu một SQL đã bị nối sai
+## 3. Prepared statements cannot rescue wrongly concatenated SQL
 
-Một hiểu nhầm thường gặp là:
+A common misconception is:
 
-> MyBatis dùng `PreparedStatement`, nên chèn `${...}` vào mapper vẫn an toàn.
+> MyBatis uses `PreparedStatement`, so inserting `${...}` in a mapper is still safe.
 
-Prepared statement chỉ giúp giữ ranh giới cho những giá trị được truyền qua vị trí tham số. Nếu ứng dụng đã tạo chuỗi SQL chứa nội dung không đáng tin trước khi gọi `prepareStatement`, database vẫn phân tích chuỗi đó như SQL.
+Prepared statements only preserve boundaries for values passed through parameter slots. If the application has already built a SQL string containing untrusted content before calling `prepareStatement`, the database still parses that string as SQL.
 
 ```text
-Dữ liệu không đáng tin
+Untrusted data
         |
         v
-Chèn vào chuỗi SQL bằng ${...}
+Inserted into SQL string via ${...}
         |
         v
-prepareStatement(chuỗi SQL đã bị thay đổi)
+prepareStatement(already-altered SQL string)
 ```
 
-Ở thời điểm chuẩn bị statement, ranh giới đã bị mất. Việc một số giá trị khác trong cùng truy vấn dùng `#{...}` không làm phần `${...}` trở nên an toàn.
+By the time the statement is prepared, the boundary has already been lost. Having other values in the same query use `#{...}` does not make the `${...}` part safe.
 
-## 4. Cách viết đúng cho giá trị dữ liệu
+## 4. The right way to write data values
 
-Interface mapper:
+Mapper interface:
 
 ```java
 package com.example.user.persistence;
@@ -139,54 +139,54 @@ XML:
 </mapper>
 ```
 
-`UserRow` cần có cấu trúc ánh xạ phù hợp với các cột được chọn; có thể dùng `resultMap` tường minh nếu dự án không dùng quy ước ánh xạ tên cột.
+`UserRow` must have a mapping structure matching the selected columns; an explicit `resultMap` can be used if the project does not rely on column-name mapping conventions.
 
-Không thêm dấu nháy quanh placeholder:
+Do not add quotes around the placeholder:
 
 ```xml
 WHERE email = #{email}
 ```
 
-Không viết:
+Do not write:
 
 ```xml
 WHERE email = '#{email}'
 ```
 
-Dấu `?` mà MyBatis tạo phải ở vị trí tham số SQL, không phải bên trong một literal có dấu nháy. Việc biểu diễn chuỗi, số, thời gian hoặc kiểu đặc thù được xử lý qua JDBC và `TypeHandler` phù hợp.
+The `?` generated by MyBatis must sit in a SQL parameter position, not inside a quoted literal. Representing strings, numbers, timestamps, or specialized types is handled by JDBC and the appropriate `TypeHandler`.
 
-`@Param` chỉ đặt tên tham số để XML truy cập. Nó không kiểm tra độ an toàn của một giá trị nếu bạn vẫn dùng `${email}`.
+`@Param` only names the parameter so XML can access it. It does not check the safety of a value if you still use `${email}`.
 
-## 5. `#{...}` không thay được tên bảng hoặc tên cột
+## 5. `#{...}` cannot substitute table or column names
 
-Ví dụ sau không có nghĩa “sắp xếp theo cột mà client chọn”:
+The following example does not mean "sort by the column chosen by the client":
 
 ```xml
 ORDER BY #{sortColumn}
 ```
 
-Một tham số JDBC đại diện cho giá trị, không biến thành identifier SQL. Tùy database và vị trí, câu lệnh có thể bị từ chối hoặc có ý nghĩa như sắp xếp theo một giá trị, không phải theo tên cột mong muốn.
+A JDBC parameter represents a value, not a SQL identifier. Depending on the database and position, the statement may be rejected or interpreted as sorting by a constant value rather than the intended column name.
 
-Tương tự:
+Similarly:
 
 ```xml
 SELECT * FROM #{tableName}
 ```
 
-không phải cách tham số hóa tên bảng.
+is not a way to parameterize a table name.
 
-Vì identifier không thể được xử lý như giá trị thông thường, cần thay đổi thiết kế: chọn giữa các đoạn SQL đã biết thay vì nhận một đoạn cấu trúc SQL từ client.
+Because identifiers cannot be handled like ordinary values, the design must change: select among known SQL fragments rather than accepting a SQL structure fragment from the client.
 
-## 6. Dùng `<choose>` cho lựa chọn sắp xếp
+## 6. Use `<choose>` for sorting options
 
-Giả sử API chỉ cho phép hai kiểu sắp xếp:
+Suppose the API only allows two sort modes:
 
 ```text
 NAME_ASC
 CREATED_DESC
 ```
 
-Mapper nhận một khóa đã được validation:
+The mapper receives a validated key:
 
 ```java
 List<UserRow> findUsers(
@@ -195,7 +195,7 @@ List<UserRow> findUsers(
 );
 ```
 
-SQL chọn các đoạn cố định:
+The SQL selects fixed fragments:
 
 ```xml
 <select id="findUsers" resultMap="userRowMap">
@@ -215,88 +215,88 @@ SQL chọn các đoạn cố định:
 </select>
 ```
 
-Các tên cột và từ khóa `ASC`, `DESC` đều nằm trong mã được review. Client chỉ chọn một khóa, không cung cấp biểu thức SQL.
+Column names and `ASC`/`DESC` keywords are all inside reviewed code. The client only picks a key, not a SQL expression.
 
-Ví dụ dùng thứ tự mặc định ở `<otherwise>`. Nếu hợp đồng API yêu cầu từ chối khóa lạ, validation phải làm điều đó trước khi gọi mapper; không dựa vào fallback để báo lỗi đầu vào.
+This example uses a default order in `<otherwise>`. If the API contract requires rejecting unknown keys, validation must do so before calling the mapper; do not rely on fallback to report input errors.
 
-Cột phân định `id` giúp thứ tự rõ khi có nhiều dòng cùng tên hoặc cùng thời điểm. Tính đúng đắn của phân trang vẫn cần được kiểm tra riêng với dữ liệu và thay đổi đồng thời.
+The tie-breaker column `id` keeps ordering deterministic when multiple rows share the same name or timestamp. Pagination correctness still needs separate verification against data and concurrent updates.
 
-## 7. Khi thật sự cần chèn một identifier
+## 7. When an identifier genuinely needs to be inserted
 
-Một số hệ thống có nhu cầu chọn schema, bảng hoặc biểu thức từ cấu hình nội bộ. Nếu không thể biểu diễn bằng các statement cố định hoặc `<choose>`, việc thay văn bản cần đi qua một ranh giới được kiểm soát:
+Some systems need to select a schema, table, or expression from internal configuration. When it cannot be expressed with fixed statements or `<choose>`, text substitution must pass through a controlled boundary:
 
 ```text
-Khóa lựa chọn từ bên ngoài
+External selection key
             |
             v
-Kiểm tra quyền và tra bảng ánh xạ cho phép
+Check permissions and look up allowed mapping table
             |
             v
-Giá trị SQL cố định do ứng dụng sở hữu
+Fixed SQL value owned by the application
             |
             v
-Vị trí chèn identifier đã xác định
+Designated identifier insertion point
 ```
 
-Ví dụ về bảng ánh xạ khái niệm:
+Example conceptual mapping table:
 
-| Khóa API | Biểu thức do ứng dụng định nghĩa |
+| API key | Application-defined expression |
 |---|---|
 | `name` | `u.display_name` |
 | `created` | `u.created_at` |
 
-Điều kiện để ranh giới này có ý nghĩa:
+Conditions for this boundary to be meaningful:
 
-- Không dùng lại chuỗi đầu vào làm biểu thức khi không tìm thấy khóa.
-- Không nối thêm một phần tùy ý từ request vào giá trị đã tra.
-- Không dùng tên schema tenant chưa được xác minh quyền.
-- Tập giá trị đầu ra phải nhỏ, được sở hữu và review như mã SQL.
-- Đường gọi mapper không được vô tình mở cho nơi khác truyền chuỗi tự do.
+- Never fall back to the raw input string as the expression when the key is not found.
+- Never append arbitrary parts from the request onto the looked-up value.
+- Never use a tenant schema name whose authorization has not been verified.
+- The output value set must be small, owned, and reviewed like SQL code.
+- Mapper call sites must not inadvertently expose a path for other callers to pass arbitrary strings.
 
-Kiểm tra bằng regex như “chỉ có chữ, số và dấu gạch dưới” không thay thế allowlist. Một tên bảng nhạy cảm vẫn có thể hoàn toàn đúng regex. Identifier đúng cú pháp chưa có nghĩa người gọi được phép truy cập nó.
+A regex check such as "letters, digits, and underscores only" does not replace an allowlist. A sensitive table name can match that regex completely. A syntactically valid identifier does not mean the caller is authorized to access it.
 
-## 8. Không dùng `${...}` cho `LIMIT`, `OFFSET` chỉ vì chúng là số
+## 8. Do not use `${...}` for `LIMIT` or `OFFSET` just because they are numbers
 
-Ví dụ không nên dùng với giá trị request:
+Avoid using request values like this:
 
 ```xml
 LIMIT ${limit} OFFSET ${offset}
 ```
 
-Với dialect và driver hỗ trợ binding ở các vị trí này, dùng:
+With dialects and drivers that support binding at these positions, use:
 
 ```xml
 LIMIT #{limit} OFFSET #{offset}
 ```
 
-Đồng thời kiểm tra:
+Also verify:
 
-- `limit` nằm trong khoảng ứng dụng cho phép.
-- `offset` không âm và không tràn kiểu khi tính.
-- Có thứ tự `ORDER BY` phù hợp.
-- Truy vấn không bị buộc xử lý khối lượng dữ liệu quá lớn chỉ vì đầu vào vẫn hợp lệ về cú pháp.
+- `limit` is within the range permitted by the application.
+- `offset` is non-negative and does not overflow during calculation.
+- An appropriate `ORDER BY` exists.
+- The query is not forced to process excessive amounts of data just because the inputs are syntactically valid.
 
-Nếu một cú pháp cụ thể không hỗ trợ placeholder ở vị trí cần dùng, phải thiết kế cách tạo literal từ kiểu số đã kiểm tra và thành phần nội bộ có phạm vi rõ. Không lấy giới hạn của một dialect làm lý do chèn chuỗi request thô.
+If a specific syntax does not support placeholders at the needed position, design a way to emit a literal from a validated numeric type and an internal bounded component. Never use a dialect limitation as a reason to insert raw request strings.
 
-Tham số hóa bảo vệ ranh giới cú pháp; validation còn bảo vệ miền giá trị và tài nguyên hệ thống. Hai trách nhiệm cần đi cùng nhau.
+Parameterization protects syntactic boundaries; validation also protects value domains and system resources. Both responsibilities must work together.
 
-## 9. `LIKE` có hai loại rủi ro khác nhau
+## 9. `LIKE` involves two distinct kinds of risk
 
-Cách ghép trực tiếp không an toàn:
+Unsafe direct concatenation:
 
 ```xml
 WHERE display_name LIKE '%${term}%'
 ```
 
-Giá trị `term` có thể phá ranh giới literal. Thay vào đó, tạo pattern rồi bind:
+The value of `term` can break the literal boundary. Instead, build the pattern and bind it:
 
 ```xml
 WHERE display_name LIKE #{pattern}
 ```
 
-Nếu muốn tìm chứa chuỗi, có thể tạo `%...%` ở Java. Tuy nhiên, `%` và `_` bên trong giá trị tìm kiếm còn có ý nghĩa wildcard của `LIKE`. Đây là vấn đề ngữ nghĩa tìm kiếm, khác với SQL injection.
+For substring matching, `%...%` can be constructed in Java. However, `%` and `_` inside the search value still carry `LIKE` wildcard semantics. This is a search-semantics issue, distinct from SQL injection.
 
-Nếu hợp đồng cần coi ký tự người dùng là văn bản nguyên dạng, có thể dùng một ký tự escape cố định. Ví dụ với database hỗ trợ cú pháp `ESCAPE` tương ứng:
+If the contract requires treating user characters as literal text, a fixed escape character can be used. For example, with databases supporting the corresponding `ESCAPE` syntax:
 
 ```java
 static String literalContainsPattern(String term) {
@@ -317,13 +317,13 @@ static String literalContainsPattern(String term) {
 WHERE display_name LIKE #{pattern} ESCAPE '!'
 ```
 
-Thay ký tự escape trước, rồi mới thay wildcard. Cần kiểm tra cú pháp, collation và hành vi trên database mục tiêu, đồng thời giới hạn độ dài hoặc chi phí truy vấn theo yêu cầu.
+Replace the escape character first, then replace wildcards. Verify syntax, collation, and behavior on the target database, and enforce length or query cost limits as required.
 
-Một pattern được bind vẫn có thể cho kết quả quá rộng nếu cho phép wildcard. Điều đó không có nghĩa placeholder bị phá; nó có nghĩa API chưa xác định rõ ý nghĩa của tìm kiếm.
+A bound pattern can still produce overly broad results if wildcards are allowed. That does not mean the placeholder was broken; it means the API has not clearly defined search semantics.
 
-## 10. `<bind>` không phải bộ khử SQL injection
+## 10. `<bind>` is not a SQL injection sanitizer
 
-Có thể dùng `<bind>` để tạo một giá trị rồi bind nó:
+`<bind>` can be used to create a value and bind it:
 
 ```xml
 <bind name="pattern" value="'%' + term + '%'"/>
@@ -333,25 +333,25 @@ FROM app_user
 WHERE display_name LIKE #{pattern}
 ```
 
-Trong ví dụ này, ranh giới giá trị được giữ bởi `#{pattern}`. `<bind>` chỉ tạo biến bổ sung từ biểu thức đã định nghĩa trong mapper; nó không tự làm nội dung an toàn để chèn vào SQL.
+In this example, the value boundary is preserved by `#{pattern}`. `<bind>` only creates an extra variable from an expression defined in the mapper; it does not make content safe for direct SQL insertion.
 
-Nếu đổi sang:
+If changed to:
 
 ```xml
 WHERE display_name LIKE '${pattern}'
 ```
 
-thì rủi ro thay văn bản vẫn tồn tại. Tương tự, `<bind>` không tự escape `%` và `_` theo ngữ nghĩa tìm kiếm literal; nếu cần điều đó, phải thực hiện rõ như phần trước.
+the text substitution risk remains. Likewise, `<bind>` does not automatically escape `%` and `_` for literal search semantics; if needed, perform that explicitly as shown earlier.
 
-## 11. Danh sách giá trị dùng `<foreach>`, không nhận đoạn `IN` thô
+## 11. Value lists use `<foreach>`, never raw `IN` clauses
 
-Không nhận một chuỗi như `"1,2,3"` rồi đưa trực tiếp vào SQL:
+Do not accept a string like `"1,2,3"` and insert it directly into SQL:
 
 ```xml
 WHERE id IN (${ids})
 ```
 
-Thay vào đó, truyền collection có kiểu rõ:
+Instead, pass a strongly typed collection:
 
 ```java
 List<UserRow> findByIds(
@@ -372,87 +372,87 @@ WHERE tenant_id = #{tenantId}
 </foreach>
 ```
 
-Mỗi phần tử trở thành một giá trị được bind. Cần kiểm tra danh sách rỗng, giới hạn số phần tử và miền giá trị. Không xử lý danh sách rỗng bằng cách bỏ luôn điều kiện hạn chế dữ liệu nếu điều đó làm thay đổi phạm vi truy vấn ngoài hợp đồng.
+Each element becomes a bound value. Check for empty lists, element count limits, and value ranges. Do not handle an empty list by dropping the restricting condition if doing so alters query scope outside the contract.
 
-Một tham số `#{ids}` đơn lẻ cũng không tự mở rộng một collection thành số lượng placeholder tùy ý. Nếu dùng kiểu mảng đặc thù của database, cần một thiết kế binding hoặc `TypeHandler` phù hợp riêng.
+A single `#{ids}` parameter also does not automatically expand a collection into an arbitrary number of placeholders. If using a database-specific array type, a dedicated binding design or `TypeHandler` is required.
 
-## 12. Annotation và SQL provider có cùng ranh giới
+## 12. Annotations and SQL providers share the same boundary
 
-Rủi ro không chỉ nằm trong XML:
+The risk does not live only in XML:
 
 ```java
 @Select("SELECT id, email FROM app_user WHERE email = '${email}'")
 UserRow findByEmailUnsafe(@Param("email") String email);
 ```
 
-Cách dùng placeholder:
+Placeholder usage:
 
 ```java
 @Select("SELECT id, email FROM app_user WHERE email = #{email}")
 UserRow findByEmail(@Param("email") String email);
 ```
 
-Với SQL provider, đoạn Java nối dữ liệu vào chuỗi SQL cũng có vấn đề tương tự:
+With SQL providers, Java code concatenating data into SQL strings has the exact same problem:
 
 ```java
 return "SELECT id FROM app_user WHERE email = '" + email + "'";
 ```
 
-Chuyển từ XML sang provider không tự tạo cơ chế bảo vệ. Provider cần trả về SQL sử dụng placeholder phù hợp và để MyBatis bind giá trị, hoặc dùng một cơ chế xây dựng SQL có hợp đồng tham số hóa rõ.
+Moving from XML to a provider does not create protection automatically. The provider must return SQL using appropriate placeholders so MyBatis can bind values, or use a SQL builder with a clear parameterization contract.
 
-Các phần SQL cố định như tên bảng, tên cột, toán tử hoặc nhánh điều kiện có thể được tạo bởi mã nguồn do nhóm sở hữu. Phần giá trị từ request vẫn phải được giữ riêng.
+Fixed SQL parts such as table names, column names, operators, or conditional branches can be generated by team-owned code. Values from requests must remain separate.
 
-## 13. Dữ liệu từ database cũng có thể không đáng tin
+## 13. Data from the database can also be untrusted
 
-Một giá trị đã lưu trong database chưa chắc là SQL an toàn. Nó có thể có nguồn gốc từ form, import, message hoặc hệ thống khác.
+A value stored in the database is not guaranteed to be safe SQL. It may have originated from a form, import, message, or another system.
 
-Ví dụ:
+For example:
 
 ```text
-Người dùng nhập một giá trị
+User inputs a value
         |
         v
-Ứng dụng lưu bằng prepared statement
+Application stores it via prepared statement
         |
         v
-Tác vụ báo cáo đọc giá trị đó
+Reporting job reads that value
         |
         v
-Ghép bằng ${...} vào một truy vấn mới
+Concatenates it with ${...} into a new query
 ```
 
-Lần lưu đầu tiên an toàn không làm lần dùng sau an toàn. Ranh giới phải được giữ tại mỗi lần một giá trị đi vào câu SQL. Không dùng nhãn “dữ liệu nội bộ” thay cho việc lần theo nguồn và quyền thay đổi dữ liệu.
+Saving safely the first time does not make subsequent uses safe. Boundaries must be preserved every time a value enters a SQL statement. Never use the label "internal data" instead of tracing origin and write permissions.
 
-Tương tự, cấu hình có thể bị quản lý bằng giao diện hoặc dữ liệu từ xa. Nếu giá trị có thể được một đối tượng không được quyền viết SQL thay đổi, không coi nó như một hằng SQL đã được review.
+Similarly, configuration may be managed through a UI or remote data. If a value can be modified by an actor not authorized to author SQL, do not treat it as a reviewed SQL constant.
 
-## 14. Phân biệt `${...}` trong SQL và placeholder cấu hình
+## 14. Distinguish `${...}` in SQL from configuration placeholders
 
-Cùng hình thức `${...}` có thể xuất hiện trong nhiều lớp cấu hình, chẳng hạn thay property khi nạp cấu hình hoặc thay văn bản trong SQL động. Khi rà soát, cần xác định:
+The same `${...}` syntax can appear across multiple configuration layers, such as property substitution during config loading or text substitution in dynamic SQL. When reviewing, determine:
 
-- Token được xử lý ở giai đoạn nào?
-- Giá trị đến từ file cấu hình đã kiểm soát, biến môi trường hay request?
-- Ai có thể thay đổi giá trị đó?
-- Kết quả có đi vào vị trí SQL có ý nghĩa cú pháp không?
+- At what stage is the token processed?
+- Does the value come from a controlled config file, environment variable, or request?
+- Who can modify that value?
+- Does the result enter a syntactically meaningful SQL position?
 
-Một property cố định do nhóm triển khai sở hữu khác với một biến mapper lấy từ request. Tuy nhiên, không nên đánh dấu an toàn chỉ bằng tên token như `safeTable` hoặc `internalSql`. Nguồn dữ liệu và đường đi thực tế mới quyết định rủi ro.
+A fixed property owned by the deployment team differs from a mapper variable taken from a request. However, do not mark a token safe solely by its name, such as `safeTable` or `internalSql`. The data source and actual path determine the risk.
 
-## 15. Vì sao escape thủ công và danh sách chặn thường thất bại?
+## 15. Why manual escaping and blocklists usually fail
 
-Các cách như thay `'` bằng `''`, xóa từ `OR`, cấm dấu chấm phẩy hoặc cấm comment không tạo một lời giải tổng quát.
+Approaches like replacing `'` with `''`, stripping `OR`, forbidding semicolons, or blocking comments do not form a general solution.
 
-Chúng có các giới hạn:
+They have clear limitations:
 
-- Quy tắc khác nhau giữa chuỗi, identifier và các vị trí cú pháp khác.
-- Dialect, chế độ SQL và encoding có thể ảnh hưởng cách diễn giải.
-- Không cần dấu chấm phẩy để thay đổi điều kiện trong một statement.
-- Dữ liệu hợp lệ có thể bị phá, chẳng hạn tên có dấu nháy.
-- Các phép nối hoặc nhánh SQL khác có thể bỏ qua bước xử lý.
+- Rules differ across string literals, identifiers, and other syntactic positions.
+- Dialects, SQL modes, and encodings can affect interpretation.
+- Semicolons are not required to alter conditions within a single statement.
+- Valid data can be corrupted, such as names containing apostrophes.
+- Other concatenations or SQL branches may bypass the sanitization step.
 
-Không cần tự xây dựng một bộ phát hiện “chuỗi giống tấn công” để quyết định giá trị nào được bind. Với giá trị dữ liệu, bind mọi giá trị bằng cùng cơ chế đúng. Validation phục vụ yêu cầu nghiệp vụ và giới hạn đầu vào, không thay thế placeholder.
+Do not build an "attack-like string detector" to decide which values get bound. For data values, bind all values using the same proper mechanism. Validation serves business requirements and input limits, not as a placeholder substitute.
 
-## 16. Kiểm thử cấu trúc SQL không thay đổi theo dữ liệu
+## 16. Testing that SQL structure does not vary with data
 
-Có thể kiểm tra một mapped statement bằng `BoundSql`. Ví dụ minh họa với statement `findByEmail`:
+A mapped statement can be tested using `BoundSql`. Illustrative example with `findByEmail`:
 
 ```java
 String statementId =
@@ -479,69 +479,69 @@ assertEquals(
 assertFalse(candidate.getSql().contains(payload));
 ```
 
-Các kiểu `MappedStatement` và `BoundSql` thuộc `org.apache.ibatis.mapping`, `Map` thuộc `java.util`; các assertion thuộc framework kiểm thử của dự án. `configuration` là MyBatis configuration đã nạp mapper cần kiểm tra.
+`MappedStatement` and `BoundSql` belong to `org.apache.ibatis.mapping`, `Map` belongs to `java.util`; assertions belong to the project's test framework. `configuration` is the MyBatis configuration that loaded the mapper under test.
 
-Kiểm thử này cho thấy giá trị không đi vào SQL văn bản và vẫn có mapping tương ứng. Nó chưa chứng minh toàn bộ truy vấn có đúng phân quyền hoặc điều kiện tenant; đó là các hợp đồng cần kiểm thử riêng.
+This test shows the value does not enter the SQL text and still has a corresponding mapping. It does not prove the entire query has correct authorization or tenant filters; those are separate contracts that require separate tests.
 
-Nên có kiểm thử tích hợp với dữ liệu giả:
+Integration tests with dummy data should verify:
 
-- Một giá trị chứa dấu nháy không làm truy vấn lỗi do nối chuỗi.
-- Một chuỗi giống biểu thức SQL không mở rộng tập kết quả.
-- Giá trị không tồn tại trả kết quả rỗng hoặc `null` đúng hợp đồng.
-- Các nhánh SQL động vẫn dùng placeholder.
-- Sort key không hợp lệ bị từ chối hoặc xử lý theo chính sách đã định.
-- Collection rỗng không làm mất điều kiện hạn chế dữ liệu.
+- A value containing quotes does not cause query errors due to string concatenation.
+- A SQL-expression-like string does not expand the result set.
+- Non-existent values return empty results or `null` per contract.
+- Dynamic SQL branches still use placeholders.
+- Invalid sort keys are rejected or handled per defined policy.
+- Empty collections do not drop data-restricting conditions.
 
-Không ghi payload, SQL chứa dữ liệu thật hoặc toàn bộ parameter object vào log vận hành chỉ để chứng minh kiểm thử đã chạy.
+Do not log payloads, SQL with real data, or full parameter objects in operational logs just to prove tests ran.
 
-## 17. Quy trình rà soát các vị trí `${...}`
+## 17. Workflow for auditing `${...}` occurrences
 
-Khi tìm thấy một vị trí thay văn bản, lần lượt phân loại:
+When encountering a text substitution site, classify it step by step:
 
-| Câu hỏi | Hướng xử lý |
+| Question | Action |
 |---|---|
-| Đây có phải giá trị dữ liệu không? | Chuyển sang `#{...}` và binding phù hợp |
-| Đây là lựa chọn cột, sort hoặc nhánh cấu trúc? | Dùng SQL cố định, `<choose>` hoặc allowlist nội bộ |
-| Đây là tên schema/bảng được chọn động? | Kiểm tra quyền, nguồn ánh xạ và tập identifier được phép |
-| Giá trị đi qua `<bind>` hoặc provider? | Theo dõi đến điểm đưa vào SQL, không kết luận sớm |
-| Nó đến từ dữ liệu đã lưu? | Vẫn xét nguồn ban đầu và giữ binding ở lần dùng mới |
-| Nó là placeholder cấu hình? | Xác định giai đoạn xử lý và ai kiểm soát cấu hình |
-| Không xác định được nguồn? | Chưa chấp nhận là an toàn; làm rõ đường đi dữ liệu |
+| Is this a data value? | Switch to `#{...}` and proper binding |
+| Is this a column, sort, or structural branch choice? | Use fixed SQL, `<choose>`, or an internal allowlist |
+| Is this a dynamically selected schema/table name? | Check authorization, mapping source, and allowed identifier set |
+| Does the value pass through `<bind>` or a provider? | Trace to the SQL insertion point; do not conclude prematurely |
+| Does it come from stored data? | Still evaluate original source and enforce binding on new use |
+| Is it a configuration placeholder? | Identify processing stage and who controls the configuration |
+| Cannot determine the source? | Do not accept as safe; clarify the data path |
 
-Đồng thời tìm các phép nối SQL trong Java. Một lần tìm ký tự `${` không phát hiện được mọi SQL injection nếu provider hoặc helper còn nối giá trị trực tiếp.
+Also search for SQL concatenation in Java. Searching only for `${` will miss SQL injection if providers or helpers concatenate values directly.
 
-## 18. Những lớp bảo vệ còn lại
+## 18. Remaining defense layers
 
-Tham số hóa đúng cần đi cùng các biện pháp phù hợp với ứng dụng:
+Proper parameterization must accompany measures tailored to the application:
 
-- Kiểm tra quyền trên đối tượng và tenant, kể cả khi ID được bind an toàn.
-- Giới hạn quyền database của tài khoản ứng dụng theo nhu cầu thực tế.
-- Validation miền giá trị, kích thước trang, độ dài tìm kiếm và số phần tử danh sách.
-- Xử lý lỗi không làm lộ SQL, schema hoặc dữ liệu nhạy cảm cho client.
-- Quan sát và kiểm thử các đường truy vấn quan trọng.
+- Enforce object-level and tenant-level authorization, even when IDs are safely bound.
+- Restrict database account privileges to actual operational needs.
+- Validate value ranges, page sizes, search lengths, and list element counts.
+- Handle errors without exposing SQL, schema, or sensitive data to clients.
+- Monitor and test critical query paths.
 
-Một truy vấn dùng toàn bộ `#{...}` vẫn có thể đọc dữ liệu của người khác nếu thiếu điều kiện phân quyền. Ngược lại, phân quyền ở tầng service cũng không hợp thức hóa việc ghép dữ liệu không đáng tin vào SQL.
+A query using `#{...}` everywhere can still read someone else's data if authorization predicates are missing. Conversely, service-layer authorization does not legitimize concatenating untrusted data into SQL.
 
-## 19. Tự kiểm tra kiến thức
+## 19. Knowledge self-check
 
-**Tại sao `PreparedStatement` không làm `${email}` an toàn?**
+**Why doesn't `PreparedStatement` make `${email}` safe?**
 
-Vì nội dung email đã được chèn vào SQL trước khi statement được chuẩn bị. Chỉ giá trị qua placeholder mới được giữ riêng khỏi cú pháp.
+Because the email content is inserted into the SQL before the statement is prepared. Only values passed through placeholders are kept separate from syntax.
 
-**Có thể dùng `#{columnName}` để chọn cột sắp xếp không?**
+**Can `#{columnName}` be used to choose a sort column?**
 
-Không theo ý nghĩa thay identifier. Hãy chọn một đoạn `ORDER BY` cố định từ tập lựa chọn đã kiểm soát.
+Not in the sense of substituting an identifier. Select a fixed `ORDER BY` fragment from a controlled set of choices.
 
-**`<bind>` có khử nguy cơ từ `${pattern}` không?**
+**Does `<bind>` eliminate the risk of `${pattern}`?**
 
-Không. `<bind>` tạo một giá trị; điểm sử dụng giá trị đó vẫn quyết định nó được bind hay bị chèn trực tiếp.
+No. `<bind>` creates a value; where that value is used still determines whether it is bound or directly interpolated.
 
-**Một giá trị đọc từ database có thể dùng `${...}` tự do không?**
+**Can a value read from the database be freely used with `${...}`?**
 
-Không. Nó có thể bắt nguồn từ dữ liệu bên ngoài. Mỗi lần đưa dữ liệu vào SQL đều phải giữ ranh giới giá trị và cấu trúc.
+No. It may have originated from external input. Every entry of data into SQL must preserve the boundary between values and structure.
 
-**Dùng `#{pattern}` có tự coi `%` và `_` là ký tự thường của `LIKE` không?**
+**Does using `#{pattern}` automatically treat `%` and `_` as literal characters in `LIKE`?**
 
-Không. Nó bảo vệ ranh giới SQL, nhưng wildcard vẫn có ngữ nghĩa của `LIKE`. Nếu muốn tìm literal, cần xử lý escape theo hợp đồng và dialect.
+No. It protects the SQL boundary, but wildcards still keep their `LIKE` semantics. If literal matching is desired, escape them according to the contract and dialect.
 
-Trong MyBatis, SQL tường minh giúp nhìn rõ nơi dữ liệu đi vào câu lệnh. Hãy giữ giá trị ở cơ chế binding và giữ cấu trúc SQL trong phần mã hoặc cấu hình đã được kiểm soát; đó là ranh giới cốt lõi khi xử lý mọi vị trí `${...}`.
+In MyBatis, explicit SQL makes it easy to see where data enters a statement. Keep values in the binding mechanism and keep SQL structure in controlled code or configuration; that is the core boundary when handling every `${...}` site.

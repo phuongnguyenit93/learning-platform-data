@@ -1,14 +1,14 @@
-# Tùy biến tiền tố và hậu tố bằng trim
+# Customizing Prefixes and Suffixes with trim
 
-SQL động thường gặp những ký tự thừa ở ranh giới: một AND ở đầu danh sách điều kiện, một dấu phẩy ở cuối các phép gán hoặc cặp ngoặc chỉ cần xuất hiện khi có nội dung bên trong. Nếu tự xử lý những trường hợp này bằng nhiều nhánh `if`, mapper dễ trở nên khó đọc.
+Dynamic SQL often runs into stray characters at boundaries: a leading `AND` in a condition list, a trailing comma in assignments, or parentheses that should only appear when there is content inside. Handling these cases manually with multiple `if` branches quickly makes mappers hard to read.
 
-Trong chương **SQL động** của MYBATIS, `trim` cho phép thu thập một đoạn SQL, xử lý phần đầu và cuối rồi bổ sung tiền tố, hậu tố phù hợp. Ứng dụng Java vẫn chủ động viết SQL; MyBatis thực hiện việc ghép các đoạn và binding tham số, sau đó ánh xạ kết quả về đối tượng theo cấu hình đã chọn.
+In the **Dynamic SQL** chapter of MYBATIS, `trim` collects an SQL fragment, cleans up its leading and trailing edges, and adds appropriate prefixes and suffixes. The Java application still writes the SQL deliberately; MyBatis performs fragment assembly and parameter binding, then maps results back to objects per the chosen configuration.
 
-Bài học dùng ví dụ hồ sơ khách hàng để xây dựng nhóm điều kiện tùy chọn, SET động và cặp danh sách cột–giá trị trong INSERT. SQL minh họa dùng PostgreSQL với `BOOLEAN`, `LIMIT` và `OFFSET`.
+This lesson uses a customer profile example to build optional condition groups, dynamic SET clauses, and column–value list pairs in INSERT. Sample SQL uses PostgreSQL with `BOOLEAN`, `LIMIT`, and `OFFSET`.
 
-## 1. trim giải quyết phần ranh giới của đoạn SQL
+## 1. trim Handles Boundaries of an SQL Fragment
 
-Ví dụ:
+Example:
 
 ```xml
 <trim prefix="WHERE" prefixOverrides="AND |OR ">
@@ -21,43 +21,43 @@ Ví dụ:
 </trim>
 ```
 
-Nếu chỉ có `enabled`, nội dung bên trong là:
+If only `enabled` is present, the inner content is:
 
 ```sql
 AND enabled = ?
 ```
 
-Trim có thể bỏ AND ở đầu rồi thêm WHERE:
+`trim` strips the leading `AND` and prepends `WHERE`:
 
 ```sql
 WHERE enabled = ?
 ```
 
-Nếu cả hai điều kiện đều không tạo nội dung, trim không phát ra một WHERE rỗng.
+If neither condition produces content, `trim` does not emit an empty `WHERE`.
 
-Có thể hình dung luồng xử lý:
+You can picture the processing flow:
 
 ```text
-Đánh giá các phần tử con
-    → gom nội dung SQL được tạo
-    → xử lý khoảng trắng ngoài cùng
-    → nếu có nội dung, xét phần đầu và phần cuối cần bỏ
-    → thêm prefix và suffix đã khai báo
-    → ghép vào câu SQL bao quanh
+Evaluate child elements
+    → collect generated SQL content
+    → trim outer whitespace
+    → if non-empty, inspect leading and trailing edges to strip
+    → prepend declared prefix and append suffix
+    → insert into surrounding SQL statement
 ```
 
-Trim không phải một bộ phân tích để hiểu toàn bộ cú pháp hay ý nghĩa SQL. Nó không tự tạo điều kiện, không quyết định tham số hợp lệ và không tự thêm mọi dấu nối ở giữa các đoạn.
+`trim` is not a parser that understands full SQL syntax or semantics. It does not generate conditions on its own, validate parameters, or insert every connector in the middle of fragments.
 
-## 2. Bốn thuộc tính cần phân biệt
+## 2. Four Attributes to Distinguish
 
-| Thuộc tính | Vai trò | Ví dụ |
+| Attribute | Role | Example |
 |---|---|---|
-| `prefix` | Thêm nội dung ở đầu nhóm có dữ liệu | `WHERE`, `SET`, `AND (` |
-| `suffix` | Thêm nội dung ở cuối nhóm có dữ liệu | `)` |
-| `prefixOverrides` | Những mẫu ở đầu nội dung cần được bỏ | `AND |OR ` |
-| `suffixOverrides` | Những mẫu ở cuối nội dung cần được bỏ | `,` |
+| `prefix` | Text added at the start of a non-empty group | `WHERE`, `SET`, `AND (` |
+| `suffix` | Text added at the end of a non-empty group | `)` |
+| `prefixOverrides` | Patterns at the start of the content to remove | `AND |OR ` |
+| `suffixOverrides` | Patterns at the end of the content to remove | `,` |
 
-Ví dụ tạo nhóm OR được nối bằng AND:
+Example creating an `OR` group joined by `AND`:
 
 ```xml
 <trim prefix="AND (" suffix=")" prefixOverrides="OR ">
@@ -70,58 +70,58 @@ Ví dụ tạo nhóm OR được nối bằng AND:
 </trim>
 ```
 
-Với hai điều kiện, nhóm tương đương:
+With both conditions, the group is equivalent to:
 
 ```sql
 AND (display_name = ? OR email = ?)
 ```
 
-Prefix `AND (` không bị chính `prefixOverrides="OR "` xóa đi. Phần override được dùng để xử lý ranh giới của nội dung bên trong, còn prefix/suffix là phần bổ sung bao quanh.
+The prefix `AND (` is not removed by `prefixOverrides="OR "`. Overrides apply to the boundaries of the inner content, whereas `prefix`/`suffix` wrap around it afterward.
 
-## 3. Override là các mẫu ranh giới, không phải biểu thức chính quy
+## 3. Overrides Are Boundary Patterns, Not Regular Expressions
 
-Chuỗi:
+The string:
 
 ```xml
 prefixOverrides="AND |OR "
 ```
 
-gồm các mẫu phân cách bằng dấu `|`. Đây không phải một regex tùy ý.
+consists of patterns separated by `|`. It is not an arbitrary regular expression.
 
-Những điều cần chú ý:
+Things to watch out for:
 
-- Việc đối chiếu không phân biệt chữ hoa, chữ thường theo cơ chế chuẩn của trim.
-- Khoảng trắng trong mẫu là một phần đáng quan tâm của cách đối chiếu.
-- Chỉ mẫu phù hợp ở ranh giới đầu hoặc cuối được xử lý; không xóa toàn bộ AND/OR hay dấu phẩy trong SQL.
-- Không tự lặp đến khi mọi chuỗi ký tự thừa đều được loại bỏ.
+- Matching is case-insensitive under `trim`'s standard mechanism.
+- Whitespace inside the pattern is a significant part of matching.
+- Only matching patterns at the leading or trailing boundary are handled; it does not strip all `AND`/`OR` or commas throughout the SQL.
+- It does not loop repeatedly until all extra character sequences are removed.
 
-### Vì sao nên có khoảng trắng sau AND hoặc OR?
+### Why Include Whitespace After AND or OR?
 
-Mẫu quá rộng như:
+An overly broad pattern like:
 
 ```xml
 prefixOverrides="OR"
 ```
 
-có thể khớp cả phần đầu của một tên bắt đầu bằng OR, chẳng hạn `ORDER_CODE`, nếu đoạn SQL bắt đầu bằng tên đó. Trim không tự biết đây là tên cột chứ không phải toán tử OR.
+can match the start of a name beginning with `OR`, such as `ORDER_CODE`, if the SQL fragment starts with that identifier. `trim` does not know that this is a column name rather than the `OR` operator.
 
-Mẫu `OR ` thể hiện một ranh giới thông thường rõ hơn. Tuy vậy, nếu SQL được định dạng thành OR rồi xuống dòng ngay, mẫu chỉ có dấu cách sau OR không phải lúc nào cũng mô tả đúng phần mở đầu thực tế.
+The pattern `OR ` expresses a clearer normal boundary. Still, if SQL is formatted with `OR` followed immediately by a newline, a pattern with only a space after `OR` may not match the actual opening text.
 
-Với các mẫu tự viết, hãy giữ cách định dạng thống nhất, chẳng hạn `OR email = ...` trên cùng dòng. Đừng cho rằng trim đã chuẩn hóa mọi dạng khoảng trắng SQL trước khi xét override.
+For custom patterns, keep formatting consistent—such as `OR email = ...` on the same line. Do not assume `trim` normalizes every form of SQL whitespace before checking overrides.
 
-### Không xóa dấu nối ở giữa
+### Does Not Strip Connectors in the Middle
 
-Nội dung sai như:
+Invalid content like:
 
 ```sql
 AND display_name = ? AND OR email = ?
 ```
 
-không được sửa thành một biểu thức đúng chỉ bằng prefixOverrides. Trim có thể xử lý phần AND đầu; phần `AND OR` ở giữa vẫn là trách nhiệm của mapper.
+is not turned into a valid expression by `prefixOverrides` alone. `trim` can strip the leading `AND`; the `AND OR` in the middle remains the mapper's responsibility.
 
-## 4. Khi nào dùng where, set và khi nào dùng trim?
+## 4. When to Use where, set, and When to Use trim?
 
-MyBatis có hai phần tử tiện dụng:
+MyBatis has two convenience elements:
 
 ```xml
 <where>
@@ -129,7 +129,7 @@ MyBatis có hai phần tử tiện dụng:
 </where>
 ```
 
-và:
+and:
 
 ```xml
 <set>
@@ -137,9 +137,9 @@ và:
 </set>
 ```
 
-Chúng phục vụ các mẫu thông dụng: nhóm điều kiện WHERE và nhóm phép gán SET.
+They serve standard patterns: `WHERE` condition groups and `SET` assignment groups.
 
-Các cấu hình trim thường gặp thể hiện ý tưởng tương ứng:
+Common `trim` configurations express the corresponding idea:
 
 ```xml
 <trim prefix="WHERE" prefixOverrides="AND |OR ">
@@ -153,19 +153,19 @@ Các cấu hình trim thường gặp thể hiện ý tưởng tương ứng:
 </trim>
 ```
 
-Phần tử `where` có xử lý những dạng khoảng trắng thường gặp sau AND/OR trong cơ chế có sẵn; một chuỗi override tự viết chỉ gồm dấu cách không nên được coi là thay thế tương đương cho mọi cách định dạng.
+The `where` element handles common whitespace variants after `AND`/`OR` in its built-in logic; a custom override string with only a space should not be assumed equivalent for all formatting styles.
 
-| Nhu cầu | Lựa chọn thường rõ ràng |
+| Need | Usually Clearer Choice |
 |---|---|
-| Mệnh đề WHERE tùy chọn thông thường | `where` |
-| Danh sách phép gán UPDATE tùy chọn | `set` |
-| Nhóm `AND (...)` hoặc `OR (...)` chỉ xuất hiện khi có nội dung | `trim` |
-| Danh sách cột có ngoặc và dấu phẩy động | `trim` |
-| Tiền tố, hậu tố khác mẫu thông dụng | `trim` |
+| Standard optional WHERE clause | `where` |
+| Optional UPDATE assignment list | `set` |
+| Group `AND (...)` or `OR (...)` only when non-empty | `trim` |
+| Dynamic parenthesized, comma-separated column list | `trim` |
+| Prefixes/suffixes outside standard patterns | `trim` |
 
-Không cần thay mọi `where` hoặc `set` bằng trim. Lợi ích chính của trim là khả năng tùy biến hình dạng đoạn SQL tại nơi thật sự cần.
+There is no need to replace every `where` or `set` with `trim`. The main benefit of `trim` is customizing fragment shapes where actually needed.
 
-## 5. Schema cho ví dụ hồ sơ
+## 5. Schema for the Profile Example
 
 ```sql
 CREATE TABLE customer_profile (
@@ -185,11 +185,11 @@ VALUES
     (201, 2, 'Nguyễn An', 'an@example.test', TRUE);
 ```
 
-Mỗi truy vấn của ví dụ giữ điều kiện tenant riêng. Nhóm tìm kiếm tùy chọn không được thay thế điều kiện phạm vi đó.
+Every query in the example keeps a separate tenant condition. Optional search groups must not replace that scope condition.
 
-Các cột `display_name` và `enabled` có default để minh họa việc bỏ cột trong INSERT. Cột email cho phép NULL, giúp phân biệt “không cập nhật email” với “cập nhật email thành NULL” ở phần PATCH.
+`display_name` and `enabled` have defaults to illustrate omitting columns in `INSERT`. The `email` column allows NULL, helping distinguish "do not update email" from "update email to NULL" in the PATCH section.
 
-## 6. Các đối tượng Java
+## 6. Java Objects
 
 ### 6.1. ProfileFilter
 
@@ -227,15 +227,15 @@ public class ProfileFilter {
 }
 ```
 
-Quy tắc tìm kiếm của ví dụ:
+Search rules for the example:
 
 ```text
-đúng tenant
-    AND (tên khớp tiền tố OR email khớp), nếu có dữ liệu cho nhóm
-    AND enabled khớp, nếu có bộ lọc trạng thái
+matching tenant
+    AND (name matches prefix OR email matches), if group has data
+    AND enabled matches, if status filter is present
 ```
 
-Nếu không có tên lẫn email, toàn bộ nhóm ngoặc được bỏ. `Boolean enabled` được kiểm tra với NULL để vẫn áp dụng bộ lọc khi người gọi truyền `false`.
+If neither name nor email is provided, the entire parenthesized group is omitted. `Boolean enabled` is checked against NULL so the filter still applies when the caller passes `false`.
 
 ### 6.2. ProfileView
 
@@ -327,17 +327,17 @@ public class ProfilePatch {
 }
 ```
 
-`emailSpecified` là một lựa chọn thiết kế của DTO, không phải cơ chế tự có của MyBatis:
+`emailSpecified` is a DTO design choice, not a built-in MyBatis mechanism:
 
-- `false`: không sửa email.
-- `true` và email khác NULL: gán email mới.
-- `true` và email NULL: đặt email thành SQL NULL.
+- `false`: do not modify email.
+- `true` and email non-NULL: assign new email.
+- `true` and email NULL: set email to SQL NULL.
 
-Nếu chỉ dùng `email != null`, mapper không thể biểu đạt thao tác xóa email về NULL bằng cùng quy tắc đó.
+If you only use `email != null`, the mapper cannot express clearing email to NULL with the same rule.
 
-## 7. Nhóm OR động với prefix và suffix
+## 7. Dynamic OR Group with Prefix and Suffix
 
-Interface mapper:
+Mapper interface:
 
 ```java
 package example.profiles;
@@ -369,7 +369,7 @@ public interface ProfileMapper {
 }
 ```
 
-Mapping kết quả và truy vấn tìm kiếm:
+Result mapping and search query:
 
 ```xml
 <resultMap id="profileViewMap"
@@ -404,37 +404,37 @@ Mapping kết quả và truy vấn tìm kiếm:
 </select>
 ```
 
-Các khai báo XML của bài đặt trong:
+The lesson's XML declarations are placed inside:
 
 ```xml
 <mapper namespace="example.profiles.ProfileMapper">
-    <!-- ResultMap và các statement đặt tại đây. -->
+    <!-- ResultMap and statements go here. -->
 </mapper>
 ```
 
-Ví dụ yêu cầu `filter` không NULL. Chuỗi tìm kiếm được chuẩn hóa theo quy tắc dịch vụ trước khi gọi mapper; kiểm tra `!= ''` không tự loại mọi chuỗi chỉ gồm khoảng trắng.
+The example requires `filter` to be non-NULL. Search strings are normalized by service rules before calling the mapper; checking `!= ''` does not automatically exclude whitespace-only strings.
 
-### SQL tạo ra theo số điều kiện của nhóm
+### Generated SQL by Number of Group Conditions
 
-| Tên | Email | Đoạn từ trim |
+| Name | Email | Fragment from trim |
 |---|---|---|
-| Không có | Không có | Không có nội dung |
-| Có | Không có | `AND (display_name LIKE CONCAT(?, '%'))` |
-| Không có | Có | `AND (email = ?)` |
-| Có | Có | `AND (display_name LIKE CONCAT(?, '%') OR email = ?)` |
+| Absent | Absent | No content |
+| Present | Absent | `AND (display_name LIKE CONCAT(?, '%'))` |
+| Absent | Present | `AND (email = ?)` |
+| Present | Present | `AND (display_name LIKE CONCAT(?, '%') OR email = ?)` |
 
-Dù nhóm OR không có nội dung, câu SQL vẫn có điều kiện tenant. Nếu có trạng thái, bộ lọc trạng thái tiếp tục được nối bằng AND.
+Even when the OR group has no content, the SQL statement still keeps the tenant condition. If a status filter is present, it continues to be appended with AND.
 
-## 8. Dấu ngoặc quyết định ý nghĩa của nhóm
+## 8. Parentheses Determine Group Semantics
 
-Với cả tên và email, ý định là:
+With both name and email, the intent is:
 
 ```sql
 WHERE tenant_id = ?
   AND (display_name LIKE CONCAT(?, '%') OR email = ?)
 ```
 
-Nếu bỏ cặp ngoặc rồi ghép thành:
+If you drop the parentheses and assemble:
 
 ```sql
 WHERE tenant_id = ?
@@ -442,21 +442,21 @@ WHERE tenant_id = ?
    OR email = ?
 ```
 
-ưu tiên toán tử SQL có thể làm nhánh email không còn chịu cùng điều kiện tenant theo ý định ban đầu.
+SQL operator precedence can allow the email branch to escape the tenant condition that applied originally.
 
-Trim giúp tạo ngoặc chỉ khi có nội dung, nhưng chính người viết mapper phải quyết định AND, OR và cấu trúc nhóm đúng. Nó không thể suy ra điều kiện nào là điều kiện bắt buộc của nghiệp vụ.
+`trim` helps create parentheses only when there is content, but the mapper author must still decide `AND`, `OR`, and proper grouping structure. It cannot infer which conditions are mandatory in the business domain.
 
-Không đặt một cặp ngoặc cố định bên ngoài rồi chỉ dùng trim cho các điều kiện nếu nhóm có thể rỗng:
+Do not place fixed outer parentheses and use `trim` only for inner conditions if the group can be empty:
 
 ```sql
 AND ()
 ```
 
-không phải một biểu thức hợp lệ. Đưa ngoặc vào `prefix` và `suffix` giúp chúng cùng phụ thuộc vào nội dung nhóm.
+is not a valid expression. Putting the parentheses in `prefix` and `suffix` ensures they appear together only when the group has content.
 
-## 9. SET động và dấu phẩy cuối
+## 9. Dynamic SET and Trailing Commas
 
-Statement cập nhật một hồ sơ:
+Statement to update a profile:
 
 ```xml
 <update id="patch">
@@ -477,9 +477,9 @@ Statement cập nhật một hồ sơ:
 </update>
 ```
 
-Mỗi phép gán tự kết thúc bằng dấu phẩy. Trim bỏ dấu phẩy ngoài cùng ở cuối nhóm rồi thêm SET.
+Each assignment ends with a comma. `trim` strips the outermost trailing comma at the end of the group and prepends `SET`.
 
-Ví dụ chỉ đổi tên:
+Example changing only the name:
 
 ```sql
 UPDATE customer_profile
@@ -487,7 +487,7 @@ SET display_name = ?
 WHERE tenant_id = ? AND profile_id = ?;
 ```
 
-Ví dụ đổi email và trạng thái:
+Example changing email and status:
 
 ```sql
 UPDATE customer_profile
@@ -495,26 +495,26 @@ SET email = ?, enabled = ?
 WHERE tenant_id = ? AND profile_id = ?;
 ```
 
-Dấu phẩy giữa hai phép gán được giữ; chỉ dấu phẩy dư ở ranh giới cuối bị xử lý.
+The comma between the two assignments is kept; only the trailing comma at the end boundary is stripped.
 
-Trong một UPDATE thông thường, có thể dùng `<set>` để biểu đạt cùng nhu cầu rõ ràng hơn. Ví dụ này dùng trim để thấy trực tiếp vai trò của `prefix` và `suffixOverrides`.
+In a typical `UPDATE`, you can use `<set>` to express the same need more clearly. This example uses `trim` to show the roles of `prefix` and `suffixOverrides` directly.
 
-### Không có phép gán là một trường hợp phải quyết định
+### No Assignments Is a Case That Must Be Decided
 
-Nếu mọi nhánh đều không tạo nội dung, trim không thêm SET. Câu lệnh có thể thành:
+If no branch produces content, `trim` does not add `SET`. The statement can become:
 
 ```sql
 UPDATE customer_profile
 WHERE tenant_id = ? AND profile_id = ?;
 ```
 
-Đây là SQL không hợp lệ. Trim không tự bỏ cả mapped statement hoặc biến lời gọi thành một thao tác không làm gì.
+This is invalid SQL. `trim` does not skip the whole mapped statement or turn the call into a no-op.
 
-Dịch vụ có thể từ chối một patch không có trường được chỉ định:
+The service can reject a patch with no specified fields:
 
 ```java
 if (patch == null) {
-    throw new IllegalArgumentException("Thiếu nội dung cập nhật");
+    throw new IllegalArgumentException("Missing update payload");
 }
 
 boolean hasAssignment = patch.getName() != null
@@ -522,15 +522,15 @@ boolean hasAssignment = patch.getName() != null
     || patch.getEnabled() != null;
 
 if (!hasAssignment) {
-    throw new IllegalArgumentException("Không có trường cần cập nhật");
+    throw new IllegalArgumentException("No fields to update");
 }
 ```
 
-ID, tenant, quy tắc tên và các dữ liệu khác cũng cần hợp lệ theo hợp đồng dịch vụ. Không dùng một phép gán giả như `profile_id = profile_id` chỉ để che trường hợp rỗng mà chưa quyết định ý nghĩa của yêu cầu.
+ID, tenant, name rules, and other data must also be valid per the service contract. Do not use a dummy assignment like `profile_id = profile_id` just to mask an empty case without deciding the meaning of the request.
 
-## 10. INSERT động phải giữ cột và giá trị tương ứng
+## 10. Dynamic INSERT Must Keep Columns and Values Aligned
 
-Có thể chỉ truyền những cột tùy chọn đã có dữ liệu để cơ sở dữ liệu áp dụng default cho cột bị bỏ:
+You can pass only optional columns that have data so the database applies defaults for omitted columns:
 
 ```xml
 <insert id="insertOptional">
@@ -565,41 +565,41 @@ Có thể chỉ truyền những cột tùy chọn đã có dữ liệu để c�
 </insert>
 ```
 
-Hai nhóm luôn có `profile_id`, `tenant_id`, nên không bị rỗng khi không có trường tùy chọn. ID ở ví dụ do ứng dụng cung cấp, không phải khóa MyBatis cần lấy lại sau insert.
+Both groups always contain `profile_id` and `tenant_id`, so neither becomes empty when optional fields are absent. The ID in the example is application-supplied, not a generated key that MyBatis needs to retrieve after insert.
 
-Nếu `name = null`, `email = null`, `enabled = null`, SQL tương đương:
+If `name = null`, `email = null`, and `enabled = null`, the equivalent SQL is:
 
 ```sql
 INSERT INTO customer_profile (profile_id, tenant_id)
 VALUES (?, ?);
 ```
 
-`display_name` và `enabled` được bảng điền theo default. Cột email nhận trạng thái phù hợp với schema khi bị bỏ.
+`display_name` and `enabled` are populated by table defaults. The `email` column receives the state dictated by the schema when omitted.
 
-Nếu `enabled = false`, điều kiện `enabled != null` vẫn đúng, nên SQL truyền giá trị FALSE. Dùng `test="enabled"` ở đây sẽ làm FALSE bị coi như không yêu cầu cột, khiến default TRUE có thể được áp dụng trái ý định.
+If `enabled = false`, `enabled != null` is still true, so the SQL passes `FALSE`. Using `test="enabled"` here would treat `FALSE` as not requesting the column, causing the default `TRUE` to be applied against intent.
 
-### Hai bất biến cần giữ
+### Two Invariants to Preserve
 
 ```text
-Số cột được tạo = số biểu thức giá trị được tạo
-Thứ tự cột      = thứ tự giá trị tương ứng
+Number of generated columns = number of generated value expressions
+Order of columns            = order of corresponding values
 ```
 
-Điều kiện ở hai nhóm phải đồng bộ. Nếu phần cột kiểm tra `email != null` còn phần giá trị kiểm tra thêm một điều kiện khác, có thể làm lệch số cột hoặc gán giá trị sai vị trí.
+Conditions in both groups must stay synchronized. If the column list checks `email != null` while the value list checks an additional condition, the column count can mismatch or values can bind to the wrong positions.
 
-Trim chỉ bỏ dấu phẩy cuối của từng nhóm. Nó không đối chiếu hai nhóm để phát hiện bất biến bị vi phạm.
+`trim` only removes the trailing comma of each group. It does not cross-check the two groups to catch broken invariants.
 
-### Bỏ cột khác với truyền NULL
+### Omitting a Column Differs from Passing NULL
 
-Một default không được mặc định áp dụng cho mọi lần truyền NULL. Trong schema ví dụ, truyền NULL tường minh vào `display_name` hoặc `enabled` còn có thể vi phạm NOT NULL.
+A default is not applied automatically to every explicit NULL. In the example schema, passing an explicit NULL into `display_name` or `enabled` can also violate `NOT NULL`.
 
-Nếu nghiệp vụ cần phân biệt bỏ qua với NULL tường minh ở INSERT, cần mô hình biểu diễn tương ứng; chỉ một thuộc tính nullable chưa chắc đủ giữ mọi trạng thái đầu vào.
+If business logic needs to distinguish omitting a value from an explicit NULL in `INSERT`, a suitable representation model is needed; a single nullable property is not always enough to preserve all input states.
 
-## 11. Chỉ thêm tiền tố/hậu tố khi có nội dung, nhưng không hiểu nội dung đó
+## 11. Adds Prefix/Suffix Only When Content Exists, Without Understanding That Content
 
-Một trim có toàn `if` không khớp thường không phát ra prefix hoặc suffix. Tuy nhiên, nếu bên trong có văn bản SQL cố định, nó có thể vẫn được xem là có nội dung.
+A `trim` whose `if` conditions all fail normally emits neither prefix nor suffix. However, if there is static SQL text inside, it may still be considered non-empty.
 
-Ví dụ:
+Example:
 
 ```xml
 <trim prefix="WHERE" prefixOverrides="AND ">
@@ -610,15 +610,15 @@ Ví dụ:
 </trim>
 ```
 
-Đoạn comment SQL là văn bản trong câu lệnh. Khi không có tên, trim có thể vẫn thêm WHERE cho phần comment đó, nhưng chưa có biểu thức điều kiện hợp lệ.
+The SQL comment is text inside the statement. When `name` is absent, `trim` may still prepend `WHERE` to that comment, yet there is no valid conditional expression.
 
-Comment SQL cũng có thể đứng trước AND và làm mẫu ở đầu không còn khớp vị trí dự kiến. Comment XML `<!-- ... -->` có vai trò khác vì nó không phải cùng một đoạn SQL được gửi đi như `/* ... */`.
+An SQL comment can also stand before `AND`, preventing the leading pattern from matching the expected position. XML comments `<!-- ... -->` behave differently because they are not SQL fragments sent to the database like `/* ... */`.
 
-Một nội dung không rỗng theo xử lý chuỗi không nhất thiết là một mệnh đề SQL hợp lệ. Cần nhìn SQL cuối cùng thay vì chỉ xem các thẻ XML có được đóng đúng hay không.
+Content being non-empty as a string does not guarantee it is a valid SQL clause. Inspect the final SQL rather than just checking whether XML tags are closed properly.
 
-## 12. Trim có thể lồng nhau, mỗi nhóm có trách nhiệm riêng
+## 12. trim Can Be Nested, with Each Group Having Its Own Role
 
-Có thể viết cấu trúc tổng quát:
+You can write a general structure:
 
 ```xml
 <where>
@@ -635,39 +635,39 @@ Có thể viết cấu trúc tổng quát:
 </where>
 ```
 
-Ở đây:
+Here:
 
-- Nhóm trong xử lý các lựa chọn OR và cặp ngoặc.
-- Nhóm ngoài xử lý mệnh đề WHERE.
-- Điều kiện tenant có mặt độc lập với nhóm tùy chọn.
+- The inner group handles the OR choices and parentheses.
+- The outer group handles the WHERE clause.
+- The tenant condition is present independently of the optional group.
 
-Không tạo nhiều lớp chỉ để xử lý cùng một dấu phẩy hoặc AND mà không rõ lớp nào chịu trách nhiệm. Khi lồng nhóm, nên mô tả được SQL tạo ra cho tình huống nhóm trong rỗng nhưng nhóm ngoài vẫn có dữ liệu.
+Do not create multiple layers just to handle the same comma or `AND` when it is unclear which layer is responsible. When nesting groups, you should be able to describe the generated SQL when the inner group is empty while the outer group still has data.
 
-Nếu các điều kiện bên trong chỉ được phép chọn một theo ưu tiên, có thể dùng choose bên trong trim. Khi đó choose quyết định nội dung nào được chọn, còn trim xử lý ranh giới của nội dung đã được tạo. Hai cơ chế vẫn không tự sửa ý nghĩa của nhau.
+If inner conditions may only pick one in priority order, you can use `choose` inside `trim`. Then `choose` picks which content appears, while `trim` handles the boundaries of the generated content. Neither mechanism fixes semantic errors in the other.
 
-## 13. Binding tham số vẫn là trách nhiệm riêng
+## 13. Parameter Binding Remains a Separate Responsibility
 
-Các giá trị người gọi cung cấp được truyền bằng:
+Caller-supplied values are passed using:
 
 ```xml
 #{filter.email}
 ```
 
-hoặc:
+or:
 
 ```xml
 #{patch.email,jdbcType=VARCHAR}
 ```
 
-Trim không thực hiện việc escape dữ liệu thay cho binding. Nó cũng không biến dữ liệu đầu vào thành một tên cột hợp lệ.
+`trim` does not escape data in place of binding. Nor does it turn input data into a valid column name.
 
-`prefix`, `suffix` và các chuỗi override trong ví dụ là phần cấu hình cố định do mapper kiểm soát. Không cần lấy một chuỗi cú pháp tùy ý từ người gọi rồi chèn trực tiếp vào SQL để đạt được nhóm điều kiện động.
+`prefix`, `suffix`, and override strings in the examples are fixed configuration controlled by the mapper. There is no need to take arbitrary syntax strings from the caller and inject them directly into SQL to achieve dynamic condition groups.
 
-Trong truy vấn LIKE của ví dụ, ký hiệu `%` và `_` vẫn có ý nghĩa ký tự đại diện nếu xuất hiện trong tham số. Binding ngăn dữ liệu trở thành cú pháp ngoài vị trí giá trị, nhưng không tự thay đổi ngữ nghĩa mẫu LIKE. Nếu yêu cầu tìm tiền tố nguyên nghĩa, dịch vụ và SQL cần có chính sách escape phù hợp.
+In the `LIKE` query of the example, `%` and `_` still act as wildcards if present in parameters. Binding prevents data from becoming syntax outside value positions, but it does not alter `LIKE` pattern semantics. If literal prefix matching is required, the service and SQL need an appropriate escape policy.
 
-## 14. Gọi cập nhật email thành NULL
+## 14. Calling Patch to Set Email to NULL
 
-Đoạn mã sau giả định đã có `SqlSessionFactory sqlSessionFactory`, mapper được đăng ký và dữ liệu mẫu của tenant 1:
+The snippet below assumes `SqlSessionFactory sqlSessionFactory` is available, the mapper is registered, and sample data for tenant 1 exists:
 
 ```java
 ProfilePatch patch = new ProfilePatch();
@@ -681,63 +681,63 @@ try (org.apache.ibatis.session.SqlSession session =
     int affectedRows = mapper.patch(1L, 101L, patch);
 
     if (affectedRows != 1) {
-        throw new IllegalStateException("Không cập nhật đúng một hồ sơ");
+        throw new IllegalStateException("Did not update exactly one profile");
     }
     session.commit();
 }
 ```
 
-SQL có hai phép gán: email được đặt NULL với kiểu JDBC phù hợp, enabled được đặt FALSE. Trim bỏ dấu phẩy cuối để câu SET hợp lệ.
+The SQL has two assignments: email is set to NULL with the appropriate JDBC type, and enabled is set to FALSE. `trim` strips the trailing comma so the SET clause is valid.
 
-Giá trị trả về là số hàng bị tác động, không phải một đối tượng đã được đọc lại. Nếu tầng gọi cần trạng thái đầy đủ sau cập nhật, cần một cơ chế trả kết quả hoặc truy vấn phù hợp với giao dịch của hệ thống.
+The return value is the affected row count, not a re-read object. If the calling layer needs the complete post-update state, an appropriate return mechanism or query consistent with the system's transaction is needed.
 
-Khi tích hợp Spring Boot qua MyBatis-Spring, ranh giới giao dịch thường do dịch vụ Spring quản lý. Ví dụ SqlSession thủ công ở đây nhằm minh họa luồng MyBatis trực tiếp; không tự mở thêm session riêng trong một luồng cần tham gia giao dịch Spring hiện có.
+When integrating Spring Boot via MyBatis-Spring, transaction boundaries are normally managed by Spring services. The manual `SqlSession` example here illustrates direct MyBatis flow; do not open a separate session manually inside a flow that needs to participate in an existing Spring transaction.
 
-## 15. Những trường hợp cần đối chiếu SQL tạo ra
+## 15. Cases to Cross-Check Against Generated SQL
 
-| Tình huống | Điều cần nhìn ở SQL cuối |
+| Situation | What to Look for in Final SQL |
 |---|---|
-| Nhóm điều kiện hoàn toàn rỗng | Không có tiền tố hoặc cặp ngoặc rỗng của nhóm |
-| Chỉ điều kiện đầu có dữ liệu | Không có AND/OR dư ở đầu |
-| Chỉ điều kiện cuối có dữ liệu | Override vẫn áp dụng cho đoạn thực sự đứng đầu |
-| Có hai điều kiện OR | Giữ đúng OR giữa hai điều kiện và đủ ngoặc |
-| Một phép gán UPDATE | Có SET, không có dấu phẩy trước WHERE |
-| Nhiều phép gán UPDATE | Giữ dấu phẩy giữa các phép gán |
-| Patch rỗng | Dịch vụ xử lý theo hợp đồng trước khi gọi mapper |
-| INSERT chỉ có cột bắt buộc | Hai danh sách vẫn không rỗng và tương ứng |
-| Giá trị Boolean FALSE | Không bị bỏ chỉ vì điều kiện test nhầm với truthy |
-| Nội dung có comment SQL đầu nhóm | Mẫu override và ý nghĩa mệnh đề còn đúng hay không |
+| Completely empty condition group | No prefix or empty parentheses for the group |
+| Only first condition has data | No leftover leading AND/OR |
+| Only last condition has data | Override still applies to the fragment that ends up first |
+| Two OR conditions present | `OR` kept between them and parentheses intact |
+| Single UPDATE assignment | Has `SET`, no comma before `WHERE` |
+| Multiple UPDATE assignments | Commas preserved between assignments |
+| Empty patch | Service handles per contract before calling mapper |
+| INSERT with mandatory columns only | Both lists remain non-empty and aligned |
+| Boolean FALSE value | Not skipped by a truthy test mistake |
+| Body has SQL comment at group start | Override pattern and clause semantics remain valid |
 
-Ngoài hình thức SQL, cần kiểm tra thứ tự giá trị bind. INSERT có đủ số dấu hỏi nhưng cột email nhận giá trị dành cho tên vẫn là sai dữ liệu.
+Beyond SQL shape, check the order of bound values. An `INSERT` with the right number of question marks where the `email` column receives the `name` value is still corrupted data.
 
-## 16. Lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 |---|---|
-| WHERE vẫn có AND thừa | Override không khớp phần đầu thực tế hoặc có comment đứng trước |
-| Tên cột bị mất ký tự đầu | Mẫu override quá rộng, không thể hiện ranh giới từ |
-| AND/OR giữa nhóm sai | Trim không xử lý toàn bộ cú pháp ở bên trong |
-| Có dấu phẩy trước WHERE | `suffixOverrides` sai hoặc dấu phẩy không ở ranh giới nhóm mong muốn |
-| UPDATE rỗng bị lỗi SQL | Không có phép gán nhưng mapper vẫn được gọi |
-| INSERT báo lệch số cột và giá trị | Điều kiện hoặc thứ tự ở hai trim không đồng bộ |
-| Giá trị FALSE lại thành default TRUE | Dùng test trực tiếp Boolean thay vì kiểm tra khác NULL |
-| Không thể xóa email về NULL | Chỉ dùng email khác NULL để xác định ý định cập nhật |
-| OR làm phạm vi tenant sai | Thiếu nhóm ngoặc hoặc điều kiện chung bị đặt nhầm vị trí |
-| Prefix xuất hiện dù tưởng không có điều kiện | Có văn bản cố định bên trong khiến nhóm không rỗng |
+| `WHERE` still has extra `AND` | Override does not match actual start or a comment precedes it |
+| Column name loses leading characters | Override pattern is too broad without a word boundary |
+| Broken `AND`/`OR` in middle of group | `trim` does not repair inner syntax |
+| Comma before `WHERE` | Wrong `suffixOverrides` or comma not at expected group boundary |
+| Empty `UPDATE` causes SQL error | No assignments yet mapper was still called |
+| `INSERT` fails with column/value count mismatch | Conditions or ordering across the two `trim` blocks out of sync |
+| `FALSE` becomes default `TRUE` | Direct Boolean truthiness test instead of non-NULL check |
+| Cannot clear email to `NULL` | Only checking non-NULL email to determine update intent |
+| `OR` breaks tenant scope | Missing parentheses or common condition placed wrong |
+| Prefix appears despite thinking no condition matched | Static text inside makes group non-empty |
 
-Không sửa mọi lỗi bằng cách thêm mẫu vào override. Nếu điều kiện hoặc dấu nối ở giữa bị sai, cần sửa chính cấu trúc mapper thay vì yêu cầu trim làm bộ sửa SQL tổng quát.
+Do not fix every error by adding patterns to overrides. If middle conditions or connectors are wrong, fix the mapper structure itself rather than asking `trim` to act as a general SQL fixer.
 
-## 17. Bài tập thực hành
+## 17. Practice Exercises
 
-Với schema và mapper của bài:
+Using the lesson's schema and mapper:
 
-1. Tạo ba bộ lọc: chỉ tên, chỉ email và cả hai; đối chiếu ngoặc cùng vị trí OR trong SQL.
-2. Không nhập tên/email nhưng truyền enabled bằng FALSE; xác định nhóm nào bị bỏ và bộ lọc nào vẫn được áp dụng.
-3. Cập nhật một trường rồi nhiều trường; giải thích dấu phẩy nào bị loại và dấu phẩy nào được giữ.
-4. Biểu diễn hai yêu cầu khác nhau: không sửa email và xóa email về NULL.
-5. Phân tích patch rỗng và chọn cách dịch vụ xử lý trước mapper.
-6. Insert chỉ có ID, tenant rồi insert thêm enabled FALSE; đối chiếu cột, placeholder và giá trị mặc định.
-7. Trong một lượt thực hành riêng, làm lệch điều kiện giữa danh sách cột và giá trị để xác định bất biến cần giữ khi sửa mapper.
-8. Phân tích ảnh hưởng của một comment SQL đứng trước AND, cùng sự khác nhau giữa mẫu OR và mẫu OR có dấu cách ranh giới.
+1. Build three filters: name only, email only, and both; compare parentheses and `OR` placement in the SQL.
+2. Omit name/email while passing `enabled` as `FALSE`; determine which group is skipped and which filter still applies.
+3. Update one field and then multiple fields; explain which comma is stripped and which comma is kept.
+4. Express two distinct requests: leave email untouched and clear email to `NULL`.
+5. Analyze an empty patch and choose how the service handles it before calling the mapper.
+6. Insert with only ID and tenant, then insert adding `enabled` `FALSE`; compare columns, placeholders, and defaults.
+7. In a separate practice run, desynchronize conditions between the column list and value list to identify the invariant that must hold when editing the mapper.
+8. Analyze the impact of an SQL comment preceding `AND`, as well as the difference between an `OR` pattern and an `OR ` pattern with a boundary space.
 
-Một cấu hình trim rõ ràng cần xác định nội dung nào là động, ký tự nào có thể thừa ở hai ranh giới và phần bao quanh chỉ được thêm khi nào. Việc chọn điều kiện, giữ cột–giá trị tương ứng và giới hạn phạm vi dữ liệu vẫn phải được biểu đạt rõ trong SQL cùng hợp đồng Java của mapper.
+A clear `trim` configuration defines what content is dynamic, what characters may be redundant at both boundaries, and when the wrapper should be added. Choosing conditions, keeping columns and values aligned, and scoping data must still be expressed clearly in the SQL and the mapper's Java contract.

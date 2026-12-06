@@ -1,24 +1,24 @@
-# Phân biệt bảo vệ biên ứng dụng và ràng buộc dữ liệu thực tế trong JPA
+# Distinguishing Application Boundary Protection from Actual Data Constraints in JPA
 
-Trong một ứng dụng sử dụng **Jakarta Persistence (JPA)**, bảo mật dữ liệu không chỉ là đặt `@Valid` trên request DTO, thêm `@NotNull` vào entity hay kiểm tra người dùng đã đăng nhập trước khi gọi `EntityManager.persist()`.
+In an application using **Jakarta Persistence (JPA)**, data security is not just putting `@Valid` on a request DTO, adding `@NotNull` to an entity, or checking that the user is logged in before calling `EntityManager.persist()`.
 
-Một request có thể **được xác thực hợp lệ** nhưng vẫn tham chiếu tới đơn hàng của người khác. Một entity có thể **vượt qua Bean Validation** nhưng vẫn vi phạm khóa ngoại. Một transaction có thể **kiểm tra dữ liệu đúng ở thời điểm đọc**, nhưng sai ở thời điểm ghi vì một transaction khác vừa cập nhật cùng resource. Ngược lại, database có thể **cho phép INSERT** vì tất cả các constraints đều hợp lệ, trong khi người thực hiện hoàn toàn không có quyền tạo dữ liệu đó.
+A request may be **validly authenticated** yet still reference someone else's order. An entity may **pass Bean Validation** yet violate a foreign key. A transaction may **validate data correctly at read time**, yet be wrong at write time because another transaction concurrently updated the same resource. Conversely, the database may **allow an INSERT** because every constraint holds, while the actor had no permission whatsoever to create that record.
 
-Vì vậy cần phân biệt rõ:
+Therefore, we must clearly distinguish:
 
-- **Bảo vệ biên ứng dụng** (*application boundary protection*): xác thực danh tính, phân quyền, giới hạn input, xác định tenant từ nguồn tin cậy, kiểm soát fields được chỉnh sửa, chống injection, quản lý response và xử lý lỗi. Nó trả lời: **Ai được phép yêu cầu điều gì, trên đối tượng nào, thông qua luồng nào?**
-- **Quy tắc domain và kiểm tra object graph**: giữ trạng thái đối tượng hợp lệ khi các thao tác nghiệp vụ diễn ra, ví dụ không submit một đơn rỗng hoặc không gắn một sản phẩm của tenant khác. Nó trả lời: **Trạng thái và chuyển trạng thái nào được nghiệp vụ chấp nhận?**
-- **Ràng buộc dữ liệu thực tế** (*database-enforced constraints*): những quy tắc được DBMS thực thi ở thời điểm SQL/commit, như `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, `CHECK`; khi được thiết kế đúng có thể có thêm **Row-Level Security (RLS)**, database grants và transaction isolation/locking. Nó trả lời: **Có thể ngăn một trạng thái dữ liệu không hợp lệ hoặc truy cập trái phép ngay tại nơi lưu trữ không?**
+- **Application boundary protection**: identity authentication, authorization, input limits, resolving the tenant from a trusted source, controlling editable fields, preventing injection, managing responses, and handling errors. It answers: **Who is allowed to request what, on which object, through which flow?**
+- **Domain rules and object-graph checks**: keeping object state valid during business operations, such as disallowing submitting an empty order or attaching another tenant's product. It answers: **Which states and state transitions are accepted by business logic?**
+- **Actual database-enforced constraints**: rules enforced by the DBMS at SQL/commit time, such as `PRIMARY KEY`, `FOREIGN KEY`, `UNIQUE`, `NOT NULL`, and `CHECK`; when properly designed, this can include **Row-Level Security (RLS)**, database grants, and transaction isolation/locking. It answers: **Can invalid data states or unauthorized access be blocked right at storage?**
 
-> **Nguyên tắc:** Không đặt toàn bộ niềm tin ở một lớp. **Biên ứng dụng** bảo vệ hành vi và danh tính, **domain** bảo vệ ý nghĩa nghiệp vụ, **database** bảo vệ các bất biến có thể cưỡng chế ở mức lưu trữ. Các lớp chồng lên nhau nhưng không thay thế nhau.
+> **Principle:** Do not place all trust in a single layer. The **application boundary** protects actions and identity, the **domain** protects business meaning, and the **database** protects invariants enforceable at the storage level. Layers overlap, yet never replace one another.
 
-Bài học thuộc chương **Bảo mật dữ liệu** trong module **Data Persistence Relational Access ORM JPA**. Ta sẽ xây dựng ví dụ hệ thống nhiều tenant, phân biệt xác thực và ủy quyền với data validation, sử dụng JPA an toàn, chống thao túng ID/field, bảo vệ quan hệ cross-tenant, chống race condition, viết database constraints và Row-Level Security, áp dụng least privilege, xử lý bulk DML, kiểm thử nhiều đường ghi và thiết kế một chiến lược phòng thủ nhiều lớp.
+This lesson belongs to the **Data Security** chapter in the **Data Persistence Relational Access ORM JPA** module. We will build a multi-tenant system example, distinguish authentication and authorization from data validation, use JPA safely, prevent ID/field manipulation, protect cross-tenant relationships, prevent race conditions, write database constraints and Row-Level Security, apply least privilege, handle bulk DML, test multiple write paths, and design a defense-in-depth strategy.
 
 ---
 
-## 1. Ba câu hỏi trước mọi thao tác dữ liệu
+## 1. Three questions before every data operation
 
-Giả sử API nhận:
+Suppose the API receives:
 
 ```http
 POST /api/orders/9001/submit
@@ -28,23 +28,23 @@ Content-Type: application/json
 {}
 ```
 
-Ta cần trả lời ba câu hỏi **khác nhau**.
+We must answer three **distinct** questions.
 
-| Câu hỏi | Ví dụ | Lớp phụ trách chính |
+| Question | Example | Primary responsible layer |
 | --- | --- | --- |
-| **Ai đang thực hiện?** | Token thuộc người dùng nào, ở tenant nào? | Authentication ở application boundary |
-| **Có quyền thao tác không?** | Người dùng này được submit Order#9001? | Authorization ở service/resource boundary |
-| **Dữ liệu sau thao tác có hợp lệ không?** | Order có lines, FK đúng, không trùng reference? | Domain + JPA mapping + DB constraints |
+| **Who is acting?** | Which user and tenant does the token belong to? | Authentication at application boundary |
+| **Are they authorized?** | May this user submit Order#9001? | Authorization at service/resource boundary |
+| **Is the resulting data valid?** | Does the Order have lines, valid FK, no duplicate reference? | Domain + JPA mapping + DB constraints |
 
-Một token hợp lệ **không chứng minh** người dùng có quyền trên mọi Order ID.
+A valid token **does not prove** the user has permission over every Order ID.
 
-Một câu `SELECT` trả được Order#9001 **không chứng minh** người dùng có quyền submit.
+A `SELECT` returning Order#9001 **does not prove** the user has permission to submit it.
 
-Một `UPDATE` thành công ở database **không chứng minh** thao tác được phép theo chính sách tổ chức.
+A successful database `UPDATE` **does not prove** the operation was permitted by organizational policy.
 
-### 1.1. Tính đúng đắn và tính bảo mật giao nhau nhưng không đồng nhất
+### 1.1. Correctness and security intersect, but are not identical
 
-Một record:
+A record:
 
 ```text
 Order#9001
@@ -53,31 +53,31 @@ Order#9001
   status = SUBMITTED
 ```
 
-có thể hoàn toàn hợp lệ về FK và `CHECK`. Nhưng nếu caller của `tenant-A` truy cập nó, đó vẫn là lỗi **phân quyền đối tượng**.
+may be completely valid regarding FKs and `CHECK`s. Yet if a caller from `tenant-A` accesses it, that is still an **object-level authorization** bug.
 
-Ngược lại, caller của tenant-B có thể được phép tạo Order nhưng yêu cầu trùng `reference`; đây là lỗi **data integrity**, không nhất thiết là vi phạm authorization.
+Conversely, a `tenant-B` caller may be authorized to create an Order yet request a duplicate `reference`; that is a **data integrity** error, not necessarily an authorization violation.
 
-### 1.2. Confidentiality, integrity và availability
+### 1.2. Confidentiality, integrity, and availability
 
-- **Confidentiality**: không đọc được đơn hàng, PII hoặc dữ liệu tenant khác.
-- **Integrity**: không tạo được dữ liệu mâu thuẫn, tham chiếu sai hoặc sửa trái phép.
-- **Availability**: không bị cạn pool/DB vì query không giới hạn, lock kéo dài hoặc input quá lớn.
+- **Confidentiality**: inability to read another tenant's orders, PII, or data.
+- **Integrity**: inability to create contradictory data, invalid references, or unauthorized edits.
+- **Availability**: preventing pool/DB exhaustion from unbounded queries, long locks, or oversized inputs.
 
-Ràng buộc database thường đặc biệt mạnh ở **integrity**; authorization và query scoping đặc biệt quan trọng với **confidentiality**; phân trang, giới hạn payload, timeout và quotas giúp bảo vệ **availability**.
+Database constraints are especially strong for **integrity**; authorization and query scoping are critical for **confidentiality**; pagination, payload limits, timeouts, and quotas protect **availability**.
 
-### 1.3. Một permission không phải một database constraint đơn giản
+### 1.3. A permission is not a simple database constraint
 
-Quy tắc “chỉ người quản lý có thể duyệt đơn trên 10 triệu đồng” phụ thuộc:
+The rule “only a manager may approve orders over 10 million VND” depends on:
 
-- Danh tính và vai trò người thực hiện.
-- Quan hệ tổ chức và delegation.
-- Trạng thái hiện tại của Order.
-- Hạn mức và workflow của tổ chức.
-- Thời điểm/quy trình phê duyệt.
+- The actor's identity and role.
+- Organizational hierarchy and delegation.
+- Current state of the Order.
+- Organizational limits and workflows.
+- Approval timing/process.
 
-`NOT NULL`, `FOREIGN KEY` hay một `CHECK` đơn giản trên Order không thể tự biết toàn bộ bối cảnh đó. Biên ứng dụng và domain service vẫn phải thực thi chính sách.
+`NOT NULL`, `FOREIGN KEY`, or a simple `CHECK` on Order cannot know that entire context automatically. The application boundary and domain service must still enforce the policy.
 
-## 2. Sơ đồ phòng thủ nhiều lớp
+## 2. Multi-layered defense diagram
 
 ```text
         Untrusted HTTP / message / import
@@ -117,31 +117,31 @@ Quy tắc “chỉ người quản lý có thể duyệt đơn trên 10 triệu 
          Durable consistent state
 ```
 
-**Mỗi lớp thấy một phần sự thật khác nhau.** Một DTO validator biết input nhưng thường không biết trạng thái DB. Database biết rows và constraints nhưng có thể không biết caller đang thực hiện quy trình phê duyệt nào. Application service là nơi phối hợp các thông tin đó.
+**Each layer sees a different slice of truth.** A DTO validator knows the input, but usually not the DB state. The database knows rows and constraints, but may not know which approval workflow the caller is executing. The application service coordinates those pieces of information.
 
-## 3. Một bảng đối chiếu trách nhiệm
+## 3. A responsibility comparison table
 
-| Ràng buộc hoặc nguy cơ | Biên ứng dụng | Domain/JPA | Database |
+| Constraint or threat | Application boundary | Domain/JPA | Database |
 | --- | --- | --- | --- |
-| Token không hợp lệ | **Chặn** | Không phải nhiệm vụ chính | Không tự biết JWT |
-| User không có quyền với Order ID | **Kiểm tra** | Query scoping, domain rules | RLS/grants có thể bổ sung |
-| JSON thiếu `customerId` | DTO validation | Constructor/domain checks | FK/NOT NULL bảo vệ cuối |
-| `quantity < 1` | DTO validation | Domain/Bean Validation | **CHECK(quantity >= 1)** |
-| Customer ID không tồn tại | Có thể báo 404 | Resolve/reference check | **FOREIGN KEY** |
-| Order tenant-A trỏ Customer tenant-B | Tenant checks | Association invariant | Composite FK nếu thiết kế |
-| Mã đơn trùng trong tenant | Có thể báo sớm | Domain/repository check | **UNIQUE(tenant_id, reference)** |
-| Hai requests đồng thời dùng cùng mã đơn | Không đủ nếu check-before-insert | Transaction policy | **UNIQUE** quyết định cuối |
-| Client tự gửi `status=APPROVED` | DTO allowlist | Transition method | CHECK chỉ giới hạn enum values |
-| SQL/JPQL injection | Parameter binding, allowlist | Repository query design | DB permissions giảm hậu quả |
-| Query đọc quá nhiều bản ghi | Page-size limit | Projection/pagination | Statement timeout/quota/indexes |
-| Bulk update bỏ qua entity callbacks | Giới hạn đường gọi | Service/transaction design | Constraints/RLS vẫn có tác dụng |
-| Sửa giá trị nhạy cảm trong log | Logging/redaction policy | DTO/report design | Encryption/auditing tùy yêu cầu |
+| Invalid token | **Blocks** | Not primary duty | Unaware of JWT |
+| User lacks permission on Order ID | **Checks** | Query scoping, domain rules | RLS/grants can supplement |
+| JSON missing `customerId` | DTO validation | Constructor/domain checks | FK/NOT NULL final guard |
+| `quantity < 1` | DTO validation | Domain/Bean Validation | **`CHECK(quantity >= 1)`** |
+| Customer ID does not exist | Can report 404 | Resolve/reference check | **FOREIGN KEY** |
+| Tenant-A Order points to tenant-B Customer | Tenant checks | Association invariant | Composite FK if designed |
+| Duplicate order code in tenant | Can report early | Domain/repository check | **`UNIQUE(tenant_id, reference)`** |
+| Concurrent requests use same order code | Insufficient if check-before-insert | Transaction policy | **UNIQUE** makes final decision |
+| Client sends `status=APPROVED` | DTO allowlist | Transition method | CHECK only limits enum values |
+| SQL/JPQL injection | Parameter binding, allowlist | Repository query design | DB permissions limit blast radius |
+| Query reads too many records | Page-size limit | Projection/pagination | Statement timeout/quota/indexes |
+| Bulk update skips entity callbacks | Restrict call paths | Service/transaction design | Constraints/RLS still apply |
+| Modifying sensitive values in logs | Logging/redaction policy | DTO/report design | Encryption/auditing as required |
 
-Nhìn vào bảng sẽ thấy: **một cơ chế có thể xuất hiện ở nhiều lớp nhưng vai trò không giống nhau**. Ví dụ kiểm tra mã đơn trùng trong service giúp trả thông báo dễ hiểu; unique constraint mới là cơ chế cuối cùng cưỡng chế tính duy nhất dưới concurrency.
+Looking at the table, **a mechanism can appear across multiple layers with different roles**. Checking for a duplicate order code in the service yields a friendly message; the unique constraint is the final enforcer of uniqueness under concurrency.
 
-## 4. Mô hình ví dụ: cửa hàng nhiều tenant
+## 4. Running example model: multi-tenant store
 
-Giả sử ứng dụng SaaS có hai khách hàng tổ chức:
+Suppose a SaaS application has two organizational customers:
 
 ```text
 tenant-A:
@@ -155,7 +155,7 @@ tenant-B:
   Order#9002
 ```
 
-Các thực thể chính:
+Main entities:
 
 ```text
 Tenant
@@ -169,30 +169,30 @@ Tenant
          customerId, status, version
 ```
 
-Các quy tắc:
+Rules:
 
-1. Caller của tenant-A không được đọc/sửa Order thuộc tenant-B.
-2. Mỗi Order thuộc đúng một tenant.
-3. Customer của Order phải cùng tenant.
-4. Mỗi tenant không được có hai Orders trùng `reference`.
-5. Chỉ actor có quyền `ORDER_SUBMIT` trên Order mới được submit.
-6. Order chỉ được chuyển `DRAFT -> SUBMITTED` nếu các điều kiện nghiệp vụ thỏa mãn.
-7. Không được bỏ qua phân quyền bằng cách gửi ID của entity khác.
-8. Các ràng buộc lưu trữ phải đứng vững trước concurrent requests và những writers không đi qua cùng HTTP controller.
+1. A `tenant-A` caller must not read/modify an Order belonging to `tenant-B`.
+2. Each Order belongs to exactly one tenant.
+3. An Order's Customer must belong to the same tenant.
+4. Each tenant must not have two Orders with duplicate `reference`.
+5. Only an actor with `ORDER_SUBMIT` permission on the Order may submit it.
+6. An Order transitions `DRAFT -> SUBMITTED` only when business conditions hold.
+7. Authorization must never be bypassed by sending another entity's ID.
+8. Storage constraints must hold under concurrent requests and writers that do not go through the same HTTP controller.
 
-### 4.1. Vì sao chọn mô hình nhiều tenant?
+### 4.1. Why pick a multi-tenant model?
 
-Tenant isolation làm rõ khác biệt giữa:
+Tenant isolation clarifies the difference between:
 
-- **Input hợp lệ:** `orderId=9002` là số dương.
-- **Object tồn tại:** Order#9002 có trong DB.
-- **Object được phép truy cập:** alice thuộc tenant-A **không được** thấy Order#9002 của tenant-B.
+- **Valid input:** `orderId=9002` is a positive integer.
+- **Existing object:** Order#9002 exists in the DB.
+- **Accessible object:** alice in `tenant-A` **must not** see `tenant-B`'s Order#9002.
 
-Ba điều kiện này không đồng nghĩa nhau.
+These three conditions are not synonymous.
 
-## 5. Authentication: danh tính phải đến từ nguồn đáng tin
+## 5. Authentication: identity must come from a trusted source
 
-Một sai lầm nguy hiểm là lấy tenant ID trực tiếp từ request body:
+A dangerous mistake is reading the tenant ID directly from the request body:
 
 ```json
 {
@@ -202,16 +202,16 @@ Một sai lầm nguy hiểm là lấy tenant ID trực tiếp từ request body:
 }
 ```
 
-rồi viết:
+and writing:
 
 ```java
 String tenantId = request.tenantId();
 order.setTenantId(tenantId);
 ```
 
-Nếu caller đang đăng nhập ở tenant-A nhưng sửa JSON thành tenant-B, ứng dụng có thể ghi dữ liệu sang tenant khác.
+If the caller is logged into `tenant-A` but edits the JSON to `tenant-B`, the application could write data into the wrong tenant.
 
-### 5.1. Cách đúng về nguyên tắc
+### 5.1. Right approach in principle
 
 ```text
 Verified identity / security principal
@@ -226,51 +226,51 @@ Verified identity / security principal
          scoped JPA query
 ```
 
-Ứng dụng có thể sử dụng authentication framework, session/JWT đã được xác thực chữ ký, tenant membership đã được kiểm chứng hoặc một trusted service identity tùy kiến trúc.
+Depending on architecture, the application can use an authentication framework, signed/verified session or JWT, verified tenant membership, or a trusted service identity.
 
-**Không tin một chuỗi tenantId do client gửi chỉ vì nó có vẻ đúng định dạng.**
+**Never trust a client-sent `tenantId` string just because it looks properly formatted.**
 
-### 5.2. Tenant claim cũng có điều kiện
+### 5.2. Tenant claims also have conditions
 
-Nếu một token có tenant claim nhưng membership/permissions có thể bị thu hồi, hệ thống cần chính sách về thời gian hiệu lực, token refresh, revocation hoặc server-side verification.
+If a token carries a tenant claim while memberships/permissions can be revoked, the system needs policies for token lifetime, refresh, revocation, or server-side verification.
 
-Một claim được ký hợp lệ không tự bảo đảm quyền chưa thay đổi kể từ lúc token được phát hành.
+A validly signed claim does not guarantee permissions haven't changed since token issuance.
 
 ### 5.3. Service-to-service authentication
 
-Message consumer, batch job và internal API cũng là các entrypoints. Không nên giả định “không qua HTTP” đồng nghĩa có toàn quyền.
+Message consumers, batch jobs, and internal APIs are also entrypoints. Never assume “not over HTTP” means full privileges.
 
-Mỗi entrypoint cần trusted identity, permissions/scope và dữ liệu nguồn thích hợp.
+Every entrypoint needs trusted identity, permissions/scope, and appropriate source data checks.
 
-## 6. Authorization: kiểm tra hành động trên đúng đối tượng
+## 6. Authorization: verifying the action on the exact object
 
-Một bộ lọc URL có thể xác nhận người dùng có role `USER` hoặc `ORDER_EDITOR`. Nhưng quyền thao tác thường phụ thuộc **đối tượng cụ thể**.
+A URL filter can confirm a user has role `USER` or `ORDER_EDITOR`. Yet operation permission often depends on the **specific object**.
 
 ### 6.1. IDOR/BOLA
 
-Một endpoint:
+An endpoint:
 
 ```http
 GET /api/orders/9001
 ```
 
-có thể bị đổi thành:
+can be changed to:
 
 ```http
 GET /api/orders/9002
 ```
 
-Nếu controller chỉ kiểm tra user đã đăng nhập rồi gọi:
+If the controller only checks that the user is logged in and then calls:
 
 ```java
 return em.find(PurchaseOrder.class, orderId);
 ```
 
-application có thể trả Order của tenant khác. Đây là dạng **Broken Object Level Authorization (BOLA)**, thường còn gọi là IDOR trong ngữ cảnh tham chiếu object trực tiếp.
+the application may return another tenant's Order. This is **Broken Object Level Authorization (BOLA)**, often referred to as IDOR in direct object reference contexts.
 
-### 6.2. Query có tenant predicate
+### 6.2. Tenant-predicated query
 
-Một query rõ ràng hơn:
+A clearer query:
 
 ```java
 public PurchaseOrder findVisibleOrder(
@@ -294,35 +294,35 @@ public PurchaseOrder findVisibleOrder(
 }
 ```
 
-`trustedTenantId` được lấy từ context đã xác thực, không từ request body tùy ý.
+`trustedTenantId` comes from the authenticated context, not an arbitrary request body.
 
-### 6.3. Query scoping không thay đầy đủ quyền nghiệp vụ
+### 6.3. Query scoping does not replace full business permissions
 
-Một người dùng thuộc tenant-A có thể xem Order tenant-A nhưng chưa chắc có quyền **submit** hoặc **delete** Order đó.
+A `tenant-A` user might be allowed to view a `tenant-A` Order without having permission to **submit** or **delete** it.
 
-Cần thêm policy:
+Add policy checks:
 
 ```java
 authorization.requireCanSubmit(actor, order);
 ```
 
-Chính sách có thể xét role, trạng thái, owner, hạn mức và ủy quyền.
+The policy can examine role, status, owner, limits, and delegation.
 
-### 6.4. Hành vi 404 và 403
+### 6.4. 404 vs. 403 behavior
 
-Một ứng dụng có thể trả 404 cho resource không tồn tại **hoặc không được tiết lộ sự tồn tại**, nhằm tránh lộ thông tin qua response. Trong trường hợp khác, 403 thể hiện rõ quyền bị từ chối.
+An application may return 404 for resources that do not exist **or whose existence must not be disclosed**, avoiding leaking information via responses. In other cases, 403 clearly expresses denied permission.
 
-Lựa chọn HTTP status phải nhất quán với security policy/API contract; JPA không tự quyết định điều này.
+The HTTP status choice must align with security policy/API contract; JPA does not decide this automatically.
 
-### 6.5. Đừng chỉ kiểm tra quyền trên collection endpoint
+### 6.5. Do not check permissions only on the collection endpoint
 
-`GET /orders` có tenant filter không có nghĩa `GET /orders/{id}`, `PATCH`, export CSV hoặc download attachment cũng đã an toàn.
+`GET /orders` having a tenant filter does not mean `GET /orders/{id}`, `PATCH`, CSV export, or attachment downloads are safe.
 
-**Mỗi điểm truy cập object đều cần authorization phù hợp**, kể cả child endpoints.
+**Every object access point requires proper authorization**, including child endpoints.
 
-## 7. DTO và allowlist fields: chống mass assignment
+## 7. DTOs and field allowlists: preventing mass assignment
 
-Một entity có thể chứa nhiều fields mà client không được tự chỉnh:
+An entity can have many fields that clients must never edit directly:
 
 ```java
 @Entity
@@ -347,7 +347,7 @@ public class PurchaseOrder {
 }
 ```
 
-Nếu deserialize body trực tiếp thành entity rồi gọi `merge()`:
+If a body is deserialized directly into an entity and passed to `merge()`:
 
 ```json
 {
@@ -360,9 +360,9 @@ Nếu deserialize body trực tiếp thành entity rồi gọi `merge()`:
 }
 ```
 
-client có thể cố thao túng những fields nội bộ, bỏ qua workflow hoặc thay đổi graph không được phép.
+clients can attempt to manipulate internal fields, bypass workflows, or alter unauthorized graphs.
 
-### 7.1. DTO chỉ nhận những fields cho phép
+### 7.1. DTO accepts only allowed fields
 
 ```java
 package com.example.orders.api;
@@ -377,21 +377,21 @@ public record ChangeOrderReferenceRequest(
 ) {}
 ```
 
-Service chỉ thực hiện **một hành động đã được cho phép**:
+The service performs only **one permitted action**:
 
 ```java
 order.changeReference(request.reference());
 ```
 
-không copy toàn bộ properties bằng reflection hoặc merge graph từ client.
+without copying all properties via reflection or merging a graph from the client.
 
-### 7.2. DTO không thay authorization
+### 7.2. DTOs do not replace authorization
 
-Request chỉ có `reference` vẫn có thể nhắm vào `orderId` của người khác. DTO bảo vệ **field-level allowlist**, còn service phải xác minh actor có quyền trên order.
+A request containing only `reference` can still target someone else's `orderId`. The DTO enforces a **field-level allowlist**, while the service must verify the actor has permission on that order.
 
-### 7.3. Tách commands theo mục đích
+### 7.3. Split commands by purpose
 
-Thay vì một DTO rộng cho mọi thao tác:
+Instead of one broad DTO for every operation:
 
 ```text
 UpdateOrderRequest:
@@ -399,7 +399,7 @@ UpdateOrderRequest:
   customerId, approvedBy, items, ...
 ```
 
-có thể dùng:
+use:
 
 ```text
 ChangeOrderReferenceRequest
@@ -409,15 +409,15 @@ CancelOrderRequest
 ApproveOrderRequest
 ```
 
-Mỗi command có policy và invariants riêng, dễ kiểm tra hơn một “update entity” tổng quát.
+Each command has its own policy and invariants, easier to verify than a generic “update entity”.
 
-### 7.4. Không tin ID child trong payload
+### 7.4. Do not trust child IDs in payloads
 
-Nếu request truyền `lineId=500` để xóa một dòng hàng, service phải xác minh line thực sự **thuộc Order được truy cập và thuộc tenant được phép**, không chỉ `em.find(OrderLine.class, 500L)` rồi delete.
+If a request passes `lineId=500` to remove an order line, the service must verify the line truly **belongs to the accessed Order and permitted tenant**, rather than calling `em.find(OrderLine.class, 500L)` and deleting it.
 
-## 8. Input validation là cần thiết nhưng không phải security boundary đầy đủ
+## 8. Input validation is necessary, not a complete security boundary
 
-Ví dụ:
+Example:
 
 ```java
 public record CreateOrderRequest(
@@ -426,14 +426,14 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-DTO validation giúp phát hiện:
+DTO validation catches:
 
-- Thiếu Customer ID.
-- Mã đơn trống.
-- Chuỗi quá dài.
-- Dữ liệu sai format/type khi deserialize.
+- Missing Customer ID.
+- Blank order code.
+- Overly long string.
+- Malformed format/types during deserialization.
 
-Nhưng một request:
+Yet a request:
 
 ```json
 {
@@ -442,31 +442,31 @@ Nhưng một request:
 }
 ```
 
-vẫn có thể vượt qua validation nếu Customer#202 có thật nhưng **thuộc tenant khác**.
+can still pass validation if Customer#202 exists yet **belongs to another tenant**.
 
-### 8.1. Phân biệt các loại validation
+### 8.1. Distinguishing validation types
 
-| Loại | Ví dụ | Công cụ |
+| Kind | Example | Tool |
 | --- | --- | --- |
-| Syntax/shape | Chuỗi không trống, ID không null | Jakarta Bean Validation trên DTO |
-| Domain | Order ở DRAFT mới được submit | Domain methods/service |
-| Reference existence | Customer có tồn tại? | Repository trong transaction |
-| Tenant relation | Customer cùng tenant với Order? | Service + composite FK |
-| Authorization | Actor có quyền trên Order? | Security policy/service/RLS |
-| Data integrity | Không trùng reference | DB unique constraint |
-| Concurrency | Hai requests cùng cập nhật version | Transaction + optimistic locking |
+| Syntax/shape | Non-blank string, non-null ID | Jakarta Bean Validation on DTO |
+| Domain | Order must be DRAFT to submit | Domain methods/service |
+| Reference existence | Does Customer exist? | Repository inside transaction |
+| Tenant relation | Same tenant as Order? | Service + composite FK |
+| Authorization | Actor allowed on Order? | Security policy/service/RLS |
+| Data integrity | No duplicate reference | DB unique constraint |
+| Concurrency | Concurrent version updates | Transaction + optimistic locking |
 
-### 8.2. @Valid không tự truy vấn database
+### 8.2. `@Valid` does not query the database automatically
 
 ```java
 public void create(@Valid CreateOrderRequest request)
 ```
 
-không bảo đảm Customer ID tồn tại hoặc user có quyền truy cập Customer.
+does not guarantee the Customer ID exists or the user is allowed to access that Customer.
 
-### 8.3. @NotNull không bảo vệ ownership
+### 8.3. `@NotNull` does not protect ownership
 
-Trên entity:
+On an entity:
 
 ```java
 @NotNull
@@ -475,24 +475,24 @@ Trên entity:
 private Customer customer;
 ```
 
-các khai báo trên không mặc nhiên chứng minh Customer thuộc cùng tenant.
+these declarations do not automatically prove Customer belongs to the same tenant.
 
-### 8.4. Validation messages có thể tiết lộ dữ liệu
+### 8.4. Validation messages can disclose data
 
-Không trả raw SQL errors, full entity state, access token hay tên bảng/cột nhạy cảm ra API. Error handling cần ổn định và không tiết lộ sự tồn tại của resource khi policy yêu cầu.
+Never return raw SQL errors, full entity state, access tokens, or sensitive table/column names to the API. Error handling must be consistent and avoid revealing resource existence when policy requires hiding it.
 
-## 9. Domain invariant: bảo vệ cả những đường gọi không qua controller
+## 9. Domain invariants: protecting call paths beyond the controller
 
-Giả sử workflow:
+Suppose the workflow is:
 
 ```text
 DRAFT -> SUBMITTED -> APPROVED
      \-> CANCELLED
 ```
 
-Một đơn rỗng không thể SUBMITTED; đơn đã APPROVED không được sửa giá; cancel có thể phụ thuộc payment status.
+An empty order cannot be SUBMITTED; an APPROVED order cannot have its price modified; cancellation may depend on payment status.
 
-### 9.1. Dùng domain method thay public setters
+### 9.1. Use domain methods instead of public setters
 
 ```java
 public void submit() {
@@ -512,17 +512,17 @@ public void submit() {
 }
 ```
 
-Domain method bảo vệ invariant dù được gọi từ controller, batch import hay message consumer.
+Domain methods protect invariants whether invoked from a controller, batch import, or message consumer.
 
-### 9.2. Authorization vẫn nằm ngoài domain khi cần identity context
+### 9.2. Authorization remains outside the domain when identity context is needed
 
-`submit()` có thể quyết định chuyển trạng thái hợp lệ hay không. Nhưng câu hỏi **actor nào được phép gọi `submit()`** thường do application/service authorization đảm nhận.
+`submit()` can decide whether a state transition is valid. However, **which actor is allowed to call `submit()`** is normally handled by application/service authorization.
 
-Một domain entity không nên tùy tiện đọc HTTP SecurityContext hoặc query user sessions.
+A domain entity should not arbitrarily read HTTP SecurityContext or query user sessions.
 
-### 9.3. Domain method không bảo vệ SQL viết ngoài JPA
+### 9.3. Domain methods do not protect SQL written outside JPA
 
-Một JDBC script có thể:
+A JDBC script could run:
 
 ```sql
 UPDATE purchase_orders
@@ -530,15 +530,15 @@ SET status = 'SUBMITTED'
 WHERE id = 9001;
 ```
 
-và bỏ qua `order.submit()`. Đó là lý do các invariants quan trọng cần thêm DB constraints, quyền truy cập, transaction policy hoặc một quy trình ghi tập trung phù hợp.
+and bypass `order.submit()`. That is why key invariants also need DB constraints, access privileges, transaction policies, or a centralized write process.
 
-### 9.4. Không nhầm domain invariant với DB CHECK
+### 9.4. Do not confuse domain invariants with DB CHECKs
 
-Một `CHECK` có thể cấm status ngoài tập `DRAFT/SUBMITTED/APPROVED`, nhưng không tự kiểm tra mọi **chuyển trạng thái từ giá trị cũ sang giá trị mới** nếu cần lịch sử/actor context.
+A `CHECK` can forbid statuses outside `DRAFT/SUBMITTED/APPROVED`, yet cannot automatically validate every **transition from old value to new value** if history or actor context is required.
 
-## 10. JPA metadata và Bean Validation không tự tạo đầy đủ DB constraints
+## 10. JPA metadata and Bean Validation do not automatically create complete DB constraints
 
-Ví dụ:
+Example:
 
 ```java
 @NotBlank
@@ -550,36 +550,36 @@ Ví dụ:
 private String reference;
 ```
 
-Ba mức ý nghĩa:
+Three levels of meaning:
 
-- `@NotBlank`: Bean Validation trên chuỗi, có thể chạy explicit hoặc trong lifecycle integration nếu được cấu hình.
-- `nullable=false`: JPA column metadata, có thể được dùng để sinh DDL hoặc định nghĩa mapping intent.
-- `length=60`: column length metadata cho schema generation; không phải một phương thức “chặn mọi chuỗi hơn 60 ký tự” trong Java ở mọi đường code.
+- `@NotBlank`: Bean Validation on the string, run explicitly or via lifecycle integration if configured.
+- `nullable=false`: JPA column metadata, usable for DDL generation or expressing mapping intent.
+- `length=60`: column length metadata for schema generation; not a method that “blocks strings over 60 chars” across all Java code paths.
 
-**Database production chỉ có những constraints đã thực sự được tạo và được DBMS thực thi.** Nếu production dùng migrations, entity annotation không tự chạy `ALTER TABLE`.
+**Production databases have only the constraints actually created and enforced by the DBMS.** If production uses migrations, entity annotations do not automatically run `ALTER TABLE`.
 
-### 10.1. Một bảng phân biệt
+### 10.1. Comparison table
 
-| JPA/Validation metadata | Ý nghĩa | Bảo vệ DB cuối cùng tương ứng |
+| JPA/Validation metadata | Meaning | Corresponding final DB guard |
 | --- | --- | --- |
-| `@NotNull` | Field/reference không null khi được validate | `NOT NULL` |
-| `@NotBlank` | Chuỗi phải có ký tự không phải whitespace | Cần check/validation riêng nếu DB phải cưỡng chế |
-| `@Column(nullable=false)` | Mapping/schema hint | `NOT NULL` phải tồn tại thật |
-| `@Column(unique=true)` | Schema metadata | `UNIQUE` constraint/index phải tồn tại thật |
-| `@JoinColumn(nullable=false)` | FK column metadata | `NOT NULL` và FK constraint thích hợp |
-| `@Version` | Optimistic locking khi managed updates | Version column + provider SQL behavior |
-| `@Valid` | Cascade Bean Validation | Không tương đương `ON DELETE CASCADE`/FK |
-| `CascadeType.PERSIST` | Cascade JPA lifecycle | Không tương đương data validation |
+| `@NotNull` | Field/reference non-null when validated | `NOT NULL` |
+| `@NotBlank` | String must have non-whitespace char | Separate check/validation needed if DB must enforce |
+| `@Column(nullable=false)` | Mapping/schema hint | Actual `NOT NULL` must exist |
+| `@Column(unique=true)` | Schema metadata | Actual `UNIQUE` constraint/index must exist |
+| `@JoinColumn(nullable=false)` | FK column metadata | `NOT NULL` and proper FK constraint |
+| `@Version` | Optimistic locking for managed updates | Version column + provider SQL behavior |
+| `@Valid` | Cascade Bean Validation | Not equivalent to `ON DELETE CASCADE`/FK |
+| `CascadeType.PERSIST` | Cascade JPA lifecycle | Not equivalent to data validation |
 
-### 10.2. Tại sao phải kiểm tra schema thực tế?
+### 10.2. Why inspect the real schema?
 
-Một migration chưa chạy có thể khiến entity ghi `unique=true` nhưng DB không có unique constraint. Khi có hai writers đồng thời, duplicate vẫn xảy ra.
+An unapplied migration can leave an entity declaring `unique=true` while the DB has no unique constraint. Under concurrent writers, duplicates still occur.
 
-Không kết luận “đã có constraint” chỉ bằng cách đọc Java source.
+Never conclude “the constraint exists” solely by reading Java source.
 
-## 11. Thiết kế database schema có bảo vệ tenant
+## 11. Designing a tenant-protecting database schema
 
-Ta dùng PostgreSQL-flavored DDL để minh họa. Cú pháp phải điều chỉnh theo DBMS/migrations của dự án.
+PostgreSQL-flavored DDL is used for illustration. Syntax must be adjusted for your project's DBMS/migrations.
 
 ```sql
 CREATE TABLE tenants (
@@ -637,89 +637,89 @@ CREATE INDEX idx_orders_tenant_status_id
     ON purchase_orders(tenant_id, status, id);
 ```
 
-### 11.1. Vì sao UNIQUE(tenant_id, reference)?
+### 11.1. Why `UNIQUE(tenant_id, reference)`?
 
-`reference="PO-001"` có thể hợp lệ ở cả tenant-A và tenant-B, nhưng không được trùng **trong cùng tenant**.
+`reference="PO-001"` can be valid in both `tenant-A` and `tenant-B`, yet must not duplicate **within the same tenant**.
 
-Nếu unique chỉ trên `reference`, hai tenants có thể ảnh hưởng nhau không cần thiết.
+If uniqueness were only on `reference`, two tenants would interfere with each other unnecessarily.
 
-Nếu unique chỉ do Java code kiểm tra, concurrent inserts có thể lọt qua.
+If uniqueness were only checked in Java code, concurrent inserts could slip through.
 
-### 11.2. Vì sao composite foreign key?
+### 11.2. Why a composite foreign key?
 
-Nếu chỉ có FK:
+With only:
 
 ```sql
 FOREIGN KEY (customer_id)
 REFERENCES customers(id)
 ```
 
-DB bảo đảm Customer tồn tại nhưng **không bảo đảm cùng tenant**.
+the DB guarantees Customer exists, yet **does not guarantee same-tenant alignment**.
 
-Ràng buộc:
+The constraint:
 
 ```sql
 FOREIGN KEY (tenant_id, customer_id)
 REFERENCES customers(tenant_id, id)
 ```
 
-yêu cầu cặp tenant–customer hợp lệ; một Order tenant-A không thể trỏ Customer tenant-B chỉ bằng việc chọn customer ID của B.
+requires a valid tenant–customer pair; a `tenant-A` Order cannot point to a `tenant-B` Customer simply by specifying B's customer ID.
 
-### 11.3. Vì sao Customer cần UNIQUE(tenant_id, id)?
+### 11.3. Why does Customer need `UNIQUE(tenant_id, id)`?
 
-Một composite FK tham chiếu cặp cột cần một candidate key/unique key thích hợp ở bảng đích. Dù `id` đã unique, composite target thường phải được khai báo ràng buộc unique tương ứng để DBMS chấp nhận composite FK.
+A composite FK referencing a column pair requires a candidate/unique key on the target table. Even though `id` is already unique, the composite target normally needs an explicit unique constraint so the DBMS accepts the composite FK.
 
-### 11.4. Composite FK không bảo vệ mọi permission
+### 11.4. Composite FK does not protect all permissions
 
-Nó ngăn cross-tenant relationship trong database, nhưng chưa chứng minh actor có quyền **đọc/sửa Customer đó**. Hai User trong cùng tenant có thể có vai trò khác nhau.
+It blocks cross-tenant relationships in the database, yet does not prove the actor has permission to **read/edit that Customer**. Two users in the same tenant may have different roles.
 
-### 11.5. Schema cần quản lý bằng migration
+### 11.5. Schema must be managed via migrations
 
-DDL ở trên là illustration. Trong dự án production, dùng migrations versioned, kiểm soát index, thời gian khóa bảng, backfill và backward compatibility.
+The DDL above is an illustration. Production projects should use versioned migrations controlling indexes, table lock duration, backfills, and backward compatibility.
 
-## 12. Trách nhiệm của foreign key
+## 12. Responsibility of foreign keys
 
-Một FK:
+An FK:
 
 ```sql
 FOREIGN KEY (customer_id)
 REFERENCES customers(id)
 ```
 
-bảo vệ **reference integrity** tại thời điểm database kiểm tra constraint.
+protects **referential integrity** at the time the database checks constraints.
 
-Nếu request chỉ kiểm tra:
+If a request only checks:
 
 ```java
 Customer customer =
     em.find(Customer.class, customerId);
 
 if (customer != null) {
-    // Tiếp tục...
+    // Proceed...
 }
 ```
 
-thì việc Customer có thể bị transaction khác xóa sau SELECT vẫn là tình huống cần xem.
+the possibility that Customer is deleted by another transaction after SELECT must still be considered.
 
-### 12.1. Service check giúp phản hồi sớm
+### 12.1. Service checks provide early feedback
 
-Service có thể trả lỗi “Customer không hợp lệ” trước khi persist.
+The service can return an “Invalid Customer” error before persisting.
 
-### 12.2. FK bảo vệ cuối cùng
+### 12.2. FK provides the final protection
 
-Nếu một writer khác xóa Customer trước khi Order được commit, DB FK có thể từ chối INSERT/UPDATE theo transaction/locking semantics.
+If another writer deletes Customer before Order commits, the DB FK rejects the INSERT/UPDATE according to transaction/locking semantics.
 
-### 12.3. FK không tự kiểm tra domain eligibility
+### 12.3. FK does not check domain eligibility
 
-Một Customer bị đánh dấu inactive vẫn là row có thật. FK vẫn đúng. Nếu không cho Order mới tham chiếu inactive Customer, service/domain phải bảo vệ; nếu cần cưỡng chế ở DB, cần cơ chế khác được thiết kế riêng chứ không chỉ FK.
+A Customer marked inactive is still an existing row. The FK still passes. If new Orders must not reference an inactive Customer, the service/domain must enforce it; if DB enforcement is required, a dedicated mechanism beyond a basic FK is needed.
 
-### 12.4. Không suy FK có nghĩa thao tác đã được ủy quyền
+### 12.4. Do not infer from an FK that an operation is authorized
 
-Một hacker có thể chọn Customer ID hợp lệ trong cùng tenant; FK không biết quyền của hacker trên Customer đó.
+An attacker can pick a valid Customer ID within the same tenant; the FK knows nothing about the attacker's permissions on that Customer.
 
-## 13. UNIQUE và race condition: check-before-insert là chưa đủ
+## 13. UNIQUE and race conditions: check-before-insert is not enough
 
-Giả sử hai requests đồng thời tạo cùng mã đơn:
+Suppose two concurrent requests create the same order code:
 
 ```text
 T1: SELECT exists reference='PO-001' -> false
@@ -732,19 +732,19 @@ T1: COMMIT
 T2: COMMIT
 ```
 
-Nếu chỉ có Java check, DB có thể nhận hai bản ghi.
+With only a Java check, the DB could accept two records.
 
-Với:
+With:
 
 ```sql
 UNIQUE (tenant_id, reference)
 ```
 
-chỉ một transaction có thể tạo một trạng thái committed phù hợp; transaction còn lại sẽ bị chặn hoặc thất bại theo constraint/transaction behavior.
+only one transaction can produce a matching committed state; the other will be blocked or fail per constraint/transaction behavior.
 
-### 13.1. Kiểm tra trước vẫn có giá trị
+### 13.1. Pre-checks still have value
 
-Ứng dụng có thể:
+The application can run:
 
 ```java
 boolean exists = em.createQuery(
@@ -761,30 +761,30 @@ boolean exists = em.createQuery(
 .getSingleResult() > 0;
 ```
 
-để báo lỗi thân thiện. Nhưng **không sử dụng kết quả đó như bằng chứng duy nhất**.
+to report a user-friendly error. Yet **never rely on that result as the sole guarantee**.
 
-### 13.2. Xử lý lỗi race sau DB constraint
+### 13.2. Handling race errors from DB constraints
 
-Nếu insert thất bại vì unique constraint, transaction phải được rollback theo framework/transaction policy; có thể chuyển thành `409 Conflict` theo API contract.
+If an insert fails due to a unique constraint, the transaction must roll back per framework/transaction policy; it can be mapped to `409 Conflict` per API contract.
 
-Không nên catch persistence exception rồi tiếp tục thực hiện các ghi khác trong cùng transaction mà không hiểu transaction đã rollback-only hay chưa.
+Do not catch a persistence exception and continue performing further writes in the same transaction without knowing whether the transaction is already rollback-only.
 
-### 13.3. Retry phải có chính sách
+### 13.3. Retries require a policy
 
-Một duplicate reference do người dùng chọn có thể cần người dùng đổi mã, không phải tự retry vô hạn. Một conflict do optimistic locking có thể cần reload/re-evaluate. Mỗi loại lỗi cần policy khác nhau.
+A duplicate reference chosen by the user likely requires the user to change the code, not infinite automatic retries. An optimistic locking conflict may require reloading/re-evaluating. Different error types need different policies.
 
-## 14. CHECK và NOT NULL: bảo vệ bất biến cục bộ
+## 14. CHECK and NOT NULL: protecting local invariants
 
-Với dữ liệu tiền:
+For monetary data:
 
 ```sql
 CONSTRAINT ck_order_total_nonnegative
 CHECK (total_amount >= 0)
 ```
 
-DB bảo đảm không commit giá trị âm cho cột tương ứng, kể cả khi thao tác dùng native SQL/JDBC hoặc bypass Bean Validation.
+the DB guarantees no negative value commits to that column, even if executed via native SQL/JDBC or bypassing Bean Validation.
 
-### 14.1. Domain check vẫn nên có
+### 14.1. Domain checks should still exist
 
 ```java
 public void changeTotal(BigDecimal total) {
@@ -797,27 +797,27 @@ public void changeTotal(BigDecimal total) {
 }
 ```
 
-Domain method giúp thất bại sớm với thông báo phù hợp, trước khi SQL chạy.
+Domain methods fail fast with clear messages before SQL runs.
 
-### 14.2. Cẩn thận với SQL NULL semantics
+### 14.2. Beware SQL NULL semantics
 
-Một `CHECK(total_amount >= 0)` không thay thế `NOT NULL`. Theo SQL three-valued logic, khi biểu thức CHECK trả UNKNOWN vì null, kết quả có thể không bị từ chối.
+A `CHECK(total_amount >= 0)` does not replace `NOT NULL`. Under SQL three-valued logic, when a CHECK expression evaluates to UNKNOWN because of null, it may not be rejected.
 
-Do đó cần **cả `NOT NULL` lẫn `CHECK`** nếu yêu cầu là “không null và không âm”.
+Thus **both `NOT NULL` and `CHECK`** are needed if the rule is “non-null and non-negative”.
 
-### 14.3. CHECK không thể diễn đạt mọi invariant liên bảng
+### 14.3. CHECK cannot express all cross-table invariants
 
-Ví dụ “Order SUBMITTED phải có ít nhất một OrderLine” phụ thuộc existence của row trong bảng khác. Một `CHECK` bình thường trên Order thường không trực tiếp thể hiện được quy tắc liên bảng này.
+For example, “A SUBMITTED Order must have at least one OrderLine” depends on row existence in another table. A standard `CHECK` on Order usually cannot express cross-table rules directly.
 
-Cần domain logic/transaction design; trong một số hệ thống có thể cần triggers, stored procedures, deferred constraints hoặc mô hình dữ liệu khác.
+Domain logic/transaction design is needed; in some systems, triggers, stored procedures, deferred constraints, or an alternative data model may be used.
 
-### 14.4. Database constraint cũng có giới hạn theo DBMS
+### 14.4. Database constraints also vary by DBMS
 
-Cú pháp và semantics của CHECK/deferrable constraints/conditional uniqueness có thể khác nhau. Không suy mọi DBMS áp dụng cùng cơ chế chỉ vì JPA entity dùng annotation giống nhau.
+Syntax and semantics of CHECKs, deferrable constraints, and conditional uniqueness vary. Do not assume every DBMS enforces identical mechanics just because the JPA entity uses the same annotations.
 
-## 15. Một application service kiểm tra cả identity, scope và domain
+## 15. An application service checking identity, scope, and domain
 
-Ví dụ Spring service sử dụng JPA. Đây là code minh họa, giả định có `PurchaseOrder`, `OrderStatus`, `AuthorizationPolicy`, `ActorContext` và entity methods thích hợp.
+Spring service example using JPA. This is illustrative code, assuming `PurchaseOrder`, `OrderStatus`, `AuthorizationPolicy`, `ActorContext`, and corresponding entity methods exist.
 
 ```java
 package com.example.orders.application;
@@ -846,7 +846,7 @@ public class SubmitOrderService {
             long orderId,
             ActorContext actor) {
 
-        // actor phải do lớp xác thực tin cậy tạo ra.
+        // actor must be created by a trusted auth layer.
         String tenantId = actor.trustedTenantId();
 
         PurchaseOrder order = em.createQuery(
@@ -866,52 +866,52 @@ public class SubmitOrderService {
             new ResourceNotVisibleException()
         );
 
-        // Quyền cụ thể, không chỉ quyền đăng nhập.
+        // Specific permission, not just login status.
         authorization.requireCanSubmit(actor, order);
 
-        // Domain invariant: DRAFT, đủ lines...
+        // Domain invariant: DRAFT, enough lines...
         order.submit();
 
-        // SQL/DB constraints có thể thất bại ở flush.
+        // SQL/DB constraints can still fail at flush.
         em.flush();
     }
 }
 ```
 
-### 15.1. Các lớp trong ví dụ
+### 15.1. Layers in the example
 
-1. `ActorContext` từ trusted security context, không tự dựng từ request body.
-2. Query có predicate `tenantId` để không đọc Order khác tenant.
-3. `requireCanSubmit` xác định quyền cụ thể trên Order.
-4. `order.submit()` kiểm tra business transition.
-5. JPA dirty checking và `@Version` nếu được cấu hình.
-6. Database kiểm tra constraints khi flush/commit.
+1. `ActorContext` comes from a trusted security context, not built from the request body.
+2. Query includes a `tenantId` predicate so other tenants' Orders are not read.
+3. `requireCanSubmit` checks specific permission on the Order.
+4. `order.submit()` validates the business transition.
+5. JPA dirty checking and `@Version` if configured.
+6. Database validates constraints on flush/commit.
 
-### 15.2. Những điều ví dụ chưa tự giải quyết
+### 15.2. What the example does not solve automatically
 
-- Permission có thể thay đổi đồng thời.
-- Một membership update khác có thể race với submit.
-- Ràng buộc cần đọc thêm Lines có thể tạo LAZY queries.
-- Remote authorization policy có thể có consistency riêng.
-- Transaction commit vẫn có thể thất bại sau `em.flush()`.
+- Permissions could change concurrently.
+- Another membership update could race with submit.
+- Constraints needing to read Lines might trigger LAZY queries.
+- Remote authorization policies may have separate consistency semantics.
+- Transaction commit can still fail after `em.flush()`.
 
-Với thao tác nhạy cảm, phải lựa chọn transaction isolation/locking và authorization consistency policy dựa trên nghiệp vụ.
+For sensitive operations, choose transaction isolation/locking and authorization consistency policies based on business needs.
 
-### 15.3. Vì sao không làm tất cả trong controller?
+### 15.3. Why not do everything in the controller?
 
-Controller không phải entrypoint duy nhất. Nếu business checks nằm trong service, batch jobs/message consumers cũng có khả năng tái sử dụng một operation được bảo vệ.
+The controller is not the sole entrypoint. Placing business checks in the service lets batch jobs/message consumers reuse the protected operation.
 
-### 15.4. Phân quyền cần được áp dụng nhất quán
+### 15.4. Authorization must be applied consistently
 
-Không để một phương thức `submitFromAdmin()` bỏ qua mọi kiểm tra chỉ vì tên gọi là “admin”. Quyền đặc biệt phải có một chính sách rõ và audit phù hợp.
+Do not let a `submitFromAdmin()` method skip all checks just because it has “admin” in its name. Elevated privileges need explicit policies and appropriate auditing.
 
-## 16. JPQL parameter binding và chống injection
+## 16. JPQL parameter binding and injection prevention
 
-Một rủi ro ở biên dữ liệu là đưa input không tin cậy trực tiếp vào câu query.
+A data-boundary risk is placing untrusted input directly into a query.
 
-### 16.1. Không nối chuỗi giá trị từ request
+### 16.1. Do not concatenate request values
 
-Sai:
+Wrong:
 
 ```java
 String jpql =
@@ -923,11 +923,11 @@ return em.createQuery(
 ).getResultList();
 ```
 
-Nếu `reference` chứa dấu nháy hoặc cú pháp đặc biệt, query có thể bị thay đổi ý nghĩa.
+If `reference` contains quotes or special syntax, the query's meaning can be altered.
 
-### 16.2. Dùng tham số
+### 16.2. Use parameters
 
-Đúng:
+Right:
 
 ```java
 return em.createQuery(
@@ -944,25 +944,25 @@ return em.createQuery(
 .getResultList();
 ```
 
-`setParameter()` tách **giá trị dữ liệu** khỏi query structure theo contract JPA.
+`setParameter()` separates **data values** from query structure per the JPA contract.
 
-### 16.3. Parameter binding không dùng cho tên cột
+### 16.3. Parameter binding does not apply to column names
 
-Một client gửi:
+A client sending:
 
 ```text
 sortBy=createdAt
 ```
 
-không thể dùng bind parameter để thay một identifier hoặc keyword:
+cannot use a bind parameter to replace an identifier or keyword:
 
 ```sql
 ORDER BY :columnName
 ```
 
-và kỳ vọng DB hiểu `:columnName` là tên cột.
+and expect the DB to treat `:columnName` as a column name.
 
-Dùng **allowlist**:
+Use an **allowlist**:
 
 ```java
 String sortProperty = switch (requestedSort) {
@@ -974,9 +974,9 @@ String sortProperty = switch (requestedSort) {
 };
 ```
 
-Rồi ứng dụng mới xây `ORDER BY` từ những giá trị code đã kiểm soát, không từ raw input. Có thể dùng Criteria API để xây sort expressions rõ hơn.
+Only then does the application build `ORDER BY` from code-controlled values, never raw input. The Criteria API can build sort expressions even more cleanly.
 
-### 16.4. Native SQL cũng phải parameterize
+### 16.4. Native SQL must also be parameterized
 
 ```java
 em.createNativeQuery(
@@ -992,27 +992,27 @@ em.createNativeQuery(
 .setParameter("reference", reference);
 ```
 
-Đây là kiểu dùng named parameters phổ biến qua JPA provider; với native query cần bảo đảm hỗ trợ parameter syntax theo JPA/provider đang dùng. Với portability cao nhất cho native SQL, cân nhắc positional parameters hoặc JDBC prepared statements theo contract thích hợp.
+This is a common named-parameter usage through a JPA provider; with native queries, verify parameter syntax support for your JPA/provider version. For maximum portability in native SQL, consider positional parameters or JDBC prepared statements per the appropriate contract.
 
-### 16.5. Không lưu raw SQL lỗi vào response
+### 16.5. Never put raw SQL errors in responses
 
-Khi có query syntax error hoặc constraint exception, client chỉ nên nhận thông báo có chủ đích; internal logs phải tránh secrets và PII.
+When a query syntax error or constraint exception occurs, clients should receive only intentional error messages; internal logs must avoid secrets and PII.
 
-## 17. Query filtering không giống database RLS
+## 17. Query filtering is not the same as database RLS
 
-Một cách phổ biến để cô lập tenant là thêm:
+A common way to isolate tenants is adding:
 
 ```jpql
 WHERE o.tenantId = :trustedTenantId
 ```
 
-trong tất cả query liên quan.
+to every relevant query.
 
-Đây là **application-enforced row scoping**, không phải Row-Level Security của database.
+This is **application-enforced row scoping**, not database Row-Level Security.
 
-### 17.1. Rủi ro quên predicate
+### 17.1. Risk of forgetting the predicate
 
-Một developer mới viết:
+A new developer writing:
 
 ```java
 em.createQuery(
@@ -1021,11 +1021,11 @@ em.createQuery(
 ).getResultList();
 ```
 
-có thể vô tình trả Orders mọi tenant nếu DB account có quyền đọc tất cả và không có isolation khác.
+can accidentally return Orders across all tenants if the DB account has read access to everything and no other isolation exists.
 
-### 17.2. Đóng gói repository APIs
+### 17.2. Encapsulate repository APIs
 
-Một hướng là repository không expose method `findAll()` không scope cho đường nghiệp vụ, mà dùng:
+One approach is keeping unscoped `findAll()` off business repository APIs, exposing instead:
 
 ```java
 findByIdVisibleToActor(...)
@@ -1033,28 +1033,28 @@ listForTenant(...)
 findOrderLineWithinOrder(...)
 ```
 
-Điều này giảm rủi ro quên điều kiện, nhưng không thay một ràng buộc ở DB nếu có writer khác hoặc native SQL bypass repository.
+This reduces the risk of forgetting predicates, though it does not replace a DB constraint if other writers or native SQL bypass the repository.
 
-### 17.3. JPA filters provider-specific
+### 17.3. Provider-specific JPA filters
 
-Hibernate có filter/multitenancy extensions để tự áp predicates theo cấu hình. Chúng hữu ích nhưng không phải một cơ chế authorization chuẩn của JPA.
+Hibernate offers filter/multitenancy extensions to inject predicates via configuration. They are useful, yet not a standard JPA authorization mechanism.
 
-Không tự xem filter provider là bảo đảm tuyệt đối nếu:
+Never treat provider filters as an absolute guarantee if:
 
-- Filter không bật trên mọi session.
-- Bulk/native SQL bypass hoặc xử lý khác.
-- Một entrypoint quên set tenant.
-- Cache key/invalidation không phù hợp.
+- Filters are not enabled on every session.
+- Bulk/native SQL bypasses or behaves differently.
+- An entrypoint forgets to set the tenant.
+- Cache keys/invalidation are misconfigured.
 
-### 17.4. Khi cần isolation mạnh hơn
+### 17.4. When stronger isolation is required
 
-Database roles, schemas riêng, databases riêng hoặc Row-Level Security có thể bổ sung một lớp bảo vệ không phụ thuộc mọi query repository đều viết đúng.
+Database roles, separate schemas, separate databases, or Row-Level Security can add a protection layer that does not depend on every repository query being written accurately.
 
-## 18. Row-Level Security (RLS): hàng rào tại database
+## 18. Row-Level Security (RLS): a database-level barrier
 
-**Row-Level Security** là tính năng của một số DBMS, chẳng hạn PostgreSQL, không phải một API bảo mật đa tenant tiêu chuẩn của Jakarta Persistence.
+**Row-Level Security** is a feature of certain DBMSs, such as PostgreSQL, not a standard Jakarta Persistence multi-tenant security API.
 
-Với PostgreSQL, có thể cấu hình policies trên bảng:
+In PostgreSQL, table policies can be configured:
 
 ```sql
 ALTER TABLE purchase_orders
@@ -1076,63 +1076,63 @@ WITH CHECK (
 );
 ```
 
-Đây là ví dụ cho một chính sách tenant đơn giản, không phải thiết kế RLS hoàn chỉnh cho mọi sản phẩm.
+This illustrates a simple tenant policy, not a complete production RLS design for every product.
 
-### 18.1. USING và WITH CHECK
+### 18.1. USING and WITH CHECK
 
-- **`USING`** kiểm soát những rows phù hợp policy khi đọc hoặc tác động tới rows hiện hữu, tùy loại statement.
-- **`WITH CHECK`** kiểm soát giá trị rows mới hoặc được cập nhật phải thỏa policy.
+- **`USING`** controls which existing rows match the policy when reading or targeting existing rows, depending on statement type.
+- **`WITH CHECK`** controls the values of newly inserted or updated rows that must satisfy the policy.
 
-Một policy chỉ đọc có thể bảo vệ SELECT mà không đủ cho INSERT/UPDATE; cần thiết kế chính sách cho các thao tác được phép.
+A read-only policy can protect SELECT without covering INSERT/UPDATE; design policies for all permitted operations.
 
-### 18.2. Setting tenant ở phạm vi transaction
+### 18.2. Setting tenant at transaction scope
 
-Trong PostgreSQL, có thể đặt một cấu hình transaction-local phù hợp:
+In PostgreSQL, a transaction-local setting can be configured appropriately:
 
 ```sql
 SELECT set_config('app.tenant_id', 'tenant-A', true);
 ```
 
-Tham số thứ ba `true` yêu cầu setting ở phạm vi transaction hiện tại.
+The third argument `true` scopes the setting to the current transaction.
 
-Trong JDBC/JPA, giá trị tenant phải được truyền theo cách tránh injection và nhất quán với **connection đang thực thi SQL**, ví dụ dùng prepared parameter cho `set_config` trong transaction.
+In JDBC/JPA, the tenant value must be passed safely against injection and consistently on the **exact connection executing the SQL**, e.g., using a prepared parameter for `set_config` inside the transaction.
 
-### 18.3. Vì sao cần transaction-local với connection pool?
+### 18.3. Why transaction-local matters with connection pools
 
-Nếu dùng session-level setting không được reset, một physical connection có thể quay về pool khi vẫn giữ tenant-A. Request tenant-B lấy lại connection đó và có nguy cơ chạy dưới context sai.
+If a session-level setting is not reset, a physical connection can return to the pool still holding `tenant-A`. A `tenant-B` request acquires that connection and risks running under the wrong context.
 
-Một chính sách cần bảo đảm:
+A sound policy ensures:
 
-- Tenant được thiết lập trước mọi SQL tương ứng.
-- Setting là transaction-local hoặc được reset chắc chắn.
-- Toàn transaction dùng đúng connection/context theo thiết kế.
-- Không chạy query ngoài transaction với context không xác định.
-- RLS policy **fail closed** khi setting không có.
-- Pool/driver/provider integration được kiểm thử thật.
+- Tenant is set before any relevant SQL runs.
+- Settings are transaction-local or reliably reset.
+- The entire transaction uses the intended connection/context by design.
+- No queries run outside a transaction with an undefined context.
+- The RLS policy **fails closed** when the setting is missing.
+- Pool/driver/provider integration is genuinely tested.
 
-### 18.4. RLS không tự biết caller thực sự là ai
+### 18.4. RLS does not independently know who the caller is
 
-Nếu application dùng một DB role có quyền tự đặt `app.tenant_id` thành bất kỳ giá trị nào, RLS chỉ kiểm tra **giá trị setting**, không xác minh độc lập JWT của người dùng.
+If the application connects with a DB role allowed to set `app.tenant_id` to any value, RLS only checks the **setting value**—it does not independently verify the user's JWT.
 
-Nếu attacker chiếm được quyền chạy SQL tùy ý trong app hoặc application đặt tenant từ body chưa xác thực, họ có thể thao túng context. Do đó trusted identity và input handling ở biên vẫn thiết yếu.
+If an attacker gains arbitrary SQL execution in the app, or the app sets the tenant from an unverified body, they can manipulate the context. Thus trusted identity and boundary input handling remain essential.
 
-### 18.5. Quyền BYPASSRLS và table owner
+### 18.5. BYPASSRLS and table owners
 
-Trên PostgreSQL, roles có quyền `BYPASSRLS` và một số superuser/owner behaviors có thể bypass policies; `FORCE ROW LEVEL SECURITY` thay đổi hành vi của table owner nhưng không làm mọi quyền đặc biệt biến mất.
+In PostgreSQL, roles with `BYPASSRLS` and some superuser/owner behaviors can bypass policies; `FORCE ROW LEVEL SECURITY` changes table-owner behavior without eliminating all special privileges.
 
-App runtime role không nên được cấp quyền vượt RLS khi chính sách dựa vào RLS.
+The app runtime role must not be granted privileges to bypass RLS when policies rely on RLS.
 
-### 18.6. RLS không thay các constraints
+### 18.6. RLS does not replace constraints
 
-RLS không thay `UNIQUE`, `FOREIGN KEY`, `CHECK` và `NOT NULL`. Nó phục vụ row access policy; schema constraints phục vụ integrity.
+RLS does not replace `UNIQUE`, `FOREIGN KEY`, `CHECK`, or `NOT NULL`. It enforces row access policies; schema constraints enforce integrity.
 
-### 18.7. Bảo vệ transaction không chỉ bằng RLS
+### 18.7. Do not rely solely on RLS to protect transactions
 
-Một service vẫn phải kiểm tra nghiệp vụ: không submit order rỗng, không vượt hạn mức, không phê duyệt sai vai trò. RLS tenant policy đơn giản chỉ bảo vệ tenant scoping.
+A service must still enforce business rules: do not submit empty orders, exceed limits, or approve with the wrong role. A simple RLS tenant policy only enforces tenant scoping.
 
-## 19. Cấp quyền database theo least privilege
+## 19. Grant database privileges by least privilege
 
-Nếu production application chỉ cần dữ liệu nghiệp vụ, DB account của nó thường không cần:
+If the production application only needs business data, its DB account normally does not need:
 
 ```text
 DROP TABLE
@@ -1143,39 +1143,39 @@ SUPERUSER
 BYPASSRLS
 ```
 
-### 19.1. Tách application và migration roles
+### 19.1. Separate application and migration roles
 
 ```text
 CI/CD migration identity
-  -> CREATE / ALTER / DROP có kiểm soát
+  -> Controlled CREATE / ALTER / DROP
 
 Application runtime identity
   -> SELECT / INSERT / UPDATE / DELETE
-     trên tables/procedures cần thiết
+     on required tables/procedures
 
 Reporting identity
-  -> SELECT giới hạn theo nhu cầu
+  -> Restricted SELECT as needed
 ```
 
-### 19.2. Vì sao có ích?
+### 19.2. Why is this helpful?
 
-Nếu application bị injection hoặc configuration error, một DB role có ít quyền có thể giảm phạm vi tác động.
+If the application suffers an injection or configuration bug, a minimally privileged DB role limits the blast radius.
 
-Không biến least privilege thành “đã hết rủi ro”; application role có quyền UPDATE toàn bộ rows vẫn có thể gây hại nếu không có authorization/RLS constraints phù hợp.
+Do not equate least privilege with “zero risk”; an application role able to UPDATE all rows can still cause damage without proper authorization/RLS constraints.
 
-### 19.3. Privileges có thể chi tiết hơn theo thao tác
+### 19.3. Privileges can be finer-grained per operation
 
-Tùy DBMS, có thể cấp quyền theo bảng/cột, dùng views hoặc stored procedures để giới hạn hành động. Đây là lớp bảo vệ database-specific cần phối hợp với JPA mappings và use cases.
+Depending on the DBMS, privileges can be granted per table/column, using views or stored procedures to constrain actions. This database-specific protection layer must coordinate with JPA mappings and use cases.
 
-### 19.4. Không để migration admin credentials trong runtime config
+### 19.4. Keep migration admin credentials out of runtime config
 
-Tách secrets, rotation, storage và access control. Không ghi password/token/connection strings có credentials vào SQL log hay artifacts debug.
+Separate secrets, rotation, storage, and access control. Never print passwords, tokens, or connection strings containing credentials in SQL logs or debug artifacts.
 
-## 20. Transaction và TOCTOU: kiểm tra trước không đủ khi dữ liệu thay đổi
+## 20. Transactions and TOCTOU: pre-checks fail when data changes
 
-**Time-of-check to time-of-use (TOCTOU)** xuất hiện khi ứng dụng kiểm tra trạng thái, sau đó sử dụng kết quả ấy như thể dữ liệu không thể đổi.
+**Time-of-check to time-of-use (TOCTOU)** occurs when the application checks state and later acts on that result as if data could not change.
 
-Ví dụ:
+Example:
 
 ```text
 T1: read Order#9001 status=DRAFT
@@ -1183,7 +1183,7 @@ T2: update Order#9001 status=CANCELLED, commit
 T1: submit Order#9001 based on stale state
 ```
 
-### 20.1. @Version và optimistic locking
+### 20.1. `@Version` and optimistic locking
 
 ```java
 @Version
@@ -1191,9 +1191,9 @@ T1: submit Order#9001 based on stale state
 private Long version;
 ```
 
-Với managed entity updates, JPA provider sử dụng version để phát hiện update trên state đã cũ theo optimistic locking semantics.
+For managed entity updates, the JPA provider uses the version to detect updates against stale state under optimistic locking semantics.
 
-Một dạng SQL minh họa:
+Conceptual SQL:
 
 ```sql
 UPDATE purchase_orders
@@ -1203,17 +1203,17 @@ WHERE id = 9001
   AND version = 5;
 ```
 
-Nếu không còn row phù hợp, provider có thể phát hiện optimistic conflict theo lifecycle/transaction.
+If no row matches because the version changed, the provider detects the optimistic conflict per lifecycle/transaction rules.
 
-### 20.2. @Version không bảo vệ mọi điều kiện authorization
+### 20.2. `@Version` does not protect all authorization conditions
 
-Giả sử role của actor bị thu hồi trong bảng `memberships` nhưng Order không bị update version. `@Version` trên Order **không tự phát hiện** role đã bị thay đổi.
+Suppose the actor's role is revoked in `memberships`, while Order's version did not change. `@Version` on Order **does not automatically detect** the role change.
 
-Nếu business yêu cầu quyền phải còn hiệu lực đến thời điểm commit, cần một transaction/locking/authorization consistency strategy phù hợp.
+If business policy requires permissions to remain valid until commit time, design an appropriate transaction/locking/authorization-consistency strategy.
 
 ### 20.3. Conditional update
 
-Một thao tác đơn giản có thể dùng điều kiện ngay trong SQL:
+A simple operation can place the condition directly in SQL:
 
 ```sql
 UPDATE purchase_orders
@@ -1223,47 +1223,47 @@ WHERE id = :orderId
   AND status = 'DRAFT';
 ```
 
-Sau đó kiểm tra số rows affected. Đây là **state transition guard ở database statement**.
+Then check affected row count. This is a **state transition guard inside the database statement**.
 
-Nhưng lưu ý: nếu thực hiện bằng JPQL bulk DML thì entity callbacks, managed state và version semantics khác với managed entity update; không tự coi hai cách hoàn toàn tương đương.
+Note: if executed via JPQL bulk DML, entity callbacks, managed state, and version semantics differ from managed entity updates; never treat the two as completely equivalent.
 
-### 20.4. Khi cần lock
+### 20.4. When locking is needed
 
-Một số quy tắc như hạn mức tồn kho/chi tiêu cần:
+Rules like inventory or spending limits need:
 
-- Atomic conditional update.
+- Atomic conditional updates.
 - Optimistic locking.
-- Pessimistic lock.
-- Transaction isolation thích hợp.
+- Pessimistic locks.
+- Appropriate transaction isolation.
 - Unique/FK constraints.
-- Hoặc một protocol cấp phát theo resource.
+- Or a resource allocation protocol.
 
-Không dùng duy nhất câu `SELECT COUNT(...)` rồi tin trạng thái sẽ giữ nguyên đến lúc commit.
+Never rely solely on a `SELECT COUNT(...)` assuming the state remains unchanged until commit.
 
-## 21. Row ownership và child associations
+## 21. Row ownership and child associations
 
-Một API:
+An API:
 
 ```http
 DELETE /api/orders/9001/lines/500
 ```
 
-có ít nhất ba đối tượng cần xét:
+involves at least three objects to verify:
 
-1. Actor thuộc tenant nào?
-2. Order#9001 có thuộc phạm vi actor không?
-3. Line#500 có thật sự thuộc Order#9001 không?
+1. Which tenant does the actor belong to?
+2. Is Order#9001 within the actor's scope?
+3. Does Line#500 truly belong to Order#9001?
 
-### 21.1. Sai: xóa line theo ID bất kỳ
+### 21.1. Wrong: deleting a line by arbitrary ID
 
 ```java
 OrderLine line = em.find(OrderLine.class, lineId);
 em.remove(line);
 ```
 
-Nếu chỉ kiểm tra orderId ở URL nhưng không kiểm tra membership, client có thể nhắm đến một line của Order khác.
+If only `orderId` from the URL is checked without verifying child membership, a client can target a line belonging to another Order.
 
-### 21.2. Query có cả parent và tenant predicates
+### 21.2. Query with both parent and tenant predicates
 
 ```java
 OrderLine line = em.createQuery(
@@ -1287,19 +1287,19 @@ OrderLine line = em.createQuery(
 );
 ```
 
-Sau đó vẫn phải kiểm tra quyền xóa line và business state của Order.
+Afterwards, still check permission to delete the line and the Order's business state.
 
-### 21.3. DB FK kiểm tra quan hệ tồn tại, không bảo vệ permission
+### 21.3. DB FKs verify relationship existence, not permissions
 
-FK đảm bảo `order_lines.order_id` tham chiếu Order hiện hữu. Nó không nhất thiết biết caller có quyền xóa Line#500.
+An FK ensures `order_lines.order_id` references an existing Order. It does not know whether the caller has permission to delete Line#500.
 
-### 21.4. Quan hệ nhiều tenant cần composite FK tương ứng
+### 21.4. Multi-tenant relationships need matching composite FKs
 
-Nếu OrderLine có `tenant_id` riêng, có thể thiết kế composite FK tới `(tenant_id, order_id)` để ngăn child tenant-A trỏ parent tenant-B. Nếu schema không giữ tenant trên child, isolation phải được bảo vệ bằng cấu trúc tham chiếu/layer khác.
+If `OrderLine` carries its own `tenant_id`, a composite FK to `(tenant_id, order_id)` can block a `tenant-A` child from pointing to a `tenant-B` parent. If the schema does not duplicate tenant onto the child, isolation must be protected by the reference structure/other layers.
 
-## 22. JPA cascade và orphanRemoval không phải security policy
+## 22. JPA cascade and `orphanRemoval` are not security policies
 
-Một parent mapping:
+A parent mapping:
 
 ```java
 @OneToMany(
@@ -1313,35 +1313,35 @@ Một parent mapping:
 private List<OrderLine> lines;
 ```
 
-có thể tự lan truyền lifecycle operations và xóa orphan lines theo mapping semantics.
+can propagate lifecycle operations and delete orphan lines per mapping semantics.
 
-### 22.1. Điều cascade không làm
+### 22.1. What cascades do not do
 
-- Không kiểm tra actor có quyền xóa child.
-- Không kiểm tra tenant từ security principal.
-- Không kiểm tra child có được chuyển sang parent khác không.
-- Không bảo đảm URL orderId khớp child thuộc về.
-- Không ngăn mass assignment qua detached graph.
+- They do not check whether the actor may delete the child.
+- They do not check tenant from the security principal.
+- They do not check whether a child may move to another parent.
+- They do not ensure the URL `orderId` owns the child.
+- They do not prevent mass assignment through a detached graph.
 
-### 22.2. Không expose mutable collection cho client
+### 22.2. Do not expose mutable collections directly to clients
 
-Nếu request được bind thành entity rồi merge, việc bỏ thiếu một collection có thể bị diễn giải thành thay đổi graph và tạo side effects với orphanRemoval.
+If a request is bound into an entity and merged, omitting a collection can be interpreted as a graph modification, triggering unintended `orphanRemoval` side effects.
 
-### 22.3. Chỉ thay đổi graph qua commands
+### 22.3. Modify graphs only via commands
 
-Ví dụ:
+Example:
 
 ```java
 order.removeLine(line);
 ```
 
-sau khi service kiểm tra authorization và domain invariants. Helper cập nhật cả hai phía quan hệ; database FK/orphan removal đảm bảo lifecycle lưu trữ phù hợp.
+after the service checks authorization and domain invariants. The helper updates both sides of the relation; database FK/orphan removal handles storage lifecycle accordingly.
 
-### 22.4. Không cascade REMOVE tới shared entities
+### 22.4. Do not cascade REMOVE to shared entities
 
-Đừng đặt `CascadeType.ALL` trên `@ManyToOne Product` dùng chung chỉ để “lưu dễ hơn”, vì có thể cascade REMOVE gây tác động tới dữ liệu không thuộc aggregate.
+Avoid placing `CascadeType.ALL` on a shared `@ManyToOne Product` just for “convenience saving”, as cascading REMOVE can affect data outside the aggregate.
 
-## 23. Bulk DML, native SQL và bypass các rào chắn ở entity
+## 23. Bulk DML, native SQL, and bypassing entity guardrails
 
 JPQL bulk update:
 
@@ -1360,40 +1360,40 @@ int updated = em.createQuery(
 .executeUpdate();
 ```
 
-### 23.1. Bulk DML bỏ qua những gì?
+### 23.1. What does bulk DML bypass?
 
-Bulk JPQL DML không đi qua từng managed entity update theo cách dirty checking thông thường; không tự gọi entity callbacks trên từng row hoặc tự đồng bộ mọi entity đang managed.
+Bulk JPQL DML does not go through per-managed-entity updates via standard dirty checking; it does not automatically invoke entity callbacks on every row or synchronize managed entities in memory.
 
-Do đó nếu security/domain policy được đặt chỉ trong:
+Therefore, if security/domain policy sits solely in:
 
 ```java
 @PreUpdate
 void validateAccess() { ... }
 ```
 
-thì bulk DML có thể bỏ qua. Authorization cũng **không nên** được gắn độc quyền vào JPA lifecycle callback.
+bulk DML can bypass it. Authorization should **never** reside exclusively in JPA lifecycle callbacks.
 
-### 23.2. Authorization phải xảy ra trước bulk operation
+### 23.2. Authorization must happen before the bulk operation
 
-Với batch action, service cần xác thực actor có quyền thực hiện hành động hàng loạt, xác định tập rows được phép và dùng predicates phù hợp.
+For batch actions, the service must verify the actor is permitted to execute the bulk action, determine the allowed row set, and apply appropriate predicates.
 
-Một `WHERE tenant_id = :tenantId` là lớp scoping cơ bản; nếu permissions ở mức order/owner cụ thể thì phải đưa vào policy/query hoặc kiểm tra theo quy trình thích hợp.
+`WHERE tenant_id = :tenantId` is the baseline scoping layer; if permissions are per-order/owner, include them in the policy/query or check per an appropriate workflow.
 
-### 23.3. DB constraints vẫn có vai trò
+### 23.3. DB constraints still apply
 
-Unique/FK/CHECK/NOT NULL vẫn được database áp dụng cho DML theo semantics của DB, kể cả khi JPA callbacks không chạy.
+Unique/FK/CHECK/NOT NULL are still enforced by the database on DML per DB semantics, even when JPA callbacks do not run.
 
-RLS cũng có thể áp dụng nếu DB role/context/policy được cấu hình đúng.
+RLS can also apply if DB roles/contexts/policies are properly configured.
 
-### 23.4. Native SQL càng cần kỷ luật
+### 23.4. Native SQL demands even stricter discipline
 
-Một câu `UPDATE purchase_orders SET status=...` thiếu WHERE có thể tác động mọi tenant. Parameter binding không tự thêm tenant predicate.
+An `UPDATE purchase_orders SET status=...` missing `WHERE` can affect every tenant. Parameter binding does not insert a tenant predicate by itself.
 
-Cần giới hạn quyền DB, kiểm soát query templates, review, tests và transactional safeguards.
+Restrict DB privileges, control query templates, review, test, and apply transactional safeguards.
 
-### 23.5. Persistence context có thể stale
+### 23.5. Persistence context can become stale
 
-Sau bulk DML:
+After bulk DML:
 
 ```java
 em.flush();
@@ -1401,18 +1401,18 @@ int rows = query.executeUpdate();
 em.clear();
 ```
 
-mẫu này chỉ phù hợp khi `clear()` là chủ đích (mọi entities hiện managed sẽ bị detach). Một transaction phức tạp có thể cần thiết kế flush/reload cẩn thận hơn.
+this pattern is suitable only when `clear()` is intentional (all currently managed entities become detached). Complex transactions may require more careful flush/reload design.
 
-## 24. Soft delete: bảo mật khác với hiển thị
+## 24. Soft delete: security differs from display
 
-Một hệ thống có field:
+A system has a field:
 
 ```java
 @Column(nullable = false)
 private boolean deleted;
 ```
 
-và thay DELETE thật bằng:
+and replaces hard DELETE with:
 
 ```sql
 UPDATE purchase_orders
@@ -1420,27 +1420,27 @@ SET deleted = true
 WHERE id = :id;
 ```
 
-### 24.1. deleted=true không phải physical deletion
+### 24.1. `deleted=true` is not physical deletion
 
-Row vẫn nằm trong database và có thể được nhìn thấy bởi:
+The row remains in the database and can still be seen by:
 
-- Native SQL queries không filter.
+- Unfiltered native SQL queries.
 - Admin tools.
 - Audit/report jobs.
 - Database backups.
-- Một số joins/queries khác.
+- Other joins/queries.
 
-Nếu yêu cầu pháp lý là xóa dữ liệu thực hoặc hạn chế lưu PII, soft delete không tự đáp ứng.
+If legal compliance requires real data deletion or limiting PII retention, soft delete alone does not satisfy it.
 
-### 24.2. Filter deleted rows phải nhất quán
+### 24.2. Filtering deleted rows must be consistent
 
-Repository có thể dùng `WHERE o.deleted = false`. Hibernate có soft-delete/filter extensions; chúng là cơ chế provider-specific, cần kiểm tra với native SQL và bulk queries.
+Repositories can use `WHERE o.deleted = false`. Hibernate provides soft-delete/filter extensions; those are provider-specific mechanisms and must be checked against native SQL and bulk queries.
 
-### 24.3. Unique constraints với soft delete
+### 24.3. Unique constraints with soft delete
 
-Nếu muốn tái sử dụng `reference` sau khi một Order bị soft delete, cần quy tắc uniqueness rõ ràng.
+If `reference` should be reusable after an Order is soft-deleted, clear uniqueness rules are needed.
 
-Một filtered/partial unique index như:
+A filtered/partial unique index like:
 
 ```sql
 CREATE UNIQUE INDEX uq_active_order_reference
@@ -1448,24 +1448,24 @@ ON purchase_orders(tenant_id, reference)
 WHERE deleted = false;
 ```
 
-là ví dụ **PostgreSQL-specific**, không phải một annotation `@UniqueConstraint` portable JPA giải quyết đầy đủ mọi trường hợp. DBMS khác có phương án khác.
+is a **PostgreSQL-specific** example, not a portable JPA `@UniqueConstraint` annotation that handles every case. Other DBMSs have different mechanisms.
 
-### 24.4. Security policy và retention policy khác nhau
+### 24.4. Security policy and retention policy differ
 
-Không trả một soft-deleted row qua API không tự bảo đảm dữ liệu đã bị purge, mã hóa hoặc đáp ứng retention.
+Not returning a soft-deleted row via the API does not ensure the data is purged, encrypted, or compliant with retention policies.
 
-## 25. Audit và khả năng quy trách nhiệm
+## 25. Auditing and accountability
 
-Bảo mật dữ liệu còn cần biết:
+Data security also requires knowing:
 
-- Ai thực hiện một thay đổi?
-- Hành động gì?
-- Trên resource nào?
-- Trước/sau trạng thái ở mức cần audit?
-- Giao dịch đã commit hay rollback?
-- Log có bị giả mạo hoặc sửa trái phép không?
+- Who made a change?
+- What action?
+- On which resource?
+- Before/after state at an auditable level?
+- Did the transaction commit or roll back?
+- Can logs be forged or tampered with?
 
-### 25.1. Entity listeners có thể hỗ trợ audit fields
+### 25.1. Entity listeners can assist with audit fields
 
 ```java
 @PrePersist
@@ -1474,61 +1474,61 @@ void onCreate() {
 }
 ```
 
-nhưng callback không có đủ context để xác minh mọi authorization. Nó cũng không tự tạo một audit trail bất biến với xác nhận sau commit.
+but callbacks lack sufficient context to verify full authorization. Nor do they automatically produce an immutable audit trail confirmed after commit.
 
-### 25.2. Bulk DML và external writers
+### 25.2. Bulk DML and external writers
 
-Một bulk UPDATE hoặc SQL job có thể không kích hoạt entity listeners, nên chỉ dựa vào callbacks cho audit quan trọng có thể tạo lỗ hổng coverage.
+A bulk UPDATE or SQL job may not trigger entity listeners, so relying solely on callbacks for critical auditing leaves coverage gaps.
 
-### 25.3. Audit không chỉ là log thông thường
+### 25.3. Auditing is not ordinary logging
 
-Một HTTP log có thể ghi “requested submit” nhưng transaction rollback. Nếu nghiệp vụ cần bằng chứng thay đổi durable, có thể sử dụng transactional audit table, CDC hoặc transactional outbox theo thiết kế phù hợp.
+An HTTP log may record “requested submit” while the transaction rolls back. If business rules require durable change evidence, use a transactional audit table, CDC, or transactional outbox per appropriate design.
 
-### 25.4. Không ghi secrets/PII thừa
+### 25.4. Do not record excess secrets/PII
 
-Audit nên lưu tối thiểu các thông tin cần thiết, có quyền truy cập riêng và retention policy. Tránh log raw tokens, passwords, personal identifiers hoặc payload toàn phần một cách thiếu kiểm soát.
+Audits should store the minimum required data, with separate access controls and retention policies. Avoid logging raw tokens, passwords, personal identifiers, or full payloads without control.
 
-## 26. Encryption và bảo vệ dữ liệu nhạy cảm
+## 26. Encryption and protecting sensitive data
 
-Constraints bảo vệ tính hợp lệ của dữ liệu nhưng **không tự giữ bí mật giá trị**.
+Constraints protect data validity, yet **do not automatically keep values confidential**.
 
-Một cột:
+A column:
 
 ```sql
 email VARCHAR(255) NOT NULL UNIQUE
 ```
 
-vẫn có thể chứa PII ở dạng đọc được bởi người có quyền DB.
+still holds PII readable by anyone with DB access.
 
-### 26.1. Các lớp bảo vệ dữ liệu nhạy cảm
+### 26.1. Sensitive data protection layers
 
 - Encryption in transit (TLS).
-- Encryption at rest của storage/database.
-- Application-level encryption cho trường đặc biệt nhạy cảm khi yêu cầu.
-- Password hashing với thuật toán phù hợp (không lưu plaintext password).
-- Access controls trên bảng/cột/schema.
-- Masking/redaction ở API/logs.
-- Key management và rotation.
+- Encryption at rest in storage/database.
+- Application-level encryption for particularly sensitive fields when required.
+- Password hashing with a suitable algorithm (never store plaintext passwords).
+- Access controls on tables/columns/schemas.
+- Masking/redaction in APIs/logs.
+- Key management and rotation.
 
-### 26.2. AttributeConverter không tự biến dữ liệu thành an toàn
+### 26.2. `AttributeConverter` does not automatically make data secure
 
-JPA `AttributeConverter` có thể mã hóa/chuyển đổi giá trị trước khi lưu, nhưng bảo mật thực tế phụ thuộc algorithm, nonce/IV, key management, rotation, threat model và quyền truy cập.
+A JPA `AttributeConverter` can encrypt/transform values before storing, yet real security depends on algorithm, nonce/IV, key management, rotation, threat model, and access control.
 
-Không gọi Base64 encoding hoặc một phép biến đổi reversible đơn giản không có key là “mã hóa”.
+Never call Base64 encoding or a simple keyless reversible transform “encryption”.
 
-### 26.3. Tìm kiếm và uniqueness trên dữ liệu mã hóa
+### 26.3. Search and uniqueness on encrypted data
 
-Nếu mã hóa email ngẫu nhiên có nonce, cùng email có thể tạo ciphertext khác nhau; DB UNIQUE trên ciphertext **không còn cưỡng chế uniqueness của plaintext**.
+If emails are encrypted with random nonces, the same email produces different ciphertexts; DB `UNIQUE` on ciphertext **no longer enforces plaintext uniqueness**.
 
-Có thể cần blind index/hash được thiết kế chuyên biệt với threat model và key management, chứ không tự dùng `@Column(unique=true)` trên ciphertext rồi coi là đủ.
+A purpose-built blind index/hash with proper threat modeling and key management may be needed, rather than putting `@Column(unique=true)` on ciphertext and assuming it suffices.
 
-### 26.4. Phân quyền vẫn thiết yếu
+### 26.4. Authorization remains essential
 
-Ngay cả khi database có encryption at rest, application đã giải mã vẫn có thể vô tình trả dữ liệu tenant khác. Encryption không thay thế authorization.
+Even with database encryption at rest, the decrypted application layer can still accidentally return another tenant's data. Encryption does not replace authorization.
 
-## 27. Chiến lược transaction cho những thao tác nhạy cảm
+## 27. Transaction strategies for sensitive operations
 
-Một action như approve payment/refund có thể yêu cầu nhiều bước:
+An action like approving a payment/refund may involve several steps:
 
 ```text
 Authenticate actor
@@ -1546,39 +1546,39 @@ Persist audit record
 Commit atomically
 ```
 
-### 27.1. Đặt operation tại transactional service
+### 27.1. Place the operation in a transactional service
 
-Không rải kiểm tra qua nhiều controllers mà mỗi controller tự thực hiện một nửa policy.
+Do not scatter checks across multiple controllers where each enforces half the policy.
 
-### 27.2. Đảm bảo kiểm tra và ghi phù hợp cùng transaction
+### 27.2. Ensure checks and writes align in the same transaction
 
-Đọc dữ liệu ở một transaction rồi ghi ở transaction khác có thể làm check stale. Tuy nhiên chỉ đặt `@Transactional` không tự bảo đảm mọi invariant nhiều hàng dưới concurrency.
+Reading data in one transaction and writing in another can leave checks stale. However, simply adding `@Transactional` does not guarantee all multi-row invariants under concurrency.
 
-### 27.3. Khi authorization dùng dữ liệu từ DB
+### 27.3. When authorization relies on DB data
 
-Nếu quyền dựa vào một row `approval_limits` hoặc `memberships` có thể thay đổi đồng thời, cần xác định:
+If permission depends on an `approval_limits` or `memberships` row that can change concurrently, determine:
 
-- Quyền ở thời điểm request hay đến thời điểm commit?
-- Có dùng snapshot/isolation nào?
-- Có lock/version membership không?
-- Có kiểm tra lại trước write không?
-- Có rule thu hồi quyền tức thời không?
+- Are permissions evaluated at request time or valid through commit?
+- Which snapshot/isolation level is used?
+- Should the membership row be locked/versioned?
+- Should it be re-checked before writing?
+- Is instant revocation required?
 
-Không có một câu trả lời chung; yêu cầu nghiệp vụ và threat model quyết định.
+There is no one-size-fits-all answer; business requirements and threat model dictate the choice.
 
-### 27.4. Transaction rollback khi lỗi
+### 27.4. Roll back transactions on error
 
-Một FK/UNIQUE/optimistic lock exception có thể làm transaction rollback-only. Không tiếp tục các thao tác ghi sau lỗi nếu transaction đã không còn an toàn.
+An FK/UNIQUE/optimistic lock exception can mark the transaction rollback-only. Never continue write operations after an error when the transaction is no longer safe.
 
 ### 27.5. External side effects
 
-Không gọi payment gateway hoặc gửi email không thể rollback như một phần “DB transaction” rồi cho rằng cả hai được commit/rollback cùng nhau. Dùng idempotency, outbox và workflow phù hợp khi cần.
+Do not call a payment gateway or send non-rollbackable emails as part of a “DB transaction” assuming both commit/roll back together. Use idempotency, outbox, and appropriate workflows when needed.
 
-## 28. Query đọc và query ghi đều cần security scope
+## 28. Both read and write queries need security scope
 
-Đọc có thể làm lộ dữ liệu; ghi có thể làm hỏng dữ liệu. Cả hai phải xét object scope.
+Reads can leak data; writes can corrupt data. Both must check object scope.
 
-### 28.1. Đọc một Order
+### 28.1. Reading one Order
 
 ```jpql
 SELECT o
@@ -1587,7 +1587,7 @@ WHERE o.id = :id
   AND o.tenantId = :tenantId
 ```
 
-### 28.2. Liệt kê Orders
+### 28.2. Listing Orders
 
 ```jpql
 SELECT o
@@ -1596,13 +1596,13 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.id
 ```
 
-Với pagination:
+With pagination:
 
 ```java
 query.setMaxResults(50);
 ```
 
-### 28.3. Đếm Orders
+### 28.3. Counting Orders
 
 ```jpql
 SELECT COUNT(o)
@@ -1610,9 +1610,9 @@ FROM PurchaseOrder o
 WHERE o.tenantId = :tenantId
 ```
 
-Nếu count query quên tenant predicate, response có thể tiết lộ số lượng records của tenants khác, kể cả khi danh sách rows đã được lọc.
+If the count query omits the tenant predicate, the response can disclose record counts of other tenants even if the row list is filtered.
 
-### 28.4. Aggregate báo cáo
+### 28.4. Aggregate reports
 
 ```jpql
 SELECT SUM(o.totalAmount)
@@ -1620,9 +1620,9 @@ FROM PurchaseOrder o
 WHERE o.tenantId = :tenantId
 ```
 
-Một aggregate có thể làm lộ thông tin nhạy cảm dù không trả từng row. Không chỉ bảo vệ `findById()`.
+An aggregate can disclose sensitive information without returning individual rows. Do not protect only `findById()`.
 
-### 28.5. Ghi hàng loạt
+### 28.5. Bulk writes
 
 ```jpql
 UPDATE PurchaseOrder o
@@ -1631,42 +1631,42 @@ WHERE o.tenantId = :tenantId
   AND o.id IN :orderIds
 ```
 
-Cần xác minh actor có quyền thao tác **toàn bộ tập IDs**, xử lý trường hợp một phần IDs không tồn tại/không thuộc scope và kiểm tra số rows affected theo business contract.
+Verify the actor has permission over the **entire ID set**, handle cases where some IDs are missing/out-of-scope, and check the affected row count against the business contract.
 
-### 28.6. Export và search
+### 28.6. Exports and search
 
-CSV export, BI/report API, admin search, autocomplete cũng phải áp filter/scope, giới hạn dữ liệu và kiểm soát quyền. Đây là những con đường rò rỉ dễ bị quên vì không nằm trong REST CRUD chính.
+CSV exports, BI/report APIs, admin search, and autocomplete must also enforce filters/scope, data limits, and permissions. These are easily forgotten leak paths because they sit outside primary REST CRUD.
 
-## 29. Database owner constraints khác application ownership
+## 29. Database owner constraints differ from application ownership
 
-Khái niệm “owner” có thể mang nghĩa khác nhau:
+The word “owner” can mean different things:
 
-- **FK ownership:** entity nào chứa join column trong mapping.
-- **Aggregate ownership:** domain root nào chịu trách nhiệm lifecycle.
-- **Resource ownership:** user/team nào có quyền quản lý dữ liệu.
-- **DB role/table ownership:** database principal nào sở hữu schema object.
+- **FK ownership:** which entity holds the join column in the mapping.
+- **Aggregate ownership:** which domain root is responsible for lifecycle.
+- **Resource ownership:** which user/team has permission to manage data.
+- **DB role/table ownership:** which database principal owns the schema object.
 
-Chúng **không đồng nghĩa**.
+They are **not synonymous**.
 
 ### 29.1. JPA owning side
 
-`OrderLine.order` sở hữu FK trong quan hệ hai chiều `@OneToMany(mappedBy="order")`. Điều này không cho biết user nào được sửa OrderLine.
+`OrderLine.order` owns the FK in a bidirectional `@OneToMany(mappedBy="order")` relation. This says nothing about which user may edit `OrderLine`.
 
 ### 29.2. Aggregate root
 
-`PurchaseOrder` có methods `addLine/removeLine` để giữ invariant. Điều này không chứng minh bất kỳ caller nào gọi method cũng có quyền.
+`PurchaseOrder` provides `addLine/removeLine` to maintain invariants. This does not prove every caller invoking those methods is authorized.
 
 ### 29.3. Database table owner
 
-DB role sở hữu bảng có thể có privileges đặc biệt. Nó không đại diện “chủ sở hữu đơn hàng” trong nghiệp vụ.
+A DB role owning a table may hold special privileges. It does not represent the business “order owner”.
 
-### 29.4. Đừng dùng một từ “owner” mà không nêu loại
+### 29.4. Never use the word “owner” without specifying which kind
 
-Khi review security/mapping, luôn xác định loại ownership đang được nói tới để tránh thiết kế sai lớp.
+During security/mapping reviews, always clarify which kind of ownership is meant to avoid designing at the wrong layer.
 
-## 30. Đặt ranh giới cho background jobs và imports
+## 30. Setting boundaries for background jobs and imports
 
-Một batch import có thể bỏ qua controller validation nhưng vẫn dùng JPA:
+A batch import can bypass controller validation while still using JPA:
 
 ```java
 for (ImportRow row : rows) {
@@ -1675,120 +1675,120 @@ for (ImportRow row : rows) {
 }
 ```
 
-### 30.1. Vấn đề
+### 30.1. Problem
 
-Nếu batch tin mọi `tenantId` trong file CSV, một file được upload có thể tạo cross-tenant writes.
+If the batch trusts any `tenantId` inside the CSV file, an uploaded file can cause cross-tenant writes.
 
-### 30.2. Chính sách phù hợp
+### 30.2. Proper policy
 
-- Xác định identity của job/người yêu cầu.
-- Tenant phải đến từ trusted job scope hoặc được xác minh.
-- Validate các fields của từng row.
-- Resolve các reference entities trong đúng tenant.
-- Dùng domain methods cho transitions.
-- Giữ DB constraints/FK/UNIQUE.
-- Quản lý transaction theo chunks.
-- Ghi audit/correlation ID.
-- Không bỏ qua authorization chỉ vì “internal”.
+- Identify the job/requester identity.
+- Tenant must come from a trusted job scope or be verified.
+- Validate fields on each row.
+- Resolve reference entities within the exact tenant.
+- Use domain methods for transitions.
+- Keep DB constraints/FK/UNIQUE.
+- Manage transactions in chunks.
+- Record audit/correlation IDs.
+- Never skip authorization just because it is “internal”.
 
-### 30.3. Event consumers cũng vậy
+### 30.3. Event consumers too
 
-Một event có thể đến từ service được tin nhưng payload vẫn cần schema validation, identity/resource scoping và idempotency. Trust boundary không tự biến mất khi chuyển từ HTTP sang message queue.
+An event may come from a trusted service, yet its payload still requires schema validation, identity/resource scoping, and idempotency. Trust boundaries do not vanish when moving from HTTP to a message queue.
 
-### 30.4. DBA/scripts là đường ghi khác
+### 30.4. DBA/scripts are another write path
 
-Nếu nhiều writers trực tiếp ghi DB, các ràng buộc quan trọng phải được DB cưỡng chế hoặc có một data access architecture bảo đảm tất cả writers tuân thủ policy tương ứng.
+If multiple writers write directly to the DB, critical invariants must be DB-enforced or governed by a data-access architecture ensuring all writers comply with policy.
 
-## 31. Chính sách đa tenant theo kiến trúc lưu trữ
+## 31. Multi-tenant policies by storage architecture
 
-Một số chiến lược:
+Several strategies:
 
-| Kiến trúc | Ý tưởng | Điểm cần bảo vệ |
+| Architecture | Idea | Protection focus |
 | --- | --- | --- |
-| Shared database, shared schema | Có cột `tenant_id` | Query scoping, FK/UNIQUE theo tenant, RLS tùy DB |
-| Shared database, schema per tenant | Mỗi tenant có schema riêng | Connection/schema switching, quyền DB, migration cho từng schema |
-| Database per tenant | Mỗi tenant DB riêng | Routing datasource, credentials, migrations, backups, isolation |
-| Hybrid | Dữ liệu lớn/nhạy cảm tách riêng | Quy tắc routing và transaction rõ |
+| Shared database, shared schema | `tenant_id` column | Query scoping, tenant-scoped FK/UNIQUE, DB-dependent RLS |
+| Shared database, schema per tenant | Dedicated schema per tenant | Connection/schema switching, DB privileges, per-schema migrations |
+| Database per tenant | Dedicated DB per tenant | Datasource routing, credentials, migrations, backups, isolation |
+| Hybrid | Large/sensitive data isolated | Clear routing and transaction rules |
 
 ### 31.1. Shared schema
 
-Đơn giản vận hành, nhưng một query thiếu tenant condition có thể ảnh hưởng nhiều khách hàng. Composite FKs/RLS và kiểm thử isolation đặc biệt quan trọng.
+Operationally simple, yet a single query missing a tenant condition can affect multiple customers. Composite FKs/RLS and isolation testing are especially important.
 
 ### 31.2. Schema per tenant
 
-Không có nghĩa chỉ cần đặt `search_path` từ input client. Phải xác thực tenant và quản lý connection pool/schema context chắc chắn.
+Does not mean setting `search_path` from client input. Verify tenant identity and manage connection pool/schema context reliably.
 
 ### 31.3. Database per tenant
 
-Có thể cung cấp isolation mạnh hơn, nhưng vẫn cần authorization ở application và quản lý secrets/config/routing. Một bug chọn nhầm datasource vẫn nguy hiểm.
+Can offer stronger isolation, yet still requires application authorization and secret/config/routing management. A bug selecting the wrong datasource remains dangerous.
 
-### 31.4. Multi-tenancy provider features
+### 31.4. Provider multi-tenancy features
 
-Hibernate/EclipseLink có cơ chế multitenancy riêng. Chọn chúng phải hiểu current tenant resolver, connection provider, caching và interaction với transactions. Không mặc nhiên coi provider feature là giải pháp authorization hoàn chỉnh.
+Hibernate/EclipseLink provide dedicated multi-tenancy mechanisms. Using them requires understanding the current tenant resolver, connection provider, caching, and transaction interactions. Never assume a provider feature is a complete authorization solution.
 
-## 32. Chuẩn hóa lỗi mà không làm lộ dữ liệu
+## 32. Standardizing errors without leaking data
 
-API có thể gặp:
+An API may encounter:
 
-| Trường hợp | Phản hồi thường cân nhắc | Lưu ý |
+| Case | Common response choice | Note |
 | --- | --- | --- |
-| Chưa xác thực | 401 | Không tiết lộ dữ liệu |
-| Đã xác thực nhưng bị cấm | 403 hoặc 404 theo policy | Tránh existence leak |
-| DTO sai | 400/422 | Chỉ trả field errors được phép |
-| Entity không tồn tại/không nhìn thấy | 404 | Không phân biệt tenant khác nếu cần ẩn |
-| UNIQUE conflict | 409 | Không trả SQL constraint raw |
-| Optimistic conflict | 409 | Có thể yêu cầu reload/retry |
-| DB tạm thời không sẵn sàng | 5xx phù hợp | Retry policy có giới hạn |
-| Authorization backend lỗi | Fail closed theo policy | Không mặc định cho phép |
+| Unauthenticated | 401 | Reveal no data |
+| Authenticated but forbidden | 403 or 404 per policy | Avoid existence leak |
+| Invalid DTO | 400/422 | Return only allowed field errors |
+| Entity missing/invisible | 404 | Do not distinguish other tenants if hiding existence |
+| UNIQUE conflict | 409 | Never return raw SQL constraint |
+| Optimistic conflict | 409 | Can prompt reload/retry |
+| DB temporarily unavailable | Appropriate 5xx | Bounded retry policy |
+| Authorization backend failure | Fail closed per policy | Never default to allow |
 
-Đây là **ví dụ thiết kế HTTP API**, không phải quy định tự động của JPA.
+These are **HTTP API design examples**, not automatic JPA rules.
 
-### 32.1. Phân loại exceptions
+### 32.1. Classifying exceptions
 
 - `jakarta.validation.ConstraintViolationException`: Bean Validation.
-- JPA optimistic exceptions: xung đột version/lifecycle.
-- DB constraint exceptions qua provider/JDBC: FK/UNIQUE/CHECK/NOT NULL.
+- JPA optimistic exceptions: version/lifecycle conflicts.
+- DB constraint exceptions via provider/JDBC: FK/UNIQUE/CHECK/NOT NULL.
 - Security exceptions: authentication/authorization.
 
-Không đưa tất cả vào một `catch (Exception)` rồi luôn trả 200 hoặc luôn trả “not found”.
+Never dump everything into `catch (Exception)` and always return 200 or always return “not found”.
 
-### 32.2. Không leak stack traces
+### 32.2. Do not leak stack traces
 
-Raw DB errors có thể chứa table/column names, SQL literals hoặc dữ liệu nhạy cảm. Client chỉ cần lỗi có ý nghĩa và correlation ID phù hợp.
+Raw DB errors can contain table/column names, SQL literals, or sensitive data. Clients only need a meaningful error and correlation ID.
 
-### 32.3. Logging phù hợp
+### 32.3. Appropriate logging
 
-Internal logs có thể ghi operation ID, tenant ID đã được phép log theo policy, error category và trace ID; tránh ghi token/password, PII hoặc toàn bộ SQL bind values một cách mặc định.
+Internal logs can record operation ID, policy-permitted tenant ID, error category, and trace ID; avoid logging tokens/passwords, PII, or full SQL bind values by default.
 
-## 33. Kiểm thử bảo vệ biên ứng dụng
+## 33. Testing application boundary protection
 
-Nhóm test đầu tiên chứng minh caller không thể vượt qua các điểm truy cập.
+The first test group proves callers cannot bypass access points.
 
-### 33.1. Test authentication
+### 33.1. Authentication tests
 
-- Không có token.
-- Token hết hạn/không hợp lệ.
-- Token sai audience.
-- Service identity không có scope.
-- Tenant context không được xác định.
+- Missing token.
+- Expired/invalid token.
+- Wrong-audience token.
+- Service identity lacking scope.
+- Undefined tenant context.
 
-Kỳ vọng từ chối theo contract.
+Expect rejection per contract.
 
-### 33.2. Test object-level authorization
+### 33.2. Object-level authorization tests
 
-Cho tenant-A và tenant-B có Orders riêng:
+Given `tenant-A` and `tenant-B` with separate Orders:
 
 ```text
 Actor alice / tenant-A
-  GET Order tenant-A -> allowed nếu role phù hợp
+  GET Order tenant-A -> allowed if role fits
   GET Order tenant-B -> denied/not visible
   PATCH Order tenant-B -> denied
-  DELETE Line thuộc tenant-B -> denied
+  DELETE Line belonging to tenant-B -> denied
 ```
 
-### 33.3. Test field-level authorization
+### 33.3. Field-level authorization tests
 
-Gửi các fields nội bộ trong JSON:
+Send internal fields in JSON:
 
 ```json
 {
@@ -1799,31 +1799,31 @@ Gửi các fields nội bộ trong JSON:
 }
 ```
 
-Theo contract, ứng dụng nên từ chối unknown fields hoặc bỏ qua chúng một cách an toàn; dù theo hướng nào, **chúng không được làm thay đổi những fields bị cấm**.
+Per contract, the application should reject unknown fields or ignore them safely; either way, **they must never modify forbidden fields**.
 
-### 33.4. Test nested IDs
+### 33.4. Nested ID tests
 
-Request trên Order A nhưng line ID thuộc Order B phải bị từ chối; không chỉ test Order ID ở URL.
+A request on Order A with a line ID belonging to Order B must be rejected; do not test only the URL Order ID.
 
-### 33.5. Test aggregate endpoints
+### 33.5. Aggregate endpoint tests
 
-Search, COUNT, SUM, export và pagination đều phải áp cùng authorization/tenant scope.
+Search, COUNT, SUM, exports, and pagination must all enforce the same authorization/tenant scope.
 
-### 33.6. Test SQL injection
+### 33.6. SQL injection tests
 
-Dữ liệu như dấu nháy, Unicode và các mẫu input bất thường phải được xử lý như **giá trị**, không thay đổi query structure. Dynamic sort/table names chỉ nhận allowlisted identifiers.
+Inputs with quotes, Unicode, and unusual patterns must be processed as **values**, without altering query structure. Dynamic sort/table names accept only allowlisted identifiers.
 
-## 34. Kiểm thử ràng buộc dữ liệu thực tại database
+## 34. Testing real database constraints
 
-Nhóm test thứ hai phải chạy với **database có constraints thật**, không chỉ mock repository.
+The second test group must run against a **database with real constraints**, not just mocked repositories.
 
 ### 34.1. Foreign key test
 
-Thử lưu Order với `customer_id` không tồn tại. Database phải từ chối theo FK.
+Attempt to save an Order with a nonexistent `customer_id`. The database must reject via FK.
 
 ### 34.2. Cross-tenant composite FK test
 
-Customer#202 thuộc tenant-B; thử INSERT:
+Customer#202 belongs to `tenant-B`; attempt INSERT:
 
 ```sql
 INSERT INTO purchase_orders (
@@ -1844,31 +1844,31 @@ VALUES (
 );
 ```
 
-Kỳ vọng composite FK ngăn state không hợp lệ, giả định fixtures/DDL đúng.
+Expect the composite FK to block the invalid state, assuming proper fixtures/DDL.
 
 ### 34.3. Unique test
 
-Tạo hai Orders trong tenant-A cùng reference. DB phải từ chối trạng thái duplicate. Kiểm tra tenant-B có thể dùng cùng reference nếu rule cho phép.
+Create two Orders in `tenant-A` with the same reference. The DB must reject the duplicate state. Verify `tenant-B` can use the same reference if rules allow.
 
 ### 34.4. CHECK test
 
-Thử total_amount âm, status ngoài tập. DB từ chối ngay cả khi SQL được phát từ JDBC ngoài JPA.
+Test negative `total_amount` and out-of-set status. The DB rejects them even when SQL is issued via JDBC outside JPA.
 
 ### 34.5. Null test
 
-Thử null ở các cột bắt buộc. DB phải có `NOT NULL` thực sự.
+Test nulls on mandatory columns. The DB must have actual `NOT NULL` constraints.
 
-### 34.6. Test với migrations
+### 34.6. Testing with migrations
 
-Nếu production dùng Flyway/Liquibase, integration test nên chạy cùng migrations và giữ `jakarta.persistence.schema-generation.database.action=none` khi xác nhận schema production contract.
+If production uses Flyway/Liquibase, integration tests should run the same migrations and keep `jakarta.persistence.schema-generation.database.action=none` when verifying the production schema contract.
 
-### 34.7. Không chỉ test H2 rồi kết luận PostgreSQL an toàn
+### 34.7. Do not test only on H2 and conclude PostgreSQL is safe
 
-DDL/constraints/locking/RLS và enum types có thể khác. Với những tính năng như PostgreSQL RLS hoặc partial indexes, test cần đúng DBMS phù hợp.
+DDL/constraints/locking/RLS and enum types can differ. For features like PostgreSQL RLS or partial indexes, test against the appropriate DBMS.
 
-## 35. Concurrency tests: chứng minh Java check không đủ
+## 35. Concurrency tests: proving Java checks are insufficient
 
-### 35.1. Hai transactions tạo trùng reference
+### 35.1. Two transactions creating duplicate references
 
 ```text
 Start:
@@ -1886,514 +1886,514 @@ Concurrent commits:
   only one should succeed with UNIQUE in place
 ```
 
-Test phải kiểm soát timing bằng latch/barrier thích hợp, mở các transactions độc lập và xác minh **committed DB state**, không chỉ kết quả in-memory.
+Tests must coordinate timing with an appropriate latch/barrier, open independent transactions, and verify **committed DB state**, not just in-memory outcomes.
 
-### 35.2. Hai transactions sửa cùng Order
+### 35.2. Two transactions editing the same Order
 
-Với `@Version` trên Order:
+With `@Version` on Order:
 
-- T1 đọc version 3.
-- T2 đọc version 3.
-- T1 cập nhật và commit version mới.
-- T2 cập nhật dựa trên state cũ.
+- T1 reads version 3.
+- T2 reads version 3.
+- T1 updates and commits the new version.
+- T2 updates based on the old state.
 
-Kỳ vọng optimistic conflict theo semantics/provider.
+Expect optimistic conflict per provider semantics.
 
-### 35.3. Quyền thay đổi trong khi transaction đang mở
+### 35.3. Permissions changing while a transaction is open
 
-Test một membership bị thu hồi khi user đang submit. Expected outcome phụ thuộc security policy: permission snapshot tại thời điểm request hay phải còn tại commit.
+Test a membership being revoked while a user is submitting. Expected outcome depends on security policy: permission snapshot at request time or still valid at commit.
 
-Quan trọng là **định nghĩa contract** rồi chọn locking/isolation/authorization mechanism phù hợp, không khẳng định `@Transactional` tự giải quyết.
+What matters is **defining the contract** and choosing matching locking/isolation/authorization mechanisms, rather than claiming `@Transactional` solves it automatically.
 
-### 35.4. RLS và connection pool test
+### 35.4. RLS and connection pool tests
 
-Nếu dùng PostgreSQL RLS:
+If using PostgreSQL RLS:
 
-- Transaction tenant-A chỉ thấy rows A.
-- Transaction tenant-B chỉ thấy rows B.
-- Không có tenant setting thì fail closed.
-- Reuse physical connection không giữ tenant context cũ.
-- Queries ngoài expected transaction không thấy tenant rows.
-- App role không có `BYPASSRLS`/quyền đặc biệt không cần thiết.
-- INSERT/UPDATE không thể đổi tenantId của row trái policy.
+- `tenant-A` transaction sees only A's rows.
+- `tenant-B` transaction sees only B's rows.
+- Missing tenant setting fails closed.
+- Reusing a physical connection does not retain old tenant context.
+- Queries outside expected transactions see no tenant rows.
+- App role lacks `BYPASSRLS`/unnecessary special privileges.
+- INSERT/UPDATE cannot move a row's `tenantId` contrary to policy.
 
-## 36. Kiểm thử các đường ghi bypass JPA callbacks
+## 36. Testing write paths that bypass JPA callbacks
 
-Các tình huống cần test:
+Scenarios to test:
 
-1. Persist/merge một managed entity qua JPA.
+1. Persist/merge a managed entity via JPA.
 2. JPQL bulk update.
 3. Native SQL update.
 4. JDBC batch import.
 5. External writer/ETL.
-6. Migration script thay đổi records.
+6. Migration script altering records.
 7. Admin tool.
-8. Message consumer với payload không tin cậy.
+8. Message consumer with untrusted payload.
 
-### 36.1. Mục tiêu của test
+### 36.1. Goal of testing
 
-Không nhất thiết mọi đường đều phải dùng cùng domain methods; nhưng **những invariants được tuyên bố là dữ liệu không bao giờ được vi phạm** phải có cơ chế thực thi tương ứng và kiểm chứng được.
+Not every path needs to use the exact same domain methods; however, **invariants declared as data that must never be violated** must have corresponding enforcement and verification.
 
-### 36.2. Không đẩy mọi quy tắc vào trigger nếu không cần
+### 36.2. Avoid pushing all rules into triggers unnecessarily
 
-Database triggers có thể bảo vệ các invariants đặc biệt, nhưng tăng độ khó debug, versioning và portability. Dùng trigger khi có lý do kiến trúc; không thay toàn bộ application authorization bằng trigger không có user context đáng tin.
+Database triggers can protect specialized invariants, yet increase debugging, versioning, and portability complexity. Use triggers when architecturally justified; never replace all application authorization with triggers lacking trusted user context.
 
-### 36.3. Data import phải giữ tenant isolation
+### 36.3. Data imports must preserve tenant isolation
 
-Một import job có quyền ghi cross-tenant cần chính sách tường minh về scope, audit và validation, thay vì vô tình được miễn mọi kiểm tra.
+An import job permitted to write cross-tenant needs explicit scope, audit, and validation policies rather than accidentally being exempt from all checks.
 
-## 37. Threat modeling tối thiểu cho JPA application
+## 37. Minimal threat modeling for JPA applications
 
-Một cuộc review đơn giản có thể bắt đầu từ:
+A simple review can start with:
 
-| Tài sản | Mối đe dọa | Lớp bảo vệ |
+| Asset | Threat | Protection layer |
 | --- | --- | --- |
-| Orders của tenant khác | BOLA/IDOR | AuthZ + tenant-scoped query + RLS |
-| Quan hệ Order–Customer | Cross-tenant FK | Domain check + composite FK |
+| Other tenant's Orders | BOLA/IDOR | AuthZ + tenant-scoped query + RLS |
+| Order–Customer relationship | Cross-tenant FK | Domain check + composite FK |
 | Reference uniqueness | Concurrent duplicate | UNIQUE constraint |
-| Tổng tiền | Client sửa giá | DTO allowlist + server pricing + CHECK |
+| Total amount | Client edits price | DTO allowlist + server pricing + CHECK |
 | Status workflow | Bypass submit/approve | Domain method + AuthZ + transaction |
-| DB query | Injection | Bind params + allowlist + least privilege |
-| Thông tin nhạy cảm | Leaks từ API/logs | Field authorization + redaction + encryption |
-| Cache state | Stale/cross-tenant data | Cache key/invalidation/tenant-safe cache config |
-| Data export | Truy xuất hàng loạt | Scoped query + quotas + audit |
-| Migrations | DROP/ALTER nhầm | CI/CD controls + separate DB role + backup |
-| Background import | Bypass HTTP checks | Trusted identity + service policy + DB constraints |
+| DB queries | Injection | Bind params + allowlist + least privilege |
+| Sensitive info | Leaks from API/logs | Field authorization + redaction + encryption |
+| Cache state | Stale/cross-tenant data | Cache keys/invalidation/tenant-safe cache config |
+| Data export | Bulk exfiltration | Scoped query + quotas + audit |
+| Migrations | Accidental DROP/ALTER | CI/CD controls + separate DB role + backup |
+| Background import | Bypasses HTTP checks | Trusted identity + service policy + DB constraints |
 
-### 37.1. Một feature có thể có nhiều tài sản và entrypoints
+### 37.1. One feature can have multiple assets and entrypoints
 
-Không chỉ test REST endpoints. GraphQL, admin UI, scheduled jobs, listeners, event consumers và direct SQL integrations đều nằm trong threat model nếu chúng có quyền đọc/ghi dữ liệu.
+Do not test only REST endpoints. GraphQL, admin UI, scheduled jobs, listeners, event consumers, and direct SQL integrations all belong in the threat model if they read or write data.
 
-### 37.2. Cần test cả negative paths
+### 37.2. Negative paths must be tested
 
-Một ứng dụng có thể pass test “alice xem Order của alice” nhưng fail test “alice sửa Order của bob”. Security tests phải kiểm tra **những điều bị cấm**.
+An application may pass “alice views alice's Order” while failing “alice modifies bob's Order”. Security tests must check **what is forbidden**.
 
-### 37.3. Quan sát và cảnh báo
+### 37.3. Observability and alerting
 
-- Tần suất unauthorized access attempts.
+- Rate of unauthorized access attempts.
 - Cross-tenant query anomalies.
-- DB constraint violations bất thường.
-- Query timeout/large export.
+- Unusual DB constraint violations.
+- Query timeouts/large exports.
 - Membership/role changes.
 - RLS policy errors.
-- Các hành động quyền cao.
-- Data export volume.
+- High-privilege actions.
+- Data export volumes.
 
-Telemetry cần tránh biến thành nguồn rò rỉ PII.
+Telemetry must avoid becoming a PII leak source.
 
-## 38. Bảng chọn lớp bảo vệ đúng
+## 38. Table for choosing the right protection layer
 
-| Quy tắc | Nên kiểm tra sớm ở đâu? | Cần cưỡng chế cuối ở đâu? |
+| Rule | Where to check early? | Where to enforce finally? |
 | --- | --- | --- |
-| Caller được xác thực | Security filter/gateway | Không chỉ dựa vào DB row constraint |
-| Actor được đọc Order | Resource authorization/query scoping | DB RLS nếu có |
-| Actor được approve Order | Application policy/domain workflow | Có thể cần DB role/stored procedure theo threat model |
-| Tenant trong request đáng tin | Security context resolution | RLS/composite FK khi phù hợp |
-| Reference không trống | DTO + domain/Bean Validation | NOT NULL; CHECK bổ sung nếu cần |
-| Reference duy nhất theo tenant | Domain check để báo lỗi sớm | UNIQUE(tenant_id, reference) |
-| Customer cùng tenant | Service/domain | Composite FK |
-| Quantity > 0 | DTO + entity constructor | CHECK(quantity > 0) |
-| Không vượt tồn kho | Service transactional command | Atomic update/locking/protocol |
-| Version chưa stale | Service/current state | @Version + provider/DB update condition |
-| Dữ liệu bị xóa phải ẩn | Repository/API policy | RLS/view/retention policy tùy yêu cầu |
-| Không ai được sửa bảng schema | Deployment controls | DB GRANT/REVOKE |
-| API không lộ PII | Response projection/redaction | Column/row privilege, encryption tùy trường hợp |
+| Caller authenticated | Security filter/gateway | Never rely solely on DB row constraints |
+| Actor may read Order | Resource authorization/query scoping | DB RLS if present |
+| Actor may approve Order | Application policy/domain workflow | Possibly DB role/stored proc per threat model |
+| Tenant in request is trusted | Security context resolution | RLS/composite FK where suitable |
+| Reference non-blank | DTO + domain/Bean Validation | NOT NULL; additional CHECK if needed |
+| Reference unique per tenant | Domain check for early error | `UNIQUE(tenant_id, reference)` |
+| Same-tenant Customer | Service/domain | Composite FK |
+| Quantity > 0 | DTO + entity constructor | `CHECK(quantity > 0)` |
+| Do not exceed stock | Transactional service command | Atomic update/locking/protocol |
+| Version not stale | Service/current state | `@Version` + provider/DB update condition |
+| Deleted data hidden | Repository/API policy | RLS/view/retention policy per requirement |
+| Nobody alters table schema | Deployment controls | DB GRANT/REVOKE |
+| API hides PII | Response projection/redaction | Column/row privileges, encryption as needed |
 
-Câu hỏi không phải “chỉ chọn một trong hai”, mà là **có thể và cần bảo vệ bằng nhiều cơ chế bổ sung hay không**.
+The question is not “pick only one of the two”, but **whether multiple complementary mechanisms can and should protect it**.
 
-## 39. Những lỗi thiết kế thường gặp
+## 39. Common design mistakes
 
-### Lỗi 1 — Coi authentication là authorization
+### Mistake 1 — Treating authentication as authorization
 
-Token hợp lệ không cấp quyền với mọi Order ID.
+A valid token does not grant permission for every Order ID.
 
-### Lỗi 2 — Dùng tenantId từ request body làm nguồn sự thật
+### Mistake 2 — Using `tenantId` from request body as source of truth
 
-Client có thể tự đổi tenant target.
+Clients can change the target tenant themselves.
 
-### Lỗi 3 — Chỉ thêm @Valid rồi tin dữ liệu đã an toàn
+### Mistake 3 — Adding `@Valid` alone and trusting the data is safe
 
-Bean Validation không tự xác thực caller, resolve tenant permission hoặc chống race.
+Bean Validation does not authenticate callers, resolve tenant permissions, or stop races.
 
-### Lỗi 4 — Coi @Column(unique=true) là DB constraint đã triển khai
+### Mistake 4 — Assuming `@Column(unique=true)` means the DB constraint is deployed
 
-Migration có thể chưa tạo unique index/constraint thực tế.
+Migrations might not have created the actual unique index/constraint.
 
-### Lỗi 5 — Chỉ SELECT xem reference tồn tại rồi INSERT
+### Mistake 5 — Only SELECTing to check reference existence before INSERT
 
-Hai transactions vẫn có thể cùng thấy chưa tồn tại.
+Two transactions can still both observe it absent.
 
-### Lỗi 6 — Chỉ dùng FK(customer_id) trong shared-schema multi-tenancy
+### Mistake 6 — Using only `FK(customer_id)` in shared-schema multi-tenancy
 
-Không ngăn Order tenant-A tham chiếu Customer tenant-B.
+Does not prevent a `tenant-A` Order from referencing a `tenant-B` Customer.
 
-### Lỗi 7 — Coi FK là kiểm tra user permission
+### Mistake 7 — Treating FK as a user permission check
 
-FK chỉ quan tâm quan hệ lưu trữ, không biết actor có quyền.
+FKs care only about storage relationships, not whether the actor is authorized.
 
-### Lỗi 8 — Deserialize JSON trực tiếp vào entity và merge
+### Mistake 8 — Deserializing JSON directly into an entity and merging
 
-Dễ bị mass assignment và thay đổi collection/tenant/status ngoài ý muốn.
+Prone to mass assignment and unintended collection/tenant/status mutations.
 
-### Lỗi 9 — Controller kiểm tra quyền nhưng batch job không kiểm tra
+### Mistake 9 — Checking permissions in the controller while batch jobs skip checks
 
-Business operation bị bypass qua entrypoint khác.
+Business operations get bypassed through another entrypoint.
 
-### Lỗi 10 — Authorize parent nhưng không kiểm tra child membership
+### Mistake 10 — Authorizing the parent without checking child membership
 
-Client có thể gửi line ID thuộc Order khác.
+Clients can send a line ID belonging to another Order.
 
-### Lỗi 11 — Một endpoint lọc tenant nhưng COUNT/export không lọc
+### Mistake 11 — One endpoint filters by tenant while COUNT/export omits it
 
-Có thể làm lộ số lượng/tổng giá trị hoặc dữ liệu raw.
+Can leak record counts, totals, or raw data.
 
-### Lỗi 12 — Ghép chuỗi JPQL từ input không tin cậy
+### Mistake 12 — Concatenating JPQL strings from untrusted input
 
-Có nguy cơ injection; dùng `setParameter` cho values.
+Injection risk; use `setParameter` for values.
 
-### Lỗi 13 — Thử bind tên cột để làm dynamic sorting
+### Mistake 13 — Trying to bind column names for dynamic sorting
 
-Identifiers cần allowlist/Criteria, không phải query parameter value.
+Identifiers need allowlists/Criteria, not query parameter values.
 
-### Lỗi 14 — Đặt authorization duy nhất trong @PreUpdate
+### Mistake 14 — Putting authorization solely inside `@PreUpdate`
 
-Bulk DML và external writers có thể bypass entity callbacks.
+Bulk DML and external writers can bypass entity callbacks.
 
-### Lỗi 15 — Cho rằng @Version bảo vệ thay đổi membership/role
+### Mistake 15 — Assuming `@Version` guards membership/role changes
 
-Version của Order không tự giám sát bảng permission khác.
+Order's version does not monitor separate permission tables.
 
-### Lỗi 16 — Gọi @Transactional rồi nghĩ mọi race đã biến mất
+### Mistake 16 — Adding `@Transactional` and thinking all races disappear
 
-Isolation và locking semantics phải phù hợp invariant cụ thể.
+Isolation and locking semantics must fit the specific invariant.
 
-### Lỗi 17 — RLS dùng session variable không reset trên pooled connections
+### Mistake 17 — RLS using session variables unreset on pooled connections
 
-Tenant context có thể leak qua các requests.
+Tenant context can leak across requests.
 
-### Lỗi 18 — Có RLS nhưng app role được BYPASSRLS
+### Mistake 18 — Enabling RLS while app role has `BYPASSRLS`
 
-Chính sách row access có thể bị vượt qua.
+Row access policies can be bypassed.
 
-### Lỗi 19 — Set tenant context từ input chưa xác thực rồi tin RLS
+### Mistake 19 — Setting tenant context from unverified input and trusting RLS
 
-RLS không thể tự xác minh tính đúng của nguồn setting.
+RLS cannot verify the authenticity of the setting's source.
 
-### Lỗi 20 — Coi soft delete là xóa dữ liệu vĩnh viễn
+### Mistake 20 — Treating soft delete as permanent data deletion
 
-Row còn ở database/backups và có thể được truy cập qua SQL khác.
+Rows remain in the database/backups and can be accessed by other SQL.
 
-### Lỗi 21 — Coi Base64 là encryption
+### Mistake 21 — Treating Base64 as encryption
 
-Encoding không cung cấp confidentiality.
+Encoding provides no confidentiality.
 
-### Lỗi 22 — Mã hóa cột rồi tin UNIQUE trên ciphertext kiểm tra plaintext
+### Mistake 22 — Encrypting a column and trusting UNIQUE on ciphertext to check plaintext
 
-Với encryption ngẫu nhiên, cùng plaintext có thể tạo ciphertext khác nhau.
+With randomized encryption, identical plaintext yields different ciphertexts.
 
-### Lỗi 23 — Log SQL bind values chứa token/PII
+### Mistake 23 — Logging SQL bind values containing tokens/PII
 
-Observability trở thành nguồn rò rỉ.
+Observability becomes a leak vector.
 
-### Lỗi 24 — Trả raw SQL constraint exception cho client
+### Mistake 24 — Returning raw SQL constraint exceptions to clients
 
-Có thể tiết lộ cấu trúc DB hoặc dữ liệu nhạy cảm.
+Can expose DB structure or sensitive data.
 
-### Lỗi 25 — App runtime dùng quyền DBA
+### Mistake 25 — Runtime app using DBA privileges
 
-Một lỗi ứng dụng có thể tác động toàn schema.
+An application bug can impact the entire schema.
 
-### Lỗi 26 — Không test actual migration constraints
+### Mistake 26 — Not testing actual migration constraints
 
-Java annotations trông đúng nhưng DB thật thiếu constraint.
+Java annotations look right while the real DB lacks the constraint.
 
-### Lỗi 27 — Dùng cùng EntityManager để xác nhận DB round-trip
+### Mistake 27 — Using the same EntityManager to verify a DB round-trip
 
-L1 cache có thể che lỗi đọc/ghi; cần xác minh trong transaction/EM mới.
+L1 cache can mask read/write bugs; verify in a fresh transaction/EM.
 
-### Lỗi 28 — Chỉ test happy path
+### Mistake 28 — Testing only the happy path
 
-Không phát hiện tenant escape, BOLA, duplicate race hoặc bulk bypass.
+Misses tenant escapes, BOLA, duplicate races, and bulk bypasses.
 
-### Lỗi 29 — Cho rằng native SQL tự được tenant-filter
+### Mistake 29 — Assuming native SQL is automatically tenant-filtered
 
-Trừ khi có chính sách/layer riêng, query phải có predicate hoặc RLS phù hợp.
+Unless a separate policy/layer applies, queries need explicit predicates or proper RLS.
 
-### Lỗi 30 — Tối ưu hiệu năng bằng cách bỏ kiểm tra quyền
+### Mistake 30 — Optimizing performance by dropping permission checks
 
-Một query nhanh hơn nhưng làm lộ dữ liệu là regression bảo mật nghiêm trọng.
+A faster query that leaks data is a severe security regression.
 
-## 40. Bài tập thực hành
+## 40. Practice exercises
 
-### Bài 1 — Authentication hay authorization?
+### Exercise 1 — Authentication or authorization?
 
-Alice có token hợp lệ và gọi GET Order của Bob.
+Alice has a valid token and calls GET on Bob's Order.
 
-**Đáp án:** Authentication pass nhưng object-level authorization phải từ chối nếu Alice không có quyền.
+**Answer:** Authentication passes, yet object-level authorization must deny if Alice lacks permission.
 
-### Bài 2 — Bean Validation
+### Exercise 2 — Bean Validation
 
-Request có `customerId=202`, ID là Long dương nhưng Customer thuộc tenant-B.
+Request has `customerId=202`, a positive Long, yet Customer belongs to `tenant-B`.
 
-**Đáp án:** DTO validation có thể pass; service phải kiểm tra tenant/ownership, composite FK có thể bảo vệ quan hệ lưu trữ.
+**Answer:** DTO validation may pass; the service must verify tenant/ownership, and a composite FK can protect storage relationships.
 
-### Bài 3 — DDL và @Column
+### Exercise 3 — DDL and `@Column`
 
-Entity có `@Column(unique=true)` nhưng database chưa tạo unique constraint.
+Entity has `@Column(unique=true)`, but the database has not created a unique constraint.
 
-**Đáp án:** Chưa có bảo đảm uniqueness ở DB; cần migration và integration test.
+**Answer:** Uniqueness is not guaranteed in the DB; migration and integration testing are required.
 
-### Bài 4 — Race duplicate
+### Exercise 4 — Duplicate race
 
-Hai requests đồng thời tạo cùng `(tenantId, reference)`.
+Two concurrent requests create the same `(tenantId, reference)`.
 
-**Đáp án:** UNIQUE(tenant_id, reference) cần cưỡng chế cuối; Java check không đủ.
+**Answer:** `UNIQUE(tenant_id, reference)` must enforce finality; Java checks are insufficient.
 
-### Bài 5 — NULL với CHECK
+### Exercise 5 — NULL with CHECK
 
-Database có `CHECK(total_amount >= 0)` nhưng cột cho phép null.
+Database has `CHECK(total_amount >= 0)`, yet the column allows null.
 
-**Đáp án:** Cần `NOT NULL` nếu muốn cấm null; CHECK có thể cho UNKNOWN đi qua.
+**Answer:** `NOT NULL` is needed to forbid nulls; CHECK can let UNKNOWN pass.
 
-### Bài 6 — Cấu trúc Cross-tenant
+### Exercise 6 — Cross-tenant structure
 
-Order có `tenantId=A` và `customerId` của B.
+Order has `tenantId=A` and B's `customerId`.
 
-**Đáp án:** Domain check và composite FK bảo vệ; FK chỉ trên customer_id chưa đủ.
+**Answer:** Domain checks and a composite FK protect it; an FK on `customer_id` alone is insufficient.
 
-### Bài 7 — BOLA
+### Exercise 7 — BOLA
 
-Client thay `orderId` trong URL và API trả Order tenant khác.
+Client alters `orderId` in the URL and the API returns another tenant's Order.
 
-**Đáp án:** Lỗi object-level authorization; thêm tenant/resource scoping và kiểm tra quyền phù hợp.
+**Answer:** Object-level authorization bug; add tenant/resource scoping and proper permission checks.
 
-### Bài 8 — Child ID
+### Exercise 8 — Child ID
 
-URL là `/orders/100/lines/501`, nhưng Line#501 thuộc Order#200.
+URL is `/orders/100/lines/501`, yet Line#501 belongs to Order#200.
 
-**Đáp án:** Phải kiểm tra parent-child membership trong query/service; không xóa theo line ID đơn độc.
+**Answer:** Verify parent-child membership in the query/service; never delete by line ID alone.
 
-### Bài 9 — Mass assignment
+### Exercise 9 — Mass assignment
 
-Payload gửi `tenantId`, `status` và `approvedByUserId` để cập nhật reference.
+Payload sends `tenantId`, `status`, and `approvedByUserId` while updating reference.
 
-**Đáp án:** DTO chỉ nhận reference; không bind/merge arbitrary entity fields.
+**Answer:** DTO accepts only `reference`; never bind/merge arbitrary entity fields.
 
-### Bài 10 — JPQL injection
+### Exercise 10 — JPQL injection
 
-Repository nối `reference` trực tiếp vào JPQL query.
+Repository concatenates `reference` directly into a JPQL query.
 
-**Đáp án:** Dùng `:reference` + `setParameter` để bind value.
+**Answer:** Use `:reference` + `setParameter` to bind the value.
 
-### Bài 11 — Sort injection
+### Exercise 11 — Sort injection
 
-Request gửi một chuỗi arbitrary làm tên cột ORDER BY.
+Request sends an arbitrary string as the ORDER BY column name.
 
-**Đáp án:** Allowlist sort properties hoặc Criteria API; không concatenate raw identifier.
+**Answer:** Allowlist sort properties or use Criteria API; never concatenate raw identifiers.
 
-### Bài 12 — @Version
+### Exercise 12 — `@Version`
 
-Membership của actor bị thu hồi, nhưng Order version không đổi.
+Actor's membership is revoked, yet Order's version did not change.
 
-**Đáp án:** @Version trên Order không tự phát hiện thay đổi quyền; cần policy/concurrency mechanism riêng.
+**Answer:** `@Version` on Order does not detect permission changes automatically; a separate policy/concurrency mechanism is needed.
 
-### Bài 13 — Bulk update
+### Exercise 13 — Bulk update
 
-Một JPQL bulk UPDATE sửa tất cả Orders và không chạy `@PreUpdate` của từng entity.
+A JPQL bulk UPDATE edits all Orders without firing per-entity `@PreUpdate`.
 
-**Đáp án:** Đúng theo bulk DML semantics; kiểm tra authorization/domain policy trước lệnh và giữ DB constraints.
+**Answer:** Expected under bulk DML semantics; check authorization/domain policy beforehand and retain DB constraints.
 
-### Bài 14 — RLS
+### Exercise 14 — RLS
 
-PostgreSQL có policy theo `app.tenant_id` nhưng app set giá trị đó trực tiếp từ JSON body.
+PostgreSQL has a policy on `app.tenant_id`, yet the app sets it directly from the JSON body.
 
-**Đáp án:** Không an toàn. Context phải từ trusted identity; RLS không tự xác thực claim.
+**Answer:** Unsafe. Context must come from trusted identity; RLS cannot authenticate claims itself.
 
-### Bài 15 — Connection pooling
+### Exercise 15 — Connection pooling
 
-Một connection giữ `tenant-A` session variable khi được trả về pool.
+A connection retains a `tenant-A` session variable when returned to the pool.
 
-**Đáp án:** Rủi ro cross-tenant leak; dùng transaction-local scope hoặc reset chắc chắn và test reuse.
+**Answer:** Cross-tenant leak risk; use transaction-local scope or reliable reset and test reuse.
 
-### Bài 16 — RLS vs FK
+### Exercise 16 — RLS vs. FK
 
-Có RLS trên Orders nhưng Order vẫn tham chiếu Customer tenant khác.
+Orders has RLS, yet an Order still references another tenant's Customer.
 
-**Đáp án:** RLS không mặc nhiên bảo vệ relational invariant; cần composite FK và domain checks.
+**Answer:** RLS does not automatically enforce relational invariants; composite FKs and domain checks are needed.
 
-### Bài 17 — Audit
+### Exercise 17 — Auditing
 
-Controller log “approve started” nhưng transaction rollback.
+Controller logs “approve started” while the transaction rolls back.
 
-**Đáp án:** Log request không phải bằng chứng durable approval; cần audit transaction/commit semantics phù hợp.
+**Answer:** Request logs are not durable proof of approval; appropriate audit transaction/commit semantics are required.
 
-### Bài 18 — Soft delete
+### Exercise 18 — Soft delete
 
-User yêu cầu xóa dữ liệu cá nhân, hệ thống chỉ set `deleted=true`.
+User requests deletion of personal data; the system only sets `deleted=true`.
 
-**Đáp án:** Chưa chứng minh physical deletion/retention compliance; cần policy cụ thể.
+**Answer:** Does not prove physical deletion/retention compliance; a concrete policy is required.
 
-### Bài 19 — Encryption
+### Exercise 19 — Encryption
 
-Email mã hóa ngẫu nhiên rồi đặt UNIQUE trên ciphertext.
+Email is encrypted randomly and `UNIQUE` is placed on the ciphertext.
 
-**Đáp án:** Không tự bảo đảm uniqueness theo plaintext; cần phương án index riêng có kiểm soát nếu nghiệp vụ yêu cầu.
+**Answer:** Does not enforce plaintext uniqueness; a dedicated controlled indexing scheme is needed if business rules require it.
 
-### Bài 20 — Least privilege
+### Exercise 20 — Least privilege
 
-Application runtime cần ghi Orders nhưng đang giữ quyền DROP TABLE.
+Runtime application needs to write Orders, yet holds `DROP TABLE` privileges.
 
-**Đáp án:** Thu hẹp DB role, tách migration identity khỏi runtime identity.
+**Answer:** Narrow the DB role and separate the migration identity from the runtime identity.
 
-## 41. Câu hỏi tự kiểm tra
+## 41. Self-check questions
 
-**1. Bảo vệ biên ứng dụng chịu trách nhiệm gì?**
+**1. What is application boundary protection responsible for?**
 
-Authentication, authorization, input handling, query scoping, field allowlisting và response safety.
+Authentication, authorization, input handling, query scoping, field allowlisting, and response safety.
 
-**2. Database constraint chịu trách nhiệm gì?**
+**2. What are database constraints responsible for?**
 
-Cưỡng chế các ràng buộc dữ liệu có thể biểu đạt ở mức lưu trữ và transaction.
+Enforcing data constraints expressible at the storage and transaction level.
 
-**3. Authentication có tự cấp quyền trên entity ID không?**
+**3. Does authentication automatically grant permission on an entity ID?**
 
-Không.
+No.
 
-**4. DTO @Valid có kiểm tra Customer thuộc tenant nào không?**
+**4. Does DTO `@Valid` check which tenant a Customer belongs to?**
 
-Không tự động; cần logic/dữ liệu tương ứng.
+Not automatically; corresponding logic/data checks are needed.
 
-**5. FK có tự kiểm tra role của người dùng không?**
+**5. Does an FK check user roles automatically?**
 
-Không.
+No.
 
-**6. @Column(nullable=false) có tự đổi schema production không?**
+**6. Does `@Column(nullable=false)` automatically alter the production schema?**
 
-Không, cần DDL/migration tương ứng.
+No, corresponding DDL/migrations are needed.
 
-**7. Vì sao DB UNIQUE quan trọng dưới concurrency?**
+**7. Why is DB `UNIQUE` important under concurrency?**
 
-Vì check-before-insert có thể race.
+Because check-before-insert can race.
 
-**8. Composite FK giúp gì trong shared-schema multi-tenancy?**
+**8. What does a composite FK help with in shared-schema multi-tenancy?**
 
-Ngăn tham chiếu sang parent thuộc tenant khác khi thiết kế key đúng.
+Preventing references to a parent in another tenant when keys are designed properly.
 
-**9. Vì sao không tin tenantId trong JSON?**
+**9. Why not trust `tenantId` in JSON?**
 
-Client có thể tự thay đổi target tenant.
+Clients can alter the target tenant themselves.
 
-**10. BOLA/IDOR là gì?**
+**10. What is BOLA/IDOR?**
 
-Truy cập object bằng ID mà thiếu kiểm tra quyền trên object cụ thể.
+Accessing an object by ID without checking permissions on that specific object.
 
-**11. Mass assignment là gì?**
+**11. What is mass assignment?**
 
-Client tác động fields nội bộ không được phép qua binding/copy/merge quá rộng.
+Letting external input affect internal/disallowed fields or relationships through overly broad binding/copying/merging.
 
-**12. Vì sao DTO command có lợi?**
+**12. Why are command DTOs beneficial?**
 
-Chỉ cho phép những fields và hành động đã xác định.
+They permit only defined fields and actions.
 
-**13. Parameter binding bảo vệ điều gì?**
+**13. What does parameter binding protect?**
 
-Ngăn giá trị untrusted thay đổi cú pháp/ý nghĩa query structure.
+It prevents untrusted values from altering query structure syntax/meaning.
 
-**14. Có bind được tên cột ORDER BY như value không?**
+**14. Can an ORDER BY column name be bound as a value?**
 
-Không; dùng allowlist/Criteria.
+No; use an allowlist/Criteria.
 
-**15. Domain method submit() làm gì?**
+**15. What does domain method `submit()` do?**
 
-Bảo vệ business transition và aggregate invariants.
+Protects business transitions and aggregate invariants.
 
-**16. Domain method có biết caller được quyền không?**
+**16. Does a domain method know whether the caller is authorized?**
 
-Không tự động, trừ khi domain được cung cấp ngữ cảnh và policy phù hợp.
+Not automatically, unless supplied with context and appropriate policy.
 
-**17. @Version bảo vệ điều gì?**
+**17. What does `@Version` protect?**
 
-Stale managed entity updates theo optimistic locking semantics.
+Stale managed entity updates under optimistic locking semantics.
 
-**18. @Version trên Order có kiểm tra membership table không?**
+**18. Does `@Version` on Order check the membership table?**
 
-Không.
+No.
 
-**19. Bulk JPQL UPDATE có gọi @PreUpdate từng entity không?**
+**19. Does a bulk JPQL UPDATE invoke `@PreUpdate` on every entity?**
 
-Không theo lifecycle entity-level thông thường.
+Not under standard entity-level lifecycle rules.
 
-**20. DB constraints có còn hiệu lực với native SQL không?**
+**20. Do DB constraints still apply to native SQL?**
 
-Có, nếu đã được tạo và áp dụng cho DML tương ứng.
+Yes, if created and applicable to the corresponding DML.
 
-**21. RLS có thuộc Jakarta Persistence chuẩn không?**
+**21. Is RLS part of standard Jakarta Persistence?**
 
-Không; đó là tính năng DBMS-specific.
+No; it is a DBMS-specific feature.
 
-**22. USING và WITH CHECK trong PostgreSQL RLS khác nhau thế nào?**
+**22. How do `USING` and `WITH CHECK` differ in PostgreSQL RLS?**
 
-Một bên giới hạn rows được truy cập/thao tác, bên kia kiểm tra rows mới/sau update theo policy.
+One restricts rows accessed/targeted, while the other checks new/updated rows against the policy.
 
-**23. Vì sao setting tenant trên pooled connection phải cẩn thận?**
+**23. Why must setting tenant on pooled connections be handled carefully?**
 
-Context có thể rò sang request tenant khác nếu không scope/reset đúng.
+Context can leak to another tenant's request if not scoped/reset properly.
 
-**24. RLS có tự xác thực JWT của caller không?**
+**24. Does RLS verify the caller's JWT automatically?**
 
-Không.
+No.
 
-**25. Có RLS thì không cần application authorization nữa?**
+**25. With RLS, is application authorization no longer needed?**
 
-Không. RLS là lớp bổ sung; quyền nghiệp vụ và trusted context vẫn cần.
+No. RLS is a supplementary layer; business permissions and trusted context remain necessary.
 
-**26. Least privilege nghĩa là gì?**
+**26. What does least privilege mean?**
 
-Chỉ cấp quyền DB cần thiết cho từng principal/use case.
+Granting only the DB privileges needed for each principal/use case.
 
-**27. Runtime app có nên có quyền DBA không?**
+**27. Should the runtime app hold DBA privileges?**
 
-Thông thường không.
+Normally no.
 
-**28. Soft delete có xóa row khỏi backup không?**
+**28. Does soft delete remove rows from backups?**
 
-Không.
+No.
 
-**29. Encryption có thay authorization không?**
+**29. Does encryption replace authorization?**
 
-Không.
+No.
 
-**30. Base64 có phải encryption không?**
+**30. Is Base64 encryption?**
 
-Không.
+No.
 
-**31. Cần bảo vệ những API nào ngoài GET by ID?**
+**31. Which APIs need protection besides GET by ID?**
 
-List, search, COUNT, aggregate, export, child endpoints, bulk mutations và jobs.
+List, search, COUNT, aggregate, export, child endpoints, bulk mutations, and jobs.
 
-**32. Vì sao test với database thật?**
+**32. Why test against a real database?**
 
-Để xác minh constraints, transactions và DB-specific features thực sự được áp dụng.
+To verify constraints, transactions, and DB-specific features are truly enforced.
 
-**33. Test RLS cần kiểm tra gì về connection pool?**
+**33. What must RLS tests check regarding connection pools?**
 
-Tenant context không leak khi physical connection được tái sử dụng.
+That tenant context does not leak when physical connections are reused.
 
-**34. Một SQL nhanh nhưng thiếu tenant predicate có được gọi là tối ưu tốt không?**
+**34. Is a fast SQL query missing a tenant predicate a good optimization?**
 
-Không; nó làm suy giảm confidentiality.
+No; it compromises confidentiality.
 
-**35. Quy tắc cốt lõi cần nhớ là gì?**
+**35. What is the core rule to remember?**
 
-Bảo vệ danh tính và quyền ở biên, giữ invariants ở domain, cưỡng chế data constraints tại database và kiểm thử mọi đường truy cập/ghi.
+Protect identity and permissions at the boundary, keep invariants in the domain, enforce data constraints in the database, and test every read/write path.
 
-## 42. Kịch bản tổng hợp: tạo và submit Order an toàn
+## 42. Integrated scenario: creating and submitting an Order safely
 
-Một yêu cầu nghiệp vụ:
+Business requirement:
 
-> Alice thuộc tenant-A tạo Order tham chiếu Customer#101, sau đó submit. Mã Order phải duy nhất trong tenant, Customer phải cùng tenant, Order phải có ít nhất một dòng và chỉ Alice hoặc người có quyền được phép submit.
+> Alice in `tenant-A` creates an Order referencing Customer#101, then submits it. Order codes must be unique per tenant, Customer must belong to the same tenant, the Order must have at least one line, and only Alice or an authorized user may submit it.
 
-### 42.1. Luồng tạo Order
+### 42.1. Order creation flow
 
 ```text
 POST /api/orders
@@ -2440,7 +2440,7 @@ FLUSH / COMMIT
 Return resource identity
 ```
 
-### 42.2. Luồng submit
+### 42.2. Submit flow
 
 ```text
 POST /api/orders/{id}/submit
@@ -2473,37 +2473,37 @@ DB constraints + transaction commit
 Return success
 ```
 
-### 42.3. Một tập hậu điều kiện
+### 42.3. Postconditions
 
-Sau commit thành công:
+After a successful commit:
 
-- Order thuộc tenant-A.
-- Customer reference đúng tenant theo DB.
-- Reference không trùng trong tenant-A.
-- Business state là trạng thái được phép.
-- Actor đã được authorization policy chấp nhận.
-- Không có partial insert nếu transaction rollback.
-- Nếu hai requests cạnh tranh, DB constraints/version mechanism bảo vệ invariant tương ứng.
-- Query/read response không tiết lộ dữ liệu của tenant khác.
+- The Order belongs to `tenant-A`.
+- The Customer reference matches the tenant in the DB.
+- The reference is unique within `tenant-A`.
+- Business state is an allowed state.
+- The actor was approved by the authorization policy.
+- No partial insert exists if the transaction rolls back.
+- If two requests race, DB constraints/versioning protect the corresponding invariants.
+- Query/read responses disclose no data from other tenants.
 
-### 42.4. Các negative tests bắt buộc
+### 42.4. Mandatory negative tests
 
-- Alice gửi Customer ID thuộc tenant-B.
-- Alice gửi tenantId=B trong JSON.
-- Alice dùng Order ID của tenant-B.
-- Alice gửi `status=APPROVED` vào create payload.
-- Hai requests trùng reference cùng lúc.
-- Một reader dùng JPQL query thiếu tenant predicate.
-- Một native SQL path bypasses entity listeners.
-- RLS transaction thiếu setting.
-- Reuse connection pool giữa tenant-A và tenant-B.
-- Một Order có child line trỏ parent khác.
-- Một transaction sửa stale version.
-- Một export query quên tenant filter.
+- Alice sends a Customer ID belonging to `tenant-B`.
+- Alice sends `tenantId=B` in JSON.
+- Alice uses an Order ID from `tenant-B`.
+- Alice sends `status=APPROVED` in the create payload.
+- Two concurrent requests create the same reference.
+- A reader uses a JPQL query missing the tenant predicate.
+- A native SQL path bypasses entity listeners.
+- RLS transaction lacks the setting.
+- Connection pool reuse between `tenant-A` and `tenant-B`.
+- An Order has a child line pointing to another parent.
+- A transaction edits a stale version.
+- An export query forgets the tenant filter.
 
-### 42.5. Không có một annotation giải quyết hết
+### 42.5. No single annotation solves everything
 
-`@NotNull`, `@Valid`, `@Version` và `@JoinColumn` rất có ích trong hệ thống JPA. Nhưng tổng thể an toàn đến từ:
+`@NotNull`, `@Valid`, `@Version`, and `@JoinColumn` are very helpful in JPA systems. Yet overall safety comes from:
 
 ```text
 Trusted Identity
@@ -2517,26 +2517,26 @@ Trusted Identity
     + Tests and Observability
 ```
 
-## 43. Kết luận
+## 43. Conclusion
 
-**Bảo vệ biên ứng dụng** và **ràng buộc dữ liệu thực tế** là hai lớp khác nhau của cùng một chiến lược bảo mật và toàn vẹn dữ liệu.
+**Application boundary protection** and **actual data constraints** are two distinct layers of the same security and data-integrity strategy.
 
-Những nguyên tắc quan trọng nhất:
+Most important principles:
 
-1. **Xác thực không đồng nghĩa phân quyền.** Luôn kiểm tra quyền trên resource cụ thể, không chỉ token/role chung.
-2. **Tenant phải đến từ nguồn đáng tin**, không mặc nhiên từ request body.
-3. **Dùng DTO/commands giới hạn fields được sửa**, tránh deserialize và merge toàn bộ entity graph không tin cậy.
-4. **Giữ business invariants trong domain/application services**, để controller và background jobs dùng cùng quy tắc.
-5. **Phân biệt Bean Validation với database constraints.** `@NotNull`, `@Valid` và `@Column` không tự là proof rằng DB production đã có FK/UNIQUE/CHECK phù hợp.
-6. **Tạo FK, UNIQUE, CHECK và NOT NULL thực sự trong migrations**. Đặc biệt unique constraints cần thiết khi nhiều transactions cùng ghi.
-7. **Thiết kế composite FK/unique theo tenant** khi cần ngăn tham chiếu hoặc trùng mã vượt ranh giới tenant.
-8. **Parameterize query values và allowlist identifiers**, bảo vệ cả JPQL lẫn native SQL.
-9. **Không đặt authorization chỉ trong JPA callbacks**, vì bulk DML, native SQL và external writers có thể đi đường khác.
-10. **Dùng @Version/atomic updates/locking đúng invariant**, không cho rằng một lần SELECT kiểm tra trước có giá trị vĩnh viễn.
-11. **RLS, database grants và least privilege là phòng thủ bổ sung**, không thay trusted identity hoặc authorization nghiệp vụ.
-12. **Cẩn thận với RLS tenant context và connection pooling**; context sai có thể tạo cross-tenant leak.
-13. **Không coi soft delete, encryption hoặc audit log là giải pháp tự đủ** cho retention, confidentiality hay authorization.
-14. **Kiểm thử cả đường hợp lệ và đường bị cấm**, bao gồm concurrency, bulk SQL, database constraints, tenant isolation và nhiều entrypoints.
-15. **Bảo vệ tính đúng đắn khi tối ưu hiệu năng**: bỏ kiểm tra quyền hoặc predicate tenant để giảm query không phải cải tiến.
+1. **Authentication is not authorization.** Always verify permission on the specific resource, not only generic tokens/roles.
+2. **Tenant must come from a trusted source**, never blindly from the request body.
+3. **Use DTOs/commands limiting editable fields**, avoiding deserializing and merging untrusted full entity graphs.
+4. **Keep business invariants in domain/application services** so controllers and background jobs share the same rules.
+5. **Distinguish Bean Validation from database constraints.** `@NotNull`, `@Valid`, and `@Column` are not proof that the production DB has the proper FK/UNIQUE/CHECK.
+6. **Create real FKs, UNIQUEs, CHECKs, and NOT NULLs in migrations.** Unique constraints are especially essential when concurrent transactions write.
+7. **Design tenant-scoped composite FKs/uniques** when preventing cross-tenant references or code collisions.
+8. **Parameterize query values and allowlist identifiers**, protecting both JPQL and native SQL.
+9. **Do not put authorization only in JPA callbacks**, since bulk DML, native SQL, and external writers take other paths.
+10. **Match `@Version`/atomic updates/locking to the exact invariant**, never assuming a single pre-check `SELECT` holds forever.
+11. **RLS, database grants, and least privilege are supplementary defenses**, not replacements for trusted identity or business authorization.
+12. **Be careful with RLS tenant context and connection pooling**; stale context can cause cross-tenant leaks.
+13. **Do not treat soft delete, encryption, or audit logs as self-sufficient solutions** for retention, confidentiality, or authorization.
+14. **Test both valid paths and forbidden paths**, including concurrency, bulk SQL, database constraints, tenant isolation, and multiple entrypoints.
+15. **Preserve correctness when optimizing performance**: dropping permission checks or tenant predicates to save queries is not an improvement.
 
-Mục tiêu cuối cùng là xây dựng một hệ thống mà **người dùng chỉ thực hiện được những hành động được phép, object graph luôn tuân thủ các quy tắc nghiệp vụ, và database không thể lưu các trạng thái vi phạm những bất biến đã được chuyển thành ràng buộc thực tế**.
+The ultimate goal is building a system where **users can only execute permitted actions, object graphs always obey business rules, and the database cannot store states violating invariants that have been translated into actual constraints**.

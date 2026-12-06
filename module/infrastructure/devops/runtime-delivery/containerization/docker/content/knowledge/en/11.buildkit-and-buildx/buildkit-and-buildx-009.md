@@ -1,43 +1,43 @@
-# Nhập và xuất bộ nhớ đệm giữa các máy chạy
+# Importing and Exporting Build Cache Across Runners
 
-Trong CI/CD, mỗi pipeline thường chạy trên một **runner** mới. Sau khi job kết thúc, filesystem và cache cục bộ của runner có thể bị xóa. Một bản dựng Dockerfile đã mất vài phút tải dependencies, biên dịch hoặc tạo assets lại phải làm từ đầu ở runner kế tiếp, dù mã nguồn gần như không đổi. **BuildKit và Buildx** cho phép **xuất (export)** dữ liệu cache ra một nơi có thể chia sẻ và **nhập (import)** cache đó khi build ở một máy/builder khác, giúp tái sử dụng kết quả những bước không thay đổi.
+In CI/CD, each pipeline typically runs on a fresh **runner**. Once a job finishes, the runner's local filesystem and cache may be destroyed. A Dockerfile build that spent several minutes downloading dependencies, compiling, or generating assets must start from scratch on the next runner, even when the source code barely changed. **BuildKit and Buildx** allow **exporting** cache data to a shared location and **importing** that cache when building on another machine or builder, reusing results for unchanged steps.
 
-Bài học thuộc chương **BuildKit và Buildx**, trong module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Kiến thức này kết nối với Docker Engine, image/layer, Dockerfile, registry, Compose và mục tiêu tối ưu bản dựng, kiểm soát chi phí CI, bảo mật chuỗi cung ứng cũng như xử lý lỗi triển khai. Trọng tâm không chỉ là các cờ `--cache-from`/`--cache-to`, mà còn là **chọn backend, quản lý phạm vi cache, bảo vệ quyền ghi và kiểm chứng cache hit thực tế**.
+This lesson belongs to the **BuildKit and Buildx** chapter in the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. This knowledge connects to Docker Engine, images/layers, Dockerfiles, registries, Compose, and goals around build optimization, CI cost control, supply-chain security, and deployment troubleshooting. The focus is not only on the `--cache-from`/`--cache-to` flags, but also on **selecting backends, scoping caches, protecting write permissions, and verifying real cache hits**.
 
-## 1. Vì sao cache cục bộ không đủ cho nhiều runner?
+## 1. Why Local Cache Is Insufficient Across Multiple Runners
 
-Một builder BuildKit có **cache nội bộ**: kết quả các thao tác build trước, dependency graph, snapshot filesystem và metadata cần thiết để tái sử dụng. Khi cùng builder chạy lại một bước có các đầu vào liên quan không đổi, nó có thể dùng kết quả đã lưu thay vì thực thi bước đó.
+A BuildKit builder maintains an **internal cache**: results of prior build operations, dependency graphs, filesystem snapshots, and metadata needed for reuse. When the same builder re-runs a step whose relevant inputs have not changed, it can reuse the stored result instead of executing the step again.
 
-Trong CI dùng runner tạm thời, cache có thể mất khi runner/job kết thúc:
+In CI using ephemeral runners, cache can vanish when the runner/job ends:
 
 ```mermaid
 flowchart TD
-    R1["Runner A: builder A"] --> B1["Build image lần 1"]
-    B1 --> IC1["Cache nội bộ builder A"]
-    IC1 --> EXP["Xuất cache ra backend chung"]
+    R1["Runner A: builder A"] --> B1["First image build"]
+    B1 --> IC1["Builder A internal cache"]
+    IC1 --> EXP["Export cache to shared backend"]
     EXP --> STORE["Registry / artifact / GHA cache"]
-    STORE --> IMP["Nhập cache"]
+    STORE --> IMP["Import cache"]
     IMP --> R2["Runner B: builder B"]
-    R2 --> B2["Build image lần 2, tái sử dụng bước phù hợp"]
+    R2 --> B2["Second image build, reusing matching steps"]
 ```
 
-Nếu không có backend chia sẻ, runner B không tự nhìn thấy cache nằm trong dữ liệu cục bộ của runner A. Ngược lại, nếu hai job thật sự dùng **cùng builder và cache còn tồn tại**, có thể không cần import/export từ xa. Do đó cần hiểu vòng đời của runner trước khi chọn giải pháp.
+Without a shared backend, runner B does not automatically see cache stored locally on runner A. Conversely, if two jobs genuinely share the **same persistent builder and cache**, remote import/export may be unnecessary. Understand runner lifecycles before choosing a solution.
 
-**Ba khái niệm cần phân biệt:**
+**Three concepts to distinguish:**
 
-| Khái niệm | Chức năng | Vòng đời thường gặp |
+| Concept | Function | Typical lifecycle |
 | --- | --- | --- |
-| **Cache nội bộ của builder** | Lưu kết quả build trong vùng lưu trữ do builder quản lý | Phụ thuộc builder/worker và chính sách dọn dẹp |
-| **Cache export** | Đóng gói hoặc công bố metadata/snapshot cache tới một backend | Phụ thuộc registry, object/artifact storage hoặc cache service |
-| **Cache import** | Đọc cache đã công bố để tìm kết quả phù hợp cho build mới | Chỉ xảy ra nếu build được cấu hình nguồn import |
+| **Builder internal cache** | Stores build results inside storage managed by the builder | Depends on builder/worker and cleanup policies |
+| **Cache export** | Packages or publishes cache metadata/snapshots to a backend | Depends on registry, object/artifact storage, or cache service |
+| **Cache import** | Reads published cache to find matching results for a new build | Occurs only when the build configures an import source |
 
-Cache là **gợi ý tối ưu**, không phải image triển khai, không phải volume dữ liệu ứng dụng và không phải bằng chứng bảo mật độc lập.
+Cache is an **optimization hint**, not a deployable image, not an application data volume, and not standalone proof of security.
 
-## 2. BuildKit quyết định cache hit như thế nào?
+## 2. How Does BuildKit Decide a Cache Hit?
 
-BuildKit mô hình hóa Dockerfile và những nguồn cần thiết dưới dạng một đồ thị công việc, thường được biểu diễn qua các thao tác nội bộ như LLB. Mỗi bước có đầu vào và quan hệ phụ thuộc với các bước trước. Khi có bản ghi cache phù hợp, builder có thể tái sử dụng kết quả.
+BuildKit models the Dockerfile and required sources as a work graph, typically represented via internal operations such as LLB. Each step has inputs and dependencies on preceding steps. When a matching cache record exists, the builder can reuse the result.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM node:22-alpine
@@ -50,27 +50,27 @@ COPY src/ ./src/
 CMD ["node", "src/server.js"]
 ```
 
-Nếu chỉ sửa `src/server.js`, các bước `COPY package*.json` và `RUN npm ci` **có thể** giữ cache. Ngược lại, đổi `package-lock.json` thường làm thay đổi đầu vào bước cài dependencies, khiến builder phải chạy lại bước liên quan.
+If only `src/server.js` changes, the `COPY package*.json` and `RUN npm ci` steps **can** retain their cache. Conversely, modifying `package-lock.json` changes the inputs to dependency installation, forcing the builder to re-run affected steps.
 
-Cache có thể không còn hợp lệ do:
+Cache can become invalid because:
 
-- Nội dung file được `COPY`/`ADD` thay đổi, hoặc tập file trong build context thay đổi.
-- Chỉ thị Dockerfile hoặc những build arguments có liên quan thay đổi.
-- Base image/lớp đầu vào thay đổi, ví dụ tag được cập nhật sang digest mới.
-- Target platform, cấu hình stage, mount hoặc input khác thay đổi.
-- Cache không tồn tại, bị dọn, không đọc được, không được export hoặc không được import.
+- Contents of files copied by `COPY`/`ADD` changed, or the build context file set changed.
+- Dockerfile instructions or relevant build arguments changed.
+- The base image or input layer changed, e.g., a tag resolved to a new digest.
+- Target platform, stage configuration, mounts, or other inputs changed.
+- Cache is absent, pruned, unreadable, never exported, or never imported.
 
-Không coi cache key đơn giản là hash của **một dòng văn bản Dockerfile**; builder xét đồ thị phụ thuộc và những dữ liệu có liên quan. Với lệnh `RUN` tải dữ liệu không khóa phiên bản từ mạng, kết quả cũng có thể thay đổi theo nguồn bên ngoài. **Cache hit không đảm bảo build tái lập đúng mục tiêu** nếu các đầu vào đó không được kiểm soát.
+Do not treat a cache key as simply the hash of **a single line of Dockerfile text**; the builder inspects the dependency graph and relevant data. For a `RUN` command downloading unpinned data over the network, upstream results can also drift externally. **A cache hit does not guarantee a build reproduces the intended state** if those external inputs are uncontrolled.
 
-### `CACHED` khác với “build đã thành công”
+### `CACHED` Is Different from "Build Verified Successful"
 
-Log BuildKit thường biểu diễn các bước được tái sử dụng bằng `CACHED` hoặc trạng thái tương ứng. Điều này nghĩa là bước đó không cần chạy lại theo đường đi thông thường của build hiện tại; không tự chứng minh image đã được quét CVE, kiểm thử ứng dụng, ký hoặc triển khai đúng môi trường.
+BuildKit logs typically display reused steps with `CACHED` or an equivalent status. This means the step did not need to re-execute along the current build path; it does not prove the image was CVE-scanned, application-tested, signed, or deployed to the right environment.
 
-Muốn có bản phát hành tin cậy, vẫn cần kiểm thử, xác minh digest và provenance phù hợp ngay cả khi mọi bước đều cache hit.
+For trustworthy releases, still run tests, verify digests, and check provenance even when every step hits cache.
 
-## 3. `--cache-from` và `--cache-to`: nguyên tắc sử dụng
+## 3. `--cache-from` and `--cache-to`: Usage Principles
 
-Với `docker buildx build`, hai tùy chọn chủ chốt là:
+With `docker buildx build`, the two key flags are:
 
 ```bash
 docker buildx build \
@@ -80,12 +80,12 @@ docker buildx build \
   .
 ```
 
-- **`--cache-from`**: cấu hình nguồn cache mà builder sẽ **nhập/đọc** để tìm kết quả build đã có.
-- **`--cache-to`**: cấu hình đích mà builder sẽ **xuất/ghi** cache sau quá trình build.
-- **`--tag` (`-t`)**: tên tham chiếu cho image output, **không phải nơi lưu cache**.
-- **Dấu `.` cuối lệnh**: build context, không phải cache directory.
+- **`--cache-from`**: configures the cache source the builder will **import/read** to look for prior build results.
+- **`--cache-to`**: configures the destination where the builder will **export/write** cache after building.
+- **`--tag` (`-t`)**: reference name for the output image, **not where cache is stored**.
+- **Trailing `.`**: the build context, not the cache directory.
 
-Với backend `registry` hoặc `local`, thường có thể khai báo cả nguồn và đích. Chẳng hạn:
+With `registry` or `local` backends, you can commonly declare both source and destination. For example:
 
 ```bash
 docker buildx build \
@@ -95,27 +95,27 @@ docker buildx build \
   -t my-app:dev .
 ```
 
-Ví dụ giả định thư mục `./.build-cache` đã tồn tại và chứa một bản cache hợp lệ; `./.build-cache-new` là đích mới. `--load` nạp **image output** vào Docker image store cục bộ, không phải thao tác “load cache”. Với driver và cấu hình hỗ trợ, bạn có thể xuất cache độc lập với việc xuất image.
+This example assumes `./.build-cache` already exists with valid cache; `./.build-cache-new` is the new destination. `--load` loads the **output image** into the local Docker image store; it is not "loading cache." With supporting drivers and configs, cache can be exported independently of image export.
 
-**Import và export không phải một cặp sao chép mù.** Cache được xét tính phù hợp với build graph; kết quả không khớp sẽ bị bỏ qua. Một cache cũ vẫn có thể hữu ích cho những bước không đổi, nhưng không được ép builder tái sử dụng kết quả khi đầu vào đã khác.
+**Import and export are not a blind copy pair.** Cache is evaluated against the build graph; mismatched records are ignored. Stale cache can still accelerate unchanged steps, yet never forces the builder to reuse old results when inputs have changed.
 
-## 4. Chọn backend cache theo hạ tầng
+## 4. Choosing a Cache Backend by Infrastructure
 
-Buildx/BuildKit hỗ trợ các kiểu cache backend khác nhau; tập backend hoạt động thực tế phụ thuộc **driver, phiên bản builder, cấu hình Docker Engine và dịch vụ bên ngoài**.
+Buildx/BuildKit supports several cache backends; which backends actually work depends on **the driver, builder version, Docker Engine configuration, and external services**.
 
-| Backend | Cú pháp cơ bản | Phù hợp với | Điểm cần chú ý |
+| Backend | Basic syntax | Best suited for | Points to note |
 | --- | --- | --- | --- |
-| **`local`** | `type=local,src=...` / `type=local,dest=...` | Cache artifact hoặc thư mục chia sẻ giữa job | Phải chuyển/thực sự mount dữ liệu sang runner khác |
-| **`registry`** | `type=registry,ref=...` | CI nhiều runner, registry đã có sẵn | Cần push/pull cache artifact và quyền registry |
-| **`inline`** | `--cache-to type=inline` | Cache đi cùng image được push | Chỉ hỗ trợ lượng cache kiểu `min` và import từ tham chiếu image |
-| **`gha`** | `type=gha,scope=...` | GitHub Actions | Cần môi trường Actions/API, quota, phạm vi chia sẻ phù hợp |
-| **`s3` / `azblob`** | Backend tương ứng khi builder hỗ trợ | Một số hạ tầng object storage | Tính khả dụng và mức ổn định tùy phiên bản; cần xác nhận tài liệu/cấu hình trước khi dùng |
+| **`local`** | `type=local,src=...` / `type=local,dest=...` | Artifact cache or shared directory between jobs | Data must actually be transferred/mounted to the next runner |
+| **`registry`** | `type=registry,ref=...` | Multi-runner CI when a registry is available | Requires cache artifact push/pull and registry permissions |
+| **`inline`** | `--cache-to type=inline` | Cache embedded with the pushed image | Only supports `min` cache mode and importing from image references |
+| **`gha`** | `type=gha,scope=...` | GitHub Actions | Requires Actions environment/API, quota, and proper scoping |
+| **`s3` / `azblob`** | Corresponding backend when supported by builder | Certain object storage setups | Availability and stability vary by version; verify docs/config before adopting |
 
-Không chọn backend chỉ từ việc tên nó xuất hiện trong CLI help. Ví dụ, **driver `docker` mặc định** có các giới hạn exporter; nhiều backend cache ngoại vi yêu cầu bật **containerd image store** trong Engine hoặc dùng driver khác như **`docker-container`**. `docker-container` thường là lựa chọn rõ ràng cho bài thực hành có cache từ xa.
+Do not pick a backend merely because its name appears in CLI help. For instance, the **default `docker` driver** has exporter limits; many external cache backends require enabling the **containerd image store** in Engine or switching to another driver like **`docker-container`**. `docker-container` is usually the clearest choice for practicing remote caching.
 
-### 4.1. Cache nội bộ và `inline`
+### 4.1. Internal Cache and `inline`
 
-Với inline cache, metadata cache được gắn với image output được phát hành. Khi một runner khác kéo thông tin từ image ở registry, nó có thể dùng chính tham chiếu image làm nguồn cache:
+With inline cache, cache metadata is embedded into the published output image. When another runner references that image in the registry, it can use the image reference itself as a cache source:
 
 ```bash
 docker buildx build \
@@ -124,7 +124,7 @@ docker buildx build \
   -t registry.example.com/team/app:1.2.0 .
 ```
 
-Lần build sau:
+Next build:
 
 ```bash
 docker buildx build \
@@ -133,13 +133,13 @@ docker buildx build \
   -t registry.example.com/team/app:1.2.1 .
 ```
 
-Đây là ví dụ **cú pháp**, giả định registry, repository, credential và Dockerfile đã được cấu hình. Với inline cache, người dùng nhập cache thông qua `type=registry` trỏ đến **image có chứa inline cache**, không qua `type=inline` để import.
+This is a **syntax** example assuming registry, repository, credentials, and Dockerfile are configured. With inline cache, you import cache via `type=registry` pointing to **the image carrying inline cache**, not via `type=inline`.
 
-Ưu điểm: không phải quản lý tag cache riêng. Hạn chế: inline chỉ xuất cache kiểu **`min`**, có thể không đủ để tái sử dụng toàn bộ bước trung gian trong multi-stage build. Khi cần cache của nhiều stage, `registry` với `mode=max` thường phù hợp hơn.
+Advantage: no separate cache tag to manage. Limitation: inline exports only **`min`** cache, which may not suffice to reuse all intermediate steps in multi-stage builds. When multi-stage caches are needed, `registry` with `mode=max` is usually more suitable.
 
-### 4.2. Registry cache riêng
+### 4.2. Dedicated Registry Cache
 
-Backend `registry` ghi dữ liệu cache tới một tham chiếu artifact ở registry:
+The `registry` backend writes cache data to a registry artifact reference:
 
 ```bash
 docker buildx build \
@@ -149,25 +149,25 @@ docker buildx build \
   -t registry.example.com/team/app:1.2.0 .
 ```
 
-Lưu ý:
+Notes:
 
-- `app:1.2.0` là **image ứng dụng** được push để triển khai.
-- `app:buildcache` là **tham chiếu lưu cache**, không nên coi là image runtime để chạy.
-- Registry/BuildKit cần hỗ trợ media type và cơ chế cache export đang dùng.
-- CI cần credential hợp lệ: quyền **đọc** cache để import, quyền **ghi** cache để export; không mặc định cấp quyền ghi cho mọi nhánh.
+- `app:1.2.0` is the **application image** pushed for deployment.
+- `app:buildcache` is a **cache reference**, and must not be treated as a runnable runtime image.
+- Both registry and BuildKit must support the media types and cache export format used.
+- CI requires proper credentials: **read** permission to import cache, **write** permission to export cache; never grant write access to every branch indiscriminately.
 
-Nếu hai job cùng ghi vào một tham chiếu `:buildcache` mà không phối hợp, bản ghi của job này có thể thay thế kết quả của job khác. Thiết kế **phạm vi cache (scope)** và cách đặt tag là một phần của vận hành CI.
+If two jobs write concurrently to the same `:buildcache` reference without coordination, one job's cache can overwrite another's. Designing **cache scope** and tag naming is part of CI operations.
 
-## 5. `mode=min` và `mode=max`: lựa chọn khi xuất cache
+## 5. `mode=min` vs. `mode=max`: Export Mode Trade-Offs
 
-Các backend hỗ trợ chế độ export có thể dùng tham số `mode`:
+Backends supporting export modes accept the `mode` parameter:
 
-| Chế độ | Nội dung điển hình được export | Tình huống |
+| Mode | Typical exported contents | Scenario |
 | --- | --- | --- |
-| `mode=min` | Cache cần cho các layer/kết quả thuộc image cuối được xuất | Artifact đơn giản; muốn giảm dung lượng cache |
-| `mode=max` | Bao gồm nhiều kết quả trung gian hơn, kể cả những stage không nằm trong image cuối | Multi-stage, build có bước cài dependencies/biên dịch tốn kém |
+| `mode=min` | Cache needed for layers/results belonging to the final exported image | Simple artifacts; wanting smaller cache size |
+| `mode=max` | Includes more intermediate results, including stages omitted from the final image | Multi-stage builds with expensive dependency install/compile steps |
 
-Ví dụ Dockerfile:
+Example Dockerfile:
 
 ```dockerfile
 FROM golang:1.24-alpine AS build
@@ -182,20 +182,20 @@ COPY --from=build /out/server /server
 CMD ["/server"]
 ```
 
-Khi dùng `mode=min`, các kết quả trung gian của stage `build` có thể **không được giữ đủ** để runner mới tái sử dụng bước `go mod download`. Với `mode=max`, backend có thể lưu cache nhiều bước trong stage `build`, giúp các lần build tiếp theo đạt tỷ lệ hit tốt hơn.
+With `mode=min`, intermediate results of stage `build` may **not be retained thoroughly enough** for a new runner to reuse `go mod download`. With `mode=max`, the backend can store cache for more steps inside `build`, giving subsequent builds a higher hit rate.
 
-Điểm đánh đổi:
+Trade-offs:
 
-- `mode=max` thường **tăng kích thước và chi phí lưu trữ/truyền cache**.
-- Các snapshot từ build stage được export có thể **chứa dữ liệu nhạy cảm** nếu Dockerfile đã ghi secret vào filesystem. `mode=max` vì vậy cần kiểm soát quyền đọc nghiêm ngặt.
-- `mode=min` không được bảo đảm đủ cho mọi cache hit; nhưng thường đơn giản hơn với image một stage.
-- **Inline cache chỉ hỗ trợ mức `min`**. Nếu cần toàn bộ cache trung gian, dùng backend như `registry` hoặc `local` hỗ trợ `max`.
+- `mode=max` typically **increases cache size and storage/transfer cost**.
+- Exported build-stage snapshots can **contain sensitive data** if the Dockerfile ever wrote secrets to the filesystem. `mode=max` thus demands strict read-access controls.
+- `mode=min` does not guarantee every cache hit, yet is simpler for single-stage images.
+- **Inline cache supports only `min`.** If you need full intermediate stage caches, use a backend like `registry` or `local` that supports `max`.
 
-Không đánh giá `mode=max` luôn nhanh hơn; cần đo kích thước cache và thời gian upload/download trong CI. Với build nhỏ, thời gian export cache có thể vượt phần thời gian tiết kiệm được.
+Do not assume `mode=max` is always faster overall; measure cache size and upload/download times in CI. For small builds, cache export overhead can exceed the saved build time.
 
-## 6. Chọn builder và kiểm tra khả năng hỗ trợ
+## 6. Selecting Builders and Checking Support
 
-Docker CLI `buildx` quản lý một hoặc nhiều **builder instance**. Mỗi builder có driver riêng và phạm vi cache nội bộ riêng. Kiểm tra trạng thái trước:
+The Docker CLI `buildx` manages one or more **builder instances**. Each builder has its own driver and internal cache scope. Check status first:
 
 ```bash
 docker version
@@ -203,7 +203,7 @@ docker buildx version
 docker buildx ls
 ```
 
-Có thể tạo builder dùng driver `docker-container` để dùng các backend ngoại vi rõ ràng:
+You can create a builder using the `docker-container` driver to use external cache backends cleanly:
 
 ```bash
 docker buildx create \
@@ -213,9 +213,9 @@ docker buildx create \
 docker buildx inspect cache-demo-builder --bootstrap
 ```
 
-Lệnh tạo builder ở đây chỉ minh họa; không nên chạy nếu đã có builder tên đó hoặc tổ chức quản lý builder dùng chung. `--bootstrap` khởi động/kiểm tra môi trường builder. Nếu dùng `--builder cache-demo-builder` khi build, bạn không nhất thiết phải thay builder mặc định bằng `--use`.
+This builder creation command is illustrative; do not run it if a builder with that name already exists or your organization manages shared builders. `--bootstrap` starts/verifies the builder environment. Passing `--builder cache-demo-builder` during builds avoids having to switch the default builder via `--use`.
 
-Ví dụ:
+Example:
 
 ```bash
 docker buildx build \
@@ -225,44 +225,44 @@ docker buildx build \
   -t demo:local .
 ```
 
-`--load` thích hợp với image **một nền tảng** trong cấu hình Docker image store thông thường. Với image multi-platform, thường dùng `--push` tới registry hoặc output format phù hợp; không giả định `--load` làm việc cho mọi manifest list và backend lưu trữ.
+`--load` fits **single-platform** images in typical Docker image store setups. For multi-platform images, `--push` to a registry or an appropriate output format is typically used; do not assume `--load` works for every manifest list and storage backend.
 
-### Driver không tương thích thường biểu hiện thế nào?
+### How Do Incompatible Drivers Manifest?
 
-Một số cấu hình có thể báo lỗi tương tự:
+Some setups report an error similar to:
 
 ```text
 Cache export is not supported for the docker driver
 ```
 
-Khi gặp, đừng cố sửa Dockerfile một cách ngẫu nhiên. Trước hết hãy xem:
+When encountering this, do not edit the Dockerfile randomly. First check:
 
-1. Builder đang được chọn và driver hiện dùng (`docker buildx ls`).
-2. Docker Engine/Buildx/BuildKit có hỗ trợ backend đó không.
-3. Containerd image store đã được bật nếu cần với driver `docker`.
-4. CI thực tế có sử dụng builder vừa tạo hay vẫn gọi builder mặc định.
+1. Which builder is selected and which driver is active (`docker buildx ls`).
+2. Whether Docker Engine/Buildx/BuildKit supports that backend.
+3. Whether the containerd image store is enabled if needed with the `docker` driver.
+4. Whether CI is actually using the newly created builder or still invoking the default builder.
 
-**Không nên tự động thay cấu hình Engine production** chỉ để bật một backend cache trong bài thực hành; có thể chọn builder thử nghiệm riêng.
+**Do not alter production Engine settings automatically** just to enable a cache backend in an exercise; spin up an isolated test builder instead.
 
-## 7. Thực hành đầy đủ: chuyển cache từ builder A sang builder B
+## 7. Full Hands-On Lab: Moving Cache from Builder A to Builder B
 
-Bài tập này không yêu cầu registry hoặc credential. Ta dùng hai builder `docker-container` có vùng cache nội bộ độc lập và **backend `local`** để minh họa luồng xuất/nhập; trong CI, thư mục cache được chuyển qua artifact storage hoặc mount chia sẻ giữa runner.
+This exercise requires no registry or credentials. We use two `docker-container` builders with independent internal caches and the **`local` backend** to demonstrate the export/import flow; in CI, the cache directory would travel via artifact storage or a shared mount across runners.
 
-### Điều kiện và phạm vi
+### Prerequisites and Scope
 
-Cần Docker Engine hoặc Docker Desktop chạy Linux containers, Docker CLI có Buildx, quyền tạo builder và khả năng tải image nền `alpine:3.21`. Làm trong thư mục riêng `remote-cache-lab/`, không trùng với dự án production.
+Requires Docker Engine or Docker Desktop running Linux containers, Docker CLI with Buildx, permission to create builders, and ability to pull `alpine:3.21`. Work inside a dedicated `remote-cache-lab/` directory that does not overlap production projects.
 
-Nếu các builder tên `cache-lab-a`/`cache-lab-b` đã tồn tại, chọn tên khác; không xóa hoặc tái sử dụng builder không thuộc bài tập.
+If builders named `cache-lab-a`/`cache-lab-b` already exist, choose different names; never delete or reuse builders belonging to other work.
 
-### Bước 1 — Tạo ứng dụng và Dockerfile
+### Step 1 — Create the Application and Dockerfile
 
-Tạo file `deps.txt`:
+Create `deps.txt`:
 
 ```text
 example-dependency=v1
 ```
 
-Tạo file `run.sh`:
+Create `run.sh`:
 
 ```sh
 #!/bin/sh
@@ -270,7 +270,7 @@ echo "Image built with BuildKit cache"
 cat /app/deps.sha256
 ```
 
-Tạo `Dockerfile`:
+Create `Dockerfile`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -290,9 +290,9 @@ COPY run.sh ./run.sh
 CMD ["sh", "/app/run.sh"]
 ```
 
-Stage `prepare` xử lý đầu vào `deps.txt`; stage `runtime` chỉ lấy file kết quả và `run.sh`. Bước `RUN` trong ví dụ ngắn để dễ thực hành, nhưng tương ứng với những bước đắt hơn như biên dịch native code hoặc cài dependency trong hệ thống thực.
+Stage `prepare` processes `deps.txt`; stage `runtime` takes only the result file and `run.sh`. The `RUN` step is short for ease of practice, representing heavier steps like native compilation or dependency installation in real systems.
 
-Tạo `.dockerignore`:
+Create `.dockerignore`:
 
 ```dockerignore
 .git
@@ -302,9 +302,9 @@ Tạo `.dockerignore`:
 .buildkit-cache
 ```
 
-Dòng `.buildkit-cache` rất quan trọng: thư mục export cache sẽ nằm cạnh Dockerfile nhưng **không nên trở thành đầu vào `COPY` hoặc bị đưa vào context** khi build lại.
+The `.buildkit-cache` line is critical: the exported cache directory sits next to the Dockerfile and **must not become a `COPY` input or enter the build context** on subsequent builds.
 
-### Bước 2 — Tạo hai builder riêng
+### Step 2 — Create Two Separate Builders
 
 ```bash
 docker buildx create --name cache-lab-a --driver docker-container
@@ -315,9 +315,9 @@ docker buildx inspect cache-lab-b --bootstrap
 docker buildx ls
 ```
 
-Kiểm tra rằng hai builder đều sẵn sàng. Nếu máy thiếu quyền hoặc Docker Engine đang dùng cấu hình không hỗ trợ, không tiếp tục với lệnh phá hủy để “sửa” trạng thái; xử lý đúng lỗi môi trường.
+Verify both builders are ready. If the machine lacks permissions or Engine uses an unsupported configuration, do not run destructive commands to "fix" state; address the environment issue properly.
 
-### Bước 3 — Build với A và export cache
+### Step 3 — Build with A and Export Cache
 
 ```bash
 docker buildx build \
@@ -328,22 +328,22 @@ docker buildx build \
   -t cache-lab:first .
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- Builder A đọc Dockerfile, sử dụng base image và chạy những bước cần thiết.
-- Image output `cache-lab:first` được nạp vào Engine vì có `--load`.
-- Thư mục `./.buildkit-cache` chứa **đối tượng cache export** theo định dạng do backend `local` ghi, thường gồm OCI metadata/index và blobs.
-- Thư mục đó **không tự được chia sẻ với máy khác**. Muốn runner B truy cập, phải chuyển qua artifact storage, một share phù hợp hoặc giải pháp backend chung.
+- Builder A reads the Dockerfile, fetches the base image, and runs necessary steps.
+- Output image `cache-lab:first` is loaded into Engine because `--load` was passed.
+- `./.buildkit-cache` holds **cache export objects** written by the `local` backend, typically OCI metadata/index and blobs.
+- That directory **is not automatically shared with other hosts**. For runner B to access it, transfer it via artifact storage, an appropriate share, or a shared backend solution.
 
-Kiểm tra image chạy:
+Verify the running image:
 
 ```bash
 docker run --rm cache-lab:first
 ```
 
-Kết quả dự kiến có dòng `Image built with BuildKit cache` và checksum của `deps.txt`.
+Expected output contains `Image built with BuildKit cache` and the checksum of `deps.txt`.
 
-### Bước 4 — Build với B và import từ cache local
+### Step 4 — Build with B and Import from Local Cache
 
 ```bash
 docker buildx build \
@@ -354,25 +354,25 @@ docker buildx build \
   -t cache-lab:second .
 ```
 
-Vì builder B là instance riêng, cache nội bộ ban đầu của nó không phải cache của A. Nó có thể đọc cache export từ thư mục `.buildkit-cache`; nếu đầu vào giống nhau, log BuildKit **dự kiến cho thấy các bước được tái sử dụng** thay vì chạy lại.
+Because builder B is a separate instance, its initial internal cache does not include A's cache. It reads the exported cache from `.buildkit-cache`; given identical inputs, BuildKit logs **should show steps reused** rather than re-executed.
 
-Tìm những dấu hiệu như `importing cache`, `CACHED` hoặc các bước giải quyết từ cache trong output `--progress=plain`. Nội dung và định dạng chính xác của log thay đổi theo phiên bản BuildKit; không nên chỉ so thời gian chạy rồi kết luận là import đã hoạt động.
+Look for indicators such as `importing cache`, `CACHED`, or cache-resolved steps in `--progress=plain` output. Exact log wording varies across BuildKit versions; do not rely solely on wall-clock timing to conclude import worked.
 
 ```bash
 docker run --rm cache-lab:second
 ```
 
-Hai image có thể cùng kết quả ứng dụng dù được build bằng **hai builder khác nhau**. Mục đích là chứng minh có thể **mang cache metadata và kết quả** sang builder mới.
+Both images yield the same application output despite being built by **two different builders**. The goal is demonstrating you can **carry cache metadata and results** to a fresh builder.
 
-### Bước 5 — Kiểm tra invalidation có chọn lọc
+### Step 5 — Test Selective Invalidation
 
-Chỉ thay `deps.txt` thành:
+Change only `deps.txt` to:
 
 ```text
 example-dependency=v2
 ```
 
-Build lại bằng builder B:
+Rebuild with builder B:
 
 ```bash
 docker buildx build \
@@ -383,28 +383,28 @@ docker buildx build \
   -t cache-lab:changed .
 ```
 
-Vì nguồn của `COPY deps.txt` đổi, bước này và các bước phụ thuộc phải được tính toán lại. Một số bước không liên quan có thể vẫn cache hit. Đây là hành vi đúng: **import cache không ép kết quả cũ ghi đè lên đầu vào mới**.
+Because the source of `COPY deps.txt` changed, that step and its dependents must recompute. Unrelated steps can still hit cache. This is correct behavior: **importing cache does not force stale results over new inputs**.
 
-Bước này không `--cache-to`, vì mục tiêu là quan sát invalidation chứ chưa cập nhật artifact cache. Trong CI thật, nên xuất cache mới với một đích hoặc tag có quản lý phiên bản/scope rõ ràng.
+This step omits `--cache-to` because the goal is observing invalidation rather than updating the cache artifact. In real CI, export the updated cache to a destination or tag with clear versioning/scoping.
 
-### Bước 6 — Dọn tài nguyên của bài tập
+### Step 6 — Clean Up Lab Resources
 
-Sau khi chắc chắn chỉ đang thao tác với tài nguyên bài tập:
+Once certain you are touching only lab resources:
 
 ```bash
 docker image rm cache-lab:first cache-lab:second cache-lab:changed
 docker buildx rm cache-lab-a cache-lab-b
 ```
 
-Chỉ xóa những image/builder **do chính bài tập tạo**. Thư mục `.buildkit-cache` là dữ liệu trên host, có thể xóa thủ công sau khi xác nhận đúng đường dẫn và không còn công việc dùng tới; không dùng lệnh xóa đệ quy ở một thư mục chưa được xác minh.
+Remove only images and builders **created by this lab**. `.buildkit-cache` sits on the host filesystem and can be deleted manually after confirming the exact path and that nothing else uses it; never run recursive deletes on unverified directories.
 
-**Tương đương trên hai máy vật lý:** chạy bước export trên runner A, upload toàn bộ cache directory sang artifact storage, tải và giải nén thành `./.buildkit-cache` ở runner B, sau đó chạy câu lệnh import. Việc chuyển thư mục, quyền truy cập và thời gian lưu artifact phụ thuộc hệ thống CI đang dùng; Docker không tự thực hiện bước chuyển file này.
+**Two-physical-machine equivalent:** run the export step on runner A, upload the entire cache directory to artifact storage, download and extract it to `./.buildkit-cache` on runner B, then run the import command. Directory transfer, permissions, and artifact retention belong to your CI platform; Docker does not transfer these files automatically.
 
-## 8. Registry cache trong CI nhiều runner
+## 8. Registry Cache in Multi-Runner CI
 
-Khi các runner có kết nối mạng tới registry chung, backend `registry` thường tránh được việc chuyển artifact directory thủ công.
+When runners have network access to a shared registry, the `registry` backend usually avoids manual artifact directory transfers.
 
-Ví dụ tham chiếu giả định:
+Fictional reference examples:
 
 ```text
 registry.example.com/team/orders-api:1.4.2
@@ -412,9 +412,9 @@ registry.example.com/team/orders-api:buildcache-main
 registry.example.com/team/orders-api:buildcache-feature-x
 ```
 
-`registry.example.com` chỉ là placeholder; cần dùng registry thực và xác nhận đã đăng nhập hợp lệ.
+`registry.example.com` is a placeholder; use a real registry and confirm valid authentication.
 
-### Build từ nhánh chính, đọc/ghi cache được bảo vệ
+### Building from the Main Branch with Protected Cache Read/Write
 
 ```bash
 APP_REF=registry.example.com/team/orders-api:1.4.2
@@ -429,18 +429,18 @@ docker buildx build \
   --push .
 ```
 
-Ví dụ dùng cú pháp **Bash/sh**. Nó chỉ phù hợp với runner thuộc nhánh/đường triển khai đã được cấp quyền ghi cache và image; đừng copy chạy nguyên lệnh với registry mẫu. Khi chạy PowerShell, cần điều chỉnh cách dùng biến.
+This uses **Bash/sh** syntax. It applies only to runners on an authorized branch/pipeline granted cache and image write access; never paste and run the sample registry URL verbatim. In PowerShell, adjust variable syntax accordingly.
 
-Trong cách tổ chức trên:
+In this layout:
 
-- **Registry cache tag** là một đích riêng cho kết quả build, không phải image ứng dụng.
-- `--push` xuất image ứng dụng đã build tới registry.
-- `mode=max` đặc biệt hữu ích khi có nhiều stage, nhưng phải xét dung lượng và nguy cơ intermediate artifacts.
-- Những lần build sau cùng môi trường có thể import từ tag `:buildcache-main` mà không cần cùng host.
+- The **registry cache tag** is a dedicated target for build cache, not an application image.
+- `--push` publishes the built application image to the registry.
+- `mode=max` is especially helpful with multi-stage builds, subject to storage size and intermediate-artifact considerations.
+- Subsequent builds in the same environment can import from `:buildcache-main` without sharing the same host.
 
-### Branch feature: đọc cache chính nhưng ghi vào nhánh riêng
+### Feature Branch: Reading Main Cache While Writing to Its Own Branch
 
-Một runner ở nhánh feature có thể đọc cache đã được tin cậy từ main:
+A runner on a feature branch can read trusted cache from main:
 
 ```bash
 docker buildx build \
@@ -452,19 +452,19 @@ docker buildx build \
   -t registry.example.com/team/orders-api:feature-x .
 ```
 
-Ví dụ minh họa cho CI có quyền phát hành ở nhánh feature. Với pull request không đáng tin, **không cấp quyền ghi chung** vào cache nhánh chính hoặc tag image production. Nếu PR đến từ fork, thường nên import cache được cho phép và **bỏ `--cache-to`/`--push`** hoặc xuất vào không gian tách biệt, tùy chính sách.
+This illustrates CI where feature branches may publish. For untrusted pull requests, **never grant write access** to main branch caches or production image tags. For PRs from forks, typically import allowed read-only cache and **omit `--cache-to`/`--push`** or write to an isolated namespace per policy.
 
-Các tham chiếu cache theo nhánh phải được đặt tên hợp lệ, không dùng nguyên văn tên branch có dấu `/` hoặc ký tự không phù hợp trong tag. CI cần chuẩn hóa tên và đặt chính sách dọn cache của nhánh cũ để tránh chi phí lưu trữ tăng mãi.
+Branch-scoped cache references must use valid tag characters—do not embed raw branch names containing `/` or invalid tag characters directly. CI should sanitize tag names and enforce retention cleanup for stale branch caches so storage costs do not grow indefinitely.
 
-### Cache không phải artifact triển khai
+### Cache Is Not a Deployment Artifact
 
-Đừng gán cùng một tag cho **image runtime** và **registry cache** của BuildKit theo cách khiến một đối tượng ghi đè đối tượng kia. Dùng hai tham chiếu khác nhau (`:1.4.2` và `:buildcache-main`) để tránh nhầm lẫn. Luôn triển khai bằng image đã được duyệt và ghi lại digest tương ứng, không dùng tag `buildcache`.
+Never reuse the same tag for a **runtime image** and a **BuildKit registry cache** in a way that lets one overwrite the other. Use two separate references (`:1.4.2` and `:buildcache-main`) to prevent confusion. Always deploy vetted images pinned by verified digests, never a `buildcache` tag.
 
-## 9. Sử dụng GitHub Actions cache backend (`gha`)
+## 9. Using the GitHub Actions Cache Backend (`gha`)
 
-Trong GitHub Actions, Buildx có backend `gha` để sử dụng dịch vụ cache của Actions theo điều kiện môi trường và phiên bản hỗ trợ. Backend này thuận tiện khi không muốn mở rộng kho registry chỉ để lưu cache.
+In GitHub Actions, Buildx provides the `gha` backend to use the Actions cache service where supported by environment and version. This backend is convenient when you do not want to expand a container registry just for build caches.
 
-Một workflow tối giản:
+Minimal workflow:
 
 ```yaml
 name: Build with BuildKit cache
@@ -496,19 +496,19 @@ jobs:
           cache-to: type=gha,scope=cache-example,mode=max
 ```
 
-Workflow chỉ mang tính ví dụ và cần kiểm tra phiên bản action, chính sách quyền, cache quota và backend API tại thời điểm sử dụng. GitHub Actions có **quy tắc phạm vi truy cập cache theo branch/event**; pull request từ fork và các nhánh khác có thể không cùng quyền đọc/ghi. Không thiết kế cache dùng chung như một kênh cho mã không đáng tin ghi vào nguồn mà pipeline production sẽ nạp.
+This workflow is illustrative only; verify action versions, permission policies, cache quotas, and backend APIs when adopting. GitHub Actions enforces **branch/event cache scoping rules**; PRs from forks and different branches do not share identical read/write access. Never design a shared cache as a channel where untrusted code writes records consumed by production pipelines.
 
-`scope=cache-example` phân biệt cache của ứng dụng hoặc Dockerfile. Nếu một repository có nhiều image cùng dùng scope mặc định, các bản export có thể thay thế nhau; hãy đặt scope riêng cho từng artifact hoặc nhóm build có chủ đích.
+`scope=cache-example` isolates caches per application or Dockerfile. If one repository builds multiple images using the default scope, exports can overwrite one another; assign distinct scopes per artifact or build group intentionally.
 
-Khi gọi `docker buildx build --cache-to type=gha,...` **thủ công** trong một job, cần bảo đảm các biến môi trường/credential runtime mà GitHub Actions cung cấp đã được chuyển tới Buildx theo cơ chế hỗ trợ. Các action `docker/build-push-action` xử lý phần tích hợp này trong những trường hợp thông thường; một terminal bên ngoài GitHub Actions **không mặc nhiên dùng được** backend `gha`.
+When invoking `docker buildx build --cache-to type=gha,...` **manually** in a job, ensure runtime environment variables/tokens provided by GitHub Actions are forwarded to Buildx as supported. `docker/build-push-action` handles this integration in normal setups; a terminal outside GitHub Actions **cannot automatically use** the `gha` backend.
 
-### Hạn chế vận hành của cache service
+### Operational Limits of Cache Services
 
-Không xem GitHub Actions cache là kho lưu trữ artifact vĩnh viễn. Dữ liệu có thể bị thu hồi theo retention/quota hoặc do policy của GitHub; API có thể giới hạn tần suất. Nếu cache mất, **build phải vẫn đúng**, chỉ chậm hơn. Quy trình phát hành cần có khả năng hoàn tất khi cache miss.
+Never treat GitHub Actions cache as permanent artifact storage. Entries can be evicted by retention/quotas or GitHub policies, and the API can be rate-limited. If the cache disappears, **the build must still succeed correctly**, just slower. Release workflows must still pass on a cache miss.
 
-## 10. Cache mount trong Dockerfile khác remote layer cache
+## 10. Dockerfile Cache Mounts vs. Remote Layer Cache
 
-BuildKit hỗ trợ mount tạm, ví dụ:
+BuildKit supports temporary mounts such as:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -524,66 +524,66 @@ COPY src/ ./src/
 CMD ["python", "src/app.py"]
 ```
 
-`RUN --mount=type=cache` cấp một **vùng dữ liệu ghi được do builder quản lý** cho bước `RUN`, thường dùng để tái sử dụng downloads giữa những lần thực thi lệnh. Điều này khác với **cache kết quả bước/layer** mà `--cache-to`/`--cache-from` truyền giữa builders.
+`RUN --mount=type=cache` provides a **builder-managed writable area** for a `RUN` step, typically used to reuse downloads across command executions. This differs from **step/layer result caches** transferred between builders via `--cache-to`/`--cache-from`.
 
-| Loại cache | Dùng để làm gì? | Có tự được chuyển đầy đủ khi export layer cache? |
+| Cache type | Purpose | Automatically transferred in full when exporting layer cache? |
 | --- | --- | --- |
-| **Layer/result cache** | Bỏ qua bước đã có kết quả tương thích | Đây là mục tiêu chính của backend `local`/`registry`/`gha` |
-| **Cache mount (`RUN --mount=type=cache`)** | Giữ dữ liệu như package download cache giữa lần chạy bước `RUN` | **Không mặc định** được chuyển như một nội dung image/layer cache |
-| **Image layers** | Nội dung filesystem được xuất trong image cuối | Thuộc artifact image, không đồng nhất toàn bộ build cache |
-| **CI artifact cache directory** | Nơi lưu dữ liệu backend `local` để chuyển giữa runner | Chỉ được chia sẻ nếu CI upload/download đúng |
+| **Layer/result cache** | Skip steps with compatible prior results | Primary target of `local`/`registry`/`gha` backends |
+| **Cache mount (`RUN --mount=type=cache`)** | Retain data like package download caches across `RUN` executions | **Not by default** transferred as image/layer cache content |
+| **Image layers** | Filesystem content exported inside the final image | Part of image artifact, not identical to full build cache |
+| **CI artifact cache directory** | Storage for `local` backend transferred between runners | Shared only if CI uploads/downloads it properly |
 
-Ví dụ runner B import layer cache từ registry và có thể **bỏ qua toàn bộ lệnh `RUN pip install`** nếu cache hit. Nhưng nếu `RUN pip install` buộc chạy lại, vùng `/root/.cache/pip` của cache mount trên runner B **có thể rỗng** dù registry layer cache đã import thành công.
+For example, runner B imports layer cache from the registry and can **skip `RUN pip install` entirely** on a cache hit. Yet if `RUN pip install` must re-execute, `/root/.cache/pip` on runner B's cache mount **can still be empty** despite successful registry layer cache import.
 
-Nếu cần chia sẻ package download cache riêng, phải thiết kế cách lưu cache mount hoặc dùng proxy/package mirror phù hợp. Đừng mặc định `--cache-to type=registry,mode=max` đồng nghĩa export mọi nội dung mutable cache mount.
+If package download caches themselves must be shared, design explicit persistence for cache mounts or use a package proxy/mirror. Never assume `--cache-to type=registry,mode=max` automatically exports all mutable cache mount contents.
 
-### Build secret và cache key
+### Build Secrets and Cache Keys
 
-Mount `type=secret` khác `type=cache`. Secret không được tự chép vào image, nhưng **nội dung secret không mặc nhiên tham gia khóa invalidation** của bước `RUN` như một đầu vào thông thường. Nếu thay token/credential làm thay đổi kết quả cần build, phải thiết kế cache invalidation rõ ràng mà không đưa secret vào metadata hay lệnh build công khai.
+`type=secret` mounts differ from `type=cache`. Secrets are not copied into the image, yet **secret contents do not automatically participate in invalidation keys** of `RUN` steps like regular file inputs. If rotating a token/credential changes the required build result, design explicit cache invalidation without exposing secrets in metadata or public build commands.
 
-Tránh đưa token qua `ARG`, `ENV`, `LABEL` hoặc `COPY`; đặc biệt với `mode=max`, cache export có thể chứa intermediate filesystem snapshot có dữ liệu nhạy cảm nếu Dockerfile đã làm rò rỉ từ trước.
+Avoid passing tokens via `ARG`, `ENV`, `LABEL`, or `COPY`; especially with `mode=max`, cache exports can capture intermediate filesystem snapshots holding sensitive data if the Dockerfile leaked them earlier.
 
-## 11. Bảo mật và tính tin cậy của remote cache
+## 11. Security and Trustworthiness of Remote Cache
 
-**Remote cache là đầu vào của build từ một hệ thống bên ngoài runner hiện tại.** Vì vậy nó cần quản trị tương tự các nguồn artifact và dependency được sử dụng trong pipeline.
+**Remote cache is a build input coming from outside the current runner.** It therefore requires governance similar to artifact and dependency sources in your pipeline.
 
-### 11.1. Phân quyền đọc/ghi tách biệt
+### 11.1. Separating Read and Write Permissions
 
-- Pipeline production/main được phép **ghi** cache có phạm vi bảo vệ khi đã chạy theo quy trình tin cậy.
-- Pull request không đáng tin chỉ có thể **đọc** những cache đã cho phép, hoặc dùng cache riêng theo nhánh/job.
-- Tag cache có chủ sở hữu, retention và cơ chế phân tách theo project/platform.
-- Credential registry có phạm vi tối thiểu, không xuất hiện trong Dockerfile hoặc build log.
+- Production/main pipelines are permitted to **write** protected-scope cache when running trusted workflows.
+- Untrusted pull requests may only **read** approved caches, or write to isolated branch/job-scoped caches.
+- Cache tags have clear ownership, retention, and separation by project/platform.
+- Registry credentials follow least privilege and never appear in Dockerfiles or build logs.
 
-Một nhánh không tin cậy có thể cố ghi cache có nội dung không mong muốn, thay đổi tag cache hoặc dùng cache làm kênh lưu dữ liệu nhạy cảm. Không coi checksum nội dung **thay thế chính sách quyền ghi và provenance**.
+An untrusted branch could try poisoning cache contents, mutating cache tags, or abusing cache as exfiltration storage for sensitive data. Do not treat content checksums as **a substitute for write ACLs and provenance**.
 
-### 11.2. `mode=max` và intermediate layers
+### 11.2. `mode=max` and Intermediate Layers
 
-Một Dockerfile nhiều stage có thể tạo file tạm, compiler outputs hoặc dữ liệu ở stage build mà image runtime cuối không giữ. Với `mode=max`, một số kết quả của stage trung gian được xuất vào cache backend. Điều này tạo rủi ro nếu:
+A multi-stage Dockerfile may create temporary files, compiler outputs, or build-stage data omitted from the final runtime image. With `mode=max`, intermediate stage results are exported to the cache backend. This creates exposure risk if:
 
 ```dockerfile
-# Không thực hành:
+# DO NOT DO THIS:
 RUN echo "sensitive-token" > /tmp/token.txt
 RUN rm /tmp/token.txt
 ```
 
-Dù stage cuối không chứa file đó, cache hoặc layer trung gian có thể vẫn chứa dữ liệu. Nếu secret thực đã bị rò rỉ trong build hoặc cache, cần thu hồi/rotate credential, điều tra phạm vi phát tán và tạo lại artifact sạch; xóa một tag cache không bảo đảm xóa mọi bản sao.
+Even though the final stage lacks the file, intermediate caches or layers can still hold the data. If a real secret leaked during a build or into cache, revoke/rotate the credential, investigate blast radius, and rebuild cleanly; deleting a single cache tag does not guarantee every copy is purged.
 
-### 11.3. Cache không chứng minh provenance
+### 11.3. Cache Does Not Prove Provenance
 
-Một cache hit không chứng minh bước build đã chạy trên runner được tin cậy hoặc đang dùng dependency hợp lệ. Image release vẫn cần:
+A cache hit does not prove a step ran on a trusted runner or used vetted dependencies. Released images still require:
 
-1. Pin/kiểm soát base image và package dependencies.
-2. Xác minh provenance/attestation và chữ ký nếu policy yêu cầu.
-3. Tạo hoặc liên kết SBOM với đúng digest.
-4. Chạy test và vulnerability scan trên artifact cuối.
-5. Phân quyền cache và registry theo nguyên tắc tối thiểu.
-6. Ghi logs để điều tra việc import/export cache khi pipeline có bất thường.
+1. Pinning/controlling base images and package dependencies.
+2. Verifying provenance/attestations and signatures per policy.
+3. Generating or linking SBOMs to exact digests.
+4. Running tests and vulnerability scans on final artifacts.
+5. Applying least-privilege ACLs to caches and registries.
+6. Retaining logs to audit cache import/export anomalies in pipelines.
 
-Hãy tách **tính đúng của build** khỏi **tốc độ build**. Cache miss là vấn đề hiệu năng; cache nguồn không tin cậy có thể trở thành rủi ro integrity hoặc lộ dữ liệu.
+Separate **build correctness** from **build speed**. A cache miss is a performance issue; an untrusted cache can become an integrity or data-leakage risk.
 
-## 12. Cache nhiều platform, nhiều branch và nhiều Dockerfile
+## 12. Caching Across Platforms, Branches, and Dockerfiles
 
-Một dự án có thể build các mục tiêu khác nhau:
+A project may build multiple targets:
 
 ```text
 linux/amd64
@@ -596,17 +596,17 @@ main
 feature/*
 ```
 
-Nếu mọi job cùng ghi `app:buildcache`, khả năng cache bị ghi đè, thay đổi liên tục và mất lợi ích tăng lên. Cần chọn phạm vi cache rõ ràng.
+If every job overwrites `app:buildcache`, caches thrash continuously and lose effectiveness. Choose explicit cache scopes.
 
-**Một số nguyên tắc:**
+**Principles:**
 
-- Đặt cache theo **ứng dụng/service** nếu các service ít chia sẻ bước build.
-- Tách cache theo **nhánh hoặc nhánh bảo vệ** để tránh PR ghi đè cache production.
-- Với multi-platform, xác định cache backend/manifest hỗ trợ các platform và theo dõi cache hit trên từng kiến trúc. Không suy luận image `amd64` có thể chạy thay cho `arm64`.
-- Có thể đọc **nhiều nguồn `--cache-from`** để tận dụng cache nhánh hiện tại và nhánh chính.
-- Dọn cache nhánh cũ theo chính sách registry/artifact storage; cache cũ không cần tồn tại vô thời hạn.
+- Scope caches per **application/service** if services share few build steps.
+- Separate caches by **branch or protected branch** to keep PRs from overwriting production cache.
+- For multi-platform builds, ensure the cache backend/manifest supports all target platforms and monitor per-architecture hit rates. Never infer an `amd64` image can substitute for `arm64`.
+- Pass **multiple `--cache-from` sources** to draw from both the feature branch and main branch caches.
+- Prune stale branch caches per registry/artifact storage policies so obsolete caches do not linger forever.
 
-Ví dụ import từ nhiều nguồn:
+Importing from multiple sources:
 
 ```bash
 docker buildx build \
@@ -616,81 +616,81 @@ docker buildx build \
   --load .
 ```
 
-Ví dụ giả định hai tham chiếu cache thực sự tồn tại và được phép đọc. Builder sẽ xét những kết quả phù hợp; không có cam kết mọi nguồn import đều cache hit. Với image nhiều nền tảng, cần xuất image bằng output phù hợp thay vì mặc định dùng `--load` như ví dụ một nền tảng.
+This example assumes both cache references exist and are readable. The builder considers matching entries; there is no guarantee every import source hits. For multi-platform images, choose an appropriate output exporter rather than assuming single-platform `--load`.
 
-## 13. Chẩn đoán khi đã import nhưng vẫn build lại
+## 13. Diagnosing Why a Build Still Rebuilds After Importing Cache
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra |
+| Symptom | Common cause | How to verify |
 | --- | --- | --- |
-| Log không có thông tin import cache | Không truyền `--cache-from`, dùng nhầm builder hoặc backend không được hỗ trợ | `docker buildx ls`, `--progress=plain`, tham số build |
-| Lỗi không hỗ trợ `--cache-to` | Builder driver/Engine chưa hỗ trợ backend | Dùng `docker-container` hoặc cấu hình image store phù hợp |
-| Không tìm thấy cache registry | Sai `ref`, cache chưa được push hoặc thiếu quyền | Xác nhận registry/tag, login và pull permissions |
-| Cache import thành công nhưng `RUN` vẫn chạy | Input/cache key thay đổi, base digest khác, cache không gồm stage cần thiết | So Dockerfile, context, platform, `mode=min/max` |
-| Multi-stage không nhận cache phần build | Chỉ export `min` hoặc inline cache | Thử backend hỗ trợ `mode=max`, đo dung lượng |
-| Runner B đọc cache local thất bại | Thư mục `src` chưa được chuyển tới B hoặc artifact giải nén sai | Kiểm tra cache directory/index/blobs và path |
-| Cache local ngày càng phình | Những blob cache cũ được giữ lại qua nhiều lần export | Quản lý artifact theo phiên/rotation, dọn có kiểm soát |
-| Hai nhánh làm cache kém ổn định | Cùng ghi một tag/scope | Dùng tag riêng cho nhánh và main |
-| `gha` không hoạt động ngoài Actions | Thiếu runtime env/API/token hoặc backend không được hỗ trợ | Kiểm tra runner, action tích hợp, Buildx/BuildKit |
-| Image build đúng nhưng không thấy bằng `docker image ls` | Buildx không xuất image về local store | Thêm `--load` cho image đơn nền tảng hoặc `--push` nếu cần registry |
-| Cache hit nhưng dependency đã lỗi thời | Tải phụ thuộc không khóa phiên bản hoặc cache giữ bước cũ | Pin dependency, cập nhật có chủ đích và invalidation |
-| Dùng `--no-cache` nhưng mong có cache hit | `--no-cache` yêu cầu không dùng cache của các bước build | Bỏ tùy chọn khi đo tốc độ có cache |
-| Export cache rất chậm | `mode=max` lớn, registry/network chậm hoặc artifacts nhiều | Đo riêng thời gian export/import, giảm phạm vi/cache size |
-| Export cache báo lỗi quyền | CI chỉ có read permission hoặc token hết hạn | Sửa phân quyền theo scope, không chia sẻ secret rộng |
-| Thay code không làm invalid cache đúng như mong đợi | Dockerfile không thực sự đọc file đó hoặc build context/ignore khác | Kiểm tra `-f`, context, `.dockerignore`, inputs |
-| Bản cache nghi bị nhiễm dữ liệu nhạy cảm | Dockerfile đã ghi secret vào intermediate layer hoặc metadata | Thu hồi credential, cô lập backend, rebuild an toàn |
+| Logs show no cache import activity | Missing `--cache-from`, wrong builder, or unsupported backend | `docker buildx ls`, `--progress=plain`, build flags |
+| Error saying `--cache-to` is unsupported | Builder driver/Engine does not support backend | Use `docker-container` or proper image store config |
+| Registry cache not found | Wrong `ref`, cache never pushed, or missing permissions | Verify registry/tag, login, and pull permissions |
+| Cache import succeeds yet `RUN` re-executes | Inputs/cache key changed, different base digest, cache omitted needed stage | Compare Dockerfile, context, platform, `mode=min/max` |
+| Multi-stage build misses builder-stage cache | Exported only `min` or `inline` cache | Switch to a backend supporting `mode=max`, measure size |
+| Runner B fails reading local cache | `src` directory was not transferred to B or extracted wrongly | Inspect cache directory/index/blobs and path |
+| Local cache grows continuously | Old cache blobs accumulate across exports | Version/rotate artifacts, clean up deliberately |
+| Two branches destabilize cache | Both overwrite the same tag/scope | Separate tags for feature branches vs. main |
+| `gha` fails outside Actions | Missing runtime env/API/token or unsupported backend | Check runner, integration action, Buildx/BuildKit |
+| Image built fine yet missing in `docker image ls` | Buildx did not export image to local store | Add `--load` for single-platform or `--push` for registry |
+| Cache hit yet dependencies are stale | Unpinned dependency downloads or cache kept old step | Pin dependencies, update deliberately, invalidate |
+| Passed `--no-cache` expecting cache hits | `--no-cache` disables using build step cache | Remove flag when benchmarking cached speed |
+| Cache export very slow | Large `mode=max`, slow registry/network, or huge artifacts | Measure import/export duration separately; trim scope/size |
+| Cache export fails with permission error | CI has read-only permissions or expired token | Scope permissions properly without broadening secrets |
+| Code change did not invalidate cache as expected | Dockerfile didn't actually read that file, or context/ignore differed | Check `-f`, context, `.dockerignore`, and inputs |
+| Suspected sensitive data leaked into cache | Dockerfile wrote secret into intermediate layer or metadata | Revoke credentials, isolate backend, rebuild cleanly |
 
-### Quy trình debug ngắn gọn
+### Short Debugging Workflow
 
-1. Ghi **Builder name/driver** và xác nhận Docker context đang kết nối.
-2. Dùng `--progress=plain` để xem có **import cache** và bước nào `CACHED`.
-3. Xác nhận cache backend tồn tại, credential đủ quyền, ref/scope đúng.
-4. So sánh **base image digest, platform, build args, Dockerfile, context, ignore rules** và stage.
-5. Đối chiếu chế độ export (`min`/`max`) với cache của intermediate stages.
-6. Đo thời gian **build, import, export** riêng; cache hit chưa chắc khiến tổng CI nhanh.
-7. Nếu cache miss vẫn nghi ngờ, thử build có cache nội bộ trên cùng builder để tách vấn đề **key invalidation** khỏi vấn đề **truyền cache qua backend**.
+1. Record **Builder name/driver** and confirm the active Docker context.
+2. Pass `--progress=plain` to check **cache imports** and which steps report `CACHED`.
+3. Verify cache backend existence, credential scopes, and exact ref/scope.
+4. Compare **base image digest, platform, build args, Dockerfile, context, ignore rules**, and stages.
+5. Check export mode (`min`/`max`) against intermediate stage caching needs.
+6. Time **build, import, and export** separately; cache hits do not guarantee faster total CI if transfer dominates.
+7. If cache misses remain puzzling, test rebuilding with internal cache on the same builder to separate **key invalidation** issues from **remote backend transfer** issues.
 
-Đừng dùng `docker system prune -a` hoặc `docker buildx prune` trên host chia sẻ chỉ để “thử lại”: chúng có thể xóa nhiều cache/image đang được workflow khác dùng. Với bài tập, ưu tiên builder riêng và chỉ dọn đúng tài nguyên đã tạo.
+Do not run `docker system prune -a` or `docker buildx prune` on a shared host just to "retry clean": they can wipe caches/images used by other workflows. In exercises, prefer dedicated builders and remove only resources you created.
 
-## 14. Checklist áp dụng cho CI/CD production
+## 14. Production CI/CD Adoption Checklist
 
-| Câu hỏi | Tiêu chí đạt |
+| Question | Passing criterion |
 | --- | --- |
-| Có thực sự cần remote cache? | Runner ephemeral hoặc builder phân tán làm mất cache nội bộ |
-| Backend nào phù hợp? | Local artifact, registry, inline hay GHA theo hạ tầng và mức lưu trữ |
-| Driver/phiên bản hỗ trợ chưa? | Đã kiểm tra Buildx/BuildKit và backend hoạt động |
-| Cache ref/scope có được đặt rõ? | Theo image, branch, platform hoặc pipeline theo nhu cầu |
-| Có tách quyền đọc/ghi? | Không cho PR không tin cậy ghi cache nhánh bảo vệ |
-| `mode=min` hay `max` hợp lý? | Dựa vào multi-stage, dung lượng và thời gian export |
-| Secret được cấp an toàn? | BuildKit secrets/SSH mount, không lưu trong layers/cache |
-| Cache dùng chung có retention/quota? | Có dọn cache cũ và theo dõi chi phí |
-| Build thiếu cache có còn đúng? | Có thể build từ source khi cache miss |
-| Các dependency có khóa phiên bản? | Base/lockfile và chiến lược cập nhật rõ |
-| Image output có được xuất đúng? | Có `--load`, `--push` hoặc output phù hợp |
-| Có bằng chứng về hiệu quả? | Log cache hit, thời gian build trước/sau, dung lượng cache |
-| Có quy trình chứng thực artifact? | Digest, scan, SBOM/provenance/chữ ký theo policy |
-| Có kịch bản rollback/khắc phục cache hỏng? | Có thể tạm bỏ cache, cô lập backend và build mới |
+| Is remote cache truly needed? | Ephemeral runners or distributed builders lose internal caches |
+| Which backend fits? | `local` artifact, `registry`, `inline`, or `gha` matching infra and storage budget |
+| Do driver/versions support it? | Verified Buildx/BuildKit and backend compatibility |
+| Is cache ref/scope clearly defined? | Separated by image, branch, platform, or pipeline as needed |
+| Are read/write permissions separated? | Untrusted PRs cannot overwrite protected branch caches |
+| Is `mode=min` or `max` justified? | Based on multi-stage needs, storage size, and export latency |
+| Are secrets passed safely? | BuildKit secret/SSH mounts; none stored in layers/caches |
+| Does shared cache enforce retention/quotas? | Old caches pruned and costs monitored |
+| Do cacheless builds still succeed correctly? | Builds cleanly from source on a cache miss |
+| Are dependencies pinned? | Clear base/lockfile pinning and update cadence |
+| Is image output exported properly? | `--load`, `--push`, or appropriate output configured |
+| Is effectiveness measured? | Cache hit logs, before/after timings, and cache size tracked |
+| Are release artifacts attested? | Digests, scans, SBOM/provenance/signatures per policy |
+| Is there a recovery plan for corrupted cache? | Able to bypass cache, isolate backend, and rebuild cleanly |
 
-## 15. Câu hỏi tự kiểm tra
+## 15. Self-Check Questions
 
-1. Vì sao CI runner tạm thời thường không tái sử dụng được cache nội bộ của lần build trước?
-2. `--cache-from` và `--cache-to` có vai trò khác nhau như thế nào?
-3. Image output `--push`/`--load` khác với cache export ở điểm nào?
-4. `type=local` giúp chuyển cache giữa hai máy bằng cách nào? Có tự đồng bộ file hay không?
-5. Khi nào `type=registry` tiện hơn cache local?
-6. Inline cache có ưu điểm gì và vì sao chưa đủ cho mọi bước trong multi-stage build?
-7. `mode=min` và `mode=max` khác nhau ở mức dữ liệu trung gian được export ra sao?
-8. Vì sao driver `docker` có thể không hỗ trợ backend cache mà `docker-container` hỗ trợ?
-9. Hai builder khác nhau trên cùng một máy có thể chứng minh cơ chế export/import cache không?
-10. Nếu một file trong context thay đổi, tại sao import cache không thể ép bước `COPY` cũ được tái sử dụng?
-11. `RUN --mount=type=cache` khác với remote layer cache như thế nào?
-12. Vì sao cache mount của `pip` có thể rỗng ở runner B dù runner B import layer cache thành công?
-13. Vì sao nên dùng scope riêng cho nhiều image khi lưu cache bằng GitHub Actions?
-14. Điều gì xảy ra nếu nhiều nhánh cùng ghi vào một registry cache tag?
-15. Vì sao pull request không đáng tin không nên có quyền ghi cache chính của production?
-16. `mode=max` làm tăng rủi ro lộ dữ liệu intermediate như thế nào?
-17. Dùng `--no-cache` ảnh hưởng ra sao đến việc đo hiệu quả remote cache?
-18. Với multi-platform builds, tại sao cần xét platform và cách xuất manifest/image?
-19. Làm sao chẩn đoán tình huống đã import cache nhưng build vẫn chạy lại một stage?
-20. Vì sao cache hit không thay thế kiểm thử, vulnerability scan và xác minh nguồn gốc artifact?
+1. Why do ephemeral CI runners usually fail to reuse internal cache from prior builds?
+2. How do `--cache-from` and `--cache-to` differ in role?
+3. How do image outputs (`--push`/`--load`) differ from cache exports?
+4. How does `type=local` move cache between two machines? Does it sync files automatically?
+5. When is `type=registry` more convenient than `local` cache?
+6. What advantage does inline cache offer, and why is it insufficient for all steps in multi-stage builds?
+7. How do `mode=min` and `mode=max` differ in the intermediate data they export?
+8. Why might the `docker` driver not support a cache backend that `docker-container` supports?
+9. Can two separate builders on the same machine demonstrate cache export/import?
+10. If a file in the build context changes, why does importing cache not force the old `COPY` step to be reused?
+11. How does `RUN --mount=type=cache` differ from remote layer cache?
+12. Why can pip's cache mount be empty on runner B even when runner B successfully imports layer cache?
+13. Why should distinct scopes be used for multiple images stored in GitHub Actions cache?
+14. What happens if multiple branches write to the same registry cache tag?
+15. Why must untrusted pull requests not have write permission to production's main cache?
+16. How does `mode=max` increase the risk of exposing intermediate data?
+17. How does passing `--no-cache` affect measuring remote cache effectiveness?
+18. For multi-platform builds, why must you consider platforms and image/manifest export behavior?
+19. How do you diagnose a build that imported cache yet still re-executed a stage?
+20. Why do cache hits not replace testing, vulnerability scanning, and artifact provenance verification?
 
-**Ghi nhớ:** `docker buildx build --cache-to` **xuất** dữ liệu cache từ builder, còn `--cache-from` **nhập** cache về lần build mới. `local` phù hợp khi có bước chuyển artifact; `registry` phù hợp với nhiều runner; `inline` tiện nhưng giới hạn ở cache `min`; `gha` gắn với hệ sinh thái GitHub Actions. Thiết kế cache phải xét **driver, `mode=min/max`, phạm vi branch/platform, quyền truy cập, dung lượng và tuổi thọ dữ liệu**. Cache giúp build nhanh hơn, nhưng tính đúng và an toàn của image vẫn phải được xác minh độc lập.
+**Remember:** `docker buildx build --cache-to` **exports** cache data from the builder, while `--cache-from` **imports** cache into a new build. `local` fits pipelines transferring artifacts; `registry` fits multi-runner CI; `inline` is convenient yet limited to `min`; `gha` integrates with GitHub Actions. Cache design must account for **driver, `mode=min/max`, branch/platform scoping, access permissions, storage size, and data retention**. Caches accelerate builds, while correctness and image security must still be verified independently.

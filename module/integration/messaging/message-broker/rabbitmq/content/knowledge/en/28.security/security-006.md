@@ -1,105 +1,105 @@
-# TLS cho kết nối client và xác minh danh tính máy chủ trong RabbitMQ
+# TLS for Client Connections and Server Identity Verification in RabbitMQ
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-RabbitMQ thường được sử dụng để kết nối publisher và consumer bất đồng bộ qua exchange, queue, binding và routing. Khi ứng dụng Java hoặc Spring AMQP trao đổi message qua mạng, dữ liệu nghiệp vụ và thông tin xác thực có thể bị lộ nếu kênh truyền không được bảo vệ. **TLS** mã hóa kết nối; **xác minh chứng chỉ và danh tính máy chủ** giúp ứng dụng xác nhận đang kết nối đúng RabbitMQ broker, thay vì một máy chủ giả mạo.
+RabbitMQ is commonly used to connect asynchronous publishers and consumers via exchanges, queues, bindings, and routing. When Java or Spring AMQP applications exchange messages over the network, business data and authentication credentials can be exposed if the transport channel is unprotected. **TLS** encrypts the connection; **certificate and server identity verification** ensures the application is connecting to the legitimate RabbitMQ broker rather than an impostor server.
 
-Bài này thuộc chương **Bảo mật** và tập trung vào TLS của **kết nối AMQP giữa ứng dụng với RabbitMQ**. Sau bài học, bạn có thể:
+This lesson belongs to the **Security** chapter and focuses on TLS for **AMQP connections between applications and RabbitMQ**. After this lesson, you will be able to:
 
-1. Phân biệt mã hóa TLS, kiểm tra chuỗi tin cậy của chứng chỉ và kiểm tra hostname trong Subject Alternative Name (SAN).
-2. Bật TLS listener trong `rabbitmq.conf`; hiểu khác biệt giữa **server-authenticated TLS** và **mutual TLS (mTLS)**.
-3. Cấu hình RabbitMQ Java Client và Spring Boot/Spring AMQP để **xác minh chứng chỉ server và hostname**.
-4. Kiểm tra TLS handshake bằng OpenSSL, nhận diện lỗi chứng chỉ/hostname, phân biệt với lỗi xác thực và phân quyền AMQP.
-5. Thiết kế kết nối an toàn khi dùng nhiều node, load balancer, Kubernetes và cơ chế thay mới chứng chỉ.
+1. Distinguish TLS encryption, certificate trust-chain validation, and hostname verification against Subject Alternative Names (SAN).
+2. Enable a TLS listener in `rabbitmq.conf`; understand the difference between **server-authenticated TLS** and **mutual TLS (mTLS)**.
+3. Configure the RabbitMQ Java Client and Spring Boot/Spring AMQP to **verify the server certificate and hostname**.
+4. Test TLS handshakes using OpenSSL, diagnose certificate/hostname failures, and distinguish them from AMQP authentication and authorization errors.
+5. Design secure connectivity across multiple nodes, load balancers, Kubernetes, and certificate rotation workflows.
 
-> Các DNS, username, vhost, file certificate và password trong ví dụ chỉ là minh họa. Sử dụng chứng chỉ phù hợp môi trường, bảo vệ private key và lấy secret từ hệ thống quản lý bí mật.
+> The DNS names, usernames, vhosts, certificate files, and passwords in these examples are illustrative only. Use environment-appropriate certificates, protect private keys, and retrieve secrets from a secret management system.
 
-## 1. TLS được dùng để giải quyết vấn đề gì?
+## 1. What Problem Does TLS Solve?
 
-Kết nối AMQP plaintext thường dùng cổng **5672**, scheme `amqp://`. Kết nối AMQP qua TLS thường dùng **5671**, scheme `amqps://`. TLS bảo vệ luồng truyền tin nhưng có nhiều mức cấu hình:
+Plaintext AMQP connections typically use port **5672** with scheme `amqp://`. AMQP over TLS typically uses port **5671** with scheme `amqps://`. TLS protects traffic in transit, yet involves multiple configuration layers:
 
-| Khía cạnh | Cơ chế | Nếu không cấu hình đúng |
+| Aspect | Mechanism | If Misconfigured |
 | --- | --- | --- |
-| **Mã hóa** | TLS handshake tạo khóa phiên để mã hóa dữ liệu AMQP | Message và thông tin đăng nhập có thể bị đọc trên đường truyền nếu dùng plaintext |
-| **Xác minh chuỗi chứng chỉ** | Client kiểm tra chữ ký, hiệu lực và đường dẫn đến một Certificate Authority (CA) được tin cậy | Có thể tin cậy chứng chỉ không được CA hợp lệ cấp |
-| **Xác minh danh tính máy chủ** | Client so khớp hostname đích với SAN của server certificate | Chứng chỉ hợp lệ nhưng **của một server khác** có thể được sử dụng để mạo danh RabbitMQ |
-| **Xác thực và phân quyền AMQP** | Username/password hoặc SASL EXTERNAL; quyền trên virtual host | TLS thành công nhưng ứng dụng chưa được phép gửi/nhận message |
+| **Encryption** | TLS handshake establishes session keys to encrypt AMQP traffic | Messages and credentials can be read in transit over plaintext |
+| **Certificate chain validation** | Client verifies signatures, validity period, and chain up to a trusted Certificate Authority (CA) | Client could trust certificates not issued by a valid CA |
+| **Server identity verification** | Client matches target hostname against the server certificate's SAN | A valid certificate **for another server** could be used to impersonate RabbitMQ |
+| **AMQP authn and authz** | Username/password or SASL EXTERNAL; virtual host permissions | TLS succeeds, yet the app is not permitted to send/receive messages |
 
-Ví dụ, ứng dụng định kết nối `rmq.prod.example.internal`. Kẻ tấn công có chứng chỉ hợp lệ cho `other.prod.example.internal` (cùng CA nội bộ). Kiểm tra chuỗi CA thôi chưa đủ: **hostname verification phải từ chối** vì tên `rmq.prod.example.internal` không nằm trong SAN phù hợp.
+For example, suppose an application connects to `rmq.prod.example.internal`. An attacker holds a valid certificate for `other.prod.example.internal` (issued by the same internal CA). Checking the CA chain alone is insufficient: **hostname verification must reject it** because `rmq.prod.example.internal` is absent from the expected SANs.
 
 ```text
 Spring AMQP / RabbitMQ Java Client
          |
-         | TCP + TLS tới rmq.prod.example.internal:5671
+         | TCP + TLS to rmq.prod.example.internal:5671
          v
    RabbitMQ TLS listener
          |
-         +-- Gửi server certificate và chain
+         +-- Sends server certificate and chain
          |
-Client kiểm tra:
-         1. CA / chain đáng tin; certificate hợp lệ, chưa hết hạn
-         2. SAN có DNS:rmq.prod.example.internal
-         3. Nếu cả hai PASS, mới bắt đầu xác thực AMQP
+Client checks:
+         1. Trusted CA / chain; valid, unexpired certificate
+         2. SAN contains DNS:rmq.prod.example.internal
+         3. Only if both PASS does AMQP authentication begin
          |
-         +-- PASS --> username/password và quyền vhost/queue
-         +-- FAIL --> đóng handshake; không gửi message và thông tin đăng nhập
+         +-- PASS --> username/password and vhost/queue permissions
+         +-- FAIL --> abort handshake; send neither messages nor credentials
 ```
 
-**Bật TLS chưa đồng nghĩa client đã kiểm tra danh tính broker.** Đặc biệt, ví dụ đơn giản `ConnectionFactory.useSslProtocol()` không tham số trong tài liệu RabbitMQ Java Client tạo một kết nối TLS **không kiểm tra chứng chỉ server**. Không sao chép cách đó vào production.
+**Enabling TLS does not mean the client verifies the broker's identity.** In particular, the simple zero-argument `ConnectionFactory.useSslProtocol()` example in RabbitMQ Java Client documentation creates a TLS connection **without verifying the server certificate**. Never copy that into production.
 
-### 1.1. Các thành phần của PKI
+### 1.1. PKI Components
 
-- **Server certificate**: chứng chỉ công khai do RabbitMQ trình bày, xác định danh tính của endpoint.
-- **Server private key**: khóa bí mật tương ứng; không đưa vào Git, không chia sẻ cùng CA/trust store công khai.
-- **CA certificate**: chứng chỉ của CA mà client chấp nhận tin cậy; có thể là CA nội bộ hoặc CA công cộng phù hợp.
-- **Certificate chain**: các intermediate CA kết nối server certificate tới CA gốc được tin cậy; server cần trình bày chuỗi phù hợp.
-- **Trust store**: nơi client lưu những CA/chứng chỉ được chấp nhận để xác minh **máy chủ**.
-- **Key store**: thường chứa chứng chỉ và private key **của client**, dùng khi RabbitMQ yêu cầu mTLS.
+- **Server certificate**: public certificate presented by RabbitMQ identifying the endpoint.
+- **Server private key**: corresponding secret key; never commit to Git or share alongside public CA/trust stores.
+- **CA certificate**: certificate of a CA trusted by the client; may be an internal CA or appropriate public CA.
+- **Certificate chain**: intermediate CAs linking the server certificate to a trusted root CA; the server should present the proper chain.
+- **Trust store**: client-side store holding accepted CAs/certificates used to verify the **server**.
+- **Key store**: typically holds the **client's** certificate and private key, used when RabbitMQ requires mTLS.
 
-Một chứng chỉ server hiện đại cần có **Subject Alternative Name (SAN)** cho địa chỉ client kết nối. Với DNS, SAN thường có dạng `DNS:rmq.prod.example.internal`. Nếu client kết nối bằng IP, cần **IP SAN** tương ứng. **Common Name (CN)** không nên được dùng thay SAN trong thiết kế chứng chỉ mới.
+Modern server certificates require a **Subject Alternative Name (SAN)** matching the address the client connects to. For DNS, SAN entries typically look like `DNS:rmq.prod.example.internal`. If clients connect by IP, a matching **IP SAN** is required. **Common Name (CN)** should not be relied upon in place of SAN in new certificate designs.
 
-### 1.2. SNI và hostname verification không giống nhau
+### 1.2. SNI and Hostname Verification Are Not the Same
 
-**SNI** (Server Name Indication) là tên DNS do client gửi trong TLS handshake, để server/load balancer chọn đúng chứng chỉ khi phục vụ nhiều tên miền. **Hostname verification** là bước *client kiểm tra* server certificate có hợp lệ cho hostname mong đợi hay không. Gửi SNI đúng **không** bảo đảm client đã bật hostname verification.
+**SNI** (Server Name Indication) is the DNS name sent by the client during the TLS handshake so the server or load balancer selects the right certificate when hosting multiple domains. **Hostname verification** is the *client-side check* confirming the server certificate is valid for the expected hostname. Sending the right SNI **does not** guarantee the client has hostname verification enabled.
 
-## 2. Cấu hình TLS listener trên RabbitMQ
+## 2. Configuring the TLS Listener on RabbitMQ
 
-### 2.1. Server-authenticated TLS: client xác minh broker
+### 2.1. Server-Authenticated TLS: Client Verifies Broker
 
-Trong mô hình phổ biến, RabbitMQ trình bày server certificate, Java/Spring client xác minh chuỗi CA và hostname, sau đó ứng dụng đăng nhập AMQP qua TLS với username/password. Client **không cần gửi chứng chỉ riêng**.
+In the common pattern, RabbitMQ presents a server certificate, the Java/Spring client verifies the CA chain and hostname, and then the app logs into AMQP over TLS with username/password. The client **does not send its own certificate**.
 
-Ví dụ `rabbitmq.conf`:
+Example `rabbitmq.conf`:
 
 ```ini
-# Cho phép AMQP qua TLS trên port 5671.
-# Chỉ tắt plaintext sau khi đã chuyển ứng dụng sang TLS.
+# Allow AMQP over TLS on port 5671.
+# Disable plaintext only after clients have migrated to TLS.
 listeners.tcp = none
 listeners.ssl.default = 5671
 
-# File và đường dẫn minh họa
+# Illustrative file paths
 ssl_options.cacertfile = /etc/rabbitmq/tls/ca-chain.pem
 ssl_options.certfile   = /etc/rabbitmq/tls/server-fullchain.pem
 ssl_options.keyfile    = /etc/rabbitmq/tls/server-key.pem
 
-# Broker không yêu cầu chứng chỉ TLS từ client;
-# Java/Spring client vẫn phải xác minh chứng chỉ server.
+# Broker does not require a TLS certificate from the client;
+# Java/Spring clients must still verify the server certificate.
 ssl_options.verify = verify_none
 ssl_options.fail_if_no_peer_cert = false
 ```
 
-Giải thích:
+Explanation:
 
-- `listeners.ssl.default = 5671` mở TLS listener. `listeners.tcp = none` tắt AMQP plaintext.
-- `ssl_options.certfile` và `ssl_options.keyfile` chứa server certificate và private key khớp nhau. Chứng chỉ gửi cho client nên có các intermediate cần thiết nếu dùng CA trung gian.
-- `ssl_options.cacertfile` là CA bundle mà RabbitMQ sử dụng trong bối cảnh peer verification; nó **không tự thiết lập trust store cho Java client**.
-- `ssl_options.verify = verify_none` quyết định **RabbitMQ không kiểm tra chứng chỉ client**. Nó không có quyền bật/tắt bước Java client kiểm tra certificate của RabbitMQ.
-- Password AMQP vẫn được xác thực và quyền truy cập vhost vẫn phải được cấu hình tương ứng.
+- `listeners.ssl.default = 5671` opens the TLS listener. `listeners.tcp = none` disables plaintext AMQP.
+- `ssl_options.certfile` and `ssl_options.keyfile` hold the matching server certificate and private key. The certificate sent to clients should include required intermediate certificates when using an intermediate CA.
+- `ssl_options.cacertfile` is the CA bundle RabbitMQ uses for peer verification; it **does not configure the Java client's trust store**.
+- `ssl_options.verify = verify_none` specifies that **RabbitMQ does not verify client certificates**. It has no effect on whether Java clients verify RabbitMQ's certificate.
+- AMQP passwords are still authenticated and vhost permissions must still be configured.
 
-Muốn dùng TLS-only, triển khai client mới và xác minh hoạt động trên 5671 **trước khi** tắt 5672. Khi nâng cấu hình trên cluster, kiểm tra từng node; việc sửa file trên một node không tự đồng bộ sang node khác.
+To run TLS-only, roll out updated clients and verify operation on 5671 **before** disabling 5672. When updating a cluster, verify each node; editing a config file on one node does not sync automatically to other nodes.
 
-### 2.2. Mutual TLS (mTLS): hai phía cùng xác minh chứng chỉ
+### 2.2. Mutual TLS (mTLS): Both Sides Verify Certificates
 
-Nếu yêu cầu RabbitMQ chỉ chấp nhận client có chứng chỉ hợp lệ:
+To require RabbitMQ to accept only clients presenting a valid certificate:
 
 ```ini
 listeners.tcp = none
@@ -113,29 +113,29 @@ ssl_options.verify = verify_peer
 ssl_options.fail_if_no_peer_cert = true
 ```
 
-Ở đây, RabbitMQ yêu cầu client certificate và kiểm tra chuỗi của nó với CA mà broker tin cậy. Để thật sự là mTLS, **client cũng cần kiểm tra server certificate và hostname**.
+Here, RabbitMQ demands a client certificate and validates its chain against its trusted CAs. For true mTLS, **the client must also verify the server certificate and hostname**.
 
-Phân biệt rõ:
+Distinguish clearly:
 
-1. `ssl_options.verify = verify_peer` ở **broker** quy định cách broker xác minh **client certificate**, **không** tự bật `enableHostnameVerification()` trong Java.
-2. Có client certificate hợp lệ **không tự động đồng nghĩa AMQP user được đăng nhập**. Nếu muốn sử dụng chứng chỉ x.509 làm danh tính AMQP, cần cấu hình plugin `rabbitmq_auth_mechanism_ssl`, cơ chế `EXTERNAL` và quyền user/vhost tương ứng. Một hệ thống cũng có thể triển khai mTLS kết hợp với username/password theo chính sách riêng.
-3. Nếu ứng dụng chỉ dùng username/password, đừng bật `fail_if_no_peer_cert = true` khi ứng dụng chưa được cấp client certificate: handshake sẽ thất bại.
+1. `ssl_options.verify = verify_peer` on the **broker** governs how the broker verifies **client certificates**; it does **not** enable `enableHostnameVerification()` in Java.
+2. Presenting a valid client certificate **does not automatically log in an AMQP user**. To use X.509 certificates as AMQP identities, enable the `rabbitmq_auth_mechanism_ssl` plugin, configure `EXTERNAL`, and provision user/vhost permissions. Systems can also combine mTLS with username/password per policy.
+3. If applications use only username/password, do not set `fail_if_no_peer_cert = true` before issuing client certificates: handshakes will fail.
 
-### 2.3. Cấu hình phiên bản TLS
+### 2.3. Configuring TLS Versions
 
-Ưu tiên **TLS 1.3** và **TLS 1.2** theo khả năng hỗ trợ của RabbitMQ, Erlang/OTP, OpenSSL và các Java runtime đang sử dụng. Ví dụ, có thể cho phép cả hai phiên bản:
+Prefer **TLS 1.3** and **TLS 1.2** according to what your RabbitMQ, Erlang/OTP, OpenSSL, and Java runtimes support. For example, both versions can be permitted:
 
 ```ini
-# Chỉ dùng khi Erlang/OTP, OpenSSL và client đều hỗ trợ
+# Use only when Erlang/OTP, OpenSSL, and clients all support them
 ssl_options.versions.1 = tlsv1.3
 ssl_options.versions.2 = tlsv1.2
 ```
 
-Không khóa server thành TLS 1.3 only nếu còn client/JDK không hỗ trợ. Khi giới hạn cipher suites, phải đối chiếu các cipher thực sự hỗ trợ trên server và client; cài một danh sách sai có thể khiến mọi TLS handshake thất bại.
+Do not lock the server to TLS 1.3 only if any client/JDK does not support it. When restricting cipher suites, cross-check ciphers actually supported on both server and client; setting a mismatched list can cause every TLS handshake to fail.
 
-## 3. Kiểm tra chứng chỉ đúng với tên kết nối
+## 3. Verifying Certificates Match the Connection Target
 
-Giả sử ứng dụng kết nối:
+Suppose an application connects to:
 
 ```text
 Host: rmq.prod.example.internal
@@ -143,27 +143,27 @@ Port: 5671
 Virtual host: orders-prod
 ```
 
-Server certificate cần có SAN hợp lệ, ví dụ:
+The server certificate needs a matching SAN, for example:
 
 ```text
 X509v3 Subject Alternative Name:
   DNS:rmq.prod.example.internal
 ```
 
-Nếu ứng dụng truy cập riêng từng node qua `rmq-a.prod.example.internal` và `rmq-b.prod.example.internal`, chứng chỉ mà mỗi node trình bày phải hợp lệ với **tên node client đang dùng**. Nếu ứng dụng truy cập một tên chung qua load balancer, chứng chỉ trên endpoint TLS thực tế phải hợp lệ cho **tên chung đó**.
+If applications connect individually to `rmq-a.prod.example.internal` and `rmq-b.prod.example.internal`, each node's certificate must be valid for **the node name the client uses**. If applications connect via a shared load-balancer name, the certificate on the actual TLS endpoint must be valid for **that shared name**.
 
-Trước khi triển khai, kiểm tra:
+Before deploying, verify:
 
-| Thuộc tính | Điều cần đạt |
+| Property | Requirement |
 | --- | --- |
-| **SAN** | DNS SAN hoặc IP SAN khớp chính xác tên/địa chỉ client kết nối |
-| **Validity** | `Not Before` / `Not After` hợp lệ, đồng hồ hệ thống được đồng bộ |
-| **Chain** | Server trình bày đủ intermediate, client tin CA phù hợp |
-| **Purpose** | Chứng chỉ server phù hợp `TLS Web Server Authentication` nếu EKU được sử dụng |
-| **Private key** | Khớp cert, được bảo vệ và RabbitMQ có quyền đọc |
-| **CA rollover** | Client có kế hoạch tin CA mới trước khi hết thời gian sử dụng CA cũ |
+| **SAN** | DNS SAN or IP SAN matches the exact name/address the client connects to |
+| **Validity** | `Not Before` / `Not After` valid; system clocks synchronized |
+| **Chain** | Server presents complete intermediates; client trusts appropriate CA |
+| **Purpose** | Server certificate includes `TLS Web Server Authentication` if EKU is present |
+| **Private key** | Matches cert, protected, and readable by the RabbitMQ OS user |
+| **CA rollover** | Clients have a plan to trust the new CA before the old CA expires |
 
-Kiểm tra nội dung chứng chỉ lưu trên disk:
+Inspect a certificate file on disk:
 
 ```bash
 openssl x509 \
@@ -171,13 +171,13 @@ openssl x509 \
   -noout -subject -issuer -dates -ext subjectAltName
 ```
 
-Lệnh này chỉ xem **file tại chỗ**. Để biết chứng chỉ mà endpoint **đang thực sự phục vụ**, phải kiểm tra kết nối TLS trên mạng như phần 6.
+This command inspects only the **local file**. To know which certificate the endpoint **actually serves**, test a network TLS connection as shown in Section 6.
 
-## 4. RabbitMQ Java Client: bật cả chain validation và hostname verification
+## 4. RabbitMQ Java Client: Enabling Both Chain Validation and Hostname Verification
 
-### 4.1. Tạo trust store từ CA đã xác thực
+### 4.1. Create a Trust Store from a Verified CA
 
-Giả sử ứng dụng dùng CA nội bộ do bộ phận PKI cấp; trước khi nhập CA, xác nhận fingerprint từ kênh đáng tin. Trên máy có JDK:
+Suppose the app uses an internal CA issued by PKI; verify its fingerprint over a trusted channel before importing. On a host with a JDK:
 
 ```bash
 keytool -importcert \
@@ -187,11 +187,11 @@ keytool -importcert \
   -storetype PKCS12
 ```
 
-`rabbitmq-truststore.p12` chứa CA mà ứng dụng tin cậy để xác minh broker. Nó **khác** với client key store chứa private key dùng cho mTLS.
+`rabbitmq-truststore.p12` holds the CA the app trusts to verify the broker. It is **separate** from a client key store containing private keys for mTLS.
 
-### 4.2. Ví dụ Java Client có xác minh máy chủ
+### 4.2. Java Client Example with Server Verification
 
-Ví dụ dưới đây sử dụng `TrustManagerFactory` và `SSLContext`, không sử dụng trình kiểm tra “trust all”:
+The example below uses `TrustManagerFactory` and `SSLContext`—never a "trust all" verifier:
 
 ```java
 import com.rabbitmq.client.Connection;
@@ -221,7 +221,7 @@ public class RabbitMqTlsExample {
         tmf.init(trustStore);
 
         SSLContext tlsContext = SSLContext.getInstance("TLS");
-        // Không có client certificate; trust manager sẽ xác minh server.
+        // No client certificate; trust manager verifies the server.
         tlsContext.init(null, tmf.getTrustManagers(), new SecureRandom());
 
         ConnectionFactory factory = new ConnectionFactory();
@@ -231,31 +231,31 @@ public class RabbitMqTlsExample {
         factory.setUsername("orders_app");
         factory.setPassword(System.getenv("RABBITMQ_PASSWORD"));
 
-        factory.useSslProtocol(tlsContext); // Mã hóa + kiểm tra chain CA
-        factory.enableHostnameVerification(); // Kiểm tra SAN/hostname
+        factory.useSslProtocol(tlsContext); // Encryption + CA chain check
+        factory.enableHostnameVerification(); // SAN/hostname check
 
         try (Connection connection = factory.newConnection()) {
-            System.out.println("Đã thiết lập kết nối TLS đã xác minh");
-            // Chỉ sau đây mới publish/consume message bằng Channel.
+            System.out.println("Verified TLS connection established");
+            // Only now open Channels to publish/consume messages.
         }
     }
 }
 ```
 
-Cơ chế theo từng bước:
+Step-by-step mechanics:
 
-1. `trustStore.load` tải CA đáng tin và `tmf.init` tạo bộ xác minh certificate chain; Java sẽ kiểm tra các ràng buộc hợp lệ của chứng chỉ.
-2. `factory.useSslProtocol(tlsContext)` yêu cầu TLS với trust manager đó.
-3. **`factory.enableHostnameVerification()` yêu cầu đối chiếu hostname được cấu hình ở `setHost` với SAN của chứng chỉ server**.
-4. `newConnection()` chỉ thành công nếu TLS handshake hoàn tất và các bước xác thực cần thiết ở tầng AMQP thành công.
+1. `trustStore.load` loads trusted CAs and `tmf.init` builds the certificate chain verifier; Java checks certificate validity constraints.
+2. `factory.useSslProtocol(tlsContext)` enables TLS using that trust manager.
+3. **`factory.enableHostnameVerification()` enforces matching the `setHost` hostname against the server certificate's SAN**.
+4. `newConnection()` succeeds only if both the TLS handshake and AMQP authentication succeed.
 
-**Không dùng** `factory.useSslProtocol()` không tham số làm cấu hình production nếu chưa thiết lập server verification; tài liệu RabbitMQ mô tả ví dụ đơn giản đó là **không kiểm tra chứng chỉ server**. Cũng không tạo `TrustManager` tự viết chấp nhận mọi chứng chỉ hoặc bỏ qua `SSLHandshakeException`.
+**Never use** no-argument `factory.useSslProtocol()` in production without configuring server verification; RabbitMQ docs warn that this simple form **does not verify the server certificate**. Likewise, never write a custom `TrustManager` that accepts all certificates or swallow `SSLHandshakeException`.
 
-Ví dụ chỉ xác minh server. Nếu broker yêu cầu mTLS, client còn cần một `KeyStore` chứa chứng chỉ/private key client và `KeyManagerFactory`; tạo `SSLContext` với cả `keyManagerFactory.getKeyManagers()` và `trustManagerFactory.getTrustManagers()`, sau đó **vẫn** gọi `enableHostnameVerification()`.
+This example verifies only the server. If the broker requires mTLS, the client also needs a `KeyStore` with the client certificate/private key and a `KeyManagerFactory`; initialize `SSLContext` with both `keyManagerFactory.getKeyManagers()` and `trustManagerFactory.getTrustManagers()`, and **still** call `enableHostnameVerification()`.
 
-## 5. Spring Boot / Spring AMQP: cấu hình TLS an toàn
+## 5. Spring Boot / Spring AMQP: Secure TLS Configuration
 
-Spring Boot cung cấp thuộc tính để cấu hình RabbitMQ TLS. Ví dụ `application.yml` cho ứng dụng xử lý đơn hàng dùng username/password qua TLS:
+Spring Boot provides properties to configure RabbitMQ TLS. Example `application.yml` for an order-processing app using username/password over TLS:
 
 ```yaml
 spring:
@@ -274,14 +274,14 @@ spring:
       verify-hostname: true
 ```
 
-**Hai thuộc tính quan trọng nhất về xác minh:**
+**Two most critical verification properties:**
 
-- `validate-server-certificate: true` bảo đảm certificate phía server được kiểm tra theo trust store.
-- `verify-hostname: true` yêu cầu so khớp danh tính server với hostname mà client kết nối.
+- `validate-server-certificate: true` ensures the server certificate is validated against the trust store.
+- `verify-hostname: true` requires matching the server's identity to the hostname the client connects to.
 
-Các tên thuộc tính này được liệt kê trong tài liệu Spring Boot 3.x/4.x; kiểm tra đúng phiên bản sử dụng. Spring Boot còn hỗ trợ SSL bundles ở các bản mới, cho phép quản lý trust material qua bundle.
+These property names are documented in Spring Boot 3.x/4.x; verify against your exact version. Newer Spring Boot releases also support SSL bundles, allowing trust material to be managed via bundles.
 
-Nếu cần mTLS, **bổ sung** key store client (giữ nguyên các thuộc tính xác minh phía trên):
+If mTLS is needed, **add** the client key store (keeping the verification properties above):
 
 ```yaml
 spring:
@@ -292,34 +292,34 @@ spring:
       key-store-password: ${RABBITMQ_CLIENT_KEYSTORE_PASSWORD}
 ```
 
-Đây là đoạn bổ sung, **không** phải file đầy đủ thay thế cấu hình trước. Nếu dùng SASL EXTERNAL, phải cấu hình cơ chế xác thực tương ứng phía broker và client, cùng quyền của user trên vhost.
+This snippet is an addition, **not** a complete file replacing the earlier config. If using SASL EXTERNAL, configure the matching auth mechanism on broker and client, along with vhost permissions for the user.
 
-### 5.1. Một số lỗi cấu hình Spring thường gặp
+### 5.1. Common Spring Misconfigurations
 
-- Bật `ssl.enabled` nhưng quên trust store khi dùng CA nội bộ → lỗi `PKIX path building failed`.
-- Đổi hostname trong `spring.rabbitmq.host` sang IP để “né DNS” → hostname verification có thể thất bại vì chứng chỉ chỉ có DNS SAN.
-- Đặt `verify-hostname: false` để chạy tạm → làm mất hàng rào chống server giả mạo; phải sửa SAN/DNS hoặc cấu hình PKI.
-- Dùng `amqp://` trên port 5672 trong khi broker chỉ bật TLS → kết nối bị từ chối.
-- Nhầm lỗi `ACCESS_REFUSED` của RabbitMQ với lỗi handshake; TLS thành công không tự cấp quyền vhost.
+- Enabling `ssl.enabled` while forgetting the trust store for an internal CA → `PKIX path building failed`.
+- Switching `spring.rabbitmq.host` to an IP to "bypass DNS" → hostname verification fails when the certificate has only a DNS SAN.
+- Setting `verify-hostname: false` as a workaround → removes protection against server impersonation; fix the SAN/DNS or PKI instead.
+- Using `amqp://` on port 5672 while the broker only enables TLS → connection refused.
+- Confusing RabbitMQ `ACCESS_REFUSED` with handshake errors; successful TLS does not grant vhost permissions.
 
-Publisher confirm, consumer acknowledgement, retry, dead-letter và quorum queue đều thuộc tầng AMQP **sau** TLS handshake và xác thực. Lỗi TLS xảy ra trước khi ứng dụng gửi message vào exchange hoặc nhận message từ queue.
+Publisher confirms, consumer acknowledgements, retries, dead-lettering, and quorum queues all operate at the AMQP layer **after** the TLS handshake and authentication. TLS failures happen before the application ever sends to an exchange or reads from a queue.
 
-## 6. Thực hành kiểm tra TLS đầu cuối
+## 6. Hands-On End-to-End TLS Verification
 
-### 6.1. Xác nhận RabbitMQ có TLS listener
+### 6.1. Confirm RabbitMQ Has a TLS Listener
 
-Trên máy quản trị RabbitMQ:
+On the RabbitMQ admin host:
 
 ```bash
 rabbitmq-diagnostics listeners
 rabbitmq-diagnostics environment
 ```
 
-Kết quả `listeners` phải cho thấy TLS listener port 5671. Nếu triển khai TLS-only, kiểm tra AMQP TCP port 5672 đã được tắt. Đồng thời xác minh đường dẫn cert/key trong cấu hình hiệu lực của node và quyền đọc file.
+The `listeners` output must show the TLS listener on port 5671. For TLS-only deployments, verify AMQP TCP port 5672 is disabled. Also verify effective cert/key paths and file read permissions.
 
-### 6.2. Kiểm tra chain CA và hostname với OpenSSL
+### 6.2. Verify CA Chain and Hostname with OpenSSL
 
-Từ máy có kết nối mạng tới broker:
+From a host with network reachability to the broker:
 
 ```bash
 openssl s_client \
@@ -330,25 +330,25 @@ openssl s_client \
   -verify_hostname rmq.prod.example.internal
 ```
 
-Ý nghĩa:
+Flags:
 
-- `-connect`: endpoint TCP.
-- `-servername`: gửi SNI để server/LB chọn chứng chỉ.
-- `-CAfile`: CA được client chấp nhận tin cậy.
-- `-verify_return_error`: không bỏ qua lỗi certificate verification.
-- **`-verify_hostname`: kiểm tra certificate được cấp cho hostname mong đợi**.
+- `-connect`: TCP endpoint.
+- `-servername`: sends SNI so the server/LB selects the certificate.
+- `-CAfile`: CA trusted by the client.
+- `-verify_return_error`: fail on certificate verification errors instead of ignoring them.
+- **`-verify_hostname`: verifies the certificate was issued for the expected hostname**.
 
-Kết quả đạt thường có:
+Passing output typically includes:
 
 ```text
 Verify return code: 0 (ok)
 ```
 
-Dòng trên chỉ xác nhận chứng chỉ/hostname đã được kiểm tra thành công theo OpenSSL và CA đã cấp; nó **không** xác nhận AMQP username/password hay quyền vhost.
+That line confirms only that the certificate/hostname passed OpenSSL validation under the given CA; it does **not** verify AMQP username/password or vhost permissions.
 
-### 6.3. Negative tests: trường hợp phải bị từ chối
+### 6.3. Negative Tests: Cases That Must Be Rejected
 
-Thử một hostname sai SAN, vẫn kết nối tới endpoint cũ:
+Test a mismatched SAN hostname against the same endpoint:
 
 ```bash
 openssl s_client \
@@ -359,111 +359,111 @@ openssl s_client \
   -verify_hostname wrong.prod.example.internal
 ```
 
-Kết quả đúng là lỗi hostname mismatch. Một bộ kiểm thử đầy đủ nên bao gồm:
+The expected result is a hostname mismatch error. A complete test suite should cover:
 
-| Điều kiện | Kết quả mong đợi |
+| Condition | Expected Result |
 | --- | --- |
-| CA và hostname đúng, AMQP user đúng | Kết nối thành công |
-| CA chưa được tin cậy hoặc chain sai | **TLS handshake thất bại** |
-| Chứng chỉ hợp lệ nhưng hostname sai SAN | **TLS handshake thất bại** |
-| Chứng chỉ hết hạn/chưa hiệu lực | **TLS handshake thất bại** |
-| TLS đúng nhưng mật khẩu AMQP sai | TLS đạt, **AMQP authentication thất bại** |
-| TLS + login đúng nhưng thiếu quyền vhost/queue | Kết nối có thể đạt, **thao tác AMQP bị từ chối** |
+| Valid CA and hostname, valid AMQP user | Connection succeeds |
+| Untrusted CA or broken chain | **TLS handshake fails** |
+| Valid certificate yet wrong SAN hostname | **TLS handshake fails** |
+| Expired or not-yet-valid certificate | **TLS handshake fails** |
+| Valid TLS yet wrong AMQP password | TLS succeeds, **AMQP authentication fails** |
+| Valid TLS + login yet missing vhost/queue permissions | Connection may open, **AMQP operation denied** |
 
-**Một kết nối thành công chưa đủ chứng minh an toàn.** Bài kiểm tra phủ định xác nhận ứng dụng thực sự *từ chối* server có certificate hoặc hostname sai.
+**A single successful connection does not prove security.** Negative tests confirm the application actually *rejects* servers with invalid certificates or mismatched hostnames.
 
-## 7. Chẩn đoán lỗi kết nối
+## 7. Diagnosing Connection Errors
 
-| Triệu chứng | Giả thuyết | Cách xác minh |
+| Symptom | Hypothesis | How to Verify |
 | --- | --- | --- |
-| `Connection refused` port 5671 | Không có listener hoặc mạng/firewall chặn | `rabbitmq-diagnostics listeners`, firewall, Service và DNS |
-| `PKIX path building failed` / `unable to find valid certification path` | Trust store thiếu CA hoặc chain intermediate chưa đầy đủ | Đọc certificate chain bằng OpenSSL; kiểm tra trust store |
-| `No subject alternative names matching` / `No name matching ... found` | SAN không khớp DNS/IP client dùng | Xem SAN và hostname thật của client/LB; cấp cert đúng tên |
-| `certificate expired` / `not yet valid` | Cert hết hạn/chưa hiệu lực, đồng hồ lệch | Kiểm tra `Not Before/Not After` và NTP |
-| `bad_certificate` hoặc `certificate_required` | Broker yêu cầu mTLS nhưng client cert thiếu/sai | Kiểm tra client keystore, CA broker và EKU clientAuth |
-| `handshake_failure` / `protocol_version` | TLS version/cipher không giao nhau | So sánh version trên RabbitMQ, Erlang/OTP/OpenSSL, JDK |
-| TLS thành công nhưng `ACCESS_REFUSED` | User/password sai hoặc permission thiếu | Kiểm tra RabbitMQ authentication và quyền vhost |
-| Qua IP lỗi, qua DNS được | Chứng chỉ có DNS SAN nhưng không có IP SAN | Dùng DNS phù hợp hoặc cấp IP SAN hợp lệ nếu cần |
-| Sau rotation, một số client còn lỗi | LB/node chưa cập nhật cert, client trust store còn CA cũ | Kiểm tra từng TLS endpoint và plan CA rollover |
+| `Connection refused` on port 5671 | No listener, or network/firewall block | `rabbitmq-diagnostics listeners`, firewall, Service, and DNS |
+| `PKIX path building failed` / `unable to find valid certification path` | Trust store missing CA or incomplete intermediate chain | Inspect chain with OpenSSL; check trust store |
+| `No subject alternative names matching` / `No name matching ... found` | SAN does not match client's DNS/IP | Check SAN and actual client/LB hostname; reissue cert with right name |
+| `certificate expired` / `not yet valid` | Expired/premature cert or clock skew | Check `Not Before/Not After` and NTP |
+| `bad_certificate` or `certificate_required` | Broker requires mTLS yet client cert missing/wrong | Check client keystore, broker CA, and EKU `clientAuth` |
+| `handshake_failure` / `protocol_version` | Incompatible TLS versions or ciphers | Compare versions across RabbitMQ, Erlang/OTP/OpenSSL, and JDK |
+| TLS succeeds yet `ACCESS_REFUSED` | Wrong user/password or missing permissions | Check RabbitMQ authentication and vhost permissions |
+| Fails over IP, works over DNS | Certificate has DNS SAN but no IP SAN | Use DNS properly or issue valid IP SAN if required |
+| After rotation, some clients still fail | LB/node still serving old cert, or client trust store holds old CA | Check each TLS endpoint and plan CA rollover |
 
-Quy trình điều tra nên đi từ ngoài vào trong:
+Investigate from the outside in:
 
 ```mermaid
 flowchart TD
-    A["Không kết nối được RabbitMQ"] --> B{"TCP 5671 có mở?"}
-    B -- "Không" --> C["Kiểm tra listener / network / firewall"]
-    B -- "Có" --> D{"CA / certificate chain hợp lệ?"}
-    D -- "Không" --> E["Sửa CA, chain, thời hạn hoặc trust store"]
-    D -- "Có" --> F{"Hostname đúng SAN?"}
-    F -- "Không" --> G["Sửa DNS, SAN hoặc certificate"]
-    F -- "Có" --> H{"AMQP login thành công?"}
-    H -- "Không" --> I["Kiểm tra user/password hoặc SASL EXTERNAL"]
-    H -- "Có" --> J{"Có quyền trên vhost/queue?"}
-    J -- "Không" --> K["Cấp quyền theo phạm vi cần thiết"]
-    J -- "Có" --> L["Phân tích publish/consume, confirm/ack"]
+    A["Cannot connect to RabbitMQ"] --> B{"Is TCP 5671 reachable?"}
+    B -- "No" --> C["Check listener / network / firewall"]
+    B -- "Yes" --> D{"Is CA / certificate chain valid?"}
+    D -- "No" --> E["Fix CA, chain, validity, or trust store"]
+    D -- "Yes" --> F{"Does hostname match SAN?"}
+    F -- "No" --> G["Fix DNS, SAN, or certificate"]
+    F -- "Yes" --> H{"Did AMQP login succeed?"}
+    H -- "No" --> I["Check user/password or SASL EXTERNAL"]
+    H -- "Yes" --> J{"Permitted on vhost/queue?"}
+    J -- "No" --> K["Grant strictly required permissions"]
+    J -- "Yes" --> L["Analyze publish/consume, confirms/acks"]
 ```
 
-Không sửa lỗi trust hoặc hostname bằng cách tắt `validate-server-certificate` hay `verify-hostname`. Hành động đó che giấu cấu hình PKI/DNS sai và khiến client mất khả năng chống server giả mạo.
+Never fix trust or hostname errors by disabling `validate-server-certificate` or `verify-hostname`. Doing so hides broken PKI/DNS and strips protection against server impersonation.
 
-## 8. TLS trong cluster, load balancer và Kubernetes
+## 8. TLS Across Clusters, Load Balancers, and Kubernetes
 
-### 8.1. TLS passthrough và TLS termination
+### 8.1. TLS Passthrough vs. TLS Termination
 
-| Kiến trúc | Certificate mà client nhìn thấy | Yêu cầu |
+| Architecture | Certificate Seen by Client | Requirement |
 | --- | --- | --- |
-| Client → broker node trực tiếp | Chứng chỉ broker node | SAN chứa đúng DNS/IP mà client kết nối |
-| Client → LB **TLS passthrough** → broker | Chứng chỉ broker sau LB | Broker được chọn phải có chứng chỉ hợp lệ cho DNS chung của LB nếu client dùng tên chung |
-| Client → LB **TLS termination** → broker | Chứng chỉ LB | SAN của LB khớp DNS client; hop LB → broker cần bảo vệ riêng |
-| Client → LB **termination + re-encryption** → broker | Client xác minh cert LB; LB xác minh cert broker | Xác minh CA và hostname ở **cả hai hop** |
+| Client → broker node directly | Broker node's certificate | SAN contains exact DNS/IP client connects to |
+| Client → LB **TLS passthrough** → broker | Broker certificate behind LB | Every backend broker must hold a cert valid for the LB's shared DNS if clients use that shared name |
+| Client → LB **TLS termination** → broker | LB certificate | LB's SAN matches client DNS; LB → broker hop needs separate protection |
+| Client → LB **termination + re-encryption** → broker | Client verifies LB cert; LB verifies broker cert | Verify CA and hostname on **both hops** |
 
-Một load balancer có thể cho ứng dụng cảm giác “đang dùng TLS” nhưng hop LB → broker vẫn là plaintext nếu chưa cấu hình re-encryption. Muốn bảo vệ toàn tuyến, phải xác định và kiểm tra từng điểm kết thúc TLS.
+A load balancer can give applications the impression they "use TLS" while the LB → broker hop remains plaintext unless re-encryption is configured. To protect the entire path, identify and verify every TLS termination point.
 
-### 8.2. Kubernetes và nhiều node
+### 8.2. Kubernetes and Multiple Nodes
 
-- Nếu ứng dụng dùng Service DNS `rabbitmq.messaging.svc.cluster.local`, chứng chỉ mà client thấy phải có SAN hợp lệ cho tên đó.
-- Khi triển khai nhiều node, mỗi node hoặc endpoint TLS thật phải có chứng chỉ phù hợp; không giả định chứng chỉ của node A tự hợp lệ với DNS node B.
-- Mount private key từ Secret được quản lý, hạn chế quyền đọc, tránh đưa key vào image hoặc Git.
-- Bật TLS cho AMQP client **không tự bật TLS cho kết nối giữa các RabbitMQ node** hoặc HTTPS của Management UI; các luồng này có cấu hình riêng.
+- If apps use Service DNS `rabbitmq.messaging.svc.cluster.local`, the presented certificate must include a valid SAN for that name.
+- With multiple nodes, each node or real TLS endpoint needs an appropriate certificate; never assume node A's certificate is valid for node B's DNS.
+- Mount private keys from managed Secrets with restricted permissions; never bake keys into images or Git.
+- Enabling TLS for AMQP clients **does not automatically enable TLS between RabbitMQ nodes** or HTTPS on the Management UI; those paths have separate configs.
 
-### 8.3. Theo dõi và xoay vòng chứng chỉ
+### 8.3. Monitoring and Rotating Certificates
 
-1. Giám sát ngày hết hạn của **certificate thực sự được TLS endpoint phục vụ**, không chỉ file nằm trên đĩa.
-2. Lên kế hoạch phát hành certificate mới trước hạn; kiểm tra SAN, CA chain, EKU và private key.
-3. Nếu đổi CA, cho ứng dụng tin đồng thời CA cũ/mới trong giai đoạn chuyển tiếp, rồi loại CA cũ đúng thời điểm.
-4. Thực hiện reload/restart listener hoặc node theo khả năng hỗ trợ của phiên bản RabbitMQ và cách triển khai, có kiểm tra rolling restart khi chạy cluster.
-5. Test **kết nối mới** sau rotation, theo dõi TLS handshake errors, tốc độ reconnect, publisher confirms và consumer acknowledgements.
+1. Monitor expiration of the **certificate actually served by the TLS endpoint**, not only files on disk.
+2. Schedule issuance of new certificates ahead of expiration; verify SAN, CA chain, EKU, and private key.
+3. When changing CAs, let clients trust both old and new CAs during a transition window before removing the old CA.
+4. Reload/restart listeners or nodes as supported by your RabbitMQ version and deployment method, using rolling restarts in clusters.
+5. Test **fresh connections** after rotation, monitoring TLS handshake errors, reconnect rates, publisher confirms, and consumer acknowledgements.
 
-## 9. Tình huống thực hành và tự kiểm tra
+## 9. Hands-On Scenario and Self-Check
 
-**Tình huống:** Hệ thống đơn hàng dùng Spring Boot publisher và Java consumer. Broker được truy cập qua `rmq.prod.example.internal:5671` và vhost `orders-prod`. Chứng chỉ RabbitMQ do CA nội bộ cấp, có SAN `DNS:rmq.prod.example.internal`.
+**Scenario:** An order system uses a Spring Boot publisher and a Java consumer. The broker is reached at `rmq.prod.example.internal:5671` on vhost `orders-prod`. RabbitMQ's certificate is issued by an internal CA with SAN `DNS:rmq.prod.example.internal`.
 
-**Bước 1 — Broker:** cấu hình listener TLS 5671, certificate/server key đúng, lên lịch chuyển client rồi tắt port 5672.
+**Step 1 — Broker:** configure TLS listener 5671 with valid cert/key, migrate clients, then disable port 5672.
 
-**Bước 2 — Publisher Spring Boot:** cấu hình trust store CA, `validate-server-certificate: true`, `verify-hostname: true`, đúng DNS; sử dụng secret môi trường cho AMQP password.
+**Step 2 — Spring Boot Publisher:** configure CA trust store, `validate-server-certificate: true`, `verify-hostname: true`, exact DNS, and an environment secret for the AMQP password.
 
-**Bước 3 — Consumer Java:** tạo `SSLContext` với `TrustManagerFactory` dựa trên CA; dùng `factory.useSslProtocol(sslContext)` và `factory.enableHostnameVerification()`.
+**Step 3 — Java Consumer:** create `SSLContext` with `TrustManagerFactory` from the CA; call `factory.useSslProtocol(sslContext)` and `factory.enableHostnameVerification()`.
 
-**Bước 4 — Kiểm tra phủ định:** nếu CA không tin cậy hoặc SAN không khớp, client phải từ chối handshake; chỉ tiếp tục AMQP khi xác minh thành công.
+**Step 4 — Negative checks:** when the CA is untrusted or the SAN mismatches, the client must reject the handshake; proceed to AMQP only after verification passes.
 
-**Bước 5 — Kiểm tra nghiệp vụ:** publisher gửi message, nhận publisher confirm; consumer nhận và acknowledgement; lỗi routing/queue/dead-letter/quorum queue thuộc tầng AMQP, chẩn đoán sau khi TLS đã hoạt động.
+**Step 5 — Business checks:** publisher sends messages and receives confirms; consumer receives and acknowledges; routing/queue/DLX/quorum-queue issues belong to AMQP and are diagnosed after TLS works.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. **Vì sao chỉ tin CA chưa đủ?** Vì một server khác cũng có thể có chứng chỉ hợp lệ từ cùng CA; phải kiểm tra hostname trong SAN.
-2. **`ssl_options.verify = verify_peer` phía RabbitMQ có bật hostname verification của Java không?** Không; nó quy định xác minh chứng chỉ client ở broker.
-3. **Client đăng nhập AMQP bằng username/password qua TLS có bắt buộc có client certificate không?** Không, nếu broker chỉ dùng server-authenticated TLS.
-4. **Trust store khác key store thế nào?** Trust store dùng kiểm tra peer; key store có chứng chỉ/private key mà client có thể trình bày trong mTLS.
-5. **OpenSSL `-servername` có thay thế `-verify_hostname` không?** Không; SNI chỉ giúp lựa chọn chứng chỉ.
-6. **Login AMQP thành công có chứng minh server hostname đã được xác minh không?** Không; cần xác minh TLS độc lập.
-7. **Vì sao client kết nối bằng IP có thể lỗi khi cert hợp lệ cho DNS?** Vì chứng chỉ có DNS SAN nhưng không có IP SAN phù hợp.
+1. **Why is trusting the CA alone insufficient?** Because another server can hold a valid certificate from the same CA; you must verify the hostname in the SAN.
+2. **Does `ssl_options.verify = verify_peer` on RabbitMQ enable hostname verification in Java?** No; it governs client certificate verification on the broker.
+3. **Must a client logging into AMQP with username/password over TLS always have a client certificate?** No, if the broker uses server-authenticated TLS only.
+4. **How does a trust store differ from a key store?** A trust store verifies peers; a key store holds the certificate/private key a client presents during mTLS.
+5. **Does OpenSSL `-servername` replace `-verify_hostname`?** No; SNI only helps select the certificate.
+6. **Does a successful AMQP login prove the server hostname was verified?** No; TLS verification must be enabled independently.
+7. **Why can a client fail over IP when the certificate is valid for DNS?** Because the certificate has a DNS SAN without a matching IP SAN.
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS listener, xác minh peer, Java Client và hostname verification.
-- [RabbitMQ — Troubleshooting TLS-enabled Connections](https://www.rabbitmq.com/docs/troubleshooting-ssl): các bước kiểm tra chain, format và lỗi handshake.
-- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): cấu hình listener AMQP/TLS, tắt cổng plaintext.
-- [RabbitMQ — Client Certificate Authentication](https://www.rabbitmq.com/docs/ssl#using-the-trust-store-for-client-x509-certificate-authentication): SASL EXTERNAL và danh tính x.509.
-- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.ssl.*`, certificate validation và hostname verification.
-- [Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): trust manager, key manager, SSLContext.
+- [RabbitMQ — TLS Support](https://www.rabbitmq.com/docs/ssl): TLS listeners, peer verification, Java Client, and hostname verification.
+- [RabbitMQ — Troubleshooting TLS-enabled Connections](https://www.rabbitmq.com/docs/troubleshooting-ssl): steps for inspecting chains, formats, and handshake failures.
+- [RabbitMQ — Networking](https://www.rabbitmq.com/docs/networking): configuring AMQP/TLS listeners and disabling plaintext ports.
+- [RabbitMQ — Client Certificate Authentication](https://www.rabbitmq.com/docs/ssl#using-the-trust-store-for-client-x509-certificate-authentication): SASL EXTERNAL and x.509 identities.
+- [Spring Boot — Common Application Properties](https://docs.spring.io/spring-boot/appendix/application-properties/): `spring.rabbitmq.ssl.*`, certificate validation, and hostname verification.
+- [Java — JSSE Reference Guide](https://docs.oracle.com/en/java/javase/21/security/java-secure-socket-extension-jsse-reference-guide.html): trust managers, key managers, `SSLContext`.
 
-**Ghi nhớ:** dùng `amqps://` là bước đầu. Client cần **tin đúng CA**, **xác minh SAN/hostname**, rồi mới **xác thực AMQP** và thực thi quyền vhost/queue. Nếu dùng mTLS, RabbitMQ còn phải xác minh certificate của client; các cơ chế này bổ sung cho nhau.
+**Key Takeaway:** Using `amqps://` is only the first step. The client must **trust the right CA**, **verify SAN/hostname**, and only then **authenticate to AMQP** and enforce vhost/queue permissions. With mTLS, RabbitMQ also verifies the client's certificate; these mechanisms complement one another.

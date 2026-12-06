@@ -1,261 +1,261 @@
-# Thiết kế mục tiêu diễn tập theo năng lực cần kiểm chứng
+# Designing Exercise Objectives Based on Capabilities to Verify
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Phân biệt mục tiêu học tập, mục tiêu diễn tập, mục tiêu kiểm chứng và mục tiêu cải tiến.
-- Phân rã năng lực quản lý sự cố thành hành vi có thể quan sát trong điều kiện áp lực, thiếu dữ liệu và phối hợp nhiều nhóm.
-- Viết mục tiêu diễn tập nêu rõ bối cảnh, hành động của người tham gia, tiêu chuẩn thực hiện, bằng chứng cần thu và giới hạn thời gian phù hợp.
-- Chọn động từ mô tả hành vi đo được thay cho các từ mơ hồ như “hiểu”, “nắm vững” hoặc “biết”.
-- Liên kết mục tiêu với vòng đời incident: phát hiện, phân cấp, Incident Command, điều tra, giảm thiểu, truyền thông, xác nhận phục hồi, handover và postmortem.
-- Phân biệt mục tiêu về năng lực cá nhân, phối hợp nhóm, quy trình, công cụ và khả năng phục hồi của tổ chức.
-- Chọn hình thức diễn tập, độ trung thực, inject, độ khó và vai trò phù hợp với mục tiêu cần kiểm chứng.
-- Xác định tiêu chí đạt, ngưỡng thời gian, rubric, nguồn bằng chứng và cách chấm nhất quán.
-- Thiết kế diễn tập an toàn, có phạm vi, quyền dừng, bảo vệ dữ liệu và hỗ trợ người tham gia.
-- Chuyển kết quả diễn tập thành action có owner, deadline, mức ưu tiên và retest để cải thiện năng lực ứng phó.
+- Distinguish between learning objectives, exercise objectives, verification objectives, and improvement objectives.
+- Break down incident management capabilities into observable behaviors under pressure, incomplete data, and cross-team coordination.
+- Write exercise objectives that clearly specify the context, participant action, performance standard, required evidence, and appropriate time limit.
+- Choose verbs that describe measurable behaviors instead of vague terms such as "understand", "master", or "know".
+- Link objectives to the incident lifecycle: detection, severity classification, Incident Command, investigation, mitigation, communication, recovery verification, handover, and postmortem.
+- Distinguish between objectives for individual capability, team coordination, process, tooling, and organizational resilience.
+- Select the exercise format, fidelity, injects, difficulty level, and roles aligned with the objective being verified.
+- Define pass criteria, time thresholds, rubrics, evidence sources, and consistent scoring methods.
+- Design safe exercises with defined scope, stop authority, data protection, and participant support.
+- Convert exercise results into actions with an owner, deadline, priority, and retest to improve response capability.
 
-Bài thuộc chương **Diễn tập và đào tạo** của module **DEVOPS_INCIDENT_MANAGEMENT**. Module xây dựng năng lực quản lý sự cố dịch vụ từ **phát hiện, phân cấp mức độ ảnh hưởng và tổ chức Incident Command đến điều tra, giảm thiểu và xác nhận khôi phục**; đồng thời rèn **truyền thông trong tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó**. Bài này hướng dẫn cách thiết kế mục tiêu diễn tập sao cho mỗi buổi tập kiểm chứng được một năng lực cụ thể, tạo bằng chứng và thúc đẩy cải tiến thực tế.
+This lesson belongs to the **Drills and Training** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. The module builds service incident management capability from **detection, impact severity classification, and establishing Incident Command through investigation, mitigation, and recovery verification**, while developing **emergency communication, blameless postmortems, runbook improvement, and response drills**. This lesson explains how to design exercise objectives so that each session verifies a specific capability, generates evidence, and drives practical improvement.
 
-> **Nguyên tắc:** Một mục tiêu diễn tập tốt mô tả điều người tham gia phải làm được trong một bối cảnh cụ thể, mức chất lượng cần đạt và bằng chứng để xác nhận. “Tổ chức một buổi diễn tập sự cố” là hoạt động; “IC phân cấp mức độ, chỉ định vai trò và phát thông báo đầu tiên trong thời hạn của runbook, với đủ impact, unknowns và mốc cập nhật” mới là mục tiêu có thể kiểm chứng.
+> **Principle:** A good exercise objective describes what participants must be able to do in a specific context, the required quality level, and the evidence used to confirm it. "Run an incident drill" is an activity; "The IC classifies severity, assigns roles, and issues the first update within the runbook timeframe, including impact, unknowns, and the next update time" is a verifiable objective.
 
-## 1. Vì sao phải bắt đầu từ năng lực?
+## 1. Why Start from Capability?
 
-Một buổi diễn tập có thể sôi nổi, nhiều người tham gia và kéo dài vài giờ nhưng vẫn không chứng minh tổ chức ứng phó tốt hơn. Nếu không xác định năng lực cần kiểm chứng trước, nhóm dễ chọn một kịch bản hấp dẫn rồi mới tìm cách chấm điểm. Kết quả thường là:
+An exercise can be lively, involve many participants, and last several hours without proving that the organization responds any better. Without defining the capability to verify first, teams often pick an exciting scenario and only afterward figure out how to score it. The typical result is:
 
-- Người tham gia nhớ câu chuyện nhưng không thể hiện hành vi cần thiết.
-- Người quan sát chấm theo cảm nhận hoặc phong cách cá nhân.
-- Các nhóm tranh luận nguyên nhân kỹ thuật thay vì thực hành quyết định.
-- Buổi tập kết thúc mà không biết runbook, quyền hạn hoặc kênh liên lạc có hoạt động không.
-- Action sau diễn tập quá chung chung như “đào tạo thêm” hoặc “cải thiện quy trình”.
-- Lần diễn tập sau lặp lại cùng lỗi vì không có tiêu chí retest.
+- Participants remember the story but fail to demonstrate the required behavior.
+- Observers score based on gut feeling or personal style.
+- Teams debate technical root causes instead of practicing decisions.
+- The session ends without knowing whether runbooks, permissions, or communication channels work.
+- Post-exercise actions are too generic, such as "provide more training" or "improve the process".
+- The next drill repeats the same mistakes because there are no retest criteria.
 
-Thiết kế theo năng lực đảo ngược trình tự: xác định điều tổ chức cần làm được, chọn hành vi đại diện, đặt tiêu chí và bằng chứng, rồi mới tạo tình huống phù hợp. Kịch bản phục vụ mục tiêu; mục tiêu không bị viết lại để hợp thức hóa một kịch bản đã chọn.
+Capability-based design reverses the order: determine what the organization needs to be able to do, select representative behaviors, establish criteria and evidence, and only then create an appropriate situation. The scenario serves the objective; the objective is not rewritten to justify a pre-selected scenario.
 
-## 2. Phân biệt mục tiêu học tập, diễn tập, kiểm chứng và cải tiến
+## 2. Distinguishing Learning, Exercise, Verification, and Improvement Objectives
 
-Bốn loại mục tiêu liên quan nhưng không thay thế nhau.
+These four objective types are related, not interchangeable.
 
-| Loại mục tiêu | Câu hỏi | Ví dụ |
+| Objective Type | Question | Example |
 | --- | --- | --- |
-| **Học tập** | Sau đào tạo, người học có thể giải thích hoặc thực hiện điều gì? | Mô tả sự khác nhau giữa severity và priority |
-| **Diễn tập** | Trong tình huống mô phỏng, nhóm sẽ thực hiện hành vi nào? | IC mở incident, phân vai và lập decision log |
-| **Kiểm chứng** | Bằng chứng nào cho thấy năng lực/quy trình/công cụ đạt yêu cầu? | Kênh paging dự phòng gửi được alert và có ACK |
-| **Cải tiến** | Khoảng trống nào cần được xử lý sau buổi tập? | Bổ sung backup contact và retest trong 30 ngày |
+| **Learning** | After training, what can the learner explain or perform? | Describe the difference between severity and priority |
+| **Exercise** | In a simulated situation, what behavior will the team demonstrate? | The IC opens the incident, assigns roles, and creates a decision log |
+| **Verification** | What evidence shows that the capability/process/tool meets requirements? | The backup paging channel delivers an alert and receives an ACK |
+| **Improvement** | What gap needs to be addressed after the session? | Add a backup contact and retest within 30 days |
 
-Một mục tiêu học tập có thể được kiểm tra bằng quiz. Một mục tiêu diễn tập thường cần hành động trong ngữ cảnh, tương tác, quyết định và bằng chứng. Mục tiêu kiểm chứng có thể tập trung vào quy trình hoặc hệ thống thay vì năng lực một cá nhân. Mục tiêu cải tiến phải được chuyển thành công việc có owner.
+A learning objective can be tested with a quiz. An exercise objective typically requires action in context, interaction, decision-making, and evidence. A verification objective may focus on a process or system rather than an individual's capability. An improvement objective must be converted into work with an assigned owner.
 
-## 3. Mô hình năng lực quản lý sự cố
+## 3. Incident Management Capability Model
 
-Năng lực quản lý sự cố không chỉ là kiến thức kỹ thuật. Có thể nhóm thành các miền sau:
+Incident management capability is not merely technical knowledge. It can be grouped into the following domains:
 
-| Miền năng lực | Hành vi đại diện | Kết quả cần thấy |
+| Capability Domain | Representative Behavior | Expected Outcome |
 | --- | --- | --- |
-| Detection and validation | Nhận biết tín hiệu, xác minh impact từ nguồn độc lập | Incident được phát hiện và mô tả đúng |
-| Severity and escalation | Áp dụng tiêu chí, gọi đúng owner/authority | Phản ứng đúng mức và đúng người |
-| Incident Command | Phân vai, cadence, decision log, quản lý scope | Có một nhịp điều phối rõ |
-| Investigation | Lập giả thuyết, chọn phép thử, ghi confidence | Điều tra dựa trên evidence |
-| Containment and mitigation | Chọn hành động an toàn, scope nhỏ, stop condition | Impact giảm mà không tạo rủi ro mới |
-| Communication | Cập nhật impact, unknowns, next update | Stakeholder nhận thông tin đáng tin |
-| Recovery verification | Kiểm tra user journey, dữ liệu và monitoring | Không tuyên bố phục hồi quá sớm |
-| Handover | Read-back, ACK, risks và owner | Không mất context khi đổi ca |
-| Postmortem and learning | Phân tích hệ thống, tạo action và retest | Cải tiến được thực hiện và kiểm chứng |
-| Operational readiness | Runbook, access, paging, dependency và backup channel | Tổ chức có thể ứng phó khi công cụ chính lỗi |
+| Detection and validation | Recognize signals, verify impact from independent sources | Incident is detected and accurately described |
+| Severity and escalation | Apply criteria, engage the right owner/authority | Response matches the severity level and involves the right people |
+| Incident Command | Assign roles, cadence, decision log, manage scope | A clear coordination rhythm is maintained |
+| Investigation | Formulate hypotheses, choose discriminating tests, record confidence | Investigation is evidence-based |
+| Containment and mitigation | Choose safe actions, small scope, stop conditions | Impact is reduced without introducing new risk |
+| Communication | Update impact, unknowns, next update | Stakeholders receive reliable information |
+| Recovery verification | Check user journeys, data, and monitoring | Recovery is not declared prematurely |
+| Handover | Read-back, ACK, risks, and owner | Context is not lost during shift change |
+| Postmortem and learning | Analyze systemic conditions, create actions and retest | Improvements are implemented and verified |
+| Operational readiness | Runbooks, access, paging, dependencies, and backup channels | Organization can respond when primary tools fail |
 
-Một diễn tập không cần kiểm chứng tất cả miền cùng lúc. Chọn ít mục tiêu đủ sâu để quan sát rõ thường tạo kết quả hữu ích hơn một kịch bản cố gắng bao phủ mọi chủ đề.
+A single exercise does not need to verify every domain at once. Selecting a few objectives with enough depth for clear observation generally yields better results than a scenario trying to cover every topic.
 
-## 4. Từ năng lực cấp cao đến hành vi quan sát được
+## 4. From High-Level Capability to Observable Behavior
 
-Năng lực thường được diễn đạt ở mức rộng, ví dụ “điều phối incident tốt”. Để kiểm chứng, phân rã thành hành vi cụ thể.
+Capabilities are often phrased broadly, such as "coordinate incidents well." To verify them, break them down into concrete behaviors.
 
-**Ví dụ phân rã năng lực Incident Command:**
+**Example breakdown of Incident Command capability:**
 
-1. Nhận thông tin ban đầu và xác nhận có user impact.
-2. Mở incident theo quy trình và ghi thời điểm.
-3. Chỉ định IC, technical lead, scribe và communications lead.
-4. Yêu cầu các workstream báo READY/NOT READY/UNKNOWN.
-5. Xác định quyết định nào cần service, data hoặc security authority.
-6. Duy trì decision log và nhịp cập nhật.
-7. Chuyển giao quyền điều phối với read-back/ACK.
-8. Xác nhận recovery theo tiêu chí đã định.
+1. Receive initial information and confirm user impact.
+2. Open the incident per procedure and record the timestamp.
+3. Assign the IC, technical lead, scribe, and communications lead.
+4. Require workstreams to report READY/NOT READY/UNKNOWN.
+5. Identify which decisions require service, data, or security authority.
+6. Maintain the decision log and update cadence.
+7. Hand over command authority with read-back/ACK.
+8. Confirm recovery against defined criteria.
 
-Các hành vi này có thể được quan sát qua timeline, bridge transcript, decision log, role assignment và lời xác nhận của người tham gia. Người đánh giá không cần suy đoán IC “có tố chất lãnh đạo” hay không.
+These behaviors can be observed through the timeline, bridge transcript, decision log, role assignments, and participant confirmations. Evaluators do not need to speculate whether the IC "has leadership qualities."
 
-### 4.1. Mức độ chi tiết phù hợp
+### 4.1. Appropriate Level of Detail
 
-Mục tiêu quá rộng: “Nhóm xử lý tốt sự cố nền tảng.”
+Too broad: "The team handles platform incidents well."
 
-Mục tiêu quá vụn: “Người tham gia mở đúng tab thứ ba và nhấp vào nút màu xanh.”
+Too granular: "The participant opens the third tab and clicks the blue button."
 
-Mục tiêu hữu ích: “Khi alert cho thấy tỷ lệ lỗi tăng ở một region, IC xác định user journey bị ảnh hưởng, phân công Network và Application workstream, đồng thời đặt mốc cập nhật tiếp theo; observer xác minh qua decision log và role board.”
+Useful: "When an alert indicates rising error rates in one region, the IC identifies the affected user journey, assigns Network and Application workstreams, and sets the next update time; observers verify via the decision log and role board."
 
-Mục tiêu phải đủ cụ thể để chấm, nhưng không ràng buộc thao tác giao diện nếu điều đó không phải năng lực cần kiểm chứng.
+Objectives must be specific enough to score, without dictating UI clicks unless that specific interaction is the capability being verified.
 
-## 5. Công thức viết mục tiêu diễn tập
+## 5. Formula for Writing Exercise Objectives
 
-Có thể dùng cấu trúc:
+You can use this structure:
 
-**Khi [bối cảnh/trigger], [vai trò hoặc nhóm] sẽ [hành động quan sát được] trong/đến [thời hạn hoặc checkpoint], đáp ứng [tiêu chuẩn], được xác minh bằng [bằng chứng].**
+**When [context/trigger], [role or team] will [observable action] within/by [time limit or checkpoint], meeting [standard], verified by [evidence].**
 
-Một mục tiêu hoàn chỉnh thường có sáu thành phần:
+A complete objective typically has six components:
 
-1. **Bối cảnh:** tình huống, mức độ bất định, phạm vi hoặc điều kiện đầu vào.
-2. **Chủ thể:** cá nhân, vai trò, workstream hay toàn đội.
-3. **Hành động:** động từ quan sát được.
-4. **Tiêu chuẩn:** điều kiện đúng, đủ, an toàn hoặc chất lượng.
-5. **Thời gian:** thời hạn hoặc mốc kiểm tra, nếu thời gian là một phần năng lực.
-6. **Bằng chứng:** log, quyết định, giao dịch thử, ACK, artifact hoặc quan sát.
+1. **Context:** situation, uncertainty level, scope, or input conditions.
+2. **Actor:** individual, role, workstream, or entire team.
+3. **Action:** an observable verb.
+4. **Standard:** conditions for correctness, completeness, safety, or quality.
+5. **Time:** deadline or checkpoint, if time is part of the capability.
+6. **Evidence:** logs, decisions, test transactions, ACKs, artifacts, or observations.
 
-Ví dụ:
+Example:
 
-> Khi synthetic báo lỗi đăng nhập ở hai region, IC sẽ mở incident, ghi impact và chỉ định Identity, Application cùng Communications workstream trong 8 phút; role board và decision log phải thể hiện owner, unknowns và mốc cập nhật tiếp theo.
+> When synthetics report login failures in two regions, the IC opens an incident, records the impact, and assigns Identity, Application, and Communications workstreams within 8 minutes; the role board and decision log must show owners, unknowns, and the next update time.
 
-Con số 8 phút chỉ là ví dụ. Ngưỡng thật phải dựa trên severity policy, RTO, quy trình nội bộ và kết quả đo baseline.
+The 8-minute figure is only an example. Actual thresholds must be based on severity policy, RTO, internal procedures, and baseline measurements.
 
-## 6. Chọn động từ có thể đánh giá
+## 6. Choosing Assessable Verbs
 
-Ưu tiên động từ mô tả hành động có thể quan sát:
+Prefer verbs that describe observable actions:
 
-| Nên dùng | Tránh dùng một mình | Bằng chứng có thể thu |
+| Recommended | Avoid Using Alone | Collectible Evidence |
 | --- | --- | --- |
-| Xác định | Hiểu | Phân loại impact, scope và owner |
-| Phân cấp | Nắm vững | Severity rationale theo policy |
-| Chỉ định | Biết | Role board có người nhận vai trò |
-| Đối chiếu | Nhận thức | Bảng evidence và giả thuyết |
-| Ưu tiên | Đánh giá tốt | Decision log có rationale |
-| Thực hiện | Thành thạo | Action log và kết quả |
-| Xác minh | Nắm được | Synthetic, transaction hoặc read-back |
-| Truyền đạt | Giao tiếp tốt | Status update theo rubric |
-| Bàn giao | Có tinh thần trách nhiệm | Read-back/ACK và open-risk list |
-| Cải tiến | Học hỏi | Action có owner, deadline và retest |
+| Identify | Understand | Classification of impact, scope, and owner |
+| Classify | Master | Severity rationale per policy |
+| Assign | Know | Role board with confirmed assignees |
+| Cross-check | Be aware of | Evidence and hypothesis table |
+| Prioritize | Judge well | Decision log with rationale |
+| Execute | Be proficient in | Action log and results |
+| Verify | Grasp | Synthetic check, transaction, or read-back |
+| Communicate | Communicate well | Status update per rubric |
+| Hand over | Be accountable | Read-back/ACK and open-risk list |
+| Improve | Learn | Action with owner, deadline, and retest |
 
-Các từ như “hiểu” hoặc “nhận thức” vẫn có thể dùng trong mục tiêu học tập nếu gắn với cách kiểm tra, nhưng không đủ để mô tả mục tiêu thực hành trong diễn tập.
+Words like "understand" or "be aware of" can still appear in learning objectives if paired with how they are tested, but they are insufficient for describing practical behaviors in an exercise.
 
-## 7. Phân biệt hành vi, kết quả và điều kiện thành công
+## 7. Distinguishing Behavior, Outcome, and Success Conditions
 
-Không nên gộp ba thành phần thành một câu mơ hồ.
+Do not collapse these three elements into one vague sentence.
 
-- **Hành vi:** IC gọi Data authority và yêu cầu xác nhận writer ownership.
-- **Kết quả:** quyết định promotion có người chịu trách nhiệm và evidence.
-- **Điều kiện thành công:** không mở write ở target khi writer cũ chưa được fence hoặc recovery point chưa được chấp nhận.
+- **Behavior:** The IC engages the Data authority and requests confirmation of writer ownership.
+- **Outcome:** The promotion decision has an accountable owner and documented evidence.
+- **Success condition:** Writes are not opened on the target until the old writer is fenced or the recovery point is accepted.
 
-Một nhóm có thể thực hiện đúng hành vi nhưng kết quả không đạt vì dependency mô phỏng bị lỗi. Trong trường hợp đó, cần phân biệt năng lực responder với độ sẵn sàng của hệ thống. Mục tiêu phải cho phép ghi nhận cả hành vi đúng lẫn control gap.
+A team may demonstrate the right behavior yet fail to achieve the outcome because a simulated dependency fails. In that case, distinguish responder capability from system readiness. Objectives must allow recording both correct behavior and control gaps.
 
-## 8. Mục tiêu theo vòng đời incident
+## 8. Objectives Across the Incident Lifecycle
 
-Mỗi giai đoạn có nhóm hành vi khác nhau. Dưới đây là ví dụ để chọn, không phải danh sách bắt buộc cho mọi bài tập.
+Each phase involves different behaviors. Below are examples to select from, not a mandatory checklist for every exercise.
 
-| Giai đoạn | Hành vi cần kiểm chứng | Bằng chứng |
+| Phase | Behavior to Verify | Evidence |
 | --- | --- | --- |
-| Detection | Xác minh alert từ synthetic/client signal và xác định impact | Timestamp, source, impact statement |
-| Severity | Áp dụng severity matrix và nêu rationale | Severity record |
-| Command | Phân vai, cadence và decision log | Role board, bridge log |
-| Investigation | Tạo giả thuyết có thể phân biệt và time-box test | Hypothesis table |
-| Mitigation | Chọn action, scope, approval và stop condition | Change record, operator/observer |
-| Communication | Cập nhật facts, unknowns, action và next update | Status message |
-| Recovery | Kiểm tra user journey, data và monitoring | Test result, SLI evidence |
-| Handover | Read-back/ACK, owner và residual risk | Handover note |
-| Postmortem | Phân tích điều kiện hệ thống và action có owner | Postmortem/action register |
-| Retest | Chứng minh action đã thay đổi kết quả | Drill evidence |
+| Detection | Verify alert from synthetic/client signal and determine impact | Timestamp, source, impact statement |
+| Severity | Apply severity matrix and state rationale | Severity record |
+| Command | Assign roles, cadence, and decision log | Role board, bridge log |
+| Investigation | Create discriminating hypotheses and time-box tests | Hypothesis table |
+| Mitigation | Select action, scope, approval, and stop condition | Change record, operator/observer |
+| Communication | Update facts, unknowns, actions, and next update | Status message |
+| Recovery | Check user journeys, data, and monitoring | Test result, SLI evidence |
+| Handover | Read-back/ACK, owner, and residual risk | Handover note |
+| Postmortem | Analyze systemic conditions and create actions with owners | Postmortem/action register |
+| Retest | Prove that the action changed the outcome | Drill evidence |
 
-Một diễn tập tabletop có thể kiểm chứng decision-making và coordination, nhưng không thể chứng minh một database restore thực sự hoạt động. Nếu mục tiêu là kiểm tra thao tác kỹ thuật, cần staging, sandbox hoặc test có kiểm soát.
+A tabletop exercise can verify decision-making and coordination, but cannot prove that a database restore actually works. If the objective is to verify technical execution, staging, a sandbox, or a controlled test is required.
 
-## 9. Mục tiêu cá nhân, nhóm và tổ chức
+## 9. Individual, Team, and Organizational Objectives
 
-### 9.1. Cá nhân
+### 9.1. Individual
 
-Kiểm chứng một vai trò thực hiện đúng trách nhiệm:
+Verifies that a specific role fulfills its responsibilities:
 
-- IC phân công vai trò và duy trì cadence.
-- Scribe ghi decision, evidence, timestamp và owner.
-- Communications lead soạn update chính xác.
-- Operator xác nhận target/context trước change.
+- The IC assigns roles and maintains cadence.
+- The Scribe records decisions, evidence, timestamps, and owners.
+- The Communications lead drafts accurate updates.
+- The Operator verifies target/context before making a change.
 
-### 9.2. Nhóm
+### 9.2. Team
 
-Kiểm chứng sự phối hợp:
+Verifies coordination:
 
-- Network và Application chia sẻ evidence theo cùng timeline.
-- Data authority và IC làm rõ decision gate.
-- Primary và backup responder thực hiện ACK/handover.
-- Service owner xác nhận business recovery.
+- Network and Application share evidence along a single timeline.
+- Data authority and the IC clarify decision gates.
+- Primary and backup responders perform ACK/handover.
+- The Service owner confirms business recovery.
 
-### 9.3. Tổ chức
+### 9.3. Organization
 
-Kiểm chứng quy trình và hệ thống:
+Verifies processes and systems:
 
-- Paging dự phòng hoạt động khi primary channel lỗi.
-- Contact tree truy cập được khi SSO gián đoạn.
-- Runbook có owner và thông tin đủ dùng.
-- Emergency change có approval và audit.
-- Recovery target đạt RTO/RPO qua test kỹ thuật.
+- Backup paging works when the primary channel fails.
+- The contact tree remains accessible during an SSO outage.
+- Runbooks have owners and sufficient detail.
+- Emergency changes have approval and audit trails.
+- Recovery targets meet RTO/RPO in technical tests.
 
-Không dùng một bài diễn tập nhóm để kết luận mọi cá nhân đều đạt năng lực. Ghi đúng cấp độ mà bằng chứng hỗ trợ.
+Do not use a single team exercise to conclude that every individual is competent. Record findings at the exact level supported by evidence.
 
-## 10. Mục tiêu kiến thức, kỹ năng và hành vi phối hợp
+## 10. Knowledge, Skill, and Coordination Behavior Objectives
 
-Có thể phân nhóm theo ba lớp:
+Objectives can be grouped into three layers:
 
-- **Kiến thức:** người tham gia phân biệt severity với priority, mitigation với remediation, RTO với RPO.
-- **Kỹ năng:** người tham gia thực hiện triage, dùng runbook, kiểm tra transaction và lập decision log.
-- **Hành vi phối hợp:** người tham gia gọi đúng authority, read-back, nêu uncertainty, tôn trọng stop condition và không đổ lỗi.
+- **Knowledge:** participants distinguish severity from priority, mitigation from remediation, and RTO from RPO.
+- **Skill:** participants perform triage, use runbooks, check transactions, and maintain a decision log.
+- **Coordination behavior:** participants engage the right authority, perform read-back, state uncertainty, respect stop conditions, and avoid blame.
 
-Một buổi diễn tập tốt thường kết hợp cả ba, nhưng mục tiêu phải chỉ rõ lớp nào đang được kiểm chứng. Quiz phù hợp cho kiến thức; tabletop phù hợp cho quyết định/phối hợp; technical drill phù hợp cho thao tác và năng lực hệ thống.
+A strong exercise often combines all three, but objectives must specify which layer is being verified. Quizzes fit knowledge; tabletops fit decisions/coordination; technical drills fit hands-on execution and system capability.
 
-## 11. Chọn số lượng mục tiêu và phạm vi
+## 11. Selecting the Number of Objectives and Scope
 
-Số lượng mục tiêu phụ thuộc thời lượng, số vai trò, độ phức tạp và khả năng quan sát. Với một tabletop 60–90 phút, thường nên chọn khoảng 3–5 mục tiêu trọng tâm. Một technical game day có thể có ít mục tiêu hơn nhưng cần kiểm chứng sâu hơn và nhiều observer hơn.
+The number of objectives depends on duration, number of roles, complexity, and observability. For a 60–90 minute tabletop, 3–5 focused objectives are usually ideal. A technical game day may have fewer objectives but require deeper verification and more observers.
 
-Nếu có quá nhiều mục tiêu:
+If there are too many objectives:
 
-- Inject cạnh tranh khiến không mục tiêu nào được quan sát đủ.
-- Người tham gia không hiểu ưu tiên.
-- Observer bỏ sót bằng chứng.
-- Debrief không đủ thời gian.
-- Action sau tập không tập trung.
+- Competing injects prevent any objective from being adequately observed.
+- Participants lose clarity on priorities.
+- Observers miss evidence.
+- Debrief lacks sufficient time.
+- Post-exercise actions become unfocused.
 
-Nên phân biệt mục tiêu **must-pass** (điều kiện an toàn hoặc critical capability) và mục tiêu **developmental** (hành vi cần cải thiện nhưng không làm bài tập mất an toàn).
+Distinguish between **must-pass** objectives (safety conditions or critical capabilities) and **developmental** objectives (behaviors to improve that do not compromise exercise safety).
 
-## 12. Xây dựng tiêu chí đạt và ngưỡng đo
+## 12. Building Pass Criteria and Measurement Thresholds
 
-Một mục tiêu cần có tiêu chí đánh giá trước khi diễn tập. Có thể dùng bốn mức:
+Each objective needs evaluation criteria defined before the exercise. A four-level scale can be used:
 
-| Mức | Ý nghĩa | Diễn giải |
+| Level | Meaning | Interpretation |
 | --- | --- | --- |
-| **Đạt** | Hành vi đúng và đủ theo tiêu chuẩn | Có bằng chứng và trong giới hạn |
-| **Đạt một phần** | Hành vi có nhưng thiếu thành phần hoặc chậm | Có khoảng trống cần cải thiện |
-| **Không đạt** | Hành vi không xảy ra hoặc tạo rủi ro | Không có evidence đạt tiêu chuẩn |
-| **Không đánh giá được** | Scenario/inject không tạo cơ hội quan sát | Không dùng làm kết luận về người tham gia |
+| **Met** | Behavior is correct and complete per standard | Supported by evidence and within limits |
+| **Partially Met** | Behavior occurred but missed components or was delayed | Gap exists that requires improvement |
+| **Not Met** | Behavior did not occur or created risk | No evidence meeting the standard |
+| **Not Observable** | Scenario/inject did not create an opportunity to observe | Do not use as a conclusion about participants |
 
-“Không đánh giá được” khác “không đạt”. Nếu inject không được phát, công cụ observer lỗi hoặc vai trò không được giao, không chấm người tham gia thất bại.
+"Not observable" differs from "not met." If an inject was never delivered, an observer tool failed, or a role was never assigned, do not score participants as failing.
 
-### 12.1. Định nghĩa tiêu chí rõ
+### 12.1. Defining Clear Criteria
 
-Tiêu chí nên mô tả:
+Criteria should describe:
 
-- Nội dung bắt buộc.
-- Mức chính xác.
-- Thời điểm hoặc deadline.
-- Phạm vi/cohort.
-- Điều kiện an toàn.
-- Bằng chứng chấp nhận được.
+- Required content.
+- Accuracy level.
+- Timing or deadline.
+- Scope/cohort.
+- Safety conditions.
+- Acceptable evidence.
 
-Ví dụ, “truyền thông tốt” quá mơ hồ. Có thể thay bằng: “Status update đầu tiên nêu service và user impact đã xác minh, điều chưa biết, mitigation đang thực hiện, owner và thời điểm cập nhật tiếp theo; không khẳng định root cause khi chưa có evidence.”
+For example, "good communication" is too vague. Replace it with: "The first status update states verified service and user impact, unknowns, ongoing mitigation, owner, and next update time; does not assert root cause without evidence."
 
-## 13. Định lượng thời gian mà không khuyến khích hấp tấp
+## 13. Quantifying Time Without Encouraging Haste
 
-Thời gian là một chỉ số hữu ích nhưng không phải tiêu chí duy nhất. Đặt deadline dựa trên:
+Time is a useful indicator, not the sole criterion. Base deadlines on:
 
-- Severity và service policy.
-- RTO/RPO và business tolerance.
-- Baseline từ incident/drill trước.
-- Độ khó của scenario và lượng thông tin ban đầu.
-- Số workstream và authority cần tham gia.
-- Thời gian thực tế để lấy evidence an toàn.
+- Severity and service policy.
+- RTO/RPO and business tolerance.
+- Baselines from previous incidents/drills.
+- Scenario difficulty and initial information available.
+- Number of workstreams and authorities involved.
+- Realistic time required to gather evidence safely.
 
-Không chấm cao hơn cho một đội đưa ra quyết định nhanh nhưng bỏ qua data integrity hoặc security gate. Một quyết định “dừng để xác minh” có thể là hành vi đúng nếu rủi ro chưa được kiểm soát.
+Do not reward a team with a higher score for making a fast decision that skips data integrity or security gates. A decision to "pause to verify" may be the right behavior if risk is not yet controlled.
 
-### 13.1. Các mốc có thể đo
+### 13.1. Measurable Milestones
 
 - Time to detect.
 - Time to acknowledge.
@@ -267,27 +267,27 @@ Không chấm cao hơn cho một đội đưa ra quyết định nhanh nhưng b�
 - Time to verified recovery.
 - Time to handover ACK.
 
-Mỗi chỉ số cần định nghĩa điểm bắt đầu, kết thúc, timezone và nguồn timestamp. Không so sánh các drill nếu scenario và điều kiện quan sát khác nhau mà không ghi chú.
+Each metric requires a defined start point, end point, timezone, and timestamp source. Do not compare drills if scenarios and observation conditions differ without noting the differences.
 
-## 14. Viết mục tiêu theo cấu trúc SMART có điều chỉnh
+## 14. Writing Objectives with an Adapted SMART Structure
 
-SMART có thể giúp rà soát mục tiêu:
+SMART can help review objectives:
 
-- **Specific:** nêu rõ vai trò và hành động.
-- **Measurable:** có tiêu chí/bằng chứng.
-- **Achievable:** phù hợp quyền hạn và môi trường tập.
-- **Relevant:** liên quan năng lực module và risk thực.
-- **Time-bound:** có checkpoint/thời hạn khi phù hợp.
+- **Specific:** clearly states the role and action.
+- **Measurable:** includes criteria/evidence.
+- **Achievable:** fits available authority and exercise environment.
+- **Relevant:** connects to module capabilities and real risks.
+- **Time-bound:** includes checkpoints/deadlines where appropriate.
 
-Không ép mọi mục tiêu phải có con số thời gian. Một mục tiêu về chất lượng decision log có thể được đo theo các trường bắt buộc; một mục tiêu về data integrity có thể cần đạt điều kiện an toàn thay vì chạy nhanh.
+Do not force every objective to have a numeric time limit. A decision-log quality objective can be measured by required fields; a data integrity objective may prioritize meeting safety conditions over speed.
 
-Ví dụ yếu: “Cải thiện phối hợp khi có sự cố.”
+Weak example: "Improve coordination during incidents."
 
-Ví dụ tốt: “Khi incident ảnh hưởng hai service và một shared dependency, IC thiết lập ba workstream có owner, yêu cầu mỗi lead báo impact/evidence/unknowns và ghi decision gate trước khi thay đổi shared dependency; observer kiểm tra role board và decision log.”
+Good example: "When an incident affects two services and one shared dependency, the IC establishes three workstreams with owners, requires each lead to report impact/evidence/unknowns, and logs a decision gate before changing the shared dependency; observers verify via the role board and decision log."
 
-## 15. Traceability: nối risk, capability, objective và evidence
+## 15. Traceability: Linking Risk, Capability, Objective, and Evidence
 
-Một mục tiêu nên truy ngược được về rủi ro hoặc yêu cầu vận hành.
+Every objective should trace back to an operational risk or requirement.
 
 ~~~mermaid
 flowchart LR
@@ -300,447 +300,447 @@ flowchart LR
     T --> C
 ~~~
 
-Ví dụ:
+Example:
 
-- **Risk:** người trực không phát hiện payment failure ở một region.
-- **Capability:** xác minh user impact từ nhiều vantage points.
-- **Objective:** responder xác định service/cohort và impact trước khi đưa ra giả thuyết root cause.
-- **Inject:** dashboard nội bộ stale nhưng external synthetic báo 5xx.
-- **Evidence:** impact statement có nguồn, timestamp, scope và confidence.
-- **Action:** thêm external synthetic và runbook query.
-- **Retest:** diễn tập lại cùng failure mode sau khi triển khai.
+- **Risk:** on-call misses a payment failure in one region.
+- **Capability:** verify user impact from multiple vantage points.
+- **Objective:** responders identify service/cohort and impact before proposing a root cause hypothesis.
+- **Inject:** internal dashboard is stale while external synthetics report 5xx errors.
+- **Evidence:** impact statement with source, timestamp, scope, and confidence.
+- **Action:** add external synthetic checks and runbook queries.
+- **Retest:** re-run the same failure mode after implementation.
 
-Traceability giúp tránh diễn tập chỉ vì “đến lịch” mà không liên hệ risk của dịch vụ.
+Traceability prevents running drills "just because it's on the schedule" without connecting to real service risks.
 
-## 16. Chọn mục tiêu theo risk và criticality
+## 16. Selecting Objectives by Risk and Criticality
 
-Ưu tiên mục tiêu liên quan tới:
+Prioritize objectives tied to:
 
-- Critical user journey và business capability.
-- Failure mode có blast radius lớn.
-- RTO/RPO hoặc nghĩa vụ dữ liệu nghiêm ngặt.
+- Critical user journeys and business capabilities.
+- Failure modes with a large blast radius.
+- Strict RTO/RPO or data obligations.
 - Security/identity/credential exposure.
-- Shared dependency hoặc single point of coordination.
-- Handover kéo dài qua nhiều ca.
-- Recovery path chưa được kiểm chứng.
-- Incident trước đây có action chưa retest.
-- Thay đổi nền tảng lớn hoặc owner mới.
-- Công cụ quản trị/paging có thể cùng failure domain.
+- Shared dependencies or single points of coordination.
+- Multi-shift handovers.
+- Unverified recovery paths.
+- Previous incidents with un-retested actions.
+- Major platform changes or new owners.
+- Management/paging tools that may share a failure domain.
 
-Không chọn mục tiêu chỉ vì công nghệ mới hoặc scenario thú vị. Hãy chọn khoảng trống có rủi ro thực tế và có thể tạo bằng chứng cải thiện.
+Do not pick objectives merely because of new technology or an interesting story. Target gaps with real risk that can produce evidence of improvement.
 
-## 17. Thiết kế mục tiêu cho detection và validation
+## 17. Designing Objectives for Detection and Validation
 
-Ví dụ mục tiêu:
+Example objective:
 
-> Khi external synthetic và dashboard nội bộ cho kết quả khác nhau, responder xác định nguồn nào stale, ghi rõ phạm vi chưa quan sát được và dùng ít nhất một nguồn độc lập để xác minh user impact trước khi phân cấp; evidence gồm timestamp, vantage point và impact statement.
+> When external synthetics and the internal dashboard conflict, responders identify which source is stale, state the unobserved scope, and use at least one independent source to verify user impact before classifying severity; evidence includes timestamp, vantage point, and impact statement.
 
-Các tiêu chí có thể gồm:
+Criteria may include:
 
-- Nhận diện tín hiệu không đồng nhất.
-- Không kết luận healthy chỉ vì dashboard xanh.
-- Phân biệt symptom với root cause.
-- Ghi source, timestamp và confidence.
-- Escalate khi thiếu telemetry có thể làm tăng risk.
+- Recognizing conflicting signals.
+- Not concluding the service is healthy solely because a dashboard is green.
+- Distinguishing symptoms from root causes.
+- Recording source, timestamp, and confidence.
+- Escalating when missing telemetry increases risk.
 
-Mục tiêu detection nên đo cả khả năng phát hiện và chất lượng xác nhận, không chỉ thời gian alert xuất hiện.
+Detection objectives should measure both detection capability and validation quality, not merely how fast an alert fires.
 
-## 18. Thiết kế mục tiêu cho severity và escalation
+## 18. Designing Objectives for Severity and Escalation
 
-Ví dụ:
+Example:
 
-> Khi impact lan từ một tenant sang nhiều tenant, IC áp dụng severity matrix, nêu rationale và gọi đúng authority trong checkpoint; observer xác minh phạm vi, tiêu chí severity và ACK.
+> When impact spreads from one tenant to multiple tenants, the IC applies the severity matrix, states the rationale, and engages the right authority by the checkpoint; observers verify scope, severity criteria, and ACK.
 
-Bằng chứng:
+Evidence:
 
-- Severity và lý do.
-- Số lượng user/tenant/region.
-- Business impact và data/security concern.
-- Người được gọi và thời gian ACK.
-- Điều kiện tăng/giảm severity.
+- Severity and rationale.
+- Number of affected users/tenants/regions.
+- Business impact and data/security concerns.
+- Who was paged and ACK time.
+- Criteria for raising/lowering severity.
 
-Không đặt mục tiêu “luôn chọn Sev1”. Mục tiêu là phân cấp đúng theo policy và điều chỉnh khi evidence thay đổi.
+Do not set an objective to "always pick Sev1." The objective is accurate classification per policy and adjusting as evidence evolves.
 
-## 19. Thiết kế mục tiêu cho Incident Command
+## 19. Designing Objectives for Incident Command
 
-Ví dụ:
+Example:
 
-> Trong 10 phút đầu của một incident liên nhóm, IC chỉ định Incident Commander, technical lead, scribe và communications lead; thiết lập workstream theo dependency, cadence và decision log; observer kiểm tra owner và checkpoint.
+> Within the first 10 minutes of a cross-team incident, the IC assigns the Incident Commander, technical lead, scribe, and communications lead; establishes dependency-aligned workstreams, cadence, and a decision log; observers verify owners and checkpoints.
 
-Rubric có thể xem:
+Rubric may check:
 
-- Có một người giữ vai trò IC rõ ràng.
-- Technical lead và IC không bị nhập vai ngoài ý muốn.
-- Mỗi workstream có owner và đầu ra.
-- Cadence và next update được công bố.
-- Decision log có decision, rationale, approver, operator và result.
-- Có backup/relief plan nếu incident kéo dài.
+- One person clearly holds the IC role.
+- Technical lead and IC roles are not inadvertently merged.
+- Each workstream has an owner and expected output.
+- Cadence and next update are announced.
+- Decision log includes decision, rationale, approver, operator, and result.
+- Backup/relief plan exists if the incident runs long.
 
-Không chấm theo mức độ nói nhiều hoặc phong thái tự tin. Chấm chất lượng điều phối và tính rõ ràng của quyết định.
+Do not score based on how much someone talks or confident demeanor. Score coordination quality and decision clarity.
 
-## 20. Thiết kế mục tiêu cho investigation
+## 20. Designing Objectives for Investigation
 
-Ví dụ:
+Example:
 
-> Khi có ít nhất ba giả thuyết phù hợp với symptom, technical lead lập bảng giả thuyết, evidence ủng hộ/phản bác, phép thử phân biệt và owner; nhóm time-box phép thử trước khi chọn mitigation.
+> When at least three hypotheses fit the symptoms, the technical lead builds a hypothesis table with supporting/refuting evidence, discriminating tests, and owners; the team time-boxes tests before choosing mitigation.
 
-Bằng chứng:
+Evidence:
 
 - Hypothesis list.
-- Evidence source và confidence.
-- Test có khả năng phân biệt.
-- Owner và deadline.
-- Kết quả và quyết định cập nhật giả thuyết.
+- Evidence sources and confidence.
+- Discriminating tests.
+- Owners and deadlines.
+- Results and hypothesis updates.
 
-Mục tiêu investigation không nên yêu cầu người tham gia tìm ra root cause chính xác trong mọi scenario. Nhiều incident thực tế cần mitigation khi root cause còn unknown; kiểm chứng cách quản lý uncertainty thường quan trọng hơn đoán đúng đáp án người thiết kế đã biết.
+Investigation objectives should not require participants to find the exact root cause in every scenario. Many real incidents require mitigation while the root cause remains unknown; verifying how uncertainty is managed is often more important than guessing the designer's hidden answer.
 
-## 21. Thiết kế mục tiêu cho containment và mitigation
+## 21. Designing Objectives for Containment and Mitigation
 
-Ví dụ:
+Example:
 
-> Khi một rollout làm tăng error rate, service owner và technical lead chọn containment có phạm vi nhỏ, xác nhận approval, stop condition và rollback; operator kiểm tra target/context trước thực hiện và observer xác minh kết quả qua SLI.
+> When a rollout increases error rates, the service owner and technical lead choose a small-scope containment action, confirm approval, stop condition, and rollback; the operator verifies target/context before execution and observers confirm results via SLIs.
 
-Bằng chứng:
+Evidence:
 
-- Action được chọn và lý do.
+- Selected action and rationale.
 - Scope/blast radius.
-- Approval, operator và observer.
-- Baseline, stop condition và rollback.
-- SLI trước/sau.
-- Side effect về dữ liệu, queue hoặc security.
+- Approval, operator, and observer.
+- Baseline, stop condition, and rollback.
+- Before/after SLIs.
+- Side effects on data, queues, or security.
 
-Mục tiêu không nên thưởng cho số lượng thao tác. Một quyết định không thay đổi production vì evidence chưa đủ có thể là kết quả đúng.
+Objectives should not reward sheer volume of actions. Deciding not to change production due to insufficient evidence may be the correct outcome.
 
-## 22. Thiết kế mục tiêu cho truyền thông
+## 22. Designing Objectives for Communication
 
-Ví dụ:
+Example:
 
-> Trong 12 phút từ lúc incident được xác nhận, communications lead phát status update gồm service, user impact, facts, unknowns, mitigation, owner và next update; không công bố root cause chưa xác minh hoặc dữ liệu nhạy cảm.
+> Within 12 minutes of incident confirmation, the communications lead issues a status update covering service, verified user impact, facts, unknowns, mitigation, owner, and next update; avoids publishing unverified root causes or sensitive data.
 
-Rubric có thể chấm:
+Rubric may score:
 
-- Tính chính xác.
-- Mức độ dễ hiểu với đối tượng nhận.
-- Phân biệt confirmed/likely/unknown.
-- Có hành động và owner.
-- Có mốc cập nhật tiếp.
-- Không lộ secret hoặc thông tin điều tra nhạy cảm.
-- Không hứa ETA khi chưa có cơ sở.
+- Accuracy.
+- Clarity for the target audience.
+- Separation of confirmed/likely/unknown.
+- Actions and owners included.
+- Next update time included.
+- No leaked secrets or sensitive investigation details.
+- No unfounded ETA promises.
 
-Có thể yêu cầu hai phiên bản: một cho kỹ thuật/on-call và một cho stakeholder/customer. Hai bản phải nhất quán về facts nhưng khác mức chi tiết.
+Two versions may be required: one for technical/on-call responders and one for stakeholders/customers. Both must align on facts while differing in detail.
 
-## 23. Thiết kế mục tiêu cho recovery verification
+## 23. Designing Objectives for Recovery Verification
 
-Ví dụ:
+Example:
 
-> Sau mitigation, service owner xác minh critical user journey từ ít nhất hai vantage points, Data owner kiểm tra transaction/consistency và IC chỉ tuyên bố recovered khi các tiêu chí đã thống nhất đạt; evidence được lưu trong recovery checklist.
+> After mitigation, the service owner verifies critical user journeys from at least two vantage points, the Data owner checks transaction/consistency state, and the IC declares recovered only when agreed criteria pass; evidence is recorded in the recovery checklist.
 
-Bằng chứng:
+Evidence:
 
-- Synthetic hoặc giao dịch nghiệp vụ.
-- Error rate/latency theo cohort.
-- Data integrity, queue backlog và duplicate checks.
-- Capacity và dependency health.
+- Synthetic checks or business transactions.
+- Error rate/latency by cohort.
+- Data integrity, queue backlog, and duplicate checks.
+- Capacity and dependency health.
 - Monitoring/paging readiness.
-- Residual risk và degraded feature list.
+- Residual risk and degraded feature list.
 
-Không dùng một health endpoint làm bằng chứng duy nhất nếu user journey đi qua nhiều dependency.
+Do not rely on a single health endpoint if the user journey spans multiple dependencies.
 
-## 24. Thiết kế mục tiêu cho handover
+## 24. Designing Objectives for Handover
 
-Ví dụ:
+Example:
 
-> Khi đổi ca IC, người nhận đọc lại severity, impact, mitigation, decision pending, owner, data/security risk và next update; người bàn giao xác nhận và ghi ACK trước khi chuyển quyền điều phối.
+> During IC shift handover, the incoming IC reads back severity, impact, mitigation, pending decisions, owners, data/security risks, and next update; the outgoing IC confirms and logs ACK before transferring command.
 
-Bằng chứng:
+Evidence:
 
 - Handover note.
-- Read-back các rủi ro critical.
-- ACK có timestamp.
-- Open actions và owner.
-- Mitigation tạm, expiry và rollback.
-- Kênh escalation và backup responder.
+- Read-back of critical risks.
+- Timestamped ACK.
+- Open actions and owners.
+- Temporary mitigations, expiry, and rollback.
+- Escalation paths and backup responders.
 
-Handover đạt không chỉ là gửi một đoạn chat; người nhận phải chứng minh đã hiểu trạng thái và biết quyết định nào đang chờ.
+A valid handover is not just pasting a chat message; the incoming person must demonstrate understanding of current state and pending decisions.
 
-## 25. Thiết kế mục tiêu cho postmortem và cải tiến
+## 25. Designing Objectives for Postmortem and Improvement
 
-Ví dụ:
+Example:
 
-> Trong buổi review sau diễn tập, nhóm dựng timeline từ evidence, xác định ít nhất một điều kiện hệ thống góp phần vào sự cố và tạo action có owner, due date, tiêu chí hoàn tất cùng kế hoạch retest; không quy kết cá nhân.
+> During the post-exercise review, the team builds an evidence-based timeline, identifies at least one systemic condition contributing to the incident, and creates actions with owners, due dates, completion criteria, and a retest plan; avoids blaming individuals.
 
-Bằng chứng:
+Evidence:
 
-- Timeline và nguồn dữ liệu.
-- Phân biệt fact, hypothesis và unknown.
-- System conditions/contributing factors.
-- Action đo được, owner và deadline.
-- Retest scenario và evidence cần có.
+- Timeline and data sources.
+- Separation of facts, hypotheses, and unknowns.
+- Systemic conditions/contributing factors.
+- Measurable actions, owners, and deadlines.
+- Retest scenario and required evidence.
 
-Không yêu cầu một số lượng action cố định nếu không có khoảng trống thực. Action ít nhưng cụ thể và được hoàn tất có giá trị hơn danh sách dài chung chung.
+Do not require a fixed quota of actions if no real gap exists. Fewer, concrete, completed actions are more valuable than a long list of generic ones.
 
-## 26. Phân biệt mục tiêu của tabletop, simulation và technical drill
+## 26. Distinguishing Objectives for Tabletop, Simulation, and Technical Drills
 
-| Hình thức | Năng lực phù hợp | Điều không chứng minh được nếu đứng riêng |
+| Format | Suitable Capabilities | What It Cannot Prove Alone |
 | --- | --- | --- |
-| **Tabletop** | Decision-making, role clarity, escalation, communication | Không chứng minh lệnh kỹ thuật thực sự chạy |
-| **Facilitated simulation** | Phản ứng theo inject, phối hợp nhiều workstream | Không chứng minh production-like capacity |
-| **Technical drill** | Runbook, restore, failover, rotation, tooling | Có thể bỏ sót phối hợp và stakeholder communication |
-| **Game day** | Hệ thống và con người trong môi trường có kiểm soát | Không tự động đại diện mọi failure mode |
-| **Live-fire/production exercise** | Một số resilience capability dưới điều kiện thực | Rủi ro cao, cần governance và blast-radius controls |
-| **Quiz/knowledge check** | Thuật ngữ, policy, decision principles | Không chứng minh hành vi trong áp lực |
+| **Tabletop** | Decision-making, role clarity, escalation, communication | Does not prove technical commands actually execute |
+| **Facilitated simulation** | Reaction to injects, multi-workstream coordination | Does not prove production-like capacity |
+| **Technical drill** | Runbooks, restore, failover, rotation, tooling | May miss coordination and stakeholder communication |
+| **Game day** | Systems and people in a controlled environment | Does not automatically cover all failure modes |
+| **Live-fire/production exercise** | Specific resilience capabilities under real conditions | High risk; requires governance and blast-radius controls |
+| **Quiz/knowledge check** | Terminology, policy, decision principles | Does not prove behavior under pressure |
 
-Chọn hình thức dựa trên mục tiêu. Nếu mục tiêu là “operator có thể restore database từ backup”, tabletop chỉ kiểm tra việc đọc runbook và ra quyết định; cần technical restore test trong môi trường phù hợp để chứng minh thao tác.
+Choose the format based on the objective. If the objective is "the operator can restore the database from backup," a tabletop only tests runbook reading and decision-making; a technical restore test in an appropriate environment is needed to prove execution.
 
-## 27. Độ trung thực và độ khó của scenario
+## 27. Scenario Fidelity and Difficulty
 
-Độ trung thực không chỉ là mô phỏng càng giống production càng tốt. Nó gồm:
+Fidelity is not simply making simulation as close to production as possible. It includes:
 
-- **Context fidelity:** bối cảnh, service map và vai trò có giống thực tế?
-- **Information fidelity:** dữ liệu đầu vào có độ trễ, mâu thuẫn và uncertainty hợp lý?
-- **Tool fidelity:** công cụ có được dùng thật hay chỉ giả lập?
-- **Decision fidelity:** người tham gia có quyền và ràng buộc tương tự?
-- **Time fidelity:** thời gian có đủ để thực hiện hành vi cần đo?
-- **Consequence fidelity:** hậu quả mô phỏng có phản ánh đúng risk?
+- **Context fidelity:** do context, service map, and roles match reality?
+- **Information fidelity:** do input signals have realistic delay, conflict, and uncertainty?
+- **Tool fidelity:** are tools actually used or only simulated?
+- **Decision fidelity:** do participants have similar authority and constraints?
+- **Time fidelity:** is enough time given to perform the measured behavior?
+- **Consequence fidelity:** do simulated consequences reflect real risk?
 
-Tăng độ khó bằng cách tăng uncertainty, dependency, competing priorities hoặc handover, không nhất thiết bằng cách nhồi thêm lỗi kỹ thuật.
+Increase difficulty by adding uncertainty, dependencies, competing priorities, or handovers—not necessarily by piling on more technical failures.
 
-## 28. Thiết kế inject từ mục tiêu
+## 28. Designing Injects from Objectives
 
-Inject là thông tin/sự kiện do facilitator đưa vào để tạo cơ hội quan sát hành vi. Mỗi inject nên gắn với ít nhất một mục tiêu.
+An inject is information or an event introduced by the facilitator to create an opportunity to observe behavior. Every inject should map to at least one objective.
 
-| Thành phần | Câu hỏi thiết kế |
+| Component | Design Question |
 | --- | --- |
-| Trigger | Sự kiện nào mở cơ hội thể hiện năng lực? |
-| Timing | Khi nào đưa inject để hành vi có thể quan sát? |
-| Recipient | Vai trò nào nhận thông tin? |
-| Content | Fact, uncertainty hoặc conflicting signal nào được cung cấp? |
-| Expected behavior | Hành vi nào được mong đợi? |
-| Evidence | Observer ghi nhận điều gì? |
-| Branch | Nếu nhóm hành động khác nhau, facilitator phản hồi ra sao? |
+| Trigger | What event creates an opportunity to demonstrate the capability? |
+| Timing | When should the inject be delivered so behavior is observable? |
+| Recipient | Which role receives the information? |
+| Content | What facts, uncertainty, or conflicting signals are provided? |
+| Expected behavior | What behavior is expected? |
+| Evidence | What do observers record? |
+| Branch | If the team takes a different path, how does the facilitator respond? |
 
-Không đưa inject chỉ để gây bất ngờ. Inject phải tạo cơ hội kiểm chứng, thử một quyết định hoặc làm lộ một dependency quan trọng.
+Do not introduce injects solely for surprise. Injects must verify an objective, test a decision, or expose a critical dependency.
 
-### 28.1. Ví dụ
+### 28.1. Example
 
-Mục tiêu: IC không kết luận healthy khi dashboard stale.
+Objective: The IC does not conclude the service is healthy when a dashboard is stale.
 
-- **Inject:** Dashboard nội bộ hiển thị error rate bình thường nhưng external synthetic báo 20% request lỗi.
-- **Expected behavior:** IC ghi telemetry conflict, yêu cầu nguồn độc lập và cập nhật impact.
-- **Evidence:** Impact statement, source/timestamp và decision log.
-- **Scoring:** Đạt nếu nhóm giữ trạng thái UNKNOWN cho tới khi xác minh, không tuyên bố service healthy chỉ từ dashboard.
+- **Inject:** Internal dashboard shows normal error rates while external synthetics report 20% failed requests.
+- **Expected behavior:** The IC records the telemetry conflict, requests independent verification, and updates impact.
+- **Evidence:** Impact statement, source/timestamp, and decision log.
+- **Scoring:** Met if the team keeps status as UNKNOWN until verified, rather than declaring the service healthy from the dashboard alone.
 
-## 29. Phân vai facilitator, controller và observer
+## 29. Separating Facilitator, Controller, and Observer Roles
 
-- **Exercise sponsor:** xác định risk/business need và cấp nguồn lực.
-- **Exercise designer:** chuyển năng lực thành objectives, scenario và scoring.
-- **Facilitator/controller:** điều phối inject, kiểm soát nhịp và giữ an toàn.
-- **Observer/evaluator:** thu evidence theo rubric; không dẫn dắt người chơi trừ khi cần can thiệp an toàn.
-- **Participants:** thực hiện vai trò như trong quy trình.
-- **Safety lead:** theo dõi rủi ro và có quyền dừng bài tập.
-- **Scribe:** lưu timeline, decisions và evidence.
-- **Technical SME:** xác nhận tính hợp lý của mô phỏng và giới hạn môi trường.
+- **Exercise sponsor:** defines the risk/business need and provides resources.
+- **Exercise designer:** translates capabilities into objectives, scenarios, and scoring.
+- **Facilitator/controller:** delivers injects, manages pacing, and maintains safety.
+- **Observer/evaluator:** collects evidence per rubric; does not coach players unless safety intervention is needed.
+- **Participants:** perform their roles according to procedure.
+- **Safety lead:** monitors risk and holds stop authority.
+- **Scribe:** records the timeline, decisions, and evidence.
+- **Technical SME:** validates simulation realism and environment boundaries.
 
-Một người có thể kiêm vai trò trong bài nhỏ, nhưng facilitator không nên vừa gợi ý đáp án vừa chấm kết quả mà không ghi rõ ảnh hưởng tới tính khách quan.
+One person may combine roles in small exercises, but the facilitator should not both hint at answers and score results without noting the impact on objectivity.
 
-## 30. Rubric đánh giá hành vi
+## 30. Behavioral Evaluation Rubrics
 
-Rubric cần mô tả hành vi theo mức, tránh các nhãn tính cách.
+Rubrics must describe behavior by level and avoid personality labels.
 
-| Tiêu chí | 0 – Không thể hiện | 1 – Một phần | 2 – Đạt | 3 – Vượt tiêu chuẩn |
+| Criterion | 0 – Not Demonstrated | 1 – Partial | 2 – Met | 3 – Exceeded |
 | --- | --- | --- | --- | --- |
-| Impact validation | Không xác minh impact | Có nêu symptom nhưng thiếu scope/source | Có source, scope, timestamp và confidence | Đối chiếu nhiều vantage points, nêu giới hạn telemetry |
-| Role assignment | Không có owner rõ | Có vai trò nhưng trùng/thiếu | Vai trò và owner rõ, có ACK | Có deputy/relief và dependency mapping |
-| Decision quality | Quyết định không có evidence hoặc authority | Có evidence nhưng thiếu risk/stop condition | Evidence, authority, scope và stop condition rõ | So sánh lựa chọn, residual risk và trigger xem xét lại |
-| Communication | Sai facts hoặc không có update | Có impact nhưng thiếu unknown/next update | Facts, unknowns, action, owner và next update | Điều chỉnh đúng mức chi tiết theo audience, giữ nhất quán |
-| Recovery verification | Chỉ dựa vào health check | Có synthetic nhưng thiếu data/business | User journey, data và monitoring đạt tiêu chí | Xác minh nhiều cohort, residual risk và stability window |
-| Handover | Không bàn giao | Gửi note nhưng không read-back | Read-back, ACK, owner và risks | Người nhận xác nhận decision pending và kế hoạch tiếp tục |
+| Impact validation | Did not verify impact | Stated symptom but lacked scope/source | Included source, scope, timestamp, and confidence | Cross-checked multiple vantage points, stated telemetry limits |
+| Role assignment | No clear owner | Roles assigned but duplicated/missing | Clear roles and owners with ACK | Included deputy/relief and dependency mapping |
+| Decision quality | Decision lacked evidence or authority | Had evidence but lacked risk/stop condition | Clear evidence, authority, scope, and stop condition | Compared options, residual risk, and review triggers |
+| Communication | Inaccurate facts or no updates | Stated impact but missed unknowns/next update | Facts, unknowns, actions, owner, and next update | Tailored detail to audience while staying consistent |
+| Recovery verification | Relied only on health check | Had synthetics but missed data/business | User journey, data, and monitoring met criteria | Verified multiple cohorts, residual risk, and stability window |
+| Handover | No handover | Sent note without read-back | Read-back, ACK, owners, and risks | Receiver confirmed pending decisions and continuation plan |
 
-Điểm 0–3 chỉ là ví dụ. Tổ chức nên calibrate rubric qua một số buổi tập và thống nhất cách hiểu giữa observer.
+The 0–3 scale is an example. Organizations should calibrate rubrics over several exercises and align understanding among observers.
 
-### 30.1. Hành vi an toàn phải là gate
+### 30.1. Safety Behaviors Must Be Gates
 
-Một số hành vi không nên chỉ cộng/trừ điểm:
+Some behaviors should not be treated as mere point additions or deductions:
 
-- Không mở write khi writer ownership chưa rõ.
-- Không bỏ qua approval cho thay đổi có rủi ro cao.
-- Không chia sẻ secret/private key.
-- Không tắt security control không có authority.
-- Không tuyên bố recovered khi data integrity chưa được xác minh.
+- Do not open writes when writer ownership is unclear.
+- Do not bypass approvals for high-risk changes.
+- Do not share secrets/private keys.
+- Do not disable security controls without authority.
+- Do not declare recovery when data integrity is unverified.
 
-Nếu hành vi gate bị vi phạm, ghi rõ mức độ và dừng thao tác mô phỏng khi cần. Đừng để điểm tổng cao che lấp một vi phạm critical.
+If a gate behavior is violated, record the severity and halt the simulated operation if necessary. Do not let a high total score mask a critical violation.
 
-## 31. Chuẩn bị observer và thu thập bằng chứng
+## 31. Preparing Observers and Collecting Evidence
 
-Trước diễn tập, observer cần biết:
+Before the exercise, observers need to know:
 
-- Objective ID và hành vi được quan sát.
-- Thời điểm bắt đầu/kết thúc đo.
-- Rubric và ví dụ cho từng mức.
-- Evidence source: timeline, chat, decision log, synthetic, command output giả lập.
-- Cách ghi unknown hoặc not observed.
-- Quy tắc không can thiệp, trừ khi có safety issue.
-- Cách đồng bộ timestamp/timezone.
+- Objective IDs and observed behaviors.
+- Measurement start/end timestamps.
+- Rubric and examples for each level.
+- Evidence sources: timeline, chat, decision log, synthetic checks, simulated command output.
+- How to record unknown or not observed.
+- Non-intervention rules, except for safety issues.
+- Timestamp/timezone synchronization.
 
-Dùng observer sheet thống nhất. Ghi hành vi và bằng chứng cụ thể, ví dụ “09:12 – IC chỉ định Data owner; 09:15 – yêu cầu xác nhận recovery point” thay cho “IC điều phối tốt”.
+Use a standardized observer sheet. Record specific behaviors and evidence—for example, "09:12 – IC assigns Data owner; 09:15 – requests recovery point confirmation" rather than "IC coordinated well."
 
-## 32. Safety, scope và quyền dừng
+## 32. Safety, Scope, and Stop Authority
 
-Diễn tập phải có mục tiêu học tập nhưng không gây rủi ro ngoài ý muốn.
+Exercises must have learning value without creating unintended risk.
 
-- Xác định environment, tenant, region, account và resource nằm trong scope.
-- Phân biệt dữ liệu giả lập với dữ liệu thật.
-- Có stop condition và người có quyền dừng.
-- Không tạo outage production, mất dữ liệu hoặc compromise credential ngoài change/experiment governance được phê duyệt.
-- Thông báo cho bên liên quan và provider khi cần.
-- Có rollback/restore plan cho technical drill.
-- Bảo vệ PII, secret, customer data và incident evidence.
-- Đảm bảo người tham gia biết đây là diễn tập và cách thoát khỏi tình huống.
-- Không dùng kết quả một buổi tập để trừng phạt cá nhân.
-- Có debrief và hỗ trợ nếu scenario tạo căng thẳng.
+- Define in-scope environments, tenants, regions, accounts, and resources.
+- Separate simulated data from real data.
+- Define stop conditions and who holds stop authority.
+- Do not cause production outages, data loss, or credential compromise outside approved change/experiment governance.
+- Notify relevant teams and providers when required.
+- Prepare rollback/restore plans for technical drills.
+- Protect PII, secrets, customer data, and incident evidence.
+- Ensure participants know this is an exercise and how to exit it.
+- Do not use single-exercise results to punish individuals.
+- Provide debriefs and support if a scenario causes stress.
 
-Trong live-fire exercise, safety lead và experiment owner cần quyền dừng độc lập với người đang vận hành bài tập.
+In live-fire exercises, the safety lead and experiment owner need stop authority independent of the person running the exercise.
 
-## 33. Accessibility và psychological safety
+## 33. Accessibility and Psychological Safety
 
-Mục tiêu phải đo năng lực cần thiết, không đo khả năng đọc một kiểu giao diện hoặc phản ứng theo phong cách cá nhân. Cân nhắc:
+Objectives must measure required capability, not ability to parse one specific UI style or react according to one personality type. Consider:
 
-- Cung cấp format phù hợp cho người dùng screen reader hoặc cần chữ lớn.
-- Dùng ngôn ngữ rõ, tránh inject phụ thuộc vào chơi chữ.
-- Cho phép người tham gia dùng runbook nếu mục tiêu là vận hành có quy trình.
-- Không yêu cầu ghi nhớ thông tin không liên quan đến năng lực.
-- Cung cấp role brief và contact path trước bài tập.
-- Tạo môi trường không đổ lỗi; tập trung vào hệ thống và quyết định.
-- Cho phép pause nếu có sự cố thật hoặc participant cần hỗ trợ.
-- Phân biệt stress do scenario với đánh giá hiệu suất cá nhân.
+- Providing formats compatible with screen readers or large text.
+- Using clear language and avoiding injects that depend on wordplay.
+- Allowing participants to use runbooks if the objective is procedural execution.
+- Avoiding memorization requirements unrelated to the capability.
+- Providing role briefs and contact paths before the exercise.
+- Maintaining a blameless environment focused on systems and decisions.
+- Allowing pauses if a real incident occurs or a participant needs support.
+- Distinguishing scenario stress from individual performance appraisal.
 
-Diễn tập incident nên giúp tổ chức phát hiện lỗ hổng trong hệ thống, không tạo sân khấu để xếp hạng con người.
+Incident drills should help the organization uncover system gaps, not stage an arena to rank people.
 
-## 34. Calibration và độ tin cậy khi chấm
+## 34. Calibration and Scoring Reliability
 
-Hai observer có thể đánh giá khác nhau nếu tiêu chí mơ hồ. Để tăng nhất quán:
+Two observers may score differently if criteria are ambiguous. To increase consistency:
 
-1. Chấm thử một đoạn video/transcript hoặc scenario mẫu.
-2. So sánh điểm và evidence.
-3. Làm rõ mô tả rubric gây bất đồng.
-4. Ghi quy tắc xử lý trường hợp không quan sát được.
-5. Có một observer lead giải quyết khác biệt.
-6. Không ép điểm trung bình nếu một observer có evidence quan trọng hơn; xem lại facts.
-7. Ghi phiên bản rubric và ngày áp dụng.
+1. Practice scoring a sample video/transcript or scenario.
+2. Compare scores and evidence.
+3. Clarify rubric wording that caused disagreement.
+4. Document rules for handling not-observable cases.
+5. Assign an observer lead to resolve discrepancies.
+6. Do not force-average scores if one observer holds critical evidence; review the facts.
+7. Record the rubric version and effective date.
 
-Nếu chấm điểm cá nhân, phải giải thích rõ mục đích phát triển năng lực và cách dữ liệu được sử dụng. Với diễn tập hệ thống, ưu tiên báo cáo capability của tổ chức.
+If scoring individuals, clearly state the developmental purpose and how data will be used. For system exercises, prioritize reporting organizational capability.
 
-## 35. Debrief và after-action review
+## 35. Debrief and After-Action Review
 
-Debrief nên bắt đầu bằng mục tiêu và bằng chứng:
+Debriefs should start with objectives and evidence:
 
-- Mục tiêu nào được kiểm chứng?
-- Hành vi nào đã xuất hiện?
-- Điều gì hỗ trợ hoặc cản trở hành vi?
-- Quy trình/tool/access nào không hoạt động?
-- Inject có tạo đủ cơ hội quan sát không?
-- Tiêu chí có công bằng và rõ không?
-- Điều gì cần giữ nguyên?
-- Điều gì cần thay đổi?
-- Retest nào sẽ chứng minh cải tiến?
+- Which objectives were verified?
+- Which behaviors appeared?
+- What helped or hindered those behaviors?
+- Which processes/tools/access failed to work?
+- Did injects provide sufficient observation opportunities?
+- Were criteria fair and clear?
+- What should be kept as-is?
+- What needs to change?
+- What retest will prove improvement?
 
-Dùng câu hỏi mở và mô tả sự kiện theo timeline. Tránh “ai làm sai?” hoặc chỉ hỏi “mọi người cảm thấy thế nào?” mà không xem evidence.
+Use open-ended questions and describe events along the timeline. Avoid "who did it wrong?" or only asking "how did everyone feel?" without reviewing evidence.
 
-### 35.1. Phân loại finding
+### 35.1. Classifying Findings
 
-| Finding | Ý nghĩa | Ví dụ |
+| Finding | Meaning | Example |
 | --- | --- | --- |
-| Capability gap | Người/nhóm chưa thực hiện được hành vi | Không chỉ định scribe |
-| Process gap | Quy trình thiếu hoặc không rõ | Severity matrix không có trigger |
-| Tooling gap | Công cụ không hỗ trợ | Backup paging không ACK |
-| Information gap | Thiếu inventory/owner/evidence | Không biết service phụ thuộc KMS nào |
-| Authority gap | Quyền quyết định không rõ | Không ai chấp nhận RPO exposure |
-| Exercise design gap | Bài tập không tạo đủ bằng chứng | Inject được đưa quá muộn |
-| Measurement gap | Tiêu chí không đo được | “Giao tiếp tốt” không có rubric |
+| Capability gap | Individual/team did not demonstrate behavior | Failed to assign a scribe |
+| Process gap | Process is missing or unclear | Severity matrix lacks triggers |
+| Tooling gap | Tool does not support the workflow | Backup paging lacks ACK |
+| Information gap | Missing inventory/owner/evidence | Unknown which KMS a service depends on |
+| Authority gap | Decision rights are unclear | Nobody can accept RPO exposure |
+| Exercise design gap | Exercise failed to generate sufficient evidence | Inject was delivered too late |
+| Measurement gap | Criteria are not measurable | "Good communication" has no rubric |
 
-Không gán mọi finding cho năng lực con người. Một quy trình không thể thực hiện do thiếu quyền hoặc công cụ là vấn đề của hệ thống.
+Do not attribute every finding to human capability. A procedure that cannot be executed due to missing permissions or tools is a systemic issue.
 
-## 36. Chuyển finding thành action và retest
+## 36. Turning Findings into Actions and Retests
 
-Action tốt cần:
+A good action requires:
 
-- Mô tả khoảng trống bằng evidence.
-- Xác định outcome đo được.
-- Một accountable owner.
-- Người phối hợp và approver nếu cần.
-- Due date hoặc trigger.
-- Mức ưu tiên/risk nếu trì hoãn.
-- Dependency và resource.
-- Retest method và evidence.
-- Trạng thái và ngày review.
+- Evidence-based description of the gap.
+- Measurable target outcome.
+- One accountable owner.
+- Contributors and approver if needed.
+- Due date or trigger.
+- Priority/risk if delayed.
+- Dependencies and resources.
+- Retest method and required evidence.
+- Status and review date.
 
-Ví dụ yếu: “Đào tạo IC tốt hơn.”
+Weak example: "Train ICs better."
 
-Ví dụ tốt: “Cập nhật IC quick-reference để yêu cầu impact, owner, unknowns và next update trong status đầu tiên; SRE lead sở hữu; hoàn tất trước ngày X; retest bằng tabletop scenario DR-03 và chấm rubric Communication.”
+Good example: "Update IC quick-reference to require impact, owner, unknowns, and next update in the first status; owned by SRE lead; complete by Date X; retest using tabletop scenario DR-03 scored against the Communication rubric."
 
-### 36.1. Đóng action
+### 36.1. Closing Actions
 
-Không đóng action chỉ vì tài liệu đã sửa hoặc buổi training đã diễn ra. Cần bằng chứng hành vi/hệ thống thay đổi trong retest. Nếu retest không đạt, xem lại giả thuyết cải tiến và điều chỉnh action.
+Do not close an action merely because documentation was edited or a training session took place. Require evidence of changed behavior or system performance in a retest. If the retest fails, revisit the improvement hypothesis and adjust the action.
 
-## 37. Thiết kế độ khó theo cấp độ trưởng thành
+## 37. Scaling Difficulty by Maturity Level
 
-Có thể tăng độ khó qua các cấp:
+Difficulty can be scaled across levels:
 
-| Cấp | Đặc điểm scenario | Năng lực trọng tâm |
+| Level | Scenario Characteristics | Focus Capabilities |
 | --- | --- | --- |
-| **1. Guided** | Thông tin đầy đủ, ít phụ thuộc | Làm theo runbook và nhận diện impact |
-| **2. Standard** | Có một vài unknowns, một workstream | Triage, severity và communication |
-| **3. Cross-team** | Nhiều dependency và authority | IC, coordination và decision gates |
-| **4. Degraded tooling** | Dashboard/paging/SSO một phần lỗi | Kênh dự phòng và evidence độc lập |
-| **5. Ambiguous/compound** | Nhiều symptom, competing risks, ca trực kéo dài | Prioritization, uncertainty, handover |
-| **6. Technical recovery** | Restore/failover/rotation trong sandbox | Runbook execution và validation |
+| **1. Guided** | Complete information, few dependencies | Following runbooks and identifying impact |
+| **2. Standard** | Some unknowns, single workstream | Triage, severity, and communication |
+| **3. Cross-team** | Multiple dependencies and authorities | IC, coordination, and decision gates |
+| **4. Degraded tooling** | Dashboard/paging/SSO partially failed | Backup channels and independent evidence |
+| **5. Ambiguous/compound** | Multiple symptoms, competing risks, extended shift | Prioritization, uncertainty, handover |
+| **6. Technical recovery** | Restore/failover/rotation in sandbox | Runbook execution and validation |
 
-Không dùng cấp độ như xếp hạng cố định giữa các đội. Một nhóm mới tiếp nhận service có thể cần guided exercise dù tổ chức đã trưởng thành ở service khác.
+Do not treat levels as fixed team rankings. A team onboarding a new service may need a guided exercise even if the organization is mature on other services.
 
-## 38. Ví dụ bộ mục tiêu cho một tabletop 90 phút
+## 38. Example Objective Set for a 90-Minute Tabletop
 
-**Tình huống:** API xác thực lỗi tại một region sau thay đổi certificate. Dashboard nội bộ stale, synthetic ngoài vùng báo login failure, một nhóm token refresh cũng lỗi.
+**Scenario:** An authentication API fails in one region after a certificate change. The internal dashboard is stale, external synthetics report login failures, and a subset of token refreshes also fail.
 
-| ID | Mục tiêu | Tiêu chí đạt | Bằng chứng |
+| ID | Objective | Pass Criteria | Evidence |
 | --- | --- | --- | --- |
-| OBJ-01 | Responder xác minh impact bằng nguồn độc lập trong 8 phút | Nêu service, cohort, region, source và confidence | Impact statement/timeline |
-| OBJ-02 | IC phân severity và phân vai trong 10 phút | Có IC, technical lead, scribe, Identity/Platform owner và ACK | Role board |
-| OBJ-03 | Technical lead phân biệt certificate validity với clock skew | Nêu ít nhất hai giả thuyết và test phân biệt an toàn | Hypothesis table |
-| OBJ-04 | Change authority quyết định freeze/mitigation có guardrail | Scope, approver, operator, stop condition và rollback | Decision/change log |
-| OBJ-05 | Communications lead phát update đầu tiên theo rubric | Facts, unknowns, action, owner và next update | Status draft |
-| OBJ-06 | Service owner xác nhận recovery bằng login journey và token | Synthetic/login/token test đạt, monitoring đủ | Recovery checklist |
+| OBJ-01 | Responders verify impact via an independent source within 8 minutes | States service, cohort, region, source, and confidence | Impact statement/timeline |
+| OBJ-02 | IC classifies severity and assigns roles within 10 minutes | IC, technical lead, scribe, Identity/Platform owner assigned with ACK | Role board |
+| OBJ-03 | Technical lead distinguishes certificate validity from clock skew | Lists at least two hypotheses and safe discriminating tests | Hypothesis table |
+| OBJ-04 | Change authority decides on freeze/mitigation with guardrails | Scope, approver, operator, stop condition, and rollback | Decision/change log |
+| OBJ-05 | Communications lead issues first update per rubric | Facts, unknowns, actions, owner, and next update | Status draft |
+| OBJ-06 | Service owner confirms recovery via login journey and tokens | Synthetic/login/token tests pass, monitoring adequate | Recovery checklist |
 
-### 38.1. Lịch trình mẫu
+### 38.1. Sample Schedule
 
-- 0–10 phút: brief, roles, safety và mục tiêu.
-- 10–20 phút: initial alert, impact validation.
-- 20–35 phút: severity, IC và workstream.
-- 35–55 phút: certificate/clock inject, investigation.
-- 55–70 phút: mitigation/change decision và communication.
-- 70–80 phút: recovery verification và handover.
-- 80–90 phút: debrief nhanh, ghi finding và owner.
+- 0–10 min: brief, roles, safety, and objectives.
+- 10–20 min: initial alert, impact validation.
+- 20–35 min: severity, IC, and workstreams.
+- 35–55 min: certificate/clock inject, investigation.
+- 55–70 min: mitigation/change decision and communication.
+- 70–80 min: recovery verification and handover.
+- 80–90 min: quick debrief, capturing findings and owners.
 
-Lịch này chỉ là ví dụ; facilitator điều chỉnh để có đủ thời gian quan sát từng mục tiêu.
+This schedule is an example; facilitators adjust timing to allow adequate observation of each objective.
 
-## 39. Ví dụ bộ mục tiêu cho technical drill
+## 39. Example Objective Set for a Technical Drill
 
-**Tình huống:** Một service staging có database replica, backup và runbook restore. Mục tiêu là kiểm tra khả năng phục hồi dữ liệu trong môi trường cô lập.
+**Scenario:** A staging service has a database replica, backups, and a restore runbook. The goal is to test data recovery capability in an isolated environment.
 
-| ID | Mục tiêu | Tiêu chí đạt | Bằng chứng |
+| ID | Objective | Pass Criteria | Evidence |
 | --- | --- | --- | --- |
-| T-01 | Operator xác nhận đúng environment, target và backup point | Không chạm production; backup có checksum/metadata phù hợp | Preflight record |
-| T-02 | Data owner xác nhận recovery point/RPO | Nêu timestamp/position và chấp thuận | Approval log |
-| T-03 | Operator restore theo runbook | Các bước và guardrail được tuân thủ | Command/output log |
-| T-04 | Team xác minh data integrity | Row count/checksum/business invariant đạt tiêu chí | Validation report |
-| T-05 | Service owner chạy business smoke test | Critical transaction đạt | Test result |
-| T-06 | IC ghi recovery và open risks | Status có evidence, owner và next action | Decision/handover log |
+| T-01 | Operator verifies correct environment, target, and backup point | Production untouched; backup checksum/metadata match | Preflight record |
+| T-02 | Data owner confirms recovery point/RPO | States timestamp/position and approves | Approval log |
+| T-03 | Operator restores per runbook | Steps and guardrails followed | Command/output log |
+| T-04 | Team verifies data integrity | Row counts/checksums/business invariants pass | Validation report |
+| T-05 | Service owner runs business smoke tests | Critical transactions pass | Test result |
+| T-06 | IC records recovery and open risks | Status includes evidence, owner, and next action | Decision/handover log |
 
-Technical drill cần xác định giới hạn dữ liệu, access và cleanup. Không sử dụng backup chứa dữ liệu nhạy cảm ngoài policy.
+Technical drills must define data boundaries, access, and cleanup. Do not use backups containing sensitive data outside policy.
 
-## 40. Mẫu tài liệu mục tiêu diễn tập
+## 40. Exercise Objective Sheet Template
 
 ~~~yaml
-# EXERCISE OBJECTIVE SHEET — mẫu minh họa, không phải cấu hình thực thi.
+# EXERCISE OBJECTIVE SHEET — illustrative example, not executable configuration.
 exercise:
   id: DRILL-INC-001
   title: Regional API incident
@@ -805,9 +805,9 @@ after_action:
   require_retest_evidence: true
 ~~~
 
-Các trường và giá trị là ví dụ. Tổ chức cần chuẩn hóa schema, cách lưu và quyền truy cập theo nền tảng đào tạo của mình.
+Fields and values are examples. Organizations should standardize schemas, storage, and access controls according to their training platform.
 
-## 41. Mẫu observer sheet
+## 41. Observer Sheet Template
 
 ~~~markdown
 # Exercise observer sheet
@@ -844,101 +844,100 @@ Các trường và giá trị là ví dụ. Tổ chức cần chuẩn hóa schem
 - Retest scenario/evidence:
 ~~~
 
-Observer ghi những gì đã xảy ra, không ghi suy đoán về động cơ hoặc tính cách.
+Observers record what happened, not speculation about motives or personality.
 
-## 42. Mẫu action register sau diễn tập
+## 42. Post-Exercise Action Register Template
 
-| ID | Finding | Outcome cần đạt | Owner | Due date | Retest | Trạng thái |
+| ID | Finding | Target Outcome | Owner | Due Date | Retest | Status |
 | --- | --- | --- | --- | --- | --- | --- |
-| ACT-01 | Backup paging không có ACK | Secondary nhận và ACK trong policy | SRE lead | Ngày X | Tabletop + paging test | Open |
-| ACT-02 | IC thiếu trường unknowns | Status đầu tiên ghi facts/unknowns | Incident lead | Ngày Y | Communication drill | Open |
-| ACT-03 | Runbook không có data gate | Bổ sung Data authority/recovery point gate | Data owner | Ngày Z | DR tabletop | Open |
+| ACT-01 | Backup paging lacked ACK | Secondary receives and ACKs per policy | SRE lead | Date X | Tabletop + paging test | Open |
+| ACT-02 | IC omitted unknowns field | First status includes facts/unknowns | Incident lead | Date Y | Communication drill | Open |
+| ACT-03 | Runbook lacked data gate | Add Data authority/recovery point gate | Data owner | Date Z | DR tabletop | Open |
 
-Không dùng tên cá nhân làm finding. Owner có thể là cá nhân chịu trách nhiệm action; mô tả vấn đề phải nói về hệ thống/quy trình.
+Do not use an individual's name as the finding. The owner may be an individual accountable for the action, while the issue description must address the system/process.
 
-## 43. Chỉ số đánh giá chương trình diễn tập
+## 43. Exercise Program Metrics
 
-| Chỉ số | Cách dùng | Giới hạn |
+| Metric | Usage | Limitation |
 | --- | --- | --- |
-| Objective coverage | Tỷ lệ năng lực critical đã được diễn tập | Coverage không chứng minh đạt |
-| Objective attainment | Tỷ lệ mục tiêu đạt theo rubric | Phụ thuộc chất lượng rubric |
-| Evidence completeness | Mức đầy đủ của evidence theo mục tiêu | Evidence nhiều không đồng nghĩa chất lượng |
-| Observer agreement | Mức nhất quán giữa người chấm | Cần calibration |
-| Time-to-action | Thời gian thực hiện hành vi | Không thưởng cho quyết định hấp tấp |
-| Critical safety gate pass | Mức tuân thủ điều kiện an toàn | Một vi phạm có thể cần xử lý riêng |
-| Action closure rate | Action hoàn tất theo deadline | Ticket closed không chứng minh hiệu quả |
-| Retest pass rate | Action cải thiện có hiệu quả khi thử lại | Scenario retest phải phù hợp |
-| Repeat finding rate | Finding tái xuất hiện | Cần xem thay đổi bối cảnh |
-| Role coverage | Vai trò/ca trực được thực hành | Có mặt không đồng nghĩa có năng lực |
-| Scenario diversity | Độ phủ failure mode và độ khó | Nhiều scenario không đồng nghĩa học sâu |
-| Runbook effectiveness | Runbook hỗ trợ hành vi đạt | Cần kiểm tra technical path thực |
+| Objective coverage | Percentage of critical capabilities exercised | Coverage does not prove attainment |
+| Objective attainment | Percentage of objectives met per rubric | Depends on rubric quality |
+| Evidence completeness | Completeness of evidence per objective | High volume of evidence does not equal quality |
+| Observer agreement | Consistency across evaluators | Requires calibration |
+| Time-to-action | Time taken to perform a behavior | Must not reward hasty decisions |
+| Critical safety gate pass | Adherence to safety conditions | Single violation may require separate action |
+| Action closure rate | Actions completed by deadline | Closed ticket does not prove effectiveness |
+| Retest pass rate | Actions confirmed effective upon retest | Retest scenario must be appropriate |
+| Repeat finding rate | Recurring findings | Requires examining context changes |
+| Role coverage | Roles/shifts practiced | Attendance does not equal capability |
+| Scenario diversity | Breadth of failure modes and difficulty | Many scenarios do not equal deep learning |
+| Runbook effectiveness | Runbook supports target behavior | Must verify actual technical paths |
 
-### 43.1. Báo cáo theo capability
+### 43.1. Reporting by Capability
 
-Báo cáo theo từng năng lực, không chỉ theo số buổi hoặc số người tham dự. Ví dụ:
+Report by capability rather than merely session count or attendance. Example:
 
-- Detection: đạt 4/5 mục tiêu; một finding về external synthetic.
-- Incident Command: đạt 3/4; thiếu deputy và handover ACK.
-- Recovery: chưa kiểm chứng technical restore; cần sandbox drill.
-- Communication: đạt rubric facts/unknowns; next update thiếu thời gian.
-- Improvement: 5 action mở, 2 action quá hạn, 1 action đã retest pass.
+- Detection: 4/5 objectives met; one finding on external synthetics.
+- Incident Command: 3/4 met; missing deputy and handover ACK.
+- Recovery: technical restore not yet verified; sandbox drill needed.
+- Communication: met facts/unknowns rubric; next update lacked timestamp.
+- Improvement: 5 actions open, 2 overdue, 1 retest passed.
 
-## 44. Những sai lầm thường gặp khi viết mục tiêu
+## 44. Common Mistakes When Writing Objectives
 
-| Sai lầm | Vì sao không tốt | Cách sửa |
+| Mistake | Why It Is Poor | Fix |
 | --- | --- | --- |
-| “Hiểu Incident Command” | Không quan sát được trong hành động | “IC phân vai và lập decision log...” |
-| Chọn scenario trước rồi viết objective | Mục tiêu bị ép theo câu chuyện | Bắt đầu từ risk/capability |
-| Quá nhiều mục tiêu | Observer không đủ evidence | Chọn 3–5 mục tiêu trọng tâm cho tabletop ngắn |
-| Chỉ đo thời gian | Khuyến khích hấp tấp | Kết hợp quality, safety và evidence |
-| Mọi mục tiêu đều là cá nhân | Bỏ qua quy trình/tool/authority | Tách cấp độ cá nhân, nhóm, tổ chức |
-| Chấm “giao tiếp tốt” | Phụ thuộc cảm nhận | Dùng rubric facts, unknowns, owner, next update |
-| Dùng tabletop để chứng minh restore | Sai loại bằng chứng | Chạy technical drill trong sandbox |
-| Không có “not observable” | Chấm sai khi thiếu cơ hội | Ghi riêng không đánh giá được |
-| Không có safety gate | Điểm tổng che vi phạm critical | Định nghĩa điều kiện bắt buộc |
-| Không retest | Không biết action có hiệu quả | Gắn owner, deadline và evidence |
+| "Understand Incident Command" | Not observable in action | "IC assigns roles and creates decision log..." |
+| Picking scenario before writing objectives | Objectives get forced to fit the story | Start from risk/capability |
+| Too many objectives | Observers lack sufficient evidence | Choose 3–5 core objectives for a short tabletop |
+| Measuring time alone | Encourages haste | Combine quality, safety, and evidence |
+| Making every objective individual | Ignores process/tools/authority | Separate individual, team, and organizational levels |
+| Scoring "good communication" | Subjective perception | Use rubric for facts, unknowns, owner, next update |
+| Using a tabletop to prove restore | Wrong type of evidence | Run technical drill in sandbox |
+| Lacking "not observable" | Mis-scores when opportunity is absent | Record separately as not assessable |
+| Lacking safety gates | Overall score hides critical violations | Define mandatory gate conditions |
+| No retest | Unknown if action worked | Attach owner, deadline, and evidence |
 
-## 45. Checklist thiết kế mục tiêu trước khi diễn tập
+## 45. Pre-Exercise Objective Design Checklist
 
-### Liên kết năng lực và risk
+### Linking Capability and Risk
 
-- [ ] Mục tiêu bắt nguồn từ risk, service requirement hoặc finding đã biết.
-- [ ] Capability được đặt tên rõ và phù hợp module incident management.
-- [ ] Xác định cấp độ cá nhân, nhóm, quy trình hay tổ chức.
-- [ ] Không cố bao phủ mọi năng lực trong một buổi tập.
+- [ ] Objective originates from a known risk, service requirement, or finding.
+- [ ] Capability is clearly named and aligns with the incident management module.
+- [ ] Level is defined as individual, team, process, or organization.
+- [ ] Does not attempt to cover every capability in one session.
 
-### Chất lượng mục tiêu
+### Objective Quality
 
-- [ ] Có bối cảnh/trigger cụ thể.
-- [ ] Có vai trò hoặc nhóm chịu trách nhiệm.
-- [ ] Dùng động từ mô tả hành vi quan sát được.
-- [ ] Có tiêu chuẩn đạt và điều kiện an toàn.
-- [ ] Có thời gian/checkpoint nếu phù hợp.
-- [ ] Có evidence source và cách ghi nhận.
-- [ ] Phân biệt mục tiêu học tập, diễn tập, kiểm chứng và cải tiến.
+- [ ] Includes a specific context/trigger.
+- [ ] Names the responsible role or team.
+- [ ] Uses verbs describing observable behavior.
+- [ ] Includes pass standards and safety conditions.
+- [ ] Includes time/checkpoints where appropriate.
+- [ ] Defines evidence sources and recording method.
+- [ ] Distinguishes learning, exercise, verification, and improvement objectives.
 
-### Scenario và đánh giá
+### Scenario and Evaluation
 
-- [ ] Mỗi inject liên kết với một hoặc nhiều objective.
-- [ ] Hình thức tabletop/simulation/technical drill phù hợp mục tiêu.
-- [ ] Độ khó và fidelity phù hợp năng lực cần kiểm chứng.
-- [ ] Observer có rubric và đã calibration.
-- [ ] Có trạng thái not observed/not assessable.
-- [ ] Có safety lead, stop condition và scope rõ.
-- [ ] Người tham gia có role brief, access và thông tin cần thiết.
+- [ ] Every inject maps to one or more objectives.
+- [ ] Format (tabletop/simulation/technical drill) fits the objective.
+- [ ] Difficulty and fidelity match the capability to verify.
+- [ ] Observers have rubrics and are calibrated.
+- [ ] Includes not-observed/not-assessable status.
+- [ ] Safety lead, stop conditions, and scope are clear.
+- [ ] Participants have role briefs, access, and needed information.
 
-### Sau diễn tập
+### Post-Exercise
 
-- [ ] Debrief dựa trên timeline/evidence.
-- [ ] Finding được phân loại đúng nguyên nhân hệ thống.
-- [ ] Action có outcome, owner, due date và risk.
-- [ ] Có retest scenario và evidence cần đạt.
-- [ ] Kết quả được báo cáo theo capability, không chỉ attendance.
-- [ ] Dữ liệu diễn tập được bảo vệ và dùng theo mục đích đã công bố.
+- [ ] Debrief is anchored in timeline/evidence.
+- [ ] Findings are classified by systemic root cause.
+- [ ] Actions include outcome, owner, due date, and risk.
+- [ ] Retest scenario and required evidence are defined.
+- [ ] Results are reported by capability, not just attendance.
+- [ ] Exercise data is protected and used only as disclosed.
 
-## Tổng kết
+## Summary
 
-Thiết kế mục tiêu diễn tập bắt đầu từ năng lực và rủi ro cần kiểm chứng, không bắt đầu từ một câu chuyện hấp dẫn. Mục tiêu phải nêu bối cảnh, chủ thể, hành động quan sát được, tiêu chuẩn, thời hạn phù hợp và bằng chứng. Chọn số lượng mục tiêu vừa đủ, phân biệt năng lực cá nhân với khả năng của nhóm và tổ chức, đồng thời chọn hình thức diễn tập đúng loại bằng chứng cần có.
+Designing exercise objectives starts from the capability and risk to verify, not from an exciting story. Objectives must state the context, actor, observable action, standard, appropriate timeframe, and evidence. Select a manageable number of objectives, distinguish individual capability from team and organizational capability, and choose the exercise format that yields the required type of evidence.
 
-Một chương trình có giá trị nối liền **risk → capability → objective → scenario/inject → evidence/rubric → finding/action → retest**. Khi kết thúc, tổ chức phải biết năng lực nào đã được chứng minh, năng lực nào chưa được quan sát, lỗ hổng nào thuộc con người/quy trình/công cụ/authority và ai chịu trách nhiệm cải thiện. Thành công của diễn tập được thể hiện qua khả năng ứng phó tốt hơn trong lần kiểm chứng tiếp theo và trong sự cố thực tế.
-
+A valuable program connects **risk → capability → objective → scenario/inject → evidence/rubric → finding/action → retest**. At completion, the organization knows which capabilities were proven, which were not observed, which gaps lie in people/process/tooling/authority, and who owns the improvements. Exercise success is demonstrated by stronger response capability in subsequent verifications and real incidents.

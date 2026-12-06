@@ -1,61 +1,61 @@
-# Đọc trang entity với thông tin sở hữu, liên kết và quan hệ
+# Reading Entity Pages with Ownership, Links, and Relations
 
-## 1. Trang entity là gì?
+## 1. What Is an Entity Page?
 
-Trong Backstage, mỗi entity của Software Catalog có một trang chi tiết riêng. Người phát triển mở trang này bằng cách chọn tên Component, API, Resource, System, Domain, Group hoặc User từ danh sách Catalog. Trang entity tập hợp metadata mô tả đối tượng, thông tin sở hữu, liên kết tới công cụ bên ngoài và các quan hệ của nó với những entity khác.
+In Backstage, each Software Catalog entity has its own details page. Developers open this page by selecting the name of a Component, API, Resource, System, Domain, Group, or User from the Catalog list. The entity page brings together descriptive metadata, ownership information, links to external tools, and its relations to other entities.
 
-Trong module **DEVOPS_BACKSTAGE**, trang entity là điểm vào quan trọng của developer portal. Người dùng có thể tìm một service, xác định nhóm chịu trách nhiệm, mở repository, đọc TechDocs, xem API mà service cung cấp và lần theo dependency tới database hoặc service khác. Những thông tin đó kết nối Software Catalog với Software Templates và các plugin DevOps thành một trải nghiệm tự phục vụ thống nhất.
+In the **DEVOPS_BACKSTAGE** module, the entity page is a key entry point of the developer portal. Users can find a service, identify the responsible team, open the repository, read TechDocs, inspect the APIs the service provides, and follow dependencies to databases or other services. That information connects the Software Catalog with Software Templates and DevOps plugins into a unified self-service experience.
 
-Một trang entity hữu ích cần trả lời nhanh các câu hỏi:
+A useful entity page should quickly answer these questions:
 
-- **Đây là gì?** Tên, mô tả, loại phần mềm, lifecycle và nhãn phân loại.
-- **Ai chịu trách nhiệm?** Owner là User hoặc Group nào, thuộc System/Domain nào?
-- **Tìm mã nguồn và tài liệu ở đâu?** Repository, dashboard, runbook, TechDocs hoặc API definition.
-- **Nó liên quan tới những gì?** API cung cấp/tiêu thụ, Component phụ thuộc, Resource được sử dụng và các thành phần thuộc cùng System.
-- **Có vấn đề về metadata không?** Entity có lỗi xử lý, relation chưa phân giải hoặc bị orphan không?
+- **What is this?** Name, description, software type, lifecycle, and classification tags.
+- **Who is responsible?** Which User or Group is the owner, and which System/Domain does it belong to?
+- **Where are the source code and documentation?** Repository, dashboard, runbook, TechDocs, or API definition.
+- **What is it related to?** Provided/consumed APIs, Component dependencies, used Resources, and members of the same System.
+- **Are there any metadata issues?** Does the entity have processing errors, unresolved relations, or is it orphaned?
 
-Trang entity không phải bản ghi vận hành realtime của service. Catalog cung cấp metadata và relation đã được ingest; trạng thái build, deployment, Kubernetes hoặc monitoring thường do plugin tương ứng lấy từ hệ thống nguồn.
+An entity page is not a real-time operational record of the service. The Catalog provides ingested metadata and relations; build, deployment, Kubernetes, or monitoring status is typically fetched by the corresponding plugin from the source system.
 
-## 2. Luồng từ danh sách Catalog tới trang entity
+## 2. Flow from the Catalog List to the Entity Page
 
-Người dùng thường bắt đầu ở trang Catalog, lọc theo kind, owner, lifecycle, type, namespace hoặc tag. Khi chọn một entity, Backstage điều hướng tới route chi tiết dựa trên entity reference. Trang hiển thị nội dung phù hợp với kind của entity.
+Users usually start on the Catalog page, filtering by kind, owner, lifecycle, type, namespace, or tag. When selecting an entity, Backstage navigates to the detail route based on the entity reference. The page renders content appropriate to the entity's kind.
 
 ```mermaid
 flowchart TD
     A[Catalog index] --> B[Search / filter entities]
-    B --> C[Chọn entity]
+    B --> C[Select entity]
     C --> D[Entity reference: kind / namespace / name]
     D --> E[Entity page]
     E --> F[Header + About]
     E --> G[Links]
     E --> H[Relations]
     E --> I[Plugin cards / tabs]
-    H --> J[Chọn entity liên quan]
+    H --> J[Select related entity]
     J --> E
     I --> K[TechDocs / CI-CD / Kubernetes / API docs]
 ```
 
-Trang chi tiết được tạo từ dữ liệu entity trong Catalog và phần giao diện do frontend app/plugin lắp ráp. Một Component có thể có các card về owner, links, dependency và API; một System có thể có danh sách Component, API và Resource; một API có thể có trang định nghĩa hợp đồng cùng danh sách Component cung cấp hoặc tiêu thụ API đó.
+The detail page is built from entity data in the Catalog and UI components assembled by the frontend app/plugins. A Component may have cards for owner, links, dependencies, and APIs; a System may list Components, APIs, and Resources; an API may have a contract definition page alongside a list of Components providing or consuming that API.
 
-Do nội dung phụ thuộc kind và cấu hình app, hai entity khác loại không nhất thiết có cùng tập tab/card. Đây là chủ đích: giao diện nên trình bày dữ liệu phù hợp với mô hình của từng entity.
+Because content depends on the kind and app configuration, two entities of different kinds do not necessarily have the same set of tabs/cards. This is intentional: the UI should present data suited to each entity's model.
 
-## 3. Đọc phần About: tên, mô tả, type, lifecycle và owner
+## 3. Reading the About Section: Name, Description, Type, Lifecycle, and Owner
 
-Card **About** trình bày các trường mô tả cơ bản để người dùng nhận biết entity. Với Component, các trường thường quan trọng gồm:
+The **About** card presents basic descriptive fields so users can identify the entity. For a Component, key fields typically include:
 
-| Trường | Ví dụ | Ý nghĩa trên trang |
+| Field | Example | Meaning on Page |
 | --- | --- | --- |
-| `kind` | `Component` | Loại entity đang xem |
-| `metadata.name` | `payments-api` | Tên định danh ổn định |
-| `metadata.title` | `Payments API` | Tên hiển thị thân thiện nếu được khai báo |
-| `metadata.description` | `API xử lý thanh toán` | Mô tả chức năng |
-| `metadata.namespace` | `default` | Namespace của entity |
-| `spec.type` | `service` | Phân loại phần mềm |
-| `spec.lifecycle` | `production` | Giai đoạn vòng đời |
-| `spec.owner` | `group:default/payments-team` | Entity chịu trách nhiệm sở hữu |
-| `metadata.tags` | `payments`, `critical` | Nhãn tìm kiếm/phân loại |
+| `kind` | `Component` | Type of entity being viewed |
+| `metadata.name` | `payments-api` | Stable identifier name |
+| `metadata.title` | `Payments API` | Friendly display name if declared |
+| `metadata.description` | `Payment processing API` | Functional description |
+| `metadata.namespace` | `default` | Entity namespace |
+| `spec.type` | `service` | Software classification |
+| `spec.lifecycle` | `production` | Lifecycle stage |
+| `spec.owner` | `group:default/payments-team` | Owning entity responsible for it |
+| `metadata.tags` | `payments`, `critical` | Search/classification tags |
 
-Ví dụ descriptor:
+Example descriptor:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -63,7 +63,7 @@ kind: Component
 metadata:
   name: payments-api
   title: Payments API
-  description: API xử lý thanh toán cho Commerce Platform
+  description: Payment processing API for the Commerce Platform
   tags:
     - payments
     - critical
@@ -74,17 +74,17 @@ spec:
   system: system:default/commerce-platform
 ```
 
-Khi Catalog ingest entity, `EntityAboutCard` có thể hiển thị thông tin mô tả, owner, type, lifecycle và tags theo cách trình bày của phiên bản giao diện đang dùng. Owner thường được trình bày dưới dạng liên kết tới User/Group entity để người dùng mở tiếp trang của nhóm chịu trách nhiệm.
+When the Catalog ingests the entity, `EntityAboutCard` displays the description, owner, type, lifecycle, and tags according to the layout of the UI version in use. The owner is typically rendered as a link to the User/Group entity so users can navigate directly to the responsible team's page.
 
-`spec.owner` nên chứa entity reference, không phải display name như `Payments Team`. Tên hiển thị và định danh máy có vai trò khác nhau. Nếu Group chưa được Catalog ingest hoặc reference sai kind/namespace/name, trang có thể không tạo được liên kết owner như mong đợi.
+`spec.owner` should contain an entity reference, not a display name like `Payments Team`. Display names and machine identifiers serve different purposes. If the Group has not been ingested by the Catalog yet or the reference has an incorrect kind/namespace/name, the page may fail to render the owner link as expected.
 
-### Owner là điểm liên hệ, không phải bằng chứng cấp quyền
+### Owner Is a Point of Contact, Not Proof of Authorization
 
-Backstage định nghĩa `ownedBy`/`ownerOf` để biểu diễn entity nào thuộc trách nhiệm của User hoặc Group. Quan hệ này giúp người xem biết ai là điểm liên hệ khi cần hỏi về service hoặc báo sự cố. Không nên tự suy ra rằng chỉ owner mới được phép truy cập mọi dữ liệu hoặc thao tác với entity; authorization phải được thực thi riêng bởi Permission Framework và backend plugin.
+Backstage defines `ownedBy`/`ownerOf` to represent which User or Group is responsible for an entity. This relation helps viewers know whom to contact with questions about a service or to report incidents. Do not assume that only the owner is permitted to access all data or perform actions on the entity; authorization must be enforced separately by the Permission Framework and backend plugins.
 
-## 4. Hiển thị các liên kết trong EntityLinksCard
+## 4. Displaying Links in EntityLinksCard
 
-Entity có thể cung cấp các URL hữu ích qua `metadata.links`. Ví dụ:
+An entity can provide helpful URLs via `metadata.links`. Example:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -107,19 +107,19 @@ spec:
   owner: group:default/payments-team
 ```
 
-Card **Links** (thường dùng `EntityLinksCard`) trình bày các liên kết này để người dùng mở đúng công cụ. Một liên kết tốt có title rõ ràng và trỏ tới URL ổn định, đúng với entity đang xem.
+The **Links** card (typically using `EntityLinksCard`) presents these links so users can open the right tools. A good link has a clear title and points to a stable URL specific to the entity being viewed.
 
-Một số quy tắc:
+Some guidelines:
 
-- Dùng title mô tả đích đến, ví dụ `Source repository`, `Runbook`, `Service dashboard`, `API documentation`.
-- Chỉ thêm link mà người dùng có thể truy cập và nhóm chịu trách nhiệm duy trì.
-- Không đặt token, password hoặc URL chứa credential trong `metadata.links`.
-- Không đưa mọi URL tích hợp vào một danh sách dài; chọn các đích quan trọng với vòng đời service.
-- Kiểm tra URL sau khi repository hoặc dashboard được di chuyển.
+- Use titles that describe the destination, such as `Source repository`, `Runbook`, `Service dashboard`, `API documentation`.
+- Only add links that users can access and the responsible team maintains.
+- Do not put tokens, passwords, or URLs containing credentials in `metadata.links`.
+- Do not dump every integration URL into a long list; choose destinations important to the service lifecycle.
+- Verify URLs after a repository or dashboard is moved.
 
-### `metadata.links` khác annotation như thế nào?
+### How Does `metadata.links` Differ from Annotations?
 
-`metadata.links` là các liên kết hướng người dùng, có thể hiển thị trực tiếp trên trang entity. Annotation thường cung cấp metadata có cấu trúc cho plugin hoặc integration, ví dụ:
+`metadata.links` are user-facing links that can be displayed directly on the entity page. Annotations typically provide structured metadata for plugins or integrations, for example:
 
 ```yaml
 metadata:
@@ -128,42 +128,42 @@ metadata:
     backstage.io/techdocs-ref: dir:.
 ```
 
-Annotation `github.com/project-slug` có thể được plugin GitHub sử dụng để xác định repository. `backstage.io/techdocs-ref` chỉ vị trí nguồn tài liệu TechDocs theo cấu hình. Các annotation này không mặc nhiên xuất hiện như link trong `EntityLinksCard`. Nếu muốn người dùng nhìn thấy một liên kết rõ ràng, khai báo `metadata.links` hoặc dùng card/tab của plugin tương ứng.
+The `github.com/project-slug` annotation can be used by the GitHub plugin to identify the repository. `backstage.io/techdocs-ref` specifies the TechDocs documentation source location per configuration. These annotations do not automatically appear as links in `EntityLinksCard`. If you want users to see an explicit link, declare `metadata.links` or use the corresponding plugin's card/tab.
 
-## 5. Đọc phần Relations
+## 5. Reading the Relations Section
 
-Phần **Relations** cho thấy entity hiện tại liên kết với entity nào và theo chiều quan hệ nào. Mỗi relation có:
+The **Relations** section shows which entities the current entity connects to and in which direction. Each relation has:
 
-- Entity nguồn: entity đang chứa relation.
-- `type`: loại quan hệ, ví dụ `ownedBy`, `dependsOn`, `providesApi`.
-- `targetRef`: entity đích được tham chiếu.
+- Source entity: the entity containing the relation.
+- `type`: relation type, such as `ownedBy`, `dependsOn`, `providesApi`.
+- `targetRef`: the referenced target entity.
 
-Các quan hệ phổ biến:
+Common relations:
 
-| Relation | Quan hệ ngược | Ý nghĩa |
+| Relation | Inverse Relation | Meaning |
 | --- | --- | --- |
-| `ownedBy` | `ownerOf` | Entity thuộc trách nhiệm của User/Group |
-| `partOf` | `hasPart` | Component/API/Resource thuộc System hoặc Component lớn hơn |
-| `dependsOn` | `dependencyOf` | Entity cần một entity khác để hoạt động |
-| `providesApi` | `apiProvidedBy` | Component/System cung cấp API |
-| `consumesApi` | `apiConsumedBy` | Component/System sử dụng API |
-| `memberOf` | `hasMember` | User/Group là thành viên của Group |
-| `parentOf` | `childOf` | Quan hệ phân cấp giữa các Group |
+| `ownedBy` | `ownerOf` | Entity is the responsibility of a User/Group |
+| `partOf` | `hasPart` | Component/API/Resource belongs to a System or larger Component |
+| `dependsOn` | `dependencyOf` | Entity needs another entity to operate |
+| `providesApi` | `apiProvidedBy` | Component/System provides an API |
+| `consumesApi` | `apiConsumedBy` | Component/System uses an API |
+| `memberOf` | `hasMember` | User/Group is a member of a Group |
+| `parentOf` | `childOf` | Hierarchical relation between Groups |
 
-Relation là quan hệ có hướng. Ví dụ, nếu `payments-api` có `dependsOn` tới `payments-db`, thì khi xem `payments-api` người dùng thấy nó phụ thuộc database; khi xem `payments-db`, relation ngược có thể thể hiện service nào phụ thuộc vào database đó.
+Relations are directional. For example, if `payments-api` has `dependsOn` pointing to `payments-db`, then viewing `payments-api` shows that it depends on the database; viewing `payments-db` shows the inverse relation indicating which services depend on that database.
 
-Catalog thường tạo relation từ các trường trong descriptor như `spec.owner`, `spec.system`, `spec.dependsOn`, `spec.providesApis` và `spec.consumesApis`. Entity đích phải tồn tại và được Catalog nhận diện thì liên kết mới có thể được phân giải đầy đủ.
+The Catalog typically generates relations from descriptor fields such as `spec.owner`, `spec.system`, `spec.dependsOn`, `spec.providesApis`, and `spec.consumesApis`. The target entity must exist and be recognized by the Catalog for the link to resolve completely.
 
-## 6. Ví dụ một Component và các entity liên quan
+## 6. Example of a Component and Related Entities
 
-Giả sử `payments-api` thuộc nhóm Payments Team, nằm trong Commerce Platform, cung cấp API `payments-http` và phụ thuộc Resource `payments-db`:
+Suppose `payments-api` belongs to Payments Team, resides in Commerce Platform, provides the `payments-http` API, and depends on the `payments-db` Resource:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: API xử lý thanh toán
+  description: Payment processing API
 spec:
   type: service
   lifecycle: production
@@ -175,7 +175,7 @@ spec:
     - resource:default/payments-db
 ```
 
-Các entity đích có descriptor riêng. Ví dụ Group:
+The target entities have their own descriptors. For example, Group:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -230,7 +230,7 @@ spec:
     paths: {}
 ```
 
-Phần `paths` rỗng chỉ là placeholder để minh họa cấu trúc; descriptor API thực tế phải có definition hợp lệ. Sau khi các entity được ingest, trang Component có thể hiển thị owner, System, API được cung cấp và Resource phụ thuộc.
+The empty `paths` section is only a placeholder to illustrate the structure; a real API descriptor must have a valid definition. After the entities are ingested, the Component page can display the owner, System, provided API, and dependent Resource.
 
 ```mermaid
 flowchart TD
@@ -240,30 +240,30 @@ flowchart TD
     COMP -->|dependsOn| DB[Resource: payments-db]
 ```
 
-Sơ đồ mô tả các relation logic; khi xem entity cụ thể, trang có thể hiển thị relation theo chiều của entity đó. Không phải mọi relation đều được gom vào một card mặc định; cần lắp các card tương ứng hoặc dùng card quan hệ tổng quát theo frontend system đang dùng.
+The diagram illustrates logical relations; when viewing a specific entity, the page can show relations from that entity's perspective. Not all relations are grouped into a single default card; you need to assemble the corresponding cards or use a general relations card depending on the frontend system in use.
 
-## 7. Những card thường có trên trang Component
+## 7. Common Cards on a Component Page
 
-Với frontend classic, `EntityPage` thường được cấu hình để ghép các card trong tab Overview. Một tập card thường hữu ích:
+In the classic frontend, `EntityPage` is typically configured to assemble cards in the Overview tab. A generally useful set of cards:
 
-| Card | Nội dung |
+| Card | Content |
 | --- | --- |
-| `EntityAboutCard` | Mô tả, owner, type, lifecycle và tags |
-| `EntityLinksCard` | Liên kết repository, runbook, dashboard và tài liệu |
-| `EntityDependsOnComponentsCard` | Component mà service phụ thuộc |
-| `EntityDependsOnResourcesCard` | Resource như database, bucket, queue |
-| `EntityHasSubcomponentsCard` | Component con nếu có cấu trúc phân cấp |
-| Card từ API Docs plugin | API definition, Component cung cấp hoặc tiêu thụ API |
-| Card TechDocs | Trạng thái/điều hướng tới tài liệu kỹ thuật |
-| Card từ CI/CD hoặc Kubernetes plugin | Build, deployment, cluster và workload theo tích hợp đã cấu hình |
+| `EntityAboutCard` | Description, owner, type, lifecycle, and tags |
+| `EntityLinksCard` | Links to repository, runbook, dashboard, and documentation |
+| `EntityDependsOnComponentsCard` | Components the service depends on |
+| `EntityDependsOnResourcesCard` | Resources such as databases, buckets, queues |
+| `EntityHasSubcomponentsCard` | Subcomponents if there is a hierarchical structure |
+| Cards from API Docs plugin | API definition, Components providing or consuming APIs |
+| TechDocs card | Status/navigation to technical documentation |
+| Cards from CI/CD or Kubernetes plugins | Builds, deployments, clusters, and workloads per configured integrations |
 
-Không cần thêm tất cả card cho mọi kind. Ví dụ, một Group page nên tập trung vào profile, thành viên và Component được sở hữu; một API page nên tập trung vào định nghĩa API và các Component cung cấp/tiêu thụ API.
+You do not need to add every card to every kind. For example, a Group page should focus on profile, members, and owned Components; an API page should focus on the API definition and Components providing/consuming the API.
 
-## 8. Ghép EntityPage trong frontend classic
+## 8. Composing EntityPage in the Classic Frontend
 
-Với ứng dụng dùng **old/classic frontend system**, trang entity thường được cấu hình trong `packages/app/src/components/catalog/EntityPage.tsx` hoặc đường dẫn tương đương. `EntityLayout` tạo các tab; `EntitySwitch` chọn layout theo kind.
+For apps using the **old/classic frontend system**, the entity page is usually configured in `packages/app/src/components/catalog/EntityPage.tsx` or an equivalent path. `EntityLayout` creates tabs; `EntitySwitch` selects the layout by kind.
 
-Ví dụ Component page tối giản:
+Minimal Component page example:
 
 ```tsx
 import {
@@ -305,24 +305,24 @@ export const entityPage = (
 );
 ```
 
-Đây là ví dụ cấu trúc classic để minh họa cách lắp card; `defaultEntityPage` đại diện layout fallback đã được khai báo trong app. Một số phiên bản Backstage có thay đổi package exports và UI primitives. Đặc biệt, các phiên bản mới đã chuyển nhiều catalog cards từ MUI sang Backstage UI và loại bỏ một số props legacy như `variant`. Hãy dùng API của phiên bản được pin trong repository.
+This is a classic structure example illustrating how to assemble cards; `defaultEntityPage` represents the fallback layout declared in the app. Some Backstage versions change package exports and UI primitives. In particular, newer versions have migrated many catalog cards from MUI to Backstage UI and removed some legacy props like `variant`. Use the API of the version pinned in your repository.
 
-Có thể thêm các route như `/docs`, `/api` hoặc `/operations` vào `EntityLayout` để tách nội dung dài thành các tab. Chỉ thêm tab khi nó có một nhóm nội dung đủ rõ; tránh tạo tab rỗng hoặc trùng thông tin với Overview.
+You can add routes such as `/docs`, `/api`, or `/operations` to `EntityLayout` to split long content into tabs. Only add a tab when it has a clear group of content; avoid creating empty tabs or duplicating Overview information.
 
-## 9. Phân biệt frontend classic và new frontend system
+## 9. Distinguishing the Classic Frontend and the New Frontend System
 
-Backstage hiện có hai cách lắp giao diện entity page:
+Backstage currently has two ways to compose the entity page UI:
 
-| Hệ thống | Cách tích hợp entity page | Khi phù hợp |
+| System | How Entity Page Integrates | When Appropriate |
 | --- | --- | --- |
-| Classic/old frontend system | App ghép `EntitySwitch`, `EntityLayout` và `EntityLayout.Route` trực tiếp | Repository cũ hoặc đang dùng app composition classic |
-| New frontend system | Plugin cung cấp `EntityCardBlueprint` và `EntityContentBlueprint` | App mới hoặc plugin đã chuyển sang extension blueprints |
+| Classic/old frontend system | App composes `EntitySwitch`, `EntityLayout`, and `EntityLayout.Route` directly | Legacy repositories or apps using classic composition |
+| New frontend system | Plugins provide `EntityCardBlueprint` and `EntityContentBlueprint` | New apps or plugins migrated to extension blueprints |
 
-Tài liệu `Integrate into the Software Catalog` hiện được đánh dấu **Legacy Documentation**. Nó vẫn hữu ích để hiểu cách `EntityLayout` hoạt động, nhưng plugin mới cho frontend system nên dùng blueprint tương ứng. Không chuyển một đoạn code classic sang new frontend system mà không điều chỉnh API.
+The `Integrate into the Software Catalog` documentation is currently marked **Legacy Documentation**. It remains useful for understanding how `EntityLayout` works, but new plugins for the frontend system should use the corresponding blueprints. Do not port a classic code snippet directly to the new frontend system without adapting the API.
 
-### Thêm tab bằng EntityContentBlueprint
+### Adding a Tab with EntityContentBlueprint
 
-Với new frontend system, plugin có thể cung cấp nội dung cho trang entity bằng `EntityContentBlueprint`:
+With the new frontend system, a plugin can contribute content to the entity page using `EntityContentBlueprint`:
 
 ```tsx
 import { createFrontendPlugin } from '@backstage/frontend-plugin-api';
@@ -345,13 +345,13 @@ export default createFrontendPlugin({
 });
 ```
 
-Khi cài plugin, extension có thể đóng góp một tab Deployment vào entity page mà không cần chỉnh sửa trực tiếp file `EntityPage.tsx` của app. `EntityCardBlueprint` được dùng cho card hiển thị trong trang entity; `EntityContentBlueprint` dùng cho nội dung dạng tab.
+When the plugin is installed, the extension can contribute a Deployment tab to the entity page without directly editing the app's `EntityPage.tsx` file. `EntityCardBlueprint` is used for cards displayed on the entity page; `EntityContentBlueprint` is used for tab-based content.
 
-Các API nằm trong entrypoint `/alpha` có thể thay đổi giữa các phiên bản. Pin phiên bản Backstage và kiểm tra release notes trước khi nâng cấp. Tham khảo [Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/).
+APIs under the `/alpha` entrypoint may change between versions. Pin your Backstage version and check release notes before upgrading. See [Common Extension Blueprints](https://backstage.io/docs/frontend-system/building-plugins/common-extension-blueprints/).
 
-## 10. Đọc entity trong custom card hoặc tab bằng useEntity
+## 10. Reading the Entity in a Custom Card or Tab with useEntity
 
-Plugin cần biết entity hiện đang được hiển thị có thể dùng hook `useEntity` từ `@backstage/plugin-catalog-react`. Hook đọc entity từ context mà trang Catalog cung cấp:
+A plugin that needs to know which entity is currently displayed can use the `useEntity` hook from `@backstage/plugin-catalog-react`. The hook reads the entity from the context provided by the Catalog page:
 
 ```tsx
 import { EntityRefLink, useEntity } from '@backstage/plugin-catalog-react';
@@ -361,7 +361,7 @@ export const OwnershipSummary = () => {
   const owner = entity.spec?.owner;
 
   if (typeof owner !== 'string') {
-    return <p>Entity chưa khai báo owner.</p>;
+    return <p>Entity has not declared an owner.</p>;
   }
 
   return (
@@ -372,9 +372,9 @@ export const OwnershipSummary = () => {
 };
 ```
 
-Component trên phải được render bên trong entity page, nơi `useEntity` context tồn tại. Nếu dùng hook ở route độc lập ngoài Catalog, cần truyền entity context phù hợp hoặc dùng Catalog API để tải entity theo reference.
+The component above must be rendered inside an entity page where the `useEntity` context exists. If using the hook in a standalone route outside the Catalog, provide an appropriate entity context or use the Catalog API to load the entity by reference.
 
-Có thể đọc metadata links và relations từ entity:
+You can read metadata links and relations from the entity:
 
 ```tsx
 import { useEntity } from '@backstage/plugin-catalog-react';
@@ -388,9 +388,9 @@ export const EntitySummary = () => {
   return (
     <section>
       <h2>{entity.metadata.title ?? entity.metadata.name}</h2>
-      <p>{entity.metadata.description ?? 'Chưa có mô tả'}</p>
+      <p>{entity.metadata.description ?? 'No description available'}</p>
 
-      <h3>Liên kết</h3>
+      <h3>Links</h3>
       <ul>
         {links.map(link => (
           <li key={`${link.title}-${link.url}`}>
@@ -401,7 +401,7 @@ export const EntitySummary = () => {
         ))}
       </ul>
 
-      <h3>Quan hệ</h3>
+      <h3>Relations</h3>
       <ul>
         {relations.map((relation, index) => (
           <li key={`${relation.type}-${relation.targetRef}-${index}`}>
@@ -414,132 +414,132 @@ export const EntitySummary = () => {
 };
 ```
 
-Đây là ví dụ minh họa cách đọc dữ liệu, không thay thế các card chuẩn về accessibility, localization, entity links và trạng thái loading/error. Khi render link do metadata cung cấp, tổ chức cần có quy ước nguồn được phép và xử lý URL an toàn. Với dữ liệu quan hệ, nên dùng `EntityRefLink` hoặc component Catalog tương ứng để người dùng điều hướng tới entity đích.
+This is an illustrative example of reading data, not a replacement for standard cards regarding accessibility, localization, entity links, and loading/error states. When rendering metadata-provided links, the organization should have conventions for allowed sources and safe URL handling. For relation data, prefer `EntityRefLink` or the corresponding Catalog component so users can navigate to the target entity.
 
-## 11. Điều hướng theo quan hệ và Catalog Graph
+## 11. Navigating by Relations and Catalog Graph
 
-Trang entity giúp người dùng đi sâu vào system model bằng cách chọn một relation. Ví dụ:
+The entity page helps users drill into the system model by selecting a relation. For example:
 
-- Từ Component, mở Group owner để tìm nhóm chịu trách nhiệm.
-- Từ Component, mở System để xem các phần mềm cùng hệ thống.
-- Từ service, mở Resource để hiểu dependency tới database hoặc queue.
-- Từ API, mở Component cung cấp API hoặc các Component tiêu thụ API.
-- Từ Group, mở các User thành viên hoặc Component do nhóm sở hữu.
+- From a Component, open the Group owner to find the responsible team.
+- From a Component, open the System to see other software in the same system.
+- From a service, open a Resource to understand dependencies on databases or queues.
+- From an API, open the providing Component or consuming Components.
+- From a Group, open member Users or Components owned by the group.
 
-Khi đồ thị quan hệ lớn, danh sách card có thể chưa đủ trực quan. **Catalog Graph** cung cấp cách xem các entity và relation trên đồ thị, cho phép lọc kind, relation và độ sâu. Plugin `@backstage/plugin-catalog-graph` có thể được tích hợp vào trang entity theo cơ chế của frontend system đang dùng.
+When the relation graph is large, card lists may not be intuitive enough. **Catalog Graph** provides a way to view entities and relations on a graph, allowing filtering by kind, relation, and depth. The `@backstage/plugin-catalog-graph` plugin can be integrated into the entity page according to the frontend system in use.
 
-Với new frontend system, plugin có thể cung cấp extension/card đồ thị và bật qua app configuration. Một số extension graph hiện được đánh dấu alpha; hãy kiểm tra README và version trước khi sử dụng production. Không giả định mọi quan hệ custom đều tự xuất hiện trong graph nếu Catalog chưa tạo relation tương ứng.
+In the new frontend system, the plugin can provide a graph extension/card enabled via app configuration. Some graph extensions are currently marked alpha; check the README and version before production use. Do not assume custom relations appear automatically in the graph if the Catalog has not generated the corresponding relations yet.
 
-## 12. Hiểu dữ liệu thiếu, relation chưa phân giải và orphan
+## 12. Understanding Missing Data, Unresolved Relations, and Orphans
 
-Khi trang entity thiếu owner hoặc relation, nguyên nhân thường nằm ở metadata hoặc ingestion chứ không chỉ ở giao diện.
+When an entity page is missing an owner or relation, the cause usually lies in metadata or ingestion rather than just the UI.
 
-| Hiện tượng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Check |
 | --- | --- | --- |
-| About không hiển thị owner | `spec.owner` thiếu hoặc sai cấu trúc | Mở descriptor nguồn và kiểm tra field |
-| Owner không mở được Group/User | Entity owner chưa ingest hoặc reference sai | Tìm entity đích trong Catalog, kiểm tra kind/namespace/name |
-| Links card trống | Không có `metadata.links` hoặc link sai cấu trúc | Kiểm tra YAML và URL |
-| Relation dependency không xuất hiện | `spec.dependsOn` thiếu, sai reference hoặc entity đích chưa được ingest | Kiểm tra cả hai descriptor và relation sau ingestion |
-| Component không thuộc System | `spec.system` thiếu hoặc System entity chưa có | Kiểm tra descriptor System và reference |
-| Trang entity có processing warning | Descriptor/processor gặp lỗi | Mở processing errors và xem nguồn gây lỗi |
-| Entity được đánh dấu orphan | Location nguồn không còn quản lý entity | Kiểm tra catalog location/provider và repository nguồn |
+| About does not show owner | `spec.owner` is missing or malformed | Open the source descriptor and check the field |
+| Owner cannot open Group/User | Owner entity not ingested yet or wrong reference | Search for the target entity in Catalog, check kind/namespace/name |
+| Links card is empty | No `metadata.links` or malformed link | Check YAML and URL |
+| Dependency relation does not appear | `spec.dependsOn` missing, wrong reference, or target entity not ingested | Check both descriptors and relations after ingestion |
+| Component does not belong to System | `spec.system` missing or System entity does not exist | Check System descriptor and reference |
+| Entity page has processing warning | Descriptor/processor encountered an error | Open processing errors and check the failing source |
+| Entity is marked orphan | Source location no longer manages the entity | Check catalog location/provider and source repository |
 
-**Orphan không đồng nghĩa với thiếu owner.** Catalog có thể đánh dấu entity orphan bằng annotation `backstage.io/orphan` khi entity không còn được quản lý bởi một location gốc phù hợp. Orphan nói về nguồn quản lý/registration của entity; thiếu owner là vấn đề metadata ownership. Một entity có owner hợp lệ vẫn có thể orphan nếu location gốc bị xóa. Ngược lại, entity có thể được ingest bình thường nhưng chưa khai báo owner.
+**Orphan does not mean missing owner.** The Catalog can mark an entity as orphan with the `backstage.io/orphan` annotation when the entity is no longer managed by a valid origin location. Orphan pertains to the entity's management/registration source; missing owner is an ownership metadata issue. An entity with a valid owner can still become orphaned if its origin location is deleted. Conversely, an entity can be ingested normally without having declared an owner.
 
-Nếu dữ liệu sai, sửa tại source of truth như `catalog-info.yaml`, identity directory hoặc provider nguồn, rồi chờ/trigger ingestion theo quy trình. Không chỉnh sửa trực tiếp bản ghi đã được Catalog xử lý để chữa gốc; thay đổi đó có thể bị ghi đè ở lần đồng bộ sau.
+If data is wrong, fix it at the source of truth such as `catalog-info.yaml`, identity directory, or source provider, then wait for or trigger ingestion per your workflow. Do not directly edit records already processed by the Catalog as a root fix; such changes may be overwritten on the next sync.
 
-## 13. Ownership, relation và bảo mật
+## 13. Ownership, Relations, and Security
 
-Thông tin owner và relation giúp người dùng hiểu mô hình phần mềm, nhưng không thay thế permission system.
+Owner and relation information helps users understand the software model, but does not replace the permission system.
 
-- `spec.owner` cho biết nhóm/cá nhân chịu trách nhiệm; nó không tự cấp quyền sửa entity hoặc truy cập repository.
-- Relation `ownedBy` là dữ liệu mô hình Catalog, không phải policy runtime để cấp quyền trong hệ thống ngoài.
-- Một link tới Grafana, GitHub hoặc cloud console không bảo đảm người dùng có quyền ở hệ thống đích; hệ thống đích vẫn phải xác thực và ủy quyền.
-- Không đưa token, password, secret hoặc thông tin nội bộ nhạy cảm vào description, tags, links hoặc annotations hiển thị trên trang.
-- Các plugin hiển thị CI/CD, Kubernetes hoặc cloud data cần enforce permission ở backend và chỉ trả dữ liệu người dùng được phép xem.
+- `spec.owner` indicates the responsible team/individual; it does not automatically grant permission to edit the entity or access the repository.
+- The `ownedBy` relation is Catalog model data, not a runtime policy granting permissions in external systems.
+- A link to Grafana, GitHub, or a cloud console does not guarantee the user has permissions in the target system; the target system must still authenticate and authorize.
+- Do not put tokens, passwords, secrets, or sensitive internal information in descriptions, tags, links, or annotations displayed on the page.
+- Plugins displaying CI/CD, Kubernetes, or cloud data must enforce permissions on the backend and only return data the user is permitted to view.
 
-Trang entity có thể được nhìn thấy bởi nhiều người dùng trong tổ chức. Hãy coi metadata hiển thị như thông tin có thể được truy cập bởi nhóm có quyền đọc Catalog. Nếu một field cần giới hạn quyền, thiết kế nó trong backend/service có authorization phù hợp thay vì đưa vào entity metadata công khai.
+An entity page may be visible to many users across the organization. Treat displayed metadata as information accessible to groups with Catalog read permissions. If a field requires restricted access, design it in a backend/service with proper authorization instead of placing it in public entity metadata.
 
-## 14. Tổ chức trang entity theo từng loại
+## 14. Organizing Entity Pages by Kind
 
-Không nên dùng một layout chung với cùng card cho mọi kind. Gợi ý bố cục:
+You should not use one generic layout with identical cards for every kind. Suggested layouts:
 
-| Kind | Thông tin chính | Card/tab nên cân nhắc |
+| Kind | Main Information | Cards/Tabs to Consider |
 | --- | --- | --- |
-| Component | Mô tả, owner, lifecycle, type, links, dependency | About, Links, Dependencies, API, TechDocs, CI/CD |
-| API | Loại API, owner, lifecycle, định nghĩa hợp đồng | About, API Definition, Providing Components, Consuming Components |
-| Resource | Loại tài nguyên, owner, System, Component sử dụng | About, Links, Dependency/Dependent Components |
-| System | Owner, Domain, các Component/API/Resource thành phần | About, Has Components, Has APIs, Has Resources, Graph |
-| Domain | Phạm vi nghiệp vụ, owner, các System | About, Has Systems, Subdomains |
-| Group | Profile, thành viên, Component do nhóm sở hữu | Group Profile, Members, Ownership |
-| User | Profile và Group membership | User Profile, Membership, Owned entities |
+| Component | Description, owner, lifecycle, type, links, dependencies | About, Links, Dependencies, API, TechDocs, CI/CD |
+| API | API type, owner, lifecycle, contract definition | About, API Definition, Providing Components, Consuming Components |
+| Resource | Resource type, owner, System, using Components | About, Links, Dependency/Dependent Components |
+| System | Owner, Domain, member Components/APIs/Resources | About, Has Components, Has APIs, Has Resources, Graph |
+| Domain | Business scope, owner, Systems | About, Has Systems, Subdomains |
+| Group | Profile, members, Components owned by the group | Group Profile, Members, Ownership |
+| User | Profile and Group membership | User Profile, Membership, Owned entities |
 
-Ví dụ, một Component page có thể có Overview, Docs và Operations. Một API page có thể có Overview và Definition. Một Group page nên ưu tiên thành viên và ownership. Cách chia tab nên dựa trên câu hỏi người dùng cần giải quyết, không dựa trên số lượng plugin đang cài.
+For example, a Component page might have Overview, Docs, and Operations. An API page might have Overview and Definition. A Group page should prioritize members and ownership. Tab organization should be based on the questions users need to answer, not on the number of installed plugins.
 
-## 15. Kiểm thử trang entity
+## 15. Testing Entity Pages
 
-Trang entity cần được kiểm tra cả nội dung bình thường và dữ liệu thiếu:
+Entity pages should be tested for both normal content and missing data:
 
-1. **Metadata đầy đủ:** title, description, owner, type, lifecycle, tags hiển thị đúng.
-2. **Owner link:** chọn owner mở đúng User/Group entity.
-3. **Metadata links:** title và URL đúng, mở đúng đích và không lộ credential.
-4. **Relations:** các relation đúng chiều, targetRef phân giải tới entity đích.
-5. **Kind-specific layout:** Component, API, System, Resource, Group và User hiển thị đúng card/tab.
-6. **Optional fields:** thiếu description, owner, tags hoặc links không làm trang crash.
-7. **Processing error/orphan:** người dùng thấy cảnh báo phù hợp và có thể xác định nguồn cần sửa.
-8. **Permission:** API backend từ chối request không có quyền, kể cả khi gọi trực tiếp không qua UI.
-9. **Responsive/accessibility:** card và tab dùng được trên kích thước màn hình khác nhau, hỗ trợ keyboard và screen reader.
+1. **Complete metadata:** title, description, owner, type, lifecycle, and tags render accurately.
+2. **Owner link:** selecting the owner opens the right User/Group entity.
+3. **Metadata links:** titles and URLs are accurate, open the right destinations, and do not leak credentials.
+4. **Relations:** relations point in the right direction, and `targetRef` resolves to the target entity.
+5. **Kind-specific layout:** Component, API, System, Resource, Group, and User display appropriate cards/tabs.
+6. **Optional fields:** missing description, owner, tags, or links do not crash the page.
+7. **Processing error/orphan:** users see appropriate warnings and can identify the source to fix.
+8. **Permissions:** backend APIs reject unauthorized requests, even when called directly outside the UI.
+9. **Responsive/accessibility:** cards and tabs work across screen sizes and support keyboard navigation and screen readers.
 
-Với custom entity card hoặc tab, dùng test utilities của Catalog React/frontend system để cung cấp entity context giả lập. Test nên bao phủ ít nhất một entity đầy đủ, một entity thiếu metadata tùy chọn và một entity có relation chưa phân giải. Với plugin gọi API bên ngoài, mock API và kiểm tra loading/error state thay vì phụ thuộc dịch vụ thật trong unit test.
+For custom entity cards or tabs, use the Catalog React/frontend system test utilities to provide a mocked entity context. Tests should cover at least one complete entity, one entity missing optional metadata, and one entity with an unresolved relation. For plugins calling external APIs, mock the API and test loading/error states instead of depending on live services in unit tests.
 
-## 16. Bài thực hành
+## 16. Hands-on Exercise
 
-Thực hành với một Component thử nghiệm trong Backstage development environment:
+Practice with a test Component in a Backstage development environment:
 
-1. Tạo `catalog-info.yaml` cho `payments-api`, khai báo title, description, tags, `spec.type`, lifecycle, owner và System.
-2. Thêm `metadata.links` cho repository, runbook và dashboard.
-3. Khai báo `providesApis` và `dependsOn` để liên kết tới API và Resource đã được Catalog ingest.
-4. Đăng ký các descriptor cần thiết và chờ Catalog xử lý.
-5. Mở trang Component; kiểm tra About và Links hiển thị chính xác.
-6. Chọn owner, System, API và Resource từ các relation để điều hướng qua lại.
-7. Nếu dùng classic frontend, cấu hình `EntityLayout` với các card phù hợp; nếu dùng new frontend system, cài entity card/content extension tương ứng.
-8. Tạo một custom tab dùng `useEntity` để hiển thị thông tin triển khai hoặc một summary có liên quan tới entity.
-9. Thử bỏ `spec.owner` hoặc tham chiếu tới Group chưa tồn tại để quan sát khác biệt giữa thiếu metadata và relation không phân giải.
-10. Khôi phục descriptor đúng, xác nhận ingestion hoàn tất và kiểm tra trang không còn warning không cần thiết.
+1. Create `catalog-info.yaml` for `payments-api`, declaring title, description, tags, `spec.type`, lifecycle, owner, and System.
+2. Add `metadata.links` for repository, runbook, and dashboard.
+3. Declare `providesApis` and `dependsOn` to link to an API and Resource already ingested by the Catalog.
+4. Register the necessary descriptors and wait for Catalog processing.
+5. Open the Component page; verify About and Links render accurately.
+6. Select owner, System, API, and Resource from relations to navigate back and forth.
+7. If using the classic frontend, configure `EntityLayout` with suitable cards; if using the new frontend system, install the corresponding entity card/content extensions.
+8. Create a custom tab using `useEntity` to display deployment info or a summary relevant to the entity.
+9. Try removing `spec.owner` or referencing a non-existent Group to observe the difference between missing metadata and an unresolved relation.
+10. Restore the valid descriptor, confirm ingestion completes, and verify the page no longer has unnecessary warnings.
 
-Ghi nhận kết quả:
+Record results:
 
-| Hạng mục | Kết quả cần xác nhận | Ghi nhận |
+| Item | Result to Confirm | Notes |
 | --- | --- | --- |
-| About | Tên, mô tả, type, lifecycle và owner chính xác | ... |
-| Links | Repository, runbook và dashboard mở đúng | ... |
-| Relations | Owner, System, API, Resource điều hướng đúng | ... |
-| Layout | Card/tab phù hợp kind và frontend system | ... |
-| Custom content | `useEntity` đọc đúng entity context | ... |
-| Missing data | Trang xử lý field thiếu và relation lỗi | ... |
-| Security | Metadata không chứa secret, backend enforce permission | ... |
+| About | Name, description, type, lifecycle, and owner are accurate | ... |
+| Links | Repository, runbook, and dashboard open properly | ... |
+| Relations | Owner, System, API, Resource navigate properly | ... |
+| Layout | Cards/tabs match kind and frontend system | ... |
+| Custom content | `useEntity` reads entity context properly | ... |
+| Missing data | Page handles missing fields and broken relations | ... |
+| Security | Metadata contains no secrets, backend enforces permissions | ... |
 
-## 17. Checklist và tiêu chí hoàn thành
+## 17. Checklist and Completion Criteria
 
-Trước khi đưa trang entity vào sử dụng, hãy xác nhận:
+Before putting an entity page into production use, verify:
 
-- [ ] Entity có tên định danh ổn định và mô tả dễ hiểu.
-- [ ] `spec.owner` trỏ tới User/Group entity tồn tại và đúng namespace.
-- [ ] `EntityAboutCard` hoặc card tương ứng trình bày đúng type, lifecycle, owner và tags.
-- [ ] `metadata.links` chỉ chứa URL hữu ích, có title rõ ràng và không có secret.
-- [ ] Annotation được dùng cho integration; không nhầm annotation với link hiển thị.
-- [ ] Relations `ownedBy`, `partOf`, `dependsOn`, `providesApi`, `consumesApi` phản ánh đúng mô hình.
-- [ ] Entity đích được ingest và relation có thể điều hướng.
-- [ ] Layout/card được chọn theo kind; không hiển thị card không liên quan.
-- [ ] Đã xác định frontend classic hay new frontend system và dùng đúng API tương ứng.
-- [ ] Custom plugin content sử dụng `useEntity` bên trong entity context.
-- [ ] Processing errors và orphan được phân biệt, hiển thị và xử lý tại nguồn chuẩn.
-- [ ] Ownership/relation không bị dùng thay authorization; backend plugin enforce permission.
-- [ ] Trang đã được kiểm thử với dữ liệu đầy đủ, thiếu trường tùy chọn và relation lỗi.
+- [ ] Entity has a stable identifier name and an understandable description.
+- [ ] `spec.owner` points to an existing User/Group entity in the right namespace.
+- [ ] `EntityAboutCard` or equivalent card accurately presents type, lifecycle, owner, and tags.
+- [ ] `metadata.links` contains only helpful URLs with clear titles and no secrets.
+- [ ] Annotations are used for integrations; annotations are not confused with displayed links.
+- [ ] Relations `ownedBy`, `partOf`, `dependsOn`, `providesApi`, `consumesApi` accurately reflect the model.
+- [ ] Target entities are ingested and relations are navigable.
+- [ ] Layouts/cards are chosen by kind; unrelated cards are not displayed.
+- [ ] Classic vs. new frontend system has been identified and the corresponding APIs are used.
+- [ ] Custom plugin content uses `useEntity` inside the entity context.
+- [ ] Processing errors and orphans are distinguished, displayed, and fixed at the source of truth.
+- [ ] Ownership/relations are not used in place of authorization; backend plugins enforce permissions.
+- [ ] The page has been tested with complete data, missing optional fields, and broken relations.
 
-Người học hoàn thành chủ đề **Giao diện catalog — Đọc trang entity với thông tin sở hữu, liên kết và quan hệ** khi có thể đọc các trường About, hiểu `metadata.links`, lần theo relation trong Catalog, cấu hình card/tab theo kind và dùng `useEntity` để phát triển nội dung tùy chỉnh. Đây là kỹ năng giúp **DEVOPS_BACKSTAGE** biến metadata Catalog thành bản đồ phần mềm có thể điều hướng, hỗ trợ ownership, tài liệu và các thao tác DevOps hằng ngày.
+A learner completes the **Catalog UI — Reading Entity Pages with Ownership, Links, and Relations** topic when they can read About fields, understand `metadata.links`, follow Catalog relations, configure cards/tabs by kind, and use `useEntity` to develop custom content. This skill helps **DEVOPS_BACKSTAGE** turn Catalog metadata into a navigable software map supporting ownership, documentation, and daily DevOps operations.
 
-## Tài liệu tham khảo
+## References
 
 - [Backstage — Viewing the Catalog](https://backstage.io/docs/getting-started/viewing-catalog/)
 - [Backstage — Viewing Entity Relationships](https://backstage.io/docs/getting-started/viewing-entity-relationships/)

@@ -1,47 +1,47 @@
-# EndpointExceptionResolver và ranh giới xử lý ngoại lệ của endpoint
+# `EndpointExceptionResolver` and the Endpoint Exception-Handling Boundary
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong chương **SOAP Fault** của module **SPRING_WEB_SERVICES**, bài học này phân tích cách Spring Web Services (Spring-WS) biến một số ngoại lệ phát sinh khi xử lý SOAP endpoint thành phản hồi lỗi theo hợp đồng. Nội dung đặt trong bối cảnh **contract-first**: XSD/WSDL định nghĩa dữ liệu và operation, JAXB ánh xạ XML thành Java, `MessageDispatcher` điều phối endpoint, interceptor xử lý các chính sách chung, còn SOAP client cần nhận response hoặc Fault có thể giải mã ổn định.
+In the **SOAP Fault** chapter of the **SPRING_WEB_SERVICES** module, this lesson examines how Spring Web Services (Spring-WS) converts certain exceptions thrown during SOAP endpoint processing into contract-compliant error responses. The material sits in a **contract-first** context: XSD/WSDL defines data and operations, JAXB maps XML to Java, `MessageDispatcher` coordinates endpoints, interceptors enforce cross-cutting policies, and SOAP clients expect deterministic, decodable responses or Faults.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích `EndpointExceptionResolver` nằm ở đâu trong vòng đời `MessageDispatcher` và khác với `EndpointMapping`, `EndpointAdapter`, `EndpointInterceptor` như thế nào.
-2. Hiểu chữ ký `resolveException(MessageContext, Object, Exception)` và ngữ nghĩa **`true` = đã xử lý**, **`false` = chưa xử lý**.
-3. Nhận diện các resolver có sẵn: `SoapFaultMappingExceptionResolver`, `SoapFaultAnnotationExceptionResolver`, `SimpleSoapExceptionResolver` và cơ chế kết hợp/thứ tự.
-4. Phân biệt Fault **SOAP 1.1** và **SOAP 1.2**, đặc biệt `Client/Server` so với `Sender/Receiver`, cấu trúc `Code/Reason` và `detail`.
-5. Thiết kế ngoại lệ nghiệp vụ độc lập với giao thức, ánh xạ sang Fault code/reason an toàn và thêm **typed fault detail** đúng XSD/WSDL khi cần.
-6. Chỉ ra ranh giới của resolver: HTTP/TLS, XML parsing, request quá lớn, không có endpoint mapping, interceptor bảo mật và các lỗi không đi qua dispatcher thông thường.
-7. Tránh lộ exception message, stack trace, SQL, token, khóa/chứng chỉ hoặc thông tin tài nguyên không được phép xem qua SOAP Fault.
-8. Cấu hình thứ tự resolver để mapping chuyên biệt được ưu tiên trước fallback, và phân biệt trường hợp đã tạo Fault với trường hợp còn exception chưa xử lý.
-9. Kiểm thử unit, SOAP dispatcher qua `MockWebServiceClient` và tích hợp qua HTTPS/gateway/client thực; đánh giá khả năng tương thích Fault giữa các phiên bản WSDL.
+1. Explain where `EndpointExceptionResolver` sits in the `MessageDispatcher` lifecycle and how it differs from `EndpointMapping`, `EndpointAdapter`, and `EndpointInterceptor`.
+2. Understand the `resolveException(MessageContext, Object, Exception)` signature and the semantics **`true` = handled**, **`false` = not handled**.
+3. Recognize the built-in resolvers: `SoapFaultMappingExceptionResolver`, `SoapFaultAnnotationExceptionResolver`, `SimpleSoapExceptionResolver`, and how ordering/chaining works.
+4. Distinguish **SOAP 1.1** and **SOAP 1.2** Faults, especially `Client/Server` vs. `Sender/Receiver`, `Code/Reason` structure, and `detail`.
+5. Design protocol-independent business exceptions, map them to safe Fault codes/reasons, and append XSD/WSDL-compliant **typed fault detail** when required.
+6. Identify resolver boundaries: HTTP/TLS, XML parsing, oversized requests, missing endpoint mappings, security interceptors, and errors that bypass standard dispatch.
+7. Prevent leaking exception messages, stack traces, SQL, tokens, keys/certificates, or unauthorized resource details via SOAP Faults.
+8. Configure resolver ordering so specialized mappings precede fallbacks, and distinguish a created Fault from an unresolved exception.
+9. Write unit tests, SOAP dispatcher tests via `MockWebServiceClient`, and integration tests through real HTTPS/gateways/clients; evaluate Fault compatibility across WSDL versions.
 
-## 1. Vì sao SOAP endpoint cần một ranh giới xử lý ngoại lệ?
+## 1. Why Does a SOAP Endpoint Need an Exception-Handling Boundary?
 
-Xét một SOAP operation `GetOrder`. Client gửi mã đơn hàng; server có thể:
+Consider a `GetOrder` SOAP operation. The client sends an order ID; the server might:
 
-- Trả `GetOrderResponse` nếu yêu cầu hợp lệ và đơn hàng được phép truy cập.
-- Phát hiện mã yêu cầu sai XSD trước khi gọi endpoint.
-- Gọi application service và nhận `OrderNotFoundException`.
-- Bị database timeout hoặc downstream SOAP client trả lỗi.
-- Từ chối vì chữ ký WS-Security sai hoặc chứng chỉ không đáng tin.
-- Gặp HTTP request quá lớn khiến gateway từ chối trước khi Spring-WS nhìn thấy SOAP message.
+- Return `GetOrderResponse` when the request is valid and access is authorized.
+- Detect an XSD-invalid order ID before invoking the endpoint.
+- Call the application service and receive `OrderNotFoundException`.
+- Encounter a database timeout or an error from a downstream SOAP client.
+- Reject the request because a WS-Security signature is invalid or a certificate is untrusted.
+- Hit an oversized HTTP request rejected by the gateway before Spring-WS ever sees a SOAP message.
 
-Nếu các lỗi trên đều được xử lý bằng `catch (Exception)` trong từng method `@Endpoint`, hệ thống sẽ có nhiều nhược điểm: trùng code, lộ thông tin nội bộ, khó thống nhất SOAP Fault detail và khó thay đổi hợp đồng WSDL.
+Handling all of these via `catch (Exception)` inside each `@Endpoint` method brings serious drawbacks: code duplication, internal data leaks, inconsistent SOAP Fault details, and fragile WSDL contract maintenance.
 
-**`EndpointExceptionResolver` giải quyết một phạm vi cụ thể:** khi exception đi vào cơ chế xử lý exception của Spring-WS dispatcher, resolver có cơ hội **chuyển exception thành SOAP response/Fault theo chính sách**. Nó không phải bộ lọc HTTP toàn cục và không thay thế security, XML parser hoặc gateway.
+**`EndpointExceptionResolver` addresses a specific scope:** when an exception enters Spring-WS dispatcher exception handling, the resolver gets the opportunity to **translate the exception into a policy-compliant SOAP response/Fault**. It is not a global HTTP filter and does not replace security, the XML parser, or the gateway.
 
-### 1.1. Ba trách nhiệm phải phân biệt
+### 1.1. Three Responsibilities to Distinguish
 
-| Câu hỏi | Thành phần chính | Ví dụ |
+| Question | Primary component | Example |
 | --- | --- | --- |
-| “Bản tin này gọi thao tác nào?” | `EndpointMapping` | QName `{urn:example:orders:v1}GetOrderRequest` chọn `getOrder(...)`. |
-| “Gọi method ấy bằng cách nào?” | `EndpointAdapter`, JAXB/argument resolver | Chuyển XML thành `GetOrderRequest`, chạy method, tạo response. |
-| “Exception đang được dispatcher xử lý sẽ thành phản hồi gì?” | **`EndpointExceptionResolver`** | `OrderNotFoundException` → SOAP Fault với code, reason, detail theo hợp đồng. |
+| "Which operation does this message invoke?" | `EndpointMapping` | QName `{urn:example:orders:v1}GetOrderRequest` selects `getOrder(...)`. |
+| "How is that method invoked?" | `EndpointAdapter`, JAXB/argument resolvers | Converts XML to `GetOrderRequest`, runs method, builds response. |
+| "What response becomes of an exception handled by the dispatcher?" | **`EndpointExceptionResolver`** | `OrderNotFoundException` → SOAP Fault with contracted code, reason, and detail. |
 
-**`EndpointInterceptor`** thực hiện những chính sách trước/sau lời gọi endpoint, gồm validation, tracing, WS-Security hoặc quan sát SOAP Fault. Nó có thể tự dừng chuỗi hoặc tạo Fault theo logic riêng. Do đó, việc có exception resolver **không bảo đảm** mọi lỗi của interceptor đều được chuyển qua resolver.
+**`EndpointInterceptor`** enforces policies before/after endpoint invocation, including validation, tracing, WS-Security, or observing SOAP Faults. It can halt the chain or produce a Fault on its own. Having an exception resolver therefore **does not guarantee** every interceptor error flows through the resolver.
 
-## 2. Đường đi khái niệm từ SOAP request đến Fault
+## 2. Conceptual Flow from SOAP Request to Fault
 
 ```mermaid
 flowchart TD
@@ -49,38 +49,38 @@ flowchart TD
     T --> P["XML/SOAP message parsing"]
     P --> D["MessageDispatcher + MessageContext"]
     D --> M["EndpointMapping"]
-    M -->|Có match| CH["EndpointInvocationChain"]
-    M -->|Không có match| NM["Lỗi định tuyến hoặc đường xử lý riêng"]
+    M -->|Matched| CH["EndpointInvocationChain"]
+    M -->|No match| NM["Routing error or separate handling path"]
     CH --> I["EndpointInterceptor.handleRequest"]
-    I -->|Cho phép| A["EndpointAdapter + JAXB"]
-    I -->|Chặn / tạo Fault| IF["Kết quả interceptor; không mặc định qua resolver"]
+    I -->|Proceed| A["EndpointAdapter + JAXB"]
+    I -->|Block / create Fault| IF["Interceptor outcome; does not default through resolver"]
     A --> E["@Endpoint → application service"]
-    E -->|Thành công| S["SOAP response"]
+    E -->|Success| S["SOAP response"]
     E -->|Exception| X["EndpointExceptionResolver chain"]
-    X -->|Resolver trả true| F["SOAP Fault/response đã xử lý"]
-    X -->|Không resolver xử lý| U["Exception còn lại đi tới tầng lỗi khác"]
-    F --> H["handleFault của interceptor khi áp dụng"]
-    S --> R["handleResponse của interceptor khi áp dụng"]
-    H --> O["Transport gửi thông điệp nếu có"]
+    X -->|Resolver returns true| F["SOAP Fault/response handled"]
+    X -->|No resolver handled| U["Remaining exception reaches another error layer"]
+    F --> H["Interceptor handleFault when applicable"]
+    S --> R["Interceptor handleResponse when applicable"]
+    H --> O["Transport sends message if possible"]
     R --> O
     IF --> O
 ```
 
-Sơ đồ là **mô hình trách nhiệm**, không phải cam kết mỗi lỗi sẽ đi qua mọi ô. Khi một request bị từ chối tại TLS, proxy hoặc XML parser trước khi `MessageContext` tồn tại, không thể dựa vào `EndpointExceptionResolver` để tạo SOAP Fault.
+This diagram is a **responsibility model**, not a promise that every error passes through every box. When a request is rejected at TLS, a proxy, or the XML parser before `MessageContext` exists, you cannot rely on `EndpointExceptionResolver` to create a SOAP Fault.
 
-### 2.1. Lỗi thuộc “endpoint boundary” là gì?
+### 2.1. What Is an Error at the "Endpoint Boundary"?
 
-“Ranh giới endpoint” trong bài này gồm hoạt động dispatcher phối hợp mapping, interceptor, adapter và lời gọi endpoint trong một lần xử lý SOAP. Thư viện Spring-WS định nghĩa `EndpointExceptionResolver` để giải quyết exception trong quá trình thực thi endpoint; tham số `endpoint` còn có thể là `null` nếu chưa chọn được endpoint tại thời điểm lỗi.
+In this lesson, the "endpoint boundary" encompasses the dispatcher coordinating mappings, interceptors, adapters, and endpoint invocation during a SOAP exchange. Spring-WS defines `EndpointExceptionResolver` to resolve exceptions during endpoint execution; the `endpoint` parameter may even be `null` if no endpoint had been selected when the error occurred.
 
-Tuy nhiên, **khả năng có `endpoint=null` trong API không chứng minh mọi lỗi mapping hoặc parsing đều tự đi qua resolver**. Khi đánh giá một sự cố, phải quan sát điểm exception thực sự phát sinh và cơ chế Spring-WS/transport của phiên bản đang dùng.
+However, **having `endpoint=null` in the API signature does not prove every mapping or parsing error goes through the resolver automatically**. When investigating an incident, observe where the exception actually arises and how your Spring-WS/transport version behaves.
 
-### 2.2. Lỗi nghiệp vụ nên đi qua ranh giới rõ ràng
+### 2.2. Business Errors Should Cross a Clean Boundary
 
-Ví dụ application service ném `OrderNotFoundException`, endpoint không nên tự tạo SOAP XML bằng nối chuỗi. Hãy để SOAP adapter/resolver quyết định Fault nào phù hợp contract. Nhờ đó, cùng một use case có thể được tái sử dụng cho REST, batch hoặc message consumer mà không phụ thuộc lớp `SoapMessage`.
+Suppose the application service throws `OrderNotFoundException`; the endpoint should not build SOAP XML by string concatenation. Let the SOAP adapter/resolver decide which Fault fits the contract. That way, the same use case can be reused for REST, batch jobs, or message consumers without depending on `SoapMessage`.
 
-## 3. Hợp đồng API của `EndpointExceptionResolver`
+## 3. API Contract of `EndpointExceptionResolver`
 
-Interface nằm tại:
+The interface lives at:
 
 ```java
 package org.springframework.ws.server;
@@ -96,26 +96,26 @@ public interface EndpointExceptionResolver {
 }
 ```
 
-Đây là chữ ký rút gọn để học, không phải interface bạn cần tự khai báo trong project.
+This is the abbreviated signature for study, not an interface you declare yourself in your project.
 
-Ý nghĩa từng tham số:
+Meaning of each parameter:
 
-- **`messageContext`**: request/response và properties của một lần trao đổi Web Services mà dispatcher đang xử lý.
-- **`endpoint`**: endpoint đã được chọn/thực thi; **có thể `null`** khi chưa có endpoint tại thời điểm exception.
-- **`ex`**: exception cần giải quyết.
+- **`messageContext`**: request/response and properties of the Web Services exchange handled by the dispatcher.
+- **`endpoint`**: selected/executed endpoint; **may be `null`** when no endpoint existed at the time of the exception.
+- **`ex`**: exception to resolve.
 
-### 3.1. `true` và `false` không đồng nghĩa “thành công/thất bại nghiệp vụ”
+### 3.1. `true` and `false` Do Not Mean "Business Success/Failure"
 
-| Return | Ý nghĩa của resolver | Hệ quả |
+| Return | Meaning from resolver | Consequence |
 | --- | --- | --- |
-| `true` | “Tôi **đã xử lý** exception này.” | Dispatcher không cần thử resolver tiếp theo cho cùng exception. Resolver thường đã tạo SOAP Fault. |
-| `false` | “Tôi **chưa xử lý** exception này.” | Dispatcher có thể thử resolver kế tiếp. |
-| Không resolver nào xử lý | Exception vẫn còn ở cấp dispatcher/transport. | Cách phản hồi phụ thuộc cơ chế lỗi của stack; không cam kết có SOAP Fault. |
-| Resolver tự ném exception | Chính việc xử lý lỗi thất bại. | Có nguy cơ mất Fault dự kiến hoặc xuất hiện lỗi hạ tầng; cần kiểm thử fallback và logging. |
+| `true` | "I **handled** this exception." | Dispatcher does not try subsequent resolvers for this exception. Resolver usually created a SOAP Fault. |
+| `false` | "I **did not handle** this exception." | Dispatcher can try the next resolver. |
+| No resolver handles it | Exception remains at dispatcher/transport level. | Response behavior depends on the stack's error handling; no SOAP Fault is guaranteed. |
+| Resolver itself throws | Error handling itself failed. | Risks losing the expected Fault or surfacing an infra error; test fallback and logging. |
 
-**Quan trọng:** `true` không có nghĩa client đã nhận được bytes trên network. Nó cũng không bảo đảm Fault hợp lệ theo WSDL nếu code tạo detail sai schema. Đây chỉ là **kết quả xử lý exception trong pipeline**.
+**Important:** `true` does not mean the client received bytes on the network, nor does it guarantee the Fault is WSDL-valid if detail-writing code violates the schema. It is strictly **the outcome of exception resolution inside the pipeline**.
 
-### 3.2. Không tự gọi resolver từ mỗi endpoint
+### 3.2. Do Not Invoke Resolvers Manually Inside Every Endpoint
 
 Anti-pattern:
 
@@ -129,20 +129,20 @@ public GetOrderResponse getOrder(
                 service.findById(request.getOrderId()));
     } catch (Exception ex) {
         resolver.resolveException(messageContext, this, ex);
-        return new GetOrderResponse(); // Sai ý nghĩa phản hồi.
+        return new GetOrderResponse(); // Wrong response semantics.
     }
 }
 ```
 
-Đoạn trên **cố ý sai**: `messageContext` không xuất hiện tự nhiên trong method, response rỗng có thể không valid theo XSD, và xử lý exception bị lặp tại endpoint. Khi sử dụng Spring-WS, hãy để `MessageDispatcher` điều phối resolver và endpoint chỉ chịu trách nhiệm gọi use case.
+This snippet is **intentionally wrong**: `messageContext` is not naturally in scope in the method, an empty response may violate XSD, and exception handling gets duplicated per endpoint. In Spring-WS, let `MessageDispatcher` drive resolvers while endpoints simply invoke use cases.
 
-## 4. Cấu trúc của SOAP Fault 1.1 và 1.2
+## 4. Structure of SOAP 1.1 and SOAP 1.2 Faults
 
-SOAP Fault là phần tử lỗi của **SOAP Envelope**, khác với HTTP status và khác với một response nghiệp vụ có trường `status="FAILED"`.
+A SOAP Fault is an error element inside the **SOAP Envelope**, distinct from HTTP statuses and from a business response containing `status="FAILED"`.
 
 ### 4.1. SOAP 1.1
 
-Ví dụ lỗi client gửi order ID không hợp lệ:
+Example when a client sends an invalid order ID:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -157,18 +157,18 @@ Ví dụ lỗi client gửi order ID không hợp lệ:
 </soap:Envelope>
 ```
 
-Các thành phần:
+Components:
 
-- `faultcode`: phân loại lỗi SOAP, ví dụ `Client` hoặc `Server`.
-- `faultstring`: diễn giải cho người đọc; **không** dùng chứa stack trace hay secret.
-- `faultactor`: tùy chọn, chỉ actor gây Fault.
-- `detail`: tùy chọn tùy trường hợp, chứa thông tin lỗi ứng dụng có cấu trúc.
+- `faultcode`: SOAP error classification, e.g., `Client` or `Server`.
+- `faultstring`: human-readable explanation; **never** used to carry stack traces or secrets.
+- `faultactor`: optional, indicates the actor causing the Fault.
+- `detail`: optional depending on situation, carries structured application error info.
 
-SOAP 1.1 định nghĩa các Fault code chuẩn như `VersionMismatch`, `MustUnderstand`, `Client` và `Server`.
+SOAP 1.1 defines standard Fault codes such as `VersionMismatch`, `MustUnderstand`, `Client`, and `Server`.
 
 ### 4.2. SOAP 1.2
 
-Một Fault có ý nghĩa tương đương nhưng **cấu trúc khác**:
+An equivalent Fault in meaning, yet with a **different structure**:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -188,52 +188,52 @@ Một Fault có ý nghĩa tương đương nhưng **cấu trúc khác**:
 </env:Envelope>
 ```
 
-SOAP 1.2 có `Code/Value`, có thể có `Subcode`, `Reason/Text`, `Node`, `Role` và `Detail`. Các mã thường tương ứng với SOAP 1.1 là **`Sender`** và **`Receiver`**.
+SOAP 1.2 uses `Code/Value`, optional `Subcode`, `Reason/Text`, `Node`, `Role`, and `Detail`. The codes corresponding to SOAP 1.1 are typically **`Sender`** and **`Receiver`**.
 
-### 4.3. Quy tắc chọn Fault code
+### 4.3. Rules for Choosing a Fault Code
 
-| Bản chất lỗi | SOAP 1.1 thường xét | SOAP 1.2 thường xét | Ghi chú |
+| Nature of error | Usually considered in SOAP 1.1 | Usually considered in SOAP 1.2 | Notes |
 | --- | --- | --- | --- |
-| Thông điệp có vấn đề do phía gửi | `Client` | `Sender` | Ví dụ dữ liệu sai contract. |
-| Lỗi phía xử lý/tài nguyên server | `Server` | `Receiver` | Ví dụ timeout hệ thống ngoài. |
-| SOAP header bắt buộc không được hiểu | `MustUnderstand` | `MustUnderstand` | Theo quy tắc header/role. |
-| Sai SOAP version | `VersionMismatch` | `VersionMismatch` | Có thể bị phát hiện trước endpoint. |
-| Lỗi nghiệp vụ như “không tìm thấy đơn” | **Tùy hợp đồng** | **Tùy hợp đồng** | Không mặc định mọi `NotFound` phải dùng `Client/Sender`. |
+| Message problem caused by sender | `Client` | `Sender` | E.g., data violates contract. |
+| Server processing/resource error | `Server` | `Receiver` | E.g., external system timeout. |
+| Mandatory SOAP header not understood | `MustUnderstand` | `MustUnderstand` | Per header/role rules. |
+| Wrong SOAP version | `VersionMismatch` | `VersionMismatch` | May be caught before endpoint. |
+| Business error like "order not found" | **Depends on contract** | **Depends on contract** | Do not assume every `NotFound` must use `Client/Sender`. |
 
-**Không xem bảng là chuẩn tuyệt đối cho mọi domain exception.** Đối tác có thể yêu cầu fault detail hoặc profile xử lý riêng. Điều bắt buộc là có **quy ước ổn định, được WSDL/profile và test tích hợp xác minh**.
+**Do not treat this table as an absolute rule for every domain exception.** Partners may require specific fault details or profiles. What is mandatory is a **stable convention verified by WSDL/profile and integration tests**.
 
-### 4.4. Vì sao client dễ hỏng khi đổi SOAP version?
+### 4.4. Why Do Clients Easily Break When Switching SOAP Versions?
 
-Một client SOAP 1.1 có thể tìm `faultcode` và `faultstring`; nếu server đổi sang SOAP 1.2 mà client vẫn parser theo XPath đó, client sẽ không đọc đúng Fault. Thay đổi SOAP version còn liên quan Envelope namespace, Content-Type và binding, không chỉ thay tên hai thẻ XML.
+A SOAP 1.1 client may query `faultcode` and `faultstring`; if the server switches to SOAP 1.2 while the client keeps parsing with those XPath queries, the client will fail to read the Fault. Changing SOAP versions also changes Envelope namespaces, Content-Type, and bindings—not just renaming two XML tags.
 
-## 5. Phân loại lỗi theo tầng, đừng chuyển tất cả thành một resolver
+## 5. Classify Errors by Layer—Do Not Funnel Everything into One Resolver
 
-Bảng dưới đây giúp xác định **ranh giới xử lý** trước khi viết code.
+The table below helps pinpoint the **handling boundary** before writing code.
 
-| Nguồn lỗi | Vị trí thường phát hiện | Vai trò `EndpointExceptionResolver` |
+| Error source | Typical detection point | Role of `EndpointExceptionResolver` |
 | --- | --- | --- |
-| HTTP request body vượt giới hạn proxy | API gateway/Servlet/HTTP server | Thường **không chạy**; có thể HTTP 413. |
-| TLS/mTLS handshake thất bại | TLS stack/gateway | **Không có SOAP MessageContext**; không thể chờ SOAP Fault. |
-| SOAP Envelope không well-formed | XML parser/message factory | Có thể thất bại **trước** dispatcher/endpoint. |
-| Envelope namespace sai SOAP version | SOAP parser/protocol | Có thể tạo `VersionMismatch` theo stack; không phải domain resolver. |
-| Payload QName không có endpoint | `EndpointMapping`/dispatcher | Không cam kết resolver nghiệp vụ được gọi. |
-| SOAPAction, WS-A Action không phù hợp policy | Mapping/protocol/interceptor | Xử lý theo routing/header policy; không tự động do domain resolver. |
-| Request well-formed nhưng sai XSD | `PayloadValidatingInterceptor` nếu được bật | Interceptor có thể tạo/chặn Fault trước method; thường không đi qua domain resolver. |
-| WS-Security token/signature/timestamp sai | WSS4J/security interceptor | Có thể tạo Fault bảo mật riêng hoặc bị chặn ở transport. |
-| Adapter không xử lý JAXB method type | `EndpointAdapter`/argument resolver | Có thể xuất hiện exception trong dispatch; cần kiểm tra phiên bản/đường xử lý. |
-| Application service không tìm thấy order | `@Endpoint` gọi service | **Trường hợp rõ nhất** cho resolver domain. |
-| Business rule không cho hủy order | Domain/application service | Resolver có thể map thành Fault nghiệp vụ. |
-| Database hoặc SOAP downstream timeout | Infrastructure/service | Resolver có thể map thành Fault an toàn khi exception đi đến dispatcher. |
-| Mapper trả response sai XSD | Return handling/response validation | Tùy giai đoạn/cách interceptor xử lý; không chắc domain resolver được gọi. |
-| Client mất mạng sau khi server tạo response | HTTP/network delivery | Resolver không chứng minh/khắc phục việc client không nhận được. |
+| HTTP request body exceeds proxy limit | API gateway/Servlet/HTTP server | Usually **does not run**; may return HTTP 413. |
+| TLS/mTLS handshake fails | TLS stack/gateway | **No SOAP MessageContext**; cannot expect a SOAP Fault. |
+| Malformed SOAP Envelope | XML parser/message factory | May fail **before** dispatcher/endpoint. |
+| Envelope namespace wrong SOAP version | SOAP parser/protocol | Stack may emit `VersionMismatch`; not a domain resolver concern. |
+| Payload QName has no matching endpoint | `EndpointMapping`/dispatcher | No guarantee business resolvers are called. |
+| SOAPAction, WS-A Action violates policy | Mapping/protocol/interceptor | Handled per routing/header policy; not automatically by domain resolver. |
+| Well-formed request violates XSD | `PayloadValidatingInterceptor` if enabled | Interceptor may emit/block Fault before method; usually skips domain resolver. |
+| Invalid WS-Security token/signature/timestamp | WSS4J/security interceptor | May emit dedicated security Fault or block at transport. |
+| Adapter cannot handle JAXB method type | `EndpointAdapter`/argument resolver | Exception may surface during dispatch; verify version/path. |
+| Application service cannot find order | `@Endpoint` calling service | **Clearest case** for a domain resolver. |
+| Business rule forbids canceling order | Domain/application service | Resolver can map to a business Fault. |
+| Database or downstream SOAP timeout | Infrastructure/service | Resolver can map to a safe Fault when exception reaches dispatcher. |
+| Mapper returns XSD-invalid response | Return handling/response validation | Depends on stage/interceptor handling; domain resolver may not run. |
+| Client loses network after server builds response | HTTP/network delivery | Resolver cannot detect or fix client non-receipt. |
 
-**Bài học:** khi hỏi “Vì sao `EndpointExceptionResolver` không bắt lỗi này?”, hãy xác định exception đã xuất hiện **trước, trong hay sau** một lần endpoint invocation và có thực sự được dispatcher chuyển vào resolver chain hay không.
+**Takeaway:** when asking "Why didn't `EndpointExceptionResolver` catch this?", check whether the exception occurred **before, during, or after** an endpoint invocation and whether the dispatcher actually routed it into the resolver chain.
 
-## 6. Thiết kế contract-first cho lỗi nghiệp vụ
+## 6. Contract-First Design for Business Errors
 
-Ta xây dựng ví dụ `GetOrder` với ba global elements: `GetOrderRequest`, `GetOrderResponse` và `OrderNotFoundFault`.
+Let's build a `GetOrder` example with three global elements: `GetOrderRequest`, `GetOrderResponse`, and `OrderNotFoundFault`.
 
-### 6.1. XSD nguồn
+### 6.1. Source XSD
 
 **`src/main/resources/xsd/orders-v1.xsd`**:
 
@@ -279,11 +279,11 @@ Ta xây dựng ví dụ `GetOrder` với ba global elements: `GetOrderRequest`, 
 </xs:schema>
 ```
 
-`OrderNotFoundFault` là **global element** dành cho `detail`. Ví dụ cố tình không gửi tên database, tenant ID hoặc giá trị nhạy cảm của order trong Fault.
+`OrderNotFoundFault` is a **global element** intended for `detail`. This example intentionally avoids returning database names, tenant IDs, or sensitive order values inside the Fault.
 
-### 6.2. Phần WSDL khai báo typed fault
+### 6.2. WSDL Section Declaring the Typed Fault
 
-WSDL 1.1 có thể khai báo:
+WSDL 1.1 can declare:
 
 ```xml
 <wsdl:message name="GetOrderInput">
@@ -308,11 +308,11 @@ WSDL 1.1 có thể khai báo:
 </wsdl:portType>
 ```
 
-Đây là **trích đoạn** dùng trong một tài liệu `wsdl:definitions` đầy đủ, nơi `wsdl` và `tns` được khai báo; còn cần SOAP binding cho operation và `wsdl:fault` tương ứng, `wsdl:service/port`. Việc có `wsdl:fault` trong `portType` **không tự làm** Spring-WS sinh đúng Fault detail. Runtime phải thực sự ghi phần tử theo QName và XSD đó.
+This is an **excerpt** for use inside a complete `wsdl:definitions` document where `wsdl` and `tns` are declared; it also requires SOAP bindings for the operation and matching `wsdl:fault`, plus `wsdl:service/port`. Having `wsdl:fault` in `portType` **does not automatically make** Spring-WS emit that Fault detail. The runtime must explicitly write the element with that QName and XSD structure.
 
-### 6.3. XML Fault có typed detail
+### 6.3. Fault XML with Typed Detail
 
-Ví dụ SOAP 1.1:
+SOAP 1.1 example:
 
 ```xml
 <soap:Envelope
@@ -333,13 +333,13 @@ Ví dụ SOAP 1.1:
 </soap:Envelope>
 ```
 
-Khi client sinh stub/proxy từ WSDL, nó có thể mong đợi **typed fault detail** để ánh xạ thành exception phía client. Nếu service chỉ tạo `faultcode/faultstring` mà bỏ `OrderNotFoundFault`, client vẫn có thể nhận SOAP Fault nhưng **không giải mã được lỗi nghiệp vụ theo kiểu đã công bố**.
+When a client generates stubs/proxies from the WSDL, it may expect the **typed fault detail** to map into a client-side exception. If the service emits only `faultcode/faultstring` and omits `OrderNotFoundFault`, the client still receives a SOAP Fault but **cannot decode the published business error type**.
 
-**Phân biệt:** SOAP Fault **vỏ ngoài** (code/reason) và **chi tiết lỗi ứng dụng** (QName, field, kiểu XSD) là hai hợp đồng cần kiểm thử riêng.
+**Distinction:** the **outer SOAP Fault envelope** (code/reason) and the **application error detail** (QName, fields, XSD types) are two parts of the contract that must be tested separately.
 
-## 7. Giữ exception của domain độc lập SOAP
+## 7. Keep Domain Exceptions Independent of SOAP
 
-### 7.1. Model domain
+### 7.1. Domain Model
 
 ```java
 package com.example.orders.domain;
@@ -352,9 +352,9 @@ public final class OrderNotFoundException extends RuntimeException {
 }
 ```
 
-Không gắn `@SoapFault` vào class domain trong thiết kế này. Domain chỉ mô tả một kết quả use case bất thường; **SOAP adapter** sẽ quyết định cách phản hồi cho client SOAP. Nếu ứng dụng có thêm REST endpoint, REST adapter có thể map exception này theo quy ước HTTP mà không kéo Spring-WS vào domain.
+Do not annotate domain classes with `@SoapFault` in this design. The domain only expresses an exceptional use-case outcome; **the SOAP adapter** decides how to respond to SOAP clients. If the application also exposes a REST endpoint, a REST adapter can map this same exception to HTTP conventions without pulling Spring-WS into the domain.
 
-Một exception khác:
+Another exception:
 
 ```java
 package com.example.orders.domain;
@@ -368,9 +368,9 @@ public final class InvalidOrderStateException
 }
 ```
 
-Các message trên được viết **cố định, an toàn** trong ví dụ. Tuy nhiên không nên dựa vào `ex.getMessage()` để làm public Fault text của mọi exception, vì về sau message có thể chứa dữ liệu nhạy cảm.
+The messages above are written **fixed and safe** in this example. Still, never rely on `ex.getMessage()` as public Fault text for arbitrary exceptions, since future messages might carry sensitive details.
 
-### 7.2. Application service
+### 7.2. Application Service
 
 **`OrderLookupService.java`:**
 
@@ -406,11 +406,11 @@ public final class DefaultOrderLookupService
 }
 ```
 
-Đây là ví dụ kiến trúc, giả định `OrderRepository` có method `findStatus(String)` trả `Optional<String>`. Implementation thật có thể là Spring `@Service` với DI, transaction và authorization. Phần domain/application **không tạo SOAP Fault**.
+This is an architectural example assuming `OrderRepository` has a `findStatus(String)` method returning `Optional<String>`. Real implementations may be Spring `@Service` beans with DI, transactions, and authorization. The domain/application layer **never constructs SOAP Faults**.
 
-### 7.3. Endpoint gọn
+### 7.3. Lean Endpoint
 
-Giả sử JAXB/XJC sinh ra lớp request/response:
+Assuming JAXB/XJC generates the request/response classes:
 
 ```java
 package com.example.orders.soap;
@@ -449,15 +449,15 @@ public final class OrderEndpoint {
 }
 ```
 
-Endpoint không `catch` ngoại lệ nghiệp vụ. `MessageDispatcher` phối hợp resolver, còn code application xử lý quy tắc của order. JAXB/adapter chịu trách nhiệm chuyển XML payload thành Java theo XSD.
+The endpoint does not `catch` business exceptions. `MessageDispatcher` coordinates resolvers, while application code enforces order rules. JAXB/adapters translate XML payloads to Java per the XSD.
 
-**Giới hạn ví dụ:** Các class generated, `OrderRepository`, bean registration, WSDL publication và SOAP transport chưa được triển khai đầy đủ trong bài này. Khi dùng thật, kiểm tra package/`@XmlRootElement`/`ObjectFactory` của mã JAXB được sinh.
+**Example scope limitation:** generated classes, `OrderRepository`, bean registration, WSDL publication, and SOAP transport are not fully implemented in this lesson. In real usage, verify packages/`@XmlRootElement`/`ObjectFactory` on your generated JAXB classes.
 
-## 8. Cấu hình `SoapFaultMappingExceptionResolver`
+## 8. Configuring `SoapFaultMappingExceptionResolver`
 
-Đây là resolver hữu ích khi cần ánh xạ **exception class** thành code/reason mà không buộc exception domain mang annotation Spring-WS.
+This resolver is useful when mapping **exception classes** to fault codes/reasons without forcing domain exceptions to carry Spring-WS annotations.
 
-### 8.1. Bean ánh xạ nghiệp vụ
+### 8.1. Domain Mapping Bean
 
 ```java
 package com.example.orders.soap.fault;
@@ -495,29 +495,29 @@ public class DomainFaultConfiguration {
 }
 ```
 
-Với SOAP 1.1, `CLIENT` tương ứng mã `Client`; với SOAP 1.2, Spring-WS dùng ý nghĩa `Sender` phù hợp qua abstraction Fault. Cần kiểm tra phản hồi thực tế theo SOAP version của message factory.
+In SOAP 1.1, `CLIENT` maps to `Client`; in SOAP 1.2, Spring-WS translates it to the corresponding `Sender` semantics via the Fault abstraction. Verify actual responses under your message factory's SOAP version.
 
-**Định dạng mapping:** `faultCode,faultString,locale`. Chỉ `faultCode` là bắt buộc, nhưng **trong production nên ghi reason công khai ổn định** để không rơi về exception message có thể nhạy cảm.
+**Mapping format:** `faultCode,faultString,locale`. Only `faultCode` is required, yet **in production always specify a stable public reason** so it does not fall back to potentially sensitive exception messages.
 
-**Điểm cần hiểu về scope:** Bean này chỉ khai báo exception mappings; không đặt `defaultFault`. Nó nên trả không xử lý với những exception không thuộc phạm vi, cho resolver chuyên biệt khác hoặc fallback tiếp tục.
+**Scope note:** This bean declares only explicit exception mappings and sets no `defaultFault`. It should leave unhandled exceptions alone so specialized resolvers or the fallback can run.
 
-### 8.2. Lý do dùng tên exception class đầy đủ
+### 8.2. Why Use Fully Qualified Exception Class Names
 
-`SoapFaultMappingExceptionResolver` cho phép mapping key là class name hoặc chuỗi khớp tương ứng và chọn mapping theo độ sâu kế thừa. Việc dùng `OrderNotFoundException.class.getName()` làm rõ chính xác loại exception cần ánh xạ, tránh cấu hình quá rộng bằng một key mơ hồ.
+`SoapFaultMappingExceptionResolver` accepts class names or matching substrings and selects mappings by inheritance depth. Using `OrderNotFoundException.class.getName()` pinpoints the exact exception class, avoiding overly broad matches from ambiguous keys.
 
-Không dùng một mapping `Exception=CLIENT,...` để bắt mọi lỗi hệ thống như lỗi đầu vào. Nếu lỗi DB timeout lại được chuyển thành Client/Sender, client có thể sửa request vô ích trong khi lỗi thật thuộc server.
+Never configure `Exception=CLIENT,...` to catch all system errors as input errors. If a DB timeout gets translated to Client/Sender, clients will fruitlessly tweak valid requests while the real issue sits on the server.
 
-### 8.3. Chú ý lựa chọn Fault code “NotFound”
+### 8.3. Note on Choosing the Fault Code for "NotFound"
 
-Bài này dùng `Client/Sender` như **quy ước ví dụ**: bên nhận không thể đáp ứng truy vấn đã yêu cầu. Một hợp đồng khác có thể dùng Fault code khác, Fault detail định danh nghiệp vụ, hoặc một response `found=false`. Không thay đổi hành vi tùy hứng: **WSDL và tài liệu giao tiếp với đối tác** quyết định client phải xử lý trường hợp này thế nào.
+This lesson uses `Client/Sender` as an **example convention**: the receiver cannot satisfy the requested lookup. Another contract might choose a different Fault code, a domain-specific Fault detail, or a `found=false` response. Never alter behavior ad hoc: **the WSDL and partner integration spec** dictate how clients handle this case.
 
-## 9. Cấu hình fallback không làm lộ lỗi nội bộ
+## 9. Configuring a Fallback Without Leaking Internal Errors
 
-`SimpleSoapExceptionResolver` là resolver đơn giản tạo Fault phía server và mặc định lấy **exception message** làm Fault reason. Điều này hữu ích lúc học hoặc debug nhưng có thể làm lộ `SQLException`, tên host, câu lệnh SQL, token hoặc đường dẫn nội bộ.
+`SimpleSoapExceptionResolver` is a simple resolver that generates a server-side Fault and defaults to using the **exception message** as the Fault reason. This is handy while learning or debugging, but can leak `SQLException`s, hostnames, SQL statements, tokens, or internal file paths.
 
-### 9.1. Fallback với lý do an toàn cố định
+### 9.1. Fallback with a Fixed Safe Reason
 
-Một resolver fallback có thể dùng `SoapFaultDefinition`:
+A fallback resolver can use `SoapFaultDefinition`:
 
 ```java
 package com.example.orders.soap.fault;
@@ -548,33 +548,33 @@ public class FallbackFaultConfiguration {
 }
 ```
 
-Ở đây:
+Here:
 
-- `domainFaultResolver` có order `0`, được thử **trước** fallback `100`.
-- `safeFallbackResolver` trả lời cho exception chưa được xử lý với reason cố định.
-- Nếu bạn có thêm resolver theo annotation, phải đặt thứ tự rõ ràng để nó được xét trước fallback.
-- Log lỗi thật ở kênh server được bảo vệ, không sao chép exception message vào response public.
+- `domainFaultResolver` has order `0`, tried **before** fallback `100`.
+- `safeFallbackResolver` handles any remaining unresolved exception with a fixed reason.
+- If you also register an annotation-based resolver, give it an explicit order so it runs before the fallback.
+- Log real exceptions on a protected server channel rather than copying exception messages into public responses.
 
-**Không coi `fallback` là phương án bắt mọi lỗi transport.** Nó chỉ áp dụng khi exception thực sự đi qua resolver chain của `MessageDispatcher`.
+**Do not treat `fallback` as a catch-all for transport errors.** It only runs when an exception reaches `MessageDispatcher`'s resolver chain.
 
-### 9.2. Rủi ro của defaultFault ở resolver quá sớm
+### 9.2. Risk of Placing `defaultFault` Too Early
 
-Nếu gắn `setDefaultFault(...)` ngay vào resolver đầu tiên với `HIGHEST_PRECEDENCE`, nó có thể nhận **mọi exception**, làm resolver khai báo `@SoapFault`, custom typed detail hoặc resolver riêng không bao giờ được chạy.
+If you attach `setDefaultFault(...)` to the very first resolver with `HIGHEST_PRECEDENCE`, it can swallow **every exception**, preventing `@SoapFault` resolvers, custom typed detail writers, or specialized resolvers from ever executing.
 
-Thứ tự nên là:
+Preferred ordering:
 
 ```text
-1. Resolver đặc thù cho typed business faults.
-2. Resolver dựa trên @SoapFault, nếu sử dụng.
-3. Resolver mapping cho các lỗi có contract khác.
-4. Fallback an toàn dành cho lỗi còn lại.
+1. Specialized resolver for typed business faults.
+2. @SoapFault-based resolver, if used.
+3. Mapping resolver for other contracted errors.
+4. Safe fallback for everything else.
 ```
 
-Thứ tự thực tế do `Ordered`/`setOrder(...)` và bean configuration quyết định. Spring-WS 4.1.x còn có `CompositeEndpointExceptionResolver`; khi thay đổi cấu hình, kiểm tra bean nào được dispatcher thu nhận và thứ tự nào được áp dụng.
+Actual ordering depends on `Ordered`/`setOrder(...)` and bean registration. Spring-WS 4.1.x also provides `CompositeEndpointExceptionResolver`; whenever changing configuration, verify which beans the dispatcher picks up and in what order.
 
-## 10. Phương án khác: `@SoapFault` trên exception
+## 10. Alternative Approach: `@SoapFault` on Exceptions
 
-Nếu dự án chọn cho phép một lớp exception thuộc **SOAP adapter module** mang thông tin Fault, có thể dùng annotation:
+If a project allows exception classes inside the **SOAP adapter module** to carry Fault metadata, you can use the annotation:
 
 ```java
 package com.example.orders.soap.fault;
@@ -595,7 +595,7 @@ public final class InvalidOrderSoapException
 }
 ```
 
-Để annotation này có hiệu lực, cần `SoapFaultAnnotationExceptionResolver` trong ApplicationContext theo cấu hình Spring-WS được sử dụng:
+For this annotation to take effect, `SoapFaultAnnotationExceptionResolver` must be present in the `ApplicationContext` per your Spring-WS configuration:
 
 ```java
 import org.springframework.context.annotation.Bean;
@@ -605,40 +605,40 @@ import org.springframework.ws.soap.server.endpoint.SoapFaultAnnotationExceptionR
 SoapFaultAnnotationExceptionResolver annotationFaultResolver() {
     SoapFaultAnnotationExceptionResolver resolver =
             new SoapFaultAnnotationExceptionResolver();
-    resolver.setOrder(10); // Sau resolver đặc thù order 0, trước fallback 100.
+    resolver.setOrder(10); // After specialized resolver order 0, before fallback 100.
     return resolver;
 }
 ```
 
-### 10.1. Khi nào dùng annotation?
+### 10.1. When to Use Annotations?
 
-- Ứng dụng nhỏ, exception gắn riêng với SOAP adapter và Fault code/reason đơn giản.
-- Không cần tạo typed Fault detail phức tạp.
-- Không phải tái sử dụng cùng exception cho nhiều giao thức khác nhau.
+- Small applications where exceptions live specifically in the SOAP adapter with simple Fault codes/reasons.
+- No complex typed Fault detail is needed.
+- The same exception does not need to be shared across multiple protocols.
 
-### 10.2. Khi nào nên tránh?
+### 10.2. When to Avoid?
 
-- Domain exception được dùng chung bởi SOAP, REST, batch, queue: gắn `@SoapFault` làm domain phụ thuộc Spring-WS.
-- Fault reason cần được quốc tế hóa theo người gọi hoặc hợp đồng phức tạp.
-- WSDL yêu cầu typed detail; annotation code/reason **không tự tạo** `detail`.
-- Cần thay mapping tại deploy time mà không sửa exception class.
+- Domain exceptions shared across SOAP, REST, batch, and queues: `@SoapFault` couples the domain to Spring-WS.
+- Fault reasons need caller-driven localization or complex contract rules.
+- WSDL requires typed details; code/reason annotations **do not generate** `detail`.
+- Mappings need changing at deploy time without modifying exception classes.
 
-**Không gắn đồng thời annotation và mapping cho cùng exception rồi bỏ mặc precedence.** Hãy quyết định một nơi chịu trách nhiệm chính cho mỗi fault type.
+**Never attach both annotations and external mappings to the same exception and leave precedence to chance.** Pick one clear owner per fault type.
 
-## 11. Tạo typed Fault detail bằng `customizeFault(...)`
+## 11. Creating Typed Fault Details with `customizeFault(...)`
 
-Khi WSDL có `OrderNotFoundFault`, chỉ đặt `CLIENT,Order not available,en` mới đáp ứng **vỏ SOAP Fault**, chưa tạo typed detail.
+When the WSDL declares `OrderNotFoundFault`, setting `CLIENT,Order not available,en` only fulfills **the outer SOAP Fault**, not the typed detail.
 
-`AbstractSoapFaultDefinitionExceptionResolver` cung cấp hook:
+`AbstractSoapFaultDefinitionExceptionResolver` provides the hook:
 
 ```java
 protected void customizeFault(
         Object endpoint, Exception ex, SoapFault fault);
 ```
 
-`SoapFaultMappingExceptionResolver` kế thừa hook này. Ta có thể viết một subclass cho Fault nghiệp vụ.
+`SoapFaultMappingExceptionResolver` inherits this hook. We can subclass it for business Faults.
 
-### 11.1. Resolver có detail theo XSD
+### 11.1. Resolver Writing XSD-Compliant Detail
 
 **`OrderFaultResolver.java`**:
 
@@ -668,7 +668,7 @@ public final class OrderFaultResolver
             return;
         }
 
-        // XML cố định, KHÔNG nối trực tiếp dữ liệu từ exception.
+        // Fixed XML; NEVER concatenate data directly from exceptions.
         String xml = """
             <ord:OrderNotFoundFault
                 xmlns:ord="urn:example:orders:v1">
@@ -694,55 +694,55 @@ public final class OrderFaultResolver
 }
 ```
 
-Ví dụ chỉ sinh detail **cố định** cho `OrderNotFoundException`. Đối với dữ liệu động, nên dùng **JAXB marshalling từ lớp fault đã sinh bởi XJC** vào `detail.getResult()`, hoặc xây XML bằng API có xử lý escaping an toàn. Không nối các chuỗi từ user/exceptions thành thẻ XML thủ công.
+This example writes **fixed** detail for `OrderNotFoundException`. For dynamic fields, use **JAXB marshalling from XJC-generated fault classes** into `detail.getResult()`, or construct XML via APIs with safe escaping. Never concatenate user/exception strings into XML tags manually.
 
-Một bean `OrderFaultResolver` được cấu hình với `setExceptionMappings(...)` giống mục 8, chỉ thay class resolver được tạo và giữ order `0`. Đừng tạo cả hai resolver domain cho **cùng exception** nếu không có chủ đích; hãy **thay** bean mapping ở mục 8 bằng resolver có detail.
+An `OrderFaultResolver` bean is configured with `setExceptionMappings(...)` just like section 8, swapping only the instantiated resolver class and keeping order `0`. Do not register two domain resolvers for **the exact same exception** unintentionally; **replace** section 8's mapping bean with the detail-writing resolver.
 
-### 11.2. Vì sao không chỉ dùng `fault.addFaultDetail()`?
+### 11.2. Why Not Just Call `fault.addFaultDetail()`?
 
-Phương thức này chỉ tạo container `detail`. Muốn đáp ứng WSDL:
+That method only creates the empty `detail` container. To satisfy the WSDL:
 
-1. Tạo phần tử `{urn:example:orders:v1}OrderNotFoundFault`.
-2. Chứa `code` và `message` đúng namespace, thứ tự và kiểu theo `xs:sequence`.
-3. Bảo đảm không đưa dữ liệu nhạy cảm vào Fault detail.
-4. Kiểm tra response bằng XPath/schema và client được sinh từ WSDL.
-5. Đảm bảo phiên bản SOAP và WSDL binding tương thích.
+1. Create the `{urn:example:orders:v1}OrderNotFoundFault` element.
+2. Include `code` and `message` with the right namespace, element order, and XSD types per `xs:sequence`.
+3. Ensure no sensitive data leaks into the Fault detail.
+4. Verify the response via XPath/schema and WSDL-generated clients.
+5. Ensure SOAP version and WSDL binding compatibility.
 
-Một Fault có `<detail/>` rỗng **không tương đương** typed fault hợp lệ.
+A Fault with an empty `<detail/>` **is not equivalent** to a valid typed fault.
 
-### 11.3. Về ngoại lệ phát sinh khi đang tạo Fault
+### 11.3. Exceptions Thrown While Creating a Fault
 
-Nếu `Transformer`/JAXB marshaller gặp lỗi, bạn đang ở **đường xử lý lỗi của lỗi khác**. Không nên tiếp tục vòng lặp “resolver ném exception → cố tạo Fault mới” vô hạn. Hãy:
+If `Transformer` or the JAXB marshaller fails, you are already inside **the error path of another error**. Avoid an infinite "resolver throws → try building another Fault" loop:
 
-- Giữ logic tạo detail đơn giản, ổn định, test kỹ.
-- Cấu hình fallback hợp lý nhưng không giả định nó bắt mọi lỗi trong resolver trước.
-- Đo/log lỗi nội bộ một cách an toàn.
-- Tránh đưa dữ liệu chưa kiểm chứng qua parser, TransformerFactory hoặc XML schema remote.
-- Bảo vệ XML parser chống XXE/external entities khi xử lý tài liệu không tin cậy; ví dụ trên dùng **XML cố định do ứng dụng định nghĩa**, không phải user-supplied XML.
+- Keep detail creation simple, deterministic, and thoroughly tested.
+- Configure a sensible fallback, without assuming it catches every failure inside an earlier resolver.
+- Measure/log internal failures safely.
+- Avoid feeding untrusted data into parsers, `TransformerFactory`, or remote XML schemas.
+- Harden XML parsers against XXE/external entities when handling untrusted documents; the example above uses **fixed application-defined XML**, not user-supplied XML.
 
-## 12. Phân biệt `SoapFaultMappingExceptionResolver` và `SimpleSoapExceptionResolver` khi cần customize detail
+## 12. Distinguishing `SoapFaultMappingExceptionResolver` and `SimpleSoapExceptionResolver` When Customizing Detail
 
-Cả hai đều có khả năng tạo SOAP Fault, nhưng **hook override không giống nhau**:
+Both can create SOAP Faults, yet their **override hook signatures differ**:
 
-| Base class | Hook thích hợp | Ghi chú |
+| Base class | Appropriate hook | Notes |
 | --- | --- | --- |
-| `AbstractSoapFaultDefinitionExceptionResolver` / `SoapFaultMappingExceptionResolver` | `customizeFault(Object endpoint, Exception ex, SoapFault fault)` | Không có `MessageContext` trong hook này. |
-| `SimpleSoapExceptionResolver` | `customizeFault(MessageContext context, Object endpoint, Exception ex, SoapFault fault)` | Có `MessageContext`; mặc định reason lấy exception message. |
+| `AbstractSoapFaultDefinitionExceptionResolver` / `SoapFaultMappingExceptionResolver` | `customizeFault(Object endpoint, Exception ex, SoapFault fault)` | `MessageContext` is not passed to this hook. |
+| `SimpleSoapExceptionResolver` | `customizeFault(MessageContext context, Object endpoint, Exception ex, SoapFault fault)` | Receives `MessageContext`; default reason uses exception message. |
 
-Một lỗi code thường gặp là copy chữ ký hook của `SimpleSoapExceptionResolver` sang subclass `SoapFaultMappingExceptionResolver` rồi thêm `@Override`: code **không biên dịch** vì chữ ký khác.
+A common coding error is copying `SimpleSoapExceptionResolver`'s hook signature into a `SoapFaultMappingExceptionResolver` subclass with `@Override`: the code **fails to compile** due to the signature mismatch.
 
-Nếu cần `MessageContext` trong custom lỗi có detail, hãy cân nhắc sử dụng đúng base class/hook hoặc thiết kế riêng một `EndpointExceptionResolver` phù hợp. Đừng cố lấy `MessageContext` từ static holder hoặc thread-local một cách không kiểm soát.
+If you need `MessageContext` when writing custom fault detail, pick the matching base class/hook or build a dedicated `EndpointExceptionResolver`. Avoid grabbing `MessageContext` from uncontrolled static holders or thread-locals.
 
-## 13. Phân biệt HTTP status, SOAP Fault và response nghiệp vụ
+## 13. Distinguishing HTTP Status, SOAP Fault, and Business Response
 
-SOAP/HTTP có **hai tầng phản hồi**:
+SOAP/HTTP has **two response layers**:
 
-1. **HTTP**: status code, headers và transport body.
-2. **SOAP**: Envelope, Body, Fault hoặc response payload.
+1. **HTTP:** status code, headers, and transport body.
+2. **SOAP:** Envelope, Body, Fault, or response payload.
 
-Một request có thể nhận HTTP 500 kèm SOAP 1.1 Fault; một lỗi handshake mTLS lại có thể khiến không nhận được SOAP Envelope nào. Gateway từ chối request lớn có thể trả HTTP 413 theo cấu hình.
+A request can receive HTTP 500 with a SOAP 1.1 Fault; an mTLS handshake failure may leave zero SOAP Envelope on the client. A gateway rejecting oversized requests may return HTTP 413 per configuration.
 
-### 13.1. Không tự “sửa” mọi lỗi bằng HTTP 200
+### 13.1. Do Not "Fix" Every Error with HTTP 200
 
 Anti-pattern:
 
@@ -751,90 +751,90 @@ try {
     return getOrderResponse(request);
 } catch (Exception ex) {
     httpResponse.setStatus(200);
-    return new GetOrderResponse(); // Rỗng, sai contract và che mất lỗi!
+    return new GetOrderResponse(); // Empty, violates contract and hides errors!
 }
 ```
 
-Trong SOAP contract-first, nếu WSDL cam kết SOAP Fault thì trả một `GetOrderResponse` rỗng không tương đương Fault. Client có thể hiểu nhầm thao tác thành công hoặc lỗi JAXB khi unmarshal.
+In contract-first SOAP, if the WSDL promises a SOAP Fault, returning an empty `GetOrderResponse` is not equivalent. Clients may misinterpret it as success or hit JAXB unmarshalling errors.
 
-### 13.2. Không hard-code duy nhất HTTP status để nhận biết Fault
+### 13.2. Do Not Hardcode HTTP Status Alone to Detect Faults
 
-Một client SOAP nên phân tích **SOAP message và SOAP Fault** qua stack phù hợp, chứ không chỉ dựa vào `status==500` hay `status==200`. Hành vi HTTP cụ thể phụ thuộc SOAP version, binding, message sender và gateway.
+A SOAP client should inspect **the SOAP message and SOAP Fault** via the proper stack, rather than relying solely on `status==500` or `status==200`. Exact HTTP behavior depends on SOAP version, binding, message sender, and gateway.
 
-Với các lỗi **trước** SOAP parsing (TLS, HTTP body size, proxy), client cũng phải xử lý **transport exception** riêng.
+For errors **before** SOAP parsing (TLS, HTTP body size, proxy), clients must also handle **transport exceptions** separately.
 
-### 13.3. SOAPAction có ảnh hưởng gì?
+### 13.3. How Does `SOAPAction` Affect Things?
 
-SOAPAction của SOAP 1.1 nằm ở HTTP binding và có thể được sử dụng để chọn operation, nhưng **không chứng minh danh tính** và không tự quyết định Fault nghiệp vụ. Nếu SOAPAction mâu thuẫn payload QName, cần quy tắc routing/conformance phù hợp; domain `OrderNotFoundException` không phải nơi xử lý mâu thuẫn protocol đó.
+SOAP 1.1's `SOAPAction` lives in the HTTP binding and may help route to an operation, yet it **does not prove identity** and does not decide business Faults on its own. If `SOAPAction` conflicts with the payload QName, enforce routing/conformance rules; domain `OrderNotFoundException` is not the place to handle protocol conflicts.
 
-## 14. Ranh giới với interceptor và `EndpointAdapter`
+## 14. Boundaries with Interceptors and `EndpointAdapter`
 
-### 14.1. Validation interceptor
+### 14.1. Validation Interceptor
 
-`PayloadValidatingInterceptor` có thể từ chối XML request sai XSD **trước khi endpoint được gọi**. Trong ví dụ, `ORD-42` không khớp `ORD-[0-9]{6}`.
+`PayloadValidatingInterceptor` can reject XSD-invalid XML **before the endpoint is called**. In our example, `ORD-42` does not match `ORD-[0-9]{6}`.
 
-Nếu test `OrderNotFoundException` bằng request `ORD-42` trong môi trường có validator, bạn có thể nhận **schema validation Fault** thay vì Fault nghiệp vụ. Muốn test resolver domain, hãy gửi order ID **hợp lệ theo XSD nhưng không tồn tại**, ví dụ `ORD-999999`.
+If you test `OrderNotFoundException` by sending `ORD-42` with validation active, you will get a **schema validation Fault** instead of the business Fault. To test the domain resolver, send an order ID that is **XSD-valid yet nonexistent**, such as `ORD-999999`.
 
-### 14.2. Security interceptor
+### 14.2. Security Interceptor
 
-`Wss4jSecurityInterceptor` có thể xác minh WS-Security token, timestamp, chữ ký và chứng chỉ theo policy. Lỗi security có thể được security stack tự chuyển thành Fault/chặn request.
+`Wss4jSecurityInterceptor` can verify WS-Security tokens, timestamps, signatures, and certificates per policy. Security errors can be converted into Faults/rejections directly by the security stack.
 
-**Không** map chung mọi lỗi WS-Security thành `OrderNotFoundException`, vì nó sẽ che mất nguyên nhân bảo mật và gây khó phát hiện tấn công. Cần phân loại authentication, authorization, schema và domain errors rõ ràng.
+**Do not** map all WS-Security failures to `OrderNotFoundException`, as that masks security root causes and hinders attack detection. Keep authentication, authorization, schema, and domain errors cleanly separated.
 
-### 14.3. EndpointAdapter/JAXB
+### 14.3. `EndpointAdapter`/JAXB
 
-`DefaultMethodEndpointAdapter` và argument/return-value handlers làm việc với JAXB/XML. Nếu thiếu JAXB runtime, class không có root mapping hoặc method parameter không được hỗ trợ, lỗi có thể xuất hiện **trước khi code nghiệp vụ chạy**.
+`DefaultMethodEndpointAdapter` and argument/return-value handlers work with JAXB/XML. If the JAXB runtime is missing, classes lack root mappings, or method parameter types are unsupported, errors can arise **before business code runs**.
 
-Đừng chữa lỗi JAXB bằng cách chuyển mọi exception thành `Client,Invalid order`. Phải điều tra annotation `@RequestPayload`, `@ResponsePayload`, `ObjectFactory`, namespace và dependency Jakarta trước.
+Do not mask JAXB bugs by mapping every exception to `Client,Invalid order`. Inspect `@RequestPayload`, `@ResponsePayload`, `ObjectFactory`, namespaces, and Jakarta dependencies first.
 
-### 14.4. EndpointInterceptor.handleFault
+### 14.4. `EndpointInterceptor.handleFault`
 
-`handleFault` là callback **quan sát/xử lý một SOAP Fault đã được tạo** trong chain phù hợp. Nó không đồng nghĩa với `resolveException`:
+`handleFault` is a callback for **observing/processing an already-created SOAP Fault** in the applicable chain. It is not synonymous with `resolveException`:
 
-- Resolver biến exception thành response/Fault.
-- Interceptor `handleFault` có thể đo metrics, bổ sung correlation metadata an toàn hoặc thực hiện xử lý cắt ngang.
-- Nếu lỗi xảy ra trước khi endpoint chain tồn tại, callback có thể không chạy.
-- Nếu interceptor tự tạo Fault và dừng request sớm, nó có thể không qua exception resolver như một exception nghiệp vụ.
+- Resolvers turn exceptions into responses/Faults.
+- Interceptor `handleFault` can record metrics, attach safe correlation metadata, or apply cross-cutting processing.
+- If an error occurs before an endpoint chain exists, the callback may not execute.
+- If an interceptor creates a Fault and short-circuits early, it may skip exception resolvers unlike business exceptions.
 
-## 15. Bảo mật và chính sách thông tin trong SOAP Fault
+## 15. Security and Information-Disclosure Policy in SOAP Faults
 
-Một hệ thống doanh nghiệp cần quyết định **client được biết đến mức nào** khi có lỗi.
+An enterprise system must decide **how much clients are allowed to learn** on failure.
 
-### 15.1. Thông tin nên công khai
+### 15.1. Safe to Disclose
 
-- Fault code/reason **ổn định và đã được thỏa thuận**.
-- Mã lỗi nghiệp vụ như `ORDER_NOT_FOUND` nếu hợp đồng cho phép.
-- Correlation ID do server tạo, nếu cần hỗ trợ đối tác báo sự cố.
-- Chỉ dữ liệu thật sự cần để client quyết định retry, sửa yêu cầu hoặc liên hệ hỗ trợ.
+- **Stable, agreed** Fault codes/reasons.
+- Business error codes such as `ORDER_NOT_FOUND` if the contract permits.
+- Server-generated Correlation ID, if needed so partners can report incidents.
+- Only the data genuinely required for clients to decide on retries, fix requests, or contact support.
 
-### 15.2. Thông tin không nên công khai
+### 15.2. Never Disclose
 
-- Stack trace, class name nội bộ, package, đường dẫn file.
-- SQL query, tên bảng, hostname database, URL dịch vụ nội bộ.
-- WS-Security UsernameToken, password digest, nonce, access token, private key hoặc keystore password.
-- Thông tin chứng chỉ không cần thiết hoặc nguyên nhân truststore chi tiết.
-- Việc một đơn hàng thuộc tenant khác có tồn tại hay không.
-- Dữ liệu nhạy cảm trong XML payload, SOAP Header hoặc attachment.
+- Stack traces, internal class names, packages, or file paths.
+- SQL queries, table names, database hostnames, or internal service URLs.
+- WS-Security UsernameTokens, password digests, nonces, access tokens, private keys, or keystore passwords.
+- Unnecessary certificate details or detailed truststore rejection reasons.
+- Whether an order belonging to another tenant exists.
+- Sensitive data from XML payloads, SOAP Headers, or attachments.
 
-### 15.3. Authentication không đồng nghĩa authorization
+### 15.3. Authentication Is Not Authorization
 
-Một client có thể ký SOAP message hợp lệ nhưng gửi `tenantId`/`orderId` không thuộc quyền. Application service phải kiểm tra **authenticated principal + operation + tenant + resource** trước khi trả dữ liệu.
+A client may sign a SOAP message validly yet send a `tenantId`/`orderId` outside its permissions. Application services must verify **authenticated principal + operation + tenant + resource** before returning data.
 
-Nếu caller không có quyền, Fault nên được thiết kế để **không tiết lộ** dữ liệu hay việc tài nguyên tồn tại. Một trường hợp “không tồn tại” ở client có thể được che để tránh enumeration theo chính sách, nhưng server cần log loại lỗi thật ở kênh được bảo vệ.
+When a caller lacks permission, Faults should be designed to **disclose neither data nor resource existence**. A client-facing "not found" response may intentionally mask unauthorized resources per policy to prevent enumeration, while the server logs the true error category on a protected channel.
 
-### 15.4. Fault detail cũng có thể phải được ký
+### 15.4. Fault Details May Also Need Signing
 
-Nếu hợp đồng WS-Security yêu cầu **response signature**, Fault (kể cả detail) có thể cần được bảo vệ theo security profile. Đừng cho một interceptor tùy tiện sửa signed parts sau khi ký.
+If the WS-Security contract mandates **response signatures**, Faults (including `detail`) may need protection under the security profile. Do not let an arbitrary interceptor mutate signed parts after signing.
 
-Với XML security, bảo đảm parser an toàn chống XXE/entity expansion và kết quả xác minh chữ ký tương ứng đúng phần SOAP Body/Header mà application thực sự xử lý. Fault resolver **không thay thế** các kiểm tra này.
+For XML security, ensure parsers are hardened against XXE/entity expansion and that signature verification covers the exact SOAP Body/Header elements consumed by the application. Fault resolvers **do not replace** these checks.
 
-## 16. Logging, metrics và correlation trên đường Fault
+## 16. Logging, Metrics, and Correlation on the Fault Path
 
-Lỗi không nên biến mất vì đã được resolver xử lý thành công.
+Errors must not vanish silently just because a resolver handled them successfully.
 
-### 16.1. Ghi log nội bộ có kiểm soát
+### 16.1. Controlled Internal Logging
 
-Một mẫu vận hành:
+An operational log pattern:
 
 ```text
 requestId      = 83c9...
@@ -845,30 +845,30 @@ exceptionType  = OrderNotFoundException
 durationMs     = 27
 ```
 
-Không cần ghi nguyên SOAP Envelope. Nếu muốn log exception stack trace ở server, phải có chính sách retention, masking, quyền truy cập và sampling phù hợp.
+There is no need to log entire SOAP Envelopes. If server logs record exception stack traces, enforce retention, masking, access control, and appropriate sampling policies.
 
-### 16.2. Phân loại metric
+### 16.2. Metric Classification
 
-| Chỉ số | Nguồn hợp lý | Rủi ro đo sai |
+| Metric | Appropriate source | Mis-measurement risk |
 | --- | --- | --- |
-| SOAP Fault nghiệp vụ | Resolver + `handleFault` khi áp dụng | Nếu chỉ đếm exception chưa xử lý, sẽ bỏ sót Fault đã được resolver xử lý. |
-| Request XSD invalid | Validation interceptor | Có thể chưa gọi endpoint/service. |
-| WS-Security invalid | Security interceptor/stack | Có thể bị chặn trước resolver nghiệp vụ. |
-| HTTP 413, TLS failure, gateway timeout | Gateway/transport | `handleFault` của endpoint không quan sát được. |
-| Exception hệ thống | Server logging/metrics | Không đưa exception message raw ra client. |
-| Operation latency | Dispatcher/interceptor/HTTP metrics | Completion callback không chứng minh client nhận response. |
+| Business SOAP Fault | Resolver + `handleFault` when applicable | Counting only unhandled exceptions misses Faults handled by resolvers. |
+| XSD-invalid request | Validation interceptor | Endpoint/service may never have been called. |
+| WS-Security invalid | Security interceptor/stack | May be blocked before business resolvers run. |
+| HTTP 413, TLS failure, gateway timeout | Gateway/transport | Endpoint `handleFault` cannot observe these. |
+| System exception | Server logging/metrics | Never expose raw exception messages to clients. |
+| Operation latency | Dispatcher/interceptor/HTTP metrics | Completion callback does not prove the client received the response. |
 
 ### 16.3. Correlation ID
 
-Nếu trả `X-Request-ID` ở HTTP header hoặc SOAP Header, phải phân biệt **server-generated ID** với client-provided correlation ID. Không dùng ID do client tự đặt làm bằng chứng xác thực hoặc chống replay.
+If returning `X-Request-ID` in HTTP headers or SOAP Headers, distinguish **server-generated IDs** from client-provided correlation IDs. Never use client-supplied IDs as authentication or replay protection.
 
-Với Fault sau khi endpoint được xử lý, interceptor có thể đọc `MessageContext` để gắn trace. Với lỗi xảy ra trước dispatcher, cần tạo ID sớm hơn tại gateway/Servlet filter nếu muốn quan sát cả đường đó.
+For Faults after endpoint processing, interceptors can inspect `MessageContext` to attach traces. For failures before the dispatcher, generate IDs earlier at the gateway/Servlet filter to observe that path as well.
 
-## 17. Unit test: business exception độc lập SOAP
+## 17. Unit Testing: Business Exceptions Independent of SOAP
 
-Đầu tiên kiểm tra application service, không cần server hay SOAP Envelope.
+First test the application service without needing a server or SOAP Envelope.
 
-Ví dụ Mockito/JUnit:
+Mockito/JUnit example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -902,11 +902,11 @@ class OrderLookupServiceTest {
 }
 ```
 
-Đoạn test giả định các lớp application/domain từ mục 7 đã có và được import tương ứng. Test này xác nhận business behavior, **không khẳng định SOAP Fault code/reason/detail**.
+This test assumes the application/domain classes from section 7 exist and are imported appropriately. It verifies business behavior, **not SOAP Fault codes/reasons/details**.
 
-### 17.1. Unit test trực tiếp endpoint
+### 17.1. Direct Endpoint Unit Test
 
-Có thể tạo `OrderEndpoint` bằng constructor injection:
+You can instantiate `OrderEndpoint` via constructor injection:
 
 ```java
 OrderLookupService fakeService = orderId -> {
@@ -922,15 +922,15 @@ assertThrows(
         () -> endpoint.getOrder(request));
 ```
 
-Kết quả chứng minh endpoint **không nuốt exception**. Không có `MessageDispatcher` nên `EndpointExceptionResolver` chưa được gọi. Để kiểm tra SOAP Fault, chuyển sang test integration của Spring-WS.
+This confirms the endpoint **does not swallow exceptions**. Without `MessageDispatcher`, `EndpointExceptionResolver` has not run yet. To test SOAP Faults, move to Spring-WS integration tests.
 
-## 18. Test Fault qua `MockWebServiceClient`
+## 18. Testing Faults with `MockWebServiceClient`
 
-`MockWebServiceClient` đưa payload vào `MessageDispatcher` trong Spring ApplicationContext, nhờ đó kiểm tra mapping, adapter/JAXB, resolver và SOAP response **đã được cấu hình** mà không cần HTTP socket thật.
+`MockWebServiceClient` feeds payloads into `MessageDispatcher` inside the Spring `ApplicationContext`, verifying configured mappings, adapters/JAXB, resolvers, and SOAP responses without opening a real HTTP socket.
 
-### 18.1. Test configuration
+### 18.1. Test Configuration
 
-Ví dụ test dùng Spring Test, JUnit 5 và Spring-WS Test:
+Example using Spring Test, JUnit 5, and Spring-WS Test:
 
 ```java
 package com.example.orders.soap;
@@ -996,13 +996,13 @@ class OrderSoapFaultTest {
 }
 ```
 
-Ở đây `OrderFaultConfiguration` là một bean configuration **giả định** tạo `OrderFaultResolver` theo mục 11, có mapping cho `OrderNotFoundException` và order thích hợp. Nó **thay cho** `DomainFaultConfiguration` nếu cả hai cùng xử lý exception này; đừng import trùng rồi phụ thuộc thứ tự không xác định.
+Here `OrderFaultConfiguration` is a **hypothetical** configuration bean creating `OrderFaultResolver` from section 11 with a mapping for `OrderNotFoundException` and appropriate order. It **replaces** `DomainFaultConfiguration` if both handle this exception; do not import both and rely on accidental ordering.
 
-Ví dụ dùng XPath dựa trên `local-name()/namespace-uri()` để không lệ thuộc tiền tố XML cụ thể, nhưng trong test production nên xác minh namespace **cho cả các child elements** theo XSD hoặc dùng namespace mapping tường minh. Có thể dùng `ResponseMatchers.xpath(String, Map<String,String>)` cùng `evaluatesTo(...)`.
+The example uses `local-name()/namespace-uri()` in XPath to avoid depending on a specific XML prefix, though production tests should verify namespaces **on child elements as well** per the XSD or use explicit namespace mappings. You can use `ResponseMatchers.xpath(String, Map<String,String>)` with `evaluatesTo(...)`.
 
-### 18.2. Bean config cho test typed fault
+### 18.2. Bean Configuration for the Typed Fault Test
 
-Để biến `OrderFaultConfiguration` trong test thành cấu hình thực tế, dùng:
+To turn `OrderFaultConfiguration` in the test into real configuration, use:
 
 ```java
 @Configuration
@@ -1023,254 +1023,253 @@ public class OrderFaultConfiguration {
 }
 ```
 
-Các imports của `Properties`, `Bean`, `Configuration`, `OrderNotFoundException` và `OrderFaultResolver` theo package ví dụ đã có ở phần trước. Đây là bean **thay thế** cho mapping domain của mục 8 khi cần typed detail.
+Imports for `Properties`, `Bean`, `Configuration`, `OrderNotFoundException`, and `OrderFaultResolver` follow the packages shown earlier. This bean **replaces** section 8's domain mapping when typed detail is required.
 
-### 18.3. Test các trường hợp phủ định
+### 18.3. Negative Test Cases
 
-Nên có ít nhất các case:
+Include at least these cases:
 
-- Request `ORD-000042` hợp lệ và service trả status → **không có SOAP Fault**.
-- Request `ORD-999999` hợp lệ theo XSD nhưng service không tìm thấy → **typed OrderNotFoundFault**.
-- Request `ORD-42` sai XSD và schema validator bật → **validation failure**, không gọi business service.
-- Service ném exception hệ thống bất ngờ → **fallback Fault** với reason an toàn, không chứa stack trace.
-- Chữ ký/timestamp WS-Security không hợp lệ → **security rejection** trước nghiệp vụ nếu policy yêu cầu.
-- Payload QName không khớp `@PayloadRoot` → kiểm tra lỗi mapping; không giả định domain resolver chạy.
-- SOAP 1.2 test riêng → `Sender/Receiver`, `Code/Reason` đúng binding.
-- Có WSDL typed fault → client codegen từ WSDL giải mã được Fault detail.
+- Valid `ORD-000042` request where service returns status → **no SOAP Fault**.
+- XSD-valid `ORD-999999` request not found by service → **typed `OrderNotFoundFault`**.
+- XSD-invalid `ORD-42` request with schema validator enabled → **validation failure**, business service not called.
+- Service throws unexpected system exception → **fallback Fault** with safe reason, no stack trace.
+- Invalid WS-Security signature/timestamp → **security rejection** before business logic if policy requires.
+- Payload QName does not match `@PayloadRoot` → verify mapping failure; do not assume domain resolver runs.
+- Dedicated SOAP 1.2 tests → `Sender/Receiver`, `Code/Reason` match binding.
+- With WSDL typed fault → client generated from WSDL decodes the Fault detail.
 
-### 18.4. Mock dispatcher không phải HTTP/TLS test
+### 18.4. Mock Dispatcher Is Not an HTTP/TLS Test
 
-`MockWebServiceClient` kiểm tra pipeline Spring-WS trong context, nhưng không đủ để xác minh:
+`MockWebServiceClient` tests the Spring-WS pipeline inside the context, but cannot verify:
 
-- TLS/mTLS handshake và certificate trust.
-- Servlet mapping, reverse proxy, Content-Type/SOAPAction thực và HTTP status theo binding.
-- Message size limit, timeout và kết nối mạng.
-- WS-Security security profile đã triển khai đúng trên gateway nếu test context không có interceptor.
-- Interoperability với SOAP client của đối tác (JAX-WS, .NET/WCF hoặc stack khác).
+- TLS/mTLS handshakes and certificate trust.
+- Servlet mappings, reverse proxies, actual Content-Type/SOAPAction, and binding HTTP status codes.
+- Message size limits, timeouts, and network connectivity.
+- WS-Security policies enforced at a gateway if interceptors are absent from the test context.
+- Interoperability with partner SOAP clients (JAX-WS, .NET/WCF, or other stacks).
 
-Vì vậy, cần thêm **integration test qua HTTPS** và test với client thực được tạo từ WSDL khi yêu cầu enterprise interoperability.
+Therefore add **HTTPS integration tests** and tests with real WSDL-generated clients whenever enterprise interoperability is required.
 
-## 19. Thứ tự resolver, transaction và lỗi sau commit
+## 19. Resolver Order, Transactions, and Post-Commit Errors
 
-Một response SOAP Fault có thể được tạo sau khi application service đã thực hiện thay đổi dữ liệu. **Fault không tự rollback giao dịch.**
+A SOAP Fault response can be produced after the application service has already persisted data changes. **A Fault does not automatically roll back transactions.**
 
-### 19.1. Lỗi thường gặp
+### 19.1. Common Pitfall
 
 ```text
-SubmitOrder() bắt đầu
-  → lưu order vào DB, commit
-  → gọi SOAP downstream, timeout
-  → EndpointExceptionResolver tạo Server Fault
-  → client không biết order đã được tạo
-  → client retry, có thể tạo order thứ hai
+SubmitOrder() starts
+  → saves order to DB, commits
+  → calls downstream SOAP, times out
+  → EndpointExceptionResolver emits Server Fault
+  → client does not know the order was created
+  → client retries, potentially creating a second order
 ```
 
-Đây là bài toán **consistency và idempotency**, không thể giải quyết chỉ bằng `SoapFaultMappingExceptionResolver`.
+This is a **consistency and idempotency** problem that cannot be solved by `SoapFaultMappingExceptionResolver` alone.
 
-### 19.2. Thiết kế an toàn hơn
+### 19.2. Safer Design
 
-- Xác định transaction boundary tại application service.
-- Áp dụng idempotency key cho thao tác ghi, gắn với authenticated principal/tenant và request scope.
-- Kiểm tra retry semantics và timeout đối tác.
-- Với side effect hệ thống ngoài, cân nhắc outbox/saga hoặc quy trình hòa giải trạng thái.
-- Thiết kế Fault code/detail đủ ổn định để client phân biệt “có thể retry”, “không nên retry” và “trạng thái chưa xác định”, **không để exception message quyết định**.
-- Không coi HTTP 500 hay `Server Fault` là bằng chứng transaction chắc chắn rollback.
+- Define transaction boundaries cleanly at the application service.
+- Enforce idempotency keys for write operations, bound to authenticated principal/tenant and request scope.
+- Review partner retry semantics and timeouts.
+- For external side effects, consider outbox/saga patterns or state reconciliation.
+- Design Fault codes/details stable enough for clients to distinguish "retryable", "do not retry", and "unknown state", **never letting exception messages drive decisions**.
+- Never treat HTTP 500 or a `Server Fault` as proof that the transaction rolled back.
 
-**Quan trọng:** Có thể request đã hoàn tất ở DB nhưng response bị mất trên network. Resolver chỉ xử lý ngoại lệ đi qua pipeline; không cung cấp exactly-once delivery.
+**Important:** A request may complete in the DB while the response is lost on the network. Resolvers only handle exceptions traveling through the pipeline; they do not provide exactly-once delivery.
 
-## 20. Quản lý phiên bản và tương thích của SOAP Fault
+## 20. Versioning and Compatibility of SOAP Faults
 
-Một thay đổi nhỏ ở schema Fault có thể làm hỏng client dù operation vẫn có request/response giống cũ.
+A small change in a Fault schema can break clients even when an operation's normal request/response remain unchanged.
 
-### 20.1. Những thay đổi có tác động
+### 20.1. High-Impact Changes
 
-| Thay đổi | Rủi ro |
+| Change | Risk |
 | --- | --- |
-| Đổi namespace `OrderNotFoundFault` | Client codegen từ WSDL cũ không nhận typed detail. |
-| Đổi thứ tự `code` và `message` trong `xs:sequence` | XSD validation của client có thể từ chối. |
-| Xóa một trường Fault bắt buộc | Client có thể không unmarshal được. |
-| Đổi `code` enum hoặc ý nghĩa retry | Logic client có thể xử lý sai. |
-| Đổi SOAP 1.1 sang SOAP 1.2 | Khác Envelope namespace, Fault structure và binding. |
-| Chỉ đổi Java package của exception | Có thể ảnh hưởng code Java nội bộ, nhưng XML contract chưa chắc đổi. |
-| Chuyển Fault thành normal response “status=ERROR” | Thay đổi logic điều khiển của client và WSDL semantics. |
-| Bật WS-Security bắt buộc trên Fault response | Client cũ có thể không xác minh/giải mã đúng nếu profile khác. |
+| Changing namespace of `OrderNotFoundFault` | Clients generated from older WSDLs fail to recognize typed detail. |
+| Reordering `code` and `message` in `xs:sequence` | Client XSD validation may reject the Fault. |
+| Removing a required Fault field | Clients may fail to unmarshal. |
+| Changing `code` enum values or retry semantics | Client logic may behave erroneously. |
+| Switching SOAP 1.1 to SOAP 1.2 | Envelope namespace, Fault structure, and binding all change. |
+| Renaming only the Java exception package | May affect internal Java code, though XML contract need not change. |
+| Turning a Fault into a normal `"status=ERROR"` response | Breaks client control flow and WSDL semantics. |
+| Enabling mandatory WS-Security on Fault responses | Older clients may fail to verify/decrypt if profiles differ. |
 
-### 20.2. Kế hoạch tương thích
+### 20.2. Compatibility Plan
 
-1. Version hóa XSD/WSDL và cả Fault elements.
-2. Tạo **golden SOAP Fault XML** cho bản cũ/mới.
-3. Kiểm tra QName, order, kiểu và namespace bằng XSD validation.
-4. Tạo client từ WSDL để kiểm tra typed fault handling.
-5. Test server mới → client cũ và client mới → server cũ khi hỗ trợ song song.
-6. Nếu thay đổi breaking, cân nhắc namespace/endpoint/WSDL version mới hoặc giai đoạn dual support.
-7. Ghi rõ phần nào là **Fault hợp đồng** và phần nào là lỗi transport ngoài SOAP.
+1. Version XSD/WSDL together with Fault elements.
+2. Maintain **golden SOAP Fault XML** fixtures for old and new versions.
+3. Verify QNames, ordering, types, and namespaces via XSD validation.
+4. Generate clients from the WSDL to verify typed fault handling.
+5. Test new server → old client and new client → old server during parallel support.
+6. For breaking changes, consider a new namespace/endpoint/WSDL version or a dual-support window.
+7. Document clearly which errors are **contracted Faults** vs. out-of-band transport failures.
 
-**Không coi “Java exception vẫn cùng tên” là bằng chứng contract tương thích.** Hợp đồng SOAP nằm trên wire XML/WSDL.
+**Never treat "same Java exception name" as proof of contract compatibility.** The SOAP contract lives on the wire in XML/WSDL.
 
-## 21. Chẩn đoán lỗi thường gặp
+## 21. Troubleshooting Common Issues
 
-| Triệu chứng | Nguyên nhân có thể | Hướng kiểm tra |
+| Symptom | Possible cause | Where to check |
 | --- | --- | --- |
-| Domain exception làm HTTP lỗi, không có Fault | Resolver không được đăng ký, không match hoặc exception không đi qua chain. | Kiểm tra ApplicationContext, order và logs dispatcher. |
-| Fault luôn là `Server/Internal error` | Fallback bắt mọi exception trước resolver domain. | Kiểm tra `setOrder`, `setDefaultFault` và scope mapping. |
-| Annotation `@SoapFault` không có tác dụng | Thiếu `SoapFaultAnnotationExceptionResolver` hoặc bị resolver khác bắt trước. | Đăng ký bean/precedence; test riêng. |
-| Fault có code/reason nhưng thiếu `detail` | Resolver cơ bản không tự sinh typed detail. | Hook `customizeFault`, XSD/WSDL, XPath test. |
-| Fault detail bị nhân đôi root element | Marshaller ghi XML không đúng Result/container. | Kiểm tra `detail.getResult()` và XML thực trên wire. |
-| Client codegen không hiểu Fault detail | QName/namespace/WSDL fault part không khớp. | So sánh XSD global element, WSDL binding/fault và response. |
-| Request invalid không vào domain resolver | XSD validator chặn sớm. | Test validation layer và use case layer riêng. |
-| Lỗi chữ ký không vào domain resolver | WS-Security interceptor xử lý riêng. | Kiểm tra WSS4J/security config và negative test. |
-| XML malformed không có SOAP Fault | Parser/message factory thất bại trước endpoint. | Phân biệt lỗi transport/parse với endpoint invocation. |
-| SOAP 1.2 client không đọc được `faultstring` | Client vẫn parse theo SOAP 1.1. | Kiểm tra binding/namespace/Code/Reason. |
-| Fault reason lộ SQL hoặc token | Default exception message được đưa ra client. | Dùng reason cố định, fallback an toàn, kiểm tra log/response. |
-| Ứng dụng có Fault nhưng order vẫn được lưu | Transaction đã commit trước exception. | Ranh giới giao dịch, retry/idempotency/outbox. |
-| Fault bị sửa làm chữ ký invalid | Interceptor/security signing sai thứ tự. | Kiểm tra signed parts và SOAP response thực. |
-| Test Mockito pass nhưng HTTP client không giải mã Fault | Chỉ test method Java, chưa test WSDL/transport. | Thêm MockWebServiceClient và integration conformance. |
+| Domain exception returns HTTP error with no Fault | Resolver unregistered, unmatched, or exception bypassed chain. | Inspect `ApplicationContext`, ordering, and dispatcher logs. |
+| Fault is always `Server/Internal error` | Fallback catches everything before domain resolver. | Check `setOrder`, `setDefaultFault`, and mapping scope. |
+| `@SoapFault` annotation has no effect | Missing `SoapFaultAnnotationExceptionResolver` or shadowed by earlier resolver. | Register bean/precedence; test specifically. |
+| Fault has code/reason but lacks `detail` | Basic resolvers do not auto-generate typed detail. | Use `customizeFault`, XSD/WSDL, XPath tests. |
+| Fault detail duplicates root element | Marshaller wrote XML to wrong Result/container. | Inspect `detail.getResult()` and actual wire XML. |
+| Generated client fails to recognize Fault detail | QName/namespace/WSDL fault part mismatch. | Compare global XSD element, WSDL binding/fault, and response. |
+| Invalid request bypasses domain resolver | XSD validator rejected it early. | Test validation layer and use-case layer separately. |
+| Signature error bypasses domain resolver | WS-Security interceptor handles it independently. | Inspect WSS4J/security config and negative tests. |
+| Malformed XML yields no SOAP Fault | Parser/message factory failed before endpoint. | Separate transport/parse errors from endpoint invocation. |
+| SOAP 1.2 client cannot find `faultstring` | Client still parses SOAP 1.1 tags. | Check binding/namespace/`Code`/`Reason`. |
+| Fault reason leaks SQL or tokens | Default exception message sent to client. | Use fixed reasons, safe fallback, inspect logs/responses. |
+| Fault emitted yet order still saved | Transaction committed before exception. | Transaction boundaries, retry/idempotency/outbox. |
+| Mutated Fault breaks signature | Interceptor/security signing order wrong. | Inspect signed parts and actual SOAP response. |
+| Mockito tests pass yet HTTP client fails to decode Fault | Only Java methods tested, not WSDL/transport. | Add `MockWebServiceClient` and integration conformance tests. |
 
-### 21.1. Cách điều tra có hệ thống
+### 21.1. Systematic Investigation Flow
 
 ```text
-SOAP client thấy lỗi
+SOAP client observes error
    ↓
-Lỗi HTTP/TLS/transport hay có SOAP Envelope?
+HTTP/TLS/transport error or SOAP Envelope present?
    ↓
-Nếu SOAP: Envelope version và Fault structure đúng chưa?
+If SOAP: are Envelope version and Fault structure valid?
    ↓
-Spring-WS có chọn được EndpointMapping/EndpointAdapter?
+Did Spring-WS match EndpointMapping/EndpointAdapter?
    ↓
-Lỗi phát sinh tại interceptor, JAXB hay business service?
+Did failure occur in interceptor, JAXB, or business service?
    ↓
-Exception có đi vào EndpointExceptionResolver chain?
+Did exception enter the EndpointExceptionResolver chain?
    ↓
-Resolver nào trả true? Resolver nào trả false?
+Which resolver returned true? Which returned false?
    ↓
-SOAP Fault code, reason, detail có khớp WSDL/XSD?
+Do SOAP Fault code, reason, and detail match WSDL/XSD?
    ↓
-Response có bị security interceptor/gateway chỉnh/sửa/chặn?
+Did a security interceptor or gateway alter/block the response?
    ↓
-Client đối tác có giải mã và xử lý đúng không?
+Can the partner client decode and handle it accurately?
 ```
 
-Không bắt đầu bằng việc đổi tất cả exception thành `RuntimeException` hoặc catch mọi lỗi trong endpoint; hãy xác định **lớp đầu tiên lệch trách nhiệm**.
+Do not start by wrapping every exception in `RuntimeException` or catching everything in endpoints; locate **the first layer whose contract boundary diverged**.
 
-## 22. Checklist trước khi phát hành SOAP Fault contract
+## 22. Pre-Release Checklist for a SOAP Fault Contract
 
-- [ ] Mỗi lỗi nghiệp vụ quan trọng có quy ước rõ về normal response hay SOAP Fault.
-- [ ] WSDL/XSD có typed fault detail khi client cần giải mã lỗi theo kiểu.
-- [ ] SOAP 1.1/1.2 binding và Fault code/reason được kiểm thử đúng phiên bản.
-- [ ] Domain exception không phụ thuộc SOAP nếu ứng dụng có nhiều adapter/giao thức.
-- [ ] `EndpointExceptionResolver` được đăng ký đúng ApplicationContext và có thứ tự rõ ràng.
-- [ ] Resolver đặc thù không bị fallback bắt trước; không có defaultFault quá rộng ở resolver đầu tiên.
-- [ ] Reason/detail công khai ổn định, không chứa exception message/raw stack trace/SQL/token.
-- [ ] Custom `customizeFault` tạo đúng XML root QName, field, kiểu và thứ tự theo XSD.
-- [ ] Resolver xử lý detail không tự ném exception khi gặp dữ liệu bình thường.
-- [ ] Request invalid được schema validator xử lý đúng mà không nhầm domain exception.
-- [ ] WS-Security/TLS failures được phân loại riêng, không chuyển thành lỗi domain tùy tiện.
-- [ ] Không dựa vào resolver để xử lý HTTP 413, TLS handshake hoặc parsing trước dispatcher.
-- [ ] Unit tests cho service và endpoint; `MockWebServiceClient` cho Fault code/reason/detail.
-- [ ] Có integration tests HTTPS/gateway/client được sinh từ WSDL.
-- [ ] Có negative tests xác nhận không tiết lộ tài nguyên của tenant khác.
-- [ ] Có metrics/logging cho Fault, lỗi trước mapping và lỗi transport.
-- [ ] Có chính sách retry/idempotency/transaction cho thao tác ghi khi Fault xảy ra sau side effect.
-- [ ] Khi sửa WSDL/XSD, có đánh giá backward/forward compatibility của Fault.
-- [ ] Các endpoint mới được security/validation interceptors bảo vệ đúng phạm vi.
-- [ ] Không ghi trực tiếp SOAP XML từ catch block trong từng `@Endpoint`.
+- [ ] Every major business error clearly specifies normal response vs. SOAP Fault.
+- [ ] WSDL/XSD defines typed fault details when clients need strongly typed decoding.
+- [ ] SOAP 1.1/1.2 bindings and Fault codes/reasons are tested per version.
+- [ ] Domain exceptions remain SOAP-independent when multiple adapters/protocols exist.
+- [ ] `EndpointExceptionResolver`s are registered in `ApplicationContext` with explicit ordering.
+- [ ] Specialized resolvers are not shadowed by fallbacks; no overly broad `defaultFault` on the first resolver.
+- [ ] Public reasons/details are stable and leak no exception messages/raw stack traces/SQL/tokens.
+- [ ] Custom `customizeFault` emits accurate XML root QNames, fields, types, and XSD ordering.
+- [ ] Detail-writing resolvers do not throw exceptions on normal error data.
+- [ ] Invalid requests are handled cleanly by schema validation without masquerading as domain exceptions.
+- [ ] WS-Security/TLS failures are classified separately rather than turned into arbitrary domain errors.
+- [ ] Resolvers are not relied upon for HTTP 413, TLS handshakes, or pre-dispatcher parsing.
+- [ ] Unit tests cover services and endpoints; `MockWebServiceClient` covers Fault code/reason/detail.
+- [ ] Integration tests cover HTTPS/gateways/WSDL-generated clients.
+- [ ] Negative tests verify no cross-tenant resource existence leaks.
+- [ ] Metrics/logging track Faults, pre-mapping failures, and transport errors.
+- [ ] Retry/idempotency/transaction policies cover write operations when Faults occur after side effects.
+- [ ] When editing WSDL/XSD, backward/forward Fault compatibility is evaluated.
+- [ ] Newly added endpoints sit under the proper security/validation interceptor scope.
+- [ ] No `@Endpoint` builds raw SOAP XML inside catch blocks.
 
-## 23. Bài tập thực hành và đáp án
+## 23. Practice Exercises and Answers
 
-### Bài 1 — Phân biệt nhiệm vụ
+### Exercise 1 — Separating Responsibilities
 
-Client gửi `GetOrderRequest` đúng QName. `OrderLookupService` ném `OrderNotFoundException`. Thành phần nào chọn endpoint, thành phần nào gọi method, thành phần nào có thể tạo SOAP Fault từ exception?
+A client sends a `GetOrderRequest` with a valid QName. `OrderLookupService` throws `OrderNotFoundException`. Which component selects the endpoint, which invokes the method, and which can turn the exception into a SOAP Fault?
 
-**Đáp án:** `EndpointMapping` chọn endpoint, `EndpointAdapter` gọi method và xử lý JAXB, còn `EndpointExceptionResolver` xử lý exception khi nó đi qua resolver chain. Không phải `EndpointMapping` tự tạo Fault nghiệp vụ.
+**Answer:** `EndpointMapping` selects the endpoint, `EndpointAdapter` invokes the method and handles JAXB, and `EndpointExceptionResolver` resolves the exception once it enters the resolver chain. `EndpointMapping` does not generate business Faults itself.
 
-### Bài 2 — `true`/`false`
+### Exercise 2 — `true`/`false`
 
-Resolver A trả `false` với `OrderNotFoundException`; resolver B nhận cùng exception và tạo Fault. Có thể nói A đã xử lý lỗi không?
+Resolver A returns `false` for `OrderNotFoundException`; Resolver B receives the same exception and creates a Fault. Can we say A handled the error?
 
-**Đáp án:** Không. `false` nghĩa là A chưa xử lý, cho phép cơ chế thử resolver tiếp theo; B trả `true` khi đã giải quyết lỗi. Giá trị này không biểu thị “nghiệp vụ thành công”.
+**Answer:** No. `false` means A did not handle it, allowing the dispatcher to try the next resolver; B returns `true` after resolving the error. The boolean does not signify "business success".
 
-### Bài 3 — Missing schema validation
+### Exercise 3 — Missing Schema Validation
 
-`orderId=ORD-42` sai pattern XSD, nhưng JAXB vẫn tạo được một Java String. Tại sao?
+`orderId=ORD-42` violates the XSD pattern, yet JAXB still binds a Java `String`. Why?
 
-**Đáp án:** JAXB unmarshalling không tự thực thi mọi XSD facet nếu không cấu hình validation. Bật `PayloadValidatingInterceptor` hoặc schema validation theo chính sách; lỗi dữ liệu có thể bị chặn trước endpoint và không ném `OrderNotFoundException`.
+**Answer:** JAXB unmarshalling does not automatically enforce every XSD facet unless validation is configured. Enable `PayloadValidatingInterceptor` or policy-aligned schema validation; invalid input can then be stopped before the endpoint without throwing `OrderNotFoundException`.
 
-### Bài 4 — Resolver precedence
+### Exercise 4 — Resolver Precedence
 
-Bean fallback có `setDefaultFault(SERVER)` và order `-100`. Resolver domain có order `0` nhưng không bao giờ thấy exception. Vì sao?
+A fallback bean sets `setDefaultFault(SERVER)` with order `-100`. A domain resolver has order `0` but never sees any exception. Why?
 
-**Đáp án:** Fallback được thử trước và nhận mọi exception nhờ defaultFault. Hãy đặt resolver đặc thù trước fallback và test precedence.
+**Answer:** The fallback runs first and consumes every exception via `defaultFault`. Always place specialized resolvers ahead of fallbacks and test precedence.
 
-### Bài 5 — Typed detail
+### Exercise 5 — Typed Detail
 
-WSDL khai báo `OrderNotFoundFault`, nhưng response chỉ có `faultcode` và `faultstring`. Đã đủ contract chưa?
+The WSDL declares `OrderNotFoundFault`, yet the response contains only `faultcode` and `faultstring`. Does that satisfy the contract?
 
-**Đáp án:** Chưa, nếu WSDL/client yêu cầu typed fault detail. Resolver phải ghi `<ord:OrderNotFoundFault>` theo XSD và test QName/children. `@SoapFault` không tự tạo phần detail này.
+**Answer:** No, if the WSDL/clients require typed fault detail. The resolver must write `<ord:OrderNotFoundFault>` per XSD and be verified for QName and child elements. `@SoapFault` does not generate this detail section on its own.
 
-### Bài 6 — SOAP 1.2
+### Exercise 6 — SOAP 1.2
 
-Client SOAP 1.2 dùng XPath tìm `faultcode`/`faultstring` và không thấy lỗi. Lý do?
+A SOAP 1.2 client runs an XPath search for `faultcode`/`faultstring` and finds nothing. Why?
 
-**Đáp án:** SOAP 1.2 dùng `env:Fault/env:Code/env:Value` và `env:Reason/env:Text`. Cần dùng đúng SOAP version/message factory/client binding.
+**Answer:** SOAP 1.2 uses `env:Fault/env:Code/env:Value` and `env:Reason/env:Text`. Use the matching SOAP version, message factory, and client binding.
 
-### Bài 7 — Lỗi TLS
+### Exercise 7 — TLS Failure
 
-mTLS handshake thất bại trước khi tạo SOAP message. `EndpointExceptionResolver` có thể chắc chắn tạo SOAP Fault không?
+An mTLS handshake fails before any SOAP message is constructed. Can `EndpointExceptionResolver` reliably produce a SOAP Fault?
 
-**Đáp án:** Không. Lỗi ở TLS/transport boundary trước `MessageContext`; client có thể chỉ nhận network/handshake failure. Cần kiểm thử và xử lý ở transport.
+**Answer:** No. The failure sits at the TLS/transport boundary prior to `MessageContext`; the client may only observe a network/handshake failure. Test and handle this at the transport layer.
 
-### Bài 8 — Security Fault
+### Exercise 8 — Security Fault
 
-WSS4J từ chối chữ ký không hợp lệ; application service chưa chạy. Có nên map lỗi này thành `ORDER_NOT_FOUND` cho đơn giản không?
+WSS4J rejects an invalid signature; the application service never ran. Should we map this to `ORDER_NOT_FOUND` for simplicity?
 
-**Đáp án:** Không. Phải giữ ranh giới security/authorization khác lỗi domain và không tiết lộ chi tiết kiểm chứng, đồng thời xác nhận nghiệp vụ không có side effect.
+**Answer:** No. Keep security/authorization boundaries separate from domain errors, leak no verification details, and confirm business logic produced zero side effects.
 
-### Bài 9 — Lộ thông tin
+### Exercise 9 — Information Leakage
 
-`SimpleSoapExceptionResolver` trả `faultstring="SQLException: connection to db-prod.internal failed"`. Rủi ro và sửa thế nào?
+`SimpleSoapExceptionResolver` returns `faultstring="SQLException: connection to db-prod.internal failed"`. What is the risk and how do you fix it?
 
-**Đáp án:** Fault lộ hạ tầng nội bộ; dùng fallback reason cố định an toàn và log exception chi tiết ở server, có kiểm soát quyền truy cập.
+**Answer:** The Fault leaks internal infrastructure; switch to a fixed safe fallback reason and log detailed exceptions server-side under access control.
 
-### Bài 10 — Transaction
+### Exercise 10 — Transactions
 
-Client nhận `Server Fault` sau khi service đã commit đơn hàng, rồi retry tạo bản ghi trùng. Fault có đảm bảo rollback không?
+A client receives a `Server Fault` after the service already committed an order, then retries and creates a duplicate record. Does a Fault guarantee rollback?
 
-**Đáp án:** Không. Resolver không kiểm soát transaction đã commit hay network delivery. Cần idempotency key, transaction boundary, outbox/saga hoặc kiểm tra trạng thái trước retry.
+**Answer:** No. Resolvers do not control committed transactions or network delivery. Use idempotency keys, clean transaction boundaries, outbox/saga patterns, or status lookups before retrying.
 
-### Bài 11 — Custom hook
+### Exercise 11 — Custom Hook
 
-Một subclass `SoapFaultMappingExceptionResolver` viết `customizeFault(MessageContext, Object, Exception, SoapFault)` và dùng `@Override`. Vì sao không biên dịch?
+A subclass of `SoapFaultMappingExceptionResolver` writes `customizeFault(MessageContext, Object, Exception, SoapFault)` with `@Override`. Why does it fail to compile?
 
-**Đáp án:** Chữ ký đó thuộc kiểu hook của `SimpleSoapExceptionResolver`; `SoapFaultMappingExceptionResolver` kế thừa `customizeFault(Object, Exception, SoapFault)` không có `MessageContext`.
+**Answer:** That signature belongs to `SimpleSoapExceptionResolver`'s hook; `SoapFaultMappingExceptionResolver` inherits `customizeFault(Object, Exception, SoapFault)` without `MessageContext`.
 
-### Bài 12 — Test đúng ranh giới
+### Exercise 12 — Testing the Right Boundary
 
-Unit test gọi trực tiếp `new OrderEndpoint(fakeService).getOrder(request)` và thấy `OrderNotFoundException`. Có thể kết luận WSDL Fault đã đúng không?
+A unit test calls `new OrderEndpoint(fakeService).getOrder(request)` directly and observes `OrderNotFoundException`. Can we conclude the WSDL Fault is right?
 
-**Đáp án:** Không. Test direct call không chạy dispatcher/resolver/serialization. Cần `MockWebServiceClient` xác nhận SOAP Fault code/reason/detail và client conformance qua HTTP/TLS thật.
+**Answer:** No. Direct method calls bypass dispatcher, resolvers, and serialization. Use `MockWebServiceClient` to verify SOAP Fault code/reason/detail plus real HTTP/TLS client conformance.
 
-## 24. Tài liệu tham khảo chính thức
+## 24. Official References
 
-Những API/khái niệm trong bài được đối chiếu với Spring Web Services **4.1.4**. Khi dự án dùng phiên bản khác (chẳng hạn 5.x), cần kiểm tra Java/Jakarta baseline, package, behavior và migration notes trước khi áp dụng code.
+APIs and concepts in this lesson align with Spring Web Services **4.1.4**. When working on another version (such as 5.x), check the Java/Jakarta baseline, packages, behavior, and migration notes before applying code.
 
-1. [Spring-WS 4.1.4 Reference — Handling Exceptions](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#server-endpoint-exception-resolver) — vòng đời xử lý exception, mapping, annotation, SOAP Fault.
-2. [EndpointExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointExceptionResolver.html) — `resolveException` và ngữ nghĩa boolean.
+1. [Spring-WS 4.1.4 Reference — Handling Exceptions](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#server-endpoint-exception-resolver) — exception handling lifecycle, mappings, annotations, and SOAP Faults.
+2. [EndpointExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/EndpointExceptionResolver.html) — `resolveException` and boolean semantics.
 3. [AbstractEndpointExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/server/endpoint/AbstractEndpointExceptionResolver.html) — `setOrder`, `setMappedEndpoints`, resolver template.
-4. [SoapFaultMappingExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html) — mapping exception class name.
+4. [SoapFaultMappingExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultMappingExceptionResolver.html) — exception class name mapping.
 5. [AbstractSoapFaultDefinitionExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/AbstractSoapFaultDefinitionExceptionResolver.html) — `setDefaultFault`, `customizeFault`.
-6. [SoapFaultDefinition và SoapFaultDefinitionEditor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultDefinitionEditor.html) — format `faultCode,faultString,locale` và mã chuẩn.
+6. [SoapFaultDefinition and SoapFaultDefinitionEditor](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultDefinitionEditor.html) — `faultCode,faultString,locale` format and standard codes.
 7. [SoapFaultAnnotationExceptionResolver API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/server/endpoint/SoapFaultAnnotationExceptionResolver.html) — `@SoapFault`.
-8. [SoapFault API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/SoapFault.html) và [SoapFaultDetail API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/SoapFaultDetail.html) — Fault code/reason/detail, `getResult()`.
+8. [SoapFault API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/SoapFault.html) and [SoapFaultDetail API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/soap/SoapFaultDetail.html) — Fault code/reason/detail, `getResult()`.
 9. [ResponseMatchers API](https://docs.spring.io/spring-ws/docs/4.1.4/api/org/springframework/ws/test/server/ResponseMatchers.html) — `clientOrSenderFault`, `serverOrReceiverFault`, XPath/Envelope expectations.
-10. [W3C SOAP 1.2 Part 1 — Messaging Framework](https://www.w3.org/TR/soap12-part1/) — Fault structure, Sender/Receiver và Header processing.
-11. [W3C WSDL 1.1](https://www.w3.org/TR/wsdl11/) — `message`, `portType`, `binding`, `fault` và `service`.
-12. [Spring-WS — Security](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#security) — WS-Security, chứng chỉ, token, timestamp và exception handling theo security stack.
+10. [W3C SOAP 1.2 Part 1 — Messaging Framework](https://www.w3.org/TR/soap12-part1/) — Fault structure, Sender/Receiver, and Header processing.
+11. [W3C WSDL 1.1](https://www.w3.org/TR/wsdl11/) — `message`, `portType`, `binding`, `fault`, and `service`.
+12. [Spring-WS — Security](https://docs.spring.io/spring-ws/docs/4.1.4/reference/html/#security) — WS-Security, certificates, tokens, timestamps, and security stack exception handling.
 
-**Ghi chú về khả năng chạy ví dụ:** Các đoạn code application/JAXB/Spring context là một ví dụ kiến trúc phân tách trách nhiệm. Bài không tạo một Spring Boot project đầy đủ, chưa chạy Maven/JUnit ở workspace; cần generated classes từ XSD, imports và dependency đúng phiên bản, WSDL/Servlet/test configuration trước khi triển khai.
+**Note on runnable examples:** Application/JAXB/Spring context snippets illustrate responsibility separation. This lesson does not scaffold a complete Spring Boot project or run Maven/JUnit in the workspace; you will need XSD-generated classes, matching imports/dependencies, and WSDL/Servlet/test configuration before deploying.
 
-## Tổng kết
+## Summary
 
-**`EndpointExceptionResolver` là ranh giới chuyển ngoại lệ phát sinh trong đường thực thi endpoint thành SOAP response/Fault khi exception được đưa đến resolver chain.** `resolveException(...)` trả `true` nếu đã xử lý, `false` nếu nhường resolver khác. Các implementation như `SoapFaultMappingExceptionResolver`, `SoapFaultAnnotationExceptionResolver` và `SimpleSoapExceptionResolver` giúp cấu hình code/reason; **typed fault detail theo XSD/WSDL phải được tạo và kiểm thử riêng**.
+**`EndpointExceptionResolver` is the boundary that converts exceptions along the endpoint execution path into SOAP responses/Faults once they reach the resolver chain.** `resolveException(...)` returns `true` when handled and `false` to yield to subsequent resolvers. Implementations such as `SoapFaultMappingExceptionResolver`, `SoapFaultAnnotationExceptionResolver`, and `SimpleSoapExceptionResolver` configure codes/reasons; **XSD/WSDL-compliant typed fault details must be written and tested explicitly**.
 
-Không nhầm ranh giới này với lỗi TLS, gateway, XML parser, XSD validation, WS-Security hay HTTP delivery. Một dịch vụ SOAP contract-first ổn định cần **exception nghiệp vụ độc lập giao thức**, **resolver có precedence rõ**, **Fault an toàn không lộ thông tin**, **kiểm thử SOAP 1.1/1.2 cùng typed detail**, và **thiết kế giao dịch/idempotency** để Fault không che giấu side effect. Khi đó client có thể phân biệt lỗi hợp đồng, lỗi nghiệp vụ và lỗi transport, còn server duy trì khả năng tích hợp doanh nghiệp an toàn và tương thích.
-
+Never confuse this boundary with TLS, gateway, XML parser, XSD validation, WS-Security, or HTTP delivery failures. A resilient contract-first SOAP service needs **protocol-independent business exceptions**, **explicit resolver precedence**, **non-leaking safe Faults**, **SOAP 1.1/1.2 and typed detail testing**, and **transaction/idempotency design** so Faults never mask side effects. Then clients can reliably tell contract errors, business errors, and transport failures apart, while the server maintains secure enterprise interoperability.

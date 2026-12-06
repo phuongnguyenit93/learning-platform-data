@@ -1,30 +1,30 @@
-# Mức REPEATABLE READ và giới hạn bảo đảm theo hệ quản trị
+# REPEATABLE READ Level and DBMS-Specific Guarantee Limits
 
-Trong một giao dịch, ứng dụng có thể cần đọc cùng một dữ liệu nhiều lần. Ví dụ, dịch vụ Java đọc số dư tài khoản, thực hiện một số kiểm tra nghiệp vụ rồi đọc lại số dư để ghi báo cáo. Nếu một giao dịch khác cập nhật tài khoản giữa hai lần đọc, liệu ứng dụng thấy giá trị cũ hay mới? Câu trả lời phụ thuộc **mức cô lập giao dịch** (*transaction isolation level*) và **cách hệ quản trị hiện thực mức đó**.
+Within a transaction, an application may need to read the same data multiple times. For example, a Java service reads an account balance, performs several business checks, and then re-reads the balance to write a report. If another transaction updates the account between the two reads, will the application see the old or the new value? The answer depends on the **transaction isolation level** and **how the DBMS implements that level**.
 
-**REPEATABLE READ** được đặt tên theo bảo đảm cơ bản: khi một giao dịch đọc một hàng, các thay đổi do giao dịch khác thực hiện không được khiến giao dịch đó đọc lại cùng hàng với giá trị khác trong cùng phạm vi giao dịch. Nhưng tên mức cô lập **không phải lời hứa rằng mọi truy vấn lặp lại luôn thấy cùng một tập hàng, mọi thao tác đều đọc từ một ảnh chụp duy nhất, hay mọi quy tắc nghiệp vụ đều an toàn trước chạy đồng thời**.
+**REPEATABLE READ** is named after its core guarantee: once a transaction reads a row, changes made by other transactions must not cause that transaction to read the same row with a different value within the same transaction scope. Yet the isolation level name **is not a promise that every repeated query always sees the exact same set of rows, that every operation reads from a single snapshot, or that every business rule is safe from concurrency**.
 
-Bài học thuộc chương **Tính cô lập** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Người học sẽ kết nối các bảo đảm của REPEATABLE READ với thiết kế persistence cho Java: ranh giới giao dịch, kiểm soát đồng thời, xử lý xung đột, kết nối và hiệu năng. Các ví dụ phân biệt rõ giữa chuẩn SQL, PostgreSQL, MySQL/InnoDB, SQL Server và Oracle để tránh phụ thuộc sai vào tên gọi của một mức cô lập.
+This lesson belongs to the **Isolation** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners will connect REPEATABLE READ guarantees to Java persistence design: transaction boundaries, concurrency control, conflict handling, connections, and performance. Examples clearly distinguish between the SQL standard, PostgreSQL, MySQL/InnoDB, SQL Server, and Oracle to avoid relying wrongly on an isolation level's name alone.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-1. Giải thích *non-repeatable read*, *phantom read*, *snapshot* và *write skew* bằng lịch chạy của hai giao dịch.
-2. Nêu được bảo đảm tối thiểu của REPEATABLE READ và lý do không đồng nhất REPEATABLE READ với SERIALIZABLE.
-3. Phân biệt cơ chế snapshot/MVCC của PostgreSQL, consistent read và locking read của InnoDB, khóa dài hạn của SQL Server, cùng các mức cô lập thực sự hỗ trợ trong Oracle.
-4. Tạo ví dụ hai phiên giao dịch để quan sát giá trị lặp lại, hàng mới phù hợp điều kiện lọc và xung đột khi ghi.
-5. Chọn phạm vi transaction trong JDBC hoặc framework Java, xử lý lỗi và retry đúng ranh giới.
-6. Đánh giá đánh đổi giữa tính nhất quán cần thiết và tài nguyên thực thi khi giao dịch kéo dài.
+1. Explain *non-repeatable read*, *phantom read*, *snapshot*, and *write skew* using a two-transaction execution schedule.
+2. State the minimum guarantees of REPEATABLE READ and why REPEATABLE READ must not be equated with SERIALIZABLE.
+3. Distinguish PostgreSQL's snapshot/MVCC mechanism, InnoDB's consistent read vs. locking read, SQL Server's long-lived locks, and the isolation levels actually supported in Oracle.
+4. Construct two-session transaction examples to observe repeatable values, new rows matching a filter, and write conflicts.
+5. Choose transaction scopes in JDBC or Java frameworks, handling errors and retries at the proper boundaries.
+6. Evaluate the trade-offs between required consistency and execution resources when transactions run long.
 
-## 2. Các hiện tượng đọc khi nhiều giao dịch cùng chạy
+## 2. Read Phenomena When Multiple Transactions Run Concurrently
 
-Hãy hình dung bảng `accounts` có hàng `id = 1`, `balance = 100`. Giao dịch T1 đọc tài khoản để tính báo cáo; đồng thời T2 cập nhật số dư.
+Imagine an `accounts` table with row `id = 1`, `balance = 100`. Transaction T1 reads the account to compute a report; concurrently T2 updates the balance.
 
-### 2.1. Non-repeatable read: đọc lại cùng hàng ra giá trị khác
+### 2.1. Non-Repeatable Read: Re-reading the Same Row Yields a Different Value
 
 ~~~text
-Thời gian   T1 (đọc báo cáo)            T2 (cập nhật)
+Time        T1 (report reader)          T2 (updater)
 ---------   ------------------------    --------------------------
 t1          BEGIN
 t2          SELECT balance -> 100
@@ -35,13 +35,13 @@ t6          SELECT balance -> 150
 t7          COMMIT
 ~~~
 
-Đây là *non-repeatable read*: cùng một hàng và cùng điều kiện, nhưng T1 nhận hai giá trị khác nhau vì T2 đã ghi và commit. Với REPEATABLE READ theo bảo đảm chuẩn, trường hợp này **không được xảy ra** đối với thay đổi của giao dịch khác.
+This is a *non-repeatable read*: same row and same condition, yet T1 receives two different values because T2 wrote and committed. Under REPEATABLE READ's standard guarantee, this case **must not occur** for changes made by other transactions.
 
-**Chú ý:** Nếu **chính T1** thực hiện `UPDATE` giữa hai lần đọc, T1 có thể thấy thay đổi do mình tạo ra. Tính “lặp lại” không có nghĩa giao dịch bị cấm nhìn thấy các ghi của chính nó.
+**Note:** If **T1 itself** executes an `UPDATE` between the two reads, T1 can see the change it created. "Repeatable" does not mean a transaction is forbidden from seeing its own writes.
 
-### 2.2. Phantom read: một hàng mới xuất hiện trong tập kết quả
+### 2.2. Phantom Read: A New Row Appears in the Result Set
 
-Giả sử có truy vấn đếm các đơn hàng đang chờ:
+Suppose there is a query counting pending orders:
 
 ~~~sql
 SELECT COUNT(*)
@@ -49,10 +49,10 @@ FROM orders
 WHERE status = 'PENDING';
 ~~~
 
-Lịch chạy:
+Execution schedule:
 
 ~~~text
-Thời gian   T1                              T2
+Time        T1                              T2
 ---------   -----------------------------   --------------------------
 t1          BEGIN
 t2          COUNT(PENDING) -> 3
@@ -63,68 +63,68 @@ t6          COUNT(PENDING) -> 4
 t7          COMMIT
 ~~~
 
-Không nhất thiết có hàng cũ nào đổi giá trị. Tập hàng thỏa điều kiện đã có thêm một **phantom**. Theo cách phân loại hiện tượng trong chuẩn SQL, REPEATABLE READ **có thể cho phép phantom**, còn SERIALIZABLE phải loại trừ kết quả không tương đương với một lịch chạy tuần tự.
+No existing row necessarily changed value. The set of rows matching the condition gained a **phantom**. Under the SQL standard's phenomenon classification, REPEATABLE READ **can allow phantoms**, whereas SERIALIZABLE must exclude outcomes not equivalent to a serial execution schedule.
 
-Trong thực tế, một số hệ quản trị ngăn được phantom trong các lần đọc thông thường ở REPEATABLE READ nhờ snapshot giao dịch. Vì vậy không nên suy luận “REPEATABLE READ luôn có phantom” hoặc “REPEATABLE READ luôn cấm phantom” cho mọi hệ quản trị.
+In practice, some DBMSs prevent phantoms in regular reads at REPEATABLE READ thanks to transaction snapshots. Therefore, do not infer "REPEATABLE READ always has phantoms" or "REPEATABLE READ always forbids phantoms" for all DBMSs.
 
-### 2.3. Write skew: mỗi giao dịch cập nhật hàng khác nhau nhưng cùng phá quy tắc
+### 2.3. Write Skew: Each Transaction Updates a Different Row, Breaking a Rule Together
 
-Có một ca trực với hai bác sĩ A và B; quy tắc nghiệp vụ là **mỗi ca luôn phải có ít nhất một người trực**.
+There is a shift with two doctors A and B; the business rule is **every shift must always have at least one person on call**.
 
 ~~~text
-Trạng thái ban đầu:
+Initial state:
 A: on_call = true
 B: on_call = true
 
 T1                              T2
 -----------------------------   -----------------------------
-Đọc: có 2 người trực            Đọc: có 2 người trực
-Cho A nghỉ (UPDATE hàng A)      Cho B nghỉ (UPDATE hàng B)
+Reads: 2 doctors on call        Reads: 2 doctors on call
+Sets A off call (UPDATE row A)  Sets B off call (UPDATE row B)
 COMMIT                          COMMIT
 
-Trạng thái cuối nếu cả hai đều thành công:
-A = false; B = false  -> vi phạm quy tắc.
+Final state if both succeed:
+A = false; B = false  -> rule violated.
 ~~~
 
-Mỗi giao dịch chỉ cập nhật **một hàng khác nhau** nên có thể không xảy ra xung đột ghi trực tiếp trên cùng hàng. Cả hai quyết định dựa vào ảnh chụp cho thấy người kia vẫn trực. Đây là *write skew*, một dạng bất thường được phép dưới một số hiện thực snapshot isolation/REPEATABLE READ.
+Each transaction updates only **one distinct row**, so a direct write conflict on the same row may not occur. Both decide based on snapshots showing the other person is still on call. This is *write skew*, an anomaly permitted under some snapshot isolation / REPEATABLE READ implementations.
 
-**Không thể khắc phục chỉ bằng việc “đọc lại cùng hàng thấy giống nhau”.** Bảo đảm giá trị đọc lặp lại chưa đủ để bảo vệ một ràng buộc phụ thuộc nhiều hàng. Cần thiết kế lại thao tác đồng thời hoặc dùng mức cô lập/cơ chế khóa phù hợp.
+**This cannot be fixed merely by "re-reading the same row produces the same value."** Guaranteeing repeatable read values is insufficient to protect a constraint depending on multiple rows. Concurrent operations must be redesigned or use an appropriate isolation level/locking mechanism.
 
-## 3. REPEATABLE READ bảo đảm những gì theo cách phân loại SQL?
+## 3. What Does REPEATABLE READ Guarantee Under the SQL Classification?
 
-Mức cô lập diễn tả các kết quả mà chương trình có thể quan sát khi giao dịch đồng thời. Bảng sau là **khung khái niệm của chuẩn SQL** theo phân loại hiện tượng thông dụng, không phải kết quả đo của một DBMS cụ thể.
+Isolation levels describe outcomes a program can observe during concurrent transactions. The table below is the **conceptual framework of the SQL standard** based on common phenomenon classifications, not benchmark results of a specific DBMS.
 
-| Hiện tượng do giao dịch khác gây ra | READ COMMITTED | REPEATABLE READ | SERIALIZABLE |
+| Phenomenon caused by another transaction | READ COMMITTED | REPEATABLE READ | SERIALIZABLE |
 |---|---|---|---|
-| Dirty read: đọc dữ liệu chưa commit | Không cho phép | Không cho phép | Không cho phép |
-| Non-repeatable read: cùng hàng đổi giá trị | Có thể | Không cho phép | Không cho phép |
-| Phantom read: tập hàng thỏa điều kiện thay đổi | Có thể | Có thể | Không cho phép |
-| Lịch chạy không thể tương đương lịch tuần tự | Có thể | Có thể | Không cho phép |
+| Dirty read: reading uncommitted data | Not allowed | Not allowed | Not allowed |
+| Non-repeatable read: same row changes value | Possible | Not allowed | Not allowed |
+| Phantom read: matching row set changes | Possible | Possible | Not allowed |
+| Schedule not equivalent to any serial schedule | Possible | Possible | Not allowed |
 
-Trong bảng, “có thể” là **được phép xuất hiện**, không có nghĩa cơ sở dữ liệu bắt buộc phải tạo ra hiện tượng đó. Một hiện thực mạnh hơn yêu cầu tối thiểu của một mức cô lập có thể chặn thêm một số bất thường.
+In the table, "Possible" means **permitted to occur**, not that the database is required to produce that phenomenon. An implementation stronger than an isolation level's minimum requirements can prevent additional anomalies.
 
-Để phân biệt đúng:
+To distinguish accurately:
 
-- **Repeatable read** theo tên mức SQL tập trung vào việc đọc lại hàng đã đọc, nhưng không mặc định bảo vệ mọi điều kiện tìm kiếm hoặc mọi quy tắc đa hàng.
-- **Snapshot isolation (SI)** là một cơ chế/kiểu ngữ nghĩa mà một giao dịch thường quan sát một ảnh chụp nhất quán của dữ liệu đã commit, có xử lý xung đột ghi. SI có thể ngăn nhiều trường hợp phantom quan sát được nhưng vẫn cho phép *write skew*; bản thân thuật ngữ SI không đồng nghĩa SERIALIZABLE.
-- **Serializable** yêu cầu kết quả của các giao dịch đã commit tương đương một thứ tự chạy tuần tự hợp lệ. Cơ chế thực thi có thể dùng khóa, kiểm tra xung đột, MVCC hoặc kết hợp.
+- **Repeatable read** as an SQL level name focuses on re-reading previously read rows, without by default protecting every search condition or multi-row rule.
+- **Snapshot isolation (SI)** is a mechanism/semantic model where a transaction usually observes a consistent snapshot of committed data, with write-conflict handling. SI can prevent many observable phantom cases yet still allow *write skew*; the term SI itself is not synonymous with SERIALIZABLE.
+- **Serializable** requires committed transactions' outcomes to be equivalent to some valid serial execution order. Implementations may use locks, conflict checks, MVCC, or a combination.
 
-Không thể xác định đầy đủ bảo đảm chỉ từ hằng số `TRANSACTION_REPEATABLE_READ` trong JDBC. Cần biết hệ quản trị, phiên bản, engine lưu trữ và cả **loại câu lệnh đọc/ghi**.
+You cannot determine the full guarantees from the JDBC constant `TRANSACTION_REPEATABLE_READ` alone. You must know the DBMS, version, storage engine, and even **the type of read/write statement**.
 
-## 4. PostgreSQL: REPEATABLE READ dùng ảnh chụp nhất quán của giao dịch
+## 4. PostgreSQL: REPEATABLE READ Uses a Transaction-Consistent Snapshot
 
-Trong PostgreSQL, REPEATABLE READ có ngữ nghĩa snapshot isolation gần với khái niệm SI. Những câu `SELECT` thông thường trong một transaction đọc cùng một snapshot được thiết lập ở **câu lệnh đầu tiên cần snapshot**, không đơn thuần ở thời điểm gõ `BEGIN`. Giao dịch cũng nhìn thấy các thay đổi do chính nó thực hiện.
+In PostgreSQL, REPEATABLE READ has snapshot isolation semantics close to the SI concept. Regular `SELECT` statements within a transaction read the same snapshot established at **the first statement needing a snapshot**, not merely when `BEGIN` is typed. The transaction also sees changes made by itself.
 
-Điều này kéo theo hai kết quả quan trọng:
+This yields two important consequences:
 
-1. Một hàng bị giao dịch khác cập nhật rồi commit sau khi snapshot đã thiết lập vẫn xuất hiện với **phiên bản cũ** trong lần `SELECT` thông thường tiếp theo của T1.
-2. Hàng mới được giao dịch khác chèn và commit sau snapshot cũng **không xuất hiện** trong truy vấn lặp lại của T1. Vì vậy PostgreSQL REPEATABLE READ ngăn cả non-repeatable read lẫn phantom read quan sát được từ thay đổi của giao dịch khác.
+1. A row updated and committed by another transaction after the snapshot was established still appears with its **old version** in T1's next regular `SELECT`.
+2. New rows inserted and committed by another transaction after the snapshot **do not appear** in T1's repeated queries. Thus PostgreSQL REPEATABLE READ prevents both non-repeatable reads and observable phantom reads from other transactions' changes.
 
-PostgreSQL vẫn phân biệt REPEATABLE READ với SERIALIZABLE: **write skew và các bất thường tuần tự hóa khác vẫn có thể xảy ra** ở REPEATABLE READ.
+PostgreSQL still distinguishes REPEATABLE READ from SERIALIZABLE: **write skew and other serialization anomalies can still occur** at REPEATABLE READ.
 
-### 4.1. Thí nghiệm hai phiên PostgreSQL
+### 4.1. Two-Session PostgreSQL Experiment
 
-Chuẩn bị trên cơ sở dữ liệu thử nghiệm:
+Prepare on a test database:
 
 ~~~sql
 CREATE TABLE account_balances (
@@ -136,9 +136,9 @@ INSERT INTO account_balances (account_id, balance)
 VALUES (1, 100);
 ~~~
 
-Mở hai kết nối độc lập (phiên A và B). Chạy theo thứ tự sau:
+Open two independent connections (Session A and Session B). Run in this order:
 
-**Phiên A — bước 1:**
+**Session A — step 1:**
 
 ~~~sql
 BEGIN ISOLATION LEVEL REPEATABLE READ;
@@ -146,10 +146,10 @@ BEGIN ISOLATION LEVEL REPEATABLE READ;
 SELECT balance
 FROM account_balances
 WHERE account_id = 1;
--- 100: snapshot của A được thiết lập
+-- 100: A's snapshot is established
 ~~~
 
-**Phiên B — sau bước 1 của A:**
+**Session B — after A's step 1:**
 
 ~~~sql
 BEGIN;
@@ -161,28 +161,28 @@ WHERE account_id = 1;
 COMMIT;
 ~~~
 
-**Phiên A — bước 2:**
+**Session A — step 2:**
 
 ~~~sql
 SELECT balance
 FROM account_balances
 WHERE account_id = 1;
--- Vẫn là 100 trong transaction A.
+-- Still 100 in transaction A.
 
 COMMIT;
 
--- Transaction mới nhìn thấy giá trị đã commit:
+-- A new transaction sees the committed value:
 SELECT balance
 FROM account_balances
 WHERE account_id = 1;
--- 150 (nếu không có ghi thêm)
+-- 150 (assuming no other writes)
 ~~~
 
-Bảo đảm này hữu ích khi một báo cáo cần đọc nhiều bảng hoặc nhiều câu truy vấn dựa trên cùng ảnh chụp dữ liệu. Tuy nhiên, **ảnh chụp nhất quán không tự bảo vệ toàn bộ quy tắc kiểm tra rồi ghi**.
+This guarantee is useful when a report needs to read multiple tables or run multiple queries against the same data snapshot. However, **a consistent snapshot does not automatically protect all check-then-write rules**.
 
-### 4.2. Xung đột cập nhật cùng một hàng
+### 4.2. Update Conflict on the Same Row
 
-Chạy lại lịch trên, nhưng sau khi B commit, cho A (đang ở REPEATABLE READ và giữ snapshot cũ) thử cập nhật cùng hàng:
+Repeat the schedule above, except after B commits, have A (still at REPEATABLE READ holding the old snapshot) try updating the same row:
 
 ~~~sql
 UPDATE account_balances
@@ -190,83 +190,83 @@ SET balance = 175
 WHERE account_id = 1;
 ~~~
 
-PostgreSQL có thể từ chối thao tác với lỗi:
+PostgreSQL can reject the operation with an error:
 
 ~~~text
 ERROR: could not serialize access due to concurrent update
 SQLSTATE: 40001
 ~~~
 
-Trong PostgreSQL REPEATABLE READ, cập nhật một hàng đã bị giao dịch đồng thời thay đổi sau snapshot của mình có thể gây **serialization failure**, thay vì âm thầm ghi đè dựa vào phiên bản cũ. Sau lỗi, transaction cần rollback; nếu nghiệp vụ muốn thử lại thì phải **chạy lại toàn bộ transaction** với snapshot mới.
+In PostgreSQL REPEATABLE READ, updating a row already modified by a concurrent transaction after one's snapshot can trigger a **serialization failure**, instead of silently overwriting based on the old version. After the error, the transaction must roll back; if the business wants to retry, it must **re-run the entire transaction** with a fresh snapshot.
 
-Đừng nhầm cơ chế phát hiện xung đột *trên cùng hàng* này với bảo đảm tuần tự hóa đầy đủ: hai transaction cập nhật **hai hàng khác nhau** nhưng phụ thuộc lẫn nhau qua dữ liệu đã đọc vẫn có thể tạo *write skew*.
+Do not confuse this *same-row* conflict detection with full serializability guarantees: two transactions updating **two different rows** while depending on each other via read data can still produce *write skew*.
 
-### 4.3. Khi nào cần SERIALIZABLE trong PostgreSQL?
+### 4.3. When Is SERIALIZABLE Needed in PostgreSQL?
 
-Nếu một transaction kiểm tra điều kiện “ít nhất một người vẫn trực” rồi cập nhật hàng của mình, hai transaction cạnh tranh có thể cùng commit tại REPEATABLE READ, gây sai quy tắc. PostgreSQL `SERIALIZABLE` sử dụng cơ chế kiểm tra phụ thuộc để loại trừ lịch chạy không thể tuần tự hóa; một trong các transaction có thể bị hủy với SQLSTATE `40001`.
+If a transaction checks the condition "at least one person remains on call" and then updates its own row, two competing transactions can both commit at REPEATABLE READ, violating the rule. PostgreSQL `SERIALIZABLE` uses dependency checking to rule out non-serializable schedules; one of the transactions may be aborted with SQLSTATE `40001`.
 
-Ứng dụng cần xử lý retry từ đầu và **kiểm tra lại điều kiện nghiệp vụ** trong lần chạy mới. SERIALIZABLE không biến lỗi xung đột thành điều không thể xảy ra; nó thay một số kết quả sai bằng giao dịch bị từ chối để chạy lại.
+The application must handle retrying from the beginning and **re-checking the business condition** in the fresh run. SERIALIZABLE does not make conflict errors impossible; it replaces certain wrong outcomes with rejected transactions that can be retried.
 
-## 5. MySQL/InnoDB: REPEATABLE READ và sự khác biệt giữa hai kiểu đọc
+## 5. MySQL/InnoDB: REPEATABLE READ and the Difference Between Two Read Modes
 
-Trong MySQL với engine **InnoDB**, REPEATABLE READ là mức cô lập mặc định ở các cấu hình thông dụng. Nhưng không thể nói mọi câu `SELECT`, `UPDATE` và `SELECT ... FOR UPDATE` đều dùng cùng một ảnh chụp.
+In MySQL with the **InnoDB** engine, REPEATABLE READ is the default isolation level in common configurations. However, you cannot say every `SELECT`, `UPDATE`, and `SELECT ... FOR UPDATE` uses the exact same snapshot.
 
-### 5.1. Consistent nonlocking read
+### 5.1. Consistent Nonlocking Read
 
-Với `SELECT` thông thường, InnoDB sử dụng MVCC tạo *consistent read*. Ở REPEATABLE READ, snapshot dùng cho các lần consistent read thường được thiết lập ở **lần consistent read đầu tiên của transaction**. Các consistent read sau cùng transaction tiếp tục thấy ảnh chụp đó, cộng với các thay đổi của chính transaction.
+For regular `SELECT`s, InnoDB uses MVCC to perform a *consistent read*. At REPEATABLE READ, the snapshot used for consistent reads is typically established on **the first consistent read of the transaction**. Subsequent consistent reads in the same transaction continue seeing that snapshot, plus the transaction's own changes.
 
 ~~~sql
--- Phiên A, MySQL/InnoDB
+-- Session A, MySQL/InnoDB
 SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 START TRANSACTION;
 
 SELECT balance FROM account_balances WHERE account_id = 1;
--- Ví dụ trả 100.
+-- For example returns 100.
 
--- Phiên B cập nhật balance=150, COMMIT.
+-- Session B updates balance=150, COMMIT.
 
 SELECT balance FROM account_balances WHERE account_id = 1;
--- Phiên A vẫn có thể thấy 100 qua consistent read.
+-- Session A can still see 100 via consistent read.
 
 COMMIT;
 ~~~
 
-Trong trường hợp `SELECT` thông thường, hàng mới được giao dịch khác chèn sau snapshot cũng không tự xuất hiện, nên nhiều phantom được tránh trên mặt kết quả đọc.
+For regular `SELECT`s, new rows inserted by other transactions after the snapshot also do not automatically appear, so many phantoms are avoided in read results.
 
-### 5.2. Locking read và câu lệnh ghi đọc trạng thái hiện hành
+### 5.2. Locking Reads and Write Statements Read Current State
 
-`SELECT ... FOR UPDATE`, `SELECT ... FOR SHARE` (ở các phiên bản hỗ trợ) và các câu lệnh ghi không giống consistent read thông thường. Chúng thường cần nhìn trạng thái hiện hành của dữ liệu phù hợp và lấy khóa.
+`SELECT ... FOR UPDATE`, `SELECT ... FOR SHARE` (in supporting versions), and write statements are unlike regular consistent reads. They generally need to see the current state of matching data and acquire locks.
 
 ~~~sql
--- Phiên A đang giữ snapshot cũ sau SELECT thường.
+-- Session A holds an old snapshot after a regular SELECT.
 SELECT balance
 FROM account_balances
 WHERE account_id = 1
 FOR UPDATE;
--- Có thể thấy giá trị đã commit mới hơn (ví dụ 150),
--- sau khi đợi/giành được khóa cần thiết.
+-- Can see the newer committed value (e.g., 150),
+-- after waiting for / acquiring the necessary lock.
 ~~~
 
-Như vậy, **trộn consistent read với locking/current read trong cùng transaction có thể cho kết quả không đồng nhất về phiên bản dữ liệu**. Đây không phải lý do để bỏ khóa khi nghiệp vụ cần sửa dữ liệu; nó là lý do phải hiểu rõ cơ chế trước khi thiết kế chuỗi “đọc, kiểm tra, ghi”.
+Thus, **mixing consistent reads with locking/current reads within the same transaction can yield inconsistent views of data versions**. This is not a reason to omit locks when business logic modifies data; it is a reason to understand the mechanism before designing a "read, check, write" sequence.
 
-InnoDB dùng **record locks**, **gap locks** và **next-key locks** trong nhiều tình huống truy vấn có khóa ở REPEATABLE READ. Khi khóa phạm vi qua chỉ mục, next-key lock có thể ngăn giao dịch khác chèn hàng mới vào khoảng đang được bảo vệ, giúp tránh phantom cho thao tác khóa phạm vi. Chi tiết phụ thuộc điều kiện, chỉ mục, kiểu câu lệnh và tối ưu truy vấn; chẳng hạn tra cứu chính xác bằng khóa duy nhất có thể chỉ cần khóa bản ghi thay vì khóa khoảng.
+InnoDB uses **record locks**, **gap locks**, and **next-key locks** in many locking-query scenarios at REPEATABLE READ. When locking a range via an index, next-key locks can prevent other transactions from inserting new rows into the protected interval, helping prevent phantoms for range-locking operations. Details depend on conditions, indexes, statement types, and query optimization; for instance, an exact lookup on a unique key may only need a record lock rather than a gap lock.
 
-**Kết luận cho InnoDB:** truy vấn consistent read có tính lặp lại theo snapshot; truy vấn khóa hoặc ghi có quy tắc hiển thị và khóa khác. Một ứng dụng phải thiết kế dựa trên loại câu SQL đang chạy, không chỉ dựa trên tên REPEATABLE READ.
+**Conclusion for InnoDB:** consistent read queries are repeatable per snapshot; locking or write queries have different visibility and locking rules. An application must be designed around the SQL statements actually executed, not merely the name REPEATABLE READ.
 
-### 5.3. Lưu ý về snapshot và hiệu năng InnoDB
+### 5.3. Notes on InnoDB Snapshots and Performance
 
-Transaction đọc giữ snapshot lâu có thể khiến lịch sử phiên bản trong undo log cần được duy trì lâu hơn, làm tăng áp lực bảo trì và tài nguyên. Transaction giữ khóa lâu có thể làm tăng chờ khóa, deadlock và độ trễ của các thao tác khác. Đặt REPEATABLE READ cho mọi thao tác trong cả một request HTTP dài không mặc nhiên là cách tiếp cận phù hợp.
+A reading transaction holding a snapshot for a long time can force version history in the undo log to be retained longer, increasing maintenance and resource pressure. Transactions holding locks for a long time can increase lock waits, deadlocks, and latency of other operations. Setting REPEATABLE READ for every operation across a long HTTP request is not automatically an appropriate approach.
 
-## 6. SQL Server: REPEATABLE READ dựa vào khóa, phantom vẫn có thể xuất hiện
+## 6. SQL Server: Lock-Based REPEATABLE READ—Phantoms Can Still Appear
 
-Trong SQL Server theo cơ chế cô lập **REPEATABLE READ dựa vào khóa**, những hàng đã đọc được bảo vệ bằng **shared locks** giữ tới hết transaction. Một giao dịch khác không thể tùy ý cập nhật hoặc xóa các hàng mà T1 đang giữ shared lock theo cách tạo non-repeatable read.
+In SQL Server under **lock-based REPEATABLE READ**, rows that are read are protected by **shared locks** held until the end of the transaction. Another transaction cannot arbitrarily update or delete rows on which T1 holds a shared lock in a way that creates a non-repeatable read.
 
-Tuy nhiên, REPEATABLE READ **không mặc nhiên dùng khóa phạm vi khóa (*key-range locks*) để bảo vệ mọi khoảng điều kiện**. Giao dịch khác có thể chèn một hàng mới thỏa điều kiện tìm kiếm; T1 đọc lại điều kiện và thấy thêm hàng, tức *phantom read* vẫn được phép.
+However, REPEATABLE READ **does not automatically use key-range locks to protect all condition intervals**. Another transaction can insert a new row matching the search condition; T1 re-reads the condition and sees an extra row—meaning *phantom reads* are still permitted.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ~~~sql
--- SQL Server, phiên A
+-- SQL Server, Session A
 SET TRANSACTION ISOLATION LEVEL REPEATABLE READ;
 BEGIN TRANSACTION;
 
@@ -274,55 +274,55 @@ SELECT COUNT(*) AS pending_count
 FROM dbo.orders
 WHERE status = 'PENDING';
 
--- Phiên B chèn thêm một hàng PENDING và COMMIT
--- (nếu thao tác không bị các khóa khác cản trở).
+-- Session B inserts another PENDING row and COMMITs
+-- (if the operation is not blocked by other locks).
 
 SELECT COUNT(*) AS pending_count
 FROM dbo.orders
 WHERE status = 'PENDING';
--- Có thể tăng: phantom không bị REPEATABLE READ cấm.
+-- Can increase: phantoms are not forbidden by REPEATABLE READ.
 
 COMMIT TRANSACTION;
 ~~~
 
-Kết quả và mức chờ khóa thực tế phụ thuộc chỉ mục, kế hoạch đọc, số lượng hàng, cấp độ khóa và cạnh tranh; ví dụ minh họa **khả năng** phantom, không phải dự báo chắc chắn mỗi lần thực thi.
+Actual outcomes and lock waits depend on indexes, scan plans, row counts, lock granularity, and contention; the example illustrates the **possibility** of phantoms, not a deterministic prediction for every run.
 
-Để kiểm soát phantom bằng cơ chế khóa phạm vi trong SQL Server, cần xem xét `SERIALIZABLE`. Nếu cần ngữ nghĩa snapshot, SQL Server có mức `SNAPSHOT` riêng, phải được cấu hình cho phép trên database. Tùy chọn `READ_COMMITTED_SNAPSHOT` ảnh hưởng cách hiện thực **READ COMMITTED**, không tự biến REPEATABLE READ thành snapshot isolation.
+To control phantoms using range locking in SQL Server, consider `SERIALIZABLE`. If snapshot semantics are needed, SQL Server has a separate `SNAPSHOT` level, which must be enabled on the database. The `READ_COMMITTED_SNAPSHOT` option changes how **READ COMMITTED** is implemented; it does not turn REPEATABLE READ into snapshot isolation.
 
-Hậu quả thực tế của REPEATABLE READ dựa vào khóa là một transaction dài có thể **chặn writer** trên hàng đã đọc và làm tăng chờ khóa/deadlock. Vì vậy quyết định về isolation level liên quan trực tiếp tới thời gian giữ transaction và thông lượng dịch vụ.
+A practical consequence of lock-based REPEATABLE READ is that a long transaction can **block writers** on read rows and increase lock waits/deadlocks. Thus isolation level choices are directly tied to transaction duration and service throughput.
 
-## 7. Oracle: không có mức REPEATABLE READ mang tên đó
+## 7. Oracle: No Isolation Level Named REPEATABLE READ
 
-Oracle Database không cung cấp mức `REPEATABLE READ` như một tùy chọn isolation level riêng theo tên. Các lựa chọn chính thường gặp là:
+Oracle Database does not provide a `REPEATABLE READ` isolation level as a separate named option. The main commonly used choices are:
 
-- **READ COMMITTED**: đọc nhất quán ở mức từng câu lệnh; hai câu `SELECT` liên tiếp trong cùng transaction có thể quan sát kết quả khác nhau khi có commit ở giữa.
-- **SERIALIZABLE**: dùng ảnh chụp nhất quán ở mức transaction và cơ chế xử lý xung đột theo quy tắc của Oracle; một số tình huống có thể lỗi `ORA-08177: can't serialize access for this transaction`.
-- **READ ONLY**: transaction chỉ đọc với ảnh chụp nhất quán xuyên suốt transaction, phù hợp với một số báo cáo nhiều bước.
+- **READ COMMITTED**: statement-level consistent reads; two consecutive `SELECT`s in the same transaction can observe different results when a commit happens in between.
+- **SERIALIZABLE**: uses a transaction-level consistent snapshot and Oracle's conflict-resolution rules; certain scenarios can fail with `ORA-08177: can't serialize access for this transaction`.
+- **READ ONLY**: read-only transaction with a consistent snapshot throughout the transaction, suitable for some multi-step reports.
 
-Đừng cố gửi `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` tới Oracle như thể mọi hệ quản trị nhận cùng một cú pháp và cung cấp cùng bảo đảm. Cũng không nên mặc định tên **SERIALIZABLE** ở Oracle có cùng mọi đặc tính thực thi và mọi xử lý xung đột như PostgreSQL; cần đọc tài liệu và kiểm thử đúng phiên bản, tình huống.
+Do not try sending `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ` to Oracle as if every DBMS accepts the same syntax and provides the same guarantees. Also do not assume the name **SERIALIZABLE** in Oracle shares every execution characteristic and conflict-handling detail with PostgreSQL; consult documentation and test the exact version and scenario.
 
-Với ứng dụng Java hỗ trợ nhiều DBMS, việc đặt `Connection.TRANSACTION_REPEATABLE_READ` có thể không được driver/hệ quản trị hỗ trợ. Hãy kiểm tra khả năng hỗ trợ bằng metadata JDBC và chọn chính sách cô lập tương ứng với yêu cầu nghiệp vụ, đồng thời kiểm thử thực tế.
+For Java applications supporting multiple DBMSs, setting `Connection.TRANSACTION_REPEATABLE_READ` may not be supported by the driver/DBMS. Check support via JDBC metadata, choose an isolation policy matching business requirements, and test in practice.
 
-## 8. Bảng đối chiếu giữa các hệ quản trị
+## 8. Cross-DBMS Comparison Table
 
-| Môi trường / mức được gọi | Cơ chế đọc tiêu biểu | Đọc lại cùng hàng sau commit của T2 | Phantom khi T2 chèn hàng mới | Rủi ro cần nhớ |
+| Environment / Level name | Typical read mechanism | Re-reading same row after T2 commits | Phantom when T2 inserts a new row | Risks to remember |
 |---|---|---|---|---|
-| Chuẩn SQL — REPEATABLE READ (mức tối thiểu) | Không quy định thuật toán thực thi | Không được đổi vì T2 | Có thể xảy ra | Chưa bảo đảm tương đương lịch tuần tự |
-| PostgreSQL — REPEATABLE READ | Snapshot transaction qua MVCC | `SELECT` thường vẫn thấy phiên bản cũ | `SELECT` thường không thấy hàng mới sau snapshot | Write skew; cập nhật cùng hàng có thể lỗi `40001` |
-| MySQL/InnoDB — REPEATABLE READ | Snapshot cho consistent read; khóa cho locking/current read | `SELECT` thường ổn định; locking read có thể thấy mới hơn | Consistent read tránh nhiều phantom; locking read phụ thuộc khóa khoảng | Pha trộn cách đọc; gap locks, deadlock, write skew tùy lịch |
-| SQL Server — REPEATABLE READ | Shared locks giữ đến cuối transaction | Writer trên hàng đã đọc thường phải chờ | Có thể xảy ra | Chặn ghi, deadlock; cần SERIALIZABLE nếu phải bảo vệ phạm vi |
-| Oracle Database | **Không có mức REPEATABLE READ riêng** | Phụ thuộc chọn READ COMMITTED, SERIALIZABLE hoặc READ ONLY | Phụ thuộc mức chọn | Không thể ánh xạ tên mức cô lập một cách máy móc |
+| SQL Standard — REPEATABLE READ (minimum) | Does not prescribe execution algorithm | Must not change due to T2 | Possible | Does not guarantee serial schedule equivalence |
+| PostgreSQL — REPEATABLE READ | Transaction snapshot via MVCC | Regular `SELECT` still sees old version | Regular `SELECT` does not see new rows after snapshot | Write skew; updating same row can fail with `40001` |
+| MySQL/InnoDB — REPEATABLE READ | Snapshot for consistent reads; locks for locking/current reads | `SELECT` is typically stable; locking read can see newer | Consistent read avoids many phantoms; locking read depends on range locks | Mixing read types; gap locks, deadlocks, write skew depending on schedule |
+| SQL Server — REPEATABLE READ | Shared locks held until end of transaction | Writers on read rows usually have to wait | Possible | Write blocking, deadlocks; needs SERIALIZABLE if range protection is required |
+| Oracle Database | **No separate REPEATABLE READ level** | Depends on choosing READ COMMITTED, SERIALIZABLE, or READ ONLY | Depends on chosen level | Cannot map isolation level names mechanically |
 
-Hai lời nhắc khi đọc bảng:
+Two reminders when reading this table:
 
-1. “Không thấy phantom” qua `SELECT` snapshot **không đồng nghĩa** mọi thao tác lọc rồi ghi đều an toàn trước sai lệch nghiệp vụ.
-2. Trạng thái **khóa** có thể thay đổi giữa các kiểu câu lệnh trên cùng một engine. Những tối ưu như chỉ mục, kế hoạch quét và thời điểm bắt đầu transaction còn ảnh hưởng đường khóa thực tế.
+1. "Not seeing phantoms" via snapshot `SELECT` **does not mean** every filter-then-write operation is safe from business anomalies.
+2. **Locking** state can change across statement types on the same engine. Optimizations such as indexes, scan plans, and transaction start times also influence actual lock paths.
 
-## 9. Thực hành write skew trong PostgreSQL
+## 9. Hands-On Write Skew in PostgreSQL
 
-Thí nghiệm sau cho thấy một lịch chạy **không có non-repeatable read và không có phantom trên lần đọc thường**, nhưng vẫn làm hỏng ràng buộc ứng dụng. Chỉ chạy trên môi trường thử nghiệm.
+The following experiment demonstrates a schedule with **no non-repeatable reads and no phantoms on regular reads**, yet it still corrupts an application constraint. Run only in a test environment.
 
-### 9.1. Tạo dữ liệu
+### 9.1. Create Data
 
 ~~~sql
 CREATE TABLE on_call_roster (
@@ -337,22 +337,11 @@ VALUES (7, 101, TRUE),
        (7, 102, TRUE);
 ~~~
 
-Quy tắc nghiệp vụ: ca `shift_id = 7` phải có ít nhất một bác sĩ với `on_call = TRUE`. Đây là ràng buộc **liên hàng**, không được thể hiện chỉ bằng `NOT NULL` hoặc `CHECK` trên một hàng riêng lẻ.
+Business rule: shift `shift_id = 7` must have at least one doctor with `on_call = TRUE`. This is a **cross-row** constraint, not expressible with `NOT NULL` or `CHECK` on a single individual row.
 
-### 9.2. Chạy hai phiên xen kẽ
+### 9.2. Run Two Interleaved Sessions
 
-**Phiên A:**
-
-~~~sql
-BEGIN ISOLATION LEVEL REPEATABLE READ;
-
-SELECT COUNT(*) AS doctors_on_call
-FROM on_call_roster
-WHERE shift_id = 7 AND on_call = TRUE;
--- 2
-~~~
-
-**Phiên B (phải đọc trước khi A commit):**
+**Session A:**
 
 ~~~sql
 BEGIN ISOLATION LEVEL REPEATABLE READ;
@@ -363,10 +352,21 @@ WHERE shift_id = 7 AND on_call = TRUE;
 -- 2
 ~~~
 
-**Phiên A tiếp tục:**
+**Session B (must read before A commits):**
 
 ~~~sql
--- A tin rằng bác sĩ 102 vẫn còn trực:
+BEGIN ISOLATION LEVEL REPEATABLE READ;
+
+SELECT COUNT(*) AS doctors_on_call
+FROM on_call_roster
+WHERE shift_id = 7 AND on_call = TRUE;
+-- 2
+~~~
+
+**Session A continues:**
+
+~~~sql
+-- A believes doctor 102 is still on call:
 UPDATE on_call_roster
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 101;
@@ -374,10 +374,10 @@ WHERE shift_id = 7 AND doctor_id = 101;
 COMMIT;
 ~~~
 
-**Phiên B tiếp tục:**
+**Session B continues:**
 
 ~~~sql
--- B vẫn tin rằng bác sĩ 101 còn trực theo snapshot của B:
+-- B still believes doctor 101 is on call according to B's snapshot:
 UPDATE on_call_roster
 SET on_call = FALSE
 WHERE shift_id = 7 AND doctor_id = 102;
@@ -385,34 +385,34 @@ WHERE shift_id = 7 AND doctor_id = 102;
 COMMIT;
 ~~~
 
-**Kiểm tra sau cùng bằng transaction mới:**
+**Final check in a new transaction:**
 
 ~~~sql
 SELECT COUNT(*) AS doctors_on_call
 FROM on_call_roster
 WHERE shift_id = 7 AND on_call = TRUE;
--- Có thể là 0: cả hai COMMIT thành công ở PostgreSQL REPEATABLE READ.
+-- Can be 0: both COMMITs succeeded in PostgreSQL REPEATABLE READ.
 ~~~
 
-Hai transaction ghi lên **hai hàng khác nhau**; REPEATABLE READ không tự phát hiện mối phụ thuộc nghiệp vụ “mỗi bên chỉ nghỉ nếu người còn lại vẫn trực”.
+The two transactions wrote to **two different rows**; REPEATABLE READ does not automatically detect the business dependency "each side may only leave if the other remains on call."
 
-Nếu thử lại từ dữ liệu ban đầu bằng `BEGIN ISOLATION LEVEL SERIALIZABLE` trong cả hai phiên PostgreSQL, hệ quản trị sẽ bảo vệ tính tuần tự hóa của lịch này; một transaction có thể nhận `40001` và phải retry. Sau retry, ứng dụng phải **kiểm tra lại số bác sĩ còn trực trước khi cho nghỉ**.
+If you retry from the initial data using `BEGIN ISOLATION LEVEL SERIALIZABLE` in both PostgreSQL sessions, the DBMS will protect the serializability of this schedule; one transaction can receive `40001` and must retry. On retry, the application must **re-check the number of doctors still on call before allowing leave**.
 
-### 9.3. Các hướng giải quyết
+### 9.3. Resolution Approaches
 
-- **Serializable + retry cả transaction:** nếu yêu cầu quy tắc liên hàng phải đúng và hệ quản trị cung cấp bảo đảm phù hợp, đây là phương án rõ ràng. Cần có kiểm tra lại nghiệp vụ ở lần retry.
-- **Khóa một hàng bảo vệ chung:** lưu một bản ghi đại diện cho ca trực, rồi cho tất cả thao tác thay ca lấy `SELECT ... FOR UPDATE` trên cùng hàng đó trước khi kiểm tra/sửa roster. Mọi đường cập nhật phải tuân theo cùng giao thức khóa.
-- **Thiết kế lại phép ghi/ràng buộc:** có thể mô hình hóa một nguồn sự thật duy nhất cho người phụ trách ca, hoặc dùng cơ chế đồng bộ phù hợp, sao cho trạng thái vi phạm khó có thể được commit. Ràng buộc `CHECK` đơn giản trên từng hàng không kiểm soát được tổng số hàng còn trực.
+- **Serializable + whole-transaction retry:** if cross-row rules must hold and the DBMS provides suitable guarantees, this is a clear option. Business checks must be re-executed on retry.
+- **Lock a shared protective row:** store a record representing the shift, and require all shift-change operations to execute `SELECT ... FOR UPDATE` on that same row before checking/editing the roster. All update paths must follow the same locking protocol.
+- **Redesign writes/constraints:** model a single source of truth for the person in charge of the shift, or use an appropriate synchronization mechanism so a violating state cannot easily be committed. A simple per-row `CHECK` constraint cannot control the total count of rows remaining on call.
 
-Không áp dụng một đoạn SQL khóa của PostgreSQL nguyên xi cho SQL Server hoặc Oracle khi chưa đối chiếu cú pháp và cơ chế khóa.
+Do not apply a PostgreSQL locking SQL snippet verbatim to SQL Server or Oracle without verifying syntax and locking mechanics.
 
-## 10. Thiết kế ranh giới transaction trong Java
+## 10. Designing Transaction Boundaries in Java
 
-Mức cô lập thuộc **transaction trên kết nối đến cơ sở dữ liệu**, chứ không phải thuộc đối tượng entity hay câu lệnh repository độc lập. Nếu một nghiệp vụ cần hai câu đọc chia sẻ snapshot, chúng phải được thực thi **trên cùng transaction** (và đúng loại truy vấn đọc của hệ quản trị).
+The isolation level belongs to **the transaction on a database connection**, not to an entity object or standalone repository method. If a business operation requires two reads to share a snapshot, they must execute **within the same transaction** (and using the DBMS's right read type).
 
-### 10.1. JDBC: đặt isolation trước khi thực hiện nghiệp vụ
+### 10.1. JDBC: Set Isolation Before Executing Business Logic
 
-Ví dụ minh họa dùng JDBC và `DataSource` để đọc hai chỉ số trong một transaction. Truy vấn đầu tiên xác lập bối cảnh đọc; truy vấn thứ hai vẫn nằm trong cùng transaction.
+Example using JDBC and `DataSource` to read two metrics within one transaction. The first query establishes the read context; the second query stays inside the same transaction.
 
 ~~~java
 import java.sql.Connection;
@@ -439,7 +439,7 @@ public final class AccountSnapshotService {
                 connection.setAutoCommit(false);
 
                 long first = readBalance(connection, accountId);
-                // Các truy vấn khác của cùng nghiệp vụ có thể chạy tại đây.
+                // Other queries of the same business operation can run here.
                 long second = readBalance(connection, accountId);
 
                 connection.commit();
@@ -452,7 +452,7 @@ public final class AccountSnapshotService {
                 }
                 throw error;
             } finally {
-                // Khôi phục cấu hình trước khi trả kết nối về pool.
+                // Restore configuration before returning the connection to the pool.
                 try {
                     connection.setAutoCommit(previousAutoCommit);
                 } finally {
@@ -483,19 +483,19 @@ public final class AccountSnapshotService {
 }
 ~~~
 
-Đoạn mã giả định driver hỗ trợ `TRANSACTION_REPEATABLE_READ` và bảng `account_balances` tồn tại. Nó minh họa ranh giới transaction và việc trả kết nối về pool; trong ứng dụng thật, transaction manager hoặc connection pool có thể có quy tắc riêng về khôi phục thuộc tính kết nối và xử lý lỗi khi rollback/cleanup.
+The snippet assumes the driver supports `TRANSACTION_REPEATABLE_READ` and table `account_balances` exists. It illustrates transaction boundaries and returning connections to the pool; in real applications, the transaction manager or connection pool may have its own rules for restoring connection properties and handling rollback/cleanup failures.
 
-Lưu ý:
+Notes:
 
-- Gọi `setTransactionIsolation(...)` trước các câu lệnh nghiệp vụ, theo yêu cầu của driver và hệ quản trị. Không thay isolation giữa một transaction đang chạy.
-- `setAutoCommit(false)` cho phép nhiều câu SQL nằm chung transaction; nếu mỗi câu chạy autocommit riêng, hai lần đọc thuộc hai transaction khác nhau.
-- `commit()` hoặc `rollback()` để giải phóng transaction sớm. Dùng `try-with-resources` để trả tài nguyên JDBC.
-- Nếu dùng connection pool, cần bảo đảm cấu hình session được khôi phục theo chính sách của pool. Không để mức cô lập bị “rò” sang yêu cầu tiếp theo.
-- Với các truy vấn chỉ đọc, việc trả cùng số ở PostgreSQL REPEATABLE READ phản ánh snapshot. Không suy rộng điều đó sang locking read InnoDB hoặc mọi implementation khác.
+- Call `setTransactionIsolation(...)` before business statements, per driver and DBMS requirements. Do not change isolation mid-transaction.
+- `setAutoCommit(false)` allows multiple SQL statements to share a transaction; if each runs with separate autocommit, two reads belong to two different transactions.
+- Call `commit()` or `rollback()` to release the transaction promptly. Use `try-with-resources` to release JDBC resources.
+- If using a connection pool, ensure session settings are restored per pool policy. Do not let isolation levels "leak" to the next request.
+- For read-only queries, returning the same number in PostgreSQL REPEATABLE READ reflects the snapshot. Do not generalize that to InnoDB locking reads or every other implementation.
 
-### 10.2. Framework Java và transaction boundary
+### 10.2. Java Frameworks and Transaction Boundaries
 
-Với Spring, ví dụ:
+With Spring, for example:
 
 ~~~java
 @Transactional(
@@ -509,21 +509,21 @@ public AccountReport createReport(long accountId) {
 }
 ~~~
 
-`@Transactional` cần được xử lý qua transaction manager thích hợp. Các lời gọi nội bộ không đi qua proxy trong cấu hình Spring phổ biến có thể không mở một transaction mới như mong đợi. Ngoài ra, `readOnly = true` thường là một *hint*/tùy chọn cho framework và driver, **không phải bảo đảm mọi câu lệnh ghi sẽ bị chặn** ở tất cả hệ quản trị.
+`@Transactional` must be processed through the appropriate transaction manager. Internal self-calls bypassing the proxy in common Spring configurations may not open a new transaction as expected. Furthermore, `readOnly = true` is typically a *hint*/option for the framework and driver, **not a guarantee that every write statement will be blocked** in all DBMSs.
 
-Với transaction có ghi, ranh giới nên bao trọn việc **đọc điều kiện, quyết định nghiệp vụ và ghi**. Không đọc điều kiện ở một transaction rồi ghi ở transaction khác nếu bảo đảm đồng thời phụ thuộc vào giá trị vừa đọc.
+For transactions that write, the boundary should encompass **reading conditions, business decision-making, and writing**. Do not read conditions in one transaction and write in another if concurrency guarantees depend on the just-read value.
 
-### 10.3. Serialization failure, deadlock và retry
+### 10.3. Serialization Failure, Deadlock, and Retry
 
-Một transaction có thể thất bại do cạnh tranh, ngay cả khi isolation được nâng lên để bảo vệ tính đúng đắn.
+A transaction can fail due to contention, even when isolation is raised to protect correctness.
 
-- PostgreSQL có thể báo SQLSTATE `40001` khi không thể tuần tự hóa/xử lý xung đột cập nhật ở các mức phù hợp; deadlock thường có mã `40P01`.
-- MySQL/InnoDB có thể báo lỗi deadlock hoặc xung đột khóa theo mã riêng. SQLSTATE và chính sách retry phải dựa vào driver, phiên bản và loại lỗi cụ thể.
-- SQL Server có lỗi deadlock victim như mã `1205`; xử lý theo mã lỗi của hệ quản trị/driver.
+- PostgreSQL can report SQLSTATE `40001` when it cannot serialize or resolve an update conflict at relevant levels; deadlocks typically carry code `40P01`.
+- MySQL/InnoDB can report deadlock or lock conflict errors with its own codes. SQLSTATE and retry policies must match the specific driver, version, and error type.
+- SQL Server has deadlock victim errors such as code `1205`; handle according to the DBMS/driver error code.
 
-**Nguyên tắc retry:** phải bắt đầu lại **toàn bộ transaction**, lấy dữ liệu/snapshot mới và đánh giá lại điều kiện nghiệp vụ. Không chỉ retry câu `UPDATE` cuối cùng trong transaction đã thất bại.
+**Retry principle:** you must restart **the entire transaction**, fetch fresh data/snapshots, and re-evaluate business conditions. Do not retry only the final `UPDATE` inside a failed transaction.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ~~~text
 for attempt in 1..MAX_ATTEMPTS:
@@ -540,38 +540,38 @@ for attempt in 1..MAX_ATTEMPTS:
         back off briefly; restart all steps on a new transaction
 ~~~
 
-Giới hạn số lần thử, có backoff phù hợp và quan sát số lần retry. Không để transaction chứa các tác dụng phụ bên ngoài khó đảo ngược như gửi email hay gọi API thanh toán rồi tự động lặp lại. Với công việc cần phát sự kiện, cân nhắc thiết kế outbox hoặc cơ chế idempotency để kết quả cuối không bị nhân đôi.
+Limit retry counts, use appropriate backoff, and monitor retry metrics. Do not keep hard-to-reverse external side effects such as sending emails or calling payment APIs inside a transaction that automatically repeats. For work that must emit events, consider an outbox design or idempotency mechanism so final results are not duplicated.
 
-## 11. Ranh giới bảo đảm và chi phí vận hành
+## 11. Guarantee Boundaries and Operational Costs
 
-REPEATABLE READ không miễn phí, đặc biệt nếu giao dịch giữ tài nguyên quá lâu:
+REPEATABLE READ is not free, especially if transactions hold resources too long:
 
-| Tình huống | Điểm cần cân nhắc |
+| Scenario | Considerations |
 |---|---|
-| Báo cáo nhiều câu `SELECT` cần cùng ảnh chụp | Snapshot transaction của PostgreSQL hoặc consistent read InnoDB có thể hữu ích; SQL Server dùng chiến lược khác nếu cần snapshot |
-| Giao dịch đọc rồi cập nhật cùng một hàng | PostgreSQL có thể báo `40001` khi gặp cập nhật xung đột; cơ chế khóa khác có thể chờ/deadlock |
-| Kiểm tra tổng/đếm rồi ghi nhiều hàng | REPEATABLE READ có thể không giữ được bất biến liên hàng; xem write skew/phantom |
-| Transaction đọc quá lâu ở PostgreSQL | Snapshot dài có thể cản trở thu gom các phiên bản hàng cũ, làm tăng áp lực lưu trữ |
-| Transaction đọc quá lâu ở InnoDB | Lịch sử undo cần lưu dài hơn; khóa của locking read có thể gây chờ |
-| Transaction đọc quá lâu ở SQL Server REPEATABLE READ | Shared locks giữ lâu, làm chậm giao dịch ghi và tăng nguy cơ deadlock |
-| Connection pool lớn, transaction dài | Nhiều kết nối bị giữ, tăng thời gian chờ và giảm thông lượng |
+| Multi-`SELECT` report needing one snapshot | PostgreSQL transaction snapshots or InnoDB consistent reads can help; SQL Server uses a different strategy if snapshots are needed |
+| Transaction reads and then updates the same row | PostgreSQL can raise `40001` on conflicting updates; lock-based engines can wait/deadlock |
+| Checking sum/count then writing multiple rows | REPEATABLE READ may not preserve cross-row invariants; consider write skew/phantoms |
+| Very long read transaction in PostgreSQL | Long snapshots can impede cleanup of old row versions, increasing storage pressure |
+| Very long read transaction in InnoDB | Undo history must be retained longer; locks from locking reads can cause waits |
+| Very long read transaction in SQL Server REPEATABLE READ | Shared locks held long slow down write transactions and raise deadlock risk |
+| Large connection pool, long transactions | Many connections remain occupied, increasing wait times and reducing throughput |
 
-Một giao dịch “đọc nhất quán” vẫn có thể đọc **dữ liệu đã cũ** so với thời điểm nó kết thúc. Đó là đặc trưng của snapshot: giữ một góc nhìn ổn định, không phải cam kết đọc sự kiện vừa commit ở nơi khác ngay tức thì.
+A transaction that "reads consistently" can still read **stale data** relative to when it finishes. That is the nature of a snapshot: maintaining a stable viewpoint, not promising to immediately see commits happening elsewhere.
 
-**Không có mức cô lập nào tự giải quyết hết vấn đề ứng dụng.** Ngay cả SERIALIZABLE cũng cần giao dịch được định nghĩa đúng ranh giới, kiểm tra nghiệp vụ đúng chỗ và xử lý lỗi đúng cách. Việc quản lý lock order, timeout, độ dài transaction, pool, chỉ mục và kế hoạch truy vấn còn quyết định hệ thống có hoạt động ổn định dưới tải hay không.
+**No isolation level solves all application problems on its own.** Even SERIALIZABLE needs properly bounded transactions, business checks in the right places, and proper error handling. Managing lock ordering, timeouts, transaction duration, pools, indexes, and query plans still determines whether the system runs stably under load.
 
-## 12. Quy trình chọn REPEATABLE READ trong dự án Java
+## 12. Process for Choosing REPEATABLE READ in a Java Project
 
-Khi một nhóm đề xuất nâng isolation từ READ COMMITTED lên REPEATABLE READ, hãy làm rõ:
+When a team proposes raising isolation from READ COMMITTED to REPEATABLE READ, clarify:
 
-1. **Hiện tượng cần ngăn:** đọc lại cùng hàng đổi giá trị, tập kết quả thay đổi, hay kiểm tra ràng buộc đa hàng bị tranh chấp?
-2. **Loại câu SQL:** chỉ có `SELECT` thông thường, hay còn `SELECT ... FOR UPDATE`, `UPDATE`, `DELETE`, thao tác theo khoảng/điều kiện?
-3. **Hệ quản trị và engine:** PostgreSQL, InnoDB, SQL Server hay Oracle? Bảo đảm thực tế của mức này là gì trên phiên bản đang chạy?
-4. **Độ dài transaction:** bao nhiêu câu SQL, bao lâu, có chờ HTTP/API hay xử lý CPU lâu giữa lúc giữ transaction không?
-5. **Cách xử lý xung đột:** có xử lý deadlock/serialization failure, retry cả transaction và giữ các tác dụng phụ bên ngoài idempotent không?
-6. **Cách kiểm chứng:** đã chạy thí nghiệm hai session với đúng lịch cạnh tranh và dữ liệu/điều kiện đại diện chưa?
+1. **Phenomenon to prevent:** same row changing value on re-read, result set changing, or contested multi-row constraint checks?
+2. **SQL statement types:** regular `SELECT`s only, or also `SELECT ... FOR UPDATE`, `UPDATE`, `DELETE`, range/conditional operations?
+3. **DBMS and engine:** PostgreSQL, InnoDB, SQL Server, or Oracle? What are the actual guarantees of this level on the running version?
+4. **Transaction duration:** how many SQL statements, how long, and are there HTTP/API waits or heavy CPU work while holding the transaction?
+5. **Conflict handling:** are deadlocks/serialization failures handled, are entire transactions retried, and are external side effects kept idempotent?
+6. **Verification:** has a two-session experiment been run with the exact concurrent schedule and representative data/conditions?
 
-Nếu mục tiêu chỉ là lấy một hàng theo khóa và cập nhật số lượng an toàn, một **câu UPDATE nguyên tử có điều kiện** có thể đơn giản hơn việc giữ transaction lâu:
+If the goal is simply fetching one row by key and safely updating a quantity, an **atomic conditional UPDATE** can be simpler than holding a long transaction:
 
 ~~~sql
 UPDATE inventory
@@ -580,9 +580,9 @@ WHERE sku = 'SKU-001'
   AND available > 0;
 ~~~
 
-Ứng dụng kiểm tra số hàng bị ảnh hưởng để biết có trừ tồn kho thành công không. Tính đúng đắn của quy tắc cụ thể vẫn phụ thuộc ràng buộc dữ liệu và cách hệ quản trị thực thi thao tác ghi. Ví dụ này minh họa việc đưa phép kiểm tra và ghi vào **một câu lệnh** khi có thể, thay vì đọc giá trị ra Java rồi cập nhật mù.
+The application checks the affected row count to know whether stock deduction succeeded. The correctness of the specific rule still depends on data constraints and how the DBMS executes writes. This example illustrates placing the check and write into **one statement** when possible, rather than reading values into Java and updating blindly.
 
-Đối với cập nhật theo phiên bản, có thể dùng optimistic locking:
+For versioned updates, optimistic locking can be used:
 
 ~~~sql
 UPDATE products
@@ -591,36 +591,36 @@ WHERE id = ?
   AND version = ?;
 ~~~
 
-Nếu số hàng cập nhật là 0, giá trị đã thay đổi hoặc hàng không tồn tại; ứng dụng phải nạp lại dữ liệu hoặc thông báo xung đột. Đây là cơ chế bổ sung kiểm soát đồng thời, không thay thế mọi yêu cầu cô lập và ràng buộc liên hàng.
+If the updated row count is 0, the value has changed or the row does not exist; the application must reload data or report a conflict. This is a complementary concurrency control mechanism, not a replacement for all isolation requirements and cross-row constraints.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-**Câu 1.** T1 ở PostgreSQL REPEATABLE READ đọc `balance = 100`. T2 cập nhật lên `150` và commit. T1 chỉ chạy lại `SELECT balance`. T1 nhìn thấy gì?
+**Question 1.** T1 in PostgreSQL REPEATABLE READ reads `balance = 100`. T2 updates to `150` and commits. T1 merely re-runs `SELECT balance`. What does T1 see?
 
-*Gợi ý:* T1 tiếp tục thấy `100` qua snapshot cũ; transaction mới sau khi T1 kết thúc sẽ nhìn thấy `150` nếu không có ghi khác.
+*Hint:* T1 continues seeing `100` via the old snapshot; a new transaction after T1 ends will see `150` if no other writes occur.
 
-**Câu 2.** Cũng lịch trên ở SQL Server REPEATABLE READ dựa vào khóa. T2 có thể cập nhật hàng T1 đã đọc và commit ngay không?
+**Question 2.** The same schedule in lock-based SQL Server REPEATABLE READ. Can T2 update the row T1 read and commit immediately?
 
-*Gợi ý:* Thông thường không; shared lock mà T1 giữ trên hàng đã đọc buộc T2 phải chờ hoặc gặp xử lý xung đột theo lịch khóa.
+*Hint:* Normally no; the shared lock T1 holds on the read row forces T2 to wait or hit conflict resolution per the locking schedule.
 
-**Câu 3.** T1 ở PostgreSQL REPEATABLE READ chạy hai lần `COUNT(*) WHERE status = 'PENDING'`. T2 chèn hàng PENDING sau snapshot rồi commit. Có phantom quan sát được trong T1 không?
+**Question 3.** T1 in PostgreSQL REPEATABLE READ runs `COUNT(*) WHERE status = 'PENDING'` twice. T2 inserts a PENDING row after the snapshot and commits. Is there an observable phantom in T1?
 
-*Gợi ý:* Các `SELECT` thông thường của T1 nhìn cùng snapshot nên không thấy hàng mới từ T2. Điều đó không chứng minh an toàn trước write skew.
+*Hint:* T1's regular `SELECT`s see the same snapshot so they do not see the new row from T2. That does not prove safety against write skew.
 
-**Câu 4.** Ở InnoDB, vì sao `SELECT balance` và `SELECT balance FOR UPDATE` trong cùng transaction có thể cho hai giá trị khác nhau sau khi transaction khác commit?
+**Question 4.** In InnoDB, why can `SELECT balance` and `SELECT balance FOR UPDATE` within the same transaction return two different values after another transaction commits?
 
-*Gợi ý:* Một câu là consistent read từ snapshot, câu còn lại là locking/current read theo trạng thái hiện hành và cơ chế khóa.
+*Hint:* One is a consistent read from a snapshot; the other is a locking/current read against the current state and locking mechanism.
 
-**Câu 5.** Hai bác sĩ cùng đọc “hiện có hai người trực”, rồi mỗi người cập nhật một hàng khác nhau thành nghỉ. Bảo đảm “đọc lại cùng hàng không đổi” có đủ ngăn cả hai nghỉ không?
+**Question 5.** Two doctors both read "two doctors currently on call", then each updates a different row to off call. Is the guarantee "re-reading the same row does not change" enough to prevent both from going off call?
 
-*Gợi ý:* Không. Đây là write skew; dùng cách bảo vệ quy tắc liên hàng như Serializable với retry hoặc khóa chung theo giao thức nhất quán.
+*Hint:* No. That is write skew; use protection for cross-row rules such as Serializable with retry or shared locking under a consistent protocol.
 
-**Câu 6.** Ứng dụng Java gặp SQLSTATE `40001` sau khi đọc và tính toán trong transaction. Có thể chỉ gọi lại câu `UPDATE` cuối cùng không?
+**Question 6.** A Java application hits SQLSTATE `40001` after reading and computing inside a transaction. Can it simply re-call the final `UPDATE` statement?
 
-*Gợi ý:* Không. Phải rollback và retry toàn bộ nghiệp vụ giao dịch với dữ liệu mới; số lần retry cần có giới hạn và xử lý idempotency cho tác dụng phụ.
+*Hint:* No. You must roll back and retry the entire transaction logic with fresh data; retries must be bounded and side effects handled for idempotency.
 
-## 14. Ghi nhớ
+## 14. Takeaways
 
-**REPEATABLE READ bảo vệ việc đọc lại dữ liệu, nhưng giới hạn thực tế phải được hiểu theo hệ quản trị.** PostgreSQL thường dùng snapshot nhất quán xuyên transaction và ngăn phantom ở `SELECT` thông thường, nhưng vẫn có write skew. MySQL/InnoDB phân biệt rõ consistent read với locking/current read và dùng các loại khóa khoảng trong nhiều tình huống. SQL Server REPEATABLE READ dựa vào khóa giữ trên hàng đã đọc, có thể cho phép phantom và gây chờ ghi. Oracle không có mức REPEATABLE READ riêng theo tên.
+**REPEATABLE READ protects re-reads of data, but its practical limits must be understood per DBMS.** PostgreSQL typically uses a consistent transaction snapshot and prevents phantoms on regular `SELECT`s, yet still permits write skew. MySQL/InnoDB clearly distinguishes consistent reads from locking/current reads and uses range-style locks in many situations. SQL Server REPEATABLE READ relies on locks held on read rows, can permit phantoms, and can cause write waits. Oracle has no separate isolation level by that name.
 
-Trong persistence cho Java, kết quả đúng đến từ **mẫu SQL, ranh giới transaction, lựa chọn isolation đúng engine và xử lý cạnh tranh**, chứ không phải chỉ từ một hằng số JDBC. Hãy kiểm chứng lịch chạy hai phiên, bảo vệ các bất biến nghiệp vụ đa hàng bằng cơ chế phù hợp, giữ transaction ngắn và sẵn sàng retry toàn bộ transaction khi hệ quản trị phát hiện xung đột.
+In Java persistence, correctness comes from **SQL patterns, transaction boundaries, engine-accurate isolation choices, and contention handling**, not merely from a JDBC constant. Verify two-session schedules, protect multi-row business invariants with appropriate mechanisms, keep transactions short, and be ready to retry entire transactions when the DBMS detects conflicts.

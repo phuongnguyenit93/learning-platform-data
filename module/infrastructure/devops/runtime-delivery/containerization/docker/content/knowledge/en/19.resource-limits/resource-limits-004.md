@@ -1,110 +1,110 @@
-# Giới hạn CPU theo thời gian và theo tập CPU được phép dùng
+# Limiting CPU by Time and by Allowed CPU Set
 
-Một container có thể chạy được trên nhiều lõi CPU của máy chủ, nhưng điều đó không có nghĩa ứng dụng luôn được cấp trọn toàn bộ công suất CPU của các lõi ấy. Khi triển khai Docker, người vận hành thường cần giải quyết **hai yêu cầu khác nhau**:
+A container may be able to run across multiple CPU cores on a host, yet that does not mean the application is always granted the full CPU capacity of those cores. When deploying Docker, operators typically need to address **two distinct requirements**:
 
-1. **Giới hạn lượng thời gian CPU được tiêu thụ:** ví dụ cho phép container dùng tương đương trung bình `0.5` hoặc `1.5` CPU logic trong các chu kỳ lập lịch.
-2. **Giới hạn tập CPU logic được phép thực thi:** ví dụ chỉ cho phép tiến trình của container chạy trên CPU `0` và `1`, không được chuyển sang CPU `2`, `3`.
+1. **Limiting consumed CPU time:** for example, allowing a container to use an average equivalent of `0.5` or `1.5` logical CPUs across scheduling periods.
+2. **Limiting the set of logical CPUs permitted for execution:** for example, allowing the container's processes to run only on CPUs `0` and `1`, never migrating to CPUs `2` or `3`.
 
-Docker cung cấp lần lượt các tùy chọn quen thuộc **`--cpus`**, **`--cpu-period`/`--cpu-quota`** và **`--cpuset-cpus`**. Chúng không tương đương: một cơ chế giới hạn **ngân sách thời gian xử lý**, cơ chế kia giới hạn **vị trí mà scheduler được đặt tác vụ**. Có thể kết hợp cả hai khi cần.
+Docker provides the familiar options **`--cpus`**, **`--cpu-period`/`--cpu-quota`**, and **`--cpuset-cpus`** respectively. They are not equivalent: one limits a **processing time budget**, while the other limits **where the scheduler may place tasks**. Both can be combined when needed.
 
-Bài thuộc chương **Giới hạn tài nguyên** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nắm vững các cơ chế này giúp kiểm soát tài nguyên của container, thiết kế Compose, đọc chỉ số Docker Engine/cgroups, phát hiện CPU throttling, điều chỉnh ứng dụng nhiều luồng và tránh cấu hình gây nghẽn hệ thống khi triển khai/vận hành.
+This lesson belongs to the **Resource Limits** chapter of the `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER` module. Mastering these mechanisms helps control container resources, design Compose manifests, interpret Docker Engine/cgroup metrics, detect CPU throttling, tune multi-threaded applications, and avoid configurations that bottleneck systems during deployment and operations.
 
-## 1. CPU logic, thời gian CPU và tính song song
+## 1. Logical CPUs, CPU Time, and Parallelism
 
-Trước tiên cần phân biệt ba đại lượng:
+First, distinguish three quantities:
 
-- **CPU logic (logical CPU):** đơn vị xử lý mà hệ điều hành nhìn thấy và có thể lên lịch tác vụ; không nhất thiết là một lõi vật lý riêng biệt vì có thể có SMT/Hyper-Threading.
-- **CPU time:** tổng thời gian CPU thực sự được dùng để thực thi các thread/task, cộng dồn trên nhiều CPU logic.
-- **Elapsed/wall-clock time:** thời gian thực tế từ khi một tác vụ bắt đầu đến khi kết thúc, kể cả thời gian chờ CPU, I/O, lock, network hoặc sleep.
+- **Logical CPU:** a processing unit visible to the operating system on which tasks can be scheduled; not necessarily a separate physical core due to SMT/Hyper-Threading.
+- **CPU time:** total CPU time actually spent executing threads/tasks, summed across multiple logical CPUs.
+- **Elapsed/wall-clock time:** real-world time from when a task starts until it finishes, including time spent waiting on CPU, I/O, locks, network, or sleep.
 
-Giả sử chương trình có bốn thread đều đang thực sự chạy trên bốn CPU logic trong một khoảng **25 ms wall-clock**. Tổng CPU time của chương trình trong khoảng ấy có thể gần **100 ms**. Bốn thread chạy song song giúp tiêu thụ ngân sách CPU time nhanh hơn so với một thread.
+Suppose a program has four threads actively running on four logical CPUs over a **25 ms wall-clock** interval. The program's total CPU time during that interval can be close to **100 ms**. Four threads running in parallel consume a CPU time budget faster than a single thread.
 
 ~~~mermaid
 flowchart LR
-    C["Container có nhiều threads"] --> Q["CPU bandwidth quota<br/>bao nhiêu CPU time / period?"]
-    C --> A["CPU affinity/cpuset<br/>được chạy trên CPU logic nào?"]
+    C["Container with multiple threads"] --> Q["CPU bandwidth quota<br/>how much CPU time / period?"]
+    C --> A["CPU affinity/cpuset<br/>which logical CPUs may it run on?"]
     Q --> S["Linux scheduler + cgroups"]
     A --> S
-    S --> P["Các CPU logic thực tế<br/>vẫn chia sẻ với workload khác"]
+    S --> P["Physical/logical CPUs<br/>still shared with other workloads"]
 ~~~
 
-Một container không sở hữu một CPU vật lý riêng chỉ vì đã đặt `--cpuset-cpus` hay `--cpus`. Host và các container khác có thể tiếp tục tranh chấp cùng CPU logic, tùy cấu hình và cách scheduler cấp tài nguyên.
+A container does not own a dedicated physical CPU simply because `--cpuset-cpus` or `--cpus` has been set. The host and other containers can continue to contend for the same logical CPUs depending on configuration and scheduler allocation.
 
-### 1.1. “1 CPU” thường là đơn vị năng lực tương đương
+### 1.1. "1 CPU" Is Usually an Equivalent Capacity Unit
 
-Trong ngữ cảnh Docker CPU quota, `--cpus=1` thường được hiểu là **ngân sách thực thi tương đương một CPU logic** theo thời gian, không phải “ghim container vào đúng một CPU”.
+In the context of Docker CPU quotas, `--cpus=1` is generally understood as an **execution budget equivalent to one logical CPU** over time, not "pinning the container to one specific CPU."
 
-Với máy có tám CPU logic:
+On a machine with eight logical CPUs:
 
-- `--cpus=1`: các thread có thể được scheduler đặt lên nhiều CPU logic theo thời gian, nhưng tổng CPU time bị giới hạn theo quota; một workload nhiều thread có thể chạy song song trong thời gian ngắn rồi bị throttle.
-- `--cpuset-cpus="0"`: các thread chỉ được chạy trên CPU logic số 0; không tự áp một quota kiểu 50% hoặc 100% riêng ngoài năng lực và mức tranh chấp của CPU đó.
-- `--cpus=1 --cpuset-cpus="0-1"`: cho phép chạy trên hai CPU logic, nhưng tổng CPU time vẫn chịu ngân sách tương đương một CPU.
+- `--cpus=1`: threads can be placed by the scheduler across multiple logical CPUs over time, while total CPU time is capped by the quota; a multi-threaded workload can run in parallel briefly and then get throttled.
+- `--cpuset-cpus="0"`: threads may only run on logical CPU 0; this does not impose a separate 50% or 100% quota beyond that CPU's capacity and contention.
+- `--cpus=1 --cpuset-cpus="0-1"`: allows running on two logical CPUs, while total CPU time remains capped at the budget equivalent to one CPU.
 
-Đừng nhầm số CPU logic được phép dùng với **mức tài nguyên CPU được bảo đảm**.
+Do not confuse the number of permitted logical CPUs with **guaranteed CPU capacity**.
 
-## 2. Ba nhóm điều khiển CPU quan trọng trong Docker
+## 2. Three Key CPU Control Groups in Docker
 
-| Nhóm | Docker CLI | Cơ chế Linux điển hình | Trả lời câu hỏi |
-| --- | --- | --- | --- |
-| **Quota / bandwidth** | `--cpus`, `--cpu-period`, `--cpu-quota` | Cgroup CPU bandwidth controller; CFS bandwidth trên hệ hỗ trợ | Container được dùng **bao nhiêu CPU time** trong mỗi khoảng lập lịch? |
-| **CPU set / affinity** | `--cpuset-cpus` | Cpuset controller và ràng buộc scheduler | Các task trong container **được chạy ở CPU logic nào**? |
-| **Trọng số tương đối** | `--cpu-shares` | Cgroup v1 shares hoặc cgroup v2 weight tương ứng | Khi cùng tranh chấp CPU, container **được ưu tiên tương đối thế nào**? |
+| Category | Docker CLI | Typical Linux Mechanism | Question Answered |
+|---|---|---|---|
+| **Quota / bandwidth** | `--cpus`, `--cpu-period`, `--cpu-quota` | Cgroup CPU bandwidth controller; CFS bandwidth on supporting systems | **How much CPU time** may the container use per scheduling period? |
+| **CPU set / affinity** | `--cpuset-cpus` | Cpuset controller and scheduler constraints | **Which logical CPUs** may tasks in the container run on? |
+| **Relative weight** | `--cpu-shares` | Cgroup v1 shares or cgroup v2 weight equivalent | When contending for CPU, what **relative priority** does the container get? |
 
-Ngoài ra có các cơ chế real-time scheduling, CPU burst và giới hạn của orchestrator/kernel nhưng không nên coi đó là cú pháp thay thế trực tiếp cho ba nhóm trên. Bài tập trung Linux containers sử dụng Docker Engine và mô hình cgroups phổ biến.
+There are also real-time scheduling, CPU burst, and orchestrator/kernel-level limits, which should not be treated as drop-in replacements for the three categories above. This lesson focuses on Linux containers using Docker Engine and common cgroup models.
 
-### 2.1. Mức độ tác động khác nhau
+### 2.1. Different Levels of Impact
 
-| Cấu hình | Giới hạn CPU time? | Giới hạn CPU logic được chọn? | Bảo đảm có tài nguyên riêng? |
-| --- | --- | --- | --- |
-| Không đặt CPU flag | Không đặt giới hạn riêng bằng các flag này | Theo tập CPU mà host/parent cgroup cho phép | Không |
-| `--cpus=0.5` | Có, ngân sách xấp xỉ nửa CPU logic | Không trực tiếp | Không |
-| `--cpu-period=100000 --cpu-quota=50000` | Có, tương đương 0.5 CPU | Không trực tiếp | Không |
-| `--cpuset-cpus="0-1"` | Không đặt quota CPU time riêng | Có: CPU 0 và 1 nếu khả dụng | Không |
-| `--cpu-shares=512` | Không đặt hard cap | Không trực tiếp | Không; chỉ trọng số khi tranh chấp |
-| `--cpus=1 --cpuset-cpus="0-1"` | Có, xấp xỉ 1 CPU | Có: tập CPU 0–1 | Không |
+| Configuration | Limits CPU Time? | Limits Selectable Logical CPUs? | Guarantees Dedicated Resources? |
+|---|---|---|---|
+| No CPU flags set | No separate limit set by these flags | Follows the CPU set allowed by host/parent cgroup | No |
+| `--cpus=0.5` | Yes, budget approx. half a logical CPU | Not directly | No |
+| `--cpu-period=100000 --cpu-quota=50000` | Yes, equivalent to 0.5 CPU | Not directly | No |
+| `--cpuset-cpus="0-1"` | No separate CPU time quota | Yes: CPUs 0 and 1 if available | No |
+| `--cpu-shares=512` | No hard cap | Not directly | No; weight only under contention |
+| `--cpus=1 --cpuset-cpus="0-1"` | Yes, approx. 1 CPU | Yes: set of CPUs 0–1 | No |
 
-**Không có hàng nào trong bảng chứng minh CPU isolation tuyệt đối**. Để có độ trễ ổn định hoặc phân vùng CPU chuyên dụng cần xét thêm các workload cùng host, cpuset của nhóm cha, topology/NUMA, scheduler và chính sách quản trị host.
+**No row in this table proves absolute CPU isolation.** Achieving consistent latency or dedicated CPU partitioning also requires examining co-located host workloads, ancestor cpusets, topology/NUMA, scheduler behavior, and host governance policies.
 
-## 3. Giới hạn theo thời gian: --cpus
+## 3. Limiting by Time: `--cpus`
 
-Đây là giao diện dễ dùng nhất khi không cần tự tính chu kỳ:
+This is the easiest interface when you do not need to calculate periods manually:
 
 ~~~bash
-# Ngân sách CPU time tương đương 0.5 CPU logic
+# CPU time budget equivalent to 0.5 logical CPU
 docker run --rm --cpus=0.5 alpine:3.21 true
 
-# Ngân sách tương đương 1.5 CPU logic
+# Budget equivalent to 1.5 logical CPUs
 docker run --rm --cpus=1.5 alpine:3.21 true
 ~~~
 
-Các lệnh chạy `true` rồi thoát ngay, nên **không đo được hiệu năng**; chúng minh họa cách truyền cấu hình giới hạn. Để quan sát tác động cần một ứng dụng thực sự tiêu thụ CPU và đọc metrics.
+These commands run `true` and exit immediately, so they **do not measure performance**; they illustrate how to pass limit flags. Observing impact requires an application that actively consumes CPU and reading metrics.
 
-### 3.1. --cpus là quota, không phải pinning
+### 3.1. `--cpus` Is a Quota, Not Pinning
 
-Giả sử hệ thống có bốn CPU logic. Khi đặt:
+Suppose a system has four logical CPUs. When you set:
 
 ~~~bash
 docker run --cpus=1 --name myapp IMAGE ...
 ~~~
 
-Docker yêu cầu hệ thống giới hạn tổng thời gian CPU của workload gần mức tương đương một CPU logic. Nếu ứng dụng có nhiều runnable threads, scheduler vẫn có thể phân phối chúng lên nhiều CPU logic **trong cùng một chu kỳ quota**.
+Docker instructs the system to cap the workload's total CPU time near the equivalent of one logical CPU. If the application has multiple runnable threads, the scheduler can still distribute them across multiple logical CPUs **within the same quota period**.
 
-Vì thế:
+Therefore:
 
-- `--cpus=1` **không tương đương** `--cpuset-cpus="0"`.
-- `--cpus=1` không bảo đảm app luôn được cấp đủ một CPU time nếu host bận, có giới hạn cgroup cha hoặc workload thường xuyên chờ I/O.
-- `--cpus=1` không biến chương trình một luồng thành chương trình chạy song song.
-- `--cpus=0.5` cũng không có nghĩa Linux tự làm CPU logic chạy ở nửa xung nhịp.
+- `--cpus=1` is **not equivalent** to `--cpuset-cpus="0"`.
+- `--cpus=1` does not guarantee the app always receives a full CPU's time if the host is busy, an ancestor cgroup imposes tighter limits, or the workload frequently waits on I/O.
+- `--cpus=1` does not turn a single-threaded program into a parallel one.
+- `--cpus=0.5` also does not mean Linux clocks a logical CPU down to half speed.
 
-### 3.2. Vì sao có thể thấy CPU usage vượt 100%?
+### 3.2. Why Can CPU Usage Exceed 100%?
 
-Trong giao diện `docker stats`, CPU% thường được diễn giải theo tỷ lệ sử dụng của các CPU logic, nên workload sử dụng nhiều CPU song song có thể báo **hơn 100%**. Thông thường, xấp xỉ `100%` là một CPU logic đang bận trong khoảng đo, nhưng chi tiết tính toán và hiển thị phụ thuộc Docker Engine, cgroup, nền tảng và thời điểm lấy mẫu.
+In `docker stats`, CPU% is typically reported as a percentage of single logical CPU capacity, so a workload using multiple CPUs in parallel can report **over 100%**. Typically, roughly `100%` represents one logical CPU kept busy over the sampling interval, though exact calculations and display details depend on Docker Engine, cgroups, platform, and sampling timing.
 
-Đừng lấy một mẫu `docker stats` duy nhất để kết luận quota sai. Cần quan sát đủ khoảng thời gian, biết workload có bao nhiêu luồng, đọc `cpu.stat`/throttling nếu có và xác minh cgroup giới hạn thật.
+Do not judge a quota as broken from a single `docker stats` sample. Observe over a sufficient interval, know how many threads the workload spawns, read `cpu.stat`/throttling if available, and verify the actual cgroup limits.
 
-## 4. Cơ chế chi tiết: --cpu-period và --cpu-quota
+## 4. Detailed Mechanism: `--cpu-period` and `--cpu-quota`
 
-Docker cũng cung cấp cặp tùy chọn cấp thấp hơn:
+Docker also exposes the lower-level pair of options:
 
 ~~~bash
 docker run --rm \
@@ -113,21 +113,21 @@ docker run --rm \
   alpine:3.21 true
 ~~~
 
-Trong ngữ cảnh CPU bandwidth controller:
+In the context of the CPU bandwidth controller:
 
-- `--cpu-period`: độ dài một chu kỳ phân bổ quota, đo bằng **microsecond**.
-- `--cpu-quota`: lượng **CPU time** được phép sử dụng trong mỗi chu kỳ, cũng theo microsecond.
-- Tỷ lệ **quota / period** cho ra mức năng lực tương đương bao nhiêu CPU logic.
+- `--cpu-period`: length of one quota allocation cycle, measured in **microseconds**.
+- `--cpu-quota`: amount of **CPU time** permitted per cycle, also in microseconds.
+- The **quota / period** ratio yields the capacity equivalent in logical CPUs.
 
-Công thức:
+Formula:
 
 \[
 \text{CPU equivalents}=\frac{\text{quota (µs CPU time)}}{\text{period (µs wall-clock)}}
 \]
 
-Ví dụ với period là `100000 µs` (100 ms):
+Examples with a `100000 µs` (100 ms) period:
 
-| `cpu-period` | `cpu-quota` | Ngân sách tương đương |
+| `cpu-period` | `cpu-quota` | Equivalent Budget |
 | --- | --- | --- |
 | `100000` | `25000` | 0.25 CPU |
 | `100000` | `50000` | 0.5 CPU |
@@ -135,103 +135,103 @@ Ví dụ với period là `100000 µs` (100 ms):
 | `100000` | `150000` | 1.5 CPU |
 | `100000` | `200000` | 2 CPU |
 
-**Đây là ngân sách CPU time tổng cộng**, không phải một lát thời gian thực duy nhất mà container được chạy tuần tự trên một CPU. Hai thread chạy song song trên hai CPU logic sẽ sử dụng quota nhanh hơn một thread.
+**This is an aggregate CPU time budget**, not a single continuous wall-clock slice where the container runs sequentially on one CPU. Two threads running in parallel on two logical CPUs burn through the quota faster than one thread.
 
-### 4.1. Ví dụ tiêu thụ quota và bị throttling
+### 4.1. Example of Consuming Quota and Getting Throttled
 
-Giả sử container có `cpu-period=100000` và `cpu-quota=100000`, đồng thời được phép chạy trên ít nhất bốn CPU logic. Bốn thread CPU-bound có thể sử dụng tổng gần `100000 µs CPU time` chỉ trong khoảng `25000 µs wall-clock` nếu chúng chạy gần như đồng thời.
+Suppose a container has `cpu-period=100000` and `cpu-quota=100000`, and is allowed to run on at least four logical CPUs. Four CPU-bound threads can consume nearly `100000 µs CPU time` in roughly `25000 µs wall-clock` if they execute concurrently.
 
-Sau khi ngân sách cgroup bị dùng hết, các task tương ứng có thể **bị throttled** cho đến khi quota được bổ sung ở chu kỳ tiếp theo. Số liệu 25 ms chỉ minh họa phép tính lý tưởng; scheduler thực tế còn có overhead, nhiều nhóm cgroup, phân phối quota và giới hạn tài nguyên khác.
+Once the cgroup's budget is exhausted, its tasks can **be throttled** until the quota replenishes in the next period. The 25 ms figure only illustrates ideal arithmetic; the real scheduler also involves overhead, multiple cgroups, quota distribution, and other resource constraints.
 
 ~~~text
 Period: 100 ms
-Quota:  100 ms CPU time cộng dồn
+Quota:  100 ms cumulative CPU time
 
-4 threads × ~25 ms chạy song song
+4 threads × ~25 ms running in parallel
           ≈ 100 ms CPU time
           ↓
-Hết quota → chờ được bổ sung ngân sách
+Quota exhausted → wait for budget replenishment
 ~~~
 
-Vì vậy quota có thể gây **độ trễ tăng vọt theo từng đợt** ở ứng dụng nhiều thread, ngay cả khi CPU% trung bình trông không quá lớn.
+Thus a quota can cause **periodic latency spikes** in multi-threaded applications, even when average CPU% does not look very high.
 
-### 4.2. --cpus so với cpu-period/cpu-quota
+### 4.2. `--cpus` vs. `cpu-period`/`cpu-quota`
 
-Thông thường:
+Typically:
 
 ~~~bash
 docker run --cpus=0.5 IMAGE
 ~~~
 
-diễn đạt cùng mục tiêu ngân sách CPU như:
+expresses the same CPU budget target as:
 
 ~~~bash
 docker run --cpu-period=100000 --cpu-quota=50000 IMAGE
 ~~~
 
-Hai khối chỉ là **mẫu cú pháp**, `IMAGE` phải được thay bằng image thực tế. Không cần truyền cả `--cpus` lẫn `--cpu-period/--cpu-quota` để biểu diễn cùng một giới hạn; một số phiên bản CLI không cho phối hợp những tùy chọn tương đương hoặc có quy tắc ưu tiên riêng. Để giảm mơ hồ, hãy **chọn một cách** và kiểm tra cấu hình cgroup thực tế sau khi tạo container.
+These two snippets are **syntax examples**; `IMAGE` must be replaced with an actual image. Do not pass both `--cpus` and `--cpu-period`/`--cpu-quota` to express the same limit; some CLI versions reject combining equivalent flags or apply specific precedence rules. To avoid ambiguity, **pick one form** and inspect the actual cgroup config after container creation.
 
-Với hệ thống ứng dụng thông thường, ưu tiên `--cpus` vì dễ đọc. Chỉ tinh chỉnh period/quota khi có mục tiêu đo đạc rõ ràng và đã hiểu tác động tới latency/throttling.
+For standard applications, prefer `--cpus` for readability. Only tune period/quota directly when you have clear measurement goals and understand the effects on latency and throttling.
 
-### 4.3. Thời lượng period không phải SLA độ trễ
+### 4.3. Period Duration Is Not a Latency SLA
 
-Dù period là `100ms`, không có nghĩa ứng dụng luôn được chạy một lần mỗi 100ms, luôn nhận phản hồi trong 100ms hoặc được bảo đảm 100ms CPU time khi host quá tải. Cgroup CPU bandwidth là **cơ chế giới hạn tối đa**, không phải trình đặt lịch real-time và không thay thế capacity planning.
+Even with a `100ms` period, there is no guarantee the app always runs once every 100 ms, always responds within 100 ms, or receives 100 ms of CPU time on an overloaded host. Cgroup CPU bandwidth is a **maximum ceiling mechanism**, not a real-time scheduler and not a substitute for capacity planning.
 
-Thay đổi chu kỳ có thể ảnh hưởng cách quota hết nhanh và độ trễ, nhưng cần đo workload thực tế, không chọn period quá nhỏ chỉ vì nghĩ “tần suất cao hơn sẽ nhanh hơn”.
+Changing the period can alter how quickly the quota depletes and affect latency, so measure the real workload rather than picking a tiny period assuming "higher frequency means faster."
 
-## 5. Giới hạn tập CPU logic: --cpuset-cpus
+## 5. Limiting the Logical CPU Set: `--cpuset-cpus`
 
-Tùy chọn `--cpuset-cpus` cho phép chỉ định danh sách hoặc khoảng CPU logic mà container được phép thực thi:
+The `--cpuset-cpus` flag specifies a list or range of logical CPUs on which the container is permitted to run:
 
 ~~~bash
-# Chỉ CPU logic 0
+# Logical CPU 0 only
 docker run --rm --cpuset-cpus="0" alpine:3.21 true
 
-# CPU logic 0 và 1
+# Logical CPUs 0 and 1
 docker run --rm --cpuset-cpus="0,1" alpine:3.21 true
 
-# CPU logic 0 tới 3
+# Logical CPUs 0 through 3
 docker run --rm --cpuset-cpus="0-3" alpine:3.21 true
 ~~~
 
-Các giá trị `0`, `1`, `2`, ... là **ID CPU logic theo Linux kernel/daemon host**, không phải “CPU vật lý số 0” hay thứ tự CPU theo ý muốn của người dùng.
+Values `0`, `1`, `2`, ... are **logical CPU IDs per the Linux kernel/daemon host**, not "physical CPU 0" or user-defined numbering.
 
-**Không chạy nguyên ví dụ cpuset nếu host/VM không có những CPU đó hoặc parent cgroup không cho phép.** Trên Docker Desktop, rootless Docker, VM nhỏ hoặc CI bị ràng buộc, tập CPU khả dụng có thể hẹp hoặc khác dự kiến. Hãy kiểm tra trước.
+**Do not blindly run cpuset examples if the host/VM lacks those CPUs or the parent cgroup disallows them.** On Docker Desktop, rootless Docker, small VMs, or constrained CI runners, the available CPU set may be narrower or numbered differently than expected. Check beforehand.
 
-### 5.1. Cpuset giới hạn vị trí, không đặt quota riêng
+### 5.1. Cpuset Constrains Placement Without Setting a Separate Quota
 
-Nếu bạn đặt:
+If you set:
 
 ~~~bash
 docker run --cpuset-cpus="0-1" IMAGE ...
 ~~~
 
-các runnable threads được giới hạn vào CPU logic 0 và 1 (nếu có và được cho phép). Khi hai CPU này nhàn rỗi, ứng dụng nhiều luồng có thể sử dụng gần hai CPU logic ở mức năng lực khả dụng. Nếu host có nhiều workload khác chạy trên CPU 0 và 1, ứng dụng vẫn phải **tranh chấp** với chúng.
+runnable threads are restricted to logical CPUs 0 and 1 (if present and allowed). When those two CPUs are idle, a multi-threaded application can use close to two logical CPUs' worth of available capacity. If the host runs other workloads on CPUs 0 and 1, the app must still **contend** with them.
 
-Điều quan trọng:
+Key points:
 
-- Cpuset **không dành riêng** CPU 0 và 1 cho container.
-- Cpuset **không bảo đảm** container nhận 100% CPU time trên hai CPU đó.
-- Cpuset có thể giảm lợi ích load balancing nếu nhóm CPU được chọn đang bận trong khi CPU khác rảnh.
-- Cpuset có thể hữu ích cho locality, giảm migration và kiểm soát topology khi đã hiểu kiến trúc host.
+- Cpuset **does not dedicate** CPUs 0 and 1 exclusively to the container.
+- Cpuset **does not guarantee** the container receives 100% of the CPU time on those two CPUs.
+- Cpuset can reduce load-balancing benefits if the chosen CPUs become busy while other CPUs sit idle.
+- Cpuset can help with cache locality, reduced thread migration, and topology control once you understand the host architecture.
 
-### 5.2. Logical CPUs, SMT và NUMA
+### 5.2. Logical CPUs, SMT, and NUMA
 
-CPU `0` và `1` có thể là hai logical threads của cùng một physical core trên một số máy, hoặc nằm ở hai cores khác nhau trên máy khác. Không nên giả định `0-1` luôn tương đương hai lõi vật lý độc lập.
+CPUs `0` and `1` might be two logical threads of the same physical core on one machine, or belong to two different cores on another. Never assume `0-1` always equals two independent physical cores.
 
-Trên hệ NUMA, CPU được phép chạy và vùng memory được ưu tiên có thể ảnh hưởng latency. Docker còn có cấu hình `--cpuset-mems` khi host/kernel hỗ trợ để giới hạn memory nodes; đây là cơ chế riêng, không phải cách cấp thêm CPU time.
+On NUMA systems, permitted CPUs and preferred memory regions can impact latency. Docker also provides `--cpuset-mems` when supported by the host/kernel to constrain memory nodes; this is a separate mechanism, not a way to grant extra CPU time.
 
-Việc chọn cpuset hợp lý có thể cần kiến thức topology, scheduler, SMT, memory locality và workload của các tenant khác. **Không pin CPU theo số cố định từ laptop sang production** nếu topology/CPU IDs khác nhau.
+Choosing a sensible cpuset may require knowledge of topology, scheduler behavior, SMT, memory locality, and other tenants' workloads. **Do not pin fixed CPU numbers copied from a laptop into production** if topology or CPU IDs differ.
 
-### 5.3. Cpuset ở container có thể hẹp hơn cấu hình yêu cầu
+### 5.3. A Container's Cpuset Can Be Narrower Than Requested
 
-Docker runtime thường bị ràng buộc bởi **tập CPU hiệu lực của parent cgroup/host**. Nếu nhóm cha chỉ cho CPU `2-3`, việc yêu cầu CPU `0-1` có thể lỗi do mask không hợp lệ hoặc dẫn tới cấu hình hiệu lực không như mong đợi, tùy kernel/runtime.
+The Docker runtime is typically constrained by **the parent cgroup/host's effective CPU set**. If the parent group only permits CPUs `2-3`, requesting CPUs `0-1` can fail with an invalid mask error or result in an unexpected effective setup, depending on the kernel/runtime.
 
-Trong cgroup v2, `cpuset.cpus` có thể là **chuỗi rỗng khi kế thừa**, trong khi `cpuset.cpus.effective` cho biết tập CPU thực tế có hiệu lực. Phân biệt này rất quan trọng khi chẩn đoán.
+In cgroup v2, `cpuset.cpus` may be **empty when inherited**, while `cpuset.cpus.effective` shows the actual active set of CPUs. Distinguishing these two files is critical during diagnosis.
 
-## 6. Kết hợp CPU quota và cpuset
+## 6. Combining CPU Quota and Cpuset
 
-Có thể dùng cả hai:
+Both can be used together:
 
 ~~~bash
 docker run --rm \
@@ -240,29 +240,29 @@ docker run --rm \
   alpine:3.21 true
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- Các task chỉ được lên lịch trên CPU logic 0 và 1, nếu cả hai nằm trong tập được phép của daemon/parent.
-- Tổng CPU time chịu ngân sách tương đương khoảng **0.75 CPU logic** trong các chu kỳ quota.
-- Ở thời điểm thích hợp, nhiều thread có thể cùng chạy trên cả hai CPU, nhưng tổng ngân sách được tiêu thụ nhanh hơn.
-- Không có lời hứa rằng container chắc chắn đạt 75% của một CPU, vì còn contention, I/O wait và giới hạn cao hơn.
+- Tasks are only scheduled on logical CPUs 0 and 1, provided both are within the daemon/parent's allowed set.
+- Total CPU time is budgeted at roughly **0.75 logical CPU** per quota cycle.
+- At suitable moments, multiple threads can run across both CPUs simultaneously, consuming the shared budget faster.
+- There is no promise the container will reliably achieve 75% of a CPU, due to contention, I/O wait, and higher-level limits.
 
-### 6.1. Các trường hợp cấu hình dễ nhầm
+### 6.1. Commonly Confused Configuration Cases
 
-| Cấu hình | Vị trí được chạy | Giới hạn lượng CPU time thực tế |
-| --- | --- | --- |
-| `--cpus=0.5` | Không pin bởi flag này | Tương đương 0.5 CPU nếu có việc để làm và đủ tài nguyên |
-| `--cpuset-cpus=0` | Chỉ CPU 0 | Không có quota CPU time riêng; về khả năng thực thi song song bị giới hạn bởi một logical CPU |
-| `--cpus=2 --cpuset-cpus=0` | Chỉ CPU 0 | Quota 2 CPU gần như không thể dùng hết nếu chỉ một CPU logic khả dụng |
-| `--cpus=1 --cpuset-cpus=0-3` | CPU 0,1,2,3 | Ngân sách tổng tương đương 1 CPU |
-| `--cpus=3 --cpuset-cpus=0-1` | CPU 0,1 | Hiệu suất tối đa vẫn bị chặn bởi hai CPU logic khả dụng và contention |
-| `--cpu-shares=512 --cpuset-cpus=0-1` | CPU 0,1 | Không có hard quota; shares chỉ điều chỉnh ưu tiên tương đối khi tranh chấp |
+| Configuration | Where It Can Run | Effective CPU Time Limit |
+|---|---|---|
+| `--cpus=0.5` | Not pinned by this flag | Equivalent to 0.5 CPU if work exists and resources permit |
+| `--cpuset-cpus=0` | CPU 0 only | No separate CPU time quota; parallelism bounded by one logical CPU |
+| `--cpus=2 --cpuset-cpus=0` | CPU 0 only | A 2-CPU quota is virtually impossible to utilize with only one logical CPU available |
+| `--cpus=1 --cpuset-cpus=0-3` | CPUs 0, 1, 2, 3 | Total budget equivalent to 1 CPU |
+| `--cpus=3 --cpuset-cpus=0-1` | CPUs 0, 1 | Max throughput remains capped by two available logical CPUs and contention |
+| `--cpu-shares=512 --cpuset-cpus=0-1` | CPUs 0, 1 | No hard quota; shares only tune relative priority under contention |
 
-Bảng không phải dự đoán chính xác CPU% trên từng host. CPU frequency, SMT, nhiệt độ, scheduler, NUMA và workload khác khiến hiệu năng thực khác nhau.
+This table does not predict exact CPU% on every host. CPU frequency, SMT, thermals, scheduler behavior, NUMA, and other workloads cause real throughput to vary.
 
-### 6.2. Khi nào nên kết hợp?
+### 6.2. When Should You Combine Them?
 
-Ví dụ một dịch vụ xử lý tác vụ được phép dùng khoảng một CPU time nhưng muốn hạn chế migration tới các CPU chuyên chạy workload latency-sensitive khác:
+For example, a batch/processing service allowed roughly one CPU of time, while avoiding migration onto CPUs reserved for other latency-sensitive workloads:
 
 ~~~bash
 docker run \
@@ -271,13 +271,13 @@ docker run \
   IMAGE ...
 ~~~
 
-Các ID `2-3` là placeholder cần kiểm tra topology host trước. Một phương án khác là chỉ áp `--cpus` và để Linux scheduler cân bằng trên toàn tập CPU có sẵn; đối với nhiều dịch vụ web thông thường, **không pinning** có thể vận hành đơn giản và hiệu quả hơn.
+IDs `2-3` are placeholders that require checking host topology first. Another option is applying only `--cpus` and letting the Linux scheduler balance across all available CPUs; for many typical web services, **not pinning** is simpler to operate and more effective.
 
-Đừng chọn cpuset chỉ vì nghe như “tối ưu tốc độ”: sai affinity có thể làm giảm throughput, tăng latency hoặc tạo điểm nóng CPU.
+Do not set a cpuset just because it sounds like a "speed optimization": the wrong affinity can lower throughput, raise latency, or create CPU hotspots.
 
-## 7. CPU shares/weights: ưu tiên tương đối không phải giới hạn cứng
+## 7. CPU Shares/Weights: Relative Priority, Not a Hard Limit
 
-Docker hỗ trợ `--cpu-shares` để điều chỉnh **trọng số tương đối** giữa những workload cùng tranh chấp CPU. Ví dụ:
+Docker supports `--cpu-shares` to adjust **relative weight** among workloads contending for CPU. Example:
 
 ~~~bash
 docker run -d --name high-priority \
@@ -287,83 +287,83 @@ docker run -d --name low-priority \
   --cpu-shares=512 alpine:3.21 sleep 3600
 ~~~
 
-Hai container ở trạng thái `sleep` không thực sự cạnh tranh CPU; ví dụ chỉ thể hiện cấu hình. Khi có các workloads CPU-bound trong những cgroups liên quan và cùng cạnh tranh tài nguyên, container có shares `1024` có thể được phân bổ **tỷ trọng CPU lớn hơn** so với container `512`, theo semantics của bộ điều khiển CPU đang dùng.
+Two containers running `sleep` do not actually contend for CPU; this example only illustrates configuration. When CPU-bound workloads in related cgroups contend for resources, the container with `1024` shares tends to receive a **larger CPU proportion** than the `512` container, per the active CPU controller's semantics.
 
-Điều này **không có nghĩa** container `1024` luôn nhận chính xác hai lần CPU time:
+This **does not mean** the `1024` container always gets exactly twice the CPU time:
 
-- Nếu container kia nhàn rỗi, container còn lại có thể sử dụng nhiều CPU hơn.
-- Phân phối phụ thuộc cây cgroup, khả năng chạy đồng thời, cpuset, giới hạn quota và workload.
-- Cgroup v2 dùng khái niệm **weight** với thang giá trị khác cgroup v1; Docker/runtime ánh xạ `cpu-shares` theo cơ chế của nó.
-- Nếu bị `--cpus` hard-cap, shares cao không loại bỏ quota đó.
+- If the other container is idle, the active one can consume more CPU.
+- Distribution depends on the cgroup tree, concurrency, cpuset, quota limits, and workload characteristics.
+- Cgroup v2 uses **weight** with a different numeric scale than cgroup v1; Docker/runtime maps `cpu-shares` according to its conversion rules.
+- If hard-capped by `--cpus`, high shares do not override that quota.
 
-Đừng nhầm `cpu-shares=512` với `--cpus=0.5`; chúng **không cùng đơn vị**.
+Do not confuse `cpu-shares=512` with `--cpus=0.5`; they **do not share the same unit**.
 
-Dọn hai container minh họa khi không cần:
+Clean up the two illustrative containers when finished:
 
 ~~~bash
 docker rm -f high-priority low-priority
 ~~~
 
-Chỉ dọn những container do chính thí nghiệm tạo, sau khi kiểm tra tên không trùng với workload khác.
+Only remove containers created by the experiment itself after verifying their names do not collide with other workloads.
 
-## 8. Cgroups lưu cấu hình CPU thế nào?
+## 8. How Do Cgroups Store CPU Configuration?
 
-Docker dựa vào Linux cgroups (qua container runtime và host kernel) để áp các giới hạn. Trên những hệ khác nhau có thể gặp **cgroup v1** hoặc **cgroup v2**. Đường dẫn và nội dung file quan sát khác nhau.
+Docker relies on Linux cgroups (via the container runtime and host kernel) to apply limits. Different systems may use **cgroup v1** or **cgroup v2**. File paths and contents differ.
 
-### 8.1. Cgroup v2: cpu.max
+### 8.1. Cgroup v2: `cpu.max`
 
-Trong một container Linux sử dụng cgroup v2 có mount cgroup phù hợp:
+Inside a Linux container using cgroup v2 with cgroups appropriately mounted:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.max
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 50000 100000
 ~~~
 
-Hai số được hiểu là:
+The two numbers read as:
 
 ~~~text
 MAX_CPU_TIME_PER_PERIOD  PERIOD_IN_MICROSECONDS
        50000                     100000
 ~~~
 
-Khi đó quota tương đương `0.5` CPU logic. Với cấu hình không có CPU bandwidth cap ở cgroup được quan sát, có thể thấy:
+Here the quota corresponds to `0.5` logical CPU. When no CPU bandwidth cap is set on the observed cgroup, you may see:
 
 ~~~text
 max 100000
 ~~~
 
-`max` nghĩa là **không có quota riêng tại cgroup này**; không chứng minh parent cgroup hoặc host không áp thêm giới hạn. Cần xem cgroup hierarchy và CPU thực tế được phép.
+`max` means **no separate quota at this cgroup level**; it does not prove ancestor cgroups or the host impose no limits. Inspect the cgroup hierarchy and actually permitted CPUs.
 
-### 8.2. Cgroup v2: cpuset.cpus và cpuset.cpus.effective
+### 8.2. Cgroup v2: `cpuset.cpus` and `cpuset.cpus.effective`
 
 ~~~bash
 cat /sys/fs/cgroup/cpuset.cpus
 cat /sys/fs/cgroup/cpuset.cpus.effective
 ~~~
 
-Ví dụ:
+Example:
 
 ~~~text
 0-1
 0-1
 ~~~
 
-Hoặc `cpuset.cpus` có thể trống do **kế thừa** trong khi `cpuset.cpus.effective` vẫn hiện tập CPU logic hợp lệ.
+Or `cpuset.cpus` may be empty due to **inheritance**, while `cpuset.cpus.effective` still shows the valid logical CPU set.
 
-Các file này phản ánh cấu hình/giới hạn ở cgroup đang xem; kết quả còn phụ thuộc runtime, parent cpuset và CPU online/offline.
+These files reflect config/limits at the inspected cgroup; results also depend on runtime, parent cpuset, and CPU online/offline status.
 
-### 8.3. Cgroup v2: cpu.stat và throttling
+### 8.3. Cgroup v2: `cpu.stat` and Throttling
 
 ~~~bash
 cat /sys/fs/cgroup/cpu.stat
 ~~~
 
-Dạng minh họa:
+Illustrative output:
 
 ~~~text
 usage_usec 1352400
@@ -374,23 +374,23 @@ nr_throttled 23
 throttled_usec 620000
 ~~~
 
-Ý nghĩa chính:
+Key fields:
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 | --- | --- |
-| `usage_usec` | Tổng CPU time được ghi nhận, theo microsecond |
-| `user_usec`, `system_usec` | Phần CPU time user-mode và kernel-mode |
-| `nr_periods` | Số chu kỳ quota được thống kê trong ngữ cảnh controller |
-| `nr_throttled` | Số lần/chu kỳ bị giới hạn vì hết quota |
-| `throttled_usec` | Tổng thời gian được ghi nhận là bị throttled theo semantics kernel/controller |
+| `usage_usec` | Total recorded CPU time, in microseconds |
+| `user_usec`, `system_usec` | User-mode and kernel-mode portions of CPU time |
+| `nr_periods` | Number of quota periods accounted in controller context |
+| `nr_throttled` | Number of periods/times throttled due to hitting the quota |
+| `throttled_usec` | Total recorded throttled duration per kernel/controller semantics |
 
-Các trường và ý nghĩa chi tiết có thể phụ thuộc phiên bản kernel và có thể không xuất hiện trong mọi hệ. **Một số lần throttling khác 0 không tự chứng minh hệ thống đang có vấn đề nghiêm trọng**; cần xem tốc độ tăng theo thời gian, request latency, throughput và mức contention.
+Exact fields and detailed semantics can depend on kernel version and may not appear on every system. **A non-zero throttling count does not automatically prove a severe system issue**; examine the rate of increase over time, request latency, throughput, and contention.
 
-Nếu xem được `cpu.pressure` (Pressure Stall Information/PSI) trên Linux hỗ trợ, chỉ số này có thể bổ sung thông tin về thời gian chờ CPU. Nhưng nó không phải phép thay thế trực tiếp cho quota hay `nr_throttled`.
+If `cpu.pressure` (Pressure Stall Information / PSI) is readable on a supporting Linux system, it can supplement CPU wait-time insight. However, it is not a direct replacement for quota or `nr_throttled`.
 
-### 8.4. Cgroup v1: tên file khác
+### 8.4. Cgroup v1: Different File Names
 
-Trên hệ cgroup v1, các tên phổ biến gồm:
+On cgroup v1 systems, common names include:
 
 ~~~text
 cpu.cfs_period_us
@@ -400,7 +400,7 @@ cpuset.cpus
 cpu.shares
 ~~~
 
-Ví dụ đường dẫn trong container **khi đúng mount layout**:
+Example paths inside a container **when matching that mount layout**:
 
 ~~~bash
 cat /sys/fs/cgroup/cpu/cpu.cfs_period_us
@@ -409,17 +409,17 @@ cat /sys/fs/cgroup/cpu/cpu.stat
 cat /sys/fs/cgroup/cpuset/cpuset.cpus
 ~~~
 
-Các đường dẫn có thể khác do cgroup namespace, mount layout, rootless Docker hoặc hệ điều hành. Ở cgroup v1, giá trị quota `-1` thường có nghĩa không giới hạn quota tại cgroup đó.
+Paths can vary due to cgroup namespaces, mount layout, rootless Docker, or OS. In cgroup v1, a quota value of `-1` generally means no quota limit at that cgroup.
 
-**Không ghi trực tiếp vào các file cgroup của host để “sửa Docker”** khi chưa có quyền và hiểu hệ quả. Ưu tiên thay cấu hình `docker run`, `docker update` hoặc Compose rồi kiểm tra trạng thái được runtime thực sự áp dụng.
+**Do not write directly to host cgroup files to "patch Docker"** without authorization and understanding the consequences. Prefer updating `docker run`, `docker update`, or Compose settings and verifying what the runtime actually enforces.
 
-## 9. Thực hành: tạo container có quota và cpuset, đọc bằng chứng
+## 9. Practice: Creating a Container With Quota and Cpuset, and Reading Evidence
 
-Bài thực hành dùng Linux Docker Engine và image `alpine:3.21`. Không cần Dockerfile mới hay cổng mạng. Chỉ chạy trên máy phát triển/lab có quyền dùng Docker, **không trên host production/CI chung đang chịu tải cao**.
+This lab uses a Linux Docker Engine and `alpine:3.21`. No new Dockerfile or network ports are needed. Run only on a development/lab machine with Docker access—**not on busy shared production/CI hosts**.
 
-Mục tiêu: đọc cấu hình CPU từ Docker Engine, thử workload CPU-bound ngắn có giới hạn thời gian, quan sát CPU%, nhận biết throttle nếu có.
+Goal: read CPU settings from Docker Engine, run a short time-bounded CPU workload, observe CPU%, and detect throttling if present.
 
-### 9.1. Preflight: kiểm tra CPU hợp lệ và tránh trùng tên
+### 9.1. Preflight: Verify Valid CPUs and Avoid Name Collisions
 
 ~~~bash
 docker version
@@ -428,20 +428,20 @@ docker context show
 docker ps -a --filter name=cpu-lab-004
 ~~~
 
-`docker info` hiển thị phiên bản cgroup theo khả năng Docker Engine. Nếu tên `cpu-lab-004` đang được dùng bởi workload khác, **đổi tên thực hành**; không xóa tài nguyên của người khác.
+`docker info` shows the cgroup version reported by Docker Engine. If `cpu-lab-004` is already in use by another workload, **choose a different lab name**; do not delete someone else's resources.
 
-Để biết CPU logic trong Linux host hoặc container có công cụ tương ứng, có thể tham khảo:
+To inspect logical CPUs on a Linux host or inside a container with the tool installed:
 
 ~~~bash
-# Chạy trong Linux host hoặc môi trường được phép:
+# Run on a Linux host or authorized environment:
 nproc
 ~~~
 
-**Giới hạn:** `nproc` thường phản ánh số CPU khả dụng với tiến trình hiện tại, không nhất thiết liệt kê đúng **ID** CPU logic cho Docker daemon. Nếu host áp cpuset parent, IDs có thể không bắt đầu từ 0. Với môi trường không biết CPU 0 có hợp lệ hay không, **bỏ `--cpuset-cpus` ở bước đầu** hoặc nhờ người quản trị xác nhận allowed CPU IDs trước khi pinning.
+**Limitation:** `nproc` typically reports the count of CPUs available to the current process, not necessarily the exact **IDs** of logical CPUs allowed for the Docker daemon. If the host applies a parent cpuset, IDs may not start at 0. Where you do not know whether CPU 0 is valid, **omit `--cpuset-cpus` initially** or ask the administrator to confirm allowed CPU IDs before pinning.
 
-### 9.2. Tạo container để quan sát cấu hình, chưa gây tải
+### 9.2. Create a Container to Inspect Config Before Generating Load
 
-Nếu CPU logic 0 hợp lệ cho daemon:
+If logical CPU 0 is valid for the daemon:
 
 ~~~bash
 docker run -d \
@@ -452,14 +452,14 @@ docker run -d \
   sleep 3600
 ~~~
 
-Ở bước này:
+In this step:
 
-- `--cpus=0.5`: hard quota theo thời gian.
-- `--cpuset-cpus="0"`: chỉ cho scheduler dùng CPU logic 0.
-- `sleep 3600`: không tạo workload CPU-bound liên tục; đủ thời gian inspect.
-- Cả hai flag chỉ tạo **container CPU-limited**, không yêu cầu quyền `--privileged`.
+- `--cpus=0.5`: time-based hard quota.
+- `--cpuset-cpus="0"`: restricts the scheduler to logical CPU 0.
+- `sleep 3600`: generates no continuous CPU-bound load; gives time to inspect.
+- Neither flag requires `--privileged`—they only create a **CPU-limited container**.
 
-Nếu cpuset 0 không hợp lệ trên host, **không liên tục thử các ID ngẫu nhiên**; kiểm tra host/parent cpuset trước hoặc chạy phiên bản chỉ có quota:
+If cpuset 0 is invalid on the host, **do not keep guessing random IDs**; check the host/parent cpuset first or run the quota-only variant:
 
 ~~~bash
 docker run -d \
@@ -469,9 +469,9 @@ docker run -d \
   sleep 3600
 ~~~
 
-Hai lệnh là **hai phương án thay thế**; chỉ chạy một trong hai sau khi xác định tên chưa được sử dụng.
+These two commands are **alternatives**; run only one after confirming the container name is free.
 
-### 9.3. Xem cấu hình mà Docker Engine lưu
+### 9.3. View Configuration Stored by Docker Engine
 
 ~~~bash
 docker inspect cpu-lab-004 \
@@ -481,13 +481,13 @@ docker inspect cpu-lab-004 \
   --format 'CpuPeriod={{.HostConfig.CpuPeriod}} CpuQuota={{.HostConfig.CpuQuota}} CpuShares={{.HostConfig.CpuShares}}'
 ~~~
 
-Khi dùng `--cpus=0.5`, trường `.HostConfig.NanoCpus` thường biểu diễn giá trị bằng nano-CPU, tức khoảng `500000000`. Tùy chọn nào được dùng có thể ảnh hưởng trường nào được Docker Engine lưu/hiển thị; **không bắt buộc cả NanoCpus lẫn CpuQuota đều hiện giá trị đã quy đổi**.
+When using `--cpus=0.5`, `.HostConfig.NanoCpus` typically reports the value in nano-CPUs, around `500000000`. Which flag you passed can affect which fields Docker Engine populates/displays; **it is not required that both `NanoCpus` and `CpuQuota` show converted values**.
 
-Phân biệt **cấu hình runtime đã yêu cầu** (Docker inspect) với **giới hạn hiệu lực mà kernel áp** (cgroup files) và **lượng CPU time thực tế đã tiêu thụ** (metrics).
+Distinguish **requested runtime configuration** (Docker inspect) from **effective limits enforced by the kernel** (cgroup files) and **actual consumed CPU time** (metrics).
 
-### 9.4. Đọc cgroup trong container
+### 9.4. Read Cgroups Inside the Container
 
-Trên hệ có cgroup v2:
+On cgroup v2 systems:
 
 ~~~bash
 docker exec cpu-lab-004 sh -c \
@@ -497,28 +497,28 @@ docker exec cpu-lab-004 sh -c \
   'cat /sys/fs/cgroup/cpuset.cpus.effective'
 ~~~
 
-Lệnh cgroup v2 có thể không dùng được trên host cgroup v1 hoặc khi cgroup filesystem không được mount theo layout này; khi đó dùng các file tương ứng trong mục 8. Nếu `cpuset.cpus.effective` không có, đừng suy ra CPU quota không được áp: cpuset và CPU bandwidth là hai controller riêng.
+Cgroup v2 commands may not work on cgroup v1 hosts or where the cgroup filesystem is mounted differently; in that case, use the corresponding files from section 8. If `cpuset.cpus.effective` is absent, do not conclude the CPU quota is not enforced: cpuset and CPU bandwidth are separate controllers.
 
-Kết quả kỳ vọng với `--cpus=0.5` trên v2 thường có `cpu.max` tương tự:
+Expected output for `--cpus=0.5` on v2 typically shows `cpu.max` similar to:
 
 ~~~text
 50000 100000
 ~~~
 
-Nhưng period có thể khác nếu có cấu hình bổ sung; dùng **tỷ lệ quota/period** để tính đúng.
+However, the period may differ if configured otherwise; use the **quota/period ratio** to compute accurately.
 
-### 9.5. Chạy workload ngắn để thấy khác biệt
+### 9.5. Run a Short Workload to Observe the Difference
 
-Dùng một vòng lặp shell CPU-bound trong thời gian giới hạn. Ví dụ BusyBox `timeout` trong Alpine:
+Use a time-bounded CPU-bound shell loop, such as BusyBox `timeout` in Alpine:
 
 ~~~bash
 docker exec -d cpu-lab-004 \
   sh -c 'timeout 15 sh -c "while :; do :; done"'
 ~~~
 
-Lệnh tạo một process CPU-bound ngắn trong container. `timeout 15` giới hạn chạy khoảng 15 giây; không dùng `while :` không giới hạn trong production vì có thể chiếm CPU liên tục.
+This creates a brief CPU-bound process inside the container. `timeout 15` caps execution at roughly 15 seconds; never run an unbounded `while :` loop in production, as it can saturate CPU continuously.
 
-Ngay trong lúc vòng lặp đang chạy, lấy một vài mẫu:
+While the loop is running, take a few samples:
 
 ~~~bash
 docker stats --no-stream cpu-lab-004
@@ -527,27 +527,27 @@ docker exec cpu-lab-004 sh -c \
   'cat /sys/fs/cgroup/cpu.stat'
 ~~~
 
-Sau khi workload hoàn thành, có thể đọc `cpu.stat` thêm lần nữa để xem `nr_throttled` hoặc `throttled_usec` tăng không trên hệ có hỗ trợ. **Đây là bài học quan sát, không phải benchmark chính thức.** Thời gian đo, background host load và hiệu quả của BusyBox shell loop có thể tạo số liệu khác nhau.
+After the workload completes, read `cpu.stat` again to see whether `nr_throttled` or `throttled_usec` increased where supported. **This is an observational exercise, not a formal benchmark.** Measurement timing, background host load, and BusyBox shell loop efficiency can produce varying numbers.
 
-Nếu không có BusyBox `timeout` trên image bạn dùng, không chạy vòng lặp vô hạn; thay bằng một workload hữu hạn và được giám sát, hoặc bỏ phép thử tải.
+If BusyBox `timeout` is not present in your image, do not run an infinite loop; replace it with a finite monitored workload or skip the load step.
 
-### 9.6. Phân biệt quota với affinity qua một phép so sánh
+### 9.6. Comparing Quota vs. Affinity
 
-Dưới cùng cấu hình quota `0.5 CPU`, chạy thử không pin CPU (bằng container thí nghiệm khác, tên khác) và so metrics. Khi workload chỉ có **một runnable thread** và host không quá bận, hiệu năng có thể tương đối gần nhau. Nhưng khi CPU 0 bị tranh chấp, việc pin `0` có thể làm container chậm hơn trong khi CPU khác rảnh.
+Under the same `0.5 CPU` quota, test without CPU pinning (using a separate test container with a different name) and compare metrics. When a workload has only **one runnable thread** and the host is lightly loaded, performance may be fairly close. However, when CPU 0 is under contention, pinning to `0` can slow the container down even while other CPUs are idle.
 
-Với workload nhiều threads, quota có thể bị tiêu thụ nhanh và gây throttling theo chu kỳ; cpuset giới hạn số CPU có thể chạy đồng thời. **Không tự kết luận cpuset cải thiện hiệu năng nếu chưa đo trên đúng host/topology**.
+With multi-threaded workloads, the quota can be exhausted quickly and trigger periodic throttling; cpuset limits how many CPUs can run simultaneously. **Do not assume cpuset improves performance without measuring on the exact target host/topology.**
 
-### 9.7. Dọn tài nguyên thực hành
+### 9.7. Clean Up Practice Resources
 
 ~~~bash
 docker rm -f cpu-lab-004
 ~~~
 
-Lệnh chỉ xóa container của bài thực hành. Không chạy `docker system prune`, không sửa system-wide cgroup/scheduler settings và không tạo tải kéo dài trên shared hosts.
+This removes only the lab's container. Do not run `docker system prune`, do not alter system-wide cgroup/scheduler settings, and do not generate prolonged load on shared hosts.
 
-## 10. Docker Compose: giới hạn theo thời gian và theo tập CPU
+## 10. Docker Compose: Limiting by Time and by CPU Set
 
-Ví dụ service `worker` trong `compose.yaml`:
+Example `worker` service in `compose.yaml`:
 
 ~~~yaml
 services:
@@ -559,16 +559,16 @@ services:
     mem_limit: 256m
 ~~~
 
-Giải thích:
+Explanation:
 
-- `cpus: 0.75`: giới hạn ngân sách CPU time tương đương 0.75 CPU logic.
-- `cpuset: "0-1"`: giới hạn scheduler vào CPU IDs 0 và 1, **chỉ khi host cho phép**.
-- `mem_limit: 256m`: giới hạn memory riêng, minh họa rằng CPU limit không thay thế memory limit.
-- Command `sleep` giữ service chạy để kiểm tra; không phải workload production.
+- `cpus: 0.75`: limits CPU time budget to the equivalent of 0.75 logical CPU.
+- `cpuset: "0-1"`: restricts the scheduler to CPU IDs 0 and 1, **only when the host permits them**.
+- `mem_limit: 256m`: separate memory limit, illustrating that a CPU limit does not replace a memory limit.
+- `sleep` keeps the service running for inspection; it is not a production workload.
 
-Nếu host chỉ có một logical CPU hoặc CPU IDs khác, phải **điều chỉnh/bỏ `cpuset`** trước khi chạy; không triển khai nguyên file cho mọi môi trường.
+If the host only has one logical CPU or uses different CPU IDs, **adjust or remove `cpuset`** before running; do not deploy the exact same file blindly across every environment.
 
-Kiểm tra:
+Verification:
 
 ~~~bash
 docker compose config
@@ -579,19 +579,19 @@ docker inspect "$(docker compose ps -q worker)" \
   --format 'NanoCpus={{.HostConfig.NanoCpus}} Cpuset={{.HostConfig.CpusetCpus}}'
 ~~~
 
-Cú pháp shell `$(...)` trên dành cho Bash/Linux/macOS/WSL; trên Windows PowerShell có thể tách thành hai lệnh lấy ID rồi inspect. `docker compose config` xác minh YAML sau nội suy; **inspect container mới chứng minh cấu hình đã được tạo thật**.
+The `$(...)` shell syntax works on Bash/Linux/macOS/WSL; on Windows PowerShell, split it into getting the ID first and then running `inspect`. `docker compose config` validates YAML after interpolation; **inspecting the container proves what configuration was actually created**.
 
-Khi hoàn tất:
+When finished:
 
 ~~~bash
 docker compose down
 ~~~
 
-Chỉ chạy trong đúng project thí nghiệm. Không thêm `--volumes` chỉ để dọn container nếu project có dữ liệu cần giữ.
+Run only inside the experiment project directory. Do not add `--volumes` just to remove containers if the project contains data to preserve.
 
-### 10.1. Deploy resources và service-level settings
+### 10.1. Deploy Resources and Service-Level Settings
 
-Compose cũng có cấu trúc `deploy.resources.limits.cpus` được mô tả trong Compose Deploy Specification:
+Compose also defines `deploy.resources.limits.cpus` in the Compose Deploy Specification:
 
 ~~~yaml
 services:
@@ -603,13 +603,13 @@ services:
           cpus: "0.75"
 ~~~
 
-Khả năng áp dụng các trường `deploy` phụ thuộc **phiên bản Compose, implementation và cách triển khai**. Với một Docker Compose cục bộ, phải kiểm tra `docker compose config`, container inspect và cgroup runtime; không giả định mọi trường deploy cũ/Swarm đều được áp dụng như nhau ở mọi backend.
+Whether `deploy` fields take effect depends on **Compose version, implementation, and deployment mode**. For local Docker Compose, verify with `docker compose config`, container `inspect`, and runtime cgroups; do not assume legacy/Swarm deploy fields apply identically on every backend.
 
-Tránh đặt **hai giới hạn CPU mâu thuẫn** ở service-level và deploy-level. Nếu sử dụng cả hai dạng do yêu cầu công cụ, cần đảm bảo chúng nhất quán theo Compose spec và kiểm tra trạng thái thực.
+Avoid defining **conflicting CPU limits** at both service level and deploy level. If tooling requires both, ensure they match per the Compose spec and verify actual runtime state.
 
-### 10.2. CPU shares trong Compose
+### 10.2. CPU Shares in Compose
 
-Có thể sử dụng `cpu_shares` nếu implementation hỗ trợ:
+You can use `cpu_shares` where supported by the implementation:
 
 ~~~yaml
 services:
@@ -619,11 +619,11 @@ services:
     cpu_shares: 512
 ~~~
 
-Cần nhớ đây là **trọng số tương đối khi tranh chấp**, không phải hạn mức 0.5 CPU. Dùng `cpus` khi muốn cap CPU time; dùng `cpuset` khi muốn hạn chế vị trí chạy; dùng `cpu_shares` khi muốn điều chỉnh ưu tiên tương đối.
+Remember this is a **relative weight under contention**, not a 0.5 CPU limit. Use `cpus` to cap CPU time; use `cpuset` to restrict execution placement; use `cpu_shares` to adjust relative priority.
 
-## 11. Cập nhật giới hạn CPU trên container đang chạy
+## 11. Updating CPU Limits on a Running Container
 
-Docker hỗ trợ thay đổi một số tài nguyên của container qua `docker update` trên môi trường phù hợp. Ví dụ:
+Docker supports modifying certain container resources via `docker update` on compatible environments. Example:
 
 ~~~bash
 docker update --cpus=1.0 cpu-lab-004
@@ -631,9 +631,9 @@ docker update --cpus=1.0 cpu-lab-004
 docker update --cpuset-cpus="0-1" cpu-lab-004
 ~~~
 
-Đây là **mẫu cú pháp** và chỉ áp dụng nếu container `cpu-lab-004` còn tồn tại, host có CPU IDs 0–1 và runtime hỗ trợ thay đổi cấu hình đó. Không thực hiện trên workload production mà chưa kiểm soát tác động latency/throughput.
+These are **syntax examples** and only apply if `cpu-lab-004` still exists, the host has CPU IDs 0–1, and the runtime supports updating those settings. Do not execute on production workloads without controlling latency/throughput impact.
 
-Sau update, xác minh cả ba tầng:
+After updating, verify all three layers:
 
 ~~~bash
 docker inspect cpu-lab-004 \
@@ -645,206 +645,206 @@ docker exec cpu-lab-004 sh -c \
   'cat /sys/fs/cgroup/cpu.max'
 ~~~
 
-Lệnh cuối chỉ áp dụng cho cgroup v2 khi file phù hợp có sẵn. Khi container đang được quản lý bằng Compose hoặc một orchestrator, sửa thủ công qua `docker update` có thể bị **ghi đè khi service/container được tái tạo**. Nên sửa **cấu hình khai báo chính thức** và triển khai qua quy trình phù hợp để tránh configuration drift.
+The last command only applies to cgroup v2 when the file is available. If the container is managed by Compose or an orchestrator, manual edits via `docker update` can be **overwritten when the service/container is recreated**. Update the **canonical declarative configuration** and roll out properly to prevent configuration drift.
 
-## 12. Tác động tới ứng dụng và hệ điều hành
+## 12. Impact on Applications and the Operating System
 
-### 12.1. Nhiều thread có thể đốt quota rất nhanh
+### 12.1. Many Threads Can Burn Through Quota Very Quickly
 
-Một Java/Go/Node worker có thể tạo nhiều threads hoặc worker processes theo số CPU mà runtime nhận diện. Nếu runtime nhìn thấy nhiều CPUs nhưng quota chỉ `0.5`, việc chạy quá nhiều tác vụ song song đôi khi gây:
+A Java/Go/Node worker can spawn threads or worker processes based on the CPU count the runtime sees. If the runtime sees many CPUs while the quota is only `0.5`, excessive parallel execution can cause:
 
-- Throttling nhiều trong cùng một chu kỳ.
-- Tail latency tăng, độ ổn định request giảm.
-- Context switching và overhead scheduler.
-- Lock contention và bất lợi khi ứng dụng dùng garbage collector nhiều luồng.
-- Khó đo CPU saturation chỉ bằng một số CPU% trung bình.
+- Frequent throttling within each period.
+- Higher tail latency and reduced request stability.
+- Context switching and scheduler overhead.
+- Lock contention and penalties in multi-threaded garbage collectors.
+- Difficulty spotting CPU saturation from a single average CPU% figure.
 
-Vì vậy, cấu hình CPU time cần được phối hợp với **mức song song của ứng dụng**. Một số runtime tự nhận diện cgroup limits ở các phiên bản nhất định, nhưng không nên giả định tất cả thư viện hoặc mọi phiên bản đều tự chọn concurrency tối ưu.
+Therefore, CPU time limits must be coordinated with **application concurrency**. Some runtimes detect cgroup limits in modern versions, but never assume every library or version automatically picks optimal concurrency.
 
-Ví dụ điều chỉnh số worker của một ứng dụng là trách nhiệm của chính app/framework; **không có một giá trị concurrency chung** phù hợp cho mọi container có quota 0.5 CPU.
+For example, tuning an application's worker count is the responsibility of the app/framework itself; **there is no universal concurrency setting** suitable for every container with a 0.5 CPU quota.
 
-### 12.2. cpu_count() hoặc nproc chưa chắc phản ánh quota
+### 12.2. `cpu_count()` or `nproc` May Not Reflect Quota
 
-Các công cụ như `nproc`, thông tin CPU của ngôn ngữ hoặc `/proc/cpuinfo` có thể báo số CPU mà tiến trình được phép đặt lên, số CPU host/VM hoặc số CPU theo cách runtime nhận diện. Chúng **không luôn tương đương quota CPU time**.
+Tools like `nproc`, language CPU APIs, or `/proc/cpuinfo` may report the number of CPUs the process is allowed to be placed on, host/VM CPUs, or whatever the runtime detects. They **do not always equal the CPU time quota**.
 
-Ví dụ container có:
+For example, a container configured with:
 
 ~~~text
 cpuset: CPUs 0–3
 quota:  0.5 CPU
 ~~~
 
-Ứng dụng có thể nhìn thấy bốn CPU logic khả dụng theo affinity, nhưng tổng CPU time chỉ bằng khoảng nửa CPU. Nếu runtime lập lịch bốn worker CPU-bound vì thấy bốn CPUs mà không tính quota, hiệu quả có thể kém.
+The application can see four logical CPUs available by affinity, while its total CPU time is roughly half a CPU. If the runtime schedules four CPU-bound workers just because it sees four CPUs without accounting for the quota, efficiency can suffer.
 
-Muốn quyết định worker pool/GC threads, cần xét cả **CPU quota, effective cpuset, workload I/O-bound hay CPU-bound** và kiểm tra trên runtime version thực tế.
+To size worker pools and GC threads, evaluate **CPU quota, effective cpuset, and whether the workload is I/O-bound or CPU-bound**, and test on the real runtime version.
 
-### 12.3. CPU limit không giới hạn memory, disk hay network
+### 12.3. A CPU Limit Does Not Restrict Memory, Disk, or Network
 
-Một container bị giới hạn `--cpus=0.5` vẫn có thể tiêu thụ nhiều memory, ghi disk nhanh, tạo I/O contention hoặc gây traffic mạng lớn. Để bảo vệ host đa tenant, cần cấu hình và theo dõi **CPU, memory, I/O, process count, network và thời gian xử lý công việc** theo khả năng Docker/cgroup.
+A container capped at `--cpus=0.5` can still consume large amounts of memory, write heavily to disk, create I/O contention, or generate high network traffic. To protect multi-tenant hosts, configure and monitor **CPU, memory, I/O, process count, network, and execution duration** per Docker/cgroup capabilities.
 
-Không tự suy luận rằng “container chỉ dùng nửa CPU nên không ảnh hưởng các container khác”.
+Never assume "the container only uses half a CPU so it cannot impact other containers."
 
-## 13. Đọc metrics: utilization, throttling và CPU pressure
+## 13. Reading Metrics: Utilization, Throttling, and CPU Pressure
 
-Các nguồn quan sát có vai trò khác nhau:
+Different observation sources serve different roles:
 
-| Nguồn | Quan sát gì? | Hạn chế |
+| Source | What It Observes | Limitation |
 | --- | --- | --- |
-| `docker stats` | CPU% và các chỉ số runtime tổng hợp | Snapshot, CPU% phụ thuộc cách chuẩn hóa; không chỉ ra toàn bộ nguyên nhân chờ |
-| `docker inspect .HostConfig` | Cấu hình hạn mức và cpuset Docker yêu cầu | Không thay thế đo lường scheduler/cgroup hiệu lực |
-| `cpu.max` (cgroup v2) | Quota và period tại cgroup | Có thể có giới hạn ở parent cgroup |
-| `cpuset.cpus.effective` | Tập CPU logic thực sự được phép | Không cho biết mỗi CPU bận hay nhàn |
-| `cpu.stat` | CPU time, các chu kỳ và thời gian throttling | Cần đo biến thiên; ý nghĩa thay đổi theo kernel/version |
-| CPU PSI hoặc metrics của host | Mức pressure/trì hoãn khi tranh chấp CPU | Không cho biết duy nhất quota của container |
-| App latency/throughput | Kết quả nghiệp vụ thực tế | Có thể bị ảnh hưởng DB, network, GC, lock và I/O |
+| `docker stats` | CPU% and aggregated runtime metrics | Snapshot, CPU% depends on normalization; does not show all wait causes |
+| `docker inspect .HostConfig` | Limit and cpuset config requested by Docker | Does not replace scheduler/effective cgroup measurement |
+| `cpu.max` (cgroup v2) | Quota and period at this cgroup | Ancestor cgroups may impose tighter limits |
+| `cpuset.cpus.effective` | Logical CPUs actually permitted | Does not show whether those CPUs are busy or idle |
+| `cpu.stat` | CPU time, periods, and throttling duration | Must measure deltas; field semantics vary by kernel/version |
+| CPU PSI or host metrics | Pressure/stalls under CPU contention | Does not isolate the container's quota alone |
+| App latency/throughput | Real business outcomes | Can be affected by DB, network, GC, locks, and I/O |
 
-### 13.1. Một quy trình quan sát đúng
+### 13.1. A Proper Observation Workflow
 
-1. Xác nhận `--cpus`/`--cpu-quota` và `--cpuset-cpus` thực tế từ inspect.
-2. Xác định cgroup v1/v2 và các file tương ứng có hiệu lực.
-3. Đọc `cpu.stat` trước và sau một khoảng có tải ổn định.
-4. Ghi `docker stats` cùng thời điểm, biết container có bao nhiêu runnable threads.
-5. Kiểm tra các CPU logic thuộc cpuset có đang bị host workloads khác chiếm dụng không.
-6. So sánh tail latency, error rate, throughput với baseline.
-7. Thay đổi **một biến cấu hình** tại một thời điểm; giữ workload và điều kiện test phù hợp.
+1. Confirm actual `--cpus`/`--cpu-quota` and `--cpuset-cpus` via `inspect`.
+2. Identify cgroup v1/v2 and locate the active files.
+3. Read `cpu.stat` before and after a sustained-load interval.
+4. Capture `docker stats` concurrently and know how many runnable threads the container has.
+5. Check whether logical CPUs in the cpuset are being consumed by other host workloads.
+6. Compare tail latency, error rate, and throughput against a baseline.
+7. Change **one configuration variable** at a time; keep workload and test conditions consistent.
 
-### 13.2. Chỉ số throttling cao có nghĩa là gì?
+### 13.2. What Does a High Throttling Count Mean?
 
-Nếu `nr_throttled` tăng mạnh trong một workload CPU-bound và latency cũng tăng theo chu kỳ, quota có thể đang là yếu tố giới hạn. Nhưng không nên chỉ nhìn một giá trị `nr_throttled` tuyệt đối, vì container chạy lâu sẽ tích lũy số liệu.
+If `nr_throttled` rises sharply during a CPU-bound workload and latency spikes periodically, the quota is likely the bottleneck. However, do not look at a single absolute `nr_throttled` number in isolation, because long-running containers accumulate counters over time.
 
-Ngược lại, throttling ít nhưng ứng dụng vẫn chậm có thể do:
+Conversely, low throttling alongside slow app performance can stem from:
 
-- Cpuset chọn các CPU đang bị tranh chấp.
-- Parent cgroup hoặc host bị contention.
-- Ứng dụng chờ I/O, lock, network hay garbage collection.
-- Thread count quá thấp hoặc quá cao.
-- Bị giới hạn ở tầng orchestrator khác.
-- CPU frequency/SMT/NUMA không như kỳ vọng.
+- A cpuset selecting contended CPUs.
+- Parent cgroup or host contention.
+- Application waiting on I/O, locks, network, or garbage collection.
+- Thread count being too low or too high.
+- Throttling/limits at another orchestrator layer.
+- Unexpected CPU frequency/SMT/NUMA behavior.
 
-**Không tăng quota vô hạn để chữa tất cả sự cố hiệu năng.** Cần có capacity planning và bằng chứng đo đạc.
+**Do not raise quotas endlessly to cure every performance issue.** Rely on capacity planning and empirical measurements.
 
-## 14. Bảo mật và ổn định trong môi trường nhiều container
+## 14. Security and Stability in Multi-Container Environments
 
-Giới hạn CPU giúp giảm khả năng một ứng dụng chiếm toàn bộ thời gian CPU trên host, góp phần giảm tác động của vòng lặp lỗi hoặc workload burst. Tuy nhiên:
+CPU limits help reduce the chance of one app monopolizing host CPU time, mitigating runaway loops or workload bursts. However:
 
-- `--cpus` là giới hạn **tài nguyên**, không phải cơ chế xác thực, sandbox hay ngăn mã độc tự đọc dữ liệu.
-- `--cpuset-cpus` giới hạn placement, không ngăn service lạm dụng I/O, network hoặc memory.
-- Nếu ứng dụng bị giới hạn quá thấp, healthcheck/readiness và các bước xử lý sự cố có thể timeout, gây restart loop.
-- Nếu nhiều container có quota tương ứng tổng vượt quá năng lực host, CPU vẫn bị quá tải khi cùng chạy; quota không phải capacity reservation.
-- Nếu pin nhiều service vào cùng CPU logic, cạnh tranh còn có thể nghiêm trọng hơn dù host có CPUs khác rảnh.
-- Không đưa Docker socket vào container để ứng dụng tự sửa giới hạn CPU; quyền Docker API có thể làm tăng quyền rất lớn.
-- Với CI/build workloads, CPU limit có thể giúp bảo vệ host nhưng còn ảnh hưởng thời gian compile, BuildKit worker parallelism và hiệu quả cache.
+- `--cpus` is a **resource** limit, not an authentication control, sandbox, or barrier against malicious code reading data.
+- `--cpuset-cpus` limits placement; it does not stop a service from abusing I/O, network, or memory.
+- If set too low, healthchecks/readiness probes and incident-recovery commands can time out, triggering restart loops.
+- If multiple containers have combined quotas exceeding host capacity, CPU still saturates when they run together; a quota is not a capacity reservation.
+- Pinning multiple services onto the same logical CPUs can worsen contention even while other host CPUs remain idle.
+- Never mount the Docker socket into a container so an app can alter its own CPU limits; Docker API access grants extensive privileges.
+- For CI/build workloads, CPU limits can protect the host but also lengthen compile times, reduce BuildKit worker parallelism, and affect cache efficiency.
 
-### 14.1. Chọn cấu hình theo loại dịch vụ
+### 14.1. Choosing Starting Settings by Service Type
 
-| Loại workload | Lựa chọn khởi đầu hợp lý | Cần kiểm chứng |
+| Workload Type | Reasonable Starting Choice | What to Verify |
 | --- | --- | --- |
-| API HTTP nhỏ, nhiều chờ I/O | CPU quota đủ cho burst; thường không cần pin cpuset | Tail latency, CPU throttling, event loop |
-| Batch CPU-bound | Quota theo ngân sách host; cân nhắc worker pool | Throughput, thời gian job, số threads |
-| DB service | Cẩn thận với quota quá thấp và affinity hẹp | Query latency, background threads, compaction, I/O |
-| Build/CI runner | Quota bảo vệ host; cpuset nếu có topology/tenant policy | Tổng thời gian build, compiler parallelism, cache |
-| Service latency-sensitive | Đo CPU pressure, hạn chế contention, xem xét placement | p95/p99 latency, NUMA, SMT, scheduler |
-| Shared development host | Quota giúp giảm ảnh hưởng container lỗi | Trải nghiệm host, workload cạnh tranh và memory |
+| Small HTTP API, mostly I/O-bound | CPU quota sized for bursts; usually no cpuset pinning | Tail latency, CPU throttling, event loop |
+| CPU-bound batch job | Quota aligned with host budget; tune worker pool | Throughput, job duration, thread count |
+| DB service | Be cautious with overly tight quotas or narrow affinity | Query latency, background threads, compaction, I/O |
+| Build/CI runner | Quota to protect host; cpuset if topology/tenant policy exists | Total build time, compiler parallelism, cache |
+| Latency-sensitive service | Measure CPU pressure, minimize contention, evaluate placement | p95/p99 latency, NUMA, SMT, scheduler |
+| Shared development host | Quota helps contain misbehaving containers | Host responsiveness, competing workloads, and memory |
 
-Đây là khung tư duy, không phải các mức `--cpus` khuyến nghị chung. **Không có con số CPU tối ưu áp dụng cho mọi ứng dụng.**
+This is a mental framework, not universal `--cpus` presets. **There is no single optimal CPU number for every application.**
 
-## 15. Các lỗi thường gặp và cách chẩn đoán
+## 15. Common Pitfalls and Diagnostics
 
-| Hiện tượng | Nguyên nhân có thể | Hướng điều tra |
+| Symptom | Possible Cause | Investigation Path |
 | --- | --- | --- |
-| `--cpus=1` mà thread chạy trên CPU 0, 1, 2 | Quota không pin CPU | Dùng `--cpuset-cpus` nếu thực sự cần affinity |
-| `--cpuset-cpus=0-1` nhưng CPU% gần 200% | Cpuset cho phép hai logical CPUs, không có hard quota riêng | Kiểm tra `--cpus`, `cpu.max`, workload nhiều threads |
-| `--cpus=2 --cpuset-cpus=0` không đạt 200% | Chỉ cho phép một logical CPU | Xem effective cpuset và topology |
-| Container bị throttle nhiều dù CPU% trung bình không cao | Nhiều threads dùng hết quota trong từng period | Đọc `cpu.stat`, xem p95/p99 latency, concurrency |
-| `docker stats` thấy CPU% vượt 100% | Sử dụng song song trên nhiều CPU logic, cách tính phần trăm | Đối chiếu quota và số threads |
-| Docker báo `invalid cpuset-cpus` | CPU IDs không tồn tại/không được parent cho phép | Kiểm tra effective cpuset, host/VM topology |
-| `cpuset.cpus` trên cgroup v2 trống | Cpuset kế thừa từ cgroup cha | Đọc `cpuset.cpus.effective` |
-| Không có `/sys/fs/cgroup/cpu.max` | Host dùng cgroup v1 hoặc layout khác | `docker info`, cgroup mounts |
-| `docker inspect` hiện NanoCpus nhưng CpuQuota là 0 | Docker lưu cấu hình từ `--cpus` ở trường khác | Đọc NanoCpus và cgroup runtime |
-| `--cpu-shares=512` không giới hạn 50% | Shares là weight tương đối, không phải cap | Dùng `--cpus=0.5` nếu cần hard limit |
-| Chạy dưới Docker Desktop khác Linux host | CPU/ID tương ứng VM; virtualization khác | Docker context, VM CPU count, cgroup của daemon |
-| CPU quota tăng nhưng app không nhanh hơn | I/O/lock bottleneck, giới hạn affinity hoặc concurrency | Profile app, effective cpuset, resource metrics |
-| Healthcheck bắt đầu timeout sau khi giảm CPU | App bị throttle/quá ít CPU lúc burst | Đọc log/latency, điều chỉnh capacity có kiểm chứng |
-| Compose config đúng nhưng container chưa đổi | Container chưa được tái tạo, chỉnh nhầm project/context | `docker compose config`, inspect container |
-| `docker update` có tác dụng tạm, deploy sau bị mất | Orchestrator/Compose ghi đè cấu hình runtime | Sửa declarative config và rollout đúng quy trình |
-| Cùng quota nhưng hai hosts có throughput khác | CPU generations/SMT/NUMA/frequency/contenders khác | Benchmark cùng workload, topology và host metrics |
-| Container vẫn gây ảnh hưởng host dù có --cpus | CPU quota không giới hạn memory/disk/network | Thêm giới hạn/quan sát tài nguyên khác theo nhu cầu |
+| `--cpus=1` yet threads run on CPUs 0, 1, 2 | Quota does not pin CPUs | Use `--cpuset-cpus` if affinity is truly required |
+| `--cpuset-cpus=0-1` yet CPU% nears 200% | Cpuset allows two logical CPUs with no separate hard quota | Check `--cpus`, `cpu.max`, multi-threaded workload |
+| `--cpus=2 --cpuset-cpus=0` never hits 200% | Only one logical CPU is permitted | Inspect effective cpuset and topology |
+| Container heavily throttled despite moderate average CPU% | Multiple threads exhaust quota early in each period | Read `cpu.stat`, check p95/p99 latency and concurrency |
+| `docker stats` shows CPU% over 100% | Parallel execution across multiple logical CPUs, percentage scaling | Cross-check quota and thread count |
+| Docker reports `invalid cpuset-cpus` | CPU IDs do not exist or are disallowed by parent | Inspect effective cpuset and host/VM topology |
+| `cpuset.cpus` empty on cgroup v2 | Cpuset inherited from parent cgroup | Read `cpuset.cpus.effective` |
+| Missing `/sys/fs/cgroup/cpu.max` | Host uses cgroup v1 or different layout | Check `docker info` and cgroup mounts |
+| `docker inspect` shows `NanoCpus` while `CpuQuota` is 0 | Docker stores `--cpus` in a different field | Read `NanoCpus` and runtime cgroups |
+| `--cpu-shares=512` does not cap at 50% | Shares are relative weight, not a cap | Use `--cpus=0.5` if a hard limit is needed |
+| Docker Desktop behaves differently from Linux host | CPU/IDs belong to the VM; virtualization differs | Check Docker context, VM CPU count, daemon cgroups |
+| Raising CPU quota does not speed up the app | I/O/lock bottleneck, affinity constraint, or concurrency | Profile app, effective cpuset, resource metrics |
+| Healthcheck starts timing out after lowering CPU | App throttled/starved during bursts | Check logs/latency, adjust capacity with verification |
+| Compose config is right yet container stays unchanged | Container not recreated, or wrong project/context edited | `docker compose config`, inspect container |
+| `docker update` works temporarily, lost after deploy | Orchestrator/Compose overwrites runtime state | Edit declarative config and roll out properly |
+| Same quota yields different throughput across two hosts | Different CPU generations/SMT/NUMA/frequency/contenders | Benchmark identical workload, topology, and host metrics |
+| Container still impacts host despite `--cpus` | CPU quota does not limit memory/disk/network | Add limits/monitoring for other resources as needed |
 
-### 15.1. Checklist kiểm tra theo thứ tự
+### 15.1. Ordered Verification Checklist
 
 ~~~bash
-# 1. Xác định Docker daemon và cgroup
+# 1. Identify Docker daemon and cgroups
 docker context show
 docker info --format 'CgroupVersion={{.CgroupVersion}} CgroupDriver={{.CgroupDriver}}'
 
-# 2. Đọc giới hạn Docker runtime yêu cầu
+# 2. Read limits requested by Docker runtime
 docker inspect TEN_CONTAINER \
   --format 'NanoCpus={{.HostConfig.NanoCpus}} Cpuset={{.HostConfig.CpusetCpus}}'
 
 docker inspect TEN_CONTAINER \
   --format 'Period={{.HostConfig.CpuPeriod}} Quota={{.HostConfig.CpuQuota}} Shares={{.HostConfig.CpuShares}}'
 
-# 3. Quan sát CPU trong giai đoạn có tải
+# 3. Observe CPU during a loaded phase
 docker stats --no-stream TEN_CONTAINER
 
-# 4. Đọc log và trạng thái
+# 4. Read logs and status
 docker inspect TEN_CONTAINER \
   --format 'Status={{.State.Status}} OOMKilled={{.State.OOMKilled}} ExitCode={{.State.ExitCode}}'
 
 docker logs --tail 100 TEN_CONTAINER
 ~~~
 
-Thay `TEN_CONTAINER` bằng tên/ID thực. Nếu chạy container không có shell, các lệnh `docker exec cat` có thể không khả dụng; cần công cụ debug bên ngoài có quyền phù hợp hoặc khả năng đọc cgroup từ host theo chính sách quản trị, không tùy tiện cấp `--privileged`.
+Replace `TEN_CONTAINER` with the actual name/ID. If running a shell-less container, `docker exec cat` commands will not be available; use authorized external debugging tools or read cgroups from the host per governance policies without granting `--privileged`.
 
-### 15.2. Một câu hỏi quan trọng: quota hay cpuset đang gây nghẽn?
+### 15.2. A Key Diagnostic Question: Is Quota or Cpuset the Bottleneck?
 
 ~~~mermaid
 flowchart TD
-    S["Ứng dụng bị chậm / p99 tăng"] --> Q{"Cgroup CPU throttling<br/>tăng nhanh?"}
-    Q -->|Có| L["Kiểm tra quota, threads,<br/>burst và ngân sách host"]
-    Q -->|Không/không rõ| C{"Effective cpuset<br/>hẹp hoặc CPUs quá bận?"}
-    C -->|Có| P["Xem lại affinity, topology,<br/>host contention"]
-    C -->|Không| O["Profile app, I/O, locks,<br/>memory và network"]
-    L --> R["Thay đổi có kiểm soát<br/>và đo lại"]
+    S["Application slow / p99 rising"] --> Q{"Cgroup CPU throttling<br/>rising fast?"}
+    Q -->|Yes| L["Inspect quota, threads,<br/>bursts, and host budget"]
+    Q -->|No/Unclear| C{"Effective cpuset<br/>narrow or CPUs busy?"}
+    C -->|Yes| P["Review affinity, topology,<br/>host contention"]
+    C -->|No| O["Profile app, I/O, locks,<br/>memory, and network"]
+    L --> R["Make controlled change<br/>and re-measure"]
     P --> R
     O --> R
 ~~~
 
-Đây là sơ đồ phân loại nguyên nhân **ban đầu**, không phải thuật toán chẩn đoán chắc chắn cho mọi trường hợp. Hệ thống có thể vừa bị quota throttling vừa bị CPU contention.
+This flowchart provides an **initial** triage structure, not a deterministic algorithm for all cases. A system can suffer from both quota throttling and CPU contention simultaneously.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-Check Questions
 
-1. **`--cpus=1` có ghim container vào CPU 0 không?** Không. Nó giới hạn tổng CPU time tương đương một CPU logic theo chu kỳ bandwidth.
-2. **`--cpuset-cpus="0-1"` có nghĩa container luôn nhận hai CPU logic riêng không?** Không. Nó chỉ cho phép chạy trên hai CPU IDs đó và vẫn có thể tranh chấp với workload khác.
-3. **`--cpu-period=100000 --cpu-quota=50000` tương đương bao nhiêu CPU?** 0.5 CPU.
-4. **Quota bằng 150000 trong period 100000 tương đương bao nhiêu?** 1.5 CPU.
-5. **Vì sao hai thread có thể tiêu thụ quota 1 CPU nhanh hơn một thread?** CPU time cộng dồn trên những thread chạy song song.
-6. **`--cpus=2 --cpuset-cpus=0` có bảo đảm 2 CPU năng lực không?** Không; cpuset chỉ cho phép một CPU logic.
-7. **`--cpu-shares=512` có phải hard cap 0.5 CPU không?** Không; shares là trọng số tương đối khi tranh chấp.
-8. **`cpu.max` trên cgroup v2 chứa `50000 100000` nói điều gì?** Ngân sách CPU time bằng nửa CPU tương đương ở cgroup đó.
-9. **`cpu.max` có `max 100000` là container hoàn toàn không bị giới hạn CPU?** Không chắc; parent cgroups và cpuset/host còn có thể giới hạn.
-10. **`cpuset.cpus` trống trên cgroup v2 nghĩa là không có CPU?** Không nhất thiết; có thể đang kế thừa, xem `cpuset.cpus.effective`.
-11. **`nr_throttled` tăng có đủ kết luận service chắc chắn lỗi không?** Không. Cần so biến thiên theo thời gian với latency/throughput và tải thực tế.
-12. **Vì sao `nproc` có thể báo bốn CPU dù quota chỉ 0.5?** Nó có thể phản ánh CPU affinity, không nhất thiết phản ánh bandwidth quota.
-13. **`--cpus=0.5` có làm CPU chạy ở nửa xung nhịp không?** Không; scheduler giới hạn thời gian CPU.
-14. **Tại sao cpuset sai có thể làm ứng dụng chậm hơn dù host còn CPU rảnh?** App bị ràng buộc vào tập CPU đang bận, không được chạy trên CPU khác.
-15. **CPU 0 và CPU 1 có luôn là hai physical cores khác nhau không?** Không; phụ thuộc SMT/topology.
-16. **CPU limit có bảo vệ host khỏi OOM không?** Không; memory phải được quản lý riêng.
-17. **Compose có `cpus: 0.75` và `cpuset: "0-1"` nghĩa gì?** Quota 0.75 CPU tương đương, đặt tác vụ trên CPU logic 0/1.
-18. **Tại sao cần inspect container sau `docker compose up`?** YAML là ý định; inspect cho biết Docker đã tạo runtime config thế nào.
-19. **Vì sao không nên chỉ nhìn CPU% trung bình khi API p99 cao?** Burst throttling, CPU contention và GC/locks có thể gây tail latency.
-20. **Khi cần giảm ảnh hưởng CPU của một container lỗi, nên chọn flag nào trước?** Thường cân nhắc quota `--cpus` theo nhu cầu; chỉ dùng cpuset nếu có yêu cầu placement và hiểu host topology.
+1. **Does `--cpus=1` pin a container to CPU 0?** No. It limits total CPU time equivalent to one logical CPU per bandwidth cycle.
+2. **Does `--cpuset-cpus="0-1"` mean the container always receives two dedicated logical CPUs?** No. It only permits running on those two CPU IDs and can still contend with other workloads.
+3. **How many CPUs does `--cpu-period=100000 --cpu-quota=50000` equal?** 0.5 CPU.
+4. **How many CPUs does a quota of 150000 in a 100000 period equal?** 1.5 CPUs.
+5. **Why can two threads exhaust a 1-CPU quota faster than one thread?** CPU time accumulates across threads running in parallel.
+6. **Does `--cpus=2 --cpuset-cpus=0` guarantee 2 CPUs of capacity?** No; the cpuset only allows one logical CPU.
+7. **Is `--cpu-shares=512` a 0.5-CPU hard cap?** No; shares are relative weight under contention.
+8. **What does `cpu.max` containing `50000 100000` on cgroup v2 indicate?** A CPU time budget equivalent to half a CPU at that cgroup.
+9. **Does `cpu.max` showing `max 100000` mean the container has zero CPU limits?** Not necessarily; parent cgroups, cpusets, and the host may still constrain it.
+10. **Does an empty `cpuset.cpus` on cgroup v2 mean zero CPUs?** Not necessarily; it may be inherited—check `cpuset.cpus.effective`.
+11. **Is a rising `nr_throttled` sufficient proof that a service is definitely failing?** No. Compare deltas over time alongside latency/throughput and real load.
+12. **Why can `nproc` report four CPUs even when the quota is only 0.5?** It may reflect CPU affinity rather than bandwidth quota.
+13. **Does `--cpus=0.5` run the CPU at half clock speed?** No; the scheduler limits CPU time.
+14. **Why can an improper cpuset slow an app down even when the host has idle CPUs?** The app is restricted to a busy CPU subset and cannot migrate to idle CPUs.
+15. **Are CPU 0 and CPU 1 always two separate physical cores?** No; it depends on SMT/topology.
+16. **Does a CPU limit protect the host from OOM?** No; memory must be managed separately.
+17. **What do `cpus: 0.75` and `cpuset: "0-1"` mean in Compose?** Equivalent to a 0.75-CPU quota, placing tasks on logical CPUs 0 and 1.
+18. **Why inspect the container after `docker compose up`?** YAML states intent; `inspect` shows what runtime config Docker actually created.
+19. **Why shouldn't you rely solely on average CPU% when API p99 is high?** Burst throttling, CPU contention, and GC/locks can cause tail latency.
+20. **When you need to limit the CPU impact of a misbehaving container, which flag should you reach for first?** Usually a `--cpus` quota tailored to demand; only use cpuset when placement requirements exist and host topology is understood.
 
-## Tài liệu tham khảo
+## References
 
-- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU shares, quota/period, `--cpus`, `--cpuset-cpus` và memory.
-- [Docker Docs – docker container run](https://docs.docker.com/reference/cli/docker/container/run/): các runtime resource flags.
-- [Docker Docs – docker container update](https://docs.docker.com/reference/cli/docker/container/update/): thay đổi giới hạn CPU/resource của container khi được hỗ trợ.
-- [Docker Docs – Docker stats](https://docs.docker.com/reference/cli/docker/container/stats/): quan sát CPU% và các resource metrics.
-- [Docker Docs – Compose services, cpus](https://docs.docker.com/reference/compose-file/services/#cpus): trường service-level CPU limit.
-- [Docker Docs – Compose services, cpuset](https://docs.docker.com/reference/compose-file/services/#cpuset): tập CPU logic cho service.
-- [Docker Docs – Compose deploy resources](https://docs.docker.com/reference/compose-file/deploy/#resources): cấu hình giới hạn tài nguyên cho các hình thức triển khai phù hợp.
-- [Linux kernel – CFS bandwidth control](https://docs.kernel.org/scheduler/sched-bwc.html): quota, period và throttling.
+- [Docker Docs – Resource constraints](https://docs.docker.com/engine/containers/resource_constraints/): CPU shares, quota/period, `--cpus`, `--cpuset-cpus`, and memory.
+- [Docker Docs – docker container run](https://docs.docker.com/reference/cli/docker/container/run/): runtime resource flags.
+- [Docker Docs – docker container update](https://docs.docker.com/reference/cli/docker/container/update/): updating container CPU/resource limits where supported.
+- [Docker Docs – Docker stats](https://docs.docker.com/reference/cli/docker/container/stats/): observing CPU% and resource metrics.
+- [Docker Docs – Compose services, cpus](https://docs.docker.com/reference/compose-file/services/#cpus): service-level CPU limit field.
+- [Docker Docs – Compose services, cpuset](https://docs.docker.com/reference/compose-file/services/#cpuset): logical CPU set for a service.
+- [Docker Docs – Compose deploy resources](https://docs.docker.com/reference/compose-file/deploy/#resources): resource limit configuration for applicable deployment modes.
+- [Linux kernel – CFS bandwidth control](https://docs.kernel.org/scheduler/sched-bwc.html): quota, period, and throttling.
 - [Linux kernel – Control Group v2](https://docs.kernel.org/admin-guide/cgroup-v2.html): `cpu.max`, `cpu.stat`, `cpu.weight`, `cpuset.cpus.effective`.
 
-**Mô hình ghi nhớ:** **`--cpus` và `--cpu-quota/--cpu-period` giới hạn tổng CPU time theo chu kỳ**; **`--cpuset-cpus` giới hạn các CPU logic được phép chạy**, không dành riêng CPU đó cho container; **`--cpu-shares` điều chỉnh ưu tiên tương đối khi tranh chấp**, không phải hard cap. Kiểm chứng bằng Docker inspect, cgroup quota/cpuset hiệu lực, CPU throttling, host contention và metrics ứng dụng. Chọn CPU limit để bảo vệ năng lực host nhưng phải đo latency/throughput, đặc biệt ở ứng dụng nhiều threads và container chạy trên host dùng chung.
+**Memory Anchor:** **`--cpus` and `--cpu-quota/--cpu-period` limit total CPU time per period**; **`--cpuset-cpus` restricts which logical CPUs tasks may run on** without dedicating those CPUs exclusively; **`--cpu-shares` tunes relative priority under contention** rather than setting a hard cap. Verify via `docker inspect`, effective cgroup quota/cpuset, CPU throttling, host contention, and application metrics. Choose CPU limits to protect host capacity while measuring latency/throughput, especially for multi-threaded apps and containers on shared hosts.

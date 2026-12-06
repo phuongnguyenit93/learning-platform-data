@@ -1,16 +1,16 @@
-# Đánh giá tác động lên SDK, mã sinh tự động và client được triển khai lâu ngày
+# Assessing Impact on SDKs, Generated Code, and Long-Lived Clients
 
-Một API có thể thay đổi theo cách mà backend đánh giá là “nhỏ”: thêm trường vào JSON, mở rộng một enum, đổi tên `operationId` trong OpenAPI hoặc thay cách xử lý lỗi. Request và response vẫn hợp lệ theo HTTP, các kiểm thử tích hợp mới đều đạt. Thế nhưng một ứng dụng iOS đã phát hành từ năm trước có thể crash khi gặp enum lạ; một SDK Java sinh lại từ OpenAPI có thể không còn biên dịch với mã gọi cũ; một thiết bị đặt tại nhà máy vẫn gửi payload phiên bản trước và không thể cập nhật ngay.
+An API can change in ways the backend considers "minor": adding a JSON field, expanding an enum, renaming `operationId` in OpenAPI, or altering error handling. Requests and responses remain valid HTTP, and all new integration tests pass. Yet an iOS app released a year ago might crash on an unfamiliar enum; a regenerated Java SDK might no longer compile against existing caller code; a factory device still sends the prior payload format and cannot update immediately.
 
-Đó là lý do **khả năng tương thích của API phải được kiểm tra từ góc nhìn những client thực sự đang tồn tại**, không chỉ so sánh hai bản tài liệu OpenAPI hoặc chạy test với client mới nhất. Hợp đồng bao gồm cú pháp dữ liệu, ngữ nghĩa, hành vi lỗi, cách xác thực và cả những giả định mà công cụ sinh mã đã đưa vào SDK.
+That is why **API compatibility must be tested from the perspective of clients that actually exist**, not simply by diffing two OpenAPI documents or testing only against the newest client. Contracts encompass data syntax, semantics, error behavior, authentication, and even assumptions baked into SDKs by code generators.
 
-Bài thuộc chương **Tiến hóa hợp đồng, phiên bản và khả năng tương thích** trong module **INTEGRATION_API_FUNDAMENTALS**. Theo mục tiêu xây nền tảng thiết kế API như một hợp đồng giao tiếp giữa các hệ thống, bài học kết nối request-response, HTTP, kiểu dữ liệu, phiên bản, bảo mật, độ tin cậy, hiệu năng và nhu cầu tích hợp dài hạn.
+This lesson belongs to the chapter **Contract Evolution, Versioning, and Compatibility** in module **INTEGRATION_API_FUNDAMENTALS**. Following the goal of establishing foundations for designing APIs as inter-system communication contracts, it bridges request–response, HTTP, data types, versioning, security, reliability, performance, and long-term integration needs.
 
-Sau bài học, người học có thể phân biệt tương thích ở mức giao thức, source code, binary và ngữ nghĩa; đánh giá các thay đổi schema đối với SDK sinh mã; nhận diện rủi ro của enum, nullable, optional, discriminator, operation ID và kiểu số; xây chiến lược phát hành có client cũ tồn tại lâu ngày; và thiết kế kiểm thử, theo dõi, rollback có căn cứ.
+After this lesson, learners can distinguish protocol, source-code, binary, and semantic compatibility; assess schema changes against generated SDKs; spot risks in enums, nullables, optionals, discriminators, operation IDs, and numeric types; plan releases with long-lived old clients; and design evidence-based testing, monitoring, and rollbacks.
 
-## 1. “API không breaking” chưa đủ để kết luận client không breaking
+## 1. A "Non-Breaking API" Is Insufficient to Conclude Clients Will Not Break
 
-Giả sử API trả trạng thái đơn hàng:
+Suppose an API returns order status:
 
 ```http
 GET /v1/orders/ord_801 HTTP/1.1
@@ -19,7 +19,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ```
 
-Bản đầu:
+Initial version:
 
 ```json
 {
@@ -30,7 +30,7 @@ Bản đầu:
 }
 ```
 
-Một phiên bản server mới bắt đầu trả thêm `riskTier`:
+A new server release begins also returning `riskTier`:
 
 ```json
 {
@@ -42,71 +42,71 @@ Một phiên bản server mới bắt đầu trả thêm `riskTier`:
 }
 ```
 
-Nhìn từ JSON, thêm một thuộc tính có vẻ an toàn cho client cũ. Nhưng mức độ an toàn phụ thuộc cách client hoạt động:
+Looking solely at JSON, adding one property looks safe for old clients. Yet safety depends on how each client works:
 
-- Client giải mã linh hoạt và bỏ qua thuộc tính lạ: thường vẫn chạy.
-- Client validate response bằng schema cũ với `additionalProperties: false`: có thể từ chối toàn bộ response.
-- SDK có decoder cấu hình `failOnUnknownProperties`: có thể phát sinh exception.
-- Client tự tính chữ ký/hash từ toàn bộ JSON theo giả định payload không đổi: có thể sai.
-- Client có rule “mọi trường không biết đều là lỗi bảo mật”: hành vi thay đổi có chủ đích.
-- SDK mới sinh từ schema mới có model constructor yêu cầu thêm tham số: **mã ứng dụng dùng SDK mới** có thể không biên dịch dù client cũ vẫn đọc response được.
+- A client using lenient decoding and ignoring unfamiliar fields: usually keeps running.
+- A client validating responses against the old schema with `additionalProperties: false`: may reject the entire response.
+- An SDK whose decoder configures `failOnUnknownProperties`: may throw an exception.
+- A client computing a signature/hash over raw JSON assuming an unchanging payload: may fail verification.
+- A client applying a rule "any unknown field is a security error": behavior shifts deliberately.
+- A newly regenerated SDK whose model constructor requires an extra parameter: **application code adopting the new SDK** may fail to compile even though old clients still parse responses.
 
-Vì vậy đánh giá phải trả lời ít nhất hai câu khác nhau: **server mới có phục vụ client đã triển khai không?** và **SDK mới có còn tương thích với mã ứng dụng của người dùng SDK không?**
+Hence an assessment must answer at least two distinct questions: **Does the new server still serve already-deployed clients?** and **Does a new SDK stay compatible with SDK callers' application code?**
 
-## 2. Năm lớp tương thích cần xem riêng
+## 2. Five Layers of Compatibility to Evaluate Separately
 
-| Lớp | Câu hỏi kiểm tra | Ví dụ rủi ro |
+| Layer | Diagnostic Question | Risk Example |
 |---|---|---|
-| **Wire/HTTP compatibility** | Request cũ vẫn được chấp nhận và response vẫn có thể đọc? | Đổi path, method, media type, header, status |
-| **Schema/data compatibility** | Kiểu, cấu trúc, bắt buộc/tùy chọn và giá trị vẫn đúng với decoder cũ? | Enum lạ, null mới, đổi integer thành string |
-| **Source compatibility** | Mã ứng dụng đang dùng SDK có biên dịch sau khi nâng SDK? | Đổi tên method, tham số bắt buộc, constructor |
-| **Binary/runtime compatibility** | Ứng dụng đã biên dịch còn nạp/chạy được với thư viện/runtime được cập nhật? | Thay chữ ký binary, ABI, deserialization |
-| **Semantic/behavioral compatibility** | Cùng thao tác có giữ ý nghĩa và side effect cũ? | Thay cách tính tổng tiền, thứ tự phân trang, retry |
+| **Wire/HTTP compatibility** | Are old requests still accepted and responses still readable? | Changing path, method, media type, headers, status |
+| **Schema/data compatibility** | Do types, structures, required/optional flags, and values still fit old decoders? | Unfamiliar enum, new null, changing integer to string |
+| **Source compatibility** | Does application code using the SDK compile after upgrading the SDK? | Renaming methods, adding required params, changing constructors |
+| **Binary/runtime compatibility** | Can compiled apps still load/run against an updated library or runtime? | Altering binary signatures, ABI, deserialization |
+| **Semantic/behavioral compatibility** | Do identical operations preserve prior meaning and side effects? | Changing total calculation, sort order, retry rules |
 
-Một thay đổi có thể tương thích ở lớp này nhưng phá lớp khác:
+A change can stay compatible at one layer while breaking another:
 
-- Giữ HTTP endpoint nhưng đổi `operationId` trong OpenAPI: **wire không đổi**, generated SDK có thể đổi tên hàm.
-- Giữ JSON string nhưng thêm một giá trị enum: **kiểu JSON không đổi**, logic xử lý exhaustive của client có thể hỏng.
-- Giữ 200 và schema cũ nhưng thay `totalMinor` từ “bao gồm thuế” sang “chưa tính thuế”: **schema không đổi**, ngữ nghĩa sai.
-- SDK đổi cấu trúc model để xử lý nullable tốt hơn: **API không đổi**, mã gọi SDK có thể cần sửa.
-- Server bỏ một header rate-limit quan trọng: body không đổi nhưng thuật toán retry/giới hạn tải của client có thể sai.
+- Keeping the HTTP endpoint while changing `operationId` in OpenAPI: **wire unchanged**, yet generated SDK method names change.
+- Keeping a JSON string while adding an enum value: **JSON type unchanged**, yet exhaustive client switches break.
+- Keeping `200` and the old schema while changing `totalMinor` from "tax-inclusive" to "tax-exclusive": **schema unchanged**, semantics broken.
+- SDK refactoring model shapes to handle nullability better: **API unchanged**, SDK caller code needs edits.
+- Server dropping a critical rate-limit header: body unchanged, yet client retry/throttling breaks.
 
-**Không dùng một nhãn “backward compatible” chung chung mà không nói rõ tương thích với ai, ở lớp nào và với phiên bản nào.**
+**Never attach a blanket "backward compatible" label without stating compatible for whom, at which layer, and across which versions.**
 
-## 3. Hai chiều tương thích của một lần thay đổi
+## 3. Two Directions of Compatibility for Every Change
 
-Khi server và client nâng cấp không đồng thời, phải kiểm tra cả hai chiều.
+When server and client do not upgrade simultaneously, verify both directions.
 
-| Kịch bản | Cần chứng minh | Khi nào thường gặp |
+| Scenario | What Must Be Proven | When Common |
 |---|---|---|
-| **Client cũ → Server mới** | Server mới tiếp tục nhận request cũ và trả response client cũ dùng được | Mobile app, đối tác chưa nâng SDK |
-| **Client mới → Server cũ** | SDK/client mới không gửi yêu cầu vượt khả năng server cũ khi rollout dần | Blue/green, canary, đa vùng, edge |
-| **Client cũ → Server cũ** | Baseline vẫn hoạt động | Hồi quy/rollback |
-| **Client mới → Server mới** | Tính năng mới hoạt động đầy đủ | Đích phát hành |
+| **Old client → New server** | New server still accepts old requests and returns usable responses | Mobile apps, partners on older SDKs |
+| **New client → Old server** | New SDK/client avoids sending features unsupported by old servers during staged rollout | Blue/green, canary, multi-region, edge |
+| **Old client → Old server** | Baseline continues working | Regression / rollback |
+| **New client → New server** | New capabilities work end-to-end | Target release state |
 
-Nếu server API được triển khai toàn bộ trước client, chiều **client cũ → server mới** đặc biệt quan trọng. Với hệ thống nhiều vùng hoặc dịch vụ độc lập, **client mới → server cũ** cũng quan trọng vì server chưa được nâng đồng loạt.
+If server APIs roll out everywhere ahead of clients, **old client → new server** dominates. In multi-region deployments or independent services, **new client → old server** also matters because servers do not upgrade all at once.
 
-Không nhất thiết mọi API phải hỗ trợ tất cả tổ hợp mãi mãi. Điều cần thiết là **công bố rõ cửa sổ tương thích** và kiểm thử đúng các tổ hợp đã cam kết.
+APIs do not need to support every combination forever. What matters is **publishing an explicit compatibility window** and testing every committed pair.
 
-### 3.1. Sơ đồ triển khai không đồng bộ
+### 3.1. Asynchronous Deployment Diagram
 
 ```mermaid
 flowchart LR
-  A["Client legacy v1.3"] --> G["Gateway / API"]
+  A["Legacy client v1.3"] --> G["Gateway / API"]
   B["Mobile v2.1"] --> G
   C["Partner SDK v3.0"] --> G
-  D["Thiết bị offline v1.0"] --> G
-  G --> E["Server release hiện tại"]
-  G --> F["Server release đang rollout"]
+  D["Offline device v1.0"] --> G
+  G --> E["Current server release"]
+  G --> F["Server release rolling out"]
 ```
 
-Một deploy backend có thể tiếp nhận cùng lúc nhiều thế hệ request. Một bản mobile mới cũng không bảo đảm các bản đã cài trước đó biến mất khỏi mạng lưới ngay lập tức.
+A single backend deployment can receive requests from multiple client generations concurrently. Publishing a new mobile release never guarantees previously installed builds vanish immediately.
 
-## 4. Cách OpenAPI trở thành API bề mặt của SDK
+## 4. How OpenAPI Becomes an SDK's Public API Surface
 
-OpenAPI mô tả operation, parameter, request body, response, schema, media type và security. Code generator chuyển các mô tả đó thành **kiểu dữ liệu, hàm gọi, tên thuộc tính, serializer, exception, validation và documentation**.
+OpenAPI defines operations, parameters, request bodies, responses, schemas, media types, and security. Code generators turn those definitions into **data types, client methods, property names, serializers, exceptions, validators, and docs**.
 
-Ví dụ OpenAPI 3.1 rút gọn:
+Abridged OpenAPI 3.1 example:
 
 ```yaml
 openapi: 3.1.0
@@ -146,7 +146,7 @@ components:
           format: int64
 ```
 
-Một generator có thể sinh (tùy ngôn ngữ và công cụ):
+A generator might produce (depending on language and tool):
 
 ```typescript
 interface Order {
@@ -160,13 +160,13 @@ interface OrdersApi {
 }
 ```
 
-Tên `getOrder` đến từ `operationId`. `enum` có thể thành union, enum class hoặc converter có bảng giá trị đóng. `required` có thể thành thuộc tính không optional, constructor bắt buộc hoặc validator runtime.
+`getOrder` comes from `operationId`. `enum` may become a union, enum class, or closed lookup converter. `required` may yield non-optional fields, required constructors, or runtime validators.
 
-**OpenAPI là đầu vào codegen, nhưng output cụ thể không hoàn toàn do chuẩn OpenAPI quyết định.** Cùng spec có thể sinh SDK khác nhau giữa TypeScript, Java, Kotlin, C#, Swift, Go, giữa các generator, hoặc giữa các phiên bản/config của cùng generator. Vì thế không thể tuyên bố một thay đổi “an toàn với mọi SDK” chỉ dựa vào một diff của YAML.
+**OpenAPI is the input to codegen, yet concrete outputs are not determined solely by OpenAPI.** The same spec generates different SDK shapes across TypeScript, Java, Kotlin, C#, Swift, and Go, across generators, or across versions/configurations of the same generator. Thus no change can be declared "safe for all SDKs" from a YAML diff alone.
 
-## 5. “Thêm trường tùy chọn” có thực sự an toàn?
+## 5. Is "Adding an Optional Field" Truly Safe?
 
-Một thay đổi thường được đánh giá có nguy cơ thấp là thêm trường response tùy chọn:
+Adding an optional response field is often assumed low risk:
 
 ```yaml
 Order:
@@ -184,36 +184,36 @@ Order:
       description: Optional discount applied to the order.
 ```
 
-Những điều cần kiểm tra:
+Check thoroughly:
 
-1. Client cũ có bỏ qua field lạ hay validate response strict?
-2. Schema cũ có `additionalProperties: false` hoặc decoder reject unknown field không?
-3. Thuộc tính mới có làm thay đổi nghiệp vụ của các field cũ không?
-4. SDK mới có thay đổi constructor, equals/hash, serialization hoặc equality check không?
-5. Server cũ có bỏ qua field mới **nếu SDK mới gửi nó vào request** hay trả `400`?
-6. Nếu data trả từ cache/CDN, body hoặc representation version có cập nhật đúng không?
+1. Do old clients ignore unfamiliar fields or perform strict response validation?
+2. Does an older schema enforce `additionalProperties: false` or configure decoders to reject unknown fields?
+3. Does the new property alter the business interpretation of existing fields?
+4. Does the new SDK alter constructors, equals/hash, serialization, or equality checks?
+5. Will old servers ignore the new field **if the new SDK sends it on requests**, or reject with `400`?
+6. When data comes from caches/CDNs, do bodies or representation versions update cleanly?
 
-Một số client cũ xem field lạ là lỗi. Với hệ thống đó, thêm field **không bảo đảm tương thích runtime**, dù OpenAPI diff coi là additive.
+Some old clients treat unfamiliar fields as errors. For those systems, adding a field **does not guarantee runtime compatibility** even though an OpenAPI diff calls it additive.
 
-### 5.1. Phân biệt response addition với request addition
+### 5.1. Distinguish Response Additions From Request Additions
 
-Một thuộc tính response mới **có thể** được old client bỏ qua. Nhưng nếu SDK mới cho phép người dùng đặt thuộc tính request mới, khi client mới gọi server cũ, server cũ có thể từ chối vì chưa biết field đó.
+A new response field **can** be ignored by old clients. Yet if a new SDK lets callers set a new request field, calling an old server with it may cause rejection because the old server does not recognize the field.
 
-Do đó cần phân biệt:
+Therefore distinguish:
 
-| Thay đổi | Client cũ → Server mới | Client mới → Server cũ |
+| Change | Old client → New server | New client → Old server |
 |---|---|---|
-| Thêm response field | Thường ổn nếu parser tolerant | Không liên quan trực tiếp đến request |
-| Thêm request field **tùy chọn** mà server mới chấp nhận | Request cũ thường vẫn hợp lệ | Client mới gửi field sẽ cần server có hỗ trợ |
-| Thêm request field **bắt buộc** | Dễ breaking | Client mới có thể gọi server cũ tùy semantics |
-| Thêm operation/endpoint | Không ảnh hưởng operation cũ nếu hành vi giữ nguyên | Client mới không thể gọi endpoint chưa deploy |
-| Thêm response enum value | Client cũ có thể crash/không xử lý | SDK mới có thể hiểu giá trị nếu nhận từ server mới |
+| Add response field | Often fine with tolerant parsers | Not directly sent in requests |
+| Add **optional** request field accepted by new server | Old requests usually remain valid | New clients sending the field require updated server support |
+| Add **required** request field | Highly breaking | New clients may talk to old servers depending on semantics |
+| Add new operation/endpoint | No impact on old operations if behavior holds | New clients cannot call undeployed endpoints |
+| Add response enum value | Old clients may crash/fail to handle | New SDK handles the value when received from new server |
 
-**Optional đối với request schema không có nghĩa mọi server cũ đều hiểu field đó.**
+**Optional in a request schema does not imply every older server recognizes that field.**
 
-## 6. Required, optional, missing và null
+## 6. Required, Optional, Missing, and Null
 
-Trong JSON, **trường không xuất hiện** và **trường có giá trị null** là hai trạng thái khác nhau:
+In JSON, an **omitted field** and a **field set to null** are distinct states:
 
 ```json
 {"id":"ord_801"}
@@ -227,7 +227,7 @@ Trong JSON, **trường không xuất hiện** và **trường có giá trị nu
 {"id":"ord_801","closedAt":"2026-11-27T10:00:00Z"}
 ```
 
-OpenAPI 3.1 dùng JSON Schema semantics để mô tả sự khác biệt:
+OpenAPI 3.1 uses JSON Schema semantics to express the distinction:
 
 ```yaml
 type: object
@@ -242,58 +242,58 @@ properties:
     format: date-time
 ```
 
-Ở đây `closedAt` **có thể vắng mặt** vì không nằm trong `required`, và **có thể null** nếu xuất hiện vì type gồm `'null'`. Hai thuộc tính này độc lập.
+Here `closedAt` **may be absent** (not listed under `required`) and **may be null** when present (type includes `'null'`). These two properties are orthogonal.
 
-Trong OpenAPI 3.0, nhiều tài liệu dùng `nullable: true`; khi chuyển sang OpenAPI 3.1 cần xem hành vi generator vì biểu diễn schema khác và không phải công cụ nào nâng cấp đầy đủ cùng lúc.
+In OpenAPI 3.0, specs widely used `nullable: true`; migrating to OpenAPI 3.1 requires checking generator behavior because schema syntax shifts and tools rarely upgrade evenly.
 
-### 6.1. Thay đổi required/nullable và rủi ro
+### 6.1. Required/Nullable Changes and Risks
 
-| Thay đổi | Rủi ro đối với client |
+| Change | Risk to Clients |
 |---|---|
-| Request optional → required | Client cũ không gửi field, server mới từ chối |
-| Request required → optional | Thường dễ tiếp nhận request cũ, nhưng semantics default cần rõ |
-| Response field luôn có → có thể vắng mặt | Client cũ truy cập trực tiếp/null dereference |
-| Response non-null → nullable | Decoder/model strict có thể lỗi, logic nghiệp vụ đổi |
-| Response nullable → non-null | Có thể tốt cho client, nhưng cần bảo đảm toàn bộ dữ liệu cũ đã được làm sạch |
-| Thêm response required field | Old client tolerant có thể chạy; **SDK mới** có thể sinh constructor bắt buộc |
-| Xóa response field | Client cũ có thể cần field đó để hoạt động |
-| Thay `null` bằng `""` hoặc `0` | Không chỉ đổi cú pháp mà có thể đổi ý nghĩa nghiệp vụ |
+| Request optional → required | Old clients omit field; new server rejects |
+| Request required → optional | Usually accepts old requests, though default semantics must be clear |
+| Response always present → may be absent | Old clients crash / null-dereference |
+| Response non-null → nullable | Strict decoders/models may fail; logic changes |
+| Response nullable → non-null | Helpful for clients once all historical data is cleaned |
+| Add required response field | Tolerant old clients may run; **new SDKs** may change required constructors |
+| Remove response field | Old clients may depend on that field |
+| Replace `null` with `""` or `0` | Alters both syntax and business meaning |
 
-Một mapper SDK có thể chuyển field vắng mặt và field null thành cùng một giá trị `null`, trong khi nghiệp vụ phân biệt “chưa cung cấp” với “đã xóa”. Khi thay hợp đồng, kiểm tra cả serialization khi **gửi request** và deserialization khi **đọc response**.
+An SDK mapper might collapse absent and `null` fields into one `null`, whereas business rules separate "not provided" from "cleared." When changing contracts, test both request **serialization** and response **deserialization**.
 
-### 6.2. PATCH nhạy cảm với missing/null
+### 6.2. PATCH Is Sensitive to Missing vs. Null
 
-Với `application/merge-patch+json`, trường vắng mặt và trường null thường mang tác dụng khác nhau: vắng mặt nghĩa là không thay đổi, null có thể là xóa thuộc tính theo ngữ nghĩa JSON Merge Patch. Nếu generated SDK tự serialize mọi field không được đặt thành `null`, một PATCH tưởng “chỉ đổi tên” có thể xóa dữ liệu khác.
+With `application/merge-patch+json`, omission and `null` usually carry different effects: omission leaves a property untouched, while `null` removes it per JSON Merge Patch semantics. If a generated SDK serializes unset fields as `null`, a PATCH intended "to rename only" can erase other attributes.
 
-Hợp đồng phải chỉ rõ media type, cách mã hóa optional/null và test payload thực tế do SDK sinh ra.
+Contracts must specify media types, optional/null encoding, and actual payloads emitted by generated SDKs.
 
-## 7. Enum mở rộng là rủi ro phổ biến nhất với client lâu ngày
+## 7. Enum Expansion Is the Most Common Risk for Long-Lived Clients
 
-Giả sử `status` ban đầu có ba giá trị:
+Suppose `status` initially has three values:
 
 ```json
 {"status":"pending"}
 ```
 
-Server bắt đầu hỗ trợ trạng thái `chargeback_pending`. JSON vẫn là string, nhưng client Kotlin/Swift/TypeScript cũ có thể dùng enum đóng:
+The server adds `chargeback_pending`. The JSON wire type stays a string, yet old Kotlin/Swift/TypeScript clients may compile a closed enum:
 
 ```typescript
 type PaymentStatus = "pending" | "paid" | "failed";
 
 function label(status: PaymentStatus): string {
   switch (status) {
-    case "pending": return "Đang xử lý";
-    case "paid": return "Đã thanh toán";
-    case "failed": return "Thất bại";
+    case "pending": return "Processing";
+    case "paid": return "Paid";
+    case "failed": return "Failed";
   }
 }
 ```
 
-Nếu SDK runtime validator hoặc enum parser không chấp nhận `chargeback_pending`, lỗi có thể xảy ra ngay khi parse response. Nếu parser cho giá trị string đi qua nhưng ứng dụng giả định mọi nhánh switch đã đủ, giao diện có thể rơi vào trạng thái không xác định.
+If an SDK runtime validator or enum parser rejects `chargeback_pending`, response parsing fails immediately. If the parser lets the string through while the app assumes switch branches are exhaustive, the UI falls into an undefined state.
 
-### 7.1. Thiết kế enum mở
+### 7.1. Designing Open Enums
 
-Với một miền giá trị có thể mở rộng, client nên giữ raw value cho trường hợp chưa biết:
+Where a value domain may grow, clients should retain the raw value for unfamiliar cases:
 
 ```typescript
 type KnownStatus = "pending" | "paid" | "failed";
@@ -310,28 +310,28 @@ function parsePaymentStatus(raw: string): ParsedStatus {
 }
 ```
 
-Ứng dụng có thể hiển thị “Trạng thái mới, cần cập nhật ứng dụng” thay vì crash; đồng thời **không tự quy giá trị unknown thành `paid` hay `failed`** khi đây là thông tin tài chính quan trọng.
+The app can display "New status; please update the app" instead of crashing, while **never mapping an unknown value to `paid` or `failed`** when financial correctness matters.
 
-Một số generator có tùy chọn tạo nhánh unknown/default. Cần xác minh **runtime decoder thật sự giữ giá trị lạ**, không chỉ có enum type đẹp trong source code.
+Some generators offer flags to emit an unknown/default case. Verify that the **runtime decoder actually preserves unfamiliar values** rather than merely generating a pretty enum in source code.
 
-### 7.2. Không phải enum nào cũng nên “mở”
+### 7.2. Not Every Enum Should Be "Open"
 
-Một tập `currency` hoặc security action type có thể cần validation chặt. Client không nên thực hiện một quyền/hành động không hiểu. Cách phù hợp:
+`currency` codes or security action types often require strict validation. Clients must never exercise an unfamiliar permission or action. Balanced approach:
 
-- **Đọc response:** tolerant ở lớp parse nếu an toàn, có nhánh unknown rõ ràng.
-- **Ra quyết định nghiệp vụ:** deny-by-default với quyền/trạng thái chưa hiểu.
-- **Gửi request:** chỉ gửi giá trị enum được server công bố và hỗ trợ.
-- **Giao diện:** hiển thị fallback hoặc hướng dẫn cập nhật, không tạo giả định nguy hiểm.
+- **Reading responses:** parse tolerantly where safe, with an explicit unknown branch.
+- **Business decisions:** deny-by-default on unrecognized permissions or statuses.
+- **Sending requests:** send only enum values published and supported by the server.
+- **UI:** show a safe fallback or upgrade prompt without hazardous assumptions.
 
-Tính mở của schema và tính chặt của quyết định nghiệp vụ **không mâu thuẫn** nếu được thiết kế đúng.
+Schema openness and strict business decisions **do not conflict** when separated cleanly.
 
-## 8. Kiểu số, ngày giờ, chuỗi và precision
+## 8. Numeric Types, Dates/Times, Strings, and Precision
 
-Thay đổi kiểu nhìn có vẻ tương đương trong một ngôn ngữ có thể gây lỗi ở ngôn ngữ khác.
+A seemingly equivalent type change in one language can break another.
 
-### 8.1. int64 và JavaScript
+### 8.1. `int64` and JavaScript
 
-OpenAPI có thể mô tả:
+OpenAPI might declare:
 
 ```yaml
 totalMinor:
@@ -339,38 +339,38 @@ totalMinor:
   format: int64
 ```
 
-Nhiều runtime JavaScript dùng `number` theo IEEE-754, chỉ biểu diễn **mọi số nguyên một cách chính xác** trong phạm vi từ `-9007199254740991` đến `9007199254740991`. Một generator có thể map int64 thành `number`, `string`, `bigint` hoặc wrapper tùy cấu hình. Nếu server tăng giá trị vượt mức chính xác mà client dùng `number`, tiền hoặc ID số có thể bị làm tròn.
+Many JavaScript runtimes use IEEE-754 `number`, which represents **all integers exactly** only from `-9007199254740991` to `9007199254740991`. Generators may map `int64` to `number`, `string`, `bigint`, or a wrapper depending on settings. If server values cross that precision boundary while clients use `number`, money or numeric IDs silently round.
 
-Không tự đổi JSON number sang string mà cho rằng mọi client sẽ chấp nhận: đó là thay đổi **wire type**. Nếu cần chuyển đổi, phải thiết kế field mới/phiên bản mới hoặc cơ chế tương thích đã được kiểm thử.
+Do not swap JSON numbers to strings assuming every client accepts both: that changes the **wire type**. Transitions require new fields, versions, or tested compatibility layers.
 
-### 8.2. Decimal và tiền tệ
+### 8.2. Decimals and Money
 
-Một API dùng `price: 12.34` có thể khiến client xử lý floating-point không phù hợp cho thanh toán. Thiết kế `amountMinor` + `currency` rõ hơn cho nhiều trường hợp, nhưng chuyển từ `price` sang `amountMinor` không phải thay đổi không ảnh hưởng:
+An API sending `price: 12.34` risks floating-point inaccuracies for payments. Switching to `amountMinor` + `currency` is cleaner in many domains, yet migrating from `price` to `amountMinor` has real impact:
 
-- Đơn vị thay đổi (major vs minor).
-- Kiểu, precision, rounding và trường bắt buộc có thể đổi.
-- SDK model và validation thay đổi.
-- Các client cũ vẫn tính toán theo `price`.
+- Units change (major vs. minor).
+- Types, precision, rounding, and required flags change.
+- SDK models and validation change.
+- Older clients still calculate using `price`.
 
-Khi tiến hóa, có thể cần **giai đoạn song song trường cũ/mới** và quy tắc nhất quán, trước khi deprecate.
+Evolution often demands a **parallel dual-field period** with consistent conversion rules prior to deprecation.
 
-### 8.3. Ngày giờ và timezone
+### 8.3. Dates, Times, and Timezones
 
-`format: date-time` thường dẫn tới kiểu ngày khác nhau giữa ngôn ngữ. Các rủi ro:
+`format: date-time` produces varying date types across languages. Watch out for:
 
-- Có timezone offset hay không?
-- Millisecond/microsecond precision được giữ chứ?
-- Parser có chấp nhận UTC `Z` và offset hợp lệ?
-- Chuyển từ date-only sang datetime có làm đổi ý nghĩa không?
-- Sắp xếp so sánh thời điểm ở client có dựa vào chuỗi lexicographic không?
+- Presence or absence of timezone offsets.
+- Preservation of millisecond/microsecond precision.
+- Whether parsers accept both UTC `Z` and offsets.
+- Switching date-only values to date-time altering semantics.
+- Clients comparing timestamps via lexicographic string sorting.
 
-Đổi `"2026-11-27"` thành `"2026-11-27T10:00:00Z"` không chỉ thêm thông tin; có thể phá parser hoặc workflow ở client cũ.
+Changing `"2026-11-27"` to `"2026-11-27T10:00:00Z"` does not just add detail; it can break old parsers and workflows.
 
-## 9. Nested schema, union, discriminator và polymorphism
+## 9. Nested Schemas, Unions, Discriminators, and Polymorphism
 
-OpenAPI thường mô tả dữ liệu đa hình bằng `oneOf`, `anyOf`, `allOf` hoặc discriminator. Codegen có thể sinh sealed class, interface, union type hoặc class hierarchy.
+OpenAPI frequently models polymorphic payloads using `oneOf`, `anyOf`, `allOf`, or `discriminator`. Codegen emits sealed classes, interfaces, union types, or class hierarchies.
 
-Ví dụ:
+Example:
 
 ```yaml
 PaymentMethod:
@@ -384,135 +384,135 @@ PaymentMethod:
       bank_transfer: '#/components/schemas/BankTransferMethod'
 ```
 
-Nếu server thêm loại `wallet`, một old SDK có thể:
+If the server adds `wallet`, an old SDK might:
 
-- Không biết subtype mới và từ chối deserialize.
-- Gắn vào default subtype sai.
-- Gọi logic không tương thích.
-- Làm hỏng exhaustive pattern matching trong ứng dụng.
+- Lack the new subtype and fail deserialization.
+- Fall back to the wrong default subtype.
+- Invoke incompatible logic.
+- Break exhaustive pattern matching in caller code.
 
-**Thêm một nhánh union không chắc là additive an toàn đối với generated client**, nhất là khi runtime đóng danh sách subtype.
+**Adding a union branch is rarely a safe additive change for generated clients**, especially when runtimes close subtype hierarchies.
 
-Khi dự kiến mở rộng, cân nhắc cơ chế `UnknownVariant` và lưu raw payload có giới hạn, đồng thời không thực thi hành động nhạy cảm nếu subtype chưa hiểu.
+When future growth is anticipated, consider an `UnknownVariant` representation retaining bounded raw payload while refusing sensitive actions on unrecognized subtypes.
 
-### 9.1. additionalProperties và strict decoders
+### 9.1. `additionalProperties` and Strict Decoders
 
-`additionalProperties: false` hữu ích để ngăn nhận request field không được phép, nhưng nếu dùng nó để validate **mọi response từ server**, old client có thể từ chối response mới chỉ vì thêm field.
+`additionalProperties: false` helps block unexpected fields on requests, yet enforcing it on **every server response** causes old clients to fail whenever a field is added.
 
-Có thể áp quy tắc bất đối xứng khi nghiệp vụ cho phép:
+Apply asymmetric validation when business rules allow:
 
-- **Request vào server:** validate chặt field, kiểu, quyền, giới hạn.
-- **Response client đọc:** có thể chấp nhận field lạ nhưng kiểm tra chặt field cốt lõi, loại dữ liệu và an toàn nghiệp vụ.
+- **Inbound requests to server:** validate fields, types, authorization, and limits strictly.
+- **Outbound responses read by client:** tolerate extra fields while strictly checking core fields, types, and safety invariants.
 
-Không vì “tolerant reader” mà chấp nhận giá trị sai kiểu hoặc thực thi enum lạ. Mục tiêu là thích nghi với mở rộng hợp đồng, không bỏ qua xác thực dữ liệu quan trọng.
+"Tolerant reader" never excuses accepting malformed core types or executing unfamiliar enums. The aim is surviving additive evolution without bypassing critical validation.
 
-## 10. operationId, tên schema và API bề mặt của SDK
+## 10. `operationId`, Schema Names, and SDK Public Surface
 
-Thay đổi:
+Changing:
 
 ```yaml
-# OpenAPI cũ
+# Old OpenAPI
 get:
   operationId: getOrder
 ```
 
-Sang:
+To:
 
 ```yaml
-# OpenAPI mới, cùng path/method/response
+# New OpenAPI, identical path/method/response
 get:
   operationId: retrieveOrder
 ```
 
-Có thể không đổi **một byte HTTP nào**, nhưng generator đổi tên method:
+might change **zero HTTP bytes**, yet generators rename the method:
 
 ```typescript
-// SDK cũ
+// Old SDK
 await ordersApi.getOrder("ord_801");
 
-// SDK mới có thể sinh
+// New SDK may emit
 await ordersApi.retrieveOrder("ord_801");
 ```
 
-Đối tác nâng SDK và chạy build có thể gặp lỗi compile. Các thay đổi tương tự:
+Partners upgrading the SDK hit compilation failures. Similar surface impacts include:
 
-| Thay đổi spec/generator | HTTP wire | SDK có thể bị ảnh hưởng |
+| Spec / Generator Change | HTTP Wire Impact | SDK Surface Impact |
 |---|---|---|
-| Đổi `operationId` | Không | Tên method |
-| Đổi tên schema/components | Không | Tên model/class |
-| Đổi tên parameter trong spec | Có thể không | Tên tham số hoặc named arguments |
-| Đổi `tags` | Không | Nhóm API/class namespace |
-| Đổi tên property JSON và có alias server | Có thể server hỗ trợ cả hai | Model property, serialization |
-| Đổi required flag | Có thể chỉ ở schema | Signature, constructor, compile/runtime validation |
-| Thay codegen generator/version | Không | Toàn bộ public SDK surface |
-| Đổi cấu hình nullable/enum mapping | Không | Kiểu, parser, constructor |
-| Đổi package/namespace | Không | Import, dependency resolution |
+| Rename `operationId` | None | Method name changes |
+| Rename schema/component | None | Model/class names change |
+| Rename parameter in spec | Often none | Parameter names / named arguments change |
+| Change `tags` | None | API client class / namespace grouping |
+| Rename JSON property with server alias | Server may accept both | Model properties, serialization |
+| Toggle `required` flag | May be schema-only | Signatures, constructors, compile/runtime checks |
+| Upgrade codegen tool/version | None | Entire generated SDK surface |
+| Change nullable/enum mapping config | None | Types, parsers, constructors |
+| Rename package/namespace | None | Imports, dependency resolution |
 
-**OpenAPI diff không bắt được mọi breaking change trong SDK.** Cần build các fixture ứng dụng thực sự dùng SDK và so sánh public API được sinh.
+**An OpenAPI diff alone misses SDK breaking changes.** Compile real sample apps against regenerated SDKs and diff the generated public API surface.
 
-### 10.1. Nguyên tắc ổn định cho code generation
+### 10.1. Stability Rules for Code Generation
 
-- Đặt `operationId` có chủ đích và tránh đổi không cần thiết.
-- Đặt tên schema/model ổn định; đừng tự “dọn đẹp” trong cùng release nếu sẽ phá public SDK.
-- Pin phiên bản generator, template, cấu hình serialization và toolchain.
-- Ghi nhận provenance: spec commit, generator version, output artifact và checksum.
-- Review diff **của code đã sinh**, không chỉ diff OpenAPI.
-- Chạy compiler/typechecker và test serialization với nhiều ngôn ngữ khách hàng dùng.
-- Nếu buộc đổi tên, cân nhắc alias/deprecation ở SDK để giữ source compatibility trong giai đoạn chuyển tiếp.
+- Choose `operationId` intentionally and avoid unnecessary renames.
+- Keep schema/model names stable; do not casually "clean up" names in minor releases if public SDK symbols break.
+- Pin generator version, templates, serialization settings, and toolchains.
+- Record provenance: spec commit, generator version, artifact output, and checksums.
+- Review diffs **of generated code**, not only OpenAPI diffs.
+- Run compilers/typecheckers and serialization tests across supported client languages.
+- When renames are unavoidable, provide SDK aliases/deprecations to keep source compatibility during transition.
 
-## 11. SDK có vòng đời riêng với API server
+## 11. SDKs Have Their Own Lifecycle Distinct From the API Server
 
-Một hệ thống có ít nhất hai loại phiên bản:
+A system maintains at least two distinct version tracks:
 
-1. **API contract/server version:** xác định giao thức và hành vi endpoint.
-2. **SDK package version:** xác định public methods, models, dependencies và runtime support.
+1. **API contract/server version:** governs wire protocol and endpoint behavior.
+2. **SDK package version:** governs public methods, models, dependencies, and runtime compatibility.
 
-Hai phiên bản **không cần bằng số nhau**. Một API `v1` có thể được truy cập bằng nhiều bản SDK `1.x`, `2.x` tùy công cụ, thiết kế và semantic versioning của package.
+These numbers **do not have to match**. API `v1` may be called by SDKs `1.x`, `2.x`, or `3.x` depending on tooling, ergonomics, and package Semantic Versioning.
 
-Ví dụ:
+Example:
 
-| Thành phần | Phiên bản minh họa | Mục đích |
+| Component | Illustrative Version | Purpose |
 |---|---|---|
-| HTTP API | `/v1/orders` | Namespace contract trên wire |
-| OpenAPI tài liệu | `1.8.0` | Phiên bản mô tả được phát hành |
-| TypeScript SDK | `3.4.1` | Package, API typings và runtime |
-| Java SDK | `2.9.0` | Package và dependency Java |
-| Mobile ứng dụng | `5.2.0` | Bản client đã phát hành tới người dùng |
+| HTTP API | `/v1/orders` | Wire contract namespace |
+| OpenAPI document | `1.8.0` | Published specification revision |
+| TypeScript SDK | `3.4.1` | Package, typings, and runtime |
+| Java SDK | `2.9.0` | Package and Java dependency |
+| Mobile app | `5.2.0` | Released end-user client |
 
-**Nâng major SDK không tự có nghĩa server API phải nâng URI major**; và đổi URI major không tự đảm bảo client cũ được hỗ trợ mãi. Mỗi bên cần chính sách release/deprecation riêng.
+**Bumping an SDK major version does not require bumping the server URI major version**; conversely, changing the server URI major version does not keep legacy clients alive forever. Each requires its own release and deprecation policy.
 
-### 11.1. Source, binary và runtime trong từng hệ sinh thái
+### 11.1. Source, Binary, and Runtime Traits Across Ecosystems
 
-- **TypeScript:** type errors có thể xuất hiện ngay cả khi JavaScript runtime vẫn parse response.
-- **Java/Kotlin:** đổi method/class signature hoặc generics có thể phá compile; thay binary mà không rebuild có thể gây lỗi linkage.
-- **Swift/iOS:** public API của framework và kiểu Codable ảnh hưởng compile, decoding; việc người dùng chưa update app làm client cũ tiếp tục tồn tại.
-- **C#/.NET:** thay public surface, nullable annotations, enum converters và target framework ảnh hưởng clients.
-- **Go:** đổi struct field type, package path hoặc method signature phá compile; JSON decoder strict/tolerant là cấu hình cụ thể.
-- **Python:** dynamic runtime tránh một số compile errors nhưng có thể phát sinh lỗi lúc decode/import, đổi tên thuộc tính hoặc kiểu.
+- **TypeScript:** compile-time type errors can appear even when the JavaScript runtime would parse responses fine.
+- **Java/Kotlin:** method/class signature or generic changes break compilation; swapping binaries without recompiling can trigger linkage errors.
+- **Swift/iOS:** framework public APIs and `Codable` structures govern compilation and decoding; slow user app updates keep legacy builds alive.
+- **C#/.NET:** public surface, nullable annotations, enum converters, and target frameworks affect callers.
+- **Go:** struct field types, package paths, and method signatures break compilation; strict vs. tolerant JSON decoding depends on configuration.
+- **Python:** dynamic runtimes skip certain compile checks yet still fail at decode/import time on renamed attributes or types.
 
-Không giả định “SDK được sinh bằng một máy công cụ duy nhất nên các ngôn ngữ có hành vi giống nhau”.
+Never assume "one OpenAPI spec generated all SDKs so every language behaves identically."
 
-## 12. Client triển khai lâu ngày có ràng buộc đặc biệt
+## 12. Long-Lived Deployed Clients Carry Special Constraints
 
-Client không phải lúc nào cũng là web app được deploy cùng ngày với server. Một số tồn tại nhiều năm:
+Clients are not always web apps deployed the same afternoon as servers. Many persist for years:
 
-| Loại client | Ràng buộc | Rủi ro |
+| Client Type | Constraints | Risks |
 |---|---|---|
-| Ứng dụng di động | Người dùng có thể tắt auto-update, thiết bị không được hỗ trợ bản mới | Enum/parser cũ vẫn chạy |
-| Thiết bị IoT/kiosk | Firmware nâng cấp theo đợt, có thể offline dài | TLS/certificate, schema và endpoint cũ |
-| Desktop software tại doanh nghiệp | Chu kỳ phê duyệt IT dài, ít quyền update | SDK/runtime lỗi thời |
-| Hệ thống đối tác B2B | Thay đổi cần ký hợp đồng, UAT và lịch triển khai | Không thể nâng theo lịch server |
-| App nhúng trong thiết bị công nghiệp | Mạng hạn chế, cửa sổ bảo trì ít | Không thể đổi auth/schema nhanh |
-| Script/batch lâu năm | Có thể không có owner rõ ràng | Lỗi âm thầm khi field/mã lỗi đổi |
-| Client offline đồng bộ sau nhiều tháng | Dữ liệu local và request cũ được gửi muộn | Migration, schema và idempotency TTL |
+| Mobile apps | Users disable auto-update; older devices cannot install new OS/app builds | Legacy enums/parsers stay live |
+| IoT / kiosk hardware | Batch firmware rollouts; prolonged offline spans | Outdated TLS/CAs, schemas, endpoints |
+| Enterprise desktop software | Long IT approval cycles; restricted update privileges | Stale SDKs/runtimes |
+| B2B partner systems | Contract renewals, UAT, scheduled release windows | Cannot follow provider deploy cadence |
+| Industrial embedded apps | Constrained networks; rare maintenance windows | Slow auth/schema transitions |
+| Legacy scripts/batches | May lack an active owner | Silent failures when fields/errors shift |
+| Offline sync clients | Local writes uploaded months later | Migration drift, schema mismatch, idempotency TTL |
 
-Một chính sách “deprecate 30 ngày rồi xóa” có thể không phù hợp với đối tác cần quý sau mới nâng cấp. Nhưng cũng không thể cam kết hỗ trợ vĩnh viễn một API thiếu bảo mật.
+A blanket "30-day deprecation then delete" policy fails partners needing next quarter's release window. Yet supporting an insecure API forever is impossible too.
 
-**Thời hạn chuyển đổi phải dựa trên bằng chứng về client đang dùng, rủi ro thay đổi và nghĩa vụ hỗ trợ**, không chỉ dựa vào nhãn version.
+**Transition windows must reflect evidence of active clients, change risk, and support obligations**, never merely version labels.
 
-### 12.1. Offline queue và request được ghi từ trước
+### 12.1. Offline Queues and Pre-Recorded Requests
 
-Client offline có thể ghi một request ở dạng JSON cũ vào queue rồi gửi sau khi server đã được nâng:
+An offline client may persist an old-format JSON command locally and flush it after the server upgrades:
 
 ```json
 {
@@ -525,38 +525,38 @@ Client offline có thể ghi một request ở dạng JSON cũ vào queue rồi 
 }
 ```
 
-Trong API mới, server dùng `quantity` thay `count`. Một app mới có thể biết tên `quantity`, nhưng queue cũ vẫn có `count` và được phát lại khi có mạng. Để an toàn, cần:
+In the newer API, the server uses `quantity` instead of `count`. Even a newly installed app may flush queued `count` items once reconnected. To stay safe:
 
-- Định nghĩa phiên bản và migration cho payload đã lưu cục bộ.
-- Hoặc server chấp nhận alias cũ trong cửa sổ được công bố.
-- Giữ ID ý định/idempotency để không tạo hai đơn khi queue được gửi lại.
-- Phân biệt `createdAt` của ý định và thời điểm request thực sự đến server.
-- Không xóa/hạ version của message chưa gửi mà không bảo toàn tác dụng nghiệp vụ.
+- Version and migrate locally persisted payloads.
+- Or have the server accept old aliases during a published transition window.
+- Preserve intent/idempotency IDs so replaying queues never creates duplicate orders.
+- Distinguish intent `createdAt` from server arrival time.
+- Never silently drop or downgrade queued messages without preserving business effects.
 
-Đây là lý do kiểm thử chỉ “cài app mới rồi gọi API mới” thường bỏ sót lỗi.
+That is why testing only "fresh app install calling new API" frequently misses production failures.
 
-## 13. Thay đổi có thể phá hợp đồng dù JSON không đổi
+## 13. Changes That Break Contracts Even When JSON Is Unchanged
 
-Không phải mọi breaking change nằm trong OpenAPI schema.
+Not every breaking change shows up in OpenAPI schemas.
 
-### 13.1. Semantic change
+### 13.1. Semantic Changes
 
-Ví dụ `totalMinor` vẫn là integer, nhưng server đổi từ “đã bao gồm thuế” sang “chưa bao gồm thuế”. Client cũ tính tổng phải trả hoặc hiển thị hóa đơn sẽ sai dù JSON parse được.
+For instance, `totalMinor` remains an integer, yet the server flips it from "tax-inclusive" to "tax-exclusive." Legacy clients compute totals or invoices inaccurately even though JSON parses cleanly.
 
-Cần công bố rõ:
+Document explicitly:
 
-- Đơn vị và cách làm tròn tiền.
-- Timezone và cách hiểu mốc thời gian.
-- Null/missing semantics.
-- Default của filter và sort.
-- Tính ổn định của pagination.
-- Số lần thực thi tác dụng phụ và retry.
-- Độ mới dữ liệu/caching.
-- Trạng thái cuối của workflow bất đồng bộ.
+- Currency units and rounding rules.
+- Timezones and timestamp interpretation.
+- Null vs. missing semantics.
+- Default filter and sort orders.
+- Pagination stability guarantees.
+- Side-effect execution counts and retry rules.
+- Data freshness and caching expectations.
+- Final states of asynchronous workflows.
 
-### 13.2. Thay HTTP status
+### 13.2. HTTP Status Changes
 
-Một operation tạo báo cáo trước đây trả `201 Created` kèm body kết quả, giờ trả `202 Accepted` kèm job ID:
+A report endpoint previously returned `201 Created` with the result body, and now returns `202 Accepted` with a job ID:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -566,59 +566,59 @@ Content-Type: application/json
 {"jobId":"job_81","status":"queued"}
 ```
 
-Đây là thay đổi hành vi lớn. Client cũ có thể coi mọi `2xx` là thành công cuối, tìm trường `reportUrl` và crash hoặc hiển thị link không tồn tại. Cần migration rõ ràng; không nên đổi đồng bộ → bất đồng bộ trên cùng contract mà không xét client.
+This is a major behavioral shift. Legacy clients treating any `2xx` as final completion look for `reportUrl` and crash or show broken links. Plan deliberate migration rather than converting sync to async on the same contract behind clients' backs.
 
-### 13.3. Mã lỗi và retry
+### 13.3. Error Codes and Retries
 
-Đổi `409 CONFLICT` thành `422 UNPROCESSABLE_CONTENT` có thể khiến SDK sinh exception khác; thay `429 Retry-After` bằng 500 chung làm SDK retry sai. Không chỉ response schema, **HTTP status, headers, error.type/code và retry semantics** cũng là hợp đồng.
+Switching `409 CONFLICT` to `422 UNPROCESSABLE_CONTENT` may change generated SDK exceptions; replacing `429 Retry-After` with generic `500` corrupts client backoff. **HTTP statuses, headers, `error.type`/`code`, and retry semantics** are part of the contract alongside response schemas.
 
-### 13.4. Auth và bảo mật
+### 13.4. Authentication and Security
 
-Thay cơ chế authentication, OAuth scope, token audience hoặc cách ký request có thể làm client cũ bị `401/403`. Việc thu hồi phương thức yếu là cần thiết khi có rủi ro, nhưng phải có:
+Changing authentication schemes, OAuth scopes, token audiences, or request-signing formats can trigger `401`/`403` for old clients. Retiring weak schemes is necessary when risk dictates, yet requires:
 
-- Thống kê client thực sự còn dùng cơ chế cũ.
-- Kế hoạch hỗ trợ luân chuyển credentials/keys và thông báo.
-- Khả năng nâng thư viện TLS/certificate trên thiết bị lâu ngày.
-- Chính sách transition và điều kiện chặn khi bắt buộc bảo mật.
-- Không tiếp tục duy trì thuật toán yếu vô hạn chỉ để “giữ tương thích”.
+- Telemetry measuring which clients still rely on the legacy mechanism.
+- Credential/key rotation timelines and clear notices.
+- Checking TLS/CA update feasibility on long-lived devices.
+- Transition policies and security enforcement cutoffs.
+- Never retaining broken cryptography indefinitely solely for "compatibility."
 
-**Khả năng tương thích không được đánh đổi bằng cách tắt xác minh TLS, bỏ authorization hay chấp nhận token thiếu kiểm tra.**
+**Compatibility must never be bought by disabling TLS verification, dropping authorization, or accepting unvalidated tokens.**
 
-## 14. Ma trận đánh giá thay đổi schema và SDK
+## 14. Schema and SDK Change Impact Assessment Matrix
 
-Bảng dưới là **điểm khởi đầu để review**, không phải phép chứng minh tự động. Rủi ro còn phụ thuộc client cụ thể, serializer, generator và semantics.
+The table below is a **review starting point**, not automated proof. Real risk depends on specific clients, serializers, generators, and semantics.
 
-| Thay đổi | Old client → new server | SDK sinh lại | Đánh giá |
+| Change | Old client → New server | Regenerated SDK | Assessment |
 |---|---|---|---|
-| Thêm endpoint mới | Ít ảnh hưởng client cũ | Thêm API method | Thường additive |
-| Thêm optional response field | Có thể fail với strict unknown field | Thêm property/model shape | Cần test |
-| Thêm required response field | Old client có thể bỏ qua; strict decoder có thể fail | Constructor/model có thể thay đổi | Cần test |
-| Xóa response field | Old client có thể thiếu dữ liệu | Type/property bị xóa | Rủi ro cao |
-| Đổi response field thành nullable | Parser cũ có thể null-dereference | Type mới có null | Rủi ro cao |
-| Thêm optional request field | Request cũ thường hợp lệ | Signature/model đổi | Kiểm tra server cũ với client mới |
-| Thêm required request field | Client cũ bị từ chối | Method/request type đổi | Breaking thường gặp |
-| Siết `minLength`, `maximum`, `pattern` | Payload cũ có thể bị từ chối | Validator mới chặt hơn | Breaking với dữ liệu cũ |
-| Mở rộng giá trị enum response | Old client có thể không hiểu | Exhaustive switch/parser | Rủi ro đáng kể |
-| Xóa/đổi tên enum value | Old client fail hoặc hiểu sai | Enum symbol biến mất | Breaking |
-| Đổi type string → integer | Decoder cũ fail | Type mới khác | Breaking |
-| Đổi `format`, precision | Parser/tooling có thể khác | Mapping kiểu đổi | Cần test đa ngôn ngữ |
-| Đổi schema name/operationId | Wire có thể giữ nguyên | Public symbols đổi | Breaking ở SDK |
-| Thêm union/discriminator subtype | Old decoder không có subtype | Sealed union thay đổi | Rủi ro đáng kể |
-| Đổi default sort/filter | Old client nhận dữ liệu khác | Có thể không thấy trong diff | Semantic breaking |
-| Thay `200` bằng `202` | Client chờ kết quả cũ bị sai | Response type/branch đổi | Breaking |
-| Đổi OAuth scope | Caller cũ có thể bị 403 | Auth config có thể đổi | Breaking nhưng có thể cần vì an toàn |
-| Thay header `Retry-After`/ETag | Retry/cache logic thay đổi | HTTP middleware khác | Cần test vận hành |
-| Bỏ một API version cũ | Client còn dùng ngừng hoạt động | SDK cũ không gọi được | Breaking có chủ đích |
+| Add new endpoint | Minimal impact on existing clients | Adds API method | Usually additive |
+| Add optional response field | Can fail strict unknown-field decoders | Adds property / model change | Requires testing |
+| Add required response field | Tolerant old clients may work; strict decoders fail | Constructor/model signature may change | Requires testing |
+| Remove response field | Old clients may lose needed data | Property/type removed | High risk |
+| Make response field nullable | Old parsers may null-dereference | Type gains nullability | High risk |
+| Add optional request field | Old requests usually remain valid | Method signature / model changes | Test new client against old server |
+| Add required request field | Old clients rejected | Method/request type changes | Commonly breaking |
+| Tighten `minLength`, `maximum`, `pattern` | Old payloads may fail validation | Validator tightens | Breaking for legacy values |
+| Expand response enum values | Old clients may fail to handle | Exhaustive switch/parser | Significant risk |
+| Remove/rename enum value | Old clients fail or misread | Enum symbol disappears | Breaking |
+| Change type string → integer | Old decoders fail | Type changes | Breaking |
+| Change `format`, precision | Parsers/tooling diverge | Type mapping shifts | Cross-language testing needed |
+| Rename schema name / `operationId` | Wire may stay identical | Public symbols change | SDK breaking |
+| Add union/discriminator subtype | Old decoders lack subtype | Sealed union expands | Significant risk |
+| Change default sort/filter | Old clients receive altered order | Invisible in schema diff | Semantic breaking |
+| Replace `200` with `202` | Clients expecting results fail | Response types/branches shift | Breaking |
+| Change OAuth scope | Old callers receive `403` | Auth config changes | Breaking yet sometimes security-mandated |
+| Change `Retry-After` / `ETag` headers | Retry/cache logic changes | HTTP middleware differs | Operational testing needed |
+| Remove legacy API version | Remaining clients stop working | Old SDK calls fail | Intentional breaking change |
 
-Đặc biệt phải xem **nội dung lỗi, giới hạn lưu lượng, thời gian chờ, idempotency và hành vi song song** vì chúng không phải lúc nào cũng thể hiện đủ trong schema diff.
+Pay special attention to **error payloads, rate limits, timeouts, idempotency, and concurrency behavior**, as schema diffs often miss them.
 
-## 15. Quản lý một bản thay đổi bằng “expand → migrate → contract”
+## 15. Managing a Change With "Expand → Migrate → Contract"
 
-Một chiến lược hữu ích là tách rollout thành ba giai đoạn. Ví dụ đổi request field `count` thành `quantity`.
+Breaking a rollout into three phases works well—for instance, renaming request field `count` to `quantity`.
 
-### 15.1. Expand: server hỗ trợ hợp đồng cũ và mới
+### 15.1. Expand: Server Supports Both Old and New Contracts
 
-Server tạm chấp nhận cả hai field theo quy tắc được định nghĩa:
+The server temporarily accepts both fields under explicit rules:
 
 ```json
 {"sku":"SKU-001","count":2}
@@ -628,92 +628,92 @@ Server tạm chấp nhận cả hai field theo quy tắc được định nghĩa
 {"sku":"SKU-001","quantity":2}
 ```
 
-Nếu client gửi cả hai, backend **không được tự ý chọn ngẫu nhiên**. Có thể từ chối khi giá trị mâu thuẫn, hoặc áp một chính sách ưu tiên đã công bố. Với trường tiền/đơn vị, nên thận trọng tránh silent conversion.
+If a client sends both, the backend **must never pick arbitrarily**. Reject conflicting values or apply a documented precedence policy. For monetary or unit fields, avoid silent conversion.
 
-Trong giai đoạn expand, cần giữ kết quả và side effect thống nhất, không tạo hai loại đơn hoặc hai luồng xử lý khác nhau vì tên field khác.
+Throughout expansion, ensure unified results and side effects rather than spawning two order types or divergent code paths per field name.
 
-### 15.2. Migrate: nâng SDK và client
+### 15.2. Migrate: Upgrade SDKs and Clients
 
-- Sinh SDK hỗ trợ trường mới.
-- Giữ alias `count` có deprecation annotation ở SDK nếu có thể.
-- Cập nhật ví dụ, hướng dẫn và contract test.
-- Cập nhật các client chủ động: web, mobile, batch, đối tác.
-- Di chuyển payload offline lưu từ phiên bản cũ.
-- Đo lượng request còn dùng field cũ theo tenant/client cohort trong giới hạn privacy.
-- Theo dõi tỷ lệ `400/422`, lỗi deserialize, retry bất thường và tác dụng phụ.
+- Generate an SDK supporting the new field.
+- Retain a deprecated `count` alias in the SDK where feasible.
+- Update docs, samples, and contract tests.
+- Upgrade active clients: web, mobile, batches, partners.
+- Migrate persisted offline payloads from legacy builds.
+- Measure remaining requests carrying the old field by tenant/client cohort within privacy bounds.
+- Monitor `400`/`422` rates, deserialization errors, abnormal retries, and side effects.
 
-Chỉ tuyên bố migrate xong khi **các client thuộc phạm vi hỗ trợ** đã có khả năng sử dụng hợp đồng mới hoặc có biện pháp tương thích rõ.
+Declare migration done only when **supported clients** can operate on the new contract or hold clear compatibility coverage.
 
-### 15.3. Contract: ngừng hỗ trợ trường cũ có kiểm soát
+### 15.3. Contract: Retire the Old Field Under Control
 
-Sau khi đạt điều kiện đã cam kết, có thể ngừng chấp nhận `count`. Nhưng bước này cần:
+Once committed exit criteria pass, stop accepting `count`. This phase requires:
 
-- Thông báo và tài liệu thời hạn rõ ràng.
-- Bằng chứng đo lưu lượng còn sử dụng và danh sách bên chưa nâng.
-- Chính sách ngoại lệ/extended support khi phù hợp.
-- Phương án rollback hoặc compatibility adapter trong cửa sổ an toàn.
-- Quyết định chấp nhận rủi ro với client không thể nâng.
-- Không vô tình xóa khả năng xử lý request đang nằm trong offline queue mà hệ thống vẫn hứa hỗ trợ.
+- Clear notice and deadline documentation.
+- Telemetry proof of remaining usage and an inventory of un-upgraded callers.
+- Exception/extended-support policies where justified.
+- A rollback or compatibility-adapter plan inside a safe window.
+- Explicit risk acceptance for non-upgradable clients.
+- Guarding against silently breaking valid offline queues still within promised support windows.
 
 ```mermaid
 flowchart LR
-  A["Expand: hỗ trợ old + new"] --> B["Migrate: SDK + client + payload queue"]
-  B --> C{"Tỷ lệ nâng cấp / điều kiện đáp ứng?"}
-  C -->|Chưa| B
-  C -->|Có| D["Contract: deprecate rồi gỡ old theo chính sách"]
-  D --> E["Quan sát lỗi và khả năng rollback"]
+  A["Expand: support old + new"] --> B["Migrate: SDK + clients + offline queues"]
+  B --> C{"Upgrade rate / exit criteria met?"}
+  C -->|Not yet| B
+  C -->|Yes| D["Contract: deprecate then remove old per policy"]
+  D --> E["Monitor errors and rollback readiness"]
 ```
 
-Đôi khi cần tạo **API version mới** thay vì alias trên cùng endpoint, đặc biệt khi ý nghĩa nghiệp vụ đổi lớn, dữ liệu không thể chuyển tương đương hoặc lỗi chồng chéo của hai contract khó kiểm soát.
+Sometimes a **new API version** is better than aliasing in-place, particularly when semantics shift heavily, data cannot convert losslessly, or overlapping error rules grow unmanageable.
 
-## 16. Phiên bản ở URI, header và media type
+## 16. Versioning in URI, Header, and Media Type
 
-Một API có thể version theo URI:
+An API can version via URI:
 
 ```http
 GET /v1/orders/ord_801 HTTP/1.1
 ```
 
-Và phiên bản mới:
+And the newer version:
 
 ```http
 GET /v2/orders/ord_801 HTTP/1.1
 ```
 
-Hoặc dùng header/media type theo contract. Không có cách duy nhất luôn đúng, nhưng mỗi cách ảnh hưởng client SDK, caching, routing, metrics và quy trình nâng cấp.
+Or via headers/media types per contract. No single strategy fits all cases, yet each affects SDKs, caching, routing, metrics, and upgrade mechanics.
 
-| Lựa chọn | Ưu điểm | Chi phí/rủi ro |
+| Choice | Benefits | Costs / Risks |
 |---|---|---|
-| URI version `/v1`, `/v2` | Dễ nhìn, route/monitor/cache phân biệt | Phải vận hành nhiều contract/song song |
-| Version trong media type | Giữ URI ổn định | Client/SDK/proxy phải xử lý negotiation đúng |
-| Header version riêng | Linh hoạt | Dễ bị bỏ sót trong cache key/gateway/SDK |
-| Không đổi major, mở rộng tương thích | Ít phân mảnh | Đòi giữ đúng tương thích ngược |
+| URI version `/v1`, `/v2` | Explicit; simple routing/monitoring/caching | Operate multiple contracts concurrently |
+| Media type versioning | Stable URIs | Clients/SDKs/proxies must negotiate accurately |
+| Custom version header | Flexible | Easily omitted in cache keys/gateways/SDKs |
+| No major bump; compatible evolution | Minimal fragmentation | Demands strict backward compatibility |
 
-**Thêm `/v2` không tự giải quyết di trú.** Client v1 vẫn tiếp tục tồn tại và cần được hỗ trợ theo chính sách; shared data và webhook có thể phải phục vụ hai thế hệ schema khác nhau.
+**Adding `/v2` does not magically complete migration.** Legacy v1 clients keep running under support commitments, and shared data/webhooks may need to serve two schema generations simultaneously.
 
-### 16.1. Server adapter cho legacy
+### 16.1. Server Compatibility Adapter for Legacy Clients
 
-Một số hệ thống có thể dùng compatibility adapter:
+Systems can introduce a compatibility adapter:
 
 ```text
-Client v1 ---> API v1 facade ---> Domain service hiện tại
-Client v2 ---------------------> Domain service hiện tại
+Client v1 ---> API v1 facade ---> Current domain service
+Client v2 ----------------------> Current domain service
 ```
 
-Adapter chuyển đổi schema cũ sang model nội bộ mới và mapping ngược response. Nó phải preserve:
+The adapter translates old schemas to new internal models and maps responses back. It must preserve:
 
-- ID và ý nghĩa nghiệp vụ.
-- Phân quyền tenant và field.
-- Đơn vị số/tiền và timezone.
-- HTTP status/error contract.
-- Idempotency và retry semantics.
-- Các trường nhạy cảm không được lộ ở v1.
+- IDs and business meaning.
+- Tenant and field-level authorization.
+- Monetary/numeric units and timezones.
+- HTTP status/error contracts.
+- Idempotency and retry semantics.
+- Hiding newly sensitive fields from v1 callers.
 
-Adapter chỉ nên là **lớp tương thích được kiểm thử**, không phải nơi âm thầm đổi nghĩa thao tác.
+Adapters must be a **thoroughly tested compatibility layer**, never a place that silently alters operation meaning.
 
-## 17. Deprecation và Sunset: thông báo không đủ nếu thiếu đo lường
+## 17. Deprecation and Sunset: Notices Fail Without Measurement
 
-Một endpoint có thể được đánh dấu deprecated trong tài liệu hoặc OpenAPI:
+Endpoints can be marked deprecated in docs or OpenAPI:
 
 ```yaml
 get:
@@ -724,160 +724,160 @@ get:
       description: Legacy order list
 ```
 
-Đánh dấu deprecated là tín hiệu để người phát triển tránh dùng trong tương lai; **nó không nâng cấp ứng dụng đã triển khai**. Các client lâu ngày chỉ biết endpoint đang chạy, không thường xuyên đọc tài liệu.
+Marking `deprecated` warns developers away from new integrations; **it does not upgrade deployed apps**. Long-lived clients only talk to live endpoints and rarely re-read documentation.
 
-Một chương trình ngừng hỗ trợ cần:
+A retirement program needs:
 
-1. Xác định đối tượng bị ảnh hưởng và khả năng liên hệ họ.
-2. Công bố lộ trình thay thế, đường nâng cấp và thời hạn.
-3. Cung cấp SDK, test fixture và migration guide đủ sớm.
-4. Theo dõi sử dụng endpoint/version cũ và lỗi sau phát hành.
-5. Đặt tiêu chí có thể gỡ hoặc phải gia hạn hỗ trợ.
-6. Có phương án phản ứng khi phát hiện client quan trọng còn phụ thuộc.
+1. Identification of affected consumers and outreach contacts.
+2. Published replacement paths, upgrade steps, and timelines.
+3. Early delivery of SDKs, test fixtures, and migration guides.
+4. Telemetry tracking legacy endpoint/version traffic and post-release errors.
+5. Clear criteria to proceed with removal or grant extensions.
+6. Response playbooks when a critical dependency surfaces late.
 
-HTTP có các cơ chế truyền thông trạng thái deprecation/sunset như `Deprecation` và `Sunset`. Khi dùng, cần tuân theo đặc tả và cú pháp header tương ứng; không giả định mọi client tự phản ứng hoặc tự dừng khi nhìn thấy header.
+HTTP offers lifecycle headers such as `Deprecation` and `Sunset`. Follow header syntax specifications when emitting them, and never assume clients react automatically or stop calling upon receiving those headers.
 
-### 17.1. Không dựa chỉ vào User-Agent
+### 17.1. Do Not Rely Solely on `User-Agent`
 
-`User-Agent` hoặc `X-SDK-Version` giúp phân loại, nhưng:
+`User-Agent` or `X-SDK-Version` helps classify traffic, yet:
 
-- Có thể thiếu, bị sửa, hoặc giả mạo.
-- Một SDK version có thể bị nhúng trong ứng dụng khác với chu kỳ phát hành riêng.
-- Một client có thể gửi thông qua proxy/gateway thay đổi header.
-- Không được coi header khai báo version là credential/authorization.
-- Không nên thu thập dữ liệu định danh người dùng vượt nhu cầu quan sát.
+- Can be omitted, stripped, or spoofed.
+- One SDK version can sit inside host apps with distinct release cadences.
+- Proxies/gateways may overwrite headers.
+- Self-reported version headers are never credentials or authorization.
+- Telemetry should avoid harvesting excess user-identifying data.
 
-Dùng kết hợp telemetry đáng tin, client application identity, owner registry, hợp đồng B2B và thông tin rollout; bảo vệ dữ liệu theo chính sách riêng tư.
+Combine verified telemetry, authenticated client identities, owner registries, B2B contracts, and rollout records while protecting privacy.
 
-## 18. Quan sát client đang dùng phiên bản nào
+## 18. Tracking Which Clients Run Which Versions
 
-Một API công khai khó biết chính xác toàn bộ client đã deploy. Tuy vậy, có thể theo dõi các nhóm:
+A public API rarely sees every deployed client binary cleanly, yet can monitor cohorts via:
 
-| Dữ liệu | Công dụng | Giới hạn |
+| Data | Value | Limitation |
 |---|---|---|
-| Endpoint/version usage | Biết `/v1` còn được gọi | Không biết client offline chưa gọi trong kỳ |
-| SDK version header | Xác định nhóm SDK cũ | Có thể thiếu/không đáng tin |
-| App/client identity từ auth | Liên hệ owner đối tác | Phải bảo vệ dữ liệu và quyền |
-| Thống kê `400/422`/deserialize errors qua SDK telemetry | Phát hiện thay đổi phá schema | Không phải mọi app gửi telemetry |
-| Tỷ lệ lỗi theo operation/client cohort | Cảnh báo canary breaking | Cần baseline |
-| Offline device last-seen | Thấy quần thể lâu không kết nối | Chưa biết họ sẽ kết nối khi nào |
-| Contract test của đối tác | Đo kỳ vọng dữ liệu theo khách hàng | Không thay thế production observation |
-| Inventory ứng dụng tích hợp | Lập kế hoạch liên hệ/nâng cấp | Có thể stale, cần duy trì |
+| Endpoint/version usage | Confirms `/v1` still receives calls | Misses offline clients dormant in window |
+| SDK version header | Spots legacy SDK cohorts | Often absent or spoofable |
+| Authenticated app/client identity | Identifies partner owners for outreach | Requires access control and privacy safeguards |
+| `400`/`422`/deserialization stats from SDK telemetry | Detects schema-breaking changes | Not every client ships telemetry |
+| Error rates by operation/client cohort | Canary regression warning | Requires baseline |
+| Offline device `last-seen` | Reveals stale installed population | Unknown when devices next reconnect |
+| Partner contract tests | Captures explicit customer expectations | Does not substitute for production observation |
+| Integration app inventory | Guides outreach/upgrade schedules | Can grow stale without upkeep |
 
-Một client không xuất hiện trong log 30 ngày **không có nghĩa đã bị gỡ**. Thiết bị offline, jobs hàng quý hoặc môi trường dự phòng có thể chỉ gọi API sau nhiều tháng.
+Zero calls from a client over 30 days **does not prove uninstallation**. Offline terminals, quarterly jobs, or disaster-recovery standbys may call months apart.
 
-### 18.1. Cần xác định “mức độ phủ” của rollout
+### 18.1. Measure Real Rollout "Coverage"
 
-Ví dụ một dashboard báo “95% request dùng SDK mới” nhưng 5% còn lại là giao dịch tài chính quan trọng của một đối tác lớn. Dựa vào số request thuần có thể khiến nhóm vận hành ngừng API cũ quá sớm.
+A dashboard boasting "95% of requests use the new SDK" overlooks that the remaining 5% might be high-value financial settlements from a strategic partner. Relying purely on raw request percentages risks cutting legacy APIs too early.
 
-Nên phân tích theo:
+Break analysis down by:
 
-- Số client application/tenant quan trọng.
-- Loại operation và độ rủi ro nghiệp vụ.
-- Tần suất giao dịch và SLO.
-- Chu kỳ online/offline.
-- Khả năng liên hệ owner và xác nhận đã nâng.
-- Nghĩa vụ hợp đồng, an toàn và pháp lý.
+- Critical client apps and tenants.
+- Operation classes and business risk.
+- Transaction cadence and SLOs.
+- Online/offline sync intervals.
+- Owner responsiveness and upgrade confirmation.
+- Contractual, safety, and legal commitments.
 
-Không có một ngưỡng phần trăm cố định phù hợp cho mọi API.
+No fixed percentage threshold suits every API.
 
-## 19. Kiểm thử contract theo ma trận phiên bản
+## 19. Matrix Contract Testing Across Versions
 
-Một build chỉ kiểm tra **SDK mới → Server mới** chưa bảo đảm tương thích. Nên có ma trận:
+Testing only **New SDK → New server** cannot prove compatibility. Maintain a test matrix:
 
-| Client/SDK | Server cũ | Server mới | Mục tiêu |
+| Client/SDK | Old server | New server | Objective |
 |---|---|---|---|
-| Legacy mobile | Baseline | **Bắt buộc test** trong cửa sổ hỗ trợ | Có parse enum mới? |
-| SDK TypeScript cũ | Baseline | **Bắt buộc test** | Tolerant response decoder? |
-| SDK Java cũ | Baseline | **Bắt buộc test** | Unknown fields/enum? |
-| SDK mới | Test khi rollout hỗn hợp | Target | Hành vi ổn định |
-| Offline payload cũ | Gửi tới server cũ | **Replay vào server mới** | Alias/migration/idempotency |
-| Webhook consumer cũ | Event schema cũ | Event schema mới | Union, event type, ordering |
+| Legacy mobile | Baseline | **Required test** inside support window | Parses new enums safely? |
+| Old TypeScript SDK | Baseline | **Required test** | Tolerant response decoding? |
+| Old Java SDK | Baseline | **Required test** | Unknown fields/enums handled? |
+| New SDK | Test during mixed rollout | Target | Stable behavior |
+| Old offline payload | Sent to old server | **Replayed to new server** | Aliases, migration, idempotency |
+| Old webhook consumer | Old event schema | New event schema | Unions, event types, ordering |
 
-Các bài kiểm thử nên bao phủ:
+Suites should exercise:
 
-1. Serialize request từ SDK thực sự sinh ra.
-2. Deserialize response JSON thật từ server mới bằng SDK cũ.
-3. Compile ứng dụng mẫu với SDK mới để phát hiện source breaking.
-4. Nếu hệ sinh thái yêu cầu, kiểm tra binary compatibility.
-5. Thử lỗi HTTP, retry, backoff, paging, auth và cache.
-6. Test nghiệp vụ với field thiếu/null/enum unknown/number lớn.
-7. Test proxy/CDN, webhook và tương tác giữa versions.
-8. Test offline queue tạo trước khi nâng SDK rồi phát lại sau nâng.
+1. Real request serialization produced by actual SDKs.
+2. Deserializing real server JSON responses using legacy SDK builds.
+3. Compiling sample applications against the new SDK to catch source breaks.
+4. Binary compatibility checks where the ecosystem requires it.
+5. HTTP errors, retries, backoff, pagination, auth, and caching.
+6. Business cases with missing/null fields, unknown enums, and large integers.
+7. Proxies/CDNs, webhooks, and cross-version interactions.
+8. Offline queues captured before an SDK upgrade and replayed after.
 
-### 19.1. Consumer-driven contract tests
+### 19.1. Consumer-Driven Contract Tests
 
-Consumer-driven contract testing cho phép client/đối tác thể hiện kỳ vọng vào endpoint: họ dùng trường nào, status nào, loại dữ liệu nào và tương tác ra sao. Provider chạy lại các hợp đồng đó khi thay đổi.
+Consumer-driven contract testing lets clients/partners specify exact endpoint expectations: fields read, statuses handled, types expected, and interactions required. Providers re-verify those contracts on every change.
 
-Ưu điểm:
+Benefits:
 
-- Phát hiện một số breaking changes gần với nhu cầu consumer thật.
-- Tránh việc chỉ dựa vào một OpenAPI schema “lý tưởng”.
-- Bổ sung dấu vết client owner và tương tác quan trọng.
+- Catches breaking changes close to real consumer assumptions.
+- Avoids relying solely on an idealized OpenAPI document.
+- Documents client owners and critical interactions.
 
-Giới hạn:
+Limitations:
 
-- Không consumer nào cam kết đã mô tả đủ mọi trạng thái runtime.
-- Không tự bắt lỗi enum nếu fixture không có giá trị mới.
-- Không chứng minh performance, concurrency và bảo mật.
-- Cần phân biệt provider acceptance tests với test logic client.
+- No consumer contract captures every runtime edge state.
+- Fixtures lacking new enum values won't catch enum crashes automatically.
+- Cannot verify performance, concurrency, or security alone.
+- Must separate provider contract acceptance from client-side unit logic.
 
-**Consumer contract test là bằng chứng bổ trợ, không thay thế kiểm thử client thực tế trên nhiều runtime.**
+**Consumer contract tests complement rather than replace testing actual client runtimes.**
 
-## 20. Schema diff và SDK diff cần chạy cả hai
+## 20. Run Both Schema Diffs and SDK Diffs
 
-Một pipeline thay đổi API có thể có:
+An API change pipeline might look like:
 
 ```mermaid
 flowchart TD
-  A["Thay OpenAPI / server behavior"] --> B["OpenAPI/schema diff"]
-  A --> C["Generate SDK theo toolchain pin"]
-  C --> D["Source/binary API diff của SDK"]
+  A["OpenAPI / server behavior change"] --> B["OpenAPI/schema diff"]
+  A --> C["Generate SDK via pinned toolchain"]
+  C --> D["SDK source/binary public API diff"]
   C --> E["Compile client fixtures"]
   A --> F["Provider/consumer contract tests"]
   A --> G["Semantic/regression tests"]
-  B --> H["Review tương thích"]
+  B --> H["Compatibility review"]
   D --> H
   E --> H
   F --> H
   G --> H
-  H --> I{"Đạt policy?"}
-  I -->|Có| J["Canary / rollout + monitor"]
-  I -->|Không| K["Thiết kế adapter/version mới/migration"]
+  H --> I{"Passes policy?"}
+  I -->|Yes| J["Canary / rollout + monitor"]
+  I -->|No| K["Design adapter / new version / migration"]
 ```
 
-### 20.1. Một diff tool không hiểu hết ngữ nghĩa
+### 20.1. Automated Diff Tools Miss Semantics
 
-Một tool có thể kết luận “thêm field optional” là non-breaking theo quy tắc cấu trúc. Nhưng nó không biết:
+A diff tool may report "optional field added" as non-breaking structurally, while failing to see that:
 
-- Parser cũ có `failOnUnknownProperties`.
-- Client nào switch exhaustive enum.
-- Server đổi ý nghĩa của `totalMinor`.
-- SDK model rename do đổi generator template.
-- Client offline queue còn payload cũ.
-- Một idempotency key sẽ bị sinh mới do thay SDK behavior.
+- Old parsers enable `failOnUnknownProperties`.
+- Clients execute exhaustive enum switches.
+- The server altered `totalMinor`'s meaning.
+- Generator template changes renamed an SDK model.
+- Offline client queues still retain old payloads.
+- SDK changes alter how idempotency keys are generated.
 
-Do đó cần manual review những thay đổi nhạy cảm, có **risk register** hoặc mô tả tác động, không chỉ một nhãn xanh/đỏ của linter.
+Manual review with a **risk register** or impact summary remains essential for sensitive changes rather than blindly trusting a green linter check.
 
-### 20.2. Reproducible SDK builds
+### 20.2. Reproducible SDK Builds
 
-Khi codegen output khác giữa hai máy, rất khó phân biệt thay đổi contract với thay đổi toolchain. Nên lưu:
+When codegen outputs diverge across machines, distinguishing contract edits from toolchain shifts becomes painful. Record:
 
-- OpenAPI commit/hash hoặc artifact version.
+- OpenAPI commit/hash or artifact version.
 - Generator version.
-- Config/template của generator.
-- Runtime/dependency constraints.
-- Source diff và public API diff của SDK.
-- Test results và artifact checksum.
-- Ghi chú phát hành và phiên bản SDK tương ứng.
+- Generator config and custom templates.
+- Runtime and dependency constraints.
+- Generated SDK source diff and public API diff.
+- Test outputs and artifact checksums.
+- Matching release notes and SDK versions.
 
-Những giá trị này giúp rollback, đối soát lỗi và giải thích vì sao một SDK sinh ra kiểu khác dù HTTP contract không đổi.
+These artifacts speed rollbacks, debugging, and explaining why an SDK generated different types even when the HTTP contract stood still.
 
-## 21. Thiết kế client chống chịu nhưng không bỏ qua lỗi quan trọng
+## 21. Design Resilient Clients That Still Catch Critical Failures
 
-Một client tốt có thể **tolerant khi đọc field lạ**, nhưng **strict khi ra quyết định nguy hiểm**.
+Well-designed clients stay **tolerant when reading extra fields**, yet **strict when making risky decisions**.
 
-Ví dụ payment status mới:
+Illustrative new payment status handling:
 
 ```typescript
 type PaymentUiState =
@@ -907,117 +907,117 @@ function mapPayment(data: {
 }
 ```
 
-Đoạn mã không “tự đoán” rằng unknown nghĩa là thất bại hoặc thành công. Với thanh toán, điều đó tránh hiển thị kết quả tài chính sai. Nếu cần cập nhật logic sau khi nhận unknown, client có thể hiển thị trạng thái trung tính, gọi endpoint trạng thái hiện tại hoặc yêu cầu nâng phiên bản.
+This code never guesses whether an unknown status means success or failure—preventing false financial displays. Upon seeing an unknown state, the client can show a neutral status, query a status capability endpoint, or prompt an app upgrade.
 
-### 21.1. Không che một breaking change bằng fallback nguy hiểm
+### 21.1. Never Mask a Breaking Change With Hazardous Fallbacks
 
-Các fallback nên tránh:
+Avoid fallbacks like:
 
-- Trạng thái `unknown` → coi là `paid`.
-- Scope/permission lạ → cho phép hành động.
-- Field amount thiếu → mặc định 0 và thực hiện chuyển tiền.
-- HTTP status không hiểu → retry POST bằng key mới.
-- Ngày giờ sai format → lấy thời gian local hiện tại cho deadline giao dịch.
-- Unknown subtype → ép thành loại đầu tiên trong union.
+- Mapping `unknown` status → `paid`.
+- Treating unrecognized scopes/permissions as authorized.
+- Defaulting missing amounts to `0` and executing transfers.
+- Retrying POST with a brand-new idempotency key on an unrecognized HTTP status.
+- Falling back malformed deadlines to local current time.
+- Coercing an unknown union subtype to the first union variant.
 
-**Tolerant parsing không đồng nghĩa bỏ qua business invariants và bảo mật.**
+**Tolerant parsing never justifies relaxing business invariants or security.**
 
-## 22. Rollout an toàn: canary, feature gate và khả năng đảo ngược
+## 22. Safe Rollouts: Canaries, Feature Gates, and Reversibility
 
-Một thay đổi schema hoặc behavior nên có chiến lược phát hành:
+Schema or behavioral releases benefit from staged progression:
 
-1. **Prepare:** đánh giá thay đổi, đối tượng ảnh hưởng và bản SDK cũ.
-2. **Expand:** server chấp nhận dữ liệu/hành vi cũ và mới nếu có thể.
-3. **Generate:** phát SDK mới có alias/deprecation phù hợp.
-4. **Test:** chạy ma trận SDK, consumer contracts và offline queue.
-5. **Canary:** rollout với nhóm được kiểm soát, theo dõi lỗi theo cohort.
-6. **Gradual rollout:** tăng dần khi số liệu ổn định.
-7. **Deprecate:** công bố lộ trình bỏ hỗ trợ cũ.
-8. **Contract:** gỡ behavior cũ chỉ khi điều kiện phù hợp.
-9. **Monitor and respond:** theo dõi sau gỡ, có kế hoạch phục hồi.
+1. **Prepare:** evaluate the change, impacted cohorts, and active legacy SDKs.
+2. **Expand:** server accepts old and new inputs/behaviors when viable.
+3. **Generate:** release new SDKs with aliases and deprecation warnings as needed.
+4. **Test:** run the SDK matrix, consumer contracts, and offline queue replays.
+5. **Canary:** roll out to controlled cohorts and track cohort-specific errors.
+6. **Gradual rollout:** widen traffic as metrics hold steady.
+7. **Deprecate:** announce legacy retirement schedules.
+8. **Contract:** drop old behavior only once exit gates pass.
+9. **Monitor and respond:** watch post-removal signals with recovery plans ready.
 
-### 22.1. Feature flag không thay thế contract
+### 22.1. Feature Flags Do Not Replace Contracts
 
-Một feature flag có thể ngăn server trả enum mới cho các client chưa sẵn sàng, hoặc chỉ bật response field mới theo API version. Nhưng phải bảo đảm **server biết client nào được hỗ trợ** bằng cơ chế đáng tin, không chỉ nhận một header version do caller tự khai để truy cập quyền cao hơn.
+Feature flags can withhold new enums or response fields from older clients per API version. Yet the server must identify **which clients support what** via reliable mechanisms—never trusting a caller-supplied version header to elevate authorization.
 
-Ngoài ra, tắt flag sau khi **đã phát sinh dữ liệu kiểu mới** có thể không khôi phục trạng thái cũ. Cần nghĩ tới **data rollback**, không chỉ code rollback.
+Furthermore, turning off a flag after **new-format records were already persisted** may fail to restore prior state. Plan **data rollback**, not just code rollback.
 
-### 22.2. Rollback không thể đảo mọi thứ
+### 22.2. Not Everything Can Roll Back
 
-Nếu server mới tạo resource type mà SDK cũ không hiểu, rollback code có thể không làm dữ liệu mới biến mất. Nếu đã đổi đồng nhất amount units, việc rollback schema có thể gây nhầm tiền.
+If the new server wrote resource types older SDKs do not understand, rolling back server binaries does not erase committed records. Changing monetary units mid-stream can corrupt balances if schema changes reverse.
 
-Do đó, nên tránh triển khai **breaking data write** trước khi mọi reader quan trọng đã sẵn sàng, hoặc cung cấp schema/adapter tương thích qua giai đoạn chuyển tiếp.
+Avoid deploying **breaking data writes** before critical readers are ready, or supply compatibility adapters across the transition window.
 
-## 23. Bộ test tình huống thực tế
+## 23. Practical Test Suite
 
-| Ca kiểm thử | Thiết lập | Kỳ vọng |
+| Test Case | Setup | Expected Outcome |
 |---|---|---|
-| Thêm response field | SDK cũ strict/tolerant | Biết rõ client nào từ chối field lạ |
-| Thêm enum response value | SDK cũ nhận `chargeback_pending` | Không crash; fallback an toàn hoặc policy blocking rõ |
-| Optional → required request | Client cũ không gửi field | Không rollout phá hợp đồng trong cửa sổ hỗ trợ |
-| Non-null → nullable response | Client cũ truy cập property | Phát hiện null dereference |
-| Missing vs null | Merge PATCH từ SDK | Không vô tình xóa field |
-| Đổi integer → string | Old decoder | Bắt breaking wire type |
-| int64 vượt safe integer JS | TypeScript SDK | Không làm tròn ID/tiền ngoài ý muốn |
-| Đổi date-time precision/zone | Java/Swift/JS parsers | Giá trị đúng khi parse và serialize |
-| Thêm oneOf subtype | Old sealed union | Có xử lý unknown variant |
-| Đổi operationId | Regenerate SDK | Source diff/compile fixture phát hiện rename |
-| Đổi schema name | Regenerate Java/TS | Imports/models cũ không biến mất vô chủ đích |
-| Upgrade generator version | Giữ nguyên OpenAPI | Phát hiện generated output breaking |
-| Đổi default sort | Client offset pagination | Không bỏ/trùng do ngữ nghĩa mới bị bất ngờ |
-| Đổi 201 → 202 | Old client | Không coi accepted là completed |
-| Thay 409 error code | Old retry policy | Không retry nhầm nghiệp vụ |
-| Thay auth scope | Old token | Có lộ trình migration, không bypass security |
-| Hai server versions cùng chạy | New SDK gọi old server | Nhận lỗi có kiểm soát/feature gate |
-| Legacy client gọi new server | Nhiều SDK generations | Contract cũ còn hoạt động |
-| Offline request cũ | Queue từ bản trước phát lại | Có alias/migration và idempotency |
-| SDK mới + body cũ | Deserialize data lịch sử | Field default/null handling đúng |
-| Webhook event type mới | Legacy consumer | Quarantine/unknown policy, không side effect sai |
-| CDN cache response theo version | Nhiều phiên bản client | Không phục vụ sai schema/tenant |
-| Deprecation header | Legacy client | Không giả định client tự nâng cấp |
-| Rollback server | Dữ liệu mới đã ghi | Old server đọc được hoặc rollback policy chặn |
-| Canary cohort | Chỉ một nhóm dùng schema mới | Theo dõi lỗi chính xác theo nhóm |
-| Thiết bị lâu không online | Kết nối sau nhiều tháng | Chính sách support/migration như cam kết |
-| Permission thay đổi | SDK cũ tiếp tục gọi | Không giảm mức bảo mật để giữ tương thích |
-| Traffic spike do retry | SDK mới đổi retry default | Không gây nhân lưu lượng hoặc double side effect |
+| Add response field | Strict and tolerant old SDKs | Clear identification of any client rejecting extra fields |
+| Add response enum value | Old SDK receives `chargeback_pending` | No crash; safe fallback or explicit blocking policy |
+| Optional → required request | Old client omits field | Breaking change blocked inside active support window |
+| Non-null → nullable response | Old client accesses property | Null dereference caught |
+| Missing vs. `null` | Generated SDK Merge PATCH | Unset fields not accidentally deleted |
+| Integer → string type shift | Legacy decoder | Wire-breaking change flagged |
+| `int64` exceeding JS safe integer | TypeScript SDK | Monetary values/IDs not silently rounded |
+| Date-time precision/zone shift | Java/Swift/JS parsers | Accurate parse and serialization |
+| New `oneOf` subtype | Old sealed union | Handled cleanly as unknown variant |
+| Rename `operationId` | Regenerate SDK | Source diff / sample compile detects method rename |
+| Rename schema | Regenerate Java/TS | Legacy imports/models preserved or flagged |
+| Upgrade generator version | Keep OpenAPI unchanged | Generated breaking changes caught |
+| Change default sort | Offset-paginated client | No missed or duplicated items from unexpected order |
+| Switch `201` → `202` | Legacy client | Accepted not misinterpreted as completed |
+| Change `409` error code | Old retry logic | Avoids misdirected business retries |
+| Change auth scope | Legacy token | Migration path verified; zero auth bypass |
+| Two server versions live | New SDK hits old server | Controlled error or feature gate triggers |
+| Legacy client hits new server | Multiple SDK generations | Supported old contracts continue working |
+| Legacy offline requests | Queued pre-upgrade payloads replayed | Aliases, migration, and idempotency work |
+| New SDK + legacy body | Deserialize historical records | Defaults/null handling succeed |
+| New webhook event type | Legacy consumer | Quarantined/unknown policy prevents wrong side effects |
+| Versioned CDN cache | Multi-version clients | No cross-version or cross-tenant body leaks |
+| `Deprecation` header | Legacy client | Never assumes clients upgrade automatically |
+| Server rollback | Newly written records exist | Old server reads safely or rollback policy halts |
+| Canary cohort | Subset using new schema | Cohort-isolated error tracking |
+| Long-offline device | Reconnects after months | Honors documented support/migration policy |
+| Permission change | Old SDK still calling | Security never weakened for compatibility |
+| Retry traffic spike | New SDK changes retry defaults | No traffic amplification or duplicate side effects |
 
-### 23.1. Test bằng payload và binary thật
+### 23.1. Test With Real Payloads and Binaries
 
-Một bài test có giá trị cao nên lấy:
+High-value tests run against:
 
-- Payload do **SDK version cũ thực tế sinh ra**.
-- Binary/mobile build thực đã được phát hành khi có thể kiểm thử.
-- Contract/fixture từ đối tác đang dùng.
-- Model và parser runtime tương ứng (không chỉ kiểu TypeScript).
-- Dữ liệu lịch sử/offline queue và trạng thái phiên.
-- Response lỗi, 429/503, request timeout và idempotency edge cases.
+- Real request payloads generated by **actual legacy SDK builds**.
+- Shipped mobile binaries/builds where runnable.
+- Partner-supplied contracts and fixtures.
+- Actual runtime models and parsers (beyond TypeScript type annotations).
+- Historical records, offline queues, and active session states.
+- Error responses, `429`/`503`, timeouts, and idempotency edge cases.
 
-Mock dựng thủ công có thể bỏ qua serializer behavior của SDK sinh mã. Ví dụ người viết test nghĩ optional field bị bỏ qua nhưng SDK cũ thực tế serialize thành `null`; kết quả server xử lý khác.
+Hand-crafted JSON mocks routinely miss generated-SDK quirks—such as thinking an optional field is omitted when an older SDK serializes it as `null`.
 
-## 24. Mẫu phiếu đánh giá tác động trước thay đổi API
+## 24. Reusable API Change Impact Assessment Form
 
-Có thể dùng mẫu sau cho một thay đổi được đề xuất:
+Use a template like this when proposing changes:
 
-| Trường đánh giá | Câu hỏi cần trả lời |
+| Assessment Field | Questions to Answer |
 |---|---|
-| Operation và contract | Endpoint, method, schema, status, headers thay đổi gì? |
-| Loại thay đổi | Additive, removal, type, semantic, auth, performance? |
-| Hướng tương thích | Old→new và new→old server có còn chạy? |
-| SDK surface | Methods, models, enum, nullable, constructor, imports thay đổi gì? |
-| Ngôn ngữ/runtime | TS/Java/Swift/Kotlin/C#... có hành vi parser khác? |
-| Client triển khai | Mobile, B2B, offline, IoT, batch, owner nào chịu tác động? |
-| Business risk | Có gây nhân giao dịch, sai tiền, sai quyền hoặc mất dữ liệu không? |
-| Rollout | Expand/migrate/contract hay API v2? |
-| Observability | Theo dõi version cohort, lỗi parse, 4xx, retry, side effect ra sao? |
-| Test evidence | Diff, generated SDK compile, consumer contracts, canary results? |
-| Deprecation | Khi nào thông báo, còn support ai, điều kiện gỡ? |
-| Rollback | Code rollback và data rollback có khả thi không? |
+| Operation & contract | Which endpoints, methods, schemas, statuses, and headers change? |
+| Change class | Additive, removal, type, semantic, auth, or performance? |
+| Compatibility directions | Do both old→new and new→old server paths work? |
+| SDK surface | Which methods, models, enums, nullables, constructors, or imports shift? |
+| Languages/runtimes | How do TS/Java/Swift/Kotlin/C# parsers react differently? |
+| Deployed clients | Which mobile, B2B, offline, IoT, or batch owners are affected? |
+| Business risk | Could this duplicate transactions, miscalculate money, expose permissions, or lose data? |
+| Rollout strategy | Expand/migrate/contract or API v2? |
+| Observability | How are version cohorts, parse errors, 4xx, retries, and side effects tracked? |
+| Test evidence | Diffs, SDK compile checks, consumer contracts, canary metrics? |
+| Deprecation | When announced, who stays supported, and removal conditions? |
+| Rollback | Are both code rollback and data rollback feasible? |
 
-Mỗi kết luận “không breaking” nên kèm **bằng chứng test** và danh sách nhóm client được bao phủ, không chỉ nhận định một dòng.
+Every "non-breaking" conclusion needs **test evidence and explicit client coverage**, not a one-line assertion.
 
-## 25. Bài tập: mở rộng trạng thái đơn hàng trên API hiện có
+## 25. Exercise: Extending Order Statuses on an Existing API
 
-API hiện tại:
+Current API:
 
 ```json
 {
@@ -1027,69 +1027,69 @@ API hiện tại:
 }
 ```
 
-OpenAPI cũ mô tả `status` là enum `pending | paid | cancelled`. Nhóm backend muốn thêm `chargeback_pending` và chuyển field `totalMinor` từ number sang string để tránh sai số JavaScript. Đồng thời, nhóm SDK muốn đổi `getOrder` thành `retrieveOrder` cho dễ hiểu.
+The legacy OpenAPI spec defines `status` as enum `pending | paid | cancelled`. The backend team wants to add `chargeback_pending` and change `totalMinor` from number to string to prevent JavaScript rounding. Meanwhile, the SDK team wants to rename `getOrder` to `retrieveOrder` for clarity.
 
-Hệ thống có:
+System environment:
 
-- Web app deploy hằng ngày, dùng TS SDK mới nhất.
-- Mobile app cũ còn dùng SDK Kotlin với enum parser strict.
-- Một đối tác dùng Java SDK đã pin phiên bản, chỉ nâng theo quý.
-- Một batch xử lý đơn hàng chạy hằng tháng và có offline queue.
+- Web app deploys daily using the latest TS SDK.
+- Older mobile apps run a Kotlin SDK with strict enum parsing.
+- One partner pins a Java SDK version and upgrades quarterly only.
+- A monthly batch pipeline maintains an offline queue.
 
-**Câu hỏi:**
+**Questions:**
 
-1. Thay đổi nào phá wire/schema, thay đổi nào phá SDK source?
-2. Có thể phát `chargeback_pending` ngay cho mọi client không?
-3. Có nên đổi `totalMinor` trực tiếp thành string trên cùng field không?
-4. Nếu đổi `operationId` mà không đổi HTTP endpoint, vì sao vẫn cần release note?
-5. Có cách nào phát hành từng bước mà không đòi mobile và đối tác nâng cùng ngày?
-6. Cần test thêm những trường hợp nào với offline queue?
+1. Which changes break wire/schema compatibility, and which break SDK source compatibility?
+2. Can `chargeback_pending` roll out to all clients immediately?
+3. Should `totalMinor` change directly to a string in-place?
+4. Why is a release note needed if changing `operationId` leaves the HTTP endpoint intact?
+5. How can changes roll out incrementally without forcing mobile and partners to upgrade on the same day?
+6. Which offline queue cases require testing?
 
-**Hướng giải:**
+**Solution Guide:**
 
-1. Enum mở rộng và number→string có thể phá runtime/schema; đổi operationId có thể phá SDK source dù HTTP không đổi.
-2. Không nên phát tràn lan trước khi xác định decoder cũ chịu được. Có thể gating theo contract version hoặc giữ representation cũ trong giai đoạn chuyển tiếp.
-3. Không nên đổi wire type trực tiếp nếu phải hỗ trợ client cũ. Cân nhắc field mới như `totalMinorText`, version mới hoặc compatibility adapter, có tài liệu rõ ngữ nghĩa.
-4. Generator có thể đổi method `getOrder` thành `retrieveOrder`, khiến mã người dùng SDK không compile; cần alias/deprecation hoặc major SDK release phù hợp.
-5. Expand API, phát SDK mới, test ma trận, canary, đo client usage, có lộ trình deprecation rồi mới gỡ.
-6. Phát lại request được lưu từ trước, kiểm tra field cũ, kiểu số, semantics của idempotency key, trùng giao dịch và migration nếu request queue nằm trên thiết bị offline nhiều tháng.
+1. Expanding enums and changing number→string can break runtime/schema decoding; changing `operationId` breaks SDK source code even when HTTP stays identical.
+2. Do not broadcast widely before confirming old decoders tolerate it. Gate by contract version or preserve legacy representations during transition.
+3. Do not mutate the wire type in-place while legacy clients remain supported. Consider a new field such as `totalMinorText`, a new version, or a compatibility adapter with explicit semantics.
+4. Generators may rename `getOrder` to `retrieveOrder`, breaking callers at compile time; provide aliases/deprecation or schedule an appropriate major SDK release.
+5. Expand the API, release updated SDKs, run matrix tests, canary, measure cohort usage, execute deprecation, then contract.
+6. Replay persisted pre-upgrade requests, verifying legacy field names, numeric parsing, idempotency-key semantics, deduplication, and migrations for queues delayed months offline.
 
-Điểm mấu chốt: **một thay đổi có thể vừa là breaking ở mức wire, vừa là breaking của SDK, hoặc chỉ breaking về ngữ nghĩa**. Cách xử lý phải dựa trên lớp tương thích thật.
+Key takeaway: **a single release may combine wire breaks, SDK breaks, and semantic breaks.** Remediation must match the exact broken layers.
 
-## 26. Checklist khi đánh giá tác động lên SDK và client lâu ngày
+## 26. Checklist for Assessing Impact on SDKs and Long-Lived Clients
 
-- [ ] Đã phân biệt wire, schema, source, binary và semantic compatibility.
-- [ ] Đã xét old client → new server và new client → old server trong rollout hỗn hợp.
-- [ ] Không suy “additive chắc chắn an toàn” nếu client strict decoder hoặc union đóng.
-- [ ] Có kiểm thử unknown enum values và unknown discriminator variants.
-- [ ] Đã xem xét required/optional/missing/null theo cả request và response.
-- [ ] Có test int64/decimal/precision/date-time theo runtime thực tế.
-- [ ] Đã kiểm tra `operationId`, tên schema, tags, parameter names và generated public API.
-- [ ] Pin spec artifact, generator, template, config và dependencies của SDK.
-- [ ] Đã review generated SDK diff, compile fixture và binary compatibility khi cần.
-- [ ] Đã kiểm tra hành vi HTTP status, error code, auth, retry, caching, pagination và idempotency.
-- [ ] Không thay đổi đơn vị hoặc ý nghĩa field cũ mà thiếu kế hoạch version/migration.
-- [ ] Đã lập danh sách mobile, partner, IoT, batch, offline và client có chu kỳ nâng dài.
-- [ ] Có test replay payload cũ/offline queue với server mới.
-- [ ] Có consumer-driven contract tests kết hợp runtime tests.
-- [ ] Có chiến lược expand → migrate → contract hoặc version mới khi cần.
-- [ ] Có deprecation notice, migration guide, lịch phù hợp và owner liên hệ.
-- [ ] Có số liệu client cohort, không dựa duy nhất vào User-Agent hoặc tổng request.
-- [ ] Canary rollout có metric parse failure, 4xx, retry, side effects và latency.
-- [ ] Có rollback plan bao gồm dữ liệu mới đã được tạo, không chỉ binary server.
-- [ ] Bảo mật không bị giảm để giữ tương thích với client lỗi thời.
-- [ ] Mọi kết luận backward compatible đi kèm test evidence và phạm vi hỗ trợ rõ.
-- [ ] API/SDK release notes mô tả thay đổi hành vi có thể ảnh hưởng tích hợp.
+- [ ] Distinguished wire, schema, source, binary, and semantic compatibility.
+- [ ] Checked both old client → new server and new client → old server during mixed rollouts.
+- [ ] Never assumed "additive is always safe" under strict decoders or closed unions.
+- [ ] Tested unknown enum values and unknown discriminator variants.
+- [ ] Reviewed required/optional/missing/null across both requests and responses.
+- [ ] Verified `int64`/decimal/precision/date-time handling across actual runtimes.
+- [ ] Audited `operationId`, schema names, tags, parameter names, and generated public APIs.
+- [ ] Pinned spec artifacts, generators, templates, configs, and SDK dependencies.
+- [ ] Reviewed generated SDK diffs, compiled sample fixtures, and checked binary compatibility where needed.
+- [ ] Tested HTTP statuses, error codes, auth, retries, caching, pagination, and idempotency.
+- [ ] Avoided shifting units or field meanings without a version/migration plan.
+- [ ] Inventoried mobile, partner, IoT, batch, offline, and long-cycle clients.
+- [ ] Replayed old payloads / offline queues against the new server.
+- [ ] Combined consumer-driven contract tests with runtime client tests.
+- [ ] Planned expand → migrate → contract or a new version when required.
+- [ ] Prepared deprecation notices, migration guides, realistic timelines, and contact owners.
+- [ ] Measured client cohorts without relying solely on `User-Agent` or total request counts.
+- [ ] Configured canary telemetry for parse failures, 4xx, retries, side effects, and latency.
+- [ ] Verified rollback plans cover newly written data, not just server binaries.
+- [ ] Ensured security is never weakened to stay compatible with outdated clients.
+- [ ] Backed every backward-compatibility claim with test evidence and explicit scope.
+- [ ] Documented behavioral changes affecting integrations in API/SDK release notes.
 
-**Kết luận:** Tiến hóa API không kết thúc khi JSON hoặc OpenAPI mới hợp lệ. Hợp đồng thực tế còn nằm trong **SDK đã sinh, ứng dụng đã biên dịch, dữ liệu offline đang chờ gửi và các giả định nghiệp vụ của client được triển khai lâu ngày**. Đánh giá tác động phải xem từng lớp tương thích, thử những phiên bản client thật, giữ lộ trình chuyển đổi có quan sát và chỉ gỡ hỗ trợ cũ khi có bằng chứng rõ. Một API có thể phát triển liên tục mà vẫn đáng tin nếu thay đổi được quản lý như thay đổi **hợp đồng giữa nhiều thế hệ hệ thống**, không phải chỉ đổi mã phía server.
+**Conclusion:** API evolution does not finish when new JSON or OpenAPI specs validate cleanly. The real contract lives inside **generated SDKs, compiled apps, queued offline payloads, and business assumptions baked into long-lived clients**. Impact assessment must inspect every compatibility layer, exercise actual client builds, observe staged migrations, and retire legacy support only upon solid evidence. An API evolves reliably only when changes are managed as **multi-generation system contracts**, not mere server edits.
 
-### Tài liệu tham khảo
+### References
 
-- **OpenAPI Specification 3.1** — operationId, schema, discriminator, deprecated, request/response contracts: https://spec.openapis.org/oas/v3.1.1.html
-- **JSON Schema Draft 2020-12** — required, type, enum, additionalProperties, schema compatibility: https://json-schema.org/draft/2020-12
-- **RFC 9110 — HTTP Semantics** — request/response, status, content negotiation, methods và conditional requests: https://www.rfc-editor.org/rfc/rfc9110
-- **RFC 9457 — Problem Details for HTTP APIs** — cấu trúc lỗi và extension fields: https://www.rfc-editor.org/rfc/rfc9457
-- **RFC 8594 — Sunset HTTP Header Field** — thông báo thời điểm ngừng cung cấp tài nguyên: https://www.rfc-editor.org/rfc/rfc8594
-- **Semantic Versioning** — quy tắc version cho public API của software package: https://semver.org/
-- **Microsoft REST API Guidelines** — lưu ý thiết kế API, tương thích và mở rộng lâu dài: https://github.com/microsoft/api-guidelines
-- **Pact documentation** — consumer-driven contract testing và provider verification: https://docs.pact.io/
+- **OpenAPI Specification 3.1** — `operationId`, schemas, discriminators, `deprecated`, request/response contracts: https://spec.openapis.org/oas/v3.1.1.html
+- **JSON Schema Draft 2020-12** — `required`, `type`, `enum`, `additionalProperties`, schema compatibility: https://json-schema.org/draft/2020-12
+- **RFC 9110 — HTTP Semantics** — request/response semantics, status codes, content negotiation, methods, conditional requests: https://www.rfc-editor.org/rfc/rfc9110
+- **RFC 9457 — Problem Details for HTTP APIs** — error structure and extension fields: https://www.rfc-editor.org/rfc/rfc9457
+- **RFC 8594 — Sunset HTTP Header Field** — signaling resource unavailability timing: https://www.rfc-editor.org/rfc/rfc8594
+- **Semantic Versioning** — versioning conventions for software package public APIs: https://semver.org/
+- **Microsoft REST API Guidelines** — guidance on API design, compatibility, and long-term evolution: https://github.com/microsoft/api-guidelines
+- **Pact documentation** — consumer-driven contract testing and provider verification: https://docs.pact.io/

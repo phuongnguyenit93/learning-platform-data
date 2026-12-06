@@ -1,39 +1,39 @@
-# Thiết kế tài nguyên cho nghiệp vụ vượt CRUD
+# Designing Resources for Beyond-CRUD Business Logic
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**, bạn đã cần nhìn tài nguyên như một khái niệm nghiệp vụ có danh tính và hợp đồng. Bài này đi tiếp đến những yêu cầu khó biểu đạt bằng bốn thao tác tạo, đọc, sửa và xóa: giữ chỗ, xác nhận, phê duyệt, tính toán, xử lý hàng loạt và phối hợp nhiều hệ thống.
+In the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module, you have seen that resources must be viewed as business concepts with identity and contracts. This lesson moves forward to requirements hard to express with create, read, update, and delete alone: holds, confirmations, approvals, calculations, batch processing, and multi-system coordination.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận ra khi nào một yêu cầu vượt quá việc sửa dữ liệu đơn thuần.
-- Chọn giữa cập nhật tài nguyên hiện có, tạo tài nguyên nghiệp vụ mới và cung cấp một thao tác rõ nghĩa.
-- Thiết kế request/response cho nghiệp vụ có điều kiện, tác động phụ hoặc xử lý dài.
-- Xác định ranh giới giao dịch, bảo đảm chống lặp, xử lý cạnh tranh và thất bại một phần.
-- Viết hợp đồng đủ rõ để triển khai và kiểm thử bằng Java/Spring hoặc công nghệ tương đương.
+- Recognize when a requirement goes beyond simple data editing.
+- Choose among updating an existing resource, creating a new business resource, and exposing an explicit operation.
+- Design requests/responses for business flows with preconditions, side effects, or long-running execution.
+- Identify transaction boundaries, deduplication guarantees, concurrency handling, and partial failures.
+- Write contracts clear enough to implement and test in Java/Spring or equivalent technologies.
 
-Ví dụ chính là API đăng ký chỗ tham dự một hội thảo. Các điều kiện, thời hạn và mã lỗi trong bài là quy ước của hệ thống minh họa.
+The primary example is an event-seat registration API for a conference. Preconditions, expiration times, and error codes in this lesson are conventions of the illustrative system.
 
-## 1. Vì sao ánh xạ mọi nghiệp vụ thành CRUD là chưa đủ?
+## 1. Why Mapping Everything to CRUD Is Not Enough
 
-CRUD mô tả các thao tác phổ biến trên dữ liệu:
+CRUD describes common data operations:
 
-| Thao tác | Ví dụ đơn giản |
+| Operation | Simple example |
 | --- | --- |
-| Create | Tạo hồ sơ người tham dự |
-| Read | Đọc thông tin hội thảo |
-| Update | Sửa tên hiển thị |
-| Delete | Xóa một bản nháp không còn dùng |
+| Create | Create an attendee profile |
+| Read | Read conference details |
+| Update | Edit display name |
+| Delete | Delete an unused draft |
 
-Nhưng người dùng thường diễn đạt nhu cầu bằng ý định:
+Yet users typically express needs through intent:
 
-- “Giữ cho tôi hai chỗ trong vài phút.”
-- “Xác nhận đăng ký từ số chỗ đang giữ.”
-- “Hủy đăng ký và trả chỗ về quỹ chung.”
-- “Cho biết tổng phí dự kiến trước khi tôi đăng ký.”
-- “Nhập danh sách 5.000 người và cho biết từng dòng thất bại vì sao.”
+- "Hold two seats for me for a few minutes."
+- "Confirm registration from the seats I'm holding."
+- "Cancel registration and return seats to the pool."
+- "Show me the estimated total fee before I register."
+- "Import a list of 5,000 attendees and tell me why each failing row failed."
 
-Nếu chỉ thiết kế endpoint sửa cột, client sẽ phải tự điều phối quy tắc:
+If you only design column-editing endpoints, clients end up orchestrating business rules themselves:
 
 ```http
 PATCH /events/evt-2026
@@ -44,51 +44,51 @@ Content-Type: application/json
 }
 ```
 
-Request này không cho server biết người gọi muốn giữ chỗ, xác nhận đăng ký hay sửa cấu hình. Nó còn cho phép client đưa vào một số dư đã lỗi thời, dẫn đến mất cập nhật hoặc vượt sức chứa.
+This request gives the server no clue whether the caller wants to hold seats, confirm a booking, or edit configuration. It also lets clients submit stale seat balances, leading to lost updates or overselling capacity.
 
-Tương tự, việc cho client gửi `bookingStatus = CONFIRMED` chưa tự bảo đảm đã có chỗ hợp lệ, đúng người đăng ký và chưa xác nhận một lần trước đó.
+Similarly, letting clients submit `bookingStatus = CONFIRMED` does not automatically prove valid seats were held, the registrant is authorized, or confirmation did not already happen once before.
 
-Thiết kế vượt CRUD bắt đầu bằng **ý định, điều kiện và kết quả nghiệp vụ**. Sau đó mới chọn tài nguyên, URI và phương thức HTTP phù hợp.
+Beyond-CRUD design starts from **business intent, preconditions, and outcomes**. Only then do you pick matching resources, URIs, and HTTP methods.
 
-## 2. Khám phá nghiệp vụ bằng một bảng ngắn
+## 2. Exploring the Domain with a Short Table
 
-Trước khi đặt tên endpoint, mô tả mỗi khả năng theo các câu hỏi:
+Before naming endpoints, describe each capability with these questions:
 
-1. Ai muốn làm gì và với đối tượng nào?
-2. Điều kiện nào phải đúng trước khi thực hiện?
-3. Dữ liệu nào do client cung cấp, dữ liệu nào do server quyết định?
-4. Kết quả có danh tính, cần đọc lại hoặc theo dõi không?
-5. Những dữ liệu nào phải thay đổi cùng nhau?
-6. Điều gì xảy ra khi gửi lại, cạnh tranh hoặc mất kết nối?
+1. Who wants to do what, and to which object?
+2. Which conditions must hold true beforehand?
+3. Which data comes from the client, and which is decided by the server?
+4. Does the result have identity, and does it need to be re-read or tracked?
+5. Which data must change together?
+6. What happens on retry, contention, or connection loss?
 
-Áp dụng vào hệ thống hội thảo:
+Applied to the conference system:
 
-| Ý định | Điều kiện chính | Kết quả cần quan sát |
+| Intent | Key conditions | Observable outcome |
 | --- | --- | --- |
-| Giữ chỗ | Hội thảo mở đăng ký, còn đủ chỗ, số lượng hợp lệ | Một lượt giữ chỗ có hạn dùng |
-| Xác nhận đăng ký | Lượt giữ còn hiệu lực, thuộc người gọi, chưa được dùng | Một đăng ký chính thức |
-| Hủy đăng ký | Đúng quyền, còn trong thời hạn hủy, chưa check-in | Kết quả hủy và số chỗ được trả |
-| Check-in | Đăng ký hợp lệ, đúng thời gian và nhân viên có quyền | Đăng ký được đánh dấu đã tham dự |
-| Ước tính phí | Đầu vào hợp lệ theo chính sách hiện tại | Bảng phí dự kiến |
-| Nhập hàng loạt | Tệp hợp lệ, được phép thao tác trên hội thảo | Tiến trình nhập và kết quả từng dòng |
+| Hold seats | Conference open for registration, enough seats left, valid quantity | A time-limited seat hold |
+| Confirm booking | Hold still valid, belongs to caller, not yet used | An official booking |
+| Cancel booking | Authorized, within cancellation window, not checked in | Cancellation outcome and seats released |
+| Check-in | Valid booking, within valid time window, authorized staff | Booking marked as attended |
+| Estimate fee | Valid inputs per current policy | Estimated fee breakdown |
+| Bulk import | Valid file, authorized to act on conference | Import progress and per-row outcomes |
 
-Bảng này cũng giúp nhận diện các bất biến:
+This table also surfaces invariants:
 
-- Số chỗ khả dụng không âm.
-- Một lượt giữ chỗ chỉ được dùng để tạo tối đa một đăng ký.
-- Giữ chỗ hết hạn không được xác nhận.
-- Hủy cùng một đăng ký không trả chỗ nhiều lần.
-- Một người không được thao tác trên lượt giữ chỗ của người khác chỉ vì biết ID.
+- Available seat count is non-negative.
+- One seat hold can create at most one booking.
+- Expired holds cannot be confirmed.
+- Cancelling the same booking never releases seats multiple times.
+- One user cannot operate on another user's seat hold simply by knowing its ID.
 
-Đây là trách nhiệm của server. Việc giao diện ẩn nút hoặc kiểm tra số lượng trước khi gửi request chỉ cải thiện trải nghiệm, không bảo vệ được bất biến.
+Enforcing these is the server's responsibility. Hiding UI buttons or checking counts before sending requests improves UX, not invariant safety.
 
-## 3. Chọn hình thức API theo bản chất kết quả
+## 3. Choosing API Shape by Nature of the Result
 
-Không phải mọi ý định đều cần một tài nguyên mới. Có ba hướng thường gặp.
+Not every intent needs a new resource. Three patterns commonly apply.
 
-### 3.1. Cập nhật thuộc tính của tài nguyên hiện có
+### 3.1. Updating Attributes of an Existing Resource
 
-Ví dụ sửa tên người tham dự:
+For example, editing an attendee's name:
 
 ```http
 PATCH /attendees/att-91
@@ -99,13 +99,13 @@ Content-Type: application/merge-patch+json
 }
 ```
 
-Cách này phù hợp khi thay đổi chủ yếu là dữ liệu của tài nguyên, có thể kiểm tra và hoàn tất trong một lần xử lý, không cần hồ sơ nghiệp vụ riêng.
+This fits when the change primarily updates the resource's data, can be validated and finished in one pass, and needs no separate business record.
 
-Vẫn cần quy định field được sửa. Không ánh xạ toàn bộ request lên entity rồi cho phép sửa những field như `ownerId`, `confirmedAt` hoặc `remainingSeats`.
+Editable fields still must be restricted. Never bind the entire request onto an entity and let callers alter `ownerId`, `confirmedAt`, or `remainingSeats`.
 
-### 3.2. Tạo tài nguyên biểu diễn ý định hoặc kết quả nghiệp vụ
+### 3.2. Creating a Resource Representing Intent or Business Outcome
 
-Giữ chỗ có người sở hữu, số lượng, hạn dùng và trạng thái riêng. Nó đáng có danh tính:
+A seat hold has an owner, quantity, expiration time, and its own status. It merits an identity:
 
 ```http
 POST /seat-holds
@@ -117,64 +117,64 @@ Content-Type: application/json
 }
 ```
 
-Tương tự, một đợt nhập danh sách có thể cần một tài nguyên tác vụ để theo dõi tiến trình. Tài nguyên này không nhất thiết tương ứng một bảng duy nhất; đó là hợp đồng bên ngoài mà server chịu trách nhiệm thực hiện.
+Likewise, a bulk list import may need a job resource to track progress. This resource does not have to map to a single table; it is an external contract the server is responsible for fulfilling.
 
-### 3.3. Cung cấp thao tác rõ nghĩa trên tài nguyên
+### 3.3. Exposing a Meaningful Operation on a Resource
 
-Một thao tác nhỏ, không có vòng đời độc lập đối với client, có thể được công khai trực tiếp:
+A short operation lacking an independent lifecycle for clients can be exposed directly:
 
 ```http
 POST /bookings/bkg-501/check-in
 ```
 
-Thiết kế này cần mô tả rõ điều kiện, kết quả, quyền và hành vi khi gọi lặp. Không dùng `GET` để check-in vì GET có ngữ nghĩa an toàn, không dành cho việc gây thay đổi nghiệp vụ theo yêu cầu của người gọi.
+This design must document preconditions, outcomes, permissions, and repeat-call behavior. Never use `GET` for check-in because GET has safe semantics and is not meant to cause caller-requested business changes.
 
-Nếu check-in có nhiều lần thử, thiết bị quét, điều tra gian lận hoặc cần tra cứu từng bản ghi, có thể chuyển sang tài nguyên `check-ins`. Hình dạng API phụ thuộc vào nhu cầu quan sát và quản lý nghiệp vụ.
+If check-in involves multiple attempts, scanner devices, fraud investigation, or per-record lookup, promote it to a `check-ins` resource. API shape follows business observation and management needs.
 
-### Bảng quyết định
+### Decision Matrix
 
-| Câu hỏi | Nếu câu trả lời là có |
+| Question | If the answer is yes |
 | --- | --- |
-| Chỉ sửa dữ liệu thuộc tài nguyên hiện tại? | Cân nhắc `PATCH` hoặc `PUT` theo hợp đồng |
-| Kết quả có ID, lịch sử hoặc quyền riêng? | Cân nhắc tài nguyên nghiệp vụ mới |
-| Cần theo dõi tiến trình, thử lại hoặc lỗi riêng? | Cân nhắc tài nguyên yêu cầu/tác vụ |
-| Thao tác ngắn, gắn chặt với tài nguyên, không cần đọc riêng? | Một endpoint thao tác bằng POST có thể hợp lý |
-| Chỉ tính toán và trả kết quả? | Có thể trả biểu diễn tính toán mà không cần lưu một bản ghi lâu dài |
+| Only editing data on an existing resource? | Consider `PATCH` or `PUT` per contract |
+| Outcome has an ID, history, or separate permissions? | Consider a new business resource |
+| Need progress tracking, retries, or per-item errors? | Consider a request/job resource |
+| Short action tightly coupled to a resource, no separate read needed? | A POST operation endpoint may make sense |
+| Only calculating and returning a result? | Return a computed representation without persisting a long-lived record |
 
-Đổi `cancel` thành `cancellation` chỉ có ích nếu bạn định nghĩa được tài nguyên đó biểu đạt gì. Ngược lại, một endpoint có động từ trong đường dẫn không tự làm API mất ngữ nghĩa HTTP.
+Renaming `cancel` to `cancellation` only helps if you define what that resource represents. Conversely, a verb in a path does not automatically strip an API of HTTP semantics.
 
-## 4. Một mô hình tài nguyên cho hệ thống đặt chỗ
+## 4. A Resource Model for the Reservation System
 
-Chọn mô hình minh họa:
+Choosing an illustrative model:
 
-| Tài nguyên | URI mẫu | Ý nghĩa |
+| Resource | Sample URI | Meaning |
 | --- | --- | --- |
-| Hội thảo | `/events/evt-2026` | Thông tin và chính sách đăng ký |
-| Thông tin chỗ trống | `/events/evt-2026/availability` | Ảnh chụp khả năng còn chỗ tại thời điểm đọc |
-| Lượt giữ chỗ | `/seat-holds/hold-81` | Quyền giữ một số chỗ đến một hạn định |
-| Đăng ký | `/bookings/bkg-501` | Xác nhận tham dự chính thức |
-| Yêu cầu hủy | `/bookings/bkg-501/cancellations/can-18` | Hồ sơ xử lý hủy và lý do |
-| Đợt nhập danh sách | `/registration-imports/imp-72` | Tiến trình và kết quả một lần nhập |
+| Conference | `/events/evt-2026` | Information and registration policies |
+| Seat availability | `/events/evt-2026/availability` | Snapshot of available seats at read time |
+| Seat hold | `/seat-holds/hold-81` | Right to hold a number of seats until a deadline |
+| Booking | `/bookings/bkg-501` | Official attendance confirmation |
+| Cancellation request | `/bookings/bkg-501/cancellations/can-18` | Cancellation handling record and reason |
+| Import batch | `/registration-imports/imp-72` | Progress and outcome of an import run |
 
-Các quan hệ chính:
+Key relationships:
 
 ```mermaid
 flowchart LR
-    E[Hội thảo] --> H[Lượt giữ chỗ có hạn]
-    H --> B[Đăng ký chính thức]
-    B --> C[Yêu cầu hủy]
-    I[Đợt nhập danh sách] --> B
+    E[Conference] --> H[Time-limited seat hold]
+    H --> B[Official booking]
+    B --> C[Cancellation request]
+    I[Import batch] --> B
 ```
 
-Mũi tên biểu thị quan hệ nghiệp vụ, không khẳng định mọi bước chạy trong cùng một giao dịch.
+Arrows indicate business relationships, not an assertion that all steps run in one transaction.
 
-Ở mô hình này, tạo một `booking` là cách diễn đạt “xác nhận đăng ký”. Không cần thêm endpoint `confirm` nếu đăng ký chưa tồn tại trước đó. Nếu hệ thống có đăng ký nháp, bạn có thể chọn mô hình khác; cần tránh công khai nhiều đường đi có cùng tác động nhưng quy tắc khác nhau.
+In this model, creating a `booking` expresses "confirming registration." No separate `confirm` endpoint is needed if no draft booking exists beforehand. If your system has draft bookings, choose another model; avoid exposing multiple paths with the same effect yet different rules.
 
-Tài nguyên `cancellation` được chọn vì bộ phận hỗ trợ cần tra cứu lý do, người yêu cầu và kết quả xử lý. Nếu sản phẩm không có nhu cầu đó, một thao tác hủy đơn giản có thể đủ.
+The `cancellation` resource is chosen because support staff need to inspect reasons, requesters, and processing results. Without that need, a simpler cancel operation might suffice.
 
-## 5. Thiết kế thao tác giữ chỗ
+## 5. Designing the Seat-Hold Operation
 
-### Request thể hiện nhu cầu, không quyết định kết quả
+### Requests Express Demand, Not Outcomes
 
 ```http
 POST /seat-holds HTTP/1.1
@@ -188,16 +188,16 @@ Idempotency-Key: hold-request-7a91
 }
 ```
 
-Server tự xác định:
+The server determines on its own:
 
-- Người sở hữu từ danh tính đã xác thực.
-- Thời điểm tạo và thời điểm hết hạn.
-- Số chỗ còn lại theo dữ liệu đáng tin cậy.
-- Chính sách giới hạn số chỗ một người được giữ.
+- Owner from the authenticated identity.
+- Creation time and expiration time.
+- Remaining seats from authoritative data.
+- Per-person hold limit policies.
 
-Không cho client tự khai `ownerId` để giữ chỗ cho bất kỳ người nào, trừ khi đó là khả năng được phân quyền rõ ràng.
+Do not let clients declare `ownerId` to hold seats for arbitrary people unless that is an explicitly authorized capability.
 
-### Response có danh tính và hạn dùng
+### Responses Carry Identity and Expiration
 
 ```http
 HTTP/1.1 201 Created
@@ -218,23 +218,23 @@ Cache-Control: no-store
 }
 ```
 
-`201 Created` cho biết lượt giữ chỗ đã được tạo. `Location` chỉ URI của lượt giữ, không phải lời hứa rằng đăng ký chính thức đã hoàn tất.
+`201 Created` indicates the seat hold was created. `Location` points to the hold URI, not a promise that official registration is complete.
 
-`expiresAt` phải có quy tắc rõ ràng: trong ví dụ, lượt giữ chỉ được dùng khi thời gian server nhỏ hơn hạn này. Đồng hồ client chỉ phục vụ hiển thị đếm ngược.
+`expiresAt` needs clear rules: in the example, the hold is usable only when server time is strictly before this deadline. Client clocks only drive countdown displays.
 
-### Bảo vệ số chỗ khi có cạnh tranh
+### Protecting Seat Counts Under Contention
 
-Hai request cùng đọc “còn hai chỗ” không có nghĩa cả hai đều được giữ hai chỗ. Việc kiểm tra và cấp chỗ cần được thực hiện nguyên tử trong ranh giới dữ liệu phù hợp.
+Two requests both reading "two seats left" does not mean both can hold two seats. Checking and allocating seats must happen atomically within the right data boundary.
 
-Một cách triển khai là giảm số chỗ khả dụng có điều kiện, đồng thời tạo bản ghi giữ chỗ trong cùng giao dịch. Nếu hết chỗ, không được để lại lượt giữ ở trạng thái thành công.
+One implementation decrements available seats conditionally while inserting the hold record in the same transaction. If seats run out, no successful hold record may remain.
 
-Với cách triển khai dùng bộ đếm, việc hết hạn và trả chỗ cũng cần bảo vệ để không trả nhiều lần. Với cách tính từ các lượt giữ còn hiệu lực, truy vấn và cơ chế khóa vẫn phải bảo đảm bất biến khi cạnh tranh. Không có một câu `SELECT` trước khi ghi nào tự tạo ra bảo đảm đó.
+With counter-based designs, expiration and release must also be guarded so seats are never returned twice. With designs summing active holds, queries and locking must still protect invariants under contention. A plain `SELECT` before writing never provides that guarantee.
 
-Tác vụ dọn lượt giữ hết hạn có thể chạy trễ. Vì vậy, khi xác nhận đăng ký, server vẫn phải kiểm tra hạn dùng; không chỉ kiểm tra field `status = ACTIVE`.
+Cleanup jobs for expired holds may lag. Therefore, when confirming a booking, the server must still check expiration time, not merely `status = ACTIVE`.
 
-## 6. Xác nhận đăng ký bằng cách tạo tài nguyên kết quả
+## 6. Confirming Registration by Creating the Outcome Resource
 
-Khi người dùng đồng ý đăng ký từ lượt giữ chỗ:
+When the user proceeds to register from a seat hold:
 
 ```http
 POST /bookings HTTP/1.1
@@ -250,14 +250,14 @@ Idempotency-Key: booking-request-b18f
 }
 ```
 
-Request không chứa:
+The request excludes:
 
-- `status: CONFIRMED` do client tự quyết định.
-- `confirmedAt` hoặc `ownerId`.
-- Số chỗ mới khác với số lượng đã giữ.
-- Số dư còn lại của hội thảo.
+- Client-chosen `status: CONFIRMED`.
+- `confirmedAt` or `ownerId`.
+- A new seat count differing from the held quantity.
+- Remaining conference seat count.
 
-Server cần kiểm tra quyền đối với lượt giữ, hiệu lực, dữ liệu người tham dự và các quy tắc đăng ký. Khi thành công:
+The server checks hold ownership, validity, attendee data, and registration rules. On success:
 
 ```http
 HTTP/1.1 201 Created
@@ -280,24 +280,24 @@ Cache-Control: no-store
 }
 ```
 
-### Những thay đổi phải nhất quán
+### Changes That Must Be Consistent
 
-Ở triển khai dùng một cơ sở dữ liệu, giao dịch xác nhận có thể bao gồm:
+In a single-database deployment, the confirmation transaction may include:
 
-1. Kiểm tra và tiêu thụ lượt giữ còn hiệu lực.
-2. Tạo đăng ký chính thức.
-3. Ghi lịch sử cần thiết.
-4. Ghi sự kiện vào outbox nếu cần gửi thông báo sau đó.
+1. Validating and consuming the active hold.
+2. Creating the official booking.
+3. Writing required history.
+4. Writing an outbox event if notifications follow afterward.
 
-Một ràng buộc duy nhất trên quan hệ đăng ký với lượt giữ giúp bảo vệ quy tắc “một lượt giữ chỉ tạo một đăng ký”. Nó bổ sung cho kiểm tra nghiệp vụ và cơ chế chống lặp, thay vì phụ thuộc hoàn toàn vào thao tác đọc trước khi ghi.
+A uniqueness constraint on the booking's hold reference protects "one hold creates at most one booking." It complements domain checks and deduplication rather than relying purely on pre-write reads.
 
-Tiêu thụ lượt giữ là chuyển quyền sử dụng chỗ sang đăng ký. Không được vừa giữ nguyên lượt giữ đang chiếm chỗ vừa trừ thêm chỗ một lần nữa cho đăng ký.
+Consuming a hold transfers the seat allocation to the booking. Never keep the hold counting against capacity while deducting seats a second time for the booking.
 
-Email xác nhận có thể được gửi sau khi giao dịch cục bộ hoàn tất. Nếu email lỗi, đăng ký vẫn có thể đã thành công; hệ thống cần theo dõi và gửi lại thông báo mà không tạo lại đăng ký.
+Confirmation emails can be sent after the local transaction commits. If email delivery fails, the booking may still have succeeded; the system should track and retry notifications without recreating the booking.
 
-## 7. Phân biệt tài nguyên tính toán với cam kết nghiệp vụ
+## 7. Distinguishing Computation Resources from Business Commitments
 
-Trước khi giữ chỗ, client có thể cần ước tính phí:
+Before holding seats, clients may need a fee estimate:
 
 ```http
 POST /booking-estimates HTTP/1.1
@@ -327,25 +327,25 @@ Cache-Control: no-store
 }
 ```
 
-Trong hợp đồng này, API trả kết quả tính toán tại thời điểm xử lý. Không có tài nguyên lâu dài để đọc lại nên response không đưa một ID giả hoặc `Location` không tồn tại.
+In this contract, the API returns a point-in-time calculation. There is no durable resource to re-read later, so the response omits fake IDs or non-existent `Location` headers.
 
-POST có thể phù hợp khi đầu vào tính toán có cấu trúc phức tạp. Dù nghiệp vụ này không thay đổi dữ liệu kinh doanh, không nên giả định các thành phần HTTP sẽ xử lý POST như GET để tự động cache hoặc thử lại.
+POST can fit when calculation inputs have complex structure. Even though this operation alters no business data, do not assume HTTP components treat POST like GET for automatic caching or retries.
 
-Cần phân biệt ba mức:
+Distinguish three levels:
 
-| Khả năng | Cam kết |
+| Capability | Commitment |
 | --- | --- |
-| Đọc khả năng còn chỗ | Thông tin tham khảo tại thời điểm đọc |
-| Tính phí dự kiến | Kết quả tính theo đầu vào và chính sách hiện tại |
-| Tạo lượt giữ chỗ | Cam kết giữ số chỗ theo thời hạn và điều kiện đã công bố |
+| Read availability | Informational snapshot at read time |
+| Estimate fee | Computed from inputs and current policy |
+| Create seat hold | Commitment holding seats per published duration and terms |
 
-Nếu sản phẩm cần một mức giá được bảo đảm trong thời hạn, hãy thiết kế tài nguyên báo giá có ID, hạn dùng và điều kiện sử dụng. Không gọi một ước tính là báo giá ràng buộc nếu server có thể tùy ý tính lại khi xác nhận.
+If the product needs a guaranteed price for a time window, design a quote resource with an ID, expiration, and usage rules. Never call an estimate a binding quote if the server can freely recalculate on confirmation.
 
-Kết quả xem trước cũng không miễn cho server việc kiểm tra lại tại thời điểm thực thi. Quyền, sức chứa hoặc chính sách có thể thay đổi giữa hai request.
+Preview results also do not exempt the server from rechecking at execution time. Permissions, capacity, or policies may change between requests.
 
-## 8. Hủy là một nghiệp vụ, không chỉ là xóa dữ liệu
+## 8. Cancellation Is a Business Workflow, Not Just Data Deletion
 
-Giả sử đăng ký đã xác nhận phải được giữ để hỗ trợ tra cứu và thống kê. Khi đó, hủy đăng ký nên được biểu đạt theo nghiệp vụ:
+Suppose confirmed bookings must be retained for lookup and reporting. Then cancelling a booking should be expressed as a business action:
 
 ```http
 POST /bookings/bkg-501/cancellations HTTP/1.1
@@ -354,11 +354,11 @@ Idempotency-Key: cancellation-request-c301
 
 {
   "reasonCode": "ATTENDEE_REQUEST",
-  "comment": "Không sắp xếp được thời gian tham dự"
+  "comment": "Unable to arrange schedule to attend"
 }
 ```
 
-Nếu xử lý ngay, server có thể trả:
+If processed immediately, the server may return:
 
 ```http
 HTTP/1.1 201 Created
@@ -375,30 +375,30 @@ Cache-Control: no-store
 }
 ```
 
-Giao dịch cục bộ cần bảo đảm việc đổi trạng thái đăng ký và trả chỗ không tách rời nhau theo cách gây sai số.
+The local transaction must ensure updating booking status and releasing seats never drift out of sync.
 
-`DELETE /bookings/bkg-501` có thể được định nghĩa cho việc xóa tài nguyên, nhưng không tự nói rõ nghĩa “hủy với lý do, áp dụng chính sách và giữ hồ sơ”. Đừng chọn DELETE chỉ vì nút giao diện có nhãn “Hủy”.
+`DELETE /bookings/bkg-501` can be defined for deleting a resource, yet does not naturally convey "cancel with reason, enforce policy, and keep record." Do not choose DELETE merely because a UI button is labeled "Cancel."
 
-Nếu sau này có hoàn phí qua hệ thống thanh toán, mô hình hủy cần mô tả quan hệ với hoàn phí: đã nhận yêu cầu, đã hủy quyền tham dự và đã hoàn tiền là các kết quả khác nhau. Không trả trạng thái hoàn tất chung chung khi còn một nghĩa vụ chưa xử lý.
+If refunds via a payment system are added later, the cancellation model must describe its relationship to refunds: request received, attendance cancelled, and money refunded are distinct outcomes. Never return a generic completed status while an obligation remains unsettled.
 
-### Khi một thao tác trực tiếp là đủ
+### When a Direct Operation Suffices
 
-Với check-in, hợp đồng có thể chọn:
+For check-in, the contract might choose:
 
 ```http
 POST /bookings/bkg-501/check-in HTTP/1.1
 Idempotency-Key: checkin-scan-88
 ```
 
-Response trả đăng ký đã check-in bằng `200 OK`. Hợp đồng quy định gọi lặp cùng ý định không ghi thêm lần check-in hay tăng bộ đếm tham dự.
+The response returns the checked-in booking with `200 OK`. The contract specifies that repeating the same intent does not record extra check-ins or increment attendance counters.
 
-Nếu đăng ký đã bị hủy, thao tác bị từ chối. Nếu nhân viên quét mã không có quyền trên hội thảo, server phải kiểm tra quyền dù mã đăng ký hợp lệ.
+If the booking is cancelled, the operation is rejected. Even with a valid booking code, the server must verify the scanning staff member has permission on the conference.
 
-## 9. Dùng tài nguyên tác vụ cho xử lý dài
+## 9. Using Job Resources for Long-Running Processing
 
-Nhập danh sách lớn không nên giữ kết nối HTTP vô thời hạn rồi khiến client không biết kết quả khi mất mạng.
+Large list imports should not hold HTTP connections open indefinitely and leave clients unaware of outcomes on network drops.
 
-Giả sử người dùng đã tải tệp lên kho dữ liệu do hệ thống quản lý và nhận được `fileId`. Họ tạo một đợt nhập:
+Suppose the user uploaded a file to system-managed storage and received `fileId`. They launch an import:
 
 ```http
 POST /registration-imports HTTP/1.1
@@ -429,11 +429,11 @@ Cache-Control: no-store
 }
 ```
 
-`202 Accepted` cho biết request đã được tiếp nhận để xử lý. Nó không khẳng định mọi dòng đã được đăng ký thành công.
+`202 Accepted` indicates the request was accepted for processing. It does not claim all rows were registered successfully.
 
-Việc đã tạo hồ sơ tác vụ và việc nghiệp vụ nhập chưa hoàn tất là hai sự kiện khác nhau. Một hợp đồng cũng có thể chọn `201 Created` để nhấn mạnh đã tạo tài nguyên tác vụ; nếu chọn cách đó vẫn phải mô tả trạng thái đang chờ xử lý. Bài này dùng `202` để nhấn mạnh kết quả nghiệp vụ còn đang chờ.
+Creating the job record and the unfinished import business process are two distinct facts. A contract could also choose `201 Created` to emphasize job-resource creation; if so, it still must document the pending status. This lesson uses `202` to emphasize the pending business outcome.
 
-### Theo dõi kết quả
+### Tracking Results
 
 ```http
 GET /registration-imports/imp-72 HTTP/1.1
@@ -459,35 +459,35 @@ Cache-Control: no-store
 }
 ```
 
-HTTP `200` chỉ nói rằng đọc tài nguyên tác vụ thành công. Kết quả nhập nằm trong các field nghiệp vụ.
+HTTP `200` means only that reading the job resource succeeded. Import outcomes reside in business fields.
 
-Tài liệu cần quy định:
+Documentation must specify:
 
-- Những trạng thái nào còn đang chạy và trạng thái nào là kết thúc.
-- Số liệu tiến trình có chính xác ngay hay cập nhật theo đợt.
-- Cách phân trang kết quả từng dòng.
-- Thời gian giữ tác vụ và tệp kết quả.
-- Nhịp theo dõi được khuyến nghị, backoff hoặc cơ chế thông báo thay thế.
-- Hành vi sau lỗi worker và sau khi tiến trình được khởi động lại.
-- Quyền đọc tệp, xem lỗi và tải dữ liệu kết quả.
+- Which statuses are in-progress and which are terminal.
+- Whether progress counters are exact immediately or updated in batches.
+- How per-row results are paginated.
+- Retention lifetime for jobs and result files.
+- Recommended polling cadence, backoff, or alternative notification mechanisms.
+- Behavior after worker failures and process restarts.
+- Permissions to read files, view errors, and download result data.
 
-Không cho worker đọc tùy ý một URL do client nhập chỉ vì request có field `sourceUrl`. Trong ví dụ, server kiểm tra `fileId` thuộc phạm vi truy cập và loại dữ liệu được phép xử lý.
+Never let workers fetch arbitrary client-supplied URLs merely because a request has a `sourceUrl` field. In the example, the server validates that `fileId` lies within allowed access scope and permitted data types.
 
-## 10. Quyết định rõ xử lý hàng loạt là nguyên tử hay từng phần
+## 10. Decide Explicitly Between Atomic and Partial Batch Execution
 
-“Nhập danh sách” chưa đủ để định nghĩa hành vi. Cần chọn một mô hình thực thi.
+"Import a list" is not enough to define behavior. Pick an execution model.
 
-### Toàn bộ hoặc không có gì
+### All-or-Nothing
 
-Nếu một dòng lỗi thì toàn bộ đợt không tạo đăng ký.
+If any row fails, the entire batch creates zero bookings.
 
-Ưu điểm là người dùng dễ hiểu kết quả tổng thể. Tuy nhiên, việc áp dụng nguyên tử cho một tệp lớn có thể đòi hỏi giao dịch dài, khóa nhiều dữ liệu và dùng nhiều tài nguyên. Cần thiết kế theo giới hạn thực tế.
+The advantage is a simple overall result for users. However, enforcing atomicity on a huge file can require long transactions, broad locks, and heavy resources. Design within realistic limits.
 
-Chỉ kiểm tra toàn bộ tệp trước rồi lần lượt ghi từng dòng không tự tạo ra tính nguyên tử. Dữ liệu có thể đổi giữa lúc kiểm tra và lúc ghi; tiến trình cũng có thể dừng sau một phần kết quả.
+Simply validating the whole file first and then writing row by row does not create atomicity. Data can change between validation and writes, and processes can stop mid-way.
 
-### Thành công từng phần
+### Partial Success
 
-Trong ví dụ, `mode = PARTIAL` cho phép từng dòng độc lập thành công hoặc thất bại:
+In the example, `mode = PARTIAL` allows each row to succeed or fail independently:
 
 ```json
 {
@@ -507,86 +507,86 @@ Trong ví dụ, `mode = PARTIAL` cho phép từng dòng độc lập thành côn
 }
 ```
 
-Cần làm rõ thêm:
+Clarify further:
 
-- Mỗi dòng phải được xử lý nguyên tử trong phạm vi của nó.
-- Khi worker thử lại, một dòng đã thành công không tạo đăng ký thứ hai.
-- Thứ tự cấp những chỗ cuối cùng là theo dòng, theo đợt hay không được bảo đảm.
-- Người dùng gửi lại các dòng lỗi bằng một tác vụ mới hay yêu cầu tiếp tục tác vụ cũ.
-- Bản ghi thất bại có giữ dữ liệu cá nhân bao lâu.
+- Each row must be processed atomically within its own scope.
+- When a worker retries, an already-succeeded row must not create a second booking.
+- Whether allocating the last remaining seats is ordered by row, by batch, or not guaranteed.
+- Whether users resubmit failed rows in a new job or resume the existing job.
+- How long failed records retain personal data.
 
-Một khóa idempotency cho request tạo tác vụ chỉ chống tạo trùng tác vụ. Nó không tự bảo vệ từng dòng bên trong. Có thể cần danh tính ổn định cho dòng và ràng buộc tương ứng ở nơi ghi kết quả.
+An idempotency key on the job-creation request prevents duplicate jobs only. It does not automatically protect individual rows inside. Stable per-row identity and corresponding storage constraints may be needed.
 
-Mã HTTP của thao tác đọc tác vụ không nên bị dùng để che giấu các lỗi từng dòng. Khi tác vụ kết thúc có lỗi, client cần một trạng thái và cấu trúc kết quả rõ ràng.
+The HTTP status code for reading a job must not hide per-row errors. When a job finishes with errors, clients need a clear status and result structure.
 
-## 11. Xác định ranh giới giao dịch và cách phục hồi
+## 11. Defining Transaction Boundaries and Recovery
 
-Một request HTTP có thể điều phối nhiều thành phần. Nó không tự biến toàn bộ chuỗi thành một giao dịch nguyên tử.
+One HTTP request can coordinate multiple components. It does not automatically turn the whole chain into an atomic transaction.
 
-Ví dụ:
+Example:
 
 ```mermaid
 sequenceDiagram
     participant C as Client
     participant A as API
-    participant D as Cơ sở dữ liệu
+    participant D as Database
     participant W as Worker
-    participant N as Hệ thống thông báo
+    participant N as Notification System
 
-    C->>A: Tạo đăng ký từ lượt giữ
-    A->>D: Tiêu thụ lượt giữ + tạo đăng ký + ghi outbox
+    C->>A: Create booking from hold
+    A->>D: Consume hold + create booking + write outbox
     D-->>A: Commit
     A-->>C: 201 Created
-    W->>D: Đọc sự kiện cần gửi
-    W->>N: Gửi thông báo
-    N-->>W: Kết quả gửi
+    W->>D: Read pending event
+    W->>N: Send notification
+    N-->>W: Delivery result
 ```
 
-Đăng ký có thể đã được tạo ngay cả khi bước gửi thông báo chưa thành công. Server cần thiết kế phục hồi đúng theo ý nghĩa đó.
+A booking may already exist even before notification delivery succeeds. The server must design recovery accordingly.
 
-### Với nhiều hệ thống độc lập
+### Across Multiple Independent Systems
 
-Nếu giữ chỗ, thanh toán và phát vé ở ba dịch vụ khác nhau, cần quyết định:
+If holds, payments, and ticket issuance live in three separate services, decide:
 
-- Bước nào tạo cam kết với người dùng.
-- Trạng thái nào phản ánh đang chờ.
-- Bước nào có thể thử lại an toàn.
-- Khi không tiếp tục được thì cần bù điều gì.
-- Tình huống nào cần nhân viên xử lý.
+- Which step establishes the user commitment.
+- Which status reflects pending work.
+- Which steps can retry safely.
+- What must be compensated when progress cannot continue.
+- Which cases require staff intervention.
 
-Thao tác bù là một nghiệp vụ mới, không phải quay ngược thời gian. Email đã gửi không thể “chưa từng được gửi”; khoản thu đã thực hiện có thể cần một giao dịch hoàn tiền riêng.
+Compensation is a new business action, not rewinding time. An already-sent email cannot be "unsent"; a captured charge may require a separate refund transaction.
 
-API nên thể hiện kết quả đủ rõ để client biết liệu cần chờ, sửa đầu vào, gửi lại với cùng ý định hay liên hệ hỗ trợ. Không trả thành công cuối cùng chỉ vì đã đưa một thông điệp vào hàng đợi.
+The API should surface results clearly enough for clients to know whether to wait, fix input, retry the same intent, or contact support. Never return final success merely because a message was placed onto a queue.
 
-## 12. Phân biệt chống lặp, phiên bản và điều kiện nghiệp vụ
+## 12. Distinguishing Deduplication, Versioning, and Business Conditions
 
-Ba vấn đề này thường xuất hiện cùng nhau:
+These three problems often appear together:
 
-| Vấn đề | Ví dụ | Cơ chế cần cân nhắc |
+| Problem | Example | Mechanism to consider |
 | --- | --- | --- |
-| Request bị gửi lại | Client không nhận được response tạo đăng ký | Khóa idempotency và lưu kết quả xử lý |
-| Nhiều người cùng tranh dữ liệu | Hai người giữ những chỗ cuối | Giao dịch, khóa, cập nhật có điều kiện |
-| Client sửa từ biểu diễn đã cũ | Nhân viên hủy đăng ký sau khi nó đã check-in | ETag/`If-Match` hoặc cơ chế phiên bản theo hợp đồng |
-| Điều kiện không còn đúng | Lượt giữ đã hết hạn | Kiểm tra nghiệp vụ tại thời điểm thực thi |
+| Request resent | Client missed booking-creation response | Idempotency key and persisted processing result |
+| Contention for shared data | Two users grab the last seats | Transactions, locks, conditional updates |
+| Client edits from stale representation | Staff cancels booking after check-in occurred | ETag/`If-Match` or contract versioning |
+| Condition no longer holds | Seat hold expired | Business validation at execution time |
 
-`If-Match` không thay thế bảo vệ sức chứa giữa nhiều tài nguyên. Khóa idempotency cũng không tự ngăn hai người khác nhau tranh cùng chỗ.
+`If-Match` does not replace capacity protection across multiple resources. Idempotency keys do not stop two different users from competing for the same seats either.
 
-Đối với các ví dụ dùng `Idempotency-Key`, hợp đồng cần định nghĩa tối thiểu:
+For examples using `Idempotency-Key`, the contract must define at minimum:
 
-- Phạm vi khóa gắn với người gọi/tenant và loại thao tác.
-- Cách nhận diện payload tương đương.
-- Kết quả khi cùng khóa được dùng với payload khác.
-- Thời hạn lưu khóa và kết quả.
-- Cách xử lý hai request cùng khóa đang chạy đồng thời.
-- Quan hệ nhất quán giữa bản ghi chống lặp và dữ liệu nghiệp vụ.
+- Key scope tied to caller/tenant and operation type.
+- How equivalent payloads are identified.
+- Outcome when the same key is sent with a different payload.
+- Retention lifetime for keys and results.
+- How two concurrent requests with the same key are handled.
+- Consistency between deduplication records and business data.
 
-Header này được dùng như một quy ước API trong bài. Server phải thực sự triển khai việc nhận diện và phân xử request; tên header tự nó không tạo ra bảo đảm.
+This header is used as an API convention in this lesson. The server must genuinely implement request identification and arbitration; the header name alone provides no guarantees.
 
-Client bị timeout không biết chắc request thất bại. Nó cần dùng cùng khóa cho cùng ý định hoặc đọc tài nguyên kết quả đã biết, thay vì tự tạo một ý định mới ngay lập tức.
+A timed-out client cannot know for sure that the request failed. It should reuse the same key for the same intent or read the known result resource instead of immediately issuing a fresh intent.
 
-## 13. Trả lỗi có cấu trúc và hỗ trợ quyết định tiếp theo
+## 13. Structured Errors and Supporting Next Decisions
 
-Giả sử người dùng xác nhận một lượt giữ đã hết hạn:
+Suppose a user confirms an expired hold:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -594,38 +594,38 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/seat-hold-expired",
-  "title": "Lượt giữ chỗ đã hết hạn",
+  "title": "Seat hold has expired",
   "status": 409,
-  "detail": "Không thể tạo đăng ký từ lượt giữ chỗ này.",
+  "detail": "Cannot create a booking from this seat hold.",
   "instance": "/seat-holds/hold-81",
   "code": "SEAT_HOLD_EXPIRED"
 }
 ```
 
-Client có thể dựa vào `code` để đề nghị tạo lượt giữ mới. Không nên tự phân tích câu chữ `detail`.
+The client can inspect `code` to offer creating a new hold. Never parse `detail` wording.
 
-Một bảng lỗi minh họa:
+Illustrative error table:
 
-| Tình huống | HTTP | Mã nghiệp vụ ví dụ |
+| Scenario | HTTP | Example business code |
 | --- | --- | --- |
-| JSON không đọc được | `400 Bad Request` | `MALFORMED_REQUEST` |
-| Số lượng ngoài giới hạn của request | `422 Unprocessable Content` | `INVALID_HOLD_QUANTITY` |
-| Chưa có thông tin xác thực hợp lệ | `401 Unauthorized` | `AUTHENTICATION_REQUIRED` |
-| Không có quyền trên hội thảo | `403 Forbidden` | `EVENT_ACCESS_DENIED` |
-| Tài nguyên không tồn tại | `404 Not Found` | `RESOURCE_NOT_FOUND` |
-| Không còn đủ chỗ | `409 Conflict` | `EVENT_CAPACITY_EXCEEDED` |
-| Cùng khóa idempotency nhưng nội dung khác | `409 Conflict` | `IDEMPOTENCY_KEY_REUSED` |
-| Điều kiện `If-Match` không khớp | `412 Precondition Failed` | `RESOURCE_VERSION_MISMATCH` |
+| Unreadable JSON | `400 Bad Request` | `MALFORMED_REQUEST` |
+| Quantity outside request bounds | `422 Unprocessable Content` | `INVALID_HOLD_QUANTITY` |
+| Missing valid authentication credentials | `401 Unauthorized` | `AUTHENTICATION_REQUIRED` |
+| Unauthorized on conference | `403 Forbidden` | `EVENT_ACCESS_DENIED` |
+| Resource does not exist | `404 Not Found` | `RESOURCE_NOT_FOUND` |
+| Insufficient seats left | `409 Conflict` | `EVENT_CAPACITY_EXCEEDED` |
+| Same idempotency key with different content | `409 Conflict` | `IDEMPOTENCY_KEY_REUSED` |
+| `If-Match` precondition mismatch | `412 Precondition Failed` | `RESOURCE_VERSION_MISMATCH` |
 
-Đây là lựa chọn của hợp đồng minh họa. Điều cần giữ là cách phân loại nhất quán và client biết khi nào sửa request, đọc lại hay dừng.
+These are choices of the illustrative contract. What matters is consistent categorization so clients know when to fix requests, re-read, or stop.
 
-Một lỗi hệ thống tạm thời sau khi có thể đã commit cần được xử lý thận trọng. Client không nên kết luận dữ liệu chưa thay đổi chỉ dựa trên việc nhận lỗi hoặc mất response. Cơ chế chống lặp và tra cứu kết quả giúp giải quyết sự không chắc chắn đó.
+Temporary system errors occurring when a commit may have happened must be handled carefully. Clients must not conclude data remained unchanged solely from an error or lost response. Deduplication and result lookup resolve that uncertainty.
 
-## 14. Phác thảo ranh giới triển khai bằng Java
+## 14. Sketching Implementation Boundaries in Java
 
-Không nên để controller trực tiếp sửa bộ đếm chỗ rồi tạo bản ghi đăng ký bằng nhiều lệnh rời rạc.
+Do not let controllers directly decrement seat counters and insert booking records across scattered statements.
 
-Một lớp ứng dụng có thể công khai những khả năng nghiệp vụ:
+An application layer can expose business capabilities:
 
 ```java
 public interface RegistrationUseCases {
@@ -646,9 +646,9 @@ public interface RegistrationUseCases {
 }
 ```
 
-Các kiểu `Caller`, `Command` và `Result` ở đây là kiểu minh họa của ứng dụng, không phải API của một thư viện cụ thể.
+`Caller`, `Command`, and `Result` here are illustrative application types, not a specific library API.
 
-Ví dụ đầu vào tạo đăng ký:
+Example booking-creation input:
 
 ```java
 public record CreateBookingCommand(
@@ -658,89 +658,89 @@ public record CreateBookingCommand(
 ) {}
 ```
 
-Không có field `confirmedAt`, `remainingSeats` hoặc `ownerId` để client tự gán. Dữ liệu định danh người gọi đi qua một tham số riêng do lớp xác thực tạo ra.
+There are no `confirmedAt`, `remainingSeats`, or `ownerId` fields for clients to assign. Caller identity passes through a separate parameter produced by the authentication layer.
 
-Phân công trách nhiệm:
+Responsibility breakdown:
 
-| Lớp | Trách nhiệm chính |
+| Layer | Primary responsibility |
 | --- | --- |
-| HTTP/controller | Đọc URI, header, DTO; kiểm tra cấu trúc; ánh xạ response |
-| Lớp ứng dụng | Điều phối quyền, chống lặp, giao dịch và các bước nghiệp vụ |
-| Mô hình miền/chính sách | Bảo vệ điều kiện và bất biến |
-| Persistence | Lưu dữ liệu, ràng buộc duy nhất, cơ chế đồng thời |
-| Worker/tích hợp | Xử lý tác vụ dài, thử lại, theo dõi tác động ngoài |
+| HTTP/controller | Parse URI, headers, DTOs; validate structure; map responses |
+| Application layer | Orchestrate authorization, deduplication, transactions, and business steps |
+| Domain model / policies | Guard preconditions and invariants |
+| Persistence | Store data, uniqueness constraints, concurrency mechanisms |
+| Worker / integration | Execute long jobs, retries, track external side effects |
 
-Trong Java/Spring, các ranh giới này có thể được triển khai bằng controller, service, repository và worker. Dù framework hỗ trợ giao dịch, vẫn cần kiểm tra rằng thao tác đọc–kiểm tra–ghi và các ràng buộc thực tế bảo vệ được bất biến khi cạnh tranh.
+In Java/Spring, these boundaries can be implemented with controllers, services, repositories, and workers. Even when frameworks support transactions, verify that read–check–write sequences and constraints genuinely guard invariants under contention.
 
-Không trả entity persistence trực tiếp chỉ vì nó có sẵn field `status`. Response DTO giúp công khai đúng thông tin nghiệp vụ và tránh lộ các field nội bộ.
+Do not return persistence entities directly simply because they already have a `status` field. Response DTOs expose exact business details while keeping internal fields hidden.
 
-## 15. Đưa các quyết định vào hợp đồng API
+## 15. Capturing Decisions in the API Contract
 
-Đối với mỗi khả năng vượt CRUD, OpenAPI và tài liệu đi kèm cần trả lời được:
+For each beyond-CRUD capability, OpenAPI and accompanying documentation must answer:
 
-| Nhóm thông tin | Nội dung cần có |
+| Info group | Required contents |
 | --- | --- |
-| Ngữ nghĩa | Thao tác thể hiện ý định gì, tạo hoặc đổi tài nguyên nào |
-| Đầu vào | Schema riêng, field bắt buộc, giới hạn và nguồn dữ liệu đáng tin cậy |
-| Quyền | Ai được thao tác và trên tài nguyên thuộc phạm vi nào |
-| Thành công | HTTP, body, `Location`, trạng thái nghiệp vụ và tác động đã hoàn tất |
-| Cạnh tranh | Phiên bản, điều kiện, hành vi khi nhiều request tranh nhau |
-| Gửi lại | Khóa idempotency, thời hạn và kết quả khi lặp |
-| Bất đồng bộ | Tài nguyên theo dõi, trạng thái kết thúc, kết quả và lỗi |
-| Hàng loạt | Toàn bộ hay từng phần, thứ tự, phân trang và cách tiếp tục |
-| Vận hành | Thời hạn dữ liệu, giới hạn request và cách phục hồi |
+| Semantics | What intent the operation expresses; which resources it creates or modifies |
+| Inputs | Dedicated schema, required fields, limits, and trusted data sources |
+| Permissions | Who can act, and on resources in which scope |
+| Success | HTTP status, body, `Location`, business status, and completed side effects |
+| Contention | Versioning, preconditions, behavior when concurrent requests race |
+| Retries | Idempotency keys, retention, and repeat-call outcomes |
+| Async | Tracking resource, terminal states, results, and errors |
+| Batch | All-or-nothing vs. partial, ordering, pagination, and continuation |
+| Operations | Data retention, request limits, and recovery behavior |
 
-Đặt `operationId` theo ý định như `createSeatHold` hoặc `createBooking` giúp người dùng SDK hiểu hành vi. Nó không thay thế mô tả điều kiện, lỗi và tác động phụ.
+Naming `operationId` after intent such as `createSeatHold` or `createBooking` helps SDK consumers understand behavior. It does not replace documenting preconditions, errors, and side effects.
 
-Không chỉ mô tả rằng endpoint “trả về thành công”. Hãy nói rõ thành công có nghĩa là đã giữ chỗ, đã tạo đăng ký hay mới nhận yêu cầu chờ xử lý.
+Never merely document that an endpoint "returns success." State explicitly whether success means seats are held, a booking is created, or an async request was queued for processing.
 
-### Những tình huống cần kiểm thử ở mức hành vi
+### Behavior-Level Scenarios to Test
 
-- Hai người tranh chỗ cuối cùng: không vượt sức chứa.
-- Hai request cùng dùng một lượt giữ: không tạo hai đăng ký.
-- Lượt giữ hết hạn nhưng tác vụ dọn chưa chạy: vẫn không xác nhận được.
-- Client gửi lại sau khi mất response: nhận được kết quả phù hợp mà không lặp tác động.
-- Hủy lặp hoặc worker thử lại: không trả chỗ nhiều lần.
-- Người dùng biết ID của người khác: không đọc hoặc thao tác ngoài quyền.
-- Tác vụ nhập dừng giữa chừng rồi chạy lại: không nhân đôi các dòng đã thành công.
-- Thông báo lỗi sau khi đăng ký đã commit: đăng ký được giữ đúng và thông báo có thể được xử lý lại.
+- Two callers race for the last seats: capacity is never exceeded.
+- Two requests use the same hold: never create two bookings.
+- Hold expired yet cleanup job has not run: still cannot be confirmed.
+- Client retries after losing response: receives appropriate outcome without duplicating side effects.
+- Repeated cancellation or worker retry: never releases seats multiple times.
+- User knows another user's ID: cannot read or act outside permissions.
+- Import job crashes mid-way and reruns: never duplicates already-succeeded rows.
+- Notification fails after booking commits: booking stays intact and notification can be retried.
 
-Các kiểm thử cần quan sát dữ liệu cuối cùng và tác động nghiệp vụ, không chỉ kiểm tra mã HTTP.
+Tests must observe final data and business side effects, not just HTTP status codes.
 
-## 16. Những thiết kế nên xem xét lại
+## 16. Designs Worth Reconsidering
 
-| Thiết kế | Vấn đề thường gặp | Hướng cải thiện |
+| Design | Common issue | Improvement direction |
 | --- | --- | --- |
-| `PATCH remainingSeats` từ client | Client tự tính tài nguyên dùng chung | Tạo lượt giữ hoặc đăng ký qua nghiệp vụ có điều kiện |
-| Một endpoint `/execute` với `action` tùy ý | Khó mô tả schema, quyền và lỗi của từng khả năng | Công khai từng khả năng với hợp đồng rõ |
-| Tạo `operation` cho mọi thay đổi nhỏ | Nhiều tài nguyên trung gian không có nhu cầu quan sát | Dùng cập nhật đơn giản khi đủ |
-| `GET /confirmBooking` | GET gây tác động theo yêu cầu của người gọi | Dùng phương thức và hợp đồng thích hợp |
-| Trả `202` nhưng không có cách biết kết quả | Người dùng chỉ biết đã gửi request | Cung cấp tài nguyên theo dõi và trạng thái kết thúc |
-| Tệp nhập có lỗi nhưng response chỉ nói “OK” | Không biết dòng nào cần xử lý lại | Có kết quả từng dòng và chính sách từng phần |
-| Kiểm tra quyền chỉ ở giao diện | Người gọi trực tiếp có thể vượt kiểm tra | Kiểm tra quyền trên tài nguyên tại server |
-| Gửi lệnh sang nhiều dịch vụ rồi coi là nguyên tử | Không có kế hoạch cho thất bại giữa chừng | Mô hình quy trình, thử lại và bù rõ ràng |
+| `PATCH remainingSeats` from client | Client computes shared resource itself | Create holds or bookings via conditional business operations |
+| Single `/execute` endpoint with arbitrary `action` | Hard to describe per-capability schemas, permissions, and errors | Expose each capability with a clear contract |
+| Creating an `operation` for every tiny edit | Too many intermediate resources nobody needs to observe | Use simple updates when sufficient |
+| `GET /confirmBooking` | GET triggers caller-requested side effects | Use appropriate method and contract |
+| Returning `202` with no way to learn outcome | Users only know request was sent | Provide tracking resource and terminal statuses |
+| Import file has errors yet response just says "OK" | Unknown which rows need retry | Provide per-row results and partial policy |
+| Checking permissions only in the UI | Direct callers bypass checks | Enforce resource permissions on the server |
+| Dispatching commands to multiple services and assuming atomicity | No plan for mid-way failure | Model workflows, retries, and compensation explicitly |
 
-Một endpoint tổng quát đôi khi có lý do tồn tại trong một giao thức hoặc hệ thống công cụ riêng. Với API nghiệp vụ cho client thông thường, phải cân nhắc chi phí mất khả năng mô tả và kiểm soát từng hành vi.
+A generic endpoint occasionally makes sense in a specialized protocol or tooling system. For business APIs serving regular clients, weigh the cost of losing per-behavior schemas and controls.
 
-## 17. Bài tập áp dụng
+## 17. Application Exercise
 
-Thiết kế API mượn sách với các yêu cầu:
+Design a book-lending API with these requirements:
 
-- Người đọc xem số bản còn có thể mượn.
-- Người đọc giữ một bản trong 15 phút.
-- Nhân viên xác nhận cho mượn từ một lượt giữ hợp lệ.
-- Trả sách có thể phát sinh kiểm tra tình trạng sách.
-- Thư viện nhập 10.000 bản ghi trả sách từ một hệ thống cũ.
-- Request có thể bị gửi lại và nhiều người có thể cùng tranh bản cuối.
+- Readers view how many copies remain available to borrow.
+- Readers place a 15-minute hold on a copy.
+- Staff confirm checkout from a valid hold.
+- Returning a book can trigger condition inspection.
+- The library imports 10,000 return records from a legacy system.
+- Requests may be retried, and multiple readers may race for the last copy.
 
-Hãy thực hiện:
+Complete:
 
-1. Liệt kê ý định, điều kiện và kết quả cần quan sát.
-2. Chọn tài nguyên cho giữ sách, lượt mượn và đợt nhập.
-3. Nêu một thao tác không cần tài nguyên có vòng đời riêng và giải thích lựa chọn.
-4. Viết request/response cho giữ sách và xác nhận cho mượn.
-5. Phân biệt thông tin “còn sách” với cam kết “đã giữ sách”.
-6. Mô tả tính nguyên tử, chống lặp và xử lý lỗi từng phần.
-7. Chọn các bất biến và tình huống cạnh tranh cần kiểm thử.
+1. List intents, preconditions, and observable outcomes.
+2. Choose resources for holds, loans, and import batches.
+3. Identify one operation that does not need a lifecycle-bearing resource and explain why.
+4. Write request/response pairs for holding a book and confirming checkout.
+5. Distinguish "copies available" info from a "copy held" commitment.
+6. Describe atomicity, deduplication, and partial-error handling.
+7. Pick invariants and contention scenarios to test.
 
-Tự đối chiếu thiết kế bằng một câu hỏi: nếu một request được gửi lại, đến muộn hoặc chạy đồng thời với request khác, server còn bảo vệ được ý nghĩa nghiệp vụ mà hợp đồng đã hứa hay không?
+Check your design against one question: if a request is retried, arrives late, or runs concurrently with another request, does the server still protect the business meaning promised by the contract?

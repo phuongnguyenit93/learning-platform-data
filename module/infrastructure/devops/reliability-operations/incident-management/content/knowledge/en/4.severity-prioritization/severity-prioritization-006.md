@@ -1,358 +1,358 @@
-# Xử lý sự cố tác động nhỏ về số lượng nhưng nghiêm trọng về nghiệp vụ
+# Handling Incidents with Small Scope by Count but Severe Business Impact
 
-Một sự cố chỉ ảnh hưởng **một khách hàng** có thể làm gián đoạn nghĩa vụ thanh toán lớn; **một giao dịch** bị ghi trùng có thể tạo thiệt hại khó đảo ngược; **một bản ghi** lộ ra sai người có thể chứa thông tin đặc biệt nhạy cảm. Nếu đội trực chỉ nhìn tỷ lệ request lỗi hoặc số lượng tài khoản gặp lỗi, sự cố như vậy rất dễ bị xếp vào mức thấp, giao cho backlog và bỏ lỡ thời điểm giảm thiểu tổn hại.
+An incident affecting **a single customer** can disrupt a major payment obligation; **a single transaction** written twice can cause hard-to-reverse damage; **a single record** exposed to the wrong person can contain exceptionally sensitive information. If the on-call team only looks at failed request percentages or failing account counts, such incidents are easily relegated to low severity, pushed to the backlog, and miss the window to prevent harm.
 
-Trong chương **Phân cấp và ưu tiên** của module **DEVOPS_INCIDENT_MANAGEMENT**, bài này hướng dẫn đánh giá và ứng phó khi **blast radius nhỏ nhưng hậu quả nghiệp vụ lớn**. Nội dung kết nối việc phát hiện, phân cấp severity, thiết lập Incident Command, điều tra, khống chế và khôi phục, truyền thông tình huống khẩn cấp, postmortem không đổ lỗi, cải tiến runbook và diễn tập ứng phó.
+Within the **Severity and Prioritization** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module, this lesson guides assessment and response when **blast radius is small in count yet large in business consequence**. The material connects detection, severity classification, establishing Incident Command, investigation, containment and recovery, urgent communication, blameless postmortems, runbook improvement, and response drills.
 
-> **Nguyên tắc:** Số người dùng hoặc giao dịch bị ảnh hưởng là một chiều của severity, không phải kết luận cuối cùng. Cần xem **tính trọng yếu của tác vụ, mức tổn hại, khả năng đảo ngược, thời hạn nghiệp vụ, nghĩa vụ liên quan và độ tin cậy của bằng chứng**. Một sự cố phạm vi nhỏ có thể cần escalation tức thời ngay khi rủi ro được xác định là đáng kể.
+> **Principle:** The count of affected users or transactions is one dimension of severity, never the final verdict. Examine **task criticality, degree of harm, reversibility, business deadlines, associated obligations, and evidence confidence**. A small-scope incident may require immediate escalation as soon as significant risk is identified.
 
-Các mã `SEV1–SEV4` và `P0–P3` trong bài là **quy ước minh họa**, không phải thang chuẩn bắt buộc cho mọi tổ chức. Tên mức, ngưỡng khai báo, SLA, quyền phê duyệt, nhịp truyền thông và nghĩa vụ xử lý phải lấy từ chính sách đã được ban hành.
+The `SEV1–SEV4` and `P0–P3` codes in this lesson are **illustrative conventions**, not a mandatory standard scale for every organization. Level names, declaration thresholds, SLAs, approval authorities, communication cadences, and handling obligations must come from published organizational policy.
 
-## 1. Hiểu đúng “ít về số lượng, lớn về hậu quả”
+## 1. Understanding "Small in Count, Large in Consequence"
 
-### 1.1. Phạm vi và hậu quả là hai câu hỏi riêng
+### 1.1. Scope and Consequence Are Separate Questions
 
-| Câu hỏi | Góc nhìn phạm vi (blast radius) | Góc nhìn hậu quả nghiệp vụ |
+| Question | Scope Perspective (Blast Radius) | Business Consequence Perspective |
 |---|---|---|
-| Ai bị ảnh hưởng? | Bao nhiêu người dùng, tenant, đối tác, vùng, giao dịch? | Nhóm nào chịu trách nhiệm, có nghĩa vụ hoặc phụ thuộc trọng yếu? |
-| Hành trình nào lỗi? | Tỷ lệ lượt thử/thao tác không hoàn thành | Không thể thực hiện hoạt động nào: thanh toán, đối soát, xử lý quyền, truy cập dữ liệu? |
-| Bao lâu? | Cửa sổ quan sát, thời gian tác động đã xảy ra | Có mốc chót nào không thể bỏ lỡ hoặc tổn thất tăng theo thời gian? |
-| Dữ liệu ra sao? | Bao nhiêu bản ghi thiếu, sai hoặc có thể bị truy cập? | Bản ghi có thể phục hồi không; chứa bí mật, dữ liệu tài chính, dữ liệu cá nhân hoặc thông tin nhạy cảm nào? |
-| Có thể phục hồi? | Dịch vụ nào có fallback/rollback? | Workaround có an toàn, hợp lệ và thực tế dùng được trước hạn không? |
-| Độ chắc chắn? | Có dữ liệu đo trực tiếp hay chỉ ước lượng? | Hậu quả nào đã xác nhận, hậu quả nào mới có nguy cơ và ai kiểm chứng? |
+| Who is affected? | How many users, tenants, partners, regions, transactions? | Which group bears accountability, obligations, or critical dependencies? |
+| Which journey fails? | Percentage of failed attempts/operations | Which operation cannot happen: payment, reconciliation, permission handling, data access? |
+| For how long? | Observation window, elapsed duration of impact | Is there an unmissable cutoff or loss growing over time? |
+| What about data? | How many records are missing, wrong, or potentially accessible? | Are records recoverable; do they hold secrets, financial, personal, or sensitive data? |
+| Is recovery possible? | Which services have fallback/rollback? | Is the workaround safe, valid, and practically usable before deadline? |
+| How certain is it? | Is there direct measurement or only an estimate? | Which consequences are confirmed, which are merely at risk, and who verifies? |
 
-Ví dụ một hệ thống có 100.000 giao dịch/ngày, chỉ **2 giao dịch** ghi sai số tiền. Tỷ lệ hai giao dịch trên toàn bộ lưu lượng trông rất nhỏ, nhưng nếu cả hai có giá trị cao, đã đối soát với đối tác và khó đảo ngược, mức độ nghiêm trọng của **sai dữ liệu nghiệp vụ** cần được đánh giá độc lập với tỷ lệ HTTP lỗi.
+For example, a system handles 100,000 transactions/day, and only **2 transactions** record wrong monetary amounts. The ratio of two transactions over total traffic looks tiny, yet if both are high-value, already reconciled with a partner, and hard to reverse, the severity of **business data corruption** must be evaluated independently of HTTP error rates.
 
-Ngược lại, một khách hàng báo cáo lỗi hiển thị ở màn hình phụ không tự động trở thành SEV1 chỉ vì khách hàng đó có hợp đồng lớn. Chỉ nâng mức khi có **hậu quả cụ thể hoặc điều kiện ngoại lệ đã được phê duyệt**, và ghi bằng chứng.
+Conversely, a customer reporting a display glitch on a secondary screen does not automatically become SEV1 merely because that customer holds a large contract. Upgrade only when **concrete consequences or approved exception criteria** exist, and record the evidence.
 
-### 1.2. Sai lầm “tỷ lệ lỗi thấp = severity thấp”
+### 1.2. The "Low Error Rate = Low Severity" Fallacy
 
-Các kiểu suy luận không đủ cơ sở:
+Commonly flawed lines of reasoning:
 
-- “Chỉ 0,1% request lỗi” nhưng **100% phiên thanh toán** của một đối tác bị chặn.
-- “Chỉ một tenant” nhưng tenant đó là **nguồn dữ liệu điều khiển** cho một quy trình quan trọng.
-- “Chỉ một bản ghi sai” nhưng bản ghi đó là **giá trị nguồn** được nhân rộng tới hệ thống khác.
-- “Chỉ mất 60 giây” nhưng outage xảy ra ngay trước mốc chốt giao dịch không thể thực hiện lại.
-- “HTTP 200 và độ trễ bình thường” nhưng kết quả là **sai quyền, sai tiền hoặc sai dữ liệu**.
-- “Chưa thấy ai tải tệp công khai” nhưng audit thiếu và tệp chứa thông tin nhạy cảm.
+- "Only 0.1% request errors" while **100% of payment sessions** for one partner are blocked.
+- "Only one tenant" while that tenant is the **control data source** for a critical workflow.
+- "Only one wrong record" while that record is a **source value** replicated to other systems.
+- "Down for only 60 seconds" while the outage occurred right before an unrepeatable transaction cutoff.
+- "HTTP 200 and normal latency" while outcomes involve **wrong permissions, wrong money, or wrong data**.
+- "Nobody seen downloading the public file yet" while audits are missing and the file holds sensitive info.
 
-Điều cần báo cáo là **tập bị ảnh hưởng theo hành trình**, hậu quả ở tập đó và lý do mức này có ý nghĩa nghiệp vụ. Không dùng một tỷ lệ toàn cục để phủ nhận tác động tập trung.
+What must be reported is **the affected cohort by journey**, consequences on that cohort, and why that level carries business significance. Never use a global percentage to deny concentrated impact.
 
-### 1.3. Severity, priority và trạng thái của incident
+### 1.3. Severity, Priority, and Incident State
 
-**Severity** mô tả mức nghiêm trọng của tác động theo chính sách; **priority** trả lời hành động nào phải làm trước trong bối cảnh hiện tại. Ví dụ một canary mới gây lỗi ở 0,2% phiên chưa có thiệt hại lớn thực tế, nhưng kế hoạch rollout sắp nâng lên 100% trong 3 phút: severity hiện tại có thể còn thấp/trung bình, còn hành động **dừng rollout** có thể là `P0`.
+**Severity** describes the seriousness of impact per policy; **priority** answers which action must be done first in the current context. For example, a new canary causing errors on 0.2% of sessions has not caused major real harm yet, yet the rollout plan is about to ramp to 100% in 3 minutes: current severity may still be low/moderate, while the action **stop rollout** may be `P0`.
 
-Một incident đã từng có hậu quả rất lớn cần lưu **severity đỉnh** ngay cả khi đã giảm thiểu và công việc postmortem được xếp ưu tiên thấp hơn. Một số tổ chức giữ nguyên nhãn severity suốt vòng đời incident; khi đó vẫn cần trường tác động hiện tại và lịch sử rõ ràng.
+An incident that once caused very major consequences must retain its **peak severity** even after mitigation, when postmortem work is prioritized lower. Some organizations keep the severity label unchanged across the entire incident lifecycle; even then, separate current-impact and history fields are still needed.
 
-Không gộp severity của sự cố với priority của cảnh báo, priority ticket hậu kiểm hoặc thời hạn SLA: các hệ thống nhãn có thể giống chữ nhưng ý nghĩa khác nhau.
+Never conflate incident severity with alert priority, post-incident ticket priority, or SLA deadlines: labeling systems may share symbols while carrying different meanings.
 
-## 2. Những đặc điểm làm hậu quả vượt xa số lượng
+## 2. Characteristics That Push Consequences Far Beyond Count
 
-### 2.1. Nghiệp vụ có mốc chót không thể bù lại
+### 2.1. Business Deadlines That Cannot Be Made Up
 
-Một lỗi duy nhất trước thời điểm đóng sổ, khóa giao dịch, phát hành báo cáo hoặc thực hiện một nghĩa vụ quan trọng có thể làm **mất cơ hội thực hiện đúng hạn**. Retry thành công sau hạn không có nghĩa tác động đã được bù đắp.
+A single failure right before ledger close, trading cutoff, report issuance, or fulfilling a critical obligation can **forfeit the chance to execute on time**. A successful retry after the deadline does not mean the impact was undone.
 
-Hãy hỏi: hạn chót có thật và được ghi ở đâu? Ai xác nhận? Có đường xử lý dự phòng được chấp thuận không? Trễ hạn gây điều gì: phải làm lại thủ tục, chậm thanh toán, thất bại cam kết hay chỉ bất tiện nhỏ?
+Ask: Is the deadline real and where is it documented? Who confirmed it? Is there an approved backup path? What does missing the cutoff cause: redoing procedures, delayed settlement, breached commitment, or minor inconvenience?
 
-Không tự viện dẫn một mức phạt hay thời hạn pháp lý cụ thể nếu chưa được chủ nghiệp vụ/pháp lý xác nhận.
+Never cite a specific penalty or legal deadline on your own unless confirmed by business/legal owners.
 
-### 2.2. Tác động không thể đảo ngược hoặc sửa rất tốn kém
+### 2.2. Irreversible or Very Costly-to-Fix Impact
 
-Mất bản ghi nguồn duy nhất, ghi đè dữ liệu lịch sử hoặc tác động tới số dư có thể khó hoặc không thể sửa hoàn toàn. Ngay cả khi số người dùng ít, câu hỏi quan trọng là **dữ liệu có bản đúng độc lập để đối chiếu không** và **đường ghi sai còn hoạt động không**.
+Losing unique source records, overwriting historical data, or altering balances can be difficult or impossible to fully repair. Even with few users, the key questions are **whether an independent accurate copy exists for reconciliation** and **whether the faulty write path is still active**.
 
-Có backup không đủ để kết luận an toàn: backup có thể đã chứa lỗi, thiếu thay đổi mới, nằm trong cùng miền hỏng hoặc chưa được thử restore.
+Having backups is not enough to conclude safety: backups may already contain the bug, lack recent changes, reside in the same failing domain, or remain untested for restore.
 
-### 2.3. Bí mật, quyền truy cập và an toàn
+### 2.3. Secrets, Access Controls, and Safety
 
-Lỗi cấp quyền ở một đối tượng chứa dữ liệu nhạy cảm, một token có quyền rộng xuất hiện trong log hoặc một chức năng kiểm soát an toàn hoạt động sai có thể cần **escalation chuyên biệt** ngay cả khi chưa thấy nhiều người dùng bị ảnh hưởng.
+Misconfigured permissions on an object with sensitive data, a broad-scoped token appearing in logs, or a malfunctioning safety control may require **specialized escalation** even before many affected users are seen.
 
-Cần tách **đường truy cập trái phép tồn tại**, **khả năng đọc đã được xác minh**, **bằng chứng có người truy cập** và **phần chưa biết vì thiếu log**. Không khẳng định “đã rò rỉ” nếu mới có cấu hình đáng ngờ; cũng không suy “chưa ai đọc” chỉ vì thiếu log.
+Separate **unauthorized access path exists**, **confirmed readability**, **evidence of access**, and **unknowns due to missing logs**. Never claim "leaked" when only a suspicious config exists; nor assume "nobody read it" merely from missing logs.
 
-### 2.4. Một mắt xích nhỏ là điểm phụ thuộc trọng yếu
+### 2.4. One Small Link Is a Critical Dependency
 
-Một batch chỉ phục vụ một đối tác, một khóa cấu hình, một hàng đợi hoặc một kho dữ liệu nhỏ có thể nằm trên đường tới hạn của quy trình lớn. Sự cố tại điểm này có thể ảnh hưởng **gián tiếp** đến nhiều nghiệp vụ dù ít request tại điểm lỗi.
+A batch serving one partner, a configuration key, a queue, or a small datastore may sit on the critical path of a major workflow. A fault at this point can **indirectly** affect many business operations despite low request volume at the failing point.
 
-Cần chứng minh đường đi:
+Prove the path:
 
 ```mermaid
 flowchart LR
-    A["Một lỗi ở luồng nhỏ"] --> B["Hành trình nghiệp vụ trọng yếu bị chặn"]
-    B --> C["Hạn chót hoặc bất biến nghiệp vụ bị vi phạm"]
-    C --> D["Hậu quả tài chính, dữ liệu, hợp đồng hoặc vận hành"]
-    A --> E["Các dịch vụ khác vẫn bình thường"]
+    A["A fault in a small flow"] --> B["Critical business journey is blocked"]
+    B --> C["Deadline or business invariant is breached"]
+    C --> D["Financial, data, contractual, or operational harm"]
+    A --> E["Other services remain healthy"]
 ```
 
-Khi chưa chứng minh được tác động dây chuyền, ghi “có nguy cơ”, không gán mọi hệ thống phụ thuộc là đã bị lỗi.
+Before downstream impact is proven, mark it "at risk"—do not mark every dependent system as already failing.
 
-### 2.5. Tác động tập trung vào một nhóm người dùng
+### 2.5. Concentrated Impact on One User Cohort
 
-Tỷ lệ lỗi toàn cầu có thể thấp nhưng **100% nhóm nhỏ** lại không thực hiện được hành trình. Một tenant chỉ chiếm 0,4% người dùng toàn hệ thống có thể bị khóa hoàn toàn trước hạn nghiệp vụ của họ.
+Global error rate can be low while **100% of a small group** cannot execute the journey. A tenant representing 0.4% of system-wide users can be completely locked out right before its business cutoff.
 
-Báo cáo cả **tỷ lệ trong nhóm** và **tỷ lệ toàn cục**, kèm số tuyệt đối, thời lượng và nghĩa vụ của nhóm. Không suy severity từ nhãn “VIP” hoặc chức danh người báo lỗi.
+Report both **within-group rate** and **global rate**, alongside absolute numbers, duration, and cohort obligations. Never infer severity from a "VIP" label or the reporter's title.
 
-## 3. Thu thập bằng chứng để không bỏ sót hậu quả
+## 3. Gathering Evidence So Consequences Are Not Missed
 
-### 3.1. Bảng câu hỏi triage tối thiểu
+### 3.1. Minimum Triage Question Table
 
-| Chiều cần kiểm tra | Câu hỏi thực tế | Nguồn bằng chứng |
+| Dimension to Check | Practical Questions | Evidence Sources |
 |---|---|---|
-| Phạm vi quan sát | Bao nhiêu lượt thử, người dùng duy nhất, tenant, vùng bị ảnh hưởng? Mẫu số đúng chưa? | Journey SLI, RUM, event nghiệp vụ, support |
-| Hành trình trọng yếu | Người dùng không thể làm gì hoặc đã nhận kết quả sai nào? | Synthetic end-to-end, business event, phản ánh có xác minh |
-| Giá trị/hậu quả | Có tiền, dữ liệu cốt lõi, quyền truy cập, an toàn, điều kiện hợp đồng liên quan? | Chủ nghiệp vụ, chủ dữ liệu, security lead |
-| Tính không đảo ngược | Thiệt hại có thể hoàn tác an toàn, đầy đủ và đúng hạn không? | Backup restore test, reconciliation, cơ chế bù trừ |
-| Hạn chót | Tại thời điểm nào một hành động sửa chữa không còn hữu ích? | Lịch nghiệp vụ, nghĩa vụ hợp đồng được xác nhận |
-| Phạm vi tiềm năng | Lỗi có thể lan ra từ canary, retry, job, queue, replication hoặc cache không? | Rollout state, topology, trace, backlog |
-| Độ tin cậy | Điều gì đã xác nhận, đang ước lượng hoặc chưa biết? | Audit, log freshness, sample coverage, xác nhận người phụ trách |
+| Observed scope | How many attempts, unique users, tenants, regions are affected? Is the denominator right? | Journey SLI, RUM, business events, support |
+| Critical journey | What can users not do, or what wrong outcome did they receive? | End-to-end synthetics, business events, verified reports |
+| Value / consequence | Are money, core data, access controls, safety, or contract terms involved? | Business owner, data owner, security lead |
+| Irreversibility | Can harm be undone safely, completely, and on time? | Backup restore test, reconciliation, compensating mechanism |
+| Deadline | At what timestamp does a corrective action cease to be useful? | Business calendar, confirmed contractual obligations |
+| Potential scope | Can the fault spread via canary, retries, jobs, queues, replication, or cache? | Rollout state, topology, traces, backlog |
+| Confidence | What is confirmed, estimated, or unknown? | Audits, log freshness, sample coverage, owner verification |
 
-Chỉ số kỹ thuật cần **ánh xạ sang kết quả cuối của hành trình**. Ví dụ `HTTP 202 Accepted` từ một API đối soát chưa chứng minh báo cáo đã được tạo, được gửi và được đối tác nhận trước hạn.
+Technical metrics must **map to final journey outcomes**. For instance, `HTTP 202 Accepted` from a reconciliation API does not prove the report was generated, delivered, and received by the partner before cutoff.
 
-### 3.2. Tách tuyệt đối, tương đối và thiệt hại
+### 3.2. Separating Absolutes, Relatives, and Harm
 
-Ví dụ trong một cửa sổ 10 phút:
+Example within a 10-minute window:
 
-- 1 trong 4.000 lượt yêu cầu xác thực thất bại → tỷ lệ request lỗi `1 / 4.000 = 0,025%`.
-- Nhưng yêu cầu thất bại đó là **1 trong 1** thao tác tạo file đối soát của đối tác A trước hạn → **100% thao tác trọng yếu của đối tác** bị chặn.
-- Nếu toàn bộ đối tác khác vẫn bình thường, phạm vi toàn cục nhỏ nhưng hậu quả **đối với đối tác A** vẫn phải đánh giá theo mức nghiêm trọng thực tế.
+- 1 out of 4,000 authentication requests fails → request error rate `1 / 4,000 = 0.025%`.
+- Yet that failing request was **1 out of 1** reconciliation file-generation operation for Partner A before cutoff → **100% of the partner's critical operation** is blocked.
+- If all other partners are healthy, global scope is small yet consequences **for Partner A** must still be assessed at their actual severity.
 
-Tỷ lệ 100% trong nhóm mẫu chỉ có 1 thao tác chưa đủ để suy toàn bộ nền tảng mất dịch vụ; cần đối chiếu **hành trình, giá trị nghiệp vụ, trạng thái xử lý và khả năng retry trước hạn**.
+A 100% rate in a sample of 1 operation is not enough to infer the entire platform is down; cross-check **journey, business value, processing state, and retry feasibility before deadline**.
 
-### 3.3. Không đếm mất mát hoặc tác động bằng request
+### 3.3. Do Not Count Loss or Impact by Requests
 
-Một người dùng retry 20 lần có thể tạo 20 dòng lỗi; một yêu cầu có thể tạo nhiều thay đổi dữ liệu; một tenant có hàng nghìn người dùng; và một giao dịch giá trị lớn có thể sinh một request duy nhất. Vì thế phải phân biệt:
+One user retrying 20 times can generate 20 error lines; one request can trigger many data mutations; one tenant holds thousands of users; and one high-value transaction may emit a single request. Therefore, distinguish:
 
-- **Request lỗi:** tín hiệu kỹ thuật.
-- **Lượt thực hiện hành trình đủ điều kiện:** đơn vị đo thành công/thất bại nghiệp vụ.
-- **Người dùng/tenant duy nhất:** nhóm chịu tác động.
-- **Đối tượng dữ liệu hoặc giao dịch thật:** phạm vi cần đối soát và phục hồi.
-- **Giá trị/hậu quả:** tổn hại tài chính, tính đúng đắn, nghĩa vụ, quyền truy cập hoặc an toàn.
+- **Failed requests:** Technical signal.
+- **Eligible journey attempts:** Unit of business success/failure.
+- **Unique users/tenants:** Impacted cohorts.
+- **Data objects or real transactions:** Scope needing reconciliation and recovery.
+- **Value / consequence:** Financial harm, correctness, obligations, access control, or safety.
 
-Một báo cáo tốt ghi các đại lượng này song song, không thay thế lẫn nhau.
+A good report tracks these quantities side by side without substituting one for another.
 
-### 3.4. Khi dữ liệu còn chưa đầy đủ
+### 3.4. When Data Is Still Incomplete
 
-Nếu telemetry bị mất ở chính tuyến lỗi, số lượt request thất bại có thể giảm về 0 vì request không đến được backend. Nếu log audit thiếu, **không đủ căn cứ kết luận chưa có truy cập trái phép**. Với dấu hiệu hậu quả lớn, ghi **severity tạm thời và mức chắc chắn**, xác định người điều tra, nguồn cần bổ sung và thời điểm đánh giá lại.
+If telemetry drops on the very path failing, failed request counts can fall to 0 because requests never reach the backend. If audit logs are missing, **there is no basis to conclude zero unauthorized access**. For signs of major consequences, record **provisional severity and certainty**, assign an investigator, identify missing sources, and set a re-evaluation timestamp.
 
-Ví dụ: “Đã xác nhận một đối tác không nhận được báo cáo; chưa xác định có sai nội dung hoặc mất dữ liệu. Job đã dừng, đang kiểm tra bản xuất và mốc nhận của đối tác. Rủi ro bỏ lỡ hạn do chủ nghiệp vụ xác nhận.”
+Example: "Confirmed one partner has not received the report; data corruption or loss not yet determined. Job halted; checking export file and partner receipt timestamp. Risk of missing cutoff confirmed by business owner."
 
-## 4. Khung quyết định phân cấp cho sự cố ít đối tượng
+## 4. Classification Decision Framework for Small-Count Incidents
 
-### 4.1. Dùng tiêu chí ngoại lệ có căn cứ
+### 4.1. Use Justified Exception Criteria
 
-Thay vì “dưới 1% người dùng thì luôn SEV3/SEV4”, chính sách nên có một **nhánh kiểm tra ngoại lệ**:
+Instead of "under 1% of users is always SEV3/SEV4", policy should include an **exception check branch**:
 
-1. Có dấu hiệu **mất/ghi sai dữ liệu không thể phục hồi** hoặc kết quả nghiệp vụ trọng yếu bị sai?
-2. Có dấu hiệu **lộ dữ liệu nhạy cảm, sai phân quyền hoặc rủi ro an toàn**?
-3. Có **mốc hạn nghiệp vụ xác nhận** mà việc trì hoãn sẽ khiến giao dịch hoặc nghĩa vụ không thể hoàn tất?
-4. Có một **nhóm/tenant bị outage toàn phần** dù tỷ lệ trên toàn hệ thống thấp?
-5. Có **đường lan rộng** đã được chứng minh, sắp phát sinh và cần chặn ngay?
-6. Có bằng chứng hậu quả đã **lan sang hệ thống downstream** hoặc dữ liệu không thể tự đối soát?
+1. Signs of **unrecoverable data loss/corruption** or wrong critical business outcomes?
+2. Signs of **sensitive data exposure, authorization flaws, or safety risks**?
+3. **Confirmed business deadline** where delay prevents completing a transaction or obligation?
+4. **Total outage of a cohort/tenant** despite a low system-wide percentage?
+5. Proven **spread path** about to fire that needs immediate blocking?
+6. Evidence that consequences **spread downstream** or data cannot self-reconcile?
 
-Nếu bất kỳ câu nào là “có” hoặc có nghi ngờ đáng tin trong tình huống nguy hiểm, cần **escalate để đánh giá chính thức**; đây không phải quy tắc “mỗi câu có = tự động SEV1”. IC và các vai trò được ủy quyền áp tiêu chí thực tế, ghi bằng chứng và mốc cập nhật.
+If any answer is "yes" or there is credible suspicion in a hazardous situation, **escalate for formal assessment**; this is not a "one yes = automatic SEV1" rule. The IC and authorized roles apply actual criteria, recording evidence and update checkpoints.
 
-### 4.2. Ma trận minh họa theo tính trọng yếu và khả năng phục hồi
+### 4.2. Illustrative Matrix by Criticality and Recoverability
 
-| Hậu quả nghiệp vụ | Có workaround an toàn, kịp hạn và đã thử | Workaround chưa chắc hoặc không kịp hạn | Thiệt hại khó/không thể đảo ngược |
+| Business Consequence | Safe, Timely, Tested Workaround Exists | Workaround Uncertain or Too Late | Hard / Impossible-to-Reverse Harm |
 |---|---|---|---|
-| Phụ trợ, ít ảnh hưởng | Có thể xử lý theo sự cố mức thấp | Điều tra và xác nhận khách hàng bị chặn thực tế | Xem lại phân loại vì tính không đảo ngược |
-| Hành trình quan trọng của nhóm nhỏ | Có thể ở mức trung bình nếu hậu quả thực giảm và không có nghĩa vụ đặc biệt | Cần đánh giá ở mức cao hơn và điều phối sớm | Có thể đạt severity cao theo hậu quả, dù số lượng nhỏ |
-| Dữ liệu nhạy cảm, quyền truy cập, tiền, an toàn hoặc nghĩa vụ trọng yếu | Cần người chuyên trách xác nhận phương án và phần tồn dư | Escalation khẩn, ưu tiên khống chế | Phân loại nghiêm trọng theo chính sách và bằng chứng |
+| Secondary, minor impact | Can handle as low-severity incident | Investigate and confirm if customers are actually blocked | Re-examine classification due to irreversibility |
+| Critical journey for a small cohort | May be moderate if real harm is reduced and no special obligations apply | Requires higher-level review and early coordination | May reach high severity by consequence despite small count |
+| Sensitive data, access control, money, safety, or critical obligations | Specialist must confirm plan and residual scope | Urgent escalation; prioritize containment | Classify severely per policy and evidence |
 
-Ma trận chỉ giúp **tổ chức câu hỏi**, không mã hóa thành bảng SEV cố định. Một khoản tiền lớn chưa chắc tương đương thiệt hại đã xảy ra nếu có cơ chế bảo vệ; một nghĩa vụ quan trọng đã được đáp ứng bằng workaround có thể giảm hậu quả. Luôn phân biệt điều đã xảy ra với rủi ro có thể xảy ra.
+This matrix merely **organizes questions**, rather than encoding a rigid SEV lookup table. A large monetary figure does not automatically mean realized loss if safeguards held; a critical obligation satisfied via workaround can lower consequences. Always distinguish what happened from what might happen.
 
-### 4.3. So sánh severity với priority bằng ví dụ
+### 4.3. Comparing Severity vs. Priority by Example
 
-| Tình huống | Severity tạm thời có thể phù hợp | Priority hành động |
+| Scenario | Potentially Appropriate Provisional Severity | Action Priority |
 |---|---|---|
-| 0,2% traffic canary lỗi, chưa gây hậu quả lớn; 3 phút nữa mở rộng 100% | Mức hiện tại theo tác động đã xác minh, có thể SEV3 | **P0** dừng rollout trước khi tăng traffic |
-| Một đối tác chưa nhận file đúng hạn, có nguy cơ ảnh hưởng thanh toán trong ngày | SEV2 hoặc mức khác tùy hậu quả và nghĩa vụ được xác nhận | **P0/P1** khôi phục/đổi kênh trước deadline |
-| Hai giao dịch bị ghi trùng và có khả năng gây thiệt hại tài chính đáng kể | Theo tác động tài chính/dữ liệu, có thể SEV1/SEV2 | **P0** ngừng đường ghi trùng, đối soát |
-| Một tenant lỗi tính năng phụ, có workaround an toàn và không có hậu quả trọng yếu | Có thể SEV3/SEV4 | Priority theo kế hoạch và cam kết |
-| Incident trước đây đạt SEV1, dịch vụ và dữ liệu đã phục hồi, còn postmortem | Giữ **severity đỉnh SEV1** trong lịch sử | Công việc hậu kiểm có thể P2 nếu không còn rủi ro khẩn |
+| 0.2% canary traffic failing, no major harm yet; ramps to 100% in 3 minutes | Current level per verified impact, potentially SEV3 | **P0** halt rollout before traffic increases |
+| One partner missed file on time, risking same-day settlement | SEV2 or another level per confirmed consequences and obligations | **P0/P1** restore/switch channel before deadline |
+| Two transactions double-written with risk of material financial harm | Per financial/data impact, potentially SEV1/SEV2 | **P0** stop duplicate write path, reconcile |
+| One tenant hits bug in secondary feature; safe workaround exists, no critical harm | Potentially SEV3/SEV4 | Priority per plan and commitments |
+| Past incident reached SEV1; service and data recovered, postmortem remains | Keep **peak severity SEV1** in history | Postmortem work can be P2 if no urgent risk remains |
 
-Không tự gán thời gian SLA cố định từ tên `P0`/`P1`; quy định riêng của tổ chức mới quyết định mốc acknowledge, cập nhật và khôi phục.
+Never derive fixed SLA durations from the labels `P0`/`P1`; organizational policy defines acknowledgement, update, and recovery milestones.
 
-### 4.4. Quyền quyết định khi có xung đột
+### 4.4. Decision Authority Under Conflict
 
-IC hoặc vai trò được chính sách ủy quyền chịu trách nhiệm **điều phối và ghi quyết định phân cấp**. Người trực kỹ thuật cung cấp bằng chứng và khả năng khống chế; chủ nghiệp vụ xác nhận hậu quả/hạn chót; chủ dữ liệu xác nhận tính toàn vẹn; bảo mật/pháp lý tham gia nếu có nguy cơ lộ dữ liệu hoặc nghĩa vụ liên quan.
+The IC or policy-designated role is accountable for **coordinating and recording classification decisions**. Technical on-call supplies evidence and containment feasibility; business owners confirm consequences/deadlines; data owners confirm integrity; security/legal join if data exposure or statutory/contractual obligations are involved.
 
-Nếu thông tin chưa đủ, IC có thể duy trì mức tạm thời thận trọng và khởi động thao tác giảm hại đã được ủy quyền. Những bất đồng phải được ghi nhận ngắn gọn cùng dữ liệu thiếu và mốc xét lại, không để việc tranh luận nhãn SEV cản bước ngăn tổn hại.
+If information is insufficient, the IC may hold a conservative provisional level and initiate authorized harm-reduction actions. Disagreements should be logged concisely alongside missing data and review checkpoints—never let SEV label debates stall harm prevention.
 
-## 5. Quy trình ứng cứu từ phát hiện đến phục hồi
+## 5. Response Workflow from Detection to Recovery
 
-### 5.1. Trình tự điều phối
+### 5.1. Coordination Sequence
 
 ```mermaid
 flowchart TD
-    A["Phát hiện lỗi ảnh hưởng ít đối tượng"] --> B["Đo phạm vi và kiểm tra hậu quả nghiệp vụ"]
-    B --> C{"Có dữ liệu, nghĩa vụ, an toàn, bí mật hoặc hạn chót trọng yếu?"}
-    C -->|"Có/nghi ngờ có căn cứ"| D["Escalate đúng vai trò; gán SEV tạm thời"]
-    C -->|"Chưa có bằng chứng"| E["Triage theo tác động đã xác minh; tiếp tục theo dõi"]
-    D --> F["IC chọn hành động khống chế khẩn và owner"]
+    A["Detect fault affecting few subjects"] --> B["Measure scope and check business consequences"]
+    B --> C{"Critical data, obligations, safety, secrets, or deadline?"}
+    C -->|"Yes / credible suspicion"| D["Escalate right roles; assign provisional SEV"]
+    C -->|"No evidence yet"| E["Triage by verified impact; continue monitoring"]
+    D --> F["IC chooses urgent containment action and owner"]
     E --> F
-    F --> G["Giảm thiểu an toàn; bảo toàn chứng cứ"]
-    G --> H["Xác minh kết quả nghiệp vụ, dữ liệu và tác động tồn dư"]
-    H --> I{"Tiêu chí phục hồi đã đạt?"}
-    I -->|"Chưa"| B
-    I -->|"Đạt theo runbook"| J["Cập nhật truyền thông, đóng/chuyển hậu kiểm"]
+    F --> G["Mitigate safely; preserve evidence"]
+    G --> H["Verify business outcome, data, and residual impact"]
+    H --> I{"Recovery criteria met?"}
+    I -->|"No"| B
+    I -->|"Met per runbook"| J["Update comms, close/hand off to postmortem"]
 ```
 
-**Không dùng sơ đồ như bộ máy ra quyết định hoàn toàn tự động.** Mỗi nhánh cần dựa vào quyền hạn, quy trình an ninh, nghiệp vụ và mức ảnh hưởng thực tế.
+**Never use the diagram as a fully automated decision engine.** Every branch depends on authority, security/business procedures, and actual impact.
 
-### 5.2. Bước 1 — Khai báo cụ thể, không phụ thuộc % lỗi
+### 5.2. Step 1 — Declare Concretely, Independent of Error %
 
-Ngay khi có dấu hiệu, người trực mô tả trong một câu:
+As soon as signals appear, on-call states it in one sentence:
 
-> “Một đối tác không hoàn tất bước xuất báo cáo trước thời hạn, mặc dù tỷ lệ API lỗi toàn hệ thống dưới 0,1%; đang xác minh nguyên nhân và phương án chuyển kênh an toàn.”
+> "One partner has not completed report export before deadline, even though system-wide API error rate is below 0.1%; investigating root cause and safe channel switch."
 
-Cần ghi **thời điểm bắt đầu được biết, hành trình, đối tượng, bằng chứng, chưa biết, chủ việc**, tránh chỉ ghi “1 alert ở service X”.
+Record **when first noticed, journey, subjects, evidence, unknowns, owner**—avoid writing only "1 alert on service X".
 
-### 5.3. Bước 2 — Xác nhận hậu quả với người có thẩm quyền
+### 5.3. Step 2 — Confirm Consequences with Authorized Roles
 
-Trong sự cố nghiệp vụ đặc thù, người kỹ thuật có thể không tự biết một giao dịch bị trễ mang hậu quả gì. Chủ nghiệp vụ hoặc chủ dữ liệu phải xác nhận:
+In specialized business incidents, engineers may not know on their own what consequences a delayed transaction brings. The business or data owner must confirm:
 
-- Giao dịch/hành trình đó có bắt buộc đúng hạn không?
-- Hạn chót là **thời điểm nào, nguồn quy định nào** và timezone nào?
-- Có thể thực hiện bằng cách khác nhưng vẫn bảo đảm tính đúng đắn, bảo mật và lưu dấu vết không?
-- Việc đã xảy ra có tạo thiệt hại, mất dữ liệu, nghĩa vụ báo cáo hay chỉ rủi ro?
-- Ai phải phê duyệt thao tác thay đổi dữ liệu, thay luồng giao dịch hoặc thông báo?
+- Must that transaction/journey finish on time?
+- What is **the exact deadline, authoritative source**, and timezone?
+- Can it be completed via an alternative path while preserving accuracy, security, and audit trails?
+- Did what happened already cause harm, data loss, or reporting obligations—or only risk?
+- Who must approve data edits, flow changes, or notifications?
 
-Kết luận “khách hàng quan trọng” chỉ là tín hiệu phải hỏi kỹ, không phải bằng chứng tự động nâng severity.
+Concluding "important customer" is only a prompt to ask carefully, not automatic proof to raise severity.
 
-### 5.4. Bước 3 — Đặt priority cho hành động chặn thiệt hại
+### 5.4. Step 3 — Set Priority for Harm-Stopping Actions
 
-Tách **hành động phòng ngừa khẩn**, **giảm tác động**, **điều tra nguyên nhân** và **sửa căn nguyên dài hạn**. Thường nên ưu tiên chặn nguồn ghi sai, tạm dừng rollout gây lỗi, cô lập quyền truy cập không hợp lệ hoặc kích hoạt kênh dự phòng đã được kiểm chứng trước khi điều tra đầy đủ. Quyết định phụ thuộc mức an toàn và khả năng đảo ngược của thao tác.
+Separate **urgent preventive actions**, **impact reduction**, **root cause investigation**, and **long-term root cause fixes**. Usually prioritize blocking corrupt write sources, pausing faulty rollouts, isolating invalid access, or activating verified fallback channels before full root cause analysis. Decisions depend on action safety and reversibility.
 
-Mỗi hành động có **owner, điều kiện thực hiện, phương án rollback và người kiểm tra hiệu quả**. Một thao tác “khẩn” thiếu xác minh có thể tạo lỗi mới nặng hơn.
+Each action needs **an owner, execution criteria, rollback plan, and effectiveness verifier**. An unverified "urgent" action can create a worse secondary failure.
 
-### 5.5. Bước 4 — Giảm thiểu và bảo vệ bằng chứng
+### 5.5. Step 4 — Mitigate and Protect Evidence
 
-Nếu dữ liệu đang sai, không sửa trực tiếp hàng loạt chỉ để “cho dashboard xanh”. Lưu nguồn sự thật, timeline, mẫu ID bị ảnh hưởng và trạng thái hệ thống theo quy trình. Dừng đường gây sai trước, đối soát riêng rồi sửa theo phương án đã kiểm chứng.
+If data is corrupt, do not batch-edit directly just to "make dashboards green". Preserve the system of record, timeline, sample affected IDs, and system state per procedure. Stop the corrupting path first, reconcile separately, then repair via a verified plan.
 
-Nếu nghi ngờ lộ thông tin, ưu tiên thu hồi đường truy cập/secret theo runbook an ninh và giữ audit phù hợp; không đưa token, dữ liệu người dùng hoặc bản ghi nhạy cảm lên phòng incident rộng. Khả năng đọc trái phép chưa đồng nghĩa dữ liệu đã được truy cập, nhưng thiếu log không chứng minh an toàn.
+If exposure is suspected, prioritize revoking access paths/secrets per security runbook and keeping appropriate audits; never paste tokens, user data, or sensitive records into broad incident rooms. Unauthorized readability does not equal accessed data, yet missing logs do not prove safety.
 
-### 5.6. Bước 5 — Xác nhận khôi phục theo kết quả nghiệp vụ
+### 5.6. Step 5 — Verify Recovery by Business Outcomes
 
-Dịch vụ trả HTTP 200 chưa chứng minh:
+A service returning HTTP 200 does not prove:
 
-- Giao dịch đã hoàn thành **trước hoặc trong mốc chấp nhận được**;
-- Trạng thái dữ liệu và tiền **đúng sau retry/rollback**;
-- Bản ghi sai/mất đã được kiểm tra và sửa an toàn;
-- Dữ liệu nhạy cảm không còn **đường truy cập trái phép**;
-- Những người dùng/tenant đặc biệt bị ảnh hưởng đã phục hồi;
-- Backlog, báo cáo, hệ thống phụ thuộc và các đầu việc tồn dư đã được xử lý hoặc có quyết định rõ.
+- Transactions completed **before or within acceptable cutoff**;
+- Data and money states are **accurate after retry/rollback**;
+- Wrong/missing records were checked and safely repaired;
+- Sensitive data no longer has an **unauthorized access path**;
+- Specifically affected users/tenants recovered;
+- Backlogs, reports, dependent systems, and residual items were handled or clearly decided.
 
-Đặt tiêu chí `resolved` từ đầu, ghi bằng chứng và người xác nhận. Nếu chính sách cho phép đóng incident khi vẫn có remediation dài hạn, phải tách rõ **khôi phục dịch vụ** và **tổn hại cần xử lý tiếp**.
+Define `resolved` criteria up front, recording evidence and verifier. If policy allows closing while long-term remediation persists, clearly separate **service restoration** from **follow-up harm handling**.
 
-## 6. Sáu tình huống thực tế để luyện quyết định
+## 6. Six Practical Scenarios to Practice Decisions
 
-### Tình huống A — Một đối tác không gửi được hồ sơ đúng hạn
+### Scenario A — One Partner Cannot Submit Files on Time
 
-Một nền tảng phục vụ hàng trăm đối tác. Trong 20 phút, duy nhất đối tác A không xuất được bộ dữ liệu đối soát; tổng API lỗi dưới 0,05%. Hệ thống bên nhận có hạn tiếp nhận cụ thể sau 12 phút, được đại diện nghiệp vụ xác nhận.
+A platform serves hundreds of partners. Over 20 minutes, only Partner A fails to export its reconciliation dataset; overall API errors are under 0.05%. The receiving system has a hard ingestion cutoff in 12 minutes, confirmed by the business representative.
 
-**Đánh giá:** phạm vi đối tác nhỏ, nhưng hành trình “nộp dữ liệu đúng hạn” có nguy cơ thất bại hoàn toàn. Phải xác minh tính không thể lùi hạn, khả năng dùng kênh thay thế và việc gửi lại sau hạn có còn hiệu lực hay không.
+**Assessment:** Partner scope is small, yet the "submit data on time" journey faces total failure. Verify non-extendability of the deadline, fallback channel availability, and whether late submission remains valid.
 
-**Phân cấp minh họa:** severity có thể ở **SEV2** nếu nghĩa vụ trọng yếu đang bị gián đoạn theo chính sách, hoặc mức khác khi tác động thực được làm rõ; không quyết định từ `0,05%`.
+**Illustrative classification:** Severity could be **SEV2** if a critical obligation is disrupted per policy, or another level as real impact clarifies; never decide from `0.05%`.
 
-**Priority:** ưu tiên phục hồi hoặc chuyển kênh trước hạn; IC giao người xác nhận dữ liệu đầy đủ và bên nhận đã tiếp nhận, không chỉ theo dõi “job succeeded”.
+**Priority:** Prioritize restoring or switching channels before cutoff; IC assigns someone to verify data completeness and partner receipt, not just watch "job succeeded".
 
-**Khôi phục:** đối chiếu checksum/số bản ghi và xác nhận receipt của đối tác; nếu quá hạn, tiếp tục theo dõi hậu quả và nghĩa vụ thay vì tuyên bố không có tác động.
+**Recovery:** Cross-check checksums/record counts and confirm partner receipt; if cutoff passed, track consequences and obligations instead of claiming zero impact.
 
-### Tình huống B — Ba giao dịch thanh toán sai nhưng hệ thống tổng thể khỏe
+### Scenario B — Three Payment Transactions Wrong While Overall System Looks Healthy
 
-Ba giao dịch có kết quả thu tiền không khớp giá trị đã được khách hàng phê duyệt. Hầu hết request phản hồi thành công dưới 500 ms; lỗi xuất hiện sau thay đổi idempotency và có thể còn tái diễn.
+Three transactions captured amounts mismatched with what customers approved. Most requests return success under 500 ms; the bug appeared after an idempotency change and could recur.
 
-**Đánh giá:** ba giao dịch là **phạm vi đã xác nhận**, chưa phải phạm vi cuối. Nghiệp vụ tiền và correctness có thể mang hậu quả lớn hơn tỷ lệ số lượng; cần xác minh tổng giá trị, tính đảo ngược và tất cả giao dịch đi qua phiên bản lỗi.
+**Assessment:** Three transactions is the **confirmed scope**, not the final scope. Money and correctness carry consequences beyond count ratios; verify total value, reversibility, and all transactions passing through the buggy version.
 
-**Phân cấp minh họa:** **SEV1/SEV2 tùy thiệt hại thực, giá trị, nghĩa vụ và chính sách**. Không tự hạ vì chỉ có ba giao dịch, cũng không tự gán SEV1 khi chưa có căn cứ.
+**Illustrative classification:** **SEV1/SEV2 depending on actual harm, value, obligations, and policy.** Never auto-lower for "only three transactions", nor auto-assign SEV1 without evidence.
 
-**Priority:** chặn đường ghi sai an toàn, bảo toàn ID/bằng chứng, đối soát với nguồn thanh toán và phối hợp chủ nghiệp vụ trước khi thực hiện sửa/hoàn tiền.
+**Priority:** Safely block the corrupt write path, preserve IDs/evidence, reconcile with the payment source, and coordinate with business before fixing/refunding.
 
-**Khôi phục:** không phát sinh sai mới, tất cả giao dịch thuộc cửa sổ nguy cơ được kiểm tra, giao dịch sai được xử lý đúng quy trình và downstream nhất quán.
+**Recovery:** No new discrepancies occur, all transactions in the risk window are checked, wrong ones are processed per rules, and downstream is consistent.
 
-### Tình huống C — Một tài liệu nhạy cảm có thể đọc bởi sai tenant
+### Scenario C — One Sensitive Document Readable by Wrong Tenant
 
-Chỉ một tài liệu của tenant B bị cấu hình quyền sai và có thể được tenant A tải qua đường dẫn không kiểm tra đối tượng. Log truy cập thiếu trong một phần thời gian cấu hình sai tồn tại.
+Only one document belonging to Tenant B was misconfigured and downloadable by Tenant A via a path lacking object checks. Access logs are missing for part of the time the misconfiguration existed.
 
-**Đánh giá:** số bản ghi nhỏ; điều cần xét là **mức nhạy cảm**, đối tượng có quyền truy cập, thời gian phơi nhiễm, xác nhận đọc được trái phép và giới hạn audit.
+**Assessment:** Record count is small; evaluate **sensitivity**, who had access, exposure duration, confirmed unauthorized readability, and audit limits.
 
-**Phân cấp minh họa:** escalation bảo mật khẩn; severity tạm thời theo chính sách dữ liệu, có thể cao dù chỉ một đối tượng. Không khẳng định tài liệu đã bị tải khi chưa có bằng chứng.
+**Illustrative classification:** Urgent security escalation; provisional severity per data policy, potentially high even for one object. Never assert the document was downloaded without evidence.
 
-**Priority:** đóng đường truy cập, kiểm tra đường dẫn liên quan và bản sao/cache, bảo toàn log, phối hợp an ninh/pháp lý nếu phù hợp.
+**Priority:** Close the access path, inspect related paths and copies/caches, preserve logs, and coordinate security/legal where appropriate.
 
-**Khôi phục:** đường đọc sai quyền được xác nhận đã đóng; hồ sơ điều tra, phạm vi dữ liệu và quyết định xử lý tồn dư vẫn phải hoàn tất theo quy trình.
+**Recovery:** Unauthorized read path confirmed closed; investigation records, data scope, and residual handling decisions must still finish per procedure.
 
-### Tình huống D — Một bản ghi nguồn bị ghi đè trước kỳ chốt
+### Scenario D — One Source Record Overwritten Before Close
 
-Một tác vụ migration ghi sai bản ghi cấu hình điều khiển phép tính đối soát của nhiều giao dịch. API vẫn hoạt động; chỉ một bản ghi bị sửa nhưng báo cáo sắp được phát hành từ dữ liệu phụ thuộc.
+A migration task miswrote a config record controlling reconciliation math for many transactions. APIs still work; only one record changed, yet reports are about to be issued from dependent data.
 
-**Đánh giá:** kiểm tra bản ghi là system of record hay bản sao, các phép tính đã dùng nó, cơ chế phát tán sai lệch và khả năng khôi phục giá trị đúng. **Một bản ghi** có thể là điểm lỗi chung ảnh hưởng nhiều kết quả.
+**Assessment:** Check whether the record is a system of record or a copy, which calculations used it, propagation mechanisms, and recoverability of the true value. **One record** can be a single point of failure corrupting many outputs.
 
-**Phân cấp minh họa:** phân cấp theo hậu quả correctness và mức không đảo ngược, không theo một dòng database; có thể cần đánh giá nghiêm trọng nếu báo cáo sai đã hoặc sắp phát hành.
+**Illustrative classification:** Classify by correctness consequences and irreversibility, not "one database row"; may need severe classification if wrong reports were or are about to be published.
 
-**Priority:** chặn phát hành sai nếu được ủy quyền, giữ bản dữ liệu cần đối soát, thử sửa ở phạm vi an toàn và xác nhận bằng bất biến nghiệp vụ.
+**Priority:** Block wrong issuance if authorized, retain data needed for reconciliation, test safe repair, and verify with business invariants.
 
-**Khôi phục:** nguồn đúng được chứng minh, báo cáo tái tính/đối chiếu, người chịu trách nhiệm xác nhận mọi đầu ra phụ thuộc.
+**Recovery:** Trusted source proven, reports recomputed/reconciled, accountable owner confirms all dependent outputs.
 
-### Tình huống E — Canary ảnh hưởng ít người nhưng chuẩn bị mở rộng
+### Scenario E — Canary Affects Few Users Yet Is About to Expand
 
-Một canary chiếm 0,2% traffic bắt đầu gây timeout cho một hành trình quan trọng. Hệ thống tự tăng lên 100% traffic trong 4 phút nếu không có can thiệp.
+A canary carrying 0.2% of traffic begins timing out on a critical journey. The system auto-scales to 100% traffic in 4 minutes without intervention.
 
-**Đánh giá:** tác động **đang xảy ra** còn nhỏ; nguy cơ lan rộng cao được xác minh bằng kế hoạch rollout. Cần tránh coi dự báo 100% là tác động đã xảy ra.
+**Assessment:** **Ongoing** impact is still small; high spread risk is verified by the rollout schedule. Avoid treating projected 100% as already realized impact.
 
-**Phân cấp minh họa:** severity dựa trên tác động hiện tại và chính sách, có thể SEV3 tạm thời; **priority P0** cho thao tác dừng rollout có thể được biện minh rõ.
+**Illustrative classification:** Severity based on current impact and policy, potentially provisional SEV3; **priority P0** to stop rollout is clearly justified.
 
-**Priority:** đóng băng rollout trước mốc tăng, kiểm tra traffic thực tế đã ngừng mở rộng, rồi điều tra nguyên nhân và đánh giá người dùng canary.
+**Priority:** Freeze rollout before the ramp point, verify real traffic stopped expanding, then investigate root cause and assess canary users.
 
-**Khôi phục:** xác nhận hành trình canary hoạt động sau rollback hoặc có phương án xử lý; không tiếp tục rollout khi chưa có bằng chứng.
+**Recovery:** Confirm canary journey works post-rollback or has a handling plan; never resume rollout without evidence.
 
-### Tình huống F — Một khách hàng lớn báo lỗi phụ trợ nhưng có workaround
+### Scenario F — Major Customer Reports Secondary Bug with Workaround
 
-Một tổ chức có giá trị hợp đồng cao báo lỗi màn hình tùy chỉnh hiển thị một nhãn sai. Kết quả nghiệp vụ, dữ liệu và giao dịch cốt lõi vẫn đúng, có workaround đơn giản đã được xác nhận, không có hạn nghiệp vụ liên quan.
+An organization with a high-value contract reports a custom screen displaying a wrong label. Business results, data, and core transactions remain accurate, a simple verified workaround exists, and no business deadline is involved.
 
-**Đánh giá:** phạm vi một tổ chức, hậu quả nhỏ và có thể đảo ngược. Yếu tố giá trị hợp đồng cần ghi nhận để phục vụ phối hợp hỗ trợ nhưng **không tự tạo mức nghiêm trọng kỹ thuật cao**.
+**Assessment:** Single-organization scope, minor and reversible consequence. Contract value is noted for support coordination, **yet does not automatically create high technical severity**.
 
-**Phân cấp minh họa:** có thể SEV3/SEV4 tùy tiêu chí chính sách; priority theo cam kết khách hàng và mức độ khẩn thực tế.
+**Illustrative classification:** Potentially SEV3/SEV4 per policy criteria; priority per customer commitments and real urgency.
 
-**Xác nhận:** sửa nhãn, kiểm tra đúng cho tenant, xác nhận người dùng thực hiện được tác vụ. Đây là phản ví dụ giúp tránh việc nâng mọi sự cố của khách hàng lớn lên SEV1.
+**Verification:** Fix label, verify accuracy for tenant, confirm users complete tasks. This counterexample prevents escalating every minor bug from a large customer to SEV1.
 
-## 7. Điều phối nhiều sự cố cạnh tranh nguồn lực
+## 7. Coordinating Multiple Competing Incidents
 
-Giả sử cùng thời điểm có:
+Suppose concurrently there are:
 
-- **Incident A:** 15% người dùng gặp độ trễ cao khi xem trang gợi ý; có fallback vẫn hoàn tất mua hàng.
-- **Incident B:** một lệnh xử lý dữ liệu bị nghi ghi đè bản gốc không thể phục hồi; job tiếp theo chuẩn bị chạy sau 5 phút.
-- **Incident C:** một đối tác không nộp được báo cáo trước hạn; có kênh dự phòng nhưng chưa được xác minh tính đúng đắn.
+- **Incident A:** 15% of users see high latency on recommendations; fallback lets checkout finish.
+- **Incident B:** A data-processing command is suspected of overwriting an unrecoverable origin; next job runs in 5 minutes.
+- **Incident C:** One partner cannot submit a report before cutoff; backup channel exists but correctness is unverified.
 
-Không thể xếp thứ tự chỉ bằng `15% > 1 đối tác > 1 bản ghi`. IC cần đánh giá hậu quả nếu chậm trễ:
+You cannot rank solely by `15% > 1 partner > 1 record`. The IC must weigh consequences of delay:
 
-| Đầu việc | Hậu quả nếu chậm thêm | Bước tiếp theo cần cân nhắc |
+| Work Item | Consequence of Further Delay | Next Step to Consider |
 |---|---|---|
-| Chặn job B | Có thể phá hủy dữ liệu không phục hồi | Ưu tiên khống chế an toàn và bảo vệ bản tốt |
-| Xử lý C trước hạn | Có thể bỏ lỡ nghĩa vụ nghiệp vụ | Giao đầu mối kiểm chứng kênh dự phòng, xác nhận tiếp nhận |
-| Ổn định A | Trải nghiệm suy giảm có thể kéo dài hoặc lan rộng | Duy trì owner, giám sát xu hướng, giảm tải/fallback nếu cần |
+| Block Job B | Potential unrecoverable data destruction | Prioritize safe containment and protecting good copies |
+| Handle C before cutoff | Potential missed business obligation | Assign lead to verify backup channel, confirm receipt |
+| Stabilize A | Degraded experience may persist or spread | Keep owner, monitor trend, shed load/fallback if needed |
 
-Quyết định thứ tự cuối phụ thuộc mức độ chắc chắn, nghĩa vụ và nguồn lực thực. Với nhiều incident song song, có thể cần các IC hoặc nhóm xử lý riêng theo quy mô, nhưng phải có kênh điều phối chung nếu cùng dùng dependency và chuyên gia. Priority thấp hơn **không đồng nghĩa bỏ giám sát hoặc ngừng cập nhật**.
+Final ordering depends on certainty, obligations, and real resources. With parallel incidents, separate ICs or response tracks may be needed by scale, yet a shared coordination channel is vital when sharing dependencies and specialists. Lower priority **does not mean dropping monitoring or updates**.
 
-## 8. Mẫu runbook dành cho sự cố quy mô nhỏ nhưng hệ quả lớn
+## 8. Runbook Template for Small-Scale, High-Consequence Incidents
 
-### 8.1. Điều kiện phát hiện và escalation
+### 8.1. Detection and Escalation Criteria
 
-Ví dụ khung runbook minh họa:
+Illustrative runbook framework:
 
-| Trường | Câu hỏi phải hoàn tất | Chủ trách nhiệm đề xuất |
+| Field | Questions to Complete | Suggested Owner |
 |---|---|---|
-| `impact_scope` | Có bao nhiêu user/tenant/transaction đã xác nhận; nhóm nào 100% bị chặn? | On-call + chủ dịch vụ |
-| `critical_journey` | Tác vụ lỗi có phải hành trình trọng yếu không? | Chủ sản phẩm/nghiệp vụ |
-| `business_deadline` | Có hạn chót đã xác minh và còn bao lâu? | Chủ nghiệp vụ |
-| `data_risk` | Có mất/sai/lộ dữ liệu, mức không đảo ngược và bảo mật không? | Chủ dữ liệu + bảo mật |
-| `mitigation_options` | Phương án khống chế nào được phép, an toàn, có thể xác minh? | Chủ kỹ thuật |
-| `severity_provisional` | Mức tác động tạm thời theo chính sách, chứng cứ và độ tin cậy? | IC hoặc vai trò được ủy quyền |
-| `priority_next_action` | Thao tác nào phải làm trước; hậu quả của trì hoãn? | IC + owner |
-| `next_review` | Khi nào xét lại mức phân cấp và truyền thông? | IC + đầu mối truyền thông |
+| `impact_scope` | How many users/tenants/transactions confirmed; which cohort is 100% blocked? | On-call + service owner |
+| `critical_journey` | Is the failing task a critical journey? | Product/business owner |
+| `business_deadline` | Is there a verified cutoff and how much time remains? | Business owner |
+| `data_risk` | Is there data loss/corruption/exposure, irreversibility, and security risk? | Data owner + security |
+| `mitigation_options` | Which containment options are authorized, safe, and verifiable? | Technical lead |
+| `severity_provisional` | Provisional impact level per policy, evidence, and confidence? | IC or authorized role |
+| `priority_next_action` | Which action goes first; consequences of delay? | IC + owner |
+| `next_review` | When to revisit classification and communications? | IC + comms lead |
 
-**Không thiết kế cảnh báo dựa hoàn toàn vào số request vượt ngưỡng.** Nên kết hợp sự kiện business: job giao dịch trọng yếu thất bại, bất biến tài chính vi phạm, permission drift, mất khả năng xử lý của tenant có cam kết riêng, hoặc cảnh báo sắp tới hạn nghiệp vụ. Ngưỡng và nguồn sự kiện cần được chủ trách nhiệm định nghĩa trước.
+**Do not design alerts solely around request-count thresholds.** Combine business events: critical transaction job failures, financial invariant breaches, permission drift, processing outage for a tenant with dedicated commitments, or approaching business-deadline warnings. Thresholds and event sources must be pre-defined by accountable owners.
 
-### 8.2. Pseudocode triage có nhánh ngoại lệ
+### 8.2. Triage Pseudocode with Exception Branch
 
 ```text
 incident = validate_user_or_business_impact(signal)
@@ -380,9 +380,9 @@ record_severity_priority_evidence_and_timeline()
 verify_mitigation_and_user_outcome()
 ```
 
-Đây là **mã giả để thảo luận**, không phải engine tự chạy hoặc thay thẩm quyền của IC. Một tín hiệu “có khả năng” chưa tự động xác nhận tác động, nhưng có thể đủ để kích hoạt điều tra hoặc khống chế sớm.
+This is **pseudocode for discussion**, not an automated engine or replacement for IC authority. A "potential" signal does not automatically confirm impact, yet can suffice to trigger early investigation or containment.
 
-### 8.3. Mẫu ghi nhận sự cố
+### 8.3. Incident Record Template
 
 ```yaml
 incident_id: INC-SMALL-SCOPE-EXAMPLE
@@ -396,128 +396,128 @@ confirmed_scope:
   affected_business_operations: 1
   affected_users_unique: unknown
 potential_scope:
-  dependent_operations: "Đang xác minh"
+  dependent_operations: "Verifying"
 critical_business_impact:
-  journey: "Xuất bộ dữ liệu đối soát"
-  deadline: "16:00 ICT theo xác nhận chủ nghiệp vụ"
-  consequence: "Nguy cơ không hoàn tất đúng hạn"
-  irreversible: "Chưa xác định"
+  journey: "Export reconciliation dataset"
+  deadline: "16:00 ICT per business owner confirmation"
+  consequence: "Risk of missing on-time completion"
+  irreversible: "Undetermined"
 next_action:
   priority: P0
-  description: "Chuyển sang kênh dự phòng đã kiểm chứng trước hạn"
+  description: "Switch to verified backup channel before deadline"
   owner: "Incident technical lead"
 verification:
-  evidence: "Xác nhận receipt từ bên nhận và đối chiếu bản xuất"
+  evidence: "Receipt confirmation from recipient and export reconciliation"
   status: pending
 unknowns:
-  - "Kênh dự phòng có giữ đúng tất cả bản ghi không?"
-  - "Có giao dịch nào đã xử lý nhưng chưa được ghi nhận không?"
-next_review: "Sau xác nhận kênh dự phòng và kết quả đối soát"
+  - "Does the backup channel retain all records accurately?"
+  - "Were any processed transactions left unrecorded?"
+next_review: "After backup channel confirmation and reconciliation results"
 ```
 
-Các giá trị **chỉ là tình huống giả định**. Trường `affected_users_unique: unknown` cố ý không đặt bằng 0. Khi triển khai thật, lưu bằng chứng nhạy cảm trong kho có kiểm soát quyền, để báo cáo rộng chỉ chứa thông tin cần thiết.
+Values are **hypothetical scenarios only**. `affected_users_unique: unknown` deliberately avoids `0`. In real operations, store sensitive evidence in access-controlled repositories so broad reports contain only necessary information.
 
-## 9. Truyền thông khi phạm vi nhỏ nhưng hậu quả lớn
+## 9. Communicating When Scope Is Small Yet Consequence Is Large
 
-### 9.1. Truyền thông nội bộ: cụ thể nhưng không phóng đại
+### 9.1. Internal Communication: Specific Without Exaggeration
 
-Người tham gia cần hiểu tại sao sự cố ít đối tượng vẫn được huy động nghiêm túc. Một cập nhật ngắn có thể là:
+Participants need to understand why a low-count incident still receives serious mobilization. A concise update:
 
-> **15:42 ICT — Incident đối soát đối tác A đang xử lý**
+> **15:42 ICT — Partner A Reconciliation Incident Active**
 >
-> - **Đã xác nhận:** Chỉ một đối tác không thể xuất báo cáo, 1/1 thao tác xuất bắt buộc trong kỳ thất bại. Các đối tác khác chưa có bằng chứng bị tác động.
-> - **Hậu quả:** Hạn nhận 16:00 ICT đã được chủ nghiệp vụ xác nhận; xuất trễ có thể vi phạm cam kết.
-> - **Severity:** SEV2 tạm thời theo chính sách giả định; IC sẽ xét lại khi có kết quả gửi dự phòng.
-> - **Priority:** P0 cho thao tác gửi qua kênh dự phòng đã được kiểm chứng.
-> - **Hành động/owner:** Kỹ thuật xuất dữ liệu và đối soát; chủ nghiệp vụ xác nhận receipt bên nhận.
-> - **Chưa rõ:** File lần đầu có thiếu bản ghi hoặc đã được nhận một phần hay không.
-> - **Cập nhật tiếp:** Sau kiểm tra receipt và bản ghi đối soát, theo nhịp runbook.
+> - **Confirmed:** Only one partner cannot export reports; 1/1 mandatory cycle export failed. No evidence of impact on other partners.
+> - **Consequence:** 16:00 ICT ingestion deadline confirmed by business owner; late export risks breaching commitment.
+> - **Severity:** Provisional SEV2 per hypothetical policy; IC will review once backup delivery results arrive.
+> - **Priority:** P0 to deliver via verified backup channel.
+> - **Actions / Owners:** Engineering exporting and reconciling data; business owner confirming partner receipt.
+> - **Unknowns:** Whether the first file lacked records or was partially received.
+> - **Next update:** After checking receipt and reconciliation records, per runbook cadence.
 
-Thay vì “chỉ một đối tác”, hãy nói chính xác **một đối tác có một tác vụ trọng yếu đang bị chặn**. Cùng lúc tránh khẳng định “đã vi phạm hợp đồng” khi hạn chưa qua hoặc nghĩa vụ chưa được xác nhận.
+Instead of "only one partner", state precisely **one partner has one critical task blocked**. Avoid claiming "contract breached" while the deadline has not passed or obligations remain unconfirmed.
 
-### 9.2. Truyền thông bên ngoài: diễn đạt tác động đã xác minh
+### 9.2. External Communication: Express Verified Impact
 
-Với khách hàng/đối tác, mô tả điều họ thực sự không làm được, khoảng thời gian, phương án khắc phục, cách xác nhận kết quả và lần cập nhật tiếp theo. Không đưa mã nội bộ `P0` hoặc SEV vào thông báo nếu đối tượng không dùng thang đó.
+For customers/partners, describe what they truly cannot do, timeframe, remediation steps, how outcomes will be confirmed, and the next update time. Never expose internal `P0` or SEV codes if the audience does not use that scale.
 
-Khi có nguy cơ lộ dữ liệu, thanh toán sai, nghĩa vụ hợp đồng hoặc quy trình pháp lý, các thông báo chính thức phải qua đầu mối được ủy quyền. Không công bố danh tính, dữ liệu nhạy cảm, thông tin truy cập hoặc kết luận chưa có bằng chứng.
+When exposure risk, wrong money, contractual obligations, or legal workflows are involved, official notices must pass through authorized leads. Never publish identities, sensitive data, access details, or unverified conclusions.
 
-### 9.3. Giữ lịch sử quyết định
+### 9.3. Preserving Decision History
 
-Mỗi lần thay severity/priority cần ghi:
+Each severity/priority change should record:
 
-- **Thời điểm và người quyết định**.
-- **Bằng chứng mới:** số liệu giao dịch, xác nhận hạn, kết quả đối soát, audit hoặc xác nhận khôi phục.
-- **Lý do nâng/hạ**, bao gồm vì sao mức ảnh hưởng nhỏ không đủ để hạ severity.
-- **Những người/nhóm đã được thông báo**.
-- **Mốc đánh giá tiếp theo** và phần chưa biết.
+- **Timestamp and decision maker**.
+- **New evidence:** transaction counts, deadline confirmation, reconciliation results, audits, or recovery verification.
+- **Reason for upgrade/downgrade**, including why small count did not justify lowering severity.
+- **Who/which groups were notified**.
+- **Next evaluation checkpoint** and unknowns.
 
-Postmortem không đổ lỗi cần đọc các quyết định trong **bối cảnh thông tin lúc đó**, không dựa vào kết luận chỉ biết sau khi sự cố kết thúc.
+Blameless postmortems must read decisions in **the information context available at that moment**, never judging from conclusions known only after closure.
 
-## 10. Xác nhận khôi phục và đánh giá lại hậu quả tồn dư
+## 10. Verifying Recovery and Reassessing Residual Consequences
 
-### 10.1. Các mức khôi phục cần phân biệt
+### 10.1. Recovery Stages to Distinguish
 
-| Mức tiến triển | Điều đã đạt | Điều còn phải kiểm tra |
+| Progress Stage | What Is Achieved | What Still Needs Checking |
 |---|---|---|
-| **Đã chặn nguồn gây lỗi** | Job sai dừng, rollout ngưng, đường truy cập sai đóng | Hậu quả trước đó đã tạo ra và bản sao/luồng phụ thuộc |
-| **Đã khôi phục giao diện/API** | Request mới trả kết quả bình thường | Hành trình thực sự hoàn thành đúng và kịp hạn |
-| **Đã khôi phục nghiệp vụ** | Giao dịch, báo cáo hoặc quyền truy cập hoạt động lại | Dữ liệu tồn dư, đối soát, khách hàng bị ảnh hưởng trước đó |
-| **Đã xác minh toàn bộ tác động** | Danh sách đối tượng ảnh hưởng được xử lý hoặc đánh giá, chứng cứ lưu giữ | Nghĩa vụ thông báo, remediation dài hạn và follow-up theo chính sách |
-| **Đủ điều kiện resolved** | Các tiêu chí đóng incident theo runbook được đáp ứng | Chuyển postmortem, cải tiến, theo dõi việc phòng ngừa tái diễn |
+| **Error source blocked** | Faulty job halted, rollout stopped, wrong access closed | Prior consequences already created and dependent copies/flows |
+| **UI / API restored** | New requests return normal responses | Journey actually finishes accurately and on time |
+| **Business restored** | Transactions, reports, or access work again | Residual data, reconciliation, previously affected customers |
+| **Full impact verified** | Affected objects processed or evaluated, evidence preserved | Notification obligations, long-term remediation, follow-up per policy |
+| **Eligible for resolved** | Runbook closure criteria met | Hand off to postmortem, improvements, recurrence tracking |
 
-Một thao tác nhỏ nhưng sai dữ liệu trọng yếu có thể yêu cầu **nhiều thời gian đối soát** hơn sửa lỗi code. Sự cố chỉ một khách hàng vẫn cần được xác nhận từ góc nhìn của khách hàng đó, không lấy tình trạng “toàn cầu xanh” làm kết luận.
+A small operation corrupting critical data can take **more time to reconcile** than fixing the code bug. A single-customer incident still requires verification from that customer's perspective—never treat "globally green" as proof.
 
-### 10.2. Đối chiếu trước–sau trên cùng hành trình
+### 10.2. Pre- vs. Post-Comparison on the Same Journey
 
-Để xác nhận:
+To verify:
 
-1. Dùng **cùng đơn vị đo** đã chứng minh tác động: giao dịch nghiệp vụ, không chỉ request; tenant bị lỗi, không chỉ toàn hệ thống.
-2. Kiểm tra **hạn hoàn tất**: việc xử lý thành công sau hạn có thể vẫn để lại hậu quả cần giải quyết.
-3. Kiểm tra **tính đúng đắn**: số tiền, quyền, dữ liệu, báo cáo và hệ thống downstream.
-4. Kiểm tra **tác động tồn dư**: backlog, replay, đối soát, bản ghi sai, người dùng cần hỗ trợ.
-5. Kiểm tra **khả năng tái phát**: feature flag, job scheduler, retry logic, permission hoặc dependency đã ổn định chưa.
-6. Lưu **bằng chứng và người xác nhận** trước khi thay trạng thái.
+1. Use **the exact same unit** that proved impact: business transactions, not just requests; failing tenant, not just whole system.
+2. Check **completion deadline**: succeeding after the deadline may still leave consequences requiring resolution.
+3. Check **correctness**: amounts, permissions, data, reports, and downstream systems.
+4. Check **residual impact**: backlogs, replays, reconciliation, corrupt records, customers needing support.
+5. Check **recurrence risk**: feature flags, job schedulers, retry logic, permissions, or dependencies stabilized.
+6. Save **evidence and verifier** before changing state.
 
-Nếu còn lỗi chưa thể sửa ngay, cần quyết định rõ việc **giữ incident mở** hay **đóng với remediation đã được ủy quyền**, có owner, hạn và tiêu chí nghiệm thu theo chính sách.
+If bugs remain that cannot be fixed immediately, explicitly decide whether to **keep the incident open** or **close with authorized remediation**, with owner, deadline, and acceptance criteria per policy.
 
-## 11. Postmortem và diễn tập để tránh bỏ lọt “sự cố nhỏ”
+## 11. Postmortems and Drills to Avoid Missing "Small Incidents"
 
-### 11.1. Câu hỏi postmortem không đổ lỗi
+### 11.1. Blameless Postmortem Questions
 
-- Tại sao dashboard chỉ hiển thị tỷ lệ lỗi toàn cục và che mất **một hành trình/tenant trọng yếu**?
-- Vì sao không có cảnh báo từ **bất biến nghiệp vụ, mốc chót, đối soát hoặc quyền truy cập**?
-- Đội trực có đủ thông tin để biết một sự kiện nhỏ về số lượng có hậu quả đáng kể không?
-- Runbook có chỉ rõ **ai xác nhận hậu quả tài chính, hợp đồng, dữ liệu và an toàn**?
-- Có mốc mà khống chế sớm sẽ giảm thiệt hại nhưng không được kích hoạt vì “chưa đủ %” không?
-- Workaround dự kiến có được thử trên dữ liệu và quy trình thật, hay chỉ là phương án trên giấy?
-- Việc phân cấp lại có kịp thời, có đầy đủ bằng chứng và có được truyền thông không?
-- Các tiêu chí “resolved” có yêu cầu xác minh kết quả đối với **đối tượng cụ thể bị ảnh hưởng** không?
+- Why did dashboards show only global error rate and hide **one critical journey/tenant**?
+- Why were there no alerts on **business invariants, deadlines, reconciliation, or access permissions**?
+- Did on-call have enough context to know a low-count event carried major consequences?
+- Did the runbook specify **who confirms financial, contractual, data, and safety consequences**?
+- Was there a point where early containment would have reduced harm yet wasn't triggered because "% wasn't high enough"?
+- Was the planned workaround tested on real data and workflows, or merely theoretical?
+- Was reclassification timely, evidenced, and communicated?
+- Did "resolved" criteria require verifying outcomes for **the specific affected subjects**?
 
-Đầu ra hậu kiểm nên là cải tiến **định nghĩa SLI nghiệp vụ, alert, runbook, phân quyền, rollback, khả năng khôi phục và diễn tập**, kèm owner, hạn và tiêu chí hoàn tất. Mục đích là cải thiện khả năng ra quyết định của hệ thống, không quy trách nhiệm cá nhân bằng thông tin chỉ xuất hiện về sau.
+Postmortem outputs should improve **business SLI definitions, alerts, runbooks, authorization, rollback, recoverability, and drills**, with owners, due dates, and completion criteria. The goal is improving the system's decision capability, not blaming individuals using hindsight.
 
-### 11.2. Ba bài tập diễn tập có thể tổ chức
+### 11.2. Three Drill Exercises You Can Run
 
-**Bài tập 1 — Bị giới hạn bởi hạn chót.** Cung cấp metric “global error rate 0,03%” và phản ánh một đối tác không nhận được báo cáo trước hạn 10 phút. Yêu cầu phân biệt tỷ lệ toàn cục với 100% thao tác kỳ này của đối tác và đưa ra phương án an toàn.
+**Exercise 1 — Deadline-bound.** Provide "global error rate 0.03%" alongside a report that one partner has not received its file 10 minutes before cutoff. Require distinguishing global rate from 100% of this cycle's partner operation and proposing a safe plan.
 
-**Bài tập 2 — Một bản ghi có hệ quả lớn.** Cung cấp lỗi sai một bản ghi giá nguồn đã dùng để tạo nhiều hóa đơn. Yêu cầu xác minh đường lan dữ liệu, đóng băng đầu ra sai và viết tiêu chí khôi phục.
+**Exercise 2 — One record with broad consequences.** Present a bug corrupting one source pricing record used to generate many invoices. Require tracing propagation, freezing wrong outputs, and writing recovery criteria.
 
-**Bài tập 3 — Cần chặn trước khi lan rộng.** Canary 0,2% lỗi, sẽ rollout 100% trong 4 phút. Yêu cầu chọn severity tạm thời, priority thao tác, người có quyền dừng rollout và thông báo tiếp theo.
+**Exercise 3 — Stopping before spread.** Canary has 0.2% errors and rolls out to 100% in 4 minutes. Require choosing provisional severity, action priority, who has authority to stop rollout, and the next update.
 
-Sau diễn tập, so sánh quyết định giữa các đội: **nhãn severity có dựa cùng tiêu chí, priority có gắn hạn thực, evidence có được ghi đầy đủ và owner có rõ không**. Sự khác biệt là dữ liệu để sửa runbook.
+After drills, compare team decisions: **were SEV labels based on the same criteria, priorities tied to real deadlines, evidence fully logged, and owners clear?** Differences point to runbook gaps to fix.
 
-## 12. Checklist ra quyết định cho người trực và Incident Commander
+## 12. Decision Checklist for On-Call and Incident Commanders
 
-- [ ] Đã xác nhận **ai, hành trình nào và bao nhiêu thao tác** bị ảnh hưởng, cùng mẫu số và cửa sổ quan sát.
-- [ ] Đã kiểm tra **hậu quả nghiệp vụ cụ thể**, không chỉ % lỗi, request count hoặc số tenant.
-- [ ] Đã xem xét **hạn chót, nghĩa vụ, tính đúng đắn dữ liệu, quyền truy cập, an toàn và tính đảo ngược**.
-- [ ] Đã hỏi chuyên trách phù hợp khi hậu quả ngoài thẩm quyền đánh giá kỹ thuật.
-- [ ] Đã tách **điều đã xảy ra, điều có nguy cơ xảy ra và điều chưa thể xác minh**.
-- [ ] Đã kiểm tra có **nhóm nhỏ bị outage toàn phần** hoặc một điểm phụ thuộc có thể lan hậu quả.
-- [ ] Severity tạm thời có **lý do, độ tin cậy, người quyết định, mức đỉnh và mốc đánh giá lại**.
-- [ ] Priority chỉ rõ **hành động phải làm trước, hậu quả nếu chậm, owner và cách xác minh**.
-- [ ] Biện pháp khống chế đã xét **an toàn, quyền phê duyệt, tính đảo ngược và bảo toàn chứng cứ**.
-- [ ] Tiêu chí khôi phục đo **kết quả nghiệp vụ của đối tượng bị ảnh hưởng**, kể cả dữ liệu/hậu quả tồn dư.
-- [ ] Truyền thông đã phân biệt thông tin **đã xác nhận và còn nghi ngờ**, có lịch cập nhật.
-- [ ] Postmortem có công việc cải thiện cảnh báo, runbook và diễn tập với owner rõ ràng.
+- [ ] Verified **who, which journey, and how many operations** are affected, with denominator and window.
+- [ ] Checked **concrete business consequences**, not merely error %, request count, or tenant count.
+- [ ] Examined **deadlines, obligations, data correctness, access controls, safety, and reversibility**.
+- [ ] Consulted appropriate specialists when consequences fell outside technical judgment.
+- [ ] Separated **what happened, what is at risk, and what cannot yet be verified**.
+- [ ] Checked for **any small cohort in total outage** or single dependency capable of cascading harm.
+- [ ] Provisional severity includes **rationale, confidence, decision maker, peak level, and review checkpoint**.
+- [ ] Priority specifies **first action, cost of delay, owner, and verification method**.
+- [ ] Containment measures account for **safety, approval authority, reversibility, and evidence preservation**.
+- [ ] Recovery criteria measure **business outcomes for affected subjects**, including residual data/consequences.
+- [ ] Communications distinguish **confirmed vs. suspected**, with an update schedule.
+- [ ] Postmortem yields owned improvements to alerts, runbooks, and drills.
 
-**Ghi nhớ:** “Chỉ một khách hàng”, “chỉ một giao dịch” hay “chỉ một bản ghi” không đủ để kết luận mức thấp. Hãy hỏi **nếu thao tác này thất bại thì điều gì bị mất, sai, lộ, không hoàn tất hoặc không thể bù lại?** Dựa trên hậu quả và bằng chứng để phân cấp, ưu tiên hành động ngăn thiệt hại, điều phối đúng vai trò và xác nhận người dùng cùng nghiệp vụ thật sự đã khôi phục.
+**Key takeaway:** "Only one customer", "only one transaction", or "only one record" is never enough to conclude low severity. Ask **if this operation fails, what gets lost, corrupted, exposed, left incomplete, or becomes unrecoverable?** Ground classification in consequences and evidence, prioritize harm-stopping actions, coordinate the right roles, and verify users and business operations truly recovered.

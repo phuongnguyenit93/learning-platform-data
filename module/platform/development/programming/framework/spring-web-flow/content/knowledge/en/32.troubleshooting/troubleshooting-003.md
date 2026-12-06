@@ -1,72 +1,72 @@
-# State đích thiếu và transition không khớp sự kiện
+# Missing Target States and Unmatched Transition Events
 
-Trong **Spring Web Flow**, một hành trình web được mô tả bằng các **state** và **transition**. Người dùng có thể nhấn nút Xác nhận, Hủy hoặc Quay lại; Web Flow nhận một **event**, tìm transition tương ứng ở state đang hoạt động, rồi đi tới **state đích** được khai báo. Khi một trong hai mắt xích này không đúng, màn hình có thể đứng yên, request thất bại hoặc ứng dụng phát sinh exception.
+In **Spring Web Flow**, a web journey is described using **states** and **transitions**. A user may click Confirm, Cancel, or Back; Web Flow receives an **event**, looks for a matching transition in the active state, and moves to the declared **target state**. When either link in this pair is wrong, the screen can stay stuck, the request can fail, or the application can throw an exception.
 
-Hai lỗi rất dễ nhầm trong quá trình phát triển là:
+Two errors easily confused during development are:
 
-- **State đích không tồn tại:** event đã có transition, nhưng thuộc tính `to` trỏ tới một state ID không được định nghĩa trong flow phù hợp.
-- **Transition không khớp sự kiện:** Web Flow đã nhận event, nhưng tại state hiện tại không có transition nào xử lý event ID đó hoặc thỏa điều kiện chuyển.
+- **Nonexistent target state:** an event matches a transition, but its `to` attribute points to a state ID not defined in the relevant flow.
+- **Unmatched transition event:** Web Flow receives an event, yet the current state has no transition handling that event ID or satisfying the transition condition.
 
-Việc chẩn đoán đúng loại lỗi giúp sửa nhanh bản định nghĩa flow, form, action hoặc subflow; tránh thêm transition tùy tiện chỉ để làm biến mất exception.
+Diagnosing the exact error type makes it straightforward to fix the flow definition, form, action, or subflow without adding arbitrary transitions just to silence an exception.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Đọc một định nghĩa flow XML và truy ra cặp **state hiện tại → event → transition → state đích**.
-2. Phân biệt lỗi không tìm thấy state với `NoMatchingTransitionException`.
-3. Kiểm tra cách nút HTML/JSP phát event qua `_eventId` hoặc `_eventId_<event>`.
-4. Phân tích event của `action-state`, `decision-state` và outcome từ subflow.
-5. Nhận biết trường hợp form binding/validation làm view hiển thị lại dù transition đã được khai báo.
-6. Khoanh vùng bằng log, request payload, flow ID, state ID và bộ kiểm thử Web Flow.
-7. Viết các ca hồi quy để lỗi không tái xuất hiện khi đổi tên state hoặc event.
+1. Read an XML flow definition and trace **current state → event → transition → target state**.
+2. Distinguish a missing-state error from `NoMatchingTransitionException`.
+3. Inspect how HTML/JSP buttons emit events via `_eventId` or `_eventId_<event>`.
+4. Analyze events from `action-state`, `decision-state`, and subflow outcomes.
+5. Recognize when form binding/validation re-renders the view even though the transition is declared.
+6. Narrow down failures using logs, request payloads, flow IDs, state IDs, and Web Flow tests.
+7. Write regression cases so the bug does not reappear when renaming states or events.
 
-## 2. Chuỗi xử lý một sự kiện
+## 2. How an Event Is Processed
 
-Giả sử đang ở màn hình `reviewOrder` và người dùng nhấn Xác nhận. Web Flow phải giải quyết lần lượt các câu hỏi:
+Suppose the user is on `reviewOrder` and clicks Confirm. Web Flow must resolve a sequence of questions:
 
-1. Request có tiếp tục đúng **flow execution** và state đang hoạt động không?
-2. Request/hoạt động nội bộ có phát ra **event ID** nào?
-3. Nếu state là `view-state` có model, binding và validation có cho phép xử lý event không?
-4. Có transition phù hợp với event trong state hiện tại (hoặc vùng global transition áp dụng) không?
-5. Transition đó có đi tới **state đích** có thật và hợp lệ không?
-6. Khi vào state mới, các action, view hoặc subflow có chạy thành công không?
+1. Does the request resume the right **flow execution** and active state?
+2. Which **event ID** does the request or internal activity signal?
+3. If the state is a `view-state` with a model, do binding and validation allow processing the event?
+4. Is there a transition matching the event in the current state (or applicable global transitions)?
+5. Does that transition lead to a real, valid **target state**?
+6. Upon entering the new state, do its actions, view, or subflow execute successfully?
 
 ```mermaid
 flowchart TD
-    A["Request hoặc action"] --> B{"Có event?"}
-    B -->|Không| C["Ở / render lại view hiện tại"]
-    B -->|Có| D{"Binding / validation cho phép?"}
-    D -->|Không| E["Render lại view và hiển thị lỗi"]
-    D -->|Có hoặc không áp dụng| F{"Có transition khớp?"}
-    F -->|Không| G["Không tìm được transition"]
-    F -->|Có| H{"State đích tồn tại?"}
-    H -->|Không| I["Lỗi phân giải state đích"]
-    H -->|Có| J["Chạy transition, vào state đích"]
+    A["Request or action"] --> B{"Event present?"}
+    B -->|No| C["Stay in / re-render current view"]
+    B -->|Yes| D{"Binding / validation allows?"}
+    D -->|No| E["Re-render view and show errors"]
+    D -->|Yes or N/A| F{"Matching transition?"}
+    F -->|No| G["No transition found"]
+    F -->|Yes| H{"Target state exists?"}
+    H -->|No| I["Target state resolution error"]
+    H -->|Yes| J["Execute transition, enter target state"]
 ```
 
-Sơ đồ minh họa đường đi thường gặp của `view-state`; đối với `action-state`, event đến từ kết quả action và không có bước bind form HTML. Tùy phiên bản, kiểu transition và cách xây dựng flow, lỗi state đích có thể được phát hiện **khi nạp định nghĩa** hoặc **khi thực thi**. Vì vậy cần dựa vào stack trace thực tế thay vì giả định một tên exception duy nhất.
+The diagram illustrates the typical path for a `view-state`; for an `action-state`, the event comes from the action result and there is no HTML form-binding step. Depending on version, transition style, and how the flow is built, a missing target state may be caught **when loading the definition** or **at runtime**. Always rely on the actual stack trace rather than assuming a single exception class name.
 
-## 3. Bảng phân biệt nhanh các triệu chứng
+## 3. Quick Symptom Differentiation Table
 
-| Triệu chứng | Nghi vấn chính | Cần kiểm tra trước |
+| Symptom | Primary Suspect | Check First |
 | --- | --- | --- |
-| Ứng dụng lỗi khi khởi tạo hoặc nạp flow | `to` trỏ tới state chưa có, khai báo sai XML, reference không hợp lệ | Tên state đích và danh sách `id` trong flow |
-| Lỗi xảy ra ngay sau nút Xác nhận; log có `NoMatchingTransitionException` | Event ID không được state hiện tại xử lý | Event thực tế, state hiện tại, các thẻ `transition` |
-| Nhấn nút không chuyển trang nhưng không có exception rõ ràng | Request không phát event hoặc validation chặn transition | Network request, `_eventId`, thông báo binding/validation |
-| Action chạy xong rồi báo không khớp transition | Kết quả action được ánh xạ thành event khác với `on` | Kiểu/giá trị trả về của action |
-| Flow cha không xử lý được kết quả flow con | `end-state` của subflow trả outcome khác với transition ở cha | ID của end-state con và `on` tại `subflow-state` cha |
-| Lỗi chỉ xuất hiện sau khi đổi tên state | Tham chiếu `to` cũ vẫn tồn tại | Tất cả transition, decision-state và nhánh điều hướng liên quan |
-| Không tìm được template/JSP nhưng state đã vào thành công | Vấn đề view resolution, **không đồng nhất** với thiếu state | `view` của `view-state` và ViewResolver |
-| Không tìm được subflow | ID `subflow` không có trong registry | `FlowDefinitionRegistry`, không chỉ danh sách state của cha |
+| Application fails at startup or when loading flow | `to` points to missing state, malformed XML, invalid reference | Target state name and list of `id` attributes in the flow |
+| Failure right after Confirm button; logs show `NoMatchingTransitionException` | Event ID not handled by current state | Actual event, current state, and `<transition>` elements |
+| Clicking button does not advance page, with no clear exception | Request emits no event or validation blocks transition | Network request, `_eventId`, binding/validation messages |
+| Action runs, then reports no matching transition | Action result maps to a different event than `on` | Return type/value of the action |
+| Parent flow fails to handle subflow result | Subflow `end-state` returns outcome different from parent transition | Child `end-state` ID and parent `subflow-state` `on` attribute |
+| Error appears only after renaming a state | Old `to` reference still remains | All related transitions, decision-states, and navigation branches |
+| Template/JSP not found, yet state was entered | View resolution issue, **not** a missing state | `view` attribute on `view-state` and ViewResolver |
+| Subflow not found | `subflow` ID absent from registry | `FlowDefinitionRegistry`, not just parent state list |
 
-**Nguyên tắc:** Luôn ghi nhận ít nhất bốn giá trị: **flow ID, state ID, event ID, target state ID (nếu có)**. Chỉ nhìn tên nút bấm hoặc URL thường không đủ để xác định lỗi.
+**Rule of thumb:** Always record at least four values: **flow ID, state ID, event ID, and target state ID (if present)**. Looking only at button labels or URLs is rarely enough to pinpoint the fault.
 
-## 4. Lỗi thứ nhất: `to` trỏ tới state không tồn tại
+## 4. First Error: `to` Points to a Nonexistent State
 
-### 4.1. Ví dụ gây lỗi
+### 4.1. Failing Example
 
-Giả sử flow thanh toán có các state `reviewOrder` và `confirmed`:
+Suppose a checkout flow has states `reviewOrder` and `confirmed`:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -75,7 +75,7 @@ Giả sử flow thanh toán có các state `reviewOrder` và `confirmed`:
                           https://www.springframework.org/schema/webflow/spring-webflow.xsd">
 
     <view-state id="reviewOrder">
-        <!-- Sai: không tồn tại state id="confirmation". -->
+        <!-- Wrong: there is no state id="confirmation". -->
         <transition on="confirm" to="confirmation" />
     </view-state>
 
@@ -83,9 +83,9 @@ Giả sử flow thanh toán có các state `reviewOrder` và `confirmed`:
 </flow>
 ```
 
-Khi event `confirm` được xử lý, Web Flow cần chuyển đến `confirmation`. Tuy nhiên, flow chỉ khai báo `confirmed`. **Tên state phải khớp ID**, không tự động suy từ tên view, tên nút, tiêu đề giao diện hay tên phương thức service.
+When the `confirm` event is processed, Web Flow tries to transition to `confirmation`. However, the flow only declares `confirmed`. **The state name must match the ID**; it is never inferred from view names, button labels, page titles, or service method names.
 
-Sửa thành:
+Fix it to:
 
 ```xml
 <view-state id="reviewOrder">
@@ -95,9 +95,9 @@ Sửa thành:
 <end-state id="confirmed" />
 ```
 
-Mỗi state ID trong cùng một flow phải được định nghĩa nhất quán. Khi đổi tên `confirmed` thành `orderCompleted`, phải cập nhật mọi nơi đang trỏ tới ID cũ.
+Every state ID in the same flow must be defined consistently. When renaming `confirmed` to `orderCompleted`, update every reference pointing to the old ID.
 
-### 4.2. Đừng nhầm `id` của state với thuộc tính `view`
+### 4.2. Do Not Confuse State `id` with the `view` Attribute
 
 ```xml
 <view-state id="collectAddress"
@@ -109,34 +109,34 @@ Mỗi state ID trong cùng một flow phải được định nghĩa nhất quá
             view="orders/review" />
 ```
 
-Ở ví dụ này:
+In this example:
 
-- `collectAddress` và `reviewOrder` là **state ID** dùng trong `to`.
-- `forms/shippingAddress` và `orders/review` là **tên view/template** để ViewResolver tìm và render.
-- `to="orders/review"` là sai nếu flow không có state ID đúng bằng `orders/review`.
+- `collectAddress` and `reviewOrder` are **state IDs** used in `to`.
+- `forms/shippingAddress` and `orders/review` are **view/template names** resolved and rendered by the ViewResolver.
+- `to="orders/review"` is wrong unless the flow actually has a state whose ID is literally `orders/review`.
 
-Nếu `to="reviewOrder"` đúng mà template `orders/review` không tìm thấy, đó là lỗi **view resolution**, không phải lỗi state đích thiếu.
+If `to="reviewOrder"` is right but the template `orders/review` is missing, that is a **view resolution** error, not a missing target state error.
 
-### 4.3. Lỗi có thể được phát hiện lúc nạp hoặc lúc chạy
+### 4.3. The Error May Be Caught at Load Time or Runtime
 
-Web Flow phải xây dựng/resolve definition của flow từ XML. Với target tĩnh không hợp lệ, cấu hình có thể bị từ chối khi xây dựng hoặc khi chạy transition, phụ thuộc phiên bản và cách phân giải. Với target động thông qua biểu thức, đường đi sai có thể chỉ lộ ra ở một nhánh dữ liệu cụ thể.
+Web Flow must build and resolve the flow definition from XML. With a static invalid target, the configuration may be rejected during building or when executing the transition, depending on version and resolution strategy. With a dynamic target via expression, the broken path may surface only for a specific data branch.
 
-**Không nên chẩn đoán dựa trên một tên exception được đoán trước.** Hãy kiểm tra thông báo lỗi và cause chain để tìm ID state không được phân giải, file định nghĩa flow và transition nguồn.
+**Do not diagnose based on a guessed exception name.** Inspect the error message and cause chain to locate the unresolved state ID, flow definition file, and source transition.
 
-### 4.4. Cách sửa theo trình tự
+### 4.4. Step-by-Step Fix Procedure
 
-1. Tìm `<transition ... to="...">` ở state liên quan.
-2. So sánh giá trị `to` với các state ID được khai báo trong **cùng flow**.
-3. Nếu đích là subflow, xác định state cha dùng `<subflow-state>` với ID nào; tham chiếu `to` đến **ID state cha**, còn thuộc tính `subflow` đến **flow definition ID** trong registry.
-4. Nếu đích là `end-state`, bảo đảm đúng tên outcome mong muốn.
-5. Nếu đã đổi tên state, tìm tất cả tham chiếu cũ trong transition và decision-state có liên quan.
-6. Nạp lại định nghĩa flow và chạy test cho đường đi đã sửa.
+1. Locate `<transition ... to="...">` on the relevant state.
+2. Compare the `to` value against state IDs declared in the **same flow**.
+3. If the target is a subflow, identify which `<subflow-state>` ID the parent defines; `to` references the **parent state ID**, while `subflow` references the **flow definition ID** in the registry.
+4. If the target is an `end-state`, ensure it has the intended outcome name.
+5. If a state was renamed, search for all stale references across transitions and related decision-states.
+6. Reload the flow definition and run tests covering the fixed path.
 
-## 5. Transition không khớp với event hiện tại
+## 5. Transition Does Not Match the Current Event
 
-Trong Web Flow, `<transition on="submit" to="reviewOrder"/>` có nghĩa: **khi state chứa transition này nhận event ID `submit`**, transition có thể được chọn để đi tới `reviewOrder`.
+In Web Flow, `<transition on="submit" to="reviewOrder"/>` means: **when the state containing this transition receives event ID `submit`**, this transition can be selected to move to `reviewOrder`.
 
-### 5.1. Ví dụ: event và `on` khác nhau
+### 5.1. Example: Event and `on` Differ
 
 ```xml
 <view-state id="editOrder">
@@ -146,55 +146,55 @@ Trong Web Flow, `<transition on="submit" to="reviewOrder"/>` có nghĩa: **khi s
 <view-state id="reviewOrder" />
 ```
 
-Nhưng form gửi event `continue`:
+Yet the form sends event `continue`:
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
     <button type="submit"
             name="_eventId_continue"
-            value="Continue">Tiếp tục</button>
+            value="Continue">Continue</button>
 </form>
 ```
 
-Trong trường hợp này, **state `editOrder` nhận `continue` nhưng chỉ khai báo `proceed`**. Nếu event đã được phát và không có transition phù hợp ở phạm vi áp dụng, Web Flow có thể ném `NoMatchingTransitionException`, thường gắn với flow/state/event cụ thể.
+Here, **state `editOrder` receives `continue` while only declaring `proceed`**. If the event was signaled and no matching transition exists in the active scope, Web Flow throws `NoMatchingTransitionException`, typically tied to the specific flow/state/event.
 
-Có hai cách sửa, tùy hợp đồng muốn giữ:
+There are two ways to fix it, depending on which contract you want to keep:
 
 ```xml
-<!-- Giữ tên event từ giao diện. -->
+<!-- Keep the event name sent by the UI. -->
 <transition on="continue" to="reviewOrder" />
 ```
 
-Hoặc sửa phần giao diện:
+Or update the UI side:
 
 ```html
 <button type="submit" name="_eventId_proceed" value="Proceed">
-    Tiếp tục
+    Continue
 </button>
 ```
 
-Không có quy tắc chung cho việc dùng `submit`, `next`, `proceed` hoặc `continue`. Điều quan trọng là **cùng một event ID** được dùng từ giao diện tới transition.
+There is no universal rule requiring `submit`, `next`, `proceed`, or `continue`. What matters is that the **same event ID** is used from the UI all the way to the transition.
 
-### 5.2. Tên label không quyết định event
+### 5.2. Button Label Does Not Determine the Event
 
 ```html
 <button type="submit"
         name="_eventId_confirm"
-        value="Xác nhận đơn hàng">
-    Thanh toán
+        value="Confirm Order">
+    Pay Now
 </button>
 ```
 
-Event gửi tới Web Flow là **`confirm`**, không phải `Thanh toán` và cũng không phải `Xác nhận đơn hàng`. Tên hiển thị có thể được dịch sang nhiều ngôn ngữ; `on="confirm"` trong XML vẫn ổn định.
+The event sent to Web Flow is **`confirm`**, not `Pay Now` and not `Confirm Order`. Display text can be localized into multiple languages; `on="confirm"` in XML stays stable.
 
-### 5.3. Hai cách phát event trên form HTML
+### 5.3. Two Ways to Emit Events from an HTML Form
 
-**Cách A — nút mang tên event** (phù hợp form có nhiều hành động):
+**Approach A — event-named buttons** (suited for forms with multiple actions):
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
@@ -205,24 +205,24 @@ Event gửi tới Web Flow là **`confirm`**, không phải `Thanh toán` và c�
 </view-state>
 ```
 
-**Cách B — hidden input** (phù hợp form chỉ có một lựa chọn):
+**Approach B — hidden input** (suited for single-action forms):
 
 ```html
 <form method="post" action="${flowExecutionUrl}">
     <input type="hidden" name="_eventId" value="next" />
-    <button type="submit">Tiếp tục</button>
+    <button type="submit">Continue</button>
 </form>
 ```
 
-Nếu request không chứa một event parameter hợp lệ, view có thể chỉ được hiển thị lại và **không có event nào để tìm transition**. Đó là tình huống khác với event được phát nhưng không khớp.
+If the request contains no valid event parameter, the view may simply re-render with **no event to match against transitions**. That is different from an event being signaled and failing to match.
 
-Khi dùng JavaScript/Ajax, kiểm tra payload thực tế trong Network tab: tên thuộc tính, form serialization, HTTP method và URL tiếp tục flow. Đừng suy từ thao tác click rằng server chắc chắn đã nhận `_eventId`.
+When using JavaScript/Ajax, inspect the actual payload in the Network tab: attribute names, form serialization, HTTP method, and flow continuation URL. Do not assume the server received `_eventId` just because a button was clicked.
 
-## 6. Vì sao `NoMatchingTransitionException` xuất hiện?
+## 6. Why Does `NoMatchingTransitionException` Appear?
 
-`NoMatchingTransitionException` thuộc package `org.springframework.webflow.engine`. Nó được dùng khi **không tìm được transition cho một event đã phát tại state hiện tại**. Phải kiểm tra event và state cùng lúc vì một event có thể hợp lệ ở state A nhưng không được hỗ trợ ở state B.
+`NoMatchingTransitionException` belongs to package `org.springframework.webflow.engine`. It is thrown when **no transition can be found for a signaled event in the current state**. Always check both the event and the state together, because an event may be valid in state A while unsupported in state B.
 
-Ví dụ flow:
+Example flow:
 
 ```xml
 <view-state id="editOrder">
@@ -237,11 +237,11 @@ Ví dụ flow:
 <end-state id="confirmed" />
 ```
 
-Nếu người dùng đang ở `editOrder` mà gửi `confirm` thì **không khớp**, mặc dù flow có `on="confirm"` ở `reviewOrder`. Web Flow tìm transition theo **state đang hoạt động**, không quét mọi transition trong tất cả các state.
+If the user is in `editOrder` and sends `confirm`, it **does not match**, even though the flow has `on="confirm"` in `reviewOrder`. Web Flow looks up transitions on the **active state**, not across all states in the flow.
 
-### 6.1. Các điều kiện cũng ảnh hưởng đến việc chọn transition
+### 6.1. Conditions Also Affect Transition Selection
 
-Một transition có thể có biểu thức điều kiện:
+A transition can carry a guard expression:
 
 ```xml
 <view-state id="reviewOrder">
@@ -251,15 +251,15 @@ Một transition có thể có biểu thức điều kiện:
 </view-state>
 ```
 
-Nếu điều kiện không thỏa, transition này không được thực thi. Cần phân biệt **event tên sai** với **event đúng nhưng guard/criteria không cho chọn transition**. Không nên sửa bằng cách xóa điều kiện nghiệp vụ khi chưa hiểu nguyên nhân.
+If the condition evaluates to false, this transition cannot be taken. Distinguish **wrong event name** from **right event name blocked by a guard/criteria**. Do not "fix" this by deleting business conditions before understanding why they returned false.
 
-Nếu yêu cầu là người dùng phải biết lý do chưa thể tiếp tục, hãy trả thông báo validation hoặc tổ chức nhánh xử lý rõ ràng, thay vì để event rơi vào tình huống không có transition khả dụng.
+If the requirement is to tell the user why they cannot proceed yet, return a validation message or structure an explicit branch rather than letting the event fall through with no available transition.
 
-## 7. Action-state phát ra event khác với nút HTML
+## 7. Action-State Emits Events Differently from HTML Buttons
 
-`view-state` thường nhận event từ request, còn `action-state` tạo event từ **kết quả thực thi action**.
+A `view-state` normally receives events from requests, whereas an `action-state` produces events from **action execution results**.
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="checkAvailability">
@@ -269,19 +269,19 @@ Ví dụ:
 </action-state>
 ```
 
-Nếu `isAvailable` trả về `boolean`, Spring Web Flow ánh xạ `true` thành **`yes`** và `false` thành **`no`**. Viết nhầm `on="true"` hay `on="false"` có thể tạo lỗi không khớp.
+If `isAvailable` returns `boolean`, Spring Web Flow maps `true` to **`yes`** and `false` to **`no`**. Mistakenly writing `on="true"` or `on="false"` causes an unmatched transition error.
 
-| Kiểu kết quả của action | Event ID theo quy tắc mapping thông dụng | Transition phù hợp |
+| Action Return Type | Event ID by Standard Mapping Rules | Matching Transition |
 | --- | --- | --- |
 | `String "approved"` | `approved` | `on="approved"` |
 | `boolean true` | `yes` | `on="yes"` |
 | `boolean false` | `no` | `on="no"` |
 | Enum `APPROVED` | `APPROVED` | `on="APPROVED"` |
-| Các kiểu khác không có kết quả event chuyên biệt | Thường là `success` | `on="success"` |
+| Other types without specialized event mapping | Typically `success` | `on="success"` |
 
-Quy tắc mapping được Spring Web Flow mô tả trong phần **Action Outcome Event Mappings**. Với action tùy biến trả trực tiếp một đối tượng `Event`, dùng ID của chính event đó.
+Mapping rules are documented in Spring Web Flow under **Action Outcome Event Mappings**. For custom actions returning an `Event` object directly, the event's own ID is used.
 
-### 7.1. Ví dụ action trả String
+### 7.1. Example of an Action Returning String
 
 Java:
 
@@ -303,13 +303,13 @@ XML:
 </action-state>
 ```
 
-Nếu Java đổi giá trị trả về từ `approved` sang `accepted` mà XML vẫn giữ `on="approved"`, lỗi xuất hiện sau khi action chạy. Cần kiểm tra **giá trị event thực tế của action**, không chỉ code XML.
+If Java changes the return value from `approved` to `accepted` while XML still keeps `on="approved"`, the error happens right after the action executes. Check the **actual event value produced by the action**, not only the XML.
 
-### 7.2. Đừng bỏ qua nhánh lỗi của service
+### 7.2. Do Not Omit Service Failure Branches
 
-Nếu action trả event `error` hoặc `rejected`, phải có transition tương ứng ở `action-state` nếu đó là một kết quả có thể xảy ra. Một hành trình thanh toán chỉ có `on="success"` sẽ xử lý kém khi service chủ động trả `error`.
+If an action returns `error` or `rejected`, there must be a matching transition on `action-state` whenever that outcome is possible. A payment flow with only `on="success"` breaks poorly when the service deliberately returns `error`.
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="submitPayment">
@@ -320,11 +320,11 @@ Ví dụ:
 </action-state>
 ```
 
-Chỉ định nghĩa outcome mà service thực sự có thể trả. Không đồng nhất một `Exception` ném ra với event `error`: exception cần được xử lý, chuyển thành kết quả nghiệp vụ hoặc thông qua cơ chế exception handler thích hợp.
+Only declare outcomes the service can actually return. Do not equate a thrown `Exception` with an `error` event: exceptions should be caught, converted into business outcomes, or handled through an appropriate exception handler.
 
-## 8. Decision-state: kiểm tra cả `then` và `else`
+## 8. Decision-State: Check Both `then` and `else`
 
-`decision-state` quyết định state kế tiếp thông qua biểu thức điều kiện, không dựa trên nút HTML:
+A `decision-state` picks the next state via a conditional expression rather than HTML buttons:
 
 ```xml
 <decision-state id="chooseNext">
@@ -334,19 +334,19 @@ Chỉ định nghĩa outcome mà service thực sự có thể trả. Không đ�
 </decision-state>
 ```
 
-Nếu định nghĩa flow không có state `emptyCart`, chỉ những phiên có `cart.total` không lớn hơn 0 mới đi vào nhánh lỗi. Đây là ví dụ điển hình của **state đích thiếu trong một nhánh ít được kiểm thử**.
+If the flow definition has no `emptyCart` state, only sessions where `cart.total` is not greater than 0 hit the error branch. This is a classic example of a **missing target state in a rarely tested branch**.
 
-Sửa bằng cách thêm state hợp lệ hoặc đổi nhánh tới state có sẵn:
+Fix it by adding the valid state or pointing the branch to an existing state:
 
 ```xml
 <view-state id="emptyCart" />
 ```
 
-Trong một số cấu hình, builder có thể phát hiện reference thiếu ngay lúc nạp flow; trong những cấu hình khác, lỗi lộ ra khi điều kiện chọn nhánh đó. Tạo test cho **cả nhánh `then` và `else`**.
+In some configurations, the builder detects missing references when loading the flow; in others, the failure appears only when the condition selects that branch. Create tests for **both `then` and `else` branches**.
 
-## 9. Subflow: flow ID, state ID và outcome là ba thứ khác nhau
+## 9. Subflow: Flow ID, State ID, and Outcome Are Three Different Things
 
-Spring Web Flow cho phép flow cha gọi flow con bằng `<subflow-state>`:
+Spring Web Flow lets a parent flow call a child flow with `<subflow-state>`:
 
 ```xml
 <subflow-state id="shippingStep" subflow="shipping-address">
@@ -356,17 +356,17 @@ Spring Web Flow cho phép flow cha gọi flow con bằng `<subflow-state>`:
 </subflow-state>
 ```
 
-Trong ví dụ:
+In this example:
 
-| Thành phần | Giá trị | Vai trò |
+| Element | Value | Role |
 | --- | --- | --- |
-| State ID ở flow cha | `shippingStep` | State cha dùng trong `to="shippingStep"` |
-| Flow definition ID của con | `shipping-address` | ID phải được registry nhận diện |
-| Outcome của con | `selected`, `cancelled` | ID `end-state` của flow con |
-| Transition của cha | `on="selected"`, `on="cancelled"` | Phản ứng khi con kết thúc |
-| State tiếp theo của cha | `reviewOrder` | ID phải tồn tại trong flow cha |
+| State ID in parent flow | `shippingStep` | Parent state used in `to="shippingStep"` |
+| Child flow definition ID | `shipping-address` | ID that must be recognized by the registry |
+| Child outcome | `selected`, `cancelled` | `end-state` IDs of the child flow |
+| Parent transitions | `on="selected"`, `on="cancelled"` | Reaction when the child finishes |
+| Next parent state | `reviewOrder` | ID that must exist in the parent flow |
 
-Flow con:
+Child flow:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -380,19 +380,19 @@ Flow con:
 </flow>
 ```
 
-Ba lỗi có bản chất khác nhau:
+Three errors have distinct natures:
 
-1. Flow cha chuyển `to="shippingStep"` nhưng state thực được đặt `id="shipStep"`: **thiếu state đích ở cha**.
-2. State cha tồn tại nhưng `subflow="shipping-address"` không được registry đăng ký: **không tìm được định nghĩa flow con**.
-3. Flow con kết thúc với `id="addressChosen"` nhưng cha chỉ có `on="selected"`: **outcome không khớp transition của subflow-state**.
+1. Parent transitions `to="shippingStep"` while the state is actually `id="shipStep"`: **missing target state in parent**.
+2. Parent state exists, but `subflow="shipping-address"` is not registered in the registry: **child flow definition not found**.
+3. Child ends with `id="addressChosen"` while parent only declares `on="selected"`: **outcome does not match `subflow-state` transition**.
 
-Khi trace lỗi, xác định chính xác đang đứng ở flow cha hay flow con, vì hai flow có bộ state ID riêng.
+When tracing an error, determine precisely whether execution is currently in the parent flow or the child flow, since both maintain separate sets of state IDs.
 
-## 10. Validation khiến view đứng yên dù transition đúng
+## 10. Validation Keeps the View Stationary Despite a Valid Transition
 
-Một triệu chứng thường bị chẩn đoán nhầm là: form có `_eventId_next`, state có `<transition on="next"...>` nhưng màn hình không chuyển.
+A commonly misdiagnosed symptom: the form sends `_eventId_next`, the state declares `<transition on="next"...>`, yet the screen does not move.
 
-Ví dụ:
+Example:
 
 ```xml
 <view-state id="editShipping" model="shippingForm">
@@ -402,99 +402,99 @@ Ví dụ:
 </view-state>
 ```
 
-Với `model="shippingForm"`, Web Flow có thể thực hiện binding và validation trước khi cho phép xử lý chuyển state. Nếu trường bắt buộc bị thiếu hoặc chuyển kiểu thất bại, view thường được render lại để người dùng sửa dữ liệu. Điều này **không có nghĩa** `on="next"` hoặc `to="reviewOrder"` sai.
+With `model="shippingForm"`, Web Flow performs binding and validation before allowing state transition processing. If a required field is missing or type conversion fails, the view usually re-renders so the user can fix the input. This **does not mean** `on="next"` or `to="reviewOrder"` is wrong.
 
-Quy trình kiểm tra:
+Verification steps:
 
-1. Xác nhận request có `_eventId_next` và đang tiếp tục đúng execution.
-2. Xem thông báo lỗi binding/validation của `shippingForm`.
-3. Kiểm tra trường form gửi lên có tên khớp property của model không.
-4. Kiểm tra converter/formatter cho kiểu đặc biệt như ngày, enum hoặc số tiền.
-5. Chỉ khi binding/validation đã cho phép xử lý event mới truy tiếp transition/target.
+1. Confirm the request includes `_eventId_next` and resumes the right execution.
+2. Check binding/validation error messages on `shippingForm`.
+3. Check whether submitted form field names match model properties.
+4. Check converters/formatters for special types such as dates, enums, or currency amounts.
+5. Only after binding/validation permits event processing should you investigate transition/target matching.
 
-### 10.1. Khi dùng nút Hủy hoặc Quay lại
+### 10.1. Using Cancel or Back Buttons
 
-Nút Hủy không nên bị chặn vì form chưa hợp lệ. Có thể tắt binding và validation ở transition:
+A Cancel button should not be blocked because the form is incomplete. Disable binding and validation on that transition:
 
 ```xml
 <transition on="cancel" to="cancelled"
             bind="false" validate="false" />
 ```
 
-Nếu nút Quay lại cần giữ các giá trị đã nhập nhưng không muốn kiểm tra nghiệp vụ, có thể chỉ tắt validation, tùy yêu cầu:
+If a Back button needs to keep entered values without running business validation, you can disable only validation, depending on requirements:
 
 ```xml
 <transition on="back" to="previousStep"
             validate="false" />
 ```
 
-Với trường hợp đầu vào đã sai kiểu và binding thất bại, việc chỉ tắt validation chưa chắc đủ để tiếp tục. Cần chọn hành vi phù hợp của `bind` và `validate` một cách có chủ đích.
+When input has an invalid type and binding itself fails, disabling validation alone may not suffice to proceed. Choose `bind` and `validate` behavior intentionally.
 
-## 11. Quy trình chẩn đoán từ request đến target
+## 11. Diagnostic Workflow from Request to Target
 
-Thay vì sửa ngay XML khi nhìn thấy màn hình đứng yên, hãy thu thập bằng chứng theo thứ tự sau:
+Rather than immediately editing XML when a screen refuses to advance, gather evidence in this order:
 
-### Bước 1 — Xác nhận flow execution còn hoạt động
+### Step 1 — Confirm the Flow Execution Is Still Active
 
-Kiểm tra request đang gửi tới URL tiếp tục đúng flow, có execution key nếu cơ chế Web Flow cần. Request mới mở nhầm URL có thể **khởi chạy flow khác** và khiến state hiện tại không như bạn nghĩ.
+Check that the request targets the right flow continuation URL, with an execution key if required by Web Flow. A request accidentally hitting a fresh URL can **launch another flow**, leaving the active state different from what you expect.
 
-Nếu log báo execution không còn trong repository hoặc session hết hạn, ưu tiên xử lý vòng đời execution trước; đó không phải lỗi `on`/`to` đơn thuần.
+If logs report the execution is no longer in the repository or the session expired, address execution lifecycle first; that is not a simple `on`/`to` mismatch.
 
-### Bước 2 — Xác định flow ID và state ID đang hoạt động
+### Step 2 — Identify the Active Flow ID and State ID
 
-Ghi lại ID thực tế, ví dụ:
+Record the actual IDs, for example:
 
 ```text
 flowId  = checkout
 stateId = reviewOrder
 ```
 
-Đừng chỉ căn cứ tên file template `review.jsp`. Cùng một view có thể được nhiều state sử dụng.
+Do not rely solely on template filename `review.jsp`. The same view can be shared by multiple states.
 
-### Bước 3 — Ghi event ID thực sự
+### Step 3 — Record the Actual Event ID
 
-Trong Developer Tools → Network, xem form/query parameter:
+In Developer Tools → Network, inspect form/query parameters:
 
 ```text
 POST /checkout?execution=...
 _eventId_confirm=
 ```
 
-Ở đây event ID là `confirm`. Nếu parameter là `_eventId=confirm`, ý nghĩa cũng là `confirm`. Nếu không có event parameter, hãy truy vấn cách view tạo request, JavaScript intercept submit và trạng thái binding/validation.
+Here the event ID is `confirm`. If the parameter is `_eventId=confirm`, it likewise means `confirm`. If no event parameter is present, inspect how the view constructs the request, whether JavaScript intercepts submit, and binding/validation status.
 
-Trong `action-state`, event đến từ kết quả action chứ không đến từ HTML parameter. Khi đó trace giá trị/kiểu trả về của phương thức.
+In an `action-state`, the event comes from the action's return result rather than an HTML parameter. In that case, trace the method's return value/type.
 
-### Bước 4 — Kiểm tra các transition có thể áp dụng
+### Step 4 — Check Applicable Transitions
 
-Đọc `<transition>` thuộc **state hiện tại**, rồi xem `<global-transitions>` nếu flow sử dụng cơ chế global transition. Với mỗi ứng viên, kiểm tra:
+Read `<transition>` elements inside the **current state**, then check `<global-transitions>` if the flow uses global transitions. For each candidate, check:
 
-- `on` có khớp event ID không?
-- Có điều kiện `if` hoặc criteria nào làm transition không thể chọn?
-- Có transition riêng tại state ghi đè hoặc thay đổi cách xử lý event chung không?
-- Nếu là subflow, event đó có phải ID end-state con vừa trả hay không?
+- Does `on` match the event ID?
+- Is there an `if` condition or criteria preventing selection?
+- Does a state-level transition override or alter handling of a shared event?
+- If a subflow, is that event the exact `end-state` ID the child just returned?
 
-### Bước 5 — Kiểm tra `to` và state definition
+### Step 5 — Verify `to` and the State Definition
 
-Khi đã tìm thấy transition đúng, kiểm tra `to` trỏ đến **state ID tồn tại trong flow phù hợp**. Với target động, kiểm tra biểu thức thực sự trả về ID nào ở dữ liệu gây lỗi.
+Once the right transition is found, check that `to` points to an **existing state ID in the appropriate flow**. For dynamic targets, inspect what ID the expression actually evaluates to for the failing data.
 
-### Bước 6 — Xác nhận các hành động và view ở state kế tiếp
+### Step 6 — Check Actions and Views in the Next State
 
-Nếu transition đúng và target tồn tại nhưng request vẫn lỗi, xem action khi vào state, view resolver, subflow registry và service exception. Đừng đổi tên `to` khi chứng cứ cho thấy lỗi xảy ra **sau khi đã vào target**.
+If the transition matches and the target exists yet the request still fails, inspect entry actions on the target state, the view resolver, subflow registry, and service exceptions. Do not rename `to` when evidence shows the failure happened **after entering the target**.
 
-## 12. Dùng log và instrumentation có kiểm soát
+## 12. Using Controlled Logging and Instrumentation
 
-Trong môi trường phát triển, bật `DEBUG` chọn lọc cho Spring Web Flow để nhìn rõ hơn quá trình nhận event, chọn transition và chuyển state:
+In development, enable selective `DEBUG` logging for Spring Web Flow to observe event reception, transition selection, and state changes clearly:
 
 ```properties
-# Ví dụ Spring Boot; chỉ bật lúc chẩn đoán để tránh log lớn.
+# Spring Boot example; enable only during diagnosis to avoid large logs.
 logging.level.org.springframework.webflow=DEBUG
 ```
 
-Tên logger chi tiết và nội dung log phụ thuộc phiên bản framework. Không nên yêu cầu một dòng log có câu chữ cố định trong test; hãy tập trung vào **flow ID/state ID/event ID/target ID** và stack trace có nguyên nhân gốc.
+Exact logger names and message formatting vary by framework version. Do not assert against hardcoded log text in tests; focus on **flow ID/state ID/event ID/target ID** and stack traces showing the root cause.
 
-### 12.1. Listener chỉ ghi metadata điều hướng
+### 12.1. A Listener That Logs Only Navigation Metadata
 
-Nếu ứng dụng đã có `FlowExecutionListener`, có thể ghi lại các event và state mà không sao chép dữ liệu form:
+If the application uses `FlowExecutionListener`, you can record events and states without copying form data:
 
 ```java
 public final class TransitionTraceListener
@@ -516,13 +516,13 @@ public final class TransitionTraceListener
 }
 ```
 
-Đoạn mã giả định các import `FlowExecutionListener`, `RequestContext`, `Event` và SLF4J có trong dự án và listener đã được đăng ký với executor. Với phiên bản Web Flow cũ, chữ ký/interface adapter có thể khác; đối chiếu API Javadoc của dependency đang sử dụng.
+This snippet assumes `FlowExecutionListener`, `RequestContext`, `Event`, and SLF4J imports exist in the project and the listener is registered with the executor. On older Web Flow versions, signatures/adapter interfaces may differ; check the API Javadoc of your dependency version.
 
-Đừng log toàn bộ request parameters, OTP, mật khẩu, token hoặc object trong `flowScope` để tìm lỗi event. Các ID điều hướng và mã tương quan thường đủ cho bước đầu.
+Never log full request parameters, OTPs, passwords, tokens, or `flowScope` objects just to debug an event. Navigation IDs and correlation IDs are usually sufficient for initial triage.
 
-## 13. Ví dụ hoàn chỉnh có thể dùng làm mốc so sánh
+## 13. Complete Reference Example
 
-Flow sau minh họa một đường đi rõ ràng: `editOrder` → `reviewOrder` → `checkOrder` → `confirmed` hoặc quay về `reviewOrder`. Ví dụ giả định các view tương ứng đã tồn tại và bean `orderAction` có các phương thức được dùng.
+The following flow illustrates a clean path: `editOrder` → `reviewOrder` → `checkOrder` → `confirmed` or back to `reviewOrder`. The example assumes the corresponding views exist and bean `orderAction` provides the referenced methods.
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -548,7 +548,7 @@ Flow sau minh họa một đường đi rõ ràng: `editOrder` → `reviewOrder`
     </view-state>
 
     <action-state id="checkOrder">
-        <!-- checkOrder trả đúng "approved" hoặc "rejected". -->
+        <!-- checkOrder returns literally "approved" or "rejected". -->
         <evaluate expression="orderAction.checkOrder(orderForm)" />
         <transition on="approved" to="confirmed" />
         <transition on="rejected" to="reviewOrder" />
@@ -559,7 +559,7 @@ Flow sau minh họa một đường đi rõ ràng: `editOrder` → `reviewOrder`
 </flow>
 ```
 
-Đoạn Java đi cùng:
+Companion Java code:
 
 ```java
 public String checkOrder(OrderForm orderForm) {
@@ -569,9 +569,9 @@ public String checkOrder(OrderForm orderForm) {
 }
 ```
 
-Các invariant dễ kiểm tra:
+Easy-to-verify invariants:
 
-| State hiện tại | Event | Target |
+| Current State | Event | Target |
 | --- | --- | --- |
 | `editOrder` | `next` | `reviewOrder` |
 | `editOrder` | `cancel` | `cancelled` |
@@ -580,19 +580,19 @@ Các invariant dễ kiểm tra:
 | `checkOrder` | `approved` | `confirmed` |
 | `checkOrder` | `rejected` | `reviewOrder` |
 
-Trong thiết kế thật, phương thức xác nhận nghiệp vụ cần kiểm tra quyền truy cập, trạng thái hiện hành và giao dịch tại service. Bài này tập trung vào tính đúng của đường đi giữa các state.
+In a real design, the business confirmation method should also verify authorization, current order state, and transactions in the service layer. This lesson focuses on path correctness between states.
 
-## 14. Thiết kế kiểm thử ngăn lỗi tái diễn
+## 14. Designing Tests to Prevent Regressions
 
-Web Flow cung cấp hỗ trợ kiểm thử flow như `AbstractXmlFlowExecutionTests`, `MockExternalContext` và các phương thức kiểm tra current state. Với bài toán này, kiểm thử **đường đi thực tế** quan trọng hơn kiểm tra chuỗi XML theo văn bản.
+Web Flow provides flow testing utilities such as `AbstractXmlFlowExecutionTests`, `MockExternalContext`, and current-state assertions. For this problem class, testing **actual execution paths** matters far more than plain text checks on XML strings.
 
-### 14.1. Kiểm tra đường đi thành công
+### 14.1. Testing the Happy Path
 
-Một test flow có thể có cấu trúc minh họa:
+An illustrative flow test structure:
 
 ```java
-// Bên trong test kế thừa AbstractXmlFlowExecutionTests,
-// đã cấu hình XML flow và mock orderAction theo test fixture.
+// Inside a test extending AbstractXmlFlowExecutionTests,
+// with the XML flow configured and orderAction mocked in the test fixture.
 public void testReviewToConfirmation() {
     startFlow();
     assertCurrentStateEquals("editOrder");
@@ -601,53 +601,53 @@ public void testReviewToConfirmation() {
     assertCurrentStateEquals("reviewOrder");
 
     signalEvent("confirm");
-    // orderAction.checkOrder(...) trả "approved" trong test này.
+    // orderAction.checkOrder(...) returns "approved" in this test.
     assertFlowExecutionEnded();
     assertFlowExecutionOutcomeEquals("confirmed");
 }
 ```
 
-Đây là khung minh họa. Fixture phải tạo model `orderForm`, các mock service/bean và view cần thiết; API assertion cần đối chiếu với phiên bản thư viện test. Mục đích là xác nhận cả tên event từ view **và** event do action trả về.
+This is an illustrative skeleton. The fixture must supply the `orderForm` model, mocked services/beans, and required views; check assertion APIs against your test library version. The goal is to verify both view-triggered events **and** action-returned events.
 
-### 14.2. Ma trận test tình huống lỗi
+### 14.2. Failure Scenario Test Matrix
 
-| Ca kiểm thử | Dữ liệu/tác động | Kỳ vọng |
+| Test Case | Input / Trigger | Expectation |
 | --- | --- | --- |
-| Event hợp lệ tại state đúng | `next` tại `editOrder` | Đến `reviewOrder` |
-| Event không được state hiện tại hỗ trợ | `confirm` tại `editOrder` | Thể hiện rõ thiếu transition; không âm thầm xác nhận |
-| Event từ HTML sai tên | UI gửi `continue` thay vì `next` | Test tích hợp phát hiện request không có đường đi mong đợi |
-| Form validation thất bại | `next` nhưng trường bắt buộc rỗng | Ở lại `editOrder` và có lỗi validation |
-| Action trả event nhánh thành công | `checkOrder` trả `approved` | Kết thúc `confirmed` |
-| Action trả event nhánh từ chối | `checkOrder` trả `rejected` | Quay lại `reviewOrder` |
-| Action trả event không được xử lý | `checkOrder` trả `pending` | Test phát hiện nhánh không được khai báo |
-| Tham chiếu state đích thiếu | `to="confirmation"` trong khi chỉ có `confirmed` | Flow nạp/chạy fail theo cơ chế phân giải; test phải phát hiện |
-| Decision chọn nhánh ít gặp | Dữ liệu đi tới `else="emptyCart"` | Có state `emptyCart` hợp lệ |
-| Subflow trả outcome mới | Con trả `addressChosen` | Cha xử lý rõ hoặc test phát hiện thiếu transition |
-| Session/execution không còn | Submit URL với execution key hết hiệu lực | Báo lỗi vòng đời riêng, không kết luận nhầm transition |
+| Valid event in right state | `next` at `editOrder` | Transitions to `reviewOrder` |
+| Event unsupported in current state | `confirm` at `editOrder` | Clearly exposes missing transition; never confirms silently |
+| Wrong event name from HTML | UI sends `continue` instead of `next` | Integration test catches request lacking expected path |
+| Form validation fails | `next` with empty required field | Stays in `editOrder` with validation errors |
+| Action returns success branch event | `checkOrder` returns `approved` | Ends at `confirmed` |
+| Action returns rejection branch event | `checkOrder` returns `rejected` | Returns to `reviewOrder` |
+| Action returns unhandled event | `checkOrder` returns `pending` | Test detects undeclared branch |
+| Missing target state reference | `to="confirmation"` when only `confirmed` exists | Flow loading/execution fails per resolution mechanism; test catches it |
+| Decision takes rare branch | Input leads to `else="emptyCart"` | Valid `emptyCart` state exists |
+| Subflow returns new outcome | Child returns `addressChosen` | Parent handles explicitly or test catches missing transition |
+| Session/execution expired | Submit URL with stale execution key | Reports lifecycle error separately, not misattributed to transition |
 
-### 14.3. Kiểm thử cấu hình và integration
+### 14.3. Configuration and Integration Testing
 
-Ở mức definition, bảo đảm **mọi target tĩnh `to` / `then` / `else`** có đích hợp lệ trong flow hoặc theo quy tắc resolution hiện hành. Nếu dùng target động, tạo input đại diện cho từng giá trị có thể sinh ra.
+At the definition level, ensure **every static `to` / `then` / `else` target** resolves to a valid state in the flow or per active resolution rules. If dynamic targets are used, supply representative inputs covering every value the expression can produce.
 
-Ở mức HTTP, submit form thực với nút `_eventId_*` và verify view/state kết quả. Chỉ unit test XML mà không kiểm tra template có thể bỏ sót lỗi nút đặt tên sai; chỉ test UI mà không kiểm tra nhánh action sẽ bỏ sót event từ service.
+At the HTTP level, submit real forms with `_eventId_*` buttons and verify the resulting view/state. Unit testing XML alone without testing templates can miss misnamed buttons; testing UI alone without exercising action branches can miss service-returned events.
 
-## 15. Những cách sửa vội dễ che giấu vấn đề
+## 15. Quick Fixes That Hide Underlying Problems
 
-**Thêm transition “bắt tất cả” cho mọi event chưa biết.** Điều này có thể làm biến mất exception nhưng khiến event đánh máy sai bị đưa sang màn hình khác. Hãy chuẩn hóa event hợp lệ và xử lý event không hỗ trợ có chủ đích.
+**Adding a "catch-all" transition for every unknown event.** This may silence the exception while sending mistyped events to the wrong screen. Standardize valid events and handle unsupported ones deliberately.
 
-**Bỏ validation khi nút Tiếp tục không chạy.** Nếu nguyên nhân là form không hợp lệ, việc vô hiệu validation có thể cho phép dữ liệu sai qua các bước tiếp theo. Chỉ tắt validation cho các event như Hủy/Quay lại khi nghiệp vụ cho phép.
+**Disabling validation when the Continue button does not advance.** If the cause is an invalid form, turning off validation lets bad data leak into later steps. Disable validation only for events like Cancel/Back when business rules permit.
 
-**Đổi tên `view` thay vì `to`.** Nếu lỗi là state ID thiếu, việc đổi đường dẫn JSP/template không giải quyết được. Kiểm tra riêng hai khái niệm.
+**Renaming `view` instead of `to`.** If the bug is a missing state ID, editing the JSP/template path will not solve it. Verify the two concepts separately.
 
-**Đổi output của subflow thay vì outcome.** Flow cha chọn transition dựa trên ID `end-state` con; một trường output tên `status` không tự biến thành event `selected`.
+**Changing subflow `output` instead of outcome.** The parent flow selects transitions based on the child's `end-state` ID; an output attribute named `status` does not automatically turn into event `selected`.
 
-**Bắt exception và quay về start-state ngay lập tức.** Việc này làm mất đường đi gây lỗi và có thể khiến người dùng gửi lại thanh toán/đăng ký nhiều lần. Phải xử lý lỗi nghiệp vụ và trạng thái giao dịch phù hợp.
+**Catching exceptions and immediately jumping back to `start-state`.** This erases the failing path and can cause users to submit payments or registrations multiple times. Handle business errors and transaction state appropriately.
 
-**Sửa XML nhưng chỉ test màn hình đầu.** Lỗi target ở nhánh `else` hoặc event `rejected` có thể không lộ nếu test luôn đi đường thành công.
+**Editing XML while testing only the first screen.** Missing targets in an `else` branch or `rejected` outcome stay hidden if tests always follow the happy path.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercise
 
-Bạn nhận được flow bị lỗi:
+You are handed a broken flow:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -665,52 +665,52 @@ Bạn nhận được flow bị lỗi:
 </flow>
 ```
 
-Form tại `shipping` gửi:
+The form in `shipping` submits:
 
 ```html
 <button type="submit" name="_eventId_continue">
-    Tiếp tục
+    Continue
 </button>
 ```
 
-**Nhiệm vụ:**
+**Tasks:**
 
-1. Chỉ ra lỗi **transition không khớp event** giữa form và state `shipping`.
-2. Chỉ ra lỗi **state đích thiếu** giữa `review` và end-state `complete`.
-3. Sửa bằng cách giữ event `continue` và outcome `complete`; viết lại đúng hai transition.
-4. Giải thích vì sao event `confirm` gửi ngay từ màn hình `shipping` vẫn không hợp lệ sau khi sửa.
-5. Viết ba test: vào `review`, kết thúc `complete` và phát event không hợp lệ tại `shipping`.
+1. Identify the **unmatched transition event** between the form and state `shipping`.
+2. Identify the **missing target state** between `review` and end-state `complete`.
+3. Fix both while preserving the `continue` event and `complete` outcome; rewrite the two transitions accurately.
+4. Explain why submitting event `confirm` directly from the `shipping` screen remains invalid after the fix.
+5. Write three tests: entering `review`, ending at `complete`, and signaling an invalid event at `shipping`.
 
-**Đối chiếu kết quả:** trong flow đã sửa phải có:
+**Check your answer:** the fixed flow must contain:
 
 ```xml
 <transition on="continue" to="review" />
 <transition on="confirm" to="complete" />
 ```
 
-Trong thực tế cần bổ sung action/validation để đảm bảo đơn hàng được xử lý đúng, nhưng hai dòng trên giải quyết chính xác hai lỗi điều hướng của đề bài.
+In production you would also add actions/validation to process the order properly, but these two lines resolve both navigation bugs in the exercise.
 
-## 17. Checklist chẩn đoán trong một phút
+## 17. One-Minute Diagnostic Checklist
 
-1. **Flow ID?** Đang chạy flow nào; có gọi subflow không?
-2. **Current state ID?** State hiện tại có đúng như màn hình đang quan sát không?
-3. **Event ID?** Đến từ `_eventId`, kết quả action hay outcome con?
-4. **Binding/validation?** Event đã thực sự được xử lý hay view bị giữ lại vì form không hợp lệ?
-5. **Transition?** Có `on` tương ứng và điều kiện `if` thỏa không?
-6. **Target?** `to`/`then`/`else` trỏ đúng state ID hay đang nhầm với view/flow ID?
-7. **Sau transition?** Lỗi nằm ở state mới, view resolver, service hoặc registry không?
-8. **Regression test?** Đã kiểm thử nhánh thành công, từ chối, hủy và nhánh ít dùng chưa?
+1. **Flow ID?** Which flow is running; is a subflow involved?
+2. **Current state ID?** Does the active state match the screen being observed?
+3. **Event ID?** Did it come from `_eventId`, an action result, or a child outcome?
+4. **Binding/validation?** Was the event actually processed, or did an invalid form hold back the view?
+5. **Transition?** Is there a matching `on` attribute, and does any `if` condition evaluate to true?
+6. **Target?** Does `to`/`then`/`else` point to a real state ID rather than a view or flow ID?
+7. **After transition?** Is the failure inside the new state, view resolver, service, or registry?
+8. **Regression tests?** Have success, rejection, cancellation, and rare branches all been tested?
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- `NoMatchingTransitionException` nói về **event không tìm được transition phù hợp tại state đang hoạt động**, không đồng nghĩa với thiếu state đích.
-- `to`/`then`/`else` trỏ tới **state ID**; `view` là nơi ánh xạ template; `subflow` trỏ tới **flow definition ID** trong registry.
-- Với view HTML, event thường đến từ `_eventId=name` hoặc `_eventId_<name>`; label trên nút không quyết định event.
-- Với action-state, event được ánh xạ từ kết quả Java: String giữ nguyên, Boolean là `yes/no`, Enum dùng tên enum, nhiều kiểu khác là `success`.
-- Model binding và validation có thể ngăn transition và render lại view dù tên `on` và `to` đều đúng.
-- Chẩn đoán theo chuỗi **flow → state → event → transition → target → bước tiếp theo**, rồi viết test cho đường đi gây lỗi.
+- `NoMatchingTransitionException` means **an event could not find a matching transition in the active state**—not the same thing as a missing target state.
+- `to`/`then`/`else` point to **state IDs**; `view` maps to templates; `subflow` points to a **flow definition ID** in the registry.
+- In HTML views, events typically come from `_eventId=name` or `_eventId_<name>`; button display labels do not determine the event.
+- In `action-state`, events map from Java return values: Strings stay as-is, Booleans map to `yes/no`, Enums use the enum name, and many other types map to `success`.
+- Model binding and validation can prevent a transition and re-render the view even when `on` and `to` are completely valid.
+- Diagnose along **flow → state → event → transition → target → next step**, then lock the failing path with tests.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow Reference Guide 3.0.x — Essential language elements, transitions, actions, view events](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
 - [`NoMatchingTransitionException` — Spring Web Flow 3.0.1 API](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/engine/NoMatchingTransitionException.html)

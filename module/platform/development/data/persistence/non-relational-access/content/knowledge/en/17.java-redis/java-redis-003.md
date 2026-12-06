@@ -1,42 +1,42 @@
-# Serializer cho khóa, giá trị và rủi ro không tương thích định dạng
+# Serializers for Keys, Values, and Format Incompatibility Risks
 
-## 1. Cùng một key Redis nhưng Java không đọc được: chuyện gì đã xảy ra?
+## 1. Same Redis Key, Yet Java Cannot Read It: What Happened?
 
-Một dịch vụ Java dùng Jedis ghi:
+A Java service using Jedis writes:
 
 ~~~redis
 SET order-summary:v2:TENANT-A:O-108 "{\"status\":\"PAID\",\"version\":8}" EX 300
 ~~~
 
-Nhưng một dịch vụ Spring Data Redis truy vấn chính chuỗi `order-summary:v2:TENANT-A:O-108` lại nhận `null`. Một lần khác, `redis-cli GET` tìm thấy dữ liệu nhưng Java báo lỗi giải mã; hoặc một service Java mới triển khai khiến service cũ không thể đọc các giá trị trong cache.
+Yet a Spring Data Redis service querying the exact string `order-summary:v2:TENANT-A:O-108` gets `null`. Another time, `redis-cli GET` finds the data, but Java throws a decode error; or a newly deployed Java service renders older service instances unable to read cached values.
 
-Trong nhiều trường hợp, Redis **không mất key**. Hai bên chỉ không thống nhất **biểu diễn trên đường truyền**:
+In many cases, Redis **did not lose the key**. The two sides simply disagreed on the **wire representation**:
 
-- Client A dùng chuỗi UTF-8 làm key, client B dùng Java native serialization cho key. Những byte Redis nhìn thấy **khác nhau**, mặc dù object Java `String` có nội dung giống nhau.
-- Cả hai dùng cùng key nhưng A lưu JSON, B cố đọc bằng JDK serialization hoặc một codec nhị phân khác.
-- JSON hợp lệ nhưng field `totalMinor` bị đổi từ số sang chuỗi, `updatedAt` đổi từ ISO-8601 sang epoch seconds, hoặc enum `PAID` đổi thành `paid`.
-- Một client dùng `GET` với Redis String; client khác tưởng cùng key là Redis Hash và gọi `HGET`, dẫn đến `WRONGTYPE`.
-- Dữ liệu được nén hoặc mã hóa nhưng không có metadata chỉ rõ định dạng, version và cách giải mã.
+- Client A uses UTF-8 strings for keys, while Client B uses Java native serialization for keys. The bytes Redis sees are **different**, even though the Java `String` objects hold identical text.
+- Both use the same key, but A stores JSON while B attempts to read with JDK serialization or a different binary codec.
+- Valid JSON, yet field `totalMinor` changed from number to string, `updatedAt` changed from ISO-8601 to epoch seconds, or enum `PAID` changed to `paid`.
+- One client calls `GET` on a Redis String; another client thinks the key is a Redis Hash and calls `HGET`, triggering `WRONGTYPE`.
+- Data is compressed or encrypted without metadata specifying the format, version, and decoding instructions.
 
-Chương **Java và Redis** trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** hướng dẫn cách ứng dụng Java truy cập các mô hình lưu trữ NoSQL (document, key–value, wide-column và graph) bằng MongoDB, Redis, Cassandra, Neo4j; đồng thời đánh giá driver, mô hình đọc/ghi, index, nhất quán, giao dịch, mở rộng và xử lý lỗi. Bài này tập trung vào **hợp đồng serialize/deserialize giữa Java và Redis**, một điểm nối quan trọng khi dữ liệu cần được chia sẻ giữa nhiều service hoặc khôi phục sau deployment.
+The **Java and Redis** chapter in module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** teaches how Java applications access NoSQL storage models (document, key–value, wide-column, and graph) using MongoDB, Redis, Cassandra, and Neo4j, while evaluating drivers, read/write models, indexing, consistency, transactions, scaling, and error handling. This lesson focuses on the **serialization/deserialization contract between Java and Redis**, a critical seam when data is shared across services or recovered across deployments.
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích Redis nhìn thấy **byte của key/value**, không nhìn thấy generic type Java.
-2. Phân biệt key serializer, value serializer, hash-key/hash-value serializer và dữ liệu cấu trúc của Redis.
-3. Chọn chiến lược String UTF-8, JSON có schema, binary codec hoặc Redis Hash theo trường hợp sử dụng.
-4. Cấu hình Jedis và Spring Data Redis để những client sử dụng cùng quy tắc wire format.
-5. Nhận diện vấn đề của Java native serialization, Jackson polymorphic typing, UUID, số lớn, ngày giờ và thay đổi schema.
-6. Thiết kế key version, payload version, dual-read migration, TTL và xử lý dữ liệu không giải mã được.
-7. Kiểm thử tương thích xuyên phiên bản, xuyên ngôn ngữ và hiệu năng của codec trước khi triển khai.
+1. Explain that Redis sees **raw bytes for keys and values**, not Java generic types.
+2. Distinguish key serializers, value serializers, hash-key/hash-value serializers, and native Redis data structures.
+3. Choose UTF-8 Strings, schema-versioned JSON, binary codecs, or Redis Hashes per use case.
+4. Configure Jedis and Spring Data Redis so clients adhere to the same wire format rules.
+5. Identify pitfalls of Java native serialization, Jackson polymorphic typing, UUIDs, large integers, dates/times, and schema changes.
+6. Design key versioning, payload versioning, dual-read migrations, TTLs, and handling of undecodable payloads.
+7. Test cross-version compatibility, cross-language compatibility, and codec performance before deployment.
 
-> **Nguyên tắc:** Dạng biểu diễn trong Redis phải là một **hợp đồng dữ liệu được phiên bản hóa**. Không được xem “đọc/ghi được trên cùng một máy, cùng một class” là bằng chứng nhiều service và nhiều lần nâng cấp đều tương thích.
+> **Principle:** Representations inside Redis must be a **versioned data contract**. Never treat “it reads and writes on the same machine with the same class” as proof of compatibility across services and upgrades.
 
-## 2. Redis lưu key và value dưới dạng gì?
+## 2. How Does Redis Store Keys and Values?
 
-### 2.1. Key là chuỗi byte, không phải object Java
+### 2.1. Keys Are Byte Sequences, Not Java Objects
 
-Về mặt giao thức, Redis nhận key dưới dạng chuỗi byte (*binary-safe string*). Phần mềm Java quyết định cách chuyển một `String`, `UUID` hay domain key thành các byte đó. Redis không tự áp đặt mọi key phải là UTF-8 và cũng không tự giải mã Java object.
+At the protocol level, Redis accepts keys as byte sequences (*binary-safe strings*). Java application code decides how a `String`, `UUID`, or domain key translates into those bytes. Redis does not force every key to be UTF-8, nor does it deserialize Java objects automatically.
 
 ~~~text
 Java domain object
@@ -45,28 +45,28 @@ Java domain object
 KeySerializer / ValueSerializer
     |
     v
-byte[] theo wire format đã chọn
+byte[] in the chosen wire format
     |
     v
-Redis: key bytes -> Redis value type và value bytes / cấu trúc dữ liệu
+Redis: key bytes -> Redis value type and value bytes / data structure
     |
     v
-Decoder ở client khác PHẢI hiểu cùng định dạng
+Decoders in other clients MUST understand the exact same format
 ~~~
 
-Ví dụ ba cách biểu diễn key logic `cart:v1:U-19`:
+Three conceptual representations of the logical key `cart:v1:U-19`:
 
-| Serializer | Kết quả khái niệm | Tác động |
+| Serializer | Conceptual Result | Impact |
 |---|---|---|
-| UTF-8 String | Byte tương ứng với chữ `cart:v1:U-19` | `redis-cli GET cart:v1:U-19` tìm đúng key |
-| JDK native serialization của String | Byte stream có header Java serialization (thường bắt đầu `AC ED 00 05`) | Key **khác** byte UTF-8; `redis-cli GET cart:v1:U-19` không tìm thấy |
-| Codec riêng có prefix/length/binary | Dãy byte do codec định nghĩa | Chỉ các client cùng quy tắc có thể tìm đúng key |
+| UTF-8 String | Bytes matching the literal characters `cart:v1:U-19` | `redis-cli GET cart:v1:U-19` finds the exact key |
+| JDK native serialization of String | Byte stream with Java serialization header (typically starting `AC ED 00 05`) | Key bytes **differ** from UTF-8; `redis-cli GET cart:v1:U-19` misses |
+| Custom codec with prefix/length/binary | Byte sequence defined by the codec | Only clients sharing the exact rule find the key |
 
-Vì thế, nếu thay `RedisTemplate` dùng serializer khác mà không đổi/migrate key cũ, các key có thể trông như “biến mất” dù vẫn còn trong Redis. Hiện tượng này khác với việc key hết TTL.
+Therefore, changing a `RedisTemplate`'s serializer without migrating or replacing older keys makes old keys appear “gone” even though they remain inside Redis. This differs completely from TTL expiration.
 
-### 2.2. Redis data type khác với kiểu dữ liệu do ứng dụng serialize
+### 2.2. Redis Data Types Differ from Application-Serialized Types
 
-Một Redis **String** có thể chứa văn bản UTF-8, JSON, số thập phân dưới dạng ASCII, MessagePack hoặc dữ liệu nén. Redis chỉ biết đó là kiểu `string`, không biết payload là `OrderSummaryV2`.
+A Redis **String** can hold UTF-8 text, JSON, ASCII decimal integers, MessagePack, or compressed bytes. Redis only knows the key type is `string`; it has no knowledge that the payload represents `OrderSummaryV2`.
 
 ~~~redis
 SET order:v2:T-A:O-108 "{\"status\":\"PAID\",\"version\":8}"
@@ -74,7 +74,7 @@ TYPE order:v2:T-A:O-108
 GET order:v2:T-A:O-108
 ~~~
 
-Một Redis **Hash** lại gồm nhiều field-value; đây là kiểu cấu trúc **khác**, không phải String chứa JSON:
+A Redis **Hash** consists of multiple field-value pairs; it is a **different structural type**, not a String containing JSON:
 
 ~~~redis
 HSET order-hash:v2:T-A:O-108 status PAID version 8
@@ -82,56 +82,56 @@ TYPE order-hash:v2:T-A:O-108
 HGET order-hash:v2:T-A:O-108 status
 ~~~
 
-Gọi `GET` trên key Hash đang tồn tại sẽ gây lỗi `WRONGTYPE`, không phải một lỗi JSON parser. Ngược lại, gọi `HGET` trên key String cũng sai kiểu.
+Calling `GET` on an existing Hash key fails with `WRONGTYPE`, not a JSON parser error. Conversely, calling `HGET` on a String key fails with a type error as well.
 
-### 2.3. Cần phân biệt bốn tầng kiểu
+### 2.3. Four Type Layers Must Be Distinguished
 
-| Tầng | Ví dụ | Người chịu trách nhiệm |
+| Layer | Examples | Responsible Party |
 |---|---|---|
-| **Kiểu nghiệp vụ Java** | `OrderSummary`, `UUID`, `Instant` | Domain/application |
-| **Wire format** | UTF-8 JSON v2, CBOR, MessagePack, JDK serialization | Codec và hợp đồng giữa service |
-| **Kiểu Redis** | String, Hash, Set, Sorted Set, Stream | Thiết kế data model và Redis command |
-| **Response API** | JSON gửi cho web/mobile | HTTP DTO/serializer; có thể khác wire format Redis |
+| **Java domain types** | `OrderSummary`, `UUID`, `Instant` | Domain/application |
+| **Wire format** | UTF-8 JSON v2, CBOR, MessagePack, JDK serialization | Codec and cross-service contract |
+| **Redis type** | String, Hash, Set, Sorted Set, Stream | Data model design and Redis commands |
+| **API response** | JSON sent to web/mobile | HTTP DTO/serializer; may differ from Redis wire format |
 
-Không buộc API JSON và Redis JSON có cùng schema. Payload API có thể cần che field nhạy cảm hoặc đổi tên trường, trong khi Redis cache cần version/tenant metadata riêng. Sử dụng trực tiếp cùng một POJO ở cả hai nơi dễ tạo thay đổi ngoài ý muốn.
+Do not force API JSON and Redis JSON to share the exact same schema. API payloads may mask sensitive fields or rename properties, while Redis caches require dedicated version/tenant metadata. Reusing the exact same POJO directly in both places invites unintended coupling and breaking changes.
 
-## 3. Serializer cho key: ưu tiên ổn định, định danh và khả năng truy vết
+## 3. Key Serializers: Prioritize Stability, Identity, and Traceability
 
-### 3.1. Một key tốt là kết quả của hàm xác định
+### 3.1. A Good Key Is the Output of a Deterministic Function
 
-Giả sử application lưu cache chi tiết đơn:
+Suppose an application caches order details:
 
 ~~~text
 order-summary:v2:<tenant-segment>:<order-segment>
 ~~~
 
-Một hàm key cần có các tính chất:
+A key builder function needs these properties:
 
-- **Deterministic:** cùng tenant, order ID và version schema sinh cùng byte.
-- **Unambiguous:** hai cặp (tenant, order) khác nhau không tạo cùng key.
-- **Scoped:** luôn gồm tenant/domain/operation nếu cần để tránh truy cập chéo và collision.
-- **Bounded:** giới hạn chiều dài từng thành phần và số key sinh ra từ request.
-- **Stable:** không phụ thuộc `toString()` của object, locale máy chủ, thứ tự field JSON hoặc class name bị refactor.
-- **Non-secret:** tên key có thể xuất hiện trong log/monitoring, không nhét access token, mật khẩu và dữ liệu cá nhân nhạy cảm.
+- **Deterministic:** identical tenant, order ID, and schema version always produce identical bytes.
+- **Unambiguous:** two distinct `(tenant, order)` pairs can never produce the same key.
+- **Scoped:** always include tenant/domain/operation when needed to prevent cross-tenant access and collisions.
+- **Bounded:** cap segment lengths and the number of keys generated per request.
+- **Stable:** never depend on an object's `toString()`, server locale, JSON field ordering, or refactored class names.
+- **Non-secret:** key names can surface in logs and monitoring; never embed access tokens, passwords, or sensitive personal data.
 
-### 3.2. Bẫy nối trực tiếp các thành phần có dấu phân cách
+### 3.2. Pitfall: Naively Concatenating Delimiter-Separated Segments
 
-Giả sử ứng dụng ghép:
+Suppose an application concatenates:
 
 ~~~java
 String key = "order:" + tenantId + ":" + orderId;
 ~~~
 
-Nếu hai trường được phép chứa dấu `:`, có thể xảy ra đụng khóa:
+If either field allows `:`, key collisions become possible:
 
 ~~~text
 tenant="a:b", order="c" -> order:a:b:c
 tenant="a",   order="b:c" -> order:a:b:c
 ~~~
 
-Trong hệ có ID theo format cố định, giải pháp đơn giản là **validate danh sách ký tự** và cấm delimiter. Nếu ID có thể chứa Unicode hoặc ký tự phân cách, dùng encoding có thể giải mã và không chứa delimiter, ví dụ Base64URL cho từng thành phần.
+When IDs follow a fixed format, the simple fix is **character-allowlist validation** forbidding delimiters. If IDs may contain Unicode or delimiter characters, use an unambiguous reversible encoding without delimiters, such as Base64URL per segment.
 
-### 3.3. Java: key codec rõ ràng với UTF-8 và Base64URL
+### 3.3. Java: Explicit Key Codec Using UTF-8 and Base64URL
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -158,66 +158,66 @@ public final class RedisKeyCodec {
     public static String orderSummary(
             String authenticatedTenantId, String orderId
     ) {
-        // authenticatedTenantId phải đến từ server auth context.
+        // authenticatedTenantId must come from server auth context.
         return "order-summary:v2:t:" + segment(authenticatedTenantId)
                 + ":o:" + segment(orderId);
     }
 }
 ~~~
 
-Một tên key chứa Base64URL vẫn là **chuỗi ASCII được truyền bằng UTF-8**; nó không phải bí mật vì Base64 có thể giải mã. Nếu cần che PII hoặc identifier nhạy cảm, dùng thiết kế ID không nhạy cảm hoặc HMAC với chính sách vòng đời khóa rõ ràng, không coi Base64 là mã hóa.
+A key containing Base64URL is still an **ASCII string transmitted in UTF-8**; it is not secret because Base64 is trivially decoded. To mask PII or sensitive identifiers, use non-sensitive opaque IDs or HMAC with an explicit key-lifecycle policy—never treat Base64 as encryption.
 
-Hàm trên **không tự canonicalize** case/Unicode. Với username mà nghiệp vụ không phân biệt hoa thường, phải chuẩn hóa trước khi tạo key theo một hợp đồng chung. Với opaque ID cần phân biệt hoa–thường, không được tự lowercase. Nếu áp Unicode normalization, chọn dạng và quy tắc áp dụng nhất quán giữa Java, JavaScript và các ngôn ngữ khác. Các key minh họa bằng chữ trực tiếp trong ví dụ Redis CLI ở những mục khác được viết rút gọn cho dễ đọc; chúng **không đồng nhất về byte** với key đã Base64URL-encode của `RedisKeyCodec`. Khi kết nối các ví dụ thành một hệ thống, mọi writer/reader phải gọi cùng key codec.
+This function **does not automatically canonicalize** casing or Unicode. For case-insensitive usernames, normalize them under a shared contract before building keys. For case-sensitive opaque IDs, never lowercase blindly. If applying Unicode normalization, choose and apply one canonical form consistently across Java, JavaScript, and other languages. Literal readable keys shown in Redis CLI snippets elsewhere are shortened for clarity; they are **not byte-identical** to Base64URL-encoded keys produced by `RedisKeyCodec`. When wiring examples into a real system, every writer and reader must use the exact same key codec.
 
-### 3.4. Redis Cluster hash tag và giới hạn đa key
+### 3.4. Redis Cluster Hash Tags and Multi-Key Limits
 
-Trong Redis Cluster, các lệnh/script đa key thường yêu cầu các key nằm cùng hash slot. Phần trong `{...}` của key có thể được dùng làm **hash tag** theo quy tắc Redis Cluster:
+In Redis Cluster, multi-key commands/scripts generally require keys to map to the same hash slot. The substring inside `{...}` in a key acts as a **hash tag** under Redis Cluster rules:
 
 ~~~text
 cart:{tenantA-user19}:state
 cart:{tenantA-user19}:version
 ~~~
 
-Hai key này thường được định tuyến cùng slot. Tuy nhiên:
+These two keys typically route to the same slot. However:
 
-- Không lấy nguyên identifier không tin cậy với dấu `{`/`}` rồi ghép vào hash tag mà chưa validate/encode.
-- Một user/hot tenant có thể làm slot nóng nếu gom quá nhiều key chung tag.
-- Hash tag chỉ hỗ trợ đặt key cùng slot; nó không tạo transaction phân tán với MongoDB/Cassandra/Neo4j.
-- Thay key serializer có thể thay byte hash tag, kéo theo **thay đổi vị trí slot** và khả năng script gặp lỗi `CROSSSLOT`.
+- Never take raw untrusted identifiers containing `{`/`}` and splice them into hash tags without validation/encoding.
+- A hot user or large tenant can overload a single slot if too many keys share one tag.
+- Hash tags only co-locate keys in one Redis slot; they do not create distributed transactions with MongoDB/Cassandra/Neo4j.
+- Changing key serializers can alter hash-tag bytes, thereby **moving keys to different slots** and risking `CROSSSLOT` errors in scripts.
 
-## 4. Serializer cho value: chọn theo dữ liệu và hệ sinh thái
+## 4. Value Serializers: Choose by Data Shape and Ecosystem
 
-### 4.1. Các định dạng phổ biến
+### 4.1. Common Formats
 
-| Định dạng | Điểm mạnh | Giới hạn/rủi ro |
+| Format | Strengths | Limitations / Risks |
 |---|---|---|
-| UTF-8 String đơn giản | Đọc được bằng `redis-cli`, dễ chia sẻ nhiều ngôn ngữ | Chỉ thích hợp khi dữ liệu thật sự là chuỗi |
-| JSON có schema version | Dễ debug, hỗ trợ Java/JS/Python, tương thích tiến hóa có kiểm soát | Kích thước/CPU parser, ngày giờ/number/null/enum cần quy ước |
-| Redis Hash field-value | Thay đổi/đọc một vài field bằng `HSET`/`HGET` | Field/value vẫn cần encoding; schema của Hash khác JSON |
-| MessagePack/CBOR | Payload nhị phân gọn trong nhiều trường hợp | Khó đọc bằng CLI, cần thống nhất codec và version |
-| Protobuf/Avro | Schema rõ, có chiến lược compatibility | Quản lý schema, generated classes, field numbering/registry |
-| JDK native serialization | Tiện khi object Java cùng lớp/phiên bản | Khó tương tác khác ngôn ngữ, lệ thuộc class, rủi ro deserialize code không tin cậy |
-| Nén/mã hóa payload | Tiết kiệm mạng trong một số workload, bảo vệ confidentiality nếu đúng | Metadata/keys/CPU, lỗi khi rotate, decompression bombs |
+| Plain UTF-8 String | Readable via `redis-cli`, easy to share cross-language | Only suitable when data is genuinely a string |
+| Schema-versioned JSON | Easy to debug, supported in Java/JS/Python, controlled evolution | Payload size/parser CPU; dates/numbers/nulls/enums need conventions |
+| Redis Hash field-values | Read/update single fields via `HSET`/`HGET` | Fields/values still need encoding; Hash schema differs from JSON |
+| MessagePack/CBOR | Compact binary payloads in many cases | Hard to read via CLI; requires shared codec and versioning |
+| Protobuf/Avro | Explicit schemas, compatibility strategies | Schema management, generated classes, field numbering/registries |
+| JDK native serialization | Convenient when Java classes/versions match | Poor cross-language interop, class-coupled, untrusted deserialization risks |
+| Compressed/encrypted payloads | Saves bandwidth in some workloads, protects confidentiality if done right | Metadata/keys/CPU, rotation errors, decompression bombs |
 
-Không có codec tốt nhất cho mọi trường hợp. Với một cache tài liệu nhỏ và nhiều service Java + một consumer Python, **JSON UTF-8 với DTO ổn định và schema version** thường dễ vận hành. Với throughput lớn, schema ổn định và nhiều byte, có thể benchmark codec nhị phân. Với bộ đếm Redis cần `INCR`, giá trị nên tuân theo biểu diễn số mà lệnh Redis xử lý được, **không phải JSON object**.
+No single codec is best for every case. For a small document cache shared across Java services and a Python consumer, **UTF-8 JSON with a stable DTO and schema version** is usually easiest to operate. For high throughput with stable schemas and large payloads, binary codecs can be benchmarked. For Redis counters requiring `INCR`, values must follow the integer representation Redis commands understand—**not JSON objects**.
 
-### 4.2. Redis không lưu thông tin Java generic type giúp bạn
+### 4.2. Redis Does Not Preserve Java Generic Types for You
 
 ~~~java
-// Hai POJO có thể đều thành JSON có vẻ hợp lệ.
+// Both POJOs serialize to identical-looking JSON.
 record OrderSummary(String status, long totalMinor) {}
 record CustomerSummary(String status, long totalMinor) {}
 ~~~
 
-Khi lưu `{"status":"PAID","totalMinor":1000}`, Redis không biết byte đó dành cho `OrderSummary` hay `CustomerSummary`. Decoder cần biết schema từ **key namespace, bản tin có version/type cố định, hoặc metadata có kiểm soát**.
+When storing `{"status":"PAID","totalMinor":1000}`, Redis has no idea whether those bytes represent `OrderSummary` or `CustomerSummary`. The decoder must infer the target schema from the **key namespace, fixed version/type in the message, or controlled metadata**.
 
-Không nên chọn kiểu Java cần deserialize từ một chuỗi class name do cache/untrusted input cung cấp. Điều này làm dữ liệu phụ thuộc triển khai và có thể mở rủi ro bảo mật.
+Never choose a Java deserialization approach that reads an arbitrary class name straight from cache/untrusted input. That ties stored bytes to internal implementation details and introduces security vulnerabilities.
 
-## 5. Thiết kế hợp đồng JSON cache theo version
+## 5. Designing a Versioned JSON Cache Contract
 
-### 5.1. Envelope làm rõ phiên bản và dữ liệu
+### 5.1. An Envelope Clarifying Schema Version and Data
 
-Ví dụ key `order-summary:v2:...` mang giá trị:
+For example, key `order-summary:v2:...` holds:
 
 ~~~json
 {
@@ -233,46 +233,46 @@ Ví dụ key `order-summary:v2:...` mang giá trị:
 }
 ~~~
 
-Hai loại version **khác nhau**:
+The two versions serve **different purposes**:
 
-- `schemaVersion=2`: version của **cách biểu diễn**; ví dụ đổi tên `total` thành `totalMinor`.
-- `payload.version=8`: version **nghiệp vụ** của đơn hàng; dùng để kiểm soát stale cache, read-your-writes hoặc thứ tự cập nhật.
+- `schemaVersion=2`: version of the **wire representation**; e.g. renaming `total` to `totalMinor`.
+- `payload.version=8`: **business revision** of the order; used to prevent stale cache reads, enforce read-your-writes, or order updates.
 
-Không dùng `schemaVersion` làm version chống lost update; hai document cùng schema v2 có thể thuộc những lần ghi nghiệp vụ khác nhau. Ngược lại, khi version nghiệp vụ tăng lên 9, wire schema có thể vẫn là v2.
+Never use `schemaVersion` to prevent lost updates; two documents sharing schema v2 can belong to different business mutations. Conversely, when the business version increments to 9, the wire schema can remain v2.
 
-### 5.2. Quy ước cho từng field
+### 5.2. Field-Level Conventions
 
-| Field | Biểu diễn được chọn | Vì sao |
+| Field | Chosen Representation | Why |
 |---|---|---|
-| `tenantId`, `orderId` | JSON String, format được định nghĩa | Không trộn String với ObjectId/BSON binary của MongoDB |
-| `status` | Enum bằng chuỗi uppercase có tập giá trị cố định | Tránh ordinal 0/1 phụ thuộc thứ tự enum |
-| `version` | Số nguyên dương có thứ tự nghiệp vụ | Dùng read barrier/fencing theo thực thể |
-| `totalMinor` | Số nguyên đơn vị tiền nhỏ nhất | Tránh sai số `double` |
-| `updatedAt` | ISO-8601 UTC offset/`Z` | Khác timestamp không rõ seconds/milliseconds |
-| `schemaVersion` | Số nguyên trong envelope | Decoder biết nhánh schema phải đọc |
+| `tenantId`, `orderId` | JSON String with defined format | Avoid mixing Strings with MongoDB ObjectIds/BSON binaries |
+| `status` | Uppercase string enum with fixed value set | Avoid ordinal 0/1 coupling to enum declaration order |
+| `version` | Positive integer tracking business order | Used for entity-level read barriers/fencing |
+| `totalMinor` | Integer in smallest currency unit | Avoid `double` rounding errors |
+| `updatedAt` | ISO-8601 UTC offset/`Z` | Avoid ambiguous seconds vs milliseconds timestamps |
+| `schemaVersion` | Integer in envelope | Decoder selects the matching schema branch |
 
-Đối với integer quá lớn phải dùng chung với JavaScript, JSON number có thể vượt giới hạn chính xác của `Number` (thường 2^53-1). Khi đó định nghĩa **chuỗi thập phân** hoặc cấu trúc số được công bố thay vì ép mọi bên dùng IEEE-754 và mất chính xác.
+For large integers shared with JavaScript consumers, JSON numbers can exceed `Number`'s safe integer precision (typically 2^53-1). In such cases, specify **decimal strings** or a documented numeric structure rather than letting IEEE-754 silently lose precision.
 
-### 5.3. Cách thay đổi schema có thể tương thích hoặc phá vỡ
+### 5.3. Compatible vs Breaking Schema Changes
 
-| Thay đổi | Mức rủi ro | Cách làm an toàn |
+| Change | Risk Level | Safe Approach |
 |---|---|---|
-| Thêm field tùy chọn `currencyCode` | Thường có thể tương thích | Reader cũ bỏ qua field lạ theo policy; reader mới có default hợp lệ |
-| Thay `totalMinor` thành `total` | **Breaking change** | Viết codec v1→v2 hoặc đổi key namespace |
-| Đổi `updatedAt` từ ISO String sang epoch seconds | **Breaking change** | Giữ format cũ đến khi hết TTL hoặc version hóa payload |
-| Đổi `version` Long thành String | Có thể breaking | Thống nhất kiểu/giới hạn số, migrate có kiểm soát |
-| Thêm enum `REFUNDED` | Reader cũ có thể không biết | Unknown-enum policy rõ: invalidate/fallback, không tự biến thành PAID |
-| Đổi tên class Java khi dùng JDK serialization | Có thể không decode được | Tránh native serialization cho cache chia sẻ |
-| Bật compression nhưng không có header | Reader cũ đọc byte nén như JSON | Dùng key v3 hoặc envelope có codec ID rõ |
-| Đổi Redis String thành Hash | **Breaking ở cấp Redis type** | Đổi key prefix/version và migrate reader/writer |
+| Adding optional field `currencyCode` | Usually compatible | Old readers ignore unknown fields per policy; new readers supply valid defaults |
+| Renaming `totalMinor` to `total` | **Breaking change** | Write a v1→v2 codec or change key namespace |
+| Changing `updatedAt` from ISO String to epoch seconds | **Breaking change** | Keep old format until TTL expires or version payload |
+| Changing `version` Long to String | Potentially breaking | Standardize type/bounds, perform controlled migration |
+| Adding enum `REFUNDED` | Old readers may reject it | Clear unknown-enum policy: invalidate/fall back, never coerce to PAID |
+| Renaming a Java class under JDK serialization | May fail to decode | Avoid native serialization for shared caches |
+| Enabling compression without a header | Old readers treat compressed bytes as JSON | Use v3 keys or an envelope with explicit codec ID |
+| Changing Redis String to Hash | **Redis-type breaking change** | Change key prefix/version and migrate readers/writers |
 
-Tương thích tiến hóa không chỉ là JSON parser “không ném lỗi”. Nếu reader cũ bỏ qua field `discountApplied` mới và tính lại giá sai, dữ liệu có thể đọc được nhưng **nghĩa nghiệp vụ đã hỏng**. Cần kiểm tra semantics bằng test.
+Evolution compatibility means more than “the JSON parser didn't throw”. If an old reader ignores a new `discountApplied` field and miscalculates prices, the data decoded cleanly yet **business semantics broke**. Verify semantics with tests.
 
-## 6. Java Jackson: codec cụ thể, không serialize tùy tiện mọi class
+## 6. Java Jackson: Explicit Codec Without Arbitrary Class Serialization
 
-Ví dụ sau dùng Java 17 và Jackson 2.x có module hỗ trợ `java.time`. Tập trung vào **một** DTO cache, không serialize trực tiếp mọi entity/domain object bằng default typing.
+The following Java 17 and Jackson 2.x example uses the `java.time` module. It targets **one** specific cache DTO rather than serializing arbitrary entities via default typing.
 
-### 6.1. DTO bất biến với kiểm tra bất biến cơ bản
+### 6.1. Immutable DTO with Basic Invariant Checks
 
 ~~~java
 import java.time.Instant;
@@ -307,9 +307,9 @@ public record OrderSummary(
 }
 ~~~
 
-Ví dụ kiểm tra enum bằng tập chuỗi là hợp đồng đơn giản. Trong ứng dụng lớn, có thể dùng enum có cơ chế xử lý giá trị chưa biết; **không tự ánh xạ trạng thái lạ thành một trạng thái “an toàn” mà chưa có quyết định nghiệp vụ**.
+Validating the enum against a String set is a simple contract. In larger applications, you may use a Java enum with explicit unknown-value handling; **never silently map unknown statuses onto a “safe” default without an explicit business decision**.
 
-### 6.2. Envelope và JSON codec
+### 6.2. Envelope and JSON Codec
 
 ~~~java
 public record OrderCacheEnvelope(
@@ -393,22 +393,22 @@ public final class OrderJsonCodec {
 }
 ~~~
 
-**Điểm quan trọng:**
+**Key points:**
 
-- Codec tường minh ánh xạ **chỉ** `OrderSummary`, không tự deserialize class name lấy từ JSON.
-- `JavaTimeModule` giúp dùng `Instant`; `WRITE_DATES_AS_TIMESTAMPS` tắt để thống nhất chuỗi ISO-8601 thay vì mảng/numeric timestamp.
-- Field lạ được bỏ qua để hỗ trợ **thêm optional field**; nhưng schema version **không được lờ đi** và các field nghiệp vụ thiết yếu vẫn phải validate.
-- Giới hạn 64 KiB là **chính sách ví dụ của cache**, không phải giới hạn Redis. Production có thể thêm giới hạn độ sâu JSON/parser, bảo vệ khỏi payload độc hại và kiểm tra value size trước khi allocate.
-- Kiểm tra tenant/order bên trong payload giúp phát hiện key-value ghép sai; **quyền truy cập thực sự** phải được kiểm tra trước khi gọi repository.
-- Không dùng JSON cache làm dữ liệu có thẩm quyền cho thanh toán hoặc quyền truy cập nếu MongoDB/hệ nguồn mới là nơi quyết định.
+- The codec explicitly binds **only** `OrderSummary`, never deserializing class names read from JSON.
+- `JavaTimeModule` enables `Instant`; disabling `WRITE_DATES_AS_TIMESTAMPS` standardizes on ISO-8601 strings rather than numeric arrays or timestamps.
+- Unknown properties are ignored to allow **adding optional fields**; however, `schemaVersion` **must never be ignored**, and essential business fields remain validated.
+- The 64 KiB cap is an **example cache policy**, not a Redis hard limit. Production systems can add JSON depth/parser limits, guard against malicious payloads, and check sizes before allocating.
+- Verifying tenant/order inside the payload detects key-value mismatches; **actual authorization** must be enforced before calling the repository.
+- Never treat JSON caches as authoritative for payments or access control when MongoDB/the source system holds truth.
 
-**Lưu ý cấu trúc mã:** các snippet `OrderSummary`, `OrderCacheEnvelope`, `OrderJsonCodec` là các file Java cùng package (hoặc có import tương ứng). Dependency Jackson `jackson-databind` và `jackson-datatype-jsr310` phải được cấu hình tương thích; không nên dùng một tên package hay phiên bản giả định cho mọi dự án.
+**Code structure note:** `OrderSummary`, `OrderCacheEnvelope`, and `OrderJsonCodec` belong in the same Java package (or need corresponding imports). Compatible Jackson dependencies `jackson-databind` and `jackson-datatype-jsr310` must be configured; do not assume one package name or version across every project.
 
-## 7. Jedis: dùng String codec rõ ràng thay vì phụ thuộc implicit object mapping
+## 7. Jedis: Use Explicit String Codecs Instead of Implicit Object Mapping
 
-Jedis cho phép gọi lệnh Redis bằng String hoặc byte array tùy API. Với payload JSON UTF-8, lựa chọn String có thể rất dễ kiểm tra qua `redis-cli`, miễn các service đồng ý trên cùng wire contract.
+Jedis allows invoking Redis commands with Strings or byte arrays depending on the API. For UTF-8 JSON payloads, String APIs are straightforward to inspect via `redis-cli`, provided services agree on the same wire contract.
 
-### 7.1. Repository cache với JedisPool
+### 7.1. Cache Repository Using JedisPool
 
 ~~~java
 import redis.clients.jedis.Jedis;
@@ -447,11 +447,11 @@ public final class RedisOrderCache {
                 OrderSummary value = codec.decode(
                         storedJson, authenticatedTenantId, orderId);
                 if (value.version() < minimumVersion) {
-                    return Optional.empty(); // Cache không đủ mới.
+                    return Optional.empty(); // Cache is too stale.
                 }
                 return Optional.of(value);
             } catch (IllegalArgumentException malformed) {
-                // Cache sai định dạng, không phải lỗi dữ liệu nguồn.
+                // Malformed cache entry, not a source data error.
                 redis.del(key);
                 return Optional.empty();
             }
@@ -470,18 +470,18 @@ public final class RedisOrderCache {
 }
 ~~~
 
-**Phạm vi và giới hạn của ví dụ:**
+**Scope and limitations of this example:**
 
-- `JedisPool` được tạo/quản lý cùng ứng dụng; `Jedis` lấy từ pool phải được đóng/trả lại pool. Không chia sẻ một resource Jedis mutable qua nhiều luồng.
-- `read` trả cache miss khi payload lỗi hoặc version dưới ngưỡng; caller **phải fallback về nguồn** có thẩm quyền nếu API hứa dữ liệu đầy đủ.
-- Redis `GET`/`SETEX` có thể ném lỗi mạng và `WRONGTYPE`: không được coi mọi exception là “đơn không tồn tại”.
-- `redis.del(key)` cũng có thể lỗi hoặc xóa giá trị mới do writer khác vừa ghi thay key; trong code production nên dùng xóa có điều kiện/version hoặc key/schema migration có kiểm soát.
-- `put` không ngăn một loader cũ ghi đè version mới; đọc với `minimumVersion` chỉ bảo vệ caller mang mốc. Muốn monotonic reads cho mọi caller, cần conditional cache fill/read barrier hoặc định tuyến nguồn đúng.
-- TTL 300 giây là chính sách cache; ghi lại cùng key có thể làm TTL được đặt lại. Không lấy cache làm nguồn lưu sự kiện lịch sử.
+- `JedisPool` is created/managed at application scope; `Jedis` borrowed from the pool must be closed/returned. Never share a mutable Jedis resource across threads.
+- `read` returns a cache miss on malformed payload or stale version; callers **must fall back to the authoritative source** if the API promises complete data.
+- Redis `GET`/`SETEX` can throw network exceptions or `WRONGTYPE`: never treat every exception as “order does not exist”.
+- `redis.del(key)` can also fail or delete a newer value written concurrently by another writer; production code should use conditional/versioned deletion or controlled key/schema migration.
+- `put` does not prevent an older loader from overwriting a newer version; reading with `minimumVersion` only protects callers carrying that threshold. To guarantee monotonic reads across all callers, implement conditional cache fills/read barriers or route to the authoritative source.
+- The 300-second TTL is a cache policy; rewriting the same key resets the TTL. Never use caches to store historical event streams.
 
-### 7.2. Có cần dùng `byte[]` không?
+### 7.2. Should You Use `byte[]`?
 
-Khi lưu binary codec, client nên gọi các API Redis hỗ trợ `byte[]` với key/value byte đúng định dạng, thay vì tạo String qua encoding mặc định của hệ điều hành hoặc `new String(binaryBytes)`.
+When using binary codecs, clients should call Redis APIs accepting `byte[]` with properly encoded key/value byte arrays rather than constructing Strings via the OS default charset or `new String(binaryBytes)`.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -489,29 +489,29 @@ import java.nio.charset.StandardCharsets;
 byte[] keyBytes = "order-summary:v2:T-A:O-108"
         .getBytes(StandardCharsets.UTF_8);
 
-// UTF-8 là contract; không dùng new String(bytes)
-// với default charset, nhất là với payload binary.
+// UTF-8 is the contract; never use new String(bytes)
+// with the default charset, especially for binary payloads.
 String keyText = new String(keyBytes, StandardCharsets.UTF_8);
 ~~~
 
-**Không** chuyển byte của Protobuf/MessagePack/nội dung nén thành Java String rồi chuyển lại để gửi Redis: quá trình decode/encode UTF-8 có thể thay byte không hợp lệ. Dùng byte array từ đầu đến cuối với binary commands.
+**Never** convert bytes from Protobuf/MessagePack/compressed blobs into a Java String and back before sending to Redis: UTF-8 decoding/encoding can corrupt invalid byte sequences. Pass byte arrays end-to-end with binary commands.
 
-## 8. Spring Data Redis: bốn serializer phải được xét riêng
+## 8. Spring Data Redis: Four Serializers Must Be Configured Independently
 
-Trong Spring Data Redis, `RedisTemplate<K,V>` sử dụng các serializer tại những vị trí khác nhau:
+In Spring Data Redis, `RedisTemplate<K,V>` applies serializers at four distinct places:
 
-| Serializer | Dùng cho | Ví dụ sai cấu hình |
+| Serializer | Used For | Misconfiguration Example |
 |---|---|---|
-| `keySerializer` | Key chính của Redis | Jedis ghi key UTF-8, template mã hóa key bằng JDK serialization → cache miss |
-| `valueSerializer` | Value của Redis String | Jedis ghi JSON, template đọc theo JDK serialization → decode fail |
-| `hashKeySerializer` | Tên field trong Redis Hash | `HGET "status"` không tìm thấy vì field key bị mã hóa kiểu khác |
-| `hashValueSerializer` | Giá trị field trong Redis Hash | `HGETALL` trả field nhưng client ép value sang kiểu sai |
+| `keySerializer` | Primary Redis key | Jedis writes UTF-8 key, template encodes key with JDK serialization → cache miss |
+| `valueSerializer` | Value of a Redis String | Jedis writes JSON, template reads via JDK serialization → decode failure |
+| `hashKeySerializer` | Field name in a Redis Hash | `HGET "status"` misses because field keys are encoded differently |
+| `hashValueSerializer` | Field value in a Redis Hash | `HGETALL` returns fields, yet client casts value into the wrong type |
 
-**Không đoán default serializer** của một `RedisTemplate` vì nó có thể bị thay đổi theo cấu hình framework/bean, cách khởi tạo và phiên bản. Hãy khai báo tường minh và test **byte thực của key/value** nếu có nhiều client.
+**Never guess the default serializer** of a `RedisTemplate`, as it can change depending on framework/bean configuration, initialization style, and versions. Declare them explicitly and inspect **actual key/value bytes** when multiple clients share Redis.
 
-### 8.1. Config dùng String cho cả key và JSON value
+### 8.1. Configuring Strings for Both Keys and JSON Values
 
-Đoạn cấu hình Spring Data Redis minh họa sử dụng UTF-8 String serializer rõ ràng; dữ liệu `OrderSummary` được codec ở mục 6 chuyển thành JSON String trước khi ghi.
+This illustrative Spring Data Redis configuration uses explicit UTF-8 String serializers; `OrderSummary` is serialized to a JSON String by the codec from section 6 prior to writing.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -543,14 +543,14 @@ public class RedisCacheConfig {
 }
 ~~~
 
-Spring quản lý lifecycle/initialization cho bean này; kết nối, TLS, auth, timeout và Redis standalone/Sentinel/Cluster do `RedisConnectionFactory` của deployment cung cấp. `RedisTemplate` được dùng chung; không tự tạo connection factory mới cho từng request.
+Spring manages the lifecycle/initialization of this bean; connectivity, TLS, auth, timeouts, and standalone/Sentinel/Cluster mode are supplied by the deployment's `RedisConnectionFactory`. `RedisTemplate` is shared; do not create a new connection factory per request.
 
-Ghi/đọc:
+Writing and reading:
 
 ~~~java
 import java.time.Duration;
 
-// Giả sử template đã được Spring inject và codec đã được tạo.
+// Assuming template is injected by Spring and codec is instantiated.
 String key = RedisKeyCodec.orderSummary(tenantId, orderId);
 String json = codec.encode(summary);
 
@@ -559,52 +559,52 @@ String raw = template.opsForValue().get(key);
 
 if (raw != null) {
     OrderSummary decoded = codec.decode(raw, tenantId, orderId);
-    // Kiểm tra business version trước khi dùng kết quả.
+    // Check business version before using the result.
 }
 ~~~
 
-Vì cả `Jedis` String API và template ở ví dụ trên gửi key/value dưới UTF-8 String, chúng có thể đọc cùng wire format nếu **thống nhất chính xác namespace, payload schema và Redis type**. Không tự suy ra chúng tương thích chỉ vì cả hai cùng dùng Java.
+Because both the `Jedis` String API and the template above transmit keys and values as UTF-8 Strings, they can read the same wire format if **they match exact namespaces, payload schemas, and Redis types**. Never assume compatibility solely because both sides are written in Java.
 
-### 8.2. Có nên gắn thẳng JSON serializer vào `RedisTemplate<String, OrderSummary>`?
+### 8.2. Should You Attach a JSON Serializer Directly to `RedisTemplate<String, OrderSummary>`?
 
-Có thể, nhưng phải chọn một serializer có contract rõ: DTO type cố định, Jackson `ObjectMapper` có module/format được cấu hình, không dùng class name tùy ý từ payload và bảo đảm tương thích khi nâng phiên bản Spring/Jackson. Một số constructor hoặc hành vi của JSON serializer trong Spring Data Redis khác nhau theo phiên bản; kiểm tra đúng API của dependency dự án trước khi dùng.
+Yes, provided you pick a serializer with a clear contract: fixed DTO type, Jackson `ObjectMapper` with configured modules/formats, no arbitrary class names read from payloads, and verified compatibility across Spring/Jackson upgrades. Some constructors and behaviors of JSON serializers in Spring Data Redis vary by version; check the exact API in your project's dependencies before using it.
 
-Lợi ích là repository thao tác trực tiếp `OrderSummary`; bất lợi là tương tác CLI/service khác đòi hiểu format chính xác do serializer tạo. Với nhiều ngôn ngữ, một **JSON String tường minh** thường dễ kiểm thử hơn vì có thể lấy raw value và so với schema contract mà không phụ thuộc cấu hình mặc định của Spring.
+The upside is that repositories work directly with `OrderSummary`; the downside is that CLI tools and other services must match the exact byte format produced by that serializer. Across polyglot systems, an **explicit JSON String** is often easier to test because raw values can be fetched and validated against the schema contract without relying on Spring defaults.
 
-### 8.3. Vì sao hai `RedisTemplate` không thay thế nhau?
+### 8.3. Why Are Two `RedisTemplate` Instances Not Interchangeable?
 
-Giả sử template A:
+Suppose Template A has:
 
 ~~~text
 key: StringRedisSerializer (UTF-8)
 value: StringRedisSerializer (UTF-8 JSON)
 ~~~
 
-Template B:
+Template B has:
 
 ~~~text
 key: JdkSerializationRedisSerializer
 value: JdkSerializationRedisSerializer
 ~~~
 
-Gọi `opsForValue().get("order-summary:v2:T-A:O-108")` trên hai template **không gửi cùng key bytes**. Nếu chỉ thay value serializer nhưng giữ key UTF-8, key có thể tìm thấy rồi decode thất bại. Nếu cả hai dùng key cũ mà schema mới là Hash thay vì String, sẽ nhận `WRONGTYPE`. Phân biệt rõ lỗi **không cùng key**, **không cùng format value** và **không cùng Redis type**.
+Calling `opsForValue().get("order-summary:v2:T-A:O-108")` on both templates **does not send the same key bytes**. If only the value serializer changes while keys stay UTF-8, the key is found and then fails to decode. If both read the old key after a new schema switched from String to Hash, Redis returns `WRONGTYPE`. Clearly distinguish **key mismatch**, **value format mismatch**, and **Redis type mismatch**.
 
-## 9. Rủi ro bảo mật: JDK native serialization và polymorphic JSON
+## 9. Security Risks: JDK Native Serialization and Polymorphic JSON
 
-### 9.1. Không mặc định deserialize Java object từ Redis là an toàn
+### 9.1. Never Assume Deserializing Java Objects from Redis Is Safe
 
-JDK native serialization (qua `ObjectInputStream` hoặc serializer dựa trên nó) có các vấn đề:
+JDK native serialization (via `ObjectInputStream` or serializers built on it) carries major issues:
 
-- Wire format gắn chặt với tên class, cấu trúc object graph và `serialVersionUID`/cơ chế compatibility của Java.
-- Rất khó chia sẻ với JavaScript, Python hoặc service Java dùng model khác.
-- Khi class đổi package/constructor/field hoặc dependency không còn, dữ liệu cũ có thể không đọc được.
-- **Deserialization của dữ liệu không tin cậy có thể kích hoạt hành vi nguy hiểm** qua những class/gadget hiện diện trên classpath. Redis không phải nguồn tin cậy tuyệt đối nếu key có thể bị ghi sai, bị khai thác hoặc bị lây từ dữ liệu bên ngoài.
+- Wire formats couple tightly to class names, object graphs, and `serialVersionUID`/Java compatibility rules.
+- Poor interoperability with JavaScript, Python, or Java services using different models.
+- Refactoring packages/constructors/fields or removing dependencies can render stored data unreadable.
+- **Deserializing untrusted data can trigger dangerous gadget execution** using classes available on the classpath. Redis is not an absolute trust boundary if keys can be tampered with, miswritten, or tainted by external inputs.
 
-Với cache chia sẻ và dữ liệu từ nhiều nguồn, nên ưu tiên DTO + codec không hỗ trợ tạo object tùy ý. Java serialization filters/allowlists có thể là lớp phòng vệ bổ sung cho trường hợp legacy bắt buộc, **không phải lý do để dùng raw JDK deserialization làm giao thức mặc định**.
+For shared caches and multi-source data, prefer DTOs + codecs that do not instantiate arbitrary classes. Java serialization filters/allowlists serve as defense-in-depth for legacy necessities, **not a reason to make raw JDK deserialization the default protocol**.
 
-### 9.2. Jackson default typing và class metadata
+### 9.2. Jackson Default Typing and Class Metadata
 
-Một payload kiểu:
+A payload such as:
 
 ~~~json
 {
@@ -613,28 +613,28 @@ Một payload kiểu:
 }
 ~~~
 
-cho thấy định dạng phụ thuộc tên class Java nội bộ. Nếu cấu hình Jackson bật polymorphic typing rộng và cho phép payload chọn loại class để dựng object, rủi ro bảo mật/tương thích tăng lên.
+reveals a format tied to internal Java class names. Enabling broad polymorphic typing in Jackson so payloads choose which class to instantiate increases security and compatibility risks.
 
-**Quy tắc:** dùng DTO xác định sẵn và schema version; nếu cần polymorphism hợp lệ, dùng discriminator kiểu nghiệp vụ từ **allowlist** và cấu hình validator chặt, không cho client/cache tùy ý chỉ định class Java. Tránh nhúng package/class name nội bộ làm contract lâu dài.
+**Rule:** Use predefined DTOs and schema versions; if legitimate polymorphism is needed, use business-level discriminators restricted by a strict **allowlist** and validator—never let caches/clients specify arbitrary Java classes. Avoid embedding internal package/class names into long-lived contracts.
 
-### 9.3. Redis ACL, TLS và quyền ghi dữ liệu cache
+### 9.3. Redis ACL, TLS, and Cache Write Permissions
 
-Ngay cả khi codec an toàn, phải kiểm soát:
+Even with a safe codec, enforce controls on:
 
-- Quyền ghi/đọc key namespace của ứng dụng; không cấp quyền admin Redis không cần thiết.
-- Authentication, TLS và cách quản lý secrets; không log URL chứa mật khẩu.
-- Giới hạn byte/depth khi parse JSON hoặc decompress binary payload.
-- Không nhúng token/password/PII nguyên văn trong key prefix dễ bị lộ qua log và công cụ vận hành.
-- Phân quyền tenant trước truy cập; key chứa tenant không tự là một ACL.
-- Tác vụ điều tra cache lỗi không được dump dữ liệu nhạy cảm vào metrics/log.
+- Read/write access to application key namespaces; avoid granting unnecessary Redis admin privileges.
+- Authentication, TLS, and secret management; never log URLs containing passwords.
+- Byte/depth caps when parsing JSON or decompressing binary payloads.
+- Never embed raw tokens/passwords/PII in key prefixes where logs and admin tools can expose them.
+- Authorize tenant access before lookup; embedding a tenant in the key is not an ACL.
+- Cache debugging tasks must not dump sensitive payloads into metrics or logs.
 
-Nếu một payload được nén, attacker hoặc bug có thể đưa dữ liệu nén nhỏ nhưng bung ra rất lớn. Đặt ngưỡng **đầu vào và đầu ra sau giải nén**, cùng giới hạn thời gian/CPU/độ sâu giải mã.
+With compressed payloads, attackers or bugs can supply tiny compressed blobs that expand enormously. Enforce limits on **both input size and decompressed output size**, alongside decoding time/CPU/depth bounds.
 
-## 10. Các vấn đề kiểu dữ liệu thường phá tương thích âm thầm
+## 10. Data-Type Quirks That Silently Break Compatibility
 
-### 10.1. Int32, Int64, Decimal128 và JavaScript Number
+### 10.1. Int32, Int64, Decimal128, and JavaScript Number
 
-MongoDB giữ Int32/Int64/Decimal128 với BSON type. Redis String JSON lại không giữ cùng BSON type nếu chỉ có JSON number:
+MongoDB preserves Int32/Int64/Decimal128 via BSON types. A Redis String containing JSON loses BSON distinctions if using plain JSON numbers:
 
 ~~~json
 {
@@ -643,7 +643,7 @@ MongoDB giữ Int32/Int64/Decimal128 với BSON type. Redis String JSON lại kh
 }
 ~~~
 
-Giá trị `9007199254740993` lớn hơn giới hạn integer chính xác của JavaScript `Number`. Java `long` vẫn chứa được, nhưng một consumer JavaScript nếu parse vào Number có thể làm tròn. Nếu cần liên thông ngôn ngữ với số nguyên lớn, có thể dùng:
+The value `9007199254740993` exceeds JavaScript `Number`'s safe integer range. Java `long` handles it, yet a JavaScript consumer parsing into `Number` silently rounds it. For cross-language big integers, use:
 
 ~~~json
 {
@@ -652,13 +652,13 @@ Giá trị `9007199254740993` lớn hơn giới hạn integer chính xác của 
 }
 ~~~
 
-Đây là **một thay đổi schema** phải được cả writer lẫn reader đồng ý, không tự đổi trong một deployment mà không version hóa.
+This is a **schema change** both writers and readers must agree upon—never change it in a single deployment without versioning.
 
-Redis `INCR`/`DECRBY` yêu cầu một giá trị có biểu diễn số nguyên Redis hiểu được. Một JSON object chứa trường `count` **không** thể được tăng trực tiếp bằng `INCR key`. Nếu dùng Redis String làm counter, hãy thống nhất ghi bằng lệnh số và đọc theo hợp đồng số; không trộn JSON codec vào cùng key.
+Redis `INCR`/`DECRBY` require values stored in a Redis-parseable integer format. A JSON object containing a `count` field **cannot** be incremented directly with `INCR key`. When using a Redis String as a counter, agree to read and write it using numeric contracts; do not mix JSON codecs onto the same key.
 
-### 10.2. Instant, LocalDateTime và timezone
+### 10.2. Instant, LocalDateTime, and Timezones
 
-Ba biểu diễn sau **không đồng nghĩa** nếu không có hợp đồng:
+These three representations are **not equivalent** without a shared contract:
 
 ~~~json
 { "updatedAt": "2026-11-29T10:02:00Z" }
@@ -672,61 +672,61 @@ Ba biểu diễn sau **không đồng nghĩa** nếu không có hợp đồng:
 { "updatedAt": 1795946520000 }
 ~~~
 
-Ví dụ thứ hai có thể là **epoch seconds**, thứ ba **epoch milliseconds**. Chỉ một chữ số `0` khác cũng có thể khiến toàn bộ thời gian lệch hàng chục năm nếu reader đoán sai đơn vị.
+The second is **epoch seconds**, the third **epoch milliseconds**. A single missing zero shifts decoded dates by decades if readers guess the unit.
 
-Chọn ISO-8601 có timezone/`Z` hoặc số epoch với đơn vị khai báo rõ, giữ tương thích theo version. `LocalDateTime` không chứa timezone/offset; không tự coi nó là UTC. Nếu ứng dụng cần thời gian nghiệp vụ ở khu vực cụ thể, lưu metadata về zone khi cần.
+Standardize on ISO-8601 with timezone/`Z`, or epoch numbers with explicitly documented units maintained by schema version. `LocalDateTime` lacks timezone/offset information; never silently treat it as UTC. When regional business times are required, store explicit zone metadata.
 
-### 10.3. Enum, null, missing và default
+### 10.3. Enums, Null, Missing, and Defaults
 
-Giả sử schema v1 không có `currencyCode`, schema v2 thêm `currencyCode="VND"`. Reader v2 có thể gán default cho **v1 theo quy tắc lịch sử**, nhưng không nên mặc định mọi field thiếu đều là giá trị mặc định hiện tại.
+Suppose schema v1 lacked `currencyCode` and schema v2 adds `currencyCode="VND"`. Reader v2 can apply a historical default for **v1 records**, but should not assume every missing field implies the current default.
 
-Phân biệt:
+Distinguish:
 
-- **Missing:** field không có trong JSON.
-- **Null:** field hiện diện nhưng có giá trị `null`.
-- **Empty:** chuỗi `""`, mảng `[]` hoặc số `0` là một giá trị thực.
+- **Missing:** the field is absent from JSON.
+- **Null:** the field is present with value `null`.
+- **Empty:** empty string `""`, array `[]`, or `0` is an actual value.
 
-Nếu thay `PAID` bằng `SETTLED`, reader cũ có thể từ chối status mới; đây là lỗi **ngữ nghĩa**, không phải Redis mất dữ liệu. Cần kế hoạch rollout cho producer/consumer và fallback an toàn.
+Replacing `PAID` with `SETTLED` may cause old readers to reject the new status; that is a **semantic** incompatibility, not Redis data loss. Plan producer/consumer rollouts and safe fallbacks.
 
-### 10.4. UUID/ObjectId và nhầm lẫn với Redis key
+### 10.4. UUID/ObjectId vs Redis Key Confusion
 
-MongoDB có BSON ObjectId; Cassandra có UUID; Redis chỉ thấy byte hoặc chuỗi theo codec. Nếu key Redis chứa `orderId` từ MongoDB, chọn biểu diễn rõ, ví dụ 24 hex lowercase cho ObjectId sau khi xác thực format.
+MongoDB has BSON ObjectId; Cassandra has UUID; Redis only sees bytes or strings produced by your codec. If Redis keys embed MongoDB `orderId`s, pick a canonical form such as 24 lowercase hex characters for validated ObjectIds.
 
-Không lưu UUID binary bằng một codec rồi cho service khác đọc như chuỗi UTF-8. Với Redis, không có BSON subtype/UUID representation tự động giống hệ lưu trữ khác; phía client phải thống nhất string canonical hay byte layout. Đối với key chia sẻ nhiều ngôn ngữ, chuỗi UUID chuẩn và UTF-8 thường dễ kiểm tra.
+Never store a binary UUID via one codec while another service reads it as a UTF-8 string. Redis has no built-in BSON subtype/UUID representation; clients must agree on canonical strings vs byte layouts. Across polyglot stacks, standard UTF-8 UUID strings are generally easiest to inspect.
 
-## 11. Version hóa key và payload: hai lớp bảo vệ khác nhau
+## 11. Versioning Keys and Payloads: Two Complementary Layers of Protection
 
-### 11.1. Vì sao chỉ có `schemaVersion` trong value chưa đủ?
+### 11.1. Why `schemaVersion` Inside the Value Alone Is Insufficient
 
-Giả sử service cũ đọc JSON v1 và service mới ghi JSON v2 vào **cùng key**. Trong lúc rolling deployment:
+Suppose an older service reads JSON v1 and a newer service writes JSON v2 under **the same key**. During a rolling deployment:
 
 ~~~text
 Service V1 GET order:O-108 -> JSON v1, OK.
 Service V2 SET order:O-108 -> JSON v2, OK.
-Service V1 GET order:O-108 -> không decode được / hiểu sai.
+Service V1 GET order:O-108 -> fails to decode / misinterprets payload.
 ~~~
 
-Một `schemaVersion=2` cho phép V1 phát hiện khác format, nhưng không buộc V1 tự hiểu v2. Nếu hệ cần **old và new cùng chạy**, có thể cần key namespace mới:
+Having `schemaVersion=2` lets V1 detect a format mismatch, yet does not teach V1 how to understand v2. If **old and new versions must coexist**, you may need a new key namespace:
 
 ~~~text
 order-summary:v1:T-A:O-108  -> payload v1
 order-summary:v2:T-A:O-108  -> payload v2
 ~~~
 
-Mỗi service đọc version được hỗ trợ. TTL của cache cũ giúp nó tự biến mất sau khi không còn reader cũ.
+Each service reads the version it supports. Old cache TTLs naturally clean up legacy keys once older readers are retired.
 
-### 11.2. Khi nào cần payload version bên trong key v2?
+### 11.2. When Is Payload Versioning Still Needed Inside a v2 Key?
 
-Ngay cả key có `:v2:`, payload version vẫn hữu ích để:
+Even with `:v2:` in the key, an embedded payload version helps:
 
-- Phát hiện một writer dùng nhầm codec khi ghi vào namespace v2.
-- Phân biệt v2.0/v2.1 nếu chính sách hỗ trợ minor version.
-- Giúp đọc dữ liệu khi cần extract/archive hoặc di trú dữ liệu.
-- Kiểm tra dữ liệu corruption thay vì đoán schema dựa vào tên key.
+- Catch writers accidentally pushing the wrong codec into the v2 namespace.
+- Distinguish v2.0/v2.1 if policy supports minor versions.
+- Support extraction, archiving, or future data migrations.
+- Detect payload corruption explicitly instead of guessing schema from key prefixes.
 
-Tuy vậy, đừng tạo hai version độc lập không có quy tắc quan hệ. Tài liệu cần ghi rõ key v2 cho phép những `schemaVersion` nào và đường xử lý khi mismatch.
+Still, avoid maintaining two unrelated versioning schemes without documented rules. Documentation must specify which `schemaVersion` values a v2 key permits and how mismatches are handled.
 
-### 11.3. Phải phân biệt namespace version và business revision
+### 11.3. Distinguish Namespace Version from Business Revision
 
 ~~~text
 Key: order-summary:v2:t:<tenant>:o:<order>
@@ -734,55 +734,55 @@ JSON: schemaVersion=2
 Payload: version=8
 ~~~
 
-Hai chữ `v2` nói về serialization contract; số 8 nói về **đơn hàng đã sửa 8 lần** (theo quy tắc nguồn). Dùng nhầm chúng trong read barrier gây đọc stale mà không phát hiện.
+`v2` describes the serialization contract; `8` indicates the **order has been modified 8 times** per the source's rules. Confusing them in a read barrier causes undetected stale reads.
 
-## 12. Di trú cache mà không làm gián đoạn rolling deployment
+## 12. Migrating Caches Without Breaking Rolling Deployments
 
-### 12.1. Quy trình expand → migrate → contract
+### 12.1. The Expand → Migrate → Contract Process
 
-Một chiến lược migration từ key JSON v1 sang v2:
+A migration strategy from JSON v1 keys to v2:
 
-1. **Định nghĩa contract v2**: key UTF-8, payload schema, enum, số tiền, thời gian, quyền tenant, TTL và byte limit.
-2. **Triển khai reader v2 có fallback**: thử v2; nếu miss hoặc không hợp lệ, đọc v1 bằng codec v1 chuyên dụng; nếu không được nữa, đọc nguồn MongoDB và tạo v2.
-3. **Chuyển writer sang v2**: chỉ ghi theo contract mới. Nếu bắt buộc dual-write trong giai đoạn chuyển đổi, giới hạn thời gian và có metric để biết hai định dạng lệch nhau.
-4. **Giám sát**: cache hit v1/v2, decode errors, fallback, stale hits, số key v1 còn được dùng và độ trễ.
-5. **Chờ hết thời gian sử dụng v1**: xét TTL tối đa và client/service cũ đã ngừng hoạt động.
-6. **Loại bỏ reader v1**: chỉ khi đã xác nhận không còn phụ thuộc; dọn key v1 theo chính sách mà không dùng `KEYS prefix*` trên production.
+1. **Define the v2 contract**: UTF-8 keys, payload schema, enums, currency types, timestamps, tenant scoping, TTL, and byte caps.
+2. **Deploy v2 readers with fallback**: attempt v2; on miss or invalid entry, read v1 via a dedicated v1 codec; if still unavailable, read authoritative MongoDB and write v2.
+3. **Switch writers to v2**: write only the new contract. If dual-writing is mandatory during transition, time-box it and emit metrics to catch drift.
+4. **Monitor**: v1/v2 cache hits, decode errors, fallbacks, stale hits, remaining v1 key reads, and latency.
+5. **Wait out v1 usage**: wait past maximum TTL and confirm old clients/services are decommissioned.
+6. **Remove v1 readers**: only after confirming zero dependencies; clean up v1 keys by policy without running `KEYS prefix*` on production.
 
 ~~~mermaid
 flowchart TD
-    A["Đọc key v2"]
-    B{"Có và decode v2 OK?"}
-    C["Trả dữ liệu đã kiểm tra version/tenant"]
-    D["Đọc key v1 bằng codec v1"]
-    E{"Có thể chuyển v1 → v2 an toàn?"}
-    F["Kiểm tra nguồn MongoDB"]
-    G["Encode v2 và SET với TTL"]
-    H["Trả dữ liệu nguồn"]
+    A["Read v2 key"]
+    B{"Present and v2 decode OK?"}
+    C["Return tenant/version-verified data"]
+    D["Read v1 key with v1 codec"]
+    E{"Can safely convert v1 → v2?"}
+    F["Check MongoDB source"]
+    G["Encode v2 and SET with TTL"]
+    H["Return source data"]
     A --> B
-    B -->|"Có"| C
-    B -->|"Không"| D --> E
-    E -->|"Có"| G --> C
-    E -->|"Không"| F --> G --> H
+    B -->|"Yes"| C
+    B -->|"No"| D --> E
+    E -->|"Yes"| G --> C
+    E -->|"No"| F --> G --> H
 ~~~
 
-Sơ đồ mang tính chiến lược, cần kiểm tra riêng trường hợp v1 cũ hơn dữ liệu hiện hành. **Không tự chuyển v1→v2 rồi coi nó đủ mới** nếu endpoint hứa read-your-writes và mốc phiên bản nghiệp vụ đang cao hơn.
+This diagram is strategic; pay special attention when v1 is older than current source data. **Never blindly convert v1→v2 and assume it is fresh enough** if an endpoint guarantees read-your-writes at a higher business revision.
 
-### 12.2. Không ghi đè cache v1 theo format mới khi reader v1 còn chạy
+### 12.2. Never Overwrite v1 Cache Keys with New Formats While v1 Readers Run
 
-Sai trong rolling deployment:
+Broken rolling-deployment behavior:
 
 ~~~text
 GET order-summary:v1:...  -> JSON v1
-SET order-summary:v1:...  -> JSON v2  (writer mới)
-Reader V1 sẽ gặp payload lạ ngay ở key mà nó đã hỗ trợ trước đây.
+SET order-summary:v1:...  -> JSON v2  (new writer)
+Reader V1 receives an unknown payload under the key it previously supported.
 ~~~
 
-Tốt hơn là sử dụng key mới `:v2:` hoặc một chiến lược compatibility ngược được kiểm thử với **phiên bản ứng dụng cũ nhất vẫn còn chạy**.
+It is far safer to introduce new `:v2:` keys or a backward-compatibility strategy tested against the **oldest application version still running**.
 
-### 12.3. TTL khi migrate: `SET` có thể thay đổi vòng đời key
+### 12.3. TTL During Migration: `SET` Can Alter Key Lifetimes
 
-Trong Redis, `SET key newValue` thông thường loại bỏ thời hạn hết hạn hiện có trừ khi dùng tùy chọn phù hợp. Vì vậy:
+In Redis, a standard `SET key newValue` strips any existing expiration unless options specify otherwise. Thus:
 
 ~~~redis
 SET old-key value EX 60
@@ -790,41 +790,41 @@ SET old-key newValue
 TTL old-key
 ~~~
 
-Sau lệnh `SET` thứ hai, key thông thường **không còn TTL**. Khi chuyển đổi payload tại chỗ, cần đặt TTL rõ hoặc dùng `SET ... KEEPTTL` nếu Redis/command version hỗ trợ và nghiệp vụ muốn giữ expiry hiện tại.
+After the second `SET`, the key typically **has no TTL**. When transforming payloads in place, set TTL explicitly or use `SET ... KEEPTTL` if supported by your Redis/command version and desired by business rules.
 
-Trong migration cache, nhiều khi **không nên giữ TTL cũ**: viết key v2 với TTL đầy đủ theo policy riêng là đơn giản hơn. Nếu thực sự cần giữ thời gian hết hạn còn lại, tránh mô hình `PTTL old-key` → đọc/ghi key rời rạc mà bỏ qua race; các thao tác có thể được update/expire giữa hai lệnh.
+In cache migrations, it is often **unnecessary to preserve old TTLs**: writing v2 keys with a fresh full TTL per policy is simpler. If preserving remaining TTL is strictly required, avoid racy `PTTL old-key` → separate read/write sequences; keys can mutate or expire between commands.
 
-**Không** dùng `KEYS order-summary:*` để quét và rewrite hàng triệu key ngay trong đường phục vụ API. Với migration vận hành, dùng scan có giới hạn, checkpoint và quyền/slot phù hợp; `SCAN` không phải snapshot nhất quán và có thể trả lại key lặp trong quá trình duyệt.
+**Never** run `KEYS order-summary:*` to scan and rewrite millions of keys inline in API paths. For operational migrations, use bounded scans, checkpoints, and proper ACLs/slot routing; remember `SCAN` is not a consistent snapshot and may yield duplicate keys.
 
-### 12.4. Dữ liệu có TTL có nên migrate không?
+### 12.4. Should Ephemeral TTL Data Be Migrated?
 
-Cache có thể tái tạo được từ MongoDB đôi khi **không cần migrate từng key**: đơn giản triển khai key namespace mới và để v1 expire tự nhiên, chấp nhận tăng cache miss trong một khoảng. Đây thường là lựa chọn ít rủi ro hơn so với quét/sửa toàn Redis.
+Caches regenerable from MongoDB often **do not need key-by-key migration**: simply switch to the new key namespace and let v1 keys expire naturally, accepting a temporary dip in cache hits. That is usually far less risky than scanning and rewriting all of Redis.
 
-Ngược lại, Redis authoritative state không thể tùy tiện bỏ key v1: phải bảo toàn đầy đủ, đối soát theo ID/version, thiết kế RPO/backup và phương án rollback.
+Conversely, authoritative Redis state cannot simply abandon v1 keys: preserve all entries, reconcile by ID/version, plan RPO/backups, and design rollback paths.
 
-## 13. Tương thích Redis String, Hash, Sorted Set và Stream
+## 13. Compatibility Across Redis String, Hash, Sorted Set, and Stream
 
-### 13.1. Chuyển Redis type là thay đổi phá vỡ contract
+### 13.1. Changing Redis Types Breaks the Contract
 
-Giả sử v1 giữ JSON String:
+Suppose v1 stored a JSON String:
 
 ~~~redis
 SET cart:v1:T-A:U-19 "{\"BOOK-01\":2}"
 GET cart:v1:T-A:U-19
 ~~~
 
-V2 muốn dùng Redis Hash:
+V2 wants to use a Redis Hash:
 
 ~~~redis
 HSET cart:v2:T-A:U-19 BOOK-01 2
 HGET cart:v2:T-A:U-19 BOOK-01
 ~~~
 
-Không sử dụng cùng key cũ cho hai Redis types trong lúc service v1 và v2 cùng chạy. `GET`/`HGET` của hai version không hoán đổi được; lỗi `WRONGTYPE` không thể sửa bằng cách “chọn Jackson serializer khác”.
+Do not reuse the old key across two Redis types while v1 and v2 services coexist. `GET` and `HGET` are not interchangeable across versions; `WRONGTYPE` errors cannot be fixed by “picking a different Jackson serializer”.
 
-### 13.2. Hash field và value cũng cần serializer
+### 13.2. Hash Fields and Values Also Need Serializers
 
-Trong Spring Data Redis:
+In Spring Data Redis:
 
 ~~~text
 Redis key:           cart:v2:T-A:U-19       <- keySerializer
@@ -832,64 +832,64 @@ Redis Hash field:    BOOK-01                <- hashKeySerializer
 Redis Hash value:    2                      <- hashValueSerializer
 ~~~
 
-Nếu `hashValueSerializer` viết JSON String `"2"` (bao gồm dấu quote JSON) còn consumer khác đọc field với `HINCRBY`, Redis có thể không hiểu đó là integer Redis; ngược lại, ghi `2` kiểu chuỗi numeric Redis rồi giải bằng codec JSON cho một class phức tạp có thể sai nghĩa.
+If `hashValueSerializer` writes a JSON String `"2"` (including JSON quotes) while another consumer calls `HINCRBY`, Redis cannot parse it as an integer; conversely, writing numeric string `2` and decoding it with a complex JSON class codec breaks deserialization.
 
-Chọn serializer theo **lệnh dữ liệu thật sự sử dụng**. Với các field được thao tác bởi `HINCRBY` hoặc `INCR`, cần định nghĩa numeric encoding được Redis hiểu. Với payload object, JSON/codec riêng phù hợp hơn.
+Pick serializers matching the **actual commands used on the data**. For fields manipulated via `HINCRBY` or `INCR`, standardize on Redis-compatible numeric string encodings. For object payloads, JSON or binary codecs fit better.
 
-### 13.3. Sorted Set score và ý nghĩa số học
+### 13.3. Sorted Set Scores and Numeric Semantics
 
-Sorted Set dùng score được Redis xử lý như số thực theo mô hình lệnh tương ứng; không lấy nó làm sổ kế toán đòi phép cộng thập phân chính xác với số lớn. Member của Sorted Set là byte string, vẫn cần quy tắc encode. Nếu service A dùng member `user:19` UTF-8 và service B dùng JDK serialization của chuỗi tương tự, Redis coi đó là **hai members khác nhau**.
+Sorted Set scores are handled as floating-point numbers under Redis command semantics; do not use them as accounting ledgers demanding exact decimal addition on large values. Sorted Set members are byte strings and still need encoding rules. If Service A writes UTF-8 member `user:19` while Service B writes JDK-serialized bytes of the same string, Redis treats them as **two distinct members**.
 
-### 13.4. Streams field-value và schema event
+### 13.4. Stream Field-Values and Event Schemas
 
 ~~~redis
 XADD order-events:v2 * type OrderPaid orderId O-108 version 8
 ~~~
 
-Các field như `type`, `orderId`, `version` trong Stream entry cần có schema/encoding được mọi consumer hiểu. Thay tên `orderId` thành `order_id` có thể làm consumer cũ mất field. Với event có thể tồn tại lâu hơn cache TTL, cần chiến lược tương thích dài hơn: event schema registry/compatibility policy, consumer version, retention, retry, pending recovery và idempotency.
+Fields like `type`, `orderId`, and `version` inside Stream entries need schemas/encodings understood by every consumer. Renaming `orderId` to `order_id` can break older consumers. Since events may outlive cache TTLs, apply longer-lived compatibility strategies: event schema registries/compatibility policies, consumer versioning, retention, retries, pending recovery, and idempotency.
 
-Streams không tự chuyển object Java thành event có schema bền vững; Redis chỉ lưu các field-value theo bytes được gửi.
+Streams do not automatically convert Java objects into durably schema-managed events; Redis simply stores the exact field-value byte pairs submitted.
 
-## 14. Rủi ro khi nhiều service hoặc nhiều driver dùng chung Redis
+## 14. Risks When Multiple Services or Drivers Share Redis
 
-### 14.1. Jedis, Lettuce và Spring Data Redis
+### 14.1. Jedis, Lettuce, and Spring Data Redis
 
-Jedis và Lettuce là client/driver Java; Spring Data Redis là lớp abstraction có thể dùng một driver bên dưới. **Client nào cũng có thể làm việc với cùng key nếu gửi đúng byte và command**, không phải vì chúng cùng tên `String`/`Hash` ở code.
+Jedis and Lettuce are Java client drivers; Spring Data Redis is an abstraction layer backed by one of them. **Any client can interoperate on the same keys if it sends identical bytes and commands**, not simply because code calls them `String` or `Hash`.
 
-Một ma trận tương thích cần có trước khi triển khai:
+Build a compatibility matrix before deployment:
 
-| Producer | Consumer | Điều bắt buộc kiểm tra |
+| Producer | Consumer | Mandatory Checks |
 |---|---|---|
-| Jedis String `SET` | Spring `StringRedisTemplate GET` | Key UTF-8, value UTF-8, namespace giống nhau |
-| Spring `RedisTemplate` dùng JDK serializer | `redis-cli GET key` | Key khác bytes: cần inspect, không kết luận Redis mất |
-| Spring JSON value serializer | Python JSON parser | Có class/type metadata không? Date/decimal/enum encode thế nào? |
-| Java viết Hash | Node.js dùng `HGETALL` | Hash field/value đều là byte/text theo contract |
-| Java `ZADD` member UUID | Rust/Python Sorted Set reader | UUID string hay binary? Quy tắc score/đơn vị |
-| Java Streams producer | Consumer Java/Python | Schema version, field names, numeric/time encoding, dedup |
+| Jedis String `SET` | Spring `StringRedisTemplate GET` | UTF-8 keys, UTF-8 values, identical namespaces |
+| Spring `RedisTemplate` with JDK serializer | `redis-cli GET key` | Key bytes differ: inspect before assuming Redis lost data |
+| Spring JSON value serializer | Python JSON parser | Any class/type metadata? How are dates/decimals/enums encoded? |
+| Java writing Hash | Node.js calling `HGETALL` | Both hash fields and values follow byte/text contract |
+| Java `ZADD` UUID member | Rust/Python Sorted Set reader | String or binary UUID? Score rules/units |
+| Java Streams producer | Java/Python consumer | Schema version, field names, numeric/time encoding, dedup |
 
-### 14.2. Đừng dựa vào `toString()`
+### 14.2. Never Rely on `toString()`
 
 ~~~java
-// Sai: toString() của POJO không phải serialization contract.
+// Wrong: POJO toString() is not a serialization contract.
 redis.set(key, someOrder.toString());
 ~~~
 
-`toString()` có thể đổi khi refactor class, thay đổi thứ tự fields, chứa thông tin nhạy cảm hoặc không thể parse để dựng object. Nếu dùng JSON, dùng ObjectMapper có DTO/schema ổn định. Nếu cần binary, dùng codec có version/định nghĩa chặt chẽ.
+`toString()` changes when classes are refactored or fields reordered, can leak sensitive fields, and cannot be reliably parsed back into objects. For JSON, use ObjectMapper with a stable DTO/schema. For binary, use a strictly versioned codec.
 
-### 14.3. Khi nào đổi serializer làm mất dữ liệu thật?
+### 14.3. When Does Changing Serializers Cause Real Data Loss?
 
-Đổi key serializer chủ yếu làm client **không nhìn thấy** key cũ. Nhưng nếu hệ sau đó:
+Changing a key serializer mainly makes old keys **invisible** to the client. However, if the system subsequently:
 
-- chạy một cleanup xóa nhầm,
-- tạo key mới rồi không còn phục hồi trạng thái authoritative,
-- ghi nhầm kiểu/format vào cùng key,
-- để key cũ expire khi chưa có dữ liệu tương đương,
+- runs an erroneous cleanup deleting those keys,
+- creates new keys unable to recover authoritative state,
+- overwrites the same keys with an incompatible type/format, or
+- lets old keys expire before equivalent data exists,
 
-thì tình huống đã vượt khỏi lỗi đọc: có thể gây **mất dữ liệu nghiệp vụ**. Với cache tái dựng được, chủ yếu là giảm hit rate. Với authoritative state, phải có migration/backup/reconcile nghiêm ngặt.
+then the issue escalates beyond read errors into **business data loss**. For regenerable caches, the main impact is reduced hit rate. For authoritative state, enforce rigorous migrations, backups, and reconciliation.
 
-## 15. Tính nhất quán và idempotency nằm ngoài codec
+## 15. Consistency and Idempotency Lie Outside the Codec
 
-Serializer cho value có thể làm bạn đọc đúng `version=8`, nhưng **không bảo đảm version 8 là trạng thái mới nhất**. Một cache loader chậm có thể ghi version 7 sau writer đã cache version 8; nếu code dùng `SET` không điều kiện, Redis chấp nhận payload cũ hợp lệ về schema.
+A value serializer may decode `version=8` cleanly, yet **cannot guarantee version 8 is the latest state**. A slow cache loader can write version 7 after a writer cached version 8; if code uses an unconditional `SET`, Redis happily accepts the schema-valid older payload.
 
 ~~~mermaid
 sequenceDiagram
@@ -901,71 +901,71 @@ sequenceDiagram
     B->>M: Commit order version 8
     B->>R: SET cache v8
     A->>R: SET cache v7 (valid JSON v2)
-    Note over R: Codec đúng, nhưng dữ liệu đã lùi version!
+    Note over R: Codec succeeded, yet data regressed!
 ~~~
 
-Giải pháp tùy hợp đồng:
+Solutions depend on your contract:
 
-- **Read barrier:** nếu một phiên đã ghi version 8, không trả cache version dưới 8.
-- **Conditional cache fill:** dùng thao tác nguyên tử/phiên bản tại Redis để từ chối phiên bản thấp hơn đang tồn tại.
-- **Fallback source:** đọc kho có thẩm quyền khi dữ liệu cache thiếu, lỗi schema hoặc quá cũ.
-- **Outbox/event và idempotent consumer:** duy trì projection có thứ tự, không lấy Redis làm trọng tài bất biến ở MongoDB.
+- **Read barrier:** if a session already wrote version 8, refuse to serve cached versions below 8.
+- **Conditional cache fill:** use atomic/version-checked operations in Redis to reject writes with lower versions than currently stored.
+- **Source fallback:** read the authoritative store whenever cached data is missing, malformed, or stale.
+- **Outbox/events and idempotent consumers:** maintain ordered projections instead of letting Redis arbitrate MongoDB invariants.
 
-**Giới hạn:** nếu key chứa version 8 bị xóa/expire, một loader cũ có thể điền version 7 lại vì không còn mốc so sánh. Codec và Lua chỉ đủ khi kết hợp với đúng hợp đồng phiên bản và nguồn thông tin đã ghi nhận. Không xem JSON có `schemaVersion` là “tự đồng bộ”.
+**Limitation:** if the key holding version 8 is evicted or expires, an old loader can repopulate version 7 because no comparison anchor remains. Codecs and Lua only suffice when paired with proper version contracts and recorded sources. Never treat JSON having a `schemaVersion` as “self-synchronizing”.
 
-Tương tự, Redis `INCR` hoặc `HINCRBY` sau timeout có thể đã được áp dụng; retry mù quáng sẽ đếm hai lần. Serialization không tạo idempotency. Phải dùng request ID/ledger hoặc thiết kế hiệu ứng có thể lặp lại khi cần.
+Similarly, Redis `INCR` or `HINCRBY` may apply before a timeout; blind retries double-count. Serialization does not create idempotency. Use request IDs/ledgers or idempotent effect designs when needed.
 
-## 16. Chi phí CPU, RAM, mạng và khả năng quan sát
+## 16. CPU, RAM, Network Cost, and Observability
 
-### 16.1. Codec cần benchmark theo workload
+### 16.1. Benchmark Codecs Against Real Workloads
 
-Một value cache nhỏ:
+A small cached value:
 
 ~~~json
 {"schemaVersion":2,"payload":{"orderId":"O-108","status":"PAID"}}
 ~~~
 
-có thể đủ nhẹ để dùng JSON String. Nhưng một payload hàng trăm KiB nhân với hàng triệu request/giây có thể làm chi phí serialize/deserialize, GC và network tăng đáng kể.
+may perform fine as a JSON String. Yet hundreds of KiB per payload multiplied by millions of requests per second can drive substantial serialization/deserialization CPU, GC, and network costs.
 
-Khi benchmark, tách:
+When benchmarking, isolate:
 
-1. **Kích thước raw value** trước/sau codec và compression.
-2. **CPU encode/decode** ở p50/p95/p99, không chỉ thời gian trung bình.
-3. **Heap allocations/GC** do ObjectMapper, byte array, String và DTO.
-4. **Bytes qua Redis network** với compression/TLS và data shape thực tế.
-5. **Redis memory usage** (payload + key overhead + allocator) theo số key.
-6. **Latency read/write** gồm connection pool wait, command, retry và giải mã.
+1. **Raw value sizes** before/after codec and compression.
+2. **Encode/decode CPU** at p50/p95/p99, not just averages.
+3. **Heap allocations/GC** from ObjectMapper, byte arrays, Strings, and DTOs.
+4. **Network bytes over Redis** including compression/TLS and realistic data shapes.
+5. **Redis memory usage** (payload + key overhead + allocator) across key counts.
+6. **Read/write latency** including connection pool wait, commands, retries, and decoding.
 
-Binary codec không mặc nhiên nhanh hơn JSON trong mọi payload nhỏ; nén cũng có thể làm chậm workload vì CPU/latency. Quyết định theo benchmark và khả năng tương thích, không chỉ theo tên công nghệ.
+Binary codecs are not automatically faster than JSON for tiny payloads; compression can also slow workloads down due to CPU/latency overhead. Decide based on benchmarks and interoperability, not buzzwords.
 
-### 16.2. Vì sao key length cũng có chi phí?
+### 16.2. Why Does Key Length Have a Cost?
 
-Mỗi Redis key giữ cả bytes của tên key và overhead dữ liệu, nên tên key rất dài có thể tăng RAM đáng kể khi có hàng triệu key. Nhưng tên key quá ngắn không có namespace lại dẫn đến collision, khó kiểm tra và mất ranh giới tenant.
+Every Redis key stores its key name bytes plus metadata overhead, so overly long key names inflate RAM significantly across millions of keys. Conversely, overly short keys lacking namespaces risk collisions, hinder debugging, and blur tenant boundaries.
 
-Chọn format đủ dễ vận hành, có prefix/version ổn định, giới hạn length và tránh ID nhạy cảm. Không dùng `hashCode()` Java làm key lâu dài vì collision và không phải định danh ổn định xuyên ngôn ngữ/phiên bản.
+Pick an operable format with stable prefixes/versions, bounded length, and no sensitive IDs. Never use Java `hashCode()` as a durable key due to collisions and lack of stability across languages and JVM versions.
 
-### 16.3. Metric và log cần phản ánh loại lỗi, không làm lộ value
+### 16.3. Metrics and Logs Must Classify Errors Without Exposing Values
 
-Đề xuất nhóm metric:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `redis_cache_hit_total{schema="v2"}` | Số lần cache v2 đọc được |
-| `redis_cache_miss_total{reason="not_found"}` | Key không có |
-| `redis_decode_failure_total{reason="unsupported_schema"}` | Payload có version không được hỗ trợ |
-| `redis_decode_failure_total{reason="invalid_json"}` | Hỏng cú pháp/format |
-| `redis_decode_failure_total{reason="identity_mismatch"}` | Payload không khớp key/tenant |
-| `redis_wrongtype_total` | Reader dùng sai Redis command/data type |
-| `redis_cache_stale_total` | Business version dưới mức yêu cầu |
-| `redis_value_bytes` histogram | Phân bố payload bytes |
-| `redis_fallback_source_total` | Số lần cache không dùng được, đọc nguồn |
-| `redis_migration_v1_read_total` | Reader còn dùng format v1 |
+| `redis_cache_hit_total{schema="v2"}` | Successful v2 cache reads |
+| `redis_cache_miss_total{reason="not_found"}` | Missing key |
+| `redis_decode_failure_total{reason="unsupported_schema"}` | Payload has unsupported version |
+| `redis_decode_failure_total{reason="invalid_json"}` | Corrupted syntax/format |
+| `redis_decode_failure_total{reason="identity_mismatch"}` | Payload mismatches key/tenant |
+| `redis_wrongtype_total` | Reader used wrong Redis command/data type |
+| `redis_cache_stale_total` | Business version below required floor |
+| `redis_value_bytes` histogram | Payload byte size distribution |
+| `redis_fallback_source_total` | Cache unusable, fell back to source |
+| `redis_migration_v1_read_total` | Reader still hitting v1 format |
 
-Các metric chỉ là **tên minh họa**, không bắt buộc có sẵn trong Redis/Jedis. Không đưa raw key, user ID, order ID, JWT hoặc payload JSON vào label có cardinality lớn. Dùng trace/correlation ID đã được kiểm soát và che dữ liệu nhạy cảm khi debug.
+These metric names are **illustrative**, not automatically exported by Redis/Jedis. Never put raw keys, user IDs, order IDs, JWTs, or JSON payloads into high-cardinality labels. Use access-controlled traces/correlation IDs and mask sensitive data during debugging.
 
-## 17. Cách chẩn đoán lỗi codec trong môi trường kiểm thử
+## 17. Diagnosing Codec Issues in Test Environments
 
-### 17.1. Kiểm tra Redis type và thời gian sống
+### 17.1. Checking Redis Type and Lifetime
 
 ~~~redis
 TYPE order-summary:v2:T-A:O-108
@@ -974,60 +974,60 @@ STRLEN order-summary:v2:T-A:O-108
 GET order-summary:v2:T-A:O-108
 ~~~
 
-`TYPE` phân biệt `string`, `hash`, `none`,...; `TTL` cho biết key còn expiry không; `STRLEN` hữu ích với Redis String. Không gọi `GET` trên key Hash và coi `WRONGTYPE` là lỗi UTF-8. Trong sản phẩm thật phải kiểm soát quyền và tránh dump raw value chứa PII khi điều tra.
+`TYPE` distinguishes `string`, `hash`, `none`, etc.; `TTL` reveals whether an expiry remains; `STRLEN` checks String size. Never run `GET` on a Hash key and mistake `WRONGTYPE` for a UTF-8 error. In real environments, control permissions and avoid dumping raw values containing PII during investigations.
 
-### 17.2. Chẩn đoán key serializer mismatch
+### 17.2. Diagnosing Key Serializer Mismatches
 
-Giả sử application Java báo đã ghi key `cart:v1:U-19` nhưng `redis-cli GET cart:v1:U-19` trả `nil`:
+Suppose a Java app reports writing `cart:v1:U-19`, yet `redis-cli GET cart:v1:U-19` returns `nil`:
 
-1. Xác nhận app và CLI kết nối **cùng Redis deployment, database logical, cluster topology và quyền**.
-2. Kiểm tra key có hết TTL, bị evict, sai prefix/version hoặc thuộc tenant khác không.
-3. Kiểm tra `keySerializer` đang dùng, không chỉ field value serializer.
-4. Trên test environment, so sánh **byte key thực** từ client hoặc instrument codec; nếu JDK serialization sẽ không phải UTF-8 literal.
-5. Chỉ sau khi xác định nguyên nhân mới lên kế hoạch sửa writer/reader hoặc di trú. Không quét/xóa toàn keyspace để “reset lỗi serializer”.
+1. Confirm app and CLI connect to the **same Redis deployment, logical database, cluster topology, and ACL scope**.
+2. Check whether the key's TTL expired, it was evicted, the prefix/version differed, or it belongs to another tenant.
+3. Inspect the configured `keySerializer`, not just the value serializer.
+4. In a test environment, compare **actual key bytes** emitted by the client or instrument the codec; JDK serialization does not look like literal UTF-8.
+5. Only after identifying root cause should you fix writers/readers or migrate. Never wipe/flush the entire keyspace to “reset a serializer bug”.
 
-Khi Redis Cluster hoạt động, key serializer đổi có thể khiến key nằm shard/slot khác. Không kết luận `MGET`/Lua đa key lỗi chỉ vì Redis thiếu key; có thể do hash slot.
+In Redis Cluster, changing the key serializer can hash keys to different shards/slots. Do not conclude `MGET` or multi-key Lua failed because Redis lost keys; check hash slots.
 
-### 17.3. Chẩn đoán value format mismatch
+### 17.3. Diagnosing Value Format Mismatches
 
-Nếu key tồn tại và `TYPE` là String:
+If the key exists and `TYPE` is String:
 
-- Có JSON hợp lệ không? Nếu dùng binary/compressed, đừng ép `GET` output thành UTF-8 rồi sửa bằng tay.
-- Có envelope `schemaVersion`? Có trùng version mà reader hỗ trợ?
-- `updatedAt` là ISO String hay số epoch? Đơn vị là giây hay mili giây?
-- `totalMinor` là JSON number, String decimal hay object kiểu metadata?
-- Có dấu hiệu class name, Java serialization magic bytes hoặc JSON polymorphic type không?
-- Có thiếu field thiết yếu, enum mới, field bị rename hoặc null trong vị trí không cho phép?
-- Payload có vượt byte limit hoặc có JSON nesting quá sâu không?
+- Is it valid JSON? If binary/compressed, do not force `GET` output to UTF-8 or edit it manually.
+- Is there a `schemaVersion` envelope? Does it match what the reader supports?
+- Is `updatedAt` an ISO String or epoch number? Seconds or milliseconds?
+- Is `totalMinor` a JSON number, decimal string, or metadata object?
+- Are there class names, Java serialization magic bytes, or JSON polymorphic type tags?
+- Are mandatory fields missing, new enum values present, fields renamed, or nulls in disallowed positions?
+- Does the payload exceed byte limits or have excessive JSON nesting depth?
 
-Khi cache malformed nhưng có thể dựng lại, invalidate một cách có điều kiện/fallback nguồn theo chính sách. Nếu value Redis là authoritative, **không xóa dữ liệu gốc** chỉ vì reader mới không decode được: cần backup, forensic, migration và đối soát.
+When a cache entry is malformed yet regenerable, invalidate conditionally and fall back to source per policy. When Redis values are authoritative, **never delete underlying data** simply because a new reader cannot decode it: take backups, run forensics, migrate, and reconcile.
 
-## 18. Ma trận kiểm thử serializer và schema evolution
+## 18. Serializer and Schema Evolution Test Matrix
 
-| Test | Thiết lập | Kết quả phải kiểm tra |
+| Test | Setup | What Must Be Verified |
 |---|---|---|
-| Key UTF-8 đồng nhất | Jedis ghi, Spring StringRedisTemplate đọc | Cùng key bytes, đúng value |
-| Key serializer khác | Một client dùng JDK key serialization | Client UTF-8 miss; phát hiện đúng nguyên nhân |
-| Unicode và delimiter | Tenant/order có `:`, Unicode, case khác | Key codec không collision và có quy tắc canonical rõ |
-| Binary value | Codec trả byte không phải UTF-8 | Không qua `new String(binary)` làm hỏng dữ liệu |
-| JSON v2 round-trip | Encode rồi decode `OrderSummary` | Field, kiểu và `Instant` giữ đúng theo độ chính xác đã chọn |
-| Unknown schema | Value `schemaVersion=99` | Không parse liều; báo unsupported và fallback policy |
-| Thêm optional field | Reader v2 thấy field mới ngoài schema | Hoạt động theo policy compatibility đã công bố |
-| Bỏ field bắt buộc | Payload thiếu `orderId` | Reject, không tạo object mặc định sai |
-| Sai tenant/order trong payload | Key đúng nhưng payload khác scope | Reject, không trả nhầm tài nguyên |
-| Int64 quá ngưỡng JS | Consumer Node.js đọc số lớn | Không silent rounding theo hợp đồng; dùng decimal string nếu cần |
-| Enum lạ | Status `REFUNDED` với reader cũ | Không biến thành PAID/PENDING sai |
-| JSON timestamp khác đơn vị | seconds vs milliseconds | Decoder theo schema, không đoán dựa vào độ dài số |
-| Redis Hash vs String | `GET` trên Hash, `HGET` trên String | Phát hiện `WRONGTYPE` rõ |
-| Hash serializer khác | Jedis `HSET field="status"`, Spring khác hashKey serializer | Không nhầm missing field với thiếu dữ liệu nguồn |
-| TTL sau `SET` | Key có expiry, writer ghi đè | Chính sách expiry được giữ/đặt lại có chủ ý |
-| Rolling deployment | Reader v1/v2 và writer v2 cùng hoạt động | Không phá reader v1, fallback và metric hợp lệ |
-| Stale cache | MongoDB version 9, Redis version 8 | API cần read barrier không trả bản 8 |
-| Cache corrupted vs Redis unavailable | Payload sai schema vs lỗi network | Phân loại khác nhau, không trả `404` sai |
-| Value quá lớn/nesting quá sâu | Payload vượt giới hạn | Reject/limit parser trước khi quá tải |
-| Cluster hash slot | Script dùng hai key cùng/khác tag | Xác minh quy tắc multi-key phù hợp |
+| Consistent UTF-8 keys | Jedis writes, Spring StringRedisTemplate reads | Identical key bytes, expected value |
+| Mismatched key serializer | One client uses JDK key serialization | UTF-8 client misses; root cause identified |
+| Unicode and delimiters | Tenant/order containing `:`, Unicode, mixed casing | Key codec prevents collisions and follows canonical rules |
+| Binary values | Codec produces non-UTF-8 bytes | Never passed through `new String(binary)` corrupting bytes |
+| JSON v2 round-trip | Encode then decode `OrderSummary` | Fields, types, and `Instant` keep chosen precision |
+| Unknown schema | Value has `schemaVersion=99` | Refuses to guess; reports unsupported and follows fallback policy |
+| Adding optional field | Reader v2 sees extra unexpected field | Behaves per published compatibility policy |
+| Missing mandatory field | Payload lacks `orderId` | Rejects instead of inventing defaults |
+| Mismatched tenant/order in payload | Valid key, different scope inside payload | Rejects rather than returning wrong resource |
+| Int64 beyond JS safe range | Node.js consumer reads large integer | No silent rounding per contract; uses decimal string if needed |
+| Unknown enum | Status `REFUNDED` read by older reader | Does not coerce into PAID/PENDING |
+| Differing JSON timestamp units | seconds vs milliseconds | Decoder follows schema rather than guessing from digit length |
+| Redis Hash vs String | `GET` on Hash, `HGET` on String | Clearly detects `WRONGTYPE` |
+| Hash serializer mismatch | Jedis `HSET field="status"`, Spring uses other hashKey serializer | Does not confuse missing field with missing source data |
+| TTL after `SET` | Key has expiry, writer overwrites | Expiry policy preserved or intentionally reset |
+| Rolling deployment | Readers v1/v2 and writer v2 running together | Does not break v1 readers; fallback and metrics valid |
+| Stale cache | MongoDB version 9, Redis version 8 | API needing read barrier refuses version 8 |
+| Corrupted cache vs Redis unavailable | Bad payload schema vs network error | Classified differently; never returns false `404` |
+| Oversized / deeply nested value | Payload exceeds bounds | Rejected/limited before parser overload |
+| Cluster hash slots | Script touches two keys with same/different tags | Verifies multi-key slot constraints |
 
-### 18.1. Unit test Java cho codec
+### 18.1. Java Unit Tests for the Codec
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1073,90 +1073,90 @@ public class OrderJsonCodecTest {
 }
 ~~~
 
-Đây là ví dụ JUnit 5; trong dự án thực cần cấu hình dependency phù hợp. **Unit test không chứng minh** Jedis và Spring gửi cùng Redis bytes: cần integration test với Redis thật (hoặc môi trường tương thích) để kiểm tra key/TTL/type và cách driver truyền dữ liệu.
+This is a JUnit 5 example; configure dependencies appropriately in a real project. **Unit tests do not prove** Jedis and Spring emit identical Redis bytes: run integration tests against real Redis (or a compatible environment) to verify keys, TTLs, types, and driver wire output.
 
-### 18.2. Integration test giữa hai client
+### 18.2. Cross-Client Integration Test
 
-Một kịch bản:
+A test scenario:
 
-1. Tạo một Redis instance thử, cô lập namespace.
-2. Dùng Jedis ghi key `RedisKeyCodec.orderSummary(...)` với JSON `OrderJsonCodec.encode(...)` và TTL 300 giây.
-3. Dùng Spring template UTF-8 đã cấu hình đọc đúng key; so raw JSON và giải mã qua cùng codec.
-4. Kiểm tra `TYPE=string`, `TTL` còn thời gian, và byte length theo policy.
-5. Thử thay `keySerializer` bằng JDK serialization ở test riêng: key trở thành byte khác, không được coi là cache hit.
-6. Thử giữ key UTF-8 nhưng thay value serializer; xác minh decode fail được phát hiện, không âm thầm trả null.
-7. Khởi động reader v1 và v2 song song, ghi v2 rồi kiểm tra từng reader chỉ đọc namespace mà mình hỗ trợ.
-8. Giả lập Redis restart/failover/cache miss: nếu Redis là cache, nguồn có thẩm quyền vẫn phục vụ dữ liệu theo chính sách.
+1. Spin up an isolated test Redis instance with a scoped namespace.
+2. Have Jedis write key `RedisKeyCodec.orderSummary(...)` with `OrderJsonCodec.encode(...)` JSON and a 300-second TTL.
+3. Have the UTF-8-configured Spring template read the exact key; compare raw JSON and decode via the same codec.
+4. Verify `TYPE=string`, remaining `TTL`, and byte length per policy.
+5. In a separate test, swap `keySerializer` to JDK serialization: key bytes differ and must not register as a cache hit.
+6. Keep key UTF-8 while changing value serializer; verify decode failure is surfaced rather than silently returning null.
+7. Run v1 and v2 readers concurrently, write v2, and verify each reader consumes only its supported namespace.
+8. Simulate Redis restart/failover/cache miss: if Redis is a cache, confirm the authoritative source still serves data per policy.
 
-## 19. Bài tập tình huống có đáp án định hướng
+## 19. Scenario Exercises with Guided Answers
 
-### Bài tập 1 — Một key, hai serializer
+### Exercise 1 — One Key, Two Serializers
 
-Dịch vụ A dùng `StringRedisTemplate` lưu key `profile:v1:U-19`. Dịch vụ B dùng `RedisTemplate<Object,Object>` với JDK key serialization để đọc đúng chuỗi đó và nhận `null`. Redis có xóa dữ liệu không?
+Service A uses `StringRedisTemplate` to store key `profile:v1:U-19`. Service B uses `RedisTemplate<Object,Object>` with JDK key serialization to read that exact string and receives `null`. Did Redis delete the data?
 
-**Gợi ý:** Chưa có cơ sở kết luận. Byte của key khác nhau vì serializer. B phải dùng UTF-8 String key serializer, hoặc đọc namespace cũ bằng đúng codec rồi migrate. Kiểm tra cùng Redis instance/DB và TTL trước khi nói dữ liệu mất.
+**Hint:** There is no basis to conclude deletion. Key bytes differ due to serializers. Service B must switch to a UTF-8 String key serializer, or read the legacy namespace with the matching codec and migrate. Check same Redis instance/DB and TTL before claiming data loss.
 
-### Bài tập 2 — Java record đổi tên field
+### Exercise 2 — Java Record Renaming a Field
 
-V1 lưu JSON `{"amount":1000}`; V2 dùng record field `totalMinor`. Có thể đổi class rồi đọc JSON cũ với default `totalMinor=0` không?
+V1 stored JSON `{"amount":1000}`; V2 uses record field `totalMinor`. Can you simply rename the class field and decode old JSON with default `totalMinor=0`?
 
-**Gợi ý:** Không an toàn: số 0 có thể mang ý nghĩa nghiệp vụ sai. Cần schema version và upcaster/compatibility adapter rõ ràng hoặc key v2 mới; test bản cũ bằng fixture thực.
+**Hint:** Unsafe: `0` can carry wrong business meaning. Use a schema version and explicit upcaster/compatibility adapter or a new v2 key; test old payloads with real fixtures.
 
-### Bài tập 3 — Đổi JSON Date
+### Exercise 3 — Changing JSON Date Format
 
-Producer Java ghi `"updatedAt":"2026-11-29T10:02:00Z"`. Consumer mới coi `updatedAt` là epoch milliseconds. Điều gì xảy ra?
+Java producer writes `"updatedAt":"2026-11-29T10:02:00Z"`. A new consumer expects `updatedAt` as epoch milliseconds. What happens?
 
-**Gợi ý:** Decoder không đúng format có thể ném lỗi hoặc diễn giải sai. Chọn một format nhất quán, version hóa khi đổi và kiểm tra cả timezone/độ chính xác.
+**Hint:** Mismatched decoders throw errors or misinterpret times. Agree on one consistent format, version changes, and verify timezone and precision.
 
-### Bài tập 4 — Redis Hash và String
+### Exercise 4 — Redis Hash vs String
 
-V1 lưu cart bằng `SET cart:U-19 JSON`; V2 chuyển sang `HSET cart:U-19 item qty` và một service khác vẫn gọi `GET cart:U-19`. Cần làm gì?
+V1 stores carts via `SET cart:U-19 JSON`; V2 switches to `HSET cart:U-19 item qty` while another service still calls `GET cart:U-19`. What should be done?
 
-**Gợi ý:** Redis type đã thay đổi. Dùng key namespace mới và migration/dual-reader rõ; thay JSON serializer không xử lý được `WRONGTYPE`.
+**Hint:** The Redis type changed. Use a new key namespace and explicit migration/dual-reader; changing JSON serializers will not resolve `WRONGTYPE`.
 
-### Bài tập 5 — Payload JSON hợp lệ nhưng stale
+### Exercise 5 — Valid JSON Payload That Is Stale
 
-MongoDB đã commit order version 9, Redis chứa JSON schema v2 với business version 8. Vì sao decode thành công chưa đủ để trả ngay cho người dùng vừa thanh toán?
+MongoDB already committed order version 9, while Redis holds schema v2 JSON at business version 8. Why is successful decoding insufficient to return immediately to a user who just paid?
 
-**Gợi ý:** Serializer chỉ xác minh biểu diễn; tính nhất quán yêu cầu mốc business version. Dùng read barrier/fallback nguồn hoặc cache fill theo version.
+**Hint:** Serializers only validate representation; consistency requires checking business version bounds. Use a read barrier, source fallback, or versioned cache fills.
 
-### Bài tập 6 — Dữ liệu số lớn và JavaScript
+### Exercise 6 — Large Integers and JavaScript
 
-Java lưu `9007199254740993L` thành JSON number trong Redis. Node.js đọc và so khớp số này. Có thể sai ở đâu?
+Java stores `9007199254740993L` as a JSON number in Redis. Node.js reads and compares that number. Where can it break?
 
-**Gợi ý:** Số lớn hơn ngưỡng chính xác của JavaScript Number. Cần hợp đồng số nguyên dưới dạng string thập phân hoặc decoder hỗ trợ BigInt/kiểu chính xác khác; đây là thay đổi schema cần version.
+**Hint:** The value exceeds JavaScript Number's safe integer precision. Define a decimal string contract or use BigInt/exact-precision decoders; this requires a versioned schema change.
 
-### Bài tập 7 — TTL bị mất khi nâng cấp
+### Exercise 7 — Lost TTL During Upgrade
 
-Key v1 có TTL 60 giây, job upgrade đọc raw value rồi gọi `SET same-key newJson`. Sau đó `TTL` trả `-1`. Đây là lỗi codec hay lifecycle?
+A v1 key has a 60-second TTL; an upgrade job reads the raw value and runs `SET same-key newJson`. Afterward `TTL` returns `-1`. Is this a codec bug or a lifecycle bug?
 
-**Gợi ý:** Do semantics ghi Redis; `SET` thông thường làm mất TTL. Cần dùng namespace v2/TTL mới theo policy, hoặc tùy chọn giữ TTL trên phiên bản phù hợp, và kiểm thử race.
+**Hint:** Redis write semantics; plain `SET` strips TTL. Use a v2 namespace/new TTL per policy, or `KEEPTTL` on supported versions, while testing for races.
 
-### Bài tập 8 — JDK deserialization với dữ liệu bên ngoài
+### Exercise 8 — JDK Deserialization on External Data
 
-Một ứng dụng nhận Base64 từ client, decode thành byte và lưu vào Redis; service khác dùng `ObjectInputStream` để dựng object. Vì sao nguy hiểm?
+An app receives Base64 from clients, decodes it to bytes, and stores it in Redis; another service runs `ObjectInputStream` to reconstruct objects. Why is this dangerous?
 
-**Gợi ý:** Deserialization không tin cậy có thể thực thi hành vi nguy hiểm tùy classpath/gadget. Không dùng Java object graph serialization làm giao thức cho input không tin cậy; thay bằng DTO + schema/codec allowlist và validation.
+**Hint:** Untrusted deserialization can execute dangerous behavior via classpath gadgets. Never use Java object graph serialization for untrusted inputs; replace with DTOs + allowlisted schema/codecs and validation.
 
-### Bài tập 9 — Chuyển cache JSON sang binary codec
+### Exercise 9 — Migrating a JSON Cache to a Binary Codec
 
-Dịch vụ muốn nén/đổi sang MessagePack để giảm network, nhưng nhiều ứng dụng Java cũ và Python đang đọc JSON v2. Cách rollout?
+A service wants to compress/switch to MessagePack to save network bandwidth, while older Java apps and Python services still read JSON v2. How should this roll out?
 
-**Gợi ý:** Định nghĩa định dạng v3 và key namespace v3; triển khai reader có fallback/dual-read, đo bytes/CPU, dừng writers cũ trước khi bỏ v2. Không ghi binary vào key v2 rồi để reader cũ hiểu là JSON.
+**Hint:** Define a v3 format and v3 key namespace; deploy readers with dual-read/fallback, benchmark bytes/CPU, and retire old writers before dropping v2. Never write binary into v2 keys while old readers expect JSON.
 
-## 20. Checklist trước khi đưa serializer vào production
+## 20. Pre-Production Serializer Checklist
 
-1. **Key format:** mọi client có dùng cùng byte encoding, delimiter/canonicalization, tenant prefix, schema version và quy tắc Redis Cluster hash tag không?
-2. **Redis type:** một key chỉ dùng String/Hash/Set/Sorted Set/Stream đúng hợp đồng; không trộn `GET` với `HGET`?
-3. **Value format:** JSON/binary nào, schema version ở đâu, DTO typed hay class metadata động?
-4. **Kiểu dữ liệu:** Long/decimal, ISO time, UUID/ObjectId, enum, null/missing có quy tắc rõ và test nhiều ngôn ngữ?
-5. **Bảo mật:** có tránh JDK deserialization của untrusted data, Jackson default typing rộng, log PII, payload nén độc hại?
-6. **Spring serializers:** `key`, `value`, `hashKey`, `hashValue` đã được cấu hình tường minh và integration test với Jedis/Lettuce?
-7. **Schema evolution:** reader cũ có hiểu writer mới không; thay đổi nào phá vỡ hợp đồng; có key v2/v3, upcaster và fixture?
-8. **Migration:** có dual-read/fallback, TTL/cửa sổ rollout, metric và kế hoạch rollback; không quét/xóa toàn Redis tùy tiện?
-9. **Failure handling:** cache miss khác decode error, unsupported schema, `WRONGTYPE`, Redis unavailable và stale version chưa?
-10. **Consistency:** payload version nghiệp vụ có được kiểm tra khi cần RYW/monotonic reads; codec không bị dùng như cơ chế khóa?
-11. **Performance:** đã đo bytes, CPU, heap/GC, memory Redis và p95/p99 trên dữ liệu thật?
-12. **Ownership:** Redis là cache có thể tái tạo hay store authoritative? Nếu authoritative, migration/lỗi decode không được khiến dữ liệu bị xóa hoặc mất khi TTL.
+1. **Key format:** Do all clients use identical byte encoding, delimiter/canonicalization, tenant prefixes, schema versions, and Redis Cluster hash-tag rules?
+2. **Redis types:** Does every key stick strictly to String/Hash/Set/Sorted Set/Stream without mixing `GET` and `HGET`?
+3. **Value format:** Which JSON/binary codec, where is `schemaVersion`, and are typed DTOs used instead of dynamic class metadata?
+4. **Data types:** Do Long/decimals, ISO timestamps, UUID/ObjectIds, enums, and null/missing values have clear rules tested across languages?
+5. **Security:** Are untrusted JDK deserialization, broad Jackson default typing, PII in logs, and decompression bombs prevented?
+6. **Spring serializers:** Are `key`, `value`, `hashKey`, and `hashValue` explicitly configured and integration-tested with Jedis/Lettuce?
+7. **Schema evolution:** Can old readers handle new writers; which changes break compatibility; are v2/v3 keys, upcasters, and fixtures ready?
+8. **Migration:** Are dual-read/fallback, TTL/rollout windows, metrics, and rollback plans in place without scanning/wiping all of Redis?
+9. **Failure handling:** Are cache misses separated from decode errors, unsupported schemas, `WRONGTYPE`, Redis unavailable, and stale versions?
+10. **Consistency:** Are business payload versions checked when RYW/monotonic reads are needed; are codecs not mistaken for locking mechanisms?
+11. **Performance:** Have bytes, CPU, heap/GC, Redis memory, and p95/p99 been measured on realistic data?
+12. **Ownership:** Is Redis a regenerable cache or an authoritative store? If authoritative, migrations and decode errors must never drop or expire data.
 
-**Kết luận:** Serializer là một phần của **giao thức dữ liệu giữa Java và Redis**, không chỉ là lựa chọn của framework. Redis nhận đúng **byte** của key, value và các field cấu trúc; vì vậy String UTF-8, JDK serialization, JSON, Hash và binary codec tạo ra những hợp đồng khác nhau. Thiết kế tốt sử dụng key deterministic có namespace/version, DTO và value schema rõ, xử lý đúng số/thời gian/Unicode, tránh deserialize object không tin cậy, kiểm thử giữa nhiều client và di trú bằng versioned keys cùng fallback. Còn việc Redis có phải nguồn dữ liệu có thẩm quyền, liệu cache có quá cũ, hoặc retry có làm thay đổi nghiệp vụ hai lần là những quyết định **nằm ngoài serializer** và phải được bảo vệ bằng hợp đồng dữ liệu/đọc ghi riêng.
+**Conclusion:** Serializers form part of the **data protocol between Java and Redis**, not merely a framework knob. Redis receives raw **bytes** for keys, values, and structural fields; thus UTF-8 Strings, JDK serialization, JSON, Hashes, and binary codecs establish fundamentally different contracts. Good designs use deterministic namespaced/versioned keys, explicit DTOs and value schemas, careful number/time/Unicode handling, avoid untrusted object deserialization, test across multiple clients, and migrate via versioned keys with safe fallbacks. Meanwhile, whether Redis is authoritative, whether cached data is stale, or whether retries duplicate business effects are decisions **outside the serializer** that must be protected by dedicated data and read/write contracts.

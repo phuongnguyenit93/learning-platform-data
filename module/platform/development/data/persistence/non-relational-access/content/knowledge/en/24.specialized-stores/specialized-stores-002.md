@@ -1,14 +1,14 @@
-# Ghi dữ liệu đến trễ, bản ghi trùng thời điểm và quy tắc hợp nhất
+# Late-Arriving Writes, Same-Timestamp Collisions, and Merge Rules
 
-## 1. Vấn đề cốt lõi trong kho dữ liệu chuyên dụng
+## 1. Core Problems in Specialized Data Stores
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, Java truy cập nhiều mô hình NoSQL: MongoDB cho document, Redis cho key-value, Cassandra cho wide-column và Neo4j cho graph. Với **kho chuyên dụng** — đặc biệt hệ lưu trữ chuỗi thời gian (time-series), event analytics, search index và các read model theo thời gian — ba vấn đề xuất hiện cùng lúc:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java accesses several NoSQL models: MongoDB for documents, Redis for key-value, Cassandra for wide-column, and Neo4j for graphs. In **specialized stores**—especially time-series storage, event analytics, search indexes, and time-ordered read models—three problems appear simultaneously:
 
-1. Sự kiện **đến trễ hoặc không theo thứ tự**: thời điểm nghiệp vụ đã xảy ra trước thời điểm kho nhận dữ liệu.
-2. Nhiều bản ghi có **cùng timestamp**: có thể là sự kiện khác nhau, bản ghi truyền lại hoặc bản sửa của cùng một phép đo.
-3. Kho cần **quy tắc hợp nhất (merge)** khi ghi lại: bỏ qua bản trùng, cập nhật bản mới hơn, ghép các fields, ghi bổ sung hay giữ lịch sử chỉnh sửa?
+1. Events **arrive late or out of order**: the business occurrence happened before the store received the data.
+2. Multiple records share the **same timestamp**: they may be distinct events, retransmitted records, or corrections of the same measurement.
+3. The store needs **merge rules** on rewrite: ignore duplicates, update with the newer version, merge fields, append, or retain edit history?
 
-Giả sử thiết bị đo nhiệt độ gửi sự kiện:
+Suppose a temperature sensor sends events:
 
 ~~~text
 eventId     eventTime UTC              receivedAt UTC            temp
@@ -16,50 +16,50 @@ e-101       2026-11-29T08:00:00Z       2026-11-29T08:00:01Z      24.5
 e-102       2026-11-29T08:00:10Z       2026-11-29T08:00:11Z      24.7
 e-101       2026-11-29T08:00:00Z       2026-11-29T08:02:20Z      24.5  (retry)
 e-103       2026-11-29T07:59:40Z       2026-11-29T08:05:00Z      24.3  (late)
-e-104       2026-11-29T08:00:10Z       2026-11-29T08:05:01Z      24.8  (cùng timestamp e-102)
+e-104       2026-11-29T08:00:10Z       2026-11-29T08:05:01Z      24.8  (same timestamp as e-102)
 e-102       2026-11-29T08:00:10Z       2026-11-29T08:06:00Z      24.9  (revision 2)
 ~~~
 
-Nếu khóa chỉ là <code>(deviceId,eventTime)</code>, hệ thống có thể ghi đè <code>e-102</code> bằng <code>e-104</code> dù hai sự kiện độc lập. Nếu dùng thời gian nhận thay cho thời gian xảy ra, sự kiện <code>e-103</code> sẽ nằm sai cửa sổ thời gian. Nếu ghi append mọi lần, retry của <code>e-101</code> có thể bị đếm hai lần. Nếu áp quy tắc “bản đến cuối cùng thắng”, một revision cũ đến muộn có thể ghi đè revision mới.
+If the key is only <code>(deviceId,eventTime)</code>, the system may overwrite <code>e-102</code> with <code>e-104</code> even though they are two independent events. If receipt time is used instead of occurrence time, event <code>e-103</code> lands in the wrong time window. If every delivery is appended, the retry of <code>e-101</code> can be double-counted. If a "last-arrived wins" rule is applied, a late-arriving old revision can overwrite a newer revision.
 
-**Thiết kế đúng phải phân biệt ba chiều:** *thời gian nghiệp vụ*, *định danh sự kiện* và *thứ tự phiên bản*. Timestamp không mặc nhiên là event ID; thời gian đến không mặc nhiên là version.
+**A proper design must separate three dimensions:** *business time*, *event identity*, and *version order*. A timestamp is not inherently an event ID; arrival time is not inherently a version.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt event time, ingestion time, processing time và thời điểm cập nhật phiên bản.
-- Nhận diện late-arriving data, out-of-order data, duplicate delivery, duplicate timestamp và correction.
-- Định nghĩa identity, khóa idempotency, source sequence/version và policy xử lý conflict.
-- Viết một phép hợp nhất **deterministic**, không phụ thuộc thứ tự nhận khi nghiệp vụ không cho phép.
-- Chọn chiến lược append-only, upsert có điều kiện, versioned history hoặc aggregate retraction.
-- Hiểu watermark/allowed lateness và tác động tới các cửa sổ thời gian.
-- So sánh giới hạn của time-series store, PostgreSQL/TimescaleDB, ClickHouse, Elasticsearch/OpenSearch và các NoSQL read models.
-- Thiết kế Java ingestion/retry/reconciliation, kiểm thử với late event, same-time collision và concurrent revisions.
-- Đo lag, tỷ lệ trùng, conflict, backfill và độ chính xác của aggregates.
-- Đặt ra một contract về dữ liệu đã được chấp nhận, dữ liệu chính xác theo thời gian và cách sửa kết quả đã công bố.
+- Distinguish event time, ingestion time, processing time, and version update time.
+- Identify late-arriving data, out-of-order data, duplicate delivery, duplicate timestamps, and corrections.
+- Define identity, idempotency keys, source sequence/version, and conflict-handling policies.
+- Write a **deterministic** merge operation independent of arrival order when business rules allow.
+- Choose among append-only, conditional upsert, versioned history, or aggregate retraction strategies.
+- Understand watermarks/allowed lateness and their impact on time windows.
+- Compare limitations of time-series stores, PostgreSQL/TimescaleDB, ClickHouse, Elasticsearch/OpenSearch, and NoSQL read models.
+- Design Java ingestion/retry/reconciliation and test with late events, same-time collisions, and concurrent revisions.
+- Measure lag, duplicate rates, conflicts, backfills, and aggregate accuracy.
+- Establish a contract regarding accepted data, time-accurate data, and how published results are corrected.
 
-### 1.2. Thuật ngữ sử dụng xuyên suốt
+### 1.2. Terminology Used Throughout
 
-| Thuật ngữ | Ý nghĩa | Ví dụ |
+| Term | Meaning | Example |
 |---|---|---|
-| Event time | Thời điểm sự kiện **xảy ra** theo nguồn | 08:00:10 |
-| Ingestion time | Thời điểm hệ nhận/bền vững hóa event | 08:05:01 |
-| Processing time | Thời điểm consumer xử lý event | 08:05:04 |
-| Source sequence | Thứ tự do nguồn phát **trong một phạm vi đã định** | sequence=9012 |
-| Revision/version | Phiên bản sửa của cùng logical event | revision=2 |
-| Duplicate delivery | Nhận lại cùng một thông điệp logical | e-101 nhận hai lần |
-| Same-timestamp collision | Hai logical events khác nhau có cùng event time | e-102 và e-104 |
-| Correction | Bản mới thay thế/sửa nội dung bản cũ | e-102 revision 2 |
-| Retraction | Loại ảnh hưởng của bản đã tính sai | Trừ 24.7 khỏi tổng cũ |
-| Watermark | Mốc suy đoán/contract về độ tiến triển của event time | đã xử lý tới 07:59 |
-| Allowed lateness | Khoảng được phép bổ sung sự kiện sau khi window kết thúc logic | 10 phút |
-| Canonical view | Một trạng thái hiện hành theo quy tắc merge | e-102 rev2 = 24.9 |
-| Raw event log | Bản ghi gốc để audit/replay | cả hai revisions nếu được giữ |
+| Event time | Time the event **occurred** according to the source | 08:00:10 |
+| Ingestion time | Time the system received/persisted the event | 08:05:01 |
+| Processing time | Time the consumer processed the event | 08:05:04 |
+| Source sequence | Ordering emitted by the source **within a defined scope** | sequence=9012 |
+| Revision/version | Corrected version of the same logical event | revision=2 |
+| Duplicate delivery | Receiving the same logical message again | e-101 received twice |
+| Same-timestamp collision | Two distinct logical events sharing the same event time | e-102 and e-104 |
+| Correction | A newer version replacing/amending an older version's content | e-102 revision 2 |
+| Retraction | Removing the effect of a previously miscomputed entry | Subtracting 24.7 from the old sum |
+| Watermark | Heuristic/contract marker of event-time progress | processed up to 07:59 |
+| Allowed lateness | Period permitted to admit events after a window logically closes | 10 minutes |
+| Canonical view | Single current state produced by merge rules | e-102 rev2 = 24.9 |
+| Raw event log | Original records retained for audit/replay | both revisions if retained |
 
-## 2. Bốn trục thời gian không được trộn lẫn
+## 2. Four Time Axes That Must Not Be Mixed
 
-Một sự kiện nên có ít nhất:
+An event should have at least:
 
 ~~~json
 {
@@ -75,7 +75,7 @@ Một sự kiện nên có ít nhất:
 }
 ~~~
 
-<code>eventTime</code> quyết định vị trí trong biểu đồ nhiệt độ, khung thống kê theo giờ và truy vấn lịch sử. <code>receivedAt</code> giúp đo độ trễ, điều tra lỗi mạng và quy tắc tiếp nhận. <code>processingTime</code> có thể khác receivedAt khi consumer backlog lớn. <code>revision</code> quyết định bản nào hợp lệ khi event bị hiệu chỉnh.
+<code>eventTime</code> determines placement in the temperature chart, hourly summary windows, and historical queries. <code>receivedAt</code> helps measure latency, investigate network issues, and enforce intake rules. <code>processingTime</code> can differ from receivedAt when consumer backlog is large. <code>revision</code> determines which version is valid when an event is corrected.
 
 ### 2.1. Timeline
 
@@ -86,94 +86,94 @@ sequenceDiagram
     participant J as Java consumer
     participant S as Specialized store
     D->>Q: e-103 eventTime=07:59:40
-    Note over Q: Mất kết nối, message nằm trong queue
-    Q->>J: e-103 lúc 08:05:00
-    J->>S: Lưu theo eventTime=07:59:40
+    Note over Q: Connection lost, message stays in queue
+    Q->>J: e-103 at 08:05:00
+    J->>S: Store at eventTime=07:59:40
     S-->>J: ACK
 ~~~
 
-Đúng là biểu đồ theo thời gian phải đưa <code>e-103</code> về mốc 07:59:40 (nếu retention/write policy cho phép), không vẽ nó như phép đo tại 08:05:00 chỉ vì Java vừa xử lý.
+Correctly, the time-series chart places <code>e-103</code> at 07:59:40 (if retention/write policy allows), rather than plotting it as a measurement at 08:05:00 simply because Java just processed it.
 
-### 2.2. Event time và ingestion time phục vụ hai loại câu hỏi
+### 2.2. Event Time and Ingestion Time Answer Two Different Questions
 
-| Câu hỏi | Thời gian cần dùng |
+| Question | Time to Use |
 |---|---|
-| Nhiệt độ trung bình từ 07:00–08:00 | Event time |
-| Bao nhiêu messages đến trong 5 phút qua? | Ingestion time |
-| Hệ xử lý mất bao lâu sau khi nhận? | Processing minus ingestion |
-| Đợt backfill có gây backlog không? | Ingestion/processing lag |
-| Dữ liệu lúc 08:00 được sửa phiên bản nào? | Event time + version/change history |
-| Kết quả dashboard từng được công bố là gì? | Cần thêm publication/version time, không chỉ event time |
+| Average temperature from 07:00–08:00 | Event time |
+| How many messages arrived in the last 5 minutes? | Ingestion time |
+| How long did processing take after receipt? | Processing minus ingestion |
+| Is a backfill causing backlog? | Ingestion/processing lag |
+| Which version of 08:00 data was corrected? | Event time + version/change history |
+| What dashboard result was previously published? | Requires publication/version time, not just event time |
 
-### 2.3. Sửa giờ không phải sửa định danh
+### 2.3. Fixing Time Must Not Change Identity
 
-Thiết bị có thể bị lệch đồng hồ hoặc gửi timestamps không có timezone. Nếu dùng timestamp như identity, việc sửa đồng hồ có thể khiến **cùng logical event trở thành một key khác**. Cần có <code>eventId</code> ổn định hoặc identity dựa trên sourceId + sourceSequence, và một quy trình rekey/relocation khi eventTime được hiệu chỉnh.
+A device may experience clock drift or emit timestamps without a timezone. If a timestamp is used as identity, correcting the clock can turn **the same logical event into a different key**. You need a stable <code>eventId</code> or identity based on `sourceId + sourceSequence`, plus a rekey/relocation workflow when `eventTime` is corrected.
 
-### 2.4. UTC và độ chính xác
+### 2.4. UTC and Precision
 
-Java <code>Instant</code> biểu thị một thời điểm tuyệt đối; <code>LocalDateTime</code> **không chứa timezone/offset**. Chuẩn hóa về UTC cho storage khi phù hợp, ghi rõ precision (mili giây, micro giây, nano giây) và tránh mặc định mọi engine lưu cùng độ chính xác.
+Java <code>Instant</code> represents an absolute point in time; <code>LocalDateTime</code> **carries no timezone/offset**. Normalize to UTC for storage where appropriate, state precision explicitly (milliseconds, microseconds, nanoseconds), and avoid assuming all engines store the same precision.
 
-Hai event có các chuỗi thời gian khác nhau vẫn có thể đại diện cùng instant:
+Two events with different timestamp strings can still represent the same instant:
 
 ~~~text
 2026-11-29T08:00:10Z
 2026-11-29T15:00:10+07:00
 ~~~
 
-Chúng bằng nhau về thời điểm. Ngược lại, nếu ép thời gian có precision micro/nano về mili giây, **hai phép đo khác nhau có thể rơi vào cùng timestamp**. Không tạo uniqueness chỉ dựa trên mốc thời gian đã bị làm tròn.
+They are equal instants. Conversely, if micro/nanosecond timestamps are truncated to milliseconds, **two distinct measurements can collapse onto the same timestamp**. Never base uniqueness solely on rounded timestamps.
 
-## 3. Dữ liệu đến trễ và dữ liệu không theo thứ tự
+## 3. Late-Arriving Data and Out-of-Order Data
 
-**Late-arriving event** là sự kiện có event time cũ hơn thời gian hiện tại hoặc cũ hơn mốc mà workflow đã công bố/xử lý. **Out-of-order** là thứ tự nhận không giống thứ tự event time hoặc sequence nguồn. Hai hiện tượng liên quan nhưng không hoàn toàn đồng nghĩa.
+A **late-arriving event** is an event whose event time is older than current time or older than the watermark at which a workflow already published/processed results. **Out-of-order** means receipt order does not match event-time order or source sequence. The two phenomena are related but not identical.
 
 ~~~text
-Event theo event time:
+Events by event time:
   A(08:00) -> B(08:01) -> C(08:02)
 
-Thứ tự consumer nhận:
+Order received by consumer:
   C(08:02) -> A(08:00) -> B(08:01)
 ~~~
 
-Nếu bảng/chunk 08:00 còn được phép ghi, cả A và B vẫn có thể được đưa vào đúng vị trí theo event time. Nhưng một bảng thống kê đã đóng window 08:00–08:01 có thể cần tính lại.
+If the 08:00 table/chunk is still writable, both A and B can still be placed at their proper event-time positions. However, a summary table that already closed the 08:00–08:01 window may need recomputation.
 
-### 3.1. Các nguyên nhân thường gặp
+### 3.1. Common Causes
 
-- IoT sensor offline rồi gửi lại buffer.
-- Kafka partition hoặc consumer group bị rebalance; nhiều nguồn có thứ tự khác nhau.
-- Network retry, upstream queue backlog hoặc rate limiting.
-- Dữ liệu được replay từ dead-letter queue.
-- Backfill sau sự cố/đổi schema.
-- Sửa đồng hồ thiết bị, đổi timezone hoặc timestamp precision.
-- Hệ nguồn phát event correction sau khi đã có bản ghi gốc.
-- Nhiều pipelines cùng ghi vào một canonical store.
+- IoT sensors going offline and flushing buffered readings later.
+- Kafka partition or consumer group rebalances; multiple sources with independent ordering.
+- Network retries, upstream queue backlogs, or rate limiting.
+- Data replayed from a dead-letter queue.
+- Backfills after incidents or schema changes.
+- Device clock corrections, timezone changes, or timestamp precision changes.
+- Source systems emitting correction events after the original record.
+- Multiple pipelines writing to the same canonical store.
 
-Không mặc định bất kỳ queue nào bảo đảm thứ tự toàn cục cho mọi key. Nếu có ordering guarantee, phải xác định **phạm vi**: một partition, một device, một order hay toàn stream.
+Never assume any queue guarantees global ordering across all keys. When an ordering guarantee exists, identify its **scope**: one partition, one device, one order, or the entire stream.
 
-### 3.2. Thời gian trễ đo bằng gì?
+### 3.2. How Is Lateness Measured?
 
-Với mỗi event có thời điểm hợp lệ:
+For each event with valid timestamps:
 
 \[
 lateness = receivedAt - eventTime
 \]
 
-Đây là một độ lệch nhận-vs-xảy ra, không đồng nghĩa processing latency. Nếu <code>lateness &lt; 0</code>, thiết bị có thể có clock skew hoặc eventTime diễn tả thời điểm tương lai; không được tùy tiện “ép về 0” mà không thống kê anomalies.
+This is a receipt-vs-occurrence offset, not equivalent to processing latency. If <code>lateness &lt; 0</code>, the device may have clock skew or `eventTime` expresses a future time; do not arbitrarily "clamp to 0" without tracking anomalies.
 
-Đặt biến <code>processingLag = processedAt - receivedAt</code> để tách nghẽn consumer khỏi độ trễ nguồn.
+Define <code>processingLag = processedAt - receivedAt</code> to separate consumer bottlenecks from source delay.
 
-### 3.3. “Dữ liệu đến trễ” không tự là dữ liệu lỗi
+### 3.3. "Late Data" Is Not Automatically Bad Data
 
-Một event đến sau 30 phút vẫn có thể chính xác và bắt buộc lưu để đối soát. Tùy business SLA, hệ thống có thể:
+An event arriving 30 minutes late can still be valid and mandatory to store for reconciliation. Depending on business SLAs, the system may:
 
-- Chấp nhận và cập nhật lịch sử/aggregate.
-- Chấp nhận raw event nhưng trì hoãn cập nhật dashboard.
-- Đưa vào correction/reconciliation workflow.
-- Quarantine để kiểm tra vì vượt ranh giới retention hoặc giá trị nghi vấn.
-- Từ chối có lý do (ví dụ ngoài hợp đồng tiếp nhận), nhưng phải ghi audit rõ.
+- Accept it and update historical records/aggregates.
+- Accept the raw event while deferring dashboard updates.
+- Route it into a correction/reconciliation workflow.
+- Quarantine it for inspection if it exceeds retention bounds or has suspicious values.
+- Reject it with a documented reason (e.g., outside the intake contract), with clear audit logging.
 
-Hệ thống **không nên âm thầm bỏ** event chỉ vì timestamp nhỏ hơn event mới nhất đã nhận, trừ khi đây là rule nghiệp vụ được công bố và kiểm thử.
+A system **should not silently drop** events merely because their timestamp is earlier than the latest received event, unless that is a documented and tested business rule.
 
-## 4. Ba tình huống “trùng” cần tách biệt
+## 4. Three "Duplicate" Scenarios to Separate
 
 ~~~text
 (1) Duplicate delivery:
@@ -189,27 +189,27 @@ Hệ thống **không nên âm thầm bỏ** event chỉ vì timestamp nhỏ hơ
     id=e-102, time=08:00:10, value=24.9, rev=2
 ~~~
 
-Nếu kết hợp cả ba vào “last write wins by timestamp”, sẽ mất dữ liệu hoặc đếm sai.
+Lumping all three into "last write wins by timestamp" causes data loss or miscounting.
 
-### 4.1. Duplicate delivery
+### 4.1. Duplicate Delivery
 
-Hai messages có **cùng logical event identity** và cùng revision/payload. Để có exactly-once *effect* trong read model, dùng idempotency key hoặc upsert cố định. Queue at-least-once thường có thể gửi trùng, kể cả khi consumer ứng dụng đúng.
+Two messages share the **same logical event identity** and the same revision/payload. To achieve an exactly-once *effect* in the read model, use an idempotency key or deterministic upsert. At-least-once queues regularly deliver duplicates even when the application consumer behaves correctly.
 
-### 4.2. Same-timestamp nhưng khác sự kiện
+### 4.2. Same Timestamp, Different Event
 
-Hai IDs khác nhau cùng mốc đo có thể là hợp lệ: hai sensor channels, nhiều giao dịch, nhiều readings độ phân giải vượt precision, hoặc hai nguồn thực hiện cùng lúc. Phải **giữ cả hai** trừ khi business thực sự định nghĩa đúng một value mỗi (tenant,device,measurement,time).
+Two distinct IDs at the same measurement timestamp can be completely valid: two sensor channels, multiple transactions, multiple readings exceeding timestamp precision, or two sources acting simultaneously. **Keep both** unless the business genuinely defines at most one value per `(tenant,device,measurement,time)`.
 
-### 4.3. Revision của cùng sự kiện
+### 4.3. Revision of the Same Event
 
-<code>e-102</code> rev2 là bản sửa của rev1. Chính sách có thể là giữ cả lịch sử phiên bản trong raw store nhưng hiển thị chỉ revision cao nhất trong canonical view. Không bỏ rev1 vĩnh viễn nếu compliance/audit hoặc tính toán retractions cần biết giá trị cũ.
+<code>e-102</code> rev2 is a correction of rev1. Policy may retain both versions in the raw store while showing only the highest revision in the canonical view. Do not permanently discard rev1 if compliance/audit or retraction calculations need the previous value.
 
-### 4.4. Business duplicate khác byte duplicate
+### 4.4. Business Duplicate vs Byte Duplicate
 
-Cùng eventId+revision nhưng payload khác có thể là **conflict**, không phải một retry vô hại. Hai eventIds khác nhau nhưng cùng một source transaction ID có thể vẫn là duplicate business operation. Định nghĩa event identity theo contract với producer, không chỉ hash toàn JSON.
+Same `eventId+revision` with different payloads can be a **conflict**, not a harmless retry. Two different `eventIds` carrying the same source transaction ID can still be a duplicate business operation. Define event identity according to the producer contract, not just a hash of raw JSON bytes.
 
-## 5. Chọn khóa logic: timestamp đơn độc thường không đủ
+## 5. Choosing a Logical Key: Timestamp Alone Is Usually Insufficient
 
-Thiết kế khóa quyết định việc có ghi đè nhầm hay không. Một mô hình identity tốt cho telemetry có thể là:
+Key design determines whether accidental overwrites occur. A solid identity model for telemetry can be:
 
 ~~~text
 logicalEventKey = (tenantId, sourceId, eventId)
@@ -218,43 +218,43 @@ timestamp       = eventTime
 measurement     = temperature
 ~~~
 
-Nếu nguồn không cung cấp eventId, có thể thay bằng <code>(producerId, sequenceWithinProducer)</code> khi producer thực sự cam kết sequence unique và bền vững qua restart. Một hash payload chỉ là lựa chọn có giới hạn: thay đổi field, thứ tự JSON, canonicalization hoặc hai phép đo giống nhau có thể dẫn tới kết quả ngoài ý định.
+If the source does not provide an `eventId`, you can substitute <code>(producerId, sequenceWithinProducer)</code> when the producer genuinely guarantees a unique sequence persistent across restarts. Hashing the payload is a limited option: field additions, JSON key order, canonicalization, or two identical measurements can lead to unintended results.
 
-### 5.1. Khóa cho một giá trị trên một slot thời gian
+### 5.1. Keying for One Value per Time Slot
 
-Một số nghiệp vụ định nghĩa: “mỗi thiết bị có **duy nhất một giá trị nhiệt độ hợp lệ cho mỗi phút**”. Khi đó logical key có thể là:
+Some businesses specify: "each device has **at most one valid temperature value per minute**". Then the logical key can be:
 
 ~~~text
 (tenantId, deviceId, metricName, minuteBucket)
 ~~~
 
-và rule merge chọn phiên bản cuối cùng của **slot**, không phải event. Nhưng nếu thiết bị thực sự đo mười lần/phút và hệ cần giữ tất cả mẫu, khóa minuteBucket sẽ làm mất dữ liệu. Phải chọn giữa *slot state* và *individual event history*.
+and the merge rule selects the latest version for the **slot**, not per event. However, if the device actually measures ten times per minute and the system must retain every sample, a `minuteBucket` key will lose data. You must choose between *slot state* and *individual event history*.
 
-### 5.2. Khóa phải bất biến trong retry
+### 5.2. Keys Must Be Invariant Across Retries
 
-Java consumer nhận event hai lần phải tạo **cùng identity/key**:
+A Java consumer receiving an event twice must derive the **same identity/key**:
 
 ~~~text
-tenantId: từ authenticated producer context
-sourceId: định danh nguồn đã xác thực
-eventId: do nguồn cấp và không đổi
-eventTime: từ payload gốc được validate
-revision: version của cùng logical event
+tenantId: from authenticated producer context
+sourceId: authenticated source identifier
+eventId: source-assigned and immutable
+eventTime: from validated original payload
+revision: version of the same logical event
 ~~~
 
-Không sinh <code>UUID.randomUUID()</code> trong mỗi attempt ghi nếu event đã có ID; không tính bucket bằng <code>Instant.now()</code> vì retry hôm sau sẽ chuyển partition/chunk sang ngày khác.
+Do not generate <code>UUID.randomUUID()</code> on every write attempt if the event already has an ID; do not compute buckets using <code>Instant.now()</code> because a retry the next day would move the partition/chunk to a different day.
 
-### 5.3. Multi-tenant isolation là thuộc tính quyền, không chỉ key
+### 5.3. Multi-Tenant Isolation Is an Authorization Property, Not Just a Key
 
-Thêm tenantId vào identity ngăn trùng logical IDs giữa tenants nhưng không tự ngăn query cross-tenant. Quyền ứng dụng/IAM/DB phải bắt buộc tenant scope ở cả write và read paths; không tin tenantId do người dùng tự khai báo.
+Adding `tenantId` to the identity prevents logical ID collisions across tenants, but does not by itself prevent cross-tenant queries. Application/IAM/DB permissions must enforce tenant scope on both write and read paths; never trust a self-declared `tenantId` from the user.
 
-## 6. Raw history và canonical current state là hai sản phẩm khác
+## 6. Raw History and Canonical Current State Are Different Products
 
-Một thiết kế đáng tin thường phân biệt:
+A reliable design typically separates:
 
 ~~~mermaid
 flowchart LR
-    E["Events từ devices/queues"] --> V["Validate + identify"]
+    E["Events from devices/queues"] --> V["Validate + identify"]
     V --> R["Raw immutable history"]
     R --> M["Deterministic merge"]
     M --> C["Canonical per event/slot"]
@@ -264,52 +264,52 @@ flowchart LR
     R --> Q
 ~~~
 
-**Raw store** trả lời “thật sự nhận được những thông điệp nào, với revision nào, lúc nào?”. **Canonical store** trả lời “giá trị hợp lệ hiện tại của logical event hoặc time slot là gì?”. **Aggregate** trả lời “tổng, trung bình, min/max trong một window theo policy nào?”.
+The **Raw store** answers "which messages were actually received, at which revision, and when?". The **Canonical store** answers "what is the current valid value of a logical event or time slot?". **Aggregates** answer "what are the sum, average, and min/max over a window under which policy?".
 
-Nếu chỉ lưu bản ghi cuối mà không giữ cách tái dựng dữ liệu cũ, một correction có thể khiến hệ không thể giải thích vì sao dashboard hôm qua khác hôm nay. Nếu chỉ giữ raw events mà không có query-time dedupe hoặc canonical materialization, mỗi retry có thể bị tính hai lần.
+If you only store the latest record without retaining a way to reconstruct prior data, a correction can leave the system unable to explain why yesterday's dashboard differs from today's. If you only store raw events without query-time deduplication or canonical materialization, each retry can be double-counted.
 
-### 6.1. Mẫu ba lớp
+### 6.1. Three-Layer Pattern
 
-| Lớp | Khóa | Ghi | Đọc |
+| Layer | Key | Write | Read |
 |---|---|---|---|
-| Raw ingestion | ingestionId/eventId + revision + metadata | Append, truy vết nguyên bản | Audit, replay |
-| Canonical events | stable logical event key | Conditional upsert theo revision | Dữ liệu hợp lệ |
-| Aggregates | dimension + event-time bucket | Recompute/delta/retraction | Dashboard, alert |
+| Raw ingestion | ingestionId/eventId + revision + metadata | Append, preserve original trace | Audit, replay |
+| Canonical events | stable logical event key | Conditional upsert by revision | Validated current data |
+| Aggregates | dimension + event-time bucket | Recompute/delta/retraction | Dashboards, alerts |
 
-Một hệ nhỏ có thể gộp raw/canonical nếu chấp nhận rủi ro và có thể replay từ Kafka/source. Nhưng phải ghi rõ source retention và recovery plan; “có queue” không có nghĩa nó giữ lịch sử vô hạn.
+A small system may combine raw and canonical if it accepts the risk and can replay from Kafka/source. Even then, document source retention and the recovery plan; "having a queue" does not mean it keeps history forever.
 
-### 6.2. Bất biến cần viết thành hợp đồng
+### 6.2. Invariants to Write into the Contract
 
-- Mỗi logical event có **tối đa một canonical revision**.
-- Hai distinct event IDs cùng timestamp được giữ nếu business cho phép.
-- Revision lớn hơn thắng revision nhỏ hơn, **không phụ thuộc arrival order**.
-- Cùng event ID + cùng revision + cùng payload là no-op.
-- Cùng event ID + cùng revision nhưng payload khác là conflict/quarantine hoặc tiebreaker được công bố, không chọn ngẫu nhiên.
-- Mỗi aggregate phải tương ứng một tập canonical events theo một version/watermark đã biết.
-- Event quá hạn retention phải có đường xử lý rõ, không bị xóa âm thầm khỏi audit.
+- Each logical event has **at most one canonical revision**.
+- Two distinct event IDs sharing a timestamp are preserved if the business allows.
+- Higher revision beats lower revision, **regardless of arrival order**.
+- Same event ID + same revision + same payload is a no-op.
+- Same event ID + same revision with a different payload is a conflict/quarantine or follows a documented tiebreaker, never chosen randomly.
+- Each aggregate corresponds to a set of canonical events at a known version/watermark.
+- Events past retention have an explicit handling path, never silently erased from audit trails.
 
-## 7. Hợp đồng tiếp nhận và phân loại messages
+## 7. Intake Contract and Message Classification
 
-Sau khi parse/validate, Java nên phân loại theo identity/version và business rule:
+After parsing/validating, Java should classify by identity/version and business rules:
 
-| Trường hợp | Điều kiện | Hành động mặc định minh họa |
+| Case | Condition | Illustrative Default Action |
 |---|---|---|
-| New | Key chưa tồn tại | Insert canonical, append raw |
-| Exact duplicate | Same key/revision/payload | No-op canonical, ghi dedupe metric |
-| New revision | Same key, revision cao hơn | Update canonical; sửa aggregates |
-| Stale revision | Same key, revision thấp hơn | Không ghi đè canonical; lưu raw nếu cần |
-| Equal revision conflict | Same key/revision, payload khác | Quarantine/alert, không quyết định tùy arrival |
-| Different ID same timestamp | Khác logical key | Lưu cả hai nếu schema cho phép |
-| Late in retention | EventTime cũ nhưng hợp lệ | Insert đúng window, reconcile output |
-| Too old to retain | Ngoài retention contract | Reject/quarantine hoặc archive/rebuild |
-| Future timestamp | Clock skew vượt ngưỡng | Quarantine hoặc policy riêng |
-| Invalid tenant/source | Không xác thực | Reject, không lưu vào tenant khác |
+| New | Key does not exist yet | Insert canonical, append raw |
+| Exact duplicate | Same key/revision/payload | Canonical no-op, record dedupe metric |
+| New revision | Same key, higher revision | Update canonical; fix aggregates |
+| Stale revision | Same key, lower revision | Do not overwrite canonical; store raw if needed |
+| Equal revision conflict | Same key/revision, different payload | Quarantine/alert, do not decide by arrival |
+| Different ID same timestamp | Different logical key | Store both if schema allows |
+| Late in retention | Older `eventTime` but valid | Insert into proper window, reconcile output |
+| Too old to retain | Outside retention contract | Reject/quarantine or archive/rebuild |
+| Future timestamp | Clock skew beyond threshold | Quarantine or apply dedicated policy |
+| Invalid tenant/source | Unauthenticated | Reject, never store under another tenant |
 
-**Chú ý:** đây là policy mẫu cho event history. Kho lưu *trạng thái cuối của một slot* có thể định nghĩa rule khác, nhưng phải công bố rõ và có integration test cho mọi hàng của bảng.
+**Note:** this is a sample policy for event history. A store holding *the latest state of a slot* may define different rules, which must be published explicitly and covered by integration tests for every row of the table.
 
-## 8. Quy tắc hợp nhất phải rõ ràng và có tính quyết định
+## 8. Merge Rules Must Be Explicit and Deterministic
 
-Một hàm hợp nhất cho cùng logical event có thể trả về:
+A merge function for the same logical event can return:
 
 ~~~text
 merge(existing, incoming) -> outcome
@@ -322,114 +322,114 @@ outcome:
   REJECTED_INVALID
 ~~~
 
-Giả sử nguồn cấp revision tăng đơn điệu cho cùng <code>(tenantId,sourceId,eventId)</code>:
+Suppose the source provides monotonically increasing revisions for the same <code>(tenantId,sourceId,eventId)</code>:
 
 ~~~text
-existing không có                -> INSERT
+existing absent                  -> INSERT
 incoming.revision > existing.rev -> UPDATE
 incoming.revision < existing.rev -> IGNORE_STALE
 incoming.revision = existing.rev:
-  normalizedPayload giống nhau   -> DUPLICATE_NOOP
-  normalizedPayload khác nhau    -> CONFLICT
+  normalizedPayload identical    -> DUPLICATE_NOOP
+  normalizedPayload differs      -> CONFLICT
 ~~~
 
-Nếu các revisions 3, 1, 2 đến theo thứ tự ngẫu nhiên, canonical state cuối vẫn là **revision 3**. Nếu dùng <code>receivedAt</code> để chọn bản cuối, revision 1 đến muộn có thể ghi đè revision 3.
+If revisions 3, 1, 2 arrive in random order, the final canonical state is still **revision 3**. If <code>receivedAt</code> were used to pick the latest, a late-arriving revision 1 could overwrite revision 3.
 
-### 8.1. Whole-record replacement và field-level merge
+### 8.1. Whole-Record Replacement vs Field-Level Merge
 
-**Whole-record replacement**: revision mới thay toàn bộ nội dung canonical (trừ metadata do store giữ). Phù hợp khi producer gửi **snapshot đầy đủ**.
+**Whole-record replacement**: a new revision replaces the entire canonical content (except store-managed metadata). Suitable when producers send **full snapshots**.
 
-**Field-level merge**: một message chứa patch các field riêng. Cần định nghĩa:
+**Field-level merge**: a message contains a patch of individual fields. You must define:
 
-- Field không có trong patch nghĩa “giữ nguyên” hay “xóa”?
-- Field có null nghĩa “xóa” hay “chưa xác định”?
-- Nếu hai nguồn cập nhật hai fields khác nhau, revision global hay per-field?
-- Nếu hai nguồn sửa cùng field, authority nào thắng?
-- Có thể thực hiện patch một cách nguyên tử trong storage không?
+- Does omitting a field in a patch mean "keep unchanged" or "delete"?
+- Does a `null` field mean "delete" or "unknown"?
+- If two sources update different fields, is the revision global or per-field?
+- If two sources edit the same field, which authority wins?
+- Can the patch be applied atomically in storage?
 
-Không dùng blind map merge hoặc update tất cả fields bằng payload mới nếu nguồn chỉ gửi partial update.
+Do not use blind map merges or overwrite all fields with a new payload if the source only sends partial updates.
 
-### 8.2. Version do ai cấp?
+### 8.2. Who Issues the Version?
 
-| Ordering field | Ưu điểm | Giới hạn |
+| Ordering Field | Advantage | Limitation |
 |---|---|---|
-| Source revision tăng tuần tự | Thể hiện thứ tự nguồn | Nguồn phải bảo đảm độ bền và phạm vi |
-| Authority/database version | Có một chủ sở hữu quyết định | Phải truyền version vào event |
-| Event time | Hữu ích phân bucket | Cùng timestamp, clock skew, corrections |
-| Ingestion time | Dễ ghi ở collector | Thứ tự nhận khác thứ tự nghiệp vụ |
-| Source physical timestamp | Thuận tiện audit | Clock lệch, không có total order |
-| Source priority + revision | Có rule cho nhiều nguồn | Cần governance khi nguồn thay đổi |
-| Payload hash | Phát hiện duplicate/conflict | Không diễn đạt cái nào mới hơn |
+| Sequential source revision | Reflects source order | Source must guarantee durability and scope |
+| Authority/database version | Single deciding owner | Version must be propagated in the event |
+| Event time | Useful for bucketing | Same-timestamp collisions, clock skew, corrections |
+| Ingestion time | Easy to record at collector | Receipt order differs from business order |
+| Source physical timestamp | Convenient for audit | Clock skew, no total order |
+| Source priority + revision | Rules across multiple sources | Requires governance when sources change |
+| Payload hash | Detects duplicates/conflicts | Does not express which is newer |
 
-Nếu nhiều nguồn độc lập không chia sẻ version authority, không thể suy một thứ tự **đúng nghiệp vụ** chỉ bằng cách so <code>receivedAt</code>. Có thể cần ownership priority, reconciliation, vector clocks hoặc một CRDT phù hợp loại dữ liệu.
+If multiple independent sources do not share a version authority, a **business-correct** order cannot be inferred merely by comparing <code>receivedAt</code>. Ownership priority, reconciliation, vector clocks, or a data-type-appropriate CRDT may be required.
 
-### 8.3. Equal-revision conflict
+### 8.3. Equal-Revision Conflict
 
-Nếu cùng eventId/revision nhưng payload khác, một tie-breaker có thể cho kết quả **deterministic** (ví dụ source priority), nhưng không chứng minh kết quả chính xác hơn. Với dữ liệu an toàn/tài chính, thường phải cách ly và giải quyết conflict thay vì âm thầm chọn bản có lexical hash lớn hơn.
+If the same `eventId/revision` has differing payloads, a tie-breaker can yield a **deterministic** outcome (e.g., source priority), though that does not prove the result is more accurate. For safety/financial data, conflicts typically must be quarantined and resolved rather than silently picking the payload with a larger lexical hash.
 
-Nếu business cho phép chọn theo tuple <code>(domainRevision, sourcePriority, stableOperationId)</code>, ghi rõ rule và test bằng cách đảo mọi thứ tự messages. Không để thứ tự xử lý thread hoặc timestamp hệ điều hành trở thành tie-breaker tình cờ.
+If the business permits selection by the tuple <code>(domainRevision, sourcePriority, stableOperationId)</code>, document the rule clearly and test by permuting all message orders. Never allow thread execution order or OS timestamps to act as an accidental tie-breaker.
 
-### 8.4. Tính chất của một merge tốt
+### 8.4. Properties of a Good Merge
 
 - **Idempotent:** <code>merge(merge(state,e),e) = merge(state,e)</code>.
-- **Convergent:** replay cùng tập revisions cho cùng canonical value.
-- **Order independent:** không phụ thuộc arrival order khi version và conflict policy cho phép.
-- **Auditable:** có thể giải thích vì sao rev3 được chọn và rev2 bị bỏ.
-- **Bounded:** lỗi poison message không làm consumer retry vô hạn.
+- **Convergent:** replaying the same set of revisions produces the same canonical value.
+- **Order independent:** independent of arrival order when version and conflict policies allow.
+- **Auditable:** explainable why rev3 was chosen and rev2 was ignored.
+- **Bounded:** poison messages do not cause infinite consumer retries.
 
-Các tính chất trên không tự có nếu operation là cộng số, append list, thay TTL hoặc thay receivedAt mỗi retry. Phải thiết kế merge và side effects trong cả workflow.
+These properties do not hold automatically if operations add numbers, append to lists, reset TTLs, or overwrite `receivedAt` on every retry. Merge logic and side effects must be designed across the entire workflow.
 
-## 9. Watermark là tiến triển event time, không phải đồng hồ hệ thống
+## 9. Watermarks Track Event-Time Progress, Not System Clocks
 
-Trong stream processing, **watermark** biểu diễn một mốc tiến triển của event time dùng để quyết định một window có thể phát/finalize kết quả. Một chiến lược phổ biến:
+In stream processing, a **watermark** represents a progress marker in event time used to decide when a window can emit/finalize results. A common strategy:
 
 \[
-W = \max(\text{eventTime đã thấy}) - \Delta
+W = \max(\text{observed eventTime}) - \Delta
 \]
 
-Trong đó <code>Δ</code> là mức lệch thứ tự dự kiến. Đây chỉ là **một cách tạo watermark**, không phải quy tắc bắt buộc cho mọi stream processor.
+Where <code>Δ</code> is the expected out-of-order bound. This is only **one way to generate watermarks**, not a mandatory rule for all stream processors.
 
 ~~~text
-max eventTime đã quan sát: 08:12:00
+max observed eventTime:   08:12:00
 out-of-order bound:       00:03:00
 watermark:                08:09:00
 ~~~
 
-Một event 08:05 nhận lúc này đã nằm sau watermark; nó vẫn có thể được lưu raw hoặc cập nhật window tùy allowed lateness/retention. Watermark không tự là lệnh “xóa mọi record cũ hơn”.
+An event at 08:05 arriving now is behind the watermark; it may still be stored raw or update the window depending on allowed lateness and retention. A watermark is not itself a command to "delete all older records".
 
-### 9.1. Allowed lateness là khái niệm riêng
+### 9.1. Allowed Lateness Is a Separate Concept
 
-Với cửa sổ [08:00,08:10):
+For window `[08:00,08:10)`:
 
-- Processor có thể phát kết quả ban đầu khi watermark vượt 08:10.
-- Nếu allowed lateness là 5 phút **event time**, kết quả có thể còn được cập nhật cho tới khi watermark vượt 08:15, tùy semantics của framework.
-- Một event đến sau mốc cuối có thể đi qua side output/quarantine hoặc workflow historical correction.
+- The processor may emit an initial result when the watermark passes 08:10.
+- If allowed lateness is 5 minutes of **event time**, results may still be updated until the watermark passes 08:15, depending on framework semantics.
+- An event arriving after the final cutoff can go to a side output/quarantine or a historical correction workflow.
 
-Không mặc định Spark, Flink, Kafka Streams và các nhà cung cấp dịch vụ dùng cùng từ vựng hay cùng hành vi sau window closure. Tên “grace period”, “allowed lateness”, “retraction/update mode” có semantics khác nhau theo công cụ/phiên bản.
+Do not assume Spark, Flink, Kafka Streams, and managed services share identical terminology or post-closure window behavior. Terms like "grace period", "allowed lateness", and "retraction/update mode" vary in semantics by tool and version.
 
-### 9.2. Một nguồn im lặng có thể giữ watermark
+### 9.2. A Silent Source Can Hold Back the Watermark
 
-Nếu hệ tổng hợp watermark từ nhiều partitions/sources, một source không phát event có thể kéo dài thời gian chờ đóng windows. Một số processors có cơ chế idleness detection, per-partition watermark và merge watermarks. Cần xác định cách xử lý source offline thay vì tự dùng <code>Instant.now()</code> làm watermark cho mọi thiết bị.
+If the system aggregates watermarks across multiple partitions/sources, an idle source emitting no events can delay window closing. Some processors offer idleness detection, per-partition watermarks, and watermark merging. Define how offline sources are handled instead of falling back to <code>Instant.now()</code> as the watermark for all devices.
 
-### 9.3. Watermark không phải retention
+### 9.3. Watermarks Are Not Retention
 
-Watermark phục vụ **kết quả theo event-time windows**. Retention quy định dữ liệu/corrections còn được giữ và cho phép sửa trong bao lâu. Một event đến sau allowed lateness nhưng trước retention cutoff có thể vẫn ghi raw được, nhưng aggregate finalized cần recompute ngoài luồng.
+Watermarks serve **event-time window results**. Retention defines how long data/corrections are kept and permitted to be amended. An event arriving after allowed lateness but before the retention cutoff can still be written raw, while finalized aggregates require out-of-band recomputation.
 
-### 9.4. Một policy minh họa
+### 9.4. An Illustrative Policy
 
-| Lateness | Xử lý | Lý do |
+| Lateness | Handling | Reason |
 |---|---|---|
-| Dưới 30 giây | Normal online path | Theo dõi độ trễ |
-| 30 giây đến 10 phút | Late accepted, update windows | Có thể emit correction |
-| 10 phút đến 24 giờ | Raw + scheduled recompute | Vượt grace của online processor |
-| Trên 24 giờ | Quarantine/operational review | Phụ thuộc retention |
-| Event time tương lai quá ngưỡng | Clock-skew validation | Không tự sửa bằng time nhận |
+| Under 30 seconds | Normal online path | Monitor delay |
+| 30 seconds to 10 minutes | Late accepted, update windows | May emit corrections |
+| 10 minutes to 24 hours | Raw + scheduled recompute | Exceeds online processor grace |
+| Over 24 hours | Quarantine/operational review | Depends on retention |
+| Future event time past threshold | Clock-skew validation | Do not silently overwrite with receipt time |
 
-Các ngưỡng này **chỉ là ví dụ**, không phải cấu hình khuyến nghị cho mọi nghiệp vụ.
+These thresholds are **examples only**, not recommended defaults for every business domain.
 
-## 10. Window aggregation: late events và revisions thay đổi kết quả
+## 10. Window Aggregation: Late Events and Revisions Change Results
 
-Ví dụ tính nhiệt độ trung bình trong phút [08:00,08:01):
+Example: computing average temperature in the minute `[08:00,08:01)`:
 
 ~~~text
 e-101 rev1: time=08:00:00, value=24.5
@@ -438,14 +438,14 @@ e-102 rev1: time=08:00:10, value=24.7
 sum=49.2, count=2, avg=24.6
 ~~~
 
-Đến sau:
+Arriving later:
 
 ~~~text
-e-104 rev1: time=08:00:10, value=24.8 (event KHÁC e-102)
-e-102 rev2: time=08:00:10, value=24.9 (thay rev1)
+e-104 rev1: time=08:00:10, value=24.8 (DIFFERENT event from e-102)
+e-102 rev2: time=08:00:10, value=24.9 (replaces rev1)
 ~~~
 
-Canonical đúng:
+Correct canonical state:
 
 ~~~text
 e-101 = 24.5
@@ -455,42 +455,42 @@ e-104 = 24.8
 sum=74.2, count=3, avg≈24.733333
 ~~~
 
-Nếu cứ cộng mỗi message nhận vào window, retry e-101 và hai versions e-102 sẽ bị đếm nhiều lần. Khi thay rev1 bằng rev2, phải trừ contribution cũ rồi cộng mới:
+If every received message is blindly added to the window, the retry of `e-101` and both versions of `e-102` will be counted multiple times. When replacing `rev1` with `rev2`, subtract the old contribution and add the new one:
 
 ~~~text
 sum'   = sum - oldValue + newValue
-count' = count   (vẫn cùng một logical event)
+count' = count   (still the same logical event)
 ~~~
 
-Còn khi thêm e-104, đây là một event khác:
+When adding `e-104`, it is a different event:
 
 ~~~text
 sum'   = sum + 24.8
 count' = count + 1
 ~~~
 
-### 10.1. Ba cách cập nhật aggregate
+### 10.1. Three Ways to Update Aggregates
 
-| Chiến lược | Cách làm | Trade-off |
+| Strategy | Approach | Trade-off |
 |---|---|---|
-| Recompute window | Query canonical rồi tính lại | Dễ tin cậy, tốn đọc/CPU |
-| Delta/retraction | Trừ old, cộng new | Nhanh nhưng cần đúng idempotency |
-| Versioned materialization | Mỗi aggregate có revision | Audit tốt; thêm lifecycle |
+| Recompute window | Query canonical events and recompute | Reliable, higher read/CPU cost |
+| Delta/retraction | Subtract old, add new | Fast but requires strict idempotency |
+| Versioned materialization | Each aggregate has a revision | Strong auditability; adds lifecycle |
 
-Không áp delta hai lần khi consumer crash sau khi update aggregate nhưng trước checkpoint. Với multi-store updates, outbox và replay/recompute giúp khôi phục đúng.
+Never apply a delta twice if a consumer crashes after updating the aggregate but before checkpointing. With multi-store updates, an outbox and replay/recompute ensure proper recovery.
 
-### 10.2. Tổng hợp nào khó sửa?
+### 10.2. Which Aggregates Are Hard to Correct?
 
-- **SUM, COUNT:** có phép inverse nếu biết old contribution và state updates an toàn.
-- **AVG:** duy trì sum/count, không lấy “trung bình của các trung bình” thiếu trọng số.
-- **MIN, MAX:** nếu điểm cực trị bị sửa/xóa, thường phải tìm lại extrema.
-- **Median, percentile:** không có inverse đơn giản, đặc biệt approximate sketches.
-- **Distinct count:** cần event identity/dedupe và cơ chế rút lại membership.
-- **Rate/windowed ratio:** correction ở bucket cũ có thể ảnh hưởng nhiều kết quả downstream.
+- **SUM, COUNT:** invertible if the old contribution is known and state updates are safe.
+- **AVG:** maintain `sum`/`count`; never compute an unweighted "average of averages".
+- **MIN, MAX:** if an extreme value is modified/deleted, extrema usually must be recomputed.
+- **Median, percentile:** no simple inverse, especially with approximate sketches.
+- **Distinct count:** requires event identity/dedupe and membership retraction mechanisms.
+- **Rate/windowed ratio:** a correction in an old bucket can affect multiple downstream results.
 
-### 10.3. Công bố finality và revision
+### 10.3. Publishing Finality and Revisions
 
-Một giá trị dashboard có thể thay đổi sau khi gửi tới client:
+A dashboard value can change after being sent to a client:
 
 ~~~json
 {
@@ -504,11 +504,11 @@ Một giá trị dashboard có thể thay đổi sau khi gửi tới client:
 }
 ~~~
 
-“Final” có thể chỉ là final trong cửa sổ online ingestion; một historical restatement sau backfill vẫn có thể xảy ra. Nếu báo cáo kế toán cần đóng kỳ không thể sửa, phải tách bản báo cáo đã công bố và các adjustment entries.
+"Final" may only mean final within the online ingestion window; a historical restatement after a backfill can still happen. If accounting reports require an immutable period close, separate published reports from adjustment entries.
 
-## 11. Correction thay đổi eventTime: cần rekey/bucket relocation
+## 11. Corrections Changing `eventTime`: Rekeying / Bucket Relocation Required
 
-Ví dụ:
+Example:
 
 ~~~text
 e-201 rev1:
@@ -519,26 +519,26 @@ e-201 rev2:
   reason=clock-adjustment
 ~~~
 
-Nếu partition/index của kho theo eventTime, rev2 phải di chuyển sang bucket/chunk khác. Chỉ ghi rev2 vào vị trí mới mà không xử lý rev1 cũ sẽ khiến cùng logical event hiện diện ở cả hai cửa sổ.
+If the store partitions/indexes by `eventTime`, rev2 must move to a different bucket/chunk. Writing rev2 to the new location without removing/handling old rev1 leaves the same logical event present in both windows.
 
-### 11.1. Quy trình relocation
+### 11.1. Relocation Procedure
 
-1. Xác định stable logical event ID.
-2. Đọc current eventTime, revision và old contribution.
-3. Kiểm tra incoming revision và conflict policy.
-4. Cập nhật canonical identity record.
-5. Tombstone/xóa projection ở old bucket, ghi projection new bucket.
-6. Recompute old và new aggregates.
-7. Ghi checkpoint hoặc reconciliation task nếu các bước không cùng transaction.
-8. Đối soát rằng không có cùng event identity xuất hiện hai lần trong canonical view.
+1. Identify the stable logical event ID.
+2. Read the current `eventTime`, revision, and old contribution.
+3. Check the incoming revision and conflict policy.
+4. Update the canonical identity record.
+5. Tombstone/delete the projection in the old bucket and write the projection to the new bucket.
+6. Recompute old and new aggregates.
+7. Write a checkpoint or reconciliation task if the steps are not in a single transaction.
+8. Reconcile that the same event identity does not appear twice in the canonical view.
 
-Nếu raw history immutable, vẫn giữ cả rev1 và rev2 để audit. Nếu phép sửa nằm ngoài retention, cần archive restore/quarantine/rejection có lý do, không chỉ thành công ở bảng mới rồi để dashboard cũ sai.
+If raw history is immutable, keep both rev1 and rev2 for audit. If the correction falls outside retention, apply archive restore/quarantine/reasoned rejection rather than merely succeeding in the new table and leaving the old dashboard wrong.
 
-### 11.2. Lệch đồng hồ và precision
+### 11.2. Clock Skew and Precision
 
-Thiết bị clock reset có thể gửi hàng trăm events với cùng timestamp. Nếu khóa chỉ có timestamp, dữ liệu bị ghi đè. Dùng stable eventId/producer sequence, lưu clock-skew metrics và tránh thay tất cả event times bằng ingestion time khi nghiệp vụ cần timeline thật.
+A device undergoing a clock reset can emit hundreds of events with the same timestamp. If the key relies solely on timestamp, data gets overwritten. Use a stable `eventId`/producer sequence, record clock-skew metrics, and avoid replacing all event times with ingestion times when the business requires an accurate timeline.
 
-## 12. Duplicate có thể do queue/consumer chứ không phải producer
+## 12. Duplicates Can Originate from Queue/Consumer, Not Only Producers
 
 ~~~mermaid
 sequenceDiagram
@@ -548,123 +548,123 @@ sequenceDiagram
     Q->>C: e-101
     C->>S: Upsert e-101
     S-->>C: Commit OK
-    Note over C: Crash trước khi ACK queue
+    Note over C: Crash before queue ACK
     Q->>C: Redelivery e-101
     C->>S: Upsert e-101
-    S-->>C: No-op nếu idempotent
+    S-->>C: No-op if idempotent
     C-->>Q: ACK
 ~~~
 
-**At-least-once delivery** cần **idempotent effect**. Một queue/stream processor có chế độ exactly-once trong phạm vi của nó không tự tạo transaction với mọi external database.
+**At-least-once delivery** requires **idempotent effect**. A queue/stream processor with internal exactly-once mode does not automatically form a transaction with every external database.
 
-### 12.1. Dedupe key và canonical key khác nhau
+### 12.1. Dedupe Key and Canonical Key Differ
 
 ~~~text
 dedupeKey    = tenantId + sourceId + eventId + revision
 canonicalKey = tenantId + sourceId + eventId
 ~~~
 
-Dedupe key phân biệt các lần sửa của một event để phát hiện retry cùng revision. Canonical key dùng để chọn revision cuối. Nếu dùng dedupe key làm canonical identity, rev2 thành một row khác rev1 mà không có bước chọn bản hiện hành.
+The dedupe key distinguishes revisions of an event to detect retries of the same revision. The canonical key selects the latest revision. Using the dedupe key as canonical identity turns rev2 into a separate row from rev1 without a step to pick the current version.
 
-### 12.2. ACK/checkpoint ở đúng ranh giới
+### 12.2. ACK/Checkpoint at the Right Boundary
 
-1. Nhận và xác thực tenant/source.
-2. Validate schema, units, thời gian và identity.
-3. Ghi raw, áp canonical merge hoặc ghi vào transactional outbox.
-4. Chỉ ACK/checkpoint khi các bước bắt buộc đã đạt durable outcome theo hợp đồng.
-5. Nếu timeout, đối soát theo stable key; không tạo ID mới.
-6. Quarantine permanent validation conflicts thay vì retry vô hạn.
+1. Receive and authenticate tenant/source.
+2. Validate schema, units, timestamps, and identity.
+3. Write raw, apply canonical merge, or write to a transactional outbox.
+4. Only ACK/checkpoint once mandatory steps reach a durable outcome per the contract.
+5. On timeout, reconcile by stable key; never generate a new ID.
+6. Quarantine permanent validation conflicts rather than retrying forever.
 
-Nếu raw/canonical/aggregates nằm ở ba kho, không thể coi ba bước writes là một ACID transaction chỉ vì cùng hàm Java gọi chúng. Dùng outbox, idempotent projectors và reconciliation.
+If raw/canonical/aggregates reside in three stores, those three writes cannot be treated as one ACID transaction simply because the same Java method calls them. Use outbox, idempotent projectors, and reconciliation.
 
-### 12.3. Dedupe retention phải phù hợp replay
+### 12.3. Dedupe Retention Must Match Replay
 
-Giả sử dedupe keys chỉ giữ 24 giờ nhưng broker có thể replay sau 7 ngày: một event cũ có thể bị tính lại. Cần giữ dedupe state lâu theo contract replay **hoặc** canonical merge tự idempotent trong toàn bộ thời gian event còn hợp lệ.
+Suppose dedupe keys are kept for only 24 hours, but the broker can replay after 7 days: an old event can be recounted. Keep dedupe state across the full replay contract **or** make canonical merge inherently idempotent throughout the entire valid event lifetime.
 
-## 13. Append-only, canonical upsert và versioned history
+## 13. Append-Only, Canonical Upsert, and Versioned History
 
-| Mô hình | Dữ liệu lưu | Phù hợp | Điểm yếu |
+| Model | Data Stored | Best For | Weakness |
 |---|---|---|---|
-| Raw append-only | Mỗi bản nhận/revision | Audit, replay | Query cần dedupe |
-| Canonical upsert | Một record mỗi logical event | Query nhanh | Không giữ revisions nếu không có raw |
-| Versioned rows | Một record mỗi event+revision | Historical corrections | Chọn latest khi query |
-| Time-slot state | Một value mỗi dimension+time slot | Sensor sampling theo slot | Có thể làm mất nhiều mẫu cùng timestamp |
-| Window aggregates | Sum/count/min/max theo bucket | Dashboard | Sửa khi late/correction |
-| Search projection | Một document theo stable ID | Search/filter | Refresh lag và index rebuild |
+| Raw append-only | Every received message/revision | Audit, replay | Queries require deduplication |
+| Canonical upsert | One record per logical event | Fast queries | Does not keep revisions without a raw store |
+| Versioned rows | One record per event+revision | Historical corrections | Must select latest at query time |
+| Time-slot state | One value per dimension+time slot | Slot-based sensor sampling | Can lose multiple same-timestamp samples |
+| Window aggregates | Sum/count/min/max per bucket | Dashboards | Requires updates on late data/corrections |
+| Search projection | One document per stable ID | Search/filtering | Refresh lag and index rebuilds |
 
-### 13.1. Append-only không tự trả canonical result
+### 13.1. Append-Only Does Not Automatically Return Canonical Results
 
-Query phải chọn một revision trong nhóm <code>(tenantId,sourceId,eventId)</code> **trước khi** tính COUNT/SUM; không đọc mọi revisions như events độc lập. Nếu revision sửa eventTime, latest record có thể chuyển window. Một window query cũ chỉ nhìn revisions “có eventTime thuộc window đó” chưa chắc loại được stale rev1 nếu rev2 nằm ở window khác; cần canonical identity index hoặc điều kiện thích hợp.
+Queries must select one revision within the <code>(tenantId,sourceId,eventId)</code> group **before** computing COUNT/SUM; never read all revisions as independent events. If a revision changes `eventTime`, the latest record may move windows. A naive window query filtering only revisions "whose eventTime falls in that window" may fail to exclude stale rev1 if rev2 moved to another window; a canonical identity index or proper filtering condition is needed.
 
-### 13.2. Conditional upsert cần atomicity
+### 13.2. Conditional Upsert Requires Atomicity
 
-Mẫu logic:
+Logical pattern:
 
 ~~~text
 if current missing -> INSERT
 else if incoming.rev > current.rev -> UPDATE
 else if equal revision and same payload -> NOOP
-else -> STALE hoặc CONFLICT
+else -> STALE or CONFLICT
 ~~~
 
-Get rồi Put không có conditional write không an toàn dưới concurrency: writer rev3 có thể ghi trước, writer rev2 ghi sau và canonical bị rollback. Dùng atomic compare/update, CAS/LWT, versioned append + deterministic read hoặc serialize writes theo key khi cần.
+A Get-then-Put without a conditional write is unsafe under concurrency: a rev3 writer may commit first and a rev2 writer later, rolling back canonical state. Use atomic compare/update, CAS/LWT, versioned append + deterministic reads, or per-key write serialization where needed.
 
-### 13.3. Source-of-truth và khả năng khôi phục
+### 13.3. Source of Truth and Recoverability
 
-Nếu MongoDB/SQL lưu history authoritative, time-series/search có thể rebuild như read models. Nếu nguồn duy nhất chỉ là stream retention ngắn, mất raw/canonical có thể gây mất dữ liệu thật. Cần retention/backup/RPO/RTO/replay được kiểm chứng, không gọi một bảng là “projection” rồi mặc định nó khôi phục được.
+If MongoDB/SQL stores authoritative history, time-series/search stores can be rebuilt as read models. If the sole source is a short-retention stream, losing raw/canonical data can cause real data loss. Retention, backups, RPO/RTO, and replay must be tested—do not label a table a "projection" and assume it can be rebuilt.
 
-## 14. InfluxDB/time-series engine: trùng point không đồng nghĩa trùng event
+## 14. InfluxDB / Time-Series Engines: Point Collision Does Not Mean Event Duplicate
 
-Các time-series database thường tối ưu ghi/đọc nhiều phép đo theo measurement, tags, fields và timestamp. Cần hiểu chính xác **định nghĩa point identity** của engine/phiên bản đang dùng trước khi quyết định cách đưa event ID vào schema.
+Time-series databases optimize high-rate writes/reads by measurement, tags, fields, and timestamp. Understand the exact **point identity definition** of the engine/version in use before deciding how to represent event IDs in the schema.
 
-### 14.1. Một point trong InfluxDB 1.x/2.x dùng TSM
+### 14.1. Points in InfluxDB 1.x/2.x Using TSM
 
-Trong nhiều deployment InfluxDB 1.x/2.x theo storage engine TSM, point identity được xác định bằng **measurement + tag set + timestamp**. Khi ghi trùng identity, field sets có thể được hợp nhất (union), và field cùng key nhận giá trị từ write mới theo semantics của engine.
+In many InfluxDB 1.x/2.x deployments using the TSM storage engine, point identity is defined by **measurement + tag set + timestamp**. When writing a duplicate identity, field sets may be unioned, and fields with the same key take the value from the newer write per engine semantics.
 
-Ví dụ line protocol minh họa:
+Illustrative line protocol:
 
 ~~~text
 temperature,tenant=tenant-a,device=sensor-17 value=24.7 <event_time_ns>
 temperature,tenant=tenant-a,device=sensor-17 quality="ok" <event_time_ns>
 ~~~
 
-Hai dòng có cùng measurement, tags và timestamp nhưng **khác field keys**. Trên engine có duplicate-point union semantics, một logical point có thể chứa cả <code>value</code> và <code>quality</code>. Nếu cả hai ghi <code>value</code>, lần ghi sau có thể thay giá trị field tương ứng; điều này không phải một cơ chế so sánh business revision.
+The two lines share measurement, tags, and timestamp but have **different field keys**. On engines with duplicate-point union semantics, a single logical point can end up containing both <code>value</code> and <code>quality</code>. If both write <code>value</code>, the later write can overwrite the field value; this is not a business revision comparison mechanism.
 
-*Chú ý:* <code>&lt;event_time_ns&gt;</code> ở ví dụ là placeholder để diễn giải, không phải một dòng line protocol có thể chạy nguyên văn. Timestamp precision và duplicate semantics cần kiểm tra **đúng InfluxDB version/deployment**, nhất là các dòng InfluxDB 3/IOx có kiến trúc và cách hợp nhất khác. Không suy luật của TSM áp dụng cho mọi bản InfluxDB.
+*Note:* <code>&lt;event_time_ns&gt;</code> in the example is an explanatory placeholder, not a verbatim runnable line protocol line. Timestamp precision and duplicate semantics must be verified against the **exact InfluxDB version/deployment**, especially InfluxDB 3/IOx releases which have different architectures and merge behavior. Do not extrapolate TSM rules to all InfluxDB versions.
 
-### 14.2. Trùng timestamp của hai events có nguy cơ bị gộp point
+### 14.2. Same-Timestamp Events Risk Point Merging
 
-Nếu <code>e-102</code> và <code>e-104</code> cùng <code>(measurement,device,timestamp)</code>, ghi chúng dưới cùng tags có thể không giữ được hai mẫu độc lập theo cách ứng dụng mong muốn.
+If <code>e-102</code> and <code>e-104</code> share <code>(measurement,device,timestamp)</code>, writing them under the same tags may fail to keep two independent samples as the application expects.
 
-Có thể thêm <code>eventId</code> vào tag set để phân biệt, nhưng **tag cardinality** có thể tăng cực lớn (mỗi event ID tạo series/tag combination riêng), làm tăng metadata/index cost tùy version. Không mặc định “thêm eventId tag” là giải pháp tốt cho mọi sensor có hàng tỷ events.
+You could add <code>eventId</code> to the tag set to distinguish them, but **tag cardinality** can explode (every event ID creates a distinct series/tag combination), increasing metadata/index cost depending on version. Do not assume "add an `eventId` tag" is a good default for sensors producing billions of events.
 
-Những lựa chọn khác:
+Alternatives:
 
-- Nếu business định nghĩa **một value mỗi device/metric/timestamp**, coi đây là *slot merge*, có revision policy rõ.
-- Nếu phải giữ **mọi event** kể cả cùng timestamp, lưu raw events ở kho có stable event key (ví dụ object/event log, SQL, document) rồi đưa metric đã chuẩn hóa/aggregate vào TSDB.
-- Nếu TSDB version hỗ trợ data model có event identity phù hợp, đánh giá schema/index/cardinality và thử nghiệm duplicate semantics trước triển khai.
-- Có thể tăng precision của timestamp khi nguồn có độ chính xác thật sự, nhưng **không phát minh nanoseconds** từ arrival order để che vấn đề identity.
+- If the business defines **one value per device/metric/timestamp**, treat it as a *slot merge* with an explicit revision policy.
+- If **every event** must be preserved even at identical timestamps, store raw events in a store with a stable event key (e.g., object/event log, SQL, document store) and feed normalized/aggregated metrics into the TSDB.
+- If the TSDB version supports a data model with suitable event identity, evaluate schema/index/cardinality and test duplicate semantics before rollout.
+- Timestamp precision can be increased when the source genuinely provides higher precision, but **never invent nanoseconds** from arrival order to mask an identity issue.
 
-### 14.3. Chọn số đo, tags và fields
+### 14.3. Choosing Measurements, Tags, and Fields
 
-- **Tags/indexed dimensions:** các chiều query phổ biến, cardinality được kiểm soát như tenant/device/metric group.
-- **Fields:** giá trị số, quality, payload nhỏ không phải key định tuyến.
-- **Timestamp:** event time chuẩn hóa, không phải receipt time nếu biểu đồ theo thời điểm đo.
-- **Event identity/version:** giữ ở raw/canonical layer hoặc nơi engine quản lý được, không tự coi point key là event ID.
+- **Tags/indexed dimensions:** common query filters with controlled cardinality such as tenant/device/metric group.
+- **Fields:** numeric values, quality, small non-routing payloads.
+- **Timestamp:** normalized event time, not receipt time when charting measurement times.
+- **Event identity/version:** maintained in a raw/canonical layer or where the engine can manage it, without treating point key as event ID.
 
-Một tag <code>tenantId</code> không thay permission. Cần chính sách tenant isolation, read/write authorization và tránh giữ secrets/PII trong tags.
+A <code>tenantId</code> tag does not replace permissions. Enforce tenant isolation, read/write authorization, and avoid secrets/PII in tags.
 
-### 14.4. Out-of-order writes vào time ranges cũ
+### 14.4. Out-of-Order Writes into Older Time Ranges
 
-Nhiều TSDB cho phép ghi mẫu có timestamp quá khứ nếu còn trong retention/window hỗ trợ, nhưng storage compaction, shard/chunk lifecycle, downsampling và retention có thể làm việc ghi cũ tốn kém hoặc bị từ chối theo policy. Một successful write không chứng minh aggregate đã được recompute; continuous tasks/downsampling có thể cần reprocessing hoặc manual correction.
+Many TSDBs allow writing samples with past timestamps within supported retention/windows, but storage compaction, shard/chunk lifecycles, downsampling, and retention can make old writes expensive or rejected by policy. A successful write does not prove aggregates were recomputed; continuous tasks/downsampling may require reprocessing or manual correction.
 
-## 15. TimescaleDB/PostgreSQL: upsert có điều kiện theo revision
+## 15. TimescaleDB/PostgreSQL: Conditional Upsert by Revision
 
-TimescaleDB tận dụng PostgreSQL semantics với dữ liệu chia theo thời gian. Một lợi thế của PostgreSQL là có thể thực hiện **conditional UPSERT** dựa trên unique key; cần phân biệt một bảng identity thường với hypertable phân vùng theo thời gian.
+TimescaleDB leverages PostgreSQL semantics for time-partitioned data. One PostgreSQL advantage is **conditional UPSERT** on a unique key; distinguish an ordinary identity table from a time-partitioned hypertable.
 
-### 15.1. Lưu canonical event identity ở bảng PostgreSQL
+### 15.1. Storing Canonical Event Identity in a PostgreSQL Table
 
-Ví dụ SQL (hệ dùng PostgreSQL tương thích):
+SQL example (PostgreSQL-compatible systems):
 
 ~~~sql
 CREATE TABLE telemetry_canonical (
@@ -680,9 +680,9 @@ CREATE TABLE telemetry_canonical (
 );
 ~~~
 
-Unique key **không gồm event_time**. Nếu correction sửa eventTime, row canonical vẫn cùng identity. Đây là một **bảng PostgreSQL thông thường** trong ví dụ, không mặc định một hypertable theo event_time có thể có cùng unique constraint.
+The unique key **excludes `event_time`**. If a correction updates `eventTime`, the canonical row retains the same identity. This is an **ordinary PostgreSQL table** in the example; do not assume an `event_time`-partitioned hypertable supports the same unique constraint.
 
-Upsert có điều kiện:
+Conditional upsert:
 
 ~~~sql
 INSERT INTO telemetry_canonical (
@@ -703,23 +703,23 @@ WHERE telemetry_canonical.revision < EXCLUDED.revision
 RETURNING event_time, revision, temperature_c;
 ~~~
 
-Các <code>:name</code> ở đây là placeholders kiểu named-parameter của một thư viện Java phù hợp (như Spring NamedParameterJdbcTemplate), **không phải bind syntax native của PostgreSQL JDBC PreparedStatement**. Với JDBC thuần, dùng dấu <code>?</code> theo vị trí.
+The <code>:name</code> tokens here are named-parameter placeholders for a suitable Java library (such as Spring `NamedParameterJdbcTemplate`), **not native PostgreSQL JDBC `PreparedStatement` bind syntax**. For plain JDBC, use positional <code>?</code> markers.
 
-### 15.2. Tại sao WHERE là phần quan trọng?
+### 15.2. Why Is the WHERE Clause Critical?
 
-Giả sử canonical có rev3:
+Suppose canonical holds rev3:
 
 - incoming rev4 → UPDATE.
-- incoming rev2 → không UPDATE, vì điều kiện sai.
-- incoming rev3 → không UPDATE. Java vẫn phải đọc/hash-compare để phân biệt exact duplicate với conflicting payload cùng revision.
+- incoming rev2 → no UPDATE, because the condition is false.
+- incoming rev3 → no UPDATE. Java must still read/compare hashes to distinguish an exact duplicate from a conflicting payload at the same revision.
 
-Một update count bằng 0 **không tự nói lý do**: có thể stale revision hoặc equal revision duplicate/conflict. Cần readback theo key và so revision/hash, hoặc một stored procedure/transaction design trả kết quả phân loại rõ.
+An update count of 0 **does not explain why**: it could be a stale revision or an equal-revision duplicate/conflict. Read back by key and compare revision/hash, or use a stored procedure/transaction design returning a clear classification.
 
-### 15.3. Hypertable có ràng buộc riêng về unique indexes
+### 15.3. Hypertables Have Specific Unique Index Constraints
 
-Ở các hypertables của TimescaleDB, unique index/constraint thường phải bao gồm **mọi partitioning columns**. Nếu hypertable được partition theo <code>event_time</code>, không tự giả định có thể tạo một unique constraint chỉ trên <code>(tenant_id,source_id,event_id)</code> giống bảng bình thường.
+In TimescaleDB hypertables, unique indexes/constraints generally must include **all partitioning columns**. If a hypertable is partitioned by <code>event_time</code>, do not assume you can create a unique constraint solely on <code>(tenant_id,source_id,event_id)</code> as on a normal table.
 
-Ví dụ conceptual key của hypertable:
+Conceptual hypertable key example:
 
 ~~~text
 PRIMARY KEY (
@@ -727,19 +727,19 @@ PRIMARY KEY (
 )
 ~~~
 
-Ràng buộc này phân biệt cùng event ID ở **hai event times khác nhau**; nếu correction sửa time, chúng có thể cùng tồn tại. Do đó thường phải có **identity registry** độc lập theo stable event ID, hoặc versioned rows + query canonical phù hợp, kèm relocation/retraction.
+This constraint distinguishes the same event ID at **two different event times**; if a correction changes time, both may coexist. Therefore, you often need a separate **identity registry** by stable event ID, or versioned rows + canonical-aware queries alongside relocation/retraction.
 
-Cú pháp tạo hypertable và chính sách chunk/compression có thể khác theo TimescaleDB version; cần kiểm tra version đã triển khai trước khi chạy DDL. Một ví dụ SQL table không thay thế integration test trên hypertable thật.
+Hypertable creation syntax and chunk/compression policies can vary by TimescaleDB version; check the deployed version before running DDL. A sample SQL table does not substitute for integration tests against a real hypertable.
 
-### 15.4. Late writes và chunk policies
+### 15.4. Late Writes and Chunk Policies
 
-Late event có thể chạm vào chunk cũ đã được nén/đổi trạng thái hoặc sắp hết retention. Khả năng update/delete/insert và chi phí có thể khác theo engine version và compression policy. Không tự chọn policy “chỉ chấp nhận dữ liệu 1 ngày” vì chunk cũ tốn sửa; cần phân loại historical corrections, recompute và lưu audit.
+Late events can touch old chunks that have been compressed/transitioned or are nearing retention expiration. Mutability and cost vary by engine version and compression policy. Do not arbitrarily adopt a policy of "accept only 1 day of data" just because older chunks are expensive to modify; classify historical corrections, recompute, and maintain audits.
 
-## 16. ClickHouse: background merge không phải upsert tức thời
+## 16. ClickHouse: Background Merge Is Not Immediate Upsert
 
-ClickHouse thường phù hợp workload phân tích lớn, trong đó ghi append và tổng hợp theo cột hiệu quả. Một engine như <code>ReplacingMergeTree</code> có thể hỗ trợ lựa chọn một phiên bản trong lúc background merge theo **sorting key**, đặc biệt khi có version column.
+ClickHouse excels at large-scale analytical workloads where appends and columnar aggregations are fast. An engine like <code>ReplacingMergeTree</code> can select one version during background merges according to the **sorting key**, especially when a version column is provided.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ~~~sql
 CREATE TABLE telemetry_versions
@@ -756,29 +756,29 @@ PARTITION BY toYYYYMM(event_time)
 ORDER BY (tenant_id, source_id, event_id);
 ~~~
 
-**Không diễn giải** rằng mỗi INSERT ngay lập tức xóa bản cũ. Background merges là bất đồng bộ; truy vấn không xét đúng các versions có thể thấy nhiều rows trước merge. ClickHouse có <code>FINAL</code> hoặc chiến lược query theo version như aggregation trong các tình huống phù hợp, nhưng <code>FINAL</code> có chi phí và semantics phụ thuộc schema/partition/settings.
+**Do not interpret** this as every INSERT immediately deleting the old row. Background merges are asynchronous; queries that do not account for unmerged versions may see multiple rows before a merge runs. ClickHouse provides <code>FINAL</code> or version-aware query strategies like aggregation where appropriate, though <code>FINAL</code> carries costs and semantics dependent on schema/partitions/settings.
 
-### 16.1. Sort key của ReplacingMergeTree là dedup identity
+### 16.1. ReplacingMergeTree's Sort Key Is the Deduplication Identity
 
-Trong ví dụ, <code>ORDER BY (tenant_id,source_id,event_id)</code> phục vụ nhận diện các versions có cùng logical key trong phạm vi merge được hỗ trợ. Nếu thay <code>ORDER BY</code> bằng <code>(tenant_id,source_id,event_time,event_id)</code>, correction đổi eventTime có thể trở thành một key khác và không được collapse như kỳ vọng.
+In the example, <code>ORDER BY (tenant_id,source_id,event_id)</code> identifies versions sharing the same logical key within supported merge scope. Changing <code>ORDER BY</code> to <code>(tenant_id,source_id,event_time,event_id)</code> causes a time-changing correction to become a different key and fail to collapse as expected.
 
-Nhưng chọn <code>ORDER BY</code> không có event_time cũng ảnh hưởng locality và query efficiency. Không copy schema trên vào hệ dữ liệu thật mà không benchmark theo event-time range queries.
+However, omitting `event_time` from <code>ORDER BY</code> also affects data locality and query efficiency. Do not copy this schema into production without benchmarking event-time range queries.
 
-### 16.2. Partition boundary có thể làm duplicate sống lâu
+### 16.2. Partition Boundaries Can Keep Duplicates Alive Longer
 
-Merges thường vận hành **trong phạm vi partition**. Nếu partition key là tháng eventTime và correction chuyển từ tháng 10 sang tháng 11, hai versions ở **hai partitions khác nhau** có thể không tự được hợp nhất bởi background merges. Cần thiết kế partitioning/dedup, DELETE/tombstone, hoặc xây canonical read logic riêng; không xem ReplacingMergeTree là global primary-key constraint.
+Merges typically operate **within a partition**. If the partition key is the month of `eventTime` and a correction moves an event from October to November, two versions in **different partitions** will not be collapsed automatically by background merges. Design partitioning/dedup, DELETE/tombstones, or custom canonical read logic; do not treat `ReplacingMergeTree` as a global primary-key constraint.
 
-### 16.3. Khi cần kết quả chính xác ngay
+### 16.3. When Immediate Accuracy Is Needed
 
-Nếu API cần một single canonical value, query phải biết xử lý versions và duplicates (ví dụ latest-by-revision với tie policy), hoặc đọc từ một canonical store có atomic conditional update. Không dùng kết quả analytics eventual như transaction confirmation mà không có consistency contract.
+If an API needs a single canonical value, queries must handle versions and duplicates (e.g., latest-by-revision with tie-break policy), or read from a canonical store with atomic conditional updates. Do not use eventual analytics results as transaction confirmations without a consistency contract.
 
-### 16.4. Historical correction và materialized views
+### 16.4. Historical Corrections and Materialized Views
 
-Một materialized aggregate thường đã tiêu thụ rev1. Ghi rev2 vào source table không nhất thiết tự rút lại contribution cũ trong mọi materialized view. Cần changelog/retraction strategy, bảng versioned aggregate hoặc batch recompute có checkpoint.
+A materialized aggregate has typically already consumed rev1. Inserting rev2 into the source table does not automatically retract the old contribution in every materialized view. You need a changelog/retraction strategy, versioned aggregate tables, or checkpointed batch recomputation.
 
-## 17. Elasticsearch/OpenSearch: document ID khác timestamp
+## 17. Elasticsearch/OpenSearch: Document ID Differs from Timestamp
 
-Search index có một khái niệm hữu ích: **document ID**. Nếu đặt <code>_id</code> ổn định dựa trên <code>(tenantId,sourceId,eventId)</code>, hai events cùng eventTime nhưng khác event ID vẫn là hai documents; retry cùng document ID có thể cập nhật cùng document thay vì sinh thêm.
+Search indexes provide a helpful concept: **document ID**. Setting a stable <code>_id</code> based on <code>(tenantId,sourceId,eventId)</code> ensures two events with the same `eventTime` but different event IDs remain two distinct documents; retries with the same document ID update the same document instead of creating duplicates.
 
 ~~~json
 {
@@ -794,45 +794,45 @@ Search index có một khái niệm hữu ích: **document ID**. Nếu đặt <c
 }
 ~~~
 
-Đây là mô hình document minh họa, không phải request API đầy đủ. Khi dùng Elasticsearch/OpenSearch, **indexing visibility** có thể trễ tới refresh, nên write acknowledgement và việc document xuất hiện trong search query không nhất thiết xảy ra cùng lúc.
+This is an illustrative document model, not a complete API request. In Elasticsearch/OpenSearch, **indexing visibility** can lag until refresh, so write acknowledgement and search visibility do not necessarily coincide.
 
-### 17.1. ID cố định chưa đủ bảo vệ revision
+### 17.1. Fixed IDs Alone Do Not Protect Revisions
 
-Một request index rev3 rồi một request rev2 đến muộn, nếu cả hai đều ghi document không condition, rev2 vẫn có thể trở thành trạng thái cuối. Dùng external versioning/optimistic concurrency control tương ứng với engine/version khi có một nguồn version monotonic, hoặc serialized projector + reconciliation.
+If a request indexes rev3 and a late rev2 arrives, unconditional writes allow rev2 to become the final state. Use external versioning / optimistic concurrency control supported by the engine/version when a monotonic source version exists, or a serialized projector + reconciliation.
 
-Internal index version hoặc sequence number không tự là business revision; cần hiểu phạm vi, semantics và policy mà API thực tế hỗ trợ. Cùng revision nhưng payload khác vẫn là conflict cần giải quyết.
+Internal index versions or sequence numbers are not inherently business revisions; understand the exact scope, semantics, and policies supported by the API. Same revision with different payloads remains a conflict to resolve.
 
-### 17.2. Time-based indexes và rekey
+### 17.2. Time-Based Indexes and Rekeying
 
-Nếu index được chọn theo tháng **eventTime**, correction thay eventTime có thể làm document chuyển sang một index khác:
+If indexes are partitioned by **eventTime** month, a correction changing `eventTime` can move the document to another index:
 
 ~~~text
 telemetry-2026-10: _id=tenant-a|sensor-17|e-201
 telemetry-2026-11: _id=tenant-a|sensor-17|e-201
 ~~~
 
-Dù cùng <code>_id</code>, hai documents có thể tồn tại trong **hai indexes khác nhau**. Cần delete/tombstone old index hoặc reconciliation qua stable event registry; alias/query trên nhiều indexes có thể thấy duplicates nếu bỏ quên migration.
+Despite sharing the same <code>_id</code>, two documents can exist across **two different indexes**. Delete/tombstone the old index or reconcile via a stable event registry; queries across aliases spanning multiple indexes can observe duplicates if migration cleanup is missed.
 
-### 17.3. Search không thay nguồn dữ liệu gốc
+### 17.3. Search Does Not Replace the Authoritative Data Source
 
-Search index tối ưu filter/text search/aggregations theo những quy tắc riêng. Nó có thể rebuild từ raw source và không nên mặc nhiên được coi là nơi duy nhất lưu correction history. Dùng stable IDs, mapping/schema version, indexing lag metrics và dead-letter handling.
+Search indexes optimize filtering, full-text search, and aggregations under their own rules. They can be rebuilt from raw sources and should not by default be the sole place storing correction history. Maintain stable IDs, mapping/schema versions, indexing lag metrics, and dead-letter handling.
 
-## 18. Đối chiếu các kho với cùng bài toán duplicate timestamp
+## 18. Comparing Stores on the Same Duplicate-Timestamp Problem
 
-| Kho/kiểu lưu trữ | Logical identity thường dùng | Điểm cần kiểm tra khi trùng time/revision |
+| Store / Storage Type | Common Logical Identity | What to Check on Time/Revision Collisions |
 |---|---|---|
-| InfluxDB TSM point model | Measurement + tags + timestamp | Duplicate point fields merge/overwrite theo phiên bản; tag cardinality |
-| TimescaleDB/PostgreSQL | Unique constraint theo event ID hoặc key có time | Hypertable unique restrictions, late chunk writes, CAS |
-| ClickHouse ReplacingMergeTree | Sorting key + version trong merge scope | Background merge eventual, partition boundary |
+| InfluxDB TSM point model | Measurement + tags + timestamp | Duplicate point fields merge/overwrite by version; tag cardinality |
+| TimescaleDB/PostgreSQL | Unique constraint on event ID or time-included key | Hypertable unique restrictions, late chunk writes, CAS |
+| ClickHouse ReplacingMergeTree | Sorting key + version within merge scope | Eventual background merges, partition boundaries |
 | Elasticsearch/OpenSearch | Index + document ID | External version/OCC, refresh lag, index relocation |
 | MongoDB canonical collection | Unique key tenant+source+eventId | Atomic conditional update, indexing, change events |
-| Cassandra timeline table | Partition key + clustering columns | Stable eventId trong PK, timestamp-based conflict != business revision |
-| Redis cache/dedupe | Key namespace + TTL | TTL expiry, atomic command/conditional script, không giữ history vĩnh viễn |
+| Cassandra timeline table | Partition key + clustering columns | Stable eventId in PK; timestamp-based conflict != business revision |
+| Redis cache/dedupe | Key namespace + TTL | TTL expiry, atomic commands/conditional scripts, not permanent history |
 | Neo4j graph projection | Node/relationship business keys | MERGE + uniqueness + out-of-order version guards |
 
-### 18.1. Chọn công nghệ theo quyền sở hữu dữ liệu
+### 18.1. Choosing Technology by Data Ownership
 
-Một chiến lược thực tế trong hệ Java có thể là:
+A practical strategy in a Java system might look like:
 
 ~~~mermaid
 flowchart TD
@@ -845,19 +845,19 @@ flowchart TD
     C --> H["Neo4j graph read model"]
 ~~~
 
-Không phải hệ thống nào cũng cần tất cả. Mục tiêu của sơ đồ là: một identity/revision contract áp dụng nhất quán, mỗi projection dùng đúng semantics kho của nó và có thể được kiểm tra/rebuild.
+Not every system needs all components. The goal of the diagram is: one identity/revision contract applies consistently, while each projection obeys its store's semantics and can be verified/rebuilt.
 
-### 18.2. Khác nhau giữa “same key” và “same timestamp”
+### 18.2. Difference Between "Same Key" and "Same Timestamp"
 
-Một database có uniqueness trên document ID/primary key không tự coi hai records trùng timestamp là duplicate. Ngược lại, một TSDB có point identity dựa trên timestamp+tags có thể gộp nhiều logical events nếu schema thiếu event identity. Không chuyển quy tắc của engine A sang engine B chỉ vì cùng gọi là “time-series data”.
+A database enforcing uniqueness on document ID/primary key does not automatically consider two same-timestamp records duplicates. Conversely, a TSDB whose point identity relies on `timestamp+tags` can merge multiple logical events if the schema lacks event identity. Do not transfer rules from Engine A to Engine B merely because both handle "time-series data".
 
-### 18.3. Phiên bản là một phần của giải pháp
+### 18.3. Version Is Part of the Solution
 
-Duplicate handling, indexing, compaction, LWT/upsert, compression policy và query visibility thay đổi theo engine/version/deployment. Trước khi đưa một policy vào production, cần chạy integration test trên **phiên bản thực**, thay vì dùng một ví dụ SQL/line protocol của bản khác làm bảo đảm.
+Duplicate handling, indexing, compaction, LWT/upsert, compression policies, and query visibility vary by engine, version, and deployment. Before promoting a policy to production, run integration tests on the **actual target version**, rather than treating an SQL/line protocol snippet from another version as a guarantee.
 
-## 19. Java event contract: chuẩn hóa trước khi ghi
+## 19. Java Event Contract: Normalize Before Writing
 
-Một ingestion pipeline cần xác định schema từ nguồn. Ví dụ Java 17:
+An ingestion pipeline must establish the schema from the source. Java 17 example:
 
 ~~~java
 import java.math.BigDecimal;
@@ -875,16 +875,16 @@ public record TelemetryEvent(
 ) {}
 ~~~
 
-Các field có vai trò khác nhau:
+Fields serve distinct roles:
 
-- <code>tenantId</code>/<code>sourceId</code>/<code>eventId</code>: định danh logical event có namespace.
-- <code>eventTime</code>: nơi event thuộc về trên timeline, có thể bị correction theo contract.
-- <code>revision</code>: thứ tự phiên bản **do authoritative producer cấp**.
-- <code>temperatureC</code>: giá trị đã chuẩn hóa đơn vị.
-- <code>payloadHash</code>: dấu vân tay **của nội dung canonicalized**, dùng phát hiện equal-version conflict.
-- <code>receivedAt</code>: thời gian collector ghi nhận; không tự làm revision.
+- <code>tenantId</code>/<code>sourceId</code>/<code>eventId</code>: namespaced logical event identity.
+- <code>eventTime</code>: timeline placement, subject to contract-governed corrections.
+- <code>revision</code>: version sequence **issued by the authoritative producer**.
+- <code>temperatureC</code>: unit-normalized value.
+- <code>payloadHash</code>: fingerprint **of canonicalized content**, used to detect equal-version conflicts.
+- <code>receivedAt</code>: collector receipt time; never acts as revision.
 
-### 19.1. Validation và clock skew
+### 19.1. Validation and Clock Skew
 
 ~~~java
 import java.time.Duration;
@@ -902,7 +902,7 @@ static void validate(TelemetryEvent e, Instant now) {
                 "Missing required telemetry fields");
     }
 
-    // Policy ví dụ, không phải limit phổ quát.
+    // Example policy, not a universal limit.
     if (e.eventTime().isAfter(now.plus(Duration.ofMinutes(5)))) {
         throw new IllegalArgumentException(
                 "Event time is too far in future");
@@ -910,38 +910,38 @@ static void validate(TelemetryEvent e, Instant now) {
 }
 ~~~
 
-Không chặn mọi event cũ trong schema validator; backfill hợp lệ có thể cần lịch sử cũ. Lateness acceptance là **business policy**, độc lập với validation của dữ liệu nhập.
+Do not block all old events in the schema validator; legitimate backfills may require older history. Lateness acceptance is a **business policy**, separate from input validation.
 
-### 19.2. Canonical payload hash phải ổn định
+### 19.2. Canonical Payload Hash Must Be Stable
 
-Hash nên tính từ **normalized content**: units, scale, UTC timestamp, field names/value types, map-key ordering được quy định. Không hash <code>receivedAt</code>, trace ID hoặc thứ tự properties JSON rồi xem retries có hash khác là logical event mới.
+Hashes should be computed from **normalized content**: units, scale, UTC timestamp, field names/value types, and deterministic map-key ordering. Do not hash <code>receivedAt</code>, trace IDs, or raw JSON property order and then treat retries with different hashes as new logical events.
 
-Với temperature, hai biểu diễn <code>24.50</code> và <code>24.5</code> có thể cùng giá trị đo tùy business precision; chọn rounding/scale policy trước khi hash. Nếu precision gốc có giá trị pháp lý, giữ raw source representation trong audit.
+For temperature, `24.50` and `24.5` may represent the same measurement depending on business precision; pick a rounding/scale policy before hashing. If original precision carries legal weight, retain the raw source representation in audit storage.
 
-### 19.3. Source ID phải từ nguồn đã xác thực
+### 19.3. Source ID Must Come from an Authenticated Source
 
-Không để một device tự ghi sourceId của device khác, kể cả khi chuỗi tenantId trong event là hợp lệ. Xác thực credential/certificate/IAM và map quyền producer vào tenant/source ở ingestion boundary.
+Do not allow a device to claim another device's `sourceId`, even if the `tenantId` string in the event is valid. Verify credentials/certificates/IAM and bind producer identity to tenant/source at the ingestion boundary.
 
-### 19.4. Schema metadata đầy đủ
+### 19.4. Complete Schema Metadata
 
 ~~~text
 eventId       stable
-eventTime     UTC, precision rõ
-revision      monotonic theo eventId/entity
+eventTime     UTC, explicit precision
+revision      monotonic per eventId/entity
 measurement   metric + unit + schemaVersion
 value         typed
 sourceId      authenticated producer identity
 receivedAt    server-generated metadata
-operation     INSERT / CORRECT / RETRACT nếu có
+operation     INSERT / CORRECT / RETRACT if applicable
 ~~~
 
-Đây là bản hợp đồng mẫu; một nguồn dữ liệu có thể thiếu revision nhưng lúc đó phải có chiến lược ordering riêng, không tự gán currentTimeMillis làm phiên bản nghiệp vụ.
+This is a sample contract; a data source may lack revisions, in which case a dedicated ordering strategy is required—never assign `currentTimeMillis` as a business version.
 
-## 20. Java conditional merge: ví dụ PostgreSQL canonical store
+## 20. Java Conditional Merge: PostgreSQL Canonical Store Example
 
-Một cách để minh họa atomic conditional update là dùng bảng PostgreSQL <code>telemetry_canonical</code> ở phần 15. Java sử dụng <code>NamedParameterJdbcTemplate</code> (Spring JDBC), và nếu cần history/TSDB thì thêm projector riêng. PostgreSQL là **một ví dụ triển khai**, không có nghĩa mọi kho chuyên dụng đều dùng SQL.
+One way to demonstrate atomic conditional updates is with the PostgreSQL table <code>telemetry_canonical</code> from Section 15. Java uses <code>NamedParameterJdbcTemplate</code> (Spring JDBC), with separate projectors added if history/TSDB is needed. PostgreSQL is **one implementation example**, not an implication that all specialized stores use SQL.
 
-### 20.1. Kết quả merge
+### 20.1. Merge Outcomes
 
 ~~~java
 public enum MergeOutcome {
@@ -952,9 +952,9 @@ public enum MergeOutcome {
 }
 ~~~
 
-<code>APPLIED</code> trong ví dụ bao gồm INSERT hoặc UPDATE, bởi affected-row count không phân biệt chặt hai loại đó nếu chưa dùng RETURNING/metadata khác.
+<code>APPLIED</code> in the example covers either INSERT or UPDATE, because the affected-row count does not distinguish them without `RETURNING` or extra metadata.
 
-### 20.2. Atomic upsert theo revision
+### 20.2. Atomic Upsert by Revision
 
 ~~~sql
 INSERT INTO telemetry_canonical (
@@ -974,9 +974,9 @@ DO UPDATE SET
 WHERE telemetry_canonical.revision < EXCLUDED.revision;
 ~~~
 
-Các placeholders <code>:name</code> do Spring named-parameter layer xử lý; JDBC thuần dùng <code>?</code> theo vị trí. Điều kiện trên cùng UPSERT đảm bảo revision cũ không ghi đè revision cao hơn dưới những race mà Get-then-Put không condition dễ gặp.
+The <code>:name</code> placeholders are handled by Spring's named-parameter layer; plain JDBC uses positional <code>?</code>. The condition on the UPSERT ensures an older revision cannot overwrite a higher revision under races where unconditional Get-then-Put would fail.
 
-### 20.3. Repository Java tối giản
+### 20.3. Minimal Java Repository
 
 ~~~java
 import java.time.Instant;
@@ -1064,31 +1064,31 @@ public final class CanonicalTelemetryRepository {
 }
 ~~~
 
-Đoạn code giả định hàm <code>validate</code> ở phần trước nằm trong phạm vi truy cập phù hợp khi triển khai thật; nếu tách thành class khác, gọi qua validator/service đã định nghĩa.
+The snippet assumes <code>validate</code> from the previous section is in accessible scope when implemented; if placed in another class, call the defined validator/service.
 
-### 20.4. Race ở bước phân loại sau UPSERT
+### 20.4. Race in Classification After UPSERT
 
-Sau khi UPSERT bị từ chối vì không thắng revision hiện tại, một writer khác có thể nâng revision tiếp trước khi Java đọc row để phân loại. Giá trị readback là trạng thái tại thời điểm SELECT, không nhất thiết là trạng thái lúc UPSERT vừa bị từ chối.
+Once the UPSERT is rejected because it did not beat the current revision, another writer can advance the revision before Java reads back the row for classification. The readback reflects state at the `SELECT` timestamp, not necessarily the state at the moment the UPSERT was rejected.
 
-Nếu business cần **kết quả duplicate/conflict tuyệt đối tuyến tính** cho mỗi attempt, phải thiết kế transaction isolation/locking hoặc stored procedure/RETURNING hợp lệ rồi test concurrency. Invariant canonical **không được rollback revision** vẫn phải đúng trước tiên.
+If the business requires **strictly linearizable duplicate/conflict classification** per attempt, design appropriate transaction isolation/locking or stored procedure/`RETURNING` logic and test concurrency. The canonical invariant **never roll back revision** must hold first.
 
-### 20.5. Sửa eventTime cần outbox cho projections
+### 20.5. Fixing `eventTime` Requires an Outbox for Projections
 
-Code trên cập nhật identity row, nhưng **chưa sửa aggregate** hay xóa time-series sample ở bucket cũ. Trong production:
+The code above updates the identity row, but **does not yet fix aggregates** or delete the time-series sample in the old bucket. In production:
 
-1. Ghi canonical update và outbox correction task trong cùng database transaction khi có thể.
-2. Projectors xử lý old/new event-time buckets, remove old contribution và add new.
-3. Idempotent correction ID ngăn áp delta hai lần.
-4. Recompute/đối soát định kỳ với canonical.
-5. Không cho rằng Spring transaction PostgreSQL có thể rollback ClickHouse, Redis hoặc search write.
+1. Write the canonical update and outbox correction task in the same database transaction where possible.
+2. Projectors process old/new event-time buckets, removing the old contribution and adding the new one.
+3. An idempotent correction ID prevents applying a delta twice.
+4. Recompute/reconcile periodically against canonical state.
+5. Never assume a Spring PostgreSQL transaction can roll back ClickHouse, Redis, or search writes.
 
-### 20.6. Không dùng một Java map merge thay CAS
+### 20.6. Do Not Substitute a Java Map Merge for CAS
 
-Dù có thể gọi <code>Map.putAll</code> rồi PutItem/UpdateOne, việc so revision phải nằm trong một phép atomic conditional update của backend hoặc một transaction có lock; so sánh trong JVM rồi gửi write không condition sẽ bị concurrent writers ghi đè nhau.
+Even if you call <code>Map.putAll</code> followed by PutItem/UpdateOne, revision comparison must execute inside an atomic backend conditional update or locked transaction; comparing in the JVM and issuing an unconditional write lets concurrent writers overwrite each other.
 
-## 21. Pipeline Java: ACK queue và ranh giới giao dịch
+## 21. Java Pipeline: Queue ACK and Transaction Boundaries
 
-Một sơ đồ luồng xử lý:
+A processing flow diagram:
 
 ~~~mermaid
 flowchart TD
@@ -1103,50 +1103,50 @@ flowchart TD
     I --> J["Checkpoint + reconciliation"]
 ~~~
 
-Đây là kiến trúc mẫu có canonical authority. Nếu nguồn sự thật là MongoDB Order + outbox, canonical stage có thể là MongoDB, và các stages khác là projections; **không mặc định phải bổ sung PostgreSQL** chỉ vì ví dụ ở phần 20 dùng Spring JDBC.
+This is an example architecture with a canonical authority. If the source of truth is MongoDB `Order` + outbox, the canonical stage can be MongoDB and other stages are projections; **do not assume PostgreSQL must be added** just because Section 20 uses Spring JDBC.
 
-### 21.1. Các điểm lỗi và đường phục hồi
+### 21.1. Failure Points and Recovery Paths
 
-| Lỗi ở thời điểm | Hệ quả có thể xảy ra | Khôi phục |
+| Failure Point | Possible Consequence | Recovery |
 |---|---|---|
-| Trước raw append | Message chưa lưu | Redelivery |
-| Raw commit, crash trước canonical | Raw có, canonical thiếu | Replay từ raw |
-| Canonical commit, trước queue ACK | Message bị gửi lại | Conditional merge no-op |
-| Canonical commit, TSDB chưa cập nhật | Biểu đồ cũ | Outbox/projector lag |
-| TSDB đã ghi, checkpoint chưa ghi | Projector lặp write | Hiểu point collision/idempotency |
-| Aggregate delta đã cộng, ACK mất | Có nguy cơ cộng đôi | Correction ID dedupe/recompute |
-| Search reindex new bucket, old index chưa xóa | Hai documents cùng logical ID | Relocation job + reconciliation |
-| Source retention hết hạn | Không thể replay đầy đủ | Snapshot/backup hoặc chấp nhận mất data theo SLA |
+| Before raw append | Message not yet persisted | Redelivery |
+| Raw committed, crash before canonical | Raw exists, canonical missing | Replay from raw |
+| Canonical committed, before queue ACK | Message redelivered | Conditional merge no-op |
+| Canonical committed, TSDB not yet updated | Stale chart | Outbox/projector lag |
+| TSDB written, checkpoint not persisted | Projector repeats write | Understand point collision/idempotency |
+| Aggregate delta added, ACK lost | Risk of double-counting | Correction ID dedupe/recompute |
+| Search reindexed new bucket, old index not deleted | Two documents with same logical ID | Relocation job + reconciliation |
+| Source retention expired | Unable to replay fully | Snapshot/backup or SLA-defined data loss |
 
-### 21.2. Mỗi projection phải idempotent theo đúng engine
+### 21.2. Every Projection Must Be Idempotent per Engine
 
-Event <code>e-102 rev2</code> có thể cần:
+Event <code>e-102 rev2</code> may require:
 
-- **Time-series:** cập nhật point theo slot policy hoặc ghi versioned sample; không tự coi timestamp là event ID.
-- **ClickHouse:** append version; aggregate query phải tính latest-by-version hoặc dựa trên materialized canonical view đã hợp nhất.
-- **Search:** dùng stable document ID và version guard, có logic xóa document ở old time index nếu eventTime đổi.
-- **MongoDB:** conditional update theo business revision, unique compound index.
-- **Cassandra:** primary key có stable event ID hoặc clustering tie-breaker; timestamp-based conflict không đồng nghĩa revision-based ordering.
-- **Redis:** cache value có version/TTL, không để projector rev1 ghi đè rev3.
-- **Neo4j:** MERGE theo stable node identity, version guards cho mutable state; không tăng counter mỗi retry.
+- **Time-series:** update point by slot policy or write versioned sample; do not treat timestamp as event ID.
+- **ClickHouse:** append version; aggregate queries must compute latest-by-version or read from a merged canonical view.
+- **Search:** use stable document ID and version guards, with logic to delete the document from the old time index if `eventTime` changed.
+- **MongoDB:** conditional update by business revision, unique compound index.
+- **Cassandra:** primary key includes stable event ID or clustering tie-breaker; timestamp-based conflict does not equal revision-based ordering.
+- **Redis:** versioned/TTL cache values; do not let a rev1 projector overwrite rev3.
+- **Neo4j:** `MERGE` by stable node identity, version guards for mutable state; never increment counters on every retry.
 
-Queue “có eventId” chưa đủ: từng projector phải dùng eventId đúng trong key/condition/operation.
+Having an `eventId` in the queue is not enough: each projector must apply `eventId` properly in its keys, conditions, and operations.
 
-### 21.3. Backpressure và phân luồng
+### 21.3. Backpressure and Lane Separation
 
-Khi nhận 100.000 events cũ cho một tenant, không tạo 100.000 futures rồi đẩy thẳng vào tất cả storage connections. Dùng bounded concurrency, separate capacity budgets cho online vs backfill, batch size theo backend, deadline và checkpoint. Đo retry/throttle, tránh để repair traffic làm mất SLA online.
+When receiving 100,000 old events for a tenant, do not spawn 100,000 futures and push them directly onto storage connections. Use bounded concurrency, separate capacity budgets for online vs backfill traffic, backend-appropriate batch sizes, deadlines, and checkpoints. Monitor retries/throttling so repair traffic never degrades online SLAs.
 
-### 21.4. Ordering trong queue có phạm vi
+### 21.4. Queue Ordering Is Scoped
 
-Một broker có thể giữ thứ tự **trong một partition**, không bảo đảm thứ tự toàn bộ tenant/cluster. Nếu revisions cùng logical event phân vào nhiều partitions, chúng có thể đến consumer khác nhau; conditional merge vẫn phải bảo vệ canonical version. Có thể dùng partition key theo source/entity để giảm race, nhưng vẫn cần xử lý duplicate.
+A broker may preserve order **within a partition**, not across an entire tenant or cluster. If revisions of the same logical event land on different partitions, they can reach different consumers; conditional merges must still protect the canonical version. Partition keys by source/entity reduce races, though duplicates still require handling.
 
-### 21.5. ACK và “exactly once”
+### 21.5. ACK and "Exactly Once"
 
-ACK broker **sau** durable canonical commit giúp tránh mất event nhưng có cửa sổ crash gây redelivery. Kết quả đúng cần idempotent merge. Không tuyên bố exactly-once effect xuyên MongoDB/Redis/Cassandra/Neo4j chỉ vì broker hỗ trợ transactional producer/stream processing trong phạm vi riêng.
+ACKing the broker **after** a durable canonical commit prevents event loss but leaves a crash window that triggers redelivery. Correctness requires an idempotent merge. Do not claim an exactly-once effect across MongoDB/Redis/Cassandra/Neo4j simply because a broker supports transactional producers or stream processing within its own boundary.
 
-## 22. Truy vấn event-time windows sau khi có correction
+## 22. Querying Event-Time Windows After Corrections
 
-Nếu raw/history lưu nhiều revisions, **chọn canonical revision trước khi lọc eventTime**. Ví dụ PostgreSQL với bảng lịch sử giả định <code>telemetry_event_versions</code>:
+If raw/history retains multiple revisions, **select the canonical revision before filtering by `eventTime`**. PostgreSQL example with a hypothetical history table <code>telemetry_event_versions</code>:
 
 ~~~sql
 WITH latest AS (
@@ -1171,80 +1171,80 @@ GROUP BY 1
 ORDER BY 1;
 ~~~
 
-SQL dùng named parameters của framework Java, không phải JDBC positional placeholders. Cần tạo bảng lịch sử và indexes riêng nếu chạy ví dụ; đây không phải bảng được tạo trong phần 15.
+The SQL uses Java framework named parameters, not positional JDBC placeholders. Running the example requires creating the history table and indexes separately; this is not the table created in Section 15.
 
-### 22.1. Vì sao WHERE eventTime ở sau latest?
+### 22.1. Why Filter `eventTime` After `latest`?
 
-Nếu e-201 rev1 ở 08:01, rev2 sửa về 07:59, query trước tiên lọc [08:00,08:10) sẽ **loại rev2** rồi chọn rev1 như bản hiện hành — sai. Trước tiên chọn highest revision của logical event, sau đó lọc eventTime của bản được chọn mới đúng.
+If `e-201` rev1 was at 08:01 and rev2 corrected it to 07:59, a query that filters `[08:00,08:10)` first **excludes rev2** and selects rev1 as the current record—incorrect. Select the highest revision of each logical event first, then filter by the chosen version's `eventTime`.
 
-**Đổi lại:** chọn latest trên toàn raw history có thể rất tốn kém. Production thường materialize canonical table có index theo tenant/source/eventTime hoặc một projection chuyên dụng, thay vì dùng truy vấn toàn history cho mọi dashboard refresh.
+**Trade-off:** selecting `latest` across the entire raw history can be very expensive. Production usually materializes a canonical table indexed by `(tenant, source, eventTime)` or a dedicated projection, rather than scanning full history on every dashboard refresh.
 
-### 22.2. Một value mỗi slot khác nhiều samples cùng timestamp
+### 22.2. One Value per Slot vs Multiple Samples at the Same Timestamp
 
-Nếu business chỉ muốn một value cho mỗi <code>(device,metric,minuteBucket)</code>, có thể định nghĩa slot-state merge. Nếu business muốn mọi sample, hai events khác ID nhưng cùng timestamp phải được giữ cả hai; một <code>GROUP BY timestamp</code> rồi lấy <code>max(value)</code> không thể thay thế event identity.
+If the business wants only one value per <code>(device,metric,minuteBucket)</code>, define a slot-state merge. If the business wants every sample, two events with different IDs at the same timestamp must both be kept; a <code>GROUP BY timestamp</code> picking <code>max(value)</code> cannot substitute for event identity.
 
-### 22.3. Stable ordering cho pagination
+### 22.3. Stable Ordering for Pagination
 
-Khi liệt kê samples theo thời gian, dùng sort tuple gồm <code>eventTime</code>, <code>sourceId</code> và <code>eventId</code> để phân biệt nhiều events cùng timestamp. Cursor chỉ có timestamp có thể bỏ sót phần tử đứng sau trong cùng mốc. Nếu historical correction thay eventTime giữa các trang, cursor không phải snapshot bất biến; định nghĩa watermark/snapshot/version contract nếu cần.
+When listing samples in time order, sort by tuple `(eventTime, sourceId, eventId)` to distinguish multiple events sharing a timestamp. A cursor using only timestamp can skip subsequent elements at the same timestamp. If historical corrections shift `eventTime` between pages, the cursor is not an immutable snapshot; define a watermark/snapshot/version contract where needed.
 
-## 23. Late writes gặp retention, compression và backfill
+## 23. Late Writes Meet Retention, Compression, and Backfills
 
-### 23.1. Retention cutoff là một quyết định nghiệp vụ
+### 23.1. Retention Cutoff Is a Business Decision
 
-Giả sử raw events chỉ giữ 30 ngày nhưng dashboard giữ 365 ngày. Một correction đến sau 45 ngày có thể cần khôi phục raw ở archive, điều chỉnh historical aggregate bằng một workflow riêng hoặc được từ chối/quarantine theo contract. Không cho một write “đã ACK” ở canonical layer rồi bỏ qua việc sửa downstream report mà không có trạng thái/cảnh báo.
+Suppose raw events are retained for 30 days while dashboards retain 365 days. A correction arriving after 45 days may require restoring raw data from archive, adjusting historical aggregates via a dedicated workflow, or rejecting/quarantining per contract. Never allow an "ACKed" write at the canonical layer to silently skip updating downstream reports without status or alerting.
 
-### 23.2. Storage lifecycle khác nhau theo engine
+### 23.2. Storage Lifecycles Differ by Engine
 
-- **Time-series DB:** shard/time range cũ có thể đã downsampled hoặc bị xóa do retention.
-- **TimescaleDB:** chunk cũ có thể được nén/áp chính sách khác; update/delete có chi phí hoặc ràng buộc theo version.
-- **ClickHouse:** partition/merge/materialized views không tự suy retraction của revision cũ.
-- **Search:** index theo tháng có thể đã archive; correction đòi reindex và xóa old document.
-- **Cassandra:** TTL/tombstone/compaction ảnh hưởng đường ghi/đọc lịch sử, repair.
-- **MongoDB:** TTL index, archive policy và write/read model consistency phải tương thích.
+- **Time-series DB:** old shards/time ranges may already be downsampled or purged by retention.
+- **TimescaleDB:** old chunks may be compressed/governed by different policies; updates/deletes carry version-dependent costs or restrictions.
+- **ClickHouse:** partitions/merges/materialized views do not automatically infer retractions of old revisions.
+- **Search:** monthly indexes may be archived; corrections require reindexing and deleting the old document.
+- **Cassandra:** TTL/tombstones/compaction affect historical read/write paths and repairs.
+- **MongoDB:** TTL indexes, archive policies, and write/read model consistency must align.
 
-Một phép ghi thành công tại một store không chứng minh mọi materialized views đã đồng bộ.
+A successful write in one store does not prove all materialized views are synchronized.
 
-### 23.3. Quy trình backfill có thể kiểm chứng
+### 23.3. A Verifiable Backfill Workflow
 
-1. Đóng băng schema, identity và revision contract cho backfill.
-2. Xác định nguồn lịch sử có checkpoint/snapshot tin cậy.
-3. Gắn operation ID và schemaVersion cho từng batch.
-4. Đi qua **cùng conditional merge rule** như online path.
-5. Giới hạn concurrency/capacity để không làm nghẽn requests mới.
-6. Đảm bảo online revision mới thắng backfill revision cũ, không dùng arrival order.
-7. Đăng ký recompute cho mọi event-time buckets bị ảnh hưởng.
-8. Đối chiếu distinct event IDs/revision hashes, counts và aggregate checksums theo tenant/source/day.
-9. Công bố backfill complete khi DLQ/conflicts được phân loại và projections đạt convergence target.
+1. Freeze schema, identity, and revision contracts for the backfill.
+2. Identify the historical source with a reliable checkpoint/snapshot.
+3. Attach operation IDs and `schemaVersion` to every batch.
+4. Route through the **same conditional merge rules** as the online path.
+5. Limit concurrency/capacity so fresh requests are not starved.
+6. Ensure newer online revisions beat older backfill revisions, never relying on arrival order.
+7. Enqueue recomputation for all affected event-time buckets.
+8. Reconcile distinct event IDs/revision hashes, counts, and aggregate checksums by tenant/source/day.
+9. Declare backfill complete only once DLQ/conflicts are triaged and projections meet convergence targets.
 
-### 23.4. Rebuild phải có thể lặp lại
+### 23.4. Rebuilds Must Be Repeatable
 
-Nếu pipeline lưu raw history đủ dài, chạy replay nhiều lần theo các thứ tự khác nhau phải cho **cùng canonical state** và aggregates (trong phạm vi numerical rounding policy). Nếu các projectors có side effect không-idempotent, kết quả sẽ không hội tụ; đó là lỗi contract, không chỉ lỗi hiệu năng.
+If the pipeline keeps raw history long enough, replaying in different orders must yield the **same canonical state** and aggregates (within numerical rounding policy). If projectors have non-idempotent side effects, results will diverge; that is a contract bug, not merely a performance issue.
 
-## 24. Observability: đo chất lượng dữ liệu, không chỉ tốc độ ghi
+## 24. Observability: Measure Data Quality, Not Just Write Speed
 
-| Metric | Điều phản ánh | Tín hiệu đáng cảnh báo |
+| Metric | What It Reflects | Warning Signal |
 |---|---|---|
-| Event lateness p50/p95/p99 | Nguồn → collector trễ bao lâu | P99 vượt SLA |
-| Processing lag | Collector → consumer backlog | Consumer yếu/quá tải |
-| Duplicate delivery rate | Tỷ lệ cùng event/revision nhận lại | Producer/retry lỗi |
-| Equal-revision conflict rate | Cùng key/version khác hash | Data contract bị vi phạm |
-| Stale revision ignored | Out-of-order revisions | Nguồn/queue/consumer thay đổi |
+| Event lateness p50/p95/p99 | Source → collector delay | P99 exceeds SLA |
+| Processing lag | Collector → consumer backlog | Underprovisioned/overloaded consumer |
+| Duplicate delivery rate | Rate of repeated event/revision receipts | Producer/retry bug |
+| Equal-revision conflict rate | Same key/version, differing hash | Data contract violated |
+| Stale revisions ignored | Out-of-order revisions | Source/queue/consumer changes |
 | Future timestamp anomalies | Clock skew | Device clock reset |
-| Late-after-watermark count | Vượt tiến trình event time | Window corrections tăng |
-| Rejected-after-retention count | Dữ liệu không thể đưa vào lịch sử | Lost-data risk |
-| Aggregate revisions/retractions | Sửa dashboard đã phát | Restatements tăng |
-| Projection lag | Canonical → TSDB/search/analytics | Người dùng đọc stale |
-| Reconciliation mismatches | Source vs projections sai | Chưa đạt correctness SLO |
-| DLQ age | Conflict chưa xử lý | Gần hết replay retention |
-| Hot old buckets | Backfill đổ vào chunk cũ | IO/compaction/throttling |
+| Late-after-watermark count | Exceeding event-time progress | Rising window corrections |
+| Rejected-after-retention count | Data unplaceable in history | Data-loss risk |
+| Aggregate revisions/retractions | Amending published dashboards | Rising restatements |
+| Projection lag | Canonical → TSDB/search/analytics | Users reading stale views |
+| Reconciliation mismatches | Source vs projection drift | Correctness SLO unmet |
+| DLQ age | Unresolved conflicts | Approaching replay retention limit |
+| Hot old buckets | Backfill hammering old chunks | I/O/compaction/throttling |
 
-### 24.1. Không dùng từng eventId làm metric label
+### 24.1. Never Use Individual `eventId`s as Metric Labels
 
-EventId, full timestamp và customerId có cardinality cực lớn. Không đẩy từng value vào metrics labels gây nổ cardinality. Dùng histograms/counters theo operation, tenant tier, source group hoặc error class; chi tiết event nằm trong audit store có phân quyền.
+`eventId`, full timestamps, and `customerId` have massive cardinality. Do not emit per-value metric labels that explode cardinality. Use histograms/counters by operation, tenant tier, source group, or error class; store event details in an access-controlled audit store.
 
-### 24.2. Audit quyết định merge
+### 24.2. Auditing Merge Decisions
 
-Một bản audit có thể lưu:
+An audit record can store:
 
 ~~~text
 operationId, tenantId, sourceId, eventId
@@ -1257,19 +1257,19 @@ sourceSchemaVersion
 recomputeTaskId / projectionCheckpoint
 ~~~
 
-Không log raw PII, credentials hay payload không cần thiết. Với thông tin nhạy cảm, áp encryption/retention và kiểm soát quyền truy cập.
+Do not log raw PII, credentials, or unnecessary payloads. Apply encryption/retention and access controls to sensitive metadata.
 
-### 24.3. Định nghĩa Data Correctness SLO
+### 24.3. Defining a Data Correctness SLO
 
-Một pipeline ghi 10 ms nhưng bỏ mất 5% events vì same-timestamp collision là **sai dữ liệu**. SLO cần phản ánh tỷ lệ missing IDs, canonical conflicts, aggregate mismatches, thời gian tối đa xử lý late corrections và khả năng rebuild từ raw. Kiểm thử phục hồi phải kiểm tra **dữ liệu đúng**, không chỉ health endpoint.
+A pipeline writing in 10 ms while dropping 5% of events due to same-timestamp collisions has **incorrect data**. SLOs should reflect missing ID rates, canonical conflicts, aggregate mismatches, maximum time to process late corrections, and rebuildability from raw logs. Recovery tests must verify **data correctness**, not just a health endpoint.
 
-## 25. Kiểm thử merge bằng pure function và đảo thứ tự nhận
+## 25. Testing Merge Logic via Pure Functions and Arrival Permutations
 
-Một bài test mạnh hơn “INSERT không ném exception” là chứng minh: **đảo thứ tự nhận revisions vẫn cho cùng canonical state**.
+A stronger test than "INSERT threw no exception" proves: **permuting revision arrival order yields the same canonical state**.
 
-### 25.1. Hàm merge thuần ở domain layer
+### 25.1. Pure Merge Function in the Domain Layer
 
-Giả sử <code>payloadHash</code> đã tính từ normalized payload. Một mô hình tối giản bằng Java 17:
+Suppose <code>payloadHash</code> is computed from a normalized payload. Minimal Java 17 model:
 
 ~~~java
 import java.math.BigDecimal;
@@ -1321,11 +1321,11 @@ static MergeResult merge(
 }
 ~~~
 
-Hàm này minh họa rule; **không** thay CAS của database, không quản lý raw history hay event relocation. Trong ứng dụng thật identity là tuple <code>(tenantId,sourceId,eventId)</code> chứ không chỉ eventId; cần kiểm tra null và normalized hash theo contract.
+This function illustrates the rules; it does **not** replace database CAS, raw history management, or event relocation. In real applications, identity is the tuple <code>(tenantId,sourceId,eventId)</code> rather than just `eventId`; check nulls and compute normalized hashes per contract.
 
-### 25.2. Property-based test theo permutations
+### 25.2. Property-Based Testing Across Permutations
 
-Với ba revisions của e-102:
+For three revisions of `e-102`:
 
 ~~~text
 rev1: value=24.7, hash=h1
@@ -1333,7 +1333,7 @@ rev2: value=24.9, hash=h2
 rev3: value=25.1, hash=h3
 ~~~
 
-Tất cả sáu permutations:
+All six permutations:
 
 ~~~text
 1 2 3
@@ -1344,11 +1344,11 @@ Tất cả sáu permutations:
 3 2 1
 ~~~
 
-đều phải kết thúc canonical revision 3, value=25.1 nếu revisions hợp lệ và không có conflicts. Thêm duplicate mỗi message 1–3 lần ở các vị trí ngẫu nhiên; kết quả cuối vẫn phải như nhau.
+must all end at canonical revision 3, `value=25.1`, assuming valid revisions and no conflicts. Duplicate each message 1–3 times at random positions; the final result must remain identical.
 
-Hai event IDs khác nhau cùng timestamp phải đi qua **hai canonical identities**, không gọi merge như cùng event.
+Two distinct event IDs sharing a timestamp must flow through **two separate canonical identities**, never merged as the same event.
 
-### 25.3. Các invariants cần assert
+### 25.3. Invariants to Assert
 
 ~~~text
 For each (tenantId, sourceId, eventId):
@@ -1360,119 +1360,119 @@ For each (tenantId, sourceId, eventId):
   time correction -> old slot no longer contributes
 ~~~
 
-Nếu revisions do nhiều nguồn khác nhau cấp mà không cùng một authority, không dùng <code>max(revision)</code> trên số không so sánh được; phải áp quy tắc owner/priority cho từng namespace nguồn.
+If revisions are issued by multiple independent sources without a single authority, do not take <code>max(revision)</code> across incomparable numbers; apply owner/priority rules per source namespace.
 
-### 25.4. Race test trên backend thật
+### 25.4. Race Testing Against a Real Backend
 
-Pure function tuần tự không bảo đảm store đúng dưới concurrency. Hai threads ghi rev2 và rev3 cùng event ID, dùng barrier để cố bắt đầu đồng thời và lặp lại nhiều lần; canonical luôn phải giữ rev3. Hai threads ghi cùng revision nhưng hash khác phải được phát hiện conflict theo policy, không cho write commit order ngẫu nhiên quyết định winner mà không báo.
+A sequential pure function does not prove the store behaves safely under concurrency. Have two threads write rev2 and rev3 for the same event ID using a barrier to collide simultaneously, repeating many times; canonical must always retain rev3. Two threads writing the same revision with different hashes must trigger conflict detection per policy rather than letting random commit order pick a winner silently.
 
-## 26. Ma trận lỗi và fault injection
+## 26. Failure and Fault-Injection Matrix
 
-| Tình huống | Điểm lỗi/input | Bất biến |
+| Scenario | Fault / Input | Invariant |
 |---|---|---|
-| Redelivery | e101 rev1 nhận ba lần | Một canonical event; count không tăng ba lần |
+| Redelivery | e101 rev1 received three times | Single canonical event; count does not triple |
 | Out-of-order | rev3, rev1, rev2 | Canonical rev3 |
-| Equal-version conflict | e102 rev2, hai hashes | Quarantine hoặc tie policy rõ |
-| Same timestamp distinct IDs | e102 và e104 cùng 08:00:10 | Hai events nếu domain cho phép |
-| Precision collapse | Nhiều nanos thành cùng ms | IDs vẫn phân biệt |
-| Late in retention | 07:59 nhận lúc 08:05 | Vào đúng event-time bucket |
-| Late after watermark | Window đã phát online result | Correction/recompute |
-| Beyond retention | Chunk cũ bị xóa | Không ACK như fully applied |
-| EventTime correction | rev2 di chuyển bucket | Old retract, new add |
-| Future clock skew | Timestamp vượt ngưỡng | Validate/quarantine |
-| Crash before raw commit | Message chưa durable | Redelivery |
-| Crash after canonical commit | ACK chưa xảy ra | Merge retry no-op |
-| Crash after aggregate delta | Chưa checkpoint | Dedupe correction/recompute |
-| Search index relocation incomplete | Old index chưa xóa | Reconciliation removes old |
-| ClickHouse merge pending | Raw query thấy nhiều versions | Canonical query không double-count |
-| TSDB point collision | Trùng measurement+tags+time | Slot policy hoặc raw giữ events |
+| Equal-version conflict | e102 rev2, two hashes | Quarantined or explicit tie policy |
+| Same timestamp distinct IDs | e102 and e104 both at 08:00:10 | Two events retained if domain allows |
+| Precision collapse | Multiple nanos truncated to same ms | Distinct IDs still preserved |
+| Late in retention | 07:59 received at 08:05 | Placed in proper event-time bucket |
+| Late after watermark | Window already emitted online result | Correction/recompute |
+| Beyond retention | Old chunk purged | Not ACKed as fully applied |
+| EventTime correction | rev2 moves buckets | Old retracted, new added |
+| Future clock skew | Timestamp exceeds threshold | Validated/quarantined |
+| Crash before raw commit | Message not yet durable | Redelivery |
+| Crash after canonical commit | ACK not yet sent | Merge retry is a no-op |
+| Crash after aggregate delta | Not yet checkpointed | Correction ID dedupe/recompute |
+| Search index relocation incomplete | Old index not yet deleted | Reconciliation deletes old entry |
+| ClickHouse merge pending | Raw query sees multiple versions | Canonical query does not double-count |
+| TSDB point collision | Same measurement+tags+time | Slot policy or raw store preserves events |
 | Network timeout | Outcome unknown | Stable key/readback/bounded retry |
-| Replay sau dedupe TTL | Dedupe cache hết hạn | Canonical state vẫn idempotent |
-| Concurrent rev2/rev3 | Database race | CAS không rollback state |
-| Hot historical bucket | Backfill cùng time range | Bounded load |
-| Schema migration | Source V1/V2 cùng tồn tại | Normalization theo version |
-| Cross-tenant input | tenantId giả | Auth context chặn |
+| Replay after dedupe TTL | Dedupe cache expired | Canonical state stays idempotent |
+| Concurrent rev2/rev3 | Database race | CAS never rolls back state |
+| Hot historical bucket | Backfill targeting same time range | Bounded load |
+| Schema migration | Source V1/V2 coexist | Version-aware normalization |
+| Cross-tenant input | Spoofed tenantId | Auth context blocks |
 
-### 26.1. Test trong môi trường cô lập
+### 26.1. Testing in an Isolated Environment
 
-1. Consumer commit canonical xong, giả lập crash trước queue ACK.
-2. Broker gửi lại event; assert duplicate-no-op và aggregate giữ nguyên.
-3. Gửi rev3 trước rev2 từ hai threads.
-4. Correction thay eventTime của một sample đã được tính vào window.
-5. Tắt projector search sau canonical commit, bật lại và replay outbox.
-6. Ghi late event vào time bucket đã nén/archived, xác nhận semantics engine thật.
-7. Tăng concurrency và thử bounded backpressure.
-8. Reconcile full set distinct event IDs/revisions và aggregates.
+1. Consumer commits canonical state, then simulates a crash before queue ACK.
+2. Broker redelivers the event; assert duplicate no-op and unchanged aggregates.
+3. Send rev3 before rev2 concurrently from two threads.
+4. Apply a correction changing `eventTime` of a sample already counted in a window.
+5. Stop the search projector after canonical commit, restart it, and replay the outbox.
+6. Write a late event into a compressed/archived time bucket and verify real engine semantics.
+7. Increase concurrency and test bounded backpressure.
+8. Reconcile the full set of distinct event IDs/revisions and aggregates.
 
-Không cố ý cắt kết nối hoặc xóa dữ liệu ở production để minh họa bài học.
+Never intentionally sever connections or delete data in production to demonstrate lesson exercises.
 
-### 26.2. Correctness và performance là hai bộ bằng chứng
+### 26.2. Correctness and Performance Are Two Sets of Evidence
 
-Integration test với vài trăm events chứng minh rule cơ bản, không chứng minh throughput hàng triệu samples/giờ. Benchmark 100.000 writes/s lại không chứng minh duplicate/correction chính xác. Cần cả unit/property tests, backend concurrency tests, fault-injection tests và performance tests trên workload đại diện.
+Integration tests with a few hundred events prove basic rules, not throughput at millions of samples/hour. A 100,000 writes/s benchmark does not prove duplicates and corrections are accurate. You need unit/property tests, backend concurrency tests, fault-injection tests, and performance tests on representative workloads.
 
-### 26.3. Dùng oracle độc lập
+### 26.3. Using an Independent Oracle
 
-Trong tập test nhỏ, dùng Java xây expected canonical map theo highest revision, sau đó group theo event time và so với materialized aggregate. Test với duplicate timestamps, timezone khác nhau, một event move bucket, late window, equal-revision conflict và hai tenants có cùng event ID.
+On a small test set, use Java to build an expected canonical map by highest revision, then group by event time and compare against materialized aggregates. Test with duplicate timestamps, multiple timezones, bucket-moving events, late windows, equal-revision conflicts, and two tenants sharing the same event ID.
 
-## 27. Những anti-pattern phổ biến
+## 27. Common Anti-Patterns
 
-| Anti-pattern | Hậu quả | Cách sửa |
+| Anti-pattern | Consequence | Fix |
 |---|---|---|
-| Dùng receivedAt thay eventTime | Sai biểu đồ và window | Lưu cả hai, query đúng mục đích |
-| Timestamp làm event ID | Mất sự kiện đồng thời | Stable source ID/event ID |
-| Round tới ms rồi coi là unique | Precision collision | Tie-breaker ID |
-| Last arrival wins | Stale revision ghi đè | Version authority/CAS |
-| Cùng revision khác hash vẫn ghi đè | Conflict bị che | Validate/quarantine |
-| Append mọi message rồi COUNT trực tiếp | Duplicate double count | Canonical dedupe trước aggregate |
-| Hash raw JSON làm identity | Metadata/order khác làm hash khác | Canonical hash và ID nguồn |
-| Hash payload thay event ID cho mọi nghiệp vụ | Hai events giống nội dung bị gộp | Identity từ producer |
-| Gắn eventId thành InfluxDB tag cho mọi event không đo | Tag cardinality bùng nổ | Raw store + TSDB slot/aggregate |
-| Áp luật duplicate point của một engine cho mọi phiên bản | Gộp/sai mất data | Test đúng version/storage engine |
-| Cho rằng ReplacingMergeTree dedupe ngay | Query đọc nhiều revisions | Version-aware query/materialize |
-| Partition theo time rồi sửa time không xóa old | Một event ở hai buckets | Relocation/retraction |
-| Read current rồi Put không condition | Lost update khi concurrent | Atomic conditional upsert |
-| Retry increment | Double count | Dedupe operation ID/recompute |
-| Dùng wall clock làm watermark chung | Sai khi sources offline/clock skew | Event-time watermark theo scope |
-| Bỏ late events không audit | Mất data âm thầm | Quarantine/repair SLA |
-| Coi “final” là bất biến tuyệt đối | Historical restatement sai contract | Các mức finality rõ |
-| Dedupe TTL ngắn hơn replay window | Event cũ tính lại | Dedupe retention/canonical identity |
-| ACK trước durable canonical | Crash mất event | ACK sau commit |
-| Dual-write nhiều kho như một transaction | Partial failure | Outbox/idempotent projection |
-| Backfill bỏ qua revision condition | Ghi đè online state mới | Dùng cùng merge rule |
-| Chỉ so tổng số rows khi reconcile | Missing/trùng có thể triệt tiêu | Distinct IDs/revisions/hashes |
-| Chỉ đo write latency | Data correctness không được kiểm tra | Correctness SLO |
-| Ghi event ID/PII vào metric labels | Cardinality/privacy risk | Histograms/protected audit |
+| Using `receivedAt` instead of `eventTime` | Wrong charts and windows | Store both, query by purpose |
+| Timestamp as event ID | Simultaneous events lost | Stable source ID / event ID |
+| Rounding to ms and treating as unique | Precision collisions | Tie-breaker ID |
+| Last arrival wins | Stale revision overwrites | Version authority / CAS |
+| Overwriting on equal revision with differing hash | Conflicts hidden | Validate/quarantine |
+| Appending all messages then running raw `COUNT` | Double-counted duplicates | Canonical dedupe before aggregation |
+| Hashing raw JSON as identity | Metadata/key order changes hash | Canonical hash and source ID |
+| Hashing payload instead of event ID everywhere | Distinct identical-content events merged | Producer-issued identity |
+| Using `eventId` as an InfluxDB tag unmeasured | Tag cardinality explosion | Raw store + TSDB slot/aggregate |
+| Applying one engine's duplicate point rule to all versions | Unintended merging/data loss | Test exact version/storage engine |
+| Assuming `ReplacingMergeTree` dedupes immediately | Queries read multiple revisions | Version-aware queries / materialization |
+| Partitioning by time then changing time without deleting old | Same event in two buckets | Relocation/retraction |
+| Unconditional read-current-then-put | Lost updates under concurrency | Atomic conditional upsert |
+| Retrying increments | Double counting | Operation ID dedupe / recompute |
+| Using wall clock as global watermark | Breaks on offline sources / clock skew | Scoped event-time watermarks |
+| Silently dropping late events without audit | Silent data loss | Quarantine/repair SLA |
+| Treating "final" as permanently immutable | Historical restatements break contracts | Explicit finality levels |
+| Dedupe TTL shorter than replay window | Old events recounted | Dedupe retention / canonical identity |
+| ACKing before durable canonical commit | Crash loses event | ACK after commit |
+| Multi-store dual-write treated as one transaction | Partial failure | Outbox/idempotent projections |
+| Backfill skipping revision checks | Overwrites newer online state | Share the same merge rules |
+| Comparing only row counts during reconciliation | Missing/duplicate rows cancel out | Distinct IDs/revisions/hashes |
+| Measuring only write latency | Data correctness goes unchecked | Correctness SLO |
+| Putting event IDs or PII in metric labels | Cardinality explosion and privacy risk | Low-cardinality metrics + secure audit logs |
 
-### 27.1. Checklist trước khi chọn policy merge
+### 27.1. Twelve Design Questions Before Implementation
 
-1. Logical identity là gì, ai cấp?
-2. Cùng timestamp được phép có bao nhiêu events?
-3. Revision tăng đơn điệu trong phạm vi nào?
-4. Equal-version differing payload là conflict hay có source priority?
-5. Producer gửi snapshot hay patch?
-6. EventTime có được sửa không, cần relocate indexes nào?
-7. Chấp nhận lateness trong bao lâu?
-8. Watermark/grace được áp ở stage nào?
-9. Window cũ cần recompute hay retraction?
-10. Dedupe retention có phủ hết replay window không?
-11. Source-of-truth giữ raw history bao lâu?
-12. Có thể chứng minh đảo thứ tự nhận vẫn cho cùng state không?
+1. What forms a logical event identity?
+2. Can two distinct events share the same timestamp?
+3. Who issues revisions, and is revision monotonic per event or per slot?
+4. Is an equal-version differing payload a conflict or resolved by source priority?
+5. Do producers send full snapshots or patches?
+6. Can `eventTime` be corrected, and which indexes require relocation?
+7. How long is lateness accepted?
+8. At which stage are watermarks/grace applied?
+9. Do old windows need recomputation or retraction?
+10. Does dedupe retention cover the full replay window?
+11. How long does the source of truth retain raw history?
+12. Can you prove that permuting receipt order yields the same state?
 
-## 28. Case study: telemetry nhà máy bị gửi lại và sửa đồng hồ
+## 28. Case Study: Factory Telemetry with Retransmissions and Clock Fixes
 
-**Bối cảnh:** Một nhà máy có 5.000 sensors. Mỗi sensor gửi một sample mỗi 5 giây; khi mất mạng, thiết bị lưu buffer rồi gửi lại. Đôi lúc firmware tạo nhiều readings cùng timestamp, và khi đồng bộ đồng hồ, nguồn phát correction cho các mẫu thời gian sai.
+**Context:** A factory has 5,000 sensors. Each sensor sends one sample every 5 seconds; during network outages, devices buffer and retransmit later. Occasionally firmware emits multiple readings with the same timestamp, and upon clock synchronization, the source emits corrections for inaccurate timestamps.
 
 ~~~text
-5.000 sensors
-× 12 samples/phút
-× 60 phút/giờ
-× 24 giờ/ngày
-= 86.400.000 logical samples/ngày
+5,000 sensors
+× 12 samples/minute
+× 60 minutes/hour
+× 24 hours/day
+= 86,400,000 logical samples/day
 ~~~
 
-Đây là số mẫu **dự kiến** nếu toàn bộ sensors hoạt động liên tục. Nó chưa tính duplicate/correction, không có nghĩa mọi mẫu phải được giữ nguyên trong một TSDB vô thời hạn.
+This is the **expected** sample volume if all sensors operate continuously. It excludes duplicates/corrections and does not mean every sample must be kept raw in a TSDB forever.
 
-### 28.1. Mô hình naive dễ mất dữ liệu
+### 28.1. Naive Model That Easily Loses Data
 
 ~~~text
 measurement = temperature
@@ -1481,9 +1481,9 @@ timestamp = eventTime rounded to seconds
 field = temperatureC
 ~~~
 
-Nếu hai samples cùng timestamp trên cùng device, engine dùng identity measurement+tags+timestamp có thể gộp thành một point. Nếu correction tới sau, giá trị cũ có thể bị ghi đè theo arrival order mà không xét revision. Dashboard chỉ thấy “write succeeded” vẫn có thể đang thiếu logical events.
+If two samples share the same timestamp on the same device, an engine using `measurement+tags+timestamp` identity can collapse them into one point. If a correction arrives later, old values can be overwritten by arrival order without checking revisions. Dashboards seeing "write succeeded" may still be missing logical events.
 
-### 28.2. Mô hình có thể audit
+### 28.2. Auditable Model
 
 ~~~text
 Raw event:
@@ -1495,7 +1495,7 @@ Canonical identity:
   value = highest accepted revision
 
 Time-series projection:
-  rõ slot semantics hoặc sample semantics
+  explicit slot semantics or sample semantics
   event-time placement, correction workflow
 
 Aggregate:
@@ -1503,23 +1503,23 @@ Aggregate:
   sum, count, min, max, revision, recompute status
 ~~~
 
-Không nhất thiết giữ raw payload vô thời hạn. Cần thống nhất retention, nguồn sự thật, backup/replay, và mức thời gian cho phép sửa lại số liệu.
+Raw payloads do not need to be retained indefinitely. Agree on retention, source of truth, backup/replay, and the window allowed for restating metrics.
 
-### 28.3. Timeline kiểm thử
+### 28.3. Test Timeline
 
-| Ingest time | Message | Kỳ vọng |
+| Ingest Time | Message | Expectation |
 |---|---|---|
 | 08:00:01 | e101 rev1, time=08:00:00, 24.5 | Insert |
 | 08:00:11 | e102 rev1, time=08:00:10, 24.7 | Insert |
-| 08:02:20 | e101 rev1 lặp | Duplicate no-op |
-| 08:05:00 | e103 rev1, time=07:59:40, 24.3 | Late, vào window 07:59 |
-| 08:05:01 | e104 rev1, time=08:00:10, 24.8 | Same timestamp, khác event |
-| 08:06:00 | e102 rev2, time=08:00:10, 24.9 | Replace e102, sửa aggregate |
-| 08:07:00 | e102 rev1 lặp | Ignore stale |
-| 08:08:00 | e102 rev2 nhưng hash khác | Conflict surfaced |
-| 08:09:00 | e103 rev2 đổi time sang 08:00:01 | Relocate và recompute hai windows |
+| 08:02:20 | e101 rev1 repeated | Duplicate no-op |
+| 08:05:00 | e103 rev1, time=07:59:40, 24.3 | Late, placed in 07:59 window |
+| 08:05:01 | e104 rev1, time=08:00:10, 24.8 | Same timestamp, different event |
+| 08:06:00 | e102 rev2, time=08:00:10, 24.9 | Replace e102, update aggregate |
+| 08:07:00 | e102 rev1 repeated | Ignore stale |
+| 08:08:00 | e102 rev2 but different hash | Conflict surfaced |
+| 08:09:00 | e103 rev2 moves time to 08:00:01 | Relocate and recompute both windows |
 
-Sau revision 2 của e102, trước khi e103 di chuyển:
+After revision 2 of `e102`, before `e103` moves:
 
 ~~~text
 Window 08:00:
@@ -1535,7 +1535,7 @@ Window 07:59:
   count = 1
 ~~~
 
-Sau khi e103 được sửa eventTime sang 08:00:01, nếu value vẫn là 24.3:
+After `e103` has `eventTime` corrected to `08:00:01`, assuming value remains `24.3`:
 
 ~~~text
 Window 08:00:
@@ -1544,32 +1544,32 @@ Window 08:00:
   avg = 24.625
 
 Window 07:59:
-  e103 không còn
+  e103 absent
   count = 0
 ~~~
 
-Nếu chỉ cộng e103 vào window 08:00 mà không trừ nó khỏi 07:59, tổng số samples xuyên hai windows sẽ sai. Nếu source gửi một e105 khác cùng timestamp với e103, nó vẫn là một event độc lập nếu business không dùng time-slot state.
+Adding `e103` to the 08:00 window without subtracting it from 07:59 causes total sample counts across windows to be wrong. If the source sends another distinct `e105` sharing `e103`'s timestamp, it remains an independent event unless the business uses time-slot state.
 
-### 28.4. Chọn công nghệ vừa đủ
+### 28.4. Choosing Just-Enough Technology
 
-Một kiến trúc *có thể* phù hợp:
+An architecture that *can* fit:
 
-- Event log/source transaction giữ bản gốc đủ cho replay.
-- Identity registry hoặc canonical collection dùng stable event key và CAS version.
-- TSDB lưu dữ liệu theo event-time slots/samples được thiết kế rõ.
-- ClickHouse/warehouse cho analytics với version-aware queries hoặc canonical materialization.
-- Search index phục vụ search; Redis cache kết quả khi có lợi; Neo4j chỉ khi cần quan hệ graph.
-- Java projector dùng outbox/checkpoint/reconciliation, được kiểm thử fault injection.
+- Event log/source transactions keeping originals sufficiently for replay.
+- Identity registry or canonical collection using stable event keys and CAS versions.
+- TSDB storing data per clearly designed event-time slot/sample semantics.
+- ClickHouse/warehouse for analytics with version-aware queries or canonical materialization.
+- Search index for search; Redis cache where beneficial; Neo4j only when graph relationships are needed.
+- Java projector using outbox/checkpoint/reconciliation, verified via fault injection.
 
-Không bắt buộc triển khai nhiều kho nếu một TSDB và raw backup đã đáp ứng mục tiêu. Mỗi thành phần mới phải giải quyết một access pattern hoặc nhu cầu resilience cụ thể.
+Deploying multiple stores is not mandatory if one TSDB and raw backup already meet requirements. Every new component must solve a concrete access pattern or resilience need.
 
-## 29. Bài thực hành: xây late-event ingestion có kiểm chứng
+## 29. Lab Exercise: Build Verifiable Late-Event Ingestion
 
-**Mục tiêu:** xây một Java service hoặc CLI xử lý telemetry, chứng minh không mất events cùng timestamp, không đếm trùng retries và không ghi đè revision mới bởi revision cũ.
+**Goal:** build a Java service or CLI handling telemetry, proving no same-timestamp events are lost, retries are not double-counted, and newer revisions are never overwritten by older ones.
 
-### Phần A — Định nghĩa event contract
+### Part A — Define the Event Contract
 
-Ví dụ đầu vào:
+Example input:
 
 ~~~json
 {
@@ -1585,9 +1585,9 @@ Ví dụ đầu vào:
 }
 ~~~
 
-Yêu cầu validation cho required fields, UTC/timezone/precision, unit, revision, size bounds và quyền tenant/source. Xây normalized-content hash, chứng minh hai JSON khác thứ tự property nhưng cùng nội dung nghiệp vụ có cùng hash. Cùng event ID/revision với normalized payload khác phải được báo conflict.
+Require validation for required fields, UTC/timezone/precision, unit, revision, size bounds, and tenant/source authorization. Compute a normalized-content hash, proving two JSON documents with different property ordering but identical business content yield the same hash. Same event ID/revision with differing normalized payloads must report a conflict.
 
-### Phần B — Tạo CanonicalEventStore
+### Part B — Build `CanonicalEventStore`
 
 ~~~java
 interface CanonicalEventStore {
@@ -1600,156 +1600,156 @@ interface CanonicalEventStore {
 }
 ~~~
 
-Yêu cầu thực hiện:
+Implementation requirements:
 
 1. Missing key → insert.
 2. Higher revision → update.
 3. Lower revision → ignore stale.
 4. Same revision/same hash → duplicate no-op.
 5. Same revision/different hash → conflict/quarantine.
-6. Different event IDs/same timestamp → giữ cả hai.
-7. EventTime correction → tạo relocation + recompute task.
-8. Không dùng receivedAt để chọn winner.
-9. Dưới concurrency, rev3 không bị rollback về rev2.
-10. Ghi audit có operation ID/outcome nhưng không lộ raw PII.
+6. Different event IDs/same timestamp → preserve both.
+7. `eventTime` correction → emit relocation + recompute task.
+8. Never use `receivedAt` to pick the winner.
+9. Under concurrency, rev3 never rolls back to rev2.
+10. Write audit logs with operation ID/outcome without leaking raw PII.
 
-### Phần C — Window aggregation
+### Part C — Window Aggregation
 
-Tạo minute bucket theo **event time UTC**:
+Create minute buckets by **UTC event time**:
 
 ~~~text
 windowKey =
   tenant + sourceId + measurement + floorToMinute(eventTime)
 ~~~
 
-Triển khai cách recompute từ canonical events cho SUM/COUNT/AVG, sau đó MIN/MAX. Chứng minh:
+Implement recomputation from canonical events for SUM/COUNT/AVG, then MIN/MAX. Prove:
 
-- Rev1→rev2 của cùng event không tăng count.
-- Một event khác ID cùng timestamp phải tăng count.
-- Duplicate delivery không thay đổi aggregate.
-- Nếu MAX cũ bị sửa, phải tính lại cực trị hoặc dùng cấu trúc hỗ trợ.
-- Khi một event chuyển bucket, old bucket giảm và new bucket tăng.
-- Nếu query từ raw versions, chọn latest revision **trước** khi filter eventTime.
+- `rev1→rev2` of the same event does not increment count.
+- Another event ID at the same timestamp increments count.
+- Duplicate deliveries do not change aggregates.
+- If the previous MAX is amended, extrema are recomputed or supported by an appropriate structure.
+- When an event changes buckets, the old bucket decrements and the new bucket increments.
+- When querying from raw versions, select the latest revision **before** filtering `eventTime`.
 
-### Phần D — Watermark, grace và retention
+### Part D — Watermark, Grace, and Retention
 
-Chọn policy bài tập:
+Choose lab policies:
 
 ~~~text
-outOfOrderBound = 3 phút
-onlineGrace = 5 phút
-historicalCorrectionWindow = 30 ngày
-futureClockTolerance = 5 phút
+outOfOrderBound = 3 minutes
+onlineGrace = 5 minutes
+historicalCorrectionWindow = 30 days
+futureClockTolerance = 5 minutes
 ~~~
 
-Trả lời:
+Answer:
 
-- Với max eventTime=08:12, watermark minh họa là gì?
-- Khi watermark qua 08:10, window [08:00,08:10) có thể phát kết quả nào?
-- Event đến sau watermark nhưng trong grace sẽ cập nhật như thế nào?
-- Sau grace nhưng trước retention thì dùng correction/recompute path nào?
-- Nếu một source offline 30 phút, watermark toàn pipeline bị ảnh hưởng ra sao?
-- Nếu correction vượt 30 ngày, quarantine/archive và thông báo lỗi thế nào?
+- With `max eventTime=08:12`, what is the illustrative watermark?
+- When the watermark passes `08:10`, what result can window `[08:00,08:10)` emit?
+- How does an event arriving after the watermark but within grace update results?
+- After grace but before retention, which correction/recompute path is used?
+- If one source goes offline for 30 minutes, how is the pipeline-wide watermark affected?
+- If a correction exceeds 30 days, how are quarantine/archive and error reporting handled?
 
-Các ngưỡng chỉ phục vụ học tập, không phải khuyến nghị sản xuất.
+These thresholds are for learning purposes only, not production recommendations.
 
-### Phần E — Kiểm tra ít nhất hai storage targets
+### Part E — Verify at Least Two Storage Targets
 
-| Backend | Thí nghiệm | Điều cần chứng minh |
+| Backend | Experiment | What to Prove |
 |---|---|---|
-| InfluxDB version xác định | Hai writes cùng measurement/tags/time | Duplicate point semantics, tag cardinality |
+| Specific InfluxDB version | Two writes sharing measurement/tags/time | Duplicate point semantics, tag cardinality |
 | PostgreSQL/TimescaleDB | Concurrent conditional UPSERT rev2/rev3 | CAS/uniqueness, relocation |
-| ClickHouse | Append revisions, query trước/sau merge | Version-aware reads, FINAL/partition limits |
-| Elasticsearch/OpenSearch | Cùng ID qua hai time indexes | Refresh lag, OCC và old-index cleanup |
-| Cassandra | Hai events cùng time, khác eventId | Composite primary key không mất row |
-| MongoDB | Unique event ID và revision-aware update | No rollback bởi stale revision |
-| Redis | Versioned cache/dedupe TTL | TTL không thay canonical identity |
+| ClickHouse | Append revisions, query before/after merge | Version-aware reads, `FINAL`/partition limits |
+| Elasticsearch/OpenSearch | Same ID across two time indexes | Refresh lag, OCC, and old-index cleanup |
+| Cassandra | Two events same time, different eventId | Composite primary key does not drop rows |
+| MongoDB | Unique event ID and revision-aware update | No rollback by stale revision |
+| Redis | Versioned cache/dedupe TTL | TTL does not replace canonical identity |
 
-Không cần đưa tất cả backends vào cùng một bài lab. Chọn những kho có vai trò thực tế và so sánh bằng cùng tập events/expected outcomes.
+You do not need to include all backends in one lab. Pick those with realistic roles and compare them on the same event set and expected outcomes.
 
-### Phần F — Replay/fault injection
+### Part F — Replay / Fault Injection
 
-1. Sinh 1000 logical events có nhiều tenants/sources.
-2. Nhân đôi ngẫu nhiên 20% messages.
-3. Đảo thứ tự nhận của 30% messages.
-4. Tạo revision cao hơn cho 10% events.
-5. Chọn 5% events và sửa eventTime chuyển bucket.
-6. Thêm ba equal-version conflicting payloads.
-7. Giả lập crash sau canonical commit trước queue ACK.
-8. Replay toàn bộ dataset hai lần với thứ tự khác nhau.
-9. So distinct IDs, revisions, hashes và aggregates với oracle.
-10. Báo metrics: lateness histogram, duplicates, stale, conflicts, projection lag và mismatches.
+1. Generate 1,000 logical events across multiple tenants/sources.
+2. Randomly duplicate 20% of messages.
+3. Shuffle receipt order of 30% of messages.
+4. Generate higher revisions for 10% of events.
+5. Select 5% of events and shift `eventTime` across buckets.
+6. Inject three equal-version conflicting payloads.
+7. Simulate a crash after canonical commit before queue ACK.
+8. Replay the entire dataset twice in different orders.
+9. Compare distinct IDs, revisions, hashes, and aggregates against an oracle.
+10. Report metrics: lateness histogram, duplicates, stale, conflicts, projection lag, and mismatches.
 
-### Phần G — Báo cáo và tiêu chí đạt
+### Part G — Report and Pass Criteria
 
-| Hạng mục | Bằng chứng |
+| Category | Evidence |
 |---|---|
-| Identity | Tenant/source/eventId độc lập timestamp |
+| Identity | Tenant/source/eventId independent of timestamp |
 | Time semantics | Event time vs receivedAt vs processing time |
-| Duplicate | No-op retry, same-time distinct events |
-| Revision | Conditional update không rollback dưới concurrency |
-| Conflict | Equal-revision different hash surfaced |
-| Watermark | Online grace và late policy |
+| Duplicates | No-op retries, same-time distinct events |
+| Revisions | Conditional updates do not roll back under concurrency |
+| Conflicts | Equal-revision differing hashes surfaced |
+| Watermark | Online grace and late policy |
 | Aggregates | SUM/COUNT/AVG, old/new bucket relocation |
-| Storage | Duplicate/index/retention semantics theo version |
+| Storage | Version-specific duplicate/index/retention semantics |
 | Java | Validation, conditional merge, ACK timing, bounded retries |
-| Recovery | Rebuild, replay, audit và reconciliation |
-| Security | Source authentication và tenant scoping |
-| Performance | Throughput, p95/p99, hot bucket và capacity |
+| Recovery | Rebuild, replay, audit, and reconciliation |
+| Security | Source authentication and tenant scoping |
+| Performance | Throughput, p95/p99, hot buckets, and capacity |
 
-**Tiêu chí đạt:** bất kể thứ tự nhận hợp lệ, tập events/revisions sau merge cho cùng canonical state; events khác ID cùng timestamp không bị mất; correction cập nhật đủ old/new windows; lỗi ngoài retention/conflict được phát hiện; có bằng chứng backend integration test và reconciliation.
+**Pass criteria:** regardless of valid receipt order, the merged set of events/revisions converges to the same canonical state; events with different IDs sharing a timestamp are not lost; corrections update both old and new windows; out-of-retention errors and conflicts are detected; backend integration tests and reconciliation evidence are provided.
 
-## 30. Câu hỏi tự đánh giá
+## 30. Self-Assessment Questions
 
-1. Event time khác receivedAt và processing time như thế nào?
-2. Biểu đồ theo thời điểm đo phải group bằng thời gian nào?
-3. Tại sao late-arriving event không mặc định là data invalid?
-4. Out-of-order khác late arrival như thế nào?
-5. Queue giữ thứ tự trong một partition có đồng nghĩa thứ tự toàn cục không?
-6. Lateness âm có thể chỉ ra vấn đề gì?
-7. Hai messages cùng timestamp có chắc là cùng logical event không?
-8. Duplicate delivery khác revision correction thế nào?
-9. Tại sao không dùng timestamp làm event ID?
-10. Mất precision micro/nano có thể gây loại collision nào?
-11. Khi nào key bằng (device,metric,minuteBucket) là hợp lệ?
-12. Raw revision key khác canonical key như thế nào?
-13. Vì sao normalized hash không chứa receivedAt?
-14. Equal-revision differing hash phải được xử lý ra sao?
-15. Revision từ hai nguồn độc lập có luôn so sánh được không?
-16. Last-arrival-wins có thể làm stale revision thắng thế nào?
-17. Idempotency của một merge function phát biểu ra sao?
-18. Replay mọi permutations có kỳ vọng hội tụ gì?
-19. Watermark là một tiến trình hay lời hứa không bao giờ còn events cũ?
-20. Công thức bounded-out-of-orderness watermark được tính thế nào?
-21. Allowed lateness và retention khác nhau ra sao?
-22. Một source idle có thể trì hoãn window close như thế nào?
-23. Correction rev1→rev2 của cùng event có tăng count không?
-24. Event khác ID cùng timestamp có tăng count không?
-25. SUM có thể delta khi nào; AVG cần state nào?
-26. Vì sao sửa một value từng là MAX có thể cần recompute?
-27. Kết quả “final” trong online grace có tuyệt đối bất biến không?
-28. Correction đổi eventTime ảnh hưởng những buckets nào?
-29. Nếu time partition là một phần uniqueness key, rekey gặp gì?
-30. InfluxDB TSM point identity gồm những thành phần nào?
-31. Vì sao eventId thành tag có thể gây cardinality cao?
-32. Conditional UPSERT PostgreSQL bảo vệ khỏi race gì?
-33. Hypertable có unique-index restrictions nào quan trọng?
-34. ReplacingMergeTree có dedupe ngay sau mỗi INSERT không?
-35. Partition boundary ảnh hưởng background merge như thế nào?
-36. Cùng document ID ở hai time-based indexes có thể là hai documents không?
-37. Internal search index version có tự là business revision không?
-38. ACK queue sau database commit có thể vẫn gây duplicate không?
-39. Exactly-once broker có đồng nghĩa exactly-once external effects không?
-40. Dedupe TTL phải so với replay retention thế nào?
-41. Backfill có nên dùng cùng conditional merge rule với online path không?
-42. Nếu projection lag, API cần dữ liệu mới nhất nên đọc nguồn nào?
-43. Vì sao phải chọn latest revision trước khi filter eventTime?
-44. Vì sao cursor chỉ có timestamp có thể bỏ sót records?
-45. Metric nào giúp phát hiện stale conflicts và missing IDs?
-46. Vì sao eventId không nên thành metric label?
-47. Test đảo thứ tự/nhân đôi messages phát hiện những lỗi gì?
-48. Unit test pure function có chứng minh CAS dưới concurrency không?
-49. Nếu raw history hết retention, có thể rebuild mọi dữ liệu không?
-50. Tiêu chí nào phân biệt hệ ghi nhanh với hệ ghi **đúng**?
+1. How does event time differ from `receivedAt` and processing time?
+2. Which timestamp should a chart of measurement times group by?
+3. Why isn't a late-arriving event invalid data by default?
+4. How does out-of-order differ from late arrival?
+5. Does a queue preserving order within a partition guarantee global ordering?
+6. What can negative lateness indicate?
+7. Are two messages with the same timestamp necessarily the same logical event?
+8. How does duplicate delivery differ from a revision correction?
+9. Why shouldn't timestamps be used as event IDs?
+10. What kind of collision can losing micro/nanosecond precision cause?
+11. When is keying by `(device,metric,minuteBucket)` valid?
+12. How does a raw revision key differ from a canonical key?
+13. Why must a normalized hash exclude `receivedAt`?
+14. How should equal-revision differing hashes be handled?
+15. Are revisions issued by two independent sources always comparable?
+16. How can last-arrival-wins allow a stale revision to win?
+17. How is idempotency of a merge function formally stated?
+18. What convergence property is expected when replaying all permutations?
+19. Is a watermark a progress marker or a promise that older events will never arrive?
+20. How is a bounded-out-of-orderness watermark calculated?
+21. How do allowed lateness and retention differ?
+22. How can an idle source delay window closure?
+23. Does a `rev1→rev2` correction of the same event increase count?
+24. Does an event with a different ID at the same timestamp increase count?
+25. When can SUM be updated by delta; what state does AVG need?
+26. Why might amending a previous MAX value require recomputation?
+27. Is a "final" result within online grace permanently immutable?
+28. Which buckets are affected by a correction changing `eventTime`?
+29. If time partition is part of the uniqueness key, what happens during rekeying?
+30. What components make up InfluxDB TSM point identity?
+31. Why can making `eventId` a tag cause high cardinality?
+32. Which race does PostgreSQL conditional UPSERT protect against?
+33. Which hypertable unique-index restrictions matter?
+34. Does `ReplacingMergeTree` deduplicate immediately after each INSERT?
+35. How do partition boundaries affect background merges?
+36. Can the same document ID across two time-based indexes exist as two documents?
+37. Is an internal search index version automatically a business revision?
+38. Can ACKing the queue after database commit still produce duplicates?
+39. Does an exactly-once broker imply exactly-once external effects?
+40. How must dedupe TTL compare to replay retention?
+41. Should backfills use the same conditional merge rules as the online path?
+42. If projections lag, which source should an API requiring the latest data read?
+43. Why must the latest revision be selected before filtering `eventTime`?
+44. Why can a timestamp-only cursor skip records?
+45. Which metrics help detect stale conflicts and missing IDs?
+46. Why shouldn't `eventId` become a metric label?
+47. What bugs do message-shuffling and duplication tests uncover?
+48. Does a unit test of a pure function prove CAS under concurrency?
+49. Once raw history passes retention, can all data still be rebuilt?
+50. What criteria distinguish a fast write system from a **correct** write system?
 
-**Kết luận:** Với các kho chuyên dụng và pipeline xử lý thời gian, **event time**, **ingestion time**, **logical event identity** và **business revision** là các chiều độc lập. Sự kiện đến trễ vẫn phải vào đúng window; hai sự kiện khác ID cùng timestamp không tự gộp; một bản sửa cùng event ID phải được chọn theo **quy tắc hợp nhất rõ ràng**, không theo thứ tự network ngẫu nhiên. Time-series, analytics và search engines có duplicate semantics, partition/index lifecycle và consistency khác nhau, nên Java ingestion cần chuẩn hóa identity, conditional merge hoặc versioned history, watermark/retention policy, retraction/recompute, idempotent retries và reconciliation. Chất lượng hệ thống được đánh giá không chỉ qua throughput mà qua khả năng **khôi phục và chứng minh dữ liệu đúng** khi messages đến trễ, lặp hoặc trái thứ tự.
+**Conclusion:** In specialized stores and time-processing pipelines, **event time**, **ingestion time**, **logical event identity**, and **business revision** are independent dimensions. Late events must still land in their proper windows; two events with distinct IDs at the same timestamp must not silently merge; revisions of the same event ID must be selected by **explicit merge rules**, not random network arrival order. Time-series, analytics, and search engines differ in duplicate semantics, partition/index lifecycles, and consistency, so Java ingestion must standardize identity, conditional merges or versioned history, watermark/retention policies, retraction/recomputation, idempotent retries, and reconciliation. System quality is judged not solely by throughput, but by the ability to **recover and prove data correctness** when messages arrive late, duplicated, or out of order.

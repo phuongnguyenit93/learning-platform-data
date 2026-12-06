@@ -1,580 +1,580 @@
-# Giao nhiệm vụ có người nhận, mục tiêu và điểm báo cáo lại
+# Assigning Tasks with Clear Owners, Objectives, and Report-Back Checkpoints
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Biến một nhu cầu ứng phó còn mơ hồ thành **nhiệm vụ cụ thể**, có một đầu mối chịu trách nhiệm, mục tiêu có thể kiểm chứng và phạm vi rõ ràng.
-2. Giao nhiệm vụ theo vòng **giao → xác nhận (ACK) → thực hiện → báo lại → kiểm chứng → đóng hoặc giao tiếp**, không coi việc gắn tên một người là đã có trách nhiệm thực tế.
-3. Phân biệt **thời điểm báo cáo lại** với **hạn hoàn thành** và **ETA khôi phục**; quy định lúc nào phải báo ngay dù chưa đến lịch.
-4. Theo dõi nhiệm vụ phụ thuộc, bị chặn, thay đổi người phụ trách và có nguy cơ xung đột với thao tác của nhóm khác.
-5. Viết và đánh giá thông điệp giao việc, nhận việc, báo kết quả, chuyển cấp và bàn giao trong môi trường Incident Command.
+1. Turn a vague response need into a **concrete task** with one accountable owner, a verifiable objective, and clear boundaries.
+2. Assign tasks using the loop **assign → acknowledge (ACK) → execute → report back → verify → close or hand off**, never mistaking mentioning someone for real ownership.
+3. Distinguish **report-back time** from **completion target** and **recovery ETA**; specify when someone must report immediately ahead of schedule.
+4. Track tasks that are dependent, blocked, reassigned, or at risk of conflicting with another team's changes.
+5. Write and evaluate task assignments, acceptances, progress reports, escalations, and handoffs in an Incident Command environment.
 
-Bài học thuộc chương **Điều phối ứng phó** của năng lực **DEVOPS_INCIDENT_MANAGEMENT**, gắn với quy trình phát hiện, phân cấp ảnh hưởng, tổ chức Incident Command, điều tra, giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp, postmortem không đổ lỗi và cải tiến runbook qua diễn tập.
+This lesson belongs to the **Response Coordination** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** competency, connecting to detection, impact classification, Incident Command organization, investigation, mitigation, recovery verification, emergency communications, blameless postmortems, and runbook improvement through drills.
 
-> **Nguyên tắc:** Một nhiệm vụ trong sự cố chỉ thực sự được quản lý khi có **người nhận đã xác nhận**, **kết quả cần đạt**, **giới hạn an toàn**, **điểm báo cáo lại** và **người/nguồn ghi nhận kết quả**. Gửi một câu “ai đó kiểm tra giúp” là lời kêu gọi, chưa phải giao việc hoàn chỉnh.
+> **Principle:** An incident task is truly managed only when it has an **acknowledged owner**, a **target outcome**, **safety guardrails**, a **report-back checkpoint**, and an **owner/source recording results**. Posting "someone please check this" is a plea, not a complete task assignment.
 
-## 1. Vì sao giao việc trong sự cố cần chặt chẽ?
+## 1. Why Must Incident Task Assignment Be Rigorous?
 
-Trong điều kiện thường, một nhóm có thể thảo luận trong ticket và quyết định phân công sau. Khi dịch vụ đang suy giảm, nhiều nhóm làm song song dưới áp lực thời gian: người kiểm tra dashboard, người đề xuất rollback, người theo dõi database, người liên lạc khách hàng. Nếu không rõ ai nhận việc và cần báo lại điều gì, toàn đội dễ:
+Under normal conditions, a team can discuss in a ticket and decide ownership later. When a service degrades, many people work concurrently under time pressure: some watch dashboards, some prepare rollbacks, some inspect databases, and others talk to customers. Without clarity on who owns what and what they must report back, the team risks:
 
-- **Bỏ trống nhiệm vụ quan trọng:** mọi người tưởng người khác đang xử lý.
-- **Làm trùng:** hai kỹ sư điều tra cùng giả thuyết hoặc cùng đổi một cấu hình.
-- **Làm xung đột:** một người rollback trong khi người khác deploy hotfix.
-- **Đánh đồng thao tác với kết quả:** “đã chạy lệnh” bị coi là “người dùng đã khôi phục”.
-- **Mất kiểm soát thời gian:** Incident Commander (IC) không biết nên chờ, gọi người dự phòng hay đổi ưu tiên.
-- **Thiếu dấu vết:** postmortem khó tái dựng ai biết gì, làm gì, vì sao và tác động của quyết định.
+- **Dropping critical tasks:** everyone assumes someone else is handling it.
+- **Duplicating work:** two engineers investigate the same hypothesis or edit the same config.
+- **Creating conflicts:** one person rolls back while another deploys a hotfix.
+- **Equating execution with outcome:** "ran the command" gets treated as "users recovered."
+- **Losing track of time:** the Incident Commander (IC) does not know whether to wait, page backup, or reprioritize.
+- **Losing auditability:** the postmortem struggles to reconstruct who knew what, did what, why, and with what effect.
 
-Giao việc rõ ràng hỗ trợ cả ba luồng **điều tra, giảm thiểu và truyền thông**. Luồng điều tra cần trả về bằng chứng; luồng giảm thiểu cần trả về kết quả đo và tác dụng phụ; luồng truyền thông cần trả về nội dung/phạm vi đã gửi và phản hồi quan trọng. Mọi luồng vẫn sử dụng **một incident ID** và kênh điều phối chính.
+Clear assignment supports all three workstreams—**investigation, mitigation, and communications**. Investigation must return evidence; mitigation must return measured outcomes and side effects; communications must return published/approved scope and key feedback. All streams still share **one incident ID** and the primary coordination channel.
 
-### 1.1. Vai trò, mục tiêu và nhiệm vụ là ba thứ khác nhau
+### 1.1. Roles, Objectives, and Tasks Are Three Different Things
 
-| Khái niệm | Câu hỏi | Ví dụ |
+| Concept | Question | Example |
 | --- | --- | --- |
-| **Vai trò (role)** | Người này chịu trách nhiệm điều phối loại công việc nào? | @ops-a nhận vai trò Operations Lead. |
-| **Mục tiêu (objective)** | Trạng thái hoặc kết quả nào cần đạt để giảm tác động người dùng? | Khôi phục checkout an toàn tại APAC mà không tạo giao dịch trùng. |
-| **Nhiệm vụ (task/action)** | Ai thực hiện bước cụ thể nào để cung cấp bằng chứng hoặc tiến tới mục tiêu? | @db-b đối soát mẫu request timeout với trạng thái giao dịch và báo IC kết quả. |
+| **Role** | What category of work is this person coordinating? | @ops-a accepts the Operations Lead role. |
+| **Objective** | What system state or outcome must be reached to reduce user impact? | Safely restore APAC checkout without creating duplicate transactions. |
+| **Task/action** | Who runs which concrete step to supply evidence or advance an objective? | @db-b reconciles a sample of timed-out requests against transaction state and reports to the IC. |
 
-Nhận **vai trò Ops** không mặc nhiên có nghĩa đã nhận tất cả nhiệm vụ Ops. Ngược lại, một chuyên gia có thể nhận một nhiệm vụ phân tích cụ thể mà không trở thành Operations Lead. Cả hai cấp độ nhận trách nhiệm đều cần rõ ràng khi phối hợp.
+Accepting the **Ops role** does not automatically imply owning every Ops task. Conversely, a specialist can take a specific analysis task without becoming Operations Lead. Both layers of accountability must be explicit during coordination.
 
-Một mục tiêu có thể có nhiều nhiệm vụ độc lập. Một nhiệm vụ có thể thay đổi hoặc bị hủy khi bằng chứng mới xuất hiện, trong khi mục tiêu bảo vệ người dùng vẫn giữ nguyên.
+One objective may span multiple independent tasks. A task may change or be canceled as new evidence arrives, while the user-protection objective stays intact.
 
-### 1.2. Mục tiêu không đồng nghĩa phương án
+### 1.2. Objectives Do Not Equal Options
 
-Phát biểu “rollback ngay” là một **phương án hoặc hành động**. Phát biểu “giảm tỷ lệ checkout thất bại và xác minh giao dịch không bị ghi trùng” là **mục tiêu**. Nếu rollback không hiệu quả hoặc có nguy cơ với schema dữ liệu, IC cần đổi phương án mà không mất định hướng.
+Saying "roll back immediately" is an **option or action**. Saying "reduce checkout failure rate and verify transactions are not duplicated" is an **objective**. If rollback fails or threatens schema compatibility, the IC needs to pivot options without losing direction.
 
-Người giao việc nên nêu cả:
+The assigner should state all three:
 
-- **Tại sao:** vấn đề/mục tiêu nào nhiệm vụ phục vụ.
-- **Cần làm gì:** phạm vi hành động hoặc kiểm chứng cụ thể.
-- **Khi nào có tín hiệu để quyết định tiếp:** điểm báo cáo, tiêu chí hoàn thành và điều kiện leo thang.
+- **Why:** which problem or objective the task serves.
+- **What:** exact scope of action or verification.
+- **When signals arrive to decide next:** report-back checkpoint, done criteria, and escalation triggers.
 
-## 2. “Hợp đồng giao việc” tối thiểu
+## 2. Minimum "Task Assignment Contract"
 
-Trong Incident Command, một nhiệm vụ hiệu quả là một **cam kết hành động có thể theo dõi**, dù ghi bằng chat, incident tool hay ticket.
+In Incident Command, an effective task is a **trackable commitment**, whether logged in chat, an incident tool, or a ticket.
 
-| Trường | Ý nghĩa | Ví dụ minh họa |
+| Field | Meaning | Illustrative Example |
 | --- | --- | --- |
-| `incident_id` | Gắn việc với bản ghi sự cố chuẩn | `INC-20260416-0042` |
-| `task_id` | Mã nhiệm vụ ổn định trong incident, giúp tìm lại | `INV-03` |
-| `purpose` | Mục tiêu/rủi ro cần xử lý | Xác định có giao dịch bị ghi hai lần hay không |
-| `action_or_question` | Việc phải làm hoặc câu hỏi phải trả lời | Đối soát request timeout với transaction ID trong phạm vi được phép |
-| `scope` | Service, vùng, cửa sổ thời gian, dữ liệu/phiên bản | Payments API, APAC, 09:09–09:20 ICT |
-| `owner` | **Một** người/đầu mối chịu trách nhiệm báo kết quả | `@db-oncall` |
-| `acceptance` | Đã nhận hay đang chờ ACK, khi nào nhận | `ACK lúc 09:17 ICT` |
-| `expected_output` | Bằng chứng/sản phẩm cần trả lại, cách biết đạt | Bảng đối soát, kết luận có giới hạn, rủi ro replay |
-| `report_by` | **Điểm báo cáo lại**, kể cả khi chưa hoàn thành | `09:25 ICT` |
-| `completion_target` *(nếu có)* | Hạn/kỳ vọng hoàn thành có cơ sở | “Khi có kết quả kiểm chứng đủ tin cậy” |
-| `constraints` | Điều kiện an toàn, quyền, điều không được tự làm | Không tự replay hoặc sửa trạng thái giao dịch |
-| `dependencies` | Cần đầu vào/quyết định từ ai; điều gì chặn việc | Quyền truy vấn chỉ đọc, mẫu dữ liệu từ Payments |
-| `escalate_on` | Tình huống phải báo ngay | Có dấu hiệu ghi trùng hoặc mất dữ liệu |
-| `record_url` | Nơi lưu thông tin và bằng chứng | Incident timeline/task record |
+| `incident_id` | Binds task to canonical incident record | `INC-20260416-0042` |
+| `task_id` | Stable task ID within the incident for easy lookup | `INV-03` |
+| `purpose` | Objective/risk being addressed | Determine whether transactions are being written twice |
+| `action_or_question` | Work to perform or question to answer | Reconcile timed-out requests against transaction IDs within authorized scope |
+| `scope` | Service, region, time window, data/version | Payments API, APAC, 09:09–09:20 ICT |
+| `owner` | **One** person/lead accountable for reporting results | `@db-oncall` |
+| `acceptance` | Accepted or awaiting ACK, and when accepted | `ACK at 09:17 ICT` |
+| `expected_output` | Evidence/artifact to return, how we know it succeeded | Reconciliation table, scoped conclusion, replay risk |
+| `report_by` | **Report-back checkpoint**, even if unfinished | `09:25 ICT` |
+| `completion_target` *(if any)* | Evidence-based expected completion | "Once sufficient verification evidence exists" |
+| `constraints` | Safety guardrails, permissions, prohibited actions | Do not replay or alter transaction state |
+| `dependencies` | Inputs/decisions needed from whom; blockers | Read-only query access, sample data from Payments |
+| `escalate_on` | Conditions requiring immediate notification | Signs of duplicate writes or data loss |
+| `record_url` | Where details and evidence are stored | Incident timeline/task record |
 
-Không nhất thiết gõ đủ 14 nhãn trong mọi tin nhắn. Khi sự cố đang tăng tác động, ưu tiên một mẫu ngắn có **owner, đầu ra, thời điểm báo lại, rủi ro và incident ID**; thông tin bổ sung có thể nằm trong task board.
+You do not need to type all 14 labels in every message. When impact is rising, prioritize a compact template containing **owner, output, report-back time, risks, and incident ID**; extra details can live on the task board.
 
-**Điểm tối quan trọng:** “@db-oncall kiểm tra DB” thiếu cả mục tiêu, phạm vi, bằng chứng cần trả lại lẫn điểm báo cáo. Câu này dễ khiến IC phải hỏi nhiều lần hoặc hiểu nhầm việc “đang xem” là đã hoàn thành.
+**Critical takeaway:** "@db-oncall check the DB" lacks objective, scope, expected evidence, and report-back checkpoint. Such phrasing forces the IC to chase repeatedly or mistake "looking at it" for completion.
 
-### 2.1. Nguyên tắc một owner chính
+### 2.1. The Single-Owner Principle
 
-Mỗi nhiệm vụ nên có **một đầu mối chịu trách nhiệm báo lại** (directly responsible individual, DRI), dù nhiều người cùng thực hiện.
+Every task should have **one directly responsible individual (DRI) for reporting back**, even if several people collaborate.
 
-Ví dụ “@db-a và @payments-b cùng làm, ai có kết quả thì báo” thường mơ hồ. Rõ hơn:
+Phrasing like "@db-a and @payments-b work together, whoever gets results report back" is ambiguous. Clearer:
 
-- **Owner:** @db-a tổng hợp và báo IC.
-- **Collaborator:** @payments-b cung cấp log/traces theo phạm vi được cấp quyền.
-- **Đầu ra:** @db-a gửi kết luận đối soát, nêu giới hạn mẫu và đường dẫn chứng cứ.
-- **Điểm báo cáo:** 09:25 ICT hoặc ngay khi phát hiện khả năng mất/ghi trùng dữ liệu.
+- **Owner:** @db-a synthesizes and reports to the IC.
+- **Collaborator:** @payments-b supplies logs/traces within authorized scope.
+- **Output:** @db-a delivers reconciliation conclusion, sample limits, and evidence links.
+- **Report by:** 09:25 ICT, or immediately if potential data loss/duplication appears.
 
-Một người có thể đồng thời làm owner nhiều việc nhỏ, nhưng IC phải cân nhắc tải thực tế và mức ưu tiên. Nếu chủ việc không thể nhận, tìm người khác hoặc giảm số việc đang giao, tránh “giao cho cả nhóm” để che khoảng trống trách nhiệm.
+One person may own several small tasks at once, provided the IC accounts for real workload and priority. If the assignee cannot accept, find someone else or trim their queue rather than "assigning to the whole team" to mask an ownership gap.
 
-### 2.2. Giao việc không trao thêm quyền ngoài chính sách
+### 2.2. Assigning a Task Does Not Grant Extra Policy Authority
 
-Một task được IC giao **không tự động cho phép** người nhận chạy lệnh thay đổi production, truy xuất dữ liệu nhạy cảm, công bố ra ngoài hoặc bỏ qua quy trình emergency change. Người giao phải phân biệt:
+A task assigned by the IC **does not automatically authorize** the assignee to run production-changing commands, access sensitive data, publish externally, or bypass emergency-change workflows. Distinguish:
 
-- **Quyền điều phối:** IC quyết định ưu tiên, thứ tự và phụ thuộc.
-- **Quyền thao tác:** người/nhóm có thẩm quyền triển khai theo runbook.
-- **Quyền phê duyệt:** vai trò được giao quyền với hành động rủi ro cao.
-- **Quyền truyền thông:** người được phép phát hành thông tin cho từng đối tượng.
+- **Coordination authority:** IC sets priorities, sequencing, and dependencies.
+- **Execution authority:** authorized operator/team runs changes per runbook.
+- **Approval authority:** designated role signs off on high-risk actions.
+- **Communications authority:** authorized role releases messaging per audience.
 
-Nếu quyền chưa đủ, nhiệm vụ ban đầu có thể là **chuẩn bị đề xuất, đánh giá rủi ro và xin phê duyệt**; không mô tả như đã được quyền thực hiện.
+If permissions are insufficient, the initial task may be **preparing a proposal, assessing risk, and requesting approval**—never frame it as already authorized to execute.
 
-## 3. Giao → ACK → làm → báo lại → xác minh
+## 3. Assign → ACK → Execute → Report Back → Verify
 
-Một vòng đời rõ ràng giúp IC biết **việc đã được nhận chưa, đang tiến triển hay bị chặn, kết quả có đáp ứng mục tiêu không**.
+A clear lifecycle shows the IC **whether a task has been accepted, is moving or blocked, and whether its output satisfies the objective**.
 
 ```mermaid
 flowchart TD
-    A["IC/Ops xác định mục tiêu và việc cần làm"] --> B["Giao task có ID, owner, đầu ra, report_by, guardrail"]
-    B --> C{"Người được giao ACK nhận?"}
-    C -- "Không/không thể" --> D["Bố trí owner khác, backup hoặc chia lại phạm vi"]
+    A["IC/Ops identifies objective and needed task"] --> B["Assign task with ID, owner, output, report_by, guardrails"]
+    B --> C{"Did assignee ACK?"}
+    C -- "No / declined" --> D["Arrange another owner, backup, or re-scope"]
     D --> B
-    C -- "Có" --> E["Owner thực hiện trong phạm vi được phép"]
-    E --> F{"Có blocker, rủi ro hoặc ảnh hưởng lớn?"}
-    F -- "Có" --> G["Báo ngay, đề xuất quyết định hoặc escalation"]
-    G --> H["IC điều chỉnh ưu tiên/phạm vi/quyền/owner"]
+    C -- "Yes" --> E["Owner executes within authorized scope"]
+    E --> F{"Blocker, risk, or major impact shift?"}
+    F -- "Yes" --> G["Report immediately, propose decision or escalation"]
+    G --> H["IC adjusts priority/scope/authority/owner"]
     H --> E
-    F -- "Không" --> I["Đến report_by hoặc có kết quả"]
-    I --> J["Báo bằng chứng, giới hạn, trạng thái và đề xuất bước tiếp"]
-    J --> K{"Đầu ra đã được xác minh, đạt tiêu chí?"}
-    K -- "Chưa" --> H
-    K -- "Rồi" --> L["Ghi timeline, đóng task hoặc giao tiếp việc kế"]
+    F -- "No" --> I["Reach report_by or obtain result"]
+    I --> J["Report evidence, caveats, state, and next recommendation"]
+    J --> K{"Output verified and meets criteria?"}
+    K -- "Not yet" --> H
+    K -- "Yes" --> L["Log timeline, close task, or assign follow-on work"]
 ```
 
-Quy trình thực hành:
+Practical workflow:
 
-1. **Chuẩn bị:** IC/Ops chọn việc có tác động rõ tới mục tiêu, kiểm tra trùng lặp và phụ thuộc.
-2. **Giao:** tin nhắn chứa ID sự cố, mã việc, mục tiêu, phạm vi, đầu ra, người nhận, điểm báo cáo lại và giới hạn.
-3. **Nhận:** người được gọi phản hồi **ACK** hoặc **DECLINE/BLOCKED**; im lặng không phải nhận.
-4. **Thực hiện:** owner chủ động làm trong quyền được giao, ghi các phép thử/thay đổi đáng kể.
-5. **Báo lại:** tại mốc đã hẹn, hoặc sớm hơn khi có phát hiện quan trọng; báo cả khi **chưa hoàn thành**.
-6. **Kiểm chứng và quyết định:** người điều phối/đầu mối kỹ thuật xác nhận kết quả đã đủ, cập nhật SITREP, giao bước tiếp hoặc đóng việc.
-7. **Ghi nhận:** timeline lưu kết luận, thời điểm, owner và link nguồn chứng cứ.
+1. **Prepare:** IC/Ops chooses work with clear impact on the objective, checking for duplicates and dependencies.
+2. **Assign:** message includes incident ID, task ID, objective, scope, output, assignee, report-back time, and guardrails.
+3. **Accept:** paged person replies **ACK** or **DECLINE/BLOCKED**; silence is not acceptance.
+4. **Execute:** owner proceeds within granted authority, logging notable tests or changes.
+5. **Report back:** at the agreed checkpoint, or earlier upon critical discoveries; report even when **unfinished**.
+6. **Verify and decide:** coordinator/technical lead confirms output suffices, updates SITREP, assigns next steps, or closes task.
+7. **Record:** timeline stores conclusion, timestamp, owner, and evidence links.
 
-Ở sự cố nghiêm trọng, một số bước có thể diễn ra trong vài câu chat hoặc cuộc gọi. **Nhanh không đồng nghĩa bỏ qua xác nhận**: nếu quyết định qua lời nói, người ghi timeline cần tóm tắt lại và được các bên liên quan xác nhận khi có thể.
+In severe incidents, several steps may happen in a couple of chat lines or on a call. **Speed does not mean skipping confirmation**: if decided verbally, the timeline keeper summarizes and gets confirmation from key parties when feasible.
 
-## 4. Mẫu giao việc có thể dùng ngay
+## 4. Ready-to-Use Task Assignment Templates
 
-### 4.1. Mẫu ngắn cho nhiệm vụ điều tra
+### 4.1. Short Template for Investigation Tasks
 
 ```text
 [ASSIGN][INV-03] INC-20260416-0042 | 09:17 ICT
 To: @db-oncall
-Mục tiêu: Xác định nguy cơ ghi trùng/mất giao dịch khi checkout timeout.
-Việc cần làm: Đối soát mẫu request timeout 09:09–09:16 ICT với trạng thái
-              giao dịch backend trong phạm vi dữ liệu được cấp quyền.
-Đầu ra: Số mẫu đối soát, kết quả, giới hạn kết luận, rủi ro với retry/replay.
-Giới hạn: Chỉ đọc; không tự sửa dữ liệu hoặc replay hàng đợi.
-Báo lại: Trước 09:25 ICT dù chưa xong; báo NGAY nếu có dấu hiệu ghi trùng.
-Xin phản hồi [ACK INV-03] hoặc [DECLINE INV-03].
+Objective: Determine duplicate-write/data-loss risk on checkout timeouts.
+Task: Reconcile sample of timed-out requests 09:09–09:16 ICT against backend
+      transaction state within authorized data scope.
+Output: Sample count reconciled, findings, conclusion caveats, retry/replay risks.
+Guardrail: Read-only; do not edit data or replay queues yourself.
+Report back: Before 09:25 ICT even if incomplete; report IMMEDIATELY on signs of duplicates.
+Please reply [ACK INV-03] or [DECLINE INV-03].
 ```
 
-### 4.2. Mẫu cho phương án giảm thiểu cần phê duyệt
+### 4.2. Template for Mitigations Requiring Approval
 
 ```text
 [ASSIGN][MIT-02] INC-20260416-0042 | 09:18 ICT
 To: @ops-lead
-Mục tiêu: Giảm lỗi checkout APAC an toàn.
-Việc cần làm: Đánh giá chuyển traffic khỏi pool A, capacity pool B,
-              tác dụng phụ với trạng thái giao dịch và phương án đảo ngược.
-Đầu ra: Đề xuất GO/NO-GO kèm bằng chứng, phạm vi, guardrail, phép đo sau đổi.
-Giới hạn: Chưa thực thi trước khi được người có thẩm quyền theo runbook duyệt.
-Báo lại: 09:23 ICT, hoặc ngay nếu rủi ro mở rộng.
-Phụ thuộc: Kết quả sơ bộ INV-03; quyền phê duyệt @authorized-operator.
-Xin ACK/DECLINE.
+Objective: Safely reduce APAC checkout errors.
+Task: Evaluate shifting traffic off pool A, pool B capacity, side effects on
+      transaction state, and reversal plan.
+Output: GO/NO-GO proposal with evidence, scope, guardrails, post-change checks.
+Guardrail: Do not execute before approval from runbook-authorized role.
+Report back: 09:23 ICT, or immediately if risk widens.
+Dependencies: Preliminary INV-03 result; approval from @authorized-operator.
+Please ACK/DECLINE.
 ```
 
-Giao nhiệm vụ `MIT-02` chỉ yêu cầu **đánh giá và đề xuất**. Khi quyết định thực thi được duyệt, IC/Ops có thể ghi một task thực thi riêng với operator, điểm dừng, người giám sát và phép đo; tránh để một thông điệp đánh giá bị hiểu nhầm là lệnh thay đổi production.
+Assignment `MIT-02` only asks to **evaluate and propose**. Once execution is approved, IC/Ops can log a separate execution task specifying operator, stop conditions, verifier, and measurements—preventing an evaluation prompt from being misread as a production change order.
 
-### 4.3. Mẫu nhiệm vụ truyền thông
+### 4.3. Communications Task Template
 
 ```text
 [ASSIGN][COM-01] INC-20260416-0042 | 09:19 ICT
 To: @comms-oncall
-Mục tiêu: Đưa thông tin nhất quán đến CS và khách hàng bị ảnh hưởng.
-Việc cần làm: Soạn bản cập nhật dựa trên SITREP 09:16, nêu tác động
-              đã xác minh, tiến trình và lần cập nhật tiếp.
-Đầu ra: Bản dự thảo cho CS, bản đối ngoại nếu thuộc phạm vi cần phát;
-        nêu người có quyền duyệt và trạng thái đã gửi/chưa gửi.
-Giới hạn: Không kết luận root cause hoặc đưa ETA chưa xác minh.
-Báo lại: 09:24 ICT; bản phát hành theo lịch/phê duyệt đã thống nhất.
-Xin ACK/DECLINE.
+Objective: Deliver consistent information to CS and affected customers.
+Task: Draft update based on 09:16 SITREP stating verified impact, progress,
+      and next update checkpoint.
+Output: Draft for CS, external draft if in scope for publication; state
+        approver and sent/unsent status.
+Guardrail: Do not conclude root cause or state an unverified ETA.
+Report back: 09:24 ICT; publish per agreed schedule/approval.
+Please ACK/DECLINE.
 ```
 
-**Trách nhiệm “soạn thông điệp” và “phát hành thông điệp” có thể khác owner.** Khi có cơ chế phê duyệt, task phải nêu người quyết định và tình trạng duyệt; “đã soạn” chưa đồng nghĩa “đã gửi”.
+**"Drafting a message" and "publishing a message" may have different owners.** Where approvals apply, the task must name the decision-maker and approval status; "drafted" does not mean "sent."
 
-## 5. ACK nghĩa là chấp nhận trách nhiệm thực tế
+## 5. ACK Means Accepting Real Accountability
 
-IC chỉ được tính là có owner khi người nhận trả lời rõ ràng. Cần phân biệt **ACK lời gọi**, **ACK vai trò** và **ACK nhiệm vụ**.
+The IC counts an item as owned only when the assignee replies explicitly. Distinguish **page ACK**, **role ACK**, and **task ACK**.
 
-| Phản hồi | Đủ xác nhận nhiệm vụ? | Hành động tiếp |
+| Reply | Sufficient to Confirm Task? | Next Action |
 | --- | --- | --- |
-| “`[ACK INV-03]` Tôi nhận đối soát, báo lúc 09:25.” | **Có** | Ghi owner và thời điểm nhận. |
-| “Đã thấy page.” | **Chưa** | Hỏi có nhận được task, phạm vi và điểm báo cáo không. |
-| Emoji đã xem, tham gia bridge nhưng không phản hồi | **Chưa** | Gửi yêu cầu ACK rõ ràng hoặc chuyển cấp. |
-| “Tôi chỉ có quyền đọc metrics, không truy vấn giao dịch.” | **Chưa nhận nguyên nhiệm vụ** | Chia scope hoặc tìm người được cấp quyền. |
-| “`[ACK INV-03]` nhưng chỉ làm đến 09:22; sau đó cần người khác.” | **Nhận có điều kiện** | Ghi giới hạn và lập bàn giao/owner kế nhiệm. |
-| “`[DECLINE MIT-02]` vì đang xử lý incident khác.” | **Không** | Chọn backup hoặc điều chỉnh ưu tiên. |
-| “Tôi đã nhận vai Ops Lead.” | **Không tự động** đối với task mới | Xác nhận riêng khi việc có rủi ro hoặc đầu ra/hạn riêng. |
+| "`[ACK INV-03]` Taking reconciliation, reporting at 09:25." | **Yes** | Record owner and acceptance timestamp. |
+| "Saw the page." | **Not yet** | Ask whether they accept the task, scope, and report-back time. |
+| Seen emoji, or joined bridge silently | **Not yet** | Request explicit ACK or escalate. |
+| "I only have read access to metrics, cannot query transactions." | **Did not accept full task** | Split scope or find someone with proper access. |
+| "`[ACK INV-03]` but only available until 09:22; need replacement after." | **Conditional acceptance** | Record limit and arrange handoff/successor. |
+| "`[DECLINE MIT-02]` handling another incident right now." | **No** | Pick backup or reprioritize. |
+| "I already accepted Ops Lead." | **Not automatic** for a new task | Confirm separately when the task carries distinct risks, outputs, or deadlines. |
 
-Một mẫu ACK tốt:
+A good ACK example:
 
 ```text
 [ACK INV-03] INC-20260416-0042 | 09:18 ICT
-Tôi nhận nhiệm vụ điều tra đối soát trong phạm vi được cấp quyền.
-Đầu ra: kết luận theo mẫu + các rủi ro retry/replay.
-Báo lại: trước 09:25 ICT; sẽ báo ngay nếu phát hiện nguy cơ ghi trùng.
-Blocker hiện tại: chưa có.
+Accepting reconciliation investigation within authorized scope.
+Output: sample findings + retry/replay risks.
+Report back: before 09:25 ICT; will report immediately on duplicate-write risk.
+Current blockers: none.
 ```
 
-Nếu người nhận thấy scope quá lớn hoặc không khả thi, phải nói ngay. Đó là thông tin giúp IC phân công lại, **không phải thất bại cá nhân**.
+If the recipient sees the scope is too broad or infeasible, they must say so immediately. That helps the IC reallocate work—it is **not a personal failure**.
 
-### 5.1. Thời gian chờ ACK và đường chuyển cấp
+### 5.1. ACK Wait Time and Escalation Path
 
-Thời hạn chờ ACK phải theo quy định lịch trực, mức severity và cơ chế paging của tổ chức. Không có con số cố định áp dụng cho mọi hệ thống. Khi quá mốc:
+ACK wait thresholds must follow the organization's on-call policy, severity level, and paging rules. No universal number fits every system. Once exceeded:
 
-1. Xác nhận thông điệp đã đến đúng on-call hiện hành và không gửi trùng sang người đã hết ca.
-2. Dùng kênh escalation/backup được chỉ định.
-3. Trong lúc chờ, công khai task đang **PENDING_ACK** và ai xử lý tạm nếu cần.
-4. Điều chỉnh ưu tiên hoặc thu hẹp phạm vi cho người đang khả dụng.
-5. Ghi thời điểm gọi, kết quả liên lạc và khi nào nhiệm vụ thật sự có owner.
+1. Verify the message reached the current on-call responder rather than someone off-shift.
+2. Use the designated backup/escalation channel.
+3. While waiting, mark the task **PENDING_ACK** and note interim coverage if needed.
+4. Reprioritize or narrow scope for available responders.
+5. Record page time, contact outcomes, and when the task actually gained an owner.
 
-Không tự ghi `IN_PROGRESS` khi chưa có ACK chỉ vì ticket đã được tạo. Hệ thống tự động có thể gợi ý owner nhưng không thay thế sự xác nhận người chịu trách nhiệm.
+Never mark `IN_PROGRESS` before receiving an ACK just because a ticket exists. Automation may suggest owners, yet never replaces human acceptance of accountability.
 
-## 6. Mục tiêu, đầu ra và điều kiện hoàn thành
+## 6. Objectives, Deliverables, and Completion Criteria
 
-Một nhiệm vụ cần có **đầu ra dùng được để quyết định**. Câu “điều tra database” chưa cho biết khi nào xong hoặc báo gì. Câu “đối chiếu trace timeout với saturation của DB pool trong cửa sổ 09:09–09:20, gửi kết luận ủng hộ/bác bỏ giả thuyết và mức độ tin cậy” rõ hơn.
+Tasks need **deliverables useful for decision-making**. "Investigate database" fails to say when it finishes or what to report. "Correlate timeout traces with DB pool saturation over 09:09–09:20, and return supporting/refuting conclusion plus confidence level" is far clearer.
 
-### 6.1. Thiết kế điều kiện kiểm chứng theo loại nhiệm vụ
+### 6.1. Designing Verification Criteria by Task Type
 
-| Loại việc | Đầu ra mong đợi | Cách xác minh trước khi đóng |
+| Task Type | Expected Output | How to Verify Before Closing |
 | --- | --- | --- |
-| **Điều tra** | Quan sát/bằng chứng, giả thuyết đã kiểm tra, phần chưa rõ | Có nguồn, cửa sổ dữ liệu, phạm vi và kết luận không vượt quá bằng chứng. |
-| **Giảm thiểu** | Hành động đã thực hiện trong phạm vi được phép; kết quả trước/sau và rủi ro phụ | Metric, synthetic, kiểm tra dữ liệu/khách hàng đáp ứng điều kiện đã thống nhất. |
-| **Kiểm tra phục hồi** | Đánh giá end-to-end sau mitigation | Không chỉ “hết alert”; xác minh luồng người dùng, dependency và backlog phù hợp. |
-| **Truyền thông** | Bản tin đã duyệt/gửi cho đúng nhóm, đúng thời điểm | Có bằng chứng phê duyệt, nơi gửi, thời điểm và mốc cập nhật tiếp. |
-| **Gọi chuyên gia** | Chuyên gia ACK đúng phạm vi và tham gia theo đầu mối | Xác nhận nhận việc/role, kênh, task giao và người phụ trách. |
-| **Bảo toàn chứng cứ** | Dữ liệu quan sát được lưu phù hợp chính sách | Đúng quyền, nguồn, thời điểm và quy trình bảo mật; không sao chép nhạy cảm tràn lan. |
+| **Investigation** | Observations/evidence, hypotheses tested, remaining gaps | Cites source, data window, scope, and conclusions do not overreach evidence. |
+| **Mitigation** | Authorized action executed; before/after metrics and side effects | Metrics, synthetics, and data/customer checks meet agreed criteria. |
+| **Recovery check** | Post-mitigation end-to-end evaluation | More than "alerts cleared"; confirms user flows, dependencies, and backlogs. |
+| **Communications** | Approved bulletin sent to the right audience on time | Proof of approval, destination, send time, and next update checkpoint. |
+| **Specialist summon** | Specialist ACKs specific scope and joins via command hub | Role/task acceptance, channel, assigned item, and owner confirmed. |
+| **Evidence preservation** | Observational data stored per policy | Correct permissions, source, timestamp, and security rules; no wide dumps of sensitive data. |
 
-Để giao việc rõ hơn, có thể kiểm tra năm yếu tố:
+For clearer assignments, check five qualities:
 
-- **Cụ thể:** hành động/câu hỏi gắn một phần của sự cố.
-- **Đo được:** biết loại bằng chứng nào chứng minh đã làm được.
-- **Khả thi:** owner có quyền, năng lực, thời gian và công cụ hay không.
-- **Phù hợp:** việc này tiến gần mục tiêu bảo vệ người dùng hoặc giảm bất định quan trọng.
-- **Có mốc:** có thời điểm báo lại và điều kiện leo thang.
+- **Specific:** action/question tied to one part of the incident.
+- **Measurable:** clear on what evidence proves completion.
+- **Achievable:** owner has permissions, skills, time, and tools.
+- **Relevant:** advances user protection or reduces critical uncertainty.
+- **Time-bounded:** has a report-back checkpoint and escalation conditions.
 
-Đây là cách vận dụng tư duy mục tiêu có thể kiểm chứng trong bối cảnh sự cố; không biến thành yêu cầu điền biểu mẫu dài mỗi lần giao việc.
+This applies verifiable-goal thinking to incidents—not an excuse to demand lengthy forms for every task.
 
-### 6.2. Tách “đã làm” khỏi “đã đạt”
+### 6.2. Separating "Executed" from "Achieved"
 
-Ví dụ sau khi có người chạy rollback:
+Example after someone runs a rollback:
 
-| Mệnh đề | Đã chứng minh điều gì? |
+| Statement | What Does It Prove? |
 | --- | --- |
-| “Lệnh rollback chạy thành công.” | Công cụ hoàn tất thao tác; **chưa chứng minh** dịch vụ đã phục hồi. |
-| “Phiên bản chạy đã quay về bản cũ ở toàn bộ instance dự kiến.” | Thay đổi cấu hình/version hoàn tất theo phạm vi kiểm chứng. |
-| “Error rate giảm trong hai cửa sổ đo liên tiếp.” | Chỉ số lỗi cải thiện; cần xem mẫu số, synthetic, thời gian và dịch vụ khác. |
-| “Checkout end-to-end, transaction integrity và backlog đạt ngưỡng runbook.” | Có bằng chứng mạnh hơn về khôi phục, IC vẫn phải xác nhận theo quy trình. |
+| "Rollback command succeeded." | Tool completed execution; **does not prove** service recovered. |
+| "Running version reverted across all intended instances." | Config/version change completed across verified scope. |
+| "Error rate declined across two consecutive windows." | Error metric improved; still check denominator, synthetics, duration, and other services. |
+| "End-to-end checkout, transaction integrity, and backlog meet runbook thresholds." | Stronger recovery evidence; IC still confirms per process. |
 
-**Đóng một task** và **đóng incident** là hai quyết định khác nhau. Task rollback có thể hoàn tất, trong khi incident vẫn đang theo dõi vì hậu quả tồn đọng hoặc nguy cơ dữ liệu chưa được xử lý.
+**Closing a task** and **closing an incident** are separate decisions. A rollback task may be done while the incident remains in monitoring due to lingering backlogs or unresolved data risks.
 
-### 6.3. Hỏi “bằng chứng nào đủ để ra quyết định tiếp?”
+### 6.3. Ask "What Evidence Suffices for the Next Decision?"
 
-Đầu ra hữu ích không luôn là một con số. Khi chưa đo được toàn bộ ảnh hưởng, nhiệm vụ có thể yêu cầu:
+Useful output is not always a metric. When full impact cannot yet be measured, a task can deliver:
 
-- Chứng minh giả thuyết A không phù hợp với dữ kiện hiện có.
-- Xác nhận một phương án **không an toàn**, nêu lý do và đề xuất phương án khác.
-- Xác định phần dữ liệu **chưa thể kết luận**, cùng rủi ro và kế hoạch thu thập.
-- Kết luận **không đủ quyền thực hiện**, xác định người có thẩm quyền cần gọi.
+- Proof that hypothesis A contradicts current facts.
+- Confirmation that an option is **unsafe**, citing why and proposing an alternative.
+- Identification of data that is **inconclusive**, with associated risks and a collection plan.
+- Determination of **insufficient permissions**, identifying who has authority to call.
 
-Những kết quả này vẫn có thể được **đóng đúng nghĩa** nếu đáp ứng hợp đồng đầu ra: chúng làm giảm bất định hoặc giúp IC ra quyết định an toàn.
+These outcomes can still be **legitimately closed** if they fulfill the output contract: they reduce uncertainty or help the IC decide safely.
 
-## 7. Điểm báo cáo lại, hạn hoàn thành và ETA khôi phục
+## 7. Report-Back Time, Completion Target, and Recovery ETA
 
-Đây là ba mốc khác nhau, cần phân biệt ngay trong tin nhắn:
+These three milestones are distinct and must be separated right in the message:
 
-| Mốc | Ý nghĩa | Có nhất thiết đồng nghĩa việc hoàn thành? |
+| Milestone | Meaning | Necessarily Implies Completion? |
 | --- | --- | --- |
-| **`report_by` — báo lại** | Thời điểm owner cập nhật dù đã xong, đang làm hay bị chặn | **Không** |
-| **`completion_target` — kỳ vọng hoàn thành** | Hạn dự kiến để có đầu ra; có thể thay đổi khi có phụ thuộc hoặc dữ liệu mới | **Không đảm bảo** |
-| **`next_incident_update` — SITREP/Comms** | Khi IC/Comms công bố tình hình chung tới nhóm liên quan | **Không** |
-| **ETA khôi phục** | Ước lượng thời gian hệ thống phục hồi đủ điều kiện | Chỉ dùng khi có cơ sở hợp lý, không suy ra từ mốc báo lại |
+| **`report_by`** | When the owner gives a status update whether done, ongoing, or blocked | **No** |
+| **`completion_target`** | Expected deadline for the deliverable; may shift with new dependencies or facts | **No guarantee** |
+| **`next_incident_update`** | When IC/Comms publishes general status to stakeholders | **No** |
+| **Recovery ETA** | Estimated time until service meets recovery criteria | Use only with solid basis; never derive from `report_by` |
 
-Ví dụ:
+Example:
 
 ```text
 Task INV-03:
-  Báo lại: 09:25 ICT, kể cả chưa đối soát xong.
-  Hoàn thành dự kiến: chưa đủ dữ liệu để ước lượng.
-  Báo ngay: nếu phát hiện khả năng trùng giao dịch.
+  Report back: 09:25 ICT, even if reconciliation is unfinished.
+  Expected completion: insufficient data to estimate.
+  Immediate report: if signs of duplicate transactions appear.
 Incident SITREP:
-  Lần cập nhật tiếp: trước 09:27 ICT.
-  ETA khôi phục: chưa xác định.
+  Next update: before 09:27 ICT.
+  Recovery ETA: undetermined.
 ```
 
-Một task có thể báo **“chưa xong nhưng đã loại trừ giả thuyết X, còn chờ quyền truy cập Y”**. Việc này vẫn có giá trị vì IC có thể tiếp tục giao song song các nhiệm vụ khác hoặc đổi ưu tiên.
+A task can report **"unfinished, but ruled out hypothesis X; waiting on access Y."** That still delivers value because the IC can spin up parallel tasks or reprioritize.
 
-### 7.1. Khi nào phải báo trước lịch?
+### 7.1. When Must You Report Ahead of Schedule?
 
-Những điều kiện thường cần báo ngay:
+Conditions normally requiring immediate reporting:
 
-- Tác động người dùng lan rộng, severity hoặc rủi ro dữ liệu/an ninh tăng.
-- Giả thuyết quan trọng bị bác bỏ hoặc có bằng chứng mới làm thay đổi hướng khắc phục.
-- Thao tác gây hậu quả không mong đợi, chạm điều kiện dừng, hoặc không thể đảo ngược như dự kiến.
-- Việc đang làm xung đột với hành động của workstream khác.
-- Thiếu quyền, thiếu chuyên gia, công cụ không khả dụng, blocker khiến báo trễ.
-- Phát hiện thông tin cần thay đổi hướng dẫn khách hàng hoặc thông báo đã phát.
-- Task đã hoàn tất sớm và kết quả đủ ảnh hưởng đến quyết định hiện tại.
+- User impact widens, severity rises, or data/security risk increases.
+- A major hypothesis is disproven or new evidence alters remediation direction.
+- An action causes unexpected side effects, hits a stop condition, or cannot revert as expected.
+- Ongoing work conflicts with another workstream's action.
+- Missing permissions, unavailable specialists, tool outages, or blockers threatening the deadline.
+- Discoveries requiring updates to customer guidance or already-published notices.
+- Task finishes early with results strong enough to affect current decisions.
 
-Khi báo sớm, người nhận cần nêu cụ thể điều gì đã xảy ra và **IC cần quyết định gì**. Một cảnh báo “gấp” nhưng thiếu nội dung có thể tạo thêm tải cho kênh.
+When reporting early, state concretely what happened and **what decision the IC needs to make**. An "urgent" ping lacking substance adds noise to the channel.
 
-### 7.2. Điểm báo cáo phải phù hợp nhịp điều phối
+### 7.2. Aligning Report-Back Times with Coordination Cadence
 
-Nếu bản SITREP định phát lúc 09:27, các đầu ra quan trọng có thể được hẹn trước mốc đó để IC tổng hợp và Comms kiểm chứng. Tuy nhiên, không ép mọi task phải hoàn thành trước 09:27. Chỉ cần cung cấp tình trạng, bằng chứng hiện có và dự kiến tiếp theo. Các thời điểm trong bài đều mang tính minh họa; **runbook/severity nội bộ mới quyết định cadence và escalation thực tế**.
+If the SITREP is scheduled for 09:27, key outputs can be scheduled slightly ahead so the IC can synthesize and Comms can verify. Never force every task to finish before 09:27—simply require current state, available evidence, and next steps. All timestamps in this lesson are illustrative; **internal runbooks/severity policies govern real cadences and escalations**.
 
-## 8. Báo lại có cấu trúc: đã làm gì, biết gì, cần gì
+## 8. Structured Reporting: What Was Done, What Is Known, What Is Needed
 
-Để IC tiếp nhận nhiều luồng mà không phải đọc toàn bộ log, mỗi owner nên báo ngắn nhưng có thể hành động.
+So the IC can absorb multiple streams without reading full logs, each owner reports briefly yet actionably.
 
-### 8.1. Mẫu báo cáo đang tiến hành
+### 8.1. In-Progress Report Template
 
 ```text
 [REPORT][INV-03] INC-20260416-0042 | 09:25 ICT
-Trạng thái: IN_PROGRESS (đã ACK lúc 09:18)
-Đã làm: Đối soát 40 request timeout APAC trong cửa sổ 09:09–09:16.
-Kết quả xác nhận: 6 request đã ghi giao dịch thành công dù client timeout.
-Giới hạn: Đây là mẫu kiểm tra, chưa đại diện toàn bộ APAC.
-Rủi ro: Replay thiếu idempotency có thể gây ghi trùng.
-Blocker: Chưa truy cập được phần log callback (đang xin quyền).
-Đề xuất: Không replay batch; nhờ @payments-primary xác minh retry semantics.
-Cần IC: Điều phối quyền truy cập và xác nhận owner đối soát mở rộng.
-Báo lại tiếp: 09:35 ICT, hoặc ngay nếu xác minh có giao dịch trùng.
-Bằng chứng: <link dashboard/timeline đã cấp quyền>
+State: IN_PROGRESS (ACKed at 09:18)
+Done: Reconciled 40 APAC timed-out requests in 09:09–09:16 window.
+Confirmed result: 6 requests committed successfully despite client timeout.
+Caveat: Sample check only; does not represent all of APAC.
+Risk: Unchecked replay without idempotency could create duplicate writes.
+Blocker: Cannot access callback logs (access request pending).
+Recommendation: Do not batch-replay; ask @payments-primary to verify retry semantics.
+IC needed: Coordinate access and confirm owner for expanded reconciliation.
+Next report: 09:35 ICT, or immediately if duplicate transactions are confirmed.
+Evidence: <authorized dashboard/timeline link>
 ```
 
-Đây là một **bản báo lại thành công** theo đúng `report_by` dù nhiệm vụ chưa hoàn thành. Người chỉ huy biết bằng chứng mới, rủi ro, blocker và quyết định cần thực hiện.
+This is a **successful report-back** right at `report_by` even though the task is unfinished. The commander learns new evidence, risks, blockers, and needed decisions.
 
-### 8.2. Mẫu kết quả hoàn thành
+### 8.2. Completed Result Template
 
 ```text
 [RESULT][MIT-02] INC-20260416-0042 | 09:29 ICT
-Owner: @ops-lead | Trạng thái đề nghị: AWAITING_VERIFICATION
-Đã thực hiện: Chuyển traffic theo phạm vi được duyệt từ 09:24–09:26.
-Approval/decision: D-03, người duyệt <link>.
-Trước: Gateway 5xx ~16% ở APAC, 09:19–09:23 ICT.
-Sau: Gateway 5xx ~5%, 09:26–09:29 ICT; synthetic còn lỗi ở một vùng.
-Tác dụng phụ: Chưa thấy pool B quá tải; backlog chưa xác minh.
-Đánh giá: Mitigation cải thiện một phần, chưa kết luận phục hồi.
-Cần: @ops-secondary tiếp tục synthetic và @db-oncall đối soát backlog.
-Review tiếp: 09:38 ICT; ghi vào timeline <link>.
+Owner: @ops-lead | Proposed state: AWAITING_VERIFICATION
+Executed: Traffic shift within approved scope 09:24–09:26.
+Approval/decision: D-03, approver <link>.
+Before: Gateway 5xx ~16% in APAC, 09:19–09:23 ICT.
+After: Gateway 5xx ~5%, 09:26–09:29 ICT; synthetics still failing in one region.
+Side effects: No overload seen on pool B; backlog unverified.
+Assessment: Mitigation partially improved state; not concluding recovery.
+Needed: @ops-secondary continues synthetics and @db-oncall reconciles backlog.
+Next review: 09:38 ICT; logged in timeline <link>.
 ```
 
-Trong trường hợp này, **nhiệm vụ thực thi chuyển traffic** có thể được ghi hoàn tất sau khi xác nhận cấu hình và phạm vi, còn **nhiệm vụ xác minh kết quả** vẫn mở. Không dùng từ “DONE/RESOLVED” chung cho cả thao tác và tác động nếu không rõ phạm vi.
+Here, the **traffic-shift execution task** can close once config and scope are verified, while the **outcome verification task** remains open. Never apply a generic "DONE/RESOLVED" across both execution and impact without specifying scope.
 
-### 8.3. Mẫu khi bị chặn
+### 8.3. Blocked Report Template
 
 ```text
 [BLOCKED][INV-04] INC-20260416-0042 | 09:22 ICT
 Owner: @payments-sme
-Đã hoàn thành: Thu thập trace từ Gateway.
-Blocker: Không có quyền đọc trạng thái hàng đợi callback; cần @queue-oncall.
-Ảnh hưởng: Chưa thể kết luận có backlog cần xử lý.
-Phương án trong lúc chờ: Tiếp tục phân tích trace và retry pattern.
-Yêu cầu IC/Ops: Gọi queue-oncall có quyền; chưa tự thao tác hàng đợi.
-Điểm báo tiếp: 09:30 ICT hoặc ngay khi có quyền/dữ kiện.
+Completed: Collected traces from Gateway.
+Blocker: Lack permissions to read callback queue state; need @queue-oncall.
+Impact: Cannot yet conclude whether actionable backlog exists.
+Workaround while waiting: Continue analyzing traces and retry patterns.
+Ask for IC/Ops: Page authorized queue-oncall; do not touch queue manually yet.
+Next report: 09:30 ICT or immediately upon gaining access/facts.
 ```
 
-Thay vì nhắn “đang bị block”, owner cần nêu **blocker nào, đang chặn kết quả nào và cần ai quyết định/cung cấp điều gì**. IC có thể xử lý blocker bằng gọi người dự phòng, chia lại nhiệm vụ hoặc sửa mục tiêu.
+Instead of saying "I'm blocked," the owner states **what the blocker is, which deliverable it stalls, and who must decide or provide what**. The IC resolves blockers by paging backups, re-splitting tasks, or adjusting objectives.
 
-## 9. Trạng thái task và một bảng việc dễ quan sát
+## 9. Task States and an Observable Task Board
 
-Sử dụng bộ trạng thái đơn giản, tên cụ thể có thể khác giữa các công cụ:
+Use a simple state set; exact names may vary across tools:
 
-| Trạng thái gợi ý | Ý nghĩa vận hành | Hành động tiếp |
+| Suggested State | Operational Meaning | Next Action |
 | --- | --- | --- |
-| `PROPOSED` | Có ý tưởng việc, chưa chốt ưu tiên/owner | IC/Ops xác định có cần làm. |
-| `PENDING_ACK` | Đã gửi yêu cầu giao, chưa ai chính thức nhận | Nhắc/escalate theo runbook, ghi người phụ trách tạm. |
-| `IN_PROGRESS` | Owner đã ACK và đang làm | Theo dõi `report_by` và điều kiện báo khẩn. |
-| `BLOCKED` | Không thể tiếp tục phần quan trọng vì phụ thuộc, quyền hoặc rủi ro | Giao người gỡ blocker, đánh giá đổi scope/owner. |
-| `AWAITING_VERIFICATION` | Đã cung cấp đầu ra/hành động nhưng cần kiểm chứng | Người có trách nhiệm xác nhận theo tiêu chí. |
-| `DONE` | Đầu ra đạt điều kiện task, bằng chứng đã được ghi | Cập nhật SITREP/timeline; đóng việc. |
-| `CANCELLED` / `SUPERSEDED` | Việc không còn phù hợp hoặc được thay bằng nhiệm vụ khác | Ghi lý do, liên kết task mới, hủy thao tác dở đúng cách. |
+| `PROPOSED` | Task idea raised; priority/owner not yet locked | IC/Ops decides whether to execute. |
+| `PENDING_ACK` | Assignment sent; nobody has formally accepted | Remind/escalate per runbook, note interim coverage. |
+| `IN_PROGRESS` | Owner has ACKed and is working | Track `report_by` and urgent-escalation triggers. |
+| `BLOCKED` | Key part cannot proceed due to dependency, permissions, or risk | Assign blocker resolution, consider re-scoping/re-assigning. |
+| `AWAITING_VERIFICATION` | Output/action delivered but requires verification | Accountable verifier checks against criteria. |
+| `DONE` | Deliverable met task criteria; evidence recorded | Update SITREP/timeline; close task. |
+| `CANCELLED` / `SUPERSEDED` | Task no longer relevant or replaced by another | Log reason, link new task, safely halt in-flight work. |
 
-Trạng thái giúp nhìn tổng quan, nhưng **không thay thế nội dung báo lại**. “IN_PROGRESS” trong 20 phút không đủ để biết tiến độ. “DONE” không có bằng chứng khiến IC không thể kết luận đã giảm ảnh hưởng.
+States give an overview, yet **never replace report-back content**. Sitting in "IN_PROGRESS" for 20 minutes says nothing about progress. "DONE" without evidence leaves the IC unable to conclude reduced impact.
 
-### 9.1. Action board minh họa
+### 9.1. Illustrative Action Board
 
-| Task | Luồng | Owner và ACK | Đầu ra | Báo lại | Trạng thái / phụ thuộc |
+| Task | Workstream | Owner & ACK | Deliverable | Report By | State / Dependencies |
 | --- | --- | --- | --- | --- | --- |
-| `INV-03` | Điều tra dữ liệu | @db-oncall, ACK 09:18 | Đối soát timeout/commit, rủi ro replay | 09:25 | IN_PROGRESS; cần log callback |
-| `INV-04` | Điều tra tracing | @payments-sme, ACK 09:19 | Tương quan lỗi theo route và version | 09:24 | BLOCKED; cần quyền queue |
-| `MIT-02` | Giảm thiểu | @ops-lead, ACK 09:19 | Đề xuất chuyển traffic có guardrail; sau đó đo hiệu quả | 09:23 | AWAITING_APPROVAL *(nếu công cụ hỗ trợ)* |
-| `COM-01` | Truyền thông | @comms-oncall, ACK 09:20 | Dự thảo cập nhật CS, trạng thái duyệt/gửi | 09:24 | IN_PROGRESS; cần SITREP |
-| `VER-01` | Xác minh | @ops-secondary, ACK 09:26 | Synthetic, backlog và số liệu sau thay đổi | 09:38 | IN_PROGRESS; phụ thuộc MIT-02 |
+| `INV-03` | Data investigation | @db-oncall, ACK 09:18 | Timeout/commit reconciliation, replay risk | 09:25 | IN_PROGRESS; needs callback logs |
+| `INV-04` | Trace investigation | @payments-sme, ACK 09:19 | Error correlation by route and version | 09:24 | BLOCKED; needs queue access |
+| `MIT-02` | Mitigation | @ops-lead, ACK 09:19 | Traffic-shift proposal with guardrails; post-change measure | 09:23 | AWAITING_APPROVAL *(if tool supports)* |
+| `COM-01` | Communications | @comms-oncall, ACK 09:20 | CS update draft, approval/send status | 09:24 | IN_PROGRESS; needs SITREP |
+| `VER-01` | Verification | @ops-secondary, ACK 09:26 | Synthetics, backlog, post-change metrics | 09:38 | IN_PROGRESS; depends on MIT-02 |
 
-Khi triển khai bảng thật, nên đồng bộ trạng thái chính thức trong một incident tool hoặc một nơi tra cứu chuẩn. Bảng có thể cập nhật tự động từ chat, nhưng task owner phải kiểm tra các trường bị suy diễn sai và phản hồi các trạng thái quan trọng.
+In real deployments, sync official status in one incident tool or canonical lookup source. Boards can auto-update from chat, provided task owners verify any mis-inferred fields and respond to critical state changes.
 
-### 9.2. Không lạm dụng số lượng task
+### 9.2. Do Not Over-Fragment Tasks
 
-Nếu IC tạo hàng chục nhiệm vụ ngang hàng, chi phí theo dõi có thể vượt lợi ích. Tách nhiệm vụ khi:
+If the IC spawns dozens of peer tasks, tracking overhead outweighs benefits. Split tasks when:
 
-- Có **owner khác**, đầu ra khác hoặc quyền thao tác khác.
-- Một phần có thể hoàn thành và kiểm chứng độc lập.
-- Có phụ thuộc hoặc mốc báo quan trọng cần theo dõi riêng.
+- They have **different owners**, deliverables, or execution permissions.
+- One part can finish and be verified independently.
+- A key dependency or report-back checkpoint needs separate tracking.
 
-Ngược lại, các thao tác nhỏ như “mở dashboard, chọn region, xem biểu đồ” có thể là các bước trong một nhiệm vụ điều tra duy nhất. Dùng khả năng phán đoán để giữ bảng việc gọn, theo mục tiêu ưu tiên hiện tại.
+Conversely, small steps like "open dashboard, filter region, inspect chart" belong inside one investigation task. Exercise judgment to keep the board lean and tied to current priority objectives.
 
-## 10. Phụ thuộc, thay đổi ưu tiên và tránh thao tác xung đột
+## 10. Dependencies, Reprioritization, and Avoiding Conflicting Operations
 
-### 10.1. Khi một nhiệm vụ phải chờ nhiệm vụ khác
+### 10.1. When One Task Must Wait on Another
 
-Không phải mọi thứ đều phải chờ tuần tự. Phân biệt:
+Not everything must wait sequentially. Distinguish:
 
-- **Phụ thuộc cứng:** MIT-02 không được chuyển traffic trước khi có phê duyệt kỹ thuật bắt buộc.
-- **Phụ thuộc dữ liệu:** VER-01 cần số liệu sau thao tác MIT-02.
-- **Phụ thuộc một phần:** Ops có thể chuẩn bị rollback và đánh giá capacity trong khi Investigation tiếp tục kiểm tra nguyên nhân.
-- **Không phụ thuộc:** Comms có thể soạn bản tin ảnh hưởng đã xác nhận dù chưa rõ root cause.
+- **Hard dependency:** MIT-02 cannot shift traffic before mandatory engineering approval.
+- **Data dependency:** VER-01 requires metrics measured after MIT-02 executes.
+- **Partial dependency:** Ops can prepare rollback and check capacity while Investigation keeps verifying cause.
+- **Independent:** Comms can draft confirmed-impact updates even before root cause is known.
 
-Mẫu mô tả phụ thuộc:
+Dependency template:
 
 ```text
-[DEPENDENCY] MIT-02 cần:
-- [HARD] Quyền phê duyệt chuyển traffic từ authorized operator.
-- [SOFT] Kết quả INV-03 về rủi ro transaction để chỉnh guardrail.
-Song song: Ops kiểm tra capacity pool B và chuẩn bị tiêu chí rollback.
-Không thực thi phần có rủi ro cho đến khi các điều kiện bắt buộc được đáp ứng.
+[DEPENDENCY] MIT-02 requires:
+- [HARD] Traffic-shift approval from authorized operator.
+- [SOFT] INV-03 findings on transaction risk to refine guardrails.
+In parallel: Ops checks pool B capacity and prepares rollback criteria.
+Do not execute risky steps until mandatory preconditions are satisfied.
 ```
 
-Ghi rõ **nhiệm vụ chờ cái gì** và **phần nào vẫn làm được** giúp giảm thời gian nhàn rỗi mà không vi phạm an toàn.
+Stating clearly **what waits on what** and **what can still proceed** cuts idle time without compromising safety.
 
-### 10.2. Hai người cùng thay đổi một thành phần
+### 10.2. Two People Editing One Component Simultaneously
 
-Giả sử một SME muốn restart database pool để kiểm tra giả thuyết, trong khi Ops chuẩn bị chuyển traffic và người khác muốn deploy hotfix. IC/Ops phải chốt thứ tự thao tác, phạm vi, người có quyền và người theo dõi. Những thay đổi production có thể cần cơ chế khóa/thỏa thuận duy nhất theo runbook.
+Suppose an SME wants to restart a database pool to test a hypothesis while Ops prepares a traffic shift and someone else tries to deploy a hotfix. IC/Ops must lock execution order, scope, authorized operators, and monitors. Production changes may require exclusive locks/agreements per runbook.
 
-Một nhiệm vụ giao ra nên nêu **không tự tạo thay đổi production mới** khi đang có hành động khác chưa được phối hợp. Khi phát hiện xung đột, owner báo ngay và tạm dừng phần liên quan theo quy trình an toàn.
+Task assignments should explicitly prohibit **initiating uncoordinated production changes** while another action is underway. Upon spotting a conflict, the owner reports immediately and pauses the conflicting piece safely.
 
-### 10.3. Khi severity, ảnh hưởng hoặc ưu tiên thay đổi
+### 10.3. When Severity, Impact, or Priorities Change
 
-IC có thể dừng hoặc thay một task, nhưng cần ghi:
+The IC can halt or replace a task, recording:
 
-1. Thay đổi nào trong SITREP hoặc rủi ro khiến ưu tiên đổi.
-2. Task nào còn làm, task nào dừng/hủy, task nào cần bổ sung.
-3. Owner mới có ACK chưa; có thao tác dở cần đưa về trạng thái an toàn không.
-4. Thời điểm báo lại và người cần nhận thông tin có thay đổi không.
-5. Liên kết giữa task cũ và task mới để postmortem tái dựng quyết định.
+1. Which SITREP or risk shift triggered the reprioritization.
+2. Which tasks stay active, which stop/cancel, and which are added.
+3. Whether the new owner ACKed and whether in-flight actions must return to a safe state.
+4. Whether report-back checkpoints or recipients changed.
+5. Links between old and new tasks so the postmortem can reconstruct decisions.
 
-Không âm thầm bỏ một nhiệm vụ đã giao; người nhận có thể đang tiếp tục làm trên production theo ưu tiên cũ. Thông báo `CANCELLED`/`SUPERSEDED` cần được ACK khi có khả năng thao tác đang diễn ra.
+Never silently abandon an assigned task; the assignee might keep altering production under stale priorities. `CANCELLED`/`SUPERSEDED` notices require ACK whenever work may actively be running.
 
-## 11. Bàn giao nhiệm vụ khi đổi người hoặc đổi ca
+## 11. Handing Off Tasks Across Responders or Shifts
 
-Bàn giao bảo đảm **trách nhiệm và hiểu biết không bị đứt đoạn**. Một hành động gần hoàn tất có thể vẫn nguy hiểm nếu owner rời mà người mới không biết điều kiện dừng hoặc phạm vi thay đổi.
+Handoffs preserve **unbroken accountability and context**. An almost-finished action stays hazardous if the outgoing owner leaves without telling the incoming owner the stop conditions or change scope.
 
-### 11.1. Hợp đồng bàn giao
+### 11.1. Handoff Contract
 
-Một bản bàn giao cần có:
+A task handoff requires:
 
-- Incident ID, task ID, mục tiêu và độ ưu tiên hiện tại.
-- Trạng thái, việc đã hoàn tất và điều gì còn mở.
-- Bằng chứng, giả thuyết, kết luận bị bác bỏ và các đường dẫn cần thiết.
-- Các rủi ro, guardrail, thao tác production đang thực hiện hoặc chờ phê duyệt.
-- Phụ thuộc, chủ sở hữu liên quan và mốc báo lại mới.
-- Người nhận kế nhiệm **ACK rõ ràng** và đã có quyền/công cụ cần dùng.
-- Thời điểm chuyển trách nhiệm được công bố trong kênh/timeline.
+- Incident ID, task ID, objective, and current priority.
+- State, completed work, and open items.
+- Evidence, hypotheses, disproven conclusions, and required links.
+- Risks, guardrails, in-flight production actions, or pending approvals.
+- Dependencies, related owners, and updated report-back checkpoint.
+- Incoming owner **explicitly ACKs** with verified tool access.
+- Transfer timestamp announced in the channel/timeline.
 
 ```text
 [HANDOFF PROPOSED] INC-20260416-0042 | INV-03 | 10:00 ICT
-Owner cũ: @db-a -> đề xuất owner mới: @db-b
-Mục tiêu: Đối soát timeout/commit, xác minh không ghi trùng.
-Đã làm: Kiểm tra 120 request mẫu; có một số client timeout nhưng commit.
-Chưa làm: Đối chiếu callback backlog và phạm vi retry.
-Guardrail: Không replay/sửa trạng thái giao dịch nếu chưa có phê duyệt.
-Bằng chứng: <link>, timeline: <link>
-Phụ thuộc: @queue-oncall xác nhận quyền truy vấn.
-Báo lại kế tiếp: 10:12 ICT; báo ngay khi phát hiện ghi trùng.
-@db-b xin phản hồi [ACK HANDOFF INV-03] sau khi đọc và có quyền truy cập.
+Outgoing owner: @db-a -> proposed incoming owner: @db-b
+Objective: Reconcile timeouts/commits, verify no duplicate writes.
+Done: Checked 120 sample requests; some client timeouts committed.
+Remaining: Cross-check callback backlog and retry scope.
+Guardrail: Do not replay or alter transaction state without approval.
+Evidence: <link>, timeline: <link>
+Dependency: @queue-oncall confirming query access.
+Next report: 10:12 ICT; report immediately upon spotting duplicate writes.
+@db-b please reply [ACK HANDOFF INV-03] after reviewing and confirming access.
 
-[ACK HANDOFF INV-03] Tôi nhận INV-03 từ 10:00 ICT;
-đã xem bằng chứng, xác nhận guardrail và mốc báo 10:12.
+[ACK HANDOFF INV-03] Taking INV-03 from 10:00 ICT;
+reviewed evidence, confirmed guardrails and 10:12 report checkpoint.
 
-[OWNER UPDATE] INV-03: @db-a -> @db-b, hiệu lực 10:00 ICT.
+[OWNER UPDATE] INV-03: @db-a -> @db-b, effective 10:00 ICT.
 ```
 
-Nếu chưa có ACK, trách nhiệm không được coi là đã bàn giao. Người cũ hoặc người được quy định trong quy trình trực phải giữ đầu mối tạm/escalate, đồng thời tránh khiến ca cũ tiếp tục vô thời hạn mà không huy động dự phòng.
+Without an ACK, accountability has not transferred. The outgoing owner or runbook-designated interim keeps coverage/escalates, while avoiding keeping an expired shift on indefinitely without paging backup.
 
-### 11.2. Khi chủ việc đột ngột không liên lạc được
+### 11.2. When a Task Owner Suddenly Becomes Unreachable
 
-IC/Ops kiểm tra tình trạng thực tế từ task board và timeline, gọi backup, xác định có thao tác đang thực thi cần giám sát hoặc dừng an toàn. Không suy đoán chủ việc đã hoàn thành vì không phản hồi. Người nhận mới phải nêu rõ đã tiếp quản **việc cụ thể nào**, những tác vụ khác cần phân công lại ra sao.
+IC/Ops checks real status via the task board and timeline, pages backup, and identifies any in-flight operations needing monitoring or safe termination. Never assume the owner finished just because they stopped replying. The incoming owner must specify **which exact task they are taking over** and how remaining tasks get redistributed.
 
-## 12. Tình huống xuyên suốt: checkout lỗi và nguy cơ giao dịch trùng
+## 12. End-to-End Scenario: Checkout Errors and Duplicate Transaction Risk
 
-Giả sử một dịch vụ thương mại điện tử có Checkout API, Payments Service và hàng đợi callback. Tại APAC, lỗi 5xx tăng bất thường, synthetic checkout thất bại và hỗ trợ khách hàng nhận phản ánh không thể hoàn tất thanh toán. Các con số, mã, vai trò và thời điểm dưới đây là **dữ liệu mô phỏng**.
+Assume an e-commerce service with Checkout API, Payments Service, and a callback queue. In APAC, 5xx errors surge, synthetic checkout fails, and support hears users cannot complete payments. IDs, metrics, roles, and times below are **simulated data**.
 
-Incident được tuyên bố với ID `INC-20260416-0042`, severity tạm `SEV-2` và IC đã nhận điều phối. Mục tiêu chung: **giảm checkout thất bại, tránh mất/ghi trùng giao dịch và kiểm chứng khôi phục bằng dữ liệu người dùng thực tế**.
+Incident `INC-20260416-0042` is declared with provisional `SEV-2` and an active IC. Overall objective: **reduce failed checkouts, avoid lost/duplicate transactions, and verify recovery with real user data**.
 
-### 12.1. Giao việc theo các mục tiêu ngắn hạn
+### 12.1. Assigning Tasks Against Short-Term Objectives
 
-| Giờ ICT | Task và người nhận | Kết quả phải báo | Điểm báo lại |
+| Time (ICT) | Task and Assignee | Required Output | Report By |
 | --- | --- | --- | --- |
-| **09:16** | `INV-01`: @sre-a xác nhận phạm vi lỗi theo route/region, ACK 09:17 | Metric có cửa sổ và mẫu số; vùng/version bị ảnh hưởng | 09:22 |
-| **09:17** | `INV-03`: @db-a đối soát timeout/commit, ACK 09:18 | Kết luận theo mẫu, rủi ro retry/replay, giới hạn dữ liệu | 09:25 |
-| **09:18** | `MIT-02`: @ops-a đánh giá phương án chuyển traffic, ACK 09:19 | Đề xuất, capacity, điều kiện dừng, phê duyệt cần thiết | 09:23 |
-| **09:19** | `COM-01`: @comms-a soạn bản tin CS, ACK 09:20 | Dự thảo dựa trên tác động đã xác minh, nơi cần duyệt | 09:24 |
-| **09:26** | `VER-01`: @ops-b xác minh kết quả sau can thiệp, ACK 09:26 | Synthetic, 5xx theo vùng, backlog và rủi ro còn lại | 09:38 |
+| **09:16** | `INV-01`: @sre-a verify error scope by route/region, ACK 09:17 | Metrics with window and denominator; affected regions/versions | 09:22 |
+| **09:17** | `INV-03`: @db-a reconcile timeouts/commits, ACK 09:18 | Sample conclusion, retry/replay risk, data caveats | 09:25 |
+| **09:18** | `MIT-02`: @ops-a assess traffic-shift option, ACK 09:19 | Proposal, capacity, stop conditions, required approvals | 09:23 |
+| **09:19** | `COM-01`: @comms-a draft CS update, ACK 09:20 | Draft from verified impact, approval target | 09:24 |
+| **09:26** | `VER-01`: @ops-b verify post-action results, ACK 09:26 | Synthetics, 5xx by region, backlog, residual risks | 09:38 |
 
-Trong các task trên, **INV-03** có thể phát hiện rủi ro khiến **MIT-02** phải đổi phương án. **COM-01** không cần chờ tìm ra nguyên nhân mới bắt đầu soạn thông báo; chỉ cần biết tác động và điều chưa rõ.
+Among these, **INV-03** may uncover a risk forcing **MIT-02** to pivot. **COM-01** does not wait for root cause to start drafting—knowing impact and unknowns suffices.
 
-### 12.2. Báo sớm một phát hiện làm đổi kế hoạch
+### 12.2. Early Report Changing the Plan
 
 ```text
 09:21 [EARLY REPORT][INV-03]
-Một số request checkout timeout ở client nhưng được ghi giao dịch thành công.
-Mẫu đối soát chưa đủ để định lượng tất cả request; chưa có bằng chứng ghi trùng.
-Đề nghị không replay batch cho đến khi xác minh retry/idempotency.
-Owner vẫn đang điều tra, report_by 09:25 không đổi.
+Some checkout requests timed out at client yet committed successfully.
+Sample insufficient to quantify all requests; no duplicate-write proof yet.
+Recommend NO batch replay until retry/idempotency verified.
+Owner still investigating; 09:25 report_by unchanged.
 
 09:21 [IC DECISION]
-Ghi rủi ro vào SITREP. MIT-02 phải đánh giá tác động dữ liệu;
-không mở task replay hàng đợi khi chưa có chứng cứ và phê duyệt.
-@comms-a được thông báo có rủi ro chưa xác minh; không công bố suy đoán.
+Log risk in SITREP. MIT-02 must evaluate data impact;
+do not open queue-replay task before evidence and approval.
+@comms-a notified of unverified risk; do not publish speculation.
 
 09:23 [REPORT][MIT-02]
-Đã chuẩn bị phương án chuyển traffic từng phần, có capacity và đường lui.
-Cần approval theo runbook; chưa thực thi. Owner @ops-a chờ quyết định.
+Prepared partial traffic-shift plan with capacity and fallback path.
+Requires runbook approval; not yet executed. Owner @ops-a awaiting decision.
 
 09:24 [DECISION]
-Người có thẩm quyền cho phép thực hiện trong phạm vi ghi tại D-03.
-Ops tiến hành từng phần, ghi before/after; nếu pool đích quá tải thì dừng.
+Authorized approver permits execution within scope logged in D-03.
+Ops proceeds incrementally, recording before/after; halt if target pool overloads.
 ```
 
-Tin báo `EARLY REPORT` có giá trị dù task chưa tới `report_by` và chưa hoàn tất; nó ngăn một hành động nguy hiểm. IC phản hồi bằng quyết định rõ ràng có người thực hiện, giới hạn và nơi ghi.
+The `EARLY REPORT` delivers value before `report_by` and before completion—it stops a dangerous action. The IC responds with a clear decision specifying executor, boundaries, and record link.
 
-### 12.3. Hoàn thành thao tác nhưng chưa hoàn thành mục tiêu
+### 12.3. Action Completed, Objective Not Yet Met
 
 ```text
 09:29 [RESULT][MIT-02]
-Chuyển traffic đã thực hiện đúng phạm vi phê duyệt; Gateway 5xx giảm
-từ ~16% xuống ~5% trong cửa sổ so sánh. Synthetic còn thất bại tại một vùng.
-Đề nghị đóng phần "thực thi chuyển traffic" sau xác minh cấu hình;
-chuyển task VER-01 tiếp tục kiểm tra khôi phục.
+Traffic shift executed within approved scope; Gateway 5xx dropped
+from ~16% to ~5% in comparison window. Synthetics still failing in one region.
+Recommend closing "execute traffic shift" portion after config check;
+hand off to VER-01 for ongoing recovery verification.
 
 09:30 [STATUS][VER-01]
-IN_PROGRESS; cần đủ cửa sổ quan sát, theo dõi backlog và kết quả đối soát.
-Báo lại trước 09:38; chưa đủ bằng chứng để nói phục hồi hoàn toàn.
+IN_PROGRESS; need full observation window, backlog monitoring, reconciliation results.
+Report back before 09:38; insufficient evidence to declare full recovery.
 
 09:31 [COMMS UPDATE][COM-01]
-Thông tin đã duyệt: dịch vụ đang cải thiện, vẫn tiếp tục kiểm tra.
-Cập nhật tiếp theo đúng mốc công bố; không đưa ETA chưa có cơ sở.
+Approved update: service improving, verification ongoing.
+Next update on published schedule; no unfounded ETA given.
 ```
 
-Điểm mấu chốt: **“hoàn thành MIT-02” không phải “đã khôi phục incident”**. Kết quả một nhiệm vụ tạo đầu vào cho task khác và cho SITREP mới. Mọi task dùng cùng mã incident; thông báo không thể đi xa hơn bằng chứng.
+Key point: **"MIT-02 completed" does not equal "incident recovered."** One task's result feeds another task and the refreshed SITREP. All tasks share the same incident ID; communications must never outrun evidence.
 
-### 12.4. Xử lý nhiệm vụ trễ vì blocker
+### 12.4. Handling a Task Delayed by a Blocker
 
-Nếu 09:25 `INV-03` chưa đối soát xong vì thiếu quyền truy vấn callback, owner vẫn phải gửi báo cáo đúng giờ:
+If by 09:25 `INV-03` remains unfinished due to lacking callback-log permissions, the owner still reports on time:
 
 ```text
 [REPORT][INV-03] 09:25 ICT
-Đã đối soát 40 request; phần callback chưa kiểm tra vì thiếu quyền.
-Không có cơ sở kết luận ảnh hưởng toàn vùng.
-Đề nghị IC gọi queue-oncall có quyền, tiếp tục đối soát phần đã truy cập.
-Báo lại: 09:35 ICT; cảnh báo ngay nếu có dấu hiệu ghi trùng.
+Reconciled 40 requests; callback portion unchecked due to missing permissions.
+No basis to generalize across entire region.
+Ask IC to page authorized queue-oncall; continuing reconciliation on accessible slice.
+Next report: 09:35 ICT; alert immediately upon duplicate-write signs.
 ```
 
-IC có thể giao `INV-05` cho queue-oncall để xử lý blocker hoặc chuyển phần đó sang SME có quyền, đồng thời giữ @db-a chịu trách nhiệm tổng hợp kết quả `INV-03`. Cách này tránh đánh dấu “quá hạn” như một kết luận lỗi cá nhân, mà làm rõ vấn đề nguồn lực và quyền truy cập cần giải quyết.
+The IC can assign `INV-05` to `queue-oncall` to clear the blocker or delegate that slice to an authorized SME while keeping `@db-a` accountable for consolidating `INV-03`. This avoids labeling the delay as "overdue" personal fault and instead surfaces resource/access issues to solve.
 
-### 12.5. Khi chuyển sang xác nhận khôi phục
+### 12.5. Moving to Recovery Verification
 
-Ops tổng hợp bằng chứng synthetic, error rate, giao dịch, backlog và các phép đo theo tiêu chí runbook. Người có thẩm quyền xác nhận khôi phục và IC cập nhật trạng thái incident, sau đó Comms truyền thông. Các công việc hậu kiểm như root cause, cải tiến runbook, quan sát transaction và diễn tập được chuyển thành **action items sau sự cố** có owner và lịch thực hiện riêng. Không giữ một task “đang làm” vô hạn chỉ vì có cải tiến dài hạn.
+Ops gathers synthetic, error-rate, transaction, backlog, and other runbook metrics. The authorized role confirms recovery and the IC updates incident state, followed by Comms updates. Follow-up work—root cause, runbook improvements, transaction audits, and drills—moves to **post-incident action items** with separate owners and schedules. Never keep a task "in progress" indefinitely just because long-term improvements remain.
 
-## 13. Dùng công cụ và tự động hóa mà vẫn giữ tính trách nhiệm
+## 13. Using Tooling and Automation While Preserving Accountability
 
-Trong công cụ quản lý sự cố, một task có thể tồn tại dưới dạng issue, checklist, board card hoặc đối tượng con của incident. Ví dụ dữ liệu có cấu trúc:
+Inside an incident-management tool, a task may be an issue, checklist item, board card, or sub-object of the incident. Structured data example:
 
 ```yaml
 incident_id: INC-20260416-0042
 task_id: INV-03
-title: "Đối soát request checkout timeout với transaction commit"
-objective: "Xác minh rủi ro ghi trùng và dữ liệu khi retry"
+title: "Reconcile timed-out checkout requests against transaction commits"
+objective: "Verify duplicate-write and retry data risks"
 workstream: investigation
 owner: db-oncall
 acknowledged_at: "2026-04-16T09:18:00+07:00"
@@ -584,144 +584,144 @@ scope:
   region: APAC
   window: "2026-04-16T09:09:00+07:00/2026-04-16T09:16:00+07:00"
 expected_output:
-  - "Kết quả đối soát theo mẫu và nguồn chứng cứ"
-  - "Giới hạn kết luận và đề xuất an toàn với retry/replay"
+  - "Sample reconciliation results and evidence links"
+  - "Conclusion caveats and safe retry/replay recommendations"
 guardrails:
-  - "Chỉ dùng truy vấn và quyền đã được cấp"
-  - "Không sửa dữ liệu hoặc replay nếu chưa có phê duyệt"
+  - "Use only authorized queries and permissions"
+  - "Do not modify data or replay without approval"
 report_by: "2026-04-16T09:25:00+07:00"
 escalate_on:
-  - "Dấu hiệu ghi trùng hoặc mất dữ liệu"
-  - "Không thể truy cập dữ liệu cần thiết"
+  - "Signs of duplicate writes or data loss"
+  - "Inability to access required data"
 dependencies:
-  - "Quyền đọc callback từ queue-oncall"
-incident_timeline_url: "<đường dẫn nội bộ>"
+  - "Callback read access from queue-oncall"
+incident_timeline_url: "<internal link>"
 ```
 
-Đây chỉ là **mẫu minh họa của bản ghi vận hành**, không phải định dạng metadata bài học và không yêu cầu mọi công cụ dùng chính xác các khóa trên. Khi hệ thống tự động tạo task, cần kiểm soát trạng thái ACK, kết nối đến incident chuẩn và tránh tạo nhiệm vụ trùng do retry; đặc biệt không tự chuyển sang DONE chỉ vì bot nhận được một tin nhắn có từ “xong”.
+This is purely an **illustrative operational record**, not lesson metadata, and does not mandate exact key names across tools. When systems auto-create tasks, enforce ACK states, bind to the canonical incident, and guard against duplicate task creation on retries; especially never auto-transition to DONE just because a bot spots the word "done" in chat.
 
-### 13.1. Kiểm tra tự động hữu ích
+### 13.1. Useful Automated Checks
 
-- Task có ID, incident ID, owner và đường dẫn đến nguồn sự thật chuẩn.
-- Owner đã ACK trước khi chuyển trạng thái thực hiện, hoặc có nhãn tạm rõ.
-- `report_by` có timestamp kèm múi giờ và cơ chế nhắc/chuyển cấp theo chính sách.
-- Task hoàn tất có bằng chứng/đầu ra, người xác minh hoặc lý do hủy.
-- Thao tác có rủi ro nêu rõ yêu cầu phê duyệt và điểm dừng.
-- Task phụ thuộc có chủ sở hữu gỡ blocker; không đợi vô hạn.
-- Task đổi owner có ACK bàn giao và lịch sử người phụ trách.
-- Trạng thái task/incident không mâu thuẫn: đóng task kỹ thuật không tự đóng incident.
+- Tasks carry an ID, incident ID, owner, and link to the canonical source of truth.
+- Owners ACK before transitioning to active execution, or carry a clear interim flag.
+- `report_by` includes timezone-aware timestamps and policy-aligned reminders/escalations.
+- Completed tasks link evidence/deliverables and verifier, or cancellation rationale.
+- Risky actions explicitly surface approval requirements and stop conditions.
+- Dependent tasks name who clears blockers; nothing waits indefinitely.
+- Reassigned tasks record handoff ACKs and ownership history.
+- Task and incident states never contradict: closing a technical task never auto-closes the incident.
 
-Tự động hóa giúp tránh quên và bớt thủ công, **không thay thế phán đoán an toàn**, quy trình quyền hạn và con người xác nhận trách nhiệm.
+Automation cuts toil and forgetfulness, **never replacing safety judgment**, permission workflows, or human acceptance of accountability.
 
-## 14. Các lỗi thường gặp và cách sửa
+## 14. Common Mistakes and Fixes
 
-| Phản mẫu | Hệ quả | Cách sửa |
+| Anti-Pattern | Consequence | Fix |
 | --- | --- | --- |
-| “@team ai rảnh kiểm tra giúp” | Không có người chịu trách nhiệm thực tế | Chỉ định một owner, yêu cầu ACK hoặc gọi backup. |
-| “Xem database đi” | Không rõ câu hỏi, phạm vi, kết quả | Nêu metric/giao dịch/giả thuyết cần kiểm chứng và đầu ra. |
-| “Báo khi nào xong” | IC không biết tiến độ, bỏ lỡ quyết định | Đặt `report_by` và điều kiện báo khẩn. |
-| “Đã tag” = “đã nhận việc” | Có khoảng trống owner | Đặt `PENDING_ACK` tới khi có chấp nhận rõ ràng. |
-| Hai người đều được giao sửa cùng cấu hình | Hành động xung đột hoặc làm nhiễu kiểm chứng | Một đầu mối phối hợp, thứ tự tác vụ, quyền thay đổi và guardrail. |
-| “Deploy/rollback đã chạy nên task và incident DONE” | Bỏ qua kiểm chứng ảnh hưởng thực tế | Tách task thực thi với task xác minh và trạng thái incident. |
-| Khi không hoàn thành thì im lặng | Blocker không được giải quyết, tải IC tăng | Báo đúng `report_by` với việc đã làm, rào cản và quyết định cần. |
-| Tự đổi người nhận trong ticket | Người mới chưa ACK, việc có thể bị bỏ | Gửi handoff rõ và cập nhật owner sau khi xác nhận. |
-| Đặt một ETA khôi phục từ hạn công việc | Gây kỳ vọng sai, thúc đẩy hành động vội | Dùng mốc báo lại; chỉ đưa ETA dựa trên bằng chứng. |
-| Kết luận “chắc do deploy” khi chưa kiểm chứng | Điều tra thiên lệch, quyết định sai | Ghi giả thuyết, bằng chứng ủng hộ/phản bác và phép thử. |
-| Nhiệm vụ được gọi hoàn tất nhưng không lưu kết quả | Timeline không thể tái dựng | Ghi nguồn, thời điểm, phạm vi, kết luận và người xác nhận. |
-| Chỉ đo tốc độ ACK để đánh giá cá nhân | Khuyến khích xác nhận cho có | Xem tải, quyền truy cập, hiệu quả đầu ra và điều kiện hệ thống. |
+| "@team anyone free please check" | Nobody truly owns the task | Name one owner, require ACK, or page backup. |
+| "Check the database" | Unclear question, scope, and output | State metric/transaction/hypothesis to check and deliverable. |
+| "Ping me when it's done" | IC loses visibility, misses decisions | Set `report_by` and urgent-notification triggers. |
+| "@mentioned" = "accepted" | Ownership gap | Keep `PENDING_ACK` until explicit acceptance. |
+| Two people tasked with editing the same config | Conflicting changes or muddied verification | Single change coordinator, task sequencing, change lock, guardrails. |
+| "Deploy/rollback ran, so task and incident DONE" | Skips verifying real user impact | Separate execution tasks, verification tasks, and incident state. |
+| Staying silent when unfinished | Blockers fester, IC load spikes | Report on time at `report_by` with progress, blockers, and needed decisions. |
+| Quietly reassigning owner in a ticket | New owner has not ACKed, work risks dropping | Send explicit handoff and update owner after confirmation. |
+| Turning a task deadline into recovery ETA | Creates false expectations, rushes actions | Use report-back checkpoints; share ETA only when evidence-backed. |
+| Concluding "must be the deploy" unverified | Biases investigation, drives bad decisions | Log hypotheses, supporting/refuting evidence, and tests. |
+| Marking task done without saving output | Timeline cannot be reconstructed | Record source, timestamp, scope, conclusion, and verifier. |
+| Measuring ACK speed alone to judge individuals | Encourages rubber-stamp ACKs | Evaluate load, access rights, deliverable quality, and system conditions. |
 
-Các phản mẫu là điểm quan sát để cải tiến tổ chức: lịch trực, runbook, quyền truy cập, mẫu assignment, công cụ theo dõi và điều phối. Trong **postmortem không đổ lỗi**, cần hỏi vì sao một người không thể nhận task hoặc vì sao lời giao việc khó hiểu, thay vì quy trách nhiệm chỉ từ timestamp.
+Anti-patterns signal where to improve the organization: rotations, runbooks, permissions, assignment templates, tracking tools, and coordination. In a **blameless postmortem**, ask why someone could not accept a task or why instructions were unclear, rather than blaming individuals from timestamps.
 
-## 15. Checklist dùng ngay trong ca trực
+## 15. Ready-to-Use Shift Checklist
 
-**Trước khi giao:**
+**Before assigning:**
 
-- [ ] Có incident ID, mục tiêu ưu tiên và kênh điều phối chính.
-- [ ] Việc có ý nghĩa đối với giảm ảnh hưởng, điều tra rủi ro hoặc truyền thông.
-- [ ] Một owner chính được gọi đích danh, có quyền/năng lực phù hợp; chưa ACK thì vẫn ghi chờ nhận.
-- [ ] Có phạm vi, đầu ra cần trả lại và điều kiện kiểm chứng.
-- [ ] Có điểm báo cáo lại, khác với hạn hoàn thành hay ETA khôi phục.
-- [ ] Giới hạn an toàn, quyền phê duyệt, phụ thuộc và điều kiện báo ngay đã rõ.
-- [ ] Không trùng hoặc xung đột với task đang làm khác.
+- [ ] Incident ID, priority objective, and primary coordination channel exist.
+- [ ] Task meaningfully advances impact reduction, risk investigation, or communications.
+- [ ] One primary owner is named with matching permissions/skills; un-ACKed stays pending.
+- [ ] Scope, required deliverable, and verification criteria are stated.
+- [ ] Report-back checkpoint is set, distinct from completion target or recovery ETA.
+- [ ] Safety guardrails, approval needs, dependencies, and immediate-escalation triggers are clear.
+- [ ] No duplication or conflict with other active tasks.
 
-**Trong khi thực hiện:**
+**During execution:**
 
-- [ ] Owner đã ACK, trạng thái/đường dẫn được cập nhật.
-- [ ] Có báo cáo đúng giờ dù chưa xong; thay đổi lớn/rủi ro được báo ngay.
-- [ ] Mọi blocker được nêu rõ cùng người/quyền cần xử lý.
-- [ ] Quyết định production quan trọng có người có thẩm quyền, owner và bằng chứng.
-- [ ] IC/Ops cân bằng lại nhiệm vụ khi severity/phạm vi hoặc nguồn lực thay đổi.
+- [ ] Owner has ACKed; state/links updated.
+- [ ] On-time report-back arrives even if unfinished; major shifts/risks reported immediately.
+- [ ] Every blocker specifies who/what permission is needed to clear it.
+- [ ] Major production decisions record approver, owner, and evidence.
+- [ ] IC/Ops rebalances tasks as severity, scope, or capacity shifts.
 
-**Khi kết thúc, hủy hoặc bàn giao:**
+**Upon completion, cancellation, or handoff:**
 
-- [ ] Kết quả được đánh giá so với mục tiêu và điều kiện hoàn thành của task.
-- [ ] Timeline lưu thời điểm, phạm vi, chứng cứ và kết luận.
-- [ ] Phân biệt task kỹ thuật DONE với incident RECOVERED/RESOLVED.
-- [ ] Task bị hủy có lý do và người nhận thông báo, thao tác đang chạy được xử lý an toàn.
-- [ ] Chủ nhiệm vụ mới ACK trước khi chủ cũ rời; mốc báo tiếp theo vẫn còn hiệu lực.
-- [ ] Việc hậu kiểm dài hạn được chuyển thành action item sau sự cố có owner rõ.
+- [ ] Outcome evaluated against task objective and done criteria.
+- [ ] Timeline stores timestamps, scope, evidence, and conclusions.
+- [ ] Technical task DONE distinguished from incident RECOVERED/RESOLVED.
+- [ ] Cancelled tasks record rationale and notify assignees; in-flight steps safely halted.
+- [ ] Incoming owner ACKs before outgoing owner leaves; next report checkpoint stays active.
+- [ ] Long-term follow-ups move to owned post-incident action items.
 
-## 16. Bài tập thực hành và tự đánh giá
+## 16. Practice Exercises and Self-Assessment
 
-### Bài tập A — Sửa một lời giao việc thiếu trách nhiệm
+### Exercise A — Fixing an Unaccountable Assignment
 
-IC nhắn: “@backend kiểm tra lỗi đăng nhập giúp, có gì báo.” Thời điểm hiện tại là 14:05 ICT, Auth API ở EU có tỷ lệ 5xx tăng, synthetic login tại Frankfurt thất bại. Chưa rõ nguyên nhân và ảnh hưởng theo loại thiết bị.
+IC messages: "@backend check login errors please, let us know." Current time is 14:05 ICT; EU Auth API 5xx is rising, Frankfurt synthetic login fails. Cause and device-type impact remain unknown.
 
-**Yêu cầu:** Viết lại lời giao việc với một owner, phạm vi, câu hỏi cần trả lời, đầu ra có nguồn, điểm báo lại và điều kiện báo khẩn. Không giả định người nhận đã ACK.
+**Prompt:** Rewrite the assignment with one owner, scope, questions to answer, sourced deliverable, report-back checkpoint, and urgent triggers. Do not assume ACK.
 
-*Gợi ý đáp án:* Giao `INV-01` cho `@auth-oncall` xác minh lỗi theo region/client/version, so sánh baseline, báo error rate kèm cửa sổ và synthetic end-to-end; yêu cầu ACK, báo lại tại mốc do IC thống nhất (ví dụ 14:13 ICT); báo ngay nếu phát hiện tác động rộng, rủi ro tài khoản hoặc dữ liệu nhạy cảm. Không gọi “do deploy mới” khi chưa có chứng cứ.
+*Suggested answer:* Assign `INV-01` to `@auth-oncall` to verify errors by region/client/version vs. baseline, reporting windowed error rates and end-to-end synthetics; require ACK, report back at IC's agreed checkpoint (e.g., 14:13 ICT); escalate immediately upon wide impact, account risks, or sensitive data involvement. Do not claim "caused by recent deploy" without proof.
 
-### Bài tập B — Báo lại khi chưa hoàn thành
+### Exercise B — Reporting Back When Incomplete
 
-Bạn nhận task đối soát một nhóm request có nguy cơ retry trùng, cam kết báo lúc 09:25. Đến 09:24 mới kiểm tra được 20 mẫu do không có quyền đọc queue. Chưa thấy bằng chứng ghi trùng ở 20 mẫu này.
+You own reconciling a batch of requests at risk of duplicate retry, due at 09:25. By 09:24 you have checked only 20 samples because you lack queue read access. No duplicates appear in those 20.
 
-**Yêu cầu:** Viết bản báo lại lúc 09:25 mà không che giấu blocker hoặc khẳng định quá phạm vi.
+**Prompt:** Write the 09:25 report without hiding the blocker or overclaiming.
 
-*Gợi ý đáp án:* Ghi đã kiểm tra 20 mẫu, **chưa thấy ghi trùng trong mẫu đã kiểm tra**, không suy rộng toàn bộ giao dịch; nêu cần quyền queue, ai có thể cấp và phần nào có thể tiếp tục; đặt mốc báo lại mới, yêu cầu IC/owner có quyền hỗ trợ; không replay khi chưa được phép.
+*Suggested answer:* State 20 samples checked, **no duplicates observed within inspected sample**, without generalizing to all transactions; state missing queue access, who can grant it, and what slice can continue; set a revised report checkpoint and ask IC/authorized owner for support; do not replay without authorization.
 
-### Bài tập C — Phân biệt task DONE và incident resolved
+### Exercise C — Separating Task DONE from Incident Resolved
 
-Ops thông báo “rollback hoàn tất, 5xx giảm từ 15% xuống 4%”. Synthetic checkout vẫn thất bại ở một vùng, backlog chưa kiểm tra. IC có nên đóng cả nhiệm vụ xác minh và incident không?
+Ops reports "rollback complete, 5xx down from 15% to 4%." Synthetic checkout still fails in one region, backlog unverified. Should the IC close both the verification task and the incident?
 
-*Gợi ý đáp án:* Chưa. Có thể xác nhận task thao tác rollback đã hoàn tất nếu version/phạm vi được kiểm chứng; nhưng giao hoặc giữ task xác minh chức năng, transaction/backlog và quan sát ổn định theo runbook. SITREP ghi “đang cải thiện”; Comms không tuyên bố khôi phục hoàn toàn.
+*Suggested answer:* Not yet. Confirm the rollback execution task done if version/scope are verified; keep or assign tasks verifying user flows, transaction/backlog state, and stability per runbook. SITREP says "improving"; Comms must not announce full recovery.
 
-### Bài tập D — Bàn giao khi việc đang bị chặn
+### Exercise D — Handing Off a Blocked Task
 
-Owner `INV-03` hết ca lúc 10:00 ICT; đã đối soát 120 giao dịch nhưng còn thiếu callback logs. Người kế nhiệm chưa phản hồi. Hãy viết:
+Owner of `INV-03` goes off shift at 10:00 ICT; reconciled 120 transactions but still lacks callback logs. Successor has not replied. Write:
 
-1. Một `[HANDOFF PROPOSED]` có tình trạng, nguồn dữ kiện, blocker, guardrail và `report_by`.
-2. Một câu hỏi yêu cầu người mới ACK.
-3. Một `[OWNER UPDATE]` chỉ phát hành **sau khi** nhận ACK.
+1. A `[HANDOFF PROPOSED]` showing state, data sources, blocker, guardrails, and `report_by`.
+2. An explicit ACK request to the incoming owner.
+3. An `[OWNER UPDATE]` to be sent **only after** receiving ACK.
 
-*Gợi ý đáp án:* Không đổi owner hiện hành thành “đã bàn giao” khi người mới còn im lặng. IC gọi người dự phòng theo quy trình, bảo đảm có người giữ đầu mối tạm cho đến lúc tiếp nhận.
+*Suggested answer:* Never flip current owner to "handed off" while the successor stays silent. The IC pages backup per rotation rules to maintain interim coverage until accepted.
 
-### Bài tập E — Diễn tập ba luồng trong 10–15 phút
+### Exercise E — 10–15 Minute Three-Workstream Drill
 
-Chia nhóm thành IC, Investigation owner, Mitigation owner, Comms owner và người ghi timeline (có thể kiêm ở quy mô nhỏ). Phát một kịch bản Auth API suy giảm, rồi thay đổi bằng chứng hai lần:
+Divide into IC, Investigation owner, Mitigation owner, Comms owner, and timeline scribe (dual-hatting acceptable at small scale). Start with an Auth API degradation scenario, then inject two evidence shifts:
 
-1. **Ban đầu:** synthetic login lỗi ở EU; chưa rõ nguyên nhân.
-2. **Lần thứ hai:** lỗi tăng mạnh tại một route, đề xuất chuyển traffic nhưng thiếu approval.
-3. **Lần thứ ba:** sau can thiệp, 5xx giảm nhưng báo cáo khách hàng vẫn nêu đăng nhập thất bại.
+1. **Initial:** EU synthetic login fails; cause unknown.
+2. **Second:** errors spike on one route; traffic shift proposed without approval.
+3. **Third:** post-intervention, 5xx falls yet customer reports still mention failed logins.
 
-Nhóm thực hành:
+The team practices:
 
-- Giao tối thiểu ba task với owner, ACK, đầu ra và `report_by`.
-- Cho một task bị `BLOCKED` và giải quyết qua escalation.
-- Gửi một báo cáo sớm làm thay đổi quyết định giảm thiểu.
-- Đóng một task đúng điều kiện, giữ mở task xác minh còn thiếu.
-- Ghi một bàn giao owner có ACK và lưu kết quả vào timeline.
+- Assigning at least three tasks with owners, ACKs, deliverables, and `report_by`.
+- Handling one `BLOCKED` task and resolving it via escalation.
+- Sending one early report that alters the mitigation decision.
+- Closing one task validly while keeping incomplete verification open.
+- Logging one owner handoff with ACK into the timeline.
 
-Quan sát viên không đánh giá ai nói nhiều hơn. Họ kiểm tra một người đến muộn có biết **task nào đang mở, ai nhận thật, đầu ra nào sắp có, blocker nào cần xử lý, quyết định nào còn chờ và lần cập nhật tiếp khi nào** chỉ từ kênh điều phối và bản ghi sự cố.
+Observers do not score who talked most. They check whether a latecomer can identify **which tasks are open, who truly owns them, which deliverables are imminent, which blockers need action, which decisions await, and when the next update arrives** solely from the coordination channel and incident record.
 
-### Câu hỏi ôn tập
+### Review Questions
 
-1. Vì sao “đã tag tên” hoặc “đã ACK pager” chưa đủ để coi một nhiệm vụ đã được nhận?
-2. Một task có nhiều người cùng làm thì ai phải tổng hợp kết quả cho IC?
-3. Điểm báo lại khác hạn hoàn thành và ETA khôi phục ở chỗ nào?
-4. Chủ việc cần báo những gì nếu đến giờ vẫn bị chặn và chưa có kết quả?
-5. Lệnh rollback thành công có chứng minh người dùng đã khôi phục không?
-6. Khi task A và task B cùng định thay đổi một thành phần, ai cần quyết định thứ tự và giới hạn?
-7. Điều gì bảo đảm bàn giao task không làm đứt quãng trách nhiệm?
-8. Để postmortem tái dựng quyết định, báo cáo task phải lưu những dữ kiện gì?
+1. Why are "@mentioning someone" or "acknowledging a pager" insufficient to consider a task accepted?
+2. When multiple people collaborate on a task, who must synthesize results for the IC?
+3. How does a report-back checkpoint differ from a completion target and a recovery ETA?
+4. What must a task owner report if they remain blocked with no final result at the deadline?
+5. Does a successful rollback command prove users have recovered?
+6. When task A and task B both intend to alter the same component, who must decide sequence and boundaries?
+7. What prevents accountability gaps during a task handoff?
+8. To enable a postmortem to reconstruct decisions, what facts must task reports preserve?
 
-**Kết quả mong đợi:** Người học có thể chuyển các yêu cầu ứng phó thành **nhiệm vụ được nhận trách nhiệm thật sự**, với mục tiêu, phạm vi, bằng chứng cần trả lại, mốc báo cáo và giới hạn an toàn; nhờ đó Incident Command điều phối được các hoạt động song song, xử lý blocker kịp thời và xác minh tác động thực tế trước khi kết luận đã khôi phục.
+**Expected outcome:** Learners can turn response needs into **truly owned tasks** with clear objectives, scope, deliverables, report-back checkpoints, and safety guardrails—enabling Incident Command to run parallel streams, clear blockers promptly, and verify actual user impact before concluding recovery.

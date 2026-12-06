@@ -1,69 +1,69 @@
-# Đọc hoặc ghi nhiều khóa và quy tắc đối chiếu từng kết quả
+# Multi-Key Reads or Writes and Per-Item Result Correlation Rules
 
-## 1. Vì sao thao tác nhiều khóa cần một hợp đồng riêng?
+## 1. Why Do Multi-Key Operations Need Their Own Contract?
 
-Trong ứng dụng Java dùng MongoDB, Redis, Cassandra hoặc Neo4j, một thao tác đọc nhiều mã sản phẩm có thể trông đơn giản: nhận danh sách ID, trả danh sách sản phẩm. Nhưng kết quả thực tế có thể **không cùng số phần tử**, **không cùng thứ tự**, có **ID lặp**, có bản ghi **không tồn tại**, hoặc một phần các thao tác ghi đã hoàn thành trước khi lỗi xảy ra.
+In Java applications using MongoDB, Redis, Cassandra, or Neo4j, reading multiple product IDs may look straightforward: take a list of IDs, return a list of products. Yet actual results can have a **different element count**, a **different order**, **duplicate IDs**, **missing records**, or **partial writes** completed before an error occurred.
 
-Xét yêu cầu lấy bốn sản phẩm:
+Consider requesting four products:
 
 ```text
-Đầu vào (theo vị trí):
+Input (by position):
 [0] P-10
 [1] P-99
 [2] P-10
 [3] P-20
 
-Kho dữ liệu đang có: P-10, P-20; không có P-99.
+Datastore contains: P-10, P-20; P-99 is absent.
 ```
 
-Một `Map<String, Product>` chứa `P-10` và `P-20` có thể hữu ích cho tra cứu nội bộ, nhưng **không trực tiếp biểu diễn kết quả tương ứng với bốn lần yêu cầu**: hai vị trí 0 và 2 cùng hỏi `P-10`, còn vị trí 1 phải được trả một trạng thái “không tồn tại” có chủ đích.
+A `Map<String, Product>` containing `P-10` and `P-20` is useful for internal lookups, yet **does not directly represent the four requested positions**: positions 0 and 2 both ask for `P-10`, while position 1 must receive an explicit "not found" status.
 
-Ở chiều ghi, vấn đề khó hơn: nếu gửi một lô 100 thao tác, xảy ra timeout sau 60 thao tác thì có thể không biết chắc thao tác nào được server áp dụng. Trả “100 thành công” hoặc “100 thất bại” đều có thể làm sai nghiệp vụ.
+On the write side, the problem is harder: if you send a batch of 100 writes and a timeout occurs after 60 operations, you may not know for certain which operations the server applied. Reporting "100 succeeded" or "100 failed" can both corrupt business logic.
 
-Bài thuộc chương **Thao tác đọc ghi** của module `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS`, tập trung vào thiết kế kết quả theo từng khóa trong ứng dụng Java khi dùng các mô hình lưu trữ NoSQL: document (MongoDB), key–value (Redis), wide-column (Cassandra) và graph (Neo4j).
+This lesson belongs to the **Read-Write Operations** chapter of the `DATA_PERSISTENCE_NON_RELATIONAL_ACCESS` module, focusing on designing per-key results in Java applications across NoSQL storage models: document (MongoDB), key–value (Redis), wide-column (Cassandra), and graph (Neo4j).
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **multi-get**, **batch/pipeline**, **bulk write**, **truy vấn nhiều khóa** và **giao dịch**.
-- Đối chiếu từng kết quả với đầu vào bằng **vị trí**, **khóa nghiệp vụ** hoặc **operation ID** phù hợp.
-- Biểu diễn tường minh `FOUND`, `NOT_FOUND`, `APPLIED`, `CONFLICT`, `FAILED` và `UNKNOWN`.
-- Xử lý đầu vào lặp, kết quả thiếu, kết quả thừa và truy vấn trả bản ghi sai thứ tự.
-- Thiết kế retry/idempotency, batch size, concurrency và kiểm tra sau khi mất kết nối.
+- Distinguish **multi-get**, **batch/pipeline**, **bulk write**, **multi-key queries**, and **transactions**.
+- Correlate every outcome back to its input using **position**, **business key**, or **operation ID** as appropriate.
+- Explicitly represent `FOUND`, `NOT_FOUND`, `APPLIED`, `CONFLICT`, `FAILED`, and `UNKNOWN`.
+- Handle duplicate inputs, missing results, extra results, and out-of-order query outputs.
+- Design retries/idempotency, batch sizes, concurrency, and post-disconnect reconciliation.
 
-## 2. Bốn kiểu thao tác thường bị gộp thành “batch”
+## 2. Four Operation Types Commonly Lumped Together as "Batch"
 
-| Hình thức | Ý nghĩa | Điều **không** được tự suy ra |
+| Form | Meaning | What must **not** be assumed |
 | --- | --- | --- |
-| **Multi-get / multi-key read** | Một lời gọi hoặc một truy vấn lấy nhiều giá trị theo khóa | Không chắc giữ thứ tự, không chắc trả đủ phần tử cho khóa thiếu |
-| **Pipeline / async fan-out** | Gửi nhiều lệnh riêng với ít lần chờ hoặc có concurrency | Không biến các lệnh thành một giao dịch nguyên tử |
-| **Bulk write / batched operations** | Gửi một tập thao tác ghi qua API gom lô | Không mặc nhiên mỗi thao tác đều thành công hoặc có kết quả riêng đầy đủ |
-| **Transaction** | Nhóm các thay đổi có ngữ nghĩa commit/rollback do kho cung cấp | Không tự mở rộng qua các kho khác hoặc sang mọi partition/node |
+| **Multi-get / multi-key read** | A single call or query fetching multiple values by key | May not preserve order; may omit entries for missing keys |
+| **Pipeline / async fan-out** | Sending multiple separate commands with fewer waits or concurrency | Does not combine those commands into an atomic transaction |
+| **Bulk write / batched operations** | Submitting a set of write operations via a bulk API | Does not guarantee every operation succeeds or gets detailed per-item status |
+| **Transaction** | Grouping changes with store-provided commit/rollback semantics | Does not automatically span other stores or arbitrary partitions/nodes |
 
-Ví dụ:
+Examples:
 
-- Redis `MGET` trả giá trị tương ứng nhiều khóa trong một lệnh; Redis `MSET` ghi nhiều khóa theo ngữ nghĩa lệnh Redis khi được thực thi hợp lệ tại cùng một server/slot.
-- MongoDB `find(Filters.in(...))` là truy vấn lấy các tài liệu có khóa thuộc tập được yêu cầu; `bulkWrite` gom nhiều thao tác ghi.
-- Cassandra thường tối ưu truy vấn theo partition key; hàng loạt `SELECT` theo nhiều partition có thể được thực hiện bất đồng bộ có giới hạn, không nên mặc định dùng một `BATCH` để tăng tốc đọc/ghi tùy ý.
-- Neo4j dùng `UNWIND` để chuyển danh sách đầu vào thành các hàng cho Cypher; các thao tác ghi có thể nằm trong một transaction Neo4j hoặc được chia thành nhiều transaction.
+- Redis `MGET` returns values for multiple keys in one command; Redis `MSET` sets multiple keys per Redis command semantics when executed validly on a single server/slot.
+- MongoDB `find(Filters.in(...))` queries documents whose keys belong to the requested set; `bulkWrite` batches multiple write models.
+- Cassandra optimizes queries by partition key; multiple `SELECT` calls across partitions can run asynchronously with bounded concurrency rather than defaulting to `BATCH` for arbitrary read/write speedups.
+- Neo4j uses `UNWIND` to turn an input list into rows for Cypher; write operations may run inside one Neo4j transaction or across multiple transactions.
 
-**Từ khóa “batch” mô tả cách gửi công việc, không đủ để mô tả tính nguyên tử, thứ tự hay khả năng khôi phục.** Cần ghi rõ hợp đồng của thao tác cụ thể.
+**The word "batch" describes how work is submitted, not atomicity, ordering, or recoverability.** Always document the contract of the exact operation.
 
-## 3. Định nghĩa kết quả theo từng lần yêu cầu
+## 3. Defining Outcomes per Individual Request
 
-### 3.1. Không dùng vị trí trong danh sách kết quả làm suy đoán
+### 3.1. Never Correlate Results by List Position Blindly
 
-Một API mong đợi danh sách:
+An API expects a list:
 
 ```text
 input  = ["P-10", "P-99", "P-20"]
 output = [Product(P-20), Product(P-10)]
 ```
 
-Nếu ứng dụng “zip” hai danh sách theo chỉ số, nó sẽ gán sai P-20 cho P-10. Sai lầm này phổ biến khi truy vấn `IN` ở kho tài liệu hoặc đồ thị: cơ sở dữ liệu **không bảo đảm trả theo thứ tự danh sách khóa đầu vào** trừ khi hợp đồng/câu truy vấn nói rõ.
+If the application "zips" the two lists by index, it pairs P-20 with P-10. This bug is common with `IN` queries in document or graph stores: databases **do not guarantee returning results in input-list order** unless explicitly stated by the query and contract.
 
-Cách an toàn là giữ **requestIndex** và **key** như thông tin đầu vào, rồi ánh xạ kết quả dựa trên định danh đáng tin cậy.
+The safe approach is retaining **requestIndex** and **key** from the input, then mapping results back via a reliable identifier.
 
-### 3.2. Hợp đồng Java minh họa
+### 3.2. Illustrative Java Read Contract
 
 ```java
 public record KeyRequest(int requestIndex, String key) {
@@ -103,9 +103,9 @@ public record ReadItem<T>(
 }
 ```
 
-Đây là DTO minh họa cho port/application, không phải lớp của driver. `errorCode` chỉ dùng mã lỗi ổn định đã được phân loại, không mang mật khẩu, URI, stack trace hay payload nhạy cảm. Trong production, nên quy định thêm tính hợp lệ giữa status và `errorCode`.
+These are illustrative port/application DTOs, not driver classes. `errorCode` carries only stable, classified error codes—never passwords, URIs, stack traces, or sensitive payloads. In production, also enforce validity rules pairing status and `errorCode`.
 
-Ví dụ kết quả cho đầu vào ở phần 1:
+Example output for the input in Section 1:
 
 | requestIndex | key | status | value |
 | ---: | --- | --- | --- |
@@ -114,11 +114,11 @@ Ví dụ kết quả cho đầu vào ở phần 1:
 | 2 | P-10 | `FOUND` | Product(P-10) |
 | 3 | P-20 | `FOUND` | Product(P-20) |
 
-Nếu cùng một khóa được hỏi hai lần, kết quả có thể chia sẻ cùng object bất biến khi đã đọc một lần, nhưng **mỗi lần yêu cầu vẫn có một `ReadItem` riêng**.
+If the same key is requested twice, both outcomes may share the same immutable object from a single read, yet **each request position still gets its own `ReadItem`**.
 
-### 3.3. Hợp đồng ở chiều ghi
+### 3.3. Write-Side Contract
 
-Khi ghi, một request cần có **operation ID** để theo dõi riêng với khóa. Ví dụ hai yêu cầu ghi cùng `P-10` ở hai thời điểm là hai thao tác, dù cùng khóa.
+For writes, each request needs an **operation ID** tracked alongside the key. Two writes targeting `P-10` at different positions/times are two distinct operations despite sharing the key.
 
 ```java
 public record WriteRequest(
@@ -130,12 +130,12 @@ public record WriteRequest(
 ) {}
 
 public enum WriteStatus {
-    APPLIED,       // Có bằng chứng thao tác đã được áp dụng
-    NOT_FOUND,     // Không có đối tượng đáp ứng điều kiện tìm
-    CONFLICT,      // Điều kiện phiên bản/duy nhất không thỏa
-    REJECTED,      // Dữ liệu/điều kiện nghiệp vụ bị từ chối
-    FAILED,        // Đã biết thao tác không được áp dụng
-    UNKNOWN        // Chưa chứng minh được đã áp dụng hay chưa
+    APPLIED,       // Evidence confirms operation was applied
+    NOT_FOUND,     // No entity matched lookup condition
+    CONFLICT,      // Version/uniqueness condition not met
+    REJECTED,      // Input/business precondition rejected
+    FAILED,        // Known not to have been applied
+    UNKNOWN        // Cannot prove whether applied or not
 }
 
 public record WriteItem(
@@ -147,21 +147,21 @@ public record WriteItem(
 ) {}
 ```
 
-`UNKNOWN` đặc biệt quan trọng sau **network timeout hoặc mất phản hồi**: request đã đến server và commit hay chưa có thể chưa rõ. Không ghi đè trạng thái này thành `FAILED` chỉ để đơn giản hóa giao diện.
+`UNKNOWN` is especially critical after **network timeouts or lost responses**: whether the request reached the server and committed may be unknown. Never overwrite `UNKNOWN` with `FAILED` just to simplify the interface.
 
-**Chú ý:** `FAILED` chỉ nên dùng khi có bằng chứng không áp dụng; một số lỗi là lỗi toàn lô và trạng thái từng dòng phải để `UNKNOWN` cho đến khi xác minh.
+**Note:** `FAILED` should be used only with proof of non-application; some failures abort or obscure the entire batch, requiring per-row status to remain `UNKNOWN` until verified.
 
-## 4. Tiền xử lý đầu vào: trùng khóa, thiếu khóa, kích thước lô
+## 4. Preprocessing Inputs: Duplicate Keys, Missing Keys, Batch Size
 
-Trước khi gọi driver, hãy quyết định rõ chính sách:
+Before invoking a driver, define explicit policies for:
 
-1. **Khóa có được phép lặp?** Với đọc, có thể cho phép rồi truy vấn một lần và tái tạo kết quả cho từng vị trí. Với ghi nhiều thay đổi của cùng khóa, thứ tự có thể làm thay đổi ý nghĩa: cần cấm, hợp nhất theo quy tắc hoặc thực thi tuần tự theo thứ tự được công bố.
-2. **Vị trí có ổn định?** Chỉ số `requestIndex` nên được tạo ở ranh giới API trước khi chia chunk hoặc retry, không tạo lại trong từng chunk.
-3. **Dữ liệu không hợp lệ được xử lý thế nào?** Nếu một khóa rỗng, quyết định từ chối cả request hay ghi `REJECTED` riêng cho vị trí đó.
-4. **Có giới hạn kích thước?** Đặt tối đa số khóa/lô, tổng byte, số lệnh in-flight và thời gian chạy; một request chứa hàng triệu khóa không nên lập tức tạo hàng triệu future.
-5. **Có yêu cầu snapshot nhất quán?** Đọc nhiều khóa lúc có ghi đồng thời có thể thấy dữ liệu tại các thời điểm khác nhau. Đọc “cùng lúc” không có nghĩa là snapshot toàn hệ.
+1. **Are duplicate keys allowed?** For reads, you can allow them, query once, and reconstruct results per position. For multiple writes to the same key, ordering changes meaning: reject duplicates, merge by rule, or execute sequentially in declared order.
+2. **Are indices stable?** `requestIndex` should be assigned at the API boundary prior to chunking or retrying, not reset inside each chunk.
+3. **How is invalid input handled?** If one key is blank, decide whether to reject the entire request or mark `REJECTED` for that position alone.
+4. **Are there size limits?** Cap keys/batch, total bytes, in-flight commands, and execution time; a request carrying millions of keys must not blindly spawn millions of futures.
+5. **Is a consistent snapshot required?** Reading multiple keys under concurrent writes can observe data from different points in time. Reading "at once" does not equal a system-wide snapshot.
 
-Ví dụ tạo danh sách khóa duy nhất nhưng giữ nguyên các request:
+Example building a deduplicated key list while keeping original requests:
 
 ```java
 List<KeyRequest> requests = List.of(
@@ -176,18 +176,18 @@ List<String> uniqueKeys = requests.stream()
     .distinct()
     .toList();
 
-// Truy vấn uniqueKeys; sau đó dựng lại theo requests.
+// Query uniqueKeys; then reconstruct outcomes matching requests.
 ```
 
-Chỉ deduplicate khi nó **không làm đổi ngữ nghĩa**. Một lệnh tăng bộ đếm được gửi hai lần có thể có ý nghĩa khác một lần; không được tự động loại bỏ vì khóa trùng.
+Deduplicate only when it **preserves semantics**. Incrementing a counter twice has a different meaning from incrementing once; never drop duplicate write entries blindly by key.
 
-## 5. Redis: `MGET` có đối chiếu theo vị trí, `MSET` có ranh giới riêng
+## 5. Redis: `MGET` Preserves Position, `MSET` Has Different Boundaries
 
-### 5.1. Đọc nhiều khóa bằng Lettuce
+### 5.1. Multi-Key Reads with Lettuce
 
-Với Redis string values, `MGET` trả một kết quả cho mỗi khóa đầu vào, theo đúng thứ tự khóa đã đưa vào lệnh; khóa không tồn tại hoặc không chứa giá trị string phù hợp có kết quả rỗng theo ngữ nghĩa `MGET`.
+For Redis string values, `MGET` returns one result per input key in exact input order; missing keys or non-string values yield empty results per `MGET` semantics.
 
-Ví dụ Java với Lettuce sync commands, đã có kết nối Redis được quản lý ở infrastructure:
+Java example with Lettuce sync commands using an infrastructure-managed Redis connection:
 
 ```java
 import io.lettuce.core.KeyValue;
@@ -238,13 +238,13 @@ static List<ReadItem<String>> readRedis(
 }
 ```
 
-Ví dụ này cố ý truyền **cả khóa trùng** để Redis trả lại kết quả cho từng vị trí. Với request lớn, vẫn phải chia lô và giữ ánh xạ chỉ số ban đầu. Cần phân biệt **cache miss thực sự** với key tồn tại nhưng có kiểu dữ liệu khác kiểu string: nếu điều đó có thể xảy ra, ứng dụng cần quy ước namespace/type hoặc kiểm tra bổ sung; không suy luận rằng `nil` luôn chứng minh key chưa từng tồn tại.
+This example intentionally passes **duplicate keys as well** so Redis returns a slot per position. For large requests, still chunk and preserve original indices. Distinguish a **true cache miss** from an existing key holding a non-string type: if that can happen, enforce namespace/type conventions or perform extra checks; do not assume `nil` always proves the key never existed.
 
-**Redis Cluster:** lệnh nhiều khóa có ràng buộc về hash slot. Không nên mặc định một `MGET` lớn có thể truy cập tùy ý các khóa trên mọi node bằng cùng ngữ nghĩa; cách driver cluster hỗ trợ cross-slot có thể khác nhau theo API/phiên bản. Nếu cần thao tác nguyên tử nhiều khóa, các khóa phải nằm ở cùng phạm vi mà Redis hỗ trợ, thường là cùng hash slot; cân nhắc hash tags và ảnh hưởng phân bố tải.
+**Redis Cluster:** multi-key commands are constrained by hash slots. Never assume a large `MGET` accesses keys across arbitrary nodes with uniform semantics; cluster driver support for cross-slot `MGET` varies by API/version. If multi-key atomicity is needed, all keys must fall in the supported scope, typically the same hash slot; weigh hash tags against load-distribution skew.
 
-### 5.2. Ghi nhiều khóa: `MSET` không giống pipeline
+### 5.2. Multi-Key Writes: `MSET` Is Not Pipelining
 
-Lettuce có thể gọi:
+Lettuce can call:
 
 ```java
 Map<String, String> values = Map.of(
@@ -252,24 +252,24 @@ Map<String, String> values = Map.of(
     "product:P-20", "{\"name\":\"Áo đen\"}"
 );
 
-String reply = redis.mset(values); // Redis trả OK khi lệnh thành công.
+String reply = redis.mset(values); // Redis returns OK when command succeeds.
 ```
 
-Trong trường hợp Redis thực thi `MSET` hợp lệ trên một phạm vi server/slot, việc thiết lập các khóa là một **lệnh nguyên tử theo ngữ nghĩa của Redis**. Nhưng điều đó không phải transaction xuyên MongoDB, Cassandra hay Neo4j. `MSET` cũng không giải quyết yêu cầu “mỗi khóa thành công hay thất bại riêng”: kết quả lệnh không chứa danh sách trạng thái theo từng khóa.
+When Redis executes a valid `MSET` within a single server/slot boundary, setting the keys is a single **atomic command under Redis semantics**. That is still not a transaction spanning MongoDB, Cassandra, or Neo4j. `MSET` also does not satisfy "per-key pass/fail reporting": the reply does not list individual key statuses.
 
-Ngược lại, gửi `SET` từng khóa bằng pipeline có thể giảm chi phí round trip, nhưng các lệnh vẫn có khả năng được thực thi riêng và bị lỗi/timeout vào những thời điểm khác nhau. Cần giữ mỗi future/response tương ứng đúng `requestIndex` và **không đánh đồng gửi lệnh thành công với server xác nhận ghi thành công**.
+Conversely, sending individual `SET` commands via pipelining reduces round-trips, yet commands can still execute individually and fail/time out at different points. Keep each future/response correlated to its `requestIndex`, and **never equate sending a command with server commit confirmation**.
 
-Nếu cần TTL riêng cho từng khóa, `MSET` không thay thế trực tiếp chuỗi `SET ... EX` theo từng khóa. Kiểm tra ngữ nghĩa TTL của từng lựa chọn trước khi dùng cho cache.
+If per-key TTLs are required, `MSET` does not directly replace individual `SET ... EX` commands. Verify TTL semantics for each choice before using it for caching.
 
-### 5.3. Trạng thái sau timeout
+### 5.3. State After Timeout
 
-Một `MGET` timeout thường có thể retry khi nghiệp vụ chấp nhận biến động dữ liệu giữa hai lần đọc. Với `MSET` hay chuỗi `SET`, client bị mất phản hồi có thể **không biết chắc server đã ghi hay chưa**. Ghi cùng giá trị bằng lệnh idempotent có thể được thử lại theo chính sách phù hợp, nhưng thao tác như `INCR` không thể lặp mù nếu một lần tăng thêm là quan trọng.
+An `MGET` timeout can usually be retried when business logic tolerates concurrent updates between reads. With `MSET` or a `SET` pipeline, a client losing the response may **not know whether the server wrote or not**. Idempotent value overwrites can be retried per policy, whereas commands like `INCR` cannot be blindly repeated if an extra increment matters.
 
-## 6. MongoDB: `$in` không giữ vị trí, `bulkWrite` không trả từng thành công
+## 6. MongoDB: `$in` Drops Order, `bulkWrite` Lacks Per-Item Success
 
-### 6.1. Đọc theo nhiều `_id` và dựng lại kết quả
+### 6.1. Reading by Multiple `_id`s and Reconstructing Results
 
-MongoDB có thể tìm tất cả sản phẩm có `_id` thuộc một danh sách:
+MongoDB can retrieve all products whose `_id` is in a list:
 
 ```java
 List<Document> found = products.find(
@@ -277,7 +277,7 @@ List<Document> found = products.find(
 ).into(new ArrayList<>());
 ```
 
-Kết quả truy vấn có thể chỉ chứa các tài liệu tồn tại; **không có cam kết trả cùng thứ tự `uniqueKeys`**. Cách đúng là lập một bảng tra theo `_id`, rồi dựng lại đúng các vị trí yêu cầu:
+Query results contain only existing documents; **there is no guarantee of matching `uniqueKeys` order**. The right pattern is building an `_id` lookup map and reconstructing every requested position:
 
 ```java
 static List<ReadItem<Document>> readMongo(
@@ -315,16 +315,16 @@ static List<ReadItem<Document>> readMongo(
 }
 ```
 
-Giả định `_id` là chuỗi theo schema của module và có chỉ mục duy nhất mặc định. Nếu mapper bị lỗi khi giải mã một tài liệu, đó là **lỗi dữ liệu/adapter**, không nên chuyển thành `NOT_FOUND`. Nếu cả truy vấn thất bại, tùy contract có thể trả lỗi toàn lô hoặc `FAILED` cho từng request; không giả định MongoDB trả một nửa danh sách thành công rồi hoàn tất bình thường.
+This assumes `_id` is a string per the module schema and carries the default unique index. If a mapper fails decoding a document, that is a **data/adapter error**, not `NOT_FOUND`. If the whole query fails, return a batch-level error or mark all requests `FAILED` per contract; never assume MongoDB returns half the list cleanly on failure.
 
-Nếu output chỉ cần một số trường, dùng projection để giảm dữ liệu truyền, nhưng bảo đảm vẫn có trường ID dùng đối chiếu. Với số lượng key lớn, chia batch có giới hạn thay vì tạo biểu thức `$in` không kiểm soát.
+If outputs need only selected fields, add a projection to reduce wire traffic while keeping the ID field used for correlation. For large key counts, chunk into bounded batches instead of constructing unbounded `$in` filters.
 
-### 6.2. Ghi nhiều tài liệu bằng `bulkWrite`
+### 6.2. Writing Multiple Documents with `bulkWrite`
 
-MongoDB Java Driver cho phép gửi nhiều thao tác trong một batch:
+The MongoDB Java Driver allows sending multiple write models in one batch:
 
 ```java
-List<WriteRequest> requests = ...; // Đã validate.
+List<WriteRequest> requests = ...; // Already validated.
 List<WriteModel<Document>> operations = new ArrayList<>();
 
 for (WriteRequest req : requests) {
@@ -348,34 +348,34 @@ BulkWriteResult summary = products.bulkWrite(
 );
 ```
 
-Đây là **minh họa cách ghép lệnh**; chưa phải adapter đầy đủ để phân loại từng `WriteItem`. Với `upsert(false)`, một `replaceOne` không match (vì không có ID hoặc version sai) có thể là **một thao tác không sửa gì mà không phát sinh lỗi**. Vì vậy `summary.getModifiedCount()` không cho biết chính xác yêu cầu nào bị `NOT_FOUND` hay `CONFLICT`. Cần thiết kế trước điều kiện ghi, đối soát trạng thái hoặc dùng kết quả riêng của từng lệnh khi nghiệp vụ cần phân loại.
+This **illustrates command assembly**; it is not yet a complete adapter classifying every `WriteItem`. With `upsert(false)`, an unmatched `replaceOne` (missing ID or stale version) is simply **a non-modifying operation without an error**. Thus `summary.getModifiedCount()` does not reveal which specific requests were `NOT_FOUND` vs. `CONFLICT`. When per-item classification is required, design write conditions, state reconciliation, or individual command results upfront.
 
-Với `ordered(false)`, các thao tác có thể được server/driver thực hiện không theo thứ tự đầu vào; lỗi một thao tác không tự ngăn những thao tác khác được thử. **Nếu cùng khóa xuất hiện nhiều lần trong lô, không thể dựa vào thứ tự đầu vào để suy luận kết quả cuối.** Hãy từ chối trùng khóa hoặc quy định một workflow tuần tự phù hợp.
+With `ordered(false)`, operations may execute out of input order on server/driver; one error does not stop other operations from attempting. **If the same key appears multiple times in the batch, you cannot rely on input order to infer the final state.** Either forbid duplicate keys or enforce an explicit sequential workflow.
 
-Với `ordered(true)`, driver cố gắng thực hiện theo thứ tự và dừng ở lỗi được báo; tuy vậy một lần timeout hoặc gián đoạn mạng vẫn có thể khiến trạng thái sau cùng chưa rõ. Bulk write không tự tạo transaction nhiều tài liệu. Nếu cần transaction MongoDB cho nhiều tài liệu, dùng session/transaction phù hợp và chấp nhận chi phí; không suy ra rằng MongoDB transaction bao gồm Redis hay Neo4j.
+With `ordered(true)`, the driver attempts execution in order and stops at a reported error; however, a timeout or network drop can still leave final state indeterminate. Bulk write does not create a multi-document transaction. If multi-document atomicity is required, use MongoDB sessions/transactions and accept their cost; never assume MongoDB transactions cover Redis or Neo4j.
 
-### 6.3. Lỗi theo chỉ số thao tác
+### 6.3. Errors by Operation Index
 
-Một số lỗi bulk write chứa **chỉ số thao tác** so với danh sách các `WriteModel` đã gửi, chẳng hạn trong `MongoBulkWriteException.getWriteErrors()`. Chỉ số này rất hữu ích nếu adapter duy trì:
+Some bulk-write exceptions report the **operation index** relative to the submitted `WriteModel` list, such as in `MongoBulkWriteException.getWriteErrors()`. That index is very useful provided the adapter maintains:
 
 ```text
 originalRequestIndex -> chunkIndex -> bulkOperationIndex
 ```
 
-Nhưng danh sách lỗi **không đương nhiên là bảng trạng thái của mọi thao tác**. Thao tác không xuất hiện trong error list có thể đã thành công, bị bỏ qua theo chế độ ordered, không match, hoặc có kết quả chưa rõ khi mất kết nối. Luôn phân biệt:
+However, the error list **is not a complete status table of all operations**. An operation absent from the error list may have succeeded, been skipped in ordered mode, not matched its filter, or have an unknown outcome on disconnect. Always distinguish:
 
-- Lỗi đã được server báo tại một chỉ số cụ thể.
-- Điều kiện cập nhật không match nhưng không được coi là write error.
-- Kết quả tổng hợp các thao tác đã được acknowledgment.
-- Trạng thái **UNKNOWN** sau lỗi transport hoặc write concern không đủ xác nhận.
+- Errors explicitly reported by the server at a specific index.
+- Unmatched update conditions that are not reported as write errors.
+- Aggregate counts of acknowledged operations.
+- **UNKNOWN** status after transport errors or insufficient write-concern acknowledgment.
 
-Một cách chắc chắn cho ghi cần xác minh riêng là sử dụng **operation ID/idempotency key**, điều kiện phiên bản và bản ghi kết quả bền vững để nhận lại trạng thái sau retry.
+A reliable pattern for writes needing per-item verification is using **operation IDs/idempotency keys**, version preconditions, and durable outcome records retrievable on retry.
 
-## 7. Cassandra: fan-out có giới hạn thay vì giả định “batch là nhanh”
+## 7. Cassandra: Bounded Fan-Out Instead of Assuming "Batch Is Fast"
 
-### 7.1. Đọc từ nhiều partition key
+### 7.1. Reading Across Multiple Partition Keys
 
-Giả sử bảng:
+Suppose the table is:
 
 ```sql
 CREATE TABLE product_snapshot_by_id (
@@ -385,7 +385,7 @@ CREATE TABLE product_snapshot_by_id (
 );
 ```
 
-Truy vấn chuẩn cho một khóa phân vùng:
+Standard query for one partition key:
 
 ```sql
 SELECT product_id, name, version
@@ -393,9 +393,9 @@ FROM product_snapshot_by_id
 WHERE product_id = ?;
 ```
 
-Nếu đầu vào có nhiều `product_id`, một phương án là phát các truy vấn theo khóa **bất đồng bộ nhưng có giới hạn concurrency**. Cassandra tối ưu theo partition key; không nên mặc định một truy vấn `IN` trên rất nhiều partition hoặc `BATCH` sẽ tốt hơn.
+Given many `product_id` values, one option is issuing partition-key queries **asynchronously with bounded concurrency**. Cassandra optimizes around partition keys; do not assume a massive `IN` across many partitions or a `BATCH` is better.
 
-### 7.2. Ví dụ Java Driver 4.x trả kết quả theo từng input
+### 7.2. Java Driver 4.x Example Returning Per-Input Outcomes
 
 ```java
 record CassandraRow(String id, String name, long version) {}
@@ -466,23 +466,23 @@ static CompletionStage<List<ReadItem<CassandraRow>>> readCassandra(
 }
 ```
 
-Ở ví dụ, `statement` là prepared statement của `SELECT` đã được tạo một lần, `CqlSession` được dùng chung. **Mã chỉ phù hợp với lô nhỏ đã được giới hạn bên ngoài**; phát ngay 100.000 future có thể làm nghẽn ứng dụng và cluster. Trong production, dùng semaphore/asynchronous limiter, chia chunk, queue có backpressure và deadline phù hợp; lựa chọn concurrency bằng benchmark.
+Here `statement` is a `SELECT` prepared statement created once, sharing `CqlSession`. **This snippet suits only small, externally bounded batches**; firing 100,000 futures at once can overwhelm both application and cluster. In production, use a semaphore/async limiter, chunking, backpressured queues, and deadlines; tune concurrency via benchmarks.
 
-Hàm trả danh sách đúng thứ tự `requests` vì duyệt danh sách `futures` ban đầu, **không phụ thuộc** thứ tự các request hoàn tất. Khi không có kết quả, `NOT_FOUND`; khi một request lỗi, giữ `FAILED` tại chính vị trí đó. Đối với bảng có một dòng theo primary key, `currentPage()` đủ để xác định một hàng tồn tại; với truy vấn nhiều hàng, adapter phải xử lý paging và contract trả nhiều kết quả.
+The method returns results in the exact order of `requests` because it collects from the initial `futures` list, **regardless** of completion order. Missing rows yield `NOT_FOUND`; per-request errors yield `FAILED` at that exact slot. For single-row primary-key tables, `currentPage()` suffices to check row existence; for multi-row queries, the adapter must handle paging and multi-result contracts.
 
-### 7.3. Vì sao không dùng CQL `BATCH` làm batch tổng quát?
+### 7.3. Why Not Use CQL `BATCH` as a General-Purpose Batch?
 
-Cassandra `BATCH` là cơ chế nhóm các mutation, không phải công cụ cải thiện throughput cho mọi tập khóa độc lập. Batch trải rộng nhiều partition có thể tốn phối hợp và tăng tải. Logged batch có các đảm bảo riêng về áp dụng mutation nhưng **không giống giao dịch SQL cô lập tuyệt đối**; người đọc có thể quan sát các thay đổi ở thời điểm khác nhau theo mô hình consistency và kiến trúc hệ thống.
+Cassandra `BATCH` groups mutations for atomicity/coordination, not to improve throughput across unrelated partition keys. Multi-partition batches incur coordination overhead and load. Logged batches provide specific mutation-application guarantees, yet **do not equate to fully isolated SQL transactions**; readers may observe changes at different times depending on consistency model and architecture.
 
-Nếu cần ghi nhiều sự kiện độc lập, thường xem xét prepared statements với concurrency được giới hạn và ID ổn định cho từng sự kiện; nếu phải nhóm nhiều mutation liên quan chặt chẽ, cần đọc rõ tính chất batch, partition, timeout và tính idempotent của thao tác.
+To write many independent events, prefer concurrency-bounded prepared statements with stable per-event IDs; if closely coupled mutations must be grouped, carefully examine batch behavior, partitions, timeouts, and operation idempotency.
 
-Với mỗi ghi theo ID, kết quả acknowledgment phụ thuộc **consistency level** cấu hình (`ONE`, `LOCAL_QUORUM`, v.v.), không tự đồng nghĩa “mọi replica đều đã có dữ liệu”. Sau timeout, ghi có thể vẫn đã áp dụng ở một số replica; không tự biến timeout thành `FAILED`.
+For each ID-keyed write, acknowledgment depends on configured **consistency level** (`ONE`, `LOCAL_QUORUM`, etc.), not "all replicas have persisted the data". After a timeout, the write may still have applied on some replicas; never automatically turn timeouts into `FAILED`.
 
-## 8. Neo4j: `UNWIND` tạo hàng từ input, `OPTIONAL MATCH` giữ khóa thiếu
+## 8. Neo4j: `UNWIND` Generates Rows from Input, `OPTIONAL MATCH` Preserves Missing Keys
 
-### 8.1. Truy vấn nhiều ID vẫn phải bảo đảm đối chiếu
+### 8.1. Multi-ID Queries Still Require Correlation
 
-Nếu dùng:
+If you write:
 
 ```cypher
 MATCH (p:Product)
@@ -490,7 +490,7 @@ WHERE p.id IN $ids
 RETURN p.id AS id, p.name AS name
 ```
 
-truy vấn chỉ trả các node tìm thấy, có thể không giữ thứ tự và không lặp theo số lần xuất hiện của ID trong `$ids`. Nếu cần một kết quả cho **mỗi vị trí đầu vào**, có thể truyền object mang `idx` và dùng `UNWIND`:
+the query returns only found nodes, may not preserve order, and will not duplicate outputs when an ID repeats in `$ids`. When you need one result row for **each input position**, pass objects carrying `idx` and use `UNWIND`:
 
 ```cypher
 UNWIND $requests AS req
@@ -502,17 +502,16 @@ RETURN req.idx AS idx,
 ORDER BY idx
 ```
 
-Nhờ `OPTIONAL MATCH`, vị trí không tìm thấy trả `null` cho `foundId`. Vì vậy ứng dụng có thể tạo `NOT_FOUND` đúng tại vị trí đó.
+Thanks to `OPTIONAL MATCH`, missing positions return `null` for `foundId`, allowing the application to emit `NOT_FOUND` at that exact slot.
 
-**Điều kiện cần:** có ràng buộc duy nhất phù hợp trên `Product.id` để một ID không khớp nhiều node. Nếu không, `OPTIONAL MATCH` có thể làm tăng số hàng và phá giả định “mỗi request có một kết quả”.
+**Prerequisite:** enforce a uniqueness constraint on `Product.id` so one ID cannot match multiple nodes. Otherwise `OPTIONAL MATCH` multiplies rows and breaks the "one result per request" assumption.
 
 ```cypher
 CREATE CONSTRAINT product_id_unique IF NOT EXISTS
-FOR (p:Product)
-REQUIRE p.id IS UNIQUE
+FOR (p:Product) REQUIRE p.id IS UNIQUE
 ```
 
-### 8.2. Ví dụ Java với Neo4j Driver
+### 8.2. Java Example with the Neo4j Driver
 
 ```java
 record GraphReadRow(
@@ -555,9 +554,9 @@ static List<GraphReadRow> readNeo4j(
 }
 ```
 
-Đoạn mã trả tên `null` nếu thuộc tính thiếu **hoặc** node không tồn tại, nên nếu tên có thể hợp lệ là null, ứng dụng phải đọc thêm `p.id` để phân biệt `NOT_FOUND` với “node tồn tại nhưng thiếu tên”. Trong production, trả `foundId` và phân loại theo `foundId == null`, đồng thời kiểm tra cardinality/ID yêu cầu. Ví dụ này giữ trọng tâm ở cách gắn `idx`; nó không thay thế phần kiểm chứng dữ liệu sau truy vấn.
+This snippet returns a `null` name if the property is missing **or** the node does not exist, so if `name` could legitimately be null, also return `p.id` to distinguish `NOT_FOUND` from "node exists without name". In production, return `foundId` and classify on `foundId == null`, while checking row cardinality/requested IDs. This example focuses on carrying `idx`; it does not replace post-query data validation.
 
-### 8.3. Ghi nhiều khóa trong Cypher
+### 8.3. Writing Multiple Keys in Cypher
 
 ```cypher
 UNWIND $requests AS req
@@ -567,25 +566,25 @@ SET p.name = req.name,
 RETURN req.idx AS idx, p.id AS id
 ```
 
-Một lệnh như trên chạy trong transaction Neo4j có ngữ nghĩa commit/rollback của transaction đó; nếu một lỗi làm transaction rollback, **các hàng `RETURN` được tính trước đó không phải bằng chứng đã commit**. Chỉ báo `APPLIED` sau khi transaction thành công và ngữ nghĩa từng item đã được kiểm chứng.
+A statement like this runs inside a Neo4j transaction with that transaction's commit/rollback semantics; if a later error rolls back the transaction, **earlier computed `RETURN` rows are not proof of commit**. Report `APPLIED` only after the transaction commits and per-item semantics are verified.
 
-Nếu nhiều item có cùng ID, `MERGE`/`SET` có thể cập nhật cùng node nhiều lần; đừng coi thứ tự các hàng do `UNWIND` tạo là một cam kết nghiệp vụ nếu chưa thiết kế kiểm soát. Với xung đột version, dùng điều kiện cập nhật hoặc logic có transaction và xác minh; chỉ `MERGE` theo ID không ngăn ghi đè phiên bản mới bằng phiên bản cũ.
+If multiple items share an ID, `MERGE`/`SET` may update the same node repeatedly; do not treat `UNWIND` row order as a business guarantee without explicit concurrency controls. For version conflicts, use conditional updates or transaction checks and verification; `MERGE` by ID alone does not stop stale versions from overwriting newer versions.
 
-Lô quá lớn làm tăng thời gian giữ transaction, memory và lock. Có thể chia thành transaction nhỏ có `operationId`, nhưng khi chia chunk thì tính nguyên tử chỉ nằm trong từng transaction.
+Oversized batches increase transaction hold time, memory, and locking. You can split into smaller transactions with `operationId`, though chunking limits atomicity to each individual transaction.
 
-## 9. Quy tắc tổng hợp kết quả: một input, một outcome
+## 9. Result Aggregation Rules: One Input, One Outcome
 
-Sau khi kết thúc đọc/ghi, adapter cần xây một báo cáo đầy đủ. Hãy coi những trường hợp sau là các invariant quan trọng:
+After reads/writes finish, the adapter must construct a complete report. Treat the following as core invariants:
 
-1. **Đầy đủ vị trí:** mỗi `requestIndex` đầu vào có đúng một kết quả tương ứng, trừ khi API công bố lỗi toàn request.
-2. **Không phát sinh vị trí lạ:** kết quả không có chỉ số ngoài tập input.
-3. **Khớp khóa:** `result.key` bằng `request.key` tại chỉ số đó.
-4. **Phân biệt thiếu với thất bại:** bản ghi không tồn tại không đồng nghĩa truy vấn lỗi.
-5. **Không tự giả định thành công khi mất phản hồi:** write timeout có thể cần `UNKNOWN`.
-6. **Không làm mất khóa trùng:** đọc nhiều lần cùng khóa vẫn có outcome cho từng lần.
-7. **Không che xung đột:** ghi với `expectedVersion` sai phải là `CONFLICT`, không phải `APPLIED` vì request đã được gửi.
+1. **Position completeness:** every input `requestIndex` receives exactly one matching outcome, unless the API fails the entire request.
+2. **No spurious positions:** results never contain indices outside the input set.
+3. **Key match:** `result.key` equals `request.key` at that index.
+4. **Separate missing from failure:** absent records are not query errors.
+5. **Never assume success on lost response:** write timeouts may require `UNKNOWN`.
+6. **Preserve duplicate keys:** querying the same key twice still returns an outcome for each occurrence.
+7. **Never mask conflicts:** writes with stale `expectedVersion` must report `CONFLICT`, not `APPLIED` merely because the command was sent.
 
-### 9.1. Kiểm tra kết quả khi adapter trả về
+### 9.1. Validating Adapter Outputs
 
 ```java
 static <T> void validateReadResults(
@@ -625,11 +624,11 @@ static <T> void validateReadResults(
 }
 ```
 
-Hàm không đòi hỏi output phải cùng thứ tự input; nó kiểm chứng **định danh đối chiếu**. Để API trả lại đúng thứ tự yêu cầu, có thể sắp xếp kết quả theo `requestIndex` **nếu** chỉ số này phản ánh đúng thứ tự đã nhận và không lẫn request khác.
+The validator does not require output order to match input order; it verifies **correlation identity**. To return API responses in exact input order, sort outputs by `requestIndex` **provided** those indices faithfully reflect the request order without mixing other requests.
 
-### 9.2. Ghép chunk mà không đánh mất chỉ số gốc
+### 9.2. Reassembling Chunks Without Losing Original Indices
 
-Một batch 2.500 khóa có thể chia thành 25 chunk, mỗi chunk 100 khóa. Không gán lại `requestIndex` thành 0..99 cho mọi chunk rồi nối kết quả, vì chỉ số trùng nhau giữa các chunk. Nên giữ original index trong DTO.
+A 2,500-key batch might split into 25 chunks of 100 keys each. Never reset `requestIndex` to `0..99` per chunk and concatenate, because indices collide across chunks. Preserve the original index in the DTO.
 
 ```text
 Global requestIndex:      0 ... 99 | 100 ... 199 | ... 2400 ... 2499
@@ -637,80 +636,80 @@ Chunk index (internal):   0       | 1           | ... 24
 Driver operation index:   0 ... 99 | 0 ... 99    | ... 0 ... 99
 ```
 
-Khi driver báo lỗi tại vị trí `driverOperationIndex=17` trong chunk 4, vị trí gốc tương ứng cần lấy từ **mapping đã giữ** (`chunkRequests.get(17).requestIndex()`), không tự suy ra bằng phép nhân nếu chunk đã bỏ qua input sai hoặc deduplicate.
+When a driver reports an error at `driverOperationIndex=17` in chunk 4, look up the original position from the **preserved mapping** (`chunkRequests.get(17).requestIndex()`) rather than multiplying, especially if invalid or duplicate inputs were filtered out.
 
-## 10. Đọc nhiều khóa có nhất quán tại một thời điểm không?
+## 10. Are Multi-Key Reads Point-in-Time Consistent?
 
-Không nhất thiết. Ví dụ:
+Not necessarily. Example:
 
 ```text
-T0: Product A giá 100; Product B giá 200
-T1: ứng dụng đọc Product A
-T2: hệ thống cập nhật cả hai sản phẩm bằng các thao tác độc lập
-T3: ứng dụng đọc Product B
+T0: Product A costs 100; Product B costs 200
+T1: application reads Product A
+T2: system updates both products via independent operations
+T3: application reads Product B
 ```
 
-Kết quả có thể là A từ trước T2 và B từ sau T2. Việc trả cùng trong một response Java **không bảo đảm snapshot**. Ngay cả một truy vấn nhiều khóa đơn lẻ, ngữ nghĩa nhất quán còn tùy engine và cấu hình đọc; không được mặc định nó có cùng bảo đảm với transaction snapshot.
+The result may include A from before T2 and B from after T2. Returning both in one Java response **does not guarantee snapshot isolation**. Even for a single multi-key query, consistency semantics depend on the engine and read configuration; never assume it provides full transaction snapshot guarantees.
 
-Nếu nghiệp vụ yêu cầu một tập dữ liệu nhất quán:
+If business rules require a consistent dataset:
 
-- Xác định rõ **đơn vị nhất quán** (một tài liệu, transaction trong một kho, hoặc một snapshot được version hóa).
-- Với MongoDB, xem xét session/transaction và read concern phù hợp khi cần tính nhất quán nhiều tài liệu; đánh đổi latency và giới hạn transaction.
-- Với Redis, phân biệt tính nguyên tử của một command và việc đọc các key ở nhiều bước; không tự suy ra snapshot xuyên Redis/MongoDB.
-- Với Cassandra, nhất quán cấu hình cho từng read/write là một phần thiết kế; đọc nhiều partition không tự hình thành transaction snapshot.
-- Với Neo4j, có thể dùng transaction trong cùng database khi cần, nhưng không tạo snapshot xuyên các kho khác.
+- Define the **consistency unit** explicitly (single document, single-store transaction, or versioned snapshot).
+- In MongoDB, evaluate sessions/transactions and matching read concerns for multi-document consistency, trading off latency and transaction limits.
+- In Redis, distinguish single-command atomicity from multi-step reads; never infer a snapshot spanning Redis and MongoDB.
+- In Cassandra, per-read/write consistency is part of design; reading multiple partitions does not form a transactional snapshot.
+- In Neo4j, use transactions within the same database when needed, without expecting cross-store snapshots.
 
-Với các chức năng chấp nhận dữ liệu hơi trễ như cache/gợi ý, có thể dùng kết quả nhiều nguồn nếu đã công bố độ trễ cho phép. Đối với chốt giá hoặc trừ số dư, nên xác nhận với nguồn có thẩm quyền và ranh giới cập nhật nguyên tử phù hợp.
+For features tolerating slight lag like caches or recommendations, multi-source results are fine if allowed staleness is advertised. For locking prices or deducting balances, verify against the authoritative source within an appropriate atomic boundary.
 
-## 11. Ghi nhiều khóa: phân biệt trạng thái có bằng chứng
+## 11. Multi-Key Writes: Distinguishing Evidenced Outcomes
 
-### 11.1. Năm tình huống không được nhầm
+### 11.1. Five Situations Not to Confuse
 
-| Tình huống | Có thể báo gì? | Vì sao |
+| Situation | What to report | Why |
 | --- | --- | --- |
-| Server xác nhận ghi và điều kiện khớp | `APPLIED` | Có bằng chứng thao tác đã thành công theo mức acknowledgment |
-| Điều kiện phiên bản không khớp | `CONFLICT` | Lệnh được xử lý nhưng không áp dụng thay đổi |
-| Schema/validation không hợp lệ trước khi gửi | `REJECTED` | Đã biết không gửi ghi |
-| Server báo lỗi quyết định không áp dụng | `FAILED` | Có bằng chứng thao tác bị từ chối/chưa áp dụng |
-| Client timeout hoặc mất kết nối sau gửi | `UNKNOWN` | Không có đủ thông tin về commit |
+| Server acknowledges write and condition matched | `APPLIED` | Evidence confirms success at the chosen acknowledgment level |
+| Version condition mismatched | `CONFLICT` | Command ran, yet refused to apply the change |
+| Schema/validation invalid prior to sending | `REJECTED` | Known never to have been sent for write |
+| Server explicitly reports refusal/failure to apply | `FAILED` | Evidence proves operation was rejected/unapplied |
+| Client times out or disconnects after sending | `UNKNOWN` | Insufficient evidence regarding commit |
 
-`APPLIED` không có nghĩa dữ liệu đã được mọi replica của cluster lưu hoặc được mọi cache/projection đồng bộ. Mức độ acknowledgment phụ thuộc driver, topology, write concern hoặc consistency level đã chọn.
+`APPLIED` does not mean every cluster replica persisted the write or every cache/projection has synced. Acknowledgment scope depends on driver, topology, write concern, or consistency level.
 
-### 11.2. Vì sao retry có thể tạo thêm tác dụng phụ?
+### 11.2. Why Retries Can Introduce Extra Side Effects
 
-Giả sử thao tác `INCR counter` thành công nhưng response mất. Client retry `INCR` thì giá trị tăng hai lần. Tương tự, một request `INSERT` dùng ID mới mỗi lần retry có thể tạo hai bản ghi.
+Suppose `INCR counter` succeeds on the server, yet the response is lost. Retrying `INCR` increments twice. Likewise, retrying an `INSERT` that generates a fresh ID per attempt creates two records.
 
-Để retry an toàn, cân nhắc:
+For safe retries, consider:
 
-- Dùng **operation ID** ổn định để server/adapter nhận diện cùng một ý định nghiệp vụ.
-- Dùng khóa dữ liệu xác định, optimistic locking và điều kiện chỉ ghi khi version đúng.
-- Với event, dùng `eventId` bất biến và consumer idempotent.
-- Truy vấn trạng thái hoặc bản ghi kết quả bền vững trước khi quyết định thao tác cần retry.
-- Retry có giới hạn, backoff và deadline tổng; tránh driver, adapter, application, gateway cùng nhân số lần gửi ngoài dự kiến.
+- Using stable **operation IDs** so server/adapter recognizes the same business intent.
+- Using deterministic keys, optimistic locking, and version-guarded writes.
+- Using immutable `eventId`s and idempotent consumers for events.
+- Reading state or durable outcome records before deciding what needs retrying.
+- Bounding retries with backoff and an overall deadline; avoid stacking retries across driver, adapter, application, and gateway unexpectedly.
 
-Không có một cơ chế idempotency chung cho mọi loại ghi. **Ghi đè giá trị**, **tăng bộ đếm** và **tạo đơn hàng** cần chính sách khác nhau.
+No single idempotency mechanism suits all writes. **Value overwrites**, **counter increments**, and **order creation** require distinct policies.
 
-### 11.3. Đối soát sau lỗi không rõ kết quả
+### 11.3. Reconciling After Indeterminate Failures
 
-Nếu một thao tác ghi có `operationId=req-123` trả `UNKNOWN`, quy trình phù hợp có thể là:
+If a write with `operationId=req-123` returns `UNKNOWN`, an appropriate workflow is:
 
 ```mermaid
 flowchart TD
-    Start["Write result UNKNOWN"] --> Check["Đọc trạng thái/operation record"]
-    Check --> Exists{"Operation đã áp dụng?"}
-    Exists -->|Yes| Applied["Trả APPLIED / kết quả đã lưu"]
-    Exists -->|No, có bằng chứng| Retry{"Có thể retry an toàn?"}
-    Exists -->|Chưa đủ bằng chứng| Pending["Giữ UNKNOWN; đối soát/retry có kiểm soát"]
-    Retry -->|Yes| Send["Retry cùng operationId"]
-    Retry -->|No| Escalate["Báo cần xử lý nghiệp vụ"]
+    Start["Write result UNKNOWN"] --> Check["Read state / operation record"]
+    Check --> Exists{"Operation already applied?"}
+    Exists -->|Yes| Applied["Return APPLIED / stored outcome"]
+    Exists -->|No, with proof| Retry{"Safe to retry?"}
+    Exists -->|Insufficient proof| Pending["Keep UNKNOWN; controlled reconcile/retry"]
+    Retry -->|Yes| Send["Retry with same operationId"]
+    Retry -->|No| Escalate["Escalate for business handling"]
     Send --> Check
 ```
 
-Đọc lại một trường dữ liệu không phải lúc nào cũng chứng minh thao tác của mình đã thực hiện, đặc biệt khi có ghi đồng thời. Ví dụ tên sản phẩm là “X” có thể do **một request khác** tạo ra. Khi cần chứng minh cụ thể, phải lưu `operationId`/version và kết quả có thể tra cứu trong ranh giới transaction phù hợp.
+Re-reading a single field does not always prove *your* operation ran, especially under concurrent writes. For instance, a product name of `"X"` could have been written by **another request**. When strict proof is required, persist `operationId`/version and verifiable outcomes within a suitable transaction boundary.
 
-## 12. Thiết kế API Java cho thao tác nhiều khóa
+## 12. Designing Java APIs for Multi-Key Operations
 
-Một port nên diễn đạt hợp đồng thay vì trả `List<T>` không có metadata:
+Ports should express explicit contracts instead of returning bare `List<T>` without metadata:
 
 ```java
 public interface ProductBatchReader {
@@ -730,20 +729,20 @@ public record BatchWriteReport(
 ) {}
 ```
 
-Các bộ đếm tổng hợp **phải được tính từ danh sách kết quả cuối**, không lấy một con số `modifiedCount` rồi gán nhầm thành số item thành công.
+Summary counts **must be computed from the final item list**, never by taking a raw `modifiedCount` and treating it as successful items.
 
-Cần thống nhất từ đầu:
+Align on these questions upfront:
 
-- Input vượt giới hạn là lỗi toàn request hay được chia chunk ở adapter?
-- Khi một chunk hỏng, có trả kết quả những chunk khác không?
-- Có chấp nhận trả `FAILED` theo item hay ném exception cho toàn batch?
-- Có tự retry tại adapter không; nếu có điều kiện nào cho phép?
-- Output bảo đảm một item trên mỗi input hay một item trên mỗi **khóa duy nhất**?
-- Kết quả được trả theo input order hay chỉ bảo đảm có `requestIndex`?
+- Is exceeding size limits a full-request error or chunked by the adapter?
+- When one chunk fails, are outcomes from other chunks still returned?
+- Should per-item `FAILED` be returned, or should the entire batch throw an exception?
+- Does the adapter auto-retry, and under what exact conditions?
+- Does output guarantee one item per input or one item per **unique key**?
+- Are results returned in input order or only correlated via `requestIndex`?
 
-Không nên để application service phải tự hiểu `BulkWriteError`, `KeyValue`, `Row` hoặc `Record` của từng driver. Adapter chuyển chúng thành hợp đồng chung có ngữ nghĩa đúng.
+Never force application services to decode driver-specific `BulkWriteError`, `KeyValue`, `Row`, or `Record` types directly. Adapters translate them into a unified, semantically accurate contract.
 
-### 12.1. Thiết kế response HTTP minh họa
+### 12.1. Illustrative HTTP Response Design
 
 ```json
 {
@@ -769,98 +768,98 @@ Không nên để application service phải tự hiểu `BulkWriteError`, `KeyV
 }
 ```
 
-Đây là JSON **minh họa**, với `NOT_FOUND` có thể xuất hiện cho thao tác cập nhật đối tượng phải tồn tại. Một hệ thống thực tế có thể dùng HTTP `200` khi đã xử lý đủ lô, `202` nếu đang tiếp tục bất đồng bộ hoặc mã khác theo contract; HTTP status của toàn batch không thay thế trạng thái từng item. Không chứa thông báo driver hay secret trong `errorCode`.
+This JSON is **illustrative**, showing `NOT_FOUND` for updates requiring an existing target. Real systems may return HTTP `200` when batch processing finished, `202` when continuing asynchronously, or other contract-defined codes; the overall HTTP status never replaces per-item status. Never expose driver messages or secrets inside `errorCode`.
 
-## 13. Hiệu năng: kích thước lô, concurrency và áp lực lên database
+## 13. Performance: Batch Size, Concurrency, and Database Load
 
-### 13.1. Chia batch không chỉ theo số phần tử
+### 13.1. Chunking Is About More Than Element Count
 
-Một lô 100 document lớn có thể nặng hơn một lô 2.000 ID ngắn. Các giới hạn cần đo:
+100 large documents can weigh more than 2,000 short IDs. Bounds to measure include:
 
-| Giới hạn | Điều cần cân nhắc |
+| Bound | Considerations |
 | --- | --- |
-| Số khóa/lô | Chi phí parse, dữ liệu truyền, memory, giới hạn API |
-| Tổng byte request/response | Kích thước document/JSON, buffer, serialization |
-| Số request in-flight | Thread/connection/pool, event loop, queue tại server |
-| Thời gian query/transaction | Pool wait, lock, retry và độ trễ p99 |
-| Độ chọn lọc/index | MongoDB `$in`, Neo4j `Product.id`, Cassandra partition |
-| Phân bố key | Hot keys/partitions và fan-out across cluster nodes |
+| Keys per batch | Parsing cost, wire size, memory, API limits |
+| Total request/response bytes | Document/JSON sizes, buffers, serialization |
+| In-flight requests | Threads/connections/pools, event loops, server queues |
+| Query/transaction duration | Pool wait, locking, retries, p99 latency |
+| Selectivity/indexes | MongoDB `$in`, Neo4j `Product.id`, Cassandra partitions |
+| Key distribution | Hot keys/partitions and fan-out across cluster nodes |
 
-Chọn batch size bằng tải đại diện, có thể bắt đầu bằng những chunk nhỏ và tăng dần khi metrics chứng minh hiệu quả. Không có “batch 1.000 luôn tốt” áp dụng mọi hệ.
+Tune batch sizes using representative workloads, starting with smaller chunks and increasing only when metrics prove gains. No universal "batch of 1,000 is always best" rule exists.
 
-### 13.2. Công thức ước lượng dễ kiểm chứng
+### 13.2. Easy-to-Verify Estimation Formula
 
-Giả sử cần đọc **4.000 khóa**, chia chunk **100 khóa**:
+Suppose you need to read **4,000 keys** in chunks of **100 keys**:
 
 ```text
-Số chunk = ceil(4.000 / 100) = 40
+Chunk count = ceil(4,000 / 100) = 40
 ```
 
-Nếu phát 40 chunk đồng thời, số request đang chờ cũng có thể tiến đến 40 và làm nghẽn pool/node. Nếu giới hạn **4 chunk đồng thời**, có tối đa bốn chunk đang thực hiện ở tầng đó; thời gian tổng có thể dài hơn nhưng hệ ổn định hơn.
+Dispatching all 40 chunks concurrently can queue up to 40 simultaneous requests and saturate pools or nodes. Capping at **4 concurrent chunks** keeps at most four chunks in flight at that layer; total duration may lengthen slightly while stability improves.
 
-Đây chỉ là ước lượng số công việc, không phải phép tính trực tiếp về latency vì mỗi driver thực thi/route khác nhau. Nên đo P95/P99, tải CPU/I/O, queue, retries, pool wait và throughput theo batch size/concurrency.
+This estimates work units only, not exact latency, because drivers route and execute differently. Measure P95/P99 latency, CPU/I/O load, queuing, retries, pool wait, and throughput across batch size and concurrency settings.
 
-### 13.3. Bounded fan-out và backpressure
+### 13.3. Bounded Fan-Out and Backpressure
 
-Mẫu dùng cho Cassandra, Redis pipeline hoặc nhiều truy vấn graph:
+Pattern applicable to Cassandra, Redis pipelines, or multi-key graph queries:
 
-1. Giữ `requestIndex` và `operationId` trong từng item.
-2. Chia input theo số phần tử **và** tổng byte.
-3. Phát không quá `N` tác vụ cùng lúc, có giới hạn thời gian.
-4. Thu kết quả từng tác vụ vào slot theo index; lưu lỗi per-item/chunk.
-5. Retry chỉ những thao tác an toàn; đừng gửi lại cả lô nếu một phần đã áp dụng mà không có idempotency.
-6. Trả báo cáo có đủ các slot; các thao tác chưa xác minh sau timeout là `UNKNOWN`.
+1. Carry `requestIndex` and `operationId` on every item.
+2. Chunk inputs by both item count **and** total byte size.
+3. Dispatch at most `N` concurrent tasks with time limits.
+4. Collect each task's result into its index slot; record per-item/chunk errors.
+5. Retry only safe operations; never resend a whole batch after partial application without idempotency.
+6. Return a report covering every slot; unverified writes after timeout become `UNKNOWN`.
 
-Khi ứng dụng shutdown giữa lô, cần biết công việc nào đã acknowledgment và nơi lưu trạng thái còn lại nếu nhiệm vụ phải được tiếp tục sau restart.
+When the application shuts down mid-batch, track which work was acknowledged and persist remaining work if tasks must resume after restart.
 
-## 14. Xử lý truy vấn theo các mô hình lưu trữ khác nhau
+## 14. Handling Queries Across Storage Models
 
-Tóm lược đường truy cập:
+Access-path summary:
 
-| Yêu cầu nhiều khóa | Redis | MongoDB | Cassandra | Neo4j |
+| Multi-key requirement | Redis | MongoDB | Cassandra | Neo4j |
 | --- | --- | --- | --- | --- |
-| Đọc nhiều ID | `MGET` trong phạm vi hỗ trợ; kết quả theo vị trí | `$in`, dựng map theo `_id` | Các point reads theo partition key; bounded async | `UNWIND` + `OPTIONAL MATCH` + `idx` |
-| Khóa thiếu | Vị trí trả nil | Không có document trong result set | Point read không có row | `OPTIONAL MATCH` trả null |
-| Khóa lặp | `MGET` trả theo từng vị trí | `$in` không nhân bản output theo input | Cần fan-out hoặc tái tạo mỗi input | `UNWIND` giữ từng input nếu đúng cardinality |
-| Ghi nhiều khóa | `MSET` hoặc pipeline tùy TTL/slot/atomicity | `bulkWrite`, ordered/unordered, transaction nếu cần | Prepared async writes; batch khi có lý do cụ thể | `UNWIND`/transaction theo chunk |
-| Đối chiếu ghi | Kết quả lệnh hoặc từng future; không mặc định per-key ACK | Error index + kết quả tổng + readback/operation ID | Per-future ACK, consistency và ID | Per-input `idx`, transaction commit, version |
-| Ranh giới nguyên tử | Một command/slot theo ngữ nghĩa Redis | Một document hoặc transaction MongoDB | Theo khả năng thao tác/batch Cassandra, không có snapshot chung | Một transaction Neo4j trong database |
-| Rủi ro hiệu năng | Cross-slot, key lớn, queue | `$in` quá lớn, thiếu index | Fan-out quá nhiều, hot partition | Truy vấn cardinality lớn, transaction kéo dài |
+| Multi-ID read | `MGET` within supported scope; positional output | `$in`, build map by `_id` | Point reads by partition key; bounded async | `UNWIND` + `OPTIONAL MATCH` + `idx` |
+| Missing key | Position returns nil | Absent from result set | Point read returns no row | `OPTIONAL MATCH` yields null |
+| Duplicate key | `MGET` returns per position | `$in` does not duplicate rows per input | Fan-out or reconstruct per input | `UNWIND` keeps each input if cardinality holds |
+| Multi-key write | `MSET` or pipeline depending on TTL/slot/atomicity | `bulkWrite`, ordered/unordered, transaction if needed | Prepared async writes; batch only for specific reasons | `UNWIND`/transactions in chunks |
+| Write correlation | Command outcome or per-future; no implicit per-key ACK | Error index + summary + readback/operation ID | Per-future ACK, consistency, and ID | Per-input `idx`, transaction commit, version |
+| Atomic boundary | Single command/slot per Redis semantics | Single document or MongoDB transaction | Per Cassandra operation/batch semantics; no global snapshot | Single Neo4j transaction in database |
+| Performance risks | Cross-slot, oversized keys, queuing | Overlarge `$in`, missing index | Excessive fan-out, hot partitions | High-cardinality queries, long transactions |
 
-Bảng giúp chọn cơ chế, **không** thay thế việc kiểm tra API cụ thể theo phiên bản driver và cấu hình cluster.
+This table aids selection, **not** a substitute for checking specific driver APIs and cluster configurations.
 
-## 15. Bảo mật, logging và dữ liệu nhạy cảm
+## 15. Security, Logging, and Sensitive Data
 
-Bulk API có thể dễ bị lạm dụng hoặc làm quá tải tài nguyên vì mỗi request đại diện cho nhiều thao tác. Cần:
+Bulk APIs are prone to abuse or resource exhaustion because a single request triggers many operations. Enforce:
 
-- **Giới hạn số khóa và kích thước payload**, tốc độ và quyền truy cập của từng người gọi.
-- **Kiểm tra phân quyền theo từng item**, đặc biệt khi một request chứa khóa thuộc nhiều tenant. Một batch hợp lệ ở cấp API chưa chắc mọi ID đều được quyền đọc.
-- **Gắn tenant vào khóa/điều kiện truy vấn** khi data model yêu cầu, không chỉ lọc sau khi đọc nếu có nguy cơ lộ dữ liệu.
-- **Tránh log danh sách tất cả ID nhạy cảm**; có thể log `batchId`, số item theo trạng thái, thời gian, error code đã phân loại và một ID trace.
-- **Không trả chi tiết driver vào HTTP**; lỗi nội bộ và URI/secret thuộc monitoring được bảo vệ.
-- **Giới hạn thao tác ghi thừa**, dùng operation ID và audit khi cần truy vết thay đổi.
+- **Caps on key count and payload size**, rate limits, and caller quotas.
+- **Per-item authorization checks**, especially when a batch contains keys across tenants. Passing API-level auth does not mean every ID is readable.
+- **Tenant scoping inside keys/query predicates** whenever the data model requires it, rather than filtering post-read if exposure risk exists.
+- **Avoid logging full lists of sensitive IDs**; log `batchId`, per-status counts, duration, classified error codes, and a trace ID.
+- **Never leak driver internals in HTTP responses**; keep internal errors and URIs/secrets inside protected monitoring.
+- **Guard against redundant writes** using operation IDs and audit trails when mutations need traceability.
 
-Nếu một bulk request chứa 10.000 item, logging nguyên payload ở mỗi tầng có thể tạo dữ liệu nhạy cảm trùng lặp và làm chi phí giám sát tăng cao. Log **tóm tắt có cấu trúc**, chỉ giữ chi tiết cần thiết theo chính sách.
+If a bulk request holds 10,000 items, logging entire payloads per layer duplicates sensitive data and inflates observability costs. Emit **structured summaries**, retaining only necessary details per policy.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập A: đọc từ MongoDB bị đảo thứ tự
+### Exercise A: Out-of-Order Reads from MongoDB
 
-Đầu vào:
+Input:
 
 ```text
 [P-3, P-9, P-3, P-1]
 ```
 
-Truy vấn `$in` trả:
+`$in` query returns:
 
 ```text
 [Document(P-1), Document(P-3)]
 ```
 
-Hãy tạo kết quả bốn vị trí và giải thích tại sao không được ghép theo `output[i]`.
+Construct the four-position output and explain why you must not zip by `output[i]`.
 
-**Đáp án gợi ý:**
+**Suggested solution:**
 
 ```text
 [0] P-3 -> FOUND(P-3)
@@ -869,11 +868,11 @@ Hãy tạo kết quả bốn vị trí và giải thích tại sao không đư�
 [3] P-1 -> FOUND(P-1)
 ```
 
-Dùng map `_id -> document` để đối chiếu, rồi duyệt lại input.
+Build an `_id -> document` map for correlation, then iterate over the original input list.
 
-### Bài tập B: batch ghi bị timeout
+### Exercise B: Write Batch Timeout
 
-Ba yêu cầu ghi:
+Three write requests:
 
 ```text
 [0] P-1, op-101, expectedVersion=3
@@ -881,44 +880,44 @@ Ba yêu cầu ghi:
 [2] P-3, op-103, expectedVersion=1
 ```
 
-Driver báo lỗi mạng sau khi gửi lô nhưng chưa có xác nhận đầy đủ. Bạn có thể báo cả ba là `FAILED` hay `APPLIED` không? Hãy thiết kế quy trình đối soát.
+The driver reports a network error after sending the batch without full confirmation. Can you report all three as `FAILED` or `APPLIED`? Design a reconciliation flow.
 
-**Đáp án gợi ý:** chưa thể khẳng định trạng thái từng item; dùng `UNKNOWN` ở vị trí chưa có bằng chứng. Tra `operationId` hoặc version/trạng thái nguồn qua một cơ chế đáng tin cậy, chỉ retry các thao tác có idempotency/điều kiện an toàn. Một số kết quả có thể được xác định `APPLIED` hoặc `CONFLICT` sau đối soát; những item còn mơ hồ giữ `UNKNOWN` để xử lý tiếp.
+**Suggested solution:** per-item outcomes cannot be determined yet; assign `UNKNOWN` to unverified positions. Query `operationId` or authoritative version/state via a reliable path, retrying only operations with safe idempotency/preconditions. Some items may resolve to `APPLIED` or `CONFLICT` after reconciliation; still-ambiguous items stay `UNKNOWN` for further handling.
 
-### Bài tập C: Cassandra với 5.000 khóa
+### Exercise C: Cassandra with 5,000 Keys
 
-Cho bảng theo `product_id`, ứng dụng cần đọc 5.000 sản phẩm cùng lúc. Tại sao tạo ngay 5.000 future có thể gây vấn đề? Trình bày thuật toán có giới hạn concurrency, cách giữ `requestIndex` và cách gộp kết quả.
+Given a table keyed by `product_id`, the app must read 5,000 products together. Why can spawning 5,000 futures immediately cause trouble? Outline an algorithm with bounded concurrency, `requestIndex` preservation, and result aggregation.
 
-**Gợi ý:** chia các chunk, tối đa N request đang thực hiện, không prepare lại câu CQL trong mỗi item, map kết quả theo index và phân biệt `NOT_FOUND`/`FAILED`. Đo tail latency trước khi tăng N.
+**Hint:** split into chunks, cap in-flight requests at N, prepare CQL once outside the loop, map outcomes by index, and distinguish `NOT_FOUND`/`FAILED`. Measure tail latency before raising N.
 
-### Bài tập D: Neo4j có ID trùng
+### Exercise D: Neo4j Returning Duplicate IDs
 
-Câu Cypher `UNWIND` + `OPTIONAL MATCH` trả hai hàng cho cùng một `requestIndex`. Nguyên nhân có thể là gì? Tại sao một constraint duy nhất trên `Product.id` giúp contract dễ kiểm soát?
+A Cypher `UNWIND` + `OPTIONAL MATCH` returns two rows for the same `requestIndex`. What are possible causes? Why does a uniqueness constraint on `Product.id` make the contract easier to enforce?
 
-**Gợi ý:** có nhiều node cùng ID, hoặc query mở rộng sang quan hệ một-nhiều làm nhân số hàng. Truy vấn phải chọn đúng mô hình cardinality (constraint, aggregate hoặc thu danh sách theo một input) trước khi ánh xạ thành một `ReadItem`.
+**Hint:** either multiple nodes share the ID, or the query expands across a one-to-many relationship multiplying rows. Queries must enforce proper cardinality (constraint, aggregation, or collecting per input) before mapping to a single `ReadItem`.
 
-### Bài tập E: viết contract kiểm thử
+### Exercise E: Writing Contract Tests
 
-Viết unit/contract tests cho các trường hợp:
+Write unit/contract tests covering:
 
-- Đọc input rỗng: không phát lệnh vô ích, trả danh sách rỗng.
-- Đọc khóa trùng: đủ outcome cho mọi vị trí.
-- MongoDB trả bản ghi đảo thứ tự: vẫn ghép đúng.
-- Một khóa không tồn tại: `NOT_FOUND`, không phải `FAILED`.
-- Redis GET/MGET timeout: báo lỗi hoặc fallback theo chính sách; không coi là cache miss không điều kiện.
-- Bulk write có version conflict: không được báo `APPLIED`.
-- Mất ACK ghi: `UNKNOWN` và cơ chế đối soát.
-- Gộp nhiều chunk: không lặp/mất `requestIndex`.
-- Neo4j query trả nhiều hàng cùng index: phát hiện lỗi cardinality.
+- Empty input read: issues zero unnecessary commands, returns empty list.
+- Duplicate key read: produces outcomes for all positions.
+- MongoDB returning records out of order: correlates accurately.
+- Missing single key: `NOT_FOUND`, not `FAILED`.
+- Redis GET/MGET timeout: errors or falls back per policy; never treated unconditionally as cache miss.
+- Bulk write with version conflict: never reported as `APPLIED`.
+- Lost write ACK: `UNKNOWN` and reconciliation path.
+- Multi-chunk merge: never duplicates or drops `requestIndex`.
+- Neo4j returning multiple rows for one index: detects cardinality violation.
 
-Những test này xác minh **hợp đồng người gọi quan sát được**, thay vì chỉ đối chiếu với chính implementation.
+These tests verify the **caller-observable contract**, rather than mirroring implementation details.
 
-## 17. Ghi nhớ
+## 17. Key Takeaways
 
-- **Một input phải có một outcome** nếu API hứa kết quả theo từng lần yêu cầu; giữ `requestIndex` và `key` để đối chiếu.
-- **Đọc theo nhiều khóa không đồng nghĩa có kết quả đúng thứ tự:** MongoDB `$in` và Neo4j `MATCH ... IN` không tự bảo toàn input order. Redis `MGET` có kết quả theo vị trí trong phạm vi lệnh hợp lệ.
-- **Khóa trùng và khóa thiếu là hai chiều khác nhau:** deduplicate khi đọc có thể giúp giảm tải nhưng phải dựng lại kết quả theo từng vị trí.
-- **Bulk/pipeline không tự tạo giao dịch:** chỉ gọi là atomic khi engine/transaction cụ thể bảo đảm, đúng phạm vi dữ liệu.
-- **Ghi có trạng thái chưa biết:** timeout sau khi gửi có thể khiến commit không rõ; dùng `UNKNOWN`, operation ID, idempotency và đối soát.
-- **Không suy ra từng item thành công từ số đếm tổng:** MongoDB bulk summary, Cassandra consistency acknowledgment hay RETURN Cypher trước commit không đủ cho mọi phân loại nghiệp vụ.
-- **Giới hạn batch size và concurrency**, kiểm tra quyền từng item, chuẩn hóa lỗi và đo latency, queue, retries để vận hành ổn định.
+- **One input must yield one outcome** whenever the API promises per-request results; keep `requestIndex` and `key` for correlation.
+- **Multi-key reads do not guarantee input ordering:** MongoDB `$in` and Neo4j `MATCH ... IN` do not preserve input order automatically. Redis `MGET` aligns positionally within valid command scope.
+- **Duplicate keys and missing keys are orthogonal concerns:** deduplicating reads saves load, yet outcomes must still be reconstructed per requested position.
+- **Bulk/pipelining is not a transaction:** call something atomic only when the exact engine/transaction boundary guarantees it for the target data scope.
+- **Writes have an unknown state:** post-send timeouts leave commit status unclear; use `UNKNOWN`, operation IDs, idempotency, and reconciliation.
+- **Never infer individual item success from aggregate counts:** MongoDB bulk summaries, Cassandra consistency ACKs, or pre-commit Cypher `RETURN` rows are insufficient for all business classifications.
+- **Bound batch sizes and concurrency**, check per-item authorization, normalize error codes, and monitor latency, queues, and retries for operational stability.

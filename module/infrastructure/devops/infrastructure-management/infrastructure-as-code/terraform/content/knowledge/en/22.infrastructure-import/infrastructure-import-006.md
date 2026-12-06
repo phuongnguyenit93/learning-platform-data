@@ -1,62 +1,62 @@
-# Sử dụng chức năng sinh cấu hình khi phù hợp và rà soát kết quả
+# Using Config Generation When Appropriate and Reviewing the Output
 
-## Mục tiêu
+## Objectives
 
-Khi tiếp nhận hạ tầng đã tồn tại, nhóm thường biết tài nguyên thật đang chạy nhưng chưa có đầy đủ HCL để Terraform quản lý. Viết lại toàn bộ cấu hình bằng tay có thể tốn thời gian và dễ bỏ sót thuộc tính quan trọng. Terraform hỗ trợ sinh cấu hình ban đầu cho một số resource được import, giúp người vận hành có điểm khởi đầu từ dữ liệu provider đọc được. Phần cấu hình sinh ra vẫn cần được kiểm tra, chuẩn hóa và đối chiếu với kiến trúc mong muốn trước khi apply.
+When taking over existing infrastructure, teams often know which real resources are running but lack complete HCL for Terraform to manage them. Writing all configuration manually can be time-consuming and prone to missing important attributes. Terraform supports generating initial configuration for certain imported resources, giving operators a starting point from data read by the provider. The generated configuration still needs to be inspected, standardized, and checked against the desired architecture before applying.
 
-Bài học thuộc module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. Module hướng dẫn thực hành quản lý hạ tầng bằng Terraform và HCL, từ provider, resource, module đến quy trình `plan`/`apply` và đồ thị phụ thuộc; đồng thời giúp bạn bảo vệ state, sử dụng backend và khóa, phát hiện drift, kiểm thử thay đổi và tích hợp CI/CD để triển khai hạ tầng có kiểm soát. Trong chương `Nhập hạ tầng có sẵn`, bài này tập trung vào chức năng sinh cấu hình trong quy trình import và cách rà soát kết quả để cấu hình cuối cùng phản ánh đúng ownership, bảo mật và quy ước vận hành.
+This lesson belongs to module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM`. The module guides practical infrastructure management with Terraform and HCL, from providers, resources, and modules to `plan`/`apply` workflows and the dependency graph; it also helps you protect state, use backends and locking, detect drift, test changes, and integrate CI/CD for controlled infrastructure deployment. Within the `Infrastructure Import` chapter, this lesson focuses on config generation in the import workflow and how to review the output so the final configuration accurately reflects ownership, security, and operational conventions.
 
-Sau khi hoàn thành, bạn có thể:
+After completing this lesson, you can:
 
-- Giải thích chức năng sinh cấu hình hỗ trợ quá trình tiếp nhận resource có sẵn như thế nào.
-- Phân biệt import block, `terraform import` và `terraform plan -generate-config-out`.
-- Xác định điều kiện cần có trước khi yêu cầu Terraform sinh HCL.
-- Tạo cấu hình ban đầu cho resource được import bằng Terraform 1.5 trở lên.
-- Đọc và chỉnh sửa HCL do Terraform sinh ra theo chuẩn module của nhóm.
-- Phát hiện giá trị hard-code, thuộc tính dư thừa, dữ liệu nhạy cảm và tham chiếu chưa đúng.
-- Kiểm tra plan sau khi rà soát để tránh tạo mới, thay thế hoặc xóa tài nguyên ngoài ý muốn.
-- Lập kế hoạch import an toàn vào đúng backend, workspace và state owner.
+- Explain how config generation supports onboarding existing resources.
+- Distinguish between `import` blocks, `terraform import`, and `terraform plan -generate-config-out`.
+- Identify prerequisites before asking Terraform to generate HCL.
+- Generate initial configuration for imported resources using Terraform 1.5 and later.
+- Read and edit Terraform-generated HCL to match team module standards.
+- Spot hardcoded values, redundant attributes, sensitive data, and incorrect references.
+- Verify the plan after review to avoid unintended creations, replacements, or deletions.
+- Plan safe imports into the right backend, workspace, and state owner.
 
-## Chức năng sinh cấu hình giải quyết vấn đề gì?
+## What problem does config generation solve?
 
-Import đưa một tài nguyên thật vào Terraform state để Terraform bắt đầu theo dõi nó. Tuy nhiên, state và HCL là hai thành phần khác nhau:
+Import brings a real resource into Terraform state so Terraform starts tracking it. However, state and HCL are two different components:
 
-- State lưu ánh xạ resource address với tài nguyên thật cùng các thuộc tính provider ghi nhận.
-- HCL mô tả trạng thái mong muốn và các thuộc tính Terraform cần quản lý trong những lần plan tiếp theo.
+- State stores the mapping between a resource address and a real resource along with attributes recorded by the provider.
+- HCL describes the desired state and the attributes Terraform should manage in subsequent plan runs.
 
-Nếu chỉ import một resource mà chưa có resource block tương ứng, state có thể biết ID của tài nguyên nhưng cấu hình chưa mô tả nó. Với các phiên bản Terraform hỗ trợ sinh cấu hình, có thể dùng import block kết hợp `terraform plan -generate-config-out=...` để Terraform đọc thông tin resource từ provider và tạo HCL ban đầu.
+If you only import a resource without a corresponding resource block, state may know the resource ID, but the configuration does not yet describe it. With Terraform versions that support config generation, you can combine an `import` block with `terraform plan -generate-config-out=...` so Terraform reads resource information from the provider and produces initial HCL.
 
-HCL được sinh là bản nháp dựa trên dữ liệu provider trả về và schema resource. Nó giúp giảm công việc nhập tay, nhưng không biết đầy đủ ý định kiến trúc, quy ước đặt tên, ranh giới module hay chính sách của tổ chức. Người vận hành phải review và chỉnh sửa trước khi dùng làm cấu hình chuẩn.
+The generated HCL is a draft based on data returned by the provider and the resource schema. It reduces manual typing, but does not know full architectural intent, naming conventions, module boundaries, or organizational policies. Operators must review and edit it before using it as standard configuration.
 
-## Phân biệt ba cơ chế import
+## Distinguishing the three import mechanisms
 
-| Cơ chế | Vai trò | Có sinh HCL không? | Khi nào dùng? |
+| Mechanism | Role | Generates HCL? | When to use? |
 |---|---|---|---|
-| `import` block | Khai báo resource address và ID cần import trong cấu hình | Không tự sinh HCL nếu resource block đã có; có thể kết hợp với `-generate-config-out` khi chưa có block | Quy trình import khai báo được trong HCL, có thể review qua plan/apply |
-| `terraform import` CLI | Ghi ánh xạ resource có sẵn vào state | Không | Khi đã viết resource block và cần import trực tiếp vào state |
-| `terraform plan -generate-config-out=FILE` | Sinh resource configuration cho import target chưa có HCL | Có | Khi cần Terraform tạo bản HCL ban đầu từ dữ liệu provider |
+| `import` block | Declares the resource address and ID to import in configuration | Does not auto-generate HCL if the resource block already exists; can combine with `-generate-config-out` when no block exists yet | Declarative import workflows in HCL, reviewable via plan/apply |
+| `terraform import` CLI | Writes an existing resource mapping into state | No | When the resource block is already written and you need to import directly into state |
+| `terraform plan -generate-config-out=FILE` | Generates resource configuration for import targets lacking HCL | Yes | When you need Terraform to create an initial HCL draft from provider data |
 
-`terraform import` CLI không tự tạo resource block. Ngược lại, `-generate-config-out` là tùy chọn của `terraform plan`, cần có import block xác định target và ID để Terraform biết resource nào cần đọc và sinh cấu hình.
+The `terraform import` CLI does not automatically create resource blocks. Conversely, `-generate-config-out` is a `terraform plan` option that requires an `import` block specifying the target and ID so Terraform knows which resource to read and generate configuration for.
 
-## Điều kiện và giới hạn phiên bản
+## Version prerequisites and limitations
 
-Chức năng sinh cấu hình bằng `-generate-config-out` có từ Terraform 1.5.0. Cấu hình cần dùng provider và resource type có hỗ trợ import. Provider phải biết cách đọc resource theo import ID và trả về các thuộc tính cần thiết để tạo cấu hình.
+Config generation via `-generate-config-out` is available starting in Terraform 1.5.0. The configuration must use a provider and resource type that support import. The provider must know how to read the resource by import ID and return the attributes needed to build configuration.
 
-Trước khi bắt đầu, kiểm tra:
+Before starting, check:
 
-1. Phiên bản Terraform CLI đáp ứng yêu cầu, tối thiểu 1.5.0 cho quy trình này.
-2. Provider source và version constraint đúng với tài nguyên cần import.
-3. Tài liệu provider xác nhận resource type hỗ trợ import và định dạng ID hợp lệ.
-4. Credential có quyền đọc resource và account/region đúng.
-5. Resource chưa được một state khác quản lý hoặc đã có kế hoạch chuyển ownership.
-6. Backend/workspace hiện tại là nơi state owner dự kiến quản lý resource.
-7. State đã được backup và nhóm có thể khóa thay đổi trong thời gian import.
+1. Terraform CLI version meets the requirement, at least 1.5.0 for this workflow.
+2. Provider source and version constraint match the resources to import.
+3. Provider documentation confirms the resource type supports import and a valid ID format.
+4. Credentials have read permissions on the resource and point to the right account/region.
+5. The resource is not already managed by another state, or an ownership transfer plan is in place.
+6. The current backend/workspace is where the state owner expects to manage the resource.
+7. State is backed up and the team can prevent concurrent changes during the import window.
 
-Không phải mọi provider resource đều hỗ trợ import theo cùng cách. Có resource dùng một ID đơn, có resource dùng composite ID gồm nhiều thành phần. Không tự đoán định dạng ID từ tên resource; hãy tra tài liệu import của đúng provider version đang khóa.
+Not every provider resource supports import in the same way. Some resources use a single ID, while others use a composite ID made of multiple components. Do not guess the ID format from the resource name; look up the import documentation for the exact pinned provider version.
 
-## Chuẩn bị root module và backend
+## Preparing the root module and backend
 
-Ví dụ một root module dùng AWS provider:
+Example root module using the AWS provider:
 
 ```hcl
 terraform {
@@ -75,7 +75,7 @@ provider "aws" {
 }
 ```
 
-Trước khi import, xác minh provider đang truy cập đúng account và region. Với nhiều provider alias, import block có thể chỉ rõ provider configuration tương ứng:
+Before importing, verify the provider is accessing the right account and region. With multiple provider aliases, the import block can specify the corresponding provider configuration:
 
 ```hcl
 import {
@@ -85,17 +85,17 @@ import {
 }
 ```
 
-Ví dụ trên giả định root module đã khai báo provider alias `aws.production`. Nếu bỏ `provider`, import block dùng provider configuration mặc định phù hợp. Đừng chỉ dựa vào tên alias để kết luận account đúng; xác minh identity và region bằng cơ chế của provider.
+The example above assumes the root module has declared the `aws.production` provider alias. If `provider` is omitted, the import block uses the appropriate default provider configuration. Do not rely solely on an alias name to conclude the account is right; verify identity and region using the provider's verification mechanism.
 
-Backend phải là nơi owner dự kiến quản lý tài nguyên. Nếu đang dùng remote backend, kiểm tra key, workspace, quyền truy cập và locking. Tránh import vào local state tạm rồi quên chuyển state sang backend chính thức.
+The backend must be where the owner expects to manage the resource. If using a remote backend, verify the key, workspace, access permissions, and locking. Avoid importing into a temporary local state and then forgetting to migrate state to the official backend.
 
-## Quy trình sinh cấu hình bằng import block
+## Workflow for generating configuration with an import block
 
-Giả sử một EC2 instance đã tồn tại với ID `i-0123456789abcdef0`, nhưng root module chưa có resource block mô tả nó.
+Suppose an EC2 instance already exists with ID `i-0123456789abcdef0`, but the root module does not yet have a resource block describing it.
 
-### Bước 1: Khai báo import block
+### Step 1: Declare the import block
 
-Trong file HCL, thêm:
+In an HCL file, add:
 
 ```hcl
 import {
@@ -104,9 +104,9 @@ import {
 }
 ```
 
-`to` là địa chỉ resource mà Terraform sẽ quản lý sau import. Địa chỉ phải hợp lệ theo cấu trúc root module, có thể gồm module path hoặc instance key/index khi import vào một instance cụ thể. `id` là import ID theo định nghĩa của provider.
+`to` is the resource address Terraform will manage after import. The address must be valid for the root module structure and may include a module path or instance key/index when importing into a specific instance. `id` is the import ID as defined by the provider.
 
-Ví dụ import vào module:
+Example importing into a module:
 
 ```hcl
 import {
@@ -115,30 +115,30 @@ import {
 }
 ```
 
-Module đích phải tồn tại trong cấu hình và resource address phải khớp với resource type/name bên trong module. Nếu module dùng `count` hoặc `for_each`, địa chỉ đích cần chỉ rõ instance tương ứng.
+The target module must exist in the configuration and the resource address must match the resource type/name inside the module. If the module uses `count` or `for_each`, the target address must specify the corresponding instance.
 
-### Bước 2: Sinh cấu hình
+### Step 2: Generate configuration
 
-Chạy từ root module:
+Run from the root module:
 
 ```shell
 terraform init
 terraform plan -generate-config-out=generated.tf
 ```
 
-Terraform đọc import block, truy vấn provider và ghi HCL cho import target chưa có resource configuration vào file `generated.tf`. Đường dẫn đầu ra cần trỏ tới file chưa tồn tại; nếu file đã tồn tại, hãy chọn một tên file mới để tránh ghi đè nội dung đang có.
+Terraform reads the import block, queries the provider, and writes HCL for import targets without a resource configuration into `generated.tf`. The output path must point to a file that does not already exist; if a file already exists, choose a new filename to avoid overwriting existing content.
 
-Lệnh plan cũng hiển thị kế hoạch import và các thay đổi Terraform dự kiến. Việc sinh file cấu hình không tự apply import và không tạo lại tài nguyên cloud. Hãy đọc file vừa sinh trước khi quyết định bước tiếp theo.
+The plan command also displays the import plan and expected Terraform changes. Generating the configuration file does not apply the import and does not recreate cloud resources. Read the generated file before deciding on the next step.
 
-### Bước 3: Đọc và chuẩn hóa HCL
+### Step 3: Read and standardize HCL
 
-Mở `generated.tf` và đối chiếu với resource thật. Kiểm tra resource type, provider, tên resource, thuộc tính bắt buộc, các thuộc tính tùy chọn và các giá trị provider đọc được. Chuyển những giá trị phù hợp thành input variables hoặc locals nếu cần tái sử dụng.
+Open `generated.tf` and compare it against the real resource. Check resource type, provider, resource name, required arguments, optional arguments, and values read by the provider. Convert appropriate values into input variables or locals if reuse is needed.
 
-Không mặc định mọi thuộc tính trong file sinh ra đều cần giữ nguyên. Một số giá trị là default, computed, phụ thuộc môi trường hoặc không phù hợp với chuẩn cấu hình của nhóm. Ngược lại, không xóa thuộc tính quan trọng chỉ để file ngắn hơn; thay đổi có thể khiến plan đề xuất cập nhật hoặc thay thế resource.
+Do not assume every attribute in the generated file should stay as-is. Some values are defaults, computed, environment-specific, or misaligned with team configuration standards. Conversely, do not delete important attributes just to make the file shorter; changes can cause the plan to propose updating or replacing the resource.
 
-### Bước 4: Chạy lại plan sau khi chỉnh sửa
+### Step 4: Re-run plan after editing
 
-Sau khi chuẩn hóa cấu hình, chạy lại:
+After standardizing the configuration, run again:
 
 ```shell
 terraform fmt -recursive
@@ -146,23 +146,23 @@ terraform validate
 terraform plan
 ```
 
-Đọc kỹ kế hoạch cuối cùng. Mục tiêu của import là đưa resource hiện có vào state và làm cho cấu hình mô tả đúng trạng thái mong muốn. Nếu plan đề xuất tạo resource khác, thay đổi thuộc tính không mong muốn, replace hoặc destroy, dừng lại để tìm nguyên nhân trước khi apply.
+Carefully read the final plan. The goal of import is to bring the existing resource into state and have the configuration describe the desired state accurately. If the plan proposes creating another resource, changing unwanted attributes, replacing, or destroying, stop to find the root cause before applying.
 
-### Bước 5: Apply để hoàn tất import
+### Step 5: Apply to complete the import
 
-Khi plan đã được review và phê duyệt, chạy:
+Once the plan is reviewed and approved, run:
 
 ```shell
 terraform apply
 ```
 
-Terraform thực hiện import theo import block và cập nhật state. Resource thật không bị tạo lại chỉ vì được import; tuy nhiên, nếu plan chứa các hành động cập nhật hoặc thay thế khác, chúng vẫn có thể được thực hiện khi apply. Vì vậy cần bảo đảm plan cuối cùng chỉ chứa các hành động đã được chấp thuận.
+Terraform executes the import per the import block and updates state. The real resource is not recreated simply from being imported; however, if the plan contains other update or replacement actions, they can still be executed on apply. Ensure the final plan contains only approved actions.
 
-Sau khi apply, kiểm tra state và tạo plan mới để xác nhận cấu hình cùng state đã hội tụ. Import block có thể được giữ lại như một phần lịch sử khai báo hoặc được gỡ sau khi import hoàn tất, tùy quy ước repository; resource block phải tiếp tục tồn tại để Terraform quản lý tài nguyên.
+After apply, inspect state and create a fresh plan to confirm configuration and state have converged. The import block can be retained as declarative history or removed after import completes, depending on repository convention; the resource block must remain so Terraform continues managing the resource.
 
-## Ví dụ cấu hình được sinh và cách rà soát
+## Example generated configuration and how to review it
 
-Giả sử provider đọc được một EC2 instance hiện có. HCL sinh ra có thể chứa các thuộc tính tương tự:
+Suppose the provider reads an existing EC2 instance. The generated HCL might contain attributes similar to:
 
 ```hcl
 resource "aws_instance" "legacy_api" {
@@ -180,16 +180,16 @@ resource "aws_instance" "legacy_api" {
 }
 ```
 
-Đây là ví dụ minh họa; cấu hình thật được provider sinh ra và có thể có nhiều thuộc tính khác tùy resource/provider version. Khi review, có thể chuẩn hóa thành:
+This is an illustrative example; actual configuration is generated by the provider and may have many other attributes depending on the resource/provider version. During review, it can be standardized into:
 
 ```hcl
 variable "api_ami_id" {
-  description = "AMI đã được phê duyệt cho API."
+  description = "Approved AMI for the API."
   type        = string
 }
 
 variable "private_subnet_id" {
-  description = "Subnet riêng dành cho API."
+  description = "Private subnet dedicated to the API."
   type        = string
 }
 
@@ -209,72 +209,72 @@ resource "aws_instance" "legacy_api" {
 }
 ```
 
-Trong cấu hình đã chuẩn hóa, ID subnet được thay bằng input variable và security group ID được thay bằng tham chiếu resource do cùng root module quản lý. Chỉ thực hiện thay thế khi các giá trị tham chiếu thực sự đại diện cho cùng tài nguyên đang tồn tại. Nếu `aws_security_group.api` chưa được import hoặc tạo đúng, plan có thể đề xuất tạo mới và làm thay đổi kết nối của instance.
+In the standardized configuration, the subnet ID is replaced with an input variable and the security group ID is replaced with a reference to a resource managed in the same root module. Only make such substitutions when the referenced values genuinely represent the exact same existing resources. If `aws_security_group.api` is not yet imported or properly created, the plan may propose creating a new one and altering the instance's connectivity.
 
-## Checklist rà soát cấu hình được sinh
+## Checklist for reviewing generated configuration
 
-### 1. Địa chỉ và danh tính resource
+### 1. Resource address and identity
 
-- Resource type có đúng với loại tài nguyên thật không?
-- Resource name có tuân theo quy ước đặt tên không?
-- Module path, `count` index hoặc `for_each` key có đúng không?
-- Import ID có trỏ tới đúng resource trong account/region dự kiến không?
-- Resource có đang được quản lý bởi một state khác không?
+- Does the resource type match the real resource type?
+- Does the resource name follow naming conventions?
+- Are the module path, `count` index, or `for_each` key accurate?
+- Does the import ID point to the right resource in the expected account/region?
+- Is the resource already managed by another state?
 
-### 2. Provider và môi trường
+### 2. Provider and environment
 
-- Provider source và version có đúng không?
-- Provider configuration/alias có trỏ tới đúng account, project hoặc subscription không?
-- Region/location có đúng không?
-- Backend, state key và workspace có phải state owner chính thức không?
-- Identity có đủ quyền đọc resource và ghi state không?
+- Are the provider source and version correct?
+- Does the provider configuration/alias point to the right account, project, or subscription?
+- Is the region/location correct?
+- Are the backend, state key, and workspace the official state owner?
+- Does the identity have sufficient permissions to read the resource and write state?
 
-### 3. Thuộc tính được sinh
+### 3. Generated attributes
 
-- Thuộc tính bắt buộc đã có giá trị chưa?
-- Giá trị nào chỉ là default do provider/API trả về?
-- Có thuộc tính computed-only hoặc không nên khai báo trực tiếp không?
-- Có ID, ARN, subnet, security group hoặc reference nào nên đổi thành tham chiếu resource/data source không?
-- Có thuộc tính nào phụ thuộc môi trường nên chuyển thành variable/local không?
-- Có cấu hình nào mâu thuẫn với chuẩn bảo mật hoặc kiến trúc hiện hành không?
+- Do required attributes have values?
+- Which values are merely defaults returned by the provider/API?
+- Are there computed-only attributes or ones that should not be declared directly?
+- Should any IDs, ARNs, subnets, security groups, or references be turned into resource/data source references?
+- Should any environment-specific attributes become variables/locals?
+- Does any configuration conflict with current security or architectural standards?
 
-### 4. Bảo mật và dữ liệu nhạy cảm
+### 4. Security and sensitive data
 
-- HCL sinh ra có chứa password, token, private key hoặc connection string không?
-- Có output hoặc variable nhạy cảm nào bị hiển thị trong plan/log không?
-- Có cần dùng secret manager hoặc workload identity thay cho giá trị hard-code không?
-- State và saved plan được lưu ở backend có mã hóa và phân quyền phù hợp không?
-- File sinh ra có vô tình chứa dữ liệu không nên commit không?
+- Does the generated HCL contain passwords, tokens, private keys, or connection strings?
+- Are any sensitive outputs or variables exposed in plans/logs?
+- Should a secret manager or workload identity be used instead of hardcoded values?
+- Are state and saved plans stored in a backend with appropriate encryption and access control?
+- Does the generated file accidentally contain data that should not be committed?
 
-### 5. Lifecycle và tác động plan
+### 5. Lifecycle and plan impact
 
-- Có thuộc tính nào buộc resource bị replace không?
-- Có thay đổi network, IAM, encryption, backup hoặc public exposure không?
-- Có `ignore_changes` hoặc `prevent_destroy` nào được thêm không, và lý do có rõ không?
-- Plan có đề xuất destroy hoặc create resource khác ngoài import target không?
-- Các dependency đã được biểu diễn bằng reference đúng chưa?
+- Does any attribute force the resource to be replaced?
+- Are there changes to networking, IAM, encryption, backups, or public exposure?
+- Are any `ignore_changes` or `prevent_destroy` rules added, and is the reason clear?
+- Does the plan propose destroying or creating other resources beyond the import targets?
+- Are dependencies properly expressed using references?
 
-## Khi nào nên dùng chức năng sinh cấu hình?
+## When should you use config generation?
 
-Chức năng này hữu ích khi:
+This feature is helpful when:
 
-- Có nhiều resource cùng loại cần tiếp nhận và việc viết HCL ban đầu bằng tay tốn thời gian.
-- Provider trả về đủ thuộc tính để tạo một bản cấu hình khởi đầu có thể review.
-- Nhóm chưa có HCL nhưng đã xác định chính xác resource address và import ID.
-- Cần kiểm kê resource hiện có và chuẩn hóa dần theo module.
-- Cần giảm sai sót khi gõ các thuộc tính hoặc ID từ giao diện cloud.
+- Multiple resources of the same type need onboarding and writing initial HCL manually is time-consuming.
+- The provider returns enough attributes to produce a reviewable initial configuration draft.
+- The team lacks HCL yet has verified the exact resource addresses and import IDs.
+- You need to inventory existing resources and gradually standardize them into modules.
+- You want to reduce typos when copying attributes or IDs from the cloud console.
 
-Không nên phụ thuộc hoàn toàn vào cấu hình sinh ra khi:
+Do not rely entirely on generated configuration when:
 
-- Resource/provider có hỗ trợ import hạn chế hoặc không đọc được các thuộc tính quan trọng.
-- Resource có nhiều phụ thuộc phức tạp và cần thiết kế module trước khi import.
-- HCL sinh ra chứa nhiều giá trị môi trường hoặc dữ liệu nhạy cảm không phù hợp.
-- Nhóm chưa xác định ownership hoặc resource đang được công cụ/state khác quản lý.
-- Cần một cấu hình tối giản theo chuẩn nội bộ mà provider output không phản ánh được.
+- The resource/provider has limited import support or cannot read back critical attributes.
+- The resource has complex dependencies and needs module design before importing.
+- Generated HCL contains many unsuitable environment-specific values or sensitive data.
+- The team has not established ownership or the resource is managed by another tool/state.
+- You need a minimal configuration adhering to internal standards that provider output cannot reflect.
 
-Trong những trường hợp đó, có thể dùng dữ liệu sinh ra như tài liệu tham khảo, hoặc viết resource block theo thiết kế đã review rồi import bằng import block/CLI.
+In such cases, you can use the generated output as reference material, or write resource blocks according to a reviewed design and import using import blocks or CLI.
 
-## So sánh import block với terraform import CLI
+## Comparing import blocks with the terraform import CLI
 
 ### Import block
 
@@ -285,7 +285,7 @@ import {
 }
 ```
 
-Sau đó tạo plan và apply theo quy trình thông thường. Import block có thể được review trong pull request, hỗ trợ nhiều import trong cùng một cấu hình và có thể kết hợp với chức năng sinh HCL khi resource block chưa tồn tại.
+Then generate a plan and apply following the standard workflow. Import blocks can be reviewed in pull requests, support multiple imports in a single configuration, and can be combined with HCL generation when resource blocks do not yet exist.
 
 ### CLI import
 
@@ -293,73 +293,73 @@ Sau đó tạo plan và apply theo quy trình thông thường. Import block có
 terraform import aws_s3_bucket.logs company-existing-logs
 ```
 
-Lệnh CLI ghi resource vào state theo address đã chỉ định. Resource block cần tồn tại trong cấu hình trước đó. Lệnh này không sinh HCL và không chạy một plan review đầy đủ trước khi ghi state. Sau khi import, cần chạy plan để xác định cấu hình có khớp trạng thái thật hay không.
+The CLI command writes the resource into state at the specified address. The resource block must exist in the configuration beforehand. This command does not generate HCL and does not run a full review plan before writing state. After importing, run plan to check whether the configuration matches actual state.
 
-Hai cách đều không tạo tài nguyên thật. Cả hai đều cần đúng provider, account, region, backend và import ID. Dùng import block thường thuận tiện hơn cho quy trình thay đổi có review và tự động hóa; CLI import có thể phù hợp với thao tác vận hành đặc biệt hoặc quy trình migration đã được kiểm soát.
+Neither approach creates real resources. Both require the right provider, account, region, backend, and import ID. Import blocks are generally more convenient for reviewed change workflows and automation; CLI import can suit special operational tasks or controlled migration workflows.
 
-## Những sai lầm cần tránh
+## Mistakes to avoid
 
-### Apply ngay cấu hình vừa sinh
+### Applying generated configuration immediately
 
-HCL được sinh từ trạng thái provider đọc được, nhưng có thể chứa giá trị mặc định hoặc cấu hình không phù hợp với chuẩn hiện tại. Apply ngay mà không review có thể khiến Terraform cập nhật resource thật theo các giá trị vừa sinh.
+Generated HCL reflects the state read by the provider, but may include defaults or settings misaligned with current standards. Applying immediately without review can cause Terraform to update real resources to the generated values.
 
-### Nhầm import với tạo resource
+### Confusing import with resource creation
 
-Import chỉ ghi nhận resource đã tồn tại vào state. Nếu plan có thêm hành động create/update/replace/destroy ngoài ý muốn, cần xem lại cấu hình và dependency. Không dùng import để thay thế quy trình provisioning.
+Import only records an existing resource into state. If the plan includes unintended create/update/replace/destroy actions, review configuration and dependencies. Do not use import as a substitute for provisioning workflows.
 
-### Import cùng resource vào nhiều state
+### Importing the same resource into multiple states
 
-Một resource nên có một state owner. Import cùng ID vào hai state có thể khiến hai root module cùng quản lý một tài nguyên và tạo ra kế hoạch xung đột. Kiểm tra ownership trước khi import.
+A resource should have one state owner. Importing the same ID into two states can cause two root modules to manage one resource and produce conflicting plans. Check ownership before importing.
 
-### Tin rằng cấu hình sinh ra đã tối ưu
+### Believing generated configuration is already optimal
 
-Provider không biết quy ước module, naming, variable, tagging, security policy hoặc cách chia state của tổ chức. HCL sinh ra chỉ là điểm khởi đầu; người review cần chuẩn hóa theo kiến trúc và trách nhiệm vận hành.
+The provider does not know your organization's module conventions, naming, variables, tagging, security policies, or state boundaries. Generated HCL is only a starting point; reviewers must standardize it to match architecture and operational responsibilities.
 
-### Xóa thuộc tính mà không kiểm tra plan
+### Deleting attributes without checking the plan
 
-Một thuộc tính tưởng như dư thừa có thể khiến provider dùng default khác hoặc thay đổi vòng đời resource. Sau mỗi lần chỉnh sửa HCL, chạy plan và xem kỹ diff trước khi apply.
+An attribute that looks redundant may cause the provider to apply a different default or alter the resource lifecycle. After each HCL edit, run plan and examine the diff carefully before applying.
 
-## Lỗi thường gặp và cách xử lý
+## Common errors and troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách xử lý |
+| Symptom | Common cause | Resolution |
 |---|---|---|
-| `-generate-config-out` không tạo file | Không có import block phù hợp hoặc resource đã có configuration | Kiểm tra `import.to`, resource address và trạng thái HCL hiện có |
-| Terraform báo file đầu ra đã tồn tại | Đường dẫn `-generate-config-out` trỏ tới file có sẵn | Chọn tên file mới; không ghi đè bản cấu hình đang review |
-| Import ID không hợp lệ | Sai định dạng ID hoặc sai resource type | Tra tài liệu import của đúng provider version |
-| Provider không đọc được resource | Sai account/region, thiếu quyền hoặc API không hỗ trợ đọc | Xác minh identity, region, IAM và khả năng import của provider |
-| Cấu hình sinh ra có nhiều giá trị hard-code | Provider trả về giá trị cụ thể của resource | Chuyển giá trị môi trường thành variable/local và review reference |
-| Plan đề xuất replace sau khi sinh HCL | Cấu hình sinh ra không khớp thuộc tính immutable hoặc giá trị đã chuẩn hóa sai | Dừng apply, đối chiếu provider schema và trạng thái thật |
-| Plan đề xuất tạo resource mới | Sai resource address, import block không khớp hoặc state chưa nhận resource | Kiểm tra `to`, import ID, backend/workspace và ownership |
-| Resource đã được state khác quản lý | Import trùng ownership | Dừng lại; lập kế hoạch chuyển state/bàn giao trước khi import |
-| Secret xuất hiện trong file hoặc log | Provider trả về dữ liệu nhạy cảm hoặc output raw | Hạn chế lưu/hiển thị, dùng secret manager và bảo vệ artifact/state |
+| `-generate-config-out` does not create a file | No eligible import block or the resource already has configuration | Check `import.to`, resource address, and existing HCL status |
+| Terraform reports output file already exists | `-generate-config-out` path points to an existing file | Pick a new filename; do not overwrite configuration under review |
+| Invalid import ID | Wrong ID format or wrong resource type | Look up import docs for the exact provider version |
+| Provider cannot read resource | Wrong account/region, missing permissions, or API lacks read support | Verify identity, region, IAM, and provider import capability |
+| Generated config has many hardcoded values | Provider returned specific values from the resource | Convert environment values to variables/locals and review references |
+| Plan proposes replace after generating HCL | Generated config mismatches immutable attributes or normalized values are wrong | Stop apply, cross-check provider schema and actual state |
+| Plan proposes creating a new resource | Wrong resource address, mismatched import block, or resource missing from state | Check `to`, import ID, backend/workspace, and ownership |
+| Resource already managed by another state | Duplicate ownership import | Stop; plan a state transfer/handover before importing |
+| Secrets appear in file or logs | Provider returned sensitive data or raw outputs | Limit storage/display, use secret managers, and protect artifacts/state |
 
-## Quy trình import và review trong CI/CD
+## Import and review workflow in CI/CD
 
-Một quy trình tự động có kiểm soát có thể gồm:
+A controlled automated workflow may include:
 
-1. Pull request khai báo import block và lý do tiếp nhận resource.
-2. Pipeline khởi tạo đúng backend/workspace và provider identity.
-3. Job tạo plan với `-generate-config-out` nếu resource chưa có HCL.
-4. Cấu hình sinh ra được lưu thành artifact hoặc đưa vào pull request để review theo quy trình của nhóm.
-5. Reviewer chuẩn hóa HCL, xác minh resource address, ID, account, region và các thuộc tính bảo mật.
-6. Pipeline chạy lại `fmt`, `validate` và plan sau chỉnh sửa.
-7. Approval gate kiểm tra không có thay đổi ngoài phạm vi import.
-8. Apply đúng plan đã review để hoàn tất import và ghi state.
-9. Tạo plan xác minh sau apply; ghi nhận state owner và loại bỏ file sinh tạm nếu không còn cần.
+1. A pull request declares the import block and rationale for onboarding the resource.
+2. The pipeline initializes the right backend/workspace and provider identity.
+3. A job generates a plan with `-generate-config-out` if the resource lacks HCL.
+4. Generated configuration is saved as an artifact or added to the pull request for review per team workflow.
+5. Reviewers standardize HCL, verify resource addresses, IDs, accounts, regions, and security attributes.
+6. The pipeline re-runs `fmt`, `validate`, and plan after edits.
+7. An approval gate verifies there are no changes outside the import scope.
+8. Apply the exact reviewed plan to complete the import and write state.
+9. Run a verification plan after apply; document the state owner and remove temporary generated files if no longer needed.
 
-Không nên để pipeline tự động apply ngay lần đầu sinh cấu hình. Plan artifact, state và file sinh ra có thể chứa thông tin nhạy cảm; giới hạn quyền đọc và thời gian lưu. Nếu cần commit file generated, review nội dung trước và không đưa artifact thô chứa secret vào repository.
+Do not let the pipeline auto-apply on the initial config generation run. Plan artifacts, state, and generated files may contain sensitive information; restrict read access and retention duration. If committing generated files, review contents first and do not push raw artifacts containing secrets into the repository.
 
-## Bài tự kiểm tra
+## Self-check
 
-1. `terraform import` CLI có tự sinh resource block không?
-2. `terraform plan -generate-config-out=...` cần import block để xác định thông tin nào?
-3. Vì sao file đầu ra của `-generate-config-out` nên là file chưa tồn tại?
-4. Những thuộc tính nào trong HCL sinh ra cần được review trước khi apply?
-5. Vì sao cần xác minh backend, workspace, provider identity và import ID trước khi import?
-6. Điều gì có thể xảy ra nếu apply cấu hình sinh ra mà không kiểm tra plan?
-7. Vì sao không nên import cùng một resource vào hai state?
-8. Sau khi chỉnh sửa cấu hình sinh ra, cần chạy lại những bước kiểm tra nào?
+1. Does the `terraform import` CLI automatically generate resource blocks?
+2. What information does `terraform plan -generate-config-out=...` need from an import block?
+3. Why should the output file for `-generate-config-out` be a file that does not already exist?
+4. Which attributes in generated HCL must be reviewed before applying?
+5. Why is it necessary to verify backend, workspace, provider identity, and import ID before importing?
+6. What can happen if you apply generated configuration without checking the plan?
+7. Why should you not import the same resource into two states?
+8. After editing generated configuration, which verification steps should you re-run?
 
-Bạn hoàn thành bài khi có thể chọn đúng quy trình import, sinh cấu hình khi phù hợp, rà soát và chuẩn hóa HCL, rồi chứng minh bằng plan rằng Terraform sẽ nhận ownership của resource hiện có mà không tạo thay đổi ngoài dự kiến.
+You complete this lesson when you can choose the right import workflow, generate configuration when appropriate, review and standardize HCL, and prove via plan that Terraform will take ownership of existing resources without introducing unintended changes.
 
-Trong module Terraform, chức năng sinh cấu hình giúp tăng tốc bước đầu của quá trình tiếp nhận hạ tầng, nhưng chất lượng cấu hình cuối cùng vẫn phụ thuộc vào review. Hãy xác minh đúng resource và state owner, sinh HCL như bản nháp, chuẩn hóa theo hợp đồng module và chính sách của tổ chức, rồi chỉ apply khi plan phản ánh chính xác hành động đã được phê duyệt.
+In the Terraform module, config generation accelerates the initial phase of infrastructure onboarding, yet final configuration quality still depends on review. Verify the right resource and state owner, generate HCL as a draft, standardize to module contracts and organizational policies, and only apply when the plan reflects the exact approved actions.

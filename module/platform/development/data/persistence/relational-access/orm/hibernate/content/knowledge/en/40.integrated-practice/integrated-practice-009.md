@@ -1,33 +1,33 @@
-# Bổ sung lịch sử bằng Envers và đánh giá yêu cầu xóa mềm
+# Adding History with Envers and Evaluating Soft Delete Requirements
 
-## 1. Hai yêu cầu thường bị nhầm lẫn
+## 1. Two requirements that are often confused
 
-Trong một ứng dụng quản lý đơn hàng, nhóm nghiệp vụ có thể yêu cầu:
+In an order management application, the business team may ask for:
 
-1. Khi nhân viên sửa đơn, hệ thống phải lưu giá trị cũ, giá trị mới và người thực hiện để có thể tra cứu lịch sử.
-2. Khi người dùng xóa đơn, dữ liệu không nhất thiết phải biến mất khỏi database ngay; ứng dụng cần ẩn đơn khỏi danh sách thông thường và có thể khôi phục.
+1. When staff edit an order, the system must record the old value, the new value, and who made the change so history can be inspected.
+2. When a user deletes an order, the data does not necessarily vanish from the database right away; the application should hide the order from normal lists and allow restoration.
 
-Yêu cầu thứ nhất là **audit history**. Hibernate Envers lưu các revisions của những entity được đánh dấu audit.
+The first requirement is **audit history**. Hibernate Envers stores revisions of entities marked for auditing.
 
-Yêu cầu thứ hai là **soft delete**. Thay vì xóa vật lý row, ứng dụng đánh dấu row đã bị xóa. Hibernate ORM có annotation `@SoftDelete` trong các phiên bản hỗ trợ; hệ thống cũ có thể dùng cơ chế mapping khác.
+The second requirement is **soft delete**. Instead of physically deleting a row, the application marks the row as deleted. Hibernate ORM has a `@SoftDelete` annotation in supported versions; older systems may use different mapping mechanisms.
 
-Hai yêu cầu có thể xuất hiện cùng lúc nhưng trả lời hai câu hỏi khác nhau:
+Both requirements can appear together, yet they answer two different questions:
 
-| Câu hỏi nghiệp vụ | Cơ chế phù hợp |
+| Business question | Appropriate mechanism |
 |---|---|
-| Ai đã sửa đơn hàng? Giá trị cũ là gì? | Envers hoặc audit/event log |
-| Đơn hàng còn hoạt động không? | Soft delete hoặc business status |
-| Có thể xem dữ liệu tại một revision trước không? | Envers |
-| Có thể khôi phục bản ghi đã xóa không? | Restore workflow |
-| Sau thời hạn phải xóa dữ liệu thật không? | Retention, purge hoặc anonymization |
+| Who edited the order? What was the old value? | Envers or audit/event log |
+| Is the order still active? | Soft delete or business status |
+| Can we view data at a prior revision? | Envers |
+| Can deleted records be restored? | Restore workflow |
+| Must data be genuinely deleted after a retention period? | Retention, purge, or anonymization |
 
-Không nên bật cả hai theo thói quen. Trước tiên cần làm rõ yêu cầu lịch sử, quyền truy cập, khả năng khôi phục và chính sách lưu giữ.
+Do not enable both out of habit. First clarify history requirements, access permissions, restore capabilities, and retention policies.
 
-## 2. Phân biệt audit history, soft delete và physical purge
+## 2. Distinguishing audit history, soft delete, and physical purge
 
 ### 2.1. Audit history
 
-Audit history trả lời câu hỏi **dữ liệu đã thay đổi như thế nào qua các lần commit?**
+Audit history answers: **how did the data change across commits?**
 
 ```text
 Order #42
@@ -36,11 +36,11 @@ Order #42
   Revision 18: status = CANCELLED, total = 100.00
 ```
 
-Envers lưu snapshot theo revision, cho phép truy vấn phiên bản entity tại một revision và tìm các revisions liên quan.
+Envers stores snapshots by revision, enabling queries for an entity's state at a given revision and finding related revisions.
 
 ### 2.2. Soft delete
 
-Soft delete trả lời câu hỏi **entity còn được coi là đang hoạt động trong hệ thống hay không?**
+Soft delete answers: **is the entity still considered active in the system?**
 
 ```text
 Before:
@@ -52,36 +52,36 @@ After logical deletion:
   deleted = true
 ```
 
-Row vẫn tồn tại trong bảng chính nhưng bị ẩn khỏi các truy vấn ORM thông thường theo soft-delete mapping.
+The row remains in the main table yet is hidden from standard ORM queries according to the soft-delete mapping.
 
 ### 2.3. Physical purge
 
-Physical purge trả lời câu hỏi **dữ liệu có cần bị xóa hoặc anonymize khỏi kho lưu trữ chính sau thời hạn nào đó không?**
+Physical purge answers: **must the data be deleted or anonymized from primary storage after some retention period?**
 
-Soft delete không tự làm row biến mất. Envers còn có thể giữ snapshot cũ trong audit tables. Vì vậy, yêu cầu xóa dữ liệu cá nhân hoặc retention không thể được đáp ứng chỉ bằng một cờ deleted.
+Soft delete does not make a row disappear. Envers may also retain old snapshots in audit tables. Therefore, personal data deletion or retention requirements cannot be satisfied by a single `deleted` flag alone.
 
-## 3. Đánh giá yêu cầu trước khi chọn công nghệ
+## 3. Evaluating requirements before choosing technology
 
-Hãy biến yêu cầu thành quyết định cụ thể:
+Turn requirements into concrete decisions:
 
-| Câu hỏi | Ví dụ câu trả lời | Ảnh hưởng thiết kế |
+| Question | Example answer | Design impact |
 |---|---|---|
-| Có cần xem giá trị cũ của từng field không? | Có, trong 7 năm | Audit snapshots hoặc event history |
-| Có cần biết người thay đổi? | Có, user và service account | Revision metadata |
-| Có cần biết lý do thay đổi? | Có, reason code | Command/audit event metadata |
-| Xóa có cần khôi phục không? | Có trong 30 ngày | Soft delete + restore flow |
-| Ai được xem lịch sử? | Auditor và admin cùng tenant | Authorization cho audit APIs |
-| Ai được khôi phục? | Support có quyền riêng | Restore permission + conflict checks |
-| Có dữ liệu nhạy cảm không? | Email, địa chỉ | Access, retention, masking |
-| Sau thời hạn phải làm gì? | Anonymize một số fields | Retention workflow |
-| Có writer ngoài Hibernate không? | ETL và SQL jobs | Policy cho mọi đường ghi |
-| Có nhiều tenant không? | Có | Tenant-aware audit metadata và isolation |
+| Do we need old values for individual fields? | Yes, for 7 years | Audit snapshots or event history |
+| Do we need to know who changed it? | Yes, users and service accounts | Revision metadata |
+| Do we need to know the reason for change? | Yes, reason code | Command/audit event metadata |
+| Must deletions be restorable? | Yes, within 30 days | Soft delete + restore flow |
+| Who may view history? | Auditors and admins in same tenant | Authorization for audit APIs |
+| Who may restore? | Support with dedicated permission | Restore permission + conflict checks |
+| Is there sensitive data? | Email, address | Access control, retention, masking |
+| What happens after retention expires? | Anonymize certain fields | Retention workflow |
+| Are there writers outside Hibernate? | ETL and SQL jobs | Policy covering all write paths |
+| Is it multi-tenant? | Yes | Tenant-aware audit metadata and isolation |
 
-Một quyết định kỹ thuật đúng phải phục vụ policy đã thống nhất, không chỉ làm cho remove hoặc @Audited hoạt động.
+A sound technical decision must serve agreed policies, not merely get `remove` or `@Audited` working.
 
-## 4. Envers nằm ở đâu trong Hibernate?
+## 4. Where does Envers sit in Hibernate?
 
-Hibernate ORM quản lý entity state và thực hiện persistence operations. Envers tích hợp với Hibernate để ghi revisions tương ứng vào audit tables.
+Hibernate ORM manages entity state and performs persistence operations. Envers integrates with Hibernate to record corresponding revisions in audit tables.
 
 ```text
 Application service
@@ -108,11 +108,11 @@ Database transaction
       +---- Revision table
 ```
 
-Trong cùng database transaction, Envers thường ghi audit data cùng thay đổi entity. Nếu transaction rollback, audit revision tương ứng cũng phải rollback. Đây là một lý do quan trọng để kiểm thử bằng transaction thực.
+Within the same database transaction, Envers typically writes audit data alongside entity changes. If the transaction rolls back, the corresponding audit revision must also roll back. This is a key reason to test with real transactions.
 
-Envers là extension của Hibernate, không phải tính năng audit tự động của mọi JPA provider.
+Envers is a Hibernate extension, not a standard automatic audit feature across all JPA providers.
 
-## 5. Thêm Hibernate Envers dependency
+## 5. Adding the Hibernate Envers dependency
 
 Maven:
 
@@ -129,13 +129,13 @@ Gradle:
 implementation("org.hibernate.orm:hibernate-envers")
 ```
 
-Trong dự án Spring Boot, để BOM/dependency management quản lý version phù hợp với Hibernate ORM đang dùng. Không tự đặt một Envers version khác với Hibernate core nếu không có lý do và kiểm chứng compatibility.
+In Spring Boot projects, let the BOM/dependency management align the version with the Hibernate ORM version in use. Do not manually pin an Envers version different from Hibernate core without justification and compatibility testing.
 
-Nếu không tìm thấy `org.hibernate.envers.Audited` hoặc gặp lỗi API/binary mismatch, kiểm tra dependency tree và runtime classpath.
+If `org.hibernate.envers.Audited` cannot be found or API/binary mismatches appear, inspect the dependency tree and runtime classpath.
 
-## 6. Đánh dấu entity bằng @Audited
+## 6. Marking an entity with @Audited
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -159,13 +159,13 @@ public class PurchaseOrder {
 }
 ```
 
-Khi entity được persist, update hoặc delete qua các Hibernate event paths được Envers hỗ trợ, Envers ghi lịch sử tương ứng.
+When the entity is persisted, updated, or deleted through Hibernate event paths supported by Envers, Envers records the corresponding history.
 
-Không cần tạo một entity Java riêng cho từng bảng audit nếu chỉ sử dụng Envers API. Tuy nhiên schema audit tables vẫn cần được quản lý bằng migration.
+You do not need to create a separate Java entity for each audit table if using only the Envers API. However, audit table schemas must still be managed via migrations.
 
-## 7. Envers tạo những bảng nào?
+## 7. Which tables does Envers create?
 
-Giả sử entity table:
+Suppose the entity table is:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -176,7 +176,7 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Envers thường tạo audit table có tên như `purchase_orders_AUD`:
+Envers typically creates an audit table named such as `purchase_orders_AUD`:
 
 ```sql
 CREATE TABLE purchase_orders_AUD (
@@ -190,7 +190,7 @@ CREATE TABLE purchase_orders_AUD (
 );
 ```
 
-Revision table mặc định thường là `REVINFO`, chứa revision number và timestamp:
+The default revision table is usually `REVINFO`, containing revision number and timestamp:
 
 ```sql
 CREATE TABLE REVINFO (
@@ -199,11 +199,11 @@ CREATE TABLE REVINFO (
 );
 ```
 
-DDL trên là sơ đồ minh họa. Kiểu revision ID, tên bảng/cột, foreign keys, indexes và các chi tiết khác phụ thuộc Envers version, dialect, naming strategy và cấu hình. Hãy sinh/kiểm tra schema trên đúng version rồi quản lý bằng Flyway/Liquibase.
+The DDL above is an illustrative diagram. Revision ID types, table/column names, foreign keys, indexes, and other details depend on Envers version, dialect, naming strategy, and configuration. Generate/verify the schema on your exact version and manage it with Flyway/Liquibase.
 
-## 8. Revision là gì?
+## 8. What is a revision?
 
-Một revision là một mốc thay đổi audit được Envers ghi nhận. Nhiều entity changes trong cùng một transaction có thể thuộc cùng một revision.
+A revision is an audited change point recorded by Envers. Multiple entity changes within the same transaction can belong to the same revision.
 
 ```text
 Transaction T1
@@ -218,21 +218,21 @@ Revision 120
   Payment #99 added
 ```
 
-Revision không đồng nghĩa với một request HTTP, một entity ID, một lần gọi repository, một dòng SQL hay một event nghiệp vụ được phát qua broker.
+A revision is not synonymous with an HTTP request, an entity ID, a repository call, a SQL statement, or a business event emitted over a broker.
 
-Nếu transaction không tạo audit changes, không nên giả định luôn có revision mới chỉ vì transaction đã commit.
+If a transaction produces no audited changes, do not assume a new revision is always created just because the transaction committed.
 
-## 9. Ý nghĩa của REVTYPE
+## 9. Meaning of REVTYPE
 
-Envers dùng revision type để mô tả loại thay đổi:
+Envers uses revision types to describe the kind of change:
 
-| Revision type | Ý nghĩa |
+| Revision type | Meaning |
 |---|---|
-| `ADD` | Entity được thêm |
-| `MOD` | Entity được sửa |
-| `DEL` | Entity bị xóa theo lifecycle audit |
+| `ADD` | Entity was added |
+| `MOD` | Entity was modified |
+| `DEL` | Entity was deleted per audit lifecycle |
 
-Ví dụ lịch sử:
+Example history:
 
 ```text
 id   REV   REVTYPE   status
@@ -241,11 +241,11 @@ id   REV   REVTYPE   status
 42   18    DEL       CANCELLED
 ```
 
-Hàng audit của deletion thường ghi revision type `DEL`; dữ liệu field trong audit row khi delete còn phụ thuộc cấu hình Envers và mapping/version. Không giả định mọi field đều được lưu theo một cách giống nhau trong mọi cấu hình.
+Deletion audit rows typically record revision type `DEL`; which field values appear in the audit row on deletion depends on Envers configuration and mapping/version. Do not assume all fields are populated identically across all configurations.
 
-## 10. Truy vấn lịch sử bằng AuditReader
+## 10. Querying history with AuditReader
 
-Lấy AuditReader từ EntityManager:
+Obtain `AuditReader` from `EntityManager`:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -268,11 +268,11 @@ public PurchaseOrder loadAtRevision(
 }
 ```
 
-`find()` trả về trạng thái entity tại revision được yêu cầu theo Envers semantics. Nếu entity chưa tồn tại ở thời điểm đó hoặc đã bị xóa trước thời điểm đó, kết quả có thể không có entity.
+`find()` returns the entity's state at the requested revision according to Envers semantics. If the entity did not yet exist at that point or had already been deleted prior to it, no entity may be returned.
 
-Đây là historical state, không phải managed current entity để cập nhật như một lệnh restore. Dùng nó để đọc/so sánh và map thành audit DTO.
+This is historical state, not a managed current entity to mutate directly like a restore command. Use it for reading/comparing and mapping into audit DTOs.
 
-## 11. Lấy danh sách revisions của một entity
+## 11. Retrieving the list of revisions for an entity
 
 ```java
 AuditReader reader = AuditReaderFactory.get(entityManager);
@@ -282,13 +282,13 @@ List<Number> revisions = reader.getRevisions(
     orderId);
 ```
 
-Ví dụ kết quả:
+Example result:
 
 ```text
 [10, 14, 18]
 ```
 
-Sau đó đọc từng revision:
+Then read each revision:
 
 ```java
 for (Number revision : revisions) {
@@ -296,15 +296,15 @@ for (Number revision : revisions) {
         PurchaseOrder.class,
         orderId,
         revision);
-    // Map snapshot thành AuditEntry DTO.
+    // Map snapshot into AuditEntry DTO.
 }
 ```
 
-Với entity có rất nhiều revisions, không nên tải tất cả rồi serialize một response lớn. Cần phân trang/giới hạn hoặc query audit metadata phù hợp.
+For entities with many revisions, avoid loading all of them and serializing a huge response. Paginate/limit or query appropriate audit metadata.
 
-## 12. Lấy thời điểm và metadata của revision
+## 12. Getting revision timestamps and metadata
 
-Envers cung cấp revision metadata API. Có thể đọc revision entity:
+Envers provides a revision metadata API. You can read the revision entity:
 
 ```java
 Object revisionEntity = reader.findRevision(
@@ -312,18 +312,18 @@ Object revisionEntity = reader.findRevision(
     revisionNumber);
 ```
 
-Revision entity mặc định chứa revision number và timestamp. Có thể lấy ngày revision bằng API tương ứng:
+The default revision entity holds the revision number and timestamp. You can also obtain the revision date via the corresponding API:
 
 ```java
 Date revisionDate =
     reader.getRevisionDate(revisionNumber);
 ```
 
-Timestamp mặc định không tự nói ai thực hiện thay đổi hoặc request nào. Muốn có actor, tenant và reason, cần custom revision entity.
+Default timestamps alone do not tell who made the change or which request triggered it. To capture actor, tenant, and reason, use a custom revision entity.
 
-## 13. Custom revision entity để lưu người thay đổi
+## 13. Custom revision entity to record who made the change
 
-Ví dụ:
+Example:
 
 ```java
 import jakarta.persistence.Entity;
@@ -357,7 +357,7 @@ public class AuditRevision extends DefaultRevisionEntity {
 }
 ```
 
-Ví dụ này kế thừa `DefaultRevisionEntity`, vốn đã cung cấp revision identity/timestamp. Không khai báo lại các trường revision number/timestamp nếu không có thiết kế riêng.
+This example extends `DefaultRevisionEntity`, which already provides revision identity and timestamp. Do not redeclare revision number/timestamp fields unless you have a custom design.
 
 Listener:
 
@@ -377,13 +377,13 @@ public class AuditRevisionListener
 }
 ```
 
-`AuditContext` là abstraction do ứng dụng định nghĩa, ví dụ lấy principal đã xác thực và command metadata. Không lấy actor/tenant từ raw request field mà chưa authorize.
+`AuditContext` is an application-defined abstraction, for instance reading the authenticated principal and command metadata. Do not take actor/tenant from unverified raw request fields.
 
-## 14. Listener và context propagation
+## 14. Listeners and context propagation
 
-Revision listener thường được gọi trong quá trình Envers tạo revision. Cần bảo đảm audit context có sẵn trước khi persistence operation/flush tạo revision.
+The revision listener is typically called when Envers creates a revision. Ensure the audit context is available before the persistence operation/flush creates the revision.
 
-Một request boundary có thể thiết lập context:
+A request boundary can set the context:
 
 ```java
 try {
@@ -397,40 +397,40 @@ try {
 }
 ```
 
-Đây là mã khái niệm cho synchronous request processing. Với async jobs, message consumers và thread pools, context phải được truyền rõ và clear trong mọi đường thoát. Không dựa vào ThreadLocal cũ được giữ lại giữa requests.
+This is conceptual code for synchronous request processing. For async jobs, message consumers, and thread pools, context must be propagated explicitly and cleared on every exit path. Never rely on stale `ThreadLocal` values lingering across requests.
 
-System job có thể ghi actor là service account cùng operation name. Không để actor rỗng rồi gán một user mặc định giả.
+System jobs can record the actor as a service account plus operation name. Do not leave actor blank or assign a fake default user.
 
-## 15. Revision metadata không phải audit event nghiệp vụ đầy đủ
+## 15. Revision metadata is not a complete business audit event
 
-Revision entity có thể ghi actor ID, tenant ID, timestamp, reason code và correlation/request ID. Nhưng nó không tự ghi đầy đủ:
+A revision entity can store actor ID, tenant ID, timestamp, reason code, and correlation/request ID. However, it does not automatically capture:
 
-- Ai đã phê duyệt theo workflow.
-- Vì sao business decision được đưa ra.
-- IP/device/session details theo policy.
-- Event được gửi tới hệ thống ngoài.
-- Payload trước/sau theo định dạng domain-specific.
+- Who approved per workflow.
+- Why a business decision was made.
+- IP/device/session details per policy.
+- Events sent to external systems.
+- Before/after payloads in domain-specific formats.
 
-Nếu cần những thông tin này, có thể tạo bảng domain audit event hoặc transactional outbox riêng. Không nhồi mọi business history vào revision entity.
+If those details are needed, create a dedicated domain audit event table or transactional outbox. Do not stuff all business history into the revision entity.
 
-## 16. Chọn entity nào cần @Audited?
+## 16. Choosing which entities need @Audited
 
-Không nhất thiết đánh dấu tất cả entities:
+You do not need to mark every entity:
 
-| Entity | Có thể audit? | Lý do |
+| Entity | Should audit? | Reason |
 |---|---|---|
-| PurchaseOrder | Có | Cần lịch sử trạng thái và giá trị |
-| CustomerProfile | Có chọn lọc | Cần truy vết thay đổi hồ sơ |
-| SessionToken | Thường không audit toàn bộ | Secret và dữ liệu thay đổi liên tục |
-| TemporaryCacheRow | Thường không | Dữ liệu kỹ thuật ngắn hạn |
-| ReferenceCountry | Tùy yêu cầu | Ít thay đổi, có thể cần audit khi sửa |
-| PaymentInstruction | Có thể cần audit mạnh | Dữ liệu tài chính và trách nhiệm |
+| `PurchaseOrder` | Yes | Needs status and value history |
+| `CustomerProfile` | Selectively | Needs profile change traceability |
+| `SessionToken` | Usually not in full | Secrets and high-churn data |
+| `TemporaryCacheRow` | Usually no | Short-lived technical data |
+| `ReferenceCountry` | Depends on requirements | Rarely changes; may need edit auditing |
+| `PaymentInstruction` | Often needs strong auditing | Financial data and accountability |
 
-Audit mọi thứ làm tăng dung lượng, write amplification và rủi ro lưu dữ liệu nhạy cảm quá lâu. Chọn theo requirement và retention policy.
+Auditing everything increases storage, write amplification, and the risk of retaining sensitive data too long. Choose according to requirements and retention policies.
 
-## 17. @NotAudited cho thuộc tính không cần lịch sử
+## 17. @NotAudited for properties that do not need history
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -447,17 +447,17 @@ public class CustomerProfile {
 }
 ```
 
-`@NotAudited` loại thuộc tính khỏi audit mapping. Cần cân nhắc:
+`@NotAudited` excludes a property from audit mapping. Consider:
 
-- Nếu field thay đổi mà không được audit, lịch sử không thể tái tạo toàn bộ state.
-- Không nên loại field chỉ vì audit schema khó quản lý.
-- Secret/token không nên được audit nguyên văn; có thể không lưu, lưu fingerprint hoặc lưu event redacted.
+- If an excluded field changes, history cannot reconstruct the full state.
+- Do not exclude fields merely because the audit schema is inconvenient to manage.
+- Secrets/tokens should not be audited verbatim; omit them, store a fingerprint, or log a redacted event.
 
-Audit exclusions phải được ghi nhận trong thiết kế để auditor biết lịch sử không bao gồm field nào.
+Audit exclusions must be documented in the design so auditors know which fields history omits.
 
-## 18. Quan hệ giữa các audited entities
+## 18. Relationships between audited entities
 
-Ví dụ:
+Example:
 
 ```java
 @Entity
@@ -480,15 +480,15 @@ public class Customer {
 }
 ```
 
-Audit relation có thể lưu reference/identifier để truy vấn lịch sử association, nhưng behavior phụ thuộc relation type và Envers mapping.
+Audited relations can store references/identifiers to query association history, though behavior depends on relation type and Envers mapping.
 
-Nếu target entity không được audit, Envers có thể cần cấu hình relation target auditing phù hợp, ví dụ `targetAuditMode = RelationTargetAuditMode.NOT_AUDITED` trong những trường hợp được hỗ trợ.
+If a target entity is not audited, Envers may need appropriate target audit configuration, such as `targetAuditMode = RelationTargetAuditMode.NOT_AUDITED` in supported cases.
 
-Không giả định việc đánh dấu Order `@Audited` tự động audit mọi entity reachable trong graph. Chọn rõ những entities có history riêng và những references chỉ cần current state.
+Do not assume marking `Order` `@Audited` automatically audits every entity reachable in the graph. Explicitly choose which entities have their own history and which references only resolve current state.
 
-## 19. NOT_AUDITED cho target reference data
+## 19. NOT_AUDITED for target reference data
 
-Ví dụ Order cần audit thay đổi, nhưng Country là reference data không cần version history:
+For example, Order needs change auditing, whereas Country is reference data that does not need version history:
 
 ```java
 @ManyToOne
@@ -496,13 +496,13 @@ Ví dụ Order cần audit thay đổi, nhưng Country là reference data không
 private Country country;
 ```
 
-Ý nghĩa là historical Order giữ association tới target không được audit theo mode này; khi đọc lịch sử, target có thể được resolve theo trạng thái hiện tại thay vì snapshot lịch sử.
+This means historical Orders preserve the association to an unaudited target in this mode; when reading history, the target may resolve to its current state rather than a historical snapshot.
 
-Điều này phù hợp với một số reference data ổn định, nhưng không phù hợp nếu cần biết “Country label tại thời điểm tạo Order”. Trong trường hợp đó, có thể lưu snapshot label hoặc audit cả target.
+This suits stable reference data, yet does not suit cases where you must know "the Country label at the time the Order was created". In that case, store a snapshot label or audit the target as well.
 
-## 20. Audit collection và relation tables
+## 20. Auditing collections and relation tables
 
-Một entity có:
+An entity with:
 
 ```java
 @ElementCollection
@@ -513,28 +513,28 @@ Một entity có:
 private Set<String> tags;
 ```
 
-Nếu collection thuộc audited entity, Envers có thể tạo audit table tương ứng cho collection/relation theo mapping. Việc thêm, xóa hoặc đổi phần tử có thể tạo revision ngay cả khi scalar fields không đổi.
+If the collection belongs to an audited entity, Envers may create a corresponding audit table for the collection/relation depending on mapping. Adding, removing, or changing elements can create a revision even when scalar fields are unchanged.
 
-Kiểm tra collection có cần historical state không, audit join table có tăng nhanh không, có composite keys/unique constraints không, phần tử có identity riêng không và historical query có tải collection quá lớn không.
+Check whether the collection needs historical state, whether the audit join table will grow rapidly, whether composite keys/unique constraints exist, whether elements have their own identities, and whether historical queries will load overly large collections.
 
-Với collection rất lớn hoặc quan hệ thay đổi liên tục, một domain event/association entity riêng có thể phù hợp hơn.
+For very large collections or rapidly changing relationships, a dedicated domain event or association entity may fit better.
 
-## 21. Audit strategy: Default và Validity
+## 21. Audit strategies: Default and Validity
 
-Envers có các audit strategies khác nhau để lưu/truy vấn revisions:
+Envers offers different audit strategies for storing and querying revisions:
 
-| Strategy | Ý tưởng | Trade-off |
+| Strategy | Idea | Trade-off |
 |---|---|---|
-| Default | Lưu row audit theo revision, tìm phiên bản có revision lớn nhất không vượt mốc cần đọc | Write tương đối đơn giản; historical lookup có thể cần truy vấn revision |
-| Validity | Bổ sung thông tin revision kết thúc của phiên bản | Có thể hỗ trợ truy vấn khoảng hiệu lực; update audit row trước đó khi có revision mới |
+| Default | Stores an audit row per revision; looks up the version with the highest revision not exceeding the target revision | Relatively simple writes; historical lookups may require extra revision queries |
+| Validity | Adds end-revision info for each version | Can speed up validity-range queries; updates the previous audit row when a new revision arrives |
 
-Trong Validity strategy, các cột như REVEND hoặc timestamp tương ứng có thể được dùng để xác định khoảng thời gian một snapshot có hiệu lực. Tên/cấu hình cụ thể phụ thuộc Envers version.
+In the Validity strategy, columns such as `REVEND` or corresponding timestamps can identify the validity interval of a snapshot. Exact names/settings depend on Envers version.
 
-Chọn strategy theo workload: tỷ lệ ghi audit, tỷ lệ truy vấn lịch sử, số revisions/entity, indexes, DBMS và retention. Không đổi strategy trên database hiện có chỉ bằng cách đổi property; cần migration audit schema và kiểm tra dữ liệu.
+Choose the strategy based on workload: audit write rate, historical query rate, revisions per entity, indexes, DBMS, and retention. Do not switch strategies on an existing database merely by changing a property; migrate the audit schema and verify existing data.
 
-## 22. Query revisions và loại thay đổi
+## 22. Querying revisions and change types
 
-Envers có API audit query:
+Envers provides an audit query API:
 
 ```java
 AuditReader reader = AuditReaderFactory.get(entityManager);
@@ -548,25 +548,25 @@ List<Object[]> results = reader.createQuery()
     .getResultList();
 ```
 
-Với `selectEntitiesOnly=false`, kết quả thường có dạng chứa entity snapshot, revision entity và revision type. Cấu trúc tuple cần được đọc theo API/version đang dùng.
+With `selectEntitiesOnly=false`, results typically contain tuples holding the entity snapshot, revision entity, and revision type. Read the tuple structure according to the API/version in use.
 
-Có thể lọc:
+You can filter:
 
 ```java
 .add(AuditEntity.revisionType().eq(RevisionType.MOD))
 ```
 
-Hoặc theo revision number:
+Or by revision number:
 
 ```java
 .add(AuditEntity.revisionNumber().ge(100))
 ```
 
-Query audit không phải query entity hiện tại. Không trộn `AuditEntity` predicates với JPQL query thông thường.
+Audit queries are not current-entity queries. Do not mix `AuditEntity` predicates into ordinary JPQL queries.
 
-## 23. Xem ai đã thay đổi một entity
+## 23. Viewing who changed an entity
 
-Với custom revision entity:
+With a custom revision entity:
 
 ```java
 List<Object[]> rows = reader.createQuery()
@@ -582,17 +582,17 @@ for (Object[] row : rows) {
     AuditRevision revision = (AuditRevision) row[1];
     RevisionType type = (RevisionType) row[2];
 
-    // Map snapshot + revision metadata thành DTO.
+    // Map snapshot + revision metadata into DTO.
 }
 ```
 
-Ví dụ giả định custom revision entity đã được cấu hình và query trả tuple theo Envers API tương ứng. Không trả thẳng audit entity/revision entity qua API; map thành DTO và áp dụng quyền xem lịch sử.
+This example assumes a custom revision entity is configured and the query returns tuples per the corresponding Envers API. Never return raw audit entities/revision entities directly via APIs; map to DTOs and enforce history permissions.
 
-## 24. Envers không tự tạo diff dễ đọc cho người dùng
+## 24. Envers does not automatically produce user-friendly diffs
 
-Audit snapshot cho biết trạng thái entity ở mỗi revision. Nó không nhất thiết cung cấp một JSON diff business-friendly sẵn cho UI.
+Audit snapshots capture entity state at each revision. They do not automatically produce a business-friendly JSON diff ready for a UI.
 
-Có thể so sánh hai snapshots:
+You can compare two snapshots:
 
 ```java
 PurchaseOrder before =
@@ -602,7 +602,7 @@ PurchaseOrder after =
     reader.find(PurchaseOrder.class, id, currentRevision);
 ```
 
-Sau đó tạo DTO:
+Then construct a DTO:
 
 ```java
 public record FieldChange(
@@ -612,13 +612,13 @@ public record FieldChange(
 ) {}
 ```
 
-Diff cần định nghĩa field nào được hiển thị, cách phân biệt null/empty, format enum/number/date, cách biểu diễn collection changes, masking PII và cách thể hiện field không được audit.
+Diff logic needs to define which fields are exposed, how null vs empty is distinguished, formatting for enums/numbers/dates, how collection changes are represented, PII masking, and how unaudited fields are shown.
 
-Không so sánh toString() của toàn entity; nó có thể chứa proxy, fields nhạy cảm và thứ tự không ổn định.
+Do not compare `toString()` across entire entities; it can include proxies, sensitive fields, and unstable ordering.
 
-## 25. Soft delete với @SoftDelete
+## 25. Soft delete with @SoftDelete
 
-Trong Hibernate ORM có hỗ trợ built-in (được giới thiệu từ dòng Hibernate 6.4), có thể khai báo:
+In Hibernate ORM with built-in support (introduced in the Hibernate 6.4 line), you can declare:
 
 ```java
 import org.hibernate.annotations.SoftDelete;
@@ -635,13 +635,13 @@ public class PurchaseOrder {
 }
 ```
 
-Với strategy `DELETED`, giá trị logic true biểu thị đã xóa; false biểu thị còn hoạt động. `ACTIVE` đảo ý nghĩa cột theo strategy tương ứng.
+With the `DELETED` strategy, logical true represents deleted; false represents active. `ACTIVE` inverts the column meaning according to its strategy.
 
-`@SoftDelete` là Hibernate-specific API, không thuộc Jakarta Persistence chuẩn. Kiểm tra Hibernate runtime version, dialect, mapping location và các restrictions trong tài liệu đúng version.
+`@SoftDelete` is a Hibernate-specific API, not part of standard Jakarta Persistence. Check your Hibernate runtime version, dialect, mapping placement, and restrictions in the documentation for that exact version.
 
-## 26. Cột soft-delete và DDL
+## 26. Soft-delete columns and DDL
 
-Schema minh họa:
+Illustrative schema:
 
 ```sql
 CREATE TABLE purchase_orders (
@@ -653,19 +653,19 @@ CREATE TABLE purchase_orders (
 );
 ```
 
-Khi gọi:
+When calling:
 
 ```java
 entityManager.remove(order);
 ```
 
-Hibernate có thể thực hiện logical deletion bằng UPDATE indicator thay vì physical DELETE cho entity mapping được hỗ trợ. Câu SQL thực tế phụ thuộc version, strategy, version column và dialect; hãy xem SQL generated trong integration test.
+Hibernate can perform a logical deletion by executing an UPDATE on the indicator instead of a physical DELETE for supported entity mappings. Actual SQL depends on version, strategy, version columns, and dialect; inspect generated SQL in integration tests.
 
-Các truy vấn ORM thông thường được soft-delete mapping hỗ trợ sẽ ẩn những rows đã deleted. Native SQL/JDBC do ứng dụng viết vẫn phải tuân theo policy riêng.
+Standard ORM queries on soft-delete-mapped entities hide deleted rows. Native SQL/JDBC written by the application must still enforce its own policy.
 
-## 27. Soft delete trước Hibernate 6.4
+## 27. Soft delete prior to Hibernate 6.4
 
-Ở những version chưa có built-in `@SoftDelete`, một cách legacy thường gặp:
+In versions without built-in `@SoftDelete`, a common legacy approach was:
 
 ```java
 @Entity
@@ -678,13 +678,13 @@ public class PurchaseOrder {
 }
 ```
 
-Đây là minh họa cho cách thay SQL DELETE và thêm predicate cố định. Annotation/capabilities có thể deprecated hoặc thay đổi theo version; phải kiểm tra placeholder order, `@Version`, association, bulk operations và dialect.
+This illustrates replacing SQL DELETE and appending a fixed predicate. Annotations/capabilities may be deprecated or change across versions; verify placeholder ordering, `@Version`, associations, bulk operations, and dialects.
 
-Không dùng cùng lúc nhiều cơ chế soft delete trên một entity mà không hiểu chúng phối hợp ra sao.
+Do not combine multiple soft-delete mechanisms on the same entity without understanding how they interact.
 
-## 28. Envers và soft delete có thể cùng tham gia một lifecycle
+## 28. Envers and soft delete can participate in the same lifecycle
 
-Giả sử:
+Suppose:
 
 ```text
 PurchaseOrder #42
@@ -705,35 +705,35 @@ EntityManager.remove(order)
 Commit
 ```
 
-Điểm cần kiểm chứng theo Hibernate/Envers version:
+Points to verify for your Hibernate/Envers version:
 
-- Remove qua ORM có tạo Envers revision hay không.
-- Revision type được ghi là `DEL` hay behavior cụ thể khác trong integration đó.
-- Snapshot trước khi xóa có được giữ đầy đủ theo cấu hình không.
-- Indicator `deleted` có được audit như property không, nhất là khi indicator do `@SoftDelete` quản lý và không phải entity property thông thường.
-- Rollback có rollback cả soft-delete update và audit row không.
-- Restore bằng SQL ngoài ORM có tạo Envers revision không; không nên giả định là có.
+- Whether removing through ORM creates an Envers revision.
+- Whether the recorded revision type is `DEL` or another specific behavior in that integration.
+- Whether the pre-deletion snapshot is fully preserved per configuration.
+- Whether the `deleted` indicator itself is audited as a property, especially when managed by `@SoftDelete` rather than as an ordinary entity property.
+- Whether rollback rolls back both the soft-delete update and the audit row.
+- Whether restoring via SQL outside ORM creates an Envers revision; do not assume it does.
 
-**Không coi @SoftDelete tự động là audit history.** Hãy viết test trên đúng dependency versions để xác nhận interaction thực tế, rồi quyết định có cần thêm domain audit event hay không.
+**Do not treat @SoftDelete as automatic audit history.** Write tests on your exact dependency versions to verify actual interaction, then decide whether a domain audit event is also needed.
 
-## 29. Vì sao cần test Envers + @SoftDelete cùng nhau?
+## 29. Why test Envers + @SoftDelete together?
 
-Một test chỉ xác nhận `deleted=true` trong bảng chính không chứng minh audit history đúng.
+A test verifying only `deleted=true` in the main table does not prove audit history is correct.
 
-Một test chỉ xác nhận có audit row `REVTYPE=DEL` cũng không chứng minh entity đã bị ẩn khỏi các API/repositories thông thường.
+A test verifying only an audit row `REVTYPE=DEL` does not prove the entity is hidden from ordinary APIs/repositories.
 
-Cần kiểm tra riêng:
+Verify separately:
 
-1. Current table: row còn tồn tại và indicator có giá trị mong muốn.
-2. ORM current read: entity đã deleted không còn xuất hiện trong luồng thông thường.
-3. Audit table: revision và snapshot đúng policy.
-4. Historical query: có thể đọc trạng thái trước khi xóa theo yêu cầu.
-5. Rollback: không để lại soft-delete state hoặc audit revision chưa commit.
-6. Restore: state hiện tại được khôi phục và lịch sử phản ánh đúng hành động restore theo policy.
+1. Current table: row still exists and the indicator has the expected value.
+2. ORM current read: deleted entity no longer appears in standard flows.
+3. Audit table: revisions and snapshots match policy.
+4. Historical query: pre-deletion state can be read as required.
+5. Rollback: leaves neither soft-delete state nor an uncommitted audit revision.
+6. Restore: current state is restored and history reflects the restore action per policy.
 
-## 30. Thiết kế entity có audit và soft delete
+## 30. Designing an entity with auditing and soft delete
 
-Một entity minh họa:
+An illustrative entity:
 
 ```java
 @Entity
@@ -773,11 +773,11 @@ public class PurchaseOrder {
 }
 ```
 
-Đây là ví dụ định hướng. Việc kết hợp `@Version`, `@Audited` và `@SoftDelete` cần được kiểm tra trên Hibernate version thực tế, đặc biệt SQL update/delete và revision behavior.
+This is a directional example. Combining `@Version`, `@Audited`, and `@SoftDelete` must be tested on the actual Hibernate version, especially SQL update/delete statements and revision behavior.
 
-## 31. Xóa entity qua service
+## 31. Deleting an entity via a service
 
-Một service:
+A service:
 
 ```java
 @Service
@@ -798,31 +798,31 @@ public class OrderCommandService {
 }
 ```
 
-Nếu repository gọi JPA/Hibernate remove path và entity được cấu hình soft delete, Hibernate có thể đánh dấu logic thay vì xóa vật lý. Envers integration phải được kiểm thử riêng như phần trước.
+If the repository invokes the JPA/Hibernate remove path and the entity is configured for soft delete, Hibernate can mark it logically instead of physically deleting it. Envers integration must be tested separately as noted earlier.
 
-Không trả response thành công trước khi transaction commit thành công. Cần hiểu Spring transaction boundary và proxy invocation để biết lúc nào commit thật sự diễn ra.
+Do not return a success response before the transaction commits successfully. Understand Spring transaction boundaries and proxy invocation to know when commits actually happen.
 
-## 32. Xóa mềm và trạng thái nghiệp vụ
+## 32. Soft delete and business statuses
 
-Không dùng `@SoftDelete` thay mọi status:
+Do not use `@SoftDelete` to replace every status:
 
-| Trạng thái | Entity còn được truy cập thông thường? | Ý nghĩa |
+| Status | Entity still accessible normally? | Meaning |
 |---|---|---|
-| DRAFT | Có | Đang soạn |
-| CONFIRMED | Có | Đã xác nhận |
-| CANCELLED | Có | Hủy nghiệp vụ nhưng vẫn cần xem |
-| ARCHIVED | Tùy policy | Lưu trữ, có thể vẫn cần tra cứu |
-| Soft-deleted | Thường bị ẩn khỏi ORM path thông thường | Entity bị loại khỏi hoạt động |
+| `DRAFT` | Yes | Being drafted |
+| `CONFIRMED` | Yes | Confirmed |
+| `CANCELLED` | Yes | Business cancellation, still needs viewing |
+| `ARCHIVED` | Depends on policy | Archived, may still require lookup |
+| Soft-deleted | Usually hidden from normal ORM paths | Entity removed from active operations |
 
-Một đơn hàng bị hủy có thể vẫn cần xuất hiện trong lịch sử và báo cáo. Soft delete thường dành cho thao tác xóa/loại bỏ entity khỏi current view, còn status nghiệp vụ mô tả lifecycle domain.
+A canceled order may still need to appear in history and reports. Soft delete is typically for removing/hiding entities from active views, whereas business status describes the domain lifecycle.
 
-Nếu dùng soft delete để biểu diễn CANCELLED, repository thông thường có thể không tải được đơn hàng để xem lý do hủy hoặc xử lý hoàn tiền.
+If soft delete is used to represent `CANCELLED`, normal repositories might fail to load the order to inspect the cancellation reason or process a refund.
 
-## 33. Lưu deletedAt, deletedBy và reason
+## 33. Storing deletedAt, deletedBy, and reason
 
-Indicator Boolean không tự cung cấp thời điểm xóa, người xóa, lý do hoặc request/correlation ID.
+A boolean indicator does not by itself record deletion time, actor, reason, or request/correlation ID.
 
-Có thể dùng một domain closure event:
+A domain closure event can be used:
 
 ```java
 @Entity
@@ -839,7 +839,7 @@ public class OrderDeletionEvent {
 }
 ```
 
-Service ghi event và remove entity trong cùng transaction nếu cả hai dùng cùng database transaction:
+The service records the event and removes the entity in the same transaction if both share the database transaction:
 
 ```java
 @Transactional
@@ -857,28 +857,28 @@ public void deleteOrder(
 }
 ```
 
-Đây là một lựa chọn thiết kế. Có thể dùng Envers custom revision metadata để ghi actor/tenant/reason chung cho revision; domain event riêng phù hợp khi cần event schema và query business-specific. Tránh ghi cùng metadata ở nhiều nơi mà không có nguồn sự thật rõ ràng.
+This is one design option. Envers custom revision metadata can record actor/tenant/reason across a revision; a separate domain event fits when an event schema and business-specific queries are needed. Avoid recording identical metadata in multiple places without a clear source of truth.
 
-## 34. Khôi phục bản ghi đã soft delete
+## 34. Restoring soft-deleted records
 
-Entity đã deleted thường bị ẩn khỏi `findById()`/repository path thông thường trong Session mới. Vì vậy, repository lookup có thể không tải được row deleted.
+Deleted entities are typically hidden from standard `findById()`/repository paths in a new Session. Thus, repository lookups may not load deleted rows.
 
-Không thể mặc định làm:
+You cannot assume you can simply do:
 
 ```java
 order.setDeleted(false);
 repository.save(order);
 ```
 
-vì indicator có thể do Hibernate `@SoftDelete` quản lý và không được map thành property writable.
+because the indicator may be managed by Hibernate `@SoftDelete` and not mapped as a writable property.
 
-Restore cần một đường truy cập quản trị có authorization, có thể dùng native SQL/read model hoặc một API phù hợp với Hibernate version nếu có hỗ trợ.
+Restore needs an authorized administrative access path, potentially using native SQL/read models or an API supported by your Hibernate version if available.
 
-## 35. Restore và lịch sử Envers
+## 35. Restore and Envers history
 
-Restore là một thay đổi trạng thái mới trong thời gian hiện tại; nó không nên xóa revision lịch sử.
+Restore is a new state change in the present; it should not erase historical revisions.
 
-Mô hình mong muốn:
+Desired model:
 
 ```text
 Revision 10: ADD    Order #42, DRAFT
@@ -887,13 +887,13 @@ Revision 18: DEL    Order #42
 Revision 25: restore action (revision type depends on implementation)
 ```
 
-Dòng cuối chỉ là ý tưởng minh họa. Loại revision Envers thực tế khi restore phụ thuộc cách restore được thực hiện và integration/version. Nếu restore bằng native SQL, Envers event listeners có thể không được gọi và không tự ghi revision.
+The final line is illustrative. The actual Envers revision type on restore depends on how restore is implemented and the integration/version. If restored via native SQL, Envers event listeners may not fire and no revision will be recorded automatically.
 
-Nếu yêu cầu bắt buộc có “Order restored by actor X” trong audit, hãy ghi domain event/audit record trong cùng transaction, hoặc thiết kế restore qua một Hibernate-supported lifecycle path và kiểm thử revision type/snapshot.
+If auditing "Order restored by actor X" is mandatory, record a domain event/audit record in the same transaction, or design restore through a Hibernate-supported lifecycle path and test the resulting revision type/snapshot.
 
-## 36. Restore bằng SQL có kiểm soát
+## 36. Controlled SQL restore
 
-Ví dụ strategy `DELETED` với cột Boolean:
+Example for the `DELETED` strategy with a Boolean column:
 
 ```sql
 UPDATE purchase_orders
@@ -902,23 +902,23 @@ WHERE id = :id
   AND deleted = TRUE;
 ```
 
-SQL này chỉ là thao tác database. Nó có thể bypass Envers listeners, Hibernate persistence context, optimistic version handling, L2/query cache invalidation, domain callbacks và outbox events.
+This SQL is strictly a database operation. It can bypass Envers listeners, the Hibernate persistence context, optimistic version checks, L2/query cache invalidation, domain callbacks, and outbox events.
 
-Nếu phải dùng native restore:
+If native restore must be used:
 
-1. Chỉ expose qua admin service có authorization.
-2. Kiểm tra tenant/ownership.
-3. Kiểm tra affected row count.
-4. Xử lý unique conflicts và association validity.
-5. Cập nhật version/audit metadata theo policy.
-6. Evict/clear cache thích hợp.
-7. Ghi recovery event trong cùng transaction nếu yêu cầu.
+1. Expose only through an authorized admin service.
+2. Check tenant/ownership.
+3. Check the affected row count.
+4. Handle unique conflicts and association validity.
+5. Update version/audit metadata per policy.
+6. Evict/clear affected caches.
+7. Record a recovery event in the same transaction if required.
 
-Với strategy `ACTIVE` hoặc converter Y/N, SQL phải thay đổi tương ứng. Không copy câu lệnh `deleted = FALSE` cho mọi mapping.
+For `ACTIVE` strategy or Y/N converters, SQL must adapt accordingly. Do not copy `deleted = FALSE` across every mapping.
 
-## 37. Unique constraints và restore conflict
+## 37. Unique constraints and restore conflicts
 
-Giả sử order number được phép tái sử dụng sau khi xóa:
+Suppose an order number is allowed to be reused after deletion:
 
 ```text
 Order A: number = ORD-100, deleted = true
@@ -927,16 +927,16 @@ Order B: number = ORD-100, deleted = false
 Admin tries to restore A
 ```
 
-Restore A có thể vi phạm unique index active-only vì B đang sử dụng cùng key.
+Restoring A can violate an active-only unique index because B is using the same key.
 
-Các quyết định:
+Decisions:
 
-- Không cho tái sử dụng key sau soft delete.
-- Cho phép tái sử dụng nhưng restore cần quy trình conflict.
-- Đổi business key của bản ghi cũ trước restore nếu policy cho phép.
-- Merge records bằng workflow được audit.
+- Disallow key reuse after soft delete.
+- Allow reuse, requiring a restore conflict workflow.
+- Rename the old record's business key before restoring if policy permits.
+- Merge records through an audited workflow.
 
-Trên PostgreSQL, active-only unique index có thể là:
+In PostgreSQL, an active-only unique index can be:
 
 ```sql
 CREATE UNIQUE INDEX uq_active_order_number
@@ -944,11 +944,11 @@ ON purchase_orders (order_number)
 WHERE deleted = FALSE;
 ```
 
-Đây là PostgreSQL-specific. Unique constraint toàn bảng vẫn giữ cả deleted rows và có semantics khác. Hãy thiết kế theo business rule, không chỉ theo tiện lợi của restore.
+This is PostgreSQL-specific. A table-wide unique constraint still includes deleted rows and has different semantics. Design per business rules, not merely restore convenience.
 
-## 38. Quan hệ và cascade khi xóa mềm
+## 38. Relationships and cascades under soft delete
 
-Giả sử Order có OrderLines:
+Suppose an Order has OrderLines:
 
 ```java
 @OneToMany(
@@ -958,19 +958,19 @@ Giả sử Order có OrderLines:
 private List<OrderLine> lines;
 ```
 
-Xóa Order có thể cascade remove tới children theo mapping. Tuy nhiên:
+Deleting Order can cascade remove to children per mapping. However:
 
-- Parent có `@SoftDelete` không tự đảm bảo child cũng soft-delete.
-- Child không có soft-delete mapping có thể bị physical delete khi remove cascade.
-- Child có `@Audited` và Envers có thể tạo revision riêng nếu lifecycle event được xử lý.
-- `orphanRemoval=true` là một lifecycle rule khác với soft-delete policy.
-- Database `ON DELETE CASCADE` không tự chạy chỉ vì parent nhận UPDATE indicator.
+- Parent having `@SoftDelete` does not automatically guarantee children also soft-delete.
+- Children without soft-delete mappings can be physically deleted when remove cascades.
+- Children with `@Audited` and Envers may produce separate revisions if lifecycle events are handled.
+- `orphanRemoval=true` is a lifecycle rule separate from soft-delete policy.
+- Database `ON DELETE CASCADE` does not fire simply because a parent receives an indicator UPDATE.
 
-Hãy quyết định lifecycle của từng entity. Với OrderLine là dữ liệu chứng từ, có thể cần giữ lịch sử độc lập và không muốn cascade physical delete.
+Decide the lifecycle of each entity. For `OrderLine` as transactional document data, you may need to retain history independently and avoid cascading physical deletes.
 
-## 39. Envers và cascade audit
+## 39. Envers and cascade auditing
 
-Khi một aggregate thay đổi:
+When an aggregate changes:
 
 ```text
 Order #42
@@ -982,15 +982,15 @@ Order #42
   +-- OrderLine #2 removed
 ```
 
-Envers có thể ghi revisions cho audited entities/relations tham gia thay đổi. Nhưng audit mapping của parent không tự bảo đảm mọi child được audit nếu child không được cấu hình tương ứng.
+Envers can record revisions for audited entities/relations participating in the change. However, auditing a parent does not automatically audit every child unless the child is configured accordingly.
 
-Kiểm tra parent/child entity nào có `@Audited`, association có được audit không, collection table có audit table riêng không, cascade remove có đúng aggregate lifecycle không và thay đổi child tạo revision như thế nào.
+Check which parent/child entities carry `@Audited`, whether associations are audited, whether collection tables have separate audit tables, whether cascade remove matches aggregate lifecycle, and how child changes create revisions.
 
-Một transaction có thể có cùng revision number cho nhiều audited entity changes; không suy luận mỗi row audit có revision khác nhau.
+A single transaction can share the same revision number across multiple audited entity changes; do not assume every audit row has a distinct revision.
 
-## 40. Audit và soft delete trong multi-tenancy
+## 40. Auditing and soft delete in multi-tenancy
 
-Nếu bảng chính có tenant_id, audit design phải giữ tenant scope:
+If the primary table has `tenant_id`, the audit design must preserve tenant scope:
 
 ```text
 purchase_orders
@@ -1003,77 +1003,77 @@ REVINFO / custom revision
   REV | timestamp | actor | tenant
 ```
 
-Các chi tiết cột/keys phụ thuộc mapping Envers và chiến lược ID. Điều quan trọng:
+Exact columns/keys depend on Envers mapping and ID strategy. Crucially:
 
-- Audit API phải giới hạn tenant.
-- Revision metadata phải lấy tenant từ context đã authorize.
-- Không chỉ lọc theo entity ID nếu ID trùng giữa tenants.
-- Native SQL trên audit tables phải có tenant predicate.
-- Custom revision metadata không thay thế row-level tenant isolation.
+- Audit APIs must restrict by tenant.
+- Revision metadata must take tenant from an authorized context.
+- Do not filter only by entity ID if IDs can collide across tenants.
+- Native SQL against audit tables must include tenant predicates.
+- Custom revision metadata does not replace row-level tenant isolation.
 
-Nếu dùng schema-per-tenant/database-per-tenant, audit tables cần được migrate/provision cùng tenant schema/database và routing đúng Session.
+With schema-per-tenant/database-per-tenant, audit tables must be migrated/provisioned alongside tenant schemas/databases and routed through the right Session.
 
-## 41. Truy vấn lịch sử cũng là dữ liệu nhạy cảm
+## 41. History queries also handle sensitive data
 
-Audit table có thể chứa thông tin cũ mà current entity đã thay đổi hoặc đã xóa:
+Audit tables can contain old values that the current entity has modified or deleted:
 
 ```text
 Current customer email: new@example.test
 Historical email: old@example.test
 ```
 
-Người dùng không được quyền xem current profile chưa chắc được quyền xem historical snapshots. Audit API cần authorization riêng cho lịch sử, tenant/ownership checks, field-level masking, pagination/retention và logging việc đọc audit records nếu policy yêu cầu.
+A user authorized to view a current profile is not necessarily authorized to view historical snapshots. Audit APIs need dedicated history authorization, tenant/ownership checks, field-level masking, pagination/retention, and access logging for reading audit records if policy requires.
 
-Không expose AuditReader trực tiếp qua controller hoặc cho client tự truyền arbitrary revision/entity ID mà không kiểm tra quyền.
+Do not expose `AuditReader` directly through controllers or let clients pass arbitrary revision/entity IDs without permission checks.
 
-## 42. Envers không tự giải quyết yêu cầu privacy erase
+## 42. Envers does not automatically satisfy privacy erasure
 
-Khi user yêu cầu xóa dữ liệu:
+When a user requests data deletion:
 
-- Current entity có thể bị soft-delete.
-- Envers audit rows vẫn lưu các giá trị trước đó.
-- Custom revision entity có thể chứa actor/tenant/request metadata.
-- Logs, backups, replicas, search indexes và outbox có thể còn dữ liệu.
+- The current entity may be soft-deleted.
+- Envers audit rows still retain prior values.
+- Custom revision entities may store actor/tenant/request metadata.
+- Logs, backups, replicas, search indexes, and outboxes may still hold data.
 
-Vì vậy cần xác định dữ liệu nào phải giữ vì legal/accounting obligations, dữ liệu nào có thể anonymize, audit history có thể purge theo retention không, có cần giữ record tối thiểu không chứa PII và backup expiration xử lý yêu cầu xóa thế nào.
+Therefore, identify which data must be retained for legal/accounting obligations, which can be anonymized, whether audit history can be purged after retention, whether minimal non-PII records must remain, and how backup expiration handles erasure requests.
 
-Không hứa “đã xóa hoàn toàn” chỉ vì current row được đánh dấu deleted.
+Never promise "completely erased" just because the current row was marked deleted.
 
-## 43. Anonymization và audit snapshots
+## 43. Anonymization and audit snapshots
 
-Giả sử Customer có name, email, phone và tax identifier. Nếu policy yêu cầu anonymize PII nhưng vẫn giữ Order audit history, cần xác định cách xử lý các audit snapshots chứa PII cũ.
+Suppose `Customer` has name, email, phone, and tax identifier. If policy requires anonymizing PII while keeping Order audit history, decide how to handle audit snapshots containing old PII.
 
-Các lựa chọn:
+Options:
 
-- Anonymize current row và các audit rows có field tương ứng.
-- Không audit một số secret/PII fields ngay từ đầu.
-- Lưu reference token hóa thay cho raw data nếu nghiệp vụ cho phép.
-- Giữ dữ liệu đã mask trong audit projection riêng.
-- Purge toàn bộ historical data sau legal retention period.
+- Anonymize current rows and corresponding fields in audit rows.
+- Exclude certain secrets/PII fields from auditing from the outset.
+- Store tokenized references instead of raw data if the business allows.
+- Keep masked data in a separate audit projection.
+- Purge all historical data after the legal retention period.
 
-Việc sửa audit tables trực tiếp có thể làm thay đổi khả năng chứng minh lịch sử. Đây là quyết định compliance/domain, cần có migration/audit record về thao tác anonymization và policy được phê duyệt.
+Modifying audit tables directly can affect historical provability. This is a compliance/domain decision requiring migrations/audit records of the anonymization operation and an approved policy.
 
-## 44. Retention cho business tables và audit tables
+## 44. Retention for business tables and audit tables
 
-| Kho dữ liệu | Câu hỏi |
+| Data store | Question |
 |---|---|
-| Current business table | Soft-deleted row giữ bao lâu? |
-| Envers audit tables | Revisions giữ bao lâu? |
-| Revision metadata | Actor/tenant metadata giữ bao lâu? |
-| Domain audit/event tables | Có retention độc lập không? |
-| Outbox/inbox | Event payload được purge lúc nào? |
-| Search/cache | Khi nào invalidated/deleted? |
-| Backups/replicas | Thời hạn hết hạn và restore policy? |
+| Current business table | How long are soft-deleted rows retained? |
+| Envers audit tables | How long are revisions retained? |
+| Revision metadata | How long is actor/tenant metadata retained? |
+| Domain audit/event tables | Do they have independent retention? |
+| Outbox/inbox | When are event payloads purged? |
+| Search/cache | When are they invalidated/deleted? |
+| Backups/replicas | What are expiration limits and restore policies? |
 
-Nếu chỉ purge bảng chính mà giữ audit table vô thời hạn, dữ liệu có thể vẫn tồn tại trong historical snapshots.
+If only the main table is purged while audit tables are kept indefinitely, data can persist inside historical snapshots.
 
-Nếu purge audit trước current row, khả năng giải thích các thay đổi cũ sẽ bị giới hạn. Hãy chọn retention per data class và ghi lại quyết định.
+If audit tables are purged before current rows, the ability to explain historical changes becomes limited. Define retention per data class and document the decision.
 
-## 45. Audit table growth và indexing
+## 45. Audit table growth and indexing
 
-Envers tạo thêm write workload: mỗi entity change có thể tạo audit row, collection changes có thể tạo nhiều audit rows, revision table tăng theo revisions và indexes cần phục vụ history queries.
+Envers adds write workload: every entity change can generate an audit row, collection changes can generate multiple audit rows, the revision table grows with revisions, and indexes are needed for history queries.
 
-Các query thường gặp:
+Common queries:
 
 ```text
 History of one order:
@@ -1087,28 +1087,28 @@ Revision range:
   REV >= ? AND REV <= ?
 ```
 
-Indexes phù hợp phụ thuộc audit strategy và DBMS. Composite key (id, REV) có thể hỗ trợ một số truy vấn entity history; index theo REV có thể hỗ trợ revision-centric lookup. Đo execution plans trên dữ liệu thật.
+Appropriate indexes depend on audit strategy and DBMS. The composite key `(id, REV)` can serve some entity history queries; an index on `REV` can support revision-centric lookups. Measure execution plans on real data.
 
-Không thêm index mọi cột audit một cách tự động; mỗi index tăng chi phí insert và storage.
+Do not automatically index every audit column; each index increases insert cost and storage.
 
-## 46. Migration schema khi bật Envers
+## 46. Schema migration when enabling Envers
 
-Một quy trình an toàn:
+A safe procedure:
 
-1. Chọn entities/relations được audit.
-2. Chạy schema generation trên đúng Hibernate/Envers version ở môi trường dev để xem audit table shape.
-3. Review tên bảng/cột, types, keys, indexes và FK.
-4. Viết Flyway/Liquibase migrations cho audit tables.
-5. Triển khai schema trước hoặc theo rollout tương thích với application.
-6. Bật Envers trong application.
-7. Kiểm tra audit revision khi insert/update/delete.
-8. Kiểm tra rollback và historical queries.
+1. Select entities/relations to audit.
+2. Run schema generation on your exact Hibernate/Envers version in dev to inspect audit table shapes.
+3. Review table/column names, types, keys, indexes, and FKs.
+4. Write Flyway/Liquibase migrations for the audit tables.
+5. Deploy the schema beforehand or in a rollout compatible with the application.
+6. Enable Envers in the application.
+7. Verify audit revisions on insert/update/delete.
+8. Verify rollbacks and historical queries.
 
-Không dùng `ddl-auto=update` trên production để tạo hàng loạt audit tables không qua review.
+Do not use `ddl-auto=update` in production to create audit tables unreviewed.
 
-## 47. Migration khi entity đã có dữ liệu trước khi bật audit
+## 47. Migration when entities already have data before enabling auditing
 
-Khi bật Envers hôm nay, Envers không tự tạo historical snapshots cho mọi thay đổi trước đây.
+Enabling Envers today does not retroactively create historical snapshots for past changes.
 
 ```text
 Order #42 existed before Envers was enabled.
@@ -1120,18 +1120,18 @@ Audit history can begin at revision 100.
 It does not prove the original state at creation time.
 ```
 
-Nếu cần baseline snapshot:
+If a baseline snapshot is needed:
 
-- Thiết kế migration/backfill audit rows có chủ đích.
-- Hoặc lưu mốc “history starts at” rõ ràng.
-- Không giả mạo revision dates cũ nếu không có nguồn dữ liệu chứng minh.
-- Thông báo cho audit users rằng lịch sử trước thời điểm bật feature không đầy đủ.
+- Design an intentional audit-row backfill migration.
+- Or explicitly store a "history starts at" marker.
+- Never fabricate old revision dates without verifiable source data.
+- Inform audit consumers that history prior to feature enablement is incomplete.
 
-Backfill audit tables thủ công cần tuân thủ Envers schema và revision semantics; đây là migration đặc biệt, không phải một câu INSERT tùy ý.
+Manual audit-table backfills must adhere to Envers schema and revision semantics; this is a specialized migration, not an arbitrary INSERT.
 
-## 48. Cấu hình Envers hữu ích
+## 48. Useful Envers configuration
 
-Một số cấu hình có thể gặp:
+Some settings you may encounter:
 
 ```properties
 spring.jpa.properties.org.hibernate.envers.audit_table_suffix=_AUD
@@ -1139,13 +1139,13 @@ spring.jpa.properties.org.hibernate.envers.revision_field_name=REV
 spring.jpa.properties.org.hibernate.envers.revision_type_field_name=REVTYPE
 ```
 
-Tên property và khả năng hỗ trợ cần đối chiếu Envers version. Có thể cấu hình audit table naming, default schema, revision table và audit strategy.
+Property names and support must be verified against your Envers version. You can configure audit table naming, default schema, revision table, and audit strategy.
 
-Không đổi tên các cột audit sau khi đã có dữ liệu mà không viết migration đồng bộ với ứng dụng và tooling truy vấn lịch sử.
+Do not rename audit columns once data exists without writing synchronized migrations for both the application and history-querying tooling.
 
-## 49. Kiểm soát auditing ở field level
+## 49. Field-level auditing control
 
-Có thể đánh dấu entity audit toàn bộ rồi loại một số field:
+You can mark an entire entity audited and exclude specific fields:
 
 ```java
 @Entity
@@ -1161,18 +1161,18 @@ public class UserProfile {
 }
 ```
 
-Với secret credentials, tốt hơn thường là không lưu raw secret vào audit. Nếu cần chứng minh password đã thay đổi, có thể audit event PASSWORD_CHANGED không chứa hash/password cũ.
+For secret credentials, it is generally better not to store raw secrets in audit tables. If proving a password changed is required, audit a `PASSWORD_CHANGED` event without storing the old hash or password.
 
-Audit field selection phải được review cùng security/privacy team khi dữ liệu nhạy cảm.
+Audit field selection should be reviewed with security/privacy teams when sensitive data is involved.
 
-## 50. Ghi lý do thay đổi
+## 50. Recording the reason for changes
 
-Một yêu cầu “lưu ai thay đổi gì và vì sao” có hai phần:
+A requirement to "record who changed what and why" has two parts:
 
-- Envers lưu entity snapshots và revision metadata.
-- Application command cung cấp reason/business context.
+- Envers stores entity snapshots and revision metadata.
+- Application commands supply the reason/business context.
 
-Ví dụ command:
+Example command:
 
 ```java
 public record ChangeOrderStatusCommand(
@@ -1194,13 +1194,13 @@ public void changeStatus(ChangeOrderStatusCommand command) {
 }
 ```
 
-Đây là mã minh họa. Nếu revision listener đọc context khi flush/commit, context phải còn tồn tại tới lúc Envers tạo revision. Clear context ngay khi method body kết thúc có thể quá sớm tùy flush timing. Hãy quản lý context ở transaction boundary/transaction synchronization phù hợp hoặc ghi domain event rõ ràng để tránh mất reason.
+This is illustrative code. If the revision listener reads context at flush/commit, the context must still exist when Envers creates the revision. Clearing context immediately when the method body ends can be too early depending on flush timing. Manage context at the appropriate transaction boundary/transaction synchronization, or record an explicit domain event to avoid losing the reason.
 
-Không tin reason do client gửi nếu business yêu cầu reason code được kiểm soát; validate danh mục và quyền.
+Do not trust client-supplied reasons when business rules require controlled reason codes; validate against allowlists and permissions.
 
-## 51. Transaction boundary cho Envers
+## 51. Transaction boundaries for Envers
 
-Ví dụ:
+Example:
 
 ```java
 @Transactional
@@ -1211,7 +1211,7 @@ public void confirmOrder(long id) {
 }
 ```
 
-Khi transaction commit, Hibernate flush changes và Envers có thể ghi revision tương ứng.
+When the transaction commits, Hibernate flushes changes and Envers can write the corresponding revision.
 
 ```text
 BEGIN
@@ -1221,15 +1221,15 @@ BEGIN
 ROLLBACK
 ```
 
-Các thay đổi cùng transaction resource phải rollback cùng nhau. Nếu audit được gửi qua một service/database khác thay vì Envers local tables, consistency problem sẽ khác và cần outbox/distributed workflow.
+Changes sharing the same transaction resource must roll back together. If auditing goes through a different service/database rather than local Envers tables, the consistency problem changes and requires outbox/distributed workflows.
 
-Không gọi audit repository ở một transaction REQUIRES_NEW chỉ để “bảo đảm luôn có log” mà chưa quyết định có muốn audit một business change đã rollback hay không.
+Do not invoke an audit repository in a `REQUIRES_NEW` transaction merely to "guarantee logs always exist" without deciding whether you actually want to audit a rolled-back business change.
 
-## 52. Không nhầm Envers với event log ngoài transaction
+## 52. Do not confuse Envers with out-of-transaction event logs
 
-Envers ghi lịch sử entity state theo transaction lifecycle. Nó không tự phát message Kafka hoặc gửi notification sau commit.
+Envers records entity state history tied to the transaction lifecycle. It does not publish Kafka messages or send notifications after commit.
 
-Nếu cần:
+If you need:
 
 ```text
 Order status changed
@@ -1238,20 +1238,20 @@ Order status changed
   -> publish OrderConfirmed event
 ```
 
-thì event publish nên có consistency strategy riêng, ví dụ transactional outbox. Không phát message trước commit rồi để consumers xử lý một thay đổi đã rollback.
+then event publishing needs its own consistency strategy, such as transactional outbox. Do not publish messages before commit and let consumers act on rolled-back state.
 
 | Envers | Outbox |
 |---|---|
-| Lịch sử entity snapshots | Message/event cần chuyển cho hệ thống khác |
-| Truy vấn historical revisions | Relay/retry/consumer delivery |
-| ORM event integration | Application/domain event contract |
-| Không tự publish message | Được relay tới broker |
+| Entity snapshot history | Messages/events to deliver to other systems |
+| Historical revision queries | Relay/retry/consumer delivery |
+| ORM event integration | Application/domain event contracts |
+| Does not publish messages itself | Relayed to a broker |
 
-## 53. Kiểm thử Envers qua nhiều transactions
+## 53. Testing Envers across multiple transactions
 
-Không tạo mọi thay đổi trong một transaction nếu muốn test nhiều revisions.
+Do not make all changes inside one transaction when testing multiple revisions.
 
-Ví dụ:
+Example:
 
 ```java
 Long id = tx.execute(status -> {
@@ -1277,13 +1277,13 @@ tx.executeWithoutResult(status -> {
 });
 ```
 
-Đây là pseudo integration test dùng `TransactionTemplate`; mỗi lần execute cần chạy trong transaction độc lập. EntityManager injection/helper phải phù hợp test setup.
+This is a pseudo integration test using `TransactionTemplate`; each `execute` must run in an independent transaction. `EntityManager` injection/helpers must fit the test setup.
 
-Sau đó dùng AuditReader để kiểm tra revisions và historical snapshots. Đừng dùng một persistence context giữ state giữa các bước rồi nghĩ rằng đã kiểm tra DB history độc lập.
+Then use `AuditReader` to verify revisions and historical snapshots. Never keep a single persistence context across steps and think you verified independent DB history.
 
-## 54. Kiểm thử rollback
+## 54. Testing rollback
 
-Test cần chứng minh một transaction thất bại không để lại revision đã commit:
+Tests must prove a failed transaction leaves no committed revision:
 
 ```java
 assertThrows(RuntimeException.class, () ->
@@ -1296,13 +1296,13 @@ assertThrows(RuntimeException.class, () ->
     }));
 ```
 
-Trong transaction mới, kiểm tra current entity vẫn có state trước transaction, revision list không có revision của thay đổi rollback và audit table không còn row mới đã rollback.
+In a new transaction, verify the current entity retains its pre-transaction state, the revision list does not include the rolled-back change, and no rolled-back rows remain in audit tables.
 
-Test này quan trọng nếu service có nhiều repositories, custom revision metadata hoặc event tables.
+This test is crucial if a service uses multiple repositories, custom revision metadata, or event tables.
 
-## 55. Kiểm thử @SoftDelete
+## 55. Testing @SoftDelete
 
-Một test phải kiểm tra cả database và ORM visibility:
+A test must verify both database state and ORM visibility:
 
 ```java
 Long id = tx.execute(status -> {
@@ -1331,36 +1331,36 @@ Boolean visible = tx.execute(status ->
 assertEquals(Boolean.FALSE, visible);
 ```
 
-Ví dụ giả định strategy `DELETED`, Boolean column `deleted`, entity mapping và transaction helper đúng. Đọc ORM trong transaction mới để tránh first-level cache cũ.
+This example assumes the `DELETED` strategy, a Boolean column `deleted`, proper entity mapping, and transaction helpers. Read via ORM in a new transaction to avoid stale first-level cache.
 
-## 56. Kiểm thử kết hợp Envers và soft delete
+## 56. Testing Envers and soft delete together
 
-Một test tích hợp nên có các bước:
+An integration test should include these steps:
 
-1. Persist Order và commit.
-2. Đọc revision tạo mới, xác nhận snapshot DRAFT.
-3. Update status thành CONFIRMED, commit.
-4. Xóa mềm qua EntityManager.remove(), commit.
-5. Xác nhận current row còn tồn tại và indicator đã đổi.
-6. Xác nhận ORM repository thông thường không trả row.
-7. Dùng AuditReader.getRevisions() lấy lịch sử.
-8. Kiểm tra revision type/snapshot cho delete trên version cụ thể.
-9. Dùng audit find() ở revision trước delete để xác nhận historical state.
-10. Rollback một thao tác xóa khác và xác nhận không có committed audit revision.
+1. Persist Order and commit.
+2. Read the creation revision and confirm the `DRAFT` snapshot.
+3. Update status to `CONFIRMED` and commit.
+4. Soft-delete via `EntityManager.remove()` and commit.
+5. Confirm the current row still exists and the indicator changed.
+6. Confirm normal ORM repositories no longer return the row.
+7. Call `AuditReader.getRevisions()` to retrieve history.
+8. Inspect the deletion revision type/snapshot on your specific version.
+9. Use audit `find()` at the pre-deletion revision to confirm historical state.
+10. Roll back another delete operation and confirm no committed audit revision exists.
 
-Đừng hard-code REVTYPE=DEL cho built-in soft delete trước khi integration test đã xác nhận behavior của dependency stack thực tế.
+Do not hardcode `REVTYPE=DEL` for built-in soft delete until an integration test confirms the actual behavior of your dependency stack.
 
-## 57. Kiểm thử revision metadata
+## 57. Testing revision metadata
 
-Nếu dùng custom revision entity, xác nhận actor ID lấy từ authenticated principal/service account, tenant ID đúng với transaction, reason code được gắn đúng thời điểm revision được tạo, background job không kế thừa context của request trước và không ghi secret/raw token vào revision metadata.
+When using a custom revision entity, confirm the actor ID comes from the authenticated principal/service account, the tenant ID matches the transaction, the reason code is attached when the revision is created, background jobs do not inherit a prior request's context, and secrets/raw tokens are never written to revision metadata.
 
-Test xen kẽ hai tenants và hai actors trong thread pool để phát hiện ThreadLocal leakage.
+Interleave two tenants and two actors in a thread pool to catch `ThreadLocal` leakage.
 
-## 58. TestContainers với DBMS đích
+## 58. Testcontainers with the target DBMS
 
-Envers audit tables, composite keys, Boolean indicators, partial indexes và dialect SQL đều có thể khác giữa DBMS. Test H2 không chứng minh schema production đúng.
+Envers audit tables, composite keys, Boolean indicators, partial indexes, and SQL dialects can all vary across DBMSs. H2 tests do not prove production schemas are right.
 
-Ví dụ PostgreSQL Testcontainers:
+PostgreSQL Testcontainers example:
 
 ```java
 @Testcontainers
@@ -1382,11 +1382,11 @@ class OrderAuditIntegrationTest {
 }
 ```
 
-Đây là khung ví dụ; cần dependencies/imports, Flyway/Liquibase migrations và test methods. Dùng đúng major version của DBMS production nếu behavior phụ thuộc version.
+This is a skeleton; add dependencies/imports, Flyway/Liquibase migrations, and test methods. Use the production DBMS major version if behavior is version-dependent.
 
-## 59. API xem lịch sử nên trả DTO
+## 59. History-viewing APIs should return DTOs
 
-Không trả trực tiếp audit entity hoặc Envers tuple:
+Do not return audit entities or Envers tuples directly:
 
 ```java
 public record OrderRevisionResponse(
@@ -1401,9 +1401,9 @@ public record OrderRevisionResponse(
 ) {}
 ```
 
-Service truy vấn lịch sử, kiểm tra authorization, map từng tuple thành DTO và phân trang/giới hạn. Nếu lịch sử có PII, mask fields theo role.
+The service queries history, checks authorization, maps each tuple to a DTO, and paginates/limits. If history contains PII, mask fields according to role.
 
-API có thể có:
+The API might look like:
 
 ```text
 GET /api/orders/{id}/history
@@ -1411,53 +1411,53 @@ GET /api/orders/{id}/history/{revision}
 POST /api/orders/{id}/restore
 ```
 
-Đây là API shape minh họa. Restore là command có side effects và quyền riêng; không dùng GET để thay đổi state.
+This is an illustrative API shape. Restore is a command with side effects and separate permissions; never use `GET` to mutate state.
 
-## 60. Audit query và pagination
+## 60. Audit queries and pagination
 
-Một entity có thể có hàng nghìn revisions. Tránh tải tất cả revisions rồi snapshots vào memory nếu endpoint chỉ hiển thị 20 revisions gần nhất.
+An entity may accumulate thousands of revisions. Avoid loading all revisions and snapshots into memory when an endpoint displays only the 20 latest revisions.
 
-Có thể dùng Envers audit query với ordering/restrictions theo API version và paginate theo revision. Với workload lớn, cân nhắc repository/read model riêng cho audit history.
+You can use Envers audit queries with ordering/restrictions per your API version and paginate by revision. For heavy workloads, consider a dedicated repository/read model for audit history.
 
-Phân trang phải ổn định: order by revision rõ, dùng revision number làm cursor nếu phù hợp, không chỉ dùng timestamp nếu nhiều revisions có timestamp gần nhau và kiểm tra query plan/indexes.
+Pagination must be stable: order explicitly by revision, use revision number as cursor if suitable, avoid sorting solely by timestamp when revisions happen close together, and inspect query plans/indexes.
 
-## 61. Audit history và soft delete ảnh hưởng tìm kiếm thế nào?
+## 61. How do audit history and soft delete affect search?
 
-Current repository thường chỉ trả active entities khi soft delete được cấu hình:
+Current repositories typically return only active entities when soft delete is configured:
 
 ```java
 orders.findAll();
 ```
 
-Audit query là đường đọc lịch sử:
+Audit queries are the history read path:
 
 ```java
 reader.getRevisions(PurchaseOrder.class, id);
 ```
 
-Không dùng audit tables để làm danh sách active orders. Không dùng current repository để tìm deleted records nếu mapping cố ý ẩn chúng.
+Do not use audit tables to serve active order lists. Do not use current repositories to find deleted records when mappings intentionally hide them.
 
 | Use case | Data access |
 |---|---|
-| Danh sách đơn đang hoạt động | Current entity repository/projection |
-| Chi tiết đơn đang hoạt động | Current entity query |
-| Lịch sử thay đổi | Envers AuditReader/query |
-| Danh sách đã xóa cho admin | Admin read model/query có quyền |
+| List of active orders | Current entity repository/projection |
+| Details of an active order | Current entity query |
+| Change history | Envers `AuditReader`/query |
+| List of deleted items for admins | Authorized admin read model/query |
 | Restore | Dedicated command service |
 | Purge/retention | Controlled maintenance job |
 
-## 62. Admin read path cho deleted records
+## 62. Admin read path for deleted records
 
-Vì soft-delete mapping ẩn row, admin screen có thể cần truy cập deleted data qua một đường riêng:
+Because soft-delete mappings hide rows, admin screens may need access to deleted data via a separate path:
 
-- Native SQL có tenant/authorization predicates.
-- Database view dành cho admin/reporting.
-- Read model được cập nhật bởi deletion events.
-- Một cơ chế Hibernate/version-specific nếu provider hỗ trợ include-deleted behavior.
+- Native SQL with tenant/authorization predicates.
+- A database view dedicated to admin/reporting.
+- A read model updated by deletion events.
+- A Hibernate/version-specific mechanism if the provider supports include-deleted behavior.
 
-Đừng thêm query parameter `includeDeleted=true` vào endpoint công khai mà không có permission check. Deleted data có thể nhạy cảm hơn current data.
+Do not add an `includeDeleted=true` query parameter to public endpoints without permission checks. Deleted data can be even more sensitive than current data.
 
-## 63. Xử lý restore trong một service có kiểm soát
+## 63. Handling restore in a controlled service
 
 Workflow:
 
@@ -1490,11 +1490,11 @@ Commit
 Verify current ORM visibility
 ```
 
-Nếu dùng native SQL restore, Envers không nhất thiết ghi revision. Domain recovery event có thể là nguồn lịch sử cho restore. Nếu yêu cầu restore phải tạo Envers revision, cần thiết kế đường thực thi được Envers quan sát và kiểm chứng.
+If using native SQL restore, Envers will not necessarily write a revision. A domain recovery event can serve as the history source for the restore. If restore must generate an Envers revision, design an execution path observed by Envers and verify it with tests.
 
-## 64. Purge job phải xử lý cả current và audit data
+## 64. Purge jobs must handle both current and audit data
 
-Ví dụ retention:
+Retention example:
 
 ```text
 Soft-deleted for 30 days
@@ -1514,71 +1514,71 @@ Soft-deleted for 30 days
            +-- Search/cache/outbox as applicable
 ```
 
-Purge job phải xác định dependency order và FK. Với Envers, audit rows có thể không được database cascade xóa cùng current row; cần retention process riêng theo entity ID/revision policy.
+Purge jobs must account for dependency order and FKs. With Envers, audit rows may not be cascade-deleted by the database alongside current rows; a dedicated retention process by entity ID/revision policy is needed.
 
-Không xóa audit rows bằng một câu DELETE chung mà không tính các entity relations và yêu cầu chứng từ.
+Do not delete audit rows with a blanket `DELETE` without considering entity relations and compliance record requirements.
 
-## 65. So sánh Envers, soft delete và domain event log
+## 65. Comparing Envers, soft delete, and domain event logs
 
-| Tiêu chí | Envers | Soft delete | Domain event log |
+| Criterion | Envers | Soft delete | Domain event log |
 |---|---|---|---|
-| Mục tiêu | Lịch sử entity state | Ẩn entity khỏi luồng active | Ghi sự kiện nghiệp vụ |
-| Lưu snapshot field | Có theo audited mapping | Không | Tùy event payload |
-| Đánh dấu deleted | Có thể ghi deletion revision qua lifecycle được hỗ trợ | Có | Có thể có event Deleted |
-| Ai thay đổi | Custom revision metadata | Không tự có actor | Event actor field |
-| Lý do nghiệp vụ | Custom metadata/riêng | Không tự có | Có thể là field chính |
-| Query as-of revision | Có API | Không | Phải replay/project events |
-| Restore | Workflow riêng | Có thể đảo state theo policy | Event khôi phục mới |
-| Publish integration event | Không tự làm | Không | Có thể kết hợp outbox |
-| Retention | Audit policy riêng | Current row policy | Event retention riêng |
+| Goal | Entity state history | Hide entities from active flows | Record business events |
+| Field snapshots | Yes, per audited mapping | No | Depends on event payload |
+| Marks deleted | Can record deletion revision via supported lifecycles | Yes | May emit Deleted event |
+| Who changed | Custom revision metadata | No automatic actor | Event actor field |
+| Business reason | Custom/separate metadata | Not included automatically | Can be a primary field |
+| Query as-of revision | Built-in API | No | Must replay/project events |
+| Restore | Separate workflow | Can flip state per policy | New restore event |
+| Publish integration event | Does not do itself | No | Can combine with outbox |
+| Retention | Separate audit policy | Current row policy | Separate event retention |
 
-Ba cơ chế có thể cùng tồn tại nếu mỗi cơ chế có mục tiêu và retention rõ ràng.
+All three mechanisms can coexist when each has a well-defined purpose and retention policy.
 
-## 66. Khi nào Envers không phải lựa chọn phù hợp?
+## 66. When is Envers not the right choice?
 
-Cân nhắc giải pháp khác nếu:
+Consider alternatives if:
 
-- Cần event sourcing với event là nguồn sự thật.
-- Cần audit mọi SQL writer, kể cả ETL/JDBC ngoài Hibernate.
-- Cần chứng cứ tamper-evident/cryptographic integrity.
-- Cần lưu actor/reason/approval workflow rất chi tiết.
-- Dữ liệu thay đổi với tần suất rất cao khiến snapshot audit quá tốn kém.
-- Cần lịch sử across multiple databases/services như một business timeline.
+- Event sourcing is needed with events as the source of truth.
+- Every SQL writer must be audited, including ETL/JDBC outside Hibernate.
+- Tamper-evident/cryptographic integrity proofs are required.
+- Highly detailed actor/reason/approval workflows must be captured.
+- Data mutates at extreme rates making snapshot auditing too expensive.
+- History across multiple databases/services is needed as one business timeline.
 
-Envers hữu ích cho entity history trong Hibernate, nhưng không phải hệ thống audit toàn tổ chức cho mọi nguồn dữ liệu.
+Envers is useful for entity history inside Hibernate, not an organization-wide audit system for every data source.
 
-Có thể kết hợp Envers với database audit, domain event log, CDC hoặc outbox tùy requirement.
+Envers can be combined with database auditing, domain event logs, CDC, or outbox depending on requirements.
 
-## 67. Khi nào không nên dùng soft delete?
+## 67. When should you not use soft delete?
 
-Không nên chọn soft delete mặc định nếu:
+Do not default to soft delete if:
 
-- Row chỉ là dữ liệu tạm, không có nhu cầu khôi phục.
-- Database phải xóa dữ liệu ngay theo policy.
-- References/unique constraints khiến deleted rows gây nhiều xung đột.
-- Entity lifecycle thực chất là business status như CANCELLED/SUSPENDED.
-- Mọi query/report phải đọc cả active và deleted nên visibility rule không mang lại lợi ích.
-- Có yêu cầu hard delete/anonymization mà soft delete sẽ tạo hiểu nhầm.
+- Rows are ephemeral data with no restore requirement.
+- Database policy requires immediate physical deletion.
+- Foreign keys/unique constraints make deleted rows cause excessive conflicts.
+- Entity lifecycle is really a business status such as `CANCELLED`/`SUSPENDED`.
+- Every query/report must read both active and deleted rows, negating visibility rules.
+- Hard delete/anonymization rules exist where soft delete would create confusion.
 
-Hard delete có thể là lựa chọn đúng khi dữ liệu không cần giữ và FK/retention policies đã được giải quyết.
+Hard delete can be the right choice when data does not need retention and FK/retention policies are resolved.
 
-## 68. Quyết định kiến trúc theo requirement
+## 68. Architectural decisions by requirement
 
-| Requirement | Thiết kế gợi ý |
+| Requirement | Suggested design |
 |---|---|
-| Chỉ cần ẩn khỏi danh sách | Soft delete có thể đủ |
-| Cần khôi phục trong thời hạn | Soft delete + admin restore workflow |
-| Cần biết ai sửa field nào | Envers + custom revision metadata hoặc domain audit |
-| Cần lịch sử thay đổi nghiệp vụ | Domain events/audit records; Envers có thể bổ sung |
-| Cần cả history và restore | Envers + soft delete + tested integration |
-| Cần xóa PII sau retention | Anonymization/purge cho current + audit + copies |
-| Cần audit SQL ngoài Hibernate | DB audit/CDC hoặc cơ chế bao phủ mọi writers |
-| Cần event gửi sang services khác | Transactional outbox, không chỉ Envers |
-| Cần lịch sử xuyên services | Event/audit architecture cấp hệ thống |
+| Only need to hide from lists | Soft delete may suffice |
+| Need time-limited restore | Soft delete + admin restore workflow |
+| Need to know who edited which field | Envers + custom revision metadata or domain audit |
+| Need history of business changes | Domain events/audit records; Envers can supplement |
+| Need both history and restore | Envers + soft delete + tested integration |
+| Need PII erasure after retention | Anonymization/purge across current + audit + copies |
+| Need to audit SQL outside Hibernate | DB audit/CDC or mechanism covering all writers |
+| Need events sent to other services | Transactional outbox, not Envers alone |
+| Need cross-service history | System-level event/audit architecture |
 
-## 69. End-to-end workflow: cập nhật đơn hàng
+## 69. End-to-end workflow: updating an order
 
-Giả sử nhân viên xác nhận đơn:
+Suppose staff confirms an order:
 
 ```java
 @Transactional
@@ -1593,19 +1593,19 @@ public void confirmOrder(
 }
 ```
 
-Đoạn trên nhấn mạnh thứ tự, nhưng chưa phải implementation hoàn chỉnh của context cleanup: nếu Envers tạo revision ở flush/commit sau khi method body kết thúc, clear context ngay tại đây có thể quá sớm. Hãy quản lý context ở transaction boundary/transaction synchronization phù hợp hoặc ghi actor/reason vào một mechanism có lifecycle rõ.
+The snippet highlights ordering, though it is not yet a complete implementation of context cleanup: if Envers creates the revision at flush/commit after the method body ends, clearing context right here could be too early. Manage context at the appropriate transaction boundary/transaction synchronization, or store actor/reason in a mechanism with an explicit lifecycle.
 
-Kết quả mong muốn:
+Expected outcome:
 
-1. Current Order status đổi sang CONFIRMED.
-2. Envers ghi revision trong cùng transaction.
-3. Revision metadata có actor/tenant/reason đúng.
-4. Outbox event được ghi cùng transaction.
-5. Commit thành công rồi relay mới publish event.
+1. Current Order status changes to `CONFIRMED`.
+2. Envers writes a revision in the same transaction.
+3. Revision metadata contains the right actor/tenant/reason.
+4. Outbox event is written in the same transaction.
+5. After commit succeeds, the relay publishes the event.
 
-Nếu commit thất bại, current state, Envers row và outbox row cùng rollback khi dùng chung local transaction.
+If commit fails, current state, Envers rows, and outbox rows all roll back together when sharing the local transaction.
 
-## 70. End-to-end workflow: xóa đơn hàng
+## 70. End-to-end workflow: deleting an order
 
 Command:
 
@@ -1625,21 +1625,21 @@ public void deleteOrder(
 }
 ```
 
-Kết quả cần được xác nhận:
+Results to verify:
 
-- Current table row còn hay bị physical delete?
-- Indicator deleted đổi thế nào?
-- Repository current read có ẩn row?
-- Envers có revision nào, revision type nào?
-- Audit snapshot giữ field nào?
-- Deletion event có actor/reason không?
-- Transaction rollback có xóa cả event và revision không?
+- Does the current table row remain or get physically deleted?
+- How does the `deleted` indicator change?
+- Do current repository reads hide the row?
+- Which Envers revision and revision type are created?
+- Which fields does the audit snapshot keep?
+- Does the deletion event carry actor/reason?
+- Does rolling back the transaction remove both the event and the revision?
 
-Không kết luận chỉ dựa trên annotation. Integration test là bằng chứng cho tổ hợp Hibernate/Envers version và mapping cụ thể.
+Never conclude solely from annotations. Integration tests are the proof for a specific combination of Hibernate/Envers versions and mappings.
 
 ## 71. End-to-end workflow: restore
 
-Restore là command quản trị:
+Restore is an administrative command:
 
 ```java
 public record RestoreOrderCommand(
@@ -1652,95 +1652,95 @@ public record RestoreOrderCommand(
 
 Workflow:
 
-1. Xác thực admin và quyền RESTORE_ORDER.
-2. Đọc deleted row bằng admin path có tenant predicate.
-3. Kiểm tra retention window/legal hold.
-4. Kiểm tra unique constraints/association targets.
-5. Thực hiện restore qua cơ chế đã thiết kế.
-6. Ghi recovery event và audit metadata.
-7. Đồng bộ caches/search/read models.
-8. Commit và xác nhận current repository nhìn thấy entity.
+1. Authenticate admin and verify `RESTORE_ORDER` permission.
+2. Read deleted row via an admin path with tenant predicates.
+3. Check retention window/legal hold.
+4. Check unique constraints/association targets.
+5. Execute restore through the designed mechanism.
+6. Record a recovery event and audit metadata.
+7. Synchronize caches/search/read models.
+8. Commit and verify the current repository sees the entity.
 
-Nếu restore bằng SQL, không tuyên bố Envers đã ghi revision nếu test chưa chứng minh điều đó. Domain recovery event có thể là bằng chứng bổ sung cho restore action.
+If restoring via SQL, do not claim Envers recorded a revision unless tests prove it. A domain recovery event can provide supplemental evidence of the restore action.
 
-## 72. Những lỗi thiết kế thường gặp
+## 72. Common design mistakes
 
-| Sai lầm | Hậu quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng Envers để thay soft delete | Current query vẫn thấy entity hoặc xóa vật lý | Tách audit history và visibility |
-| Dùng soft delete để thay audit | Không biết giá trị cũ/ai sửa | Envers/domain audit |
-| Nghĩ @Audited audit mọi writer | JDBC/ETL có thể bypass listeners | DB audit/CDC hoặc chuẩn hóa writers |
-| Nghĩ @SoftDelete luôn tạo đúng Envers DEL | Revision behavior phụ thuộc integration/version | Test exact stack |
-| Restore bằng native SQL rồi bỏ qua cache | Session/cache stale | Evict/clear và transaction policy |
-| Audit mọi fields kể cả secret | Rủi ro lưu secret lâu dài | @NotAudited/redacted event |
-| Chỉ purge current table | PII còn trong audit tables | Retention toàn bộ data copies |
-| Audit API trả tuple trực tiếp | Lộ fields/contract không ổn định | Audit DTO + authorization |
-| Bật ddl-auto=update để tạo audit tables | Schema production không được review | Migrations có kiểm soát |
-| Không có baseline khi bật Envers | Lịch sử cũ bị hiểu sai | Ghi rõ history start/backfill |
-| Coi revision là một HTTP request | Sai mô hình transaction | Hiểu revision theo audit transaction |
-| Ghi reason vào ThreadLocal rồi clear sớm | Revision listener không thấy metadata | Context tới flush/commit |
-| Cascade soft delete mù quáng | Child bị physical delete hoặc mất history | Xác định lifecycle từng entity |
-| Không kiểm tra unique khi restore | Restore thất bại hoặc trùng business key | Restore conflict workflow |
+| Using Envers instead of soft delete | Current queries still see the entity or physical delete runs | Separate audit history and visibility |
+| Using soft delete instead of auditing | Unknown old values/who edited | Envers/domain audit |
+| Assuming `@Audited` audits every writer | JDBC/ETL can bypass listeners | DB audit/CDC or standardize writers |
+| Assuming `@SoftDelete` always emits Envers `DEL` | Revision behavior depends on integration/version | Test exact stack |
+| Restoring via native SQL and ignoring cache | Stale session/cache | Evict/clear and transaction policy |
+| Auditing all fields including secrets | Risk of retaining secrets long-term | `@NotAudited`/redacted events |
+| Purging only current tables | PII lingers in audit tables | Apply retention across all data copies |
+| Audit API returning tuples directly | Exposes fields/unstable contract | Audit DTO + authorization |
+| Enabling `ddl-auto=update` for audit tables | Unreviewed production schemas | Controlled migrations |
+| No baseline when enabling Envers | Old history misunderstood | Document history start/backfill |
+| Treating a revision as an HTTP request | Wrong transaction model | Understand revisions per audit transaction |
+| Putting reason in `ThreadLocal` and clearing early | Revision listener misses metadata | Keep context until flush/commit |
+| Blindly cascading soft delete | Children physically deleted or lose history | Define lifecycle per entity |
+| Ignoring unique constraints on restore | Restore fails or duplicates business keys | Restore conflict workflow |
 
-## 73. Checklist đánh giá yêu cầu
+## 73. Requirements evaluation checklist
 
-- [ ] Entity nào cần audit và vì sao?
-- [ ] Field nào bị loại khỏi audit vì secret/PII?
-- [ ] Cần snapshot lịch sử hay business events?
-- [ ] Cần actor, tenant, reason, request ID?
-- [ ] Revision có cùng transaction với business update không?
-- [ ] Xóa là cancel/status change, soft delete hay hard delete?
-- [ ] Ai được restore và trong khoảng thời gian nào?
-- [ ] Restore xử lý unique conflicts/relations ra sao?
-- [ ] Audit history được đọc bởi role nào?
-- [ ] Retention của current rows, audit rows, outbox, logs và backups là gì?
-- [ ] Có native SQL/ETL writers bypass Envers không?
-- [ ] Có multi-tenancy và audit isolation không?
-- [ ] Có migration baseline cho dữ liệu trước khi bật Envers không?
-- [ ] Có integration tests Envers + soft delete trên DBMS đích không?
+- [ ] Which entities need auditing and why?
+- [ ] Which fields are excluded from auditing due to secrets/PII?
+- [ ] Are historical snapshots or business events needed?
+- [ ] Are actor, tenant, reason, and request ID needed?
+- [ ] Do revisions share transactions with business updates?
+- [ ] Is deletion a cancel/status change, soft delete, or hard delete?
+- [ ] Who may restore and within what time window?
+- [ ] How does restore handle unique conflicts/relations?
+- [ ] Which roles may read audit history?
+- [ ] What is retention for current rows, audit rows, outboxes, logs, and backups?
+- [ ] Do native SQL/ETL writers bypass Envers?
+- [ ] Is there multi-tenancy and audit isolation?
+- [ ] Is there a baseline migration for pre-Envers data?
+- [ ] Are there Envers + soft delete integration tests on the target DBMS?
 
-## 74. Sơ đồ quyết định: cần history, soft delete hay cả hai?
+## 74. Decision diagram: history, soft delete, or both?
 
 ```text
-                    Yêu cầu xóa hoặc theo dõi thay đổi
+                    Deletion or change-tracking requirement
                                   |
                                   v
-                   Cần xem giá trị cũ/ai đã sửa?
+                   Need old values / who edited?
                            /              \
-                         CÓ                KHÔNG
-                          |                  |
-                          v                  v
-                       Envers          Có cần giữ row để
-                   hoặc domain audit   khôi phục/ẩn khỏi
-                          |             current queries?
+                         YES               NO
+                          |                 |
+                          v                 v
+                       Envers          Need to keep rows for
+                   or domain audit     restore / hide from
+                          |            current queries?
                           |              /        \
-                          |            CÓ          KHÔNG
-                          |             |            |
-                          |             v            v
-                          |        Soft delete    Hard delete
-                          |             |         theo policy
+                          |            YES         NO
+                          |             |           |
+                          |             v           v
+                          |        Soft delete   Hard delete
+                          |             |        per policy
                           +-------------+
                                 |
                                 v
-                   Cần cả history và restore?
+                   Need both history and restore?
                                 |
                                 v
                     Envers + soft delete mapping
                     + tested lifecycle integration
                                 |
                                 v
-                   Cần purge/anonymize sau retention?
+                   Need purge/anonymize after retention?
                                 |
                                 v
-                   Policy cho current + audit + copies
+                   Policy for current + audit + copies
 ```
 
-## 75. Tổng kết
+## 75. Summary
 
-Hibernate Envers và soft delete giải quyết hai phần khác nhau của lifecycle dữ liệu. **Envers** lưu revisions để truy vấn lịch sử entity: ai thay đổi (nếu có custom revision metadata), revision nào xảy ra và state tại một mốc. **Soft delete** giữ row nhưng đánh dấu entity không còn active để ORM queries thông thường ẩn nó. **Physical purge/anonymization** là bước riêng để đáp ứng retention và privacy.
+Hibernate Envers and soft delete solve two different parts of the data lifecycle. **Envers** records revisions to query entity history: who changed it (with custom revision metadata), which revision occurred, and state at a point in time. **Soft delete** keeps the row while marking the entity inactive so standard ORM queries hide it. **Physical purge/anonymization** is a separate step for retention and privacy compliance.
 
-Khi kết hợp, hãy kiểm tra đúng Hibernate/Envers versions và mapping: `@SoftDelete` có tạo revision gì, `REVTYPE` nào, snapshot nào được giữ, indicator có được audit không, rollback có rollback cả audit row không. Restore bằng native SQL có thể bypass Envers listeners, optimistic version và cache invalidation; cần recovery event hoặc một lifecycle path được kiểm chứng.
+When combining them, verify your exact Hibernate/Envers versions and mappings: what revision `@SoftDelete` produces, which `REVTYPE`, which snapshots are retained, whether the indicator is audited, and whether rollback removes the audit row. Restoring via native SQL can bypass Envers listeners, optimistic versions, and cache invalidation; use a recovery event or a verified lifecycle path.
 
-Một thiết kế vận hành được cần có revision metadata đáng tin, DTO/API audit có authorization, tenant isolation, unique/FK rules, migrations cho audit tables, indexes, retention cho cả current và historical data, cùng integration tests trên DBMS thật.
+An operational design requires trustworthy revision metadata, authorized audit DTOs/APIs, tenant isolation, unique/FK rules, migrations for audit tables, indexes, retention for both current and historical data, and integration tests on a real DBMS.
 
-**Nguyên tắc cần nhớ:** dùng Envers để trả lời “đã thay đổi như thế nào”, soft delete để trả lời “còn hoạt động hay không”, và retention/purge để trả lời “dữ liệu được phép lưu đến khi nào”. Chỉ kết hợp chúng sau khi requirement cho cả ba câu hỏi đã rõ.
+**Principle to remember:** use Envers to answer "how did it change", soft delete to answer "is it still active", and retention/purge to answer "until when is the data allowed to be stored". Combine them only after requirements for all three questions are clear.

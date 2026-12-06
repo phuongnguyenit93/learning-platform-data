@@ -1,28 +1,28 @@
-# Thiết kế phân trang theo khóa bằng điều kiện JPQL hoặc Criteria
+# Designing Keyset Pagination Using JPQL or Criteria Conditions
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** DTO và phân trang
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** DTOs and Pagination
 
-Trong một ứng dụng JPA, danh sách đơn hàng, lịch sử giao dịch, thông báo, bản ghi audit hay dòng dữ liệu của một feed thường phải được chia thành những phần nhỏ để giao diện tải nhanh. Cách phổ biến là phân trang theo **vị trí** (*offset pagination*), nhưng với tập dữ liệu lớn hoặc thay đổi liên tục, bỏ qua rất nhiều dòng ở các trang sâu vừa có thể tốn chi phí, vừa dễ khiến một bản ghi xuất hiện lặp hoặc bị bỏ qua giữa các yêu cầu.
+In a JPA application, order lists, transaction histories, notifications, audit logs, or feed streams often need to be split into small chunks so the UI loads quickly. The common approach is position-based pagination (*offset pagination*), yet on large or continuously changing datasets, skipping many rows on deep pages can be costly and easily causes records to repeat or be skipped between requests.
 
-**Phân trang theo khóa** (*keyset pagination*, còn gọi là *seek pagination* hoặc *cursor-based pagination*) sử dụng **giá trị khóa sắp xếp của phần tử cuối trang trước** để xác định điểm bắt đầu của trang tiếp theo. Thay vì hỏi “bỏ qua 20.000 bản ghi rồi lấy 20”, truy vấn hỏi “lấy tối đa 20 bản ghi đứng **sau** khóa (thời điểm, ID) đã biết theo thứ tự của danh sách”.
+**Keyset pagination** (also called *seek pagination* or *cursor-based pagination*) uses **the sort-key values of the last element from the previous page** to determine the starting point of the next page. Instead of asking “skip 20,000 records and take 20,” the query asks “take at most 20 records coming **after** the known `(timestamp, ID)` key in list order.”
 
-Trong JPQL hoặc Criteria API, ý tưởng được biểu diễn bằng các điều kiện so sánh `<`, `>`, `=` kết hợp `AND` và `OR` theo **thứ tự từ điển** của các khóa sắp xếp.
+In JPQL or the Criteria API, this idea is expressed using `<`, `>`, and `=` comparisons combined with `AND` and `OR` following the **lexicographical order** of the sort keys.
 
-Ví dụ, với:
+For example, given:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-và phần tử cuối trang trước có:
+and the last element of the previous page having:
 
 ```text
 createdAt = 2026-11-05T09:00:00
 id        = 1005
 ```
 
-thì truy vấn trang tiếp theo phải lọc:
+the query for the next page filters:
 
 ```jpql
 WHERE
@@ -33,36 +33,36 @@ WHERE
     )
 ```
 
-Điểm cốt lõi không chỉ là viết đúng một biểu thức. Muốn keyset pagination **đúng và bền vững**, phải thiết kế thứ tự toàn phần, khóa phụ duy nhất, filter bất biến giữa các trang, kiểu dữ liệu của cursor, hướng duyệt, chính sách với `NULL`, transaction/concurrency và fetch plan phù hợp với JPA.
+The core challenge is not just writing a single expression. To make keyset pagination **correct and durable**, you must design a total order, a unique tie-breaker, invariant filters across pages, cursor data types, traversal direction, `NULL` policies, transaction/concurrency behavior, and a JPA-appropriate fetch plan.
 
 ---
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích khác biệt giữa **offset** và **keyset/seek pagination**.
-2. Hiểu vì sao `ORDER BY` cần thứ tự xác định và một **unique tie-breaker** như primary key.
-3. Xây đúng điều kiện seek cho một khóa `id ASC` hoặc `id DESC`.
-4. Xây đúng điều kiện seek cho bộ khóa `(createdAt, id)`, bao gồm khi nhiều bản ghi có cùng `createdAt`.
-5. Diễn đạt thứ tự từ điển nhiều khóa bằng `OR` của các prefix-equality predicates trong JPQL.
-6. Viết cùng điều kiện bằng Criteria API: `CriteriaBuilder.lessThan()`, `greaterThan()`, `equal()`, `and()`, `or()`.
-7. Định nghĩa DTO/cursor và thực hiện `pageSize + 1` để tính `hasNext` mà không cần `COUNT(*)`.
-8. Lấy cursor từ **phần tử cuối cùng được trả** chứ không phải bản ghi “đọc thêm”.
-9. Viết truy vấn **lùi về trang trước** với điều kiện và thứ tự ngược phù hợp.
-10. Hiểu cách sửa phép so sánh khi các khóa sắp xếp có **chiều ASC/DESC hỗn hợp**.
-11. Kiểm soát `NULL`, collation, timestamp precision và các giá trị khóa có thể thay đổi.
-12. Giữ mọi business/tenant/permission filters nhất quán giữa các lượt gọi.
-13. Dùng `EXISTS` khi lọc entity gốc theo collection để tránh nhân dòng.
-14. Chọn DTO projection hoặc hai bước page IDs rồi fetch graph nếu cần các associations.
-15. Thiết kế cursor có version, filter fingerprint, tính toàn vẹn và giới hạn thời gian sử dụng.
-16. Hiểu keyset giảm một số vấn đề offset nhưng **không tự bảo đảm snapshot bất biến** khi dữ liệu bị cập nhật đồng thời.
-17. Đánh giá index, execution plan, latency, SQL rows và correctness.
-18. Biết những trường hợp keyset không thay thế được một API yêu cầu nhảy tới trang số N tùy ý.
+1. Explain the difference between **offset** and **keyset/seek pagination**.
+2. Understand why `ORDER BY` needs a deterministic order and a **unique tie-breaker** such as a primary key.
+3. Build the exact seek condition for a single `id ASC` or `id DESC` key.
+4. Build the exact seek condition for a `(createdAt, id)` key pair, including when multiple records share the same `createdAt`.
+5. Express multi-key lexicographical ordering using `OR` branches of prefix-equality predicates in JPQL.
+6. Write the same conditions using the Criteria API: `CriteriaBuilder.lessThan()`, `greaterThan()`, `equal()`, `and()`, and `or()`.
+7. Define a DTO/cursor and apply `pageSize + 1` to compute `hasNext` without needing `COUNT(*)`.
+8. Derive the cursor from the **last actually returned element** rather than the “extra peeked” record.
+9. Write a **backward page query** with reversed comparison predicates and reversed ordering.
+10. Adapt comparisons when sort keys have **mixed ASC/DESC directions**.
+11. Handle `NULL`, collation, timestamp precision, and mutable key values.
+12. Keep all business/tenant/permission filters consistent across calls.
+13. Use `EXISTS` when filtering root entities by a collection to avoid row multiplication.
+14. Choose DTO projections or two-step page-IDs-then-fetch-graph when associations are required.
+15. Design cursors with versioning, filter fingerprints, integrity protection, and expiration bounds.
+16. Understand that keyset pagination reduces certain offset issues, yet **does not guarantee an immutable snapshot** under concurrent updates.
+17. Evaluate indexes, execution plans, latency, SQL row counts, and correctness.
+18. Recognize cases where keyset cannot replace an API requiring direct jumps to arbitrary page number N.
 
-## 2. Offset pagination và keyset pagination
+## 2. Offset Pagination vs Keyset Pagination
 
-### 2.1. Offset: vị trí của hàng trong kết quả
+### 2.1. Offset: Row Position in the Result Set
 
 JPQL:
 
@@ -79,7 +79,7 @@ List<PurchaseOrder> page = em.createQuery(
     .getResultList();
 ```
 
-Tương đương ý tưởng SQL:
+Conceptual SQL equivalent:
 
 ```sql
 SELECT ...
@@ -88,9 +88,9 @@ ORDER BY created_at DESC, id DESC
 LIMIT 20 OFFSET 10000;
 ```
 
-Database phải xác định thứ tự rồi bỏ qua những dòng đứng trước phạm vi trang. Tùy index/query plan, offset lớn có thể làm tăng chi phí đọc/duyệt/sắp xếp. Không khẳng định mọi DBMS luôn quét bảng toàn phần, nhưng số dòng phải đi qua trước trang thường tăng theo offset.
+The database must establish the order and discard the rows preceding the page range. Depending on indexes and the query plan, large offsets can increase reading, scanning, or sorting costs. Without claiming every DBMS always performs a full table scan, the number of rows traversed before the page typically grows with offset.
 
-### 2.2. Keyset: tiếp tục sau một bộ khóa
+### 2.2. Keyset: Resuming After a Key Tuple
 
 JPQL:
 
@@ -106,36 +106,36 @@ WHERE
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Java chỉ dùng:
+Java only sets:
 
 ```java
 .setMaxResults(20)
 ```
 
-mà **không cần `setFirstResult(10000)`**. Cursor chứa bộ khóa phần tử cuối đã xem.
+with **no `setFirstResult(10000)`**. The cursor carries the sort-key tuple of the last seen item.
 
-### 2.3. Hai cách có hợp đồng khác nhau
+### 2.3. Different Contracts Between the Two Approaches
 
-| Tiêu chí | Offset pagination | Keyset pagination |
+| Criterion | Offset Pagination | Keyset Pagination |
 |---|---|---|
-| Thông tin tiếp tục | `pageIndex` và `pageSize` | Cursor chứa sort-key cuối |
-| Cách định vị | Bỏ qua N vị trí | Lọc các khóa đứng sau cursor |
-| Trang rất sâu | Có thể ngày càng tốn | Có thể seek hiệu quả với index phù hợp |
-| Nhảy trực tiếp đến trang 100 | Tự nhiên | Không tự nhiên nếu chưa có cursor |
-| Dữ liệu thêm trước trang đã xem | Có thể dịch offset, gây lặp | Thường bền vững hơn khi sort key ổn định |
-| Dữ liệu xóa/sửa sort key | Có thể ảnh hưởng | Vẫn có thể ảnh hưởng |
-| Tổng số phần tử | Thường dùng cùng Page/COUNT | Thường không bắt buộc |
-| Điều kiện sort | Cần ổn định | **Cần ổn định và đủ thông tin để seek** |
-| Có thể dùng index cho cursor? | Có thể dùng cho ORDER BY, vẫn cần bỏ qua vị trí | Thường thuận lợi nếu index khớp filter/sort |
-| Thích hợp | Quản trị, trang số cụ thể, tập nhỏ/vừa | Feed, history, infinite scroll, dữ liệu lớn |
+| Continuation token | `pageIndex` and `pageSize` | Cursor containing last sort keys |
+| Positioning method | Skip N positions | Filter keys coming after cursor |
+| Very deep pages | Can grow steadily more expensive | Can seek efficiently with a matching index |
+| Jump directly to page 100 | Natural | Not natural without prior cursors |
+| Data inserted before viewed pages | Can shift offsets, causing duplicates | Usually more resilient when sort keys are stable |
+| Data deleted or sort keys edited | Can affect results | Can still affect results |
+| Total element count | Commonly paired with `Page`/`COUNT` | Usually optional |
+| Sort criteria | Needs to be stable | **Must be stable and sufficient to seek** |
+| Can index assist the cursor? | Can assist `ORDER BY`, still skips positions | Usually favorable when index matches filter/sort |
+| Best suited for | Admin screens, numbered pages, small/medium sets | Feeds, histories, infinite scroll, large datasets |
 
-**Điểm quan trọng:** keyset là chiến lược dựa trên **thứ tự dữ liệu**, không chỉ là đổi tên `pageIndex` thành `cursor`.
+**Key takeaway:** keyset is a strategy built on **data ordering**, not merely renaming `pageIndex` to `cursor`.
 
 ---
 
-## 3. Dữ liệu ví dụ: danh sách đơn hàng
+## 3. Sample Dataset: Order List
 
-Ta dùng mô hình:
+Let us use this model:
 
 ```text
 Customer
@@ -157,14 +157,14 @@ OrderLine
   quantity: int
 ```
 
-Lý do chọn `(createdAt, id)`:
+Why choose `(createdAt, id)`:
 
-- `createdAt` là thuộc tính nghiệp vụ thích hợp để sắp “mới nhất trước”.
-- Nhiều Orders có thể được tạo trong cùng thời điểm.
-- `id` là duy nhất, giúp phân biệt những Orders cùng timestamp.
-- Chúng ta có thể dùng hai giá trị này làm cursor.
+- `createdAt` is the natural business attribute for sorting “newest first.”
+- Multiple Orders can be created at the exact same timestamp.
+- `id` is unique, distinguishing Orders that share a timestamp.
+- Together, these two values form a complete cursor.
 
-### 3.1. Dữ liệu mẫu có trùng thời điểm
+### 3.1. Sample Dataset with Timestamp Ties
 
 | ID | createdAt | status | tenant |
 |---:|---|---|---:|
@@ -179,7 +179,7 @@ Lý do chọn `(createdAt, id)`:
 | 102 | 2026-11-04 09:00:00 | PAID | 1 |
 | 101 | 2026-11-03 09:00:00 | CANCELLED | 1 |
 
-Giả sử filter:
+Suppose the filter is:
 
 ```text
 tenantId = 1
@@ -187,38 +187,38 @@ status = PAID
 ORDER BY createdAt DESC, id DESC
 ```
 
-thì tập hợp có thứ tự:
+then the ordered sequence is:
 
 ```text
 [110, 109, 107, 106, 105, 103, 102]
 ```
 
-Với page size 3:
+With page size 3:
 
 ```text
-Page đầu:
+First page:
   [110, 109, 107]
 
-Cursor từ Order#107:
+Cursor from Order#107:
   (2026-11-07 15:00:00, 107)
 
-Page tiếp:
+Next page:
   [106, 105, 103]
 
-Cursor từ Order#103:
+Cursor from Order#103:
   (2026-11-05 12:00:00, 103)
 
-Page cuối:
+Last page:
   [102]
 ```
 
-Order#108 bị loại vì status NEW; Order#104 bị loại vì tenant 2. Hai giá trị filter phải được áp dụng nhất quán ở **mọi lần gọi tiếp theo**.
+Order#108 is excluded because status is `NEW`; Order#104 is excluded because tenant is 2. Both filter values must be applied consistently on **every subsequent call**.
 
 ---
 
-## 4. Mô hình JPA dùng trong ví dụ
+## 4. JPA Model Used in Examples
 
-### 4.1. Enum trạng thái
+### 4.1. Status Enum
 
 ```java
 package demo.domain;
@@ -347,7 +347,7 @@ public class PurchaseOrder {
 }
 ```
 
-Trường `createdAt` được đánh dấu `updatable=false` để thể hiện ý định “thời điểm tạo không thay đổi”. Đây chỉ là một phần của chính sách; cần bảo vệ việc bất biến thông qua domain/database khi nghiệp vụ đòi hỏi, và hiểu rằng SQL ngoài ORM vẫn có thể cập nhật cột nếu database không chặn.
+The `createdAt` field is marked `updatable=false` to express the intent that “creation time does not change.” This is only part of the policy; immutability should be enforced in the domain/database when business rules require it, keeping in mind that SQL outside the ORM can still update the column unless blocked at the database level.
 
 ### 4.4. OrderLine
 
@@ -402,7 +402,7 @@ public class OrderLine {
 }
 ```
 
-### 4.5. DDL minh họa
+### 4.5. Illustrative DDL
 
 ```sql
 CREATE TABLE customers (
@@ -431,13 +431,13 @@ CREATE TABLE order_lines (
 );
 ```
 
-Cú pháp tạo identity tùy DBMS. Các ví dụ keyset không phụ thuộc cách sinh ID cụ thể, miễn ID là giá trị **duy nhất, so sánh được và ổn định**.
+Identity syntax varies across DBMSs. The keyset examples do not depend on a specific ID generation mechanism, provided the ID is **unique, comparable, and stable**.
 
 ---
 
-## 5. Trường hợp đơn giản nhất: keyset theo ID
+## 5. Simplest Case: Keyset by ID
 
-Giả sử danh sách sắp theo ID tăng:
+Suppose a list is sorted by ascending ID:
 
 ```jpql
 SELECT o
@@ -445,7 +445,7 @@ FROM PurchaseOrder o
 ORDER BY o.id ASC
 ```
 
-Trang đầu:
+First page:
 
 ```java
 List<PurchaseOrder> firstPage = em.createQuery(
@@ -455,7 +455,7 @@ List<PurchaseOrder> firstPage = em.createQuery(
     .getResultList();
 ```
 
-Sau khi lấy phần tử cuối ID = 120, trang tiếp:
+After retrieving the last element with ID = 120, the next page is:
 
 ```jpql
 SELECT o
@@ -480,52 +480,52 @@ List<PurchaseOrder> next = em.createQuery(
     .getResultList();
 ```
 
-### 5.1. Với ID giảm dần
+### 5.1. With Descending ID
 
-Nếu:
+If:
 
 ```jpql
 ORDER BY o.id DESC
 ```
 
-thì “sau cursor” là IDs **nhỏ hơn**:
+then “after the cursor” means **smaller** IDs:
 
 ```jpql
 WHERE o.id < :lastId
 ORDER BY o.id DESC
 ```
 
-### 5.2. Bảng nhớ dấu so sánh
+### 5.2. Comparison Operator Cheat Sheet
 
-| Sắp xếp một khóa | Đi tiếp sau khóa cuối |
+| Single-Key Sort | Continue After Last Key |
 |---|---|
 | `id ASC` | `id > :lastId` |
 | `id DESC` | `id < :lastId` |
 
-Không đổi sang `>=` hoặc `<=` theo thói quen: khi dùng so sánh bao gồm bằng, phần tử cuối trang cũ thường xuất hiện lại ở trang mới.
+Do not switch to `>=` or `<=` out of habit: an inclusive comparison typically causes the last item of the old page to reappear on the new page.
 
-### 5.3. Khi nào chỉ ID đủ?
+### 5.3. When Is ID Alone Enough?
 
-Sắp theo ID phù hợp nếu business yêu cầu đúng thứ tự ID. Nhưng **ID tăng không nhất thiết đồng nghĩa thời gian tạo tăng** ở mọi kiến trúc:
+Sorting by ID works when the business specifically wants ID order. However, **increasing IDs do not necessarily mean increasing creation time** in every architecture:
 
-- Batch import có thể tạo dữ liệu cũ với ID mới.
-- UUID ngẫu nhiên không mang thứ tự thời gian.
-- Hệ thống phân tán có thể sinh khóa khác thứ tự commit.
-- Sequence/identity và transaction commit order không đồng nghĩa tuyệt đối.
+- Batch imports can insert historical data with newer IDs.
+- Random UUIDs carry no chronological order.
+- Distributed systems can generate keys out of commit order.
+- Sequence/identity values and transaction commit order are not strictly identical.
 
-Nếu giao diện cần “mới nhất theo thời điểm tạo”, phải sắp theo timestamp phù hợp, rồi dùng ID làm tie-breaker.
+If the UI asks for “newest by creation time,” sort by the appropriate timestamp first and use ID as the tie-breaker.
 
 ---
 
-## 6. Một timestamp không đủ làm cursor
+## 6. A Timestamp Alone Is Not Enough for a Cursor
 
-Giả sử sort:
+Suppose the sort is:
 
 ```jpql
 ORDER BY o.createdAt DESC
 ```
 
-và có ba Orders cùng `createdAt = 2026-11-07T15:00:00`:
+and three Orders share `createdAt = 2026-11-07T15:00:00`:
 
 ```text
 Order#108
@@ -533,54 +533,54 @@ Order#107
 Order#106
 ```
 
-Page size = 2 có thể trả 108 và 107. Nếu cursor chỉ lưu timestamp cuối:
+With `pageSize = 2`, the page might return 108 and 107. If the cursor stores only the last timestamp:
 
 ```jpql
 WHERE o.createdAt < :lastCreatedAt
 ```
 
-Order#106 bị bỏ qua vì có timestamp **bằng** cursor.
+Order#106 is skipped because its timestamp is **equal to** the cursor.
 
-Nếu sửa thành:
+If changed to:
 
 ```jpql
 WHERE o.createdAt <= :lastCreatedAt
 ```
 
-Orders 108 và 107 có thể được trả lại ở trang tiếp.
+Orders 108 and 107 can appear again on the next page.
 
-### 6.1. Cần thứ tự toàn phần
+### 6.1. A Total Order Is Required
 
-Thêm primary key:
+Add the primary key:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Với mỗi Order, cặp `(createdAt,id)` là duy nhất vì ID duy nhất. Cursor phải lưu **cả hai giá trị**.
+For every Order, `(createdAt, id)` is unique because `id` is unique. The cursor must store **both values**.
 
-### 6.2. Cursor không phải “chỉ lưu ngày”
+### 6.2. A Cursor Is Not “Just Store the Date”
 
-Cursor tương ứng **đúng điểm đã dừng trong thứ tự**. Nếu thứ tự là (timestamp DESC, id DESC), chỉ giữ timestamp là mất thông tin giữa các bản ghi đồng thời điểm.
+The cursor represents the **exact stopping point in the sort order**. If the order is `(timestamp DESC, id DESC)`, saving only the timestamp loses position among same-timestamp records.
 
-### 6.3. Tie-breaker phải ổn định
+### 6.3. The Tie-Breaker Must Be Stable
 
-Một khóa phụ là unique nhưng liên tục đổi giá trị có thể khiến phần tử dịch chuyển trong danh sách. Dùng primary key bất biến thường phù hợp hơn một thuộc tính thứ tự dễ đổi.
+A secondary key that is unique yet frequently mutates will shift items across the list. An immutable primary key is usually far better than a mutable ordering attribute.
 
 ---
 
-## 7. Điều kiện keyset hai khóa DESC/DESC
+## 7. Two-Key Seek Condition: DESC/DESC
 
-Với:
+Given:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-ta cần phần tử `o` đứng **sau** cursor `(lastCreatedAt,lastId)` khi:
+an item `o` comes **after** cursor `(lastCreatedAt, lastId)` when:
 
-1. `o.createdAt` **nhỏ hơn** `lastCreatedAt`; **hoặc**
-2. Timestamp **bằng nhau**, nhưng `o.id` **nhỏ hơn** `lastId`.
+1. `o.createdAt` is **less than** `lastCreatedAt`; **or**
+2. Timestamps are **equal**, and `o.id` is **less than** `lastId`.
 
 JPQL:
 
@@ -596,7 +596,7 @@ WHERE
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Hình dung:
+Visualization:
 
 ```text
 ORDER BY createdAt DESC, id DESC
@@ -606,16 +606,16 @@ ORDER BY createdAt DESC, id DESC
   2026-11-07 15:00  ID 108
   2026-11-07 15:00  ID 107  <-- CURSOR
   --------------------------------------
-  2026-11-07 15:00  ID 106  <-- thuộc trang sau
+  2026-11-07 15:00  ID 106  <-- belongs to next page
   2026-11-06 08:30  ID 105
   2026-11-05 12:00  ID 104
 ```
 
-Điều kiện thứ nhất chọn các ngày cũ hơn; điều kiện thứ hai chọn IDs nhỏ hơn **trong cùng timestamp**.
+The first branch selects older timestamps; the second selects smaller IDs **within the same timestamp**.
 
-### 7.1. Luôn đặt parentheses rõ ràng
+### 7.1. Always Use Explicit Parentheses
 
-Sai hoặc dễ hiểu nhầm:
+Wrong or error-prone:
 
 ```jpql
 WHERE o.status = :status
@@ -623,9 +623,9 @@ WHERE o.status = :status
   OR o.createdAt = :lastCreatedAt AND o.id < :lastId
 ```
 
-Do ưu tiên toán tử, vế sau `OR` có thể không bị giới hạn bởi `o.status = :status`. Điều này có thể làm lộ một Order sai status vào trang.
+Because of operator precedence, the part after `OR` may no longer be constrained by `o.status = :status`, exposing an Order with the wrong status on the page.
 
-Đúng:
+Correct:
 
 ```jpql
 WHERE o.status = :status
@@ -638,7 +638,7 @@ WHERE o.status = :status
   )
 ```
 
-Nếu còn tenant filter:
+With an added tenant filter:
 
 ```jpql
 WHERE o.tenantId = :tenantId
@@ -652,19 +652,19 @@ WHERE o.tenantId = :tenantId
   )
 ```
 
-**Business filters luôn ở ngoài toàn bộ seek predicate.**
+**Business filters always wrap outside the entire seek predicate.**
 
 ---
 
-## 8. Điều kiện keyset hai khóa ASC/ASC
+## 8. Two-Key Seek Condition: ASC/ASC
 
-Với:
+Given:
 
 ```jpql
 ORDER BY o.createdAt ASC, o.id ASC
 ```
 
-đi tới phần tử sau theo thứ tự tăng, nên:
+advancing to subsequent items in ascending order requires:
 
 ```jpql
 WHERE
@@ -675,20 +675,20 @@ WHERE
     )
 ```
 
-### 8.1. Bảng hai khóa đồng chiều
+### 8.1. Same-Direction Two-Key Table
 
-| ORDER BY | Predicate “sau cursor” |
+| ORDER BY | “After Cursor” Predicate |
 |---|---|
 | `createdAt ASC, id ASC` | `createdAt > cursorTime OR (createdAt = cursorTime AND id > cursorId)` |
 | `createdAt DESC, id DESC` | `createdAt < cursorTime OR (createdAt = cursorTime AND id < cursorId)` |
 
-Không tự đảo dấu vì “trang tiếp” theo cách đếm 1,2,3. Dấu so sánh phải xuất phát từ **chiều sắp xếp của từng khóa**.
+Never invert signs mechanically based on “next page” counting 1, 2, 3. Comparison signs follow **the sort direction of each key**.
 
 ---
 
-## 9. Điều kiện keyset với chiều ASC/DESC hỗn hợp
+## 9. Seek Condition with Mixed ASC/DESC Directions
 
-Ví dụ nghiệp vụ muốn:
+Suppose business rules require:
 
 ```jpql
 ORDER BY o.priority ASC,
@@ -696,13 +696,13 @@ ORDER BY o.priority ASC,
          o.id ASC
 ```
 
-Ở đây `priority` là số nguyên không NULL trong một entity mở rộng, biểu diễn thứ tự ưu tiên nghiệp vụ. Giả sử cursor gồm `(lastPriority,lastCreatedAt,lastId)`.
+Here `priority` is a non-NULL integer in an extended entity representing business priority. Let the cursor contain `(lastPriority, lastCreatedAt, lastId)`.
 
-Để đi sau cursor:
+To move after the cursor:
 
-1. Priority lớn hơn → vì priority ASC.
-2. Hoặc priority bằng và createdAt nhỏ hơn → vì timestamp DESC.
-3. Hoặc priority và timestamp đều bằng, ID lớn hơn → vì ID ASC.
+1. Larger priority → because priority is `ASC`.
+2. Or equal priority and smaller `createdAt` → because timestamp is `DESC`.
+3. Or equal priority and equal timestamp, and larger ID → because ID is `ASC`.
 
 JPQL:
 
@@ -720,11 +720,11 @@ WHERE
     )
 ```
 
-Đây là cách viết mở rộng của **lexicographic comparison** cho nhiều cột.
+This is the expanded form of **lexicographical comparison** across multiple columns.
 
-### 9.1. Mẫu tổng quát
+### 9.1. General Pattern
 
-Với khóa sort `k1, k2, ..., kn`, để chọn các hàng đứng sau cursor:
+For sort keys `k1, k2, ..., kn`, selecting rows after the cursor uses:
 
 ```text
 (k1 after cursor.k1)
@@ -742,44 +742,44 @@ OR
 (k1 = ... = cursor.kn-1 AND kn after cursor.kn)
 ```
 
-Trong đó:
+Where:
 
-- Với sort `ASC`, “after” dùng `>`.
-- Với sort `DESC`, “after” dùng `<`.
+- For `ASC` keys, “after” uses `>`.
+- For `DESC` keys, “after” uses `<`.
 
-### 9.2. Enum có dùng dấu lớn/nhỏ trực tiếp được không?
+### 9.2. Can Enums Use Greater-Than / Less-Than Directly?
 
-Không nên giả định phép so sánh thứ tự `>`/`<` trên enum là JPQL portable tương tự Integer. Nếu UI cần sort nghiệp vụ cố định như ACTIVE trước SUSPENDED, nên chọn một **sortable scalar key** rõ ràng (ví dụ `priorityRank` số nguyên) hoặc một biểu thức CASE được thiết kế, và nhất quán giữa ORDER BY/cursor/predicate.
+Do not assume ordering comparisons `>`/`<` on enums are portable in JPQL the way integers are. If the UI requires a fixed business order such as `ACTIVE` before `SUSPENDED`, choose an explicit **sortable scalar key** (e.g., an integer `priorityRank`) or a designed `CASE` expression, and keep `ORDER BY`, cursor, and predicate consistent.
 
-Nếu dùng CASE sort rank, seek predicate cũng phải dùng **chính biểu thức rank tương ứng**, dẫn đến query phức tạp hơn và có thể ảnh hưởng index. Không sắp bằng một biểu thức rồi seek bằng biểu thức khác.
+If using a `CASE` sort rank, the seek predicate must also use **the exact corresponding rank expression**, making the query harder to maintain and potentially impacting index usage. Never sort by one expression and seek by another.
 
 ---
 
-## 10. Vì sao tuple comparison không phải giải pháp JPQL portable mặc định?
+## 10. Why Tuple Comparison Is Not the Default Portable JPQL Solution
 
-Trong một số DBMS, SQL có thể diễn đạt:
+In some DBMSs, SQL supports:
 
 ```sql
 WHERE (created_at, id) < (?, ?)
 ORDER BY created_at DESC, id DESC
 ```
 
-Tuy nhiên:
+However:
 
-- Row-value/tuple comparison có mức hỗ trợ khác giữa dialects.
-- JPQL portable không cung cấp một cú pháp so sánh tuple tổng quát tương đương cho mọi provider.
-- Một tuple comparison đơn giản không biểu diễn đúng mọi trường hợp **chiều ASC/DESC hỗn hợp** nếu không biến đổi khóa.
-- Cách xử lý `NULL` còn phức tạp hơn.
+- Row-value/tuple comparisons vary in support across dialects.
+- Portable JPQL does not offer an equivalent universal tuple-comparison syntax across all providers.
+- A plain tuple comparison cannot directly express **mixed ASC/DESC directions** without transforming keys.
+- `NULL` handling becomes even trickier.
 
-Vì vậy, với JPQL/Criteria cần tính portable, biểu thức `OR + AND + =` là cách rõ ràng và trực tiếp.
+Thus, for portable JPQL/Criteria, `OR + AND + =` expressions are explicit and direct.
 
-Nếu database cụ thể hỗ trợ tuple comparison hiệu quả và dự án chấp nhận native SQL, có thể kiểm tra một implementation riêng. Nhưng phải ghi rõ phụ thuộc DBMS và test semantics.
+If a specific database handles tuple comparison efficiently and the project accepts native SQL, a custom implementation can be evaluated—with explicit documentation of DBMS dependency and semantic testing.
 
 ---
 
-## 11. Truy vấn đầu tiên không có cursor
+## 11. First Query Without a Cursor
 
-Khởi đầu một danh sách mới, ứng dụng chưa có khóa cuối. Cách đơn giản nhất là dùng **một query riêng** không có seek predicate:
+At the start of a list, the application has no prior keys. The simplest approach is a **separate query** without a seek predicate:
 
 ```jpql
 SELECT o
@@ -789,13 +789,13 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Với `:tenantId = 1`, `:status = PAID` và `setMaxResults(3)`, ta nhận:
+With `:tenantId = 1`, `:status = PAID`, and `setMaxResults(3)`, we get:
 
 ```text
 [110, 109, 107]
 ```
 
-Khi đã có cursor:
+Once a cursor exists:
 
 ```jpql
 SELECT o
@@ -812,15 +812,15 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Trả:
+Returns:
 
 ```text
 [106, 105, 103]
 ```
 
-### 11.1. Có thể dùng một query với optional cursor không?
+### 11.1. Should You Use One Query with an Optional Cursor?
 
-Có thể bắt gặp:
+You may encounter:
 
 ```jpql
 WHERE
@@ -829,20 +829,20 @@ WHERE
        (o.createdAt = :lastCreatedAt AND o.id < :lastId))
 ```
 
-Nhưng cách này dễ tạo:
+However, this often causes:
 
-- Type inference/binding vấn đề với tham số NULL.
-- Predicate `OR` phức tạp khó tối ưu hơn.
-- Mơ hồ nếu cursor có timestamp NULL hợp lệ.
-- Nhu cầu không rõ: chỉ timestamp NULL hay cả cursor không tồn tại?
+- Type-inference or parameter-binding problems with `NULL` parameters.
+- Complex `OR` predicates that are harder for optimizers to plan well.
+- Ambiguity if a valid cursor has a `NULL` timestamp.
+- Confusing intent: is only the timestamp null, or is the cursor absent altogether?
 
-Đối với keyset có yêu cầu hiệu năng, thường nên **xây query khác nhau khi không có cursor và khi có cursor**, hoặc dùng Criteria để chỉ thêm predicate khi cursor != null.
+For performance-sensitive keyset queries, it is usually better to **build separate queries for no-cursor vs with-cursor**, or use Criteria to append the seek predicate only when `cursor != null`.
 
 ---
 
-## 12. Cursor cần mang những dữ liệu gì?
+## 12. What Data Should a Cursor Carry?
 
-Một cursor cơ bản có thể là:
+A basic cursor:
 
 ```java
 package demo.dto;
@@ -855,21 +855,21 @@ public record OrderCursor(
 ) {}
 ```
 
-Không chỉ lưu:
+Do not store only:
 
 ```text
 id
 ```
 
-nếu thứ tự chính là timestamp. Không chỉ lưu:
+when the primary sort is a timestamp. Do not store only:
 
 ```text
 createdAt
 ```
 
-nếu timestamp có thể trùng.
+when timestamps can collide.
 
-### 12.1. DTO hiển thị phải có đủ sort-key để sinh cursor
+### 12.1. Display DTO Must Include Sort Keys Needed to Build the Cursor
 
 ```java
 package demo.dto;
@@ -884,65 +884,65 @@ public record OrderCard(
 ) {}
 ```
 
-Trường `createdAt` có thể không cần hiển thị trên UI, nhưng query/projection vẫn cần chọn nó để xây cursor chính xác. API có thể không trả riêng timestamp trong item nếu đặt trong opaque cursor, nhưng backend phải giữ được giá trị sau khi đọc từ database.
+`createdAt` might not be displayed in the UI, yet the query/projection still needs it to build the next cursor accurately. The API can omit exposing raw timestamp fields on each item if embedded inside an opaque cursor, while the backend retains the value read from the database.
 
-### 12.2. Nên dùng giá trị nhận về từ database
+### 12.2. Always Use the Value Returned by the Database
 
-Nếu entity có timestamp precision thấp hơn Java, ví dụ database lưu mili-giây nhưng ứng dụng tạo nanosecond, không được xây cursor từ **thời gian do caller tự dự đoán**. Hãy lấy cursor từ dữ liệu thực sự được query và mapping trả về.
+If the database column has lower timestamp precision than Java (for example, milliseconds vs nanoseconds generated in the app), never construct a cursor from a **caller-guessed timestamp**. Take the cursor from the actual values returned by the query and mapping.
 
-Nếu serialization làm tròn hoặc cắt microsecond/nanosecond, lần truy vấn sau có thể so sánh với một mốc khác mốc đã sắp, dẫn đến lặp/bỏ hàng. Cursor encode cần giữ đủ precision của sortable key.
+If serialization rounds or truncates microseconds/nanoseconds, the next query will compare against a different boundary than the one sorted on, leading to skipped or duplicated rows. Cursor encoding must preserve the full precision of sortable keys.
 
 ---
 
-## 13. Lấy pageSize + 1 để biết hasNext
+## 13. Fetching pageSize + 1 to Determine hasNext
 
-Với cursor-based API, nhiều giao diện không cần biết tổng số Orders, chỉ cần:
+In cursor-based APIs, many UIs do not need the total Order count; they only need:
 
-- Items của trang.
-- Có còn items sau trang này không?
-- Cursor để lấy tiếp.
+- The page items.
+- Whether more items follow this page?
+- A cursor to fetch the next page.
 
-Thay vì chạy `COUNT(*)`, query **tối đa pageSize+1 rows**:
+Instead of running `COUNT(*)`, query **at most `pageSize + 1` rows**:
 
 ```text
 pageSize = 3
 maxResults = 4
 
-Database/provider trả:
+Database/provider returns:
   [110, 109, 107, 106]
 
-Content gửi cho client:
+Content sent to client:
   [110, 109, 107]
 
 hasNext:
-  true (vì đọc được phần tử thứ tư)
+  true (because a 4th item was retrieved)
 
 nextCursor:
-  lấy từ Order#107
-  KHÔNG lấy từ Order#106
+  taken from Order#107
+  NOT from Order#106
 ```
 
-### 13.1. Vì sao cursor không lấy từ bản ghi thứ tư?
+### 13.1. Why Isn't the Cursor Taken from the 4th Record?
 
-Nếu cursor dùng Order#106 (bản ghi chỉ đọc để peek nhưng chưa trả), lần sau sẽ yêu cầu các khóa **nhỏ hơn Order#106**, khiến Order#106 bị bỏ qua hoàn toàn.
+If the cursor used Order#106 (which was only peeked and not returned), the next call would ask for keys **less than Order#106**, skipping Order#106 completely.
 
-Phải dùng **phần tử cuối cùng thực sự được đưa vào content**, tức Order#107.
+Always use the **last element actually included in `content`**, which is Order#107.
 
-### 13.2. Nếu số rows <= pageSize?
+### 13.2. What If Row Count <= pageSize?
 
-`hasNext = false` theo kết quả của query ở thời điểm quan sát. Nếu query lấy được chính xác pageSize rows nhưng không thêm được row thứ pageSize+1, đó cũng là trang cuối theo snapshot/visibility tại thời điểm đó.
+`hasNext = false` per the query result at the observed time. If the query retrieves exactly `pageSize` rows and no `(pageSize + 1)`-th row, it is the last page under the current snapshot/visibility.
 
-Tuy nhiên, dữ liệu mới có thể xuất hiện sau request; hasNext không phải cam kết mọi thời điểm tương lai.
+Of course, new data may arrive after the request; `hasNext` is not a promise across all future points in time.
 
-### 13.3. Không dùng count nếu UI không cần
+### 13.3. Skip COUNT If the UI Does Not Need It
 
-Keyset page phù hợp với infinite scroll: thay vì báo `totalElements` có thể trả `nextCursor` hoặc `null`. Nếu giao diện cần tổng chính xác, có thể chạy count **riêng**, nhưng việc đếm không làm thay đổi seek predicate và có chi phí riêng.
+Keyset pages fit infinite scroll well: instead of reporting `totalElements`, return `nextCursor` or `null`. If the UI needs an exact total, run a **separate** count query; counting does not change the seek predicate and carries its own cost.
 
 ---
 
-## 14. Triển khai JPQL hoàn chỉnh: OrderCard và KeysetSlice
+## 14. Complete JPQL Implementation: OrderCard and KeysetSlice
 
-Ta định nghĩa kiểu trả trang:
+Define the page return type:
 
 ```java
 package demo.dto;
@@ -969,7 +969,7 @@ public record KeysetSlice<T>(
 }
 ```
 
-Service đọc trang:
+Page-reading service:
 
 ```java
 package demo.service;
@@ -1080,9 +1080,9 @@ public final class OrderSeekReader {
 }
 ```
 
-### 14.1. Vì sao dùng DTO projection?
+### 14.1. Why Use a DTO Projection?
 
-Query chọn:
+The query selects:
 
 ```jpql
 SELECT NEW demo.dto.OrderCard(
@@ -1090,42 +1090,42 @@ SELECT NEW demo.dto.OrderCard(
 )
 ```
 
-chỉ trả dữ liệu cần hiển thị và làm cursor. Không cần materialize collection `o.lines` hoặc trả managed entity ra controller/serializer.
+returning only the data needed for display and cursor construction. There is no need to materialize `o.lines` or hand managed entities to controllers/serializers.
 
-### 14.2. Vì sao JOIN Customer không làm nhân root?
+### 14.2. Why Doesn't JOIN Customer Multiply Roots?
 
-`o.customer` là to-one, nên trong mô hình Customer bắt buộc và FK hợp lệ, mỗi Order ghép với đúng một Customer. Nếu JOIN một collection `o.lines` thì có thể nhận nhiều rows/Order; lúc đó `pageSize+1` sẽ không còn đúng theo root item trừ khi xử lý cardinality.
+`o.customer` is to-one, so with a required Customer and valid FK, each Order matches exactly one Customer. Joining a collection such as `o.lines` would produce multiple rows per Order; `pageSize + 1` would then fail to count root items accurately unless cardinality is handled separately.
 
-### 14.3. Tại sao dùng hai chuỗi query?
+### 14.3. Why Concatenate Two Query Strings?
 
-Khi `after == null`, không có seek clause và không set cursor parameters. Khi có cursor, thêm điều kiện chính xác với tham số typed. Điều này tránh predicate tùy chọn `:cursor IS NULL OR ...`, thường rõ và dễ tối ưu hơn.
+When `after == null`, no seek clause is added and no cursor parameters are bound. When a cursor is provided, the exact typed seek condition is appended. This avoids optional `:cursor IS NULL OR ...` predicates and is generally clearer and easier to optimize.
 
-### 14.4. Vì sao code không đếm tổng?
+### 14.4. Why Doesn't the Code Count Total Elements?
 
-Hợp đồng `KeysetSlice` chỉ có `content`, `hasNext` và `nextCursor`. Nếu ứng dụng cần totalElements, định nghĩa riêng một count query với **cùng business filter** và quyết định khi nào cần gọi. Không nên tính tổng chỉ vì DTO Page truyền thống luôn có trường đó.
+The `KeysetSlice` contract only specifies `content`, `hasNext`, and `nextCursor`. If an application needs `totalElements`, define a dedicated count query with **the exact same business filters** and decide when to invoke it. Do not compute totals just because traditional `Page` DTOs happen to have that field.
 
-### 14.5. Hạn chế của đoạn code
+### 14.5. Scope Limitations of This Snippet
 
-Code tập trung vào thuật toán truy vấn, không bao gồm:
+The snippet focuses on the query algorithm and omits:
 
-- Mã hóa và ký cursor phía HTTP.
-- Tenant ID từ security context.
-- Timeout/authorization.
-- Transaction boundary của framework.
-- Khả năng thay đổi dữ liệu giữa requests.
-- Sort options động hoặc nullable timestamps.
+- HTTP-layer cursor encoding and signing.
+- Tenant ID extraction from security context.
+- Timeouts/authorization checks.
+- Framework transaction boundaries.
+- Handling data mutations across requests.
+- Dynamic sort options or nullable timestamps.
 
-Những phần này được trình bày ở các mục tiếp theo.
+These concerns are covered in the sections below.
 
 ---
 
-## 15. Sơ đồ toàn bộ luồng keyset API
+## 15. End-to-End Keyset API Flow Diagram
 
 ```text
 Client GET /orders?status=PAID&limit=3
              |
              v
-        Không có cursor
+          No cursor
              |
              v
     Query ORDER BY createdAt DESC, id DESC
@@ -1138,7 +1138,7 @@ Client GET /orders?status=PAID&limit=3
              |
              +-- peek #106 => hasNext=true
              |
-             +-- cursor = khóa của #107
+             +-- cursor = keys of #107
              |
              v
      Response + nextCursor
@@ -1158,21 +1158,21 @@ Decode/validate cursor (time,id,filter...)
              |
              +-- content = [106,105,103]
              |
-             +-- cursor = khóa #103
+             +-- cursor = keys of #103
              |
              v
-         Tiếp tục...
+          Continue...
 ```
 
-Đây là một API có **tính tuần tự theo cursor**, không phải API “chuyển trực tiếp đến trang số 1.000” chỉ bằng một page index.
+This is a **cursor-sequential** API, not an API for “jumping directly to page 1,000” via a numeric page index.
 
 ---
 
-## 16. Criteria API: biểu diễn cùng điều kiện bằng CriteriaBuilder
+## 16. Criteria API: Expressing the Same Conditions with CriteriaBuilder
 
-Khi filters động, Criteria API giúp xây query từ các biểu thức typed của JPA thay vì ghép chuỗi JPQL thủ công.
+When filters are dynamic, the Criteria API lets you assemble queries using typed JPA expressions instead of manual JPQL string concatenation.
 
-Imports chính:
+Key imports:
 
 ```java
 import jakarta.persistence.EntityManager;
@@ -1189,7 +1189,7 @@ import java.util.ArrayList;
 import java.util.List;
 ```
 
-### 16.1. Phần cốt lõi của seek predicate
+### 16.1. Core Seek Predicate
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1221,14 +1221,14 @@ Predicate seek = cb.or(
 );
 ```
 
-Nó tương đương:
+This is equivalent to:
 
 ```jpql
 createdAt < :lastCreatedAt
 OR (createdAt = :lastCreatedAt AND id < :lastId)
 ```
 
-### 16.2. Thêm business filter
+### 16.2. Adding Business Filters
 
 ```java
 Predicate tenantFilter =
@@ -1249,7 +1249,7 @@ cq.select(root)
   );
 ```
 
-Phân trang theo khóa:
+Keyset limiting:
 
 ```java
 List<PurchaseOrder> rows = em.createQuery(cq)
@@ -1257,13 +1257,13 @@ List<PurchaseOrder> rows = em.createQuery(cq)
     .getResultList();
 ```
 
-Không gọi `setFirstResult(...)` trên một keyset query. Mục tiêu là **lọc bằng khóa**, không bỏ qua vị trí.
+Never call `setFirstResult(...)` on a keyset query. The goal is to **filter by key**, not skip positions.
 
 ---
 
-## 17. Criteria API hoàn chỉnh với DTO projection
+## 17. Complete Criteria API with DTO Projection
 
-Ta có thể dùng `CriteriaBuilder.construct()` để tạo DTO thay vì trả entity.
+You can use `CriteriaBuilder.construct()` to return DTOs directly instead of entities.
 
 ```java
 public KeysetSlice<OrderCard> nextWithCriteria(
@@ -1352,11 +1352,11 @@ public KeysetSlice<OrderCard> nextWithCriteria(
 }
 ```
 
-Để biên dịch phương thức này trong một class, cần imports `Customer`, `PurchaseOrder`, `OrderStatus`, `OrderCard`, `OrderCursor`, `KeysetSlice` và các imports Criteria/JDK đã nêu. Đoạn code thể hiện toàn bộ flow lọc/seek/projection; transaction và REST encoding được quản lý ở tầng bao quanh.
+To compile this method in a class, include imports for `Customer`, `PurchaseOrder`, `OrderStatus`, `OrderCard`, `OrderCursor`, `KeysetSlice`, and the Criteria/JDK types listed earlier. The method illustrates the complete filtering/seeking/projection flow; transactions and REST encoding are managed by surrounding layers.
 
-### 17.1. Vì sao Criteria phù hợp filter động?
+### 17.1. Why Is Criteria Well Suited to Dynamic Filters?
 
-Nếu `status`, `fromTime`, `customerId` là tùy chọn, chỉ cần thêm predicates tương ứng:
+If `status`, `fromTime`, or `customerId` are optional, simply append predicates conditionally:
 
 ```java
 if (status != null) {
@@ -1373,40 +1373,40 @@ if (fromTime != null) {
 }
 ```
 
-Trong code mẫu, `tenantId` là filter bắt buộc; không được bỏ nó chỉ vì UI không gửi. Tenant phải được lấy từ authentication/authorization context đáng tin cậy, không đơn thuần tin vào query parameter từ client.
+In the sample code, `tenantId` is a mandatory filter; never omit it just because the UI omitted a parameter. Tenant must come from a trusted authentication/authorization context rather than trusting a client query parameter.
 
-### 17.2. Không dùng Criteria để “quên” thứ tự
+### 17.2. Do Not Use Criteria to “Forget” Sort Order
 
-Nếu xây seek predicate bằng `createdAt DESC, id DESC` nhưng `cq.orderBy(...)` chỉ sort theo createdAt, bạn lại tạo trường hợp đồng timestamp có thứ tự không xác định. Cả **ORDER BY và predicate** phải dùng cùng sort keys và directions.
+If you build a seek predicate for `createdAt DESC, id DESC` yet `cq.orderBy(...)` only sorts by `createdAt`, you reintroduce non-deterministic ordering on timestamp ties. Both **`ORDER BY` and the seek predicate** must use the exact same sort keys and directions.
 
-### 17.3. Typed path giúp tránh lẫn kiểu
+### 17.3. Typed Paths Prevent Type Mismatches
 
-`Path<LocalDateTime>` và `Path<Long>` làm rõ kiểu so sánh. Khi dự án sử dụng JPA static metamodel, có thể thay chuỗi `"createdAt"` bằng generated metamodel attributes để tăng an toàn khi refactor. Đó là cải tiến bảo trì, không thay đổi thuật toán.
+`Path<LocalDateTime>` and `Path<Long>` clarify comparison types. When a project uses the JPA static metamodel, string attribute names like `"createdAt"` can be replaced with generated metamodel attributes for refactoring safety. That improves maintainability without changing the algorithm.
 
 ---
 
-## 18. So sánh JPQL và Criteria API
+## 18. Comparing JPQL and the Criteria API
 
-| Khía cạnh | JPQL | Criteria API |
+| Aspect | JPQL | Criteria API |
 |---|---|---|
-| Dạng biểu diễn | Chuỗi query dễ đọc | Cấu trúc biểu thức Java |
-| Seek predicate | `OR/AND/</=` trong JPQL | `cb.or/and/lessThan/equal` |
-| Filters động | Ghép fragment hoặc nhiều query variants | Thêm `Predicate` vào danh sách |
-| DTO | `SELECT NEW ...` | `cb.construct(...)` |
-| Type safety | Provider validate khi parse/query | Generic types và metamodel hỗ trợ thêm |
-| Dễ xem query logic | Thường trực quan với query tĩnh | Có thể dài hơn khi nhiều predicates |
-| Dễ tạo nhiều sort variants | Cần kiểm soát string fragments | Xây `Order` và seek predicates tương ứng |
-| SQL cuối cùng | Provider tạo | Provider tạo |
-| Có tự cải thiện hiệu năng? | Không | Không |
-| Có tránh được N+1? | Không tự động | Không tự động |
+| Representation | Readable query string | Programmatic Java expression tree |
+| Seek predicate | `OR/AND/</=` in JPQL | `cb.or/and/lessThan/equal` |
+| Dynamic filters | String fragments or multiple query variants | Add `Predicate` items to a list |
+| DTO projection | `SELECT NEW ...` | `cb.construct(...)` |
+| Type safety | Validated by provider at parse/execution | Generic types plus optional metamodel support |
+| Readability of query logic | Often clearer for static queries | Can become verbose with many predicates |
+| Building multiple sort variants | Requires careful string fragment management | Build matching `Order` and seek predicates |
+| Final SQL | Generated by provider | Generated by provider |
+| Automatically improves speed? | No | No |
+| Automatically avoids N+1? | No | No |
 
-**Lựa chọn theo tính phức tạp của query và tiêu chuẩn dự án**, không phải vì Criteria “luôn nhanh hơn” JPQL. Provider cuối cùng vẫn dịch hai API sang SQL.
+**Choose based on query dynamism and team standards**, not because Criteria is “faster than” JPQL. Ultimately the provider compiles both down to SQL.
 
 ---
 
-## 19. Điều kiện seek nhiều cột trong Criteria
+## 19. Multi-Column Seek Conditions in Criteria
 
-Với `priority ASC, createdAt DESC, id ASC`, code tương đương:
+For `priority ASC, createdAt DESC, id ASC`, the equivalent Criteria code is:
 
 ```java
 Path<Integer> priority = root.get("priority");
@@ -1444,33 +1444,33 @@ cq.orderBy(
 );
 ```
 
-Đoạn này dùng entity/cursor **mở rộng** có `priority`. Nó minh họa thuật toán chung, không phải code biên dịch độc lập với entity `PurchaseOrder` ở phần 4.
+This snippet assumes an **extended** entity/cursor with `priority`. It demonstrates the general algorithm rather than compiling standalone against the Section 4 `PurchaseOrder` entity.
 
-### 19.1. Một cách tránh lỗi khi có nhiều sort options
+### 19.1. Avoiding Bugs When Multiple Sort Options Exist
 
-Nếu API cho client tự chọn bất kỳ sort field/direction nào, việc sinh seek predicate trở nên phức tạp. Cần:
+If the API allows clients to pick arbitrary sort fields/directions, seek predicate generation grows complex. You need:
 
-1. **Allowlist** các sort keys hợp lệ.
-2. Mỗi sort key có Java/SQL type và direction rõ.
-3. Cursor chứa đúng các giá trị của sort keys được chọn.
-4. ORDER BY và seek predicate được dựng từ **cùng một mô tả sort**.
-5. Unique tie-breaker luôn được thêm cuối nếu chưa có.
-6. Thay đổi sort options khiến cursor cũ không còn hợp lệ.
-7. Null semantics và collation phải được định nghĩa cho từng field.
+1. An **allowlist** of valid sort keys.
+2. Each sort key paired with its Java/SQL type and direction.
+3. A cursor storing the exact values of the active sort keys.
+4. `ORDER BY` and seek predicate constructed from **the same sort descriptor**.
+5. A unique tie-breaker always appended at the end if not already present.
+6. Changing sort options invalidates prior cursors.
+7. Explicit null semantics and collation defined for each field.
 
-Không cho client truyền một chuỗi JPQL tự do rồi nối trực tiếp vào ORDER BY.
+Never let clients pass raw JPQL strings concatenated directly into `ORDER BY`.
 
 ---
 
-## 20. Truy vấn lùi về trang trước
+## 20. Querying Backward to the Previous Page
 
-Một số giao diện có nút **Previous**. Với danh sách chuẩn:
+Some UIs include a **Previous** button. With the standard list order:
 
 ```jpql
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-giả sử trang hiện tại bắt đầu tại Order có khóa `(firstCreatedAt, firstId)`. Các phần tử **đứng trước** khóa đó có timestamp lớn hơn, hoặc cùng timestamp với ID lớn hơn:
+suppose the current page begins with an Order having keys `(firstCreatedAt, firstId)`. Items **preceding** that key have a larger timestamp, or the same timestamp with a larger ID:
 
 ```jpql
 WHERE
@@ -1481,7 +1481,7 @@ WHERE
     )
 ```
 
-Nhưng để lấy **những phần tử gần trang hiện tại nhất** rồi ghép thành một trang trước, thường cần đảo chiều ORDER BY khi truy vấn:
+However, to fetch **the items closest to the current page** and assemble the preceding page, you generally must reverse `ORDER BY` during the query:
 
 ```jpql
 SELECT o
@@ -1498,34 +1498,34 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.createdAt ASC, o.id ASC
 ```
 
-Sau đó:
+Then:
 
-1. Lấy tối đa `pageSize+1` rows.
-2. Xác định còn phần tử ở xa hơn về phía trước hay không.
-3. Chỉ giữ `pageSize` phần tử gần cursor nhất.
-4. **Đảo ngược danh sách đó** trong Java để response vẫn theo `createdAt DESC, id DESC`.
+1. Fetch at most `pageSize + 1` rows.
+2. Determine whether additional items exist even further back (`hasPrevious`).
+3. Keep only the `pageSize` items closest to the cursor.
+4. **Reverse that list** in Java so the response still matches `createdAt DESC, id DESC`.
 
-### 20.1. Ví dụ cụ thể
+### 20.1. Concrete Example
 
-Danh sách chính:
+Full list:
 
 ```text
 [110, 109, 108, 107, 106, 105, 104, 103, 102]
 ```
 
-Đang xem trang:
+Currently viewing page:
 
 ```text
 [106, 105, 104]
 ```
 
-Phần tử đầu là #106. Truy vấn trước cursor #106 với sort ngược ASC sẽ tìm những phần tử gần nhất:
+First item is `#106`. Querying before cursor `#106` with reversed `ASC` sorting finds the closest items:
 
 ```text
 [107, 108, 109, 110, ...]
 ```
 
-Với page size 3 và một phần tử extra:
+With page size 3 plus one peek row:
 
 ```text
 fetched   = [107, 108, 109, 110]
@@ -1533,60 +1533,60 @@ content   = [107, 108, 109]
 reversed  = [109, 108, 107]
 ```
 
-Đó là trang ngay trước trang hiện tại trong thứ tự chính.
+That is the page immediately preceding the current one in the canonical order.
 
-### 20.2. Vì sao không chỉ đổi dấu mà vẫn ORDER BY DESC?
+### 20.2. Why Not Just Flip Comparison Signs While Keeping ORDER BY DESC?
 
-Nếu truy vấn những rows `> firstCursor` nhưng giữ DESC, DB sẽ trả từ **đầu danh sách** trước, có thể không phải trang liền kề hiện tại. Sort ngược để lấy các phần tử **gần boundary nhất**.
+If you query rows `> firstCursor` while keeping `DESC`, the DB returns from the **very top of the list** instead of the adjacent page. Reversing the sort retrieves items **closest to the boundary**.
 
-### 20.3. Cursor cho cả hai chiều
+### 20.3. Cursors for Both Directions
 
-Một response hỗ trợ điều hướng hai chiều có thể mang:
+A response supporting bidirectional navigation can return:
 
-- `prevCursor` từ **phần tử đầu** của content.
-- `nextCursor` từ **phần tử cuối** của content.
-- `hasPrevious` và `hasNext` được tính theo các query boundaries tương ứng.
+- `prevCursor` built from the **first item** of `content`.
+- `nextCursor` built from the **last item** of `content`.
+- `hasPrevious` and `hasNext` computed from their respective query boundaries.
 
-Nếu chỉ xây API "Load more" một chiều, không cần phức tạp hóa với backward pagination.
+If you are only building a one-way “Load more” API, avoid complicating it with backward pagination.
 
 ---
 
-## 21. Những phép so sánh với NULL cần chính sách riêng
+## 21. Comparisons Involving NULL Need an Explicit Policy
 
-Một khó khăn lớn của keyset là sort key nullable. Ví dụ:
+A major pitfall in keyset pagination is nullable sort keys. For instance:
 
 ```java
-private LocalDateTime shippedAt; // null nếu chưa giao.
+private LocalDateTime shippedAt; // null if not yet shipped.
 ```
 
-Nếu muốn:
+If you want:
 
 ```jpql
 ORDER BY o.shippedAt DESC
 ```
 
-các database có thể đặt NULL trước hoặc sau tùy dialect/order direction. Đồng thời:
+different databases place `NULL` first or last depending on dialect and sort direction. Meanwhile:
 
 ```jpql
 WHERE o.shippedAt < :lastShippedAt
 ```
 
-không chọn các rows có `shippedAt=NULL`, vì phép so sánh với NULL cho kết quả UNKNOWN.
+never selects rows where `shippedAt` is `NULL`, because comparing against `NULL` evaluates to `UNKNOWN`.
 
-### 21.1. Cách dễ nhất: chọn sort key NOT NULL
+### 21.1. Easiest Option: Choose NOT NULL Sort Keys
 
-Khi có thể, dùng:
+Whenever possible, use:
 
 ```text
 createdAt NOT NULL
 id NOT NULL UNIQUE
 ```
 
-Điều này làm seek predicate đơn giản, có thể dùng index trực tiếp và tránh phải xử lý nhiều nhánh null.
+This keeps seek predicates simple, allows direct index usage, and avoids branching over null cases.
 
-### 21.2. Nếu bắt buộc sort nullable: quy định NULL placement
+### 21.2. If Nullable Sorting Is Mandatory: Define NULL Placement Explicitly
 
-Ví dụ **NULLS LAST**:
+For example, **NULLS LAST**:
 
 ```jpql
 ORDER BY
@@ -1595,16 +1595,16 @@ ORDER BY
     o.id DESC
 ```
 
-Thứ tự logic là:
+The logical ordering is:
 
-1. Nhóm `shippedAt IS NOT NULL`, theo shippedAt DESC và ID DESC.
-2. Nhóm `shippedAt IS NULL`, theo ID DESC.
+1. Group `shippedAt IS NOT NULL`, sorted by `shippedAt DESC` and `id DESC`.
+2. Group `shippedAt IS NULL`, sorted by `id DESC`.
 
-Cursor phải ghi nhận **nhóm NULL/non-NULL** cùng key cần thiết.
+The cursor must capture the **NULL/non-NULL group** along with the relevant keys.
 
-### 21.3. Seek khi cursor đang ở nhóm không NULL
+### 21.3. Seeking When Cursor Is in the Non-NULL Group
 
-Với `lastShippedAt != null`:
+With `lastShippedAt != null`:
 
 ```jpql
 WHERE
@@ -1616,59 +1616,59 @@ WHERE
     OR o.shippedAt IS NULL
 ```
 
-Điều kiện này chọn các bản ghi non-null đứng sau cursor rồi đến nhóm null ở cuối.
+This selects remaining non-null records after the cursor, followed by the null group at the end.
 
-### 21.4. Seek khi cursor thuộc nhóm NULL
+### 21.4. Seeking When Cursor Is in the NULL Group
 
-Với `lastShippedAt == null`:
+With `lastShippedAt == null`:
 
 ```jpql
 WHERE o.shippedAt IS NULL
   AND o.id < :lastId
 ```
 
-Không đưa `:lastShippedAt=null` vào `o.shippedAt < :lastShippedAt` rồi mong so sánh hoạt động.
+Never pass `:lastShippedAt = null` into `o.shippedAt < :lastShippedAt` expecting the comparison to work.
 
-### 21.5. Lưu ý với filter và thứ tự
+### 21.5. Watch Interaction with Filters and Ordering
 
-Nếu query còn `o.tenantId = :tenantId`, cả hai dạng seek trên phải được đặt trong `AND (...)` cùng filter. Đồng thời ORDER BY phải giống nhau ở mọi trang.
+If the query also filters by `o.tenantId = :tenantId`, both seek branches must sit inside `AND (...)` alongside the filter. And `ORDER BY` must match identically across all pages.
 
-### 21.6. Hiệu năng của CASE sort rank
+### 21.6. Performance Cost of CASE Sort Rank
 
-`CASE WHEN shippedAt IS NULL THEN ...` có thể khiến database phải tính biểu thức và khó dùng trực tiếp index đơn giản. Có thể cân nhắc persisted rank, expression index hoặc một normalization key phù hợp với DBMS nếu workload đòi hỏi; không phải mọi database tối ưu giống nhau.
+`CASE WHEN shippedAt IS NULL THEN ...` can force expression evaluation and prevent direct use of a simple index. Consider a persisted rank column, an expression index, or a DBMS-specific normalization key if workload demands it; databases optimize this differently.
 
 ---
 
-## 22. Sort theo chuỗi: collation và normalization
+## 22. Sorting by Strings: Collation and Normalization
 
-Giả sử:
+Suppose:
 
 ```jpql
 ORDER BY c.displayName ASC, c.id ASC
 ```
 
-Cursor sẽ chứa `(displayName, id)`. Nhưng thứ tự String do database quyết định dựa trên collation:
+The cursor holds `(displayName, id)`. String ordering is determined by database collation:
 
-- Phân biệt hoa/thường hay không.
-- Phân biệt dấu tiếng Việt hay không.
-- Normalization Unicode.
-- Locale.
-- Whitespace và trailing spaces.
-- So sánh giá trị binary hay linguistic.
+- Case-sensitive or case-insensitive.
+- Accent-sensitive (e.g., Vietnamese diacritics) or insensitive.
+- Unicode normalization.
+- Locale rules.
+- Whitespace and trailing spaces.
+- Binary vs linguistic comparison.
 
-### 22.1. Cursor phải dùng cùng semantics với ORDER BY
+### 22.1. Cursor Must Share ORDER BY Semantics
 
-Nếu database ORDER BY dùng collation không phân biệt hoa/thường, nhưng ứng dụng so sánh String bằng Java `String.compareTo()` để dựng cursor logic, kết quả có thể khác. Trong JPQL, hãy để database thực hiện các phép so sánh theo cùng expression/collation của query.
+If database `ORDER BY` uses a case-insensitive collation while Java logic compares strings with `String.compareTo()`, results will diverge. Keep string comparisons inside the database query using the same expression and collation as `ORDER BY`.
 
-### 22.2. CASE normalization cần nhất quán
+### 22.2. CASE/Case Normalization Must Match
 
-Nếu sort bằng:
+If sorting with:
 
 ```jpql
 ORDER BY LOWER(c.displayName) ASC, c.id ASC
 ```
 
-seek predicate cũng phải dùng **LOWER(c.displayName)** tương ứng:
+the seek predicate must also use **`LOWER(c.displayName)`**:
 
 ```jpql
 WHERE LOWER(c.displayName) > :lastNormalizedName
@@ -1678,30 +1678,30 @@ WHERE LOWER(c.displayName) > :lastNormalizedName
    )
 ```
 
-Cursor phải lấy hoặc tính giá trị normalized tương thích với database. Java lowercase theo default locale có thể không giống database LOWER/collation; khi độ chính xác quan trọng, cân nhắc sortable normalized column do hệ thống kiểm soát.
+The cursor must preserve or derive a normalized value compatible with the database. Java's default-locale lowercase may differ from database `LOWER`/collation; when precision is critical, consider a persisted, application-controlled sortable normalized column.
 
-### 22.3. Chuỗi có thể thay đổi
+### 22.3. Strings Can Mutate
 
-Nếu người dùng sửa tên Customer trong lúc phân trang theo tên, vị trí Customer trong danh sách có thể dịch chuyển. Keyset không tự ngăn lỗi đó. Cần đánh giá khóa sort có ổn định đủ theo nghiệp vụ không.
+If a user updates a Customer's name while paginating by name, that Customer's position shifts. Keyset does not prevent this automatically. Evaluate whether the sort key is stable enough for the business flow.
 
 ---
 
-## 23. Timestamp precision, timezone và serializing cursor
+## 23. Timestamp Precision, Timezones, and Serializing Cursors
 
-Với `LocalDateTime`, DB thường lưu timestamp không kèm timezone. Hệ thống cần quy định timestamp đó đại diện timezone nào, chẳng hạn UTC convention cho createdAt.
+With `LocalDateTime`, databases typically store timestamps without timezone metadata. The system must standardize which timezone those timestamps represent (for instance, UTC convention for `createdAt`).
 
-### 23.1. Không dùng giờ client để thay thế thời gian database lưu
+### 23.1. Never Substitute Client Time for Database-Stored Time
 
-Sai về logic cursor:
+Broken cursor logic:
 
 ```java
 OrderCursor cursor = new OrderCursor(
     LocalDateTime.now(), lastOrder.getId());
 ```
 
-Mốc `now()` không nhất thiết bằng `lastOrder.createdAt`. Dùng nó có thể bỏ hàng hoặc trả trùng.
+`now()` does not match `lastOrder.createdAt` and can skip or duplicate rows.
 
-Đúng:
+Correct:
 
 ```java
 OrderCursor cursor = new OrderCursor(
@@ -1709,36 +1709,36 @@ OrderCursor cursor = new OrderCursor(
     lastOrder.getId());
 ```
 
-### 23.2. Giữ đầy đủ precision
+### 23.2. Preserve Full Precision
 
-Nếu DB lưu microsecond nhưng JSON encoder chỉ giữ giây:
+If the DB stores microseconds while the JSON encoder truncates to seconds:
 
 ```text
 DB:     2026-11-05T09:00:00.123456
 Cursor: 2026-11-05T09:00:00
 ```
 
-thì seek ở lượt tiếp theo không còn đúng mốc đã dùng cho ORDER BY. Hãy dùng format hỗ trợ precision cần thiết hoặc một token opaque bảo toàn giá trị typed.
+the next seek compares against the wrong boundary relative to `ORDER BY`. Use a serialization format preserving full precision, or an opaque token preserving typed values.
 
-### 23.3. Timezone chuyển đổi
+### 23.3. Timezone Conversions
 
-Nếu API dùng `OffsetDateTime` hoặc `Instant` thay vì `LocalDateTime`, phải thống nhất database/JDBC/JSON conversion. Không trộn local time của người dùng với UTC key mà không chuyển đổi rõ.
+If the API uses `OffsetDateTime` or `Instant` instead of `LocalDateTime`, align database, JDBC, and JSON conversions consistently. Never mix user local time with UTC keys without explicit conversion.
 
-### 23.4. Không dùng thời gian như unique key
+### 23.4. Do Not Treat Timestamps as Unique Keys
 
-Ngay cả microsecond timestamp có thể trùng do batch insert, clock resolution hoặc sự kiện đồng thời. ID tie-breaker vẫn cần.
+Even microsecond timestamps can collide under batch inserts, clock resolution limits, or concurrent events. An ID tie-breaker is still mandatory.
 
 ---
 
-## 24. Cursor ở tầng HTTP: không nên chỉ là String tùy tiện
+## 24. Cursors at the HTTP Layer: Should Not Be Arbitrary Raw Strings
 
-Một API có thể nhận:
+An API might receive:
 
 ```http
 GET /api/orders?status=PAID&limit=20&cursor=eyJ2IjoxLC4uLn0
 ```
 
-Token có thể encode:
+A token might encode:
 
 ```json
 {
@@ -1752,25 +1752,25 @@ Token có thể encode:
 }
 ```
 
-Đây chỉ là **nội dung logic minh họa**; không nên trả `tenantId` hay filter metadata nhạy cảm dưới dạng Base64 JSON rõ nếu không phù hợp chính sách bảo mật.
+This is purely **illustrative logical content**; do not expose `tenantId` or sensitive filter metadata as plain Base64 JSON if doing so violates security policy.
 
-### 24.1. Base64 không phải cơ chế chống sửa
+### 24.1. Base64 Is Not Tamper Protection
 
-Một cursor mã hóa Base64 dễ bị decode và chỉnh sửa. Nếu backend tin vào tenantId, sort order hoặc filter từ token mà không xác minh, người dùng có thể thử đổi cursor để xem vùng dữ liệu không được phép.
+A plain Base64-encoded cursor is trivial to decode and alter. If the backend blindly trusts `tenantId`, sort order, or filters from the token without verification, a user can tamper with the cursor to access unauthorized data ranges.
 
-Thường nên:
+Best practices:
 
-- Chỉ lấy tenant/authorization từ identity context đáng tin.
-- Kiểm tra cursor version, types và bounds.
-- Ràng buộc cursor với filter/sort/direction hiện tại.
-- Ký HMAC hoặc dùng cơ chế authenticated encryption khi cần chống tamper/che nội dung.
-- Dùng secret server-side với cơ chế rotate keys.
-- Đặt TTL nếu cursor không nên tồn tại vô hạn.
-- Giới hạn kích thước token và trường hợp invalid input.
+- Always take tenant/authorization strictly from a trusted identity context.
+- Validate cursor version, field types, and bounds.
+- Bind the cursor to the current filter, sort, and direction.
+- Use HMAC signing or authenticated encryption when tamper resistance or confidentiality is needed.
+- Manage server-side secrets with key rotation.
+- Enforce a TTL if cursors should expire.
+- Bound maximum token size and reject malformed inputs.
 
-### 24.2. Filter fingerprint
+### 24.2. Filter Fingerprint
 
-Nếu page đầu dùng:
+If the first page used:
 
 ```text
 tenant=1
@@ -1779,32 +1779,32 @@ skuPrefix=A-
 orderBy=createdAt DESC,id DESC
 ```
 
-lần tiếp không được đổi `status` thành NEW nhưng giữ cursor cũ mà giả định kết quả vẫn là tiếp nối của cùng danh sách.
+a subsequent request must not switch `status` to `NEW` while reusing the old cursor as if it continued the same list.
 
-Một cách xử lý:
+One pattern:
 
-1. Chuẩn hóa bộ lọc/sort của request.
-2. Tính một fingerprint (hoặc lưu chúng trong signed cursor).
-3. So sánh với fingerprint của cursor.
-4. Nếu khác, báo cursor không phù hợp và yêu cầu bắt đầu phiên duyệt mới.
+1. Canonicalize request filters and sort parameters.
+2. Compute a fingerprint (or embed inside a signed cursor).
+3. Compare against the cursor's fingerprint.
+4. On mismatch, reject the cursor and require restarting pagination.
 
-### 24.3. Có cần encode toàn bộ filter?
+### 24.3. Must All Filters Be Encoded Inside the Cursor?
 
-Không nhất thiết. API có thể bắt client gửi filter ở mỗi request và token chỉ mang fingerprint. Nhưng server phải kiểm tra fingerprint được tính từ **bộ lọc đã xác thực**, không từ tham số tenant mà client tự khai báo.
+Not necessarily. The API can require the client to resend filters on each call while the token carries only a fingerprint. Still, the server must compute the fingerprint from **authenticated/validated filters**, never from a client-supplied tenant parameter.
 
-### 24.4. Version hóa cursor
+### 24.4. Cursor Versioning
 
-Khi thay đổi thứ tự sort hoặc cấu trúc dữ liệu, cursor cũ có thể không tương thích. Field `version` giúp server từ chối hoặc xử lý backward compatibility rõ ràng, thay vì âm thầm đọc sai.
+When sort order or payload structure evolves, older cursors may become incompatible. A `version` field lets the server reject obsolete tokens cleanly or handle backward compatibility explicitly rather than misreading data silently.
 
 ---
 
-## 25. Không phân trang trên child JOIN rows nếu item là entity gốc
+## 25. Do Not Paginate Over Child JOIN Rows When Items Are Root Entities
 
-Một API có yêu cầu:
+An API requirement:
 
-> Tìm Orders có ít nhất một Line SKU bắt đầu bằng `A-`, rồi keyset theo `(createdAt,id)`.
+> Find Orders that have at least one Line whose SKU starts with `A-`, paginated via keyset by `(createdAt, id)`.
 
-Sai khi vô tình nhân root:
+Wrong when roots are accidentally multiplied:
 
 ```jpql
 SELECT o
@@ -1814,9 +1814,9 @@ WHERE l.sku LIKE :prefix
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Một Order có nhiều Lines cùng match có thể xuất hiện nhiều lần trong result list. Khi lấy `pageSize+1`, số rows không còn tương ứng số Orders, khiến `hasNext` và cursor sai.
+An Order with multiple matching Lines appears multiple times in the result list. When fetching `pageSize + 1`, row count no longer matches Order count, corrupting `hasNext` and the cursor.
 
-### 25.1. Dùng EXISTS thay JOIN để filter root
+### 25.1. Use EXISTS Instead of JOIN to Filter Roots
 
 ```jpql
 SELECT o
@@ -1839,11 +1839,11 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Với first page, bỏ seek clause tương tự phần trước.
+For the first page, omit the seek clause just as before.
 
-`EXISTS` xác định root có child match mà không tạo một hàng root cho từng child trong logical outer query.
+`EXISTS` qualifies roots having matching children without generating one outer row per matching child logically.
 
-### 25.2. Tính đúng khi một Order có nhiều Lines phù hợp
+### 25.2. Correctness When an Order Has Multiple Matching Lines
 
 ```text
 Order#1001:
@@ -1852,18 +1852,18 @@ Order#1001:
   A-03
 
 EXISTS:
-  Điều kiện TRUE một lần cho Order#1001.
+  Condition is TRUE once for Order#1001.
 
-Không cần xuất 3 root rows.
+Does not emit 3 root rows.
 ```
 
-### 25.3. EXISTS không cam kết luôn nhanh hơn JOIN DISTINCT
+### 25.3. EXISTS Is Not Guaranteed to Always Beat JOIN DISTINCT in Speed
 
-Database có thể optimize EXISTS thành semi-join hoặc kế hoạch khác. Cần đo EXPLAIN, selectivity, indexes và số rows. Nhưng với yêu cầu “có ít nhất một child”, EXISTS thường là cách diễn đạt rõ **hạt dữ liệu root**.
+The database may optimize `EXISTS` into a semi-join or another plan. Measure `EXPLAIN`, selectivity, indexes, and row counts. Still, for “has at least one child,” `EXISTS` clearly models **root-level granularity**.
 
-### 25.4. Khi có nhiều điều kiện child
+### 25.4. Multiple Conditions on the Same Child
 
-Nếu một Line phải vừa có SKU A, vừa quantity >= 2:
+If one Line must simultaneously have SKU A and quantity >= 2:
 
 ```jpql
 AND EXISTS (
@@ -1875,13 +1875,13 @@ AND EXISTS (
 )
 ```
 
-Đừng tách thành hai EXISTS nếu nghiệp vụ bắt buộc **cùng một Line** thỏa cả hai điều kiện; hai EXISTS riêng có thể chọn hai Lines khác nhau.
+Do not split into two separate `EXISTS` clauses if the rule requires **the same Line** to match both conditions; two `EXISTS` predicates can be satisfied by two different Lines.
 
 ---
 
-## 26. Kết hợp Criteria API và EXISTS
+## 26. Combining Criteria API and EXISTS
 
-Một Criteria subquery:
+A Criteria subquery:
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -1907,33 +1907,33 @@ subquery.where(
 Predicate hasMatchingLine = cb.exists(subquery);
 ```
 
-Cần import:
+Import:
 
 ```java
 import jakarta.persistence.criteria.Subquery;
 ```
 
-Sau đó thêm vào `filters`:
+Then add to `filters`:
 
 ```java
 filters.add(hasMatchingLine);
 ```
 
-và giữ seek predicate tương ứng trên `order.createdAt`/`order.id`.
+and keep the corresponding seek predicate on `order.createdAt` and `order.id`.
 
-### 26.1. Vì sao không tạo JOIN to-many rồi distinct sau pagination?
+### 26.1. Why Not Use a To-Many JOIN and Deduplicate After Pagination?
 
-Nếu Criteria query JOIN Lines và trả root bị lặp, việc loại trùng bằng Java `distinct()` sau `setMaxResults(pageSize+1)` có thể khiến `hasNext` sai hoặc trang ngắn không đúng. Hãy thiết kế query tạo **mỗi root đúng một vị trí logic** ngay từ đầu.
+If a Criteria query joins `lines` and produces duplicate roots, deduplicating via Java `distinct()` after `setMaxResults(pageSize + 1)` will distort `hasNext` or shorten pages. Design the query so **each root occupies one logical slot** from the start.
 
-### 26.2. Criteria Root của subquery và outer query
+### 26.2. Criteria Root Separation Between Subquery and Outer Query
 
-`line` là Root của subquery; `order` là Root của outer query. Điều kiện `line.order = order` tạo correlation. Không thay cả hai bằng những Root không liên hệ rồi vô tình kiểm tra sự tồn tại của **bất kỳ Line nào trong database**.
+`line` is the subquery `Root`; `order` is the outer query `Root`. The predicate `line.order = order` correlates them. Do not replace either with unrelated roots and accidentally test whether **any Line in the entire database** matches.
 
 ---
 
-## 27. Keyset cho DTO đơn giản: tránh fetch graph không cần thiết
+## 27. Keyset for Simple DTOs: Avoid Unnecessary Graph Fetching
 
-Nếu UI chỉ cần:
+If the UI only needs:
 
 ```text
 orderId
@@ -1942,7 +1942,7 @@ createdAt
 customerName
 ```
 
-DTO projection là cách tự nhiên:
+a DTO projection is natural:
 
 ```jpql
 SELECT NEW demo.dto.OrderCard(
@@ -1965,13 +1965,13 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-### 27.1. Không cần SELECT cả entity cho chỉ vài cột
+### 27.1. No Need to Select Full Entities for a Handful of Columns
 
-Nếu trả `PurchaseOrder` managed entity rồi serialize, lazy associations có thể gây N+1 hoặc lỗi sau khi context đóng. DTO giúp kiểm soát dữ liệu tải và giữ được cursor keys.
+Returning managed `PurchaseOrder` entities for serialization risks N+1 on lazy associations or failures after context closure. DTOs control loaded columns while keeping cursor keys intact.
 
-### 27.2. Nếu cần collection, không ghép JOIN FETCH trực tiếp với page limit
+### 27.2. If Collections Are Needed, Do Not Pair JOIN FETCH Directly with Page Limits
 
-Ví dụ:
+For example:
 
 ```jpql
 SELECT DISTINCT o
@@ -1980,19 +1980,19 @@ LEFT JOIN FETCH o.lines
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-rồi `setMaxResults(pageSize+1)` có thể gặp **collection fetch pagination** không portable: một Order có nhiều Lines làm nhiều SQL rows và có nguy cơ in-memory pagination/cảnh báo/chi phí lớn.
+followed by `setMaxResults(pageSize + 1)` triggers non-portable **collection fetch pagination**: multi-line Orders generate multiple SQL rows and risk in-memory pagination, warnings, or heavy overhead.
 
-### 27.3. Keyset không tự chữa vấn đề collection fetch
+### 27.3. Keyset Alone Does Not Cure Collection Fetch Pagination
 
-Dù có điều kiện seek đúng, nếu page limit áp lên JOIN rows rồi mới dựng root, vẫn có thể cắt collection hoặc khiến số root trên trang sai. Hãy tách bước root page khỏi bước fetch collection.
+Even with a valid seek predicate, if the row limit applies to JOIN rows before root assembly, collections can be truncated or page counts wrong. Separate root paging from collection fetching.
 
 ---
 
-## 28. Hai bước: keyset IDs rồi fetch graph
+## 28. Two-Step Strategy: Keyset IDs First, Then Fetch Graph
 
-Khi API cần mỗi Order kèm đầy đủ OrderLines:
+When the API needs each Order with all of its `OrderLine`s:
 
-**Bước 1: lấy IDs** của root đúng thứ tự keyset.
+**Step 1: Fetch root IDs** in keyset order:
 
 ```jpql
 SELECT o.id, o.createdAt
@@ -2009,9 +2009,9 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Giới hạn ở `pageSize + 1`. Kết quả là pairs `(id, createdAt)` đủ để dựng cursor.
+Limit to `pageSize + 1`. The `(id, createdAt)` pairs provide everything needed to compute `hasNext` and build the cursor.
 
-**Bước 2: chỉ fetch những Orders thuộc content**, bỏ row extra dùng để peek:
+**Step 2: Fetch only the Orders belonging to `content`**, excluding the extra peek row:
 
 ```jpql
 SELECT DISTINCT o
@@ -2021,7 +2021,7 @@ LEFT JOIN FETCH o.lines
 WHERE o.id IN :ids
 ```
 
-**Bước 3: sắp lại root theo thứ tự IDs** của bước 1:
+**Step 3: Reorder roots to match the Step 1 ID order**:
 
 ```java
 Map<Long, PurchaseOrder> byId = new HashMap<>();
@@ -2040,27 +2040,27 @@ for (Long id : pageIds) {
 }
 ```
 
-### 28.1. Vì sao cần khôi phục thứ tự?
+### 28.1. Why Restore Ordering?
 
-SQL `WHERE id IN (...)` không cam kết trả rows theo thứ tự IDs trong Java List. Với keyset, thứ tự phản hồi là hợp đồng quan trọng để cursor tiếp tục đúng. Phải dùng `ORDER BY` phù hợp hoặc reorder theo danh sách page IDs.
+SQL `WHERE id IN (...)` makes no guarantee to return rows in the Java `List` order. With keyset pagination, response order is critical for the cursor to advance correctly. Reorder by `pageIds` or apply an appropriate `ORDER BY`.
 
-### 28.2. Không fetch row extra
+### 28.2. Do Not Fetch the Extra Peek Row
 
-Nếu query pageSize+1 lấy 21 IDs nhưng chỉ trả 20 Orders, bước 2 chỉ nên fetch 20 IDs của content; Order thứ 21 chỉ dùng để xác định hasNext. Fetch nó không tăng tính đúng mà có thể tốn thêm child data.
+If `pageSize + 1` fetches 21 IDs while only 20 Orders belong in the response, Step 2 should fetch only the 20 content IDs; the 21st ID was solely for checking `hasNext`. Fetching it adds zero correctness while pulling extra child rows.
 
-### 28.3. Cần xử lý danh sách IDs rỗng
+### 28.3. Handle Empty ID Lists
 
-Không nên gửi JPQL `WHERE id IN :ids` với `ids=[]` nếu provider/database không hỗ trợ cú pháp rỗng. Nếu bước 1 không có IDs, trả content rỗng, hasNext=false.
+Never execute JPQL `WHERE id IN :ids` with `ids = []` if the provider/database rejects empty `IN` syntax. When Step 1 returns zero IDs, immediately return empty content and `hasNext = false`.
 
-### 28.4. Hai query có thể thấy thay đổi giữa chừng
+### 28.4. Concurrent Changes Between the Two Queries
 
-Một Order có thể bị xóa/đổi status sau bước 1 và trước bước 2. Query thứ hai có thể thiếu Order theo danh sách ID. Cần transaction isolation hoặc policy nhất quán phù hợp với use case; keyset two-step không tự tạo snapshot.
+An Order may be deleted or change status between Step 1 and Step 2, causing the second query to return fewer items than `pageIds`. Apply transaction isolation or a consistency policy fitting your use case; two-step keyset does not create a snapshot automatically.
 
 ---
 
-## 29. Tách truy vấn child DTO thay vì JOIN FETCH
+## 29. Separate Child DTO Query Instead of JOIN FETCH
 
-Một giải pháp khác là giữ content là DTO root và query children riêng:
+Another option keeps root content as DTOs and queries children separately:
 
 **Root page query:**
 
@@ -2091,7 +2091,7 @@ WHERE l.order.id IN :ids
 ORDER BY l.order.id, l.id
 ```
 
-Ví dụ DTO:
+Sample DTO:
 
 ```java
 package demo.dto;
@@ -2104,30 +2104,30 @@ public record OrderLineCard(
 ) {}
 ```
 
-Sau đó Java group `OrderLineCard` theo `orderId` và gắn vào DTO nested của mỗi Order.
+Then group `OrderLineCard` instances by `orderId` in Java and attach them to each Order's nested DTO.
 
-### 29.1. Lợi ích
+### 29.1. Benefits
 
-- Không materialize toàn bộ entity graph.
-- Không phát sinh collection fetch pagination.
-- Chỉ lấy cột DTO cần thiết.
-- Có thể thêm các aggregate (line count, total) theo nhu cầu.
-- Một truy vấn child có thể fetch tất cả Lines cho một page root, tránh N+1.
+- Does not materialize the entity graph.
+- Avoids collection fetch pagination altogether.
+- Selects only required DTO columns.
+- Can add aggregates (line count, total) cleanly.
+- One child query fetches all Lines for an entire root page, avoiding N+1.
 
-### 29.2. Chi phí
+### 29.2. Costs
 
-- Có thêm SQL statement.
-- Phải group/reorder ở application.
-- Phải có policy consistency giữa các statements.
-- Không phù hợp nếu caller cần managed entity graph để cập nhật trong cùng unit of work.
+- Adds an extra SQL statement.
+- Requires grouping/reordering in application code.
+- Needs a consistency policy across statements.
+- Unsuitable if the caller needs a managed entity graph to mutate in the same unit of work.
 
-**Không tối ưu bằng số query thấp nhất một cách máy móc**: hai query vừa và đúng dữ liệu có thể tốt hơn một JOIN fetch cực lớn.
+**Do not optimize mechanically by minimizing query count:** two small, focused queries often beat one giant JOIN fetch.
 
 ---
 
-## 30. Index phù hợp với filter và ORDER BY
+## 30. Matching Indexes to Filters and ORDER BY
 
-Giả sử keyset query luôn:
+Suppose the keyset query always runs:
 
 ```jpql
 WHERE o.tenantId = :tenantId
@@ -2137,7 +2137,7 @@ WHERE o.tenantId = :tenantId
 ORDER BY o.createdAt DESC, o.id DESC
 ```
 
-Một index có thể cân nhắc:
+An index to consider:
 
 ```sql
 CREATE INDEX idx_order_tenant_status_time_id
@@ -2149,73 +2149,73 @@ ON purchase_orders (
 );
 ```
 
-Ý tưởng:
+Rationale:
 
-- `tenant_id` và `order_status` là equality filters.
-- `created_at` và `id` theo sort/seek key.
-- Database có thể sử dụng index để tìm vùng sau cursor rồi đọc số rows cần thiết.
+- `tenant_id` and `order_status` are equality filters.
+- `created_at` and `id` match the sort/seek keys.
+- The database can use the index to locate the boundary after the cursor and read only the needed rows.
 
-### 30.1. Index có bảo đảm luôn được dùng không?
+### 30.1. Is Index Usage Guaranteed?
 
-Không. Optimizer có thể chọn plan khác dựa trên:
+No. The optimizer may pick another plan depending on:
 
-- Phân phối tenant/status.
-- Cardinality và selectivity.
-- Số rows còn lại sau cursor.
+- Tenant/status distribution.
+- Cardinality and selectivity.
+- Remaining rows past the cursor.
 - Table statistics.
-- Row width và index coverage.
-- JOIN và additional WHERE predicates.
-- DBMS version và hint/configuration.
+- Row width and index coverage.
+- Joins and additional `WHERE` predicates.
+- DBMS version and hints/configuration.
 
-Dùng `EXPLAIN`/execution plan thực tế trên database triển khai.
+Inspect `EXPLAIN`/actual execution plans on the deployment database.
 
-### 30.2. Composite index có thứ tự cột quan trọng
+### 30.2. Column Order Matters in Composite Indexes
 
-Nếu query lọc tenant/status bằng equality, đặt chúng trước sort keys thường là một hướng khởi đầu hợp lý. Nhưng nếu status có nhiều giá trị hoặc query filters động, index tối ưu có thể khác.
+When filtering by equality on `tenant_id` and `status`, placing them ahead of sort keys is usually a reasonable starting point. However, if `status` has high cardinality or query filters vary dynamically, the optimal index layout may differ.
 
-### 30.3. DESC trong index có portable không?
+### 30.3. Is DESC in Indexes Portable?
 
-Cú pháp, khả năng scan ngược và cách tối ưu composite direction khác nhau giữa DBMS. SQL DDL ở đây chỉ là minh họa; cần kiểm tra engine cụ thể.
+Syntax, reverse-scan capability, and optimization of mixed composite directions vary across DBMSs. DDL here is illustrative; verify on your target engine.
 
-### 30.4. Offset và keyset cùng có thể dùng index
+### 30.4. Both Offset and Keyset Can Use Indexes
 
-Không nên nói offset “không thể dùng index”. Nó có thể dùng index để duyệt thứ tự, nhưng vẫn phải bỏ qua số vị trí tăng theo offset. Keyset cố giảm việc bỏ qua đó bằng predicate điều hướng.
+Do not claim that offset pagination “cannot use an index.” It can scan an index in sort order, yet still has to skip an offset-proportional number of entries. Keyset seeks to eliminate that skipping via boundary predicates.
 
 ---
 
-## 31. Hiệu năng và kế hoạch thực thi
+## 31. Performance and Execution Plans
 
-Một so sánh nên đo:
+A proper comparison should measure:
 
-| Đại lượng | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| SQL duration | Thời gian DB xử lý query |
-| Rows examined | Số rows/index entries DB cần xem |
-| Rows returned | Số rows thực sự truyền về |
-| Sort/temporary operations | Có phải sort/hash ngoài index? |
-| Round trips | Có bao nhiêu SQL statements do JPA tạo? |
-| Memory/GC | Có materialize entity graph lớn không? |
-| Latency endpoint | Tổng thời gian từ request tới DTO |
-| Correctness | Có duplicate/missing IDs khi tập dữ liệu tĩnh? |
-| Concurrent behavior | Khi insert/update/delete, behavior có đáp ứng hợp đồng? |
+| SQL duration | Time spent by the DB executing the query |
+| Rows examined | Number of rows/index entries the DB had to inspect |
+| Rows returned | Number of rows actually transmitted back |
+| Sort/temporary operations | Whether external sorting/hashing outside an index was needed |
+| Round trips | How many SQL statements JPA emitted |
+| Memory/GC | Whether a large entity graph was materialized |
+| Endpoint latency | Total time from request receipt to DTO serialization |
+| Correctness | Zero duplicate/missing IDs on a static dataset |
+| Concurrent behavior | Whether insert/update/delete behavior honors the API contract |
 
-### 31.1. Một JOIN lớn có thể làm keyset kém hiệu quả
+### 31.1. A Large JOIN Can Still Make Keyset Slow
 
-Nếu query root chỉ trả 20 Orders nhưng JOIN fetch 20.000 Lines, số rows SQL vẫn rất lớn. Keyset chỉ xử lý **chọn root theo thứ tự**, không tự hạn chế số child của root.
+If the root query yields 20 Orders yet JOIN-fetches 20,000 Lines, SQL row counts remain large. Keyset optimizes **selecting ordered roots**, not bounding how many children each root owns.
 
-### 31.2. OR predicate có thể vẫn đắt
+### 31.2. OR Predicates Can Still Have Overhead
 
-`createdAt < :time OR (createdAt = :time AND id < :id)` là biểu thức portable rõ, nhưng optimizer phải xử lý OR. Một số database có thể tận dụng composite index tốt, số khác cần rewrite hoặc native tuple comparison để cải thiện. Đo plan trước khi chọn implementation riêng.
+`createdAt < :time OR (createdAt = :time AND id < :id)` is portable and explicit, yet the optimizer still has to evaluate an `OR`. Some databases exploit composite indexes on this pattern seamlessly, while others benefit from a query rewrite or native tuple comparison. Measure the plan before picking a vendor-specific implementation.
 
-### 31.3. Môi trường benchmark phải kiểm soát cache
+### 31.3. Control Caching in Benchmarks
 
-Nếu persistence context đã chứa tất cả Customers hoặc second-level cache đã nóng, số SQL/time khác với request lạnh. Benchmark nên có cả trường hợp cold/warm phù hợp, dữ liệu đủ lớn và cấu hình provider thực.
+If the persistence context already holds all Customers or the second-level cache is warm, SQL counts and timings will differ from cold requests. Benchmark both cold and warm cases as appropriate, with realistic data sizes and production provider settings.
 
 ---
 
-## 32. Dữ liệu thay đổi đồng thời: keyset giúp gì và không giúp gì?
+## 32. Concurrently Changing Data: What Keyset Helps With and What It Doesn't
 
-Giả sử danh sách ban đầu:
+Suppose the initial sequence is:
 
 ```text
 [110, 109, 108, 107, 106, 105, 104]
@@ -2228,79 +2228,79 @@ Page 1:
 cursor = 108
 ```
 
-Trước khi tải page 2, Order#111 mới được insert ở đầu:
+Before page 2 loads, a new Order#111 is inserted at the top:
 
 ```text
 [111, 110, 109, 108, 107, 106, 105, 104]
 ```
 
-**Offset page 2** (OFFSET 3) có thể trả lại #108. **Keyset** với `id < 108` (nếu sort ID DESC) vẫn bắt đầu #107, nên không lặp #108 chỉ do insert đứng trước cursor.
+**Offset page 2** (`OFFSET 3`) would repeat `#108`. **Keyset** with `id < 108` (for `id DESC`) still starts at `#107`, avoiding duplicate `#108` caused by an insert ahead of the cursor.
 
-### 32.1. Bảo vệ khỏi drift do insert trước cursor
+### 32.1. Protection Against Drift from Pre-Cursor Inserts
 
-Đây là lợi ích lớn của keyset trong feeds: vị trí trang được xác định bằng khóa đã thấy thay vì “bỏ qua N rows hiện tại”.
+This is keyset's major advantage in feeds: page position is anchored by the last seen key rather than “skip N current rows.”
 
-### 32.2. Nhưng nếu bản ghi chuyển khóa sort?
+### 32.2. What If a Record Mutates Its Sort Key?
 
-Nếu Order#105 đổi `createdAt` lên thời điểm mới hơn cursor, nó có thể chuyển từ vùng “chưa xem” sang vùng “đã qua”. Lần seek tiếp có thể không bao giờ thấy nó.
+If Order#105 has its `createdAt` updated to a time newer than the cursor, it moves from the “unseen” side to the “already passed” side. Subsequent seeks may never see it.
 
-Nếu Order#109 đã xem rồi đổi `createdAt` xuống cũ hơn cursor, có thể thấy nó một lần nữa ở page sau.
+If Order#109 was already seen and has its `createdAt` updated to an older timestamp, it can appear again on a later page.
 
-**Keyset không bảo đảm mỗi entity xuất hiện đúng một lần khi sort keys thay đổi.**
+**Keyset does not guarantee exactly-once delivery when sort keys mutate.**
 
-### 32.3. Soft delete, status changes, tenant membership
+### 32.3. Soft Deletes, Status Changes, Tenant Membership
 
-Nếu Order đổi `status=PAID` thành CANCELLED giữa các requests, nó có thể biến mất khỏi tập filter; nếu đổi ngược lại, có thể xuất hiện muộn. Nếu có quyền truy cập thay đổi, server phải luôn xác minh lại authorization ở mỗi request.
+If an Order flips from `status = PAID` to `CANCELLED` between requests, it vanishes from the filtered set; flipping the other way makes it appear late. If authorization changes, the server must still re-verify permissions on every call.
 
-### 32.4. Snapshot nếu yêu cầu duyệt bất biến
+### 32.4. Snapshots When Immutable Traversal Is Required
 
-Với xuất báo cáo, batch processing hoặc đối soát cần nhất quán:
+For exports, batch jobs, or reconciliation requiring strong consistency:
 
-- Một snapshot transaction thích hợp trong một job không quá dài.
-- Một phiên bản dataset hoặc snapshot ID.
-- Một bảng danh sách IDs cần xử lý.
-- Một filter theo `createdAt <= :snapshotBoundary` nếu business logic và thứ tự đảm bảo điều kiện này đủ; nhưng không tự ngăn updates/deletes.
-- Policy idempotency/dedup khi xử lý.
+- A suitable snapshot transaction for reasonably bounded jobs.
+- A dataset version or snapshot ID.
+- A staged table listing IDs to process.
+- Filtering by `createdAt <= :snapshotBoundary` if business rules guarantee immutability—though that alone won't stop updates/deletes.
+- Idempotency/deduplication policies during processing.
 
-Không thể chỉ thêm một timestamp vào cursor rồi khẳng định đã có snapshot bất biến.
+Simply putting a timestamp in a cursor never turns a query sequence into an immutable snapshot.
 
 ---
 
-## 33. “High-water mark” và điều kiện thời điểm
+## 33. “High-Water Mark” and Point-in-Time Bounds
 
-Một API feed có thể chọn một **giới hạn trên** tại lượt đầu:
+A feed API may capture an **upper boundary** on the first request:
 
 ```jpql
 WHERE o.createdAt <= :upperBoundary
 ```
 
-Sau đó giữ điều kiện này ở các lần seek để không thêm Orders mới hơn giới hạn.
+and preserve that predicate across subsequent seeks so newer Orders are excluded.
 
-Tuy nhiên:
+However:
 
-- Nếu Order mới được insert muộn nhưng gán `createdAt` trước upperBoundary, nó vẫn có thể xuất hiện.
-- Existing Orders có thể bị xóa hoặc đổi status.
-- `createdAt` không đồng nghĩa commit timestamp.
-- Nếu timestamp có thể update, điều kiện không cố định tập bản ghi.
-- Replica lag có thể ảnh hưởng visibility.
+- Late-arriving Orders inserted with a backdated `createdAt` before `upperBoundary` can still show up.
+- Existing Orders can still be deleted or change status.
+- `createdAt` is not equivalent to commit timestamp.
+- If timestamps are mutable, the record set is not fixed.
+- Replica lag can affect visibility.
 
-High-water mark chỉ là một **giới hạn theo khóa**; có thể hữu ích nhưng không tương đương database snapshot hay transaction isolation.
+A high-water mark is simply a **key-based bound**; useful in many scenarios, yet not equivalent to a database snapshot or transaction isolation.
 
-### 33.1. Khi nào hữu ích?
+### 33.1. When Is It Useful?
 
-Nếu dữ liệu append-only, createdAt bất biến và commit/arrival semantics được quản lý, upperBoundary giúp giữ một mốc để lướt feed hữu hạn. Cần ghi rõ các giả định đó trong API contract.
+If data is append-only, `createdAt` is immutable, and commit/arrival semantics are well-behaved, `upperBoundary` stabilizes traversal of a bounded feed. Document those assumptions clearly in the API contract.
 
 ---
 
-## 34. Khi nào cần totalElements cùng cursor?
+## 34. When Is totalElements Needed Alongside a Cursor?
 
-Một số giao diện vẫn muốn hiện:
+Some UIs still display:
 
 ```text
-Đang hiển thị 20/10.000 giao dịch
+Showing 20 / 10,000 transactions
 ```
 
-Khi đó, có thể chạy count riêng:
+Then run a separate count query:
 
 ```jpql
 SELECT COUNT(o)
@@ -2309,29 +2309,29 @@ WHERE o.tenantId = :tenantId
   AND o.status = :status
 ```
 
-### 34.1. Count toàn tập hay count phần còn lại?
+### 34.1. Total Set Count vs Remaining Count?
 
-Phải chọn semantics:
+Decide the semantics explicitly:
 
-- **Tổng của toàn tập theo filter**: count không chứa seek predicate.
-- **Số bản ghi còn sau cursor**: count thêm seek predicate.
-- **Tổng tại snapshot đầu**: cần snapshot policy đủ mạnh hoặc count cache gắn đúng snapshot.
+- **Total matching the filter:** count excludes the seek predicate.
+- **Records remaining after the cursor:** count includes the seek predicate.
+- **Total as of the initial snapshot:** requires strong snapshot guarantees or a snapshot-bound count cache.
 
-Không tự gọi số còn lại là `totalElements` mà không ghi rõ.
+Never label a remaining count as `totalElements` without documenting it explicitly.
 
-### 34.2. Count không bắt buộc cho hasNext
+### 34.2. Count Is Not Needed for hasNext
 
-`pageSize+1` có thể xác định còn rows ngay sau current page mà không cần COUNT toàn bảng.
+`pageSize + 1` detects whether rows follow the current page without a full-table `COUNT`.
 
-### 34.3. Count có thể rất tốn kém
+### 34.3. Count Can Be Very Expensive
 
-Nếu page đầu lấy 20 rows nhanh nhờ index nhưng count phải xét hàng triệu rows, API bị chậm vì metadata hiển thị không cần thiết. Với infinite scroll, cursor/slice thường phù hợp hơn count chính xác.
+If the first page fetches 20 rows rapidly via an index while `COUNT` scans millions of rows, the endpoint slows down solely for decorative metadata. For infinite scroll, cursor/slice pagination is usually far better than exact total counts.
 
 ---
 
-## 35. REST response và ví dụ cursor
+## 35. REST Response and Cursor Example
 
-Một response:
+A response:
 
 ```json
 {
@@ -2357,41 +2357,41 @@ Một response:
 }
 ```
 
-Backend parse token thành `OrderCursor(createdAt,id)`, xác minh version/filter/tenant/sort, rồi gọi JPA query tương ứng.
+The backend parses the token into `OrderCursor(createdAt, id)`, validates version/filter/tenant/sort, and executes the matching JPA query.
 
-### 35.1. Không bắt client tự tạo cursor từ item bất kỳ
+### 35.1. Do Not Force Clients to Construct Cursors from Arbitrary Items
 
-Nếu API hỗ trợ cursor opaque, client chỉ nên dùng token server trả. Nếu client được phép truyền một cursor thô, server vẫn cần validate và áp dụng permission filter, vì cursor không phải authorization token.
+When an API uses opaque cursors, clients should only pass back tokens issued by the server. Even if clients are allowed to send raw cursor values, the server must still validate inputs and enforce permission filters—a cursor is never an authorization token.
 
-### 35.2. Invalid cursor là lỗi input, không phải lỗi JPA ngẫu nhiên
+### 35.2. An Invalid Cursor Is an Input Error, Not a Random JPA Error
 
-Ví dụ:
+Examples:
 
-- Thiếu ID.
-- Timestamp sai format.
-- Phiên bản cursor không được hỗ trợ.
-- Cursor đã hết hạn.
-- Sort khác request.
-- Fingerprint filter khác.
-- Token bị sửa hoặc signature sai.
+- Missing ID.
+- Malformed timestamp format.
+- Unsupported cursor version.
+- Expired cursor.
+- Sort mismatch against the request.
+- Filter fingerprint mismatch.
+- Tampered token or invalid signature.
 
-Nên trả lỗi HTTP phù hợp (ví dụ 400 Bad Request cho cursor không hợp lệ) theo API contract, không để lỗi `IllegalArgumentException` của provider lộ chi tiết hệ thống.
+Return an appropriate HTTP error (such as `400 Bad Request` for an invalid cursor) per your API contract rather than letting provider `IllegalArgumentException` traces leak internal details.
 
-### 35.3. HTTP stateless
+### 35.3. Stateless HTTP
 
-Cursor giúp client tiếp tục mà không cần server nhớ pageIndex theo session. Tuy nhiên, server vẫn có thể chọn server-side cursor/session nếu cần snapshot hoặc dataset lớn không thể encode an toàn trong một token. Đó là một quyết định kiến trúc khác.
+Cursors allow clients to continue cleanly without storing `pageIndex` in server session state. That said, servers can still opt for server-side cursors/sessions when snapshots or large state cannot safely fit into a token—a separate architectural trade-off.
 
 ---
 
-## 36. Spring Data JPA và keyset
+## 36. Spring Data JPA and Keyset Pagination
 
-Trong Spring Data JPA, `Pageable` truyền thống thường gắn với offset/page index. Bạn có thể viết custom repository/service sử dụng `EntityManager` với `setMaxResults` và seek predicates như các ví dụ trên.
+In Spring Data JPA, traditional `Pageable` is typically tied to offset/page indices. You can implement a custom repository/service using `EntityManager` with `setMaxResults` and seek predicates as shown earlier.
 
-Một số phiên bản Spring Data có API Scroll/Window và keyset scrolling để hỗ trợ cơ chế này ở mức framework. **Khả năng và tên API phụ thuộc phiên bản Spring Data**, nên không nên viết code giả định mọi project Spring Data JPA đều có cùng interface.
+Some Spring Data versions include `Scroll`/`Window` APIs and keyset scrolling support at the framework level. **Availability and exact API names depend on the Spring Data version**, so do not assume every Spring Data JPA project exposes the identical interface.
 
-### 36.1. Custom repository minh bạch
+### 36.1. Clean Custom Repository
 
-Một custom repository method:
+A custom repository interface:
 
 ```java
 public interface OrderSeekRepository {
@@ -2404,9 +2404,9 @@ public interface OrderSeekRepository {
 }
 ```
 
-Implementation có `@PersistenceContext EntityManager` và gọi method JPQL/Criteria đã mô tả.
+The implementation injects `@PersistenceContext EntityManager` and invokes the JPQL or Criteria query described above.
 
-### 36.2. Service giữ transaction read-only
+### 36.2. Service Holding a Read-Only Transaction
 
 ```java
 @Service
@@ -2431,81 +2431,81 @@ public class OrderFeedService {
 }
 ```
 
-Cần import `@Service` của Spring và `@Transactional` tương ứng. Đừng coi `readOnly=true` là bảo đảm mọi lần request cùng snapshot; đó là hint/transaction intent, isolation phải được cấu hình và hiểu riêng.
+Import Spring's `@Service` and `@Transactional`. Never treat `readOnly = true` as guaranteeing identical snapshots across requests; it is a transaction intent/hint, while isolation must be configured and understood explicitly.
 
-### 36.3. Khi nào dùng framework scrolling API?
+### 36.3. When to Use Framework Scrolling APIs?
 
-Nếu phiên bản/framework đã hỗ trợ keyset scrolling với contract phù hợp, có thể dùng để giảm boilerplate. Nhưng cần xác minh:
+If your framework version provides keyset scrolling matching your contract, it can reduce boilerplate. Still verify:
 
-- Sort keys cần được projection trả đầy đủ.
-- Unique tie-breaker được bổ sung.
-- Cách xử lý NULL.
-- Có hỗ trợ joins/projections/associations đang dùng không.
-- Cursor binding theo filters/security.
-- Chiều before/after có đúng nhu cầu không.
-- Chính sách giới hạn size và SQL logs.
+- Sort keys are fully included in projections.
+- A unique tie-breaker is appended.
+- `NULL` behavior is handled properly.
+- Any joins, projections, or associations in use are supported.
+- Cursors bind properly to filters and security context.
+- Forward/backward directions match requirements.
+- Page size bounds and SQL logs look clean.
 
-Hiểu nguyên lý JPQL/Criteria giúp chẩn đoán hành vi framework và tránh dùng API “đúng tên” nhưng query vẫn không đúng hạt dữ liệu.
-
----
-
-## 37. Keyset và cache
-
-JPA first-level cache có thể giữ entity đã tải trong cùng persistence context. Second-level cache và query cache có thể ảnh hưởng SQL quan sát được.
-
-Nếu dùng DTO projection:
-
-- Provider thường không cần materialize toàn bộ entity graphs.
-- Những columns được query có thể được lấy trực tiếp từ database.
-- Kết quả cursor vẫn chịu ảnh hưởng của transaction visibility và database state.
-
-Nếu dùng entity query:
-
-- Một entity đã managed có thể giữ state cũ trong context dài.
-- Query ordering/qualification có thể dựa vào database nhưng object state đã giữ trong context có thể không được refresh như người dùng tưởng.
-- Cần transaction/context lifecycle phù hợp, không để một persistence context sống lâu vô lý cho nhiều request.
-
-### 37.1. Không xây cursor từ object stale sai thứ tự
-
-Nếu timestamp hoặc sort key bị thay đổi trong database nhưng managed entity đang giữ giá trị cũ, cursor dựng từ state cũ có thể không phản ánh đúng vị trí mà SQL vừa dùng để sort. DTO projection trực tiếp các key columns hoặc context mới thường dễ kiểm soát hơn trong API đọc.
-
-### 37.2. Query cache không thay thế consistency policy
-
-Cache có thể giúp hoặc làm phức tạp tính mới của dữ liệu. Keyset chỉ là phương pháp điều hướng theo sort key, không tự invalidates caches.
+Understanding underlying JPQL/Criteria principles makes it straightforward to diagnose framework behavior and avoid APIs that “sound right” while querying at the wrong granularity.
 
 ---
 
-## 38. Chỉ số duy nhất, tính bất biến và dữ liệu đặc biệt
+## 37. Keyset and Caching
 
-### 38.1. ID phải unique và so sánh được
+JPA's first-level cache holds loaded entities within the same persistence context. Second-level and query caches can also change observed SQL.
 
-Với `Long id`, việc so sánh lớn/nhỏ tương đối đơn giản. Với UUID:
+When using DTO projections:
 
-- UUID ngẫu nhiên có thể được database lưu/so sánh theo thứ tự binary hoặc text khác nhau.
-- JPQL portable không bảo đảm mọi provider hỗ trợ `>`/`<` trên UUID như số.
-- Khi cần seek, hãy chọn một sortable unique key hoặc chiến lược vendor-specific được kiểm thử.
+- The provider typically skips full entity graph materialization.
+- Selected columns are read straight from the database.
+- Cursor accuracy still depends on transaction visibility and database state.
 
-Một opaque identifier không có thứ tự ổn định/portable **không tự trở thành keyset tie-breaker hợp lệ**.
+When using entity queries:
 
-### 38.2. Primary key chỉ bất biến theo kỳ vọng
+- An already-managed entity in a long-lived context may hold stale state.
+- Query filtering/ordering uses database state, while Java object state in the context might not refresh automatically.
+- Keep persistence context lifecycles scoped tightly—never share one across multiple requests.
 
-JPA primary key của entity thường không nên thay đổi sau persist. Database/application phải tuân thủ quy tắc đó. Nếu đổi khóa định danh, cursor đã phát có thể mất ý nghĩa.
+### 37.1. Never Build Cursors from Out-of-Date Stale Objects
 
-### 38.3. Soft-delete
+If a timestamp or sort key changed in the database while a managed entity holds stale state, deriving a cursor from stale Java fields misaligns with what SQL just sorted on. Direct DTO projection of key columns or fresh contexts are easier to reason about in read APIs.
 
-Nếu `deleted=false` là điều kiện filter, cần áp dụng ở mọi trang. Nếu một Order bị soft-delete sau khi đã xem, nó biến mất; đó là thay đổi tập dữ liệu hợp lệ theo business semantics.
+### 37.2. Query Caches Do Not Replace Consistency Policies
 
-### 38.4. Thiếu unique tie-breaker
-
-Nếu có hai Orders cùng createdAt và cùng priority, nhưng không có ID trong sort, **thứ tự không được xác định hoàn toàn**. Không thể xây một cursor duy nhất từ những giá trị bằng nhau mà không có nguy cơ skip/duplicate.
+Caching can help performance or complicate freshness guarantees. Keyset is solely a sort-key traversal mechanism; it does not invalidate caches automatically.
 
 ---
 
-## 39. Keyset khi sort theo giá trị của collection
+## 38. Unique Keys, Immutability, and Edge-Case Types
 
-Giả sử muốn danh sách Orders sort theo SKU nhỏ nhất trong các Lines.
+### 38.1. IDs Must Be Unique and Comparable
 
-Sai về ngữ nghĩa:
+With `Long id`, less-than/greater-than comparison is straightforward. With UUIDs:
+
+- Random UUIDs may be stored or ordered differently as binary vs text across databases.
+- Portable JPQL does not guarantee every provider supports `>`/`<` on UUIDs identically to numeric IDs.
+- When seeking is needed, pick a sortable unique key or a tested vendor-specific strategy.
+
+An opaque identifier lacking a stable, portable total order **does not automatically qualify as a valid keyset tie-breaker**.
+
+### 38.2. Primary Keys Must Remain Immutable
+
+An entity's JPA primary key should never change once persisted, and both database and application must uphold that rule. Changing an identifier invalidates previously issued cursors.
+
+### 38.3. Soft Deletes
+
+If `deleted = false` is part of the filter, include it on every page. If an Order is soft-deleted after already being viewed, it drops out of the set—which is valid business behavior.
+
+### 38.4. Missing Unique Tie-Breakers
+
+If two Orders share `createdAt` and `priority` with no `id` in the sort, **ordering is incomplete**. You cannot construct a unique cursor from tied values without risking skips or duplicates.
+
+---
+
+## 39. Keyset When Sorting by a Collection Value
+
+Suppose you want Orders sorted by the smallest SKU among their Lines.
+
+Semantically broken:
 
 ```jpql
 SELECT DISTINCT o
@@ -2514,11 +2514,11 @@ JOIN o.lines l
 ORDER BY l.sku ASC, o.id ASC
 ```
 
-Một Order có nhiều SKU; không có một `l.sku` duy nhất đại diện cho Order trong ORDER BY. SQL DISTINCT và việc phân trang sẽ khó đảm bảo root order đúng.
+An Order has many SKUs; there is no single `l.sku` representing the Order in `ORDER BY`. SQL `DISTINCT` and pagination cannot guarantee a clean root ordering here.
 
-### 39.1. Định nghĩa một aggregate sort key
+### 39.1. Define an Aggregate Sort Key
 
-Ví dụ:
+Example:
 
 ```jpql
 SELECT o.id, MIN(l.sku)
@@ -2528,31 +2528,31 @@ GROUP BY o.id
 ORDER BY MIN(l.sku) ASC, o.id ASC
 ```
 
-Mỗi root có một group/giá trị `MIN(l.sku)`. Cursor sẽ cần giá trị MIN và ID, đồng thời xử lý NULL khi Order không có Line.
+Each root gets one group and one `MIN(l.sku)` value. The cursor must store both the `MIN` value and `id`, plus handle `NULL` when an Order has no Lines.
 
-### 39.2. Aggregate key có thể thay đổi
+### 39.2. Aggregate Keys Can Mutate
 
-Nếu một Line mới với SKU nhỏ hơn được thêm vào Order, `MIN(l.sku)` thay đổi, Order di chuyển vị trí giữa requests. Keyset không ngăn được việc di chuyển đó.
+If a new Line with an even smaller SKU is added to an Order, `MIN(l.sku)` changes and the Order shifts position between requests. Keyset cannot stop that movement.
 
-### 39.3. Khi nào nên tách thành report table?
+### 39.3. When Should You Use a Dedicated Reporting Table?
 
-Với query nhóm rất lớn, keyset theo aggregate có thể cần native SQL, reporting view hoặc materialized summary keyed by Order. Cân nhắc cập nhật/consistency của summary trước khi chọn.
+For very large grouped queries, keyset over aggregates may require native SQL, a reporting view, or a materialized summary table keyed by Order. Evaluate summary freshness and consistency trade-offs before committing.
 
 ---
 
-## 40. Keyset với JOIN DISTINCT và GROUP BY
+## 40. Keyset with JOIN DISTINCT and GROUP BY
 
-Keyset phải áp dụng trên **một row cho mỗi phần tử logic**.
+Keyset pagination must operate on **one row per logical list item**.
 
-Nếu content query có `GROUP BY` theo Customer và muốn seek theo `totalSpent DESC, customerId DESC`, cursor phải chứa:
+If a content query uses `GROUP BY` on `Customer` and seeks by `totalSpent DESC, customerId DESC`, the cursor must store:
 
 ```text
 (totalSpent, customerId)
 ```
 
-Và condition phải được áp dụng ở vị trí phù hợp với aggregate (thường là `HAVING`) hoặc outer query trên grouped result trong native SQL.
+and the condition must sit in the aggregate-appropriate clause (usually `HAVING`, or an outer query over a grouped derived table in native SQL).
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```text
 SELECT Customer + SUM(Order.amount)
@@ -2563,414 +2563,414 @@ HAVING SUM(Order.amount) < :lastTotal
 ORDER BY SUM(Order.amount) DESC, Customer.id DESC
 ```
 
-Tính hỗ trợ của expressions trong HAVING, type của SUM và query plan phụ thuộc provider/database. Nếu dùng JPQL portable với report phức tạp, cần thử thực tế. Không giả định chỉ viết `WHERE SUM(...) < ...`, vì aggregate thông thường không được đặt như vậy trong WHERE.
+Support for expressions inside `HAVING`, return types of `SUM`, and query plans depend on the provider and database. Test complex reports in portable JPQL carefully; never assume `WHERE SUM(...) < ...` is valid, as aggregates are not allowed directly in `WHERE`.
 
-### 40.1. Đếm groups nếu cần tổng
+### 40.1. Counting Groups When Totals Are Needed
 
-Nếu API cần tổng số phần tử của grouped report, `COUNT(o)` trên Order source không phải số groups. Đây là bài toán count riêng, có thể cần query tương đương hoặc native SQL derived-table count.
+If the API needs the total number of items in a grouped report, `COUNT(o)` on the `PurchaseOrder` source is not the number of groups. Counting groups is a separate problem requiring an equivalent query or a native SQL derived-table count.
 
-### 40.2. Keyset không bắt buộc phải dùng entity roots
+### 40.2. Keyset Does Not Require Root Entities
 
-Keyset cũng có thể phân trang DTO groups, miễn:
+Keyset can paginate DTO groups just as well, provided:
 
-- Mỗi row/group có bộ sort keys xác định.
-- Có unique tie-breaker giữa groups.
-- Cursor chứa đủ key values.
-- Predicate dùng đúng ngữ nghĩa group result.
-- SQL/JPQL provider hỗ trợ biểu thức cần thiết.
+- Every row/group has deterministic sort keys.
+- Groups have a unique tie-breaker.
+- The cursor holds all key values.
+- Predicates evaluate on group-level semantics.
+- The SQL/JPQL provider supports the needed expressions.
 
 ---
 
-## 41. Khi nào keyset không phù hợp?
+## 41. When Is Keyset Pagination Not Appropriate?
 
-Không có một chiến lược phân trang tốt nhất cho mọi giao diện.
+No single pagination strategy fits every UI.
 
-### 41.1. Cần nhảy trực tiếp tới trang số N
+### 41.1. Jumping Directly to Arbitrary Page N
 
-Một back-office UI cần:
+A back-office UI requiring:
 
 ```text
-Trang 1, 2, 3, ... 500
-Nhảy đến trang 320
+Page 1, 2, 3, ... 500
+Jump to page 320
 ```
 
-Offset pagination thường tự nhiên hơn vì client biết pageIndex. Keyset cần cursor của một phần tử nằm gần ranh giới đó, nên không hỗ trợ nhảy tùy ý nếu không có thêm index/cursor map.
+fits offset pagination more naturally because the client knows `pageIndex`. Keyset requires boundary keys near that target position, so arbitrary page jumps are unsupported without auxiliary index/cursor maps.
 
-### 41.2. Sort theo dữ liệu không ổn định
+### 41.2. Sorting by Volatile Scores
 
-Nếu order theo “điểm nóng” được cập nhật mỗi giây, phần tử có thể di chuyển qua cursor nhiều lần. Keyset không tự đảm bảo không lặp/mất trong một feed dùng mutable ranking.
+If items are ordered by a “hot score” updated every second, items repeatedly cross cursor boundaries. Keyset cannot prevent duplicates or gaps on mutable rankings.
 
-### 41.3. Sort theo biểu thức khó so sánh portable
+### 41.3. Sorting by Expressions Hard to Compare Portably
 
-Một sort trên JSON field, full-text relevance, vendor-specific function hoặc UUID có thể không dễ biểu diễn bằng `<`/`>` trong JPQL. Native SQL có thể phù hợp hơn, nhưng cần xác nhận semantics và index.
+Sorting by JSON fields, full-text relevance scores, vendor functions, or random UUIDs may not map cleanly to `<`/`>` in JPQL. Native SQL may fit better once semantics and indexing are verified.
 
-### 41.4. Yêu cầu total exact và phân trang trang số
+### 41.4. Exact Totals and Numbered Pages Required
 
-Khi UX chủ yếu là Page 1/100 với totalElements chính xác, keyset vẫn có thể dùng nhưng không tự thay thế nhu cầu COUNT và direct page navigation. Đánh giá giá trị thực tế trước khi tăng complexity.
+When UX centers on `Page 1/100` with exact `totalElements`, keyset can still be used yet does not replace `COUNT` or direct page links. Weigh real value before adding cursor complexity.
 
-### 41.5. Dataset nhỏ
+### 41.5. Small Datasets
 
-Nếu vài trăm rows và trang sâu hiếm, offset có thể đơn giản, đủ nhanh và dễ bảo trì. Không nên xây hệ thống cursor ký HMAC phức tạp khi lợi ích không đáng kể.
+With a few hundred rows and rare deep pages, offset pagination is simple, fast enough, and easy to maintain. Do not build complex HMAC-signed cursor machinery for negligible gain.
 
 ---
 
-## 42. Phân biệt lỗi thuật toán với lỗi triển khai
+## 42. Distinguishing Algorithmic Bugs from Implementation Bugs
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Likely Cause | Fix |
 |---|---|---|
-| Lặp phần tử cuối ở trang sau | Dùng `<=`/`>=` | Dùng so sánh strict |
-| Bỏ mất phần tử cùng timestamp | Cursor chỉ chứa timestamp | Thêm unique tie-breaker |
-| Trả Order sai status/tenant | Thiếu parentheses quanh `OR` | AND toàn bộ seek predicate với filters |
-| Trang sau bắt đầu sai | Dấu so sánh ngược chiều sort | ASC dùng `>`, DESC dùng `<` |
-| Trang sau bỏ một item | Cursor lấy từ row extra peek | Cursor lấy từ last content item |
-| hasNext sai | Query JOIN to-many nhân root rows | EXISTS hoặc page root keys trước |
-| SQL ORDER BY chỉ có createdAt | Ties không xác định | Thêm ID |
-| Sort hỗn hợp trả sai | Dùng cùng dấu cho mọi sort keys | Dựng lexicographic predicate theo từng direction |
-| NULL rows biến mất | `<`/`>` với NULL trả UNKNOWN | Explicit null groups/branches |
-| Query lặp/mất sau đổi tên | Sort key mutable/collation khác | Stable sort key hoặc snapshot policy |
-| Cursor sau serialization sai | Mất timestamp precision | Encode đầy đủ values |
-| Cursor dùng lại với filter mới | Không bind filter/sort | Fingerprint và validate |
-| Cursor bị sửa | Chỉ Base64 không ký | HMAC/authenticated encoding |
-| Khách xem được tenant khác | Tin vào tenantId trong cursor/request | Server-side authorization filter |
-| Query chậm ở trang sâu | Thiếu composite index hoặc plan xấu | EXPLAIN và index theo sort/filter |
-| N+1 dù keyset đúng | Lazy association khi map DTO | DTO projection/fetch plan |
-| Collection bị thiếu | Limit trên collection fetch join | Page IDs rồi fetch collection |
-| Page trước trả items quá xa | Reverse predicate nhưng không đảo ORDER BY | Reverse sort khi query backward |
-| IN query đảo thứ tự items | `IN` không giữ order | Reorder theo page IDs |
-| Thay đổi dataset gây trùng | Mutable keys/concurrency | Snapshot/idempotent processing |
-| Test pass nhưng production sai | Tập test không có ties | Thêm nhiều rows cùng timestamp |
-| Cursor lỗi với UUID | Không có sortable comparison portable | Chọn key phù hợp hoặc native strategy |
+| Last item repeats on next page | Using `<=`/`>=` | Use strict inequalities |
+| Items with matching timestamps skipped | Timestamp-only cursor | Add unique tie-breaker |
+| Wrong status/tenant Orders returned | Missing parentheses around `OR` | Wrap seek predicate in `AND (...)` with filters |
+| Next page starts in wrong direction | Comparison sign opposite sort direction | `>` for ASC, `<` for DESC |
+| Next page skips one item | Cursor built from extra peek row | Build cursor from last returned `content` item |
+| `hasNext` inaccurate | To-many JOIN multiplying root rows | Use `EXISTS` or paginate root keys first |
+| SQL `ORDER BY` has only `createdAt` | Ties non-deterministic | Add `id` tie-breaker |
+| Mixed sort order fails | Same comparison sign used for all keys | Build lexicographical predicate per direction |
+| `NULL` rows disappear | `<`/`>` against `NULL` yields `UNKNOWN` | Use explicit NULL groups/branches |
+| Repeats/skips after rename | Mutable sort key or collation mismatch | Use stable sort keys or snapshot policy |
+| Cursor fails after serialization | Truncated timestamp precision | Encode full key precision |
+| Cursor reused across changed filters | Missing filter/sort binding | Compute and validate fingerprint |
+| Cursor tampered with | Unsigned Base64 only | Use HMAC or authenticated encryption |
+| User sees another tenant's data | Trusting `tenantId` from cursor/request | Enforce server-side authorization filters |
+| Deep pages slow | Missing composite index or bad plan | Check `EXPLAIN` and align composite index |
+| N+1 despite working keyset | Lazy associations touched during DTO mapping | Use DTO projections or explicit fetch plans |
+| Truncated child collections | Limit applied to collection fetch join | Paginate IDs first, then fetch collections |
+| Previous page returns items too far back | Reversed predicate without reversing `ORDER BY` | Reverse sort during backward query, then reverse list |
+| `IN` query scrambles item order | `IN` preserves no order | Reorder by page IDs |
+| Concurrent dataset changes cause duplicates | Mutable keys or concurrent writes | Use snapshots or idempotent processing |
+| Tests pass yet production breaks | Test data lacked timestamp ties | Add rows with identical sort keys |
+| UUID cursors behave strangely | No portable sortable comparison | Pick an appropriate sortable key or native strategy |
 
 ---
 
-## 43. Bài thực hành A — Keyset đơn khóa
+## 43. Lab A — Single-Key Keyset
 
-1. Tạo 30 Orders với IDs từ 1 đến 30.
-2. Query `ORDER BY id DESC`, `setMaxResults(5)`.
-3. Ghi năm IDs đầu.
-4. Lấy last ID làm cursor.
+1. Create 30 Orders with IDs 1 through 30.
+2. Query `ORDER BY id DESC` with `setMaxResults(5)`.
+3. Record the first five IDs.
+4. Use the last ID as the cursor.
 5. Query `WHERE id < :lastId`.
-6. Tiếp tục cho tới khi hết kết quả.
-7. Gộp tất cả pages và xác nhận không có duplicate/missing IDs với dataset tĩnh.
-8. Thử dùng `<=` và quan sát phần tử cuối bị lặp.
-9. Đổi sort sang `id ASC` và dùng `>`.
+6. Continue until no results remain.
+7. Merge all pages and confirm zero duplicate or missing IDs on the static dataset.
+8. Switch to `<=` and observe the last item repeating.
+9. Flip the sort to `id ASC` and switch comparison to `>`.
 
-## 44. Bài thực hành B — Timestamp trùng nhau
+## 44. Lab B — Timestamp Ties
 
-1. Tạo 10 Orders; ít nhất 5 Orders cùng `createdAt`.
-2. Query sort chỉ `createdAt DESC`.
-3. Chia page size 2.
-4. Dùng cursor timestamp-only và quan sát nguy cơ bỏ những rows cùng timestamp.
-5. Đổi sort thành `createdAt DESC,id DESC`.
-6. Đổi cursor thành `(lastCreatedAt,lastId)`.
-7. Dùng seek predicate hai nhánh.
-8. Xác minh duyệt hết 10 Orders không trùng/mất với dữ liệu tĩnh.
-9. Giải thích vì sao unique tie-breaker cần thiết.
+1. Create 10 Orders, at least 5 sharing the exact same `createdAt`.
+2. Query sorted solely by `createdAt DESC`.
+3. Use page size 2.
+4. Use a timestamp-only cursor and observe rows sharing the timestamp being skipped.
+5. Change the sort to `createdAt DESC, id DESC`.
+6. Change the cursor to `(lastCreatedAt, lastId)`.
+7. Implement the two-branch seek predicate.
+8. Verify traversing all 10 Orders yields zero duplicates or gaps on static data.
+9. Explain why a unique tie-breaker is mandatory.
 
-## 45. Bài thực hành C — JPQL và pageSize+1
+## 45. Lab C — JPQL and pageSize + 1
 
-1. Định nghĩa DTO `OrderCard`.
-2. Viết query first page và after-cursor query.
-3. Chọn pageSize=3 nhưng `setMaxResults(4)`.
-4. Tính `hasNext`.
-5. Bỏ bản ghi extra khỏi response.
-6. Sinh nextCursor từ last returned item.
-7. Tiếp tục đến trang cuối.
-8. Đảm bảo trang cuối có hasNext=false và cursor null theo contract của ví dụ.
-9. Thử lỗi dùng extra row làm cursor và ghi phần tử bị bỏ qua.
+1. Define the `OrderCard` DTO.
+2. Write the first-page query and the after-cursor query.
+3. Choose `pageSize = 3` and call `setMaxResults(4)`.
+4. Compute `hasNext`.
+5. Exclude the extra record from the response.
+6. Generate `nextCursor` from the last returned item.
+7. Continue through the final page.
+8. Verify the final page has `hasNext = false` and `nextCursor = null` per the example contract.
+9. Intentionally test taking the cursor from the peek row and note the skipped item.
 
-## 46. Bài thực hành D — Criteria API tương đương
+## 46. Lab D — Criteria API Equivalent
 
-1. Dùng `CriteriaBuilder` và `CriteriaQuery<OrderCard>`.
-2. Tạo Root PurchaseOrder và Join Customer.
-3. Tạo `createdAt`/`id` typed Paths.
-4. Nếu có cursor, dựng `cb.or(cb.lessThan(...), cb.and(cb.equal(...),cb.lessThan(...)))`.
-5. Thêm tenant/status filters.
-6. `cq.orderBy(cb.desc(createdAt),cb.desc(id))`.
-7. `setMaxResults(pageSize+1)`.
-8. Đối chiếu IDs/trang với JPQL cho cùng dataset.
-9. Thử một optional filter và bảo đảm query không cursor không chứa predicate giả.
-10. So sánh SQL sinh ra trên provider thật.
+1. Use `CriteriaBuilder` and `CriteriaQuery<OrderCard>`.
+2. Create `Root<PurchaseOrder>` and join `Customer`.
+3. Create typed `Path` references for `createdAt` and `id`.
+4. When a cursor is present, build `cb.or(cb.lessThan(...), cb.and(cb.equal(...), cb.lessThan(...)))`.
+5. Add tenant and status filters.
+6. Apply `cq.orderBy(cb.desc(createdAt), cb.desc(id))`.
+7. Set `setMaxResults(pageSize + 1)`.
+8. Cross-check IDs and pages against JPQL on the same dataset.
+9. Test an optional filter and confirm the no-cursor query contains no spurious predicate.
+10. Compare generated SQL on a real provider.
 
-## 47. Bài thực hành E — Chiều sort hỗn hợp
+## 47. Lab E — Mixed Sort Directions
 
-1. Thêm `priority: Integer` không null và immutable trong một model thử.
-2. Sort `priority ASC,createdAt DESC,id ASC`.
-3. Ghi dữ liệu có trùng priority và timestamp.
-4. Tạo cursor ba trường.
-5. Viết ba nhánh OR tương ứng.
-6. Dùng Criteria API xây ba `Predicate`.
-7. Duyệt hết tập kết quả.
-8. Đảo một dấu so sánh có chủ đích để thấy lỗi.
-9. Giải thích thuật toán lexicographic.
+1. Add a non-null, immutable `priority: Integer` field in a test model.
+2. Sort by `priority ASC, createdAt DESC, id ASC`.
+3. Insert data containing tied priorities and tied timestamps.
+4. Build a three-field cursor.
+5. Write the three corresponding `OR` branches.
+6. Build those three `Predicate` branches using the Criteria API.
+7. Traverse the entire dataset.
+8. Intentionally flip one comparison operator to observe the failure.
+9. Explain the lexicographical comparison algorithm.
 
-## 48. Bài thực hành F — Truy vấn trang trước
+## 48. Lab F — Querying the Previous Page
 
-1. Dùng dữ liệu IDs 110..101.
-2. Lấy ba trang theo DESC.
-3. Từ trang thứ hai, lấy phần tử đầu làm beforeCursor.
-4. Dùng điều kiện `createdAt > ... OR (... AND id > ...)`.
-5. ORDER BY đảo thành `ASC,ASC`.
-6. Giới hạn `pageSize+1`.
-7. Lật danh sách content lại thành DESC.
-8. Xác minh chính là trang liền trước.
-9. Kiểm tra trường hợp trang đầu và số phần tử nhỏ hơn pageSize.
+1. Use the dataset with IDs 110..101.
+2. Traverse three pages in `DESC` order.
+3. On page two, take the first element as `beforeCursor`.
+4. Apply `createdAt > ... OR (... AND id > ...)`.
+5. Reverse `ORDER BY` to `ASC, ASC`.
+6. Limit to `pageSize + 1`.
+7. Reverse the content list back to `DESC`.
+8. Confirm it matches the exact preceding page.
+9. Test the first-page boundary and partial pages smaller than `pageSize`.
 
-## 49. Bài thực hành G — NULLS LAST
+## 49. Lab G — NULLS LAST
 
-1. Tạo entity thử có `shippedAt` nullable.
-2. Sort bằng CASE để nhóm non-null trước NULL.
-3. Với cursor non-null, dùng nhánh “ngày cũ hơn hoặc cùng ngày ID nhỏ hơn” cộng nhóm NULL.
-4. Với cursor NULL, dùng `IS NULL AND id < :lastId`.
-5. Kiểm tra không có row NULL bị mất khi chuyển nhóm.
-6. So sánh SQL trên hai DBMS có quy tắc NULL placement khác nhau.
-7. Đo hiệu năng khi ORDER BY có CASE.
-8. Giải thích vì sao sort key NOT NULL dễ triển khai hơn.
+1. Create a test entity with a nullable `shippedAt`.
+2. Sort using `CASE` so non-nulls precede `NULL`s.
+3. For a non-null cursor, include the “older date or same date with smaller ID” branch plus `IS NULL`.
+4. For a `NULL` cursor, use `IS NULL AND id < :lastId`.
+5. Verify no `NULL` row is dropped across the group transition.
+6. Compare SQL on two DBMSs with different default `NULL` placement rules.
+7. Measure performance when `ORDER BY` uses `CASE`.
+8. Explain why `NOT NULL` sort keys are much easier to implement.
 
-## 50. Bài thực hành H — Cursor validation
+## 50. Lab H — Cursor Validation
 
-1. Xây một cursor payload gồm version, sort, keys, filter fingerprint.
-2. Encode theo format đã chọn.
-3. Tạo chữ ký HMAC bằng key server-side hoặc cơ chế integrity được thư viện hỗ trợ.
-4. Thử chỉnh sửa lastId trong token và xác nhận request bị từ chối.
-5. Thử đổi filter status nhưng giữ token cũ.
-6. Thử dùng cursor tenant 1 khi đang đăng nhập tenant 2.
-7. Thử timestamp không parse được hoặc precision bị cắt.
-8. Đặt max token size và expiry policy.
-9. Không sử dụng Base64 đơn thuần như xác thực.
+1. Construct a cursor payload with version, sort, keys, and filter fingerprint.
+2. Encode in your chosen format.
+3. Sign with HMAC using a server-side secret or library-supported integrity mechanism.
+4. Tamper with `lastId` in the token and confirm the request is rejected.
+5. Change the `status` filter while keeping the old token.
+6. Replay a tenant 1 cursor while authenticated as tenant 2.
+7. Test unparseable timestamps or truncated precision.
+8. Enforce a max token size and expiration policy.
+9. Never treat plain Base64 encoding as authentication.
 
-## 51. Bài thực hành I — JOIN to-many và EXISTS
+## 51. Lab I — To-Many JOIN and EXISTS
 
-1. Tạo Order có 10 Lines SKU A và nhiều Orders khác.
-2. Query JOIN Lines rồi dùng pageSize+1.
-3. Ghi duplicate roots hoặc số item trang không đúng.
-4. Đổi sang EXISTS.
-5. Xác minh mỗi Order chỉ có một vị trí trong kết quả.
-6. Kết hợp tenant/status/seek filters và parentheses đúng.
-7. So sánh execution plans.
-8. Không mặc định EXISTS luôn nhanh hơn; đánh giá index và selectivity.
+1. Create an Order with 10 SKU A Lines alongside many other Orders.
+2. Query with `JOIN` on `lines` and `pageSize + 1`.
+3. Observe duplicate roots or wrong page counts.
+4. Switch to `EXISTS`.
+5. Confirm each Order occupies exactly one slot in the results.
+6. Combine tenant/status/seek filters with proper parentheses.
+7. Compare execution plans.
+8. Do not assume `EXISTS` is always faster; evaluate indexes and selectivity.
 
-## 52. Bài thực hành J — Hai bước fetch graph
+## 52. Lab J — Two-Step Graph Fetch
 
-1. Page Order IDs dùng seek predicate.
-2. Dùng pageSize+1 để xác định hasNext.
-3. Chỉ chọn IDs của content, bỏ peek row.
-4. Fetch Orders+Customer+Lines qua `WHERE id IN :ids`.
-5. Không phân trang trên fetch query.
-6. Reorder theo danh sách IDs.
-7. Đảm bảo collection Lines đầy đủ.
-8. Thử Order bị xóa giữa hai queries.
-9. Đánh giá transaction/isolation policy phù hợp.
-10. So sánh DTO projection với fetch graph.
+1. Paginate Order IDs with a seek predicate.
+2. Use `pageSize + 1` to determine `hasNext`.
+3. Take only the `content` IDs, discarding the peek row.
+4. Fetch `Orders + Customer + Lines` via `WHERE id IN :ids`.
+5. Do not paginate the fetch query.
+6. Reorder according to the ID list.
+7. Verify Line collections are complete.
+8. Simulate an Order deleted between the two queries.
+9. Evaluate an appropriate transaction/isolation policy.
+10. Compare DTO projections vs fetching the full graph.
 
-## 53. Bài thực hành K — Index và hiệu năng
+## 53. Lab K — Indexing and Performance
 
-1. Tạo nhiều Orders với tenant/status/time phân phối thực tế.
-2. Đặt index composite trên tenant/status/createdAt/id.
-3. Chạy offset page 0, page sâu 10.000 và 100.000.
-4. Chạy keyset cùng phạm vi bằng cursor thích hợp.
-5. Ghi execution plans và rows examined.
-6. So sánh SQL latency và endpoint latency.
-7. Lặp lại khi thêm EXISTS child filter.
-8. Thử index khác và đánh giá optimizer.
-9. Không suy kết luận từ một lần chạy hoặc một dataset nhỏ.
+1. Populate a large Orders table with realistic tenant/status/time distributions.
+2. Create a composite index on `(tenant_id, order_status, created_at DESC, id DESC)`.
+3. Run offset pagination at page 0, depth 10,000, and depth 100,000.
+4. Run keyset pagination at equivalent depths using cursors.
+5. Record execution plans and rows examined.
+6. Compare SQL latency and endpoint latency.
+7. Repeat with an `EXISTS` child filter added.
+8. Test alternative index layouts and inspect optimizer choices.
+9. Never draw conclusions from a single run or tiny dataset.
 
-## 54. Bài thực hành L — Dữ liệu thay đổi
+## 54. Lab L — Mutating Data
 
-1. Lấy trang đầu của danh sách theo createdAt DESC,id DESC.
-2. Insert một Order mới đứng trước cursor.
-3. Lấy trang tiếp theo bằng offset, ghi rủi ro trùng.
-4. Lấy tiếp bằng keyset, đối chiếu.
-5. Update createdAt của một Order chưa xem sang vị trí trước cursor.
-6. Quan sát nguy cơ bỏ phần tử đó.
-7. Update một Order đã xem sang vị trí sau cursor.
-8. Quan sát nguy cơ thấy lại phần tử.
-9. Đề xuất snapshot/idempotency policy cho batch processing.
-10. Phân biệt “cursor ổn định với insert trước boundary” và “snapshot consistency”.
+1. Fetch the first page ordered by `createdAt DESC, id DESC`.
+2. Insert a new Order positioned ahead of the cursor.
+3. Fetch the next page via offset and note the duplicate risk.
+4. Fetch the next page via keyset and compare.
+5. Update an unseen Order's `createdAt` so it moves before the cursor.
+6. Observe the risk of skipping that item.
+7. Update an already-seen Order so it moves after the cursor.
+8. Observe the risk of seeing it again.
+9. Propose a snapshot/idempotency policy for batch processing.
+10. Distinguish “cursor stability under pre-boundary inserts” from “snapshot consistency.”
 
 ---
 
-## 55. Checklist thiết kế trước khi đưa vào production
+## 55. Production Design Checklist
 
-| Câu hỏi | Điều cần chốt |
+| Question | What to Finalize |
 |---|---|
-| Item trong danh sách là root hay tuple/group? | Một item phải có bộ sort keys xác định |
-| ORDER BY đã đầy đủ chưa? | Tổng thứ tự, unique tie-breaker |
-| Tất cả sort keys có thể so sánh bằng JPQL không? | Type/nullable/collation/UUID |
-| Có key NULL không? | Explicit NULL placement và branches |
-| Dấu seek đúng theo từng chiều ASC/DESC chưa? | ASC `>`, DESC `<` khi đi tiếp |
-| Cursor đủ tất cả sort keys chưa? | Không chỉ timestamp nếu có tie |
-| Cursor được lấy từ last content item chưa? | Không lấy extra peek |
-| pageSize có giới hạn không? | Tránh size 0/âm/quá lớn |
-| Có lấy size+1 để xác định hasNext không? | Tránh count toàn bảng không cần |
-| Có optional filters không? | Query variants/Criteria phù hợp |
-| Tenant/permission filter từ nguồn tin cậy chưa? | Không tin token/client |
-| Cursor có version/filter/sort binding chưa? | Ngăn reuse sai danh sách |
-| Token có integrity hoặc encryption khi cần không? | Base64 không đủ |
-| Timestamp precision có được giữ không? | Tránh skip/duplicate |
-| Sort key có bất biến không? | Phân tích update/reordering |
-| JOIN to-many có nhân root không? | EXISTS hoặc page roots trước |
-| Có fetch collection cùng limit không? | Không làm trực tiếp |
-| IDs fetch theo IN có cần reorder không? | Luôn xác định thứ tự rõ |
-| Có snapshot yêu cầu không? | Isolation/high-water/snapshot job |
-| Có truy vấn trang trước không? | Reverse comparison và reverse order |
-| Có muốn nhảy trang N không? | Offset có thể phù hợp hơn |
-| Có đúng composite index không? | EXPLAIN, đo plan |
-| Có đo SQL rows và latency không? | Tránh tối ưu theo annotation |
-| Có test ties, null và concurrent changes không? | Đầy đủ trường hợp biên |
-| Có hỗ trợ cursor hết hạn và phiên bản cũ không? | API evolution rõ ràng |
+| Is each list item a root, tuple, or group? | Each item must have well-defined sort keys |
+| Is `ORDER BY` complete? | Total order with a unique tie-breaker |
+| Are all sort keys comparable in JPQL? | Check type, nullability, collation, UUIDs |
+| Can any sort key be `NULL`? | Explicit NULL placement and branches |
+| Do seek operators match each ASC/DESC direction? | ASC uses `>`, DESC uses `<` moving forward |
+| Does the cursor include every sort key? | Never timestamp-only when ties can happen |
+| Is the cursor taken from the last content item? | Never from the extra peek row |
+| Is `pageSize` bounded? | Reject zero, negative, or oversized limits |
+| Do you query `size + 1` to compute `hasNext`? | Avoid unnecessary full-table `COUNT` |
+| Are filters optional? | Use query variants or Criteria predicates properly |
+| Do tenant/permission filters come from trusted context? | Never trust raw tokens or client parameters |
+| Does the cursor bind version/filter/sort? | Prevent cross-list cursor reuse |
+| Does the token have integrity or encryption if needed? | Plain Base64 is insufficient |
+| Is timestamp precision preserved? | Prevent skipped or duplicated rows |
+| Are sort keys immutable? | Analyze effects of updates/reordering |
+| Could a to-many JOIN multiply roots? | Use `EXISTS` or paginate root keys first |
+| Is a collection fetched alongside a limit? | Never do so directly |
+| Does fetching IDs with `IN` need reordering? | Always establish explicit ordering |
+| Is a snapshot required? | Isolation, high-water mark, or snapshot job |
+| Is backward paging required? | Reverse comparisons and reverse sort order |
+| Is jumping to arbitrary page N required? | Offset may fit better |
+| Is there a matching composite index? | Check `EXPLAIN` and execution plan |
+| Were SQL rows and latency measured? | Do not optimize purely by annotations |
+| Were ties, nulls, and concurrent writes tested? | Cover full edge cases |
+| Are cursor expiration and old versions handled? | Clear API evolution path |
 
 ---
 
-## 56. Các hiểu lầm thường gặp
+## 56. Common Misconceptions
 
-### 56.1. “Keyset chỉ cần WHERE id < lastId”
+### 56.1. “Keyset Only Needs WHERE id < lastId”
 
-Đúng chỉ khi sort chính là ID DESC (hoặc ID kết hợp có semantics tương ứng). Nếu sort chính là createdAt DESC, phải dùng `(createdAt,id)` với predicate hai nhánh.
+True only when primary sorting is `id DESC` (or an ID carrying equivalent ordering). When primary sorting is `createdAt DESC`, you must use `(createdAt, id)` with a two-branch predicate.
 
-### 56.2. “Timestamp đủ unique nên không cần ID”
+### 56.2. “Timestamps Are Unique Enough Without an ID”
 
-Thời gian có thể trùng. Không có tie-breaker, cursor timestamp-only có thể bỏ hoặc lặp các rows cùng timestamp.
+Timestamps can collide. Without a tie-breaker, timestamp-only cursors can skip or duplicate records sharing a timestamp.
 
-### 56.3. “ASC hay DESC đều dùng dấu nhỏ hơn”
+### 56.3. “Both ASC and DESC Use Less-Than”
 
-Sai. Để đi sau cursor: ASC dùng `>`; DESC dùng `<`. Khi hỗn hợp, từng khóa có dấu riêng.
+False. Advancing past a cursor uses `>` for `ASC` and `<` for `DESC`. With mixed directions, each key uses its own comparison direction.
 
-### 56.4. “Dùng `<=` để không bỏ phần tử”
+### 56.4. “Use `<=` So Nothing Gets Skipped”
 
-Dùng `<=` thường làm lặp last item đã trả. Cần điều kiện strict theo toàn bộ sort key.
+Using `<=` usually repeats the last already-returned item. You need strict inequality on the complete lexicographical key.
 
-### 56.5. “Cứ có cursor là không cần ORDER BY”
+### 56.5. “With a Cursor You Don't Need ORDER BY”
 
-Sai. Cursor chỉ có ý nghĩa **trong một thứ tự được xác định**. Bỏ ORDER BY có thể khiến kết quả thay đổi tùy SQL plan.
+False. A cursor only has meaning **within a deterministic ordering**. Omitting `ORDER BY` lets the SQL plan return arbitrary row orders.
 
-### 56.6. “pageSize+1 là một bản ghi phụ không cần quan tâm”
+### 56.6. “pageSize + 1 Is Just an Extra Row You Can Ignore”
 
-Bản ghi extra rất quan trọng cho hasNext; nhưng **không được dùng làm nextCursor**, vì nó chưa được trả cho client.
+The peek row is essential for computing `hasNext`; however, it **must never be used for `nextCursor`**, because it was not returned to the client.
 
-### 56.7. “Keyset tự tránh N+1”
+### 56.7. “Keyset Automatically Prevents N+1”
 
-Không. Fetch plan/JPA associations là vấn đề độc lập. Cần DTO, fetch join to-one, batch hoặc two-step child loading.
+No. Fetch plans and JPA associations are independent concerns. You still need DTO projections, to-one fetch joins, batching, or two-step child loading.
 
-### 56.8. “Keyset sửa luôn collection JOIN FETCH pagination”
+### 56.8. “Keyset Automatically Fixes Collection JOIN FETCH Pagination”
 
-Không. Nếu fetch collection và giới hạn SQL JOIN rows, vẫn có nguy cơ in-memory pagination/cắt collection. Page roots trước.
+No. Fetching collections while limiting SQL JOIN rows still risks in-memory pagination or truncated collections. Paginate roots first.
 
-### 56.9. “Cursor chỉ là Base64 JSON nên an toàn”
+### 56.9. “A Base64 JSON Cursor Is Safe Enough”
 
-Không. Base64 không chống sửa hay che dữ liệu. Cần validation, authorization và integrity/confidentiality theo nhu cầu.
+No. Base64 provides neither tamper protection nor secrecy. Apply validation, authorization checks, and integrity/confidentiality controls as needed.
 
-### 56.10. “Cursor của status PAID dùng tiếp cho NEW cũng được”
+### 56.10. “A Cursor for Status PAID Works for NEW Too”
 
-Không. Cursor đánh dấu vị trí trong tập kết quả có filter/sort cụ thể. Đổi filter sẽ khiến vị trí không còn cùng ý nghĩa.
+No. A cursor marks a position within a specifically filtered and sorted result set. Changing filters invalidates that position.
 
-### 56.11. “LocalDateTime.now() làm cursor cũng tương đương createdAt”
+### 56.11. “LocalDateTime.now() Works Just as Well as createdAt for Cursors”
 
-Không. Cursor phải phản ánh đúng giá trị sort key thực sự của last returned row.
+No. A cursor must record the actual sort-key values of the last returned row.
 
-### 56.12. “Keyset luôn không có duplicate dù data thay đổi”
+### 56.12. “Keyset Guarantees Zero Duplicates Even When Data Mutates”
 
-Không. Nếu sort key bị cập nhật, bản ghi có thể di chuyển qua boundary. Nếu cần duyệt chính xác một lần, cần snapshot hoặc xử lý idempotent.
+No. If sort keys are updated, records can cross cursor boundaries. Exactly-once traversal requires a snapshot or idempotent processing.
 
-### 56.13. “Keyset hỗ trợ nhảy trang 1.000 không cần biết gì”
+### 56.13. “Keyset Supports Jumping Straight to Page 1,000 Effortlessly”
 
-Không tự nhiên. Cursor cần biết khóa boundary; offset phù hợp hơn cho direct numeric page navigation nếu workload cho phép.
+Not naturally. Cursors require boundary keys; offset pagination is better suited for direct numeric page navigation when workload permits.
 
-### 56.14. “Criteria API nhanh hơn JPQL vì dùng Java”
+### 56.14. “Criteria API Is Faster Than JPQL Because It Is Java”
 
-Không. Provider cuối cùng vẫn sinh SQL; hiệu năng phụ thuộc query plan, indexes và dữ liệu.
+No. The provider compiles both into SQL; performance depends on query plans, indexes, and data.
 
-### 56.15. “Chỉ cần test 100 Orders có timestamp khác nhau”
+### 56.15. “Testing 100 Orders with Distinct Timestamps Is Enough”
 
-Không. Phải test **nhiều rows trùng sort key**, nulls và mixed directions để phát hiện lỗi thuật toán.
-
----
-
-## 57. Câu hỏi ôn tập
-
-1. Keyset pagination khác offset pagination về cách xác định trang sau ra sao?
-2. Với `ORDER BY id DESC`, điều kiện seek trang tiếp theo là gì?
-3. Với `ORDER BY id ASC`, dấu so sánh nào đúng?
-4. Vì sao không dùng `<=` để đi tiếp?
-5. Tại sao `createdAt` một mình thường không đủ làm cursor?
-6. Unique tie-breaker có vai trò gì?
-7. Với `createdAt DESC,id DESC`, seek predicate hai nhánh là gì?
-8. Vì sao thiếu parentheses quanh OR có thể làm sai tenant/status filter?
-9. Một cursor cần lưu những giá trị nào nếu ORDER BY gồm ba khóa?
-10. Cách dựng lexicographic seek predicate tổng quát là gì?
-11. Với sort `priority ASC,createdAt DESC,id ASC`, mỗi nhánh dùng dấu nào?
-12. Vì sao tuple comparison không mặc nhiên portable qua JPQL?
-13. Vì sao nên tách query first page và after-cursor?
-14. `setFirstResult()` có cần cho keyset query không?
-15. Vì sao query pageSize+1 giúp tính hasNext?
-16. Cursor cần lấy từ bản ghi nào khi có extra peek?
-17. Nếu fetched bằng đúng pageSize rows, làm sao biết hasNext?
-18. Criteria API dùng methods nào cho so sánh, AND, OR?
-19. Vì sao Criteria không tự tránh bug nếu orderBy khác seek?
-20. Criteria `cb.construct` phù hợp với use case nào?
-21. Vì sao một query JOIN Lines có thể làm hasNext sai?
-22. EXISTS giúp giữ mỗi Order một vị trí logic ra sao?
-23. Với two-step, vì sao fetch query không cần pagination?
-24. Tại sao `IN :ids` không bảo đảm thứ tự?
-25. Vì sao chỉ fetch IDs của content mà không fetch extra peek?
-26. Keyset giúp giảm offset drift do insert mới ở đầu danh sách thế nào?
-27. Trong trường hợp nào keyset vẫn có duplicate/missing vì mutable sort keys?
-28. High-water timestamp có tương đương snapshot database không?
-29. Thứ tự NULL của database có thể ảnh hưởng keyset ra sao?
-30. Làm sao xây seek predicate khi cursor nằm trong nhóm NULLS LAST?
-31. Vì sao `LocalDateTime` và precision ảnh hưởng correctness của cursor?
-32. Nếu sort bằng LOWER(name), seek có cần dùng LOWER(name) không?
-33. Vì sao collation của database quan trọng khi so sánh chuỗi?
-34. Cursor được encode Base64 có tự chống sửa không?
-35. Cursor nên gắn với những thông tin filter/sort gì?
-36. Vì sao tenant ID không nên tin từ cursor?
-37. Spring Data Pageable và scrolling APIs có thể khác nhau theo phiên bản thế nào?
-38. Keyset có cần COUNT tổng số phần tử không?
-39. Khi nào Count vẫn cần và đếm toàn tập hay phần còn lại?
-40. Composite index theo tenant/status/createdAt/id giúp gì?
-41. Vì sao EXPLAIN cần kiểm tra trên DB thực?
-42. Khi nào keyset không đáng phức tạp hơn offset?
-43. Nếu sort theo MIN(line.sku), cursor cần gì?
-44. Vì sao aggregate sort key dễ thay đổi?
-45. Truy vấn trang trước khác trang sau ở điều kiện và ORDER BY thế nào?
-46. Vì sao không đảo cả query khi chỉ muốn xem trang trước?
-47. Làm sao test một tập dữ liệu tĩnh không bỏ/lặp items?
-48. Nên theo dõi những chỉ số gì khi so sánh offset và keyset?
-49. Vì sao ID ngẫu nhiên dạng UUID không mặc nhiên là sortable cursor key portable?
-50. Với hệ thống audit đòi hỏi duyệt đúng một lần, cần cơ chế gì ngoài keyset?
+No. You must test **tied sort keys, nulls, and mixed directions** to uncover algorithmic bugs.
 
 ---
 
-## 58. Bảng ghi nhớ
+## 57. Review Questions
 
-| Mục tiêu | JPQL/Criteria |
+1. How does keyset pagination differ from offset pagination in locating the next page?
+2. For `ORDER BY id DESC`, what is the seek condition for the next page?
+3. For `ORDER BY id ASC`, which comparison operator is right?
+4. Why shouldn't you use `<=` to move forward?
+5. Why is `createdAt` alone rarely sufficient as a cursor?
+6. What role does a unique tie-breaker play?
+7. For `createdAt DESC, id DESC`, what is the two-branch seek predicate?
+8. Why can omitting parentheses around `OR` break tenant/status filters?
+9. What values must a cursor hold when `ORDER BY` has three keys?
+10. How do you construct a general lexicographical seek predicate?
+11. For `priority ASC, createdAt DESC, id ASC`, which operators go into each branch?
+12. Why aren't tuple comparisons portable by default in JPQL?
+13. Why split the first-page query from the after-cursor query?
+14. Is `setFirstResult()` needed in a keyset query?
+15. How does querying `pageSize + 1` rows determine `hasNext`?
+16. Which record supplies the cursor when an extra peek row is read?
+17. If exactly `pageSize` rows are fetched, how do you set `hasNext`?
+18. Which Criteria API methods represent comparisons, `AND`, and `OR`?
+19. Why doesn't Criteria prevent bugs automatically if `orderBy` diverges from `seek`?
+20. When is Criteria `cb.construct` useful?
+21. Why can a query joining `lines` distort `hasNext`?
+22. How does `EXISTS` keep each Order in a single logical slot?
+23. In two-step keyset loading, why doesn't the fetch query take pagination limits?
+24. Why doesn't `IN :ids` guarantee order?
+25. Why fetch only content IDs and exclude the extra peek row?
+26. How does keyset reduce offset drift when new records are inserted at the top?
+27. Under what conditions can keyset still duplicate or skip items due to mutable sort keys?
+28. Is a high-water timestamp equivalent to a database snapshot?
+29. How can database `NULL` placement rules affect keyset pagination?
+30. How do you write seek predicates for cursors in a `NULLS LAST` group?
+31. Why do `LocalDateTime` and timestamp precision impact cursor correctness?
+32. When sorting by `LOWER(name)`, must seeking also use `LOWER(name)`?
+33. Why does database collation matter when comparing strings?
+34. Is a Base64-encoded cursor automatically tamper-proof?
+35. What filter/sort metadata should a cursor be bound to?
+36. Why must `tenantId` never be trusted blindly from a cursor?
+37. How might Spring Data `Pageable` and scrolling APIs vary across versions?
+38. Does keyset pagination always require a total `COUNT`?
+39. When a count is needed, how do full-set count and remaining count differ?
+40. What does a composite index on `(tenant, status, createdAt, id)` help optimize?
+41. Why should `EXPLAIN` be checked on the target database?
+42. When is keyset pagination not worth the extra complexity over offset?
+43. If sorting by `MIN(line.sku)`, what must the cursor contain?
+44. Why are aggregate sort keys prone to shifting?
+45. How does a backward page query differ from a forward query in predicate and `ORDER BY`?
+46. Why not just flip the comparison signs without reversing `ORDER BY` for the previous page?
+47. How do you verify on a static dataset that zero items are skipped or duplicated?
+48. Which metrics should you track when comparing offset vs keyset?
+49. Why aren't random UUIDs automatically portable sortable cursor keys?
+50. For auditing workflows requiring exact once-over traversal, what mechanisms are needed beyond keyset?
+
+---
+
+## 58. Quick Reference Table
+
+| Goal | JPQL / Criteria |
 |---|---|
-| Tiếp sau ID tăng | `WHERE id > :lastId ORDER BY id ASC` |
-| Tiếp sau ID giảm | `WHERE id < :lastId ORDER BY id DESC` |
-| Sau (time,id) DESC/DESC | `time < :t OR (time = :t AND id < :id)` |
-| Sau (time,id) ASC/ASC | `time > :t OR (time = :t AND id > :id)` |
-| ASC/DESC hỗn hợp | Lexicographic OR branches, mỗi khóa đúng chiều |
-| Criteria so sánh giảm | `cb.lessThan(path,cursorValue)` |
-| Criteria so sánh tăng | `cb.greaterThan(path,cursorValue)` |
-| Criteria bằng nhau | `cb.equal(path,cursorValue)` |
-| Ghép seek predicate | `cb.or(...,cb.and(...))` |
-| Tính hasNext không COUNT | `setMaxResults(pageSize+1)` |
-| Sinh cursor đúng | Key từ last returned item |
-| Bảo đảm order ổn định | ORDER BY keys + unique ID |
-| Filter child không nhân root | `WHERE EXISTS (subquery)` |
-| Cần nested child collection | Page IDs rồi fetch child theo IDs |
-| Không muốn N+1 ở list | DTO projection hoặc fetch plan tường minh |
-| Cursor nullable key | NULL ordering và predicate riêng |
-| Cursor API | Encode + validate + bind filters/sort/tenant |
-| Truy vấn trang trước | Reverse seek comparison, reverse ORDER BY, reverse content |
-| Cần trang số N tùy ý | Cân nhắc offset |
-| Có dữ liệu mutable | Snapshot/consistency/idempotency |
-| Tối ưu tốc độ | Index khớp filter/sort + EXPLAIN |
+| Advance on ascending ID | `WHERE id > :lastId ORDER BY id ASC` |
+| Advance on descending ID | `WHERE id < :lastId ORDER BY id DESC` |
+| After `(time, id)` DESC/DESC | `time < :t OR (time = :t AND id < :id)` |
+| After `(time, id)` ASC/ASC | `time > :t OR (time = :t AND id > :id)` |
+| Mixed ASC/DESC | Lexicographical OR branches, each key matching its direction |
+| Criteria descending check | `cb.lessThan(path, cursorValue)` |
+| Criteria ascending check | `cb.greaterThan(path, cursorValue)` |
+| Criteria equality check | `cb.equal(path, cursorValue)` |
+| Assemble seek predicate | `cb.or(..., cb.and(...))` |
+| Compute `hasNext` without `COUNT` | `setMaxResults(pageSize + 1)` |
+| Build right cursor | Keys from last returned item |
+| Ensure stable ordering | Sort keys + unique ID |
+| Filter by child without root multiplication | `WHERE EXISTS (subquery)` |
+| Need nested child collection | Paginate IDs first, then fetch children by IDs |
+| Avoid N+1 on lists | DTO projection or explicit fetch plan |
+| Nullable cursor key | Explicit NULL ordering and dedicated predicate branches |
+| Cursor HTTP API | Encode + validate + bind filters/sort/tenant |
+| Previous page query | Reverse seek comparisons, reverse `ORDER BY`, reverse content |
+| Arbitrary page N navigation | Consider offset pagination |
+| Mutable datasets | Snapshot/consistency/idempotency policies |
+| Speed optimization | Index aligned with filter/sort + `EXPLAIN` |
 
-### Sơ đồ cuối
+### Summary Flow Diagram
 
 ```text
-                  REQUEST TRANG ĐẦU
+                  FIRST PAGE REQUEST
                          |
                          v
                  FILTER + ORDER BY
@@ -2987,10 +2987,10 @@ Không. Phải test **nhiều rows trùng sort key**, nulls và mixed directions
               |                     |
          hasNext=false         hasNext=true
               |                     |
-       nextCursor=null      Cursor từ item thứ N
+       nextCursor=null      Cursor from Nth item
                                     |
                                     v
-                         REQUEST TRANG TIẾP
+                         NEXT PAGE REQUEST
                                     |
                                     v
                          VALIDATE CURSOR
@@ -3003,14 +3003,13 @@ Không. Phải test **nhiều rows trùng sort key**, nulls và mixed directions
                              AND id < :lastId)
                                     |
                                     v
-                          ORDER BY CŨ
+                         SAME ORDER BY
                                     |
                                     v
-                           N ITEMS + EXTRA
+                          N ITEMS + EXTRA
                                     |
                                     v
-                              LẶP LẠI
+                              REPEAT
 ```
 
-**Nguyên tắc cuối bài:** thiết kế keyset pagination bằng JPQL hoặc Criteria không bắt đầu từ việc chọn một API có tên “cursor”, mà bắt đầu từ **thứ tự dữ liệu có thể xác định hoàn toàn**. Hãy sắp theo các khóa ổn định và unique, lưu đủ giá trị vào cursor, diễn đạt điều kiện **“đứng sau” theo thứ tự từ điển** với các nhánh `OR`/`AND` đúng chiều, và dùng `pageSize+1` để biết còn trang tiếp mà không nhất thiết COUNT. Với dữ liệu phức tạp, giữ filters/authorization và sort nhất quán, xử lý NULL/collation/timestamp chính xác, tránh phân trang trên rows bị JOIN collection nhân, và xác minh trên database thật. Keyset giúp đi tiếp hiệu quả và giảm một số lỗi offset drift, nhưng **không thay thế transaction isolation, snapshot hay chính sách xử lý bản ghi thay đổi đồng thời**.
-
+**Final principle:** Designing keyset pagination with JPQL or Criteria does not begin by picking an API named “cursor”; it starts from a **completely deterministic data ordering**. Sort by stable, unique keys, store sufficient values in the cursor, express the **“after” lexicographical condition** with direction-matched `OR`/`AND` branches, and fetch `pageSize + 1` rows to detect further pages without necessarily running `COUNT`. On complex data, keep filters, authorization, and sorting consistent, handle `NULL`/collation/precision properly, avoid paginating over rows multiplied by collection JOINs, and verify on a real database. Keyset advances efficiently and avoids certain offset-drift bugs, yet it **does not replace transaction isolation, snapshots, or policies for concurrently mutated records**.

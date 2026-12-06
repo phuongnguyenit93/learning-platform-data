@@ -1,11 +1,11 @@
-# Phân biệt tối ưu khả chuyển và tối ưu phụ thuộc provider trong JPA
+# Distinguishing Portable Optimizations from Provider-Specific Optimizations in JPA
 
-Ứng dụng dùng **Jakarta Persistence (JPA)** thường bắt đầu với những API tiêu chuẩn như `EntityManager`, JPQL, Criteria API, `@Entity` và `@ManyToOne`. Khi dữ liệu tăng lên, nhóm phát triển cần tối ưu số câu SQL, thời gian đọc/ghi, lượng entity được nạp, bộ nhớ và khả năng mở rộng. Lúc đó xuất hiện một lựa chọn kiến trúc quan trọng:
+Applications built with **Jakarta Persistence (JPA)** typically begin with standard APIs such as `EntityManager`, JPQL, the Criteria API, `@Entity`, and `@ManyToOne`. As data volumes grow, engineering teams need to optimize SQL query counts, read/write latency, entity hydration volume, memory footprint, and scalability. An important architectural decision then arises:
 
-- **Tối ưu khả chuyển** (*portable optimization*): tận dụng tính năng trong đặc tả Jakarta Persistence/JPA, thiết kế query và cấu trúc xử lý mà nhiều provider có thể thực hiện theo cùng một hợp đồng chức năng.
-- **Tối ưu phụ thuộc provider** (*provider-specific optimization*): dùng API, annotation, query hint, configuration hoặc extension riêng của Hibernate, EclipseLink hay một JPA provider khác để khai thác khả năng triển khai cụ thể.
+- **Portable optimizations**: leveraging features inside the Jakarta Persistence/JPA specification, designing queries and processing flows that multiple providers can execute under the same functional contract.
+- **Provider-specific optimizations**: using proprietary APIs, annotations, query hints, settings, or extensions of Hibernate, EclipseLink, or another JPA provider to exploit specific implementation capabilities.
 
-Ví dụ, JPQL constructor projection là một kỹ thuật JPA tiêu chuẩn:
+For example, a JPQL constructor projection is a standard JPA technique:
 
 ```java
 List<OrderSummary> summaries = em.createQuery(
@@ -25,40 +25,40 @@ List<OrderSummary> summaries = em.createQuery(
 .getResultList();
 ```
 
-Ngược lại, cấu hình:
+Conversely, configurations such as:
 
 ```properties
 hibernate.default_batch_fetch_size=32
 hibernate.jdbc.batch_size=50
 ```
 
-là hai ví dụ **tối ưu riêng của Hibernate**, không phải thuộc tính tiêu chuẩn của Jakarta Persistence. Chúng có thể mang lại hiệu năng đáng kể, nhưng cách hoạt động, mức hỗ trợ và tên cấu hình gắn với provider/version.
+are two examples of **Hibernate-specific optimizations**, not standard Jakarta Persistence properties. They can yield substantial performance gains, yet their behavior, support scope, and property names are bound to a provider and version.
 
-> **Nguyên tắc chính:** Ưu tiên **API chuẩn và thiết kế dữ liệu hợp lý** khi chúng đáp ứng mục tiêu. Dùng extension riêng khi có **bằng chứng đo lường** cho thấy lợi ích thực tế lớn hơn chi phí phụ thuộc, có phạm vi sử dụng rõ ràng và có phương án kiểm thử khi nâng cấp provider.
+> **Core principle:** Prefer **standard APIs and sound data design** whenever they meet goals. Adopt proprietary extensions when **empirical measurements** prove practical gains outweigh dependency costs, within clear boundaries, and with upgrade tests when bumping provider versions.
 
-Không nên diễn giải “khả chuyển” thành “SQL giống nhau hoặc tốc độ giống nhau trên mọi database”. JPA chuẩn hóa một phần **hợp đồng lập trình và ngữ nghĩa**; SQL được sinh, execution plan, batching, caching và giới hạn của từng database vẫn có thể khác nhau. Một kỹ thuật JPA hoàn toàn chuẩn vẫn cần kiểm thử trên provider và DBMS thật.
+Do not interpret "portable" as meaning "identical SQL or identical speed across every database." JPA standardizes part of the **programming contract and semantics**; generated SQL, execution plans, batching, caching, and database engine limits still differ. Even a 100% standard JPA technique still requires testing on your real provider and DBMS.
 
-Bài học thuộc chương **Hiệu năng** của module **Data Persistence Relational Access ORM JPA**. Nội dung giải thích các mức độ phụ thuộc, kỹ thuật tối ưu chuẩn, extension thường gặp, trade-off và các ví dụ đo lường, kiểm thử, tổ chức mã nguồn để có thể thay provider, và nguyên tắc ra quyết định trong dự án thực tế.
+This lesson belongs to the **Performance** chapter of the **Data Persistence Relational Access ORM JPA** module. It explains dependency levels, standard optimization techniques, common extensions, trade-offs, measurement/testing examples, structuring code to allow provider swaps, and real-world decision principles.
 
 ---
 
-## 1. Trước hết: “khả chuyển” nghĩa là gì?
+## 1. First: What Does "Portable" Mean?
 
-Tính khả chuyển có nhiều mức, không phải một biến đúng/sai duy nhất.
+Portability has multiple levels, not a single boolean flag.
 
-| Mức độ | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 | --- | --- | --- |
-| **API JPA chuẩn** | Source dựa trên hợp đồng Jakarta Persistence | `EntityManager`, JPQL, Criteria API |
-| **Metadata chuẩn** | Dùng annotation/XML theo đặc tả | `@Entity`, `@JoinColumn`, `orm.xml` |
-| **JDBC chuẩn** | Dùng API JDBC chung | `PreparedStatement`, `setFetchSize` |
-| **SQL tương đối phổ biến** | SQL có thể chạy trên nhiều DBMS với ít khác biệt | SELECT/JOIN/GROUP BY cơ bản |
-| **Provider extension** | Phụ thuộc Hibernate/EclipseLink/... | Hibernate `@BatchSize` |
-| **Database-specific** | Phụ thuộc PostgreSQL/Oracle/MySQL/... | PostgreSQL `jsonb`, `DISTINCT ON` |
-| **Hạ tầng-specific** | Phụ thuộc driver/pool/runtime/cloud | Driver cursor settings, pool behaviors |
+| **Standard JPA API** | Source relies on Jakarta Persistence contracts | `EntityManager`, JPQL, Criteria API |
+| **Standard metadata** | Uses annotations/XML per specification | `@Entity`, `@JoinColumn`, `orm.xml` |
+| **Standard JDBC** | Uses common JDBC APIs | `PreparedStatement`, `setFetchSize` |
+| **Broadly common SQL** | SQL runnable across multiple DBMSs with minor differences | Basic `SELECT`/`JOIN`/`GROUP BY` |
+| **Provider extension** | Depends on Hibernate/EclipseLink/... | Hibernate `@BatchSize` |
+| **Database-specific** | Depends on PostgreSQL/Oracle/MySQL/... | PostgreSQL `jsonb`, `DISTINCT ON` |
+| **Infrastructure-specific** | Depends on driver/pool/runtime/cloud | Driver cursor flags, pool behaviors |
 
-### 1.1. API chuẩn không bảo đảm tối ưu tương đương
+### 1.1. Standard APIs Do Not Guarantee Equivalent Optimization
 
-Hai JPA providers có thể thực thi:
+Two JPA providers can execute:
 
 ```jpql
 SELECT o
@@ -66,50 +66,50 @@ FROM PurchaseOrder o
 JOIN FETCH o.customer
 ```
 
-theo các cách khác nhau về SQL aliases, select columns, hydration, cache và statement preparation. Query vẫn dùng **ngôn ngữ chuẩn** dù kết quả hiệu năng không giống nhau.
+differently regarding SQL aliases, selected columns, hydration, caching, and statement preparation. The query remains **standard language** even when performance outcomes differ.
 
-### 1.2. Một optimization có thể vừa chuẩn vừa kém portable về hiệu năng
+### 1.2. An Optimization Can Be Standard Yet Performance-Unportable
 
-`setFirstResult(1000)` và `setMaxResults(50)` là API chuẩn. Nhưng DBMS có thể sử dụng các dạng SQL pagination khác nhau, và truy vấn ở offset sâu có thể chậm trên nhiều hệ quản trị.
+`setFirstResult(1000)` and `setMaxResults(50)` are standard APIs. Yet DBMSs emit different pagination SQL dialects, and deep offsets are slow on many engines.
 
-Do đó phải phân biệt:
+Thus distinguish:
 
-- **Source portability**: code biên dịch/chạy với các provider theo chuẩn.
-- **Semantic portability**: cùng kết quả đúng về dữ liệu và transaction trong phạm vi đặc tả.
-- **Performance portability**: hiệu năng tương đương khi đổi provider/DBMS — **không được bảo đảm**.
+- **Source portability**: code compiles and runs across spec-compliant providers.
+- **Semantic portability**: identical correct data and transaction results within specification bounds.
+- **Performance portability**: comparable speed across providers/DBMSs — **not guaranteed**.
 
-### 1.3. Vendor lock-in không chỉ đến từ annotation
+### 1.3. Vendor Lock-In Comes From More Than Annotations
 
-Một ứng dụng không dùng bất kỳ `org.hibernate.*` nào vẫn có thể phụ thuộc vào PostgreSQL vì native SQL, column types, indexes, stored procedures hoặc database locking.
+An app using zero `org.hibernate.*` imports can still be locked tightly to PostgreSQL via native SQL, column types, indexes, stored procedures, or database locking behavior.
 
-Ngược lại, một cấu hình Hibernate riêng được cô lập ở một module nhỏ có thể là phụ thuộc quản lý được và đem lại lợi ích đáng kể.
+Conversely, an isolated Hibernate setting confined to a small adapter module can be a well-managed dependency delivering strong returns.
 
-### 1.4. Mục tiêu đúng: phụ thuộc có chủ đích
+### 1.4. The Right Goal: Deliberate Dependencies
 
-Không nhất thiết phải loại bỏ mọi phụ thuộc. Quan trọng là biết **phụ thuộc ở đâu, để làm gì, được đo thế nào và chi phí khi thay đổi là bao nhiêu**.
+You do not necessarily need zero dependencies. What matters is knowing **where dependencies live, why they exist, how they are measured, and what changing them costs**.
 
-## 2. Một ma trận lựa chọn nhanh
+## 2. A Quick Selection Matrix
 
-| Nhu cầu | Hướng khả chuyển nên thử trước | Hướng riêng có thể cân nhắc |
+| Need | Portable Approach to Try First | Provider/Vendor Option to Consider |
 | --- | --- | --- |
-| Danh sách chỉ cần vài cột | JPQL/Criteria DTO projection | Native SQL/projection tối ưu riêng DB |
-| N+1 khi đọc to-one | `JOIN FETCH` hoặc `EntityGraph` | Hibernate `@BatchSize`, batch fetch tuning |
-| N+1 khi đọc to-many | Query riêng có chủ đích, fetch plan phù hợp | Hibernate `@Fetch(SUBSELECT)`/batch fetching |
-| Phân trang | `setFirstResult`, `setMaxResults` | Keyset/scroll API riêng hoặc SQL đặc thù |
-| Ghi hàng loạt | Chunking, transaction, JPQL bulk DML | Hibernate JDBC batch settings, `StatelessSession` |
-| Read-only màn hình báo cáo | Scalar/constructor projection | Hibernate query read-only settings |
-| Giảm entity materialization | DTO projection | Provider-specific read-only/stream APIs |
-| Kiểm soát graph tải | `JOIN FETCH`, `EntityGraph` | Provider-specific fetch profiles |
-| Cache entity | `@Cacheable`, `Cache`, cache modes | Hibernate/EclipseLink cache regions, query cache |
+| List needing only a few columns | JPQL/Criteria DTO projection | DB-tuned native SQL/projection |
+| N+1 reading to-one | `JOIN FETCH` or `EntityGraph` | Hibernate `@BatchSize`, batch-fetch tuning |
+| N+1 reading to-many | Deliberate split queries, tailored fetch plan | Hibernate `@Fetch(SUBSELECT)`/batch fetching |
+| Pagination | `setFirstResult`, `setMaxResults` | Proprietary keyset/scroll API or dialect SQL |
+| Bulk writes | Chunking, transactions, JPQL bulk DML | Hibernate JDBC batch settings, `StatelessSession` |
+| Read-only reporting screens | Scalar/constructor projection | Hibernate read-only query mode |
+| Reduce entity materialization | DTO projection | Provider-specific read-only/stream APIs |
+| Control loaded graph | `JOIN FETCH`, `EntityGraph` | Provider-specific fetch profiles |
+| Entity caching | `@Cacheable`, `Cache`, cache modes | Hibernate/EclipseLink cache regions, query cache |
 | Query timeout | `jakarta.persistence.query.timeout` | Driver/vendor timeout tuning |
-| Đo số entity được nạp | Đo application-level + JDBC | Hibernate Statistics |
-| Tối ưu SQL plan | Thêm điều kiện, projection, indexing qua migration | DB hints, specialized indexes, optimizer extensions |
+| Count loaded entities | Application-level + JDBC instrumentation | Hibernate `Statistics` |
+| Optimize SQL plan | Query filters, projections, index migrations | DB hints, specialized indexes, optimizer extensions |
 
-Bảng không quy định tối ưu riêng luôn là “bước cuối cùng”. Với ứng dụng chạy cố định Hibernate và PostgreSQL, một kỹ thuật provider-specific có thể là lựa chọn thực dụng ngay từ đầu **nếu đã có nhu cầu và bằng chứng rõ ràng**.
+This matrix does not say proprietary optimizations must always be a "last resort." For an app firmly deployed on Hibernate and PostgreSQL, a provider-specific feature can be pragmatic from day one **when supported by clear need and evidence**.
 
-## 3. Mô hình dữ liệu ví dụ
+## 3. Example Data Model
 
-Ta dùng hệ thống bán hàng:
+We use an order-management model:
 
 ```text
 Customer
@@ -130,7 +130,7 @@ Product
   id, sku, name
 ```
 
-### 3.1. Entity minh họa
+### 3.1. Illustrative Entity
 
 ```java
 @Entity
@@ -163,9 +163,9 @@ public class PurchaseOrder {
 }
 ```
 
-Các classes `Customer`, `OrderLine` và `OrderStatus` được giả định có mapping và members phù hợp; ví dụ tập trung vào query và optimization, không phải một project đầy đủ.
+`Customer`, `OrderLine`, and `OrderStatus` are assumed to have matching mappings and members; examples focus on queries and optimizations rather than a full project build.
 
-### 3.2. Yêu cầu nghiệp vụ
+### 3.2. Business Requirement
 
 Endpoint:
 
@@ -173,19 +173,19 @@ Endpoint:
 GET /orders?status=SUBMITTED&limit=50
 ```
 
-cần:
+needs:
 
-- ID và mã đơn.
-- Tên Customer.
-- Trạng thái.
-- Không cần mọi dòng hàng hoặc toàn bộ graph.
-- Trả tối đa 50 kết quả với thứ tự ổn định.
+- ID and order reference.
+- Customer name.
+- Status.
+- Does not need every line item or full graph.
+- Returns at most 50 results in a stable order.
 
-Đây là bài toán điển hình mà **giảm lượng dữ liệu được tải** thường quan trọng hơn “bật mọi cache” ngay từ đầu.
+This is a classic problem where **reducing fetched data** matters far more than "turning on every cache" upfront.
 
-## 4. Bước tối ưu khả chuyển đầu tiên: lấy đúng dữ liệu cần thiết
+## 4. First Portable Optimization Step: Fetch Only Needed Data
 
-Một triển khai chưa tối ưu:
+An unoptimized implementation:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -210,9 +210,9 @@ List<OrderSummary> result = orders.stream()
     .toList();
 ```
 
-Nếu `customer` LAZY và chưa được load, vòng `map` có thể phát sinh secondary selects.
+If `customer` is `LAZY` and unloaded, the `map` step emits secondary selects.
 
-### 4.1. JPQL DTO projection
+### 4.1. JPQL DTO Projection
 
 ```java
 public record OrderSummary(
@@ -242,31 +242,31 @@ List<OrderSummary> result = em.createQuery(
 .getResultList();
 ```
 
-**Ưu điểm:**
+**Benefits:**
 
-- Dùng JPQL constructor expression theo JPA.
-- Chỉ chọn fields cần thiết.
-- Không phải materialize toàn bộ `PurchaseOrder` và `Customer` thành managed entities chỉ để render danh sách.
-- Không tạo đường truy cập LAZY ngoài ý muốn trong bước DTO mapping.
-- Dễ định nghĩa số lượng kết quả và output contract.
+- Uses JPA's standard JPQL constructor expression.
+- Selects only needed fields.
+- Avoids materializing whole `PurchaseOrder` and `Customer` entities just to render a list.
+- Prevents accidental `LAZY` triggers during DTO mapping.
+- Clearly specifies result limits and output contract.
 
-### 4.2. Những giới hạn của projection
+### 4.2. Projection Limitations
 
-- DTO constructor phải tương thích kiểu/thứ tự dữ liệu được chọn.
-- Query và DTO phải được cập nhật cùng nhau.
-- Không có dirty checking với DTO như với entity managed.
-- Một query phức tạp vẫn có thể chậm dù dùng projection.
-- JPQL constructor expression có syntax chuẩn, nhưng SQL thực tế và query plan do provider/DBMS quyết định.
+- DTO constructor parameter types and order must match selected expressions.
+- Queries and DTOs must evolve in lockstep.
+- DTOs have no dirty checking like managed entities.
+- A complex query can still run slowly despite projection.
+- JPQL constructor syntax is standard, yet actual SQL and execution plans depend on provider and DBMS.
 
-### 4.3. Khi nào nên giữ entity query?
+### 4.3. When Should You Keep Entity Queries?
 
-Khi use case cần thay đổi entity trong transaction, lock/version, cascade hoặc domain behavior dựa trên managed state, entity loading có thể đúng hơn DTO projection.
+When a use case modifies entities inside a transaction, relies on locks/versioning, cascades, or domain behaviors tied to managed state, loading entities fits better than DTO projections.
 
-**Không thay entity query bằng DTO một cách cơ học nếu làm mất lifecycle semantics cần thiết.**
+**Do not mechanically replace entity queries with DTOs if doing so discards required lifecycle semantics.**
 
-## 5. Dùng Criteria API như một lựa chọn chuẩn
+## 5. Using the Criteria API as a Standard Option
 
-Nếu bộ lọc thay đổi động, Criteria API là phần của Jakarta Persistence.
+When filters vary dynamically, the Criteria API is part of Jakarta Persistence.
 
 ```java
 CriteriaBuilder cb = em.getCriteriaBuilder();
@@ -299,26 +299,26 @@ List<OrderSummary> result = em.createQuery(cq)
     .getResultList();
 ```
 
-Imports JPA tương ứng gồm `jakarta.persistence.criteria.*`.
+Required JPA imports include `jakarta.persistence.criteria.*`.
 
-### 5.1. Tính khả chuyển ở đâu?
+### 5.1. Where Does Portability Lie?
 
-- Builder API, Criteria expressions, joins và typed queries thuộc chuẩn JPA.
-- Không gắn code với một query implementation cụ thể của Hibernate.
+- Builder API, Criteria expressions, joins, and typed queries belong to standard JPA.
+- Code is not tied to a Hibernate-specific query implementation.
 
-### 5.2. Criteria không mặc nhiên nhanh hơn JPQL
+### 5.2. Criteria Is Not Automatically Faster Than JPQL
 
-Cùng một query logic có thể tạo SQL tương tự. Lợi ích chính của Criteria thường nằm ở **composability**, type model và khả năng xây điều kiện động.
+Equivalent query logic can generate equivalent SQL. Criteria's primary value lies in **composability**, strong typing, and constructing dynamic predicates.
 
-Không chuyển JPQL sang Criteria chỉ để “tối ưu CPU” khi chưa có số đo.
+Do not rewrite JPQL into Criteria claiming "CPU optimization" without measurements.
 
-### 5.3. Static metamodel
+### 5.3. Static Metamodel
 
-`PurchaseOrder_.status` có thể giúp giảm rủi ro string field names nếu project hỗ trợ generated static metamodel. Việc sinh metamodel là một vấn đề tooling riêng; không tự biến query chạy nhanh hơn.
+`PurchaseOrder_.status` reduces typos in string attribute names when the project generates the static metamodel. Metamodel generation is a build-tooling concern; it does not make queries run faster on its own.
 
-## 6. JOIN FETCH: tối ưu chuẩn để kiểm soát N+1
+## 6. `JOIN FETCH`: Standard Optimization to Control N+1
 
-Nếu cần trả các entity và truy cập Customer, `JOIN FETCH` là cú pháp JPQL chuẩn:
+When you must return entities and access Customer, `JOIN FETCH` is standard JPQL syntax:
 
 ```java
 List<PurchaseOrder> orders = em.createQuery(
@@ -336,26 +336,26 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-### 6.1. Ý nghĩa
+### 6.1. Meaning
 
-JPA được yêu cầu fetch quan hệ `customer` cùng query theo fetch join semantics, nhằm tránh secondary selects cho association đó trong tình huống phù hợp.
+JPA is instructed to fetch the `customer` relationship together with the query per fetch-join semantics, avoiding secondary selects for that association in suitable scenarios.
 
-### 6.2. Những gì chuẩn không bảo đảm
+### 6.2. What the Standard Does Not Guarantee
 
-- SQL text giống nhau giữa Hibernate và EclipseLink.
-- Execution plan giống nhau giữa PostgreSQL và Oracle.
-- Mọi quan hệ khác cũng được fetch.
-- Query sẽ nhanh hơn DTO projection.
-- To-many fetch join luôn kết hợp đúng với pagination.
-- Cache, flush hoặc lock behaviors hoàn toàn giống ở mọi provider.
+- Identical SQL text between Hibernate and EclipseLink.
+- Identical execution plans between PostgreSQL and Oracle.
+- Fetching of any other associations.
+- Outperforming a DTO projection.
+- Safe pagination combined with to-many fetch joins.
+- Identical cache, flush, or locking behavior across every provider.
 
-### 6.3. Giới hạn đáng chú ý của fetch join
+### 6.3. Notable Fetch Join Limitation
 
-Với JPQL chuẩn, phía được fetch trong `JOIN FETCH` không được khai báo identification variable theo cách dùng alias tự do như ordinary join để lọc chính association đó.
+In standard JPQL, the fetched side of `JOIN FETCH` must not be declared with an identification variable (alias) used to filter that fetched association freely like an ordinary join.
 
-Khi cần lọc dựa trên association, có thể dùng một join thông thường riêng hoặc thiết kế query khác theo semantics cho phép; tránh phụ thuộc cú pháp mở rộng của provider rồi gọi đó là JPQL chuẩn.
+When filtering on the association, add a separate regular join or redesign the query within allowed semantics; avoid relying on proprietary provider extensions while calling it standard JPQL.
 
-### 6.4. LEFT JOIN FETCH
+### 6.4. `LEFT JOIN FETCH`
 
 ```jpql
 SELECT o
@@ -364,11 +364,11 @@ LEFT JOIN FETCH o.customer
 WHERE o.status = :status
 ```
 
-Có ích khi association optional và cần giữ root rows không có association. Với `optional=false`, inner join thường phù hợp theo model.
+Useful when an association is optional and root rows without an associated record must still appear. With `optional=false`, an inner join usually fits the model.
 
-## 7. EntityGraph: tối ưu fetch plan không sửa mapping toàn cục
+## 7. `EntityGraph`: Optimizing Fetch Plans Without Changing Global Mappings
 
-`EntityGraph` là API chuẩn Jakarta Persistence. Nó giúp mô tả attributes cần fetch theo use case.
+`EntityGraph` is a standard Jakarta Persistence API describing which attributes to fetch per use case.
 
 ```java
 EntityGraph<PurchaseOrder> graph =
@@ -391,24 +391,24 @@ List<PurchaseOrder> orders = em.createQuery(
 .getResultList();
 ```
 
-### 7.1. Lợi ích portability
+### 7.1. Portability Benefits
 
-- `EntityGraph` và `jakarta.persistence.fetchgraph` là cơ chế chuẩn.
-- Có thể giữ `@ManyToOne(fetch=LAZY)` trong mapping và chọn eager graph ở endpoint cần sử dụng.
-- Không buộc mọi use case luôn tải Customer.
+- `EntityGraph` and `jakarta.persistence.fetchgraph` are standard mechanisms.
+- Mappings can keep `@ManyToOne(fetch=LAZY)` while eager graphs apply only where endpoints need them.
+- Avoids forcing every use case to always load Customer.
 
-### 7.2. fetchgraph và loadgraph
+### 7.2. `fetchgraph` vs. `loadgraph`
 
-Hai hints chuẩn:
+Two standard hints:
 
-- `jakarta.persistence.fetchgraph`: các attributes được chỉ định được xem là eager; những attributes không chỉ định được xem là lazy theo ngữ nghĩa fetch graph, với những quyền linh hoạt cho provider phù hợp đặc tả.
-- `jakarta.persistence.loadgraph`: attributes trong graph được xem là eager; những attributes khác dùng fetch type quy định trong mapping.
+- `jakarta.persistence.fetchgraph`: specified attributes are treated as eager; unspecified attributes are treated as lazy per fetch-graph semantics, within specification leeway for providers.
+- `jakarta.persistence.loadgraph`: attributes in the graph are treated as eager; remaining attributes follow their mapping's fetch type.
 
-Trong thực tế, provider **có thể fetch thêm state** ngoài graph. Không coi graph là cam kết SQL shape chính xác hoặc cam kết chỉ có một query.
+In practice, providers **may fetch additional state** beyond the graph. Never treat a graph as a guarantee of an exact SQL shape or exactly one SQL statement.
 
-### 7.3. NamedEntityGraph
+### 7.3. `NamedEntityGraph`
 
-Có thể định nghĩa:
+Can be declared as:
 
 ```java
 @NamedEntityGraph(
@@ -421,29 +421,29 @@ public class PurchaseOrder {
 }
 ```
 
-Sử dụng:
+Used via:
 
 ```java
 EntityGraph<?> graph =
     em.getEntityGraph("PurchaseOrder.withCustomer");
 ```
 
-Cấu hình này mang tính JPA chuẩn. Cần tránh đặt tên graph không rõ phạm vi hoặc gắn quá nhiều attributes gây over-fetching.
+This setup is standard JPA. Avoid poorly scoped graph names or stuffing too many attributes into one graph causing over-fetching.
 
-### 7.4. Khi nào EntityGraph không đủ?
+### 7.4. When Is `EntityGraph` Not Enough?
 
-Nếu query cần nhiều to-many collections, cách provider thực thi fetch graph vẫn có thể phát sinh nhiều selects hoặc row multiplication. Có thể cần chia queries/projection thay vì ép graph ngày càng lớn.
+When queries involve multiple to-many collections, provider execution of fetch graphs can still emit extra selects or cause row multiplication. Splitting queries or switching to projections may beat stuffing more nodes into a graph.
 
-## 8. Phân trang là tối ưu khả chuyển, nhưng không giải quyết mọi thứ
+## 8. Pagination Is a Portable Optimization, Yet Solves Only Part of the Problem
 
-JPA chuẩn hóa:
+JPA standardizes:
 
 ```java
 query.setFirstResult(offset);
 query.setMaxResults(pageSize);
 ```
 
-Ví dụ:
+Example:
 
 ```java
 List<PurchaseOrder> page = em.createQuery(
@@ -459,17 +459,17 @@ List<PurchaseOrder> page = em.createQuery(
 .getResultList();
 ```
 
-### 8.1. Lợi ích
+### 8.1. Benefits
 
-Không nạp hàng chục nghìn entities rồi chia trang trong Java.
+Avoids loading tens of thousands of entities just to slice pages in Java.
 
-### 8.2. Offset sâu vẫn có thể chậm
+### 8.2. Deep Offsets Can Still Be Slow
 
-`setFirstResult(100000)` có thể khiến database phải xét/bỏ qua nhiều rows trước khi trả 50 rows. Ngôn ngữ JPA chuẩn vẫn không xóa chi phí offset pagination.
+`setFirstResult(100000)` can force the database to scan and discard huge numbers of rows before emitting 50 rows. Standard JPA syntax does not remove offset pagination costs.
 
-### 8.3. Keyset pagination
+### 8.3. Keyset Pagination
 
-Một hướng khả chuyển về ý tưởng là dùng điều kiện trên sort key:
+A conceptually portable pattern filters directly on the sort key:
 
 ```java
 List<PurchaseOrder> nextPage = em.createQuery(
@@ -486,11 +486,11 @@ List<PurchaseOrder> nextPage = em.createQuery(
 .getResultList();
 ```
 
-Đây là một JPQL query chuẩn cho trường hợp sort theo một key thích hợp. Với composite sort keys hoặc nullable fields, predicate cursor phải được thiết kế đúng semantics.
+This is standard JPQL when sorting by a suitable single key. For composite sort keys or nullable fields, cursor predicates need careful semantics.
 
-Một số providers có scrolling/keyset APIs riêng giúp triển khai trường hợp phức tạp; lúc đó phần tối ưu đi từ **ý tưởng query portable** sang **API provider-specific**.
+Some providers expose proprietary scrolling/keyset APIs handling complex cursors; at that point optimization moves from a **portable query design** to a **provider-specific API**.
 
-### 8.4. Fetch join collection với pagination
+### 8.4. Collection Fetch Joins with Pagination
 
 ```jpql
 SELECT o FROM PurchaseOrder o
@@ -498,41 +498,41 @@ LEFT JOIN FETCH o.lines
 ORDER BY o.id
 ```
 
-kết hợp `setMaxResults(50)` dễ gây duplicate rows, pagination sai hoặc in-memory pagination tùy provider.
+combined with `setMaxResults(50)` easily produces duplicate rows, broken page counts, or in-memory pagination depending on the provider.
 
-Lối đi thường an toàn hơn:
+A usually safer route:
 
 1. Page root IDs.
-2. Query chi tiết cho những IDs đó.
-3. Gắn kết kết quả theo thứ tự page.
-4. Đo SQL count, rows và entity loads.
+2. Query details for those IDs.
+3. Stitch results in page order.
+4. Measure SQL counts, rows, and entity loads.
 
-Đây là chiến lược tổ chức query khả chuyển, không cần dựa vào một flag Hibernate để sửa một query đã có cấu trúc không phù hợp.
+This is a portable query-structuring strategy rather than relying on a Hibernate flag to patch an unsound query structure.
 
-## 9. Điều chỉnh truy vấn JPQL cũng là tối ưu khả chuyển
+## 9. Tuning JPQL Queries Is Also a Portable Optimization
 
-Nhiều cải tiến quan trọng không cần provider extension:
+Major gains require zero provider extensions:
 
-- Tránh chọn entities khi chỉ cần scalar/DTO.
-- Đưa bộ lọc vào database thay vì filter danh sách lớn trong Java.
-- Dùng `JOIN` khi cần dữ liệu liên quan, thay vì truy cập LAZY trong vòng lặp.
-- Dùng `COUNT` ở DB thay vì lấy mọi row rồi gọi `size()`.
-- Dùng `EXISTS` khi chỉ cần biết có bản ghi thỏa điều kiện.
-- Chọn sort có index phù hợp.
-- Giới hạn số rows bằng pagination.
-- Tách truy vấn một-nhiều theo workload có chủ đích.
-- Dùng update/delete bulk khi semantics cho phép.
+- Avoid selecting entities when scalar/DTO fields suffice.
+- Push filters down to the database instead of filtering large lists in Java.
+- Use `JOIN` when related data is needed instead of touching `LAZY` paths inside loops.
+- Compute `COUNT` in the DB rather than fetching every row and calling `size()`.
+- Use `EXISTS` when only existence matters.
+- Pick sorts backed by appropriate indexes.
+- Bound result rows with pagination.
+- Split one-to-many queries intentionally per workload.
+- Use bulk updates/deletes when semantics allow.
 
-### 9.1. Ví dụ kiểm tra tồn tại bằng EXISTS
+### 9.1. Checking Existence via `EXISTS`
 
-Thay vì tải toàn bộ lines:
+Instead of loading all lines:
 
 ```java
 List<OrderLine> lines = ...;
 boolean hasLines = !lines.isEmpty();
 ```
 
-Có thể dùng JPQL:
+Use JPQL:
 
 ```jpql
 SELECT COUNT(l)
@@ -540,27 +540,27 @@ FROM OrderLine l
 WHERE l.order.id = :orderId
 ```
 
-và kiểm tra count > 0, hoặc một JPQL predicate `EXISTS` trong query phù hợp.
+checking `count > 0`, or a JPQL `EXISTS` predicate inside a fitting query.
 
-Về mặt SQL plan, `EXISTS` có thể hiệu quả khi database có thể dừng ở row đầu tiên, nhưng phải đo trên DBMS/indices thật. Không có công thức “EXISTS luôn nhanh hơn COUNT” cho mọi query shape.
+Regarding SQL plans, `EXISTS` can short-circuit on the first matching row, yet measure on your real DBMS and indexes. There is no universal law that "`EXISTS` always beats `COUNT`" across every query shape.
 
-### 9.2. Ưu tiên đúng kết quả trước
+### 9.2. Prioritize Correct Results First
 
-Khi đổi query, phải kiểm tra:
+When altering queries, verify:
 
-- Phạm vi tenant và authorization.
-- Điều kiện trạng thái.
-- Độ duy nhất của kết quả.
-- Sort ổn định.
+- Tenant boundaries and authorization.
+- Status predicates.
+- Result uniqueness.
+- Stable sorting.
 - Null semantics.
 - Pagination correctness.
-- Transaction snapshot/isolation phù hợp.
+- Appropriate transaction snapshot/isolation.
 
-Một query nhanh nhưng làm thiếu điều kiện truy cập không phải tối ưu thành công.
+A faster query missing an access-control predicate is a failed optimization.
 
-## 10. JPQL bulk DML: chuẩn và nhanh, nhưng đổi semantics
+## 10. JPQL Bulk DML: Standard and Fast, Yet Changes Semantics
 
-JPA chuẩn hỗ trợ bulk UPDATE/DELETE:
+Standard JPA supports bulk `UPDATE`/`DELETE`:
 
 ```java
 int changed = em.createQuery(
@@ -572,31 +572,31 @@ int changed = em.createQuery(
 ).executeUpdate();
 ```
 
-### 10.1. Vì sao nó có thể nhanh?
+### 10.1. Why Can It Be Fast?
 
-Thay vì:
+Instead of:
 
 ```text
 Load 50,000 Products
-    -> change each managed entity
+    -> mutate each managed entity
     -> dirty checking
     -> many UPDATE operations
 ```
 
-một JPQL bulk update có thể chuyển thành một hoặc ít DML operations tại database.
+a single JPQL bulk update translates to one or few DML statements at the database.
 
-### 10.2. Vì sao không thể thay thế mặc định?
+### 10.2. Why Can It Not Be a Default Drop-In?
 
 Bulk JPQL DML:
 
-- Không thực hiện vòng đời update của **từng managed entity** giống dirty checking.
-- Không kích hoạt entity callbacks của từng row bị cập nhật theo cách `@PreUpdate` thông thường.
-- Không tự đồng bộ state của các managed entities đã có trong persistence context.
-- Không bảo đảm optimistic version tăng giống managed update theo mặc định.
-- Có thể ảnh hưởng cache consistency cần xem theo provider.
-- Không hỗ trợ JPQL UPDATE/DELETE joins theo cùng cách select tùy đặc tả; có thể cần subquery hoặc cách khác.
+- Does not run **per-entity update lifecycles** like dirty checking.
+- Does not fire per-row entity callbacks such as `@PreUpdate` in the normal way.
+- Does not synchronize state of managed entities already in the persistence context.
+- Does not automatically increment optimistic `@Version` columns like managed updates.
+- Can affect cache consistency depending on provider behavior.
+- Does not support joins in `UPDATE`/`DELETE` the same way `SELECT` does under spec constraints; subqueries or alternatives may be needed.
 
-### 10.3. Mẫu flush, bulk, clear
+### 10.3. The Flush, Bulk, Clear Pattern
 
 ```java
 em.flush();
@@ -612,15 +612,15 @@ int updated = em.createQuery(
 em.clear();
 ```
 
-Mẫu này minh họa một chiến lược khi **đã chủ động chấp nhận detach toàn bộ managed entities** sau bulk DML. Không gọi `clear()` tùy tiện nếu transaction còn pending changes khác chưa được flush hoặc caller cần tiếp tục dùng managed instances.
+This illustrates a strategy when you **deliberately accept detaching all managed entities** after bulk DML. Never call `clear()` casually if pending unflushed changes exist or the caller expects managed instances to stay attached.
 
-### 10.4. Portability ở API, không ở mọi tương tác
+### 10.4. Portable at the API Level, Not Every Interaction
 
-Cú pháp JPQL bulk DML là chuẩn JPA. Nhưng SQL được sinh, row counts, locks, triggers và caching vẫn chịu DB/provider semantics. Nên coi đây là **tối ưu có thay đổi lifecycle contract**, không chỉ tối ưu số SQL.
+Bulk JPQL DML syntax is standard JPA. Still, generated SQL, row counts, locks, triggers, and cache behavior remain governed by DB/provider semantics. Treat it as **an optimization with altered lifecycle contracts**, not merely fewer SQL statements.
 
-## 11. Chunking, flush và clear: tối ưu phần lớn qua API chuẩn
+## 11. Chunking, Flush, and Clear: Mostly Portable Standard APIs
 
-Với batch import, có thể dùng `EntityManager.persist`, `flush` và `clear` của JPA.
+For batch imports, you can use standard JPA `EntityManager.persist`, `flush`, and `clear`.
 
 ```java
 int chunkSize = 100;
@@ -640,22 +640,22 @@ em.flush();
 em.clear();
 ```
 
-### 11.1. Tại sao giúp?
+### 11.1. Why Does It Help?
 
-Một persistence context lưu rất nhiều managed entities có thể tăng:
+A persistence context holding vast numbers of managed entities inflates:
 
 - Memory.
-- Dirty checking overhead.
-- Flush time.
+- Dirty-checking overhead.
+- Flush duration.
 - GC pressure.
 
-Chunking giúp giới hạn số managed entities được giữ đồng thời, tùy mô hình transaction và công việc.
+Chunking caps concurrent managed entities, subject to your transaction model and workload.
 
-### 11.2. Nó không tự bật JDBC batching
+### 11.2. It Does Not Enable JDBC Batching Automatically
 
-`flush()/clear()` là API chuẩn nhưng **không tự bảo đảm provider gom 100 INSERTs thành một JDBC batch**.
+`flush()`/`clear()` are standard APIs, yet **do not guarantee the provider combines 100 `INSERT`s into one JDBC batch**.
 
-Đây chính là ranh giới quan trọng:
+This marks an important boundary:
 
 ```text
 Portable EntityManager chunking
@@ -667,21 +667,21 @@ Provider-specific JDBC batching settings
 Driver + database batch execution
 ```
 
-### 11.3. Cẩn thận với @GeneratedValue(strategy=IDENTITY)
+### 11.3. Watch Out for `@GeneratedValue(strategy=IDENTITY)`
 
-Với Hibernate, `IDENTITY` thường làm khó hoặc hạn chế batching insert vì provider cần ID sau mỗi insert. Những tối ưu batching cần xét ID strategy; không chỉ tăng `hibernate.jdbc.batch_size` rồi kỳ vọng mọi INSERT đều được batch.
+With Hibernate, `IDENTITY` commonly prevents or restricts insert batching because the provider needs each ID right after inserting. Batch optimizations must examine the ID strategy; do not just set `hibernate.jdbc.batch_size` expecting all `INSERT`s to batch.
 
-### 11.4. Clear làm detach các entities
+### 11.4. `clear` Detaches Entities
 
-Sau `em.clear()`, những instances đang giữ không còn managed. Không tiếp tục sửa chúng rồi kỳ vọng dirty checking tự flush. Cần merge/reload hoặc thiết kế loop không cần sửa lại entity cũ.
+After `em.clear()`, previously held instances are no longer managed. Do not continue editing them expecting dirty checking to flush updates. Re-fetch/merge or structure loops so cleared entities need no further edits.
 
-### 11.5. Transaction boundary là vấn đề khác
+### 11.5. Transaction Boundaries Are a Separate Concern
 
-Chunking persistence context không tự chia một transaction lớn thành nhiều commit. Nếu nghiệp vụ yêu cầu commit theo chunks, application service phải thiết kế transaction boundaries, error recovery và idempotency riêng.
+Chunking the persistence context does not split one large transaction into multiple commits. If business requirements demand chunk-level commits, the application service must design explicit transaction boundaries, failure recovery, and idempotency.
 
-## 12. Hibernate JDBC batching: một ví dụ provider-specific rõ ràng
+## 12. Hibernate JDBC Batching: A Clear Provider-Specific Example
 
-Hibernate cung cấp những properties ví dụ:
+Hibernate provides settings such as:
 
 ```properties
 hibernate.jdbc.batch_size=50
@@ -689,7 +689,7 @@ hibernate.order_inserts=true
 hibernate.order_updates=true
 ```
 
-Trong một ứng dụng Spring Boot dùng Hibernate có thể đi qua:
+In a Spring Boot application using Hibernate, this may appear as:
 
 ```properties
 spring.jpa.properties.hibernate.jdbc.batch_size=50
@@ -697,55 +697,55 @@ spring.jpa.properties.hibernate.order_inserts=true
 spring.jpa.properties.hibernate.order_updates=true
 ```
 
-Đây là **Hibernate configuration**, không phải property tiêu chuẩn của Jakarta Persistence.
+This is **Hibernate configuration**, not a Jakarta Persistence standard property.
 
-### 12.1. Tác dụng tổng quát
+### 12.1. General Effects
 
-- `hibernate.jdbc.batch_size`: kích thước JDBC batch tối đa theo provider.
-- `hibernate.order_inserts`: có thể sắp xếp INSERTs giúp batching hiệu quả hơn.
-- `hibernate.order_updates`: có thể sắp xếp UPDATEs để batching hiệu quả hơn và hỗ trợ ổn định thứ tự lock trong một số tình huống.
+- `hibernate.jdbc.batch_size`: maximum JDBC batch size used by the provider.
+- `hibernate.order_inserts`: reorders `INSERT`s to improve batch grouping.
+- `hibernate.order_updates`: reorders `UPDATE`s to aid batching and potentially stabilize lock ordering.
 
-### 12.2. Không đồng nghĩa “50 rows trong một SQL”
+### 12.2. Does Not Mean "50 Rows in One SQL String"
 
-JDBC batching có thể gửi nhiều statement executions theo batch protocol, không nhất thiết chuyển thành một `INSERT ... VALUES (...), (...)` SQL text.
+JDBC batching sends multiple statement executions via batch protocol rather than necessarily rewriting into `INSERT ... VALUES (...), (...)`.
 
-Cần phân biệt:
+Distinguish:
 
 - JDBC batch invocations.
-- Số DML entries.
-- Số round-trips.
-- Số rows affected.
-- Tổng latency.
+- Number of DML entries.
+- Network round trips.
+- Rows affected.
+- End-to-end latency.
 
-### 12.3. Mặt trái và giới hạn
+### 12.3. Trade-Offs and Limits
 
-- Tăng kích thước batch có thể tăng memory/driver buffers.
-- Có thể đổi thứ tự SQL và behavior liên quan constraints/triggers.
-- Lỗi giữa batch cần rollback/error handling cẩn trọng.
-- Một số DML không batch được vì ID generation hoặc driver limitations.
-- Một số version/settings có thể tương tác khác với optimistic locking.
-- Đo thật trên DBMS và workload đích, đặc biệt khi thao tác nhiều bảng.
+- Larger batches increase memory/driver buffers.
+- Reordering alters SQL execution order and trigger/constraint interactions.
+- Mid-batch errors need careful rollback/recovery handling.
+- Some DML cannot batch due to ID strategy or driver constraints.
+- Some versions/settings interact differently with optimistic locking.
+- Benchmark on target DBMS and workloads, especially multi-table operations.
 
-### 12.4. Chọn ngưỡng theo dữ liệu
+### 12.4. Choose Thresholds Empirically
 
-Không có giá trị `batch_size=50` tốt cho mọi ứng dụng. So sánh các mức phù hợp như 20, 50, 100 trong môi trường tương đương và ghi:
+No magic `batch_size=50` fits every application. Compare values like 20, 50, and 100 in matching environments and record:
 
 - Throughput.
 - p95 commit time.
 - DB CPU/waits.
-- Batch execution count.
+- Batch execution counts.
 - Memory/GC.
-- Deadlocks và error rate.
+- Deadlocks and error rates.
 
-## 13. Hibernate batch fetching: giảm N+1 quan hệ
+## 13. Hibernate Batch Fetching: Cutting Relationship N+1s
 
-Hibernate hỗ trợ:
+Hibernate supports:
 
 ```properties
 hibernate.default_batch_fetch_size=32
 ```
 
-và annotation riêng:
+and its proprietary annotation:
 
 ```java
 import org.hibernate.annotations.BatchSize;
@@ -757,11 +757,11 @@ public class Customer {
 }
 ```
 
-Đây không phải `jakarta.persistence.*` API.
+This is not a `jakarta.persistence.*` API.
 
-### 13.1. Cơ chế minh họa
+### 13.1. Illustrative Mechanism
 
-Không batch:
+Without batching:
 
 ```text
 SELECT ... FROM purchase_orders
@@ -771,7 +771,7 @@ SELECT ... FROM customers WHERE id=2
 SELECT ... FROM customers WHERE id=100
 ```
 
-Batch fetching có thể giúp provider nạp nhiều targets một lúc:
+Batch fetching allows the provider to load multiple targets together:
 
 ```sql
 SELECT ...
@@ -779,21 +779,21 @@ FROM customers
 WHERE id IN (?, ?, ...);
 ```
 
-### 13.2. Lợi ích
+### 13.2. Benefits
 
-Giảm số secondary SELECTs khi nhiều associations LAZY cần được tải. Tối ưu này hữu ích nếu không muốn hoặc không thể viết fetch join/projection cho mọi use case.
+Cuts secondary `SELECT` counts when numerous `LAZY` associations must load. Useful when fetch joins or projections cannot easily cover every code path.
 
-### 13.3. Giới hạn
+### 13.3. Limitations
 
-- SQL shape và batch membership phụ thuộc Hibernate.
-- Cache/L1 state có thể làm count khác dự đoán.
-- Batch size lớn có thể gây câu `IN` rất dài.
-- Không giảm số Customer entities cần materialize nếu use case thực sự cần tất cả.
-- Đổi provider có thể mất annotation/configuration hoặc semantics.
+- Exact SQL shapes and batch membership depend on Hibernate.
+- L1/L2 cache state changes observed query counts.
+- Large batch sizes produce very long `IN` clauses.
+- Does not reduce the total Customer entities materialized when all are needed.
+- Switching providers loses the annotation/property or alters behavior.
 
-### 13.4. Portable alternative
+### 13.4. Portable Alternative
 
-Khi biết trước danh sách IDs, một query JPA sử dụng `IN :ids` có thể chủ động tải các targets theo nhóm.
+When target IDs are known beforehand, a standard JPA query with `IN :ids` explicitly loads targets in batches.
 
 ```java
 List<Customer> customers = em.createQuery(
@@ -808,11 +808,11 @@ List<Customer> customers = em.createQuery(
 .getResultList();
 ```
 
-Tuy nhiên phương án này **không đồng nghĩa tự kích hoạt mọi LAZY relationship của Orders**; service phải xây/tiêu thụ kết quả theo nhu cầu. Nó phù hợp khi application có thể điều phối query chủ động, còn `@BatchSize` là một tiện ích fetch orchestration ở tầng provider.
+However, this **does not automatically wire all `LAZY` Order relationships**; the service must assemble or consume the results explicitly. It suits applications able to coordinate queries directly, whereas `@BatchSize` acts as provider-layer fetch orchestration.
 
-## 14. Hibernate SUBSELECT fetch và những trade-off
+## 14. Hibernate SUBSELECT Fetching and Its Trade-Offs
 
-Một extension khác:
+Another extension:
 
 ```java
 import org.hibernate.annotations.Fetch;
@@ -823,41 +823,41 @@ import org.hibernate.annotations.FetchMode;
 private List<OrderLine> lines;
 ```
 
-### 14.1. Mục tiêu
+### 14.1. Goal
 
-Khi nhiều Orders đã được tải, Hibernate có thể dùng một secondary subselect để tải collections liên quan thay vì một SELECT cho từng Order, tùy context và provider behavior.
+Once multiple Orders are loaded, Hibernate can issue a secondary subselect to load related collections instead of one `SELECT` per Order, depending on context and provider behavior.
 
-### 14.2. Khi có lợi
+### 14.2. When Beneficial
 
-- Một use case thường cần lines của nhiều Orders đã load.
-- Fetch join collection gây row multiplication hoặc vấn đề pagination.
-- Dữ liệu phân bố phù hợp subselect strategy.
+- A use case routinely needs lines for many already-loaded Orders.
+- Collection fetch joins cause row multiplication or pagination trouble.
+- Data distributions suit subselect execution.
 
-### 14.3. Những rủi ro
+### 14.3. Risks
 
-- Secondary query có thể tải collections cho nhiều owners hơn dự kiến trong persistence context.
-- Với batch lớn, có thể tạo payload lớn.
-- Query shape phụ thuộc Hibernate.
-- Không phải cú pháp portable JPA.
-- Cần xem chính xác Hibernate version đang dùng.
+- Secondary queries can pull collections for more owners than expected in the persistence context.
+- Large batches can produce massive payloads.
+- Query shape is tightly bound to Hibernate.
+- Not portable JPA syntax.
+- Exact Hibernate version behavior must be checked.
 
-### 14.4. So sánh với `JOIN FETCH`
+### 14.4. Comparing Against `JOIN FETCH`
 
-| Hướng | Chuẩn JPA? | Điểm mạnh | Nguy cơ |
+| Approach | Standard JPA? | Strength | Risk |
 | --- | --- | --- | --- |
-| To-one `JOIN FETCH` | Có | Giảm secondary loads | Over-fetch entity state |
-| To-many `JOIN FETCH` | Có | Dễ dùng cho một aggregate | Row multiplication, pagination |
-| Query children bằng `IN :ids` | Có | Control scope, dễ batch theo page | Cần code điều phối |
-| Hibernate `@BatchSize` | Không | Giảm N+1 khi lazy access | Gắn với Hibernate |
-| Hibernate `@Fetch(SUBSELECT)` | Không | Gom collection fetch | Tải ngoài ý định/large secondary query |
+| To-one `JOIN FETCH` | Yes | Cuts secondary loads | Over-fetches entity state |
+| To-many `JOIN FETCH` | Yes | Convenient for single aggregate | Row multiplication, pagination issues |
+| Query children via `IN :ids` | Yes | Tight scope control, easy per-page batching | Requires orchestration code |
+| Hibernate `@BatchSize` | No | Cuts N+1 on lazy access | Tied to Hibernate |
+| Hibernate `@Fetch(SUBSELECT)` | No | Consolidates collection loads | Unintended/large secondary queries |
 
-Không thể chọn chỉ dựa trên số SQL ít nhất; phải đo rows, bytes, p95 và heap.
+Never pick solely by lowest SQL count; measure rows, bytes, p95, and heap.
 
-## 15. Read-only optimization: projection chuẩn và Hibernate extension
+## 15. Read-Only Optimizations: Standard Projections vs. Hibernate Extensions
 
-Read-only query có thể được tối ưu bằng cách **không tạo managed entity khi không cần**.
+Read-only queries can be optimized by **avoiding managed entities when unnecessary**.
 
-### 15.1. Portable: DTO projection
+### 15.1. Portable: DTO Projection
 
 ```jpql
 SELECT new com.example.shop.dto.OrderSummary(
@@ -867,11 +867,11 @@ FROM PurchaseOrder o
 JOIN o.customer c
 ```
 
-Các DTOs không được JPA quản lý như entity; không có nhu cầu dirty checking cho những DTO đó.
+DTOs are not managed as JPA entities; no dirty tracking is needed for them.
 
-### 15.2. Provider-specific: Hibernate read-only query
+### 15.2. Provider-Specific: Hibernate Read-Only Query
 
-Ví dụ, khi **cần entity results nhưng không muốn Hibernate theo dõi thay đổi với semantics read-only riêng**:
+For example, when **entity objects are genuinely needed without Hibernate dirty-tracking snapshots under Hibernate's read-only semantics**:
 
 ```java
 jakarta.persistence.TypedQuery<PurchaseOrder> jpaQuery =
@@ -889,21 +889,21 @@ List<PurchaseOrder> orders =
     hibernateQuery.getResultList();
 ```
 
-Đây là code dành cho Hibernate; dùng raw/type cast tùy compiler/generics API version có thể cần điều chỉnh.
+This is Hibernate-specific code; raw/type casts may need adjustment depending on your compiler and Hibernate version generics.
 
-### 15.3. Cảnh báo quan trọng
+### 15.3. Important Warning
 
-Read-only trong Hibernate có thể thay đổi dirty checking/snapshot behavior; **không coi đó là một chế độ lock read-only hoặc bằng chứng dữ liệu sẽ không bao giờ bị ghi**.
+Hibernate read-only mode alters dirty-checking/snapshot behavior; **never treat it as a database read-only lock or a guarantee that data cannot be mutated**.
 
-Không dùng `setReadOnly(true)` trên query nếu cùng transaction cần sửa những entity được trả về và mong JPA tự flush như thông thường.
+Do not use `setReadOnly(true)` on queries whose returned entities will later be modified inside the same transaction expecting normal JPA dirty flush.
 
-### 15.4. Chọn theo contract
+### 15.4. Choose by Contract
 
-Nếu màn hình chỉ cần ba cột, projection đơn giản và ít phụ thuộc hơn. Chỉ dùng provider read-only entity mode khi có lý do thật sự cần entities, đã hiểu semantics và đã đo lợi ích.
+If a screen displays three columns, projections are simpler and carry fewer dependencies. Reserve provider read-only entity modes for cases genuinely requiring entities, once semantics are understood and gains measured.
 
-## 16. JDBC fetch size: API chuẩn, hiệu quả không portable
+## 16. JDBC Fetch Size: Standard API, Unportable Effectiveness
 
-JDBC có API chuẩn:
+JDBC offers a standard API:
 
 ```java
 PreparedStatement statement =
@@ -912,44 +912,44 @@ PreparedStatement statement =
 statement.setFetchSize(100);
 ```
 
-Đó là một hint đối với JDBC driver về số rows nên lấy ở mỗi lượt fetch, không phải cam kết provider/driver buộc thực hiện đúng.
+This is a hint to the JDBC driver regarding how many rows to retrieve per fetch batch, not a hard guarantee providers/drivers must obey identically.
 
-Trong Hibernate có thể dùng cấu hình riêng như:
+Hibernate exposes a proprietary configuration such as:
 
 ```properties
 hibernate.jdbc.fetch_size=100
 ```
 
-### 16.1. Vùng giao nhau
+### 16.1. Where They Intersect
 
-- `PreparedStatement.setFetchSize` là JDBC API chuẩn.
-- Việc provider tự đặt fetch size lên statements do JPA tạo là vấn đề integration/cấu hình.
-- Hiệu quả thực tế phụ thuộc driver, cursor mode, transaction, DBMS và result shape.
+- `PreparedStatement.setFetchSize` is a standard JDBC API.
+- Whether a JPA provider applies fetch size onto statements it creates is an integration/configuration question.
+- Real behavior depends on driver, cursor mode, transaction, DBMS, and result shape.
 
-### 16.2. Fetch size khác page size
+### 16.2. Fetch Size Differs from Page Size
 
-- **Page size**: số kết quả logic application muốn trả.
-- **Fetch size**: hint về số rows driver lấy theo các đợt.
+- **Page size**: logical result limit returned to the application.
+- **Fetch size**: hint on rows fetched per driver round trip.
 
-Một query trả 100.000 rows với fetch size 100 vẫn có thể đưa 100.000 rows vào JVM nếu application duyệt toàn bộ.
+A query matching 100,000 rows with `fetchSize=100` still delivers 100,000 rows into the JVM if the app reads them all.
 
-### 16.3. Không bật streaming để giữ connection quá lâu
+### 16.3. Do Not Hold Connections Open Excessively via Streaming
 
-Stream/cursor có thể giúp giảm peak memory nhưng giữ database connection và transaction mở lâu. Cần quản lý resources, timeouts và workload thật.
+Streaming/cursors reduce peak memory at the cost of holding DB connections and transactions open longer. Manage resource lifetimes, timeouts, and real load carefully.
 
-## 17. L2 cache: phần chuẩn và phần riêng
+## 17. L2 Cache: Standard Parts and Proprietary Parts
 
-JPA có những thành phần cache tiêu chuẩn:
+JPA includes standard cache constructs:
 
 - `@Cacheable`.
-- `SharedCacheMode` trong cấu hình persistence unit.
+- `SharedCacheMode` in persistence-unit settings.
 - `EntityManagerFactory.getCache()`.
 - `Cache.contains()`, `evict()`, `evictAll()`.
-- `CacheRetrieveMode` và `CacheStoreMode` cùng query hints tương ứng.
+- `CacheRetrieveMode` and `CacheStoreMode` with matching query hints.
 
-### 17.1. Cấu hình cache qua chuẩn
+### 17.1. Configuring Cache via the Standard
 
-Ví dụ entity:
+Example entity:
 
 ```java
 @Entity
@@ -959,15 +959,15 @@ public class Product {
 }
 ```
 
-Trong `persistence.xml` có thể khai báo:
+In `persistence.xml`:
 
 ```xml
 <shared-cache-mode>ENABLE_SELECTIVE</shared-cache-mode>
 ```
 
-Hành vi thực tế của shared/L2 cache phụ thuộc việc provider có hỗ trợ và được cấu hình cache backend phù hợp.
+Actual shared/L2 cache behavior depends on provider support and configuring an underlying cache backend.
 
-### 17.2. Standard query cache modes
+### 17.2. Standard Query Cache Modes
 
 ```java
 query.setHint(
@@ -981,34 +981,34 @@ query.setHint(
 );
 ```
 
-Các hint này liên quan chính sách truy xuất/lưu shared entity cache khi được hỗ trợ, không đồng nghĩa một **query result cache** portable.
+These hints control shared entity cache retrieval/storage policies when supported; they do not establish a portable **query result cache**.
 
-### 17.3. Provider-specific L2 cache
+### 17.3. Provider-Specific L2 Caches
 
-Hibernate có provider-specific cache region annotations/configuration và cache provider integrations. EclipseLink có shared cache settings, cache coordination và invalidation riêng.
+Hibernate offers proprietary cache-region annotations/settings and cache provider integrations. EclipseLink has its own shared cache settings, cache coordination, and invalidation.
 
-Chi phí phụ thuộc tăng khi application dựa vào:
+Dependency cost rises when applications depend on:
 
-- Tên cache regions.
-- Concurrency strategy.
-- Query cache configuration.
+- Cache region names.
+- Concurrency strategies.
+- Query cache settings.
 - Distributed cache invalidation.
 - Provider-specific fetch/cache hints.
-- Cache metrics API.
+- Cache metrics APIs.
 
-### 17.4. Query cache không phải JPA standard feature chung
+### 17.4. Query Cache Is Not a Shared Standard JPA Feature
 
-Nếu bật Hibernate query cache bằng cấu hình/hints riêng, không tự coi mọi provider sẽ hiểu cùng properties. Query cache còn có consistency/invalidations và cache-key considerations riêng.
+Enabling Hibernate's query cache via proprietary settings/hints does not mean another provider understands them. Query caches also bring distinct invalidation, consistency, and cache-key trade-offs.
 
-### 17.5. Cache không thay correctness
+### 17.5. Caching Does Not Replace Correctness
 
-Một Product từ cache có thể là dữ liệu cũ nếu external writer hoặc bulk DML cập nhật DB không có invalidation thích hợp. Đo cache hit rate phải đi cùng stale-data policy và consistency requirements.
+Cached Products can serve stale data when external writers or bulk DML modify the DB without proper invalidation. Measuring cache hit rates must go hand in hand with stale-data policies and consistency requirements.
 
-## 18. Standard query hints và provider hints
+## 18. Standard Query Hints vs. Provider Hints
 
-JPA có `Query.setHint(String, Object)`, nhưng **cơ chế set hint chuẩn không biến mọi hint name thành portable**.
+JPA offers `Query.setHint(String, Object)`, yet **a standard API for setting hints does not make every hint name portable**.
 
-### 18.1. Ví dụ hint chuẩn
+### 18.1. Standard Hint Example
 
 ```java
 query.setHint(
@@ -1017,35 +1017,35 @@ query.setHint(
 );
 ```
 
-Timeout hint thường được diễn đạt bằng milliseconds theo contract; nhưng khả năng hỗ trợ, cách enforced và exception timing phụ thuộc provider/DBMS.
+The timeout hint is normally expressed in milliseconds per contract; actual support, enforcement, and exception timing depend on provider and DBMS.
 
-Một số hints chuẩn khác liên quan cache và fetch graphs như đã đề cập.
+Other standard hints govern caching and fetch graphs as covered earlier.
 
-### 18.2. Hint riêng được truyền qua cùng API
+### 18.2. Proprietary Hints Pass Through the Same API
 
 ```java
 query.setHint("some.provider.option", value);
 ```
 
-Dù `setHint` là phương thức JPA, chuỗi `some.provider.option` có thể là extension. Nếu provider không nhận, hint có thể không được áp dụng hoặc được xử lý theo quy tắc implementation.
+Although `setHint` is standard JPA, the key `some.provider.option` can be an extension. Unrecognized providers may silently ignore it or apply implementation-specific handling.
 
-### 18.3. Query timeout không phải một phép tối ưu latency
+### 18.3. Query Timeout Is Not a Latency Optimization
 
-Timeout giúp giới hạn thời gian chờ trong những điều kiện có thể thực thi; nó **không làm SQL tự chạy nhanh hơn**. Khi timeout xảy ra, request thất bại hoặc bị hủy theo semantics từng tầng.
+Timeouts bound wait durations where supported; they **never make SQL execute faster**. When timeouts trigger, requests fail or cancel per layer semantics.
 
-### 18.4. Lock hints cũng cần cân nhắc
+### 18.4. Lock Hints Also Require Caution
 
-`jakarta.persistence.lock.timeout` và lock modes thuộc JPA, nhưng database lock behavior, NOWAIT/WAIT/SKIP LOCKED support và dialect SQL có thể khác.
+`jakarta.persistence.lock.timeout` and lock modes belong to JPA, yet DB lock behaviors, `NOWAIT`/`WAIT`/`SKIP LOCKED` support, and SQL dialects vary.
 
-Đổi `PESSIMISTIC_WRITE` chỉ để “đỡ retry” có thể tăng lock contention và throughput giảm. Locking là quyết định correctness/concurrency trước, performance sau.
+Switching to `PESSIMISTIC_WRITE` just to "avoid retries" can amplify lock contention and tank throughput. Locking is a correctness/concurrency decision first, performance second.
 
-### 18.5. Xác nhận hint có hiệu lực
+### 18.5. Verify Hints Actually Take Effect
 
-Không dừng ở code compile hoặc `Query.setHint()` không ném exception. Đo lại SQL behavior, timeout, cache statistics hoặc provider logs theo scenario phù hợp.
+Do not stop because code compiles or `Query.setHint()` throws no error. Verify SQL behavior, timeouts, cache statistics, or provider logs under matching test scenarios.
 
-## 19. Native SQL: API chuẩn, nội dung SQL có thể phụ thuộc DB
+## 19. Native SQL: Standard API, Potentially DB-Dependent SQL Content
 
-JPA chuẩn có:
+Standard JPA provides:
 
 ```java
 Query query = em.createNativeQuery(
@@ -1053,15 +1053,15 @@ Query query = em.createNativeQuery(
 );
 ```
 
-**`createNativeQuery()` là API chuẩn**, nhưng nội dung SQL được gửi xuống database và có thể phụ thuộc SQL dialect.
+**`createNativeQuery()` is a standard API**, yet the SQL string executes directly against the database and can depend on SQL dialects.
 
-### 19.1. Trường hợp dùng SQL portable subset
+### 19.1. Using a Portable SQL Subset
 
-Một `SELECT ... WHERE ...` cơ bản có thể chạy trên nhiều DBMS, với những khác biệt về boolean literals, functions, quoting và data types.
+Basic `SELECT ... WHERE ...` queries can run on many DBMSs, modulo differences in boolean literals, functions, identifier quoting, and data types.
 
-Không vì gọi `createNativeQuery()` mà tự động kết luận mọi SQL đều vendor-locked; cũng không vì API chuẩn mà kết luận query portable.
+Do not declare every `createNativeQuery()` vendor-locked, nor assume calling the standard API makes arbitrary SQL portable.
 
-### 19.2. Trường hợp database-specific rõ ràng
+### 19.2. Clearly Database-Specific Cases
 
 PostgreSQL:
 
@@ -1071,72 +1071,72 @@ FROM events
 WHERE payload @> '{"type":"payment"}'::jsonb;
 ```
 
-Syntax `@>` và cast `::jsonb` phụ thuộc PostgreSQL.
+Syntax `@>` and cast `::jsonb` are PostgreSQL-specific.
 
-### 19.3. Vì sao dùng native SQL?
+### 19.3. Why Use Native SQL?
 
-- Cần window function hoặc cú pháp mà JPQL version hiện tại không biểu đạt đủ.
-- Cần recursive CTE đặc thù.
-- Cần JSON/array/full-text operators.
-- Cần vendor optimizer hints hoặc execution plan features.
-- Cần một báo cáo aggregate rất phức tạp.
-- Cần truy cập view/materialized view hoặc database features.
+- Window functions or syntax unavailable in your JPQL version.
+- Specialized recursive CTEs.
+- JSON/array/full-text operators.
+- Vendor optimizer hints or execution-plan controls.
+- Highly complex aggregate reporting.
+- Querying database views, materialized views, or specialized engine features.
 
-Một số phiên bản JPQL/HQL/provider đã hỗ trợ thêm những tính năng này; phải phân biệt standard JPQL version và provider extension.
+Newer JPQL/HQL/provider releases support more of these features natively; distinguish standard JPQL versions from provider extensions.
 
-### 19.4. Chi phí phụ thuộc
+### 19.4. Dependency Costs
 
-- Phải viết SQL theo DBMS.
-- Các cột trả về và result mapping phải được bảo trì.
-- Dễ bị phụ thuộc tên bảng/cột hơn JPQL.
-- Đổi naming strategy không tự sửa native SQL.
-- Unit tests với in-memory DB khác production có thể không chạy.
+- Must maintain DBMS-specific SQL.
+- Returned columns and result mappings need manual upkeep.
+- Tighter coupling to physical table/column names than JPQL.
+- Changing naming strategies won't rewrite native SQL strings.
+- Unit tests on different in-memory DBs may fail to parse vendor SQL.
 
-### 19.5. Đừng cấm native SQL vì khẩu hiệu portability
+### 19.5. Do Not Ban Native SQL Out of Dogmatic Portability Slogans
 
-Nếu truy vấn báo cáo chỉ chạy trên PostgreSQL và native SQL được đo nhanh hơn nhiều, rõ ràng hơn, có test và nằm trong repository boundary, đó có thể là lựa chọn kỹ thuật phù hợp.
+If a reporting query runs strictly on PostgreSQL and measured native SQL is far faster, clearer, tested, and encapsulated inside a repository boundary, it can be the right engineering choice.
 
-## 20. Hibernate HQL extension và SQL dialect features
+## 20. Hibernate HQL Extensions and SQL Dialect Features
 
-Hibernate thường cung cấp HQL có phạm vi biểu thức/tính năng rộng hơn JPQL chuẩn tương ứng. Một query chạy trong Hibernate `createQuery` không chắc là portable JPQL nếu nó dùng HQL-specific constructs.
+Hibernate often extends HQL beyond strict standard JPQL. A query passing Hibernate `createQuery` is not automatically portable JPQL if it relies on HQL-specific constructs.
 
-### 20.1. Cảnh báo
+### 20.1. Warning
 
-Một ứng dụng có thể viết:
+Code like:
 
 ```java
 em.createQuery("... HQL-specific syntax ...");
 ```
 
-vẫn sử dụng `EntityManager` chuẩn ở entrypoint, nhưng **query string không còn được bảo đảm portable**.
+still enters through standard `EntityManager`, yet **the query string is no longer guaranteed portable**.
 
-### 20.2. Cách kiểm soát
+### 20.2. How to Stay in Control
 
-- Tài liệu hóa query nào là JPQL chuẩn và query nào là Hibernate HQL extension.
-- Test với provider khác nếu portability là yêu cầu.
-- Giữ những queries đặc thù ở repository/adapter riêng.
-- Không để một extension cú pháp rò khắp application services.
+- Document which queries are standard JPQL vs. Hibernate HQL extensions.
+- Test against alternate providers when portability is genuinely required.
+- Isolate specialized queries inside dedicated repositories/adapters.
+- Prevent syntax extensions from leaking throughout application services.
 
-### 20.3. Đổi provider phải xét nhiều hơn Java imports
+### 20.3. Switching Providers Touches More Than Java Imports
 
-Một migration Hibernate → EclipseLink có thể cần xem:
+Migrating Hibernate → EclipseLink can affect:
 
 - HQL-specific syntax.
-- Cache config/hints.
-- Lazy-loading/enhancement behavior.
+- Cache configuration and hints.
+- Lazy-loading and bytecode enhancement behavior.
 - Flush ordering.
 - ID generation.
 - SQL dialect assumptions.
 - Entity graph execution.
 - Lock timeout support.
 - Native SQL result mappings.
-- Statistics/tracing integration.
+- Statistics and tracing integrations.
 
-## 21. EclipseLink-specific optimization cũng tồn tại
+## 21. EclipseLink-Specific Optimizations Also Exist
 
-Không chỉ Hibernate mới có extensions.
+Hibernate is not the only provider with proprietary extensions.
 
-EclipseLink có những tối ưu và query hints riêng, ví dụ batch reading/prefetching, cache usage và statement/query tuning. Một ví dụ dạng annotation provider-specific là:
+EclipseLink offers its own optimizations and query hints—such as batch reading/prefetching, cache configuration, and statement/query tuning. A provider-specific annotation example:
 
 ```java
 import org.eclipse.persistence.annotations.BatchFetch;
@@ -1147,65 +1147,65 @@ import org.eclipse.persistence.annotations.BatchFetchType;
 private Customer customer;
 ```
 
-### 21.1. Tinh thần của extension
+### 21.1. Purpose of the Extension
 
-Một use case có thể được hưởng lợi từ việc EclipseLink nhóm queries để tải các relationship targets theo chiến lược nó hỗ trợ.
+A use case can benefit when EclipseLink batches queries to load association targets via its supported fetching strategies.
 
-### 21.2. Khả năng chuyển đổi
+### 21.2. Interchangeability
 
-Hibernate `@BatchSize` và EclipseLink `@BatchFetch` **không phải cùng annotation** hoặc cùng hợp đồng API. Chúng có thể hướng tới vấn đề tương tự, nhưng runtime SQL và cache behavior cần kiểm chứng.
+Hibernate `@BatchSize` and EclipseLink `@BatchFetch` **are neither the same annotation** nor the same API contract. While targeting similar N+1 problems, generated SQL and cache behavior must be tested directly.
 
-### 21.3. Không đưa annotation của hai providers lên cùng một entity một cách vô thức
+### 21.3. Never Blindly Mix Two Providers' Annotations on One Entity
 
-Việc classpath chứa cả `org.hibernate.annotations.*` và `org.eclipse.persistence.annotations.*` không tạo một giải pháp portable. Nó dễ làm metadata phức tạp và khó dự đoán mỗi provider xử lý gì.
+Putting both `org.hibernate.annotations.*` and `org.eclipse.persistence.annotations.*` on the classpath and same entity does not produce portability. It clutters metadata and makes provider behavior hard to predict.
 
-Nếu thật sự cần hỗ trợ nhiều providers, ưu tiên:
+When genuinely supporting multiple providers, prefer:
 
-- JPA mappings chuẩn ở entity.
-- Provider-specific properties trong bootstrap/config module.
-- Provider adapter hoặc repository riêng cho các tối ưu chuyên biệt.
-- Tests trên từng provider.
+- Standard JPA entity mappings.
+- Provider-specific properties isolated in bootstrap/config modules.
+- Separate provider adapters or repositories for specialized optimizations.
+- Automated tests run on each provider.
 
-### 21.4. Kiểm tra version và supported hints
+### 21.4. Check Versions and Supported Hints
 
-Các extension provider thay đổi theo version. Không copy một query hint từ blog cũ rồi cho rằng nó còn hiệu lực trên phiên bản đang chạy.
+Provider extensions evolve across versions. Never copy an old blog query hint assuming it still applies on your runtime version.
 
-## 22. Hibernate StatelessSession: đánh đổi lớn hơn batching
+## 22. Hibernate `StatelessSession`: A Bigger Trade-Off Than Batching
 
-Trong một số workload nhập/xuất khối lượng lớn, Hibernate cung cấp `StatelessSession` — API riêng không thuộc `EntityManager` chuẩn.
+For heavy bulk ingestion/export workloads, Hibernate offers `StatelessSession`—a proprietary API outside standard `EntityManager`.
 
-### 22.1. Vì sao có thể nhanh?
+### 22.1. Why Can It Be Fast?
 
-Một stateless session giảm một số overhead liên quan persistence context, automatic dirty checking, entity lifecycle và caching behavior so với Session thông thường.
+A stateless session removes persistence-context management, automatic dirty checking, entity lifecycle tracking, and caching overhead compared to regular stateful `Session`s.
 
-### 22.2. Giá phải trả
+### 22.2. Price Paid
 
-Không được áp các giả định của managed JPA entities vào stateless operations:
+Managed-JPA entity assumptions do not apply to stateless operations:
 
-- Không có persistence context/identity map thông thường.
-- Không có automatic dirty checking theo JPA entity lifecycle.
-- Cascades, callbacks, collection handling và interceptor behaviors có thể khác.
-- Cần quản lý insert/update/delete và transaction semantics rõ.
-- Có thể tạo aliasing hoặc stale-state issues nếu chuyển đổi giữa session types thiếu kiểm soát.
+- No standard persistence context/identity map.
+- No automatic dirty checking along the JPA lifecycle.
+- Cascades, callbacks, collection handling, and interceptors differ.
+- Inserts, updates, deletes, and transactions require explicit handling.
+- Mixing stateful and stateless sessions carelessly risks aliasing and stale state.
 
-### 22.3. Khi nào hợp lý?
+### 22.3. When Is It Reasonable?
 
-- ETL/batch import có dữ liệu độc lập.
-- Khối lượng rất lớn, measured bottleneck là persistence context overhead.
-- Workload đơn giản, không cần đầy đủ entity lifecycle.
-- Có dedicated integration tests và recovery strategy.
+- ETL/batch imports operating on independent rows.
+- Very high volume where measured persistence-context overhead is the bottleneck.
+- Simple entity shapes needing no full entity lifecycle.
+- Covered by dedicated integration tests and recovery logic.
 
-### 22.4. Khi nào không nên dùng?
+### 22.4. When Should You Avoid It?
 
-Nếu use case cần đầy đủ cascade/orphanRemoval, entity listeners, optimistic version handling và domain aggregate semantics, đừng dùng `StatelessSession` chỉ vì muốn “nhanh hơn”.
+If the use case depends on full cascades/`orphanRemoval`, entity listeners, optimistic versioning, and domain aggregate invariants, do not adopt `StatelessSession` merely chasing "more speed."
 
-### 22.5. Tư duy lựa chọn
+### 22.5. Selection Mindset
 
-Nếu JPA chunking + Hibernate JDBC batching đủ nhanh và đơn giản, chưa có lý do chuyển sang một API khác hẳn lifecycle semantics.
+If standard JPA chunking + Hibernate JDBC batching already runs fast enough cleanly, there is no reason to adopt an API with drastically altered lifecycle semantics.
 
-## 23. @DynamicUpdate và các extension ánh xạ khác
+## 23. `@DynamicUpdate` and Other Mapping Extensions
 
-Hibernate có những annotations như:
+Hibernate includes annotations such as:
 
 ```java
 import org.hibernate.annotations.DynamicUpdate;
@@ -1217,35 +1217,36 @@ public class Product {
 }
 ```
 
-### 23.1. Ý tưởng
+### 23.1. Idea
 
-Hibernate có thể tạo SQL UPDATE chỉ chứa những cột bị thay đổi thay vì một mẫu UPDATE cố định theo entity, tùy state và configuration.
+Hibernate can generate SQL `UPDATE`s updating only modified columns instead of a fixed per-entity `UPDATE` template, depending on entity state and config.
 
-### 23.2. Không phải lúc nào cũng lợi
+### 23.2. Not Always Beneficial
 
-- Có thể giảm dữ liệu ghi với entity nhiều cột.
-- Nhưng có thể sinh nhiều SQL statement shapes hơn.
-- Driver/DB statement caching có thể kém hiệu quả.
-- Cần dirty state phù hợp, detached workflows và mapping semantics rõ.
-- Không tự thay thế optimistic locking.
+- Reduces written columns on very wide entities.
+- Yet generates more distinct SQL statement shapes.
+- Can reduce driver/DB prepared-statement cache reuse and JDBC batching.
+- Requires clean dirty-state tracking, careful detached workflows, and clear mappings.
+- Never replaces optimistic locking.
 
-### 23.3. Lựa chọn portable thay thế
+### 23.3. Portable Alternatives
 
-Một số use cases nên tránh update nguyên entity không cần thiết bằng cách:
+Often you can avoid unnecessary whole-entity updates via:
 
-- Dùng domain methods chỉ thay fields cần sửa.
-- Đặt fetch plan phù hợp.
-- Dùng JPQL bulk update khi semantics cho phép.
-- Tách aggregate hoặc write model nếu entity quá lớn.
-- Thiết kế DTO update command tránh merge partial graph.
+- Narrow domain methods mutating only required fields.
+- Tailored fetch plans.
+- JPQL bulk updates when semantics allow.
+- Splitting wide aggregates or write models.
+- Command/DTO update flows avoiding partial graph merges.
 
-Không có một annotation provider-specific nào sửa được một domain model có responsibilities quá rộng.
+No provider-specific annotation fixes an overly bloated domain model with unfocused responsibilities.
 
-## 24. Indexes và physical schema: tối ưu vượt khỏi JPA provider
+## 24. Indexes and Physical Schema: Optimizations Beyond the JPA Provider
 
-Một ứng dụng có thể dùng JPA chuẩn:
+An app can declare standard JPA metadata:
 
 ```java
+@Entity
 @Table(
     name = "products",
     indexes = @Index(
@@ -1255,46 +1256,46 @@ Một ứng dụng có thể dùng JPA chuẩn:
 )
 ```
 
-`@Index` cung cấp metadata cho schema generation. Nhưng database production thường được quản lý bằng migrations.
+`@Index` supplies metadata for schema generation. Yet production schemas are typically managed via migrations.
 
-### 24.1. Portable ở mức ý định
+### 24.1. Portable at Intent Level
 
-“Có index phục vụ filter status và sort created_at” là một **ý định thiết kế chung**.
+"Having an index supporting `status` filtering and `created_at` sorting" is a **general design intent**.
 
-### 24.2. Phụ thuộc database ở mức thực hiện
+### 24.2. Database-Dependent at Implementation Level
 
-Mỗi DBMS có thể khác về:
+DBMSs vary in:
 
 - B-tree/Hash/GiST/GIN/index types.
 - Partial/filtered indexes.
 - Expression/function indexes.
-- INCLUDE columns.
+- `INCLUDE` columns.
 - Clustering/partitioning.
 - Index visibility.
-- Lock impact khi build index online.
-- Execution plan và cardinality estimates.
+- Locking impact during online builds.
+- Execution plans and cardinality estimates.
 
-### 24.3. Không coi mọi index là provider-specific JPA optimization
+### 24.3. Do Not Call Every Index a Provider-Specific JPA Optimization
 
-Một index PostgreSQL được tạo bằng Flyway không phải “Hibernate optimization” dù Hibernate hưởng lợi khi query chạy. Nó là **database-specific physical optimization**.
+A PostgreSQL index created via Flyway is not a "Hibernate optimization" even though Hibernate queries benefit. It is a **database-specific physical optimization**.
 
-### 24.4. Lựa chọn tối ưu theo bottleneck
+### 24.4. Match Optimization to the Bottleneck
 
-Nếu một SQL query chậm vì thiếu index, đổi `JOIN FETCH` thành Hibernate `@BatchSize` không chắc giải quyết nguyên nhân.
+If a SQL query runs slowly due to a missing index, replacing `JOIN FETCH` with Hibernate `@BatchSize` will not fix the root cause.
 
-Hãy dùng `EXPLAIN`/`EXPLAIN ANALYZE` theo DBMS trong môi trường phù hợp để xem plan, rows scanned, buffers và waits.
+Use DBMS `EXPLAIN`/`EXPLAIN ANALYZE` in a suitable environment to inspect plans, scanned rows, buffers, and wait events.
 
-## 25. Chuẩn hóa đo lường trước khi quyết định phụ thuộc
+## 25. Standardizing Measurements Before Accepting Dependencies
 
-Một quyết định “bật extension hay không” phải dựa vào số liệu.
+Any decision on "whether to adopt an extension" must rest on evidence.
 
-### 25.1. Thiết lập baseline
+### 25.1. Establish a Baseline
 
-Ví dụ môi trường test cố định:
+Example fixed test environment:
 
 ```text
-DBMS: PostgreSQL (cùng major version mục tiêu)
-JPA provider: Hibernate (version đã pin)
+DBMS: PostgreSQL (matching target major version)
+JPA provider: Hibernate (pinned version)
 Dataset: 10,000 Orders / 10,000 Customers
 Page size: 50
 Cache state: cold L1; L2 disabled
@@ -1302,96 +1303,96 @@ Concurrency: 20 virtual users
 Measurements: 2 min warm-up, 10 min observation
 ```
 
-Đây là **mẫu thiết kế benchmark**, không phải số đo thực tế.
+This is a **benchmark template**, not real measured output.
 
-### 25.2. Chỉ số tối thiểu
+### 25.2. Minimum Metrics
 
-| Metric | Vì sao quan trọng |
+| Metric | Why It Matters |
 | --- | --- |
-| SQL execution count/request | Phát hiện round-trip/N+1 |
-| p50/p95/p99 request latency | Hiểu phản hồi của user và tail |
-| JDBC total duration/request | Phân biệt SQL time với ORM/app time |
-| SQL rows/bytes returned | Phát hiện row multiplication |
-| Entity/collection loads | Đánh giá hydration/persistence context |
-| Heap allocation/GC | Phát hiện over-fetching |
-| DB CPU/IO/waits | Không tối ưu app bằng cách đẩy nặng lên DB |
-| Connection pool utilization | Biết contention do connection |
-| Error/timeout rate | Không đánh đổi correctness/reliability |
+| SQL execution count/request | Detects round trips / N+1 |
+| p50/p95/p99 request latency | Reflects user response and tail behavior |
+| JDBC total duration/request | Separates SQL time from ORM/app work |
+| SQL rows/bytes returned | Exposes row multiplication |
+| Entity/collection loads | Quantifies hydration / persistence context work |
+| Heap allocation/GC | Spots over-fetching |
+| DB CPU/IO/waits | Prevents speeding up app by overloading DB |
+| Connection pool utilization | Identifies connection contention |
+| Error/timeout rate | Ensures performance doesn't break reliability |
 
-### 25.3. Cẩn thận với Hibernate Statistics
+### 25.3. Be Careful with Hibernate `Statistics`
 
-`org.hibernate.stat.Statistics` có các counters như `getEntityLoadCount()` và `getPrepareStatementCount()`. Đây là công cụ hữu ích, nhưng **prepare count không luôn bằng SQL executions**; global counters cũng có thể chứa hoạt động của những requests khác.
+`org.hibernate.stat.Statistics` exposes counters like `getEntityLoadCount()` and `getPrepareStatementCount()`. While useful, **prepare count does not always equal SQL executions**; global counters also aggregate concurrent requests.
 
-Khi cần exact JDBC execute count theo request, dùng JDBC/DataSource instrumentation phù hợp hoặc tracing per-request.
+For exact per-request JDBC execution counts, use proper JDBC/`DataSource` instrumentation or per-request tracing.
 
-### 25.4. Đo thời gian đúng phạm vi
+### 25.4. Time the Right Scope
 
-Một timer quanh `getResultList()` có thể bỏ sót:
+Timing strictly around `getResultList()` can miss:
 
-- LAZY access khi DTO mapping.
-- JSON serialization sau repository.
-- Flush/commit của write transaction.
-- Pool wait hoặc retry ngoài đoạn timer.
+- `LAZY` loading triggered during DTO mapping.
+- JSON serialization post-repository.
+- Flush/commit inside write transactions.
+- Pool acquisition waits or retries outside the block.
 
-Đo cả operation-level và end-to-end để tránh chẩn đoán sai.
+Measure both operation-level and end-to-end spans to avoid misdiagnosis.
 
-### 25.5. So sánh đồng thời nhiều hướng
+### 25.5. Compare Approaches Side by Side
 
-Nên chạy:
+Evaluate in order:
 
 1. Baseline mapping/query.
 2. Portable JPQL projection.
 3. Portable fetch join.
-4. Portable EntityGraph.
+4. Portable `EntityGraph`.
 5. Hibernate batch fetching.
-6. Native SQL/DB extension nếu cần.
+6. Native SQL/DB extensions if needed.
 
-**Không cần dùng mọi bước trên một production path.** Mục tiêu là chứng minh hướng nào đạt SLO và chi phí chấp nhận được.
+**You do not need every technique in production.** The goal is proving which approach meets SLOs with acceptable dependency cost.
 
-## 26. Bảng kết quả minh họa
+## 26. Illustrative Comparison Table
 
-Giả sử một API trả 50 Orders + Customer name, dataset gồm nhiều Customers khác nhau và cache lạnh.
+Assume an API returning 50 Orders + Customer name, across many distinct Customers with cold caches.
 
-| Phương án | SQL executions* | Managed entities loaded* | p95 latency* | Khả chuyển |
+| Approach | SQL Executions* | Managed Entities Loaded* | p95 Latency* | Portability |
 | --- | ---: | ---: | ---: | --- |
-| LAZY N+1 | 51 | ~100 | 240 ms | API chuẩn, query pattern kém |
-| `JOIN FETCH` | 1 | ~100 | 46 ms | JPA chuẩn |
-| `EntityGraph` | 1–vài | ~100 | 50 ms | JPA chuẩn; SQL tùy provider |
-| DTO projection | 1 | ~0 cho Order/Customer scalar DTO | 32 ms | JPA chuẩn |
+| `LAZY` N+1 | 51 | ~100 | 240 ms | Standard API, poor query pattern |
+| `JOIN FETCH` | 1 | ~100 | 46 ms | Standard JPA |
+| `EntityGraph` | 1–a few | ~100 | 50 ms | Standard JPA; SQL provider-dependent |
+| DTO projection | 1 | ~0 for scalar Order/Customer DTO | 32 ms | Standard JPA |
 | Hibernate batch fetch 16 | ~5 | ~100 | 76 ms | Hibernate-specific |
-| Native DB-optimized query | 1 | ~0 nếu scalar DTO | 25 ms | SQL/DB-specific |
+| Native DB-tuned query | 1 | ~0 if scalar DTO | 25 ms | SQL/DB-specific |
 
-*Các số hoàn toàn **minh họa**, không phải benchmark đã chạy. Thực tế thay đổi theo dataset, cache, SQL, provider, DBMS và load.*
+*Numbers are purely **illustrative**, not benchmarked results. Real figures depend on datasets, caches, SQL, providers, DBMSs, and load.*
 
-### 26.1. Cách diễn giải
+### 26.1. How to Interpret
 
-Nếu DTO projection 32 ms đã đáp ứng SLO p95 dưới 100 ms, native SQL 25 ms có thể chưa đáng đánh đổi portability, test và maintenance.
+If the 32 ms DTO projection already satisfies a p95 SLO under 100 ms, a 25 ms native SQL query is rarely worth the lost portability, test overhead, and maintenance cost.
 
-Nếu một báo cáo chạy hàng triệu lần mỗi giờ, chênh lệch nhỏ có thể tạo tiết kiệm đáng kể; khi đó extension có thể hợp lý.
+Conversely, if a report runs millions of times an hour, even modest gains can produce substantial infrastructure savings, justifying an isolated extension.
 
-### 26.2. Đừng chọn bằng chênh lệch ngẫu nhiên
+### 26.2. Do Not Pick Based on Random Noise
 
-Một lần chạy 25 ms và 32 ms chưa chứng minh hơn nhau. Cần nhiều samples, warm-up, variation estimates, tải đại diện và validation kết quả business.
+Single runs showing 25 ms vs. 32 ms prove nothing. Gather repeated samples after warm-up, track variance, apply representative load, and validate business outputs.
 
-### 26.3. Hiệu năng không phải thước đo duy nhất
+### 26.3. Speed Is Never the Only Metric
 
-Một hướng nhanh hơn nhưng sai tenant authorization, bypass optimistic locking hoặc gây stale cache là **không đạt yêu cầu**.
+A faster path that leaks tenant data, bypasses optimistic locking, or reads stale caches **fails requirements**.
 
-## 27. Quy trình ra quyết định: ưu tiên chuẩn khi đủ tốt
+## 27. Decision Workflow: Prefer Standard When Good Enough
 
-Dùng trình tự:
+Follow this sequence:
 
 ```text
-Có bottleneck đo được?
+Is there a measurable bottleneck?
        |
-       +-- Chưa
-       |     -> Bổ sung metrics, SQL tracing,
-       |        representative benchmark
+       +-- No
+       |     -> Add metrics, SQL tracing,
+       |        and representative benchmarks
        |
-       +-- Có
+       +-- Yes
              |
              v
-      Xác định nguyên nhân
+      Identify the root cause
         /        |         \
        /         |          \
   N+1/overfetch  Slow SQL   Write throughput
@@ -1402,68 +1403,68 @@ Có bottleneck đo được?
        \             |            /
         \            |           /
          v           v          v
-       Đo lại cùng workload
+       Re-measure on the same workload
                  |
         +--------+--------+
         |                 |
-      Đạt SLO          Chưa đạt
+      Meets SLO        Misses SLO
         |                 |
         v                 v
-    Giữ portable      Cân nhắc extension
+    Stay portable    Evaluate extension
                           |
                           v
-                  Lợi ích đủ lớn?
+                  Is gain large enough?
                    /          \
-                 Không         Có
+                 No            Yes
                   |            |
-             Giữ đơn giản  Cô lập phụ thuộc,
+             Keep simple   Isolate dependency,
                            benchmark, test,
-                           upgrade/fallback
+                           plan upgrades/fallbacks
 ```
 
-### 27.1. Chẩn đoán trước khi chọn extension
+### 27.1. Diagnose Before Picking an Extension
 
-| Triệu chứng | Điều cần kiểm tra trước |
+| Symptom | Check First |
 | --- | --- |
-| SQL count tăng theo số Orders | N+1, LAZY access, DTO mapping |
-| SQL count thấp nhưng chậm | SQL plan, missing index, row volume |
-| Loads quá nhiều entities | Projection, page size, graph breadth |
-| Insert batch chậm | JDBC batching, ID strategy, transaction size |
-| GC tăng sau report | Object hydration, collections, streaming |
-| p99 request tăng đột biến | DB locks, pool waits, cache misses |
-| L2 hit thấp | Cache working set, expiry, invalidation |
-| Data stale | Bulk DML/external writers, cache consistency |
+| SQL count scales with Orders | N+1, `LAZY` access, DTO mapping |
+| Low SQL count yet slow | SQL plan, missing index, row volume |
+| Too many entities loaded | Projections, page size, graph breadth |
+| Slow insert batch | JDBC batching, ID strategy, transaction size |
+| GC spikes after reports | Object hydration, collections, streaming |
+| Sudden p99 latency spikes | DB locks, pool waits, cache misses |
+| Low L2 hit rate | Cache working set, expiry, invalidation |
+| Stale data | Bulk DML/external writers, cache policy |
 
-### 27.2. Câu hỏi cần trả lời để phê duyệt extension
+### 27.2. Questions to Approve an Extension
 
-1. Bottleneck nào được xác nhận?
-2. Portable alternatives đã được thử chưa?
-3. Lợi ích đo được là bao nhiêu ở p95, throughput và DB load?
-4. Feature riêng thuộc provider/version nào?
-5. Chi phí khi nâng major version?
-6. Có fallback hoặc implementation khác không?
-7. Có correctness tests cho transaction/cache/locking không?
-8. Có observability sau deploy không?
-9. Có tài liệu ghi rõ phụ thuộc không?
-10. Quyết định này có lan rộng trên bao nhiêu entities/services?
+1. What confirmed bottleneck does it solve?
+2. Were portable alternatives tried first?
+3. What measured improvement occurs in p95, throughput, and DB load?
+4. Which exact provider and version own the feature?
+5. What is the cost during major upgrades?
+6. Does a fallback or alternate implementation exist?
+7. Are correctness tests in place for transactions, caching, and locking?
+8. Is post-deploy observability ready?
+9. Is the dependency clearly documented?
+10. Across how many entities/services will this choice spread?
 
-## 28. Cô lập provider-specific code ở ranh giới adapter
+## 28. Isolating Provider-Specific Code at Adapter Boundaries
 
-Một lỗi thiết kế là đặt Hibernate API trực tiếp trong mọi application service:
+An anti-pattern is sprinkling Hibernate APIs across every application service:
 
 ```java
 public class OrderService {
 
     void process() {
         org.hibernate.Session session = ...;
-        // Toàn bộ workflow phụ thuộc Hibernate internals.
+        // Entire workflow depends on Hibernate internals.
     }
 }
 ```
 
-Nếu sau này đổi provider, phạm vi sửa rất lớn.
+Switching providers later would force massive edits.
 
-### 28.1. Tách contract nghiệp vụ và persistence implementation
+### 28.1. Separate Business Contracts from Persistence Implementations
 
 ```text
 Application Service
@@ -1482,7 +1483,7 @@ JpaOrderReadRepository      HibernateOptimizedRepository
                 Database
 ```
 
-### 28.2. Interface không nhắc tới provider
+### 28.2. Keep Interfaces Provider-Agnostic
 
 ```java
 public interface OrderReadRepository {
@@ -1494,7 +1495,7 @@ public interface OrderReadRepository {
 }
 ```
 
-### 28.3. Implementation mặc định chỉ dùng chuẩn
+### 28.3. Default Implementation Uses Standard JPA Only
 
 ```java
 public final class JpaOrderReadRepository
@@ -1530,15 +1531,15 @@ public final class JpaOrderReadRepository
 }
 ```
 
-Trong ứng dụng thực tế, validate `limit` (không âm, có ngưỡng tối đa) và kiểm tra tenant/authorization. Ví dụ tập trung vào ranh giới phụ thuộc.
+In production apps, validate `limit` (non-negative, bounded max) and enforce tenant/authorization checks. This example focuses strictly on dependency boundaries.
 
-### 28.4. Implementation riêng nếu thật sự cần
+### 28.4. Dedicated Optimized Implementation Only If Truly Needed
 
-Một adapter Hibernate có thể dùng `Query.unwrap(...)`, `Session` hoặc provider hints bên trong module riêng, nhưng vẫn trả `List<OrderSummary>` như contract.
+A Hibernate adapter can use `Query.unwrap(...)`, `Session`, or proprietary hints inside its isolated module while honoring the exact `List<OrderSummary>` contract.
 
-**Không cố viết một generic abstraction cho mọi option của mọi provider** nếu abstraction trở nên phức tạp hơn implementation. Chỉ tách đúng những extension đang dùng.
+**Do not invent bloated generic abstractions covering every feature of every provider** if the abstraction grows heavier than the implementation itself. Abstract only the contracts your app uses.
 
-### 28.5. Tách cấu hình
+### 28.5. Separate Configurations
 
 ```text
 application-common.properties:
@@ -1549,64 +1550,64 @@ application-hibernate.properties:
   hibernate.default_batch_fetch_size=32
 
 application-eclipselink.properties:
-  EclipseLink-specific options (khi dùng)
+  EclipseLink-specific options (when active)
 ```
 
-Đây là sơ đồ tổ chức; tên file và profile semantics phụ thuộc framework. Không nạp đồng thời những cấu hình provider không tương thích.
+This is an organizational diagram; exact filenames and profile mechanics depend on your framework. Never load incompatible provider settings together.
 
-## 29. Dependency management và nâng cấp provider
+## 29. Dependency Management and Provider Upgrades
 
-Một extension riêng có thể hoạt động rất tốt hôm nay nhưng đổi behavior khi nâng version.
+A proprietary extension working today may change behavior across version bumps.
 
-### 29.1. Các nhóm rủi ro khi upgrade
+### 29.1. Upgrade Risk Categories
 
-- Annotation/hint bị đổi tên hoặc deprecated.
-- Default query behavior thay đổi.
-- JDBC batching implementation thay đổi.
-- SQL generation thay đổi.
-- L2 cache region handling thay đổi.
-- Lazy loading/bytecode enhancement thay đổi.
-- Native query result type mapping thay đổi.
-- Hibernate Statistics API version khác.
-- Behavior với IDENTITY/SEQUENCE khác.
-- Tên properties thay đổi từ `javax.persistence` sang `jakarta.persistence` khi nâng stack.
+- Annotations/hints renamed or deprecated.
+- Default query behaviors changed.
+- JDBC batching implementation changed.
+- SQL generation changed.
+- L2 cache region handling changed.
+- Lazy loading/bytecode enhancement changed.
+- Native query result-type mappings changed.
+- Hibernate `Statistics` API changed across versions.
+- `IDENTITY`/`SEQUENCE` behaviors shifted.
+- Property prefixes migrated from `javax.persistence` to `jakarta.persistence` on stack upgrades.
 
-### 29.2. Vì sao phải pin versions?
+### 29.2. Why Pin Versions?
 
-Một performance regression có thể do nâng provider, JDBC driver, DB dialect, JVM hoặc DB version. Ghi versions trong benchmark và release notes giúp xác định nguyên nhân.
+Performance regressions can trace back to provider, JDBC driver, dialect, JVM, or DB upgrades. Logging exact versions in benchmarks and release notes speeds root-cause analysis.
 
-### 29.3. Tests trước upgrade
+### 29.3. Pre-Upgrade Tests
 
-- Contract tests cho repository output.
-- Query/fetch-plan tests.
-- N+1 regression SQL budgets.
-- Entity lifecycle/cascade tests.
+- Contract tests covering repository outputs.
+- Query and fetch-plan tests.
+- N+1 SQL count regression budgets.
+- Entity lifecycle and cascade tests.
 - Optimistic locking tests.
 - Cache consistency tests.
 - Batch insert/update throughput tests.
-- SQL plan inspection với DBMS đích.
-- Performance baseline với workload đại diện.
+- SQL plan checks on the target DBMS.
+- Performance baselines on representative workloads.
 
-### 29.4. Không dựa vào H2 để chứng minh đổi provider
+### 29.4. Never Rely on H2 to Prove Provider Swaps
 
-H2 test có ích, nhưng PostgreSQL/Oracle/MySQL có SQL dialect/locks/indexes khác. Khi portability là yêu cầu thực sự, cần ít nhất một tập integration tests trên các provider/DBMS được cam kết hỗ trợ.
+H2 tests help sanity-check basic logic, yet PostgreSQL/Oracle/MySQL differ in dialects, locks, and indexes. If portability is a real requirement, run integration tests across every committed provider and DBMS.
 
-## 30. Portability test suite: kiểm tra lời hứa khả chuyển
+## 30. Portability Test Suite: Verifying Portability Claims
 
-Nếu sản phẩm tuyên bố hỗ trợ cả Hibernate và EclipseLink, phải có **test matrix** tương ứng.
+If a product claims support for both Hibernate and EclipseLink, maintain a corresponding **test matrix**.
 
-### 30.1. Test theo chức năng trước
+### 30.1. Test Functional Correctness First
 
-Ví dụ cùng `OrderReadRepository` phải thỏa:
+For example, the same `OrderReadRepository` must pass:
 
-- Trả đúng Orders.
-- Không lộ Orders khác tenant.
-- Có order đúng.
-- Paging đúng.
-- Null/optional relation behavior đúng.
-- Mapping values/enum/version đúng.
+- Exact expected Orders.
+- No cross-tenant leaks.
+- Proper sort order.
+- Exact pagination.
+- Correct null/optional relationship behavior.
+- Exact values, enums, and versions mapped.
 
-### 30.2. Test khả năng thay provider
+### 30.2. Test Provider Swapping
 
 ```text
                Same JPA repository tests
@@ -1620,474 +1621,474 @@ Ví dụ cùng `OrderReadRepository` phải thỏa:
        DBMS test target       DBMS test target
 ```
 
-Không cần sản phẩm nào cũng chạy hai providers. Chỉ làm nếu **provider portability là yêu cầu được cam kết**; nếu không, giữ dependency rõ và test trên stack thực tế có thể hiệu quả hơn.
+Not every product needs dual-provider CI. Only run it when **provider portability is an actual commitment**; otherwise keeping explicit dependencies and testing your true stack is more efficient.
 
-### 30.3. Hiệu năng là mục tiêu riêng
+### 30.3. Performance Is a Separate Goal
 
-Một query đúng trên hai providers không có nghĩa cùng SLO. Cần performance profile của từng tổ hợp provider/DBMS.
+Matching functional outputs across providers does not mean matching SLOs. Profile each provider/DBMS pair separately.
 
-### 30.4. Provider-specific optimization cần alternative
+### 30.4. Provider-Specific Optimizations Need Portable Alternatives
 
-Nếu implementation Hibernate dùng `@Fetch(SUBSELECT)`, test trên EclipseLink không thể giả định annotation đó có hiệu lực.
+If the Hibernate implementation uses `@Fetch(SUBSELECT)`, EclipseLink tests cannot assume that annotation works identically.
 
-Có thể:
+Options:
 
-- Dùng repository alternative bằng JPQL queries.
-- Định nghĩa cấu hình provider-specific qua deployment.
-- Chọn common portable strategy thay vì phụ thuộc.
-- Hoặc giới hạn chính thức supported provider list.
+- Supply an alternate JPQL-query repository implementation.
+- Provide deployment-time provider settings.
+- Adopt a shared portable strategy instead.
+- Or formally narrow the supported provider list.
 
-### 30.5. Không gắn nhãn portable chỉ vì import jakarta.persistence
+### 30.5. Never Claim Portability Just Because `jakarta.persistence` Is Imported
 
-Một code path có thể dùng:
+A single code path can mix:
 
-- `EntityManager` chuẩn.
-- Query HQL extension không chuẩn.
-- `setHint` với Hibernate hint.
-- Native SQL PostgreSQL.
-- Mappings phụ thuộc naming conventions Hibernate.
+- Standard `EntityManager`.
+- Non-standard HQL query extensions.
+- `setHint` with Hibernate hint strings.
+- PostgreSQL-only native SQL.
+- Mappings relying on Hibernate naming conventions.
 
-**Portability phải được đánh giá trên toàn đường thực thi**, không chỉ những import đầu file.
+**Portability must be judged across the entire execution path**, not just top-of-file imports.
 
-## 31. Transaction, cache và consistency khi tối ưu
+## 31. Transactions, Caching, and Consistency When Optimizing
 
-Một tối ưu hiệu năng chỉ thành công khi không phá semantics nghiệp vụ.
+An optimization succeeds only when it preserves business semantics.
 
-### 31.1. Bulk update vs dirty checking
+### 31.1. Bulk Updates vs. Dirty Checking
 
-Thay managed updates bằng JPQL bulk UPDATE có thể giảm SQL, nhưng bỏ qua entity callbacks theo từng row và không tự cập nhật managed instances đã nạp.
+Replacing managed updates with bulk JPQL `UPDATE` cuts SQL counts yet skips per-row entity callbacks and leaves loaded managed instances out of sync.
 
-### 31.2. Read-only mode vs writes
+### 31.2. Read-Only Mode vs. Writes
 
-Một provider read-only optimization có thể thay dirty checking behavior. Nếu caller sau đó sửa entity mà mong tự flush, sẽ xuất hiện lỗi khó nhận diện.
+A provider read-only optimization can alter dirty checking. If callers later mutate returned entities expecting automatic flush, subtle data-loss bugs emerge.
 
-### 31.3. Native SQL vs L1/L2 state
+### 31.3. Native SQL vs. L1/L2 State
 
-SQL native update database có thể làm persistence context không đồng bộ. Application phải quản lý flush/clear/reload và cache invalidation phù hợp.
+Native SQL updates bypass and desynchronize the persistence context. Applications must manage flush/clear/reload and cache invalidation explicitly.
 
-### 31.4. Batching vs failure recovery
+### 31.4. Batching vs. Failure Recovery
 
-Một batch DML lỗi có thể rollback toàn transaction; cần retry/idempotency và phương án khoanh vùng dòng lỗi nếu business yêu cầu.
+A batched DML failure can roll back the whole transaction; retries, idempotency, and per-row failure isolation must be planned when business rules demand them.
 
-### 31.5. Fetch join vs dữ liệu phân trang
+### 31.5. Fetch Joins vs. Paginated Results
 
-To-many join fetch với paging có thể trả thiếu/duplicate roots hoặc khiến provider phân trang trong memory. Không hy sinh tính đúng vì muốn một SQL.
+To-many fetch joins with paging risk missing/duplicate roots or in-memory pagination. Never sacrifice correctness just to squeeze into one SQL query.
 
-### 31.6. Cache vs freshness
+### 31.6. Cache vs. Freshness
 
-L2/query cache nhanh hơn nhưng có thể phục vụ stale data nếu invalidation không tương thích với external writers. Cần cache TTL/invalidation policy phù hợp với nghiệp vụ.
+L2/query caches speed reads yet risk stale data when external writers bypass invalidation. Align cache TTL/invalidation policies with business freshness rules.
 
-### 31.7. Locking vs throughput
+### 31.7. Locking vs. Throughput
 
-Pessimistic lock có thể giảm một loại race nhưng tăng lock waits. Không chọn lock mode chỉ như một performance hack.
+Pessimistic locking prevents certain races while increasing lock waits. Never pick lock modes merely as a performance hack.
 
-## 32. Những sai lầm thường gặp
+## 32. Common Mistakes
 
-### Sai lầm 1 — Đồng nhất JPA API chuẩn với SQL giống nhau
+### Mistake 1 — Equating Standard JPA APIs with Identical SQL
 
-JPA portable source không có nghĩa mọi DBMS nhận cùng SQL hay đạt cùng latency.
+Portable JPA source does not mean every DBMS executes identical SQL or achieves identical latency.
 
-### Sai lầm 2 — Coi tất cả native SQL là không thể quản lý
+### Mistake 2 — Treating All Native SQL as Unmanageable
 
-Có thể giới hạn SQL riêng trong adapter có tests; dependency có chủ đích không đồng nghĩa thiết kế sai.
+Vendor SQL wrapped cleanly inside tested adapters is often manageable; deliberate dependencies are not automatically flawed design.
 
-### Sai lầm 3 — Tối ưu trước khi đo
+### Mistake 3 — Optimizing Before Measuring
 
-Không có baseline thì không biết extension có giúp hay chỉ làm phức tạp.
+Without baselines, you cannot tell whether an extension helped or merely added complexity.
 
-### Sai lầm 4 — Dùng một annotation Hibernate rồi gọi giải pháp portable
+### Mistake 4 — Using Hibernate Annotations and Calling Them Portable
 
-`@BatchSize`, `@Fetch(SUBSELECT)` không thuộc JPA standard.
+`@BatchSize` and `@Fetch(SUBSELECT)` are not standard JPA.
 
-### Sai lầm 5 — Nghĩ Hibernate jdbc.batch_size là JPA property
+### Mistake 5 — Thinking `hibernate.jdbc.batch_size` Is a JPA Property
 
-Nó là Hibernate-specific configuration, không phải một phần `jakarta.persistence.*`.
+It is Hibernate-specific configuration, not part of `jakarta.persistence.*`.
 
-### Sai lầm 6 — Nghĩ flush/clear tự JDBC batch
+### Mistake 6 — Thinking `flush/clear` Automatically Enables JDBC Batching
 
-Chunking persistence context và JDBC driver batching là hai cơ chế khác nhau.
+Persistence-context chunking and JDBC driver batching are separate mechanisms.
 
-### Sai lầm 7 — Nghĩ saveAll luôn tạo một SQL INSERT nhiều rows
+### Mistake 7 — Thinking `saveAll` Always Produces One Multi-Row SQL INSERT
 
-Số INSERTs, batching và semantics phụ thuộc provider/configuration/ID strategy.
+Statement count, batching, and semantics depend on provider, configuration, and ID strategy.
 
-### Sai lầm 8 — Bật EAGER toàn bộ để tránh N+1
+### Mistake 8 — Setting `EAGER` Everywhere to Prevent N+1
 
-Có thể tạo secondary selects hoặc over-fetching trên các use cases khác.
+Often creates secondary selects or massive over-fetching in other endpoints.
 
-### Sai lầm 9 — Dùng JOIN FETCH nhiều collections rồi paginate
+### Mistake 9 — Using Multi-Collection `JOIN FETCH` with Pagination
 
-Dễ row multiplication hoặc in-memory paging.
+Risks row multiplication and in-memory pagination.
 
-### Sai lầm 10 — Nghĩ EntityGraph là cam kết chính xác một SQL
+### Mistake 10 — Assuming `EntityGraph` Guarantees One Exact SQL Statement
 
-Provider có quyền lựa chọn execution strategy theo spec.
+Specifications let providers choose execution strategies.
 
-### Sai lầm 11 — Dùng DTO projection ở nơi cần managed entity lifecycle
+### Mistake 11 — Using DTO Projections Where Managed Entity Lifecycles Are Needed
 
-DTO không có dirty checking hoặc cascade như entity.
+DTOs lack dirty checking and cascades.
 
-### Sai lầm 12 — Dùng query read-only rồi sửa entity
+### Mistake 12 — Mutating Entities Returned by Read-Only Queries
 
-Provider-specific read-only semantics có thể ngăn/đổi dirty checking dự kiến.
+Provider read-only modes may suppress or alter expected dirty checking.
 
-### Sai lầm 13 — Dùng bulk DML mà không xử lý persistence context
+### Mistake 13 — Running Bulk DML Without Managing Persistence Context State
 
-Managed entities có thể stale, callbacks/version semantics có thể khác.
+Loaded managed entities can go stale, and callback/version semantics differ.
 
-### Sai lầm 14 — Cho rằng L2 entity cache cũng là query cache chuẩn
+### Mistake 14 — Treating L2 Entity Cache as Standard Query Caching
 
-Query cache là tính năng provider-specific, không phải API portable chung.
+Query caching is provider-specific, not a shared standard API.
 
-### Sai lầm 15 — Bật cache mà không có consistency policy
+### Mistake 15 — Enabling Caches Without Consistency Policies
 
-External writes có thể làm dữ liệu cache lỗi thời.
+External writes can leave cached entries stale.
 
-### Sai lầm 16 — Coi query.timeout là cách làm query nhanh
+### Mistake 16 — Treating `query.timeout` as a Query Speedup
 
-Timeout giới hạn thời gian chờ, không tối ưu execution plan.
+Timeouts limit waits; they do not fix execution plans.
 
-### Sai lầm 17 — Không xem database index/plan
+### Mistake 17 — Ignoring Database Indexes and Execution Plans
 
-Một SQL chậm vì index có thể không cần thay fetch strategy.
+Slow SQL caused by missing indexes rarely improves by swapping fetch strategies.
 
-### Sai lầm 18 — Chỉ đo SQL count
+### Mistake 18 — Optimizing Only SQL Count
 
-Một SQL join khổng lồ có thể tốn nhiều CPU/IO/memory hơn vài SQL có chọn lọc.
+One bloated SQL join can burn far more CPU, I/O, and memory than a few targeted queries.
 
-### Sai lầm 19 — Test chỉ trên dataset nhỏ
+### Mistake 19 — Testing Only on Tiny Datasets
 
-N+1/row multiplication có thể bị che dưới 10 rows.
+N+1 queries and row explosions easily hide at 10 rows.
 
-### Sai lầm 20 — So sánh cold cache với warm cache
+### Mistake 20 — Comparing Cold Caches Against Warm Caches
 
-Kết luận không công bằng khi môi trường khác nhau.
+Unmatched cache states invalidate comparisons.
 
-### Sai lầm 21 — Dùng global Hibernate Statistics cho concurrent requests
+### Mistake 21 — Using Global Hibernate `Statistics` Under Concurrency
 
-Counters bị trộn hoạt động của các workloads khác.
+Counters mix signals across concurrent threads.
 
-### Sai lầm 22 — Quên JDBC prepare count khác execute count
+### Mistake 22 — Forgetting JDBC Prepare Count Differs from Execution Count
 
-Statement preparation và execution là hai thước đo khác nhau.
+Statement preparation and execution are distinct metrics.
 
-### Sai lầm 23 — Đo method nhưng không đo commit
+### Mistake 23 — Timing Methods Without Timing Commit
 
-Trong Spring transaction interceptor, flush/commit có thể diễn ra sau method body.
+In Spring transaction proxies, flush and commit run after the method body returns.
 
-### Sai lầm 24 — Gắn SQL/IDs vào metric tags
+### Mistake 24 — Putting Raw SQL or IDs in Metric Tags
 
-Tạo high-cardinality và có thể lộ dữ liệu nhạy cảm.
+Creates cardinality explosions and risks leaking sensitive data.
 
-### Sai lầm 25 — Không kiểm thử provider upgrade
+### Mistake 25 — Skipping Provider Upgrade Performance Tests
 
-Tuning hints, SQL generation và cache behavior có thể thay đổi.
+Hints, SQL generation, and cache defaults shift across versions.
 
-### Sai lầm 26 — Bật mọi Hibernate optimization cùng lúc
+### Mistake 26 — Enabling Every Hibernate Optimization at Once
 
-Không biết cải thiện do đâu, khó kiểm soát interactions và regressions.
+Obscures what helped, hides interactions, and complicates regressions.
 
-### Sai lầm 27 — Dùng StatelessSession như EntityManager bình thường
+### Mistake 27 — Using `StatelessSession` Like a Normal `EntityManager`
 
-Lifecycle/dirty checking/cascade assumptions có thể không đúng.
+Lifecycle, dirty-checking, and cascade expectations diverge sharply.
 
-### Sai lầm 28 — Xem @DynamicUpdate là tối ưu vô điều kiện
+### Mistake 28 — Treating `@DynamicUpdate` as Unconditionally Faster
 
-Thêm SQL shapes và chi phí statement cache có thể lớn hơn lợi ích giảm columns.
+More SQL shapes and lost statement-cache reuse can outweigh fewer updated columns.
 
-### Sai lầm 29 — Tự suy một index sẽ giúp query
+### Mistake 29 — Guessing an Index Will Help Without Checking Plans
 
-Cần xem DB execution plan và workload; index còn có write overhead.
+Verify DB plans and weigh write overhead.
 
-### Sai lầm 30 — Tuyên bố portability chỉ bằng việc không có import Hibernate
+### Mistake 30 — Claiming Portability Based Solely on Zero Hibernate Imports
 
-SQL, hint strings, XML mappings và DB indexes vẫn có thể vendor-dependent.
+SQL dialects, hint strings, XML mappings, and DB indexes still introduce vendor lock-in.
 
-## 33. Bài tập thực hành
+## 33. Practice Exercises
 
-### Bài 1 — Phân loại giải pháp
+### Exercise 1 — Classify the Solution
 
 ```java
 query.setMaxResults(50);
 ```
 
-**Đáp án:** JPA API chuẩn. Khả chuyển ở contract; execution plan phụ thuộc provider/DBMS.
+**Answer:** Standard JPA API. Contract is portable; execution plan depends on provider and DBMS.
 
-### Bài 2 — Phân loại Hibernate annotation
+### Exercise 2 — Classify the Hibernate Annotation
 
 ```java
 @BatchSize(size = 32)
 private List<OrderLine> lines;
 ```
 
-**Đáp án:** Provider-specific. Tối ưu lazy collection batching theo Hibernate.
+**Answer:** Provider-specific. Optimizes lazy batch fetching under Hibernate.
 
-### Bài 3 — Chọn giữa projection và fetch join
+### Exercise 3 — Choosing Between Projection and Fetch Join
 
-API chỉ cần Order ID, reference và Customer name.
+An API needs only Order ID, reference, and Customer name.
 
-**Gợi ý:** Thử JPQL DTO projection trước; không cần load managed Orders/Customers nếu không có tác vụ cập nhật entity.
+**Hint:** Try a JPQL DTO projection first; no need to materialize managed Orders or Customers when no entity updates happen.
 
-### Bài 4 — Vẫn cần managed entity
+### Exercise 4 — When Managed Entities Are Needed
 
-Service cần sửa `PurchaseOrder` và dựa vào `@Version`/dirty checking.
+A service updates `PurchaseOrder` relying on `@Version` and dirty checking.
 
-**Gợi ý:** Dùng entity query với fetch plan cần thiết; DTO projection không thay thế managed lifecycle.
+**Hint:** Use an entity query with a focused fetch plan; DTO projections do not replace managed lifecycles.
 
-### Bài 5 — Batch import
+### Exercise 5 — Batch Import
 
-Team đã gọi `flush()/clear()` mỗi 100 records nhưng SQL vẫn nhiều.
+A team calls `flush()/clear()` every 100 records yet SQL statements remain numerous.
 
-**Đáp án:** Đó là chunking API chuẩn, không chứng minh JDBC batching. Kiểm tra Hibernate batch configuration, ID strategy và driver metrics.
+**Answer:** `flush/clear` is standard chunking, not proof of JDBC batching. Inspect Hibernate batch config, ID strategy, and driver metrics.
 
-### Bài 6 — IDENTITY và batching
+### Exercise 6 — `IDENTITY` and Batching
 
-500 Products dùng `GenerationType.IDENTITY`, team kỳ vọng `hibernate.jdbc.batch_size=50` gom toàn bộ INSERTs.
+500 Products use `GenerationType.IDENTITY`; the team sets `hibernate.jdbc.batch_size=50` expecting all `INSERT`s to batch.
 
-**Đáp án:** Hibernate có hạn chế batching insert với IDENTITY trong nhiều cấu hình. Cần đo và cân nhắc ID strategy nếu schema/DB cho phép.
+**Answer:** Hibernate limits insert batching with `IDENTITY` in many configs. Measure empirically and evaluate key strategies if schema/DB permit.
 
-### Bài 7 — Tối ưu số SQL
+### Exercise 7 — Optimizing SQL Count
 
-Một JOIN FETCH lớn tạo 300.000 rows, so với 3 SQL trả tổng 10.000 rows.
+A massive `JOIN FETCH` produces 300,000 rows vs. 3 targeted queries totaling 10,000 rows.
 
-**Đáp án:** Ba SQL có thể tốt hơn; đo rows, bytes, p95 và memory thay vì chỉ count.
+**Answer:** The 3 targeted queries can win handily; compare rows, bytes, p95, and heap rather than counting SQL alone.
 
-### Bài 8 — EntityGraph
+### Exercise 8 — `EntityGraph`
 
 ```java
 query.setHint("jakarta.persistence.fetchgraph", graph);
 ```
 
-**Đáp án:** Hint chuẩn JPA; không đảm bảo một SQL giống nhau ở mọi provider.
+**Answer:** Standard JPA hint; does not mandate identical SQL across providers.
 
-### Bài 9 — Native SQL PostgreSQL
+### Exercise 9 — PostgreSQL Native SQL
 
-Query dùng `jsonb @>`.
+A query uses `jsonb @>`.
 
-**Đáp án:** `createNativeQuery()` là JPA chuẩn nhưng SQL operator phụ thuộc PostgreSQL.
+**Answer:** `createNativeQuery()` is standard JPA, while the SQL operator is PostgreSQL-specific.
 
-### Bài 10 — Query timeout
+### Exercise 10 — Query Timeout
 
 ```java
 query.setHint("jakarta.persistence.query.timeout", 2000);
 ```
 
-**Đáp án:** Đây là hint chuẩn về timeout, không tự làm SQL có plan nhanh hơn; việc enforcement cần kiểm chứng.
+**Answer:** Standard timeout hint; does not speed up SQL plans, and actual enforcement must be tested.
 
-### Bài 11 — Chuyển provider
+### Exercise 11 — Provider Migration
 
-Project dùng Hibernate `@Fetch(SUBSELECT)`, giờ muốn chuyển EclipseLink.
+A project using Hibernate `@Fetch(SUBSELECT)` plans to move to EclipseLink.
 
-**Gợi ý:** Không mong annotation chạy tương đương; thiết kế JPQL fetching/query batching phù hợp hoặc thay bằng EclipseLink-specific adapter có tests.
+**Hint:** Do not expect the annotation to work identically; redesign via JPQL batching/fetching queries or add a tested EclipseLink-specific adapter.
 
-### Bài 12 — Cache
+### Exercise 12 — Caching
 
-Project bật Hibernate query cache và `@Cacheable`.
+A project enables Hibernate query cache alongside `@Cacheable`.
 
-**Đáp án:** `@Cacheable` thuộc JPA; Hibernate query cache là provider-specific. Cần đo hit/miss và freshness.
+**Answer:** `@Cacheable` belongs to JPA; Hibernate query cache is provider-specific. Measure hit/miss behavior and data freshness.
 
-### Bài 13 — Index
+### Exercise 13 — Indexing
 
-Query lọc theo `status` và sắp xếp `created_at` chậm.
+A query filtering `status` and sorting `created_at` runs slowly.
 
-**Gợi ý:** Kiểm tra query plan và indexes; SQL index có thể được quản lý bằng migration thay vì tối ưu JPA-level.
+**Hint:** Inspect the query plan and indexes; SQL indexes belong in database migrations rather than JPA-layer tweaks.
 
-### Bài 14 — Đánh giá trade-off
+### Exercise 14 — Evaluating Trade-Offs
 
-Phương án JPA projection đạt p95=80 ms, native SQL đạt p95=77 ms, SLO là 150 ms.
+Portable JPA projection achieves p95 = 80 ms, native SQL achieves p95 = 77 ms, and SLO is 150 ms.
 
-**Gợi ý:** Nếu chênh lệch không đáng kể và chi phí maintenance lớn, giữ portable projection là hợp lý. Đây là số giả định cần benchmark đúng.
+**Hint:** When the difference is tiny and maintenance cost high, keeping the portable projection makes sense. Confirm with real representative benchmarks.
 
-### Bài 15 — Batch fetch không giảm entity count
+### Exercise 15 — Batch Fetch Does Not Shrink Entity Count
 
-Hôm trước 100 Customer được nạp bằng 100 SELECTs; batch fetch còn 4 SELECTs nhưng vẫn nạp 100 Customers.
+Previously 100 Customers ran 100 `SELECT`s; batch fetching drops to 4 `SELECT`s yet still loads 100 Customers.
 
-**Đáp án:** Đúng kỳ vọng. Batching giảm SQL round-trips, không tự giảm số entities phải materialize.
+**Answer:** Expected. Batching cuts SQL round trips rather than materialized entity counts.
 
-### Bài 16 — Bulk update
+### Exercise 16 — Bulk Update
 
-Đổi 10.000 managed updates thành một JPQL bulk UPDATE.
+Replacing 10,000 managed updates with one bulk JPQL `UPDATE`.
 
-**Đáp án:** Có thể nhanh hơn nhưng phải xử lý version, callbacks, stale persistence context và cache theo yêu cầu nghiệp vụ.
+**Answer:** Can run faster, provided versioning, callbacks, stale persistence contexts, and cache rules are handled safely.
 
-### Bài 17 — Không dùng extension lan rộng
+### Exercise 17 — Preventing Extension Sprawl
 
-Một application service trực tiếp gọi Hibernate Session ở 50 methods.
+An application service calls Hibernate `Session` across 50 methods.
 
-**Gợi ý:** Cô lập vào repository/adapter, giữ interface nghiệp vụ không phụ thuộc provider.
+**Hint:** Isolate into repository/adapter boundaries so business interfaces stay provider-agnostic.
 
-### Bài 18 — Kiểm thử portability
+### Exercise 18 — Testing Portability
 
-JPA query chạy trên Hibernate với H2; team tuyên bố hỗ trợ EclipseLink với PostgreSQL.
+A JPA query runs on Hibernate + H2; the team announces support for EclipseLink + PostgreSQL.
 
-**Đáp án:** Chưa đủ. Cần kiểm thử trên provider/DBMS được tuyên bố hỗ trợ.
+**Answer:** Insufficient. Test directly against every supported provider and DBMS.
 
-### Bài 19 — Thống kê
+### Exercise 19 — Statistics
 
 `getPrepareStatementCount() == 5`.
 
-**Đáp án:** Không thể khẳng định chính xác 5 JDBC executions trong mọi trường hợp; phải kiểm tra công cụ đo.
+**Answer:** Does not guarantee exactly 5 JDBC executions everywhere; inspect actual telemetry tooling.
 
-### Bài 20 — Thay đổi provider version
+### Exercise 20 — Provider Version Bump
 
-Sau nâng Hibernate major version, p95 tăng 30%.
+After a major Hibernate upgrade, p95 jumps 30%.
 
-**Gợi ý:** So sánh SQL shapes, fetch behavior, cache settings, JDBC batching, query plans và workload trước–sau; kiểm tra extension API và defaults.
+**Hint:** Compare SQL shapes, fetch behaviors, cache settings, JDBC batching, query plans, and workloads before/after; review changed defaults and extension APIs.
 
-## 34. Câu hỏi tự kiểm tra
+## 34. Self-Check Questions
 
-**1. Tối ưu khả chuyển là gì?**
+**1. What is a portable optimization?**
 
-Tối ưu dựa trên hợp đồng chuẩn JPA hoặc thiết kế dữ liệu/query ít phụ thuộc provider, với điều kiện hiệu năng vẫn phải đo trên runtime thật.
+Optimizing via standard JPA contracts or provider-agnostic query/data design, noting real runtime measurements remain essential.
 
-**2. Tối ưu phụ thuộc provider là gì?**
+**2. What is a provider-specific optimization?**
 
-Tối ưu dùng API, annotation, config, query hint hoặc behavior riêng của một provider.
+Optimizing using proprietary APIs, annotations, config settings, query hints, or behaviors tied to one provider.
 
-**3. JPA chuẩn hóa tốc độ query không?**
+**3. Does JPA standardize query speed?**
 
-Không. Nó chuẩn hóa các API/semantics nhất định, không bảo đảm cùng SQL plan hoặc latency.
+No. It standardizes certain APIs and semantics, never SQL plans or latency.
 
-**4. `EntityManager` thuộc nhóm nào?**
+**4. Which category does `EntityManager` belong to?**
 
-JPA chuẩn.
+Standard JPA.
 
-**5. JPQL constructor projection thuộc nhóm nào?**
+**5. Which category do JPQL constructor projections belong to?**
 
-JPA chuẩn.
+Standard JPA.
 
-**6. Criteria API thuộc nhóm nào?**
+**6. Which category does the Criteria API belong to?**
 
-JPA chuẩn.
+Standard JPA.
 
-**7. `JOIN FETCH` thuộc nhóm nào?**
+**7. Which category does `JOIN FETCH` belong to?**
 
-JPQL chuẩn.
+Standard JPQL.
 
-**8. `EntityGraph` thuộc nhóm nào?**
+**8. Which category does `EntityGraph` belong to?**
 
-JPA chuẩn.
+Standard JPA.
 
-**9. `hibernate.jdbc.batch_size` thuộc nhóm nào?**
+**9. Which category does `hibernate.jdbc.batch_size` belong to?**
 
 Hibernate-specific configuration.
 
-**10. `@BatchSize` có portable giữa Hibernate và EclipseLink không?**
+**10. Is `@BatchSize` portable between Hibernate and EclipseLink?**
 
-Không, đó là annotation riêng Hibernate.
+No, it is Hibernate-specific.
 
-**11. `@Fetch(SUBSELECT)` có thuộc JPA chuẩn không?**
+**11. Is `@Fetch(SUBSELECT)` part of standard JPA?**
 
-Không.
+No.
 
-**12. `@Cacheable` có thuộc JPA chuẩn không?**
+**12. Is `@Cacheable` part of standard JPA?**
 
-Có, nhưng cache backend/performance phụ thuộc provider.
+Yes, though cache backends and runtime performance depend on the provider.
 
-**13. Hibernate query cache có thuộc chuẩn JPA chung không?**
+**13. Is Hibernate's query cache part of standard JPA?**
 
-Không.
+No.
 
-**14. `setHint` là chuẩn thì hint tên `org.hibernate.*` có portable không?**
+**14. Since `setHint` is standard, are `org.hibernate.*` hint names portable?**
 
-Không. API nhận hint là chuẩn, còn nội dung/tên hint có thể riêng.
+No. The setter API is standard, whereas hint keys and values can be proprietary.
 
-**15. `jakarta.persistence.query.timeout` có tăng tốc SQL không?**
+**15. Does `jakarta.persistence.query.timeout` speed up SQL?**
 
-Không. Nó kiểm soát timeout trong phạm vi hỗ trợ.
+No. It bounds execution wait times where supported.
 
-**16. `createNativeQuery` có phải JPA chuẩn không?**
+**16. Is `createNativeQuery` standard JPA?**
 
-Có, nhưng SQL string có thể vendor-specific.
+Yes, though the SQL string inside can be vendor-specific.
 
-**17. `jsonb @>` có portable SQL không?**
+**17. Is `jsonb @>` portable SQL?**
 
-Không, đây là cú pháp riêng PostgreSQL.
+No, that syntax is PostgreSQL-specific.
 
-**18. `flush()/clear()` có tự kích hoạt JDBC batching không?**
+**18. Does `flush()/clear()` automatically enable JDBC batching?**
 
-Không.
+No.
 
-**19. Hibernate JDBC batching và Hibernate batch fetching khác nhau ra sao?**
+**19. How do Hibernate JDBC batching and batch fetching differ?**
 
-Một bên nhóm thao tác ghi DML, bên kia nhóm tải associations/entities.
+One batches DML write executions; the other batches association/entity loads.
 
-**20. `GenerationType.IDENTITY` có thể ảnh hưởng batching không?**
+**20. Can `GenerationType.IDENTITY` restrict batching?**
 
-Có, đặc biệt với một số chiến lược insert batching của Hibernate.
+Yes, particularly with Hibernate insert batching strategies.
 
-**21. Dùng `JOIN FETCH` to-many với paging cần lưu ý gì?**
+**21. What caveats apply when using to-many `JOIN FETCH` with paging?**
 
-Row multiplication, duplicate results và nguy cơ in-memory pagination.
+Row multiplication, duplicate roots, and risk of in-memory pagination.
 
-**22. DTO projection có thay thế dirty checking entity không?**
+**22. Can DTO projections replace entity dirty checking?**
 
-Không.
+No.
 
-**23. Hibernate `StatelessSession` có cùng lifecycle semantics với JPA `EntityManager` không?**
+**23. Does Hibernate `StatelessSession` share JPA `EntityManager` lifecycle semantics?**
 
-Không.
+No.
 
-**24. Tại sao `@DynamicUpdate` không luôn tốt hơn?**
+**24. Why isn't `@DynamicUpdate` always better?**
 
-Nó có trade-off về SQL shapes, statement caching và dirty checking.
+It trades off extra SQL shapes, statement-cache fragmentation, and dirty-checking work.
 
-**25. Một query 1 SQL có luôn nhanh hơn 3 SQL không?**
+**25. Is a 1-SQL query always faster than 3 SQL queries?**
 
-Không; rows/bytes/plan và materialization có thể làm một SQL tốn hơn.
+No; extra rows, bytes, poor plans, and heavy hydration can make 1 SQL slower.
 
-**26. Index database có phải một Hibernate-only optimization không?**
+**26. Is a database index a Hibernate-only optimization?**
 
-Không; nó là physical schema/database optimization, có thể rất DBMS-specific.
+No; it is a physical schema/database optimization, often strongly DBMS-specific.
 
-**27. Tại sao cần benchmark trước khi dùng extension?**
+**27. Why benchmark before adopting extensions?**
 
-Để chứng minh bottleneck và lợi ích vượt chi phí phụ thuộc.
+To confirm actual bottlenecks and verify benefits outweigh coupling costs.
 
-**28. Những metrics quan trọng nhất?**
+**28. What are the key metrics?**
 
-SQL count, latency p95/p99, rows/bytes, entity loads, memory/GC và DB load.
+SQL count, p95/p99 latency, rows/bytes, entity loads, memory/GC, and DB load.
 
-**29. Hibernate Statistics có thuộc JPA API chuẩn không?**
+**29. Does Hibernate `Statistics` belong to standard JPA?**
 
-Không.
+No.
 
-**30. Có thể dùng global Hibernate counter để đo chính xác riêng một request concurrent không?**
+**30. Can global Hibernate counters isolate one concurrent request accurately?**
 
-Không nếu không cô lập hoặc có attribution bổ sung.
+Not without isolating workloads or using per-request attribution.
 
-**31. Tại sao cache state quan trọng?**
+**31. Why does cache state matter?**
 
-L1/L2 hits làm SQL count và latency thay đổi đáng kể.
+L1/L2 hits alter SQL counts and timings dramatically.
 
-**32. Vì sao cần kiểm tra kết quả nghiệp vụ trước khi tối ưu?**
+**32. Why verify business accuracy before optimizing?**
 
-Giải pháp nhanh nhưng sai dữ liệu, transaction hoặc authorization là không hợp lệ.
+Fast queries returning wrong data, broken transactions, or unauthorized rows are invalid.
 
-**33. Làm sao giảm chi phí khi đổi provider?**
+**33. How do you lower provider-switch costs?**
 
-Dùng interfaces, tách adapter/configuration, không để extension rò rỉ vào domain/application layer.
+Program to interfaces, isolate adapters/config, and keep extensions out of domain/application layers.
 
-**34. Khi nào extension riêng là lựa chọn đúng?**
+**34. When is a proprietary extension the right choice?**
 
-Khi có bottleneck đo được, lợi ích đáng kể, được hỗ trợ trên stack mục tiêu và có tests/maintenance plan.
+When backed by a measured bottleneck, clear payoff, full stack support, tests, and a maintenance plan.
 
-**35. Chỉ không import `org.hibernate.*` có bảo đảm portable không?**
+**35. Does omitting `org.hibernate.*` imports guarantee portability?**
 
-Không; HQL extension, native SQL, hint strings và schema dependencies vẫn có thể làm code phụ thuộc.
+No; HQL extensions, native SQL, hint strings, and schema dependencies still bind you to vendors.
 
-## 35. Kịch bản tổng hợp: chọn giải pháp cho hệ thống 1 triệu Orders
+## 35. Synthesis Scenario: Choosing Solutions for 1 Million Orders
 
-Một hệ thống thương mại đang chạy Hibernate + PostgreSQL:
+A production commerce service running Hibernate + PostgreSQL:
 
-- Bảng `purchase_orders` có 1 triệu rows.
-- API hiển thị 50 Orders mỗi trang.
-- Mỗi Order có Customer và trung bình 12 Lines.
-- API cần reference, Customer name, số Lines và tổng tiền.
-- SLO p95 dưới 200 ms.
-- Team muốn giữ khả năng đổi JPA provider nhưng chưa có kế hoạch bắt buộc đổi.
+- `purchase_orders` table holds 1 million rows.
+- API displays 50 Orders per page.
+- Each Order has a Customer and averages 12 Lines.
+- API returns reference, Customer name, Line count, and total amount.
+- SLO p95 is under 200 ms.
+- Team wants to retain the option to swap JPA providers, though no swap is scheduled yet.
 
-### 35.1. Hiện trạng giả định
+### 35.1. Assumed Current State
 
 Implementation:
 
@@ -2103,34 +2104,34 @@ Load Page<PurchaseOrder>
 Map DTO -> JSON
 ```
 
-Khi page size 50, SQL count có thể tăng mạnh, heap allocation cao và thời gian mỗi request dao động theo số Lines.
+With page size 50, SQL count explodes, heap allocation surges, and latency fluctuates wildly by Line count.
 
-### 35.2. Bước 1 — Đo baseline
+### 35.2. Step 1 — Measure Baseline
 
-Thu thập:
+Collect:
 
 - Per-request SQL execution count.
 - SQL fingerprints.
 - p50/p95/p99.
-- DB execution plan của queries chậm.
+- DB execution plans for slow queries.
 - Entity/collection loads.
-- Rows returned.
-- Cache hit/miss.
-- Heap/GC.
-- Correctness của totals.
+- Returned rows.
+- Cache hit/miss stats.
+- Heap/GC metrics.
+- Monetary total correctness.
 
-### 35.3. Bước 2 — Thiết kế hướng portable
+### 35.3. Step 2 — Design a Portable Solution
 
-Thay vì fetch mọi Lines, dùng:
+Instead of fetching every Line, use:
 
-1. Query lấy page Order IDs và Customer name.
-2. Một JPQL aggregate query tính `COUNT(l)` và `SUM(l.quantity * l.unitPrice)` theo danh sách Order IDs.
-3. Một count query cho tổng trang nếu cần.
-4. DTO mapping trong service.
-5. Giữ predicates tenant/authorization tại từng query.
-6. Dùng indexes phù hợp trong migrations.
+1. One query fetching the page of Order IDs, references, and Customer names.
+2. One JPQL aggregate query computing `COUNT(l)` and `SUM(l.quantity * l.unitPrice)` for those Order IDs.
+3. One count query for total pages if required.
+4. Service-layer DTO assembly.
+5. Tenant/authorization predicates kept on every query.
+6. Matching indexes deployed via migrations.
 
-JPQL aggregate minh họa:
+Illustrative aggregate JPQL:
 
 ```jpql
 SELECT
@@ -2142,26 +2143,26 @@ WHERE l.order.id IN :orderIds
 GROUP BY l.order.id
 ```
 
-Cần xử lý Orders không có Lines, null aggregate values, kiểu của `SUM` và số tiền/currency policy ở service. Query này chỉ là một phần của workflow.
+Handle Orders with zero Lines, null aggregate sums, `SUM` return types, and currency rounding rules in the service. This query is just one piece of the workflow.
 
-### 35.4. Bước 3 — Đo lại
+### 35.4. Step 3 — Re-Measure
 
-Nếu p95 đạt SLO và SQL count ổn định với page size, giữ thiết kế portable. Không có lý do phải thêm Hibernate `@Fetch(SUBSELECT)` khi query aggregate đã đáp ứng nhu cầu.
+If p95 meets SLO and SQL counts stay flat relative to page size, keep the portable design. There is zero reason to add Hibernate `@Fetch(SUBSELECT)` when aggregate projection already solves it.
 
-### 35.5. Bước 4 — Khi portable chưa đủ
+### 35.5. Step 4 — When Portable Is Still Insufficient
 
-Nếu aggregate query vẫn chậm trên PostgreSQL do workloads/plan, cân nhắc:
+If the aggregate query still lags on PostgreSQL under real plans/loads, evaluate:
 
-- Database indexes và cập nhật statistics.
-- Materialized aggregation hoặc persisted totals với consistency policy.
-- Native SQL PostgreSQL-specific query tối ưu.
-- Query/cache strategy phù hợp workload.
-- Provider-specific hints ở adapter.
-- Tối ưu kết nối/pool, không chỉ JPQL.
+- Database indexes and updated statistics.
+- Materialized aggregations or persisted totals with a consistency policy.
+- Optimized PostgreSQL native SQL queries.
+- Workload-matched caching.
+- Provider-specific hints isolated in an adapter.
+- Pool/connection tuning beyond JPQL.
 
-Mỗi hướng phải được benchmark và có correctness tests.
+Benchmark every option alongside correctness tests.
 
-### 35.6. Bước 5 — Cô lập lựa chọn vendor
+### 35.6. Step 5 — Isolate Vendor Choices
 
 ```text
 OrderSummaryService
@@ -2174,41 +2175,41 @@ OrderSummaryRepository
        +-- PostgresOptimizedOrderSummaryRepository
 ```
 
-Service không biết SQL dialect. Chỉ adapter được thay khi cần một provider hoặc DBMS khác.
+The service remains unaware of SQL dialects. Only the adapter swaps when targeting a different provider or DBMS.
 
-### 35.7. Bước 6 — Regression guard
+### 35.7. Step 6 — Regression Guardrails
 
-Trong CI:
+In CI:
 
-- Dữ liệu đại diện có nhiều distinct Customers.
-- Orders có phân phối Lines khác nhau (0, 1, 12, 200).
-- Query budget cho page size 50.
-- Test cùng kết quả business giữa implementations.
-- Integration test trên DBMS gần production.
-- Performance test đủ samples cho p95/p99.
-- Test optimistic locking/caching nếu implementation có state.
+- Seed representative distinct Customers.
+- Seed skewed Line counts per Order (0, 1, 12, 200).
+- Enforce a query budget for page size 50.
+- Assert identical business outputs across repository implementations.
+- Run integration tests against a production-like DBMS.
+- Run performance tests with adequate sample counts for p95/p99.
+- Test optimistic locking/caching if stateful.
 
-### 35.8. Khi nào chấp nhận vendor lock-in lâu dài?
+### 35.8. When Should You Accept Long-Term Vendor Lock-In?
 
-Nếu PostgreSQL-specific query giảm chi phí hạ tầng đáng kể, đáp ứng SLO, đã có DB specialists và không có kế hoạch thay DB, lựa chọn đó có thể hợp lý. Điều quan trọng là **ghi nhận rõ dependency và giới hạn phạm vi**, không giả vờ rằng query vẫn portable.
+If a PostgreSQL-specific query slashes infrastructure cost, satisfies SLOs, aligns with in-house DB expertise, and carries no planned DB switch, it can be completely justified. What matters is **documenting the dependency and bounding its scope**, never pretending the query remains portable.
 
-## 36. Kết luận
+## 36. Conclusion
 
-Trong JPA, tối ưu khả chuyển và tối ưu phụ thuộc provider **không đối lập tuyệt đối**. Chúng là hai cấp độ công cụ phục vụ cùng mục tiêu: dữ liệu đúng, phản hồi nhanh và chi phí vận hành hợp lý.
+In JPA, portable optimizations and provider-specific optimizations are **not strict opposites**. They are two tiers of tools serving the same goal: accurate data, fast responses, and reasonable operational cost.
 
-Các nguyên tắc đáng nhớ:
+Principles to remember:
 
-1. **Phân biệt portability của API, semantics và hiệu năng.** Một JPQL query chuẩn vẫn có execution plan và latency khác theo DB/provider.
-2. **Ưu tiên giảm dữ liệu thừa:** projection, pagination, fetch plan theo use case, query aggregation và thiết kế object graph phù hợp.
-3. **Dùng JPA chuẩn trước khi thêm extension nếu đã đủ đáp ứng nhu cầu**, đặc biệt `JOIN FETCH`, `EntityGraph`, JPQL/Criteria và `setMaxResults`.
-4. **Nhận diện rõ extension:** Hibernate `@BatchSize`, `@Fetch(SUBSELECT)`, `hibernate.jdbc.batch_size`, `StatelessSession` và EclipseLink batch fetching đều không phải JPA portable APIs.
-5. **Đừng nhầm JPA query hint API chuẩn với một hint nội dung chuẩn.** Tên hint quyết định mức portability.
-6. **Đừng nhầm JDBC API chuẩn với behavior đồng nhất ở mọi driver.** Fetch size/batching vẫn cần đo.
-7. **Một native SQL query có thể là lựa chọn phù hợp** khi nó đem lại lợi ích đáng kể và được cô lập/test với DBMS đích.
-8. **Không chỉ tối ưu SQL count:** theo dõi p95/p99, rows, entity loads, heap, pool waits và DB CPU/IO.
-9. **Mọi tối ưu phải bảo toàn transaction, cache, version và authorization semantics**, đặc biệt bulk DML, read-only modes và caching.
-10. **Cô lập mã provider-specific ở repository/adapter**, giữ domain/application APIs ít phụ thuộc.
-11. **Khi nâng provider/version, chạy lại performance và correctness tests** thay vì mặc định mọi extension hoạt động giống cũ.
-12. **Ra quyết định từ bottleneck và chi phí sở hữu**, không từ khẩu hiệu “portable luôn tốt nhất” hay “provider-specific luôn nhanh nhất”.
+1. **Separate API, semantic, and performance portability.** Standard JPQL still generates different execution plans and latencies across DBs and providers.
+2. **Cut unnecessary data first:** projections, pagination, use-case-driven fetch plans, query aggregations, and lean object graphs.
+3. **Use standard JPA before adding extensions whenever sufficient**, especially `JOIN FETCH`, `EntityGraph`, JPQL/Criteria, and `setMaxResults`.
+4. **Identify extensions explicitly:** Hibernate `@BatchSize`, `@Fetch(SUBSELECT)`, `hibernate.jdbc.batch_size`, `StatelessSession`, and EclipseLink batch fetching are not portable JPA APIs.
+5. **Never confuse a standard JPA hint setter API with portable hint content.** Hint keys govern portability.
+6. **Never confuse standard JDBC APIs with uniform driver behavior.** Fetch sizes and batching still need measurement.
+7. **Native SQL can be the right choice** when delivering substantial gains while isolated and tested on the target DBMS.
+8. **Optimize beyond SQL counts:** track p95/p99, rows, entity loads, heap, pool waits, and DB CPU/IO.
+9. **Every optimization must preserve transaction, cache, version, and authorization semantics**, especially bulk DML, read-only modes, and caching.
+10. **Isolate provider-specific code inside repositories/adapters**, keeping domain and application APIs loosely coupled.
+11. **Re-run performance and correctness tests on provider/version upgrades** rather than assuming extensions behave identically.
+12. **Decide from measured bottlenecks and ownership cost**, never slogans like "portable is always best" or "provider-specific is always fastest."
 
-Một hệ thống có thể sử dụng **90% JPA chuẩn và 10% extensions được đo lường, tài liệu hóa, kiểm thử** mà vẫn có kiến trúc dễ bảo trì. Thành công không được đo bằng việc có bao nhiêu import `org.hibernate.*`, mà bằng việc **những phụ thuộc được chọn có lý do, nằm đúng ranh giới và tạo lợi ích rõ ràng mà không làm suy giảm tính đúng đắn của dữ liệu**.
+A system running **90% standard JPA and 10% measured, documented, tested extensions** can stay maintainable and fast. Success is measured not by zero `org.hibernate.*` imports, but by **ensuring every dependency is deliberate, cleanly bounded, clearly beneficial, and harmless to data correctness**.

@@ -1,166 +1,166 @@
-# Quan hệ giữa destination, subscription và vòng đời lưu giữ thông điệp
+# Relationship Between Destination, Subscription, and Message Retention Lifecycle
 
-> **Chương:** Kiến trúc broker  
-> **Phạm vi:** Apache ActiveMQ Classic và Apache ActiveMQ Artemis trong giao tiếp bất đồng bộ. Bài này đi từ câu hỏi “message được gửi đến đâu?” tới “ai thực sự có quyền nhận?” và “broker phải giữ message đến lúc nào?”, rồi liên hệ với JMS, acknowledgment, transaction, redelivery, DLQ, cấu hình và vận hành.
+> **Chapter:** Broker Architecture  
+> **Scope:** Apache ActiveMQ Classic and Apache ActiveMQ Artemis in asynchronous messaging. This lesson traces from “where is a message sent?” to “who is actually entitled to receive it?” and “until when must the broker keep the message?”, connecting them with JMS, acknowledgments, transactions, redelivery, DLQ, configuration, and operations.
 
-## 1. Mục tiêu và tình huống xuyên suốt
+## 1. Objectives and Running Scenario
 
-Khi kết thúc bài, bạn có thể:
+By the end of this lesson, you will be able to:
 
-1. Phân biệt **destination**, **subscription**, **consumer**, **queue** và **address**, nhất là khi chuyển từ ActiveMQ Classic sang Artemis.
-2. Giải thích vì sao một message trên topic có thể được nhiều dịch vụ nhận, nhưng hai consumer trên một queue thường chia nhau công việc.
-3. Dự đoán thông điệp nào còn được lưu khi consumer chưa kết nối, mất kết nối, broker khởi động lại, message hết hạn hoặc subscription bị xóa.
-4. Phân biệt **durable subscription**, **durable queue**, **persistent delivery** và **time-to-live (TTL)**.
-5. Thiết kế vòng đời thông điệp có acknowledgment, transaction, retry, dead-letter queue (DLQ), expiry và dọn dẹp subscription cũ.
-6. Chạy được ví dụ JMS Java và hiểu cách ánh xạ một topic Classic sang address/queue multicast trong Artemis.
+1. Distinguish **destination**, **subscription**, **consumer**, **queue**, and **address**, especially when migrating from ActiveMQ Classic to Artemis.
+2. Explain why one message on a topic can be received by multiple services, whereas two consumers on one queue normally share the work.
+3. Predict which messages remain stored when a consumer has not connected yet, disconnects, the broker restarts, a message expires, or a subscription is deleted.
+4. Distinguish **durable subscription**, **durable queue**, **persistent delivery**, and **time-to-live (TTL)**.
+5. Design a message lifecycle incorporating acknowledgments, transactions, retries, dead-letter queues (DLQs), expiry, and cleanup of stale subscriptions.
+6. Run Java JMS examples and understand how to map a Classic topic to multicast addresses/queues in Artemis.
 
-Hãy tưởng tượng hệ thống đơn hàng phát sự kiện `OrderCreated(orderId=O-1001)`. Dịch vụ **Billing** phải phát hành hóa đơn, **Email** phải gửi thư, còn nhóm **FraudCheck** cần một worker kiểm tra mỗi đơn. Ba câu hỏi nảy sinh:
+Imagine an ordering system publishing `OrderCreated(orderId=O-1001)`. **Billing** must issue an invoice, **Email** must send a message, and the **FraudCheck** group needs one worker to inspect each order. Three questions arise:
 
-- Nếu Billing tắt trong 15 phút, các sự kiện được gửi trong thời gian đó có còn chờ nó không?
-- Nếu Billing có ba instance, mỗi instance nhận một bản hay cả ba cùng nhận?
-- Nếu Billing đã lưu hóa đơn vào database nhưng chết trước khi xác nhận message, điều gì xảy ra?
+- If Billing is down for 15 minutes, will events sent during that time still wait for it?
+- If Billing has three instances, does each instance receive a copy or do all three receive the same one?
+- If Billing saved the invoice in its database but died before acknowledging the message, what happens?
 
-Câu trả lời đến từ **destination + subscription + chính sách vòng đời message**, không chỉ từ việc chọn “queue hay topic”.
+The answers come from **destination + subscription + message lifecycle policies**, not just from picking “queue or topic.”
 
-## 2. Năm khái niệm phải tách bạch
+## 2. Five Concepts That Must Be Kept Distinct
 
-| Khái niệm | Câu hỏi mà nó trả lời | Ví dụ |
+| Concept | Question it answers | Example |
 |---|---|---|
-| **Destination** | Producer gửi đến địa chỉ logic nào? | JMS queue `orders.work`, JMS topic `orders.created` |
-| **Subscription** | Nhóm người nhận nào đăng ký nhận message từ topic? | `billing-orders`, `email-orders` |
-| **Queue** | Message đang chờ giao, đã giao nhưng chưa ACK, hay đã hoàn tất cho nhóm nào? | Queue công việc `orders.work`; queue subscription `billing.orders.created` trong Artemis |
-| **Consumer** | Tiến trình/phiên kết nối nào đang lấy message? | Billing worker 1, 2, 3 |
-| **Retention / vòng đời lưu giữ** | Message tồn tại tới khi nào, trên bộ nhớ hay đĩa, và rời khỏi luồng bằng cách nào? | Được ACK, hết TTL, chuyển DLQ, bị purge hoặc đích bị xóa |
+| **Destination** | Which logical address does the producer send to? | JMS queue `orders.work`, JMS topic `orders.created` |
+| **Subscription** | Which consumer group subscribes to messages from a topic? | `billing-orders`, `email-orders` |
+| **Queue** | For which group are messages waiting, delivered but unacked, or completed? | Work queue `orders.work`; subscription queue `billing.orders.created` in Artemis |
+| **Consumer** | Which process/connection session is actively pulling messages? | Billing worker 1, 2, 3 |
+| **Retention / storage lifecycle** | Until when does a message exist, in memory or on disk, and how does it leave the stream? | ACKed, TTL expired, moved to DLQ, purged, or destination deleted |
 
-**Destination là tên giao tiếp logic; subscription là quyền nhận của một đối tượng theo thời gian.** Trong một số triển khai, subscription được thể hiện thành một queue vật lý; ở triển khai khác, broker quản lý nó như trạng thái nội bộ của topic. Đừng giả định “tạo consumer” luôn tương đương với “tạo một nơi lưu giữ bền vững”.
+**A destination is a logical communication name; a subscription is a recipient's entitlement over time.** In some implementations, a subscription maps to a physical queue; in others, the broker manages it as internal topic state. Never assume “creating a consumer” always equals “creating a durable retention store.”
 
-**Consumer và subscription không đồng nhất.** Một subscription bền có thể tồn tại khi không có consumer nào kết nối. Nhiều consumer có thể cùng chia một subscription dạng shared; nhưng nếu mỗi consumer tạo một subscription riêng, mỗi subscription lại có tiến độ nhận message độc lập.
+**Consumer and subscription are not identical.** A durable subscription can exist with zero connected consumers. Multiple consumers can share a single shared subscription; however, if each consumer creates its own subscription, each subscription maintains independent consumption progress.
 
-### 2.1. Một sơ đồ đọc theo ba tầng
+### 2.1. Reading a Diagram in Three Layers
 
 ~~~mermaid
 flowchart LR
-    P["Producer: Order Service"] --> D["Destination logic: orders.created"]
+    P["Producer: Order Service"] --> D["Logical destination: orders.created"]
     D --> S1["Subscription: Billing"]
     D --> S2["Subscription: Email"]
-    S1 --> Q1["Backlog của Billing"]
-    S2 --> Q2["Backlog của Email"]
+    S1 --> Q1["Billing's backlog"]
+    S2 --> Q2["Email's backlog"]
     Q1 --> C1["Billing worker A"]
     Q1 --> C2["Billing worker B"]
     Q2 --> C3["Email worker"]
 ~~~
 
-Điểm then chốt: **fan-out diễn ra giữa các subscription**; **cạnh tranh xử lý diễn ra giữa các consumer trong cùng nhóm nhận**. Billing và Email mỗi bên có thể nhận một bản của cùng sự kiện; Billing worker A và B không nhất thiết cùng nhận một bản.
+Key takeaway: **fan-out occurs across subscriptions**; **competing consumption occurs among consumers within the same receiving group**. Billing and Email can each receive a copy of the same event; Billing workers A and B do not necessarily both receive the same copy.
 
-## 3. Queue destination: nơi tồn tại message theo nhóm công việc
+## 3. Queue Destination: Where Messages Live per Work Group
 
-Queue dùng cho lệnh hoặc job cần một trong nhiều worker xử lý. Với JMS queue `orders.work`:
+Queues are used for commands or jobs requiring one of many workers to process. For JMS queue `orders.work`:
 
-1. Producer gửi message vào queue.
-2. Broker xếp message vào backlog, trừ khi có quy tắc từ chối, hết hạn hoặc định tuyến khác.
-3. Khi có consumer phù hợp, broker **dispatch** message tới consumer.
-4. Message đã dispatch nhưng **chưa ACK/commit** vẫn là trách nhiệm cần theo dõi; chưa thể xem là hoàn thành nghiệp vụ.
-5. Sau ACK/commit hợp lệ, broker có thể loại message khỏi backlog của queue và dọn phần lưu trữ khi thích hợp.
+1. Producer sends a message to the queue.
+2. Broker places the message in the backlog, unless rules dictate rejection, expiration, or alternate routing.
+3. When an eligible consumer is available, the broker **dispatches** the message to it.
+4. A dispatched message that is **not yet ACKed/committed** remains a tracked responsibility; it cannot yet be considered business-complete.
+5. After a valid ACK/commit, the broker removes the message from the queue's backlog and reclaims storage when appropriate.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> Accepted: Producer send được broker chấp nhận
+    [*] --> Accepted: Producer send accepted by broker
     Accepted --> Ready: Enqueue
-    Ready --> InFlight: Dispatch tới consumer
-    InFlight --> Removed: ACK hoặc commit
-    InFlight --> Ready: Rollback / recover / mất kết nối
-    Ready --> Expired: TTL hết hạn
-    InFlight --> Expired: Hết hạn theo xử lý của broker
-    Ready --> DeadLetter: Chính sách lỗi / giới hạn retry
-    InFlight --> DeadLetter: Vượt ngưỡng redelivery
+    Ready --> InFlight: Dispatch to consumer
+    InFlight --> Removed: ACK or commit
+    InFlight --> Ready: Rollback / recover / connection lost
+    Ready --> Expired: TTL expired
+    InFlight --> Expired: Expired per broker handling
+    Ready --> DeadLetter: Error policy / retry limit
+    InFlight --> DeadLetter: Redelivery threshold exceeded
     Removed --> [*]
     Expired --> [*]
     DeadLetter --> [*]
 ~~~
 
-Sơ đồ biểu diễn **trạng thái logic**. Chi tiết lúc kiểm tra expiration, lúc phản hồi producer, cơ chế flush ra đĩa và cách redelivery chạy khác nhau theo broker, protocol, phiên bản và cấu hình.
+This diagram shows **logical states**. Exact timing of expiration checks, producer responses, disk flushing, and redelivery mechanics varies by broker, protocol, version, and configuration.
 
-**Một message không tự biến thành “đã xử lý” khi broker giao nó ra socket.** Nếu consumer bị crash trước ACK, message có thể được giao lại. Nếu ACK được gửi trước khi database commit, broker có thể xóa message dù nghiệp vụ chưa bền vững.
+**A message does not turn into “processed” when the broker writes it to a socket.** If the consumer crashes before ACK, the message may be redelivered. If ACK is sent before database commit, the broker may drop the message even though business state is not durable.
 
-### 3.1. Ba consumer trên cùng queue
+### 3.1. Three Consumers on the Same Queue
 
-Ví dụ FraudCheck có ba worker đọc `orders.work`. Một message chỉ được giao thành công cho **một worker** trong nhóm, không tạo ba bản sao để cả ba cùng xử lý. Lịch phân phối không bảo đảm luân phiên A–B–C vì còn prefetch, tốc độ xử lý, message group, selector, độ ưu tiên và giao lại.
+Suppose FraudCheck has three workers reading `orders.work`. Each message is delivered successfully to **one worker** in the group—not copied three times for all three to process. Distribution order does not guarantee strict A–B–C round-robin because of prefetch, processing speed, message groups, selectors, priorities, and redeliveries.
 
-Nếu toàn bộ consumer tạm dừng, message **có thể tiếp tục nằm trong queue**. Nó có tồn tại qua broker restart hay không còn phụ thuộc delivery mode, cấu hình persistence, transaction và các chính sách xóa/hết hạn; queue không đồng nghĩa “giữ mãi vô hạn”.
+If all consumers stop, messages **can remain in the queue**. Whether they survive a broker restart depends on delivery mode, persistence settings, transactions, and deletion/expiration policies; a queue does not mean “kept forever unconditionally.”
 
-## 4. Topic destination: subscriptions quyết định ai có backlog
+## 4. Topic Destination: Subscriptions Decide Who Has a Backlog
 
-Topic phù hợp để phát sự kiện cho nhiều nhóm chức năng. Producer gửi một message `OrderCreated` tới JMS topic `orders.created`; broker xem những subscription nào đủ điều kiện tại thời điểm gửi.
+Topics fit broadcasting events to multiple functional groups. A producer sends an `OrderCreated` message to JMS topic `orders.created`; the broker evaluates which subscriptions qualify at send time.
 
-### 4.1. Non-durable subscription
+### 4.1. Non-Durable Subscription
 
-Một **non-durable topic subscription** có vòng đời gắn với consumer đang hoạt động, theo semantics JMS:
+A **non-durable topic subscription** has a lifecycle tied to an active consumer under JMS semantics:
 
-- Khi subscription đang hoạt động, nó có thể nhận các message phù hợp bộ lọc.
-- Khi đóng/mất subscription, broker **không có nghĩa vụ** lưu các message được xuất bản sau đó để phát lại cho subscription này.
-- Khi kết nối trở lại với một non-durable subscriber mới, nó **không được nhận bù** toàn bộ sự kiện đã phát lúc không tồn tại subscription.
+- While active, it can receive messages matching its filters.
+- Once closed/lost, the broker has **no obligation** to store subsequently published messages for replay to that subscription.
+- When reconnecting with a new non-durable subscriber, it **does not catch up** on events published while no subscription existed.
 
-Ví dụ: dashboard vận hành nhận sự kiện để hiển thị trực tiếp; nếu người dùng đóng trang thì không nhất thiết cần replay các sự kiện đã qua.
+Example: an operations dashboard receiving live display events; if the user closes the page, replaying past events is not necessarily required.
 
-**Ngoại lệ thiết kế:** một consumer đọc từ **queue được khai báo sẵn và bền** trong Artemis có thể giữ backlog dù consumer đang offline, ngay cả khi queue đó nằm trên multicast address. Trường hợp này cần phân biệt với việc tạo **JMS non-durable topic subscription** có vòng đời ngắn.
+**Design exception:** a consumer reading from a **pre-declared durable queue** in Artemis can retain a backlog while the consumer is offline, even when that queue sits on a multicast address. Distinguish this case from creating a short-lived **JMS non-durable topic subscription**.
 
-### 4.2. Durable subscription
+### 4.2. Durable Subscription
 
-Một **durable subscription** có danh tính đăng ký ổn định và được broker quản lý qua các lần consumer disconnect. Trong JMS 1.1, danh tính truyền thống thường gồm **client ID + subscription name**; các API JMS mới còn có shared durable subscription theo hợp đồng tương ứng.
+A **durable subscription** has a stable subscription identity managed by the broker across consumer disconnects. In JMS 1.1, the traditional identity typically combines **client ID + subscription name**; newer JMS APIs also provide shared durable subscriptions per their contract.
 
-Ví dụ:
+Example:
 
-- Billing đăng ký durable topic subscription mang tên `billing-orders` với client ID `billing-service`.
-- Billing dừng hoạt động.
-- Producer tiếp tục gửi sự kiện.
-- Broker lưu backlog cho subscription đã tồn tại, chịu sự chi phối của TTL, message persistence, tài nguyên và chính sách broker.
-- Khi Billing kết nối lại bằng **cùng danh tính subscription**, nó đọc tiếp những message còn hợp lệ.
+- Billing registers a durable topic subscription named `billing-orders` with client ID `billing-service`.
+- Billing stops running.
+- Producers keep sending events.
+- The broker retains backlog for the existing subscription, subject to TTL, message persistence, resources, and broker policies.
+- When Billing reconnects with the **same subscription identity**, it resumes reading remaining valid messages.
 
-**Durable không có nghĩa là “lấy được lịch sử trước lúc đăng ký”.** Nếu message `O-1001` đã được publish trước khi `billing-orders` lần đầu được tạo, subscription không tự có một bản lịch sử của message đó.
+**Durable does not mean “fetch history from before registration.”** If message `O-1001` was published before `billing-orders` was first created, the subscription does not automatically get a historical copy of that message.
 
-Durable cũng không có nghĩa là một message được giữ vĩnh viễn: nó có thể được ACK, hết hạn, bị người quản trị xóa, hết tài nguyên hoặc subscription bị hủy.
+Durable also does not mean a message is kept forever: it can be ACKed, expire, be deleted by an administrator, hit resource limits, or the subscription can be unsubscribed.
 
-### 4.3. Shared subscription và nhiều consumer
+### 4.3. Shared Subscriptions and Multiple Consumers
 
-JMS 2.0 bổ sung khái niệm shared subscription, bao gồm shared durable subscription theo provider hỗ trợ. Nhiều consumer có thể cùng khai thác **một subscription**; một message cho subscription đó được một consumer trong nhóm xử lý. Đây là mô hình khác với việc mỗi instance dùng **subscription name khác nhau** và vô tình khiến mỗi instance nhận bản sao riêng.
+JMS 2.0 introduced shared subscriptions, including shared durable subscriptions where supported by the provider. Multiple consumers can pull from **one subscription**; each message for that subscription is processed by one consumer in the group. This differs from giving each instance a **different subscription name**, which accidentally gives every instance its own copy.
 
-Trong Classic 5.x hoặc các client dùng API JMS 1.1 cũ, không mặc định có các shared-subscription API và semantics giống một Artemis Jakarta JMS client. Cần kiểm tra chính xác **broker version + API version + client library** thay vì suy từ chữ “durable”.
+In Classic 5.x or clients using older JMS 1.1 APIs, do not assume the same shared-subscription APIs and semantics as an Artemis Jakarta JMS client. Check exact **broker version + API version + client library** instead of inferring from the word “durable.”
 
-## 5. Ánh xạ Classic và Artemis: giống nghiệp vụ, khác cấu trúc
+## 5. Mapping Classic and Artemis: Same Business Goal, Different Structure
 
-### 5.1. ActiveMQ Classic: queue/topic là mô hình giao tiếp nổi bật
+### 5.1. ActiveMQ Classic: Queue/Topic Is the Prominent Communication Model
 
-Classic quản lý các destination và subscription theo mô hình JMS truyền thống:
+Classic manages destinations and subscriptions in the traditional JMS model:
 
-- JMS queue có backlog của chính queue; nhiều consumer cạnh tranh.
-- JMS topic phân phối tới các subscription.
-- Durable topic subscription có trạng thái nhận riêng, kể cả khi subscriber tạm thời không kết nối.
-- Classic có cơ chế **Virtual Topic** để publish như topic, nhưng mỗi nhóm xử lý thông qua một queue riêng theo quy ước cấu hình.
+- A JMS queue has its own backlog; multiple consumers compete.
+- A JMS topic delivers to subscriptions.
+- A durable topic subscription maintains its own delivery state even when the subscriber temporarily disconnects.
+- Classic provides **Virtual Topics** so producers publish like a topic while each consumer group reads through its own dedicated queue per configuration convention.
 
-Ví dụ Classic Virtual Topics thường dùng:
+Common Classic Virtual Topics example:
 
 ~~~text
-Producer gửi tới:
+Producer sends to:
   topic  = VirtualTopic.OrderCreated
 
-Các nhóm tiêu thụ đọc:
+Consumer groups read:
   queue  = Consumer.Billing.VirtualTopic.OrderCreated
   queue  = Consumer.Email.VirtualTopic.OrderCreated
 
-Mỗi queue có backlog và nhiều competing consumers của riêng nó.
+Each queue has its own backlog and multiple competing consumers.
 ~~~
 
-Quy ước `Consumer.<group>.VirtualTopic.<name>` là phổ biến trong Classic, nhưng cách tạo destination, matching và các tùy chọn Virtual Topic phải được xác nhận trên broker thực tế. Không giả định tạo queue **sau** khi event đã phát sẽ tự tái dựng được lịch sử trước đó.
+The `Consumer.<group>.VirtualTopic.<name>` convention is common in Classic, though destination creation, matching, and Virtual Topic options must be verified on the actual broker. Do not assume creating a queue **after** an event was published will reconstruct prior history.
 
-### 5.2. Artemis: address nhận message, queue giữ message
+### 5.2. Artemis: Address Receives Messages, Queue Holds Messages
 
-Artemis sử dụng hai khái niệm lõi:
+Artemis uses two core concepts:
 
-- **Address**: nơi producer định tuyến message tới.
-- **Queue**: nơi message được lưu và consumer lấy ra.
-- **Routing type**: quyết định cách message được gửi tới các queue thuộc address.
+- **Address**: where producers route messages to.
+- **Queue**: where messages are stored and consumers pull from.
+- **Routing type**: determines how messages are sent to queues belonging to an address.
 
-Với **anycast**, broker chọn một queue anycast phù hợp để nhận message. Với **multicast**, broker định tuyến message tới **mỗi queue multicast phù hợp** trên address. Từ đó, mỗi queue subscription có backlog và consumer độc lập.
+With **anycast**, the broker selects one matching anycast queue to receive the message. With **multicast**, the broker routes the message to **every matching multicast queue** on the address. Thus, each subscription queue has an independent backlog and consumers.
 
 ~~~mermaid
 flowchart TB
@@ -172,160 +172,160 @@ flowchart TB
     QE --> E["Email worker"]
 ~~~
 
-Đối với Artemis, JMS topic thường được ánh xạ sang **multicast address** và subscription được thể hiện bằng queue. Một **explicit durable queue** dưới multicast address có thể tồn tại khi chưa có consumer nào từng mở kết nối, vì queue đã được cấu hình trước. Ngược lại, JMS topic subscription tạo động có vòng đời do quy tắc subscription và auto-create/auto-delete điều khiển.
+In Artemis, a JMS topic normally maps to a **multicast address**, and subscriptions are represented as queues. An **explicit durable queue** under a multicast address can exist before any consumer ever connects, because the queue is pre-configured. By contrast, dynamically created JMS topic subscriptions have lifecycles governed by subscription rules and auto-create/auto-delete settings.
 
-**FQQN** (Fully Qualified Queue Name) thường viết `address::queue` để định danh chính xác một queue của một address, ví dụ `orders.created::billing.orders.created`. Đây là cú pháp mở rộng của Artemis; không xem là cú pháp JMS chuẩn cho mọi provider.
+**FQQN** (Fully Qualified Queue Name) is commonly written `address::queue` to identify a specific queue under an address, e.g., `orders.created::billing.orders.created`. This is an Artemis extension syntax; do not treat it as standard JMS syntax across all providers.
 
-### 5.3. Queue, topic, subscription tương ứng thế nào?
+### 5.3. How Do Queue, Topic, and Subscription Map?
 
-| Nhu cầu | Classic | Artemis | Backlog thuộc về |
+| Need | Classic | Artemis | Who owns the backlog? |
 |---|---|---|---|
-| Một nhóm worker xử lý job | JMS queue `orders.work` | Address `orders.work` + queue anycast | Queue công việc |
-| Billing và Email đều nhận event | JMS topic + hai subscriptions | Address multicast + hai subscription queues | Mỗi subscription / queue |
-| Hai worker trong cùng nhóm Billing | Cơ chế shared subscription phù hợp hoặc Virtual Topic queue với competing consumers | Hai consumer trên cùng durable queue Billing | Một backlog chung của Billing |
-| Billing không kết nối vẫn cần nhận sau | Durable topic subscription đã đăng ký; hoặc queue Virtual Topic đã tồn tại | Durable queue/subscription đã tồn tại | Tồn tại qua thời gian consumer offline, nếu message chưa hết hạn/xóa |
-| Xóa hẳn quyền nhận của Billing | Unsubscribe durable subscription / xóa queue Virtual Topic đúng quy trình | Unsubscribe hoặc xóa queue tương ứng | Backlog chưa ACK có thể bị loại bỏ |
+| One worker group processing jobs | JMS queue `orders.work` | Address `orders.work` + anycast queue | Work queue |
+| Billing and Email both receive events | JMS topic + two subscriptions | Multicast address + two subscription queues | Each subscription / queue |
+| Two workers in the same Billing group | Appropriate shared subscription or Virtual Topic queue with competing consumers | Two consumers on the same Billing durable queue | Billing's single shared backlog |
+| Billing still needs messages while disconnected | Registered durable topic subscription; or pre-existing Virtual Topic queue | Pre-existing durable queue/subscription | Survives consumer offline periods if messages have not expired/been deleted |
+| Permanently remove Billing's right to receive | Unsubscribe durable subscription / properly delete Virtual Topic queue | Unsubscribe or delete the corresponding queue | Unacked backlog may be discarded |
 
-Điều đáng nhớ nhất khi migration là **tên topic đơn thuần không mô tả đầy đủ các nhóm được giữ backlog**. Phải kiểm kê từng durable subscription hoặc queue nhóm nhận.
+The main thing to remember during migration is that **a topic name alone does not describe all groups holding backlogs**. Inventory every durable subscription or consumer-group queue.
 
-## 6. Bốn trục “durable” và “retention” thường bị nhầm
+## 6. Four “Durable” and “Retention” Axes Often Confused
 
-Trong thực tế, một message có thể được mô tả đồng thời bằng bốn thuộc tính khác nhau:
+In practice, a message can be described along four independent axes simultaneously:
 
-| Trục | Được cấu hình ở đâu? | Bảo đảm hoặc ảnh hưởng gì? | Không bảo đảm điều gì? |
+| Axis | Where is it configured? | What does it guarantee or affect? | What does it NOT guarantee? |
 |---|---|---|---|
-| **Durable subscription** | Khai báo subscription/topic consumer | Danh tính và backlog subscription tồn tại qua disconnect | Không tự lưu event trước lúc tạo subscription |
-| **Durable queue** | Cấu hình queue trong broker | Tài nguyên queue được bảo tồn qua chu kỳ vận hành phù hợp | Không biến message NON_PERSISTENT thành dữ liệu chắc chắn còn sau crash |
-| **PERSISTENT delivery** | Producer/JMS delivery mode | Broker dùng chính sách lưu bền cho message được chấp nhận | Không bảo đảm business transaction ở database đã thành công |
-| **TTL/expiration** | Producer hoặc chính sách broker | Xác định lúc message hết hiệu lực và không còn phải deliver theo đường thông thường | Không phải là cơ chế redelivery, và TTL bằng 0 không nghĩa là “an toàn vĩnh viễn” |
+| **Durable subscription** | Subscription/topic consumer registration | Subscription identity and backlog survive disconnects | Does not automatically retain events prior to subscription creation |
+| **Durable queue** | Queue definition in the broker | Queue resource persists across appropriate operational cycles | Does not turn NON_PERSISTENT messages into guaranteed post-crash survivors |
+| **PERSISTENT delivery** | Producer/JMS delivery mode | Broker uses durable storage policy for accepted messages | Does not guarantee the business transaction in the database succeeded |
+| **TTL/expiration** | Producer or broker policy | Determines when a message expires and stops normal delivery | Not a redelivery mechanism, and TTL of 0 does not mean “safe forever” |
 
-### 6.1. Persistent vs non-persistent
+### 6.1. Persistent vs. Non-Persistent
 
-JMS có hai delivery mode chính:
+JMS has two primary delivery modes:
 
-- `DeliveryMode.PERSISTENT`: producer yêu cầu broker xử lý message với semantics lưu bền của JMS. Trong điều kiện broker cấu hình đúng và đã xác nhận message thành công, đây là lựa chọn phổ biến cho dữ liệu nghiệp vụ cần tồn tại qua lỗi broker.
-- `DeliveryMode.NON_PERSISTENT`: tối ưu các trường hợp chấp nhận mất message khi broker thất bại; đừng kỳ vọng backlog vẫn còn sau restart.
+- `DeliveryMode.PERSISTENT`: producer asks the broker to handle the message with JMS durable-storage semantics. Given proper broker setup and successful confirmation, this is the standard choice for business data that must survive broker failures.
+- `DeliveryMode.NON_PERSISTENT`: optimizes cases where losing messages on broker failure is acceptable; do not expect the backlog to survive a restart.
 
-Trong thực tế, cơ chế journal, transaction commit, sync-to-disk, replication và filesystem ảnh hưởng ranh giới bảo đảm. **Không diễn giải PERSISTENT thành “database downstream chắc chắn đã xử lý đúng một lần”.**
+In practice, journal mechanics, transaction commits, sync-to-disk, replication, and filesystems affect durability boundaries. **Never interpret PERSISTENT as “the downstream database definitely processed it exactly once.”**
 
-### 6.2. TTL/expiration
+### 6.2. TTL/Expiration
 
-Producer có thể đặt TTL; JMS tính expiration time dựa trên thời điểm gửi và TTL theo hợp đồng API. TTL bằng `0` thường thể hiện **không có giới hạn expiration do producer đặt**.
+Producers can set a TTL; JMS computes expiration time from send time and TTL per the API contract. A TTL of `0` typically indicates **no producer-set expiration limit**.
 
-Một message tới hạn có thể:
+An expired message may:
 
-- được loại khỏi queue/subscription theo cơ chế expiry;
-- được đưa tới **expiry address** riêng nếu broker hỗ trợ và đã cấu hình;
-- không còn được deliver như message đang hợp lệ.
+- be removed from the queue/subscription by expiry processing;
+- be routed to a dedicated **expiry address** if supported and configured on the broker;
+- cease to be delivered as a valid message.
 
-Nếu TTL của `OrderCreated` là 30 phút và Billing ngừng 45 phút, durable subscription **không bắt broker phát một message đã hết hạn**. Điều này cho thấy “durable subscriber” và “giữ đủ lâu để nghiệp vụ xử lý” là hai yêu cầu riêng.
+If `OrderCreated` has a 30-minute TTL and Billing is down for 45 minutes, a durable subscription **does not force the broker to deliver an expired message**. This shows that “durable subscriber” and “retain long enough for business recovery” are two separate requirements.
 
-Hết hạn do **TTL** khác với thất bại do **poison message**: message lỗi nhiều lần thường đi DLQ; message quá hạn có thể đi expiry queue hoặc bị discard theo chính sách. Không trộn hai luồng điều tra.
+Expiration via **TTL** differs from failure via **poison message**: repeatedly failing messages typically go to a DLQ; expired messages may go to an expiry queue or be discarded per policy. Do not mix those two investigation paths.
 
-### 6.3. Retention theo người nhận, không theo producer
+### 6.3. Retention Per Recipient, Not Per Producer
 
-Nếu publish một message tới ba subscription durable hợp lệ, có thể tồn tại ba quyền nhận/bản ghi backlog logic độc lập. Billing ACK xong không có nghĩa Email và Analytics đã ACK. Mỗi subscription tiến triển theo tốc độ riêng.
+If a message is published to three valid durable subscriptions, three independent logical delivery entitlements/backlog entries can exist. Billing ACKing does not mean Email and Analytics have ACKed. Each subscription advances at its own pace.
 
-Một subscription tiêu thụ rất chậm có thể làm tăng không gian lưu, dù các subscription khác theo kịp. Vì thế, retention phải được quan sát **theo từng queue/subscription** chứ không chỉ theo tốc độ publish chung của topic.
+One very slow subscription can inflate disk usage even while other subscriptions keep up. Therefore, retention must be monitored **per queue/subscription**, not just by overall topic publish rate.
 
-## 7. Dòng thời gian: message còn hay mất?
+## 7. Timeline: Kept or Lost?
 
-Giả sử topic `orders.created`, publisher gửi bốn message:
+Suppose topic `orders.created` sees a publisher send four messages:
 
 ~~~text
 10:00   Publish M1
-10:02   Billing đăng ký durable subscription lần đầu
-10:05   Publish M2, Billing đang online
-10:07   Billing disconnect bình thường
+10:02   Billing registers durable subscription for the first time
+10:05   Publish M2, Billing is online
+10:07   Billing disconnects normally
 10:10   Publish M3
 10:20   Publish M4
-10:30   Billing reconnect cùng client ID + subscription name
+10:30   Billing reconnects with the same client ID + subscription name
 ~~~
 
-Giả định M1–M4 đều `PERSISTENT`, TTL đủ dài, broker đủ tài nguyên, không có purge/unsubscribe và subscription không có selector loại bỏ chúng:
+Assuming M1–M4 are all `PERSISTENT`, TTL is sufficiently long, the broker has enough resources, no purge/unsubscribe occurred, and no selector filters them out:
 
-- **M1:** durable subscription chưa tồn tại lúc publish ⇒ không tự nhận lại M1.
-- **M2:** nếu Billing đã nhận và ACK/commit xong ⇒ không còn pending; nếu chưa ACK ⇒ có thể được giao lại.
-- **M3, M4:** subscription đã tồn tại khi Billing offline ⇒ thường được lưu để giao khi Billing trở lại.
-- Nếu Billing reconnect dưới **subscription name khác**, broker xem đó là một subscription khác; không mặc định đọc được backlog của subscription cũ.
+- **M1:** durable subscription did not exist at publish time ⇒ does not automatically receive M1.
+- **M2:** if Billing already received and ACKed/committed ⇒ no longer pending; if unacked ⇒ may be redelivered.
+- **M3, M4:** subscription already existed while Billing was offline ⇒ normally retained for delivery when Billing returns.
+- If Billing reconnects under a **different subscription name**, the broker treats it as a different subscription and does not read the old subscription's backlog.
 
-### 7.1. Ma trận hành vi
+### 7.1. Behavior Matrix
 
-| Tình huống khi publish | Queue thường | Non-durable topic subscription | Durable topic subscription đã tồn tại |
+| Scenario at publish time | Standard queue | Non-durable topic subscription | Pre-existing durable topic subscription |
 |---|---|---|---|
-| Consumer đang online | Message có thể dispatch, cần ACK/commit | Nhận khi subscription đang active và phù hợp | Nhận khi active và phù hợp |
-| Không có consumer online | Queue giữ message hợp lệ theo chính sách | Không tích backlog cho subscription không còn active | Có thể giữ message để giao sau |
-| Producer gửi **trước** khi subscription được tạo | Queue tồn tại có thể giữ message | Không có subscription để nhận | Không có lịch sử tự phát lại |
-| Broker restart khi còn message pending | Phụ thuộc persistent/transaction/store/expiry | Không kỳ vọng subscriber cũ tồn tại chỉ vì từng online | Subscription vẫn được duy trì theo durable semantics; message còn phụ thuộc persistence/expiry |
-| ACK/commit thành công | Message rời backlog của queue | Message được coi đã tiêu thụ bởi subscription đang hoạt động | Message rời backlog của subscription đó |
-| Message hết TTL | Không còn giao theo luồng thông thường | Tương tự | Tương tự, dù durable |
-| Subscription bị unsubscribe / queue bị xóa | Queue bị xóa có thể làm mất backlog | Subscription vốn ngắn hạn | Xóa durable subscription có thể làm mất toàn bộ backlog chưa tiêu thụ |
+| Consumer online | Message can dispatch; requires ACK/commit | Received while subscription is active and matching | Received while active and matching |
+| No consumer online | Queue retains valid messages per policy | No backlog accumulated for inactive subscription | Can retain messages for later delivery |
+| Producer sends **before** subscription exists | Existing queue can hold message | No subscription to receive it | No automatic historical replay |
+| Broker restarts with pending messages | Depends on persistence/transactions/store/expiry | Do not expect old subscriber to persist just because it was once online | Subscription persists per durable semantics; messages still depend on persistence/expiry |
+| ACK/commit succeeds | Message leaves queue backlog | Message considered consumed by active subscription | Message leaves that subscription's backlog |
+| Message TTL expires | No longer delivered normally | Same | Same, even if durable |
+| Subscription unsubscribed / queue deleted | Deleting queue can lose backlog | Subscription was already transient | Deleting durable subscription can lose entire unconsumed backlog |
 
-**Lưu ý:** đối với Artemis, một durable multicast queue khai báo sẵn có thể giữ thông điệp từ lúc queue được tạo ngay cả khi chưa có JMS durable subscriber. Bảng mô tả **JMS topic subscription** nhằm làm rõ semantics API.
+**Note:** for Artemis, a pre-declared durable multicast queue can retain messages from the moment the queue is created, even before any JMS durable subscriber connects. The table describes **JMS topic subscriptions** to clarify API semantics.
 
-### 7.2. Kiểm thử broker restart cho đúng
+### 7.2. Properly Testing a Broker Restart
 
-Để chứng minh khả năng lưu giữ, đừng chỉ chạy producer và consumer cùng lúc. Cần:
+To verify retention, do not just run producer and consumer simultaneously. You must:
 
-1. Tạo subscription/queue **trước** khi gửi.
-2. Gửi message PERSISTENT, bảo đảm send/transaction commit hoàn tất.
-3. Cho consumer offline, kiểm tra backlog.
-4. Khởi động lại broker bằng phương pháp được khuyến nghị, dùng storage bền đúng cấu hình.
-5. Kết nối lại bằng đúng subscription identity và đọc message.
-6. Lặp lại với NON_PERSISTENT, TTL ngắn và unsubscribe để thấy các ranh giới khác nhau.
+1. Create the subscription/queue **before** sending.
+2. Send PERSISTENT messages and ensure send/transaction commits complete.
+3. Take the consumer offline and verify the backlog.
+4. Restart the broker using the recommended procedure with properly configured durable storage.
+5. Reconnect with the exact subscription identity and consume the messages.
+6. Repeat with NON_PERSISTENT, short TTL, and unsubscribe to observe the different boundaries.
 
-Trong thí nghiệm thực tế, một broker bị kill đột ngột hoặc ổ đĩa mất dữ liệu tạo ra tình huống khác một lần restart sạch. Hãy ghi chính xác kịch bản.
+In real testing, abruptly killing a broker or losing a disk creates a different scenario from a clean restart. Record the exact scenario carefully.
 
-## 8. Vòng đời tài nguyên subscription khác vòng đời message
+## 8. Subscription Resource Lifecycle Differs from Message Lifecycle
 
-Hai đồng hồ chạy đồng thời:
+Two clocks run concurrently:
 
-**Đồng hồ thứ nhất — tài nguyên:** destination/queue/subscription được tạo khi nào? Ai sở hữu? Có tự xóa khi consumer cuối cùng disconnect không? Admin có xóa được không?
+**First clock — resource:** when is a destination/queue/subscription created? Who owns it? Does it auto-delete when the last consumer disconnects? Can admins delete it?
 
-**Đồng hồ thứ hai — message:** message đi vào backlog khi nào, được ACK khi nào, hết TTL khi nào, được move tới DLQ/expiry khi nào?
+**Second clock — message:** when does a message enter the backlog, when is it ACKed, when does TTL expire, and when does it move to DLQ/expiry?
 
-Ví dụ sau cho thấy hai đồng hồ không luôn cùng nhịp:
+The example below shows the two clocks do not always tick together:
 
 ~~~text
-09:00  Queue Billing được tạo                         [resource exists]
-09:10  Publish M1; Billing offline                    [M1 pending]
-09:15  Publish M2; Billing offline                    [M1,M2 pending]
-09:20  Consumer Billing kết nối, nhận và ACK M1       [M2 pending]
-09:25  Consumer Billing disconnect                    [queue still exists]
-10:00  TTL của M2 hết; broker expire M2              [queue empty]
-10:30  Queue Billing vẫn tồn tại                      [resource exists]
-11:00  Admin xóa queue Billing                        [resource removed]
+09:00  Billing queue created                           [resource exists]
+09:10  Publish M1; Billing offline                     [M1 pending]
+09:15  Publish M2; Billing offline                     [M1,M2 pending]
+09:20  Billing consumer connects, receives & ACKs M1   [M2 pending]
+09:25  Billing consumer disconnects                    [queue still exists]
+10:00  M2 TTL expires; broker expires M2               [queue empty]
+10:30  Billing queue still exists                      [resource exists]
+11:00  Admin deletes Billing queue                     [resource removed]
 ~~~
 
-Một subscription/queue bền có thể **rỗng nhưng vẫn tồn tại**. Ngược lại, có message đang được dispatch nhưng consumer session biến mất; message cần recovery dù connection resource đã mất.
+A durable subscription/queue can be **empty yet still exist**. Conversely, messages may be mid-dispatch when a consumer session disappears; messages still need recovery even though the connection resource vanished.
 
-### 8.1. Đóng consumer có xóa subscription không?
+### 8.1. Does Closing a Consumer Delete the Subscription?
 
-- Đóng JMS **consumer non-durable** thông thường chấm dứt subscription ngắn hạn đó.
-- Đóng consumer của **durable subscription** không tự xóa subscription; nó vẫn có thể nhận message tương lai khi consumer offline.
-- Gọi `Session.unsubscribe(subscriptionName)`, khi thỏa điều kiện API/provider, sẽ hủy durable subscription, thường đồng nghĩa bỏ backlog chưa nhận.
-- Xóa queue bằng console/management có thể loại toàn bộ backlog của queue; đây là hành động quản trị dữ liệu, không tương đương với ACK từng message.
+- Closing a **non-durable JMS consumer** normally ends that short-lived subscription.
+- Closing the consumer of a **durable subscription** does not automatically delete the subscription; it can still receive future messages while the consumer is offline.
+- Calling `Session.unsubscribe(subscriptionName)`, when API/provider conditions are met, destroys the durable subscription, usually discarding any unreceived backlog.
+- Deleting a queue via console/management can wipe its entire backlog; this is a data-administration action, not equivalent to ACKing individual messages.
 
-Với Artemis, cần biết queue được **khai báo tĩnh** hay **auto-created**. Các thiết lập auto-delete queues/addresses có thể khiến tài nguyên tạo tự động bị dọn khi không còn consumer, sau độ trễ hoặc khi đạt điều kiện nhất định. Không được dựa vào tên “durable” để bỏ qua việc kiểm tra chính sách auto-delete và lifecycle.
+In Artemis, know whether a queue is **statically declared** or **auto-created**. Auto-delete queue/address settings can cause auto-created resources to be cleaned up once no consumers remain, after a delay or upon meeting specific conditions. Never rely on the word “durable” to skip checking auto-delete and lifecycle policies.
 
-### 8.2. Subscriber “mồ côi”
+### 8.2. “Orphaned” Subscribers
 
-Một service đổi tên từ `billing-v1` sang `billing-v2` nhưng quên xóa durable subscription cũ. Broker có thể tiếp tục giữ backlog cho `billing-v1` dù không còn consumer nào quay lại, làm tăng disk usage và queue lag.
+A service renames itself from `billing-v1` to `billing-v2` and forgets to remove the old durable subscription. The broker may keep accumulating backlog for `billing-v1` even though no consumer will ever return, increasing disk usage and queue lag.
 
-Biện pháp vận hành:
+Operational safeguards:
 
-- Đặt tên subscription dựa trên **vai trò nghiệp vụ ổn định**, không gắn ngẫu nhiên theo process ID mỗi lần chạy.
-- Lưu inventory: owner, topic/address, queue, client ID, selector, thời điểm còn dùng và chính sách giữ.
-- Khi ngừng một luồng, xác minh owner, drain/replay hoặc lưu trữ nếu cần; chỉ sau đó hủy subscription/queue cũ.
-- Cảnh báo cho durable queue có backlog tăng liên tục nhưng consumer count bằng 0.
+- Name subscriptions after **stable business roles**, never random process IDs on each startup.
+- Maintain an inventory: owner, topic/address, queue, client ID, selector, active status, and retention policy.
+- When retiring a stream, verify the owner, drain/replay or archive if needed, and only then delete the old subscription/queue.
+- Alert on durable queues with rising backlogs while consumer count is 0.
 
-## 9. Cấu hình Artemis: cho hai subscription có backlog độc lập
+## 9. Artemis Configuration: Giving Two Subscriptions Independent Backlogs
 
-Ví dụ phần tử XML bên trong `<core>` của `etc/broker.xml`, giả định phiên bản Artemis đang dùng chấp nhận các phần tử và cú pháp tương ứng:
+Example XML elements inside `<core>` of `etc/broker.xml`, assuming the Artemis version in use accepts these elements and syntax:
 
 ~~~xml
 <addresses>
-  <!-- Topic nghiệp vụ: gửi một bản vào mỗi queue multicast đã tạo -->
+  <!-- Business topic: sends one copy to each created multicast queue -->
   <address name="orders.created">
     <multicast>
       <queue name="billing.orders.created" durable="true"/>
@@ -333,14 +333,14 @@ Ví dụ phần tử XML bên trong `<core>` của `etc/broker.xml`, giả đị
     </multicast>
   </address>
 
-  <!-- Job: một queue anycast, nhiều worker cạnh tranh -->
+  <!-- Jobs: one anycast queue, multiple competing workers -->
   <address name="orders.work">
     <anycast>
       <queue name="orders.work" durable="true"/>
     </anycast>
   </address>
 
-  <!-- Đích xử lý lỗi và hết hạn được khai báo tách biệt -->
+  <!-- Error and expiry destinations declared separately -->
   <address name="orders.DLQ">
     <anycast>
       <queue name="orders.DLQ" durable="true"/>
@@ -363,30 +363,30 @@ Ví dụ phần tử XML bên trong `<core>` của `etc/broker.xml`, giả đị
 </address-settings>
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-1. Producer gửi tới multicast address `orders.created`. **Hai queue đã tồn tại** nên Billing và Email đều có nơi giữ message khi consumer offline.
-2. Billing có thể dùng nhiều consumer trên cùng queue `billing.orders.created` mà không nhân bản mỗi message cho từng worker.
-3. `orders.work` là queue dành cho tác vụ cạnh tranh; không đi theo multicast.
-4. Message vượt chính sách redelivery có thể sang `orders.DLQ`; message hết hạn có thể sang `orders.Expiry`. Quy tắc move, xóa và metadata cần được kiểm chứng theo version.
-5. Ví dụ chỉ đặt `address-setting` cho `orders.created`. Nếu muốn chính sách riêng cho `orders.work` hoặc destination khác, cần khai báo thêm chính sách phù hợp.
-6. TTL được đặt từ producer trong ví dụ Java bên dưới; durable queue **không ghi đè TTL**.
+1. Producer sends to multicast address `orders.created`. **Both queues already exist**, so Billing and Email each have somewhere to hold messages while consumers are offline.
+2. Billing can run multiple consumers on the same `billing.orders.created` queue without duplicating every message per worker.
+3. `orders.work` is an anycast queue for competing jobs; it does not use multicast.
+4. Messages exceeding the redelivery policy can move to `orders.DLQ`; expired messages can move to `orders.Expiry`. Verify move, deletion, and metadata rules for your version.
+5. The example only sets `address-setting` for `orders.created`. If you want dedicated policies for `orders.work` or other destinations, declare matching settings explicitly.
+6. TTL is set by the producer in the Java example below; a durable queue **does not override TTL**.
 
-**Cẩn trọng khi dùng auto-create:** nếu ứng dụng lỡ ghi `order.created` thay vì `orders.created`, broker có thể tự tạo tài nguyên ngoài dự kiến nếu bật auto-create. Production nên quyết định rõ có cho phép tạo tự động hay bắt buộc khai báo trước, kèm quyền hạn riêng.
+**Watch out when using auto-create:** if an app accidentally types `order.created` instead of `orders.created`, the broker may auto-create an unintended resource if auto-create is enabled. Production should explicitly decide whether to allow auto-creation or require pre-declaration, backed by appropriate permissions.
 
-### 9.1. Vì sao cấu hình multicast cần queue trước thời điểm gửi?
+### 9.1. Why Does Multicast Need Queues Before Send Time?
 
-Tại 10:00 nếu chỉ có Billing queue, message multicast sẽ được định tuyến cho Billing. Nếu đến 10:05 mới tạo Email queue, Email không mặc nhiên nhận các message cũ từ 10:00. Durable queue là **hộp thư từ thời điểm tồn tại trở đi**, không phải kho sự kiện bất biến cho các subscriber đăng ký muộn.
+At 10:00 if only the Billing queue exists, multicast messages route to Billing. If the Email queue is created at 10:05, Email does not automatically receive older messages from 10:00. A durable queue is **a mailbox from the time it exists onward**, not an immutable event store for late-joining subscribers.
 
-Nếu nghiệp vụ yêu cầu replay lịch sử theo ngày/tháng, hãy thiết kế thêm event log, archive hoặc cơ chế replay có quản trị. Message broker queue/topic thông thường **không tự là hệ thống event sourcing có khả năng đọc lại toàn bộ lịch sử**.
+If the business needs historical replay across days or months, design an external event log, archive, or managed replay mechanism. Standard message broker queues/topics **are not an event-sourcing store capable of replaying all history**.
 
-### 9.2. Artemis JMS subscription tự tạo khác queue tĩnh
+### 9.2. Auto-Created Artemis JMS Subscriptions vs. Static Queues
 
-Khi ứng dụng gọi API JMS `createDurableConsumer(topic, subscriptionName)`, Artemis có thể tạo queue nội bộ với tên và routing mapping riêng. Trong ví dụ này ta **chủ động cấu hình** hai queue multicast rồi consumer dùng **FQQN** để đọc queue đích. Hai phương án thể hiện cùng mục đích fan-out theo nhóm nhưng khác cách quản lý vòng đời. Chọn một cách rõ ràng, tránh vô tình tạo thêm subscription thứ ba bên cạnh hai queue tĩnh.
+When an app calls JMS `createDurableConsumer(topic, subscriptionName)`, Artemis can create an internal queue with its own naming and routing mapping. In this example we **explicitly configure** two multicast queues and have the consumer use **FQQN** to read the target queue. Both approaches achieve group fan-out, but manage lifecycles differently. Pick one clear approach to avoid accidentally creating a third subscription alongside the two static queues.
 
-## 10. Ví dụ Java: publish topic Artemis và đọc queue subscription
+## 10. Java Example: Publishing to an Artemis Topic and Reading a Subscription Queue
 
-Ví dụ dùng Jakarta JMS API (`jakarta.jms`) và Artemis Jakarta client, ví dụ dependency Maven `org.apache.activemq:artemis-jakarta-client` ở **phiên bản tương thích** với broker/JDK. Chạy sau khi tạo broker có cấu hình mục 9 và cấp cho user `app` quyền gửi tới address và tiêu thụ queue.
+This example uses the Jakarta JMS API (`jakarta.jms`) and the Artemis Jakarta client, e.g., Maven dependency `org.apache.activemq:artemis-jakarta-client` in a **version compatible** with your broker/JDK. Run after starting a broker with Section 9's configuration and granting user `app` permissions to send to the address and consume from the queue.
 
 ~~~java
 import jakarta.jms.DeliveryMode;
@@ -403,20 +403,20 @@ public final class ArtemisSubscriptionsDemo {
         ActiveMQConnectionFactory factory =
                 new ActiveMQConnectionFactory(
                         "tcp://localhost:61616",
-                        "app", "lab-secret"); // Chỉ dùng secret giả lập trong lab
+                        "app", "lab-secret"); // Use dummy secret only in lab
 
-        // Gửi event persistent tới multicast address orders.created.
+        // Send persistent event to multicast address orders.created.
         try (JMSContext producerContext =
                      factory.createContext(JMSContext.AUTO_ACKNOWLEDGE)) {
             Topic events = producerContext.createTopic("orders.created");
 
             producerContext.createProducer()
                     .setDeliveryMode(DeliveryMode.PERSISTENT)
-                    .setTimeToLive(10 * 60_000L) // 10 phút
+                    .setTimeToLive(10 * 60_000L) // 10 minutes
                     .send(events, "orderId=O-1001");
         }
 
-        // Đọc từ queue của Billing bằng FQQN do Artemis hỗ trợ.
+        // Read from Billing's queue using Artemis-supported FQQN.
         try (JMSContext consumerContext =
                      factory.createContext(JMSContext.CLIENT_ACKNOWLEDGE)) {
             Queue billingQueue = consumerContext.createQueue(
@@ -425,42 +425,42 @@ public final class ArtemisSubscriptionsDemo {
 
             Message message = consumer.receive(5_000L);
             if (message == null) {
-                System.out.println("Chưa nhận được message");
+                System.out.println("No message received yet");
                 return;
             }
 
             if (!(message instanceof TextMessage)) {
-                throw new IllegalStateException("Sai kiểu message");
+                throw new IllegalStateException("Unexpected message type");
             }
 
             String payload = ((TextMessage) message).getText();
-            persistInvoiceIdempotently(payload); // Làm xong mới xác nhận
+            persistInvoiceIdempotently(payload); // Acknowledge only after work completes
             message.acknowledge();
-            System.out.println("Billing đã ACK: " + payload);
+            System.out.println("Billing ACKed: " + payload);
         }
     }
 
     private static void persistInvoiceIdempotently(String payload) {
-        // Ví dụ minh họa: production ghi DB với unique eventId/orderId.
-        System.out.println("Billing xử lý: " + payload);
+        // Illustrative example: production writes to DB with unique eventId/orderId.
+        System.out.println("Billing processing: " + payload);
     }
 }
 ~~~
 
-Quan sát:
+Observations:
 
-- Email queue `email.orders.created` cũng được lưu một bản nếu đã tồn tại khi gửi, dù chương trình này chỉ tiêu thụ queue của Billing.
-- `JMSContext.CLIENT_ACKNOWLEDGE` xác nhận **mọi message đã nhận trong cùng session/context kể từ lần ACK trước** theo JMS; không xem `message.acknowledge()` là ACK độc lập từng message trong một session có nhiều receive.
-- Nếu lưu invoice xong rồi crash trước ACK, message có thể được redeliver; `persistInvoiceIdempotently` phải thực sự chống xử lý trùng ở hệ thống thật.
-- Nếu consumer khởi động sau quá 10 phút, message có thể đã hết TTL và được chuyển expiry; queue durable không cứu message đã hết hạn.
-- `address::queue` là cú pháp Artemis; ứng dụng đa provider cần lớp cấu hình/binding riêng thay vì hard-code khắp mã nguồn.
-- Trong ứng dụng chạy lâu dài, framework có thể quản lý connection/context pool, concurrency và exception handling. Demo tạo context ngắn chỉ để thấy rõ ranh giới send và consume.
+- Email queue `email.orders.created` also retains a copy if it existed at send time, even though this program only consumes Billing's queue.
+- `JMSContext.CLIENT_ACKNOWLEDGE` acknowledges **all messages received in the same session/context since the previous ACK** per JMS; do not treat `message.acknowledge()` as an independent per-message ACK in a multi-receive session.
+- If saving the invoice succeeds and the process crashes before ACK, the message may redeliver; `persistInvoiceIdempotently` must genuinely prevent duplicate processing in real systems.
+- If the consumer starts more than 10 minutes later, the message may have expired and moved to expiry; a durable queue does not rescue expired messages.
+- `address::queue` is Artemis syntax; multi-provider applications should isolate bindings in configuration rather than hardcoding them throughout application code.
+- In long-running apps, frameworks manage connection/context pools, concurrency, and exception handling. The demo creates short-lived contexts purely to make send and consume boundaries clear.
 
-## 11. Ví dụ Java: JMS durable topic subscription trên Classic
+## 11. Java Example: JMS Durable Topic Subscription on Classic
 
-Ví dụ độc lập này minh họa mô hình JMS 1.1 truyền thống, dùng `javax.jms` và Classic `org.apache.activemq:activemq-client` thuộc dòng phiên bản phù hợp. **Không trộn `javax.jms` với `jakarta.jms`** trong cùng ví dụ. Đảm bảo broker Classic và client tương ứng, cấu hình quyền cho user lab.
+This standalone example illustrates the traditional JMS 1.1 model using `javax.jms` and Classic `org.apache.activemq:activemq-client` of an appropriate version line. **Do not mix `javax.jms` with `jakarta.jms`** in the same example. Ensure matching Classic broker and client versions, with lab user permissions configured.
 
-### 11.1. Đăng ký và tiêu thụ durable subscription
+### 11.1. Registering and Consuming a Durable Subscription
 
 ~~~java
 import javax.jms.Connection;
@@ -479,7 +479,7 @@ public final class ClassicDurableBilling {
         Connection connection =
                 factory.createConnection("app", "lab-secret");
         try {
-            // Client ID phải ổn định và không trùng với connection đồng thời.
+            // Client ID must be stable and unique across concurrent connections.
             connection.setClientID("billing-service");
 
             Session session =
@@ -487,7 +487,7 @@ public final class ClassicDurableBilling {
             try {
                 Topic topic = session.createTopic("orders.created");
 
-                // Tên subscription ổn định qua các lần kết nối.
+                // Stable subscription name across reconnections.
                 MessageConsumer consumer =
                         session.createDurableSubscriber(
                                 topic, "billing-orders");
@@ -511,16 +511,16 @@ public final class ClassicDurableBilling {
     }
 
     private static void handleInvoiceIdempotently(String payload) {
-        System.out.println("Billing xử lý: " + payload);
+        System.out.println("Billing processing: " + payload);
     }
 }
 ~~~
 
-**Vòng đời cần kiểm tra bằng tay:** chạy chương trình lần đầu để tạo subscription; đóng chương trình; gửi message trong lúc không có consumer; chạy lại với **cùng** client ID `billing-service` và subscription name `billing-orders` để nhận message còn pending.
+**Lifecycle to verify manually:** run the program once to create the subscription; stop it; send a message while no consumer is running; run again with the **same** client ID `billing-service` and subscription name `billing-orders` to receive the pending message.
 
-Đóng `MessageConsumer` ở cuối lần chạy **không** tự xóa durable subscription. Nếu thực sự muốn hủy nó, phải đóng consumer trước và dùng API hủy subscription khi đáp ứng điều kiện JMS/provider, chẳng hạn `session.unsubscribe("billing-orders")` trên client ID tương ứng. Hành động này thường loại backlog, vì thế không dùng như thao tác “disconnect tạm thời”.
+Closing `MessageConsumer` at the end of the run **does not** delete the durable subscription. To actually destroy it, close the consumer first and invoke the unsubscribe API per JMS/provider rules, such as `session.unsubscribe("billing-orders")` on the corresponding client ID. This normally drops the backlog, so never treat it as a “temporary disconnect.”
 
-### 11.2. Producer Classic gửi message PERSISTENT có TTL
+### 11.2. Classic Producer Sending PERSISTENT Messages With TTL
 
 ~~~java
 import javax.jms.Connection;
@@ -549,7 +549,7 @@ public final class ClassicEventPublisher {
 
                     producer.send(
                             session.createTextMessage("orderId=O-1002"));
-                    session.commit(); // Transaction gửi hoàn tất
+                    session.commit(); // Send transaction completes
                 } catch (Exception e) {
                     session.rollback();
                     throw e;
@@ -566,180 +566,180 @@ public final class ClassicEventPublisher {
 }
 ~~~
 
-Trong JMS transacted session, `commit()` là ranh giới hoàn tất transaction gửi của broker. Producer nhận thành công không có nghĩa consumer đã xử lý. Nếu publisher lỗi giữa `send` và `commit`, chưa thể suy ra message đã có mặt trong subscription. Nếu mất kết nối đúng lúc commit mà client không biết kết quả, cần idempotency/event ID để xử lý trường hợp gửi lặp do retry ở tầng ứng dụng.
+In a transacted JMS session, `commit()` is the completion boundary for the broker's send transaction. Producer send success does not mean the consumer has processed it. If the publisher fails between `send` and `commit`, you cannot assume the message is in the subscription. If the connection drops right at commit and the client does not know the result, use idempotency/event IDs to handle duplicate sends from application-level retries.
 
-### 11.3. Ba thí nghiệm với mã Classic
+### 11.3. Three Experiments With the Classic Code
 
-1. **Publish trước khi tạo subscription:** chạy publisher trước lần chạy đầu của `ClassicDurableBilling`. Billing không tự có event quá khứ đó.
-2. **Publish lúc subscription offline:** tạo subscription bằng cách chạy consumer một lần; tắt consumer; chạy publisher; mở consumer lại trước TTL 15 phút. Message còn hợp lệ sẽ được giao.
-3. **Đổi danh tính:** thay `billing-orders` thành `billing-orders-v2` rồi chạy consumer. Backlog của tên cũ không tự chuyển sang tên mới.
+1. **Publish before creating subscription:** run the publisher before the first run of `ClassicDurableBilling`. Billing does not automatically receive that past event.
+2. **Publish while subscription is offline:** create the subscription by running the consumer once; stop the consumer; run the publisher; start the consumer again before the 15-minute TTL expires. Valid messages are delivered.
+3. **Change identity:** change `billing-orders` to `billing-orders-v2` and run the consumer. Backlog under the old name does not automatically transfer to the new name.
 
-Nếu cả hai broker cùng chạy trên một máy, đổi port hoặc chỉ chạy một broker tại một thời điểm để tránh kết nối nhầm.
+If both brokers run on the same host, use different ports or run only one broker at a time to avoid connecting to the wrong one.
 
-## 12. Acknowledgment và transaction thay đổi retention ra sao?
+## 12. How Do Acknowledgments and Transactions Change Retention?
 
-### 12.1. Thời điểm ACK là ranh giới quan trọng
+### 12.1. ACK Timing Is a Critical Boundary
 
-Xét một worker:
+Consider a worker:
 
 ~~~text
-Receive M1 -> Ghi invoice DB -> ACK M1
+Receive M1 -> Write invoice DB -> ACK M1
 ~~~
 
-Có bốn khả năng thường gặp:
+Four common outcomes exist:
 
-| Tình huống | Trạng thái trên broker | Hậu quả nghiệp vụ |
+| Scenario | Broker state | Business consequence |
 |---|---|---|
-| Lỗi trước khi ghi DB và trước ACK | Message thường có thể redeliver | Có cơ hội xử lý lại |
-| DB commit thành công, crash trước ACK | Broker vẫn có thể xem M1 chưa hoàn tất | Nguy cơ tạo hóa đơn trùng |
-| ACK thành công, rồi ghi DB lỗi | Broker có thể đã loại M1 | Nguy cơ mất công việc |
-| DB commit thành công và ACK thành công | Message được hoàn tất trong subscription/queue | Luồng bình thường, nhưng không tự chứng minh tính đúng một lần qua mọi lỗi |
+| Failure before DB write and before ACK | Message can normally be redelivered | Opportunity to retry processing |
+| DB commit succeeds, crash before ACK | Broker may still consider M1 incomplete | Risk of creating duplicate invoices |
+| ACK succeeds, then DB write fails | Broker may have already removed M1 | Risk of losing work |
+| DB commit succeeds and ACK succeeds | Message completed in subscription/queue | Normal flow, though not proof of exactly-once across all failures |
 
-JMS session transacted có thể gộp các thao tác send/receive trên **cùng JMS transaction**; `commit()` xác nhận receive và publish tương ứng, `rollback()` cho phép giao lại message đã consume trong transaction. **Local JMS transaction không tự gộp database transaction**. Nếu cần tính nhất quán database–messaging, dùng idempotent consumer, transactional outbox/inbox hoặc cơ chế transaction phân tán được hỗ trợ có kiểm soát.
+A transacted JMS session can group send/receive operations within the **same JMS transaction**; `commit()` confirms the corresponding receives and publishes, while `rollback()` enables redelivery of messages consumed in the transaction. **A local JMS transaction does not automatically include a database transaction**. When database–messaging consistency is needed, use an idempotent consumer, transactional outbox/inbox, or controlled supported distributed transactions.
 
-### 12.2. Prefetch, in-flight và queue depth
+### 12.2. Prefetch, In-Flight, and Queue Depth
 
-Một broker/client có thể chuyển trước nhiều message vào bộ đệm consumer (prefetch). Lúc này:
+A broker/client can transfer multiple messages ahead into the consumer buffer (prefetch). When that happens:
 
-- Queue metric `messages ready` có thể giảm dù ứng dụng chưa xử lý xong.
-- Một số broker/console đếm riêng **delivering/in-flight/unacknowledged**.
-- Khi consumer bị ngắt, message in-flight chưa ACK có thể quay lại trạng thái sẵn sàng và được giao lại.
-- Prefetch lớn có thể làm một consumer giữ nhiều message trong khi consumer khác ít việc, ảnh hưởng fairness và thứ tự xử lý.
+- Queue metric `messages ready` can drop even though the application has not finished processing.
+- Some brokers/consoles count **delivering/in-flight/unacknowledged** separately.
+- When a consumer disconnects, unacked in-flight messages can return to ready state and be redelivered.
+- Large prefetch can let one consumer hoard many messages while another starves, hurting fairness and ordering.
 
-Đừng chỉ dùng queue depth bằng 0 để kết luận “mọi event đã xử lý xong”; cần theo dõi cả unacknowledged, tốc độ ACK, tuổi message và tình trạng downstream.
+Never use a ready queue depth of 0 alone to conclude “all events are processed”; monitor unacknowledged counts, ACK rate, message age, and downstream health.
 
-### 12.3. Redelivery, poison message và DLQ
+### 12.3. Redelivery, Poison Messages, and DLQ
 
-Nếu Billing luôn thất bại khi parse message, việc rollback lặp vô hạn khiến backlog tăng và gây tải. Broker/client có thể dùng:
+If Billing always fails to parse a message, infinite rollbacks grow the backlog and waste load. The broker/client can apply:
 
-- **Redelivery delay/backoff:** khoảng cách giữa các lần thử.
-- **Maximum delivery attempts:** giới hạn số lần giao trước xử lý lỗi đặc biệt.
-- **DLQ:** đích dành cho message vượt ngưỡng lỗi hoặc bị đánh dấu poison theo chính sách.
+- **Redelivery delay/backoff:** interval between attempts.
+- **Maximum delivery attempts:** cap on deliveries before special error handling.
+- **DLQ:** destination for messages exceeding error thresholds or marked as poison per policy.
 
-Trong Classic, chính sách redelivery có thể nằm ở **ActiveMQ client** kết hợp chính sách dead-letter của broker; trong Artemis, `address-settings` thường quản lý `max-delivery-attempts`, `redelivery-delay` và `dead-letter-address`. Đây là khác biệt cấu hình cần kiểm tra khi migration.
+In Classic, redelivery policy can live in the **ActiveMQ client** alongside the broker's dead-letter policy; in Artemis, `address-settings` typically governs `max-delivery-attempts`, `redelivery-delay`, and `dead-letter-address`. Verify this configuration difference when migrating.
 
-**DLQ không tự giải quyết lỗi nghiệp vụ:** người vận hành cần xem nguyên nhân, sửa dữ liệu/code, xác định message đã xử lý phần nào và replay với khóa idempotency. Đừng replay hàng loạt vào queue chính mà không kiểm soát duplicate.
+**DLQ does not fix business errors by itself:** operators must inspect root causes, fix data/code, check what was partially processed, and replay with idempotency keys. Never bulk-replay into the main queue without duplicate controls.
 
-## 13. Expiry, DLQ, paging và purge khác nhau thế nào?
+## 13. How Do Expiry, DLQ, Paging, and Purge Differ?
 
-| Cơ chế | Kích hoạt | Message đi đâu / còn gì? | Mục đích |
+| Mechanism | Trigger | Where does the message go / what remains? | Purpose |
 |---|---|---|---|
-| **ACK/commit** | Consumer hoàn tất theo JMS | Rời backlog của queue/subscription đã ACK | Kết thúc trách nhiệm giao message |
-| **Expiration/expiry** | TTL/expiration đến hạn | Có thể bị discard hoặc chuyển expiry address/queue | Loại message quá hạn |
-| **DLQ** | Retry vượt ngưỡng hoặc poison policy | Chuyển sang khu xử lý lỗi nếu đã cấu hình | Điều tra và replay message lỗi |
-| **Paging** | Address/queue áp lực bộ nhớ theo policy | Message được lưu qua cơ chế paging, chưa đồng nghĩa đã tiêu thụ | Kiểm soát RAM và backlog lớn |
-| **Purge** | Thao tác admin/chính sách xóa | Message pending bị xóa khỏi đích | Dọn theo yêu cầu vận hành |
-| **Unsubscribe/delete queue** | Hủy subscription/tài nguyên | Có thể xóa luôn backlog chưa nhận | Kết thúc hẳn quyền nhận |
-| **Retention/archive bên ngoài** | Chính sách dữ liệu nghiệp vụ | Lưu lịch sử độc lập với broker | Audit, replay lịch sử dài hạn |
+| **ACK/commit** | Consumer finishes per JMS | Leaves the ACKed queue/subscription backlog | End message delivery responsibility |
+| **Expiration/expiry** | TTL/expiration reached | May be discarded or moved to expiry address/queue | Remove stale/expired messages |
+| **DLQ** | Retries exceed limit or poison policy | Moved to error-handling destination if configured | Investigate and replay failed messages |
+| **Paging** | Address/queue memory pressure per policy | Message stored via paging; not yet consumed | Control RAM and handle large backlogs |
+| **Purge** | Admin action / deletion policy | Pending messages deleted from destination | Clean up per operational request |
+| **Unsubscribe/delete queue** | Subscription/resource destroyed | May delete all unreceived backlog | Permanently end receiving entitlement |
+| **External retention/archive** | Business data policy | History stored independently of the broker | Auditing, long-term historical replay |
 
-**Paging không phải retention policy theo thời gian**: nó giúp broker xử lý backlog lớn bằng disk. **DLQ không phải kho lưu lịch sử chuẩn**: chỉ chứa nhóm message bị lỗi theo chính sách. **Purge không phải ACK**: purge có thể làm mất công việc chưa được consumer xử lý.
+**Paging is not a time-based retention policy**: it helps the broker manage large backlogs using disk. **DLQ is not a standard history archive**: it holds only failed messages per policy. **Purge is not ACK**: purging can lose unprocessed business work.
 
-Trong Classic, persistent store thường dùng KahaDB; Artemis có journal và paging store của mình. Bộ đệm, index, checkpoint/compaction và việc thu hồi file storage có thể diễn ra muộn hơn ACK logic. Vì thế “message đã được ACK” không buộc disk file thu nhỏ ngay tại thời điểm đó.
+In Classic, the persistent store typically uses KahaDB; Artemis has its own journal and paging store. Buffers, indexes, checkpointing/compaction, and storage file reclamation can happen later than logical ACK. Thus “message ACKed” does not force disk files to shrink right away.
 
-## 14. Những tình huống khó cần suy luận đúng
+## 14. Tricky Scenarios Requiring Sound Reasoning
 
-### 14.1. Hai subscription có cùng topic nhưng selector khác nhau
+### 14.1. Two Subscriptions on the Same Topic With Different Selectors
 
-Ví dụ Billing chỉ cần `eventType='OrderCreated'`, Analytics nhận cả `OrderCreated` và `OrderCancelled`. Hai subscription có thể lưu hai tập message khác nhau vì **selector/filter**.
+For instance, Billing only wants `eventType='OrderCreated'`, while Analytics takes both `OrderCreated` and `OrderCancelled`. Two subscriptions can retain two different message sets because of **selectors/filters**.
 
-Khi thay selector của durable subscription, không tự cho rằng backlog cũ được bảo toàn hoặc lọc lại một cách giống nhau ở mọi provider. Với JMS truyền thống, việc tái sử dụng cùng subscription identity nhưng thay đổi topic/selector có thể kéo theo thay thế hoặc yêu cầu xóa–tạo subscription tùy quy tắc API/provider. Phải đọc và thử semantics đúng phiên bản trước khi thay đổi trên production.
+When changing a durable subscription's selector, do not assume prior backlog is preserved or re-filtered uniformly across providers. In traditional JMS, reusing the same subscription identity while changing topic/selector may replace or require deleting and recreating the subscription depending on API/provider rules. Read and test exact version semantics before changing in production.
 
-### 14.2. Consumer reconnect với client ID khác
+### 14.2. Consumer Reconnects With a Different Client ID
 
-Trên JMS durable subscription truyền thống, `clientID` là phần của danh tính, không chỉ là nhãn log. Đổi `billing-service` thành `billing-service-7` có thể tạo một subscription khác. Nếu đặt client ID theo UUID ngẫu nhiên mỗi lần boot, broker có thể tích lũy hàng loạt durable subscriptions “mồ côi”.
+In traditional JMS durable subscriptions, `clientID` is part of identity, not just a log label. Changing `billing-service` to `billing-service-7` can create a brand-new subscription. Setting client ID to a random UUID on every boot causes the broker to accumulate “orphaned” durable subscriptions.
 
-### 14.3. Một event phát khi chỉ có hai trong ba dịch vụ đăng ký
+### 14.3. Event Published When Only Two of Three Services Are Subscribed
 
-Nếu Email và Billing đã có durable subscription, còn Analytics chưa đăng ký, event đã gửi chỉ có backlog cho các subscription đủ điều kiện. Khi Analytics đăng ký ngày mai, broker queue/topic thông thường không tự truy hồi event hôm qua.
+If Email and Billing already have durable subscriptions and Analytics has not subscribed yet, published events only create backlogs for eligible subscriptions. When Analytics subscribes tomorrow, standard broker queues/topics do not retroactively pull yesterday's events.
 
-### 14.4. Một subscriber rất chậm
+### 14.4. One Very Slow Subscriber
 
-Nếu producer phát 300 event/giây và Billing ACK 250 event/giây, backlog Billing tăng xấp xỉ 50 message/giây khi tải giữ nguyên. Email vẫn có thể bắt kịp vì backlog tách biệt. Tuy nhiên, disk chung của broker có thể đầy bởi Billing, làm ảnh hưởng publisher và các luồng khác. Thiết kế cần kiểm tra **address-full policy, flow control, disk limit, paging và cảnh báo backlog age**.
+If producers emit 300 events/sec and Billing ACKs 250 events/sec, Billing's backlog grows by roughly 50 messages/sec under steady load. Email can still keep up because backlogs are separate. However, shared broker disk can fill up due to Billing, impacting publishers and other streams. Design must check **address-full policy, flow control, disk limits, paging, and backlog-age alerts**.
 
-### 14.5. Thứ tự event theo đơn hàng
+### 14.5. Per-Order Event Ordering
 
-Các consumer có thể nhận và hoàn tất không theo thứ tự toàn cục do cạnh tranh, prefetch, rollback, priority, selector và failover. Nếu nghiệp vụ yêu cầu `OrderCreated` trước `OrderPaid` theo cùng `orderId`, hãy thiết kế message grouping/partitioning hoặc cơ chế sequencing ở tầng ứng dụng, và kiểm thử khi có redelivery.
+Consumers can receive and finish out of global order due to competition, prefetch, rollbacks, priorities, selectors, and failover. If business rules require `OrderCreated` before `OrderPaid` for the same `orderId`, design message grouping/partitioning or application-level sequencing, and test under redelivery.
 
-### 14.6. Dừng broker khi message đang in-flight
+### 14.6. Broker Stops While Messages Are In-Flight
 
-Nếu broker/client mất kết nối khi đang trao đổi ACK hoặc commit, cả hai phía có thể tạm thời **không chắc kết quả cuối cùng**. Hệ thống cần coi thao tác xử lý có thể lặp; định danh sự kiện và cơ chế idempotency quan trọng hơn kỳ vọng “broker luôn xử lý đúng một lần”.
+If broker/client lose connection while exchanging ACKs or commits, both sides may temporarily be **uncertain of the final outcome**. Systems must assume processing can repeat; event identity and idempotency matter more than expecting “the broker always processes exactly once.”
 
-## 15. Kiểm thử vòng đời: chạy có kiểm soát và quan sát
+## 15. Lifecycle Testing: Controlled Execution and Observation
 
-Thực hành dưới đây có thể dùng Classic hoặc Artemis, nhưng chuẩn bị đúng destination/subscription tương ứng. Ghi log đủ các mốc: send, commit, receive, business commit, ACK, expiry/DLQ.
+The exercises below work on Classic or Artemis, provided matching destinations/subscriptions are prepared. Log all milestones: send, commit, receive, business commit, ACK, expiry/DLQ.
 
-### Bài A — Queue không có consumer
+### Exercise A — Queue With No Consumer
 
-1. Tạo queue công việc và tắt toàn bộ consumer.
-2. Gửi ba message PERSISTENT có TTL đủ dài, chờ sender xác nhận.
-3. Kiểm tra queue depth. Khởi động consumer, ACK hai message, dừng trước message còn lại.
-4. Khởi động lại broker rồi mở consumer; đối chiếu message chưa ACK còn tồn tại.
+1. Create a work queue and stop all consumers.
+2. Send three PERSISTENT messages with a long enough TTL and wait for sender confirmation.
+3. Check queue depth. Start a consumer, ACK two messages, and stop before the remaining one.
+4. Restart the broker, then open a consumer; verify the unacked message still exists.
 
-**Quan sát cần ghi:** message nào pending, message nào in-flight, ACK được ghi nhận lúc nào, khác biệt giữa restart sạch và lỗi kết nối bất ngờ.
+**Observations to record:** which messages are pending, which are in-flight, when ACK is recorded, and the difference between a clean restart and an abrupt connection drop.
 
-### Bài B — Durable vs non-durable topic
+### Exercise B — Durable vs. Non-Durable Topic
 
-1. Tạo durable subscription `billing-orders` bằng danh tính ổn định, sau đó cho consumer offline.
-2. Không tạo (hoặc đóng) non-durable subscription của dashboard.
-3. Publish hai event PERSISTENT trong thời gian offline.
-4. Reconnect durable Billing; tạo lại dashboard non-durable.
-5. Kiểm tra Billing có backlog và dashboard không tự nhận các event trước lúc nó kết nối.
+1. Create durable subscription `billing-orders` with a stable identity, then take the consumer offline.
+2. Do not create (or close) the dashboard's non-durable subscription.
+3. Publish two PERSISTENT events during the offline period.
+4. Reconnect durable Billing; recreate the non-durable dashboard subscription.
+5. Verify Billing has the backlog while the dashboard does not automatically receive events from before it connected.
 
-**Điều kiện:** TTL chưa hết, đã thực sự tạo subscription durable trước lúc publish, subscription không bị xóa và client kết nối đúng broker.
+**Conditions:** TTL has not expired, durable subscription was actually created before publish, subscription was not deleted, and client connects to the right broker.
 
-### Bài C — Thêm subscription sau khi publish
+### Exercise C — Adding a Subscription After Publish
 
-1. Khai báo một multicast address với chỉ Billing queue.
+1. Declare a multicast address with only the Billing queue.
 2. Publish `M1`.
-3. Tạo thêm Email durable queue dưới cùng address.
+3. Add the Email durable queue under the same address.
 4. Publish `M2`.
-5. Kiểm tra Billing nhận `M1` và `M2`, còn Email thông thường chỉ có `M2`.
+5. Verify Billing receives `M1` and `M2`, while Email normally receives only `M2`.
 
-**Bài học:** destination đã tồn tại không đồng nghĩa mọi subscription tương lai sẽ được nhận lại lịch sử.
+**Lesson:** an existing destination does not mean future subscriptions receive historical messages.
 
-### Bài D — TTL, expiry và DLQ
+### Exercise D — TTL, Expiry, and DLQ
 
-1. Với subscription durable, gửi một message TTL rất ngắn trong khi consumer offline.
-2. Đợi quá TTL rồi kết nối; kiểm tra message không được xử lý như event còn hạn và xem expiry queue nếu đã cấu hình.
-3. Gửi một message khác với TTL đủ dài; cho consumer cố ý rollback nhiều lần.
-4. Quan sát redelivery count, độ trễ và việc message sang DLQ theo policy.
+1. With a durable subscription, send a message with a very short TTL while the consumer is offline.
+2. Wait past the TTL, then connect; verify the message is not processed as a valid event and check the expiry queue if configured.
+3. Send another message with a long enough TTL; make the consumer intentionally roll back repeatedly.
+4. Observe redelivery count, delay, and movement to the DLQ per policy.
 
-**Bài học:** expired message và poison message có vòng đời kết thúc khác nhau.
+**Lesson:** expired messages and poison messages have distinct terminal lifecycles.
 
-### Bài E — Mất ACK và chống xử lý trùng
+### Exercise E — Lost ACK and Preventing Duplicate Processing
 
-1. Consumer nhận `OrderCreated(eventId=E-1001)` và ghi bản ghi hóa đơn có unique key `E-1001`.
-2. Cố ý crash sau DB commit nhưng trước ACK.
-3. Khởi động consumer lại, quan sát redelivery.
-4. Kiểm tra unique key ngăn ghi hóa đơn lần hai; sau đó ACK để thông điệp kết thúc ở broker.
+1. Consumer receives `OrderCreated(eventId=E-1001)` and writes an invoice record with unique key `E-1001`.
+2. Intentionally crash after DB commit but before ACK.
+3. Restart the consumer and observe redelivery.
+4. Verify the unique key prevents inserting a second invoice; then ACK to finish the message at the broker.
 
-**Bài học:** retention/redelivery của broker cần được kết hợp tính idempotent của nghiệp vụ.
+**Lesson:** broker retention/redelivery must be paired with business-level idempotency.
 
-## 16. Checklist thiết kế và vận hành
+## 16. Design and Operations Checklist
 
-Khi review một luồng dùng ActiveMQ, hãy ghi đủ các quyết định sau:
+When reviewing an ActiveMQ-based flow, document every decision below:
 
-| Câu hỏi | Lý do |
+| Question | Reason |
 |---|---|
-| Producer gửi đến tên destination/address nào, protocol nào? | Tránh nhầm logical destination với queue cụ thể |
-| Luồng là queue/anycast hay topic/multicast? | Quyết định one-of-many hay fan-out |
-| Mỗi nhóm nghiệp vụ có subscription/queue riêng chưa? | Tạo backlog độc lập cho từng nhóm |
-| Subscription là durable, shared durable hay non-durable? | Quyết định hành vi khi offline và concurrency |
-| Subscription/queue được tạo trước khi publish chưa? | Không đánh mất event đối với nhóm mới |
-| Tên client ID, subscription name, queue name có ổn định không? | Tránh subscriptions mồ côi và backlog phân mảnh |
-| Delivery mode PERSISTENT hay NON_PERSISTENT? | Xác định yêu cầu tồn tại qua broker failure |
-| TTL, expiry address và dead-letter address là gì? | Xác định đường đi khi quá hạn hoặc xử lý lỗi |
-| ACK/commit xảy ra trước hay sau business transaction? | Đánh giá mất việc và redelivery |
-| Có event ID/idempotency key không? | Chống duplicate khi retry/failover |
-| Có chính sách auto-create/auto-delete và quyền xóa queue không? | Giữ đúng vòng đời tài nguyên |
-| Có metric pending, delivering, ACK, expiry, DLQ, disk và lag theo subscription không? | Phát hiện subscriber chậm hoặc đã ngừng hoạt động |
-| Có runbook drain, replay, unsubscribe và xóa queue an toàn không? | Tránh purge nhầm dữ liệu chưa xử lý |
-| Đã kiểm thử broker restart, consumer crash, reconnect và network partition chưa? | Xác nhận bảo đảm thực tế của hệ thống |
+| Which destination/address name and protocol does the producer send to? | Avoid confusing logical destinations with concrete queues |
+| Is the flow queue/anycast or topic/multicast? | Determines one-of-many vs. fan-out |
+| Does each business group have its own subscription/queue? | Creates independent backlogs per group |
+| Is the subscription durable, shared durable, or non-durable? | Determines offline behavior and concurrency |
+| Are subscriptions/queues created before publishing? | Prevents dropping events for new groups |
+| Are client ID, subscription name, and queue name stable? | Prevents orphaned subscriptions and fragmented backlogs |
+| Is delivery mode PERSISTENT or NON_PERSISTENT? | Defines survival requirements across broker failure |
+| What are the TTL, expiry address, and dead-letter address? | Defines paths on expiration or processing failure |
+| Does ACK/commit occur before or after the business transaction? | Evaluates work loss and redelivery risk |
+| Is there an event ID/idempotency key? | Prevents duplicates on retry/failover |
+| What are the auto-create/auto-delete policies and queue deletion permissions? | Preserves proper resource lifecycles |
+| Are pending, delivering, ACK, expiry, DLQ, disk, and lag tracked per subscription? | Detects slow or dead subscribers |
+| Are safe runbooks in place for draining, replaying, unsubscribing, and deleting queues? | Prevents accidentally purging unprocessed data |
+| Have broker restart, consumer crash, reconnect, and network partitions been tested? | Validates the system's actual guarantees |
 
-## 17. Tổng kết bản chất kiến trúc
+## 17. Architectural Summary
 
-**Destination định tuyến nơi message đi vào. Subscription xác định nhóm nào có quyền nhận một bản. Consumer là tiến trình lấy message từ phần backlog tương ứng. Retention là tập hợp các quy tắc quyết định message còn chờ, còn bền, hết hạn hay được xử lý lỗi.**
+**Destination routes where a message enters. Subscription determines which group is entitled to a copy. Consumer is the process pulling messages from the corresponding backlog. Retention is the set of rules deciding whether a message stays waiting, persists durably, expires, or enters error handling.**
 
-Trong ActiveMQ Classic, bạn thường tư duy qua **JMS queue/topic và durable subscriptions**, hoặc **Virtual Topics với queue cho từng nhóm**. Trong Artemis, bạn nhìn rõ hơn mô hình **address → routing type → queue**, nơi mỗi queue multicast có backlog độc lập, còn consumer chỉ đọc từ queue đích.
+In ActiveMQ Classic, you typically think in terms of **JMS queues/topics and durable subscriptions**, or **Virtual Topics with per-group queues**. In Artemis, you see more explicitly the **address → routing type → queue** model, where each multicast queue maintains an independent backlog and consumers read only from target queues.
 
-Thiết kế đáng tin cậy cần trả lời được cả hai câu: **“Ai phải nhận?”** và **“Broker phải giữ cho đến khi nào?”**. Nếu chỉ chọn queue/topic mà chưa quyết định danh tính subscription, thời điểm tạo queue, persistence, TTL, ACK, DLQ và idempotency, hệ thống vẫn có thể mất event hoặc xử lý trùng ngay cả khi broker hoạt động bình thường.
+A reliable design must answer both questions: **“Who must receive it?”** and **“Until when must the broker keep it?”** Simply picking queue/topic without deciding subscription identity, queue creation timing, persistence, TTL, ACK, DLQ, and idempotency still leaves the system vulnerable to lost events or duplicate processing even when the broker operates normally.

@@ -1,61 +1,61 @@
-# Sử dụng cơ sở dữ liệu thật trong container cho kiểm thử tích hợp
+# Using Real Databases in Containers for Integration Testing
 
-> **Chương:** Kiểm thử JDBC  
-> **Phạm vi:** Java 17+, JDBC, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, transaction và Testcontainers kết hợp JUnit Jupiter. Các ví dụ thực hành dùng **PostgreSQL** trong container để kiểm tra SQL/driver thực, không phải database giả lập.
+> **Chapter:** JDBC Testing  
+> **Scope:** Java 17+, JDBC, `DataSource`, `Connection`, `PreparedStatement`, `ResultSet`, transactions, and Testcontainers with JUnit Jupiter. Hands-on examples use **PostgreSQL** in a container to test real SQL and driver behavior rather than a simulated database.
 
-Một DAO dùng `PreparedStatement` có thể vượt qua mọi unit test với mock `ResultSet`, nhưng thất bại khi triển khai: PostgreSQL từ chối dữ liệu vì `CHECK`, driver trả SQLState khác dự kiến, một câu `INSERT` vi phạm khóa ngoại, hoặc thao tác rollback không thực sự hoàn tác hai thay đổi đã chạy trước đó. Các lỗi này xuất phát từ tương tác **Java ↔ JDBC driver ↔ DBMS**, không thể được kiểm chứng đầy đủ chỉ bằng mock.
+A DAO using `PreparedStatement` can pass every unit test with a mocked `ResultSet` yet fail in deployment: PostgreSQL rejects data due to a `CHECK` constraint, the driver returns an unexpected SQLState, an `INSERT` violates a foreign key, or a rollback fails to undo two earlier writes. These failures stem from **Java ↔ JDBC driver ↔ DBMS** interactions that mocks alone cannot verify.
 
-Giải pháp là chạy **kiểm thử tích hợp JDBC trên cơ sở dữ liệu thật trong container**: mỗi lần test, công cụ có thể khởi động một instance PostgreSQL cô lập, tạo schema, nạp dữ liệu mẫu, thực hiện JDBC thật và đối chiếu trạng thái database. Khi xong, container được dọn dẹp theo vòng đời test.
+The solution is running **JDBC integration tests against a real containerized database**: for each test run, tooling spins up an isolated PostgreSQL instance, builds the schema, loads fixtures, executes real JDBC calls, and checks database state. Afterward, the container cleans up according to the test lifecycle.
 
-Mục tiêu của bài:
+Lesson goals:
 
-- Phân biệt unit test, integration test với database thật và end-to-end test.
-- Chạy PostgreSQL bằng Testcontainers, nối bằng driver PostgreSQL thật và một `DataSource`.
-- Tạo schema/fixture và kiểm thử CRUD, khóa, ràng buộc, transaction commit/rollback.
-- Giữ test **lặp lại được, độc lập, không dùng database production**.
-- Hiểu vòng đời container, port động, migration, connection pool, concurrency và CI.
-- Nhận diện những gì container test **chứng minh được** và những gì vẫn cần kiểm thử trong môi trường khác.
+- Distinguish unit tests, real-database integration tests, and end-to-end tests.
+- Run PostgreSQL via Testcontainers, connecting with the real PostgreSQL driver and a `DataSource`.
+- Provision schemas/fixtures and test CRUD, keys, constraints, and transaction commit/rollback.
+- Keep tests **repeatable, independent, and isolated from production databases**.
+- Understand container lifecycles, dynamic ports, migrations, connection pools, concurrency, and CI.
+- Recognize what container tests **prove** and what still needs testing in other environments.
 
-Ví dụ dùng API **Testcontainers Java 1.x** (`org.testcontainers.containers.PostgreSQLContainer`) và **JUnit Jupiter 5.x**. Khi chọn Testcontainers 2.x hoặc phiên bản driver mới hơn, kiểm tra package/artifact và hướng dẫn tương ứng; không sao chép mù quáng import từ phiên bản khác. Các phiên bản dependency trong bài chỉ là một bộ ví dụ tương thích để thực hành, **không phải tuyên bố về phiên bản mới nhất**.
+Examples use **Testcontainers Java 1.x** (`org.testcontainers.containers.PostgreSQLContainer`) and **JUnit Jupiter 5.x**. When adopting Testcontainers 2.x or newer driver versions, verify packages/artifacts and migration guides rather than copying imports blindly. Dependency versions shown here form one compatible working set for practice, **not a claim about the latest releases**.
 
-## 1. Vì sao mock hoặc database in-memory chưa đủ?
+## 1. Why Mocks or In-Memory Databases Are Not Enough
 
-Khi repository đọc/ghi SQL, một kết quả đúng phụ thuộc vào nhiều lớp:
+When a repository reads or writes SQL, correctness spans multiple layers:
 
 ```mermaid
 flowchart LR
-    A["JUnit test"] --> B["Service / DAO Java"]
-    B --> C["JDBC DataSource + driver thật"]
-    C --> D["PostgreSQL trong container"]
-    D --> E["Bảng, ràng buộc, khóa, transaction"]
-    E --> F["Kết quả thật trả về Java"]
+    A["JUnit test"] --> B["Java Service / DAO"]
+    B --> C["JDBC DataSource + real driver"]
+    C --> D["PostgreSQL in container"]
+    D --> E["Tables, constraints, locks, transactions"]
+    E --> F["Real results returned to Java"]
 ```
 
-Bảng so sánh:
+Comparison table:
 
-| Loại kiểm thử | Thành phần thật | Thích hợp để kiểm tra | Không chứng minh đầy đủ |
+| Test Type | Real Components | Best For Verifying | What It Does Not Fully Prove |
 |---|---|---|---|
-| **Unit test với fake/mock JDBC** | Logic Java do test cung cấp | Rẽ nhánh, validate tham số, mapping nếu mock đúng contract | SQL có hợp lệ trên DBMS thật, constraint/transaction/locking |
-| **Test với H2 hoặc database in-memory khác DB production** | JDBC driver và DBMS in-memory | Thử nhanh một số query đơn giản, hành vi repository cơ bản | SQL dialect, isolation, index, generated keys hoặc SQLState của DBMS production |
-| **Integration test với DBMS thật trong container** | JDBC driver, DBMS, schema, transaction thật | SQL tham số hóa, CRUD, constraint, rollback, batch, một phần concurrency | Hệ thống production có cùng latency, dung lượng, topology hay sự cố mạng hay không |
-| **End-to-end test** | API, authentication, service, DB, hạ tầng liên quan | Luồng người dùng qua nhiều thành phần | Chi tiết nguyên nhân lỗi JDBC nếu không có test nhỏ hơn |
+| **Unit tests with JDBC fakes/mocks** | Test-supplied Java logic | Branching, input validation, mapping if mock honors contract | Whether SQL is valid on real DBMS, constraints, transactions, locking |
+| **Tests with H2 or non-production in-memory DB** | In-memory DBMS and driver | Quick checks of simple queries and basic repository flows | SQL dialect, isolation, indexes, generated keys, or production SQLState |
+| **Integration tests with real DBMS in container** | Real JDBC driver, DBMS, schema, transactions | Parameterized SQL, CRUD, constraints, rollback, batching, partial concurrency | Production latency, data volume, topology, or real network faults |
+| **End-to-end tests** | API, auth, services, DB, infrastructure | Multi-component user flows | Exact JDBC root causes without lower-level tests |
 
-**Không cần xóa bỏ unit test.** Unit test nhanh và hữu ích cho logic thuần Java. Kiểm thử tích hợp bổ sung bằng chứng tại đúng ranh giới nơi bug thường xảy ra: driver, SQL, DBMS và transaction.
+**No need to discard unit tests.** Unit tests are fast and great for pure Java logic. Integration tests add verification right at the boundary where bugs often hide: driver, SQL, DBMS, and transactions.
 
-Ví dụ một câu `INSERT` “thành công” trong mock có thể không đáp ứng `FOREIGN KEY` ở PostgreSQL thật. Hoặc repository bỏ `rollback()` trong nhánh lỗi nhưng fake connection vẫn trả dữ liệu như mong đợi. Container test có thể phát hiện các vấn đề đó.
+For example, an `INSERT` that "succeeds" in a mock might violate a `FOREIGN KEY` in real PostgreSQL. Or a repository might omit `rollback()` on an error branch while a fake connection keeps returning expected rows. Container tests catch these issues immediately.
 
-## 2. “Database thật trong container” có nghĩa gì?
+## 2. What Does "Real Database in a Container" Mean?
 
-Một container PostgreSQL chạy **PostgreSQL server thật** trên Docker-compatible runtime. Nó không phải bản mô phỏng JDBC API và cũng không phải PostgreSQL embedded giả lập. Testcontainers là thư viện Java điều phối quá trình tạo/dừng container, kiểm tra readiness và cung cấp thông tin kết nối cho test.
+A PostgreSQL container runs a **real PostgreSQL server** on a Docker-compatible runtime. It is not a JDBC API emulator or fake embedded PostgreSQL. Testcontainers is a Java library orchestrating container creation/destruction, readiness checks, and connection details for tests.
 
-Thành phần thường có:
+Typical components:
 
-- **Container runtime:** Docker Engine, Docker Desktop hoặc runtime tương thích mà Testcontainers hỗ trợ.
-- **Database image:** chẳng hạn `postgres:16-alpine`, được tải từ registry và chạy cô lập.
-- **Testcontainers:** tạo container, chờ DB sẵn sàng, ánh xạ port, dọn resource.
-- **JDBC driver thật:** ví dụ PostgreSQL JDBC `org.postgresql:postgresql`.
-- **JUnit Jupiter:** điều phối setup, test và teardown.
-- **Schema/migration:** tạo bảng và ràng buộc đúng môi trường cần kiểm thử.
+- **Container runtime:** Docker Engine, Docker Desktop, or a compatible runtime supported by Testcontainers.
+- **Database image:** e.g., `postgres:16-alpine`, pulled from a registry and run in isolation.
+- **Testcontainers:** starts containers, waits for DB readiness, maps ports, cleans up resources.
+- **Real JDBC driver:** e.g., PostgreSQL JDBC `org.postgresql:postgresql`.
+- **JUnit Jupiter:** orchestrates setup, test execution, and teardown.
+- **Schema/migrations:** creates tables and constraints matching the target environment.
 
 ```text
 Test JVM
@@ -63,26 +63,26 @@ Test JVM
   ├── Testcontainers lifecycle
   └── DAO/Service under test
         └── JDBC driver
-              └── localhost:hostMappedPort (tùy runtime)
+              └── localhost:hostMappedPort (runtime-assigned)
                     └── PostgreSQL container:5432
                           ├── accounts
                           └── transfer_log
 ```
 
-**Không hardcode `localhost:5432`** khi sử dụng Testcontainers. Port container `5432` có thể được ánh xạ sang **host port khác nhau ở mỗi lần chạy**. Lấy URL/host/port từ `PostgreSQLContainer` sau khi container đã khởi động.
+**Never hardcode `localhost:5432`** when using Testcontainers. Container port `5432` maps to a **different host port on each run**. Read the URL/host/port from `PostgreSQLContainer` after it starts.
 
-Container giúp môi trường test nhất quán hơn, nhưng **không tự bảo đảm mọi phép thử hoàn toàn deterministic**. Các test vẫn có thể bị ảnh hưởng bởi thứ tự chạy, dữ liệu dùng chung, thời gian thực tế, transaction chưa đóng và concurrency.
+Containers make environments far more consistent, yet **do not automatically make every test deterministic**. Tests can still suffer from execution ordering, shared rows, wall-clock dependencies, unclosed transactions, and concurrency races.
 
-## 3. Chuẩn bị môi trường và dependency
+## 3. Environment and Dependency Setup
 
-Để theo bài cần có:
+To follow along, you need:
 
-1. **JDK 17+** và công cụ build Maven (hoặc Gradle tương đương).
-2. Runtime container được cấp quyền cho tiến trình test, có thể chạy image PostgreSQL.
-3. Quyền tải image lần đầu hoặc image đã có sẵn trong cache.
-4. Các dependency JUnit Jupiter, Testcontainers PostgreSQL module/JUnit integration và PostgreSQL JDBC driver.
+1. **JDK 17+** and Maven (or Gradle equivalent).
+2. Container runtime accessible to the test process and able to run PostgreSQL images.
+3. Access to pull the image initially or a pre-cached local image.
+4. Dependencies for JUnit Jupiter, Testcontainers PostgreSQL/JUnit integration, and the PostgreSQL JDBC driver.
 
-Ví dụ một `pom.xml` tối thiểu cho bài thực hành **Testcontainers 1.x**:
+Minimal `pom.xml` example for practicing with **Testcontainers 1.x**:
 
 ```xml
 <project xmlns="http://maven.apache.org/POM/4.0.0"
@@ -138,9 +138,9 @@ Ví dụ một `pom.xml` tối thiểu cho bài thực hành **Testcontainers 1.
 </project>
 ```
 
-Các phiên bản trên là **bộ ví dụ có chủ đích**, không phải gợi ý cố định cho dự án. Dự án production nên quản lý các dependency bằng BOM hoặc dependency-management thống nhất, kiểm tra cập nhật bảo mật và tương thích giữa Testcontainers, JUnit, driver và JDK. Trong ví dụ này, driver PostgreSQL có `scope=test` vì chỉ test cần nó; dự án dùng PostgreSQL ở runtime thật phải khai báo driver ở scope phù hợp với ứng dụng.
+These versions are **deliberate examples**, not permanent prescriptions. Production projects should manage versions via a BOM or centralized dependency management, tracking security updates and compatibility across Testcontainers, JUnit, drivers, and JDK. Here the PostgreSQL driver uses `scope=test` because only tests use it; apps running PostgreSQL in production must declare the driver in runtime scope.
 
-Bố trí tệp minh họa:
+Illustrative file layout:
 
 ```text
 src/
@@ -150,17 +150,17 @@ src/
     JdbcTransferIntegrationTest.java
 ```
 
-Tên `*Test.java` giúp Maven Surefire nhận test theo cấu hình phổ biến. Nếu đặt tên `*IT.java` và dùng Maven Failsafe, cần cấu hình riêng và thường chạy `mvn verify`; không nên mặc định `mvn test` sẽ tìm ra mọi file `*IT.java`.
+Naming tests `*Test.java` lets Maven Surefire pick them up out of the box. If you name them `*IT.java` with Maven Failsafe, configure Failsafe explicitly and run `mvn verify`; do not expect `mvn test` to run `*IT.java` files by default.
 
-### Quyền chạy container trong CI
+### Container Permissions in CI
 
-Testcontainers cần **truy cập runtime container** từ tiến trình chạy test. Một CI runner không có Docker socket hoặc API phù hợp sẽ không thể khởi động PostgreSQL. Đó là **điều kiện hạ tầng**, không phải `SQLException` từ DAO.
+Testcontainers requires **access to a container runtime** from the test process. A CI runner lacking a Docker socket or compatible API cannot launch PostgreSQL. That is an **infrastructure failure**, not an `SQLException` from your DAO.
 
-Không cấu hình test để tự kết nối nhầm database development/production khi Docker không chạy. Hãy **fail rõ ràng** khi thiếu runtime, hoặc phân tách profile test một cách tường minh và được kiểm soát.
+Never configure tests to fall back to a development or production database when Docker is absent. **Fail explicitly** when the runtime is missing, or separate test profiles intentionally under strict controls.
 
-## 4. Lấy URL và port động từ container
+## 4. Obtaining Dynamic URLs and Ports from the Container
 
-Một container PostgreSQL cho test JUnit 5:
+A PostgreSQL container for JUnit 5 tests:
 
 ```java
 import org.testcontainers.containers.PostgreSQLContainer;
@@ -177,18 +177,18 @@ class JdbcTransferIntegrationTest {
             .withUsername("it_user")
             .withPassword("it_password");
 
-    // Các test và fixture nằm ở những mục sau.
+    // Tests and fixtures go in the following sections.
 }
 ```
 
-Với `@Testcontainers` và `@Container`:
+With `@Testcontainers` and `@Container`:
 
-- **Field `static`:** một container được quản lý xuyên suốt **test class**; Testcontainers extension khởi động trước các method cần dùng và dừng theo lifecycle lớp.
-- **Field instance:** thông thường container được tạo/dừng cho từng test method, tăng isolation nhưng chi phí khởi động cao hơn.
-- **`POSTGRES.getJdbcUrl()`:** trả URL JDBC của container đang chạy, gồm host/port ánh xạ.
-- **`POSTGRES.getUsername()` và `getPassword()`:** thông tin đăng nhập test, không dùng credential production.
+- **`static` field:** one container shared across the **test class**; the Testcontainers extension starts it before test methods run and stops it per class lifecycle.
+- **Instance field:** creates and stops a fresh container per test method, maximizing isolation at higher startup cost.
+- **`POSTGRES.getJdbcUrl()`:** returns the running container's JDBC URL including mapped host/port.
+- **`POSTGRES.getUsername()` and `getPassword()`:** test credentials, never production credentials.
 
-Một cách mở connection:
+One way to open a connection:
 
 ```java
 import java.sql.Connection;
@@ -199,11 +199,11 @@ try (Connection connection = DriverManager.getConnection(
         POSTGRES.getJdbcUrl(),
         POSTGRES.getUsername(),
         POSTGRES.getPassword())) {
-    // Chạy SQL với driver PostgreSQL thật.
+    // Run SQL using the real PostgreSQL driver.
 }
 ```
 
-Để khớp kiến trúc ứng dụng dùng `DataSource`, ta có thể tạo `PGSimpleDataSource` bằng **host/port động** từ container:
+To mirror application architectures using `DataSource`, configure `PGSimpleDataSource` with the container's **dynamic host and port**:
 
 ```java
 import org.postgresql.ds.PGSimpleDataSource;
@@ -221,20 +221,20 @@ source.setPassword(POSTGRES.getPassword());
 DataSource dataSource = source;
 ```
 
-`PGSimpleDataSource` là **DataSource không pool** do PostgreSQL JDBC driver cung cấp. Đối với test repository/transaction cơ bản, nó là một lựa chọn đơn giản. Nếu nội dung test liên quan riêng đến HikariCP, connection reuse hoặc pool state, cần sử dụng **pool thật** ở test tương ứng, không coi `PGSimpleDataSource` là HikariCP.
+`PGSimpleDataSource` is a **non-pooling DataSource** shipped by the PostgreSQL JDBC driver. It works cleanly for basic repository and transaction tests. When tests examine HikariCP behavior, connection reuse, or pool exhaustion, use the **real pool** in those tests rather than substituting `PGSimpleDataSource`.
 
-**Quan trọng:** `getMappedPort(5432)` chỉ có ý nghĩa khi container đã start. Trong JUnit, khởi tạo `DataSource` trong `@BeforeAll` là một cách rõ ràng để bảo đảm vòng đời đúng; đừng gọi `getMappedPort()` khi constructor của static field vừa chạy mà container chưa được extension khởi động.
+**Important:** `getMappedPort(5432)` is only valid after the container has started. Initializing `DataSource` inside `@BeforeAll` guarantees correct lifecycle ordering; never invoke `getMappedPort()` during static field construction before the extension starts the container.
 
-## 5. Schema thật: ràng buộc và transaction cần được kiểm chứng
+## 5. Real Schema: Constraints and Transactions to Verify
 
-Bài thực hành dùng nghiệp vụ chuyển tiền từ tài khoản A sang B:
+This practice uses a money transfer between accounts A and B:
 
-1. Trừ số dư A **nếu đủ tiền**.
-2. Cộng số dư B.
-3. Ghi nhật ký chuyển tiền bằng `transfer_id` duy nhất.
-4. Commit **cả ba bước**; nếu bất kỳ bước nào lỗi, rollback toàn bộ.
+1. Debit A's balance **if funds are sufficient**.
+2. Credit B's balance.
+3. Insert a transfer record with a unique `transfer_id`.
+4. Commit **all three steps**; if any step fails, roll back everything.
 
-Schema PostgreSQL:
+PostgreSQL schema:
 
 ```sql
 CREATE TABLE accounts (
@@ -250,19 +250,19 @@ CREATE TABLE transfer_log (
 );
 ```
 
-Những điều cần kiểm thử **trên PostgreSQL thật**:
+What to test **against real PostgreSQL**:
 
-- `NUMERIC(14,2)` và `BigDecimal` được bind/đọc đúng, không chuyển qua `double` gây sai số nhị phân.
-- `CHECK (balance >= 0)`, `CHECK (amount > 0)`, `PRIMARY KEY` và `FOREIGN KEY` được DBMS thực thi.
-- `SQLException.getSQLState()` phản ánh lỗi PostgreSQL thật, chẳng hạn `23505` khi vi phạm unique/primary key, `23514` khi vi phạm CHECK.
-- Hai `UPDATE` và `INSERT` nằm trên **cùng connection với `autoCommit=false`**, để rollback có tác dụng lên toàn use case.
-- Kết quả sau commit được nhìn thấy khi mở **connection khác**; kết quả sau rollback không còn thay đổi.
+- `NUMERIC(14,2)` and `BigDecimal` bind and read back accurately without binary floating-point rounding via `double`.
+- `CHECK (balance >= 0)`, `CHECK (amount > 0)`, `PRIMARY KEY`, and `FOREIGN KEY` are enforced by the DBMS.
+- `SQLException.getSQLState()` reflects genuine PostgreSQL codes—such as `23505` for unique/primary key violations and `23514` for CHECK violations.
+- Both `UPDATE`s and the `INSERT` run on **the same connection with `autoCommit=false`** so rollback reverts the whole use case.
+- Committed changes become visible on **another connection**; rolled-back attempts leave zero modifications behind.
 
-**Chọn đúng DBMS là thiết yếu.** Một test chạy trên H2 có thể chấp nhận cú pháp hoặc transaction behavior khác với PostgreSQL. Container PostgreSQL giúp kiểm chứng hành vi của đúng engine, dù vẫn cần kiểm tra phiên bản, extension, collation và cấu hình gần với môi trường triển khai.
+**Choosing the right DBMS is essential.** Tests on H2 may accept different syntax or transaction behavior than PostgreSQL. A PostgreSQL container tests the real engine, though you should still align major versions, extensions, collations, and settings with deployment.
 
-## 6. Mã ứng dụng được kiểm thử: JDBC service thật
+## 6. Application Code Under Test: Real JDBC Service
 
-Ví dụ service dưới đây là mã ứng dụng **không biết Testcontainers**. Nó chỉ nhận `javax.sql.DataSource`, dùng `PreparedStatement` tham số hóa và quản lý transaction. Nhờ vậy có thể dùng **cùng implementation** trong production lẫn integration test.
+The service below has **zero knowledge of Testcontainers**. It depends only on `javax.sql.DataSource`, uses parameterized `PreparedStatement` queries, and manages local transactions. Thus **the exact same implementation** runs in both production and integration tests.
 
 ```java
 package edu.jdbc;
@@ -300,7 +300,7 @@ public final class TransferService {
         }
 
         try (Connection connection = dataSource.getConnection()) {
-            // Ví dụ dùng local JDBC transaction tự quản lý.
+            // Example manages its own local JDBC transaction.
             if (!connection.getAutoCommit()) {
                 throw new SQLException(
                     "Expected a fresh auto-commit connection"
@@ -363,8 +363,8 @@ public final class TransferService {
                 throw failure;
 
             } finally {
-                // Không bật auto-commit sau rollback thất bại:
-                // setAutoCommit(true) có thể commit transaction còn mở.
+                // Never re-enable auto-commit after a failed rollback:
+                // setAutoCommit(true) may commit an unresolved transaction.
                 if (transactionEnded) {
                     try {
                         connection.setAutoCommit(true);
@@ -433,19 +433,19 @@ public final class TransferService {
 }
 ```
 
-Phần cần quan sát:
+Key observations:
 
-- `TransferService` không import Testcontainers hay JUnit; nó chỉ dùng JDBC và `DataSource`.
-- Mỗi `PreparedStatement` được đóng bằng `try-with-resources`; service là chủ `Connection`.
-- Lệnh trừ tiền có điều kiện `balance >= ?` để tránh trừ âm ở mức SQL trong tình huống cạnh tranh; DBMS còn có `CHECK`.
-- Nếu `insertTransfer()` lỗi **sau khi cả hai UPDATE thành công**, service vẫn rollback cả ba bước.
-- `transfer_id` có ràng buộc unique do `PRIMARY KEY`. Khi retry, caller phải dùng **ID ổn định** và đối soát kết quả nếu commit không rõ trạng thái; mã mẫu chưa triển khai giao thức idempotent hoàn chỉnh.
+- `TransferService` imports neither Testcontainers nor JUnit; it uses only JDBC and `DataSource`.
+- Every `PreparedStatement` closes via `try-with-resources`; the service owns the `Connection`.
+- The debit includes `balance >= ?` at the SQL level to guard against negative balances under concurrency; the DBMS also enforces `CHECK`.
+- If `insertTransfer()` fails **after both UPDATEs succeeded**, the service rolls back all three steps.
+- `transfer_id` is constrained unique by `PRIMARY KEY`. On retries, callers must keep a **stable ID** and reconcile state if commit outcomes are unclear; this sample does not yet implement a full idempotency protocol.
 
-**Giới hạn:** service giả định `DataSource` trả connection ở `autoCommit=true` và chính service sở hữu local transaction. Với transaction được framework/JTA quản lý, không tự tắt auto-commit hoặc commit độc lập theo mã này; phải tham gia transaction manager. Nếu mất kết nối ngay lúc commit, rollback tiếp theo không luôn chứng minh kết quả cuối cùng trên database.
+**Limitations:** the service assumes `DataSource` supplies connections with `autoCommit=true` and owns the local transaction itself. Under framework/JTA-managed transactions, do not disable auto-commit or commit independently like this; join the transaction manager instead. If connectivity drops during `commit()`, subsequent `rollback()` cannot always prove the database's final state.
 
-## 7. Một test JUnit tích hợp hoàn chỉnh với Testcontainers
+## 7. Complete JUnit Integration Test with Testcontainers
 
-Ví dụ sau nằm trong `src/test/java/edu/jdbc/JdbcTransferIntegrationTest.java`. Nó khởi động PostgreSQL bằng Testcontainers 1.x, tạo bảng thật trong `@BeforeAll`, reset dữ liệu trước mỗi test và kiểm tra cả tình huống commit lẫn rollback.
+This example lives in `src/test/java/edu/jdbc/JdbcTransferIntegrationTest.java`. It starts PostgreSQL via Testcontainers 1.x, creates real tables in `@BeforeAll`, resets data before every test, and verifies both commit and rollback paths.
 
 ```java
 package edu.jdbc;
@@ -555,7 +555,7 @@ class JdbcTransferIntegrationTest {
             transferId, 1L, 2L, new BigDecimal("10.00")
         );
 
-        // Mở connection KHÁC để xác nhận dữ liệu đã commit.
+        // Open ANOTHER connection to verify committed data.
         try (Connection verify = dataSource.getConnection()) {
             assertEquals(
                 new BigDecimal("90.00"), balanceOf(verify, 1L)
@@ -595,8 +595,8 @@ class JdbcTransferIntegrationTest {
 
         UUID alreadyUsedId = UUID.randomUUID();
 
-        // Một bản ghi log đã được commit trước khi gọi service.
-        // Đây là fixture cố ý tạo vi phạm PRIMARY KEY ở bước cuối.
+        // A transfer log row already committed before calling the service.
+        // Fixture intentionally forces a PRIMARY KEY failure at the final step.
         try (Connection connection = dataSource.getConnection();
              PreparedStatement insert = connection.prepareStatement("""
                  INSERT INTO transfer_log (
@@ -618,8 +618,8 @@ class JdbcTransferIntegrationTest {
         assertEquals("23505", failure.getSQLState());
 
         try (Connection verify = dataSource.getConnection()) {
-            // Hai UPDATE đã chạy TRƯỚC INSERT lỗi,
-            // nhưng cả hai phải bị rollback.
+            // Both UPDATEs ran BEFORE the failing INSERT,
+            // yet both must be rolled back.
             assertEquals(
                 new BigDecimal("100.00"), balanceOf(verify, 1L)
             );
@@ -687,27 +687,27 @@ class JdbcTransferIntegrationTest {
 }
 ```
 
-**Không cần chạy một PostgreSQL server cố định trước test.** Với container runtime khả dụng, extension khởi động container; `@BeforeAll` dùng host/port được cấp và tạo schema; `@BeforeEach` chuẩn bị dữ liệu xác định cho từng test; `@Container` giúp quản lý dừng container sau lớp test.
+**No pre-running PostgreSQL server is needed.** Once a container runtime is available, the extension starts the container; `@BeforeAll` reads the allocated host/port and builds the schema; `@BeforeEach` prepares deterministic data per test; and `@Container` manages container shutdown after the class finishes.
 
-Chạy bài thực hành trong project Maven có cấu hình ví dụ:
+Running the exercise in a Maven project with the sample setup:
 
 ```bash
 mvn test
 ```
 
-**Đây là hướng dẫn chạy để người học tự thực hành**, không phải kết quả thực thi đã được xác nhận trong tài liệu. Nếu test thất bại trước khi JDBC được mở, kiểm tra Docker runtime, quyền truy cập container API và khả năng pull image trước khi sửa câu SQL.
+**This is a run command for learners to execute on their own**, not an execution result observed inside this document. If tests fail before JDBC opens, inspect your Docker runtime, container API permissions, and image pull access before editing SQL.
 
-### Tại sao test `duplicateTransferId...` quan trọng?
+### Why Is `duplicateTransferId...` So Important?
 
-Trong transaction thử nghiệm, hai `UPDATE` số dư **đã thực thi thành công** trước khi `INSERT transfer_log` bị từ chối do trùng `PRIMARY KEY`. Nếu service thiếu `rollback()` hoặc vô tình bật lại auto-commit quá sớm, số dư A/B có thể không trở lại `100.00`/`25.00`. Đây là phép thử có giá trị thực tế hơn nhiều so với mock `Connection.rollback()` rồi chỉ `verify(mock).rollback()`: nó **đọc dữ liệu thật sau lỗi** để kiểm tra bất biến nghiệp vụ.
+Inside that test transaction, both balance `UPDATE`s **already succeeded** before `INSERT transfer_log` was rejected for violating `PRIMARY KEY`. If the service lacked `rollback()` or re-enabled auto-commit too early, A and B's balances would fail to return to `100.00` and `25.00`. This test proves far more than mocking `Connection.rollback()` and calling `verify(mock).rollback()`: it **reads back real post-error data** to confirm business invariants.
 
-Chú ý test trả về một bản ghi log có sẵn sau rollback vì bản ghi đó được chèn **trước** khi service bắt đầu transaction lỗi. Đó là kết quả mong muốn: rollback chỉ hủy các thay đổi của transaction thất bại, không hủy dữ liệu đã commit trước đó.
+Notice the test expects one existing log row after rollback because that row was committed **before** the failing transaction started. That is the intended result: rollback undoes only the failed transaction's mutations, leaving prior committed data intact.
 
-## 8. Cô lập dữ liệu giữa các test: một container chưa đủ
+## 8. Data Isolation Between Tests: One Container Is Not Enough
 
-Dù container tách database test khỏi môi trường bên ngoài, các test **trong cùng một class** vẫn đang chia sẻ database bên trong container. Nếu test A để lại bản ghi và test B giả định bảng rỗng, kết quả có thể phụ thuộc thứ tự chạy.
+Even though a container isolates test DBs from external environments, tests **within the same class** still share the database inside that container. If test A leaves rows behind and test B expects empty tables, outcomes become order-dependent.
 
-Trong ví dụ trên, `@BeforeEach`:
+In the example above, `@BeforeEach`:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -717,31 +717,31 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-giúp mỗi test bắt đầu từ dữ liệu xác định. `TRUNCATE` có semantics riêng theo PostgreSQL, có thể lấy lock mạnh và không phù hợp nếu các test chạy **song song trên cùng schema**.
+starts every test from deterministic rows. `TRUNCATE` carries PostgreSQL-specific semantics, acquires heavy locks, and breaks if tests run **in parallel on the same schema**.
 
-Các cách cô lập phổ biến:
+Common isolation strategies:
 
-| Chiến lược | Ưu điểm | Giới hạn |
+| Strategy | Advantages | Limitations |
 |---|---|---|
-| **`TRUNCATE`/xóa fixture trong `@BeforeEach`** | Nhanh, dễ hiểu cho test tuần tự | Dễ race khi test song song; chú ý FK và transaction |
-| **Rollback transaction của test** | Thường nhanh nếu toàn bộ code dùng cùng connection/transaction | Không hoàn tác khi service tự mượn connection khác và tự commit |
-| **Schema riêng theo test** | Có thể cô lập test song song mà không cần container riêng | Phải định tuyến schema, migration và cleanup; chú ý search path |
-| **Database/container riêng mỗi test** | Cô lập mạnh | Tăng thời gian startup và tài nguyên |
-| **Reset database từ snapshot/migration + fixture** | Lặp lại cao, sát schema thật | Tốn công quản lý snapshot và version |
+| **`TRUNCATE`/delete fixtures in `@BeforeEach`** | Fast and clear for sequential tests | Race conditions under parallel tests; watch FKs and transactions |
+| **Roll back test transaction** | Fast when all code shares one connection/transaction | Does not undo commits from services borrowing separate connections |
+| **Dedicated schema per test** | Isolates parallel tests without separate containers | Must route schemas, migrations, and cleanup; watch search paths |
+| **Dedicated database/container per test** | Strong isolation | Higher startup time and resource usage |
+| **Reset DB from snapshot/migration + fixture** | High repeatability, close to real schema | Maintenance cost for snapshots and versions |
 
-**Bẫy thường gặp:** viết `@Transactional` ở lớp test và tin rằng mọi thao tác của service sẽ bị rollback sau test. Nếu service gọi `DataSource.getConnection()` để lấy **connection mới không tham gia transaction của test**, nó có thể đã commit độc lập. Test cần xác minh transaction ownership thực tế, không chỉ nhìn annotation.
+**Common trap:** annotating a test class `@Transactional` and assuming every service write rolls back afterward. If the service calls `DataSource.getConnection()` to borrow a **new connection outside the test's transaction**, it commits independently. Verify actual transaction ownership rather than trusting annotations blindly.
 
-### Kiểm thử song song cần chiến lược rõ
+### Parallel Testing Needs an Explicit Strategy
 
-JUnit Jupiter có thể được cấu hình chạy song song. Nếu nhiều test cùng `TRUNCATE` một bảng, dữ liệu test A có thể bị test B xóa ngay trong lúc A chạy. Với fixture chia sẻ, giữ test tuần tự hoặc dùng schema/container riêng cho mỗi test hay nhóm test.
+JUnit Jupiter can be configured for parallel execution. If multiple tests run `TRUNCATE` concurrently on one table, test B can wipe test A's rows mid-flight. With shared fixtures, keep tests sequential, or isolate schemas/containers per test or group.
 
-Không nên “sửa flaky test” bằng cách chèn `Thread.sleep(1000)`. Hãy xác định dependency về dữ liệu, thứ tự, lock, startup readiness hoặc sự kiện bất đồng bộ rồi đồng bộ đúng điều kiện thay vì ngủ một khoảng bất kỳ.
+Never "fix flaky tests" by adding `Thread.sleep(1000)`. Identify data dependencies, ordering, locks, readiness signals, or async events and synchronize explicitly instead of sleeping arbitrarily.
 
-## 9. Schema thực tế: dùng migration của ứng dụng, không chỉ DDL thủ công
+## 9. Realistic Schema: Use Application Migrations, Not Only Hand-Written DDL
 
-Trong ví dụ tự chứa, `@BeforeAll` tạo bảng bằng `Statement.execute()` để người học nhìn thấy các ràng buộc. Một dự án production thường đã có **Flyway/Liquibase** hoặc migration tool khác.
+In the self-contained example, `@BeforeAll` creates tables via `Statement.execute()` so learners can read the constraints directly. Production projects normally use **Flyway/Liquibase** or another migration tool.
 
-Nên chạy **cùng bộ migration mà ứng dụng thật sử dụng** trên container test:
+Run **the exact same migrations used by the real app** against the test container:
 
 ```text
 PostgreSQL container started
@@ -759,39 +759,39 @@ DAO/service tests
 Verify DB state and cleanup
 ```
 
-Lợi ích:
+Benefits:
 
-- Phát hiện migration bị thiếu thứ tự, không chạy được trên DBMS thật.
-- Kiểm thử đúng index, unique constraint, foreign key, default và trigger.
-- Tránh tình trạng DDL dành cho test khác DDL production làm test “xanh” giả.
-- Bắt incompatibility khi nâng PostgreSQL JDBC driver hoặc version database.
+- Catches out-of-order migrations or SQL broken on the real DBMS.
+- Tests actual indexes, unique constraints, foreign keys, defaults, and triggers.
+- Avoids test-only DDL drifting away from production and creating false greens.
+- Catches incompatibilities when upgrading PostgreSQL JDBC drivers or server versions.
 
-**Không tạo schema bằng cách copy thủ công các định nghĩa đã lệch so với production** nếu mục tiêu là kiểm chứng schema hiện tại. Trong CI, container thường bắt đầu sạch, migration giúp test từ database trống tới version hiện hành. Với test migration nâng cấp, cần dữ liệu/schema phiên bản cũ và chạy đường upgrade riêng; một DB trống không đủ kiểm chứng mọi trường hợp.
+**Never build schemas by copying outdated definitions manually** when verifying the current schema. In CI, containers normally start blank, so migrations verify fresh builds from empty DBs to the current version. For upgrade-migration tests, seed older schema/data versions and run the upgrade path separately; an empty DB does not cover upgrade edge cases.
 
-### Khi nào dùng seed SQL hoặc init script?
+### When to Use Seed SQL or Init Scripts?
 
-Testcontainers hỗ trợ các cách khởi tạo schema/dữ liệu, trong đó có init script theo module/phiên bản. Nhưng việc nạp nhiều fixture cố định ngay khi container start có thể khiến test chia sẻ state khó kiểm soát. Nên phân biệt:
+Testcontainers supports initialization scripts per module/version. However, baking large shared fixtures into container startup can leave tests coupled to mutable shared state. Separate cleanly:
 
-- **Schema migration:** áp dụng một lần theo lifecycle container.
-- **Dữ liệu fixture:** thiết lập trước mỗi test hoặc dùng dataset cô lập.
-- **Dữ liệu phát sinh của test:** để test tự tạo với ID riêng và cleanup theo chiến lược.
+- **Schema migrations:** applied once per container lifecycle.
+- **Fixture data:** inserted before each test or scoped into isolated datasets.
+- **Test-generated data:** created per test with unique IDs and cleaned per strategy.
 
-Không nạp mật khẩu, token hoặc dữ liệu khách hàng thật vào image/fixture của test.
+Never bake passwords, tokens, or real customer records into test images or init fixtures.
 
-## 10. Test gì bằng PostgreSQL thật ngoài CRUD cơ bản?
+## 10. What Else to Test Against Real PostgreSQL Beyond Basic CRUD?
 
-### 10.1. SQL dialect, kiểu dữ liệu và mapping
+### 10.1. SQL Dialects, Data Types, and Mapping
 
-Những điểm phù hợp để test tích hợp:
+Strong integration targets:
 
 - `UUID` ↔ `java.util.UUID`, `NUMERIC` ↔ `BigDecimal`.
-- `TIMESTAMPTZ` ↔ `OffsetDateTime`/`Instant` tùy API và driver.
-- `NULL` và `ResultSet.wasNull()`; không coi `getInt() == 0` là NULL khi cột cho phép 0.
-- `BYTEA`/BLOB hoặc CLOB với luồng dữ liệu lớn.
-- `INSERT ... RETURNING ...` của PostgreSQL hoặc `getGeneratedKeys()` theo driver.
-- SQL array, JSONB, enum hoặc các kiểu mở rộng mà ứng dụng thực sự dùng.
+- `TIMESTAMPTZ` ↔ `OffsetDateTime`/`Instant` depending on API and driver.
+- `NULL` and `ResultSet.wasNull()`; never treat `getInt() == 0` as NULL when 0 is valid.
+- `BYTEA`/BLOB or CLOB with streaming payloads.
+- PostgreSQL `INSERT ... RETURNING ...` or `getGeneratedKeys()` per driver behavior.
+- SQL arrays, `JSONB`, enums, or extensions your app actually uses.
 
-Ví dụ test `NULL`:
+`NULL` test example:
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -804,38 +804,38 @@ try (Connection connection = dataSource.getConnection();
     assertTrue(result.next());
     int value = result.getInt("optional_value");
 
-    assertEquals(0, value); // Getter primitive trả 0 cho NULL.
-    assertTrue(result.wasNull()); // Đây mới là kiểm tra NULL.
+    assertEquals(0, value); // Primitive getter returns 0 for NULL.
+    assertTrue(result.wasNull()); // This is the real NULL check.
 }
 ```
 
-Bài test này xác nhận hành vi `ResultSet` thực trên driver. Với các kiểu số nullable, code application có thể dùng `getObject("optional_value", Integer.class)` nếu driver hỗ trợ để tránh nhầm NULL/0.
+This verifies real `ResultSet` driver behavior. For nullable numeric columns, application code may use `getObject("optional_value", Integer.class)` when supported by the driver to avoid confusing NULL and 0.
 
-### 10.2. Constraint và SQLState
+### 10.2. Constraints and SQLState
 
-Một bảng có `PRIMARY KEY`, `UNIQUE`, `CHECK`, `FOREIGN KEY` nên được kiểm thử với:
+Tables with `PRIMARY KEY`, `UNIQUE`, `CHECK`, and `FOREIGN KEY` should be tested for:
 
-- Dữ liệu hợp lệ được chấp nhận.
-- Dữ liệu vi phạm ràng buộc bị từ chối.
-- `SQLState` phù hợp database mục tiêu (ví dụ PostgreSQL `23505`, `23503`, `23514`).
-- Transaction sau lỗi được xử lý đúng (một số DBMS, như PostgreSQL, đánh dấu transaction đang lỗi cho tới khi rollback).
+- Valid data accepted.
+- Constraint-violating data rejected.
+- Target-database `SQLState` (e.g., PostgreSQL `23505`, `23503`, `23514`).
+- Post-error transaction handling (some DBMSs like PostgreSQL mark transactions aborted until rollback).
 
-**Không viết test dựa trên chuỗi nguyên văn `SQLException.getMessage()`** nếu có thể dùng `SQLState`, vendor code, constraint name hoặc hậu điều kiện dữ liệu. Message có thể thay đổi do version, locale hay driver.
+**Never base assertions on raw `SQLException.getMessage()` text** when `SQLState`, vendor codes, constraint names, or postconditions work instead. Messages change across versions, locales, and drivers.
 
-### 10.3. Batch và update counts
+### 10.3. Batches and Update Counts
 
-Với `PreparedStatement.addBatch()`/`executeBatch()`:
+For `PreparedStatement.addBatch()`/`executeBatch()`:
 
-- Xác minh thứ tự ánh xạ input với `getUpdateCounts()`.
-- Phân biệt số hàng `0`, `Statement.SUCCESS_NO_INFO` và `Statement.EXECUTE_FAILED`.
-- Khi `BatchUpdateException` xuất hiện, kiểm tra mảng update counts và `getNextException()`.
-- Thử rollback toàn batch trong transaction do service sở hữu nếu yêu cầu nghiệp vụ là all-or-nothing.
+- Verify input-to-`getUpdateCounts()` mapping order.
+- Distinguish row count `0`, `Statement.SUCCESS_NO_INFO`, and `Statement.EXECUTE_FAILED`.
+- On `BatchUpdateException`, inspect update counts and `getNextException()`.
+- Test rolling back the entire batch in a service-owned transaction when all-or-nothing is required.
 
-Không dùng fake driver để “ấn định” cách PostgreSQL JDBC xử lý batch; cấu hình như batch rewrite có thể ảnh hưởng hành vi driver, cần test cùng cấu hình thật. Update counts không tự chứng minh transaction đã commit.
+Never use fake drivers to "guess" how PostgreSQL JDBC handles batches; settings like batch rewrite alter driver behavior and must be tested directly. Update counts alone never prove commit.
 
-### 10.4. Lock, isolation và concurrency
+### 10.4. Locks, Isolation, and Concurrency
 
-Một container PostgreSQL cũng cho phép tạo **hai connection thật** để thử lock và transaction:
+A PostgreSQL container also lets you open **two real connections** to test locks and transactions:
 
 ```java
 try (Connection first = dataSource.getConnection();
@@ -844,26 +844,26 @@ try (Connection first = dataSource.getConnection();
     first.setAutoCommit(false);
     second.setAutoCommit(false);
 
-    // Trong test đầy đủ:
-    // 1. first UPDATE một hàng và giữ transaction chưa commit.
-    // 2. second thử UPDATE cùng hàng với lock timeout giới hạn.
-    // 3. Đánh giá exception/SQLState và hậu điều kiện.
-    // 4. Rollback trong finally, đóng cả hai connection.
+    // In a full test:
+    // 1. first UPDATEs a row and keeps its transaction uncommitted.
+    // 2. second attempts to UPDATE the same row with a bounded lock timeout.
+    // 3. Evaluate exception/SQLState and postconditions.
+    // 4. Roll back in finally and close both connections.
 }
 ```
 
-Đoạn này chỉ là **khung tổ chức**, không phải một test concurrency hoàn chỉnh. Để tránh deadlock của chính test, phải dùng executor/cơ chế đồng bộ kiểm soát, timeout của statement/server và `finally` rollback ở hai connection. Không block vô hạn một thread chờ khóa do thread test khác đang giữ.
+This is an **organizational skeleton**, not a full concurrency test. To avoid test self-deadlock, use executors/synchronizers, statement/server timeouts, and `finally` rollbacks on both connections. Never block indefinitely on one thread waiting for a lock held by another test thread.
 
-Kiểm thử concurrency thật có thể phát hiện lost update, deadlock, phantoms hoặc lỗi transaction boundary; các hành vi còn phụ thuộc isolation và cấu hình DBMS. Không suy từ test tuần tự rằng mã an toàn khi hai request chạy cùng lúc.
+Real concurrency tests expose lost updates, deadlocks, phantoms, and broken transaction boundaries depending on isolation and DBMS configuration. Never infer multi-request thread safety from sequential tests.
 
-## 11. Kiểm thử connection pool với database container
+## 11. Testing Connection Pools with Container Databases
 
-Nếu application production dùng HikariCP hoặc pool khác, nên có **một nhóm integration test sử dụng đúng pool**, bên cạnh nhóm test JDBC cơ bản dùng `PGSimpleDataSource`.
+If production uses HikariCP or another pool, keep **an integration group using the real pool** alongside basic `PGSimpleDataSource` tests.
 
-Ví dụ cấu hình nguyên tắc:
+Configuration principle:
 
 ```java
-// Chỉ dùng khi project đã khai báo dependency HikariCP.
+// Use only when HikariCP is declared in project dependencies.
 HikariConfig config = new HikariConfig();
 config.setJdbcUrl(POSTGRES.getJdbcUrl());
 config.setUsername(POSTGRES.getUsername());
@@ -872,47 +872,47 @@ config.setMaximumPoolSize(2);
 config.setConnectionTimeout(1_000);
 
 try (HikariDataSource pool = new HikariDataSource(config)) {
-    // Kiểm tra borrow/close, timeout khi giữ đủ 2 connection,
-    // rollback và trạng thái autoCommit/isolation giữa các lần mượn.
+    // Verify borrow/close, timeout when both connections are held,
+    // rollback, and autoCommit/isolation reset across borrows.
 }
 ```
 
-`HikariConfig` và `HikariDataSource` thuộc thư viện **HikariCP**, không thuộc JDK hay Testcontainers; cần thêm dependency khi thực hành đoạn này. Khi test pool:
+`HikariConfig` and `HikariDataSource` belong to **HikariCP**, not the JDK or Testcontainers; add the dependency when practicing this snippet. When testing pools:
 
-- Sau `Connection.close()`, logical handle phải được trả về pool; không tự gọi `pool.close()` sau từng DAO.
-- Giữ hết connection trong test rồi thử mượn thêm để kiểm tra acquisition timeout.
-- Gây lỗi SQL rồi xác minh rollback/reset trạng thái và connection không bị giữ mãi.
-- Với connection bị hỏng, kiểm tra pool có cơ chế loại bỏ/validation theo driver; không nên restart Docker hoặc kill DB cho tất cả test bình thường.
+- After `Connection.close()`, the logical handle returns to the pool; never call `pool.close()` inside a DAO.
+- Hold all connections and try borrowing another to verify acquisition timeout.
+- Trigger SQL errors and confirm rollback/state resets and zero leaked borrows.
+- For broken connections, verify pool eviction/validation per driver rather than restarting Docker or killing the DB in every normal test.
 
-Nếu muốn kiểm tra **connection leak**, sử dụng test scope có giới hạn thời gian, `try-with-resources` và metrics của pool. Một test cố tình giữ connection không đóng phải dọn hết tài nguyên trong `finally` để không làm hỏng các test sau.
+When testing for **connection leaks**, use time-bounded scopes, `try-with-resources`, and pool metrics. Any test deliberately holding an unclosed connection must clean everything up in `finally` so later tests stay intact.
 
-## 12. Vòng đời container và tốc độ chạy test
+## 12. Container Lifecycles and Test Execution Speed
 
-Container cần thời gian pull image, start database, health check và thực thi migration. Không cần khởi động PostgreSQL mới cho **mỗi assertion**.
+Containers need time to pull images, boot the database, pass health checks, and run migrations. You do not need to start a fresh PostgreSQL instance for **every single assertion**.
 
-| Cách quản lý | Độ cô lập | Chi phí | Thích hợp |
+| Management Style | Isolation | Cost | Best For |
 |---|---|---|---|
-| Static `@Container` theo class | Chung database trong class, có reset fixture | Một lần start/class | Test suite vừa phải |
-| Instance `@Container` theo method | Cô lập container giữa test | Nhiều lần start | Test nhạy với state hoặc isolation mạnh |
-| Container chung cho nhóm test | Cần schema/dataset isolation rõ | Startup ít hơn | Suite lớn, kiểm soát lifecycle tốt |
-| Container dùng lại giữa nhiều lần chạy local | Có thể sót state | Nhanh hơn khi được cấu hình | Phát triển cục bộ; **không mặc định trong CI** |
+| Class-level static `@Container` | Shared DB within class with fixture resets | Starts once per class | Medium test suites |
+| Method-level instance `@Container` | Isolated container per test | Multiple startups | State-sensitive or high-isolation tests |
+| Shared container across test group | Needs explicit schema/dataset isolation | Fewer startups | Large suites with disciplined lifecycle control |
+| Reusable container across local runs | Can retain leftover state | Faster once configured | Local development; **not default in CI** |
 
-**Testcontainers reuse** có tính tùy chọn và semantics/lifecycle riêng theo phiên bản. Không bật reuse vô điều kiện trong CI để tối ưu tốc độ: test có thể phụ thuộc state của lần chạy trước, và resource không được dọn như kỳ vọng.
+**Testcontainers reuse** is optional and has version-specific lifecycle semantics. Never enable reuse blindly in CI for speed: tests can inherit stale state and resources may not tear down cleanly.
 
-Khi cần rút thời gian:
+To speed up suites safely:
 
-1. Dùng image phù hợp, cache image ở CI nếu môi trường cho phép.
-2. Giảm số lần start bằng container scope phù hợp.
-3. Giảm dữ liệu fixture lớn không cần thiết.
-4. Tách test thật sự cần DB và unit test chỉ xử lý Java.
-5. Dùng transaction/schema isolation nếu có thể, thay vì luôn tạo container mới.
-6. Chạy parallel chỉ khi test đã cô lập state và database đủ tài nguyên.
+1. Pick compact images and cache them in CI where supported.
+2. Minimize startups with appropriate container scoping.
+3. Trim bloated fixture data.
+4. Separate DB-dependent tests from pure-Java unit tests.
+5. Use transaction/schema isolation where feasible instead of launching new containers every time.
+6. Enable parallelism only when test state is isolated and the DB has headroom.
 
-Không “tối ưu” bằng cách thay DBMS production bằng một DB khác rồi cho rằng mọi vấn đề JDBC đã được test.
+Never "optimize" by replacing the production DBMS with a different DB and claiming full JDBC coverage.
 
-## 13. Đưa test vào CI một cách an toàn
+## 13. Integrating Container Tests Safely into CI
 
-Một pipeline CI có thể thực hiện:
+A CI pipeline can run:
 
 ```text
 Checkout code
@@ -936,98 +936,98 @@ Migrate schema, load fixtures, run integration tests
 JUnit reports + container cleanup
 ```
 
-Yêu cầu vận hành:
+Operational requirements:
 
-- CI worker có đủ tài nguyên CPU/RAM/disk và quyền container runtime.
-- Chính sách network/registry cho phép tải image, hoặc có registry mirror đáng tin cậy.
-- **Không cần password của database production**: credential được tạo cho container test.
-- Pin image tag/digest và bộ dependency để hạn chế sự khác biệt không chủ ý. Ví dụ `postgres:16-alpine` cố định major version nhưng **không cố định toàn bộ bản vá**; muốn tái lập chính xác cần dùng tag chi tiết hoặc digest theo chính sách.
-- Không đưa Docker socket ra môi trường không tin cậy nếu không có cơ chế cô lập phù hợp; quyền điều khiển container runtime có rủi ro bảo mật cao.
-- Thu log test/container khi thất bại nhưng không ghi secret hoặc dữ liệu nhạy cảm.
-- Theo dõi container rác, cleanup khi job bị hủy, và tránh dùng volume/database production.
-- Nếu Docker không khả dụng, báo **lỗi hạ tầng test** thay vì chạy fallback sang một database có dữ liệu thật.
+- CI workers have enough CPU, RAM, disk, and container runtime access.
+- Network/registry policy permits image pulls or provides a reliable mirror.
+- **No production DB passwords needed:** credentials are generated for the test container.
+- Pin image tags/digests and dependency sets to prevent drift. For instance, `postgres:16-alpine` pins the major version without **pinning every patch release**; pin exact tags or digests per policy for strict reproducibility.
+- Never expose raw Docker sockets to untrusted environments without proper isolation; container runtime privileges carry high security risk.
+- Collect test/container logs on failure without exposing secrets or sensitive data.
+- Monitor orphaned containers, clean up canceled jobs, and avoid mounting production volumes/DBs.
+- If Docker is unavailable, report a **test infrastructure failure** rather than falling back to a database holding real data.
 
-Testcontainers có cơ chế dọn resource theo cấu hình (bao gồm resource reaper ở nhiều môi trường/phiên bản), nhưng đừng dựa vào cleanup để bảo vệ dữ liệu production. **Cô lập URL/credential ở ngay cấu hình test** mới là hàng rào quan trọng.
+Testcontainers includes resource cleanup mechanisms (such as a resource reaper in many environments/versions), yet never rely on cleanup to protect production. **Strict URL/credential isolation in test configuration** is the primary safeguard.
 
-### Tại sao không hardcode database URL trong CI?
+### Why Not Hardcode a Database URL Fallback in CI?
 
-Ví dụ sau là cách dễ gây nhầm môi trường:
+This pattern easily hits the wrong environment:
 
 ```java
-// Sai đối với một integration test được kỳ vọng tự tạo container:
+// Wrong for an integration test expected to launch its own container:
 String url = System.getenv().getOrDefault(
     "JDBC_URL", "jdbc:postgresql://localhost:5432/app"
 );
 ```
 
-Nếu biến môi trường thiếu hoặc bị cấu hình nhầm, test có thể truy cập database mà người viết không dự kiến. Với Testcontainers, lấy `POSTGRES.getJdbcUrl()` sau start và truyền trực tiếp vào DataSource test; không có fallback tới database “gần đúng”.
+If the environment variable is missing or misconfigured, the test silently connects to an unintended local or shared database. With Testcontainers, pass `POSTGRES.getJdbcUrl()` directly to the test DataSource with zero fallback to a "close enough" database.
 
-## 14. Khi test thất bại: phân biệt lỗi hạ tầng và lỗi nghiệp vụ
+## 14. Diagnosing Failures: Infrastructure vs. Business Logic
 
-Một lỗi thất bại có thể phát sinh trước hoặc sau khi SQL chạy:
+Failures can occur before or after SQL runs:
 
-| Giai đoạn | Dấu hiệu | Nên kiểm tra |
+| Stage | Symptom | What to Check |
 |---|---|---|
-| Docker/runtime | Testcontainers không tạo container được | Docker daemon/socket, quyền, disk, CI runner |
-| Kéo image | Timeout/không pull được | Registry, proxy, network policy, image tag |
-| Container start | PostgreSQL không readiness đúng hạn | Container logs, image, CPU/RAM, health check |
-| Kết nối JDBC | `SQLException` khi lấy connection | URL/mapped port, credential, driver version |
-| Migration/schema | Table/column/constraint không tồn tại | Thứ tự migration, DB name/schema, role/GRANT |
-| Fixture | Vi phạm constraint hoặc state từ test trước | Reset fixture, FK order, song song |
-| DAO SQL | Sai cú pháp/kiểu, SQLState từ PostgreSQL | Câu SQL, bind tham số, schema, mapping |
-| Transaction test | Dữ liệu sau lỗi không như mong đợi | Connection ownership, auto-commit, rollback/commit |
-| Cleanup | Container/connection không được đóng | `try-with-resources`, JUnit lifecycle, test bị hủy |
+| Docker/runtime | Testcontainers fails to launch container | Docker daemon/socket, permissions, disk space, CI runner |
+| Image pull | Timeout / pull denied | Registry, proxy, network policy, image tag |
+| Container start | PostgreSQL misses readiness deadline | Container logs, image, CPU/RAM, health check |
+| JDBC connect | `SQLException` opening connection | URL/mapped port, credentials, driver version |
+| Migration/schema | Missing table/column/constraint | Migration order, DB/schema name, role/GRANTs |
+| Fixture | Constraint violation or leftover state | Reset order, FK order, parallelism |
+| DAO SQL | Syntax/type mismatch, PostgreSQL SQLState | SQL query, bind parameters, schema, mapping |
+| Transaction test | Post-error data unexpected | Connection ownership, auto-commit, rollback/commit |
+| Cleanup | Container/connection left open | `try-with-resources`, JUnit lifecycle, canceled runs |
 
-Khi thấy `SQLException`, ghi có giới hạn `getSQLState()`, `getErrorCode()`, `getCause()`, `getNextException()` và `getSuppressed()`. Không so sánh trực tiếp chuỗi message hoặc log SQL chứa dữ liệu nhạy cảm. Với test timeout/deadlock, ghi cả giai đoạn (acquisition, execute, fetch, commit, rollback) để không quy lỗi mạng thành lỗi ràng buộc.
+On `SQLException`, log bounded `getSQLState()`, `getErrorCode()`, `getCause()`, `getNextException()`, and `getSuppressed()`. Never compare message strings directly or log SQL containing sensitive payloads. For timeout/deadlock tests, log the exact stage (acquisition, execute, fetch, commit, rollback) so network errors are not misclassified as constraint violations.
 
-### Flaky test không phải lúc nào cũng do container
+### Flaky Tests Are Not Always Container Faults
 
-Một số nguyên nhân khác:
+Other frequent culprits:
 
-- Assertion chạy **trước khi thao tác async hoàn tất**.
-- Test A và B cùng xóa fixture trong lúc chạy song song.
-- Code dùng thời gian hệ thống/ngày giờ/timezone không cố định.
-- Transaction commit chưa hoàn thành nhưng test đọc từ connection khác.
-- Thứ tự `SELECT` không có `ORDER BY` nhưng test đòi danh sách theo thứ tự.
-- Test sử dụng port cố định bị process khác chiếm.
-- Chu kỳ start/stop pool/container bị quản lý sai.
-- SQL phụ thuộc collation/locale/schema mặc định khác giữa môi trường.
+- Assertions running **before async operations finish**.
+- Tests A and B concurrently wiping shared fixtures.
+- Relying on unfixed system clocks, dates, or time zones.
+- Reading from another connection before commit finished.
+- `SELECT` lacking `ORDER BY` while asserting deterministic list order.
+- Hardcoded ports colliding with another process.
+- Mismanaged pool/container startup/teardown order.
+- SQL depending on environment-specific default collations/locales/schemas.
 
-Khắc phục bằng dữ liệu/đồng bộ rõ ràng, truy vấn có thứ tự, transaction scope đúng và cấu hình DBMS tái lập được; không chỉ tăng timeout khi test fail.
+Fix root causes with deterministic data/sync, ordered queries, proper transaction scopes, and reproducible DBMS configs—never just bump timeouts.
 
-## 15. Bài thực hành mở rộng
+## 15. Extended Practice Exercises
 
-1. **Khởi động DB thật:** tạo project Java 17/JUnit Jupiter/Testcontainers, chạy `PostgreSQLContainer`, in `getJdbcUrl()` và tên database test (không in password). Giải thích vì sao không hardcode port host.
-2. **Tái sử dụng DataSource:** cấu hình `PGSimpleDataSource` từ host/port động, inject vào `TransferService`. Chứng minh service không import Testcontainers.
-3. **Kiểm thử commit:** chuyển `10.00` từ A sang B, đọc bằng connection mới, xác nhận hai số dư và một hàng `transfer_log`.
-4. **Kiểm thử rollback:** tạo bản ghi log trùng `transfer_id`, gọi service để lỗi ở bước cuối, xác nhận các số dư **không đổi**. Phân biệt SQLState của lỗi với trạng thái transaction cuối.
-5. **Ràng buộc thật:** thử chèn số dư âm, `transfer_id` trùng và tham chiếu FK không tồn tại. Ghi lại SQLState PostgreSQL; không dùng message làm điều kiện test.
-6. **Generated keys:** bổ sung bảng `users(id BIGINT GENERATED BY DEFAULT AS IDENTITY)`, dùng `RETURN_GENERATED_KEYS` hoặc `INSERT ... RETURNING` và kiểm tra giá trị trả về.
-7. **Batch:** viết `addBatch()` trên một connection, chèn một dòng vi phạm unique, xem `BatchUpdateException.getUpdateCounts()` và xác minh rollback theo yêu cầu nghiệp vụ.
-8. **NULL và thời gian:** kiểm thử `ResultSet.wasNull()`, `BigDecimal`, `OffsetDateTime`/`TIMESTAMPTZ` với giá trị biên. Đặt timezone rõ ràng khi test cần điều kiện đó.
-9. **Cô lập test:** cố ý để một test không dọn dữ liệu, quan sát tác động tới test khác. Áp dụng `@BeforeEach` reset hoặc schema riêng rồi chạy lặp lại.
-10. **So sánh H2:** thử một truy vấn đặc thù PostgreSQL trên H2 và container PostgreSQL. Ghi nhận khác biệt thay vì giả định H2 luôn tương thích.
-11. **Pool test:** thay `PGSimpleDataSource` bằng HikariCP trong một test riêng, đặt `maximumPoolSize=1` và kiểm tra acquisition timeout khi connection đang được mượn.
-12. **Concurrency:** dùng hai JDBC connection để tạo lock wait trong môi trường test, đặt timeout và đảm bảo `finally` rollback/close; không để test treo vô hạn.
-13. **CI:** cấu hình runner có container runtime, chạy `mvn test`, lưu JUnit report và logs khi thất bại. Thử tình huống Docker không khả dụng và xác nhận test fail rõ ràng, không nối tới DB khác.
-14. **Schema migration:** thay DDL trong `@BeforeAll` bằng Flyway/Liquibase migration thật của ứng dụng; xác minh test từ database trống vẫn chạy ổn định.
+1. **Boot a real DB:** create a Java 17/JUnit Jupiter/Testcontainers project, launch `PostgreSQLContainer`, and print `getJdbcUrl()` and the test DB name (never the password). Explain why host ports must not be hardcoded.
+2. **Reuse DataSource:** configure `PGSimpleDataSource` from dynamic host/port and inject it into `TransferService`. Prove the service does not import Testcontainers.
+3. **Test commit:** transfer `10.00` from A to B, read from a new connection, and verify both balances and one `transfer_log` row.
+4. **Test rollback:** pre-insert a conflicting `transfer_id`, invoke the service to fail on the final step, and verify balances remain **unchanged**. Distinguish the error's SQLState from final transaction state.
+5. **Real constraints:** try inserting a negative balance, duplicate `transfer_id`, and nonexistent FK reference. Record PostgreSQL SQLStates without relying on exception message text.
+6. **Generated keys:** add a table `users(id BIGINT GENERATED BY DEFAULT AS IDENTITY)`, use `RETURN_GENERATED_KEYS` or `INSERT ... RETURNING`, and check returned IDs.
+7. **Batching:** use `addBatch()` on one connection with a unique-violating row, inspect `BatchUpdateException.getUpdateCounts()`, and verify rollback per business requirements.
+8. **NULL and temporal types:** test `ResultSet.wasNull()`, `BigDecimal`, and `OffsetDateTime`/`TIMESTAMPTZ` at boundaries with explicit time zones.
+9. **Test isolation:** intentionally omit cleanup in one test and observe its impact on another. Add `@BeforeEach` resets or separate schemas and re-run repeatedly.
+10. **Compare with H2:** run a PostgreSQL-specific query on H2 and on the PostgreSQL container. Record differences instead of assuming H2 matches.
+11. **Pool testing:** swap `PGSimpleDataSource` for HikariCP in a dedicated test with `maximumPoolSize=1` and test acquisition timeout while a connection is held.
+12. **Concurrency:** use two JDBC connections to induce a lock wait in a test environment with timeouts and `finally` rollbacks/closes; ensure it never hangs forever.
+13. **CI:** configure a runner with a container runtime, run `mvn test`, archive JUnit reports and failure logs. Test disabling Docker and verify tests fail clearly without falling back to another DB.
+14. **Schema migrations:** replace `@BeforeAll` DDL with the app's real Flyway/Liquibase migrations; verify tests run cleanly from an empty database.
 
-### Checklist trước khi coi bộ integration test là đáng tin cậy
+### Checklist Before Trusting an Integration Suite
 
-- [ ] Dùng **DBMS thật cùng họ/cấu hình quan trọng** với production.
-- [ ] JDBC driver thật, không mock ở tầng cần kiểm thử SQL/transaction.
-- [ ] Connection URL/port/credential lấy từ container test, không trỏ tới production.
-- [ ] Có schema đúng version hoặc migration thật của ứng dụng.
-- [ ] Fixture xác định; không dựa vào thứ tự chạy hoặc state sót lại.
-- [ ] Test kiểm tra **hậu điều kiện dữ liệu sau commit/rollback**, không chỉ mock method call.
-- [ ] CRUD, `PRIMARY KEY`, `FOREIGN KEY`, `CHECK`, SQLState và các kiểu dữ liệu quan trọng được kiểm thử.
-- [ ] Transaction service dùng một connection hoặc tham gia transaction manager đúng hợp đồng.
-- [ ] Test dùng đúng nguyên tắc `try-with-resources` để đóng statement/result set/connection.
-- [ ] Test song song được cô lập dữ liệu, không cùng `TRUNCATE` bất ngờ.
-- [ ] Test về connection pool/timeout dùng đúng pool và giới hạn thời gian.
-- [ ] Container lifecycle được quản lý, image/dependency có chính sách pin version.
-- [ ] CI có runtime container và không fallback sang database ngoài dự kiến.
-- [ ] Không dùng dữ liệu khách hàng thật, password hoặc token production.
-- [ ] Kiểm thử tích hợp không bị thay thế hoàn toàn bởi unit test hoặc smoke test đơn lẻ.
+- [ ] Uses a **real DBMS matching production's family and critical settings**.
+- [ ] Uses the real JDBC driver—no mocks at the SQL/transaction layer under test.
+- [ ] Connection URL/port/credentials come from the test container, never production.
+- [ ] Schema matches current version or runs real application migrations.
+- [ ] Fixtures are deterministic with no ordering or leftover-state dependencies.
+- [ ] Tests verify **post-commit/rollback data postconditions**, not just mock calls.
+- [ ] CRUD, `PRIMARY KEY`, `FOREIGN KEY`, `CHECK`, SQLState, and critical data types are tested.
+- [ ] Service transactions share one connection or join a transaction manager per contract.
+- [ ] Tests follow `try-with-resources` discipline for statements, result sets, and connections.
+- [ ] Parallel tests isolate data and never collide on unexpected `TRUNCATE`s.
+- [ ] Pool/timeout tests use the real pool and bounded timeouts.
+- [ ] Container lifecycles are managed and images/dependencies follow pinning policies.
+- [ ] CI has a container runtime and never falls back to unintended databases.
+- [ ] Zero real customer data, production passwords, or tokens are used.
+- [ ] Integration coverage is never replaced entirely by unit tests or trivial smoke checks.
 
-**Tiêu chí hoàn thành:** người học có thể chạy PostgreSQL thật trong container bằng Testcontainers và JUnit Jupiter, lấy JDBC URL/port động, cấp `DataSource` cho DAO/service không phụ thuộc test framework, tạo schema và fixture lặp lại được, kiểm chứng constraint cùng transaction commit/rollback bằng dữ liệu thật, đồng thời thiết kế vòng đời, cô lập test, CI và cách chẩn đoán lỗi nhằm có bộ kiểm thử tích hợp JDBC đáng tin cậy.
+**Completion criteria:** learners can run real PostgreSQL in containers using Testcontainers and JUnit Jupiter, read dynamic JDBC URLs/ports, supply `DataSource` to framework-agnostic DAOs/services, build repeatable schemas and fixtures, verify constraints and commit/rollback behavior against real data, and structure lifecycles, isolation, CI, and failure diagnostics for a dependable JDBC integration suite.

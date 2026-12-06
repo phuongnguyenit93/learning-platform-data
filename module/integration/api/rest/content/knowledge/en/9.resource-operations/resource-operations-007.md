@@ -1,42 +1,42 @@
-# Thao tác trên quan hệ như thành viên, quyền hoặc mặt hàng
+# Operations on Relationships Such as Memberships, Permissions, or Items
 
-## 1. Bài toán: quan hệ giữa hai tài nguyên cũng có hành vi nghiệp vụ
+## 1. Problem: relationships between two resources also have business behavior
 
-Trong REST API, thao tác không chỉ là tạo, xem, sửa hoặc xóa một đối tượng độc lập. Nhiều nghiệp vụ thực chất thao tác trên **mối quan hệ** giữa các đối tượng:
+In a REST API, operations are not limited to creating, reading, updating, or deleting standalone objects. Many business workflows actually operate on **relationships** between objects:
 
-- Thêm một người dùng vào nhóm, đổi vai trò thành viên, tạm khóa hoặc rời nhóm.
-- Gán vai trò cho người dùng trong một dự án; thu hồi quyền truy cập một tài liệu.
-- Thêm sản phẩm vào giỏ hàng hoặc đơn hàng, sửa số lượng, xóa mặt hàng.
-- Gắn nhãn vào bài viết hoặc liên kết tài liệu với một thư mục.
+- Adding a user to a team, changing a member's role, suspending them, or leaving the team.
+- Assigning a role to a user within a project; revoking access to a document.
+- Adding a product to a cart or order, changing quantity, or removing an item.
+- Tagging an article or linking a document to a folder.
 
-Ví dụ, với nhóm **team-42** và người dùng **user-7**, việc người dùng có tồn tại không trả lời được họ có phải thành viên nhóm hay không. **Membership** (tư cách thành viên) mang thông tin riêng: thời điểm gia nhập, vai trò trong nhóm, trạng thái, ai đã mời và phiên bản thay đổi. Tương tự, một **order item** có số lượng và đơn giá được chốt tại một thời điểm; nó không đồng nhất với bản ghi **product** trong danh mục.
+For example, given team **team-42** and user **user-7**, knowing whether the user exists does not tell you whether they belong to the team. **Membership** carries its own data: join time, role within the team, status, who invited them, and revision version. Similarly, an **order item** holds a quantity and unit price locked at a point in time; it is not identical to the **product** record in the catalog.
 
-Bài học thuộc chương **Thao tác tài nguyên** của module **INTEGRATION_API_REST**, tập trung thiết kế REST API dựa trên **resource, URI, HTTP method và status code**, có hợp đồng dữ liệu rõ ràng. Chúng ta sẽ kết hợp **idempotency, phân trang, cache, OpenAPI, xác thực, phân quyền, lỗi và kiểm thử** với ví dụ **Java/Spring**, đồng thời chỉ ra các lựa chọn và đánh đổi trong thực tế.
+This lesson belongs to the **Resource Operations** chapter of the **INTEGRATION_API_REST** module, focusing on designing REST APIs around **resources, URIs, HTTP methods, and status codes** with explicit data contracts. We combine **idempotency, pagination, caching, OpenAPI, authentication, authorization, error handling, and testing** with **Java/Spring** examples while highlighting practical choices and trade-offs.
 
-### Mục tiêu học tập
+### Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tài nguyên gốc**, **quan hệ** và **bản ghi gắn quan hệ** (*association resource*).
-2. Chọn URI hợp lý cho thành viên nhóm, gán vai trò và mặt hàng trong đơn hàng.
-3. Xác định khi nào nên dùng GET/POST/PUT/PATCH/DELETE cùng 200/201/204/404/409/412/422.
-4. Bảo vệ thao tác quan hệ bằng kiểm tra quyền theo **đối tượng cha, tenant và hành động**.
-5. Giữ đúng dữ liệu khi hai client cùng sửa, khi gửi lại request hoặc khi transaction thất bại.
-6. Viết mô tả OpenAPI và kiểm thử hành vi bằng Spring Boot.
+1. Distinguish **core resources**, **relationships**, and **association resources**.
+2. Choose sensible URIs for team memberships, role assignments, and order items.
+3. Determine when to use GET/POST/PUT/PATCH/DELETE alongside 200/201/204/404/409/412/422.
+4. Protect relationship operations with authorization checks across **parent object, tenant, and action**.
+5. Preserve data integrity during concurrent edits, retried requests, or failed transactions.
+6. Write OpenAPI descriptions and verify behavior with Spring Boot tests.
 
-## 2. Mô hình hóa quan hệ: không phải mọi liên kết đều giống nhau
+## 2. Modeling relationships: not every link is alike
 
-Giả sử có các thực thể:
+Suppose we have these entities:
 
 ~~~mermaid
 erDiagram
-    USER ||--o{ MEMBERSHIP : "tham gia"
-    TEAM ||--o{ MEMBERSHIP : "có"
-    USER ||--o{ ROLE_ASSIGNMENT : "nhận"
-    PROJECT ||--o{ ROLE_ASSIGNMENT : "phạm vi"
-    ROLE ||--o{ ROLE_ASSIGNMENT : "được gán"
-    ORDER ||--o{ ORDER_ITEM : "bao gồm"
-    PRODUCT ||--o{ ORDER_ITEM : "tham chiếu"
+    USER ||--o{ MEMBERSHIP : "joins"
+    TEAM ||--o{ MEMBERSHIP : "has"
+    USER ||--o{ ROLE_ASSIGNMENT : "receives"
+    PROJECT ||--o{ ROLE_ASSIGNMENT : "scopes"
+    ROLE ||--o{ ROLE_ASSIGNMENT : "assigned"
+    ORDER ||--o{ ORDER_ITEM : "contains"
+    PRODUCT ||--o{ ORDER_ITEM : "references"
     MEMBERSHIP {
       uuid teamId
       uuid userId
@@ -59,62 +59,62 @@ erDiagram
     }
 ~~~
 
-Ở mô hình này:
+In this model:
 
-- **USER** là tài khoản của một người; **TEAM** là nhóm. **MEMBERSHIP** là quan hệ có thuộc tính và vòng đời riêng.
-- **ROLE_ASSIGNMENT** mô tả việc một chủ thể nhận một vai trò trong **phạm vi** cụ thể. Một người có thể có nhiều vai trò khác nhau ở các dự án khác nhau.
-- **PRODUCT** là hàng hóa trong danh mục; **ORDER_ITEM** tham chiếu product nhưng sở hữu **quantity**, **đơn giá tại thời điểm chốt** và các giá trị nghiệp vụ của đơn.
+- **USER** is a person's account; **TEAM** is a group. **MEMBERSHIP** is a relationship with its own attributes and lifecycle.
+- **ROLE_ASSIGNMENT** describes a principal receiving a role within a specific **scope**. One person can hold different roles across different projects.
+- **PRODUCT** is a catalog item; **ORDER_ITEM** references a product while owning **quantity**, **unit price snapshot**, and order-specific business values.
 
-Mỗi quan hệ có thể có ràng buộc duy nhất, trạng thái, thao tác và lịch sử khác nhau. Không nên chọn cách tổ chức endpoint chỉ vì hai bảng đang được nối bằng khóa ngoại.
+Each relationship can have distinct uniqueness constraints, states, operations, and histories. Do not design endpoints solely based on two tables joined by a foreign key.
 
-### 2.1. Bốn cách biểu diễn phổ biến
+### 2.1. Four common representations
 
-| Cách | Ví dụ URI | Phù hợp | Hạn chế |
+| Approach | Example URI | Best suited for | Limitations |
 |---|---|---|---|
-| **Subcollection của tài nguyên cha** | /v1/teams/{teamId}/members | Danh sách và thao tác các thành viên trong một nhóm | Phải xác định quyền với cha và quan hệ khi tra cứu |
-| **Quan hệ có khóa ghép ổn định** | /v1/teams/{teamId}/members/{userId} | Mỗi user chỉ có một membership hiện hành trong team; client biết ID hai phía | Khó nếu cần nhiều quan hệ cùng cặp hoặc nhiều lần gia nhập có lịch sử tách biệt |
-| **Bản ghi quan hệ có ID riêng** | /v1/projects/{projectId}/role-assignments/{assignmentId} | Quan hệ nhiều thuộc tính, nhiều gán quyền cùng user, audit và vòng đời độc lập | Thêm ID và endpoint tra cứu; cần unique constraint nghiệp vụ |
-| **Cập nhật tập liên kết trong tài nguyên cha** | PATCH /v1/articles/{id} với tags | Tập nhỏ, đơn giản, được cập nhật nguyên tử như một thuộc tính | Dễ ghi đè thay đổi đồng thời; không phù hợp với quan hệ có quyền/vòng đời riêng |
+| **Subcollection under parent resource** | /v1/teams/{teamId}/members | Listing and managing members inside a team | Must verify permissions on both parent and relation during lookups |
+| **Relationship with stable composite key** | /v1/teams/{teamId}/members/{userId} | Each user holds at most one active membership in a team; client knows both IDs | Awkward if needing multiple relations per pair or separated join histories |
+| **Association record with its own ID** | /v1/projects/{projectId}/role-assignments/{assignmentId} | Attribute-rich relations, multiple assignments per user, auditing, independent lifecycle | Adds an ID and lookup endpoints; requires business uniqueness constraints |
+| **Updating link set inside parent resource** | PATCH /v1/articles/{id} with tags | Small, simple sets updated atomically as an attribute | Prone to overwriting concurrent edits; unsuitable for relations with own permissions/lifecycle |
 
-**Không có một kiểu URI bắt buộc cho mọi quan hệ.** Chọn mô hình dựa trên quy tắc nghiệp vụ, quyền sở hữu, danh tính ổn định của relation, khả năng cần truy vấn riêng và nhu cầu chống tranh chấp.
+**No single URI style fits every relationship.** Choose based on business rules, ownership, stable relation identity, standalone query needs, and contention protection.
 
-### 2.2. Khi nào quan hệ nên là tài nguyên hạng nhất?
+### 2.2. When should a relationship be a first-class resource?
 
-Ưu tiên tạo **association resource** khi quan hệ có ít nhất một đặc điểm:
+Prefer creating an **association resource** when the relationship has at least one of these traits:
 
-- Có thuộc tính riêng: role, quantity, status, invitedAt, grantedBy, expiresAt.
-- Có vòng đời hoặc thao tác riêng: invite, accept, suspend, revoke.
-- Có quyền truy cập riêng, cần audit hoặc trả về trong một collection.
-- Có unique constraint, phiên bản cập nhật hoặc transaction cần bảo vệ.
-- Client cần tham chiếu trực tiếp bằng URI hoặc dùng ETag để sửa có điều kiện.
+- Own attributes: role, quantity, status, invitedAt, grantedBy, expiresAt.
+- Own lifecycle or actions: invite, accept, suspend, revoke.
+- Own access rules, auditing requirements, or collection listings.
+- Uniqueness constraints, update versions, or transactions needing protection.
+- Clients need direct URI references or ETags for conditional updates.
 
-Với quan hệ đơn giản, ít thay đổi, không cần metadata (chẳng hạn thêm một tag vào danh sách tag của bài viết), có thể biểu diễn bằng trường của resource hoặc một subresource riêng. Tuy nhiên, nếu tag do nhiều người chỉnh đồng thời, vẫn cần chiến lược chống mất cập nhật.
+For simple, rarely changing relationships without metadata (like adding a tag to an article's tag list), modeling it as a resource field or sub-resource can work. Still, if tags are edited concurrently by multiple users, lost-update protection is required.
 
-## 3. Đặt tên URI cho thao tác quan hệ
+## 3. Naming URIs for relationship operations
 
-URI nên gọi tên **thứ được quản lý**, tránh biến endpoint thành lệnh RPC không có resource rõ ràng.
+URIs should name **what is being managed**, avoiding turning endpoints into RPC commands without clear resources.
 
-| Nhu cầu | URI đề xuất | Cần hiểu |
+| Need | Proposed URI | Key understanding |
 |---|---|---|
-| Xem thành viên nhóm | GET /v1/teams/{teamId}/members | Collection membership nằm trong team |
-| Xem một thành viên | GET /v1/teams/{teamId}/members/{userId} | Resource membership, không phải hồ sơ USER |
-| Thêm thành viên | POST /v1/teams/{teamId}/members | Server xử lý yêu cầu tạo relation |
-| Đặt/ghi đè membership có khóa tự nhiên | PUT /v1/teams/{teamId}/members/{userId} | Cần hợp đồng replace/upsert rõ ràng |
-| Đổi vai trò một thành viên | PATCH /v1/teams/{teamId}/members/{userId} | Thay đổi một phần membership |
-| Gỡ thành viên | DELETE /v1/teams/{teamId}/members/{userId} | Xóa relation trong team, **không xóa user** |
-| Xem các gán vai trò của dự án | GET /v1/projects/{projectId}/role-assignments | Quan hệ user-role trong project |
-| Tạo gán vai trò | POST /v1/projects/{projectId}/role-assignments | Nhiều role mỗi user có thể dùng ID riêng |
-| Thu hồi gán vai trò | DELETE /v1/projects/{projectId}/role-assignments/{assignmentId} | Thu hồi **assignment cụ thể** |
-| Liệt kê mặt hàng trong đơn | GET /v1/orders/{orderId}/items | Collection item thuộc order |
-| Thêm mặt hàng vào đơn | POST /v1/orders/{orderId}/items | Server cấp itemId, kiểm tra trạng thái đơn |
-| Sửa số lượng | PATCH /v1/orders/{orderId}/items/{itemId} | Chỉ sửa trường được phép |
-| Bỏ mặt hàng khỏi đơn chưa chốt | DELETE /v1/orders/{orderId}/items/{itemId} | Giữ ràng buộc theo trạng thái order |
+| View team members | GET /v1/teams/{teamId}/members | Membership collection scoped to team |
+| View one member | GET /v1/teams/{teamId}/members/{userId} | Membership resource, not the USER profile |
+| Add a member | POST /v1/teams/{teamId}/members | Server handles creating the relation |
+| Set/overwrite naturally keyed membership | PUT /v1/teams/{teamId}/members/{userId} | Requires explicit replace/upsert contract |
+| Change a member's role | PATCH /v1/teams/{teamId}/members/{userId} | Partial update of membership |
+| Remove a member | DELETE /v1/teams/{teamId}/members/{userId} | Removes relation within team; **does not delete user** |
+| List project role assignments | GET /v1/projects/{projectId}/role-assignments | User-role relations within project |
+| Create role assignment | POST /v1/projects/{projectId}/role-assignments | Multiple roles per user can use separate IDs |
+| Revoke role assignment | DELETE /v1/projects/{projectId}/role-assignments/{assignmentId} | Revokes **that specific assignment** |
+| List items in an order | GET /v1/orders/{orderId}/items | Item collection belonging to order |
+| Add item to order | POST /v1/orders/{orderId}/items | Server assigns itemId, validates order status |
+| Edit quantity | PATCH /v1/orders/{orderId}/items/{itemId} | Updates only permitted fields |
+| Remove item from unfinalized order | DELETE /v1/orders/{orderId}/items/{itemId} | Enforces constraints per order status |
 
-**Tên số nhiều** ở collection là lựa chọn dễ đọc: /members, /role-assignments, /items. URI con thể hiện quan hệ có **phạm vi** trong tài nguyên cha. Ví dụ, cùng itemId không được cho phép truy cập nếu nó không thuộc orderId trong đường dẫn.
+**Plural nouns** on collections read naturally: /members, /role-assignments, /items. Nested URIs express relationships **scoped** under a parent resource. For instance, an itemId must never be accessible if it does not belong to the orderId in the path.
 
-### 3.1. Vì sao tránh endpoint động từ?
+### 3.1. Why avoid verb-based endpoints?
 
-Những đường dẫn sau có thể chạy được nhưng dễ làm hợp đồng mơ hồ:
+Paths like these may work technically yet make the contract ambiguous:
 
 ~~~text
 POST /v1/teams/42/addUser
@@ -123,7 +123,7 @@ POST /v1/orders/99/addProduct
 POST /v1/orders/99/removeProduct
 ~~~
 
-Chúng khiến client khó biết **resource nào được tạo**, cách đọc trạng thái kết quả, có thể lặp lại request hay không và cách áp dụng HTTP semantics. Ưu tiên resource:
+They make it hard for clients to tell **which resource was created**, how to inspect outcome status, whether requests can be safely retried, and how HTTP semantics apply. Prefer resources:
 
 ~~~http
 POST /v1/teams/42/members HTTP/1.1
@@ -132,19 +132,19 @@ Content-Type: application/json
 {"userId":"7","role":"VIEWER"}
 ~~~
 
-Nếu thao tác thực sự là **workflow dài hoặc hành động nghiệp vụ** không diễn đạt hợp lý bằng CRUD (chẳng hạn phê duyệt lời mời), có thể tạo tài nguyên yêu cầu/biên bản hành động như /invitations hoặc /approvals và cho phép trạng thái tiến triển. Không ép một luồng nhiều bước thành sửa bừa một thuộc tính nếu nghiệp vụ cần lưu lịch sử.
+If an operation truly is a **long-running workflow or business action** awkward to express as CRUD (such as approving an invitation), model a request/record resource like /invitations or /approvals and let its state progress. Never force a multi-step flow into an arbitrary attribute edit if the domain needs history.
 
-### 3.2. URI lồng nhau không buộc dữ liệu phải lồng nhau
+### 3.2. Nested URIs do not force nested storage
 
-URI /orders/{orderId}/items/{itemId} biểu diễn **phạm vi truy cập và quan hệ sở hữu**, không buộc database phải là document lồng item trong order. Bên dưới có thể là bảng order_items với order_id, item_id, product_id, quantity, price_snapshot. API vẫn phải bảo đảm tra cứu bằng **cả orderId và itemId** và kiểm tra quyền đối với order.
+The URI /orders/{orderId}/items/{itemId} expresses **access scope and ownership**, not a requirement to store items nested inside an order document. Underneath, it may be an order_items table with order_id, item_id, product_id, quantity, and price_snapshot. The API must still verify lookups by **both orderId and itemId** and check permissions on the order.
 
-Không mặc định lồng URL vô hạn như /companies/{companyId}/departments/{deptId}/teams/{teamId}/members/{userId}/roles/{roleId}. Nếu đường dẫn quá sâu hoặc entity có vòng đời độc lập, cân nhắc resource có ID riêng và filter theo scope; miễn hợp đồng và phân quyền luôn rõ.
+Avoid unbounded nesting like /companies/{companyId}/departments/{deptId}/teams/{teamId}/members/{userId}/roles/{roleId}. When paths grow too deep or entities have independent lifecycles, consider resources with standalone IDs filtered by scope, keeping contracts and permissions clear.
 
-## 4. Hợp đồng representation của quan hệ
+## 4. Representation contracts for relationships
 
-### 4.1. Thành viên nhóm
+### 4.1. Team membership
 
-Ví dụ biểu diễn membership:
+Example membership representation:
 
 ~~~json
 {
@@ -161,9 +161,9 @@ Ví dụ biểu diễn membership:
 }
 ~~~
 
-**Membership.role** là vai trò **trong team-42**, không làm thay đổi vai trò toàn cục của USER. **Membership.status** cho biết trạng thái quan hệ, không nói tài khoản có bị khóa ở mức hệ thống hay không. Thuộc tính như joinedAt, updatedAt và links có thể là read-only; một PATCH từ client không được tự sửa các giá trị server quản lý này.
+**Membership.role** is the role **inside team-42**; it does not change the USER's global role. **Membership.status** reflects the relationship status, not whether the account is locked system-wide. Attributes like joinedAt, updatedAt, and links may be read-only; a client PATCH must never overwrite server-managed values.
 
-### 4.2. Gán vai trò trong một phạm vi
+### 4.2. Role assignment within a scope
 
 ~~~json
 {
@@ -176,15 +176,15 @@ Ví dụ biểu diễn membership:
 }
 ~~~
 
-Việc **gán role** khác với **định nghĩa role**. Một role như REPORT_VIEWER có thể ánh xạ đến nhiều permission được quản lý bởi hệ thống. Hợp đồng phải phân biệt:
+**Assigning a role** differs from **defining a role**. A role like REPORT_VIEWER may map to multiple system-managed permissions. Contracts must distinguish:
 
-- **Role definition:** /v1/roles/{roleKey} định nghĩa tập permission (thường quản trị hệ thống).
-- **Role assignment:** /v1/projects/{projectId}/role-assignments/{assignmentId} gán một role cho một principal trong phạm vi project.
-- **Effective permissions:** quyền thực sự được suy ra từ các assignment, chính sách tổ chức, ownership và điều kiện bổ sung; có thể cung cấp endpoint read-only nếu nghiệp vụ cần.
+- **Role definition:** /v1/roles/{roleKey} defines the permission set (usually system-administered).
+- **Role assignment:** /v1/projects/{projectId}/role-assignments/{assignmentId} grants a role to a principal within a project scope.
+- **Effective permissions:** actual permissions computed from assignments, org policies, ownership, and additional conditions; a read-only endpoint can expose these if needed.
 
-**Đổi role của một membership** có thể được model như PATCH role khi mỗi member chỉ có một role trong nhóm; nếu người dùng có **nhiều vai trò** trong dự án, dùng role-assignment resource thường rõ ràng hơn.
+**Changing a membership's role** can be modeled as PATCHing role when each member holds only one role in a team; if users hold **multiple roles** in a project, a role-assignment resource is usually clearer.
 
-### 4.3. Mặt hàng trong đơn
+### 4.3. Order items
 
 ~~~json
 {
@@ -204,24 +204,24 @@ Việc **gán role** khác với **định nghĩa role**. Một role như REPORT
 }
 ~~~
 
-**PRODUCT** giữ giá niêm yết và thông tin hàng hóa hiện hành; **ORDER_ITEM** giữ thông tin giá/thuế/giảm giá **được tính hoặc chốt theo chính sách của đơn**. Client thường chỉ được gửi productId, quantity và lựa chọn biến thể, **không được đặt giá cuối cùng** tùy ý. Server phải xác minh sản phẩm, người bán, trạng thái đơn, tồn kho và quy tắc định giá.
+**PRODUCT** holds current catalog prices and product metadata; **ORDER_ITEM** holds prices/taxes/discounts **calculated or locked under order policies**. Clients typically supply only productId, quantity, and variant choices, **never setting final prices** arbitrarily. The server must validate product sellability, seller, order status, inventory, and pricing rules.
 
-**Tiền** nên dùng decimal hoặc đơn vị nhỏ nhất của đồng tiền, tránh phép cộng số thực nhị phân gây sai lệch. Các giá trị tiền trong ví dụ là chuỗi đơn vị VND để minh họa hợp đồng; production cần thống nhất định dạng tiền, thuế, làm tròn và tỉ giá.
+**Money** should use decimal or minor currency units, avoiding binary floating-point rounding drift. Monetary values in the examples use VND unit strings to illustrate the contract; production systems must standardize money format, taxes, rounding, and exchange rates.
 
-## 5. Chọn HTTP method theo danh tính và ý định
+## 5. Choosing HTTP methods by identity and intent
 
-| Method | Quan hệ | Tính chất HTTP liên quan | Phản hồi thường gặp |
+| Method | Relationship | Relevant HTTP property | Typical responses |
 |---|---|---|---|
-| **GET** | Đọc membership, assignment hoặc item | Safe, idempotent | 200 với body; 404 nếu không có/không được tiết lộ |
-| **POST** trên collection | Tạo membership, assignment, item do server định danh/xử lý | Không mặc định idempotent | 201 + Location; có thể 202 khi xử lý bất đồng bộ |
-| **PUT** trên relation URI xác định | Tạo hoặc **thay thế toàn bộ trạng thái mong muốn** theo hợp đồng | Idempotent theo hiệu ứng dự kiến | 201 khi tạo; 200 hoặc 204 khi thay thế |
-| **PATCH** trên relation URI | Chỉnh một phần thuộc tính của quan hệ | Không mặc định idempotent; tùy patch document | 200 với representation; 204 nếu không trả body |
-| **DELETE** trên relation URI | Loại bỏ quan hệ | Idempotent theo hiệu ứng dự kiến | 204; 404 theo hợp đồng khi không có |
-| **HEAD** | Kiểm tra metadata của relation có thể xem | Safe, idempotent, **không có body** | 200/404/403 theo chính sách GET |
+| **GET** | Read membership, assignment, or item | Safe, idempotent | 200 with body; 404 if absent/hidden |
+| **POST** on collection | Create server-identified/handled membership, assignment, item | Not inherently idempotent | 201 + Location; 202 when async |
+| **PUT** on known relation URI | Create or **replace full desired state** per contract | Idempotent in intended effect | 201 when created; 200 or 204 when replaced |
+| **PATCH** on relation URI | Partially edit relationship attributes | Not inherently idempotent; depends on patch doc | 200 with representation; 204 if no body |
+| **DELETE** on relation URI | Remove relationship | Idempotent in intended effect | 204; 404 per contract when absent |
+| **HEAD** | Inspect metadata of visible relation | Safe, idempotent, **no body** | 200/404/403 per GET policy |
 
-**Idempotent không có nghĩa trả cùng status mỗi lần.** Chẳng hạn PUT tạo resource lần đầu trả 201, gửi lại cùng trạng thái có thể trả 204; DELETE lần đầu trả 204, lần sau 404. Điều kiện là **hiệu ứng dự kiến lên server** không thay đổi sau khi thực hiện nhiều lần giống hệt nhau.
+**Idempotent does not mean returning the same status every time.** For instance, creating a resource with PUT returns 201 on the first call and 204 when sending the same state again; DELETE returns 204 first and 404 later. The requirement is that **intended server-side effects** remain unchanged when identical requests repeat.
 
-### 5.1. POST khi server quyết định danh tính
+### 5.1. POST when the server decides identity
 
 ~~~http
 POST /v1/teams/team-42/members HTTP/1.1
@@ -247,11 +247,11 @@ ETag: "membership-v1"
 }
 ~~~
 
-Header **Idempotency-Key** trong ví dụ là **hợp đồng ứng dụng tự chọn** (không phải tự động được mọi REST server xử lý). Server phải lưu kết quả theo khóa, phạm vi principal/tenant, fingerprint request và thời hạn sử dụng nếu muốn chống tạo trùng do client gửi lại.
+The **Idempotency-Key** header here is an **application-chosen contract** (not automatically handled by every REST server). The server must persist results by key, principal/tenant scope, request fingerprint, and TTL if protecting against duplicate creation on client retries.
 
-**Location** trỏ đến resource mới. Nếu tạo invitation bất đồng bộ cần chờ người dùng chấp nhận, nên trả representation/URI của **invitation** hoặc operation tương ứng, thay vì nói membership đã ACTIVE khi chưa có.
+**Location** points to the new resource. If creating an asynchronous invitation waiting for user acceptance, return the representation/URI of the **invitation** or operation instead of claiming membership is already ACTIVE.
 
-### 5.2. PUT khi client biết URI duy nhất của relation
+### 5.2. PUT when the client knows the unique relation URI
 
 ~~~http
 PUT /v1/teams/team-42/members/user-7 HTTP/1.1
@@ -268,11 +268,11 @@ HTTP/1.1 201 Created
 Location: /v1/teams/team-42/members/user-7
 ~~~
 
-Đây là **một hợp đồng cho phép tạo quan hệ tại URI ổn định**. Dùng **If-None-Match: \*** để yêu cầu chỉ tạo khi chưa có representation hiện tại. Nếu đã có, server phải đánh giá tiền điều kiện và thường trả **412 Precondition Failed**; không mặc định xử lý như create mới. Chỉ bật PUT upsert khi client được phép quyết định trạng thái relation và các ràng buộc nghiệp vụ cho phép; không dùng PUT để bỏ qua bước mời/chấp nhận bắt buộc.
+This is **a contract allowing relation creation at a stable URI**. **If-None-Match: \*** requires creation only when no current representation exists. If one exists, the server evaluates the precondition and typically returns **412 Precondition Failed** rather than silently treating it as a new create. Enable PUT upsert only when clients are allowed to determine relation state and domain constraints permit it; never use PUT to bypass mandatory invite/accept steps.
 
-Khi PUT thay thế một membership đã tồn tại, có thể yêu cầu **If-Match** để tránh ghi đè thay đổi đồng thời. PUT dùng representation đủ các trường được phép ghi cho relation; không coi PUT như PATCH tùy tiện mà không mô tả hợp đồng.
+When PUT replaces an existing membership, require **If-Match** to prevent overwriting concurrent changes. PUT carries a complete representation of writable relation fields; never treat PUT as an arbitrary PATCH without documenting the contract.
 
-### 5.3. PATCH để thay một trường quan hệ
+### 5.3. PATCH to change one relationship field
 
 ~~~http
 PATCH /v1/teams/team-42/members/user-7 HTTP/1.1
@@ -289,11 +289,11 @@ ETag: "membership-v5"
 {"teamId":"team-42","userId":"user-7","role":"EDITOR","status":"ACTIVE"}
 ~~~
 
-Với **JSON Merge Patch** (RFC 7396), giá trị null thường có ý nghĩa **xóa trường**, nên phải phân biệt các trường được phép patch và giá trị null hợp lệ. Nếu API chỉ hỗ trợ payload tùy chỉnh như **ChangeMembershipRoleRequest**, sử dụng media type và hợp đồng riêng rõ ràng; đừng khai báo application/merge-patch+json rồi diễn giải theo một quy tắc khác.
+With **JSON Merge Patch** (RFC 7396), null values normally mean **removing fields**, so distinguish patchable fields from valid null values. If the API supports only custom payloads such as **ChangeMembershipRoleRequest**, use a clear media type and separate contract; never advertise application/merge-patch+json and apply custom rules.
 
-Một PATCH đặt giá trị cố định "EDITOR" có thể có hiệu ứng lặp ổn định; một PATCH kiểu **tăng quantity thêm 1** không idempotent và rất dễ bị thực thi trùng. Với số lượng mặt hàng, ưu tiên gửi **giá trị tuyệt đối** và dùng precondition nếu có cạnh tranh.
+A PATCH setting a fixed value "EDITOR" can repeat safely; a PATCH that **increments quantity by 1** is non-idempotent and prone to double-execution. For item quantities, prefer **absolute values** paired with preconditions under contention.
 
-### 5.4. DELETE loại bỏ quan hệ, không xóa thực thể hai bên
+### 5.4. DELETE removes the relation, not either entity
 
 ~~~http
 DELETE /v1/teams/team-42/members/user-7 HTTP/1.1
@@ -303,27 +303,27 @@ If-Match: "membership-v5"
 HTTP/1.1 204 No Content
 ~~~
 
-DELETE ở URI membership xóa **quan hệ thành viên team-42 ↔ user-7**. Nó không xóa account user-7 khỏi hệ thống, cũng không xóa team-42. Có thể lưu audit record hoặc tombstone nội bộ mà response vẫn là 204. Không trả body cho 204.
+DELETE on the membership URI removes the **team-42 ↔ user-7 membership relation**. It does not delete user-7's account or team-42. An audit record or internal tombstone may be kept while returning 204. Never include a body on 204.
 
-Nếu membership không có hoặc không được phép tiết lộ, 404 là chính sách phù hợp; một API chọn DELETE “đảm bảo trạng thái vắng mặt” có thể trả 204 kể cả khi quan hệ không có. **Phải kiểm tra phân quyền trước**: trả 204 vô điều kiện cho một quan hệ thuộc tenant khác có thể tạo lỗ hổng hoặc che giấu việc thiếu quyền.
+If the membership does not exist or is hidden, 404 is an appropriate policy; an API adopting "ensure absent state" DELETE semantics may return 204 even when the relation is already absent. **Check authorization first**: returning 204 unconditionally for another tenant's relation leaks or masks missing permissions.
 
-## 6. Vòng đời thành viên: mời, chấp nhận, kích hoạt, thu hồi
+## 6. Membership lifecycle: invite, accept, activate, revoke
 
-Không phải mọi thành viên đều vào team ngay khi người quản trị thêm một ID. Nếu nghiệp vụ cần đồng ý tham gia, nên mô hình hóa **invitation** và **membership** là những resource hoặc trạng thái có ranh giới rõ.
+Not every member joins a team immediately upon an admin adding an ID. When workflows require user consent, model **invitation** and **membership** as distinct resources or states with clear boundaries.
 
 ~~~mermaid
 stateDiagram-v2
-    [*] --> INVITED : Tạo lời mời
-    INVITED --> ACTIVE : Người được mời chấp nhận
-    INVITED --> EXPIRED : Hết hạn
-    INVITED --> REVOKED : Người mời thu hồi
-    ACTIVE --> SUSPENDED : Quản trị tạm khóa
-    SUSPENDED --> ACTIVE : Khôi phục
-    ACTIVE --> REMOVED : Rời nhóm / bị gỡ
-    SUSPENDED --> REMOVED : Bị gỡ
+    [*] --> INVITED : Create invitation
+    INVITED --> ACTIVE : Invitee accepts
+    INVITED --> EXPIRED : Expires
+    INVITED --> REVOKED : Inviter revokes
+    ACTIVE --> SUSPENDED : Admin suspends
+    SUSPENDED --> ACTIVE : Reactivate
+    ACTIVE --> REMOVED : Leave team / removed
+    SUSPENDED --> REMOVED : Removed
 ~~~
 
-**Sơ đồ mô tả một mô hình nghiệp vụ có thể chọn**, không yêu cầu mọi API phải lưu lời mời và tư cách thành viên trong cùng bảng. Một thiết kế rõ hơn là:
+**The diagram shows one possible business model**, without forcing every API to keep invitations and memberships in one table. A clearer design is:
 
 ~~~text
 POST /v1/teams/{teamId}/invitations
@@ -333,24 +333,24 @@ GET  /v1/teams/{teamId}/members/{userId}
 DELETE /v1/teams/{teamId}/members/{userId}
 ~~~
 
-POST /acceptances tạo **record chấp nhận** và kích hoạt membership trong transaction phù hợp; các trạng thái/tác dụng cụ thể phải được mô tả. Nếu muốn dùng PATCH trạng thái lời mời, cần xác định chính xác ai được sửa và transition nào hợp lệ.
+POST /acceptances creates an **acceptance record** and activates the membership within an appropriate transaction; specific states and effects must be documented. If using PATCH on invitation status, define precisely who may edit and which transitions are valid.
 
-### 6.1. Các bất biến nghiệp vụ cần giữ
+### 6.1. Business invariants to preserve
 
-| Bất biến | Ví dụ | Biện pháp triển khai |
+| Invariant | Example | Enforcement |
 |---|---|---|
-| **Một membership hiện hành cho mỗi cặp team-user** | User-7 không được có hai membership ACTIVE trong cùng team | Unique constraint phù hợp với mô hình xóa mềm/lịch sử |
-| **Không tự nâng quyền** | VIEWER không tự chuyển role thành OWNER | Phân quyền action + vai trò mục tiêu phía server |
-| **Không xóa chủ sở hữu cuối cùng** | Team phải có ít nhất một OWNER hiện hành | Transaction/lock bảo vệ thao tác đồng thời |
-| **Không nhận lời mời đã hết hạn hoặc bị thu hồi** | Invitation EXPIRED không tạo ACTIVE membership | Kiểm tra trạng thái trong transaction; ràng buộc version |
-| **Không tham gia sai tenant** | User từ tenant B không được thêm vào team A trừ khi policy chia sẻ cho phép | Xác thực tenant/team, chính sách cross-tenant minh bạch |
-| **Audit được thay đổi quyền** | Ai gán OWNER cho user-7, lúc nào và lý do | Audit event/record có phạm vi truy cập bảo vệ |
+| **One active membership per team-user pair** | User-7 cannot have two ACTIVE memberships in the same team | Unique constraint compatible with soft-delete/history |
+| **No self-escalation** | VIEWER cannot change own role to OWNER | Server-side authorization on action + target role |
+| **Never remove the last owner** | Team must have at least one active OWNER | Transaction/lock protecting concurrent edits |
+| **Reject expired or revoked invitations** | EXPIRED invitation cannot produce an ACTIVE membership | Check status inside transaction; version constraints |
+| **No cross-tenant joining** | User from tenant B cannot join team A unless sharing policy permits | Validate tenant/team and explicit cross-tenant policies |
+| **Auditable permission changes** | Who granted OWNER to user-7, when, and why | Scoped, protected audit events/records |
 
-**Quy tắc "không xóa OWNER cuối cùng" phải được kiểm tra nguyên tử**. Hai admin đồng thời tự hạ quyền có thể cùng đọc thấy hai OWNER và cùng được phép, làm team không còn ai quản lý. Cần khóa hoặc cập nhật có điều kiện ở **cấp team**, không chỉ optimistic lock trên hai bản ghi membership riêng lẻ.
+**The "never remove the last OWNER" rule must be checked atomically.** Two admins concurrently demoting themselves can both read two OWNERs and both succeed, leaving the team unmanaged. Lock or conditionally update at the **team level**, not solely via optimistic locks on two individual membership rows.
 
-### 6.2. Tách quyền xem thành viên và quyền sửa thành viên
+### 6.2. Separating view-member and edit-member permissions
 
-Một thành viên có thể được xem danh sách nhóm nhưng không được **thêm**, **xóa** hoặc **đổi role** của người khác. API cần kiểm tra quyền theo hành động:
+A member may view the team roster without being allowed to **add**, **remove**, or **change roles** for others. The API should enforce action-level permissions:
 
 ~~~text
 team.members.read
@@ -360,22 +360,22 @@ team.members.suspend
 team.members.remove
 ~~~
 
-Đây chỉ là ví dụ tên permission. Phân quyền thực tế có thể dựa trên RBAC, ABAC hoặc chính sách theo tổ chức. Quyền tạo membership không tự động bao gồm quyền gán mọi role; quyền xóa người khác không tự động cho phép xóa owner cuối cùng.
+These are illustrative permission names. Production authorization can rely on RBAC, ABAC, or org policies. Permission to create memberships does not automatically grant permission to assign every role; permission to remove others does not automatically allow removing the last owner.
 
-## 7. Gán vai trò và quyền: tách định nghĩa khỏi hiệu lực
+## 7. Assigning roles and permissions: separating definition from effective access
 
-Thiết kế liên quan đến **quyền** thường bị sai khi coi permission là một danh sách chuỗi do client tự gửi lên user:
+**Permission** designs often go wrong when permissions are accepted as a raw list of strings sent by clients on a user object:
 
 ~~~json
 {"permissions":["read:any","write:any","admin:all"]}
 ~~~
 
-Nếu server chấp nhận bất kỳ tập quyền nào từ client, người có quyền gán thành viên có thể tự leo thang thành quản trị viên. Đúng hơn, hệ thống nên quản lý **role definition** và một hợp đồng **role assignment** được phân quyền.
+If the server accepts arbitrary permission sets from clients, anyone allowed to add members can escalate themselves to administrator. Instead, manage **role definitions** and an authorized **role assignment** contract.
 
-### 7.1. Các resource và phạm vi
+### 7.1. Resources and scopes
 
 ~~~text
-GET    /v1/roles                             # role được phép xem
+GET    /v1/roles                             # viewable roles
 GET    /v1/projects/{projectId}/role-assignments
 POST   /v1/projects/{projectId}/role-assignments
 GET    /v1/projects/{projectId}/role-assignments/{assignmentId}
@@ -383,9 +383,9 @@ DELETE /v1/projects/{projectId}/role-assignments/{assignmentId}
 GET    /v1/projects/{projectId}/effective-permissions/me
 ~~~
 
-Một role assignment có thể biểu diễn cặp **principal + roleKey + scope**. Ví dụ, user-7 là REPORT_VIEWER ở project-61 không làm họ có quyền đọc báo cáo của project-62.
+A role assignment represents a **principal + roleKey + scope** tuple. Being REPORT_VIEWER in project-61 does not grant user-7 read access to reports in project-62.
 
-### 7.2. Gán role
+### 7.2. Assigning a role
 
 ~~~http
 POST /v1/projects/project-61/role-assignments HTTP/1.1
@@ -409,29 +409,29 @@ Content-Type: application/json
 }
 ~~~
 
-Server phải kiểm tra người gọi có quyền gán **roleKey này trong project-61**; roleKey có tồn tại, được phép sử dụng, không vi phạm chính sách phân cấp, không gán cho tài khoản bị cấm, và assignment có trùng không. Nếu trùng, có thể trả 409 hoặc hỗ trợ request lặp qua idempotency key theo hợp đồng.
+The server must verify that the caller has permission to grant **this roleKey in project-61**; that roleKey exists, is permitted, respects hierarchy rules, is not assigned to a blocked account, and is not duplicated. On duplicates, return 409 or handle replays via an idempotency key per contract.
 
-### 7.3. Thu hồi assignment và quyền hiệu lực
+### 7.3. Revoking assignments and effective permissions
 
-DELETE /role-assignments/{assignmentId} thu hồi một assignment đã biết, không đồng nghĩa xóa role khỏi catalog hoặc xóa tài khoản. Quyền hiệu lực có thể được hợp thành từ nhiều assignment, quyền kế thừa, ownership, điều kiện thời gian và chính sách từ chối ưu tiên. Vì vậy:
+DELETE /role-assignments/{assignmentId} revokes a specific assignment; it does not delete the role from the catalog or delete the user account. Effective permissions can combine multiple assignments, inherited permissions, ownership, time conditions, and deny-overrides. Therefore:
 
-- Sau khi thu hồi một assignment, user vẫn **có thể còn quyền tương ứng** từ một nguồn khác.
-- Không suy quyền chỉ bằng một trường role trong JWT quá hạn nếu nghiệp vụ yêu cầu thu hồi tức thì; cần chiến lược token TTL, introspection, cache invalidation hoặc kiểm tra tập trung phù hợp.
-- API liệt kê assignment và endpoint **effective-permissions** phải có quy tắc phân quyền, phạm vi tenant và thời hạn cache riêng.
-- Audit cần lưu người thực hiện, phạm vi, vai trò trước/sau và ID request, nhưng không lộ dữ liệu nhạy cảm qua lỗi công khai.
+- After revoking one assignment, a user **may still retain the permission** from another source.
+- Do not derive permissions solely from stale JWT role claims if the domain requires immediate revocation; design short token TTLs, introspection, cache invalidation, or centralized checks.
+- Assignment listings and **effective-permissions** endpoints need their own authorization rules, tenant scopes, and cache lifetimes.
+- Audit logs must record actor, scope, before/after roles, and request ID without leaking sensitive info in public errors.
 
-**Lựa chọn đặt role là field của membership hay resource riêng** phụ thuộc câu hỏi: mỗi user có tối đa một role trong team hay nhiều role theo nhiều phạm vi? Có cần audit/quản lý hiệu lực riêng không? Câu trả lời quyết định cấu trúc, không phải trào lưu REST.
+**Choosing between a role field on membership vs. a standalone assignment resource** hinges on: can a user hold at most one role per team or multiple roles across scopes? Do you need per-assignment auditing and lifetimes? Those answers drive structure—not REST dogma.
 
-## 8. Mặt hàng trong giỏ hoặc đơn: quan hệ có số lượng và giá trị
+## 8. Cart or order items: relationships with quantity and value
 
-Giỏ hàng và đơn hàng trông giống nhau về cấu trúc nhưng **vòng đời khác nhau**:
+Carts and orders look structurally similar yet have **different lifecycles**:
 
-- **Cart item:** trạng thái dự kiến mua, có thể tăng/giảm quantity và tính lại giá; giá hiển thị có thể thay đổi.
-- **Order item:** thành phần đã được xác nhận trong đơn; thường cần chốt giá, thuế, giảm giá, sản phẩm và lựa chọn tại thời điểm mua. Sau khi đặt hàng, việc sửa có thể bị cấm hoặc cần nghiệp vụ điều chỉnh đơn riêng.
+- **Cart item:** intended purchase state where quantities can increase/decrease and prices recalculate; displayed prices may shift.
+- **Order item:** confirmed line within an order; typically locks price, tax, discount, product, and options at purchase time. Once ordered, edits may be forbidden or routed through dedicated amendment workflows.
 
-Không nên dùng chung một API sửa mặt hàng cho cả giỏ nháp và đơn đã thanh toán nếu invariants khác nhau.
+Avoid sharing one item-editing API across draft carts and paid orders if their invariants differ.
 
-### 8.1. Tạo mặt hàng
+### 8.1. Creating an item
 
 ~~~http
 POST /v1/orders/order-85/items HTTP/1.1
@@ -458,15 +458,15 @@ Content-Type: application/json
 }
 ~~~
 
-API cần xác định **đơn có đang ở trạng thái cho phép sửa không**, sản phẩm có bán được không, số lượng có hợp lệ không và giá được lấy từ nguồn tin cậy nào. Nếu một sản phẩm đã có trong đơn, hợp đồng có thể:
+The API must verify **whether the order is in an editable state**, whether the product is sellable, whether quantity is valid, and pull prices from a trusted source. If a product already exists in the order, the contract can:
 
-- **Tạo item mới:** mỗi lần thêm tạo một line riêng, dùng ID server cấp.
-- **Hợp nhất vào một item theo product + biến thể:** cần unique constraint và cập nhật quantity có kiểm soát.
-- **Từ chối item trùng:** trả **409 Conflict** và chỉ rõ cách client cập nhật item hiện có.
+- **Create a new item:** each addition produces a distinct line with a server-assigned ID.
+- **Merge into one item per product + variant:** enforce a unique constraint and update quantity safely.
+- **Reject duplicate items:** return **409 Conflict** and explain how clients update the existing item.
 
-Không có lựa chọn nào tự nhiên đúng hơn. Quan trọng là client biết liệu **POST lần hai** là tạo dòng thứ hai, tăng số lượng hay bị coi là duplicate.
+Neither option is inherently right; what matters is that clients know whether a **second POST** creates a second line, adds quantity, or fails as a duplicate.
 
-### 8.2. Sửa số lượng bằng giá trị tuyệt đối
+### 8.2. Updating quantity with an absolute value
 
 ~~~http
 PATCH /v1/orders/order-85/items/item-12 HTTP/1.1
@@ -490,33 +490,33 @@ Content-Type: application/json
 }
 ~~~
 
-Client gửi **quantity = 3** biểu thị trạng thái mong muốn. Nếu client gửi câu lệnh **increment quantity** và HTTP request bị gửi lại, số lượng có thể tăng hai lần. Khi cần hành vi cộng dồn, nên dùng operation resource có ID/idempotency key riêng hoặc phối hợp cập nhật có điều kiện, thay vì cho phép retry mù.
+Sending **quantity = 3** states the desired absolute state. If a client sends an **increment quantity** command and the HTTP request retries, quantity could increase twice. When accumulation semantics are needed, use a dedicated operation resource with an ID/idempotency key or conditional updates instead of blind retries.
 
-### 8.3. Trạng thái đơn và tính nhất quán tổng tiền
+### 8.3. Order state and total consistency
 
-Giả sử đơn có ba item và client sửa item thứ nhất cùng lúc client khác xóa item thứ hai. Nếu chỉ khóa từng item, phần **order.total** có thể bị tính sai do hai transaction ghi đè. Cần xác định **aggregate boundary** là Order:
+Suppose an order has three items and one client edits the first item while another deletes the second. Locking only individual items can miscompute **order.total** as two transactions overwrite each other. Define the **aggregate boundary** as Order:
 
-1. Trong một transaction, xác minh **orderId, itemId, owner/tenant và trạng thái order**.
-2. Kiểm tra điều kiện cạnh tranh đối với item, đồng thời khóa/cập nhật có điều kiện version của order nếu tổng tiền hoặc trạng thái phụ thuộc toàn bộ danh sách.
-3. Xác minh quantity, giới hạn, promotion, tax, chính sách pricing và sản phẩm.
-4. Lưu item, tính lại subtotal/discount/tax/total trong cùng ranh giới tính nhất quán được chọn.
-5. Tăng version phù hợp, ghi sự kiện outbox nếu cần thông báo downstream.
+1. Within one transaction, verify **orderId, itemId, owner/tenant, and order status**.
+2. Enforce item concurrency conditions while locking/conditionally updating the Order version whenever totals or statuses depend on the full item list.
+3. Validate quantity, limits, promotions, taxes, pricing policies, and products.
+4. Persist the item and recalculate subtotal/discount/tax/total within the chosen consistency boundary.
+5. Increment versions appropriately and write outbox events if notifying downstream systems.
 
-**If-Match của URI item** áp dụng cho representation item. Muốn đồng thời bảo vệ toàn bộ **Order aggregate**, server phải thêm khóa/version/check trong transaction hoặc thiết kế yêu cầu PATCH trên Order với ETag của chính Order. Không tự coi ETag của item đã thay thế cơ chế đồng bộ ở cấp Order.
+**If-Match on an item URI** protects the item representation. To protect the entire **Order aggregate**, the server must also lock/version-check the Order inside the transaction, or expose PATCH on Order with Order's own ETag. Do not assume an item ETag replaces Order-level synchronization.
 
-### 8.4. Sau khi đặt hàng
+### 8.4. After placing an order
 
-Một khi order đã chuyển sang PLACED hoặc PAID, việc PATCH quantity thường phải trả **409 Conflict** hoặc từ chối theo hợp đồng. Nếu muốn sửa đơn, có thể tạo **order amendment**, **cancelation** hoặc **return** resource tùy quy trình. Đừng thay đổi giá trị hóa đơn lịch sử ngay trong order item mà không có dấu vết.
+Once an order transitions to PLACED or PAID, PATCHing quantity should typically return **409 Conflict** or be rejected per contract. Adjustments should go through **order amendment**, **cancellation**, or **return** resources depending on the workflow. Never mutate historical invoice amounts directly inside order items without an audit trail.
 
-Kiểm tra tồn kho và thanh toán thường liên quan nhiều hệ thống. Không hứa transaction nguyên tử xuyên qua catalog, inventory, payment và database đơn chỉ vì dùng REST; cân nhắc reservation, idempotency, outbox và workflow bù trừ theo yêu cầu.
+Inventory checks and payments often span multiple systems. Never promise an atomic transaction across catalog, inventory, payment, and orders DB just because you use REST; use reservations, idempotency, outboxes, and compensating workflows as required.
 
-## 9. Idempotency: thêm quan hệ đúng một lần về mặt nghiệp vụ
+## 9. Idempotency: adding a relationship once in business terms
 
-Mạng có thể mất response ngay sau khi server đã commit. Client thấy timeout, gửi lại POST và có nguy cơ thêm thành viên hoặc mặt hàng lần thứ hai. Cần phân biệt **idempotency của HTTP method** và **idempotency ở nghiệp vụ**.
+Networks can drop responses right after the server commits. Clients see a timeout, resend POST, and risk adding a member or item a second time. Distinguish **HTTP method idempotency** from **business-level idempotency**.
 
-### 9.1. POST tạo relation có thể trùng khi retry
+### 9.1. Relation-creating POSTs can duplicate on retries
 
-Ví dụ:
+Example:
 
 ~~~text
 Client                 API                        DB
@@ -525,50 +525,50 @@ Client                 API                        DB
   |                     |------------------------>|
   |                     | COMMIT                  |
   |                     |<------------------------|
-  |    (mất response)   |                         |
+  |   (response lost)   |                         |
   | POST add item again |                         |
   |-------------------->| INSERT item-13 ?        |
 ~~~
 
-Nếu nghiệp vụ không cho phép tạo hai dòng, cần **unique constraint** theo khóa nghiệp vụ và/hoặc **Idempotency-Key**. Nếu nghiệp vụ cho phép hai line item có cùng productId, chỉ unique(productId, orderId) sẽ **thay đổi thiết kế**; lúc đó idempotency key giúp phân biệt **hai yêu cầu tạo thật sự khác nhau** với **một yêu cầu bị lặp**.
+If business rules forbid two rows, enforce a **unique constraint** on business keys and/or **Idempotency-Key**. If multiple lines for the same productId are allowed, unique(productId, orderId) alone **changes the design**; an idempotency key distinguishes **two genuinely distinct create intents** from **one retried request**.
 
-### 9.2. Quy tắc quản lý Idempotency-Key
+### 9.2. Idempotency-Key management rules
 
-| Quy tắc | Mục đích |
+| Rule | Purpose |
 |---|---|
-| Khóa được cấp theo **ý định nghiệp vụ** và giữ nguyên khi retry | Retry cùng một thao tác không tạo side effect thứ hai |
-| Phạm vi gồm người gọi/tenant, endpoint và operation thích hợp | Không cho người dùng khác “mượn” cache idempotency của nhau |
-| Lưu **hash/canonical fingerprint** của request | Cùng key nhưng payload khác phải bị từ chối theo hợp đồng |
-| Ghi trạng thái thực thi và kết quả **bền vững** | Retry sau khi process crash vẫn có thể xác định đã thành công |
-| Chặn hai request cùng key chạy đồng thời | Tránh xử lý side effect hai lần trước khi cache kết quả |
-| Có retention và quy tắc hết hạn được công bố | Client biết thời gian có thể retry an toàn |
-| Không coi key là chứng chỉ phân quyền | **Mọi retry** vẫn phải kiểm tra authentication/authorization |
+| Key issued per **business intent** and kept across retries | Retrying the same operation creates no second side effect |
+| Scope includes caller/tenant, endpoint, and applicable operation | Prevents users from reading another user's idempotency cache |
+| Store **hash/canonical fingerprint** of request | Same key with different payload is rejected per contract |
+| Persist execution state and result **durably** | Retries after process crash can still recover the success result |
+| Serialize/block concurrent requests sharing a key | Prevents duplicate side effects before result caching |
+| Publish retention window and expiration rules | Clients know how long retries remain safe |
+| Never treat the key as an auth credential | **Every retry** must still pass authentication/authorization |
 
-Ví dụ hợp đồng: với cùng key và cùng payload trong thời hạn lưu, server trả lại kết quả đã xử lý (có thể cùng status/body ban đầu); cùng key nhưng payload khác trả **409 Conflict** hoặc lỗi được tài liệu hóa. Nếu request trước còn đang chạy, có thể trả 409/202 với operation status hoặc chặn/đợi ngắn có deadline. Đừng mặc định mọi dịch vụ tự hiểu header Idempotency-Key.
+Sample contract: same key and payload within retention returns the stored outcome (such as original status/body); same key with different payload returns **409 Conflict** or a documented error. If the prior request is still running, return 409/202 with operation status or wait briefly with a deadline. Never assume every service honors Idempotency-Key automatically.
 
-### 9.3. PUT vào URI ổn định và giới hạn của nó
+### 9.3. PUT to a stable URI and its limits
 
 ~~~text
 PUT /v1/teams/team-42/members/user-7
 Body: {"role":"VIEWER","status":"ACTIVE"}
 ~~~
 
-Vì resource được định danh bởi cặp team/user, gửi cùng **full desired state** lặp lại thường không làm xuất hiện membership thứ hai. Nhưng vẫn cần:
+Because the resource is keyed by team/user, repeating the same **full desired state** normally avoids creating a second membership. Still, ensure:
 
-- Ràng buộc duy nhất ở database; nếu có soft-delete cần thống nhất cách tái tạo.
-- Kiểm tra role được phép gán và trạng thái quan hệ hợp lệ ở mỗi lần.
-- Cơ chế chống **lost update** nếu client khác đã đổi role giữa hai lần.
-- Quy tắc về những side effect như gửi email mời, audit event, notification; không được gửi trùng vô hạn chỉ vì PUT idempotent về resource.
+- Database unique constraints; agree on re-creation semantics if using soft delete.
+- Role assignment permissions and relation state validation on every call.
+- **Lost-update** protection if another client changed the role between calls.
+- Rules for side effects like invite emails, audit events, and notifications; never spam them infinitely just because PUT is resource-idempotent.
 
-**Phân biệt “tạo trùng record” và “thực hiện side effect trùng”.** Một request idempotent ở trạng thái resource vẫn có thể gửi thông báo nhiều lần nếu side effect không được bảo vệ.
+**Distinguish "creating duplicate records" from "executing duplicate side effects."** A resource-idempotent request can still fire duplicate notifications unless side effects are guarded.
 
-## 10. Concurrency: ngăn ghi đè vai trò, mặt hàng và owner cuối cùng
+## 10. Concurrency: preventing overwriting roles, items, and the last owner
 
-Hai quản trị viên có thể cùng nhìn membership role = VIEWER. Admin A đổi thành EDITOR; admin B ở tab cũ đổi thành GUEST. Nếu API xử lý **last write wins**, thay đổi A biến mất mà không có cảnh báo.
+Two admins may both view membership role = VIEWER. Admin A updates it to EDITOR; Admin B in a stale tab updates it to GUEST. Under **last write wins**, A's edit vanishes silently.
 
-### 10.1. ETag và cập nhật có điều kiện
+### 10.1. ETag and conditional updates
 
-Server trả ETag thể hiện phiên bản representation:
+Server returns an ETag representing the representation version:
 
 ~~~http
 GET /v1/teams/team-42/members/user-7 HTTP/1.1
@@ -580,7 +580,7 @@ Content-Type: application/json
 {"teamId":"team-42","userId":"user-7","role":"VIEWER","status":"ACTIVE"}
 ~~~
 
-Client muốn sửa trạng thái đã đọc:
+The client edits the state it read:
 
 ~~~http
 PATCH /v1/teams/team-42/members/user-7 HTTP/1.1
@@ -590,7 +590,7 @@ Content-Type: application/merge-patch+json
 {"role":"EDITOR"}
 ~~~
 
-Nếu resource đã thành version v8, điều kiện **If-Match** sai và server trả:
+If the resource is already at v8, **If-Match** fails and the server returns:
 
 ~~~http
 HTTP/1.1 412 Precondition Failed
@@ -601,82 +601,82 @@ Cache-Control: no-store
   "type":"https://api.example.com/problems/precondition-failed",
   "title":"Precondition Failed",
   "status":412,
-  "detail":"Quan hệ đã thay đổi; tải lại dữ liệu trước khi sửa."
+  "detail":"The relationship has changed; reload before modifying."
 }
 ~~~
 
-**If-Match sử dụng strong comparison**, nên cung cấp **strong ETag** nhất quán với phiên bản representation mà server bảo vệ; weak ETag như W/"membership-v7" không phù hợp cho If-Match. ETag có thể được xây từ version dữ liệu nhưng phải được thiết kế sao cho mỗi trạng thái biểu diễn có ý nghĩa khác nhau không bị nhận nhầm là cùng validator.
+**If-Match uses strong comparison**, so supply a **strong ETag** aligned with the server-protected representation version; weak ETags like W/"membership-v7" are unsuitable for If-Match. ETags can be derived from data versions provided semantically distinct representations cannot collide under the same validator.
 
-### 10.2. 412 và 409 khác nhau thế nào?
+### 10.2. How do 412 and 409 differ?
 
-- **412 Precondition Failed:** header điều kiện như If-Match hoặc If-None-Match **được cung cấp nhưng không thỏa**, ví dụ client đã đọc bản cũ.
-- **428 Precondition Required:** API yêu cầu phải có điều kiện, nhưng request **không gửi header bắt buộc**. Dùng nếu chính sách yêu cầu optimistic concurrency.
-- **409 Conflict:** điều kiện nghiệp vụ hiện tại khiến thao tác không thể thực hiện, chẳng hạn order đã PAID, thành viên đã ACTIVE theo chính sách tạo không trùng, hoặc team sẽ không còn OWNER.
-- **422 Unprocessable Content:** payload có cú pháp hợp lệ, nhưng vi phạm quy tắc nội dung như quantity ngoài miền cho phép, nếu API chọn 422 thay cho 400.
+- **412 Precondition Failed:** a conditional header like If-Match or If-None-Match **was supplied and failed**, e.g., the client read a stale copy.
+- **428 Precondition Required:** the API requires a condition, yet the request **omitted the required header**. Use when policy mandates optimistic concurrency.
+- **409 Conflict:** current business state prevents the operation, e.g., order already PAID, active member already exists under no-duplicate rules, or team would lose its last OWNER.
+- **422 Unprocessable Content:** syntactically valid payload violates domain rules such as out-of-range quantity, if the API chooses 422 over 400.
 
-Không trả 412 cho mọi lỗi nghiệp vụ chỉ vì API có version. Nếu client gửi If-Match hợp lệ nhưng muốn loại bỏ OWNER cuối cùng, lỗi phù hợp hơn là **409 Conflict** với mã nghiệp vụ rõ ràng và an toàn.
+Do not return 412 for every business error just because the API is versioned. If a client sends a valid If-Match yet tries to remove the last OWNER, **409 Conflict** with a clear, safe business code is much better.
 
-### 10.3. Đảm bảo kiểm tra version tại điểm ghi
+### 10.3. Enforcing version checks at the write point
 
-Mẫu thao tác an toàn:
+Safe pattern:
 
 ~~~text
 PATCH membership(role = EDITOR, If-Match = "membership-v7")
-  -> xác thực caller
-  -> kiểm tra quyền gán role trong team
-  -> đọc membership được phép thấy
-  -> kiểm tra precondition version v7
-  -> kiểm tra bất biến nghiệp vụ
+  -> authenticate caller
+  -> check role-assignment permission in team
+  -> read visible membership
+  -> check precondition version v7
+  -> verify business invariants
   -> UPDATE membership
         SET role = 'EDITOR', version = 8
         WHERE team_id = :teamId
           AND user_id = :userId
           AND version = 7
-  -> affected_rows == 1 ? COMMIT : 412 (sau đối soát thích hợp)
+  -> affected_rows == 1 ? COMMIT : 412 (after appropriate reconciliation)
 ~~~
 
-**Chỉ kiểm tra version trong bộ nhớ rồi UPDATE không điều kiện** không đủ: hai request có thể cùng đọc v7 trước khi một request ghi. Dùng compare-and-set tại database, optimistic locking (@Version), hoặc transaction có khóa phù hợp.
+**Checking version in memory before an unconditional UPDATE** is unsafe: two requests can both read v7 before either writes. Use database compare-and-set, optimistic locking (@Version), or properly locked transactions.
 
-Với bất biến **còn ít nhất một OWNER**, cần đồng bộ ở phạm vi cả team hoặc tập OWNER: chỉ @Version trên từng membership vẫn cho phép hai OWNER khác nhau bị hạ đồng thời. Có thể khóa bản ghi TEAM, dùng constraint/serializable transaction phù hợp hoặc tổ chức thao tác role-change qua một điểm tuần tự hóa.
+For the **at least one OWNER** invariant, synchronize across the entire team or OWNER set: @Version on individual memberships still allows two distinct OWNERs to demote themselves concurrently. Lock the TEAM row, use appropriate constraints/serializable transactions, or serialize role-change operations through a single contention point.
 
-### 10.4. Retry khi tranh chấp
+### 10.4. Retrying under contention
 
-Đừng tự retry PATCH với body cũ sau 412 vì có thể ghi đè ý định mới. Client nên:
+Never auto-retry a PATCH with the old body after 412, as it can overwrite newer intent. The client should:
 
-1. GET lại representation và ETag mới.
-2. Hiển thị hoặc xử lý khác biệt trạng thái (conflict resolution).
-3. Quyết định có gửi lại thay đổi hợp lệ hay không.
-4. Nếu gửi, dùng If-Match mới và chịu được request mất response thông qua idempotency/kiểm tra trạng thái.
+1. Re-GET the representation and new ETag.
+2. Display or resolve state differences (conflict resolution).
+3. Decide whether to resubmit a valid change.
+4. If resubmitting, use the new If-Match and guard against lost responses via idempotency/state checks.
 
-Retry lỗi DB do deadlock/throttling là chuyện khác với **xung đột nghiệp vụ**. Kể cả retry nội bộ do transient error, vẫn phải có giới hạn thời gian và bảo vệ side effect.
+Retrying transient DB deadlocks/throttling differs from **business conflicts**. Even internal transient retries need timeouts and side-effect protection.
 
-## 11. Xử lý lỗi REST API cho quan hệ
+## 11. REST API error handling for relationships
 
-### 11.1. Ma trận trạng thái phổ biến
+### 11.1. Common status matrix
 
-| Tình huống | Mã nên cân nhắc | Ghi chú |
+| Situation | Code to consider | Notes |
 |---|---|---|
-| Tạo membership mới thành công | **201 Created** | Có Location trỏ relation; body nếu hữu ích |
-| Tạo lời mời/quan hệ bất đồng bộ | **202 Accepted** | Chỉ khi đã nhận yêu cầu và có cách theo dõi tiến độ |
-| Đọc membership hoặc item được phép | **200 OK** | Representation đầy đủ |
-| PATCH và trả representation mới | **200 OK** | Trả ETag mới nếu có version |
-| PATCH/DELETE xong, không trả body | **204 No Content** | Không kèm body |
-| Thiếu token hoặc token không hợp lệ | **401 Unauthorized** | Có WWW-Authenticate phù hợp |
-| Đã xác thực nhưng thiếu quyền thao tác được phép công bố | **403 Forbidden** | Ví dụ quyền export danh sách thành viên |
-| Parent/relation không có hoặc không được tiết lộ | **404 Not Found** | Chống lộ tài nguyên giữa tenant |
-| Trạng thái nghiệp vụ ngăn thao tác | **409 Conflict** | LAST_OWNER, ORDER_ALREADY_PAID, DUPLICATE_MEMBERSHIP |
-| Body sai kiểu, JSON không hợp lệ, tham số sai | **400 Bad Request** | Validation về cú pháp và kiểu dữ liệu |
-| Body hợp cú pháp nhưng vi phạm quy tắc miền | **422 Unprocessable Content**, hoặc 400 theo hợp đồng | Ví dụ quantity = -1 |
-| If-Match/If-None-Match không đạt | **412 Precondition Failed** | Trạng thái server không còn phù hợp |
-| Không gửi If-Match khi API yêu cầu | **428 Precondition Required** | Giảm lost update |
-| Client vượt quota/rate limit | **429 Too Many Requests** | Có thể cung cấp Retry-After |
-| Phương thức không hỗ trợ với URI | **405 Method Not Allowed** | Trả Allow các method được hỗ trợ |
+| New membership created | **201 Created** | Location points to relation; body if helpful |
+| Async invitation/relation created | **202 Accepted** | Only when accepted with a progress-tracking mechanism |
+| Authorized read of membership or item | **200 OK** | Full representation |
+| PATCH returning new representation | **200 OK** | Return new ETag if versioned |
+| PATCH/DELETE done without body | **204 No Content** | No body |
+| Missing or invalid token | **401 Unauthorized** | Appropriate WWW-Authenticate |
+| Authenticated, lacking disclosable permission | **403 Forbidden** | E.g., permission to export member list |
+| Parent/relation absent or hidden | **404 Not Found** | Prevents cross-tenant resource leaks |
+| Business state blocks operation | **409 Conflict** | LAST_OWNER, ORDER_ALREADY_PAID, DUPLICATE_MEMBERSHIP |
+| Wrong field types, invalid JSON, bad params | **400 Bad Request** | Syntactic and type validation |
+| Syntactically valid body violating domain rules | **422 Unprocessable Content**, or 400 per contract | E.g., quantity = -1 |
+| If-Match / If-None-Match unmet | **412 Precondition Failed** | Server state no longer matches |
+| Missing required If-Match | **428 Precondition Required** | Reduces lost updates |
+| Quota/rate limit exceeded | **429 Too Many Requests** | Can provide Retry-After |
+| Method unsupported on URI | **405 Method Not Allowed** | Return Allow with supported methods |
 
-**404 không nên bị hiểu là khẳng định resource chưa từng tồn tại.** Nếu relation thuộc tenant khác hoặc API có chính sách ẩn, 404 giúp hạn chế lộ thông tin; nếu client được phép biết relation tồn tại nhưng không được thao tác, 403 có thể hữu ích hơn.
+**404 should not be read as proving a resource never existed.** When a relation belongs to another tenant or policy hides it, 404 minimizes leaks; when a client is allowed to know the relation exists yet barred from acting, 403 is more helpful.
 
-### 11.2. Problem Details có mã nghiệp vụ
+### 11.2. Problem Details with business codes
 
-Sử dụng **application/problem+json** theo RFC 9457, ví dụ lỗi không được xóa OWNER cuối:
+Use **application/problem+json** per RFC 9457, e.g., error when blocking removal of the last OWNER:
 
 ~~~http
 HTTP/1.1 409 Conflict
@@ -687,43 +687,43 @@ Cache-Control: no-store
   "type":"https://api.example.com/problems/last-team-owner",
   "title":"Conflict",
   "status":409,
-  "detail":"Nhóm phải còn ít nhất một chủ sở hữu.",
+  "detail":"Team must retain at least one owner.",
   "code":"LAST_OWNER",
   "requestId":"req-4d28"
 }
 ~~~
 
-**code** và **requestId** là trường mở rộng do ứng dụng công bố; client không nên parse text tiếng Việt ở **detail** để suy luận. Không trả stack trace, SQL, role nội bộ ngoài phạm vi hoặc ID của tenant khác. Nếu relation bị ẩn, response 404 cần có body trung tính như trường hợp thật sự không tồn tại.
+**code** and **requestId** are application-published extension fields; clients should not parse human-readable **detail** strings for logic. Never return stack traces, SQL, out-of-scope internal roles, or another tenant's IDs. When hiding a relation, 404 must use the exact same neutral body as a genuinely absent resource.
 
-### 11.3. Phân biệt mã lỗi và trạng thái nghiệp vụ
+### 11.3. Distinguishing error codes from business states
 
-Một membership SUSPENDED vẫn có thể là resource đang tồn tại: GET trả 200 với status = SUSPENDED cho người có quyền. Một order PAID vẫn tồn tại: GET /orders/{id}/items trả 200, còn PATCH số lượng có thể trả 409. **Không trả 404 chỉ vì resource không cho phép một hành động** trừ khi chính sách nhìn thấy thực sự muốn che giấu nó.
+A SUSPENDED membership still exists as a resource: GET returns 200 with status = SUSPENDED to authorized callers. A PAID order still exists: GET /orders/{id}/items returns 200, while PATCHing quantity can return 409. **Never return 404 merely because an action is disallowed in the resource's current state**, unless visibility policy intentionally hides it.
 
-## 12. Xác thực, phân quyền và cách ly tenant
+## 12. Authentication, authorization, and tenant isolation
 
-Các API thao tác quan hệ thường có rủi ro **BOLA/IDOR**: client biết ID của resource ở tenant khác và thử gọi URI quan hệ. Một lỗi phổ biến là chỉ kiểm tra người dùng đã đăng nhập rồi tin teamId, orderId hoặc projectId từ URL.
+Relationship APIs frequently suffer **BOLA/IDOR** bugs: a client learns a resource ID from another tenant and calls the relation URI. A classic bug is verifying only login status and trusting teamId, orderId, or projectId straight from the URL.
 
-### 12.1. Kiểm tra tối thiểu cho mọi thao tác
+### 12.1. Minimum checks for every operation
 
 ~~~text
-Principal đã xác thực
+Authenticated principal
    ↓
-Xác định tenant/scope đáng tin cậy
+Determine trusted tenant/scope
    ↓
-Parent resource (team/project/order) có nằm trong phạm vi được thấy?
+Is parent resource (team/project/order) in visible scope?
    ↓
-Caller có quyền hành động trên parent/quan hệ?
+Does caller have permission to act on parent/relation?
    ↓
-Relation có thực sự thuộc parent trong URI?
+Does relation genuinely belong to the URI's parent?
    ↓
-Target user/role/product có hợp lệ theo nghiệp vụ?
+Is target user/role/product valid per business rules?
    ↓
-Kiểm tra invariant, precondition, transaction
+Enforce invariants, preconditions, transaction
    ↓
-Trả representation đã lọc dữ liệu được phép
+Return representation filtered to permitted data
 ~~~
 
-**Scope không được lấy trực tiếp từ payload do client tự gửi.** Nếu URL có tenantId, phải đối chiếu với identity và policy. Truy vấn ví dụ cho relation member:
+**Never take scope directly from client payloads.** If a URL carries tenantId, cross-check it against identity and policy. Example query for a member relation:
 
 ~~~sql
 SELECT m.*
@@ -735,44 +735,44 @@ WHERE t.id = :teamId
   AND m.deleted_at IS NULL;
 ~~~
 
-**Chỉ kiểm tra WHERE member.user_id = :userId là chưa đủ**: phải kiểm tra team, scope và quyền người thực hiện. Với order item, truy vấn bằng **order_id + item_id** sau khi xác thực owner/tenant của order, ngăn lấy item có cùng ID ở order khác.
+**Filtering only WHERE member.user_id = :userId is insufficient**: check team, scope, and actor permissions. For order items, query by **order_id + item_id** after verifying order ownership/tenant, preventing access to an item ID belonging to another order.
 
-### 12.2. Phân quyền theo cả hành động và quyền mục tiêu
+### 12.2. Authorizing both the action and the target role
 
-Giả sử một ADMIN có quyền thêm VIEWER vào team, nhưng chỉ OWNER mới được gán OWNER. Khi POST membership hoặc PATCH role, server phải kiểm tra:
+Suppose an ADMIN can add VIEWERs to a team, yet only an OWNER can assign OWNER. On POST membership or PATCH role, the server must check:
 
-- Người gọi có quyền **manage members** của team?
-- Người gọi có quyền **gán role đích cụ thể** không?
-- Role đích có được phép trong tenant hoặc loại team này không?
-- Target principal có đủ điều kiện được thêm, có bị chặn hay nằm ngoài phạm vi không?
-- Có vi phạm giới hạn thành viên, owner cuối cùng, segregation of duties hoặc chính sách phê duyệt không?
+- Does caller have **manage members** permission on the team?
+- Is caller permitted to **assign that specific target role**?
+- Is the target role allowed in this tenant or team type?
+- Is the target principal eligible, unblocked, and in scope?
+- Does it violate member caps, last-owner rules, segregation of duties, or approval policies?
 
-Tránh **mass assignment**: nếu client gửi thêm "grantedBy", "isSystemAdmin", "billingAccess", "joinedAt", server phải từ chối hoặc bỏ qua theo hợp đồng xác định; ưu tiên request DTO chỉ liệt kê trường được sửa. Không bind trực tiếp JSON vào entity chứa trường nhạy cảm.
+Prevent **mass assignment**: if a client sends extra "grantedBy", "isSystemAdmin", "billingAccess", or "joinedAt" fields, reject or ignore them per explicit contract; prefer request DTOs listing only editable fields. Never bind JSON directly onto entities holding sensitive columns.
 
-### 12.3. 404 để che giấu quan hệ ngoài phạm vi
+### 12.3. Using 404 to hide out-of-scope relationships
 
-Ví dụ:
+Example:
 
 ~~~text
 GET /v1/teams/other-team/members/user-7
 GET /v1/teams/nonexistent-team/members/user-7
 ~~~
 
-Hai request có thể đều trả **404 Not Found** nếu chính sách không tiết lộ team không được xem. Không để một endpoint trả “team tồn tại nhưng bạn không có quyền” trong khi endpoint kia trả “không tồn tại” khiến client dò được team ID. Áp dụng nhất quán cho GET, PATCH, DELETE, list, count, search và HEAD, đồng thời kiểm soát cache của các response theo người gọi.
+Both requests can return **404 Not Found** if policy hides non-visible teams. Never let one endpoint say "team exists but you lack permission" while another says "does not exist," enabling team-ID enumeration. Apply consistently across GET, PATCH, DELETE, list, count, search, and HEAD, while controlling per-caller caching.
 
-**403 vẫn hữu ích** khi người gọi được quyền biết team và membership tồn tại nhưng không được thực hiện thao tác được công bố, ví dụ một thành viên thường không thể xem audit log quyền của chính team mình. Quyết định 403/404 phải được ghi trong API contract.
+**403 remains useful** when the caller is allowed to know the team and membership exist yet lacks permission for a disclosed operation, such as a regular member attempting to view the team's permission audit log. Document 403/404 choices in the API contract.
 
-### 12.4. Thu hồi quyền và cache
+### 12.4. Permission revocation and caching
 
-Khi revoke role assignment, quyền đọc/ghi có thể vẫn tồn tại tạm thời trong **access token, permission cache hoặc session**. Nếu nghiệp vụ yêu cầu thu hồi gần tức thì, cần cơ chế phù hợp: token ngắn hạn, kiểm tra trạng thái tại nguồn, cache version/TTL và invalidation. Không giả định HTTP DELETE trả 204 đồng nghĩa mọi service downstream đã ngừng chấp nhận token cũ.
+When revoking a role assignment, read/write access may linger briefly in **access tokens, permission caches, or sessions**. If near-instant revocation is required, design accordingly: short-lived tokens, authoritative status checks, cache versioning/TTL, and invalidation. Never assume HTTP DELETE returning 204 means downstream services immediately stop honoring old tokens.
 
-Mọi response phụ thuộc danh tính hoặc quyền nên có **Cache-Control phù hợp**, ví dụ no-store cho thông tin thành viên/role nhạy cảm; không để CDN cache chung kết quả theo URL mà không tách tenant/principal. Log và audit phải bảo vệ dữ liệu cá nhân, không ghi access token hoặc thông tin nhạy cảm vào body lỗi.
+Identity- or permission-dependent responses should carry appropriate **Cache-Control**, such as no-store for sensitive member/role info; never let a CDN share cached URL responses without isolating by tenant/principal. Protect personal data in logs and audits, and never write access tokens or sensitive details into error bodies.
 
-## 13. Truy vấn collection quan hệ: phân trang, lọc và cache
+## 13. Querying relation collections: pagination, filtering, and caching
 
-Khi một nhóm có vài thành viên, trả toàn bộ trong một response có thể chấp nhận được. Khi có hàng chục nghìn membership hoặc assignment, API cần **pagination** và quy tắc lọc có phạm vi.
+When a team has a handful of members, returning everyone in one response may work. With tens of thousands of memberships or assignments, APIs need **pagination** and scoped filtering rules.
 
-### 13.1. Ví dụ truy vấn
+### 13.1. Query example
 
 ~~~http
 GET /v1/teams/team-42/members?status=ACTIVE&role=EDITOR&limit=20&cursor=eyJ... HTTP/1.1
@@ -796,28 +796,28 @@ Cache-Control: private, no-store
 }
 ~~~
 
-Ví dụ này dùng **cursor** như một token opaque; client không nên giải mã rồi tự dựng token khác. Trường "eyJ..." chỉ là ký hiệu minh họa, không phải chuỗi base64 hợp lệ. Server phải kiểm tra token đúng định dạng, đúng scope/tenant/filter/sort và chưa hết hạn nếu có ký/hạn dùng.
+This example treats **cursor** as an opaque token; clients must not decode or forge tokens. "eyJ..." is purely illustrative, not valid base64. The server must validate token format, scope/tenant/filter/sort alignment, and expiration if signed/timed.
 
-### 13.2. Quy tắc phân trang và lọc
+### 13.2. Pagination and filtering rules
 
-- Chỉ trả quan hệ **trong parent được phép xem**, không phân trang toàn bộ membership rồi lọc quyền trên mỗi trang; cách đó lộ số lượng và tạo trang thiếu dữ liệu.
-- Có **thứ tự ổn định**: chẳng hạn joinedAt tăng dần, userId làm tie-breaker. Offset pagination có thể bị lặp/bỏ sót khi danh sách thay đổi đồng thời; cursor/keyset thường hữu ích hơn.
-- Áp giới hạn **limit tối đa** và whitelist filter/sort; không cho client gửi tên cột SQL trực tiếp vào ORDER BY.
-- Không tiết lộ **totalCount** của tenant khác hoặc danh sách role không được xem.
-- Quy định filter mặc định có bao gồm **INVITED, SUSPENDED, REMOVED** không; role assignment hết hiệu lực có nằm trong lịch sử không.
-- Nếu cần đọc snapshot nhất quán trên nhiều trang, phải giải quyết thay đổi đồng thời bằng snapshot/cursor version; cursor thường chỉ bảo đảm **thứ tự tiếp tục**, không mặc định cung cấp snapshot.
+- Return only relations **within visible parents**, never paginate all memberships and filter permissions per page afterward; that leaks counts and produces short pages.
+- Use a **stable sort order**: e.g., joinedAt ascending with userId as tie-breaker. Offset pagination duplicates or skips items under concurrent edits; cursor/keyset pagination is usually better.
+- Enforce a **max limit** and whitelist filters/sorts; never let clients inject raw SQL column names into ORDER BY.
+- Never leak **totalCount** for other tenants or restricted roles.
+- Define whether default filters include **INVITED, SUSPENDED, REMOVED**, or whether revoked role assignments stay in history.
+- If consistent snapshots across pages are needed, handle concurrent changes via snapshot/cursor versions; cursors normally guarantee **continuation order**, not automatic snapshots.
 
-### 13.3. Cache collection quan hệ
+### 13.3. Caching relation collections
 
-Membership và effective permissions biến đổi theo principal, tenant và chính sách. Lựa chọn thận trọng là **Cache-Control: no-store**, nhất là khi dữ liệu nhạy cảm hoặc cần thu hồi quyền nhanh. Với danh sách công khai (ví dụ thành viên của cộng đồng public), có thể cache có TTL ngắn sau khi tách đúng khả năng hiển thị.
+Memberships and effective permissions vary by principal, tenant, and policy. A cautious choice is **Cache-Control: no-store**, especially for sensitive data or rapid revocation needs. Public listings (e.g., members of a public community) can use short TTL caching after isolating visibility.
 
-**ETag trên collection** nếu có phải đại diện cho phiên bản danh sách dưới các filter và quyền hiện tại; thay đổi membership có thể làm ETag không còn hợp lệ. Không lấy ETag của một item rồi xem đó là ETag của collection.
+**Collection ETags**, if used, must represent the version of the list under current filters and permissions; membership edits can invalidate them. Never take a single item's ETag and treat it as the collection's ETag.
 
-## 14. Triển khai minh họa bằng Java/Spring Boot
+## 14. Illustrative Java/Spring Boot implementation
 
-Các đoạn dưới đây mô tả ranh giới **HTTP/controller → service nghiệp vụ → repository/transaction** trên Spring Boot 3, Java 17 trở lên. Đây là mã **minh họa thiết kế**, không phải dự án chạy độc lập: cần bổ sung entity, dependency Spring Security, DTO mapper, validation, exception handlers, persistence configuration và migration DB.
+The snippets below illustrate the **HTTP/controller → business service → repository/transaction** boundary on Spring Boot 3, Java 17+. This is **design-illustrative code**, not a standalone runnable project: add entities, Spring Security dependencies, DTO mappers, validation, exception handlers, persistence config, and DB migrations.
 
-### 14.1. DTO giới hạn trường client được sửa
+### 14.1. DTOs restricting client-editable fields
 
 ~~~java
 enum TeamRole {
@@ -844,9 +844,9 @@ record MemberView(
 record CreatedMember(MemberView value, boolean createdNew) {}
 ~~~
 
-**Trường do server quản lý** như tenantId, grantedBy, joinedAt, version, isSystemAdmin không có trong request DTO. Nếu vai trò có hàng trăm mã, có thể dùng enum/mã roleKey được registry quản lý và validate theo scope; không nhận tùy ý các chuỗi permission từ client.
+**Server-managed fields** like tenantId, grantedBy, joinedAt, version, and isSystemAdmin are omitted from request DTOs. With hundreds of roles, use registry-managed roleKey codes/enums validated against scope rather than accepting arbitrary permission strings from clients.
 
-### 14.2. Controller định nghĩa HTTP contract
+### 14.2. Controller defining the HTTP contract
 
 ~~~java
 @RestController
@@ -887,7 +887,7 @@ class TeamMemberController {
             "/v1/teams/" + teamId + "/members/" + member.userId()
         );
 
-        // Ví dụ: service trả createdNew=false khi replay hợp lệ.
+        // Example: service returns createdNew=false on valid replay.
         HttpStatus code = result.createdNew()
             ? HttpStatus.CREATED : HttpStatus.OK;
         return ResponseEntity.status(code)
@@ -938,22 +938,22 @@ class TeamMemberController {
 }
 ~~~
 
-Controller ở đây dùng **application/json với DTO ChangeMemberRoleRequest** cho PATCH như một **hợp đồng patch chuyên biệt**, không tuyên bố hỗ trợ chuẩn JSON Merge Patch. Nếu thực sự muốn hỗ trợ **application/merge-patch+json**, cần parse và áp dụng đầy đủ semantics của RFC 7396 (bao gồm trường null và trường không có), đồng thời whitelist các trường được phép sửa.
+This controller uses **application/json with DTO ChangeMemberRoleRequest** for PATCH as a **specialized patch contract**, without claiming JSON Merge Patch support. To support **application/merge-patch+json**, parse and apply full RFC 7396 semantics (including nulls and omitted fields) alongside an editable field allowlist.
 
-**Không trông chờ controller tự bảo vệ quyền.** Mọi hàm service phải đọc claims từ JWT đã xác thực và kiểm tra team/tenant, action, role đích, version, invariant và transaction. Dù controller được gọi từ endpoint khác hoặc worker nội bộ, cơ chế bảo vệ nghiệp vụ vẫn phải được giữ.
+**Do not rely solely on the controller for permission checks.** Every service method must read claims from the validated JWT and check team/tenant, action, target role, version, invariants, and transactions. Business safeguards must hold even when called from other endpoints or internal workers.
 
-### 14.3. Service quản lý transaction và invariant
+### 14.3. Service managing transactions and invariants
 
-Pseudocode có thể dịch sang @Transactional và repository tương ứng:
+Pseudocode translatable to @Transactional and repositories:
 
 ~~~text
 changeRole(teamId, userId, targetRole, ifMatch, principal):
     actor = requireAuthenticatedActor(principal)
-    requireHeader(ifMatch)                       # thiếu -> 428
+    requireHeader(ifMatch)                       # missing -> 428
 
     transaction:
         team = teams.findByIdAndTenantForUpdate(teamId, actor.tenantId)
-        if team absent: raise HiddenNotFound     # 404 chung
+        if team absent: raise HiddenNotFound     # generic 404
 
         requirePermission(actor, team, "team.members.role.assign")
         requireCanAssignRole(actor, targetRole, team)
@@ -961,7 +961,7 @@ changeRole(teamId, userId, targetRole, ifMatch, principal):
         member = members.findVisibleInTeam(teamId, userId)
         if member absent: raise HiddenNotFound
 
-        requireStrongEtagMatch(ifMatch, member.version) # sai -> 412
+        requireStrongEtagMatch(ifMatch, member.version) # mismatch -> 412
 
         if member.role == OWNER and targetRole != OWNER:
             if members.countActiveOwners(teamId) <= 1:
@@ -970,14 +970,14 @@ changeRole(teamId, userId, targetRole, ifMatch, principal):
         member.role = targetRole
         members.saveWithOptimisticVersion(member)
         audit.append(actor, teamId, userId, "ROLE_CHANGED")
-        # nếu có external event: ghi outbox trong transaction
+        # if external events exist: write outbox inside transaction
 
     return memberViewWithNewVersion
 ~~~
 
-**findByIdAndTenantForUpdate** là ý tưởng khóa bản ghi team trong cùng transaction khi phải giữ bất biến liên quan nhiều membership. Những thay đổi OWNER ở các luồng khác (DELETE, suspend, revoke, chuyển team) cũng phải tuân theo **cùng quy tắc đồng bộ**, nếu không vẫn có race condition.
+**findByIdAndTenantForUpdate** reflects locking the team row inside the transaction when enforcing invariants spanning multiple memberships. OWNER changes in other flows (DELETE, suspend, revoke, team transfer) must follow the **same synchronization rule**, otherwise races remain.
 
-Nếu backend dùng JPA/Hibernate:
+Using JPA/Hibernate:
 
 ~~~java
 @Entity
@@ -1000,9 +1000,9 @@ class TeamMembership {
 }
 ~~~
 
-Đây là **phác thảo schema cho membership hiện hành không xóa mềm**. Nếu cần lưu nhiều lần gia nhập hoặc soft-delete, constraint trên team_id, user_id có thể phải thay bằng unique index chỉ áp dụng cho relation **đang hiệu lực**, hoặc dùng bảng lịch sử riêng. Khả năng partial unique index tùy loại database; chọn một cơ chế đúng với công nghệ triển khai.
+This is a **schema sketch for active memberships without soft delete**. If storing multiple join histories or soft deletes, the constraint on team_id, user_id may need to become a partial unique index for **active** relations, or move to a separate history table. Partial unique index support varies by database engine; choose an appropriate mechanism for your stack.
 
-### 14.4. Map exception nghiệp vụ sang HTTP
+### 14.4. Mapping business exceptions to HTTP
 
 ~~~java
 @RestControllerAdvice
@@ -1010,14 +1010,14 @@ class RelationApiExceptionHandler {
 
     @ExceptionHandler(HiddenNotFoundException.class)
     ResponseEntity<ProblemDetail> hidden() {
-        return failure(HttpStatus.NOT_FOUND, "Không tìm thấy tài nguyên.");
+        return failure(HttpStatus.NOT_FOUND, "Resource not found.");
     }
 
     @ExceptionHandler(LastOwnerConflictException.class)
     ResponseEntity<ProblemDetail> lastOwner() {
         return failure(
             HttpStatus.CONFLICT,
-            "Nhóm phải còn ít nhất một chủ sở hữu."
+            "Team must retain at least one owner."
         );
     }
 
@@ -1025,7 +1025,7 @@ class RelationApiExceptionHandler {
     ResponseEntity<ProblemDetail> stale() {
         return failure(
             HttpStatus.PRECONDITION_FAILED,
-            "Tài nguyên đã thay đổi; hãy tải lại."
+            "Resource has changed; please reload."
         );
     }
 
@@ -1033,7 +1033,7 @@ class RelationApiExceptionHandler {
     ResponseEntity<ProblemDetail> requirePrecondition() {
         return failure(
             HttpStatus.PRECONDITION_REQUIRED,
-            "Yêu cầu phải gửi If-Match."
+            "If-Match header is required."
         );
     }
 
@@ -1047,19 +1047,19 @@ class RelationApiExceptionHandler {
 }
 ~~~
 
-Các exception là **kiểu do ứng dụng tự định nghĩa**. Hành vi **401/403** từ Spring Security cần được cấu hình riêng trong security filter và access-denied handler, bảo đảm không làm lộ tài nguyên. Exception optimistic lock từ JPA phải được chuyển thành **412 khi liên quan đến precondition của client**; không được coi mọi lỗi @Version đều là 412 nếu request không có hoặc không dùng điều kiện HTTP. Hãy thống nhất 400/422 cho validation ở controller và service.
+These exceptions are **application-defined types**. **401/403** behavior from Spring Security must be configured separately in the security filter and access-denied handler without leaking resources. JPA optimistic lock exceptions must map to **412 when tied to a client precondition**; do not treat every @Version failure as 412 if the request did not use HTTP preconditions. Standardize 400 vs. 422 across controller and service validation.
 
-### 14.5. Mã hóa vai trò và kết quả nghiệp vụ
+### 14.5. Encoding roles and business outcomes
 
-Không nên trao toàn bộ role-assignment logic cho một @PreAuthorize đơn giản như hasRole('ADMIN') mà bỏ qua **projectId, tenant, role đích** và ràng buộc không được tự nâng quyền. Có thể dùng method security để thực thi một phần policy, nhưng service vẫn cần các điều kiện nghiệp vụ trong transaction.
+Avoid offloading full role-assignment logic to a naive @PreAuthorize like hasRole('ADMIN') that ignores **projectId, tenant, target role**, and self-escalation rules. Method security can enforce part of a policy, yet services still need transactional business checks.
 
-Nếu gửi event **MemberAdded** hoặc **RoleChanged** cho hệ thống khác, không gửi event trước khi DB commit. Dùng transactional outbox hoặc cơ chế có bảo đảm tương đương; consumer cần chịu được event lặp và đến muộn.
+When publishing **MemberAdded** or **RoleChanged** events to other systems, never emit before DB commit. Use transactional outbox or equivalent guarantees; consumers must tolerate duplicate and late events.
 
-## 15. Công bố hợp đồng bằng OpenAPI
+## 15. Publishing the contract with OpenAPI
 
-OpenAPI cần mô tả **resource là quan hệ**, danh tính trong URI, những trường client có thể ghi, điều kiện cập nhật và các tình huống lỗi. Không nên chỉ document request thành công rồi để client tự đoán mã 409 hoặc 412.
+OpenAPI should clearly express **relationships as resources**, URI identities, writable fields, update preconditions, and error cases. Never document only success requests and leave clients guessing 409 or 412.
 
-Ví dụ rút gọn sử dụng OpenAPI 3.1 cho một phần API membership:
+Concise OpenAPI 3.1 example for part of the membership API:
 
 ~~~yaml
 openapi: 3.1.0
@@ -1072,7 +1072,7 @@ paths:
       - $ref: "#/components/parameters/teamId"
     get:
       operationId: listTeamMembers
-      summary: Liệt kê thành viên được phép xem
+      summary: List visible team members
       security:
         - bearerAuth: []
       parameters:
@@ -1089,26 +1089,26 @@ paths:
             type: string
       responses:
         "200":
-          description: Danh sách thành viên trong phạm vi quyền
+          description: Member list within permitted scope
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/MemberPage"
         "401":
-          description: Thiếu hoặc không có credential hợp lệ
+          description: Missing or invalid credentials
         "403":
-          description: Không đủ quyền liệt kê, nếu policy cho phép tiết lộ
+          description: Insufficient permission to list, if policy permits disclosure
         "404":
-          description: Team không có hoặc không được phép tiết lộ
+          description: Team absent or not permitted to disclose
     post:
       operationId: addTeamMember
-      summary: Tạo membership trong team
+      summary: Create a team membership
       security:
         - bearerAuth: []
       parameters:
         - name: Idempotency-Key
           in: header
-          description: Khóa chống tạo trùng theo hợp đồng dịch vụ
+          description: Deduplication key per service contract
           required: false
           schema:
             type: string
@@ -1122,7 +1122,7 @@ paths:
               $ref: "#/components/schemas/AddMember"
       responses:
         "201":
-          description: Đã tạo membership
+          description: Membership created
           headers:
             Location:
               schema:
@@ -1132,21 +1132,21 @@ paths:
               schema:
                 $ref: "#/components/schemas/Member"
         "200":
-          description: Kết quả đã tồn tại được trả lại khi replay idempotent
+          description: Existing result returned on idempotent replay
           content:
             application/json:
               schema:
                 $ref: "#/components/schemas/Member"
         "400":
-          description: Request sai cú pháp hoặc không hợp lệ
+          description: Malformed or invalid request
         "401":
-          description: Credential không hợp lệ
+          description: Invalid credentials
         "403":
-          description: Không được phép thêm thành viên hoặc gán role đích
+          description: Not allowed to add members or assign target role
         "404":
-          description: Team không có hoặc bị ẩn
+          description: Team absent or hidden
         "409":
-          description: Membership trùng hoặc xung đột nghiệp vụ
+          description: Duplicate membership or business conflict
   /v1/teams/{teamId}/members/{userId}:
     parameters:
       - $ref: "#/components/parameters/teamId"
@@ -1157,10 +1157,10 @@ paths:
         - bearerAuth: []
       responses:
         "200":
-          description: Membership được phép xem
+          description: Visible membership
           headers:
             ETag:
-              description: Validator mạnh của representation
+              description: Strong validator of the representation
               schema:
                 type: string
           content:
@@ -1168,19 +1168,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/Member"
         "401":
-          description: Credential không hợp lệ
+          description: Invalid credentials
         "404":
-          description: Membership không có hoặc không được tiết lộ
+          description: Membership absent or hidden
     patch:
       operationId: changeMemberRole
-      summary: Sửa role của membership có điều kiện
+      summary: Conditionally update membership role
       security:
         - bearerAuth: []
       parameters:
         - name: If-Match
           in: header
           required: true
-          description: Strong ETag trả về từ lần GET gần nhất
+          description: Strong ETag returned by latest GET
           schema:
             type: string
       requestBody:
@@ -1191,7 +1191,7 @@ paths:
               $ref: "#/components/schemas/ChangeRole"
       responses:
         "200":
-          description: Membership sau khi đổi role
+          description: Membership after role change
           headers:
             ETag:
               schema:
@@ -1201,19 +1201,19 @@ paths:
               schema:
                 $ref: "#/components/schemas/Member"
         "400":
-          description: Payload sai
+          description: Invalid payload
         "401":
-          description: Credential không hợp lệ
+          description: Invalid credentials
         "403":
-          description: Không được phép gán role đích
+          description: Not allowed to assign target role
         "404":
-          description: Membership không có hoặc bị ẩn
+          description: Membership absent or hidden
         "409":
-          description: Vi phạm bất biến nghiệp vụ, ví dụ LAST_OWNER
+          description: Business invariant violated, e.g., LAST_OWNER
         "412":
-          description: If-Match không khớp với representation hiện tại
+          description: If-Match does not match current representation
         "428":
-          description: Thiếu If-Match bắt buộc
+          description: Missing required If-Match
     delete:
       operationId: removeTeamMember
       security:
@@ -1226,19 +1226,19 @@ paths:
             type: string
       responses:
         "204":
-          description: Đã loại bỏ membership; không có response body
+          description: Membership removed; no response body
         "401":
-          description: Credential không hợp lệ
+          description: Invalid credentials
         "403":
-          description: Không có quyền loại bỏ thành viên
+          description: Not allowed to remove member
         "404":
-          description: Membership không có hoặc bị ẩn
+          description: Membership absent or hidden
         "409":
-          description: Bất biến LAST_OWNER hoặc trạng thái không cho xóa
+          description: LAST_OWNER invariant or state forbids removal
         "412":
-          description: If-Match không khớp
+          description: If-Match mismatch
         "428":
-          description: Thiếu If-Match bắt buộc
+          description: Missing required If-Match
 components:
   parameters:
     teamId:
@@ -1313,52 +1313,52 @@ components:
             - "null"
 ~~~
 
-Các UUID trong schema là **kiểu được chọn cho bản triển khai minh họa**; ví dụ URI team-42 ở các phần trước là ID giả lập dễ đọc, không phải UUID hợp lệ. Khi áp dụng vào dự án, hãy thay bằng định dạng ID thực tế và kiểm tra thông số OpenAPI khớp DTO/controller. OpenAPI ví dụ chỉ mô tả membership; role assignment và order item cần thêm paths, schemas, constraints riêng.
+UUIDs in the schema are **the type chosen for the sample implementation**; URI examples like team-42 earlier were readable placeholders, not valid UUIDs. When applying to a real project, align ID formats and verify OpenAPI parameters match DTOs/controllers. The sample OpenAPI covers only membership; role assignments and order items require their own paths, schemas, and constraints.
 
-**Cần thống nhất trước khi phát hành:**
+**Must be aligned before release:**
 
-- POST có yêu cầu Idempotency-Key hay chỉ hỗ trợ tùy chọn? Replay trả 201 nguyên bản hay 200 theo chính sách?
-- PUT upsert có được hỗ trợ hay chỉ POST + PATCH? Nếu hỗ trợ, công bố 201/200/204 và precondition.
-- PATCH dùng **application/json cho DTO riêng** hay **JSON Merge Patch**? Không dùng lẫn hai semantics.
-- Scope của ETag là membership, item hay Order aggregate? Client lấy ETag ở đâu?
-- Mã 403/404 thể hiện chính sách tiết lộ tài nguyên như thế nào?
-- 409 với LAST_OWNER, DUPLICATE_MEMBERSHIP và ORDER_PAID có **problem type/code** nào?
-- Cache-Control, pagination, sorting và filter có hành vi nhất quán giữa backend/CDN không?
+- Does POST require Idempotency-Key or support it optionally? Do replays return original 201 or 200 per policy?
+- Is PUT upsert supported, or only POST + PATCH? If supported, document 201/200/204 and preconditions.
+- Does PATCH use **application/json for a custom DTO** or **JSON Merge Patch**? Never mix both semantics.
+- Is the ETag scope membership, item, or the Order aggregate? Where do clients obtain ETags?
+- How do 403/404 reflect resource-disclosure policies?
+- Which **problem types/codes** apply to 409 errors like LAST_OWNER, DUPLICATE_MEMBERSHIP, and ORDER_PAID?
+- Are Cache-Control, pagination, sorting, and filtering consistent across backend and CDN?
 
-## 16. Kiểm thử REST API quan hệ với Java/Spring
+## 16. Testing relationship REST APIs with Java/Spring
 
-Thiết kế đúng phải được kiểm chứng ở **HTTP contract**, **database invariant** và **bảo mật**. Chỉ test controller trả 201 khi POST thành công chưa chứng minh được tránh duplicate, mất cập nhật hoặc leo thang quyền.
+Correct design must be verified across **HTTP contracts**, **database invariants**, and **security**. Testing only that a controller returns 201 on POST fails to prove duplicate prevention, lost-update protection, or privilege-escalation defenses.
 
-### 16.1. Ma trận kiểm thử bắt buộc
+### 16.1. Mandatory test matrix
 
-| Mã test | Tình huống | Kỳ vọng |
+| Test code | Scenario | Expectation |
 |---|---|---|
-| M01 | OWNER thêm một user chưa có trong team | 201 + Location + membership đúng |
-| M02 | Gửi lại cùng POST với **Idempotency-Key** và payload giống | Trả kết quả theo hợp đồng replay; DB chỉ có một membership |
-| M03 | Cùng key nhưng payload khác | 409 hoặc lỗi được tài liệu hóa; không sửa dữ liệu cũ |
-| M04 | Hai POST song song cùng teamId/userId không có key | Constraint ngăn tạo hai membership hiện hành |
-| M05 | Người ngoài tenant đọc membership | 404 trung tính nếu policy che giấu |
-| M06 | VIEWER tự đổi role thành OWNER | 403 hoặc 404 tùy visibility policy; DB không đổi |
-| M07 | OWNER đổi role hợp lệ với If-Match đang đúng | 200 + ETag mới; phiên bản tăng |
-| M08 | PATCH với If-Match đã cũ | 412; không ghi đè role vừa sửa |
-| M09 | PATCH không gửi If-Match khi policy bắt buộc | 428 |
-| M10 | Hai OWNER đồng thời cố hạ quyền hoặc rời team | Không giao dịch nào khiến team còn 0 OWNER |
-| M11 | DELETE membership hợp lệ | 204 không body; user account vẫn tồn tại |
-| M12 | DELETE membership không thuộc tenant | Không thay đổi dữ liệu; không lộ thông tin qua response |
-| M13 | API role assignment: ADMIN thường cố gán role vượt quyền | Từ chối, không tạo assignment |
-| M14 | Revoke một assignment nhưng user còn assignment khác | Quyền hiệu lực được tính theo chính sách, không xóa nhầm assignment khác |
-| I01 | POST item vào order DRAFT | 201; amount được **server tính**, không tin giá client |
-| I02 | PATCH item quantity = 3 với ETag cũ | 412; không làm sai total |
-| I03 | PATCH item thuộc order B qua URI order A | 404/ẩn, không đổi item |
-| I04 | PATCH/DELETE item khi order đã PAID | 409 hoặc trạng thái theo hợp đồng; không thay đổi hóa đơn lịch sử |
-| I05 | Hai client sửa hai item khác nhau cùng order | Tổng tiền cuối và version Order nhất quán |
-| C01 | GET members với cursor/filter của tenant khác | Cursor bị từ chối; không lộ count hoặc items |
-| C02 | 401/403/404 cho cùng route với các principal khác nhau | Chính sách authn/authz/visibility nhất quán |
-| C03 | GET/HEAD cùng membership | Trạng thái và header tương thích; HEAD không có body |
+| M01 | OWNER adds a user not yet in the team | 201 + Location + accurate membership |
+| M02 | Resend same POST with **Idempotency-Key** and identical payload | Returns result per replay contract; DB has only one membership |
+| M03 | Same key with different payload | 409 or documented error; existing data untouched |
+| M04 | Two parallel POSTs with same teamId/userId and no key | Constraint prevents creating two active memberships |
+| M05 | Non-tenant caller reads membership | Neutral 404 if hiding policy applies |
+| M06 | VIEWER attempts self-promotion to OWNER | 403 or 404 per visibility policy; DB unchanged |
+| M07 | OWNER validly changes role with matching If-Match | 200 + new ETag; version increments |
+| M08 | PATCH with stale If-Match | 412; newly updated role not overwritten |
+| M09 | PATCH without If-Match when policy requires it | 428 |
+| M10 | Two OWNERs concurrently try to demote or leave | Neither transaction leaves the team with 0 OWNERs |
+| M11 | Valid DELETE membership | 204 with no body; user account still exists |
+| M12 | DELETE membership outside tenant | No data altered; no existence leaked in response |
+| M13 | Role assignment API: regular ADMIN tries granting a restricted role | Rejected; no assignment created |
+| M14 | Revoking one assignment while user holds another | Effective permissions computed per policy without deleting other assignments |
+| I01 | POST item into DRAFT order | 201; amounts are **server-calculated**, never trusting client prices |
+| I02 | PATCH item quantity = 3 with stale ETag | 412; totals stay accurate |
+| I03 | PATCH item belonging to order B via order A URI | 404/hidden, item unchanged |
+| I04 | PATCH/DELETE item on a PAID order | 409 or contractual status; historical invoice untouched |
+| I05 | Two clients edit two different items on the same order | Final totals and Order version remain consistent |
+| C01 | GET members using cursor/filter from another tenant | Cursor rejected; leaks no counts or items |
+| C02 | 401/403/404 for same route across different principals | Authn/authz/visibility policies stay consistent |
+| C03 | GET/HEAD on same membership | Compatible statuses and headers; HEAD has no body |
 
-### 16.2. Ví dụ MockMvc có JWT giả lập
+### 16.2. MockMvc example with mocked JWT
 
-Giả sử test fixture đã tạo team và hai membership hợp lệ, service/repository thật trong cơ sở dữ liệu test. Mã sau là **phác thảo kiểm thử tích hợp**; các UUID, principal, helper seed và import cần được cung cấp trong test project.
+Assuming test fixtures seeded a team and two valid memberships, and real services/repositories run against a test database. The snippet is an **integration test sketch**; UUIDs, principals, seed helpers, and imports must be supplied in the test project.
 
 ~~~java
 @SpringBootTest
@@ -1407,154 +1407,154 @@ class MembershipApiContractTest {
 }
 ~~~
 
-**jwt() của spring-security-test** tạo principal trong test mà không tự kiểm chứng issuer, audience, chữ ký hoặc expiry của token thật. Cần bổ sung bài kiểm tra Resource Server với token sai/hết hạn, thiếu quyền và claim bất thường ở môi trường tích hợp. Fixture phải bảo đảm actor có **đúng quyền** cần thiết trong các test 412/428, nếu không lỗi 403 sẽ xảy ra trước khi kiểm tra ETag và làm test không đánh giá được điều cần kiểm.
+**`jwt()` from spring-security-test** injects a test principal without verifying real token signatures, issuers, audiences, or expirations. Add Resource Server integration tests covering malformed/expired tokens, missing scopes, and unusual claims. Fixtures must give the actor the **exact permissions** required for 412/428 tests; otherwise 403 triggers before ETag checks and invalidates what the test intended to verify.
 
-### 16.3. Kiểm thử cạnh tranh và side effect
+### 16.3. Concurrency and side-effect testing
 
-Một bài test đồng thời hữu ích là tạo team có **hai OWNER**, sau đó mở hai transaction làm cả hai yêu cầu hạ quyền cùng lúc. Dùng barrier/concurrency harness ở tầng service hoặc database thực phù hợp để tăng xác suất tái hiện race. Kỳ vọng cuối cùng có **ít nhất một OWNER** và một yêu cầu bị từ chối/đợi theo thiết kế. Test chỉ chạy tuần tự hai lần **không đủ** để chứng minh invariant nguyên tử.
+A valuable concurrency test seeds a team with **two OWNERs**, then starts two transactions where both concurrently request demotion. Use a barrier/concurrency harness against the service or real database to increase race reproduction probability. Expect **at least one OWNER** remaining and one request rejected/blocked per design. Running two sequential calls **is not enough** to prove atomic invariants.
 
-Đối với idempotency:
+For idempotency:
 
-1. Gửi POST tạo item với key K; giả lập **mất response sau commit**.
-2. Gửi lại POST cùng key K, cùng request body.
-3. Xác nhận chỉ có một tác động nghiệp vụ và response đúng hợp đồng.
-4. Gửi key K với body khác, xác nhận lỗi và không thay đổi item cũ.
-5. Gửi **key khác** cùng product với chính sách cho phép nhiều line để xác nhận hệ thống phân biệt ý định khác nhau.
+1. Send POST to add an item with key K; simulate **dropped response after commit**.
+2. Resend POST with the same key K and body.
+3. Confirm only one business effect occurred and the response follows the contract.
+4. Send key K with a different body; confirm error without modifying the existing item.
+5. Send a **different key** with the same product under a multi-line policy to confirm distinct intents are distinguished.
 
-Khi có event downstream, kiểm thử consumer lặp và outbox để xác minh **không gửi email mời, thu tiền hoặc ghi audit nghiệp vụ nhiều lần** ngoài thiết kế. Audit log có thể ghi nhiều lần **request đến** cho mục đích an ninh, nhưng không được nhầm với nhiều lần **membership được tạo**.
+When downstream events exist, test repeated consumers and the outbox to confirm **invite emails, charges, or business audits are never duplicated** unexpectedly. Audit logs may log multiple **incoming HTTP requests** for security, yet must never confuse them with multiple **memberships created**.
 
-## 17. Bài tập thiết kế API quan hệ
+## 17. Relationship API design exercises
 
-### Bài tập A — Quản lý thành viên của nhóm
+### Exercise A — Managing team memberships
 
-**Yêu cầu:** một ứng dụng quản lý công việc có TEAM, USER và MEMBERSHIP. Một nhóm có tối thiểu một OWNER, tối đa 200 ACTIVE members. Người mới phải **chấp nhận lời mời** mới được tham gia. OWNER có thể mời người, nâng role thành EDITOR và gỡ thành viên. Người ngoài team không được suy ra team có tồn tại hay không.
+**Requirements:** a task management app has TEAM, USER, and MEMBERSHIP. A team must have at least one OWNER and at most 200 ACTIVE members. New users must **accept an invitation** before joining. OWNERs can invite members, promote roles to EDITOR, and remove members. Non-team members must never infer whether a team exists.
 
-Hãy thiết kế:
+Design:
 
-1. URI và phương thức để **mời**, **xem trạng thái lời mời**, **chấp nhận**, **xem danh sách thành viên**, **đổi role** và **gỡ thành viên**.
-2. Mã trạng thái khi lời mời đã được gửi nhưng chưa chấp nhận, khi bị hết hạn, khi người ngoài tenant truy cập team.
-3. Cách ngăn **hai OWNER đồng thời tự xóa** hoặc hạ quyền.
-4. Chính sách pagination và cache của danh sách member.
+1. URIs and methods to **invite**, **check invitation status**, **accept**, **list members**, **change role**, and **remove member**.
+2. Status codes when an invitation is sent but unaccepted, when expired, and when an outsider queries the team.
+3. How to prevent **two OWNERs from concurrently removing themselves** or demoting themselves.
+4. Pagination and caching policies for the member list.
 
-**Phương án tham khảo:**
+**Reference solution:**
 
-| Hành động | URI | Method | Hành vi |
+| Action | URI | Method | Behavior |
 |---|---|---|---|
-| Tạo lời mời | /v1/teams/{id}/invitations | POST | 201 + Location của invitation, trạng thái PENDING |
-| Xem lời mời | /v1/teams/{id}/invitations/{invitationId} | GET | 200 cho người được quyền xem, 404 khi bị ẩn |
-| Chấp nhận | /v1/invitations/{id}/acceptances | POST | 201/200 theo hợp đồng khi chấp nhận và tạo membership; idempotency bảo vệ retry |
-| Xem thành viên | /v1/teams/{id}/members | GET | 200 với cursor/limit sau khi xác thực và kiểm tra team |
-| Đổi role | /v1/teams/{id}/members/{userId} | PATCH | 200 + ETag; 412 nếu version cũ, 409 nếu phá invariant |
-| Gỡ thành viên | /v1/teams/{id}/members/{userId} | DELETE | 204; chỉ xóa quan hệ, không xóa USER |
+| Create invitation | /v1/teams/{id}/invitations | POST | 201 + invitation Location, PENDING status |
+| View invitation | /v1/teams/{id}/invitations/{invitationId} | GET | 200 for authorized viewers, 404 when hidden |
+| Accept | /v1/invitations/{id}/acceptances | POST | 201/200 per contract on acceptance & membership creation; idempotency guards retries |
+| List members | /v1/teams/{id}/members | GET | 200 with cursor/limit after auth and team check |
+| Change role | /v1/teams/{id}/members/{userId} | PATCH | 200 + ETag; 412 on stale version, 409 if invariant breaks |
+| Remove member | /v1/teams/{id}/members/{userId} | DELETE | 204; deletes relation only, not USER |
 
-**Lời mời PENDING** không đồng nghĩa ACTIVE membership, vì vậy không trả member ACTIVE ngay sau POST invitation. Invitation hết hạn trả trạng thái nghiệp vụ phù hợp cho người có quyền, còn việc thực hiện acceptance có thể trả 409 hoặc 422 theo hợp đồng thay vì lén khôi phục lời mời. Người ngoài tenant nhận 404 trung tính tại resource được bảo vệ theo chính sách ẩn.
+A **PENDING invitation** does not equal an ACTIVE membership, so never return an ACTIVE member right after POST invitation. Expired invitations return an appropriate business status to authorized viewers, while attempting acceptance can return 409 or 422 per contract instead of silently reviving the invite. Outsiders receive neutral 404 on protected resources per hiding policy.
 
-Để bảo vệ OWNER cuối cùng, đồng bộ thao tác thay đổi role, suspend, remove ở **cấp team**, chẳng hạn transaction khóa bản ghi team và kiểm tra số ACTIVE OWNER trước khi commit. Danh sách member dùng cursor/keyset với sort ổn định, chỉ xét scope team được phép xem; **Cache-Control: no-store** nếu có thông tin nội bộ.
+To protect the last OWNER, synchronize role-change, suspend, and remove operations at the **team level**, e.g., a transaction locking the team row and checking ACTIVE OWNER count before commit. Member lists use cursor/keyset pagination with stable sorting scoped to visible teams; **Cache-Control: no-store** if containing internal details.
 
-### Bài tập B — Quyền theo dự án
+### Exercise B — Project-scoped permissions
 
-**Yêu cầu:** người dùng có thể có cả REPORT_VIEWER và DEPLOYER trong project A nhưng chỉ REPORT_VIEWER trong project B. Chỉ PROJECT_OWNER mới được gán DEPLOYER; có thể thu hồi từng role mà không đụng role khác.
+**Requirements:** users can hold both REPORT_VIEWER and DEPLOYER in project A yet only REPORT_VIEWER in project B. Only PROJECT_OWNER can assign DEPLOYER; roles must be revocable individually without touching others.
 
-Câu hỏi:
+Questions:
 
-1. Dùng một trường role trong USER có đúng không?
-2. Chọn composite URI theo user+role hay server-generated assignmentId?
-3. Khi thu hồi một assignment, có thể kết luận người đó mất mọi quyền đọc report không?
-4. Một admin project A có được gán quyền cho project B nếu biết ID?
+1. Is a single role field on USER adequate?
+2. Choose between a composite user+role URI vs. server-generated assignmentId?
+3. When revoking one assignment, can we conclude the user lost all report-read access?
+4. Can an admin of project A assign permissions on project B if they learn its ID?
 
-**Lời giải:** role toàn cục trên USER không biểu đạt quyền **theo project**. Dùng ROLE_ASSIGNMENT trong scope project; nếu cặp projectId/principalId/roleKey là duy nhất và ổn định thì composite URI có thể dùng, nhưng assignmentId riêng linh hoạt hơn khi lưu lịch sử/hiệu lực. Thu hồi một assignment **không chứng minh** mất quyền nếu người dùng còn các nguồn cấp quyền khác. Phải kiểm tra quyền thực hiện với **projectId được xác thực**, không chỉ tin URI hoặc biết assignmentId.
+**Answers:** a global role on USER cannot express **project-scoped** permissions. Use ROLE_ASSIGNMENT scoped to projects; if projectId/principalId/roleKey is unique and stable, a composite URI works, though a dedicated assignmentId is more flexible for histories/effective windows. Revoking one assignment **does not prove** lost access if the user retains other grants. Always verify actor permissions against the **verified projectId**, never trusting the URI or knowledge of assignmentId alone.
 
-### Bài tập C — Thêm mặt hàng trong đơn nháp
+### Exercise C — Adding items to a draft order
 
-**Yêu cầu:** mỗi order DRAFT cho phép một dòng với mỗi product/variant, quantity từ 1 đến 99. Server tính giá; một đơn có thể được hai cửa sổ trình duyệt sửa cùng lúc. Khi order PAID không được sửa item.
+**Requirements:** each DRAFT order allows one line per product/variant, quantity 1 to 99. The server calculates prices; two browser tabs can edit one order concurrently. PAID orders cannot have items edited.
 
-Thiết kế REST và cách xử lý:
+Design REST endpoints and handle:
 
-1. Client thêm product P hai lần do timeout sau khi request đầu thành công.
-2. Client A và B cùng đọc quantity 2, A đổi thành 3, B đổi thành 5.
-3. Client đổi quantity thành 0 hoặc -3.
-4. Client gửi PATCH quantity cho item ở order của người khác.
-5. Client gửi unitPrice tự chọn thấp hơn giá hiện hành.
+1. Client adds product P twice due to timeout after the first request succeeded.
+2. Clients A and B both read quantity 2; A sets 3, B sets 5.
+3. Client sets quantity to 0 or -3.
+4. Client sends PATCH quantity for an item in someone else's order.
+5. Client sends a unitPrice lower than the current catalog price.
 
-**Phương án tham khảo:**
+**Reference solution:**
 
-- **POST /v1/orders/{orderId}/items** nhận productId, variantId, quantity; dùng **Idempotency-Key** để nhận biết request bị lặp và constraint duy nhất theo order/product/variant để bảo vệ mô hình một dòng.
-- **PATCH /v1/orders/{orderId}/items/{itemId}** nhận quantity tuyệt đối và **If-Match**; B dùng version cũ được trả 412, tải lại và quyết định có sửa tiếp. Transaction cập nhật cả line item và tổng tiền ở cấp Order aggregate.
-- Quantity ngoài 1–99 trả 422 hoặc 400 theo hợp đồng; **quantity = 0** không tự động hiểu là xóa nếu API chỉ nhận 1–99, client nên gọi DELETE. Nếu nghiệp vụ muốn coi 0 là xóa, phải công bố rõ.
-- Item ngoài order/tenant được ẩn bằng 404; không cho cross-order update.
-- Server không nhận unitPrice/lineTotal như trường có thể ghi; tự xác định giá/thuế/giảm giá và kiểm soát tính toàn vẹn.
-- Khi Order PAID, trả 409 cho sửa item và hướng người dùng đến luồng thay đổi/trả hàng riêng nếu nghiệp vụ có.
+- **POST /v1/orders/{orderId}/items** accepts productId, variantId, quantity; uses **Idempotency-Key** to detect retries and a unique constraint on order/product/variant to enforce single-line rules.
+- **PATCH /v1/orders/{orderId}/items/{itemId}** accepts absolute quantity and **If-Match**; B sending a stale version gets 412, reloads, and decides whether to re-edit. Transaction updates both the line item and Order aggregate totals.
+- Quantities outside 1–99 return 422 or 400 per contract; **quantity = 0** should not silently delete if valid range is 1–99—clients should call DELETE. If zero means delete, document it explicitly.
+- Items outside the order/tenant are hidden with 404; forbid cross-order edits.
+- Server rejects or ignores client-sent unitPrice/lineTotal; calculates prices/taxes/discounts authoritatively and protects integrity.
+- On PAID orders, return 409 for item edits and direct users to dedicated amendment/return flows if available.
 
-### Câu hỏi tự kiểm tra nhanh
+### Quick self-check questions
 
-**1.** POST /teams/42/members với payload userId=7 có nhất thiết tạo relation mới mỗi lần gọi?  
-**Trả lời:** không; hành vi phụ thuộc unique constraint, idempotency key và hợp đồng duplicate. POST không mặc định idempotent.
+**1.** Does POST /teams/42/members with userId=7 always create a new relation on every call?  
+**Answer:** no; behavior depends on unique constraints, idempotency keys, and duplicate contracts. POST is not inherently idempotent.
 
-**2.** DELETE /teams/42/members/7 có xóa account USER 7?  
-**Trả lời:** không; URI thể hiện xóa quan hệ membership của user đó với team.
+**2.** Does DELETE /teams/42/members/7 delete USER 7's account?  
+**Answer:** no; the URI refers to removing that user's membership relation with the team.
 
-**3.** Client gửi PATCH role với If-Match cũ và server phát hiện version khác, mã nào phản ánh tiền điều kiện không đạt?  
-**Trả lời:** 412 Precondition Failed.
+**3.** Client sends PATCH role with a stale If-Match and the server detects a newer version; which code reflects the unmet precondition?  
+**Answer:** 412 Precondition Failed.
 
-**4.** Nếu last OWNER còn lại muốn rời team, nên trả 404 hay 409?  
-**Trả lời:** 409 Conflict là phù hợp khi caller có quyền biết resource, nhưng bất biến nghiệp vụ cấm thực hiện.
+**4.** If the last remaining OWNER tries to leave the team, return 404 or 409?  
+**Answer:** 409 Conflict is appropriate when the caller is authorized to see the resource, yet a business invariant forbids the transition.
 
-**5.** Có thể dùng 401 thay mọi 403 và 404?  
-**Trả lời:** không. 401 xử lý thiếu/không hợp lệ xác thực; 403 xử lý bị cấm thao tác; 404 có thể được dùng để ẩn resource ngoài phạm vi.
+**5.** Can 401 replace all 403 and 404 responses?  
+**Answer:** no. 401 handles missing/invalid authentication; 403 handles forbidden actions; 404 can hide out-of-scope resources.
 
-**6.** Hai order item khác nhau có ETag riêng là đủ bảo đảm order.total luôn đúng?  
-**Trả lời:** chưa đủ; cần bảo vệ aggregate Order và cập nhật tổng tiền nhất quán trong transaction hoặc cơ chế tương đương.
+**6.** Is giving two order items separate ETags enough to keep order.total accurate?  
+**Answer:** not enough; protect the Order aggregate and update totals consistently inside a transaction or equivalent mechanism.
 
-## 18. Những phản mẫu thiết kế thường gặp
+## 18. Common design anti-patterns
 
-| Phản mẫu | Rủi ro | Cách cải thiện |
+| Anti-pattern | Risk | Remedy |
 |---|---|---|
-| Xem membership là một mảng userIds không có danh tính | Khó có role, trạng thái, version, audit | Model membership thành resource khi có vòng đời riêng |
-| POST /users/{id}/makeAdmin cho bất kỳ client | Endpoint động từ mơ hồ, dễ tự nâng quyền | Role assignment hoặc membership role với policy rõ |
-| Xóa membership bằng DELETE /users/{id} | Có thể xóa sai tài khoản toàn cục | DELETE URI relation trong team |
-| PATCH toàn bộ TEAM để đổi một membership | Ghi đè danh sách do sửa đồng thời, payload lớn | PATCH relation riêng với ETag |
-| Không có unique constraint cho cặp team/user | Retry/race tạo hai membership ACTIVE | Unique constraint phù hợp, transaction, idempotency |
-| Gán OWNER dựa vào role client tự gửi | Privilege escalation | Kiểm tra caller, role đích, scope trong service |
-| Chỉ dùng @Version cho từng membership để giữ ít nhất một OWNER | Hai hàng OWNER khác nhau vẫn có thể bị hạ đồng thời | Đồng bộ invariant ở cấp team |
-| Đọc order item bằng itemId nhưng không kiểm tra orderId | BOLA/IDOR, có thể sửa item của người khác | Truy vấn orderId + itemId + scope hợp lệ |
-| Cho client sửa unitPrice/total | Gian lận giá hoặc total không nhất quán | Tính tại server, snapshot theo nghiệp vụ |
-| POST item tự tăng quantity khi client retry | Quantity tăng hai lần | Idempotency-Key hoặc contract PUT absolute state |
-| Trả 200 khi thay đổi quyền đã bị từ chối | Client hiểu sai kết quả, mất khả năng quan sát | Mã lỗi 403/409/412/422 nhất quán |
-| Trả 204 kèm body JSON | Vi phạm semantics của 204 | 204 không body; dùng 200 nếu cần representation |
-| Dùng If-Match nhưng UPDATE không điều kiện | Lost update vẫn xảy ra | So sánh version tại thời điểm ghi DB |
-| Trả 403 cho ID tồn tại ngoài tenant, 404 cho ID không tồn tại | Lộ ID hợp lệ của tenant khác | Chính sách ẩn 404 chung khi phù hợp |
-| Cache permission/role assignment như nội dung công khai | Quyền cũ còn hiệu lực hoặc rò rỉ giữa tenant | Cache-Control và invalidation theo scope/quyền |
-| Thêm URI lồng 6–7 cấp cho mọi relation | Đường dẫn khó quản lý, cột ID lặp, tài nguyên độc lập bị phụ thuộc giả | URI theo scope cần thiết hoặc resource có ID riêng |
+| Treating membership as an unidentifiable array of userIds | Hard to track roles, status, versions, audits | Model membership as a resource when it has its own lifecycle |
+| POST /users/{id}/makeAdmin for arbitrary clients | Ambiguous verb endpoint, easy self-escalation | Role assignment or membership role with clear policies |
+| Removing membership via DELETE /users/{id} | Risk of deleting the global account by mistake | DELETE the relation URI within the team |
+| PATCHing the whole TEAM to update one membership | Concurrent edits overwrite lists; bloated payloads | PATCH the individual relation with ETag |
+| Missing unique constraint on team/user pair | Retries/races create duplicate ACTIVE memberships | Appropriate unique constraint, transactions, idempotency |
+| Assigning OWNER from client-sent role blindly | Privilege escalation | Verify caller, target role, and scope in service |
+| Using @Version per membership alone to keep at least one OWNER | Two different OWNER rows can still be demoted simultaneously | Synchronize invariant at the team level |
+| Reading order item by itemId without checking orderId | BOLA/IDOR allowing edits to someone else's items | Query by orderId + itemId + valid scope |
+| Allowing clients to edit unitPrice/total | Price tampering or inconsistent totals | Compute server-side; snapshot per business rules |
+| POST item incrementing quantity on retries | Quantity doubles | Idempotency-Key or PUT absolute state contract |
+| Returning 200 when permission change was denied | Client misreads outcome; poor observability | Consistent 403/409/412/422 error codes |
+| Returning 204 with a JSON body | Violates 204 semantics | 204 has no body; use 200 if returning representation |
+| Accepting If-Match yet running unconditional UPDATE | Lost updates still occur | Compare version at DB write time |
+| Returning 403 for foreign-tenant IDs and 404 for absent IDs | Leaks valid IDs across tenants | Uniform 404 hiding policy where appropriate |
+| Caching permissions/role assignments as public content | Stale permissions stay active or leak across tenants | Scope/permission-aware Cache-Control and invalidation |
+| Nesting URIs 6–7 levels deep for every relation | Unwieldy paths, repeated IDs, false coupling | Scope-appropriate URIs or resources with standalone IDs |
 
-## 19. Checklist thiết kế và tài liệu tham khảo
+## 19. Design checklist and references
 
-### Checklist trước khi chốt hợp đồng API
+### Pre-contract-freeze checklist
 
-- [ ] Đã xác định **entity gốc, association resource, owner/tenant và scope** của từng quan hệ.
-- [ ] URI định danh chính xác **relation**; DELETE relation không vô tình xóa entity hai đầu.
-- [ ] Chọn **composite key hay relation ID riêng** dựa trên nghiệp vụ và lịch sử.
-- [ ] Dùng GET/POST/PUT/PATCH/DELETE theo semantics; công bố 201 Location, 200, 204, 202 khi thích hợp.
-- [ ] POST tạo relation có chính sách **duplicate, Idempotency-Key và unique constraint**.
-- [ ] Nếu hỗ trợ PUT upsert, đã định nghĩa **full replacement**, điều kiện tạo và status khi replay.
-- [ ] PATCH nêu rõ **media type, trường được sửa, null/absent và ETag**; không nhầm JSON tùy chỉnh với Merge Patch.
-- [ ] DELETE và PATCH có bảo vệ **owner cuối cùng, order đã chốt và trạng thái workflow**.
-- [ ] Kiểm tra **parent + relation + target** trong phạm vi tenant, principal và role đích.
-- [ ] Không cho **mass assignment, tự nâng role, thay đổi giá/tổng tiền do client gửi**.
-- [ ] Đặt **transaction/locking đúng ranh giới aggregate** để chống race và lost update.
-- [ ] Thiết kế 400/401/403/404/409/412/422/428 và **application/problem+json** nhất quán.
-- [ ] Có pagination/filter/sort hợp lệ và không lộ count, cursor, data của tenant khác.
-- [ ] Cache-Control, invalidation, quyền hiệu lực và khả năng thu hồi role được cân nhắc.
-- [ ] OpenAPI mô tả resource schema, header điều kiện, status và trường chỉ đọc.
-- [ ] Test đầy đủ positive, negative, duplicate/retry, concurrent update, cross-tenant và side effect.
-- [ ] Audit, metrics, trace, rate limit và reconciliation đủ để vận hành, không làm rò dữ liệu nhạy cảm.
+- [ ] Identified **core entities, association resources, owner/tenant, and scope** for each relationship.
+- [ ] URIs unambiguously identify the **relation**; DELETE relation never accidentally deletes endpoint entities.
+- [ ] Chose **composite key vs. standalone relation ID** based on domain rules and history needs.
+- [ ] Used GET/POST/PUT/PATCH/DELETE per semantics; specified 201 Location, 200, 204, 202 as appropriate.
+- [ ] Relation-creating POST defines **duplicate policy, Idempotency-Key, and unique constraints**.
+- [ ] If supporting PUT upsert, defined **full replacement**, creation preconditions, and replay statuses.
+- [ ] PATCH specifies **media type, editable fields, null/omitted rules, and ETag**; never conflates custom JSON with Merge Patch.
+- [ ] DELETE and PATCH guard **last owner, finalized orders, and workflow states**.
+- [ ] Verified **parent + relation + target** within tenant, principal, and target-role scopes.
+- [ ] Blocked **mass assignment, self-promotion, and client-supplied prices/totals**.
+- [ ] Placed **transactions/locks at the right aggregate boundary** to prevent races and lost updates.
+- [ ] Standardized 400/401/403/404/409/412/422/428 and **application/problem+json**.
+- [ ] Validated pagination/filtering/sorting without leaking cross-tenant counts, cursors, or items.
+- [ ] Accounted for Cache-Control, invalidation, effective permissions, and role revocation latency.
+- [ ] OpenAPI documents resource schemas, conditional headers, statuses, and read-only fields.
+- [ ] Tests cover positive, negative, duplicate/retry, concurrent updates, cross-tenant access, and side effects.
+- [ ] Auditing, metrics, tracing, rate limits, and reconciliation support operations without leaking sensitive data.
 
-### Tài liệu kỹ thuật để đào sâu
+### Technical specifications for deeper study
 
 - **RFC 9110 — HTTP Semantics:** GET, POST, PUT, DELETE, 201/204, ETag, If-Match, If-None-Match, 409, 412. [RFC 9110](https://www.rfc-editor.org/rfc/rfc9110)
-- **RFC 5789 — PATCH Method for HTTP:** semantics của PATCH, ví dụ và điều kiện áp dụng. [RFC 5789](https://www.rfc-editor.org/rfc/rfc5789)
-- **RFC 7396 — JSON Merge Patch:** khác biệt giữa trường vắng và null. [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396)
-- **RFC 9457 — Problem Details for HTTP APIs:** định dạng lỗi có cấu trúc. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
-- **RFC 6585 — Additional HTTP Status Codes:** 428 Precondition Required và 429 Too Many Requests. [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585)
-- **OpenAPI Specification 3.1:** mô tả schema, path, header, security và response. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0)
+- **RFC 5789 — PATCH Method for HTTP:** PATCH semantics, examples, and conditions. [RFC 5789](https://www.rfc-editor.org/rfc/rfc5789)
+- **RFC 7396 — JSON Merge Patch:** difference between omitted fields and null. [RFC 7396](https://www.rfc-editor.org/rfc/rfc7396)
+- **RFC 9457 — Problem Details for HTTP APIs:** structured error format. [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457)
+- **RFC 6585 — Additional HTTP Status Codes:** 428 Precondition Required and 429 Too Many Requests. [RFC 6585](https://www.rfc-editor.org/rfc/rfc6585)
+- **OpenAPI Specification 3.1:** describing schemas, paths, headers, security, and responses. [OpenAPI 3.1](https://spec.openapis.org/oas/v3.1.0)
 
-**Điểm cốt lõi:** quan hệ như **thành viên, quyền và mặt hàng** thường có danh tính, trạng thái, quy tắc và rủi ro riêng. Thiết kế chúng như resource có hợp đồng rõ ràng giúp client thao tác nhất quán bằng HTTP, server bảo vệ được quyền và bất biến nghiệp vụ, và cả hệ thống chống chịu tốt hơn với retry, cạnh tranh đồng thời và thay đổi theo thời gian.
+**Core takeaway:** relationships such as **memberships, permissions, and order items** often carry their own identities, states, rules, and risks. Designing them as explicit resources with clear contracts enables clients to interact consistently over HTTP, allows servers to safeguard permissions and business invariants, and keeps the system resilient against retries, concurrency contention, and evolution over time.

@@ -1,13 +1,13 @@
-# Quản lý thông tin kết nối và mã hóa đường truyền
+# Managing Connection Credentials and Transport Encryption
 
-MyBatis sử dụng kết nối JDBC do `DataSource` cung cấp. Vì vậy, tên đăng nhập, mật khẩu, địa chỉ database và cấu hình TLS cần được quản lý ở ranh giới tạo kết nối, thay vì đặt rải rác trong mapper hoặc SQL.
+MyBatis uses JDBC connections supplied by a `DataSource`. Therefore, usernames, passwords, database addresses, and TLS configuration must be managed at the connection creation boundary rather than scattered across mappers or SQL.
 
-Một kết nối được bảo vệ cần đồng thời trả lời hai câu hỏi: ứng dụng lấy thông tin xác thực từ đâu và làm cách nào biết mình đang nói chuyện với đúng máy chủ qua một đường truyền được bảo vệ. Chỉ giữ mật khẩu ngoài mã nguồn hoặc chỉ bật một cờ có tên `ssl` chưa đủ để kết luận cả hai yêu cầu đã được đáp ứng.
+A secured connection must answer two questions simultaneously: where does the application obtain credentials, and how does it verify it is talking to the right server over a protected transport channel? Keeping passwords out of source code alone, or enabling a single flag named `ssl`, is not enough to conclude both requirements are satisfied.
 
-## 1. Xác định nơi chịu trách nhiệm
+## 1. Identify where responsibility lies
 
 ```text
-Nguồn bí mật và cấu hình triển khai
+Secret source and deployment config
                 |
                 v
       DataSource / connection pool
@@ -15,35 +15,35 @@ Nguồn bí mật và cấu hình triển khai
                 v
             JDBC driver
                 |
-                | TLS và xác thực database
+                | TLS and database authentication
                 v
-          Database hoặc proxy
+          Database or proxy
                 ^
                 |
-        Kết nối được MyBatis sử dụng
+        Connection used by MyBatis
 ```
 
-Trong ứng dụng Spring Boot, datasource thường được cấu hình ở tầng ứng dụng và cấp cho MyBatis. Không nên tạo thêm một pool riêng trong cấu hình MyBatis chỉ để truyền lại cùng bộ thông tin kết nối.
+In Spring Boot applications, the datasource is typically configured at the application layer and handed to MyBatis. Do not create a second pool inside MyBatis config just to repeat the same connection details.
 
-Với MyBatis độc lập, `Environment` và datasource là nơi liên quan. Mapper XML chỉ nên chứa logic SQL và ánh xạ; không chứa mật khẩu, private key hoặc thông tin xác thực của một kết nối riêng.
+In standalone MyBatis, `Environment` and the datasource are the relevant place. Mapper XML should contain only SQL logic and mappings; never embed passwords, private keys, or connection credentials.
 
-## 2. Phân loại thông tin kết nối
+## 2. Classify connection information
 
-| Thông tin | Cách nhìn nhận |
+| Information | How to treat it |
 |---|---|
-| Mật khẩu database | Bí mật xác thực |
-| Token truy cập ngắn hạn | Bí mật có thời hạn và vòng đời làm mới |
-| Private key phía client | Bí mật cần kiểm soát quyền đọc và sử dụng |
-| Trust bundle hoặc CA certificate | Thường không cần giữ bí mật như private key nhưng phải bảo vệ tính toàn vẹn |
-| JDBC URL | Có thể chứa topology, tên database và cả bí mật nếu cấu hình sai |
-| Username | Có thể là thông tin vận hành nhạy cảm, không nên công bố tùy ý |
-| Tên host, schema | Không tự là mật khẩu nhưng có thể tiết lộ cấu trúc hệ thống |
+| Database password | Authentication secret |
+| Short-lived access token | Secret with expiration and refresh lifecycle |
+| Client private key | Secret requiring strict read and usage controls |
+| Trust bundle or CA certificate | Usually does not require secrecy like a private key, but integrity must be protected |
+| JDBC URL | May reveal topology, database names, and even secrets if misconfigured |
+| Username | Can be sensitive operational info; do not publish freely |
+| Hostname, schema | Not a password itself, yet can disclose system structure |
 
-Không coi toàn bộ URL là một giá trị được phép log. Một số cấu hình đặt username, password, token hoặc tham số bảo mật trong query string của URL. Khi đó một thông báo lỗi tưởng chỉ chứa “địa chỉ kết nối” có thể làm lộ bí mật.
+Never treat an entire URL as safe to log. Some setups place usernames, passwords, tokens, or security parameters in the URL query string. An error message seemingly containing only a "connection address" could then leak secrets.
 
-## 3. Không lưu mật khẩu thật trong mã nguồn
+## 3. Never store real passwords in source code
 
-Ví dụ cần tránh:
+Example to avoid:
 
 ```yaml
 spring:
@@ -53,30 +53,30 @@ spring:
     password: REAL_PASSWORD_HERE
 ```
 
-Chuỗi minh họa không phải mật khẩu thật, nhưng cách tổ chức trên dễ dẫn đến việc commit thông tin xác thực, sao chép vào image, artifact hoặc chia sẻ qua bản chụp cấu hình.
+The placeholder string is not a real password, yet organizing config this way easily leads to committing credentials, baking them into images/artifacts, or sharing them in config snapshots.
 
-Nguồn bí mật có thể là:
+Secret sources can include:
 
-- Secret manager của nền tảng triển khai.
-- Một file được mount với quyền đọc giới hạn.
-- Cơ chế định danh workload hoặc token của nhà cung cấp database.
-- Biến môi trường được hệ thống triển khai cấp trong phạm vi phù hợp.
+- Deployment platform secret manager.
+- A mounted file with restricted read permissions.
+- Workload identity or database-provider token mechanisms.
+- Environment variables injected by the deployment platform within appropriate scope.
 
-Lựa chọn phụ thuộc môi trường. Biến môi trường là một cách đưa bí mật vào tiến trình, không phải một cơ chế mã hóa bí mật; nó vẫn có thể xuất hiện trong công cụ quản trị, dump hoặc script chẩn đoán nếu không kiểm soát.
+Choice depends on the environment. Environment variables are a mechanism for passing secrets into a process, not an encryption mechanism; they can still appear in admin tools, dumps, or diagnostic scripts if uncontrolled.
 
-Tương tự, đổi mật khẩu thành Base64 hoặc một chuỗi “mã hóa” với khóa giải mã nằm ngay cạnh cấu hình không tạo ra ranh giới bảo vệ đáng tin cậy.
+Likewise, encoding a password in Base64 or an "encrypted" string with the decryption key sitting right next to the config does not establish a trustworthy security boundary.
 
-## 4. Cấu hình thiếu bí mật nên thất bại rõ ràng
+## 4. Missing secret configuration should fail clearly
 
-Không nên dùng một mật khẩu dự phòng như:
+Never fall back to a default password like:
 
 ```text
-Nếu không có APP_DB_PASSWORD thì dùng mật khẩu mặc định.
+If APP_DB_PASSWORD is missing, use a default password.
 ```
 
-Điều đó dễ làm môi trường mới vô tình sử dụng một tài khoản hoặc bí mật không đúng dự kiến. Với ứng dụng cần database, thiếu cấu hình bắt buộc nên làm khởi tạo datasource thất bại theo cách có thể chẩn đoán mà không xuất giá trị bí mật.
+That easily causes new environments to silently connect with an unintended account or secret. For applications requiring a database, missing mandatory config should cause datasource initialization to fail diagnosably without printing secret values.
 
-Các thông tin có thể ghi nhận an toàn hơn gồm:
+Safer details to record include:
 
 ```text
 component=database
@@ -84,24 +84,24 @@ reason=missing_required_credential
 configurationKey=APP_DB_PASSWORD
 ```
 
-Không ghi giá trị của key đó, không dump toàn bộ environment và không in toàn bộ object cấu hình datasource khi khởi động thất bại.
+Never log the key's value, dump the full environment, or print the entire datasource config object when startup fails.
 
-## 5. TLS cần bảo vệ cả đường truyền và danh tính máy chủ
+## 5. TLS must protect both transport and server identity
 
-Các yêu cầu cốt lõi gồm:
+Core requirements include:
 
-1. Dữ liệu được mã hóa trên chặng kết nối cần bảo vệ.
-2. Chứng chỉ máy chủ được kiểm tra với nguồn tin cậy đã cấu hình.
-3. Tên máy chủ kết nối khớp danh tính trong chứng chỉ.
-4. Khi một yêu cầu không đạt, kết nối bị từ chối theo chính sách, không tự hạ xuống kết nối không được bảo vệ.
+1. Data is encrypted across the network leg needing protection.
+2. The server certificate is verified against a configured trust source.
+3. The connected hostname matches the identity in the certificate.
+4. When any requirement fails, the connection is rejected per policy rather than silently downgrading to an unprotected connection.
 
-Mã hóa nhưng không xác minh danh tính máy chủ có thể khiến ứng dụng thiết lập một kênh mã hóa tới một đầu cuối không mong muốn. Vì vậy, cần kiểm tra chính xác chế độ xác minh của driver.
+Encrypting without verifying server identity can allow the application to establish an encrypted channel to an unintended endpoint. Therefore, verify the driver's exact verification mode.
 
-Tên option như `ssl`, `sslmode`, `sslMode`, `encrypt` hoặc thuộc tính trust không có ý nghĩa giống nhau giữa mọi JDBC driver. Phải đối chiếu với đúng driver và phiên bản đang sử dụng, thay vì sao chép một bộ tham số của database khác.
+Option names such as `ssl`, `sslmode`, `sslMode`, `encrypt`, or trust properties do not carry identical meanings across every JDBC driver. Always check the exact driver and version in use instead of copying parameters from another database.
 
-## 6. Ví dụ Spring Boot với PostgreSQL JDBC
+## 6. Spring Boot example with PostgreSQL JDBC
 
-Ví dụ sau minh họa một datasource dùng PostgreSQL JDBC, yêu cầu chế độ `verify-full` và cung cấp CA certificate qua một đường dẫn được triển khai cấp:
+The following example illustrates a datasource using PostgreSQL JDBC, requiring `verify-full` mode and supplying a CA certificate via a deployment-provided path:
 
 ```yaml
 spring:
@@ -115,139 +115,139 @@ spring:
         sslrootcert: ${APP_DB_CA_CERT_PATH}
 ```
 
-Các placeholder trong đoạn này thuộc cơ chế cấu hình Spring, không phải `${...}` dùng để chèn văn bản vào SQL MyBatis.
+The placeholders here belong to Spring configuration resolution, not MyBatis SQL text substitution `${...}`.
 
-Các giả định cần kiểm tra khi áp dụng:
+Assumptions to verify when applying:
 
-- Ứng dụng thực sự dùng Hikari và datasource được cấu hình từ nhóm property này.
-- PostgreSQL JDBC driver nhận được các thuộc tính `sslmode` và `sslrootcert` như dự kiến.
-- File CA tồn tại trong môi trường chạy, có quyền đọc phù hợp và không bị thay đổi trái phép.
-- Host trong URL khớp với danh tính được cấp trong chứng chỉ.
-- Database hoặc proxy hỗ trợ TLS theo chính sách của hệ thống.
+- The application actually uses Hikari and configures the datasource from these properties.
+- The PostgreSQL JDBC driver receives `sslmode` and `sslrootcert` as expected.
+- The CA file exists in the runtime environment, has proper read permissions, and cannot be tampered with.
+- The host in the URL matches the identity issued in the certificate.
+- The database or proxy supports TLS under system policy.
 
-Không đồng thời đặt cùng một tùy chọn TLS ở URL và một nhóm driver properties khác với các giá trị mâu thuẫn. Quy tắc ưu tiên phụ thuộc driver/cách cấu hình và dễ khiến người đọc nhầm chế độ thực tế. Giữ một nguồn cấu hình rõ, đồng thời kiểm soát URL không chứa tham số làm hạ yêu cầu bảo mật.
+Do not simultaneously place the same TLS option in the URL and in another driver properties block with conflicting values. Precedence rules depend on driver/config behavior and easily confuse readers about the actual mode. Keep one clear config source while ensuring URLs contain no parameters weakening security requirements.
 
-Đây là ví dụ cho PostgreSQL JDBC. Không đổi tiền tố URL sang một database khác rồi giữ nguyên các thuộc tính và cho rằng có cùng hành vi.
+This example is specific to PostgreSQL JDBC. Never swap the URL prefix to another database while keeping the same properties and assuming identical behavior.
 
-## 7. Không dùng tùy chọn bỏ xác minh làm cách sửa lỗi chứng chỉ
+## 7. Never use verification-disabling options to fix certificate errors
 
-Khi kết nối TLS thất bại, những nguyên nhân thường cần kiểm tra gồm:
+When TLS connections fail, common causes to check include:
 
-- CA cần thiết chưa có trong nguồn tin cậy.
-- Chuỗi chứng chỉ máy chủ không đầy đủ.
-- Chứng chỉ hết hạn hoặc chưa có hiệu lực.
-- Tên host không khớp với chứng chỉ.
-- Ứng dụng đang kết nối nhầm endpoint hoặc proxy.
-- Driver đang dùng một nguồn trust khác với nơi quản trị viên vừa cập nhật.
+- The needed CA is not yet in the trust source.
+- The server certificate chain is incomplete.
+- The certificate is expired or not yet valid.
+- The hostname does not match the certificate.
+- The application is connecting to the wrong endpoint or proxy.
+- The driver uses a different trust source than the one the administrator updated.
 
-Cách sửa cần xử lý nguyên nhân tương ứng. Không chuyển sang chế độ chấp nhận mọi chứng chỉ hoặc bỏ kiểm tra hostname chỉ để kết nối thành công.
+Fix the underlying cause. Never switch to accepting all certificates or skipping hostname verification merely to make the connection succeed.
 
-Với PostgreSQL JDBC, cần phân biệt một chế độ chỉ yêu cầu đường truyền TLS với chế độ có kiểm tra đầy đủ như `verify-full`; không coi chúng là hợp đồng tương đương. Với driver khác, tìm chế độ xác minh danh tính tương ứng theo tài liệu của nó.
+With PostgreSQL JDBC, distinguish a mode that merely requires TLS transport from a mode performing full verification such as `verify-full`; never treat them as equivalent contracts. For other drivers, find the corresponding identity-verification mode in their documentation.
 
-Cũng không suy ra rằng cài CA vào Java truststore sẽ có tác dụng với mọi cấu hình driver. Một driver hoặc chế độ TLS có thể dùng file CA hay trust store riêng. Nguồn trust thực tế phải được xác định rõ.
+Also never assume installing a CA into the Java truststore works for every driver configuration. A driver or TLS mode may use a separate CA file or custom truststore. Identify the real trust source explicitly.
 
-## 8. Tên host, IP và endpoint phải nhất quán
+## 8. Hostnames, IPs, and endpoints must align
 
-Nếu chứng chỉ được cấp cho một tên DNS, đổi URL sang địa chỉ IP để “dễ kết nối” có thể khiến xác minh danh tính thất bại, trừ khi chứng chỉ cũng có danh tính IP phù hợp.
+If a certificate is issued for a DNS name, switching the URL to an IP address "for convenience" can cause identity verification to fail unless the certificate also lists that IP identity.
 
-Trong các môi trường có load balancer hoặc proxy:
+In environments with load balancers or proxies:
 
 ```text
-Ứng dụng -- TLS chặng 1 --> Proxy -- TLS chặng 2 --> Database
+Application -- TLS leg 1 --> Proxy -- TLS leg 2 --> Database
 ```
 
-Cần xác định bên nào kết thúc TLS và từng chặng có yêu cầu gì. TLS từ ứng dụng đến proxy không tự chứng minh chặng proxy đến database cũng được mã hóa và xác minh theo cùng chính sách.
+Identify which party terminates TLS and what each leg requires. TLS from application to proxy does not prove the leg from proxy to database is also encrypted and verified under the same policy.
 
-Mạng riêng, VPN hoặc vị trí cùng trung tâm dữ liệu có thể là những lớp bảo vệ khác, nhưng không thay cho việc xác định rõ trạng thái TLS của kết nối database mà ứng dụng thực sự dùng.
+Private networks, VPNs, or colocation in the same datacenter may be additional defense layers, yet do not replace explicitly verifying the TLS state of the database connection the application actually uses.
 
-## 9. Xác thực client bằng certificate khi hệ thống yêu cầu
+## 9. Client certificate authentication when required
 
-Một số môi trường dùng chứng chỉ client hoặc mTLS thay cho, hoặc kết hợp với, mật khẩu. Khi đó cần quản lý thêm:
+Some environments use client certificates or mTLS instead of, or combined with, passwords. Additional items to manage include:
 
-- Certificate client và thời hạn của nó.
-- Private key tương ứng.
-- Quyền truy cập file hoặc cơ chế sử dụng key.
-- Ánh xạ danh tính certificate sang tài khoản database.
-- Thu hồi và thay mới khi cần.
+- Client certificate and its expiration.
+- Corresponding private key.
+- File access permissions or key-usage mechanism.
+- Mapping certificate identity to the database account.
+- Revocation and renewal when needed.
 
-Private key không được đặt trong repository hoặc log. Nếu key được mount vào container hoặc máy chạy ứng dụng, giới hạn đối tượng có thể đọc và sao chép nó.
+Private keys must never be placed in repositories or logs. If keys are mounted into containers or hosts, restrict who can read or copy them.
 
-Tên property, định dạng key và yêu cầu password của key phụ thuộc driver. Không xem cấu hình mTLS như việc thêm một dòng chung dùng cho mọi datasource.
+Property names, key formats, and key password requirements depend on the driver. Never treat mTLS config as a single generic line applicable to every datasource.
 
-## 10. Tài khoản ứng dụng không nên là tài khoản quản trị
+## 10. Application accounts should not be administrative accounts
 
-Thông tin xác thực được bảo vệ tốt vẫn có thể gây hậu quả lớn nếu tài khoản có quyền vượt nhu cầu.
+Well-protected credentials can still cause severe impact if the account holds privileges beyond its needs.
 
-Tách các vai trò khi phù hợp:
+Separate roles where appropriate:
 
-| Vai trò | Phạm vi điển hình |
+| Role | Typical scope |
 |---|---|
-| Ứng dụng runtime | Đọc/ghi dữ liệu theo nhu cầu của ứng dụng |
-| Migration | Quyền thay đổi schema được cấp theo quy trình triển khai |
-| Báo cáo chỉ đọc | Truy cập các bảng/view cần thiết |
-| Generator hoặc công cụ phát triển | Quyền metadata và phạm vi schema phù hợp |
+| Runtime application | Read/write data per application needs |
+| Migration | Schema change privileges granted per deployment workflow |
+| Read-only reporting | Access to required tables/views |
+| Generator or dev tools | Metadata privileges and matching schema scope |
 
-Không dùng chung tài khoản quản trị cho web application, tác vụ migration và công cụ sinh mã chỉ để giảm số cấu hình.
+Never share an administrative account across the web application, migrations, and code generators merely to minimize configuration entries.
 
-Một transaction được đánh dấu `readOnly` ở Spring không tự biến tài khoản database thành tài khoản chỉ đọc. Nếu cần ranh giới quyền ở database, phải cấu hình role và quyền phù hợp.
+A transaction marked `readOnly` in Spring does not turn a database account into a read-only account. When a database-level privilege boundary is required, configure appropriate roles and permissions.
 
-## 11. Connection pool làm thay đổi cách rotation hoạt động
+## 11. Connection pools change how rotation works
 
-Pool thường giữ các kết nối vật lý để tái sử dụng. Mật khẩu hoặc token thường tham gia khi tạo kết nối mới, không phải mỗi lần mapper được gọi.
+Pools keep physical connections open for reuse. Passwords or tokens are typically used when establishing a new connection, not on every mapper invocation.
 
-Vì vậy, khi đổi bí mật:
+Therefore, when rotating secrets:
 
-- Kết nối đang mở có thể tiếp tục hoạt động theo hành vi của database.
-- Kết nối mới có thể thất bại nếu ứng dụng vẫn dùng bí mật cũ.
-- Chỉ sửa một biến môi trường bên ngoài không bảo đảm datasource đang chạy tự đọc lại nó.
-- Thay file certificate không bảo đảm mọi connection đã mở thực hiện lại handshake.
+- Existing open connections may keep running depending on database behavior.
+- New connections may fail if the application still holds the old secret.
+- Updating an external environment variable alone does not ensure a running datasource re-reads it.
+- Replacing a certificate file does not ensure existing open connections re-handshake.
 
-Cần dùng cơ chế làm mới mà datasource/nền tảng thực sự hỗ trợ, hoặc thay datasource/rolling restart theo kế hoạch. Không mặc định rằng một setter, một file mount hoặc một lần refresh cấu hình sẽ làm toàn bộ pool thay đổi đúng cùng lúc.
+Use refresh mechanisms genuinely supported by the datasource/platform, or replace datasources / perform planned rolling restarts. Never assume a setter, file mount update, or config refresh event switches the entire pool cleanly at the same moment.
 
-## 12. Một trình tự rotation thông tin xác thực
+## 12. A credential rotation sequence
 
-Một workflow có thể gồm:
+A workflow might include:
 
-1. Chuẩn bị credential hoặc danh tính mới theo cơ chế database hỗ trợ.
-2. Cấp quyền đúng và kiểm tra khả năng kết nối bằng cấu hình mới.
-3. Cập nhật nguồn bí mật của ứng dụng.
-4. Làm mới dần các instance hoặc datasource bằng cơ chế đã được kiểm thử.
-5. Xác nhận các kết nối mới và các luồng nghiệp vụ chính hoạt động.
-6. Xác nhận tác vụ nền, công cụ vận hành và các consumer liên quan đã chuyển.
-7. Thu hồi credential cũ theo kế hoạch.
+1. Provision the new credential or identity via supported database mechanisms.
+2. Grant proper privileges and verify connectivity using the new config.
+3. Update the application's secret source.
+4. Gradually refresh instances or datasources via tested mechanisms.
+5. Verify new connections and core business flows succeed.
+6. Confirm background jobs, operational tools, and related consumers switched over.
+7. Revoke the old credential per schedule.
 
-Tùy database, có thể dùng hai tài khoản hoặc cơ chế cho phép chuyển tiếp bí mật mà không ngắt toàn bộ hệ thống. Không giả định đổi password tự đóng mọi session cũ hoặc tự cung cấp một khoảng chồng lấp an toàn.
+Depending on the database, dual accounts or grace-period mechanisms allow transitioning secrets without halting the entire system. Never assume changing a password automatically terminates old sessions or automatically provides a safe overlap window.
 
-Nếu dùng token ngắn hạn, cần hiểu thời điểm driver/pool cần token mới và cách cấp lại trước khi mở kết nối. Không đặt một token vào cấu hình cố định rồi coi nó là mật khẩu dài hạn.
+When using short-lived tokens, understand when the driver/pool requests a new token and how it refreshes before opening connections. Never put a token into static config and treat it as a long-lived password.
 
-## 13. Rotation CA hoặc certificate cần có giai đoạn tương thích
+## 13. Rotating CAs or certificates needs a compatibility phase
 
-Thay certificate máy chủ có thể làm mọi kết nối mới thất bại nếu ứng dụng chưa tin CA mới.
+Replacing the server certificate can break all new connections if the application does not yet trust the new CA.
 
-Một cách chuyển tiếp thường cần:
+A transition usually requires:
 
 ```text
-Ứng dụng tin bộ CA phù hợp cho giai đoạn chuyển tiếp
+Application trusts CA bundle covering transition phase
                     |
                     v
-Máy chủ hoặc proxy chuyển sang certificate mới
+Server or proxy switches to new certificate
                     |
                     v
-Xác nhận các client đều kết nối được bằng cấu hình mới
+Verify all clients connect cleanly with new config
                     |
                     v
-Loại bỏ nguồn tin cậy cũ theo kế hoạch
+Remove old trust anchor per schedule
 ```
 
-Các chi tiết phải theo chính sách PKI và nền tảng cụ thể. Không bỏ kiểm tra chứng chỉ trong thời gian rotation để “tránh lỗi tạm thời”.
+Details must follow your PKI and platform policies. Never disable certificate checks during rotation to "avoid temporary errors".
 
-Cần kiểm kê cả client ít xuất hiện: job định kỳ, ứng dụng phụ trợ, công cụ migration và môi trường khôi phục. Một ứng dụng web đã chuyển thành công không chứng minh toàn bộ hệ thống đã sẵn sàng bỏ CA cũ.
+Inventory infrequent clients too: scheduled jobs, helper services, migration tools, and disaster-recovery environments. A web app switching cleanly does not prove the entire ecosystem is ready to drop the old CA.
 
-## 14. Kiểm chứng TLS trên kết nối thực tế
+## 14. Verify TLS on real connections
 
-Kiểm tra cấu hình là cần thiết nhưng chưa đủ. Nên xác nhận một connection được lấy từ chính datasource ứng dụng đang dùng.
+Checking config files is necessary but insufficient. Verify a connection obtained from the exact datasource the application uses.
 
-Với PostgreSQL và quyền phù hợp, có thể xem thông tin TLS của session hiện tại qua truy vấn như:
+On PostgreSQL with appropriate permissions, you can inspect TLS info for the current session with a query like:
 
 ```sql
 SELECT ssl, version, cipher
@@ -255,84 +255,84 @@ FROM pg_stat_ssl
 WHERE pid = pg_backend_pid()
 ```
 
-Truy vấn phải chạy trên cùng connection cần quan sát. Một công cụ quản trị kết nối TLS không chứng minh datasource ứng dụng cũng dùng TLS.
+The query must run on the exact connection being observed. An admin tool connecting over TLS does not prove the application's datasource also uses TLS.
 
-Kết quả cho biết trạng thái và thông tin đường truyền của session đó; nó không tự chứng minh client đã kiểm tra hostname hoặc dùng đúng nguồn trust. Muốn kiểm chứng chính sách xác minh, cần thêm các kiểm thử thất bại có chủ đích trong môi trường kiểm thử.
+The result shows transport state and details for that session; it does not prove the client checked hostname or used the right trust source. To verify verification policies, add intentional negative tests in a controlled test environment.
 
-Nếu database hoặc dịch vụ quản lý cung cấp cơ chế quan sát khác, dùng cơ chế tương ứng và phân biệt rõ điều nó chứng minh với điều nó không quan sát được ở phía client.
+If your database or managed service provides another observation mechanism, use it and distinguish clearly between what it proves and what remains unobserved on the client side.
 
-## 15. Kiểm thử kết nối phải có các ca bị từ chối
+## 15. Connection testing must include rejected cases
 
-Một bộ kiểm thử cấu hình có ý nghĩa gồm:
+A meaningful config test suite includes:
 
-| Tình huống | Kỳ vọng |
+| Scenario | Expected |
 |---|---|
-| Certificate hợp lệ, đúng host và CA | Kết nối thành công |
-| CA không được tin cậy | Kết nối bị từ chối |
-| Host không khớp certificate | Kết nối bị từ chối |
-| Certificate hết hạn theo chính sách kiểm tra | Kết nối bị từ chối |
-| Endpoint không đáp ứng TLS bắt buộc | Kết nối bị từ chối |
-| Credential sai | Kết nối thất bại, đầu ra không lộ credential |
-| Thiếu nguồn bí mật | Khởi tạo thất bại theo hợp đồng |
-| Sau rotation | Kết nối mới và thao tác mapper hoạt động |
+| Valid certificate, matching host and CA | Connection succeeds |
+| Untrusted CA | Connection rejected |
+| Hostname mismatch against certificate | Connection rejected |
+| Expired certificate per verification policy | Connection rejected |
+| Endpoint fails required TLS | Connection rejected |
+| Wrong credential | Connection fails; output does not leak credential |
+| Missing secret source | Initialization fails per contract |
+| Post-rotation | New connections and mapper operations succeed |
 
-Các thử nghiệm certificate sai cần thực hiện trong môi trường kiểm thử có kiểm soát. Không sửa endpoint vận hành để tạo một tình huống lỗi.
+Invalid-certificate tests must run in controlled test environments. Never alter a production endpoint to simulate a fault.
 
-Không coi kiểm thử “kết nối được” là đủ. Một cấu hình bỏ mọi xác minh cũng có thể vượt qua ca thành công nhưng thất bại hoàn toàn về mục tiêu xác thực máy chủ.
+Never treat "can connect" as sufficient testing. A configuration disabling all verification also passes the happy path while completely failing server authentication.
 
-## 16. Log, exception và công cụ chẩn đoán cũng thuộc đường đi của bí mật
+## 16. Logs, exceptions, and diagnostics are also secret paths
 
-Các nơi dễ vô tình xuất thông tin gồm:
+Places prone to accidentally exposing info include:
 
-- Log khởi tạo datasource hoặc pool ở mức chi tiết.
-- Exception chứa JDBC URL hay driver properties.
-- Endpoint hiển thị cấu hình hoặc môi trường.
-- Heap dump, support bundle hoặc bản chụp tiến trình.
-- Script triển khai in toàn bộ biến môi trường.
-- Pipeline build ghi lệnh có credential vào log.
+- Verbose datasource or pool startup logs.
+- Exceptions containing JDBC URLs or driver properties.
+- Endpoints exposing configuration or environment info.
+- Heap dumps, support bundles, or process snapshots.
+- Deployment scripts printing all environment variables.
+- Build pipelines logging commands carrying credentials.
 
-Nên chọn đầu ra theo danh sách trường được phép, chẳng hạn loại driver, nhãn datasource cố định và mã lỗi phân loại. Không serialize toàn bộ cấu hình rồi chỉ che một property có tên `password`; token hoặc secret có thể nằm ở nơi khác.
+Select output using an allowlist of safe fields, such as driver type, fixed datasource label, and classified error code. Never serialize the entire config and mask only a property named `password`; tokens or secrets may sit elsewhere.
 
-Đường phản hồi cho client không nên trả nguyên stack trace, URL, username hay thông tin certificate nội bộ. Hệ thống vận hành có thể giữ chi tiết cần thiết trong phạm vi truy cập phù hợp, nhưng vẫn phải tránh lưu bí mật.
+Client responses must never return raw stack traces, URLs, usernames, or internal certificate info. Operational systems may retain necessary diagnostics within proper access bounds, while still avoiding storing secrets.
 
-## 17. TLS không thay thế chính sách dữ liệu và truy vấn
+## 17. TLS does not replace data and query policies
 
-Kênh truyền được bảo vệ không tự làm các việc sau:
+A protected transport channel does not automatically do any of the following:
 
-- Ngăn SQL injection nếu ứng dụng ghép dữ liệu vào `${...}`.
-- Kiểm tra người gọi có quyền đọc bản ghi.
-- Che tham số nhạy cảm trong log MyBatis hoặc JDBC.
-- Mã hóa mọi bản sao dữ liệu trên đĩa, backup hoặc file xuất.
-- Hạn chế quyền quá rộng của tài khoản database.
+- Prevent SQL injection if the application concatenates data into `${...}`.
+- Check whether the caller has permission to read a record.
+- Mask sensitive parameters in MyBatis or JDBC logs.
+- Encrypt copies of data on disk, in backups, or in export files.
+- Restrict overly broad privileges on the database account.
 
-Các lớp này cần được thiết kế phù hợp với yêu cầu của ứng dụng. Với MyBatis, tiếp tục dùng binding cho giá trị, giữ phạm vi truy vấn rõ và chỉ quan sát metadata cần thiết.
+Each layer must be designed for the application's requirements. With MyBatis, continue binding values, keeping query scopes explicit, and logging only needed metadata.
 
-## 18. Đừng nhầm timeout với cấu hình bảo mật đường truyền
+## 18. Do not confuse timeouts with transport security settings
 
-Khi kết nối lỗi, cần phân biệt:
+When connections fail, distinguish:
 
-| Loại timeout | Phạm vi điển hình |
+| Timeout type | Typical scope |
 |---|---|
-| Chờ lấy connection từ pool | Pool chưa cung cấp được connection trong thời gian cho phép |
-| Kết nối của driver | Thiết lập kết nối mạng và các bước liên quan theo driver |
-| Socket/read timeout | Chờ dữ liệu trên kết nối |
-| Query/statement timeout | Giới hạn thời gian thực thi hoặc chờ của statement theo cơ chế cụ thể |
+| Pool wait timeout | Pool could not supply a connection within the allotted time |
+| Driver connect timeout | Establishing network connection and driver-related steps |
+| Socket/read timeout | Waiting for data on an established connection |
+| Query/statement timeout | Limiting statement execution or wait duration per mechanism |
 
-Tăng timeout không sửa được CA không tin cậy hoặc hostname không khớp. Tắt xác minh TLS để làm health check xanh cũng không xử lý đúng một lỗi cấu hình chứng chỉ.
+Increasing timeouts will not fix an untrusted CA or hostname mismatch. Disabling TLS verification to turn health checks green also does not properly fix a certificate configuration error.
 
-Khi chẩn đoán, phân loại lỗi kết nối, TLS, xác thực, pool và SQL trước, rồi sửa đúng lớp. Không đưa mật khẩu vào log để chứng minh nó đã được nạp.
+When diagnosing, classify connection, TLS, auth, pool, and SQL errors first, then fix the right layer. Never log passwords just to prove they were loaded.
 
-## 19. Bộ quy tắc áp dụng cho một ứng dụng MyBatis
+## 19. Checklist for a MyBatis application
 
-- Datasource có một nguồn cấu hình rõ và được MyBatis sử dụng nhất quán.
-- Bí mật không nằm trong mã nguồn, artifact hoặc URL được ghi log.
-- Thiếu cấu hình bắt buộc không tự chuyển sang credential mặc định.
-- Driver được cấu hình để yêu cầu TLS và xác minh danh tính máy chủ theo chính sách.
-- Nguồn trust, certificate và host được quản lý có chủ đích.
-- Không bỏ kiểm tra chứng chỉ khi gặp lỗi triển khai.
-- Tài khoản runtime có quyền phù hợp với chức năng ứng dụng.
-- Rotation xét cả bí mật, certificate, connection pool và các client liên quan.
-- Kiểm thử có cả ca thành công lẫn ca phải bị từ chối.
-- Quan sát kết nối không làm phát sinh bản sao credential trong log hoặc công cụ hỗ trợ.
+- Datasource has one clear configuration source used consistently by MyBatis.
+- Secrets never reside in source code, artifacts, or logged URLs.
+- Missing required config never falls back to default credentials.
+- Driver is configured to require TLS and verify server identity per policy.
+- Trust sources, certificates, and hostnames are managed intentionally.
+- Certificate checks are never disabled when deployment errors occur.
+- Runtime account holds privileges matching application functionality.
+- Rotation accounts for secrets, certificates, connection pools, and all related clients.
+- Tests cover both happy paths and cases that must be rejected.
+- Connection observability never creates credential copies in logs or support tools.
 
-Bảo vệ kết nối MyBatis bắt đầu từ cấu hình datasource và driver, rồi tiếp tục qua toàn bộ vòng đời triển khai. Khi nguồn bí mật, danh tính máy chủ và cách làm mới kết nối đều được xác định rõ, ứng dụng có thể sử dụng JDBC một cách nhất quán mà không phải đặt logic bảo mật kết nối vào từng mapper.
+Securing MyBatis connections starts at datasource and driver configuration and continues across the full deployment lifecycle. When secret sources, server identity, and connection refresh mechanics are clearly defined, the application can use JDBC consistently without embedding connection-security logic inside individual mappers.

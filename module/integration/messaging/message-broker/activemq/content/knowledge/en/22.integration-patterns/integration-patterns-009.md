@@ -1,43 +1,43 @@
-# Chuyển tiếp giữa giao thức và kiểm tra tính toàn vẹn của thông điệp
+# Cross-Protocol Forwarding and Message Integrity Verification
 
-> **Chương:** Mẫu tích hợp  
-> **Bối cảnh:** Apache ActiveMQ Artemis/Classic kết nối producer và consumer Java, JavaScript, Python qua JMS, Artemis Core, AMQP 1.0, OpenWire, STOMP, MQTT.  
-> **Mục tiêu:** Thiết kế luồng **chuyển tiếp message giữa giao thức** mà vẫn kiểm soát được payload, metadata, định tuyến, acknowledgment, tính bền vững và **tính toàn vẹn dữ liệu**. Bài tập trung vào những thay đổi khi qua ranh giới giao thức; không lặp lại toàn bộ kiến thức JMS producer/consumer.
+> **Chapter:** Integration Patterns  
+> **Context:** Apache ActiveMQ Artemis/Classic connecting Java, JavaScript, and Python producers and consumers over JMS, Artemis Core, AMQP 1.0, OpenWire, STOMP, and MQTT.  
+> **Goal:** Design a **cross-protocol message-forwarding** pipeline that preserves control over payload, metadata, routing, acknowledgments, persistence, and **data integrity**. Focuses on what changes across protocol boundaries; does not repeat full JMS producer/consumer fundamentals.
 
-## 1. “Broker nhận được message” chưa chứng minh message vẫn nguyên vẹn
+## 1. "The broker received the message" does not prove the message stayed intact
 
-Giả sử producer Java gửi event `OrderPlaced` bằng **Artemis Core**. Một service khác nhận qua **AMQP 1.0**, sau đó một relay chuyển event sang broker hoặc hệ thống khác. Message vẫn đến nơi, nhưng có thể gặp các sai lệch:
+Suppose a Java producer sends `OrderPlaced` using **Artemis Core**. Another service consumes via **AMQP 1.0**, and a relay forwards the event to another broker or system. Messages still arrive, yet several discrepancies can occur:
 
-- Payload Unicode được encode bằng UTF-8 ở đầu gửi nhưng decode sai ở đầu nhận.
-- `BytesMessage` bị đổi sang `TextMessage`, AMQP `data` hoặc `amqp-value`; consumer đọc sai body type.
-- JSON được parse rồi serialize lại, làm thay đổi byte, định dạng decimal, thứ tự field hoặc cách escape Unicode.
-- JMS header như `JMSMessageID`, `JMSExpiration`, `JMSCorrelationID` được hiểu nhầm là metadata luôn chuyển nguyên vẹn.
-- Relay ACK message nguồn trước khi message đích được broker xác nhận, gây **mất message** khi đích lỗi.
-- Relay commit message đích rồi crash trước khi ACK nguồn, tạo **message trùng** sau redelivery.
-- Metadata checksum được tạo từ một body nhưng consumer lại so với body sau khi đã biến đổi.
+- Unicode payloads encoded as UTF-8 by the sender get decoded wrongly by the receiver.
+- `BytesMessage` gets converted into `TextMessage`, AMQP `data`, or `amqp-value`; consumers read the wrong body type.
+- JSON is parsed and re-serialized, altering bytes, decimal formatting, field order, or Unicode escaping.
+- JMS headers such as `JMSMessageID`, `JMSExpiration`, and `JMSCorrelationID` are mistakenly assumed to transfer verbatim.
+- The relay ACKs the source message before the destination broker confirms the target message, causing **message loss** on target failure.
+- The relay commits the target message and crashes before ACKing the source, creating **duplicate messages** after redelivery.
+- A checksum in metadata was computed on one body while the consumer compares it against a transformed body.
 
-**Chuyển giao thức thành công** phải có ít nhất ba tiêu chí độc lập:
+**Successful protocol bridging** requires at least three independent criteria:
 
-1. **Khả năng đọc và định tuyến:** client ở giao thức đích nhận được body/hệ thống định tuyến đến đúng queue/topic.
-2. **Toàn vẹn nội dung:** các byte hoặc trường nghiệp vụ cần bảo toàn không bị thay đổi ngoài chủ đích.
-3. **Delivery/reliability:** quá trình ACK, retry và transaction không gây mất dữ liệu; duplicate được nhận diện và xử lý.
+1. **Readability and routing:** clients on the target protocol receive the body and messages route to the right queue/topic.
+2. **Content integrity:** bytes or business fields meant to be preserved are not altered unintentionally.
+3. **Delivery/reliability:** ACK, retry, and transaction handling do not lose data; duplicates are detected and handled.
 
-Không thể suy (2) và (3) chỉ từ việc (1) PASS.
+You cannot infer (2) and (3) solely from (1) passing.
 
 ```mermaid
 flowchart LR
-    A["Producer Java\nJMS API"] --> C["Artemis Core\nwire protocol"]
+    A["Java Producer\nJMS API"] --> C["Artemis Core\nwire protocol"]
     C --> B["Artemis broker\nprotocol adapters / routing"]
     B --> Q["AMQP 1.0\nwire protocol"]
-    Q --> D["Consumer ngôn ngữ khác\nAMQP library"]
+    Q --> D["Polyglot Consumer\nAMQP library"]
     A -. "eventId, SHA-256, schema" .-> D
 ```
 
-## 2. Phân biệt **interoperability trong một broker** và **relay qua hai broker**
+## 2. Distinguish **single-broker interoperability** from **two-broker relays**
 
-Hai kiến trúc có vẻ giống nhau nhưng có mức chịu trách nhiệm rất khác.
+Two architectures can look similar while carrying very different responsibilities.
 
-### 2.1. Cùng Artemis broker, nhiều protocol acceptor
+### 2.1. Same Artemis broker, multiple protocol acceptors
 
 ```text
 Java JMS client (Artemis Core, port 61616)
@@ -49,84 +49,84 @@ Java JMS client (Artemis Core, port 61616)
 Qpid JMS client (AMQP 1.0, port 5672)
 ```
 
-Một client gửi và một client nhận **cùng queue** trên một Artemis broker. Broker chịu trách nhiệm **protocol adaptation/routing**. Không cần viết một ứng dụng “đọc Core rồi gửi AMQP” chỉ để hai client cùng sử dụng queue đó.
+One client sends and one client receives on **the same queue** within a single Artemis broker. The broker handles **protocol adaptation/routing**. There is no need to write a custom application that "reads Core and sends AMQP" just so two clients can share that queue.
 
-Ưu điểm: không thêm một relay có hai phiên ACK/transaction, giảm hop và vận hành. Tuy nhiên, chuyển đổi body và metadata giữa protocol adapters vẫn phải **kiểm thử contract** với phiên bản broker/client thật (xem tài liệu *Protocols and Interoperability* ở phần tham khảo).
+Advantage: avoids adding a relay with two ACK/transaction sessions, reducing hops and operational overhead. Still, body and metadata conversion between protocol adapters must be **contract-tested** against your actual broker/client versions (see *Protocols and Interoperability* in References).
 
-### 2.2. Hai broker hoặc hai hệ thống: một relay chủ động
+### 2.2. Two brokers or two systems: an active relay
 
 ```text
 Broker A / queue lab.bridge.in
         |
         | Artemis Core
         v
-Relay Java: receive -> validate -> map -> publish
+Java Relay: receive -> validate -> map -> publish
         |
         | AMQP 1.0
         v
 Broker B / queue lab.bridge.out
         |
         v
-Consumer đích
+Target consumer
 ```
 
-Relay là một **consumer nguồn + producer đích**. Nó chịu trách nhiệm:
+A relay is a **source consumer + target producer**. It is responsible for:
 
-- Giữ/biến đổi body theo hợp đồng.
-- Sao chép **allowlist** metadata, không sao chép bừa mọi JMS header.
-- Chọn thứ tự commit nguồn/đích và xử lý **kết quả commit không chắc chắn**.
-- Giới hạn retry, quarantine message không hợp lệ, tránh tạo vòng lặp forwarding.
-- Quan sát latency, số message forward, duplicate, backlog và lỗi mapping.
+- Preserving or transforming the body per contract.
+- Copying an **allowlist** of metadata rather than copying every JMS header blindly.
+- Choosing source/target commit order and handling **uncertain commit outcomes**.
+- Bounding retries, quarantining invalid messages, and preventing forwarding loops.
+- Observing latency, forwarded counts, duplicates, backlog, and mapping errors.
 
-Nếu broker/địa chỉ đích khác, **hai local JMS transactions không trở thành một transaction nguyên tử** chỉ vì mã Java dùng `Session.SESSION_TRANSACTED` ở cả hai bên.
+When brokers or target destinations differ, **two local JMS transactions do not become one atomic transaction** simply because Java code passes `Session.SESSION_TRANSACTED` on both sides.
 
-### 2.3. Khi nào cần relay ứng dụng?
+### 2.3. When is an application relay needed?
 
-| Nhu cầu | Ưu tiên |
-| --- | --- |
-| Core producer và AMQP consumer đọc **cùng queue** trong Artemis | Dùng **multi-protocol broker**, kiểm tra tương thích |
-| Cần routing/copy sang address trong cùng Artemis | Xem **divert** hoặc cơ chế routing/bridge broker phù hợp |
-| Nối **hai broker độc lập**, lọc/chuyển schema, đổi ownership | Relay/bridge có kiểm soát, hoặc broker bridge phù hợp topology |
-| Chuyển MQTT event sang workflow cần xác thực nghiệp vụ | Gateway có schema validation, mapping QoS/ACK rõ |
-| Chỉ cần đổi endpoint TCP nhưng không đổi nội dung | Đừng dựng relay không cần thiết nếu broker đã hỗ trợ protocol |
-| Cần bảo đảm atomic ACK nguồn và publish đích qua nhiều hệ | Đánh giá XA/2PC nếu thực sự hỗ trợ; thường ưu tiên at-least-once + idempotency |
+| Need | Preferred option |
+|---|---|
+| Core producer and AMQP consumer reading **the same queue** in Artemis | Use a **multi-protocol broker** and test compatibility |
+| Routing/copying to another address inside the same Artemis | Evaluate **diverts** or appropriate broker routing/bridges |
+| Linking **two independent brokers**, filtering/transforming schemas, shifting ownership | Controlled relay/bridge, or broker bridge suited to topology |
+| Converting MQTT events into workflows needing business validation | Gateway with schema validation and clear QoS/ACK mapping |
+| Only switching TCP endpoints without changing content | Do not build an unnecessary relay if the broker supports the protocol |
+| Needing atomic source ACK and target publish across systems | Evaluate XA/2PC if truly supported; usually prefer at-least-once + idempotency |
 
-**Tên “bridge” không tự nói lên độ tin cậy.** Bridge broker-native, network-of-brokers của Classic, AMQP federation và application relay có cơ chế ACK, store-and-forward, filter khác nhau; phải mô tả đúng sản phẩm/version.
+**The label "bridge" does not define reliability by itself.** Broker-native bridges, Classic networks of brokers, AMQP federation, and application relays have different ACK, store-and-forward, and filtering mechanics; specify the exact product and version.
 
-## 3. Đường chuyển đổi cần tách API, wire protocol và destination
+## 3. Translation path must separate API, wire protocol, and destination
 
 ```text
-Ứng dụng Java                         Broker                  Ứng dụng khác
-  JMS API                              Artemis                      JMS API
-    |                                     |                            |
+Java application                     Broker                 Other application
+   JMS API                           Artemis                     JMS API
+     |                                  |                           |
 Artemis JMS client -- CORE --------> protocol adapter -- AMQP 1.0 --> Qpid JMS client
-    |                                     |                            |
-BytesMessage                      address/queue                  BytesMessage?
-properties                        routing/cache                 app properties?
+     |                                  |                           |
+BytesMessage                      address/queue                 BytesMessage?
+properties                        routing/cache                app properties?
 ```
 
-- **JMS/Jakarta Messaging** là API ứng dụng; không định nghĩa một wire protocol duy nhất.
-- **Artemis JMS client** thông thường sử dụng **Core wire protocol**.
-- **Qpid JMS 2.x** thực hiện Jakarta Messaging trên **AMQP 1.0**; không nhầm AMQP 1.0 với RabbitMQ AMQP 0-9-1.
-- **ActiveMQ Classic JMS client** thường dùng **OpenWire**; Artemis có OpenWire acceptor nhưng nó không tự đổi Classic client thành Artemis Core client.
-- STOMP và MQTT có mô hình ACK, header và message type riêng; không dùng `JMSXDeliveryCount` hoặc `JMSMessageID` như contract chung cho mọi protocol.
+- **JMS/Jakarta Messaging** is an application API; it does not define a single wire protocol.
+- **Artemis JMS client** typically speaks the **Core wire protocol**.
+- **Qpid JMS 2.x** implements Jakarta Messaging over **AMQP 1.0**; do not confuse AMQP 1.0 with RabbitMQ AMQP 0-9-1.
+- **ActiveMQ Classic JMS client** typically speaks **OpenWire**; Artemis has an OpenWire acceptor, yet that does not turn Classic clients into Artemis Core clients.
+- STOMP and MQTT have their own ACK models, headers, and message types; never treat `JMSXDeliveryCount` or `JMSMessageID` as universal cross-protocol contracts.
 
-### 3.1. Ma trận chuyển đổi cần kiểm tra
+### 3.1. Translation matrix to verify
 
-| Cặp giao thức | Body thường gặp | Điểm cần xác nhận |
-| --- | --- | --- |
-| Artemis Core JMS → AMQP JMS | `TextMessage`/`BytesMessage` ↔ mapping AMQP body | `data` vs `amqp-value`, type marker, JMS property |
-| AMQP 1.0 → Core JMS | AMQP `data`, `amqp-value`, `amqp-sequence` | Có thực sự đọc được đúng JMS type? |
-| OpenWire Classic JMS → Artemis AMQP | JMS message type/headers qua hai adapter | Body type, selector, priority, TTL, broker destination |
-| STOMP → JMS | Text hoặc bytes, STOMP headers | UTF-8, `content-length` theo **bytes**, escaping header, ACK mode |
-| MQTT → JMS/AMQP | Payload byte array, topic QoS/retain | Topic/queue mapping, retain, session và QoS không tương đương JMS transaction |
-| Core → Core qua **hai broker** | Có thể giữ BytesMessage | Relay commit, duplicate, hop/loop detection |
+| Protocol pair | Common body | Must verify |
+|---|---|---|
+| Artemis Core JMS → AMQP JMS | `TextMessage`/`BytesMessage` ↔ AMQP body mapping | `data` vs. `amqp-value`, type markers, JMS properties |
+| AMQP 1.0 → Core JMS | AMQP `data`, `amqp-value`, `amqp-sequence` | Does the receiver actually get the expected JMS type? |
+| OpenWire Classic JMS → Artemis AMQP | JMS message types/headers across two adapters | Body type, selectors, priority, TTL, broker destination |
+| STOMP → JMS | Text or bytes, STOMP headers | UTF-8, `content-length` in **bytes**, header escaping, ACK mode |
+| MQTT → JMS/AMQP | Byte array payload, topic QoS/retain | Topic/queue mapping, retain, sessions, and QoS not equal to JMS transactions |
+| Core → Core across **two brokers** | Can preserve `BytesMessage` | Relay commit, duplicates, hop/loop detection |
 
-Artemis mô tả rõ rằng AMQP-to-AMQP không cần conversion kiểu như khi đi qua protocol khác; muốn AMQP JMS client hiểu body, message cần tuân theo **JMS mapping conventions**. Một AMQP body không nhận diện được có thể được chuyển như binary message. Vì vậy đừng giả định mọi payload cuối cùng là `TextMessage` (xem tài liệu *AMQP* ở phần tham khảo).
+Artemis notes that AMQP-to-AMQP does not undergo cross-protocol conversion the way mixed protocols do; for an AMQP JMS client to interpret a body, messages must follow **JMS mapping conventions**. An unrecognized AMQP body may be converted to a binary message. Thus, never assume every payload arrives as a `TextMessage` (see *AMQP* in References).
 
-## 4. Thiết kế contract bảo toàn nội dung **trước khi** định tuyến
+## 4. Design a content-preserving contract **before** routing
 
-Một event tối thiểu:
+A minimal event:
 
 ```json
 {
@@ -140,40 +140,40 @@ Một event tối thiểu:
 }
 ```
 
-Quyết định contract:
+Contract decisions:
 
-| Thành phần | Quy ước | Lý do |
-| --- | --- | --- |
-| `eventId` | String ổn định từ **nguồn nghiệp vụ** | Dedup qua retry/relay; không dựa vào JMSMessageID mới |
-| `schemaVersion` | Integer thuộc tập version hỗ trợ | Chọn validator/decoder đúng |
-| `orderId` | String dù chỉ chứa chữ số | Tránh mất chính xác số nguyên lớn qua JavaScript Number |
-| `totalAmount` | Decimal string | Không dùng binary floating point để tính tiền |
-| `occurredAt` | Timestamp RFC 3339 có offset/UTC | Tránh mất múi giờ |
-| `note` | Unicode, payload mã hóa UTF-8 | Bảo toàn tiếng Việt/emoji |
-| `payloadSha256` | Lowercase hex digest SHA-256 của **raw payload bytes** | Phát hiện thay đổi byte |
-| `payloadContentType` | `application/json` | Xác định parser/contract |
-| `payloadCharset` | `UTF-8` | Chốt cách giải mã cho bytes |
-| `bridgeVersion` | Giá trị ứng dụng tùy chọn | Biết gateway đã thực hiện chuyển đổi kiểu nào |
+| Component | Convention | Rationale |
+|---|---|---|
+| `eventId` | Stable string from **business source** | Dedup across retries/relays; do not rely on a new `JMSMessageID` |
+| `schemaVersion` | Integer in supported version set | Picks the right validator/decoder |
+| `orderId` | String even if digits only | Avoids large-integer precision loss in JavaScript `Number` |
+| `totalAmount` | Decimal string | Avoids binary floating point for money |
+| `occurredAt` | RFC 3339 timestamp with offset/UTC | Avoids losing timezone |
+| `note` | Unicode, UTF-8 encoded payload | Preserves Vietnamese diacritics and emoji |
+| `payloadSha256` | Lowercase hex SHA-256 digest of **raw payload bytes** | Detects byte modification |
+| `payloadContentType` | `application/json` | Identifies parser/contract |
+| `payloadCharset` | `UTF-8` | Fixes byte decoding |
+| `bridgeVersion` | Optional application value | Shows which gateway transformation ran |
 
-Các application properties phía JMS là **quy ước của ứng dụng**, không phải tự động là `content-type` chuẩn của AMQP hoặc STOMP. Nếu consumer ngoài JMS cần AMQP `properties.content-type`, phải cấu hình AMQP adapter hoặc gửi theo mapping chuẩn mà client đích hỗ trợ.
+JMS application properties are **application conventions**, not automatically standard AMQP or STOMP `content-type` fields. If non-JMS consumers require AMQP `properties.content-type`, configure the AMQP adapter or send per standard mappings supported by the target client.
 
-### 4.1. Chọn một trong hai chế độ toàn vẹn
+### 4.1. Pick one of two integrity modes
 
-**A. Bảo toàn raw bytes** — khuyến nghị khi relay chỉ chuyển transport:
+**A. Preserve raw bytes** — recommended when the relay only bridges transports:
 
 ```text
-JSON object --serialize 1 lần--> UTF-8 bytes X
+JSON object --serialize once--> UTF-8 bytes X
       |
       +--> SHA256(X), eventId, schemaVersion
       |
-   Core BytesMessage [X] --> relay giữ nguyên X --> AMQP BytesMessage [X]
-                                                       |
-                                             SHA256(X nhận) == digest?
+   Core BytesMessage [X] --> relay keeps X untouched --> AMQP BytesMessage [X]
+                                                           |
+                                                 SHA256(received X) == digest?
 ```
 
-Relay **không parse rồi serialize lại** khi forwarding. Có thể parse để validate nhưng chuyển tiếp **chính mảng byte đã nhận**.
+The relay **does not parse and re-serialize** when forwarding. It may parse to validate, yet forwards **the exact byte array received**.
 
-**B. Biến đổi schema có chủ đích** — khi phải đổi dữ liệu:
+**B. Intentional schema transformation** — when data must change:
 
 ```text
 Payload v1 bytes X -> validate -> transform -> Payload v2 bytes Y
@@ -182,72 +182,72 @@ Payload v1 bytes X -> validate -> transform -> Payload v2 bytes Y
                          \-- trace provenance --/
 ```
 
-`SHA256(X) != SHA256(Y)` là **dự kiến** nếu transform thay đổi JSON representation. Phải ghi:
+`SHA256(X) != SHA256(Y)` is **expected** if transformation alters the JSON representation. Record:
 
-- `sourceDigest`: hash dữ liệu v1 gốc.
-- `targetDigest`: hash dữ liệu v2 sau transform.
-- `sourceSchemaVersion`/`targetSchemaVersion`, transformer version và eventId.
-- Contract kiểm tra **ngữ nghĩa** (dữ liệu tiền tệ, ID, timestamp, array, null) ngoài việc so hash.
+- `sourceDigest`: hash of original v1 data.
+- `targetDigest`: hash of transformed v2 data.
+- `sourceSchemaVersion`/`targetSchemaVersion`, transformer version, and `eventId`.
+- **Semantic** contract checks (monetary values, IDs, timestamps, arrays, nulls) in addition to hashes.
 
-**Sai lầm thường gặp:** hash JSON string được serialize lại ở consumer rồi so với hash của producer. Thứ tự field, whitespace, escape Unicode và `129.90`/`129.9` có thể khác dù đối tượng gần như tương đương. Nếu cần **hash semantic JSON**, hai đầu phải dùng cùng quy tắc canonicalization được chuẩn hóa (ví dụ JSON Canonicalization Scheme, RFC 8785) và các ràng buộc số/thời gian phù hợp.
+**Common mistake:** hashing a re-serialized JSON string on the consumer and comparing it to the producer's hash. Field ordering, whitespace, Unicode escaping, and `129.90` vs. `129.9` can differ for nearly equivalent objects. If **semantic JSON hashing** is needed, both ends must apply a standardized canonicalization rule (e.g., JSON Canonicalization Scheme, RFC 8785) along with numeric/timestamp constraints.
 
-## 5. Bảo toàn metadata: chuyển **có chọn lọc**, không clone toàn bộ JMS Message
+## 5. Preserving metadata: copy **selectively**, do not clone the whole JMS Message
 
-### 5.1. Bảng xử lý header qua relay
+### 5.1. Header handling table across a relay
 
-| Trường | Hành động phù hợp | Vì sao |
-| --- | --- | --- |
-| `eventId` application property | Giữ nguyên | Business identity, idempotency |
-| `schemaVersion` | Giữ/đổi có chủ đích | Chọn decoder đúng |
-| `payloadSha256` | Giữ khi byte không đổi, **tính lại** nếu đổi byte | Hash gắn với raw content |
-| `JMSMessageID` | **Không ép giữ**; broker/provider đích cấp message ID mới | Định danh transport của một lần send |
-| `JMSDestination` | Dùng destination đích thực | Hai broker có namespace khác |
-| `JMSCorrelationID` | Có thể sao chép nếu contract dùng | Correlation khác business event ID |
-| `JMSReplyTo` | Không copy mù quáng | Destination/temporary queue của broker nguồn có thể vô nghĩa ở đích |
-| `JMSExpiration`/TTL | Quyết định **remaining TTL** hoặc loại bỏ theo policy | Không biến message đã hết hạn thành không bao giờ hết hạn |
-| `JMSPriority` | Chỉ giữ khi đích hỗ trợ và contract yêu cầu | Priority không bảo đảm thứ tự xử lý toàn cục |
-| `JMSRedelivered`, `JMSXDeliveryCount` | **Không copy như delivery state** | Đích có chu kỳ redelivery riêng |
-| Application properties không nằm trong allowlist | Không copy tự động | Tránh rò PII/secret và mapping kiểu sai |
+| Field | Appropriate action | Why |
+|---|---|---|
+| `eventId` application property | Preserve unchanged | Business identity, idempotency |
+| `schemaVersion` | Preserve or update intentionally | Selects right decoder |
+| `payloadSha256` | Preserve if bytes unchanged; **recompute** if bytes change | Hash binds to raw content |
+| `JMSMessageID` | **Do not force-preserve**; target broker/provider assigns new ID | Transport identifier for a single send |
+| `JMSDestination` | Use actual target destination | Two brokers have distinct namespaces |
+| `JMSCorrelationID` | Can copy if contract uses it | Correlation differs from business event ID |
+| `JMSReplyTo` | Do not copy blindly | Source broker destinations/temp queues may be meaningless at target |
+| `JMSExpiration`/TTL | Compute **remaining TTL** or discard per policy | Never turn an expiring message into never-expiring |
+| `JMSPriority` | Preserve only if target supports and contract asks | Priority does not guarantee global processing order |
+| `JMSRedelivered`, `JMSXDeliveryCount` | **Do not copy as delivery state** | Target has its own redelivery cycle |
+| Non-allowlisted application properties | Do not auto-copy | Prevents PII/secret leaks and type-mapping errors |
 
-### 5.2. TTL là lỗi chuyển tiếp điển hình
+### 5.2. TTL is a classic forwarding bug
 
-Giả sử nguồn phát message với TTL 60 giây và relay bị kẹt 55 giây:
+Suppose the source sends a message with 60s TTL and the relay stalls for 55s:
 
 ```text
-Nguồn: JMSExpiration ≈ sendAt + 60s
-Relay: nhận sau 55s
-Đích: chỉ còn khoảng 5s hữu ích
+Source: JMSExpiration ≈ sendAt + 60s
+Relay: receives after 55s
+Target: only ~5s of useful life left
 ```
 
-Nếu relay tạo message đích với `timeToLive=0` (nghĩa là **không hết hạn**), nó đã **thay đổi contract**. Một cách tính tương đối:
+If the relay sends the target message with `timeToLive=0` (**never expires**), it **broke the contract**. Relative calculation:
 
 ```java
 long expiry = incoming.getJMSExpiration();
 if (expiry != 0L) {
     long remainingMillis = expiry - System.currentTimeMillis();
     if (remainingMillis <= 0) {
-        // Không forward thành message không expiry.
-        // Áp dụng chính sách expired/quarantine/metrics rõ ràng.
+        // Do not forward as a non-expiring message.
+        // Apply explicit expired/quarantine/metrics policy.
     } else {
         // producer.send(target, outgoing, mode, priority, remainingMillis)
     }
 }
 ```
 
-Việc giữ TTL còn chịu sai lệch đồng hồ giữa broker/relay, thời điểm queueing và mapping provider. **Bài lab bên dưới cố ý dùng TTL=0** để tách kiểm thử byte integrity khỏi bài toán expiry. Với production, triển khai chính sách TTL tường minh trước khi đưa relay vào vận hành.
+TTL preservation is also affected by clock skew between brokers/relays, queueing time, and provider mapping. **The lab below intentionally uses TTL=0** to isolate byte-integrity testing from expiry handling. In production, implement an explicit TTL policy before operating a relay.
 
-### 5.3. Không dùng JMS selector để kiểm tra field chỉ có trong JSON body
+### 5.3. Never use JMS selectors to inspect fields that exist only in the JSON body
 
 ```java
 out.setStringProperty("eventType", "OrderPlaced");
 out.setIntProperty("schemaVersion", 1);
 ```
 
-Selector `eventType = 'OrderPlaced'` đọc **JMS properties/header**, không parse body JSON. Khi chuyển qua STOMP/MQTT, tên/kiểu property có thể không còn tồn tại đúng dạng. Nếu destination đích cần filter, phải test mapping property trên đường wire thật.
+Selector `eventType = 'OrderPlaced'` inspects **JMS properties/headers**, not the JSON body. Across STOMP/MQTT, property names or types may not survive intact. If the target destination needs filtering, test property mapping over the actual wire path.
 
-## 6. Kiểm tra tính toàn vẹn: SHA-256, HMAC, schema và broker receipt
+## 6. Verifying integrity: SHA-256, HMAC, schemas, and broker receipts
 
-### 6.1. SHA-256 kiểm chứng **byte equality**
+### 6.1. SHA-256 verifies **byte equality**
 
 ```java
 import java.security.MessageDigest;
@@ -259,7 +259,7 @@ static String sha256(byte[] body) throws Exception {
 }
 ```
 
-Tại producer:
+At the producer:
 
 ```java
 byte[] raw = json.getBytes(java.nio.charset.StandardCharsets.UTF_8);
@@ -268,7 +268,7 @@ message.writeBytes(raw);
 message.setStringProperty("payloadSha256", digest);
 ```
 
-Tại relay và consumer, đọc toàn bộ bytes rồi tính lại:
+At the relay and consumer, read all bytes and recompute:
 
 ```java
 String expected = incoming.getStringProperty("payloadSha256");
@@ -278,11 +278,11 @@ if (!actual.equals(expected)) {
 }
 ```
 
-**SHA-256 trong message property không phải xác thực nguồn gửi.** Kẻ có quyền thay message có thể thay cả body lẫn checksum. Hash giúp phát hiện sai lệch byte, serialization bug, corruption do adapter. Dùng **TLS + ACL** để bảo vệ kênh và quyền, thêm **HMAC hoặc chữ ký số** nếu cần xác thực nguồn/không thể sửa nội dung ngoài ý muốn ở các hop.
+**SHA-256 in a message property is not sender authentication.** Anyone authorized to alter the message can change both body and checksum. A hash detects byte corruption, serialization bugs, or adapter mangling. Use **TLS + ACLs** to protect the channel and access, and add **HMAC or digital signatures** if sender authenticity/tamper-resistance across hops is needed.
 
-### 6.2. Khi cần tính xác thực, dùng HMAC với khóa quản lý an toàn
+### 6.2. When authenticity is required, use HMAC with securely managed keys
 
-Ví dụ thuật toán Java:
+Java algorithm example:
 
 ```java
 import javax.crypto.Mac;
@@ -301,36 +301,36 @@ static boolean verify(byte[] data, byte[] secret, byte[] supplied)
 }
 ```
 
-**Đừng chỉ ký body nếu các trường như `eventId`, `schemaVersion`, `tenant` cũng quyết định quyền xử lý.** Hãy ký một **envelope được mã hóa nhất quán, có length-prefix hoặc canonicalization**, bao gồm metadata quan trọng và payload; kèm `keyId`/signature algorithm. Khóa lấy từ secret manager, không để trong YAML, source, log hay payload. `MessageDigest.isEqual` giúp tránh cách so sánh từng byte tự viết dễ lộ timing; bảo vệ đầy đủ còn cần rate limit và quy trình key rotation.
+**Do not sign only the body if fields like `eventId`, `schemaVersion`, or `tenant` also govern processing permissions.** Sign a **consistently encoded, length-prefixed or canonicalized envelope** covering critical metadata and payload, along with `keyId`/signature algorithm. Fetch keys from a secret manager—never hardcode in YAML, source, logs, or payloads. `MessageDigest.isEqual` avoids timing leaks from naive byte-by-byte comparisons; complete protection also needs rate limiting and key rotation.
 
-HMAC không giải quyết trùng message; eventId + inbox/idempotency vẫn cần.
+HMAC does not solve duplicate messages; `eventId` + inbox/idempotency remain necessary.
 
-### 6.3. Schema validation khác checksum
+### 6.3. Schema validation differs from checksums
 
-Một message có thể có SHA-256 khớp hoàn hảo nhưng nội dung sai nghiệp vụ:
+A message can have a perfectly matching SHA-256 yet still be invalid business data:
 
 ```json
 {"schemaVersion":1,"eventId":"e1","totalAmount":"NaN"}
 ```
 
-Các lớp kiểm tra tách biệt:
+Separate verification layers:
 
 1. **Transport:** TLS, broker connection, receipt/settlement.
-2. **Bytes:** giới hạn length, UTF-8 strict, SHA-256/HMAC.
-3. **Syntax:** JSON parser, reject malformed/duplicate keys theo policy.
-4. **Schema:** required, types, enum, null, date-time, number range.
-5. **Business:** tenant, quyền, trạng thái đơn, idempotency.
-6. **Processing:** commit DB/JMS và theo dõi redelivery.
+2. **Bytes:** length limits, strict UTF-8, SHA-256/HMAC.
+3. **Syntax:** JSON parser, rejecting malformed JSON/duplicate keys per policy.
+4. **Schema:** required fields, types, enums, nulls, date-time, numeric ranges.
+5. **Business:** tenant, authorization, order state, idempotency.
+6. **Processing:** DB/JMS commit and redelivery monitoring.
 
-**Không ACK message chỉ vì checksum khớp** nếu xử lý nghiệp vụ còn thất bại. Ngược lại, khi checksum sai cố định, đừng rollback vô hạn: dùng quarantine/DLQ với reason `PAYLOAD_DIGEST_MISMATCH`.
+**Do not ACK a message simply because its checksum matches** if business processing fails. Conversely, when a checksum permanently mismatches, do not roll back endlessly: route to quarantine/DLQ with reason `PAYLOAD_DIGEST_MISMATCH`.
 
-## 7. Cấu hình Artemis cho bài lab Core → AMQP 1.0
+## 7. Artemis configuration for the Core → AMQP 1.0 lab
 
-Bài thử dùng **hai broker Artemis riêng** để có ranh giới giao dịch thật. Có thể bắt đầu bằng **một broker** để test khả năng tương tác protocol, sau đó tách ra hai instance để test relay commit/failure windows.
+The experiment uses **two separate Artemis brokers** to create a real transaction boundary. You can start with **one broker** to verify protocol interoperability, then split into two instances to test relay commits and failure windows.
 
-### 7.1. Broker nguồn: Core trên port 61616
+### 7.1. Source broker: Core on port 61616
 
-Trong `broker.xml` của **source broker**, fragment thuộc `<acceptors>`:
+In the **source broker**'s `broker.xml`, fragment under `<acceptors>`:
 
 ```xml
 <acceptor name="source-core">
@@ -338,7 +338,7 @@ Trong `broker.xml` của **source broker**, fragment thuộc `<acceptors>`:
 </acceptor>
 ```
 
-Queue thuộc `<addresses>`:
+Queue under `<addresses>`:
 
 ```xml
 <address name="lab.bridge.in">
@@ -348,9 +348,9 @@ Queue thuộc `<addresses>`:
 </address>
 ```
 
-### 7.2. Broker đích: AMQP 1.0 trên port 5672
+### 7.2. Destination broker: AMQP 1.0 on port 5672
 
-Trong `broker.xml` của **destination broker**:
+In the **destination broker**'s `broker.xml`:
 
 ```xml
 <acceptor name="sink-amqp">
@@ -358,7 +358,7 @@ Trong `broker.xml` của **destination broker**:
 </acceptor>
 ```
 
-Queue đích:
+Target queue:
 
 ```xml
 <address name="lab.bridge.out">
@@ -368,33 +368,33 @@ Queue đích:
 </address>
 ```
 
-Lưu ý:
+Notes:
 
-- `127.0.0.1` chỉ phù hợp khi hai broker và client chạy trong lab trên cùng host. Với container/VM khác, bind listener và DNS theo topology test; bật TLS và quyền khi cần.
-- `protocols=CORE`/`protocols=AMQP` là cấu hình **broker acceptor**; URL client `tcp://...` hoặc `amqp://...` là cách **client** truy cập.
-- Port `61616` và `5672` là ví dụ lab; phải đảm bảo không đụng broker khác.
-- Hai broker có **data directory riêng**. Không cho hai instance cùng ghi lên một journal/paging directory.
-- Provision queue trước khi chạy lab; tránh auto-create gây nhầm routing type.
-- Có thể chạy hai acceptor trên **cùng broker** để kiểm tra protocol adapter; nhưng khi ấy chưa test mất kết nối **giữa hai broker**.
-- Artemis cũng hỗ trợ OpenWire/STOMP/MQTT, nhưng **không** mặc nhiên hai broker chuyển tiếp cho nhau chỉ vì mỗi bên có một acceptor.
+- `127.0.0.1` fits only when both brokers and clients run locally on the same lab host. Across containers/VMs, bind listeners and DNS per test topology; enable TLS and permissions as needed.
+- `protocols=CORE`/`protocols=AMQP` are **broker acceptor** settings; client URLs `tcp://...` or `amqp://...` are how **clients** connect.
+- Ports `61616` and `5672` are lab examples; ensure they do not clash with other brokers.
+- Both brokers must have **separate data directories**. Never let two instances write to the same journal/paging directory.
+- Pre-provision queues before running the lab; avoid auto-create causing wrong routing types.
+- You can run both acceptors on **the same broker** to verify protocol adapters, though that does not test disconnects **between two brokers**.
+- Artemis also supports OpenWire/STOMP/MQTT, yet two brokers do **not** automatically forward between each other merely because each exposes an acceptor.
 
-### 7.3. Security tối thiểu
+### 7.3. Minimal security
 
-Trong production:
+In production:
 
-- Dùng role riêng cho **source consume** và **destination send**; bridge không cần quyền quản trị broker.
-- Bật TLS cho đường đi qua mạng không tin cậy, xác minh chứng chỉ và hostname.
-- Lưu credential vào secret manager/environment; không hard-code.
-- Giới hạn message size và tốc độ forward; quota toàn hệ thống để tránh backlog làm đầy paging/disk.
-- Nếu relay có quyền cross-tenant, kiểm tra tenant từ **authenticated identity + schema**, không chỉ tin application property `tenant` do producer tự gắn.
+- Use separate roles for **source consume** and **destination send**; bridges do not need broker admin privileges.
+- Enable TLS over untrusted networks, verifying certificates and hostnames.
+- Store credentials in a secret manager/environment; never hardcode.
+- Cap message sizes and forwarding rates; enforce system-wide quotas so backlogs do not exhaust paging/disk.
+- If a relay has cross-tenant access, verify tenant from **authenticated identity + schema**, not solely by trusting a producer-supplied `tenant` application property.
 
-## 8. Maven: một Java/Jakarta JMS application dùng hai provider
+## 8. Maven: one Java/Jakarta JMS application using two providers
 
-Để không trộn `javax.jms` và `jakarta.jms`, bài lab dùng **Jakarta Messaging** thống nhất cho cả hai client:
+To avoid mixing `javax.jms` and `jakarta.jms`, the lab uses **Jakarta Messaging** consistently for both clients:
 
-- Artemis **`artemis-jakarta-client`** 2.50.0: kết nối Core.
-- Apache Qpid **`qpid-jms-client`** 2.11.0: kết nối AMQP 1.0, Jakarta Messaging 3.1.
-- Jackson cho JSON validation.
+- Artemis **`artemis-jakarta-client`** 2.50.0: connects via Core.
+- Apache Qpid **`qpid-jms-client`** 2.11.0: connects via AMQP 1.0, Jakarta Messaging 3.1.
+- Jackson for JSON validation.
 
 ```xml
 <properties>
@@ -422,19 +422,19 @@ Trong production:
 </dependencies>
 ```
 
-Từ Artemis 2.50.0, Maven groupId chuyển từ `org.apache.activemq` sang `org.apache.artemis`. Qpid JMS **2.x** sử dụng `jakarta.jms`, trong khi Qpid JMS **1.x** dành cho `javax.jms`. Nếu dự án dùng bản khác, kiểm tra dependency tree và API tương thích trước khi chạy (xem tài liệu Maven chính thức của Artemis và Qpid ở phần tham khảo).
+Starting in Artemis 2.50.0, the Maven groupId moved from `org.apache.activemq` to `org.apache.artemis`. Qpid JMS **2.x** uses `jakarta.jms`, while Qpid JMS **1.x** targets `javax.jms`. If your project uses different versions, inspect the dependency tree and API compatibility before running (see official Artemis and Qpid Maven docs in References).
 
-**Điều bài lab kiểm tra:** cùng một JMS API nhưng client source nói **Core**, client destination nói **AMQP 1.0**. Mục tiêu không phải benchmark phiên bản dependency này hay thay thế framework quản lý connection pool.
+**What the lab verifies:** the same JMS API while the source client speaks **Core** and the destination client speaks **AMQP 1.0**. The goal is not to benchmark these dependency versions or replace connection-pooling frameworks.
 
-## 9. Java lab hoàn chỉnh: `seed → forward → verify`
+## 9. Complete Java lab: `seed → forward → verify`
 
-Chương trình có ba mode:
+The program has three modes:
 
-- `seed`: gửi 12 `BytesMessage` persistent chứa JSON UTF-8 tới **source broker Core**, mỗi message mang `eventId` và SHA-256.
-- `forward`: nhận từng message từ source, **kiểm tra checksum/schema**, gửi **cùng raw bytes** tới target bằng **Qpid JMS/AMQP 1.0**; commit **đích trước, nguồn sau**.
-- `verify`: nhận từ target AMQP, xác thực body, hash, schema, metadata và tập event IDs; transaction ACK sau validation.
+- `seed`: sends 12 persistent `BytesMessage` payloads containing UTF-8 JSON to the **Core source broker**, each with `eventId` and SHA-256.
+- `forward`: receives each message from source, **verifies checksum/schema**, sends **the exact same raw bytes** to target via **Qpid JMS/AMQP 1.0**; commits **target first, source second**.
+- `verify`: receives from the AMQP target, validates body, hash, schema, metadata, and the set of event IDs; commits ACK after validation.
 
-Tách ba mode giúp đặt fault injection **giữa** các bước mà không cần sửa logic nghiệp vụ. Bài lab giả định **queue đầu vào/đầu ra trống** trước `seed` và không có consumer cạnh tranh.
+Separating the three modes allows injecting faults **between** steps without altering business logic. The lab assumes **empty input/output queues** before `seed` and no competing consumers.
 
 ### 9.1. Code `ProtocolBridgeProbe.java`
 
@@ -619,8 +619,8 @@ public final class ProtocolBridgeProbe {
             Queue input = sourceTx.createQueue(INPUT);
             Queue output = targetTx.createQueue(OUTPUT);
 
-            // runId bị giới hạn ký tự ở main; không thể chèn dấu nháy
-            // hoặc câu lệnh JMS selector vào giá trị này.
+            // runId is character-restricted in main; cannot inject quotes
+            // or JMS selector clauses into this value.
             MessageConsumer sourceConsumer = sourceTx.createConsumer(
                     input, "runId = '" + runId + "'");
             MessageProducer targetProducer =
@@ -634,8 +634,8 @@ public final class ProtocolBridgeProbe {
 
                 boolean targetCommitted = false;
                 try {
-                    // Lab chỉ chuyển message không có TTL. Production
-                    // phải xử lý remaining TTL, scheduled delivery riêng.
+                    // Lab only forwards messages without TTL. Production
+                    // must handle remaining TTL and scheduled delivery separately.
                     require(incoming.getJMSExpiration() == 0L,
                             "TTL mapping not implemented in lab");
 
@@ -643,7 +643,7 @@ public final class ProtocolBridgeProbe {
                     JsonNode parsed = validate(incoming, raw, runId);
                     String eventId = parsed.get("eventId").asText();
 
-                    // Giữ nguyên byte; KHÔNG serialize JSON lại.
+                    // Preserve exact bytes; DO NOT re-serialize JSON.
                     BytesMessage out = targetTx.createBytesMessage();
                     out.writeBytes(raw);
                     out.setStringProperty("eventId", eventId);
@@ -666,20 +666,20 @@ public final class ProtocolBridgeProbe {
                         out.setJMSCorrelationID(correlation);
                     }
 
-                    // Send persistent với priority đã nhận, TTL=0.
+                    // Send persistent with received priority, TTL=0.
                     targetProducer.send(
                             out, DeliveryMode.PERSISTENT,
                             incoming.getJMSPriority(), 0L);
 
-                    // Quan trọng: commit ĐÍCH trước khi ACK NGUỒN.
+                    // Crucial: commit TARGET before ACKing SOURCE.
                     targetTx.commit();
                     targetCommitted = true;
                     sourceTx.commit();
                     System.out.println("FORWARDED " + eventId);
 
                 } catch (Exception failure) {
-                    // Nếu target commit báo lỗi, kết quả có thể đã
-                    // commit nhưng response bị mất; duplicate vẫn có thể.
+                    // If target commit threw, it may still have committed
+                    // while the response was lost; duplicates remain possible.
                     if (!targetCommitted) {
                         try { targetTx.rollback(); }
                         catch (Exception rollbackError) {
@@ -726,7 +726,7 @@ public final class ProtocolBridgeProbe {
                             root.get("orderId").asText()),
                             "Large identifier changed");
 
-                    tx.commit(); // ACK sau validate thành công.
+                    tx.commit(); // ACK after validation succeeds.
                     System.out.println("VERIFIED " + id);
                 }
 
@@ -760,58 +760,58 @@ public final class ProtocolBridgeProbe {
 }
 ```
 
-### 9.2. Vì sao code này kiểm tra được hai ranh giới khác nhau?
+### 9.2. Why does this code test two different boundaries?
 
-**Ranh giới protocol:**
+**Protocol boundary:**
 
-- Source client là Artemis Jakarta JMS client dùng `tcp://localhost:61616` (Core).
-- Target client là Qpid JMS dùng `amqp://localhost:5672` (AMQP 1.0).
-- `BytesMessage` được tạo lại phía đích từ **cùng raw byte array**, không phụ thuộc serialized Java object.
-- `verify` nhận bằng Qpid JMS, yêu cầu type `BytesMessage`, so SHA-256 và validate JSON. Nếu AMQP/JMS type mapping không tương thích, test **thất bại rõ ràng**.
+- Source client is the Artemis Jakarta JMS client on `tcp://localhost:61616` (Core).
+- Target client is Qpid JMS on `amqp://localhost:5672` (AMQP 1.0).
+- `BytesMessage` is recreated at the target from the **same raw byte array**, without depending on Java serialized objects.
+- `verify` receives via Qpid JMS, requires `BytesMessage`, compares SHA-256, and validates JSON. If AMQP/JMS type mapping is incompatible, the test **fails clearly**.
 
-**Ranh giới reliability:**
+**Reliability boundary:**
 
-- `seed` chỉ báo PASS khi `sourceTx.commit()` trả thành công.
-- `forward` chỉ ACK nguồn bằng `sourceTx.commit()` **sau** khi `targetTx.commit()` trả thành công.
-- `verify` chỉ ACK đích sau khi validate body/schema thành công.
-- Mỗi hop có message ID riêng; `eventId` của nghiệp vụ giữ nguyên.
+- `seed` reports PASS only when `sourceTx.commit()` returns successfully.
+- `forward` ACKs source via `sourceTx.commit()` **only after** `targetTx.commit()` succeeds.
+- `verify` ACKs target only after body/schema validation succeeds.
+- Each hop gets its own message ID; the business `eventId` stays unchanged.
 
-Đây là **at-least-once relay pattern trong điều kiện nguồn persistent, cấu hình broker đáng tin và consumer có redelivery**; chưa phải exactly-once. Nếu destination commit đã thành công rồi source commit thất bại, lần chạy sau có thể forward **lại cùng eventId**.
+This is an **at-least-once relay pattern under persistent source messages, reliable broker configuration, and consumer redeliveries**; it is not yet exactly-once. If target commit succeeded and source commit failed, a subsequent run can forward **the same `eventId` again**.
 
-### 9.3. Điều code lab **cố ý chưa xử lý**
+### 9.3. What the lab code **intentionally omits**
 
-- Message có TTL/expiry khác 0.
-- Scheduled delivery, delayed retry và priority policy phức tạp.
-- Message không phải `BytesMessage` hoặc payload vượt 1MiB.
-- Payload checksum sai/vĩnh viễn: code ném lỗi và rollback; production cần **quarantine + DLQ** có giới hạn, không chạy vòng rollback vô tận.
-- Failover HA của từng broker hoặc bảo mật TLS/mTLS.
-- Dedup tại consumer sản xuất: `verify` phát hiện duplicate và báo lỗi để test, **không thay cho inbox table**.
-- HMAC/signature và quản lý khóa; mẫu code chỉ dùng SHA-256.
-- Atomicity với DB/HTTP downstream. Local JMS transaction không chứa hệ thống đó.
+- Messages with non-zero TTL/expiry.
+- Scheduled delivery, delayed retries, and complex priority policies.
+- Non-`BytesMessage` payloads or payloads exceeding 1 MiB.
+- Permanent checksum mismatches: the code throws and rolls back; production needs bounded **quarantine + DLQ**, not infinite rollback loops.
+- Individual broker HA failover or TLS/mTLS security.
+- Production consumer deduplication: `verify` detects duplicates and fails the test, **not replacing an inbox table**.
+- HMAC/signatures and key management; the sample uses only SHA-256.
+- Atomicity with downstream DBs/HTTP. Local JMS transactions do not span those systems.
 
-**Không dùng probe này trực tiếp làm daemon production**: nó chỉ chuyển một tập cố định `COUNT=12` và dừng sau lỗi; relay thật cần vòng đời, polling timeout, retry policy, metric, concurrency và runbook.
+**Never run this probe directly as a production daemon**: it forwards a fixed batch of `COUNT=12` and exits on error; a real relay needs lifecycle management, poll timeouts, retry policies, metrics, concurrency, and runbooks.
 
-## 10. Quy trình chạy bài lab có đối chứng
+## 10. Controlled lab execution procedure
 
-Dùng queue mới/trống trong **hai instance broker lab**; một `runId` cố định không trùng với lần trước, ví dụ `demo20261117a`.
+Use fresh/empty queues across **two lab broker instances**, with a fixed `runId` distinct from previous runs, e.g., `demo20261117a`.
 
-| Bước | Việc làm | Kết quả |
+| Step | Action | Result |
 | --- | --- | --- |
-| 1 | Start source Artemis Core 61616 và target Artemis AMQP 5672; provision queue như phần 7 | Hai broker phục vụ đúng giao thức |
-| 2 | Chạy Java main: `seed demo20261117a` | `SEED PASS: 12`; source queue có 12 message persistent |
-| 3 | Kiểm tra broker nguồn: message count, persistence/queue | Không có consumer thực khác |
-| 4 | Chạy `forward demo20261117a` | `FORWARDED ...` 12 lần, `FORWARD PASS: 12` |
-| 5 | Kiểm tra source queue và target queue | Source đã ACK 12; target có 12 message |
-| 6 | Chạy `verify demo20261117a` | `VERIFIED ...` 12 lần, `VERIFY PASS: 12` |
-| 7 | Đối chiếu `eventId`, hash, body field, queue metrics | Không thiếu/sai dữ liệu trong lần không lỗi |
+| 1 | Start source Artemis Core 61616 and target Artemis AMQP 5672; provision queues per section 7 | Both brokers serving expected protocols |
+| 2 | Run Java main: `seed demo20261117a` | `SEED PASS: 12`; source queue holds 12 persistent messages |
+| 3 | Inspect source broker: message count, persistence/queue | No other real consumers attached |
+| 4 | Run `forward demo20261117a` | `FORWARDED ...` 12 times, `FORWARD PASS: 12` |
+| 5 | Inspect source queue and target queue | Source ACKed 12; target holds 12 messages |
+| 6 | Run `verify demo20261117a` | `VERIFIED ...` 12 times, `VERIFY PASS: 12` |
+| 7 | Reconcile `eventId`, hashes, body fields, queue metrics | Zero missing/altered data in normal run |
 
-Nếu broker bật authentication, đặt `SOURCE_USER`/`SOURCE_PASSWORD` và `TARGET_USER`/`TARGET_PASSWORD`; hai tài khoản có thể khác nhau. Đặt `SOURCE_CORE_URL`/`TARGET_AMQP_URL` theo topology, không dùng localhost nếu process ở container khác.
+If brokers enable authentication, set `SOURCE_USER`/`SOURCE_PASSWORD` and `TARGET_USER`/`TARGET_PASSWORD`; the two accounts can differ. Set `SOURCE_CORE_URL`/`TARGET_AMQP_URL` per topology, avoiding localhost across separate containers.
 
-**Cẩn trọng:** `verify` ACK message đích; nếu muốn so sánh body trước khi tiêu thụ, dùng browser hoặc inspection API của broker và tuyệt đối không sửa message. Test tích hợp nên có queue namespace riêng, không chạy trên queue nghiệp vụ đang có consumer.
+**Caution:** `verify` ACKs target messages; to inspect bodies before consumption, use a broker browser or inspection API without modifying messages. Integration tests should use isolated queue namespaces, never business queues with live consumers.
 
-### 10.1. Thử trước trên **cùng một Artemis broker**
+### 10.1. Test first on **a single Artemis broker**
 
-Để cô lập chuyển đổi protocol khỏi relay reliability:
+To isolate protocol translation from relay reliability:
 
 ```text
 Artemis broker:
@@ -824,72 +824,72 @@ Artemis JMS/Core producer -> lab.interop.orders
 Qpid JMS/AMQP consumer   -> lab.interop.orders
 ```
 
-Không có relay: producer tạo BytesMessage/checksum, AMQP consumer đọc **cùng queue**. Kiểm tra contract bằng logic `validate/readBytes` ở phần 9. Khi cùng broker, JMS message body có thể được adapter map khác so với đường relay “tạo BytesMessage mới”; vì vậy hai bài test **bổ sung nhau**, không thay thế nhau.
+No relay: the producer writes `BytesMessage`/checksum and the AMQP consumer reads **the same queue**. Verify the contract using `validate/readBytes` from section 9. On the same broker, JMS message bodies can be mapped by adapters differently than in the relay path ("creating a new BytesMessage"); thus, the two tests **complement** rather than replace each other.
 
-### 10.2. Fault injection có chủ đích
+### 10.2. Intentional fault injection
 
-Trên hai broker lab:
+Across two lab brokers:
 
-1. **Tắt target trước khi forward:** source chưa ACK; kỳ vọng message vẫn còn hoặc được redeliver sau khi kết nối lại.
-2. **Target commit xong, làm relay crash trước source ACK:** destination có thể có một bản; source sẽ giao lại, tạo bản **trùng eventId**.
-3. **Làm hỏng một byte payload nhưng giữ nguyên `payloadSha256`:** validator báo mismatch; đưa vào quarantine thay vì retry nóng trong bản production.
-4. **Đổi field amount từ string sang number và tính lại hash:** checksum có thể PASS nhưng **schema contract** phải FAIL.
-5. **Dùng AMQP client khác hoặc STOMP/MQTT gateway:** test body type, property, TTL, settlement riêng — không suy từ Qpid JMS.
+1. **Stop target before forwarding:** source remains unACKed; messages stay queued or redeliver after reconnect.
+2. **Target commits, crash relay before source ACK:** destination has a copy; source redelivers, producing a **duplicate `eventId`**.
+3. **Corrupt one payload byte while keeping `payloadSha256`:** validator reports mismatch; production routes to quarantine instead of hot retrying.
+4. **Change amount field from string to number and recompute hash:** checksum may PASS yet **schema contract** must FAIL.
+5. **Use another AMQP client or STOMP/MQTT gateway:** test body types, properties, TTL, and settlement separately — never extrapolate from Qpid JMS.
 
-Chỉ fault injection trong môi trường cô lập và có dữ liệu tái tạo. Tính ổn định phải được đánh giá từ **tập business event IDs**, không chỉ số message count một thời điểm.
+Run fault injection only in isolated environments with reproducible data. Stability must be judged from the **set of business event IDs**, not a point-in-time message count.
 
-## 11. Cross-broker local transactions: ba cửa sổ lỗi không thể bỏ qua
+## 11. Cross-broker local transactions: three failure windows you cannot ignore
 
-Một relay có hai transaction độc lập:
+A relay holds two independent transactions:
 
 ```text
-sourceTx (Broker A): receive M, ACK khi commit
-targetTx (Broker B): send M', message tồn tại khi commit
+sourceTx (Broker A): receive M, ACKed on commit
+targetTx (Broker B): send M', persisted on commit
 ```
 
-Đường “đích trước, nguồn sau”:
+The "target first, source second" path:
 
 ```mermaid
 sequenceDiagram
-    participant S as Broker nguồn
+    participant S as Source Broker
     participant R as Relay
-    participant D as Broker đích
-    R->>S: receive M trong sourceTx
+    participant D as Target Broker
+    R->>S: receive M in sourceTx
     S-->>R: M
     R->>R: Validate hash/schema
-    R->>D: send M' trong targetTx
+    R->>D: send M' in targetTx
     R->>D: targetTx.commit()
-    D-->>R: commit thành công
+    D-->>R: commit succeeds
     R->>S: sourceTx.commit() ACK M
-    S-->>R: commit thành công
+    S-->>R: commit succeeds
 ```
 
-| Điểm lỗi | Trạng thái có thể xảy ra | Hành động |
+| Failure point | Possible state | Action |
 | --- | --- | --- |
-| Trước target commit | Nguồn chưa ACK, đích chưa chắc có message | Rollback/retry nguồn; kết quả target cần xác minh nếu connection lỗi |
-| **Target commit thành công, trước source commit** | **Cả nguồn và đích cùng có event** | Redelivery nguồn có thể gửi trùng; consumer đích dedup |
-| Target commit timeout/connection reset | Không biết broker đích đã commit hay chưa | Xem là **unknown outcome**, rollback nguồn; chấp nhận duplicate và reconcile theo eventId |
-| Source commit timeout sau target commit | Đích đã có event, ACK nguồn chưa chắc | Retry có thể duplicate; theo dõi pending source |
-| Source commit thành công | Nguồn ACK, target đã được commit trước đó | Đúng happy path; vẫn phải xử lý duplicate từ producer/upstream |
+| Before target commit | Source unACKed; target uncertain | Roll back/retry source; verify target if connection failed |
+| **Target commit succeeds, before source commit** | **Both source and target hold the event** | Source redelivery may resend duplicate; target consumer deduplicates |
+| Target commit timeout / connection reset | Unknown whether target broker committed | Treat as **unknown outcome**, roll back source; accept duplicates and reconcile by `eventId` |
+| Source commit timeout after target commit | Target has event; source ACK uncertain | Retry may duplicate; monitor pending source |
+| Source commit succeeds | Source ACKed, target already committed | Normal happy path; still guard against upstream duplicates |
 
-**Tuyệt đối tránh:** commit/ACK **nguồn trước**, sau đó mới gửi/commit đích. Khi target gặp lỗi giữa hai bước, event nguồn đã biến mất mà đích chưa có bản sao — **mất message**.
+**Strictly avoid:** committing/ACKing **source first**, then sending/committing target. If target fails between the two steps, the source event is gone while target never got a copy — **message loss**.
 
-**Cũng không được tuyên bố “target commit first = exactly once”.** Thứ tự đó chọn **nguy cơ duplicate thay cho nguy cơ loss**, thường chấp nhận được nếu consumer có idempotency.
+**Also never claim "target commit first = exactly once".** That ordering trades **loss risk for duplicate risk**, which is usually acceptable when consumers are idempotent.
 
-### 11.1. Khi nào cần XA/2PC?
+### 11.1. When is XA/2PC needed?
 
-XA distributed transaction có thể phối hợp các tài nguyên hỗ trợ XA theo two-phase commit, nhưng đòi hỏi:
+XA distributed transactions coordinate XA-capable resources via two-phase commit, yet require:
 
-- **XA-capable connection factories** thực sự được provider hỗ trợ.
-- Transaction manager với recovery log bền vững.
-- Chính sách xử lý in-doubt/heuristic transactions.
-- Tương thích giữa hai broker/provider/protocol; không phải mọi client AMQP 1.0 mapping JMS đều hỗ trợ XA theo cùng cách.
+- **XA-capable connection factories** genuinely supported by the providers.
+- A transaction manager with a durable recovery log.
+- Procedures for in-doubt/heuristic transactions.
+- Compatibility across both brokers/providers/protocols; not all AMQP 1.0 JMS mappings support XA identically.
 
-Do chi phí và phức tạp, nhiều hệ tích hợp chọn **at-least-once + idempotent sink + inbox/outbox**, chỉ dùng XA khi lợi ích đủ lớn và đã thử recovery.
+Due to cost and complexity, many integrations prefer **at-least-once + idempotent sink + inbox/outbox**, reserving XA for cases where the payoff justifies it and recovery is thoroughly tested.
 
-### 11.2. Cách dedup ở đích
+### 11.2. Deduplicating at the destination
 
-Một bảng **inbox** có khóa unique:
+An **inbox** table with a unique key:
 
 ```sql
 CREATE TABLE processed_events (
@@ -898,65 +898,65 @@ CREATE TABLE processed_events (
 );
 ```
 
-Xử lý business event trong **DB transaction**:
+Process business events inside a **DB transaction**:
 
 ```text
 BEGIN DB TX
-  INSERT eventId vào inbox (unique)
-  Nếu event đã tồn tại: kiểm tra trạng thái và bỏ qua side effect
-  Nếu mới: cập nhật nghiệp vụ
+  INSERT eventId into inbox (unique)
+  If event already exists: verify state and skip side effects
+  If new: apply business mutations
 COMMIT DB TX
-Sau đó ACK/commit JMS
+Then ACK/commit JMS
 ```
 
-Nếu DB commit thành công nhưng JMS ACK thất bại, message có thể redeliver; bảng inbox ngăn side effect trùng. Đừng dựa vào JMSMessageID để dedup vì relay tạo message mới hoặc producer retry có thể cấp ID khác cho **cùng eventId**.
+If DB commit succeeds yet JMS ACK fails, the message can redeliver; the inbox blocks duplicate side effects. Never rely on `JMSMessageID` for deduplication because relays create new messages and producer retries can assign new IDs to **the same `eventId`**.
 
-## 12. Một số rủi ro khi chuyển sang STOMP hoặc MQTT
+## 12. Risks when bridging to STOMP or MQTT
 
-### 12.1. STOMP: text frame nhưng body có thể là bytes
+### 12.1. STOMP: text framing where the body may be bytes
 
-STOMP có frame, header và body; một số client dùng `content-length`. Khi chuyển binary JSON UTF-8:
+STOMP has frames, headers, and bodies; some clients use `content-length`. When carrying binary UTF-8 JSON:
 
-- `content-length` đếm **byte**, không phải Java `String.length()`.
-- Nếu body chứa byte NULL, STOMP frame cần có `content-length` phù hợp và parser đúng phiên bản protocol.
-- Header STOMP không có type system phong phú như JMS application property; `schemaVersion=1` có thể tới dưới dạng string `"1"`, không phải integer.
-- Chế độ STOMP `ack=auto/client/client-individual` không tương đương trực tiếp toàn bộ JMS ACK modes hoặc transaction broker.
-- Dùng `content-type: application/json` cho client STOMP theo contract, kiểm tra mapping bên Artemis.
+- `content-length` counts **bytes**, not Java `String.length()`.
+- If the body contains NULL bytes, the STOMP frame needs an accurate `content-length` and a protocol-compliant parser.
+- STOMP headers lack JMS's rich typed application properties; `schemaVersion=1` can arrive as string `"1"` rather than an integer.
+- STOMP `ack=auto/client/client-individual` modes do not map 1-to-1 to all JMS ACK modes or broker transactions.
+- Set `content-type: application/json` for STOMP clients per contract and verify Artemis mapping.
 
-**Không** copy `JMSXDeliveryCount` sang STOMP rồi coi đó là counter chính thức của client nếu adapter không có contract như vậy.
+**Do not** copy `JMSXDeliveryCount` into STOMP and treat it as an official client counter unless the adapter explicitly contracts for it.
 
-### 12.2. MQTT: QoS và retained message khác JMS durable
+### 12.2. MQTT: QoS and retained messages differ from JMS durability
 
-MQTT thường mang **payload bytes** cùng topic, QoS và session properties. Khi gateway từ JMS/AMQP sang MQTT:
+MQTT typically carries **payload bytes** with topic, QoS, and session properties. When bridging JMS/AMQP to MQTT:
 
-- **QoS 0:** không có đảm bảo giao lại trên đường MQTT.
-- **QoS 1:** có thể giao trùng.
-- **QoS 2:** handshake giảm duplicate ở tầng MQTT protocol, **không bảo đảm exactly-once cập nhật DB của consumer**.
-- MQTT retained message là “giá trị giữ lại cuối cùng” theo topic, không phải durable JMS subscription backlog tương đương một-một.
-- MQTT topic name có wildcard/routing riêng; phải định nghĩa cách ánh xạ sang Artemis address/queue.
+- **QoS 0:** no delivery guarantee over the MQTT leg.
+- **QoS 1:** can deliver duplicates.
+- **QoS 2:** protocol handshake reduces duplicates on the MQTT wire, **does not guarantee exactly-once DB updates at the consumer**.
+- An MQTT retained message is a "last retained value" per topic, not equivalent 1-to-1 to a durable JMS subscription backlog.
+- MQTT topic names have their own wildcards/routing; define explicit mapping to Artemis addresses/queues.
 
-Để chứng minh integrity, consumer MQTT cần biết checksum nằm ở đâu: MQTT 3.1.1 không có JMS-style typed application property; có thể đưa metadata vào **envelope payload**. MQTT 5 có user properties, nhưng chúng vẫn là chuỗi và cần test end-to-end.
+To prove integrity, MQTT consumers must know where the checksum lives: MQTT 3.1.1 lacks JMS-style typed application properties, so metadata can sit in a **payload envelope**. MQTT 5 adds user properties, yet they remain strings and must be tested end-to-end.
 
-### 12.3. Đừng biến mọi thứ thành “JMS TextMessage”
+### 12.3. Do not force everything into "JMS TextMessage"
 
-Một AMQP `data` section, STOMP binary body và MQTT payload bytes có thể cùng chứa **UTF-8 JSON**. Kiểu JMS mà adapter tạo ra là kết quả **mapping cụ thể**; không đảm bảo TextMessage. Thiết kế contract theo **payload bytes, encoding, content-type và eventId**, rồi thêm adapter cho API từng bên.
+An AMQP `data` section, STOMP binary body, and MQTT payload bytes can all carry **UTF-8 JSON**. Which JMS type an adapter creates depends on **specific mapping rules**; `TextMessage` is not guaranteed. Design contracts around **payload bytes, encoding, content-type, and `eventId`**, then build adapters for each side's API.
 
-## 13. Observability: điều tra khác biệt byte, schema hay delivery
+## 13. Observability: diagnosing byte, schema, or delivery discrepancies
 
-Một relay có thể báo “đã chuyển 1000 message” nhưng đích chỉ xử lý 990 event. Phải chia metric theo tầng:
+A relay may report "forwarded 1,000 messages" while the target only processed 990 events. Split metrics by layer:
 
-| Tầng | Metric cần thu | Giải thích |
-| --- | --- | --- |
-| Source queue | Pending, delivering, consumer count, redelivery | Message còn ở nguồn hay đang giao? |
-| Relay receive | Received, validated, rejected, oversized, schema errors | Payload có lỗi trước khi forward? |
-| Integrity | SHA mismatch, HMAC fail, UTF-8 parse fail | Sai byte, thiếu xác thực hay mapping? |
-| Target publish | Target commit success/failure/unknown outcome | Đã ghi nhận được ở đích chưa? |
-| Source ACK | Source commit success/failure | Có nguy cơ redelivery tạo duplicate? |
-| Destination consume | Unique event IDs, duplicate IDs, processing success, DLQ | Business side effect được bảo vệ chưa? |
-| Network | TCP reconnect, TLS failures, protocol negotiation | Lỗi vận chuyển hay lỗi schema? |
-| Storage | Journal/paging/queue depth, free disk, send latency | Backlog có tích tụ vì đích chậm không? |
+| Layer | Metrics to collect | Explanation |
+|---|---|---|
+| Source queue | Pending, delivering, consumer count, redeliveries | Is the message still at source or in-flight? |
+| Relay receive | Received, validated, rejected, oversized, schema errors | Did the payload fail before forwarding? |
+| Integrity | SHA mismatches, HMAC failures, UTF-8 parse failures | Byte corruption, failed auth, or mapping mismatch? |
+| Target publish | Target commit success/failure/unknown outcome | Was it persisted at the destination? |
+| Source ACK | Source commit success/failure | Is there risk of redelivery creating duplicates? |
+| Destination consume | Unique event IDs, duplicate IDs, processing success, DLQ | Are business side effects protected? |
+| Network | TCP reconnects, TLS failures, protocol negotiation | Transport error or schema error? |
+| Storage | Journal/paging/queue depth, free disk, send latency | Is backlog building because target is slow? |
 
-Log có cấu trúc, ví dụ:
+Structured log example:
 
 ```json
 {
@@ -973,100 +973,100 @@ Log có cấu trúc, ví dụ:
 }
 ```
 
-Đây là **minh họa schema log**; chuỗi `ab...` không phải SHA hợp lệ và không dùng làm vector kiểm chứng. Tránh log body raw, token hoặc secret. Có thể lưu full hash phục vụ đối soát, nhưng nếu payload nhạy cảm hãy áp dụng retention/ACL phù hợp.
+This is an **illustrative log schema**; `ab...` is not a valid SHA digest or test vector. Avoid logging raw bodies, tokens, or secrets. You may store full hashes for reconciliation, applying appropriate retention/ACLs when payloads are sensitive.
 
-### 13.1. Khi checksum không khớp, điều tra theo thứ tự
+### 13.1. When checksums mismatch, investigate in order
 
-1. Có cùng **eventId/runId** và body cần so sánh không?
-2. Hash ở producer được tạo trên **bytes nào**: trước hay sau compression/serialization?
-3. Client nhận `BytesMessage`, `TextMessage` hay AMQP body dạng khác?
-4. Encoding UTF-8, Unicode normalization, JSON formatting có bị thay đổi?
-5. Gateway có giải nén, redact, thêm field hoặc đổi schema không?
-6. Hash metadata có bị overwrite/recompute sai, hoặc bị copy từ message khác?
-7. Có replay/duplicate của version cũ khiến so nhầm hai bản event?
+1. Are you comparing the same **`eventId`/`runId`** and body?
+2. Which **bytes** did the producer hash: before or after compression/serialization?
+3. Did the client receive a `BytesMessage`, `TextMessage`, or another AMQP body type?
+4. Did UTF-8 encoding, Unicode normalization, or JSON formatting change?
+5. Did a gateway decompress, redact, add fields, or change the schema?
+6. Was the hash metadata overwritten/recomputed wrongly, or copied from another message?
+7. Was an older version replayed/duplicated, causing comparison against the wrong event copy?
 
-Không kết luận “broker tự sửa payload” khi chưa đối chiếu raw bytes ở từng ranh giới. Tạo **fixture cố định** gồm JSON tiếng Việt, số lớn, decimal, timestamp, null và binary byte để test type mapping.
+Do not conclude "the broker modified the payload" without comparing raw bytes at each boundary. Build **fixed test fixtures** containing Vietnamese JSON, large integers, decimals, timestamps, nulls, and binary bytes to verify type mapping.
 
-## 14. Ma trận kiểm thử chấp nhận
+## 14. Acceptance test matrix
 
-| ID | Kiểm thử | Kỳ vọng |
-| --- | --- | --- |
-| I1 | Core JMS producer → AMQP JMS consumer trên **cùng Artemis queue** | Đúng body type và SHA-256, không cần app relay |
-| I2 | Core source → relay → Qpid AMQP target | Giữ raw bytes, eventId và digest |
-| I3 | JSON chứa `"Cà phê ☕"` | Strict UTF-8 decode đúng Unicode |
-| I4 | `orderId="9007199254740993"` và `totalAmount="129.90"` | Không làm tròn/cast sang Number/float |
-| I5 | Sửa một byte, giữ checksum cũ | Checksum FAIL; quarantine có reason |
-| I6 | Sửa schema type rồi **tính lại checksum** | Hash PASS nhưng schema FAIL |
-| I7 | Target broker tắt trước commit | Source chưa ACK, có thể retry |
-| I8 | Target commit thành công, relay crash trước source commit | Có thể duplicate eventId ở đích; inbox loại side effect lặp |
-| I9 | Target commit báo timeout không rõ kết quả | Không claim loss/success; reconcile và retry an toàn |
-| I10 | TTL khác 0 | Relay xử lý remaining TTL hoặc quarantine theo contract, không biến thành infinite TTL |
-| I11 | Copy JMS header qua broker khác | `JMSMessageID` mới, `sourceMessageId` chỉ lưu trace |
-| I12 | AMQP message không theo JMS mapping | Consumer phát hiện body type không hỗ trợ, không âm thầm parse sai |
-| I13 | STOMP body có Unicode/byte NULL | `content-length` đúng theo bytes và parser hoạt động |
-| I14 | MQTT QoS1 retry | Sink dedup bằng event ID, không suy QoS là business exactly-once |
-| I15 | Thay protocol/client version | Chạy lại interoperability matrix, schema/digest và error tests |
-| I16 | Queue lớn + target chậm | Backpressure, alert backlog/paging/disk không gây loop không giới hạn |
+| ID | Test | Expected |
+|---|---|---|
+| I1 | Core JMS producer → AMQP JMS consumer on **the same Artemis queue** | Right body type and SHA-256, no app relay needed |
+| I2 | Core source → relay → Qpid AMQP target | Preserves raw bytes, `eventId`, and digest |
+| I3 | JSON containing `"Cà phê ☕"` | Strict UTF-8 decodes Unicode accurately |
+| I4 | `orderId="9007199254740993"` and `totalAmount="129.90"` | No rounding or casting to Number/float |
+| I5 | Modify one byte while keeping old checksum | Checksum FAILS; quarantined with reason |
+| I6 | Change schema type and **recompute checksum** | Hash PASSES yet schema FAILS |
+| I7 | Shut down target broker before commit | Source unACKed, eligible for retry |
+| I8 | Target commit succeeds, relay crashes before source commit | Duplicate `eventId` possible at target; inbox blocks repeated side effects |
+| I9 | Target commit times out with unknown outcome | Never claim loss/success; reconcile and retry safely |
+| I10 | Non-zero TTL | Relay handles remaining TTL or quarantines per contract; never turns into infinite TTL |
+| I11 | Copy JMS headers across brokers | New `JMSMessageID`; `sourceMessageId` kept only for trace |
+| I12 | AMQP message not following JMS mapping | Consumer detects unsupported body type rather than silently misparsing |
+| I13 | STOMP body with Unicode/NULL byte | `content-length` accurate in bytes and parser succeeds |
+| I14 | MQTT QoS 1 retry | Sink deduplicates by event ID; never equates QoS with business exactly-once |
+| I15 | Upgrade protocol/client version | Re-run interoperability matrix, schema/digest, and fault tests |
+| I16 | Large queue + slow target | Backpressure and backlog/paging/disk alerts without unbounded loops |
 
-### 14.1. Evidence để tuyên bố PASS
+### 14.1. Evidence required to declare PASS
 
-- Broker/client/version và protocol acceptors **thực sự được dùng**.
-- Danh sách `eventId` đã gửi, đã forward, đã nhận đích và đã xử lý nghiệp vụ.
-- SHA-256 của raw payload tại **producer → relay → consumer**, không chỉ hash tái serialize.
-- Session commit/ACK logs tương ứng mỗi hop.
-- Số message pending/acknowledged trên source/target queue, DLQ/quarantine.
-- Kết quả fault injection “sau target commit, trước source commit”.
-- Bằng chứng duplicate không tạo side effect trùng (inbox DB).
+- **Actual** broker/client versions and protocol acceptors used.
+- Lists of `eventId` values sent, forwarded, received at target, and processed by business logic.
+- SHA-256 of raw payloads across **producer → relay → consumer**, not hashes of re-serialized objects.
+- Session commit/ACK logs at each hop.
+- Pending/acknowledged counts on source/target queues and DLQ/quarantine.
+- Fault-injection results for "after target commit, before source commit".
+- Evidence that duplicates created zero duplicate side effects (inbox DB).
 
-**Không dùng số lần hàm `send()` được gọi làm bằng chứng message đã durable commit**. Với transacted session, cần `commit()` trả thành công và broker persistence đáp ứng chính sách; trường hợp mất response vẫn cần reconciliation.
+**Never use the number of `send()` calls as proof of durable commit.** In transacted sessions, `commit()` must succeed and broker persistence must match policy; lost responses still require reconciliation.
 
-## 15. Checklist triển khai production
+## 15. Production deployment checklist
 
-- [ ] Đã phân biệt một-broker multiprotocol với hai-broker relay.
-- [ ] Đã mô tả **wire protocol** ở từng hop, không nhầm JMS API với protocol.
-- [ ] Cùng-broker đã test Core ↔ AMQP body/metadata mapping trên **cùng queue**, tránh relay thừa.
-- [ ] Nếu dùng relay, có **one-way routing và hop limit/loop detection**, không forward ngược vô hạn.
-- [ ] Payload contract quy định body type, UTF-8, schemaVersion, eventId và property mapping.
-- [ ] Hash được tính trên **đúng raw bytes**; khi transform, ghi cả source/target hash.
-- [ ] Có strict UTF-8, JSON/schema validation, size/depth limits, reject duplicate keys khi cần.
-- [ ] Không copy mù quáng `JMSMessageID`, `JMSReplyTo`, TTL, delivery count hoặc toàn bộ properties.
-- [ ] Nếu cần nguồn xác thực, dùng TLS/ACL và HMAC/chữ ký với canonical envelope và key rotation.
-- [ ] Đích commit/persist trước khi ACK nguồn; hiểu duplicate window và unknown-commit outcome.
-- [ ] Sink có idempotency/inbox theo business event ID, không chỉ JMSMessageID.
-- [ ] Payload lỗi cố định vào quarantine/DLQ, không rollback vô hạn.
-- [ ] Có chiến lược redelivery/backoff/circuit breaker khi broker đích lỗi diện rộng.
-- [ ] Có metric và alert ở cả source, relay, target, paging/disk và DLQ.
-- [ ] Chạy cross-protocol/fault tests với **client/broker/version cụ thể**, không dựa vào tên tính năng chung.
-- [ ] Kiểm tra TLS, quyền send/consume, retention, PII và audit re-drive.
+- [ ] Distinguished single-broker multiprotocol from two-broker relay.
+- [ ] Documented the **wire protocol** at every hop without confusing JMS API with protocol.
+- [ ] Single-broker Core ↔ AMQP body/metadata mapping tested on **the same queue**, avoiding unnecessary relays.
+- [ ] If using a relay, enforced **one-way routing and hop limits/loop detection** to prevent infinite back-forwarding.
+- [ ] Payload contract specifies body type, UTF-8, `schemaVersion`, `eventId`, and property mapping.
+- [ ] Hashes computed over **exact raw bytes**; when transforming, record both source and target hashes.
+- [ ] Strict UTF-8, JSON/schema validation, size/depth limits, and duplicate-key rejection where needed.
+- [ ] Do not blindly copy `JMSMessageID`, `JMSReplyTo`, TTL, delivery counts, or arbitrary properties.
+- [ ] Where sender authenticity is required, use TLS/ACLs plus HMAC/signatures over a canonical envelope with key rotation.
+- [ ] Target commits/persists before source ACK; duplicate windows and unknown-commit outcomes understood.
+- [ ] Sink enforces idempotency/inbox by business event ID, not `JMSMessageID`.
+- [ ] Permanently invalid payloads go to quarantine/DLQ without infinite rollbacks.
+- [ ] Redelivery/backoff/circuit-breaker strategy ready for widespread target broker outages.
+- [ ] Metrics and alerts cover source, relay, target, paging/disk, and DLQ.
+- [ ] Cross-protocol/fault tests executed against **specific client/broker versions**, not generic feature names.
+- [ ] Verified TLS, send/consume permissions, retention, PII handling, and audited redrive procedures.
 
-## 16. Câu hỏi tự kiểm tra
+## 16. Self-check questions
 
-1. Vì sao cùng một Artemis broker có thể nhận Core producer và AMQP consumer mà không cần relay Java?
-2. JMS API có định nghĩa Core/OpenWire/AMQP wire protocol không?
-3. Vì sao một Qpid JMS consumer có thể thấy `BytesMessage` thay vì `TextMessage` dù nội dung là JSON?
-4. Vì sao nên hash **raw UTF-8 bytes** thay vì JSON object được serialize lại?
-5. Hash SHA-256 đúng có chứng minh message chắc chắn đến từ producer đáng tin không?
-6. Tại sao không nên sao chép `JMSMessageID` như ID mới của message đích?
-7. Vì sao phải commit target trước source trong relay hai broker?
-8. Nếu target commit thành công nhưng source ACK thất bại, consumer đích cần biện pháp gì?
-9. TTL nguồn còn 5 giây; relay gửi đích với TTL=0 gây lỗi semantics gì?
-10. Phải làm gì khi payload SHA sai qua mọi retry?
-11. MQTT QoS 2 có bảo đảm một business event cập nhật DB đúng một lần không?
-12. Bằng chứng nào cho thấy integrity, schema và delivery đều đạt?
+1. Why can a single Artemis broker serve a Core producer and an AMQP consumer without a Java relay?
+2. Does the JMS API define Core/OpenWire/AMQP wire protocols?
+3. Why might a Qpid JMS consumer receive a `BytesMessage` instead of a `TextMessage` even when the content is JSON?
+4. Why should you hash **raw UTF-8 bytes** instead of a re-serialized JSON object?
+5. Does a matching SHA-256 hash prove the message came from a trusted producer?
+6. Why should you not copy `JMSMessageID` as the new target message's ID?
+7. Why must a two-broker relay commit target before source?
+8. If target commit succeeds yet source ACK fails, what safeguard does the destination consumer need?
+9. Source TTL has 5 seconds remaining; forwarding to target with TTL=0 causes what semantic bug?
+10. What should happen when a payload's SHA mismatches across all retries?
+11. Does MQTT QoS 2 guarantee a business event updates the consumer's DB only once?
+12. What evidence proves integrity, schema, and delivery all succeeded?
 
-**Định hướng:** (1) broker có nhiều protocol adapters trên cùng routing store; (2) không; (3) AMQP JMS mapping phụ thuộc body type; (4) serialization có thể đổi bytes; (5) không, cần HMAC/chữ ký + ACL/TLS; (6) provider cấp message ID mới; (7) tránh ACK nguồn khi đích chưa durable; (8) idempotency theo eventId; (9) vô hiệu hóa expiry; (10) quarantine/điều tra, không retry nóng; (11) không; (12) raw hash cùng eventId + schema validation + commit/ACK/inbox evidence.
+**Guidance:** (1) the broker runs multiple protocol adapters over one routing store; (2) no; (3) AMQP JMS mapping depends on body type; (4) serialization can alter bytes; (5) no, HMAC/signatures + ACL/TLS are needed; (6) the provider assigns a new message ID; (7) prevents ACKing source while target is not durable; (8) idempotency by `eventId`; (9) disables expiry; (10) quarantine/investigate, do not hot-retry; (11) no; (12) raw hashes with `eventId` + schema validation + commit/ACK/inbox evidence.
 
-## 17. Tài liệu đối chiếu
+## 17. Reference documents
 
-- [Apache ActiveMQ Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): Core, OpenWire, AMQP, MQTT, STOMP, acceptor và protocol adapters.
-- [Apache ActiveMQ Artemis — AMQP](https://artemis.apache.org/components/artemis/documentation/latest/amqp.html): AMQP 1.0, JMS mapping conventions và body conversion.
-- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): address, ANYCAST/MULTICAST và queue.
-- [Apache ActiveMQ Artemis — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): `artemis-jms-client` và `artemis-jakarta-client`.
-- [Apache Artemis — Maven groupId migration](https://artemis.apache.org/artemis-tlp-groupid-migration): groupId `org.apache.artemis` từ 2.50.0.
-- [Apache Qpid — Qpid JMS](https://qpid.apache.org/components/jms/index.html): AMQP 1.0 client, Jakarta Messaging và cấu hình.
+- [Apache ActiveMQ Artemis — Protocols and Interoperability](https://artemis.apache.org/components/artemis/documentation/latest/protocols-interoperability.html): Core, OpenWire, AMQP, MQTT, STOMP, acceptors, and protocol adapters.
+- [Apache ActiveMQ Artemis — AMQP](https://artemis.apache.org/components/artemis/documentation/latest/amqp.html): AMQP 1.0, JMS mapping conventions, and body conversion.
+- [Apache ActiveMQ Artemis — Address Model](https://artemis.apache.org/components/artemis/documentation/latest/address-model.html): addresses, ANYCAST/MULTICAST, and queues.
+- [Apache ActiveMQ Artemis — The Client Classpath](https://artemis.apache.org/components/artemis/documentation/latest/client-classpath.html): `artemis-jms-client` and `artemis-jakarta-client`.
+- [Apache Artemis — Maven groupId migration](https://artemis.apache.org/artemis-tlp-groupid-migration): `org.apache.artemis` groupId starting in 2.50.0.
+- [Apache Qpid — Qpid JMS](https://qpid.apache.org/components/jms/index.html): AMQP 1.0 client, Jakarta Messaging, and configuration.
 - [Apache Qpid — Maven dependencies](https://qpid.apache.org/maven.html): Qpid JMS 2.x `jakarta.jms`, Qpid JMS 1.x `javax.jms`.
-- [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259): JSON, encoding UTF-8 và số.
-- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): cách biểu diễn JSON nhất quán nếu cần hash/sign trên canonical data.
-- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): JMS message body/headers, acknowledgment, transaction, selector.
+- [RFC 8259 — JSON](https://www.rfc-editor.org/rfc/rfc8259): JSON, UTF-8 encoding, and numbers.
+- [RFC 8785 — JSON Canonicalization Scheme](https://www.rfc-editor.org/rfc/rfc8785): consistent JSON representation if canonical hashing/signing is required.
+- [Jakarta Messaging Specification](https://jakarta.ee/specifications/messaging/): JMS message body/headers, acknowledgments, transactions, selectors.
 
-> **Ghi nhớ:** **Đổi giao thức không đồng nghĩa giữ nguyên mọi metadata**, và **nhận được message không đồng nghĩa dữ liệu chưa bị biến đổi hay đã xử lý đúng một lần**. Khi cùng Artemis broker, ưu tiên protocol adapters/routing có sẵn; khi cần relay giữa hai broker, giữ raw payload bytes, validate schema + SHA-256/HMAC, **commit đích trước ACK nguồn** và dùng **eventId/idempotency** để xử lý duplicate.
+> **Takeaway:** **Changing protocols does not mean preserving all metadata**, and **receiving a message does not mean data stayed unaltered or was processed once**. Within a single Artemis broker, prefer built-in protocol adapters/routing; when relaying between two brokers, preserve raw payload bytes, validate schema + SHA-256/HMAC, **commit target before ACKing source**, and rely on **`eventId`/idempotency** to handle duplicates.

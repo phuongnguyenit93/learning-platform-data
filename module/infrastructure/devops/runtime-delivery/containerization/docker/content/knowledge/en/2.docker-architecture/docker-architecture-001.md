@@ -1,128 +1,128 @@
-# Vai trò của Docker CLI, Docker Engine và Docker daemon
+# Roles of Docker CLI, Docker Engine, and Docker Daemon
 
-## 1. Mục tiêu và bối cảnh
+## 1. Objectives and Context
 
-Trong Docker, thao tác `docker run` trông như một lệnh duy nhất, nhưng thực tế có nhiều thành phần phối hợp: chương trình nhận lệnh, dịch vụ quản lý đối tượng Docker và các thành phần thực thi container. Hiểu ranh giới giữa chúng giúp giải thích vì sao một máy có thể cài lệnh `docker` nhưng không chạy được container, vì sao lệnh có thể điều khiển máy từ xa và nên kiểm tra đâu khi gặp lỗi.
+In Docker, `docker run` looks like a single command, but in reality multiple components coordinate: the program receiving commands, the service managing Docker objects, and the components executing containers. Understanding the boundaries between them helps explain why a machine can have the `docker` command installed yet fail to run containers, why commands can control a remote machine, and where to inspect when errors occur.
 
-Bài học thuộc phạm vi **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**: nền tảng kiến trúc Docker Engine trước khi đi sâu vào image, container, network, volume, Dockerfile, BuildKit, Compose, tối ưu tài nguyên và bảo mật vận hành.
+This lesson belongs to **DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER**: the foundation of Docker Engine architecture before diving into images, containers, networks, volumes, Dockerfiles, BuildKit, Compose, resource optimization, and operational security.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-- Phân biệt **Docker CLI (client)**, **Docker Engine (nền tảng)** và **Docker daemon (`dockerd`, tiến trình phía server)**.
-- Giải thích một lệnh `docker run` hoặc `docker ps` đi từ terminal tới container như thế nào.
-- Nhận diện vai trò của Docker Engine API, `containerd`, OCI runtime và Linux kernel ở mức kiến trúc.
-- Kiểm tra client, server, Docker context; khoanh vùng lỗi kết nối và lựa chọn cấu hình kết nối an toàn.
+- Distinguish between **Docker CLI (client)**, **Docker Engine (platform)**, and **Docker daemon (`dockerd`, server-side process)**.
+- Explain how a `docker run` or `docker ps` command travels from the terminal to a container.
+- Identify the roles of the Docker Engine API, `containerd`, the OCI runtime, and the Linux kernel at an architectural level.
+- Inspect the client, server, and Docker context; isolate connection errors and choose secure connection configurations.
 
-## 2. Ba khái niệm dễ bị nhầm
+## 2. Three Easily Confused Concepts
 
-| Thành phần | Bản chất | Trách nhiệm chính | Điều cần nhớ |
+| Component | Nature | Primary Responsibility | Key Takeaway |
 | --- | --- | --- | --- |
-| **Docker CLI** | Chương trình dòng lệnh `docker` chạy tại nơi người dùng gõ lệnh | Nhận tham số, xác định Docker context, gửi yêu cầu tới Docker Engine API và trình bày kết quả | CLI là **client**; bản thân lệnh `docker` không phải tiến trình tạo container |
-| **Docker Engine** | Nền tảng client–server để xây dựng và vận hành container | Cung cấp daemon, API và hệ sinh thái giao tiếp để quản lý image, container, network, volume | Theo cách mô tả sản phẩm, Engine bao gồm **daemon, API và CLI**; trong trao đổi vận hành, “Engine đang chạy” thường ám chỉ **dịch vụ Engine phía server** |
-| **Docker daemon (`dockerd`)** | Tiến trình chạy nền phía server của Docker Engine | Phục vụ Engine API, quản lý trạng thái các đối tượng Docker, điều phối tác vụ liên quan tới image, container, mạng và lưu trữ | `dockerd` là **một thành phần của Engine**, không đồng nghĩa với toàn bộ Engine |
+| **Docker CLI** | The `docker` command-line program running where the user types commands | Parses arguments, determines the Docker context, sends requests to the Docker Engine API, and presents results | The CLI is a **client**; the `docker` command itself is not the process that creates containers |
+| **Docker Engine** | Client–server platform for building and operating containers | Provides the daemon, API, and communication ecosystem to manage images, containers, networks, and volumes | In product documentation, Engine includes the **daemon, API, and CLI**; in operational discussions, "Engine is running" usually refers to the **server-side Engine service** |
+| **Docker daemon (`dockerd`)** | The server-side background process of Docker Engine | Serves the Engine API, manages Docker object state, and orchestrates tasks related to images, containers, networking, and storage | `dockerd` is **one component of Engine**, not synonymous with the entire Engine |
 
-Một cách hình dung: CLI là bảng điều khiển, daemon là dịch vụ nhận và xử lý yêu cầu, còn Engine là hệ thống bao gồm các giao diện và thành phần đó. Ví dụ, `docker ps` chạy trên laptop có thể gửi yêu cầu đến `dockerd` của máy chủ ở trung tâm dữ liệu nếu người dùng chọn Docker context thích hợp.
+One way to visualize it: the CLI is the control panel, the daemon is the service that receives and processes requests, and the Engine is the system encompassing those interfaces and components. For example, `docker ps` run on a laptop can send a request to `dockerd` on a server in a data center if the user selects the appropriate Docker context.
 
-> **Phân biệt tên gọi:** Docker CLI có thể được cài độc lập với nơi chạy daemon. Vì vậy, sơ đồ triển khai thường vẽ CLI ở bên ngoài máy chủ Engine, dù tài liệu mô tả cấu phần của sản phẩm Docker Engine có liệt kê CLI.
+> **Terminology distinction:** Docker CLI can be installed independently from where the daemon runs. Therefore, deployment diagrams often draw the CLI outside the Engine host, even though product documentation describing Docker Engine components lists the CLI.
 
-## 3. Kiến trúc client–server và luồng giao tiếp
+## 3. Client–Server Architecture and Communication Flow
 
 ```mermaid
 flowchart TB
-    U["Người dùng / CI pipeline"] --> CLI["Docker CLI: docker ..."]
-    CLI -->|"Engine API qua Unix socket, named pipe, SSH hoặc TCP/TLS"| D
-    subgraph Host["Máy chạy Docker Engine (Engine server)"]
+    U["User / CI pipeline"] --> CLI["Docker CLI: docker ..."]
+    CLI -->|"Engine API over Unix socket, named pipe, SSH, or TCP/TLS"| D
+    subgraph Host["Machine running Docker Engine (Engine server)"]
         D["dockerd: Docker daemon"]
-        D --> Obj["Quản lý image, network, volume, container metadata"]
+        D --> Obj["Manages image, network, volume, container metadata"]
         D --> CT["containerd"]
-        CT --> OCI["OCI runtime, ví dụ runc"]
-        OCI --> CP["Các tiến trình trong container"]
+        CT --> OCI["OCI runtime, e.g., runc"]
+        OCI --> CP["Processes inside container"]
     end
     CP --> K["Linux kernel: namespaces, cgroups, filesystem, network"]
 ```
 
-Sơ đồ là mô hình khái niệm của cách triển khai Docker Engine điển hình trên Linux; các phiên bản và cấu hình có thể khác về chi tiết nội bộ. `containerd` và OCI runtime thực hiện các nhiệm vụ vòng đời container ở tầng thấp, còn `dockerd` là đầu mối nhận yêu cầu từ client và quản lý tài nguyên Docker. Container sau cùng là **các tiến trình** chạy trên kernel, được cách ly và giới hạn tài nguyên bằng cơ chế hệ điều hành; chúng không tự mang theo một kernel riêng.
+The diagram is a conceptual model of a typical Docker Engine deployment on Linux; versions and configurations may differ in internal details. `containerd` and the OCI runtime perform low-level container lifecycle tasks, while `dockerd` is the entry point that receives client requests and manages Docker resources. Ultimately, containers are **processes** running on the kernel, isolated and resource-limited by operating system mechanisms; they do not carry their own kernel.
 
-### 3.1 Docker CLI làm gì?
+### 3.1 What Does the Docker CLI Do?
 
-Khi chạy:
+When running:
 
 ```bash
 docker ps
 ```
 
-CLI phân tích lệnh, xác định endpoint đang được chọn rồi gọi API của Engine để lấy danh sách container đang chạy. CLI hiển thị thông tin phản hồi thành bảng trong terminal. Nếu CLI được cài đúng nhưng không kết nối tới server, lệnh vẫn không thể liệt kê container.
+The CLI parses the command, determines the currently selected endpoint, and calls the Engine API to retrieve the list of running containers. The CLI formats the response into a table in the terminal. If the CLI is installed properly but cannot connect to the server, the command still cannot list containers.
 
-Một số lệnh và vai trò của chúng:
+Some commands and their roles:
 
-| Lệnh | Ý nghĩa tại phía client/server |
+| Command | Meaning on Client/Server Side |
 | --- | --- |
-| `docker --version` | In phiên bản **CLI**; không chứng minh daemon đang chạy |
-| `docker version` | In phần **Client** và, nếu kết nối thành công, cả **Server** |
-| `docker info` | Yêu cầu daemon cung cấp thông tin Engine và môi trường đang phục vụ |
-| `docker ps` | Gửi yêu cầu lấy danh sách container đang chạy tới daemon |
-| `docker image ls` | Yêu cầu daemon liệt kê image trong kho lưu trữ của Engine đã chọn |
-| `docker context ls` | Liệt kê các cấu hình endpoint mà CLI có thể sử dụng |
+| `docker --version` | Prints the **CLI** version; does not prove the daemon is running |
+| `docker version` | Prints the **Client** section and, if connection succeeds, the **Server** section |
+| `docker info` | Requests the daemon to provide information about the Engine and the environment it serves |
+| `docker ps` | Sends a request to the daemon to retrieve the list of running containers |
+| `docker image ls` | Requests the daemon to list images in the selected Engine's repository/store |
+| `docker context ls` | Lists the endpoint configurations the CLI can use |
 
-Docker CLI còn hỗ trợ plugin như `docker compose` và `docker buildx`. Chúng mở rộng chức năng phía client; không nên xem mỗi plugin là một Docker daemon riêng. Compose chuyển mô tả nhiều dịch vụ thành các thao tác với Engine API. Buildx điều phối các builder dùng BuildKit; vị trí chạy builder phụ thuộc driver và cấu hình.
+Docker CLI also supports plugins such as `docker compose` and `docker buildx`. They extend client-side functionality; each plugin should not be viewed as a separate Docker daemon. Compose translates multi-service descriptions into Engine API operations. Buildx orchestrates builders using BuildKit; where the builder runs depends on the driver and configuration.
 
-### 3.2 Docker Engine API làm gì?
+### 3.2 What Does the Docker Engine API Do?
 
-**Engine API** là hợp đồng giao tiếp giữa client và server. CLI không cần trực tiếp sửa thư mục image hay khởi động các tiến trình container. Nó gửi yêu cầu qua API; daemon xử lý và phản hồi trạng thái hoặc lỗi.
+The **Engine API** is the communication contract between client and server. The CLI does not need to directly modify image directories or launch container processes. It sends requests over the API; the daemon processes them and returns status or errors.
 
-Trên máy Linux dùng daemon cục bộ, endpoint thường là Unix socket `/var/run/docker.sock`. Trên Windows có thể dùng named pipe; Docker Desktop còn cung cấp context đưa lệnh tới Engine trong môi trường Linux do Desktop quản lý. Với daemon từ xa, CLI có thể kết nối qua SSH hoặc TCP có TLS, tùy cách cấu hình.
+On a Linux machine using a local daemon, the endpoint is typically the Unix socket `/var/run/docker.sock`. On Windows, a named pipe can be used; Docker Desktop also provides a context routing commands to the Engine inside the Desktop-managed Linux environment. For a remote daemon, the CLI can connect via SSH or TCP with TLS, depending on configuration.
 
-**Không nhầm endpoint với lệnh:** câu lệnh `docker ps` có thể giống hệt nhau trên hai máy, nhưng nếu Docker context khác nhau thì kết quả lấy từ **hai daemon khác nhau**. Image hoặc container của daemon A không tự xuất hiện trên daemon B.
+**Do not confuse the endpoint with the command:** the `docker ps` command can be identical on two machines, but if their Docker contexts differ, the results come from **two different daemons**. Images or containers on daemon A do not automatically appear on daemon B.
 
-### 3.3 Docker daemon làm gì?
+### 3.3 What Does the Docker Daemon Do?
 
-`dockerd` là tiến trình nhận yêu cầu từ Docker Engine API, duy trì thông tin quản lý và điều phối các công việc như:
+`dockerd` is the process that receives requests from the Docker Engine API, maintains management state, and orchestrates tasks such as:
 
-- Quản lý vòng đời container: tạo, khởi động, dừng, xóa và truy vấn trạng thái.
-- Quản lý image: lấy từ registry, gắn thẻ, liệt kê và xóa khi phù hợp.
-- Thiết lập tài nguyên runtime như network, volume, mount và chính sách giới hạn tài nguyên.
-- Phối hợp với `containerd`, runtime OCI và các thành phần khác để chạy tiến trình container.
-- Trả thông tin kết quả, lỗi và sự kiện vận hành cho client.
+- Managing container lifecycle: creating, starting, stopping, removing, and querying status.
+- Managing images: pulling from registries, tagging, listing, and removing when appropriate.
+- Setting up runtime resources such as networks, volumes, mounts, and resource limit policies.
+- Coordinating with `containerd`, the OCI runtime, and other components to run container processes.
+- Returning results, errors, and operational events to clients.
 
-Một daemon có thể phục vụ nhiều client. Ngược lại, một CLI có thể chuyển giữa nhiều daemon thông qua context; tại một thời điểm, mỗi lệnh hướng tới endpoint được chọn hoặc được chỉ định rõ.
+One daemon can serve multiple clients. Conversely, one CLI can switch between multiple daemons via contexts; at any single time, each command targets the selected or explicitly specified endpoint.
 
-### 3.4 containerd, OCI runtime và kernel nằm ở đâu?
+### 3.4 Where Do containerd, the OCI Runtime, and the Kernel Fit?
 
-`dockerd` không tự mình trực tiếp thực hiện mọi thao tác ở mức kernel. Trong hệ thống phổ biến:
+`dockerd` does not directly perform every kernel-level operation itself. In a typical system:
 
-1. **`dockerd`** tiếp nhận yêu cầu và điều phối nghiệp vụ Docker.
-2. **`containerd`** quản lý các tác vụ vòng đời container ở tầng thấp và giao tiếp với runtime.
-3. **OCI runtime** như `runc` tạo môi trường thực thi container theo đặc tả OCI.
-4. **Linux kernel** cung cấp namespaces để cách ly góc nhìn tài nguyên, cgroups để quản lý/giới hạn tài nguyên cùng các cơ chế mạng, mount và bảo mật.
+1. **`dockerd`** receives requests and orchestrates Docker operations.
+2. **`containerd`** manages low-level container lifecycle tasks and communicates with the runtime.
+3. **OCI runtime** such as `runc` creates the container execution environment according to the OCI specification.
+4. **Linux kernel** provides namespaces to isolate resource views, cgroups to manage/limit resources, along with networking, mount, and security mechanisms.
 
-Các tầng này giải thích vì sao cần phân biệt “CLI gọi API”, “daemon quản lý” và “container thực sự chạy”. Không cần gọi trực tiếp `containerd` hoặc `runc` để vận hành ứng dụng Docker thông thường.
+These layers explain why it is necessary to distinguish "CLI calling API", "daemon managing", and "container actually running". You do not need to call `containerd` or `runc` directly to operate standard Docker applications.
 
-## 4. Điều gì xảy ra khi chạy `docker run`?
+## 4. What Happens When Running `docker run`?
 
-Giả sử đã chọn đúng Engine và chạy:
+Assuming the right Engine is selected and you run:
 
 ```bash
 docker run --rm hello-world
 ```
 
-Luồng xử lý ở mức tổng quát:
+The high-level processing flow:
 
-1. **CLI đọc tham số:** tên image là `hello-world`; tùy chọn `--rm` yêu cầu tự xóa container sau khi nó kết thúc.
-2. **CLI gửi yêu cầu qua Engine API:** daemon đích nhận yêu cầu tạo và chạy container. Một thao tác CLI có thể tương ứng nhiều yêu cầu API.
-3. **Daemon chuẩn bị image:** nếu image cần thiết chưa có ở Engine đích, Docker tìm và tải từ registry theo cấu hình. Bước này có thể thất bại vì mạng, quyền truy cập hoặc tên image.
-4. **Daemon chuẩn bị môi trường chạy:** xử lý filesystem, metadata và cấu hình container; phối hợp với `containerd` và OCI runtime để tạo tiến trình được cách ly trên kernel.
-5. **Ứng dụng bên trong container chạy:** chương trình của image `hello-world` in thông điệp rồi thoát. CLI chuyển kết quả hiển thị về terminal.
-6. **Dọn dẹp:** vì đã dùng `--rm`, Docker tự xóa đối tượng container sau khi tiến trình kết thúc; image đã tải vẫn có thể được giữ lại để tái sử dụng.
+1. **CLI reads arguments:** the image name is `hello-world`; the `--rm` option requests automatic removal of the container after it exits.
+2. **CLI sends requests over the Engine API:** the target daemon receives the request to create and run the container. One CLI operation may correspond to multiple API requests.
+3. **Daemon prepares the image:** if the required image is not yet present on the target Engine, Docker locates and pulls it from a registry per configuration. This step can fail due to networking, access permissions, or the image name.
+4. **Daemon prepares the runtime environment:** handles the filesystem, metadata, and container configuration; coordinates with `containerd` and the OCI runtime to create an isolated process on the kernel.
+5. **Application inside the container runs:** the `hello-world` image's program prints a message and exits. The CLI relays the output to the terminal.
+6. **Cleanup:** because `--rm` was used, Docker automatically removes the container object after the process finishes; the pulled image may still be retained for reuse.
 
-**Image khác container:** image là gói nội dung và cấu hình dùng làm cơ sở tạo container; container là một thực thể chạy (hoặc đã dừng) sinh ra từ image. CLI chỉ yêu cầu thao tác; Engine đích giữ các image và đối tượng container của nó.
+**Images differ from containers:** an image is a package of content and configuration used as the basis to create containers; a container is a running (or stopped) instance created from an image. The CLI only requests operations; the target Engine holds its own images and container objects.
 
-Tương tự, `docker build` xử lý quá trình dựng image từ Dockerfile, thường thông qua BuildKit; `docker run` tạo và chạy container từ image. Đây là hai luồng liên quan nhưng không cùng một thao tác. Trong môi trường có builder bên ngoài daemon, việc build có thể thực hiện ở vị trí khác nơi image cuối cùng được sử dụng.
+Similarly, `docker build` handles building an image from a Dockerfile, usually via BuildKit; `docker run` creates and runs a container from an image. These are two related flows, not the same operation. In environments with an external builder outside the daemon, the build may take place in a different location from where the final image is used.
 
-## 5. Thực hành xác định đúng từng thành phần
+## 5. Hands-On: Correctly Identifying Each Component
 
-**Điều kiện:** có Docker CLI và quyền kết nối đến một Docker Engine đang hoạt động. Lệnh ví dụ có thể chạy từ terminal Linux/macOS hoặc PowerShell, trừ phần có ghi rõ chỉ dành cho Linux.
+**Prerequisites:** Docker CLI and permission to connect to a running Docker Engine. Example commands can be run from a Linux/macOS terminal or PowerShell, except where explicitly noted as Linux-only.
 
-### Bước 1 — Kiểm tra CLI và endpoint được chọn
+### Step 1 — Check the CLI and Selected Endpoint
 
 ```bash
 docker --version
@@ -130,24 +130,24 @@ docker context ls
 docker context show
 ```
 
-- `docker --version` trả về phiên bản client ngay cả khi Engine không hoạt động.
-- `docker context ls` cho biết các endpoint đã cấu hình; dấu `*` đánh dấu context hiện được chọn.
-- `docker context show` in tên context đang dùng. Context `default` không mặc định đồng nghĩa daemon ở một máy Linux vật lý; Docker Desktop và biến môi trường cấu hình có thể ảnh hưởng endpoint thực tế của lệnh.
+- `docker --version` returns the client version even when the Engine is not running.
+- `docker context ls` shows configured endpoints; `*` marks the currently selected context.
+- `docker context show` prints the name of the active context. The `default` context does not automatically mean the daemon is on a physical Linux machine; Docker Desktop and environment variables can affect the command's actual endpoint.
 
-### Bước 2 — Xác minh có kết nối được daemon
+### Step 2 — Verify Connectivity to the Daemon
 
 ```bash
 docker version
 docker info
 ```
 
-Trong `docker version`, kiểm tra hai phần **Client** và **Server**. Nếu có thông tin Client nhưng phần Server báo lỗi kết nối, CLI đã chạy được nhưng chưa liên lạc thành công với daemon. `docker info` chỉ lấy được thông tin server khi daemon đích có phản hồi.
+In `docker version`, check both the **Client** and **Server** sections. If Client info is shown but the Server section reports a connection error, the CLI works but has not successfully communicated with the daemon. `docker info` only retrieves server info when the target daemon responds.
 
-Lệnh `docker context inspect` có thể dùng để xem cấu hình endpoint của context, nhưng cần cẩn thận trước khi chia sẻ đầu ra vì nó chứa thông tin kết nối.
+The `docker context inspect` command can be used to view a context's endpoint configuration, though exercise caution before sharing its output as it contains connection details.
 
-### Bước 3 — Tạo và quan sát một container
+### Step 3 — Create and Observe a Container
 
-Ví dụ sau chạy Nginx ở nền, ánh xạ cổng **127.0.0.1:8080 trên máy chạy Engine/host được cấu hình** sang cổng 80 trong container:
+The following example runs Nginx in the background, mapping port **127.0.0.1:8080 on the configured Engine/host machine** to port 80 inside the container:
 
 ```bash
 docker run -d --name architecture-demo -p 127.0.0.1:8080:80 nginx:alpine
@@ -156,36 +156,36 @@ docker logs architecture-demo
 docker inspect architecture-demo
 ```
 
-Giải thích:
+Explanation:
 
-- `-d` để container chạy nền; lệnh `run` trả về ID container nếu tạo thành công.
-- `--name` đặt tên dễ truy vấn; `docker ps` hiển thị container đang chạy trên Engine đích.
-- `-p` công bố cổng theo giao diện loopback đã chỉ định. Nếu dùng **Engine từ xa**, cổng thuộc về **máy chạy Engine**, không phải laptop đang chạy CLI; truy cập `localhost:8080` trên laptop có thể không tới được dịch vụ đó.
-- `docker logs` đọc log ứng dụng qua Engine; `docker inspect` trả về metadata, network, mount và trạng thái container.
+- `-d` runs the container in the background; `run` returns the container ID if creation succeeds.
+- `--name` assigns an easy-to-query name; `docker ps` displays running containers on the target Engine.
+- `-p` publishes the port on the specified loopback interface. If using a **remote Engine**, the port belongs to the **machine running the Engine**, not the laptop running the CLI; accessing `localhost:8080` on the laptop may not reach that service.
+- `docker logs` reads application logs through the Engine; `docker inspect` returns metadata, network, mounts, and container state.
 
-Nếu daemon chạy cục bộ và môi trường có đường truy cập cổng phù hợp, mở `http://localhost:8080` sẽ thấy trang mặc định của Nginx. Ví dụ có thể thất bại khi không tải được image hoặc cổng 8080 đã được dùng.
+If the daemon runs locally and the environment has an appropriate port path, opening `http://localhost:8080` shows the default Nginx page. This example can fail if the image cannot be pulled or port 8080 is already in use.
 
-Dọn dẹp đúng đối tượng đã tạo:
+Clean up the exact object created:
 
 ```bash
 docker rm -f architecture-demo
 ```
 
-Lệnh này yêu cầu daemon dừng và xóa container thử nghiệm; nó không xóa image `nginx:alpine` hay thay đổi cấu hình daemon.
+This command tells the daemon to stop and remove the test container; it does not delete the `nginx:alpine` image or modify daemon configuration.
 
-### Bước 4 — Nhận diện dịch vụ daemon trên Linux
+### Step 4 — Identify the Daemon Service on Linux
 
-Trên Linux cài Docker Engine như một dịch vụ systemd, có thể kiểm tra:
+On Linux where Docker Engine is installed as a systemd service, you can check:
 
 ```bash
 systemctl status docker
 ```
 
-Lệnh trên xem trạng thái dịch vụ quản lý `dockerd` của máy Linux hiện tại. Nó **không** kiểm tra daemon từ xa được CLI chọn. Trên Docker Desktop cho macOS/Windows, Engine chạy trong môi trường do Docker Desktop quản lý nên không thể áp dụng nguyên xi cách kiểm tra `systemctl` của Linux host.
+This command checks the status of the service managing `dockerd` on the current Linux machine. It does **not** check a remote daemon selected by the CLI. On Docker Desktop for macOS/Windows, the Engine runs inside a Docker Desktop-managed environment, so checking `systemctl` on the host does not directly apply.
 
-## 6. Kết nối từ xa, Docker context và ranh giới tin cậy
+## 6. Remote Connections, Docker Context, and Trust Boundaries
 
-CLI có thể gửi lệnh đến daemon cục bộ hoặc từ xa. Docker context lưu một tập cấu hình endpoint để người dùng chuyển qua lại.
+The CLI can send commands to a local or remote daemon. Docker context stores a set of endpoint configurations so users can switch between them.
 
 ```bash
 docker context ls
@@ -193,37 +193,37 @@ docker context use default
 docker context show
 ```
 
-`docker context use default` thay đổi context mặc định đang chọn của CLI. Trong hệ thống thực tế, không nên chạy lệnh thay đổi hoặc xóa tài nguyên nếu chưa xác minh đang kết nối đúng Engine. Ngoài context, tùy chọn như `--context` hoặc biến môi trường Docker cũng có thể ảnh hưởng endpoint đích; kiểm tra cấu hình thực tế khi kết quả bất ngờ.
+`docker context use default` changes the CLI's currently selected default context. In production systems, do not run commands that modify or delete resources without verifying you are connected to the right Engine. Besides contexts, flags like `--context` or Docker environment variables can also affect the target endpoint; check the effective configuration whenever results are unexpected.
 
-Ví dụ cú pháp tạo context truy cập daemon qua SSH, khi đã có SSH và quyền truy cập hợp lệ:
+Example syntax to create a context accessing a daemon over SSH, assuming valid SSH setup and permissions:
 
 ```bash
 docker context create staging --docker "host=ssh://deploy@staging.example.com"
 docker --context staging ps
 ```
 
-Ở đây `staging.example.com` chỉ là tên minh họa, không phải máy chủ thật. Lệnh `docker --context staging ps` hướng tới daemon ở đầu xa; nó không khởi động daemon mới trên laptop. SSH cần xác thực phù hợp và đầu xa phải cho phép truy cập Docker Engine.
+Here `staging.example.com` is an illustrative name only, not a real server. `docker --context staging ps` targets the remote daemon; it does not start a new daemon on the laptop. SSH requires appropriate authentication and the remote side must permit access to Docker Engine.
 
-**Bảo mật liên quan trực tiếp đến kiến trúc:**
+**Security directly tied to architecture:**
 
-- Quyền truy cập Docker Engine API có thể dẫn tới quyền quản lý container, mount và tài nguyên nhạy cảm trên host. Trên cấu hình Linux daemon rootful thông thường, quyền truy cập `/var/run/docker.sock` hoặc nhóm `docker` có mức rủi ro tương đương đặc quyền rất cao trên máy.
-- Không mở socket Docker ra mạng công khai hoặc dùng kết nối TCP không mã hóa/không xác thực. Nếu cần truy cập từ xa, ưu tiên SSH hoặc TLS với kiểm soát danh tính và phân quyền phù hợp.
-- Không sửa socket thành `chmod 666` để xử lý lỗi quyền. Hãy dùng cơ chế cấp quyền được quản trị phê duyệt hoặc cân nhắc **rootless Docker** khi đáp ứng yêu cầu; rootless có các giới hạn riêng về mạng, tài nguyên và tính năng.
-- Docker Desktop chạy Linux containers trong môi trường Linux do Desktop quản lý. Quyền trên máy cài CLI, quyền trong container và quyền trên host chạy daemon là ba ngữ cảnh cần phân biệt.
+- Access to the Docker Engine API can lead to control over containers, mounts, and sensitive host resources. On a typical rootful Linux daemon configuration, access to `/var/run/docker.sock` or membership in the `docker` group carries risk equivalent to very high host privileges.
+- Do not expose the Docker socket to a public network or use unencrypted/unauthenticated TCP connections. When remote access is needed, prefer SSH or TLS with proper identity control and authorization.
+- Do not change socket permissions to `chmod 666` to fix permission errors. Use admin-approved access mechanisms or consider **rootless Docker** when it meets requirements; rootless has its own networking, resource, and feature limitations.
+- Docker Desktop runs Linux containers inside a Desktop-managed Linux environment. Permissions on the machine running the CLI, permissions inside the container, and permissions on the host running the daemon are three distinct contexts.
 
-## 7. Chẩn đoán lỗi theo đúng tầng kiến trúc
+## 7. Troubleshooting by Architectural Layer
 
-| Hiện tượng | Tầng cần kiểm tra | Cách khoanh vùng |
+| Symptom | Layer to Check | How to Isolate |
 | --- | --- | --- |
-| `docker: command not found` hoặc không nhận dạng được lệnh | **CLI** | Kiểm tra cài đặt CLI và biến môi trường `PATH`; chưa thể kết luận daemon có lỗi |
-| `docker --version` chạy được nhưng `docker ps` báo không kết nối daemon | **Endpoint/API/daemon** | Chạy `docker context ls`, `docker version`; xem daemon đích có hoạt động không, context/endpoint có đúng không |
-| `permission denied` khi kết nối `/var/run/docker.sock` | **Quyền vào Engine API** | Kiểm tra quyền truy cập socket theo chính sách host; tránh mở quyền socket bừa bãi |
-| CLI thấy container hoặc image “biến mất” sau khi đổi context | **Context/Engine đích** | Chạy `docker context show`, `docker info`; đối chiếu đang kết nối daemon nào |
-| Lỗi `pull access denied`, lỗi DNS hay registry khi `docker run` | **Image/registry/network** | Xác minh tên image, quyền registry và đường mạng của daemon/builder liên quan |
-| Container tạo được nhưng thoát ngay | **Ứng dụng bên trong container** | Chạy `docker ps -a`, `docker logs <container>`, `docker inspect <container>`; daemon có thể vẫn hoàn toàn khỏe |
-| Không truy cập được cổng đã publish khi dùng Engine từ xa | **Networking và vị trí host** | Xác định port được bind ở host của daemon, routing/firewall và endpoint thực tế; không mặc định `localhost` của CLI là host đó |
+| `docker: command not found` or command not recognized | **CLI** | Check CLI installation and `PATH` environment variable; cannot yet conclude the daemon has an error |
+| `docker --version` works but `docker ps` reports cannot connect to daemon | **Endpoint/API/daemon** | Run `docker context ls`, `docker version`; check whether target daemon is running and context/endpoint is correct |
+| `permission denied` connecting to `/var/run/docker.sock` | **Engine API permissions** | Check socket access permissions per host policy; avoid opening socket permissions indiscriminately |
+| CLI sees containers or images "disappear" after switching context | **Context/target Engine** | Run `docker context show`, `docker info`; verify which daemon is connected |
+| `pull access denied`, DNS, or registry errors during `docker run` | **Image/registry/network** | Verify image name, registry permissions, and network path of the relevant daemon/builder |
+| Container is created but exits immediately | **Application inside container** | Run `docker ps -a`, `docker logs <container>`, `docker inspect <container>`; the daemon may be completely healthy |
+| Cannot reach published port when using a remote Engine | **Networking and host location** | Identify which host the port is bound on (the daemon host), routing/firewall, and actual endpoint; do not assume CLI's `localhost` is that host |
 
-Một chuỗi chẩn đoán ngắn thường có hiệu quả:
+A short diagnostic sequence is often effective:
 
 ```bash
 docker --version
@@ -233,25 +233,25 @@ docker info
 docker ps -a
 ```
 
-Diễn giải lần lượt: **CLI có tồn tại không?** → **đang trỏ tới đâu?** → **server trả lời không?** → **server đang ở trạng thái nào?** → **container có đang chạy hoặc đã dừng?**. Đừng bắt đầu bằng việc xóa image/volume hay khởi động lại toàn bộ dịch vụ khi chưa xác định lỗi nằm ở client, API, daemon hay ứng dụng.
+Interpret in order: **Does the CLI exist?** → **Where is it pointing?** → **Does the server respond?** → **What state is the server in?** → **Are containers running or stopped?** Do not start by deleting images/volumes or restarting all services before determining whether the error lies in the client, API, daemon, or application.
 
-## 8. Liên hệ với các chủ đề Docker tiếp theo
+## 8. Connection to Upcoming Docker Topics
 
-| Chủ đề | Vai trò của CLI, Engine và daemon |
+| Topic | Role of CLI, Engine, and Daemon |
 | --- | --- |
-| **Dockerfile, BuildKit** | CLI/`buildx` yêu cầu builder tạo image; BuildKit xử lý đồ thị bản dựng và cache. Builder có thể chạy theo những driver/vị trí khác nhau, không phải mọi bước build đều nằm trong tiến trình `dockerd`. |
-| **Image và registry** | Engine quản lý image trong môi trường của daemon đích; khi cần, nó tương tác với registry để tải hoặc đẩy image. |
-| **Container và giới hạn tài nguyên** | Daemon nhận cấu hình qua API; runtime và kernel áp dụng cơ chế thực thi/cách ly/giới hạn tương ứng. |
-| **Network và volume** | CLI gửi yêu cầu khai báo/gắn tài nguyên; daemon quản lý tài nguyên ở phía host chạy Engine. |
-| **Docker Compose** | `docker compose` là plugin phía client, đọc cấu hình nhiều dịch vụ và điều phối lệnh qua Engine API. |
-| **Bảo mật chuỗi cung ứng** | Bảo mật image, quá trình build và registry cần đi kèm bảo vệ Engine API và quyền truy cập daemon; chỉ có image an toàn là chưa đủ. |
+| **Dockerfile, BuildKit** | CLI/`buildx` requests a builder to create an image; BuildKit processes the build graph and cache. Builders may run under different drivers/locations; not every build step runs inside the `dockerd` process. |
+| **Images and registries** | Engine manages images in the target daemon's environment; when needed, it interacts with registries to pull or push images. |
+| **Containers and resource limits** | Daemon receives configuration via the API; the runtime and kernel apply corresponding execution/isolation/limit mechanisms. |
+| **Networks and volumes** | CLI sends requests to declare/attach resources; daemon manages resources on the host running the Engine. |
+| **Docker Compose** | `docker compose` is a client-side plugin that reads multi-service configurations and orchestrates commands via the Engine API. |
+| **Supply chain security** | Securing images, builds, and registries must go alongside protecting the Engine API and daemon access; having a safe image alone is not enough. |
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-1. Máy A có `docker --version` nhưng `docker ps` báo lỗi kết nối. Điều này chứng minh gì? **Chỉ chứng minh CLI hiện diện; chưa chứng minh daemon đích hoạt động hoặc có thể truy cập.**
-2. Chạy `docker --context staging ps` trên laptop thì container được liệt kê thuộc máy nào? **Thuộc Engine mà context `staging` trỏ tới, không mặc nhiên thuộc laptop.**
-3. Docker CLI có phải thành phần trực tiếp dùng namespaces và cgroups để tạo tiến trình container không? **Không.** CLI gọi Engine API; daemon và các runtime điều phối, kernel thực thi cơ chế cách ly và quản lý tài nguyên.
-4. Vì sao `docker ps` thành công nhưng ứng dụng trong container vẫn không hoạt động? **Vì daemon hoạt động không đồng nghĩa tiến trình ứng dụng khỏe.** Kiểm tra trạng thái, log, healthcheck (nếu cấu hình), network và cổng của container.
-5. Vì sao không nên cấp quyền truy cập `docker.sock` tùy tiện? **Vì người có quyền gọi API có thể điều khiển những tài nguyên Docker mang quyền rất cao trên host**, đặc biệt ở cấu hình daemon rootful.
+1. Machine A has `docker --version` working, but `docker ps` reports a connection error. What does this prove? **It only proves the CLI is present; it does not prove the target daemon is running or reachable.**
+2. Running `docker --context staging ps` on a laptop lists containers belonging to which machine? **They belong to the Engine pointed to by the `staging` context, not automatically the laptop.**
+3. Is the Docker CLI the component that directly uses namespaces and cgroups to create container processes? **No.** The CLI calls the Engine API; the daemon and runtimes coordinate, and the kernel enforces isolation and resource management mechanisms.
+4. Why might `docker ps` succeed while the application in the container still fails to work? **Because a healthy daemon does not mean the application process is healthy.** Check container status, logs, healthcheck (if configured), networking, and ports.
+5. Why should access to `docker.sock` not be granted carelessly? **Because anyone with permission to call the API can control Docker resources carrying very high privileges on the host**, especially in rootful daemon setups.
 
-**Ghi nhớ:** Docker CLI là điểm nhập lệnh của client; Docker Engine là nền tảng client–server; `dockerd` là dịch vụ phía server nhận Engine API và quản lý đối tượng Docker. Mọi phân tích vận hành nên bắt đầu bằng việc xác định **CLI nào đang gọi Engine nào**, sau đó mới kiểm tra container, image, network hoặc volume của Engine đó.
+**Remember:** Docker CLI is the client entry point; Docker Engine is the client–server platform; `dockerd` is the server-side service receiving the Engine API and managing Docker objects. Every operational analysis should begin by identifying **which CLI is calling which Engine**, and only then inspecting the containers, images, networks, or volumes of that Engine.

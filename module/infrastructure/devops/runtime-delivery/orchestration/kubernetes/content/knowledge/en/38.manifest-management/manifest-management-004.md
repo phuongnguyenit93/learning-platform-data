@@ -1,82 +1,82 @@
-# Quản lý cấu hình sinh tự động và thay đổi định danh tài nguyên
+# Managing Auto-Generated Configurations and Changing Resource Identities
 
-Trong Kubernetes, manifest không chỉ mô tả **Pod, Deployment, Service** hay cách chúng được scheduling. Manifest còn mô tả **cấu hình** mà ứng dụng tiêu thụ: ConfigMap, Secret, các biến môi trường, tệp được mount và tham chiếu tới những đối tượng khác. Khi cấu hình đổi, một hệ thống triển khai tốt phải trả lời được ba câu hỏi:
+In Kubernetes, manifests describe more than **Pods, Deployments, and Services** or how they are scheduled. Manifests also describe the **configuration** applications consume: ConfigMaps, Secrets, environment variables, mounted files, and references to other objects. When configuration changes, a reliable deployment system must answer three questions:
 
-1. **Nội dung cấu hình mới đã được sinh đúng và có thể truy xuất lại không?**
-2. **Workload nào thực sự nhận cấu hình mới, vào thời điểm nào?**
-3. **Định danh của tài nguyên có thay đổi không, và nếu có thì ai chịu trách nhiệm cập nhật tham chiếu, chuyển đổi và dọn dẹp tài nguyên cũ?**
+1. **Was the new configuration content generated accurately and traceably?**
+2. **Which workloads actually receive the new configuration, and when?**
+3. **Did the resource's identity change, and if so, who is responsible for updating references, transitioning traffic, and cleaning up old resources?**
 
-Ví dụ, Kustomize có thể sinh ConfigMap tên `api-settings-<hash>`. Khi đầu vào cấu hình thay đổi, nó tạo một **tên mới**, đồng thời cập nhật các tham chiếu Kubernetes mà nó nhận biết trong cùng bản build. Việc đó giúp Deployment thay đổi Pod template và rollout theo trạng thái mong muốn. Nhưng nếu một CRD hoặc hệ thống bên ngoài giữ chuỗi tên ConfigMap cũ, nếu Secret bị lộ trong pipeline, hoặc nếu tài nguyên cũ bị dọn quá sớm, ứng dụng vẫn có thể gián đoạn.
+For instance, Kustomize can generate a ConfigMap named `api-settings-<hash>`. When configuration inputs change, it generates a **new name** and updates recognized Kubernetes references within the same build. That updates the Deployment's Pod template and triggers a rollout toward the desired state. Yet if a CRD or external system holds the old ConfigMap name string, if a Secret leaks in the pipeline, or if old resources are pruned too early, the application can still suffer outages.
 
-Bài thuộc chương **Quản lý manifest** của module Kubernetes, kết nối các khái niệm Deployment, Service, RBAC, scheduling và vận hành an toàn. Trọng tâm là **Kustomize generators, định danh đối tượng, cập nhật tham chiếu, triển khai có kiểm soát và vòng đời tài nguyên đã sinh**. Ta cũng đối chiếu cơ chế tương tự trong Helm/GitOps để tránh nhầm một thay đổi nội dung với một thay đổi danh tính.
+This lesson belongs to the **Manifest Management** chapter of the Kubernetes module, bridging Deployments, Services, RBAC, scheduling, and safe operations. The focus is on **Kustomize generators, object identity, reference updates, controlled rollouts, and the lifecycle of generated resources**. We also contrast equivalent mechanisms in Helm and GitOps so a content change is never confused with an identity change.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **tệp nguồn cấu hình**, **manifest đã render**, **đối tượng Kubernetes đã lưu** và **dữ liệu thực mà tiến trình đang dùng**.
-2. Tạo ConfigMap/Secret bằng Kustomize `configMapGenerator` và `secretGenerator`, hiểu hậu tố hash theo nội dung.
-3. Giải thích khi nào Kustomize cập nhật được `configMapRef`, `configMapKeyRef`, `secretKeyRef` và `volumes[].configMap` trong cùng bản build; khi nào tham chiếu tùy biến cần cấu hình thêm.
-4. Phân biệt định danh theo **group/kind/namespace/name**, UID, `resourceVersion` và `generation`; nhận diện thay đổi tên tạo ra tài nguyên mới.
-5. Quyết định khi nào để tên ConfigMap/Secret đổi theo hash, khi nào cần tên ổn định và rollout bằng checksum/Pod-template annotation.
-6. Phân tích tác động của cấu hình lên **env vars**, projected/mounted volume, `subPath`, rollout, rollback và tính sẵn sàng ứng dụng.
-7. Áp dụng overlay, `behavior: merge/replace`, labels, namespace, GitOps pruning và quyền truy cập Secret an toàn.
-8. Thực hiện preflight, diff, apply, verify, cleanup và khôi phục khi cấu hình hoặc định danh tài nguyên thay đổi ngoài ý muốn.
+1. Distinguish **configuration source files**, **rendered manifests**, **stored Kubernetes objects**, and **actual data used by running processes**.
+2. Create ConfigMaps/Secrets with Kustomize `configMapGenerator` and `secretGenerator`, understanding content-based hash suffixes.
+3. Explain when Kustomize updates `configMapRef`, `configMapKeyRef`, `secretKeyRef`, and `volumes[].configMap` within the same build, and when custom references need extra configuration.
+4. Distinguish identity by **group/kind/namespace/name**, UID, `resourceVersion`, and `generation`; recognize when a name change creates a brand-new resource.
+5. Decide when ConfigMap/Secret names should rotate via hashes versus remain stable with rollouts driven by checksum/Pod-template annotations.
+6. Analyze how configuration updates affect **env vars**, projected/mounted volumes, `subPath`, rollouts, rollbacks, and application availability.
+7. Apply overlays, `behavior: merge/replace`, labels, namespaces, GitOps pruning, and secure Secret handling.
+8. Perform preflight checks, diffs, applies, verification, cleanup, and recovery when configuration or resource identity changes unexpectedly.
 
-## 2. Phân biệt bốn trạng thái của cấu hình
+## 2. Distinguishing Four States of Configuration
 
-Một tệp `app.env` trong Git không tự động trở thành giá trị trong tiến trình ứng dụng. Nó có thể đi qua nhiều lớp:
+An `app.env` file in Git does not automatically become values inside a running process. It passes through multiple layers:
 
 ```mermaid
 flowchart TD
-    Source["Nguồn khai báo<br/>Git / app.env / values / Secret source"] --> Render["Kustomize / Helm<br/>render manifests"]
+    Source["Declarative source<br/>Git / app.env / values / Secret source"] --> Render["Kustomize / Helm<br/>render manifests"]
     Render --> Objects["Kubernetes API<br/>ConfigMap / Secret / Deployment"]
-    Objects --> Pod["Pod template và tham chiếu<br/>envFrom / volume / env"]
-    Pod --> Runtime["Tiến trình chạy thực tế<br/>env / file / cache trong app"]
-    Objects --> Reconciler["Controller/GitOps<br/>so sánh desired và actual"]
+    Objects --> Pod["Pod template and references<br/>envFrom / volume / env"]
+    Pod --> Runtime["Running process<br/>env / files / in-app cache"]
+    Objects --> Reconciler["Controller/GitOps<br/>compares desired vs actual"]
     Reconciler --> Pod
 ```
 
-| Lớp | Ví dụ | Câu hỏi cần trả lời |
+| Layer | Examples | Questions to Answer |
 |---|---|---|
- **Nguồn** | `app.env`, Git commit, Helm values, encrypted Secret source | Ai thay đổi? Có review, version và quyền truy cập không? |
- **Render** | `kubectl kustomize ./overlays/prod`, `helm template` | Đã sinh tên và tham chiếu đúng chưa? Đầu ra có tái lập được không? |
- **API object** | `ConfigMap/api-settings-<hash>` và `Deployment/api-demo` | Đối tượng nào đang tồn tại; metadata, namespace, UID ra sao? |
- **Runtime** | Pod mới có `APP_MODE=production`, Pod cũ vẫn có giá trị trước đó | Pod có được tạo lại? App có đọc lại tệp khi nội dung thay đổi không? |
+| **Source** | `app.env`, Git commit, Helm values, encrypted Secret source | Who changed it? Are review, versioning, and access controls in place? |
+| **Render** | `kubectl kustomize ./overlays/prod`, `helm template` | Were names and references generated properly? Is output reproducible? |
+| **API object** | `ConfigMap/api-settings-<hash>` and `Deployment/api-demo` | Which objects exist; what are their metadata, namespace, and UID? |
+| **Runtime** | New Pods have `APP_MODE=production`, old Pods still hold prior values | Were Pods recreated? Does the app reload files when contents change? |
 
-Nếu pipeline chỉ kiểm tra rằng `kubectl apply` trả exit code 0, điều đó mới xác nhận một phần. Phải kiểm tra **đối tượng được render**, **Pod template đã được đổi** và **tác động đến ứng dụng/Service**.
+If a pipeline only checks that `kubectl apply` returned exit code 0, that confirms only part of the chain. You must verify **rendered objects**, **updated Pod templates**, and **impact on the application/Service**.
 
-## 3. “Định danh tài nguyên” trong Kubernetes nghĩa là gì?
+## 3. What Does "Resource Identity" Mean in Kubernetes?
 
-Một đối tượng Kubernetes được nhận diện qua API resource, scope và tên. Với những tài nguyên namespaced thông thường, cần xét **API group/resource**, **namespace**, **metadata.name**. Với resource cluster-scoped, namespace không áp dụng. Khi thảo luận bằng manifest, người ta thường viết gọn **group/version/kind + namespace/name**; nhưng version API được dùng để truy cập không nhất thiết là một danh tính mới cho cùng object logic khi API hỗ trợ conversion.
+A Kubernetes object is identified by its API resource, scope, and name. For typical namespaced resources, consider **API group/resource**, **namespace**, and **`metadata.name`**. For cluster-scoped resources, namespace does not apply. When discussing manifests, people often shorthand this as **group/version/kind + namespace/name**, though the API version used to access an object is not necessarily a separate logical identity when the API supports version conversion.
 
-| Trường/khái niệm | Ý nghĩa | Khi thay đổi |
+| Field / Concept | Meaning | When Changed |
 |---|---|---|
- `apiVersion`, `kind` | Định vị loại API của object | Đổi loại tài nguyên có thể tạo object khác; đổi served version của CRD cần xem semantics conversion |
- `metadata.namespace` | Phạm vi tên của resource namespaced | Chuyển sang namespace mới thường là **tạo đối tượng khác**, không “move” trực tiếp object |
- `metadata.name` | Tên để truy cập resource trong scope | Đổi tên thường là **tạo mới rồi xử lý object cũ**, không phải patch rename |
- `metadata.uid` | Danh tính duy nhất của **lần tồn tại** của object, do API Server cấp | Xóa và tạo lại cùng tên có UID mới; ownerReference phụ thuộc UID |
- `metadata.resourceVersion` | Phiên bản trạng thái phục vụ concurrency/watch | Thay đổi khi object được cập nhật; không phải số phiên bản của ứng dụng |
- `metadata.generation` | Theo dõi thế hệ desired state của object khi các trường liên quan thay đổi | Controller dùng với `status.observedGeneration` để biết đã reconcile đến đâu |
- `metadata.labels` và `annotations` | Metadata dùng chọn lọc, theo dõi, rollout hoặc công cụ | Thường đổi được tại chỗ, nhưng một số controller dựa vào label/selector có thể thay đổi traffic |
+| `apiVersion`, `kind` | Identifies the object's API type | Changing resource kind creates a different object; changing served CRD version requires checking conversion semantics |
+| `metadata.namespace` | Naming scope for namespaced resources | Moving to a new namespace typically **creates a different object**, not an in-place "move" |
+| `metadata.name` | Name used to access the resource within its scope | Renaming typically **creates a new object and leaves the old one**, not an in-place rename patch |
+| `metadata.uid` | Unique identity of an object's **existence instance**, assigned by API Server | Deleting and recreating with the same name yields a new UID; `ownerReference` depends on UID |
+| `metadata.resourceVersion` | State version token for concurrency/watch | Increments on object updates; not an application version number |
+| `metadata.generation` | Tracks desired-state generation when relevant spec fields change | Controllers use it alongside `status.observedGeneration` to track reconciliation progress |
+| `metadata.labels` and `annotations` | Metadata for selection, tracking, rollouts, or tooling | Usually updated in place, though controllers relying on labels/selectors may shift traffic |
 
-**Kustomize hash suffix không phải UID.** Nó là một phần **tên được render** từ dữ liệu đầu vào của generator, để lần sinh mới có thể tạo đối tượng tên khác. UID của mỗi ConfigMap/Secret vẫn do Kubernetes API Server cấp khi đối tượng đó được tạo.
+**A Kustomize hash suffix is not a UID.** It is part of the **rendered name** computed from generator inputs so new builds can create distinctly named objects. Each ConfigMap/Secret's UID is still assigned by the Kubernetes API Server upon creation.
 
-Ví dụ một lần build tạo `ConfigMap/api-settings-k9h2g6m7t8` và Deployment tham chiếu tới tên này. Sau khi sửa `app.env`, lần build sau có thể tạo `ConfigMap/api-settings-m5bt7c9k4g`. Đây là **hai tên object khác nhau**; object cũ không biến thành object mới qua phép patch chỉ vì cùng tên gốc `api-settings`. Các chuỗi hash trong ví dụ **chỉ minh họa**, không phải kết quả tính thực từ file ở bài học.
+For example, one build creates `ConfigMap/api-settings-k9h2g6m7t8` and the Deployment references it. After editing `app.env`, the next build may create `ConfigMap/api-settings-m5bt7c9k4g`. These are **two distinct object names**; the old object does not transform into the new one via a patch just because they share the base name `api-settings`. The hash strings in these examples are **illustrative only**, not actual computed hashes from the lesson files.
 
-### Tên đổi không giống dữ liệu đổi
+### Name Change vs. Data Change
 
-- `ConfigMap` cùng tên được update: **định danh object giữ nguyên**, nội dung đổi.
-- `ConfigMap` có hash suffix đổi: **tên resource đổi**, Kubernetes có thể tạo một object mới song song object cũ.
-- `Deployment` giữ tên nhưng `spec.template` đổi: **Deployment vẫn cùng object**, controller tạo ReplicaSet/Pod mới.
-- `Deployment` đổi tên hoặc `namespace`: **tạo một Deployment khác**, có thể đồng thời tồn tại và nhận traffic nếu selector phù hợp.
-- Xóa rồi tạo lại `Service` cùng tên: UID đổi và có thể ảnh hưởng ClusterIP/địa chỉ hoặc routing tùy cấu hình; không coi đây là cập nhật vô hại.
+- Updating a `ConfigMap` with the **same name**: **object identity stays the same**, content changes.
+- Updating a `ConfigMap` whose **hash suffix changes**: **resource name changes**; Kubernetes may create a new object alongside the old one.
+- Keeping a `Deployment` name while updating `spec.template`: **same Deployment object**, controller creates a new ReplicaSet/Pods.
+- Changing a `Deployment` name or `namespace`: **creates a separate Deployment**, which may coexist and receive traffic if selectors match.
+- Deleting and recreating a `Service` with the same name: UID changes and may affect ClusterIP, endpoints, or routing depending on configuration; do not treat this as a harmless update.
 
-## 4. Kustomize generator: từ cấu hình nguồn đến ConfigMap
+## 4. Kustomize Generators: From Source Config to ConfigMap
 
-Kustomize cho phép quản lý các thay đổi manifest mà không cần copy toàn bộ YAML cho từng môi trường. `configMapGenerator` và `secretGenerator` lấy dữ liệu từ **literal, env file hoặc file** để tạo đối tượng tương ứng. Kustomize tích hợp trong `kubectl` thông qua `kubectl kustomize` và `kubectl apply -k`; cũng có CLI độc lập với khả năng/phiên bản có thể khác nhau.
+Kustomize manages manifest variations without copying full YAML per environment. `configMapGenerator` and `secretGenerator` read data from **literals, env files, or files** to generate the corresponding objects. Kustomize is built into `kubectl` via `kubectl kustomize` and `kubectl apply -k`; standalone CLIs also exist with potentially different capabilities/versions.
 
-### 4.1. Cấu trúc lab tối thiểu
+### 4.1. Minimal Lab Structure
 
 ```text
 demo-config/
@@ -85,14 +85,14 @@ demo-config/
 └── app.env
 ```
 
-Nội dung `app.env` (chỉ chứa cấu hình không nhạy cảm):
+Contents of `app.env` (non-sensitive configuration only):
 
 ```dotenv
 APP_MODE=normal
 REQUEST_TIMEOUT_SECONDS=5
 ```
 
-Tệp `kustomization.yaml`:
+File `kustomization.yaml`:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -109,7 +109,7 @@ generatorOptions:
     app.kubernetes.io/part-of: api-demo
 ```
 
-Tệp `deployment.yaml` tham chiếu **tên gốc** `api-settings`, chưa có hash:
+File `deployment.yaml` references the **base name** `api-settings`, without a hash:
 
 ```yaml
 apiVersion: apps/v1
@@ -142,22 +142,22 @@ spec:
             periodSeconds: 5
 ```
 
-Ở đây `APP_MODE` và `REQUEST_TIMEOUT_SECONDS` chỉ là ví dụ về biến môi trường; image `nginx:1.27` không tự thay đổi hành vi theo hai biến này. Lab dùng Nginx để kiểm tra cơ chế **sinh manifest và rollout**; muốn kiểm thử ứng dụng đọc giá trị, cần một image/app có logic sử dụng biến tương ứng.
+Here `APP_MODE` and `REQUEST_TIMEOUT_SECONDS` are merely sample environment variables; the `nginx:1.27` image does not alter its behavior based on them. The lab uses Nginx to demonstrate **manifest generation and rollouts**; to test an application reading values, use an image/app with logic consuming those variables.
 
-### 4.2. Render trước khi apply
+### 4.2. Render Before Applying
 
 ```bash
-# Chạy từ thư mục cha chứa demo-config/; chưa cần cluster để render.
+# Run from the parent directory containing demo-config/; no cluster needed to render.
 kubectl kustomize ./demo-config
 
-# Khi đã review và namespace demo tồn tại trong cluster lab:
+# After reviewing and once the demo namespace exists in the lab cluster:
 kubectl apply -k ./demo-config
 ```
 
-Đầu ra render về mặt ý tưởng:
+Conceptual rendered output:
 
 ```yaml
-# TRÍCH ĐOẠN MINH HỌA: hash thực do bản Kustomize tính.
+# ILLUSTRATIVE EXCERPT: actual hash is computed by your Kustomize version.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -182,18 +182,18 @@ spec:
                 name: api-settings-<generated-hash>
 ```
 
-Trích đoạn trên **không phải manifest đầy đủ để apply**, vì đã lược bớt phần Deployment như `spec.selector`. Điều quan trọng là **hai nơi tham chiếu cùng một tên đã sinh**: ConfigMap metadata và `Deployment.spec.template.spec.containers[].envFrom[].configMapRef.name`.
+This excerpt **is not a complete manifest to apply**, as Deployment fields like `spec.selector` were omitted. What matters is that **both places reference the same generated name**: ConfigMap metadata and `Deployment.spec.template.spec.containers[].envFrom[].configMapRef.name`.
 
-### 4.3. Chuyện gì xảy ra khi sửa app.env?
+### 4.3. What Happens When `app.env` Changes?
 
-Đổi `REQUEST_TIMEOUT_SECONDS=5` thành `REQUEST_TIMEOUT_SECONDS=8` rồi render lại:
+Change `REQUEST_TIMEOUT_SECONDS=5` to `REQUEST_TIMEOUT_SECONDS=8` and re-render:
 
-1. Dữ liệu ConfigMap đầu ra thay đổi.
-2. Generator tính tên với hậu tố hash tương ứng và **có thể sinh một tên mới**.
-3. Kustomize cập nhật `configMapRef.name` bên trong Deployment đã được build.
-4. `spec.template` của Deployment thay đổi vì tên ConfigMap tham chiếu khác.
-5. Deployment controller tạo ReplicaSet/Pod theo Pod template mới và rollout theo strategy, readiness, resource/scheduling thực tế.
-6. Pod mới nhận biến môi trường từ ConfigMap mới; Pod cũ có thể tiếp tục giữ biến cũ cho đến khi bị thay thế.
+1. Output ConfigMap data changes.
+2. The generator computes the name with the corresponding hash suffix and **may produce a new name**.
+3. Kustomize updates `configMapRef.name` inside the built Deployment.
+4. The Deployment's `spec.template` changes because the referenced ConfigMap name changed.
+5. The Deployment controller creates a new ReplicaSet/Pods from the updated Pod template and rolls out per strategy, readiness, and actual resources/scheduling.
+6. New Pods receive env vars from the new ConfigMap; old Pods retain old values until replaced.
 
 ```mermaid
 flowchart LR
@@ -201,32 +201,32 @@ flowchart LR
     CM1 --> Pod1["ReplicaSet v1<br/>Pod: env timeout=5"]
     After["app.env v2<br/>timeout=8"] --> CM2["ConfigMap<br/>api-settings-H2"]
     CM2 --> Pod2["ReplicaSet v2<br/>Pod: env timeout=8"]
-    CM1 -.->|"Có thể còn tồn tại<br/>để rollback"| CM2
+    CM1 -.->|"May remain<br/>for rollback"| CM2
 ```
 
-**Lưu ý:** Suffix được tính từ đầu vào generator theo hành vi Kustomize, không phải một khóa bảo mật, không phải `metadata.resourceVersion` và không phải đảm bảo định danh luôn giống nhau giữa mọi công cụ/phiên bản khi đầu vào hoặc cách build thay đổi. Để tái lập bản triển khai, cần pin phiên bản công cụ, nguồn manifest và artifact thích hợp.
+**Note:** The suffix is derived from generator inputs per Kustomize's behavior—it is not a security key, not `metadata.resourceVersion`, and not guaranteed to yield identical names across all tools/versions if inputs or build logic change. For reproducible deployments, pin tool versions, manifest sources, and relevant artifacts.
 
-## 5. Kustomize tự sửa tham chiếu đến đâu?
+## 5. How Far Does Kustomize Automatically Rewrite References?
 
-Kustomize có cơ chế **name reference transformation** cho những trường tham chiếu tài nguyên Kubernetes mà nó nhận biết. Các trường phổ biến gồm:
+Kustomize includes **name reference transformation** for Kubernetes resource reference fields it recognizes. Common fields include:
 
-| Chỗ tham chiếu | Ví dụ | Khi ConfigMap/Secret được sinh trong cùng build |
+| Reference Location | Example | When ConfigMap/Secret Is Generated in Same Build |
 |---|---|---|
- `envFrom[].configMapRef.name` | Tải nhiều key từ ConfigMap | Thường được cập nhật thành tên có hash |
- `env[].valueFrom.configMapKeyRef.name` | Đọc một key ConfigMap | Thường được cập nhật thành tên có hash |
- `volumes[].configMap.name` | Mount ConfigMap thành volume | Thường được cập nhật thành tên có hash |
- `envFrom[].secretRef.name` | Tải các key từ Secret | Thường được cập nhật theo tên Secret sinh ra |
- `env[].valueFrom.secretKeyRef.name` | Đọc key từ Secret | Thường được cập nhật theo tên Secret sinh ra |
- `volumes[].secret.secretName` | Mount Secret dưới dạng volume | Thường được cập nhật theo tên Secret sinh ra |
- Một field của **custom resource** | Ví dụ `Widget.spec.templateConfigRef` | **Không mặc định bảo đảm** được sửa; cần cấu hình/transform phù hợp |
- Chuỗi ở tệp bên trong ConfigMap | Ví dụ URL hoặc tên resource ghi trong `app.properties` | Không tự suy đoán ngữ nghĩa để thay chuỗi tùy ý |
- Tham chiếu nằm ở hệ thống ngoài cluster | Job CI, dashboard, database config | Không tự được cập nhật qua Kustomize |
+| `envFrom[].configMapRef.name` | Load multiple keys from a ConfigMap | Typically updated to hashed name |
+| `env[].valueFrom.configMapKeyRef.name` | Read a single ConfigMap key | Typically updated to hashed name |
+| `volumes[].configMap.name` | Mount ConfigMap as a volume | Typically updated to hashed name |
+| `envFrom[].secretRef.name` | Load keys from a Secret | Typically updated to generated Secret name |
+| `env[].valueFrom.secretKeyRef.name` | Read a Secret key | Typically updated to generated Secret name |
+| `volumes[].secret.secretName` | Mount Secret as a volume | Typically updated to generated Secret name |
+| A **custom resource** field | E.g., `Widget.spec.templateConfigRef` | **Not guaranteed by default**; needs extra config/transformers |
+| Strings inside ConfigMap files | E.g., URL or resource name inside `app.properties` | Does not guess semantics to replace arbitrary strings |
+| References in out-of-cluster systems | CI jobs, dashboards, database configs | Not updated automatically by Kustomize |
 
-Từ “thường” quan trọng: điều kiện thực tế phụ thuộc field path, loại tài nguyên, cách compose bases/overlays và phiên bản Kustomize. **Đừng coi name reference transformation là công cụ thay thế chuỗi trên mọi tệp YAML**. Hãy đọc output `kubectl kustomize` để kiểm chứng từng đường tham chiếu.
+The word "typically" matters: exact behavior depends on field paths, resource kinds, how bases/overlays are composed, and Kustomize version. **Do not treat name reference transformation as a blind string find-and-replace across all YAML files.** Inspect `kubectl kustomize` output to verify every reference path.
 
-### Nếu custom resource cũng tham chiếu ConfigMap thì sao?
+### What If a Custom Resource Also References the ConfigMap?
 
-Giả sử operator dùng:
+Suppose an operator uses:
 
 ```yaml
 apiVersion: widgets.training.example.com/v1
@@ -237,105 +237,105 @@ spec:
   configMapName: api-settings
 ```
 
-Trường `spec.configMapName` là **đường dẫn tùy biến**, không nhất thiết được Kustomize biết. Có thể dùng **Kustomize replacements** hoặc cấu hình NameReference transformer phù hợp với phiên bản công cụ để lấy tên ConfigMap sau khi sinh và điền vào field đó. Cần kiểm thử build thật thay vì tự viết một chuỗi `<hash>` vào manifest.
+`spec.configMapName` is a **custom path**, not necessarily known to Kustomize. You can use **Kustomize `replacements`** or configure a `NameReference` transformer compatible with your tool version to copy the generated ConfigMap name into that field. Test the actual build rather than manually typing `<hash>` into manifests.
 
-Trong một số hệ thống, hợp lý hơn là giữ một **tên tham chiếu ổn định** cho custom resource rồi tạo cơ chế rollout/checksum riêng. Chọn hướng dựa trên semantics của operator: nó có watch ConfigMap không, có restart Pod khi dữ liệu đổi không, có chịu được config name thay đổi không?
+In some systems, it makes more sense to keep a **stable reference name** for custom resources and implement a separate rollout/checksum mechanism. Choose based on the operator's semantics: does it watch the ConfigMap, restart Pods when data changes, and tolerate config renames?
 
-## 6. Cấu hình sinh tự động và vòng đời Pod
+## 6. Auto-Generated Configs and the Pod Lifecycle
 
-Một thay đổi ConfigMap không luôn làm ứng dụng nhận giá trị mới ngay. Kết quả phụ thuộc cách cấu hình được tiêu thụ:
+A ConfigMap change does not always make an application adopt new values immediately. Outcome depends on how configuration is consumed:
 
-| Cách Pod dùng cấu hình | Khi ConfigMap/Secret **cùng tên** được cập nhật | Khi generator tạo **tên mới** và Pod template được cập nhật |
+| How Pod Consumes Config | When **Same-Named** ConfigMap/Secret Updates | When Generator Creates **New Name** and Pod Template Updates |
 |---|---|---|
- **Biến môi trường** qua `env` hoặc `envFrom` | Giá trị của tiến trình đang chạy **không tự đổi** | Pod mới nhận giá trị mới; rollout do Pod template đổi |
- **ConfigMap/Secret volume** dạng mount thông thường | Kubelet có thể cập nhật nội dung volume **sau một độ trễ**, ứng dụng còn phải đọc lại | Pod mới mount object mới; Pod cũ giữ tham chiếu cũ |
- Mount một key qua **`subPath`** | Không nhận tự động cập nhật nội dung ConfigMap/Secret theo cơ chế volume thông thường | Pod được tạo lại có thể nhận nội dung mới |
- Ứng dụng đọc một lần rồi cache | File có thể đổi nhưng ứng dụng chưa chắc đọc lại | Phải xét logic reload hoặc restart ứng dụng |
- Cấu hình ngoài Pod, qua API/client riêng | Phụ thuộc hệ thống đó | Không được Kustomize bảo đảm nếu không có liên kết trong Pod template |
+| **Environment variables** via `env` or `envFrom` | Values in running processes **do not auto-update** | New Pods receive new values; rollout triggered by Pod template change |
+| **ConfigMap/Secret volume** standard mount | Kubelet may update volume files **after a delay**; app must reload | New Pods mount new object; old Pods keep old reference |
+| Single-key mount via **`subPath`** | Does not receive automatic updates via standard volume refresh | Recreated Pods receive updated file |
+| App reads once and caches | File on disk may change while app ignores it | Requires reload logic or app restart |
+| Config external to Pod via API/client | Depends on external system | Not guaranteed by Kustomize without Pod template changes |
 
-Vì vậy, chỉ nhìn thấy ConfigMap mới **không đủ** để chứng minh tất cả Pod đã nhận cấu hình. Kiểm tra `spec.template` của Deployment, generation/rollout, ReplicaSet, Pod cũ và mới, trạng thái readiness cùng phép thử ứng dụng.
+Therefore, seeing a new ConfigMap object **is not enough** to prove all Pods received the configuration. Inspect Deployment `spec.template`, generation/rollout status, ReplicaSets, old vs. new Pods, readiness, and application checks.
 
-### Cách nhìn thay đổi và rollout
+### Visualizing Change and Rollout
 
 ```mermaid
 sequenceDiagram
-    participant Dev as Git / Người vận hành
+    participant Dev as Git / Operator
     participant Build as Kustomize
     participant API as kube-apiserver
     participant Dep as Deployment controller
-    participant Pods as Pod mới
-    Dev->>Build: Sửa input cấu hình
+    participant Pods as New Pods
+    Dev->>Build: Edit config input
     Build-->>Dev: ConfigMap-H2 + Deployment ref H2
-    Dev->>API: Apply manifest đã render
-    API-->>Dep: Pod template thay đổi
-    Dep->>Pods: Tạo ReplicaSet / Pod mới
+    Dev->>API: Apply rendered manifest
+    API-->>Dep: Pod template changed
+    Dep->>Pods: Create new ReplicaSet / Pods
     Pods->>API: Resolve configMapRef H2
-    Pods-->>Dev: Ready khi probe và workload đạt yêu cầu
+    Pods-->>Dev: Ready once probes and workload pass
 ```
 
-Khi rollout, nếu ConfigMap H2 chưa tồn tại hoặc bị admission/RBAC/policy ngăn tạo, Pod mới có thể báo lỗi như `CreateContainerConfigError` và Event nói không tìm thấy ConfigMap/Secret. **Thứ tự apply và tình trạng tồn tại thực tế** cần được kiểm tra; không chỉ dựa vào tên đã render.
+During rollout, if ConfigMap H2 does not yet exist or was blocked by admission/RBAC/policy, new Pods can report `CreateContainerConfigError` with Events stating the ConfigMap/Secret was not found. **Apply order and actual object existence** must be verified, not just rendered names.
 
-## 7. `secretGenerator`: cùng quy tắc tham chiếu, khác rủi ro bảo mật
+## 7. `secretGenerator`: Same Reference Rules, Different Security Risks
 
-Kustomize hỗ trợ sinh Secret qua `secretGenerator`:
+Kustomize supports generating Secrets via `secretGenerator`:
 
 ```yaml
-# Trích đoạn kustomization.yaml: chỉ minh họa cấu trúc, không chứa secret thật.
+# kustomization.yaml snippet: illustrates structure only, no real secrets.
 secretGenerator:
   - name: api-credentials
     files:
       - credentials.txt
 ```
 
-Kustomize mặc định có thể thêm suffix vào tên Secret đã sinh và cập nhật những tham chiếu được hỗ trợ như `envFrom.secretRef.name`, `env.valueFrom.secretKeyRef.name` hoặc `volumes[].secret.secretName`.
+By default, Kustomize appends a suffix to generated Secret names and updates supported references such as `envFrom.secretRef.name`, `env.valueFrom.secretKeyRef.name`, or `volumes[].secret.secretName`.
 
-**Nhưng `secretGenerator` không tự mã hóa bí mật đầu vào.** Nếu `credentials.txt` được commit vào Git dưới dạng plaintext, giá trị đã bị lưu trong kho nguồn. Manifest Secret render bằng Kubernetes YAML cũng có thể chứa `data` ở dạng **base64**, không phải mã hóa an toàn. Ngoài Git, bí mật còn có nguy cơ lộ qua terminal, CI artifact/log, cache build hoặc ticket.
+**However, `secretGenerator` does not encrypt input secrets.** If `credentials.txt` is committed to Git in plaintext, its contents are exposed in source control. Rendered Kubernetes Secret YAML also holds `data` in **base64**, which is not secure encryption. Beyond Git, secrets risk exposure via terminals, CI artifacts/logs, build caches, or tickets.
 
-Các thực hành cần có:
+Essential practices:
 
-1. Giữ secret thật ở kho có kiểm soát (secret manager, KMS, quy trình encrypted Git như SOPS hoặc cơ chế tương ứng đã được tổ chức phê duyệt).
-2. Giới hạn quyền có thể đọc/decrypt/render Secret; build agent cần thiết mới được truy cập.
-3. Không dùng `kubectl kustomize` có Secret thật rồi đưa toàn bộ output vào log hoặc gửi qua chat.
-4. Pin nguồn và phiên bản/định danh của bí mật được deploy; theo dõi quá trình rotate.
-5. Tách **thay đổi quyền truy cập** khỏi **đổi giá trị bí mật** và kiểm tra ứng dụng có cơ chế reload/restart tương ứng.
-6. Không giả định ứng dụng đã nhận credential mới chỉ vì Secret object đã thay đổi; xem env var, volume mount, controller và session/token hiện hữu.
+1. Store real secrets in a controlled store (secret manager, KMS, encrypted Git workflows like SOPS, or another org-approved mechanism).
+2. Restrict who/what can read, decrypt, or render Secrets; only authorized build agents should have access.
+3. Never run `kubectl kustomize` with real Secrets and dump full output into logs or chat.
+4. Pin the source and version/identity of deployed secrets; track rotation.
+5. Separate **access-permission changes** from **secret-value rotation** and verify the app reloads or restarts appropriately.
+6. Never assume the app adopted a new credential simply because the Secret object changed; check env vars, volume mounts, controllers, and existing sessions/tokens.
 
-Nếu Secret được tạo bởi **External Secrets Operator** hoặc controller tương tự, Kustomize có thể không trực tiếp sinh object Secret cuối cùng. Khi đó, cách đổi tên/hash/rollout phụ thuộc nguồn secret và controller; cần thiết kế cơ chế đồng bộ riêng thay vì kỳ vọng suffix của Kustomize được áp dụng tự động.
+If Secrets are created by **External Secrets Operator** or a similar controller, Kustomize may not generate the final Secret object directly. In that setup, naming, hashing, and rollouts depend on the secret source and controller; design a dedicated sync/rollout workflow instead of expecting Kustomize suffixes to apply automatically.
 
-## 8. `generatorOptions`, hash suffix và sự đánh đổi
+## 8. `generatorOptions`, Hash Suffixes, and Trade-Offs
 
-Thông thường generator thêm hậu tố hash để thay đổi tên khi dữ liệu đầu vào đổi. Có thể vô hiệu hóa trong Kustomize:
+Generators normally append a hash suffix so names change whenever inputs change. This can be disabled in Kustomize:
 
 ```yaml
 generatorOptions:
   disableNameSuffixHash: true
 ```
 
-Đây là tùy chọn cấp `kustomization.yaml` ảnh hưởng tên của các generated ConfigMap/Secret theo phạm vi build đó; cần kiểm tra ảnh hưởng thực tế nếu có nhiều generator. Khi tắt hash, `api-settings` là tên ổn định và việc đổi `data` sẽ update object **cùng tên** thay vì tạo một tên mới.
+This is a `kustomization.yaml`-level option affecting generated ConfigMap/Secret names within that build scope; check actual impact if multiple generators exist. With hashing disabled, `api-settings` remains a stable name and editing `data` updates the **same-named** object rather than creating a new name.
 
-| Tiêu chí | **Có suffix hash (mặc định)** | **Tắt suffix hash** |
+| Criterion | **With Hash Suffix (Default)** | **Hash Suffix Disabled** |
 |---|---|---|
- Tên ConfigMap/Secret | Thường đổi khi đầu vào generator thay đổi | Giữ ổn định |
- Tham chiếu trong Pod template | Có thể đổi theo tên mới nếu transformer nhận biết | Tên tham chiếu không đổi khi chỉ data đổi |
- Trigger Deployment rollout | Thường có khi Pod template chứa tham chiếu được cập nhật | Không tự có nếu chỉ ConfigMap/Secret data đổi |
- Rollback về bản cấu hình cũ | Có thể dùng object cũ nếu còn giữ và tham chiếu đúng | Cần khôi phục data hoặc dùng cơ chế phiên bản/checksum riêng |
- Vòng đời object | Có thể tích lũy nhiều phiên bản và cần cleanup | Ít phiên bản song song hơn |
- Tham chiếu ngoài bản build | Cần cơ chế propagate tên mới hoặc lớp tham chiếu riêng | Dễ giữ tên ổn định |
- Trường hợp phù hợp | Cấu hình muốn **rollout theo thay đổi nội dung** | Cấu hình cần tên cố định, app hỗ trợ reload hoặc rollout bằng cách khác |
+| ConfigMap/Secret name | Usually changes when generator inputs change | Remains stable |
+| Reference in Pod template | Updates to new name when recognized by transformer | Reference name stays unchanged on data-only edits |
+| Triggers Deployment rollout | Usually yes, because Pod template reference changes | Not automatically on ConfigMap/Secret data-only changes |
+| Rollback to prior config | Can reuse old object if retained and referenced | Must restore data or use separate versioning/checksums |
+| Object lifecycle | Can accumulate multiple versions requiring cleanup | Fewer concurrent versions |
+| Out-of-build references | Needs name propagation or separate lookup layer | Easier to keep stable references |
+| Best suited for | Configs requiring **rollout on content change** | Configs needing fixed names, reload-capable apps, or external rollout triggers |
 
-**Không bật/tắt suffix một cách tùy tiện trong cùng change:** việc chuyển từ `api-settings-<hash>` về `api-settings` là **đổi tên tài nguyên**. Phải kiểm tra mọi tham chiếu, object cũ, quyền và cleanup. Đây có thể là migration, không phải một tùy chọn định dạng vô hại.
+**Do not flip hashing on/off arbitrarily in the same change:** switching from `api-settings-<hash>` to `api-settings` is a **resource rename**. Check all references, old objects, permissions, and cleanup. Treat this as a migration, not a harmless formatting toggle.
 
-### Mục đích “immutable by name” khác `immutable: true`
+### "Immutable by Name" Differs from `immutable: true`
 
-Một ConfigMap có suffix hash được **dùng như một phiên bản cấu hình** vì tên gắn với dữ liệu được render. Nhưng nếu ai đó sửa trực tiếp object đã tồn tại trên cluster, suffix không phải cơ chế bảo vệ mật mã hay cưỡng chế bất biến.
+A hash-suffixed ConfigMap acts **like a configuration version** because its name ties to rendered data. Yet if someone edits the live object directly in the cluster, the suffix does not cryptographically protect or enforce immutability.
 
-Kubernetes còn hỗ trợ `immutable: true` trên ConfigMap/Secret theo điều kiện API tương ứng. Khi dùng, không thể sửa data tại chỗ; thường cần tạo object mới và đổi tham chiếu. Hai cơ chế có thể bổ sung nhưng **không đồng nhất**. Với cấu hình bất biến, phải tính kỹ việc dọn tài nguyên và không đặt tình huống chỉ còn Pod cũ tham chiếu tới object đã bị xóa.
+Kubernetes also supports `immutable: true` on ConfigMaps/Secrets under supported API versions. Once set, data cannot be modified in place; updating requires creating a new object and switching references. Both mechanisms complement each other but **are not identical**. With immutable objects, plan cleanup carefully so active older Pods never reference a deleted object.
 
-## 9. Overlay và `behavior: merge/replace`
+## 9. Overlays and `behavior: merge/replace`
 
-Một ứng dụng có thể dùng chung base, nhưng có giá trị khác giữa `dev`, `staging`, `prod`. Không nên copy toàn bộ Deployment vào từng thư mục chỉ để đổi một biến cấu hình.
+An application can share a base while differing across `dev`, `staging`, and `prod`. Never copy entire Deployments into each folder merely to change one variable.
 
-Ví dụ cấu trúc:
+Example layout:
 
 ```text
 app/
@@ -350,7 +350,7 @@ app/
         └── kustomization.yaml
 ```
 
-Nếu base dùng `configMapGenerator` tên `api-settings` như mục 4, overlay prod có thể bổ sung hoặc ghi đè một số key:
+If the base defines `configMapGenerator` named `api-settings` as in Section 4, the prod overlay can add or override specific keys:
 
 ```yaml
 # app/overlays/prod/kustomization.yaml
@@ -365,27 +365,27 @@ configMapGenerator:
       - APP_MODE=production
 ```
 
-Khi base đã có generator cùng định danh và `behavior: merge` được sử dụng hợp lệ, giá trị `APP_MODE` được ghi đè trong cấu hình cuối, còn những key khác của base được giữ. `behavior: replace` thay định nghĩa generated ConfigMap tương ứng bằng dữ liệu mới, nên có thể làm **mất các key cũ** mà ứng dụng cần. Không để nhiều generator cùng định danh mà thiếu `behavior` phù hợp rồi cho rằng Kustomize sẽ tự đoán thứ tự ưu tiên; có thể phát sinh lỗi build trùng ID.
+When the base already defines a generator with the same identity and `behavior: merge` is used properly, `APP_MODE` is overridden in the final config while other keys from the base are preserved. `behavior: replace` replaces the entire generated ConfigMap definition with the new data, which can **drop old keys** the app still needs. Never define two generators with the same identity lacking `behavior` and expect Kustomize to guess precedence; the build can fail with a duplicate ID error.
 
-Kiểm tra hai bản build:
+Inspect both builds:
 
 ```bash
 kubectl kustomize ./app/base
 kubectl kustomize ./app/overlays/prod
 ```
 
-So sánh:
+Compare:
 
-- Dữ liệu cuối của ConfigMap, đặc biệt key bị ghi đè hoặc bị loại khỏi output.
-- Tên có hash và tham chiếu bên trong Deployment.
-- Namespace, `namePrefix`, `nameSuffix`, labels, selectors và annotations được transformer áp dụng.
-- Thứ tự nguồn config, tệp/env được nạp; không phụ thuộc vào timestamp/randomness trong quá trình render.
+- Final ConfigMap data, especially overridden or omitted keys.
+- Hashed names and references inside the Deployment.
+- Namespace, `namePrefix`, `nameSuffix`, labels, selectors, and annotations applied by transformers.
+- Config source order and loaded files/envs; ensure zero reliance on timestamps or randomness during rendering.
 
-**Có thể một overlay đổi namespace hoặc prefix**, khiến các resource không còn cùng định danh như base. Đó là chủ ý nếu mỗi môi trường tách biệt; nhưng nếu lỡ áp dụng overlay lên namespace production hiện tại, pipeline có thể tạo **một bộ object mới** thay vì cập nhật bộ đã có.
+**An overlay may change namespace or prefix**, giving resources a different identity from the base. That is intentional when environments are isolated; however, accidentally applying an overlay to an existing production namespace can create **a duplicate set of objects** instead of updating existing ones.
 
-## 10. Thay đổi `namePrefix`, `nameSuffix` hoặc namespace
+## 10. Changing `namePrefix`, `nameSuffix`, or Namespace
 
-Kustomize có các transformer như `namePrefix`, `nameSuffix` và `namespace` để phân biệt môi trường hoặc sản phẩm. Ví dụ:
+Kustomize provides transformers such as `namePrefix`, `nameSuffix`, and `namespace` to separate environments or tenants. For example:
 
 ```yaml
 apiVersion: kustomize.config.k8s.io/v1beta1
@@ -400,37 +400,37 @@ configMapGenerator:
       - APP_MODE=normal
 ```
 
-Từ `Deployment/api-demo` có thể sinh thành `Deployment/team-a-api-demo`, trong namespace `team-a-demo`. ConfigMap cũng nhận prefix/suffix theo cơ chế build và tham chiếu có thể được rewrite. Đây không chỉ là trang trí tên: **Deployment cũ và mới là hai object khác nhau** nếu apply vào cùng cluster.
+`Deployment/api-demo` becomes `Deployment/team-a-api-demo` in namespace `team-a-demo`. The ConfigMap also receives the prefix/suffix during build and its references are rewritten. This is not cosmetic: **the old and new Deployments are two distinct objects** if applied to the same cluster.
 
-### Những chỗ dễ bị bỏ sót khi rename
+### Commonly Missed Places During a Rename
 
-| Tài nguyên/phụ thuộc | Rủi ro khi đổi tên hoặc namespace |
+| Resource / Dependency | Risk When Renaming or Changing Namespace |
 |---|---|
- **Deployment / ReplicaSet** | Tạo bộ Pod mới; selector của Service có thể match cả hai hoặc không match bộ nào |
- **Service** | DNS `<name>.<namespace>.svc` thay đổi, Ingress và client có thể còn gọi tên cũ |
- **Ingress / Gateway** | Backend Service reference cần đổi; không phải mọi CRD field đều được Kustomize xử lý |
- **HPA** | `scaleTargetRef` tới Deployment cũ, autoscaling có thể không còn tác dụng |
- **PDB** | Selector dựa trên label; nếu đổi label cùng lúc, phạm vi bảo vệ disruption thay đổi |
- **RoleBinding / ServiceAccount** | Namespace hoặc name khác làm principal/binding không còn đúng |
- **NetworkPolicy** | Namespace/pod selector khác có thể mở hoặc chặn luồng không chủ đích |
- **PVC / StatefulSet** | Tên StatefulSet gắn với Pod ordinal và PVC; rename có thể tạo bộ volume mới hoặc làm workload không tìm được dữ liệu |
- **OwnerReference** | Liên kết theo UID; object mới cùng tên không tự trở thành owner của object cũ |
- **GitOps inventory/pruning** | Tài nguyên cũ có thể được xóa khi không còn trong desired manifests, dù còn được tham chiếu |
+| **Deployment / ReplicaSet** | Creates a new set of Pods; Service selectors might match both sets or neither |
+| **Service** | DNS `<name>.<namespace>.svc` changes; Ingress and clients may still call the old name |
+| **Ingress / Gateway** | Backend Service references must change; not every CRD field is updated by Kustomize |
+| **HPA** | `scaleTargetRef` points to the old Deployment; autoscaling stops affecting the new workload |
+| **PDB** | Label-based selectors; if labels change simultaneously, disruption protection scope shifts |
+| **RoleBinding / ServiceAccount** | Different namespace or name breaks subject/principal bindings |
+| **NetworkPolicy** | Changed namespace/pod selectors can unintentionally open or block traffic |
+| **PVC / StatefulSet** | StatefulSet names govern Pod ordinals and PVCs; renaming can create fresh volumes or orphan existing data |
+| **OwnerReference** | Links via UID; a newly created object with the same name does not automatically own old child objects |
+| **GitOps inventory/pruning** | Old resources may be deleted once absent from desired manifests, even if still referenced |
 
-Một số trường như `Deployment.spec.selector` là **immutable** sau khi tạo. Nếu ý định đổi selectors hoặc định danh, không nên cố patch sai trường để “giữ nguyên Deployment”. Cần thiết kế migration riêng: tạo tài nguyên mới, thử luồng traffic, điều chỉnh phụ thuộc, sau đó retire tài nguyên cũ theo tiêu chí đã định.
+Certain fields like `Deployment.spec.selector` are **immutable** after creation. If you intend to change selectors or identity, do not attempt to hack/patch immutable fields to "keep the same Deployment." Design a proper migration: create the new resources, test traffic flows, update dependencies, and retire old resources against defined criteria.
 
-### Đừng đổi tên StatefulSet/PVC để giải quyết lỗi cấu hình
+### Never Rename a StatefulSet/PVC to Work Around a Config Error
 
-StatefulSet thường tạo Pod và PersistentVolumeClaim với tên gắn cùng tên StatefulSet và ordinal. Nếu chỉ thay `namePrefix` làm StatefulSet có tên mới, không có cam kết dữ liệu PVC cũ tự chuyển. Phải kiểm tra volume binding, storage topology, reclaim policy, quyền truy cập và phương án backup/restore. **Không xóa PVC/PV để dọn tên cũ** khi dữ liệu chưa được bảo vệ.
+StatefulSets create Pods and PersistentVolumeClaims tied to the StatefulSet's name and ordinal. Simply changing `namePrefix` gives the StatefulSet a new name with no guarantee old PVC data moves over. Inspect volume binding, storage topology, reclaim policy, access permissions, and backup/restore plans. **Never delete PVCs/PVs to clean up old names** before data is safely protected.
 
-## 11. Helm: tên ConfigMap ổn định nhưng Pod vẫn cần biết cấu hình đổi
+## 11. Helm: Stable ConfigMap Names Still Require Pod Rollout Awareness
 
-Kustomize không phải công cụ render duy nhất. Helm template thường dùng tên ConfigMap ổn định theo release, trong khi nội dung thay đổi theo `values.yaml`. Nếu Deployment chỉ tham chiếu tên ổn định mà không đổi Pod template, Pod dùng environment variables có thể **không rollout**.
+Kustomize is not the only rendering tool. Helm templates often use a release-stable ConfigMap name while contents vary via `values.yaml`. If a Deployment references a stable name without changing the Pod template, Pods consuming environment variables **will not roll out**.
 
-Một kỹ thuật phổ biến là thêm checksum của template cấu hình vào **annotation trong Pod template**:
+A common pattern adds a checksum of the config template into **Pod template annotations**:
 
 ```yaml
-# Trích đoạn trong templates/deployment.yaml của Helm chart.
+# Excerpt inside a Helm chart's templates/deployment.yaml.
 spec:
   template:
     metadata:
@@ -442,60 +442,60 @@ spec:
           image: example.invalid/api:1.0
 ```
 
-Đây là **mẫu Helm template**, không phải YAML có thể `kubectl apply` trực tiếp. Khi render nội dung `configmap.yaml` khác đi, checksum có thể đổi, làm `spec.template.metadata.annotations` khác và Deployment rollout. Nếu chart là **library chart**, cách include helper/template có thể cần khác mẫu đường dẫn `$.Template.BasePath`.
+This is a **Helm template snippet**, not raw YAML you can pass directly to `kubectl apply`. When rendered `configmap.yaml` content changes, the checksum changes, modifying `spec.template.metadata.annotations` and triggering a Deployment rollout. For **library charts**, including helpers/templates may differ from the `$.Template.BasePath` pattern.
 
-Lưu ý:
+Notes:
 
-- Annotation phải nằm dưới **`spec.template.metadata.annotations`**, không chỉ `Deployment.metadata.annotations`. Đổi metadata ở cấp Deployment không tự làm Pod template đổi.
-- Checksum phải thật sự bao phủ nguồn cấu hình app cần restart, không chỉ một phần tệp.
-- Nếu ConfigMap được tạo/đổi bởi controller bên ngoài Helm, checksum render của chart có thể **không phản ánh** giá trị runtime thực tế.
-- Helm upgrade và Kubernetes rollout là hai vòng đời liên quan nhưng khác nhau; kiểm tra manifest render, `helm diff` nếu tổ chức có plugin, và Deployment rollout/status.
-- Không đưa giá trị Secret rõ vào metadata annotation. Hash không phải cách che giấu secret; nó có thể làm lộ tương quan thay đổi, và tài liệu render/CI log vẫn cần bảo mật.
+- The annotation must live under **`spec.template.metadata.annotations`**, not merely `Deployment.metadata.annotations`. Updating Deployment-level metadata alone does not change the Pod template.
+- The checksum must cover every config source requiring an app restart, not just a single partial file.
+- If a ConfigMap is created/updated by a controller outside Helm, the chart's rendered checksum **will not reflect** actual runtime values.
+- Helm upgrades and Kubernetes rollouts are related but distinct lifecycles; inspect rendered manifests, `helm diff` if the plugin is installed, and Deployment rollout/status.
+- Never place plaintext Secret values into metadata annotations. Hashing does not hide low-entropy secrets securely; it can leak change correlations, and rendered artifacts/CI logs still require protection.
 
-Đừng gộp **Kustomize hash suffix** và **Helm checksum annotation** thành một cơ chế duy nhất. Cả hai có thể khiến Pod template đổi khi cấu hình đổi, nhưng cách đặt tên object, cleanup và rollback khác nhau.
+Do not conflate **Kustomize hash suffixes** and **Helm checksum annotations** into a single mechanism. Both cause Pod template changes when configs change, yet object naming, cleanup, and rollback behave differently.
 
-## 12. Vì sao chỉ `kubectl rollout restart` chưa phải chiến lược cấu hình?
+## 12. Why `kubectl rollout restart` Alone Is Not a Configuration Strategy
 
-`kubectl rollout restart deployment/api-demo -n demo` có thể buộc tạo Pod mới bằng cách sửa annotation trong Pod template. Nó hữu ích khi ConfigMap/Secret giữ tên cố định, nhưng có ba giới hạn:
+`kubectl rollout restart deployment/api-demo -n demo` forces new Pods by updating a Pod template annotation. It is useful when ConfigMaps/Secrets keep fixed names, but has three limitations:
 
-1. Nó **không** khôi phục được source-of-truth: nếu config bị sửa tay không có Git record, khó biết Pod mới nhận phiên bản nào.
-2. Nó **không** giải quyết tham chiếu sai: nếu Pod đang trỏ tới tên ConfigMap đã bị xóa hoặc sai namespace, restart vẫn thất bại.
-3. Nếu GitOps hoặc Helm quản lý Deployment, annotation do thao tác tay thêm có thể bị đồng bộ lại/ghi đè tùy cấu hình ownership, tạo drift.
+1. It **does not** restore source-of-truth traceability: if config was edited manually without a Git record, it is unclear which version new Pods received.
+2. It **does not** fix broken references: if Pods point to a deleted ConfigMap or wrong namespace, restarting still fails.
+3. If GitOps or Helm manages the Deployment, manual annotations may be reconciled away or overwritten depending on ownership settings, creating drift.
 
-Một quy trình vận hành tốt nên khiến manifest render **tự thể hiện cấu hình mà Pod phải sử dụng**, để CI/GitOps có thể dự đoán và khôi phục rollout. Khi phải restart thủ công trong incident, ghi thời điểm, lý do, phiên bản config thực tế và kế hoạch đưa thay đổi trở lại Git.
+A sound operational workflow ensures rendered manifests **explicitly reflect the config Pods must run**, making CI/GitOps rollouts predictable and recoverable. When a manual restart is necessary during an incident, log the timestamp, reason, actual config version, and plan for bringing changes back to Git.
 
-## 13. Áp dụng an toàn: build → diff → apply → verify
+## 13. Safe Application: Build → Diff → Apply → Verify
 
-### Bước 1 — kiểm tra context và đầu vào
+### Step 1 — Verify Context and Inputs
 
 ```bash
 kubectl config current-context
 kubectl version --client
 
-# Build trên máy trước khi nói chuyện với API Server.
+# Build locally before talking to the API Server.
 kubectl kustomize ./demo-config
 ```
 
-Trên cluster đang dùng, phiên bản Kustomize tích hợp vào `kubectl` có thể khác CLI Kustomize độc lập. Pin công cụ trong pipeline nếu cần build xác định; tránh trường hợp local render khác CI render.
+In your cluster environment, the Kustomize version embedded in `kubectl` may differ from the standalone Kustomize CLI. Pin tool versions in pipelines for deterministic builds; avoid local renders diverging from CI renders.
 
-### Bước 2 — xem thay đổi trước khi áp dụng
+### Step 2 — Preview Changes Before Applying
 
 ```bash
-# Namespace demo phải tồn tại, và tài khoản phải có quyền phù hợp.
+# Namespace demo must exist, and your account must have appropriate permissions.
 kubectl diff -k ./demo-config
 ```
 
-`kubectl diff` thường trả **exit code 0 nếu không có khác biệt, 1 nếu có khác biệt**, và lỗi khi không diff được; script CI không nên coi mọi exit code khác 0 là lỗi deploy mà không phân biệt. Lệnh diff có thể gửi yêu cầu tới API Server và chạy admission phù hợp, do đó không coi nó hoàn toàn “offline”. Bất kỳ output nào chứa Secret cũng cần được che và kiểm soát.
+`kubectl diff` typically returns **exit code 0 if unchanged, 1 if differences exist**, and >1 on errors; CI scripts must not treat every non-zero exit code as a deployment failure blindly. `diff` sends requests to the API Server and exercises applicable admission logic, so do not treat it as purely "offline." Mask and restrict any output containing Secrets.
 
-Đọc diff để trả lời:
+Inspect the diff to answer:
 
-- ConfigMap mới có hash gì, và Deployment ref đã đổi theo không?
-- Deployment **metadata.name** có còn ổn định hay lỡ đổi do prefix/namespace?
-- Selector, labels, Service và HPA có còn trỏ đến workload mong đợi?
-- Có bất kỳ PVC, CRD, ServiceAccount hoặc Secret nào bị tạo/xóa không mong muốn?
-- Chính sách rollout, PDB, capacity/scheduling và readiness có cho phép rollout an toàn không?
+- What is the new ConfigMap hash, and did the Deployment reference update accordingly?
+- Did Deployment **`metadata.name`** remain stable, or did it change unintentionally via prefix/namespace?
+- Do selectors, labels, Services, and HPAs still target the intended workload?
+- Are any PVCs, CRDs, ServiceAccounts, or Secrets created/deleted unexpectedly?
+- Do rollout strategy, PDBs, capacity/scheduling, and readiness allow a safe rollout?
 
-### Bước 3 — áp dụng trong môi trường lab được phép
+### Step 3 — Apply in an Authorized Lab Environment
 
 ```bash
 kubectl apply -k ./demo-config
@@ -506,9 +506,9 @@ kubectl -n demo rollout status deployment/api-demo --timeout=180s
 kubectl -n demo get replicasets,pods -l app=api-demo -o wide
 ```
 
-Trong bài lab, namespace `demo` phải được chuẩn bị trước; `namespace: demo` trong Kustomization **không tự tạo namespace**. Lệnh `rollout status` chỉ xác minh tiêu chí rollout của controller, không thay thế phép thử ứng dụng thật, dữ liệu và Service routing.
+In this lab, namespace `demo` must be created beforehand; `namespace: demo` in Kustomization **does not create namespaces automatically**. `rollout status` verifies controller rollout criteria only—it does not replace testing the actual app, data, and Service routing.
 
-### Bước 4 — xác minh Pod đang dùng ref nào
+### Step 4 — Verify Which Reference Pods Actually Use
 
 ```bash
 kubectl -n demo get deployment api-demo \
@@ -518,192 +518,192 @@ kubectl -n demo get pods -l app=api-demo -o wide
 kubectl -n demo describe deployment api-demo
 ```
 
-Nếu có nhiều container, envFrom entries hoặc các nguồn cấu hình khác, đường JSONPath bên trên chỉ kiểm tra **phần tử đầu tiên**. Đọc YAML đầy đủ khi cần. Với Secret, đừng in giá trị ra logs chỉ để xác nhận Pod đã nhận dữ liệu: ưu tiên kiểm tra ref, rollout và health.
+If there are multiple containers, `envFrom` entries, or other config sources, the JSONPath above checks only the **first element**. Inspect full YAML when needed. For Secrets, never print values to logs just to verify Pods loaded them: verify references, rollout, and health instead.
 
-### Bước 5 — xác minh tác động lên ứng dụng
+### Step 5 — Verify Application Impact
 
-Quan sát Pod Ready, ReplicaSet mới/cũ, logs không chứa secret, Service endpoints và HTTP error/latency hoặc giao dịch thử nghiệm. Với nhiều replica, kiểm tra Pod mới thực sự đã thay Pod cũ theo strategy; tránh dừng rollout chỉ vì một ReplicaSet mới đã tạo nhưng chưa Ready.
+Observe Pod Ready states, old/new ReplicaSets, non-secret logs, Service endpoints, and HTTP error rates/latency or test transactions. With multiple replicas, confirm new Pods actually replaced old ones per strategy; do not stop verifying just because a new ReplicaSet was created before becoming Ready.
 
-## 14. Dọn ConfigMap/Secret sinh theo hash: vấn đề bị bỏ sót
+## 14. Cleaning Up Hash-Generated ConfigMaps/Secrets: The Overlooked Problem
 
-Sau vài lần thay đổi, cluster có thể chứa nhiều ConfigMap:
+After several iterations, a cluster may hold multiple ConfigMaps:
 
 ```text
-api-settings-H1     # Pod của ReplicaSet cũ đang dùng
-api-settings-H2     # Bản từng chạy ổn, có thể cần rollback
-api-settings-H3     # Bản mới đang rollout
+api-settings-H1     # Used by Pods of an older ReplicaSet
+api-settings-H2     # Previously stable version, possibly needed for rollback
+api-settings-H3     # Newly rolling out version
 ```
 
-**`kubectl apply -k` không mặc định dọn mọi generated ConfigMap/Secret cũ chỉ vì tên của chúng biến mất khỏi output mới.** Kết quả thực tế phụ thuộc công cụ và quy trình triển khai: `kubectl apply` thuần, client-side/server-side apply, cơ chế apply set, Argo CD, Flux hay controller GitOps có chính sách inventory/prune riêng.
+**`kubectl apply -k` does not automatically delete old generated ConfigMaps/Secrets merely because their names disappeared from the latest output.** Exact behavior depends on tooling and workflow: plain `kubectl apply`, client-side/server-side apply, ApplySet, Argo CD, Flux, or GitOps controllers each have distinct inventory/prune semantics.
 
-Nếu xóa H1/H2 quá sớm:
+Deleting H1/H2 too early causes problems:
 
-- Pod cũ đang chạy với env var có thể chưa lỗi ngay, nhưng khi restart/recreate có thể không lấy được ConfigMap cũ.
-- Pod vẫn tham chiếu volume chứa ConfigMap/Secret có thể gặp vấn đề khi kubelet cần thiết lập lại mount; không được giả định tài nguyên không còn ai sử dụng chỉ vì ReplicaSet mới đã tồn tại.
-- `kubectl rollout undo` hoặc Helm/GitOps rollback có thể đưa Pod template về tên H1/H2 **không còn tồn tại**.
-- Một controller, CRD hoặc process ngoài Kubernetes có thể vẫn tham chiếu object cũ.
+- Running old Pods with env vars may not fail immediately, yet upon restart/recreation they may fail to resolve the missing old ConfigMap.
+- Pods mounting ConfigMap/Secret volumes can fail if kubelet needs to re-establish mounts; never assume a resource is unused just because a new ReplicaSet exists.
+- `kubectl rollout undo` or Helm/GitOps rollbacks can revert the Pod template to H1/H2 names **that no longer exist**.
+- External controllers, CRDs, or out-of-cluster processes may still reference the old object.
 
-### Quy trình cleanup có kiểm soát
+### Controlled Cleanup Workflow
 
-1. Xác định **chủ sở hữu** generated object và hệ thống quản lý vòng đời (GitOps inventory, release, CI job). Không dùng tên giống nhau làm bằng chứng duy nhất.
-2. Xem ReplicaSet/Pod hiện còn và các tham chiếu thực tế tới ConfigMap/Secret cũ.
-3. Xác nhận rollout mới ổn định, ứng dụng đạt SLO và **cửa sổ rollback** đã hết hoặc bản rollback có thể tái tạo object cũ.
-4. Chỉ chọn những đối tượng có nhãn/quy ước quản lý đáng tin, không được dùng chung, không còn Pod/controller phụ thuộc.
-5. Xem lại danh sách candidate và duyệt trước khi xóa; giữ retention hợp lý theo môi trường.
-6. Sau cleanup, theo dõi Pod restart, lỗi `CreateContainerConfigError`, Event `not found`, backup và khả năng khôi phục.
+1. Identify the **owner** of generated objects and their lifecycle system (GitOps inventory, release, CI job). Do not rely on matching names alone.
+2. Inspect remaining ReplicaSets/Pods and actual references to old ConfigMaps/Secrets.
+3. Confirm the new rollout is stable, SLOs are met, and the **rollback window** has elapsed—or that rollback can recreate the old object.
+4. Select only objects carrying trusted management labels/conventions that are unshared and have zero dependent Pods/controllers.
+5. Review the candidate list and approve before deleting; maintain environment-appropriate retention.
+6. After cleanup, monitor Pod restarts, `CreateContainerConfigError`, `not found` Events, backups, and recoverability.
 
-**Không chạy đại trà** `kubectl delete configmaps --all`, xóa theo prefix tự đoán, hoặc bật prune toàn namespace khi chưa chứng minh inventory/ownership. Với Secret, một lần xóa sai còn có thể làm mất credential cần thiết để workload khởi động lại.
+**Never run indiscriminate commands** like `kubectl delete configmaps --all`, delete by guessed prefixes, or enable namespace-wide pruning without proven inventory/ownership. For Secrets, one wrong deletion can wipe out credentials needed for workloads to restart.
 
-### GitOps pruning là một quyết định vận hành
+### GitOps Pruning Is an Operational Decision
 
-Một số controller GitOps có thể tự xóa object không còn trong desired manifests khi `prune` được bật; một số luồng khác giữ lại. Khi tên hash thay đổi, old object trở thành ứng viên prune và phải được cân nhắc cùng rollout/rollback retention.
+Some GitOps controllers automatically delete objects absent from desired manifests when `prune` is enabled; others retain them. When a hash suffix changes, the old object becomes a prune candidate and must be weighed against rollout and rollback retention.
 
-Thiết kế có thể gồm:
+Designs may include:
 
-- Đồng bộ ConfigMap mới và Deployment ref mới **trước** khi xóa version cũ.
-- Cấu hình phụ thuộc/sync wave/health gate tùy công cụ để tránh prune trước khi workload đã ổn định.
-- Giữ phiên bản cấu hình cũ theo retention hoặc có khả năng tái dựng chính xác nó từ artifact/Git.
-- Không để nhiều controller khác nhau cùng quản lý/delete cùng một generated object.
+- Syncing the new ConfigMap and updated Deployment reference **before** deleting the old version.
+- Configuring dependencies, sync waves, or health gates depending on tooling so pruning never precedes workload stability.
+- Retaining older config versions per policy or guaranteeing exact reconstruction from pinned artifacts/Git.
+- Preventing multiple controllers from managing or deleting the same generated object.
 
-Không thể dùng một cấu hình prune chung cho mọi tổ chức; phải kiểm tra phiên bản và semantics của GitOps controller đang dùng.
+No single prune configuration suits every organization; check the exact version and semantics of your GitOps controller.
 
-## 15. Quản lý bản build có thể tái lập
+## 15. Managing Reproducible Builds
 
-Trong một quy trình GitOps, **nguồn khai báo** là nơi điều phối desired state. Kustomize render output phải đủ ổn định để phát hiện thay đổi có chủ đích thay vì tạo rollout giả.
+In a GitOps workflow, **declarative sources** drive desired state. Kustomize render output must be stable enough to reveal intentional changes instead of triggering spurious rollouts.
 
-Các nguyên nhân làm build đổi ngoài dự tính:
+Causes of unintended build changes:
 
-| Nguồn không ổn định | Hậu quả | Cách quản lý |
+| Unstable Source | Consequence | Mitigation |
 |---|---|---|
- File/env sinh từ thời gian hiện tại, random token | Hash đổi mỗi lần render, rollout liên tục | Không đưa dữ liệu không xác định vào generator, trừ khi chủ ý rotate |
- Dữ liệu cấu hình có đường dẫn/format khác ở CI so với local | Manifest khác, khó reproduce | Pin scripts, chuẩn hóa đầu vào và encoding/line endings |
- Version Kustomize/Helm khác nhau | Hành vi transformer/schema/helm template có thể đổi | Pin tool versions và test output |
- Secret được decrypt ở nhiều môi trường với giá trị khác nhau | Manifest cùng commit nhưng Secret khác nhau | Theo dõi version nguồn secret và khóa liên quan, tránh log plaintext |
- Overlay có `namePrefix`, namespace, patch mâu thuẫn | Rename hoặc tham chiếu lệch | Build/diff tất cả overlay trước merge |
- Dữ liệu cấu hình đổi bằng `kubectl edit` ngoài Git | Drift và khó rollback | Đưa thay đổi có chủ đích trở về source-of-truth |
- Một object do nhiều pipeline cùng apply | Ownership conflict, oscillation hoặc prune nhầm | Xác định owner duy nhất, policy cho khẩn cấp và field management |
+| Files/envs generated from current timestamps or random tokens | Hash changes on every render, causing constant rollouts | Avoid non-deterministic data in generators unless rotating intentionally |
+| Config inputs with differing paths/formatting in CI vs. local | Output differs, hard to reproduce | Pin scripts, standardize inputs, encoding, and line endings |
+| Different Kustomize/Helm versions | Transformer/schema/Helm template behavior may shift | Pin tool versions and test outputs |
+| Secrets decrypted with varying values across environments | Same commit yields different Secrets | Track secret source versions and keys; avoid plaintext logging |
+| Overlays with conflicting `namePrefix`, namespaces, or patches | Accidental renames or mismatched references | Build/diff all overlays before merging |
+| Config edited with `kubectl edit` outside Git | Drift and difficult rollbacks | Reconcile intentional changes back into source-of-truth |
+| Multiple pipelines applying the same object | Ownership conflicts, oscillation, or accidental pruning | Establish a single owner, emergency procedures, and field management |
 
-Đừng chỉ “pin image tag” khi yêu cầu khôi phục chính xác: tag có thể được đẩy lại trong một số registry. Image digest, chart version, Git commit, source config version và thông tin khóa/secret cần được ghi nhận theo mức độ yêu cầu của tổ chức.
+Do not rely solely on "pinning an image tag" when exact recovery is required: tags can be overwritten in some registries. Record image digests, chart versions, Git commits, config source versions, and key/secret metadata per organizational standards.
 
-## 16. Server-Side Apply, field managers và drift
+## 16. Server-Side Apply, Field Managers, and Drift
 
-Kubernetes Server-Side Apply (SSA) theo dõi **field ownership** thông qua `managedFields`. Nếu GitOps quản lý một field của Deployment trong khi người vận hành sửa trực tiếp cùng field, lần apply sau có thể ghi đè hoặc gặp conflict theo cơ chế apply/manager.
+Kubernetes Server-Side Apply (SSA) tracks **field ownership** through `managedFields`. If GitOps manages a Deployment field while an operator edits the same field directly, the next apply may overwrite it or fail with a conflict depending on apply settings/managers.
 
-Ví dụ:
+Example:
 
-- Pipeline A quản lý `spec.template.spec.containers[0].envFrom` qua Kustomize.
-- Người vận hành sửa tay ref sang ConfigMap khác.
-- Lần apply tiếp theo có thể đưa ref về giá trị đã render hoặc báo conflict tùy phương thức/field manager.
+- Pipeline A manages `spec.template.spec.containers[0].envFrom` via Kustomize.
+- An operator manually edits the ref to point to another ConfigMap.
+- The next apply either resets the ref to the rendered value or raises a conflict depending on method/field manager.
 
-Quyền chỉnh object trên cluster không đồng nghĩa quyền **thay đổi source-of-truth**. Trong incident, cần ghi rõ tác động của thao tác tay và cách reconcile lại Git, tránh hai controller liên tục “đánh nhau” về cùng một field.
+Permission to edit cluster objects is not authority to **bypass source-of-truth**. During incidents, document the impact of manual edits and how Git will be reconciled, preventing two controllers from continuously "fighting" over the same field.
 
-**Phân biệt:**
+**Key distinctions:**
 
-- `metadata.resourceVersion` là phiên bản concurrency API, không chỉ ra Git commit nào đã render ConfigMap.
-- `metadata.generation` giúp theo dõi desired state mà controller đã quan sát, không chứng minh app thực sự dùng biến nào.
-- `managedFields` là thông tin ownership của field trong object, không phải kho lưu trữ version cấu hình lịch sử để rollback.
-- Hash suffix phản ánh input của generator, không thay thế audit/change log và backup.
+- `metadata.resourceVersion` is an API concurrency token, not an indicator of which Git commit rendered the ConfigMap.
+- `metadata.generation` tracks the desired state observed by controllers, not proof that the app actually consumes a given variable.
+- `managedFields` records per-field ownership on an object, not a historical version store for config rollbacks.
+- Hash suffixes reflect generator inputs, not a replacement for audit/change logs and backups.
 
-## 17. Khi nào nên dùng ConfigMap/Secret tên cố định?
+## 17. When Should You Use Fixed-Name ConfigMaps/Secrets?
 
-Hash suffix đặc biệt hữu ích khi Pod cần **được tạo lại** để nhận cấu hình. Tuy nhiên, có trường hợp tên cố định tốt hơn:
+Hash suffixes are especially useful when Pods must be **recreated** to pick up config changes. However, fixed names are sometimes better:
 
-1. Một operator hoặc hệ thống ngoài chỉ hỗ trợ **tham chiếu cố định**, không có cơ chế name transformer.
-2. Ứng dụng chủ động **watch file/config** và cập nhật động mà không cần restart, với kiểm thử rõ ràng.
-3. Một hệ thống quản lý Secret tạo object theo tên ổn định, và controller/operator có cơ chế rollout tương ứng.
-4. Cần hạn chế tích lũy generated objects, với trade-off rằng phải tự quản lý lịch sử phiên bản/rollback.
-5. Các tài nguyên có danh tính cần ổn định vì client DNS hoặc contract tích hợp, ví dụ Service name hoặc tài nguyên stateful.
+1. An operator or external system supports only **fixed references** without name transformers.
+2. The application actively **watches files/configs** and reloads dynamically without restarting, backed by explicit testing.
+3. A secret management system creates objects under stable names, paired with a controller/operator handling rollouts.
+4. You need to limit accumulation of generated objects, accepting the trade-off of managing version history/rollbacks separately.
+5. Resources require stable identities for client DNS or integration contracts, such as Service names or stateful workloads.
 
-Trong những trường hợp đó, dùng một **cơ chế phát hiện thay đổi khác**: checksum annotation ở Pod template, reloader controller được phê duyệt, hoặc controller chủ động giám sát và rollout. Cần đo được thời điểm Pod/app nhận config mới, không chỉ kiểm tra API object.
+In those cases, use an **alternative change-detection mechanism**: Pod template checksum annotations, an approved reloader controller, or an active watching controller triggering rollouts. Measure when Pods/apps actually receive the new config rather than checking API objects alone.
 
-Không đưa ra quyết định chỉ theo số lượng ConfigMap sinh ra. **Cấu hình nào cần bất biến theo phiên bản, cấu hình nào cần reload tại chỗ và ranh giới downtime cho phép** mới là cơ sở thiết kế.
+Do not decide based solely on the count of generated ConfigMaps. **Which configs must be version-immutable, which can reload in place, and acceptable downtime boundaries** should drive the design.
 
-## 18. Chẩn đoán các lỗi thường gặp
+## 18. Diagnosing Common Errors
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra |
+| Symptom | Possible Cause | How to Inspect |
 |---|---|---|
- ConfigMap mới có hash, Pod vẫn dùng giá trị cũ | Pod template/ref không đổi, rollout chưa xong hoặc ứng dụng cache | Render output, Deployment template, ReplicaSet, Pod Ready, app reload |
- Deployment rollout nhưng Pod `CreateContainerConfigError` | Tên ConfigMap/Secret ref không tồn tại, sai namespace hoặc key thiếu | `kubectl describe pod`, Events, render output, object thực |
- Build Kustomize báo duplicate resource ID | Generator cùng tên không có `behavior: merge/replace` phù hợp, hoặc resource trùng | Kiểm tra bases/overlays, tên, scope, generator |
- Hash đổi ở mỗi lần CI dù Git không đổi | Đầu vào render không xác định, secret rotate, tool version khác | So sánh input bytes, tool version và artifact build |
- ConfigMap ref trong Pod đã được sửa nhưng CRD ref không đổi | Field custom không có name reference/replacement | Kiểm tra output, thêm transformer/replacements đúng version |
- Tắt `disableNameSuffixHash` nhưng app không nhận giá trị mới | Tên cố định và Pod template không đổi; env vars bất biến trong Pod đang chạy | Checksum template, rollout/restart có kiểm soát |
- Cấu hình volume đã đổi trên API nhưng file trong Pod chưa đổi | Kubelet update trễ, app cache, `subPath` không auto-update | Kiểm tra kiểu mount, config generation, cơ chế reload |
- HPA hoặc Ingress trỏ resource cũ sau rename | Không cập nhật tham chiếu hoặc custom field | Kiểm tra `scaleTargetRef`, backend refs, rendered manifest |
- Sau prune, rollback thất bại vì ConfigMap không tồn tại | Phiên bản config cũ đã bị dọn | Kiểm tra retention, tạo lại artifact đã pin trước rollback |
- ConfigMap tồn tại nhưng Pod ở namespace khác không dùng được | ConfigMap/Secret ref trong Pod có phạm vi namespace | Xem namespace của Pod và ConfigMap, không suy luận từ cùng tên |
- Secret bị lộ trong log pipeline | Render plaintext/base64 vào stdout/artifact | Giới hạn quyền, mã hóa source, masking và xử lý sự cố lộ bí mật |
- Apply thành công nhưng Service mất endpoint | Selector/label/prefix thay đổi làm lệch giữa Service và Pod | Kiểm tra Service selector, Pod labels, EndpointSlice, readiness |
- Resource bị xóa ngoài dự kiến sau GitOps sync | Prune ownership/inventory hoặc thay ID trong overlay | Review diff/prune plan, GitOps logs, namespace và owner |
+| New hashed ConfigMap exists, Pods still use old values | Pod template/ref unchanged, rollout incomplete, or app caching | Check render output, Deployment template, ReplicaSet, Pod Ready, app reload |
+| Deployment rolls out, Pods stuck in `CreateContainerConfigError` | Referenced ConfigMap/Secret missing, wrong namespace, or missing key | `kubectl describe pod`, Events, render output, live objects |
+| Kustomize build reports duplicate resource ID | Same-named generator lacking `behavior: merge/replace`, or duplicate resources | Inspect bases/overlays, names, scopes, generators |
+| Hash changes on every CI run though Git is unchanged | Non-deterministic render inputs, rotating secrets, differing tool versions | Compare input bytes, tool versions, and build artifacts |
+| Pod ConfigMap ref updated, yet CRD ref stayed stale | Custom field lacks name reference/replacement | Inspect output; add version-appropriate transformer/`replacements` |
+| Disabled `disableNameSuffixHash`, app ignores new values | Fixed name leaves Pod template unchanged; env vars immutable in running Pods | Use template checksums or controlled rollout/restart |
+| Volume config changed in API, file inside Pod unchanged | Kubelet sync delay, app cache, or `subPath` blocking auto-update | Check mount type, config generation, reload mechanism |
+| HPA or Ingress points to old resource after rename | Reference or custom field not updated | Inspect `scaleTargetRef`, backend refs, rendered manifests |
+| After prune, rollback fails due to missing ConfigMap | Old config version was cleaned up | Check retention; recreate from pinned artifacts before rollback |
+| ConfigMap exists, yet Pod in another namespace cannot use it | ConfigMap/Secret refs in Pods are namespace-scoped | Check Pod and ConfigMap namespaces; do not assume identical names share scope |
+| Secret leaked in pipeline logs | Plaintext/base64 rendered to stdout or artifacts | Restrict permissions, encrypt sources, mask logs, follow secret-exposure IR |
+| Apply succeeds, yet Service loses endpoints | Selector/label/prefix change misaligned Service and Pods | Check Service selector, Pod labels, EndpointSlices, readiness |
+| Resource deleted unexpectedly after GitOps sync | Prune ownership/inventory mismatch or changed ID in overlay | Review diff/prune plan, GitOps logs, namespace, and owner |
 
-### Cần phân biệt nguyên nhân Kubernetes với nguyên nhân app
+### Distinguishing Kubernetes Causes from Application Causes
 
-Khi Pod có đủ biến môi trường nhưng ứng dụng vẫn dùng cấu hình cũ, vấn đề có thể nằm trong **ứng dụng cache**. Khi ConfigMap hash mới đã render đúng nhưng `kubectl apply` thất bại, nguyên nhân có thể là **RBAC/admission/validation**. Khi Pod mới Pending, cần kiểm tra **scheduling/requests/affinity/PVC** chứ không mặc định sửa generator.
+When Pods have the right environment variables yet the app behaves per old config, the issue is likely **application caching**. When a new hashed ConfigMap rendered cleanly yet `kubectl apply` failed, look at **RBAC/admission/validation**. When new Pods are `Pending`, inspect **scheduling/requests/affinity/PVCs** rather than blindly changing generators.
 
-## 19. Bài lab: chứng minh cấu hình đổi kéo theo rollout
+## 19. Lab: Proving Configuration Changes Drive Rollouts
 
-Lab chỉ thực hiện trong namespace/cluster **dành riêng cho học tập**, không thay workload production. Để bắt đầu, người học tạo ba tệp `demo-config/kustomization.yaml`, `deployment.yaml`, `app.env` như mục 4, rồi kiểm tra quyền đọc/ghi tại namespace demo.
+Perform this lab strictly in a **dedicated learning namespace/cluster**, never altering production workloads. Begin by creating `demo-config/kustomization.yaml`, `deployment.yaml`, and `app.env` as shown in Section 4, and verify read/write permissions in the `demo` namespace.
 
-### Pha A — build ban đầu
+### Phase A — Initial Build
 
 ```bash
 kubectl config current-context
 kubectl kustomize ./demo-config
 
-# Chỉ thực thi sau khi cluster/namespace lab và quyền phù hợp đã sẵn sàng.
+# Execute only after lab cluster/namespace and permissions are ready.
 kubectl apply -k ./demo-config
 kubectl -n demo rollout status deployment/api-demo --timeout=180s
 kubectl -n demo get configmaps
 ```
 
-Ghi lại:
+Record:
 
-- Tên ConfigMap có suffix được sinh, dữ liệu `REQUEST_TIMEOUT_SECONDS` của nó.
-- Tên Deployment sau render: có còn `api-demo` hay bị prefix không?
-- Tham chiếu `envFrom.configMapRef.name` bên trong `spec.template`.
-- Số Pod Ready và ReplicaSet của Deployment.
+- The generated ConfigMap name with its suffix and `REQUEST_TIMEOUT_SECONDS` data.
+- Rendered Deployment name: is it still `api-demo`, or prefixed?
+- `envFrom.configMapRef.name` inside `spec.template`.
+- Deployment Ready Pod count and ReplicaSet.
 
-### Pha B — thay một giá trị
+### Phase B — Change One Value
 
-Sửa file `app.env` từ `REQUEST_TIMEOUT_SECONDS=5` thành `REQUEST_TIMEOUT_SECONDS=8`. Sau đó:
+Edit `app.env` from `REQUEST_TIMEOUT_SECONDS=5` to `REQUEST_TIMEOUT_SECONDS=8`. Then run:
 
 ```bash
 kubectl kustomize ./demo-config
 kubectl diff -k ./demo-config
 
-# Sau khi đọc và chấp nhận diff trong lab:
+# After reviewing and accepting the diff in the lab:
 kubectl apply -k ./demo-config
 kubectl -n demo rollout status deployment/api-demo --timeout=180s
 kubectl -n demo get replicasets,pods -l app=api-demo -o wide
 ```
 
-Quan sát tên ConfigMap mới và tham chiếu mới trong Deployment, ReplicaSet thay đổi, Pod mới Ready. Việc này chứng minh cơ chế **ref → Pod template → rollout**. Không sử dụng giá trị biến môi trường để tuyên bố Nginx đã thay đổi hành vi; nó không xử lý hai biến lab theo cách nghiệp vụ.
+Observe the new ConfigMap name and updated reference in the Deployment, the ReplicaSet transition, and new Pods becoming Ready. This demonstrates **ref → Pod template → rollout**. Do not cite env var values to claim Nginx changed behavior; it ignores these two lab variables operationally.
 
-### Pha C — kiểm tra câu hỏi cleanup
+### Phase C — Evaluating the Cleanup Question
 
-Liệt kê ConfigMap có liên quan, đọc ReplicaSet/Pod cũ và đánh giá có còn tham chiếu tới phiên bản ConfigMap cũ không. **Không cần xóa object cũ** để hoàn thành lab; hãy viết một đề xuất giữ bao nhiêu phiên bản cho rollback và điều kiện dọn.
+List related ConfigMaps, inspect older ReplicaSets/Pods, and evaluate whether any still reference the older ConfigMap version. **You do not need to delete the old object** to finish the lab; write a short proposal specifying how many versions to retain for rollback and cleanup preconditions.
 
-### Pha D — thử tắt suffix trên môi trường cô lập
+### Phase D — Testing Suffix Removal in an Isolated Environment
 
-Sao lưu trạng thái của lab và thêm `generatorOptions.disableNameSuffixHash: true` vào `kustomization.yaml` trong một bản lab riêng. Build để so sánh:
+Back up your lab state and add `generatorOptions.disableNameSuffixHash: true` to `kustomization.yaml` in a separate lab copy. Build to compare:
 
-- ConfigMap chuyển sang tên cố định `api-settings` hay không.
-- `envFrom.configMapRef.name` trong Deployment có đổi tên một lần do thay cơ chế không.
-- Những lần sửa **data** tiếp theo có còn làm Pod template đổi không.
+- Does the ConfigMap switch to the fixed name `api-settings`?
+- Does `envFrom.configMapRef.name` in the Deployment rename once due to the mechanism change?
+- Do subsequent edits to **data** still alter the Pod template?
 
-Nếu không có checksum/template annotation khác, lần sửa data tiếp theo thường **không** tự rollout. Đây là điểm cần nhận diện trước khi chọn tên ổn định cho production.
+Without another checksum or template annotation, subsequent data edits generally **do not** trigger rollouts. Recognize this before choosing stable names for production.
 
-### Pha E — dọn lab
+### Phase E — Lab Cleanup
 
-Chỉ xóa những tài nguyên được tạo cho **lab riêng** khi đã xác nhận không ai khác dùng namespace đó. Nếu namespace được tạo riêng và không có nội dung khác, có thể xóa theo quy trình lab; nếu dùng chung namespace, xóa đúng object/manifest thuộc sở hữu của bạn. Với ConfigMap hash cũ, cần xem danh sách object cụ thể trước khi dọn; không dùng `--all` theo thói quen.
+Delete only resources created for your **personal lab** once verified nobody else shares the namespace. If the namespace was dedicated and holds nothing else, remove it per lab policy; if shared, delete only objects/manifests you own. For old hashed ConfigMaps, inspect exact object names before cleanup; never use `--all` out of habit.
 
-## 20. Runbook khi một thay đổi manifest gây gián đoạn
+## 20. Runbook When a Manifest Change Causes Disruption
 
-Giả sử sau khi merge overlay prod, toàn bộ Pod `api-demo` bắt đầu restart hoặc xuất hiện `CreateContainerConfigError`. Quy trình gợi ý:
+Suppose after merging a prod overlay, all `api-demo` Pods begin restarting or showing `CreateContainerConfigError`. Suggested procedure:
 
-### Bước 1 — đánh giá tác động
+### Step 1 — Assess Impact
 
-Kiểm tra error rate/latency người dùng, Service/EndpointSlice, replicas Available và Pod Events. Xác định lúc bắt đầu sự cố, Git commit/Helm release và bản cấu hình mới. Nếu ứng dụng còn đang phục vụ từ Pod cũ, tránh xóa Pod hoặc ConfigMap cũ khi chưa cần.
+Check user error rates/latency, Service/EndpointSlices, Available replicas, and Pod Events. Pinpoint incident start time, Git commit/Helm release, and the new configuration version. If old Pods are still serving traffic, avoid deleting old Pods or ConfigMaps unnecessarily.
 
 ```bash
 kubectl -n demo get deployment api-demo
@@ -712,110 +712,110 @@ kubectl -n demo describe deployment api-demo
 kubectl -n demo get events --sort-by=.lastTimestamp
 ```
 
-### Bước 2 — so sánh desired với actual
+### Step 2 — Compare Desired vs. Actual
 
-- Render **đúng commit và overlay** đã áp dụng. Đối chiếu ConfigMap/Secret name và các ref trong Pod template.
-- Kiểm tra object hash mới có tồn tại trong **cùng namespace** không.
-- Nếu thiếu key, xem generator input, `behavior: merge/replace`, `envFrom`, `configMapKeyRef` và validation.
-- Nếu tên Deployment/Service đổi, kiểm tra `namePrefix`, `nameSuffix`, `namespace`, selector, Ingress/HPA và prune history.
-- Nếu app chạy nhưng cấu hình không hiệu lực, kiểm tra env var vs volume, `subPath`, cách reload và readiness.
+- Render the **exact commit and overlay** applied. Compare ConfigMap/Secret names and references in the Pod template.
+- Check whether the newly hashed object exists in the **same namespace**.
+- If keys are missing, inspect generator inputs, `behavior: merge/replace`, `envFrom`, `configMapKeyRef`, and validation.
+- If Deployment/Service names changed, inspect `namePrefix`, `nameSuffix`, `namespace`, selectors, Ingress/HPA, and prune history.
+- If the app runs yet ignores config, check env vars vs. volumes, `subPath`, reload logic, and readiness.
 
-### Bước 3 — chọn thay đổi nhỏ nhất
+### Step 3 — Choose the Smallest Safe Fix
 
-- Nếu render có lỗi, **sửa generator/overlay** và triển khai lại cùng cơ chế GitOps; đừng vá hàng loạt object đã sinh bằng tay.
-- Nếu ConfigMap cũ đã bị dọn nhưng rollback cần nó, có thể tái render lại **bản nguồn đã pin** trong môi trường được phép để tạo ConfigMap tương ứng trước khi rollback workload.
-- Nếu rollout chậm vì capacity/scheduling, xử lý Node/requests/PDB/topology đúng nguyên nhân; đừng xóa ConfigMap chỉ vì Pod Pending.
-- Nếu Secret bị lộ, cần quy trình incident security/rotation; không chỉ xóa log hoặc đổi hậu tố hash.
-- Nếu một external controller dùng tên ổn định, thiết kế transformer/replacements hoặc cơ chế mapping thay vì giả định tên hash được propagate.
+- If rendering had an error, **fix the generator/overlay** and redeploy through the same GitOps mechanism; do not manually patch scores of generated objects.
+- If an old ConfigMap was pruned yet rollback needs it, re-render from the **pinned source revision** in an authorized environment to restore the ConfigMap before rolling back the workload.
+- If rollout stalls on capacity/scheduling, address Nodes/requests/PDBs/topology properly; never delete a ConfigMap just because Pods are Pending.
+- If a Secret leaked, invoke security/rotation incident procedures; never merely scrub logs or change the hash suffix.
+- If an external controller requires a stable name, design transformers/`replacements` or a mapping layer instead of assuming hashed names propagate automatically.
 
-### Bước 4 — xác minh
+### Step 4 — Verify
 
-1. `kubectl kustomize` và diff đúng mong muốn, không còn rename phụ.
-2. ConfigMap/Secret theo ref tồn tại và có key hợp lệ.
-3. Deployment rollout ổn; Pod mới Ready, không còn `CreateContainerConfigError`.
-4. Service có endpoint lành mạnh và request nghiệp vụ/SLO phục hồi.
-5. Không có tài nguyên cũ bị prune ngoài ý muốn; rollback vẫn còn đường đi.
-6. Git commit/source-of-truth, trạng thái actual và tài liệu incident thống nhất.
+1. `kubectl kustomize` and diff match intent with no unintended renames.
+2. Referenced ConfigMaps/Secrets exist and hold valid keys.
+3. Deployment rollout stabilizes; new Pods are Ready with no `CreateContainerConfigError`.
+4. Service has healthy endpoints and business requests/SLOs recover.
+5. No older resources were pruned prematurely; rollback paths remain intact.
+6. Git commit/source-of-truth, live state, and incident records agree.
 
-## 21. Checklist trước khi merge PR quản lý manifest
+## 21. Pre-Merge PR Checklist for Manifest Management
 
-- [ ] **Context và scope:** biết rõ cluster/namespace/overlay nào sẽ được áp dụng.
-- [ ] **Nguồn cấu hình:** dữ liệu đầu vào có version, review, không chứa secret plaintext trong Git/log.
-- [ ] **Deterministic build:** tool version được kiểm soát; hai lần render cùng input cho cùng output.
-- [ ] **Object identity:** liệt kê tài nguyên giữ nguyên name và tài nguyên bị rename/namespace move.
-- [ ] **Reference integrity:** các `configMapRef`, `secretRef`, volume, HPA, Ingress, CRD và tham chiếu ngoài đều được đối chiếu.
-- [ ] **Rollout semantics:** env var hay file? Pod template có đổi? App có reload được không?
-- [ ] **Availability:** Deployment strategy, PDB, capacity và readiness cho phép thay Pod đúng SLO.
-- [ ] **Storage:** thay đổi không vô tình rename StatefulSet/PVC hoặc phá storage topology.
-- [ ] **Security:** RBAC, Secret encryption/rotation, generated output và CI artifact được kiểm soát.
-- [ ] **Pruning và rollback:** old generated resources có retention, không bị xóa trước khi Pod cũ hết phụ thuộc.
-- [ ] **GitOps ownership:** biết controller nào apply/prune, không tạo vòng drift với thay đổi thủ công.
-- [ ] **Validation:** đã chạy build, diff, dry-run nếu phù hợp, test trên staging và có phép đo sau rollout.
-- [ ] **Phục hồi:** có commit/artifact trước đó, hiểu bản rollback cần ConfigMap/Secret nào và tiêu chí dừng.
+- [ ] **Context and scope:** target cluster, namespace, and overlay are explicitly known.
+- [ ] **Configuration source:** inputs are versioned, reviewed, and free of plaintext secrets in Git/logs.
+- [ ] **Deterministic build:** tool versions are controlled; identical inputs yield identical outputs across runs.
+- [ ] **Object identity:** resources keeping names versus being renamed/namespace-moved are listed.
+- [ ] **Reference integrity:** `configMapRef`, `secretRef`, volumes, HPA, Ingress, CRDs, and external refs are cross-checked.
+- [ ] **Rollout semantics:** env var vs. file? Does Pod template change? Can the app reload?
+- [ ] **Availability:** Deployment strategy, PDB, capacity, and readiness support Pod replacement within SLO.
+- [ ] **Storage:** changes do not accidentally rename StatefulSets/PVCs or break storage topology.
+- [ ] **Security:** RBAC, Secret encryption/rotation, rendered output, and CI artifacts are controlled.
+- [ ] **Pruning and rollback:** old generated resources have retention and are not deleted while old Pods depend on them.
+- [ ] **GitOps ownership:** controller responsible for apply/prune is known; no drift wars with manual edits.
+- [ ] **Validation:** build, diff, dry-run where appropriate, staging tests, and post-rollout metrics completed.
+- [ ] **Recovery:** previous commit/artifact is identified along with required ConfigMaps/Secrets and abort criteria.
 
-Checklist này không thay thế các rào chắn admission/CI kiểm chứng tự động, nhưng giúp biến một thay đổi `app.env` tưởng như nhỏ thành một rollout có thể dự đoán và khôi phục.
+This checklist does not replace automated admission/CI guardrails, yet it turns a seemingly minor `app.env` edit into a predictable, recoverable rollout.
 
-## 22. Những hiểu lầm phổ biến
+## 22. Common Misconceptions
 
-| Nhận định sai | Giải thích đúng |
+| Misconception | Reality |
 |---|---|
- “ConfigMap đổi là Pod tự có env var mới.” | Environment variables không tự cập nhật trong tiến trình đang chạy; thường cần Pod mới. |
- “Tên hash là UID/resourceVersion của ConfigMap.” | Hash suffix là một phần tên do generator sinh; UID/resourceVersion là metadata riêng của Kubernetes. |
- “Kustomize tự thay mọi chuỗi tên resource trong tất cả manifest.” | Transformer chỉ biết những trường/đường tham chiếu được hỗ trợ; custom fields cần xử lý thêm. |
- “Đổi `metadata.name` chỉ là đổi nhãn hiển thị.” | Thường là tạo object mới và xử lý object cũ. |
- “Tắt hash không ảnh hưởng rollout.” | Khi tên ref không đổi, sửa data ConfigMap đơn thuần không làm Pod template đổi. |
- “`immutable: true` đồng nghĩa đã dùng suffix hash.” | Một cái là bất biến theo API; cái kia là quy ước tên được render. |
- “`kubectl apply -k` luôn dọn bản hash cũ.” | Cleanup phụ thuộc inventory/prune/tooling; apply thường không tự xóa phiên bản cũ. |
- “Prune ngay khi ConfigMap mới được tạo là an toàn.” | Pod/ReplicaSet cũ hoặc đường rollback có thể còn phụ thuộc bản cũ. |
- “`helm upgrade` luôn restart Pod khi values đổi.” | Pod template phải thực sự đổi; tên ConfigMap cố định với data đổi có thể không tạo rollout. |
- “`kubectl rollout restart` là nguồn sự thật của cấu hình.” | Restart thủ công không thay thế Git/manifest và lịch sử cấu hình. |
- “Base64 trong Secret đã được mã hóa.” | Base64 là encoding, không phải encryption bảo mật. |
- “Overlay chỉ đổi một biến nên không thể đổi resource identity.” | Prefix, suffix, namespace hoặc patch có thể làm cả identity/selector đổi. |
- “Pod Ready nghĩa là ứng dụng đã dùng đúng config.” | Readiness chỉ phản ánh probe; cần kiểm thử config và nghiệp vụ thật. |
+| "Updating a ConfigMap automatically gives Pods new env vars." | Environment variables do not refresh inside running processes; new Pods are generally needed. |
+| "The hashed name is the ConfigMap's UID/resourceVersion." | The hash suffix is part of the generator-rendered name; UID/resourceVersion are separate Kubernetes metadata. |
+| "Kustomize automatically replaces every resource name string in all manifests." | Transformers only update supported reference paths; custom fields need explicit handling. |
+| "Changing `metadata.name` is just changing a display label." | It usually creates a new object and leaves the old one to be managed separately. |
+| "Disabling hashing does not affect rollouts." | When ref names stay fixed, editing ConfigMap data alone leaves Pod templates unchanged. |
+| "`immutable: true` is the same as using hash suffixes." | One is API-enforced immutability; the other is a rendered naming convention. |
+| "`kubectl apply -k` always cleans up old hashed objects." | Cleanup depends on inventory/prune/tooling; plain apply generally leaves old versions intact. |
+| "Pruning as soon as the new ConfigMap is created is safe." | Older Pods/ReplicaSets or rollback paths may still depend on the old version. |
+| "`helm upgrade` always restarts Pods when values change." | The Pod template must actually change; a fixed ConfigMap name with changed data may not roll out Pods. |
+| "`kubectl rollout restart` is a configuration source of truth." | Manual restarts do not replace Git/manifests and configuration history. |
+| "Base64 in Secrets means encryption." | Base64 is encoding, not cryptographic security. |
+| "Overlays only override one variable, so they cannot alter resource identity." | Prefixes, suffixes, namespaces, or patches can alter identities and selectors alike. |
+| "Pod Ready proves the app loaded the right config." | Readiness reflects probe results; verify actual configuration and business behavior. |
 
-## 23. Câu hỏi tự kiểm tra
+## 23. Self-Check Questions
 
-**1.** Kustomize sinh `ConfigMap/api-settings-H1`. Sau khi sửa `app.env`, output có `ConfigMap/api-settings-H2` và Deployment tham chiếu H2. Đối tượng nào giữ nguyên định danh?  
-**Đáp án:** Deployment vẫn là cùng object nếu tên/namespace/kind không đổi. ConfigMap H2 là object mới; Pod template đổi khiến Deployment tạo ReplicaSet/Pod mới.
+**1.** Kustomize generates `ConfigMap/api-settings-H1`. After editing `app.env`, output has `ConfigMap/api-settings-H2` and the Deployment references H2. Which object keeps its identity?  
+**Answer:** The Deployment remains the same object if its name/namespace/kind did not change. ConfigMap H2 is a new object; updating the Pod template triggers the Deployment to create new ReplicaSets/Pods.
 
-**2.** Người vận hành cập nhật `ConfigMap/api-settings` cùng tên, nhưng Pod dùng `envFrom` vẫn có biến cũ. Đây là lỗi Kustomize chắc chắn không?  
-**Đáp án:** Không. Biến môi trường trong Pod đang chạy không tự refresh; cần cơ chế restart/rollout hoặc ứng dụng được thiết kế lấy cấu hình theo cách khác.
+**2.** An operator updates `ConfigMap/api-settings` in place with the same name, yet Pods using `envFrom` keep old values. Is this definitely a Kustomize bug?  
+**Answer:** No. Environment variables in running Pods never auto-refresh; a restart/rollout or an app designed to fetch dynamic configs differently is required.
 
-**3.** Khi nào `disableNameSuffixHash: true` phù hợp?  
-**Đáp án:** Khi cần tên ổn định và đã có cơ chế reload/rollout khác, hoặc tham chiếu ngoài không hỗ trợ đổi tên. Phải hiểu trade-off về rollout, rollback và lịch sử.
+**3.** When is `disableNameSuffixHash: true` appropriate?  
+**Answer:** When a stable name is needed alongside another reload/rollout mechanism, or when external references cannot handle renaming. You must accept trade-offs around rollouts, rollbacks, and history.
 
-**4.** CRD `Widget` có trường `spec.configMapName: api-settings`. Vì sao Kustomize không chắc tự sửa thành tên hash?  
-**Đáp án:** Đây là field tùy biến chưa chắc được name reference transformer biết. Cần render kiểm chứng, dùng replacements/NameReference configuration hoặc thiết kế ref ổn định.
+**4.** CRD `Widget` has field `spec.configMapName: api-settings`. Why might Kustomize not rewrite it to the hashed name?  
+**Answer:** It is a custom field not guaranteed to be known by the built-in name reference transformer. Render to verify, and use `replacements`/NameReference config or a stable-ref design.
 
-**5.** Một ứng dụng mount ConfigMap bằng `subPath`. Giá trị trong ConfigMap cùng tên đổi, có thể kỳ vọng file trong Pod tự cập nhật không?  
-**Đáp án:** Không. Mount qua `subPath` không nhận tự động cập nhật theo cơ chế volume ConfigMap thông thường; cần chiến lược tạo Pod mới/reload phù hợp.
+**5.** An app mounts a ConfigMap using `subPath`. Values in the same-named ConfigMap change; should you expect the file inside the Pod to auto-update?  
+**Answer:** No. `subPath` mounts do not receive automatic volume updates from ConfigMap changes; a Pod recreation/reload strategy is required.
 
-**6.** Tại sao xóa mọi ConfigMap có suffix cũ ngay sau apply là rủi ro?  
-**Đáp án:** Pod cũ và khả năng rollback có thể còn cần các object đó; controller khác cũng có thể tham chiếu. Phải kiểm tra ownership, phụ thuộc và retention.
+**6.** Why is deleting all old suffixed ConfigMaps immediately after apply risky?  
+**Answer:** Older Pods and rollback paths may still need them; other controllers might also reference them. Check ownership, dependencies, and retention first.
 
-**7.** Helm chart dùng ConfigMap tên cố định. Thêm `checksum/config` vào `Deployment.metadata.annotations` có chắc Pod rollout không?  
-**Đáp án:** Không. Phải đặt annotation dưới `spec.template.metadata.annotations` để đổi Pod template và kích hoạt Deployment rollout.
+**7.** A Helm chart uses a fixed ConfigMap name. Does adding `checksum/config` to `Deployment.metadata.annotations` guarantee Pods roll out?  
+**Answer:** No. The annotation must be placed under `spec.template.metadata.annotations` to alter the Pod template and trigger a Deployment rollout.
 
-**8.** Sau khi đổi `namePrefix`, Ingress mất backend và HPA không scale. Hướng điều tra?  
-**Đáp án:** So sánh manifest render và actual identities, Service/Ingress backend, HPA `scaleTargetRef`, Deployment/Pod labels, selectors; xác định tham chiếu nào chưa được cập nhật.
+**8.** After changing `namePrefix`, Ingress loses its backend and HPA stops scaling. How do you investigate?  
+**Answer:** Compare rendered manifests against actual identities, Service/Ingress backends, HPA `scaleTargetRef`, and Deployment/Pod labels and selectors to find un-updated references.
 
-**9.** Vì sao `managedFields` không thể thay thế Git history khi cần khôi phục cấu hình trước đó?  
-**Đáp án:** Nó theo dõi field ownership/manager trong object Kubernetes, không giữ đầy đủ nội dung lịch sử từng bản render hoặc phiên bản nguồn.
+**9.** Why can `managedFields` not replace Git history when restoring an earlier configuration?  
+**Answer:** It tracks per-field manager ownership on live Kubernetes objects, not full historical contents of past renders or source revisions.
 
-**10.** Trong quá trình rotate Secret, pipeline đã log toàn bộ YAML render. Tạo tên Secret mới có đủ xử lý sự cố không?  
-**Đáp án:** Không. Cần điều tra lộ bí mật, giới hạn truy cập, revoke/rotate credential theo chính sách, bảo vệ log/artifact và sửa quy trình build.
+**10.** During Secret rotation, the pipeline logged the full rendered YAML. Is generating a new Secret name enough to resolve the incident?  
+**Answer:** No. Investigate the exposure, restrict access, revoke/rotate compromised credentials per policy, secure logs/artifacts, and fix the build pipeline.
 
-## 24. Ghi nhớ khi vận hành
+## 24. Operational Takeaways
 
-- **Nguồn → render → object → Pod → ứng dụng** là chuỗi phải xác minh. Thành công ở một bước không chứng minh các bước sau đã nhận đúng cấu hình.
-- **Kustomize generators** giúp tạo ConfigMap/Secret từ nguồn khai báo; suffix hash có thể đổi tên object và được propagate tới những trường tham chiếu mà Kustomize biết trong cùng build.
-- **Tên object là một phần danh tính.** Đổi tên/namespace thường tạo một object khác; UID, `resourceVersion` và `generation` phục vụ mục đích riêng, không thay thế lịch sử Git.
-- **Rollout phải có nguyên nhân rõ:** hash ref đổi, Pod-template checksum đổi hoặc cơ chế reload được thiết kế. Sửa nội dung ConfigMap cùng tên không tự cập nhật env vars.
-- **Pruning là phần của thiết kế**, không phải dọn rác vô điều kiện. Giữ phiên bản cũ đủ lâu để Pod hiện hữu và đường rollback an toàn.
-- **Secret cần bảo vệ ở mọi lớp:** source, render, API, log, artifact, quyền đọc, rotation và cách ứng dụng tiêu thụ.
-- **Cấu hình bền vững phải reproducible và quan sát được:** build/diff trước apply, kiểm tra identity/ref, readiness, Service và SLO, rồi mới kết thúc change.
+- **Source → render → object → Pod → application** is the chain that must be verified. Success at one step does not prove downstream steps received the right configuration.
+- **Kustomize generators** build ConfigMaps/Secrets from declarative inputs; hash suffixes can rotate object names and propagate to recognized references in the same build.
+- **Object names are part of identity.** Renaming or changing namespaces generally creates distinct objects; UID, `resourceVersion`, and `generation` serve specific purposes and never replace Git history.
+- **Rollouts require an explicit trigger:** a changed hash ref, a Pod-template checksum change, or a designed reload mechanism. Editing a same-named ConfigMap does not update env vars automatically.
+- **Pruning is a design decision**, not unconditional garbage collection. Retain older versions long enough to keep existing Pods and rollback paths safe.
+- **Secrets require protection at every layer:** source, render, API, logs, artifacts, read permissions, rotation, and application consumption.
+- **Durable configs must be reproducible and observable:** build/diff before applying, verify identities/refs, readiness, Services, and SLOs before closing any change.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
 - [Kubernetes — Declarative Management of Kubernetes Objects Using Kustomize](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/kustomization/)
 - [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)

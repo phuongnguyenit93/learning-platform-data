@@ -1,49 +1,49 @@
-# Subflow lồng nhau và khả năng theo dõi trạng thái
+# Nested Subflows and State Observability
 
-Một quy trình nghiệp vụ thường được ghép từ nhiều hành trình nhỏ. Ví dụ, quy trình tiếp nhận hồ sơ có thể gọi một subflow xác minh danh tính; subflow xác minh lại gọi một subflow kiểm tra giấy tờ. Khi mỗi phần có state, event và kết quả riêng, flow cha vẫn điều phối được toàn bộ hành trình mà không phải biết chi tiết từng bước nội bộ.
+A business process is often composed of several smaller journeys. For example, an application intake flow might call an identity verification subflow, and that verification subflow might in turn call a document review subflow. When each part has its own states, events, and outcomes, the parent flow can still orchestrate the entire journey without knowing every internal step.
 
-Trong chương **Subflow và tái sử dụng**, bài này trình bày cách tổ chức subflow lồng nhau và theo dõi trạng thái khi luồng đi qua nhiều cấp. Đây là kỹ thuật quan trọng trong **SPRING_WEB_FLOW**, nơi các hành trình nhiều bước được mô hình hóa bằng state, event, transition và subflow, đồng thời cần kiểm thử và phục hồi khi một nhánh con gặp lỗi.
+Within the **Subflows and Reuse** chapter, this lesson covers how to organize nested subflows and observe state as execution moves across multiple levels. This is an important technique in **SPRING_WEB_FLOW**, where multi-step journeys are modeled with states, events, transitions, and subflows, while requiring thorough testing and recovery when a nested branch fails.
 
-## Kết quả cần đạt
+## Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách flow cha gọi subflow và cách một subflow tiếp tục gọi subflow khác.
-- Truyền dữ liệu đầu vào, nhận kết quả đầu ra và xử lý outcome của từng cấp.
-- Phân biệt flow session, flow execution và conversation trong một cây subflow.
-- Theo dõi state hiện tại, transition, thời điểm vào/ra subflow và kết quả hoàn tất.
-- Dùng listener của flow execution để ghi trace có cấu trúc.
-- Chẩn đoán lỗi định tuyến, mapping dữ liệu và lỗi phát sinh ở cấp lồng nhau.
-- Kiểm thử đường đi thành công, từ chối, hủy và lỗi giữa các cấp.
+- Explain how a parent flow calls a subflow and how a subflow calls another subflow.
+- Pass input data, receive output results, and handle outcomes at each level.
+- Distinguish a flow session, a flow execution, and a conversation in a subflow tree.
+- Track the current state, transitions, subflow entry/exit timestamps, and completion outcomes.
+- Use a flow execution listener to emit structured traces.
+- Diagnose routing errors, data mapping mistakes, and exceptions originating in nested levels.
+- Test success, rejection, cancellation, and error paths across levels.
 
-## 1. Mô hình cây subflow
+## 1. The Subflow Tree Model
 
-Giả sử hệ thống tiếp nhận hồ sơ có ba phần:
+Suppose an application intake system has three parts:
 
-1. **booking** là flow cha, quản lý hành trình tiếp nhận hồ sơ.
-2. **identity-check** là subflow xác minh danh tính và điều phối việc kiểm tra giấy tờ.
-3. **document-review** là subflow lồng bên trong, chuyên kiểm tra một tài liệu.
+1. **booking** is the parent flow, managing the overall intake journey.
+2. **identity-check** is a subflow verifying identity and orchestrating document inspection.
+3. **document-review** is a nested subflow specialized in inspecting a single document.
 
-Cây gọi có dạng:
+The call tree looks like this:
 
 ~~~mermaid
 flowchart TD
-    A[booking - Flow cha] --> B[identity-check - Subflow]
-    B --> C[document-review - Subflow lồng]
+    A[booking - Parent flow] --> B[identity-check - Subflow]
+    B --> C[document-review - Nested subflow]
     C --> D[approved]
     C --> E[rejected]
-    D --> F[identity-check tiếp tục]
+    D --> F[identity-check resumes]
     E --> F
-    F --> G[booking tiếp tục]
+    F --> G[booking resumes]
 ~~~
 
-Mỗi flow definition có state và transition riêng. Khi flow cha đi vào một **subflow-state**, Spring Web Flow bắt đầu một flow session cho subflow. Flow cha tạm dừng tại subflow-state cho đến khi subflow kết thúc. Nếu subflow đó lại gọi subflow khác, một session lồng nữa được mở. Khi flow con kết thúc, kết quả và output được trả về state cha; flow cha tiếp tục từ transition tương ứng với outcome của flow con.
+Each flow definition has its own states and transitions. When the parent flow enters a **subflow-state**, Spring Web Flow starts a flow session for the subflow. The parent flow pauses at the subflow-state until the subflow finishes. If that subflow invokes another subflow, another nested session opens. When a child flow terminates, its outcome and outputs return to the calling state; the parent flow resumes via the transition matching the child flow's outcome.
 
-Subflow lồng nhau vẫn thuộc cùng flow execution/conversation do flow gốc khởi tạo. Chúng không tự tạo một HTTP session mới hoặc yêu cầu trình duyệt khởi chạy một flow gốc khác. Điều này giúp dữ liệu trong conversation scope có thể được chia sẻ theo thiết kế, trong khi flow scope của mỗi flow session vẫn độc lập.
+Nested subflows still belong to the same flow execution and conversation started by the root flow. They do not create a new HTTP session or require the browser to launch a separate root flow. This allows data in conversation scope to be shared by design while keeping each flow session's flow scope independent.
 
-## 2. Flow cha gọi subflow xác minh
+## 2. Parent Flow Calling the Verification Subflow
 
-Giả sử registry đã đăng ký ba flow ID **booking**, **identity-check** và **document-review** với các định nghĩa tương ứng. Flow cha có thể gọi **identity-check** bằng state sau:
+Suppose the registry has registered three flow IDs—**booking**, **identity-check**, and **document-review**—with their respective definitions. The parent flow can invoke **identity-check** with this state:
 
 ~~~xml
 <subflow-state id="verifyIdentity" subflow="identity-check">
@@ -60,19 +60,19 @@ Giả sử registry đã đăng ký ba flow ID **booking**, **identity-check** v
 </subflow-state>
 ~~~
 
-Các mapping có vai trò rõ ràng:
+Each mapping has a clear role:
 
-- **input** truyền dữ liệu từ flow cha vào flow con khi subflow bắt đầu.
-- **output** nhận giá trị mà flow con xuất ra và ghi vào phạm vi được chỉ định trong flow cha.
-- **transition** chọn state tiếp theo của flow cha theo outcome mà subflow trả về.
+- **input** passes data from the parent flow into the child flow when the subflow starts.
+- **output** receives values emitted by the child flow and writes them into the target location in the parent flow.
+- **transition** selects the next state in the parent flow according to the outcome returned by the subflow.
 
-Trong ví dụ, flow cha truyền mã người nộp hồ sơ và mã tài liệu. Flow con trả về outcome **verified** hoặc **rejected**, đồng thời trả giá trị **identityStatus**. Flow cha có thể tiếp tục đến màn hình rà soát hoặc yêu cầu người dùng bổ sung thông tin.
+In this example, the parent flow passes the applicant ID and document ID. The child flow returns outcome **verified** or **rejected**, along with the **identityStatus** value. The parent flow can proceed to the review screen or ask the user for corrections.
 
-Nên truyền các giá trị cần thiết một cách tường minh. Subflow không nên phụ thuộc vào tên biến nội bộ hoặc cấu trúc object không được công bố của flow cha. Input/output mapping giúp định nghĩa ranh giới giữa hai flow rõ ràng và giúp kiểm thử subflow độc lập hơn.
+Pass required values explicitly. A subflow should not depend on internal variable names or unpublished object structures of the parent flow. Input/output mappings define a clear boundary between two flows and make subflows easier to test independently.
 
-## 3. Subflow xác minh gọi tiếp subflow kiểm tra tài liệu
+## 3. Verification Subflow Calling the Document Review Subflow
 
-Định nghĩa **identity-check** nhận các input từ flow cha, sau đó gọi **document-review** để xử lý một phần chuyên biệt:
+The **identity-check** definition receives inputs from the parent flow, then calls **document-review** to handle a specialized part:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -104,9 +104,9 @@ Nên truyền các giá trị cần thiết một cách tường minh. Subflow k
 </flow>
 ~~~
 
-Ở đây, **identity-check** không tự xử lý nội dung giấy tờ. Nó gọi subflow chuyên trách, nhận kết quả **documentStatus**, rồi quyết định outcome của chính nó. Flow cha chỉ cần biết kết quả xác minh tổng thể, không phải biết các bước nội bộ của việc kiểm tra tài liệu.
+Here, **identity-check** does not process document contents itself. It calls the specialized subflow, receives **documentStatus**, and decides its own outcome. The parent flow only needs to know the overall verification outcome, not the internal steps of inspecting a document.
 
-Định nghĩa **document-review** có thể đơn giản như sau:
+The **document-review** definition can be as simple as:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -132,41 +132,41 @@ Nên truyền các giá trị cần thiết một cách tường minh. Subflow k
 </flow>
 ~~~
 
-Các outcome **approved** và **rejected** là ID của end-state trong flow con. Khi end-state được kích hoạt, flow con kết thúc và outcome trở thành event mà subflow-state ở cấp gọi nhận được. Output **documentStatus** được ánh xạ về **flowScope.documentStatus** của flow **identity-check**.
+Outcomes **approved** and **rejected** are end-state IDs in the child flow. When an end-state is reached, the child flow finishes and the outcome becomes the event received by the calling `subflow-state`. Output **documentStatus** is mapped into **flowScope.documentStatus** of the **identity-check** flow.
 
-Flow cha nhận một kết quả khác ở cấp nghiệp vụ: **verified** hoặc **rejected**. Cách phân lớp outcome này tránh để flow cha phải hiểu event chi tiết như **approve** hoặc **reject** của màn hình kiểm tra giấy tờ.
+The parent flow receives a higher-level business result: **verified** or **rejected**. Layering outcomes this way prevents the parent flow from having to understand fine-grained events such as **approve** or **reject** on the document inspection screen.
 
-## 4. Dữ liệu và trạng thái qua nhiều cấp
+## 4. Data and State Across Multiple Levels
 
-Mỗi flow session có **flowScope** riêng. Vì vậy, **flowScope.documentStatus** trong **identity-check** là dữ liệu của flow đó; nó không tự động trở thành biến cùng tên trong flow cha. Muốn đưa kết quả ra ngoài, hãy khai báo output ở end-state và mapping output trong subflow-state của cấp gọi.
+Each flow session has its own **flowScope**. Therefore, **flowScope.documentStatus** inside **identity-check** belongs to that flow; it does not automatically become a variable of the same name in the parent flow. To pass results outward, declare outputs on the end-state and map outputs in the calling level's `subflow-state`.
 
-| Phạm vi | Ai sử dụng | Ví dụ |
+| Scope | Who Uses It | Example |
 |---|---|---|
-| **flowScope** của booking | Flow cha | Hồ sơ tổng thể, state nghiệp vụ hiện tại, kết quả xác minh cuối cùng. |
-| **flowScope** của identity-check | Subflow xác minh | Kết quả kiểm tra từng bước, dữ liệu trung gian của xác minh. |
-| **flowScope** của document-review | Subflow tài liệu | Lựa chọn approve/reject và metadata riêng của lần kiểm tra. |
-| **conversationScope** | Flow gốc và các subflow trong cùng conversation | Correlation ID nghiệp vụ hoặc ngữ cảnh cần chia sẻ ở nhiều cấp. |
-| **viewScope** | View-state đang hoạt động | Tab đang chọn, bộ lọc và dữ liệu hiển thị tạm thời. |
+| **flowScope** of booking | Parent flow | Overall application, current business state, final verification result. |
+| **flowScope** of identity-check | Verification subflow | Step-by-step check results, intermediate verification data. |
+| **flowScope** of document-review | Document subflow | Approve/reject choice and metadata specific to the inspection. |
+| **conversationScope** | Root flow and subflows in the same conversation | Business correlation ID or context shared across levels. |
+| **viewScope** | Active view-state | Selected tab, filters, and temporary display data. |
 
-Nếu một dữ liệu chỉ cần truyền một chiều, input/output mapping thường là lựa chọn rõ ràng nhất. Nếu nhiều cấp thật sự cần truy cập cùng một ngữ cảnh trong toàn conversation, có thể cân nhắc **conversationScope**. Không nên dùng conversation scope như kho chứa mọi biến của mọi subflow, vì điều đó làm ranh giới trách nhiệm mờ đi và khiến việc kiểm thử khó hơn.
+When data only needs to move in one direction, input/output mapping is usually the clearest option. When multiple levels truly need access to the same context throughout the conversation, consider **conversationScope**. Do not use conversation scope as a dumping ground for every variable of every subflow, as that blurs responsibility boundaries and makes testing harder.
 
-Cũng không nên lưu lịch sử trace không giới hạn trong flow scope. Flow scope phục vụ trạng thái nghiệp vụ có vòng đời theo flow; log và lịch sử quan sát nên được ghi vào hệ thống logging, tracing hoặc metrics bên ngoài.
+Likewise, do not store unbounded trace history inside flow scope. Flow scope serves business state scoped to a flow's lifecycle; logs and observability history belong in external logging, tracing, or metrics systems.
 
-## 5. Theo dõi trạng thái của cây subflow
+## 5. Observing State in a Subflow Tree
 
-Khi flow chỉ có một cấp, việc đọc state hiện tại trong log thường khá đơn giản. Với subflow lồng nhau, chỉ ghi tên state như **inspect** là chưa đủ, vì có thể có nhiều flow cùng khai báo state ID đó.
+When a flow has only one level, reading the current state in logs is usually straightforward. With nested subflows, logging only a state name such as **inspect** is insufficient, because multiple flows might declare that same state ID.
 
-Mỗi bản ghi theo dõi nên giúp xác định ít nhất:
+Every trace record should identify at least:
 
-- Flow gốc và flow đang hoạt động.
-- State hiện tại.
-- Cấp gọi hoặc đường dẫn lồng nhau.
-- Transition/event vừa được xử lý.
-- Outcome khi subflow kết thúc.
-- Correlation ID để nối các request thuộc cùng hành trình.
-- Thời điểm và thời lượng của bước nếu cần đo hiệu năng.
+- Root flow and currently active flow.
+- Current state.
+- Call depth or nesting path.
+- Transition/event just executed.
+- Outcome when a subflow terminates.
+- Correlation ID linking requests belonging to the same journey.
+- Timestamp and step duration if measuring performance.
 
-Một đường đi có thể được biểu diễn thành:
+An execution path can be represented as:
 
 ~~~text
 booking
@@ -178,13 +178,13 @@ booking
   └── completed
 ~~~
 
-Khi ghi log, hãy phân biệt **flow execution** với các **flow session** trong stack. Execution là đơn vị thực thi tổng thể; session cho biết flow definition nào đang hoạt động tại một cấp. Khi subflow bắt đầu, session con được mở; khi nó kết thúc, session đó được đóng và session cha tiếp tục.
+When logging, distinguish **flow execution** from the **flow sessions** on the stack. The execution is the overall run unit; sessions identify which flow definition is active at each level. When a subflow starts, a child session opens; when it ends, that session closes and the parent session resumes.
 
-### Dùng FlowExecutionListener
+### Using FlowExecutionListener
 
-Spring Web Flow cung cấp **FlowExecutionListener** để quan sát vòng đời của flow execution. Listener có thể nhận các callback khi session bắt đầu/kết thúc, state được vào/ra, transition được thực thi, request được xử lý, execution pause/resume hoặc phát sinh exception.
+Spring Web Flow provides **FlowExecutionListener** to observe the lifecycle of a flow execution. A listener can receive callbacks when sessions start/end, states are entered/exited, transitions execute, requests are processed, executions pause/resume, or exceptions are thrown.
 
-Có thể xây dựng listener để ghi sự kiện theo cấu trúc thay vì ghi một chuỗi log khó phân tích. Pseudocode minh họa các điểm cần quan sát:
+You can build a listener to emit structured events instead of hard-to-parse log strings. Pseudocode illustrating the observation points:
 
 ~~~text
 onSessionStarted:
@@ -203,13 +203,13 @@ onExceptionThrown:
     record(activeFlowId, currentState, exceptionType, failure)
 ~~~
 
-Đăng ký listener với **FlowExecutor** trong cấu hình Web Flow của ứng dụng. Với Java configuration, listener được thêm vào cấu hình flow executor; với XML configuration, khai báo listener trong phần cấu hình executor tương ứng. Tên callback cụ thể và cách đăng ký cần khớp phiên bản Spring Web Flow đang sử dụng.
+Register the listener with **FlowExecutor** in the application's Web Flow configuration. In Java configuration, add the listener to the flow executor builder/config; in XML configuration, declare the listener in the corresponding executor config. Exact callback names and registration syntax must match the Spring Web Flow version in use.
 
-Không nên dùng listener để thay đổi luồng nghiệp vụ hoặc sửa scope tùy tiện. Listener có trách nhiệm quan sát, đo thời gian và ghi nhận sự kiện. Các quyết định như từ chối hồ sơ, yêu cầu bổ sung giấy tờ hoặc chuyển state phải nằm trong flow definition và action nghiệp vụ.
+Do not use a listener to alter business flow control or mutate scopes arbitrarily. A listener's responsibility is observing, timing, and recording events. Decisions such as rejecting an application, requesting additional documents, or transitioning states belong in flow definitions and business actions.
 
-### Ví dụ bản ghi trace
+### Example Trace Record
 
-Một bản ghi có cấu trúc có thể có dạng:
+A structured record might look like:
 
 ~~~json
 {
@@ -229,65 +229,65 @@ Một bản ghi có cấu trúc có thể có dạng:
 }
 ~~~
 
-Các giá trị trên chỉ minh họa. Trong hệ thống thực, correlation ID nên được tạo hoặc tiếp nhận ở tầng request và truyền xuyên suốt các request của cùng flow execution. Nếu cần liên kết với execution key, hãy dùng cách ghi nhận an toàn theo chính sách bảo mật của ứng dụng; không ghi nguyên URL có token hoặc dữ liệu đầu vào nhạy cảm vào log công khai.
+These values are illustrative. In a real system, the correlation ID should be generated or accepted at the request layer and propagated across requests of the same flow execution. If linking to an execution key is needed, log it safely per application security policy; never write full URLs containing tokens or sensitive input data into public logs.
 
-## 6. Theo dõi outcome và đo hiệu năng
+## 6. Tracking Outcomes and Measuring Performance
 
-Ngoài trace từng transition, hãy đo các chỉ số ở cấp subflow:
+Beyond per-transition traces, measure metrics at the subflow level:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số lần gọi subflow | Biết subflow nào được sử dụng thường xuyên. |
-| Số lần hoàn tất theo outcome | Phân biệt thành công, từ chối và hủy. |
-| Tỷ lệ exception | Phát hiện subflow thường xuyên lỗi. |
-| Thời lượng subflow | Xác định cấp nào làm hành trình chậm. |
-| Số lần retry hoặc quay lại state | Nhận diện trải nghiệm bị mắc kẹt hoặc lỗi dữ liệu. |
+| Subflow invocation count | Shows which subflows are used frequently. |
+| Completion count by outcome | Distinguishes approvals, rejections, and cancellations. |
+| Exception rate | Surfaces subflows that fail frequently. |
+| Subflow duration | Identifies which level slows down the journey. |
+| Retry or loop-back count | Detects stuck user journeys or data quality issues. |
 
-Các metric nên dùng nhãn có số lượng giá trị giới hạn như flow ID, subflow ID, outcome và loại lỗi. Không dùng applicant ID, document ID, email hoặc execution key làm metric label vì số lượng giá trị có thể tăng không giới hạn và có thể chứa dữ liệu nhạy cảm. Những định danh cụ thể phù hợp hơn với log có kiểm soát quyền truy cập.
+Metrics should use bounded-cardinality labels such as flow ID, subflow ID, outcome, and error category. Do not use applicant ID, document ID, email, or execution key as metric labels because cardinality can grow unboundedly and may expose sensitive data. Specific identifiers belong in access-controlled logs.
 
-Khi đo thời gian, bắt đầu đồng hồ lúc session subflow được mở và kết thúc khi session đó kết thúc. Nếu một subflow gọi subflow khác, cần quyết định rõ metric của flow cha có bao gồm thời gian chờ subflow con hay không. Có thể đo cả thời gian tổng của subflow cha và thời gian riêng từng subflow con để tìm đúng nút thắt.
+When measuring duration, start the timer when the subflow session opens and stop it when that session closes. If a subflow calls another subflow, decide clearly whether the parent subflow's metric includes time spent waiting for the child subflow. You can measure both total time for the outer subflow and isolated time per inner subflow to pinpoint bottlenecks accurately.
 
-## 7. Xử lý lỗi trong subflow lồng nhau
+## 7. Handling Errors in Nested Subflows
 
-Lỗi có thể xảy ra ở bất kỳ cấp nào: flow cha truyền thiếu input, registry không tìm thấy flow con, action trong subflow ném exception hoặc view-state không nhận được event phù hợp.
+Errors can occur at any level: the parent flow passes missing inputs, the registry cannot find a child flow, an action inside a subflow throws an exception, or a view-state receives an unexpected event.
 
-| Biểu hiện | Nguyên nhân cần kiểm tra |
+| Symptom | Cause to Check |
 |---|---|
-| Không tìm thấy subflow | Flow ID trong thuộc tính **subflow** không khớp định danh đã đăng ký trong FlowDefinitionRegistry. |
-| Flow con thiếu dữ liệu | Tên input hoặc biểu thức mapping sai; input chưa được khai báo trong flow con. |
-| Flow cha không nhận được kết quả | End-state không xuất đúng output hoặc output mapping ở subflow-state sai tên. |
-| Transition cha không chạy | ID outcome của end-state không khớp với event được khai báo trong transition của subflow-state. |
-| State log bị nhập nhằng | Chỉ ghi state ID mà không ghi active flow ID hoặc flow path. |
-| Flow bị dừng ở cấp con | Action lỗi, exception chưa được xử lý hoặc subflow chưa đi đến end-state. |
-| Dữ liệu cấp cha bị thay đổi ngoài dự kiến | Dùng chung object mutable qua conversation scope mà không kiểm soát quyền cập nhật. |
+| Subflow not found | Flow ID in **subflow** attribute does not match any ID registered in `FlowDefinitionRegistry`. |
+| Child flow missing data | Wrong input name or mapping expression; input not declared in child flow. |
+| Parent flow receives no result | End-state did not emit output or output mapping in `subflow-state` has wrong name. |
+| Parent transition does not run | End-state outcome ID does not match the event declared in `subflow-state` transition. |
+| State logs are ambiguous | Logged only state ID without active flow ID or flow path. |
+| Flow stalls at child level | Action failed, unhandled exception occurred, or subflow has not reached an end-state. |
+| Parent-level data mutated unexpectedly | Shared mutable object in conversation scope without controlled write ownership. |
 
-Không nên bắt mọi exception rồi trả outcome thành công giả. Nếu lỗi có thể phục hồi, hãy chuyển đến state xử lý lỗi hoặc yêu cầu thử lại với thông báo rõ ràng. Nếu lỗi không thể phục hồi, ghi nhận exception, giải phóng tài nguyên tạm và để flow kết thúc theo chính sách đã thiết kế.
+Do not catch every exception and return a fake success outcome. If an error is recoverable, transition to an error-handling state or prompt for retry with a clear message. If an error is unrecoverable, record the exception, release temporary resources, and terminate the flow per designed policy.
 
-Với nghiệp vụ có side effect như thanh toán hoặc ghi hồ sơ, hãy bảo đảm action có tính lặp an toàn. Một request có thể bị gửi lại khi mạng chập chờn hoặc người dùng thử lại sau lỗi. Flow trace giúp nhận diện việc lặp, nhưng tính idempotent phải được bảo đảm ở tầng nghiệp vụ và lưu trữ.
+For operations with side effects such as payments or record creation, ensure actions are idempotent. A request may be re-sent on flaky networks or when a user retries after an error. Flow traces help spot duplicates, but idempotency must be guaranteed at the business and persistence layers.
 
-## 8. Kiểm thử flow lồng nhau và trace
+## 8. Testing Nested Flows and Traces
 
-Kiểm thử cần xác nhận cả kết quả nghiệp vụ lẫn thứ tự session/state. Không chỉ kiểm tra rằng flow cha đến được end-state, vì một subflow có thể đã trả kết quả sai mà flow cha vẫn tiếp tục.
+Tests must verify both business outcomes and session/state ordering. Do not assert only that the parent flow reached an end-state, since a subflow could have returned the wrong result while the parent still moved on.
 
-| Kịch bản | Điều cần xác nhận |
+| Scenario | What to Verify |
 |---|---|
-| Giấy tờ được duyệt | document-review kết thúc với **approved**, identity-check nhận kết quả và trả **verified**, booking đi đến review. |
-| Giấy tờ bị từ chối | document-review trả **rejected**, identity-check trả **rejected**, booking đi đến correction. |
-| Subflow bị hủy | Outcome hủy được xử lý rõ ràng ở cấp gọi; dữ liệu tạm được dọn theo chính sách. |
-| Thiếu input mapping | Flow con không chạy với dữ liệu sai; lỗi được phát hiện ở ranh giới gọi. |
-| Thiếu output mapping | Kiểm thử phát hiện flow cha không nhận được giá trị mong đợi. |
-| Exception trong subflow lồng | Listener ghi nhận flow và state phát sinh lỗi; flow cha áp dụng chính sách lỗi. |
-| Nhiều execution đồng thời | Trace và dữ liệu của mỗi flow không bị trộn lẫn. |
-| Kết thúc flow gốc | Các session con đã kết thúc; tài nguyên và dữ liệu tạm được giải phóng. |
+| Document approved | `document-review` ends with **approved**, `identity-check` receives it and returns **verified**, `booking` goes to `review`. |
+| Document rejected | `document-review` returns **rejected**, `identity-check` returns **rejected**, `booking` goes to `correction`. |
+| Subflow cancelled | Cancellation outcome handled explicitly at calling level; temporary data cleaned up per policy. |
+| Missing input mapping | Child flow does not run with bad data; failure caught at calling boundary. |
+| Missing output mapping | Test detects parent flow did not receive the expected value. |
+| Exception in nested subflow | Listener records failing flow and state; parent flow applies error policy. |
+| Multiple concurrent executions | Traces and data of each flow never mix. |
+| Root flow terminates | Child sessions have ended; temporary resources and data are released. |
 
-Trong kiểm thử tích hợp, hãy chạy một flow cha từ đầu đến cuối, giữ cùng session/cookie và URL execution giữa các request. Thu thập trace từ listener rồi xác nhận thứ tự mở/đóng session, state entered/exited và outcome của từng subflow. Nên có assertion cho cả nhánh thành công, từ chối, hủy và exception.
+In integration tests, drive a parent flow end-to-end while preserving the same session/cookies and execution URL across requests. Collect traces from the listener and assert the order of session opens/closes, states entered/exited, and outcomes of each subflow. Include assertions for approval, rejection, cancellation, and exception branches.
 
-Có thể kiểm thử listener riêng bằng cách cung cấp implementation ghi sự kiện vào một bộ thu nhận trong bộ nhớ. Khi test hoàn tất, so sánh chuỗi sự kiện mong đợi với trace thực tế. Cách này giúp phát hiện lỗi mapping và lỗi thứ tự state mà assertion chỉ kiểm tra view cuối cùng có thể bỏ sót.
+You can test the listener in isolation by providing an implementation that records events into an in-memory collector. Once the test finishes, compare the expected event sequence against the actual trace. This catches mapping bugs and state ordering errors that assertions checking only the final view would miss.
 
-## 9. Nguyên tắc tổ chức và quan sát lâu dài
+## 9. Principles for Long-Term Organization and Observability
 
-Hãy chia flow theo ranh giới nghiệp vụ có thể tái sử dụng. Flow cha điều phối hành trình tổng thể và quyết định bước tiếp theo dựa trên outcome; subflow xử lý một trách nhiệm cụ thể và công bố input/output rõ ràng. Khi cần lồng subflow, hãy giữ mỗi cấp có mục tiêu và kết quả dễ hiểu.
+Split flows along reusable business boundaries. The parent flow orchestrates the overall journey and decides next steps based on outcomes; subflows handle a specific responsibility and publish clear inputs/outputs. When nesting subflows, keep each level's goal and outcomes easy to understand.
 
-Theo dõi trạng thái bằng FlowExecutionListener và log có cấu trúc. Luôn ghi active flow ID cùng state ID để tránh nhầm state trùng tên giữa các cấp. Dùng correlation ID để nối request, đo thời lượng ở từng cấp và ghi nhận outcome/exception. Tránh lưu trace dài hạn trong flow scope hoặc đưa dữ liệu cá nhân vào log.
+Track state with `FlowExecutionListener` and structured logs. Always log the active flow ID alongside the state ID to avoid confusion when state names overlap across levels. Use correlation IDs to link requests, measure duration at each level, and record outcomes/exceptions. Avoid storing long-lived traces in flow scope or writing personal data into logs.
 
-Khi thiết kế đúng ranh giới, một flow cha có thể gọi nhiều subflow lồng nhau mà vẫn theo dõi được đường đi, kết quả và lỗi của từng cấp. Điều này giúp hành trình web nhiều bước dễ kiểm thử, dễ vận hành và có thể mở rộng bằng cách tái sử dụng các quy trình con mà không làm flow chính trở nên khó đọc.
+With well-designed boundaries, a parent flow can invoke multiple nested subflows while still keeping every level's path, outcomes, and errors observable. This makes multi-step web journeys easier to test, easier to operate, and extensible by reusing sub-processes without making the main flow unreadable.

@@ -1,84 +1,84 @@
-# FlowUrlHandler và cách ánh xạ đường dẫn
+# `FlowUrlHandler` and Path Mapping
 
-Trong **Spring Web Flow**, một flow không chỉ là trang web đơn lẻ mà là **hành trình có trạng thái** gồm nhiều `view-state`, `action-state`, event, transition và có thể gọi `subflow`. Người dùng thường bắt đầu hành trình bằng một URL như `/checkout`, sau đó gửi form hoặc sự kiện để tiếp tục **cùng một flow execution**. Để việc này diễn ra đúng, ứng dụng cần phân biệt giữa URL phía trình duyệt, **flow ID** mà engine sử dụng và **execution key** đại diện cho một lần chạy.
+In **Spring Web Flow**, a flow is not just a standalone web page; it is a **stateful journey** made up of multiple `view-state`s, `action-state`s, events, transitions, and optional `subflow` calls. Users typically begin the journey at a URL such as `/checkout`, then submit forms or events to continue **the exact same flow execution**. For this to work properly, the application must distinguish between the browser-facing URL, the **flow ID** used by the engine, and the **execution key** representing a single run.
 
-Chương **URL và điều hướng** tập trung ở đây vào **`FlowUrlHandler` và cách ánh xạ đường dẫn**. Thành phần này giúp xác định **flow nào được yêu cầu khởi động từ một HTTP request**, đồng thời tham gia tạo URL dùng để **khởi động** hoặc **tiếp tục** flow. Nó phối hợp với `FlowHandlerMapping`, `FlowHandlerAdapter`, `FlowExecutor` và `FlowDefinitionRegistry` trong tích hợp Spring MVC.
+This lesson in the **URLs and Navigation** chapter focuses on **`FlowUrlHandler` and path mapping**. This component determines **which flow an HTTP request is asking to launch**, while also participating in generating URLs used to **launch** or **resume** a flow. It works together with `FlowHandlerMapping`, `FlowHandlerAdapter`, `FlowExecutor`, and `FlowDefinitionRegistry` in Spring MVC integration.
 
-Hiểu hợp đồng URL giúp tránh các lỗi quen thuộc: một URL bất ngờ vào controller thay vì flow, một request POST tạo execution mới thay vì tiếp tục execution cũ, một URL tùy biến không mang khóa execution hoặc một đường dẫn thay đổi khiến subflow không tìm được định nghĩa.
+Understanding this URL contract prevents common bugs: a URL unexpectedly hitting a controller instead of a flow, a POST request creating a new execution instead of resuming the existing one, a custom URL omitting the execution key, or a changed path preventing a subflow from finding its definition.
 
-## 1. URL, flow ID và flow execution không phải cùng một thứ
+## 1. URL, Flow ID, and Flow Execution Are Not the Same Thing
 
-Giả sử người dùng truy cập:
+Suppose a user visits:
 
 ```text
 https://shop.example.com/app/checkout
 ```
 
-Ứng dụng có flow được đăng ký với ID `checkout`. Khi bắt đầu, Web Flow tạo một **execution** riêng cho người dùng; ở các request sau, URL hoặc form action có thể bao gồm execution key, ví dụ (chỉ minh họa):
+The application has a flow registered with ID `checkout`. When starting, Web Flow creates a separate **execution** for the user; on subsequent requests, the URL or form action can include an execution key, for example (illustrative only):
 
 ```text
 https://shop.example.com/app/checkout?execution=e1s1
 ```
 
-Ba giá trị thuộc ba lớp trách nhiệm khác nhau:
+These values belong to different layers of responsibility:
 
-| Khái niệm | Ví dụ | Vai trò |
+| Concept | Example | Role |
 | --- | --- | --- |
-| URL bên ngoài | `/app/checkout` | Đường dẫn trình duyệt gửi đến ứng dụng, bao gồm context path của webapp |
-| Flow ID | `checkout` | Khóa tra cứu `FlowDefinition` trong registry |
-| Execution key | `e1s1` | Định danh/tham chiếu một execution cần tiếp tục, do hạ tầng tạo và quản lý |
-| State ID | `enterDetails` | State hiện tại trong định nghĩa flow |
-| Event ID | `next`, `back`, `confirm` | Tín hiệu người dùng hoặc action dùng để chọn transition |
+| External URL | `/app/checkout` | Path sent by the browser to the application, including the webapp context path |
+| Flow ID | `checkout` | Lookup key for `FlowDefinition` in the registry |
+| Execution key | `e1s1` | Identifier/reference for an execution to resume, created and managed by the infrastructure |
+| State ID | `enterDetails` | Current state in the flow definition |
+| Event ID | `next`, `back`, `confirm` | User or action signal used to select a transition |
 
-`e1s1` là một **ví dụ định dạng**, không phải giá trị có thể hard-code hay quy tắc luôn đúng. Key có thể thay đổi khi execution chuyển trạng thái và phụ thuộc `FlowExecutionRepository`. URL tùy biến phải giữ lại đúng key do engine phát ra, chứ không tự tạo giá trị giống key.
+`e1s1` is an **illustrative format example**, not a value to hardcode or an invariant rule. The key may change when the execution transitions states and depends on `FlowExecutionRepository`. Custom URLs must preserve the exact key emitted by the engine rather than generating key-like values themselves.
 
-**FlowUrlHandler làm việc tại ranh giới URL ↔ flow**, còn **engine quản lý state/event/transition** bên trong. Nó không phải nơi viết logic kiểm tra đơn hàng, validation form hay quyền truy cập tài nguyên.
+**`FlowUrlHandler` operates at the URL ↔ flow boundary**, while **the engine manages state/event/transition** internally. It is not the place to write order validation, form validation, or resource access permission checks.
 
-## 2. Vị trí của FlowUrlHandler trong Spring MVC
+## 2. Where `FlowUrlHandler` Fits in Spring MVC
 
-Một request HTTP đi qua `DispatcherServlet`. Các `HandlerMapping` cạnh tranh lựa chọn handler cho URL, sau đó `HandlerAdapter` phù hợp thực hiện công việc xử lý. Với Web Flow, sự phối hợp điển hình là:
+An HTTP request passes through `DispatcherServlet`. `HandlerMapping` implementations compete to select a handler for the URL, after which the matching `HandlerAdapter` executes the handling logic. With Web Flow, the typical collaboration is:
 
 ```mermaid
 flowchart TD
     R["Browser<br/>GET /checkout / POST event"] --> D["DispatcherServlet"]
     D --> HM["FlowHandlerMapping"]
     HM --> FH["FlowUrlHandler<br/>request → flow ID"]
-    FH --> REG["FlowDefinitionRegistry<br/>tra cứu FlowDefinition"]
+    FH --> REG["FlowDefinitionRegistry<br/>lookup FlowDefinition"]
     HM --> HA["FlowHandlerAdapter"]
     HA --> EX["FlowExecutor"]
     EX --> EXEC["FlowExecution<br/>state, event, scope"]
-    HA --> URL["FlowUrlHandler<br/>tạo launch/resume URL"]
+    HA --> URL["FlowUrlHandler<br/>build launch/resume URL"]
     EXEC --> V["View factory / ViewResolver"]
-    URL --> RES["HTTP redirect hoặc form URL"]
+    URL --> RES["HTTP redirect or form URL"]
     V --> RES
 ```
 
-Sơ đồ là mô hình trách nhiệm, không nhằm diễn tả chính xác mọi thứ tự gọi nội bộ. Trong một số trường hợp, handler mapping cần tra cứu registry sau khi có flow ID; adapter gọi executor để khởi động/tiếp tục execution; cơ chế tạo URL được sử dụng khi cần liên kết hoặc redirect.
+This diagram models responsibilities rather than depicting every exact internal call order. In some cases, the handler mapping looks up the registry after obtaining the flow ID; the adapter invokes the executor to launch/resume the execution; the URL generation mechanism is used when links or redirects are needed.
 
-| Thành phần | Trách nhiệm | Không chịu trách nhiệm |
+| Component | Responsibility | Not responsible for |
 | --- | --- | --- |
-| `FlowUrlHandler` | Xác định flow ID từ request và tạo URL launch/resume | Quy tắc nghiệp vụ, danh sách state |
-| `FlowHandlerMapping` | Nhận diện request phải do Web Flow xử lý | Chuyển state bằng event |
-| `FlowHandlerAdapter` | Gắn handler Web Flow với `FlowExecutor` và phản hồi HTTP | Lưu mã XML của flow |
-| `FlowDefinitionRegistry` | Đăng ký/tra cứu định nghĩa theo flow ID | Quyết định URL public có ý nghĩa gì |
-| `FlowExecutor` | Quản lý việc launch/resume execution và xử lý event | Giải quyết JSP theo prefix/suffix |
-| `ViewResolver` / `MvcViewFactoryCreator` | Biến view name thành giao diện hiển thị | Chuyển URL thành flow ID |
+| `FlowUrlHandler` | Determines flow ID from request and builds launch/resume URLs | Business rules, state lists |
+| `FlowHandlerMapping` | Recognizes requests that should be handled by Web Flow | State transitions via events |
+| `FlowHandlerAdapter` | Connects Web Flow handlers with `FlowExecutor` and HTTP responses | Storing flow XML definitions |
+| `FlowDefinitionRegistry` | Registers/looks up definitions by flow ID | Deciding what public URLs mean |
+| `FlowExecutor` | Manages launching/resuming executions and handling events | Resolving JSPs via prefix/suffix |
+| `ViewResolver` / `MvcViewFactoryCreator` | Turns view names into rendered interfaces | Turning URLs into flow IDs |
 
-Vì vậy, **đăng ký được XML trong registry không bảo đảm một URL HTTP cụ thể đã được ánh xạ đến flow đó**. Ngược lại, tạo được URL `/checkout` không chứng minh engine có định nghĩa `checkout` để khởi động.
+Therefore, **registering XML in the registry does not guarantee a specific HTTP URL has been mapped to that flow**. Conversely, constructing `/checkout` does not prove the engine has a `checkout` definition ready to launch.
 
-## 3. Ba thao tác khái niệm của FlowUrlHandler
+## 3. Three Conceptual Operations of `FlowUrlHandler`
 
-Trong mô hình tích hợp servlet của Spring Web Flow 2.x, interface `FlowUrlHandler` thường bao gồm ba trách nhiệm:
+In the Spring Web Flow 2.x servlet integration model, the `FlowUrlHandler` interface typically covers three responsibilities:
 
-1. **Xác định ID flow từ HTTP request** để hệ thống biết URL hiện tại yêu cầu flow nào.
-2. **Tạo URL khởi động flow** từ một flow ID và các input phù hợp.
-3. **Tạo URL tiếp tục execution** từ flow ID và flow execution key được cung cấp.
+1. **Extract the flow ID from an HTTP request** so the system knows which flow the current URL requests.
+2. **Create a flow launch URL** from a flow ID and appropriate inputs.
+3. **Create an execution continuation URL** from a flow ID and the provided flow execution key.
 
-Tên API điển hình trong họ phiên bản này:
+Typical API names in this version family:
 
 ```java
-// Mô tả hợp đồng API để định hướng; xác nhận chính xác signature
-// và package ở phiên bản Spring Web Flow dự án sử dụng.
+// Illustrates the API contract for orientation; confirm exact signatures
+// and packages in the Spring Web Flow version used by your project.
 public interface FlowUrlHandler {
     String getFlowId(HttpServletRequest request);
 
@@ -94,49 +94,49 @@ public interface FlowUrlHandler {
 }
 ```
 
-Hai chiều đầu vào/đầu ra của handler phải **nhất quán**:
+Both input and output directions of the handler must be **consistent**:
 
-| Hành động | Input của cơ chế URL | Kết quả mong đợi |
+| Action | URL mechanism input | Expected output |
 | --- | --- | --- |
-| Nhận `GET /checkout` | HTTP request | Flow ID `checkout` |
-| Sinh liên kết khởi động checkout | Flow ID `checkout` và optional input | URL public có thể launch `checkout` |
-| Sinh liên kết tiếp tục | Flow ID + execution key hiện hành | URL phù hợp để resume **chính execution đó** |
-| Nhận request tới URL tiếp tục | HTTP request chứa đường dẫn và key | Flow ID tương ứng, adapter đọc key để resume |
+| Receiving `GET /checkout` | HTTP request | Flow ID `checkout` |
+| Generating checkout launch link | Flow ID `checkout` and optional input | Public URL that can launch `checkout` |
+| Generating continuation link | Flow ID + current execution key | URL suitable for resuming **that exact execution** |
+| Receiving request to continuation URL | HTTP request containing path and key | Corresponding flow ID; adapter reads key to resume |
 
-Một implementation tùy biến có thể thay đổi **cách biểu diễn URL**, nhưng không nên thay đổi ý nghĩa của key hoặc tự suy ra state tiếp theo. State tiếp theo vẫn do **event** và **transition** trong definition quyết định.
+A custom implementation can change **how URLs are represented**, but should not change the meaning of the key or infer the next state itself. The next state is still determined by **events** and **transitions** in the definition.
 
-## 4. Hành vi mặc định và những giới hạn cần biết
+## 4. Default Behavior and Limitations to Know
 
-Spring Web Flow cung cấp implementation mặc định, thường được biết đến với tên `DefaultFlowUrlHandler`. Cách ánh xạ mặc định gắn với đường dẫn request theo quy ước của hạ tầng servlet/Web Flow; cách engine xây URL launch và resume cũng phụ thuộc cách DispatcherServlet được ánh xạ và cấu hình ứng dụng.
+Spring Web Flow provides a default implementation, commonly known as `DefaultFlowUrlHandler`. The default mapping ties to request paths following servlet/Web Flow conventions; how the engine constructs launch and resume URLs also depends on how `DispatcherServlet` is mapped and configured in the application.
 
-Ví dụ minh họa một cấu hình đơn giản:
+Illustrative example of a simple configuration:
 
 ```text
 FlowDefinitionRegistry:
   checkout        → /WEB-INF/flows/checkout/checkout.xml
   registration    → /WEB-INF/flows/registration/registration.xml
 
-URL public:
+Public URLs:
   /checkout       → Flow ID checkout
   /registration   → Flow ID registration
 
-URL tiếp tục:
-  /checkout?execution=<key-do-engine-cap>
+Continuation URL:
+  /checkout?execution=<engine-issued-key>
 ```
 
-Không nên hiểu đây là quy tắc **bất biến cho mọi servlet mapping và mọi phiên bản**. Nếu ứng dụng được triển khai dưới context path `/shop`, hoặc DispatcherServlet xử lý các đường dẫn có tiền tố `/app/*`, biểu diễn URL sẽ khác.
+Do not treat this as an **immutable rule across every servlet mapping and version**. If the application is deployed under context path `/shop`, or `DispatcherServlet` handles paths prefixed with `/app/*`, the URL representation will differ.
 
-Khi áp dụng mặc định, hãy kiểm tra trong **môi trường thực tế**:
+When relying on defaults, verify in a **real environment**:
 
-- `getFlowId(request)` trả ID nào đối với URL người dùng thực sự truy cập.
-- `FlowHandlerMapping` có dùng registry chứa ID đó không.
-- `createFlowDefinitionUrl(...)` trả đường dẫn nào khi context path khác rỗng.
-- `createFlowExecutionUrl(...)` giữ execution key đúng theo hình thức adapter/repository mong đợi không.
-- URL sinh ra có thể được mở và giải quyết trở lại **cùng flow ID** không.
+- Which ID `getFlowId(request)` returns for the URLs users actually visit.
+- Whether `FlowHandlerMapping` uses the registry containing that ID.
+- Which path `createFlowDefinitionUrl(...)` returns when the context path is non-empty.
+- Whether `createFlowExecutionUrl(...)` preserves the execution key in the exact form expected by the adapter/repository.
+- Whether the generated URL can be opened and resolved back to **the same flow ID**.
 
-## 5. Cấu hình registry, mapping và adapter làm nền tảng
+## 5. Configuring Registry, Mapping, and Adapter as the Foundation
 
-Trong cấu hình XML phổ biến của **Spring Web Flow 2.x**, định nghĩa flow được đăng ký ở registry, sau đó executor và các bean tích hợp MVC được nối với nhau:
+In common **Spring Web Flow 2.x** XML configuration, flow definitions are registered in the registry, then the executor and MVC integration beans are wired together:
 
 ```xml
 <beans xmlns="http://www.springframework.org/schema/beans"
@@ -170,13 +170,13 @@ Trong cấu hình XML phổ biến của **Spring Web Flow 2.x**, định nghĩa
 </beans>
 ```
 
-Ví dụ này minh họa **luồng mặc định**: registry chứa hai flow ID, mapping dùng registry, adapter dùng executor. Các bean phải được nhìn thấy từ `WebApplicationContext` mà `DispatcherServlet` phục vụ; chỉ khai báo chúng trong một context không liên quan sẽ không đủ.
+This example illustrates the **default flow setup**: the registry contains two flow IDs, the mapping uses the registry, and the adapter uses the executor. The beans must be visible from the `WebApplicationContext` served by `DispatcherServlet`; declaring them in an unrelated context is not enough.
 
-**Đừng nhầm tên `flowRegistry` (Spring bean ID) với `checkout` (flow definition ID).** Browser không truy cập `/flowRegistry` chỉ vì bean tên như vậy. Một flow cha tham chiếu `subflow="registration"` theo ID flow, không theo ID của bean registry.
+**Do not confuse `flowRegistry` (Spring bean ID) with `checkout` (flow definition ID).** The browser does not visit `/flowRegistry` just because a bean has that name. A parent flow references `subflow="registration"` by flow ID, not by the registry bean ID.
 
-### Mối liên hệ với flow-location và base-path
+### Relationship with `flow-location` and `base-path`
 
-`FlowUrlHandler` giúp ánh xạ URL đến **flow ID**. `FlowDefinitionRegistry` ánh xạ **flow ID đến định nghĩa XML**. `base-path` chỉ là gốc tìm resource:
+`FlowUrlHandler` maps URLs to **flow IDs**. `FlowDefinitionRegistry` maps **flow IDs to XML definitions**. `base-path` is merely the resource lookup root:
 
 ```text
 GET /shop/checkout
@@ -187,60 +187,60 @@ GET /shop/checkout
             "checkout" → /WEB-INF/flows/checkout/checkout.xml
 ```
 
-Nếu XML bị di chuyển, có thể đổi `path` đăng ký mà giữ ID `checkout`; URL công khai không nhất thiết phải thay. Ngược lại, đổi URL public cũng không yêu cầu đổi tên file XML nếu ID vẫn được ánh xạ nhất quán.
+If an XML file is moved, you can update the registered `path` while keeping the `checkout` ID; public URLs do not necessarily have to change. Conversely, changing a public URL does not require renaming the XML file as long as the ID remains consistently mapped.
 
-## 6. Ánh xạ đường dẫn tùy biến để có URL dễ đọc
+## 6. Custom Path Mapping for Readable URLs
 
-Giả sử nhóm sản phẩm muốn URL công khai:
+Suppose the product team wants these public URLs:
 
 | URL | Flow ID |
 | --- | --- |
 | `/process/order` | `checkout` |
 | `/account/create` | `registration` |
 
-Trong registry, flow vẫn được đặt tên `checkout` và `registration`. Nếu sử dụng quy ước URL mặc định nhưng yêu cầu path khác flow ID, cần một **quy tắc ánh xạ tùy biến** để chuyển request thành đúng ID và tạo URL tương ứng.
+In the registry, the flows are still named `checkout` and `registration`. If using default URL conventions while requiring paths that differ from flow IDs, you need a **custom mapping rule** to translate requests to the right IDs and generate corresponding URLs.
 
-Một thiết kế handler tùy biến cần quy định cả ba hàm:
+A custom handler design must specify all three functions:
 
 ```text
 getFlowId(request):
   "/process/order"  -> "checkout"
   "/account/create" -> "registration"
-  otherwise         -> không nhận diện flow
+  otherwise         -> no flow recognized
 
 createFlowDefinitionUrl("checkout", input, request):
-  -> contextPath + "/process/order" + query input được mã hóa đúng
+  -> contextPath + "/process/order" + properly encoded query input
 
 createFlowDefinitionUrl("registration", input, request):
-  -> contextPath + "/account/create" + query input được mã hóa đúng
+  -> contextPath + "/account/create" + properly encoded query input
 
 createFlowExecutionUrl("checkout", key, request):
-  -> contextPath + "/process/order" + query execution key được engine cấp
+  -> contextPath + "/process/order" + engine-issued execution key query
 ```
 
-Đây là **đặc tả thuật toán**, không phải Java code compile trực tiếp. Cần triển khai theo đúng chữ ký `FlowUrlHandler` của phiên bản đang dùng, tuân thủ servlet path mapping, URL encoding và conventions của adapter/repository.
+This is an **algorithmic specification**, not directly compilable Java code. Implement it using the exact `FlowUrlHandler` signature of your library version, adhering to servlet path mapping, URL encoding, and adapter/repository conventions.
 
-### Nguyên tắc thiết kế handler tùy biến
+### Design principles for custom handlers
 
-1. **Ánh xạ hai chiều:** nếu launch URL `/process/order` mang flow ID `checkout` thì resume URL của cùng flow cũng cần được handler nhận diện là `checkout`.
-2. **Không đoán execution key:** sử dụng chính key mà engine truyền vào hàm tạo URL; không tự sinh `e1s1` hoặc giữ key cũ.
-3. **Mã hóa input hợp lệ:** khi chuyển input thành query string, phải encode tên/giá trị theo quy tắc URL, bảo toàn ký tự đặc biệt và không làm mất dữ liệu.
-4. **Tôn trọng context path:** ứng dụng chạy ở `/shop` và ứng dụng chạy ở root context phải cùng tuân thủ mapping.
-5. **Trả kết quả rõ cho URL không thuộc flow:** không ép mọi URL lạ thành một flow mặc định và vô tình “chiếm” endpoint MVC khác.
-6. **Không đẩy state ID vào URL để tự chuyển state:** flow execution quyết định state bằng event/transition, không phải tên path tự chế.
-7. **Không biến URL thành kênh truyền bí mật:** input qua query string có thể bị ghi vào log, browser history hoặc analytics.
+1. **Bidirectional mapping:** if launch URL `/process/order` maps to flow ID `checkout`, the resume URL for the same flow must also be recognized by the handler as `checkout`.
+2. **Never guess execution keys:** use the exact key passed by the engine into the URL builder method; never fabricate `e1s1` or keep an old key.
+3. **Properly encode inputs:** when turning inputs into a query string, URL-encode names and values, preserving special characters without data loss.
+4. **Respect context paths:** applications running at `/shop` and applications running at the root context must both obey the mapping.
+5. **Return clear results for non-flow URLs:** do not force arbitrary unknown URLs into a default flow and accidentally hijack other MVC endpoints.
+6. **Do not push state IDs into URLs to force state changes:** flow execution determines state via events/transitions, not custom path names.
+7. **Do not turn URLs into secret channels:** inputs in query strings can be logged, saved in browser history, or captured by analytics.
 
-`FlowUrlHandler` nên tập trung vào **quy tắc đường dẫn**, không xử lý việc người dùng có quyền mua hàng hoặc đơn hàng có hợp lệ. Những kiểm tra đó thuộc tầng bảo mật, validation và service nghiệp vụ.
+`FlowUrlHandler` should focus on **path rules**, not checking whether a user is allowed to place an order or whether an order is valid. Those checks belong to the security, validation, and business service layers.
 
-## 7. Dùng cùng quy tắc URL ở mapping và adapter
+## 7. Using the Same URL Rules in Mapping and Adapter
 
-Khi tùy biến, một nguyên tắc quan trọng là **đường nhận URL và đường sinh URL phải sử dụng cùng quy tắc**. Nếu handler mapping hiểu `/process/order` là `checkout`, nhưng adapter lại sinh `/checkout?execution=...`, request tiếp theo có thể đi đến URL không được nhận diện như dự kiến.
+When customizing, a crucial rule is that **URL parsing and URL generation must use the same rules**. If the handler mapping interprets `/process/order` as `checkout`, yet the adapter generates `/checkout?execution=...`, subsequent requests may hit URLs that are not recognized as expected.
 
-Trong những phiên bản hỗ trợ property cấu hình tương ứng, có thể nối một implementation handler chung vào hai thành phần:
+In versions supporting the corresponding configuration properties, you can wire one shared handler implementation into both components:
 
 ```xml
-<!-- Lớp BusinessFlowUrlHandler do ứng dụng tự cài đặt.
-     Kiểm tra API/property đúng với phiên bản Web Flow. -->
+<!-- Application-provided BusinessFlowUrlHandler class.
+     Verify exact API/properties for your Web Flow version. -->
 <bean id="businessFlowUrlHandler"
       class="com.example.web.BusinessFlowUrlHandler" />
 
@@ -256,13 +256,13 @@ Trong những phiên bản hỗ trợ property cấu hình tương ứng, có th
 </bean>
 ```
 
-**Lưu ý phiên bản:** tên method/property và hỗ trợ cấu hình được minh họa theo mô hình Spring Web Flow 2.x. Cần xác nhận class và setter thực tế trong các dependency của dự án trước khi sử dụng; nếu không hỗ trợ trực tiếp thì phải chọn điểm tùy biến tương thích thay vì cố gắn một property không tồn tại.
+**Version note:** method/property names and configuration support are illustrated following the Spring Web Flow 2.x model. Confirm actual classes and setters in your project dependencies before using them; if not directly supported, pick a compatible customization point instead of forcing a nonexistent property.
 
-Không phải ứng dụng nào cũng cần tự viết `FlowUrlHandler`. Nếu URL public có thể theo ID của registry, **giữ quy ước mặc định** thường đơn giản và ít rủi ro hơn. Chỉ tùy biến khi có yêu cầu rõ như giữ URL lịch sử, đường dẫn marketing, tiền tố khu vực hoặc tách tên public khỏi tên nội bộ.
+Not every application needs a custom `FlowUrlHandler`. If public URLs can match registry IDs, **keeping the default convention** is usually simpler and less risky. Customize only when there are clear requirements such as preserving legacy URLs, marketing paths, regional prefixes, or decoupling public names from internal names.
 
-## 8. Launch flow và resume execution là hai hành động khác nhau
+## 8. Launching a Flow and Resuming an Execution Are Different Actions
 
-Giả sử flow `checkout` có các state:
+Suppose the `checkout` flow has these states:
 
 ```mermaid
 flowchart LR
@@ -273,52 +273,52 @@ flowchart LR
     D -->|"success"| E["completed"]
 ```
 
-Khi **launch**, engine tìm `FlowDefinition` `checkout` và bắt đầu một execution mới. Khi **resume**, engine cần tìm lại execution hiện có, sau đó xử lý event và request parameters trong ngữ cảnh đó.
+On **launch**, the engine finds `FlowDefinition` `checkout` and starts a new execution. On **resume**, the engine locates the existing execution, then processes the event and request parameters in that context.
 
 ```text
 Request 1: GET /process/order
   URL handler → flowId = checkout
-  executor launch checkout
+  executor launches checkout
   state enterDetails
-  response cung cấp URL/key tiếp tục hiện hành
+  response supplies current continuation URL/key
 
-Request 2: POST <flowExecutionUrl-do-engine-cung-cap>
+Request 2: POST <engine-provided-flowExecutionUrl>
   event next, quantity=3
   URL handler → flowId = checkout
-  adapter/executor resume execution hiện hành
+  adapter/executor resumes current execution
   binding + validation
   state reviewOrder
 
-Request 3: POST <URL-tiep-tuc-moi-neu-co>
+Request 3: POST <new-continuation-URL-if-any>
   event confirm
-  executor chạy action submitOrder
-  chuyển theo event success/failed
+  executor runs action submitOrder
+  transitions per success/failed event
 ```
 
-**Không hard-code execution key trong form.** Cách thường gặp là dùng biến `flowExecutionUrl` mà Web Flow cung cấp cho view, ví dụ ở JSP:
+**Do not hardcode execution keys in forms.** The common practice is using the `flowExecutionUrl` variable supplied by Web Flow to the view, e.g., in JSP:
 
 ```jsp
 <form method="post" action="${flowExecutionUrl}">
-    <label for="quantity">Số lượng</label>
+    <label for="quantity">Quantity</label>
     <input id="quantity" name="quantity" type="text" />
-    <button type="submit" name="_eventId_next">Tiếp tục</button>
-    <button type="submit" name="_eventId_cancel">Hủy</button>
+    <button type="submit" name="_eventId_next">Continue</button>
+    <button type="submit" name="_eventId_cancel">Cancel</button>
 </form>
 ```
 
-`_eventId_next` minh họa cách biểu diễn event trong request. Template engine, tag library hoặc cấu hình view khác có thể cung cấp phương pháp tạo event tương đương. Điều bắt buộc là event, form data và URL/key tiếp tục phải phù hợp với execution hiện có.
+`_eventId_next` illustrates how events are represented in requests. Other template engines, tag libraries, or view configurations may offer equivalent ways to trigger events. What is mandatory is that the event, form data, and continuation URL/key align with the active execution.
 
-Nếu người dùng gửi `POST /process/order` **không có key** khi ứng dụng yêu cầu key để resume, request có thể bị hiểu là bắt đầu flow mới hoặc bị từ chối tùy cấu hình. Bởi vậy test cần theo dõi URL thực tế mà framework tạo ra thay vì giả định mọi POST là resume.
+If a user sends `POST /process/order` **without a key** when the application requires a key to resume, the request may be interpreted as starting a new flow or rejected depending on configuration. Therefore, tests must follow the actual URL generated by the framework rather than assuming every POST is a resume.
 
-## 9. Input trên URL và binding của form
+## 9. URL Inputs and Form Binding
 
-Một link khởi động có thể mang input:
+A launch link can carry inputs:
 
 ```text
 /process/order?productId=42
 ```
 
-Flow có thể khai báo hợp đồng input:
+The flow can declare an input contract:
 
 ```xml
 <input name="productId"
@@ -331,22 +331,22 @@ Flow có thể khai báo hợp đồng input:
 </on-start>
 ```
 
-Điều này khác với submit biểu mẫu `view-state`:
+This differs from submitting a `view-state` form:
 
-| Dữ liệu | Điểm xử lý | Ví dụ |
+| Data | Processing point | Example |
 | --- | --- | --- |
-| Flow input khi launch | Input mapping khi bắt đầu execution | `productId=42` thành `Long` |
-| Request parameter ở view-state | Binder + conversion + validation | `quantity=3` thành `Integer` |
-| Event từ nút | Event handling + transition | `_eventId_next` dẫn đến `reviewOrder` |
-| Execution key | Repository/adapter | Tìm lại execution đang chạy |
+| Flow input on launch | Input mapping when starting execution | `productId=42` as `Long` |
+| Request parameter at view-state | Binder + conversion + validation | `quantity=3` as `Integer` |
+| Event from button | Event handling + transition | `_eventId_next` leads to `reviewOrder` |
+| Execution key | Repository/adapter | Locates the running execution |
 
-**URL handler không thay validator của flow.** Nếu `productId=abc` không đổi được thành `Long`, lỗi thuộc hợp đồng input khi launch, không được “chữa” bằng cách luôn ánh xạ sang một product ID mặc định. Nếu `quantity=-2` được bind thành số nguyên nhưng không hợp lệ, validator của form phải chặn transition `next`.
+**The URL handler does not replace the flow's validator.** If `productId=abc` cannot convert to `Long`, the error belongs to the launch input contract and must not be “fixed” by always mapping to a default product ID. If `quantity=-2` binds as an integer but is invalid, the form validator must block the `next` transition.
 
-Khi tạo URL launch với input bằng code, nên sử dụng API tạo URL của Web Flow và cơ chế encoding tương thích. Việc ghép thủ công chuỗi query có thể làm mất dấu `&`, `?`, Unicode hoặc ký tự đặc biệt trong giá trị; cũng dễ tạo lỗi khi ứng dụng nằm dưới context path khác.
+When building launch URLs with inputs in code, use Web Flow's URL generation API and a compatible encoding mechanism. Manually concatenating query strings risks breaking `&`, `?`, Unicode, or special characters in values, and easily introduces bugs when the application runs under another context path.
 
-## 10. Subflow không nhất thiết có URL public riêng
+## 10. Subflows Do Not Necessarily Have Separate Public URLs
 
-Flow cha `checkout` có thể gọi flow con `addressVerification`:
+The parent flow `checkout` can call the child flow `addressVerification`:
 
 ```xml
 <subflow-state id="verifyAddress" subflow="addressVerification">
@@ -357,20 +357,20 @@ Flow cha `checkout` có thể gọi flow con `addressVerification`:
 </subflow-state>
 ```
 
-Khi đi vào `verifyAddress`, engine tìm **Flow ID `addressVerification`** trong registry. Nó không bắt buộc chuyển trình duyệt sang URL `/addressVerification`. Flow con có các state và outcome riêng, còn bên cha tiếp tục thực thi sau khi nhận kết quả.
+Upon entering `verifyAddress`, the engine looks up **Flow ID `addressVerification`** in the registry. It does not force redirecting the browser to `/addressVerification`. The child flow has its own states and outcomes, while the parent resumes execution after receiving the result.
 
-Do đó:
+Therefore:
 
-- `subflow="addressVerification"` là **tham chiếu definition**, không phải lời gọi HTTP.
-- `verifyAddress` là **state ID** trong flow cha, không phải một endpoint độc lập.
-- Mapping URL của `checkout` vẫn liên quan tới execution chính mà trình duyệt đang tiếp tục.
-- Input/output của subflow được ánh xạ ở ranh giới flow cha–con, không đồng nghĩa chuyển query string qua URL ngoài.
+- `subflow="addressVerification"` is a **definition reference**, not an HTTP call.
+- `verifyAddress` is a **state ID** in the parent flow, not an independent endpoint.
+- The URL mapping for `checkout` remains tied to the main execution the browser is continuing.
+- Subflow input/output is mapped at the parent–child flow boundary, not by passing query strings through external URLs.
 
-Nếu flow con đồng thời được phép launch độc lập qua URL, đó là một quyết định cấu hình và bảo mật khác; cần bảo đảm input bắt buộc, quyền truy cập và các state khởi đầu vẫn hợp lệ khi không có flow cha.
+If the child flow is also permitted to launch independently via a URL, that is a separate configuration and security decision; you must verify required inputs, access permissions, and starting states remain valid without a parent flow.
 
-## 11. Context path, servlet path, reverse proxy và URL encoding
+## 11. Context Path, Servlet Path, Reverse Proxy, and URL Encoding
 
-Đường dẫn mà `FlowUrlHandler` nhìn thấy có thể chịu ảnh hưởng của cách triển khai:
+The paths seen by `FlowUrlHandler` can be affected by deployment topology:
 
 ```text
 Public URL:
@@ -386,67 +386,67 @@ DispatcherServlet mapping:
   /
 ```
 
-Một implementation dùng trực tiếp `request.getRequestURI()` rồi so sánh với `"/process/order"` sẽ sai nếu không xử lý context path. Ngược lại, lấy `substring` tùy tiện với path không kiểm soát có thể đưa ra flow ID sai hoặc gây lỗi với URL lạ.
+An implementation that compares `request.getRequestURI()` directly against `"/process/order"` will break if it does not handle the context path. Conversely, taking arbitrary `substring` slices on uncontrolled paths can yield wrong flow IDs or crash on unexpected URLs.
 
-Những điểm cần kiểm tra trong môi trường thật:
+Points to check in a real environment:
 
-1. **Context path:** ứng dụng được deploy tại `/`, `/shop` hoặc `/app` có sinh đúng URL tương ứng không.
-2. **Servlet mapping:** `DispatcherServlet` phục vụ `/` hay một tiền tố như `/app/*`; URL handler phải phù hợp với đường dẫn servlet nhìn thấy.
-3. **Reverse proxy:** public scheme/host/path có thể khác request nội bộ. Nếu dùng forwarded headers, cần cấu hình proxy đáng tin cậy và xử lý đúng ở hạ tầng web.
-4. **URL encoding:** khoảng trắng, dấu tiếng Việt, `+`, `&`, `?`, ký tự Unicode và percent encoding không được làm đổi flow ID hoặc input.
-5. **Trailing slash/case:** `/process/order` và `/process/order/` có được coi là cùng route không? `/Order` có khác `/order` không? Chọn quy tắc nhất quán.
-6. **Query parameters:** execution key và input không được xóa khi tạo redirect hoặc form action.
-7. **URL public ổn định:** khi đổi cấu trúc folder của flow XML, tránh thay URL người dùng nếu không cần thiết.
+1. **Context path:** whether applications deployed at `/`, `/shop`, or `/app` generate the corresponding URLs properly.
+2. **Servlet mapping:** whether `DispatcherServlet` serves `/` or a prefix like `/app/*`; the URL handler must align with the paths visible to the servlet.
+3. **Reverse proxy:** public scheme/host/path may differ from internal requests. If using forwarded headers, configure trusted proxies and handle them properly in the web infrastructure.
+4. **URL encoding:** spaces, Vietnamese diacritics, `+`, `&`, `?`, Unicode characters, and percent-encoding must not alter flow IDs or inputs.
+5. **Trailing slash/case:** are `/process/order` and `/process/order/` treated as the same route? Does `/Order` differ from `/order`? Pick a consistent rule.
+6. **Query parameters:** execution keys and inputs must not be stripped when creating redirects or form actions.
+7. **Stable public URLs:** when reorganizing flow XML folders, avoid changing user-facing URLs unnecessarily.
 
-Với URL được sinh ở server, nên tránh đưa `request.getHeader("Host")` hoặc `X-Forwarded-*` chưa kiểm chứng vào redirect tuyệt đối. Cấu hình proxy/trust boundary là vấn đề bảo mật độc lập với logic ánh xạ flow ID.
+For server-generated URLs, avoid placing unverified `request.getHeader("Host")` or `X-Forwarded-*` values into absolute redirects. Proxy/trust-boundary configuration is a security concern independent of flow ID mapping logic.
 
-## 12. Phạm vi bảo mật của FlowUrlHandler
+## 12. Security Scope of `FlowUrlHandler`
 
-`FlowUrlHandler` chỉ là một lớp định tuyến, không phải cơ chế phân quyền. Một người biết URL `/process/order` chưa đương nhiên được quyền mua hàng; một execution key tồn tại chưa chứng minh người gửi request là chủ thể được phép thao tác.
+`FlowUrlHandler` is solely a routing layer, not an authorization mechanism. Knowing `/process/order` does not entitle someone to purchase; having an active execution key does not prove the sender is authorized to act on it.
 
-Các quy tắc an toàn:
+Safety rules:
 
-| Rủi ro | Giải pháp thiết kế |
+| Risk | Design solution |
 | --- | --- |
-| Nhận mọi path thành tên flow tùy ý | Dùng danh sách mapping hợp lệ hoặc quy tắc whitelist rõ ràng |
-| URL lạ bị ánh xạ vào flow có quyền cao | Chỉ expose flow có chủ đích; kiểm tra quyền bằng Spring Security và service |
-| Execution key bị chia sẻ/đoán/đánh cắp | Dựa vào chính sách repository/session và bảo vệ HTTP; không tự tạo key |
-| Đưa thông tin nhạy cảm vào URL launch | Không đưa token, mật khẩu hay dữ liệu thanh toán bí mật vào query string |
-| Redirect ra host không đáng tin cậy | Không dùng input chưa kiểm chứng để dựng URL đích |
-| Path encoding gây nhầm hoặc bypass | Chuẩn hóa và đối chiếu đường dẫn một cách nhất quán, không tự decode nhiều lần |
-| Resume lại thao tác ghi sau refresh/retry | Service cần transaction/idempotency; URL handler không bảo đảm chống gửi trùng |
+| Accepting any path as an arbitrary flow name | Use a valid mapping list or explicit whitelist rules |
+| Unknown URL mapping to a privileged flow | Only expose flows intentionally; enforce permissions with Spring Security and services |
+| Execution key shared/guessed/stolen | Rely on repository/session policies and HTTP protections; never fabricate keys |
+| Placing sensitive data in launch URLs | Never put tokens, passwords, or secret payment data in query strings |
+| Redirecting to untrusted hosts | Never build redirect targets from unvalidated input |
+| Path encoding causing confusion or bypass | Normalize and match paths consistently; never double-decode manually |
+| Re-running write operations after refresh/retry | Services require transactions/idempotency; URL handlers do not prevent duplicate submissions |
 
-Ngoài ra, không nên suy diễn tên state từ path query để chuyển người dùng thẳng tới `completed` hoặc `adminApproval`. Đường đi bên trong flow phải được quyết định bằng event, validation, quyền truy cập và transition mà engine hỗ trợ.
+In addition, never infer state names from path queries to jump users directly to `completed` or `adminApproval`. Transitions inside a flow must be governed by events, validation, access permissions, and engine-supported transitions.
 
-## 13. Kiểm thử ánh xạ URL và hành vi tiếp tục flow
+## 13. Testing URL Mapping and Flow Continuation Behavior
 
-Kiểm thử nên có **ba lớp**, từ đơn vị ánh xạ đến tích hợp thật:
+Testing should have **three layers**, from unit mapping checks to full integration:
 
-1. **Unit test cho FlowUrlHandler tùy biến:** mỗi public path được ánh xạ đúng ID; URL được sinh ra đúng với context path, input và execution key; URL lạ không được nhận diện là flow.
-2. **Integration test Spring MVC:** `DispatcherServlet` chọn `FlowHandlerMapping` và `FlowHandlerAdapter` cho các route flow; controller thông thường vẫn nhận route riêng; `FlowExecutor` khởi động và resume.
-3. **Hành trình qua nhiều request:** browser hoặc MockMvc giữ session/key, submit event, đi qua binding/validation rồi quay lại, thử lại và kết thúc.
+1. **Unit tests for custom `FlowUrlHandler`:** each public path maps to the right ID; generated URLs include the proper context path, inputs, and execution keys; unrelated URLs are not recognized as flows.
+2. **Spring MVC integration tests:** `DispatcherServlet` selects `FlowHandlerMapping` and `FlowHandlerAdapter` for flow routes; regular controllers still receive their own routes; `FlowExecutor` launches and resumes.
+3. **Multi-request journeys:** a browser or MockMvc preserves session/keys, submits events, goes through binding/validation, navigates back, retries, and finishes.
 
-### Ma trận tối thiểu cho FlowUrlHandler
+### Minimum matrix for `FlowUrlHandler`
 
-| Given/When | Then cần xác nhận |
+| Given/When | Then to verify |
 | --- | --- |
-| `GET /process/order` | Xác định Flow ID `checkout` |
-| `GET /account/create` | Xác định Flow ID `registration` |
-| `GET /products` | Không “chiếm” route MVC nếu không đăng ký là flow |
-| Sinh launch URL cho `checkout` | Nhận `/process/order`, có context path đúng |
-| Sinh launch URL có `productId=42` | Query input được mã hóa đúng và khi launch nhận `Long(42)` |
-| Sinh resume URL với key engine cấp | URL chứa đúng key và tiếp tục đúng execution |
-| Truy cập public path có trailing slash | Hành vi rõ ràng theo quy ước (nhận hoặc từ chối) |
-| Deploy dưới `/shop` | URL sinh có đúng context path, không mất hay lặp tiền tố |
-| Route qua proxy có path prefix | Public URL và redirect nhất quán với cấu hình proxy |
-| Ký tự đặc biệt trong input | URL round-trip không làm thay giá trị |
-| URL launch không có input bắt buộc | Flow xử lý lỗi khởi động theo hợp đồng |
-| Resume với key sai/hết hạn | Hạ tầng xử lý lỗi execution; không khởi động nhầm execution khác |
-| Người dùng back/edit/confirm | Engine chọn đúng state theo event, không theo tên URL |
+| `GET /process/order` | Resolves Flow ID `checkout` |
+| `GET /account/create` | Resolves Flow ID `registration` |
+| `GET /products` | Does not hijack MVC route unless registered as a flow |
+| Build launch URL for `checkout` | Yields `/process/order` with the right context path |
+| Build launch URL with `productId=42` | Query input is properly encoded and launch receives `Long(42)` |
+| Build resume URL with engine-issued key | URL preserves exact key and resumes the right execution |
+| Visit public path with trailing slash | Clear behavior per convention (accepted or rejected) |
+| Deploy under `/shop` | Generated URL has exact context path, neither missing nor duplicated |
+| Route behind proxy with path prefix | Public URLs and redirects remain consistent with proxy configuration |
+| Special characters in input | URL round-trip does not alter values |
+| Launch URL missing required input | Flow handles startup error per contract |
+| Resume with wrong/expired key | Infrastructure handles execution error; does not mistakenly launch another execution |
+| User navigates back/edit/confirm | Engine selects states via events, not URL names |
 
-### Một kiểm thử HTTP minh họa
+### Illustrative HTTP test
 
-Nếu ứng dụng đã có test `WebApplicationContext` chứa đầy đủ Web Flow, có thể dùng `MockMvc`:
+If the application already has a test `WebApplicationContext` wired with Web Flow, you can use `MockMvc`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -462,8 +462,8 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 import org.springframework.web.context.WebApplicationContext;
 import org.springframework.webflow.mvc.servlet.FlowHandler;
 
-// Mẫu yêu cầu tài nguyên test-webflow-mvc.xml thực sự tồn tại
-// và có đầy đủ mapping, adapter, registry, executor, view.
+// Sample requires test-webflow-mvc.xml to exist
+// with complete mapping, adapter, registry, executor, and views.
 @SpringJUnitConfig(locations = "classpath:/spring/test-webflow-mvc.xml")
 @WebAppConfiguration
 class FlowUrlMappingIntegrationTest {
@@ -484,13 +484,13 @@ class FlowUrlMappingIntegrationTest {
 }
 ```
 
-Đây là **mẫu assertion**, không phải test độc lập chạy được nếu thiếu cấu hình test context. Hãy nạp đầy đủ registry, executor, handler mapping, adapter và view cho ứng dụng. Nếu test dùng Spring TestContext theo JUnit 5, cần khai báo extension hoặc cơ chế bootstrap tương thích; `@WebAppConfiguration` một mình không tự tạo Spring context.
+This is an **assertion sample**, not a runnable standalone test without test context configuration. Provide full registry, executor, handler mapping, adapter, and view configuration for the application. If the test uses Spring TestContext with JUnit 5, declare the compatible extension or bootstrap annotation; `@WebAppConfiguration` alone does not create a Spring context.
 
-`MockMvc` có thể kiểm tra mapping, redirect và một phần render nhưng không thực thi đầy đủ JSP engine. Khi cần kiểm chứng nội dung JSP, template, cookie và proxy thật, hãy bổ sung bài test với servlet container hoặc browser.
+`MockMvc` can verify mappings, redirects, and partial rendering, though it does not fully execute a JSP engine. When you need to verify JSP output, templates, cookies, and real proxies, add tests with a servlet container or browser.
 
-### Kiểm thử round-trip quan trọng
+### Important round-trip test
 
-Một phép thử có giá trị cao đối với URL tùy biến là:
+A high-value test for custom URLs is:
 
 ```text
 given:
@@ -501,76 +501,76 @@ when:
   createFlowDefinitionUrl(...)
 
 then:
-  URL public là /process/order?productId=42
-  getFlowId(request từ URL đó) = "checkout"
-  engine launch đúng flow và nhận input productId
+  public URL is /process/order?productId=42
+  getFlowId(request from that URL) = "checkout"
+  engine launches the right flow and receives productId
 
 when:
-  engine tạo execution key K
+  engine generates execution key K
   createFlowExecutionUrl("checkout", K, ...)
 
 then:
-  URL resume vẫn dùng /process/order
-  key K được bảo toàn
-  request dùng URL này tiếp tục đúng execution
+  resume URL still uses /process/order
+  key K is preserved
+  request using this URL resumes the exact execution
 ```
 
-Nếu phép thử chỉ kiểm tra `getFlowId` mà bỏ qua `createFlowExecutionUrl`, custom handler có thể **khởi động được flow nhưng không tiếp tục được**, lỗi chỉ xuất hiện khi người dùng nhấn nút ở màn hình thứ hai.
+If tests only check `getFlowId` and skip `createFlowExecutionUrl`, a custom handler might **launch the flow successfully yet fail to continue**, with the bug only surfacing when the user clicks a button on the second screen.
 
-## 14. Chẩn đoán sự cố theo đúng lớp
+## 14. Diagnosing Issues at the Right Layer
 
-| Triệu chứng | Thành phần cần kiểm tra trước |
+| Symptom | Component to check first |
 | --- | --- |
-| `GET /process/order` trả 404 | URL handler, flow handler mapping, registry/flow ID |
-| URL vào controller thông thường | Thứ tự `HandlerMapping`, route MVC trùng |
-| URL ánh xạ thành ID `process/order` thay vì `checkout` | Quy tắc getFlowId của handler tùy biến |
-| Có ID nhưng không có flow XML | Registry đăng ký `flow-location`/`base-path` sai |
-| Launch hoạt động, submit sang bước hai thất bại | Resume URL, execution key, session, adapter |
-| GET redirect liên tục | Quy tắc tạo URL và quy tắc nhận URL không nhất quán |
-| Context path xuất hiện hai lần | Hàm tạo URL ghép context path sai |
-| Thiếu query input sau redirect | Tạo launch URL không bảo toàn input |
-| Event hợp lệ nhưng vẫn ở form | Binding, validation hoặc tên event/transition |
-| Flow chuyển đúng state nhưng view không render | `MvcViewFactoryCreator` / `ViewResolver` / template |
-| Key sai hoặc hết hạn | `FlowExecutionRepository` / HTTP error handling |
-| Subflow không tìm thấy | Flow ID của subflow và registry, không phải URL public |
-| Test chạy ở localhost, lỗi sau proxy | Scheme/host/path forwarded, context path và URL encoding |
+| `GET /process/order` returns 404 | URL handler, flow handler mapping, registry/flow ID |
+| URL goes to a regular controller | `HandlerMapping` order, conflicting MVC route |
+| URL resolves to ID `process/order` instead of `checkout` | Custom handler's `getFlowId` rules |
+| ID resolves but no flow XML found | Incorrect `flow-location`/`base-path` in registry |
+| Launch works, submitting to step two fails | Resume URL, execution key, session, adapter |
+| Repeated GET redirects | Inconsistent URL generation and URL parsing rules |
+| Context path appears twice | URL builder prepends context path incorrectly |
+| Missing query inputs after redirect | Launch URL creation failed to preserve inputs |
+| Valid event yet stays on form | Binding, validation, or event/transition name |
+| Flow moves to right state but view fails to render | `MvcViewFactoryCreator` / `ViewResolver` / template |
+| Wrong or expired key | `FlowExecutionRepository` / HTTP error handling |
+| Subflow not found | Subflow ID and registry, not public URL |
+| Passes on localhost, fails behind proxy | Forwarded scheme/host/path, context path, and URL encoding |
 
-Trình tự chẩn đoán nên là:
+The diagnostic order should be:
 
 ```text
-1. Request URI / context path / servlet path thực tế là gì?
-2. FlowUrlHandler suy ra Flow ID nào?
-3. FlowHandlerMapping có chọn FlowHandler tương ứng không?
-4. Registry có định nghĩa Flow ID đó không?
-5. Adapter launch hay resume, execution key/session có đúng không?
-6. Flow nhận event nào; binding/validation có ngăn transition không?
-7. View/redirect URL được tạo như thế nào và có quay lại đúng mapping không?
+1. What are the actual Request URI / context path / servlet path?
+2. Which Flow ID does FlowUrlHandler infer?
+3. Does FlowHandlerMapping select the corresponding FlowHandler?
+4. Does the registry define that Flow ID?
+5. Does the adapter launch or resume, and are the execution key/session valid?
+6. Which event did the flow receive; is binding/validation blocking the transition?
+7. How is the view/redirect URL generated, and does it map back consistently?
 ```
 
-Việc kiểm tra từng lớp giúp tránh thay đổi XML flow chỉ vì một lỗi ở URL encoding hoặc sửa handler mapping khi nguyên nhân thật là execution key đã hết hạn.
+Checking layer by layer avoids editing flow XML just for a URL encoding bug, or changing handler mappings when the real cause is an expired execution key.
 
-## 15. Bài thực hành: URL public khác Flow ID
+## 15. Practice Exercise: Public URL Different from Flow ID
 
-Tạo hai định nghĩa flow `checkout` và `registration`, nhưng muốn expose:
+Create two flow definitions `checkout` and `registration`, while exposing:
 
 ```text
 /process/order  → checkout
 /account/create → registration
 ```
 
-Thực hiện:
+Steps:
 
-1. Đăng ký hai flow trong `FlowDefinitionRegistry` bằng ID ổn định.
-2. Viết một quy tắc ánh xạ `FlowUrlHandler` cho hai đường dẫn public; mọi URL khác không thuộc hai flow phải không bị handler chiếm nhầm.
-3. Tạo URL launch cho mỗi flow và kiểm tra có/không có context path `/shop`.
-4. Tạo URL launch checkout với input `productId=42`; xác nhận flow khai báo `Long productId` nhận đúng kiểu.
-5. Khởi động checkout qua `FlowHandlerMapping`/`FlowHandlerAdapter` rồi ghi nhận execution URL/key do Web Flow cung cấp.
-6. Gửi form `quantity=3` với event `next` bằng URL tiếp tục; xác nhận flow sang màn hình xác nhận, không launch execution mới.
-7. Gửi `quantity=abc` hoặc `-2`; xác nhận form binding/validation giữ người dùng tại màn hình nhập.
-8. Thử event `back`, `cancel` và `confirm` để kiểm tra đường đi theo event chứ không theo tên path.
-9. Bổ sung kiểm thử với trailing slash, URL encoding, key sai/hết hạn và một controller MVC có route riêng.
-10. Deploy dưới context path khác hoặc phía sau reverse proxy thử nghiệm, xác nhận redirect/URL launch/resume vẫn nhất quán.
+1. Register both flows in `FlowDefinitionRegistry` under stable IDs.
+2. Write a `FlowUrlHandler` mapping rule for both public paths; any other URL not belonging to these two flows must not be hijacked by the handler.
+3. Generate launch URLs for each flow and test with and without the `/shop` context path.
+4. Generate a checkout launch URL with input `productId=42`; confirm a flow declaring `Long productId` receives the expected type.
+5. Launch checkout via `FlowHandlerMapping`/`FlowHandlerAdapter` and record the execution URL/key supplied by Web Flow.
+6. Submit `quantity=3` with event `next` using the continuation URL; verify the flow moves to the confirmation screen without launching a new execution.
+7. Submit `quantity=abc` or `-2`; verify form binding/validation keeps the user on the input screen.
+8. Test `back`, `cancel`, and `confirm` events to verify navigation follows events rather than path names.
+9. Add tests for trailing slashes, URL encoding, wrong/expired keys, and an MVC controller with its own route.
+10. Deploy under another context path or behind a test reverse proxy, and verify redirects and launch/resume URLs stay consistent.
 
-Kết quả đạt yêu cầu khi **URL nhận vào suy đúng Flow ID**, **URL được sinh có thể quay trở lại cùng mapping**, và **execution được tiếp tục bằng key hiện hành qua nhiều request**. Các chuyển trạng thái bên trong vẫn do event, transition, binding và validation quyết định, trong khi URL handler chỉ xử lý giao diện đường dẫn giữa HTTP và flow.
+Success is achieved when **incoming URLs resolve the right Flow ID**, **generated URLs map back to the same routing**, and **executions resume using the current key across multiple requests**. Internal state changes remain governed by events, transitions, binding, and validation, while the URL handler solely handles the path interface between HTTP and the flow.
 
-Trong Spring Web Flow, `FlowUrlHandler` là cầu nối giữa **đường dẫn mà người dùng nhìn thấy** và **Flow ID mà engine hiểu**. Hiểu ba thao tác nhận flow ID, tạo launch URL và tạo resume URL giúp thiết kế URL ổn định mà không đánh mất state, session hay execution key. Phối hợp đúng với `FlowHandlerMapping`, `FlowHandlerAdapter`, registry và các kiểm thử nhiều request sẽ giữ cho hành trình web có thể điều hướng, phục hồi và phát triển mà không rải logic chuyển trang khắp controller.
+In Spring Web Flow, `FlowUrlHandler` is the bridge between **the path users see** and **the Flow ID the engine understands**. Mastering its three operations—resolving flow IDs, creating launch URLs, and creating resume URLs—lets you design stable URLs without losing state, sessions, or execution keys. Properly coordinating it with `FlowHandlerMapping`, `FlowHandlerAdapter`, the registry, and multi-request tests keeps web journeys navigable, recoverable, and maintainable without scattering page-routing logic across controllers.

@@ -1,85 +1,85 @@
-# Giới hạn bộ nhớ khi đầu vào lớn hơn dung lượng khả dụng
+# Bounding Memory When Input Exceeds Available Capacity
 
-> **Chương:** Đọc dữ liệu  
-> **Module:** DATA_PROCESSING — Thiết kế pipeline xử lý dữ liệu qua chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API. Người học phân biệt batch, streaming và xử lý phân tán, đồng thời giải quyết trạng thái, cửa sổ thời gian, điều tiết tải, lỗi và kiểm chứng kết quả.
+> **Chapter:** Data Reading  
+> **Module:** DATA_PROCESSING — Designing data processing pipelines through normalization, filtering, transformation, grouping, joining, and aggregation using Java Collections and the Stream API. Learners distinguish batch, streaming, and distributed processing while solving state, time windows, load control, failures, and result verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **kích thước dữ liệu đầu vào**, **bộ nhớ heap**, **bộ nhớ ngoài heap** và **bộ nhớ thực tế của tiến trình**; giải thích tại sao đọc một tệp lớn không nhất thiết cần bộ nhớ tương đương kích thước tệp.
-2. Nhận biết các thao tác Java khiến dữ liệu bị tích lũy trong bộ nhớ: `readAllLines`, `toList`, `sorted`, `distinct`, `groupingBy`, một số kiểu join và bộ đệm không giới hạn.
-3. Thiết kế đọc tuần tự, xử lý theo khối, tổng hợp tăng dần và ghi kết quả ngay khi hoàn thành, với **giới hạn bộ nhớ có thể chứng minh**.
-4. Xác định khi nào cần **sắp xếp ngoài bộ nhớ (external sort)**, **phân vùng/ghi tràn đĩa (partition/spill)** hoặc trạng thái bền vững thay vì chỉ tăng kích thước heap.
-5. Giải thích cách **backpressure, cửa sổ thời gian, checkpoint, phân vùng** và **kiểm soát cardinality** tác động tới bộ nhớ khi xử lý luồng hoặc phân tán.
-6. Kiểm chứng bằng dữ liệu vượt quá heap, số liệu GC/heap/RSS, số bản ghi, phép đối soát và các ca lỗi/khôi phục.
+1. Distinguish **input data size**, **heap memory**, **off-heap memory**, and **actual process memory**; explain why reading a large file does not necessarily require memory equal to the file size.
+2. Recognize Java operations that cause data to accumulate in memory: `readAllLines`, `toList`, `sorted`, `distinct`, `groupingBy`, certain join types, and unbounded buffers.
+3. Design sequential reading, chunked processing, incremental aggregation, and immediate output writing with **provable memory bounds**.
+4. Identify when **external sort**, **partition/spill**, or durable state is needed rather than merely increasing heap size.
+5. Explain how **backpressure, time windows, checkpoints, partitioning**, and **cardinality control** impact memory in streaming or distributed processing.
+6. Verify using datasets exceeding heap size, GC/heap/RSS metrics, record counts, reconciliation checks, and failure/recovery test cases.
 
-## 2. Bài toán: tệp lớn hơn RAM có đọc được không?
+## 2. The Problem: Can a File Larger Than RAM Be Read?
 
-Giả sử hệ thống nhận dữ liệu giao dịch theo ngày. Tệp hoặc tập tệp đầu vào có dung lượng **80 GiB**, trong khi máy xử lý chỉ được cấp **4 GiB Java heap**. Nhiệm vụ là chuẩn hóa bản ghi, loại bản lỗi, nhóm theo tài khoản và phút phát sinh, sau đó ghi tổng tiền.
+Suppose a system receives daily transaction data. The input file or file set is **80 GiB**, while the processing machine is allocated only **4 GiB of Java heap**. The task is to normalize records, filter out bad rows, group by account and transaction minute, and then write total amounts.
 
-Điều này **vẫn có thể thực hiện được** nếu pipeline không phải giữ toàn bộ tập dữ liệu cùng lúc. Một tiến trình đọc từng đoạn nhỏ từ tệp, cập nhật trạng thái cần thiết, ghi phần kết quả đã hoàn tất rồi tiếp tục đọc.
+This **is entirely possible** if the pipeline does not have to hold the entire dataset simultaneously. A process reads small chunks from the file, updates required state, writes completed results, and continues reading.
 
-Tuy vậy, không thể kết luận “đọc theo dòng sẽ luôn an toàn” vì các bước phía sau có thể giữ lại hàng triệu khóa, chờ toàn bộ dữ liệu để sort, nạp nguyên bảng join hoặc mở hàng nghìn luồng xử lý đồng thời.
+However, one cannot conclude "line-by-line reading is always safe" because downstream steps might retain millions of keys, buffer all data to sort, load an entire join table, or spawn thousands of concurrent processing threads.
 
-### 2.1. Phân biệt dung lượng đầu vào và bộ nhớ đang giữ
+### 2.1. Distinguishing input size from retained memory
 
-| Đại lượng | Diễn giải | Lưu ý |
+| Quantity | Meaning | Notes |
 | --- | --- | --- |
-| **Dung lượng tệp** | Số byte trên đĩa hoặc object storage | Tệp CSV nén có thể nhỏ hơn dữ liệu sau giải nén |
-| **Kích thước dữ liệu sau giải mã** | Chuỗi, số, cấu trúc sau parse | JSON/text tạo nhiều đối tượng trung gian |
-| **Heap** | Vùng quản lý đối tượng Java bởi GC, giới hạn qua `-Xmx` | `-Xmx4g` không có nghĩa toàn tiến trình chỉ dùng tối đa 4 GiB |
-| **Ngoài heap (off-heap/native)** | Direct buffer, thread stack, metadata JVM, thư viện native | Vẫn góp vào bộ nhớ tiến trình |
-| **RSS / bộ nhớ container** | Bộ nhớ thực tế mà tiến trình/container sử dụng theo môi trường | Có thể bị giới hạn thấp hơn tổng cấu hình mong muốn |
-| **Trạng thái thuật toán** | Dữ liệu phải nhớ để giải bài toán | Map của tất cả khóa duy nhất có thể tăng mãi |
-| **Bộ đệm thực thi** | Các hàng đang đọc, batch, queue, buffer ghi và phân vùng | Phải có dung lượng tối đa hoặc cơ chế điều tiết |
+| **File size** | Bytes on disk or object storage | Compressed CSV files can be much smaller than uncompressed data |
+| **Decoded data size** | Strings, numbers, parsed structures | JSON/text creates many intermediate objects |
+| **Heap** | Java object area managed by GC, capped via `-Xmx` | `-Xmx4g` does not mean the whole process uses at most 4 GiB |
+| **Off-heap / native** | Direct buffers, thread stacks, JVM metadata, native libraries | Still counts toward total process memory |
+| **RSS / container memory** | Actual memory the process/container consumes in its environment | May be capped lower than expected configuration totals |
+| **Algorithmic state** | Data that must be remembered to solve the problem | A map of all unique keys can grow without bound |
+| **Execution buffers** | Rows being read, batches, queues, write buffers, and partitions | Must have a maximum capacity or throttling mechanism |
 
-Một tệp 80 GiB được đọc bằng buffer cỡ vài chục KiB có thể đi qua pipeline dùng rất ít heap **nếu** phép tính chỉ cần trạng thái cố định. Ngược lại, một tệp chỉ vài trăm MiB vẫn có thể gây `OutOfMemoryError` nếu được chuyển thành rất nhiều Java object rồi giữ trong map hoặc các collector.
+An 80 GiB file read with a buffer of a few tens of KiB can flow through a pipeline using very little heap **if** the computation requires only bounded state. Conversely, a file of just a few hundred MiB can trigger `OutOfMemoryError` if converted into huge numbers of Java objects retained in maps or collectors.
 
-**Lý do:** kích thước đối tượng Java thường khác kích thước biểu diễn trên đĩa. Một số, timestamp, khóa chuỗi, object header, tham chiếu, bucket của `HashMap`, mảng và dữ liệu trung gian đều chiếm chỗ. Không lấy “kích thước file CSV” làm phép đo trực tiếp cho dung lượng heap cần cấp.
+**Why:** Java object sizes usually differ from on-disk representations. Numbers, timestamps, string keys, object headers, references, `HashMap` buckets, arrays, and intermediate objects all occupy space. Never treat "CSV file size" as a direct measure of required heap capacity.
 
-### 2.2. Nguyên lý “bộ nhớ phụ thuộc trạng thái giữ lại”
+### 2.2. The "memory depends on retained state" principle
 
-Gọi:
+Let:
 
-- \(N\): số bản ghi đầu vào.
-- \(B\): số bản ghi tối đa được giữ trong một batch.
-- \(K\): số khóa nhóm phân biệt đồng thời được giữ.
-- \(W\): số cửa sổ thời gian hoặc phiên xử lý còn mở.
-- \(Q\): số bản ghi đang đợi trong hàng đợi.
-- \(C\): số worker thực thi đồng thời.
+- \(N\): number of input records.
+- \(B\): maximum records held in one batch.
+- \(K\): number of distinct group keys retained concurrently.
+- \(W\): number of open time windows or processing sessions.
+- \(Q\): number of records waiting in queues.
+- \(C\): number of concurrent execution workers.
 
-Một ước lượng khái niệm:
+A conceptual estimate:
 
 \[
-M_{\text{heap}} \approx M_{\text{cố định}}+
-M_{\text{batch}}(B,C)+M_{\text{trạng thái}}(K,W)+M_{\text{queue}}(Q)+M_{\text{trung gian}}.
+M_{\text{heap}} \approx M_{\text{fixed}}+
+M_{\text{batch}}(B,C)+M_{\text{state}}(K,W)+M_{\text{queue}}(Q)+M_{\text{transient}}.
 \]
 
-Đây **không phải công thức dự báo byte chính xác**; kích thước từng đối tượng và hành vi GC còn tùy JVM, dữ liệu và thiết kế. Nó chỉ nhấn mạnh rằng tổng bộ nhớ thường phụ thuộc vào **số phần tử còn được giữ**, không chỉ số bản ghi đã đọc từ đầu.
+This is **not an exact byte-prediction formula**; individual object sizes and GC behavior depend on the JVM, data, and design. It simply emphasizes that total memory generally depends on **the number of items still retained**, not the number of records read from the start.
 
-Ví dụ:
+Examples:
 
-- Tính **tổng số bản ghi**: có thể cập nhật một bộ đếm, trạng thái \(O(1)\).
-- Tính **tổng tiền toàn bộ**: một biến tích lũy, \(O(1)\), nếu không cần giữ bản ghi để kiểm tra lại.
-- Tính **tổng theo 10 tài khoản cố định**: \(O(K)\), với \(K\le 10\).
-- Tính **tổng theo tất cả mã khách hàng** mà không có giới hạn số khách: \(O(K)\), \(K\) có thể tăng tới \(N\).
-- **Loại trùng chính xác tất cả `eventId`** trong một lịch sử bất kỳ: cần nhớ thông tin nhận diện đã gặp hoặc dựa vào kho/trạng thái ngoài bộ nhớ; không tự đạt \(O(1)\) chỉ bằng `forEach`.
+- Computing **total record count**: updates a single counter, \(O(1)\) state.
+- Computing **overall monetary sum**: a single accumulator, \(O(1)\), if records do not need to be retained for re-inspection.
+- Computing **sums for 10 fixed accounts**: \(O(K)\), with \(K\le 10\).
+- Computing **sums across all customer IDs** with no cap on customer count: \(O(K)\), where \(K\) can grow toward \(N\).
+- **Exact deduplication of all `eventId`s** across arbitrary history: requires remembering encountered identifiers or relying on an out-of-memory store/state; does not become \(O(1)\) merely by using `forEach`.
 
-## 3. Những API dễ làm đầy heap
+## 3. APIs That Easily Fill the Heap
 
-### 3.1. Đọc hết tệp trước khi xử lý
+### 3.1. Reading the entire file before processing
 
-Ví dụ không phù hợp với đầu vào có thể lớn hơn heap:
+Example unsuitable for inputs larger than heap:
 
 ~~~java
 List<String> lines = Files.readAllLines(path);
 long count = lines.stream().filter(line -> !line.isBlank()).count();
 ~~~
 
-`Files.readAllLines` đưa toàn bộ các dòng vào một `List`; đến lúc `count()` chạy, bộ nhớ đã phải chứa toàn bộ đầu vào dưới dạng chuỗi.
+`Files.readAllLines` loads every line into a `List`; by the time `count()` runs, memory must already hold the entire input as strings.
 
-Đối với dữ liệu lớn, ưu tiên đọc **tăng dần**:
+For large data, prefer **incremental** reading:
 
 ~~~java
 try (var reader = Files.newBufferedReader(path)) {
@@ -94,76 +94,76 @@ try (var reader = Files.newBufferedReader(path)) {
 }
 ~~~
 
-Ví dụ này giữ một dòng ở mỗi lần lặp, nên trạng thái nghiệp vụ gần \(O(1)\). Tuy nhiên, `readLine()` **đọc cả một dòng vào String**. Nếu nguồn có một dòng dài bất thường hoặc bị lỗi, dòng đó vẫn có thể quá lớn. Đối với dữ liệu không tin cậy, cần giới hạn kích thước record hoặc dùng parser có khả năng chặn record vượt ngưỡng.
+This example keeps a single line per iteration, so business state is roughly \(O(1)\). However, `readLine()` **reads an entire line into a `String`**. If a source contains an abnormally long or corrupted line, that single line can still be huge. For untrusted data, bound record size or use a parser that rejects records exceeding a threshold.
 
-### 3.2. `Files.lines` không bảo đảm cả pipeline dùng ít bộ nhớ
+### 3.2. `Files.lines` does not guarantee low memory for the entire pipeline
 
 ~~~java
-// Thường xử lý tăng dần, nếu downstream không tích lũy mọi bản ghi:
+// Usually incremental if downstream does not accumulate all records:
 try (var lines = Files.lines(path)) {
     long count = lines.filter(s -> !s.isBlank()).count();
 }
 
-// Các thao tác sau có thể giữ rất nhiều dữ liệu:
+// The following operation can retain vast amounts of data:
 try (var lines = Files.lines(path)) {
-    List<String> all = lines.toList(); // giữ toàn bộ đầu vào
+    List<String> all = lines.toList(); // holds entire input
 }
 ~~~
 
-`Files.lines` cung cấp `Stream<String>` từ tệp và phải đóng bằng `try-with-resources`. Nó giúp **đọc lười (lazy)**, nhưng **tính lười của nguồn không quyết định bộ nhớ của toàn pipeline**.
+`Files.lines` provides a `Stream<String>` backed by the file and must be closed with `try-with-resources`. It enables **lazy reading**, yet **source laziness does not dictate the memory footprint of the whole pipeline**.
 
-| Thao tác Stream API | Thường cần giữ bao nhiêu? | Điều kiện cần chú ý |
+| Stream API operation | How much must typically be kept? | Conditions to watch |
 | --- | --- | --- |
-| `filter`, `map`, `peek` | Thường xử lý từng phần tử | Hàm được gọi không nên tự tích lũy hoặc tạo cache vô hạn |
-| `forEach`, `count`, `reduce` với accumulator nhỏ | Có thể gần \(O(1)\) | Phụ thuộc kiểu accumulator và tác dụng phụ |
-| `limit(n)` | Giới hạn số phần tử đầu ra | Không giới hạn bộ nhớ của mọi thao tác đứng trước nó |
-| `sorted()` | Có thể cần giữ tập phần tử để sắp xếp | Muốn sort dữ liệu lớn cần external sort |
-| `distinct()` | Thường giữ tập giá trị đã thấy | Số giá trị phân biệt có thể gần bằng số đầu vào |
-| `collect(toList())`, `toList()` | Giữ toàn bộ phần tử đầu ra | Đầu ra quá lớn vẫn làm đầy heap |
-| `collect(groupingBy(...))` | Giữ cấu trúc theo các khóa nhóm | Tổng số khóa/nhóm và giá trị nhóm có thể rất lớn |
-| `Collectors.joining` | Tích lũy chuỗi kết quả | Chuỗi cuối có thể khổng lồ |
-| `parallel()` | Nhiều tác vụ, buffer và bản sao trung gian | Không tự giảm bộ nhớ; cần kiểm soát số worker và state |
+| `filter`, `map`, `peek` | Usually element-by-element | Invoked functions must not accumulate or build unbounded caches |
+| `forEach`, `count`, `reduce` with small accumulator | Can be near \(O(1)\) | Depends on accumulator type and side effects |
+| `limit(n)` | Bounds output element count | Does not bound memory of blocking operations before it |
+| `sorted()` | May need to retain elements to sort | Large sorts require external sort |
+| `distinct()` | Usually retains set of seen values | Distinct count can approach input count |
+| `collect(toList())`, `toList()` | Retains all output elements | Large outputs still fill heap |
+| `collect(groupingBy(...))` | Retains structure across group keys | Total keys/groups and grouped values can be huge |
+| `Collectors.joining` | Accumulates result string | Final string can be gigantic |
+| `parallel()` | Multiple tasks, buffers, intermediate copies | Does not reduce memory; must control worker count and state |
 
-Bản chất cần kiểm tra là **có giữ lại phần tử/khóa/buffer nào cho đến cuối không**. Chẳng hạn `Files.lines(path).sorted().limit(10)` vẫn có thể cần xử lý và sắp xếp rất nhiều phần tử; đừng kỳ vọng `limit(10)` ở sau `sorted` bảo vệ heap.
+The key test is **whether elements, keys, or buffers are retained until the end**. For example, `Files.lines(path).sorted().limit(10)` may still process and sort huge numbers of elements; do not expect `limit(10)` after `sorted` to protect the heap.
 
-### 3.3. `flatMap`, join và dữ liệu nở ra
+### 3.3. `flatMap`, joins, and data amplification
 
-Giả sử một đơn hàng có 100 dòng sản phẩm. `flatMap(order -> order.items().stream())` có thể tạo 100 dòng từ một đơn. Nếu join mỗi dòng với 20 bản ghi tham chiếu vì thiếu điều kiện khóa/phiên bản, đầu ra có thể thành 2.000 dòng.
+Suppose one order has 100 line items. `flatMap(order -> order.items().stream())` can generate 100 rows from one order. If joining each row against 20 reference records due to missing key or version predicates, the output can explode to 2,000 rows.
 
-Tốc độ dữ liệu **sau biến đổi** mới là con số liên quan tới giới hạn bộ đệm ở các bước tiếp theo. Vì vậy hãy đo tỷ lệ:
+The data rate **after transformation** is what governs downstream buffer limits. Therefore, measure the ratio:
 
 \[
-\text{amplification}=\frac{\text{số bản ghi đầu ra của bước}}{\text{số bản ghi đầu vào của bước}}
+\text{amplification}=\frac{\text{output records of stage}}{\text{input records of stage}}
 \]
 
-Một pipeline đọc tuần tự vẫn có thể tích lũy hàng triệu bản ghi ở một bước downstream nếu join/explode làm tăng số lượng quá nhanh.
+A pipeline that reads sequentially can still accumulate millions of records downstream if a join or explode operation multiplies record counts too rapidly.
 
-## 4. Chọn thuật toán theo giới hạn bộ nhớ
+## 4. Choosing Algorithms Within Memory Bounds
 
-Một cách phân loại hữu ích là **streaming algorithm** (thuật toán cập nhật kết quả trên từng bản ghi) so với **blocking algorithm** (thuật toán cần có toàn bộ hoặc phần lớn dữ liệu trước khi đưa ra kết quả).
+A useful classification is **streaming algorithms** (updating results record by record) versus **blocking algorithms** (requiring all or most of the data before emitting results).
 
-| Nhiệm vụ | Cách làm có bộ nhớ giới hạn | Điều kiện / giới hạn |
+| Task | Memory-bounded approach | Conditions / limitations |
 | --- | --- | --- |
-| Lọc, chuẩn hóa, đổi kiểu | Parse một record → validate → xuất record | Phải giới hạn kích thước record và số queue |
-| Đếm/tính tổng toàn bộ | `long` hoặc accumulator có kiểm soát overflow | Không giữ mọi record |
-| Trung bình | Giữ tổng và số lượng | Cần xử lý overflow, sai số hoặc kiểu số chính xác |
-| Min/max | Giữ một vài giá trị | Nếu cần toàn bộ record đồng hạng, trạng thái có thể lớn |
-| Tổng theo khóa trên dữ liệu **đã sắp xếp theo khóa** | Giữ nhóm hiện tại, ghi khi khóa đổi | Cần đảm bảo thứ tự và ngữ nghĩa dữ liệu |
-| Tổng theo khóa **chưa sắp xếp** | Phân vùng/spill hoặc external sort | HashMap trong heap không tự có giới hạn |
-| Exact distinct toàn bộ lịch sử | External sort, kho khóa có chỉ mục, hoặc trạng thái bền vững | Không thể chỉ lưu một counter mà vẫn biết mọi khóa đã gặp |
-| Join bảng lớn với bảng nhỏ | Streaming probe + hash bảng nhỏ | Chỉ phù hợp nếu bảng nhỏ thực sự nằm trong budget |
-| Join hai bảng lớn | Sort-merge join hoặc partitioned hash join | Cần đĩa và có thể cần nhiều lượt xử lý |
-| Top-K | Heap ưu tiên kích thước K | Top-K exact cho một metric có thứ tự rõ; K cần được giới hạn |
-| Median/quantile exact trên dữ liệu chưa sắp xếp | External sort/thuật toán ngoài bộ nhớ | Ước lượng streaming có sai số cần khai báo |
-| Grouping theo cửa sổ thời gian | State cho cửa sổ còn mở, phát/evict theo chính sách | Window/key cardinality và late events quyết định kích thước |
+| Filter, normalize, cast types | Parse one record → validate → emit record | Must cap record size and queue counts |
+| Global count / sum | `long` or overflow-checked accumulator | Do not retain all records |
+| Average | Track sum and count | Handle overflow, precision, or exact numeric types |
+| Min/max | Track a few values | If all tied records are needed, state can grow |
+| Sum by key on **pre-sorted** data | Hold current group, flush on key change | Must guarantee ordering and data semantics |
+| Sum by key on **unsorted** data | Partition/spill or external sort | In-heap `HashMap` is not inherently bounded |
+| Exact distinct over full history | External sort, indexed key store, or durable state | Cannot track every seen key using just a counter |
+| Join large table with small table | Streaming probe + hash of small table | Valid only if the small table truly fits in budget |
+| Join two large tables | Sort-merge join or partitioned hash join | Needs disk and potentially multiple passes |
+| Top-K | Priority heap of size K | Exact Top-K for a strictly ordered metric; K must be bounded |
+| Exact median/quantile on unsorted data | External sort / out-of-core algorithm | Streaming approximations have declared error bounds |
+| Time-windowed grouping | State for open windows, emit/evict per policy | Window/key cardinality and late events determine size |
 
-**Thận trọng với kết quả “gần đúng”:** Bloom filter có thể giúp kiểm tra membership bằng bộ nhớ nhỏ hơn một tập khóa đầy đủ, nhưng thông thường tồn tại **false positive**; nếu dùng trực tiếp để bỏ giao dịch, có thể làm mất giao dịch hợp lệ. HyperLogLog ước lượng số khóa phân biệt nhưng không tạo danh sách khóa chính xác. Chỉ chọn approximation khi nghiệp vụ cho phép và có định lượng sai số.
+**Caution with "approximate" results:** Bloom filters can test membership with less memory than a full key set, but they typically exhibit **false positives**; using one directly to drop transactions can discard legitimate transactions. HyperLogLog estimates distinct key counts without enumerating exact keys. Choose approximations only when the business permits them and error bounds are quantified.
 
-## 5. Ví dụ Java 17: tổng hợp theo nhóm với bộ nhớ gần hằng số
+## 5. Java 17 Example: Group-By Aggregation in Near-Constant Memory
 
-### 5.1. Hợp đồng dữ liệu đầu vào
+### 5.1. Input data contract
 
-Ta cần tổng hợp tiền theo `accountId` và **phút xảy ra giao dịch (UTC)**. Tập tệp CSV có cấu trúc đơn giản:
+We need to sum amounts by `accountId` and **transaction minute (UTC)**. A simple CSV file set has structure:
 
 ~~~csv
 accountId,occurredAt,amountVnd
@@ -173,16 +173,16 @@ A,2026-11-29T10:01:06Z,70000
 B,2026-11-29T10:00:10Z,40000
 ~~~
 
-Hợp đồng của ví dụ:
+Example contract:
 
-- Các dòng dữ liệu **đã sắp xếp tăng dần theo `(accountId, minuteStartUtc)`**; trong cùng nhóm, thứ tự giây có thể khác nhau.
-- `accountId` không rỗng; `occurredAt` là timestamp ISO-8601 có offset và dùng `Instant`; `amountVnd` là số nguyên VND không âm. Tài liệu học minh họa khoản đã xác nhận và không có hoàn tiền.
-- Mỗi dòng đại diện cho một đóng góp **đã loại trùng và đã chọn phiên bản hợp lệ từ upstream**. Chương trình không tự giải quyết trùng `eventId` hoặc dữ liệu bị sửa.
-- Đây là CSV đơn giản, ba trường không chứa dấu phẩy trong dữ liệu, newline nằm ngoài trường; **không phải parser CSV đầy đủ**. Nếu nguồn hỗ trợ field đặt trong dấu ngoặc kép hoặc nhiều dòng, dùng thư viện CSV có parser streaming và giới hạn kích thước record.
+- Rows are **already sorted ascending by `(accountId, minuteStartUtc)`**; within the same group, seconds may vary.
+- `accountId` is non-blank; `occurredAt` is an ISO-8601 timestamp with offset parsed as `Instant`; `amountVnd` is a non-negative integer VND amount. This learning example illustrates confirmed amounts without refunds.
+- Each row represents a contribution **already deduplicated and version-resolved upstream**. The program does not resolve duplicate `eventId`s or mutated records on its own.
+- This is simple CSV whose three fields contain no commas and no embedded newlines; it is **not a full CSV parser**. If the source supports quoted or multi-line fields, use a streaming CSV parser library with record-size limits.
 
-### 5.2. Code đầy đủ
+### 5.2. Complete code
 
-Chương trình đọc từng dòng bằng `BufferedReader` và chỉ giữ **khóa nhóm hiện tại + tổng nhóm hiện tại**. Khi khóa đổi, nó ghi nhóm cũ ra file ngay; nếu thấy thứ tự giảm, chương trình dừng để tránh cho ra kết quả sai.
+The program reads line by line with `BufferedReader` and holds only **the current group key + current group sum**. When the key changes, it writes the completed group to the output file immediately; if order decreases, the program halts to prevent incorrect results.
 
 ~~~java
 import java.io.BufferedReader;
@@ -245,7 +245,7 @@ public class BoundedGroupBy {
             );
         }
 
-        // Tránh ghi đè chính tệp đầu vào khi mở writer.
+        // Prevent overwriting the input file when opening writer.
         Path input = Path.of(args[0]);
         Path output = Path.of(args[1]);
         if (input.toAbsolutePath().normalize()
@@ -303,7 +303,7 @@ public class BoundedGroupBy {
 }
 ~~~
 
-Dữ liệu đầu ra:
+Output data:
 
 ~~~csv
 accountId,minuteStartUtc,totalVnd
@@ -312,236 +312,236 @@ A,2026-11-29T10:01:00Z,70000
 B,2026-11-29T10:00:00Z,40000
 ~~~
 
-Với cách thực hiện này, chương trình chỉ giữ:
+With this implementation, the program retains only:
 
-- Một buffer đọc và một buffer ghi; kích thước do thư viện và cấu hình quản lý.
-- Chuỗi và mảng nhỏ của **dòng đang parse**.
-- Một `GroupKey` và biến `sum` cho **nhóm hiện tại**.
+- One read buffer and one write buffer; sizes are managed by the library and configuration.
+- Small strings and arrays for the **currently parsed line**.
+- One `GroupKey` and a `sum` variable for the **current group**.
 
-Bộ nhớ nghiệp vụ gần \(O(1)\) theo số record đầu vào, **với điều kiện kích thước từng record được giới hạn**. Thời gian thực thi gần \(O(N)\), chưa tính chi phí tạo đầu vào đã sắp xếp. Đọc 100 triệu dòng không làm biến `current` tăng thành 100 triệu đối tượng.
+Business memory is nearly \(O(1)\) with respect to input record count, **provided individual record sizes are bounded**. Execution time is roughly \(O(N)\), excluding the cost of producing sorted input. Reading 100 million lines does not cause `current` to grow into 100 million objects.
 
-**Quan trọng:** bộ đọc không tự sắp xếp được input. Nếu dữ liệu đang có thứ tự khác, dùng external sort hoặc phân vùng trước. Không được xóa kiểm tra thứ tự rồi xem kết quả là đúng; một nhóm xuất hiện lại sau khi đã ghi sẽ tạo nhiều dòng kết quả cho cùng khóa.
+**Important:** the reader cannot sort input on its own. If data arrives in another order, run external sort or partition beforehand. Never remove the sort-order check and assume results are correct; a key reappearing after being flushed produces duplicate output rows for the same key.
 
-### 5.3. Điểm cần bổ sung khi dùng trong production
+### 5.3. Production hardening additions
 
-Ví dụ được thiết kế để thấy rõ thuật toán, nên cần các bảo vệ sau khi đưa vào pipeline thật:
+The example is designed to highlight the algorithm, so production pipelines need additional safeguards:
 
-1. **Giới hạn độ dài bản ghi:** `readLine()` có thể cấp phát một chuỗi rất lớn cho dòng bất thường. Dùng bounded record reader/parser có giới hạn byte hoặc ký tự.
-2. **Ghi đầu ra nguyên tử:** code mẫu có thể để lại file đầu ra chưa hoàn chỉnh nếu lỗi parse xảy ra giữa chừng. Nên ghi ra file tạm trong cùng filesystem, đóng/kiểm tra, sau đó publish bằng thao tác rename/move phù hợp; xử lý trường hợp không hỗ trợ atomic move.
-3. **Báo lỗi có ngữ cảnh:** tùy hợp đồng, record hỏng nên được cách ly kèm dòng, nguồn và lý do, thay vì dừng toàn bộ job. Nếu bỏ record hỏng, phải đếm và đối soát.
-4. **Số tiền và overflow:** `Math.addExact` phát hiện tràn `long`; với nghiệp vụ khác có thể cần `BigDecimal`/`BigInteger` hoặc chia đơn vị theo hợp đồng. Không dùng `double` để cộng tiền mà không kiểm soát sai số.
-5. **Nguồn đã dedup:** cộng cùng một `eventId` hai lần sẽ tính trùng. Thuật toán trên giải quyết **tổng theo khóa đã sắp xếp**, không giải quyết **tính duy nhất xuyên toàn lịch sử**.
-6. **Tập tệp nhiều phân vùng:** cần đảm bảo mỗi khóa chỉ thuộc một luồng đã sắp xếp, hoặc có bước hợp nhất kết quả cục bộ theo khóa. Không thể nối tùy tiện các file đã sort riêng rồi mặc nhiên có thứ tự toàn cục.
-7. **Bảo mật và tài nguyên:** hạn chế đường dẫn truy cập, quyền ghi, thời gian lưu bản tạm và dung lượng đĩa. Kích thước heap thấp chưa đồng nghĩa tiến trình không thể gây đầy đĩa.
+1. **Record length limits:** `readLine()` can allocate a massive string for an abnormal line. Use a bounded record reader/parser with byte or character caps.
+2. **Atomic output publishing:** the sample code could leave a partial output file if a parse error occurs midway. Write to a temporary file on the same filesystem, close/verify, and publish via an appropriate rename/move operation; handle environments lacking atomic move.
+3. **Contextual error reporting:** depending on the contract, malformed records should be quarantined with line, source, and reason rather than aborting the whole job. If bad records are skipped, count and reconcile them.
+4. **Monetary amounts and overflow:** `Math.addExact` catches `long` overflow; other domains may need `BigDecimal`/`BigInteger` or unit scaling per contract. Never sum money using `double` without controlling rounding error.
+5. **Deduplicated source:** adding the same `eventId` twice double-counts. This algorithm solves **summing by pre-sorted keys**, not **cross-history uniqueness**.
+6. **Multi-partition file sets:** ensure each key belongs to only one sorted stream, or add a key-merging pass across local outputs. You cannot arbitrarily concatenate independently sorted files and assume global order.
+7. **Security and resource hygiene:** restrict accessible paths, write permissions, temp file retention, and disk consumption. Low heap usage does not mean a process cannot fill the disk.
 
-## 6. Nếu dữ liệu không sắp xếp: chunk, spill và external sort
+## 6. When Data Is Unsorted: Chunk, Spill, and External Sort
 
-Một tập dữ liệu “giao dịch đến theo thời gian” hiếm khi sắp xếp đúng thứ tự `(accountId, minuteStartUtc)`. Khi đó, chỉ gom từng nhóm bằng `HashMap` không đảm bảo giới hạn bộ nhớ vì **số khóa phân biệt có thể tăng mãi**.
+A dataset of "transactions arriving over time" is rarely sorted by `(accountId, minuteStartUtc)`. In that case, grouping with an in-memory `HashMap` does not guarantee bounded memory because **the number of distinct keys can grow indefinitely**.
 
-### 6.1. Xử lý theo khối (chunking)
+### 6.1. Chunking
 
-Có thể đặt giới hạn cho một batch, ví dụ **tối đa 10.000 record**, sau đó đọc từng phần:
+A batch can be bounded to, say, **at most 10,000 records**, then read incrementally:
 
 ~~~text
-đọc <= 10.000 record
-    -> chuẩn hóa, lọc, biến đổi trong batch
-    -> ghi kết quả trung gian / cập nhật trạng thái bền vững
-    -> giải phóng tham chiếu tới batch
-    -> đọc batch kế tiếp
+read <= 10,000 records
+    -> normalize, filter, transform within batch
+    -> write intermediate results / update durable state
+    -> release batch references
+    -> read next batch
 ~~~
 
-Bộ nhớ xấp xỉ \(O(B \cdot \text{recordSize})\) **nếu các bước khác không giữ record lại**. Nhưng nếu mỗi batch tạo `Map<accountId, total>` rồi ghi kết quả cuối ngay, cùng tài khoản có thể xuất hiện ở nhiều batch → **mỗi batch sẽ có một phần tổng riêng**.
+Memory is roughly \(O(B \cdot \text{recordSize})\) **if other steps do not retain records**. However, if each batch builds `Map<accountId, total>` and writes final output immediately, the same account may appear across multiple batches → **each batch emits a separate partial total**.
 
-Muốn kết quả cuối chính xác, phải có **pha hợp nhất theo khóa**, kho trạng thái có thể cập nhật, hoặc dữ liệu đã nhóm/sắp xếp như mục 5.
+To produce accurate final totals, there must be a **key-merging phase**, an updatable state store, or pre-grouped/pre-sorted data as in Section 5.
 
-Một số hệ thống dùng batch theo **byte** thay vì số bản ghi vì record có kích thước không đồng đều. Dù chọn đơn vị nào, cần giới hạn kích thước tối đa một record và số batch xử lý đồng thời.
+Some systems size batches by **bytes** rather than record count when record sizes vary widely. Regardless of unit, cap maximum single-record size and concurrent batches.
 
 ### 6.2. External merge sort
 
-Đối với yêu cầu sort toàn bộ tập dữ liệu lớn hơn RAM, một thuật toán tiêu chuẩn là **external merge sort**:
+For sorting datasets larger than RAM, a standard algorithm is **external merge sort**:
 
-1. Đọc tối đa một lượng dữ liệu vừa budget (ví dụ một chunk vài chục MiB sau parse).
-2. Sắp xếp chunk trong bộ nhớ theo `(accountId, minuteStartUtc)`, ghi thành **run** đã sort trên đĩa.
-3. Lặp đến hết đầu vào; có thể tạo hàng trăm hoặc hàng nghìn run.
-4. **K-way merge:** mở một số run trong giới hạn cho phép, giữ phần tử đứng đầu của mỗi run trong một priority queue, liên tục xuất phần tử nhỏ nhất.
-5. Có thể **vừa merge vừa group-by**: khi khóa đổi, ghi tổng của nhóm đã hoàn tất.
+1. Read up to a budgeted amount of data (e.g., a few tens of MiB after parsing).
+2. Sort the chunk in memory by `(accountId, minuteStartUtc)` and write it as a sorted **run** to disk.
+3. Repeat until EOF; this may produce hundreds or thousands of runs.
+4. **K-way merge:** open up to an allowed number of runs, keep the head element of each run in a priority queue, and repeatedly emit the smallest element.
+5. You can **merge and group-by in one pass**: whenever the key changes, flush the completed group total.
 
 ~~~mermaid
 flowchart LR
-    I["Input lớn"] --> C["Chia chunk theo budget"]
-    C --> S["Sort từng chunk"]
-    S --> R["Các run đã sort trên đĩa"]
-    R --> M["K-way merge\nbuffer và heap có giới hạn"]
-    M --> A["Tổng hợp theo khóa"]
+    I["Large input"] --> C["Split chunks within budget"]
+    C --> S["Sort each chunk"]
+    S --> R["Sorted runs on disk"]
+    R --> M["K-way merge\nbounded buffers and heap"]
+    M --> A["Aggregate by key"]
     A --> O["Output"]
 ~~~
 
-Bộ nhớ merge xấp xỉ phụ thuộc **kích thước chunk, số run được mở đồng thời và buffer**; không phải toàn bộ \(N\). Nếu có quá nhiều run, merge theo nhiều vòng; cần giới hạn số file descriptor và dự trù dung lượng I/O tạm.
+Merge memory roughly depends on **chunk size, concurrently open runs, and buffers**, not total \(N\). If too many runs exist, merge across multiple passes; cap open file descriptors and provision temporary I/O capacity.
 
-**Đánh đổi:** tiêu tốn thêm đĩa và lượt đọc/ghi, nhưng tránh tích lũy mọi record trong heap. Sắp xếp chỉ là cách tạo thứ tự cho thuật toán; dữ liệu tạm cần được dọn sau khi job kết thúc an toàn.
+**Trade-off:** consumes extra disk space and read/write passes, yet avoids accumulating every record in heap. Sorting merely establishes ordering for the algorithm; temporary files must be cleaned up cleanly upon completion or failure.
 
-### 6.3. Phân vùng theo hash và ghi tràn đĩa
+### 6.3. Hash partitioning and spill to disk
 
-Nếu muốn tổng theo `accountId`, ta có thể phân vùng đầu vào bằng hàm hash ổn định của khóa:
+To aggregate by `accountId`, input can be partitioned using a stable hash function on the key:
 
 ~~~text
 partition = stableHash(accountId) mod P
 
-input -> P file phân vùng trên đĩa
-      -> đọc một phân vùng
-      -> nhóm theo accountId và phút
-      -> ghi kết quả phân vùng
-      -> hợp nhất / công bố
+input -> P partition files on disk
+      -> read one partition
+      -> group by accountId and minute
+      -> write partition result
+      -> merge / publish
 ~~~
 
-Vì cùng một `accountId` được đưa đến cùng phân vùng (với cùng phiên bản hash và P), có thể giới hạn phạm vi cần nhóm trong một lần xử lý. Tuy nhiên, **chọn P=64 không bảo đảm mỗi phân vùng vừa RAM**. Nếu một phân vùng vẫn quá lớn hoặc có quá nhiều khóa, cần phân vùng đệ quy, sort ngoài bộ nhớ hoặc dùng state store có khả năng spill.
+Because the same `accountId` routes to the same partition (given the same hash version and P), the grouping scope per pass is reduced. However, **picking P=64 does not guarantee every partition fits in RAM**. If one partition remains too large or holds too many keys, use recursive partitioning, external sort, or a spill-capable state store.
 
-Các yếu tố phải kiểm tra:
+Factors to check:
 
-- **Skew/hot key:** một khóa có tần suất cực cao có thể làm một phân vùng xử lý lâu, dù số khóa ít.
-- **Số file và buffer:** không nên mở vô hạn output stream; dùng số handle có giới hạn hoặc nhiều lượt ghi.
-- **Hash ổn định:** thay đổi hàm hash/số phân vùng qua các lần chạy có thể thay đổi vị trí dữ liệu; cần manifest phiên bản để backfill nhất quán.
-- **Đĩa tạm:** lượng dữ liệu sau chuẩn hóa có thể lớn hơn tệp nén ban đầu; phải kiểm tra quota và không gian dự phòng.
-- **Bản ghi quá lớn:** dù phân vùng được, một record đơn lẻ vượt budget vẫn cần xử lý riêng.
+- **Skew / hot keys:** one ultra-high-frequency key can make a single partition slow even if total key count is low.
+- **File handles and buffers:** never open unbounded output streams; use bounded handles or multi-pass writes.
+- **Stable hashing:** changing the hash function or partition count across runs shifts data placement; keep versioned manifests for consistent backfills.
+- **Temp disk:** normalized data can exceed compressed input sizes; verify quotas and headroom.
+- **Oversized records:** even with partitioning, a single record exceeding the budget still needs special handling.
 
-### 6.4. Khi nào dùng kho trạng thái ngoài bộ nhớ?
+### 6.4. When to use an out-of-memory state store?
 
-Nếu pipeline phải theo dõi **hàng chục triệu `eventId`**, dùng một `HashSet<String>` trong heap có thể vượt ngân sách. Giải pháp có thể là:
+If a pipeline must track **tens of millions of `eventId`s**, an in-heap `HashSet<String>` can blow the budget. Options include:
 
-- Một **database có chỉ mục unique key** hoặc thao tác idempotent.
-- Một **embedded key-value store** có hỗ trợ dữ liệu lớn trên đĩa và checkpoint, nếu nền tảng cho phép.
-- Phân vùng + sort rồi loại trùng trên thứ tự khóa.
-- **TTL/dedup horizon** nếu hợp đồng cho phép giới hạn khoảng thời gian phải chống trùng.
+- A **database with a unique key index** or idempotent upsert.
+- An **embedded key-value store** supporting disk-backed large state and checkpoints, if permitted by the platform.
+- Partition + sort followed by key-ordered deduplication.
+- **TTL / dedup horizon** if the contract allows bounding the duplicate-detection window.
 
-TTL chỉ hợp lệ khi chấp nhận rằng sự kiện phát lại sau thời gian giữ có thể xuất hiện như mới hoặc đã có cơ chế khác phát hiện. Không tự biến yêu cầu “loại trùng chính xác toàn lịch sử” thành “nhớ 24 giờ” vì giới hạn RAM.
+TTL is valid only when it is acceptable for events replayed past the retention horizon to appear as new or be caught elsewhere. Never silently turn an "exact all-history deduplication" requirement into "remember 24 hours" just to save RAM.
 
-## 7. Join dữ liệu lớn mà không nạp cả hai phía
+## 7. Joining Large Datasets Without Loading Both Sides
 
-Join là một trong các bước làm phát sinh đỉnh bộ nhớ cao, đặc biệt khi **bên build** của hash join có quá nhiều khóa hoặc join nhiều-nhiều gây bùng nổ kết quả.
+Joins are a common source of memory spikes, particularly when the **build side** of a hash join has too many keys or a many-to-many join causes output explosion.
 
-### 7.1. Hash join khi một bên nhỏ
+### 7.1. Hash join when one side is small
 
-Giả sử có **bảng mapping 50.000 sản phẩm** đủ nhỏ để nạp vào map, còn tệp giao dịch có 500 triệu dòng. Có thể đọc bảng mapping vào bộ nhớ, sau đó quét tệp giao dịch một lần để tra cứu theo `sku`.
+Suppose a **50,000-product mapping table** fits in a map while the transaction file has 500 million rows. The mapping table can be loaded into memory, followed by a single streaming scan over transactions looking up by `sku`.
 
-Bộ nhớ gần \(O(M)\), với \(M\) là số dòng mapping, **cộng các buffer của quá trình xử lý**. Nhưng phải đo kích thước thật sau parse và kiểm soát bản ghi trùng khóa mapping; “50.000 dòng” không tự bảo đảm vừa heap nếu mỗi dòng chứa payload lớn.
+Memory is near \(O(M)\), where \(M\) is the mapping row count, **plus processing buffers**. Still, measure actual parsed heap size and guard against duplicate mapping keys; "50,000 rows" does not automatically fit in heap if each row holds a large payload.
 
-### 7.2. Khi cả hai phía đều lớn
+### 7.2. When both sides are large
 
-Có hai họ cách làm phổ biến:
+Two common families of techniques apply:
 
-- **Sort-merge join:** cả hai tập dữ liệu được sắp xếp theo khóa, sau đó duyệt đồng bộ theo thứ tự; có thể dùng external sort trước.
-- **Partitioned hash join:** phân vùng cả hai phía theo cùng khóa, rồi join từng cặp phân vùng; khi phân vùng lớn vẫn cần spill hoặc xử lý đệ quy.
+- **Sort-merge join:** both datasets are sorted by the join key, then traversed in lockstep; external sort can precede the join.
+- **Partitioned hash join:** both sides are hash-partitioned on the same key, then each pair of partitions is joined; oversized partitions still require spilling or recursive partitioning.
 
-Nếu một khóa bên trái có 1 triệu dòng và bên phải có 2 triệu dòng, join nhiều-nhiều đầy đủ có thể tạo **2 nghìn tỷ cặp** cho riêng khóa đó. Không có mẹo đọc tuần tự nào khiến chi phí ghi toàn bộ đầu ra biến mất. Phải kiểm tra **cardinality** và liệu nghiệp vụ thực sự cần tạo mọi cặp hay chỉ cần phép tổng hợp.
+If a key has 1 million rows on the left and 2 million rows on the right, a full many-to-many join produces **2 trillion pairs** for that key alone. No sequential reading trick eliminates the cost of writing all that output. Check **cardinality** and verify whether business logic truly needs every pair or only an aggregation.
 
-### 7.3. Streaming join và trạng thái theo thời gian
+### 7.3. Streaming joins and time-bounded state
 
-Trong streaming, hai phía join có thể đến ở thời điểm khác nhau. Để ghép sự kiện tương ứng, engine cần **state chờ** của một hoặc hai phía. Nếu không định nghĩa giới hạn cửa sổ join, TTL hoặc chính sách dữ liệu muộn, số sự kiện đang chờ có thể tăng vô hạn.
+In streaming, the two sides of a join may arrive at different times. To match corresponding events, the engine needs **pending state** for one or both sides. Without join window bounds, TTLs, or late-data policies, pending events can accumulate endlessly.
 
-Ví dụ ghép `OrderCreated` với `PaymentCaptured` theo `orderId` trong vòng 30 phút từ thời điểm đơn: phải xác định thời gian theo **event time**, cách xử lý thanh toán đến muộn, việc huỷ/điều chỉnh và lúc có thể loại trạng thái. Watermark giúp xác định tiến triển thời gian theo chính sách, **không chứng minh tuyệt đối rằng sự kiện cũ không tới nữa**.
+For example, joining `OrderCreated` with `PaymentCaptured` by `orderId` within 30 minutes of order creation requires defining **event time**, handling late payments, cancellations/adjustments, and state eviction timing. Watermarks measure event-time progress per policy; they **do not mathematically prove no older event will ever arrive**.
 
-## 8. Backpressure: ngăn hàng đợi tăng vô hạn
+## 8. Backpressure: Preventing Queues from Growing Unboundedly
 
-Bộ nhớ có thể cạn dù từng record rất nhỏ nếu **nguồn sản xuất nhanh hơn bộ xử lý** và ta lưu toàn bộ record chờ trong RAM.
+Memory can run out even with tiny records if **the source produces faster than downstream processes** and all waiting records sit in RAM.
 
-Giả sử nguồn đưa đến **10.000 record/giây**, nhưng downstream chỉ xử lý **7.000 record/giây**. Nếu một queue không giới hạn giữ mọi record, backlog tăng khoảng **3.000 record/giây**. Sau một phút có thêm khoảng **180.000 record** đang chờ, chưa kể trạng thái xử lý.
+Suppose a source delivers **10,000 records/second**, while downstream handles only **7,000 records/second**. An unbounded queue grows backlog at roughly **3,000 records/second**. After one minute, roughly **180,000 records** wait in memory, excluding processing state.
 
-**Backpressure** là cơ chế truyền tín hiệu ngược hoặc giới hạn tốc độ để nguồn không đẩy dữ liệu nhanh hơn năng lực downstream trong thời gian dài.
+**Backpressure** is the mechanism of propagating slowdown signals upstream so the source does not emit data faster than downstream capacity over sustained periods.
 
-### 8.1. Hàng đợi có giới hạn trong Java
+### 8.1. Bounded queues in Java
 
-Ví dụ khái niệm cho pipeline producer-consumer:
+Conceptual example for a producer-consumer pipeline:
 
 ~~~java
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 
-// Mỗi worker dùng cùng queue đã đặt dung lượng tối đa.
+// Every worker shares a queue with an explicit max capacity.
 BlockingQueue<String> queue = new ArrayBlockingQueue<>(2_000);
 
-// Producer: put() sẽ chờ nếu queue đầy.
-// Chỉ phù hợp nếu nguồn có thể tạm dừng/được làm chậm.
+// Producer: put() blocks when the queue is full.
+// Appropriate only if the source can pause/slow down.
 queue.put(record);
 
-// Consumer: lấy khi có dữ liệu.
+// Consumer: pulls when ready.
 String nextRecord = queue.take();
 process(nextRecord);
 ~~~
 
-Đây là **đoạn mã minh họa**, không phải chương trình hoàn chỉnh: phương thức `process`, xử lý lỗi, dừng worker và `InterruptedException` chưa được định nghĩa.
+This is an **illustrative snippet**, not a complete program: `process`, error handling, worker shutdown, and `InterruptedException` handling are omitted.
 
-Một queue dung lượng 2.000 chỉ **giới hạn số phần tử**, không đảm bảo số byte thấp nếu từng phần tử có thể dài hàng trăm MiB. Cần giới hạn record size và tính tổng số queue/worker; nhiều queue nhỏ vẫn có thể vượt budget khi nhân số lượng.
+A queue capacity of 2,000 only **bounds item count**, not byte consumption if individual items can be hundreds of MiB. Cap record sizes and account for total queues across workers; many small queues can still blow the budget when multiplied.
 
-Khi queue đầy, chọn hành vi theo ngữ nghĩa nguồn: chờ producer, giảm tốc đọc/`poll`, tạm dừng phân vùng, ghi bền vững ra đĩa, hoặc từ chối theo hợp đồng. **Không âm thầm bỏ sự kiện tài chính** chỉ để tránh áp lực bộ nhớ.
+When a queue is full, choose behavior matching source semantics: block the producer, slow down `read`/`poll`, pause partitions, buffer durably to disk, or reject per contract. **Never silently drop financial events** just to relieve memory pressure.
 
-### 8.2. Micro-batch không tự giải quyết nghẽn tải
+### 8.2. Micro-batching does not cure throughput bottlenecks by itself
 
-Micro-batch đặt ngưỡng số bản ghi hoặc thời gian gom lô. Nó chỉ giới hạn **kích thước một lần thực thi** nếu cấu hình đúng. Nếu mỗi lô mất 10 giây xử lý nhưng 5 giây đã gom đủ dữ liệu tiếp theo, backlog vẫn tăng.
+Micro-batching sets record-count or time thresholds for grouping batches. It only bounds **the size of a single execution** when configured properly. If processing one batch takes 10 seconds while the next batch fills in 5 seconds, backlog still grows.
 
-Với **batch**, cần giới hạn số job và phân vùng chạy đồng thời. Với **streaming**, cần kết hợp bounded buffers, checkpoint/state backend, khả năng tạm dừng nguồn và quan sát consumer lag. Với **hệ phân tán**, một node có thể bị cạn heap vì skew dù cluster còn tài nguyên nhàn rỗi.
+For **batch**, limit concurrent jobs and partitions. For **streaming**, combine bounded buffers, checkpoints/state backends, source pausing, and consumer lag monitoring. For **distributed systems**, a single node can still OOM due to skew even when cluster resources sit idle elsewhere.
 
-### 8.3. Cửa sổ thời gian và trạng thái cần dọn
+### 8.3. Time windows and state cleanup
 
-Tổng hợp theo `(accountId, minuteWindow)` giữ trạng thái cho các cửa sổ đang hoạt động. Nếu có hàng triệu tài khoản và cửa sổ cũ không được dọn, trạng thái tăng mãi.
+Aggregating by `(accountId, minuteWindow)` holds state for active windows. With millions of accounts, failing to evict old windows causes unbounded state growth.
 
-Một chính sách cần mô tả rõ:
+A clear policy must specify:
 
-1. Dùng **event time** hay processing time để gán cửa sổ.
-2. Khi nào có thể phát kết quả tạm thời và kết quả đã chốt.
-3. Chấp nhận dữ liệu muộn trong bao lâu; dùng watermark hoặc điều kiện nào để evict.
-4. Cách xử lý bản cập nhật sau khi đã evict: hiệu chỉnh, backfill, cách ly hay bỏ theo hợp đồng.
-5. Giới hạn số khóa, số cửa sổ, kích thước state và cách đo lường.
+1. Whether **event time** or processing time assigns windows.
+2. When preliminary vs. finalized results are emitted.
+3. How long late data is accepted; which watermark or condition triggers eviction.
+4. How updates arriving after eviction are handled: corrections, backfills, quarantine, or policy-driven drops.
+5. Caps on key count, window count, state size, and how they are measured.
 
-**Evict quá sớm** làm sai kết quả; **giữ vô hạn** làm cạn tài nguyên. Quy tắc phải dựa trên yêu cầu nghiệp vụ và phân bố độ trễ thực tế.
+**Evicting too early** corrupts results; **retaining forever** exhausts resources. Rules must balance business requirements and observed latency distributions.
 
-## 9. Bộ nhớ trong pipeline phân tán
+## 9. Memory in Distributed Pipelines
 
-Khi dữ liệu vượt tài nguyên của một máy, có thể phân vùng trên nhiều worker. Tuy nhiên, “có 20 worker, mỗi worker 4 GiB” không có nghĩa mọi phép tính được cấp ngay 80 GiB bộ nhớ hợp nhất.
+When data exceeds a single machine's capacity, it can be partitioned across workers. However, "20 workers with 4 GiB each" does not grant every operation a unified 80 GiB memory pool.
 
-Mỗi worker có heap, buffer, dữ liệu trung gian, cache, mạng và state riêng. Một worker có thể xử lý phần lớn khóa nóng, trong khi các worker khác gần như rảnh.
+Each worker has its own heap, buffers, transient objects, caches, network buffers, and state. One worker may receive most hot keys while others sit nearly idle.
 
-### 9.1. Các kiểu trao đổi dữ liệu gây áp lực
+### 9.1. Data-exchange patterns that create memory pressure
 
-| Bước | Rủi ro | Cách kiểm soát |
+| Stage | Risk | Control |
 | --- | --- | --- |
-| **Shuffle theo khóa** | Buffer mạng lớn, dữ liệu lệch phân vùng | Phân vùng ổn định, spill, giảm skew |
-| **Group-by nhiều khóa** | Số nhóm tăng theo cardinality | Kết hợp cục bộ, partition, state backend |
-| **Join hai tập lớn** | Bản sao của bảng build hoặc nổ số kết quả | Kiểm tra cardinality, partitioned/sort-merge join |
-| **Window aggregation** | Nhiều cửa sổ hoạt động và dữ liệu đến muộn | Watermark, TTL và correction policy |
-| **Checkpoint** | Snapshot trạng thái lớn, áp lực I/O/bộ nhớ | Incremental checkpoint nếu có, điều chỉnh tần suất |
-| **Parallelism cao** | Mỗi task có buffer, parser, queue riêng | Budget tổng theo node thay vì từng task |
+| **Keyed shuffle** | Large network buffers, skewed partitions | Stable partitioning, spilling, skew mitigation |
+| **High-cardinality group-by** | Group count scales with cardinality | Local pre-aggregation (combiners), partitioning, state backends |
+| **Two-large-dataset join** | Copies of build table or result explosion | Cardinality checks, partitioned/sort-merge joins |
+| **Window aggregation** | Many active windows and late arrivals | Watermarks, TTLs, and correction policies |
+| **Checkpointing** | Large state snapshots, I/O and memory spikes | Incremental checkpoints where supported, tuned intervals |
+| **High parallelism** | Each task maintains buffers, parsers, and queues | Budget per node rather than per task |
 
-**Phân tán không thay cho thuật toán phù hợp.** Một phép `collect(toList())` trên toàn bộ đầu ra trước khi trả về driver vẫn có thể làm driver hết heap dù các worker xử lý tốt.
+**Distribution does not replace proper algorithms.** Calling `collect(toList())` over the entire output back to a driver can still OOM the driver even when workers stay healthy.
 
-### 9.2. Đúng dữ liệu khi spill, retry và checkpoint
+### 9.2. Data correctness across spill, retry, and checkpoint
 
-Chuyển state ra đĩa chỉ giải quyết một phần tài nguyên; pipeline vẫn phải đảm bảo:
+Spilling state to disk solves only part of the resource problem; the pipeline must still guarantee:
 
-- **Không mất bản ghi** khi chuyển giữa RAM, file tạm và sink.
-- **Không cộng trùng** khi retry hoặc phát lại từ offset/checkpoint cũ.
-- **Không ghi đè trái quy tắc** khi các batch/partition xuất kết quả chồng lấn.
-- **Khôi phục được trạng thái** trước khi coi offset là đã xử lý.
-- **Dọn file tạm có kiểm soát** khi job hoàn thành hoặc bị lỗi.
+- **No lost records** across transfers between RAM, temp files, and sinks.
+- **No double-counting** on retries or replays from prior offsets/checkpoints.
+- **No unlawful overwrites** when overlapping batches/partitions emit results.
+- **State recovery** before considering an offset processed.
+- **Controlled temp-file cleanup** on job completion or failure.
 
-Cụ thể, nếu ghi đầu ra thành công nhưng checkpoint chưa commit, lô có thể bị xử lý lại. Sink cần thao tác **idempotent** hoặc giao dịch nhất quán với checkpoint để kết quả cuối không cộng đôi. Chỉ vì engine xử lý “exactly once” ở state nội bộ không đồng nghĩa mọi API ngoài đều nhận đúng một lần.
+Specifically, if outputs are written before the checkpoint commits, a batch may be reprocessed. Sinks need **idempotent** operations or transactions aligned with checkpoints so final totals do not double. "Exactly-once" internal engine state alone does not mean external APIs receive events once.
 
-## 10. Thiết lập ngân sách bộ nhớ thực tế
+## 10. Setting a Realistic Memory Budget
 
-Một thiết kế đủ tin cậy cần **budget** cho toàn bộ tiến trình, thay vì cấp `-Xmx` bằng toàn bộ memory limit của container.
+A reliable design establishes a **budget** for the entire process instead of setting `-Xmx` equal to the container memory limit.
 
-Giả sử *minh họa* container có giới hạn **6 GiB**. Không thể suy ra ngay cấu hình tối ưu; một kế hoạch ban đầu có thể dành chỗ cho:
+As an *illustration*, suppose a container has a **6 GiB** limit. Optimal settings cannot be deduced blindly; an initial plan might reserve space for:
 
-| Hạng mục | Ví dụ ngân sách | Lý do |
+| Component | Example budget | Rationale |
 | --- | ---: | --- |
-| Java heap | 3 GiB | Đối tượng, state, collection, GC |
-| Native/direct buffer, metaspace, thread stack | 1 GiB | Hoạt động của JVM và thư viện |
-| Cache, bộ đệm, tăng đột biến và sai lệch ước tính | 1 GiB | Khả năng hấp thụ biến động |
-| Dư địa vận hành còn lại | 1 GiB | Tránh tiến sát giới hạn cứng |
-| **Tổng** | **6 GiB** | Ví dụ để lập ngân sách, **không phải công thức áp dụng mọi hệ thống** |
+| Java heap | 3 GiB | Objects, state, collections, GC |
+| Native/direct buffers, metaspace, thread stacks | 1 GiB | JVM and native library overhead |
+| Caches, buffers, burst spikes, estimation error | 1 GiB | Headroom to absorb variance |
+| Remaining operational headroom | 1 GiB | Avoid hitting hard container limits |
+| **Total** | **6 GiB** | Budgeting illustration, **not a universal formula** |
 
-**Lưu ý:** Các số trên chỉ để minh họa cách chừa dư địa; không phải cấu hình cần dùng nguyên xi. Bộ nhớ hệ điều hành, cơ chế tính page cache, container memory, JVM và workload khác nhau theo môi trường. Đĩa tạm, số file mở và giới hạn I/O cũng phải được dự trù riêng.
+**Note:** These figures merely illustrate leaving headroom; they are not ready-made production values. OS memory, page cache accounting, container limits, JVM versions, and workloads vary by environment. Temp disk, open file limits, and I/O capacity must also be provisioned separately.
 
-Đặt một budget cho mỗi thành phần:
+Budget each component explicitly:
 
 ~~~text
 heapBudget
@@ -554,103 +554,103 @@ heapBudget
   + GC/temporary headroom
 ~~~
 
-Cần đo bằng các phương thức phù hợp: heap usage, GC log/JFR, RSS/container memory, kích thước state, số record đang đợi, kích thước spill, độ trễ. Không nên chỉ nhìn dung lượng tệp đầu vào hoặc mỗi chỉ số “free memory” của JVM.
+Measure using proper instrumentation: heap usage, GC logs/JFR, RSS/container memory, state size, queued record counts, spill size, and latency. Never rely solely on input file size or the JVM's "free memory" metric.
 
-### 10.1. Ước lượng trường hợp xấu
+### 10.1. Worst-case estimation
 
-Giả sử một bản ghi trong bộ đệm chiếm trung bình **600 byte** sau parse, tối đa **10.000 bản ghi/batch**, chạy **8 batch đồng thời**. Chỉ riêng các object mà các batch giữ đã có thể dùng xấp xỉ:
+Suppose a buffered parsed record averages **600 bytes**, with at most **10,000 records/batch**, running **8 concurrent batches**. Just the objects retained by those batches alone require roughly:
 
 \[
-600 \times 10{,}000 \times 8 = 48{,}000{,}000\ \text{byte}
+600 \times 10{,}000 \times 8 = 48{,}000{,}000\ \text{bytes}
 \]
 
-Tức khoảng **45,8 MiB**, *chưa tính* cấu trúc list/queue, đối tượng trung gian, state map, chuỗi chia sẻ và chi phí GC. Nếu kích thước record có đuôi phân bố rất dài, giá trị trung bình này không đủ để chứng minh an toàn; cần đo **p95/p99, cực đại được phép** và kiểm thử tình huống bất lợi.
+That is about **45.8 MiB**, *excluding* list/queue structures, intermediate objects, state maps, shared strings, and GC overhead. If record sizes have a heavy tail, averages do not prove safety; measure **p95/p99, max allowed size**, and test adverse inputs.
 
-Nếu từ tám worker tăng lên sáu mươi bốn mà vẫn giữ cấu hình batch, chỉ riêng phần này có thể tăng xấp xỉ tám lần. Vì vậy **tăng parallelism đôi khi làm tình trạng thiếu bộ nhớ nặng hơn**.
+Scaling from 8 workers to 64 while keeping the same batch settings multiplies this portion roughly eightfold. Consequently, **increasing parallelism can sometimes worsen out-of-memory failures**.
 
-## 11. Kiểm thử và xác minh giới hạn bộ nhớ
+## 11. Testing and Verifying Memory Bounds
 
-Không nên nghiệm thu chỉ bằng một file nhỏ chạy thành công. Cần chứng minh cả **tính đúng đắn** và **giới hạn tài nguyên** trong điều kiện gần thực tế.
+Never sign off based solely on a small test file succeeding. Prove both **data correctness** and **resource bounds** under realistic conditions.
 
-| Tình huống | Kiểm tra đúng dữ liệu | Kiểm tra tài nguyên |
+| Scenario | Data correctness check | Resource check |
 | --- | --- | --- |
-| Input lớn hơn `-Xmx` nhiều lần, đã sắp xếp đúng | Nhóm/tổng chính xác | Heap không tăng tỷ lệ với số dòng |
-| Nhiều dòng thuộc cùng một khóa | Tổng dồn chính xác | Không tích lũy các dòng của một khóa |
-| Hàng triệu khóa khác nhau, không sắp xếp | Partition/sort ngoài bộ nhớ cho kết quả đúng | State/heap trong budget; không đầy đĩa |
-| Dòng bất thường dài hàng trăm MiB | Reject/quarantine theo hợp đồng | Parser không cấp phát không giới hạn |
-| `amountVnd` sai, thiếu cột, timestamp sai | Có lỗi rõ ràng, không âm thầm tính sai | Không tích lũy vô hạn trong error queue |
-| Trùng `eventId` hoặc cập nhật phiên bản | Chính sách dedup/correction chính xác | State có thời hạn hoặc kho ngoài heap |
-| Join nhiều-một hợp lệ và nhiều-nhiều ngoài ý muốn | Không nhân sai tổng khi join | Đo amplification và buffer |
-| Consumer chết sau ghi sink, trước checkpoint | Replay không cộng trùng | State phục hồi, file tạm được xử lý |
-| Tốc độ nguồn vượt tốc độ xử lý | Không mất dữ liệu ngoài chính sách | Queue bounded, lag tăng được giám sát |
-| Khóa nóng, một phân vùng lớn bất thường | Kết quả đầy đủ | Skew được phát hiện và xử lý |
-| Dữ liệu đến muộn sau thời điểm đóng cửa sổ | Correction/quarantine theo chính sách | State không giữ vô hạn |
+| Sorted input many times larger than `-Xmx` | Exact groups and sums | Heap does not scale linearly with row count |
+| Many rows sharing one key | Accurate cumulative sum | Does not buffer all rows for that key |
+| Millions of distinct unsorted keys | Out-of-core partition/sort yields exact results | State/heap within budget; disk does not fill |
+| Abnormally long line (hundreds of MiB) | Rejected/quarantined per contract | Parser does not allocate unboundedly |
+| Invalid `amountVnd`, missing column, bad timestamp | Clear error, never silently miscalculated | Error queue does not grow unboundedly |
+| Duplicate `eventId` or version updates | Exact dedup/correction policy applied | Bounded TTL state or out-of-heap store |
+| Valid many-to-one vs. accidental many-to-many join | Totals not inflated by join | Amplification and buffers measured |
+| Consumer crash after sink write, before checkpoint | Replay does not double-count | State recovered, temp files handled |
+| Source rate exceeds processing rate | No data loss outside policy | Queues bounded, lag monitored |
+| Hot key, one abnormally huge partition | Complete results | Skew detected and mitigated |
+| Late data arriving after window closure | Corrected/quarantined per policy | State not retained forever |
 
-### 11.1. Bộ số liệu mẫu để tự đối soát
+### 11.1. Sample numbers for self-reconciliation
 
-Với bốn dòng CSV ở mục 5:
+Using the four CSV rows from Section 5:
 
 ~~~text
-Đầu vào: 4 dòng dữ liệu, tất cả hợp lệ
-A phút 10:00: 100000 + 150000 = 250000 VND
-A phút 10:01: 70000 VND
-B phút 10:00: 40000 VND
+Input: 4 data rows, all valid
+A minute 10:00: 100000 + 150000 = 250000 VND
+A minute 10:01: 70000 VND
+B minute 10:00: 40000 VND
 
-Tổng đầu vào  = 360000 VND
-Tổng đầu ra   = 250000 + 70000 + 40000 = 360000 VND
-Số nhóm đầu ra = 3
+Input total  = 360000 VND
+Output total = 250000 + 70000 + 40000 = 360000 VND
+Output group count = 3
 ~~~
 
-Một bất biến quan trọng:
+An important invariant:
 
 \[
-\sum_{\text{records hợp lệ sau dedup}}\text{amountVnd}
+\sum_{\text{valid deduplicated records}}\text{amountVnd}
 =
 \sum_{\text{groups}}\text{totalVnd},
 \]
 
-với điều kiện **đầu vào và đầu ra dùng cùng đơn vị, cùng tập sự kiện, không có phép lọc/điều chỉnh nghiệp vụ khác**. Nếu có hoàn tiền hoặc delta, cần viết lại bất biến theo định nghĩa KPI cụ thể.
+provided **input and output share the same unit, event set, and no additional business filtering/adjustments occur**. If refunds or deltas exist, rewrite the invariant to match the KPI definition.
 
-### 11.2. Các bước đo hiệu năng có ý nghĩa
+### 11.2. Meaningful benchmarking steps
 
-1. Đo **heap/RSS trước, trong và sau job**, bao gồm lúc gặp dữ liệu có cardinality cao.
-2. Đo số record/giây, thời gian đọc/parse/transform/write, độ trễ giữa các bước và **GC pause**.
-3. Đo số khóa/nhóm/cửa sổ trong state, kích thước từng queue, số file tạm và dung lượng spill.
-4. Lặp phép thử với kích thước đầu vào tăng mạnh **trong khi giữ nguyên cấu hình batch/queue/parallelism**, để xem bộ nhớ có thực sự gần hằng số theo \(N\) hay không.
-5. Kiểm tra dữ liệu đầu ra khi job thành công và khi bị lỗi giữa chừng; không công bố một file dở dang như kết quả hoàn tất.
+1. Measure **heap/RSS before, during, and after the job**, including high-cardinality workloads.
+2. Measure records/second, read/parse/transform/write times, inter-stage latency, and **GC pauses**.
+3. Measure key/group/window counts in state, each queue's depth, temp file counts, and spill volume.
+4. Repeat tests with sharply scaled input sizes **while keeping batch/queue/parallelism configs constant** to verify whether memory truly stays near constant in \(N\).
+5. Inspect output files both on successful runs and mid-run failures; never publish an incomplete file as a completed result.
 
-Nếu bài toán cần exact sort/join/group-by toàn bộ dữ liệu nhưng không có nơi lưu tạm hoặc state ngoài heap, **chỉ tăng buffer không giải quyết căn nguyên**. Phải thay thuật toán, hạn chế phạm vi nghiệp vụ hoặc cấp thêm tài nguyên phù hợp.
+If the problem requires exact global sorting/joining/grouping without temp storage or off-heap state, **merely increasing buffer sizes will not solve the root cause**. Change the algorithm, narrow the business scope, or provision appropriate resources.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-**Câu 1.** File CSV 40 GiB, heap 512 MiB. Chương trình dùng `Files.lines` rồi `collect(toList())`. Có bảo đảm không hết heap không?
+**Question 1.** A 40 GiB CSV file, 512 MiB heap. The program calls `Files.lines` followed by `collect(toList())`. Is it guaranteed not to exhaust heap?
 
-**Đáp án:** Không. `Files.lines` đọc từng dòng, nhưng collector giữ mọi dòng trong danh sách. Muốn bộ nhớ giới hạn, cần xử lý tăng dần và không tích lũy toàn bộ dữ liệu, hoặc dùng lưu trữ ngoài bộ nhớ.
+**Answer:** No. `Files.lines` reads line by line, but the collector retains every line in a list. To bound memory, process incrementally without accumulating the entire dataset, or use out-of-core storage.
 
-**Câu 2.** Chương trình đọc theo batch 1.000 dòng, sau mỗi batch tính `Map<String, Long>` tổng theo khách rồi append map ra file kết quả. Khách A có dữ liệu trong 20 batch. File đó đã là kết quả tổng cuối chưa?
+**Question 2.** A program reads 1,000-row batches, computes `Map<String, Long>` per-customer sums for each batch, and appends the map to an output file. Customer A appears in 20 batches. Is that file the final total yet?
 
-**Đáp án:** Chưa chắc. Có thể tồn tại 20 dòng của A, mỗi dòng chỉ là tổng một phần. Cần thêm bước hợp nhất theo khóa, upsert vào state store hoặc tiền sắp xếp để hoàn tất từng khóa.
+**Answer:** Not necessarily. Up to 20 partial-sum rows for A may exist in the file. A key-merging step, state-store upsert, or pre-sorting is required to finalize each key.
 
-**Câu 3.** Vì sao `distinct()` trên một `Stream` dài vô hạn không đồng nghĩa với thuật toán bộ nhớ giới hạn?
+**Question 3.** Why does `distinct()` on a virtually unbounded `Stream` not equate to a bounded-memory algorithm?
 
-**Đáp án:** Để loại trùng chính xác, thường cần nhớ tập khóa đã thấy. Nếu số khóa phân biệt không bị giới hạn, state có thể tăng liên tục. Có thể dùng store ngoài bộ nhớ, xác định dedup horizon hoặc chấp nhận approximation khi nghiệp vụ cho phép.
+**Answer:** Exact deduplication typically requires remembering seen keys. If distinct keys are unbounded, state grows continuously. An external store, a dedup horizon, or an approved approximation is needed.
 
-**Câu 4.** Đặt queue capacity 2.000 nhưng producer có thể đưa vào chuỗi dài 50 MiB. Queue có thể giữ tối đa bao nhiêu dữ liệu payload theo giới hạn lý thuyết?
+**Question 4.** Queue capacity is set to 2,000, yet the producer can push strings up to 50 MiB long. How much payload data can the queue theoretically hold?
 
-**Đáp án:** Có thể tới khoảng **100.000 MiB** payload nếu mỗi phần tử đều dài 50 MiB, vượt xa heap thông thường; thực tế có thể lỗi trước khi đầy queue. Giới hạn số phần tử chưa đủ, cần giới hạn byte/record và số queue.
+**Answer:** Roughly **100,000 MiB** of payload if every element is 50 MiB, far exceeding typical heaps; in practice it fails long before filling. Counting elements is insufficient—bound bytes/record and total queues.
 
-**Câu 5.** Một stream processor phải giữ cả `OrderCreated` lẫn `PaymentCaptured` để join theo `orderId`. Cần quyết định gì để state không tăng mãi?
+**Question 5.** A stream processor must retain both `OrderCreated` and `PaymentCaptured` to join on `orderId`. What must be decided so state does not grow forever?
 
-**Gợi ý:** Khóa join, giới hạn thời gian chờ, event time, watermark, late event policy, TTL/eviction, checkpoint, xử lý bản ghi không ghép được và kích thước tối đa state.
+**Hints:** Join key, wait timeout, event time, watermarks, late-event policy, TTL/eviction, checkpoints, unmatched record handling, and maximum state size.
 
-**Câu 6.** Bạn đã external-sort tệp thành các run nhỏ. Có thể mở đồng thời 5.000 run để merge trong một tiến trình có rất ít file descriptor và RAM không?
+**Question 6.** You externally sorted a file into small runs. Can you simultaneously open 5,000 runs to merge in a process with tight file-descriptor and RAM limits?
 
-**Đáp án:** Không nên giả định được. Mỗi run cần handle/buffer và priority queue có kích thước tương ứng. Có thể cần **multi-pass merge** với số run mở đồng thời được giới hạn.
+**Answer:** Never assume so. Each run needs file handles/buffers and corresponding priority queue entries. A **multi-pass merge** capping concurrently open runs may be required.
 
-**Câu 7.** Một bộ xử lý phân tán có tổng RAM toàn cụm rất lớn, nhưng một partition nhận 80% sự kiện. Vì sao node đó vẫn có thể hết bộ nhớ?
+**Question 7.** A distributed processor has ample total cluster RAM, yet one partition receives 80% of events. Why can that node still run out of memory?
 
-**Đáp án:** Tài nguyên không tự được chia sẻ như một heap chung. Partition nóng có thể giữ state/queue lớn trên một worker; cần phát hiện skew và thay chiến lược phân vùng hoặc tổng hợp.
+**Answer:** Node memory is not automatically pooled into one shared heap. The hot partition concentrates large state/queues on one worker; skew must be detected and mitigated via partitioning or aggregation strategies.
 
 ---
 
-**Ghi nhớ:** Đầu vào lớn hơn RAM **không phải** rào cản nếu bài toán được triển khai bằng **đọc tăng dần, trạng thái có giới hạn, phân vùng hoặc ghi tràn ra đĩa khi cần**. Hãy đánh giá **toàn bộ pipeline** từ đọc → chuẩn hóa → lọc → join → gom nhóm → tổng hợp → ghi kết quả; một collector, queue hay cửa sổ không giới hạn có thể khiến mọi lợi ích từ việc đọc tuần tự biến mất. Kết quả chỉ đáng tin khi đồng thời kiểm chứng **bộ nhớ, tính đúng của dữ liệu và khả năng khôi phục**.
+**Key Takeaway:** Inputs larger than RAM **are not** a blocker when implemented with **incremental reading, bounded state, partitioning, or disk spilling where required**. Evaluate the **entire pipeline** from read → normalize → filter → join → group → aggregate → write; a single unbounded collector, queue, or window can erase every benefit of sequential reading. Results are trustworthy only when **memory bounds, data correctness, and recoverability** are verified together.

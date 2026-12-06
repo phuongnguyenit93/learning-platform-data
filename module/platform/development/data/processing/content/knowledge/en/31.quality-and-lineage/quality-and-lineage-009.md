@@ -1,33 +1,33 @@
-# Thiết kế khả năng giải thích vì sao một bản ghi có kết quả cụ thể
+# Designing Explainability for Why a Record Produced a Specific Result
 
-## 1. Bài toán: từ một kết quả đến lời giải thích có kiểm chứng
+## 1. The Problem: From an Output to Verifiable Explanation
 
-Trong chương **Chất lượng và truy vết** của module **DATA_PROCESSING**, một pipeline có thể đọc dữ liệu, chuẩn hóa, lọc, biến đổi, gom nhóm, join rồi tổng hợp bằng Java Collections và Stream API. Khi nhìn một bản ghi kết quả, người vận hành cần trả lời được không chỉ **“kết quả là gì?”** mà còn **“vì sao pipeline tạo ra kết quả đó?”**.
+In the **Quality and Lineage** chapter of the **DATA_PROCESSING** module, a pipeline reads data, normalizes, filters, transforms, groups, joins, and aggregates using Java Collections and the Stream API. Looking at an output record, an operator must be able to answer not just **"what is the result?"** but also **"why did the pipeline produce that result?"**.
 
-Xét hệ thống xử lý sự kiện giao dịch:
+Consider a transaction-processing system:
 
-- Bản ghi `sales/0/101` được công bố với số tiền chuẩn hóa `120.50` và nhóm khách hàng `VIP`.
-- Bản ghi `sales/0/102` bị loại vì thuộc tập dữ liệu thử nghiệm.
-- Bản ghi `sales/0/103` bị cách ly vì thiếu `customerId`.
-- Bản ghi `sales/0/104` không join được với snapshot thông tin khách hàng.
+- Record `sales/0/101` is published with normalized amount `120.50` and customer segment `VIP`.
+- Record `sales/0/102` is discarded because it belongs to a test dataset.
+- Record `sales/0/103` is quarantined because `customerId` is missing.
+- Record `sales/0/104` fails to join against the customer reference snapshot.
 
-Một câu trả lời như **“do bộ lọc”** là chưa đủ. Hệ thống có khả năng giải thích (*record-level explainability*) phải chứng minh được **đầu vào nào**, **quy tắc nào**, **phiên bản nào**, **điều kiện nào**, **dữ liệu tham chiếu nào** và **kết quả hành động nào** đã dẫn đến quyết định cuối.
+An answer like **"because of the filter"** is insufficient. A system supporting *record-level explainability* must prove **which input**, **which rules**, **which versions**, **which conditions**, **which reference data**, and **which final action** led to the outcome.
 
-Đây là yêu cầu vận hành: hỗ trợ đối soát, điều tra lỗi, kiểm tra chất lượng, giải quyết khiếu nại, tái xử lý dữ liệu và đánh giá tác động sau khi thay đổi quy tắc. Nội dung không yêu cầu mô hình AI; ngay cả pipeline `filter`/`map`/`join` xác định cũng cần khả năng giải thích.
+This is an operational requirement: supporting reconciliation, bug investigation, quality verification, dispute resolution, data reprocessing, and impact analysis after rule changes. It does not require AI models; even deterministic `filter`/`map`/`join` pipelines need explainability.
 
-**Mục tiêu học tập:** thiết kế được hợp đồng giải thích ở mức bản ghi, mô hình dữ liệu để lưu dấu vết quyết định, ví dụ Java 17 có thể thực hiện, và cách xử lý các ngoại lệ của batch, streaming, retry, dữ liệu đến muộn hoặc biến đổi nhiều–một.
+**Learning objective:** design a record-level explainability contract, a data model storing decision trails, an executable Java 17 example, and strategies for handling batch, streaming, retries, late data, and many-to-one transformations.
 
-## 2. Phân biệt explainability, observability và lineage
+## 2. Distinguishing Explainability, Observability, and Lineage
 
-Ba khả năng hỗ trợ lẫn nhau nhưng trả lời những câu hỏi khác nhau.
+These three capabilities complement one another yet answer different questions.
 
-| Khả năng | Câu hỏi trả lời | Dữ liệu điển hình |
+| Capability | Question Answered | Typical Data |
 | --- | --- | --- |
-| **Explainability** | Vì sao bản ghi A được công bố, loại bỏ, cách ly hoặc nhận giá trị X? | Quy tắc và phiên bản, điều kiện, bằng chứng, đường quyết định |
-| **Data lineage** | Bản ghi A đến từ đâu, đi qua bước nào và ảnh hưởng đến các đầu ra nào? | Input ID, output ID, dataset/version, quan hệ input–output |
-| **Observability** | Pipeline hiện hoạt động ra sao, bị chậm hoặc lỗi ở đâu? | Số đếm, throughput, latency, trace/span, log, cảnh báo |
+| **Explainability** | Why was record A published, discarded, quarantined, or assigned value X? | Rules and versions, evaluated conditions, evidence, decision path |
+| **Data lineage** | Where did record A come from, which steps did it pass through, and which outputs did it affect? | Input IDs, output IDs, dataset/versions, input–output links |
+| **Observability** | How is the pipeline performing right now, and where are slowdowns or failures? | Counters, throughput, latency, traces/spans, logs, alerts |
 
-Ví dụ, metric `input_quarantined_total=120` cho biết **bao nhiêu** bản ghi bị cách ly, nhưng không cho biết **vì sao** `sales/0/103` bị cách ly. Lineage `sales/0/103 → validate → quarantine` chỉ cho biết **đường đi**; muốn giải thích phải gắn thêm `ruleId=MISSING_CUSTOMER_ID`, kết quả điều kiện và phiên bản quy tắc.
+For example, metric `input_quarantined_total=120` tells **how many** records entered quarantine, not **why** `sales/0/103` was quarantined. Lineage `sales/0/103 → validate → quarantine` shows **the path**; explaining why requires attaching `ruleId=MISSING_CUSTOMER_ID`, the condition result, and the rule version.
 
 ```mermaid
 flowchart LR
@@ -43,44 +43,44 @@ flowchart LR
     W -. "Output identity" .-> L
 ```
 
-**Truy vết kỹ thuật** (distributed tracing với trace/span ID) không tự chứng minh vì sao một rule nghiệp vụ trả về `false`. Cần gắn decision evidence vào mô hình riêng, đồng thời dùng correlation ID để nối sang trace kỹ thuật khi điều tra.
+**Technical tracing** (distributed tracing with trace/span IDs) does not by itself prove why a business rule returned `false`. Persist decision evidence in its own model, using correlation IDs to link over to technical traces during investigations.
 
-## 3. Hợp đồng giải thích tối thiểu ở mức một bản ghi
+## 3. Minimal Record-Level Explainability Contract
 
-Một bản ghi giải thích nên đủ thông tin cho người đọc **không cần suy diễn từ mã nguồn hiện tại**, vì mã nguồn có thể đã thay đổi sau ngày dữ liệu được xử lý.
+An explanation record should give readers enough information **without needing to infer logic from current source code**, since code may have changed since the day the data was processed.
 
-| Trường | Ý nghĩa | Ví dụ |
+| Field | Meaning | Example |
 | --- | --- | --- |
-| `inputRecordId` | Định danh logic ổn định của đầu vào | `sales/0/101` |
-| `runId` hoặc `jobId` | Lần thực thi cụ thể | `batch-2026-11-29` |
-| `attemptId` (nếu retry) | Lần thử kỹ thuật, khác khóa logic của đầu vào | `attempt-02` |
-| `pipelineVersion` | Phiên bản chương trình/định nghĩa pipeline | `pipeline-v5` |
-| `rulesetVersion` | Phiên bản tập quy tắc và thứ tự áp dụng | `sales-rules-v7` |
-| `schemaVersion` | Hợp đồng schema đầu vào | `event-v2` |
-| `referenceSnapshotId` | Phiên bản dữ liệu tham chiếu dùng để join | `customer-snapshot-42` |
-| `decision` | Trạng thái nghiệp vụ hoặc trạng thái công bố | `PUBLISHED`, `DISCARDED`, `QUARANTINED` |
-| `reasonCode` | Mã giải thích có thể tổng hợp và tìm kiếm | `MISSING_CUSTOMER_ID` |
-| `ruleEvaluations` | Các quyết định từng bước và bằng chứng tối thiểu | `customerId.present=false` |
-| `outputRecordIds` | Định danh đầu ra liên quan, nếu có | `report/101` |
-| `sinkCommitId` / `ackId` | Bằng chứng đầu ra được đích xác nhận | `commit-9912` |
-| `evaluatedAt` / `committedAt` | Thời điểm quyết định và xác nhận | ISO-8601 UTC |
+| `inputRecordId` | Stable logical identifier of the input | `sales/0/101` |
+| `runId` or `jobId` | Specific execution run | `batch-2026-11-29` |
+| `attemptId` (if retried) | Technical attempt, distinct from logical input key | `attempt-02` |
+| `pipelineVersion` | Pipeline code/definition version | `pipeline-v5` |
+| `rulesetVersion` | Ruleset version and evaluation order | `sales-rules-v7` |
+| `schemaVersion` | Input schema contract | `event-v2` |
+| `referenceSnapshotId` | Reference dataset version used for join | `customer-snapshot-42` |
+| `decision` | Business or publication disposition | `PUBLISHED`, `DISCARDED`, `QUARANTINED` |
+| `reasonCode` | Aggregable, searchable explanation code | `MISSING_CUSTOMER_ID` |
+| `ruleEvaluations` | Per-step decisions and minimal evidence | `customerId.present=false` |
+| `outputRecordIds` | Related output identifiers, if any | `report/101` |
+| `sinkCommitId` / `ackId` | Proof of sink acknowledgment | `commit-9912` |
+| `evaluatedAt` / `committedAt` | Evaluation and confirmation timestamps | ISO-8601 UTC |
 
-Có thể dùng `eventTime` và `ingestionTime` để giải thích cửa sổ thời gian, hoặc `tenantId` để xác định phạm vi truy cập. Tuy nhiên, chỉ lưu metadata cần thiết theo chính sách bảo mật; **không đưa toàn bộ payload, email, số tài khoản, token hoặc khóa bí mật vào log giải thích**.
+You can include `eventTime` and `ingestionTime` to explain time windows, or `tenantId` for access scoping. However, store only necessary metadata per security policy; **never put full payloads, emails, account numbers, tokens, or secret keys into explanation logs**.
 
-### 3.1. Tách `decision` và `reasonCode`
+### 3.1. Separating `decision` and `reasonCode`
 
-`decision` trả lời “đã xảy ra gì”:
+`decision` answers "what happened":
 
-- `DISCARDED`: đầu vào bị loại có chủ đích theo quy tắc nghiệp vụ.
-- `QUARANTINED`: đầu vào không đạt điều kiện và đã **được lưu cách ly** thành công.
-- `PUBLISHED`: đầu ra đã **được đích xác nhận** theo hợp đồng ghi.
-- `PENDING`, `RETRY_PENDING`, `FAILED_TECHNICAL`: chưa hoàn tất hoặc gặp lỗi kỹ thuật; không được giả mạo trạng thái thành công.
+- `DISCARDED`: input was intentionally excluded under a business rule.
+- `QUARANTINED`: input failed requirements and was **successfully stored in quarantine**.
+- `PUBLISHED`: output was **confirmed by the sink** under the write contract.
+- `PENDING`, `RETRY_PENDING`, `FAILED_TECHNICAL`: incomplete or encountered technical failure; never spoof success states.
 
-`reasonCode` trả lời “vì sao” và phải ổn định, có thể phiên bản hóa. Ví dụ `OUT_OF_SCOPE`, `MISSING_CUSTOMER_ID`, `INVALID_AMOUNT`, `REFERENCE_NOT_FOUND`, `SINK_TIMEOUT`. Không nên dùng nguyên văn `Exception.getMessage()` làm mã lý do: nội dung thường thiếu ổn định, có thể chứa dữ liệu nhạy cảm và khó dùng để nhóm số liệu.
+`reasonCode` answers "why" and must be stable and versionable—e.g., `OUT_OF_SCOPE`, `MISSING_CUSTOMER_ID`, `INVALID_AMOUNT`, `REFERENCE_NOT_FOUND`, `SINK_TIMEOUT`. Avoid copying raw `Exception.getMessage()` as a reason code: strings are unstable, may leak sensitive info, and group poorly.
 
-### 3.2. Giải thích không đồng nghĩa với ghi mọi chi tiết
+### 3.2. Explainability Does Not Mean Logging Everything
 
-Giải thích tốt dựa trên **bằng chứng có cấu trúc, đủ để kiểm tra lại quyết định**. Ví dụ:
+Strong explanations rest on **structured evidence sufficient to re-verify the decision**. Example:
 
 ```json
 {
@@ -102,11 +102,11 @@ Giải thích tốt dựa trên **bằng chứng có cấu trúc, đủ để ki
 }
 ```
 
-Đây là **ví dụ cấu trúc**, không phải định dạng bắt buộc của mọi hệ thống. Trường `NOT_EVALUATED` rất quan trọng: nếu pipeline dừng ngay ở rule bắt buộc, không được ghi giả rằng mọi rule phía sau đều đạt hoặc không đạt.
+This is a **structural example**, not a mandatory format for all systems. The `NOT_EVALUATED` outcome is crucial: if the pipeline short-circuits on a failing required rule, never falsely record subsequent rules as passed or failed.
 
-## 4. Thiết kế dấu vết quyết định: từ đầu vào đến đầu ra
+## 4. Designing the Decision Trace: From Input to Output
 
-Có thể mô tả mỗi bước xử lý bằng một sự kiện *decision trace*:
+Each processing step can emit a *decision trace* event:
 
 ```text
 inputRecordId
@@ -118,29 +118,29 @@ inputRecordId
   -> nextStage / finalDisposition
 ```
 
-Giả sử thứ tự nghiệp vụ là `scope -> required fields -> amount -> join -> publish`:
+Suppose the business evaluation order is `scope -> required fields -> amount -> join -> publish`:
 
-| Bước | Câu hỏi | PASS | FAIL / lỗi |
+| Step | Question | PASS | FAIL / Error |
 | --- | --- | --- | --- |
-| `SCOPE` | Bản ghi có thuộc tập cần xử lý? | Kiểm tra tiếp | `DISCARDED: OUT_OF_SCOPE` |
-| `REQUIRED_FIELDS` | `customerId` có tồn tại? | Kiểm tra tiếp | `QUARANTINED: MISSING_CUSTOMER_ID` |
-| `AMOUNT_FORMAT` | Số tiền parse được và hợp đồng độ chính xác hợp lệ? | Chuẩn hóa | `QUARANTINED: INVALID_AMOUNT` |
-| `POSITIVE_SALE` | Số tiền có dương theo chính sách báo cáo? | Join | `DISCARDED: NON_POSITIVE_SALE` |
-| `CUSTOMER_JOIN` | Có bản ghi khách hàng trong snapshot được chọn? | Tạo đầu ra | `QUARANTINED: REFERENCE_NOT_FOUND` |
-| `SINK_WRITE` | Đích xác nhận ghi? | `PUBLISHED` | `RETRY_PENDING` / lỗi kỹ thuật |
+| `SCOPE` | Is the record in processing scope? | Continue checks | `DISCARDED: OUT_OF_SCOPE` |
+| `REQUIRED_FIELDS` | Does `customerId` exist? | Continue checks | `QUARANTINED: MISSING_CUSTOMER_ID` |
+| `AMOUNT_FORMAT` | Is the amount parseable and valid per precision contract? | Normalize | `QUARANTINED: INVALID_AMOUNT` |
+| `POSITIVE_SALE` | Is the amount positive per reporting policy? | Join | `DISCARDED: NON_POSITIVE_SALE` |
+| `CUSTOMER_JOIN` | Does a customer record exist in the pinned snapshot? | Produce output | `QUARANTINED: REFERENCE_NOT_FOUND` |
+| `SINK_WRITE` | Did the sink confirm the write? | `PUBLISHED` | `RETRY_PENDING` / technical error |
 
-Nếu thứ tự thay đổi, bản ghi vừa nằm ngoài phạm vi vừa thiếu `customerId` có thể đổi mã lý do từ `OUT_OF_SCOPE` sang `MISSING_CUSTOMER_ID`. Vì vậy cần lưu **phiên bản quy tắc cùng thứ tự ưu tiên**, và xác định kết quả là **lý do đầu tiên** hay **tập tất cả lý do**.
+Changing evaluation order can shift a record that is both out of scope and missing `customerId` from `OUT_OF_SCOPE` to `MISSING_CUSTOMER_ID`. Therefore, persist **ruleset versions together with precedence order**, and specify whether results reflect the **first reason** or **all collected reasons**.
 
-Hai chính sách thường dùng:
+Two common policies:
 
-- **Fail-fast:** dừng khi đạt điều kiện kết thúc; ít chi phí, nhưng không có kết quả kiểm tra những rule còn lại.
-- **Collect-all:** chạy tất cả kiểm tra độc lập để thu nhiều lý do; phù hợp màn hình sửa dữ liệu, nhưng tốn tài nguyên và một số kiểm tra chỉ có ý nghĩa sau khi dữ liệu đã hợp lệ.
+- **Fail-fast:** stop upon hitting a terminal condition; low overhead, yet yields no results for remaining rules.
+- **Collect-all:** evaluate all independent checks to collect every defect; suited for data-repair UIs, yet costlier and some checks only make sense on already-valid data.
 
-Dù chọn cách nào, trường `ruleEvaluations` phải thể hiện trung thực phần đã được đánh giá. Với quy tắc liên quan đến quyền truy cập, không nên để việc “thu thập mọi lý do” tiết lộ thông tin về tài nguyên mà người gọi không được phép biết.
+Whichever policy you choose, `ruleEvaluations` must faithfully report what actually ran. For access-control rules, avoid letting "collect all reasons" leak details about restricted resources the caller lacks permission to know.
 
-## 5. Ví dụ Java 17: tạo bằng chứng cho từng bản ghi
+## 5. Java 17 Example: Generating Per-Record Evidence
 
-Đoạn Java dưới đây chạy độc lập trên **Java 17+**. Nguồn dữ liệu là `List`, dữ liệu khách hàng tham chiếu là `Map`, nơi công bố và cách ly là các `Map` trong bộ nhớ để minh họa. Trong ứng dụng thật cần thay bằng nguồn/sink có xác nhận, transaction, idempotency và lưu dấu vết bền vững.
+The Java snippet below runs standalone on **Java 17+**. Inputs live in a `List`, customer reference data in a `Map`, and publication/quarantine targets are in-memory `Map`s for illustration. Production systems must substitute acknowledged sources/sinks, transactions, idempotency, and durable trace storage.
 
 ```java
 import java.math.BigDecimal;
@@ -187,7 +187,7 @@ public class RecordExplanationDemo {
         List<RuleStep> steps
     ) {
         Explanation {
-            steps = List.copyOf(steps); // Không sửa trace sau khi hoàn tất.
+            steps = List.copyOf(steps); // Prevent trace mutation after completion.
         }
     }
 
@@ -229,7 +229,7 @@ public class RecordExplanationDemo {
             steps.add(new RuleStep(
                 "VALIDATE", "REQUIRED_CUSTOMER", "FAIL",
                 "customerId.present=false"));
-            // Chỉ tăng trạng thái QUARANTINED sau ghi thành công.
+            // Mark QUARANTINED only after write succeeds.
             quarantineSink.putIfAbsent(raw.inputId(),
                 new QuarantineRow(raw.inputId(), "MISSING_CUSTOMER_ID"));
             steps.add(new RuleStep(
@@ -293,13 +293,13 @@ public class RecordExplanationDemo {
             "JOIN", "CUSTOMER_LOOKUP", "PASS",
             "snapshot=" + context.referenceSnapshotId()));
 
-        // Output key ổn định theo input, giúp tránh thêm bản ghi
-        // mới khi cùng input được gửi lại trong ví dụ.
+        // Stable output key derived from input, preventing duplicate
+        // records when the same input is replayed in this example.
         String outputId = "report/" + raw.inputId();
         PublishedRow row = new PublishedRow(
             outputId, raw.inputId(), customer.segment(), amount);
 
-        // putIfAbsent chỉ mô phỏng một sink ghi thành công.
+        // putIfAbsent only simulates a successful sink write.
         publishedSink.putIfAbsent(outputId, row);
         steps.add(new RuleStep(
             "PUBLISH", "SINK_WRITE", "COMMITTED",
@@ -355,7 +355,7 @@ public class RecordExplanationDemo {
 }
 ```
 
-Đầu ra chính (thứ tự in `EnumMap` theo thứ tự enum):
+Core output (`EnumMap` prints in enum declaration order):
 
 ```text
 sales/0/101 -> PUBLISHED (ACCEPTED)
@@ -367,48 +367,48 @@ sales/0/106 -> QUARANTINED (INVALID_AMOUNT)
 {DISCARDED=2, QUARANTINED=3, PUBLISHED=1}
 ```
 
-Dòng `Explain sales/0/101: ...` tiếp theo hiển thị danh sách `RuleStep` với thứ tự ingest → filter → validate → normalize → join → publish. Khác với một bộ đếm tổng, danh sách này trả lời **từng bước đã đạt điều kiện nào**.
+The subsequent `Explain sales/0/101: ...` line displays the `RuleStep` sequence: ingest → filter → validate → normalize → join → publish. Unlike a plain counter, this list answers **which condition succeeded at each step**.
 
-### Những lựa chọn thiết kế trong ví dụ
+### Design Choices in the Example
 
-1. `inputId = source/partition/offset` là định danh ổn định **trong phạm vi nguồn minh họa**. Với file thay thế, snapshot mới hoặc offset có thể tái sử dụng, cần thêm `sourceVersion`, file checksum hoặc định danh khác để tránh nhầm hai bản ghi.
-2. `rulesetVersion` và `referenceSnapshotId` được lưu trong `Explanation`; chúng là hợp đồng truy vết. Ví dụ dùng `Map` tĩnh, còn thực tế phải xác định rõ snapshot tham chiếu nào đã được đọc.
-3. `RuleStep` ghi **bằng chứng tối thiểu** như `customerId.present=false` thay vì in giá trị định danh khách hàng. Dữ liệu nhạy cảm cần chính sách bảo vệ và quyền truy cập riêng.
-4. `List.copyOf(steps)` tạo bản sao không sửa được của danh sách dấu vết, tránh code phía sau đổi lời giải thích đã ghi.
-5. `PublishedRow` ghi `inputId` để hỗ trợ truy ngược. `outputId` không thay đổi giữa các lần xử lý lại cùng bản ghi theo chính sách ví dụ.
-6. `putIfAbsent` trên `LinkedHashMap` chỉ an toàn trong luồng **tuần tự** của ví dụ; không phải giải pháp ghi bền hoặc đồng thời. Trong sản xuất phải dùng sink/transaction với khóa idempotency thích hợp.
-7. Việc `process` trả về `PUBLISHED` giả định thao tác `putIfAbsent` đã thành công. Với DB, broker hoặc API bất đồng bộ, chỉ ghi `PUBLISHED` sau khi có xác nhận thực sự, và xử lý trạng thái chưa xác định khi timeout.
-8. Cách tạo `Result` là fail-fast. Muốn thu đủ mọi lỗi nhập liệu, cần tách nhóm validation độc lập và quy định thứ tự/lý do ưu tiên.
+1. `inputId = source/partition/offset` is a stable ID **within this illustrative source**. If files get replaced, snapshots roll, or offsets reset, add `sourceVersion`, file checksums, or another discriminator to avoid colliding records.
+2. `rulesetVersion` and `referenceSnapshotId` are stored on `Explanation`; they form the traceability contract. The demo uses a static `Map`, whereas real setups must identify the exact reference snapshot read.
+3. `RuleStep` records **minimal evidence** like `customerId.present=false` instead of printing actual customer identifiers. Sensitive fields need dedicated protection and access controls.
+4. `List.copyOf(steps)` makes the trace list unmodifiable so downstream code cannot tamper with recorded explanations.
+5. `PublishedRow` retains `inputId` for backward tracing. `outputId` stays invariant across replays of the same input per this example's policy.
+6. `putIfAbsent` on `LinkedHashMap` is only safe for the **sequential** flow here; it is neither durable nor thread-safe. Production needs real sinks/transactions with proper idempotency keys.
+7. Returning `PUBLISHED` from `process` assumes `putIfAbsent` succeeded. Against DBs, brokers, or async APIs, record `PUBLISHED` only after real acknowledgment, and handle unknown state on timeouts.
+8. `Result` builds fail-fast. To collect all input validation errors, group independent checks and define priority/reason-code ordering.
 
-Ví dụ minh họa cách **tạo lý do quyết định**; độ tin cậy của lời giải thích trong hệ thống thật còn phụ thuộc việc lưu bằng chứng bền vững, nguyên tử và bảo vệ dữ liệu.
+This example illustrates **producing decision reasons**; explanation trustworthiness in real systems still relies on durable, atomic persistence and data protection.
 
-## 6. Đường giải thích khi kết quả bị thay đổi
+## 6. Explaining When Results Change Over Time
 
-Nếu cùng bản ghi `sales/0/101` từng được xử lý ở `ruleset-v6` rồi được chạy lại ở `ruleset-v7`, kết quả có thể thay đổi dù payload không đổi. Một bản giải thích có thể tái kiểm chứng cần đóng băng hoặc trỏ rõ đến:
+If `sales/0/101` was processed under `ruleset-v6` and later re-run under `ruleset-v7`, the outcome can change even when the payload stayed constant. A re-verifiable explanation must freeze or explicitly reference:
 
-- **Input:** payload/schema ban đầu hoặc tham chiếu bất biến và checksum; dữ liệu nguồn có thể bị cập nhật theo thời gian.
-- **Transformation:** phiên bản pipeline, mã hóa các rule, thứ tự kiểm tra, chính sách làm tròn và mặc định cho giá trị null.
-- **Reference datasets:** snapshot dùng cho join, kể cả trường hợp không tìm thấy hàng.
+- **Input:** original payload/schema or immutable reference + checksum; upstream data may update over time.
+- **Transformations:** pipeline version, rule logic, evaluation order, rounding policy, and null defaults.
+- **Reference datasets:** snapshot joined against, including unmatched cases.
 - **Execution parameters:** timezone, locale, event-time cutoff, window definition, feature flags.
-- **Outcome:** kết quả quyết định, định danh đầu ra, trạng thái ghi, sink commit/ack.
+- **Outcome:** disposition, output IDs, write state, sink commit/ack.
 
-Hai lần chạy có thể tạo hai `Explanation` liên quan cùng `inputRecordId` nhưng khác `runId` và phiên bản. **Không ghi đè lịch sử quyết định** bằng quyết định mới nếu còn yêu cầu truy vết.
+Two runs may emit two `Explanation` entries sharing `inputRecordId` with different `runId` and versions. **Never overwrite historical decision records** with new decisions when auditability is required.
 
-Ví dụ biểu diễn so sánh:
+Comparison table example:
 
-| Thành phần | Run A | Run B | Ý nghĩa |
+| Element | Run A | Run B | Meaning |
 | --- | --- | --- | --- |
-| `inputRecordId` | `sales/0/101` | `sales/0/101` | Cùng bản ghi logic |
-| `rulesetVersion` | `v6` | `v7` | Quy tắc thay đổi |
-| `referenceSnapshotId` | `C41` | `C42` | Dữ liệu tham chiếu thay đổi |
-| `decision` | `QUARANTINED` | `PUBLISHED` | Phải giải thích được chuyển trạng thái |
-| `reasonCode` | `REFERENCE_NOT_FOUND` | `ACCEPTED` | Run B có thể join được |
+| `inputRecordId` | `sales/0/101` | `sales/0/101` | Same logical record |
+| `rulesetVersion` | `v6` | `v7` | Rules changed |
+| `referenceSnapshotId` | `C41` | `C42` | Reference data changed |
+| `decision` | `QUARANTINED` | `PUBLISHED` | State transition must be explainable |
+| `reasonCode` | `REFERENCE_NOT_FOUND` | `ACCEPTED` | Run B found a join match |
 
-Đừng khẳng định chuyển trạng thái **chỉ vì** ruleset thay đổi nếu snapshot tham chiếu cũng khác. Muốn xác định nguyên nhân, thử replay có kiểm soát: giữ nguyên một yếu tố, thay đổi yếu tố còn lại, so các rule evaluation và kết quả. Replay không tự động tái lập kết quả nếu các bước phụ thuộc thời gian thực, random, gọi dịch vụ ngoài hoặc trạng thái không được chụp lại.
+Do not assert a transition happened **solely because** the ruleset changed if the reference snapshot also changed. To isolate the cause, perform controlled replays: hold one factor fixed while varying the other, comparing rule evaluations and outcomes. Replays cannot automatically reproduce results if steps rely on wall-clock time, randomness, live external services, or uncaptured state.
 
-## 7. Từ giải thích bản ghi sang truy vấn drill-down
+## 7. From Record Explanations to Drill-Down Queries
 
-Để người vận hành có thể hỏi **“Vì sao `sales/0/104` bị cách ly?”**, lưu decision trace theo cấu trúc có thể tra cứu. Một thiết kế logic gồm:
+To let operators ask **"Why was `sales/0/104` quarantined?"**, persist decision traces in a queryable structure. A logical design:
 
 ```text
 processing_run
@@ -430,9 +430,9 @@ input_output_lineage
   relationship_type, contribution_role
 ```
 
-Đây là schema **khái niệm**, cần bổ sung tenant/partition, attempt và mô hình dữ liệu thực tế. Nếu một đầu vào có nhiều quyết định theo các giai đoạn, `record_decision` có thể là trạng thái hiện tại của một run, kèm bảng sự kiện chuyển trạng thái bất biến.
+This is a **conceptual** schema; extend with tenant/partition, attempt, and concrete types. If one input transitions across multiple decisions over stages, `record_decision` can hold current run state paired with an immutable state-transition event table.
 
-Ví dụ truy vấn ý tưởng:
+Conceptual query example:
 
 ```sql
 SELECT
@@ -452,9 +452,9 @@ WHERE d.run_id = :run_id
 ORDER BY r.step_seq;
 ```
 
-Tham số `:run_id`, `:input_record_id` phải được **bind qua prepared statement**; giao diện truy vấn cần kiểm tra quyền theo tenant và phạm vi dữ liệu trước khi trả lời. Tập bằng chứng trong `evidence_ref` cần chính sách retention và kiểm soát truy cập, không mặc định hiển thị raw payload.
+Parameters `:run_id` and `:input_record_id` must be **bound via prepared statements**; query interfaces must check tenant and data-scope authorization before returning answers. Evidence referenced by `evidence_ref` requires retention and access policies—never expose raw payloads by default.
 
-Bảng giải thích tối thiểu có thể cung cấp:
+A minimal explanation output might display:
 
 ```text
 Input: sales/0/104
@@ -471,27 +471,27 @@ Customer reference: customer-snapshot-42
 6. QUARANTINE_WRITE    COMMITTED
 ```
 
-Lời giải thích này xác định **điều kiện không thỏa**, **snapshot đã dùng** và **bằng chứng kết thúc ở quarantine**; không cần tiết lộ nội dung tham chiếu khách hàng không được phép truy cập.
+This explanation identifies **the failed condition**, **the snapshot used**, and **proof of quarantine storage**, without exposing restricted customer reference contents.
 
-## 8. Khi một đầu vào tạo ra nhiều đầu ra hoặc nhiều đầu vào tạo một kết quả
+## 8. When One Input Creates Many Outputs or Many Inputs Create One Output
 
-Ví dụ Java ở trên có quan hệ **một–một**. Pipeline thực tế thường có join, fan-out hoặc `groupingBy` tạo quan hệ **một–nhiều** và **nhiều–một**.
+The Java example above is **one-to-one**. Real pipelines frequently have joins, fan-outs, or `groupingBy` producing **one-to-many** and **many-to-one** relationships.
 
-### 8.1. Join một–nhiều
+### 8.1. One-to-Many Joins
 
-Một đơn hàng có thể join với 3 dòng sản phẩm, tạo 3 đầu ra. Giải thích **vì sao một dòng xuất hiện** cần biết ít nhất:
+One order may join 3 product line items, producing 3 outputs. Explaining **why a row appeared** requires at least:
 
-- Đầu vào đơn hàng và dòng sản phẩm nào tham gia join.
-- Khóa join và phiên bản bảng/snapshot tham chiếu.
-- Loại join (inner, left, ...) và cách xử lý khóa không khớp.
-- Quy tắc lọc trước/sau join có thể làm một dòng bị mất.
-- Tập `outputRecordId` do một `inputRecordId` tạo ra.
+- Which order input and product line item participated in the join.
+- Join keys and reference table/snapshot version.
+- Join type (inner, left, ...) and unmatched-key handling.
+- Pre/post-join filter rules that might exclude rows.
+- The set of `outputRecordId` values generated by one `inputRecordId`.
 
-Không được mặc định chỉ có một `outputRecordId` trong cấu trúc giải thích. Có thể lưu bảng liên kết `(inputRecordId, outputRecordId, relationshipType)` hoặc manifest theo partition cho tập lớn.
+Never assume a single `outputRecordId` in explanation structures. Store a link table `(inputRecordId, outputRecordId, relationshipType)` or per-partition manifests for large datasets.
 
-### 8.2. Grouping và tổng hợp nhiều–một
+### 8.2. Grouping and Many-to-One Aggregation
 
-Ví dụ tổng hợp doanh thu theo khách hàng:
+Example revenue aggregation by customer:
 
 ```java
 Map<String, BigDecimal> totals = publishedRows.stream()
@@ -505,9 +505,9 @@ Map<String, BigDecimal> totals = publishedRows.stream()
     ));
 ```
 
-Đoạn trên là **mẫu minh họa** khi `PublishedRow` có các accessor `customerId()`, `amount()`; không dùng trực tiếp với record `PublishedRow` của ví dụ ở mục 5 vì record đó chứa `segment()` thay cho `customerId()`. Nếu dùng model mục 5, thay khóa grouping bằng `PublishedRow::segment` để tổng hợp theo nhóm khách hàng.
+This snippet is **illustrative** assuming `PublishedRow` has accessors `customerId()` and `amount()`; do not copy-paste it directly onto Section 5's `PublishedRow` record, which uses `segment()` instead of `customerId()`. With Section 5's model, replace the grouping key with `PublishedRow::segment` to aggregate by customer segment.
 
-Nếu tổng `VIP=800.00`, một lời giải thích tốt cần nêu:
+If total `VIP=800.00`, a solid explanation states:
 
 ```text
 Output: summary/VIP/2026-11-29
@@ -520,97 +520,96 @@ Excluded input count and reasons: see decision audit
 Reference snapshot: customer-snapshot-42
 ```
 
-Khi nhóm rất lớn, không nhất thiết nhúng hàng triệu ID trực tiếp trong một document. Nên lưu **manifest hoặc index có thể truy vấn** kèm checksum và số lượng để truy ra những đầu vào đã đóng góp. Khi một bản ghi bị loại vì filter, dấu vết quyết định của chính nó giải thích vì sao **không nằm trong nhóm**, thay vì bắt hệ thống suy đoán từ việc thiếu liên kết.
+When groups are huge, you need not embed millions of IDs in one document. Store a **manifest or queryable index** with checksums and counts to trace contributing inputs. When a record is dropped by a filter, its own decision trace explains why it is **absent from the group**, rather than guessing from a missing link.
 
-### 8.3. Kết quả theo cửa sổ thời gian
+### 8.3. Time-Windowed Results
 
-Streaming theo cửa sổ phải lưu thêm `windowStart`, `windowEnd`, loại thời gian (event time/processing time), watermark, trạng thái cửa sổ và chính sách sự kiện đến muộn. Một sự kiện ở ranh giới `[start, end)` thuộc cửa sổ theo quy tắc nửa mở; nếu bị bỏ vì đến muộn, phải ghi mã lý do và mốc watermark/cutoff liên quan.
+Windowed streaming must also persist `windowStart`, `windowEnd`, time semantics (event time vs. processing time), watermark, window state, and late-event policy. An event on the `[start, end)` boundary belongs to the window under half-open semantics; if dropped for lateness, record the reason code and relevant watermark/cutoff timestamp.
 
-Một kết quả tổng hợp có thể được **cập nhật nhiều lần**. Khi đó cần phân biệt phiên bản đầu ra hoặc `revision`, giá trị trước/sau và quan hệ thay thế `supersedes`, thay vì xem bản cập nhật là một bản ghi đầu ra hoàn toàn độc lập.
+An aggregate result can be **updated multiple times**. Distinguish output versions or `revision` numbers, before/after values, and `supersedes` links instead of treating updates as unrelated output rows.
 
-## 9. Batch, streaming và xử lý phân tán: điều gì thay đổi?
+## 9. Batch, Streaming, and Distributed Processing: What Changes?
 
-| Vấn đề | Batch | Streaming | Phân tán |
+| Aspect | Batch | Streaming | Distributed |
 | --- | --- | --- | --- |
-| Phạm vi đầu vào | File, snapshot, batch ID hữu hạn | Partition/offset, event time, cửa sổ | Task/partition/shard và thế hệ phân công |
-| Điểm chốt kết quả | Commit batch, ghi manifest | Checkpoint/ack/cửa sổ đóng | Commit theo partition hoặc transaction phối hợp |
-| Dữ liệu đến muộn | Thường nằm ở batch kế tiếp | Watermark và policy late event | Tùy cơ chế phối hợp state/checkpoint |
-| Retry | Chạy lại batch hoặc bản ghi | Message redelivery/at-least-once | Worker failover, task replay |
-| Giải thích cần thêm | Batch snapshot, input manifest | Offset, checkpoint, window, revision | Task attempt, worker, ownership epoch |
+| Input scope | Finite files, snapshots, batch IDs | Partitions/offsets, event time, windows | Tasks/partitions/shards and assignment epochs |
+| Commit milestone | Batch commit, manifest write | Checkpoints/acks/window close | Per-partition commits or coordinated transactions |
+| Late data | Usually lands in next batch | Watermarks and late-event policy | Depends on state/checkpoint coordination |
+| Retries | Rerun batch or records | Message redelivery / at-least-once | Worker failover, task replay |
+| Extra explanation context | Batch snapshot, input manifest | Offsets, checkpoints, windows, revisions | Task attempts, workers, ownership epochs |
 
-Trong mọi trường hợp, tách rõ ba định danh:
+In every mode, separate three identifiers:
 
-1. **`inputRecordId`:** thực thể logic đang được xử lý, dùng để đối soát và chống xử lý trùng.
-2. **`runId`:** một lần chạy hoặc phạm vi xử lý; dùng để tìm bộ quy tắc và snapshot.
-3. **`attemptId`:** một lần thực thi kỹ thuật có thể thất bại và được thử lại.
+1. **`inputRecordId`:** the logical entity being processed, used for reconciliation and deduplication.
+2. **`runId`:** an execution run or processing scope, used to locate rulesets and snapshots.
+3. **`attemptId`:** a technical execution attempt that can fail and retry.
 
-Không dùng `attemptId` làm `inputRecordId`, vì mỗi retry sẽ trông như một bản ghi mới. Có thể ghi nhiều sự kiện `ATTEMPT_STARTED`, `WRITE_TIMED_OUT`, `RETRY_SCHEDULED`, nhưng chỉ một quyết định cuối đang có hiệu lực cho cùng khóa logic trong phạm vi hợp đồng.
+Never use `attemptId` as `inputRecordId`, or each retry looks like a brand-new record. You can emit multiple `ATTEMPT_STARTED`, `WRITE_TIMED_OUT`, and `RETRY_SCHEDULED` events, yet only one terminal decision takes effect per logical key within contract scope.
 
-**Trạng thái kỹ thuật khác quyết định nghiệp vụ:** sau khi quy tắc trả về `ACCEPTED`, nếu sink chưa ack thì chưa được ghi `PUBLISHED`. Có thể trạng thái `READY_TO_PUBLISH` hoặc `PUBLISH_PENDING`; khi timeout, đánh dấu `UNKNOWN_COMMIT_STATE` và đối soát sink theo idempotency key trước khi retry. Việc timeout future không bảo đảm thao tác ghi đã được hủy ở downstream.
+**Technical state differs from business disposition:** after rules return `ACCEPTED`, if the sink has not acked, do not record `PUBLISHED`. Use states like `READY_TO_PUBLISH` or `PUBLISH_PENDING`; on timeout, record `UNKNOWN_COMMIT_STATE` and reconcile against the sink by idempotency key before retrying. Timing out a `Future` does not mean the downstream write was canceled.
 
-Với pipeline nhiều worker, phải xác định quyền sở hữu bản ghi, giao thức checkpoint, cách xử lý bản ghi gửi lặp và tính nguyên tử của cập nhật audit với tác vụ ghi dữ liệu. Nếu lưu audit ở DB khác sink, có thể xảy ra **sink thành công nhưng audit chưa ghi**; cần cơ chế reconciliation hoặc transactional outbox phù hợp. Không thể khẳng định exactly-once chỉ bằng một `AtomicLong` hoặc `CompletableFuture`.
+In multi-worker pipelines, clarify record ownership, checkpoint protocols, duplicate delivery handling, and atomicity between audit persistence and data writes. If audits live in a different DB than the sink, **the sink can succeed while the audit fails**; add reconciliation or a transactional outbox. You cannot achieve exactly-once guarantees merely with an `AtomicLong` or `CompletableFuture`.
 
-## 10. Thiết kế hệ thống giải thích không làm nghẽn pipeline
+## 10. Designing Explainability Without Bottlenecking the Pipeline
 
-Bằng chứng chi tiết có chi phí. Lưu toàn bộ giá trị của từng biến trung gian cho hàng tỷ bản ghi sẽ gây quá tải I/O, lưu trữ và có thể làm lộ dữ liệu. Một thiết kế thực tế có thể phân tầng:
+Detailed evidence has a cost. Storing every intermediate variable value for billions of records overwhelms I/O and storage while risking data leaks. A practical design tiers data:
 
-- **Bắt buộc cho mọi bản ghi:** định danh, trạng thái cuối, reason code, phiên bản, tham chiếu đầu ra/quarantine, các trường lineage cần thiết.
-- **Bằng chứng tối thiểu có cấu trúc:** kết quả của rule quyết định; có thể thu đầy đủ cho bản ghi bị lỗi hoặc cho lớp nghiệp vụ trọng yếu.
-- **Chi tiết nâng cao khi điều tra:** snapshot đầu vào được kiểm soát, rule evaluation đầy đủ, dữ liệu tham chiếu/chứng cứ được trích xuất có quyền.
-- **Log và distributed tracing:** phục vụ điều tra lỗi hạ tầng; có correlation ID tới bản ghi giải thích mà không đưa dữ liệu cá nhân vào metric label.
+- **Mandatory for every record:** identifiers, final disposition, reason codes, versions, output/quarantine references, required lineage fields.
+- **Minimal structured evidence:** outcomes of decisive rules; optionally full details for failures or high-criticality business tiers.
+- **Deep diagnostics on investigation:** access-controlled input snapshots, full rule evaluations, authorized reference extracts.
+- **Logs and distributed tracing:** for infrastructure debugging, linked via correlation IDs without pushing personal data into metric labels.
 
-Mọi quyết định giảm mức chi tiết phải nhất quán với yêu cầu kiểm toán. Nếu sampling chỉ giữ trace cho 1% trường hợp thành công, **không thể** cam kết giải thích đầy đủ từng bản ghi thành công còn lại. Cần nêu giới hạn công khai hoặc tăng mức lưu đủ cho nhóm có yêu cầu nghiệp vụ.
+Any reduction in detail must align with audit requirements. If sampling keeps traces for only 1% of successful cases, **never** promise full per-record explanations for the remaining 99%. Disclose limits publicly or raise storage tiers for business-critical segments.
 
-### Các mối nguy cần kiểm soát
+### Hazards to Control
 
-| Vấn đề | Hậu quả | Cách thiết kế |
+| Hazard | Consequence | Design Mitigation |
 | --- | --- | --- |
-| Không lưu `rulesetVersion` | Mã hiện tại không tái hiện được quyết định lịch sử | Gắn version/hash của quy tắc và cấu hình |
-| Không lưu snapshot join | Cùng input chạy lại ra kết quả khác khó giải thích | Gắn reference snapshot và retention phù hợp |
-| Bỏ qua các rule `SKIP` | Người dùng tưởng toàn bộ điều kiện đã kiểm tra | Ghi trace theo semantics fail-fast hoặc collect-all |
-| Lưu raw payload và thông tin bí mật vào trace | Rủi ro rò rỉ dữ liệu và truy cập trái phép | Evidence tối thiểu, masking, encryption, RBAC |
-| Chỉ lưu `PUBLISHED` khi gọi API ghi | Báo thành công dù sink thất bại | Ack/commit và trạng thái trung gian |
-| Ghi audit và sink riêng mà không đối soát | Chênh lệch khi crash giữa hai thao tác | Transaction/outbox/idempotency/reconciliation |
-| Dùng `HashMap` mutable toàn cục với `parallelStream()` | Race condition và giải thích bị gán nhầm bản ghi | Trace cục bộ bất biến rồi persist qua cơ chế an toàn |
-| Dùng output ID từ timestamp ngẫu nhiên khi retry | Khó nhận ra bản ghi công bố trùng | Khóa output ổn định và version/revision có chủ đích |
+| Omitting `rulesetVersion` | Current code cannot reproduce historical decisions | Attach rule and config versions/hashes |
+| Omitting join snapshots | Identical inputs yield unexplained different results on rerun | Pin reference snapshots with matching retention |
+| Skipping `SKIP` traces | Users assume all rules passed | Emit traces faithful to fail-fast or collect-all semantics |
+| Putting raw payloads and secrets into traces | Data leaks and unauthorized access | Minimal evidence, masking, encryption, RBAC |
+| Recording `PUBLISHED` on write call | Reports success despite sink failure | Wait for ack/commit; use intermediate states |
+| Writing audits and sinks separately without reconciliation | Drift on crashes between the two writes | Transactions, outbox, idempotency, reconciliation |
+| Sharing a global mutable `HashMap` in `parallelStream()` | Race conditions and misattributed explanations | Immutable per-record traces persisted safely |
+| Generating output IDs from random timestamps on retry | Hard to spot duplicate publications | Stable output keys and explicit revisions |
 
-Khi chạy song song bằng Java Stream API hoặc executor, nên tạo `Explanation` **riêng cho mỗi bản ghi** và tránh chia sẻ `ArrayList<RuleStep>` mutable giữa worker. Khi cần đo số lỗi, dùng collector hoặc metric thread-safe; dữ liệu giải thích có khóa logic rõ ràng và thao tác ghi có xác nhận.
+When parallelizing with the Java Stream API or executors, build an **isolated `Explanation` per record** and avoid sharing mutable `ArrayList<RuleStep>` instances across workers. For error tallies, use thread-safe collectors or metrics; ensure explanation records carry clear logical keys and confirmed writes.
 
-## 11. Kiểm thử khả năng giải thích
+## 11. Testing Explainability
 
-Một pipeline giải thích được phải được kiểm tra cả **kết quả** lẫn **bằng chứng dẫn đến kết quả**:
+An explainable pipeline must be tested for both **outcomes** and **evidence leading to outcomes**:
 
-1. **Phân loại đúng:** test đầu vào hợp lệ, thiếu trường, sai định dạng, ngoài phạm vi, không join được; `decision` và `reasonCode` chính xác.
-2. **Đúng thứ tự rule:** khi một bản ghi cùng lúc sai nhiều điều kiện, trace thể hiện đúng rule được kiểm tra và các rule bị bỏ qua theo chính sách.
-3. **Đúng phiên bản:** xử lý lại trên ruleset/snapshot khác phải giữ riêng hai explanation, không ghi đè quyết định lịch sử.
-4. **Đúng lineage:** mỗi output có thể truy ngược các input đóng góp, kể cả sau join, group hoặc window; input bị loại/cách ly có thể tìm được lý do không đóng góp.
-5. **Đúng trạng thái ghi:** giả lập sink thất bại hoặc timeout; bản ghi chưa ack không được ghi `PUBLISHED`.
-6. **Retry và failover:** chạy lại cùng `inputRecordId` không tạo output trùng; các attempt được theo dõi riêng.
-7. **Đúng quyền truy cập:** người không được phép xem tenant khác không đọc được payload, bằng chứng hay kết quả liên quan.
-8. **Đúng khả năng khôi phục:** sau restart, audit và sink vẫn có thể đối chiếu dựa trên khóa idempotency, checkpoint và commit marker.
+1. **Accurate classification:** test valid inputs, missing fields, malformed values, out-of-scope records, and unmatched joins; verify `decision` and `reasonCode`.
+2. **Accurate rule order:** when a record violates multiple conditions simultaneously, confirm the trace reflects evaluated and skipped rules per policy.
+3. **Accurate versioning:** re-running on a different ruleset/snapshot keeps two distinct explanations without overwriting history.
+4. **Accurate lineage:** every output traces back to contributing inputs across joins, groupings, or windows; excluded/quarantined inputs reveal why they did not contribute.
+5. **Accurate write states:** simulate sink failures or timeouts; unacknowledged records must never show `PUBLISHED`.
+6. **Retries and failover:** replaying the same `inputRecordId` produces no duplicate outputs; attempts are tracked separately.
+7. **Access control:** unauthorized users from another tenant cannot read payloads, evidence, or outputs.
+8. **Recoverability:** after restarts, audits and sinks reconcile via idempotency keys, checkpoints, and commit markers.
 
-Một số *invariant* có thể kiểm tra tự động:
+Automated *invariants* to assert:
 
 ```text
-decision == PUBLISHED  => outputRecordId != null && sinkAckExists
+decision == PUBLISHED   => outputRecordId != null && sinkAckExists
 decision == QUARANTINED => quarantineRecordExists
-decision == DISCARDED => reasonCode != null
-failed rule => trace chứa ruleId, ruleVersion và evidenceCode
+decision == DISCARDED   => reasonCode != null
+failed rule => trace includes ruleId, ruleVersion, and evidenceCode
 same input + same pinned versions + deterministic rules
-    => same decision và cùng nội dung kết quả logic
+    => same decision and identical logical output content
 ```
 
-Invariant cuối chỉ hợp lệ khi **mọi phụ thuộc** được cố định và phép tính có tính xác định. Nếu kết quả dựa vào đồng hồ hiện tại, random, dữ liệu tham chiếu sống hoặc thứ tự sự kiện không được kiểm soát, phải bổ sung những yếu tố đó vào hợp đồng giải thích.
+The last invariant holds only when **all dependencies** are pinned and computations are deterministic. If outputs depend on system clocks, randomness, live reference tables, or uncontrolled event ordering, incorporate those factors into the explainability contract.
 
-## 12. Bài tập thực hành
+## 12. Hands-On Exercises
 
-**Bài tập A — Tìm nguyên nhân từ trace:** mở rộng ví dụ Java 17 để in riêng `RuleStep` của `sales/0/104`. Viết lời giải thích ngắn gọn gồm trạng thái, reason code, snapshot tham chiếu và các bước đã đạt trước khi thất bại. Không suy ra mã khách hàng nào tồn tại ngoài dữ liệu đã được phép xem.
+**Exercise A — Finding root cause from traces:** extend the Java 17 example to print the `RuleStep` list specifically for `sales/0/104`. Write a brief explanation covering disposition, reason code, reference snapshot, and steps that passed prior to failure. Do not infer customer IDs beyond authorized visible data.
 
-**Bài tập B — Đổi quy tắc:** giả định đổi quy tắc tiền tệ từ `scale=2` thành `scale=3`. Thêm một sự kiện có giá trị `7.005`, chạy hai phiên bản và lưu hai explanation với version khác nhau. Giải thích vì sao kết quả thay đổi.
+**Exercise B — Changing rules:** suppose the currency rule changes from `scale=2` to `scale=3`. Add an event with value `7.005`, run both versions, and store two explanations with distinct versions. Explain why the outcome changed.
 
-**Bài tập C — Kết quả tổng hợp:** dùng Java Collections và Stream API để nhóm 20 giao dịch theo `segment`, tính tổng `BigDecimal`. Thiết kế bảng `input_output_lineage` cho mỗi hàng tổng hợp; một đầu vào bị lọc phải có reason code và không được đưa vào tập input đóng góp.
+**Exercise C — Aggregated results:** use Java Collections and the Stream API to group 20 transactions by `segment` and sum `BigDecimal` totals. Design an `input_output_lineage` table for each aggregate row; filtered inputs must carry a reason code and stay out of the contributing input set.
 
-**Bài tập D — Streaming với retry:** thiết kế chuỗi trạng thái `READ -> VALIDATED -> PUBLISH_PENDING -> PUBLISHED`. Khi sink timeout trước ack, ghi `UNKNOWN_COMMIT_STATE` và đối soát theo output key trước khi retry. Chỉ tạo quyết định công bố cuối sau khi xác minh thành công.
+**Exercise D — Streaming with retries:** design the state sequence `READ -> VALIDATED -> PUBLISH_PENDING -> PUBLISHED`. When a sink times out before ack, record `UNKNOWN_COMMIT_STATE` and reconcile by output key prior to retry. Record the final publish decision only after verification succeeds.
 
-**Tự kiểm tra:** một câu trả lời “vì sao bản ghi này có kết quả X?” đạt yêu cầu khi truy ra được **đầu vào**, **quy tắc đã đánh giá**, **bằng chứng và thứ tự**, **phiên bản và dữ liệu tham chiếu**, **định danh kết quả**, cùng **xác nhận hành động cuối**. Thiết kế đó biến pipeline DATA_PROCESSING thành hệ thống có thể kiểm chứng và giải thích, kể cả khi chuẩn hóa, join, tổng hợp, xử lý bất đồng bộ hoặc chạy phân tán.
-
+**Self-check:** an answer to "why did this record produce result X?" is satisfactory when it traces **the input**, **evaluated rules**, **evidence and order**, **versions and reference snapshots**, **output identity**, and **final action confirmation**. That design turns a DATA_PROCESSING pipeline into an auditable, explainable system across normalization, joins, aggregations, asynchronous writes, and distributed execution.

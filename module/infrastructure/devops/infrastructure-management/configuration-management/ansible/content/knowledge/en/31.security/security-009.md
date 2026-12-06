@@ -1,58 +1,58 @@
-# Quản lý bản vá, kiểm toán thay đổi và thu hồi quyền tự động hóa
+# Patch Management, Change Auditing, and Revoking Automation Access
 
-Tự động hóa cấu hình hạ tầng bằng Ansible giúp quản lý nhiều máy nhất quán, nhưng cũng tạo ra một khả năng tác động lớn: một playbook chạy bằng tài khoản có đặc quyền có thể cài bản vá, khởi động lại dịch vụ hoặc thay đổi quyền truy cập trên hàng trăm máy. Nếu thiếu quy trình bảo mật, chính khả năng tự động hóa ấy có thể biến một thay đổi nhỏ thành gián đoạn diện rộng hoặc khiến quyền truy cập cũ tiếp tục tồn tại sau khi người dùng rời nhóm.
+Infrastructure configuration automation with Ansible keeps many machines consistent, yet also concentrates operational impact: a single playbook running under a privileged account can install patches, restart services, or alter access rights across hundreds of hosts. Without security governance, that very automation can turn a small change into widespread downtime or allow stale access rights to persist long after someone leaves the team.
 
-Bài thuộc chương **Bảo mật** của lộ trình Ansible. Nội dung kết nối inventory, kết nối, playbook, modules, biến Jinja2, roles/collections, Ansible Vault, kiểm tra thay đổi trước khi chạy và vận hành nhiều máy một cách nhất quán. Trọng tâm gồm ba năng lực bổ sung cho nhau: **quản lý bản vá có kiểm soát**, **kiểm toán và truy vết thay đổi**, **thu hồi quyền tự động hóa khi không còn cần thiết**.
+This lesson belongs to the **Security** chapter of the Ansible learning path. It connects inventories, connections, playbooks, modules, Jinja2 variables, roles/collections, Ansible Vault, pre-run change verification, and consistent multi-host operations. Its focus spans three complementary capabilities: **controlled patch management**, **change auditing and traceability**, and **revoking automation access when no longer needed**.
 
-> **Nguyên tắc xuyên suốt:** Có quyền chạy Ansible không có nghĩa được phép thay đổi mọi host. Mỗi lần vá lỗi hoặc thu hồi quyền cần xác định **phạm vi, sự phê duyệt, thời điểm, người chịu trách nhiệm, bằng chứng thực thi và cách khôi phục**.
+> **Core principle:** Having permission to run Ansible does not mean being permitted to change every host. Every patch rollout or access revocation must define **scope, approval, timing, accountable owners, execution evidence, and recovery steps**.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Thiết kế chu trình vá lỗi từ kiểm kê, đánh giá rủi ro đến phê duyệt, triển khai theo đợt và xác minh.
-- Phân biệt cập nhật package thông thường, cập nhật được đánh dấu bảo mật và cài bản vá Windows theo danh mục.
-- Viết playbook vá Debian/Ubuntu, hệ dùng DNF và Windows với cơ chế kiểm soát phạm vi, xác thực điều kiện và reboot thích hợp.
-- Hiểu giới hạn của `--syntax-check`, `--check --diff`, `serial` và việc chỉ dựa vào trạng thái `changed`.
-- Thu thập chuỗi bằng chứng **Git/PR → phiên bản playbook/EE → AWX job → task/host → trạng thái sau triển khai**.
-- Bảo vệ log, Vault secrets và thông tin nhạy cảm trong kiểm toán.
-- Liệt kê các loại quyền cần thu hồi: RBAC trong AWX, API tokens, CI credentials, SSH keys, `sudo`, Vault password và quyền ở secret manager.
-- Thu hồi khóa SSH cụ thể bằng Ansible mà không vô tình xóa khóa quản trị khác.
-- Thiết kế quy trình khẩn cấp khi tài khoản tự động hóa bị lộ hoặc không còn được phép hoạt động.
+- Design a patching lifecycle from discovery and risk assessment through approval, phased rollout, and verification.
+- Distinguish general package updates, security-marked updates, and category-based Windows patching.
+- Write patching playbooks for Debian/Ubuntu, DNF-based systems, and Windows with scope controls, conditional checks, and appropriate reboots.
+- Understand the limits of `--syntax-check`, `--check --diff`, `serial`, and relying solely on `changed` status.
+- Collect an audit chain linking **Git/PR → playbook/EE version → AWX job → task/host → post-deployment state**.
+- Protect logs, Vault secrets, and sensitive data during auditing.
+- Inventory all access layers requiring revocation: AWX RBAC, API tokens, CI credentials, SSH keys, `sudo`, Vault passwords, and secret manager rights.
+- Revoke a specific SSH key with Ansible without accidentally removing other administrative keys.
+- Design an emergency workflow when an automation account is compromised or no longer authorized.
 
-## 2. Ba trụ cột liên quan thế nào?
+## 2. How Do the Three Pillars Connect?
 
 ```mermaid
 flowchart LR
-    A["Nguồn cấu hình mong muốn<br/>Git + PR + inventory"] --> B["Phê duyệt thay đổi"]
-    B --> C["Ansible áp dụng bản vá<br/>theo phạm vi/đợt"]
-    C --> D["Xác minh phiên bản,<br/>dịch vụ và sức khỏe"]
-    D --> E["Bằng chứng kiểm toán<br/>job ID + revision + kết quả"]
-    E --> F["Rà soát quyền định kỳ<br/>và thu hồi quyền dư"]
+    A["Desired state source<br/>Git + PR + inventory"] --> B["Change approval"]
+    B --> C["Ansible applies patches<br/>by scope/batch"]
+    C --> D["Verify versions,<br/>services, and health"]
+    D --> E["Audit evidence<br/>job ID + revision + results"]
+    E --> F["Periodic access review<br/>and stale access removal"]
     F --> A
 ```
 
-| Trụ cột | Câu hỏi trọng tâm | Rủi ro nếu bỏ qua |
+| Pillar | Central Question | Risk if Neglected |
 | --- | --- | --- |
-| **Patch management** | Máy nào có lỗ hổng, bản vá nào được áp dụng, khi nào, với tác động gì? | Lỗ hổng tồn đọng hoặc downtime do vá đồng loạt |
-| **Change audit** | Ai yêu cầu, ai phê duyệt, phiên bản mã nào đã chạy, host/task nào đổi? | Không thể giải thích hoặc điều tra một sự cố |
-| **Access revocation** | Ai/công cụ nào vẫn có thể khởi chạy và thực thi automation? | Tài khoản cũ hoặc token bị lộ vẫn có thể tác động hạ tầng |
+| **Patch management** | Which machines are vulnerable, which patches apply, when, and with what impact? | Lingering vulnerabilities or outages from simultaneous patching |
+| **Change audit** | Who requested, who approved, what code version ran, and which hosts/tasks changed? | Unable to explain or investigate an incident |
+| **Access revocation** | Which users or tools can still trigger and execute automation? | Former accounts or leaked tokens can still modify infrastructure |
 
-Ba quy trình không đồng nghĩa: **vá thành công không chứng minh hệ thống hết mọi lỗ hổng**; **job có log không chứng minh quyền truy cập tối thiểu**; **xóa một API token không bảo đảm các khóa SSH và credentials khác đã mất hiệu lực**.
+The three processes are not interchangeable: **successful patching does not prove a system has zero vulnerabilities**; **logged jobs do not prove least privilege**; **deleting one API token does not guarantee SSH keys and other credentials are invalidated**.
 
-## 3. Xác định phạm vi và trách nhiệm trước khi vá
+## 3. Scoping and Assigning Accountability Before Patching
 
-Một kế hoạch vá lỗi cần có bản kê đối tượng:
+A patching plan needs a target asset sheet:
 
-- **Asset:** hostname, nhóm inventory, môi trường, OS và phiên bản, ứng dụng/dịch vụ, chủ sở hữu.
-- **Phơi nhiễm:** máy có Internet, dịch vụ quan trọng, dữ liệu nhạy cảm, phụ thuộc vào load balancer/database.
-- **Bản vá:** advisory/CVE hoặc KB, mức độ nghiêm trọng, package và phiên bản dự kiến sau vá.
-- **Điều kiện:** repository/WSUS, kết nối, quyền nâng cấp, dung lượng, snapshot/backup, cửa sổ bảo trì.
-- **Tổ chức:** người đề xuất, reviewer, người phê duyệt, người theo dõi khi triển khai và người có quyền rollback.
+- **Assets:** hostname, inventory group, environment, OS and version, applications/services, and owner.
+- **Exposure:** Internet-facing machines, critical services, sensitive data, load balancer/database dependencies.
+- **Patches:** advisory/CVE or KB, severity, target packages, and expected post-patch versions.
+- **Prerequisites:** repositories/WSUS, connectivity, upgrade privileges, disk space, snapshots/backups, maintenance window.
+- **Governance:** requester, reviewer, approver, rollout monitor, and someone authorized to roll back.
 
-Đừng suy ra rằng vì một CVE nghiêm trọng nên **mọi host đều cần đúng một phiên bản package**. Khả năng ảnh hưởng phụ thuộc bản phát hành OS, tính năng đã bật, backport của vendor và môi trường ứng dụng. Hãy đối chiếu advisory của nhà cung cấp và kết quả quét lỗ hổng được phê duyệt.
+Never assume that because a CVE is critical, **every host needs the exact same package version**. Impact depends on OS release, enabled features, vendor backports, and application environment. Cross-check vendor advisories and approved vulnerability scanner findings.
 
-### Tách inventory theo môi trường và loại OS
+### Separating inventories by environment and OS type
 
 ```text
 ansible-security/
@@ -74,9 +74,9 @@ ansible-security/
     └── requirements.yml
 ```
 
-Đây là cấu trúc minh họa. Sử dụng **inventory staging thật thuộc quyền kiểm soát của nhóm** khi thực hành. Nếu đặt nhóm `debian_patch`, `rhel_patch`, `windows_patch` ở inventory, hãy bảo đảm chúng phản ánh OS của host và có owner; tên nhóm tự đặt không khiến Ansible tự nhận dạng OS.
+This is an illustrative layout. Use a **real staging inventory controlled by your team** when practicing. If you define `debian_patch`, `rhel_patch`, and `windows_patch` groups in your inventory, make sure they reflect actual host OSes and have clear owners; group names alone do not make Ansible detect OS types.
 
-Ví dụ `inventories/staging/hosts.yml`:
+Example `inventories/staging/hosts.yml`:
 
 ```yaml
 ---
@@ -96,64 +96,64 @@ all:
           ansible_host: 192.0.2.30
 ```
 
-Các địa chỉ `192.0.2.x` dành cho tài liệu, **không phải máy thật có thể kết nối**. Với Windows, còn phải khai báo `ansible_connection: ansible.builtin.winrm` hoặc `psrp` cùng giao thức, tài khoản và yêu cầu bảo mật riêng; không dùng cấu hình SSH Linux cho Windows một cách máy móc.
+`192.0.2.x` addresses are documentation-only IPs, **not reachable real machines**. For Windows, you must also configure `ansible_connection: ansible.builtin.winrm` or `psrp` with appropriate protocols, accounts, and security settings; never blindly reuse Linux SSH settings for Windows.
 
-## 4. Chu trình quản lý bản vá có kiểm soát
+## 4. Controlled Patch Management Lifecycle
 
-Một chu trình đầy đủ gồm:
+A complete lifecycle consists of:
 
-1. **Discover:** kiểm kê máy, phiên bản OS và các package/bản vá cần thiết.
-2. **Assess:** xác định CVE/KB, mức độ ưu tiên, rủi ro tương thích và phạm vi ảnh hưởng.
-3. **Plan:** chọn package/bản vá, phiên bản mục tiêu, danh sách host, cửa sổ bảo trì, điều kiện dừng và phục hồi.
-4. **Review:** đưa playbook, inventory, biến và kế hoạch thay đổi lên Git/PR; kiểm tra chính sách phê duyệt.
-5. **Preflight:** lint, syntax, xác nhận hosts, kiểm tra kết nối và dùng check mode ở nơi hỗ trợ.
-6. **Pilot:** vá máy thử nghiệm/canary, đo health checks, logs, metrics.
-7. **Rollout:** chạy theo đợt `serial` hoặc giới hạn host, theo dõi từng batch.
-8. **Verify:** xác minh phiên bản/package, reboot status, trạng thái dịch vụ và kết quả quét lỗ hổng.
-9. **Record:** lưu job ID, phiên bản mã/config, gói đã đổi, host, thời điểm, kết quả và sai lệch.
-10. **Close:** cập nhật change ticket, xử lý host thất bại, theo dõi exception và thu hồi quyền tạm thời.
+1. **Discover:** inventory machines, OS versions, and required packages/patches.
+2. **Assess:** evaluate CVEs/KBs, priority, compatibility risks, and blast radius.
+3. **Plan:** choose packages/patches, target versions, host lists, maintenance windows, stop conditions, and recovery steps.
+4. **Review:** submit playbook, inventory, variables, and change plan via Git/PR; verify approval gates.
+5. **Preflight:** run lint, syntax checks, confirm host lists, test connectivity, and use check mode where supported.
+6. **Pilot:** patch a test/canary machine and inspect health checks, logs, and metrics.
+7. **Rollout:** execute in batches using `serial` or host limits, monitoring every batch.
+8. **Verify:** check package versions, reboot status, service health, and vulnerability scan results.
+9. **Record:** store job ID, code/config revision, updated packages, hosts, timestamps, outcomes, and variances.
+10. **Close:** update change tickets, handle failed hosts, track exceptions, and revoke temporary access.
 
-**Không có một “lệnh vá tất cả” an toàn cho mọi loại host.** Dịch vụ có state như database, firewall, switch hoặc cluster có quorum đòi hỏi trình tự nâng cấp và rollback phù hợp với nền tảng. Một playbook dùng `serial: 1` mới chỉ hạn chế số host được chạy một lúc; nó chưa tự hiểu cân bằng tải, quorum hay khả năng phục hồi ứng dụng.
+**There is no universal "patch everything" command safe for every host.** Stateful services such as databases, firewalls, switches, or quorum-based clusters require platform-specific upgrade ordering and rollback procedures. A playbook with `serial: 1` only caps concurrent hosts; it does not understand load balancers, quorum, or application recovery.
 
-## 5. Kiểm kê và đánh giá trước khi áp dụng bản vá
+## 5. Inventory Discovery and Pre-Patch Assessment
 
-Trước khi thực thi thay đổi, có thể thu thập thông tin với các module:
+Before applying changes, gather package data using modules:
 
 ```yaml
 ---
-- name: Kiểm kê package và hệ điều hành Linux
+- name: Inventory Linux packages and operating system
   hosts: linux_patch_candidates
   gather_facts: true
   tasks:
-    - name: Thu thập thông tin package đã cài
+    - name: Collect installed package facts
       ansible.builtin.package_facts:
         manager: auto
 
-    - name: Báo loại hệ điều hành và số package đã được nhận diện
+    - name: Report OS type and discovered package count
       ansible.builtin.debug:
         msg:
           - "OS={{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
           - "Packages discovered={{ ansible_facts.packages | length }}"
 ```
 
-Inventory thử nghiệm phải có nhóm `linux_patch_candidates` nếu dùng ví dụ này. `package_facts` thu thập **các package đã cài**, không tự khẳng định package nào dễ bị tấn công hoặc bản vá nào bắt buộc. Dữ liệu package và versions là tài sản nội bộ cần kiểm soát quyền xem.
+Your test inventory must define `linux_patch_candidates` to run this example. `package_facts` collects **installed packages**; it does not automatically tell you which packages are vulnerable or which patches are mandatory. Package lists and versions are internal assets whose viewing access should be controlled.
 
-Việc đánh giá bản vá phải dựa thêm trên:
+Patch assessment must also incorporate:
 
-- Security advisories của distro/vendor và scanner được tổ chức chấp thuận.
-- Mức độ và khả năng khai thác, bao gồm host có phơi nhiễm Internet không.
-- Các gói bị hold, pin hoặc chính sách repository.
-- Kết quả preflight khả năng tương thích và kế hoạch kiểm thử sau cập nhật.
+- Distro/vendor security advisories and organization-approved scanners.
+- Severity and exploitability, including whether hosts are Internet-exposed.
+- Held/pinned packages and repository policies.
+- Compatibility preflight results and post-update test plans.
 
-Không đặt `security: true` cho APT với giả định nó giống DNF: các module và package manager có cơ chế lọc bản vá khác nhau.
+Do not pass `security: true` to APT assuming it works like DNF: package managers and Ansible modules implement patch filtering differently.
 
-## 6. Debian/Ubuntu: cập nhật package với `ansible.builtin.apt`
+## 6. Debian/Ubuntu: Updating Packages with `ansible.builtin.apt`
 
-Đối với Debian/Ubuntu, `ansible.builtin.apt` quản lý package và repository cache. Một thay đổi **thu hẹp phạm vi** hơn nâng cấp toàn bộ hệ điều hành có thể là cập nhật danh sách package được phê duyệt:
+On Debian/Ubuntu, `ansible.builtin.apt` manages packages and repository caches. A **narrower** change than upgrading the entire OS is updating an approved package list:
 
 ```yaml
 ---
-- name: Cập nhật package đã được phê duyệt trên Debian/Ubuntu
+- name: Update approved packages on Debian/Ubuntu
   hosts: debian_patch
   become: true
   gather_facts: true
@@ -167,15 +167,15 @@ Không đặt `security: true` cho APT với giả định nó giống DNF: các
       - openssh-server
 
   pre_tasks:
-    - name: Xác nhận đúng hệ OS và có phê duyệt thay đổi
+    - name: Confirm Debian OS family and change approval
       ansible.builtin.assert:
         that:
           - ansible_facts.os_family == "Debian"
           - patch_approved | bool
-        fail_msg: "Chỉ chạy trên Debian/Ubuntu sau khi phê duyệt."
+        fail_msg: "Run only on Debian/Ubuntu after approval."
 
   tasks:
-    - name: Cập nhật các package trong phạm vi
+    - name: Update scoped packages
       ansible.builtin.apt:
         name: "{{ patch_packages }}"
         state: latest
@@ -183,35 +183,35 @@ Không đặt `security: true` cho APT với giả định nó giống DNF: các
         cache_valid_time: 3600
       register: apt_patch_result
 
-    - name: Kiểm tra dấu hiệu hệ thống yêu cầu reboot
+    - name: Check whether system reboot marker exists
       ansible.builtin.stat:
         path: /var/run/reboot-required
       register: reboot_required_file
 
-    - name: In trạng thái tóm tắt không chứa bí mật
+    - name: Print summary status without secrets
       ansible.builtin.debug:
         msg:
           - "Patch task changed={{ apt_patch_result.changed }}"
           - "Reboot marker exists={{ reboot_required_file.stat.exists }}"
 ```
 
-### Cách đọc playbook
+### Reading the playbook
 
-- `hosts: debian_patch` giới hạn nhóm inventory; `serial: 1` xử lý từng host.
-- `max_fail_percentage: 0` yêu cầu dừng khi batch có host thất bại, không thay cho runbook xử lý host đang cập nhật dở.
-- `patch_approved: false` khiến ví dụ **mặc định không được phép áp dụng**. Chỉ người được ủy quyền mới cung cấp giá trị phê duyệt trong pipeline/change process; đây là cờ bảo vệ minh họa, không thay RBAC hoặc approval của tổ chức.
-- `state: latest` chọn phiên bản mới nhất **theo repository đang cấu hình** cho các package nêu tên; phụ thuộc của chúng cũng có thể thay đổi.
-- `update_cache` cập nhật metadata, `cache_valid_time` tránh làm mới quá thường xuyên.
-- `stat` tìm dấu hiệu reboot phổ biến ở một số Debian/Ubuntu; không phải cách kiểm tra reboot áp dụng cho mọi hệ Linux và mọi loại bản vá.
+- `hosts: debian_patch` scopes the inventory group; `serial: 1` processes one host at a time.
+- `max_fail_percentage: 0` halts the rollout if any host in a batch fails, though it does not replace runbooks for recovering a partially updated host.
+- `patch_approved: false` **blocks execution by default**. Only authorized pipelines/change workflows supply the approval value; this is an illustrative safety guard, not a substitute for organizational RBAC or formal approvals.
+- `state: latest` picks the newest version **available in configured repositories** for the named packages; their dependencies may also update.
+- `update_cache` refreshes metadata; `cache_valid_time` avoids refreshing too frequently.
+- `stat` checks a common Debian/Ubuntu reboot indicator; it is not universal across all Linux distros or patch types.
 
-**Thận trọng:** ví dụ này là cập nhật *package được chỉ định*, không bảo đảm chỉ cài bản vá bảo mật và cũng không bảo đảm xử lý hết CVE. Nếu cần `upgrade: safe`, `upgrade: full` hoặc `upgrade: dist`, hãy tìm hiểu khả năng thay đổi các package và dependency; đây là phạm vi lớn hơn và cần change approval riêng (xem tài liệu `ansible.builtin.apt` ở cuối bài).
+**Caution:** this example updates *named packages*; it neither guarantees only security patches are installed nor guarantees all CVEs are resolved. If you need `upgrade: safe`, `upgrade: full`, or `upgrade: dist`, understand their broader package/dependency impact and obtain separate change approval (see the `ansible.builtin.apt` docs at the end).
 
-### Khi nào reboot?
+### When to reboot?
 
-Không nên reboot mọi host vô điều kiện vì `apt_patch_result.changed` là `true`. Cần dựa vào dấu hiệu/khuyến cáo OS và yêu cầu ứng dụng. Sau khi có phê duyệt reboot riêng, một task điển hình là:
+Do not reboot every host unconditionally just because `apt_patch_result.changed` is `true`. Base reboots on OS indicators/advisories and application requirements. Once reboots are separately approved, a typical task is:
 
 ```yaml
-- name: Reboot Linux khi chính sách cho phép và OS yêu cầu
+- name: Reboot Linux when policy permits and OS requires it
   ansible.builtin.reboot:
     reboot_timeout: 1800
     post_reboot_delay: 15
@@ -220,15 +220,15 @@ Không nên reboot mọi host vô điều kiện vì `apt_patch_result.changed` 
     - reboot_required_file.stat.exists
 ```
 
-Đây là **một đoạn task bổ sung**, đặt sau task `stat` trong playbook Debian; `reboot_allowed` mặc định false. Module `ansible.builtin.reboot` chờ host khởi động lại và phản hồi, nhưng **không tự chứng minh ứng dụng đã khỏe mạnh**. Cần kiểm tra service, endpoint hoặc cluster riêng sau reboot.
+This is an **additional task snippet**, placed after the `stat` task in the Debian playbook; `reboot_allowed` defaults to false. `ansible.builtin.reboot` waits for the host to restart and respond, yet **does not prove the application is healthy**. Verify services, endpoints, or cluster state separately after rebooting.
 
-## 7. Hệ dùng DNF: lọc security updates
+## 7. DNF Systems: Filtering Security Updates
 
-Các hệ RHEL/Rocky/AlmaLinux/Fedora hoặc distro dùng DNF có module `ansible.builtin.dnf`. Khác với APT, DNF hỗ trợ tham số `security` để lọc các advisory được đánh dấu liên quan bảo mật khi cập nhật.
+RHEL/Rocky/AlmaLinux/Fedora and other DNF-based distros use `ansible.builtin.dnf`. Unlike APT, DNF supports a `security` parameter to filter updates to advisories tagged as security-related.
 
 ```yaml
 ---
-- name: Cập nhật security advisories theo DNF
+- name: Apply DNF security advisories
   hosts: rhel_patch
   become: true
   gather_facts: true
@@ -239,15 +239,15 @@ Các hệ RHEL/Rocky/AlmaLinux/Fedora hoặc distro dùng DNF có module `ansibl
     patch_approved: false
 
   pre_tasks:
-    - name: Chỉ chạy sau khi phê duyệt trên OS có DNF
+    - name: Run only after approval on DNF-based OS
       ansible.builtin.assert:
         that:
           - ansible_facts.pkg_mgr in ['dnf', 'dnf5']
           - patch_approved | bool
-        fail_msg: "Cần OS dùng DNF và phê duyệt bản vá."
+        fail_msg: "Requires a DNF-based OS and patch approval."
 
   tasks:
-    - name: Cập nhật package đã cài có security advisory
+    - name: Update installed packages with security advisories
       ansible.builtin.dnf:
         name: "*"
         state: latest
@@ -256,33 +256,33 @@ Các hệ RHEL/Rocky/AlmaLinux/Fedora hoặc distro dùng DNF có module `ansibl
         update_cache: true
       register: dnf_patch_result
 
-    - name: Tóm tắt kết quả cập nhật
+    - name: Summarize update transaction
       ansible.builtin.debug:
         msg: "Security patch transaction changed={{ dnf_patch_result.changed }}"
 ```
 
-Lưu ý:
+Notes:
 
-- `security: true` áp dụng cho `state: latest` và phụ thuộc vào **metadata/advisory của repository**. Nếu repository không cung cấp thông tin advisory chính xác, kết quả lọc có thể không phản ánh đầy đủ tình trạng bảo mật.
-- `update_only: true` chỉ cập nhật các package đã cài, không chủ động cài thêm mọi package mới; việc giải quyết dependency vẫn tuân theo hành vi package manager.
-- `name: "*"` có phạm vi toàn bộ package đã cài, sau đó mới được lọc theo `security`. Không dùng trên production khi chưa hiểu repository/policy.
-- Đối với hệ dùng DNF5, backend và mức hỗ trợ của module cụ thể phải phù hợp với bản `ansible-core`/distro đang sử dụng. Hãy kiểm tra `ansible-doc ansible.builtin.dnf` và playbook trên lab trước.
+- `security: true` applies with `state: latest` and relies on **repository advisory metadata**. If a repository lacks accurate advisory metadata, filtering may not reflect true security posture.
+- `update_only: true` updates only already-installed packages without proactively adding unrelated packages; dependency resolution still follows package manager rules.
+- `name: "*"` targets all installed packages before filtering by `security`. Never run it in production without understanding repository and patching policies.
+- For DNF5 systems, ensure module support matches your `ansible-core` and distro version. Check `ansible-doc ansible.builtin.dnf` and test playbooks in a lab first.
 
-`ansible.builtin.dnf` hỗ trợ check/diff mode cho những trường hợp được tài liệu hóa, nhưng **một kết quả mô phỏng không thay thế thử cài đặt trên một máy đại diện**; transaction thực tế vẫn có thể gặp lỗi repository, dependency, dung lượng hoặc post-install script.
+`ansible.builtin.dnf` supports check/diff mode in documented scenarios, yet **a simulated result does not replace testing on a representative machine**; live transactions can still hit repository, dependency, disk space, or post-install script failures.
 
-## 8. Windows: tìm và cài bản vá theo danh mục
+## 8. Windows: Searching and Installing Patches by Category
 
-Windows dùng `ansible.windows.win_updates` từ collection `ansible.windows`. Máy đích cần được chuẩn bị WinRM/PSRP, account phù hợp và Windows Update service (bao gồm WSUS nếu tổ chức dùng server quản lý bản vá).
+Windows uses `ansible.windows.win_updates` from the `ansible.windows` collection. Target machines need WinRM/PSRP, appropriate accounts, and the Windows Update service (including WSUS if your organization uses a patch management server).
 
-### Bước kiểm kê không cài đặt
+### Search-only discovery step
 
 ```yaml
 ---
-- name: Tìm bản vá Windows trên lab
+- name: Search Windows patches in lab
   hosts: windows_patch
   gather_facts: false
   tasks:
-    - name: Tìm security và critical updates chưa cài
+    - name: Search missing security and critical updates
       ansible.windows.win_updates:
         category_names:
           - SecurityUpdates
@@ -290,18 +290,18 @@ Windows dùng `ansible.windows.win_updates` từ collection `ansible.windows`. M
         state: searched
       register: available_updates
 
-    - name: Hiển thị số lượng bản vá tìm thấy
+    - name: Display count of found updates
       ansible.builtin.debug:
         msg: "Updates found={{ available_updates.found_update_count }}"
 ```
 
-`state: searched` chỉ tìm bản vá; đây là lựa chọn thích hợp khi lập kế hoạch. Máy được quản lý cần đúng tài khoản có quyền theo tài liệu của module, và policy Windows Update/WSUS có thể ảnh hưởng các bản vá trả về.
+`state: searched` only searches for patches, making it ideal for planning. Target machines require accounts with appropriate permissions per module docs, and Windows Update/WSUS policies govern which updates are returned.
 
-### Cài bản vá sau phê duyệt
+### Installing patches after approval
 
 ```yaml
 ---
-- name: Vá Windows theo từng host
+- name: Patch Windows hosts one at a time
   hosts: windows_patch
   gather_facts: false
   serial: 1
@@ -311,14 +311,14 @@ Windows dùng `ansible.windows.win_updates` từ collection `ansible.windows`. M
     patch_approved: false
 
   pre_tasks:
-    - name: Dừng nếu thay đổi chưa được phê duyệt
+    - name: Halt if change is not approved
       ansible.builtin.assert:
         that:
           - patch_approved | bool
-        fail_msg: "Chỉ cài Windows updates sau khi phê duyệt."
+        fail_msg: "Install Windows updates only after approval."
 
   tasks:
-    - name: Cài security và critical updates
+    - name: Install security and critical updates
       ansible.windows.win_updates:
         category_names:
           - SecurityUpdates
@@ -328,35 +328,35 @@ Windows dùng `ansible.windows.win_updates` từ collection `ansible.windows`. M
         reboot_timeout: 3600
       register: windows_patch_result
 
-    - name: Kiểm tra lại khả năng chạy Windows module
+    - name: Re-verify Windows module responsiveness
       ansible.windows.win_ping:
 
-    - name: Báo số update cài thành công
+    - name: Report count of installed updates
       ansible.builtin.debug:
         msg: "Updates installed={{ windows_patch_result.installed_update_count }}"
 ```
 
-**Khác biệt quan trọng với Linux:** `win_updates` có thể quản lý nhiều lần reboot bên trong cùng một task khi `reboot: true`. Không cần thêm một `win_reboot` mặc định cho mọi lần cập nhật. `reboot: true` không tương thích với cách chạy async của module; một lượt vá có thể mất nhiều thời gian. Nếu `reboot: false`, module có thể trả `reboot_required` và bạn phải có quy trình reboot riêng.
+**Key difference from Linux:** `win_updates` can handle multiple reboots inside a single task when `reboot: true`. You do not automatically need an extra `win_reboot` for every update cycle. `reboot: true` is incompatible with running the module asynchronously; a patch run can take a long time. With `reboot: false`, the module can return `reboot_required` so your workflow handles reboots separately.
 
-Module hỗ trợ check mode, trong trường hợp đó tương đương `state: searched`, **không có nghĩa đã kiểm thử quá trình cài/reboot thật**. Hãy kiểm tra tình trạng WSUS, dung lượng, snapshot, giờ bảo trì, nghiệp vụ và thời gian hệ thống khởi động lại trên staging trước khi mở rộng.
+The module supports check mode, acting equivalently to `state: searched`, which **does not test real installation or rebooting**. Verify WSUS state, disk space, snapshots, maintenance windows, business impact, and reboot durations on staging before scaling out.
 
-## 9. Triển khai từng đợt, kiểm tra sức khỏe và điều kiện dừng
+## 9. Batched Rollout, Health Checks, and Stop Conditions
 
-`serial` giúp giới hạn số host đồng thời:
+`serial` limits how many hosts run concurrently:
 
 ```yaml
 ---
-- name: Rollout thay đổi theo từng máy
+- name: Roll out changes one machine at a time
   hosts: staging_web
   serial: 1
   max_fail_percentage: 0
   gather_facts: false
 
   tasks:
-    - name: Kiểm tra Ansible kết nối được tới máy
+    - name: Verify Ansible can reach machine
       ansible.builtin.ping:
 
-    - name: Kiểm tra health endpoint của ứng dụng qua loopback host
+    - name: Check application health endpoint on loopback
       ansible.builtin.uri:
         url: http://127.0.0.1:8080/health
         status_code: 200
@@ -368,24 +368,24 @@ Module hỗ trợ check mode, trong trường hợp đó tương đương `state
       changed_when: false
 ```
 
-Ví dụ này **chỉ kiểm tra hậu điều kiện**, không có task vá. Ghép nó vào một workflow/role áp dụng bản vá và health check trên host phù hợp. URL `127.0.0.1:8080/health` là placeholder giả định ứng dụng lắng nghe trong cùng host; nếu health check chỉ khả dụng từ load balancer hoặc network khác, cần đổi cách kiểm tra.
+This example **checks postconditions only** and contains no patching tasks. Integrate it into a patching workflow/role with appropriate host-level health checks. `http://127.0.0.1:8080/health` is a placeholder assuming the app listens locally; if health checks run via a load balancer or another network path, adjust accordingly.
 
-Với cluster database, control plane hoặc ứng dụng nhiều bản sao:
+For database clusters, control planes, or multi-replica applications:
 
-- Chọn batch theo **quorum và khả năng chịu lỗi**, không chỉ số lượng host.
-- Rút một host khỏi load balancer nếu quy trình yêu cầu trước khi reboot.
-- Chỉ đưa host trở lại phục vụ sau khi test ứng dụng/replication thành công.
-- **Dừng rollout** nếu không đạt ngưỡng health, lỗi package, mất kết nối hoặc metrics xấu.
-- Có snapshot/backup và phương án roll back tương thích với dữ liệu thực tế.
+- Size batches based on **quorum and fault tolerance**, not arbitrary host counts.
+- Drain a host from load balancers before rebooting if required by procedure.
+- Return a host to service only after application/replication checks pass.
+- **Halt the rollout** on missed health thresholds, package failures, lost connectivity, or degraded metrics.
+- Maintain snapshots/backups and realistic data-compatible rollback plans.
 
-**Reboot thành công không chứng minh lỗ hổng đã hết.** Xác minh phiên bản package/kernel hoặc KB đã áp dụng, trạng thái dịch vụ và thông tin từ scanner/vendor sau đợt vá.
+**A clean reboot does not prove vulnerabilities are fixed.** Verify installed package/kernel or KB versions, service state, and post-patch scanner/vendor results.
 
-## 10. Preflight: kiểm tra thay đổi trước khi chạy
+## 10. Preflight: Checking Changes Before Execution
 
-Với một PR được đề xuất, nên có các bước:
+For a proposed PR, run checks such as:
 
 ```bash
-# Chạy trong repository đã chuẩn bị Ansible và inventory thật.
+# Run in a repository with Ansible and a real inventory prepared.
 git diff --check
 ansible-lint playbooks/patch-debian.yml
 
@@ -395,50 +395,50 @@ ansible-playbook -i inventories/staging/hosts.yml \
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/patch-debian.yml --list-hosts
 
-# Chỉ mô phỏng trên host thử nghiệm khi đã xác minh logic và có quyền.
+# Simulate on a test host only after verifying logic and authorization.
 ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/patch-debian.yml --check --diff \
   --limit ubuntu-lab-01
 ```
 
-Vì ví dụ Debian có cờ `patch_approved: false`, bước check mode sẽ **dừng tại assert** nếu chưa có giá trị được phê duyệt. Đừng bỏ assert chỉ để khiến CI xanh; xây dựng workflow kiểm tra riêng hoặc truyền **cờ chấp thuận chạy mô phỏng** trong lab được phép, và bảo đảm cờ đó không tự động kích hoạt production.
+Because the Debian example defaults `patch_approved: false`, check mode will **stop at the assertion** unless an approved value is passed. Never remove the assertion just to make CI green; build dedicated test workflows or pass a **simulation approval flag** scoped strictly to authorized labs, ensuring that flag can never auto-enable production.
 
-| Công cụ | Kiểm tra được | Không bảo đảm |
+| Tool | What It Checks | What It Does Not Guarantee |
 | --- | --- | --- |
-| `git diff --check` | Một số lỗi định dạng trong diff | Bản vá an toàn hay playbook đúng logic |
-| `ansible-lint` | Quy tắc chất lượng và một số lỗi cấu trúc | Dịch vụ chạy tốt sau vá |
-| `--syntax-check` | Lỗi cú pháp và phân giải playbook trong phạm vi hỗ trợ | Quyền và kết nối runtime |
-| `--list-hosts` | Phạm vi host theo inventory/limit | Host sẽ thật sự phản hồi khi chạy |
-| `--check` | Dự đoán thay đổi từ module hỗ trợ | Cài package/reboot/health thật |
-| `--diff` | Chi tiết trước/sau khi module hỗ trợ | Không phải mọi module đều có diff, có thể lộ secret |
+| `git diff --check` | Certain formatting issues in diffs | Patch safety or playbook logic correctness |
+| `ansible-lint` | Quality rules and structural errors | Services stay healthy after patching |
+| `--syntax-check` | Syntax and playbook parsing within supported scope | Runtime permissions and connectivity |
+| `--list-hosts` | Host scope per inventory/limit | Hosts will actually respond at runtime |
+| `--check` | Predicted changes from supporting modules | Real package installs, reboots, or health |
+| `--diff` | Before/after details when modules support it | Not all modules emit diffs; may expose secrets |
 
-**Cảnh báo:** task cố tình đặt `check_mode: false` có thể tác động thật dù playbook gọi với `--check`. Hãy rà soát logic trước khi mô phỏng. Khi có `register`, `when`, dependency tasks và dynamic includes, check mode có thể dự đoán khác thực tế.
+**Warning:** tasks explicitly setting `check_mode: false` can still make live changes even when the playbook runs with `--check`. Review logic before simulating. With `register`, `when`, task dependencies, and dynamic includes, check mode predictions can diverge from live execution.
 
-## 11. Kiểm toán thay đổi cần những nguồn bằng chứng nào?
+## 11. What Evidence Sources Are Needed for Change Auditing?
 
-Một chuỗi kiểm toán đủ tin cậy không chỉ là file log cuối cùng:
+A trustworthy audit chain is more than a single trailing log file:
 
 ```mermaid
 flowchart LR
-    R["Yêu cầu thay đổi / ticket"] --> P["Git PR<br/>review + approval"]
+    R["Change request / ticket"] --> P["Git PR<br/>review + approval"]
     P --> M["Commit SHA<br/>playbook + inventory"]
     M --> J["AWX/CI job ID<br/>actor + EE digest"]
     J --> E["Task/host events<br/>changed/failed"]
-    E --> V["Phiên bản package<br/>health + scanner"]
-    V --> A["Báo cáo và audit log<br/>lưu trữ đúng chính sách"]
+    E --> V["Package versions<br/>health + scanner"]
+    V --> A["Reports and audit logs<br/>retained per policy"]
 ```
 
-| Nguồn | Cung cấp gì | Giới hạn |
+| Source | What It Supplies | Limitations |
 | --- | --- | --- |
-| Change ticket | Lý do, mức độ rủi ro, thời gian, người chịu trách nhiệm | Không xác nhận lệnh thực tế đã chạy |
-| Git PR/commit | Diff của playbook, inventory và config mong muốn, reviewer | Merge không đồng nghĩa deploy |
-| CI/AWX Job | ID, launch type, thời điểm, EE/runtime và kết quả | Job successful có thể thiếu kiểm tra ứng dụng |
-| Task/host events | Host/task nào thay đổi, lỗi hoặc unreachable | Không phải mọi module trả danh sách package/CVE chi tiết |
-| Package manager/Windows Update | Transaction, lịch sử cài package/KB | Phụ thuộc log retention của máy đích |
-| Monitoring/vulnerability scanner | Health và tình trạng lỗ hổng sau vá | Scanner có thể trễ hoặc thiếu quyền/coverage |
-| Activity/audit stream | Ai đổi template, credential, schedule hoặc phân quyền | Không thay cho job event của bản vá |
+| Change ticket | Rationale, risk level, window, accountable owner | Does not verify actual commands executed |
+| Git PR/commit | Diff of playbooks, inventories, desired config, reviewers | Merging does not equal deployment |
+| CI/AWX Job | ID, launch type, timestamp, EE/runtime, outcome | A successful job may omit app-level verification |
+| Task/host events | Which hosts/tasks changed, failed, or were unreachable | Not every module returns detailed package/CVE lists |
+| Package manager/Windows Update | Transactions, package/KB install history | Depends on target host log retention |
+| Monitoring/vulnerability scanner | Post-patch health and vulnerability state | Scanners can lag or lack credentials/coverage |
+| Activity/audit stream | Who modified templates, credentials, schedules, or RBAC | Does not replace patch job events |
 
-Ví dụ các trường tối thiểu cho một bản ghi:
+Example minimal fields for an audit record:
 
 ```json
 {
@@ -456,19 +456,19 @@ Ví dụ các trường tối thiểu cho một bản ghi:
 }
 ```
 
-Đây là **schema ghi nhận minh họa**, không phải AWX API response thật. Không tạo dữ liệu giả này rồi xem là bằng chứng đã vá. Trường `source_revision`, `job_id` và kết quả xác minh phải lấy từ hệ thống thực trong từng lần chạy.
+This is an **illustrative record schema**, not an actual AWX API response. Never fabricate dummy records as patching proof. `source_revision`, `job_id`, and verification outputs must come from live systems per run.
 
-## 12. Kiểm toán bằng AWX/Automation Controller
+## 12. Auditing with AWX / Automation Controller
 
-Trong AWX, các đối tượng giúp điều tra thay đổi gồm:
+In AWX, objects aiding change investigation include:
 
-- **Job Template:** thiết lập cách chạy, Project, Inventory, Credential, Execution Environment và biến.
-- **Job instance:** một lần chạy cụ thể, có ID, thời gian, trạng thái, revision và thông tin launch.
-- **Job stdout/events:** chi tiết plays, tasks, hosts, trạng thái `ok`, `changed`, `failed`, `unreachable`.
-- **Activity Stream:** lịch sử thay đổi đối tượng quản trị AWX như Job Template, user, role, schedule hoặc credential (phạm vi và quyền xem tùy phiên bản).
-- **Notification records:** thông tin đã gửi cảnh báo thành công hay chưa; đây là dữ liệu riêng với job status.
+- **Job Template:** defines run settings, Project, Inventory, Credentials, Execution Environment, and variables.
+- **Job instance:** a specific execution with ID, timestamps, status, revision, and launch metadata.
+- **Job stdout/events:** detailed plays, tasks, hosts, and `ok`, `changed`, `failed`, `unreachable` statuses.
+- **Activity Stream:** audit history of administrative object changes in AWX such as Job Templates, users, roles, schedules, or credentials (scope and view rights vary by version).
+- **Notification records:** whether alerts were dispatched; distinct from job execution status.
 
-Các endpoint **đọc thông tin** thường gặp ở AWX API v2:
+Common **read-only** AWX API v2 endpoints:
 
 ```text
 GET /api/v2/jobs/
@@ -479,22 +479,22 @@ GET /api/v2/jobs/{id}/job_host_summaries/
 GET /api/v2/activity_stream/
 ```
 
-Muốn đánh giá một đợt vá, cần trả lời:
+To audit a patch rollout, answer:
 
-1. **Job ID nào** ứng với đợt đó và ai/điều gì launch nó?
-2. **SCM revision** và EE image/digest nào được dùng? Inventory và variables nào?
-3. **Những host nào** được chọn, host nào báo changed/failed/unreachable?
-4. **Sau job** có health check và kiểm tra phiên bản hoặc scanner result không?
-5. AWX Activity Stream có ghi thay đổi template/quyền/credentials trước khi chạy không?
+1. **Which Job ID** corresponds to that rollout, and who/what launched it?
+2. Which **SCM revision** and EE image/digest ran? Which inventory and variables applied?
+3. **Which hosts** were targeted, and which reported changed, failed, or unreachable?
+4. Were **post-job** health checks and package version or scanner checks recorded?
+5. Did the AWX Activity Stream show edits to templates, permissions, or credentials right before execution?
 
-Không xem `successful` là bằng chứng hoàn tất bản vá cho toàn bộ đội máy nếu một số host không thuộc inventory hoặc đã bị loại khỏi `--limit`. Hệ thống phải kiểm tra **coverage so với asset inventory** và những ngoại lệ không được vá.
+Never treat `successful` as proof that the entire fleet is patched if hosts were missing from inventory or excluded by `--limit`. Check **coverage against the asset inventory** and track unpatched exceptions.
 
-### Kiểm soát log và bằng chứng
+### Controlling logs and evidence
 
-Không dán nguyên output `--diff` của config có secrets lên pull request. Dùng `no_log: true` hoặc `diff: false` khi phù hợp:
+Never paste raw `--diff` output of secret-bearing configs into pull requests. Set `no_log: true` or `diff: false` as appropriate:
 
 ```yaml
-- name: Ghi cấu hình chứa secret
+- name: Write configuration containing secret
   ansible.builtin.template:
     src: secret.conf.j2
     dest: /etc/example-app/secret.conf
@@ -505,63 +505,63 @@ Không dán nguyên output `--diff` của config có secrets lên pull request. 
   diff: false
 ```
 
-Các tùy chọn này giúp hạn chế lộ dữ liệu từ Ansible, nhưng **không thay thế** bí mật được quản lý trong Vault/secret manager, kiểm soát artifact, hạn chế quyền đọc log, và chính sách retention.
+These options reduce data leakage from Ansible, yet **do not replace** managing secrets in Vault/secret managers, securing artifacts, restricting log read access, and enforcing retention policies.
 
-Với log tập trung:
+For centralized logging:
 
-- Gắn metadata change ticket, commit SHA, job ID, môi trường và phiên bản EE.
-- Chỉ log những dữ liệu cần thiết cho audit, tránh token, key hoặc output nhạy cảm.
-- Dùng phân quyền, encryption in transit/at rest, retention và backup theo chính sách.
-- Phân biệt **event của job**, **activity quản trị AWX**, **hệ điều hành** và **log ứng dụng**; một nguồn không đủ thay thế toàn bộ.
+- Attach change ticket ID, commit SHA, job ID, environment, and EE version metadata.
+- Log only fields necessary for auditing; omit tokens, keys, and sensitive outputs.
+- Enforce RBAC, encryption in transit/at rest, retention, and backups per policy.
+- Distinguish **job events**, **AWX admin activity**, **OS logs**, and **application logs**; no single source covers everything.
 
-## 13. Truy xuất quyền tự động hóa: không chỉ một SSH key
+## 13. Tracing Automation Access: More Than One SSH Key
 
-Quyền chạy Ansible có thể đến từ nhiều tầng:
+Access to run Ansible spans multiple layers:
 
-| Tầng | Ví dụ quyền/secret | Cần thu hồi ở đâu |
+| Layer | Example Privilege / Secret | Where to Revoke |
 | --- | --- | --- |
-| Danh tính con người | User SSO, tổ chức/team, group membership | Identity provider và AWX/Controller |
-| Quyền trong AWX | Execute trên Job Template, Use trên Credential, Admin trên Inventory | RBAC/role assignments, inheritance |
-| API access | OAuth token, integration token, application credential | AWX token/application quản trị |
-| CI/CD | Runner identity, pipeline secret, deploy key, service connection | Hệ CI/CD và secret manager |
-| SSH tới Linux | Public key trong `authorized_keys`, certificate, account | Trên managed host và CA/identity nếu áp dụng |
-| Quyền nâng cấp | `sudo`/`become`, group quản trị, PAM policy | Hệ điều hành/identity service |
-| Windows | Local/domain account, WinRM/PSRP rights, certificate | Windows/AD/Entra/identity service |
-| Vault | Vault password, key file, password client | Secret manager, Vault ID/password lifecycle |
-| Cloud/network | IAM role, API key, router account, token | Cloud IAM, thiết bị hoặc nền tảng liên quan |
-| Schedule/workflow | Job Template schedule, event trigger, webhook | AWX, CI, event-driven automation |
-| Execution environment | Registry pull permission, runtime service account | Registry/container runtime/automation platform |
+| Human identity | SSO user, org/team membership, groups | Identity provider and AWX/Controller |
+| AWX permissions | Execute on Job Template, Use on Credential, Admin on Inventory | RBAC/role assignments and inheritance |
+| API access | OAuth tokens, integration tokens, application credentials | AWX token/application management |
+| CI/CD | Runner identities, pipeline secrets, deploy keys, service connections | CI/CD platform and secret manager |
+| Linux SSH | Public keys in `authorized_keys`, certificates, accounts | Managed hosts and CA/identity provider if used |
+| Escalation rights | `sudo`/`become`, admin groups, PAM policies | OS / identity service |
+| Windows | Local/domain accounts, WinRM/PSRP rights, certificates | Windows / AD / Entra / identity service |
+| Vault | Vault passwords, key files, password clients | Secret manager, Vault ID/password lifecycle |
+| Cloud/network | IAM roles, API keys, router accounts, tokens | Cloud IAM, network devices, or related platforms |
+| Schedules/workflows | Job Template schedules, event triggers, webhooks | AWX, CI, event-driven automation |
+| Execution environment | Registry pull rights, runtime service accounts | Registry / container runtime / automation platform |
 
-Một người có thể bị xóa khỏi team nhưng **vẫn có quyền qua vai trò cấp Organization**, hoặc token vẫn còn hiệu lực. Tương tự, xóa thông tin credential khỏi AWX không làm public key biến mất khỏi `authorized_keys` của hàng trăm máy.
+Someone removed from a team may **still hold access via Organization-level roles**, or still have an active token. Likewise, deleting a credential from AWX does not remove its public key from `authorized_keys` across hundreds of hosts.
 
-**Thu hồi quyền là một chuỗi thao tác có xác minh**, không phải một nút “Remove user” duy nhất.
+**Access revocation is a verified multi-step workflow**, not a single "Remove user" button.
 
-## 14. Nguyên tắc thu hồi: xác định scope, vô hiệu hóa và chứng minh
+## 14. Revocation Principles: Scope, Disable, and Prove
 
-Khi nhân sự rời dự án, tài khoản dịch vụ bị lộ hoặc thay CI system, quy trình nên là:
+When personnel leave a project, a service account is compromised, or a CI platform changes, follow this sequence:
 
-1. **Xác định danh tính:** user/service account, token IDs, SSH public key fingerprint, credential IDs, scopes.
-2. **Lập bản đồ quyền:** quyền trực tiếp, quyền kế thừa qua Team/Organization, quyền trên OS, cloud, Git, secrets.
-3. **Đánh giá phụ thuộc:** schedules, jobs đang chạy, pipelines, webhook, ứng dụng phụ thuộc credential.
-4. **Dừng đường kích hoạt mới:** tắt/cập nhật schedule, token, CI integration theo thẩm quyền.
-5. **Thu hồi từng loại quyền:** RBAC, OAuth tokens, SSH keys, sudo/WinRM, secret manager, cloud IAM.
-6. **Xoay vòng bí mật:** nếu credential có thể đã bị xem/sao chép; không chỉ xóa bản lưu trong UI.
-7. **Xác minh:** không thể launch job/đăng nhập bằng danh tính cũ và các dịch vụ hợp lệ vẫn hoạt động.
-8. **Ghi bằng chứng:** ai phê duyệt, loại quyền, asset, thời điểm, kết quả và ngoại lệ.
+1. **Identify the principal:** user/service account, token IDs, SSH public key fingerprints, credential IDs, scopes.
+2. **Map all permissions:** direct grants, inherited Team/Organization roles, OS, cloud, Git, and secret rights.
+3. **Assess dependencies:** schedules, active jobs, pipelines, webhooks, applications relying on the credential.
+4. **Stop new triggers:** disable/update schedules, tokens, and CI integrations as authorized.
+5. **Revoke each access tier:** RBAC, OAuth tokens, SSH keys, sudo/WinRM, secret managers, cloud IAM.
+6. **Rotate secrets:** if credentials may have been viewed or copied—never merely delete UI records.
+7. **Verify:** confirm the old identity can no longer launch jobs or log in, while legitimate services still function.
+8. **Record evidence:** approver, permission types, assets, timestamp, outcome, and exceptions.
 
-**Vấn đề thời gian:** xóa token có thể ngăn request mới, nhưng không chắc dừng một job đã chạy hoặc phiên SSH đang tồn tại. Khi có dấu hiệu lộ quyền nghiêm trọng, cần quy trình xử lý sự cố: chặn phiên đang hoạt động theo chính sách, xem logs, đánh giá ảnh hưởng và khôi phục service hợp lệ.
+**Timing matters:** deleting a token stops new requests, yet does not necessarily terminate an in-flight job or open SSH session. For severe exposure, apply incident procedures: terminate active sessions per policy, review logs, assess impact, and restore valid services.
 
-Đừng bắt đầu thu hồi bằng cách xóa ngay **credential duy nhất mà Ansible đang cần để kết nối và thu hồi quyền trên managed host**. Nếu làm vậy, đội vận hành có thể tự khóa đường xử lý. Hãy chuẩn bị một đường quản trị thay thế được cấp phép và kiểm tra được.
+Never begin revocation by deleting **the sole credential Ansible needs to connect and remove access on managed hosts**. Doing so can lock out your remediation channel. Prepare and verify an independent authorized administrative path first.
 
-## 15. Thu hồi một SSH public key cụ thể bằng Ansible
+## 15. Revoking a Specific SSH Public Key with Ansible
 
-Module `ansible.posix.authorized_key` thuộc collection `ansible.posix`, cho phép thêm hoặc xóa SSH key của một user. Nó đặc biệt hữu ích khi thu hồi quyền automation trên nhiều Linux hosts.
+`ansible.posix.authorized_key` from the `ansible.posix` collection adds or removes SSH keys for a user. It is particularly helpful when revoking automation access across many Linux hosts.
 
-Ví dụ `playbooks/revoke-ssh-key.yml`:
+Example `playbooks/revoke-ssh-key.yml`:
 
 ```yaml
 ---
-- name: Thu hồi đúng một SSH public key không còn được phép
+- name: Revoke one specific unauthorized SSH public key
   hosts: ssh_revoke_targets
   become: true
   gather_facts: false
@@ -573,16 +573,16 @@ Ví dụ `playbooks/revoke-ssh-key.yml`:
     revoked_public_key: "ssh-ed25519 AAAA_PLACEHOLDER_PUBLIC_KEY revoked-example"
 
   pre_tasks:
-    - name: Yêu cầu quyết định thu hồi được phê duyệt
+    - name: Require approved revocation decision
       ansible.builtin.assert:
         that:
           - revoke_approved | bool
           - revoked_account | length > 0
           - revoked_public_key.startswith('ssh-ed25519 ')
-        fail_msg: "Không thu hồi khóa khi chưa có phê duyệt."
+        fail_msg: "Do not revoke keys without approval."
 
   tasks:
-    - name: Xóa đúng public key khỏi authorized_keys của user
+    - name: Remove the exact public key from user authorized_keys
       ansible.posix.authorized_key:
         user: "{{ revoked_account }}"
         key: "{{ revoked_public_key }}"
@@ -590,17 +590,17 @@ Ví dụ `playbooks/revoke-ssh-key.yml`:
         exclusive: false
 ```
 
-**Ví dụ không thể sử dụng nguyên xi:** `AAAA_PLACEHOLDER_PUBLIC_KEY` không phải khóa SSH hợp lệ. Trong môi trường được cấp quyền, nhập **toàn bộ public key thật đã xác minh fingerprint** từ nguồn được duyệt, không tự suy từ comment hay tên người dùng.
+**Example cannot run verbatim:** `AAAA_PLACEHOLDER_PUBLIC_KEY` is not a valid SSH key. In an authorized environment, provide **the complete real public key with verified fingerprint** from an approved source—never guess from comments or usernames.
 
-Vì sao cấu hình quan trọng:
+Why these settings matter:
 
-- `state: absent` chỉ định gỡ một key; tránh dùng các lệnh shell thiếu kiểm soát xóa cả file.
-- `exclusive: false` giúp tránh thao tác loại bỏ các khóa khác do cùng module quản lý. Mặc định `exclusive` có thể thay đổi theo phiên bản; **luôn chỉ rõ** khi thu hồi từng key.
-- `user: deploy_bot` xác định tài khoản Linux chứa `authorized_keys`, không phải user AWX hay người phê duyệt.
-- `serial: 1` giảm phạm vi tác động và giúp kiểm tra không mất đường quản trị.
-- Cần **một credential quản trị độc lập** đủ quyền trên host; nếu chính credential đang dùng bị thu hồi, lượt Ansible sau có thể mất kết nối.
+- `state: absent` removes a single key, avoiding error-prone shell commands that wipe the entire file.
+- `exclusive: false` prevents removing other keys managed outside this task. The default behavior of `exclusive` can vary across versions; **always state it explicitly** when revoking individual keys.
+- `user: deploy_bot` specifies the Linux account owning `authorized_keys`, not an AWX username or approver.
+- `serial: 1` limits blast radius and helps ensure management access is not lost fleet-wide.
+- Requires **an independent administrative credential** with host access; if the playbook uses the same key it removes, subsequent Ansible runs may lose connectivity.
 
-Trước khi chạy thật:
+Before live execution:
 
 ```bash
 ansible-galaxy collection list
@@ -613,65 +613,65 @@ ansible-playbook -i inventories/staging/hosts.yml \
   playbooks/revoke-ssh-key.yml --list-hosts
 ```
 
-Sau phê duyệt, test trên một host staging, xác minh khóa đã mất khỏi `authorized_keys` và **đường quản trị còn lại vẫn hoạt động** trước khi triển khai rộng. Việc xóa public key không tự làm một session SSH **đang mở** lập tức kết thúc.
+After approval, test on a single staging host, confirm the key is gone from `authorized_keys`, and verify **remaining management access still works** before expanding. Removing a public key does not immediately terminate an **already open** SSH session.
 
-### Nếu muốn thu hồi cả tài khoản?
+### What if an entire account must be retired?
 
-Không xóa tài khoản ngay nếu có file, cron job, systemd services hay nhiệm vụ đang phụ thuộc nó. Các lựa chọn gồm khóa account, hết hạn account, thu hồi sudo, chuyển ownership, cập nhật service và cuối cùng mới xóa khi đã kiểm soát tác động. Mỗi bước cần playbook/role và chính sách kiểm chứng riêng.
+Do not delete an account immediately if files, cron jobs, systemd services, or tasks depend on it. Options include locking the account, expiring it, revoking sudo, transferring file ownership, updating services, and deleting only after dependencies are cleared. Each step requires dedicated playbooks/roles and verification.
 
-## 16. Thu hồi quyền trong AWX/Automation Controller
+## 16. Revoking Access in AWX / Automation Controller
 
-AWX dùng **Role-Based Access Control (RBAC)**. Một user có thể nhận quyền trực tiếp trên Job Template hoặc thông qua Team/Organization. Để thực sự cắt khả năng khởi chạy automation:
+AWX uses **Role-Based Access Control (RBAC)**. Users may hold direct permissions on Job Templates or inherit them through Teams and Organizations. To cut off automation launch capabilities completely:
 
-1. Liệt kê resource và role user đang có, bao gồm quyền **Execute**, **Admin**, **Use credential** và vai trò kế thừa.
-2. Xóa role assignment trực tiếp và membership của team không còn phù hợp.
-3. Kiểm tra user có role cấp Organization hoặc System Administrator/Auditor hay không.
-4. Rà soát các service accounts hoặc machine identities tạo job bằng API thay vì UI.
-5. Kiểm tra lại bằng tài khoản quyền thấp hoặc danh tính đã bị thu hồi theo quy trình test được phê duyệt, không sử dụng tài khoản production trong test giả lập.
+1. List all resources and roles held by the user, including **Execute**, **Admin**, **Use credential**, and inherited roles.
+2. Remove direct role assignments and stale team memberships.
+3. Check for Organization-level roles or System Administrator/Auditor assignments.
+4. Audit service accounts or machine identities launching jobs via API instead of the UI.
+5. Verify using a low-privilege or revoked test identity under approved test procedures—never use production accounts for mock tests.
 
-AWX có thay đổi mô hình RBAC qua từng phiên bản; một số phiên bản có **DAB RBAC** với endpoint role assignments riêng, trong khi hệ cũ dùng API role association. **Đừng áp dụng cứng endpoint xóa role của một bản AWX sang bản khác** khi chưa xem API browser/tài liệu chính hệ thống đang chạy.
+AWX RBAC models have evolved across versions; newer releases may use **DAB RBAC** with dedicated role-assignment endpoints, while older versions use API role associations. **Never hardcode role-removal endpoints from one AWX version onto another** without checking the running system's API browser or docs.
 
-### Xóa role không đồng nghĩa xóa credential
+### Removing a role does not remove a credential
 
-Một credential có thể đang được nhiều Job Templates hợp lệ dùng chung. Thu hồi quyền **một user** không nhất thiết phải xóa credential chung; nếu secret đã lộ hoặc người đó từng đọc được secret qua kênh khác, cần **rotate secret** và cập nhật những job hợp lệ. Ngược lại, chỉ đổi mật khẩu trong credential mà vẫn giữ quyền Execute/Admin quá rộng cũng chưa hoàn thành thu hồi.
+One credential may be shared by multiple legitimate Job Templates. Revoking **one user's** access does not necessarily mean deleting a shared credential; if the secret was exposed or that user could read it through another path, **rotate the secret** and update legitimate jobs. Conversely, changing only a credential's password while leaving broad Execute/Admin roles intact fails to complete revocation.
 
-## 17. Thu hồi AWX API tokens và quyền CI
+## 17. Revoking AWX API Tokens and CI Permissions
 
-Token có thể cho phép launch job mà không cần người dùng bấm UI. Khi token bị lộ, không còn chủ sở hữu hoặc không còn mục đích sử dụng:
+Tokens can launch jobs without interactive UI login. When a token is leaked, unowned, or no longer needed:
 
-- Xác định token ID, ứng dụng liên quan, user owner, scope (`read`/`write`) và jobs gần đây được khởi tạo.
-- Vô hiệu hóa hoặc xóa token từ cơ chế quản trị AWX được phê duyệt.
-- Kiểm tra token cũ không còn truy cập API; không in token thật vào log hoặc chụp màn hình.
-- Xoay vòng credentials bên ngoài nếu token được sử dụng cùng secrets khác.
-- Kiểm tra pipeline đã chuyển sang identity mới và quyền tối thiểu.
+- Identify token ID, associated application, owner user, scope (`read`/`write`), and recently triggered jobs.
+- Disable or delete the token via approved AWX administration mechanisms.
+- Confirm the old token no longer authenticates to the API; never print real tokens in logs or screenshots.
+- Rotate external credentials if the token operated alongside other secrets.
+- Verify pipelines have migrated to a new least-privilege identity.
 
-AWX API v2 hỗ trợ **DELETE** resource `/api/v2/tokens/{id}/` để thu hồi token theo ID khi caller có quyền, ngoài các cơ chế revoke OAuth tương ứng. Đây là **thao tác phá hủy quyền truy cập**, không có lệnh DELETE thực thi trong bài học; người vận hành phải chọn chính xác token ID và người có quyền theo change procedure.
+AWX API v2 supports **DELETE** on `/api/v2/tokens/{id}/` to revoke a token by ID when the caller is authorized, alongside corresponding OAuth revocation mechanisms. This is a **destructive access change**, so no live DELETE command is given here; operators must confirm exact token IDs and follow change procedures.
 
-Với CI/CD, việc thu hồi cần đi xa hơn AWX:
+For CI/CD, revocation reaches beyond AWX:
 
-| Vị trí | Ví dụ cần thay đổi |
+| System | Example Changes Needed |
 | --- | --- |
-| Git provider | Revoke deploy key, app installation/token, branch permissions |
-| CI/CD | Xóa hoặc rotate secrets, thay service connection, chặn runner/workflow cũ |
-| Secret manager | Thu hồi policy/role, token lease, rotate mật khẩu/keys đã chia sẻ |
-| Container registry | Thu hồi quyền pull/push image EE không còn được phép |
-| Managed hosts | Gỡ public keys, hạn chế account và sudoers/WinRM |
-| Cloud/Network | Revoke IAM role, API token, thiết bị quản trị |
-| AWX | RBAC, OAuth/API token, schedule, credentials, webhooks |
+| Git provider | Revoke deploy keys, app installations/tokens, branch permissions |
+| CI/CD | Delete or rotate secrets, replace service connections, block legacy runners/workflows |
+| Secret manager | Revoke policies/roles, token leases, rotate shared passwords/keys |
+| Container registry | Revoke pull/push rights for unauthorized EE images |
+| Managed hosts | Remove public keys, restrict accounts and sudoers/WinRM |
+| Cloud/Network | Revoke IAM roles, API tokens, device admin accounts |
+| AWX | RBAC, OAuth/API tokens, schedules, credentials, webhooks |
 
-**Vô hiệu hóa một schedule khác với thu hồi quyền execute.** Người có quyền vẫn có thể launch thủ công hoặc qua API nếu RBAC/token chưa thay đổi.
+**Disabling a schedule is not the same as revoking execute access.** Authorized users or API tokens can still trigger runs manually or via CI until RBAC and tokens are updated.
 
-## 18. Ansible Vault: rekey khác rotation của secret
+## 18. Ansible Vault: Rekeying Differs from Secret Rotation
 
-Ansible Vault bảo vệ nội dung mã hóa khi lưu trong Git. Tuy nhiên, phải phân biệt:
+Ansible Vault protects encrypted contents stored in Git. Distinguish clearly between:
 
-| Hành động | Kết quả | Không tự làm gì? |
+| Action | Result | What It Does Not Do Automatically |
 | --- | --- | --- |
-| `ansible-vault rekey` | Đổi mật khẩu/khóa dùng mã hóa file Vault | Không đổi mật khẩu SSH/DB/API đang nằm bên trong file |
-| Rotate password/API key thực tế | Thay secret được hệ thống đích chấp nhận | Không tự cập nhật mọi Vault file và CI credential |
-| Cập nhật Vault file và CI secret | Đồng bộ dữ liệu mới cho job hợp lệ | Không tự thu hồi quyền người dùng hoặc token khác |
+| `ansible-vault rekey` | Changes the password/key encrypting the Vault file | Does not change SSH/DB/API passwords stored inside the file |
+| Rotate actual password/API key | Replaces the secret accepted by the target system | Does not update every Vault file or CI credential automatically |
+| Update Vault file and CI secrets | Syncs the new secret for legitimate jobs | Does not revoke users or other tokens |
 
-Ví dụ cú pháp rekey trong môi trường được phép:
+Example rekey syntax in an authorized environment:
 
 ```bash
 ansible-vault rekey \
@@ -680,169 +680,169 @@ ansible-vault rekey \
   group_vars/all/vault.yml
 ```
 
-**Chỉ là ví dụ thao tác thay đổi file đã mã hóa.** Kiểm tra phiên bản Ansible, cách cấp Vault IDs và vị trí file trước khi thực thi. Sau rekey, các pipelines cần được cấu hình nhận mật khẩu Vault mới; nếu không, chúng sẽ mất khả năng đọc dữ liệu mã hóa. Không đặt Vault password trong CLI argument, Git hoặc stdout.
+**Example only showing how to re-encrypt an encrypted file.** Verify Ansible version, Vault ID delivery, and file paths before running. After rekeying, pipelines must be updated with the new Vault password; otherwise they lose access to read encrypted data. Never put Vault passwords in CLI arguments, Git, or stdout.
 
-Nếu một service account bị lộ mật khẩu SSH, bạn phải thay **mật khẩu SSH thật** ở identity system rồi cập nhật bí mật mà Ansible dùng. Chỉ rekey Vault sẽ không khiến mật khẩu SSH cũ mất hiệu lực trên managed node.
+If a service account's SSH password leaked, change the **actual SSH password** in the identity system and update the secret Ansible reads. Rekeying Vault alone leaves the old SSH password valid on managed nodes.
 
-## 19. Quy trình ứng phó khi quyền automation bị lộ
+## 19. Incident Response When Automation Credentials Are Compromised
 
-Một tình huống khẩn cấp có thể cần hành động nhanh nhưng vẫn truy vết:
+Emergencies demand speed without losing auditability:
 
 ```mermaid
 flowchart TD
-    A["Phát hiện token/key/credential<br/>có nguy cơ bị lộ"] --> B["Ghi nhận incident<br/>và phạm vi nghi ngờ"]
-    B --> C["Chặn đường kích hoạt mới<br/>token, schedule, CI"]
-    C --> D["Bảo toàn bằng chứng<br/>job logs, activity, access logs"]
-    D --> E["Thu hồi quyền tại nguồn<br/>RBAC, SSH, IAM, secrets"]
-    E --> F["Rotate secrets và cấp<br/>identity thay thế có kiểm soát"]
-    F --> G["Xác minh access cũ thất bại<br/>dịch vụ hợp lệ vẫn ổn"]
-    G --> H["Theo dõi và cập nhật<br/>incident/change record"]
+    A["Suspected leak of token/key/credential"] --> B["Log incident<br/>and suspected scope"]
+    B --> C["Block new triggers<br/>tokens, schedules, CI"]
+    C --> D["Preserve evidence<br/>job logs, activity, access logs"]
+    D --> E["Revoke access at source<br/>RBAC, SSH, IAM, secrets"]
+    E --> F["Rotate secrets and issue<br/>controlled replacement identity"]
+    F --> G["Verify old access fails<br/>valid services remain healthy"]
+    G --> H["Monitor and update<br/>incident/change record"]
 ```
 
-Một số biện pháp cần phối hợp chặt với đội bảo mật/ứng cứu:
+Actions requiring close coordination with security/incident response teams:
 
-- Nếu token đang bị khai thác, việc **ngăn truy cập mới ngay** có thể ưu tiên hơn thu thập đầy đủ mọi log; quy trình tổ chức quyết định trình tự.
-- Bảo toàn job history, API access logs, Git/CI audit logs và bản ghi thay đổi quyền trước khi retention/cleanup xóa chúng.
-- Xác định những jobs đã chạy trong thời gian nghi ngờ và các host có thể bị tác động, kiểm tra drift/IOC theo công cụ phòng thủ của tổ chức.
-- Không xóa tài khoản hoặc image vô điều kiện khiến mất chứng cứ cần điều tra.
-- Có thể cần hủy phiên đang hoạt động, vô hiệu hóa host account hoặc cô lập runner bên cạnh việc revoke token.
+- When a token is actively exploited, **blocking new access immediately** may take priority over full log collection; follow your organization's order of operations.
+- Preserve job history, API access logs, Git/CI audit logs, and permission-change logs before retention cleanup deletes them.
+- Identify jobs executed during the exposure window and potentially impacted hosts; check for drift or IOCs with security tooling.
+- Never delete accounts or images blindly in ways that destroy forensic evidence.
+- Terminate active sessions, disable host accounts, or isolate runners alongside revoking tokens when warranted.
 
-**Thu hồi xong không đồng nghĩa hệ thống đã sạch.** Nếu quyền bị lộ đã dùng để thay đổi cấu hình, phải đánh giá trạng thái máy và triển khai lại cấu hình đáng tin cậy hoặc phục hồi theo playbook ứng phó được phê duyệt.
+**Completing revocation does not mean the system is clean.** If compromised privileges altered host configurations, assess machine state and re-apply trusted configurations or recover per approved incident playbooks.
 
-## 20. Tình huống thực tế: vá 30 máy và thu hồi deploy bot cũ
+## 20. Practical Scenario: Patching 30 Machines and Retiring an Old Deploy Bot
 
-Giả sử đội vận hành cần cập nhật các package quan trọng trên **30 máy staging Linux**, đồng thời thay thế một CI bot cũ `deploy_bot_old` bằng bot mới có quyền tối thiểu.
+Suppose an operations team must update critical packages on **30 Linux staging machines** while replacing a legacy CI bot `deploy_bot_old` with a new least-privilege bot.
 
-### Trước thay đổi
+### Before the change
 
-- Tạo change record, inventory chính xác 30 host và danh sách package/advisory.
-- Rà soát Git/PR: playbook vá, biến `patch_approved`, logic reboot/health, quyền CI.
-- Dựng bot mới; xác nhận bot mới kết nối staging và AWX Job Template theo nguyên tắc least privilege.
-- Xác định public key fingerprint, AWX API token, CI secret, Vault references và lịch chạy của bot cũ.
+- Open a change record with the exact inventory of 30 hosts and package/advisory list.
+- Review Git/PRs: patching playbook, `patch_approved` variable, reboot/health logic, CI rights.
+- Provision the new bot; verify it connects to staging and the AWX Job Template under least privilege.
+- Inventory the legacy bot's public key fingerprint, AWX API token, CI secrets, Vault references, and schedules.
 
-### Trong cửa sổ thay đổi
+### During the change window
 
-1. Chạy lint/syntax/`--list-hosts`, xác nhận tên 30 host.
-2. Vá một máy canary với `--limit` và health checks sau reboot.
-3. Triển khai theo batch, dừng nếu health hoặc package transaction không đạt.
-4. Kiểm tra lỗ hổng và service, ghi lại các host chưa vá được.
-5. Tắt schedule/tokens của bot cũ, chuyển pipeline sang bot mới.
-6. Thu hồi `authorized_keys` của bot cũ trên các host sau khi đã kiểm tra đường truy cập thay thế.
-7. Rà soát sudo, AWX RBAC, cloud IAM, registry và secret manager; rotate các bí mật có nguy cơ lộ.
+1. Run lint, syntax checks, and `--list-hosts`, confirming all 30 hostnames.
+2. Patch one canary host using `--limit` and run post-reboot health checks.
+3. Roll out in batches, stopping on health or package transaction failures.
+4. Verify vulnerability posture and services; record any unpatched hosts.
+5. Disable the legacy bot's schedules/tokens and cut pipelines over to the new bot.
+6. Revoke the legacy bot's `authorized_keys` across hosts after confirming alternate access works.
+7. Audit sudo, AWX RBAC, cloud IAM, registry, and secret manager rights; rotate any potentially exposed secrets.
 
-### Sau thay đổi
+### After the change
 
-Ghi nhận tối thiểu:
+Minimum verification records:
 
-| Cần xác nhận | Bằng chứng dự kiến |
+| Verification Item | Expected Evidence |
 | --- | --- |
-| Đủ 30 host trong phạm vi? | So khớp asset inventory với AWX job/host summaries |
-| Bản vá thực sự đã cài? | Package/KB versions và scanner hoặc vendor verification |
-| Dịch vụ phục hồi? | Health endpoints, metrics, alert status |
-| AI đã phê duyệt? | Change record và PR reviewers, launch identity |
-| Bot cũ còn launch job? | RBAC/token check cho identity cũ |
-| Bot cũ còn SSH được? | Kiểm tra key/account theo phương pháp được ủy quyền |
-| Bot mới hoạt động? | Job thử trên staging với quyền tối thiểu |
-| Có host/secret nào ngoại lệ? | Exception list, owner và thời hạn xử lý |
+| All 30 hosts covered? | Reconcile asset inventory against AWX job/host summaries |
+| Patches actually installed? | Package/KB versions and scanner or vendor verification |
+| Services recovered? | Health endpoints, metrics, alert status |
+| Who approved? | Change record, PR reviewers, launch identity |
+| Can old bot still launch jobs? | RBAC/token checks on legacy identity |
+| Can old bot still SSH? | Authorized verification of key/account denial |
+| Does new bot work? | Test job on staging under least privilege |
+| Any host/secret exceptions? | Exception list, owner, and remediation deadline |
 
-Nếu bot cũ không launch được AWX Job Template nhưng vẫn còn khóa SSH trên 30 máy, **thu hồi chưa hoàn tất**. Nếu 28 máy đã vá nhưng 2 máy unreachable, **đợt vá chưa đạt 100% coverage** dù playbook kết thúc thành công trên các máy còn lại.
+If the old bot can no longer launch AWX Job Templates yet still has an SSH key on 30 hosts, **revocation is incomplete**. If 28 hosts patched while 2 were unreachable, **patching has not reached 100% coverage** even if the playbook finished without failing the rest.
 
-## 21. Các ngộ nhận thường gặp
+## 21. Common Misconceptions
 
-| Ngộ nhận | Cách hiểu đúng |
+| Misconception | Accurate Understanding |
 | --- | --- |
-| “`state: latest` chỉ cài bản vá bảo mật.” | APT/DNF có cơ chế khác nhau; `latest` thường là bản mới nhất theo repository, không mặc nhiên chỉ security advisories. |
-| “`security: true` áp dụng được với mọi package module.” | Đây là option của DNF theo tài liệu, không chuyển nguyên sang APT/Windows. |
-| “`--check --diff` pass nghĩa là reboot an toàn.” | Check mode dự đoán một phần; reboot và health thật cần test riêng. |
-| “`serial: 1` bảo vệ mọi cluster.” | Phải hiểu quorum, phụ thuộc, load balancer và kịch bản thất bại. |
-| “AWX job successful nghĩa là mọi CVE đã được vá.” | Cần đối chiếu asset coverage, phiên bản thực, advisories và scanner. |
-| “Git revert đã rollback bản vá.” | Git revert chỉ thay đổi mã nguồn mong muốn; rollback package/OS có thể khó hoặc cần backup/restore. |
-| “Bật `no_log` làm mọi secret luôn an toàn.” | Còn logs khác, CI artifacts, secrets manager, host files và quyền truy cập. |
-| “Xóa AWX user là thu hồi toàn bộ quyền automation.” | Cần kiểm tra API tokens, SSH, CI, IAM, Vault, RBAC kế thừa và sessions. |
-| “`ansible-vault rekey` làm password service cũ vô hiệu.” | Rekey đổi mã hóa Vault, không rotate credential đang được service đích chấp nhận. |
-| “Đã tắt schedule thì bot không thể chạy playbook nữa.” | Bot vẫn có thể chạy qua API/UI/CI nếu token và RBAC còn hiệu lực. |
+| "`state: latest` installs only security patches." | APT/DNF behave differently; `latest` normally selects the newest package version in repositories, not security advisories exclusively. |
+| "`security: true` works with every package module." | It is a documented DNF option and does not translate directly to APT or Windows. |
+| "`--check --diff` passing means rebooting is safe." | Check mode predicts only partially; live reboots and app health require real testing. |
+| "`serial: 1` protects every cluster." | You must still account for quorum, dependencies, load balancers, and failure recovery. |
+| "AWX job `successful` means all CVEs are patched." | Reconcile asset coverage, live versions, advisories, and scanner results. |
+| "`git revert` rolls back a patch." | `git revert` only changes desired source code; package/OS rollback may be difficult or require backups/restores. |
+| "Enabling `no_log` keeps all secrets safe." | Other logs, CI artifacts, secret managers, host files, and access controls still apply. |
+| "Deleting an AWX user revokes all automation rights." | Check API tokens, SSH, CI, IAM, Vault, inherited RBAC, and active sessions. |
+| "`ansible-vault rekey` invalidates old service passwords." | Rekey changes Vault encryption, not credentials accepted by target services. |
+| "Disabling a schedule stops the bot from running playbooks." | Bots can still launch via API, UI, or CI while tokens and RBAC remain active. |
 
-## 22. Bài tập và câu hỏi tự kiểm tra
+## 22. Exercises and Self-Check Questions
 
-### Bài tập A — Kế hoạch vá security updates
+### Exercise A — Security patch planning
 
-Một nhóm có 12 máy Rocky Linux dùng DNF, 8 máy Ubuntu và 5 máy Windows. Lịch bảo trì chỉ cho phép mất một host của ứng dụng tại một thời điểm.
+A team manages 12 Rocky Linux machines using DNF, 8 Ubuntu machines, and 5 Windows machines. Maintenance rules permit taking down at most one application host at a time.
 
-**Nhiệm vụ:** xác định cách chia playbook và tiêu chí đóng change.
+**Task:** determine how to split playbooks and define change closure criteria.
 
-**Gợi ý đáp án:** Chia nhóm theo OS với `dnf` (có thể lọc `security: true` nếu có advisory metadata), `apt` (chọn package theo kế hoạch) và `win_updates` (theo category). Dùng canary và batch phù hợp với ứng dụng, đánh giá reboot, health check và số host thành công so với asset list. Đóng change khi có bằng chứng version/KB và sức khỏe ứng dụng, đồng thời ghi nhận các exception còn tồn tại.
+**Hint:** Group by OS using `dnf` (optionally `security: true` if advisory metadata is available), `apt` (targeted packages per plan), and `win_updates` (by category). Use canary and application-aware batching, evaluate reboots, run health checks, and reconcile successful hosts against the asset list. Close the change only with version/KB and health evidence while tracking remaining exceptions.
 
-### Bài tập B — Job thành công nhưng chưa đủ bằng chứng
+### Exercise B — Job succeeded yet evidence is incomplete
 
-AWX có job báo `successful` sau khi chạy một playbook apt trên 20 máy. Báo cáo CVE hôm sau vẫn liệt kê 3 host chưa vá.
+AWX reports `successful` after running an apt playbook across 20 machines. Next-day CVE reports still flag 3 unpatched hosts.
 
-**Câu hỏi:** nên kiểm tra những điểm nào trước?
+**Question:** what should you check first?
 
-**Gợi ý đáp án:** Xem inventory/`--limit`/host summaries, host unreachable/skipped, phiên bản package thực, trạng thái repository, thời điểm scanner cập nhật và có job chạy đúng commit/EE hay không. Không kết luận scanner sai hoặc vá thành công tuyệt đối chỉ từ status.
+**Hint:** Inspect inventory, `--limit`, host summaries, unreachable/skipped hosts, live package versions, repository state, scanner refresh timing, and whether the job ran the right commit/EE. Never assume the scanner is wrong or patching is 100% complete from job status alone.
 
-### Bài tập C — Thu hồi bot
+### Exercise C — Bot revocation
 
-Nhóm xóa API token AWX của `legacy_ci_bot`, nhưng user đó vẫn còn SSH public key trong `authorized_keys` và quyền dùng secret manager.
+The team deletes the AWX API token for `legacy_ci_bot`, yet the user still has an SSH public key in `authorized_keys` and secret manager permissions.
 
-**Câu hỏi:** có thể tuyên bố đã thu hồi quyền hoàn toàn chưa?
+**Question:** can full access revocation be declared?
 
-**Gợi ý đáp án:** Chưa. Cần rà soát từng lớp quyền, xóa khóa SSH cụ thể với đường quản trị thay thế, revoke secret manager policy/tokens và kiểm tra RBAC/team inheritance, CI integrations, sessions. Kiểm chứng bằng danh mục quyền trước/sau.
+**Hint:** No. Audit every access layer, remove the specific SSH key using an alternate admin path, revoke secret manager policies/tokens, and inspect RBAC/team inheritance, CI integrations, and active sessions. Verify with before/after access inventories.
 
-### Bài tập D — Nguy cơ tự khóa khi thu hồi
+### Exercise D — Self-lockout risk during revocation
 
-Playbook thu hồi `deploy_bot` hiện đang dùng **chính khóa SSH cần xóa** để truy cập 100 host.
+A playbook revoking `deploy_bot` currently uses **the exact SSH key being removed** to connect to 100 hosts.
 
-**Câu hỏi:** rủi ro và hướng xử lý?
+**Question:** what is the risk and how do you handle it?
 
-**Gợi ý đáp án:** Sau khi xóa trên những host đầu, các lượt kết nối sau hoặc bước xác minh có thể không thành công. Phải chuẩn bị tài khoản/credential quản trị khác đã được kiểm thử, thu hồi theo batch, xác minh quyền quản trị còn hoạt động và chỉ mở rộng khi canary thành công.
+**Hint:** After removing the key on the initial hosts, later connections or verification steps may fail. Provision and test an independent admin account/credential first, revoke in batches, confirm admin access remains intact, and scale only after canary success.
 
-### Câu hỏi nhanh
+### Quick questions
 
-1. Vì sao nên lưu cả commit SHA, job ID và kết quả kiểm tra package sau vá?
-2. Vì sao module `win_updates` có thể kéo dài lâu hơn task Ansible thông thường?
-3. `ansible.posix.authorized_key` với `state: absent` nên xác định cụ thể những tham số nào để giảm nguy cơ xóa nhầm?
-4. Xóa Vault password có tự đổi mật khẩu database không?
-5. Điều gì cần làm nếu một job đang chạy khi API token dùng để khởi chạy nó bị revoke?
+1. Why retain commit SHA, job ID, and post-patch package checks together?
+2. Why can `win_updates` take much longer than typical Ansible tasks?
+3. Which parameters should `ansible.posix.authorized_key` with `state: absent` specify explicitly to avoid deleting the wrong keys?
+4. Does deleting a Vault password rotate database passwords automatically?
+5. What should be done if a job is already running when the API token that launched it is revoked?
 
-**Đáp án:** (1) Mỗi nguồn chứng minh một lớp: mã nguồn, lần thực thi và trạng thái thật. (2) Có download, cài đặt nhiều KB và có thể reboot nhiều lượt. (3) `user`, `key` thực đã xác minh và `exclusive: false`, cùng inventory/limit chính xác. (4) Không; cần rotate database credential riêng. (5) Theo quy trình sự cố, xem job/host và trạng thái session, quyết định hủy job hoặc cô lập quyền; việc revoke token không tự đảm bảo job đang chạy bị dừng.
+**Answers:** (1) Each proves a distinct layer: source code, execution instance, and live host state. (2) It downloads and installs multiple KBs and may perform multiple reboots. (3) `user`, the exact verified `key`, and `exclusive: false`, alongside accurate inventory/limit controls. (4) No; database credentials must be rotated separately. (5) Follow incident response: inspect active jobs/hosts and session state, cancel the job or isolate access; revoking a token does not automatically kill running jobs.
 
-## 23. Checklist trước khi đóng một đợt vá và thu hồi quyền
+## 23. Checklist Before Closing a Patching and Revocation Cycle
 
-- [ ] Có asset inventory được xác minh và scope chính xác theo staging/production.
-- [ ] Có advisory/CVE/KB, mức độ ưu tiên, thời hạn và người chịu trách nhiệm.
-- [ ] Có PR/review, change approval, thời gian triển khai và điều kiện dừng.
-- [ ] Đã đọc logic `hosts`, `--limit`, `serial`, `become` và các task có thể reboot.
-- [ ] Đã chạy lint/syntax, xác minh hosts, check/diff khi an toàn và phù hợp.
-- [ ] Đã vá canary, đo trạng thái ứng dụng và xác nhận có thể hồi phục.
-- [ ] Bản vá được rollout theo batch với coverage và exception được ghi nhận.
-- [ ] Có kết quả kiểm tra phiên bản package/KB, reboot và scanner sau thay đổi.
-- [ ] Có commit SHA, job ID, host/task events, bản ghi phê duyệt và log phù hợp.
-- [ ] Logs, Vault files và dữ liệu nhạy cảm có giới hạn quyền/retention.
-- [ ] Đã lập bản đồ RBAC, tokens, SSH keys, sudo/WinRM, CI, cloud IAM và secret manager.
-- [ ] Có đường quản trị thay thế trước khi xóa credential/key đang sử dụng.
-- [ ] Đã tắt đường kích hoạt mới và revoke quyền cũ theo từng hệ thống.
-- [ ] Đã rotate credentials có nguy cơ bị lộ, không nhầm rekey Vault với rotate secret.
-- [ ] Đã xác minh identity cũ không còn launch/đăng nhập được trong phạm vi yêu cầu.
-- [ ] Đã xác minh các job/service hợp lệ vẫn hoạt động và không còn ngoại lệ không có owner.
+- [ ] Verified asset inventory and exact staging/production scope.
+- [ ] Documented advisory/CVE/KB, priority, deadline, and accountable owner.
+- [ ] Completed PR/review, change approval, window scheduling, and stop conditions.
+- [ ] Reviewed `hosts`, `--limit`, `serial`, `become`, and reboot-capable tasks.
+- [ ] Ran lint/syntax checks, verified hosts, and used check/diff safely where appropriate.
+- [ ] Patched canary, measured application health, and confirmed recovery readiness.
+- [ ] Rolled out patches in batches with coverage and exceptions recorded.
+- [ ] Captured post-change package/KB versions, reboot checks, and scanner results.
+- [ ] Retained commit SHA, job ID, host/task events, approval records, and logs.
+- [ ] Enforced access controls and retention on logs, Vault files, and sensitive data.
+- [ ] Mapped RBAC, tokens, SSH keys, sudo/WinRM, CI, cloud IAM, and secret managers.
+- [ ] Verified an alternate admin path before removing active keys or credentials.
+- [ ] Disabled new triggers and revoked stale rights across every system.
+- [ ] Rotated potentially exposed credentials without confusing Vault rekey with secret rotation.
+- [ ] Verified the old identity can no longer launch jobs or log in within scope.
+- [ ] Verified legitimate jobs/services still work and no unowned exceptions remain.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Patch management** là quy trình có kiểm chứng: khám phá → đánh giá → phê duyệt → canary → rollout → xác minh → ghi nhận.
-- **APT, DNF và Windows Update không có cùng hành vi.** Chọn module và cách lọc cập nhật theo OS, metadata của repository và chính sách tổ chức.
-- **Kiểm toán cần nối nhiều lớp bằng chứng:** Git/PR, AWX/CI job, host/task events, package history, health và scanner.
-- **Thu hồi quyền phải bao phủ cả control plane lẫn managed nodes:** AWX RBAC/tokens, CI, SSH, sudo, WinRM, Vault và cloud IAM.
-- **Rekey Vault khác rotate secret**, disable schedule khác revoke execution permission, và revert Git khác phục hồi bản vá đã cài trên host.
-- **An toàn của tự động hóa đến từ giới hạn phạm vi, phê duyệt, quyền tối thiểu và hậu kiểm**, không phải từ một flag hay module duy nhất.
+- **Patch management** is a verified workflow: discover → assess → approve → canary → rollout → verify → record.
+- **APT, DNF, and Windows Update behave differently.** Choose modules and update filters by OS, repository metadata, and organizational policy.
+- **Auditing requires linking multiple evidence layers:** Git/PRs, AWX/CI jobs, host/task events, package history, health checks, and scanners.
+- **Access revocation must cover both control plane and managed nodes:** AWX RBAC/tokens, CI, SSH, sudo, WinRM, Vault, and cloud IAM.
+- **Rekeying Vault differs from rotating secrets**, disabling schedules differs from revoking execute rights, and reverting Git differs from rolling back OS patches on hosts.
+- **Automation safety comes from scope limits, approvals, least privilege, and post-checks**, never from a single flag or module.
 
-### Tài liệu tham khảo
+### References
 
-- [Ansible — ansible.builtin.apt](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/apt_module.html): cập nhật Debian/Ubuntu và các chế độ upgrade.
-- [Ansible — ansible.builtin.dnf](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/dnf_module.html): `security`, `update_only` và package metadata.
-- [Ansible — ansible.windows.win_updates](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_updates_module.html): categories, search, reboot, quyền và giới hạn check mode.
-- [Ansible — ansible.builtin.reboot](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/reboot_module.html): reboot và kiểm tra kết nối lại.
-- [Ansible — ansible.posix.authorized_key](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/authorized_key_module.html): thu hồi key cụ thể và cảnh báo `exclusive`.
-- [Ansible — Validating tasks with check and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): khả năng và giới hạn của mô phỏng.
-- [Ansible AWX — Role-Based Access Controls](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/rbac.html): phân quyền và mô hình role assignment.
-- [Ansible AWX — Token-Based Authentication](https://docs.ansible.com/projects/awx/en/24.6.1/administration/oauth2_token_auth.html): API tokens, scopes và revoke.
-- [Ansible AWX — Activity Stream](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/main_menu.html): thông tin thay đổi đối tượng quản trị.
-- [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): mã hóa và quản lý mật khẩu Vault.
+- [Ansible — ansible.builtin.apt](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/apt_module.html): Debian/Ubuntu updates and upgrade modes.
+- [Ansible — ansible.builtin.dnf](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/dnf_module.html): `security`, `update_only`, and package metadata.
+- [Ansible — ansible.windows.win_updates](https://docs.ansible.com/projects/ansible/latest/collections/ansible/windows/win_updates_module.html): categories, search, reboot, permissions, and check-mode limits.
+- [Ansible — ansible.builtin.reboot](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/reboot_module.html): rebooting and waiting for reconnection.
+- [Ansible — ansible.posix.authorized_key](https://docs.ansible.com/projects/ansible/latest/collections/ansible/posix/authorized_key_module.html): revoking specific keys and `exclusive` warnings.
+- [Ansible — Validating tasks with check and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html): simulation capabilities and limits.
+- [Ansible AWX — Role-Based Access Controls](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/rbac.html): authorization and role assignment models.
+- [Ansible AWX — Token-Based Authentication](https://docs.ansible.com/projects/awx/en/24.6.1/administration/oauth2_token_auth.html): API tokens, scopes, and revocation.
+- [Ansible AWX — Activity Stream](https://docs.ansible.com/projects/awx/en/24.6.1/userguide/main_menu.html): administrative object change logs.
+- [Ansible — Protecting sensitive data with Vault](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html): encrypting and managing Vault passwords.

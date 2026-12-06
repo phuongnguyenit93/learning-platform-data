@@ -1,12 +1,12 @@
-# Thời điểm validation sau liên kết model
+# Validation Timing After Model Binding
 
-Trong **Spring Web Flow**, một biểu mẫu thường chỉ là một bước trong hành trình gồm nhiều màn hình và thao tác tự động. Người dùng nhập thông tin ở `view-state`, nhấn một nút tạo **event**, rồi flow chọn **transition** để sang state kế tiếp. Giữa lúc nhận request và lúc thực thi transition có hai công việc quyết định chất lượng dữ liệu: **binding** dữ liệu đầu vào vào model và **validation** model vừa được bind.
+In **Spring Web Flow**, a form is usually just one step in a journey consisting of multiple screens and automated operations. The user enters information in a `view-state`, clicks a button that triggers an **event**, and the flow selects a **transition** to move to the next state. Between receiving the request and executing the transition, two tasks determine data quality: **binding** input data into the model and **validating** the newly bound model.
 
-Chủ đề của chương **Kiểm tra dữ liệu** là **thời điểm validation sau liên kết model**: dữ liệu được chuyển kiểu, gán vào model và kiểm tra ở đâu; lỗi nào khiến người dùng phải ở lại màn hình hiện tại; và khi nào mới an toàn để sang bước tiếp theo, gọi `action-state` hoặc `subflow`. Hiểu trình tự này giúp cấu hình luồng Spring Web Flow rõ ràng và tránh viết lại xử lý form trong nhiều controller của Spring MVC.
+The topic of the **Data Validation** chapter is **validation timing after model binding**: where data is converted, assigned to the model, and validated; which errors force the user to stay on the current screen; and when it is safe to move to the next step, call an `action-state`, or enter a `subflow`. Understanding this sequence keeps Spring Web Flow configurations clear and avoids rewriting form handling across multiple Spring MVC controllers.
 
-## 1. Validation diễn ra ở đâu trong vòng đời view-state?
+## 1. Where does validation occur in the view-state lifecycle?
 
-Hãy xét màn hình nhập thông tin giao hàng. Người dùng gửi:
+Consider a shipping information screen. The user submits:
 
 ```text
 _eventId_next=...
@@ -15,56 +15,56 @@ addressLine=12 Nguyen Hue
 deliveryMethod=EXPRESS
 ```
 
-Ở đây `_eventId_next` là một cách gửi event `next` theo quy ước của Web Flow; cơ chế truyền event cụ thể còn tùy view technology và cách tạo nút. Với một `view-state` có model, luồng xử lý thông thường là:
+Here `_eventId_next` is one way to send the `next` event following Web Flow's convention; the exact event-submission mechanism depends on the view technology and how buttons are rendered. For a `view-state` with a model, the typical processing flow is:
 
-1. Web Flow nhận request phục hồi **flow execution** hiện tại và xác định event được gửi từ view.
-2. Với transition cho phép binding, framework thực hiện **model binding**: lấy các field được phép gán, chuyển kiểu giá trị HTTP và đưa chúng vào model.
-3. Các lỗi chuyển kiểu hoặc binding được ghi nhận; nếu không thể tiếp tục hợp lệ, người dùng được đưa trở lại view để sửa.
-4. Với transition bật validation, Web Flow thực hiện **model validation** dựa trên validator hoặc cơ chế validation đã cấu hình.
-5. Nếu còn lỗi binding/validation cần sửa, flow giữ người dùng ở màn hình form và hiển thị thông báo.
-6. Khi dữ liệu hợp lệ, các thao tác chuyển trạng thái được thực thi theo transition, flow sang `view-state`, `action-state`, `subflow-state` hoặc `end-state` đích.
+1. Web Flow receives the request, restores the current **flow execution**, and identifies the event submitted from the view.
+2. For a transition that allows binding, the framework performs **model binding**: extracting allowed fields, converting HTTP values, and assigning them to the model.
+3. Conversion or binding errors are recorded; if execution cannot proceed validly, the user is returned to the view to fix them.
+4. For a transition with validation enabled, Web Flow executes **model validation** using the configured validator or validation mechanism.
+5. If binding/validation errors remain to be fixed, the flow keeps the user on the form screen and displays the messages.
+6. When the data is valid, state-transition actions execute along the transition, and the flow moves to the target `view-state`, `action-state`, `subflow-state`, or `end-state`.
 
 ```mermaid
 flowchart TD
-    A["view-state: deliveryForm<br/>người dùng submit event next"] --> B{"Transition có bind?"}
-    B -->|Có| C["Bind request vào model<br/>chuyển kiểu String → Java"]
-    B -->|Không| G
-    C --> D{"Lỗi binding?"}
-    D -->|Có| H["Ghi lỗi vào message context<br/>render lại form"]
-    D -->|Không| G{"Transition có validate?"}
-    G -->|Có| E["Chạy model validation"]
-    G -->|Không| F["Thực thi transition hợp lệ"]
-    E --> I{"Có lỗi validation?"}
-    I -->|Có| H
-    I -->|Không| F
-    F --> J["State đích<br/>review / action / subflow / end"]
+    A["view-state: deliveryForm<br/>user submits event next"] --> B{"Does transition bind?"}
+    B -->|Yes| C["Bind request into model<br/>convert String → Java types"]
+    B -->|No| G
+    C --> D{"Binding error?"}
+    D -->|Yes| H["Record errors in message context<br/>re-render form"]
+    D -->|No| G{"Does transition validate?"}
+    G -->|Yes| E["Run model validation"]
+    G -->|No| F["Execute valid transition"]
+    E --> I{"Validation errors?"}
+    I -->|Yes| H
+    I -->|No| F
+    F --> J["Target state<br/>review / action / subflow / end"]
 ```
 
-Sơ đồ mô tả **đường xử lý chuẩn về mặt ý nghĩa**. Chi tiết nội bộ và thứ tự hook có thể khác theo phiên bản, cấu hình binding, transition và validation. Điều cốt lõi là: **đối với bước tiếp tục bình thường, phải kiểm tra model sau khi dữ liệu mới đã được bind**, rồi mới cho phép chuyển sang xử lý nghiệp vụ phụ thuộc dữ liệu đó.
+The diagram illustrates the **standard conceptual processing path**. Internal details and hook ordering may vary depending on the version and binding, transition, and validation configuration. The core principle is: **for a normal forward step, the model must be validated after the new data has been bound**, before allowing transitions into business processing that depends on that data.
 
-### Vì sao không validate model trước khi binding?
+### Why not validate the model before binding?
 
-Giả sử model trước đó có `quantity = 2`. Người dùng sửa trường thành `quantity = -5` rồi nhấn **Tiếp tục**. Nếu kiểm tra trước binding, validator sẽ nhìn thấy giá trị cũ `2`, báo hợp lệ và bỏ qua dữ liệu mới. Sau khi binding, model chứa `-5`; validation lúc này mới phát hiện số lượng không được âm.
+Suppose the model previously held `quantity = 2`. The user edits the field to `quantity = -5` and clicks **Continue**. If validation ran before binding, the validator would see the old value `2`, report valid, and ignore the new input. After binding, the model holds `-5`; only then does validation detect that the quantity cannot be negative.
 
-Ngược lại, khi người dùng nhập `quantity = abc`, chuyển chuỗi `abc` thành `Integer` thất bại. Đây là **lỗi conversion/binding**; không nên giả định model luôn chứa giá trị số hợp lệ để validator gọi phép so sánh mà không kiểm tra `null`.
+Conversely, when the user enters `quantity = abc`, converting the string `abc` to `Integer` fails. This is a **conversion/binding error**; you should not assume the model always holds a valid numeric value so a validator can compare it without checking for `null`.
 
-## 2. Phân biệt conversion, binding, validation và business rule
+## 2. Distinguishing conversion, binding, validation, and business rules
 
-| Bước | Câu hỏi cần trả lời | Ví dụ | Hành vi phù hợp |
+| Step | Question to answer | Example | Appropriate behavior |
 | --- | --- | --- | --- |
-| Conversion | Chuỗi đầu vào có chuyển thành kiểu Java đích được không? | `"abc" → Integer` | Ghi lỗi chuyển kiểu và yêu cầu nhập lại |
-| Binding | Field có được phép gán và gán thành công vào property model không? | `quantity` có setter và nằm trong binder | Cập nhật model hoặc báo lỗi binding |
-| Field validation | Giá trị đã có kiểu có đạt ràng buộc của trường không? | `quantity > 0` | Giữ tại form nếu không đạt |
-| Cross-field validation | Các trường có nhất quán với nhau không? | Giao nhanh chỉ cho phép tối đa 10 sản phẩm | Gắn lỗi vào trường liên quan hoặc toàn form |
-| Business validation | Trạng thái hệ thống có cho phép thao tác không? | Tồn kho còn đủ hàng, địa chỉ nằm trong vùng phục vụ | Kiểm tra tại service/action phù hợp |
+| Conversion | Can the input string be converted to the target Java type? | `"abc" → Integer` | Record a conversion error and ask for re-entry |
+| Binding | Is the field allowed and successfully assigned to the model property? | `quantity` has a setter and is in the binder | Update the model or report a binding error |
+| Field validation | Does the typed value satisfy the field's constraints? | `quantity > 0` | Keep on the form if not satisfied |
+| Cross-field validation | Are the fields consistent with each other? | Express delivery only allows up to 10 items | Attach the error to the related field or the whole form |
+| Business validation | Does the system state allow the operation? | Sufficient inventory, address within service area | Check in the appropriate service/action |
 
-**Không dùng validation để thay thế conversion.** Một chuỗi không parse được thành số cần được giải quyết tại bước chuyển kiểu; một số nguyên âm có thể chuyển kiểu thành công nhưng vẫn bị validator từ chối.
+**Do not use validation to replace conversion.** A string that cannot be parsed as a number must be handled during the conversion step; a negative integer may convert successfully yet still be rejected by the validator.
 
-**Không coi binding hợp lệ là giao dịch hợp lệ.** Một form có `quantity = 3` có thể vượt qua kiểm tra định dạng và giá trị dương, trong khi kho chỉ còn hai sản phẩm. Điều kiện tồn kho nên được xác minh ở tầng nghiệp vụ, nhất là khi dữ liệu thay đổi giữa các request.
+**Do not treat valid binding as a valid transaction.** A form with `quantity = 3` may pass format and positive-number checks while the warehouse only has two items left. Inventory checks should be verified in the business layer, especially when data can change between requests.
 
-## 3. Ví dụ một view-state có model và binder
+## 3. Example of a view-state with a model and binder
 
-Tạo model phục vụ form giao hàng:
+Create a model for the delivery form:
 
 ```java
 package com.example.checkout;
@@ -102,7 +102,7 @@ public class DeliveryForm implements Serializable {
 }
 ```
 
-Định nghĩa một phần flow XML:
+Define a partial flow XML:
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -157,17 +157,17 @@ public class DeliveryForm implements Serializable {
 </flow>
 ```
 
-Trong ví dụ, event `next` dùng binding và validation mặc định của `view-state`. Khi người dùng nhập `quantity` không hợp lệ, họ vẫn ở `enterDelivery` để sửa. Event `back` và `cancel` là lựa chọn điều hướng, nên được cấu hình bỏ qua cả binding và validation.
+In the example, the `next` event uses the default binding and validation of the `view-state`. When the user enters an invalid `quantity`, they stay on `enterDelivery` to fix it. The `back` and `cancel` events are navigation choices, so they are configured to skip both binding and validation.
 
-Các lớp, view và bean nghiệp vụ trong ví dụ là thành phần minh họa cần có trong ứng dụng. Tên event do `orderAction.submit` trả về phải khớp với các transition; ngoại lệ Java không tự động trở thành event `failed`.
+The classes, views, and business beans in the example are illustrative components required in the application. The event names returned by `orderAction.submit` must match the transitions; Java exceptions do not automatically become a `failed` event.
 
-### Bản chất của `<binder>`
+### The nature of `<binder>`
 
-`<binder>` giới hạn các property mà người dùng được cập nhật từ form; chỉ khai báo `quantity`, `addressLine` và `deliveryMethod`. Nếu model có thuộc tính nội bộ như `price`, `approved` hoặc `paymentStatus` thì không nên mở chúng cho request tự do ghi đè. `required="true"` mô tả yêu cầu binding, nhưng vẫn cần quy tắc validation riêng về nội dung, chẳng hạn chuỗi chỉ gồm dấu cách hay giới hạn chiều dài địa chỉ.
+`<binder>` restricts which properties the user is allowed to update from the form; only `quantity`, `addressLine`, and `deliveryMethod` are declared. If the model has internal properties such as `price`, `approved`, or `paymentStatus`, they should not be exposed for arbitrary overwriting from the request. `required="true"` describes a binding requirement, yet separate validation rules for content are still needed, such as whitespace-only strings or address length limits.
 
-## 4. Viết validator sau khi model đã được bind
+## 4. Writing a validator after the model has been bound
 
-Spring Web Flow hỗ trợ tích hợp cơ chế validation của Spring và các quy ước validator tùy phiên bản. Một cách thể hiện các quy tắc kiểm tra là dùng `org.springframework.validation.Validator`:
+Spring Web Flow supports integrating Spring's validation mechanism and validator conventions depending on the version. One way to express validation rules is by using `org.springframework.validation.Validator`:
 
 ```java
 package com.example.checkout;
@@ -190,52 +190,52 @@ public class DeliveryFormValidator implements Validator {
 
         if (form.getQuantity() == null) {
             errors.rejectValue("quantity", "delivery.quantity.required",
-                "Cần nhập số lượng.");
+                "Quantity is required.");
         } else if (form.getQuantity() <= 0) {
             errors.rejectValue("quantity", "delivery.quantity.positive",
-                "Số lượng phải lớn hơn 0.");
+                "Quantity must be greater than 0.");
         }
 
         String address = form.getAddressLine();
         if (address == null || address.trim().isEmpty()) {
             errors.rejectValue("addressLine", "delivery.address.required",
-                "Cần nhập địa chỉ giao hàng.");
+                "Delivery address is required.");
         }
 
         String method = form.getDeliveryMethod();
         if (!"STANDARD".equals(method) && !"EXPRESS".equals(method)) {
             errors.rejectValue("deliveryMethod", "delivery.method.invalid",
-                "Phương thức giao hàng không hợp lệ.");
+                "Invalid delivery method.");
         }
 
-        // Ví dụ kiểm tra tính nhất quán giữa hai trường.
+        // Example of checking consistency across two fields.
         if ("EXPRESS".equals(method)
                 && form.getQuantity() != null
                 && form.getQuantity() > 10) {
             errors.rejectValue("quantity", "delivery.express.limit",
-                "Giao nhanh chỉ hỗ trợ tối đa 10 sản phẩm.");
+                "Express delivery supports up to 10 items.");
         }
     }
 }
 ```
 
-Tên `deliveryFormValidator` minh họa convention đặt validator theo tên model. **Cần cấu hình hoặc xác nhận Web Flow thực tế tìm thấy validator này** theo phiên bản đang sử dụng; chỉ đặt một class lên classpath không đảm bảo bean sẽ được gọi. Trong cấu hình cụ thể có thể dùng validator Spring, phương thức validation theo quy ước hoặc Bean Validation nếu hạ tầng tương ứng đã được thiết lập.
+The name `deliveryFormValidator` illustrates the convention of naming a validator after the model name. **You must configure or verify that Web Flow actually finds this validator** for the version you are using; simply placing a class on the classpath does not guarantee the bean will be invoked. In a specific configuration, you may use a Spring validator, a convention-based validation method, or Bean Validation if the corresponding infrastructure is set up.
 
-Điểm chính của ví dụ là **validator nhận đối tượng model đã có kiểu**, nên `quantity` là `Integer`. Validator kiểm tra được quy tắc số dương, địa chỉ không trống và phụ thuộc giữa `quantity` với `deliveryMethod`. Khi chuyển kiểu thất bại, mã validator cần chịu được giá trị `null` hoặc trường chưa được bind; phần lỗi chuyển kiểu vẫn thuộc trách nhiệm binder.
+The key point of the example is that **the validator receives a typed model object**, so `quantity` is an `Integer`. The validator can check the positive-number rule, non-empty address, and the dependency between `quantity` and `deliveryMethod`. When conversion fails, validator code must tolerate `null` values or unbound fields; reporting the conversion error itself remains the binder's responsibility.
 
-### Validation từng trường và validation liên trường
+### Field validation and cross-field validation
 
-Ràng buộc `quantity > 0` là **field validation**. Ràng buộc “`deliveryMethod == EXPRESS` thì `quantity <= 10`” là **cross-field validation** vì phụ thuộc đồng thời vào hai trường. Cả hai có thể được thực hiện khi người dùng bấm `next`, nhưng kết quả cần gắn với trường đúng để giao diện hiển thị thông báo dễ hiểu.
+The constraint `quantity > 0` is **field validation**. The constraint "`deliveryMethod == EXPRESS` implies `quantity <= 10`" is **cross-field validation** because it depends on two fields simultaneously. Both can run when the user clicks `next`, but the result should be attached to the right field so the UI displays clear messages.
 
-Khi cần kiểm tra điều kiện của hệ thống bên ngoài, chẳng hạn kho hàng thực tế, nên gọi service trong một bước thích hợp sau khi form đã hợp lệ; không biến mỗi lần người dùng gõ một ký tự thành truy vấn kho hoặc thao tác ghi cơ sở dữ liệu.
+When you need to check external system conditions, such as real inventory, call a service in an appropriate step after the form is valid; do not turn every keystroke by the user into an inventory query or database write.
 
-## 5. Bean Validation và việc lựa chọn cơ chế kiểm tra
+## 5. Bean Validation and choosing a validation mechanism
 
-Một model Java cũng có thể mô tả ràng buộc bằng annotation Bean Validation, ví dụ `@NotNull` hoặc `@Min(1)`:
+A Java model can also describe constraints with Bean Validation annotations, such as `@NotNull` or `@Min(1)`:
 
 ```java
-// Cú pháp minh họa; import từ javax.validation hoặc
-// jakarta.validation tùy phiên bản Spring và Bean Validation.
+// Illustrative syntax; import from javax.validation or
+// jakarta.validation depending on your Spring and Bean Validation versions.
 public class DeliveryForm {
 
     @NotNull
@@ -245,34 +245,34 @@ public class DeliveryForm {
     @NotBlank
     private String addressLine;
 
-    // Getter và setter như thông thường.
+    // Standard getters and setters.
 }
 ```
 
-Annotation giúp gom các ràng buộc cơ bản gần model, nhưng **chỉ có tác dụng khi Bean Validation provider và tích hợp validation được cấu hình và kích hoạt**. Không nên mặc định thêm annotation là đủ để mọi transition Web Flow tự kiểm tra nó. Tùy phiên bản ứng dụng, `javax.validation.*` và `jakarta.validation.*` còn là hai hệ sinh thái gói khác nhau; kiểm tra tương thích trước khi đưa mã vào dự án.
+Annotations keep basic constraints close to the model, but **only take effect when a Bean Validation provider and validation integration are configured and enabled**. Do not assume adding annotations alone is enough for every Web Flow transition to check them automatically. Depending on the application version, `javax.validation.*` and `jakarta.validation.*` are also two distinct package ecosystems; check compatibility before adding the code to your project.
 
-| Cách viết validation | Điểm mạnh | Khi cần thận trọng |
+| Validation approach | Strengths | When to be cautious |
 | --- | --- | --- |
-| Spring `Validator` | Dễ viết kiểm tra nhiều trường và mã lỗi có cấu trúc | Đảm bảo Web Flow thực sự gọi đúng bean |
-| Bean Validation annotation | Tái sử dụng ràng buộc đơn giản, nhóm validation | Provider, package và integration phải tương thích |
-| Phương thức validation theo quy ước Web Flow | Gắn logic kiểm tra với model hoặc đối tượng validator theo cơ chế của flow | Tên và chữ ký phương thức phụ thuộc API hỗ trợ |
-| Service nghiệp vụ | Kiểm tra tồn kho, quyền truy cập, trạng thái giao dịch | Không thay thế binding và validation biểu mẫu |
+| Spring `Validator` | Easy to write multi-field checks and structured error codes | Ensure Web Flow actually invokes the right bean |
+| Bean Validation annotations | Reusable simple constraints, validation groups | Provider, package, and integration must be compatible |
+| Web Flow convention-based validation method | Ties validation logic to the model or validator object per flow mechanism | Method name and signature depend on the supported API |
+| Business service | Checks inventory, access permissions, transaction state | Does not replace form binding and validation |
 
-Không cần kích hoạt mọi cơ chế cho cùng một điều kiện. Nếu một ràng buộc vừa nằm ở annotation vừa nằm trong Spring Validator, người dùng có thể nhận **hai thông báo lỗi** cho cùng một trường.
+There is no need to enable every mechanism for the same condition. If a constraint lives both in an annotation and in a Spring Validator, the user may receive **two error messages** for the same field.
 
-## 6. Khi một event không nên kích hoạt validation
+## 6. When an event should not trigger validation
 
-Không phải mọi transition đều biểu thị ý định chấp nhận thông tin nhập:
+Not every transition expresses an intent to accept the entered input:
 
-| Event | Ý định của người dùng | Binding | Validation | Lý do |
+| Event | User intent | Binding | Validation | Reason |
 | --- | --- | --- | --- | --- |
-| `next` | Lưu thông tin và tiếp tục | Có | Có | Bước kế tiếp phải nhận dữ liệu hợp lệ |
-| `saveDraft` | Lưu bản nháp chưa hoàn chỉnh | Tùy yêu cầu | Có thể chỉ kiểm tra tập quy tắc tối thiểu | Không ép người dùng hoàn tất mọi trường |
-| `back` | Quay lại bước trước | Thường không | Thường không | Dữ liệu chưa hoàn chỉnh không nên chặn điều hướng |
-| `cancel` | Hủy hành trình | Không | Không | Không có lý do xác thực form trước khi hủy |
-| `confirm` | Xác nhận thao tác nghiệp vụ | Tùy state hiện tại | Có nếu state chứa form cần kiểm tra | Ngăn action xử lý dữ liệu không hợp lệ |
+| `next` | Save information and continue | Yes | Yes | The next step must receive valid data |
+| `saveDraft` | Save an incomplete draft | Depends on requirements | May check only a minimal rule set | Do not force the user to complete every field |
+| `back` | Return to the previous step | Usually no | Usually no | Incomplete data should not block navigation |
+| `cancel` | Cancel the journey | No | No | No reason to validate the form before cancelling |
+| `confirm` | Confirm a business action | Depends on current state | Yes if the state holds a form needing checks | Prevent the action from processing invalid data |
 
-Trong XML ở trên:
+In the XML above:
 
 ```xml
 <transition on="next" to="reviewDelivery" />
@@ -282,45 +282,45 @@ Trong XML ở trên:
             bind="false" validate="false" />
 ```
 
-**`bind="false"` và `validate="false"` giải quyết hai vấn đề khác nhau.** Bỏ validation nhưng vẫn binding có thể tiếp tục gặp lỗi chuyển kiểu hoặc cập nhật model từ một form chưa hoàn chỉnh. Nếu mục đích là quay lại hoặc hủy mà không cần xử lý dữ liệu nhập mới, tắt cả hai thường rõ ràng hơn.
+**`bind="false"` and `validate="false"` solve two different problems.** Skipping validation while still binding can still trigger conversion errors or update the model from an incomplete form. If the goal is to go back or cancel without processing new input, disabling both is usually clearer.
 
-Ngược lại, `validate="false"` trên một transition đi tới bước ghi dữ liệu có thể khiến service nhận form thiếu hoặc sai quy tắc. Chỉ dùng sau khi đã xác định có một cơ chế kiểm tra tương đương hoặc một nghiệp vụ thực sự cho phép dữ liệu chưa hoàn chỉnh.
+Conversely, `validate="false"` on a transition leading to a data-writing step can cause the service to receive an incomplete or invalid form. Use it only after confirming an equivalent validation mechanism exists or that the business process truly allows incomplete data.
 
-## 7. Đường đi khi binding hoặc validation thất bại
+## 7. Execution paths when binding or validation fails
 
-### Trường hợp A: sai kiểu dữ liệu
+### Case A: invalid data type
 
-Người dùng gửi `quantity=abc`. Thuộc tính `DeliveryForm.quantity` là `Integer`, nên hạ tầng conversion không tạo được giá trị hợp lệ từ chuỗi này. Binding ghi nhận lỗi gắn với `quantity`; flow cần tiếp tục hiển thị `enterDelivery` để sửa. Validator không nên suy luận `abc` là số 0 hoặc tự thay thế bằng giá trị hợp lệ giả.
+The user submits `quantity=abc`. The `DeliveryForm.quantity` property is `Integer`, so the conversion infrastructure cannot produce a valid value from this string. Binding records an error attached to `quantity`; the flow must continue displaying `enterDelivery` for correction. The validator should not infer `abc` as 0 or replace it with a fake valid value.
 
-### Trường hợp B: chuyển kiểu thành công nhưng không hợp lệ
+### Case B: conversion succeeds but value is invalid
 
-Người dùng gửi `quantity=-2`. Binding có thể tạo ra `Integer(-2)`, rồi validator phát hiện số lượng phải lớn hơn 0. Việc gắn lỗi vào field `quantity` giúp template hiển thị chính xác nơi cần sửa.
+The user submits `quantity=-2`. Binding can produce `Integer(-2)`, and then the validator detects that the quantity must be greater than 0. Attaching the error to the `quantity` field helps the template display exactly where to fix it.
 
-### Trường hợp C: dữ liệu riêng lẻ hợp lệ, kết hợp không hợp lệ
+### Case C: individual fields valid, combination invalid
 
-Người dùng gửi `quantity=15` và `deliveryMethod=EXPRESS`. Hai field đều chuyển kiểu được; điều kiện giao nhanh chỉ hỗ trợ tối đa 10 sản phẩm bị vi phạm. Validator báo lỗi liên trường, nên `reviewDelivery` chưa được mở.
+The user submits `quantity=15` and `deliveryMethod=EXPRESS`. Both fields convert fine; the rule that express delivery supports at most 10 items is violated. The validator reports a cross-field error, so `reviewDelivery` is not opened yet.
 
-### Trường hợp D: đã qua form nhưng thất bại ở service
+### Case D: passed the form but failed in the service
 
-Người dùng gửi `quantity=3` hợp lệ. Ở `submitOrder`, service phát hiện kho không đủ hàng và action trả event `outOfStock`. Lỗi này xảy ra **sau validation của form**, do thay đổi dữ liệu nghiệp vụ. Flow có thể trở về `reviewDelivery` với thông báo hết hàng hoặc chuyển tới một màn hình điều chỉnh giỏ hàng.
+The user submits a valid `quantity=3`. At `submitOrder`, the service detects insufficient stock and the action returns the `outOfStock` event. This error occurs **after form validation**, due to business data changes. The flow can return to `reviewDelivery` with an out-of-stock message or transition to a cart-adjustment screen.
 
 ```mermaid
 flowchart LR
-    A["enterDelivery<br/>form binding"] -->|"quantity không parse được"| B["Lỗi binding<br/>hiển thị lại enterDelivery"]
-    A -->|"quantity = -2"| C["Lỗi validation<br/>hiển thị lại enterDelivery"]
-    A -->|"form hợp lệ"| D["reviewDelivery"]
-    D -->|confirm| E["submitOrder<br/>kiểm tra kho"]
+    A["enterDelivery<br/>form binding"] -->|"quantity fails to parse"| B["Binding error<br/>re-display enterDelivery"]
+    A -->|"quantity = -2"| C["Validation error<br/>re-display enterDelivery"]
+    A -->|"form is valid"| D["reviewDelivery"]
+    D -->|confirm| E["submitOrder<br/>check inventory"]
     E -->|"success"| F["completed"]
     E -->|"outOfStock"| D
 ```
 
-**Lỗi validation không phải event nghiệp vụ tự sinh.** Việc trở lại view do lỗi binding/validation xảy ra trong chu trình xử lý form của `view-state`; không nên giả định framework sẽ tạo một transition `on="validationError"` nếu chưa có cấu hình chuyên biệt.
+**A validation error is not an auto-generated business event.** Returning to the view on a binding/validation error happens inside the form-handling cycle of `view-state`; do not assume the framework creates an `on="validationError"` transition without dedicated configuration.
 
-## 8. Message context và hiển thị thông báo
+## 8. Message context and displaying messages
 
-Spring Web Flow có hạ tầng thông điệp của Spring Binding, thường qua **`MessageContext`**, để ghi nhận thông báo liên quan đến form hoặc flow. Validator và binder có thể cung cấp các thông tin mà view dùng để hiển thị lỗi.
+Spring Web Flow uses Spring Binding's messaging infrastructure, typically via **`MessageContext`**, to record messages associated with the form or flow. Validators and binders can supply the details that the view uses to display errors.
 
-Ví dụ minh họa dùng API message của Web Flow khi ứng dụng thực thi validation theo `ValidationContext`:
+Illustrative example using Web Flow's message API when the application implements validation via `ValidationContext`:
 
 ```java
 import org.springframework.binding.message.MessageBuilder;
@@ -335,72 +335,72 @@ public void validateDeliveryForm(
                 .error()
                 .source("quantity")
                 .code("delivery.quantity.positive")
-                .defaultText("Số lượng phải lớn hơn 0.")
+                .defaultText("Quantity must be greater than 0.")
                 .build());
     }
 }
 ```
 
-Đây là ví dụ về **thân phương thức validation** theo API Spring Binding; cách đăng ký/đặt tên phương thức để Web Flow gọi phải theo quy ước của phiên bản và mô hình validation được lựa chọn. Không nên dùng đồng thời đoạn này và Spring `Validator` ở mục trước cho đúng một lỗi mà không có mục đích rõ ràng.
+This is an example of a **validation method body** using the Spring Binding API; how the method is registered/named for Web Flow to call must follow the conventions of your chosen version and validation model. Do not use both this snippet and the Spring `Validator` from the previous section for the exact same error without a clear reason.
 
-Khi hiển thị lỗi, nên bảo đảm:
+When displaying errors, make sure to:
 
-- **Chỉ rõ trường**: gắn lỗi vào `quantity`, `addressLine` hoặc thông báo mức toàn form khi không thuộc một field cụ thể.
-- **Giữ lại dữ liệu người dùng đã nhập**: nếu một field lỗi chuyển kiểu, form vẫn nên hiển thị giá trị lỗi để người dùng sửa; kiểm tra cách view/binder bảo tồn rejected value.
-- **Thông điệp có thể dịch**: dùng mã message như `delivery.quantity.positive` cùng bundle ngôn ngữ thay vì hard-code toàn bộ nội dung trong view.
-- **Không lộ chi tiết kỹ thuật**: không đưa stack trace, class name hay exception nội bộ lên giao diện.
-- **Phân biệt lỗi form và lỗi service**: thông báo “Số lượng phải lớn hơn 0” khác với “Kho chỉ còn 2 sản phẩm”.
+- **Specify the field**: attach the error to `quantity`, `addressLine`, or a form-level message when it does not belong to a specific field.
+- **Preserve the user's input**: if a field fails conversion, the form should still show the invalid value so the user can edit it; verify how the view/binder preserves rejected values.
+- **Translatable messages**: use message codes like `delivery.quantity.positive` with a language bundle instead of hard-coding all text in the view.
+- **Do not expose technical details**: do not display stack traces, class names, or internal exceptions in the UI.
+- **Distinguish form errors from service errors**: a message like "Quantity must be greater than 0" differs from "Only 2 items left in stock".
 
-Nếu người dùng bấm **Quay lại** rồi tiếp tục, hãy kiểm tra vòng đời của message context và dữ liệu model. Thông báo của lần submit trước không nên tồn tại dai dẳng khi giá trị đã được sửa và validation lại thành công.
+If the user clicks **Back** and then continues again, check the lifecycle of the message context and model data. Messages from a previous submission should not linger once the value has been corrected and re-validation succeeds.
 
-## 9. Validation khi chuyển giữa view-state, action-state và subflow
+## 9. Validation when transitioning between view-state, action-state, and subflow
 
-Thời điểm validation cần được quyết định theo **ranh giới trạng thái**:
+Validation timing should be decided at **state boundaries**:
 
-**Trước khi rời form.** Nếu transition `next` dẫn từ `enterDelivery` sang `reviewDelivery`, hãy kiểm tra các field mà người dùng vừa nhập. Việc kiểm tra ở đây giúp màn hình xác nhận không hiển thị dữ liệu không hợp lệ.
+**Before leaving a form.** If the `next` transition leads from `enterDelivery` to `reviewDelivery`, validate the fields the user just entered. Validating here ensures the confirmation screen does not show invalid data.
 
-**Trước khi thực thi nghiệp vụ có tác dụng phụ.** Nếu transition `confirm` dẫn tới `action-state` tạo đơn, dữ liệu nên đã hợp lệ ở bước form; tại service vẫn cần kiểm tra các bất biến và quyền truy cập, nhất là khi dữ liệu có thể thay đổi hoặc đã qua nhiều request.
+**Before executing side-effecting business logic.** If the `confirm` transition leads to an `action-state` that creates an order, the data should already be valid from the form step; the service must still check invariants and access permissions, especially when data can change or spans multiple requests.
 
-**Khi vào subflow.** Flow cha nên chuyển dữ liệu có kiểu và đáp ứng điều kiện đầu vào của flow con. Flow con có thể có validation riêng cho các form nó quản lý. Không giả định validation của form ở flow cha tự bao phủ mọi điều kiện mới phát sinh bên trong subflow.
+**When entering a subflow.** The parent flow should pass typed data that satisfies the subflow's input contract. The subflow may have its own validation for the forms it manages. Do not assume form validation in the parent flow automatically covers every new condition arising inside the subflow.
 
-**Khi quay lại một bước đã hoàn tất.** Nếu người dùng sửa địa chỉ sau khi tính phí, dữ liệu phụ thuộc như phí giao hàng hoặc lựa chọn kho có thể cần được **tính lại**. Binding và validation thành công cho địa chỉ mới không đồng nghĩa tổng tiền tính từ địa chỉ cũ còn hợp lệ.
+**When returning to a completed step.** If the user edits the address after fees were calculated, dependent data such as shipping fees or warehouse selection may need to be **recalculated**. Successful binding and validation for the new address does not mean totals computed from the old address are still valid.
 
-Vì vậy nên phân chia trách nhiệm:
+Therefore, responsibilities should be divided as follows:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| Spring MVC + bộ điều hợp Web Flow | Nhận HTTP request, đưa request tới flow execution và render view |
-| `view-state` + binder | Xác định model, các field được phép bind và event người dùng |
-| Validator của form | Kiểm tra dữ liệu đã bind và tạo thông báo lỗi |
-| Flow transition | Quyết định state tiếp theo khi điều kiện chuyển trạng thái đạt yêu cầu |
-| `action-state` / service | Thực thi nghiệp vụ, kiểm tra điều kiện hệ thống và trả event nghiệp vụ |
-| `subflow-state` | Chuyển sang quy trình con có hợp đồng input/output và validation riêng |
+| Spring MVC + Web Flow adapter | Receive HTTP requests, dispatch to flow execution, and render views |
+| `view-state` + binder | Define the model, bindable fields, and user events |
+| Form validator | Validate bound data and create error messages |
+| Flow transition | Decide the next state when transition conditions are met |
+| `action-state` / service | Execute business logic, verify system conditions, and return business events |
+| `subflow-state` | Delegate to a sub-process with its own input/output contract and validation |
 
-Không nên để controller tự so sánh tên button, parse field rồi trả view cho từng bước nếu Web Flow đã được dùng để quản lý hành trình. Định nghĩa flow phải là nơi người đọc nhìn thấy những đường đi chính và đường phục hồi khi lỗi.
+Do not let a controller manually compare button names, parse fields, and return views for each step when Web Flow is managing the journey. The flow definition should be where readers see the main paths and error-recovery paths.
 
-## 10. Scope, dữ liệu form và các yêu cầu về phiên
+## 10. Scope, form data, and session requirements
 
-Model được khai báo bằng `<var name="deliveryForm" ... />` thuộc phạm vi flow; dữ liệu đã bind tiếp tục có thể được dùng ở các state về sau dưới `flowScope.deliveryForm`. Đây là một khác biệt lớn so với xử lý form rời rạc: flow duy trì dữ liệu cần cho nhiều bước, cho phép người dùng quay lại sửa rồi tiếp tục.
+A model declared with `<var name="deliveryForm" ... />` belongs to flow scope; bound data remains available to later states under `flowScope.deliveryForm`. This is a major difference from isolated form handling: the flow retains data needed across multiple steps, allowing the user to go back, edit, and continue.
 
-| Scope | Mục đích thường gặp | Lưu ý với validation |
+| Scope | Common purpose | Validation considerations |
 | --- | --- | --- |
-| `requestScope` | Dữ liệu tạm trong một request | Không trông đợi field tạm tồn tại ở lần submit sau |
-| `viewScope` | Trạng thái riêng của màn hình hiện tại | Có thể mất khi rời view, tùy vòng đời view-state |
-| `flowScope` | Model dùng chung các bước của flow | Cẩn thận khi sửa dữ liệu làm những kết quả phụ thuộc trở nên cũ |
-| `flashScope` | Thông báo ngắn hạn cho một lần render liên quan | Phù hợp cho thông báo chuyển màn hình nếu cấu hình hỗ trợ |
-| `conversationScope` | Dữ liệu dùng chung ở phạm vi conversation/subflow | Không đưa dữ liệu nhạy cảm hoặc object lớn vào nếu không cần thiết |
+| `requestScope` | Temporary data for a single request | Do not expect temporary fields to exist on the next submission |
+| `viewScope` | State specific to the current screen | May be lost on leaving the view, depending on view-state lifecycle |
+| `flowScope` | Model shared across flow steps | Be careful when edits make dependent results stale |
+| `flashScope` | Short-lived messages for a single related render | Suitable for cross-screen messages if configuration supports it |
+| `conversationScope` | Data shared across the conversation/subflow scope | Do not store sensitive data or large objects unless necessary |
 
-**Scope không thay thế kiểm tra hợp lệ.** Một object có mặt trong `flowScope` không chứng minh nó còn đáp ứng ràng buộc hiện tại; người dùng có thể đã sửa field, hoặc dữ liệu hệ thống đã thay đổi sau khi validation trước đó thành công.
+**Scope does not replace validation.** An object present in `flowScope` does not prove it still meets current constraints; the user may have edited a field, or system data may have changed after earlier validation passed.
 
-Nếu ứng dụng hỗ trợ phục hồi flow qua nhiều request, model cần tương thích với cơ chế lưu trữ và phục hồi flow execution. Tùy `FlowExecutionRepository` và cấu hình triển khai, việc giữ object không serializable hoặc quá lớn trong flow có thể gây lỗi hoặc tăng chi phí lưu session.
+If the application supports restoring flows across multiple requests, the model must be compatible with the flow execution storage and restoration mechanism. Depending on the `FlowExecutionRepository` and deployment setup, keeping non-serializable or oversized objects in the flow can cause errors or increase session storage overhead.
 
-## 11. Kiểm thử thời điểm validation và hành vi transition
+## 11. Testing validation timing and transition behavior
 
-Kiểm thử nên bao gồm **unit test cho validator** và **integration test cho flow**. Chỉ kiểm tra validator trả về lỗi với `quantity=-2` là chưa đủ: cần khẳng định người dùng không đi sang `reviewDelivery` sau khi submit lỗi.
+Testing should include **unit tests for the validator** and **integration tests for the flow**. Checking only that the validator returns an error for `quantity=-2` is not enough: you must verify the user does not advance to `reviewDelivery` after submitting invalid input.
 
-### Unit test validator
+### Validator unit test
 
-Một phép thử bằng Spring `Errors`:
+A test using Spring `Errors`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -425,53 +425,53 @@ class DeliveryFormValidatorTest {
 }
 ```
 
-Test này xác nhận quy tắc field validation; nó **chưa** chứng minh Web Flow đã phát hiện bean validator hoặc đang chạy validation đúng thời điểm.
+This test verifies the field validation rule; it does **not** prove Web Flow discovered the validator bean or runs validation at the right time.
 
-### Kiểm thử tích hợp flow
+### Flow integration testing
 
-Với công cụ hỗ trợ kiểm thử của Spring Web Flow hoặc test tích hợp MVC/Web Flow của dự án, hãy khởi động flow, gửi event `next` và các tham số biểu mẫu, sau đó xác nhận active state, message context và số lần service được gọi.
+Using Spring Web Flow's testing support or your project's MVC/Web Flow integration tests, start the flow, send the `next` event and form parameters, then assert the active state, message context, and how many times the service was called.
 
-| Đầu vào / event | Kết quả cần xác nhận |
+| Input / event | Outcome to verify |
 | --- | --- |
-| `next`, `quantity=3`, các field hợp lệ | Đến `reviewDelivery` |
-| `next`, `quantity=-2` | Ở `enterDelivery`, có lỗi `quantity` |
-| `next`, `quantity=abc` | Ở `enterDelivery`, có lỗi binding/convert; không gọi service tạo đơn |
-| `next`, `quantity=15`, `deliveryMethod=EXPRESS` | Ở `enterDelivery`, có lỗi cross-field |
-| `next`, thiếu `addressLine` | Ở `enterDelivery`, có thông báo cần địa chỉ |
-| `back` với form chưa hợp lệ | Đi về `cart`, không bị validation của form chặn |
-| `cancel` với trường có giá trị không parse được | Đi tới `cancelled` nếu cấu hình bỏ binding/validation như ví dụ |
-| `confirm` từ `reviewDelivery` với dữ liệu hợp lệ | Gọi `orderAction.submit` đúng một lần theo flow |
-| `confirm` khi tồn kho thay đổi | Service trả event phù hợp; flow tới state xử lý thiếu hàng |
-| Quay lại sửa form rồi submit lại | Validation chạy trên **giá trị mới** và tổng tiền phụ thuộc được tính lại nếu cần |
+| `next`, `quantity=3`, valid fields | Reaches `reviewDelivery` |
+| `next`, `quantity=-2` | Remains at `enterDelivery`, has `quantity` error |
+| `next`, `quantity=abc` | Remains at `enterDelivery`, has binding/conversion error; order service not called |
+| `next`, `quantity=15`, `deliveryMethod=EXPRESS` | Remains at `enterDelivery`, has cross-field error |
+| `next`, missing `addressLine` | Remains at `enterDelivery`, has message requiring address |
+| `back` with invalid form | Goes to `cart`, not blocked by form validation |
+| `cancel` with unparseable field value | Goes to `cancelled` if configured to skip binding/validation as in the example |
+| `confirm` from `reviewDelivery` with valid data | Calls `orderAction.submit` once per flow |
+| `confirm` when stock changes | Service returns appropriate event; flow reaches out-of-stock handling state |
+| Return to edit form and resubmit | Validation runs on **new values** and dependent totals are recalculated if needed |
 
-Một trường hợp đặc biệt quan trọng: nếu `next` đến `reviewDelivery` nhưng **không có thông báo lỗi dù form âm**, hãy kiểm tra validator có thực sự được gắn vào flow. Nếu validator đã được gọi nhưng flow vẫn chuyển state, cần xem cách lỗi được đưa vào message context và cấu hình xử lý transition. Đừng chỉ kiểm tra log xác nhận phương thức validator chạy.
+One especially important case: if `next` reaches `reviewDelivery` with **no error message even when the form has a negative value**, check whether the validator is actually wired into the flow. If the validator was invoked yet the flow still changed state, check how errors are added to the message context and how transitions are configured. Do not rely solely on log lines confirming the validator method ran.
 
-## 12. Các sai lầm hay gặp và cách khắc phục
+## 12. Common mistakes and how to fix them
 
-| Sai lầm | Hệ quả | Cách xử lý |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Validate model trước khi bind giá trị request mới | Kiểm tra dữ liệu cũ, bỏ sót giá trị mới | Dùng lifecycle binding rồi validation của view-state |
-| Cho rằng `Integer` nhận được thì luôn hợp lệ | `-2` vẫn lọt qua | Kiểm tra ràng buộc nghiệp vụ sau conversion |
-| Viết validator nhưng không đăng ký/tích hợp | Flow chuyển tiếp dù form sai | Kiểm tra cơ chế tìm validator và test tích hợp |
-| Không phân biệt lỗi convert và lỗi validation | Thông báo mơ hồ hoặc validator xử lý `null` sai | Thiết kế thông báo theo loại lỗi và bảo vệ giá trị thiếu |
-| Bật validation cho nút `cancel` | Không hủy được khi form đang sai | Sử dụng `bind="false" validate="false"` khi phù hợp |
-| Tắt validation cho nút ghi dữ liệu | Action có thể nhận model sai | Giữ validation hoặc có cơ chế bắt buộc tương đương |
-| Chỉ validate ở UI, bỏ qua service | Dữ liệu có thể thay đổi hoặc bị thao tác ngoài flow | Service bảo vệ bất biến và quyền truy cập |
-| Bind toàn bộ entity trực tiếp từ request | Khách có thể sửa property nội bộ | Form model riêng, whitelist field trong binder |
-| Để lỗi cũ tồn tại sau khi sửa | Người dùng thấy thông báo không còn đúng | Xem vòng đời message context và kiểm thử submit lại |
-| Không xét retry và nhiều request | Thao tác ghi có thể bị thực hiện hai lần | Service dùng giao dịch, khóa idempotency hoặc cơ chế chống gửi trùng |
+| Validating the model before binding new request values | Validates stale data, misses new values | Use the view-state binding-then-validation lifecycle |
+| Assuming a received `Integer` is always valid | `-2` still slips through | Check business constraints after conversion |
+| Writing a validator without registering/integrating it | Flow advances even when the form is invalid | Check validator discovery and write integration tests |
+| Failing to distinguish conversion errors from validation errors | Vague messages or validator mishandles `null` | Design messages by error type and guard against missing values |
+| Enabling validation on the `cancel` button | Cannot cancel while form has errors | Use `bind="false" validate="false"` when appropriate |
+| Disabling validation on a data-writing button | Action can receive an invalid model | Keep validation or enforce an equivalent check |
+| Validating only in the UI, skipping the service | Data may change or be modified outside the flow | Service enforces invariants and access control |
+| Binding entire entities directly from requests | Users can overwrite internal properties | Use a dedicated form model and whitelist fields in the binder |
+| Leaving stale errors after correction | Users see messages that no longer apply | Check message context lifecycle and test resubmission |
+| Ignoring retries and duplicate requests | Write operations may execute twice | Service uses transactions, idempotency keys, or duplicate-submission guards |
 
-## 13. Bài thực hành: kiểm tra giao hàng trước khi tạo đơn
+## 13. Hands-on exercise: validating delivery before order creation
 
-Hãy tạo một flow nhỏ gồm ba bước: `enterDelivery`, `reviewDelivery` và `submitOrder`. Model có `quantity`, `addressLine` và `deliveryMethod`. Yêu cầu của bài thực hành:
+Build a small three-step flow: `enterDelivery`, `reviewDelivery`, and `submitOrder`. The model has `quantity`, `addressLine`, and `deliveryMethod`. Exercise requirements:
 
-1. Chỉ cho event `next` sang màn hình xác nhận khi `quantity` là số nguyên dương, địa chỉ không trống và `deliveryMethod` thuộc `STANDARD` hoặc `EXPRESS`.
-2. Nếu chọn `EXPRESS` với số lượng lớn hơn 10, hiển thị lỗi ngay ở `enterDelivery`.
-3. Cho phép `back` và `cancel` hoạt động dù người dùng đang nhập dữ liệu không hợp lệ.
-4. Ở `submitOrder`, giả lập một service đôi lúc trả event `outOfStock`; bảo đảm đó là lỗi nghiệp vụ sau form validation.
-5. Viết kiểm thử cho cả `quantity=abc` (lỗi conversion) và `quantity=-2` (lỗi validation); so sánh state sau submit.
-6. Quay lại `enterDelivery`, sửa dữ liệu và xác nhận validator chạy trên giá trị mới, không dùng kết quả kiểm tra cũ.
+1. Allow the `next` event to move to the confirmation screen only when `quantity` is a positive integer, the address is non-empty, and `deliveryMethod` is `STANDARD` or `EXPRESS`.
+2. If `EXPRESS` is selected with a quantity greater than 10, show the error directly on `enterDelivery`.
+3. Allow `back` and `cancel` to work even when the user has entered invalid data.
+4. In `submitOrder`, simulate a service that occasionally returns the `outOfStock` event; confirm this is a business error after form validation.
+5. Write tests for both `quantity=abc` (conversion error) and `quantity=-2` (validation error); compare the state after submission.
+6. Return to `enterDelivery`, edit the data, and confirm the validator runs on the new values rather than using stale validation results.
 
-Nếu cả sáu tình huống hoạt động đúng, bạn đã kiểm tra được ranh giới quan trọng nhất của validation trong Web Flow: **nhận request → bind và chuyển kiểu → validate model → quyết định có thực hiện transition và nghiệp vụ tiếp theo hay không**.
+If all six scenarios work properly, you have verified the most important boundary of validation in Web Flow: **receive request → bind and convert types → validate model → decide whether to execute the transition and subsequent business logic**.
 
-Trong một hành trình Spring Web Flow nhiều bước, validation đúng thời điểm giúp flow giữ lại biểu mẫu khi dữ liệu chưa đạt yêu cầu, đồng thời bảo vệ các `action-state` và `subflow` khỏi đầu vào không phù hợp. Phối hợp binder, validator, message context và transition rõ ràng sẽ khiến các nhánh thành công, sửa lỗi và phục hồi đều có thể theo dõi và kiểm thử mà không cần rải logic điều hướng qua nhiều controller.
+In a multi-step Spring Web Flow journey, properly timed validation keeps the form active when data fails requirements while protecting `action-state`s and `subflow`s from invalid input. Coordinating the binder, validator, message context, and clear transitions makes success, error-correction, and recovery paths traceable and testable without scattering navigation logic across multiple controllers.

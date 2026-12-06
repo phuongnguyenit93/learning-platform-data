@@ -1,38 +1,38 @@
-# Xác định nguyên nhân cache hit hoặc cache miss
+# Identifying the Cause of a Cache Hit or Cache Miss
 
-Khi build một Docker image nhiều lần, có bước được tái sử dụng từ lần build trước và có bước phải chạy lại. **Cache hit** xảy ra khi BuildKit hoặc builder tìm được kết quả cache phù hợp với đầu vào của một bước build; **cache miss** xảy ra khi không có kết quả phù hợp và bước đó cần được thực thi lại. Biết chính xác bước nào bị miss và vì sao giúp giảm thời gian build, tránh tải dependency không cần thiết và giữ quy trình phát hành ổn định.
+When building a Docker image multiple times, some steps are reused from a previous build and some steps must run again. A **cache hit** occurs when BuildKit or the builder finds a cached result matching a build step's inputs; a **cache miss** occurs when no matching result exists and the step must be executed again. Knowing exactly which step missed and why helps reduce build time, avoid unnecessary dependency downloads, and keep release processes stable.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học thực hành xây dựng, phân phối và chạy image, đồng thời tối ưu layers và filesystem. Cache build là một phần quan trọng của quy trình đó: cách sắp xếp Dockerfile, nội dung build context, base image, build arguments và cấu hình builder đều ảnh hưởng đến khả năng tái sử dụng kết quả.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners practice building, distributing, and running images while optimizing layers and filesystems. Build caching is an important part of that workflow: Dockerfile ordering, build context contents, base images, build arguments, and builder configuration all affect how well results can be reused.
 
-## 1. Cache trong quá trình build image hoạt động như thế nào?
+## 1. How Does Caching Work During an Image Build?
 
-Dockerfile mô tả một chuỗi thao tác để tạo image. Mỗi chỉ thị có thể tạo ra một trạng thái filesystem hoặc cấu hình mới. Khi build lại, builder kiểm tra xem kết quả của từng bước có thể được tái sử dụng hay không. Nếu cache key của bước hiện tại khớp với một kết quả cache có sẵn, builder dùng lại kết quả đó mà không thực thi lại thao tác tương ứng.
+A Dockerfile describes a sequence of operations to create an image. Each instruction can produce a new filesystem state or configuration. When rebuilding, the builder checks whether each step's result can be reused. If the current step's cache key matches an existing cached result, the builder reuses that result without re-executing the corresponding operation.
 
-Với BuildKit, quá trình build được biểu diễn thành đồ thị các thao tác (LLB graph). Mỗi thao tác có đầu vào và phụ thuộc riêng. Khi một đầu vào thay đổi, chỉ các thao tác phụ thuộc vào đầu vào đó cần được tính lại; các nhánh độc lập vẫn có thể dùng cache. Cách diễn đạt “từng dòng Dockerfile là một layer” hữu ích ở mức nhập môn, nhưng không mô tả đầy đủ mọi thao tác BuildKit, đặc biệt với mount, stage và build graph.
+With BuildKit, the build process is represented as a graph of operations (an LLB graph). Each operation has its own inputs and dependencies. When an input changes, only the operations depending on that input need to be recomputed; independent branches can still use the cache. The phrasing "each line of a Dockerfile is a layer" is helpful at an introductory level, but it does not fully describe all BuildKit operations, especially with mounts, stages, and build graphs.
 
 ```mermaid
 flowchart TD
-    A[Đọc Dockerfile và build context] --> B[Tạo các thao tác build và cache key]
-    B --> C{Có kết quả cache phù hợp?}
-    C -->|Có: cache hit| D[Tái sử dụng kết quả]
-    C -->|Không: cache miss| E[Thực thi thao tác]
-    E --> F[Lưu kết quả vào build cache]
-    D --> G[Chuyển sang thao tác phụ thuộc tiếp theo]
+    A[Read Dockerfile and build context] --> B[Generate build operations and cache keys]
+    B --> C{Matching cached result?}
+    C -->|Yes: cache hit| D[Reuse result]
+    C -->|No: cache miss| E[Execute operation]
+    E --> F[Store result in build cache]
+    D --> G[Proceed to next dependent operation]
     F --> G
-    G --> H[Hoàn tất image]
+    G --> H[Finalize image]
 ```
 
-Cache build là cơ chế tối ưu thời gian. Nó không thay đổi ý nghĩa mong muốn của Dockerfile: nếu cache bị xóa, builder khác được dùng hoặc build trên máy mới, image vẫn phải có thể được tạo lại từ các đầu vào khai báo.
+Build caching is a time-saving optimization. It does not change the intended semantics of the Dockerfile: if the cache is deleted, another builder is used, or the build runs on a new machine, the image must still be reproducible from its declared inputs.
 
-## 2. Cache hit và cache miss nhìn thấy ở đâu?
+## 2. Where Are Cache Hits and Cache Misses Visible?
 
-Khi dùng BuildKit qua Buildx, có thể bật log dạng dễ đọc bằng:
+When using BuildKit through Buildx, you can enable readable logs with:
 
 ```bash
 docker buildx build --progress=plain -t demo-app:dev .
 ```
 
-Trong output, một bước được tái sử dụng thường có trạng thái `CACHED`:
+In the output, a reused step typically shows the `CACHED` status:
 
 ```text
  => CACHED [build 2/5] WORKDIR /src
@@ -41,15 +41,15 @@ Trong output, một bước được tái sử dụng thường có trạng thá
  => [build 5/5] COPY . .
 ```
 
-Các bước không có `CACHED` đang được thực thi trong lần build này. Nếu dùng builder cổ điển hoặc phiên bản CLI cũ, thông báo có thể có dạng `Using cache`. Hình thức log thay đổi theo builder và phiên bản, nhưng nguyên tắc vẫn là xác định thao tác nào được tái sử dụng và thao tác nào chạy lại.
+Steps without `CACHED` are being executed in this build. If using the classic builder or an older CLI version, the message may read `Using cache`. Log formatting varies by builder and version, but the principle remains identifying which operations are reused and which rerun.
 
-Không nên chỉ nhìn thời gian tổng thể để kết luận cache có hoạt động. Một bước `RUN` có thể được thực thi rất nhanh, còn bước `CACHED` vẫn có thể xuất hiện trong một build tổng thể chậm vì tải base image, tải cache từ registry, xuất image hoặc đẩy image lên registry tốn thời gian.
+Do not judge whether caching worked solely by looking at total build time. A `RUN` step can execute very quickly, while `CACHED` steps can still appear in an overall slow build if pulling base images, fetching remote cache from a registry, exporting the image, or pushing to a registry takes a long time.
 
-### 2.1. Đọc từ bước miss đầu tiên
+### 2.1. Reading from the First Missed Step
 
-Khi một Dockerfile có nhiều bước phụ thuộc tuần tự, một thay đổi ở bước sớm có thể làm mất cache của nhiều bước sau. Vì vậy, hãy tìm **bước đầu tiên** không còn `CACHED`, sau đó kiểm tra đầu vào và trạng thái cha của bước đó.
+When a Dockerfile has multiple sequential dependent steps, a change in an early step can invalidate the cache for many subsequent steps. Therefore, find **the first step** that no longer shows `CACHED`, and then inspect that step's inputs and parent state.
 
-Ví dụ:
+Example:
 
 ```text
  => CACHED [1/6] FROM python:3.12-slim
@@ -60,26 +60,26 @@ Ví dụ:
  => [6/6] CMD ["python", "-m", "app"]
 ```
 
-Nếu bước `RUN pip install` bị miss, bước `COPY src` và các bước phụ thuộc phía sau cũng có thể phải chạy lại vì trạng thái đầu vào của chúng đã thay đổi. Không có nghĩa mọi bước trong toàn bộ build graph đều mất cache; nhánh độc lập có thể tiếp tục được tái sử dụng.
+If `RUN pip install` misses, `COPY src` and subsequent dependent steps may also need to rerun because their input state has changed. This does not mean every step in the entire build graph loses cache; independent branches can continue to be reused.
 
-## 3. Cache key được xác định từ những yếu tố nào?
+## 3. What Factors Determine a Cache Key?
 
-Cache key là định danh dùng để so khớp thao tác build với kết quả đã lưu. Cách tạo key phụ thuộc loại thao tác và builder. Những yếu tố thường quan trọng gồm:
+A cache key is an identifier used to match a build operation against stored results. How keys are generated depends on the operation type and builder. Important factors typically include:
 
-- Chỉ thị hoặc thao tác build cùng các tham số của nó.
-- Trạng thái đầu vào từ bước trước, bao gồm filesystem và metadata liên quan.
-- Nội dung hoặc metadata của file được dùng bởi `COPY`, `ADD` và một số loại mount đầu vào.
-- Giá trị build argument hoặc environment được sử dụng trong thao tác.
-- Base image và trạng thái của stage được tham chiếu.
-- Cấu hình mount, secret ID và các tùy chọn liên quan theo quy tắc cache của BuildKit.
+- The build instruction or operation and its arguments.
+- Input state from the preceding step, including filesystem and relevant metadata.
+- Contents or metadata of files used by `COPY`, `ADD`, and certain input mounts.
+- Build argument or environment values used in the operation.
+- The base image and the state of any referenced stage.
+- Mount configurations, secret IDs, and related options per BuildKit's cache rules.
 
-Không có một chuỗi cache key duy nhất mà người dùng luôn nhìn thấy trong log. Cách hữu ích để chẩn đoán là xác định loại đầu vào mà thao tác sử dụng, rồi kiểm tra xem đầu vào nào đã thay đổi so với lần build trước.
+There is no single cache key string always printed in logs. A useful diagnostic approach is to identify what kind of inputs an operation consumes and then check which input changed since the previous build.
 
-### 3.1. `COPY` và `ADD`: thay đổi file nguồn
+### 3.1. `COPY` and `ADD`: Source File Changes
 
-Với `COPY` và `ADD`, Docker tính checksum từ các file nguồn được dùng trong thao tác. Nếu nội dung hoặc metadata liên quan thay đổi, cache của thao tác có thể bị miss. Thay đổi `mtime` đơn thuần của file không được dùng để quyết định cache invalidation cho `COPY`/`ADD` theo quy tắc Docker hiện hành.
+For `COPY` and `ADD`, Docker computes a checksum from the source files used in the operation. If contents or relevant metadata change, the operation's cache may miss. Merely changing a file's `mtime` is not used to trigger cache invalidation for `COPY`/`ADD` under current Docker rules.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 COPY package.json package-lock.json ./
@@ -87,75 +87,75 @@ RUN npm ci
 COPY src/ ./src/
 ```
 
-Nếu chỉ sửa file trong `src/`, thao tác `COPY package*.json` và `RUN npm ci` có thể tiếp tục hit cache; thao tác `COPY src/` sẽ miss. Đây là lý do nên tách file khai báo dependency khỏi source code thay đổi thường xuyên.
+If only a file in `src/` is edited, `COPY package*.json` and `RUN npm ci` can continue to hit cache; `COPY src/` will miss. This is why dependency manifests should be separated from frequently changing source code.
 
-Một file nằm trong build context nhưng không được Dockerfile sử dụng thường không làm mọi bước build mất cache. Tuy nhiên, nếu file được copy bằng một mẫu rộng như `COPY . .`, thay đổi file đó có thể làm cache của thao tác COPY bị miss. File được loại trừ bởi `.dockerignore` không được gửi như đầu vào thông thường của build context.
+A file in the build context that is not used by the Dockerfile usually does not invalidate every build step. However, if files are copied using a broad pattern such as `COPY . .`, changing that file can cause the `COPY` operation to miss cache. Files excluded by `.dockerignore` are not sent as standard build context inputs.
 
-### 3.2. `RUN`: lệnh giống nhau chưa chắc phản ánh trạng thái bên ngoài
+### 3.2. `RUN`: Identical Commands Do Not Guarantee External State
 
-Với một `RUN` thông thường, Docker so khớp lệnh và trạng thái đầu vào của thao tác. Docker không tự kiểm tra xem nội dung một repository package, URL hay dịch vụ bên ngoài đã thay đổi kể từ lần build trước hay chưa.
+For a normal `RUN`, Docker matches the command and the operation's input state. Docker does not automatically check whether the contents of a package repository, URL, or external service have changed since the previous build.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 RUN apt-get update
 RUN apt-get install -y curl
 ```
 
-Nếu Dockerfile và trạng thái đầu vào không đổi, `RUN apt-get update` có thể hit cache dù repository đã có phiên bản package mới. Cache phản ánh kết quả của lần chạy trước, không phải trạng thái mới nhất của Internet.
+If the Dockerfile and input state have not changed, `RUN apt-get update` can hit cache even if the repository has newer package versions. The cache reflects the result of the previous run, not the latest state of the Internet.
 
-Để cập nhật package index và cài package trong cùng một thao tác, thường dùng:
+To update the package index and install packages in the same operation, it is common to write:
 
 ```dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends curl \
     && rm -rf /var/lib/apt/lists/*
 ```
 
-Việc gộp lệnh giúp tránh tái sử dụng một package index cũ trong khi bước cài đặt chạy riêng. Tuy vậy, nếu toàn bộ thao tác `RUN` vẫn hit cache thì lệnh không được chạy lại. Khi cần cập nhật có chủ đích, hãy dùng chiến lược cache bust phù hợp hoặc `--no-cache`.
+Combining the commands avoids reusing a stale package index while running an install step separately. However, if the entire `RUN` operation still hits cache, the command will not run again. When an intentional update is needed, use an appropriate cache-busting strategy or `--no-cache`.
 
-### 3.3. `ARG` và `ENV`
+### 3.3. `ARG` and `ENV`
 
-`ARG` có thể truyền giá trị vào quá trình build. Khi giá trị ARG được sử dụng trong một thao tác, thay đổi giá trị có thể làm cache của thao tác đó và các bước phụ thuộc bị miss. Với Dockerfile, việc khai báo `ARG` tự nó không nhất thiết làm mất cache ngay; ảnh hưởng bắt đầu tại lần sử dụng giá trị theo quy tắc của builder.
+`ARG` can pass values into the build process. When an `ARG` value is used in an operation, changing its value can cause that operation and dependent steps to miss cache. In a Dockerfile, declaring `ARG` by itself does not necessarily invalidate cache immediately; the effect begins where the value is used according to builder rules.
 
-Ví dụ:
+Example:
 
 ```dockerfile
 ARG APP_VERSION=1.0
 RUN echo "Building version ${APP_VERSION}" > /app-version.txt
 ```
 
-Build lần đầu:
+First build:
 
 ```bash
 docker build --build-arg APP_VERSION=1.0 -t demo-app:1.0 .
 ```
 
-Build với giá trị khác:
+Build with a different value:
 
 ```bash
 docker build --build-arg APP_VERSION=1.1 -t demo-app:1.1 .
 ```
 
-Thay đổi `APP_VERSION` làm thao tác sử dụng ARG cần được tính lại. Nếu ARG được dùng trong `FROM`, nó có thể làm thay đổi base image của stage và ảnh hưởng các thao tác tiếp theo trong stage đó.
+Changing `APP_VERSION` requires recomputing the operation that uses the `ARG`. If an `ARG` is used in `FROM`, it can change the stage's base image and affect subsequent operations in that stage.
 
-`ENV` là cấu hình môi trường được ghi vào image. Thay đổi một chỉ thị `ENV` có thể làm thay đổi cấu hình và trạng thái đầu vào của các thao tác phía sau. Không nên dùng `ARG` hoặc `ENV` để truyền secret nhạy cảm; hãy dùng secret mount của BuildKit.
+`ENV` is environment configuration written into the image. Changing an `ENV` instruction can alter configuration and the input state for later operations. Do not use `ARG` or `ENV` to pass sensitive secrets; use BuildKit secret mounts.
 
-### 3.4. `FROM` và base image
+### 3.4. `FROM` and Base Images
 
-Base image là một đầu vào quan trọng. Tag như `python:3.12-slim` có thể được cập nhật để trỏ đến digest mới. Nếu build tiếp tục dùng cùng một digest, cache dựa trên base image đó có thể được tái sử dụng. Nếu tag được phân giải sang digest mới, trạng thái nền thay đổi và các bước phụ thuộc có thể miss.
+The base image is a critical input. A tag like `python:3.12-slim` can be updated to point to a new digest. If the build continues using the same digest, cache based on that base image can be reused. If the tag resolves to a new digest, the base state changes and dependent steps can miss.
 
-Hai tùy chọn thường bị nhầm:
+Two options are often confused:
 
-- `--pull`: yêu cầu kiểm tra và tải phiên bản base image mới hơn theo tham chiếu, nếu có.
-- `--no-cache`: không tái sử dụng cache của các bước build.
+- `--pull`: requests checking and pulling a newer version of the referenced base image, if available.
+- `--no-cache`: disables reusing cache for build steps.
 
-`--pull` không đồng nghĩa với việc vô hiệu hóa toàn bộ cache. Nếu base image được kiểm tra vẫn có cùng digest và các đầu vào khác không đổi, các bước phù hợp vẫn có thể hit cache. Ngược lại, `--no-cache` không tự đảm bảo một tag base image đã được cập nhật; dùng `--pull` khi mục tiêu là kiểm tra base image mới.
+`--pull` does not mean invalidating the entire cache. If the checked base image still has the same digest and other inputs have not changed, eligible steps can still hit cache. Conversely, `--no-cache` does not ensure a base image tag is up to date; use `--pull` when the goal is to check for a new base image.
 
-## 4. Vì sao cache miss lan sang các bước phía sau?
+## 4. Why Cache Misses Cascade to Subsequent Steps
 
-Một bước build nhận trạng thái đầu vào từ các bước phụ thuộc trước đó. Khi một thao tác tạo ra trạng thái mới, cache key của thao tác tiếp theo có thể thay đổi vì đầu vào của nó đã khác. Do đó, một cache miss ở đầu chuỗi thường kéo theo miss ở các bước sau.
+A build step receives its input state from preceding dependent steps. When an operation produces a new state, the cache key of the next operation can change because its input is now different. Consequently, a cache miss early in the chain typically causes misses in later steps.
 
-Ví dụ Dockerfile chưa tối ưu:
+Example of an unoptimized Dockerfile:
 
 ```dockerfile
 FROM node:22-alpine
@@ -166,9 +166,9 @@ RUN npm run build
 CMD ["node", "dist/server.js"]
 ```
 
-Vì `COPY . .` đứng trước bước cài dependency, thay đổi một file source hoặc tài liệu cũng có thể làm bước COPY miss và kéo theo `npm ci` chạy lại.
+Because `COPY . .` precedes dependency installation, modifying a source or documentation file can cause the `COPY` step to miss and force `npm ci` to rerun.
 
-Có thể sắp xếp lại:
+It can be reordered:
 
 ```dockerfile
 FROM node:22-alpine
@@ -184,21 +184,21 @@ RUN npm run build
 CMD ["node", "dist/server.js"]
 ```
 
-Khi chỉ sửa source, bước copy manifest dependency và `npm ci` có thể được tái sử dụng. Các bước copy source và build ứng dụng sẽ chạy lại. Cách sắp xếp này đặt những đầu vào ít thay đổi lên trước và đầu vào thay đổi thường xuyên xuống sau.
+When only source is edited, copying dependency manifests and `npm ci` can be reused. Copying source and building the application will rerun. This ordering places infrequently changing inputs earlier and frequently changing inputs later.
 
-Không phải lúc nào cũng nên tách mọi lệnh thành nhiều layer. Mục tiêu là tách theo nhóm đầu vào và phụ thuộc hợp lý, cân bằng giữa khả năng tái sử dụng cache, kích thước image, tính dễ đọc và yêu cầu bảo trì.
+It is not always better to split every command into many layers. The goal is to separate by logical groups of inputs and dependencies, balancing cache reusability, image size, readability, and maintainability.
 
-## 5. Build context và `.dockerignore` ảnh hưởng đến cache ra sao?
+## 5. How Build Context and `.dockerignore` Affect Caching
 
-Build context là tập file được gửi cho builder để sử dụng trong quá trình build. Với lệnh:
+The build context is the set of files sent to the builder for use during the build. With the command:
 
 ```bash
 docker buildx build -t demo-app:dev .
 ```
 
-dấu `.` xác định thư mục context. Dockerfile có thể chỉ dùng một phần context qua `COPY` hoặc `ADD`, nhưng nếu dùng `COPY . .`, nhiều file trong context có thể trở thành đầu vào của thao tác đó.
+the `.` specifies the context directory. A Dockerfile may use only part of the context via `COPY` or `ADD`, but if it uses `COPY . .`, many files in the context become inputs to that operation.
 
-`.dockerignore` loại các file không cần thiết khỏi context thông thường. Ví dụ:
+`.dockerignore` excludes unnecessary files from the standard context. Example:
 
 ```text
 .git
@@ -209,19 +209,19 @@ coverage
 .env
 ```
 
-Điều này giúp giảm dữ liệu gửi đến builder, tránh đưa file không cần thiết vào image và hạn chế những thay đổi không liên quan làm mất cache của các thao tác COPY rộng.
+This reduces data sent to the builder, avoids putting unneeded files into the image, and limits unrelated changes from invalidating broad `COPY` operations.
 
-Không nên bỏ qua file cấu hình hoặc lockfile thật sự cần cho build. Nếu `.dockerignore` loại `package-lock.json`, lệnh `COPY package*.json ./` có thể không còn nhận được đầu vào mong đợi và build có thể thất bại.
+Do not exclude configuration files or lockfiles that the build actually needs. If `.dockerignore` excludes `package-lock.json`, `COPY package*.json ./` may no longer receive the expected input and the build may fail.
 
-Với named build context hoặc `COPY --from`, hãy kiểm tra đúng nguồn được tham chiếu. Một thay đổi ở stage nguồn có thể làm thao tác COPY từ stage đó và các bước phụ thuộc bị miss, trong khi các stage độc lập vẫn có thể dùng cache.
+With named build contexts or `COPY --from`, check the exact referenced source. A change in a source stage can cause the `COPY` from that stage and its dependent steps to miss, while independent stages can still use the cache.
 
-## 6. Cache mount và secret mount trong BuildKit
+## 6. Cache Mounts and Secret Mounts in BuildKit
 
-BuildKit cung cấp các loại mount cho thao tác `RUN`. Chúng có ảnh hưởng khác với việc tạo layer filesystem thông thường.
+BuildKit provides mount types for `RUN` operations. Their behavior differs from creating standard filesystem layers.
 
-### 6.1. Cache mount
+### 6.1. Cache Mounts
 
-`RUN --mount=type=cache` tạo vùng lưu trữ cache có thể được tái sử dụng giữa các lần thực thi build. Ví dụ:
+`RUN --mount=type=cache` creates a cache storage area that can be reused across build executions. Example:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -235,13 +235,13 @@ COPY src/ ./src/
 RUN npm run build
 ```
 
-Cache mount có thể giữ dữ liệu tải xuống của npm để lần `npm ci` tiếp theo, khi phải thực thi, không cần tải lại toàn bộ package. Tuy nhiên, cache mount không phải là một layer dữ liệu ứng dụng được đóng gói vào image. Nội dung mount có thể bị dọn bởi builder và không được xem là nguồn dữ liệu bền vững.
+A cache mount can keep npm's downloaded data so that when the next `npm ci` has to execute, it does not need to re-download all packages. However, a cache mount is not an application data layer packaged into the image. Mount contents can be cleaned up by the builder and must not be treated as persistent data storage.
 
-Nếu chính thao tác `RUN` hit cache, lệnh không chạy lại; cache mount không buộc lệnh phải thực thi chỉ vì muốn kiểm tra nội dung mới. Cache mount chủ yếu tăng tốc một thao tác khi thao tác đó cần chạy.
+If the `RUN` operation itself gets a cache hit, the command does not rerun; a cache mount does not force the command to execute just to check for new contents. Cache mounts primarily speed up an operation when it needs to run.
 
-### 6.2. Secret mount
+### 6.2. Secret Mounts
 
-BuildKit secret mount cho phép cung cấp secret trong lúc build mà không ghi secret vào layer image theo cách truyền qua ARG hoặc ENV:
+BuildKit secret mounts allow supplying secrets during build time without writing them into image layers via `ARG` or `ENV`:
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -249,7 +249,7 @@ RUN --mount=type=secret,id=npmrc,target=/root/.npmrc \
     npm ci
 ```
 
-Secret có thể được truyền khi build:
+The secret can be passed at build time:
 
 ```bash
 docker buildx build \
@@ -257,13 +257,13 @@ docker buildx build \
   -t private-app:dev .
 ```
 
-Nội dung secret không được dùng làm cache key theo cách khiến thay đổi nội dung tự động vô hiệu hóa cache. Nếu secret thay đổi nhưng thao tác build vẫn được cache hit, lệnh có thể không chạy lại với secret mới. Nếu cần buộc thao tác chạy lại sau khi thay credential, dùng một cache-busting input không nhạy cảm hoặc vô hiệu hóa cache cho build đó; không truyền giá trị secret vào ARG để làm cache buster.
+Secret contents are not used as a cache key in a way that automatically invalidates cache when the secret changes. If the secret changes while the build operation still gets a cache hit, the command may not rerun with the new secret. If you need to force the operation to rerun after changing credentials, use a non-sensitive cache-busting input or disable cache for that build; do not pass secret values in an `ARG` as a cache buster.
 
-## 7. Cache cục bộ, builder khác và remote cache
+## 7. Local Cache, Different Builders, and Remote Cache
 
-Cache có thể nằm trong builder đang sử dụng. Nếu chuyển sang builder khác, máy CI mới hoặc môi trường build mới, cache cục bộ có thể không tồn tại. Kết quả là build miss dù Dockerfile và source không thay đổi.
+Cache may reside inside the active builder. If you switch to a different builder, a fresh CI machine, or a new build environment, the local cache may not exist. As a result, builds miss even when the Dockerfile and source have not changed.
 
-BuildKit hỗ trợ import và export cache để chia sẻ kết quả giữa các lần build. Ví dụ với registry cache:
+BuildKit supports importing and exporting cache to share results across builds. Example with registry cache:
 
 ```bash
 docker buildx build \
@@ -273,120 +273,120 @@ docker buildx build \
   --push .
 ```
 
-`--cache-from` nạp cache đã xuất trước đó; `--cache-to` xuất kết quả cache của lần build hiện tại. `mode=max` yêu cầu xuất nhiều cache record hơn, hữu ích với multi-stage build khi muốn tái sử dụng cả những stage trung gian. Cần kiểm tra loại cache exporter và registry đang dùng có được builder hỗ trợ hay không.
+`--cache-from` imports previously exported cache; `--cache-to` exports the cache results of the current build. `mode=max` requests exporting more cache records, which is useful with multi-stage builds when you want to reuse intermediate stages as well. Check whether the cache exporter type and registry are supported by your builder.
 
-Remote cache giúp CI runner mới vẫn tái sử dụng kết quả từ lần build trước. Tuy nhiên, cache cần được quản lý theo nhánh, môi trường và quyền truy cập phù hợp. Không nên để cache của một nhánh không tin cậy ghi đè cache được pipeline phát hành tin cậy sử dụng.
+Remote caching lets fresh CI runners reuse results from earlier builds. However, caches must be managed by branch, environment, and appropriate access permissions. Do not let an untrusted branch's cache overwrite the cache used by a trusted release pipeline.
 
-## 8. Quy trình xác định nguyên nhân cache hit hoặc cache miss
+## 8. Workflow for Identifying the Cause of a Cache Hit or Miss
 
-Khi một build bất ngờ chậm hoặc một bước liên tục chạy lại, thực hiện theo trình tự sau.
+When a build is unexpectedly slow or a step repeatedly reruns, follow this sequence.
 
-### Bước 1: Xác nhận builder và lệnh build
+### Step 1: Confirm the Builder and Build Command
 
-Ghi lại lệnh build, builder đang dùng, build context, Dockerfile, build arguments, target stage và các tùy chọn cache. Với Buildx, kiểm tra builder:
+Record the build command, active builder, build context, Dockerfile, build arguments, target stage, and cache options. With Buildx, inspect builders:
 
 ```bash
 docker buildx ls
 docker buildx inspect
 ```
 
-Nếu lần trước dùng builder khác, máy khác hoặc CI runner khác, có thể cache cục bộ không còn được chia sẻ.
+If the previous run used a different builder, machine, or CI runner, the local cache may not be shared.
 
-### Bước 2: Hiển thị log chi tiết
+### Step 2: Display Detailed Logs
 
 ```bash
 docker buildx build --progress=plain -t demo-app:debug .
 ```
 
-Ghi lại bước đầu tiên không có `CACHED`. Không chỉ xem bước cuối cùng; các bước sau có thể miss do phụ thuộc vào một trạng thái đầu vào đã thay đổi từ trước.
+Note the first step that does not show `CACHED`. Do not look only at the final step; later steps may miss because they depend on an input state that changed earlier.
 
-### Bước 3: Xác định loại đầu vào của bước miss
+### Step 3: Identify the Input Types of the Missed Step
 
-Đối chiếu bước đó với các câu hỏi:
+Check the step against these questions:
 
-- Có phải chỉ thị Dockerfile hoặc tham số của nó vừa thay đổi?
-- Có file được `COPY` hoặc `ADD` bị sửa, thêm, xóa hoặc đổi metadata liên quan không?
-- File đó có nằm trong build context và không bị `.dockerignore` loại bỏ không?
-- Có ARG/ENV nào được dùng trong bước và giá trị vừa thay đổi không?
-- Base image có được phân giải sang digest mới không?
-- Stage nguồn, mount hoặc build context được tham chiếu có thay đổi không?
-- Builder có cache cục bộ hoặc remote cache phù hợp không?
+- Did the Dockerfile instruction or its arguments change?
+- Was a file used by `COPY` or `ADD` modified, added, deleted, or did its relevant metadata change?
+- Is that file in the build context and not excluded by `.dockerignore`?
+- Is an `ARG`/`ENV` used in the step whose value just changed?
+- Did the base image resolve to a new digest?
+- Did a referenced source stage, mount, or build context change?
+- Does the builder have a matching local or remote cache available?
 
-### Bước 4: Kiểm tra thay đổi file và context
+### Step 4: Inspect File and Context Changes
 
-Xem diff trong hệ thống quản lý phiên bản:
+View diffs in version control:
 
 ```bash
 git status --short
 git diff -- Dockerfile .dockerignore package.json package-lock.json
 ```
 
-Kiểm tra các file mà thao tác COPY thực sự sử dụng. Một file thay đổi trong repository nhưng không được dùng trong thao tác có thể không ảnh hưởng cache của thao tác đó. Ngược lại, `COPY . .` có thể khiến thay đổi tài liệu hoặc file log không liên quan làm miss cache.
+Check the files that the `COPY` operation actually consumes. A file modified in the repository that is not used by the operation may not affect that operation's cache. Conversely, `COPY . .` can cause unrelated documentation or log file changes to miss cache.
 
-### Bước 5: So sánh build với và không có cache
+### Step 5: Compare Builds With and Without Cache
 
-Để xác định thời gian thực thi thực tế và xem lệnh có thể chạy thành công khi không dùng cache:
+To determine actual execution time and see if commands succeed without cache:
 
 ```bash
 docker buildx build --no-cache --progress=plain -t demo-app:no-cache .
 ```
 
-`--no-cache` là phép thử chẩn đoán và có thể làm build lâu hơn đáng kể. Không nên dùng nó mặc định trong pipeline nếu không có yêu cầu cụ thể.
+`--no-cache` is a diagnostic test and can make builds significantly slower. Do not use it by default in pipelines unless specifically required.
 
-Nếu nghi ngờ base image thay đổi, thử:
+If you suspect the base image changed, try:
 
 ```bash
 docker buildx build --pull --progress=plain -t demo-app:pull-check .
 ```
 
-So sánh kết quả với build thông thường để biết cache miss đến từ thay đổi base image hay từ đầu vào khác. Có thể kết hợp `--pull` và `--no-cache` khi cần cả cập nhật base image lẫn buộc thực thi lại các bước.
+Compare the result with a normal build to see whether the cache miss came from a base image change or another input. `--pull` and `--no-cache` can be combined when you need both to update the base image and force steps to re-execute.
 
-### Bước 6: Sửa cấu trúc Dockerfile hoặc cấu hình cache
+### Step 6: Adjust Dockerfile Structure or Cache Configuration
 
-Sau khi xác định nguyên nhân, chọn cách xử lý phù hợp:
+After identifying the cause, apply an appropriate fix:
 
-- Tách dependency manifest khỏi source code để thay đổi source không làm cài lại dependency.
-- Thu hẹp `COPY` theo đúng thư mục hoặc file cần thiết.
-- Bổ sung `.dockerignore` cho file không liên quan.
-- Sắp xếp các bước ít thay đổi lên trước, bước thay đổi thường xuyên xuống sau.
-- Dùng cache mount cho package manager hoặc compiler khi thao tác phải chạy lại.
-- Cấu hình remote cache cho CI runner mới.
-- Dùng cache bust có chủ đích khi cần cập nhật dữ liệu bên ngoài.
+- Separate dependency manifests from source code so source changes do not reinstall dependencies.
+- Scope `COPY` to only the required files or directories.
+- Add `.dockerignore` entries for unrelated files.
+- Place infrequently changing steps earlier and frequently changing steps later.
+- Use cache mounts for package managers or compilers when operations must rerun.
+- Configure remote cache for fresh CI runners.
+- Use intentional cache busting when external data must be refreshed.
 
-## 9. Các tình huống cache hit/miss thường gặp
+## 9. Common Cache Hit/Miss Scenarios
 
-| Tình huống | Kết quả thường thấy | Nguyên nhân |
+| Scenario | Typical Result | Cause |
 |---|---|---|
-| Không thay đổi Dockerfile và đầu vào build | Nhiều bước hit cache | Cache key và trạng thái đầu vào vẫn khớp |
-| Chỉ sửa source được copy ở bước cuối | Các bước dependency phía trước có thể hit; COPY/build source miss | Đầu vào của bước cuối thay đổi |
-| Sửa lockfile được COPY trước bước cài package | COPY lockfile và các bước phụ thuộc miss | Nội dung file đầu vào thay đổi |
-| Sửa file không liên quan nhưng dùng `COPY . .` | COPY và các bước sau có thể miss | File thuộc tập đầu vào của thao tác COPY rộng |
-| Sửa file đã bị `.dockerignore` loại trừ | Thường không ảnh hưởng thao tác COPY thông thường | File không nằm trong context được dùng |
-| Chạy lại `RUN apt-get update` với cùng lệnh | Có thể hit cache | Docker không tự kiểm tra trạng thái repository bên ngoài |
-| Thay giá trị ARG được dùng trong RUN | Bước sử dụng ARG và các bước phụ thuộc có thể miss | Giá trị đầu vào của thao tác thay đổi |
-| Tag base image được cập nhật sang digest mới | Các bước phụ thuộc base image có thể miss | Trạng thái nền thay đổi |
-| Chuyển sang builder mới không có cache import | Nhiều bước miss | Cache cục bộ không có ở builder mới |
-| Import remote cache tương thích | Có thể hit cache trên CI runner mới | Builder tìm được cache record đã xuất |
-| Nội dung secret thay đổi | Không tự động làm cache miss chỉ vì secret content | Secret content không được dùng làm cache key |
-| Nội dung cache mount thay đổi | Không tự động làm layer cache miss | Cache mount là vùng cache phụ trợ, không phải nội dung layer đầu ra |
+| No changes to Dockerfile or build inputs | Many steps hit cache | Cache keys and input states still match |
+| Only source copied in a later step is edited | Earlier dependency steps hit; source `COPY`/build miss | Input to the later step changed |
+| Lockfile copied before package install is edited | `COPY` lockfile and dependent steps miss | Input file contents changed |
+| Unrelated file edited while using `COPY . .` | `COPY` and subsequent steps may miss | File belongs to the broad `COPY` operation's inputs |
+| File excluded by `.dockerignore` is edited | Usually does not affect standard `COPY` operations | File is not in the used context |
+| Rerunning `RUN apt-get update` with identical command | May hit cache | Docker does not automatically check external repository state |
+| Changing an `ARG` value used in `RUN` | Step using `ARG` and dependent steps may miss | Input value to the operation changed |
+| Base image tag updated to a new digest | Steps depending on base image may miss | Base state changed |
+| Switching to a fresh builder without cache import | Many steps miss | Local cache is absent on the new builder |
+| Importing compatible remote cache | Can hit cache on a fresh CI runner | Builder finds exported cache records |
+| Secret content changes | Does not automatically cause a cache miss solely due to secret content | Secret content is not used as a cache key |
+| Cache mount content changes | Does not automatically invalidate layer cache | Cache mount is auxiliary storage, not output layer content |
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-**Cho rằng `CACHED` nghĩa là dữ liệu bên ngoài mới nhất.** Cache chứng minh builder có kết quả phù hợp với đầu vào được theo dõi, không chứng minh repository package hoặc URL bên ngoài không thay đổi.
+**Assuming `CACHED` means external data is up to date.** Cache proves the builder has a result matching tracked inputs; it does not prove a package repository or external URL has not changed.
 
-**Cho rằng một cache miss làm mất toàn bộ cache.** Thường chỉ thao tác miss và các thao tác phụ thuộc cần tính lại. Nhánh độc lập vẫn có thể được tái sử dụng.
+**Assuming a single cache miss invalidates the entire cache.** Usually only the missed operation and its dependent operations need recomputing. Independent branches can still be reused.
 
-**Cho rằng `--pull` và `--no-cache` giống nhau.** `--pull` kiểm tra base image; `--no-cache` yêu cầu không dùng cache cho các bước build.
+**Assuming `--pull` and `--no-cache` are the same.** `--pull` checks the base image; `--no-cache` disables using cache for build steps.
 
-**Cho rằng cache mount làm layer cache luôn miss.** Cache mount có thể giữ dữ liệu tải xuống giữa những lần lệnh thực thi, nhưng bản thân nó không buộc lệnh RUN phải chạy lại.
+**Assuming cache mounts always cause layer cache misses.** Cache mounts can preserve downloaded data between command executions, but by themselves they do not force a `RUN` command to rerun.
 
-**Cho rằng secret thay đổi sẽ tự làm build chạy lại.** Nội dung secret không tự động làm mất hiệu lực cache; cần có cơ chế cache bust không chứa secret nếu thực sự cần chạy lại thao tác.
+**Assuming changing a secret automatically triggers a rebuild.** Secret contents do not automatically invalidate cache; use a non-secret cache-busting input if you actually need the operation to rerun.
 
-**Cho rằng mọi file trong repository đều ảnh hưởng cache.** Chỉ các file trở thành đầu vào của thao tác build mới ảnh hưởng cache key của thao tác đó; `.dockerignore` và phạm vi COPY rất quan trọng.
+**Assuming every file in a repository affects the cache.** Only files that become inputs to a build operation affect that operation's cache key; `.dockerignore` and `COPY` scope matter greatly.
 
-## 11. Thực hành: tìm bước làm mất cache
+## 11. Practice: Finding the Step That Breaks Cache
 
-Tạo một thư mục thử nghiệm với các file sau:
+Create a test directory with the following files:
 
 ```text
 cache-lab/
@@ -397,7 +397,7 @@ cache-lab/
     └── index.js
 ```
 
-Dockerfile mẫu:
+Sample Dockerfile:
 
 ```dockerfile
 FROM node:22-alpine
@@ -412,36 +412,36 @@ RUN node --check src/index.js
 CMD ["node", "src/index.js"]
 ```
 
-Build lần đầu:
+First build:
 
 ```bash
 docker buildx build --progress=plain -t cache-lab:1 .
 ```
 
-Build lại mà không sửa file:
+Rebuild without editing any files:
 
 ```bash
 docker buildx build --progress=plain -t cache-lab:2 .
 ```
 
-Quan sát các bước có trạng thái `CACHED`. Tiếp theo, chỉ sửa `src/index.js` rồi build lại. Bước copy dependency và `npm ci` có thể vẫn hit cache, còn copy source và bước kiểm tra cú pháp sẽ chạy lại.
+Observe the steps marked `CACHED`. Next, edit only `src/index.js` and rebuild. Copying dependencies and `npm ci` can still hit cache, while copying source and running the syntax check will rerun.
 
-Cuối cùng, sửa `package-lock.json` rồi build lại. Bước copy lockfile và `npm ci` sẽ cần được tính lại; các bước sau phụ thuộc vào kết quả dependency mới cũng có thể miss.
+Finally, edit `package-lock.json` and rebuild. Copying the lockfile and `npm ci` will need to be recomputed; subsequent steps that depend on the new dependency output may also miss.
 
-Thử thêm một file `notes.txt` và quan sát. Vì Dockerfile không dùng `COPY . .` mà chỉ copy hai nhóm đầu vào cụ thể, file ghi chú không được dùng trong các thao tác COPY này và thường không làm chúng mất cache.
+Try adding a `notes.txt` file and observe. Because the Dockerfile does not use `COPY . .` and instead copies two specific input groups, the notes file is not used by those `COPY` operations and typically does not invalidate their cache.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-- Cache hit là tái sử dụng kết quả của thao tác build khi cache key và đầu vào phù hợp; cache miss là phải thực thi lại thao tác.
-- Hãy đọc log `--progress=plain` và tìm bước miss đầu tiên để lần theo nguyên nhân.
-- `COPY`/`ADD` phụ thuộc nội dung và metadata liên quan của file nguồn; thay đổi `mtime` đơn thuần không làm cache invalidation theo quy tắc Docker hiện hành.
-- `RUN` thông thường không tự kiểm tra trạng thái mới của repository hoặc dịch vụ bên ngoài.
-- Thay đổi ARG được sử dụng, base image, build context, stage hoặc trạng thái đầu vào có thể làm cache miss.
-- Cache miss ở bước trước có thể làm các bước phụ thuộc phía sau miss; nhánh độc lập vẫn có thể hit.
-- Sắp xếp dependency manifest trước source code và thu hẹp COPY để giữ cache cho các bước ổn định.
-- `.dockerignore` giảm context và loại file không cần thiết khỏi đầu vào build.
-- Cache mount tăng tốc lệnh khi lệnh thực thi; remote cache giúp chia sẻ cache giữa builder và CI runner.
-- `--pull` kiểm tra base image mới; `--no-cache` buộc các bước build không tái sử dụng cache.
-- Nội dung secret không tự động làm cache miss; dùng cache-busting input không nhạy cảm khi cần chạy lại thao tác.
+- A cache hit reuses a build operation's result when the cache key and inputs match; a cache miss requires re-executing the operation.
+- Read `--progress=plain` logs and locate the first missed step to trace the root cause.
+- `COPY`/`ADD` depend on source file contents and relevant metadata; changing `mtime` alone does not cause cache invalidation under current Docker rules.
+- Standard `RUN` instructions do not automatically check the latest state of external repositories or services.
+- Changing used `ARG` values, base images, build contexts, stages, or input state can cause cache misses.
+- A cache miss in an earlier step can cause subsequent dependent steps to miss; independent branches can still hit.
+- Order dependency manifests before source code and narrow `COPY` scopes to keep stable steps cached.
+- `.dockerignore` shrinks the context and excludes unnecessary files from build inputs.
+- Cache mounts speed up commands when they execute; remote caches share cache across builders and CI runners.
+- `--pull` checks for a newer base image; `--no-cache` forces build steps not to reuse cache.
+- Secret contents do not automatically cause cache misses; use a non-sensitive cache-busting input when you need an operation to rerun.
 
-Khi đọc được bước cache miss đầu tiên và xác định đúng đầu vào đã thay đổi, người vận hành có thể điều chỉnh Dockerfile, build context hoặc cấu hình builder để tăng tỷ lệ cache hit mà vẫn giữ kết quả build có thể tái lập.
+By reading the first cache-missed step and identifying which input changed, operators can adjust the Dockerfile, build context, or builder configuration to increase cache hit rates while keeping build outputs reproducible.

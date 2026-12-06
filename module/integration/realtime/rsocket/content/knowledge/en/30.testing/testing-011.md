@@ -1,30 +1,30 @@
-# Mô phỏng mất mạng, resume bị từ chối và máy chủ khởi động lại
+# Simulating Network Loss, Rejected Resume, and Server Restarts
 
-RSocket Connection Resumption giúp tiếp tục một connection sau khi transport bị gián đoạn trong một khoảng thời gian. Tính năng này hữu ích khi TCP hoặc WebSocket mất kết nối tạm thời, nhưng không phải cơ chế phục hồi luôn thành công. Client và server phải cùng hỗ trợ resume, đồng thời giữ đủ session state và các frame cần truyền lại.
+RSocket Connection Resumption allows resuming a connection after a temporary transport interruption. This feature is useful when TCP or WebSocket drops briefly, but it is not a recovery mechanism that always succeeds. Both client and server must support resume and retain enough session state and retransmission frames.
 
-Ba tình huống cần kiểm thử riêng:
+Three scenarios must be tested separately:
 
-1. Mất mạng ngắn hạn, server vẫn sống và còn giữ session: client có thể resume thành công.
-2. Server không còn session/token hoặc frame buffer cần thiết: server từ chối resume.
-3. Server process khởi động lại: state resume trong bộ nhớ của process cũ thường đã mất, nên client không thể tiếp tục session cũ bằng cơ chế mặc định.
+1. Brief network interruption while the server stays alive and retains the session: the client can resume successfully.
+2. The server no longer holds the session/token or required frame buffer: the server rejects resume.
+3. The server process restarts: in-memory resume state from the old process is normally lost, so the client cannot resume the old session through the default mechanism.
 
-Điểm quan trọng khi thiết kế bài kiểm thử là phân biệt khôi phục transport/session với khôi phục nghiệp vụ. RSocket resume có thể tiếp tục các interaction đang hoạt động nếu state giao thức còn nguyên; nó không tự khôi phục transaction database, job nền hoặc cursor nghiệp vụ đã mất.
+A crucial principle when designing tests is distinguishing transport/session recovery from business recovery. RSocket resume can continue active interactions if protocol state remains intact; it does not automatically restore lost database transactions, background jobs, or business cursors.
 
-## 1. Phân biệt ba loại sự cố
+## 1. Distinguishing the Three Failure Modes
 
-| Tình huống | Điều xảy ra | Kỳ vọng |
+| Scenario | What Happens | Expectation |
 | --- | --- | --- |
-| Network interruption | Đường truyền bị cắt, nhưng client và server vẫn chạy, session và frame buffer vẫn còn. | Client mở transport mới, gửi RESUME; server có thể trả RESUME_OK. |
-| Resume rejected | Token không được nhận diện, session hết hạn hoặc một phía không còn frame cần phát lại. | Server trả ERROR[REJECTED_RESUME]; client dừng thử resume session đó. |
-| Server restart | Process server cũ dừng, session manager và frame store trong RAM bị mất. | Với state lưu trong bộ nhớ, instance mới không nhận ra session cũ và từ chối RESUME. Client phải tạo connection mới và phục hồi nghiệp vụ ở tầng ứng dụng. |
+| Network interruption | Connectivity is cut, yet both client and server remain running with session and frame buffers intact. | Client opens a new transport and sends RESUME; server may reply with RESUME_OK. |
+| Resume rejected | Token is unrecognized, session expired, or one side lacks frames needed for replay. | Server replies with `ERROR[REJECTED_RESUME]`; client stops trying to resume that session. |
+| Server restart | Old server process stops; in-memory session manager and frame store are lost. | With in-memory state, the new instance does not recognize the old session and rejects RESUME. Client must create a new connection and recover at the application layer. |
 
-Một lần mất mạng không đồng nghĩa server restart. Trong network partition, server có thể vẫn giữ nguyên session và tiếp tục stream sau khi client kết nối lại. Khi process server bị thay thế, trạng thái trong bộ nhớ của instance cũ không tự xuất hiện ở instance mới.
+A network interruption is not the same as a server restart. During a network partition, the server can keep the session alive and continue streams once the client reconnects. When a server process is replaced, in-memory state from the old instance does not magically appear on the new instance.
 
-## 2. Connection Resumption hoạt động như thế nào?
+## 2. How Does Connection Resumption Work?
 
-RSocket resumption là capability tùy chọn. Client bật khả năng resume trong SETUP và gửi resume identification token. Khi transport bị gián đoạn, client tạo một transport connection mới và gửi frame RESUME thay cho SETUP. Server dùng token để tìm session cũ và kiểm tra các vị trí frame mà hai bên đã gửi, nhận và còn lưu.
+RSocket resumption is an optional capability. The client enables resume during SETUP and sends a resume identification token. When the transport drops, the client opens a new transport connection and sends a RESUME frame instead of SETUP. The server looks up the old session by token and validates the frame positions sent, received, and buffered on both sides.
 
-Nếu đủ state, server trả RESUME_OK. Hai bên tiếp tục từ vị trí giao thức đã thống nhất và có thể truyền lại các frame chưa được xác nhận. Các stream đang hoạt động có thể tiếp tục mà ứng dụng không cần tạo request mới.
+If sufficient state exists, the server replies with RESUME_OK. Both peers continue from the agreed protocol positions and can retransmit unacknowledged frames. Active streams can continue without the application issuing new requests.
 
 ~~~text
 Client                                  Server
@@ -36,47 +36,47 @@ Client                                  Server
   |<-------------- PAYLOAD ---------------|
   |<-------------- PAYLOAD ---------------|
   |                                       |
-  X  TCP/WebSocket bị gián đoạn           |
+  X  TCP/WebSocket interrupted            |
   |                                       |
-  |  tạo transport connection mới         |
+  |  open new transport connection        |
   |----------- RESUME (token, positions)->|
   |<---------- RESUME_OK -----------------|
   |                                       |
   |<-------------- PAYLOAD ---------------|
   |<-------------- PAYLOAD ---------------|
   |                                       |
-  |     interaction tiếp tục              |
+  |     interaction continues             |
 ~~~
 
-Hai frame quan trọng:
+Two key frames:
 
-| Frame | Stream ID | Ý nghĩa |
+| Frame | Stream ID | Meaning |
 | --- | --- | --- |
-| RESUME (0x0D) | 0 | Client yêu cầu khôi phục connection cũ, mang token và các vị trí frame. |
-| RESUME_OK (0x0E) | 0 | Server chấp nhận và cho biết vị trí cuối cùng đã nhận từ client. |
+| RESUME (0x0D) | 0 | Client requests resuming the old connection, carrying the token and frame positions. |
+| RESUME_OK (0x0E) | 0 | Server accepts and reports the last position received from the client. |
 
-RESUME và RESUME_OK là frame connection-level, không phải request-response nghiệp vụ. Nếu server không thể tiếp tục session, nó trả ERROR với mã REJECTED_RESUME.
+RESUME and RESUME_OK are connection-level frames, not business request-response messages. If the server cannot continue the session, it replies with ERROR containing code `REJECTED_RESUME`.
 
-## 3. Những state cần còn nguyên để resume thành công
+## 3. What State Must Remain Intact for Resume to Succeed?
 
-Resume không chỉ cần biết token. Hai đầu phải giữ state cần thiết để xác định phần frame nào cần truyền lại:
+Resume needs more than just knowing the token. Both ends must retain the state needed to determine which frames require retransmission:
 
-- Resume identification token của connection ban đầu.
-- Vị trí frame đã gửi và đã nhận ở cả hai chiều.
-- Các frame chưa được peer xác nhận, còn nằm trong retransmission buffer.
-- Session và trạng thái của các stream đang hoạt động.
-- Cấu hình giao thức và MIME type tương thích với connection ban đầu.
-- Thời gian session còn nằm trong giới hạn cho phép resume.
+- The resume identification token from the original connection.
+- Frame positions sent and received in both directions.
+- Frames not yet acknowledged by the peer, still held in the retransmission buffer.
+- The session and state of active streams.
+- Protocol configuration and MIME types matching the initial connection.
+- Session lifetime still within the allowed resume window.
 
-Protocol dùng implied position: hai bên suy ra vị trí từ chuỗi frame đã trao đổi. Client gửi vị trí cuối cùng nhận từ server và vị trí đầu tiên mà client còn giữ. Server kiểm tra liệu frame cần phát lại có còn tồn tại ở cả hai phía hay không.
+The protocol uses implied positions: each peer infers positions from the sequence of exchanged frames. The client sends the last position received from the server and the earliest position it still retains. The server checks whether the frames needing replay still exist on both sides.
 
-Resume chỉ được thiết kế cho trường hợp mất kết nối mà state của hai đầu vẫn được duy trì. Protocol không giả định rằng một bên đã mất toàn bộ state rồi có thể tự tái tạo nó từ token.
+Resume is designed only for disconnects where both peers' state stays intact. The protocol does not assume one side can lose all state and reconstruct it solely from a token.
 
-Resume token là định danh opaque của một connection. Token nên duy nhất cho từng connection, khó đoán và chỉ hợp lệ trong vòng đời session tương ứng. Không ghi token thô vào log hoặc dùng lại token của session cũ khi tạo một SETUP mới.
+The resume token is an opaque identifier for a connection. Each connection's token should be unique, unpredictable, and valid only for that session's lifecycle. Do not log raw tokens or reuse an old session's token when sending a fresh SETUP.
 
-## 4. Cấu hình resume cho RSocket Java
+## 4. Configuring Resume in RSocket Java
 
-Trong RSocket Java, RSocketConnector bật resume ở client và RSocketServer bật resume ở server. Hai phía đều cần cấu hình capability. Ví dụ sau minh họa API của RSocket Java 1.1.x; hãy dùng phiên bản được BOM của dự án quản lý và kiểm tra API tương ứng với phiên bản đó.
+In RSocket Java, `RSocketConnector` enables resume on the client and `RSocketServer` enables resume on the server. Both sides must configure the capability. The examples below show RSocket Java 1.1.x APIs; use the version managed by your project's BOM and verify the API for that version.
 
 Client:
 
@@ -99,7 +99,7 @@ Mono<RSocket> connection =
     connector.connect(TcpClientTransport.create("localhost", 7000));
 ~~~
 
-sessionDuration xác định khoảng thời gian session được giữ để có thể resume. retry ở client xác định chính sách thử kết nối lại trong giai đoạn phục hồi. Keepalive giúp phát hiện peer không còn phản hồi; giá trị 1 giây/5 giây ở ví dụ chỉ phù hợp test nhanh, không phải mặc định production.
+`sessionDuration` defines how long the session is kept resumable. `retry` on the client defines the reconnection retry policy during recovery. Keepalive detects unresponsive peers; the 1-second/5-second values in this example fit fast tests rather than production defaults.
 
 Server:
 
@@ -114,11 +114,11 @@ CloseableChannel server = RSocketServer
     .block();
 ~~~
 
-Server cũng phải giữ session và frame store trong thời gian cho phép resume. Không cấu hình resume chỉ ở client rồi kỳ vọng server tự động hỗ trợ.
+The server must also retain sessions and frame stores for the resume duration. Do not enable resume on the client alone and expect the server to support it automatically.
 
-### Dùng Spring RSocketRequester
+### Using Spring RSocketRequester
 
-Spring RSocketRequester.Builder cho phép cấu hình trực tiếp RSocketConnector thông qua rsocketConnector(...):
+Spring `RSocketRequester.Builder` lets you configure `RSocketConnector` directly via `rsocketConnector(...)`:
 
 ~~~java
 Resume clientResume = new Resume()
@@ -139,7 +139,7 @@ RSocketRequester requester = RSocketRequester.builder()
     .tcp("localhost", 7000);
 ~~~
 
-Kết nối của requester được thiết lập khi có interaction đầu tiên. Nếu dùng Spring Boot server auto-configuration, có thể tùy chỉnh RSocketServer bằng RSocketServerCustomizer:
+The requester's connection is established on the first interaction. With Spring Boot server auto-configuration, you can customize `RSocketServer` using `RSocketServerCustomizer`:
 
 ~~~java
 @Bean
@@ -150,13 +150,13 @@ RSocketServerCustomizer resumeServerCustomizer() {
 }
 ~~~
 
-Nếu dự án không dùng Boot auto-configuration, cấu hình RSocketServer trực tiếp như ví dụ phía trên. Việc bật resume phải được xác minh ở cả client lẫn server bằng log hoặc quan sát protocol frame.
+If the project does not use Boot auto-configuration, configure `RSocketServer` directly as shown earlier. Verify resume is active on both client and server via logs or protocol frame inspection.
 
-## 5. Thiết kế môi trường test có thể điều khiển mạng
+## 5. Designing a Network-Controllable Test Environment
 
-Không nên phụ thuộc vào việc rút cáp mạng hoặc tắt Wi-Fi thủ công để kiểm thử. Hãy đặt một TCP proxy giữa client và server, sau đó chủ động tạo latency, packet interruption hoặc đóng kết nối.
+Do not rely on unplugging cables or manually toggling Wi-Fi to test. Place a TCP proxy between client and server, then programmatically inject latency, packet interruption, or socket closure.
 
-Testcontainers có module Toxiproxy:
+Testcontainers provides a Toxiproxy module:
 
 ~~~xml
 <dependency>
@@ -166,9 +166,9 @@ Testcontainers có module Toxiproxy:
 </dependency>
 ~~~
 
-Nếu dự án chưa import Testcontainers BOM, hãy khai báo version của module theo version Testcontainers đang dùng trong dự án.
+If your project does not import the Testcontainers BOM, declare the module version matching the Testcontainers version used in the project.
 
-Ví dụ kiến trúc test:
+Example test architecture:
 
 ~~~text
 JUnit / Testcontainers
@@ -183,21 +183,21 @@ Toxiproxy
 RSocket Server Container
 ~~~
 
-Client phải kết nối qua host/port của proxy. Nếu client kết nối trực tiếp tới server, các toxic trên proxy sẽ không ảnh hưởng đến connection đang được kiểm thử.
+The client must connect to the proxy's host and port. If the client connects directly to the server, toxics added to the proxy will not affect the connection under test.
 
-Toxiproxy có thể:
+Toxiproxy can:
 
-- Thêm latency và jitter để mô phỏng mạng chậm.
-- Giới hạn bandwidth.
-- Chặn dữ liệu theo một hoặc cả hai chiều.
-- Tạo timeout hoặc đóng TCP connection.
-- Khôi phục luồng dữ liệu bằng cách gỡ toxic.
+- Inject latency and jitter to simulate slow networks.
+- Limit bandwidth.
+- Block traffic in one or both directions.
+- Trigger timeouts or close TCP connections.
+- Restore traffic flow by removing toxics.
 
-Với test resume, cần phân biệt network blackhole với TCP reset. Blackhole chặn traffic và buộc keepalive phát hiện timeout; reset đóng socket rõ ràng. Cả hai đều hữu ích nhưng kiểm tra các đường phục hồi khác nhau.
+For resume tests, distinguish a network blackhole from a TCP reset. A blackhole blocks traffic and forces keepalive to detect a timeout; a reset closes the socket immediately. Both are useful and exercise different recovery paths.
 
-## 6. Mô phỏng network interruption hai chiều
+## 6. Simulating Bidirectional Network Interruption
 
-Với Testcontainers Toxiproxy, có thể chặn cả downstream và upstream bằng bandwidth bằng 0:
+With Testcontainers Toxiproxy, you can block both downstream and upstream traffic with zero bandwidth:
 
 ~~~java
 proxy.toxics().bandwidth(
@@ -213,33 +213,33 @@ proxy.toxics().bandwidth(
 );
 ~~~
 
-Trong test, giữ stream đang hoạt động và chờ client phát hiện mất kết nối theo keepalive timeout. Sau đó gỡ hai toxic:
+In the test, keep an active stream running and wait for the client to detect the lost connection via keepalive timeout. Then remove both toxics:
 
 ~~~java
 proxy.toxics().get("cut-downstream").remove();
 proxy.toxics().get("cut-upstream").remove();
 ~~~
 
-Khi dùng bandwidth bằng 0, Toxiproxy chặn dữ liệu nhưng không nhất thiết đóng socket TCP ngay. Đây là mô phỏng blackhole. Nếu cần đóng connection sau một khoảng thời gian, có thể dùng timeout toxic với thời hạn lớn hơn 0 hoặc tắt proxy theo API của Toxiproxy.
+With bandwidth set to 0, Toxiproxy blocks data without necessarily closing the TCP socket immediately. This simulates a blackhole. If you need the connection closed after a delay, use a timeout toxic with a duration greater than 0 or toggle the proxy via Toxiproxy's API.
 
-Không đặt thời gian chờ test ngắn hơn keepalive max lifetime. Nếu client cần tối đa 5 giây để nhận ra peer không còn phản hồi, test phải dành thêm thời gian cho retry và resume.
+Never set the test wait shorter than keepalive max lifetime. If the client needs up to 5 seconds to detect an unresponsive peer, give the test extra headroom for retry and resume.
 
-## 7. Kịch bản A — Mất mạng ngắn hạn, resume thành công
+## 7. Scenario A — Brief Network Interruption, Resume Succeeds
 
-Mục tiêu: xác nhận stream đang chạy tiếp tục sau khi đường truyền được phục hồi, trong khi server process và session state vẫn còn.
+Goal: verify an active stream continues after connectivity returns while the server process and session state remain intact.
 
-Thiết lập:
+Setup:
 
-1. Bật resume ở client và server.
-2. Đặt session duration đủ dài, ví dụ 30 giây.
-3. Cho client kết nối qua Toxiproxy.
-4. Mở một Request-Stream có sequence tăng dần.
-5. Chặn traffic hai chiều trong thời gian ngắn.
-6. Chờ client phát hiện disconnect và thực hiện RESUME.
-7. Gỡ toxic trước khi session hết hạn.
-8. Xác nhận stream tiếp tục và không tạo một SETUP session mới.
+1. Enable resume on both client and server.
+2. Set a sufficiently long session duration, such as 30 seconds.
+3. Have the client connect through Toxiproxy.
+4. Open a Request-Stream with monotonically increasing sequence numbers.
+5. Cut traffic in both directions briefly.
+6. Wait for the client to detect disconnect and attempt RESUME.
+7. Remove toxics before the session expires.
+8. Verify the stream continues without creating a new SETUP session.
 
-Responder mẫu:
+Sample responder:
 
 ~~~java
 public record Event(long sequence, Instant createdAt) {}
@@ -258,7 +258,7 @@ public class ResumeTestController {
 }
 ~~~
 
-Test có thể dùng StepVerifier để nhận một số event trước khi cắt mạng, chờ phục hồi rồi xác nhận tiếp tục nhận event:
+The test can use `StepVerifier` to consume several events before cutting the network, wait for recovery, and then verify subsequent events arrive:
 
 ~~~java
 StepVerifier.create(
@@ -274,32 +274,32 @@ StepVerifier.create(
     .verify(Duration.ofSeconds(20));
 ~~~
 
-cutNetwork và restoreNetwork là helper của test dùng Toxiproxy. Thời gian trong ví dụ phải được điều chỉnh theo keepalive, retry và session duration đã cấu hình.
+`cutNetwork` and `restoreNetwork` are test helpers wrapping Toxiproxy. Timings in this example must be tuned to match your configured keepalive, retry, and session duration.
 
-Các assertion cần có:
+Required assertions:
 
-- Server process không restart trong test.
-- Client quan sát được một lần mất transport.
-- Client gửi RESUME sau khi mở transport mới.
-- Server chấp nhận và trả RESUME_OK.
-- Interaction đang chạy tiếp tục.
-- Client không tạo SETUP mới cho cùng interaction.
-- Sequence event không bị thiếu trong phạm vi frame mà resume bảo đảm truyền lại.
+- The server process did not restart during the test.
+- The client observed one transport loss.
+- The client sent RESUME after opening a new transport.
+- The server accepted and replied with RESUME_OK.
+- The active interaction resumed.
+- The client did not issue a fresh SETUP for the same interaction.
+- No event sequences are missing within the frame range guaranteed for retransmission by resume.
 
-Đừng chỉ kiểm tra rằng một request mới thành công sau khi gỡ toxic. Điều đó có thể là reconnect bằng SETUP mới chứ không phải resume session cũ. Hãy quan sát frame, session ID hoặc log/interceptor để phân biệt.
+Do not verify only that a brand-new request succeeds after removing the toxic. That could happen via a fresh SETUP reconnect rather than resuming the old session. Inspect frames, session IDs, or logs/interceptors to tell the difference.
 
-## 8. Kịch bản B — Resume bị từ chối
+## 8. Scenario B — Resume Is Rejected
 
-Server có thể từ chối RESUME khi:
+The server may reject RESUME when:
 
-- Không nhận diện được resume token.
-- Session đã hết thời gian lưu giữ.
-- Server không còn frame cần phát lại.
-- Vị trí frame client yêu cầu không hợp lệ.
-- Server không hỗ trợ resumption.
-- Có điều kiện khác khiến server không thể tiếp tục session.
+- The resume token is unrecognized.
+- The session retention duration has expired.
+- The server no longer holds the frames needing retransmission.
+- The frame positions requested by the client are invalid.
+- The server does not support resumption.
+- Other conditions prevent the server from continuing the session.
 
-Một cách test có thể lặp lại là tạo session rồi chờ vượt quá sessionDuration trước khi client resume. Cách khác là dùng test server mới có resume enabled nhưng không có session state của token cũ.
+A repeatable way to test this is creating a session and waiting longer than `sessionDuration` before the client attempts to resume. Another is starting a fresh test server with resume enabled that has no session state for the old token.
 
 ~~~text
 Client                                  Server
@@ -307,42 +307,42 @@ Client                                  Server
   |----------- SETUP (token T-1) -------->|
   |<---------- connection ready ----------|
   |                                       |
-  X transport disconnected               |
+  X transport disconnected                |
   |                                       |
   |----------- RESUME (token T-1) ------->|
-  |                                       | token/session không còn
+  |                                       | token/session gone
   |<---------- ERROR[REJECTED_RESUME] ----|
   |                                       |
-  |  dừng resume session T-1              |
+  |  stop resuming session T-1            |
   |                                       |
-  |----------- SETUP mới (token T-2) ---->|
+  |----------- new SETUP (token T-2) ---->|
   |<---------- connection ready ----------|
 ~~~
 
-Theo protocol, sau khi nhận ERROR[REJECTED_RESUME], client MUST NOT tiếp tục thử resume session đó. Client cần kết thúc đường resume cũ. Nếu ứng dụng muốn tiếp tục làm việc, nó phải tạo một connection mới bằng SETUP và thực hiện khôi phục ở tầng ứng dụng.
+Per the protocol, upon receiving `ERROR[REJECTED_RESUME]`, the client MUST NOT attempt to resume that session again. The client must terminate the old resume path. If the application wants to keep working, it must establish a new connection via SETUP and recover at the application layer.
 
-Không nhầm hai lỗi:
+Do not confuse these two errors:
 
-| Lỗi | Thời điểm | Ý nghĩa |
+| Error | Timing | Meaning |
 | --- | --- | --- |
-| REJECTED_SETUP | Lúc tạo connection ban đầu bằng SETUP có yêu cầu resume nhưng server không chấp nhận cấu hình. | Server không chấp nhận setup có resume. |
-| REJECTED_RESUME | Client đã có session trước đó và gửi RESUME sau khi transport đứt. | Server không thể tiếp tục session cũ. |
+| `REJECTED_SETUP` | During initial connection creation when SETUP requests resume and the server rejects the setup config. | Server refused a setup requesting resume. |
+| `REJECTED_RESUME` | Client had an earlier session and sent RESUME after transport drop. | Server cannot continue the old session. |
 
-## 9. Kịch bản C — Server khởi động lại
+## 9. Scenario C — Server Restart
 
-Đây là kịch bản thường làm test resume thất bại nếu chỉ dùng cấu hình mặc định:
+This scenario commonly surprises resume tests if relying only on default settings:
 
-1. Client và server tạo connection có resume enabled.
-2. Server giữ session manager và frame store trong bộ nhớ process.
-3. Client mở một stream đang hoạt động.
-4. Server process bị dừng hoặc container bị restart.
-5. Client phát hiện transport lỗi và thử kết nối lại.
-6. Instance server mới nhận RESUME nhưng không có session/token/frame state của process cũ.
-7. Server trả ERROR[REJECTED_RESUME].
+1. Client and server establish a connection with resume enabled.
+2. Server stores the session manager and frame store in process memory.
+3. Client opens an active stream.
+4. Server process stops or container restarts.
+5. Client detects the transport failure and attempts to reconnect.
+6. The new server instance receives RESUME yet lacks the old process's session/token/frame state.
+7. The server replies with `ERROR[REJECTED_RESUME]`.
 
-RSocket Java có InMemoryResumableFramesStore và các lớp session manager trong package io.rsocket.resume. State trong RAM không tồn tại sau khi JVM/process bị dừng. Bật .resume(...) không đồng nghĩa session được ghi ra database hoặc tự động chuyển sang replica khác.
+RSocket Java provides `InMemoryResumableFramesStore` and session manager classes in package `io.rsocket.resume`. State in RAM does not survive a JVM/process shutdown. Enabling `.resume(...)` does not persist sessions to a database or replicate them across instances.
 
-Sơ đồ:
+Diagram:
 
 ~~~text
 Client                  Server instance A
@@ -358,37 +358,37 @@ Client                  Server instance A
   |                 Server instance B
   |                            |
   |------ RESUME token T ----->|
-  |                            | token T không tồn tại
+  |                            | token T does not exist
   |<-- ERROR[REJECTED_RESUME] -|
   |                            |
   |------ new SETUP ---------->|
   |<----- new session ---------|
 ~~~
 
-### Cách dựng test server restart
+### Setting Up a Server Restart Test
 
-Đặt server phía sau Toxiproxy và giữ nguyên địa chỉ upstream/port. Test cần có khả năng:
+Place the server behind Toxiproxy while keeping the upstream address/port stable. The test must be able to:
 
-- Dừng container hoặc process server A.
-- Khởi động process server B trên cùng endpoint.
-- Giữ client process và trạng thái resume phía client đang chạy.
-- Chờ client gửi RESUME tới server B.
-- Xác nhận server B từ chối token của session A.
+- Stop server A's container or process.
+- Start server B's process on the same endpoint.
+- Keep the client process and client-side resume state running.
+- Wait for the client to send RESUME to server B.
+- Verify server B rejects session A's token.
 
-Nếu test khởi động một server mới với một Resume object mới, session store trong bộ nhớ cũng mới. Đây là điều kiện mong muốn để chứng minh state của instance cũ không tự được chuyển sang instance mới.
+If the test starts a new server with a fresh `Resume` instance, its in-memory session store is empty. That is the exact condition needed to prove old-instance state does not automatically transfer to a new instance.
 
-### Điều gì xảy ra sau khi bị từ chối?
+### What Happens After Rejection?
 
-Client không được gửi lại RESUME với token cũ. Ứng dụng nên:
+The client must never resend RESUME with the old token. The application should:
 
-1. Ghi nhận session cũ đã mất.
-2. Tạo một RSocket connection mới bằng SETUP.
-3. Xác thực lại và thiết lập metadata cần thiết.
-4. Tạo lại request stream hoặc channel.
-5. Dùng cursor/sequence nghiệp vụ để tiếp tục từ vị trí đã xử lý bền vững.
-6. Dùng idempotency key cho command có side effect để tránh thực hiện trùng.
+1. Record that the old session is lost.
+2. Open a new RSocket connection with SETUP.
+3. Re-authenticate and re-establish required metadata.
+4. Re-create the request stream or channel.
+5. Use a business cursor/sequence to resume from the last durably processed position.
+6. Use idempotency keys on commands with side effects to prevent duplicate execution.
 
-Ví dụ query có cursor:
+Example cursor query:
 
 ~~~java
 public record SubscribeEvents(
@@ -411,166 +411,166 @@ Flux<Event> resumeAtApplicationLevel(
 }
 ~~~
 
-Đây là application-level replay. Nó mở interaction mới và đọc lại event từ cursor nghiệp vụ, không phải RSocket RESUME protocol.
+This is application-level replay. It opens a new interaction and replays events from a business cursor rather than using the RSocket RESUME protocol.
 
-## 10. Vì sao server restart khác network interruption?
+## 10. Why Does Server Restart Differ from Network Interruption?
 
-RSocket resume được thiết kế cho transport failure trong khi state của cả hai đầu vẫn còn. Server restart có thể xóa:
+RSocket resume is designed for transport failures while both peers' state stays intact. A server restart can wipe out:
 
-- Resume token và mapping token tới session.
-- Frame retransmission buffer.
+- Resume tokens and token-to-session mappings.
+- Frame retransmission buffers.
 - Implied positions.
-- Các stream đang hoạt động và subscription tới nguồn dữ liệu.
-- Context của connection và các resource gắn với session.
+- Active streams and data-source subscriptions.
+- Connection context and session-bound resources.
 
-Ngay cả khi lưu frame buffer bền vững, ứng dụng còn phải khôi phục được state xử lý của stream và responder. Một Flux.interval đang chạy trong JVM cũ không thể tự tiếp tục trong JVM mới chỉ nhờ replay frame.
+Even with a durable frame buffer, the application still has to restore stream and responder execution state. A `Flux.interval` running inside the old JVM cannot magically resume inside a new JVM just by replaying frames.
 
-Muốn resume xuyên process restart cần một thiết kế nâng cao: session state, token mapping, frame store, positions và khả năng tái tạo các responder/stream phải được lưu hoặc dựng lại nhất quán. Đây không phải điều mặc định mà RSocket Java hoặc Spring Boot tự cung cấp.
+Supporting resume across process restarts requires advanced design: session state, token mappings, frame stores, positions, and responder/stream reconstruction must all be persisted or rebuilt consistently. Neither RSocket Java nor Spring Boot provides that out of the box.
 
-Với nhiều replica, sticky routing có thể giúp một client quay lại đúng instance sau network interruption. Tuy nhiên, sticky routing không cứu được khi instance đó bị restart hoặc bị xóa. Nếu client được route sang replica khác, replica đó cũng phải có state resume tương ứng thì mới có thể chấp nhận token.
+With multiple replicas, sticky routing can return a client to the same instance after a network blip. However, sticky routing cannot save the session if that instance restarts or disappears. If a client routes to a different replica, that replica must also share the resume state to accept the token.
 
-## 11. Phân biệt resume với reconnect
+## 11. Distinguishing Resume from Reconnect
 
-RSocket Java có hai cơ chế khác nhau:
+RSocket Java has two separate mechanisms:
 
-| Cơ chế | Hành vi | Có tiếp tục interaction đang chạy? |
+| Mechanism | Behavior | Resumes Active Interactions? |
 | --- | --- | --- |
-| Resume | Khôi phục session cũ bằng token và frame positions. | Có thể, nếu state hai phía còn nguyên và server chấp nhận. |
-| Reconnect | Tạo connection mới sau khi connection cũ mất. | Không tự khôi phục stream cũ; ứng dụng phải gửi lại request cần thiết. |
+| Resume | Restores the old session using a token and frame positions. | Potentially yes, if both sides retained state and the server accepts. |
+| Reconnect | Creates a brand-new connection after the old connection drops. | Does not automatically restore old streams; the application must resend needed requests. |
 
-RSocketConnector.resume(Resume) và reconnect(Retry) là hai tùy chọn loại trừ lẫn nhau trong RSocket Java. Khi dùng resume, connector lưu state frame để có thể phát lại; reconnect đơn giản hơn và không phải lưu retransmission buffer cho session cũ.
+`RSocketConnector.resume(Resume)` and `reconnect(Retry)` are mutually exclusive options in RSocket Java. With resume enabled, the connector retains frame state for retransmission; reconnect is simpler and avoids retaining a retransmission buffer for old sessions.
 
-Không coi retry một request sau khi reconnect là resume. Nếu request trước có side effect, retry có thể chạy nghiệp vụ lần thứ hai. Hãy dùng idempotency key hoặc query trạng thái trước khi gửi lại.
+Do not mistake retrying a request after reconnect for resume. If an earlier request had side effects, retrying can execute the business action a second time. Use an idempotency key or query operation state before resending.
 
-## 12. Resume không bảo đảm exactly-once cho nghiệp vụ
+## 12. Resume Does Not Guarantee Business Exactly-Once Execution
 
-Resume bảo đảm tính liên tục của giao thức theo frame positions trong phạm vi state còn tồn tại. Nó không cam kết một thao tác nghiệp vụ chỉ được thực hiện đúng một lần.
+Resume maintains protocol continuity by frame positions within the bounds of retained state. It does not guarantee a business operation runs exactly once.
 
-Ví dụ:
+Example:
 
-1. Client gửi command thanh toán.
-2. Server nhận frame và gọi payment service.
-3. Payment service đã commit giao dịch.
-4. Connection đứt trước khi client nhận response.
-5. Frame được truyền lại sau resume hoặc client retry command qua connection mới.
+1. Client sends a payment command.
+2. Server receives the frame and invokes the payment service.
+3. Payment service commits the transaction.
+4. Connection drops before the client receives the response.
+5. Frames retransmit after resume or the client retries the command on a new connection.
 
-Nếu handler không idempotent, giao dịch có thể bị thực hiện hai lần. Vì vậy:
+If the handler is not idempotent, the payment could execute twice. Therefore:
 
-- Mỗi command có side effect nên mang idempotency key ổn định.
-- Consumer lưu key đã xử lý trong cùng transaction với business update.
-- Response nên trả kết quả của lần xử lý trước nếu key đã tồn tại.
-- Với stream sự kiện, dùng event ID/sequence để deduplicate.
-- Với job dài hạn, lưu trạng thái job và cursor trong database.
+- Every command with side effects should carry a stable idempotency key.
+- Consumers should record processed keys in the same transaction as the business update.
+- Responses should return the prior execution's result when the key already exists.
+- For event streams, use event IDs/sequences to deduplicate.
+- For long-running jobs, persist job state and cursors in a database.
 
-RSocket resume và idempotency giải quyết hai vấn đề khác nhau: một bên duy trì continuity của protocol, bên kia bảo vệ semantics nghiệp vụ khi có retry hoặc replay.
+RSocket resume and idempotency solve different problems: one preserves protocol continuity, while the other protects business semantics under retries or replays.
 
-## 13. Kiểm thử session expiry và frame buffer
+## 13. Testing Session Expiry and Frame Buffers
 
-Ngoài server restart, hãy chủ động làm session không thể resume:
+Beyond server restarts, actively force sessions to become non-resumable:
 
-| Cách tạo điều kiện | Cách thực hiện | Kết quả mong đợi |
+| Condition | How to Trigger | Expected Result |
 | --- | --- | --- |
-| Session hết hạn | Chờ lâu hơn sessionDuration trước khi reconnect. | Server không còn giữ session và từ chối RESUME. |
-| Token không tồn tại | Gửi RESUME với token không được session manager nhận diện trong test protocol/custom harness. | ERROR[REJECTED_RESUME]. |
-| Frame buffer không còn liên tục | Giảm giới hạn retention hoặc tạo tình huống vị trí cần phát lại đã bị loại khỏi store. | Server từ chối vì không thể phát lại đủ frame. |
-| Server không hỗ trợ resume | Dùng test server nhận RESUME nhưng không có capability. | ERROR[REJECTED_RESUME]. |
-| Client restart | Dừng JVM client và tạo client process mới không còn token/frame state. | Client tạo SETUP mới; không thể resume session cũ chỉ bằng application config. |
+| Session expired | Wait longer than `sessionDuration` before reconnecting. | Server no longer holds the session and rejects RESUME. |
+| Non-existent token | Send RESUME with a token unknown to the session manager in a protocol/custom harness test. | `ERROR[REJECTED_RESUME]`. |
+| Discontinuous frame buffer | Lower retention limits or force needed replay positions out of the store. | Server rejects because it cannot replay all required frames. |
+| Server lacks resume support | Connect to a test server receiving RESUME without the capability enabled. | `ERROR[REJECTED_RESUME]`. |
+| Client restart | Stop the client JVM and start a fresh client process lacking the old token/frame state. | Client sends a fresh SETUP; it cannot resume the old session from application config alone. |
 
-Không chỉnh sửa protocol frame bằng tay trong test nghiệp vụ thông thường. Với token hoặc implied position sai, chỉ nên dùng low-level protocol test nếu cần xác minh parser và error code. Phần lớn integration test có thể kiểm tra session expiry hoặc khởi động server instance mới để tạo tình huống từ chối có thật.
+Do not hand-craft protocol frames in routine business tests. For malformed tokens or implied positions, use low-level protocol tests only when verifying parsers and error codes. Most integration tests can rely on session expiry or starting a fresh server instance to create realistic rejection scenarios.
 
-## 14. Test matrix
+## 14. Test Matrix
 
-Một bộ kiểm thử tốt nên xác minh cả frame-level outcome và application-level behavior:
+A thorough test suite should verify both frame-level outcomes and application-level behavior:
 
-| Test case | Network/server action | Protocol expectation | Application expectation |
+| Test Case | Network/Server Action | Protocol Expectation | Application Expectation |
 | --- | --- | --- | --- |
-| Resume thành công | Cắt mạng ngắn, server còn sống | RESUME → RESUME_OK | Stream cũ tiếp tục. |
-| Mạng chậm | Thêm latency/jitter | Connection vẫn hoạt động hoặc timeout theo ngưỡng | Không tạo request trùng chỉ vì response chậm. |
-| Session hết hạn | Chờ quá session duration | REJECTED_RESUME | Tạo connection mới và resubscribe bằng cursor. |
-| Server restart | Dừng A, bật B với state mới | REJECTED_RESUME | Không giả định stream cũ tự tiếp tục. |
-| Client restart | Dừng rồi tạo client process mới | SETUP mới | Khôi phục theo application cursor. |
-| Frame buffer thiếu | Làm mất khả năng phát lại frame | REJECTED_RESUME | Có fallback nghiệp vụ. |
-| Resume retry hết giới hạn | Giữ mạng lỗi lâu hơn retry policy | Resume flow kết thúc lỗi | Báo trạng thái unavailable, không loop vô hạn. |
-| Side effect và response mất | Cho server commit rồi cắt response | Có thể replay frame/request theo session | Idempotency ngăn xử lý nghiệp vụ hai lần. |
-| Nhiều stream đồng thời | Mở nhiều interaction trước khi cắt mạng | Các stream được phục hồi theo session | Không trộn event giữa các stream. |
+| Resume succeeds | Short network cut, server stays alive | `RESUME` → `RESUME_OK` | Existing stream continues. |
+| Slow network | Inject latency/jitter | Connection stays alive or times out per threshold | Do not issue duplicate requests just because responses are slow. |
+| Session expired | Wait past session duration | `REJECTED_RESUME` | Open new connection and resubscribe using cursor. |
+| Server restart | Stop A, start B with fresh state | `REJECTED_RESUME` | Do not assume existing streams continue automatically. |
+| Client restart | Stop and start a new client process | Fresh `SETUP` | Recover from application cursor. |
+| Frame buffer depleted | Prevent full frame replay | `REJECTED_RESUME` | Application fallback runs. |
+| Resume retries exhausted | Keep network broken past retry policy | Resume flow fails | Surface unavailable state, do not loop forever. |
+| Side effect with lost response | Let server commit, then drop response | Session may replay frames/requests | Idempotency prevents double business execution. |
+| Multiple concurrent streams | Open multiple interactions before cutting network | Streams recover within the session | Events never mix across streams. |
 
-## 15. Ghi nhận protocol frame và log
+## 15. Observing Protocol Frames and Logs
 
-Khi kiểm thử, cần quan sát được:
+During tests, make sure you can observe:
 
-- Thời điểm phát hiện transport disconnect.
-- Thời điểm bắt đầu reconnect/resume.
-- RESUME được gửi hay client chuyển sang connection mới.
-- Server trả RESUME_OK hay ERROR[REJECTED_RESUME].
-- Resume token nên được log dưới dạng hash hoặc ID rút gọn, không ghi token thô.
-- Session duration và thời gian từ disconnect tới lần resume.
-- Số frame đang chờ trong retransmission buffer.
-- Số interaction được phục hồi hoặc phải tạo lại.
-- Số lần application-level replay/resubscribe.
+- When transport disconnect is detected.
+- When reconnect/resume starts.
+- Whether RESUME was sent or the client switched to a new connection.
+- Whether the server returned `RESUME_OK` or `ERROR[REJECTED_RESUME]`.
+- Resume tokens logged as hashes or shortened IDs, never raw tokens.
+- Session duration and elapsed time from disconnect to resume.
+- Number of frames queued in the retransmission buffer.
+- Count of recovered interactions vs. recreated interactions.
+- Count of application-level replays/resubscribes.
 
-Không ghi payload hoặc resume token nhạy cảm vào log. Với test, có thể dùng protocol interceptor hoặc wire logging của RSocket Java ở mức phù hợp. Wire log cần được tắt hoặc che dữ liệu trước khi chạy production.
+Never log sensitive payloads or raw resume tokens. In tests, you can enable protocol interceptors or RSocket Java wire logging at an appropriate level. Wire logging should be disabled or masked before production.
 
-Metric gợi ý:
+Suggested metrics:
 
-| Metric | Ý nghĩa |
+| Metric | Meaning |
 | --- | --- |
-| rsocket_resume_attempts_total | Tổng số lần client thử resume. |
-| rsocket_resume_success_total | Số lần server chấp nhận resume. |
-| rsocket_resume_rejected_total | Số lần nhận REJECTED_RESUME. |
-| rsocket_resume_duration | Thời gian từ disconnect đến khi interaction tiếp tục. |
-| rsocket_resume_buffer_bytes | Dung lượng frame đang giữ để phát lại. |
-| rsocket_transport_disconnects_total | Số lần transport bị ngắt. |
-| rsocket_application_resubscribe_total | Số lần phải tạo lại stream ở tầng ứng dụng. |
+| `rsocket_resume_attempts_total` | Total client resume attempts. |
+| `rsocket_resume_success_total` | Number of resumes accepted by server. |
+| `rsocket_resume_rejected_total` | Number of `REJECTED_RESUME` responses received. |
+| `rsocket_resume_duration` | Time from disconnect until interactions resume. |
+| `rsocket_resume_buffer_bytes` | Frame bytes retained for retransmission. |
+| `rsocket_transport_disconnects_total` | Total transport disconnections. |
+| `rsocket_application_resubscribe_total` | Number of times streams had to be recreated at the application layer. |
 
-Giữ metric label có cardinality thấp. Không dùng resume token, session ID hoặc user ID làm label.
+Keep metric label cardinality low. Never use resume tokens, session IDs, or user IDs as metric labels.
 
-## 16. Những lỗi thường gặp
+## 16. Common Mistakes
 
-| Hiện tượng | Nguyên nhân có thể có | Cách xử lý |
+| Symptom | Possible Cause | Fix |
 | --- | --- | --- |
-| Client không gửi RESUME | Chưa bật .resume(...) hoặc connector không được cấu hình đúng. | Kiểm tra rsocketConnector và log connector. |
-| Server trả REJECTED_SETUP ngay khi kết nối | Client yêu cầu resume nhưng server không bật capability. | Bật resume ở server hoặc không yêu cầu resume trong SETUP. |
-| Server trả REJECTED_RESUME sau restart | Instance mới không có session/token/frame state cũ. | Dùng SETUP mới và application-level resubscribe. |
-| Resume thất bại sau khi chờ lâu | Session duration đã hết. | Điều chỉnh session duration và retry window theo SLA. |
-| Resume bị từ chối khi tải cao | Frame buffer không giữ được khoảng frame cần phát lại hoặc giới hạn bộ nhớ quá thấp. | Đo buffer, retention và tốc độ producer/consumer. |
-| Client retry RESUME vô hạn sau REJECTED_RESUME | Không phân biệt rejection với lỗi transport tạm thời. | Dừng resume session cũ; tạo connection mới theo chính sách. |
-| Stream tiếp tục nhưng nghiệp vụ bị lặp | Retry/replay side effect không idempotent. | Thêm idempotency key, inbox hoặc event sequence. |
-| Client kết nối replica khác và bị từ chối | Session state chỉ nằm ở replica ban đầu. | Dùng sticky routing trong thời gian session hoặc thiết kế shared/durable session state. |
-| Test không thấy disconnect | Client kết nối thẳng tới server, bỏ qua proxy hoặc thời gian chờ quá ngắn. | Bảo đảm client đi qua Toxiproxy và đợi keepalive timeout. |
+| Client never sends RESUME | `.resume(...)` not enabled or connector misconfigured. | Check `rsocketConnector` and connector logs. |
+| Server returns `REJECTED_SETUP` on connect | Client requested resume while server lacks the capability. | Enable resume on the server or stop requesting resume in SETUP. |
+| Server returns `REJECTED_RESUME` after restart | New instance lacks old session/token/frame state. | Use a new SETUP and application-level resubscribe. |
+| Resume fails after a long outage | Session duration expired. | Tune session duration and retry window to match SLA. |
+| Resume rejected under high load | Frame buffer could not retain the needed frame range or memory cap is too low. | Size buffers, retention, and producer/consumer rates. |
+| Client retries RESUME endlessly after `REJECTED_RESUME` | Failure to distinguish rejection from transient transport errors. | Stop resuming the old session; create a new connection per policy. |
+| Stream resumes yet business work duplicates | Retried/replayed non-idempotent side effect. | Add idempotency keys, outbox/inbox, or event sequences. |
+| Client hits a different replica and gets rejected | Session state lives only on the original replica. | Use sticky routing for session lifetime or design shared/durable session state. |
+| Test never sees a disconnect | Client connects directly to server, bypassing proxy, or wait is too short. | Ensure client routes through Toxiproxy and wait past keepalive timeout. |
 
-## 17. Checklist triển khai và kiểm thử
+## 17. Implementation and Testing Checklist
 
-- [ ] Bật resume ở cả client và server.
-- [ ] Đặt session duration dài hơn khoảng gián đoạn mạng dự kiến.
-- [ ] Cấu hình keepalive để phát hiện mất kết nối theo SLA.
-- [ ] Giới hạn retry và thời gian phục hồi ở client.
-- [ ] Đo frame buffer và dung lượng bộ nhớ khi nhiều stream hoạt động.
-- [ ] Dùng Toxiproxy/Testcontainers để mô phỏng latency, blackhole và TCP close.
-- [ ] Kiểm thử RESUME_OK khi server vẫn giữ session.
-- [ ] Kiểm thử REJECTED_RESUME khi token/session/frame buffer không còn.
-- [ ] Restart server process để xác minh state trong RAM bị mất.
-- [ ] Restart client để xác minh token/frame state phía client không tự được khôi phục.
-- [ ] Sau REJECTED_RESUME, không thử lại session cũ; tạo SETUP mới.
-- [ ] Dùng cursor, event ID và idempotency key để khôi phục nghiệp vụ.
-- [ ] Ghi nhận protocol outcome, thời gian phục hồi và số lần resubscribe.
+- [ ] Resume is enabled on both client and server.
+- [ ] Session duration exceeds expected network outage windows.
+- [ ] Keepalive is configured to detect disconnects within SLA.
+- [ ] Client retry attempts and recovery time are bounded.
+- [ ] Frame buffer size and memory usage are measured with multiple active streams.
+- [ ] Toxiproxy/Testcontainers simulates latency, blackholes, and TCP closes.
+- [ ] `RESUME_OK` is tested while the server keeps the session alive.
+- [ ] `REJECTED_RESUME` is tested when token, session, or frame buffer is gone.
+- [ ] Server process restart is tested to verify in-memory state is lost.
+- [ ] Client restart is tested to verify client token/frame state is not magically restored.
+- [ ] After `REJECTED_RESUME`, the old session is abandoned and a new SETUP is created.
+- [ ] Cursors, event IDs, and idempotency keys handle business recovery.
+- [ ] Protocol outcomes, recovery durations, and resubscribe counts are recorded.
 
-## 18. Ghi nhớ
+## 18. Key Takeaways
 
-- RSocket resume là capability tùy chọn và có tính optimistic; nó không bảo đảm mọi lần mất mạng đều khôi phục được.
-- Client gửi RESUME bằng token của SETUP ban đầu; server trả RESUME_OK nếu state và frame positions còn đủ.
-- Resume yêu cầu cả client và server giữ session state cùng frame buffer trong thời gian gián đoạn.
-- Sau ERROR[REJECTED_RESUME], client không được thử resume session đó lần nữa.
-- REJECTED_SETUP xảy ra khi setup ban đầu có yêu cầu resume nhưng server không chấp nhận; REJECTED_RESUME xảy ra khi khôi phục session cũ thất bại.
-- Network interruption ngắn có thể resume thành công nếu server process và session state còn nguyên.
-- Server restart thường làm mất in-memory session manager và frame store; instance mới không tự biết token cũ.
-- RSocket Java có RSocketConnector.resume(...) ở client và RSocketServer.resume(...) ở server; Spring cho phép cấu hình connector qua RSocketRequester.Builder.
-- reconnect tạo connection mới, còn resume cố tiếp tục session và interaction cũ.
-- Resume không tạo exactly-once cho nghiệp vụ; command có side effect vẫn cần idempotency.
-- Sau khi resume bị từ chối, dùng SETUP mới và khôi phục stream từ cursor/sequence ở tầng ứng dụng.
+- RSocket resume is an optional, optimistic capability; it does not guarantee recovery across every outage.
+- The client sends RESUME using the initial SETUP token; the server replies with `RESUME_OK` if state and frame positions remain sufficient.
+- Resume requires both client and server to retain session state and frame buffers across the outage.
+- After `ERROR[REJECTED_RESUME]`, the client must not try resuming that session again.
+- `REJECTED_SETUP` happens when initial setup asks for resume and the server refuses; `REJECTED_RESUME` happens when restoring an existing session fails.
+- Short network interruptions can resume successfully if the server process and session state remain intact.
+- Server restarts usually wipe in-memory session managers and frame stores; new instances do not automatically know old tokens.
+- RSocket Java offers `RSocketConnector.resume(...)` on the client and `RSocketServer.resume(...)` on the server; Spring lets you configure the connector through `RSocketRequester.Builder`.
+- Reconnect opens a new connection, whereas resume attempts to continue the old session and interactions.
+- Resume does not provide business exactly-once semantics; commands with side effects still require idempotency.
+- Once resume is rejected, issue a fresh SETUP and restore streams from an application-level cursor/sequence.
 
-## Tài liệu tham khảo
+## References
 
-- [RSocket Protocol — Resuming Operation, RESUME và RESUME_OK](https://rsocket.io/about/protocol/)
+- [RSocket Protocol — Resuming Operation, RESUME and RESUME_OK](https://rsocket.io/about/protocol/)
 - [RSocket Java — RSocketConnector API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketConnector.html)
 - [RSocket Java — RSocketServer API](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/core/RSocketServer.html)
 - [RSocket Java — Resume State and Frame Store](https://javadoc.io/static/io.rsocket/rsocket-core/1.1.5/io/rsocket/resume/package-summary.html)

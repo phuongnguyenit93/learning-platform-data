@@ -1,33 +1,33 @@
-# HTTPS, xác minh chứng chỉ và xác minh tên máy chủ
+# HTTPS, Certificate Verification, and Hostname Verification
 
-> **Chương:** HTTP và kết nối  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP contract-first bằng Spring Web Services (Spring-WS), thiết kế XSD/WSDL, ánh xạ JAXB, endpoint và SOAP client; vận hành SOAP Fault, interceptor, XML security, WS-Security, chứng chỉ và kiểm thử tương thích trong tích hợp doanh nghiệp.
+> **Chapter:** HTTP and Connections  
+> **Module:** SPRING_WEB_SERVICES — contract-first SOAP service development with Spring Web Services (Spring-WS), XSD/WSDL design, JAXB mapping, endpoints and SOAP clients; operating SOAP Faults, interceptors, XML security, WS-Security, certificates, and compatibility testing in enterprise integrations.
 
-## 1. Mục tiêu: kết nối HTTPS đúng, không chỉ “hết lỗi SSL”
+## 1. Goal: Proper HTTPS Connections, Not Just "Silencing SSL Errors"
 
-Một SOAP client gọi `https://...` cần chứng minh **đang trao đổi với đúng máy chủ đáng tin cậy** trước khi gửi thông tin nghiệp vụ. Gặp lỗi `PKIX path building failed` hoặc `No subject alternative DNS name matching`, cách sửa đúng không phải bỏ qua SSL, bật chế độ “trust all” hoặc tắt hostname verification.
+A SOAP client calling `https://...` must verify that it is **talking to the right trusted server** before sending business data. When hitting `PKIX path building failed` or `No subject alternative DNS name matching`, the proper fix is never bypassing SSL, enabling "trust-all" mode, or disabling hostname verification.
 
-Ba câu hỏi độc lập:
+Three independent questions:
 
-1. **Kết nối có được bảo vệ bằng TLS không?** Hai phía thương lượng phiên bản TLS, cipher suite và khóa phiên phù hợp.
-2. **Chứng chỉ máy chủ có đáng tin không?** Java kiểm tra đường dẫn chứng chỉ (certificate path) đến trust anchor, tính hợp lệ và các ràng buộc theo cơ chế PKIX/JSSE được cấu hình.
-3. **Chứng chỉ có thuộc về đúng máy chủ mà client muốn gọi không?** Hostname verification so tên DNS/IP của URL với danh tính trong chứng chỉ, chủ yếu qua `subjectAltName` (SAN).
+1. **Is the connection protected by TLS?** Both sides negotiate an appropriate TLS version, cipher suite, and session keys.
+2. **Is the server certificate trusted?** Java validates the certificate path up to a trust anchor, validity dates, and constraints per the configured PKIX/JSSE rules.
+3. **Does the certificate belong to the exact server the client intends to call?** Hostname verification matches the URL's DNS name/IP against identities declared in the certificate, primarily via `subjectAltName` (SAN).
 
-Một certificate chain hợp lệ **không đủ** nếu nó được cấp cho tên máy khác. Và một hostname khớp **không đủ** nếu chuỗi chứng chỉ không được trust.
+A valid certificate chain **is not enough** if it was issued for another machine's name. And a matching hostname **is not enough** if the certificate chain is untrusted.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt `HTTPS`, `TLS handshake`, `PKIX trust validation` và `hostname verification`.
-- Đọc đúng `DNS SAN`, `IP SAN`, `SNI`, certificate chain và truststore.
-- Cấu hình Spring-WS `WebServiceTemplate` với HTTP sender dùng TLS và JVM truststore.
-- Biết khi nào cần truststore riêng, khi nào cần client certificate cho **mTLS**.
-- Phân tích lỗi TLS theo tầng mà không vô hiệu hóa bảo mật.
-- Kiểm tra kết nối bằng `keytool`, OpenSSL, `curl` và integration test; phân biệt test SOAP mock với test HTTPS thật.
-- Giải thích ranh giới HTTPS so với WS-Security, SOAP Fault, certificate rotation và proxy.
+- Distinguish `HTTPS`, `TLS handshake`, `PKIX trust validation`, and `hostname verification`.
+- Read `DNS SAN`, `IP SAN`, `SNI`, certificate chains, and truststores accurately.
+- Configure Spring-WS `WebServiceTemplate` with an HTTP sender using TLS and JVM truststores.
+- Know when a dedicated truststore is needed and when a client certificate is needed for **mTLS**.
+- Diagnose TLS failures layer by layer without disabling security.
+- Inspect connections with `keytool`, OpenSSL, `curl`, and integration tests; distinguish mock SOAP tests from real HTTPS tests.
+- Explain the boundaries between HTTPS and WS-Security, SOAP Faults, certificate rotation, and proxies.
 
-## 2. SOAP qua HTTPS nằm trong chuỗi xử lý nào?
+## 2. Where Does SOAP over HTTPS Sit in the Processing Chain?
 
-Một request contract-first có thể đi qua:
+A contract-first request may flow through:
 
 ~~~mermaid
 flowchart TD
@@ -35,8 +35,8 @@ flowchart TD
   B --> C["SOAP Envelope, Body, Header"]
   C --> D["WebServiceTemplate / ClientInterceptor"]
   D --> E["HTTP MessageSender"]
-  E --> F["TLS handshake và kiểm tra peer"]
-  F --> G["HTTPS qua proxy/load balancer"]
+  E --> F["TLS handshake and peer verification"]
+  F --> G["HTTPS via proxy/load balancer"]
   G --> H["SOAP server"]
   H --> I["SOAP response / Fault"]
   I --> G
@@ -44,31 +44,31 @@ flowchart TD
   E --> J["Unmarshal, fault handling"]
 ~~~
 
-Sơ đồ này là hình ảnh khái quát. Thực tế TLS có thể **kết thúc tại reverse proxy/gateway**, và proxy mở một kết nối TLS khác tới backend hoặc chuyển tiếp nội bộ theo thiết kế. Mỗi chặng phải được đánh giá riêng.
+This diagram is a high-level view. In practice, TLS may **terminate at a reverse proxy/gateway**, which then opens another TLS connection to the backend or forwards internally by design. Each hop must be evaluated separately.
 
-### 2.1. Các tầng không nên nhầm
+### 2.1. Layers That Must Not Be Confused
 
-| Tầng | Câu hỏi kiểm chứng | Không thay thế cho |
+| Layer | What it verifies | Does not replace |
 |---|---|---|
-| DNS/TCP | Client đang kết nối tới IP/port nào? | Trust của chứng chỉ |
-| TLS/HTTPS | Phiên bảo mật, server authentication, hostname verification | SOAP payload validation |
-| HTTP | URL path, Content-Type, SOAPAction, credentials, status code | Xác minh chữ ký WS-Security |
-| SOAP | Envelope, Header, Body, SOAP 1.1/1.2 | Kết nối TCP/TLS |
-| XSD/WSDL | QName, data types, operations, binding và `soap:address` | Truststore |
-| JAXB/OXM | Chuyển Java object ↔ XML | Certificate validation |
-| WS-Security | Chữ ký, mã hóa, timestamp/token trên message theo policy | Xác minh TLS peer |
-| Business authorization | Principal có quyền gọi operation/truy cập tài nguyên không? | Tên DNS trong SAN |
+| DNS/TCP | Which IP/port is the client connecting to? | Certificate trust |
+| TLS/HTTPS | Encrypted session, server authentication, hostname verification | SOAP payload validation |
+| HTTP | URL path, `Content-Type`, `SOAPAction`, credentials, status code | WS-Security signature verification |
+| SOAP | Envelope, Header, Body, SOAP 1.1/1.2 | TCP/TLS connection |
+| XSD/WSDL | QName, data types, operations, binding, and `soap:address` | Truststore |
+| JAXB/OXM | Java object ↔ XML conversion | Certificate validation |
+| WS-Security | Message-level signatures, encryption, timestamps/tokens per policy | TLS peer verification |
+| Business authorization | Is the principal allowed to invoke the operation/access the resource? | DNS name in SAN |
 
-**Hệ quả chẩn đoán:** nếu TLS handshake thất bại, request thường **chưa tới endpoint SOAP để sinh SOAP Fault**. Chỉnh `@PayloadRoot`, JAXB package hoặc SOAPAction sẽ không chữa lỗi TLS.
+**Diagnostic consequence:** when the TLS handshake fails, the request typically **never reaches the SOAP endpoint to produce a SOAP Fault**. Tweaking `@PayloadRoot`, JAXB packages, or `SOAPAction` will not fix a TLS failure.
 
-## 3. Certificate chain: vì sao “có HTTPS” chưa đủ?
+## 3. Certificate Chains: Why "Having HTTPS" Is Not Enough
 
-Chứng chỉ X.509 của máy chủ thường chứa public key, thời hạn hiệu lực, issuer, subject, SAN, key usage, extended key usage và chữ ký của CA cấp chứng chỉ. Server thường gửi **leaf certificate** cùng các **intermediate CA certificates** cần thiết; trust anchor (thường root CA) được client tin cậy qua truststore hoặc chính sách trust riêng.
+A server's X.509 certificate normally includes its public key, validity window, issuer, subject, SANs, key usage, extended key usage, and the issuing CA's signature. The server typically sends its **leaf certificate** plus required **intermediate CA certificates**; the trust anchor (usually a root CA) is trusted by the client through its truststore or custom trust policy.
 
-Ví dụ:
+Example:
 
 ~~~text
-Client truststore (đã tin cậy)
+Client truststore (trusted)
 └── Trusted Root CA
     └── Intermediate CA
         └── Server leaf certificate
@@ -78,41 +78,41 @@ Client truststore (đã tin cậy)
             └── Extended Key Usage: TLS Web Server Authentication
 ~~~
 
-Ở TLS handshake, Java cần xác minh một **đường dẫn chứng chỉ hợp lệ** tới trust anchor với những ràng buộc của thuật toán/trust policy; nó không chỉ “nhìn thấy một certificate là được”.
+During the TLS handshake, Java must validate a **valid certification path** to a trust anchor honoring algorithm and policy constraints; merely "seeing a certificate" is never sufficient.
 
-### 3.1. Truststore chứa gì?
+### 3.1. What Does a Truststore Hold?
 
-**Truststore** lưu các certificate/trust anchors mà phía client được phép dùng để xác minh peer. Với Java JSSE, nó thường là JKS hoặc PKCS#12. Nó **không** phải file private key của SOAP server, và không nên bị coi như nơi lưu tất cả certificates gặp trên Internet.
+A **truststore** stores certificates/trust anchors the client is permitted to use when verifying peers. In Java JSSE, it is commonly JKS or PKCS#12. It is **not** the SOAP server's private key file, nor should it become a dumping ground for every certificate encountered on the Internet.
 
-Một truststore chứa public certificate chưa mặc nhiên chứng minh certificate đó đáng tin: phải xác minh nguồn gốc, fingerprint hoặc quy trình phát hành qua kênh độc lập.
+Having a public certificate inside a truststore does not prove it is trustworthy on its own: verify provenance, fingerprint, or issuance process out-of-band.
 
-### 3.2. Các kiểm tra path validation điển hình
+### 3.2. Typical Path Validation Checks
 
-- Certificate chain có đường dẫn tới CA/trust anchor phù hợp.
-- Chữ ký trong chain được xác minh và thuật toán/độ dài khóa được phép.
-- Chứng chỉ còn hiệu lực theo thời gian kiểm tra (`notBefore`/`notAfter`).
-- CA certificates có ràng buộc Basic Constraints/Key Usage phù hợp.
-- Leaf certificate phù hợp mục đích TLS server authentication theo chính sách triển khai.
-- Các name constraints/policy constraints được áp dụng khi liên quan.
-- Revocation (CRL/OCSP) **chỉ được kiểm tra đầy đủ nếu trust policy/runtime được cấu hình tương ứng**; không tự kết luận Java mặc định luôn tra OCSP hoặc luôn soft-fail/hard-fail như mong muốn.
+- The certificate chain leads to an appropriate CA/trust anchor.
+- Signatures along the chain verify using permitted algorithms and key lengths.
+- Certificates are within their validity window (`notBefore`/`notAfter`).
+- CA certificates satisfy Basic Constraints and Key Usage rules.
+- The leaf certificate fits TLS server authentication per deployment policy.
+- Name constraints and policy constraints are enforced where present.
+- Revocation (CRL/OCSP) **is checked fully only when the trust policy/runtime is configured accordingly**; never assume Java checks OCSP by default or fails soft/hard as desired.
 
-**Hai câu hỏi cuối cùng vẫn khác nhau:** chain có hợp lệ với trust anchor không, và **certificate đó có đúng cho hostname đích không**?
+**Two distinct final questions remain:** is the chain valid up to a trust anchor, and **does that certificate match the target hostname**?
 
-### 3.3. Thiếu intermediate khác với không tin root
+### 3.3. Missing Intermediate vs. Untrusted Root
 
-Nếu đối tác không gửi intermediate cần thiết, client có thể báo lỗi PKIX dù root CA đã có trong truststore. Tùy JVM/OS/config, một số stack có cơ chế tìm intermediate, nhưng **không dựa vào việc tự tải AIA qua Internet** như chiến lược vận hành.
+If a partner fails to send a required intermediate certificate, clients can fail with PKIX errors even when the root CA sits in the truststore. Depending on JVM/OS/config, some stacks fetch intermediates, yet **never rely on automatic AIA downloads over the Internet** as an operational strategy.
 
-Giải pháp: yêu cầu đối tác cấu hình server gửi chain đúng; chỉ bổ sung CA/trust anchor vào client khi đã xác minh nguồn và có chính sách tin cậy. Không “import bừa” leaf certificate gặp lỗi để che nguyên nhân.
+Fix: ask the partner to configure the server to send the full intermediate chain; add a CA/trust anchor to the client only after verifying provenance under trust policy. Never blindly import every failing leaf certificate just to hide the root cause.
 
-## 4. Hostname verification: xác minh danh tính trong URL
+## 4. Hostname Verification: Verifying Identity in the URL
 
-Giả sử URL SOAP được cấu hình:
+Suppose the configured SOAP URL is:
 
 ~~~text
 https://soap.partner.example/services/orders
 ~~~
 
-Java HTTP client phải so **host `soap.partner.example`** của URL với danh tính DNS được chứng chỉ máy chủ khai báo. Thông thường dùng `subjectAltName`:
+The Java HTTP client must match the **URL host `soap.partner.example`** against DNS identities declared by the server certificate, normally via `subjectAltName`:
 
 ~~~text
 X509v3 Subject Alternative Name:
@@ -120,72 +120,72 @@ X509v3 Subject Alternative Name:
     DNS:api.partner.example
 ~~~
 
-Một certificate khác chỉ có:
+Another certificate containing only:
 
 ~~~text
 DNS:old.partner.example
 ~~~
 
-có thể có chain hợp lệ, nhưng **không hợp lệ cho `soap.partner.example`**.
+may have a valid chain, yet is **invalid for `soap.partner.example`**.
 
-### 4.1. SAN và Common Name
+### 4.1. SAN and Common Name
 
-Với TLS hiện đại, hãy cấp certificates chứa **SAN đúng**. Không dựa vào Common Name (CN) như phương thức chuẩn thay thế SAN; hành vi fallback CN khác nhau giữa các client/platform và có thể bị loại bỏ.
+For modern TLS, issue certificates with proper **SANs**. Never rely on Common Name (CN) as a standard substitute for SAN; CN fallback behavior varies across clients/platforms and is widely deprecated/removed.
 
-Ví dụ:
+Examples:
 
-| URL client gọi | SAN trong cert | Kết luận danh tính |
+| URL called by client | SAN in cert | Identity conclusion |
 |---|---|---|
-| `https://soap.partner.example/ws` | `DNS:soap.partner.example` | Khớp tên |
-| `https://soap.partner.example/ws` | `DNS:api.partner.example` | Không khớp |
-| `https://127.0.0.1:8443/ws` | `DNS:localhost` | Không khớp IP |
-| `https://127.0.0.1:8443/ws` | `IP:127.0.0.1` | Khớp nếu chứng chỉ cũng được trust |
-| `https://api.partner.example/ws` | `DNS:*.partner.example` | Có thể khớp theo quy tắc wildcard của verifier |
-| `https://partner.example/ws` | `DNS:*.partner.example` | Không phải một subdomain đơn cấp của wildcard |
-| `https://a.b.partner.example/ws` | `DNS:*.partner.example` | Thường không khớp vì thêm cấp subdomain |
+| `https://soap.partner.example/ws` | `DNS:soap.partner.example` | Name matches |
+| `https://soap.partner.example/ws` | `DNS:api.partner.example` | Mismatch |
+| `https://127.0.0.1:8443/ws` | `DNS:localhost` | IP mismatch |
+| `https://127.0.0.1:8443/ws` | `IP:127.0.0.1` | Matches if cert is also trusted |
+| `https://api.partner.example/ws` | `DNS:*.partner.example` | May match per verifier's wildcard rules |
+| `https://partner.example/ws` | `DNS:*.partner.example` | Does not match bare apex domain |
+| `https://a.b.partner.example/ws` | `DNS:*.partner.example` | Usually fails due to extra subdomain level |
 
-Bảng giả định trust chain/thời hạn/thuật toán đều tốt và tập trung riêng vào **hostname matching**. Wildcard và IDN/IP literal có những quy tắc chi tiết riêng theo client/TLS implementation; hãy xác minh với runtime thực, không coi wildcard khớp mọi cấp tên.
+This table assumes valid trust chains, dates, and algorithms, isolating **hostname matching**. Wildcards, IDNs, and IP literals have subtle rules across client/TLS implementations; verify against your actual runtime rather than assuming wildcards match arbitrary depths.
 
-### 4.2. Hostname là host của URL, không phải path
+### 4.2. Hostname Is the URL Host, Not the Path
 
-Với URL `https://soap.partner.example:8443/orders/v1`:
+For URL `https://soap.partner.example:8443/orders/v1`:
 
-- Tên cần kiểm tra: `soap.partner.example`.
-- Cổng `8443` không phải một phần của tên trong SAN.
-- Path `/orders/v1` không được so với certificate.
-- HTTP `Host` header hoặc SOAP Header không nên được dùng để “đánh lừa” hostname verification nếu URL kết nối tới một host khác.
+- Name verified: `soap.partner.example`.
+- Port `8443` is not part of the SAN entry.
+- Path `/orders/v1` is not compared against the certificate.
+- An HTTP `Host` header or SOAP Header must not be used to "spoof" hostname verification when connecting to a different host.
 
-Nếu team muốn gọi **IP trực tiếp** trong URL, certificate cần có `IP SAN` đúng; cách tốt hơn thường là dùng hostname được cấp certificate hợp lệ và để DNS resolve IP tương ứng.
+If a team insists on calling a **raw IP address** in the URL, the certificate needs a matching `IP SAN`; a better practice is using a hostname with a valid certificate and letting DNS resolve the IP.
 
-### 4.3. SNI khác hostname verification
+### 4.3. SNI Differs from Hostname Verification
 
-**Server Name Indication (SNI)** là extension TLS cho phép client báo tên server mong muốn trong quá trình handshake, để server/proxy có thể chọn certificate phù hợp khi phục vụ nhiều host.
+**Server Name Indication (SNI)** is a TLS extension allowing the client to advertise the desired server name during the handshake so a server/proxy serving multiple hosts can pick the right certificate.
 
-**Hostname verification** là kiểm tra danh tính certificate đã nhận so với host yêu cầu. Hai cơ chế liên quan nhưng **không giống nhau**:
+**Hostname verification** checks the returned certificate's identity against the requested host. The two are related yet **not identical**:
 
-- SNI sai/vắng có thể khiến gateway trả certificate của virtual host mặc định.
-- Hostname verifier sẽ từ chối nếu certificate đó không đúng cho host.
-- Sửa `SNI` có thể giúp server chọn đúng certificate, nhưng **không được tắt hostname verification**.
-- Gọi bằng IP có thể ảnh hưởng việc gửi SNI, tùy JSSE implementation.
+- Missing/wrong SNI can make a gateway serve the default virtual host's certificate.
+- Hostname verification will reject that certificate if it does not match the target host.
+- Fixing `SNI` helps the server pick the right certificate, yet **must never replace or disable hostname verification**.
+- Calling by raw IP can affect SNI transmission depending on the JSSE implementation.
 
-### 4.4. Kết thúc TLS tại reverse proxy
+### 4.4. TLS Termination at a Reverse Proxy
 
-Đường thật có thể là:
+The real network path may look like:
 
 ~~~text
 SOAP client
   └─ HTTPS → api.partner.example (gateway TLS certificate)
                  └─ HTTPS → orders-backend.internal
-                    (certificate backend khác)
+                    (different backend certificate)
 ~~~
 
-Client phía bạn xác minh **certificate của gateway cho `api.partner.example`**. Gateway có trách nhiệm xác minh certificate backend nếu kết nối gateway → backend dùng HTTPS. Một certificate backend hợp lệ cho `orders-backend.internal` **không đủ** cho client ngoài truy cập `api.partner.example`.
+Your client verifies the **gateway certificate for `api.partner.example`**. The gateway is responsible for verifying the backend certificate if gateway → backend also uses HTTPS. A valid backend certificate for `orders-backend.internal` **is not valid** for external clients calling `api.partner.example`.
 
-Đồng thời cần kiểm tra WSDL `soap:address` công bố URL **có thể truy cập từ bên ngoài**, không để `http://localhost`/internal hostname lộ ra cho client.
+Also verify that WSDL `soap:address` advertises the **externally reachable URL**, not an internal `http://localhost` or internal hostname.
 
-## 5. Quy trình handshake và vị trí lỗi trong SOAP
+## 5. Handshake Flow and Where Errors Appear in SOAP
 
-Một mô hình đơn giản:
+Simplified model:
 
 ~~~mermaid
 sequenceDiagram
@@ -197,34 +197,34 @@ sequenceDiagram
     S-->>T: Certificate chain + TLS handshake data
     T->>T: PKIX chain/trust checks
     T->>T: Hostname verification
-    alt TLS xác thực thành công
+    alt TLS verification succeeds
         T->>S: HTTP POST + SOAP Envelope
         S-->>T: HTTP response + SOAP message/Fault
         T-->>C: Response / fault handling
-    else Xác minh thất bại
+    else Verification fails
         T-->>C: TLS/SSL exception
     end
 ~~~
 
-TLS 1.3 và TLS 1.2 có handshake chi tiết khác nhau; sơ đồ chỉ nhấn mạnh **client không được gửi SOAP data cho peer chưa được xác minh theo policy**. HTTP proxy `CONNECT`, mTLS và session resumption có thể thêm bước riêng.
+TLS 1.3 and TLS 1.2 differ in handshake details; this diagram emphasizes that **the client must never transmit SOAP data to a peer unverified by policy**. HTTP proxy `CONNECT`, mTLS, and session resumption add their own steps.
 
-Một vài dấu hiệu:
+Common indicators:
 
-- `javax.net.ssl.SSLHandshakeException` với nguyên nhân `PKIX path building failed`: thường ở **chain/trust validation**.
-- `No subject alternative DNS name matching ...` hoặc `No name matching ...`: ở **hostname verification**.
-- `CertificateExpiredException`: kiểm tra thời hạn.
-- `handshake_failure` hoặc `protocol_version`: có thể do TLS/cipher/client cert/algorithm mismatch, không phải lúc nào cũng chứng minh “cert sai”.
-- `WebServiceIOException` trong Spring-WS có thể bọc một số exception từ HTTP/TLS transport; phải đọc **root cause** để tìm đúng tầng.
+- `javax.net.ssl.SSLHandshakeException` caused by `PKIX path building failed`: usually **chain/trust validation**.
+- `No subject alternative DNS name matching ...` or `No name matching ...`: **hostname verification**.
+- `CertificateExpiredException`: check validity dates.
+- `handshake_failure` or `protocol_version`: may stem from TLS version, ciphers, mTLS client cert, or algorithm mismatch—not always "bad cert."
+- `WebServiceIOException` in Spring-WS may wrap HTTP/TLS transport exceptions; inspect the **root cause** to locate the exact layer.
 
-**Không sửa SOAPAction, JAXB, XSD hay endpoint mapping để chữa lỗi trước khi HTTP/SOAP được gửi.**
+**Never alter `SOAPAction`, JAXB, XSD, or endpoint mappings to fix errors occurring before HTTP/SOAP is even sent.**
 
-## 6. Java JSSE và truststore mặc định
+## 6. Java JSSE and Default Truststores
 
-Spring-WS không tự xây một bộ xác minh TLS độc lập cho từng SOAP operation. Khi dùng HTTP sender dựa trên JDK `HttpsURLConnection`, cơ chế trust/hostname verification mặc định của **JSSE** được áp dụng theo cấu hình JVM và HTTP stack.
+Spring-WS does not build an isolated TLS verifier per SOAP operation. When using an HTTP sender backed by JDK `HttpsURLConnection`, **JSSE's** default trust and hostname verification govern the connection per JVM and HTTP stack configuration.
 
-### 6.1. Trường hợp public CA được Java tin cậy
+### 6.1. When a Public CA Is Trusted by Java
 
-Một SOAP endpoint dùng HTTPS với certificate hợp lệ từ CA đã nằm trong truststore thích hợp của JVM thường **không cần** tạo custom trust manager. Ví dụ client Spring-WS:
+A SOAP endpoint serving HTTPS with a valid certificate from a CA already in the JVM's truststore typically **does not need** a custom trust manager. Example Spring-WS client:
 
 ~~~java
 package com.example.orders.client;
@@ -255,20 +255,20 @@ public class PartnerSoapClientConfig {
         template.setDefaultUri(
             "https://soap.partner.example/services/orders");
 
-        // Ví dụ dùng HTTP sender dựa trên URLConnection của JDK.
+        // Example using the JDK URLConnection-based HTTP sender.
         template.setMessageSender(new HttpUrlConnectionMessageSender());
         return template;
     }
 }
 ~~~
 
-Giả định package `com.example.orders.contract` chứa JAXB model được sinh từ XSD, có JAXB API/runtime đúng phiên bản Spring-WS. Việc cấu hình trên **không** sinh chứng chỉ, không tạo WSDL, không bật WS-Security và chưa thiết lập timeout/HTTP authentication.
+This assumes package `com.example.orders.contract` holds JAXB models generated from XSD with JAXB API/runtime matching your Spring-WS version. The config above **does not** generate certificates, publish a WSDL, enable WS-Security, or set timeouts/HTTP authentication.
 
-Trong lựa chọn sender này, hãy giữ **default TLS server trust validation và hostname verification** của JDK. Nếu ứng dụng chuyển sang Apache HttpClient, JDK HttpClient hoặc sender khác, phải xem cấu hình TLS **của chính sender đó**; không tự kết luận mọi HTTP library đều dùng hoàn toàn cùng default SSLContext và hostname verifier.
+With this sender choice, preserve JDK **default TLS server trust validation and hostname verification**. If the application switches to Apache HttpClient, JDK HttpClient, or another sender, verify **that specific sender's** TLS settings—never assume all HTTP libraries share identical default `SSLContext` and hostname verifiers.
 
-### 6.2. Gọi SOAP contract-first
+### 6.2. Calling Contract-First SOAP
 
-Ví dụ Java client (các class JAXB tùy schema thực):
+Java client example (JAXB classes depend on real schema):
 
 ~~~java
 GetOrderRequest request = new GetOrderRequest();
@@ -283,69 +283,69 @@ GetOrderResponse response = (GetOrderResponse)
 String status = response.getStatus();
 ~~~
 
-Cần import `org.springframework.ws.soap.client.core.SoapActionCallback` và tiêm bean `ordersWebServiceTemplate`. Mẫu giả định XJC tạo `GetOrderRequest` có root JAXB phù hợp; một schema khác có thể yêu cầu `JAXBElement` từ `ObjectFactory`. SOAPAction phải lấy từ **WSDL binding thực tế**.
+Import `org.springframework.ws.soap.client.core.SoapActionCallback` and inject `ordersWebServiceTemplate`. This sample assumes XJC generated `GetOrderRequest` with root mapping; another schema may require `JAXBElement` from `ObjectFactory`. `SOAPAction` must come from the **actual WSDL binding**.
 
-Những điều **độc lập**:
+These concerns are **independent**:
 
-- Java HTTP sender mở HTTPS và xác minh peer.
-- `SoapActionCallback` đặt SOAPAction trên outgoing SOAP message.
-- JAXB marshal Body đúng QName/structure XSD.
-- SOAP server xác nhận request SOAP, policy WS-Security và nghiệp vụ.
+- The Java HTTP sender opens HTTPS and verifies the peer.
+- `SoapActionCallback` sets `SOAPAction` on the outgoing SOAP message.
+- JAXB marshals the Body matching XSD QName/structure.
+- The SOAP server validates SOAP request, WS-Security policy, and business rules.
 
-Nếu host của certificate sai, sửa SOAPAction không có tác dụng. Nếu TLS tốt nhưng request sai XSD, thay truststore không có tác dụng.
+If the certificate hostname is wrong, editing `SOAPAction` does nothing. If TLS succeeds yet the request violates XSD, swapping the truststore does nothing.
 
-### 6.3. JVM dùng truststore nào?
+### 6.3. Which Truststore Does the JVM Use?
 
-JSSE có cơ chế lựa chọn truststore từ các system properties và cấu hình runtime, thường liên quan `javax.net.ssl.trustStore` và các keystore `jssecacerts`/`cacerts`. Thứ tự/tính khả dụng cụ thể phụ thuộc JDK distribution, phiên bản, security provider và chính sách ứng dụng.
+JSSE selects a truststore from system properties and runtime config, typically involving `javax.net.ssl.trustStore` and `jssecacerts`/`cacerts`. Exact precedence and availability depend on JDK distribution, version, security providers, and application policy.
 
-Bạn có thể xác định **runtime Java thật** (khác với JDK được dùng biên dịch) và kiểm tra cấu hình startup. Không đoán rằng truststore của hệ điều hành luôn được Java dùng, hoặc rằng JVM trong container có cùng CA list với laptop.
+Inspect the **actual Java runtime** (not just the compile-time JDK) and startup flags. Never assume Java uses the OS truststore automatically or that a container JVM holds the same CA list as your laptop.
 
-Một cấu hình cấp **process** có thể dùng:
+A **process-level** configuration might set:
 
 ~~~text
 -Djavax.net.ssl.trustStore=/opt/app/security/partners-truststore.p12
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-`javax.net.ssl.trustStorePassword` thường cần được cung cấp khi triển khai truststore có mật khẩu, nhưng **không ghi mật khẩu trong tài liệu, source, command history hay log**. Dùng secret-management/deployment mechanism phù hợp, giới hạn quyền đọc file và tránh để secret lộ qua process arguments nếu nền tảng hiển thị command line.
+`javax.net.ssl.trustStorePassword` is typically needed when deploying a password-protected truststore, yet **never write passwords in docs, source code, command history, or logs**. Use an appropriate secret-management/deployment mechanism, restrict file permissions, and avoid exposing secrets via process arguments if command lines are visible.
 
-**Cảnh báo:** chỉ định một truststore tùy biến có thể **thay thế** tập trust anchors mặc định của JSSE cho process, không đơn thuần “cộng thêm một CA”. Nếu file mới chỉ chứa CA của đối tác A, các kết nối HTTPS khác trong cùng JVM có thể không còn trust những public CAs trước đây. Hãy thiết kế policy/tập anchors có chủ đích hoặc dùng SSLContext riêng theo đối tác.
+**Warning:** specifying a custom truststore can **replace** JSSE's default trust anchors for the entire process rather than "appending one CA." If the new file holds only Partner A's CA, other HTTPS calls inside the same JVM may suddenly fail to trust public CAs. Design the anchor set intentionally or use per-partner `SSLContext` instances.
 
-### 6.4. Không thay truststore trong lúc request chạy
+### 6.4. Never Swap Truststores While Requests Are Running
 
-Thay `System.setProperty("javax.net.ssl.trustStore", ...)` sau khi SSLContext/connection pool đã khởi tạo có thể không làm thay đổi các TLS connections đang dùng hoặc default context đã được cache. Không viết logic đổi global truststore theo từng request trong ứng dụng đa luồng: request A và B có thể bị ảnh hưởng chéo.
+Calling `System.setProperty("javax.net.ssl.trustStore", ...)` after an `SSLContext` or connection pool has initialized may not affect active TLS connections or cached default contexts. Never write code that mutates global truststore properties per request in a multithreaded app: concurrent requests A and B will collide.
 
-Nếu cần trust policy khác nhau theo đối tác:
+When partners need different trust policies:
 
-- Tạo **HTTP message sender hoặc HTTP client riêng** được cấu hình SSLContext cho từng đối tác.
-- Gắn đúng sender vào từng `WebServiceTemplate`.
-- Giữ hostname verification bật và certificate policy riêng.
-- Kiểm tra pool connection reuse, rotation/reload và đóng tài nguyên.
-- Không sửa global `HttpsURLConnection.setDefaultSSLSocketFactory(...)` hay `setDefaultHostnameVerifier(...)` trong ứng dụng đa client nếu không có kiểm soát phạm vi.
+- Build **separate HTTP message senders or HTTP clients** with dedicated `SSLContext` instances per partner.
+- Wire each sender to its own `WebServiceTemplate`.
+- Keep hostname verification enabled and certificate policies isolated.
+- Verify pool connection reuse, rotation/reloading, and resource cleanup.
+- Never mutate global `HttpsURLConnection.setDefaultSSLSocketFactory(...)` or `setDefaultHostnameVerifier(...)` in a multi-client app without strict scoping.
 
-## 7. Tạo truststore từ CA đã xác minh
+## 7. Building a Truststore from a Verified CA
 
-Một đối tác nội bộ có thể dùng private CA chưa có trong JVM default truststore. Giải pháp đúng là **import CA/trust anchor đã được xác minh và phê duyệt**, không bỏ qua kiểm tra TLS.
+An internal partner may use a private CA absent from the JVM default truststore. The right fix is **importing the verified, approved CA/trust anchor**, never skipping TLS checks.
 
-### 7.1. Lấy và kiểm chứng chứng chỉ ngoài băng
+### 7.1. Obtain and Verify the Certificate Out-of-Band
 
-Đối tác nên cung cấp root/intermediate CA qua kênh chính thức và **SHA-256 fingerprint** qua một kênh tin cậy độc lập. Trước khi import, kiểm tra nội dung:
+The partner should provide root/intermediate CAs via an official channel and the **SHA-256 fingerprint** via an independent trusted channel. Inspect contents before importing:
 
 ~~~bash
 keytool -printcert -file partner-root-ca.pem -v
 ~~~
 
-Hoặc với OpenSSL:
+Or with OpenSSL:
 
 ~~~bash
 openssl x509 -in partner-root-ca.pem -noout -subject -issuer -dates -fingerprint -sha256
 ~~~
 
-Cần xác minh với đơn vị quản trị CA rằng certificate đúng issuer/subject, fingerprint và mục đích. Lệnh in fingerprint **chỉ giúp đối chiếu**; một fingerprint tải từ cùng website không tin cậy với certificate không tạo được trust mới.
+Confirm with the CA administrator that issuer/subject, fingerprint, and usage match. Printing a fingerprint **only aids comparison**; a fingerprint fetched from the same untrusted website as the certificate creates no trust.
 
-### 7.2. Import trust anchor vào PKCS#12
+### 7.2. Importing a Trust Anchor into PKCS#12
 
-Ví dụ để hệ thống nhắc nhập mật khẩu thay vì ghi trên command line:
+Prompt for the password interactively instead of passing it on the command line:
 
 ~~~bash
 keytool -importcert \
@@ -355,7 +355,7 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Kiểm tra lại:
+Verify afterward:
 
 ~~~bash
 keytool -list -v \
@@ -363,27 +363,27 @@ keytool -list -v \
   -storetype PKCS12
 ~~~
 
-`keytool` có thể nhắc xác nhận import và mật khẩu. Chỉ xác nhận sau khi đã kiểm tra fingerprint/policy. Nếu certificate đối tác là leaf tự ký trong môi trường test, có thể tin cậy nó như anchor ở **phạm vi test hẹp**, nhưng production nên có chính sách CA/rotation rõ ràng.
+`keytool` will prompt for password and import confirmation. Confirm only after verifying fingerprint and policy. If a partner uses a self-signed leaf in testing, you may trust it as an anchor in a **narrow test scope**, though production should follow clear CA and rotation policies.
 
-Không import **mọi leaf certificate** mà máy chủ đưa ra để “fix PKIX”. Cách làm này dễ biến truststore thành danh sách ngoại lệ không được review, gây khó khăn lúc rotation và có thể tin nhầm peer.
+Never import **every leaf certificate** a server presents just to "silence PKIX." Doing so turns the truststore into an unreviewed exception list, complicates rotation, and risks trusting impostor peers.
 
-### 7.3. Root vs intermediate vs leaf
+### 7.3. Root vs. Intermediate vs. Leaf
 
-| Đối tượng | Công dụng | Lưu ý |
+| Artifact | Purpose | Notes |
 |---|---|---|
-| Root CA trust anchor | Điểm kết thúc đường dẫn trust | Phải được tổ chức phê duyệt, bảo vệ integrity |
-| Intermediate CA | Liên kết giữa leaf và root; thường server phải gửi | Thiếu intermediate gây path building fail |
-| Leaf server certificate | Danh tính service HTTPS, chứa SAN | Thường được rotate ngắn hạn |
-| Certificate pinning | Giới hạn peer/key cụ thể hơn trust CA thường | Có chi phí rotation/failover; không triển khai ngẫu hứng |
-| Client certificate (mTLS) | Chứng minh danh tính **client** trước server | Nằm với private key ở keystore phía client |
+| Root CA trust anchor | End point of the trust path | Must be organizationally approved; protect integrity |
+| Intermediate CA | Links leaf to root; normally sent by server | Missing intermediate breaks path building |
+| Leaf server certificate | HTTPS service identity; carries SANs | Often rotated on short lifetimes |
+| Certificate pinning | Restricts peer/key tighter than standard CA trust | Carries rotation/failover cost; never deploy casually |
+| Client certificate (mTLS) | Proves **client** identity to the server | Lives with private key in client keystore |
 
-**Không dùng cùng một từ “certificate” cho tất cả vai trò.** Một lỗi `PKIX` cần kiểm tra path/trust; lỗi hostname mismatch cần sửa certificate SAN/URL; mTLS yêu cầu key material phía client, là một chuyện khác.
+**Do not use the single word "certificate" for every role.** A `PKIX` error points to path/trust; a hostname mismatch requires fixing SAN/URL; mTLS requires client key material—an entirely different concern.
 
-## 8. SSLContext riêng: truststore không làm mất hostname verification
+## 8. Dedicated `SSLContext`: Truststore Does Not Eliminate Hostname Verification
 
-Khi phải xây TLS context riêng cho một đối tác, API chuẩn JSSE có thể nạp `KeyStore` và `TrustManagerFactory` rồi tạo `SSLContext`.
+When building a custom TLS context for a partner, standard JSSE APIs load a `KeyStore` and `TrustManagerFactory` to construct an `SSLContext`.
 
-### 8.1. Tạo SSLContext từ truststore tin cậy
+### 8.1. Building an `SSLContext` from a Trusted Truststore
 
 ~~~java
 import java.io.IOException;
@@ -426,21 +426,21 @@ public final class PartnerTlsContexts {
 }
 ~~~
 
-Code trên tạo SSLContext dùng các trust anchors trong file PKCS#12. `storePassword` được nhận qua `char[]`, nhưng caller cần lấy secret từ nguồn bảo mật, làm sạch `char[]` khi không còn dùng và quản lý quyền đọc truststore file. Không truyền password dưới dạng string literal trong source code.
+This code creates an `SSLContext` backed by trust anchors inside a PKCS#12 file. `storePassword` is passed as `char[]`; callers must fetch secrets securely, clear `char[]` when finished, and lock down file permissions on the truststore. Never pass passwords as string literals in source code.
 
-**Ranh giới cực kỳ quan trọng:** `SSLContext` và `TrustManagerFactory` giải quyết **trust/path validation**. Chúng **không tự chứng minh HTTP sender sẽ thực hiện hostname verification đúng**. Khi gắn context vào HTTP client/message sender, bạn vẫn phải giữ endpoint identity checking của sender.
+**Critical boundary:** `SSLContext` and `TrustManagerFactory` handle **trust/path validation**. They **do not automatically guarantee the HTTP sender performs proper hostname verification**. When plugging the context into an HTTP client/message sender, ensure endpoint identity checking stays enabled on the sender.
 
-Đoạn code chỉ tạo context; nó **chưa kết nối** `SSLContext` với `HttpUrlConnectionMessageSender`. Cách inject SSLContext, SSL socket factory và hostname verifier là **API tùy implementation/version**. Không được suy đoán `new HttpUrlConnectionMessageSender(sslContext)` tồn tại. Với Apache HttpClient-based sender, dùng chính builder TLS của HttpClient version đang chạy, cấu hình cả trust strategy lẫn hostname verifier.
+This snippet only constructs the context; it **does not wire** `SSLContext` into `HttpUrlConnectionMessageSender`. How an `SSLContext`, SSL socket factory, and hostname verifier are injected **depends on the sender implementation/version**. Never guess that `new HttpUrlConnectionMessageSender(sslContext)` exists. For Apache HttpClient-based senders, use the TLS builder for your exact HttpClient version, configuring both trust strategy and hostname verifier.
 
-### 8.2. Kiểm tra hostname khi tự dùng raw SSLSocket
+### 8.2. Checking Hostname on a Raw `SSLSocket`
 
-Đối với một `SSLSocket` cấp thấp, hostname verification **không được giả định tự bật**. Java cho phép cấu hình:
+On a low-level `SSLSocket`, hostname verification **cannot be assumed enabled by default**. Java enables it via:
 
 ~~~java
 import javax.net.ssl.SSLParameters;
 import javax.net.ssl.SSLSocket;
 
-// sslContext là context đã tạo từ trust anchors được phê duyệt.
+// sslContext was built from approved trust anchors.
 String hostname = "soap.partner.example";
 
 try (SSLSocket socket = (SSLSocket)
@@ -451,49 +451,49 @@ try (SSLSocket socket = (SSLSocket)
     socket.setSSLParameters(params);
 
     socket.startHandshake();
-    // Chỉ tiếp tục trao đổi protocol sau khi handshake hợp lệ.
+    // Proceed with protocol exchange only after valid handshake.
 }
 ~~~
 
-Đây là **ví dụ JSSE cấp thấp**, không phải SOAP client hoàn chỉnh. Với sender dựa trên `HttpsURLConnection`, hostname verification thông thường đã được HTTP client cung cấp; **không** tự thay bằng `HostnameVerifier` chấp nhận mọi tên. Khi có SNI/virtual hosting, đảm bảo kết nối được tạo với đúng hostname thay vì IP hoặc tên giả.
+This is a **low-level JSSE example**, not a full SOAP client. In senders built on `HttpsURLConnection`, hostname verification is normally supplied by the HTTP client; **never** replace it with a `HostnameVerifier` that accepts every name. Under SNI/virtual hosting, ensure connections target the actual hostname rather than a bare IP or alias.
 
-### 8.3. Sự khác biệt giữa default trust và partner-specific trust
+### 8.3. Differences Between Default Trust and Partner-Specific Trust
 
-Nếu tách SSLContext riêng cho đối tác, hệ thống cần xác định:
+When isolating an `SSLContext` per partner, answer:
 
-1. Các CA nào được trust **chỉ** cho đối tác này?
-2. Có cần giữ public roots mặc định ngoài private CA không?
-3. Các HTTP redirects, DNS aliases hoặc failover hosts nào được phép?
-4. Mỗi host mới có SAN phù hợp không?
-5. Khi certificate/CA rotate, context hoặc pooled connections có được reload đúng không?
-6. Có bị trộn secret/certificate của hai đối tác trong cùng một message sender không?
+1. Which CAs are trusted **exclusively** for this partner?
+2. Should default public roots remain alongside the private CA?
+3. Which HTTP redirects, DNS aliases, or failover hosts are permitted?
+4. Does every host carry the matching SAN?
+5. When certificates/CAs rotate, are contexts or pooled connections reloaded cleanly?
+6. Are secrets/certificates of two partners isolated across message senders?
 
-Không kết hợp trust managers bằng chiến lược “nếu bất kỳ trust manager nào nhận là được” mà không review chính sách; thay đổi như vậy mở rộng tập peer được tin cậy.
+Never combine trust managers with an "accept if any trust manager approves" composite without security review; doing so widens the trusted peer set.
 
-## 9. Mutual TLS (mTLS): client cũng trình chứng chỉ
+## 9. Mutual TLS (mTLS): The Client Presents a Certificate Too
 
-Ở HTTPS thông thường, client xác minh **server**. Với **mTLS**, server còn yêu cầu client chứng minh danh tính bằng **client certificate và private key** trong handshake.
+In standard HTTPS, the client verifies the **server**. With **mTLS**, the server also requires the client to prove its identity using a **client certificate and private key** during the handshake.
 
 ~~~mermaid
 flowchart LR
   A["SOAP client"] -->|"Server certificate + hostname verification"| B["HTTPS server"]
-  B -->|"Yêu cầu client certificate"| A
+  B -->|"Request client certificate"| A
   A -->|"Client certificate + proof of private key"| B
   B -->|"Server validates client chain/policy"| C["SOAP endpoint"]
 ~~~
 
-### 9.1. Keystore và truststore khác nhiệm vụ
+### 9.1. Keystore and Truststore Have Different Roles
 
-| Ở client Spring-WS | Chứa gì | Mục đích |
+| In a Spring-WS client | Contents | Purpose |
 |---|---|---|
-| **Truststore** | Approved CA/trust anchors để xác minh server | Client kiểm tra server HTTPS |
-| **Keystore** | Client private key và certificate chain | Client trình danh tính khi server yêu cầu mTLS |
-| **WSS4J signing keystore** | Khóa/chứng chỉ dùng ký SOAP message | WS-Security message signature, có thể khác mTLS key |
-| **TLS session** | Keys thương lượng trong handshake | Mã hóa traffic, không phải nơi lưu key ứng dụng |
+| **Truststore** | Approved CAs/trust anchors to verify the server | Client verifies the HTTPS server |
+| **Keystore** | Client private key and certificate chain | Client presents identity when server demands mTLS |
+| **WSS4J signing keystore** | Key/certificate used to sign SOAP messages | WS-Security message signature; may differ from mTLS key |
+| **TLS session** | Keys negotiated during handshake | Encrypts traffic; not application key storage |
 
-`javax.net.ssl.keyStore` và `javax.net.ssl.trustStore` không phải hai tên tương đương. Cần phân biệt passwords, vị trí file, loại keystore và rotation.
+`javax.net.ssl.keyStore` and `javax.net.ssl.trustStore` are not interchangeable names. Keep passwords, file paths, store types, and rotation cycles distinct.
 
-Ví dụ cấu hình **process-wide** về mặt ý tưởng:
+Conceptual **process-wide** configuration:
 
 ~~~text
 -Djavax.net.ssl.keyStore=/opt/app/security/client-identity.p12
@@ -503,9 +503,9 @@ Ví dụ cấu hình **process-wide** về mặt ý tưởng:
 -Djavax.net.ssl.trustStoreType=PKCS12
 ~~~
 
-Các password cần được nạp qua secret-management của deployment; tránh hiện trong source, log, command history hoặc process list. Trong môi trường nhiều đối tác, ưu tiên client-specific TLS settings thay vì dùng một identity cho mọi outbound connection.
+Load passwords via deployment secret management; avoid exposing them in source code, logs, command history, or process lists. In multi-partner setups, prefer per-client TLS settings over sharing a single identity across all outbound calls.
 
-### 9.2. Tạo SSLContext dùng cả client key và trust anchors
+### 9.2. Creating an `SSLContext` with Both Client Key and Trust Anchors
 
 ~~~java
 import java.security.KeyStore;
@@ -514,8 +514,8 @@ import javax.net.ssl.KeyManagerFactory;
 import javax.net.ssl.SSLContext;
 import javax.net.ssl.TrustManagerFactory;
 
-// Đã nạp clientIdentity và approvedServerTrust vào KeyStore
-// từ các nguồn được quản lý an toàn.
+// clientIdentity and approvedServerTrust loaded into KeyStores
+// from securely managed sources.
 KeyManagerFactory kmf =
         KeyManagerFactory.getInstance(
             KeyManagerFactory.getDefaultAlgorithm());
@@ -533,18 +533,18 @@ mTlsContext.init(
         new SecureRandom());
 ~~~
 
-Đây là **mảnh mã**: `clientIdentity`, `approvedServerTrust` và `clientKeyPassword` phải được khởi tạo bởi cấu hình an toàn trong ứng dụng. Để thực sự áp dụng mTLS, HTTP sender phải sử dụng `mTlsContext` và **giữ hostname verification bật**. Phía server cũng cần trust client certificate chain và cấu hình client-auth phù hợp. Không chỉ thêm keystore vào project mà kỳ vọng server tự yêu cầu chứng chỉ.
+This is a **code fragment**: `clientIdentity`, `approvedServerTrust`, and `clientKeyPassword` must be initialized from secure application configuration. For mTLS to take effect, the HTTP sender must actually use `mTlsContext` while **keeping hostname verification active**. The server must also trust the client certificate chain and require client authentication. Merely dropping a keystore into the project does not make the server ask for a certificate.
 
-### 9.3. mTLS không tự cấp quyền nghiệp vụ
+### 9.3. mTLS Does Not Grant Business Authorization Automatically
 
-mTLS chứng minh bên client sở hữu khóa riêng tương ứng certificate được server chấp nhận. Nó **không tự quyết định** request đó được phép sửa đơn hàng nào; phải có cơ chế mapping identity → principal/role và authorization. Đồng thời, nếu WSDL/WS-SecurityPolicy yêu cầu chữ ký SOAP, mTLS **không thay thế** chữ ký ở mức message.
+mTLS proves the client holds the private key matching an accepted certificate. It **does not automatically decide** which orders that request may modify; map identity → principal/role and enforce authorization. Likewise, if WSDL/`WS-SecurityPolicy` mandates a SOAP signature, mTLS **does not replace** message-level signatures.
 
-## 10. Những cấu hình “sửa nhanh SSL” tuyệt đối nên tránh
+## 10. "Quick SSL Fixes" You Must Always Avoid
 
-### 10.1. Trust-all TrustManager
+### 10.1. Trust-All `TrustManager`
 
 ~~~java
-// PHẢN VÍ DỤ — KHÔNG SỬ DỤNG:
+// ANTI-PATTERN — DO NOT USE:
 X509TrustManager insecure = new X509TrustManager() {
     public void checkClientTrusted(
             X509Certificate[] chain, String authType) {}
@@ -556,33 +556,33 @@ X509TrustManager insecure = new X509TrustManager() {
 };
 ~~~
 
-Đây là anti-pattern: `checkServerTrusted` không xác minh chain; bất kỳ máy chủ nào có thể được coi là hợp lệ, tạo điều kiện cho machine-in-the-middle. Mục đích minh họa lỗi, không phải code triển khai; không cấu hình vào `SSLContext`.
+This is an anti-pattern: `checkServerTrusted` skips chain verification, accepting any server and opening a man-in-the-middle risk. Shown solely to illustrate the mistake, not for deployment; never wire it into an `SSLContext`.
 
-### 10.2. HostnameVerifier luôn true
+### 10.2. Always-True `HostnameVerifier`
 
 ~~~java
-// PHẢN VÍ DỤ — KHÔNG SỬ DỤNG:
+// ANTI-PATTERN — DO NOT USE:
 HostnameVerifier insecureVerifier =
         (hostname, session) -> true;
 ~~~
 
-Dù trust chain hợp lệ, certificate của một server khác có thể bị chấp nhận cho URL mà client định gọi. Điều này phá bước gắn **chứng chỉ với đúng host**.
+Even with a valid trust chain, another server's certificate would be accepted for the target URL. This breaks binding **the certificate to the intended host**.
 
-### 10.3. Tắt verify trong công cụ chẩn đoán
+### 10.3. Disabling Verification in Diagnostic Tools
 
-Các tùy chọn như `curl -k` hoặc `--insecure` bỏ qua certificate verification nên **không dùng làm bằng chứng kết nối production an toàn**. Nếu test một endpoint dùng private CA, hãy cung cấp CA đúng bằng `--cacert` hoặc truststore phù hợp; nếu certificate thiếu SAN, sửa certificate hoặc URL, không tắt verifier.
+Flags like `curl -k` or `--insecure` skip certificate verification and must **never serve as proof of safe production connectivity**. When testing a private-CA endpoint, supply the right CA via `--cacert` or an appropriate truststore; if a certificate lacks a SAN, fix the certificate or URL instead of disabling verification.
 
-### 10.4. Bỏ qua TLS vì “chúng ta còn WS-Security”
+### 10.4. Skipping TLS Because "We Also Use WS-Security"
 
-WS-Security có thể ký/mã hóa một số parts theo policy nhưng không mặc nhiên che tất cả HTTP metadata, URLs, chứng chỉ, các headers không mã hóa hay attachments. TLS và WS-Security có phạm vi khác nhau; hệ thống enterprise thường yêu cầu cả hai. Không dùng chữ ký SOAP như lý do bỏ HTTPS/hostname verification.
+WS-Security can sign/encrypt selected parts per policy, yet does not protect all HTTP metadata, URLs, certificates, unencrypted headers, or attachments by default. TLS and WS-Security cover different scopes; enterprise systems normally mandate both. Never use SOAP signatures as an excuse to drop HTTPS/hostname verification.
 
-## 11. Bộ công cụ chẩn đoán chứng chỉ và HTTPS
+## 11. Diagnostic Toolkit for Certificates and HTTPS
 
-Không cần tự sửa ứng dụng ngay khi gặp `SSLHandshakeException`. Trước hết thu thập những bằng chứng có thể tái lập trong **môi trường được phép**, không đưa certificate/key secrets vào log công khai.
+Do not immediately modify application code when `SSLHandshakeException` strikes. Gather reproducible evidence first in an **authorized environment**, keeping certificate/key secrets out of public logs.
 
-### 11.1. Xem certificate do server thực sự gửi
+### 11.1. Inspecting the Certificate the Server Actually Sends
 
-OpenSSL có thể truy vấn endpoint và yêu cầu đúng SNI:
+OpenSSL can query the endpoint with proper SNI:
 
 ~~~bash
 openssl s_client \
@@ -591,7 +591,7 @@ openssl s_client \
   -showcerts
 ~~~
 
-Lệnh giúp quan sát chain đã trình ra, issuer, subject và một số thông tin TLS. Tuy nhiên, **chỉ có `-showcerts` không đủ để xác nhận trust và hostname**. Kiểm tra đầy đủ hơn với một CA bundle tin cậy:
+This shows the presented chain, issuer, subject, and TLS metadata. However, **`-showcerts` alone does not confirm trust or hostname match**. Verify strictly against a trusted CA bundle:
 
 ~~~bash
 openssl s_client \
@@ -602,17 +602,17 @@ openssl s_client \
   -CAfile partner-approved-ca.pem
 ~~~
 
-`partner-approved-ca.pem` phải là CA/trust bundle **đã xác minh nguồn**, không phải file tùy ý tải từ chính server đang kiểm tra. Kiểm tra output verify code và lỗi thực tế. Việc OpenSSL chấp nhận certificate **không chứng minh Java sẽ chấp nhận**, vì OpenSSL và JVM có thể có tập CAs, thuật toán và policy khác nhau.
+`partner-approved-ca.pem` must be a **provenance-verified CA/trust bundle**, never an arbitrary file downloaded from the server under test. Check the verify return code and errors. OpenSSL accepting a certificate **does not prove Java will**, as OpenSSL and the JVM can differ in CAs, algorithms, and policies.
 
-Nếu endpoint dùng mTLS, lệnh OpenSSL có thể cần thêm **client certificate/key test** do đối tác cấp. Không thử private key production bằng lệnh ghi vào terminal history hoặc trong môi trường không được kiểm soát.
+If the endpoint uses mTLS, the OpenSSL command may also need a partner-issued **test client certificate/key**. Never test production private keys in commands saved to shell history or untrusted hosts.
 
-### 11.2. Xem certificate từ file
+### 11.2. Inspecting a Certificate File
 
 ~~~bash
 keytool -printcert -v -file server-cert.pem
 ~~~
 
-Với OpenSSL:
+With OpenSSL:
 
 ~~~bash
 openssl x509 \
@@ -620,14 +620,14 @@ openssl x509 \
   -noout -subject -issuer -dates -ext subjectAltName
 ~~~
 
-Lưu ý:
+Notes:
 
-- `Subject` hoặc `CN` không thay thế SAN.
-- `Issuer` chỉ là tên nhà cấp; phải xác minh **đường dẫn chữ ký** đến trust anchor.
-- `Not Before`/`Not After` phụ thuộc thời gian và đồng hồ hệ thống.
-- Một certificate xuất hiện trong output chưa chứng minh private key tương ứng thuộc về endpoint đúng; TLS handshake xác nhận quyền sở hữu khóa theo protocol.
+- `Subject` or `CN` does not replace SAN.
+- `Issuer` is just the issuer name; verify the **cryptographic signature path** to a trust anchor.
+- `Not Before`/`Not After` depend on system clock accuracy.
+- Seeing a certificate in a file does not prove the endpoint holds its private key; the TLS handshake proves key possession per protocol.
 
-### 11.3. Dùng curl với CA được phê duyệt
+### 11.3. Using `curl` with an Approved CA
 
 ~~~bash
 curl -v \
@@ -635,9 +635,9 @@ curl -v \
   https://soap.partner.example/services/orders.wsdl
 ~~~
 
-Lệnh này giúp xem HTTPS và WSDL URL với một trust source chỉ định. `curl` có thể dùng OpenSSL, Schannel hoặc TLS backend khác tùy máy; một lần GET WSDL thành công chưa chứng minh JVM trong production dùng cùng truststore/policy.
+This checks HTTPS and the WSDL URL against a designated trust anchor. Depending on OS, `curl` may use OpenSSL, Schannel, or another TLS backend; a successful `curl` WSDL GET does not prove the production JVM shares the same truststore/policy.
 
-Khi cần kết nối tới **một IP định trước** trong test DNS mà vẫn kiểm tra hostname và SNI theo URL:
+When testing connectivity to a **specific IP** during DNS checks while keeping hostname and SNI verification intact:
 
 ~~~bash
 curl -v \
@@ -646,78 +646,78 @@ curl -v \
   https://soap.partner.example/services/orders.wsdl
 ~~~
 
-`203.0.113.10` thuộc dải IP dành cho tài liệu minh họa, không phải server thực. `--resolve` hữu ích ở môi trường test vì URL vẫn chứa `soap.partner.example` — danh tính certificate vẫn được kiểm tra theo hostname đó. Nó **khác** với đổi URL thành `https://203.0.113.10` rồi tắt hostname verifier.
+`203.0.113.10` is a documentation IP range, not a live server. `--resolve` is valuable in tests because the URL keeps `soap.partner.example`—certificate identity is still verified against that hostname. That is **fundamentally different** from changing the URL to `https://203.0.113.10` and disabling hostname verification.
 
-### 11.4. Bật debug JSSE đúng lúc
+### 11.4. Enabling JSSE Debugging Judiciously
 
-Với JVM có hỗ trợ, các thuộc tính sau giúp xem handshake và xây chứng chỉ:
+On supporting JVMs, these properties reveal handshake and path-building details:
 
 ~~~text
 -Djavax.net.debug=ssl,handshake
 -Djava.security.debug=certpath
 ~~~
 
-Bật **tạm thời trong môi trường được kiểm soát**, có chính sách lưu/xóa log và redaction phù hợp. Debug TLS có thể ghi nhiều certificate details và metadata kết nối; tránh bật đại trà trong production, nhất là với tải lớn.
+Enable **temporarily in controlled environments** with log retention/cleanup and redaction policies. TLS debug logs emit verbose certificate and connection metadata; avoid enabling broadly in production, especially under high traffic.
 
-Khi đọc log:
+When reading logs:
 
-1. Xác nhận hostname/port thực tế và SNI.
-2. Xem certificate chain server đã trình.
-3. Tìm trust anchor, lỗi build path hoặc algorithm constraints.
-4. Tìm hostname/SAN mismatch.
-5. Nếu mTLS, xác minh server có yêu cầu client cert và Java có chọn identity phù hợp.
-6. Đối chiếu thời gian hệ thống, proxy và truststore của **JVM đang chạy**, không chỉ laptop.
+1. Confirm actual target hostname/port and SNI.
+2. Inspect the certificate chain presented by the server.
+3. Look for trust anchor, path-building errors, or algorithm constraints.
+4. Check for hostname/SAN mismatches.
+5. For mTLS, confirm the server requests a client cert and Java selects the right identity.
+6. Compare system clocks, proxies, and truststores on the **actual running JVM**, not just a developer laptop.
 
-Đừng chia sẻ raw logs chứa đường dẫn key material, certificate nội bộ, token hoặc thông tin nhạy cảm mà chưa loại bỏ dữ liệu không cần thiết.
+Never share raw logs containing key material paths, internal certificates, tokens, or sensitive data without redacting unnecessary details.
 
-## 12. Bảng chẩn đoán lỗi HTTPS cho SOAP client
+## 12. HTTPS Troubleshooting Table for SOAP Clients
 
-| Triệu chứng | Nguyên nhân thường gặp | Cách xử lý an toàn |
+| Symptom | Common cause | Safe remediation |
 |---|---|---|
-| `PKIX path building failed` / `unable to find valid certification path` | Root không được trust, thiếu intermediate, truststore không đúng, path constraints | Kiểm tra chain/SNI; xác minh và bổ sung CA phù hợp, sửa server gửi intermediates |
-| `No subject alternative DNS name matching...` | URL hostname không nằm trong DNS SAN | Sửa URL hoặc certificate SAN; không tắt hostname verification |
-| `No subject alternative names present` | Certificate không có SAN phù hợp | Cấp/reissue cert có SAN đúng |
-| `No subject alternative IP address matching...` | Dùng IP URL nhưng certificate không có IP SAN | Dùng DNS URL có DNS SAN hoặc cấp IP SAN nếu bắt buộc |
-| `CertificateExpiredException` | Leaf hoặc certificate trong path đã hết hạn | Gia hạn/rotate chain phù hợp, cập nhật trust/monitoring |
-| `CertificateNotYetValidException` | Cert chưa có hiệu lực hoặc đồng hồ sai | Kiểm tra clock/NTP và certificate validity |
-| `Algorithm constraints check failed` | Key size/signature algorithm bị policy cấm | Cấp cert/key theo chính sách hiện hành; không tắt constraints |
-| TLS `protocol_version` | Peer và client không thống nhất TLS version | Kiểm tra TLS support, nâng stack/cấu hình cả hai phía theo policy |
-| `handshake_failure` | Có thể do cipher/protocol, mTLS/client cert, SNI hoặc policy khác | Xem TLS debug và server logs; không kết luận theo một chữ “handshake” |
-| `bad_certificate` / `certificate_required` | Server từ chối hoặc yêu cầu client cert | Kiểm tra mTLS keystore, alias, chain, key usage và server trust |
-| `HTTP 401/403` sau TLS | Kết nối HTTPS đã qua; auth HTTP/business bị từ chối | Kiểm tra credentials, authorization/WS-Security; đừng sửa truststore vô cớ |
-| `HTTP 404` cho WSDL/SOAP URL | Path/servlet/proxy sai, không còn là lỗi chain | So WSDL address, gateway route và context path |
-| SOAP Fault sau POST | SOAP/XSD/WS-Security/business error | Phân tích SOAP Fault và contract, không suy ra TLS lỗi |
-| `SSLPeerUnverifiedException` | Peer identity chưa được xác thực trong TLS session hoặc hostname check fail | Xem chính sách peer/auth, root cause |
-| Chạy laptop, fail trong container | JDK CA bundle/truststore, clock, DNS/SNI hoặc proxy khác | Kiểm tra chính container/JVM, không lấy kết luận từ máy dev |
-| Chỉ fail sau cert rotation | Leaf/chain/SAN/CA thay, pool/cache hoặc pinning cũ | So cert mới, trust anchors, reload contexts/pools có kiểm soát |
+| `PKIX path building failed` / `unable to find valid certification path` | Untrusted root, missing intermediate, wrong truststore, path constraints | Check chain/SNI; verify and add approved CA; have server send intermediates |
+| `No subject alternative DNS name matching...` | URL hostname absent from DNS SAN | Fix URL or certificate SAN; never disable hostname verification |
+| `No subject alternative names present` | Certificate lacks SANs | Reissue certificate with proper SANs |
+| `No subject alternative IP address matching...` | Using IP URL when certificate lacks IP SAN | Use DNS URL with DNS SAN, or issue IP SAN if mandatory |
+| `CertificateExpiredException` | Leaf or chain certificate expired | Renew/rotate chain cleanly; update trust/monitoring |
+| `CertificateNotYetValidException` | Cert not yet active or skewed clock | Check clock/NTP and certificate validity |
+| `Algorithm constraints check failed` | Key size or signature algorithm blocked by policy | Reissue compliant cert/key; never disable constraints |
+| TLS `protocol_version` | Peer and client disagree on TLS version | Check TLS support; upgrade/align both sides per policy |
+| `handshake_failure` | Cipher/protocol, mTLS/client cert, SNI, or policy mismatch | Check TLS debug and server logs; do not guess from "handshake" alone |
+| `bad_certificate` / `certificate_required` | Server rejected or demanded client cert | Check mTLS keystore, alias, chain, key usage, and server trust |
+| `HTTP 401/403` after TLS | HTTPS succeeded; HTTP/business auth rejected | Check credentials, authorization/WS-Security; do not touch truststore |
+| `HTTP 404` on WSDL/SOAP URL | Wrong path/servlet/proxy, not a chain error | Compare WSDL address, gateway route, and context path |
+| SOAP Fault after POST | SOAP/XSD/WS-Security/business error | Analyze SOAP Fault and contract; do not blame TLS |
+| `SSLPeerUnverifiedException` | Peer identity unverified in TLS session or hostname check failed | Inspect peer/auth policy and root cause |
+| Works on laptop, fails in container | Different JDK CA bundle/truststore, clock, DNS/SNI, or proxy | Inspect the actual container/JVM rather than assuming dev parity |
+| Fails only after cert rotation | Leaf/chain/SAN/CA changed, stale pool/cache or pinning | Compare new cert, trust anchors; reload contexts/pools cleanly |
 
-Một số message có thể khác nhau theo Java version, JSSE provider và HTTP sender. `WebServiceTemplate` có thể bọc lỗi transport thành Spring-WS exception; luôn nhìn vào **root cause chain**.
+Messages vary across Java versions, JSSE providers, and HTTP senders. `WebServiceTemplate` may wrap transport errors in Spring-WS exceptions; always read the **root cause chain**.
 
-### 12.1. Quy trình điều tra theo thứ tự
+### 12.1. Ordered Investigation Flow
 
 ~~~mermaid
 flowchart TD
-  A["SOAP call thất bại"] --> B{"Đã hoàn thành TLS handshake?"}
-  B -->|"Chưa"| C{"PKIX/path validation?"}
-  C -->|"Có"| D["Kiểm tra root/intermediate/truststore/time"]
-  C -->|"Không"| E{"Hostname / SAN mismatch?"}
-  E -->|"Có"| F["Sửa DNS URL hoặc certificate SAN"]
-  E -->|"Không"| G["SNI, TLS version/ciphers, mTLS, proxy"]
-  B -->|"Rồi"| H{"HTTP response?"}
+  A["SOAP call failed"] --> B{"Did TLS handshake complete?"}
+  B -->|"No"| C{"PKIX/path validation?"}
+  C -->|"Yes"| D["Check root/intermediate/truststore/clock"]
+  C -->|"No"| E{"Hostname / SAN mismatch?"}
+  E -->|"Yes"| F["Fix DNS URL or certificate SAN"]
+  E -->|"No"| G["SNI, TLS version/ciphers, mTLS, proxy"]
+  B -->|"Yes"| H{"HTTP response?"}
   H -->|"401/403/404"| I["HTTP authentication, path, gateway"]
   H -->|"SOAP Fault"| J["SOAPAction, QName, XSD, WS-Security"]
   H -->|"SOAP response"| K["JAXB/XSD/unmarshal, business result"]
 ~~~
 
-Quy trình này giúp tránh “sửa ngược tầng”: thay XML namespace khi certificate sai hoặc thêm CA mới khi service trả SOAP Fault hợp lệ.
+This workflow prevents "upside-down fixes": changing XML namespaces when a certificate is wrong, or importing a CA when the service returned a valid SOAP Fault.
 
-## 13. Bài lab: chứng chỉ test đúng SAN và hostname mismatch
+## 13. Lab: Test Certificate with Valid SAN and Hostname Mismatch
 
-Một lab có giá trị phải chứng minh **hai kết quả**: cùng một server/certificate được chấp nhận với hostname đúng và bị từ chối với hostname không khớp, **dù truststore tin cậy certificate đó**.
+A meaningful lab proves **two outcomes**: the same server/certificate is accepted for the matching hostname and rejected for a mismatched hostname, **even when the truststore trusts the certificate**.
 
-### 13.1. Tạo certificate tự ký chỉ để test
+### 13.1. Generating a Test-Only Self-Signed Certificate
 
-Dùng `keytool` tạo keystore chứa private key/certificate cho server HTTPS cục bộ:
+Use `keytool` to generate a keystore holding a private key/certificate for a local HTTPS server:
 
 ~~~bash
 keytool -genkeypair \
@@ -731,9 +731,9 @@ keytool -genkeypair \
   -storetype PKCS12
 ~~~
 
-Lệnh này tạo một **certificate test ngắn hạn**, chỉ có DNS SAN `localhost` (không có IP SAN `127.0.0.1`). `keytool` sẽ yêu cầu mật khẩu phù hợp; không dùng mật khẩu production trong lab.
+This creates a **short-lived test certificate** carrying only DNS SAN `localhost` (no IP SAN `127.0.0.1`). `keytool` prompts for a password; never use production passwords in labs.
 
-Xuất public cert để test client tin cậy nó:
+Export the public cert so the test client can trust it:
 
 ~~~bash
 keytool -exportcert \
@@ -744,7 +744,7 @@ keytool -exportcert \
   -file local-soap-server.pem
 ~~~
 
-Import vào truststore test:
+Import into a test truststore:
 
 ~~~bash
 keytool -importcert \
@@ -754,11 +754,11 @@ keytool -importcert \
   -storetype PKCS12
 ~~~
 
-Kết quả chỉ phù hợp **môi trường thử nghiệm**. Tin cậy leaf tự ký như anchor cho lab không phải cách tự động phù hợp với quản lý certificates production.
+This setup is strictly for **test environments**. Trusting a self-signed leaf as an anchor in a lab is not a pattern for production certificate management.
 
-### 13.2. Chạy một HTTPS test server
+### 13.2. Running an HTTPS Test Server
 
-Cần một HTTPS server cục bộ thực sự sử dụng `local-soap-server.p12` tại cổng `8443`. Nếu đó là một ứng dụng Spring Boot test, có thể cấu hình dạng:
+Run a real local HTTPS server using `local-soap-server.p12` on port `8443`. In a Spring Boot test app, configure something like:
 
 ~~~yaml
 server:
@@ -770,31 +770,31 @@ server:
     key-store-password: ${TEST_TLS_KEYSTORE_PASSWORD}
 ~~~
 
-Đoạn YAML là **mẫu lab**, không tạo ứng dụng server trong bài này. Cần cung cấp biến môi trường `TEST_TLS_KEYSTORE_PASSWORD` qua cơ chế test secret an toàn và chỉnh path thực. Nếu ứng dụng SOAP được map ở `/ws/*`, URL test có thể là `https://localhost:8443/ws`.
+This YAML is a **lab sample**; this lesson does not build the full server app. Provide `TEST_TLS_KEYSTORE_PASSWORD` via a safe test secret mechanism and adjust the path. If the SOAP servlet maps to `/ws/*`, the test URL is `https://localhost:8443/ws`.
 
-Một server không cần xử lý SOAP nghiệp vụ mới kiểm tra được TLS, nhưng để kiểm tra **cả SOAP**, phải có `MessageDispatcherServlet` và endpoint/WSDL tương ứng.
+A server need not implement business SOAP just to test TLS, yet testing **both TLS and SOAP** requires `MessageDispatcherServlet` and matching endpoints/WSDL.
 
-### 13.3. Hai phép thử bắt buộc
+### 13.3. Two Mandatory Checks
 
-**Trường hợp đúng hostname:**
+**Matching hostname case:**
 
 ~~~text
 https://localhost:8443/ws
 ~~~
 
-Nếu client tin certificate test, chain/time/policy phù hợp, hostname verification sẽ thấy `DNS:localhost` và có thể chấp nhận.
+When the client trusts the test certificate and chain/dates/policy pass, hostname verification sees `DNS:localhost` and accepts it.
 
-**Trường hợp sai hostname:**
+**Mismatched hostname case:**
 
 ~~~text
 https://127.0.0.1:8443/ws
 ~~~
 
-Certificate chỉ chứa `DNS:localhost`, không chứa `IP:127.0.0.1`. Một client có hostname verification đúng phải **từ chối** kết nối IP này, dù truststore đã tin certificate.
+The certificate contains only `DNS:localhost`, not `IP:127.0.0.1`. A client with proper hostname verification must **reject** this IP connection, even though the truststore trusts the certificate.
 
-Nếu cả hai đường đều thành công trong lab với cùng certificate, cần kiểm tra liệu bạn đã vô tình tắt hostname verification hoặc dùng client library có configuration không an toàn hay không. Đối với TLS policy thực, vẫn phải xét certificate chain và hostname theo sender, không chỉ kết quả một HTTP status.
+If both URLs succeed in the lab with the same certificate, check whether hostname verification was accidentally disabled or an insecure client setting is active. For real TLS policy, verify both chain and hostname on the actual sender, not just an HTTP status code.
 
-### 13.4. Test bằng curl
+### 13.4. Testing with `curl`
 
 ~~~bash
 curl -v \
@@ -802,7 +802,7 @@ curl -v \
   https://localhost:8443/ws
 ~~~
 
-Và:
+And:
 
 ~~~bash
 curl -v \
@@ -810,77 +810,77 @@ curl -v \
   https://127.0.0.1:8443/ws
 ~~~
 
-Cả hai đều có thể trả HTTP 404/405 sau TLS nếu server không phục vụ GET `/ws`; điều quan trọng của lab là **phân biệt TLS verification success với HTTP application status**. Lệnh thứ hai phải fail ở certificate name matching khi curl có TLS verification bật. Sau đó chạy lại bằng chính Java HTTP sender của Spring-WS để so hành vi JSSE.
+Both may return HTTP 404/405 after TLS if the server does not serve GET `/ws`; the goal of the lab is **separating TLS verification success from HTTP application status**. The second command must fail certificate name matching when `curl` enforces TLS verification. Then repeat with Spring-WS's Java HTTP sender to compare JSSE behavior.
 
-### 13.5. Test mock chưa đủ
+### 13.5. Mock Tests Are Not Enough
 
-`MockWebServiceServer` rất hữu ích để kiểm tra SOAP Body, SOAPAction, header và response của `WebServiceTemplate`. Tuy nhiên, nó thường **không mở TCP/TLS connection thật**; một test mock thành công không chứng minh truststore, certificate chain, hostname verification, proxy hoặc mTLS đúng.
+`MockWebServiceServer` is great for verifying `WebServiceTemplate` SOAP Body, `SOAPAction`, headers, and responses. However, it typically **opens no real TCP/TLS connections**; a passing mock test does not prove truststores, certificate chains, hostname verification, proxies, or mTLS are correct.
 
-Hãy có **ít nhất một integration test qua HTTPS thật** với test server/CA và các ca âm tính (wrong CA, wrong host, expired certificate khi thiết kế fixture), bên cạnh test SOAP payload thông thường.
+Include **at least one integration test over real HTTPS** with a test server/CA and negative cases (wrong CA, wrong host, expired cert with fixtures) alongside standard SOAP payload tests.
 
-## 14. Proxy, DNS, redirect, timeout và certificate rotation
+## 14. Proxies, DNS, Redirects, Timeouts, and Certificate Rotation
 
-### 14.1. Proxy HTTP CONNECT và TLS interception
+### 14.1. HTTP CONNECT Proxies and TLS Interception
 
-Một SOAP client doanh nghiệp có thể đi qua corporate proxy:
+An enterprise SOAP client may pass through a corporate proxy:
 
 ~~~text
-Spring-WS client → HTTP CONNECT proxy → TLS với partner host
+Spring-WS client → HTTP CONNECT proxy → TLS with partner host
 ~~~
 
-Khi proxy chỉ tunnel, TLS peer identity vẫn phải khớp hostname URL đích. Nếu proxy thực hiện **TLS interception** và cấp lại certificate bằng CA nội bộ, client sẽ thấy một chain khác. Việc thêm corporate CA vào truststore là một **quyết định security/policy cần được phê duyệt**, không phải bước khắc phục tự động.
+When the proxy only tunnels, TLS peer identity must still match the target URL hostname. If the proxy performs **TLS interception** and re-signs certificates with an internal CA, the client sees a different chain. Adding a corporate CA to the truststore is an **approved security/policy decision**, not an automatic fix.
 
-Đặc biệt với WS-Security, proxy/gateway có thể quan sát HTTP metadata nhưng **không được sửa các signed SOAP parts** nếu không có cơ chế trusted transformation/resigning hợp lệ.
+Especially with WS-Security, proxies/gateways may inspect HTTP metadata yet **must not alter signed SOAP parts** without a valid trusted transformation/re-signing mechanism.
 
-### 14.2. DNS, SNI và nhiều IP backend
+### 14.2. DNS, SNI, and Multiple Backend IPs
 
-DNS có thể trả nhiều địa chỉ cho một hostname. Dù kết nối tới IP A hay B, TLS certificate của endpoint mà client nhận vẫn cần hợp lệ cho `soap.partner.example`. SNI có thể quyết định certificate phù hợp ở load balancer.
+DNS may return multiple addresses for one hostname. Whether connecting to IP A or IP B, the TLS certificate returned must still be valid for `soap.partner.example`. SNI can determine which certificate a load balancer selects.
 
-Nếu chỉ một backend bị hostname mismatch, hãy thử kết nối qua từng IP với **cùng hostname URL/SNI** bằng kỹ thuật `curl --resolve` trong môi trường test. Không tự thay URL thành IP rồi tắt verify để bỏ qua lỗi failover.
+If only one backend fails hostname matching, test each IP individually while keeping the **same hostname URL/SNI** using `curl --resolve` in a test environment. Never change the URL to an IP and disable verification to paper over a failover misconfiguration.
 
-### 14.3. Redirects: đừng để mất trust boundary
+### 14.3. Redirects: Never Break the Trust Boundary
 
-WSDL URL có thể redirect; SOAP POST cũng có thể nhận redirect, nhưng xử lý follow redirect với POST/body/credentials tùy HTTP client. Quy tắc an toàn:
+WSDL URLs can redirect; SOAP POSTs can also receive redirects, though following redirects with POST bodies/credentials varies by HTTP client. Safe rules:
 
-- Cho phép redirects chỉ khi business protocol và sender đã hỗ trợ rõ.
-- Không tự follow từ `https://` xuống `http://` với request nhạy cảm.
-- Kiểm tra hostname/certificate **cho mỗi HTTPS destination mới**.
-- Không chuyển Basic auth, bearer token hoặc mTLS identity sang host khác khi chưa được phép.
-- Không tải WSDL/XSD từ URL do untrusted SOAP input chỉ định (SSRF).
-- Capture actual redirected URL trong test, không chỉ nhìn URL ban đầu.
+- Permit redirects only when explicitly supported by the business protocol and sender.
+- Never automatically downgrade from `https://` to `http://` on sensitive requests.
+- Enforce hostname/certificate verification **on every new HTTPS destination**.
+- Never forward Basic auth, bearer tokens, or mTLS identities to another host without authorization.
+- Never fetch WSDL/XSD from URLs taken from untrusted SOAP input (SSRF).
+- Capture the final redirected URL in tests rather than inspecting only the initial URL.
 
-### 14.4. Timeout xảy ra ở tầng nào?
+### 14.4. Which Layer Does a Timeout Belong To?
 
-| Loại timeout | Ý nghĩa |
+| Timeout type | Meaning |
 |---|---|
-| TCP connect timeout | Không thiết lập được kết nối mạng trong giới hạn |
-| TLS handshake timeout | Handshake/certificate exchange không hoàn tất kịp thời, tùy sender có riêng setting hay nằm trong connect/read timeout |
-| HTTP read/socket timeout | Đợi bytes response quá lâu |
-| SOAP/application timeout | Business operation hoặc hệ thống phía đối tác chậm |
-| Connection pool timeout | Không lấy được connection từ pool trong giới hạn |
+| TCP connect timeout | Unable to establish network connection in time |
+| TLS handshake timeout | Handshake/certificate exchange did not finish in time; either a dedicated setting or part of connect/read timeout depending on sender |
+| HTTP read/socket timeout | Waiting too long for response bytes |
+| SOAP/application timeout | Business operation or partner backend is slow |
+| Connection pool timeout | Unable to borrow a connection from the pool in time |
 
-Cấu hình API timeout cụ thể phụ thuộc `HttpUrlConnectionMessageSender`, HttpComponents sender và phiên bản Spring-WS/HTTP client. Không tự giả định chỉ đặt một “read timeout” là giới hạn **toàn bộ** request từ bắt đầu tới kết thúc. Sau timeout, đối tác có thể đã xử lý nghiệp vụ; retry cần xét idempotency.
+Exact timeout APIs depend on `HttpUrlConnectionMessageSender`, HttpComponents senders, and Spring-WS/HTTP client versions. Never assume setting a single "read timeout" bounds the **entire** request end-to-end. After a timeout, the partner may have already processed the operation; retries must consider idempotency.
 
-### 14.5. Rotation và certificate expiration
+### 14.5. Certificate Rotation and Expiration
 
-Certificate server có thể được gia hạn/đổi CA trước khi hết hạn. Quy trình vận hành cần:
+Server certificates may renew or switch CAs before expiring. Operational practices:
 
-1. Theo dõi expiry của certificate **thực đang phục vụ** trên mọi gateway/backend.
-2. Xác nhận SAN và chain của certificate mới.
-3. Nếu đổi root/intermediate CA, chuẩn bị truststore update/overlap window có kiểm soát.
-4. Nếu pin leaf/public key, lập kế hoạch rotation cụ thể — pinning sai dễ gây outage.
-5. Reload/recreate client SSLContexts hoặc connection pools khi cần theo implementation.
-6. Kiểm tra failover regions/URLs và client JVM/container images mới.
-7. Thử cả mTLS client identity rotation và SOAP WS-Security signing certificate nếu các khóa khác nhau.
-8. Tài liệu hóa rollback và alert khi còn ít ngày đến expiry.
+1. Monitor expiration of the **live served certificate** across every gateway/backend.
+2. Validate SANs and chains on incoming certificates.
+3. When switching root/intermediate CAs, plan a controlled truststore update and overlap window.
+4. When pinning leaf/public keys, maintain an explicit rotation plan—broken pinning causes outages.
+5. Reload or recreate client `SSLContext`s or connection pools as required by your implementation.
+6. Verify failover regions/URLs and fresh client JVM/container images.
+7. Exercise rotation for both mTLS client identities and WS-Security signing certificates when distinct.
+8. Document rollbacks and alert well ahead of expiry.
 
-Không chờ certificate hết hạn mới import CA mới. Nhưng cũng không giữ mãi các trust anchors đã thu hồi hoặc không còn được phép tin cậy.
+Do not wait until certificates expire to import a new CA—and equally do not leave revoked or retired trust anchors in truststores forever.
 
-## 15. Kiểm thử HTTPS bằng Java và Spring-WS
+## 15. Testing HTTPS in Java and Spring-WS
 
-### 15.1. Test TLS handshake với HttpsURLConnection
+### 15.1. Testing the TLS Handshake with `HttpsURLConnection`
 
-Dùng Java để xác minh **chính JSSE** trong ứng dụng, thay vì chỉ dựa vào kết quả OpenSSL trên máy khác. Ví dụ helper dưới đây dùng một `SSLContext` đã được cấu hình với **trust anchors của lab** rồi giữ **hostname verifier mặc định** của `HttpsURLConnection`:
+Use Java to verify **JSSE itself** inside the app rather than relying solely on OpenSSL from another machine. The helper below uses an `SSLContext` configured with **lab trust anchors** while keeping `HttpsURLConnection`'s **default hostname verifier**:
 
 ~~~java
 import java.io.IOException;
@@ -902,13 +902,13 @@ public final class TlsProbe {
 
         connection.setSSLSocketFactory(
                 sslContext.getSocketFactory());
-        // KHÔNG đặt HostnameVerifier = (host, session) -> true.
+        // DO NOT set HostnameVerifier = (host, session) -> true.
 
         connection.setConnectTimeout(3000);
         connection.setReadTimeout(3000);
 
         try {
-            connection.connect(); // Kích hoạt kết nối/handshake TLS.
+            connection.connect(); // Triggers TLS connection/handshake.
             return connection.getCipherSuite();
         } finally {
             connection.disconnect();
@@ -917,17 +917,17 @@ public final class TlsProbe {
 }
 ~~~
 
-Điểm quan trọng:
+Key points:
 
-- `setSSLSocketFactory(...)` giới hạn SSLContext cho **connection này**, không gọi `SSLContext.setDefault(...)` toàn JVM.
-- `HttpsURLConnection` bình thường thực hiện hostname verification, miễn ứng dụng không bị cấu hình override không an toàn ở nơi khác.
-- Chỉ lấy cipher suite sau handshake **không chứng minh SOAP payload hợp lệ**, nhưng kết nối TLS được thiết lập với peer qua chính JSSE.
-- Đây là probe dành cho integration test. Trong SOAP client thực, hãy cấu hình **message sender** sử dụng SSLContext theo API của sender.
-- Việc tạo URL từ input chưa tin cậy là một rủi ro SSRF; trong production, endpoint URL phải lấy từ allowlist/cấu hình đã duyệt.
+- `setSSLSocketFactory(...)` scopes `SSLContext` to **this connection**, avoiding JVM-wide `SSLContext.setDefault(...)`.
+- Standard `HttpsURLConnection` performs hostname verification unless overridden unsafely elsewhere.
+- Reading the cipher suite after handshake **does not validate SOAP payloads**, yet confirms TLS succeeded with the peer through JSSE itself.
+- This is an integration-test probe. In real SOAP clients, configure the **message sender** to use `SSLContext` via the sender's API.
+- Constructing URLs from untrusted input risks SSRF; in production, endpoint URLs must come from an approved allowlist/configuration.
 
-### 15.2. Ma trận kiểm thử danh tính
+### 15.2. Identity Test Matrix
 
-Khi lab ở mục 13 đang phục vụ HTTPS từ cert `DNS:localhost`, ta muốn kiểm tra:
+When the section 13 lab serves HTTPS with cert `DNS:localhost`, test:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -938,9 +938,9 @@ import org.junit.jupiter.api.Test;
 
 class SoapTlsIdentityTest {
 
-    // testTrustContext() dùng local-client-trust.p12 của lab.
-    // Cần được triển khai trong test fixtures và KHÔNG chứa
-    // password literal trong repository.
+    // testTrustContext() loads the lab's local-client-trust.p12.
+    // Implement in test fixtures and NEVER commit literal
+    // passwords in the repository.
     private final SSLContext tls = testTrustContext();
 
     @Test
@@ -959,13 +959,13 @@ class SoapTlsIdentityTest {
 }
 ~~~
 
-**Điều kiện test:** HTTPS server đang chạy, certificate đã được tin cậy qua `testTrustContext()`, không có hostname verifier bị tắt, port và DNS đúng. `testTrustContext()` là helper giả định; có thể dùng `PartnerTlsContexts.createServerTrustContext(...)` ở mục 8 với truststore test. Không chạy test này nếu chưa dựng HTTPS fixture thực.
+**Test prerequisites:** HTTPS server running, certificate trusted via `testTrustContext()`, hostname verifier intact, port and DNS right. `testTrustContext()` is an illustrative helper; you can back it with `PartnerTlsContexts.createServerTrustContext(...)` from section 8 and the test truststore. Do not run this test without starting the live HTTPS fixture.
 
-Một `SSLException` ở test âm tính phải được **điều tra nguyên nhân**: kết nối bị từ chối vì wrong SAN là mục tiêu của test, không phải do hết hạn cert, thiếu trust anchor hoặc server chưa chạy. Chỉ dùng `assertThrows` là chưa đủ để kết luận đúng hostname verifier; bổ sung kiểm tra root cause/log của môi trường test.
+An `SSLException` in the negative test must be **verified for root cause**: rejection due to wrong SAN is the goal, not an expired cert, missing trust anchor, or stopped server. `assertThrows` alone is not enough to prove the hostname verifier caught it; inspect the root cause/logs in the test setup.
 
-### 15.3. Test SOAP sau khi TLS thành công
+### 15.3. Testing SOAP After TLS Succeeds
 
-Với server có `MessageDispatcherServlet` và endpoint Spring-WS:
+Against a server running `MessageDispatcherServlet` and a Spring-WS endpoint:
 
 ~~~java
 Object response = webServiceTemplate.marshalSendAndReceive(
@@ -974,196 +974,196 @@ Object response = webServiceTemplate.marshalSendAndReceive(
     new SoapActionCallback("urn:example:orders:v1/GetOrder"));
 ~~~
 
-Test thành công cần xác nhận thêm:
+Passing tests should also verify:
 
-- WSDL/`soap:address`, SOAPAction và payload QName đúng.
-- XSD/JAXB marshal và unmarshal đúng.
-- SOAP version và HTTP Content-Type theo binding.
-- Không có redirect xuống HTTP hoặc sang host chưa được phê duyệt.
-- Nếu mTLS/WS-Security được yêu cầu, certificate client và SOAP signature thực sự được xác minh.
-- Request sai XSD hoặc sai security token được từ chối bằng lỗi phù hợp.
+- WSDL/`soap:address`, `SOAPAction`, and payload QName match.
+- XSD/JAXB marshalling and unmarshalling work cleanly.
+- SOAP version and HTTP `Content-Type` match the binding.
+- No redirects downgrade to HTTP or hit unapproved hosts.
+- When mTLS/WS-Security is required, client certificates and SOAP signatures are genuinely verified.
+- Requests violating XSD or carrying invalid security tokens fail with the proper errors.
 
-Trước khi gọi SOAP phải gắn một **HTTP sender được cấu hình với test SSLContext**. Đoạn gọi trên riêng lẻ không tự tạo hoặc cài `SSLContext`.
+Before invoking SOAP, attach an **HTTP sender configured with the test `SSLContext`**. The call snippet above does not create or install an `SSLContext` by itself.
 
-### 15.4. Mock SOAP không thay thế test HTTPS
+### 15.4. Mock SOAP Tests Do Not Replace HTTPS Tests
 
-| Loại test | Chứng minh được | Không tự chứng minh |
+| Test kind | Proves | Does not prove |
 |---|---|---|
-| `MockWebServiceServer` | SOAP Body, Action, Header, marshalling, response mock | DNS, TCP, CA trust, SAN, TLS/mTLS thật |
-| XSD/JAXB unit tests | Schema, QName, kiểu dữ liệu | HTTPS identity |
-| `TlsProbe` qua local HTTPS | JSSE trust/hostname validation với test certificate | SOAP request/response contract |
-| Spring-WS integration test qua HTTPS | TLS + servlet + SOAP request/response | Tất cả policy của đối tác production |
-| Test với endpoint đối tác sandbox | Cấu hình thực, WSDL/WS-Security interoperability | Toàn bộ các trường hợp sản xuất nếu dữ liệu/region/cert khác |
+| `MockWebServiceServer` | SOAP Body, Action, Headers, marshalling, mocked responses | Real DNS, TCP, CA trust, SAN, TLS/mTLS |
+| XSD/JAXB unit tests | Schema, QName, data types | HTTPS identity |
+| `TlsProbe` over local HTTPS | JSSE trust/hostname validation with test cert | SOAP request/response contract |
+| Spring-WS integration test over HTTPS | TLS + servlet + SOAP request/response | Every production partner policy |
+| Partner sandbox endpoint test | Real config, WSDL/WS-Security interoperability | All production edge cases if data/region/certs differ |
 
-Một test plan tốt có **cả test dương tính lẫn âm tính**. Nếu test chỉ chứng minh “kết nối thành công”, việc một ai đó thay `HostnameVerifier` thành luôn true có thể không bị phát hiện.
+A thorough test plan includes **both positive and negative tests**. If tests only prove "connections succeed," someone replacing `HostnameVerifier` with `-> true` can slip past undetected.
 
-## 16. Case study: sự cố sau khi đối tác đổi chứng chỉ
+## 16. Case Study: Outage After a Partner Rotates Certificates
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Ứng dụng Spring Boot dùng `WebServiceTemplate` gọi:
+A Spring Boot application uses `WebServiceTemplate` to call:
 
 ~~~text
 https://api.partner.example/soap/orders
 ~~~
 
-Đối tác đổi gateway và certificate. Sau thay đổi, khoảng một nửa request bị `SSLHandshakeException`, nhưng một số requests vẫn thành công. Người vận hành nhận đề xuất tạm thời “tắt certificate validation cho ổn định”.
+The partner swaps gateways and certificates. Afterward, roughly half of all requests fail with `SSLHandshakeException`, while the other half succeed. An operator suggests temporarily "disabling certificate validation to restore stability."
 
-Hãy **không** làm vậy. Bắt đầu từ evidence theo từng đích:
+**Do not** do that. Gather target-by-target evidence first:
 
-1. Kiểm tra DNS trả những IP nào, và endpoint nào đang lỗi.
-2. Với mỗi IP, giữ nguyên host `api.partner.example` và SNI bằng công cụ test như `curl --resolve` hoặc OpenSSL kết nối có `-servername`.
-3. So certificate chain, SAN, expiry và trust anchor của từng gateway.
-4. Kiểm tra gateway/backend có cùng TLS policy, có intermediate thiếu hoặc certificate của virtual host mặc định không.
-5. Đối chiếu Java runtime truststore và client connection pool: process có đang giữ context/cert trust cũ không?
-6. Thử negative test bằng một hostname khác để bảo đảm verifier vẫn hoạt động.
+1. Check which IPs DNS returns and which endpoints are failing.
+2. Against each IP, keep host `api.partner.example` and SNI intact using `curl --resolve` or OpenSSL with `-servername`.
+3. Compare certificate chains, SANs, expiry, and trust anchors across gateways.
+4. Check whether gateways/backends share the same TLS policy, whether an intermediate is missing, or whether a default virtual host cert is served.
+5. Check the Java runtime truststore and client connection pool: is the process holding stale contexts/trust state?
+6. Run a negative test with a different hostname to verify the verifier is still enforced.
 
-### 16.2. Ví dụ một nguyên nhân gốc
+### 16.2. Example Root Cause
 
-Gateway A trả certificate:
+Gateway A serves:
 
 ~~~text
 SAN: DNS:api.partner.example
 Chain: leaf -> intermediate-v2 -> approved-root
 ~~~
 
-Gateway B lại trả:
+Gateway B serves:
 
 ~~~text
 SAN: DNS:internal-gw.partner.example
 Chain: leaf -> intermediate-v2 -> approved-root
 ~~~
 
-Cả hai có thể có chain hợp lệ; **gateway B vẫn sai hostname** cho URL public. Thêm intermediate/root vào truststore **không sửa được SAN sai**. Cách khắc phục là đối tác cấu hình gateway B dùng certificate hợp lệ cho `api.partner.example` hoặc sửa routing/SNI đúng theo contract.
+Both have valid chains, yet **Gateway B fails hostname verification** for the public URL. Adding intermediates/roots to the truststore **cannot fix a wrong SAN**. The proper fix is the partner configuring Gateway B with a valid certificate for `api.partner.example`, or fixing routing/SNI per contract.
 
-Một trường hợp khác: cả hai SAN đúng nhưng B không gửi intermediate. Lúc đó phải sửa certificate chain configuration, không thay hostname verifier.
+Another case: both SANs match, yet B omits the intermediate certificate. Fix the server's certificate chain config—never disable the hostname verifier.
 
-### 16.3. Kết quả cần bàn giao
+### 16.3. Deliverables
 
-- Root cause: cụ thể là chain, hostname, SNI, mTLS hay TLS policy; không chỉ ghi “SSL error”.
-- Evidence: host/SNI/IP, subject/issuer/SAN và verification result; **không thu thập private keys**.
-- Biện pháp sửa đúng tầng: gateway certificate, intermediate chain, approved truststore hoặc client config.
-- Regression tests: successful SOAP call, wrong-host rejection, wrong-CA rejection, expired cert test khi có fixture, WS-Security signature nếu dùng.
-- Monitoring: certificate expiry, tỷ lệ TLS handshake failure và lỗi theo region/gateway.
-- Rollback/rotation plan: hỗ trợ certificate chain cũ/mới có kiểm soát mà không dùng trust-all.
+- Root cause: specify chain, hostname, SNI, mTLS, or TLS policy—never just "SSL error."
+- Evidence: host/SNI/IP, subject/issuer/SAN, and verification result—**never collect private keys**.
+- Layer-appropriate fix: gateway certificate, intermediate chain, approved truststore, or client config.
+- Regression tests: successful SOAP call, wrong-host rejection, wrong-CA rejection, expired cert test where fixtures exist, and WS-Security signature if used.
+- Monitoring: certificate expiry, TLS handshake failure rate, and errors per region/gateway.
+- Rollback/rotation plan: controlled support for old/new chains without resorting to trust-all.
 
-Nếu một bên đề nghị đổi URL thành `https://10.x.x.x` rồi tắt hostname verification, yêu cầu họ cung cấp **tên DNS và certificate hợp lệ** hoặc giải pháp mTLS/proxy được phê duyệt. Không đánh đổi identity checking để che lỗi hạ tầng.
+If anyone proposes switching the URL to `https://10.x.x.x` and disabling hostname verification, demand a **proper DNS name and valid certificate**, or an approved mTLS/proxy design. Never trade away identity checks to hide infrastructure bugs.
 
-## 17. Bài tập thực hành và đáp án
+## 17. Practice Exercises and Answers
 
-### Bài 1 — Trust chain tốt nhưng SAN sai
+### Exercise 1 — Valid Trust Chain, Wrong SAN
 
-Client gọi `https://orders.partner.example/ws`. Server trả chứng chỉ được ký bởi CA mà client trust, SAN chỉ có `DNS:billing.partner.example`. Có được phép kết nối không?
+A client calls `https://orders.partner.example/ws`. The server returns a certificate signed by a CA the client trusts, with SAN `DNS:billing.partner.example` only. May the connection proceed?
 
-**Đáp án:** Không. PKIX trust chain thành công không có nghĩa certificate đúng cho hostname `orders.partner.example`. Phải sửa SAN/certificate hoặc URL hợp đồng, không tắt hostname verifier.
+**Answer:** No. A valid PKIX trust chain does not mean the certificate matches hostname `orders.partner.example`. Fix the certificate SAN or contract URL—never disable the hostname verifier.
 
-### Bài 2 — Gọi IP thay DNS
+### Exercise 2 — Calling an IP Instead of DNS
 
-Client đang gọi `https://soap.partner.example/ws` và hoạt động. Đội vận hành thay URL thành `https://198.51.100.20/ws` để “tránh DNS lỗi”. Certificate chỉ chứa `DNS:soap.partner.example`. Vì sao thất bại?
+A client works against `https://soap.partner.example/ws`. Ops changes the URL to `https://198.51.100.20/ws` to "avoid DNS issues." The certificate lists only `DNS:soap.partner.example`. Why does it fail?
 
-**Đáp án:** URL mới dùng IP literal; verifier cần IP SAN phù hợp. Đừng disable validation; khôi phục DNS URL, sửa DNS hoặc triển khai certificate IP SAN theo chính sách. `198.51.100.20` là IP minh họa dành cho tài liệu, không phải đích thật.
+**Answer:** The new URL uses an IP literal, requiring a matching IP SAN. Do not disable validation; restore the DNS URL, fix DNS, or deploy an IP-SAN certificate per policy. `198.51.100.20` is a documentation IP, not a real target.
 
-### Bài 3 — JVM truststore riêng làm lỗi dịch vụ khác
+### Exercise 3 — Custom JVM Truststore Breaks Other Services
 
-Sau khi đặt `-Djavax.net.ssl.trustStore=partners.p12`, SOAP client tới đối tác A hoạt động, nhưng REST client tới public service B đột nhiên `PKIX` fail.
+After setting `-Djavax.net.ssl.trustStore=partners.p12`, the SOAP client to Partner A succeeds, while a REST client to public service B suddenly fails with `PKIX`.
 
-**Đáp án:** Custom truststore có thể thay thế tập trust anchors mặc định cho process. Cần thiết kế tập roots đúng hoặc client-specific SSLContext/HTTP sender, không dùng trust-all và không thay global property theo request.
+**Answer:** A custom truststore can replace the process's default trust anchors. Build a complete root set or use per-client `SSLContext`/HTTP senders—never trust-all and never mutate global properties per request.
 
-### Bài 4 — Root tin cậy nhưng server thiếu intermediate
+### Exercise 4 — Root Trusted, Server Missing Intermediate
 
-Trong truststore có root CA, leaf của server được cấp bởi intermediate CA nhưng server không gửi intermediate. Tại sao có thể path building fail?
+The truststore holds the root CA, and the server's leaf was issued by an intermediate CA, yet the server omits the intermediate. Why can path building fail?
 
-**Đáp án:** Client không có đủ chain components để nối leaf tới root. Yêu cầu server gửi intermediate đúng hoặc dùng resolver/cert path policy phù hợp; không giả định mọi JVM tự tải intermediates qua Internet.
+**Answer:** The client lacks the intermediate link needed to chain the leaf up to the root. Have the server send the full intermediate chain or configure a compliant cert-path policy; never assume every JVM fetches intermediates over the Internet.
 
-### Bài 5 — mTLS khác WS-Security
+### Exercise 5 — mTLS Differs from WS-Security
 
-Đối tác yêu cầu mTLS và chữ ký SOAP Body. Bạn cấu hình client certificate thành công, SOAP POST được chấp nhận ở TLS, nhưng SOAP Fault báo thiếu signature. Có mâu thuẫn không?
+A partner requires mTLS and a signed SOAP Body. You configure the client certificate successfully, TLS accepts the SOAP POST, yet a SOAP Fault reports a missing signature. Is that a contradiction?
 
-**Đáp án:** Không. mTLS chứng minh danh tính client ở kết nối, còn WS-Security ký thông điệp. Cần cấu hình cả hai theo policy và kiểm tra key/cert identities phù hợp.
+**Answer:** No. mTLS proves client identity on the transport connection, while WS-Security signs the message. Configure both per policy and verify the respective keys/identities.
 
-### Bài 6 — WSDL qua HTTPS nhưng SOAP endpoint qua HTTP
+### Exercise 6 — WSDL over HTTPS, SOAP Endpoint over HTTP
 
-Client tải WSDL thành công từ `https://partner.example/ws/orders.wsdl`. Trong `soap:address` lại là `http://internal.example/ws`. Có thể kết luận kết nối SOAP được HTTPS bảo vệ không?
+The client downloads the WSDL over `https://partner.example/ws/orders.wsdl`, yet `soap:address` inside is `http://internal.example/ws`. Can you assume SOAP traffic is protected by HTTPS?
 
-**Đáp án:** Không. URL tải **WSDL** và URL đích **SOAP POST** có thể khác nhau. Phải xác minh URL thực mà `WebServiceTemplate` dùng và chỉnh cấu hình contract/proxy để dùng HTTPS đúng policy.
+**Answer:** No. The **WSDL** download URL and the **SOAP POST** destination URL can differ. Verify the live URL `WebServiceTemplate` uses and update contract/proxy settings to enforce HTTPS per policy.
 
-### Bài 7 — Curl pass, Java fail
+### Exercise 7 — `curl` Passes, Java Fails
 
-`curl --cacert partner-ca.pem` tải WSDL thành công, nhưng Java SOAP client báo PKIX. Phải làm gì?
+`curl --cacert partner-ca.pem` fetches the WSDL cleanly, while the Java SOAP client throws PKIX. What should you do?
 
-**Đáp án:** Xác minh Java runtime/truststore thực, CA chain, SNI/hostname và TLS debug. Curl có thể dùng CA/backend/policy khác JSSE. Không coi kết quả curl là bằng chứng Java cấu hình đúng.
+**Answer:** Check the actual Java runtime/truststore, CA chain, SNI/hostname, and TLS debug output. `curl` may use a different CA bundle, TLS backend, or policy than JSSE. Never treat `curl` success as proof Java is configured right.
 
-### Bài 8 — Tắt hostname verifier ở môi trường test
+### Exercise 8 — Disabling Hostname Verifier in Tests
 
-Một test chỉ xác nhận `https://localhost:8443` trả HTTP 200. Developer thêm hostname verifier luôn true để test pass. Vì sao test kém an toàn?
+A test only asserts `https://localhost:8443` returns HTTP 200. A developer installs an always-true hostname verifier to make it pass. Why is this test unsafe?
 
-**Đáp án:** Test không có trường hợp sai hostname, nên không phát hiện việc bỏ identity checking. Tạo cert test có `DNS:localhost`, trust đúng và assert `https://127.0.0.1:8443` thất bại nếu không có IP SAN.
+**Answer:** The test has no negative hostname case, so dropping identity checks goes undetected. Generate a test cert with `DNS:localhost`, trust it properly, and assert `https://127.0.0.1:8443` is rejected when no IP SAN exists.
 
-### Bài 9 — TLS handshake fail có phải SOAP Fault?
+### Exercise 9 — Is a TLS Handshake Failure a SOAP Fault?
 
-Ứng dụng nhận `SSLHandshakeException` trước khi server xác nhận certificate. Có nên sửa `SoapFaultMappingExceptionResolver` ở server không?
+The app receives `SSLHandshakeException` before the server verifies certificates. Should you edit `SoapFaultMappingExceptionResolver` on the server?
 
-**Đáp án:** Không. TLS handshake failure nằm ở tầng vận chuyển/chứng chỉ, trước SOAP endpoint/Fault resolver. Xử lý TLS config hoặc server certificate; fault resolver không thể trả SOAP Fault cho request chưa thiết lập được HTTPS đúng.
+**Answer:** No. A TLS handshake failure occurs at the transport/certificate layer before the SOAP endpoint or Fault resolver runs. Fix TLS config or server certificates; a fault resolver cannot emit a SOAP Fault for a failed HTTPS handshake.
 
-### Bài 10 — Certificate rotation và truststore
+### Exercise 10 — Certificate Rotation and Truststores
 
-Đối tác thông báo chuyển từ CA A sang CA B trong hai tuần. Client hiện chỉ trust CA A. Bạn có thể chuẩn bị thế nào?
+A partner announces migrating from CA A to CA B in two weeks. The client currently trusts only CA A. How do you prepare?
 
-**Đáp án:** Xác minh CA B ngoài băng, kiểm tra SAN/chain/policy, cập nhật truststore hoặc SSLContext riêng có kiểm soát, dự tính overlap window và reload connection pools, test cả chain mới/cũ trước khi cutover, rồi loại trust anchor cũ theo quy trình phê duyệt.
+**Answer:** Verify CA B out-of-band, inspect SANs/chains/policies, update the truststore or isolated `SSLContext` under change control, plan an overlap window and connection pool reload, test both old and new chains before cutover, and retire the old trust anchor per approval workflow.
 
-### Bài 11 — Client log SSL debug
+### Exercise 11 — SSL Debug Logs from Client
 
-Để chẩn đoán lỗi, developer bật TLS debug trên production rồi gửi nguyên log cho đối tác. Có cần xem xét gì?
+To diagnose an issue, a developer enables TLS debug in production and emails the raw logs to the partner. What concerns arise?
 
-**Đáp án:** Logs có thể chứa certificate chain, endpoints, thuật toán và các metadata nội bộ. Cần lấy mẫu có kiểm soát, loại dữ liệu nhạy cảm, hạn chế thời gian bật, bảo vệ quyền truy cập và chỉ chia sẻ phần đủ chẩn đoán.
+**Answer:** Logs may reveal certificate chains, internal endpoints, algorithms, and internal metadata. Sample sparingly, redact sensitive details, minimize debug duration, restrict access, and share only what is necessary for diagnosis.
 
-### Bài 12 — Revocation
+### Exercise 12 — Revocation
 
-Một công ty yêu cầu từ chối chứng chỉ đã bị thu hồi. Có thể khẳng định Java mặc định luôn hard-fail khi OCSP server không truy cập được không?
+A company mandates rejecting revoked certificates. Can you assert Java always hard-fails by default when an OCSP responder is unreachable?
 
-**Đáp án:** Không. Phải thiết kế và kiểm thử revocation policy (CRL/OCSP, cache, soft-/hard-fail, stapling khi có) theo JDK/provider, yêu cầu an ninh và khả năng mạng của môi trường thực.
+**Answer:** No. Design and test the revocation policy (CRL/OCSP, caching, soft- vs. hard-fail, stapling where available) against your JDK/provider, security requirements, and real network reachability.
 
-## 18. Checklist triển khai HTTPS cho SOAP client Spring-WS
+## 18. HTTPS Implementation Checklist for Spring-WS SOAP Clients
 
-### Trust và hostname verification
+### Trust and Hostname Verification
 
-- [ ] URL SOAP dùng HTTPS theo policy; không gửi nội dung nhạy cảm qua HTTP.
-- [ ] Xác minh đúng **runtime JVM** và HTTP message sender đang dùng.
-- [ ] Server certificate chain dẫn tới trust anchor được phê duyệt.
-- [ ] Server gửi intermediate CA certificates phù hợp.
-- [ ] Certificate chưa hết hạn, chưa bắt đầu sai thời điểm và thỏa algorithm/key-usage policy.
-- [ ] DNS SAN/IP SAN khớp **host của URL thực**; không chỉ kiểm tra CN.
-- [ ] Không dùng TrustManager bỏ qua `checkServerTrusted`.
-- [ ] Không dùng `HostnameVerifier` luôn true hoặc tắt endpoint identity checking.
-- [ ] Nếu dùng custom SSLContext, sender vẫn thực hiện hostname verification.
-- [ ] SNI/virtual-host certificate đúng trên mọi gateway/IP.
-- [ ] Revocation policy được quy định và test, không suy đoán JVM default.
-- [ ] Không import bừa certificates chỉ để làm biến mất lỗi PKIX.
+- [ ] SOAP URLs enforce HTTPS per policy; no sensitive payloads sent over plain HTTP.
+- [ ] Verified exact **runtime JVM** and HTTP message sender in use.
+- [ ] Server certificate chain leads to an approved trust anchor.
+- [ ] Server presents required intermediate CA certificates.
+- [ ] Certificates are within validity dates and comply with algorithm/key-usage policies.
+- [ ] DNS SAN/IP SAN matches the **actual URL host**; never rely on CN alone.
+- [ ] No `TrustManager` bypassing `checkServerTrusted`.
+- [ ] No always-true `HostnameVerifier` or disabled endpoint identity checking.
+- [ ] With custom `SSLContext`, the sender still enforces hostname verification.
+- [ ] SNI/virtual-host certificates are accurate across every gateway/IP.
+- [ ] Revocation policy explicitly defined and tested rather than assuming JVM defaults.
+- [ ] Certificates never imported blindly just to silence PKIX errors.
 
-### Keystore, mTLS, transport và vận hành
+### Keystores, mTLS, Transport, and Operations
 
-- [ ] Phân biệt truststore (trust server) và keystore (client private key).
-- [ ] mTLS certificate/key/chain được quản lý qua secret manager, file permissions đúng.
-- [ ] TLS signing identity và WS-Security message signing identity được phân biệt.
-- [ ] Truststore/keystore passwords không có trong source/log/CLI công khai.
-- [ ] Client theo từng đối tác có cấu hình trust/identity riêng khi cần.
-- [ ] HTTP sender timeout, proxy, pool và TLS configuration theo đúng phiên bản dependency.
-- [ ] Redirect được kiểm soát; không tự chuyển HTTPS → HTTP hoặc lộ credentials qua host mới.
-- [ ] Certificate rotation, expiry alerts và reload/rollback có chủ sở hữu rõ.
-- [ ] Kết nối proxy → backend cũng có TLS policy đúng nếu được yêu cầu.
-- [ ] WSDL `soap:address` và tất cả URL imports/XSD được kiểm tra từ phía client.
-- [ ] Không log SOAP Body, token, private key, TLS secrets hay certificates nội bộ không cần thiết.
+- [ ] Truststore (verifying server) kept distinct from keystore (client private key).
+- [ ] mTLS certificates/keys/chains managed via secret manager with tight file permissions.
+- [ ] TLS signing identity separated from WS-Security message signing identity.
+- [ ] Truststore/keystore passwords absent from source, logs, and public CLI args.
+- [ ] Per-partner clients isolate trust/identity configs where needed.
+- [ ] HTTP sender timeouts, proxies, pools, and TLS settings match dependency versions.
+- [ ] Redirects controlled; never downgrade HTTPS → HTTP or leak credentials to new hosts.
+- [ ] Certificate rotation, expiry alerts, and reload/rollback have clear owners.
+- [ ] Proxy → backend connections also enforce proper TLS policy if required.
+- [ ] WSDL `soap:address` and all XSD/import URLs verified from the client perspective.
+- [ ] No unnecessary logging of SOAP Bodies, tokens, private keys, TLS secrets, or internal certs.
 
-### Kiểm thử
+### Testing
 
-- [ ] Java TLS integration test chứng minh đúng host được chấp nhận.
-- [ ] Java TLS negative test chứng minh wrong-host/wrong-CA bị từ chối.
-- [ ] Test expired cert/intermediate missing/mTLS rejection khi phù hợp.
-- [ ] Test SOAP Body, SOAPAction, JAXB và XSD riêng với `MockWebServiceServer`.
-- [ ] Test SOAP request/response qua HTTPS **thật**, không chỉ mock.
-- [ ] Test WS-Security signed/tampered messages và authorization nếu policy yêu cầu.
-- [ ] Test failover gateways, container runtime và cert rotation.
-- [ ] Test timeout/retry/idempotency và phân biệt TLS exception với SOAP Fault.
-- [ ] Security debug/logging được giới hạn và xóa theo chính sách.
+- [ ] Java TLS integration test proves matching hostnames are accepted.
+- [ ] Java TLS negative test proves mismatched hosts and untrusted CAs are rejected.
+- [ ] Tests cover expired certs, missing intermediates, and mTLS rejection where applicable.
+- [ ] SOAP Body, `SOAPAction`, JAXB, and XSD tested separately with `MockWebServiceServer`.
+- [ ] SOAP request/response tested over **real** HTTPS, not mocks alone.
+- [ ] WS-Security signed/tampered messages and authorization tested per policy.
+- [ ] Failover gateways, container runtimes, and cert rotation tested.
+- [ ] Timeouts/retries/idempotency tested, separating TLS exceptions from SOAP Faults.
+- [ ] Security debug/logging scoped and purged per policy.
 
-**Ghi nhớ:** Một SOAP client an toàn không chỉ cần URL bắt đầu bằng `https://`. Nó phải **xác minh đường dẫn chứng chỉ và trust anchor**, **kiểm tra SAN khớp hostname đích**, đồng thời bảo vệ cấu hình TLS/mTLS trong HTTP sender. Với Spring Web Services, HTTPS là an ninh **kênh truyền**; SOAP/XSD/JAXB bảo đảm hợp đồng dữ liệu; WS-Security bổ sung an ninh **thông điệp** theo policy. Sự tương thích doanh nghiệp chỉ được chứng minh khi cả kiểm thử TLS âm tính, SOAP integration và certificate rotation đều được thực hiện có kiểm soát.
+**Remember:** A secure SOAP client needs more than a URL starting with `https://`. It must **validate the certificate path and trust anchor**, **verify the SAN matches the target hostname**, and protect TLS/mTLS configuration inside the HTTP sender. In Spring Web Services, HTTPS secures the **transport channel**, SOAP/XSD/JAXB enforces the data contract, and WS-Security adds policy-driven **message security**. Enterprise compatibility is proven only when negative TLS tests, real SOAP integration, and certificate rotation are all verified under control.

@@ -1,30 +1,30 @@
-# Ánh xạ ngoại lệ kỹ thuật thành kết quả ứng dụng có thể hiểu và kiểm thử
+# Mapping Technical Exceptions to Understandable, Testable Application Outcomes
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **kết quả nghiệp vụ hợp lệ**, **lỗi do request**, **xung đột dữ liệu**, **sự cố hạ tầng**, **dữ liệu lưu trữ sai định dạng** và **kết quả ghi chưa thể xác định**.
-- Chuyển ngoại lệ từ driver của MongoDB, Redis, Cassandra, Neo4j thành các kết quả ở tầng ứng dụng mà không làm lộ loại database, query, thông tin đăng nhập hoặc stack trace.
-- Thiết kế **error taxonomy**, các kiểu kết quả (*typed outcomes*), error code ổn định, context cho thao tác và hợp đồng HTTP rõ ràng trong Java.
-- Quyết định retry theo **thao tác, thời điểm lỗi và tính idempotent**, không dựa duy nhất vào tên exception.
-- Phân biệt timeout của **READ** với timeout sau **WRITE** có thể đã được áp dụng.
-- Kiểm thử mapper bằng test có bảng dữ liệu, integration test, tình huống lỗi mạng và kiểm tra không làm sai nghiệp vụ.
+- Distinguish **valid business outcomes**, **request errors**, **data conflicts**, **infrastructure failures**, **malformed stored data**, and **indeterminate write outcomes**.
+- Translate MongoDB, Redis, Cassandra, and Neo4j driver exceptions into application-layer results without leaking database types, queries, credentials, or stack traces.
+- Design an **error taxonomy**, typed outcomes, stable error codes, operation context, and clear HTTP contracts in Java.
+- Decide retries by **operation, failure timing, and idempotency**, never relying solely on exception class names.
+- Separate **READ** timeouts from post-**WRITE** timeouts where mutations may already have applied.
+- Verify mappers via table-driven unit tests, integration tests, network-fault scenarios, and business-invariant checks.
 
-## 1. Vì sao không nên đẩy nguyên exception từ driver lên API?
+## 1. Why Should Raw Driver Exceptions Never Reach the API?
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, một ứng dụng Java sử dụng MongoDB, Redis, Cassandra và Neo4j để thao tác với document, key-value, wide-column hoặc graph. Mỗi driver có hệ phân loại ngoại lệ khác nhau, trong khi người gọi API chỉ muốn biết những điều như:
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, Java applications access MongoDB, Redis, Cassandra, and Neo4j across document, key-value, wide-column, and graph models. Each driver defines its own exception hierarchy, whereas API callers only care about questions like:
 
-- Đơn hàng có tồn tại không?
-- Yêu cầu tạo đơn có bị trùng mã không?
-- Người khác đã cập nhật đơn trước mình chưa?
-- Có nên thử lại, và thử lại có gây tác động kép không?
-- Nếu nhận timeout khi chuyển tiền, thao tác đã thành công hay chưa?
+- Does the order exist?
+- Was the creation request a duplicate?
+- Did someone else modify the order first?
+- Should I retry, and could retrying cause a double effect?
+- If a transfer timed out, did it actually succeed or not?
 
-Xét đoạn code sau:
+Consider this code:
 
 ~~~java
-// Phản ví dụ: lộ lỗi hạ tầng và đánh mất ngữ nghĩa ứng dụng.
+// Anti-pattern: leaks infrastructure errors and erases application semantics.
 try {
     repository.createOrder(request);
     return ResponseEntity.ok("OK");
@@ -33,46 +33,46 @@ try {
 }
 ~~~
 
-Đoạn này có nhiều vấn đề:
+This has several flaws:
 
-1. `MongoWriteException` do unique index bị trùng có thể cần trả **xung đột nghiệp vụ**, không phải 500 chung chung.
-2. `MongoTimeoutException` sau khi gửi lệnh ghi có thể có **kết quả chưa rõ**; nếu ứng dụng trả “thất bại chắc chắn” rồi tự retry, có thể tạo trùng.
-3. Redis `GET` trả `null` vì cache miss **không phải** exception và không chứng minh đối tượng nguồn không tồn tại.
-4. Cassandra LWT trả `[applied] = false` là **kết quả điều kiện không đạt**, không nhất thiết là lỗi từ driver.
-5. Neo4j query `MATCH` trả không có record có thể là **không khớp mẫu đồ thị**, không phải database hỏng.
-6. `error.toString()` hoặc thông điệp từ driver có thể chứa hostname, tên collection, index, query, key hoặc chi tiết nội bộ không nên lộ cho client.
+1. A `MongoWriteException` from a unique index violation may map to a **business conflict**, not a generic 500.
+2. A post-send `MongoTimeoutException` on a write leaves an **unknown outcome**; claiming "definite failure" and auto-retrying can create duplicates.
+3. Redis `GET` returning `null` on a cache miss **is not** an exception and does not prove the record is absent from the source.
+4. Cassandra LWT `[applied] = false` is an **unmet condition result**, not necessarily a driver failure.
+5. Neo4j `MATCH` returning zero records may indicate an **unmatched graph pattern**, not a broken database.
+6. `error.toString()` or driver messages can expose hostnames, collection names, indexes, queries, keys, or internal details clients should never see.
 
-Mục tiêu không phải “bắt hết exception”. Mục tiêu là **giữ được ý nghĩa của từng thất bại qua các tầng**, để caller đưa ra hành động đúng và bài kiểm thử có thể khẳng định kết quả đó.
+The goal is not "catch every exception." The goal is **preserving failure meaning across layers** so callers act accurately and tests can assert exact outcomes.
 
-### 1.1. Cùng một tín hiệu kỹ thuật có nhiều cách diễn giải
+### 1.1. The Same Technical Signal Carries Multiple Interpretations
 
-| Tín hiệu từ backend | Ngữ cảnh | Kết quả ứng dụng hợp lý |
+| Backend Signal | Context | Appropriate Application Outcome |
 | --- | --- | --- |
-| MongoDB query trả 0 document | GET theo ID trên nguồn đủ mới | Không tìm thấy tại thời điểm đọc, nếu được phép công bố |
-| MongoDB conditional update khớp 0 document | Đổi status với `expectedVersion=7` | Có thể not found, sai tenant, version conflict hoặc trạng thái không hợp lệ; cần phân biệt |
-| MongoDB duplicate key `11000` | Tạo đơn với business key mới | Xung đột tài nguyên, hoặc đối soát idempotency nếu request được gửi lại |
-| Redis `GET` trả nil | Đọc cache | Cache miss; thử đọc nguồn nếu cần |
-| Redis `SET NX` không đặt key | Claim khóa/tài nguyên | Điều kiện không đạt hoặc đã có người giữ, không phải Redis unavailable |
-| Cassandra `[applied]=false` | LWT theo version | Xung đột điều kiện, không được coi là write timeout |
-| Neo4j `MATCH` không ra record | Tìm node và quan hệ | Có thể thiếu node **hoặc** thiếu quan hệ; phụ thuộc câu Cypher |
-| Driver timeout khi đọc | Query chưa có kết quả | Không biết có dữ liệu hay không, không phải not found |
-| Driver timeout khi ghi | Request có thể đã đến server | Trạng thái ghi **chưa rõ**, cần tra operation/version |
+| MongoDB query returns 0 documents | GET by ID on sufficiently fresh source | Not found at read time, if permitted to disclose |
+| MongoDB conditional update matches 0 documents | Status change with `expectedVersion=7` | Could be not found, wrong tenant, version conflict, or invalid status; must distinguish |
+| MongoDB duplicate key `11000` | Creating order with new business key | Resource conflict, or idempotency check if request is a retry |
+| Redis `GET` returns nil | Cache read | Cache miss; read source if needed |
+| Redis `SET NX` fails to set key | Claiming lock/resource | Condition unmet or already held, not Redis unavailable |
+| Cassandra `[applied]=false` | Versioned LWT | Conditional conflict; never treat as write timeout |
+| Neo4j `MATCH` returns no records | Finding node and relationship | Node **or** relationship may be missing, depending on Cypher query |
+| Driver timeout on read | Query returned no result yet | Existence unknown; never turn into not found |
+| Driver timeout on write | Request may have reached server | Write state **unknown**; inspect operation/version |
 
-### 1.2. Có hai loại “hợp đồng”
+### 1.2. Two Distinct Contracts
 
-**Hợp đồng lưu trữ (storage contract)** diễn đạt kết quả ở database: `matchedCount`, `wasApplied`, duplicate key, network timeout, constraint error, result set rỗng.
+The **storage contract** expresses database-level results: `matchedCount`, `wasApplied`, duplicate keys, network timeouts, constraint violations, empty result sets.
 
-**Hợp đồng ứng dụng (application contract)** diễn đạt ý nghĩa đối với use case: `ORDER_NOT_FOUND`, `ORDER_ALREADY_EXISTS`, `STALE_VERSION`, `PAYMENT_STATE_UNKNOWN`, `DEPENDENCY_UNAVAILABLE`.
+The **application contract** expresses use-case meaning: `ORDER_NOT_FOUND`, `ORDER_ALREADY_EXISTS`, `STALE_VERSION`, `PAYMENT_STATE_UNKNOWN`, `DEPENDENCY_UNAVAILABLE`.
 
-Một adapter tốt biết **cả hai**. Nó không áp đặt một ánh xạ kiểu “mọi timeout thành 404” hoặc “mọi duplicate thành lỗi hệ thống”; application service còn phải bổ sung context như loại lệnh, version kỳ vọng, quyền tenant và idempotency key.
+A good adapter respects **both**. It avoids blanket mappings like "every timeout is 404" or "every duplicate is a system failure," while application services layer on context such as command type, expected version, tenant permissions, and idempotency keys.
 
-## 2. Các tầng chịu trách nhiệm xử lý lỗi
+## 2. Error-Handling Responsibilities Across Layers
 
 ~~~mermaid
 flowchart TD
     Caller[HTTP / Event / Job] --> Controller[Controller / Consumer]
     Controller --> Service[Application service]
-    Service --> Port[Port theo nghiệp vụ]
+    Service --> Port[Domain-oriented port]
     Port --> Adapter[MongoDB / Redis / Cassandra / Neo4j adapter]
     Adapter --> Driver[Driver / Database]
     Driver -->|Result / Exception| Adapter
@@ -82,91 +82,91 @@ flowchart TD
     Controller -->|HTTP code / event outcome| Caller
 ~~~
 
-**Adapter** nên:
+**Adapters** should:
 
-- Hiểu loại thao tác đang thực hiện: đọc, tạo mới, upsert, update có điều kiện, xóa, transaction commit.
-- Giải mã kết quả driver, phân loại ngoại lệ kỹ thuật và giữ `cause` để log nội bộ.
-- Tránh dựng HTTP status trong lớp truy cập dữ liệu.
-- Không tự retry một write không idempotent khi chưa biết trạng thái đã áp dụng hay chưa.
+- Know the exact operation kind: read, insert, upsert, conditional update, delete, transaction commit.
+- Decode driver results, classify technical exceptions, and preserve `cause` for internal logs.
+- Never construct HTTP status codes inside the data access layer.
+- Never auto-retry non-idempotent writes when application state is uncertain.
 
-**Application service** nên:
+**Application services** should:
 
-- Xác định ý nghĩa của `matchedCount=0`, unique conflict hay version conflict trong use case.
-- Kiểm tra invariant, quyền truy cập và ranh giới tenant.
-- Chọn chính sách retry, fallback, idempotency và đối soát.
-- Quyết định lỗi nào có thể chuyển thành kết quả nghiệp vụ dự kiến.
+- Interpret `matchedCount=0`, unique conflicts, or version conflicts within the use case.
+- Enforce invariants, authorization, and tenant boundaries.
+- Own retry policies, fallbacks, idempotency, and reconciliation.
+- Decide which errors translate into expected business outcomes.
 
-**Controller/consumer** nên:
+**Controllers/consumers** should:
 
-- Chuyển application outcome thành status/code phù hợp cho kênh giao tiếp.
-- Cung cấp thông điệp ổn định, an toàn và `requestId`/`operationId`.
-- Không lộ stack trace hoặc thông tin kết nối.
+- Translate application outcomes into channel-appropriate statuses/codes.
+- Emit stable, safe messages plus `requestId`/`operationId`.
+- Never leak stack traces or connection details.
 
-**Observability** theo dõi toàn bộ chuỗi thông qua correlation ID, metric phân loại lỗi, retry budget và trace, không làm thay nhiệm vụ xử lý lỗi nghiệp vụ.
+**Observability** tracks the full flow via correlation IDs, classified failure metrics, retry budgets, and traces without substituting for proper domain error handling.
 
-## 3. Xây dựng taxonomy trước khi viết `catch`
+## 3. Build Your Taxonomy Before Writing `catch`
 
-### 3.1. Phân loại theo ý nghĩa
+### 3.1. Classification by Meaning
 
-| Nhóm | Ví dụ | Cách xử lý thông thường |
+| Category | Example | Typical Handling |
 | --- | --- | --- |
-| **VALIDATION** | Payload sai kiểu, field bắt buộc thiếu | Từ chối request, không gửi DB |
-| **NOT_FOUND** | Đọc ID không tồn tại tại nguồn thích hợp | Kết quả vắng mặt có kiểm soát |
-| **ALREADY_EXISTS** | Khóa nghiệp vụ vi phạm unique constraint | Trả conflict hoặc đối soát operation cũ |
-| **VERSION_CONFLICT** | CAS/conditional update không đạt | Đọc lại, xem xét merge hoặc trả 409/412 |
-| **BUSINESS_REJECTED** | Không thể chuyển `SHIPPED -> NEW` | Từ chối theo state machine |
-| **FORBIDDEN** | Actor không có quyền sửa tài nguyên | 403 hoặc 404 che thông tin theo hợp đồng |
-| **RATE_LIMITED/OVERLOADED** | Quá tải, quota, bị giới hạn request | Backoff, shedding, thông báo phù hợp |
-| **TEMPORARILY_UNAVAILABLE** | Không kết nối, thiếu node/quorum, failover | Retry có điều kiện hoặc fallback an toàn |
-| **READ_TIMEOUT** | Chưa có kết quả read trước deadline | Không suy ra entity thiếu |
-| **WRITE_OUTCOME_UNKNOWN** | Ghi đã có thể tới DB nhưng ACK bị mất | Đối soát theo operation ID; không khẳng định thất bại |
-| **BAD_STORED_DATA** | BSON/CQL/JSON property sai schema | Báo lỗi dữ liệu nội bộ, không giả thành 404 |
-| **CONFIGURATION/PROGRAMMING_ERROR** | Query sai, codec sai, cấu hình driver lỗi | Không retry mù quáng; sửa code/config |
+| **VALIDATION** | Wrong payload types, missing required fields | Reject request; never hit DB |
+| **NOT_FOUND** | Valid lookup ID absent from appropriate source | Controlled absence outcome |
+| **ALREADY_EXISTS** | Business key violates unique constraint | Return conflict or reconcile prior operation |
+| **VERSION_CONFLICT** | CAS/conditional update failed | Re-read, consider merge, or return 409/412 |
+| **BUSINESS_REJECTED** | Cannot transition `SHIPPED -> NEW` | Reject per state machine |
+| **FORBIDDEN** | Actor lacks modification permissions | 403 or concealing 404 per contract |
+| **RATE_LIMITED/OVERLOADED** | Overload, quotas, throttling | Backoff, shedding, clear messaging |
+| **TEMPORARILY_UNAVAILABLE** | Disconnected, missing nodes/quorum, failover | Conditional retry or safe fallback |
+| **READ_TIMEOUT** | No read result before deadline | Never infer entity absence |
+| **WRITE_OUTCOME_UNKNOWN** | Write may have hit DB, ACK lost | Reconcile by operation ID; never assert failed |
+| **BAD_STORED_DATA** | BSON/CQL/JSON property breaks schema | Raise internal data error; never fake 404 |
+| **CONFIGURATION/PROGRAMMING_ERROR** | Broken query, codec error, bad driver config | Never retry blindly; fix code/config |
 
-Một lỗi có thể mang **nhiều chiều thông tin**, không chỉ một mã:
+A failure carries **multiple dimensions**, not just one code:
 
-1. **Kind:** lỗi thuộc nhóm nào?
-2. **Operation:** READ, INSERT, CONDITIONAL_UPDATE, DELETE hay COMMIT?
-3. **Knowledge:** biết chắc không áp dụng, đã áp dụng, hay chưa rõ?
-4. **Retryability:** có thể retry, chỉ sau đối soát, hay không?
-5. **Scope:** lỗi ở một key/document, transaction, partition hay toàn backend?
+1. **Kind:** which category applies?
+2. **Operation:** READ, INSERT, CONDITIONAL_UPDATE, DELETE, or COMMIT?
+3. **Knowledge:** definitely unapplied, applied, or uncertain?
+4. **Retryability:** directly retryable, retryable only post-reconciliation, or forbidden?
+5. **Scope:** isolated to one key/document, transaction, partition, or whole backend?
 
-Ví dụ, `TIMEOUT` chỉ cho biết hết hạn chờ. Nếu timeout ở lần **đọc**, không có thay đổi đang cần xác nhận. Nếu timeout ở lần **ghi** sau khi request đã đi, outcome có thể chưa rõ. Hai trường hợp **không thể** chia sẻ một chính sách retry đơn giản.
+For instance, `TIMEOUT` only states a wait expired. On a **read**, no mutation awaits confirmation. On a **write** after dispatch, the outcome may be unknown. Those two cases **cannot** share one simplistic retry rule.
 
-### 3.2. “Có thể retry” khác “an toàn khi retry”
+### 3.2. "Retryable" Differs from "Safe to Retry"
 
-Một backend được khôi phục sau timeout là **điều kiện kỹ thuật** để lệnh có thể thử lại. Nhưng **an toàn nghiệp vụ khi retry** phụ thuộc:
+Backend recovery after a timeout is a **technical precondition** allowing attempts. **Business retry safety** depends on:
 
-- Lệnh có idempotent không?
-- Có `operationId`/idempotency key không?
-- Client đã biết lần trước không áp dụng chưa?
-- Có điều kiện version, expected state hoặc unique key bảo vệ không?
-- Driver đã tự retry một phần lệnh chưa?
-- Side effect ngoài database (email, thanh toán, message) có xảy ra chưa?
+- Is the command idempotent?
+- Is there an `operationId`/idempotency key?
+- Does the client know the prior attempt failed to apply?
+- Are version, expected state, or unique-key guards in place?
+- Did the driver already retry internally?
+- Were external side effects (emails, payments, messages) triggered?
 
-Chẳng hạn retry một MongoDB `$inc` hoặc Redis `INCRBY` có thể cộng hai lần; retry cùng lệnh tạo mới bằng ID do server sinh ở mỗi lần có thể tạo hai thực thể. Đặt `retryable=true` từ exception alone là chưa đủ.
+For example, retrying MongoDB `$inc` or Redis `INCRBY` can double-increment; retrying creation when the server generates a new ID per call creates two entities. Marking `retryable=true` from the exception alone is never enough.
 
-### 3.3. Mất kết nối khi ghi: luôn xét mức độ chắc chắn
+### 3.3. Disconnecting During a Write: Always Weigh Certainty
 
 ~~~mermaid
 sequenceDiagram
     participant Java as Java service
     participant DB as Database
     Java->>DB: WRITE operationId=op-117
-    DB->>DB: Có thể đã áp dụng/commit
-    DB--xJava: Response thất lạc
-    Note over Java: Timeout không chứng minh WRITE thất bại
-    Java->>DB: Query theo operationId hoặc version
-    DB-->>Java: Bằng chứng trạng thái hiện tại
+    DB->>DB: May have applied/committed
+    DB--xJava: Response lost
+    Note over Java: Timeout does not prove WRITE failed
+    Java->>DB: Query by operationId or version
+    DB-->>Java: Evidence of current state
 ~~~
 
-Khi driver biết request **chưa hề được gửi**, có thể phân loại “chưa thực hiện”. Nhưng khi không có bằng chứng này, ứng dụng phải bảo thủ và **không tuyên bố chắc chắn thất bại** chỉ vì exception của client.
+When the driver proves a request **was never sent**, classify it as unexecuted. Without that proof, stay conservative and **never report definite failure** solely from a client exception.
 
-## 4. Java 17: kiểu kết quả có tên, không ném raw exception
+## 4. Java 17: Named Result Types Instead of Raw Exceptions
 
-### 4.1. Kết quả của command
+### 4.1. Command Outcomes
 
-Với thao tác ghi quan trọng, có thể biểu diễn ba kết quả:
+Important writes can model three outcomes explicitly:
 
 ~~~java
 enum ErrorCode {
@@ -197,11 +197,11 @@ record OutcomeUnknown(
         String safeMessage) implements WriteOutcome {}
 ~~~
 
-**`Applied`** chỉ được tạo khi thao tác đã đạt điều kiện thành công mà adapter/use case cam kết. **`Rejected`** là trường hợp được xác định chắc: validation lỗi, conditional write không khớp hoặc trùng key theo contract. **`OutcomeUnknown`** nghĩa là lệnh có thể đã tác động đến database nhưng hiện chưa có đủ bằng chứng để trả thành công/thất bại.
+**`Applied`** is returned only when the operation met the adapter/use-case success criteria. **`Rejected`** covers proven rejections: validation errors, unmet conditional writes, or unique-key conflicts per contract. **`OutcomeUnknown`** captures cases where the command may have mutated the database yet proof is insufficient to claim success or failure.
 
-Không nên biểu diễn `OutcomeUnknown` bằng `Rejected(INTERNAL_ERROR)` rồi để một lớp khác tự retry, vì sẽ **đánh mất thông tin quan trọng nhất**.
+Never map `OutcomeUnknown` to `Rejected(INTERNAL_ERROR)` where an outer layer might blindly retry, because doing so **erases the most critical signal**.
 
-### 4.2. Phân biệt kết quả đọc rỗng và lỗi đọc
+### 4.2. Separating Empty Reads from Read Errors
 
 ~~~java
 sealed interface Lookup<T>
@@ -217,13 +217,13 @@ record OrderView(
         long version) {}
 ~~~
 
-`Missing` chỉ có ý nghĩa theo hợp đồng của đường đọc. Nếu đang đọc **Redis cache**, `Missing` thường là **cache miss**, không nên biến ngay thành `NOT_FOUND` của tài nguyên. Nếu đọc từ MongoDB source với chính sách độ mới phù hợp, application service có thể quyết định trả 404 khi không có document.
+`Missing` has meaning only relative to the read path's contract. Reading **Redis cache**, `Missing` is a **cache miss**—do not turn it straight into resource `NOT_FOUND`. Reading from MongoDB source with proper freshness, the application service can validly return 404 when absent.
 
-Với API đơn giản, `Optional<OrderView>` cho một lookup thành công nhưng vắng kết quả và **exception riêng cho lỗi hạ tầng** cũng hợp lệ. Điều quan trọng là **đừng dùng cùng `Optional.empty()` cho timeout và không có bản ghi**.
+In simpler APIs, `Optional<OrderView>` for valid absence paired with **dedicated infrastructure exceptions** works too. What matters is **never returning the same `Optional.empty()` for both timeouts and absent records**.
 
-### 4.3. Chuyển loại lỗi từ adapter thành kết quả ứng dụng
+### 4.3. Translating Adapter Failures into Application Outcomes
 
-Một kiểu nội bộ của tầng lưu trữ:
+Internal storage-layer types:
 
 ~~~java
 enum StorageFailureKind {
@@ -254,56 +254,56 @@ final class FailureTranslator {
                     || failure.kind() == StorageFailureKind.UNAVAILABLE)) {
             return new OutcomeUnknown(
                     operationId,
-                    "Chưa xác định được kết quả ghi; cần đối soát");
+                    "Write outcome uncertain; reconciliation required");
         }
 
         return switch (failure.kind()) {
             case DUPLICATE_KEY -> new Rejected(new AppProblem(
                     ErrorCode.ALREADY_EXISTS,
-                    "Tài nguyên hoặc mã nghiệp vụ đã tồn tại",
+                    "Resource or business key already exists",
                     false, operationId));
             case CONDITION_FAILED -> new Rejected(new AppProblem(
                     ErrorCode.VERSION_CONFLICT,
-                    "Dữ liệu đã thay đổi; cần tải phiên bản mới",
+                    "Data changed; reload latest version",
                     false, operationId));
             case INVALID_OPERATION -> new Rejected(new AppProblem(
                     ErrorCode.INVALID_INPUT,
-                    "Yêu cầu không hợp lệ",
+                    "Invalid request",
                     false, operationId));
             case UNAVAILABLE, TIMEOUT -> new Rejected(new AppProblem(
                     ErrorCode.DEPENDENCY_UNAVAILABLE,
-                    "Dịch vụ lưu trữ tạm thời không sẵn sàng",
+                    "Storage service temporarily unavailable",
                     true, operationId));
             case DECODE_FAILURE -> new Rejected(new AppProblem(
                     ErrorCode.DATA_INVALID,
-                    "Không thể xử lý dữ liệu hiện có",
+                    "Unable to process existing data",
                     false, operationId));
             case UNEXPECTED -> new Rejected(new AppProblem(
                     ErrorCode.INTERNAL_ERROR,
-                    "Không thể hoàn tất yêu cầu",
+                    "Unable to complete request",
                     false, operationId));
         };
     }
 }
 ~~~
 
-Đây là **mẫu taxonomy**, chưa phải cơ chế bắt exception của tất cả driver. Trường `writeMayHaveExecuted` chỉ nên được gán sau khi xét **phase thao tác và bằng chứng từ driver**, không mặc định `false` chỉ vì không có ACK. Với thao tác đã xác nhận **không hề được gửi**, một `UNAVAILABLE` có thể là failure xác định; với thao tác đã gửi và đứt kết nối, phải bảo toàn nhánh `OutcomeUnknown`.
+This is a **taxonomy pattern**, not exception-catching logic for every driver. `writeMayHaveExecuted` must be populated by checking **operation phase and driver evidence**, never defaulting to `false` just because no ACK came back. When confirmed **never sent**, `UNAVAILABLE` can be a definite rejection; once sent and disconnected, preserve `OutcomeUnknown`.
 
-Chú ý trường hợp `DUPLICATE_KEY`: nếu request được retry với **cùng idempotency key**, duplicate có thể chính là bằng chứng **lần ghi trước đã thành công**. Cần tra bản ghi theo operation/payload fingerprint trước khi báo xung đột. Quy tắc này thuộc use case, không được suy từ error code 11000 đơn lẻ.
+Watch `DUPLICATE_KEY`: if a request retries with the **same idempotency key**, duplicate key may actually prove **the earlier write succeeded**. Look up the record by operation/payload fingerprint before raising a conflict. That logic belongs in the use case, never inferred from code 11000 alone.
 
-### 4.4. Không trộn exception domain và result tùy tiện
+### 4.4. Do Not Mix Domain Exceptions and Results Inconsistently
 
-Một hệ thống có thể chọn:
+A codebase may choose:
 
-- **Expected outcome** (không tìm thấy, version conflict, điều kiện không đạt) dùng kiểu kết quả.
-- **Unexpected infrastructure failure** dùng exception đã chuẩn hóa và xử lý ở boundary.
-- **Unknown outcome của write** dùng kiểu riêng bắt buộc workflow đối soát.
+- **Expected outcomes** (not found, version conflict, unmet condition) as typed result values.
+- **Unexpected infrastructure failures** as normalized exceptions caught at the boundary.
+- **Unknown write outcomes** as explicit types enforcing reconciliation workflows.
 
-Hoặc có thể dùng `Result<T, Error>` nhất quán qua nhiều tầng. Nhưng không nên vừa trả `null`, vừa ném exception cho cùng một trường hợp, vừa trả `false` không mô tả nguyên nhân. Phải thiết kế một **contract ổn định, kiểm thử được**.
+Alternatively, carry `Result<T, Error>` uniformly across layers. Just avoid returning `null` in one place, throwing exceptions in another, and returning an unexplained `false` elsewhere for identical cases. Establish a **consistent, testable contract**.
 
-## 5. MongoDB: từ kết quả driver và write exception đến outcome
+## 5. MongoDB: From Driver Results and Write Exceptions to Outcomes
 
-### 5.1. Đừng nhầm không khớp filter với lỗi hạ tầng
+### 5.1. Do Not Confuse Filter Mismatches with Infrastructure Errors
 
 ~~~javascript
 db.orders.updateOne(
@@ -320,20 +320,20 @@ db.orders.updateOne(
 );
 ~~~
 
-Nếu `matchedCount = 0`, không có exception nào cần thiết. Có thể:
+When `matchedCount = 0`, no exception occurs. Causes could be:
 
-1. `_id` không tồn tại.
-2. `tenantId` không đúng.
-3. Status đã khác `NEW`.
-4. Version đã thay đổi.
+1. `_id` does not exist.
+2. `tenantId` does not match.
+3. Status is no longer `NEW`.
+4. Version already changed.
 
-Adapter chỉ biết **điều kiện tổng thể không khớp**. Application service có thể thực hiện một phép đọc khác, **theo scope và quyền phù hợp**, để quyết định `NOT_FOUND` hay `VERSION_CONFLICT`. Khi cần che thông tin của tenant khác, trả 404 ra bên ngoài dù nguyên nhân nội bộ là không được phép cũng có thể là chính sách đúng.
+The adapter knows only that **the combined filter didn't match**. The application service can run a follow-up read, **respecting scope and permissions**, to distinguish `NOT_FOUND` from `VERSION_CONFLICT`. When concealing other tenants' data, returning external 404 even when the internal reason is unauthorized can be the intended policy.
 
-Đừng gọi `modifiedCount == 0` là “not found”: một update gán lại cùng giá trị có thể khớp document nhưng không thay đổi nó.
+Never treat `modifiedCount == 0` as "not found": setting a field to its existing value matches the document without modifying it.
 
-### 5.2. Duplicate key là một error code cụ thể
+### 5.2. Duplicate Key Has a Specific Error Code
 
-Trong MongoDB, duplicate key thường mang mã `11000`. Ví dụ có unique index:
+In MongoDB, duplicate keys normally report error code `11000`. Given a unique index:
 
 ~~~javascript
 db.orders.createIndex(
@@ -342,14 +342,14 @@ db.orders.createIndex(
 );
 ~~~
 
-Khi hai request tạo cùng `orderNoCanonical` trong một tenant, một request có thể thành công, request kia nhận duplicate key. Nhưng:
+When two requests race with the same `orderNoCanonical` in one tenant, one succeeds and the other hits duplicate key. Still:
 
-- Không parse **chuỗi thông báo lỗi** để lấy `E11000` nếu driver có mã số có cấu trúc.
-- Không mặc định mọi duplicate key là trùng business key `orderNo`: có thể trùng `_id` hoặc unique index khác.
-- Không trả tên index/collection và giá trị khóa nhạy cảm ra API.
-- Với retry có `operationId`, hãy kiểm tra có phải cùng operation đã được áp dụng hay không.
+- Never parse **message strings** for `E11000` when the driver exposes structured integer codes.
+- Never assume every duplicate key means colliding `orderNo`: `_id` or another unique index may have collided.
+- Never leak index/collection names or sensitive key values to the API.
+- On retries carrying `operationId`, check whether that exact operation already applied.
 
-### 5.3. Java MongoDB Sync Driver: một adapter minh họa
+### 5.3. Java MongoDB Sync Driver: Illustrative Adapter
 
 ~~~java
 import com.mongodb.MongoException;
@@ -381,7 +381,7 @@ final class MongoOrderCommands {
             if (ex.getError().getCode() == 11000) {
                 return new Rejected(new AppProblem(
                         ErrorCode.ALREADY_EXISTS,
-                        "Đơn hàng hoặc khóa đã tồn tại",
+                        "Order or key already exists",
                         false, operationId));
             }
             throw new StorageAdapterException(
@@ -391,7 +391,7 @@ final class MongoOrderCommands {
                     || ex instanceof MongoSocketException
                     || ex instanceof MongoTimeoutException) {
                 return new OutcomeUnknown(
-                        operationId, "Cần kiểm tra trạng thái tạo đơn");
+                        operationId, "Order creation status must be verified");
             }
             throw new StorageAdapterException(
                     "MongoDB command failed", ex);
@@ -415,7 +415,7 @@ final class MongoOrderCommands {
             if (result.getMatchedCount() == 0) {
                 return new Rejected(new AppProblem(
                         ErrorCode.VERSION_CONFLICT,
-                        "Điều kiện cập nhật không khớp",
+                        "Update condition did not match",
                         false, operationId));
             }
             return new Applied(expectedVersion + 1);
@@ -424,7 +424,7 @@ final class MongoOrderCommands {
                     || ex instanceof MongoSocketException
                     || ex instanceof MongoTimeoutException) {
                 return new OutcomeUnknown(
-                        operationId, "Chưa xác nhận kết quả cập nhật");
+                        operationId, "Update result unconfirmed");
             }
             throw new StorageAdapterException(
                     "MongoDB update failed", ex);
@@ -439,47 +439,47 @@ final class StorageAdapterException extends RuntimeException {
 }
 ~~~
 
-Ví dụ giả định `_id` lưu string, `version` là Java `Long` trong `Document`, và validator đã bảo đảm tính hợp lệ của `status`. Code **bảo thủ** coi socket/timeout/write concern error của thao tác ghi là outcome cần đối soát; một lỗi chọn server trước khi gửi có thể xác định là chưa thực thi nếu có bằng chứng, nhưng không được đoán điều đó chỉ từ tên exception.
+This example assumes `_id` is a string, `version` is a `Long` inside `Document`, and validators checked `status`. It **conservatively** treats write socket/timeout/write-concern exceptions as needing reconciliation; server-selection errors proven pre-send could be marked unexecuted with evidence, though never guessed from the exception name alone.
 
-`changeStatus` ở trên trả `VERSION_CONFLICT` cho filter không khớp **theo hợp đồng đơn giản hóa**. Nếu API cần phân biệt not found, stale version và sai tenant, phải có bước giải nghĩa ở application service với quyền đọc phù hợp. Ngoài ra, trường hợp duplicate key do một **retry cùng operation** cần được đối soát trước khi trả 409.
+`changeStatus` returns `VERSION_CONFLICT` on filter mismatch **as a simplified contract**. When APIs distinguish not-found, stale version, and wrong tenant, perform an authorized follow-up classification in the application service. Also reconcile duplicate keys on **same-operation retries** before returning 409.
 
-### 5.4. Transaction error labels là tín hiệu riêng
+### 5.4. Transaction Error Labels Are Dedicated Signals
 
-Khi dùng MongoDB transaction, driver/server có thể cung cấp nhãn lỗi như:
+In MongoDB transactions, drivers/servers emit labels such as:
 
-- `TransientTransactionError`: một loại lỗi transient trong quá trình transaction có thể được thử lại theo hướng dẫn của driver.
-- `UnknownTransactionCommitResult`: không chắc kết quả của việc **commit**, cần áp dụng logic retry commit/đối soát phù hợp thay vì khởi chạy lại mọi side effect mù quáng.
+- `TransientTransactionError`: transient error during a transaction eligible for driver-guided retry.
+- `UnknownTransactionCommitResult`: **commit** outcome uncertain; apply commit-retry/reconciliation logic rather than blindly re-running all side effects.
 
-Driver có các helper/nhãn lỗi có cấu trúc; không nên phân loại bằng cách tìm cụm từ tiếng Anh trong `getMessage()`. Các API tiện ích như `withTransaction` có thể xử lý một số retry, nên application phải hiểu **driver đã làm gì** trước khi thêm vòng retry thứ hai.
+Inspect structured driver labels/helpers rather than searching English phrases inside `getMessage()`. Helpers like `withTransaction` already perform eligible retries, so understand **what the driver did** before layering a second retry loop.
 
-Không gọi cổng thanh toán hay gửi email **bên trong callback transaction có thể chạy lại**, trừ khi side effect đó được thiết kế idempotent thực sự. Đối với tích hợp ngoài MongoDB, cân nhắc outbox.
+Never call payment gateways or send emails **inside a retryable transaction callback**, unless those side effects are genuinely idempotent. Use an outbox for integrations outside MongoDB.
 
-### 5.5. BSON mapping error không phải “không tìm thấy”
+### 5.5. BSON Mapping Errors Are Not "Not Found"
 
-Nếu document đã có `totalAmount` lưu sai kiểu hoặc trường quan trọng thiếu do schema migration lỗi, phép đọc có thể tìm thấy document nhưng mapper thất bại. Đó là **BAD_STORED_DATA**, không phải `NOT_FOUND`.
+When a document stores `totalAmount` with the wrong type or lacks a field due to a bad schema migration, the read finds the document yet the mapper fails. That is **`BAD_STORED_DATA`**, not `NOT_FOUND`.
 
-Phải phân biệt:
+Distinguish clearly:
 
 ~~~text
-find() trả 0 documents             -> lookup missing theo contract đọc
-find() trả document, mapper lỗi     -> dữ liệu lưu sai/schema không hợp lệ
-find() timeout                      -> chưa có kết quả đọc
-find() trả document version cũ      -> có kết quả nhưng có thể stale
+find() returns 0 documents          -> lookup missing per read contract
+find() returns doc, mapper fails    -> invalid stored data / schema mismatch
+find() times out                    -> no read result obtained
+find() returns stale version doc    -> result present, though potentially stale
 ~~~
 
-Đo số lỗi mapping theo `schemaVersion` và tên field an toàn, không ghi toàn bộ document có dữ liệu cá nhân vào log.
+Count mapping failures by `schemaVersion` and safe field names without logging full documents containing personal data.
 
-## 6. Redis: cache miss, điều kiện không đạt và lỗi lệnh
+## 6. Redis: Cache Misses, Unmet Conditions, and Command Errors
 
-### 6.1. `nil` không phải exception
+### 6.1. `nil` Is Not an Exception
 
-Redis core:
+Redis command:
 
 ~~~redis
 GET order:shop-a:o-117
 ~~~
 
-Trả `nil` thường nghĩa key không có **ở nơi Redis đang đọc**. Nếu Redis là cache, đó chỉ là **cache miss**. Key có thể chưa warm, hết TTL, bị eviction, bị xóa hoặc nằm trên replica chưa đồng bộ. Không chuyển ngay thành `ORDER_NOT_FOUND` nếu chưa đọc nguồn.
+Returning `nil` means the key is absent **on the Redis node queried**. When Redis serves as a cache, that is simply a **cache miss**. The key might be unwarmed, expired by TTL, evicted, deleted, or waiting on a lagging replica. Never map this directly to `ORDER_NOT_FOUND` without reading the authoritative source.
 
 ~~~java
 import io.lettuce.core.api.sync.RedisCommands;
@@ -499,67 +499,67 @@ final class RedisOrderCache {
 }
 ~~~
 
-Lettuce synchronous `GET` có thể trả `null` khi key không tồn tại. Adapter cache phải phân biệt **không có key** với `RedisCommandTimeoutException`, `RedisConnectionException` hay payload JSON bị lỗi. Chúng phải đi theo ba nhánh khác nhau: **miss**, **hạ tầng lỗi**, **dữ liệu cache sai**.
+Lettuce synchronous `GET` returns `null` when absent. Cache adapters must separate **absent key**, `RedisCommandTimeoutException`/`RedisConnectionException`, and malformed JSON payloads into three distinct branches: **miss**, **infrastructure fault**, and **corrupted cache data**.
 
-### 6.2. Kết quả lệnh có điều kiện
+### 6.2. Conditional Command Outcomes
 
 ~~~redis
 SET claim:shop-a:slot-7 op-117 NX EX 60
 ~~~
 
-Khi `NX` không đặt được key do key đã tồn tại, đây là **điều kiện không đạt**, không phải exception “Redis hỏng”. Với Redis hash:
+When `NX` fails because the key exists, that is an **unmet condition**, not a "broken Redis" exception. On Redis hashes:
 
 ~~~redis
 HSET order:shop-a:o-117 status PAID
 HGET order:shop-a:o-117 status
 ~~~
 
-`HGET` không tìm thấy field trả nil, nhưng không có nghĩa hash/key toàn bộ chắc chắn không tồn tại: cần hiểu đúng yêu cầu đọc.
+`HGET` missing a field returns nil, without implying the entire hash/key is absent—interpret reads accurately.
 
-Khi dùng `WATCH` + `MULTI`/`EXEC`, transaction bị hủy vì watched key đổi là **xung đột concurrency có dự kiến**, khác với mất kết nối. Một script Lua CAS có thể chủ động trả:
+Under `WATCH` + `MULTI`/`EXEC`, an aborted transaction when watched keys mutate is an **expected concurrency conflict**, distinct from losing connectivity. A custom CAS Lua script might return:
 
 ~~~text
--1 = key không tồn tại
+-1 = key absent
  0 = version conflict
- >0 = version mới
+ >0 = new version
 ~~~
 
-Đây là **quy ước script của ứng dụng**, không phải error code chuẩn của Redis. Mapper phải giữ đúng ý nghĩa được script định nghĩa.
+These are **application script conventions**, not standard Redis error codes. Mappers must preserve the script's exact semantics.
 
-### 6.3. Redis driver exception
+### 6.3. Redis Driver Exceptions
 
-Ví dụ những nhóm ngoại lệ Lettuce có thể gặp:
+Examples of Lettuce exceptions:
 
-| Tín hiệu kỹ thuật | Kết luận an toàn | Không nên làm |
+| Technical Signal | Safe Conclusion | What Never to Do |
 | --- | --- | --- |
-| `RedisCommandTimeoutException` khi GET | Không biết giá trị cache hiện tại | Biến thành cache miss một cách âm thầm mà không có chính sách fallback |
-| `RedisCommandTimeoutException` khi INCR | Kết quả tăng có thể chưa rõ | Gửi lại INCR ngay mà không dedup |
-| `RedisConnectionException` | Kết nối Redis gặp vấn đề | Trả 404 vì key “không tìm thấy” |
-| `RedisCommandExecutionException` | Server từ chối lệnh, ví dụ WRONGTYPE hoặc lỗi quyền/cấu hình | Retry mọi lỗi command với cùng payload |
-| `GET` thành công trả nil | Key vắng ở nơi đọc | Báo Redis unavailable |
-| CAS script trả conflict | Điều kiện app không đạt | Đổi thành HTTP 500 |
+| `RedisCommandTimeoutException` on GET | Current cached value unknown | Silently convert to cache miss without a fallback policy |
+| `RedisCommandTimeoutException` on INCR | Increment outcome uncertain | Immediately resend INCR without deduplication |
+| `RedisConnectionException` | Redis connectivity problem | Return 404 pretending key "doesn't exist" |
+| `RedisCommandExecutionException` | Server rejected command (e.g., WRONGTYPE, ACL/config) | Retry all command errors with the exact same payload |
+| `GET` succeeds returning nil | Key absent at read target | Report Redis unavailable |
+| CAS script returns conflict | App condition unmet | Turn into HTTP 500 |
 
-Lệnh Redis được gửi trong connection pool, pipeline, transaction hay cluster có đặc điểm lỗi khác nhau. `MOVED`, `ASK`, failover hoặc `READONLY` cần được driver/topology xử lý đúng; không tự regex thông báo lỗi để retry vô hạn.
+Redis commands behave differently across connection pools, pipelines, transactions, and clusters. Handle `MOVED`, `ASK`, failovers, and `READONLY` via proper driver/topology support—never regex error messages to retry infinitely.
 
-### 6.4. Fallback cache phải có giới hạn
+### 6.4. Cache Fallbacks Must Be Bounded
 
-Nếu Redis lỗi nhưng MongoDB là nguồn dữ liệu:
+When Redis errors and MongoDB is the authoritative source:
 
 ~~~text
 Redis GET timeout
-  -> ghi metric cache failure
-  -> chỉ fallback MongoDB nếu chính sách cho phép
-  -> giới hạn concurrent fallbacks để tránh thundering herd
-  -> không coi cache timeout là source not found
+  -> record cache-failure metric
+  -> fall back to MongoDB only if policy permits
+  -> cap concurrent fallbacks to avoid thundering herds
+  -> never treat cache timeout as source not-found
 ~~~
 
-Không phải mọi hệ thống đều có thể bỏ qua Redis: khi Redis là nơi giữ khóa hoặc trạng thái phiên duy nhất, lỗi Redis có thể làm use case không tiếp tục an toàn được. Cách xử lý dựa trên **vai trò của Redis**, không chỉ tên công nghệ.
+Not every system can skip Redis: when Redis owns locks or sole session state, Redis failures may halt the use case safely instead. Base handling on **Redis's architectural role**, not just the product name.
 
-## 7. Cassandra: LWT `[applied]`, timeout, unavailable và invalid query
+## 7. Cassandra: LWT `[applied]`, Timeouts, Unavailable, and Invalid Queries
 
-### 7.1. Ordinary read không ra hàng khác với lỗi quorum
+### 7.1. Empty Ordinary Reads Differ from Quorum Errors
 
-Với bảng CQL:
+CQL table:
 
 ~~~sql
 CREATE TABLE orders_by_id (
@@ -571,18 +571,18 @@ CREATE TABLE orders_by_id (
 );
 ~~~
 
-Một `SELECT` theo đầy đủ partition key có thể không trả row. Đó là kết quả lookup của lần đọc ở **consistency level được chọn**. Nếu replica còn trễ, việc đọc ở mức yếu cũng không nhất thiết chứng minh nguồn toàn cluster không có bản ghi.
+A full-partition-key `SELECT` may return zero rows—simply the lookup result at the **chosen consistency level**. If replicas lag, weak reads do not even prove the cluster lacks the record.
 
-Ngược lại:
+Conversely:
 
-- `UnavailableException`: không đáp ứng điều kiện node/replica cho thao tác theo semantics Cassandra.
-- `ReadTimeoutException`: không nhận được đủ phản hồi đọc trong thời hạn.
-- `WriteTimeoutException`: chưa đạt đủ phản hồi ghi; trạng thái có thể đã thay đổi trên một phần replica.
-- `InvalidQueryException`: query không hợp lệ; đây thường là lỗi code/schema, không phải một lý do retry lặp mãi.
+- `UnavailableException`: insufficient live replicas/nodes per Cassandra operation semantics.
+- `ReadTimeoutException`: too few read responses arrived within deadline.
+- `WriteTimeoutException`: insufficient write ACKs received; a subset of replicas may already have applied the mutation.
+- `InvalidQueryException`: malformed query; normally a code/schema bug, never a reason for infinite retries.
 
-Các ngoại lệ cụ thể và cây nguyên nhân cần đối chiếu phiên bản Cassandra/Java Driver đang sử dụng. **Đừng suy từ exception của Cassandra rằng tất cả replica đều chưa ghi gì.**
+Verify exact exception classes and hierarchies for your Cassandra/Java Driver version. **Never infer from a Cassandra exception that zero replicas wrote anything.**
 
-### 7.2. LWT trả kết quả điều kiện thay vì ném exception
+### 7.2. LWT Returns a Conditional Result Instead of Throwing
 
 ~~~sql
 UPDATE orders_by_id
@@ -592,7 +592,7 @@ WHERE tenant_id = 'shop-a'
 IF version = 7;
 ~~~
 
-Với LWT, `[applied] = true` cho biết điều kiện đã thành công theo semantics của thao tác; `[applied] = false` cho biết điều kiện không đạt. Trong Java Driver 4:
+In LWT, `[applied] = true` confirms the condition succeeded per operation semantics; `[applied] = false` signals an unmet condition. Java Driver 4:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -634,48 +634,48 @@ final class CassandraOrderCommands {
             if (!result.wasApplied()) {
                 return new Rejected(new AppProblem(
                         ErrorCode.VERSION_CONFLICT,
-                        "Phiên bản đã thay đổi",
+                        "Version has changed",
                         false, operationId));
             }
             return new Applied(expectedVersion + 1);
         } catch (com.datastax.oss.driver.api.core.servererrors
                 .WriteTimeoutException ex) {
             return new OutcomeUnknown(
-                    operationId, "Cần đối soát LWT sau timeout");
+                    operationId, "Reconcile LWT after timeout");
         } catch (com.datastax.oss.driver.api.core
                 .DriverTimeoutException ex) {
             return new OutcomeUnknown(
-                    operationId, "Cần đối soát kết quả đã gửi");
+                    operationId, "Reconcile sent command outcome");
         }
     }
 }
 ~~~
 
-Đoạn này giả định datacenter có RF/cấu hình phù hợp với `LOCAL_QUORUM`/`LOCAL_SERIAL`. Trong triển khai đầy đủ, cần phân loại `AllNodesFailedException`, `UnavailableException`, lỗi schema, lỗi kết nối và trường hợp timeout trước khi gửi; không nên chỉ có hai `catch` trên.
+Assumes datacenter RF/topology supports `LOCAL_QUORUM`/`LOCAL_SERIAL`. Production adapters must also classify `AllNodesFailedException`, `UnavailableException`, schema errors, connectivity faults, and pre-send timeouts rather than having only two `catch` clauses.
 
-Một số thao tác LWT trả row chứa thêm trạng thái hiện tại khi không áp dụng; các trường đó giúp diễn giải conflict, nhưng phải đọc đúng kiểu và cân nhắc dữ liệu có được phép đưa ra ngoài hay không. **`wasApplied() == false` không mặc định nghĩa là tài nguyên không tồn tại**.
+Some LWT operations return current column values alongside `[applied]=false`; those help interpret conflicts if typed cleanly and permitted for disclosure. **`wasApplied() == false` never automatically implies the row does not exist**.
 
-### 7.3. Khác biệt giữa consistency và conditional update
+### 7.3. Difference Between Consistency and Conditional Updates
 
-Đặt ordinary `UPDATE` ở `QUORUM` giúp điều khiển số replica xác nhận; nó **không tự tạo CAS**. Để bảo vệ version/invariant, cần câu CQL `IF` hoặc cơ chế nghiệp vụ tương ứng.
+Setting an ordinary `UPDATE` to `QUORUM` controls replica acknowledgments; it **does not create CAS**. Guarding versions or invariants requires `IF` predicates or appropriate domain mechanisms.
 
-Nếu write timeout xảy ra sau khi một phần replica đã xử lý, ứng dụng phải xác định **kết quả chưa rõ**; nếu sau đó nhận một LWT conflict, cũng chưa đủ chứng minh lệnh trước đã thất bại, vì **có thể chính lần trước đã áp dụng**. Nên dùng operation ID và logic đối soát phù hợp.
+When a write timeout hits after partial replica application, keep **outcome unknown**; even a later LWT conflict does not prove the prior attempt failed, because **that earlier attempt may be what applied**. Pair operation IDs with proper reconciliation.
 
-### 7.4. Driver tự retry và client tự retry có thể tương tác
+### 7.4. Interaction Between Driver Retries and Client Retries
 
-Cassandra Java Driver có chính sách retry cho một số tình huống. Trước khi thêm wrapper `retry(3)` quanh mọi lời gọi, phải kiểm tra:
+Cassandra Java Driver ships with built-in retry policies. Before adding a `retry(3)` wrapper around calls, verify:
 
-- Driver có retry lệnh đó chưa?
-- Query có idempotent được khai báo đúng không?
-- Lệnh có dùng counter/conditional update hoặc side effect không?
-- Deadline tổng là bao nhiêu, có backoff và jitter không?
-- Có tránh retry storm khi cả cluster chậm không?
+- Does the driver already retry that statement?
+- Was query idempotence declared accurately?
+- Does the statement touch counters, conditional updates, or side effects?
+- What are the overall deadline, backoff, and jitter?
+- Are retry storms prevented when the cluster slows?
 
-Một retry policy không thể tự biết ý nghĩa của operation thanh toán hay nghiệp vụ. **Tính idempotent của CQL statement** và **idempotency của use case** không hoàn toàn giống nhau, nhất là khi còn phát event hoặc gọi dịch vụ ngoài.
+Driver retry policies never understand business concepts like payments. **CQL statement idempotence** and **use-case idempotency** are not identical, especially when emitting events or calling external APIs.
 
-## 8. Neo4j: lỗi transaction, constraint và kết quả MATCH rỗng
+## 8. Neo4j: Transaction Errors, Constraints, and Empty `MATCH` Results
 
-### 8.1. Không có record không có nghĩa driver hỏng
+### 8.1. Zero Records Does Not Mean a Broken Driver
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, uid: $orderId})
@@ -683,22 +683,22 @@ MATCH (o)-[:HAS_SHIPMENT]->(s:Shipment)
 RETURN o.uid AS orderId, s.uid AS shipmentId;
 ~~~
 
-Khi kết quả rỗng, có thể không có node `Order`, hoặc node có nhưng thiếu quan hệ `HAS_SHIPMENT`. Nếu use case cần phân biệt, hãy dùng query phù hợp hoặc `OPTIONAL MATCH` sau khi xác định node gốc.
+An empty result may mean `Order` is missing, or `Order` exists without a `HAS_SHIPMENT` relationship. If the use case must distinguish them, query the root node separately or use `OPTIONAL MATCH` after matching the root.
 
-### 8.2. Constraint violation khác transient error
+### 8.2. Constraint Violations Differ from Transient Errors
 
-Neo4j có nhóm exception kỹ thuật theo lỗi client, database và trạng thái tạm thời. Một unique constraint có thể từ chối tạo hai node cùng business key; đó có thể được chuyển thành `ALREADY_EXISTS`. Nhưng một Cypher query sai cú pháp, thiếu parameter hoặc sai privilege **không phải** một xung đột nghiệp vụ hợp lệ để tự động trả 409.
+Neo4j groups technical exceptions by client errors, database errors, and transient states. A unique constraint rejecting two nodes with identical business keys maps naturally to `ALREADY_EXISTS`. Conversely, invalid Cypher syntax, missing parameters, or missing privileges are **not** valid business conflicts to turn blindly into 409.
 
-Phân loại nên sử dụng **error code có cấu trúc** và class exception từ Neo4j Driver:
+Classify using **structured error codes** and Neo4j Driver exception types:
 
-- Một số constraint violation xác định là business conflict khi khớp invariant mà adapter quản lý.
-- `ServiceUnavailableException` hoặc `SessionExpiredException` nói rằng kết nối/session có vấn đề; nếu đang commit, outcome có thể chưa rõ.
-- `TransientException` có thể thích hợp cho retry theo chính sách của managed transaction.
-- `ClientException` do query sai là lỗi code/config, không nên tự gộp thành `INVALID_INPUT` của người dùng.
+- Constraint violations map to business conflicts when matching an adapter-managed invariant.
+- `ServiceUnavailableException` or `SessionExpiredException` indicate connection/session faults; during commit, outcomes may be unknown.
+- `TransientException` may be eligible for managed-transaction retries.
+- `ClientException` from broken Cypher is a code/config bug—do not lump it into user `INVALID_INPUT`.
 
-Error code cụ thể có thể thay đổi theo phiên bản Neo4j; mapping cần test theo phiên bản triển khai và không dựa duy nhất vào text của `getMessage()`.
+Exact error codes can evolve across Neo4j versions; test mappings against your deployed version rather than parsing `getMessage()` text.
 
-### 8.3. Java Driver: transaction callback phải an toàn khi chạy lại
+### 8.3. Java Driver: Transaction Callbacks Must Survive Re-Execution
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -726,10 +726,10 @@ final class Neo4jOrderLookup {
 }
 ~~~
 
-Ví dụ dùng managed transaction đọc. Một lỗi driver có thể phát sinh lúc mở session, chạy query, consume result hoặc commit, tùy loại thao tác. Không được:
+This uses a managed read transaction. Driver errors can occur when opening the session, running the query, consuming results, or committing. Never do:
 
 ~~~java
-// Phản ví dụ: biến mọi exception Neo4j thành "node không tồn tại".
+// Anti-pattern: turns every Neo4j error into "node does not exist."
 try {
     return lookup.exists(tenantId, id);
 } catch (Exception ignored) {
@@ -737,36 +737,36 @@ try {
 }
 ~~~
 
-`executeWrite` trong managed transaction có thể retry callback đối với một số transient failure. Do đó callback phải tránh **side effect bên ngoài transaction** không idempotent. Nếu update graph thành công nhưng phản hồi commit thất lạc, caller cần đối soát operation/version trước khi gửi lại một tác động không an toàn.
+`executeWrite` in managed transactions retries callbacks on eligible transient failures. Keep **non-idempotent external side effects** out of callbacks. If a graph update commits yet the commit reply drops, reconcile operation/version before re-applying unsafe effects.
 
-### 8.4. Business conflict cần bảo vệ tại nơi ghi
+### 8.4. Guard Business Conflicts at Write Time
 
-Nếu hai người cùng gán một đơn cho nhân viên khác, một câu query chỉ `MATCH` rồi `SET` không bảo đảm invariant sau khi một request khác thay dữ liệu. Cần transaction, version/lock hoặc constraint ở đúng phạm vi. Khi condition không đạt, trả `VERSION_CONFLICT`; nếu transaction lỗi vì mất kết nối, không được chuyển thành conflict chỉ vì chưa thấy dữ liệu mới.
+If two operators assign an order simultaneously, a plain `MATCH` followed by `SET` fails to protect invariants once another request modifies the node. Enforce transactions, version checks/locks, or properly scoped constraints. Return `VERSION_CONFLICT` when conditions fail; if a transaction errors on disconnect, never turn it into a conflict merely because the updated state isn't visible.
 
-## 9. Ánh xạ lỗi thành HTTP mà không làm lộ dữ liệu
+## 9. Mapping Errors to HTTP Without Leaking Internal Data
 
-Một bảng mapping ở boundary API:
+Reference mapping at the API boundary:
 
-| Application outcome | HTTP thường gặp | Ghi chú |
+| Application Outcome | Common HTTP Status | Notes |
 | --- | --- | --- |
-| Create thành công | `201 Created` | Có thể kèm Location/version |
-| Get nguồn hợp lệ nhưng không có | `404 Not Found` | Có thể cố ý che tài nguyên không được phép |
-| Đối tượng đã bị xóa và API công bố điều đó | `410 Gone` | Không bắt buộc cho mọi soft delete |
-| Payload sai cú pháp/kiểu | `400 Bad Request` | Trả field violations an toàn |
-| Dữ liệu hợp lệ về cú pháp nhưng sai quy tắc miền | `422 Unprocessable Content` hoặc `409` | Phải định nghĩa nhất quán |
-| Trùng business key | `409 Conflict` | Idempotent replay có thể trả kết quả cũ |
-| CAS conflict không dựa trên HTTP precondition | `409 Conflict` | Kèm mã `VERSION_CONFLICT` |
-| `If-Match` không khớp | `412 Precondition Failed` | Dùng với ETag/version phù hợp |
-| API yêu cầu precondition nhưng request thiếu | `428 Precondition Required` | Nếu hợp đồng buộc phải dùng |
-| Rate limit của API | `429 Too Many Requests` | Retry-After nếu có thời điểm hợp lý |
-| Hạ tầng tạm thời không sẵn sàng | `503 Service Unavailable` | Có thể kèm Retry-After phù hợp |
-| Gateway/upstream timeout | `504 Gateway Timeout` khi đúng vai trò | Không khẳng định write chưa áp dụng |
-| Dữ liệu lưu sai/schema lỗi | `500` hoặc `503` theo kiến trúc | Log nội bộ, không trả nội dung database |
-| Write outcome unknown | Không có một mã HTTP chung bắt buộc | Ưu tiên operation ID + endpoint đối soát; `202` chỉ khi thực sự nhận xử lý bất đồng bộ có theo dõi |
+| Create succeeds | `201 Created` | Optionally include `Location`/version |
+| Valid source lookup finds nothing | `404 Not Found` | May intentionally conceal unauthorized resources |
+| Deleted resource when API discloses deletion | `410 Gone` | Not mandatory for all soft deletes |
+| Syntax/type-invalid payload | `400 Bad Request` | Return safe field violations |
+| Syntactically valid yet violates domain rule | `422 Unprocessable Content` or `409` | Keep consistent across API |
+| Duplicate business key | `409 Conflict` | Idempotent replays may return original outcome |
+| CAS conflict without HTTP precondition header | `409 Conflict` | Include `VERSION_CONFLICT` code |
+| `If-Match` mismatch | `412 Precondition Failed` | Pair with `ETag`/version |
+| Endpoint requires precondition header, omitted | `428 Precondition Required` | When contract mandates preconditions |
+| API rate limit hit | `429 Too Many Requests` | Include `Retry-After` if grounded |
+| Dependency temporarily unavailable | `503 Service Unavailable` | Include `Retry-After` when justified |
+| Gateway/upstream timeout | `504 Gateway Timeout` where appropriate | Never assert write didn't apply |
+| Stored data/schema invalid | `500` or `503` per architecture | Log internally; expose no DB internals |
+| Write outcome unknown | No single mandatory HTTP code | Prefer operation ID + lookup endpoint; `202` only if truly accepted for tracked async execution |
 
-Không gộp mọi exception thành 500, nhưng cũng **không biến lỗi server thành 400** chỉ vì Neo4j `ClientException` có chữ “Client” trong tên class.
+Never dump everything into `500`, and **never map server errors to `400`** simply because Neo4j's `ClientException` contains the word "Client."
 
-### 9.1. Ví dụ phản hồi lỗi ổn định
+### 9.1. Stable Error Response Examples
 
 ~~~json
 {
@@ -774,96 +774,96 @@ Không gộp mọi exception thành 500, nhưng cũng **không biến lỗi serv
   "title": "Conflict",
   "status": 409,
   "code": "VERSION_CONFLICT",
-  "detail": "Dữ liệu đã thay đổi. Vui lòng tải lại.",
+  "detail": "Data has changed. Please reload.",
   "requestId": "req-14ea"
 }
 ~~~
 
-Đây là dạng response tương thích cách tổ chức **Problem Details** với extension `code` và `requestId`. API phải định nghĩa rõ schema và content type mà nó dùng. **Không** đưa `sqlState`, raw stack trace, MongoDB shard host, Redis key chứa bí mật hay thông báo “unique index on customer_ssn” ra client.
+This aligns with **Problem Details** structure plus `code` and `requestId` extensions. Document your exact schema and content type. **Never** return `sqlState`, raw stack traces, MongoDB shard hostnames, secret-bearing Redis keys, or messages like `"unique index on customer_ssn"` to clients.
 
-Một response cho kết quả chưa rõ:
+Response for an indeterminate outcome:
 
 ~~~json
 {
   "code": "WRITE_OUTCOME_UNKNOWN",
-  "message": "Chưa thể xác nhận kết quả. Hãy kiểm tra trạng thái thao tác.",
+  "message": "Unable to confirm outcome yet. Check operation status.",
   "operationId": "pay-shop-a-o-117",
   "requestId": "req-14ea"
 }
 ~~~
 
-Nếu hệ có endpoint `/operations/{operationId}`, client có thể tra trạng thái thay vì tự gửi lại nghiệp vụ với ID mới. Nếu chưa có cơ chế theo dõi bất đồng bộ, **không nên** trả `202 Accepted` như thể hệ có workflow xử lý chắc chắn.
+When `/operations/{operationId}` exists, clients can poll status instead of generating a new ID and re-submitting. Without genuine async tracking, **never** return `202 Accepted` pretending a durable workflow exists.
 
-### 9.2. Không lộ thông tin qua not found và forbidden
+### 9.2. Avoid Information Disclosure Across Not Found and Forbidden
 
-Trong hệ đa tenant:
+In multi-tenant systems:
 
 ~~~text
-ORDER_NOT_FOUND tại tenant A
+ORDER_NOT_FOUND in tenant A
 ORDER_EXISTS_BUT_OWNED_BY_TENANT_B
 ~~~
 
-có thể đều được trả 404 cho caller không có quyền để tránh tiết lộ tài nguyên của tenant B. Tuy nhiên, log nội bộ vẫn cần ghi **phân loại an toàn** và correlation ID, không để client lợi dụng sự khác nhau giữa lỗi để dò ID tài nguyên.
+can both return 404 to unauthorized callers to avoid leaking tenant B's existence. Internally, log the **safe classification** and correlation ID while preventing callers from enumerating IDs via differing error codes.
 
-Một database lookup không có filter `tenantId` có thể làm lộ tồn tại và dữ liệu dù error mapper hoàn hảo. **Authorization và tenant scoping** phải được thực hiện trước/trong truy vấn, không giao toàn bộ trách nhiệm cho bộ ánh xạ exception.
+A database lookup missing a `tenantId` filter can still expose existence or data regardless of how clean the error mapper is. Enforce **authorization and tenant scoping** before and inside queries—never rely solely on error mapping for isolation.
 
-## 10. Retry, circuit breaker và kết quả ghi chưa rõ
+## 10. Retries, Circuit Breakers, and Uncertain Write Outcomes
 
-### 10.1. Ma trận quyết định theo loại thao tác
+### 10.1. Decision Matrix by Operation Kind
 
-| Operation | Khi gặp timeout | Quyết định an toàn |
+| Operation | On Timeout | Safe Decision |
 | --- | --- | --- |
-| `GET` theo ID | Chưa đọc được dữ liệu | Retry giới hạn nếu chính sách cho phép; không trả not found |
-| `SET` cache theo key và giá trị xác định | Có thể đã đặt giá trị | Có thể retry nếu cùng giá trị, version/TTL policy và side effect an toàn |
-| MongoDB `insertOne` với ID ổn định | Có thể đã tạo bản ghi | Tra theo ID/operation và payload trước khi retry |
-| MongoDB `$inc` | Có thể đã tăng một lần | Không retry mù quáng; cần dedup/sổ operation |
-| Redis `INCRBY` | Có thể đã tăng | Đối soát operation; không gửi lại vì timeout đơn lẻ |
-| Cassandra LWT | Có thể đã applied hoặc chưa | Kiểm tra version/operation; không coi timeout là `[applied]=false` |
-| Neo4j write transaction | Có thể đã commit | Dùng managed transaction đúng cách và outcome tracking |
-| Phát event/charge payment | Side effect ngoài DB có thể đã xảy ra | Idempotency key phía đích và outbox/workflow |
+| `GET` by ID | Read not completed | Bounded retry if policy allows; never return not found |
+| Cache `SET` with key and fixed value | Value may have been set | Retryable if value unchanged, TTL/version policy and side effects safe |
+| MongoDB `insertOne` with stable ID | Document may have been created | Query by ID/operation and payload before retrying |
+| MongoDB `$inc` | May have incremented once | Never retry blindly; requires dedup / operation ledger |
+| Redis `INCRBY` | May have incremented | Reconcile operation; never resend solely on timeout |
+| Cassandra LWT | May or may not have applied | Inspect version/operation; never treat timeout as `[applied]=false` |
+| Neo4j write transaction | May have committed | Use managed transactions cleanly with outcome tracking |
+| Emit event / charge payment | External side effect may have run | Destination idempotency key + outbox/workflow |
 
-### 10.2. Driver retry và application retry là hai tầng
+### 10.2. Driver Retries and Application Retries Are Separate Layers
 
-MongoDB Java Driver có retryable reads/writes và transaction retry trong các cấu hình hỗ trợ. Cassandra Java Driver có retry policy; Neo4j managed transactions có thể retry transient errors. Redis client có cơ chế reconnect/cluster routing tùy thư viện.
+MongoDB Java Driver handles retryable reads/writes and transaction retries under supported configs. Cassandra Java Driver runs retry policies; Neo4j managed transactions retry transient faults. Redis clients manage reconnects and cluster routing per library.
 
-Điều này nghĩa là **một lần gọi method Java có thể tương ứng hơn một attempt kỹ thuật**. Application cần biết:
+Consequently, **one Java method invocation can represent multiple physical attempts**. Applications must know:
 
-- Điều kiện nào driver tự retry?
-- Retry đó có áp dụng cho đúng thao tác và topology không?
-- Có bảo vệ idempotency theo nghiệp vụ chưa?
-- Có tổng timeout/deadline áp dụng cho mọi attempt không?
+- Which conditions trigger automatic driver retries?
+- Do those retries fit the operation and topology?
+- Is business-level idempotency enforced?
+- Does an overall timeout/deadline bound all attempts combined?
 
-Một vòng `while (true) retry();` quanh mỗi driver call có thể biến một sự cố ngắn thành **retry storm**. Dùng retry budget, exponential backoff, jitter, rate limiting và circuit breaker theo yêu cầu hệ.
+Wrapping every driver call in `while (true) retry();` turns brief hiccups into **retry storms**. Use retry budgets, exponential backoff, jitter, rate limits, and circuit breakers appropriately.
 
-### 10.3. Circuit breaker không có nghĩa dữ liệu không tồn tại
+### 10.3. Circuit Breakers Do Not Mean Data Does Not Exist
 
-Khi dependency không sẵn sàng, circuit breaker có thể từ chối gọi database. Đây là **DEPENDENCY_UNAVAILABLE**, không phải not found. Nếu backend chỉ là cache, có thể fallback nguồn; nếu backend là nguồn có thẩm quyền của thanh toán, có thể phải từ chối xử lý theo cách an toàn.
+When a dependency is unhealthy, a circuit breaker rejects calls as **`DEPENDENCY_UNAVAILABLE`**, never not-found. Optional caches may fall back to the source; authoritative payment stores may have to reject safely.
 
-Không mở đường fallback sang replica stale cho thao tác **kiểm tra quyền, cấp phát tồn kho hoặc xác minh thanh toán** khi đường đọc chính không sẵn sàng, trừ khi fallback có bảo đảm đủ mạnh theo hợp đồng nghiệp vụ.
+Never route **authorization checks, stock allocation, or payment verification** to stale replicas when primary reads are down unless the fallback provides strong contractual guarantees.
 
-### 10.4. Ghi chắc đã thất bại khác ghi chưa biết
+### 10.4. Definite Rejection Differs from Unknown Outcome
 
-Hãy giữ hai trường hợp:
+Keep these two distinct:
 
 ~~~text
 DEFINITELY_REJECTED:
-  Kiểm tra điều kiện atomic không đạt, validation lỗi,
-  hoặc server trả lỗi rõ ràng trước khi áp thao tác.
+  Atomic condition failed, validation errored,
+  or server clearly rejected before applying the write.
 
 OUTCOME_UNKNOWN:
-  Lệnh có thể đã đến/được áp dụng, nhưng client không nhận
-  được bằng chứng hoàn tất theo mức ACK yêu cầu.
+  Command may have reached/applied on server, yet client received
+  no completion proof at the required ACK level.
 ~~~
 
-Nếu timeout ở thời điểm `COMMIT`, cần đặc biệt thận trọng: một request trả lỗi có thể đã làm thay đổi dữ liệu. Đối soát dựa trên **operation ID ổn định và bằng chứng nguồn**, không chỉ so sánh một field có vẻ đã đạt giá trị mong muốn.
+Be especially careful on `COMMIT` timeouts: a failing call may already have mutated state. Reconcile via **stable operation IDs and source evidence**, never just checking whether one field happens to match the expected value.
 
-## 11. Quan sát, cảnh báo và bảo mật thông tin lỗi
+## 11. Observability, Alerting, and Error Security
 
-### 11.1. Log hai lớp: công khai và nội bộ
+### 11.1. Two-Layer Logging: Public vs. Internal
 
-**Response** chỉ nên có code ổn định, message an toàn và request/operation ID.
+**Public responses** contain only stable codes, safe messages, and request/operation IDs.
 
-**Log nội bộ** có thể có:
+**Internal logs** can include:
 
 ~~~text
 operation=order.changeStatus
@@ -877,45 +877,45 @@ expectedVersion=7
 durationMs=2040
 ~~~
 
-Không đưa password, token, connection string có credential, raw key nhạy cảm, query chứa dữ liệu cá nhân hay document toàn bộ vào log. Khi cần phân tích query, dùng query shape/tên operation/collection ở mức phù hợp với chính sách bảo mật.
+Never log passwords, tokens, credentialed connection strings, sensitive raw keys, queries carrying personal data, or full documents. Log query shapes, operation names, and collection names within security policy boundaries.
 
-### 11.2. Chỉ số cần theo dõi
+### 11.2. Essential Metrics
 
-| Chỉ số | Câu hỏi giúp trả lời |
+| Metric | Question Answered |
 | --- | --- |
-| `storage_operations_total{backend,operation,outcome}` | Có bao nhiêu đọc/ghi thành công, conflict, unavailable? |
-| `storage_operation_duration` p50/p95/p99 | Độ trễ tăng ở backend hay adapter nào? |
-| `version_conflicts_total` | Xung đột nghiệp vụ nhiều bất thường không? |
-| `write_outcome_unknown_total` | Có bao nhiêu thao tác phải đối soát? |
-| `write_reconciliations_total{result}` | Đối soát thành công, đang chờ hay cần can thiệp? |
-| `retry_attempts_total` | Có retry storm hoặc retry hai tầng không? |
-| `cache_fallback_total` | Redis lỗi làm nguồn chịu tải tăng bao nhiêu? |
-| `bad_stored_data_total{schemaVersion}` | Migration/codec nào đang gây lỗi? |
-| `dependency_circuit_state` | Backend nào đang bị cách ly? |
+| `storage_operations_total{backend,operation,outcome}` | How many reads/writes succeed, conflict, or fail availability? |
+| `storage_operation_duration` p50/p95/p99 | Which backend or adapter shows rising latency? |
+| `version_conflicts_total` | Are business conflicts spiking abnormally? |
+| `write_outcome_unknown_total` | How many writes require reconciliation? |
+| `write_reconciliations_total{result}` | Are reconciliations succeeding, pending, or needing intervention? |
+| `retry_attempts_total` | Are retry storms or nested retries occurring? |
+| `cache_fallback_total` | How much fallback load is a Redis issue pushing onto the source? |
+| `bad_stored_data_total{schemaVersion}` | Which migration/codec is failing? |
+| `dependency_circuit_state` | Which backends are currently tripped? |
 
-Không dùng raw `orderId`, `tenantId`, `operationId` hay exception message làm label metric có cardinality cao. Có thể dùng correlation ID trong trace/log với cơ chế giới hạn truy cập và lưu giữ phù hợp.
+Never use raw `orderId`, `tenantId`, `operationId`, or exception messages as high-cardinality metric labels. Keep correlation IDs in access-controlled traces/logs with defined retention.
 
-### 11.3. Error budget và SLO
+### 11.3. Error Budgets and SLOs
 
-Chỉ nhìn tổng `500` chưa đủ: một hệ có thể che timeout thành `404`, khiến dashboard trông ít lỗi nhưng nghiệp vụ sai. Cần đặt mục tiêu rõ:
+Tracking raw `500` counts alone is blind: hiding timeouts inside `404` makes dashboards look clean while corrupting business behavior. Set explicit targets:
 
 ~~~text
-99% read theo khóa trả kết quả hợp lệ hoặc missing có cơ sở
-trong ngân sách latency đã công bố.
+99% of key lookups return valid data or evidence-backed missing
+within the published latency budget.
 
-100% write timeout có khả năng đã áp dụng được gắn trạng thái
-UNKNOWN hoặc có bằng chứng đối soát trước retry.
+100% of write timeouts that may have applied enter UNKNOWN
+or reconcile with evidence before any retry.
 
-Tỷ lệ mapping lỗi thành not found sai phải bằng 0 trong test.
+Mis-mapping infrastructure faults to not-found rate must be 0 in tests.
 ~~~
 
-Đây là ví dụ về **hợp đồng chất lượng**, không phải chỉ số mặc định. Trong hệ thực tế cần định nghĩa workload, thời gian đo và phạm vi áp dụng.
+These illustrate **quality contracts**, not universal defaults. Define exact workloads, measurement windows, and scopes per production service.
 
-## 12. Kiểm thử mapping theo hợp đồng
+## 12. Contract-Based Mapper Testing
 
-### 12.1. Test thuần cho mapper
+### 12.1. Pure Unit Tests for the Mapper
 
-Lớp `FailureTranslator` ở mục 4 không cần kết nối database để kiểm tra cách biến nhóm lỗi đã được chuẩn hóa thành outcome:
+`FailureTranslator` in Section 4 needs no database connection to verify normalized fault-to-outcome mapping:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -967,49 +967,49 @@ class FailureTranslatorTest {
 }
 ~~~
 
-Các test kiểm tra **hợp đồng mapper**, không chứng minh rằng `MongoWriteConcernException` hay `WriteTimeoutException` được driver phát sinh đúng như kỳ vọng. Phần đó cần integration test hoặc fault injection tại adapter.
+These test the **mapper contract**, not whether the driver actually emits `MongoWriteConcernException` or `WriteTimeoutException` in the wild. Cover that with adapter integration tests and fault injection.
 
-### 12.2. Test bảng dữ liệu (table-driven test)
+### 12.2. Table-Driven Tests
 
-Một ma trận ít nhất phải có:
+Minimum matrix to cover:
 
-| Input tầng adapter | Operation | Kết quả ứng dụng bắt buộc |
+| Adapter-Layer Input | Operation | Required Application Outcome |
 | --- | --- | --- |
-| Mongo duplicate key 11000 | CREATE | `ALREADY_EXISTS` hoặc idempotency replay result |
-| Mongo matchedCount=0 | CONDITIONAL_UPDATE | Condition failed, sau đó domain phân loại |
-| Mongo write concern timeout | WRITE | `OutcomeUnknown` nếu chưa có bằng chứng chắc chắn không áp dụng |
-| Redis GET nil | CACHE_READ | `CacheMiss`, không tự tạo 404 |
-| Redis command timeout | CACHE_READ | Cache unavailable/fallback có kiểm soát |
-| Redis INCR timeout | NON_IDEMPOTENT_WRITE | Unknown outcome, không cộng lại mù quáng |
-| Redis WATCH conflict | CONDITIONAL_UPDATE | Version conflict, không phải unavailable |
+| Mongo duplicate key 11000 | CREATE | `ALREADY_EXISTS` or idempotency replay result |
+| Mongo `matchedCount=0` | CONDITIONAL_UPDATE | Condition failed, classified further by domain |
+| Mongo write concern timeout | WRITE | `OutcomeUnknown` unless proven unapplied |
+| Redis GET nil | CACHE_READ | `CacheMiss`; never synthesize 404 |
+| Redis command timeout | CACHE_READ | Controlled cache unavailable/fallback |
+| Redis INCR timeout | NON_IDEMPOTENT_WRITE | Unknown outcome; never blindly re-increment |
+| Redis WATCH conflict | CONDITIONAL_UPDATE | Version conflict, not unavailable |
 | Cassandra LWT `[applied]=false` | CONDITIONAL_UPDATE | `VERSION_CONFLICT` |
-| Cassandra WriteTimeout | WRITE | Unknown outcome nếu có thể đã áp dụng |
-| Cassandra InvalidQuery | READ/WRITE | Lỗi code/schema, không retry vô hạn |
-| Neo4j MATCH không ra record | READ | Kết quả không khớp query, không phải driver error |
-| Neo4j uniqueness violation | CREATE | Business conflict nếu đúng ràng buộc quản lý |
-| Neo4j session/commit timeout | WRITE | Bảo toàn trạng thái chưa rõ |
-| Mapper phát hiện field sai kiểu | READ | `DATA_INVALID`, không phải not found |
-| Thiếu quyền tenant | READ/WRITE | Không lộ tài nguyên tenant khác |
+| Cassandra `WriteTimeout` | WRITE | Unknown outcome if potentially applied |
+| Cassandra `InvalidQuery` | READ/WRITE | Code/schema bug; never retry infinitely |
+| Neo4j MATCH returns no record | READ | Pattern not matched, not a driver error |
+| Neo4j uniqueness violation | CREATE | Business conflict if matching managed constraint |
+| Neo4j session/commit timeout | WRITE | Preserve unknown state |
+| Mapper finds wrong field type | READ | `DATA_INVALID`, not not-found |
+| Missing tenant permission | READ/WRITE | Never disclose another tenant's resources |
 
-Không nên chỉ test giá trị `errorCode`. Hãy assert thêm: **có được retry tự động không, có ghi đủ operation ID không, có an toàn cho client không, có vô tình thay đổi dữ liệu không**.
+Do not assert only `errorCode`. Also verify: **is auto-retry blocked/allowed properly, is `operationId` preserved, is the client payload safe, and was state left uncorrupted?**
 
-### 12.3. Integration test với database/driver thật
+### 12.3. Integration Tests with Real Databases and Drivers
 
-Cần thực hiện riêng các kịch bản phù hợp:
+Exercise each engine thoroughly:
 
-**MongoDB:** tạo unique index rồi thử insert trùng; conditional update với version stale; simulate failover/timeout trong môi trường test; kiểm tra read preference và read concern.
+**MongoDB:** create unique indexes and test duplicate inserts; run stale-version conditional updates; simulate failovers/timeouts in test environments; verify read preference and read concern.
 
-**Redis:** `GET` key vắng mặt, key hết TTL, lỗi WRONGTYPE, WATCH bị thay key giữa chừng, timeout khi `INCR` đã có khả năng chạy; kiểm tra chính sách fallback và TTL.
+**Redis:** test missing keys, TTL expiration, `WRONGTYPE`, mid-`WATCH` key edits, and timeouts on potentially executed `INCR`; verify fallback and TTL rules.
 
-**Cassandra:** LWT success/failure, RF và read/write CL phù hợp, lỗi unavailable/timeout, prepared statement invalid; phân biệt `[applied]` với exception.
+**Cassandra:** test LWT success/failure, RF and read/write CL settings, unavailable/timeout errors, invalid prepared statements; separate `[applied]` from exceptions.
 
-**Neo4j:** uniqueness constraint, `MATCH` rỗng, thiếu quan hệ, managed transaction retry, lỗi session và bookmark/độ mới đọc khi cluster hỗ trợ.
+**Neo4j:** test uniqueness constraints, empty `MATCH`, missing relationships, managed transaction retries, session errors, and causal bookmarks in clusters where supported.
 
-**Lưu ý:** mock không chứng minh được ngữ nghĩa ACK, rollback, replica lag, race condition, timeouts hay kết quả commit chưa rõ. Fault injection phải được kiểm soát, sử dụng môi trường thử nghiệm được cấp quyền, và xác minh **dữ liệu cuối** chứ không chỉ số lần exception.
+**Note:** mocks cannot prove ACK semantics, rollbacks, replica lag, race conditions, timeouts, or unknown commit states. Run controlled fault injection in authorized test environments and verify **final source state**, not just exception counts.
 
-### 12.4. Test an toàn thông tin
+### 12.4. Information-Security Tests
 
-Tạo giả lập exception có nội dung chứa:
+Construct synthetic exceptions containing:
 
 ~~~text
 mongodb://user:secret@internal-host:27017
@@ -1017,100 +1017,100 @@ key=customer:private:ssn
 token=secret-token
 ~~~
 
-Gọi error mapper và HTTP serializer. Assert response **không chứa** `secret`, hostname nội bộ, stack trace hoặc query có dữ liệu nhạy cảm; chỉ có error code, message an toàn và request ID. Log nội bộ cũng phải có quy tắc redact và retention.
+Pass them through the error mapper and HTTP serializer. Assert the response **never contains** `secret`, internal hostnames, stack traces, or queries with sensitive data—only stable error codes, safe messages, and request IDs. Enforce redaction and retention rules on internal logs as well.
 
-### 12.5. Test tính ổn định khi retry
+### 12.5. Retry Stability Tests
 
-Một kịch bản:
+Scenario:
 
-~~~text
-1. Client gửi CREATE operationId=op-117
-2. DB áp dụng CREATE, response bị mất
-3. Client nhận TIMEOUT -> OutcomeUnknown
-4. Client gọi GET /operations/op-117
-5. Service xác nhận operation đã thành công
-6. Client không tạo thêm order mới
-~~~
+```text
+1. Client sends CREATE operationId=op-117
+2. DB applies CREATE, response drops
+3. Client receives TIMEOUT -> OutcomeUnknown
+4. Client calls GET /operations/op-117
+5. Service confirms operation succeeded
+6. Client does not create a second order
+```
 
-Test ngược:
+Converse test:
 
-~~~text
-1. Ghi chưa tới DB và có bằng chứng xác nhận điều đó
-2. Service dùng cùng operationId và ID thực thể
-3. Thử lại theo chính sách và xác nhận kết quả
-4. Không sinh side effect lặp ngoài DB
-~~~
+```text
+1. Write never reached DB, with solid evidence confirming it
+2. Service reuses same operationId and entity ID
+3. Retries per policy and confirms outcome
+4. Zero duplicate external side effects emitted
+```
 
-Một integration test quan trọng là **hai request dùng cùng idempotency key nhưng khác payload** phải bị từ chối hoặc giải quyết theo hợp đồng, không bị coi như hai lệnh độc lập hợp lệ.
+Another vital integration test: **two requests using the same idempotency key with different payloads** must be rejected or resolved per contract, never accepted as two independent valid commands.
 
-## 13. Tình huống thiết kế: đặt hàng và cập nhật nhiều kho
+## 13. Design Scenario: Ordering Across Multiple Stores
 
-Một ứng dụng Java có:
+A Java application uses:
 
-- **MongoDB** lưu đơn hàng có `tenantId`, `orderNo`, `version`, trạng thái thanh toán.
-- **Redis** cache đơn hàng và giữ một số trạng thái tạm.
-- **Cassandra** lưu các sự kiện theo dõi xử lý.
-- **Neo4j** lưu quan hệ đơn hàng – lô hàng – tuyến vận chuyển.
+- **MongoDB** for orders (`tenantId`, `orderNo`, `version`, payment status).
+- **Redis** to cache orders and hold temporary state.
+- **Cassandra** for tracking event history.
+- **Neo4j** for order – shipment – route relationships.
 
-Yêu cầu:
+Events:
 
-1. Người dùng gửi `POST /orders` với mã `SO-117`, `operationId=op-117`.
-2. MongoDB tạo đơn thành công nhưng client timeout.
-3. Client gửi lại `POST` với cùng `operationId` và payload.
-4. Redis cache chưa có key.
-5. Cassandra LWT để cập nhật projection trả `[applied]=false`.
-6. Neo4j query quan hệ lô hàng không có record.
+1. User submits `POST /orders` with `SO-117`, `operationId=op-117`.
+2. MongoDB creates the order, yet the client times out.
+3. Client resends `POST` with the same `operationId` and payload.
+4. Redis cache lacks the key.
+5. Cassandra LWT updating a projection returns `[applied]=false`.
+6. Neo4j query for shipment relationships returns zero records.
 
-### 13.1. Câu hỏi
+### 13.1. Questions
 
-1. Có nên gọi lại `insertOne` ngay với ID mới không? Vì sao?
-2. Khi MongoDB trả duplicate key 11000 ở lần thử tiếp theo, nên luôn trả 409 hay có trường hợp trả lại kết quả lần trước?
-3. Redis cache miss khác `ORDER_NOT_FOUND` như thế nào?
-4. `[applied]=false` ở Cassandra là lỗi mạng, không có row hay một kết quả CAS không đạt?
-5. Neo4j `MATCH` không có record đủ chứng minh không có Order không?
-6. Nếu xử lý timeout bằng cách retry cả chuỗi MongoDB → Cassandra → Neo4j, những tác động nào có thể lặp lại?
-7. API nên trả những error code và thông tin gì để không làm lộ dữ liệu tenant khác?
-8. Hãy viết test phân biệt `READ_TIMEOUT`, `WRITE_OUTCOME_UNKNOWN` và `VERSION_CONFLICT`.
+1. Should it immediately retry `insertOne` with a fresh ID? Why or why not?
+2. When MongoDB returns duplicate key 11000 on retry, should it always return 409 or sometimes replay the prior result?
+3. How does a Redis cache miss differ from `ORDER_NOT_FOUND`?
+4. Is Cassandra `[applied]=false` a network error, missing row, or unmet CAS condition?
+5. Does an empty Neo4j `MATCH` prove no Order exists?
+6. If timeouts are handled by retrying the whole MongoDB → Cassandra → Neo4j chain, what effects can repeat?
+7. Which error codes and details should the API return without leaking another tenant's data?
+8. Write tests distinguishing `READ_TIMEOUT`, `WRITE_OUTCOME_UNKNOWN`, and `VERSION_CONFLICT`.
 
-### 13.2. Hướng giải
+### 13.2. Solution Guide
 
-**Câu 1:** không. Giữ ổn định `operationId` và ID/khóa nghiệp vụ; tra kết quả lần ghi đầu ở nguồn có thẩm quyền. Timeout không chứng minh đơn chưa được tạo.
+**Question 1:** No. Keep `operationId` and business keys constant; look up the initial write at the authoritative source. Timeouts never prove creation failed.
 
-**Câu 2:** duplicate key có thể là do retry **cùng operation đã thành công**. Nếu payload fingerprint và ownership khớp, trả lại kết quả đã lưu; nếu trùng business key bởi operation khác, trả conflict.
+**Question 2:** Duplicate key can reflect a retry of **the same already-committed operation**. When payload fingerprint and ownership match, replay the stored result; when another operation collided on the business key, return conflict.
 
-**Câu 3:** Redis chỉ là cache. `GET nil` nói key vắng tại cache; nguồn MongoDB vẫn có thể chứa đơn. Fallback có giới hạn và không dùng cache miss để bỏ qua quyền truy cập.
+**Question 3:** Redis is just a cache. `GET nil` means absent from cache; MongoDB may still hold the order. Use bounded fallback and never let cache misses bypass authorization.
 
-**Câu 4:** là kết quả điều kiện của LWT **không được áp dụng**, không phải write timeout. Service cần xem version và contract để xử lý conflict; không tự kết luận entity vắng mặt.
+**Question 4:** It is an **unapplied LWT conditional result**, not a write timeout. Check versions and contract rules to resolve conflict; never infer entity absence.
 
-**Câu 5:** không. Query pattern có thể thiếu quan hệ dù node Order tồn tại. Cần query node gốc riêng hoặc dùng `OPTIONAL MATCH`, cùng xem xét stale read nếu có cluster.
+**Question 5:** No. The pattern may fail simply for lacking the relationship even when the `Order` node exists. Query the root node independently or use `OPTIONAL MATCH`, mindful of stale cluster reads.
 
-**Câu 6:** tạo trùng đơn, cộng trạng thái hai lần, phát event lặp, thêm quan hệ hoặc gửi thông báo trùng nếu không có idempotency. Cần outbox/event ID/version và consumer xử lý lại an toàn.
+**Question 6:** Duplicate orders, double-applied state increments, duplicate events, extra relationships, or repeated notifications without idempotency. Use outboxes, event IDs/versions, and idempotent consumers.
 
-**Câu 7:** response có code ổn định (`ALREADY_EXISTS`, `VERSION_CONFLICT`, `DEPENDENCY_UNAVAILABLE`, `WRITE_OUTCOME_UNKNOWN`), message an toàn và request/operation ID; không đưa hostname, query, key/ID tenant khác hay stack trace.
+**Question 7:** Return stable codes (`ALREADY_EXISTS`, `VERSION_CONFLICT`, `DEPENDENCY_UNAVAILABLE`, `WRITE_OUTCOME_UNKNOWN`), safe messages, and request/operation IDs—never hostnames, queries, cross-tenant keys/IDs, or stack traces.
 
-**Câu 8:** test read timeout phải cho kết quả lỗi đọc chứ không phải missing; write timeout sau khi gửi phải là unknown; LWT false/conditional mismatch là conflict xác định. Khẳng định retry policy khác nhau giữa ba trường hợp.
+**Question 8:** Read-timeout tests must produce a read failure, not missing; post-send write-timeout tests must produce unknown outcome; LWT false / conditional mismatches must produce definite conflicts. Verify distinct retry policies across all three.
 
-## 14. Checklist trước khi đưa error mapper vào production
+## 14. Production Readiness Checklist for Error Mappers
 
-1. **Liệt kê từng đường đọc/ghi** và điều kiện thành công có thể kiểm chứng.
-2. **Xây taxonomy ổn định**: validation, missing, conflict, unavailable, timeout, unknown, data invalid.
-3. **Định nghĩa rõ `outcome unknown`** cho lệnh ghi có thể đã được áp dụng.
-4. **Không parse thông điệp lỗi** khi driver cung cấp error code/label có cấu trúc.
-5. **Không lộ exception kỹ thuật** ra controller, event hoặc SDK public.
-6. **Không biến mọi query rỗng thành not found** nếu đó là cache/secondary/projection.
-7. **Không biến mọi exception thành Optional.empty() hoặc HTTP 404**.
-8. **Đưa quyền/tenant vào filter/khóa** và giữ chính sách chống dò tài nguyên.
-9. **Tách idempotency khỏi retryability**; hiểu driver đã tự retry gì.
-10. **Dùng version/CAS/condition** để phân biệt conflict với lost update.
-11. **Kiểm tra payload mapper** và phân loại dữ liệu sai schema riêng.
-12. **Đưa deadline, backoff, retry budget và circuit breaker** vào vận hành.
-13. **Có operation ID và đường đối soát** cho các lệnh quan trọng.
-14. **Thiết kế thông điệp client an toàn**, có error code ổn định và request ID.
-15. **Ghi metric theo nhóm lỗi**, không dùng ID nhạy cảm làm metric label.
-16. **Kiểm thử mapper bằng unit test** và behavior backend bằng integration/failure test.
-17. **Kiểm thử tình huống đã commit nhưng mất ACK** trước khi tự động retry write.
-18. **Kiểm tra end-to-end** rằng lỗi ngoài MongoDB/Redis/Cassandra/Neo4j không làm sai trạng thái nghiệp vụ nguồn.
+1. **Inventory every read/write path** and its verifiable success criteria.
+2. **Establish a stable taxonomy:** validation, missing, conflict, unavailable, timeout, unknown, invalid data.
+3. **Define explicit `outcome unknown`** for writes that may have executed.
+4. **Never parse error message strings** when drivers expose structured codes/labels.
+5. **Never expose raw technical exceptions** in controllers, events, or public SDKs.
+6. **Never turn every empty query into not-found** on caches, secondaries, or projections.
+7. **Never map every exception to `Optional.empty()` or HTTP 404**.
+8. **Enforce tenant/permission filters** in queries alongside anti-enumeration policies.
+9. **Decouple idempotency from retryability**; account for internal driver retries.
+10. **Use versions/CAS/conditions** to distinguish conflicts from lost updates.
+11. **Guard payload mappers** and track schema-mismatch errors explicitly.
+12. **Apply deadlines, backoff, retry budgets, and circuit breakers** in production.
+13. **Maintain operation IDs and reconciliation paths** for critical commands.
+14. **Craft safe client messages** with stable error codes and request IDs.
+15. **Emit categorized metrics** without high-cardinality sensitive IDs in labels.
+16. **Unit-test mappers** and integration/fault-test real backend behavior.
+17. **Test post-commit lost ACKs** before enabling automatic write retries.
+18. **Verify end-to-end** that failures outside MongoDB/Redis/Cassandra/Neo4j never corrupt authoritative source state.
 
-## Kết luận
+## Conclusion
 
-**Ánh xạ ngoại lệ kỹ thuật** không đơn giản là đổi `MongoWriteException`, `RedisCommandTimeoutException`, Cassandra LWT failure hay Neo4j `ClientException` thành một HTTP status. Một error mapper tốt **giữ được ý nghĩa của thao tác**, phân biệt kết quả dự kiến với lỗi hạ tầng, và không che **kết quả ghi chưa rõ** bằng một thông báo thất bại chắc chắn. Trong ứng dụng Java truy cập MongoDB, Redis, Cassandra và Neo4j, hãy tách adapter, use case và API boundary; dùng outcome có kiểu, error code ổn định, idempotency, version/condition và các phép kiểm thử bao phủ timeout, conflict, mapping error cùng replica/cache lag. Khi mọi kết quả đều có nghĩa và có bằng chứng kiểm thử, hệ thống vừa dễ vận hành hơn vừa tránh những lỗi dữ liệu nghiêm trọng do xử lý ngoại lệ sai.
+**Mapping technical exceptions** is far more than converting `MongoWriteException`, `RedisCommandTimeoutException`, Cassandra LWT failures, or Neo4j `ClientException` into HTTP codes. A sound error mapper **preserves operation semantics**, separates expected outcomes from infrastructure faults, and never masks **indeterminate write outcomes** behind false failure claims. In Java services spanning MongoDB, Redis, Cassandra, and Neo4j, separate adapters, use cases, and API boundaries; combine typed outcomes, stable error codes, idempotency, versioning/conditions, and tests covering timeouts, conflicts, decoding errors, and replica/cache lag. When every outcome carries clear meaning backed by tests, systems become far easier to operate and avoid serious data corruption from naive exception handling.

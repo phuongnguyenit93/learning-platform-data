@@ -1,16 +1,16 @@
-# Áp dụng annotation cho lớp không sửa được bằng mix-in
+# Applying Annotations to Unmodifiable Classes Using Mix-ins
 
-Trong nhiều dự án, kiểu Java cần serialize/deserialize không thuộc quyền sở hữu của ứng dụng. Nó có thể đến từ thư viện bên thứ ba, SDK, generated code, legacy module hoặc một dependency không thể chỉnh sửa. Tuy nhiên, API vẫn cần đổi tên property JSON, bỏ field nhạy cảm, chỉ định constructor creator, chọn serializer/deserializer hoặc thêm metadata đa hình.
+In many projects, the Java types to serialize/deserialize are not owned by the application. They may come from a third-party library, SDK, generated code, legacy module, or an unmodifiable dependency. Nevertheless, the API still needs to rename JSON properties, omit sensitive fields, specify a constructor creator, choose a serializer/deserializer, or add polymorphic metadata.
 
-Jackson Mix-in cho phép gắn annotation Jackson vào một kiểu đích mà không sửa source của kiểu đó. Ứng dụng tạo một lớp abstract hoặc interface chỉ chứa annotation, sau đó đăng ký lớp này làm mix-in cho kiểu cần cấu hình. Khi Jackson introspect target, metadata từ mix-in được xem như metadata gắn trên target tương ứng.
+Jackson Mix-ins allow attaching Jackson annotations to a target type without modifying that type's source code. The application creates an abstract class or interface containing only annotations, then registers it as a mix-in for the type to configure. When Jackson introspects the target, metadata from the mix-in is treated as metadata attached to the corresponding target.
 
-Mix-in không tạo subclass runtime, không thay đổi bytecode của thư viện và không bổ sung hành vi Java. Nó chỉ thay đổi cách Jackson nhìn nhận annotation trong quá trình data binding. Vì vậy, mix-in rất hữu ích khi cần điều khiển JSON mapping của class bên ngoài nhưng vẫn giữ source dependency nguyên vẹn.
+Mix-ins do not create runtime subclasses, do not alter library bytecode, and do not add Java behavior. They only change how Jackson sees annotations during data binding. Therefore, mix-ins are very useful when you need to control JSON mapping of an external class while keeping the dependency source intact.
 
-Các ví dụ dùng Jackson 2.x với package `com.fasterxml.jackson`. Hãy đăng ký mix-in trên đúng `ObjectMapper` mà ứng dụng thực sự dùng cho HTTP, file, message hoặc integration tương ứng.
+Examples use Jackson 2.x with the `com.fasterxml.jackson` package. Register mix-ins on the exact `ObjectMapper` the application actually uses for the corresponding HTTP, file, message, or integration path.
 
-## 1. Khi nào cần dùng Mix-in?
+## 1. When Are Mix-ins Needed?
 
-Giả sử một thư viện bên ngoài cung cấp lớp:
+Suppose an external library provides the class:
 
 ```java
 package vendor.sdk;
@@ -40,13 +40,13 @@ public class VendorAccount {
 }
 ```
 
-Ứng dụng cần các thay đổi JSON sau:
+The application needs the following JSON changes:
 
-- Property `userName` phải xuất hiện trong JSON dưới tên `user_name`.
-- `accessToken` được phép nhận từ một payload tích hợp, nhưng không được ghi lại trong JSON output.
-- Source của `VendorAccount` không thể sửa.
+- The `userName` property must appear in JSON under the name `user_name`.
+- `accessToken` is allowed to be accepted from an integration payload, but must not be written back in JSON output.
+- The source of `VendorAccount` cannot be modified.
 
-Không cần fork thư viện hoặc tạo một subclass chỉ để thêm annotation. Có thể tạo mix-in:
+You do not need to fork the library or create a subclass just to add annotations. You can create a mix-in:
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIgnoreProperties;
@@ -62,67 +62,67 @@ abstract class VendorAccountMixin {
 }
 ```
 
-Đăng ký mix-in:
+Register the mix-in:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
 mapper.addMixIn(VendorAccount.class, VendorAccountMixin.class);
 ```
 
-Từ thời điểm đó, Jackson dùng annotation trên `VendorAccountMixin` khi xử lý `VendorAccount` qua mapper này. Lớp `VendorAccount` gốc vẫn giữ nguyên.
+From that point on, Jackson uses annotations on `VendorAccountMixin` when processing `VendorAccount` through this mapper. The original `VendorAccount` class remains unchanged.
 
-## 2. Mix-in hoạt động như thế nào?
+## 2. How Do Mix-ins Work?
 
-Mix-in là một nguồn annotation bổ sung cho một kiểu đích. Có thể hình dung:
+A mix-in is an additional source of annotations for a target type. You can visualize it as:
 
 ```text
-Kiểu gốc từ thư viện
+Original type from library
 VendorAccount
   - getUserName()
   - setUserName(...)
   - getAccessToken()
   - setAccessToken(...)
           |
-          | Jackson ghép metadata
+          | Jackson merges metadata
           v
-Mix-in do ứng dụng định nghĩa
+Application-defined mix-in
 VendorAccountMixin
   - @JsonProperty("user_name")
   - @JsonIgnoreProperties(...)
           |
           v
-ObjectMapper introspect target
+ObjectMapper introspects target
           |
           v
-JSON mapping theo annotation đã hợp nhất
+JSON mapping based on merged annotations
 ```
 
-Mix-in không phải object được serialize thay cho target. Jackson vẫn tạo hoặc đọc `VendorAccount`; mix-in chỉ cung cấp annotation tương ứng.
+The mix-in is not an object serialized in place of the target. Jackson still constructs or reads `VendorAccount`; the mix-in merely supplies the corresponding annotations.
 
-Một mix-in có thể khai báo:
+A mix-in can declare:
 
-- Annotation ở cấp lớp, ví dụ `@JsonIgnoreProperties`, `@JsonInclude`, `@JsonNaming`, `@JsonTypeInfo`.
-- Annotation trên getter/setter có tên và signature khớp với member của target.
-- Annotation trên field tương ứng nếu cần điều khiển field access.
-- Annotation trên constructor có signature tương ứng với constructor của target.
-- Annotation cho serializer, deserializer, creator, identity hoặc property format.
+- Class-level annotations, such as `@JsonIgnoreProperties`, `@JsonInclude`, `@JsonNaming`, `@JsonTypeInfo`.
+- Annotations on getters/setters whose names and signatures match members of the target.
+- Annotations on corresponding fields if field access needs to be controlled.
+- Annotations on constructors whose signatures match constructors of the target.
+- Annotations for serializers, deserializers, creators, identity, or property formats.
 
-Mixin thường là abstract class hoặc interface. Các method khai báo trong mix-in có thể là abstract vì chúng chỉ dùng để khớp metadata; không cần cài đặt logic getter/setter.
+Mix-ins are usually abstract classes or interfaces. Methods declared in a mix-in can be abstract because they are only used to match metadata; no getter/setter logic needs to be implemented.
 
-## 3. Đăng ký Mix-in bằng `ObjectMapper.addMixIn()`
+## 3. Registering Mix-ins Using `ObjectMapper.addMixIn()`
 
-API cơ bản:
+Basic API:
 
 ```java
 mapper.addMixIn(TargetType.class, MixInType.class);
 ```
 
-Trong đó:
+Where:
 
-- `TargetType` là kiểu thực tế mà Jackson sẽ serialize/deserialize.
-- `MixInType` là lớp/interface do ứng dụng tạo để mang annotation.
+- `TargetType` is the actual type Jackson will serialize/deserialize.
+- `MixInType` is the class/interface created by the application to carry annotations.
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -131,11 +131,11 @@ mapper.addMixIn(VendorAccount.class, VendorAccountMixin.class);
 String json = mapper.writeValueAsString(account);
 ```
 
-`addMixIn()` đăng ký mapping trên mapper. Cần dùng mapper đã đăng ký khi thực hiện cả serialize và deserialize. Nếu controller hoặc framework sử dụng một mapper khác, cấu hình mix-in ở mapper cục bộ trong service sẽ không tự động ảnh hưởng tới HTTP response.
+`addMixIn()` registers the mapping on the mapper. You must use the registered mapper for both serialization and deserialization. If controllers or the framework use a different mapper, configuring a mix-in on a local mapper inside a service will not automatically affect HTTP responses.
 
-### 3.1. Đăng ký bằng `JsonMapper.builder()`
+### 3.1. Registering via `JsonMapper.builder()`
 
-Với Jackson 2.x có `JsonMapper`, có thể khai báo mix-in trong giai đoạn xây dựng mapper:
+In Jackson 2.x with `JsonMapper`, you can declare mix-ins during mapper construction:
 
 ```java
 JsonMapper mapper = JsonMapper.builder()
@@ -143,22 +143,22 @@ JsonMapper mapper = JsonMapper.builder()
         .build();
 ```
 
-Cách builder làm rõ rằng cấu hình được hoàn tất trước khi mapper được đưa vào sử dụng. Với ứng dụng đang dùng `ObjectMapper` được framework quản lý, hãy dùng điểm cấu hình của framework thay vì tạo mapper mới không được framework sử dụng.
+The builder approach makes clear that configuration is finalized before the mapper is put into use. In applications using a framework-managed `ObjectMapper`, use the framework's configuration point instead of creating a new mapper unused by the framework.
 
-### 3.2. Một mix-in có thể áp dụng cho nhiều target
+### 3.2. One Mix-in Can Apply to Multiple Targets
 
-Nếu nhiều class bên ngoài có cùng quy ước property và accessor tương thích, có thể đăng ký cùng một mix-in cho từng target:
+If multiple external classes share the same property conventions and compatible accessors, the same mix-in can be registered for each target:
 
 ```java
 mapper.addMixIn(VendorAccount.class, AccountNamingMixin.class);
 mapper.addMixIn(PartnerAccount.class, AccountNamingMixin.class);
 ```
 
-Điều kiện là các member mà mix-in khai báo phải khớp với member tương ứng của từng target. Nếu cấu trúc khác nhau, nên tạo mix-in riêng cho từng kiểu để tránh annotation không được áp dụng hoặc áp dụng sai property.
+The condition is that members declared by the mix-in must match the corresponding members of each target. If structures differ, create separate mix-ins for each type to prevent annotations from being ignored or applied to the wrong properties.
 
-## 4. Đổi tên property bằng annotation trong Mix-in
+## 4. Renaming Properties Using Annotations in a Mix-in
 
-Giả sử class ngoài có getter/setter `getUserName()` và `setUserName(String)`, nhưng JSON contract yêu cầu `user_name`:
+Suppose an external class has `getUserName()` and `setUserName(String)`, while the JSON contract requires `user_name`:
 
 ```java
 abstract class VendorAccountMixin {
@@ -170,7 +170,7 @@ abstract class VendorAccountMixin {
 }
 ```
 
-Sau khi đăng ký, serialize có dạng:
+After registration, serialization produces:
 
 ```json
 {
@@ -178,7 +178,7 @@ Sau khi đăng ký, serialize có dạng:
 }
 ```
 
-Deserialize cũng có thể nhận tên `user_name`:
+Deserialization can also accept `user_name`:
 
 ```java
 VendorAccount account = mapper.readValue(
@@ -187,26 +187,26 @@ VendorAccount account = mapper.readValue(
 );
 ```
 
-Jackson vẫn gọi accessor thật trên `VendorAccount`. Các method abstract trong mix-in chỉ cung cấp metadata để Jackson liên kết với property tương ứng.
+Jackson still invokes the real accessors on `VendorAccount`. The abstract methods in the mix-in only provide metadata so Jackson links them to the corresponding property.
 
-### 4.1. Khớp tên và signature
+### 4.1. Matching Names and Signatures
 
-Tên method trong mix-in cần tương ứng với accessor của target. Với getter, hãy khớp tên và kiểu trả về; với setter, hãy khớp tên và kiểu tham số. Nếu target đổi tên method hoặc thay đổi kiểu, mix-in có thể không còn tác dụng như dự kiến.
+Method names in the mix-in must correspond to the target's accessors. For getters, match the name and return type; for setters, match the name and parameter type. If the target renames a method or changes types, the mix-in may no longer take effect as expected.
 
-Ví dụ target có:
+For example, if the target has:
 
 ```java
 public String getDisplayName() { ... }
 public void setDisplayName(String value) { ... }
 ```
 
-thì mix-in nên khai báo `getDisplayName()` và `setDisplayName(String)`, không phải một method tên tùy ý như `displayName()`.
+then the mix-in should declare `getDisplayName()` and `setDisplayName(String)`, not an arbitrary method name like `displayName()`.
 
-Không cần triển khai thân method. Không gọi trực tiếp method mix-in trong code ứng dụng.
+No method body implementation is needed. Do not call mix-in methods directly in application code.
 
-### 4.2. Annotation trên field
+### 4.2. Annotations on Fields
 
-Nếu target được Jackson phát hiện qua field thay vì getter/setter, mix-in có thể khai báo field cùng tên để cung cấp annotation:
+If the target is detected by Jackson via fields rather than getters/setters, the mix-in can declare fields with the same names to supply annotations:
 
 ```java
 abstract class VendorConfigMixin {
@@ -215,11 +215,11 @@ abstract class VendorConfigMixin {
 }
 ```
 
-Jackson ghép field metadata theo tên field. Tuy nhiên, dùng accessor method thường dễ đọc và ít phụ thuộc visibility hơn nếu target có getter/setter công khai. Cần kiểm tra visibility rules thực tế của mapper.
+Jackson matches field metadata by field name. However, using accessor methods is usually easier to read and less dependent on visibility if the target has public getters/setters. Check the mapper's actual visibility rules.
 
-## 5. Ẩn property nhạy cảm bằng Mix-in
+## 5. Hiding Sensitive Properties with Mix-ins
 
-Có thể dùng `@JsonIgnore` trên getter tương ứng:
+You can use `@JsonIgnore` on the corresponding getter:
 
 ```java
 abstract class VendorAccountMixin {
@@ -228,11 +228,11 @@ abstract class VendorAccountMixin {
 }
 ```
 
-Khi serialize `VendorAccount`, property `accessToken` không xuất hiện. Nếu cần điều khiển riêng chiều đọc và chiều ghi, dùng `@JsonProperty(access = ...)` hoặc `@JsonIgnoreProperties` với `allowGetters`/`allowSetters`.
+When serializing `VendorAccount`, the `accessToken` property does not appear. If separate control is needed for read and write directions, use `@JsonProperty(access = ...)` or `@JsonIgnoreProperties` with `allowGetters`/`allowSetters`.
 
-### 5.1. Chỉ ẩn khi serialize, vẫn nhận input
+### 5.1. Hide Only on Serialization, Still Accept on Input
 
-Ví dụ trước dùng:
+The earlier example used:
 
 ```java
 @JsonIgnoreProperties(value = "accessToken", allowSetters = true)
@@ -240,9 +240,9 @@ abstract class VendorAccountMixin {
 }
 ```
 
-Ý nghĩa là Jackson bỏ qua `accessToken` khi ghi object ra JSON nhưng vẫn cho phép setter nhận giá trị khi deserialize. Cách này phù hợp với một số kiểu request tích hợp, nhưng cần xem xét liệu token có nên được nhận trực tiếp vào kiểu dùng chung hay không.
+This means Jackson skips `accessToken` when writing the object to JSON while still allowing the setter to receive a value during deserialization. This fits certain integration request types, though you should consider whether tokens ought to be accepted directly into shared types.
 
-Một cách khác là đặt access direction lên property:
+Another option is setting access direction on the property:
 
 ```java
 abstract class VendorAccountMixin {
@@ -251,11 +251,11 @@ abstract class VendorAccountMixin {
 }
 ```
 
-`WRITE_ONLY` cho phép nhận giá trị từ JSON vào object và không serialize property trở lại. `READ_ONLY` có chiều ngược lại: có thể xuất giá trị từ object nhưng bỏ qua giá trị client gửi vào.
+`WRITE_ONLY` allows receiving a value from JSON into the object without serializing the property back out. `READ_ONLY` is the reverse: the value can be output from the object, while client-sent values are ignored.
 
-### 5.2. Ẩn hoàn toàn trong cả hai chiều
+### 5.2. Hiding Completely in Both Directions
 
-Nếu property không được phép đi qua JSON ở cả hai chiều:
+If a property must not pass through JSON in either direction:
 
 ```java
 abstract class VendorAccountMixin {
@@ -264,11 +264,11 @@ abstract class VendorAccountMixin {
 }
 ```
 
-Hãy nhớ annotation này chỉ kiểm soát Jackson mapping qua mapper có đăng ký mix-in. Nó không xóa field khỏi object, không ngăn code Java truy cập giá trị, không tự che `toString()` và không bảo vệ log hoặc database.
+Remember that this annotation only governs Jackson mapping through mappers that have the mix-in registered. It does not remove the field from the object, does not prevent Java code from accessing the value, does not mask `toString()`, and does not protect logs or databases.
 
-## 6. Thêm annotation ở cấp lớp
+## 6. Adding Class-Level Annotations
 
-Mix-in không cần khai báo method nếu mục tiêu là thêm annotation cho toàn bộ kiểu:
+A mix-in does not need to declare methods if the goal is adding annotations for the entire type:
 
 ```java
 @JsonIgnoreProperties({"internalNote", "debugToken"})
@@ -277,24 +277,24 @@ abstract class VendorAccountMixin {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 mapper.addMixIn(VendorAccount.class, VendorAccountMixin.class);
 ```
 
-Các annotation được áp dụng như metadata của target class:
+The annotations are applied as metadata on the target class:
 
-- `@JsonIgnoreProperties` bỏ qua những property đã liệt kê.
-- `@JsonInclude(NON_NULL)` bỏ property có giá trị null khỏi output theo quy tắc inclusion.
+- `@JsonIgnoreProperties` skips the listed properties.
+- `@JsonInclude(NON_NULL)` omits properties with null values from output per inclusion rules.
 
-`NON_NULL` không phải cơ chế bảo mật. Một property nhạy cảm có giá trị khác null vẫn được serialize nếu không có chính sách ẩn riêng.
+`NON_NULL` is not a security mechanism. A sensitive property with a non-null value will still be serialized without a dedicated exclusion policy.
 
-Các annotation cấp lớp khác có thể được áp dụng tương tự, ví dụ `@JsonNaming`, `@JsonTypeInfo`, `@JsonSubTypes`, `@JsonIdentityInfo` hoặc `@JsonFilter`.
+Other class-level annotations can be applied similarly, such as `@JsonNaming`, `@JsonTypeInfo`, `@JsonSubTypes`, `@JsonIdentityInfo`, or `@JsonFilter`.
 
-## 7. Thêm `@JsonCreator` cho class immutable bên ngoài
+## 7. Adding `@JsonCreator` to External Immutable Classes
 
-Một số kiểu bên ngoài chỉ có constructor tham số và không có no-argument constructor hoặc setter. Nếu Jackson không suy ra được cách tạo object từ JSON, mix-in có thể cung cấp metadata `@JsonCreator` và `@JsonProperty` cho constructor có sẵn.
+Some external types only have parameterized constructors and lack a no-argument constructor or setters. If Jackson cannot infer how to construct the object from JSON, a mix-in can provide `@JsonCreator` and `@JsonProperty` metadata for an existing constructor.
 
 Target:
 
@@ -335,29 +335,29 @@ abstract class ExternalPointMixin {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 mapper.addMixIn(ExternalPoint.class, ExternalPointMixin.class);
 ```
 
-Jackson dùng metadata creator từ mix-in để gọi constructor thực của `ExternalPoint`. Constructor được khai báo trong mix-in phải tương ứng với constructor target theo số lượng và kiểu tham số; mix-in không cung cấp một constructor runtime thay thế.
+Jackson uses the creator metadata from the mix-in to invoke the real constructor of `ExternalPoint`. The constructor declared in the mix-in must match the target constructor in parameter count and types; the mix-in does not supply an alternative runtime constructor.
 
-### 7.1. Vì sao cần khớp constructor?
+### 7.1. Why Constructor Signatures Must Match
 
-Jackson cần ghép annotation creator với constructor thực tế. Nếu target có constructor `(int x, int y)` nhưng mix-in khai báo `(long x, long y)`, đó không phải signature tương ứng. Khi thư viện đổi constructor, mix-in cũ có thể không còn được áp dụng.
+Jackson must pair the creator annotation with the actual constructor. If the target has constructor `(int x, int y)` while the mix-in declares `(long x, long y)`, the signatures do not match. When the library changes a constructor, an outdated mix-in may stop applying.
 
-Với nhiều constructor, hãy chỉ rõ constructor nào là creator. Nếu có factory method static thay vì constructor, kiểm tra khả năng gắn annotation tương ứng lên method theo cấu trúc target và version Jackson.
+With multiple constructors, specify clearly which constructor is the creator. If there is a static factory method instead of a constructor, check whether the corresponding annotation can be attached to the method given the target's structure and Jackson version.
 
-### 7.2. Dùng mix-in cho constructor không có tên tham số
+### 7.2. Using Mix-ins for Constructors Without Parameter Names
 
-Ngay cả khi thư viện được biên dịch mà không lưu parameter names, `@JsonProperty` trên tham số của mix-in vẫn cung cấp tên JSON rõ ràng cho Jackson. Điều này giúp không phụ thuộc compiler flag `-parameters` hoặc metadata parameter name của thư viện.
+Even if the library was compiled without storing parameter names, `@JsonProperty` on mix-in parameters still supplies explicit JSON names to Jackson. This avoids depending on the `-parameters` compiler flag or the library's parameter name metadata.
 
-## 8. Gắn custom serializer/deserializer cho kiểu bên ngoài
+## 8. Attaching Custom Serializers/Deserializers to External Types
 
-Mix-in cũng có thể bổ sung `@JsonSerialize` và `@JsonDeserialize` cho class mà ứng dụng không sửa được.
+Mix-ins can also attach `@JsonSerialize` and `@JsonDeserialize` to classes the application cannot modify.
 
-Ví dụ, SDK cung cấp `VendorMoney`, nhưng API cần định dạng tiền theo chuỗi có currency:
+For example, an SDK provides `VendorMoney`, while the API needs money formatted as a string with currency:
 
 ```java
 import com.fasterxml.jackson.databind.annotation.JsonSerialize;
@@ -369,17 +369,17 @@ abstract class VendorMoneyMixin {
 }
 ```
 
-Đăng ký:
+Registration:
 
 ```java
 mapper.addMixIn(VendorMoney.class, VendorMoneyMixin.class);
 ```
 
-Serializer/deserializer là các class thật do ứng dụng cung cấp. Mix-in chỉ kết nối chúng với target type. Jackson vẫn gọi serializer/deserializer đã chỉ định khi xử lý `VendorMoney`.
+The serializer/deserializer are real classes provided by the application. The mix-in merely links them to the target type. Jackson still invokes the specified serializer/deserializer when processing `VendorMoney`.
 
-### 8.1. Áp dụng custom deserializer cho một property cụ thể
+### 8.1. Applying a Custom Deserializer to a Specific Property
 
-Nếu chỉ một property của target cần định dạng đặc biệt, khai báo method khớp accessor:
+If only a single property on the target requires special formatting, declare a method matching the accessor:
 
 ```java
 abstract class VendorEventMixin {
@@ -388,13 +388,13 @@ abstract class VendorEventMixin {
 }
 ```
 
-Khi Jackson đọc property tương ứng, nó sử dụng custom deserializer. Không cần sửa `VendorEvent`.
+When Jackson reads the corresponding property, it uses the custom deserializer. There is no need to modify `VendorEvent`.
 
-### 8.2. Serializer cho collection content hoặc map key
+### 8.2. Serializers for Collection Content or Map Keys
 
-`@JsonSerialize` và `@JsonDeserialize` có các thuộc tính như `contentUsing` và `keyUsing` để cấu hình phần tử container hoặc map key. Có thể đặt chúng trên accessor trong mix-in nếu target có property phù hợp.
+`@JsonSerialize` and `@JsonDeserialize` provide attributes such as `contentUsing` and `keyUsing` to configure container elements or map keys. They can be placed on accessors in a mix-in if the target has matching properties.
 
-Ví dụ:
+Example:
 
 ```java
 abstract class VendorReportMixin {
@@ -403,11 +403,11 @@ abstract class VendorReportMixin {
 }
 ```
 
-Ở đây custom deserializer được áp dụng cho từng phần tử `codes`, không thay thế deserializer của toàn bộ `List`.
+Here, the custom deserializer is applied to each element of `codes`, without replacing the deserializer for the entire `List`.
 
-## 9. Thêm polymorphic metadata cho base class/interface bên ngoài
+## 9. Adding Polymorphic Metadata to External Base Classes/Interfaces
 
-Nếu một interface bên thứ ba có nhiều implementation và JSON cần discriminator, mix-in có thể thêm `@JsonTypeInfo` cùng `@JsonSubTypes`:
+If a third-party interface has multiple implementations and JSON needs a discriminator, a mix-in can add `@JsonTypeInfo` along with `@JsonSubTypes`:
 
 ```java
 @JsonTypeInfo(
@@ -423,13 +423,13 @@ abstract class VendorPaymentEventMixin {
 }
 ```
 
-Đăng ký mix-in cho base type:
+Register the mix-in for the base type:
 
 ```java
 mapper.addMixIn(VendorPaymentEvent.class, VendorPaymentEventMixin.class);
 ```
 
-JSON có thể chứa:
+The JSON can contain:
 
 ```json
 {
@@ -438,11 +438,11 @@ JSON có thể chứa:
 }
 ```
 
-Mix-in giúp bổ sung type metadata mà không thay đổi interface nguồn. Danh sách subtype vẫn phải được kiểm soát tường minh; không dùng type id là tên class tùy ý từ JSON không tin cậy.
+Mix-ins allow adding type metadata without modifying the source interface. Subtype lists must still be strictly controlled; do not use arbitrary class names as type IDs from untrusted JSON.
 
-## 10. Thêm object identity hoặc filter bằng Mix-in
+## 10. Adding Object Identity or Filters Using Mix-ins
 
-Các annotation liên quan đến graph và output cũng có thể được gắn qua mix-in.
+Graph and output-related annotations can also be attached through mix-ins.
 
 Object identity:
 
@@ -463,13 +463,13 @@ abstract class ExternalReportMixin {
 }
 ```
 
-Sau khi đăng ký, mapper có thể áp dụng `ObjectIdResolver`/object identity hoặc `FilterProvider` cho target tương ứng. Mix-in chỉ thêm annotation; cấu hình resolver, filter provider và chính sách quyền vẫn phải được cung cấp ở mapper hoặc application layer.
+After registration, the mapper can apply `ObjectIdResolver`/object identity or `FilterProvider` to the corresponding target. Mix-ins only add annotations; resolver configuration, filter providers, and authorization policies must still be supplied at the mapper or application layer.
 
-## 11. Mix-in không thêm property hoặc hành vi mới
+## 11. Mix-ins Do Not Add New Properties or Behavior
 
-Một giới hạn quan trọng: mix-in không phải subclass và không mở rộng model target.
+An important limitation: a mix-in is not a subclass and does not extend the target model.
 
-Ví dụ, nếu target không có property `displayLabel`, khai báo method này trong mix-in:
+For example, if the target has no `displayLabel` property, declaring this method in a mix-in:
 
 ```java
 abstract class VendorAccountMixin {
@@ -478,49 +478,49 @@ abstract class VendorAccountMixin {
 }
 ```
 
-không tạo ra `getDisplayLabel()` trên `VendorAccount`. Jackson không có implementation để gọi. Muốn thêm dữ liệu tổng hợp hoặc property mới, hãy dùng DTO/wrapper, custom serializer hoặc một model adapter có logic thực sự.
+does not create `getDisplayLabel()` on `VendorAccount`. Jackson has no implementation to invoke. To add derived data or a new property, use a DTO/wrapper, custom serializer, or model adapter with actual logic.
 
-Mix-in có thể thay đổi metadata của property hiện hữu, nhưng không thể:
+Mix-ins can alter metadata of existing properties, but cannot:
 
-- Thêm field thật vào target.
-- Cung cấp getter/setter runtime cho target.
-- Thay đổi constructor hoặc phương thức thực thi.
-- Thay đổi class thực tế được khởi tạo.
-- Bổ sung logic chuyển đổi ngoài serializer/deserializer được chỉ định.
+- Add real fields to the target.
+- Supply runtime getters/setters to the target.
+- Change executing constructors or methods.
+- Change the actual class instantiated.
+- Add conversion logic outside specified serializers/deserializers.
 
-Nếu cần bổ sung field không tồn tại trong target, hãy tạo DTO riêng hoặc custom serializer để ghi field đó dựa trên dữ liệu có sẵn.
+If you need to add a field that does not exist on the target, create a separate DTO or a custom serializer to write that field from available data.
 
-## 12. Một mix-in phải khớp đúng kiểu đích
+## 12. A Mix-in Must Match the Right Target Type
 
-Đăng ký:
+Registering:
 
 ```java
 mapper.addMixIn(VendorAccount.class, VendorAccountMixin.class);
 ```
 
-chỉ thiết lập metadata cho target đã chỉ định. Nếu ứng dụng serialize một subclass khác, cần kiểm tra quy tắc annotation inheritance và đăng ký mix-in cho subtype nếu subtype đó có cấu trúc hoặc policy riêng.
+only sets metadata for the specified target. If the application serializes another subclass, check annotation inheritance rules and register a mix-in for the subtype if that subtype has its own structure or policy.
 
-Ví dụ:
+Example:
 
 ```java
 mapper.addMixIn(VendorAccount.class, VendorAccountMixin.class);
 mapper.addMixIn(SpecialVendorAccount.class, SpecialVendorAccountMixin.class);
 ```
 
-Đừng giả định mix-in cho base class sẽ tự mô tả chính xác mọi property riêng của tất cả subclass. Với hierarchy đa hình, test từng concrete subtype và JSON output thực tế.
+Do not assume a base class mix-in will accurately describe all specific properties of every subclass. For polymorphic hierarchies, test each concrete subtype and actual JSON output.
 
-## 13. Annotation từ target và Mix-in được hợp nhất như thế nào?
+## 13. How Are Annotations from the Target and Mix-in Merged?
 
-Mix-in được thiết kế để bổ sung hoặc ghi đè annotation của target trong quá trình Jackson introspect. Nếu cùng một annotation được khai báo ở cả target và mix-in, annotation từ mix-in thường được xem là nguồn cấu hình ưu tiên cho target tương ứng. Tuy nhiên, kết quả cuối cùng còn phụ thuộc loại annotation, vị trí member, quy tắc hợp nhất property và version Jackson.
+Mix-ins are designed to supplement or override target annotations during Jackson introspection. If the same annotation is declared on both the target and the mix-in, the annotation from the mix-in is generally treated as the preferred configuration source for the corresponding target. However, the final result also depends on annotation type, member location, property merging rules, and Jackson version.
 
-Ví dụ target đã có:
+For example, if the target already has:
 
 ```java
 @JsonProperty("userName")
 public String getUserName() { ... }
 ```
 
-Mix-in có thể chỉ định:
+The mix-in can specify:
 
 ```java
 abstract class VendorAccountMixin {
@@ -529,23 +529,23 @@ abstract class VendorAccountMixin {
 }
 ```
 
-Kết quả dự kiến là property dùng tên `user_name` theo cấu hình mix-in. Hãy xác nhận bằng test trên mapper thực tế, đặc biệt khi target có nhiều annotation hoặc accessor cùng tham gia một logical property.
+The expected result is that the property uses the name `user_name` per the mix-in configuration. Confirm this with tests on the actual mapper, especially when the target has multiple annotations or accessors participating in one logical property.
 
-Không nên đặt annotation mâu thuẫn ở field, getter, setter và constructor rồi dựa vào một quy tắc ưu tiên ngầm. Giữ mix-in đơn giản, chỉ bổ sung metadata cần thiết và test output.
+Do not place conflicting annotations across fields, getters, setters, and constructors and rely on an implicit precedence rule. Keep mix-ins simple, declare only the metadata needing change, and test the output.
 
-## 14. Một target có nhiều chính sách JSON khác nhau
+## 14. One Target with Multiple Different JSON Policies
 
-`ObjectMapper` duy trì một mapping mix-in cho mỗi target type trong cấu hình của mapper. Nếu gọi `addMixIn()` nhiều lần cho cùng target với các mix-in khác nhau, mapping cục bộ sau có thể thay thế mapping trước.
+`ObjectMapper` maintains one mix-in mapping per target type in its configuration. Calling `addMixIn()` multiple times for the same target with different mix-ins can replace the earlier local mapping with the later one.
 
-Không nên dùng một mapper rồi thay mix-in theo từng request để thay đổi chính sách output. Mapper có thể được cache và chia sẻ giữa nhiều luồng; thay đổi cấu hình sau khi bắt đầu sử dụng có thể tạo hành vi khó dự đoán.
+Do not use a single mapper and swap mix-ins per request to change output policy. Mappers can be cached and shared across multiple threads; changing configuration after use begins can produce unpredictable behavior.
 
-Nếu cùng một target cần hai hợp đồng JSON khác nhau, cân nhắc:
+If the same target needs two different JSON contracts, consider:
 
-- Tạo hai `ObjectMapper` được cấu hình riêng và dùng ở các ranh giới integration tách biệt.
-- Dùng DTO riêng cho từng loại output.
-- Dùng JSON Views hoặc property filters nếu sự khác nhau chỉ là tập field và có thể kiểm soát an toàn bằng `ObjectWriter`.
+- Creating two separately configured `ObjectMapper` instances and using them at isolated integration boundaries.
+- Using separate DTOs for each output format.
+- Using JSON Views or property filters if the difference is solely the field set and can be safely controlled via `ObjectWriter`.
 
-Ví dụ hai mapper:
+Example with two mappers:
 
 ```java
 ObjectMapper publicMapper = new ObjectMapper();
@@ -555,16 +555,16 @@ ObjectMapper partnerMapper = new ObjectMapper();
 partnerMapper.addMixIn(VendorAccount.class, PartnerVendorAccountMixin.class);
 ```
 
-Mỗi mapper có policy độc lập. Không đăng ký một mix-in thay thế qua lại trên mapper đang phục vụ request.
+Each mapper has an independent policy. Do not swap mix-ins back and forth on a mapper actively serving requests.
 
-## 15. Kết hợp Mix-in với `SimpleModule`
+## 15. Combining Mix-ins with `SimpleModule`
 
-Mix-in và module phục vụ hai phần cấu hình bổ sung nhau:
+Mix-ins and modules serve two complementary parts of configuration:
 
-- Mix-in cung cấp annotation metadata cho target type.
-- `SimpleModule` đăng ký serializer, deserializer, key serializer, key deserializer, subtype hoặc các thành phần Databind khác.
+- Mix-ins supply annotation metadata for target types.
+- `SimpleModule` registers serializers, deserializers, key serializers, key deserializers, subtypes, or other Databind components.
 
-Ví dụ:
+Example:
 
 ```java
 SimpleModule module = new SimpleModule("vendor-json");
@@ -576,7 +576,7 @@ mapper.addMixIn(VendorAccount.class, VendorAccountMixin.class);
 mapper.registerModule(module);
 ```
 
-Có thể gom cấu hình vào một phương thức khởi tạo mapper để mọi integration dùng cùng một quy tắc:
+Configuration can be consolidated into a mapper creation method so all integrations use the same rules:
 
 ```java
 public ObjectMapper createVendorMapper() {
@@ -588,13 +588,13 @@ public ObjectMapper createVendorMapper() {
 }
 ```
 
-Hoàn tất mọi cấu hình trước khi chia sẻ mapper. Nếu framework quản lý mapper, hãy đăng ký mix-in và module trong builder/configuration của framework.
+Finalize all configuration before sharing the mapper. If a framework manages the mapper, register mix-ins and modules in the framework's builder/configuration.
 
-## 16. Tích hợp với Spring hoặc framework quản lý ObjectMapper
+## 16. Integrating with Spring or a Framework-Managed ObjectMapper
 
-Trong ứng dụng Spring, Jackson thường được cấu hình bởi framework và mapper đó được dùng trong HTTP message converter. Nếu tạo `new ObjectMapper()` riêng bên trong service, mix-in chỉ có hiệu lực với mapper riêng đó.
+In Spring applications, Jackson is usually configured by the framework and that mapper is used in HTTP message converters. If you construct a separate `new ObjectMapper()` inside a service, mix-ins only apply to that private mapper.
 
-Có thể đăng ký mix-in trong cấu hình `Jackson2ObjectMapperBuilder`:
+You can register mix-ins in `Jackson2ObjectMapperBuilder` configuration:
 
 ```java
 @Configuration
@@ -609,13 +609,13 @@ public class JacksonConfiguration {
 }
 ```
 
-Tên class và cách cấu hình cụ thể phụ thuộc phiên bản Spring Boot/Spring Framework. Trong một số phiên bản, có thể cấu hình qua bean `Jackson2ObjectMapperBuilder`, customizer hoặc trực tiếp trên `ObjectMapper` bean. Điều quan trọng là đăng ký trên mapper được HTTP converter sử dụng.
+Exact class names and configuration styles depend on the Spring Boot/Spring Framework version. In some versions, configuration can be done via a `Jackson2ObjectMapperBuilder` bean, a customizer, or directly on the `ObjectMapper` bean. What matters is registering on the mapper used by HTTP converters.
 
-Sau khi cấu hình, kiểm tra endpoint thực tế hoặc message converter thay vì chỉ test một mapper tự tạo trong unit test. Nếu ứng dụng có nhiều mapper/qualifier, ghi rõ mapper nào dành cho public API và mapper nào dành cho đối tác.
+After configuring, test the actual endpoint or message converter rather than testing only a manually created mapper in a unit test. If the application has multiple mappers/qualifiers, document clearly which mapper serves the public API and which serves partners.
 
-## 17. Tổ chức package và đặt tên Mix-in
+## 17. Package Organization and Naming Mix-ins
 
-Mix-in nên nằm trong package cấu hình JSON của ứng dụng, không đặt trong package của dependency bên ngoài. Ví dụ:
+Mix-ins should live in the application's JSON configuration package, not inside an external dependency's package. For example:
 
 ```text
 com.example.integration.vendor
@@ -627,13 +627,13 @@ com.example.integration.vendor
       └── VendorJsonModule.java
 ```
 
-Tên mix-in nên thể hiện target hoặc mục đích, chẳng hạn `VendorAccountMixin`, `ExternalPointMixin`, `PublicVendorEventMixin`. Nếu có nhiều hợp đồng cho cùng target, tên nên phân biệt rõ `Public...Mixin` và `Partner...Mixin`.
+Mix-in names should indicate the target or purpose, such as `VendorAccountMixin`, `ExternalPointMixin`, `PublicVendorEventMixin`. If there are multiple contracts for the same target, names should clearly distinguish `Public...Mixin` and `Partner...Mixin`.
 
-Đặt mix-in gần cấu hình integration giúp reviewer thấy được target, annotation và mapper đăng ký nó ở cùng một vùng code. Tránh rải các lời gọi `addMixIn()` ở nhiều service không liên quan.
+Placing mix-ins near integration configuration helps reviewers see the target, annotations, and registering mapper in the same area of code. Avoid scattering `addMixIn()` calls across unrelated services.
 
-## 18. Kiểm thử Mix-in bằng JSON thực tế
+## 18. Testing Mix-ins with Realistic JSON
 
-Với ví dụ `VendorAccountMixin`, cần kiểm tra cả chiều ghi và chiều đọc.
+For the `VendorAccountMixin` example, verify both the write and read directions.
 
 ```java
 class VendorAccountJsonTest {
@@ -672,11 +672,11 @@ class VendorAccountJsonTest {
 }
 ```
 
-Ví dụ giả định `VendorAccountMixin` dùng `@JsonIgnoreProperties(value = "accessToken", allowSetters = true)` như phần 1. Nếu chính sách yêu cầu từ chối hoàn toàn token đầu vào, hãy bỏ `allowSetters` hoặc dùng DTO request phù hợp và cập nhật test.
+This example assumes `VendorAccountMixin` uses `@JsonIgnoreProperties(value = "accessToken", allowSetters = true)` as in section 1. If policy requires completely rejecting incoming tokens, remove `allowSetters` or use an appropriate request DTO and update the test.
 
-### 18.1. Kiểm thử creator constructor
+### 18.1. Testing Constructor Creators
 
-Với kiểu immutable, kiểm tra JSON có thể tạo đúng target:
+For immutable types, verify JSON can instantiate the target properly:
 
 ```java
 ExternalPoint point = mapper.readValue(
@@ -688,59 +688,59 @@ assertEquals(10, point.getX());
 assertEquals(20, point.getY());
 ```
 
-Đồng thời kiểm tra serialize để bảo đảm property name vẫn đúng hợp đồng. Nếu target thay đổi constructor, test này sẽ phát hiện mix-in không còn khớp.
+Also verify serialization to ensure property names still conform to the contract. If the target changes its constructor, this test will catch that the mix-in no longer matches.
 
-### 18.2. Kiểm thử mapper thật của ứng dụng
+### 18.2. Testing the Application's Real Mapper
 
-Nếu ứng dụng có mapper do Spring hoặc framework khác quản lý, test cấu hình bean thực tế hoặc endpoint integration. Test một `new ObjectMapper()` riêng không chứng minh framework đã dùng cùng mix-in.
+If the application has a mapper managed by Spring or another framework, test the actual bean configuration or endpoint integration. Testing a standalone `new ObjectMapper()` does not prove the framework uses the same mix-in.
 
-## 19. Các lỗi thường gặp
+## 19. Common Mistakes
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Annotation trong mix-in không có tác dụng | Chưa đăng ký mix-in hoặc dùng mapper khác | Đăng ký trên mapper thực sự thực hiện binding |
-| Property không được đổi tên | Method mix-in không khớp getter/setter của target | Khớp tên, kiểu trả về và kiểu tham số |
-| Constructor creator không được nhận diện | Signature mix-in không tương ứng constructor target | Khớp số lượng/thứ tự/kiểu tham số và gắn `@JsonCreator`/`@JsonProperty` |
-| Mix-in tạo ra field không tồn tại | Hiểu nhầm mix-in là subclass | Dùng DTO hoặc custom serializer để thêm dữ liệu mới |
-| Secret vẫn xuất hiện trong log | Mix-in chỉ điều khiển Jackson mapper đó | Tạo chính sách log riêng và không log object nhạy cảm |
-| Một subtype không nhận annotation mong muốn | Chỉ đăng ký mix-in trên base type hoặc target khác | Kiểm tra concrete type và đăng ký mix-in phù hợp |
-| Hai chính sách ghi đè nhau | Nhiều lần `addMixIn()` cho cùng target trên cùng mapper | Hợp nhất annotation hoặc dùng mapper riêng |
-| Test đúng nhưng API thật sai | Test mapper tự tạo, framework dùng mapper khác | Kiểm thử mapper bean/message converter thực tế |
-| Annotation target và mix-in mâu thuẫn | Metadata được hợp nhất theo quy tắc introspection | Giữ một nguồn cấu hình rõ ràng và kiểm tra JSON output |
-| Mix-in không thay đổi hành vi của method | Mix-in chỉ thêm annotation, không cung cấp implementation | Viết serializer/deserializer hoặc adapter có logic thực tế |
+| Annotations in mix-in have no effect | Mix-in not registered, or a different mapper is used | Register on the mapper actually performing data binding |
+| Property is not renamed | Mix-in method does not match target getter/setter | Match name, return type, and parameter types |
+| Constructor creator is not recognized | Mix-in signature does not match target constructor | Match parameter count/order/types and add `@JsonCreator`/`@JsonProperty` |
+| Mix-in creates a nonexistent field | Mistaking mix-in for a subclass | Use a DTO or custom serializer to add new data |
+| Secrets still appear in logs | Mix-in only governs that Jackson mapper | Establish a separate logging policy and avoid logging sensitive objects |
+| A subtype does not receive expected annotations | Mix-in registered only on base type or another target | Check concrete types and register suitable mix-ins |
+| Two policies overwrite each other | Multiple `addMixIn()` calls for the same target on the same mapper | Consolidate annotations or use separate mappers |
+| Tests pass but real API fails | Tests use a manually created mapper, framework uses another | Test the actual mapper bean/message converter |
+| Target and mix-in annotations conflict | Metadata merged by introspection rules | Maintain a single clear config source and inspect JSON output |
+| Mix-in does not alter method behavior | Mix-ins only add annotations, not implementations | Write a serializer/deserializer or adapter with actual logic |
 
-## 20. Khi nào nên dùng Mix-in, DTO hay custom serializer?
+## 20. When to Use Mix-ins, DTOs, or Custom Serializers?
 
-| Nhu cầu | Cách phù hợp |
+| Need | Suitable Approach |
 |---|---|
-| Thêm `@JsonProperty`, `@JsonIgnore`, `@JsonFormat` cho class bên ngoài | Mix-in |
-| Thêm `@JsonCreator` cho constructor hiện có | Mix-in khớp constructor |
-| Bổ sung `@JsonTypeInfo`/`@JsonSubTypes` cho interface ngoài | Mix-in hoặc subtype registration trong module |
-| Chọn serializer/deserializer cho toàn bộ kiểu ngoài | Mix-in với `@JsonSerialize`/`@JsonDeserialize` hoặc đăng ký module |
-| Chỉ thay đổi danh sách field public/admin | DTO riêng, JSON View hoặc property filter |
-| Thêm field tổng hợp không tồn tại trong target | DTO hoặc custom serializer |
-| Thay đổi cấu trúc JSON phức tạp | Custom serializer/deserializer hoặc adapter |
-| Hai hệ thống cần hợp đồng hoàn toàn khác nhau | DTO/mapper riêng cho từng integration |
+| Adding `@JsonProperty`, `@JsonIgnore`, `@JsonFormat` to external classes | Mix-in |
+| Adding `@JsonCreator` to an existing constructor | Mix-in matching constructor |
+| Adding `@JsonTypeInfo`/`@JsonSubTypes` to an external interface | Mix-in or subtype registration in a module |
+| Selecting a serializer/deserializer for an entire external type | Mix-in with `@JsonSerialize`/`@JsonDeserialize` or module registration |
+| Changing only public/admin field lists | Separate DTO, JSON View, or property filter |
+| Adding computed fields absent from target | DTO or custom serializer |
+| Complex JSON structural transformation | Custom serializer/deserializer or adapter |
+| Two systems requiring completely different contracts | Separate DTOs/mappers per integration |
 
-Mix-in phù hợp nhất khi cấu trúc object hiện tại đã đủ dùng và ứng dụng chỉ cần thay đổi cách Jackson nhìn nhận annotation. Khi cần biến đổi dữ liệu hoặc thêm logic, hãy chọn một lớp adapter thực sự có hành vi.
+Mix-ins fit best when the existing object structure is already sufficient and the application only needs to change how Jackson interprets annotations. When data transformation or additional logic is required, choose a real adapter class with behavior.
 
-## 21. Checklist triển khai
+## 21. Implementation Checklist
 
-Trước khi đưa mix-in vào ứng dụng, hãy xác nhận:
+Before introducing a mix-in into an application, confirm:
 
-1. Target class thực sự là kiểu Jackson serialize/deserialize.
-2. Mapper dùng ở ranh giới tích hợp đã đăng ký đúng mix-in.
-3. Method/field/constructor trong mix-in khớp member của target.
-4. Annotation được đặt đúng phạm vi: class, property hay creator parameter.
-5. Chính sách input và output đã được phân biệt rõ.
-6. Không nhầm mix-in với cơ chế thêm property hoặc logic Java.
-7. Không có mix-in khác ghi đè mapping của cùng target ngoài dự kiến.
-8. Mapper được cấu hình hoàn tất trước khi dùng đồng thời.
-9. Test cả serialize, deserialize, nested property và constructor nếu có.
-10. Kiểm tra log, export, cache và các đường dữ liệu khác ngoài mapper.
+1. The target class is actually the type Jackson serializes/deserializes.
+2. The mapper used at the integration boundary has the right mix-in registered.
+3. Methods/fields/constructors in the mix-in match target members.
+4. Annotations are placed at the right scope: class, property, or creator parameter.
+5. Input and output policies are clearly distinguished.
+6. Mix-in is not confused with adding Java properties or logic.
+7. No other mix-in unexpectedly overrides the mapping of the same target.
+8. Mapper configuration is finalized before concurrent use.
+9. Serialization, deserialization, nested properties, and constructors (if any) are all tested.
+10. Logs, exports, caches, and other data paths outside the mapper are checked.
 
-## 22. Kết luận
+## 22. Conclusion
 
-Jackson Mix-in cho phép bổ sung hoặc điều chỉnh annotation của một class bên ngoài mà không sửa source của class đó. Tạo abstract class/interface chứa annotation, khai báo member tương ứng với getter/setter/constructor của target rồi đăng ký bằng `ObjectMapper.addMixIn()` hoặc builder. Mix-in có thể đổi tên property, ẩn field, thêm creator metadata, chọn serializer/deserializer, cấu hình polymorphism hoặc object identity.
+Jackson Mix-ins allow adding or adjusting annotations on an external class without modifying its source code. Create an abstract class/interface containing annotations, declare members matching the target's getters/setters/constructors, and register it via `ObjectMapper.addMixIn()` or a builder. Mix-ins can rename properties, hide fields, add creator metadata, select serializers/deserializers, or configure polymorphism and object identity.
 
-Mix-in chỉ thay đổi metadata Jackson nhìn thấy; nó không thêm field, không cung cấp implementation và không thay đổi runtime type. Hãy đăng ký trên đúng mapper, giữ signature khớp target, hoàn tất cấu hình trước khi dùng và kiểm thử JSON thực tế. Khi cần dữ liệu hoặc logic mới, dùng DTO hay custom serializer thay vì kỳ vọng mix-in mở rộng class.
+Mix-ins only change the metadata Jackson sees; they do not add fields, provide implementations, or alter runtime types. Register them on the right mapper, keep signatures matching the target, finalize configuration before use, and test actual JSON output. When new data or logic is needed, use DTOs or custom serializers instead of expecting mix-ins to extend classes.

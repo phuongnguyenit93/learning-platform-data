@@ -1,84 +1,84 @@
-# Giới hạn độ sâu hoặc độ phức tạp của truy vấn do đầu vào quyết định
+# Limiting Input-Driven Query Depth and Complexity
 
-Một truy vấn có thể bind mọi giá trị bằng `#{...}` mà vẫn tiêu tốn tài nguyên ngoài kiểm soát. Đầu vào có thể tạo hàng nghìn phần tử `IN`, nhiều nhóm `OR`, khoảng thời gian quá rộng, phân trang quá sâu hoặc một cây quan hệ có số nút tăng rất nhanh.
+A query can bind every value with `#{...}` and still consume resources out of control. Inputs can generate thousands of `IN` elements, numerous `OR` groups, overly wide date ranges, deep pagination offsets, or a relationship tree whose node count grows rapidly.
 
-Đây là vấn đề khác với SQL injection. Cấu trúc truy vấn có thể hợp lệ và đúng quyền, nhưng chi phí của nó vượt khả năng phục vụ. Trong ứng dụng MyBatis, cần giới hạn từ hợp đồng request, bước dựng SQL tới thời gian thực thi và cách tiêu thụ kết quả.
+This is distinct from SQL injection. Query structure may be syntactically valid and authorized, yet its cost exceeds service capacity. In MyBatis applications, bounds must span the request contract, SQL construction, execution duration, and result consumption.
 
-Mục tiêu là một yêu cầu đọc được phép có phạm vi công việc dự đoán được, đồng thời bị từ chối sớm khi vượt giới hạn đã công bố.
+The goal is for authorized read requests to have predictable work scopes while requests exceeding published limits are rejected early.
 
-## 1. “Độ phức tạp do đầu vào quyết định” gồm những gì?
+## 1. What constitutes "input-driven complexity"?
 
-| Đầu vào | Công việc có thể bị khuếch đại |
+| Input | Work that can be amplified |
 |---|---|
-| Nhiều ID trong `IN` | Số bind parameter, kích thước SQL, parse/plan và xử lý dữ liệu |
-| Nhiều nhánh `OR` | Cây điều kiện lớn và kế hoạch khó tối ưu |
-| Bộ lọc lồng sâu | Chi phí parse/validate/render và nguy cơ tràn stack nếu xử lý đệ quy không giới hạn |
-| Nhiều quan hệ được yêu cầu mở rộng | Join fan-out, N+1 hoặc số query phụ |
-| Khoảng thời gian rộng | Số hàng đầu vào của scan/aggregate |
-| Sort tùy ý | Sort tập dữ liệu lớn hoặc không có access path phù hợp |
-| Offset lớn | Đi qua nhiều hàng bị bỏ trước khi trả một trang |
-| Regex/tìm chuỗi linh hoạt | Chi phí tìm kiếm phụ thuộc biểu thức và dữ liệu |
-| Truy vấn cây/đồ thị | Số nút tăng theo độ rộng, độ sâu hoặc chu trình |
-| Xuất dữ liệu không giới hạn | Network, bộ nhớ, thời gian giữ connection và serialization |
+| Many IDs in `IN` | Bind parameters, SQL size, parse/plan, and data processing |
+| Many `OR` branches | Large condition trees and hard-to-optimize plans |
+| Deeply nested filters | Parse/validate/render cost and stack overflow risk if recursion is unbounded |
+| Many requested relation expansions | Join fan-out, N+1, or sub-query count |
+| Wide time ranges | Input rows scanned or aggregated |
+| Arbitrary sorting | Sorting large datasets or lacking suitable access paths |
+| Large offsets | Scanning and discarding many rows before returning one page |
+| Flexible regex/substring search | Search cost dependent on expression and data |
+| Tree/graph queries | Node counts growing by breadth, depth, or cycles |
+| Unbounded data exports | Network, memory, connection hold time, and serialization |
 
-Không dùng một giới hạn duy nhất như “mỗi trang tối đa 100 hàng” để đại diện cho mọi chi phí. Query có thể tổng hợp hàng triệu hàng trước khi trả 100 kết quả.
+Never use a single limit like "max 100 rows per page" as a proxy for all costs. A query can aggregate millions of rows before returning 100 results.
 
-## 2. Giới hạn đúng cú pháp khác với giới hạn tài nguyên
+## 2. Syntactic limits differ from resource limits
 
-Ba điều kiện cần được kiểm tra riêng:
+Three requirements must be verified separately:
 
 ```text
-Cú pháp an toàn:
-  Giá trị được bind, cấu trúc do hệ thống kiểm soát.
+Safe syntax:
+  Values are bound; structure is controlled by the system.
 
-Quyền hợp lệ:
-  Tenant, bản ghi và trường dữ liệu nằm trong phạm vi được phép.
+Valid authorization:
+  Tenant, records, and fields are within allowed scope.
 
-Chi phí chấp nhận được:
-  Hình dạng truy vấn và dữ liệu đầu vào nằm trong ngân sách phục vụ.
+Acceptable cost:
+  Query shape and input data stay within serving budgets.
 ```
 
-Một danh sách ID đã bind an toàn vẫn có thể quá lớn. Một tài khoản có quyền đọc cả tenant vẫn không nhất thiết được chạy báo cáo toàn bộ lịch sử trên đường request thông thường.
+A safely bound ID list can still be too large. An account permitted to read an entire tenant is still not necessarily allowed to run full-history reports on a synchronous request path.
 
-Giới hạn cũng không được làm mất điều kiện quyền. Khi một bộ lọc không hợp lệ hoặc quá lớn, từ chối yêu cầu; không bỏ bộ lọc rồi thực thi một query rộng hơn.
+Limits must also never drop authorization conditions. When a filter is invalid or oversized, reject the request; never strip the filter and run a broader query.
 
-## 3. Định nghĩa một ngôn ngữ truy vấn có giới hạn
+## 3. Define a bounded query language
 
-Nếu API cho phép lọc linh hoạt, chỉ cung cấp những khả năng thật sự cần:
+If the API allows flexible filtering, provide only the capabilities genuinely needed:
 
-- Tập field được phép.
-- Tập operator phù hợp với từng field.
-- Số điều kiện, số nhóm và độ sâu tối đa.
-- Số giá trị tối đa cho từng operator và tổng số giá trị.
-- Những sort và quan hệ được mở rộng.
-- Quy tắc về ngày giờ, null, wildcard và phân trang.
+- Allowed set of fields.
+- Operators valid for each field.
+- Maximum number of conditions, groups, and depth.
+- Maximum value counts per operator and in total.
+- Supported sorts and relation expansions.
+- Rules for dates/times, nulls, wildcards, and pagination.
 
-Không nhận nguyên `whereSql`, tên bảng hoặc biểu thức tùy ý rồi chuyển vào `${...}`. Nó vừa làm mất kiểm soát cú pháp, vừa khiến ứng dụng khó tính trước giới hạn công việc.
+Never accept raw `whereSql`, table names, or arbitrary expressions and pass them into `${...}`. Doing so loses syntactic control and prevents the application from estimating work bounds beforehand.
 
-Một request chuyên biệt như `status`, `fromTime`, `toTime`, `productIds` thường dễ bảo vệ và tối ưu hơn một ngôn ngữ filter tổng quát. Chỉ thêm filter lồng nhau nếu use case cần khả năng đó.
+Specialized requests such as `status`, `fromTime`, `toTime`, and `productIds` are usually easier to protect and optimize than a generic filter language. Introduce nested filters only when the use case truly requires them.
 
-## 4. Dùng nhiều ngân sách độc lập
+## 4. Use multiple independent budgets
 
-Một chính sách giới hạn có thể bao gồm:
+A bounding policy may combine:
 
-| Ngân sách | Ví dụ loại giới hạn |
+| Budget | Example limit types |
 |---|---|
-| Kích thước đầu vào | Số byte request, độ sâu JSON và độ dài chuỗi |
-| Cây filter | Độ sâu, tổng node, số con mỗi group |
-| Tham số | Số phần tử mỗi list và tổng giá trị cần bind |
-| Phạm vi dữ liệu | Khoảng thời gian, tenant bắt buộc, tập trạng thái hỗ trợ |
-| Hình dạng | Số join/expand, mức quan hệ lồng nhau |
-| Kết quả | Số parent, số child, số byte phản hồi |
-| Thực thi | Timeout, số query và giới hạn đồng thời |
-| Tần suất | Hạn mức theo chủ thể/tenant/use case |
+| Input size | Request bytes, JSON depth, and string lengths |
+| Filter tree | Depth, total nodes, children per group |
+| Parameters | Items per list and total values to bind |
+| Data scope | Time window, mandatory tenant, supported status set |
+| Shape | Join/expand count, nesting levels |
+| Results | Parent count, child count, response bytes |
+| Execution | Timeout, query count, and concurrency limit |
+| Rate | Quotas per principal/tenant/use case |
 
-Các ngưỡng số phải xuất phát từ tải, dữ liệu và yêu cầu ứng dụng. Những con số minh họa trong bài không phải mặc định an toàn cho mọi hệ thống.
+Numeric thresholds must come from workload, data, and application requirements. Illustrative numbers in this article are not safe defaults for every system.
 
-Giới hạn request cần được áp dụng đủ sớm. Nếu parser đã cấp phát một cấu trúc cực lớn trước khi validator chạy, việc từ chối sau đó chưa bảo vệ được chi phí parse và bộ nhớ đầu vào.
+Request limits must apply early enough. If a parser allocates a giant tree before the validator runs, rejecting afterward fails to protect against parsing cost and input memory usage.
 
-## 5. Kiểm tra độ sâu và số node bằng phép duyệt có giới hạn
+## 5. Check depth and node count with bounded traversal
 
-Giả sử API dùng cây filter chỉ có nhóm AND/OR và các điều kiện trên field đã định nghĩa. Một khung kiểm tra cấu trúc với Java 17 trở lên có thể như sau:
+Suppose an API uses a filter tree containing only `AND`/`OR` groups and conditions on defined fields. A structural validation skeleton in Java 17+ might look like:
 
 ```java
 import java.util.ArrayDeque;
@@ -112,7 +112,7 @@ public final class FilterBudgetValidator {
     public record Summary(int nodes, int maxDepth, int values) {
     }
 
-    // Chỉ là số minh họa cho một hợp đồng API.
+    // Illustrative numbers only for an API contract.
     private static final int MAX_DEPTH = 4;
     private static final int MAX_NODES = 40;
     private static final int MAX_CHILDREN = 8;
@@ -122,7 +122,7 @@ public final class FilterBudgetValidator {
 
     public static Summary validate(Node root) {
         if (root == null) {
-            throw new IllegalArgumentException("Thiếu filter");
+            throw new IllegalArgumentException("Missing filter");
         }
 
         Deque<Pending> pending = new ArrayDeque<>();
@@ -136,7 +136,7 @@ public final class FilterBudgetValidator {
             nodes++;
             maxDepth = Math.max(maxDepth, item.depth());
             if (nodes > MAX_NODES || item.depth() > MAX_DEPTH) {
-                throw new IllegalArgumentException("Filter vượt ngân sách");
+                throw new IllegalArgumentException("Filter exceeds budget");
             }
 
             if (item.node() instanceof Group group) {
@@ -144,18 +144,18 @@ public final class FilterBudgetValidator {
                 if (group.operator() == null || children == null
                         || children.isEmpty()
                         || children.size() > MAX_CHILDREN) {
-                    throw new IllegalArgumentException("Nhóm filter không hợp lệ");
+                    throw new IllegalArgumentException("Invalid filter group");
                 }
                 for (Node child : children) {
                     if (child == null) {
-                        throw new IllegalArgumentException("Node rỗng");
+                        throw new IllegalArgumentException("Null node");
                     }
                     pending.push(new Pending(child, item.depth() + 1));
                 }
             } else if (item.node() instanceof Leaf leaf) {
                 values += validateLeafShape(leaf);
                 if (values > MAX_TOTAL_VALUES) {
-                    throw new IllegalArgumentException("Quá nhiều giá trị filter");
+                    throw new IllegalArgumentException("Too many filter values");
                 }
             }
         }
@@ -167,29 +167,29 @@ public final class FilterBudgetValidator {
         if (leaf.field() == null || leaf.operator() == null
                 || leaf.values() == null || leaf.values().isEmpty()
                 || leaf.values().size() > MAX_VALUES_PER_LEAF) {
-            throw new IllegalArgumentException("Điều kiện không hợp lệ");
+            throw new IllegalArgumentException("Invalid condition");
         }
         if (leaf.operator() != Operator.IN && leaf.values().size() != 1) {
-            throw new IllegalArgumentException("Sai số đối số của operator");
+            throw new IllegalArgumentException("Wrong argument count for operator");
         }
         if (leaf.field() == Field.STATE
                 && leaf.operator() != Operator.EQ
                 && leaf.operator() != Operator.IN) {
-            throw new IllegalArgumentException("Operator không hỗ trợ cho STATE");
+            throw new IllegalArgumentException("Unsupported operator for STATE");
         }
         if (leaf.field() == Field.CREATED_AT
                 && leaf.operator() != Operator.GTE
                 && leaf.operator() != Operator.LT) {
-            throw new IllegalArgumentException("Operator không hỗ trợ cho CREATED_AT");
+            throw new IllegalArgumentException("Unsupported operator for CREATED_AT");
         }
         if (leaf.field() == Field.OWNER_ID
                 && leaf.operator() != Operator.EQ
                 && leaf.operator() != Operator.IN) {
-            throw new IllegalArgumentException("Operator không hỗ trợ cho OWNER_ID");
+            throw new IllegalArgumentException("Unsupported operator for OWNER_ID");
         }
         for (String value : leaf.values()) {
             if (value == null || value.length() > MAX_VALUE_LENGTH) {
-                throw new IllegalArgumentException("Giá trị filter không hợp lệ");
+                throw new IllegalArgumentException("Invalid filter value");
             }
         }
         return leaf.values().size();
@@ -197,52 +197,52 @@ public final class FilterBudgetValidator {
 }
 ```
 
-Khung trên kiểm tra cấu trúc và số lượng. Sau đó vẫn cần parse giá trị theo kiểu: ID phải đúng miền số, thời gian đúng định dạng/quy ước và trạng thái thuộc tập hỗ trợ.
+This skeleton validates structure and counts. Values still need typed parsing afterward: IDs must match numeric domains, timestamps must match format/conventions, and statuses must belong to the supported set.
 
-Duyệt bằng stack tường minh tránh dùng call stack theo độ sâu đầu vào. Giới hạn group được kiểm tra trước khi đẩy các con vào stack, và tổng node tiếp tục bị giới hạn khi duyệt.
+Explicit stack traversal avoids call-stack consumption proportional to input depth. Group limits are checked before pushing children onto the stack, and total node count remains capped during traversal.
 
-Đầu vào cần là một cây dữ liệu được parse theo hợp đồng, không phải một đồ thị đối tượng mutable tùy ý được sửa đồng thời trong lúc validate/render. Sau chuẩn hóa, dùng cấu trúc nội bộ ổn định cho bước dựng SQL.
+Inputs must be data trees parsed per contract, not arbitrary mutable object graphs modified concurrently during validation/rendering. After normalization, use an immutable internal structure for SQL construction.
 
-## 6. Độ sâu nhỏ chưa đủ: giới hạn cả độ rộng và tổng kích thước
+## 6. Small depth alone is insufficient: bound breadth and total size too
 
-Một cây có độ sâu 2 vẫn có thể chứa hàng chục nghìn điều kiện ở root. Một điều kiện `IN` duy nhất cũng có thể có hàng trăm nghìn giá trị.
+A tree of depth 2 can still contain tens of thousands of conditions at the root. A single `IN` condition can also hold hundreds of thousands of values.
 
-Vì vậy, cần giới hạn đồng thời:
-
-```text
-Độ sâu tối đa
-+ tổng số node
-+ số con của một group
-+ số giá trị của một leaf
-+ tổng số giá trị
-+ độ dài từng giá trị
-```
-
-Không chuẩn hóa một danh sách khổng lồ rồi mới kiểm tra số phần tử. Cần có giới hạn ở parser/request và số phần tử đầu vào trước, sau đó mới loại trùng để giảm số bind thực tế.
-
-Nếu hai danh sách được kết hợp theo những nhánh hoặc quan hệ phức tạp, tổng số phần tử không mô tả hết chi phí. Cần đánh giá những tổ hợp có thể tạo nhiều nhánh, join hoặc số hàng trung gian lớn.
-
-## 7. Điểm độ phức tạp chỉ là một công cụ bổ sung
-
-Một API có thể đặt trọng số khác nhau cho các khả năng:
+Therefore, enforce simultaneously:
 
 ```text
-Điểm ước tính
-  = tổng trọng số điều kiện
-  + chi phí nhánh OR
-  + chi phí quan hệ được mở rộng
-  + chi phí sort/tổng hợp đặc biệt
+Maximum depth
++ total node count
++ children per group
++ values per leaf
++ total value count
++ length per value
 ```
 
-Một phép so sánh ID thường có đặc điểm khác tìm chuỗi chứa bất kỳ ở cột văn bản lớn. Tuy nhiên, điểm này là quy tắc admission do ứng dụng thiết kế, không phải dự đoán chính xác CPU hay số trang database sẽ đọc.
+Do not normalize a giant list before checking its element count. Enforce limits at the parser/request layer and on raw input counts first, then deduplicate to reduce actual bind parameters.
 
-Một tenant rất lớn có thể làm query ít node vẫn nặng. Các giới hạn cứng về cấu trúc, phạm vi dữ liệu và timeout vẫn cần tồn tại cùng mô hình điểm.
+When two lists combine across complex branches or relations, total item count does not capture full cost. Evaluate combinations capable of generating many branches, joins, or large intermediate row sets.
 
-Tránh làm công thức quá phức tạp đến mức không giải thích được tại sao một request bị từ chối. Ghi nhận những thành phần điểm theo loại, không cần đưa dữ liệu nhạy cảm vào log.
+## 7. Complexity scoring is only an auxiliary tool
 
-## 8. Ánh xạ filter đã kiểm tra thành SQL do hệ thống sở hữu
+An API can assign different weights to capabilities:
 
-Với một API tìm kiếm chuyên biệt, có thể dùng XML có hình dạng hạn chế:
+```text
+Estimated score
+  = sum of condition weights
+  + OR branch cost
+  + expanded relation cost
+  + special sort/aggregation cost
+```
+
+An ID comparison usually behaves differently from an arbitrary substring search on a large text column. However, such a score is an application admission rule, not an exact prediction of database CPU or page reads.
+
+A very large tenant can make a low-node query expensive. Hard limits on structure, data scope, and timeouts must still exist alongside a scoring model.
+
+Avoid making formulas so complex that you cannot explain why a request was rejected. Record score components by category without placing sensitive data in logs.
+
+## 8. Map validated filters to system-owned SQL
+
+For a specialized search API, XML with a constrained shape can be used:
 
 ```xml
 <select id="searchOrders"
@@ -271,70 +271,70 @@ Với một API tìm kiếm chuyên biệt, có thể dùng XML có hình dạng
 </select>
 ```
 
-Ví dụ dùng cú pháp LIMIT phù hợp với PostgreSQL. Service phải kiểm tra khoảng thời gian, states và limit trước khi gọi mapper; con số timeout chỉ là minh họa.
+The example uses `LIMIT` syntax suited for PostgreSQL. The service must validate time range, `states`, and `limit` before calling the mapper; the timeout value is purely illustrative.
 
-Với cây filter tổng quát, renderer/DSL cần ánh xạ enum field/operator sang cấu trúc tĩnh và bind giá trị riêng. Không coi việc validate số node là đủ để chấp nhận một chuỗi `filterSql` từ client.
+For general filter trees, a renderer/DSL must map field/operator enums to static structures and bind values separately. Never treat node-count validation as sufficient reason to accept a raw `filterSql` string from a client.
 
-Các điều kiện quyền bắt buộc phải nằm ngoài phần filter tùy chọn. Một bộ lọc do người dùng xây không được phép đặt một nhánh OR để vô hiệu hóa tenant hoặc ownership.
+Mandatory permission predicates must sit outside optional filter blocks. A user-built filter must never introduce an `OR` branch that disables tenant or ownership checks.
 
-## 9. Giới hạn số bind parameter cả trước và sau khi dựng SQL
+## 9. Limit bind parameter counts both before and after SQL construction
 
-MyBatis `foreach` tạo nhiều placeholder, và SQL động có thể tạo thêm tham số từ nhiều phần khác nhau.
+MyBatis `foreach` generates multiple placeholders, and dynamic SQL can emit extra parameters across various sections.
 
-Cần tính:
+Account for:
 
-- Tổng phần tử đầu vào trong những list được hỗ trợ.
-- Các tham số cố định như tenant, actor, thời gian và limit.
-- Những giá trị bị dùng ở nhiều vị trí SQL.
-- Tham số do plugin hoặc các phép biến đổi bổ sung.
+- Total input elements across supported lists.
+- Fixed parameters such as tenant, actor, timestamps, and limit.
+- Values referenced at multiple SQL positions.
+- Parameters added by plugins or transformations.
 
-Khi cần, có thể kiểm tra kích thước `BoundSql.getParameterMappings()` ở đường chẩn đoán/kiểm chứng phù hợp để xác nhận giới hạn đầu vào dẫn tới số bind dự kiến. Kiểm tra này phải ở đúng giai đoạn nếu plugin tiếp tục thay SQL.
+Where needed, inspect `BoundSql.getParameterMappings().size()` in appropriate diagnostic/verification paths to confirm input bounds yield the expected bind count. Place this check at the proper stage if plugins further modify SQL.
 
-Giới hạn cuối cần nằm trong khả năng driver/database và trong ngân sách ứng dụng, không chỉ vừa khít trần kỹ thuật. Một statement có số bind hợp lệ vẫn có thể quá lớn để phục vụ thường xuyên.
+The final count must fit well within driver/database capabilities and application budgets, not sit right on the technical ceiling. A statement with a legal bind count can still be too expensive for frequent execution.
 
-Chia một list thành nhiều query không tự loại bỏ chi phí. Nó có thể chuyển một statement lớn thành nhiều statement và vẫn cần ngân sách tổng số query, thời gian và transaction.
+Splitting a list across multiple queries does not eliminate cost. It turns one large statement into several statements and still needs budgets for total query count, time, and transactions.
 
-## 10. Ràng buộc khoảng thời gian và phân trang
+## 10. Constrain time ranges and pagination
 
-Một bộ lọc ngày giờ nên có hợp đồng rõ:
+A datetime filter should have an explicit contract:
 
-- Cho phép thiếu một đầu khoảng không?
-- `fromTime` phải nhỏ hơn `toTime`.
-- Độ dài khoảng tối đa theo use case là bao nhiêu?
-- Dùng khoảng nửa mở hay quy tắc biên khác?
-- Kiểu dữ liệu và múi giờ có nghĩa gì?
+- Is omitting one end of the range allowed?
+- `fromTime` must be less than `toTime`.
+- What is the maximum span allowed by the use case?
+- Are half-open intervals or other boundary rules used?
+- What data types and timezones apply?
 
-Không để thiếu ngày mặc định trở thành “từ đầu lịch sử” nếu đường query chỉ được thiết kế cho khoảng nhỏ.
+Never let an omitted start date default to "from the beginning of history" if the query path was designed only for small windows.
 
-Với phân trang, kiểm tra limit dương và có trần. Offset phải không âm, phép tính không tràn số và có giới hạn phù hợp. Khi nhu cầu là xem tiếp dữ liệu theo thứ tự, có thể dùng keyset thay cho offset rất lớn.
+For pagination, validate that limit is positive and capped. Offset must be non-negative, arithmetic must not overflow, and a suitable cap must apply. When paging sequentially through ordered data, keyset pagination can replace huge offsets.
 
-Keyset cũng cần filter/sort cố định và khóa phá hòa. Nó không làm một query tổng hợp nặng hoặc một phép tìm kiếm thiếu index tự trở nên rẻ.
+Keyset pagination also requires fixed filters/sorts and tie-breaking keys. It does not magically make heavy aggregation queries or unindexed searches cheap.
 
-Nếu báo cáo toàn lịch sử là một tính năng hợp lệ, tách nó thành use case có nguồn lực và cách trả kết quả tương ứng thay vì mở rộng âm thầm giới hạn của API danh sách.
+If full-history reporting is a valid feature, isolate it into a dedicated use case with matching resources and delivery mechanisms rather than quietly loosening list API limits.
 
-## 11. Giới hạn quan hệ được mở rộng và số query phụ
+## 11. Limit relation expansions and sub-queries
 
-Tham số như `include=items,payments,history,...` có thể làm tăng mạnh chi phí. Cần định nghĩa:
+Parameters such as `include=items,payments,history,...` can sharply amplify cost. Define:
 
-| Giới hạn | Mục đích |
+| Limit | Purpose |
 |---|---|
-| Danh sách quan hệ cho phép | Không mở mọi đường liên kết trong mô hình |
-| Số quan hệ mỗi request | Hạn chế join/query phụ |
-| Độ sâu mở rộng | Không truy cập quan hệ lồng vô hạn |
-| Số children mỗi parent | Tránh một parent có collection cực lớn |
-| Tổng số query và dữ liệu trả | Kiểm soát khuếch đại toàn request |
+| Allowed relation list | Do not expose every link in the data model |
+| Relations per request | Bound joins/sub-queries |
+| Expansion depth | Prevent unbounded nested traversal |
+| Children per parent | Avoid a parent with a huge collection |
+| Total queries and returned data | Control whole-request amplification |
 
-Join hai collection một-nhiều có thể tạo tích số hàng trung gian. Nested select có thể tạo N+1, còn lazy loading có thể dời chi phí tới lúc serialize response.
+Joining two one-to-many collections can produce a Cartesian product of intermediate rows. Nested selects can cause N+1 queries, while lazy loading can defer costs until response serialization.
 
-Một giải pháp là query trang parent trước rồi query children theo lô, với phạm vi và số lượng có giới hạn. Nếu một quan hệ lớn, cung cấp API phân trang riêng cho quan hệ đó thay vì nhúng toàn bộ.
+One approach is querying the parent page first and then batch-fetching children within bounded scope and counts. When a relation is large, provide a dedicated paginated endpoint for that relation rather than embedding everything.
 
-Ngân sách số query cần được theo dõi theo thao tác/request thích hợp. Không dùng một biến đếm mutable toàn cục trong plugin rồi áp nó cho các thread khác nhau.
+Query budgets must be tracked per operation/request properly. Never use a global mutable counter inside a plugin shared across threads.
 
-## 12. Truy vấn đệ quy cần chặn độ sâu ngay trong quá trình mở rộng
+## 12. Recursive queries must bound depth during expansion
 
-Với cây hoặc đồ thị, giới hạn Java sau khi đã đọc hết không ngăn database thực hiện phần đệ quy nặng.
+For trees or graphs, capping rows in Java after reading everything does not stop the database from doing heavy recursive work.
 
-Ví dụ PostgreSQL sau giới hạn depth và tránh đi lại một ID đã có trên đường hiện tại:
+The following PostgreSQL example caps depth and avoids revisiting IDs already on the current path:
 
 ```sql
 WITH RECURSIVE walk AS (
@@ -371,158 +371,158 @@ ORDER BY depth, id
 LIMIT #{maxRows};
 ```
 
-Trong XML mapper, dấu `<` của điều kiện depth cần được escape hoặc đặt trong cách biểu diễn XML phù hợp. Ví dụ này giả định chỉ đi qua những nút thuộc owner hiện tại; chính sách quyền cho cây thật phải được xác định riêng.
+In XML mappers, `<` in the depth condition must be escaped or placed in appropriate XML syntax. This example assumes traversing only nodes belonging to the current owner; actual tree permission policies must be defined separately.
 
-Root có depth 1. `maxDepth` phải được service xác nhận nằm trong một khoảng nhỏ đã cho phép; không tin một số nguyên tùy ý từ request.
+The root has depth 1. `maxDepth` must be validated by the service to lie within a small permitted range; never trust an arbitrary integer from the request.
 
-Quan trọng hơn, độ sâu không giới hạn độ rộng. Một cây nông nhưng mỗi node có rất nhiều con vẫn có thể rất lớn. `LIMIT` cuối, đặc biệt sau sort hoặc những bước xử lý khác, không bảo đảm database chỉ duyệt đúng `maxRows` node.
+More importantly, depth does not bound breadth. A shallow tree where each node has many children can still grow huge. A final `LIMIT`, especially after sorting or other processing, does not guarantee the database only visits `maxRows` nodes.
 
-Cần kết hợp giới hạn phạm vi, cấu trúc dữ liệu, số hàng và timeout; với đồ thị còn phải có chính sách chu trình và đường đi rõ ràng.
+Combine scope, structural, row-count, and timeout limits; for graphs, also define explicit cycle and path policies.
 
-## 13. LIMIT, fetchSize và RowBounds không cùng vai trò
+## 13. `LIMIT`, `fetchSize`, and `RowBounds` serve different roles
 
-| Cơ chế | Điều cần hiểu |
+| Mechanism | What to understand |
 |---|---|
-| SQL LIMIT/phân trang vendor | Giới hạn kết quả theo vị trí trong query; không luôn giới hạn toàn bộ công việc trước đó |
-| JDBC fetch size | Gợi ý/cơ chế chia đợt lấy dữ liệu tùy driver; không phải trần tổng hàng |
-| MyBatis RowBounds | Giới hạn logic theo contract MyBatis; không mặc định được đẩy thành phân trang SQL tại database |
-| Cursor | Cho phép tiêu thụ dần theo đường hỗ trợ; không tự có trần thời gian hoặc số hàng |
-| Giới hạn response | Bảo vệ dữ liệu trả và serialization; cần áp dụng cùng kiểm soát ở database |
+| Vendor SQL `LIMIT`/pagination | Caps output by query position; does not always bound prior work |
+| JDBC fetch size | Hint/batching mechanism for fetching rows per driver; not a total row ceiling |
+| MyBatis `RowBounds` | Logical limit under MyBatis contract; not pushed down as database SQL pagination by default |
+| Cursor | Enables incremental consumption where supported; does not inherently cap duration or row count |
+| Response limit | Protects returned payload and serialization; must pair with database-side controls |
 
-Một query `COUNT`, `GROUP BY` hoặc sort top-N có thể xử lý nhiều dữ liệu trước khi tạo kết quả nhỏ. Vì vậy, luôn kiểm tra kế hoạch thực thi cho những nhánh filter được hỗ trợ.
+A `COUNT`, `GROUP BY`, or top-N sort query can process vast data before emitting a small result. Always inspect execution plans for supported filter branches.
 
-Nếu dùng cursor để xuất dữ liệu, phải giữ session/transaction và tài nguyên theo vòng đời tiêu thụ thực tế, đồng thời đóng cursor khi hoàn tất hoặc khi client ngắt. Không chỉ giới hạn thời gian tới lúc mapper trả một đối tượng cursor.
+If using cursors to export data, hold sessions/transactions and resources across the actual consumption lifecycle, and close cursors on completion or client disconnect. Do not bound only the time until the mapper returns a cursor object.
 
-## 14. Timeout là một lớp bảo vệ, không phải mô hình chi phí
+## 14. Timeouts are a safety net, not a cost model
 
-MyBatis cho phép cấu hình timeout của statement, ví dụ thuộc tính `timeout` trên một select hoặc thiết lập mặc định tương ứng. Giá trị timeout statement được diễn đạt theo giây và còn phụ thuộc việc driver/database thực thi hợp đồng đó.
+MyBatis supports configuring statement timeouts, such as the `timeout` attribute on a select or corresponding defaults. Statement timeout is expressed in seconds and still depends on driver/database enforcement of that contract.
 
-Cần phân biệt:
+Distinguish:
 
 ```text
-Đợi connection từ pool
-+ dựng/bind query
-+ database thực thi
-+ lấy hết kết quả
+Waiting for connection from pool
++ building/binding query
++ database execution
++ fetching all results
 + mapping/serialization
-= thời gian toàn thao tác
+= total operation duration
 ```
 
-Một timeout statement không tự bao phủ mọi phần trên. Transaction timeout, network/read timeout và deadline của request cũng có vai trò riêng.
+A statement timeout does not cover every piece above. Transaction timeouts, network/read timeouts, and request deadlines each have distinct roles.
 
-Hủy một task Java hoặc kết thúc response không tự chứng minh câu SQL đã dừng ở server. Phải kiểm tra hành vi cancel của driver và việc xử lý transaction/connection sau lỗi theo cấu hình thực tế.
+Canceling a Java task or ending an HTTP response does not prove SQL stopped on the server. Verify driver cancellation behavior and post-error transaction/connection handling under the actual configuration.
 
-Không tự động retry một query nặng ngay khi timeout. Retry có thể nhân tải đang gây sự cố; với thao tác ghi, còn có yêu cầu về tính lặp an toàn và trạng thái đã thực hiện.
+Never automatically retry a heavy query immediately on timeout. Retries can multiply the load causing the incident; for writes, idempotency and executed state must also be considered.
 
-## 15. Giới hạn đồng thời và tần suất cho use case đắt
+## 15. Concurrency and rate limits for expensive use cases
 
-Một request hợp lệ không bảo đảm hàng nghìn request giống nhau cùng lúc vẫn hợp lệ về tải.
+A valid single request does not guarantee thousands of concurrent identical requests remain valid for system load.
 
-Có thể cần:
+You may need:
 
-- Giới hạn số báo cáo nặng chạy đồng thời.
-- Hạn mức theo actor, tenant hoặc loại thao tác.
-- Hàng đợi có kích thước và thời gian chờ giới hạn.
-- Đường xử lý nền cho export/báo cáo lớn.
-- Chính sách từ chối khi vượt nguồn lực, thay vì xếp hàng vô hạn.
+- Concurrency caps for heavy reports.
+- Quotas per actor, tenant, or operation type.
+- Bounded queues with bounded wait times.
+- Background execution paths for large exports/reports.
+- Rejection policies when capacity is exhausted, instead of unbounded queuing.
 
-Connection pool không phải nơi duy nhất để điều tiết mọi loại công việc. Nếu toàn bộ connection bị query nặng giữ, thao tác nhỏ cũng có thể bị ảnh hưởng.
+The connection pool is not the sole place to throttle all kinds of work. If heavy queries occupy all connections, small operations suffer too.
 
-Các giới hạn nên phản ánh nhu cầu công bằng và sức chứa đã đo. Không coi một role quản trị là lý do để bỏ mọi giới hạn tài nguyên trên đường phục vụ chung.
+Limits should reflect fairness and measured capacity. Never treat an admin role as justification to disable all resource bounds on shared serving paths.
 
-## 16. Quy trình xử lý request có thể kiểm tra được
+## 16. A testable request-processing pipeline
 
-Một luồng tổng thể:
+An overall flow:
 
 ```text
-Giới hạn byte và độ sâu khi nhận/parse request
-  -> kiểm tra danh tính, tenant và quyền thao tác
-  -> kiểm tra field/operator/sort/expand được phép
-  -> giới hạn depth/node/list/range/page
-  -> chuẩn hóa giá trị có kiểu và cấu trúc ổn định
-  -> kiểm tra ngân sách tổng hợp của use case
-  -> dựng SQL do hệ thống kiểm soát, bind giá trị
-  -> thực thi với timeout và giới hạn đồng thời
-  -> tiêu thụ/đóng kết quả trong giới hạn
-  -> ghi nhận số đo và lý do từ chối phù hợp
+Limit bytes and depth when reading/parsing request
+  -> verify identity, tenant, and action permissions
+  -> verify allowed fields/operators/sorts/expands
+  -> limit depth/nodes/lists/ranges/pages
+  -> normalize into typed, stable internal structures
+  -> check aggregate budget for the use case
+  -> construct system-controlled SQL, bind values
+  -> execute with timeouts and concurrency bounds
+  -> consume/close results within bounds
+  -> emit metrics and appropriate rejection reasons
 ```
 
-Lỗi đầu vào nên được trả theo một contract rõ, chẳng hạn mã “filter quá phức tạp” hoặc “khoảng thời gian vượt giới hạn”. Không âm thầm cắt một phần cây filter rồi trả dữ liệu như thể yêu cầu đã được thực hiện đầy đủ.
+Input errors should return a clear contract, such as "filter too complex" or "time range exceeds limit". Never silently truncate part of a filter tree and return data as if the full request had been honored.
 
-Nếu API có hành vi giảm limit hoặc bỏ một lựa chọn không hợp lệ, hành vi đó phải được thiết kế và diễn đạt rõ. Với điều kiện quyền hoặc filter có thể làm rộng dữ liệu, từ chối thường dễ kiểm chứng hơn một fallback ngầm.
+If an API intentionally clamps limits or drops an invalid option, that behavior must be explicitly designed and documented. For permission or filter conditions that could broaden results, rejecting is generally easier to verify than silent fallback.
 
-## 17. Kiểm thử tại biên và chứng minh mapper chưa được gọi
+## 17. Test at boundaries and prove the mapper is not called
 
-Các kiểm tra giới hạn nên có cả giá trị tại ngưỡng và vượt ngưỡng:
+Limit checks should cover both at-threshold and over-threshold cases:
 
-| Trường hợp | Kỳ vọng |
+| Case | Expected |
 |---|---|
-| Depth bằng giới hạn | Được xử lý nếu các điều kiện khác hợp lệ |
-| Depth lớn hơn một mức | Bị từ chối trước dựng/thực thi SQL |
-| Cây nông nhưng rất rộng | Bị chặn bởi tổng node/số con |
-| Một list rất dài | Bị chặn bởi số phần tử |
-| Nhiều list riêng đều nhỏ nhưng tổng lớn | Bị chặn bởi ngân sách tổng |
-| Hàng nghìn ID trùng nhau | Không được vượt giới hạn parse/đầu vào chỉ vì có thể loại trùng |
-| Operator không hỗ trợ cho field | Bị từ chối, không bỏ điều kiện |
-| Khoảng thời gian thiếu hoặc quá rộng | Đúng hành vi contract |
-| Limit/offset âm hoặc quá lớn | Không gửi query ngoài phạm vi |
-| Filter quyền không hợp lệ | Không biến thành truy vấn rộng |
+| Depth equal to limit | Processed if other conditions are valid |
+| Depth one over limit | Rejected before SQL construction/execution |
+| Shallow yet very wide tree | Blocked by total node/child count |
+| One very long list | Blocked by element count |
+| Many small lists with huge total | Blocked by aggregate budget |
+| Thousands of duplicate IDs | Blocked by parse/input limits rather than passing via deduplication |
+| Unsupported operator for field | Rejected; never drops the condition |
+| Missing or overly wide time range | Matches contract behavior |
+| Negative or oversized limit/offset | Sends no out-of-range query |
+| Invalid permission filter | Never widens into a broad query |
 
-Với request bị từ chối ở validator, có thể xác nhận mapper không được gọi. Đây là bằng chứng giới hạn được áp dụng trước khi phát sinh chi phí database.
+For requests rejected at the validator, assert the mapper was never invoked. This proves limits are enforced before database cost is incurred.
 
-Kiểm thử parser cũng quan trọng: một validator có giới hạn depth không bù được một parser đệ quy đã gặp lỗi trước khi tạo xong cây.
+Testing the parser is also important: a validator enforcing depth cannot rescue a recursive parser that already failed before finishing the tree.
 
-## 18. Kiểm thử tích hợp với dữ liệu có phân bố xấu
+## 18. Integration tests with skewed data distributions
 
-Một bộ dữ liệu nhỏ và đồng đều dễ bỏ qua chi phí. Cần các tình huống như:
+Small, uniform datasets easily mask costs. Include scenarios such as:
 
-- Tenant có số hàng lớn hơn đáng kể các tenant khác.
-- Trạng thái rất phổ biến và trạng thái hiếm.
-- Cây sâu, cây rất rộng và dữ liệu có chu trình nếu mô hình cho phép xuất hiện lỗi đó.
-- Parent có rất nhiều children.
-- Sort trên tập dữ liệu lớn trong những lựa chọn được hỗ trợ.
-- Query tổng hợp phải xử lý nhiều hàng nhưng trả ít nhóm.
+- One tenant with substantially more rows than other tenants.
+- Very common statuses versus rare statuses.
+- Deep trees, very wide trees, and cyclic data if the model permits such faults to arise.
+- Parents with huge numbers of children.
+- Sorting large datasets across supported options.
+- Aggregation queries scanning many rows while returning few groups.
 
-Đối chiếu plan, thời gian, số query, số hàng trung gian phù hợp và bộ nhớ toàn luồng. Một query dưới ngưỡng điểm vẫn cần được xem xét nếu dữ liệu thật làm nó vượt ngân sách.
+Inspect plans, latency, query counts, relevant intermediate row counts, and end-to-end memory. A query under the score threshold still needs review if real data pushes it past budget.
 
-Với timeout/cancel, xác nhận hành vi ở database, tình trạng transaction và khả năng trả connection về pool. Không chỉ kiểm tra rằng Java nhận một ngoại lệ trong khoảng thời gian mong muốn.
+For timeouts/cancellations, verify database-side behavior, transaction status, and connection return to the pool. Do not verify only that Java throws an exception within the expected time.
 
-Chạy các kịch bản nặng trong môi trường kiểm thử có kiểm soát, tránh dùng đường phục vụ thật như một nơi thử tải không được chuẩn bị.
+Run heavy scenarios in controlled test environments rather than treating live serving paths as an unprepared load testbed.
 
-## 19. Quan sát bằng chỉ số cấu trúc, không dump toàn bộ filter
+## 19. Observe via structural metrics, never dump entire filters
 
-Các chỉ số có thể hữu ích:
+Useful metrics:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| Số request bị từ chối theo lý do | Giới hạn nào thường bị chạm |
-| Depth, node, tổng giá trị theo phân bố | Hình dạng đầu vào thực tế |
-| Statement ID/nhánh query | Nối chi phí với mapper |
-| Số query và số hàng trả | Phát hiện N+1 hoặc kết quả quá rộng |
-| Độ trễ, timeout, cancel, lỗi | Theo dõi chi phí cuối |
-| Thời gian chờ connection/hàng đợi | Tách nghẽn tài nguyên khỏi thời gian SQL |
-| Byte phản hồi và bộ nhớ | Phát hiện khuếch đại sau bước database |
+| Rejected requests by reason | Which limits are hit most often |
+| Depth, node, and total value distributions | Real-world input shapes |
+| Statement ID / query branch | Tie cost back to mappers |
+| Query counts and returned row counts | Spot N+1 or overly broad results |
+| Latency, timeouts, cancellations, errors | Track end-to-end cost |
+| Connection/queue wait times | Separate resource contention from SQL time |
+| Response bytes and memory | Catch post-database amplification |
 
-Không dùng từng giá trị filter làm nhãn metric vì có thể tạo số lượng nhãn rất lớn và chứa dữ liệu nhạy cảm. Nhóm theo use case, loại filter hoặc khoảng kích thước thường phù hợp hơn.
+Never use individual filter values as metric labels, as that explodes label cardinality and can expose sensitive data. Grouping by use case, filter type, or size buckets is usually better.
 
-Giới hạn cần được xem lại khi dữ liệu và chức năng thay đổi. Nới ngưỡng phải đi cùng bằng chứng tải/kế hoạch, không chỉ vì một request cụ thể bị từ chối.
+Limits need review as data and features evolve. Raising thresholds must be backed by load/plan evidence, not merely because one specific request was rejected.
 
-## 20. Những nhầm lẫn thường gặp
+## 20. Common misconceptions
 
-| Nhầm lẫn | Cách hiểu đúng |
+| Misconception | Accurate understanding |
 |---|---|
-| Đã dùng `#{...}` nên query không gây hại | Binding không giới hạn công việc của query hợp lệ |
-| Có LIMIT nên chỉ đọc bấy nhiêu hàng | Sort/aggregate/join có thể xử lý nhiều hơn trước LIMIT |
-| Giới hạn depth là đủ | Còn độ rộng, số giá trị và số quan hệ |
-| Fetch size là trần kết quả | Nó không tự giới hạn tổng số hàng |
-| Dùng cursor thì không cần ngân sách | Vẫn giữ tài nguyên và có chi phí xử lý/truyền dữ liệu |
-| Chia IN thành nhiều query là hết vấn đề | Cần ngân sách tổng số query và thời gian |
-| Timeout nghĩa là database đã dừng ngay | Phụ thuộc driver/database và cơ chế cancel |
-| Input sai thì bỏ filter cho dễ dùng | Có thể làm query rộng hơn hoặc mất ràng buộc |
-| Query chạy nhanh trên dữ liệu mẫu là đủ | Phân bố và quy mô triển khai có thể khác đáng kể |
+| Used `#{...}`, so the query is harmless | Binding does not bound the work of a valid query |
+| Has `LIMIT`, so only that many rows are read | Sort/aggregate/join can process far more before `LIMIT` |
+| Limiting depth is enough | Breadth, value counts, and relation counts still matter |
+| Fetch size caps total results | It does not limit total returned rows |
+| Cursors need no budget | They still hold resources and incur processing/transfer cost |
+| Splitting `IN` into multiple queries solves everything | Total query count and duration budgets are still needed |
+| Timeout means the database stopped immediately | Depends on driver/database and cancellation mechanics |
+| Bad input should drop the filter for usability | Can broaden queries or break constraints |
+| Fast on sample data is good enough | Production distributions and scale can differ drastically |
 
-## 21. Nguyên tắc áp dụng
+## 21. Practical guiding rules
 
-Giới hạn từ lúc nhận đầu vào, trước khi dựng SQL và trước khi phát sinh công việc lớn. Kết hợp các trần về cấu trúc, số tham số, phạm vi dữ liệu, hình dạng kết quả và thực thi thay vì đặt toàn bộ kỳ vọng vào một timeout.
+Enforce bounds upon receiving input, before constructing SQL, and before incurring heavy work. Combine caps on structure, parameter counts, data scope, result shape, and execution instead of placing all hope in a single timeout.
 
-Giữ filter có ngôn ngữ hữu hạn, bind giá trị, giữ quyền bắt buộc ngoài phần tùy chọn và từ chối những yêu cầu vượt hợp đồng. Dùng dữ liệu đại diện cùng kế hoạch thực thi để điều chỉnh giới hạn, rồi kiểm chứng cả việc từ chối sớm lẫn việc thu hồi tài nguyên khi một truy vấn bị dừng.
+Keep filters to a finite language, bind values, keep mandatory authorization outside optional sections, and reject requests violating the contract. Use representative data alongside execution plans to tune limits, and verify both early rejection and resource cleanup when a query is stopped.

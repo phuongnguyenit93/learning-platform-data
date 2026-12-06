@@ -1,23 +1,23 @@
-# Kiểm thử thay đổi liên kết, xóa quan hệ và cập nhật đồng thời
+# Testing Relationship Changes, Edge Deletions, and Concurrent Updates
 
-Trong module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**, ứng dụng Java cần truy cập bốn họ kho dữ liệu NoSQL: MongoDB (document), Redis (key-value), Cassandra (wide-column) và Neo4j (graph). Với Neo4j, một hành động nghiệp vụ thường **không chỉ sửa thuộc tính node** mà còn tạo, thay thế hoặc xóa **relationship** giữa nhiều node. Các thay đổi ấy dễ gây lỗi nếu hai request cùng thao tác, driver retry transaction, hoặc response bị mất sau khi server đã commit.
+In the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module, a Java application accesses four NoSQL database families: MongoDB (document), Redis (key-value), Cassandra (wide-column), and Neo4j (graph). In Neo4j, a business action often **does more than edit node properties**—it creates, replaces, or deletes **relationships** across multiple nodes. Such changes easily break when two requests run concurrently, the driver retries a transaction, or the response is lost after the server commits.
 
-Chương **Java và Neo4j** đặt bài toán thực hành: *Một Order có thể được gán cho Courier, đổi Courier hoặc hủy gán. Làm thế nào chứng minh sau khi nhiều request đồng thời chạy, mỗi Order vẫn có tối đa một liên kết phân công còn hiệu lực, không xóa nhầm Order/Courier và không báo thành công khi transaction chưa chắc chắn?*
+The **Java and Neo4j** chapter frames a practical problem: *An Order can be assigned to a Courier, reassigned to another Courier, or unassigned. How do you prove that after concurrent requests run, each Order still has at most one active assignment link, no Order or Courier node is deleted by mistake, and success is never reported when transaction outcome is uncertain?*
 
-Các mục tiêu:
+Objectives:
 
-1. Phân biệt **node tồn tại**, **relationship tồn tại** và **relationship thuộc đúng tenant/cặp endpoint**.
-2. Biết khi nào dùng `CREATE`, `MERGE`, `MATCH ... DELETE` và vì sao `DETACH DELETE` có hậu quả khác.
-3. Kiểm thử **atomicity, version conflict, lost update, duplicate relationship, lock contention và rollback** bằng Neo4j thật.
-4. Viết code Java Neo4j Driver với `Driver`, `Session`, `executeRead`/`executeWrite`, tham số hóa Cypher và mapping kết quả.
-5. Phân loại **không tìm thấy**, **không có liên kết**, **xung đột**, **lỗi hạ tầng** và **kết quả commit chưa xác định**.
-6. Xác định giới hạn transaction Neo4j khi Order gốc, cache và read models còn tồn tại ở MongoDB, Redis, Cassandra.
+1. Distinguish **node existence**, **relationship existence**, and **a relationship belonging to the proper tenant/endpoint pair**.
+2. Know when to use `CREATE`, `MERGE`, `MATCH ... DELETE`, and why `DETACH DELETE` has very different consequences.
+3. Test **atomicity, version conflicts, lost updates, duplicate relationships, lock contention, and rollbacks** against a real Neo4j server.
+4. Write Neo4j Java Driver code using `Driver`, `Session`, `executeRead`/`executeWrite`, parameterized Cypher, and result mapping.
+5. Classify **not found**, **unlinked**, **conflict**, **infrastructure failure**, and **indeterminate commit outcome**.
+6. Understand Neo4j transaction boundaries when canonical Orders, caches, and read models also live in MongoDB, Redis, and Cassandra.
 
-Bài dùng Neo4j 5.x và Neo4j Java Driver 5.x làm mặt bằng ví dụ, Java 17 cho `record`/text blocks. Cấu hình, tên API và khả năng hỗ trợ ở Neo4j 6.x/driver khác cần đối chiếu phiên bản đang triển khai. Ví dụ `CREATE`, `MERGE`, `DELETE` và ràng buộc schema **chỉ chạy trong database lab cô lập**, tuyệt đối không thử xóa trên production.
+This lesson uses Neo4j 5.x and Neo4j Java Driver 5.x as its baseline, with Java 17 `record` and text blocks. Configuration, API names, and capabilities on Neo4j 6.x or other drivers must be verified against your deployment version. Examples running `CREATE`, `MERGE`, `DELETE`, and schema constraints **must only run in an isolated lab database**—never test deletions against production.
 
-## 1. Xác định invariant trước khi viết Cypher
+## 1. Define Invariants Before Writing Cypher
 
-Giả sử đồ thị:
+Suppose the graph is:
 
 ~~~mermaid
 flowchart LR
@@ -27,30 +27,30 @@ flowchart LR
     R2["Courier rider-2"]
 ~~~
 
-Một số hành động:
+Actions:
 
-- `assign(O-102, rider-2)`: tạo quan hệ phân công nếu Order và Courier đã tồn tại.
-- `reassign(O-101, rider-2)`: xóa liên kết cũ tới rider-1 và tạo liên kết mới tới rider-2 trong **cùng transaction**.
-- `unassign(O-101)`: xóa cạnh `ASSIGNED_TO`, **giữ nguyên hai node**.
-- `confirm(O-101)` đồng thời với `reassign`: nếu hai quyết định cùng phụ thuộc version, cần quản lý xung đột để không ghi đè.
+- `assign(O-102, rider-2)`: create assignment relationship if both Order and Courier exist.
+- `reassign(O-101, rider-2)`: remove the old link to `rider-1` and create the new link to `rider-2` within **the same transaction**.
+- `unassign(O-101)`: delete the `ASSIGNED_TO` edge, **preserving both nodes**.
+- `confirm(O-101)` concurrently with `reassign`: if both decisions depend on version, guard conflicts so neither overwrites the other.
 
-Invariant có thể kiểm chứng:
+Verifiable invariants:
 
-| Mã | Quy tắc |
+| Code | Rule |
 | --- | --- |
-| **I1 – Identity** | Trong một tenant có tối đa một node Order theo `(tenantId, orderId)` và một Courier theo `(tenantId, courierId)` |
-| **I2 – Cardinality** | Một Order có **0 hoặc 1** quan hệ `ASSIGNED_TO` còn hiệu lực |
-| **I3 – Authorization** | Chỉ Order/Courier được phép trong cùng tenant mới có thể liên kết; caller không được ghi vào tenant khác |
-| **I4 – Conditional change** | Khi request mang `expectedVersion`, chỉ state chưa bị thay đổi mới được commit; request khác nhận conflict |
-| **I5 – Idempotency** | Cùng một `operationId` và payload không tạo thêm quyết định/link khi retry |
-| **I6 – Deletion scope** | Hủy gán chỉ xóa cạnh được chỉ định, không xóa node Order/Courier hoặc relationship không liên quan |
-| **I7 – Durable outcome** | Không coi timeout là chắc chắn rollback; phải có phương án kiểm tra quyết định đã commit |
+| **I1 – Identity** | Within a tenant, at most one Order node per `(tenantId, orderId)` and one Courier per `(tenantId, courierId)` |
+| **I2 – Cardinality** | An Order has **0 or 1** active `ASSIGNED_TO` relationship |
+| **I3 – Authorization** | Only an Order and Courier permitted within the same tenant can be linked; callers cannot write across tenants |
+| **I4 – Conditional change** | When a request supplies `expectedVersion`, only unchanged state commits; competing requests receive conflict |
+| **I5 – Idempotency** | Retrying the same `operationId` and payload creates no duplicate decisions or links |
+| **I6 – Deletion scope** | Unassigning deletes only the targeted edge, never deleting Order/Courier nodes or unrelated edges |
+| **I7 – Durable outcome** | Never treat a timeout as a guaranteed rollback; provide a path to verify committed decisions |
 
-**Không phải mọi invariant được Neo4j bảo vệ bằng một câu `MERGE`.** Cần thiết kế schema, transaction boundary, thứ tự lock, ID nghiệp vụ và kiểm thử concurrency.
+**Not every invariant is enforced in Neo4j by a single `MERGE`.** You must design schemas, transaction boundaries, lock ordering, business IDs, and concurrency tests.
 
-### 1.1. Quan hệ vắng mặt có thể hoàn toàn hợp lệ
+### 1.1. A Missing Relationship Can Be Completely Valid
 
-Order chưa được gán không phải Order bị mất:
+An unassigned Order is not a missing Order:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId, orderId: $orderId})
@@ -60,23 +60,23 @@ RETURN o.orderId AS orderId,
        c.courierId AS courierId;
 ~~~
 
-Nếu O-102 tồn tại nhưng chưa gán, truy vấn trả **một hàng** với `assigned=false`, `courierId=null`. Nếu Order gốc không tồn tại, `MATCH` đầu trả **0 hàng**. Java không được gộp hai kết quả thành “không tìm thấy đơn”.
+If O-102 exists unassigned, this returns **one row** with `assigned=false`, `courierId=null`. If the Order itself does not exist, the initial `MATCH` produces **0 rows**. Java must never collapse both into "order not found."
 
-### 1.2. Relationship là thực thể có danh tính riêng
+### 1.2. A Relationship Has Its Own Identity
 
-Hai cạnh cùng loại giữa cùng hai node là hai relationship khác nhau nếu được tạo bằng hai lệnh `CREATE`. Cạnh có thể có property như `assignmentId`, `operationId`, `assignedAt`, `status`. Việc xóa một cạnh không giống đặt property của Order về `null`, và cũng không tự xóa Courier.
+Two edges of the same type between the same two nodes are distinct relationships if created by two `CREATE` statements. An edge can hold properties like `assignmentId`, `operationId`, `assignedAt`, and `status`. Deleting an edge is not the same as setting an Order property to `null`, nor does it delete the Courier.
 
-Nếu lựa chọn chỉ giữ **một liên kết hiện hành**, mô hình có thể là:
+If keeping only **one active link**, the pattern may be:
 
 ~~~text
 (o:Order)-[:ASSIGNED_TO {assignmentId, operationId, assignedAt}]->(c:Courier)
 ~~~
 
-Lịch sử phân công cần tồn tại lâu có thể được lưu ở **event/AssignmentHistory nodes riêng** hoặc một kho audit có thẩm quyền, không cố giữ toàn bộ cạnh cũ như `ASSIGNED_TO` đang hiệu lực.
+Long-term assignment history can live in **separate event/`AssignmentHistory` nodes** or an authoritative audit store rather than keeping old edges as active `ASSIGNED_TO` links.
 
-## 2. Chuẩn bị fixture và constraint trong database test
+## 2. Preparing Fixtures and Constraints in a Test Database
 
-Trong Neo4j database riêng cho bài học:
+In a dedicated Neo4j database for this lesson:
 
 ~~~cypher
 CREATE CONSTRAINT order_identity IF NOT EXISTS
@@ -92,9 +92,9 @@ FOR (d:AssignmentDecision)
 REQUIRE (d.tenantId, d.operationId) IS UNIQUE;
 ~~~
 
-Constraint uniqueness trên identity giúp ngăn tạo nhiều Order/Courier/Decision với **cặp khóa nghiệp vụ** giống nhau. Tuy nhiên **uniqueness không đồng nghĩa mọi node đều bắt buộc có hai property**; nếu cần property existence, tìm hiểu constraint phù hợp edition/version. Và unique property của relationship, nếu được hỗ trợ, **không tự biểu diễn constraint “mỗi Order có đúng một outgoing ASSIGNED_TO” theo endpoint**.
+Identity uniqueness constraints prevent creating duplicate Orders, Couriers, or Decisions with matching **business-key pairs**. Still, **uniqueness does not force every node to possess both properties**; if property existence is needed, check existence/node-key constraints supported by your edition/version. Furthermore, even if relationship property uniqueness is supported, it **does not natively enforce "each Order has at most one outgoing ASSIGNED_TO"** across endpoints.
 
-Fixture khởi đầu:
+Initial fixture:
 
 ~~~cypher
 CREATE
@@ -118,25 +118,25 @@ CREATE
   }]->(r1);
 ~~~
 
-Fixture cần seed **một lần cho test-run**, dùng database/test namespace riêng, dọn đúng các node có `testRunId` hoặc tạo database/container mới. Không chạy `MATCH (n) DETACH DELETE n` trong database chia sẻ của nhóm hay production.
+Seed the fixture **once per test run** in an isolated database/namespace, cleaning only nodes tagged with `testRunId` or spinning up a fresh database/container. Never run `MATCH (n) DETACH DELETE n` on a shared team database or production.
 
-### 2.1. Các trường hợp test cần có
+### 2.1. Essential Test Cases
 
-| Đối tượng | Dữ liệu ban đầu | Ý định |
+| Subject | Initial State | Intent |
 | --- | --- | --- |
-| O-101 | Có một `ASSIGNED_TO -> rider-1` | Reassign, unassign, concurrent writes |
-| O-102 | Không có `ASSIGNED_TO` | Assign, kiểm tra empty relationship |
-| O-missing | Không có Order | Phân biệt NotFound |
-| rider-2 | Courier tồn tại, cùng tenant | Gán hợp lệ |
-| rider-missing | Không có Courier | Kiểm tra rollback khi endpoint không tồn tại |
-| rider-cross-tenant | Courier tồn tại tenant khác | Kiểm tra authorization và tenant scope |
-| O-duplicate-edge | Hai cạnh `ASSIGNED_TO` được tạo có chủ ý trong fixture lỗi | Kiểm tra data integrity và remediation |
+| O-101 | Has one `ASSIGNED_TO -> rider-1` | Reassign, unassign, concurrent writes |
+| O-102 | No `ASSIGNED_TO` | Assign, test empty relationship |
+| O-missing | Order absent | Verify NotFound distinction |
+| rider-2 | Courier exists, same tenant | Valid assignment |
+| rider-missing | Courier absent | Verify rollback when endpoint is missing |
+| rider-cross-tenant | Courier exists in another tenant | Verify authorization and tenant isolation |
+| O-duplicate-edge | Two `ASSIGNED_TO` edges seeded intentionally in broken fixture | Test data integrity checks and remediation |
 
-Với các test khác nhau, nên dùng **database/container sạch** hoặc reset fixture theo ID riêng để tránh kết quả phụ thuộc test order.
+Keep tests isolated in **clean databases/containers** or distinct per-test IDs so results never depend on test execution order.
 
-## 3. Driver và ranh giới transaction trong Java
+## 3. Driver and Transaction Boundaries in Java
 
-Neo4j Java Driver cung cấp `Driver` dùng lâu, `Session` cho đơn vị công việc và `TransactionContext` bên trong managed transaction:
+The Neo4j Java Driver provides a long-lived `Driver`, `Session` per unit of work, and `TransactionContext` inside managed transactions:
 
 ~~~java
 import org.neo4j.driver.AuthTokens;
@@ -167,9 +167,9 @@ public final class Neo4jConnectionExample {
 }
 ~~~
 
-`Driver` nên được tạo một lần theo ứng dụng, chia sẻ theo contract thread-safety; `Session` **không** nên chia sẻ đồng thời giữa nhiều request. Trong production phải quản lý encryption/TLS, authentication, routing URI, pool, timeouts và session lifecycle theo topology. Ví dụ trên chỉ có tác dụng giới thiệu API.
+`Driver` should be created once per application lifecycle and shared per its thread-safety contract; `Session` **must not** be shared concurrently across requests. In production, manage encryption/TLS, authentication, routing URIs, pools, timeouts, and session lifecycles per topology. The snippet above only introduces the API.
 
-### 3.1. `executeRead` và `executeWrite`
+### 3.1. `executeRead` and `executeWrite`
 
 ~~~java
 try (Session session =
@@ -185,25 +185,25 @@ try (Session session =
 }
 ~~~
 
-Đoạn này giả định **Order tồn tại và `status` không null**. Với API thông thường, nên dùng `hasNext()` để phân biệt NotFound thay vì `single()` bắt exception làm control flow. `executeRead` là managed **read transaction**; `executeWrite` cho thao tác ghi. Driver có thể **chạy lại callback** khi gặp lỗi tạm thời được phân loại phù hợp, nên callback cần retry-safe và **không gửi email, thanh toán hoặc thay đổi trạng thái Java bên ngoài Neo4j** một cách không chống lặp.
+This assumes **Order exists and `status` is non-null**. In normal APIs, check `hasNext()` to separate NotFound rather than catching exceptions from `single()` for control flow. `executeRead` runs a managed **read transaction**; `executeWrite` handles writes. Because the driver may **re-invoke callbacks** on eligible transient failures, callbacks must be retry-safe and **never send emails, process payments, or mutate non-idempotent Java state outside Neo4j**.
 
-### 3.2. Đặt mọi bước thay đổi liên kết trong cùng transaction
+### 3.2. Put All Link-Change Steps Inside One Transaction
 
-Không nên:
+Avoid:
 
 ~~~java
-// Hai transaction độc lập, có khoảng trống và partial outcome:
+// Two separate transactions leaving a gap and partial outcome:
 deleteOldAssignmentInNeo4j(orderId);
 createNewAssignmentInNeo4j(orderId, courierId);
 ~~~
 
-Nếu ứng dụng crash sau câu đầu, Order chưa được gán; nếu thread khác tạo link giữa hai câu, request sau có thể tạo hai link. **Cùng một managed write transaction** đảm bảo các thay đổi Neo4j thuộc transaction đó commit hoặc rollback cùng nhau theo ngữ nghĩa database, với điều kiện code thực sự chạy trong cùng `tx`.
+If the app crashes after the first call, the Order is left unassigned; if another thread creates a link in between, the second call can leave two links. **One managed write transaction** ensures all Neo4j mutations in that transaction commit or roll back atomically—provided all statements actually execute inside the same `tx`.
 
-Không nhầm với transaction **xuyên MongoDB/Redis/Cassandra/Neo4j**: Neo4j transaction không tự bao bọc những hệ khác.
+Do not confuse this with a transaction **spanning MongoDB/Redis/Cassandra/Neo4j**: Neo4j transactions never wrap external stores.
 
-## 4. Tạo liên kết: `CREATE`, `MERGE` và điều kiện endpoint
+## 4. Creating Links: `CREATE`, `MERGE`, and Endpoint Conditions
 
-Muốn gán O-102 cho rider-2, cần tìm đúng **hai node** trước khi tạo cạnh:
+To assign O-102 to rider-2, match both **exact nodes** before creating the edge:
 
 ~~~cypher
 MATCH (o:Order {
@@ -221,21 +221,21 @@ RETURN o.orderId AS orderId,
        c.courierId AS courierId;
 ~~~
 
-Nếu Order hoặc Courier không tồn tại, một trong hai `MATCH` không sinh hàng và `CREATE` không chạy. **Không dùng `MERGE` lên cả mẫu node–relationship khi không muốn tự tạo Order/Courier**. Phần identity phải đến từ source/business validation, không tự suy ra từ tên parameter.
+If either Order or Courier is absent, one `MATCH` yields zero rows and `CREATE` does not run. **Never use `MERGE` across the whole node–relationship pattern when you do not want to implicitly create missing Orders/Couriers.** Identities must come from authoritative source/business validation, never synthesized from parameters.
 
-### 4.1. Vì sao `CREATE` đơn giản chưa đủ?
+### 4.1. Why Plain `CREATE` Is Insufficient
 
 ~~~text
 Request A: MATCH O-102, MATCH rider-2 -> CREATE edge A
 Request B: MATCH O-102, MATCH rider-2 -> CREATE edge B
 
-Có thể có hai cạnh ASSIGNED_TO riêng biệt
-giữa cùng Order và Courier.
+Two separate ASSIGNED_TO edges can exist
+between the same Order and Courier.
 ~~~
 
-`CREATE` luôn có ý định tạo entity mới. Nếu I2 yêu cầu mỗi Order tối đa một phân công, phải bảo vệ bằng **serialization/locking và kiểm tra state trong transaction**, chứ không dùng câu CREATE thiếu điều kiện rồi hy vọng server loại duplicate.
+`CREATE` always intends to create a new edge. If invariant I2 requires at most one assignment per Order, enforce **serialization/locking and state checks inside the transaction** rather than running unguarded `CREATE` hoping the server prevents duplicates.
 
-### 4.2. MERGE có ích cho retry, nhưng có giới hạn concurrency
+### 4.2. MERGE Helps on Retries, but Has Concurrency Limits
 
 ~~~cypher
 MATCH (o:Order {
@@ -250,13 +250,13 @@ ON CREATE SET r.assignmentId = $assignmentId,
 RETURN r.assignmentId AS assignmentId;
 ~~~
 
-`MERGE` tìm mẫu phù hợp hoặc tạo nếu không có. Khi chạy **tuần tự**, lặp lại cùng pattern thường không tạo cạnh mới. Nhưng **không tự giả định MERGE trên relationship bảo đảm uniqueness theo endpoint dưới mọi cuộc đua** nếu không có constraint phù hợp và transaction/lock bảo vệ.
+`MERGE` matches a pattern or creates it if absent. Run **sequentially**, repeating the same pattern avoids creating duplicate edges. Still, **never assume `MERGE` on a relationship guarantees endpoint uniqueness under every race** without supporting constraints and transaction/lock guards.
 
-Nếu một Order đã có link tới rider-1, `MERGE` mới tới rider-2 vẫn có thể tạo **thêm** link, vì nó chỉ kiểm tra pattern tới rider-2, không kiểm tra I2 trên **toàn bộ tập outgoing ASSIGNED_TO**.
+If an Order already links to `rider-1`, a new `MERGE` to `rider-2` will still create an **additional** link, because it checks only the pattern to `rider-2`, not invariant I2 across **all outgoing `ASSIGNED_TO` links**.
 
-### 4.3. Đừng đưa dữ liệu thay đổi vào pattern MERGE nếu muốn idempotency
+### 4.3. Never Put Changing Values Inside a MERGE Pattern When Seeking Idempotency
 
-Không nên:
+Avoid:
 
 ~~~cypher
 MERGE (o)-[:ASSIGNED_TO {
@@ -265,11 +265,11 @@ MERGE (o)-[:ASSIGNED_TO {
 }]->(c);
 ~~~
 
-Giá trị `randomUUID()` và `datetime()` thay đổi giữa các lần chạy, khiến pattern không còn giống nhau. Nếu cần `MERGE`, dùng **business identity ổn định** làm phần match, và chỉ gán thời gian/ID ở `ON CREATE SET`. Với workflow có thay đổi Courier và invariant một link, `MERGE` đơn lẻ vẫn chưa đủ.
+`randomUUID()` and `datetime()` differ on every run, so the pattern never matches prior runs. When using `MERGE`, match strictly on **stable business identity** and set timestamps/IDs in `ON CREATE SET`. Even then, for workflows reassigning Couriers under a single-link invariant, `MERGE` alone is insufficient.
 
-## 5. Xóa relationship mà không xóa node
+## 5. Deleting a Relationship Without Deleting Nodes
 
-Muốn bỏ phân công O-101 cho rider-1:
+To unassign O-101 from rider-1:
 
 ~~~cypher
 MATCH (o:Order {
@@ -280,9 +280,9 @@ MATCH (o:Order {
 DELETE r;
 ~~~
 
-`DELETE r` chỉ xóa relationship đang match. Order `o` và Courier `c` vẫn tồn tại. Nhưng một query chỉ có `MATCH ... DELETE r` sẽ **không trả thông tin rõ ràng** nếu không có relationship, và cũng không tự phân biệt Order không có với Courier không có.
+`DELETE r` removes only the matched relationship. Order `o` and Courier `c` remain intact. However, a bare `MATCH ... DELETE r` **gives no clear signal** when the relationship is absent, nor distinguishes a missing Order from a missing Courier.
 
-### 5.1. Phân biệt node gốc vắng và edge vắng
+### 5.1. Separating Missing Root Node from Missing Edge
 
 ~~~cypher
 MATCH (o:Order {
@@ -297,11 +297,11 @@ RETURN o.orderId AS orderId,
        size(edges) AS deletedEdges;
 ~~~
 
-Với Order tồn tại nhưng không có cạnh tới Courier được chỉ định, `collect(null)` tạo `[]`, `FOREACH` không xóa gì và câu query vẫn trả **một hàng `deletedEdges=0`**. Nếu Order không tồn tại, `MATCH` gốc tạo **0 hàng**. Nếu bị tạo nhầm hai cạnh trùng tới cùng Courier, lệnh có thể xóa cả hai và trả `deletedEdges=2`.
+When the Order exists without an edge to that Courier, `collect(null)` produces `[]`, `FOREACH` deletes nothing, and the query still returns **one row with `deletedEdges=0`**. If the Order does not exist, the leading `MATCH` yields **0 rows**. If two duplicate edges to that Courier existed erroneously, both are deleted and `deletedEdges=2` returns.
 
-Đây là dạng **idempotent unlink theo state cuối** khi business contract là “sau lời gọi, không tồn tại link từ Order đến Courier này”. Tuy nhiên nếu contract là “chỉ người đang được phân công mới được hủy” hoặc cần điều kiện version, việc trả thành công ở `deletedEdges=0` có thể sai. Phải định nghĩa rõ zero-edge là **no-op**, **AlreadyUnassigned**, **Conflict** hay **IntegrityError**.
+This expresses **state-idempotent unlinking** when the business contract is "afterward, no link exists from this Order to this Courier." If the contract says "only the currently assigned courier may unassign" or enforces versioning, returning success on `deletedEdges=0` can be wrong. Define explicitly whether zero edges means **no-op**, **AlreadyUnassigned**, **Conflict**, or **IntegrityError**.
 
-### 5.2. Java đọc kết quả xóa
+### 5.2. Reading Deletion Outcomes in Java
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -341,13 +341,13 @@ OptionalLong unlinkCourier(
 }
 ~~~
 
-Trong ví dụ, `OptionalLong.empty()` nghĩa là **không tìm được Order theo tenant + ID**, còn `OptionalLong.of(0)` nghĩa là **Order có nhưng không tìm thấy cạnh được chỉ định**. **Không** dùng `OptionalLong.of(0)` để biểu diễn lỗi Neo4j: exception phải được giữ lại và phân loại.
+In this example, `OptionalLong.empty()` means **Order not found for tenant + ID**, while `OptionalLong.of(0)` means **Order exists, target edge absent**. **Never** use `OptionalLong.of(0)` to hide Neo4j exceptions: exceptions must propagate and be classified.
 
-**Giới hạn quan trọng:** ví dụ minh họa semantics xóa idempotent, **không** bảo vệ version hoặc serialization với một thao tác gán cạnh đồng thời. Nếu I2/I4 cần đúng khi race giữa `unlink` và `assign`, cả hai đường phải dùng **cùng giao thức khóa/version** ở mục sau.
+**Important limitation:** this example illustrates idempotent edge deletion only; it **does not** enforce versioning or serialization against concurrent assignment writes. If I2/I4 must hold during races between `unlink` and `assign`, both paths must follow the **same locking/versioning protocol** shown next.
 
-### 5.3. Counters từ summary và phạm vi của chúng
+### 5.3. Summary Counters and Their Scope
 
-Neo4j Driver có `ResultSummary.counters()`; sau khi consume kết quả, có thể xem `relationshipsDeleted()`, `relationshipsCreated()`, `nodesDeleted()`, `propertiesSet()`.
+The Neo4j Driver provides `ResultSummary.counters()`; after consuming results, you can inspect `relationshipsDeleted()`, `relationshipsCreated()`, `nodesDeleted()`, and `propertiesSet()`.
 
 ~~~java
 var summary = tx.run("""
@@ -361,9 +361,9 @@ var summary = tx.run("""
 int removed = summary.counters().relationshipsDeleted();
 ~~~
 
-Counters phản ánh thao tác database được thực thi trong query, **không tự chứng minh nghiệp vụ thành công**: `removed=0` có thể vì Order không tồn tại hoặc đã không có cạnh. Với nhiều statement trong một transaction, counters của một statement cũng không phải thống kê mọi statement khác. Nếu transaction sau đó rollback, không được coi counter đã thấy là tác động đã commit.
+Counters reflect database work done by that statement, **not business success by themselves**: `removed=0` might mean the Order did not exist or had no edge. In multi-statement transactions, one statement's counters do not summarize other statements, and if the transaction subsequently rolls back, observed counters never persisted.
 
-### 5.4. `DELETE` và `DETACH DELETE` rất khác
+### 5.4. `DELETE` and `DETACH DELETE` Are Very Different
 
 ~~~cypher
 MATCH (o:Order {
@@ -372,37 +372,37 @@ MATCH (o:Order {
 DETACH DELETE o;
 ~~~
 
-`DETACH DELETE o` **xóa cả node Order và mọi relationship nối với node**. Nó **không tương đương** với bỏ phân công. Với API `DELETE /orders/{id}/assignment`, dùng `DELETE relationship`, không `DETACH DELETE Order`. Việc xóa Order gốc thường còn liên quan retention, audit, customer graph, đồng bộ projection và quyền truy cập riêng.
+`DETACH DELETE o` **deletes both the Order node and every relationship attached to it**. It is **not equivalent** to unassigning a courier. For `DELETE /orders/{id}/assignment`, use `DELETE relationship`, never `DETACH DELETE Order`. Deleting an Order involves retention, audits, customer graphs, projection sync, and separate permissions.
 
-### 5.5. Không dùng internal ID làm identity API
+### 5.5. Never Use Internal IDs as API Identities
 
-Neo4j có `elementId(r)` để tham chiếu thực thể trong phạm vi semantics được hỗ trợ, nhưng **không coi nó là khóa nghiệp vụ bền vững vĩnh viễn** qua mọi migration/recreate. Dùng `assignmentId` riêng hoặc cặp `(tenantId, operationId)` cùng constraint/logic ownership thích hợp khi muốn thực hiện xóa có mục tiêu.
+Neo4j provides `elementId(r)` for entity references within supported semantics, yet **never treat it as a permanent business key** across migrations or recreates. Use an explicit `assignmentId` or `(tenantId, operationId)` backed by constraints/ownership checks for targeted deletions.
 
-Nếu một Order có nhiều lịch sử phân công, chỉ `MATCH (o)-[r:ASSIGNED_TO]->() DELETE r` sẽ xóa tất cả relationship cùng loại. Điều đó chỉ đúng khi design định nghĩa tất cả `ASSIGNED_TO` là liên kết **hiện hành** cần thay thế. Audit/history phải lưu loại node/edge khác hoặc nguồn event riêng.
+If an Order kept historical assignments as `ASSIGNED_TO`, running `MATCH (o)-[r:ASSIGNED_TO]->() DELETE r` wipes all of them. That is only valid when the design defines `ASSIGNED_TO` strictly as the **active** link to replace; audit history belongs in separate node/edge types or an event store.
 
-## 6. Cập nhật đồng thời: vì sao đọc rồi ghi dễ mất quyết định
+## 6. Concurrent Updates: Why Read-Then-Write Loses Decisions
 
-Giả sử Order O-101 có `version=0` và đang gán rider-1:
+Suppose Order O-101 has `version=0` and is assigned to `rider-1`:
 
 ~~~text
 Request A                          Request B
 GET current Courier = rider-1      GET current Courier = rider-1
-muốn rider-2                       muốn rider-3
+wants rider-2                      wants rider-3
 DELETE old; CREATE rider-2         DELETE old; CREATE rider-3
 
-Kết quả có thể là:
-  - Rider-2 hoặc Rider-3 bị ghi đè theo thứ tự khó đoán.
-  - Hai cạnh ASSIGNED_TO tồn tại nếu các transaction không bảo vệ I2.
-  - Một request thông báo thành công dù quyết định đã bị thay đổi.
+Possible outcomes:
+  - Rider-2 or Rider-3 gets overwritten unpredictably.
+  - Two ASSIGNED_TO edges exist if transactions fail to enforce I2.
+  - One request reports success even though its decision was overwritten.
 ~~~
 
-Tách “đọc relation hiện tại” và “thay relation” thành hai transaction làm tăng khoảng race. Kể cả đặt hai thao tác trong một transaction, **nếu không có một điểm serialize rõ giữa những writers**, hai transaction có thể cùng đọc snapshot/điều kiện trước khi cạnh được tạo. Phải thiết kế giao thức concurrency, không dựa vào thứ tự HTTP response.
+Splitting "read current relation" and "replace relation" across two transactions widens the race window. Even within one transaction, **without an explicit serialization point across writers**, two transactions can evaluate predicates against concurrent state before edges are created. Design a concurrency protocol rather than trusting HTTP response arrival order.
 
-### 6.1. Optimistic concurrency bằng version nghiệp vụ
+### 6.1. Optimistic Concurrency via Business Version
 
-Mỗi request gửi `expectedVersion` của Order. Yêu cầu: **chỉ một request dùng version 0 có thể tạo version 1**; request còn lại nhận conflict và phải quyết định lại theo state mới.
+Each request supplies the Order's `expectedVersion`. Requirement: **only one request presenting version 0 may advance to version 1**; the loser receives a conflict and re-evaluates against fresh state.
 
-Sơ đồ:
+Flow:
 
 ~~~text
 Order O-101 / version=0
@@ -411,19 +411,19 @@ Order O-101 / version=0
         |
         +--> Request B(expected=0, rider-3)
 
-Neo4j transaction A/B serialize mutation trên cùng Order
+Neo4j transactions A/B serialize mutations on the same Order
         |
-        +--> Một transaction thấy version mới = 1 -> commit
+        +--> One transaction observes new version = 1 -> commit
         |
-        +--> Transaction còn lại thấy version khác 1
+        +--> Other transaction observes version != 1
                    -> throw conflict -> rollback
 ~~~
 
-Một `MATCH (o) WHERE o.version = $expected SET ...` đơn thuần có thể **không đủ làm bằng chứng CAS** nếu predicate đã được đánh giá trước khi writer khác cập nhật và query không có bảo đảm revalidation/lock phù hợp. Khi tính đúng đắn phụ thuộc race, cần hiểu **khi nào lock được lấy**, thực hiện kiểm tra sau điểm serialize và test với Neo4j version thực.
+A bare `MATCH (o) WHERE o.version = $expected SET ...` may **fail as an atomic CAS proof** if the predicate evaluated before another writer committed without lock-revalidation guarantees. When correctness depends on races, know **when locks are acquired**, verify conditions after serialization, and test on your real Neo4j version.
 
-### 6.2. Neo4j write lock trên Order làm điểm serialize
+### 6.2. Neo4j Write Lock on Order as the Serialization Point
 
-Một kỹ thuật minh họa với Neo4j 5 là **tăng version của chính node Order ngay khi bắt đầu transaction**:
+An illustrative technique in Neo4j 5 is **incrementing the Order node's version right at the start of the transaction**:
 
 ~~~cypher
 MATCH (o:Order {
@@ -433,34 +433,34 @@ SET o.version = o.version + 1
 RETURN o.version AS newVersion;
 ~~~
 
-Biểu thức `SET o.version = o.version + 1` là cập nhật phụ thuộc giá trị hiện hành của **cùng property**, cần cơ chế write lock của Neo4j để tránh lost update. Transaction giữ lock ghi phù hợp cho tới khi commit/rollback. Với hai writers cùng Order, các phép tăng version được tuần tự hóa theo khả năng locking của server; khi writer thứ hai quan sát version mới sau khi chờ, nó biết snapshot mong đợi đã cũ.
+`SET o.version = o.version + 1` mutates the property based on its current value, acquiring Neo4j's node write lock to prevent lost updates. The transaction holds that write lock until commit/rollback. For two writers targeting the same Order, version increments serialize per server locking; once the second writer acquires the lock and reads the incremented version, it detects its expected snapshot is stale.
 
-Đây là **bước lấy lock kèm thay đổi thật**, không phải câu `MATCH` giả làm lock. Nó chỉ phù hợp khi:
+This is a **real lock-acquiring mutation**, not a dummy `MATCH`. It is only valid when:
 
-1. `version` tồn tại và là integer hợp lệ trên mọi Order được phép ghi.
-2. **Mọi đường sửa assignment cần cùng invariant** cũng đi qua điểm serialize này hoặc tương đương.
-3. So sánh version xảy ra **bên trong cùng transaction, sau khi write đã lấy lock**.
-4. Nếu version sai, code **throw exception để rollback cả phép tăng**; không return bình thường khiến version bị tăng dù không có assignment nào thành công.
-5. Các request khác sửa `status`/liên kết mà không theo giao thức vẫn có thể phá quy tắc, nên cần thống nhất ownership.
+1. `version` exists as a valid integer on every writable Order.
+2. **All write paths modifying assignments under the same invariant** pass through this serialization point (or an equivalent one).
+3. Version comparison happens **inside the same transaction, after the write acquired the lock**.
+4. On version mismatch, the code **throws an exception to roll back the increment**, never returning normally with a bumped version despite a failed assignment.
+5. Other paths updating `status`/links without following the protocol would still break rules, so unify ownership.
 
-**Không** thay kỹ thuật này bằng `SET o.version = $expectedVersion + 1` không dựa trên trạng thái hiện hành rồi coi đó là atomic CAS. Mục tiêu là serialize writes bằng chính node được bảo vệ, sau đó xác minh điều kiện trước khi quyết định.
+**Never** replace this with `SET o.version = $expectedVersion + 1` independent of current state and call it atomic CAS. The point is serializing writes on the guarded node first, then verifying conditions before proceeding.
 
-### 6.3. Vì sao rollback bắt buộc khi mismatch?
+### 6.3. Why Rollback Is Mandatory on Mismatch
 
 ~~~text
 Node version=5, client expectedVersion=3
-SET o.version = o.version + 1 -> version=6 (giữ write lock)
+SET o.version = o.version + 1 -> version=6 (holds write lock)
 6 != 3 + 1
 
-Nếu callback return bình thường -> commit version=6 (SAI).
-Nếu callback THROW -> rollback, version vẫn 5 (ĐÚNG).
+If callback returns normally -> commits version=6 (WRONG).
+If callback THROWS -> rolls back, version stays 5 (RIGHT).
 ~~~
 
-Tương tự, nếu Courier đích không tồn tại, toàn bộ transaction cần rollback version bump và mọi cạnh đã thay đổi. Đây là lý do cần transaction thật, không chạy từng câu qua `session.run` auto-commit rời rạc.
+Likewise, if the target Courier does not exist, the entire transaction must roll back the version bump and any intermediate edge edits. That is why a real multi-step transaction is mandatory—never separate `session.run` auto-commit calls.
 
-## 7. Thay thế liên kết cũ và tạo liên kết mới như một quyết định
+## 7. Deleting Old Links and Creating the New Link as One Decision
 
-Sau khi đã có write lock trên Order và xác minh version, một câu Cypher có thể xóa mọi cạnh `ASSIGNED_TO` hiện hành rồi tạo một cạnh mới:
+After holding the write lock on Order and verifying version, Cypher can remove any existing `ASSIGNED_TO` edges and create the new one:
 
 ~~~cypher
 MATCH (o:Order {
@@ -483,34 +483,34 @@ RETURN o.orderId AS orderId,
        size(oldEdges) AS removedPreviousLinks;
 ~~~
 
-`OPTIONAL MATCH` giữ Order khi chưa có cạnh; `collect(old)` tạo `[]` và `FOREACH` không xóa gì. Nếu Order có hai cạnh lỗi, câu query xóa cả hai trước khi tạo cạnh mới; **ghi nhận/cảnh báo việc phát hiện 2 cạnh** nếu đó là vi phạm dữ liệu cần audit.
+`OPTIONAL MATCH` preserves the Order when no edge exists; `collect(old)` evaluates to `[]` and `FOREACH` deletes nothing. If the Order had two erroneous edges, both are removed before creating the new edge; **log/alert if `removedPreviousLinks > 1`** since that indicates prior data corruption requiring audit.
 
-**Chú ý:** `OPTIONAL MATCH (o)-[old:ASSIGNED_TO]->()` xóa **mọi** ASSIGNED_TO outgoing, kể cả cạnh trỏ vào node không phải Courier. Đây là một lựa chọn cleanup có chủ ý khi invariant quy định mọi outgoing ASSIGNED_TO của Order là phân công hiện hành; nếu muốn chỉ xóa một loại cạnh hợp lệ, thêm target label và điều kiện theo business schema, đồng thời có cách phát hiện cạnh bất thường.
+**Note:** `OPTIONAL MATCH (o)-[old:ASSIGNED_TO]->()` removes **all** outgoing `ASSIGNED_TO` edges, even if one pointed to a non-Courier node. That is an intentional cleanup choice when the invariant says all outgoing `ASSIGNED_TO` links from an Order represent active assignments; to target only valid types, add the target label and schema conditions while flagging unexpected edges.
 
-### 7.1. Cùng transaction: không có trạng thái “xóa xong nhưng chưa tạo” được commit
+### 7.1. Same Transaction: Never Commit "Deleted Old, Failed to Create New"
 
 ~~~text
 BEGIN transaction
   update/lock Order version
   verify expectedVersion
-  MATCH Courier đích
+  MATCH target Courier
   DELETE old relationship(s)
   CREATE new relationship
-  verify exactly one created and requested target
+  verify exactly one created to requested target
 COMMIT
 ~~~
 
-Nếu query xóa đã chạy nhưng việc tạo mới lỗi hoặc exception được ném trước commit, toàn bộ các thay đổi trong **transaction Neo4j** phải rollback. Nếu client tự tạo hai auto-commit transactions riêng, ranh giới này không còn.
+If the delete ran yet creation failed or an exception was thrown before commit, all changes in the **Neo4j transaction** roll back together. Two separate auto-commit calls destroy that boundary.
 
-### 7.2. Không gửi email/payment trong callback
+### 7.2. Never Send Emails or Process Payments Inside Callbacks
 
-`executeWrite` managed transaction có thể retry callback khi có transient error. Nếu lambda vừa tạo edge vừa gửi thông báo qua HTTP tới bên ngoài, callback chạy lại có thể gửi nhiều lần; nếu transaction cuối rollback, thông báo đã gửi không tự bị thu hồi.
+`executeWrite` managed transactions may retry callbacks on transient errors. If the lambda both creates an edge and makes an HTTP notification call, a retry sends it twice; if the final attempt rolls back, the sent notification cannot be recalled.
 
-Nên commit quyết định Neo4j trước (hoặc ghi outbox phù hợp với nguồn có thẩm quyền), rồi phát event/side effect theo `operationId` với consumer idempotent. **Neo4j commit không tự commit cùng MongoDB/Redis/Cassandra**.
+Commit the Neo4j decision first (or write an outbox record per the authoritative source), then emit events/side effects keyed by `operationId` to idempotent consumers. **Neo4j commits never commit MongoDB/Redis/Cassandra together.**
 
-## 8. Java Driver: triển khai reassign có khóa version trong transaction
+## 8. Java Driver: Implementing Reassign with In-Transaction Version Locking
 
-Ví dụ adapter sau dùng **một write transaction** gồm: tăng version để serialize writers, so sánh version sau khi có lock, kiểm tra Courier, xóa các liên kết cũ, tạo một liên kết mới và lưu `AssignmentDecision` có `operationId` trong **cùng transaction Neo4j**.
+This adapter runs inside **one write transaction**: bumping version to serialize writers, checking version post-lock, locating Courier, deleting old links, creating the new link, and persisting `AssignmentDecision` with `operationId` in **the same Neo4j transaction**.
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -576,7 +576,7 @@ final class Neo4jAssignmentAdapter {
                 }
                 long afterLock = locked.single().get("version").asLong();
                 if (afterLock != wantedVersion) {
-                    // Transaction PHẢI rollback version bump.
+                    // Transaction MUST roll back the version bump.
                     throw new IllegalStateException("VERSION_CONFLICT");
                 }
 
@@ -611,8 +611,8 @@ final class Neo4jAssignmentAdapter {
                     """, args);
 
                 if (!changed.hasNext()) {
-                    // Cả version increment và các thay đổi khác
-                    // phải rollback khi Courier không tìm thấy.
+                    // Both version increment and any other edits
+                    // must roll back when Courier is missing.
                     throw new IllegalArgumentException("COURIER_NOT_FOUND");
                 }
                 Record row = changed.single();
@@ -629,58 +629,58 @@ final class Neo4jAssignmentAdapter {
 }
 ~~~
 
-**Điều kiện để ví dụ có ý nghĩa:**
+**Conditions for this example to hold:**
 
-- Constraints ở mục 2 đã được tạo trước khi chạy, và `version` luôn là integer hợp lệ. Với version null, biểu thức cộng có thể tạo null/lỗi mapping; cần migration/validation, không mặc định null là 0.
-- Tất cả writers thuộc cùng invariant gán Courier phải sử dụng **điểm serialize trên Order** và kiểm tra version; một writer chạy `CREATE` riêng bên ngoài giao thức vẫn có thể phá I2.
-- Hai câu `tx.run` thực sự nằm trong **cùng một transaction**. Exception sau version increment hoặc khi Courier không tồn tại làm rollback toàn transaction.
-- `assignmentId` được tạo **trước callback**: nếu callback bị retry vì transient error, nó không sinh ID mới mỗi lượt. `operationId` do caller cung cấp phải giữ ổn định qua retry của **cùng một ý định**.
-- Mã này **chưa tự chuyển retry trùng operation ID thành success**. Nó lưu decision ledger để phép đối soát có dữ liệu, nhưng nếu transaction đầu đã commit và response mất, request gửi lại có thể nhận `VERSION_CONFLICT`. Caller phải **tra ledger** như mục 9.
-- Khi hai writers tranh cùng Order, hệ có thể phát sinh deadlock/transient errors ở phần write; managed transaction retry theo policy phù hợp, nhưng không được retry vô hạn hoặc bỏ qua `VERSION_CONFLICT` nghiệp vụ.
+- Constraints from Section 2 exist beforehand, and `version` is always a valid integer. If `version` is null, adding 1 yields null/mapping errors; enforce via migrations/validation rather than defaulting null to 0.
+- All writers sharing the Courier-assignment invariant use the **Order serialization point** and version check; an outside writer running raw `CREATE` still breaks I2.
+- Both `tx.run` calls execute inside **the same transaction**. Exceptions after the version bump or when Courier is missing roll back the entire transaction.
+- `assignmentId` is created **before the callback**: driver retries for transient errors do not generate fresh IDs per attempt. Caller-supplied `operationId` must stay fixed across retries of **the same intent**.
+- This code **does not yet turn duplicate operation ID retries into success**. It records the decision ledger for reconciliation, yet if the first transaction committed and its response dropped, a resent request hits `VERSION_CONFLICT`. Callers must **query the ledger** as in Section 9.
+- When two writers contend on the same Order, deadlocks/transient write errors can occur; managed transactions retry per policy, yet never retry infinitely or swallow business `VERSION_CONFLICT`.
 
-### 8.1. Chứng minh vì sao hai request cùng expectedVersion không cùng thắng
+### 8.1. Proof Why Two Requests with the Same expectedVersion Cannot Both Win
 
-Giả sử `version=0`:
+Assume `version=0`:
 
 ~~~text
-T1: SET version = version + 1 -> 1; giữ lock
-T2: chờ lock Order
+T1: SET version = version + 1 -> 1; holds lock
+T2: waits for Order lock
 
-T1: thấy 1 == expected(0)+1
+T1: sees 1 == expected(0)+1
     DELETE old, CREATE new, CREATE decision, COMMIT
-T2: có lock, SET version = version + 1 -> 2
-    thấy 2 != expected(0)+1
-    THROW -> ROLLBACK T2
+T2: acquires lock, SET version = version + 1 -> 2
+    sees 2 != expected(0)+1
+    THROWS -> ROLLBACK T2
 
-Kết quả: Order.version=1, đúng 1 ASSIGNED_TO của T1.
+Outcome: Order.version=1, exactly 1 ASSIGNED_TO from T1.
 ~~~
 
-Nếu T1 rollback trước commit, T2 có thể là người thắng; điều cần khẳng định là **không có hai transaction cùng thành công với cùng expectedVersion** trong failure model được kiểm thử, không phải request nào luôn thắng.
+If T1 rolled back prior to commit, T2 could win; the guarantee is that **no two transactions succeed with the same expectedVersion** under the tested failure model, not which specific request wins.
 
-### 8.2. Vì sao không catch conflict bên trong callback rồi return?
+### 8.2. Why Not Catch Conflict Inside the Callback and Return?
 
-Sai:
+Wrong:
 
 ~~~java
 return session.executeWrite(tx -> {
     long value = tx.run(lockAndIncrementCypher, params)
         .single().get("version").asLong();
     if (value != expectedVersion + 1L) {
-        return "CONFLICT";  // SAI: callback return -> có thể COMMIT bump.
+        return "CONFLICT";  // WRONG: callback returns -> may COMMIT bump.
     }
     return "APPLIED";
 });
 ~~~
 
-Khi đã ghi version, trả bình thường có thể khiến transaction commit thay đổi version dù không được gán Courier. **Throw exception** để rollback, hoặc thiết kế một câu lệnh có điều kiện atomic không thực hiện mutation khi mismatch và có bằng chứng đúng theo lock protocol.
+Once `version` was incremented, returning normally commits the incremented version even though no Courier was assigned. **Throw an exception** to roll back, or use an atomic conditional statement that performs zero mutations on mismatch and is proven under your locking protocol.
 
-### 8.3. Không đồng nghĩa Serializable cho mọi tài nguyên
+### 8.3. Does Not Imply Serializable Across All Resources
 
-Việc serialize trên Order bảo vệ những writers **cùng lấy lock Order**. Nó không tự bảo vệ invariant khác như “Courier chỉ được nhận tối đa 10 Order” nếu nhiều Order khác nhau cùng assign tới một Courier. Khi cần kiểm tra quota trên Courier, phải bảo vệ **cùng một counter/lock của Courier**, xác định thứ tự lấy nhiều locks tránh deadlock hoặc thay mô hình quyết định.
+Serializing on Order guards writers **acquiring that Order's lock**. It does not guard separate invariants such as "a Courier may hold at most 10 Orders" when different Orders assign to the same Courier concurrently. Enforcing Courier quotas requires locking **a Courier counter/lock**, establishing deterministic lock ordering to avoid deadlocks, or redesigning decision ownership.
 
-## 9. Idempotency ledger: phân biệt request trùng với version conflict
+## 9. Idempotency Ledger: Distinguishing Duplicate Requests from Version Conflicts
 
-Trong ví dụ mục 8, mỗi lần gán thành công có node:
+In Section 8, every successful assignment writes:
 
 ~~~text
 (AssignmentDecision {
@@ -694,9 +694,9 @@ Trong ví dụ mục 8, mỗi lần gán thành công có node:
 })
 ~~~
 
-Một unique constraint trên `(tenantId, operationId)` giúp không lưu hai decision trùng khóa. Nhưng **một ID duy nhất chưa đủ**: phải xác minh ID cũ gắn với **cùng order, courier, loại thao tác và các trường quan trọng khác**. Nếu dùng cùng ID cho payload khác, trả conflict/reject.
+A unique constraint on `(tenantId, operationId)` blocks saving two decisions with the same key. Still, **one unique ID is not enough**: verify the recorded decision matches **the same order, courier, operation type, and critical payload fields**. If the same ID is reused for a different payload, reject with conflict.
 
-### 9.1. Đọc quyết định theo operation ID
+### 9.1. Looking Up a Decision by Operation ID
 
 ~~~cypher
 MATCH (d:AssignmentDecision {
@@ -709,69 +709,69 @@ RETURN d.orderId AS orderId,
        d.outcome AS outcome;
 ~~~
 
-Một service có thể thực hiện:
+A service can execute:
 
-1. **Pre-check** decision theo operation ID ở đầu request. Nếu có, kiểm tra payload và trả **quyết định đã được lưu**, không tạo cạnh mới.
-2. Nếu chưa có, chạy transaction gán và tạo decision **cùng commit**.
-3. Nếu transaction trả `VERSION_CONFLICT` hoặc duplicate unique constraint, **đọc lại decision ID**: nếu có và payload khớp, đó có thể là retry sau commit hoặc race cùng ID; trả quyết định cũ. Nếu không có, giữ conflict nghiệp vụ.
-4. Nếu response commit bị mất/connection không rõ, trả trạng thái **Indeterminate** (hoặc pending + đường tra cứu) thay vì khẳng định đã rollback. Tra cứu phải có read freshness/causal consistency phù hợp với topology.
+1. **Pre-check** the decision by operation ID at request start. If found, verify payload matches and return the **recorded decision** without creating new edges.
+2. If absent, run the assignment transaction creating the decision **in the same commit**.
+3. If the transaction fails with `VERSION_CONFLICT` or a unique-constraint violation, **re-read the decision ID**: if present and payload matches, it was a post-commit retry or concurrent duplicate ID—return the stored decision. If absent, preserve the business conflict.
+4. If the commit response was lost / connection dropped, return **Indeterminate** (or pending + lookup endpoint) instead of claiming rollback. Reconciliation reads must use causal consistency/read freshness appropriate to the topology.
 
-### 9.2. Cần chống TOCTOU và duplicate operation khác Order
+### 9.2. Guarding Against TOCTOU and Reused Operation IDs Across Orders
 
-Pre-check ở đầu không phải một lock. Hai request cùng op ID có thể đều đọc “chưa có”, sau đó cùng muốn tạo decision. Unique constraint + transaction phải được dùng để bảo vệ tính duy nhất; request bị từ chối sau race nên **đọc lại quyết định** để xem nó là duplicate hợp lệ hay operation ID bị sử dụng sai.
+The initial pre-check is not a lock. Two concurrent requests with the same op ID can both read "not found" and race to create the decision. Unique constraints + transactions enforce uniqueness; the losing writer **re-reads the decision** to tell a valid duplicate retry from misused operation IDs.
 
-Nếu op ID dùng chung cho cả tenant nhưng hai Order khác nhau, unique constraint sẽ khiến một transaction thất bại; phần thay đổi của transaction thất bại phải rollback. Không catch lỗi constraint rồi tự trả success mà không so sánh payload.
+If an op ID collides across two different Orders in the same tenant, the unique constraint fails one transaction, rolling back its edits. Never catch constraint errors and return success blindly without comparing payloads.
 
-### 9.3. Decision cũ không đồng nghĩa assignment hiện tại vẫn như cũ
+### 9.3. An Old Decision Does Not Mean the Current Assignment Is Still the Same
 
-Giả sử:
+Suppose:
 
 ~~~text
 op-A: assign O-101 -> rider-2, version 1, APPLIED
 op-B: assign O-101 -> rider-3, version 2, APPLIED
 Retry op-A:
-  ledger op-A vẫn ghi APPLIED v1,
-  nhưng link hiện tại là rider-3.
+  ledger for op-A still records APPLIED v1,
+  yet current active link is rider-3.
 ~~~
 
-“Lệnh op-A đã từng thành công” là **lịch sử quyết định**, không phải “Courier hiện tại là rider-2”. Đừng dùng kết quả dedupe cũ để ghi lại link rider-2. Nếu API cần trả current state, đọc **cả decision và Order state hiện tại**, ghi rõ version để client hiểu.
+"Command `op-A` succeeded earlier" is **historical decision state**, not "the current Courier is rider-2." Never use old dedup results to overwrite the link back to rider-2. If the API also returns current state, read **both the decision and current Order state** with clear version numbers.
 
-### 9.4. Không hứa exactly-once xuyên mọi failure domain
+### 9.4. Never Promise Exactly-Once Across All Failure Domains
 
-Neo4j transaction + unique decision ledger giúp giữ **idempotency trong một graph có trạng thái được phục hồi**, nhưng vẫn phải đặt câu hỏi durability/replica/backup, driver commit ambiguity, cluster routing và những side effects ngoài Neo4j. Ledger không tự bền nếu toàn bộ database/backup bị mất, và không rollback thao tác gửi thông báo/charge payment ở hệ khác.
+Neo4j transactions plus a unique decision ledger support **idempotent recovery within a durable graph**, yet you must still evaluate durability/replicas/backups, driver commit ambiguity, cluster routing, and external side effects outside Neo4j. Ledgers do not survive total unbacked DB loss, nor roll back notifications/payments sent to external systems.
 
-Với nghiệp vụ nghiêm ngặt, định nghĩa RPO/RTO và kiểm thử mất phản hồi sau commit; xem nguồn nào là authority của quyết định. **At-least-once delivery + idempotent processing** có thể là chiến lược phục hồi, không phải chứng minh exactly-once vật lý toàn hệ.
+For strict workflows, define RPO/RTO and test post-commit response loss; clarify which store is authoritative for each decision. **At-least-once delivery + idempotent processing** is a practical recovery strategy, not a claim of physical system-wide exactly-once execution.
 
-## 10. Thiết kế integration test với Neo4j server thật
+## 10. Designing Integration Tests Against a Real Neo4j Server
 
-Mock Java `Driver`/`TransactionContext` có thể kiểm tra adapter chọn đúng Cypher và ánh xạ trạng thái, nhưng **không thể chứng minh** Neo4j thực thi `MERGE`, `DELETE`, khóa trên node và rollback như mong muốn. Cần kiểm thử với server Neo4j tương thích, ví dụ một Neo4j container riêng cho test hoặc database staging cô lập.
+Mocking Java `Driver`/`TransactionContext` checks Cypher selection and status mapping, yet **cannot prove** Neo4j executes `MERGE`, `DELETE`, node locks, and rollbacks as intended. Test against a compatible Neo4j server, such as a dedicated Neo4j test container or isolated staging database.
 
-Một fixture test chất lượng nên có:
+A solid test fixture needs:
 
-- Neo4j version/edition và driver version được **pin** theo môi trường cần hỗ trợ, không dùng image “latest” vô định.
-- Database chỉ dùng cho test, unique constraints đã được áp dụng và xác nhận.
-- Mỗi test có `tenantId`/`orderId`/`operationId` riêng, không phụ thuộc thứ tự chạy test.
-- Bản ghi seed được tạo và dọn trong đúng phạm vi test, không dùng `DETACH DELETE` toàn database chia sẻ.
-- Assertions kiểm tra **node, relationship, thuộc tính version và decision ledger**, không chỉ response từ API.
-- Có timeout cho các futures/threads để phát hiện deadlock hoặc test treo; giữ stack trace khi failure.
-- Test dữ liệu lỗi như hai cạnh `ASSIGNED_TO` được tạo cố ý, Order thiếu version, cross-tenant relationship và conflict.
+- Neo4j version/edition and driver version **pinned** to match your target environment—never floating `"latest"` images.
+- Dedicated test-only database with unique constraints applied and verified.
+- Unique per-test `tenantId`/`orderId`/`operationId` values so tests stay order-independent.
+- Seeded records created and cleaned strictly within test scope—never `DETACH DELETE` across a shared database.
+- Assertions checking **actual nodes, relationships, version properties, and decision ledgers**, not just API responses.
+- Timeouts on futures/threads to catch deadlocks or hangs while preserving stack traces on failure.
+- Broken-data tests: intentionally seeded duplicate `ASSIGNED_TO` edges, Orders missing `version`, cross-tenant edges, and conflicts.
 
-### 10.1. Phân tầng kiểm thử
+### 10.1. Test Layers
 
-| Tầng | Kiểm tra gì? | Giới hạn |
+| Layer | What It Verifies | Limitations |
 | --- | --- | --- |
-| **Unit test** domain service | Validation, quyền truy cập, state machine, lựa chọn error response | Không chứng minh Cypher locking/transaction |
-| **Integration test** Neo4j đơn node | Cypher syntax, constraints, link creation/deletion, rollback, optimistic concurrency | Không mô phỏng mọi cluster failover |
-| **Concurrent integration test** | Hai hay nhiều writers tranh cùng Order, version/edge count sau cùng | Cần race orchestration và xác minh hậu điều kiện |
-| **Fault injection test** | Mất ACK, client restart, transaction rollback, deadlock, transient errors | Phải tái tạo sự cố đúng thời điểm mới có ý nghĩa |
-| **Cluster/topology test** | Leader switch, routing/bookmarks, retry và kết quả bền | Một container đơn không thể thay thế |
-| **Load test** | p95/p99, lock wait, hot Order, query plan và connection pool | Không tự chứng minh correctness nếu thiếu invariants |
+| **Domain unit tests** | Validation, authorization checks, state machines, error mapping | Does not prove Cypher locking/transactions |
+| **Single-node Neo4j integration test** | Cypher syntax, constraints, edge creation/deletion, rollbacks, optimistic concurrency | Does not simulate cluster failover |
+| **Concurrent integration test** | Two or more writers contending on one Order; final version/edge count | Requires race coordination and postcondition checks |
+| **Fault-injection test** | Lost ACKs, client restarts, transaction rollbacks, deadlocks, transient errors | Must trigger faults at exact windows to be meaningful |
+| **Cluster/topology test** | Leader switches, routing/bookmarks, retries, durable outcomes | A single container cannot substitute |
+| **Load test** | p95/p99, lock waits, hot Orders, query plans, connection pools | Does not prove correctness without invariant checks |
 
-Mọi test trong bài đều là **mẫu triển khai**, không phải một test suite đã chạy. Worker viết nội dung Markdown ở STEP 4; kiểm thử học thuật và chạy trên môi trường thực thuộc quy trình kiểm định tiếp theo.
+All tests in this lesson are **implementation patterns**, not a pre-executed test suite. Content authoring runs at STEP 4; academic validation and execution against live environments belong to subsequent verification steps.
 
-### 10.2. Các điều kiện cần assert sau từng operation
+### 10.2. Conditions to Assert After Every Operation
 
-Một lời gọi `reassign` thành công phải đi kèm:
+A successful `reassign` should be verified via:
 
 ~~~cypher
 MATCH (o:Order {
@@ -784,7 +784,7 @@ RETURN o.orderId AS orderId,
        collect(c.courierId) AS courierIds;
 ~~~
 
-Ví dụ sau lần đầu thay liên kết thành rider-2:
+Example after first reassignment to rider-2:
 
 ~~~text
 orderId         O-101
@@ -793,35 +793,35 @@ assignmentCount 1
 courierIds      ["rider-2"]
 ~~~
 
-Nếu chỉ assert REST trả `200 OK`, test không phát hiện hai cạnh ASSIGNED_TO còn tồn tại hoặc version bị tăng hai lần. Nếu chỉ assert `count(r)=1`, vẫn có thể gán nhầm Courier. Nếu chỉ assert version, vẫn có thể giữ cả liên kết cũ và mới.
+Asserting only REST `200 OK` misses two lingering `ASSIGNED_TO` edges or a double version bump. Asserting only `count(r)=1` misses assigning the wrong Courier. Asserting only version misses keeping both old and new links.
 
-### 10.3. Test no-op deletion và node survival
+### 10.3. Testing No-Op Deletions and Node Survival
 
-Các assertions cần thiết khi xóa phân công:
+Assertions when deleting an assignment:
 
 ~~~text
 Before: Order O-101 -> rider-1
-DELETE relationship đúng cặp endpoint
+DELETE relationship for exact endpoint pair
 After:
-  Order O-101 vẫn tồn tại
-  Courier rider-1 vẫn tồn tại
-  ASSIGNED_TO từ Order tới rider-1 = 0
-  Các relationship PLACED/HISTORY khác không bị đụng tới
+  Order O-101 still exists
+  Courier rider-1 still exists
+  ASSIGNED_TO from Order to rider-1 = 0
+  Other PLACED/HISTORY relationships remain untouched
 ~~~
 
-Lặp lại lệnh xóa trên cùng edge đã mất:
+Repeating the delete on the now-absent edge:
 
 ~~~text
 deletedEdges = 0
-Order vẫn tồn tại
-Không ném lỗi chỉ vì không còn relationship
+Order still exists
+Does not throw merely because the relationship is gone
 ~~~
 
-Đây là **state-idempotent delete** nếu API định nghĩa no-op. Nếu yêu cầu “chỉ xóa khi expectedVersion còn hợp lệ”, test phải dùng đường delete có khóa/version, không dựa vào mẫu `unlinkCourier` đơn giản ở mục 5.
+This tests **state-idempotent deletion** when the API defines no-op. If the contract requires "delete only if `expectedVersion` matches," tests must go through the locked/versioned delete path rather than the simple `unlinkCourier` example in Section 5.
 
-## 11. JUnit: hai request cùng thay Order, chỉ một được commit
+## 11. JUnit: Two Concurrent Requests Mutating the Same Order—Only One Commits
 
-Ví dụ kiểm thử một cuộc đua có điều khiển bằng `CountDownLatch`. Giả định fixture đã tạo **Order O-race-1 version=0**, hai Courier khác nhau và instance `Neo4jAssignmentAdapter` kết nối đến database test. Mỗi worker dùng **Session riêng** bên trong adapter.
+Controlled race test using `CountDownLatch`. Assume the fixture seeded **Order O-race-1 with version=0**, two distinct Couriers, and a `Neo4jAssignmentAdapter` connected to the test database. Each worker opens **its own Session** inside the adapter.
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.*;
@@ -834,7 +834,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 
 class AssignmentConcurrencyTest {
-    private Neo4jAssignmentAdapter adapter; // Khởi tạo ở test fixture.
+    private Neo4jAssignmentAdapter adapter; // Initialized in test fixture.
 
     @Test
     void onlyOneWriterWithSameExpectedVersionCanCommit()
@@ -883,20 +883,20 @@ class AssignmentConcurrencyTest {
             pool.shutdownNow();
         }
 
-        // Còn phải đọc Neo4j thật để assert:
+        // Must also query real Neo4j to assert:
         // Order.version == 1
         // exactly one outgoing ASSIGNED_TO
-        // target là rider-1 hoặc rider-2 (người thắng)
-        // exactly one AssignmentDecision của race này.
+        // target is rider-1 or rider-2 (matching the winner)
+        // exactly one AssignmentDecision for this race.
     }
 }
 ~~~
 
-Phần setup `Neo4jAssignmentAdapter`/`Driver`/fixture phải được test harness cung cấp trước khi chạy. Không giả định JUnit tự inject các field nếu chưa cấu hình. Test dùng `CountDownLatch` giúp cả hai task bắt đầu gần nhau, **không đảm bảo 100% chúng cùng vào critical section**; để thử các interleavings cụ thể, cần instrumentation/barrier tại điểm đã xác định hoặc chạy stress nhiều lần với seed mới.
+Setup for `Neo4jAssignmentAdapter`/`Driver`/fixture must be wired by the test harness beforehand. JUnit will not inject unconfigured fields automatically. `CountDownLatch` launches both tasks close together, though it **cannot guarantee 100% overlap inside the critical section**; to force exact interleavings, add barriers/instrumentation at targeted points or run repeated stress rounds with fresh seeds.
 
-### 11.1. Tránh kết luận chỉ từ số futures thành công
+### 11.1. Never Conclude Correctness Solely from Winning Future Count
 
-Cần một bước verify độc lập, chẳng hạn:
+Add an independent database verification step, e.g.:
 
 ~~~java
 record GraphState(long version, long links, String courierId) {}
@@ -934,7 +934,7 @@ GraphState loadGraphState(
 }
 ~~~
 
-Assertion sau cuộc đua:
+Post-race assertions:
 
 ~~~java
 GraphState state = loadGraphState(driver, "shop-a", "O-race-1");
@@ -945,109 +945,109 @@ assertTrue(
     "rider-2".equals(state.courierId()));
 ~~~
 
-Khi chạy test có nhiều lần/futures, phải seed `orderId` riêng và dùng đúng Driver của database fixture. Test không được để lại một Order có version 1 cho lần chạy tiếp theo rồi vẫn kỳ vọng expectedVersion 0 thắng.
+When running multiple rounds/futures, seed a fresh `orderId` each time and reuse the fixture's Driver. Never leave an Order at version 1 for the next run expecting `expectedVersion=0` to win.
 
-### 11.2. Test không được chữa lỗi bằng retry không giới hạn
+### 11.2. Tests Must Not Mask Conflicts with Unbounded Retries
 
-Nếu hai writers cùng version 0, một `VERSION_CONFLICT` là **kết quả hợp lệ và dự kiến** của optimistic concurrency. Không mặc định retry request thua với version 1 vì nghiệp vụ có thể không muốn thay quyết định người vừa thắng.
+When two writers submit version 0, a `VERSION_CONFLICT` is a **valid, expected outcome** of optimistic concurrency. Never blindly retry the loser with version 1 when business rules may forbid overwriting the winner's decision.
 
-Chỉ retry khi service đã **đọc lại state và kiểm tra business rule** còn cho phép. Nếu một đối thủ đã gán Order cho rider-1, request rider-2 có thể cần hiển thị conflict cho điều phối viên thay vì âm thầm thay thế.
+Only retry after the service **re-reads state and confirms business rules** still allow it. If a dispatcher already assigned the Order to rider-1, the rider-2 request should surface the conflict rather than silently overwriting it.
 
-## 12. Kiểm thử race giữa xóa liên kết và gán lại
+## 12. Testing Races Between Edge Deletion and Reassignment
 
-Một cuộc đua khác thường bị bỏ sót:
+Another frequently overlooked race:
 
 ~~~text
-Order ban đầu: ASSIGNED_TO -> rider-1, version=4
+Initial Order: ASSIGNED_TO -> rider-1, version=4
 
 Request A: unassign expectedVersion=4
 Request B: reassign rider-2 expectedVersion=4
 ~~~
 
-Nếu `unassign` dùng query `MATCH ... DELETE r` độc lập còn `reassign` dùng khóa Order, có thể xảy ra:
+If `unassign` runs an unguarded `MATCH ... DELETE r` while `reassign` locks Order, you can see:
 
-- A xóa liên kết mà B vừa tạo, tùy thời điểm query MATCH và DELETE.
-- A xóa cạnh cũ nhưng vẫn trả success khi B tạo cạnh mới ngay sau.
-- Version phản ánh B nhưng A đã sửa graph mà không tăng version.
-- Bỏ gán không được ghi vào decision ledger, caller retry có thể tiếp tục xóa nhầm liên kết mới.
+- A deletes the link B just created, depending on MATCH/DELETE timing.
+- A deletes the old edge and reports success right before B creates the new edge.
+- Version reflects B while A altered the graph without bumping version.
+- Unassignment leaves no decision ledger entry, so retries may later delete the wrong new link.
 
-**Không thể bảo vệ I4 bằng cách chỉ khóa một trong hai đường ghi.** Cần cho cả `unassign` và `reassign` đi qua cùng giao thức lock/version trên Order.
+**You cannot protect I4 by locking only one of the two write paths.** Both `unassign` and `reassign` must share the same locking/versioning protocol on Order.
 
-### 12.1. Flow unassign có điều kiện
+### 12.1. Conditional Unassign Flow
 
 ~~~text
 BEGIN Neo4j write transaction
-  MATCH Order theo tenant và ID
+  MATCH Order by tenant and ID
   SET Order.version = Order.version + 1  // serialize writers
   ASSERT newVersion == expectedVersion + 1
   MATCH Order
   OPTIONAL MATCH Order-[r:ASSIGNED_TO]->()
-  DELETE toàn bộ r thuộc quyết định hủy trong cùng transaction
+  DELETE all active r for unassignment in same transaction
   CREATE AssignmentDecision(
       operationId, action="UNASSIGN", version, orderId)
 COMMIT
 ~~~
 
-Nếu một request khác đã thay liên kết, version mismatch => **throw và rollback**, không xóa cạnh mà request kia vừa tạo. Nếu không có cạnh hiện hành, chọn một trong hai hợp đồng:
+If another request already changed the link, version mismatch => **throw and roll back**, preserving the competing request's edge. If no active edge existed, choose one of two explicit contracts:
 
-- **No-op:** trả AlreadyUnassigned, rollback version bump và không tạo decision mới cho mutation.
-- **Quyết định hủy trạng thái:** vẫn commit version tăng và decision UNASSIGN vì ngay cả “không có cạnh” là một command được ghi nhận.
+- **No-op:** return AlreadyUnassigned, roll back the version bump, and record no mutation decision.
+- **Record unassign decision:** still commit the version bump and UNASSIGN decision if "confirming unassignment" is an audited command.
 
-Hai lựa chọn có semantics khác nhau. Nếu `UNASSIGN` là một quyết định audit quan trọng, cách thứ hai có thể hợp lý; nếu API chỉ muốn đảm bảo state không có cạnh, cách đầu giảm số version changes. Phải viết test cho lựa chọn đã chốt.
+These two options differ semantically. If `UNASSIGN` is a critical audited action, the second fits; if the API merely ensures no edge exists, the first avoids needless version bumps. Write tests matching your chosen contract.
 
-### 12.2. Test cho hai thao tác cùng expectedVersion
+### 12.2. Testing Both Operations with the Same expectedVersion
 
-1. Seed Order version 4 có một liên kết tới rider-1.
-2. Dùng latch khởi động đồng thời `unassign(version=4)` và `reassign(rider-2, version=4)`.
-3. Assert **chỉ một** mutation được commit theo giao thức CAS.
-4. Nếu unassign thắng: version 5, link count 0.
-5. Nếu reassign thắng: version 5, link count 1 tới rider-2.
-6. Request thua: `VERSION_CONFLICT`; không để lại decision, edge hoặc version bump riêng.
+1. Seed Order version 4 linked to rider-1.
+2. Use a latch to launch `unassign(version=4)` and `reassign(rider-2, version=4)` concurrently.
+3. Assert **exactly one** mutation committed per the CAS protocol.
+4. If unassign won: version 5, link count 0.
+5. If reassign won: version 5, link count 1 to rider-2.
+6. Loser: `VERSION_CONFLICT`; no separate decision, edge change, or version bump left behind.
 
-Nếu cả hai response báo thành công và state cuối chỉ chứa một edge, **test vẫn không đạt**: yêu cầu là chỉ một writer với expectedVersion 4 được chấp nhận, không chỉ nhìn vào count.
+If both responses return success and final state happens to have one edge, **the test still fails**: the rule is that only one writer with `expectedVersion=4` succeeds, not merely inspecting final edge count.
 
-### 12.3. Không dùng thứ tự response để quyết định ai thắng
+### 12.3. Never Use Response Order to Decide Who Won
 
-Request A có thể được Neo4j commit trước nhưng response tới Java muộn hơn Request B do network scheduling. Phải dựa trên **committed version/decision ID** và transaction outcome, không chỉ timestamp ở log application hoặc thứ tự HTTP response.
+Request A may commit in Neo4j first yet return its HTTP response after Request B due to scheduling/network jitter. Rely strictly on **committed version/decision IDs** and transaction outcomes, never application log timestamps or HTTP arrival order.
 
-### 12.4. Đừng dùng một transaction cho đọc rồi xóa nhưng quên kiểm tra concurrency
+### 12.4. Never Read-Then-Delete Without Concurrency Checks
 
 ~~~java
-// Không đủ cho yêu cầu "chỉ xóa nếu Courier vẫn là rider-1":
+// Insufficient for "delete only if Courier is still rider-1":
 String previous = readCourier(orderId);
 unlinkCourier(orderId, previous);
 ~~~
 
-Đây là hai giao dịch và một khoảng time-of-check-to-time-of-use (TOCTOU). Kể cả một `executeWrite` bao cả hai query, nếu không có điểm serialize và điều kiện ở nơi ghi, vẫn cần xem mức isolation và các interleavings. Hãy dùng **version/lock protocol thống nhất** hoặc một thao tác có điều kiện được thiết kế/test đủ mạnh.
+This spans two transactions with a time-of-check-to-time-of-use (TOCTOU) gap. Even inside one `executeWrite`, without a serialization point and write-time condition, you must still verify isolation and interleavings. Use a **unified version/lock protocol** or a thoroughly tested atomic conditional write.
 
-## 13. Kiểm thử rollback khi một bước sau DELETE thất bại
+## 13. Testing Rollback When a Step After DELETE Fails
 
-Transaction Neo4j giúp đảm bảo một nhóm thay đổi **trong Neo4j** không bị commit dở. Cần test rõ ràng, không chỉ đọc tài liệu rồi giả định.
+Neo4j transactions ensure a group of mutations **within Neo4j** never commits halfway. Test this explicitly instead of taking docs on faith.
 
-### 13.1. Rollback vì Courier không tồn tại
+### 13.1. Rollback Because Courier Does Not Exist
 
-Trong adapter mục 8:
+In the Section 8 adapter:
 
 ~~~text
 Order O-101: version=0, ASSIGNED_TO -> rider-1
 reassign(O-101, courierId="missing-rider", expectedVersion=0)
 
-1. Câu lock/version tăng lên 1 bên trong transaction.
-2. MATCH Courier missing không có row.
-3. Adapter ném "COURIER_NOT_FOUND".
-4. Transaction rollback.
+1. Lock/version query bumps version to 1 inside transaction.
+2. MATCH missing Courier yields zero rows.
+3. Adapter throws "COURIER_NOT_FOUND".
+4. Transaction rolls back.
 
-Sau đó:
-  Order.version vẫn 0.
-  Cạnh cũ -> rider-1 vẫn tồn tại.
-  Không có AssignmentDecision của operation này.
+Afterward:
+  Order.version remains 0.
+  Old edge -> rider-1 remains intact.
+  No AssignmentDecision exists for this operation.
 ~~~
 
-Một test cần đọc Neo4j **sau khi callback kết thúc bằng exception** và assert tất cả hậu điều kiện trên. Nếu chỉ kiểm tra exception, test có thể bỏ sót code đang chạy hai transaction độc lập và để lại version bump.
+The test must query Neo4j **after the callback fails with an exception** and assert all three postconditions above. Asserting only the exception can miss code accidentally running two separate transactions and leaving a dangling version bump.
 
-### 13.2. Rollback sau khi đã xóa/cấp liên kết mới
+### 13.2. Rollback After Deleting Old / Creating New Link
 
-Trong môi trường test, cố ý ném exception sau khi các thay đổi đã được gửi trong cùng transaction:
+In a test environment, deliberately throw an exception after sending mutations in the same transaction:
 
 ~~~java
 import org.neo4j.driver.Driver;
@@ -1067,33 +1067,33 @@ void simulateRollback(Driver driver, String tenant, String orderId) {
                     "tenant", tenant, "orderId", orderId)
             ).consume();
 
-            // Intentional fault: callback chưa được phép commit.
+            // Intentional fault: callback must not commit.
             throw new IllegalStateException("TEST_ROLLBACK");
         });
     }
 }
 ~~~
 
-Sau exception, quan hệ trước đó phải **vẫn hiện diện**. `Result.consume()` xác nhận server đã chạy câu lệnh trong transaction, không đồng nghĩa transaction đã commit. Nên có thêm test **tạo cạnh mới rồi ném exception**, xác minh không có cạnh đó sau rollback.
+After the exception, the prior relationship must **still exist**. `Result.consume()` confirms the server executed the statement inside the transaction, not that the transaction committed. Add a second test **creating a new edge then throwing**, verifying no edge exists after rollback.
 
-### 13.3. Lỗi Cypher và constraint cũng cần test
+### 13.3. Cypher and Constraint Failures Must Also Be Tested
 
-Các lỗi:
+Failure modes:
 
-- Vi phạm unique constraint của `AssignmentDecision` do hai lệnh cùng operation ID.
-- Sai kiểu property `version` hoặc `courierId`.
-- Vi phạm quyền truy cập tới database/label/relationship.
-- Schema constraint thay đổi giữa các phiên bản triển khai.
+- `AssignmentDecision` unique constraint violation when two requests share an operation ID.
+- Wrong property type on `version` or `courierId`.
+- Insufficient database/label/relationship permissions.
+- Schema constraint drift across deployment versions.
 
-Nếu lỗi xảy ra trước commit, transaction cần được rollback theo driver/server semantics. Nhưng **network timeout sau khi commit đã xảy ra** không giống lỗi Cypher chắc chắn rollback: lúc ấy phải tra decision theo `operationId`.
+Failures before commit roll back per driver/server semantics. By contrast, a **network timeout after commit already happened** differs from an error guaranteed to roll back: reconcile by querying the decision for `operationId`.
 
-### 13.4. Test path không tìm thấy Order
+### 13.4. Testing the Missing-Order Path
 
-Nếu `MATCH Order` không tạo hàng, câu lock không chạy, adapter báo `ORDER_NOT_FOUND` và **không có mutation**. Không cần `OPTIONAL MATCH` tạo một node rỗng chỉ để tránh exception. Không biến `order not found` thành một Order tự tạo bằng `MERGE` nếu use case là cập nhật Order gốc đã tồn tại.
+When `MATCH Order` returns no row, the lock query runs nothing, the adapter reports `ORDER_NOT_FOUND`, and **zero mutations happen**. Never switch to `OPTIONAL MATCH` creating a blank node just to avoid exceptions, and never let `MERGE` auto-create a missing Order when the use case updates an existing Order.
 
-## 14. Ràng buộc tính duy nhất và phát hiện duplicate edges
+## 14. Uniqueness Constraints and Detecting Duplicate Edges
 
-Graph có thể có hai relationship cùng loại giữa một cặp node. Ví dụ fixture lỗi:
+A graph can hold two relationships of the same type between one pair of nodes. Broken fixture example:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1106,7 +1106,7 @@ CREATE (o)-[:ASSIGNED_TO {assignmentId: 'dup-A'}]->(c),
        (o)-[:ASSIGNED_TO {assignmentId: 'dup-B'}]->(c);
 ~~~
 
-Sau đó:
+Then detect violations:
 
 ~~~cypher
 MATCH (o:Order {tenantId: $tenantId})
@@ -1118,9 +1118,9 @@ RETURN o.orderId AS violatedOrder,
 ORDER BY assignedCount DESC;
 ~~~
 
-Một Order có `assignedCount > 1` vi phạm I2. Để kiểm tra tất cả graph mà không ảnh hưởng production, chạy dưới quyền đọc và phạm vi tenant/test thích hợp; với graph lớn, cần kiểm soát tài nguyên truy vấn và kế hoạch quét.
+Any Order with `assignedCount > 1` violates I2. To run audit checks safely without impacting production, execute under read-only roles scoped to appropriate tenants/tests; on large graphs, bound query resources and inspect scan plans.
 
-### 14.1. MERGE không bảo vệ tối đa một cạnh tới bất kỳ Courier
+### 14.1. MERGE Does Not Enforce at Most One Edge Across Arbitrary Couriers
 
 ~~~cypher
 MATCH (o:Order {
@@ -1132,28 +1132,28 @@ MATCH (c:Courier {
 MERGE (o)-[:ASSIGNED_TO]->(c);
 ~~~
 
-Nếu đã có `ASSIGNED_TO -> rider-1` mà request truyền rider-2, MERGE sẽ cố đảm bảo cạnh **đến rider-2** có mặt, không loại cạnh rider-1. Ngay cả khi không tạo trùng cùng cặp, invariant “mỗi Order có tối đa một link” vẫn có thể bị phá.
+If `ASSIGNED_TO -> rider-1` already exists and a request passes `rider-2`, `MERGE` ensures an edge **to `rider-2`** exists without removing `rider-1`. Even without duplicate edges to the same Courier, the invariant "at most one link per Order" is violated.
 
-### 14.2. Constraint nào giúp được, constraint nào không?
+### 14.2. Which Constraints Help, and Which Do Not?
 
-| Constraint/kiểm tra | Giúp gì | Không tự giải quyết |
+| Constraint / Check | What It Enforces | What It Does Not Solve |
 | --- | --- | --- |
-| Unique `Order(tenantId,orderId)` | Không có hai Order có cùng identity tuple | Không giới hạn số outgoing relationships |
-| Unique `Courier(tenantId,courierId)` | Không có hai Courier trùng identity | Không ngăn một Order gán hai Couriers |
-| Unique `AssignmentDecision(tenantId,operationId)` | Một decision node theo operation ID | Không chứng minh payload giống nhau hoặc retry bên ngoài DB |
-| Uniqueness của relationship property (nếu edition/version hỗ trợ) | Bảo vệ một property identity của edge | Không tự khóa toàn bộ outbound edges theo endpoint Order |
-| Version/lock protocol trên Order | Serialize các writers tuân thủ protocol | Writer ngoài protocol, lỗi failover liên kho |
-| Integration concurrency test | Phát hiện race và kiểm tra hậu điều kiện trên topology thử | Không phải chứng minh tuyệt đối cho mọi fault chưa test |
+| Unique `Order(tenantId,orderId)` | Prevents two Orders with the same identity tuple | Does not bound outgoing relationship count |
+| Unique `Courier(tenantId,courierId)` | Prevents two Couriers sharing identity | Does not prevent one Order linking to two Couriers |
+| Unique `AssignmentDecision(tenantId,operationId)` | One decision node per operation ID | Does not verify identical payloads or external retries |
+| Relationship property uniqueness (if supported by edition/version) | Protects an edge identity property | Does not lock all outgoing edges by Order endpoint |
+| Version/lock protocol on Order | Serializes compliant writers | Non-compliant writers or cross-store failover issues |
+| Integration concurrency tests | Exposes races and checks postconditions on test topology | Not formal proof for untested faults |
 
-Nếu muốn đúng **một link đang hiệu lực**, phải duy trì I2 trong mọi đường ghi: assign, reassign, unassign, bulk migration, admin console, event consumer. Chỉ làm đúng trong một REST handler không đủ.
+Maintaining **one active link** requires enforcing I2 across every write path: assign, reassign, unassign, bulk migrations, admin tools, and event consumers. Fixing only one REST controller is insufficient.
 
-### 14.3. Duplicate có thể là dữ liệu lịch sử, không phải chỉ do race
+### 14.3. Duplicate Edges May Be Historical Data, Not Only Race Bugs
 
-Nếu hệ cần lưu từng lần Courier nhận Order, nên dùng `(:AssignmentEvent)` hoặc `ASSIGNED_HISTORY` khác loại, và định nghĩa mỗi event có `operationId`/time. Không ghi mọi lần lịch sử thành `ASSIGNED_TO` rồi khi đọc lại cứ `LIMIT 1`. `LIMIT 1` không xác định **ai là phân công hiện hành** nếu không có quy tắc thời gian/version và không chữa vi phạm dữ liệu.
+If the system needs to track every Courier ever assigned to an Order, use `(:AssignmentEvent)` or a distinct `ASSIGNED_HISTORY` relationship type with `operationId`/timestamps. Never store every historical assignment as `ASSIGNED_TO` and rely on `LIMIT 1` on reads. `LIMIT 1` cannot identify **who is currently assigned** without temporal/version rules and masks data integrity violations.
 
-## 15. Tenant safety và giới hạn của việc xóa theo scope
+## 15. Tenant Safety and Deletion Scope Boundaries
 
-Khi link được tạo, cả hai endpoint phải được kiểm tra thuộc tenant đã được cấp quyền:
+When linking endpoints, verify both belong to the authorized tenant:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1165,11 +1165,11 @@ MATCH (c:Courier {
 CREATE (o)-[:ASSIGNED_TO]->(c);
 ~~~
 
-`$authorizedTenantId` phải đến từ **ngữ cảnh xác thực đã kiểm tra**, không chỉ client gửi ID tenant tùy ý. Việc bind parameters chống injection cho **giá trị**, không thay thế authorization.
+`$authorizedTenantId` must come from a **verified authentication context**, never an unchecked client-supplied tenant ID. Parameter binding prevents value injection; it never replaces authorization.
 
-### 15.1. Link sai tenant có thể có sẵn trong dữ liệu cũ
+### 15.1. Cross-Tenant Links May Already Exist in Legacy Data
 
-Một fixture bất thường:
+An anomalous fixture:
 
 ~~~text
 Order O-101 tenant=shop-a
@@ -1177,7 +1177,7 @@ Order O-101 tenant=shop-a
 Courier rider-x tenant=shop-b
 ~~~
 
-Nếu API chỉ filter Order theo `shop-a` rồi traversal mọi `ASSIGNED_TO`, client có thể nhìn thấy Courier tenant khác. Ở read path:
+If an API filters only Order by `shop-a` and traverses all `ASSIGNED_TO` edges, clients could view a Courier from another tenant. On read paths:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1189,18 +1189,18 @@ RETURN o.orderId AS orderId,
        c.courierId AS courierId;
 ~~~
 
-`WHERE` gắn với `OPTIONAL MATCH` giúp giữ Order gốc và **không trả target ngoài tenant**. Nhưng nó có thể khiến một link sai tenant bị **ẩn đi** trong API; cần query integrity riêng để phát hiện và khắc phục thay vì cho rằng mọi link đều hợp lệ.
+Binding `WHERE` to `OPTIONAL MATCH` keeps the root Order while **suppressing cross-tenant targets**. However, it silently **hides** invalid cross-tenant links from the API; run separate integrity audits to detect and remediate bad edges rather than assuming all links are clean.
 
-### 15.2. Xóa đúng edge, không xóa mọi relationship của Courier
+### 15.2. Delete the Exact Edge, Never All Courier Relationships
 
-Sai:
+Wrong:
 
 ~~~cypher
 MATCH (c:Courier {courierId: $courierId})-[r]-()
 DELETE r;
 ~~~
 
-Lệnh trên có thể xóa **mọi loại relationship** đi/đến Courier đó, không chỉ phân công của một Order được phép. Thay bằng pattern có **Order gốc theo tenant + ID**, loại cạnh và hướng chính xác:
+This wipes **every relationship** attached to that Courier, not just the authorized Order assignment. Replace with a pattern anchored on the **tenant-scoped Order + ID**, exact edge type, and exact direction:
 
 ~~~cypher
 MATCH (o:Order {
@@ -1211,88 +1211,88 @@ MATCH (o:Order {
 DELETE r;
 ~~~
 
-Nếu business có một quan hệ khác `(Courier)-[:COVERS]->(Area)` hoặc `(Customer)-[:PLACED]->(Order)`, chúng phải còn nguyên. Đây là assertion quan trọng trong integration test.
+Other business edges like `(Courier)-[:COVERS]->(Area)` or `(Customer)-[:PLACED]->(Order)` must remain completely untouched. Assert this in integration tests.
 
-### 15.3. Không trả 404 sai do lỗi connectivity
+### 15.3. Never Return False 404 on Connectivity Failures
 
-Nếu query hoàn tất và không tìm thấy Order trong tenant được phép, API có thể trả NotFound theo contract. Nếu query bị timeout, Neo4j không sẵn sàng, hoặc driver mapping lỗi, **không biến thành NotFound** chỉ vì adapter muốn tránh exception. Với những hệ có Neo4j làm projection của MongoDB, một link thiếu có thể còn là **độ trễ đồng bộ**, không phải nghiệp vụ đã hủy gán.
+When a query completes cleanly and finds no Order in the authorized tenant, returning NotFound matches the API contract. When a query times out, Neo4j is unreachable, or driver mapping fails, **never turn it into NotFound** just to avoid throwing exceptions. When Neo4j is a projection from MongoDB, a missing link can also reflect **replication/projection lag**, not a business unassignment.
 
-## 16. Retry, timeout, deadlock và kết quả commit chưa xác định
+## 16. Retries, Timeouts, Deadlocks, and Indeterminate Commit Outcomes
 
-Neo4j Java Driver hỗ trợ managed transaction callbacks. Với `session.executeWrite(tx -> ...)`, driver có thể **thử lại callback** khi gặp lỗi tạm thời thích hợp theo policy. Điều này hữu ích trước lỗi routing/cluster, nhưng cần hiểu rằng **callback là đơn vị có thể chạy lại**.
+The Neo4j Java Driver supports managed transaction callbacks. Under `session.executeWrite(tx -> ...)`, the driver can **re-invoke the callback** on eligible transient errors per policy. This helps survive routing/cluster blips, yet means **the callback is a replayable unit**.
 
-### 16.1. Ba nhóm kết quả cần phân biệt
+### 16.1. Three Outcome Categories to Separate
 
-| Nhóm | Ví dụ | Cách xử lý |
+| Category | Examples | Handling |
 | --- | --- | --- |
-| **Business conflict** | `expectedVersion` cũ, Courier không đủ điều kiện | Không retry vô điều kiện; đọc lại state và áp dụng rule |
-| **Lỗi chắc chắn trước commit/rollback** | Validate Java thất bại, Cypher lỗi được trả trong transaction, code chủ động throw | Phân loại và kiểm tra không có mutation ngoài ý muốn |
-| **Infrastructure/commit ambiguity** | Mất kết nối, timeout, leader chuyển đổi sau khi gửi commit | Chưa thể khẳng định transaction đã commit hay chưa; đối soát bằng `operationId`/decision ledger |
+| **Business conflict** | Stale `expectedVersion`, Courier ineligible | Never retry blindly; reload state and apply business rules |
+| **Definite pre-commit / rollback error** | Java validation fails, Cypher error inside tx, code explicitly throws | Classify and verify no unintended mutations persisted |
+| **Infrastructure / commit ambiguity** | Connection lost, timeout, leader failover after sending commit | Cannot assume commit or rollback; reconcile via `operationId` / decision ledger |
 
-Khi driver phát sinh exception, không suy từ việc client **không nhận được ACK** rằng Neo4j đã rollback. Đặc biệt, một transaction được server commit rồi response mất là một tình huống hợp lệ của hệ phân tán.
+When the driver throws an exception, never infer from **the missing ACK** that Neo4j rolled back. A transaction committed on the server whose response dropped in transit is a normal distributed-system reality.
 
-### 16.2. Side effects bên ngoài transaction không được chạy trong callback
+### 16.2. External Side Effects Must Never Run Inside Callbacks
 
-Không nên:
+Avoid:
 
 ~~~java
 session.executeWrite(tx -> {
     tx.run(createAssignmentCypher, params).consume();
-    emailSender.sendAssignmentEmail(orderId); // SAI
+    emailSender.sendAssignmentEmail(orderId); // WRONG
     return true;
 });
 ~~~
 
-Nếu transaction callback bị chạy lại, email có thể được gửi **nhiều lần**. Nếu transaction cuối rollback, email đã gửi không tự bị thu hồi. Để thông báo sau quyết định:
+If the callback retries, emails go out **multiple times**. If the final attempt rolls back, sent emails cannot be undone. To notify after decisions:
 
-1. Ghi **decision/event** cùng transaction nguồn có thẩm quyền khi mô hình hỗ trợ.
-2. Publisher/consumer lấy event có stable `operationId`.
-3. Consumer gửi notification có idempotency/unique delivery key.
-4. Ghi trạng thái phát và đối soát lỗi thay vì gửi trong transaction callback.
+1. Record a **decision/event** in the same authoritative transaction when supported by the model.
+2. Have a publisher/consumer process events carrying stable `operationId`.
+3. Deliver notifications using idempotency/unique delivery keys.
+4. Track delivery state and reconcile failures rather than sending inside transaction callbacks.
 
-Không phải mọi email provider đều hỗ trợ exactly-once; có thể phải chấp nhận at-least-once và thiết kế UX chống trùng theo hợp đồng.
+Not all email providers guarantee exactly-once delivery; accept at-least-once where needed and design UX deduplication per contract.
 
-### 16.3. Khi nhận timeout sau `executeWrite`
+### 16.3. Handling Timeouts After `executeWrite`
 
-Một quy trình:
+Workflow:
 
 ~~~text
-Java gửi operationId=op-123
+Java sends operationId=op-123
         |
         v
-Neo4j xử lý trong managed transaction
+Neo4j runs inside managed transaction
         |
-        +--> ACK thành công -> trả APPLIED(version)
+        +--> ACK succeeds -> return APPLIED(version)
         |
-        +--> Conflict -> đọc lại quyết định, phân loại
+        +--> Conflict -> read back decision, classify
         |
         +--> Network timeout / Unknown outcome
                 |
                 v
             LOOKUP AssignmentDecision(op-123)
                 |
-                +--> Có + payload khớp -> APPLIED trước đó
-                +--> Có + payload khác -> OPERATION_ID_REUSED
-                +--> Chưa thấy -> INDETERMINATE nếu chưa đủ
-                                 bằng chứng transaction không commit
+                +--> Found + matching payload -> previously APPLIED
+                +--> Found + differing payload -> OPERATION_ID_REUSED
+                +--> Not yet visible -> INDETERMINATE until enough
+                                     evidence confirms no commit
 ~~~
 
-Một lần lookup “không thấy ledger” ngay sau mạng lỗi **chưa chắc đủ để kết luận thất bại**, nếu đọc trên replica trễ hoặc cụm đang chuyển leader. Cần dùng đường đọc có **causal/read freshness phù hợp** hoặc đợi/đối soát theo deadline được thiết kế. Không đổi operation ID rồi gửi lại tác động khi chưa biết outcome.
+Not seeing the ledger immediately after a network failure **is not automatic proof of failure** if reading a lagging replica or during a leader election. Query with **appropriate causal/read freshness** or wait/reconcile within a bounded deadline. Never swap operation IDs and re-submit mutations while the outcome is unknown.
 
-### 16.4. Deadlock và lock contention
+### 16.4. Deadlocks and Lock Contention
 
-Nếu transaction thay nhiều Orders/Couriers, hai writers lấy locks theo thứ tự khác nhau có thể gặp deadlock hoặc wait kéo dài:
+When transactions mutate multiple Orders/Couriers, two writers acquiring locks in opposite orders can deadlock or wait long:
 
 ~~~text
-T1: lock Order A -> chờ Order B
-T2: lock Order B -> chờ Order A
+T1: lock Order A -> wait for Order B
+T2: lock Order B -> wait for Order A
 ~~~
 
-Neo4j có cơ chế phát hiện và chấm dứt một transaction trong các tình huống lock conflict/deadlock nhất định. Driver có thể nhận transient error, nhưng ứng dụng vẫn cần giới hạn retry, timeout và metrics. Khi nhiều node cần thay cùng lúc, áp dụng **thứ tự lấy locks nhất quán theo business key**, giảm thời gian transaction, tránh I/O bên ngoài bên trong transaction.
+Neo4j detects and aborts one transaction under lock conflicts/deadlocks. The driver may surface a transient error, yet applications still need bounded retries, timeouts, and metrics. When updating multiple nodes together, enforce **consistent lock acquisition order by business key**, keep transactions short, and avoid external I/O inside transactions.
 
-`executeWrite` không bảo đảm mỗi callback chỉ chạy **một lần**. Nếu transaction có logic tăng counter bên ngoài DB hoặc mutable Java state, phải xem lại tính an toàn khi callback được retry.
+`executeWrite` does not promise a callback runs **only once**. Any external counter or mutable Java state inside the callback breaks replay safety.
 
-### 16.5. Không trộn read timeout với NotFound
+### 16.5. Never Confuse Read Timeouts with NotFound
 
 ~~~java
 // Anti-pattern:
@@ -1303,38 +1303,38 @@ try {
 }
 ~~~
 
-Timeout nghĩa là **không có kết quả đọc được xác nhận**, không phải Order/edge không tồn tại. Tầng API có thể trả lỗi hạ tầng hoặc fallback sang nguồn có thẩm quyền phù hợp, nhưng không tạo 404 giả.
+A timeout means **no confirmed read result**, not that the Order/edge is missing. Return an infrastructure error or fall back to an authoritative source per policy—never fabricate a 404.
 
-## 17. Causal consistency, bookmarks và đọc state sau ghi
+## 17. Causal Consistency, Bookmarks, and Reading State After Writes
 
-Trong Neo4j cluster, ứng dụng có thể ghi qua một node và đọc qua node khác. Nếu cần **read-your-writes** qua nhiều sessions/transactions, phải hiểu driver routing, bookmarks và mô hình causal consistency thay vì chỉ gọi `executeRead` ở một session hoàn toàn độc lập rồi giả định mọi follower đã thấy commit.
+In a Neo4j cluster, writes hit one node while reads may route to another. When **read-your-writes** is required across sessions/transactions, use driver routing, bookmarks, and causal consistency rather than running `executeRead` in an isolated session and assuming every follower already has the commit.
 
-### 17.1. Một tình huống sau commit
+### 17.1. Post-Commit Read Scenario
 
 ~~~text
 Session A: executeWrite -> commit Order version=8
-Session B: executeRead qua node khác
-           có thể cần chờ/đảm bảo đọc sau bookmark phù hợp
-           để quan sát version=8 theo hợp đồng causal
+Session B: executeRead via another node
+           may need to wait/ensure reading after a matching bookmark
+           to observe version=8 per causal contract
 ~~~
 
-Driver hỗ trợ **bookmarks** để truyền thông tin vị trí commit giữa những sessions khi cần causal chain. Cơ chế bookmark manager, session config và routing khác nhau theo Java Driver version; hãy xem manual hiện hành và thử với topology cụ thể. Không áp dụng bookmark như một công tắc tự khiến MongoDB, Redis hoặc Cassandra thấy transaction Neo4j.
+The driver supports **bookmarks** to carry commit checkpoints across sessions when causal chains are needed. Bookmark managers, session configs, and routing differ across Java Driver versions; consult the current manual and test on your target topology. Never treat bookmarks as a switch that makes MongoDB, Redis, or Cassandra see Neo4j transactions automatically.
 
-### 17.2. Test đọc sau ghi không chỉ kiểm tra bằng PING
+### 17.2. Testing Read-After-Write Beyond PING
 
-Một kiểm thử theo dõi:
+Verification flow:
 
-1. Gửi reassign, nhận `AssignmentResult(version=8)`.
-2. Ghi nhận bookmark/causal context theo contract ứng dụng.
-3. Mở session đọc mới với causal context phù hợp; đọc Order theo business key.
-4. Assert version 8, đúng target Courier và đúng một `ASSIGNED_TO`.
-5. Lặp lại khi có routing/follower lag và load, không chỉ trên single-node lab.
+1. Call `reassign`, receive `AssignmentResult(version=8)`.
+2. Capture bookmarks/causal context per application contract.
+3. Open a fresh read session with that causal context and look up the Order by business key.
+4. Assert version 8, target Courier, and exactly one `ASSIGNED_TO` edge.
+5. Repeat under routing/follower lag and load, not only single-node labs.
 
-Nếu Neo4j chỉ là **projection từ MongoDB**, còn cần xem sự kiện MongoDB đã tới graph chưa. Causal reading trong Neo4j **không** thay thế outbox delivery/consumer progress ở hệ khác.
+If Neo4j is a **projection from MongoDB**, also track whether MongoDB events have reached the graph. Neo4j causal reads **do not** replace outbox delivery or consumer progress across external stores.
 
-### 17.3. Session và Result lifecycle
+### 17.3. Session and Result Lifecycles
 
-Trong driver, `Result` có thể dùng lazy fetching. Không làm:
+In the driver, `Result` may stream lazily. Never write:
 
 ~~~java
 org.neo4j.driver.Result result;
@@ -1342,10 +1342,10 @@ try (Session session =
          driver.session(SessionConfig.forDatabase("neo4j"))) {
     result = session.run(readCypher, params);
 }
-return result.list(); // SAI: session đã đóng khi consume Result.
+return result.list(); // WRONG: session already closed before consuming Result.
 ~~~
 
-Đúng hơn là **consume/map trong callback hoặc khi Session còn sống**:
+Instead, **consume/map inside the callback or while the Session is open**:
 
 ~~~java
 try (Session session =
@@ -1356,13 +1356,13 @@ try (Session session =
 }
 ~~~
 
-`list` phù hợp tập kết quả **đã giới hạn nhỏ**. Với hàng triệu edges, cần phân trang/cursor có giới hạn và lifecycle rõ; đừng materialize toàn bộ vào JVM rồi cắt trang.
+`list` suits **small, bounded** result sets. For millions of edges, use bounded cursor pagination with explicit lifecycles rather than materializing everything in the JVM and slicing afterward.
 
-## 18. Đo hiệu năng: query plan, hot node và chi phí thay liên kết
+## 18. Measuring Performance: Query Plans, Hot Nodes, and Edge-Replacement Cost
 
-Một Order có nhiều writers concurrent sẽ trở thành **điểm tranh lock** nếu mọi quyết định đều tăng `o.version` trên cùng node. Đây là hệ quả có chủ đích của việc serialize theo invariant, nhưng ảnh hưởng latency/throughput.
+An Order receiving many concurrent writes becomes a **lock-contention hotspot** when every decision increments `o.version` on that same node. This is an intentional trade-off to serialize per invariant, yet it impacts latency and throughput.
 
-### 18.1. PROFILE trên truy vấn đọc trước
+### 18.1. Running PROFILE on the Read Query First
 
 ~~~cypher
 PROFILE
@@ -1375,131 +1375,131 @@ RETURN o.version AS version,
        collect(c.courierId) AS couriers;
 ~~~
 
-Quan sát operators như `NodeIndexSeek` (nếu có index/constraint phù hợp), `Expand`/`OptionalExpand`, `Rows`, `DB Hits`, memory/sort. Không nên quét toàn đồ thị cho một request biết chính xác `tenantId` và `orderId`. Một compound uniqueness constraint có thể hỗ trợ lookup root, nhưng **không** làm chi phí mở rộng hàng triệu edge tự biến mất.
+Inspect operators such as `NodeIndexSeek` (when backed by proper indexes/constraints), `Expand`/`OptionalExpand`, `Rows`, `DB Hits`, and memory/sorts. Never scan the whole graph for requests providing exact `tenantId` and `orderId`. A compound uniqueness constraint accelerates root lookup, yet **does not** magically make expanding millions of edges free.
 
-**Chú ý:** `PROFILE` **thực thi câu query**. Chỉ dùng an toàn với read query trong ví dụ; không chạy `PROFILE DELETE ...` hoặc `PROFILE CREATE ...` trên production rồi nghĩ đó chỉ là mô phỏng. `EXPLAIN` xem kế hoạch mà không thực thi mutation, nhưng không có runtime rows thực.
+**Note:** `PROFILE` **executes the query**. It is safe only on read queries like this example; never run `PROFILE DELETE ...` or `PROFILE CREATE ...` in production thinking it is a dry run. `EXPLAIN` shows the plan without executing mutations, though without runtime row counts.
 
-### 18.2. Hot Order và số lần lock chờ
+### 18.2. Hot Orders and Lock Wait Metrics
 
-Mỗi request reassign trên cùng Order có thể cạnh tranh write lock. Cần đo:
+Concurrent `reassign` calls on one Order contend for write locks. Track:
 
-| Metric gợi ý | Dấu hiệu |
+| Suggested Metric | Signal |
 | --- | --- |
-| p50/p95/p99 latency của `reassign` | Tăng do lock wait, network hoặc query plan |
-| `version_conflicts_total` | Nhiều request cùng expectedVersion cũ |
-| `transaction_retries_total` / transient errors | Contention, deadlock, topology changes |
-| `indeterminate_writes_total` | Cần tăng khả năng đối soát commit |
-| `assignment_decision_lookup_total` | Tỷ lệ retry/idempotency hits |
-| `duplicate_edges_found_total` | Writer ngoài protocol hoặc migration hỏng |
-| DB hits, allocated memory, page cache | Query plan và traversal cost |
-| Driver pool in-use / acquisition latency | Request queue tăng vì pool cạn |
-| Lock wait/deadlock indicators phía server | Hot node hoặc thứ tự lấy lock không thống nhất |
-| Outbox/projection lag | Quan hệ Neo4j cập nhật chậm sau nguồn gốc |
+| `reassign` p50/p95/p99 latency | Rises due to lock waits, network, or bad query plans |
+| `version_conflicts_total` | High rate of requests carrying stale `expectedVersion` |
+| `transaction_retries_total` / transient errors | Contention, deadlocks, topology changes |
+| `indeterminate_writes_total` | Need for commit reconciliation |
+| `assignment_decision_lookup_total` | Retry/idempotency hit rate |
+| `duplicate_edges_found_total` | Out-of-protocol writers or broken migrations |
+| DB hits, allocated memory, page cache | Query plan and traversal cost |
+| Driver pool in-use / acquisition latency | Requests queueing due to pool exhaustion |
+| Server lock waits / deadlock indicators | Hot nodes or inconsistent lock ordering |
+| Outbox/projection lag | Neo4j relationships lagging behind authoritative source |
 
-Đây là tên metric **minh họa của application**, không nhất thiết là tên exporter chính thức. Tránh label theo `orderId`/`operationId` vì cardinality vô hạn và nguy cơ lộ dữ liệu; dùng operation type, tenant tier hoặc aggregated buckets phù hợp.
+These are **illustrative application metric names**, not necessarily built-in official exporter names. Never put `orderId` or `operationId` in metric labels to avoid unbounded cardinality and data leaks; use operation type, tenant tier, or coarse buckets.
 
-### 18.3. Không tối ưu concurrency bằng cách bỏ khóa
+### 18.3. Never Optimize Concurrency by Removing Locks
 
-Nếu nhiều request tranh Order, bỏ version bump có thể giảm latency nhưng đổi lại **mất I2/I4**. Hướng cải thiện:
+When many requests contend on an Order, dropping the version increment cuts latency at the cost of **breaking I2/I4**. Better improvements:
 
-- Giảm số lần reassign vô ích, kiểm tra dữ liệu ở service trước khi vào transaction.
-- Gom các updates theo **business order key** trong queue có dedupe nếu SLO chấp nhận.
-- Chỉ lock đúng Order thay vì nhiều unrelated nodes, giữ transaction ngắn.
-- Giảm các phép expand unnecessary; dùng exact relationship types và index anchor.
-- Với điều kiện cần giữ quota ở Courier, xác định mô hình khóa/quyết định theo một điểm có thẩm quyền thay vì tự thêm những khóa bất đối xứng.
-- Đo trước/sau thay đổi và **luôn chạy lại concurrency tests** để không đổi correctness lấy throughput.
+- Eliminate redundant reassignments by validating state in the service before opening write transactions.
+- Queue/coalesce updates by **business order key** with deduplication if SLOs permit.
+- Lock only the target Order rather than unrelated nodes, keeping transactions short.
+- Avoid unnecessary expansions; use exact relationship types and indexed anchors.
+- For Courier quota rules, anchor locks/decisions at one authoritative point instead of inventing asymmetric ad-hoc locks.
+- Measure before and after, and **always rerun concurrency tests** so throughput never trades away correctness.
 
-### 18.4. Dữ liệu graph lớn cần kiểm tra relation count
+### 18.4. Large Graphs Require Edge-Count Guards
 
-Một Order bình thường có 0–1 `ASSIGNED_TO`; nếu một Order có 100.000 edges cùng loại thì việc `collect(old)` rồi `FOREACH DELETE` tiêu tốn tài nguyên khác xa kỳ vọng. Số lượng bất thường cần được phát hiện bằng integrity metrics, không để API âm thầm xử lý vô hạn. Có thể giới hạn/chặn mutation và mở quy trình remediation riêng khi số edges vượt một ngưỡng hợp lý.
+Normally an Order has 0–1 `ASSIGNED_TO` edges; if a corrupted Order has 100,000 such edges, `collect(old)` followed by `FOREACH DELETE` consumes unexpectedly high resources. Catch abnormal counts via integrity metrics rather than letting APIs process unbounded edges silently. Cap/reject mutations and trigger remediation workflows when edge counts exceed reasonable thresholds.
 
-## 19. Ma trận kiểm thử toàn diện: kết quả phải quan sát được
+## 19. Comprehensive Test Matrix: Observable Outcomes
 
-Khi đánh giá một implementation thay đổi liên kết, mỗi test cần có: **fixture đầu vào, operation và outcome, trạng thái graph cuối cùng, phạm vi sự cố đã mô phỏng**. Không chỉ assert exception hoặc HTTP status.
+When evaluating an edge-mutation implementation, every test specifies: **input fixture, operation and outcome, final graph state, and simulated faults**. Never assert exceptions or HTTP status codes alone.
 
-| # | Ca kiểm thử | Kỳ vọng quan trọng |
+| # | Test Case | Essential Expectation |
 | ---: | --- | --- |
-| 1 | Assign Order chưa có link | Tạo một `ASSIGNED_TO` tới Courier hợp lệ, version tăng đúng một |
-| 2 | Assign Order/Courier thiếu | Không tạo node mới, rollback version/decision, NotFound có phân loại |
-| 3 | Reassign từ rider-1 sang rider-2 | Còn đúng một cạnh tới rider-2, cạnh cũ mất, hai node vẫn tồn tại |
-| 4 | Unassign đã gán | Xóa đúng relationship, không xóa Order/Courier và các cạnh khác |
-| 5 | Unassign lần thứ hai | No-op hoặc outcome rõ theo contract, không báo lỗi hạ tầng |
-| 6 | Hai writers cùng expectedVersion | Chỉ một commit; loser conflict; version/cạnh/ledger khớp |
-| 7 | Unassign và reassign cạnh tranh | Chỉ một outcome được chấp nhận theo CAS, không bị lost update |
-| 8 | Different Orders cùng assign một Courier | Nếu business cho phép thì cả hai thành công; nếu Courier quota thì phải có giao thức quota riêng |
-| 9 | Hai cạnh trùng tới cùng Courier | Integrity query phát hiện; không che bằng `LIMIT 1` |
-| 10 | Hai cạnh tới hai Couriers | Reassign dọn đúng scope theo policy, flag remediation/vi phạm I2 |
-| 11 | Cross-tenant Courier | Không tạo/trả link ngoài tenant; không làm lộ thông tin |
-| 12 | Thiếu property `version` | Phát hiện data-integrity, không tự commit mutation lỗi |
-| 13 | Duplicate operation ID + payload giống | Trả quyết định đã có sau đối soát, không tạo link mới |
-| 14 | Duplicate operation ID + payload khác | Từ chối operation ID reuse; graph cũ giữ nguyên |
-| 15 | Exception sau DELETE trong cùng transaction | Rollback, phục hồi liên kết cũ và version |
-| 16 | Constraint violation sau CREATE edge | Rollback cả edge/version; không tồn tại decision lỗi |
-| 17 | Timeout trước khi request được gửi | Có thể retry khi biết chưa có side effect; vẫn dùng operation ID ổn định |
-| 18 | ACK bị chặn **sau commit** | Không kết luận rollback; tra ledger, không làm lại side effect |
-| 19 | Driver managed transaction retry | Callback không gửi email/charge payment hoặc sửa Java state không chống lặp |
-| 20 | Neo4j leader failover trong transaction | Phân loại transient/ambiguous, đối soát và kiểm tra RPO/RTO theo cluster |
-| 21 | Query read sau write qua sessions | Bookmarks/causal policy phù hợp, không đọc stale state trái hợp đồng |
-| 22 | Xóa relationship cùng các edge khác | `PLACED`/`COVERS`/history và node vẫn nguyên |
-| 23 | 100 clients cùng reassign một Order | Không có 100 winners cùng version, không duplicate edge, latency trong ngân sách |
-| 24 | Graph projection trễ so với MongoDB nguồn | Không nhầm missing edge với missing Order gốc |
+| 1 | Assign unassigned Order | Creates one `ASSIGNED_TO` to valid Courier, version increments by 1 |
+| 2 | Assign with missing Order/Courier | Creates no nodes, rolls back version/decision, classifies NotFound |
+| 3 | Reassign from rider-1 to rider-2 | Exactly one edge to rider-2 remains, old edge gone, both nodes intact |
+| 4 | Unassign linked Order | Deletes only target edge, preserving Order, Courier, and unrelated edges |
+| 5 | Unassign a second time | No-op or explicit outcome per contract, never an infrastructure error |
+| 6 | Two writers with same `expectedVersion` | Exactly one commits; loser gets conflict; version/edges/ledger match |
+| 7 | Competing unassign and reassign | Exactly one outcome accepted per CAS, no lost updates |
+| 8 | Different Orders assigned to one Courier | Both succeed if allowed; if Courier quota exists, enforce dedicated quota protocol |
+| 9 | Duplicate edges to same Courier | Integrity query detects it; never hide behind `LIMIT 1` |
+| 10 | Duplicate edges to two Couriers | Reassign cleans scope per policy, flags remediation / I2 violation |
+| 11 | Cross-tenant Courier | Never creates/exposes cross-tenant links; leaks nothing |
+| 12 | Missing `version` property | Caught as data-integrity error rather than silently committing broken mutation |
+| 13 | Duplicate operation ID + matching payload | Returns stored decision after reconciliation without new edges |
+| 14 | Duplicate operation ID + differing payload | Rejects operation ID reuse; existing graph untouched |
+| 15 | Exception after DELETE inside same tx | Rolls back, restoring old edge and version |
+| 16 | Constraint violation after CREATE edge | Rolls back edge and version; no broken decision persisted |
+| 17 | Timeout before request leaves client | Safe to retry knowing no side effect occurred; keep stable operation ID |
+| 18 | ACK blocked **after commit** | Never assumes rollback; queries ledger, avoids repeating side effects |
+| 19 | Driver managed transaction retry | Callback emits no emails/payments or non-replay-safe Java state mutations |
+| 20 | Neo4j leader failover mid-transaction | Classifies transient/ambiguous errors, reconciles, verifies cluster RPO/RTO |
+| 21 | Read-after-write across sessions | Bookmarks/causal policy honored without violating stale-read contract |
+| 22 | Delete edge alongside other edges | `PLACED`/`COVERS`/history edges and nodes remain intact |
+| 23 | 100 clients reassigning one Order concurrently | Never 100 winners on the same version, no duplicate edges, latency within budget |
+| 24 | Graph projection lags authoritative MongoDB | Never mistakes missing edge for missing source Order |
 
-### 19.1. Kiểm thử các interleavings thay vì chỉ chạy nhanh
+### 19.1. Testing Specific Interleavings Rather Than Just Fast Runs
 
-Một stress test mở 100 threads làm tăng khả năng gặp race nhưng **không chứng minh tất cả interleavings**. Với fault-sensitive use case, cần đưa các điểm chặn chủ động trong test harness hoặc điều phối transaction để tạo các thứ tự xác định:
+A stress test with 100 threads increases race probability yet **does not prove all interleavings**. For fault-sensitive flows, place deliberate synchronization barriers in the test harness or coordinate transactions to force deterministic orderings:
 
 ~~~text
 Scenario A:
-  T1 lock Order
-  T2 cố lock Order -> chờ
-  T1 COMMIT
-  T2 đọc version mới -> conflict + rollback
+  T1 locks Order
+  T2 attempts to lock Order -> waits
+  T1 COMMITs
+  T2 reads new version -> conflict + rollback
 
 Scenario B:
-  T1 lock Order
-  T2 cố lock Order -> chờ
-  T1 ROLLBACK
-  T2 nhận lock, đọc version cũ -> có thể commit
+  T1 locks Order
+  T2 attempts to lock Order -> waits
+  T1 ROLLBACKs
+  T2 acquires lock, reads old version -> can commit
 
 Scenario C:
-  T1 xóa old edge trong transaction
-  T1 throw trước CREATE/COMMIT
-  Query ngoài transaction sau rollback vẫn thấy old edge
+  T1 deletes old edge inside transaction
+  T1 throws before CREATE/COMMIT
+  Post-rollback external read still sees old edge
 ~~~
 
-Để quan sát trạng thái **chưa commit**, không dùng một read session khác rồi tưởng nó bắt buộc thấy những thay đổi đang diễn ra; semantics transaction và isolation cần được tôn trọng. Test phải đưa read **sau khi transaction kết thúc** để kiểm tra trạng thái commit/rollback.
+To test **uncommitted** visibility properly, never assume another read session will magically see in-flight uncommitted edits; respect transaction isolation semantics. Assert committed/rolled-back state **after the transaction completes**.
 
-### 19.2. Kịch bản mất phản hồi phải đúng thời điểm
+### 19.2. Dropped Responses Must Be Timed Precisely
 
-Nếu chỉ kill JVM **trước khi lệnh được gửi**, bạn chưa kiểm tra trường hợp ambiguous commit. Muốn kiểm thử:
+Killing the JVM **before sending the command** does not test ambiguous commits. To test it:
 
 ~~~text
-T0: Java gửi executeWrite(op-123)
-T1: Neo4j thực thi transaction và COMMIT
-T2: chặn/mất response trên đường về Java
-T3: Java timeout, không có AssignmentResult
-T4: Java mở đường đọc theo operationId=op-123
-T5: ledger cho biết APPLIED hoặc chưa thể kết luận
+T0: Java sends executeWrite(op-123)
+T1: Neo4j executes transaction and COMMITs
+T2: drop/block response on the wire back to Java
+T3: Java times out without AssignmentResult
+T4: Java reads ledger by operationId=op-123
+T5: ledger reports APPLIED or indeterminate
 ~~~
 
-Nếu test chỉ thấy exception và tự động gửi một operation ID **mới**, test có thể tạo thêm quyết định và không chứng minh idempotency. Cần giữ ID ban đầu, đọc ledger trên nguồn/thời điểm thích hợp và ghi lại interleavings.
+If a test catches the exception and automatically mints a **new** operation ID, it can create a second decision and fail to test idempotency. Keep the original ID, read the ledger under proper freshness/timing, and log interleavings.
 
-### 19.3. Mục tiêu test phải bao gồm âm tính và dương tính
+### 19.3. Tests Must Cover Both Negative and Positive Cases
 
-Chỉ test “khi đủ dữ liệu thì liên kết được tạo” không phát hiện:
+Testing only "when data exists, the link is created" misses:
 
-- Order/Courier không tồn tại hoặc thuộc tenant khác.
-- Edge đã có và request được gửi lại.
-- Có nhiều edges do dữ liệu cũ hỏng.
-- Callback ném exception giữa DELETE và CREATE.
-- Timeout sau commit hoặc leader failover.
-- Request same version nhưng cạnh tranh với nhau.
+- Missing or cross-tenant Orders/Couriers.
+- Repeated requests when an edge already exists.
+- Pre-existing corrupt duplicate edges.
+- Exceptions thrown between DELETE and CREATE.
+- Post-commit timeouts or leader failovers.
+- Competing requests with the same version.
 
-Một bộ kiểm thử hữu ích phải có cả các trường hợp trên và **không sửa dữ liệu ngoài phạm vi fixture**.
+A solid test suite covers all of these **without mutating data outside fixture bounds**.
 
-## 20. Bài tập tình huống: xây AssignmentService và chứng minh invariant
+## 20. Capstone Scenario: Building AssignmentService and Proving Invariants
 
-Giả sử ứng dụng Java cung cấp API:
+Suppose a Java application exposes:
 
 ~~~text
 POST   /orders/{orderId}/assignment
@@ -1515,53 +1515,53 @@ Body (POST/PATCH):
   { "courierId": "rider-2" }
 ~~~
 
-Neo4j là nơi lưu **graph assignment và lịch sử quyết định assignment**, còn MongoDB giữ Order nghiệp vụ gốc, Redis giữ cache OrderView và Cassandra giữ read model lịch sử. Cần viết và kiểm thử các yêu cầu:
+Neo4j stores **assignment graphs and assignment decision history**, while MongoDB holds authoritative Orders, Redis caches `OrderView`, and Cassandra stores historical read models. Implement and test:
 
-1. **Thiết kế constraints** cho Order, Courier và AssignmentDecision theo tenant/key. Nêu constraint nào bảo vệ identity, constraint nào **không** bảo vệ số outgoing edges.
-2. **Tạo fixture**: O-101 gán rider-1, O-102 chưa gán, hai Couriers cùng tenant, một Courier tenant khác, một Order thiếu version để thử dữ liệu lỗi.
-3. **Viết read query** dùng `MATCH` root + `OPTIONAL MATCH` edge, trả NodeNotFound riêng với Unassigned. Không biến timeout thành NotFound.
-4. **Viết assign/reassign** trong một `session.executeWrite`, khóa version trên Order, kiểm tra expected version, thay edge và ghi decision trong cùng commit.
-5. **Viết unassign** dùng cùng giao thức khóa/version. Chọn rõ semantics no-op hoặc decision UNASSIGN và viết test khớp lựa chọn.
-6. **Kiểm tra không xóa node:** sau DELETE relationship, đọc lại Order, Courier và các cạnh `PLACED`/`COVERS` khác; chúng phải nguyên vẹn.
-7. **Tạo race có điều khiển** giữa hai reassign cùng version, dùng `CountDownLatch` và kiểm tra chính xác một winner, version tăng một lần, đúng một cạnh.
-8. **Tạo race unassign–reassign** cùng version; kiểm tra state cuối theo người thắng và loser không tạo decision.
-9. **Inject exception** sau khi xóa cạnh cũ nhưng trước commit; chứng minh rollback bằng cách đọc graph sau lỗi.
-10. **Tạo duplicate edges** cố ý trong fixture, chạy integrity query, quyết định dọn sửa hoặc reject; không dùng `LIMIT 1` che lỗi.
-11. **Thử operation ID lặp** cùng payload sau khi đã đổi version và sau một lần phân công khác. Trả decision trước đó mà không sửa state hiện tại.
-12. **Thử operation ID trùng nhưng payload khác** để xác nhận unique constraint và validation từ chối.
-13. **Mô phỏng mất ACK sau commit**, kiểm tra decision ledger và trả outcome Indeterminate khi chưa có đủ bằng chứng.
-14. **Thử tenant scope** ở cả node Order và Courier, kiểm tra read query không rò thông tin tenant khác.
-15. **So sánh performance** `MERGE` đơn lẻ với guarded transaction trên một Order nhiều writers; không đánh đổi correctness lấy throughput.
-16. **PROFILE read query**, đo index seek, relationship expansion, rows và DB hits; xác định hot Order.
-17. **Thiết kế reconciliation** giữa MongoDB Order source và graph Neo4j khi consumer event đến trễ hoặc redeliver.
-18. **Viết báo cáo kiểm thử** ghi Neo4j/Driver versions, số clients, datasets, interleavings, số winners/conflicts, retries, p95/p99 và các failure scenarios chưa kiểm chứng.
+1. **Design constraints** for Order, Courier, and AssignmentDecision by tenant/key. Identify which invariants constraints protect and which (`outgoing edge count`) they **do not** protect.
+2. **Create fixtures**: O-101 assigned to rider-1, O-102 unassigned, two Couriers in the same tenant, one cross-tenant Courier, and one Order missing `version` to test corrupt data.
+3. **Write read queries** using `MATCH` root + `OPTIONAL MATCH` edge, separating NodeNotFound from Unassigned. Never turn timeouts into NotFound.
+4. **Implement assign/reassign** inside one `session.executeWrite`, locking version on Order, checking expected version, replacing edges, and recording the decision in the same commit.
+5. **Implement unassign** using the same locking/versioning protocol. Pick explicit no-op vs. UNASSIGN-decision semantics and test accordingly.
+6. **Verify node preservation:** after DELETE relationship, re-read Order, Courier, and unrelated `PLACED`/`COVERS` edges; all must remain intact.
+7. **Run a controlled race** between two reassignments with the same version via `CountDownLatch`; assert exactly one winner, version incremented once, and one edge.
+8. **Run an unassign–reassign race** with the same version; assert final state matches the winner and the loser persists no decision.
+9. **Inject an exception** after deleting the old edge but before commit; prove rollback by reading the graph afterward.
+10. **Seed intentional duplicate edges** in a fixture, run the integrity query, and remediate or reject; never hide behind `LIMIT 1`.
+11. **Test repeated operation ID** with the same payload after version has advanced and another assignment occurred. Return the earlier decision without altering current state.
+12. **Test duplicate operation ID with a different payload** to confirm unique constraints and validation reject it.
+13. **Simulate lost ACK after commit**, inspect the decision ledger, and return Indeterminate when proof is insufficient.
+14. **Test tenant scoping** on both Order and Courier nodes, verifying read queries never leak cross-tenant info.
+15. **Compare performance** of plain `MERGE` vs. guarded transactions on an Order with many writers; never trade correctness for throughput.
+16. **PROFILE the read query**, measuring index seeks, relationship expansions, rows, and DB hits; identify hot Orders.
+17. **Design reconciliation** between the authoritative MongoDB Order source and the Neo4j graph when consumer events arrive late or redeliver.
+18. **Write a test report** recording Neo4j/Driver versions, client counts, datasets, interleavings, winner/conflict counts, retries, p95/p99, and untested failure scenarios.
 
-Tiêu chí đạt không phải chỉ “API trả 200 và nhìn thấy Courier mới”. Phải chứng minh **I1–I7**, gồm tính duy nhất, phạm vi tenant, bảo toàn node khi xóa edge, rollback, version conflict, idempotency và đường xử lý unknown commit.
+Passing criteria are never merely "API returned 200 and showed the new Courier." You must prove **I1–I7**, covering uniqueness, tenant scoping, node survival on edge deletion, rollbacks, version conflicts, idempotency, and unknown-commit handling.
 
-### 20.1. Checklist code review trước khi merge
+### 20.1. Pre-Merge Code Review Checklist
 
-- Mọi mutation đều dùng **business identity có tenant scope** chứ không nhận raw node/relationship ID của client.
-- Cả assign, reassign, unassign cùng tôn trọng **version/lock protocol**.
-- Cạnh cũ và cạnh mới được thay trong **một transaction Neo4j**; không dùng hai auto-commit calls.
-- Không dùng `DETACH DELETE` để hủy phân công.
-- `MERGE` có pattern ổn định và không được hiểu sai là constraint cho mọi outgoing links.
-- Không nuốt database exception thành No-op/NotFound.
-- `executeWrite` callback không có side effect ngoài DB; mọi operation ID giữ ổn định qua retry.
-- Ledger có unique constraint, kiểm tra payload và cách xử lý ambiguous commit.
-- Integration tests assert **tất cả nodes/edges/version/ledger** sau cùng, không chỉ response.
-- Cách thử failover/commit ambiguity đã được mô tả và không tuyên bố đạt SLA khi chưa có số đo.
+- All mutations use **tenant-scoped business identities** rather than accepting raw client node/relationship IDs.
+- Assign, reassign, and unassign all follow the **same version/lock protocol**.
+- Old and new edges swap inside **one Neo4j transaction**; never two auto-commit calls.
+- Never use `DETACH DELETE` to cancel an assignment.
+- `MERGE` uses stable patterns and is never mistaken for a constraint across all outgoing links.
+- Never swallow database exceptions into No-op/NotFound.
+- `executeWrite` callbacks contain no external side effects; operation IDs remain stable across retries.
+- Ledger has unique constraints, payload checks, and ambiguous-commit handling.
+- Integration tests assert **final nodes, edges, versions, and ledgers**, not responses alone.
+- Failover/commit-ambiguity tests are documented without claiming unmeasured SLAs.
 
-## 21. Nguyên tắc ghi nhớ và tài liệu tham khảo
+## 21. Key Takeaways and References
 
-**Liên kết trong Neo4j là dữ liệu có lifecycle riêng.** `CREATE` tạo relationship, `MERGE` tìm hoặc tạo pattern theo điều kiện match, `DELETE r` xóa edge, còn `DETACH DELETE node` xóa node và tất cả các edge gắn vào nó. Không dùng thao tác xóa node để “bỏ liên kết”, không dùng `MERGE` đơn lẻ để tự tuyên bố “mỗi Order chỉ có một Courier”.
+**Relationships in Neo4j are data with their own lifecycle.** `CREATE` creates a relationship, `MERGE` matches or creates a pattern, `DELETE r` deletes an edge, and `DETACH DELETE node` deletes the node along with all attached edges. Never delete a node just to "unlink" it, and never rely on `MERGE` alone to claim "every Order has only one Courier."
 
-Khi có nhiều writers, **truy vấn đọc trạng thái rồi ghi không phải một thao tác nguyên tử**. Phải có ranh giới transaction và một điểm serialize/conditional write bảo vệ invariant, ví dụ khóa ghi lên Order bằng phiên bản rồi kiểm tra expectedVersion **sau lock**. Khi conflict hoặc endpoint không tồn tại, ném exception để rollback cả version bump và các thay đổi đã thực hiện trong transaction.
+Under concurrent writers, **reading state then writing is not atomic**. You need a transaction boundary and a serialization/conditional-write point protecting invariants—such as locking Order via version increment and verifying `expectedVersion` **after acquiring the lock**. On conflicts or missing endpoints, throw an exception to roll back both the version bump and all intermediate edits in the transaction.
 
-Trong Java Neo4j Driver, dùng `Driver` cho vòng đời ứng dụng, `Session` cho từng đơn vị công việc, `executeRead`/`executeWrite` cho managed transactions và **consume Result trước khi đóng Session**. Managed callbacks có thể được retry; không gửi notification/payment trong callback. Lưu decision theo `operationId` cùng transaction, vì một commit có thể thành công nhưng response không tới được Java.
+With the Neo4j Java Driver, use `Driver` for the application lifecycle, `Session` per unit of work, `executeRead`/`executeWrite` for managed transactions, and **consume Results before closing the Session**. Managed callbacks may retry; never send notifications or payments inside callbacks. Persist a decision keyed by `operationId` in the same transaction, because a commit can succeed even if its response never reaches Java.
 
-Khi viết test, **xác minh graph cuối cùng**: số Order/Courier không đổi khi xóa edge, có đúng 0/1 ASSIGNED_TO theo hợp đồng, version và ledger khớp, request thua không để lại mutation. Bài kiểm thử đồng thời và fault injection là bằng chứng vận hành tốt hơn việc chỉ đọc mã Cypher rồi cho rằng không có race.
+When writing tests, **verify the final graph**: Order/Courier counts remain unchanged on edge deletion, exactly 0/1 `ASSIGNED_TO` edges exist per contract, versions and ledgers match, and losing requests leave no mutations behind. Concurrency tests and fault injection provide far stronger operational evidence than reading Cypher and guessing there are no races.
 
-Tài liệu tham khảo chính thức, cần kiểm tra theo phiên bản Neo4j và Java Driver đang dùng:
+Official references to check against your Neo4j and Java Driver versions:
 
 - [Neo4j Java Driver Manual — Transactions](https://neo4j.com/docs/java-manual/current/transactions/).
 - [Neo4j Java Driver Manual — Run Cypher queries](https://neo4j.com/docs/java-manual/current/query-simple/).
@@ -1576,4 +1576,4 @@ Tài liệu tham khảo chính thức, cần kiểm tra theo phiên bản Neo4j 
 - [Neo4j Cypher Manual — Concurrent data access](https://neo4j.com/docs/operations-manual/current/database-internals/concurrent-data-access/).
 - [Neo4j Cypher Manual — Query tuning](https://neo4j.com/docs/cypher-manual/current/planning-and-tuning/query-tuning/).
 
-**Kết luận:** Muốn thay đổi liên kết an toàn, phải thiết kế **quan hệ nào được phép tồn tại, thao tác nào được phép xóa, ai có quyền quyết định, hai writer cùng chạy sẽ bị serialize thế nào và Java phải làm gì nếu commit chưa rõ**. Một bài test chỉ chạy trên dữ liệu đầy đủ chưa đủ; cần tạo xung đột, lỗi giữa transaction và timeout sau commit để xác định đúng giới hạn bảo đảm của ứng dụng.
+**Conclusion:** Safe relationship changes require designing **which edges are allowed to exist, which operations may delete them, who owns decisions, how concurrent writers serialize, and what Java does when commit status is uncertain**. Testing only happy-path data is never enough; introduce contention, mid-transaction errors, and post-commit timeouts to establish the real boundaries of your application's guarantees.

@@ -1,295 +1,295 @@
-# Bảo vệ dữ liệu sao lưu và bản sao phục vụ kiểm thử
+# Protecting Backups and Copies Used for Testing
 
-Một hệ thống có thể mã hóa kết nối đến cơ sở dữ liệu production, kiểm soát quyền truy cập rất chặt và ghi log đầy đủ, nhưng lại đặt một file sao lưu chứa mọi khách hàng vào bucket có thể tải công khai. Hoặc đội phát triển có thể sao chép database production sang môi trường kiểm thử với tài khoản dùng chung và vô tình gửi email thật cho khách hàng. Những tình huống đó cho thấy **dữ liệu sao lưu (backup) và bản sao phục vụ kiểm thử (test copy)** là những bề mặt rủi ro độc lập, không tự được bảo vệ chỉ vì database gốc an toàn.
+A system can encrypt connections to its production database, enforce strict access controls, and maintain complete logs, yet still drop a backup file containing every customer into a publicly downloadable bucket. Or a development team might copy the production database into a test environment with shared accounts and accidentally send real emails to customers. These incidents demonstrate that **backups and test copies** are independent risk surfaces—they are not automatically protected merely because the source database is secure.
 
-Bản sao lưu giúp phục hồi trước hỏng phần cứng, lỗi con người, xóa nhầm, tấn công mã độc và sự cố triển khai; nó có thể tồn tại lâu, nằm ở nhiều địa điểm và chứa những dữ liệu đã bị xóa khỏi hệ thống chính. Bản sao phục vụ kiểm thử giúp tái hiện lỗi, đo hiệu năng và kiểm thử schema migration; nhưng nếu sao chép dữ liệu thật sang môi trường ít được bảo vệ hơn, nó có thể mở đường cho truy cập trái phép, lộ bí mật, vi phạm giới hạn sử dụng dữ liệu hoặc kích hoạt tác dụng phụ không mong muốn.
+Backups enable recovery from hardware failure, human error, accidental deletion, ransomware, and bad deployments; they can live a long time, reside in multiple places, and retain records already deleted from the primary system. Test copies help reproduce bugs, measure performance, and verify schema migrations; yet copying real data into less protected environments can open paths to unauthorized access, secret leaks, policy violations around data usage, or unintended external side effects.
 
-Bài thuộc chương **An toàn dữ liệu** của mô-đun **DATA_PERSISTENCE_FUNDAMENTALS**. Nội dung gắn bảo mật với persistence trong Java: mô hình dữ liệu và lược đồ, transaction và tính bền vững, quản lý kết nối, backup/restore, tiến hóa schema, phân quyền, xử lý lỗi và vận hành. Trọng tâm là bảo vệ dữ liệu **trước, trong và sau** khi tạo bản sao, đồng thời chứng minh khả năng khôi phục và chất lượng dữ liệu kiểm thử.
+This lesson belongs to the **Data Safety** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. It links security with Java persistence: data models and schemas, transactions and durability, connection management, backup/restore, schema evolution, authorization, error handling, and operations. The focus is protecting data **before, during, and after** creating copies, while proving recoverability and test-data quality.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-1. Phân biệt **backup**, **replica**, **snapshot**, **database dump**, **test clone** và **dữ liệu tổng hợp (synthetic data)**.
-2. Nhận diện rủi ro mất tính bí mật, toàn vẹn, sẵn sàng và khả năng khôi phục của bản sao lưu.
-3. Thiết kế bảo vệ nhiều lớp: quyền tối thiểu, mã hóa, quản lý khóa, phân tách môi trường, sao lưu bất biến và giám sát.
-4. Xác định mục tiêu **RPO**/**RTO** và phân biệt backup thành công với khôi phục thành công.
-5. Giải thích sự khác nhau giữa sao lưu logic, vật lý, snapshot và khôi phục đến một thời điểm (PITR).
-6. Thiết kế luồng tạo bản sao kiểm thử **cách ly → loại bỏ/biến đổi dữ liệu nhạy cảm → kiểm tra → cấp quyền sử dụng**.
-7. Phân biệt masking, pseudonymization, anonymization, tokenization và dữ liệu tổng hợp; nhận biết nguy cơ tái định danh.
-8. Giữ tính nhất quán tham chiếu và giá trị kiểm thử mà không đưa dữ liệu nhạy cảm không cần thiết vào môi trường test.
-9. Thiết lập quy trình kiểm tra backup, restore drill, giới hạn lưu giữ và xử lý sự cố.
-10. Đánh giá các ví dụ thực hành PostgreSQL và Java, chỉ áp dụng sau khi đã kiểm tra chính sách và quyền trên môi trường thực.
+1. Distinguish **backups**, **replicas**, **snapshots**, **database dumps**, **test clones**, and **synthetic data**.
+2. Identify risks to confidentiality, integrity, availability, and recoverability of backup copies.
+3. Design multi-layered protection: least privilege, encryption, key management, environment isolation, immutable backups, and monitoring.
+4. Define **RPO**/**RTO** targets and distinguish a successful backup job from a successful restore.
+5. Explain differences among logical backups, physical backups, snapshots, and point-in-time recovery (PITR).
+6. Design a test-copy pipeline: **isolate → strip/transform sensitive data → verify → grant access**.
+7. Distinguish masking, pseudonymization, anonymization, tokenization, and synthetic data; recognize re-identification risks.
+8. Preserve referential integrity and test usefulness without bringing unnecessary sensitive data into test environments.
+9. Establish backup verification, restore drills, retention limits, and incident response workflows.
+10. Evaluate practical PostgreSQL and Java examples, applying them only after verifying policies and permissions in real environments.
 
-## 2. Tại sao bản sao dữ liệu là một tài sản có rủi ro riêng?
+## 2. Why Are Data Copies Assets with Independent Risks?
 
-Giả sử hệ thống có bảng `customers`, `orders`, `payments` và `audit_logs`. Người dùng truy cập ứng dụng chỉ được xem đơn của chính mình, nhưng file backup vật lý có thể chứa **toàn bộ** bảng, cả dữ liệu của những tài khoản đã đóng và metadata không hiển thị qua API.
+Suppose a system has `customers`, `orders`, `payments`, and `audit_logs` tables. Application users can view only their own orders, whereas a physical backup file can contain **every** table, including closed accounts and metadata never exposed via the API.
 
 ~~~text
                 Production
-          PostgreSQL + ứng dụng Java
+          PostgreSQL + Java app
                     |
          +----------+-----------+
          |          |           |
          v          v           v
   Backup/PITR    Read replica   Test clone
-  nhiều ngày     gần real-time   tạo khi cần
+  multi-day      near real-time created on demand
          |          |           |
-    Kho lưu trữ  truy vấn đọc   CI, QA, developer
-    dài hạn      hoặc HA        môi trường khác
+   Long-term     read queries   CI, QA, developers
+    storage      or HA          other environments
 ~~~
 
-Ba nhánh có nhiệm vụ khác nhau:
+The three branches serve distinct roles:
 
-| Hình thức | Mục tiêu | Rủi ro đáng chú ý |
+| Form | Goal | Notable risks |
 |---|---|---|
-| **Backup** | Khôi phục khi dữ liệu/hạ tầng bị mất hoặc sai | File bị đọc trái phép, bị xóa/mã hóa bởi attacker, backup hỏng, khóa giải mã bị mất |
-| **Read replica** | Khả năng sẵn sàng hoặc mở rộng đọc | Lỗi/xóa nhầm ở primary có thể được nhân bản; replication không thay thế backup |
-| **Test clone** | Phát triển, kiểm thử, benchmark, tái hiện lỗi | Production data lọt sang môi trường kém kiểm soát; tool gửi mail/webhook ra bên ngoài |
-| **Snapshot** | Chụp trạng thái volume/VM/DB theo cơ chế nhà cung cấp | Snapshot thiếu tính nhất quán ứng dụng, quyền snapshot rộng, copy sang account khác |
-| **Logical dump** | Trích xuất schema và dữ liệu qua SQL/format logic | Tệp có thể chứa toàn bộ PII, schema/role, dữ liệu lỗi thời hoặc thiếu các đối tượng cấp cluster |
+| **Backup** | Recover when data or infrastructure is lost or corrupted | Unauthorized file reads, deletion/encryption by attackers, corrupt backups, lost decryption keys |
+| **Read replica** | High availability or read scaling | Bugs/accidental deletes on primary replicate immediately; replication does not replace backups |
+| **Test clone** | Development, testing, benchmarking, bug reproduction | Production data leaking to weakly controlled environments; tools firing real emails/webhooks |
+| **Snapshot** | Point-in-time capture of volume/VM/DB per provider mechanism | Lack of application consistency, broad snapshot permissions, cross-account copying |
+| **Logical dump** | Extracting schema and rows via SQL/logical formats | File may hold all PII, schemas/roles, stale data, or omit cluster-wide objects |
 
-**Một bản sao càng dễ truy cập để phục vụ công việc, càng cần xác định rõ dữ liệu nào được phép tồn tại trong đó.** Backup production giữ tính đầy đủ để có thể khôi phục; môi trường kiểm thử thường chỉ cần đặc tính dữ liệu đại diện, không nhất thiết cần danh tính thật của người dùng.
+**The easier a copy is to access for daily work, the more strictly you must govern which data may exist inside it.** Production backups preserve completeness for recovery; test environments usually only need representative data characteristics, not real user identities.
 
-### 2.1. Tính chất bảo vệ không chỉ là “không bị đọc trộm”
+### 2.1. Protection Covers More Than "Not Being Stolen"
 
-Một hệ thống sao lưu an toàn phải bảo vệ:
+A secure backup system must uphold:
 
-- **Confidentiality – bí mật:** người không có quyền không thể xem nội dung backup hoặc bản sao kiểm thử.
-- **Integrity – toàn vẹn:** nội dung backup không bị sửa, giả mạo hoặc hỏng âm thầm.
-- **Availability – sẵn sàng:** bản sao cần thiết vẫn truy cập được khi database chính bị lỗi hoặc bị tấn công.
-- **Recoverability – phục hồi được:** có thể khôi phục một trạng thái đúng và sử dụng được trong thời gian yêu cầu.
-- **Accountability – truy vết:** biết ai tạo, tải, khôi phục, chia sẻ, biến đổi và xóa bản sao.
-- **Data minimization – tối thiểu dữ liệu:** bản sao kiểm thử không chứa những thông tin thật mà mục tiêu test không cần.
+- **Confidentiality:** unauthorized parties cannot read backups or test copies.
+- **Integrity:** backup contents are not tampered with, forged, or silently corrupted.
+- **Availability:** required copies remain reachable when the primary database fails or is attacked.
+- **Recoverability:** a correct, usable state can be restored within required time bounds.
+- **Accountability:** knowing who created, downloaded, restored, shared, transformed, and deleted copies.
+- **Data minimization:** test copies exclude real information unnecessary for test objectives.
 
-Mã hóa chỉ giúp một phần của confidentiality; nó **không bảo đảm** backup chưa bị hỏng, công cụ restore đọc được file, khóa giải mã còn tồn tại hoặc người có quyền đã không sao chép dữ liệu ra ngoài.
+Encryption addresses only part of confidentiality; it **does not guarantee** backups are uncorrupted, restore tools can read them, decryption keys still exist, or authorized users did not copy data out.
 
-## 3. Lập bản đồ dữ liệu và mô hình đe dọa
+## 3. Data Mapping and Threat Modeling
 
-Trước khi mua công cụ backup hay viết script, cần biết **dữ liệu nào đang được sao chép, đi đến đâu, ai dùng và tồn tại bao lâu**.
+Before buying backup tools or writing scripts, know **what data is copied, where it travels, who uses it, and how long it persists**.
 
-Một danh mục tối thiểu nên có:
+A minimum inventory should capture:
 
-| Thuộc tính | Ví dụ câu hỏi |
+| Attribute | Example questions |
 |---|---|
-| Nguồn | PostgreSQL primary nào? Database, schema và tenant nào? |
-| Độ nhạy | PII, hồ sơ tài chính, token, password hash, log truy cập, dữ liệu nghiệp vụ? |
-| Loại bản sao | Full backup, WAL archive, logical dump, snapshot, clone kiểm thử? |
-| Chủ sở hữu | Nhóm nào chịu trách nhiệm nguồn, khóa giải mã và phục hồi? |
-| Vị trí | Region, bucket, account, môi trường, thiết bị hoặc nhà cung cấp nào? |
-| Quyền | Ai đọc, tải, xuất, restore, đổi retention hoặc xóa? |
-| Vòng đời | Tạo khi nào, giữ bao lâu, có tự xóa hoặc legal hold không? |
-| Phụ thuộc | Backup có cần sequence, role, extension, WAL, schema version, khóa ứng dụng? |
-| Khả năng phục hồi | RPO/RTO cần đạt và lần restore drill gần nhất? |
-| Điều kiện test | Có được dùng dữ liệu production? Cần masking trước cấp quyền nào? |
+| Source | Which PostgreSQL primary? Which databases, schemas, and tenants? |
+| Sensitivity | PII, financial records, tokens, password hashes, access logs, business data? |
+| Copy type | Full backup, WAL archive, logical dump, snapshot, test clone? |
+| Owner | Which team owns the source, decryption keys, and recovery? |
+| Location | Which region, bucket, account, environment, device, or vendor? |
+| Access | Who can read, download, export, restore, alter retention, or delete? |
+| Lifecycle | When is it created, how long retained, auto-expired or under legal hold? |
+| Dependencies | Does recovery require sequences, roles, extensions, WAL, schema versions, app keys? |
+| Recoverability | Target RPO/RTO and date of last restore drill? |
+| Test conditions | Is production-derived data allowed? What masking must run before access? |
 
-### 3.1. Các đường tấn công và lỗi phổ biến
+### 3.1. Common Attack Paths and Operational Failures
 
-1. **Kho backup công khai hoặc sai ACL:** một bucket hay file share bị cấu hình cấp quyền đọc quá rộng.
-2. **Tài khoản backup bị chiếm:** kẻ tấn công lấy credential có quyền đọc/xóa/đổi retention.
-3. **Mã độc trong cùng vùng tin cậy:** ransomware xóa cả dữ liệu chính và bản sao có thể ghi.
-4. **Khóa mã hóa không được bảo vệ:** có backup mã hóa nhưng cả khóa và file cùng nằm trong một kho bị xâm nhập.
-5. **Lộ từ máy phát triển/CI:** bản dump thật nằm trong thư mục làm việc, artifact của CI hoặc máy cá nhân.
-6. **Rò dữ liệu qua môi trường test:** tài khoản demo, công cụ BI, email gateway, webhook hoặc log vô tình xử lý PII.
-7. **Backup không khôi phục được:** file hỏng, thiếu WAL, không có key, thiếu extension hoặc phiên bản DB không hỗ trợ restore.
-8. **Sao chép quá mức:** nhiều bản clone ở nhiều tenant/account, không còn ai biết vị trí và hạn lưu.
-9. **Xóa chưa triệt để:** dữ liệu đã bị xóa ở production vẫn nằm trong snapshot, dump, cache và bản sao test.
-10. **Tấn công chuỗi cung ứng:** script phục hồi hoặc job masking không được kiểm soát làm rò dữ liệu qua log hoặc đích gửi ngoài.
+1. **Public or misconfigured backup ACLs:** a bucket or file share granting overly broad read access.
+2. **Compromised backup account:** attacker obtains credentials allowed to read/delete/shorten retention.
+3. **Malware inside the same trust boundary:** ransomware destroys both primary data and writable backup targets.
+4. **Unprotected encryption keys:** encrypted backups stored alongside keys in the same compromised vault/account.
+5. **Leaks on developer laptops or CI:** real dumps sitting in working directories, CI artifacts, or personal machines.
+6. **Leaks via test environments:** demo accounts, BI tools, email gateways, webhooks, or logs inadvertently processing PII.
+7. **Unrecoverable backups:** corrupted files, missing WAL segments, missing keys, missing extensions, or incompatible DB versions.
+8. **Copy sprawl:** clones scattered across accounts/tenants with no tracking of locations or expiration.
+9. **Incomplete deletion:** data erased in production surviving inside snapshots, dumps, caches, and test copies.
+10. **Supply-chain exposure:** unvetted restore scripts or masking jobs leaking data to logs or external endpoints.
 
-### 3.2. Đường tin cậy phải có ranh giới rõ
+### 3.2. Trust Paths Must Have Explicit Boundaries
 
 ~~~mermaid
 flowchart TD
-    P["Production DB: dữ liệu có thẩm quyền"] --> B["Backup job trong vùng được kiểm soát"]
-    B --> S["Kho backup mã hóa, quyền hẹp, retention/immutability"]
-    S --> R["Vùng restore cách ly để kiểm tra phục hồi"]
-    P --> C["Vùng xử lý clone hạn chế truy cập"]
-    C --> M["Mask/minimize + kiểm thử rò rỉ dữ liệu"]
-    M --> T["Test environment được phê duyệt"]
-    T --> D["Dọn bản sao theo thời hạn"]
+    P["Production DB: authoritative data"] --> B["Backup job inside controlled boundary"]
+    B --> S["Encrypted backup store, narrow access, retention/immutability"]
+    S --> R["Isolated restore zone for recovery testing"]
+    P --> C["Restricted clone-processing enclave"]
+    C --> M["Mask/minimize + data-leak checks"]
+    M --> T["Approved test environment"]
+    T --> D["Expire and clean up copies on schedule"]
 ~~~
 
-Điểm cần tránh là mũi tên trực tiếp từ production backup sang máy developer hoặc hệ test mở rộng khi chưa có phê duyệt, phân loại và xử lý thông tin nhạy cảm.
+What must be avoided is a direct arrow from production backups onto developer laptops or open test systems without approval, classification, and sensitive-data scrubbing.
 
-## 4. Chọn chiến lược sao lưu theo rủi ro và mục tiêu phục hồi
+## 4. Choosing a Backup Strategy by Risk and Recovery Targets
 
-Không phải cứ giữ một file dump là đủ để phục hồi sau mọi loại sự cố. Cần hiểu backup bảo vệ điều gì và điểm nào có thể mất.
+Merely keeping a dump file is not enough to recover from every incident. Understand what each backup protects and what gaps remain.
 
-### 4.1. RPO và RTO
+### 4.1. RPO and RTO
 
-- **RPO – Recovery Point Objective:** lượng thay đổi dữ liệu tối đa có thể mất, thường biểu diễn bằng độ dài khoảng thời gian.
-- **RTO – Recovery Time Objective:** thời gian mục tiêu để dịch vụ phục hồi tới mức vận hành đã định sau sự cố.
+- **RPO – Recovery Point Objective:** maximum acceptable data loss, typically expressed as a time window.
+- **RTO – Recovery Time Objective:** target time to restore a service to defined operational readiness after an incident.
 
-Ví dụ: backup toàn phần lúc 00:00 hằng ngày nhưng không có WAL/PITR. Nếu hệ thống lỗi lúc 17:00, phiên bản backup gần nhất có thể thiếu dữ liệu của 17 giờ. Mục tiêu RPO 5 phút sẽ **không đạt** chỉ nhờ bản backup hằng ngày.
+Example: a daily full backup at 00:00 without WAL/PITR. If the system fails at 17:00, the newest backup misses 17 hours of changes. A 5-minute RPO **cannot be met** by daily backups alone.
 
-Nếu restore một database 2 TB mất nhiều giờ, dù có bản backup rất mới, RTO 15 phút cũng khó đạt. Cần tính cả:
+If restoring a 2 TB database takes hours, even a brand-new backup misses a 15-minute RTO. Account for all phases:
 
 ~~~text
-RTO thực tế ≈ phát hiện + quyết định phục hồi
-             + cấp hạ tầng + lấy khóa + đọc/khôi phục dữ liệu
-             + replay log + chạy migration/kiểm tra + chuyển traffic
+Actual RTO ≈ detection + recovery decision
+           + infrastructure provisioning + key retrieval + data restore
+           + log replay + migrations/verification + traffic cutover
 ~~~
 
-Công thức chỉ để chia các pha vận hành, không phải mô hình ước lượng chuẩn. RPO/RTO là **mục tiêu**, phải được chứng minh bằng bài diễn tập với dữ liệu và tài nguyên gần thực tế.
+This breakdown illustrates operational phases, not a formal estimation formula. RPO/RTO are **targets** that must be proven via drills using realistic data volumes and resources.
 
-### 4.2. Các kiểu backup thường gặp
+### 4.2. Common Backup Types
 
-| Loại | Cơ chế | Phù hợp | Giới hạn |
+| Type | Mechanism | Best suited for | Limitations |
 |---|---|---|---|
-| **Logical backup** | Xuất cấu trúc/hàng qua công cụ như `pg_dump` | Chuyển dữ liệu logic, khôi phục bảng/schema, kiểm thử migration | Restore lớn có thể chậm; không có PITR chỉ với dump |
-| **Physical/base backup** | Sao chép dữ liệu vật lý theo giao thức/công cụ DBMS | Khôi phục cụm dữ liệu lớn, kết hợp WAL/PITR | Phụ thuộc DBMS, phiên bản và cách bố trí storage |
-| **Snapshot hạ tầng** | Chụp volume/DB theo nền tảng | Phục hồi nhanh trong một số kiến trúc | Cần biết snapshot có nhất quán ứng dụng/đa-volume không |
-| **WAL/log archive** | Lưu các bản ghi thay đổi sau base backup | Khôi phục đến thời điểm được phép | Cần chuỗi base backup + log đầy đủ và cấu hình khôi phục phù hợp |
-| **Replica** | Áp dụng thay đổi từ primary | Sẵn sàng/đọc mở rộng | Lỗi logic hoặc DELETE có thể lan sang replica |
+| **Logical backup** | Exports schema/rows via tools like `pg_dump` | Logical data transfer, table/schema recovery, migration tests | Large restores can be slow; no PITR from dumps alone |
+| **Physical/base backup** | Copies physical cluster data via DBMS protocol/tools | Large cluster recovery paired with WAL/PITR | Tied to DBMS, major version, and storage layout |
+| **Infrastructure snapshot** | Captures volume/DB state via cloud platform | Fast recovery in compatible architectures | Must verify application/multi-volume crash consistency |
+| **WAL/log archive** | Archives change records after a base backup | Recovering to a chosen point in time | Requires unbroken base backup + log chain and valid recovery config |
+| **Replica** | Continuously replays changes from primary | HA and read scaling | Logic bugs or `DELETE`s replicate directly |
 
-### 4.3. Backup logic và vật lý là các hợp đồng khác nhau
+### 4.3. Logical and Physical Backups Are Different Contracts
 
-Với PostgreSQL, `pg_dump` tạo một bản sao logic của **một database** theo một snapshot nhất quán của database đó trong điều kiện công cụ hỗ trợ. Nó không tự bao gồm tất cả đối tượng cấp cluster, ví dụ roles hoặc một số cấu hình chung; phục hồi có thể cần thêm thông tin như extension, quyền và cấu hình môi trường.
+In PostgreSQL, `pg_dump` creates a logical copy of **one database** from a consistent snapshot as supported by the tool. It does not automatically include cluster-wide objects such as roles or certain global settings; restores may need extensions, grants, and environment config applied separately.
 
-`pg_basebackup` tạo bản base backup vật lý theo cơ chế PostgreSQL; kết hợp với WAL archive mới có thể xây chiến lược PITR. **Không dùng `pg_dump` như một bản thay thế tự nhiên cho base backup + WAL** khi yêu cầu phục hồi theo thời điểm.
+`pg_basebackup` creates a physical base backup at the PostgreSQL cluster level; paired with WAL archiving, it enables PITR. **Never treat `pg_dump` as a natural drop-in substitute for base backups + WAL** when point-in-time recovery is required.
 
-Một snapshot file system của nhiều volume có thể cần phối hợp để đạt nhất quán theo trạng thái database; snapshot của một volume và snapshot của volume chứa WAL ở thời điểm khác nhau không mặc nhiên tạo một bản restore hợp lệ. Phải theo tài liệu và cơ chế backup do DBMS/nền tảng hỗ trợ.
+Filesystem snapshots across multiple volumes may require coordination to achieve database consistency; taking a data-volume snapshot and a WAL-volume snapshot at different moments does not automatically yield a valid restore. Follow DBMS/platform-documented mechanisms.
 
-### 4.4. Transaction nhất quán không bằng nghiệp vụ liên hệ thống nhất quán
+### 4.4. Transactional Consistency Does Not Equal Cross-System Business Consistency
 
-Một snapshot PostgreSQL có thể nhất quán ở một database nhưng ứng dụng còn phụ thuộc:
+A PostgreSQL snapshot may be internally consistent while the application also depends on:
 
-- Object store lưu tệp đính kèm.
-- Message broker lưu event.
-- Database của service thanh toán.
-- Search index và projection.
-- Khóa mã hóa hoặc secret của một version khác.
+- Object storage holding attachments.
+- Message brokers holding events.
+- A separate payment service's database.
+- Search indexes and read projections.
+- Encryption keys or secrets of different versions.
 
-Nếu bản khôi phục của các thành phần ở những thời điểm khác nhau, trạng thái toàn nghiệp vụ có thể cần đối soát. Hãy ghi nhận **điểm khôi phục theo từng tài nguyên** và kế hoạch phục hồi nhất quán ở cấp ứng dụng. Transaction cục bộ không tự biến nhiều hệ thống thành một backup nguyên tử.
+If components restore to different points in time, cross-system business state requires reconciliation. Document **per-resource recovery points** and application-level recovery plans. Local DB transactions do not automatically turn multiple systems into one atomic backup.
 
-## 5. Thiết kế các lớp bảo vệ backup
+## 5. Designing Backup Protection Layers
 
-### 5.1. Nhiều bản sao và phân tách miền sự cố
+### 5.1. Multiple Copies and Fault-Domain Separation
 
-Nguyên tắc thường dùng là có nhiều bản sao trên các miền lỗi khác nhau (ví dụ biến thể của **3-2-1**: ba bản dữ liệu, hai loại phương tiện, một bản ở vị trí khác). Tùy rủi ro, bổ sung bản **offline/immutable** và quy trình kiểm thử restore định kỳ.
+A common principle keeps multiple copies across distinct failure domains (such as variants of **3-2-1**: three copies, two media types, one off-site). Depending on risk, add **offline/immutable** copies and regular restore drills.
 
-Điểm quan trọng không nằm ở việc đếm số file, mà là **không để cùng một sự cố phá hủy mọi bản sao**:
+What matters is not counting files, but ensuring **no single incident destroys all copies**:
 
-- Một tài khoản bị chiếm không xóa được cả production và mọi backup.
-- Một region mất điện không làm mất toàn bộ nơi lưu.
-- Một lệnh xóa nhầm hoặc ransomware không làm mọi replica/backup biến mất.
-- Một khóa mã hóa bị xóa không khiến mọi bản backup không thể giải mã.
+- One compromised account cannot delete both production and every backup.
+- One region outage does not wipe out all backup storage.
+- One accidental delete or ransomware attack cannot destroy all replicas/backups.
+- One deleted encryption key does not render every backup undecryptable.
 
-Một file được copy thành ba tên trong cùng bucket, cùng account, cùng quyền xóa **không đủ phân tách rủi ro**.
+Copying one file under three names inside the same bucket, account, and delete permissions **does not isolate risk**.
 
-### 5.2. Immutability và chống xóa trái phép
+### 5.2. Immutability and Tamper/Deletion Resistance
 
-Một số kho lưu trữ hỗ trợ **object lock/WORM**, retention lock hoặc immutable snapshot. Khi sử dụng đúng cơ chế, chúng có thể ngăn sửa/xóa backup trước thời hạn theo chính sách.
+Some storage systems support **object lock/WORM**, retention locks, or immutable snapshots. Used properly, they block modifying or deleting backups before policy expiration.
 
-Cần đánh giá:
+Evaluate:
 
-- Ai có quyền tạo và thay retention policy?
-- Chính sách có thể được rút ngắn/xóa bởi cùng admin bị chiếm không?
-- Bản sao bất biến có được lưu tại account/vùng tin cậy riêng không?
-- Thời hạn bất biến có phù hợp retention dữ liệu và yêu cầu xóa không?
-- Chi phí lưu trữ, legal hold và quy trình phá hủy cuối kỳ là gì?
+- Who can create and alter retention policies?
+- Can the same compromised admin shorten or remove the lock?
+- Are immutable copies stored in a separate account/trust zone?
+- Does the immutability duration align with data retention and deletion obligations?
+- What are the storage costs, legal hold overrides, and end-of-life disposal processes?
 
-Không coi `read-only` tại hệ điều hành là tương đương WORM khi tài khoản bị chiếm vẫn có quyền thay permission, phá khóa hoặc xóa cả volume.
+Never equate OS-level `read-only` permissions with WORM when a compromised account can change permissions, break locks, or delete the underlying volume.
 
-### 5.3. Mã hóa khi lưu và khi truyền
+### 5.3. Encryption in Transit and at Rest
 
-Cần bảo vệ các giai đoạn:
+Protect every stage:
 
 ~~~text
 DB --encrypted transport--> backup process
    --encrypted transport--> backup storage
-   --encryption at rest--> bản lưu
+   --encryption at rest--> stored backup
    --TLS + access control--> restore environment
 ~~~
 
-Có thể dùng mã hóa do nền tảng backup/storage quản lý hoặc một lớp mã hóa phía client. Trong nhiều trường hợp cần kết hợp cả hai, nhưng lựa chọn phải xét hiệu năng, khả năng restore và vận hành khóa.
+You can rely on platform-managed backup/storage encryption, client-side encryption, or both—balancing performance, restore mechanics, and key operations.
 
-**Quan trọng:** một bản dump plaintext trước khi được mã hóa và upload vẫn có thể lộ trên đĩa tạm, log, crash dump hoặc artifact CI. Ưu tiên đường xuất–mã hóa–truyền trực tiếp có kiểm soát, hoặc đảm bảo staging plaintext là nơi lưu tạm đã mã hóa, được giới hạn quyền và có xóa an toàn theo chính sách.
+**Important:** a plaintext dump sitting temporarily on disk before encryption and upload can still leak via temp volumes, logs, crash dumps, or CI artifacts. Prefer direct controlled export–encrypt–stream pipelines, or ensure plaintext staging sits on encrypted, tightly permissioned storage with policy-driven secure cleanup.
 
-### 5.4. Quản lý khóa là một phần của khả năng phục hồi
+### 5.4. Key Management Is Part of Recoverability
 
-Một backup mã hóa không thể phục hồi nếu:
+An encrypted backup cannot be recovered if:
 
-- Khóa hoặc key version đã bị xóa.
-- Restore identity không được phép gọi dịch vụ giải mã trong tình huống khẩn cấp.
-- Key store nằm cùng miền sự cố với production.
-- Quy trình rotate không giữ khả năng đọc backup cũ.
-- Không ai có quyền thực hiện recovery khi người phụ trách không sẵn sàng.
+- The key or key version was deleted.
+- The restore identity lacks permission to invoke decryption during an emergency.
+- The key store shares the same failure domain as production.
+- Key rotation broke access to older backups.
+- Nobody available holds emergency recovery authorization.
 
-Nên có:
+Put in place:
 
-1. KMS/HSM hoặc hệ thống quản lý khóa phù hợp.
-2. Phân quyền tạo backup, quản trị khóa và khôi phục theo nguyên tắc tối thiểu.
-3. Theo dõi key ID/version đã dùng cho mỗi tập backup.
-4. Runbook cấp quyền khẩn cấp và thử restore giải mã.
-5. Quy trình rotation/re-encryption và retention khóa phù hợp vòng đời backup.
-6. Audit các thao tác sử dụng khóa bất thường.
+1. KMS/HSM or appropriate key management infrastructure.
+2. Least-privilege separation among backup creation, key administration, and recovery.
+3. Tracking which key ID/version protects each backup set.
+4. Emergency break-glass key access runbooks and decryption restore drills.
+5. Rotation/re-encryption and key retention aligned with backup lifespans.
+6. Auditing of unusual key-usage operations.
 
-**Rotation của key alias không đồng nghĩa mọi bản ciphertext cũ được mã hóa lại.** Nên hiểu cụ thể envelope encryption và chính sách version của nền tảng đang dùng.
+**Rotating a key alias does not automatically re-encrypt older ciphertexts.** Understand the exact envelope encryption and key-versioning behavior of your platform.
 
-## 6. Phân quyền, cách ly và nhật ký kiểm toán
+## 6. Separation of Duties, Isolation, and Audit Trails
 
-### 6.1. Vai trò cần tách
+### 6.1. Roles to Separate
 
-| Vai trò | Quyền cần thiết | Quyền nên tránh |
+| Role | Needed permissions | Permissions to avoid |
 |---|---|---|
-| Backup writer | Đọc đúng nguồn, ghi vào nơi backup đã chỉ định | Xóa toàn bộ lịch sử backup, chia sẻ public, tự tắt audit |
-| Backup verifier | Đọc metadata/checksum, thực hiện kiểm tra theo quyền | Đổi retention và đưa dữ liệu ra môi trường không kiểm soát |
-| Restore operator | Khôi phục ở đích được phép, dùng khóa qua luồng kiểm soát | Tự ý restore production data vào laptop |
-| Test data sanitizer | Đọc bản clone trong vùng cách ly để masking | Cấp quyền trực tiếp cho dev trước khi làm sạch |
-| Developer/QA | Truy cập dữ liệu đã làm sạch, theo phạm vi công việc | Truy cập file production backup hoặc khóa giải mã |
-| Security/auditor | Xem quyền, log, policy và trạng thái kiểm soát | Mặc định đọc toàn bộ dữ liệu khách hàng |
+| Backup writer | Read target source, write to designated backup store | Deleting entire backup history, public sharing, disabling audits |
+| Backup verifier | Read metadata/checksums, run authorized integrity checks | Altering retention or moving data to uncontrolled environments |
+| Restore operator | Restore to approved targets, use keys via controlled flow | Ad-hoc restoring production data onto laptops |
+| Test data sanitizer | Read clones inside isolated enclave for masking | Granting direct access to developers before sanitization |
+| Developer/QA | Access sanitized datasets scoped to work | Reading production backup files or decryption keys |
+| Security/auditor | Inspect policies, logs, permissions, and control status | Default access to read all raw customer data |
 
-Đây là **tách nhiệm vụ theo rủi ro**, không bắt buộc mỗi dòng phải thuộc một người riêng ở nhóm nhỏ. Dù ít người, hành động rủi ro cao vẫn nên yêu cầu phê duyệt, có audit và dùng quyền tạm thời.
+This is **risk-based separation of duties**, not a mandate that small teams hire six separate people. Even in small teams, high-risk actions require approvals, auditing, and temporary elevation.
 
-### 6.2. Backup operator không mặc nhiên là superuser
+### 6.2. Backup Operators Are Not Automatically Superusers
 
-Quyền để lấy backup logic có thể khác với quyền để lấy physical backup hoặc backup trên hệ managed database. Không trao superuser hay owner của mọi object chỉ vì muốn “cho script chạy cho nhanh”.
+Permissions required for logical backups differ from physical backups or managed DB snapshots. Never grant superuser or ownership of every object just "to make the script work quickly".
 
-Xác định loại backup, công cụ và quyền tối thiểu thực sự cần. Khi một công cụ yêu cầu quyền cao, nên:
+Determine the exact backup type, tool, and minimal privileges needed. When a tool requires elevated rights:
 
-- Dùng service identity riêng có vòng đời credential rõ.
-- Hạn chế nguồn mạng, tài nguyên đích và thời gian quyền hiệu lực.
-- Ghi audit, phát hiện credential bị sử dụng ngoài job.
-- Tránh để mật khẩu trong command line, source code hoặc log.
-- Rotation và thu hồi quyền ngay khi ngừng sử dụng.
+- Use a dedicated service identity with a managed credential lifecycle.
+- Restrict source networks, target storage, and time windows.
+- Audit usage and alert on credentials used outside scheduled jobs.
+- Keep passwords out of CLI arguments, source code, and logs.
+- Rotate and revoke credentials promptly when retired.
 
-### 6.3. Không đưa credential vào artifact và log
+### 6.3. Keep Credentials Out of Artifacts and Logs
 
-Những cách cần tránh:
+Patterns to avoid:
 
 ~~~text
-Sai: ghi connection URI chứa password vào file backup README.
-Sai: hardcode password DB và key mã hóa trong script đã commit Git.
-Sai: in toàn bộ biến môi trường khi job backup lỗi.
-Sai: upload bản dump cùng file .env hoặc cấu hình secret lên CI artifacts.
-Sai: đặt backup vào thư mục web server để “dễ tải”.
+Wrong: writing connection URIs with passwords into a backup README.
+Wrong: hardcoding DB passwords and encryption keys in Git-committed scripts.
+Wrong: printing all environment variables when a backup job fails.
+Wrong: uploading dumps alongside .env or secret configs to CI artifacts.
+Wrong: placing backups inside a web server directory for "easy download".
 ~~~
 
-Với PostgreSQL CLI, có thể dùng cơ chế xác thực được cấp bởi nền tảng (ví dụ file pass/secret store được bảo vệ hoặc workload identity theo môi trường) và không truyền password như một chuỗi dễ lộ trong shell history.
+With PostgreSQL CLI tools, use platform-provided authentication (such as protected passfiles/secret stores or workload identities) rather than passing passwords exposed in shell history.
 
-### 6.4. Theo dõi những hành động cần audit
+### 6.4. Actions That Must Be Audited
 
-Ghi lại metadata có cấu trúc (không phải nội dung PII):
+Record structured metadata (never PII payloads):
 
-- Ai tạo hoặc yêu cầu tạo backup/test clone.
-- Nguồn, đích, phân loại và mục đích sử dụng.
-- Thời điểm, backup ID, phiên bản công cụ/schema và chính sách lưu.
-- Thao tác đọc, download, chia sẻ, đổi ACL, đổi retention.
-- Dùng khóa giải mã và các lần restore.
-- Kết quả sanitization và người phê duyệt cho test.
-- Hạn xóa, ngày xóa thật, kết quả restore drill.
-- Các sự kiện truy cập bất thường và thất bại.
+- Who triggered or requested a backup or test clone.
+- Source, destination, classification, and stated purpose.
+- Timestamp, backup ID, tool/schema version, and retention policy.
+- Read, download, share, ACL change, and retention change operations.
+- Decryption key usage and restore executions.
+- Sanitization outcomes and test-release approvals.
+- Expiration dates, actual deletion dates, and restore drill outcomes.
+- Failed or anomalous access attempts.
 
-Audit log cũng phải có retention, quyền đọc và chống sửa phù hợp. Nếu log chứa đường dẫn hoặc identifier nhạy cảm, vẫn cần phân loại và bảo vệ.
+Audit logs themselves require retention, restricted read access, and tamper protection. If logs contain sensitive paths or identifiers, classify and protect them accordingly.
 
-## 7. Quy trình backup PostgreSQL: minh họa kỹ thuật, không phải runbook đầy đủ
+## 7. PostgreSQL Backup Workflows: Technical Illustrations, Not Complete Runbooks
 
-Các lệnh trong phần này **chỉ minh họa** ở môi trường được cấp quyền. Không chạy trên production mà chưa kiểm tra chiến lược backup, đường dẫn đích, quyền, dung lượng, dữ liệu nhạy cảm và thời gian thực hiện.
+The commands below are **illustrative only** in authorized environments. Never run them against production without verifying backup strategy, destination paths, permissions, disk capacity, sensitive data handling, and runtime impact.
 
-### 7.1. Sao lưu logic một database
+### 7.1. Logical Backup of a Single Database
 
-Ví dụ lệnh `pg_dump` ở terminal được quản lý bởi quy trình backup:
+Example `pg_dump` executed in a managed backup terminal:
 
 ~~~bash
 pg_dump \
@@ -300,32 +300,32 @@ pg_dump \
   --file="/secure-backups/service-db.dump"
 ~~~
 
-Điều kiện trước khi chạy:
+Prerequisites before running:
 
-- Kết nối tới host/port/identity phù hợp đã được cấp qua cấu hình an toàn; `--dbname` ở đây chỉ là tên minh họa.
-- Thư mục `/secure-backups` phải có quyền hẹp, storage có mã hóa và chính sách chuyển sang kho backup được kiểm soát.
-- File dump là **dữ liệu production nhạy cảm cho tới khi được xử lý**, ngay cả khi bỏ owner/ACL.
-- `--no-owner` và `--no-acl` thay đổi thông tin phục hồi ownership/privileges, **không** làm sạch dữ liệu khách hàng.
-- Backup custom format thích hợp cho `pg_restore`, nhưng không cho phép PITR như base backup + WAL.
-- `pg_dump` không tự sao lưu tất cả role/global objects của cluster; cần kế hoạch riêng nếu restore cần chúng.
+- Connect to the right host/port/identity via secure configuration; `--dbname` here is illustrative.
+- `/secure-backups` must have tight permissions, encrypted storage, and controlled transfer to the backup store.
+- The dump file remains **sensitive production data until sanitized**, even without owner/ACL info.
+- `--no-owner` and `--no-acl` affect ownership/privilege restoration, **not** customer data sanitization.
+- Custom-format dumps work with `pg_restore` yet do not enable PITR like base backups + WAL.
+- `pg_dump` omits cluster-wide roles/global objects; handle them separately if restores require them.
 
-Bật `--no-owner --no-acl` có thể hữu ích cho restore sang môi trường mới khi quyền khác nhau, nhưng **không phải lựa chọn mặc định cho mọi backup khôi phục production** nếu cần bảo toàn đúng phân quyền. Phải phân biệt bản phục vụ restore production và bản phục vụ test.
+`--no-owner --no-acl` helps when restoring into another environment with different roles, yet is **not the default choice for production recovery backups** if exact privileges must be preserved. Distinguish production-recovery backups from test-source dumps.
 
-### 7.2. Kiểm tra manifest và định dạng
+### 7.2. Verifying Manifests and Format
 
-Với custom-format dump, có thể kiểm tra cấu trúc danh mục:
+For custom-format dumps, inspect the table of contents:
 
 ~~~bash
 pg_restore --list "/secure-backups/service-db.dump"
 ~~~
 
-Lệnh này kiểm tra khả năng đọc danh mục dump, **không chứng minh** toàn bộ data blocks có thể restore, mọi constraint sẽ hợp lệ hoặc ứng dụng chạy thành công. Ngoài ra có thể lưu checksum, kích thước, backup ID, timestamp và phiên bản công cụ trong một manifest đã được bảo vệ.
+This checks archive readability; it **does not prove** all data blocks restore cleanly, constraints hold, or applications run. Also store checksums, sizes, backup IDs, timestamps, and tool versions in a protected manifest.
 
-Checksum giúp phát hiện thay đổi byte giữa thời điểm tạo và kiểm tra; **không chứng minh file đáng tin** nếu attacker có quyền sửa cả dump lẫn checksum. Với threat model phù hợp, dùng manifest có chữ ký hoặc integrity control mà tài khoản backup đơn lẻ không thể giả mạo.
+Checksums detect accidental byte corruption between creation and check; they **do not prove authenticity** if an attacker can modify both dump and checksum. For stronger threat models, use signed manifests or integrity controls a single backup account cannot forge.
 
-### 7.3. Restore vào môi trường cách ly
+### 7.3. Restoring into an Isolated Environment
 
-Ví dụ minh họa sau khi đã tạo một database đích **mới, được phê duyệt và cách ly**, với chính sách phân quyền phù hợp:
+Illustrative command after provisioning a **new, approved, isolated** target database with proper permissions:
 
 ~~~bash
 pg_restore \
@@ -335,273 +335,273 @@ pg_restore \
   "/secure-backups/service-db.dump"
 ~~~
 
-**Cảnh báo:** câu lệnh chỉ dùng sau khi đã xác minh đích. Một file dump có thể chứa đối tượng và dữ liệu nhạy cảm; restore có thể tạo object, extension hoặc chạy hành vi tại DB tùy nội dung và môi trường. Chỉ phục hồi bản được tin cậy, trên đích có kiểm soát, với role/quyền thấp phù hợp. Không chạy tùy tiện các tùy chọn `--clean`, `--create` hoặc kết nối đến database đang được người khác dùng nếu chưa có kế hoạch xác minh đích và tác động.
+**Warning:** run only after verifying the target. A dump contains sensitive objects and data; restoring can create objects, extensions, or trigger DB behaviors depending on contents and environment. Restore only trusted backups into controlled targets using least-privileged roles. Never carelessly pass `--clean` or `--create`, or target a database shared with others without verifying targets and side effects.
 
-Hạn chế kết nối outbound từ vùng restore để các job, trigger, extension hoặc ứng dụng vô tình không gửi dữ liệu thật ra ngoài. Việc restore thành công mới là bước đầu: cần kiểm tra schema, row count, ràng buộc, dữ liệu ứng dụng, quyền và khả năng khởi động service.
+Restrict outbound network egress from the restore zone so jobs, triggers, extensions, or apps cannot transmit real data externally. Successful restore execution is just step one: verify schemas, row counts, constraints, app data, privileges, and service startup.
 
-### 7.4. PITR và log giao dịch
+### 7.4. PITR and Transaction Logs
 
-Nếu yêu cầu khôi phục đến thời điểm gần sự cố (ví dụ trước thao tác xóa nhầm), chiến lược PostgreSQL thường cần **base backup hợp lệ và chuỗi WAL cần thiết**. Cần:
+When recovery close to an incident is required (e.g., before an accidental delete), PostgreSQL typically needs a **valid base backup plus the required WAL chain**:
 
-1. Có base backup nhất quán theo công cụ/cơ chế được hỗ trợ.
-2. Lưu WAL archive/stream đủ để khôi phục từ base backup tới điểm đích.
-3. Bảo vệ và giám sát cả **base backup lẫn WAL**, không chỉ file dump.
-4. Chọn thời điểm/LSN/timeline đích đúng theo sự cố.
-5. Restore thử nghiệm có kiểm tra rằng dữ liệu mong đợi xuất hiện và dữ liệu lỗi chưa được áp dụng.
-6. Định nghĩa rõ khi nào recovery được phép ghi trở lại và xử lý replication/search sau phục hồi.
+1. Take consistent base backups using supported tools/mechanisms.
+2. Archive/stream sufficient WAL segments from the base backup through the target recovery point.
+3. Protect and monitor **both base backups and WAL**, not dumps alone.
+4. Select the exact target timestamp, LSN, or timeline for the incident.
+5. Rehearse recovery verifying expected data appears and erroneous writes remain excluded.
+6. Define clearly when recovered instances may accept writes again, and resynchronize replicas/search afterward.
 
-Không phát biểu “RPO bằng 0” chỉ vì bật WAL archiving hoặc replication. Thực tế cần đo độ trễ archive, mất đoạn log, miền lỗi và kết quả rehearsal.
+Never claim "zero RPO" simply because WAL archiving or replication is on. Measure archive lag, potential segment gaps, failure domains, and rehearsal results.
 
-## 8. Khả năng khôi phục phải được kiểm thử định kỳ
+## 8. Recoverability Must Be Tested Regularly
 
-**Backup job thành công không đồng nghĩa backup có thể phục hồi.** Một file có thể được ghi đủ byte nhưng thiếu key, thiếu cluster role, thiếu WAL, sai version DBMS hoặc không đủ dung lượng đích để restore.
+**A green backup job does not prove a backup can restore.** Files can write every byte yet fail recovery due to missing keys, missing cluster roles, WAL gaps, DBMS version mismatches, or insufficient target disk space.
 
-### 8.1. Quy trình restore drill
+### 8.1. Restore Drill Procedure
 
-Một bài diễn tập có thể gồm:
+A drill typically follows:
 
-1. Chọn kịch bản: mất toàn database, xóa nhầm bảng, lỗi migration, mất region hoặc ransomware.
-2. Chọn recovery point và backup set tương ứng với RPO/RTO.
-3. Cấp môi trường restore **cách ly**, không kết nối tới production theo cách có thể ghi ngược.
-4. Lấy khóa và credential qua đường break-glass đã được phê duyệt.
-5. Restore base/logical backup, replay WAL nếu cần.
-6. Kiểm tra integrity, constraint, row count, schema và quyền.
-7. Khởi động ứng dụng Java/đường truy vấn mẫu trong vùng an toàn.
-8. Đối chiếu nghiệp vụ: một số đơn, số dư, trạng thái, dữ liệu file đi kèm.
-9. Đo thời gian và điểm phục hồi thực, ghi lại mọi blocker.
-10. Dọn environment/dump tạm theo chính sách, lưu report chỉ gồm metadata an toàn.
+1. Pick a scenario: total DB loss, dropped table, botched migration, region outage, or ransomware.
+2. Select target recovery point and backup set matching RPO/RTO.
+3. Provision an **isolated** restore environment incapable of writing back to production.
+4. Obtain keys and credentials through approved break-glass procedures.
+5. Restore base/logical backups and replay WAL if applicable.
+6. Verify integrity, constraints, row counts, schema, and privileges.
+7. Boot the Java application/sample queries inside the isolated zone.
+8. Reconcile business data: sample orders, balances, statuses, and linked files.
+9. Measure actual recovery point and elapsed time; log every blocker.
+10. Clean up temporary environments/dumps per policy, archiving a report containing only safe metadata.
 
-### 8.2. Restore ở tầng SQL khác restore được ứng dụng
+### 8.2. SQL-Level Restore Differs from Application-Level Restore
 
-Có thể `pg_restore` thành công nhưng Java service vẫn lỗi vì:
+`pg_restore` can exit 0 while the Java service still fails because of:
 
-- Thiếu extension hoặc function.
-- Role/privilege khác production.
-- Schema và phiên bản app không tương thích.
-- Sequence chưa phù hợp sau import đặc biệt.
-- Thông tin file/object store tham chiếu không có.
-- Khóa mã hóa phía ứng dụng không tồn tại.
-- Transactional outbox cần xử lý lại sau khôi phục.
-- Search index/cache đang ở phiên bản khác.
+- Missing extensions or functions.
+- Divergent roles/privileges compared to production.
+- Incompatible schema and application versions.
+- Out-of-sync sequences after special imports.
+- Missing referenced files in object storage.
+- Missing application-level encryption keys.
+- Transactional outbox rows needing replay after recovery.
+- Search indexes/caches out of sync with DB version.
 
-Vì vậy kiểm thử phải bao gồm **luồng nghiệp vụ mẫu**, không chỉ lệnh restore trả exit code 0.
+Therefore, verification must include **representative business flows**, not merely `pg_restore` exiting 0.
 
-### 8.3. Chỉ số cần theo dõi
+### 8.3. Metrics to Monitor
 
-| Chỉ số | Câu hỏi |
+| Metric | Question answered |
 |---|---|
-| Last successful backup age | Bao lâu rồi chưa có backup thành công? |
-| Backup coverage | Mọi nguồn quan trọng có nằm trong phạm vi bảo vệ? |
-| Backup size/throughput | Kích thước và thời gian có tăng bất thường? |
-| Integrity verification failures | Tập backup nào bị hỏng/sai checksum? |
-| WAL archive lag/gap | Có điểm nào trong chuỗi khôi phục bị thiếu? |
-| Last successful restore drill age | Lần gần nhất thực sự khôi phục thành công? |
-| Measured recovery point/time | RPO/RTO đạt được thực tế tới đâu? |
-| Key access failures | Có backup nào không giải mã được? |
-| Restore validation failures | Query, constraint hoặc app test nào thất bại? |
-| Unexpected backup download | Có hành vi truy cập dữ liệu bất thường? |
+| Last successful backup age | How long since the last good backup? |
+| Backup coverage | Are all critical sources protected? |
+| Backup size/throughput | Any unexpected spikes or drops? |
+| Integrity verification failures | Which backup sets are corrupt or fail checksums? |
+| WAL archive lag/gaps | Are any segments missing from the recovery chain? |
+| Last successful restore drill age | When was recovery last genuinely proven? |
+| Measured recovery point/time | What RPO/RTO are actually achieved? |
+| Key access failures | Are any backups undecryptable? |
+| Restore validation failures | Did queries, constraints, or app checks fail? |
+| Unexpected backup downloads | Is anyone accessing backups anomalously? |
 
-Một backup bị dừng vài ngày nên được phát hiện bằng alert trước khi hệ thống chính gặp sự cố. Chỉ đếm số file là không đủ; cần so với **lịch backup kỳ vọng và khả năng khôi phục**.
+A backup silent for days should fire alerts before production fails. Counting files is insufficient; measure against **expected schedules and proven recoverability**.
 
-## 9. Vì sao môi trường kiểm thử không nên nhận nguyên bản dữ liệu production?
+## 9. Why Test Environments Should Never Receive Raw Production Data
 
-Test data có hai mục tiêu cần cân bằng:
+Test data balances two goals:
 
-- **Đủ giống thực tế** để kiểm tra truy vấn, dữ liệu biên, migration, ràng buộc, phân bố và hiệu năng.
-- **Không phơi bày dữ liệu thật ngoài mục đích và vùng bảo vệ** đã được phê duyệt.
+- **Realistic enough** to test queries, edge cases, migrations, constraints, distributions, and performance.
+- **Never exposing real data** outside approved purposes and protection zones.
 
-Một bản sao nguyên production có thể chứa tên, email, số điện thoại, địa chỉ, lịch sử giao dịch, thông tin sức khỏe, thông tin thanh toán, token đăng nhập, password hash hoặc những ghi chú tự do mà không có ai nhớ đang tồn tại.
+A raw production copy can carry names, emails, phone numbers, addresses, transaction histories, health details, payment info, login tokens, password hashes, and forgotten free-text notes.
 
-Một môi trường test thường có nhiều rủi ro hơn production:
+Test environments typically carry higher exposure risk than production:
 
-- Developer, QA, contractor hoặc hệ thống CI có quyền truy cập rộng hơn.
-- Log SQL/debug có mức chi tiết cao; nhiều snapshot/artifact được sinh tự động.
-- Tài khoản test có thể ít giám sát hơn hoặc dùng credential lâu ngày.
-- Dữ liệu bị copy tới laptop, container volume, database tạm hoặc dịch vụ staging.
-- Test có thể thực hiện gửi email, SMS, webhook, thông báo đẩy hoặc tạo hóa đơn.
-- Các đợt chạy test tạo thêm backup, cache, search index và file xuất riêng.
+- Developers, QA, contractors, or CI systems hold broader permissions.
+- Verbose SQL/debug logging is common; snapshots and artifacts proliferate automatically.
+- Test accounts receive lighter monitoring and use long-lived credentials.
+- Data gets copied to laptops, container volumes, temporary DBs, or staging services.
+- Tests may fire real emails, SMS, webhooks, push notifications, or invoices.
+- Test runs spawn secondary backups, caches, search indexes, and exports.
 
-Do vậy, nguyên tắc đầu tiên là **không dùng dữ liệu thật nếu dữ liệu tổng hợp/fixture đã đáp ứng bài kiểm thử**.
+Hence the primary rule: **never use real data when synthetic data or fixtures suffice for the test**.
 
-### 9.1. Các lựa chọn dữ liệu kiểm thử
+### 9.1. Test Data Options
 
-| Lựa chọn | Ưu điểm | Điểm cần kiểm tra |
+| Option | Strengths | Watchouts |
 |---|---|---|
-| **Fixture thủ công** | Nhỏ, dễ hiểu, xác định được kết quả mong đợi | Có thể thiếu dữ liệu biên, phân bố không giống production |
-| **Synthetic data** | Không cần lấy dữ liệu thật; có thể tạo nhiều quy mô | Phải mô phỏng phân bố, FK, độ dài, NULL, tương quan đúng |
-| **Subset đã làm sạch** | Bám sát schema và phân bố một phần | Kích thước nhỏ có thể bỏ sót tình huống hiếm; còn nguy cơ tái định danh |
-| **Clone đã masking toàn diện** | Hữu ích cho migration/performance test phức tạp | Đường clone thô phải cực kỳ hạn chế; masking phải kiểm chứng |
-| **Production clone nguyên bản** | Tính thực tế cao | Rủi ro lớn; chỉ cân nhắc trường hợp đặc biệt với kiểm soát tương đương production, phê duyệt rõ và thời hạn ngắn |
+| **Handcrafted fixtures** | Small, clear, deterministic assertions | May miss edge cases and real production distributions |
+| **Synthetic data** | Zero real data required; scalable to any size | Must accurately model distributions, FKs, lengths, NULLs, correlations |
+| **Sanitized subset** | Mirrors parts of schema and distributions | Small samples can miss rare bugs; re-identification risk remains |
+| **Thoroughly masked clone** | Useful for complex migration/performance tests | Raw staging path must stay strictly restricted; masking must be verified |
+| **Raw production clone** | Maximum realism | Severe risk; consider only exceptionally with prod-grade controls, formal approval, and short TTL |
 
-Đặc biệt, **dữ liệu đã che một vài cột không mặc nhiên trở thành dữ liệu vô danh**. Lịch sử giao dịch, vị trí, thời gian và các tổ hợp thuộc tính hiếm vẫn có thể chỉ ra một cá nhân.
+Specifically, **masking a few columns does not automatically make data anonymous**. Transaction histories, locations, timestamps, and rare attribute combinations can still single out individuals.
 
-### 9.2. Những loại dữ liệu thường bị bỏ quên
+### 9.2. Commonly Overlooked Data Locations
 
-Không chỉ `users.email` là nhạy cảm. Cần rà soát:
+Sensitive data extends far beyond `users.email`. Audit:
 
-- `orders.shipping_address`, tên người nhận, số điện thoại.
-- Các cột văn bản tự do: `notes`, `support_message`, `error_detail`.
-- `JSONB` chứa object lồng nhau, ảnh hoặc file đính kèm.
-- Dữ liệu xác thực: password hash, session token, refresh token, API key, OAuth credential.
-- Audit log, IP address, user-agent, lịch sử vị trí và thời điểm.
-- Tham số tìm kiếm, nội dung chat và URL có token.
-- Bảng outbox/inbox, message payload, job queue, dead-letter queue.
-- Cache Redis, search index và các bản export/analytics.
-- Metadata của tenant, mã số khách hàng và khóa có thể đối chiếu với nguồn ngoài.
+- `orders.shipping_address`, recipient names, phone numbers.
+- Free-text columns: `notes`, `support_message`, `error_detail`.
+- `JSONB` columns with nested objects, image links, or attachments.
+- Authentication artifacts: password hashes, session tokens, refresh tokens, API keys, OAuth credentials.
+- Audit logs, IP addresses, user agents, location/timestamp histories.
+- Search parameters, chat transcripts, and URLs containing tokens.
+- Outbox/inbox tables, message payloads, job queues, dead-letter queues.
+- Redis caches, search indexes, and exports/analytics tables.
+- Tenant metadata, customer codes, and identifiers joinable against external datasets.
 
-Một bản test clone “chỉ mask bảng `customers`” có thể vẫn tiết lộ toàn bộ tên và địa chỉ trong bảng `orders` hoặc văn bản hỗ trợ khách hàng.
+A test clone that "masked only the `customers` table" can still leak every name and address inside `orders` or support notes.
 
-## 10. Masking, pseudonymization, anonymization và tokenization
+## 10. Masking, Pseudonymization, Anonymization, and Tokenization
 
-Các thuật ngữ này không đồng nghĩa; đánh giá mức giảm rủi ro cần dựa trên khả năng liên kết hoặc khôi phục danh tính trong bối cảnh thực tế.
+These terms are not interchangeable; risk reduction depends on whether identities can be linked or recovered in real context.
 
 ### 10.1. Masking
 
-**Masking** thay thế hoặc che bớt một trường, ví dụ:
+**Masking** replaces or obscures a field, e.g.:
 
 ~~~text
-Trước:   email = "khachhang@example.com"
-Sau:     email = "test-1042@example.invalid"
+Before:  email = "khachhang@example.com"
+After:   email = "test-1042@example.invalid"
 
-Trước:   phone = "+84..."
-Sau:     phone = NULL hoặc số giả trong dải kiểm thử
+Before:  phone = "+84..."
+After:   phone = NULL or fake number in reserved test range
 ~~~
 
-Giá trị sau phải phù hợp test nhưng không gửi tới người thật. Miền `example.invalid` chỉ minh họa một đích không có thực theo cách dùng tên miền dành cho ví dụ; hệ thống vẫn phải chặn outbound trên hạ tầng, không dựa duy nhất vào format email.
+Output values must satisfy tests without contacting real people. The `.invalid` domain illustrates a non-routable example target; systems must still block outbound traffic at the infrastructure layer rather than relying solely on email formatting.
 
-Masking có thể **không bảo vệ được một người** nếu giữ nguyên tổ hợp ngày sinh, vùng cư trú, giá trị giao dịch và thông tin hiếm.
+Masking may **fail to protect individuals** if rare combinations of birth date, region, transaction amounts, and edge attributes remain intact.
 
-### 10.2. Pseudonymization (bút danh hóa)
+### 10.2. Pseudonymization
 
-Pseudonymization thay định danh trực tiếp bằng một giá trị đại diện; hệ thống có thể giữ khả năng liên kết giữa nhiều bản ghi của cùng đối tượng mà không lộ tên/email thật.
+Pseudonymization substitutes direct identifiers with consistent stand-ins so records for the same entity remain linkable without exposing real names/emails.
 
-Ví dụ tạo một khóa đại diện ổn định từ định danh gốc bằng HMAC với khóa bí mật. Nếu khóa tồn tại hoặc có thể so sánh với tập nguồn, dữ liệu vẫn có thể liên kết về người thật, do đó **pseudonymized data không mặc nhiên là anonymous data**.
+For instance, deriving stable surrogates from original identifiers via secret-keyed HMAC. While the key exists or candidates can be matched against source sets, records remain linkable to real people—so **pseudonymized data is not automatically anonymous data**.
 
-Cần xem:
+Check:
 
-- Khóa/secret được lưu ở đâu, ai sử dụng được?
-- Dùng chung một key cho nhiều bản clone có tạo khả năng liên kết không mong muốn?
-- Giá trị đại diện có thể giải ngược qua bảng mapping không?
-- Bản sao còn giữ nhiều quasi-identifiers không?
-- Có yêu cầu đổi bút danh giữa từng lần tạo test copy không?
+- Where is the key/secret stored, and who can access it?
+- Does reusing one key across clones permit unintended cross-clone linkage?
+- Can surrogates be reversed via mapping tables?
+- Do copies retain rich quasi-identifiers?
+- Should pseudonyms rotate between distinct test clone generations?
 
-### 10.3. Anonymization (ẩn danh hóa)
+### 10.3. Anonymization
 
-Anonymization hướng tới việc không còn khả năng nhận diện cá nhân trong bối cảnh sử dụng và các nguồn phụ trợ hợp lý có thể tiếp cận. Đây là **mức độ đảm bảo phải được đánh giá theo rủi ro**, không đạt được chỉ bằng việc gọi một hàm `hash()`.
+Anonymization aims to prevent identifying individuals given the usage context and reasonably accessible auxiliary data. This is a **risk-assessed assurance level**, never achieved simply by calling `hash()`.
 
-Một hàng có tên đã bị xóa nhưng giữ tổ hợp vị trí, tuổi hiếm, ngày giao dịch và chi phí đặc biệt vẫn có thể bị tái định danh qua dữ liệu công khai. Cần đánh giá dữ liệu liên kết, đặc tính phân bố, khả năng truy vấn và độ hiếm của bản ghi.
+A row stripped of names yet keeping region, rare age, transaction timestamps, and distinctive amounts can still be re-identified via public records. Assess linked datasets, distributions, query capabilities, and record uniqueness.
 
-### 10.4. Tokenization và bảng ánh xạ
+### 10.4. Tokenization and Mapping Tables
 
-Tokenization thay giá trị nhạy cảm bằng token, có thể có một dịch vụ vault quản lý ánh xạ gốc ↔ token. Khi tồn tại bảng ánh xạ hoặc API detokenize, dữ liệu tokenized vẫn cần được bảo vệ tương ứng.
+Tokenization replaces sensitive values with tokens, often backed by a vault storing original ↔ token mappings. Wherever mapping tables or detokenization APIs exist, tokenized data still requires proportional protection.
 
-Không đưa bản đồ token → danh tính thật vào cùng môi trường test nếu test không có nhu cầu đó. Nếu cần dữ liệu có hình dạng tương tự thanh toán, ưu tiên token/test credential do nhà cung cấp sandbox cấp, không sao chép token production.
+Never copy token-to-real-identity maps into test environments unless specifically required. For payment-like formats, use sandbox tokens/test fixtures issued by the payment provider, never production tokens.
 
-### 10.5. Hash thường không đủ cho định danh có miền nhỏ
+### 10.5. Plain Hashes Are Insufficient for Small-Domain Identifiers
 
-Một cột email/phone được thay bằng SHA-256 không khóa có thể vẫn bị dò qua từ điển những giá trị phổ biến. HMAC với khóa bí mật được bảo vệ tốt hơn cho định danh hóa ổn định trong một phạm vi test được phê duyệt, nhưng vẫn không tự tạo ẩn danh tuyệt đối.
+An email/phone column replaced with unkeyed SHA-256 can still be reversed by hashing dictionaries of common addresses or phone ranges. Secret-keyed HMAC resists offline guessing better for stable test pseudonymization, yet still does not produce true anonymization.
 
-**Không lưu key HMAC cùng dump**, và không tái sử dụng tùy tiện key production cho test. Key/seed được quản lý tách biệt, quyền rất hẹp và có cơ chế xóa/rotate theo vòng đời bản clone.
+**Never store HMAC keys alongside dumps**, and avoid reusing production keys for testing. Manage test keys/seeds separately with narrow permissions and rotation/deletion tied to clone lifecycles.
 
-## 11. Quy trình production → test copy an toàn
+## 11. Safe Production → Test Copy Pipeline
 
-Một pipeline cần ngăn việc “restore xong rồi mới nhớ mask” ở môi trường đã được cấp quyền rộng. Bản clone nguyên production phải nằm trong **vùng cách ly có mức bảo vệ tương đương**, chỉ sanitizer và nhân sự được phê duyệt mới truy cập được.
+A pipeline must prevent "restore first, mask later" inside broadly accessible environments. Raw production clones must stay inside an **equivalently protected isolated enclave**, accessible only to the sanitizer and authorized personnel.
 
 ~~~mermaid
 flowchart TD
-    A["Nguồn backup/production được phê duyệt"] --> B["Restore trong enclave cô lập"]
-    B --> C["Vô hiệu hóa email, webhook, jobs, token và network egress"]
-    C --> D["Chọn tập dữ liệu tối thiểu"]
-    D --> E["Mask/tokenize/generate dữ liệu thay thế"]
-    E --> F["Kiểm tra FK, bất biến, PII scanner, dữ liệu lộ sót"]
-    F --> G{"Chứng minh đạt chính sách?"}
-    G -->|"Không"| H["Cách ly + sửa và chạy lại"]
-    G -->|"Có"| I["Đóng gói bản sạch + cấp quyền test"]
+    A["Approved production/backup source"] --> B["Restore inside isolated enclave"]
+    B --> C["Disable emails, webhooks, jobs, tokens, and network egress"]
+    C --> D["Select minimal dataset subset"]
+    D --> E["Mask/tokenize/generate replacement values"]
+    E --> F["Verify FKs, invariants, PII scanners, residual leaks"]
+    F --> G{"Passes policy?"}
+    G -->|"No"| H["Quarantine + fix and rerun"]
+    G -->|"Yes"| I["Package clean dataset + grant test access"]
     I --> J["TTL, audit, cleanup"]
 ~~~
 
-### 11.1. Bước 1 – Yêu cầu, mục đích và phê duyệt
+### 11.1. Step 1 — Request, Purpose, and Approval
 
-Trước khi clone:
+Before cloning:
 
-1. Mô tả chính xác mục tiêu: tái hiện lỗi SQL, test migration hay benchmark?
-2. Xác định dữ liệu tối thiểu và mức độ thật cần thiết.
-3. Chọn synthetic data/fixture nếu có thể.
-4. Quy định ai được nhận bản sao, trong môi trường nào và trong bao lâu.
-5. Xác định hành vi bị cấm: export, chia sẻ, gửi đến third-party, làm công khai.
-6. Ghi thông tin phê duyệt và kết quả đánh giá quyền riêng tư theo chính sách của tổ chức.
+1. State the exact goal: SQL bug reproduction, migration test, or benchmark?
+2. Define minimal required tables/rows and degree of realism.
+3. Choose synthetic data/fixtures whenever sufficient.
+4. Specify recipients, target environment, and retention TTL.
+5. State prohibited actions: exporting, sharing, sending to third parties, publishing.
+6. Record approvals and privacy reviews per organizational policy.
 
-Không để một job CI bất kỳ tự quyết định clone toàn production chỉ vì đã có credential.
+Never let arbitrary CI jobs clone all of production simply because credentials exist.
 
-### 11.2. Bước 2 – Vùng restore thô cách ly
+### 11.2. Step 2 — Isolated Raw Restore Enclave
 
-Nếu buộc phải restore dữ liệu thật để làm sạch:
+When restoring real data for scrubbing is unavoidable:
 
-- Dùng account/project/network riêng có inbound/outbound mặc định bị hạn chế.
-- Chỉ sanitizer identity được truy cập trong thời gian ngắn.
-- Mã hóa volume, file tạm, snapshot và log.
-- Không kết nối các ứng dụng tiêu thụ thật tới clone.
-- Chặn gửi email, SMS, webhook và thông báo ngoài; thay credential bằng secret giả hoặc sandbox.
-- Không bật job định kỳ sinh tác dụng phụ.
-- Không tải dump về laptop hoặc artifact CI trước khi được làm sạch.
+- Use a dedicated account/project/network with inbound/outbound traffic restricted by default.
+- Grant temporary access strictly to the sanitizer identity.
+- Encrypt volumes, temp files, snapshots, and logs.
+- Never attach real consumer apps to the raw clone.
+- Block outbound email, SMS, webhooks, and notifications; swap credentials for fakes or sandboxes.
+- Disable scheduled background jobs with external side effects.
+- Prohibit downloading dumps to laptops or CI artifacts prior to scrubbing.
 
-**Ẩn danh hóa sau khi data đã xuất hiện trên máy developer không sửa được sự cố phơi bày trước đó.** Việc sanitization phải xảy ra trước khi mở quyền dùng bản sao.
+**Anonymizing after data lands on developer machines does not undo prior exposure.** Sanitization must finish before opening access to the copy.
 
-### 11.3. Bước 3 – Tối thiểu hóa tập dữ liệu
+### 11.3. Step 3 — Dataset Minimization
 
-Nếu bài test chỉ cần 10.000 đơn với nhiều dạng trạng thái, không cần chép 50 triệu đơn và tất cả khách hàng.
+If tests need 10,000 orders across representative statuses, do not copy 50 million orders and all customers.
 
-Có thể chọn mẫu theo:
+Sample by:
 
-- Nhóm trạng thái quan trọng.
-- Kích thước và đặc tính quan hệ.
-- Các ca biên từng gây lỗi.
-- Phân bố giá trị NULL, chuỗi dài và độ sâu quan hệ.
-- Dữ liệu nhiều tenant giả lập nhưng không giữ identity gốc.
+- Key status groups.
+- Representative sizes and relationship cardinalities.
+- Historical edge cases that caused bugs.
+- `NULL` distributions, long strings, and nesting depths.
+- Synthetic multi-tenant structures without real tenant identities.
 
-**Sampling** phải có FK và dependency graph: sao chép vài đơn nhưng thiếu hàng khách hàng tham chiếu có thể làm test migration sai. Một tập dữ liệu nhỏ cũng có thể dễ tái định danh hơn nếu những hàng được chọn là các trường hợp rất hiếm; vì vậy phải làm sạch sau chọn mẫu.
+**Sampling** must respect FKs and dependency graphs: copying orders without referenced customers breaks migration tests. Small subsets can also heighten re-identification risk if rare outliers are picked, so sanitize thoroughly after sampling.
 
-### 11.4. Bước 4 – Biến đổi trường nhạy cảm có chủ đích
+### 11.4. Step 4 — Purposeful Transformation of Sensitive Fields
 
-Mỗi trường được phân loại theo chiến lược:
+Classify each field's transformation strategy:
 
-| Nhóm dữ liệu | Cách xử lý có thể phù hợp | Điều cần kiểm tra |
+| Data group | Suitable handling | What to verify |
 |---|---|---|
-| Tên, email | Tên giả, email dùng miền test riêng | Unique, format, không gửi mail thật |
-| Điện thoại, địa chỉ | Thay bằng giá trị giả hoặc bỏ | Quy tắc validation, timezone, mã vùng |
-| Định danh khách hàng | ID giả/bút danh có ràng buộc | FK và khả năng liên kết liên bảng |
-| Thẻ/thanh toán | Không sao chép; dùng token/test fixtures của provider sandbox | Không giữ PAN/CVV/token production |
-| Password hash/session token | Xóa hoặc thay bằng credential test riêng | Không thể đăng nhập tài khoản thật |
-| Ghi chú/JSON tự do | Xóa, sinh nội dung giả hoặc redaction theo schema | PII lồng nhau, nội dung file |
-| Giá, tồn kho, trạng thái | Có thể giữ phân bố đã xử lý để test | Không tạo bản ghi nhận diện qua tổ hợp hiếm |
-| Timestamp | Dịch/khái quát hóa hoặc sinh lại | Bảo toàn quan hệ thứ tự và duration test |
-| Logs, event, outbox | Lọc hoặc thay payload bằng phiên bản test | Không phát lại side effect/thông tin nhạy cảm |
-| Bí mật và khóa ứng dụng | Không chuyển; dùng secret môi trường test | Không giải mã/truy cập hệ production |
+| Names, emails | Fake names, reserved test-domain emails | Uniqueness, format, no real email delivery |
+| Phones, addresses | Fake values or nulling | Validation rules, timezones, region codes |
+| Customer identifiers | Fake/pseudonymous IDs preserving constraints | FKs and cross-table join consistency |
+| Cards/payments | Never copy; use provider sandbox tokens/fixtures | Zero production PAN/CVV/tokens remain |
+| Password hashes/tokens | Strip or replace with test-only credentials | Real accounts cannot be logged into |
+| Notes/free-form JSON | Purge, synthetic text, or schema-aware redaction | Nested PII and attachment contents |
+| Prices, stock, statuses | Can preserve processed distributions for testing | No identifying outlier combinations |
+| Timestamps | Shift/generalize or regenerate | Preserve ordering and duration invariants |
+| Logs, events, outbox | Purge or substitute test payloads | Zero replayed side effects or sensitive payloads |
+| App secrets and keys | Exclude; provision test-environment secrets | Cannot decrypt or reach production systems |
 
-Không phải trường nào cũng cần giữ nguyên giá trị để có test tốt. Đối với kiểm thử chức năng, dữ liệu tổng hợp được thiết kế đúng bất biến thường mang lại kết quả dễ lặp lại hơn.
+Not every column must retain real values for good tests. For functional tests, synthetic data honoring domain invariants often yields more repeatable outcomes.
 
-### 11.5. Bước 5 – Kiểm tra trước khi cấp quyền
+### 11.5. Step 5 — Pre-Release Verification
 
-Các lớp kiểm tra nên bổ sung cho nhau:
+Combine complementary checks:
 
-- Kiểm tra schema và ràng buộc (FK, unique, not-null, check).
-- DLP/PII scanner theo cột cấu trúc và trường tự do.
-- Phát hiện email/điện thoại/tên miền production còn sót.
-- Kiểm tra credential, token, webhook target, job queue và endpoint.
-- Kiểm tra không có app vẫn kết nối production hay gửi outbound không mong muốn.
-- Kiểm tra số hàng, phân bố, dữ liệu biên và tính hữu ích của test.
-- Đối chiếu tỷ lệ bản ghi không được sanitize và xử lý ngoại lệ.
-- Kiểm tra audit, owner, thời hạn xóa và quyền của môi trường đích.
+- Schema and constraint verification (FK, unique, not-null, check).
+- DLP/PII scanning across structured columns and free-text fields.
+- Scanning for lingering production emails/phones/domains.
+- Auditing credentials, tokens, webhook targets, job queues, and endpoints.
+- Confirming no service points at production or can fire outbound calls.
+- Checking row counts, distributions, edge cases, and test usefulness.
+- Tracking unsanitized/exception records explicitly.
+- Verifying audit records, owner, expiration TTL, and target environment permissions.
 
-**Scanner không tìm thấy PII không chứng minh dữ liệu đã hoàn toàn vô danh.** Quy trình phải kết hợp danh mục dữ liệu, kiểm tra schema-specific và đánh giá rủi ro tái định danh.
+**A clean PII scanner run does not prove true anonymity.** Combine data inventories, schema-specific checks, and re-identification assessments.
 
-## 12. Ví dụ làm sạch dữ liệu trên PostgreSQL
+## 12. PostgreSQL Sanitization Examples
 
-Các câu lệnh dưới đây là **mô hình minh họa trên database kiểm thử đã được cô lập**, tuyệt đối không dùng như script chung trực tiếp trên production. Trước khi chạy cần có bản đồ dữ liệu, quan hệ và chính sách an toàn phù hợp.
+The statements below are **illustrative patterns for an isolated test database**, never run directly as generic scripts on production. Build a full data map, dependency graph, and safety policy first.
 
-### 12.1. Thay email và thông tin liên lạc
+### 12.1. Replacing Emails and Contact Details
 
-Giả sử bảng test clone có cột:
+Suppose a test clone table has columns:
 
 ~~~sql
 CREATE TABLE customers (
@@ -613,7 +613,7 @@ CREATE TABLE customers (
 );
 ~~~
 
-Một phép chuyển tối giản cho fixture kiểm thử:
+A minimal fixture transformation:
 
 ~~~sql
 BEGIN;
@@ -627,36 +627,36 @@ SET email = 'test-user-' || id::text || '@example.invalid',
 COMMIT;
 ~~~
 
-Điểm tốt của ví dụ là giữ unique theo `id` và tránh email có thật. Nhưng **không được xem nó là giải pháp làm sạch hoàn chỉnh**:
+This preserves uniqueness per `id` and avoids real emails, yet **must not be mistaken for complete sanitization**:
 
-- ID gốc có thể tự nó là định danh nhạy cảm hoặc giúp liên kết với nguồn production.
-- Các bảng khác có thể lặp lại email, tên và địa chỉ trong snapshot.
-- Ghi chú, event JSON, file, logs, password hash/token vẫn còn.
-- Giá trị tiền, thời gian, địa lý và tổ hợp thuộc tính có thể tái định danh.
-- Nếu một bảng dùng email làm khóa ngoại thay vì ID, thay độc lập ở một bảng sẽ phá tham chiếu.
+- Original `id`s may themselves be sensitive or linkable back to production.
+- Other tables may duplicate emails, names, and addresses.
+- Notes, JSON events, files, logs, and password hashes/tokens may persist.
+- Amounts, timestamps, regions, and combinations can re-identify individuals.
+- If another table uses email as a foreign key instead of ID, updating one table alone breaks references.
 
-Đó là lý do pipeline phải có **kế hoạch chuyển đổi xuyên bảng**, thay vì một câu UPDATE đơn lẻ.
+Pipelines therefore require a **cross-table transformation plan**, not a single `UPDATE`.
 
-### 12.2. Duy trì khóa và quan hệ
+### 12.2. Preserving Keys and Relationships
 
-Một cách đơn giản trong một vùng test cô lập là **giữ surrogate key nội bộ** chỉ để bảo vệ FK, nhưng phải đánh giá nguy cơ các ID đó liên kết với dữ liệu bên ngoài.
+Within an isolated test zone, keeping internal surrogate keys preserves FKs, provided you assess linkability risks against external data.
 
-Nếu cần thay ID, tạo mapping cũ → mới **bên trong enclave** và áp dụng nhất quán cho tất cả bảng liên quan; không công bố mapping. Ví dụ về ý tưởng:
+When remapping IDs, build an old → new mapping **inside the enclave** and apply it consistently across all dependent tables without releasing the mapping. Conceptual illustration:
 
 ~~~text
 customers.id:             102 -> 900102
 orders.customer_id:       102 -> 900102
 support_threads.user_id:  102 -> 900102
 
-Mapping này được bảo vệ trong vùng sanitizer;
-bản sao phát hành cho test không chứa bảng ánh xạ ngược.
+This mapping stays protected inside the sanitizer enclave;
+the released test copy excludes the reverse mapping table.
 ~~~
 
-Sự chuyển đổi khóa chính và khóa ngoại phải tuân thủ thứ tự/ràng buộc của DBMS hoặc thực hiện qua bảng staging/transaction theo thiết kế cụ thể. **Đừng tắt FK, thay ID từng bảng rồi bật lại mà không validate toàn bộ**, vì có thể để lại dữ liệu mồ côi.
+Remapping primary and foreign keys must respect DBMS constraint ordering or use staging tables/transactions per design. **Never disable FKs, rewrite tables piecemeal, and re-enable without full validation**, which can leave orphaned rows.
 
-### 12.3. Một bước kiểm tra kết quả minh họa
+### 12.3. Illustrative Post-Scrub Verification Query
 
-Sau khi phát hành một bản clone chỉ được phép có email giả dạng `test-user-...@example.invalid`, có thể kiểm tra:
+After releasing a clone restricted to `test-user-...@example.invalid` emails, verify:
 
 ~~~sql
 SELECT COUNT(*) AS unexpected_email_count
@@ -664,11 +664,11 @@ FROM customers
 WHERE email NOT LIKE 'test-user-%@example.invalid';
 ~~~
 
-Đây là kiểm tra hợp đồng **cho cột email của fixture cụ thể**, không phải kiểm tra PII tổng quát. Một bản sao vẫn có thể chứa thông tin nhạy cảm ở bảng khác dù kết quả là 0. Ngoài ra cần kiểm tra `COUNT(*)`, unique, FK và chất lượng dữ liệu kiểm thử.
+This checks only a **contract on that specific email column**, not overall PII safety. Other tables can still hold sensitive data even when this returns 0. Also verify `COUNT(*)`, uniqueness, FKs, and test data quality.
 
-## 13. Ví dụ Java: bút danh hóa có khóa để giữ quan hệ dữ liệu
+## 13. Java Example: Keyed Pseudonymization to Preserve Cross-Table Links
 
-Đôi khi test cần biết cùng một email ở các bảng khác nhau cùng trỏ về một đối tượng nhưng không muốn giữ email thật. Có thể dùng **HMAC** với khóa bí mật do hạ tầng sanitizer cung cấp để tạo chuỗi đại diện ổn định trong phạm vi bản clone.
+Sometimes tests need identical emails across tables to refer to the same entity without storing real emails. Use **HMAC** with a sanitizer-provided secret key to produce stable stand-ins within the clone.
 
 ~~~java
 import java.nio.charset.StandardCharsets;
@@ -694,7 +694,7 @@ public final class TestIdentityPseudonymizer {
             throw new IllegalArgumentException("Missing email");
         }
 
-        // Quy tắc normalize phải phù hợp ngữ nghĩa email ứng dụng.
+        // Normalization rules must match application email semantics.
         String normalized = email.trim().toLowerCase(Locale.ROOT);
 
         Mac mac = Mac.getInstance("HmacSHA256");
@@ -713,303 +713,301 @@ public final class TestIdentityPseudonymizer {
 }
 ~~~
 
-Những lưu ý quan trọng:
+Important notes:
 
-1. **Key được inject** từ secret manager/KMS qua vùng sanitizer; không hardcode và không viết key vào code, log hoặc bản sao đích.
-2. Chuẩn hóa email `toLowerCase` chỉ an toàn nếu ứng dụng đã có ngữ nghĩa nhận diện tương ứng; ở hệ thống khác, local part có thể yêu cầu cách xử lý khác.
-3. Prefix `test-email:v1:` là một dạng **domain separation** theo mục đích; có thể cần khóa riêng cho mỗi môi trường/bản clone để không liên kết chéo.
-4. HMAC giúp tránh kiểu hash không khóa dễ bị dò danh sách email phổ biến, nhưng kết quả vẫn **pseudonymous**, không tự được công nhận anonymous.
-5. Giá trị đầu ra có thể đáp ứng định dạng email của fixture, nhưng cần kiểm thử độ dài trường DB, unique, validation và kích thước field. Chuỗi Base64 URL an toàn về ký tự cho nhiều use case, không phải đặc tả email đầy đủ.
-6. Nếu liên kết qua email giữa nhiều bảng, phải áp dụng **cùng quy tắc trong một phạm vi được kiểm soát** và tránh lưu email thật bên cạnh bút danh.
-7. Nếu bút danh có thể truy ngược bằng key hoặc liên kết với dataset khác, vẫn cần hạn chế quyền, retention và xử lý theo phân loại dữ liệu tương ứng.
+1. **Inject the key** from secret manager/KMS inside the sanitizer enclave; never hardcode or write keys into code, logs, or released copies.
+2. `toLowerCase` normalization is safe only when matching app semantics; some systems treat local parts case-sensitively.
+3. The `test-email:v1:` prefix provides **domain separation**; consider separate keys per environment/clone to avoid cross-clone linking.
+4. HMAC defends against unkeyed dictionary matching on common emails, yet outputs remain **pseudonymous**, not automatically anonymous.
+5. Outputs satisfy simple fixture email checks; verify DB column lengths, uniqueness, validation rules, and sizes. Base64URL characters work for many cases without covering every email RFC nuance.
+6. When linking emails across tables, apply **identical rules within one controlled scope** and never leave real emails next to pseudonyms.
+7. As long as keys can reverse-match or link with other datasets, enforce restricted permissions, retention, and matching data classification.
 
-Trong môi trường ưu tiên dữ liệu tổng hợp, có thể tạo ID/email giả nhất quán từ seed không liên quan dữ liệu thật. Điều đó thường đơn giản hơn và ít rủi ro hơn so với xử lý dữ liệu thật chỉ để dựng fixture.
+Where synthetic data suffices, generating consistent fake IDs/emails from unrelated seeds is usually simpler and safer than sanitizing real data for fixtures.
 
-## 14. Tính hữu ích của dữ liệu test không đồng nghĩa giữ nguyên danh tính
+## 14. Useful Test Data Does Not Require Real Identities
 
-Một dataset dùng cho test migration hoặc hiệu năng thường cần giữ các đặc tính:
+Migration and performance test datasets typically need:
 
-- Số hàng và tỷ lệ lớn/nhỏ giữa các bảng.
-- Phân bố `NULL`, unique, foreign key và các ca vi phạm lịch sử.
-- Độ dài chuỗi, payload JSON, kích thước BLOB.
-- Mức độ skew của khóa và tần suất JOIN.
-- Tỷ lệ bản ghi theo trạng thái, thời gian, tenant hoặc nhóm chiết khấu.
-- Quan hệ thời gian: một đơn tạo trước thanh toán, giao sau xác nhận.
-- Các biến thể Unicode, timezone, mã vùng và giá trị biên.
-- Quy mô index, selectivity và query plan nếu test performance.
+- Realistic row counts and table size ratios.
+- Distributions of `NULL`s, unique values, foreign keys, and historical edge cases.
+- String lengths, JSON payloads, and BLOB sizes.
+- Key skew and JOIN frequencies.
+- Proportions across statuses, timestamps, tenants, or discount tiers.
+- Temporal invariants: orders created before payment, shipped after confirmation.
+- Unicode variants, timezones, region codes, and boundary inputs.
+- Realistic index sizes, selectivity, and query plans for performance benchmarks.
 
-### 14.1. Sinh dữ liệu tổng hợp có chủ đích
+### 14.1. Intentional Synthetic Data Generation
 
-Thay vì sao chép toàn bộ khách hàng thật, có thể sinh:
+Rather than copying real customers, generate:
 
 ~~~text
-1.000.000 users giả:
-  - ID unique và email @example.invalid
-  - tên và địa chỉ giả
-  - tỷ lệ active/inactive tương tự workload đã tổng hợp
-  - vài nhóm có nhiều order, vài nhóm có ít order
+1,000,000 fake users:
+  - unique IDs and @example.invalid emails
+  - fake names and addresses
+  - active/inactive ratio matching aggregated workload stats
+  - skewed clusters with many orders and others with few
 
-5.000.000 orders giả:
-  - FK trỏ user giả hợp lệ
-  - trạng thái có phân bố đã thiết kế
-  - giá trị tiền có biên hợp lệ
-  - timestamp có thứ tự nghiệp vụ hợp lệ
+5,000,000 fake orders:
+  - valid FKs pointing to fake users
+  - designed status distribution
+  - valid boundary monetary amounts
+  - timestamps obeying business ordering
 ~~~
 
-Các thống kê phân bố lấy từ production cũng có thể nhạy cảm ở nhóm quá nhỏ. Chỉ xuất các thống kê được phê duyệt, tổng hợp đủ lớn và không làm lộ tập hiếm.
+Even aggregated statistics from production can be sensitive for tiny groups. Export only approved, sufficiently aggregated distributions that avoid revealing rare subgroups.
 
-### 14.2. Một bản sao nhỏ không luôn đủ để benchmark
+### 14.2. A Tiny Copy Does Not Always Work for Benchmarking
 
-Nếu mục tiêu là kiểm tra query plan trên bảng rất lớn, một dataset 1000 hàng có thể khiến planner dùng seq scan trong khi production dùng index, hoặc ngược lại. Cần dữ liệu test có kích thước, skew và index gần thực tế, nhưng **không bắt buộc dùng danh tính thật**.
+When testing query plans on huge tables, a 1,000-row dataset may trigger sequential scans while production uses indexes, or vice versa. Match production scale, skew, and indexes **without needing real identities**.
 
-Đo hiệu năng trên dữ liệu đã được sanitize hoặc synthetic theo quy mô phù hợp; ghi rõ khác biệt với production như tỷ lệ hit cache, concurrency, phân vùng, tài nguyên I/O và cấu hình DB để không hiểu nhầm benchmark.
+Benchmark on sanitized or synthetic data at realistic scale, and document environment differences (cache hit ratios, concurrency, partitioning, I/O, DB config) so results are not misread.
 
-### 14.3. Test kiểm thử quyền truy cập và tenant isolation
+### 14.3. Testing Access Controls and Tenant Isolation
 
-Để kiểm thử lỗi rò dữ liệu qua tenant, cần các tenant giả có dữ liệu chồng lấn về ID hoặc điều kiện tìm kiếm, không cần dùng tenant thật. Ví dụ:
+Testing cross-tenant leakage requires fake tenants with deliberately colliding IDs or search terms—never real tenants. For example:
 
-- Tenant A có user 100, order 500.
-- Tenant B có user 100, order 500 trong phạm vi tenant riêng.
-- Query thiếu `tenant_id` phải bị test bắt.
-- API trả lỗi phân quyền, không tiết lộ số lượng/tên đối tượng ở tenant khác.
+- Tenant A has user 100, order 500.
+- Tenant B also has user 100, order 500 in its own scope.
+- Tests must catch any query missing `tenant_id`.
+- APIs must return authorization errors without leaking counts or names from other tenants.
 
-Dữ liệu tổng hợp giúp chủ động tạo những tình huống an toàn mà production có thể không có hoặc không cho phép truy cập.
+Synthetic data lets you safely craft edge cases that may be absent or off-limits in production.
 
-## 15. Ngăn tác dụng phụ ngoài ý muốn của bản clone
+## 15. Preventing Unintended Side Effects from Clones
 
-Ngay cả khi dữ liệu đã được masking, ứng dụng chạy trên clone có thể có cấu hình kết nối ra ngoài:
+Even after masking data, an application running against a clone may still point at live external integrations:
 
-- Hệ gửi email/SMS thật.
-- Payment gateway ở chế độ live.
-- Webhook gửi tới hệ thống đối tác.
-- Message broker dùng chung production.
-- Object storage production hoặc CDN.
-- API nền tảng có quyền ghi dữ liệu thật.
-- Search indexing nhầm vào cluster production.
+- Live email/SMS gateways.
+- Live payment gateways.
+- Partner webhooks.
+- Shared production message brokers.
+- Production object storage or CDNs.
+- Platform APIs authorized to mutate real state.
+- Search indexers accidentally writing to production clusters.
 
-### 15.1. Các guardrail cần áp dụng
+### 15.1. Mandatory Guardrails
 
-1. **Mặc định chặn egress**, chỉ cho phép endpoint sandbox cần thiết.
-2. Dùng credential test riêng; không sao chép credential production.
-3. Tắt scheduler, worker và job nền khi restore thô.
-4. Chuyển email/SMS sang sink cục bộ hoặc hộp thư test.
-5. Thay payment provider bằng sandbox theo đúng hợp đồng provider.
-6. Gắn tên môi trường rõ, để service từ chối gửi hoặc ghi vào đích production.
-7. Kiểm tra cấu hình DB host, broker, queue, storage và search trước khi cấp traffic.
-8. Log metadata về các lệnh outbound bị chặn, không log payload nhạy cảm.
+1. **Block egress by default**, allowlisting only needed sandbox endpoints.
+2. Use test-specific credentials; never copy production credentials.
+3. Disable schedulers, workers, and background jobs during raw restores.
+4. Redirect email/SMS to local sinks or test inboxes.
+5. Replace payment gateways with provider-compliant sandboxes.
+6. Tag environment names explicitly so services refuse sending or writing to production targets.
+7. Verify DB hosts, brokers, queues, storage, and search configs before serving traffic.
+8. Log metadata about blocked outbound attempts without logging sensitive payloads.
 
-Việc đổi email thành `@example.invalid` **không thay thế network isolation**: một test vẫn có thể gửi dữ liệu thật từ trường `notes` hoặc event payload tới webhook nếu egress mở.
+Changing emails to `@example.invalid` **does not replace network isolation**: tests can still post real data from `notes` or event payloads to webhooks if egress stays open.
 
-### 15.2. Bản sao làm sạch cũng có thể cần quyền hẹp
+### 15.2. Even Sanitized Copies May Need Narrow Access
 
-Một số bản clone đã loại bỏ tên/email nhưng vẫn giữ giá bán, chiến lược chiết khấu, doanh số và thông tin kinh doanh nội bộ. Các dữ liệu này có thể vẫn là bí mật thương mại, nên “không còn PII” **không đồng nghĩa công khai cho mọi người**.
+Clones stripped of names/emails can still retain pricing, discount strategies, revenue figures, and internal business secrets. Removing PII does **not make a dataset public**.
 
-Cấp quyền theo nhóm và thời hạn; không đẩy bản sạch lên repository công khai hoặc môi trường demo bên thứ ba nếu chưa có đánh giá riêng.
+Restrict access by team and duration; never push sanitized dumps to public repositories or external demo environments without separate review.
 
-## 16. Retention, xóa và vòng đời bản sao
+## 16. Retention, Deletion, and Copy Lifecycles
 
-Backup và test clone có vòng đời khác nhau.
+Backups and test clones have distinct lifecycles.
 
-### 16.1. Backup production
+### 16.1. Production Backups
 
-Retention phải đáp ứng mục tiêu phục hồi, quy tắc vận hành và nghĩa vụ lưu giữ, nhưng không nên vô hạn nếu không có cơ sở. Cần quy định:
+Retention must satisfy recovery goals, operational needs, and retention obligations without defaulting to infinite storage. Define:
 
-- Full backup, incremental, WAL/log giữ bao lâu.
-- Các bản sao dài hạn/immutable có thời hạn khác nhau ra sao.
-- Khi xóa một bản backup cũ, có làm đứt chuỗi restore phụ thuộc nó không?
-- Có legal hold hoặc yêu cầu kiểm toán ngăn xóa không?
-- Cách ghi nhận kết quả xóa, tiêu hủy phương tiện và khả năng phục hồi còn lại.
-- Khóa mã hóa cần giữ bao lâu để đọc những bản còn hợp lệ.
+- How long full backups, incrementals, and WAL/logs are kept.
+- Distinct retention for long-term/immutable copies.
+- Whether expiring an old backup breaks a dependent incremental/restore chain.
+- Legal holds or audit mandates blocking deletion.
+- Logging of deletion, media destruction, and remaining recovery coverage.
+- How long encryption keys stay retained to read valid backups.
 
-**Xóa khóa trước khi hết hạn backup có thể biến bản sao thành không phục hồi được**, ngay cả khi ciphertext vẫn còn nguyên.
+**Deleting keys before backup expiration renders copies unrecoverable** even though ciphertext files remain intact.
 
-### 16.2. Test clone
+### 16.2. Test Clones
 
-Bản sao test thường nên có **thời hạn ngắn và xóa tự động**, gắn với ticket/job/đợt kiểm thử. Ngoài database phải tính cả:
+Test copies should have **short TTLs and automated cleanup** tied to tickets, jobs, or test cycles. Beyond databases, track:
 
-- Snapshot tạm.
-- File dump và object storage.
-- Volume container, máy ảo và môi trường ephemeral.
-- Search index, cache, file attachment.
-- Log và CI artifacts.
-- Bản clone được developer tải về hoặc chia sẻ lại.
+- Temporary snapshots.
+- Dump files and object storage.
+- Container volumes, VMs, and ephemeral environments.
+- Search indexes, caches, and file attachments.
+- Logs and CI artifacts.
+- Clones downloaded or reshared by developers.
 
-Một chính sách “xóa database test sau 7 ngày” không đủ nếu file dump nguyên vẫn tồn tại trong artifact của job. Cần quản lý **tất cả bản sao phái sinh** và theo dõi việc dọn dẹp.
+A policy saying "drop test DBs after 7 days" fails if raw dump files linger in CI job artifacts. Manage **every derived copy** and verify cleanup completion.
 
-### 16.3. Yêu cầu xóa dữ liệu cá nhân và backup bất biến
+### 16.3. Personal Data Erasure Requests and Immutable Backups
 
-Có thể tồn tại sự căng thẳng giữa khả năng phục hồi/audit và yêu cầu xóa dữ liệu cá nhân. Không tự đặt một thời hạn pháp lý chung cho mọi tổ chức hoặc quốc gia. Thay vào đó:
+Tension can arise between recovery/auditing and personal data deletion mandates. Never invent a universal legal retention number across organizations or jurisdictions. Instead:
 
-1. Xác định mục đích, nghĩa vụ lưu giữ và chính sách áp dụng.
-2. Ngăn tạo thêm bản sao test không cần thiết.
-3. Duy trì danh mục nguồn/bản sao chứa dữ liệu cần xử lý.
-4. Quy định các bản backup chưa thể sửa trực tiếp trong retention có được khôi phục trong điều kiện nào.
-5. Khi restore một backup cũ, **phát lại những yêu cầu xóa/điều chỉnh cần thiết** trước khi đưa dữ liệu trở lại phục vụ.
-6. Bảo đảm backup/test copy hết thời hạn được loại bỏ theo cơ chế phù hợp.
+1. Identify business purposes, retention obligations, and applicable policies.
+2. Avoid creating unnecessary test copies.
+3. Maintain an inventory of sources/copies holding subject data.
+4. Define strict conditions under which backups awaiting expiration may be restored.
+5. Whenever restoring an older backup, **replay pending deletion/adjustment requests** before bringing data back online.
+6. Ensure expired backups and test copies are purged through verified mechanisms.
 
-Không coi “backup là ngoại lệ nên giữ mãi” là chính sách mặc định. Cần phối hợp chủ sở hữu dữ liệu, bảo mật và pháp chế theo nghĩa vụ thực tế.
+Never treat "backups are exempt so keep them forever" as default policy. Align data owners, security, and legal teams on real obligations.
 
-## 17. Ứng phó khi bản backup hoặc test copy bị lộ
+## 17. Incident Response When Backups or Test Copies Leak
 
-Một sự cố có thể bắt đầu bằng cảnh báo download bất thường của file dump, bucket bị thay ACL hoặc phát hiện dữ liệu thật trong log CI.
+An incident might start with an alert on unusual dump downloads, a bucket ACL change, or real customer data spotted in CI logs.
 
-### 17.1. Quy trình phản ứng ở mức hệ thống
+### 17.1. System-Level Response Workflow
 
-1. **Xác nhận và khoanh vùng:** tài sản nào bị ảnh hưởng, loại dữ liệu và thời gian phơi bày?
-2. **Chặn truy cập mới:** thu hồi link/token, hạn chế quyền và khóa đường xuất dữ liệu; tránh phá hủy chứng cứ cần điều tra.
-3. **Bảo toàn audit:** lưu metadata truy cập, key usage, network logs và lịch sử thay quyền.
-4. **Đánh giá tác động:** bản sao có mã hóa không, ai có thể lấy khóa, có download thành công không, có dữ liệu bí mật nào?
-5. **Khôi phục kiểm soát:** rotate credential/keys theo chiến lược, sửa IAM, rà soát các bản sao tương tự.
-6. **Thông báo theo nghĩa vụ:** phối hợp bảo mật/pháp chế và quy trình thông báo áp dụng.
-7. **Ngăn tái diễn:** bổ sung policy-as-code, kiểm tra exposure, DLP, quy trình phê duyệt và rehearsal.
-8. **Đánh giá tính khôi phục:** nếu ransomware hoặc kẻ tấn công đã xóa backup, xác minh còn ít nhất một restore path tin cậy.
+1. **Confirm and contain:** which assets are affected, what data types, and exposure duration?
+2. **Cut off new access:** revoke links/tokens, tighten ACLs, block export paths—without destroying forensic evidence.
+3. **Preserve audits:** save access logs, key usage logs, network logs, and permission histories.
+4. **Assess impact:** was the copy encrypted, who could access keys, were downloads completed, were secrets exposed?
+5. **Restore controls:** rotate credentials/keys carefully, fix IAM, audit sibling copies.
+6. **Notify per obligations:** coordinate with security/legal under applicable notification workflows.
+7. **Prevent recurrence:** add policy-as-code, exposure checks, DLP, approval gates, and drills.
+8. **Verify recoverability:** if ransomware or attackers deleted backups, confirm at least one trusted restore path survives.
 
-Không khẳng định “không có rủi ro vì file đã mã hóa” nếu attacker cũng có quyền sử dụng KMS key hoặc tài khoản restore.
+Never claim "zero risk because the file was encrypted" if attackers also had access to KMS keys or restore accounts.
 
-### 17.2. Sự cố tính toàn vẹn khác sự cố bí mật
+### 17.2. Integrity Incidents Differ from Confidentiality Incidents
 
-Nếu backup bị sửa hoặc bị nhiễm mã độc nhưng không bị công khai, phản ứng tập trung vào:
+If backups were tampered with or infected without public exposure, focus on:
 
-- Ngừng sử dụng bản đáng ngờ.
-- So sánh manifest/checksum/chữ ký và backup set độc lập.
-- Kiểm tra nguồn gốc và thời điểm thay đổi.
-- Khôi phục từ bản đáng tin hơn, trong vùng cách ly.
-- Phát hiện nguồn production có bị xâm nhập trước khi chụp backup không.
+- Quarantining suspect copies.
+- Comparing manifests, checksums, signatures, and independent backup sets.
+- Investigating origin and modification timestamps.
+- Restoring from an earlier trusted copy inside an isolated zone.
+- Checking whether production itself was compromised prior to the backup snapshot.
 
-Một bản backup được mã hóa và lưu bất biến **vẫn có thể chứa trạng thái đã sai hoặc đã bị mã độc sửa trước khi chụp**. Cần chọn recovery point theo timeline sự cố và kiểm tra ở mức nghiệp vụ.
+An encrypted, immutable backup **can still contain corrupted or attacker-altered state captured before the backup ran**. Select recovery points against the incident timeline and validate business invariants.
 
-## 18. Bộ kiểm soát kỹ thuật có thể đưa vào CI/CD
+## 18. Technical Controls Suitable for CI/CD
 
-### 18.1. Kiểm tra trước khi tạo bản sao
+### 18.1. Checks Before Creating Copies
 
-- Chỉ cho phép workflow có danh tính/công việc đã được phê duyệt.
-- Chặn export trực tiếp từ production sang artifact công khai.
-- Dùng short-lived credentials/workload identity khi nền tảng hỗ trợ.
-- Bắt buộc bucket encryption, private access và retention policy.
-- Không cho phép dùng production secrets trong pipeline test.
-- Gắn metadata: owner, purpose, source, classification, expiry.
+- Allow only approved identities/workflows.
+- Block direct production exports into public artifacts.
+- Prefer short-lived credentials/workload identities where supported.
+- Enforce bucket encryption, private access, and retention policies.
+- Forbid production secrets inside test pipelines.
+- Tag metadata: owner, purpose, source, classification, expiry.
 
-### 18.2. Kiểm tra trước khi cấp quyền test
+### 18.2. Checks Before Granting Test Access
 
-- Có bằng chứng sanitizer đã chạy và thoát thành công.
-- Data quality và constraint checks đạt.
-- PII/secret scanning đạt trong phạm vi đã kiểm chứng.
-- Egress và external integrations đã được khóa/sandbox.
-- Không có role production hoặc token thật trong database.
-- Log và snapshot tạm được kiểm soát và có lịch dọn.
-- Có approval, audit record và TTL.
+- Proof that sanitizer ran and exited cleanly.
+- Data quality and constraint checks pass.
+- PII/secret scans pass within verified coverage.
+- Network egress and external integrations locked/sandboxed.
+- Zero production roles or live tokens remain in the database.
+- Temporary logs and snapshots governed and scheduled for cleanup.
+- Formal approval, audit record, and TTL recorded.
 
-### 18.3. Kiểm tra liên tục
+### 18.3. Continuous Checks
 
-- Phát hiện bucket/public exposure.
-- Phát hiện backup thất bại hoặc quá hạn.
-- Phát hiện object bị đổi retention/ACL bất thường.
-- Phát hiện test clone vượt tuổi hoặc không còn owner.
-- Báo cáo restore drill, key lifecycle và coverage.
-- Kiểm tra build artifact có dấu dữ liệu thật/secret không.
+- Detect public bucket/snapshot exposure.
+- Detect failed or overdue backups.
+- Detect unexpected retention/ACL edits on backup objects.
+- Detect expired or orphaned test clones.
+- Report restore drill results, key lifecycles, and coverage.
+- Scan build artifacts for real data or secrets.
 
-Trên thực tế, policy-as-code và DLP không thể thay thế việc hiểu **ý nghĩa nghiệp vụ của trường dữ liệu**, nhưng có thể ngăn lỗi thao tác phổ biến trước khi dữ liệu rời vùng tin cậy.
+In practice, policy-as-code and DLP cannot replace understanding **the business meaning of fields**, yet they catch common operational mistakes before data leaves trusted zones.
 
-## 19. Bảng quyết định nhanh
+## 19. Quick Decision Matrix
 
-| Tình huống | Cách tiếp cận phù hợp | Điều không nên làm |
+| Situation | Right approach | What to avoid |
 |---|---|---|
-| Cần phục hồi sau mất DB | Base backup/WAL hoặc chiến lược phù hợp RPO/RTO, drill restore | Chỉ lưu một dump chưa từng restore thử |
-| Muốn tạo dữ liệu cho unit/integration test | Fixture/synthetic data | Copy nguyên production vì tiện |
-| Cần kiểm thử migration với dữ liệu lịch sử thật | Bản clone cách ly, masking có kiểm chứng và giới hạn thời gian | Cho developer truy cập clone raw |
-| Cần benchmark bảng rất lớn | Synthetic/sanitized dataset có phân bố sát workload | Giữ PII thật chỉ để đạt số hàng |
-| Muốn backup chống ransomware | Kho có retention/immutability, tách quyền và miền lỗi | Để cùng credential xóa cả DB và backup |
-| Restore dump vào test | Đích cô lập, quyền hẹp, tắt outbound/job, sanitize rồi cấp quyền | Restore thẳng vào staging đang mở cho bên ngoài |
-| Backup mã hóa nhưng mất key | Kiểm tra key lifecycle và restore drill | Coi có ciphertext là đủ để phục hồi |
-| Test clone có PII trong JSON/log | Mở rộng inventory, làm sạch và quét lại | Chỉ mask email trên bảng users |
-| App test có cấu hình payment live | Vô hiệu hóa, chuyển sandbox, chặn egress | Tin rằng email giả bảo vệ mọi side effect |
-| Người dùng yêu cầu xóa dữ liệu | Theo policy retention, quản lý bản sao và quy trình xử lý khi restore | Xóa ở primary rồi quên backup/test clone |
+| Need recovery after DB loss | Base backup/WAL or RPO/RTO-matched strategy, restore drills | Saving one dump never tested for restore |
+| Need unit/integration test data | Fixtures/synthetic data | Copying production for convenience |
+| Need migration tests on historical edge data | Isolated clone, verified masking, strict TTL | Giving developers raw clone access |
+| Need large-table benchmarking | Synthetic/sanitized dataset matching workload distribution | Keeping real PII just for row count |
+| Want ransomware-resistant backups | Immutable/retention-locked store, separate accounts/fault domains | Same credentials able to wipe both DB and backups |
+| Restoring dump into test | Isolated target, narrow privileges, disable outbound/jobs, scrub then grant | Restoring straight into open staging |
+| Encrypted backups with lost keys | Govern key lifecycles and restore drills | Assuming ciphertext alone equals recoverability |
+| Test clone holds PII in JSON/logs | Expand inventory, scrub, and rescan | Masking only `users.email` |
+| Test app configured with live payments | Disable, switch to sandbox, block egress | Assuming fake emails stop all side effects |
+| User requests data erasure | Enforce retention, track copies, replay deletes on restore | Deleting from primary while forgetting backups/test clones |
 
-## 20. Bài tập tự kiểm tra
+## 20. Self-Check Exercises
 
-### Bài 1. Backup nhiều bản nhưng cùng account
+### Exercise 1. Multiple Backups in One Account
 
-Một nhóm tạo ba backup mỗi ngày trong cùng bucket, cùng admin có quyền xóa. Có đủ chống ransomware chưa?
+A team saves three backups daily into the same bucket with the same admin delete rights. Is this enough against ransomware?
 
-**Gợi ý:** Chưa. Cùng miền tin cậy khiến một credential bị chiếm có thể xóa cả ba. Cần phân tách quyền/account/vị trí, retention bất biến và restore drill.
+**Hint:** No. Sharing a trust boundary lets one compromised credential wipe all three. Separate permissions/accounts/locations, enforce immutability, and run restore drills.
 
-### Bài 2. Có file backup nhưng không có khóa
+### Exercise 2. Backup File Without Keys
 
-Backup được mã hóa, nhưng KMS key của năm trước đã bị xóa. Có thể coi backup còn phục hồi được không?
+Backups are encrypted, yet last year's KMS key was deleted. Is that backup still recoverable?
 
-**Gợi ý:** Không, nếu không có phương án giải mã hợp lệ. Key lifecycle và khả năng restore phải được diễn tập cùng backup.
+**Hint:** No, unless another valid decryption path exists. Key lifecycles and recoverability must be rehearsed alongside backups.
 
-### Bài 3. Production clone vào CI
+### Exercise 3. Production Clone in CI
 
-Một workflow tải toàn bộ `pg_dump` production vào CI artifact rồi chạy SQL mask email. Artifact chỉ tồn tại 24 giờ. Điều gì sai?
+A workflow downloads a full production `pg_dump` into a CI artifact, then runs SQL to mask emails. The artifact expires after 24 hours. What is wrong?
 
-**Gợi ý:** Dữ liệu thật đã vào môi trường/artifact có quyền khác trước khi sanitization. Cần restore/sanitize trong enclave hạn chế, chỉ phát hành bản sạch được kiểm chứng, kiểm tra tất cả artifact/log.
+**Hint:** Real data entered a differently permissioned environment/artifact before sanitization. Restore and scrub inside a restricted enclave, release only verified clean data, and check all artifacts/logs.
 
-### Bài 4. Email giả nhưng notes thật
+### Exercise 4. Fake Emails Yet Real Notes
 
-Bảng khách hàng đã thay mọi email bằng `@example.invalid`; bảng `support_tickets.notes` còn số điện thoại và địa chỉ thật. Có thể gọi dataset là anonymous không?
+`customers` emails are all replaced with `@example.invalid`, while `support_tickets.notes` retains real phone numbers and addresses. Can the dataset be called anonymous?
 
-**Gợi ý:** Không. Cần inventory toàn bộ bảng/JSON/text/file và đánh giá tái định danh, không chỉ một cột email.
+**Hint:** No. Inventory all tables/JSON/text/files and assess re-identification rather than one email column.
 
-### Bài 5. Cần giữ quan hệ giữa bảng
+### Exercise 5. Preserving Cross-Table Relations
 
-Test cần JOIN `customers` với `orders` nhưng muốn thay định danh khách hàng. Làm sao giữ FK?
+Tests must JOIN `customers` and `orders` while replacing customer identifiers. How do you preserve FKs?
 
-**Gợi ý:** Tạo mapping old→new trong vùng cô lập, áp dụng nhất quán trên mọi bảng và không xuất mapping ra test; hoặc giữ surrogate key đã được đánh giá không nhạy cảm và làm sạch các trường khác.
+**Hint:** Generate an old → new mapping inside the isolated enclave, apply consistently across all tables, and never export the mapping; or keep non-sensitive surrogate keys after scrubbing other fields.
 
-### Bài 6. HMAC có phải ẩn danh tuyệt đối?
+### Exercise 6. Is HMAC True Anonymization?
 
-Một email được thay bằng HMAC có key bí mật. Nhóm vẫn giữ key và có thể tạo cùng HMAC từ danh sách email production. Có thể khẳng định dữ liệu hoàn toàn vô danh không?
+Emails are replaced with secret-keyed HMAC. The team keeps the key and can recompute identical HMACs from production emails. Can the data be declared completely anonymous?
 
-**Gợi ý:** Không. Đó là pseudonymization, có khả năng liên kết/khôi phục theo key và dữ liệu phụ trợ.
+**Hint:** No. That is pseudonymization, linkable/reversible with the key and auxiliary data.
 
-### Bài 7. RPO và backup mỗi ngày
+### Exercise 7. RPO and Daily Backups
 
-Ứng dụng muốn RPO không quá 5 phút nhưng chỉ chạy `pg_dump` lúc 00:00. Có đáp ứng không?
+An app targets <= 5-minute RPO yet runs only a daily `pg_dump` at 00:00. Does that meet the target?
 
-**Gợi ý:** Không. Cần giải pháp lưu thay đổi liên tục hoặc cơ chế khác phù hợp RPO, cùng kiểm chứng khả năng phục hồi theo điểm thời gian.
+**Hint:** No. Use continuous change archiving or a mechanism aligned with RPO, verified with point-in-time recovery drills.
 
-### Bài 8. Replica thay backup
+### Exercise 8. Replicas Instead of Backups
 
-Hệ có PostgreSQL streaming replica đồng bộ nên nhóm muốn bỏ backup. Điều gì có thể sai?
+A system runs a synchronous PostgreSQL streaming replica, so the team considers dropping backups. What can go wrong?
 
-**Gợi ý:** DELETE, schema lỗi hoặc lỗi logic có thể lan sang replica; còn cần khôi phục về trạng thái trước sự cố. Replica là thành phần HA/read scaling, không thay thế backup/PITR.
+**Hint:** `DELETE`s, bad migrations, or logic bugs replicate immediately; historical recovery before an incident is still needed. Replicas provide HA/read scaling, not backup/PITR.
 
-### Bài 9. Test gửi webhook thật
+### Exercise 9. Tests Firing Real Webhooks
 
-Một bản clone đã mask email, nhưng worker có thể gọi webhook đến đối tác production với payload từ bảng outbox. Cần biện pháp gì?
+A clone masked emails, yet a worker fires production partner webhooks using payloads from the outbox table. What controls are needed?
 
-**Gợi ý:** Tắt worker/job, thay endpoint/credential sandbox và chặn egress mặc định; không chỉ dựa vào thay email.
+**Hint:** Disable workers/jobs, replace endpoints/credentials with sandboxes, and block egress by default; never rely solely on masking emails.
 
-### Bài 10. Restore SQL thành công nhưng service không chạy
+### Exercise 10. SQL Restore Succeeds Yet Service Fails
 
-`pg_restore` trả exit code 0, nhưng ứng dụng Java lỗi vì thiếu extension và role. Có thể đánh dấu restore drill thành công không?
+`pg_restore` exits 0, yet the Java app crashes due to missing extensions and roles. Can the restore drill be marked successful?
 
-**Gợi ý:** Chưa đạt mức khôi phục dịch vụ. Cần kiểm tra schema, permission, extension, dữ liệu và luồng nghiệp vụ end-to-end.
+**Hint:** Not at the service-recovery level. Verify schemas, permissions, extensions, data, and end-to-end business flows.
 
-### Bài 11. Xóa dữ liệu người dùng
+### Exercise 11. User Deletion Requests
 
-Đã xóa user khỏi primary nhưng bản backup hai tháng trước vẫn chứa dữ liệu đó. Sau khi restore backup, cần làm gì?
+A user was deleted from primary, yet a two-month-old backup still holds their data. What must happen after restoring that backup?
 
-**Gợi ý:** Áp dụng chính sách lưu trữ/xóa hợp lệ, phát lại yêu cầu xóa/điều chỉnh liên quan trước khi mở dữ liệu phục vụ; quản lý cả bản test và những bản phái sinh.
+**Hint:** Apply valid retention/erasure policies, replay pending deletion/adjustment requests before reopening traffic, and manage test/derived copies too.
 
-### Bài 12. Benchmark không cần PII
+### Exercise 12. Benchmarking Without PII
 
-Đội tối ưu index cần 10 triệu đơn có phân bố tương tự production. Có nhất thiết clone toàn bộ dữ liệu thật không?
+An indexing team needs 10 million orders matching production distributions. Must they clone full real customer data?
 
-**Gợi ý:** Không. Sinh synthetic data có thống kê phân bố đã được phê duyệt và các ràng buộc tương ứng; nếu cần clone thật phải qua enclave/sanitization và approval.
+**Hint:** No. Generate synthetic data matching approved distributions and constraints; if real clones are ever needed, use an isolated sanitization enclave and formal approval.
 
-## 21. Tổng kết
+## 21. Summary
 
-- **Backup và test copy là dữ liệu cần được bảo vệ độc lập.** Chúng có thể chứa nhiều thông tin hơn API công khai và có vòng đời dài hơn chương trình tạo ra chúng.
-- **Mã hóa là cần thiết nhưng chưa đủ.** Cần bảo vệ khóa, quyền truy cập, toàn vẹn, sự phân tách miền lỗi, audit và khả năng phục hồi.
-- **Backup không bằng replica.** Muốn đáp ứng RPO/RTO cần chọn cơ chế backup/log phù hợp và **thực sự diễn tập restore**.
-- **Không đưa bản raw production vào môi trường test mở rộng.** Ưu tiên synthetic/fixture; nếu phải clone thật, dùng enclave cách ly, tối thiểu hóa, làm sạch rồi mới phát hành.
-- **Masking khác ẩn danh hóa.** HMAC/pseudonym giúp che định danh trực tiếp nhưng vẫn cần kiểm soát liên kết, dữ liệu hiếm và rủi ro tái định danh.
-- **Giữ đúng dữ liệu kiểm thử.** Cần duy trì FK, phân bố, ràng buộc và ca biên mà không giữ nguyên danh tính hoặc secret production.
-- **Chặn tác dụng phụ và giới hạn vòng đời.** Test environment phải không thể gửi email/thanh toán/webhook production ngoài ý muốn, có TTL và xóa cả bản sao phái sinh.
-- **Bảo mật đi cùng vận hành.** IAM, KMS, WAL/PITR, DLP, backup integrity, restore drill, alert và incident runbook tạo thành một hệ thống bảo vệ thống nhất.
+- **Backups and test copies are assets requiring independent protection.** They can hold broader data than public APIs and outlive the processes that created them.
+- **Encryption is necessary yet insufficient.** Protect keys, access permissions, integrity, fault-domain separation, audits, and recoverability.
+- **Backups are not replicas.** Meet RPO/RTO with appropriate backup/log strategies and **actually rehearse restores**.
+- **Keep raw production data out of broad test environments.** Prefer synthetic data/fixtures; if cloning is unavoidable, isolate, minimize, scrub, and verify before release.
+- **Masking differs from anonymization.** HMAC/pseudonyms obscure direct identifiers yet still demand controls on linkage, rare outliers, and re-identification.
+- **Keep test data useful.** Preserve FKs, distributions, constraints, and edge cases without retaining real identities or production secrets.
+- **Block side effects and bound lifecycles.** Test environments must never trigger live production emails/payments/webhooks, must carry TTLs, and must purge derived copies.
+- **Security works alongside operations.** IAM, KMS, WAL/PITR, DLP, backup integrity, restore drills, alerts, and incident runbooks form one cohesive defense system.
 
-Bảo vệ dữ liệu sao lưu và bản sao phục vụ kiểm thử nghĩa là vừa **giữ được khả năng khôi phục khi nguồn chính thất bại**, vừa **giữ dữ liệu thật trong đúng ranh giới tin cậy và mục đích sử dụng**. Một hệ thống persistence Java an toàn không chỉ đảm bảo `COMMIT` thành công: nó phải biết dữ liệu đã được nhân bản ở đâu, ai có thể đọc, có thể phục hồi đúng hay không, và làm thế nào để kiểm thử mà không tạo thêm một nơi rò rỉ dữ liệu.
-
-
+Protecting backups and test copies means both **preserving the ability to recover when the primary fails** and **keeping real data strictly inside trusted boundaries and approved purposes**. Safe Java persistence requires more than successful `COMMIT`s: you must know where data is copied, who can read it, whether it truly restores, and how to test without opening a new data leak.

@@ -1,108 +1,108 @@
-# Kiểm thử tập rỗng, null, giá trị biên và bản ghi sai
+# Testing Empty Sets, Nulls, Boundary Values, and Invalid Records
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-- Xác định những điểm dễ hỏng trong pipeline khi nhận **tập dữ liệu rỗng**, giá trị **`null`**, **giá trị sát ngưỡng** hoặc **bản ghi sai hợp đồng**.
-- Thiết kế ca kiểm thử cho từng công đoạn đọc, chuẩn hóa, lọc, biến đổi, khử trùng, join, gom nhóm, tổng hợp và xuất bản.
-- Phân biệt dữ liệu đầu vào rỗng với đầu vào không hợp lệ; phân biệt bản ghi bị lọc hợp lệ với bản ghi lỗi phải báo cáo.
-- Viết kiểm thử có kết quả xác định cho Java Collections và Stream API, gồm cả ví dụ Java 17 chạy độc lập.
-- Kiểm tra các bất biến về số lượng, tổng giá trị, tính duy nhất và truy vết trong batch, streaming và xử lý phân tán.
+- Identify fragile points in a pipeline when receiving **empty datasets**, **`null` values**, **threshold-adjacent values**, or **contract-violating records**.
+- Design test cases for each stage: reading, normalization, filtering, transformation, deduplication, joining, grouping, aggregation, and publishing.
+- Distinguish empty input from invalid input; distinguish validly filtered records from error records that must be reported.
+- Write deterministic tests for Java Collections and the Stream API, including standalone Java 17 examples.
+- Verify invariants on counts, total values, uniqueness, and lineage in batch, streaming, and distributed processing.
 
-## 1. Vì sao phải kiểm thử bốn nhóm dữ liệu này?
+## 1. Why Must These Four Data Groups Be Tested?
 
-Trong module **DATA_PROCESSING**, pipeline thường đọc dữ liệu từ nguồn, chuẩn hóa, lọc, biến đổi, join, gom nhóm rồi xuất bản kết quả. Đường đi với dữ liệu “đẹp” thường dễ cài đặt hơn các trường hợp thực tế:
+In the **DATA_PROCESSING** module, pipelines typically read data from a source, normalize, filter, transform, join, group, and publish results. The happy path with “clean” data is usually easier to implement than real-world cases:
 
-1. Lô dữ liệu không có bản ghi nào.
-2. Danh sách đầu vào hoặc một trường trong bản ghi có giá trị `null`.
-3. Giá trị nằm ngay tại ranh giới cho phép hoặc ngay bên ngoài ranh giới.
-4. Bản ghi sai định dạng, sai ý nghĩa nghiệp vụ, trùng khóa hoặc mâu thuẫn với dữ liệu tham chiếu.
+1. A batch contains zero records.
+2. An input list or a field inside a record has a `null` value.
+3. A value lies right at the allowed boundary or just outside it.
+4. A record has a malformed format, invalid business semantics, duplicate keys, or conflicts with reference data.
 
-Những trường hợp này có thể làm pipeline ném ngoại lệ, âm thầm bỏ dữ liệu, cộng sai tổng, sinh kết quả rỗng khó hiểu, hoặc ghi trùng khi xử lý lại. Vì vậy, kiểm thử phải xác minh **hành vi được quy định tại ranh giới dữ liệu**, chứ không chỉ kiểm tra chương trình “không bị crash”.
+These cases can cause a pipeline to throw exceptions, silently drop data, miscalculate sums, produce confusing empty results, or write duplicates during reprocessing. Therefore, testing must verify **specified behavior at data boundaries**, rather than merely checking that the program “does not crash.”
 
-Xét luồng đơn hàng:
+Consider an order flow:
 
 ```text
-Dữ liệu nguồn
+Source data
     |
     v
-Đọc/giải mã -- lỗi cấu trúc? null bản ghi?
+Read/decode -- structural errors? null record?
     |
     v
-Chuẩn hóa ---- chuỗi rỗng? số tiền sai? timestamp sai?
+Normalize ---- empty string? invalid amount? bad timestamp?
     |
     v
-Lọc ---------- không còn bản ghi nào?
+Filter ------- zero records remaining?
     |
     v
-Khử trùng ---- trùng id? xung đột cùng phiên bản?
+Deduplicate -- duplicate id? conflict on same version?
     |
     v
-Join ---------- thiếu khóa tham chiếu? nảy sinh join 1-n?
+Join --------- missing reference key? unexpected 1-n join?
     |
     v
-Gom nhóm ----- không có nhóm? khóa nhóm null?
+Group -------- no groups? null group key?
     |
     v
-Tổng hợp ----- không có tổng? tổng bằng 0? tràn số?
+Aggregate ---- no sum? zero sum? overflow?
     |
     v
-Xuất bản ----- batch rỗng? ghi lặp sau retry? schema đích?
+Publish ------ empty batch? duplicate write after retry? target schema?
 ```
 
-**Nguyên tắc cốt lõi:** với mỗi đầu vào đặc biệt, phải biết đầu ra mong đợi, lý do loại/từ chối, chỉ số đối soát và hành vi khi chạy lại.
+**Core principle:** for every special input, you must know the expected output, the filter/rejection reason, reconciliation metrics, and rerun behavior.
 
-## 2. Viết hợp đồng trước khi viết ca kiểm thử
+## 2. Write the Contract Before Writing Test Cases
 
-Không có một hành vi “đúng” duy nhất cho mọi hệ thống. Chẳng hạn, `process(null)` có thể bị từ chối ngay vì lời gọi API sai, còn `process(emptyList())` có thể là một lô hợp lệ và trả về kết quả rỗng. Tương tự, bản ghi chứa `null` có thể được cách ly thay vì làm hỏng cả lô.
+There is no single “correct” behavior for every system. For instance, `process(null)` may be rejected immediately as an invalid API call, whereas `process(emptyList())` may be a valid batch returning an empty result. Similarly, a record containing `null` may be quarantined rather than failing the entire batch.
 
-Một hợp đồng minh họa cho pipeline tổng hợp đơn hàng:
+An illustrative contract for an order aggregation pipeline:
 
-| Đầu vào hoặc tình huống | Hành vi đã thỏa thuận | Dấu hiệu cần kiểm chứng |
+| Input or Scenario | Agreed Behavior | Signals to Verify |
 | --- | --- | --- |
-| Danh sách đầu vào là `null` | Từ chối lời gọi bằng `IllegalArgumentException`. | Không chạy một phần pipeline và không xuất bản. |
-| Danh sách đầu vào rỗng | Trả báo cáo rỗng hợp lệ. | `accepted=0`, `rejected=0`, bản đồ tổng hợp rỗng. |
-| Một phần tử danh sách là `null` | Cách ly phần tử đó. | Có mã lỗi `NULL_RECORD` và vị trí nguồn. |
-| Trường định danh bắt buộc thiếu hoặc rỗng | Từ chối bản ghi. | Mã lỗi riêng cho định danh thiếu. |
-| Số tiền nằm trong khoảng hợp lệ | Chấp nhận nếu đúng định dạng. | Giá trị `BigDecimal` giữ chính xác số thập phân. |
-| Số tiền ở ngoài khoảng hợp lệ | Từ chối bản ghi. | Mã lỗi về miền giá trị. |
-| Timestamp không có định dạng được chấp nhận | Từ chối bản ghi. | Mã lỗi thời gian; không suy ra múi giờ máy chủ. |
-| Join không tìm được bản ghi tham chiếu | Xử lý theo chính sách được công bố. | Không âm thầm gán tham chiếu tùy ý. |
-| Không còn bản ghi sau lọc | Không tạo nhóm giả. | Tổng hợp không phát sinh khách hàng giả. |
-| Chạy lại một batch đã công bố | Theo chính sách idempotency của sink. | Không tăng tổng giá trị do ghi lặp. |
+| Input list is `null` | Reject the call with `IllegalArgumentException`. | No partial pipeline execution and no publishing. |
+| Input list is empty | Return a valid empty report. | `accepted=0`, `rejected=0`, empty aggregation map. |
+| A list element is `null` | Quarantine that element. | Error code `NULL_RECORD` and source position recorded. |
+| Required identifier field missing or blank | Reject the record. | Dedicated error code for missing identifier. |
+| Amount within valid range | Accept if properly formatted. | `BigDecimal` preserves exact decimal digits. |
+| Amount outside valid range | Reject the record. | Domain-range error code. |
+| Timestamp not in an accepted format | Reject the record. | Time error code; do not infer server timezone. |
+| Join cannot find reference record | Handle according to published policy. | Do not silently assign an arbitrary reference. |
+| Zero records remain after filtering | Do not create phantom groups. | Aggregation produces no fake customers. |
+| Re-running an already published batch | Follow sink idempotency policy. | Totals do not increase from duplicate writes. |
 
-Các kết quả trên là **lựa chọn thiết kế của ví dụ**, không phải quy tắc bắt buộc cho mọi ứng dụng. Khi viết test, cần đóng đinh lựa chọn của hệ thống mình trong tên ca kiểm thử và điều kiện xác nhận.
+The outcomes above are **design choices for the example**, not mandatory rules for every application. When writing tests, pin down your system's choices in test case names and assertions.
 
-### Phân loại ba khái niệm dễ lẫn
+### Distinguishing Three Easily Confused Concepts
 
-- **Empty (rỗng):** tập kết quả chứa 0 phần tử. Đây có thể là kết quả đúng của một phép lọc hoặc một cửa sổ không có sự kiện.
-- **Null (không có giá trị được biểu diễn):** đối tượng/tham chiếu Java không tồn tại. `null` ở mức danh sách, phần tử và trường có thể mang ý nghĩa khác nhau.
-- **Invalid (không hợp lệ):** dữ liệu có thể vẫn tồn tại và phân tích được nhưng vi phạm một quy tắc. Ví dụ `amount = -1.00` là số hợp lệ về cú pháp nhưng trái hợp đồng số tiền dương.
+- **Empty:** the result set contains 0 elements. This can be the right result of a filter or a window with no events.
+- **Null (no value represented):** the Java object/reference does not exist. `null` at the list, element, and field levels can carry different meanings.
+- **Invalid:** data may exist and even parse syntactically, yet violate a rule. For example, `amount = -1.00` is syntactically a valid number but violates a positive-amount contract.
 
-Đừng gộp cả ba thành giá trị mặc định `0`, chuỗi `""`, hoặc một danh sách rỗng nếu điều đó làm mất thông tin.
+Do not collapse all three into a default value like `0`, `""`, or an empty list if doing so loses information.
 
-## 3. Kiểm thử tập rỗng theo từng toán tử
+## 3. Testing Empty Sets Per Operator
 
-### 3.1. Tính chất của Stream khi đầu vào rỗng
+### 3.1. Stream Properties on Empty Input
 
-Với Java Stream API, mỗi toán tử có quy tắc riêng. Test phải kiểm tra quy tắc đó trước khi suy diễn ý nghĩa nghiệp vụ.
+With the Java Stream API, each operator has its own rules. Tests must verify those rules before inferring business meaning.
 
-| Biểu thức với `Stream.empty()` | Kết quả Java | Cần lưu ý khi kiểm thử |
+| Expression with `Stream.empty()` | Java Result | What to Note When Testing |
 | --- | --- | --- |
-| `.count()` | `0` | Số bản ghi là 0, không có nghĩa là bản ghi bị mất. |
-| `.toList()` | Danh sách rỗng | Đầu ra `Stream.toList()` không hỗ trợ sửa đổi. |
-| `.anyMatch(p)` | `false` | Không có phần tử nào thỏa `p`. |
-| `.allMatch(p)` | `true` | Đúng theo logic “mọi phần tử”; **không chứng minh tập có dữ liệu**. |
-| `.noneMatch(p)` | `true` | Không có phần tử vi phạm `p`. |
-| `.findFirst()` / `.findAny()` | `Optional.empty()` | Gọi `.get()` mà không kiểm tra sẽ ném `NoSuchElementException`. |
-| `.min(c)` / `.max(c)` | `Optional.empty()` | Không tồn tại phần tử nhỏ nhất/lớn nhất. |
-| `.reduce(identity, op)` | `identity` | Phân biệt kết quả trung tính và “không có quan sát”. |
-| `.reduce(op)` | `Optional.empty()` | Không có identity được cung cấp. |
-| `.mapToInt(...).average()` | `OptionalDouble.empty()` | Trung bình của tập rỗng không phải tự động bằng 0. |
-| `.collect(groupingBy(key))` | `Map` rỗng | Không phát sinh nhóm giả. |
+| `.count()` | `0` | Record count is 0; does not mean records were lost. |
+| `.toList()` | Empty list | `Stream.toList()` output does not support mutation. |
+| `.anyMatch(p)` | `false` | No element satisfies `p`. |
+| `.allMatch(p)` | `true` | Vacuously true for “all elements”; **does not prove the set has data**. |
+| `.noneMatch(p)` | `true` | No element violates `p`. |
+| `.findFirst()` / `.findAny()` | `Optional.empty()` | Calling `.get()` without checking throws `NoSuchElementException`. |
+| `.min(c)` / `.max(c)` | `Optional.empty()` | No minimum/maximum element exists. |
+| `.reduce(identity, op)` | `identity` | Distinguish neutral identity result from “no observations.” |
+| `.reduce(op)` | `Optional.empty()` | No identity was provided. |
+| `.mapToInt(...).average()` | `OptionalDouble.empty()` | The average of an empty set is not automatically 0. |
+| `.collect(groupingBy(key))` | Empty `Map` | No phantom groups are generated. |
 
-Ví dụ:
+Example:
 
 ```java
 import java.math.BigDecimal;
@@ -124,26 +124,26 @@ boolean anyPositive = amounts.stream()
         .anyMatch(x -> x.signum() > 0);            // false
 ```
 
-**Sai lầm thường gặp:** dùng `allMatch` làm bằng chứng “đã có ít nhất một bản ghi hợp lệ”. Với tập rỗng, biểu thức vẫn trả `true`. Nếu nghiệp vụ bắt buộc có dữ liệu, kiểm tra thêm điều kiện `count > 0` hoặc `!isEmpty()`.
+**Common mistake:** using `allMatch` as proof that “at least one valid record existed.” On an empty set, the expression still returns `true`. If the business requires data to be present, check `count > 0` or `!isEmpty()` as well.
 
-### 3.2. Các trường hợp rỗng khác nhau trong pipeline
+### 3.2. Different Empty Scenarios in a Pipeline
 
-Phải có ca kiểm thử riêng cho từng nguồn gốc của kết quả rỗng:
+Separate test cases are needed for each source of an empty outcome:
 
-1. **Nguồn rỗng:** không đọc được bản ghi nào trong khoảng xử lý; có thể là trạng thái bình thường hoặc lỗi nguồn tùy SLA.
-2. **Lọc hết:** nguồn có dữ liệu nhưng mọi bản ghi bị loại theo quy tắc nghiệp vụ. Kiểm tra `read > 0`, `filtered = read` và `accepted = 0`.
-3. **Cách ly hết:** tất cả bản ghi đều sai hợp đồng. Không được báo đơn giản là “không có dữ liệu”; cần giữ số lượng cùng mã lỗi.
-4. **Join không khớp:** đầu vào có dữ liệu nhưng inner join trả 0 dòng. Kiểm tra khóa, phạm vi thời gian và bảng tham chiếu.
-5. **Một nhóm/cửa sổ không có sự kiện:** cân nhắc **không xuất bản hàng tổng hợp** hay **xuất bản giá trị 0**; hai lựa chọn này mang ý nghĩa khác nhau.
-6. **Đích xuất bản nhận lô rỗng:** theo hợp đồng, có thể ghi metadata “đã xử lý lô rỗng” nhưng không tạo bản ghi nghiệp vụ.
+1. **Empty source:** zero records read in the processing interval; may be normal or a source failure depending on SLA.
+2. **All filtered out:** source has data, but every record is excluded by business rules. Verify `read > 0`, `filtered = read`, and `accepted = 0`.
+3. **All quarantined:** all records violate the contract. Do not simply report “no data”; preserve counts along with error codes.
+4. **Join yields no matches:** input has data, but inner join returns 0 rows. Check keys, time ranges, and reference tables.
+5. **A group/window has no events:** decide whether to **emit no aggregate row** or **emit a zero value**; these two choices carry different meanings.
+6. **Sink receives an empty batch:** per contract, may record metadata “empty batch processed” without creating business records.
 
-Đừng viết một test `empty input -> empty output` rồi cho rằng đã bao phủ cả sáu trường hợp.
+Do not write one `empty input -> empty output` test and assume all six cases are covered.
 
-### 3.3. Identity của phép tổng hợp và sự vắng mặt dữ liệu
+### 3.3. Aggregation Identity vs. Absence of Data
 
-Trong toán học, tổng các phần tử của tập rỗng thường được định nghĩa là phần tử trung tính `0`. Nhưng ở báo cáo kinh doanh, **doanh thu bằng 0** và **chưa có dữ liệu để báo cáo** có thể cần hiển thị khác nhau.
+Mathematically, the sum of an empty set is typically defined as the identity element `0`. However, in business reporting, **zero revenue** and **no data yet to report** may need to be displayed differently.
 
-Ví dụ:
+Example:
 
 ```java
 var numbers = List.<Integer>of();
@@ -153,82 +153,82 @@ var average = numbers.stream().mapToInt(Integer::intValue)
         .average();                                           // OptionalDouble.empty()
 ```
 
-Nếu biểu đồ cần phân biệt “chưa nhận sự kiện” với “đã nhận các giao dịch có tổng bằng 0”, hãy lưu cả `count` và `sum`, hoặc biểu diễn một kết quả tổng hợp dạng `Optional`. Không lấy `sum == 0` để suy ra `count == 0`.
+If a chart must distinguish “no events received” from “transactions received whose sum is 0,” store both `count` and `sum`, or represent an aggregate result as `Optional`. Do not infer `count == 0` from `sum == 0`.
 
-## 4. Kiểm thử `null` đúng tầng dữ liệu
+## 4. Testing `null` at the Right Data Layer
 
-### 4.1. Danh sách `null` khác phần tử `null`
+### 4.1. A `null` List Differs from a `null` Element
 
-Ba trường hợp sau khác nhau:
+The following three cases are distinct:
 
 ```java
-List<String> a = null;                    // Toàn bộ collection không tồn tại
-List<String> b = List.of();               // Collection hợp lệ và rỗng
+List<String> a = null;                    // Entire collection does not exist
+List<String> b = List.of();               // Valid, empty collection
 List<String> c = new java.util.ArrayList<>();
-c.add(null);                              // Collection có một phần tử null
+c.add(null);                              // Collection containing one null element
 ```
 
-Các factory như `List.of(...)`, `Set.of(...)`, `Map.of(...)` **không chấp nhận phần tử/key/value `null`**. Vì vậy, `List.of((String) null)` ném `NullPointerException` ngay khi dựng fixture; lỗi đó xảy ra trước khi hàm đang kiểm thử được gọi.
+Factories such as `List.of(...)`, `Set.of(...)`, and `Map.of(...)` **reject `null` elements, keys, and values**. Therefore, `List.of((String) null)` throws `NullPointerException` right when constructing the fixture; that failure occurs before the function under test is even called.
 
-Để kiểm thử phần tử `null`, dùng `ArrayList` và `add(null)`, hoặc một collection được phép chứa `null`. Cần giữ nguyên lỗi nếu đó là chủ đích kiểm thử hành vi của API.
+To test a `null` element, use `ArrayList` and `add(null)`, or a collection permitted to hold `null`. Keep the error only if testing that API's rejection behavior is intentional.
 
-### 4.2. `null` trong trường bắt buộc và trường tùy chọn
+### 4.2. `null` in Required vs. Optional Fields
 
-Ví dụ `customerId = null` phải được xử lý theo hợp đồng. Với trường tùy chọn như `couponCode`, có thể quy định `null` nghĩa là không sử dụng mã giảm giá. Đừng áp dụng quy tắc “tất cả trường null đều sai” cho mọi mô hình dữ liệu.
+For example, `customerId = null` must be handled according to the contract. For an optional field like `couponCode`, `null` may mean no promo code was used. Do not apply a blanket “all null fields are invalid” rule to every data model.
 
-| Trường | Có được `null`? | Hành vi ví dụ |
+| Field | Nullable? | Example Behavior |
 | --- | --- | --- |
-| `eventId` | Không | Từ chối, mã `MISSING_ID`. |
-| `customerId` | Không | Từ chối, mã `MISSING_CUSTOMER`. |
-| `amountText` | Không | Từ chối, mã `INVALID_AMOUNT_FORMAT`. |
-| `occurredAtText` | Không | Từ chối, mã `INVALID_TIMESTAMP`. |
-| `couponCode` (nếu có) | Có | Không áp dụng khuyến mãi. |
+| `eventId` | No | Reject, code `MISSING_ID`. |
+| `customerId` | No | Reject, code `MISSING_CUSTOMER`. |
+| `amountText` | No | Reject, code `INVALID_AMOUNT_FORMAT`. |
+| `occurredAtText` | No | Reject, code `INVALID_TIMESTAMP`. |
+| `couponCode` (if any) | Yes | No promotion applied. |
 
-Cần kiểm thử riêng `null`, chuỗi rỗng `""`, chuỗi chỉ gồm khoảng trắng `"  "`, chuỗi `"null"` và trường vắng mặt trong JSON. Chúng không nhất thiết có cùng ngữ nghĩa. Quy tắc dùng `trim()` chỉ loại khoảng trắng theo cách Java định nghĩa; nếu hỗ trợ Unicode whitespace, hợp đồng phải nêu rõ.
+Test `null`, empty string `""`, whitespace-only string `"  "`, the literal string `"null"`, and a missing JSON field separately. They do not necessarily share the same semantics. A rule using `trim()` only removes whitespace as defined by Java; if Unicode whitespace is supported, the contract must state so explicitly.
 
-### 4.3. Những API Java dễ gây bất ngờ
+### 4.3. Java APIs That Easily Cause Surprises
 
-- `Stream.ofNullable(x)` trong Java 9+ tạo stream 0 hoặc 1 phần tử tùy `x`; hữu ích khi chủ động bỏ giá trị tùy chọn, nhưng **không nên dùng để lặng lẽ bỏ bản ghi lỗi**.
-- `Optional.of(null)` ném `NullPointerException`, còn `Optional.ofNullable(null)` trả `Optional.empty()`.
-- `Collectors.groupingBy(classifier)` trong Java Collections thường từ chối khóa phân nhóm `null`; nếu dữ liệu có thể thiếu khóa, hãy kiểm tra trước khi grouping.
-- `Collectors.toMap` với khóa trùng sẽ ném `IllegalStateException` nếu không có merge function; chọn cách hợp nhất phải phản ánh hợp đồng.
-- `List.copyOf` và `Map.copyOf` không cho chứa phần tử hoặc giá trị `null`; một thao tác tạo bản sao có thể làm lộ dữ liệu sai ở rất muộn trong pipeline.
+- `Stream.ofNullable(x)` in Java 9+ creates a 0- or 1-element stream depending on `x`; useful for intentionally skipping an optional value, but **should not be used to silently drop invalid records**.
+- `Optional.of(null)` throws `NullPointerException`, whereas `Optional.ofNullable(null)` returns `Optional.empty()`.
+- `Collectors.groupingBy(classifier)` in Java Collections normally rejects `null` grouping keys; if data might miss keys, validate before grouping.
+- `Collectors.toMap` with duplicate keys throws `IllegalStateException` if no merge function is given; the chosen merge policy must reflect the contract.
+- `List.copyOf` and `Map.copyOf` forbid `null` elements or values; a defensive copy can expose bad data very late in a pipeline.
 
-Test nên chỉ ra **ranh giới phát hiện lỗi nào chịu trách nhiệm**, thay vì đợi collector ném ngoại lệ khó truy vết.
+Tests should pinpoint **which validation boundary is responsible for catching the error**, rather than waiting for a collector to throw a hard-to-trace exception.
 
-## 5. Kiểm thử giá trị biên của số và tiền
+## 5. Testing Boundary Values for Numbers and Money
 
-Giả sử hợp đồng minh họa quy định `amount` là chuỗi thập phân không có dấu phân tách hàng nghìn, nhiều nhất hai chữ số sau dấu chấm, với:
+Suppose the illustrative contract specifies `amount` as a decimal string without thousands separators and at most two digits after the decimal point, with:
 
 \[
 0 < amount \le 1{,}000{,}000.00
 \]
 
-Giá trị nhỏ nhất biểu diễn được trong hợp đồng này là `0.01`; giá trị lớn nhất là `1000000.00`.
+The smallest representable valid value in this contract is `0.01`; the largest is `1000000.00`.
 
-### 5.1. Bảng kiểm thử ranh giới
+### 5.1. Boundary Testing Table
 
-| Đầu vào | Mong đợi | Vì sao cần test |
+| Input | Expected | Why Test It |
 | --- | --- | --- |
-| `"0.01"` | Chấp nhận | Giá trị dương nhỏ nhất có hai chữ số thập phân. |
-| `"0.00"` | Từ chối, ngoài miền | Cú pháp hợp lệ nhưng không thỏa `> 0`. |
-| `"-0.01"` | Từ chối, ngoài miền | Biên âm ngay dưới 0. |
-| `"1000000.00"` | Chấp nhận | Chính xác tại cận trên bao gồm. |
-| `"1000000.01"` | Từ chối, ngoài miền | Vượt cận trên một đơn vị nhỏ nhất. |
-| `"999999.99"` | Chấp nhận | Ngay dưới cận trên. |
-| `"1.23"` | Chấp nhận | Hai chữ số thập phân. |
-| `"1.234"` | Từ chối, sai định dạng | Ba chữ số thập phân vượt quy định. |
-| `"1e3"` | Từ chối, sai định dạng | Ký pháp khoa học không thuộc grammar của hợp đồng này. |
-| `"1,23"` | Từ chối, sai định dạng | Dấu phẩy không được chấp nhận trong grammar ví dụ. |
-| `"0001.00"` | Từ chối, sai định dạng | Hợp đồng ví dụ không cho số 0 dẫn đầu. |
-| `"NaN"`, `""`, `null` | Từ chối | Không phải số thập phân theo grammar. |
-| `" 1.20 "` | Chấp nhận thành `1.20` | Vì ví dụ có quy định `trim()` đầu/cuối. |
+| `"0.01"` | Accept | Smallest positive value with two decimal places. |
+| `"0.00"` | Reject, out of range | Valid syntax, but does not satisfy `> 0`. |
+| `"-0.01"` | Reject, out of range | Negative boundary just below 0. |
+| `"1000000.00"` | Accept | Exactly at the inclusive upper bound. |
+| `"1000000.01"` | Reject, out of range | Exceeds upper bound by one smallest unit. |
+| `"999999.99"` | Accept | Immediately below the upper bound. |
+| `"1.23"` | Accept | Two decimal places. |
+| `"1.234"` | Reject, invalid format | Three decimal places exceed specification. |
+| `"1e3"` | Reject, invalid format | Scientific notation is outside this contract's grammar. |
+| `"1,23"` | Reject, invalid format | Commas are not accepted in the example grammar. |
+| `"0001.00"` | Reject, invalid format | Example contract disallows leading zeros. |
+| `"NaN"`, `""`, `null` | Reject | Not a decimal number according to the grammar. |
+| `" 1.20 "` | Accept as `1.20` | Because the example specifies leading/trailing `trim()`. |
 
-Trong hợp đồng khác, dấu phẩy, số 0 dẫn đầu hoặc ký pháp khoa học có thể hợp lệ. Test là hiện thực của **quy tắc đã chọn**, không phải định nghĩa chung về tất cả biểu diễn số.
+In another contract, commas, leading zeros, or scientific notation might be valid. Tests are an implementation of the **chosen rule**, not a universal definition of all numeric representations.
 
-### 5.2. Vì sao dùng `BigDecimal` và `compareTo`?
+### 5.2. Why Use `BigDecimal` and `compareTo`?
 
-Tiền không nên tính bằng `double` khi cần kết quả thập phân chính xác. Dùng:
+Money should not be computed using `double` when exact decimal results are required. Use:
 
 ```java
 BigDecimal value = new BigDecimal("0.10");
@@ -237,19 +237,19 @@ BigDecimal total = value.add(new BigDecimal("0.20"));
 boolean equalByValue = total.compareTo(new BigDecimal("0.30")) == 0;
 ```
 
-`BigDecimal.equals` còn so sánh *scale*. Ví dụ `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` là `false`, nhưng `compareTo(...) == 0` là `true`. Nếu test quan tâm giá trị tiền, dùng `compareTo`; nếu test quan tâm cả cách biểu diễn thập phân (scale), kiểm tra riêng scale.
+`BigDecimal.equals` also compares *scale*. For instance, `new BigDecimal("1.0").equals(new BigDecimal("1.00"))` is `false`, while `compareTo(...) == 0` is `true`. If tests care about monetary value, use `compareTo`; if tests also care about decimal representation (scale), check scale separately.
 
-Để kiểm tra ranh giới số nguyên, bổ sung các trường hợp `Integer.MAX_VALUE`, `Long.MAX_VALUE` và tổng vượt giới hạn. Với số nguyên phải dùng quy tắc tràn số rõ ràng, ví dụ `Math.addExact` ném `ArithmeticException` thay vì trả giá trị bị wraparound. Với `BigDecimal`, vẫn cần giới hạn độ dài đầu vào và miền nghiệp vụ để tránh xử lý số cực lớn ngoài dự kiến.
+To test integer boundaries, include `Integer.MAX_VALUE`, `Long.MAX_VALUE`, and sums exceeding the limit. For integers, use explicit overflow rules—such as `Math.addExact` throwing `ArithmeticException` instead of returning a wrapped-around value. Even with `BigDecimal`, bound input length and business range to prevent unexpected huge-number processing.
 
-## 6. Kiểm thử biên thời gian và cửa sổ
+## 6. Testing Time and Window Boundaries
 
-Khi gom nhóm theo thời gian, nhiều lỗi xảy ra ngay tại điểm bắt đầu/kết thúc cửa sổ. Giả sử cửa sổ có dạng **nửa mở**:
+When grouping by time, many bugs occur right at window start/end points. Suppose a window is **half-open**:
 
 \[
 [start, end)
 \]
 
-Một sự kiện được tính vào cửa sổ nếu `!eventTime.isBefore(start) && eventTime.isBefore(end)`.
+An event belongs to the window if `!eventTime.isBefore(start) && eventTime.isBefore(end)`.
 
 ```java
 import java.time.Instant;
@@ -261,41 +261,41 @@ boolean atStart = !start.isBefore(start) && start.isBefore(end); // true
 boolean atEnd   = !end.isBefore(start) && end.isBefore(end);     // false
 ```
 
-Cần kiểm thử ít nhất: trước `start` một đơn vị thời gian, đúng `start`, ngay sau `start`, ngay trước `end`, đúng `end`, ngay sau `end`. Chọn độ phân giải phù hợp (`Instant` có thể lưu nanosecond), không ngầm lấy một giây làm đơn vị nhỏ nhất nếu dữ liệu có mili/nanosecond.
+Test at least: one time unit before `start`, exactly at `start`, right after `start`, right before `end`, exactly at `end`, and right after `end`. Pick the proper resolution (`Instant` can hold nanoseconds); do not implicitly treat one second as the smallest unit if data carries milliseconds or nanoseconds.
 
-### Múi giờ, thời gian sự kiện và thời gian xử lý
+### Timezone, Event Time, and Processing Time
 
-- `2026-01-01T10:00:00Z` và `2026-01-01T17:00:00+07:00` diễn tả cùng một `Instant`. Test phải phản ánh cách diễn giải đã chọn.
-- Timestamp không có offset, như `2026-01-01T10:00:00`, không đủ để suy ra một mốc thời gian toàn cục nếu chưa có múi giờ.
-- `eventTime` là thời gian sự kiện xảy ra; `processingTime` là thời gian hệ thống xử lý. Chúng có thể khác nhau, nhất là khi sự kiện đến trễ.
-- Với streaming, watermark và chính sách dữ liệu trễ quyết định một sự kiện sát ranh giới có được nhận, cập nhật lại cửa sổ hay chuyển sang nhánh trễ.
-- Với lịch địa phương, có thể cần kiểm thử chuyển đổi giờ mùa hè (DST), giờ không tồn tại hoặc bị lặp. Không dùng múi giờ mặc định của máy khi test cần tính tái lập.
+- `2026-01-01T10:00:00Z` and `2026-01-01T17:00:00+07:00` represent the exact same `Instant`. Tests must reflect the chosen interpretation.
+- A timestamp without an offset, like `2026-01-01T10:00:00`, is insufficient to infer a global point in time without a timezone.
+- `eventTime` is when the event occurred; `processingTime` is when the system processes it. They can differ, especially when events arrive late.
+- In streaming, watermarks and lateness policies determine whether a boundary-adjacent event is accepted, updates the window, or goes to a late branch.
+- With local calendars, you may need to test Daylight Saving Time (DST) transitions, nonexistent hours, or repeated hours. Never rely on the machine's default timezone when tests need reproducibility.
 
-Nếu test dùng “thời điểm hiện tại”, nên tiêm `Clock.fixed(...)` hoặc truyền mốc thời gian cố định. Test phụ thuộc `Instant.now()` trực tiếp có thể chạy đúng hôm nay nhưng hỏng ngày khác.
+If a test uses “current time,” inject `Clock.fixed(...)` or pass a fixed timestamp. A test depending directly on `Instant.now()` might pass today and fail on another day.
 
-## 7. Kiểm thử bản ghi sai ở những cấp độ khác nhau
+## 7. Testing Invalid Records at Different Levels
 
-Bản ghi sai không chỉ là chuỗi không phân tích được.
+An invalid record is not merely an unparseable string.
 
-| Cấp độ | Ví dụ | Kiểm tra và hành động phù hợp |
+| Level | Example | Appropriate Verification and Action |
 | --- | --- | --- |
-| Cú pháp | JSON bị cắt, CSV sai số cột. | Parser báo lỗi có mã nguồn/bản ghi; tránh dữ liệu bị bỏ âm thầm. |
-| Schema | Thiếu trường bắt buộc, sai kiểu trường. | Validator báo field và phiên bản schema. |
-| Ngữ nghĩa | Số tiền âm, trạng thái giao dịch không thuộc tập cho phép. | Từ chối với mã lỗi nghiệp vụ. |
-| Định danh | Thiếu `eventId`, ID không đúng format. | Từ chối; giữ metadata nguồn. |
-| Trùng lặp | Hai sự kiện có cùng khóa xử lý. | Xác định trùng chính xác hay phiên bản cập nhật. |
-| Xung đột | Cùng khóa/cùng phiên bản nhưng payload khác. | Cách ly hoặc chặn công bố theo chính sách, không tự chọn bản ghi tùy ý. |
-| Quan hệ | Join không khớp hoặc một khóa tham chiếu có nhiều dòng. | Kiểm tra cardinality và chính sách unmatched. |
-| Thời gian | Event quá trễ, timestamp không rõ múi giờ. | Định tuyến theo hợp đồng cửa sổ và lateness. |
-| Vận hành | Timeout khi tra bảng tham chiếu. | Phân biệt retry lỗi tạm thời với lỗi dữ liệu cố định. |
+| Syntax | Truncated JSON, wrong CSV column count. | Parser reports error with source/record ID; avoid silent drops. |
+| Schema | Missing required field, wrong field type. | Validator reports field and schema version. |
+| Semantics | Negative amount, status outside allowed set. | Reject with business error code. |
+| Identity | Missing `eventId`, malformed ID format. | Reject; preserve source metadata. |
+| Duplicate | Two events sharing the same processing key. | Distinguish exact duplicate from update version. |
+| Conflict | Same key/same version but different payload. | Quarantine or block publication per policy; do not pick arbitrarily. |
+| Relational | Unmatched join or one reference key with multiple rows. | Check cardinality and unmatched policy. |
+| Temporal | Event too late, ambiguous timezone in timestamp. | Route according to window and lateness contract. |
+| Operational | Timeout when looking up reference table. | Distinguish transient retryable errors from permanent data errors. |
 
-Kiểm thử phải xác minh không chỉ *có lỗi* mà còn **lỗi được nhận diện đúng**, ví dụ `INVALID_AMOUNT_FORMAT` khác `AMOUNT_OUT_OF_RANGE`. Trong hệ thống lớn, nên có `sourceId`, `sourceOffset` hoặc số dòng và `contractVersion` để tái hiện dữ liệu lỗi.
+Tests must verify not just that *an error occurred*, but that **the error was identified accurately**—for example, `INVALID_AMOUNT_FORMAT` differs from `AMOUNT_OUT_OF_RANGE`. In larger systems, include `sourceId`, `sourceOffset` or line number, and `contractVersion` to reproduce bad records.
 
-### Bản ghi bị lọc khác bản ghi không hợp lệ
+### Filtered Records Differ from Invalid Records
 
-Nếu pipeline giữ đơn hàng `status = PAID`, thì đơn `status = CANCELLED` với schema đúng là bản ghi **bị lọc theo nghiệp vụ**, không phải bản ghi lỗi. Ngược lại, `status = "???"` là trạng thái không hợp lệ nếu hợp đồng chỉ cho `PAID` hoặc `CANCELLED`.
+If a pipeline keeps orders with `status = PAID`, then an order with `status = CANCELLED` and a valid schema is a **business-filtered** record, not an error record. Conversely, `status = "???"` is an invalid status if the contract allows only `PAID` or `CANCELLED`.
 
-Một phân loại hữu ích:
+A useful classification:
 
 ```text
 input
@@ -306,26 +306,26 @@ input
   +-- valid and included ------> accepted / downstream
 ```
 
-Khi mỗi bản ghi đi đúng một nhánh, bất biến là:
+When each record follows exactly one branch, the invariant is:
 
 \[
 N_{input} = N_{rejected} + N_{filtered} + N_{accepted}
 \]
 
-Nếu pipeline chưa có nhánh `filtered`, phương trình có thể rút thành `input = rejected + accepted`. Khi có fan-out hoặc join 1–n, không được áp dụng phương trình trực tiếp cho số dòng đầu ra của công đoạn đó.
+If the pipeline has no `filtered` branch yet, the equation simplifies to `input = rejected + accepted`. When fan-out or a 1–n join occurs, do not apply this equation directly to the output row count of that stage.
 
-## 8. Ví dụ Java 17: kiểm thử bốn nhóm lỗi trong cùng pipeline
+## 8. Java 17 Example: Testing All Four Error Groups in One Pipeline
 
-Ví dụ này áp dụng hợp đồng:
+This example applies the contract:
 
-- Danh sách `null` là lỗi gọi API và bị từ chối trước khi xử lý.
-- Danh sách rỗng trả về báo cáo rỗng hợp lệ.
-- Phần tử `null` và trường bắt buộc thiếu bị đưa vào `rejected`.
-- `amountText` sau `trim()` phải theo grammar `-?(0|[1-9][0-9]*)(\.[0-9]{1,2})?` và nằm trong `(0, 1000000.00]`.
-- `occurredAtText` phải phân tích được bằng `Instant.parse`, nghĩa là có đủ thông tin offset để quy về một `Instant`.
-- Mỗi đầu vào sinh **đúng một** kết quả được nhận hoặc bị từ chối. Dữ liệu được nhận được gom tổng theo khách hàng bằng Java Stream API.
+- A `null` list is an API caller bug and is rejected before processing.
+- An empty list returns a valid empty report.
+- `null` elements and missing required fields go to `rejected`.
+- `amountText` after `trim()` must match the grammar `-?(0|[1-9][0-9]*)(\.[0-9]{1,2})?` and lie in `(0, 1000000.00]`.
+- `occurredAtText` must be parseable by `Instant.parse`, meaning it includes enough offset information to resolve to an `Instant`.
+- Each input produces **exactly one** accepted or rejected outcome. Accepted data is summed by customer using the Java Stream API.
 
-Lưu đoạn sau thành `BoundaryTestingDemo.java`. Đoạn minh họa chỉ dùng Java 17 chuẩn, không yêu cầu JUnit hay thư viện ngoài.
+Save the following as `BoundaryTestingDemo.java`. The demonstration uses only standard Java 17 and requires no JUnit or external libraries.
 
 ```java
 import java.math.BigDecimal;
@@ -477,13 +477,13 @@ public class BoundaryTestingDemo {
     }
 
     public static void main(String[] args) {
-        // 1. Tập rỗng phải hợp lệ.
+        // 1. Empty set must be valid.
         Report empty = process(List.of());
         check(empty.accepted().isEmpty(), "empty accepted");
         check(empty.rejected().isEmpty(), "empty rejected");
         check(empty.totals().isEmpty(), "empty totals");
 
-        // 2. Danh sách null phải bị từ chối ngay.
+        // 2. Null list must be rejected immediately.
         boolean nullInputRejected = false;
         try {
             process(null);
@@ -492,7 +492,7 @@ public class BoundaryTestingDemo {
         }
         check(nullInputRejected, "null source must fail fast");
 
-        // 3. Bộ dữ liệu biên: 2 hợp lệ và 6 bị từ chối.
+        // 3. Boundary dataset: 2 valid and 6 rejected.
         List<RawOrder> rows = new ArrayList<>();
         rows.add(new RawOrder("o-1", " C-01 ", "0.01",
                 "2026-01-01T00:00:00Z"));
@@ -502,7 +502,7 @@ public class BoundaryTestingDemo {
                 "2026-01-01T00:02:00Z"));
         rows.add(new RawOrder("o-4", "C-02", "abc",
                 "2026-01-01T00:03:00Z"));
-        rows.add(null); // Không dùng List.of(null): factory sẽ ném lỗi.
+        rows.add(null); // Do not use List.of(null): factory throws an error.
         rows.add(new RawOrder("o-6", null, "12.00",
                 "2026-01-01T00:05:00Z"));
         rows.add(new RawOrder("o-7", "C-03", "1.234",
@@ -552,7 +552,7 @@ public class BoundaryTestingDemo {
 }
 ```
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 empty -> accepted=0, rejected=0, totals={}
@@ -560,95 +560,95 @@ mixed -> accepted=2, rejected=6, totals={C-01=1000000.01}
 checks -> PASS
 ```
 
-**Điều ví dụ chứng minh:** `null` được xử lý theo từng tầng; hai mốc tiền đúng biên được nhận; sáu dữ liệu sai được giữ dưới dạng kết quả từ chối có vị trí và mã lỗi; phép cộng `BigDecimal` giữ đúng `1000000.01`; kết quả tập rỗng không sinh nhóm giả.
+**What the example proves:** `null` is handled layer by layer; the two boundary amount marks are accepted; six invalid items are preserved as rejections with index and error codes; `BigDecimal` addition retains exact `1000000.01`; empty set results produce no phantom groups.
 
-**Giới hạn cố ý của ví dụ:** `process` chưa khử trùng `id`, chưa join với danh mục khách hàng, chưa thực hiện watermark hay xuất bản tới sink. Từng tính chất đó cần hợp đồng và ca kiểm thử bổ sung. Cận `1000000.00` áp dụng **cho từng đơn hàng**, nên tổng của nhiều đơn hàng được phép lớn hơn cận này.
+**Intentional limits of the example:** `process` does not deduplicate `id`, join with a customer catalog, perform watermark handling, or publish to a sink. Each of those properties requires additional contracts and test cases. The `1000000.00` upper bound applies **per order**, so the sum of multiple orders is allowed to exceed this limit.
 
-## 9. Chuyển bộ ví dụ thành kiểm thử tự động
+## 9. Turning Example Sets into Automated Tests
 
-Một bộ test hiệu quả nên kết hợp:
+An effective test suite should combine:
 
-- **Unit test theo bảng dữ liệu**: mỗi dòng đầu vào kiểm tra một quy tắc, trả mã lỗi chính xác.
-- **Integration test**: thử qua parser, validator, phép join, lưu trữ và lối ra lỗi; xác minh metadata không mất.
-- **Property-based test**: sinh nhiều đầu vào có kiểm soát để kiểm chứng bất biến, tránh chỉ bao phủ vài ví dụ quen thuộc.
-- **Metamorphic test**: biến đổi đầu vào theo cách dự đoán được kết quả, chẳng hạn hoán vị thứ tự trong phép tổng giao hoán.
-- **Fault/replay test**: mô phỏng timeout, phát lại, bản ghi đến muộn và việc ghi lại sau commit.
+- **Table-driven unit tests**: each input row checks one rule and returns an exact error code.
+- **Integration tests**: run through parser, validator, join, storage, and error outputs; verify metadata is not lost.
+- **Property-based tests**: generate many controlled inputs to verify invariants, avoiding covering only a few familiar examples.
+- **Metamorphic tests**: transform inputs in ways whose impact on output is predictable, such as permuting order in a commutative sum.
+- **Fault/replay tests**: simulate timeouts, replays, late records, and re-writes after commit.
 
-### 9.1. Ma trận ca kiểm thử mẫu
+### 9.1. Sample Test Case Matrix
 
-| ID | Loại | Đầu vào / thay đổi | Khẳng định quan trọng |
+| ID | Category | Input / Change | Key Assertion |
 | --- | --- | --- | --- |
-| T01 | Tập rỗng | `[]` | Kết quả rỗng, cả hai số đếm bằng 0. |
-| T02 | Null nguồn | `process(null)` | Ném đúng `IllegalArgumentException`. |
-| T03 | Null phần tử | `[null]` trong `ArrayList` | 1 rejected, `NULL_RECORD`, index 0. |
-| T04 | Null trường | `id = null` | `MISSING_ID`. |
-| T05 | Rỗng trường | `id = ""` | `MISSING_ID`. |
-| T06 | Chỉ khoảng trắng | `id = "   "` | `MISSING_ID` sau `trim()`. |
-| T07 | Trường quan hệ thiếu | `customerId = null` | `MISSING_CUSTOMER`. |
-| T08 | Giá trị nhỏ nhất hợp lệ | `amount = "0.01"` | Accepted. |
-| T09 | Đúng ngưỡng dưới bị loại | `amount = "0.00"` | `AMOUNT_OUT_OF_RANGE`. |
-| T10 | Âm sát ngưỡng | `amount = "-0.01"` | `AMOUNT_OUT_OF_RANGE`. |
-| T11 | Ngay dưới ngưỡng trên | `amount = "999999.99"` | Accepted. |
-| T12 | Đúng ngưỡng trên | `amount = "1000000.00"` | Accepted. |
-| T13 | Vượt ngưỡng trên | `amount = "1000000.01"` | `AMOUNT_OUT_OF_RANGE`. |
-| T14 | Sai số chữ số thập phân | `amount = "1.234"` | `INVALID_AMOUNT_FORMAT`. |
-| T15 | Chuỗi không phải số | `amount = "abc"` | `INVALID_AMOUNT_FORMAT`. |
-| T16 | Số định dạng khác | `amount = "1e3"` hoặc `"1,23"` | Từ chối theo grammar đã công bố. |
-| T17 | Null số tiền | `amountText = null` | `INVALID_AMOUNT_FORMAT`. |
-| T18 | Timestamp sai | `"bad-timestamp"` | `INVALID_TIMESTAMP`. |
-| T19 | Timestamp thiếu offset | `"2026-01-01T10:00:00"` | `INVALID_TIMESTAMP`. |
-| T20 | Timestamp tương đương | `10:00Z` và `17:00+07:00` cùng ngày | Hai giá trị `Instant` bằng nhau. |
-| T21 | Biên cửa sổ bắt đầu | `eventTime == start` | Thuộc cửa sổ `[start,end)`. |
-| T22 | Biên cửa sổ kết thúc | `eventTime == end` | Không thuộc cửa sổ `[start,end)`. |
-| T23 | Tất cả bản ghi sai | Toàn bộ rơi vào rejected | `accepted=0`, rejected bằng kích thước nguồn. |
-| T24 | Bị lọc hết | Toàn bộ hợp lệ nhưng predicate loại | `filtered=input`, không có nhóm kết quả. |
-| T25 | Trùng khóa | Hai bản ghi cùng event ID | Chính sách dedup được thực thi tại bước sở hữu trạng thái. |
-| T26 | Join sai lực lượng | Một mã tham chiếu có hai dòng | Không âm thầm nhân đôi số tiền. |
-| T27 | Retry | Gửi lại bản ghi đã commit | Không ghi lặp nếu sink cam kết idempotent. |
-| T28 | Tập dữ liệu đủ lớn | Đầu vào vượt kích thước chunk hoặc giới hạn bộ nhớ | Không mất dữ liệu ở ranh giới chunk và không tràn tài nguyên. |
+| T01 | Empty set | `[]` | Empty result, both counts equal 0. |
+| T02 | Source null | `process(null)` | Throws `IllegalArgumentException`. |
+| T03 | Null element | `[null]` in `ArrayList` | 1 rejected, `NULL_RECORD`, index 0. |
+| T04 | Null field | `id = null` | `MISSING_ID`. |
+| T05 | Empty field | `id = ""` | `MISSING_ID`. |
+| T06 | Whitespace only | `id = "   "` | `MISSING_ID` after `trim()`. |
+| T07 | Missing relational field | `customerId = null` | `MISSING_CUSTOMER`. |
+| T08 | Smallest valid value | `amount = "0.01"` | Accepted. |
+| T09 | Exactly at rejected lower bound | `amount = "0.00"` | `AMOUNT_OUT_OF_RANGE`. |
+| T10 | Negative adjacent to threshold | `amount = "-0.01"` | `AMOUNT_OUT_OF_RANGE`. |
+| T11 | Immediately below upper bound | `amount = "999999.99"` | Accepted. |
+| T12 | Exactly at upper bound | `amount = "1000000.00"` | Accepted. |
+| T13 | Exceeds upper bound | `amount = "1000000.01"` | `AMOUNT_OUT_OF_RANGE`. |
+| T14 | Wrong decimal digit count | `amount = "1.234"` | `INVALID_AMOUNT_FORMAT`. |
+| T15 | Non-numeric string | `amount = "abc"` | `INVALID_AMOUNT_FORMAT`. |
+| T16 | Other numeric format | `amount = "1e3"` or `"1,23"` | Rejected under published grammar. |
+| T17 | Null amount | `amountText = null` | `INVALID_AMOUNT_FORMAT`. |
+| T18 | Malformed timestamp | `"bad-timestamp"` | `INVALID_TIMESTAMP`. |
+| T19 | Timestamp missing offset | `"2026-01-01T10:00:00"` | `INVALID_TIMESTAMP`. |
+| T20 | Equivalent timestamps | `10:00Z` and `17:00+07:00` same day | Two `Instant` values are equal. |
+| T21 | Window start boundary | `eventTime == start` | Belongs to window `[start,end)`. |
+| T22 | Window end boundary | `eventTime == end` | Does not belong to window `[start,end)`. |
+| T23 | All records invalid | All fall into rejected | `accepted=0`, rejected equals source size. |
+| T24 | All filtered out | All valid, but excluded by predicate | `filtered=input`, no result groups. |
+| T25 | Duplicate key | Two records with same event ID | Dedup policy enforced at stateful step. |
+| T26 | Wrong join cardinality | One reference code has two rows | Does not silently double amounts. |
+| T27 | Retry | Resend committed record | No duplicate write if sink promises idempotency. |
+| T28 | Sufficiently large dataset | Input exceeds chunk size or memory limit | No data loss at chunk boundaries and no resource exhaustion. |
 
-Các test T25–T28 thuộc công đoạn mở rộng, **không có trong phương thức `process` minh họa**. Chúng cần được triển khai khi pipeline bổ sung khử trùng, join, sink và điều tiết tải.
+Tests T25–T28 belong to extended stages and **are not present in the illustrative `process` method**. They must be implemented when the pipeline adds deduplication, joins, sinks, and backpressure/load control.
 
-### 9.2. Không nhầm “bắt được exception” với “test thành công”
+### 9.2. Do Not Confuse “Caught an Exception” with “Test Passed”
 
-Một ca kiểm thử cần xác minh ngoại lệ **đúng loại, đúng nguồn và đúng thời điểm**. Chẳng hạn:
+A test case must verify **the right exception type, right origin, and right timing**. For instance:
 
 ```java
-// Không phải test tốt: có thể lỗi xảy ra trong khâu tạo fixture.
+// Not a good test: the error may occur while constructing the fixture.
 List<String> invalid = List.of((String) null);
 
-// Fixture đúng để kiểm thử hàm xử lý phần tử null.
+// Proper fixture for testing a function handling null elements.
 List<String> withNullRow = new java.util.ArrayList<>();
 withNullRow.add(null);
 ```
 
-Với JUnit 5, `assertThrows(IllegalArgumentException.class, () -> process(null))` phù hợp để kiểm tra API contract. Với bản ghi sai dự kiến được cách ly, test nên đọc `rejected` và mã lỗi, **không** dùng `assertThrows` nếu chức năng được thiết kế để xử lý lỗi ở cấp bản ghi.
+With JUnit 5, `assertThrows(IllegalArgumentException.class, () -> process(null))` is appropriate for checking the API contract. For invalid records expected to be quarantined, tests should inspect `rejected` and error codes—**not** use `assertThrows` if the feature is designed to handle errors at the record level.
 
-Đối với test chạy độc lập, ví dụ `main` với `check(...)` phía trên cho phép phát hiện sai lệch bằng `AssertionError` ngay khi một bất biến bị phá vỡ. Kỹ thuật này không thay thế bộ JUnit khi dự án cần quản lý nhiều suite, báo cáo và tích hợp CI.
+For standalone tests, `main` with `check(...)` above detects deviations via `AssertionError` as soon as an invariant is broken. This technique does not replace a JUnit suite when a project needs multiple test suites, reporting, and CI integration.
 
-## 10. Bất biến: kiểm thử tính đúng đắn của cả tập dữ liệu
+## 10. Invariants: Testing Correctness Across the Entire Dataset
 
-Một số lỗi không lộ ra khi chỉ quan sát từng bản ghi. Hãy viết kiểm thử về quan hệ giữa các con số.
+Some bugs do not show up when inspecting records individually. Write tests checking relationships across aggregate numbers.
 
-### 10.1. Đối soát số lượng
+### 10.1. Count Reconciliation
 
-Nếu mỗi bản ghi đi đúng một nhánh `accepted` hoặc `rejected`, ta có:
+If each record takes exactly one branch—`accepted` or `rejected`—we have:
 
 \[
 |input| = |accepted| + |rejected|
 \]
 
-Nếu pipeline còn nhánh `filtered`, công thức thành:
+If the pipeline also has a `filtered` branch, the formula becomes:
 
 \[
 |input| = |accepted| + |filtered| + |rejected|
 \]
 
-Cả hai đều giả định mỗi bản ghi nguồn được phân loại đúng **một lần** và các tập số liệu dùng cùng phạm vi/chạy cùng một lô. Đừng so sánh đếm số **lượt xử lý** sau retry với đếm số **bản ghi logic** rồi kết luận dữ liệu bị nhân đôi.
+Both assume every source record is classified exactly **once** and that counts share the same scope/batch run. Do not compare the number of **processing attempts** after retries against the count of **logical records** and conclude data was duplicated.
 
-### 10.2. Đối soát tổng
+### 10.2. Sum Reconciliation
 
-Khi tất cả bản ghi có cùng đơn vị tiền tệ, mỗi bản ghi đóng góp đúng một lần, và nhóm là phân hoạch của tập accepted:
+When all records share the same currency unit, each record contributes exactly once, and groups partition the accepted set:
 
 \[
 \sum_{o \in accepted} o.amount
@@ -656,212 +656,212 @@ Khi tất cả bản ghi có cùng đơn vị tiền tệ, mỗi bản ghi đón
 \sum_{g \in groups} total(g)
 \]
 
-Nên dùng `BigDecimal.compareTo` thay cho so sánh chuỗi để kiểm tra số tiền. Với dữ liệu khác đơn vị, phải phân nhóm theo tiền tệ hoặc chuyển đổi có quy tắc và tỷ giá được kiểm soát; không cộng trực tiếp USD với VND.
+Use `BigDecimal.compareTo` instead of string comparison to verify monetary values. With mixed currencies, group by currency or convert using controlled rules and exchange rates; never add USD directly to VND.
 
-### 10.3. Kiểm thử biến hình (*metamorphic*)
+### 10.3. Metamorphic Testing
 
-Không phải lúc nào cũng biết trước toàn bộ đáp án cho dataset lớn. Có thể kiểm tra những phép biến đổi không làm thay đổi bản chất kết quả:
+It is not always possible to know the full answer ahead of time for a large dataset. You can test transformations that do not alter the essential properties of the output:
 
-- **Hoán vị:** nếu gom nhóm và cộng chính xác theo khóa, hoán vị thứ tự input không thay tổng mỗi nhóm.
-- **Chia lô:** nếu phép tổng hợp có phần tử trung tính và kết hợp đúng, tổng trên toàn tập bằng phép gộp các tổng theo partition.
-- **Thêm bản ghi hợp lệ:** tăng `accepted` thêm một; tổng nhóm tăng đúng bằng `amount` của bản ghi mới, với giả định không có khử trùng hoặc quy tắc loại khác.
-- **Thêm bản ghi sai:** tăng `rejected` thêm một; tổng từ các bản ghi hợp lệ giữ nguyên.
-- **Lọc theo predicate bất biến:** thêm bản ghi không thỏa điều kiện lọc không làm thay tập accepted.
+- **Permutation:** if grouping and summing by key accurately, permuting input order does not change any group's sum.
+- **Batch splitting:** if aggregation has an identity element and associates properly, summing the whole equals merging partition sums.
+- **Adding a valid record:** increments `accepted` by one; the group sum increases by the new record's `amount`, assuming no deduplication or other exclusion rules apply.
+- **Adding an invalid record:** increments `rejected` by one; sums from valid records stay unchanged.
+- **Filtering by a pure predicate:** adding a record failing the filter condition does not change the accepted set.
 
-Lưu ý: việc đảo thứ tự **không** bảo toàn kết quả với thuật toán cố ý chọn “bản ghi đầu tiên”, hoặc với `findFirst`, các phép xử lý window phụ thuộc thứ tự, merge không giao hoán, hay quy tắc giữ sự kiện mới nhất dựa trên thứ tự nhận. Test phải dựa trên cam kết của phép toán cụ thể.
+Note: reversing order **does not** preserve results for algorithms that intentionally pick the “first record,” `findFirst`, order-dependent window operations, non-commutative merges, or rules keeping the latest event based on arrival order. Tests must follow the specific operation's guarantees.
 
-### 10.4. Kiểm tra giữ được thông tin lỗi
+### 10.4. Verifying Preservation of Error Information
 
-Ngoài số đếm, cần khẳng định mỗi rejected record có:
+Beyond counts, verify each rejected record includes:
 
-- Mã lỗi ổn định, đủ phân biệt sai cú pháp và sai nghiệp vụ.
-- ID nguồn, số dòng hoặc partition/offset để tìm lại dữ liệu nếu sẵn có.
-- Phiên bản hợp đồng và phiên bản bước xử lý trong hệ thống có thay đổi schema.
-- Payload lỗi được xử lý theo chính sách bảo mật, không tự ghi dữ liệu nhạy cảm ra log.
-- Cơ chế tái xử lý để dữ liệu đã sửa không bị mất hay vô tình xuất bản nhiều lần.
+- A stable error code distinguishing syntax errors from business-rule violations.
+- Source ID, line number, or partition/offset to locate the data if available.
+- Contract version and processing step version in systems with schema evolution.
+- Error payloads handled under security policies, avoiding writing sensitive data to logs by default.
+- A reprocessing mechanism so corrected data is neither lost nor accidentally published multiple times.
 
-Kiểm tra nguồn gốc dữ liệu (*lineage*) giúp hiểu tại sao một chỉ số thay đổi sau khi sửa dữ liệu hoặc nâng cấp hợp đồng.
+Verifying data *lineage* helps explain why a metric changed after fixing data or upgrading a contract.
 
-## 11. Các ca biên đặc thù của lọc, khử trùng, join và nhóm
+## 11. Edge Cases Specific to Filtering, Deduplication, Joining, and Grouping
 
-### 11.1. Lọc và phân tuyến
+### 11.1. Filtering and Routing
 
-Với `filter`, cần kiểm tra ba tình huống: mọi bản ghi được giữ, mọi bản ghi bị loại, một phần được giữ. Nếu điều kiện phụ thuộc các trường có thể `null`, hãy kiểm tra tại ranh giới trước `filter`, hoặc định nghĩa rõ predicate xử lý `null` thế nào. Tránh bỏ bản ghi lỗi trong `.filter(x -> x != null)` rồi không có thống kê/lineage.
+For `filter`, test three cases: all records kept, all excluded, and some kept. If the condition depends on nullable fields, validate at the boundary before `filter`, or explicitly define how the predicate handles `null`. Avoid dropping bad records via `.filter(x -> x != null)` without metrics/lineage.
 
-### 11.2. Khử trùng và cập nhật theo khóa
+### 11.2. Deduplication and Keyed Updates
 
-Định nghĩa “trùng” phải chỉ ra khóa so sánh và phạm vi:
+The definition of “duplicate” must specify the comparison key and scope:
 
-- Cùng `eventId` và payload như nhau: có thể là replay hoàn toàn.
-- Cùng `eventId` nhưng phiên bản mới hơn: có thể là cập nhật hợp lệ.
-- Cùng khóa và cùng phiên bản nhưng nội dung khác nhau: có thể là xung đột, không thể tự “last wins” nếu không có quy tắc.
-- Cùng khóa nhưng ngoài phạm vi thời gian giữ trạng thái: có thể không còn thông tin để xác định trùng.
+- Same `eventId` and identical payload: may be an exact replay.
+- Same `eventId` with a newer version: may be a valid update.
+- Same key and same version but different contents: may be a conflict; cannot automatically pick “last wins” without a rule.
+- Same key outside the state retention window: information may no longer exist to detect duplicates.
 
-Ca biên cần có nhiều bản ghi cùng khóa, khóa trống, khóa khác hoa/thường, khóa sau chuẩn hóa, cùng timestamp, cùng version và dữ liệu đến đảo thứ tự. Test riêng tác động của retry, TTL state và checkpoint.
+Edge cases should include multiple records with the same key, blank keys, differing casing, post-normalization keys, identical timestamps, identical versions, and out-of-order arrivals. Separately test the impact of retries, state TTL, and checkpoints.
 
-### 11.3. Join
+### 11.3. Joins
 
-Kiểm thử cả bảng trái/phải rỗng, khóa không khớp, khóa `null`, khóa tham chiếu trùng và quan hệ 1–1/1–n/n–n. Một **inner join** giữa tập trái có một bản ghi và bảng phải có hai dòng trùng khóa sẽ tạo hai dòng; nếu nghiệp vụ kỳ vọng 1–1, đó là lỗi cần bị phát hiện.
+Test both left/right tables empty, unmatched keys, `null` keys, duplicate reference keys, and 1–1/1–n/n–n relationships. An **inner join** between a left set with one record and a right table with two duplicate-key rows produces two rows; if business expects 1–1, that is a bug that must be caught.
 
-Phải kiểm tra không chỉ số dòng trước/sau join mà cả **tổng sau join**, vì số lượng có thể tăng mà bản ghi trông vẫn hợp lệ khi nhìn riêng lẻ. `left join` cần có quy tắc rõ cho trường tham chiếu thiếu; null có thể được dùng làm dấu hiệu “không tìm thấy”, nhưng downstream phải phân biệt với dữ liệu tham chiếu sai.
+Check not only row counts before/after joining, but also **post-join totals**, because counts can inflate while individual rows look valid on their own. A `left join` needs clear rules for missing reference fields; `null` can mark “not found,” but downstream must distinguish it from corrupt reference data.
 
-### 11.4. Gom nhóm và tổng hợp
+### 11.4. Grouping and Aggregation
 
-Các ca cần thiết: nhóm rỗng, một phần tử, nhiều phần tử cùng khóa, nhiều khóa, tất cả bản ghi bị từ chối, khóa nhóm `null`, tổng bằng 0, tổng vượt giới hạn kiểu số, đồng đơn vị và khác đơn vị. 
+Necessary cases: empty group, single element, multiple elements with the same key, multiple keys, all records rejected, `null` group key, zero sum, sum exceeding numeric type limits, single currency, and mixed currencies.
 
-Nếu dùng `Collectors.toMap`, kiểm tra merge khi khóa trùng. Nếu dùng `groupingBy`, xử lý khóa `null` trước. Nếu chạy `parallelStream()`, kiểm tra toán tử cộng/merge có tính kết hợp đúng và accumulator không chia sẻ mutable state trái quy tắc; với số tiền `BigDecimal` và cộng chính xác, phép chia partition có thể kiểm chứng bằng đối soát.
+If using `Collectors.toMap`, test merging on duplicate keys. If using `groupingBy`, handle `null` keys beforehand. When running `parallelStream()`, check that addition/merge operators are properly associative and accumulators do not illegally share mutable state; with `BigDecimal` money and exact addition, partition splitting can be verified via reconciliation.
 
-## 12. Mở rộng kiểm thử cho batch, streaming và xử lý phân tán
+## 12. Extending Tests to Batch, Streaming, and Distributed Processing
 
-| Mô hình | Ca đặc biệt cần có | Bằng chứng kỳ vọng |
+| Model | Special Cases Required | Expected Evidence |
 | --- | --- | --- |
-| Batch | File rỗng; file chỉ có header; dòng thiếu cột; batch bị cắt ngang; lô có 100% bản ghi sai; chia chunk tại điểm biên. | Đúng số dòng đọc/loại/cách ly; checkpoint và đầu ra nhất quán. |
-| Streaming | Sự kiện đến muộn; sự kiện đúng `windowEnd`; không có sự kiện trong một cửa sổ; duplicate delivery; watermark tiến; nguồn tạm ngưng. | Chính sách late-event rõ; trạng thái cửa sổ đúng; không phát sinh/thiếu kết quả ngoài hợp đồng. |
-| Phân tán | Partition rỗng; rebalance; retry và phát lại; trùng khóa qua nhiều partition; hợp nhất partial aggregate; lỗi sau khi ghi một phần. | Tổng sau gộp bằng tổng tham chiếu; idempotency và checkpoint/commit đúng. |
-| Xử lý song song | Dữ liệu rỗng; lỗi trong một task; hủy; timeout; race condition; vượt giới hạn hàng đợi. | Không treo vô hạn; lỗi không mất; không dùng sai mutable state; số bản ghi được ghi phù hợp. |
+| Batch | Empty file; header-only file; rows missing columns; truncated batch; batch with 100% bad records; chunk split right at boundary. | Exact read/excluded/quarantined counts; consistent checkpoint and output. |
+| Streaming | Late events; event right at `windowEnd`; no events in a window; duplicate delivery; advancing watermark; paused source. | Clear late-event policy; accurate window state; no extra/missing results outside contract. |
+| Distributed | Empty partition; rebalance; retries and replays; duplicate keys across partitions; merging partial aggregates; failure after partial write. | Merged sum equals reference sum; accurate idempotency and checkpoint/commit. |
+| Parallel processing | Empty data; error in one task; cancellation; timeout; race condition; exceeding queue capacity. | No infinite hangs; errors not lost; no unsafe mutable state; expected record counts written. |
 
-### 12.1. Không trộn các loại thời gian
+### 12.1. Do Not Mix Time Semantics
 
-Test streaming nên tách:
+Streaming tests should separate:
 
-- **Event time**: thời gian nằm trong payload, quyết định cửa sổ sự kiện.
-- **Processing time**: thời điểm worker nhận và xử lý.
-- **Ingestion time**: thời điểm nguồn được hệ thống ghi nhận, nếu có.
-- **Watermark**: mốc ước lượng tiến độ sự kiện theo framework/chính sách.
-- **Lateness allowance**: khoảng trễ được chấp nhận sau mốc đóng cửa sổ nếu framework hỗ trợ.
+- **Event time**: timestamp inside the payload, determining the event window.
+- **Processing time**: time when the worker receives and processes the record.
+- **Ingestion time**: time when the source record enters the system, if applicable.
+- **Watermark**: logical marker estimating event-time progress per framework/policy.
+- **Lateness allowance**: grace period accepted after window closure if supported by the framework.
 
-Với các framework khác nhau, watermark và việc phát lại kết quả có thể khác nhau. Test phải ghi rõ engine, chính sách cửa sổ, cách kích hoạt timer và kỳ vọng phát emission/update; không suy ra một chính sách chung cho mọi hệ thống.
+Across different frameworks, watermarks and result re-emissions can vary. Tests must specify the engine, windowing policy, timer trigger mechanism, and expected emissions/updates; do not assume one universal policy for every system.
 
-### 12.2. Một bản ghi xử lý nhiều lần nhưng chỉ được công bố một lần
+### 12.2. A Record Processed Multiple Times Yet Published Only Once
 
-Retry có thể làm tăng `attempts` mà không làm tăng `committed`. Nên kiểm tra riêng:
+Retries can increase `attempts` without increasing `committed`. Track separately:
 
 \[
 attempts \ge unique\_processed \ge committed
 \]
 
-Quan hệ thứ hai chỉ đúng nếu `unique_processed` định nghĩa bao gồm mọi bản ghi logic được đưa ra quyết định xử lý, còn `committed` đếm các bản ghi logic đã ghi thành công và không có cơ chế tạo thêm bản ghi đầu ra; với fan-out hoặc aggregate, không dùng bất đẳng thức này trực tiếp. Test phải công bố **đơn vị đếm** và **phạm vi commit**.
+The second inequality holds only if `unique_processed` is defined to include every logical record on which a processing decision was made, `committed` counts successfully written logical records, and no mechanism creates extra output records; with fan-out or aggregation, do not apply this inequality directly. Tests must state the **counting unit** and **commit scope**.
 
-Một kịch bản lỗi có ích: một lô được xử lý, sink ghi thành công nhưng worker mất phản hồi rồi retry. Kết quả mong đợi phụ thuộc vào thiết kế idempotency key, giao dịch và checkpoint; đừng chỉ kiểm tra hàm xử lý chạy lại “không ném lỗi”.
+A useful failure scenario: a batch is processed, the sink commits successfully, yet the worker loses acknowledgment and retries. Expected results depend on idempotency keys, transactions, and checkpoints; do not merely verify that re-running the handler “throws no error.”
 
-## 13. Thiết kế fixture và oracle đáng tin cậy
+## 13. Designing Reliable Fixtures and Oracles
 
-Một **fixture** tốt có kích thước nhỏ nhưng tách được nguyên nhân sai. Ví dụ muốn kiểm tra `amount = "1.234"`, mọi trường khác nên hợp lệ; nếu cùng lúc timestamp sai, test phải chủ động khẳng định **cả hai** lỗi nếu validator thu thập tất cả vi phạm.
+A good **fixture** is small yet isolates the root cause. For instance, to test `amount = "1.234"`, all other fields should be valid; if the timestamp is also invalid at the same time, tests must explicitly assert **both** errors if the validator collects all violations.
 
-**Test oracle** là cơ sở xác định kết quả đúng. Đối với pipeline dữ liệu, oracle có thể là:
+A **test oracle** is the basis for determining the correct result. For data pipelines, an oracle can be:
 
-1. Bảng đầu vào/đầu ra được tính thủ công cho dataset nhỏ.
-2. Cài đặt tham chiếu đơn giản bằng vòng lặp tuần tự để so sánh với phiên bản Stream/parallel.
-3. Các bất biến về số đếm, phép cộng, nguồn gốc, khóa duy nhất.
-4. Một phiên bản hợp đồng cố định được cả producer và consumer xác nhận.
+1. An input/output table calculated manually for a small dataset.
+2. A simple sequential loop reference implementation compared against Stream/parallel versions.
+3. Invariants on counts, summation, lineage, and unique keys.
+4. A fixed contract version verified by both producer and consumer.
 
-Không nên tạo “kết quả mong đợi” bằng cùng thuật toán và cùng code path với hàm đang test; khi đó lỗi có thể xuất hiện ở cả hai phía và kiểm thử vẫn báo PASS.
+Do not generate “expected results” using the exact same algorithm and code path as the function under test; otherwise, bugs may appear on both sides and tests will still report PASS.
 
-### 13.1. Kiểm thử ở đầu vào và đầu ra
+### 13.1. Testing at Inputs and Outputs
 
-Tại mỗi stage, lưu bảng:
+At each stage, maintain a specification table:
 
-| Thành phần | Cần biết |
+| Component | What to Know |
 | --- | --- |
-| Input precondition | Kiểu dữ liệu, nullability, schema/version, nguồn và thứ tự. |
-| Expected behavior | Accepted, filtered, rejected, retry hay fail-fast. |
-| Output postcondition | Kiểu chuẩn hóa, khóa, giá trị, thời gian, số lượng. |
-| Error evidence | Mã lỗi, lý do, offset, contract version. |
-| Reconciliation | Đếm và tổng trước/sau, scope của phép so sánh. |
-| State/replay | Khóa chống trùng, checkpoint, ngưỡng giữ trạng thái. |
+| Input precondition | Data types, nullability, schema/version, source, and ordering. |
+| Expected behavior | Accepted, filtered, rejected, retry, or fail-fast. |
+| Output postcondition | Normalized types, keys, values, timestamps, counts. |
+| Error evidence | Error code, reason, offset, contract version. |
+| Reconciliation | Counts and sums before/after, comparison scope. |
+| State/replay | Deduplication keys, checkpoints, state retention limits. |
 
-Thiết kế này giúp phát hiện lỗi ngay tại ranh giới phát sinh, thay vì chỉ nhận ra khi tổng hợp cuối cùng sai.
+This design catches errors right at the boundary where they arise, rather than noticing only when the final aggregate is wrong.
 
-### 13.2. Test cần tính xác định
+### 13.2. Tests Need Determinism
 
-- Dùng timestamp cố định, timezone rõ ràng và seed cố định cho dữ liệu sinh ngẫu nhiên.
-- Sắp xếp theo comparator có tie-breaker khi kết quả yêu cầu thứ tự cố định.
-- Không phụ thuộc thứ tự duyệt của `HashMap` khi so sánh chuỗi output.
-- Dùng `BigDecimal.compareTo` nếu chỉ quan tâm giá trị; xác minh scale riêng khi hợp đồng yêu cầu.
-- Kiểm tra cả trường hợp lỗi/nhánh cách ly, thay vì chỉ assert các dòng thành công.
-- Với parallel/distributed, kiểm tra nội dung theo khóa và bất biến; chỉ kiểm tra thứ tự khi API có cam kết thứ tự.
+- Use fixed timestamps, explicit timezones, and fixed seeds for randomly generated data.
+- Sort using a comparator with tie-breakers when results require deterministic ordering.
+- Do not rely on `HashMap` iteration order when comparing output strings.
+- Use `BigDecimal.compareTo` if only numerical value matters; verify scale separately when the contract requires it.
+- Verify error/quarantine cases as well, rather than asserting only successful rows.
+- For parallel/distributed runs, verify contents by key and invariants; verify ordering only when the API guarantees ordering.
 
-## 14. Quan sát và cảnh báo chất lượng trong khi chạy
+## 14. Runtime Observability and Quality Alerts
 
-Các test trước khi triển khai cần đi cùng chỉ số vận hành để tìm những loại dữ liệu bất thường chưa xuất hiện trong fixture.
+Pre-deployment tests should go hand in hand with operational metrics to detect data anomalies not yet seen in fixtures.
 
-| Metric / thông tin | Dùng để phát hiện | Cần tránh |
+| Metric / Signal | Used to Detect | What to Avoid |
 | --- | --- | --- |
-| `input_records_total` | Lô trống bất thường hoặc lưu lượng giảm. | Coi mọi lô rỗng là lỗi. |
-| `accepted_records_total` | Thiếu đầu ra hợp lệ. | Không trừ bản ghi filtered/rejected. |
-| `filtered_records_total` | Predicate lọc thay đổi hành vi. | Gộp filtered với invalid. |
-| `rejected_records_total` | Tăng số bản ghi sai. | Bỏ qua nguyên nhân từ chối. |
-| `contract_violation_total{code,stage,version}` | Một loại vi phạm tăng đột biến. | Gắn `eventId` làm nhãn metric gây cardinality cao. |
-| `duplicate_records_total` | Replay hoặc thiếu dedup. | Coi mọi update là trùng vô nghĩa. |
-| `late_events_total` | Sự kiện đến trễ hoặc watermark lệch. | Không định nghĩa độ trễ theo event time. |
-| `publish_retries_total` / `committed_outputs_total` | Retry và rủi ro ghi lặp. | Dùng attempts thay cho số kết quả đã commit. |
+| `input_records_total` | Unexpectedly empty batches or traffic drops. | Treating every empty batch as an error. |
+| `accepted_records_total` | Missing valid output. | Failing to subtract filtered/rejected records. |
+| `filtered_records_total` | Filter predicate changed behavior. | Lumping filtered with invalid. |
+| `rejected_records_total` | Spike in invalid records. | Ignoring rejection reasons. |
+| `contract_violation_total{code,stage,version}` | Sudden spike in one violation type. | Putting `eventId` as a metric label causing high cardinality. |
+| `duplicate_records_total` | Replay or missing dedup. | Treating every update as a meaningless duplicate. |
+| `late_events_total` | Late arrivals or skewed watermarks. | Failing to define lateness relative to event time. |
+| `publish_retries_total` / `committed_outputs_total` | Retries and duplicate write risks. | Using attempts in place of committed results. |
 
-Một cảnh báo tỷ lệ sai cần mẫu số rõ ràng. Ví dụ:
+An error-rate alert requires a clear denominator. For example:
 
 \[
 rejectionRate = \frac{rejected}{accepted + filtered + rejected}
 \]
 
-Công thức này chỉ dùng khi mỗi bản ghi được phân loại đúng một nhánh và mẫu số khác 0. **Với batch rỗng, tỷ lệ lỗi là không xác định**, không nên tự gán 0% rồi kết luận chất lượng tốt.
+This formula applies only when every record goes to exactly one branch and the denominator is non-zero. **For an empty batch, the error rate is undefined**; do not automatically assign 0% and conclude data quality is good.
 
-Đối với dữ liệu sai, log nên đủ truy vết nhưng cần tránh lộ thông tin nhạy cảm; dùng định danh nguồn và mã lỗi thay vì mặc định ghi toàn bộ payload.
+For bad data, logs should support traceability while avoiding leaking sensitive information; log source identifiers and error codes instead of dumping full payloads by default.
 
-## 15. Những lỗi thiết kế kiểm thử thường gặp
+## 15. Common Test Design Mistakes
 
-1. **Kiểm thử đường thành công với 10 bản ghi, bỏ qua đầu vào rỗng.** Hệ quả: `findFirst().get()` hoặc `average().getAsDouble()` có thể ném lỗi khi không có dữ liệu.
-2. **Dùng `List.of(null)` để thử bản ghi null.** Hệ quả: fixture bị lỗi trước khi code cần test chạy.
-3. **Thay `null` bằng `0` hoặc `""` không có hợp đồng.** Hệ quả: số tổng có vẻ hợp lệ nhưng dữ liệu lỗi bị che khuất.
-4. **Chỉ assert có exception.** Hệ quả: một lỗi hoàn toàn khác vẫn làm test PASS.
-5. **Chỉ test điểm giữa khoảng hợp lệ.** Hệ quả: không phân biệt `<` với `<=`, hoặc sai một đơn vị nhỏ nhất ở ranh giới.
-6. **So sánh `BigDecimal` bằng `equals` khi chỉ cần so sánh giá trị.** Hệ quả: `1.0` bị coi khác `1.00` dù nghiệp vụ có thể xem là cùng số tiền.
-7. **Đếm bản ghi đầu ra sau join như thể join luôn 1–1.** Hệ quả: bỏ qua lỗi nhân đôi tổng.
-8. **Cho dữ liệu malformed đi vào `filter` và biến mất.** Hệ quả: không có dấu vết lỗi hoặc tỷ lệ chất lượng.
-9. **Dùng `Instant.now()` trong expected results.** Hệ quả: test phụ thuộc thời điểm thực thi và khó tái hiện.
-10. **Chỉ test một partition hoặc một thứ tự bản ghi.** Hệ quả: bỏ qua lỗi merge, dedup và race condition.
-11. **Coi số lượt retry là số bản ghi duy nhất.** Hệ quả: số đếm và dashboard sai trong lúc có sự cố.
-12. **Test kết quả bằng chính thuật toán được triển khai.** Hệ quả: lỗi tính toán có thể bị sao chép sang oracle.
+1. **Testing the happy path with 10 records while skipping empty input.** Consequence: `findFirst().get()` or `average().getAsDouble()` can throw when there is no data.
+2. **Using `List.of(null)` to test a null record.** Consequence: the fixture crashes before the code under test even runs.
+3. **Replacing `null` with `0` or `""` without a contract.** Consequence: totals look valid while bad data is masked.
+4. **Asserting only that an exception was thrown.** Consequence: a completely unrelated bug still makes the test PASS.
+5. **Testing only the midpoint of a valid range.** Consequence: fails to distinguish `<` from `<=`, or off-by-one-unit errors at boundaries.
+6. **Comparing `BigDecimal` using `equals` when only value matters.** Consequence: `1.0` is treated as different from `1.00` even though business considers them equal amounts.
+7. **Counting output rows after a join as if joins were always 1–1.** Consequence: misses sum-doubling bugs.
+8. **Letting malformed data pass into `filter` and vanish.** Consequence: no error trace or quality ratio.
+9. **Using `Instant.now()` in expected results.** Consequence: tests depend on execution time and become hard to reproduce.
+10. **Testing only one partition or one record order.** Consequence: misses merge, dedup, and race-condition bugs.
+11. **Treating retry counts as unique record counts.** Consequence: skewed metrics and dashboards during incidents.
+12. **Testing outputs with the exact same algorithm as the implementation.** Consequence: calculation bugs get copied into the oracle.
 
-## 16. Bài tập thực hành
+## 16. Practice Exercises
 
-### Bài tập 1: Ma trận `null` và rỗng
+### Exercise 1: Matrix of `null` and Empty
 
-Từ ví dụ `BoundaryTestingDemo`, thêm test riêng cho: danh sách rỗng, danh sách một phần tử null, `id=null`, `id=""`, `id="   "`, `amountText=null` và `occurredAtText=null`. Với mỗi ca, ghi rõ kết quả accepted/rejected và mã lỗi. Giải thích vì sao danh sách rỗng hợp lệ nhưng danh sách `null` bị từ chối trong hợp đồng đã chọn.
+Starting from `BoundaryTestingDemo`, add dedicated tests for: an empty list, a list with one null element, `id=null`, `id=""`, `id="   "`, `amountText=null`, and `occurredAtText=null`. For each case, state whether it is accepted/rejected and its error code. Explain why an empty list is valid while a `null` list is rejected under the chosen contract.
 
-### Bài tập 2: Chính xác tại ngưỡng
+### Exercise 2: Right at the Threshold
 
-Thêm test cho `0.00`, `0.01`, `999999.99`, `1000000.00`, `1000000.01`, `1.234`, `1e3`, `1,23`. Xác minh kết quả theo bảng ở mục 5. Sau đó đổi hợp đồng thành `amount >= 0` và liệt kê chính xác những test phải cập nhật cùng ý nghĩa nghiệp vụ mới.
+Add tests for `0.00`, `0.01`, `999999.99`, `1000000.00`, `1000000.01`, `1.234`, `1e3`, `1,23`. Verify outcomes against the table in Section 5. Then change the contract to `amount >= 0` and list the exact tests that must be updated along with the new business meaning.
 
-### Bài tập 3: Rỗng sau lọc
+### Exercise 3: Empty After Filtering
 
-Thêm trường `status` với giá trị hợp lệ `PAID` hoặc `CANCELLED`. Chỉ tổng hợp `PAID`. Viết test trong đó tất cả bản ghi đều là `CANCELLED`, nhưng không có bản ghi invalid. Kết quả phải chứng minh `filtered == input`, `rejected == 0`, `accepted == 0`; không tự nhận `CANCELLED` là lỗi dữ liệu.
+Add a `status` field with valid values `PAID` or `CANCELLED`. Aggregate only `PAID`. Write a test where all records are `CANCELLED` and none are invalid. Results must prove `filtered == input`, `rejected == 0`, `accepted == 0`; do not misclassify `CANCELLED` as a data error.
 
-### Bài tập 4: Join sai cardinality
+### Exercise 4: Join with Wrong Cardinality
 
-Tạo danh sách đơn hàng đã chuẩn hóa và danh mục khách hàng theo ID. Thiết kế ca dữ liệu tham chiếu có hai dòng cùng `customerId` và chứng minh một phép join ngây thơ làm nhân đôi số tiền. Bổ sung kiểm tra unique key trước join và khẳng định pipeline chặn kết quả sai.
+Create a list of normalized orders and a customer catalog by ID. Design a reference dataset containing two rows with the same `customerId` and demonstrate how a naive join doubles the monetary total. Add a unique-key check before joining and assert that the pipeline blocks the wrong result.
 
-### Bài tập 5: Biên cửa sổ và replay
+### Exercise 5: Window Boundaries and Replay
 
-Dùng cửa sổ `[10:00Z,11:00Z)` và các sự kiện tại `09:59:59.999Z`, `10:00:00Z`, `10:59:59.999Z`, `11:00:00Z`. Xác minh quy tắc thuộc cửa sổ. Sau đó phát lại sự kiện hợp lệ và kiểm tra chính sách khử trùng/idempotency của một sink giả lập.
+Use the window `[10:00Z,11:00Z)` and events at `09:59:59.999Z`, `10:00:00Z`, `10:59:59.999Z`, `11:00:00Z`. Verify the window membership rules. Then replay a valid event and verify the deduplication/idempotency policy of a mock sink.
 
-### Bài tập 6: Property-based testing
+### Exercise 6: Property-Based Testing
 
-Sinh ngẫu nhiên nhiều danh sách gồm bản ghi hợp lệ, bản ghi null, trường null và số tiền không hợp lệ (đặt seed cố định). Kiểm chứng `input.size() == accepted.size() + rejected.size()` và không có bản ghi rejected bị đưa vào tổng. Bổ sung phép hoán vị danh sách và kiểm tra bản đồ doanh thu không đổi nếu không có quy tắc phụ thuộc thứ tự.
+Randomly generate many lists containing valid records, null records, null fields, and invalid amounts (using a fixed seed). Verify `input.size() == accepted.size() + rejected.size()` and that no rejected record enters the sum. Add list permutation and verify the revenue map does not change if there are no order-dependent rules.
 
-## 17. Checklist trước khi hoàn thành kiểm thử một pipeline
+## 17. Checklist Before Concluding Pipeline Testing
 
-- [ ] Ghi rõ hợp đồng cho `null` ở mức collection, phần tử và trường.
-- [ ] Có test cho input rỗng, output rỗng sau lọc, all-invalid và join không khớp.
-- [ ] Có test ngay dưới, đúng và ngay trên từng ngưỡng số, thời gian và giới hạn kích thước.
-- [ ] Phân biệt lỗi cú pháp, lỗi schema, lỗi nghiệp vụ, thiếu tham chiếu và lỗi vận hành.
-- [ ] Mỗi bản ghi sai có quyết định từ chối/cách ly rõ, không bị lọc mất âm thầm.
-- [ ] Kết quả tổng hợp và đếm được đối soát theo cùng phạm vi và cùng đơn vị.
-- [ ] Có test trùng, xung đột, retry, phát lại và cách phục hồi sau checkpoint khi công đoạn liên quan tồn tại.
-- [ ] Có test dữ liệu trễ, điểm bắt đầu/kết thúc cửa sổ và múi giờ nếu có logic thời gian.
-- [ ] Test không phụ thuộc thứ tự `HashMap`, đồng hồ thực, múi giờ máy hay seed ngẫu nhiên.
-- [ ] Fixture và oracle độc lập, dễ giải thích; mã lỗi và lineage có thể kiểm tra được.
-- [ ] Khi thêm parallel/distributed, có test nhiều partition, merge và giới hạn tài nguyên.
-- [ ] Chỉ số chất lượng phân biệt accepted, filtered, rejected, attempts và committed.
+- [ ] Document the contract for `null` at the collection, element, and field levels.
+- [ ] Include tests for empty input, empty output after filtering, all-invalid input, and unmatched joins.
+- [ ] Include tests immediately below, right at, and immediately above each numeric, time, and size threshold.
+- [ ] Distinguish syntax errors, schema errors, business errors, missing references, and operational errors.
+- [ ] Every invalid record receives an explicit reject/quarantine decision rather than being silently filtered out.
+- [ ] Aggregations and counts reconcile under the same scope and units.
+- [ ] Include tests for duplicates, conflicts, retries, replays, and checkpoint recovery when those stages exist.
+- [ ] Include tests for late data, window start/end points, and timezones when time logic exists.
+- [ ] Tests do not depend on `HashMap` ordering, real clocks, machine timezones, or unseeded randomness.
+- [ ] Fixtures and oracles are independent and explainable; error codes and lineage are inspectable.
+- [ ] When parallel/distributed execution is added, include tests for multiple partitions, merges, and resource limits.
+- [ ] Quality metrics distinguish accepted, filtered, rejected, attempts, and committed.
 
-## Kết luận
+## Conclusion
 
-Kiểm thử **tập rỗng, `null`, giá trị biên và bản ghi sai** là một phần của hợp đồng dữ liệu ở mỗi ranh giới công đoạn. Với Java Collections và Stream API, cần hiểu đúng kết quả trên tập rỗng và cách các API xử lý `null`; với số, thời gian và join, phải kiểm tra chính xác các giới hạn và bất biến. Khi mở rộng sang batch, streaming hay phân tán, còn phải xác minh trạng thái, watermark, retry, checkpoint và công bố kết quả. Một bộ test tốt giữ được cả **kết quả hợp lệ**, **nguyên nhân bị loại** và **khả năng đối soát**, để pipeline xử lý dữ liệu có thể giải thích được hành vi trong các trường hợp khó nhất.
+Testing **empty sets, `null`s, boundary values, and invalid records** is part of the data contract at every stage boundary. With Java Collections and the Stream API, you must understand empty-set behavior and how APIs handle `null`; with numbers, timestamps, and joins, you must verify exact limits and invariants. When scaling to batch, streaming, or distributed execution, you also need to verify state, watermarks, retries, checkpoints, and output publishing. A good test suite preserves **valid results**, **rejection reasons**, and **reconcilability**, so a data processing pipeline can explain its behavior even in the hardest cases.

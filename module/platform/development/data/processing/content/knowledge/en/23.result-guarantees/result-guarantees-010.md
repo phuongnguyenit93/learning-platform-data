@@ -1,22 +1,22 @@
-# Giữ nguồn đầu vào và phiên bản quy tắc để tái hiện kết quả
+# Preserving Source Inputs and Rule Versions to Reproduce Results
 
-Trong **DATA_PROCESSING**, một kết quả tổng hợp có thể đúng ở lần chạy đầu nhưng **không thể giải thích hoặc tái tạo** vài tuần sau. Ví dụ báo cáo doanh thu ngày 15/11 được tính từ đơn hàng, bảng giá, tỷ giá và quy tắc lọc đơn. Ngày hôm sau một số đơn bị sửa, bảng giá cập nhật, source log bị dọn, ứng dụng triển khai code mới. Nếu chỉ lưu file tổng cuối cùng, không biết **đã đọc những bản ghi nào** và **đã dùng chính xác quy tắc nào**, nhóm vận hành không thể xác minh một kết quả bị khiếu nại.
+In **DATA_PROCESSING**, an aggregation might run cleanly the first time yet become **impossible to explain or reproduce** weeks later. Suppose November 15's revenue report is computed from orders, price books, exchange rates, and order-filtering rules. The next day some orders get amended, price books update, source logs expire, and new application code deploys. If only the final summary file remains, without knowing **which exact records were read** and **which exact rules ran**, operations cannot verify a disputed figure.
 
-Bài thuộc chương **Bảo đảm kết quả** hướng dẫn cách lưu **nguồn đầu vào có thể truy lại** và **phiên bản đầy đủ của quy tắc xử lý** để kết quả chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp có thể được **tính lại, so sánh và kiểm toán**. Nội dung dùng Java Collections và Stream API, đồng thời áp dụng cho **batch, micro-batch, streaming và xử lý phân tán**, bao gồm checkpoint, event time, dữ liệu đến muộn, CDC, trạng thái, backpressure và an toàn khi replay.
+This lesson in the **Result Guarantees** chapter explains how to preserve **traceable source inputs** and **complete processing-rule versions** so normalization, filtering, transformation, joining, grouping, and aggregation outputs can be **recomputed, compared, and audited**. It uses Java Collections and Stream API while applying to **batch, micro-batch, streaming, and distributed processing**, covering checkpoints, event time, late data, CDC, state, backpressure, and replay safety.
 
-**Nguyên tắc:** kết quả không chỉ phụ thuộc vào mã nguồn. Muốn tái hiện phải cố định **đầu vào, phiên bản quy tắc, dữ liệu tham chiếu, phạm vi thời gian, môi trường thực thi và cách công bố kết quả**. Lưu tên job hoặc số phiên bản ứng dụng là chưa đủ.
+**Principle:** results depend on more than source code. Reproducibility requires pinning **inputs, rule versions, reference data, time bounds, execution environments, and publication methods**. Saving a job name or application release number alone is insufficient.
 
-## 1. Câu chuyện xuyên suốt: cùng báo cáo, hai số doanh thu
+## 1. Running Story: Same Report, Two Revenue Figures
 
-Một hệ thống tính doanh thu theo vùng từ ba fact:
+A system calculates regional revenue from three facts:
 
-| Event ID | Vùng | Event time | Giá trị sau chuẩn hóa |
+| Event ID | Region | Event Time | Normalized Value |
 |---|---|---|---:|
 | E1 | VN | 10:01 UTC | 200.00 |
 | E2 | SG | 10:02 UTC | 120.00 |
 | E3 | VN | 10:03 UTC | 50.00 |
 
-Quy tắc đầu tiên, `sales-min-v1`, chỉ nhận fact có `amount >= 100.00`. Từ snapshot ba bản ghi trên, kết quả:
+The first rule set, `sales-min-v1`, accepts only facts with `amount >= 100.00`. On the snapshot above, output is:
 
 ~~~text
 VERSION sales-min-v1
@@ -25,50 +25,50 @@ SG = 120.00
 acceptedFactCount = 2
 ~~~
 
-Sau đó đội nghiệp vụ đổi ngưỡng thành `amount >= 150.00`, đặt phiên bản `sales-min-v2`. Dùng **cùng snapshot**, kết quả:
+Later, the business raises the threshold to `amount >= 150.00`, creating `sales-min-v2`. Using **the exact same snapshot**, output becomes:
 
 ~~~text
 VERSION sales-min-v2
 VN = 200.00
-SG = 0 (không có nhóm SG trong output sparse)
+SG = 0 (SG group omitted in sparse output)
 acceptedFactCount = 1
 ~~~
 
-Nếu chỉ lưu “job=sales-report” và “ngày=15/11”, hai lần chạy đều có vẻ là cùng báo cáo nhưng không cùng phép tính. Ngược lại, nếu quy tắc giữ v1 mà một fact nguồn bị sửa E2 từ 120.00 thành 180.00, kết quả cũng thay đổi dù **code không đổi**.
+If you stored only "job=sales-report" and "date=15/11," both runs look like the same report despite running different computations. Conversely, keeping rules at v1 while source fact E2 edits from 120.00 to 180.00 also changes outputs even though **code never changed**.
 
-### Bốn câu hỏi cần trả lời khi nhận yêu cầu tái tính
+### Four Questions to Answer When Asked to Recompute
 
-1. **Nguồn:** những bytes/rows/events nào, thuộc snapshot hay những offset ranges nào, đã được xem là input hợp lệ?
-2. **Quy tắc:** áp dụng version nào của filter, dedup, null policy, join, window, số học, rounding và correction?
-3. **Tham chiếu:** dùng bảng giá, tỷ giá, category mapping, reference snapshot nào và chúng có thể bị sửa hồi tố không?
-4. **Công bố:** output cũ được giữ, thay thế hay tạo bản điều chỉnh mới? Làm sao tránh ghi trùng khi replay?
+1. **Source:** which exact bytes/rows/events, belonging to which snapshot or offset ranges, counted as valid input?
+2. **Rules:** which versions of filters, dedup, null policies, joins, windows, arithmetic, rounding, and corrections applied?
+3. **References:** which price books, FX rates, category mappings, or reference snapshots were used, and can they be retroactively edited?
+4. **Publication:** are old outputs preserved, superseded, or amended with adjustments? How are duplicate writes avoided on replay?
 
-Thiếu một câu trả lời, việc chạy lại thành công không chứng minh kết quả tái hiện được.
+Missing any answer means a successful rerun does not prove reproducibility.
 
-## 2. Phân biệt khả năng tái hiện và các loại bảo đảm kết quả
+## 2. Distinguishing Reproducibility and Result Guarantee Levels
 
-| Mức | Điều cần bảo đảm | Ví dụ | Giới hạn |
+| Level | What Must Be Guaranteed | Example | Limitations |
 |---|---|---|---|
-| **Tái hiện logic** (*semantic reproducibility*) | Cùng số liệu theo hợp đồng nghiệp vụ | Tổng tiền theo vùng giống nhau | Thứ tự row hoặc bytes file có thể khác |
-| **Tái hiện bit-for-bit** | Bytes đầu ra, thứ tự, format và hash giống hệt | File CSV có hash giống nhau | Phải cố định serialization, sort, runtime, metadata |
-| **Tái hiện as-known-at** | Dùng những phiên bản mà hệ thống đã biết tại mốc chốt | Báo cáo đã khóa lúc 23:59 | Cần system/knowledge history hoặc snapshot |
-| **Tính lại theo lịch sử đã điều chỉnh** | Dùng dữ liệu/quy tắc hợp lệ **mới nhất được cho phép** | Báo cáo restatement | Có thể khác báo cáo cũ một cách đúng đắn |
-| **Khả năng giải thích** (*auditability*) | Truy được input, rule, exception, output | Điều tra vì sao E3 bị lọc | Có provenance không có nghĩa tính lại được |
-| **Khôi phục xử lý** (*recoverability*) | Tiếp tục từ checkpoint sau crash | Stream consumer restore state | Checkpoint không tự chứa đầy đủ nguồn lịch sử để backfill |
-| **Idempotent replay** | Chạy lại không tạo thêm tác động nghiệp vụ sai | Không cộng E1 hai lần vào doanh thu | Không đồng nghĩa output byte-for-byte giống |
+| **Semantic reproducibility** | Same figures per business contract | Identical regional revenue sums | Row ordering or file bytes may differ |
+| **Bit-for-bit reproducibility** | Identical output bytes, order, format, and hash | CSV files with matching hashes | Must pin serialization, sorting, runtime, metadata |
+| **As-known-at reproducibility** | Uses versions known to the system at the freeze cutoff | Report closed at 23:59 | Requires system/knowledge history or snapshots |
+| **Restatement over corrected history** | Uses the **latest permitted** valid data/rules | Restated report | Rightfully differs from the earlier report |
+| **Auditability** | Traces inputs, rules, exceptions, and outputs | Explaining why E3 was filtered | Provenance alone does not guarantee recomputability |
+| **Recoverability** | Resumes from checkpoint after a crash | Stream consumer restores state | Checkpoints do not retain full historical inputs for backfills |
+| **Idempotent replay** | Rerunning causes no wrong extra business effects | Never adding E1 twice to revenue | Does not imply byte-for-byte identical outputs |
 
-**Cùng input và rule** thường là điều kiện cần, nhưng chưa đủ cho bitwise reproducibility nếu thứ tự duyệt không ổn định, tính `double` sai số khác, API bên ngoài trả khác hoặc thư viện/runtime đổi.
+**Identical inputs and rules** are usually necessary, yet insufficient for bitwise reproducibility if traversal order varies, `double` rounding drifts, external APIs return new values, or libraries/runtimes change.
 
-Trước khi thiết kế, chọn mức bảo đảm **phù hợp mục đích**:
+Before designing, pick the guarantee level **fit for purpose**:
 
-- Dashboard có thể cần semantic reproducibility, không cần thứ tự physical rows.
-- Báo cáo tài chính cần snapshot/chính sách có chứng cứ, correction và audit rõ.
-- Điều tra bug có thể cần cả nguồn raw, code artifact và input order để tái hiện interleaving.
-- Kết quả đã được ký số có thể yêu cầu **byte-identical** khi serialize và bảo toàn metadata.
+- Dashboards may need semantic reproducibility without caring about physical row order.
+- Financial reports need snapshots/policies with evidence, corrections, and clear audits.
+- Bug investigations may require raw inputs, code artifacts, and input arrival ordering to replay interleaving.
+- Digitally signed outputs may require **byte-identical** serialization and metadata preservation.
 
-## 3. Phương trình phụ thuộc và đường đi provenance
+## 3. Dependency Equation and Provenance Path
 
-Một kết quả có thể hình dung:
+A result can be conceptualized as:
 
 \[
 R =
@@ -76,18 +76,18 @@ F(D,\;V_{\text{rule}},\;V_{\text{schema}},\;V_{\text{reference}},
 V_{\text{code}},\;C,\;E,\;P)
 \]
 
-Trong đó:
+Where:
 
-- `D`: tập dữ liệu đầu vào theo **snapshot/range chính xác**.
-- `V_rule`: phiên bản quy tắc nghiệp vụ và tham số của chúng.
+- `D`: input dataset by **exact snapshot/range**.
+- `V_rule`: business rule versions and their parameters.
 - `V_schema`: schema/decoder/normalization contract.
-- `V_reference`: snapshot hoặc lịch sử hiệu lực của các bảng join/lookup.
-- `V_code`: code artifact, thư viện/logic triển khai.
-- `C`: cấu hình ảnh hưởng nghĩa, ví dụ timezone/window/watermark/null policy.
-- `E`: môi trường, numeric semantics, locale, timezone database, external services.
-- `P`: chính sách xử lý duplicate, late correction, lỗi và commit.
+- `V_reference`: snapshots or effective histories of join/lookup tables.
+- `V_code`: code artifacts and implementation libraries.
+- `C`: semantically impactful configs, e.g., timezone/window/watermark/null policies.
+- `E`: runtime environment, numeric semantics, locales, timezone databases, external services.
+- `P`: policies for duplicates, late corrections, errors, and commits.
 
-Đây là **mô hình khái niệm**, không phải một API có đủ các biến đó. Những tham số không ảnh hưởng kết quả không nhất thiết phải đóng băng, nhưng cần **chứng minh được** chúng thực sự không ảnh hưởng mức tái hiện mong muốn.
+This is a **conceptual model**, not an API containing all these variables. Parameters proven not to affect outputs need not be frozen, provided you can **demonstrate** they truly do not alter the desired reproducibility level.
 
 ~~~mermaid
 flowchart TD
@@ -104,27 +104,27 @@ flowchart TD
     M --> H
 ~~~
 
-**Run manifest** là bản ghi có định danh của “công thức chạy” và các input đã chốt. Đó là **hợp đồng tái tính**, không chỉ là tập log debug.
+A **run manifest** is an identified record of the "execution recipe" and frozen inputs. It is a **recomputation contract**, not merely debug logs.
 
-## 4. Nguồn đầu vào phải được định nghĩa theo phạm vi chính xác
+## 4. Source Inputs Must Be Defined by Exact Scope
 
-Đặt tên nguồn `orders` chưa đủ. Cần biết **lúc nào và bao nhiêu dữ liệu**.
+Naming source `orders` is insufficient. You need to know **when and how much data**.
 
-| Kiểu nguồn | Khóa nhận diện input khả dụng | Điều phải xác minh |
+| Source Type | Usable Input Identifiers | What Must Be Verified |
 |---|---|---|
-| File/object store | Object key + **immutable version ID** hoặc content digest | Content không bị ghi đè, đủ file trong snapshot |
-| Table snapshot | Snapshot/transaction ID, commit version, table/schema | Engine hỗ trợ đọc lại version, retention đủ |
-| Broker log | Topic + partition + **start/end next-offset** | Log retention, gaps/transaction isolation, schema và headers |
-| CDC stream | Source DB instance + commit log position/ranges + snapshot handoff | Bootstrap không mất update, transaction order và tombstones |
-| HTTP/API | Response snapshot/version hoặc raw response đã lưu bền vững | API hiện tại không đủ để replay lịch sử |
-| Event stream không kết thúc | Checkpoint position theo từng partition, event-time/late policy | Không có một EOF toàn cục để gọi là full input |
-| Object listing thay đổi | Manifest danh sách object bất biến | Listing “đúng thời điểm” không phải snapshot nếu object còn đến |
+| File/object store | Object key + **immutable version ID** or content digest | Content isn't overwritten; all snapshot files present |
+| Table snapshot | Snapshot/transaction ID, commit version, table/schema | Engine supports version time-travel; retention holds |
+| Broker log | Topic + partition + **start/end next-offset** | Log retention, gaps/transaction isolation, schemas and headers |
+| CDC stream | Source DB instance + commit log positions/ranges + snapshot handoff | Zero missed updates during bootstrap, transaction order, tombstones |
+| HTTP/API | Durably saved response snapshots/versions or raw responses | Live API alone cannot replay history |
+| Unbounded event stream | Per-partition checkpoint positions, event-time/late policies | No global EOF defines a "full input" |
+| Mutable object listing | Immutable file-list manifest | Point-in-time listing isn't a snapshot if objects still arrive |
 
-**Path không phải phiên bản.** `s3://bucket/orders.csv` có thể trỏ tới bytes khác ngày hôm sau nếu object có thể overwrite. Một tên bảng SQL hoặc endpoint API cũng không chứng minh snapshot có thể truy lại.
+**A path is not a version.** `s3://bucket/orders.csv` can point to different bytes tomorrow if objects can be overwritten. A SQL table name or API endpoint likewise does not prove a traceable snapshot.
 
-### Manifest hữu hạn theo file
+### Finite File-Based Manifest
 
-Ví dụ một ngày batch có manifest như sau (các digest/ID là **minh họa định dạng**, không phải digest đã được tính từ một file thực):
+Example batch day manifest (digests/IDs here **illustrate format**, not real file hashes):
 
 ~~~yaml
 runId: report-2026-11-15-v1
@@ -145,21 +145,21 @@ input:
   expectedTotalRecords: 1820
 ~~~
 
-Các dấu ngoặc nhọn/tên giả chỉ là **giá trị thay thế**; hệ thật phải điền giá trị đã kiểm tra. Danh sách file cần được chốt trước khi chạy nếu business contract yêu cầu *complete snapshot*; không cho worker tự tìm “mọi file hiện có” mà không có mốc hoàn tất nguồn.
+Angle-bracket placeholders stand for **real verified values** populated in production. Freeze the file list before running if the business contract demands a *complete snapshot*; never let workers dynamically scan "whatever files exist right now" without a source completion marker.
 
-### Tính bất biến phải được thực thi
+### Immutability Must Be Enforced
 
-- Ghi object theo tên/content version mới thay vì overwrite dữ liệu đã chốt.
-- Đọc bằng immutable version ID/content digest và so lại bytes/size khi cần.
-- Quy định storage retention, access control và chính sách xóa phù hợp pháp lý.
-- Nếu dùng database time travel, kiểm tra phiên bản đó **vẫn đọc được** khi cần replay.
-- Với nguồn chỉ có stream, ghi phạm vi offset và bảo đảm log còn lưu, hoặc archive input cần thiết sang kho bền vững.
+- Write new object names/content versions rather than overwriting committed data.
+- Read by immutable version ID/content digest and verify byte sizes when needed.
+- Align storage retention, access control, and deletion policies with legal rules.
+- When using database time travel, confirm historical versions **remain readable** when replay is needed.
+- For stream-only sources, record offset ranges and ensure log retention—or archive needed inputs to durable storage.
 
-Một snapshot ID tự tạo **không có giá trị** nếu cùng ID sau đó trả dữ liệu khác mà không có kiểm soát.
+A self-assigned snapshot ID is **worthless** if querying that same ID later returns different bytes without controls.
 
-## 5. Streaming: vector offset thay vì một con số chung
+## 5. Streaming: Offset Vectors Instead of One Shared Number
 
-Ví dụ consumer xử lý một topic ba partition. Một khoảng input hữu hạn để replay có thể là:
+Suppose a consumer processes a three-partition topic. A finite replay range looks like:
 
 ~~~json
 {
@@ -174,33 +174,33 @@ Ví dụ consumer xử lý một topic ba partition. Một khoảng input hữu 
 }
 ~~~
 
-Quy ước `[startOffset,endNextOffset)`: đọc từ vị trí start đến **trước** vị trí endNextOffset trên từng partition. Số offset của P0 **không** có thứ tự toàn cục so với offset của P1. Số record thực đọc **không nhất thiết bằng end-start** vì log gaps, compaction, transactional control records hoặc cơ chế connector.
+Convention `[startOffset,endNextOffset)`: read from start up to **before** endNextOffset per partition. Offsets on P0 have **no global ordering** relative to P1. Actual record counts **do not necessarily equal `end-start`** due to log gaps, compaction, transactional control records, or connector filtering.
 
-### Ghi gì để tái hiện một cửa sổ stream?
+### What Must Be Saved to Reproduce a Stream Window?
 
-Không chỉ cần source offset ranges. Với phép windowed aggregation:
+Source offset ranges alone are insufficient. For windowed aggregations:
 
-- Key và event-time của từng fact; timezone/window assigner.
-- Watermark generation/idle partition và allowed lateness.
-- Dedupe state/replay horizon, trigger và trạng thái output provisional/final.
-- Lookup/reference versions tại thời điểm tính.
-- Các late/correction events được chấp nhận trước cutoff.
-- Source/side-input position và state snapshot tại checkpoint, nếu replay bắt đầu giữa luồng.
+- Keys and event times of individual facts; timezone/window assigners.
+- Watermark generation / idle partition handling and allowed lateness.
+- Dedup state / replay horizon, triggers, and provisional/final output states.
+- Lookup/reference versions at computation time.
+- Late/correction events accepted prior to cutoff.
+- Source/side-input positions and state snapshots at checkpoints if replaying mid-stream.
 
-Ví dụ muốn tính lại window `[10:00,10:05)`, chỉ lấy các event có event time trong window từ một khoảng log tùy ý có thể **thiếu late records** đến sau đó. Phạm vi replay cần dựa trên **source positions và policy finality**, không chỉ filter timestamp.
+To recompute window `[10:00,10:05)`, filtering events by event time from an arbitrary log slice risks **missing late records** that arrived later. Replay bounds must rely on **source positions and finality policies**, not timestamp filters alone.
 
-### Committed position khác fetched position
+### Committed Position Differs from Fetched Position
 
-- **Fetched:** broker đã gửi cho consumer.
-- **Admitted/processed:** worker đã nhận và thực hiện logic.
-- **Sink committed:** kết quả bắt buộc đã ghi an toàn.
-- **Source checkpointed:** vị trí đã chốt để phục hồi.
+- **Fetched:** broker delivered to consumer.
+- **Admitted/processed:** worker received and executed logic.
+- **Sink committed:** required outputs durably persisted.
+- **Source checkpointed:** position frozen for recovery.
 
-Nếu checkpoint `nextOffset=180` nhưng thực tế record tại 179 chưa ghi sink, replay từ 180 có thể mất event. Một manifest replay không nên ghi “xử lý đủ tới 180” chỉ vì đã fetch tới đó.
+If checkpoint `nextOffset=180` was saved while offset 179 never hit the sink, replaying from 180 drops an event. Replay manifests must never record "processed up to 180" merely because records up to 180 were fetched.
 
-## 6. Snapshot đồng thời nhiều nguồn phải nhất quán
+## 6. Simultaneous Snapshots Across Multiple Sources Must Align
 
-Join đơn hàng với bảng giá là trường hợp một input **không đủ**:
+Joining orders with price books shows why one input is **not enough**:
 
 ~~~text
 orders snapshot O-71
@@ -209,80 +209,80 @@ currency rates snapshot FX-13
 rule set R-9
 ~~~
 
-Một record order có thể được làm giàu theo:
+An order can be enriched against:
 
-- Latest reference tại **processing time**.
-- Reference có hiệu lực tại **event time**.
-- Snapshot reference được biết tại **cutoff report time**.
+- Latest reference at **processing time**.
+- Reference effective at **event time**.
+- Reference snapshot known at **report cutoff time**.
 
-Ba cách có thể tạo kết quả khác nhau dù cùng order source. Manifest phải ghi **phương pháp lookup** và version/snapshot/history tương ứng, không chỉ ghi `priceTable=products`.
+All three yield different outputs from the exact same order source. Manifests must document the **lookup policy** and matching version/snapshot/history, not just `priceTable=products`.
 
-### Reference update trong lúc batch đang chạy
+### Reference Updates Mid-Batch
 
-Nếu cache giá refresh v42→v43 giữa batch:
+If a price cache refreshes v42→v43 during a batch run:
 
 ~~~text
-50% orders dùng reference v42
-50% orders dùng reference v43
+50% orders use reference v42
+50% orders use reference v43
 ~~~
 
-Một batch cần snapshot thống nhất thường phải **pin** v42 hoặc v43 cho toàn run. Nếu dùng current-at-lookup chủ động, cần ghi **ref version theo từng fact** hoặc snapshot tương đương; chỉ một field `referenceSnapshotId` ở run có thể nói dối.
+A batch needing a unified snapshot must **pin** v42 or v43 across the whole run. When current-at-lookup is deliberately used, record **per-fact ref versions** or equivalent snapshots; a single run-level `referenceSnapshotId` lies.
 
-### CDC và sửa hồi tố
+### CDC and Retroactive Edits
 
-Một bản giá có `validFrom=10:02` nhưng CDC tới consumer lúc 10:08. Muốn tái hiện report as-known-at 10:06 phải biết **những gì nguồn đã ghi nhận tại cutoff**; muốn tính lại lịch sử điều chỉnh sau 10:08 thì có thể dùng phiên bản mới. Vì vậy một hệ bitemporal có thể phải giữ:
+A price row has `validFrom=10:02` yet CDC reaches the consumer at 10:08. Reproducing an as-known-at 10:06 report requires knowing **what the source had committed by cutoff**; recomputing adjusted history after 10:08 uses the newer version. Bitemporal systems therefore track:
 
-- **Valid time**: lúc giá có hiệu lực nghiệp vụ.
-- **Knowledge/system time**: lúc phiên bản được nguồn ghi nhận/commit.
-- Quy tắc xử lý transaction order/CDC lag.
-- Cutoff hoặc reference snapshot tương ứng.
+- **Valid time**: when the price took business effect.
+- **Knowledge/system time**: when the version was committed/recorded by the source.
+- Rules for transaction ordering and CDC lag.
+- Matching cutoffs or reference snapshots.
 
-Không lấy timestamp **consumer nhận CDC** làm commit time của DB nếu hợp đồng đòi chính xác ở nguồn.
+Never substitute **CDC consumer receipt time** for DB commit time when contracts demand source-accurate history.
 
-## 7. “Phiên bản quy tắc” phải rộng hơn số version trong tên class
+## 7. "Rule Version" Must Encompass More Than a Class Name Suffix
 
-Một rule set có thể gồm:
+A rule set covers:
 
-| Thành phần | Ví dụ | Khi quên version sẽ ra sao? |
+| Component | Example | What Breaks If Unversioned? |
 |---|---|---|
-| Filter | Chỉ nhận `amount >= 100` | Đếm sai khi ngưỡng đổi |
-| Dedup identity | `(tenant,eventId)` | Bản ghi có thể bị đếm lặp hoặc bỏ |
-| Conflict rule | Same ID khác payload → quarantine | Replay có thể âm thầm “last wins” |
-| Mapping | Mã vùng X→VN | Group revenue chuyển vùng |
-| Parse/normalize | Cách cắt khoảng trắng, Unicode, số âm | Key/amount thay đổi |
-| Join policy | As-of event time hoặc latest | Chọn phiên bản giá khác |
-| Null/missing policy | Missing price → PENDING hay 0 | Sai số tiền/tình trạng |
-| Window | Tumbling 5 phút theo timezone nào | Gán event sang nhóm khác |
-| Lateness | Cho phép correction trong 24 giờ | Chốt output khác |
-| Numeric | `BigDecimal` scale/rounding/mode | Chênh số tiền |
-| Time/calendar | Múi giờ, lịch DST, ngày kinh doanh | Ngày báo cáo khác |
-| Aggregation | Revenue trước/sau refund/return | Tổng khác |
-| Serialization | Thứ tự fields, decimal format, charset | File hash khác |
-| Error handling | Fail fast hay quarantine | Số record hợp lệ khác |
-| Output update | Append, upsert, retraction | Replay có thể double count |
+| Filter | Accept only `amount >= 100` | Counts drift when threshold changes |
+| Dedup identity | `(tenant,eventId)` | Records get double-counted or dropped |
+| Conflict rule | Same ID, differing payload → quarantine | Replays may silently default to "last wins" |
+| Mapping | Region code X→VN | Revenue shifts between regions |
+| Parse/normalize | Whitespace trimming, Unicode, negatives | Keys/amounts change |
+| Join policy | As-of event time vs. latest | Picks different price versions |
+| Null/missing policy | Missing price → PENDING vs. 0 | Wrong amounts/statuses |
+| Window | 5-min tumbling under which timezone | Events land in different buckets |
+| Lateness | Allow corrections for 24 hours | Final outputs differ |
+| Numeric | `BigDecimal` scale/rounding/mode | Monetary discrepancies |
+| Time/calendar | Timezones, DST calendars, business dates | Reports shift days |
+| Aggregation | Gross vs. net of refunds/returns | Totals differ |
+| Serialization | Field order, decimal formatting, charset | File hashes differ |
+| Error handling | Fail fast vs. quarantine | Valid record counts differ |
+| Output updates | Append, upsert, retraction | Replays double-count |
 
-`ruleVersion="v3"` chỉ hữu ích nếu có cơ chế ánh xạ **bất biến** từ ID đó đến nội dung rule, tham số và code thực thi. Nếu dashboard cho phép sửa tham số “ngưỡng” tại chỗ mà vẫn giữ tên v3, phiên bản không còn giá trị để tái hiện.
+`ruleVersion="v3"` helps only with an **immutable mapping** from that ID to the exact rule contents, parameters, and execution code. If a UI lets users edit "threshold" in place while keeping the name v3, the version cannot reproduce results.
 
-### Rule ID và rule digest
+### Rule ID and Rule Digest
 
-- **Rule ID:** tên có nghĩa để người dùng nhận ra, ví dụ `sales-min-v1`.
-- **Rule digest:** dấu vân tay nội dung rule đã được chuẩn hóa (ví dụ SHA-256 trên JSON/YAML canonical).
-- **Rule artifact:** dữ liệu và code/thư viện thực thi được lưu lại để rebuild, không chỉ digest.
+- **Rule ID:** human-readable identifier, e.g., `sales-min-v1`.
+- **Rule digest:** content fingerprint of canonicalized rules (e.g., SHA-256 over canonical JSON/YAML).
+- **Rule artifact:** stored data and executable code/libraries for rebuilding—not the digest alone.
 
-Digest giúp **kiểm tra** nội dung không đổi; **không phải bản sao nội dung**. Nếu rule artifact đã bị xóa, giữ một hash không đủ để tái tính.
+Digests **verify** content hasn't changed; **they are not copies of the content**. If the rule artifact was deleted, keeping a hash cannot recompute anything.
 
-## 8. Code artifact và dependency version là một phần phép tính
+## 8. Code Artifacts and Dependency Versions Are Part of the Computation
 
-Hai bản deployment cùng tên `release-1.4` có thể khác kết quả nếu:
+Two deployments tagged `release-1.4` can differ if:
 
-- Có hotfix trực tiếp nhưng không thay version.
-- Artifact được build lại với thư viện parser khác.
-- Mã dùng default locale/timezone của host.
-- Các tùy chọn JVM/DB driver đổi cách parse hoặc serialization.
-- Một endpoint feature flag bật/tắt động.
-- Aggregation dùng thứ tự thực thi không xác định của parallel stream.
+- Hotfixes patched code without bumping the version.
+- Artifacts rebuilt against different parser libraries.
+- Code read the host's default locale/timezone.
+- JVM or DB driver options changed parsing or serialization.
+- A dynamic feature flag toggled mid-run.
+- Aggregations relied on non-deterministic parallel stream ordering.
 
-Một manifest production có thể lưu:
+A production manifest might store:
 
 ~~~yaml
 processing:
@@ -299,61 +299,61 @@ processing:
   referenceSnapshotId: pricing-snapshot-42
 ~~~
 
-Các dấu digest trong ví dụ là **placeholder**, không phải checksum xác thực. `javaVersion=17` là thông tin hữu ích nhưng không đủ cho bitwise reproduction; khi cần, còn phải pin runtime image, các phụ thuộc có thể ảnh hưởng, Unicode/CLDR/tzdb, timezone, charset, collation và kiến trúc.
+Digests here are **placeholders**, not verified checksums. `javaVersion=17` helps yet is insufficient for bitwise reproduction; where required, pin runtime images, relevant dependencies, Unicode/CLDR/tzdb versions, timezones, charsets, collations, and architecture.
 
-### Version dữ liệu khác version phần mềm
+### Data Versions Differ from Software Versions
 
-Việc nâng thư viện hoặc code có thể không đổi nghĩa phép tính. Ngược lại, một sửa tham số `minimumAmount` dù code artifact giữ nguyên **vẫn là thay quy tắc**. Vì vậy version **code** và version **rule/config** cần tách biệt, mỗi thứ có digest và vòng đời độc lập.
+Upgrading a library or refactoring code might leave business computation unchanged. Conversely, editing `minimumAmount` while keeping the same code artifact **still changes the rules**. Separate **code** versions from **rule/config** versions, each with independent digests and lifecycles.
 
-## 9. Tính quyết định (*determinism*) không chỉ là dùng cùng input
+## 9. Determinism Requires More Than Identical Inputs
 
-Một hàm được tái hiện nếu cùng input và contract phụ thuộc cố định tạo ra cùng kết quả theo mức so sánh đã chọn. Các nguồn bất định phổ biến:
+A computation is reproducible when identical inputs and pinned dependency contracts yield identical outputs at the chosen comparison level. Common sources of non-determinism:
 
-| Nguồn bất định | Ví dụ sai | Cách xử lý |
+| Non-Determinism Source | Bad Example | Mitigation |
 |---|---|---|
-| Đồng hồ hiện tại | `Instant.now()` trong rule filter | Dùng asOf/cutoff cố định trong manifest |
-| Random | `new Random()` không seed | Pin seed/algorithm, hoặc không dùng random |
-| Thứ tự Map/Set | Ghi CSV theo iteration `HashMap` | Sort output theo comparator cố định |
-| Concurrency | Reducer ghi shared mutable map | Pure functions/collectors/partition ownership |
-| Floating point | Cộng `double` theo thứ tự bất kỳ | Dùng `BigDecimal`/số nguyên minor units khi phù hợp |
-| External lookup | Query API latest lúc replay | Snapshot/version hoặc lưu response |
-| Timezone/locale | `LocalDate.now()` theo zone host | Chốt ZoneId/locale và parse contract |
-| Null/fallback | Giá thiếu tự biến thành 0 | Version hóa missing policy |
-| Approximate algorithms | Sampling/Sketch với seed ngẫu nhiên | Pin seed và library/merge policy; nêu tolerance |
-| Sort ties | Sort chỉ theo timestamp có giá trị trùng | Dùng total deterministic tie-breaker |
-| Nondeterministic UDF | UDF đọc file/env hiện tại | Đưa dependency vào manifest hoặc làm pure |
-| Stream arrivals | Watermark/trigger do processing time | Giữ replay trace/state hoặc xác định mức semantic reproducibility |
+| Current wall clock | `Instant.now()` inside rule filter | Use pinned manifest asOf/cutoff |
+| Randomness | Unseeded `new Random()` | Pin seed/algorithm, or eliminate randomness |
+| Map/Set iteration order | Exporting CSV from `HashMap` iteration | Sort outputs using deterministic comparator |
+| Concurrency | Reducer mutating shared mutable map | Pure functions/collectors/partition ownership |
+| Floating point | Adding `double` in arbitrary order | Use `BigDecimal`/integer minor units where appropriate |
+| External lookups | Querying latest API during replay | Pin snapshots/versions or record responses |
+| Timezone/locale | `LocalDate.now()` using host zone | Pin `ZoneId`/locale and parsing contracts |
+| Null/fallback defaults | Missing price silently coerced to 0 | Version missing-value policies |
+| Approximate algorithms | Random-seed sampling/sketches | Pin seed, library, and merge policy; state tolerances |
+| Sort ties | Sorting solely by timestamp with duplicates | Add deterministic total tie-breaker |
+| Nondeterministic UDFs | UDF reading local files/env vars | Include dependencies in manifest or make pure |
+| Stream arrivals | Processing-time watermarks/triggers | Retain replay traces/state or scope to semantic reproducibility |
 
-### Ví dụ thứ tự cộng `double`
+### Example of `double` Addition Order
 
 ~~~text
 1e16 + (-1e16) + 1  => 1
-1e16 + (1 + -1e16)  => 0 (do làm tròn)
+1e16 + (1 + -1e16)  => 0 (due to rounding)
 ~~~
 
-Với `double`, tính kết hợp toán học của số thực không luôn giữ đúng trong máy tính. Nếu kết quả tài chính yêu cầu số chính xác, dùng `BigDecimal` hoặc số nguyên minor units, quy định scale/rounding và kiểm soát overflow.
+With `double`, real-number associativity does not always hold in hardware. For exact financial figures, use `BigDecimal` or integer minor units with explicit scales, rounding modes, and overflow checks.
 
-### Không trộn “semantic equality” với byte equality
+### Never Confuse Semantic Equality with Byte Equality
 
-Hai output:
+Two outputs:
 
 ~~~text
 VN,200.0
 SG,120.00
 ~~~
 
-và
+and
 
 ~~~text
 SG,120.00
 VN,200.00
 ~~~
 
-có thể cùng ý nghĩa nghiệp vụ **nếu decimal scale/ordering không phải contract**, nhưng bytes khác. Nếu cần byte-identical file, phải sort record theo khóa, canonical decimal/string encoding, newline, header, schema và metadata để hash ổn định.
+can hold identical business meaning **if decimal scale and row order aren't contracted**, yet have different bytes. Byte-identical files require canonical record sorting, decimal/string encoding, newlines, headers, schemas, and metadata for stable hashes.
 
-## 10. Manifest có thể là “recipe” của một lần chạy
+## 10. Manifests as the "Recipe" of a Run
 
-Một run manifest mẫu:
+A sample run manifest:
 
 ~~~yaml
 manifestVersion: "1"
@@ -387,59 +387,59 @@ validation:
   reconciliationPassed: true
 ~~~
 
-**Mỗi field có thể được giải thích:** nếu source version sai, hash không khớp; nếu rule bị đổi, rule digest không khớp; nếu output khác, cần xác định là lỗi, correction được phép hay khác biệt serialization.
+**Every field is explainable:** if the source version is wrong, hashes mismatch; if rules changed, rule digests mismatch; if outputs differ, determine whether it's a bug, authorized correction, or serialization difference.
 
-### Hai trạng thái manifest
+### Two Manifest States
 
-- **Planned/attempt manifest:** ghi trước chạy, chứa những nguồn và rule **dự kiến**, cùng attempt ID; output chưa biết.
-- **Committed/run manifest:** chỉ phát hành sau khi input đã xác minh, xử lý thành công, output/side outputs đã commit; có output hash/count và trạng thái.
+- **Planned/attempt manifest:** written pre-run, holding **intended** sources, rules, and attempt ID; output unknown.
+- **Committed/run manifest:** emitted only after inputs verify, processing finishes, and outputs/side outputs commit; carries output hashes/counts and status.
 
-Không tạo manifest `COMPLETED` khi source chưa chốt hoặc sink chưa commit. Nếu cần kết quả từng phần, phải ghi rõ `PARTIAL`, missing partitions và chính sách sử dụng.
+Never emit a `COMPLETED` manifest while sources remain unfrozen or sinks uncommitted. If partial results are required, mark `PARTIAL` explicitly with missing partitions and usage constraints.
 
-### Tập hợp side outputs
+### Capturing Side Outputs
 
-Một pipeline có nhánh quarantine/DLQ cũng cần version và số lượng bản ghi đã rẽ nhánh. Nếu quy tắc fail/quarantine đổi, số record “được xử lý hợp lệ” có thể khác. Run manifest cần ghi cả **required side output**, không chỉ output thành công.
+Pipelines with quarantine/DLQ branches also need versions and branched record counts. Changing fail/quarantine rules shifts the count of "validly processed" records. Run manifests must record **required side outputs**, not just successful outputs.
 
-## 11. Content digest, integrity và canonical serialization
+## 11. Content Digests, Integrity, and Canonical Serialization
 
-Để xác minh cùng input bytes:
+To verify identical input bytes:
 
-1. Đọc nguồn **theo version** đã định.
-2. Tính SHA-256 trên bytes và so với giá trị đã ghi.
-3. Kiểm tra kích thước và format/schema.
-4. Xác minh **đủ tập file/partition** theo manifest.
-5. Nếu có chunk, kiểm chứng checksum từng chunk và manifest root tương ứng.
+1. Read source **by pinned version**.
+2. Compute SHA-256 over bytes and compare against recorded digests.
+3. Verify byte sizes and format/schemas.
+4. Confirm **complete file/partition coverage** per manifest.
+5. With chunks, verify per-chunk checksums and the corresponding manifest root.
 
-Hash bảo đảm khả năng **phát hiện thay đổi khi có đủ source** theo giả định cryptographic, nhưng không tự nói input đúng nghiệp vụ hoặc manifest không bị giả mạo. Trong hệ cần chống sửa trái phép, cân nhắc **ký số/audit append-only và quyền truy cập** để bảo vệ manifest.
+Hashes detect changes when **sources remain intact** under cryptographic assumptions, yet do not prove inputs are business-valid or manifests weren't tampered with. In tamper-sensitive environments, pair with **digital signatures, append-only audits, and access controls** protecting manifests.
 
-### Chuẩn hóa trước khi hash có đánh đổi
+### Trade-Offs of Normalizing Before Hashing
 
-- Hash raw bytes có thể thấy thay đổi vô nghĩa về xuống dòng/space nếu source đổi format.
-- Hash normalized records giúp so semantic input, nhưng phải pin **normalization rule**.
-- Nếu sắp xếp trước hash, sẽ không còn phát hiện thay đổi **thứ tự nguồn**, điều này có thể sai với event delta.
-- Nếu dùng Map/Set không có thứ tự định nghĩa rồi hash, checksum có thể thay ngẫu nhiên giữa lần chạy.
+- Hashing raw bytes detects harmless newline/whitespace format shifts.
+- Hashing normalized records compares semantic inputs, yet requires pinning **normalization rules**.
+- Sorting before hashing hides changes in **source ordering**, which matters for ordered deltas.
+- Hashing unsorted `Map/Set` iterations produces random checksum changes across runs.
 
-Có thể lưu cả hai: `rawContentSha256` để bảo toàn bytes và `canonicalLogicalDigest` để đối soát ngữ nghĩa, với định nghĩa rõ thứ tự/duplicates.
+Store both if needed: `rawContentSha256` to preserve exact bytes and `canonicalLogicalDigest` for semantic checks, with explicit ordering/duplicate rules.
 
-### Độ dài và phân tách trường
+### Field Lengths and Delimiters
 
-Không nên nối `tenantId + "|" + eventId` rồi hash nếu chuỗi có thể chứa `|`: `("A|B","C")` và `("A","B|C")` có thể tạo cùng chuỗi. Dùng encoding có **length prefix**, schema-defined binary format hoặc canonical JSON với escaping đúng và version định dạng.
+Never concatenate `tenantId + "|" + eventId` for hashing if fields can contain `|`: `("A|B","C")` and `("A","B|C")` yield identical strings. Use **length-prefixed** encoding, schema-defined binary formats, or properly escaped canonical JSON with a format version.
 
-## 12. Java 17: tái chạy snapshot bất biến với rule version được ghim
+## 12. Java 17: Re-Running an Immutable Snapshot with Pinned Rule Versions
 
-Ví dụ độc lập dưới đây dùng **Java 17** để:
+The standalone **Java 17** example below:
 
-- Giữ một danh sách fact bất biến làm snapshot mẫu.
-- Validate dữ liệu và phát hiện trùng `(tenantId,eventId)`.
-- Ghim `ruleSetId` và ngưỡng lọc `minimumAmount`.
-- Tính tổng theo `region` bằng `BigDecimal`.
-- Tính checksum input theo **thứ tự nguồn đã chốt** và encoding có length prefix.
-- Tính checksum quy tắc và output theo thứ tự khóa ổn định.
-- Chạy lại cùng input+rule để so output; đổi rule để thấy khác biệt **có chủ ý**.
+- Holds an immutable list of facts as a sample snapshot.
+- Validates data and catches duplicate `(tenantId,eventId)`.
+- Pins `ruleSetId` and `minimumAmount` filtering thresholds.
+- Sums by `region` using `BigDecimal`.
+- Computes an input checksum in **frozen source order** using length-prefixed encoding.
+- Computes rule and output checksums using deterministic key sorting.
+- Re-runs identical input+rule to compare outputs; switches rules to show **intentional** differences.
 
-**Giới hạn của demo:** nguồn nằm trong List, không phải immutable object storage; không có DB, checkpoint hoặc sink bền vững. Nó minh họa **hợp đồng tính quyết định và provenance** trong một JVM, không phải exactly-once end-to-end.
+**Demo limits:** the source sits in a `List`, not immutable object storage; there is no DB, checkpoint, or durable sink. It illustrates **determinism and provenance contracts** within one JVM, not end-to-end exactly-once.
 
-Lưu thành `ReproducibleBatchDemo.java`:
+Save as `ReproducibleBatchDemo.java`:
 
 ~~~java
 import java.math.BigDecimal;
@@ -510,7 +510,7 @@ public final class ReproducibleBatchDemo {
             Map<String, BigDecimal> byRegion,
             String outputSha256) {}
 
-    // Không nối chuỗi bằng dấu phân cách mơ hồ.
+    // Avoid ambiguous delimiter-based string concatenation.
     static void hashText(MessageDigest digest, String value) {
         byte[] encoded = value.getBytes(StandardCharsets.UTF_8);
         digest.update(ByteBuffer.allocate(4)
@@ -533,8 +533,8 @@ public final class ReproducibleBatchDemo {
     }
 
     static String decimal(BigDecimal value) {
-        // Canonical nội bộ của ví dụ; business thực có thể
-        // yêu cầu currency scale và rounding policy riêng.
+        // Internal canonical form for the demo; real domains may
+        // require explicit currency scales and rounding policies.
         return value.stripTrailingZeros().toPlainString();
     }
 
@@ -543,7 +543,7 @@ public final class ReproducibleBatchDemo {
         hashText(digest, "FACTS-V1-ORDERED");
         hashText(digest, String.valueOf(snapshot.facts().size()));
 
-        // Thứ tự List là một phần input contract của ví dụ.
+        // List order is part of the example's input contract.
         for (Fact fact : snapshot.facts()) {
             hashText(digest, fact.tenantId());
             hashText(digest, fact.eventId());
@@ -577,8 +577,8 @@ public final class ReproducibleBatchDemo {
     }
 
     static Report evaluate(Snapshot snapshot, RuleSet rule) {
-        // Kiểm tra toàn bộ input TRƯỚC khi lọc;
-        // tránh duplicate bị che bởi filter mới.
+        // Validate entire input BEFORE filtering;
+        // prevents new filters from hiding duplicates.
         Set<EventKey> seen = new HashSet<>();
         for (Fact fact : snapshot.facts()) {
             if (!seen.add(
@@ -653,7 +653,7 @@ public final class ReproducibleBatchDemo {
 }
 ~~~
 
-Output có ý nghĩa:
+Expected meaningful output:
 
 ~~~text
 REPLAY_MATCH=true
@@ -663,71 +663,71 @@ SAME_INPUT=true
 SAME_RULE=false
 ~~~
 
-Nếu giữ cùng rule và snapshot, cả `inputSha256`, `ruleSha256` và `outputSha256` phải giống nhau trong phạm vi canonicalization của chương trình. Khi đổi v1→v2, **input không đổi** nhưng **rule digest** và output thay đổi — đây là một **restatement có kiểm soát**, không phải pipeline tự nhiên mất tính quyết định.
+Holding the same rules and snapshot keeps `inputSha256`, `ruleSha256`, and `outputSha256` identical within the program's canonicalization scope. Switching v1→v2 leaves **input unchanged** while changing **rule digest** and outputs—an **intentional restatement**, not spontaneous non-determinism.
 
-### Những điều ví dụ chưa làm
+### What This Example Does Not Yet Cover
 
-- Không tự xác minh bytes của nguồn trên filesystem; `Snapshot.id` là tên do code cung cấp.
-- Không có reference temporal lookup; khi thêm join cần pin snapshot/historical policy.
-- Không lưu code artifact digest hay effective config từ môi trường thật.
-- Không xử lý input chia partition, late events, watermark và checkpoint.
-- Không chống thay đổi nguồn giữa hai lần load; chỉ minh họa dùng một List bất biến trong một lần chạy.
-- `BigDecimal` được canonicalize qua `stripTrailingZeros`; nếu scale là nghĩa nghiệp vụ bắt buộc, phải đổi canonical policy.
-- Nếu cần byte-identical file, cần thêm quy tắc sort rows, serialize, encoding, newline và metadata.
-- Không gửi output ra sink nên không chứng minh idempotent commit.
-- `Map.copyOf` không hứa iteration order; hàm output checksum **sort bằng `TreeMap`** trước khi hash.
-- Kiểm tra duplicate theo `(tenantId,eventId)` chỉ là một hợp đồng mẫu; nguồn khác có thể dùng event ID toàn cục hoặc versioned events.
+- Does not independently verify source bytes on a filesystem; `Snapshot.id` is code-supplied.
+- Lacks temporal reference lookups; adding joins requires pinning snapshot/historical policies.
+- Omits real code artifact digests and effective configs from production environments.
+- Omits partitioned inputs, late events, watermarks, and checkpoints.
+- Does not guard against source mutation between two loads; relies on one immutable `List` within a single run.
+- `BigDecimal` canonicalizes via `stripTrailingZeros`; if scale carries business meaning, switch canonical policies.
+- Byte-identical files require adding row sorting, serialization, encoding, newline, and metadata rules.
+- Writes no output to a sink, so idempotent commits aren't demonstrated here.
+- `Map.copyOf` makes no iteration-order guarantee; output hashing **sorts with `TreeMap`** beforehand.
+- Dedup by `(tenantId,eventId)` is one sample contract; other sources use global event IDs or versioned events.
 
-## 13. Tái chạy batch: từ run manifest đến kết quả đối soát
+## 13. Re-Running Batch: From Run Manifest to Reconciliation
 
-Một quy trình tái tính đáng tin cậy nên có **hai nhánh khác nhau**: tính toán trong môi trường kiểm chứng và công bố kết quả cho người dùng.
+A reliable recomputation workflow splits into **two separate branches**: computing inside a verification sandbox and publishing results to readers.
 
 ~~~mermaid
 flowchart TD
-    A[Chọn run đã commit] --> B[Đọc immutable run manifest]
-    B --> C[Kiểm tra còn đủ input + reference + rule + code]
+    A[Select committed run] --> B[Read immutable run manifest]
+    B --> C[Verify input + reference + rule + code availability]
     C --> D[Pin snapshot / artifact / effective config]
-    D --> E[Đọc dữ liệu và xác minh hash/record count]
-    E --> F[Chạy processing trong staging cô lập]
-    F --> G[So semantic/byte outputs + side outputs]
-    G --> H{Đúng hợp đồng?}
-    H -->|Khớp| I[Lưu verification report]
-    H -->|Sai| J[Lưu diff + điều tra]
-    I --> K{Có yêu cầu publish?}
-    K -->|Không| L[Giữ nguyên output production]
-    K -->|Có| M[Approval/policy + atomic publish version mới]
+    D --> E[Read data and verify hashes/record counts]
+    E --> F[Execute processing in isolated staging]
+    F --> G[Compare semantic/byte outputs + side outputs]
+    G --> H{Matches contract?}
+    H -->|Matches| I[Save verification report]
+    H -->|Differs| J[Save diff + investigate]
+    I --> K{Publication requested?}
+    K -->|No| L[Keep existing production output]
+    K -->|Yes| M[Approval/policy + atomic publish new version]
 ~~~
 
-### Quy trình từng bước
+### Step-by-Step Workflow
 
-1. **Tìm đúng run:** chọn `runId`, `manifestVersion` và trạng thái đã commit. Không chọn “bản báo cáo mới nhất” theo tên file tùy ý.
-2. **Kiểm tra tiền điều kiện:** mọi input object versions và schema/decoder artifact còn truy cập được; reference snapshots/rule artifacts không bị sửa tại chỗ.
-3. **Xác minh nguồn:** đọc theo danh sách và thứ tự trong manifest, tính checksum, kiểm tra size/count, phát hiện thiếu/thừa file và duplicate source ranges.
-4. **Dựng môi trường tương thích:** cố định image/code digest, effective config, timezone, locale, numeric and output contracts.
-5. **Tái xử lý tách biệt:** không ghi vào sink nghiệp vụ đang live; ghi vào staging namespace mới theo `replayRunId`.
-6. **Đối soát nhiều lớp:** số input, hợp lệ/quarantine/duplicate, tổng từng nhóm, state version, final output và hash.
-7. **Ghi kết quả xác minh:** `REPLAY_MATCHED`, `SEMANTIC_MATCHED_WITH_FORMAT_DIFF` hoặc `REPLAY_MISMATCH`, kèm manifest của chính lần replay.
-8. **Nếu cần điều chỉnh:** công bố revision mới theo chính sách, không overwrite âm thầm hoặc gọi lại API có side effect thiếu idempotency.
+1. **Locate the exact run:** pick `runId`, `manifestVersion`, and committed status—never grab "latest report" by arbitrary filenames.
+2. **Check prerequisites:** verify all input object versions and schema/decoder artifacts remain readable, and reference snapshots/rule artifacts weren't mutated in place.
+3. **Verify sources:** read by manifest file list and order, compute checksums, verify sizes/counts, and catch missing/extra files or overlapping source ranges.
+4. **Reconstruct compatible environment:** pin image/code digest, effective config, timezone, locale, numeric, and output contracts.
+5. **Reprocess in isolation:** never write to live production sinks; write to a separate staging namespace under `replayRunId`.
+6. **Reconcile across layers:** input counts, valid/quarantined/duplicate counts, per-group sums, state versions, final outputs, and hashes.
+7. **Record verification status:** `REPLAY_MATCHED`, `SEMANTIC_MATCHED_WITH_FORMAT_DIFF`, or `REPLAY_MISMATCH`, along with the replay's own manifest.
+8. **If adjustments are needed:** publish a new revision per policy rather than silently overwriting or re-invoking non-idempotent side-effect APIs.
 
-### Cần lưu cả “tại sao một fact bị loại”
+### Also Record "Why a Fact Was Excluded"
 
-Một sự kiện không có trong output có thể do:
+An event missing from outputs may have been:
 
-- Không có trong source snapshot;
-- bị lọc theo `minimumAmount`;
-- bị dedup với một event có ID trùng;
-- parse/schema không hợp lệ;
-- thiếu reference nên PENDING/UNMATCHED;
-- đến muộn quá horizon;
-- bị routing/quarantine bởi một rule khác.
+- Absent from the source snapshot;
+- Filtered out by `minimumAmount`;
+- Deduplicated against an existing ID;
+- Invalid during parse/schema checks;
+- Missing a reference, landing in PENDING/UNMATCHED;
+- Too late past the horizon;
+- Routed/quarantined by another rule.
 
-Vì vậy khi điều tra, chỉ so checksum của file tổng cuối **không đủ**. Cần số lượng và lý do theo stage, version policy, và khả năng truy vết một fact logic qua các nhánh.
+Thus during investigations, checking only the final summary file's checksum is **insufficient**. Track per-stage counts and reasons, policy versions, and lineage tracing any logical fact across branches.
 
-## 14. Streaming replay: snapshot trạng thái và source-range vector
+## 14. Streaming Replay: State Snapshots and Source-Range Vectors
 
-Trong stream liên tục, một công việc có thể không bao giờ “kết thúc”. Muốn tái hiện một khoảng hữu hạn phải định nghĩa **ranh giới bắt đầu, ranh giới kết thúc và trạng thái ở biên**.
+In continuous streams, jobs may never "end." Reproducing a finite interval requires defining **start bounds, end bounds, and boundary state**.
 
-Một checkpoint của một processor stateful có thể bao gồm:
+A stateful processor's checkpoint might hold:
 
 ~~~text
 Checkpoint C-42:
@@ -745,29 +745,29 @@ Replay to C-43:
   reference changes up to LSN-95
 ~~~
 
-Nếu chọn khởi động lại từ checkpoint C-42, phải khôi phục **đúng state tương ứng**, không khôi phục state mới từ C-43 trong khi đọc lại offset cũ mà không có cơ chế được định nghĩa. Ngược lại, muốn tái tính từ **đầu lịch sử**, có thể dựng lại state từ input đầy đủ và rule version, nhưng chi phí rất lớn.
+When restarting from checkpoint C-42, restore **its exact matching state**, never pairing newer state from C-43 with older offsets without an explicit protocol. Recomputing from **the beginning of history** rebuilds state from full inputs and rule versions, at much higher cost.
 
-### Checkpoint không phải archive replay vĩnh viễn
+### Checkpoints Are Not Permanent Replay Archives
 
-Một checkpoint phục vụ **khôi phục gần hiện tại** có thể bị thay thế/xóa theo retention. Một source log cũng có thể được compacted hoặc xóa event cũ. Nếu muốn replay một năm sau, cần một **replay archive** theo chính sách lưu trữ lâu dài, không suy rằng checkpoint hoặc consumer offset bảo đảm dữ liệu còn tồn tại.
+Checkpoints meant for **near-term recovery** may expire or rotate under retention. Source logs can also compact or purge old events. Replaying a year later requires a **replay archive** under long-term retention policies rather than assuming checkpoints or consumer offsets preserve source data forever.
 
-Đặc biệt với CDC, một compacted topic hiện tại có thể tái dựng **latest state** nhưng không giữ mọi phiên bản giá lịch sử; không đủ để tái hiện temporal join có sửa hồi tố.
+Especially with CDC, a compacted topic reconstructs **latest state** yet discards historical price revisions, making it insufficient to reproduce temporal joins with retroactive edits.
 
-### Chọn semantic replay
+### Choose Replay Semantics Explicitly
 
-- **Recovery replay:** lặp lại records chưa commit sau crash, giữ logical output tương đương; idempotency tại sink.
-- **Audit replay:** dựng bản kết quả đã chốt theo rule/reference/source snapshot cũ.
-- **Reprocessing with new rules:** dùng cùng input nhưng phiên bản mới, ghi output mới và diff với bản cũ.
-- **Historical correction:** kết hợp late events/ref updates được phép, phát retraction/upsert hoặc restatement.
-- **Forensic trace replay:** cần mô phỏng thứ tự xử lý/side effects nhằm tái hiện lỗi đua; đầu vào + rule chưa chắc đủ nếu không giữ trace interleaving.
+- **Recovery replay:** re-runs uncommitted records after crashes, keeping logical output equivalent via sink idempotency.
+- **Audit replay:** reproduces frozen results under historical rules, references, and source snapshots.
+- **Reprocessing with new rules:** runs the same inputs under a newer version, writing new outputs and diffing against old ones.
+- **Historical correction:** incorporates authorized late events/reference edits, emitting retractions/upserts or restatements.
+- **Forensic trace replay:** reproduces execution order/side effects to diagnose race conditions; inputs + rules alone often fail without recorded interleaving traces.
 
-Không gọi các chế độ này cùng một tên “chạy lại” rồi kỳ vọng kết quả luôn giống nhau.
+Never lump all these modes under "rerun" and expect identical outputs across all of them.
 
-## 15. Java 17: kiểm tra tập offset-range theo partition
+## 15. Java 17: Validating Per-Partition Offset-Range Sets
 
-Ví dụ `OffsetRangeManifestDemo.java` minh họa cách mô tả khoảng input **theo từng topic/partition**, kiểm tra các range hợp lệ và tạo biểu diễn ổn định cho manifest.
+`OffsetRangeManifestDemo.java` illustrates representing **per-topic/partition** input intervals, validating range bounds, and producing deterministic manifest output.
 
-Đây là **ví dụ cho metadata**; không tự đọc broker và không dùng range arithmetic để tính chính xác số records trong log bị compacted.
+This is a **metadata example**; it reads no broker directly and does not infer exact record counts from range math on compacted logs.
 
 ~~~java
 import java.util.Comparator;
@@ -844,7 +844,7 @@ public final class OffsetRangeManifestDemo {
 }
 ~~~
 
-Output minh họa ổn định:
+Deterministic output:
 
 ~~~text
 orders/P0: [100,180)
@@ -853,187 +853,187 @@ orders/P2: [300,340)
 RANGE_COUNT=3
 ~~~
 
-**Không suy record count bằng cách cộng `endNextOffset-startOffset`** trong mọi nguồn: offsets là vị trí log, không phải ID liên tục của business events. Ngoài range cần ghi source cluster/instance, isolation level, consumer-group semantics, topic identity và schema version. Với nhiều ranges cho cùng partition ở các giai đoạn khác nhau, phải xác định chính sách gộp/overlap thay vì dùng ví dụ đơn giản này.
+**Never deduce record counts via `endNextOffset - startOffset`** across arbitrary sources: offsets are log positions, not contiguous business-event counters. Also record source cluster/instance, isolation level, consumer-group semantics, topic identity, and schema version. When one partition spans multiple disjoint intervals across stages, enforce explicit merge/overlap rules instead of this simple single-range model.
 
-## 16. Rule evolution và schema evolution phải được quản trị tách biệt
+## 16. Separate Governance for Rule Evolution and Schema Evolution
 
-Giả sử input từ version schema v1 có field:
+Suppose schema v1 inputs carry:
 
 ~~~json
 {"eventId":"E1","amount":"200.00","currency":"USD"}
 ~~~
 
-Schema v2 đổi thành:
+Schema v2 changes to:
 
 ~~~json
 {"id":"E1","amountMinorUnits":20000,"currency":"USD"}
 ~~~
 
-Nếu replay bằng **decoder chỉ hiểu v2**, event cũ có thể bị đọc sai hoặc bị loại. Quy tắc lọc `amount >= 100` cũng có thể sai đơn vị nếu parser lấy `20000` mà coi là major units.
+Replaying with a **v2-only decoder** misreads or drops old events. Filtering `amount >= 100` also mis-scales if a parser reads `20000` as major units.
 
-### Cần pin schema và decoder/adapter
+### Pin Schemas and Decoders/Adapters
 
-- Schema ID hoặc immutable schema content.
-- Encoding, charset, decimal/currency units, nullable fields và default semantics.
-- Version của parser/normalizer/migration function.
-- Những field được bỏ/đổi tên và cách giữ unknown fields.
-- Event key schema và stable partitioning serialization.
-- Validation policy: reject/quarantine/migrate tại thời điểm nào?
+- Schema ID or immutable schema definition.
+- Encoding, charset, decimal/currency units, nullable fields, and default semantics.
+- Version of parser/normalizer/migration functions.
+- Dropped/renamed fields and retention of unknown fields.
+- Event key schemas and deterministic partitioning serialization.
+- Validation policy: when to reject, quarantine, or migrate?
 
-Một chiến lược là dựng **canonical logical event** phiên bản ổn định từ raw bytes và parser có version. Nhưng nếu chỉ lưu canonical event, có thể không tái hiện được một bug parser trong quá khứ. Nếu cần forensic/audit, có thể giữ cả **raw source snapshot** lẫn **normalized snapshot** theo retention phù hợp.
+One approach builds versioned **canonical logical events** from raw bytes via versioned parsers. Yet keeping only canonical events can prevent reproducing a historical parser bug. For forensic/audit needs, retain both **raw source snapshots** and **normalized snapshots** per retention policies.
 
-### Quy tắc cũ trên schema mới không luôn tương đương
+### Old Rules on New Schemas Are Not Always Equivalent
 
-Ngay cả khi chương trình compile, ý nghĩa có thể đổi khi:
+Even if code compiles cleanly, semantics shift when:
 
-- Trường tiền chuyển từ double sang BigDecimal;
-- timestamp chuyển từ local time sang UTC;
-- null trước đây được coi là “không có” nhưng schema mới gán default;
-- giới hạn độ dài/Unicode normalization thay đổi;
-- composite key có thêm tenant ID;
-- enum mới khiến rule cũ rơi vào default branch.
+- Money fields switch from `double` to `BigDecimal`;
+- Timestamps shift from local time to UTC;
+- Nulls once meant "absent" yet the new schema supplies defaults;
+- Length caps or Unicode normalization rules change;
+- Composite keys add a tenant ID;
+- New enum variants fall into old rules' default branches.
 
-Khi đổi schema/rule, chạy **golden datasets** qua phiên bản cũ và mới, ghi expected differences thay vì chỉ nhìn compiler có báo lỗi không.
+Across schema/rule updates, run **golden datasets** through old and new versions, recording expected differences rather than checking only for compile errors.
 
-## 17. External API và biến động dữ liệu tham chiếu
+## 17. External APIs and Volatile Reference Data
 
-Một phép lookup trực tiếp tới endpoint `GET /rates/latest` không đủ để tái hiện:
+Direct lookups to `GET /rates/latest` break reproducibility:
 
 ~~~text
-11:00: API trả USD/VND = 25.200
-11:10: API trả USD/VND = 25.250
-Replay hôm sau: API trả 25.300
+11:00: API returns USD/VND = 25,200
+11:10: API returns USD/VND = 25,250
+Next-day replay: API returns 25,300
 ~~~
 
-Cùng fact, cùng application code vẫn có thể tạo tổng khác.
+Identical facts and identical code produce different totals.
 
-Các lựa chọn:
+Options:
 
-| Nhu cầu | Cách đáp ứng |
+| Requirement | Solution |
 |---|---|
-| Reproduce y hệt report cũ | Pin tỷ giá/reference snapshot ID được lưu |
-| Dùng lịch sử tại event time | Lookup versioned by valid time, có lưu lịch sử |
-| As-known-at cutoff | Bitemporal reference/commit-version snapshot |
-| API không hỗ trợ lịch sử | Lưu response có provenance và quyền sử dụng phù hợp |
-| API chỉ có “latest” | Chỉ hứa current-at-processing-time, không hứa replay lịch sử |
-| API lỗi khi chạy lại | Không tự biến missing/timeout thành giá 0 hoặc dữ liệu mới |
+| Reproduce old report identically | Pin stored FX/reference snapshot ID |
+| Use history as of event time | Versioned valid-time lookup with retained history |
+| As-known-at cutoff | Bitemporal reference / commit-version snapshot |
+| API provides no history | Store responses with provenance and permitted usage rights |
+| API offers only "latest" | Promise only current-at-processing-time, not historical replay |
+| API errors during rerun | Never turn missing/timeouts into 0 or silently fall back to newer values |
 
-Nếu dùng cache, ghi cache/reference version thực sự được dùng khi output đòi historical replay. Cache TTL không chứng minh một phiên bản nguồn đã được chốt; worker khác nhau có thể nhìn các snapshot khác.
+When caching, record the actual cache/reference version used if outputs require historical replay. Cache TTLs do not freeze source versions; different workers can observe different snapshots.
 
-### Quy tắc được triển khai qua feature flag
+### Rules Deployed via Feature Flags
 
-Nếu một feature flag thay đổi giữa batch mà manifest chỉ ghi “flag enabled vào cuối run”, sẽ không thể tái hiện những fact đã xử lý khi flag còn disabled. Có thể:
+If a feature flag flips mid-batch and the manifest records only "flag enabled at end of run," facts handled while disabled cannot be reproduced. Either:
 
-- **Pin effective configuration cho cả run**; hoặc
-- Ghi **version/decision provenance theo fact** khi hợp đồng cho phép config thay đổi online.
+- **Pin effective configuration for the entire run**; or
+- Record **per-fact decision versions/provenance** when contracts permit dynamic online config changes.
 
-Giữ một Git commit hash không ghi lại quyết định của remote feature flag là chưa đủ.
+Saving a Git commit hash without capturing remote feature-flag evaluations is insufficient.
 
-## 18. Timestamp, timezone, cửa sổ và late events
+## 18. Timestamps, Timezones, Windows, and Late Events
 
-Một sự kiện có thể chứa:
+An event may carry:
 
 ~~~text
-occurredAt = 2026-11-15T23:59:30Z
-ingestedAt = 2026-11-16T00:01:00Z
+occurredAt  = 2026-11-15T23:59:30Z
+ingestedAt  = 2026-11-16T00:01:00Z
 processedAt = 2026-11-16T00:01:20Z
 ~~~
 
-Nếu báo cáo nhóm theo ngày UTC, event thuộc **15/11**; nếu theo giờ Việt Nam (UTC+7), event thuộc **16/11**. Hai kết quả có thể đều đúng dưới hai chính sách khác nhau.
+Grouped by UTC date, it falls on **Nov 15**; by Vietnam time (UTC+7), **Nov 16**. Both results are accurate under their respective policies.
 
-Cần lưu:
+Persist:
 
-- `ZoneId` nghiệp vụ và calendar/version nếu cần.
-- Dùng event time hay ingestion/processing time để gán ngày/window?
-- Window type: tumbling, sliding, session; duration, offset, start/end convention.
-- Allowed lateness/horizon và waterfall/watermark trigger policy.
-- Khi late record tới sau publish: drop có audit, side output, upsert/retraction hay bản báo cáo điều chỉnh?
-- Cutoff của input snapshot và **thời điểm hệ thống biết reference**.
+- Business `ZoneId` and calendar/version if applicable.
+- Whether event time, ingestion time, or processing time drives date/window assignment.
+- Window type (tumbling, sliding, session), duration, offset, and start/end bounds.
+- Allowed lateness/horizon and watermark trigger policies.
+- Late-arrival handling after publish: audited drop, side output, upsert/retraction, or adjustment report?
+- Input snapshot cutoff and **when the system learned references**.
 
-Một replay byte-for-byte có thể cần giữ cả thứ tự các trigger/timers nếu output bao gồm các bản cập nhật tạm thời của streaming; chỉ giữ **final aggregate semantic state** có thể ít ràng buộc hơn.
+Byte-for-byte streaming replay may also require preserving trigger/timer firing orders when outputs include provisional updates; **final aggregate semantic reproducibility** has fewer constraints.
 
-### “Window đã final” không đồng nghĩa lịch sử bất biến tuyệt đối
+### "Finalized Window" Does Not Mean Immutable Forever
 
-Một watermark chỉ là cam kết theo **chính sách quan sát thời gian và độ trễ**, không chứng minh sẽ không có backfill hay bản sửa reference trong tương lai. Nếu nguồn cho phép correction 30 ngày, retention và manifest phải nêu rõ việc tính lại sau cửa sổ đã công bố được quản lý như thế nào.
+Watermarks commit only under **observed time and lateness policies**, never proving zero future backfills or reference corrections. If sources allow 30-day corrections, retention and manifests must document how post-publish recomputations are managed.
 
-## 19. Output versioning và atomic publish để replay không phá dữ liệu live
+## 19. Output Versioning and Atomic Publication Protect Live Data During Replay
 
-Một rủi ro nghiêm trọng: người vận hành chạy lại report cũ nhưng pipeline **ghi trực tiếp vào bảng tổng đang phục vụ production**.
+A severe operational hazard: running a historical replay that **writes directly into live production summary tables**.
 
 ~~~text
-Production report v1 (đã chốt)
+Production report v1 (finalized)
       |
-      +-- Replay job ghi DELETE + INSERT trực tiếp
+      +-- Replay job executes DELETE + INSERT directly
                 |
-                +-- job lỗi giữa chừng
-                      -> người dùng nhìn dữ liệu thiếu/trộn version
+                +-- job fails mid-way
+                      -> users observe partial or mixed-version data
 ~~~
 
-Nên tách **compute** và **publication**:
+Separate **compute** from **publication**:
 
-1. Gán `replayRunId` riêng; không dùng lại cùng job attempt ID.
-2. Đọc immutable source và pinned rule/reference.
-3. Ghi output vào **staging** có namespace riêng.
-4. Đối soát count, sums, checksum, side outputs và manifest.
-5. Đánh dấu staging ready; công bố **atomic theo khả năng storage**, ví dụ đổi pointer tới snapshot đã commit.
-6. Nếu cần thay report, lưu bản cũ và tạo revision/new commit ID có lineage.
-7. Retry publish phải idempotent; không tăng bản báo cáo mới vô hạn chỉ vì ACK thất lạc.
+1. Assign a distinct `replayRunId`; never reuse old job attempt IDs.
+2. Read immutable sources and pinned rules/references.
+3. Write outputs to an isolated **staging** namespace.
+4. Reconcile counts, sums, checksums, side outputs, and manifests.
+5. Mark staging ready; publish **atomically per storage capabilities**, e.g., flipping a pointer to the committed snapshot.
+6. When replacing reports, retain old versions and create a new revision/commit ID with lineage.
+7. Make publish retries idempotent; never spawn endless new report versions due to lost ACKs.
 
-### Các kiểu sink khác nhau
+### Different Sink Types
 
-| Sink | Hướng xử lý replay |
+| Sink | Replay Handling |
 |---|---|
-| File/object store | Ghi vào prefix/version mới; commit manifest/pointer sau khi đủ files |
-| Database upsert | Khóa `(reportId,revision,groupKey)` và transactional/conditional writes |
-| Append-only changelog | Event correction có stable ID, sequence và semantics retract/add |
-| External payment/notification API | Tách replay analytics khỏi side effects, idempotency key và kiểm soát quyền |
-| Streaming dashboard | Upsert current state và giữ audit revision cho mỗi correction |
+| File/object store | Write under new prefix/version; commit manifest/pointer once all files complete |
+| Database upsert | Key by `(reportId,revision,groupKey)` with transactional/conditional writes |
+| Append-only changelog | Correction events with stable IDs, sequences, and retract/add semantics |
+| External payment/notification API | Isolate analytical replays from side effects; enforce idempotency keys and permissions |
+| Streaming dashboard | Upsert current state while retaining audit revisions per correction |
 
-Gọi một transaction theo từng record **không** có nghĩa toàn bộ report được publish atomically. Phải xác định mức atomicity theo **bản kết quả logic**.
+Per-record transactions **do not** make an entire multi-row report atomic. Define atomicity at **the logical result granularity**.
 
-## 20. Crash matrix: đúng thứ tự nhưng vẫn cần idempotency
+## 20. Crash Matrix: Right Ordering Still Needs Idempotency
 
-| Thời điểm lỗi | Nguy cơ | Phòng tránh |
+| Failure Timing | Risk | Prevention |
 |---|---|---|
-| Source đã đọc, chưa ghi staging | Replay từ vị trí an toàn | Không commit source quá sớm |
-| Một nửa output staging đã viết | Publish thiếu | Manifest staging + atomic finalize |
-| Sink đã commit, checkpoint chưa commit | Replay ghi trùng | Idempotent output key/revision/transaction |
-| Checkpoint tiến, sink chưa commit | Bỏ mất output | Coordinated checkpoint/commit protocol |
-| Quarantine cần ghi nhưng ghi lỗi | Bỏ record sai không có audit | Required side-output commit theo hợp đồng |
-| Rule artifact bị thay trong run | Một report có hai logic | Pin effective config/artifact trước chạy |
-| Reference CDC đến trễ | Join khác khi replay | Snapshot/history version, correction policy |
-| Worker rebalance | Hai worker cùng ghi | Fencing/generation và restore state |
-| Retention source đã hết | Không có bytes cần tái tính | Archive/backfill hoặc báo không thể replay |
-| Manifest ghi `COMPLETED` sớm | Báo thành công giả | Chỉ finalize sau sink + validation commit |
+| Source read, before staging write | Replay from safe position | Never commit source early |
+| Half of staging outputs written | Incomplete publication | Staging manifests + atomic finalization |
+| Sink committed, checkpoint uncommitted | Replay writes duplicates | Idempotent output keys/revisions/transactions |
+| Checkpoint advanced, sink uncommitted | Dropped outputs | Coordinated checkpoint/commit protocols |
+| Quarantine write fails | Bad records dropped unaudited | Contract-mandated side-output commits |
+| Rule artifact mutated mid-run | One report mixes two logic sets | Pin effective config/artifacts pre-run |
+| Reference CDC lags | Joins diverge on replay | Versioned snapshots/history, correction policies |
+| Worker rebalance | Dual workers write concurrently | Fencing/generations and state restoration |
+| Source retention expired | Missing bytes to recompute | Archives/backfills or report unavailable |
+| Manifest marked `COMPLETED` early | False completion | Finalize only after sink + validation commits |
 
-**“Exactly-once processing” phải được định nghĩa theo phạm vi:** một broker có thể bảo đảm transaction bên trong broker, nhưng không tự khiến mọi API/DB ngoài trở thành atomic. Tính tái hiện output và tính idempotent side effects là **hai vấn đề riêng** cần giải cùng nhau.
+**"Exactly-once processing" must be scoped:** a broker may guarantee internal broker transactions without making external APIs/DBs atomic. Output reproducibility and idempotent side effects are **two separate problems** to solve together.
 
-## 21. Đối soát theo nhiều tầng để tìm nguồn sai khác
+## 21. Multi-Layer Reconciliation to Locate Discrepancies
 
-Với batch hữu hạn, một bảng đối soát minh họa:
+For a finite batch, an illustrative reconciliation table:
 
 ~~~text
-INPUT PHYSICAL RECORDS:              10.000
-  parse_invalid:                       100
-  parsed_valid:                       9.900
+INPUT PHYSICAL RECORDS:              10,000
+  parse_invalid:                        100
+  parsed_valid:                       9,900
 
 VALID PARSED RECORDS:
-  logical_duplicate:                    40
-  unique_valid:                        9.860
+  logical_duplicate:                     40
+  unique_valid:                       9,860
 
 UNIQUE VALID:
-  accepted_by_rule:                   9.000
+  accepted_by_rule:                   9,000
   filtered_by_rule:                     800
-  pending_or_quarantined_reference:       60
+  pending_or_quarantined_reference:      60
 
 AGGREGATED OUTPUT:
-  current_contribution_facts:         9.000
+  current_contribution_facts:         9,000
   group_count:                           12
 ~~~
 
-Bảng chỉ minh họa các trạng thái **được phân loại loại trừ nhau** ở một checkpoint. Nếu policy cho phép một fact **PENDING** rồi sau đó thành MATCHED, không được cộng hai lần nó khi đối soát snapshot hiện hành.
+This table illustrates **mutually exclusive** states at a single checkpoint. If policy lets a `PENDING` fact later become `MATCHED`, never double-count it when reconciling the current snapshot.
 
-### Những bất biến quan trọng
+### Key Invariants
 
 ~~~text
 inputPhysicalRecords =
@@ -1049,53 +1049,53 @@ finalAggregate(group) =
     SUM(currentContribution(uniqueEventId, group))
 ~~~
 
-Các đẳng thức cần được thiết kế theo **chính sách nghiệp vụ cụ thể**: chẳng hạn explode một order thành nhiều line items sẽ thay đổi grain và output count; không thể đòi số records sau `flatMap` bằng số order đầu vào.
+Adjust invariants to match **exact business rules**: for example, exploding one order into multiple line items alters grain and output counts; you cannot expect post-`flatMap` row counts to match input order counts.
 
-### So sánh theo mức
+### Layer-by-Layer Comparison
 
-1. **Source integrity:** bytes/digests, snapshot versions, tập files/ranges.
-2. **Schema:** record count, parse failures, null/invalid distributions.
-3. **Logic:** accepted/filtered/dedup/conflict per reason.
-4. **Reference:** matched/unmatched, version/as-of consistency.
-5. **Aggregate:** totals/min/max/count, group-key universe.
-6. **Output:** normalized rows, serial order, hash, revision/commit ID.
-7. **Side effects:** các bản correction/quarantine đã commit hợp lệ.
+1. **Source integrity:** bytes/digests, snapshot versions, file/range sets.
+2. **Schema:** record counts, parse failures, null/invalid distributions.
+3. **Logic:** accepted/filtered/dedup/conflict counts per reason.
+4. **References:** matched/unmatched counts, version/as-of consistency.
+5. **Aggregates:** totals/min/max/counts, group-key universe.
+6. **Outputs:** normalized rows, serialization order, hashes, revision/commit IDs.
+7. **Side effects:** validly committed corrections and quarantine entries.
 
-Khi output khác, việc kiểm tra từ tầng nguồn xuống dần giúp khoanh vùng thay vì tùy tiện tăng retry hoặc bỏ qua sai khác.
+When outputs diverge, walking down from the source layer localizes faults cleanly instead of blindly adding retries or ignoring diffs.
 
-## 22. Lưu trữ, vòng đời và hạn chế quyền truy cập
+## 22. Retention, Lifecycles, and Access Restrictions
 
-Giữ nguồn để tái hiện **không** đồng nghĩa được phép giữ mọi thông tin vĩnh viễn.
+Keeping inputs for reproducibility **does not** permit storing all data forever.
 
-Một chính sách retention phải cân bằng:
+Retention policies must balance:
 
-- **Thời hạn cần kiểm toán/replay:** có phải dựng lại báo cáo tháng trước hay năm trước?
-- **Nguồn có thể xóa:** log broker, database time travel, object lifecycle.
-- **Dữ liệu cá nhân/nhạy cảm:** quyền truy cập, mục đích xử lý, xóa theo yêu cầu và quy định.
-- **Encryption và key management:** lưu ở đâu, ai có thể giải mã/khôi phục?
-- **Chi phí:** raw payload lớn, storage tiering, dedup object, compression.
-- **Khả năng khôi phục:** có kiểm tra định kỳ rằng archive thật sự đọc và giải mã được không?
-- **Phụ thuộc rule/reference:** giữ input mà xóa rule artifact hoặc giá lịch sử vẫn không replay đủ.
-- **Quyền công bố lại:** code hoặc policy cũ có thể bị vô hiệu vì yêu cầu tuân thủ.
+- **Audit/replay window:** must last month's or last year's reports rebuild?
+- **Source purge schedules:** broker logs, DB time travel, object lifecycles.
+- **Personal/sensitive data:** access rights, processing purpose, erasure requests, and regulations.
+- **Encryption and key management:** storage location, who can decrypt/restore?
+- **Cost:** large raw payloads, storage tiering, object dedup, compression.
+- **Restore drills:** do periodic checks prove archives actually read and decrypt?
+- **Rule/reference dependencies:** retaining inputs while deleting rule artifacts or historical price books still blocks replay.
+- **Re-publication authority:** old code or policies may be disallowed under compliance changes.
 
-### Một chính sách có thể phân tầng
+### Tiered Storage Strategy
 
-| Tầng | Ví dụ mục đích | Điều kiện |
+| Tier | Example Purpose | Conditions |
 |---|---|---|
-| Hot processing state | Retry trong vài giờ/ngày | Checkpoint, state TTL và broker lag |
-| Replay input archive | Tái hiện báo cáo trong thời hạn | Immutable snapshots + hashes, có kiểm soát |
-| Audit metadata | Giải thích đã dùng gì mà không giữ toàn bộ payload | Manifest, policy versions, counts, digests |
-| Controlled deletion | Xóa dữ liệu theo quyền và quy định | Ghi rõ khả năng replay bị giảm, không lén giữ bản không được phép |
+| Hot processing state | Short-term retries over hours/days | Checkpoints, state TTL, broker lag |
+| Replay input archive | Reproducing reports within SLA horizon | Immutable snapshots + hashes, access-controlled |
+| Audit metadata | Explaining inputs used without full raw payloads | Manifests, policy versions, counts, digests |
+| Controlled deletion | Erasing data per user rights and regulations | Document reduced replay capability; never stash unauthorized copies |
 
-Nếu dữ liệu phải được xóa hợp lệ, có thể **không còn được phép** tái hiện bit-for-bit báo cáo chứa nội dung đó. Cần báo rõ trạng thái `REPLAY_UNAVAILABLE_DUE_TO_RETENTION` hoặc lý do tương đương, và giữ mức chứng cứ **được phép** thay vì tự sao chép dữ liệu để né yêu cầu xóa.
+When data must be legally erased, bit-for-bit historical reproduction may **no longer be permitted**. Report `REPLAY_UNAVAILABLE_DUE_TO_RETENTION` or equivalent clearly, keeping only **authorized** metadata rather than secretly copying restricted data to bypass deletion.
 
-### Digest có thể vẫn nhạy cảm
+### Digests Can Still Be Sensitive
 
-Một hash của trường có miền giá trị nhỏ (ví dụ một số loại trạng thái) có thể bị dò. Không coi mọi digest đều ẩn danh. Cần chính sách phân quyền, salt/HMAC khi phù hợp, log hygiene và không đưa payload chứa dữ liệu nhạy cảm vào metrics labels.
+Hashing low-cardinality fields (like narrow status codes or known IDs) can be brute-forced. Never assume digests are anonymous. Enforce access controls, salted HMACs where suitable, log hygiene, and keep sensitive payload fields out of metric labels.
 
-## 23. Chứng cứ và chuỗi trách nhiệm (*audit lineage*)
+## 23. Evidence and Chain of Custody (*Audit Lineage*)
 
-Một kết quả tổng hợp có thể có lineage:
+An aggregated result can carry lineage:
 
 ~~~text
 Report R1
@@ -1112,22 +1112,22 @@ Report R1
  └── verifier V-1: semantic MATCHED
 ~~~
 
-Cần phân biệt **hệ thống biết đường dẫn tới artifact** và **hệ thống thực sự còn truy cập/đọc được artifact**. Một audit log có tên source nhưng bytes đã hết retention vẫn có thể giúp giải thích, nhưng không đủ để rebuild.
+Distinguish **knowing an artifact's path** from **still being able to read that artifact**. An audit log naming a source whose bytes expired can still explain what ran, yet cannot rebuild outputs.
 
-### Bảo vệ manifest khỏi chỉnh sửa ngoài ý muốn
+### Protecting Manifests from Unintended Edits
 
-- Chỉ người/role được phép mới tạo/công bố run manifest.
-- Lưu version bất biến hoặc append-only history thay vì sửa ghi đè.
-- Có thể ký manifest/output digest trong hệ cần tamper evidence.
-- Ghi người/tác vụ đã phê duyệt restatement và vì sao.
-- Tách identity của job, attempt, source snapshot, result revision và audit verification.
-- Không ghi secret/API token vào manifest; chỉ ghi reference tới secret version khi an toàn và cần thiết.
+- Allow only authorized roles/principals to create/publish run manifests.
+- Store immutable versions or append-only history instead of mutating in place.
+- Sign manifest/output digests when tamper evidence is required.
+- Record who/what approved restatements and why.
+- Separate identities for job, attempt, source snapshot, result revision, and audit verification.
+- Never store secrets/API tokens in manifests; reference secret versions safely when needed.
 
-Một hash **không thể thay thế kiểm soát truy cập**: ai có thể thay cả data lẫn expected hash vẫn có thể làm hệ thống tự kiểm tra thành công nếu manifest không được bảo vệ.
+Hashes **do not replace access control**: anyone able to alter both data and expected hashes can fake passing verification unless manifests are protected.
 
-## 24. Case study: tái hiện báo cáo doanh thu sau một bản sửa giá hồi tố
+## 24. Case Study: Reproducing Revenue Reports After a Retroactive Price Edit
 
-Giả sử báo cáo ngày D đã chốt lúc 23:59 theo:
+Suppose Day D's report closed at 23:59 using:
 
 ~~~text
 Fact input snapshot O-71
@@ -1137,114 +1137,114 @@ Code artifact A-7
 Output report R1
 ~~~
 
-Ngày D+1, source nhận giá sửa hồi tố từ thời điểm trong ngày D và tạo reference snapshot P-43. Có hai nhu cầu khác nhau:
+On Day D+1, the source receives a retroactive price fix effective back into Day D, creating reference snapshot P-43. Two distinct requests arise:
 
-### Yêu cầu A: chứng minh R1 đã tính đúng theo dữ liệu biết lúc chốt
+### Request A: Prove R1 Computed Accurately Under Data Known at Close
 
-- Đọc lại `O-71`, `P-42`, `sales-min-v1` và `A-7`.
-- Chạy trong staging, đối soát count/totals và output digest.
-- Nếu khớp, ghi verification report liên kết `R1`.
-- **Không** thay R1 chỉ vì hiện nay bảng giá P-43 mới hơn.
+- Read `O-71`, `P-42`, `sales-min-v1`, and `A-7`.
+- Run in staging, reconcile counts/totals and output digests.
+- On match, record a verification report linked to `R1`.
+- **Do not** alter R1 merely because newer price book P-43 now exists.
 
-### Yêu cầu B: phát hành báo cáo điều chỉnh dùng giá hợp lệ mới
+### Request B: Publish an Adjusted Report Using the Newer Valid Prices
 
-- Giữ fact snapshot `O-71` theo chính sách, chọn reference `P-43`.
-- Giữ rule cũ hay nâng rule phải được chỉ định rõ.
-- Ghi manifest **mới** và kết quả `R2`, cùng phần chênh lệch theo group và lý do.
-- Công bố R2 theo approval/commit policy; ghi `supersedes R1` nếu tương ứng.
-- Người dùng có thể xem R1 as-known-at và R2 restated mà không trộn hai version.
+- Keep fact snapshot `O-71` per policy, select reference `P-43`.
+- Explicitly decide whether to keep old rules or upgrade rules.
+- Write a **new** manifest and output `R2`, recording per-group diffs and reasons.
+- Publish R2 per approval/commit policy; link `supersedes R1` if applicable.
+- Readers can view both R1 as-known-at and R2 restated without mixing versions.
 
-Nếu doanh thu R2 thấp hơn, không tự kết luận R1 xử lý sai tại thời điểm công bố. Có thể R1 là snapshot lịch sử hợp lệ còn R2 là bản điều chỉnh. **Tính đúng phải gắn với version và ngữ nghĩa report**.
+If R2 revenue is lower, do not automatically claim R1 was buggy at publish time. R1 was a valid point-in-time snapshot while R2 is a restatement. **Accuracy always attaches to report version and semantics.**
 
-### Nếu E2 bị xóa hợp lệ khỏi archive
+### If E2 Was Legally Purged from Archives
 
-Quy trình phải áp dụng chính sách retention/quyền tương ứng. Không được dùng bản sao trái phép để “tái hiện cho bằng được”; có thể chỉ xác minh phần metadata còn cho phép và thông báo giới hạn khả năng replay.
+Follow retention and permission policies. Never pull unauthorized copies to "force reproduction"; verify only remaining permitted metadata and explicitly report the replay limitation.
 
-## 25. Metrics và cảnh báo khả năng tái hiện
+## 25. Reproducibility Metrics and Alerts
 
-| Metric/kiểm tra | Ý nghĩa |
+| Metric / Check | Meaning |
 |---|---|
-| `manifest_missing_fields_total` | Run thiếu provenance bắt buộc |
-| `input_snapshot_verification_failures_total` | Source version/hash không khớp |
-| `input_snapshot_missing_objects_total` | File/range không còn đọc được |
-| `input_manifest_record_count_diff` | Count không khớp hợp đồng |
-| `rule_artifact_resolution_failures_total` | Rule ID không còn nội dung |
-| `rule_digest_mismatches_total` | Rule bị thay hoặc canonicalization sai |
-| `code_artifact_missing_total` | Không còn image/binary cần replay |
-| `reference_snapshot_missing_total` | Bảng tham chiếu cũ không còn |
-| `replay_started_total{mode}` | Mức sử dụng replay theo chế độ |
+| `manifest_missing_fields_total` | Runs missing mandatory provenance |
+| `input_snapshot_verification_failures_total` | Source version/hash mismatch |
+| `input_snapshot_missing_objects_total` | Files/ranges no longer readable |
+| `input_manifest_record_count_diff` | Record count violates manifest contract |
+| `rule_artifact_resolution_failures_total` | Rule ID no longer resolves to content |
+| `rule_digest_mismatches_total` | Rules mutated or canonicalization broken |
+| `code_artifact_missing_total` | Image/binary needed for replay vanished |
+| `reference_snapshot_missing_total` | Historical reference table unavailable |
+| `replay_started_total{mode}` | Replay frequency by mode |
 | `replay_finished_total{status}` | MATCHED/MISMATCHED/UNAVAILABLE |
-| `replay_output_semantic_diff_total` | Đầu ra khác theo business contract |
-| `replay_output_byte_diff_total` | Bytes khác dù có thể semantic equal |
-| `replay_duration_seconds` | Thời gian tái tính |
-| `replay_oldest_reproducible_age_days` | Horizon replay còn thực sự truy cập được |
-| `report_restatement_total{reason}` | Bản điều chỉnh có ghi nhận lý do |
-| `checkpoint_state_restore_failures_total` | Phục hồi streaming state lỗi |
-| `output_publication_failures_total` | Publish thiếu/transaction lỗi |
-| `result_idempotency_conflicts_total` | Result version/key bị tranh chấp |
-| `audit_manifest_signature_failures_total` | Chứng cứ bị sai hoặc không xác thực |
+| `replay_output_semantic_diff_total` | Outputs differ under business contract |
+| `replay_output_byte_diff_total` | Bytes differ even if semantically equal |
+| `replay_duration_seconds` | Recomputation duration |
+| `replay_oldest_reproducible_age_days` | Actual remaining readable replay horizon |
+| `report_restatement_total{reason}` | Restatements with logged causes |
+| `checkpoint_state_restore_failures_total` | Streaming state restore failures |
+| `output_publication_failures_total` | Partial publish / transaction errors |
+| `result_idempotency_conflicts_total` | Contention on result version/keys |
+| `audit_manifest_signature_failures_total` | Tampered or unverified evidence |
 
-**Không dùng `eventId`, `customerId` hoặc `runId` với cardinality không giới hạn làm nhãn metric**. Chi tiết một run có thể được lưu ở log/audit database hoặc trace theo quyền truy cập.
+**Never use unbounded `eventId`, `customerId`, or `runId` as metric labels**. Per-run details belong in access-controlled audit databases, logs, or traces.
 
-### Cảnh báo ưu tiên
+### Priority Alerts
 
-- Retention của source sắp ngắn hơn audit/replay horizon đã hứa.
-- Rule hoặc code artifact được tham chiếu trong manifest sắp bị dọn.
-- Input object version không còn truy cập được dù report vẫn thuộc thời hạn tái tính.
-- Một run được đánh dấu `COMPLETED` nhưng thiếu output digest/commit chứng thực.
-- Replay cùng snapshot và rule cho kết quả semantic khác.
-- Một bản report bị publish với hai manifest IDs không tương thích.
-- Sink có correction đã ghi nhưng checkpoint/trạng thái result revision không phù hợp.
-- Bất kỳ rule set nào có thể bị chỉnh sửa tại chỗ mà vẫn giữ nguyên ID/digest.
+- Source retention drops below promised audit/replay horizons.
+- Rule or code artifacts referenced in manifests near garbage collection.
+- Input object versions vanish while reports remain inside reproducibility SLA.
+- A run marks `COMPLETED` without verifiable output digests/commits.
+- Replaying identical snapshots and rules produces semantic diffs.
+- A report publishes with two incompatible manifest IDs.
+- Sink contains committed corrections incompatible with checkpoint/result revision state.
+- Any rule set allows in-place editing without updating its ID/digest.
 
-## 26. Ma trận kiểm thử tái hiện kết quả
+## 26. Reproducibility Test Matrix
 
-| Ca kiểm thử | Dữ liệu/thao tác | Kỳ vọng |
+| Test Case | Data / Action | Expectation |
 |---|---|---|
-| Cùng input + rule | Replay v1 hai lần | Semantic output và digest ổn định |
-| Rule version đổi | v1 min100 → v2 min150 | Same input hash, different rule/output |
-| Rule ID giữ, nội dung bị sửa | Thay threshold nhưng không đổi ID | Digest mismatch, không coi là cùng rule |
-| Input file bị overwrite | Cùng path nhưng bytes khác | Input digest/version mismatch |
-| Thiếu một object | Manifest hai file, storage còn một | Fail với reason; không publish FULL |
-| File có thêm record | Object version mới nhưng ID snapshot cũ | Verify fail hoặc tạo snapshot mới |
-| Input file order đổi | Hai files cùng bytes khác order | Theo ordering contract: raw ordered digest khác hoặc semantic compare |
-| Trùng input range | Hai chunk overlap | Phát hiện double count bằng manifest/source positions |
-| Trùng event ID | Hai fact same namespace/eventId | Dedup/conflict policy đúng |
-| Same ID khác payload | E1 amount 100 rồi 200 | Conflict; không last-arrival-wins tùy tiện |
-| Schema version cũ | Input v1, decoder v2 | Dùng adapter pinned hoặc báo unsupported |
-| Numeric scale đổi | 100.0 vs 100.00 | Theo decimal canonical/numeric contract |
-| Floating-point parallelism | Đảo thứ tự tổng double | Nêu tolerance hoặc dùng số học chính xác |
-| HashMap iteration đổi | Export group không sort | Byte check phát hiện; sort canonical |
-| Timestamp không có zone | Locale/host khác | Fail hoặc timezone rule pinned |
-| API latest đổi giá | Replay hôm sau | Không gọi là reproducible nếu không pin reference |
-| Cache refresh giữa batch | Một nửa fact dùng ref v42, còn lại v43 | Detect mixed reference hoặc per-fact provenance |
-| CDC lag/sửa hồi tố | Price valid time cũ, commit mới | As-known-at vs restated khác đúng hợp đồng |
-| Tombstone/delete | Reference hiện hành bị xóa | Replay lịch sử theo retention/validity |
-| Fact đến muộn | Event time trong window cũ | Late policy và correction được version hóa |
-| Watermark khác | Trigger time/interleaving khác | Phân biệt final semantic và byte trace |
-| Consumer restart | Restore state + offset checkpoint | Không mất/nhân contributions |
-| Offset hai partition | P0/100, P1/200 | Không coi 200 là global cursor |
-| Offset gap do compaction | end-start khác records | Không lấy offset diff làm count |
-| Sink ghi rồi crash | Replay event | Idempotent upsert/correct aggregate |
-| Checkpoint trước sink | Crash ở ranh giới lỗi | Không mất output trong accepted protocol |
-| Output staging một nửa | Job lỗi giữa ghi | Không publish half result |
-| Quarantine sink lỗi | Record invalid chưa audit commit | Không mark full success nếu side output required |
-| Worker rebalance | Old owner vẫn ghi | Fencing/conditional write |
-| Cấu hình flag đổi | Config trong lúc run | Snapshot pin hoặc per-fact decision version |
-| Missing code artifact | Đã hết retention image | Báo REPLAY_UNAVAILABLE, không giả kết quả |
-| Storage không được phép truy cập | Quyền đã thu hồi hợp lệ | Không bypass kiểm soát bảo mật |
-| Right-to-delete | Payload bị xóa theo chính sách | Giảm mức reproduction và báo giới hạn |
-| Semantic equal, bytes khác | Đổi row order | Phân loại đúng mức match |
-| Restatement hợp lệ | Cùng fact, ref v42→v43 | Tạo R2, giữ lineage R1 |
-| Input rỗng đã chốt | Không có records | Output rỗng đúng contract, manifest vẫn đầy đủ |
-| Source idle nhưng chưa final | Không có message tạm thời | Không coi nguồn đã kết thúc |
+| Same input + rule | Replay v1 twice | Identical semantic outputs and digests |
+| Rule version change | v1 min100 → v2 min150 | Same input hash, different rule/output |
+| Same rule ID, mutated body | Change threshold without changing ID | Digest mismatch; never treat as same rule |
+| Overwritten input file | Same path, altered bytes | Input digest/version mismatch |
+| Missing object | Manifest lists two files, storage holds one | Fails with reason; never publishes FULL |
+| Extra record in file | New object version reusing old snapshot ID | Verification fails or forces new snapshot |
+| Altered input file order | Two files with same bytes in new order | Per ordering contract: raw ordered digest differs or semantic compare |
+| Overlapping input ranges | Two chunks overlap | Manifest/source positions catch double count |
+| Duplicate event ID | Two facts sharing namespace/eventId | Dedup/conflict policy applies cleanly |
+| Same ID, differing payload | E1 amount 100 then 200 | Conflict; never arbitrary last-arrival-wins |
+| Old schema version | v1 input, v2 decoder | Uses pinned adapter or rejects unsupported |
+| Numeric scale shift | 100.0 vs 100.00 | Honors decimal canonical/numeric contract |
+| Floating-point parallelism | Reordered parallel `double` sum | Within defined tolerance or uses exact arithmetic |
+| HashMap iteration drift | Unsorted group export | Byte check catches; sort canonically |
+| Zone-less timestamps | Differing host locales/zones | Fails or applies pinned timezone rule |
+| Mutable latest price API | Replay next day | Refuses reproducibility claim without pinned reference |
+| Mid-batch cache refresh | Half facts use v42, half use v43 | Detects mixed reference or records per-fact provenance |
+| CDC lag / retroactive edit | Old price valid time, newer commit | As-known-at vs. restated behave per contract |
+| Tombstones / deletes | Active reference deleted | Historical replay honors retention/validity |
+| Late fact | Event time in closed window | Versioned late policy and corrections |
+| Watermark shifts | Different trigger timing/interleaving | Separates final semantics from byte trace |
+| Consumer restart | Restore state + offset checkpoint | Zero lost or doubled contributions |
+| Dual-partition offsets | P0/100, P1/200 | Never treats 200 as global cursor |
+| Compaction offset gaps | `end-start` != record count | Never derives counts from offset deltas |
+| Crash after sink write | Replay event | Idempotent upsert/correct aggregate |
+| Checkpoint before sink | Crash at fault window | Zero lost output under accepted protocol |
+| Half-staged outputs | Job fails mid-write | Never publishes half results |
+| Quarantine sink failure | Invalid record unaudited | Never marks full success if side output required |
+| Worker rebalance | Stale owner keeps writing | Fencing/conditional writes block |
+| Dynamic flag change | Config changes mid-run | Pin snapshot or record per-fact decision version |
+| Missing code artifact | Image expired from registry | Reports REPLAY_UNAVAILABLE; never fabricates results |
+| Revoked storage access | Permissions properly removed | Never bypasses security controls |
+| Right-to-delete | Payload purged per policy | Downgrades reproduction level and discloses limits |
+| Semantically equal, differing bytes | Reordered rows | Classifies match level accurately |
+| Valid restatement | Same facts, ref v42→v43 | Creates R2, preserves lineage to R1 |
+| Frozen empty input | Zero records | Empty output per contract, complete manifest |
+| Idle non-final source | Temporary pause in messages | Never treats source as ended |
 
-### Kiểm thử bất biến
+### Invariant Checks
 
-Với một input snapshot hữu hạn và **định nghĩa trạng thái loại trừ lẫn nhau**:
+For a finite input snapshot with **mutually exclusive state definitions**:
 
 ~~~text
-expectedSourcePositions = consumedSourcePositions (theo manifest)
+expectedSourcePositions = consumedSourcePositions (per manifest)
 verifiedInputDigest = declaredInputDigest
 
 parsedValid + parseInvalid = physicalInputRecords
@@ -1257,67 +1257,66 @@ replaySemanticResult = originalSemanticResult
     WHEN all semantic dependencies are identical
 ~~~
 
-Các đẳng thức phải được điều chỉnh nếu `flatMap` làm đổi grain, join có nhiều kết quả hoặc window có retraction/correction. Không thể chỉ đếm cuối pipeline và bỏ qua nguồn/chunk bị mất.
+Adapt equations if `flatMap` changes grain, joins multiply rows, or windows emit retractions/corrections. Never validate only at the pipeline tail while missing lost sources or chunks upstream.
 
-## 27. Sai lầm thường gặp
+## 27. Common Mistakes
 
-1. **Chỉ lưu số tổng cuối cùng:** không biết tập fact nào đã tạo số đó.
-2. **Chỉ lưu source path, không lưu object version/digest:** file có thể bị overwrite.
-3. **Chỉ lưu “đã đọc topic orders”** mà không lưu topic/partition/offset ranges.
-4. **Coi consumer offset là timestamp toàn cục:** sai với nhiều partition.
-5. **Lấy fetched position làm committed position:** crash có thể bỏ event.
-6. **Coi checkpoint là archive lâu dài:** log/checkpoint có retention riêng.
-7. **Giữ ID rule mà cho sửa nội dung tại chỗ:** ID không bảo đảm cùng công thức.
-8. **Chỉ pin code Git commit:** effective config, thư viện và remote feature flag có thể đổi.
-9. **Không version hóa schema/parser:** replay input cũ có thể bị giải mã sai.
-10. **Không pin reference lookup:** latest API làm output đổi dù input facts không đổi.
-11. **Gọi mọi temporal join là latest lookup:** ngữ nghĩa as-of và as-known-at khác nhau.
-12. **Sử dụng `Instant.now()` trong rule không ghi cutoff:** replay phụ thuộc đồng hồ.
-13. **Dùng `HashMap` iteration làm thứ tự xuất file:** byte hash có thể khác.
-14. **Dùng `double` rồi đòi bitwise sum bất kể thứ tự parallel reduce:** không bảo đảm.
-15. **So hash nhưng không còn input bytes:** không thể tính lại chỉ từ digest.
-16. **Hash normalized data mà không version hóa normalizer:** cùng bytes có thể có digest logic khác.
-17. **Dùng offset end-start như số events:** sai với gap/compaction/transactions.
-18. **Chỉ đối soát total, không đối soát nhóm/reason:** lỗi có thể bù trừ.
-19. **Quên duplicate/event identity:** replay có thể double count.
-20. **Không lưu quarantine/side output:** không giải thích record đã bị loại.
-21. **Khởi chạy replay trực tiếp vào production sink:** có thể xóa/trộn kết quả đang phục vụ.
-22. **Gọi publish completed trước atomic commit:** người dùng nhìn half result.
-23. **Cho rằng exactly-once trong broker đồng nghĩa API ngoài exactly-once:** không có transaction xuyên hệ.
-24. **Không giữ code/rule/reference artifact theo retention cam kết:** đến lúc cần replay thì không còn.
-25. **Giữ payload nhạy cảm vô hạn để “dễ audit”:** có thể vi phạm quyền/bảo mật.
-26. **Coi SHA-256 là xác thực nguồn chân lý:** manifest/hash vẫn có thể bị sửa nếu không bảo vệ.
-27. **Gộp historical verification với restatement:** một phép phải tái tạo cũ, phép kia chủ động đổi dữ liệu.
-28. **Gọi byte-different là sai business:** có thể chỉ thay serialization/row order.
-29. **Gọi semantic-equal là byte-identical:** không đúng nếu yêu cầu ký số hoặc kiểm tra file hash.
-30. **Không công bố giới hạn khả năng replay khi dữ liệu bị xóa hợp lệ:** làm người dùng hiểu lầm về bằng chứng.
+1. **Storing only final totals:** impossible to tell which facts produced the numbers.
+2. **Storing only source paths without object versions/digests:** files get overwritten.
+3. **Storing only "read topic orders"** without exact topic/partition/offset ranges.
+4. **Treating consumer offsets as global timestamps:** fails across multiple partitions.
+5. **Treating fetched positions as committed positions:** crashes drop events.
+6. **Treating checkpoints as long-term archives:** logs/checkpoints have short retention.
+7. **Allowing in-place edits under the same rule ID:** IDs stop guaranteeing identical formulas.
+8. **Pinning only a Git commit hash:** effective configs, libraries, and remote flags can still change.
+9. **Leaving schemas/parsers unversioned:** old inputs fail to decode on replay.
+10. **Failing to pin reference lookups:** latest API calls shift outputs on identical facts.
+11. **Calling every temporal join a latest lookup:** as-of and as-known-at differ cleanly.
+12. **Using `Instant.now()` inside rules without a frozen cutoff:** replays depend on clock time.
+13. **Writing files in `HashMap` iteration order:** byte hashes drift randomly.
+14. **Using `double` and expecting identical parallel reduce sums:** unguaranteed.
+15. **Saving hashes without keeping source bytes:** digests alone cannot recompute data.
+16. **Hashing normalized data without versioning normalizers:** identical bytes yield different logical digests.
+17. **Using `end-start` offsets as event counts:** breaks under gaps, compaction, and transactions.
+18. **Reconciling only grand totals without groups/reasons:** errors cancel out.
+19. **Forgetting duplicate/event identities:** replays double-count.
+20. **Dropping quarantine/side outputs:** cannot explain why records disappeared.
+21. **Running replays straight into production sinks:** corrupts or wipes live outputs.
+22. **Marking publication complete before atomic commit:** users observe half-written data.
+23. **Assuming broker-internal exactly-once covers external APIs:** no automatic cross-system transaction exists.
+24. **Purging code/rule/reference artifacts inside promised retention windows:** breaks replay when needed.
+25. **Keeping sensitive payloads indefinitely "for easier auditing":** violates privacy/security rules.
+26. **Treating SHA-256 as tamper-proof truth:** unprotected manifests/hashes can both be forged.
+27. **Conflating historical verification with restatements:** one verifies past snapshots; the other intentionally updates outputs.
+28. **Calling byte differences business errors:** may simply reflect serialization or row ordering.
+29. **Calling semantic equality byte-identical:** wrong when signatures or file hashes are verified.
+30. **Hiding reduced replay capability after legal data deletion:** misleads users about audit evidence.
 
-## 28. Checklist triển khai khả năng tái hiện kết quả
+## 28. Checklist for Implementing Result Reproducibility
 
-- [ ] Đã chọn mức bảo đảm: semantic, byte-identical, as-known-at hay restatement.
-- [ ] Mỗi run có một `runId` và immutable **input snapshot/source-range manifest**.
-- [ ] Input version có thể truy cập lại theo retention đã cam kết.
-- [ ] Có content digests, bytes/size, expected record counts và kiểm tra đủ danh sách objects/ranges.
-- [ ] Với stream, lưu topic/partition/start/endNextOffset và source/log identity chính xác.
-- [ ] Nếu stateful, có checkpoint gồm source positions, keyed/window/dedup/reference state tương thích.
-- [ ] Đã pin `ruleSetId` **và** nội dung/digest bất biến.
-- [ ] Có schema/decoder, code artifact, dependencies và effective semantic config version.
-- [ ] Đã ghi reference snapshot/history và temporal lookup policy.
-- [ ] Mọi logic phụ thuộc thời gian có ZoneId, calendar, watermark/lateness và cutoff rõ.
-- [ ] Numeric precision/rounding/overflow/null/conflict/dedup policies được version hóa.
-- [ ] Với output bytes, có canonical row order/encoding/decimal/metadata policy.
-- [ ] External API/feature flags có version hoặc response/provenance đủ để tái tính.
-- [ ] Có phân loại MATCHED, SEMANTIC_MATCHED, DIFF và REPLAY_UNAVAILABLE theo nguyên nhân.
-- [ ] Đã đối soát input, parse, dedup, filter, join, aggregate và side outputs.
-- [ ] Replay chạy trong staging cô lập, không tạo side effects ngoài ý muốn.
-- [ ] Publish kết quả có transaction/version/atomic pointer và idempotency.
-- [ ] Correction/restatement phát hành revision mới và giữ lineage với báo cáo cũ.
-- [ ] Có chính sách retention thống nhất giữa raw data, normalized data, rule, schema, code và reference.
-- [ ] Có bảo vệ truy cập, mã hóa, xử lý xóa dữ liệu và audit manifest changes.
-- [ ] Đã kiểm tra restore/replay sau crash, rebalance, CDC lag, late event, ref backdate và source log expiration.
-- [ ] Có theo dõi report reproducibility horizon và cảnh báo artifact sắp bị xóa.
-- [ ] Đã chạy golden datasets/so sánh với reference implementation theo đúng phiên bản hợp đồng.
-- [ ] Không công bố `COMPLETED` khi thiếu input, rule, output hoặc required side-output đã commit.
+- [ ] Chosen reproducibility tier: semantic, byte-identical, as-known-at, or restatement.
+- [ ] Every run carries a `runId` and immutable **input snapshot/source-range manifest**.
+- [ ] Input versions remain accessible throughout the committed retention horizon.
+- [ ] Content digests, byte sizes, expected record counts, and full object/range coverage are verified.
+- [ ] For streams, exact topic/partition/start/endNextOffset and source/log identities are persisted.
+- [ ] If stateful, checkpoints align source positions with keyed/window/dedup/reference state.
+- [ ] Both `ruleSetId` **and** immutable rule contents/digests are pinned.
+- [ ] Schema/decoder, code artifact, dependency, and effective semantic config versions are captured.
+- [ ] Reference snapshots/histories and temporal lookup policies are documented.
+- [ ] All time-dependent logic specifies ZoneId, calendars, watermarks/lateness, and cutoffs.
+- [ ] Numeric precision/rounding/overflow/null/conflict/dedup policies are versioned.
+- [ ] If byte-identical outputs are required, canonical row order, encoding, decimal, and metadata policies exist.
+- [ ] External APIs/feature flags preserve versions or responses/provenance needed to recompute.
+- [ ] Verification classifies MATCHED, SEMANTIC_MATCHED, DIFF, and REPLAY_UNAVAILABLE with reasons.
+- [ ] Reconciliation spans inputs, parsing, dedup, filtering, joins, aggregations, and side outputs.
+- [ ] Replays execute in isolated staging without triggering unwanted external side effects.
+- [ ] Publication uses transactions/versions/atomic pointers and idempotency.
+- [ ] Corrections/restatements publish new revisions while preserving lineage to prior reports.
+- [ ] Unified retention aligns raw data, normalized data, rules, schemas, code, and references.
+- [ ] Access controls, encryption, data deletion handling, and manifest change audits are enforced.
+- [ ] Tested restoration/replay across crashes, rebalances, CDC lag, late events, backdated references, and log expiry.
+- [ ] Reproducibility horizon is monitored with alerts before required artifacts expire.
+- [ ] Golden datasets and independent reference implementations validate contract versions.
+- [ ] `COMPLETED` is never emitted while inputs, rules, outputs, or mandatory side outputs lack commits.
 
-**Ghi nhớ:** Muốn **tái hiện kết quả**, không đủ để “chạy lại chương trình”. Cần có **đầu vào xác định và còn truy cập được, phiên bản quy tắc bất biến, reference và schema đúng thời điểm, môi trường tính toán phù hợp và manifest chứng minh output đã commit**. Trong **DATA_PROCESSING**, cách làm này giúp giải thích vì sao một fact được lọc, vì sao tổng của một cửa sổ thay đổi, phân biệt báo cáo lịch sử với bản điều chỉnh và replay batch/streaming an toàn mà không mất hoặc nhân dữ liệu.
-
+**Takeaways:** **Reproducing results** requires far more than "rerunning the program." It demands **well-defined, still-accessible inputs, immutable rule versions, point-in-time references and schemas, compatible compute environments, and manifests proving committed outputs**. In **DATA_PROCESSING**, this discipline explains why a fact was filtered, why a window total changed, separates historical audits from restatements, and lets batch/streaming pipelines replay safely without dropping or double-counting data.

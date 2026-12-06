@@ -1,93 +1,93 @@
-# Theo dõi khởi tạo, chuyển state, tạm dừng và tiếp tục
+# Tracking Initialization, State Transitions, Pausing, and Resuming
 
-## 1. Vì sao cần quan sát vòng đời của flow?
+## 1. Why Observe a Flow's Lifecycle?
 
-Trong **Spring Web Flow (SWF)**, một hành trình web có thể bắt đầu ở form, đi qua nhiều `state`, phản ứng với `event`, thực thi `transition`, gọi `subflow` rồi kết thúc sau nhiều HTTP request. Khi người dùng nói “tôi bấm Tiếp tục nhưng vẫn ở màn hình cũ”, chỉ xem access log của Spring MVC thường không đủ để biết vì sao.
+In **Spring Web Flow (SWF)**, a web journey can start at a form, move through multiple `state` nodes, react to `event` signals, execute `transition` rules, call a `subflow`, and finish across multiple HTTP requests. When a user says "I clicked Continue, yet I stayed on the same screen," reading Spring MVC access logs alone is rarely enough to know why.
 
-Muốn điều tra, ứng dụng cần trả lời những câu hỏi như:
+To investigate, the application needs to answer questions such as:
 
-- Flow nào và **flow session** nào đã được khởi tạo?
-- Sự kiện `next` có thật sự được báo cho engine không?
-- Engine có khớp transition nào và **đã vào state mới** hay chưa?
-- Flow đang dừng chờ người dùng hay đã kết thúc?
-- Request tiếp theo có khôi phục và **tiếp tục execution** thành công?
-- Khi có subflow, callback liên quan flow cha hay flow con?
+- Which flow and which **flow session** was initialized?
+- Was the `next` event actually signaled to the engine?
+- Did the engine match a transition and **actually enter the new state**?
+- Is the flow paused waiting for the user, or has it ended?
+- Did the subsequent request successfully restore and **resume the execution**?
+- When a subflow is involved, does a callback relate to the parent flow or the child flow?
 
-Spring Web Flow cung cấp **`FlowExecutionListener`** để quan sát các mốc này. Một listener có thể ghi log, phát metric, tạo tracing span hoặc hỗ trợ tích hợp hạ tầng. Nó có thể nhận thông báo khi session được tạo, event được báo, transition được chọn, state thay đổi, view được render, execution tạm dừng và tiếp tục.
+Spring Web Flow provides **`FlowExecutionListener`** to observe these milestones. A listener can log events, emit metrics, create tracing spans, or support infrastructure integration. It can receive notifications when a session is created, an event is signaled, a transition is selected, a state changes, a view is rendered, or an execution pauses and resumes.
 
-**Mục tiêu bài học:** đọc đúng từng callback, xây một listener quan sát hữu ích và giải thích thứ tự sự kiện trong hành trình nhiều bước mà không trộn lẫn với logic nghiệp vụ hay thay đổi flow một cách khó kiểm soát.
+**Lesson goal:** read each callback accurately, build a useful observing listener, and explain event ordering in a multi-step journey without mixing in business logic or altering flows unpredictably.
 
-## 2. Phân biệt definition, execution, session và request
+## 2. Distinguishing Definition, Execution, Session, and Request
 
-Trước khi đọc log callback, phải phân biệt các đối tượng runtime:
+Before reading callback logs, distinguish the runtime objects:
 
-| Khái niệm | Ý nghĩa | Một hành trình checkout |
+| Concept | Meaning | Example Checkout Journey |
 |---|---|---|
-| `FlowDefinition` | Bản thiết kế state/event/transition dùng chung | Definition ID `checkout` |
-| `FlowExecution` | Một lượt thực thi hành trình | Khách hàng A đang checkout |
-| `FlowSession` | Một lượt đi vào flow gốc hoặc subflow trong execution | `checkout` session, sau đó `payment` session |
-| `RequestContext` | Ngữ cảnh của **một lượt gọi** vào engine | Request xử lý nút Next |
-| `FlowExecutionRepository` | Cơ chế lưu/khôi phục execution theo key | Khôi phục checkout đang ở bước review |
+| `FlowDefinition` | Shared blueprint of states/events/transitions | Definition ID `checkout` |
+| `FlowExecution` | A single run of the journey | Customer A checking out |
+| `FlowSession` | One entry into the root flow or a subflow within an execution | `checkout` session, then `payment` session |
+| `RequestContext` | Context of **one invocation** into the engine | Request handling the Next button |
+| `FlowExecutionRepository` | Mechanism for saving/restoring executions by key | Restoring checkout currently at the review step |
 
-Một **definition** có thể tạo nhiều **execution**. Một execution có thể có nhiều **flow session** khi đi vào subflow. Và một execution có thể trải qua nhiều **request** vì người dùng rời trình duyệt rồi gửi form ở bước sau.
+One **definition** can spawn many **executions**. One execution can have multiple **flow sessions** when entering subflows. And one execution can span many **requests** because the user leaves the browser and submits a form in a later step.
 
-Điều đó giải thích tại sao:
+This explains why:
 
-- `sessionStarting` không nhất thiết chỉ chạy một lần trong toàn bộ execution: mỗi lần bắt đầu **subflow session** cũng có các mốc tương ứng.
-- `paused` và `resuming` mô tả **trạng thái thực thi** giữa các lượt xử lý, không phải “người dùng bị ngắt kết nối”.
-- `requestSubmitted`/`requestProcessed` mô tả một lượt truy cập engine, không tương đương tuyệt đối với từng Servlet filter invocation.
-- `stateEntered` cho biết state đã đổi; một `eventSignaled` đơn thuần **chưa chứng minh** transition đã xảy ra.
+- `sessionStarting` does not necessarily run only once across an entire execution: starting each **subflow session** triggers its corresponding milestones too.
+- `paused` and `resuming` describe **execution states** between processing passes, not "the user got disconnected."
+- `requestSubmitted`/`requestProcessed` describe one engine invocation pass, which is not strictly identical to every Servlet filter invocation.
+- `stateEntered` indicates the state changed; an `eventSignaled` alone **does not prove** a transition occurred.
 
-> Theo API, `RequestContext` là ngữ cảnh của một lượt gọi vào Web Flow, không đồng nhất hoàn toàn với `HttpServletRequest`. Ở tích hợp Spring MVC phổ biến, các lượt đó thường đến từ HTTP, nhưng listener nên ưu tiên API Web Flow thay vì ép buộc mọi nguồn gọi đều là Servlet.
+> By API contract, `RequestContext` is the context of a single invocation into Web Flow, not identical to `HttpServletRequest`. In common Spring MVC integrations, those invocations usually come from HTTP, yet listeners should prefer the Web Flow API rather than forcing every invocation source to be a Servlet request.
 
-## 3. Bản đồ callback cần nắm
+## 3. Callback Map to Know
 
-Các callback của `org.springframework.webflow.execution.FlowExecutionListener` có thể phân thành những nhóm sau.
+Callbacks on `org.springframework.webflow.execution.FlowExecutionListener` can be grouped as follows.
 
-| Nhóm | Callback | Thời điểm và mục đích |
+| Group | Callback | Timing and Purpose |
 |---|---|---|
-| Nhận lượt gọi | `requestSubmitted(context)` | Trước khi engine xử lý một yêu cầu thao tác execution |
-| Chuẩn bị session | `sessionCreating(context, definition)` | Trước khi tạo session cho một flow definition; có thể từ chối khởi tạo |
-| Bắt đầu session | `sessionStarting(context, session, input)` | Session đã được tạo nhưng chưa bắt đầu; input map vẫn có thể được bổ sung |
-| Đã bắt đầu session | `sessionStarted(context, session)` | Startup và state khởi đầu của session đã được thực hiện |
-| Sự kiện | `eventSignaled(context, event)` | Event đã được báo, trước bước chuyển state |
-| Chọn chuyển trạng thái | `transitionExecuting(context, transition)` | Transition đã khớp nhưng chưa thực hiện xong |
-| Sắp vào state | `stateEntering(context, state)` | Trước khi state mới được vào; có thể có veto |
-| Đã vào state | `stateEntered(context, previousState, newState)` | Sau khi chuyển sang state mới |
-| Render view | `viewRendering(context, view, viewState)` | Trước render và các render action liên quan |
-| Render xong | `viewRendered(context, view, viewState)` | Sau khi view hoàn tất render |
-| Tạm dừng | `paused(context)` | Execution ngừng xử lý hiện tại và chờ đầu vào tiếp theo |
-| Tiếp tục | `resuming(context)` | Execution được kích hoạt lại thành công, trước khi xử lý event |
-| Kết thúc session | `sessionEnding(...)`, `sessionEnded(...)` | Trước và sau khi flow session kết thúc |
-| Xử lý xong lượt gọi | `requestProcessed(context)` | Sau khi xử lý xong yêu cầu |
-| Ngoại lệ | `exceptionThrown(context, exception)` | Khi exception phát sinh, trước các exception handler đã đăng ký |
+| Request received | `requestSubmitted(context)` | Before the engine handles a request operating on an execution |
+| Preparing session | `sessionCreating(context, definition)` | Before creating a session for a flow definition; can reject creation |
+| Starting session | `sessionStarting(context, session, input)` | Session is created but not yet started; input map can still be supplemented |
+| Session started | `sessionStarted(context, session)` | Startup and initial state entry of the session are complete |
+| Event | `eventSignaled(context, event)` | Event has been signaled, prior to state transition |
+| Selecting transition | `transitionExecuting(context, transition)` | Transition matched, but not yet finished executing |
+| Entering state | `stateEntering(context, state)` | Before the new state is entered; can be vetoed |
+| Entered state | `stateEntered(context, previousState, newState)` | After moving into the new state |
+| Rendering view | `viewRendering(context, view, viewState)` | Before rendering and associated render actions |
+| View rendered | `viewRendered(context, view, viewState)` | After view rendering finishes |
+| Pausing | `paused(context)` | Execution stops current processing and awaits next input |
+| Resuming | `resuming(context)` | Execution is reactivated successfully, before event processing |
+| Ending session | `sessionEnding(...)`, `sessionEnded(...)` | Before and after a flow session ends |
+| Request finished | `requestProcessed(context)` | After handling the request finishes |
+| Exception | `exceptionThrown(context, exception)` | When an exception occurs, before registered exception handlers |
 
-Đây là các **điểm quan sát**, không phải danh sách các phương thức đều được gọi một lần cho mọi HTTP request. Chẳng hạn: flow không có subflow chỉ có session gốc; event không khớp transition có thể không tạo `stateEntered`; flow kết thúc ngay trong action có thể không đi qua một lượt pause nữa.
+These are **observation points**, not a list of methods all invoked once per HTTP request. For instance: a flow without subflows has only the root session; an event matching no transition might not produce `stateEntered`; a flow terminating immediately in an action may not go through another pause.
 
-Với ứng dụng dùng nhánh Web Flow 2.x, `FlowExecutionListenerAdapter` là lớp tiện ích cung cấp các phương thức rỗng để chỉ override callback cần thiết. Ở những bản Web Flow mới hơn có default methods trên interface, có thể triển khai `FlowExecutionListener` trực tiếp. **Chọn theo version thực tế của dự án**, không trộn API giữa các phiên bản.
+In applications using the Web Flow 2.x branch, `FlowExecutionListenerAdapter` is a convenience class providing empty methods so you only override needed callbacks. In newer Web Flow versions with default methods on the interface, you can implement `FlowExecutionListener` directly. **Choose according to your project's actual version**, and do not mix APIs across versions.
 
-## 4. Khởi tạo: sessionCreating, sessionStarting và sessionStarted
+## 4. Initialization: `sessionCreating`, `sessionStarting`, and `sessionStarted`
 
-### 4.1. Trước khi session tồn tại: sessionCreating
+### 4.1. Before the Session Exists: `sessionCreating`
 
-Chữ ký:
+Signature:
 
 ```java
 void sessionCreating(RequestContext context, FlowDefinition definition);
 ```
 
-Thời điểm này engine chuẩn bị tạo một `FlowSession` dựa trên `FlowDefinition`. Listener biết **định nghĩa sắp chạy**, ví dụ `checkout` hoặc `payment` nếu chuẩn bị gọi subflow.
+At this point the engine is about to create a `FlowSession` from a `FlowDefinition`. The listener knows **which definition is about to run**, such as `checkout` or `payment` when about to invoke a subflow.
 
-Cần nhớ:
+Keep in mind:
 
-- Chưa có session vừa được tạo để hỏi state hiện tại.
-- Đây là mốc hợp lý để đếm số session được yêu cầu khởi tạo hoặc kiểm tra điều kiện hạ tầng theo thiết kế.
-- API cho phép ném runtime exception để **veto** việc bắt đầu; không dùng cơ chế này tùy tiện cho mọi rule nghiệp vụ.
-- Không nên đọc `context.getCurrentState().getId()` ở mốc này: start state có thể chưa được vào, và `getCurrentState()` có thể là `null`.
+- No session has been created yet from which to query the current state.
+- This is a reasonable point to count requested session creations or check infrastructure preconditions as designed.
+- The API allows throwing a runtime exception to **veto** startup; do not use this mechanism arbitrarily for everyday business rules.
+- Avoid reading `context.getCurrentState().getId()` here: the start state may not be entered yet, and `getCurrentState()` can be `null`.
 
-### 4.2. Sau khi tạo, trước khi chạy: sessionStarting
+### 4.2. After Creation, Before Running: `sessionStarting`
 
-Chữ ký:
+Signature:
 
 ```java
 void sessionStarting(
@@ -96,23 +96,23 @@ void sessionStarting(
     MutableAttributeMap<?> input);
 ```
 
-Đây là mốc session đã tồn tại nhưng **chưa start**. Đối số `input` là bản đồ dữ liệu đầu vào có thể sửa; những attribute listener thêm vào đây có thể được xem xét khi engine thực hiện **input mapping** cho flow.
+At this point the session exists but has **not yet started**. The `input` argument is a mutable input map; attributes added by the listener here can be inspected when the engine performs **input mapping** for the flow.
 
-Ví dụ, một listener hạ tầng có thể bổ sung một correlation token **không bí mật** khi contract của flow cho phép. Nhưng nếu cần `orderId`, `customerId` hoặc dữ liệu ràng buộc quyền, tốt hơn vẫn là thiết kế input chính thức và kiểm tra ở service. Không nên âm thầm tạo dữ liệu nghiệp vụ quan trọng trong listener chỉ vì nó chạy trước `on-start`.
+For example, an infrastructure listener might add a **non-secret** correlation token when the flow contract permits it. However, if you need `orderId`, `customerId`, or authorization-binding data, it is better to design explicit flow inputs and validate them in a service. Do not silently fabricate important business data in a listener merely because it runs before `on-start`.
 
-Không nhầm `input` của callback với HTTP request parameters; input map có thể đến từ `FlowExecutor.launchExecution`, Spring MVC adapter hoặc flow cha khi gọi subflow.
+Do not confuse the callback's `input` with HTTP request parameters; the input map can come from `FlowExecutor.launchExecution`, the Spring MVC adapter, or a parent flow invoking a subflow.
 
-### 4.3. Sau khi flow session bắt đầu: sessionStarted
+### 4.3. After the Flow Session Starts: `sessionStarted`
 
-Chữ ký:
+Signature:
 
 ```java
 void sessionStarted(RequestContext context, FlowSession session);
 ```
 
-Theo contract của API, callback xảy ra khi startup hoàn thành: start state đã được vào và các startup behavior đã được chạy. Đây là điểm quan sát phù hợp để xác nhận flow session thực sự bắt đầu thành công.
+Per the API contract, this callback occurs once startup completes: the start state has been entered and startup behaviors have run. This is the right observation point to confirm a flow session actually started successfully.
 
-Ví dụ:
+Example:
 
 ```text
 sessionCreating(checkout)
@@ -121,42 +121,42 @@ sessionStarting(checkout, input)
 sessionStarted(checkout)
 ```
 
-Mô hình trên chỉ nêu **các mốc chính**. Trong quá trình vào start state, các callback `stateEntering`/`stateEntered` hoặc action/render khác có thể xuất hiện xen giữa. Không nên viết một unit test phụ thuộc vào một trace tuyến tính duy nhất nếu phiên bản/cấu hình có hook bổ sung.
+This model shows only **the main milestones**. During entry into the start state, `stateEntering`/`stateEntered` or other action/render callbacks may appear in between. Never write a unit test that depends on a single rigid linear trace if your version/configuration has additional hooks.
 
-### 4.4. Với subflow, callback khởi tạo có thể lặp
+### 4.4. With Subflows, Initialization Callbacks Can Repeat
 
-Nếu `checkout` gọi `payment` qua `subflow-state`, engine bắt đầu một flow session **payment** trong cùng flow execution. Listener được gắn vào execution có thể thấy các callback khởi tạo của **flow session con**, chứ không chỉ của root checkout.
+If `checkout` calls `payment` via a `subflow-state`, the engine starts a **payment** flow session within the same flow execution. A listener attached to the execution can see initialization callbacks for the **child flow session**, not just the root `checkout`.
 
-Vì vậy, khi đếm metric:
+Therefore, when counting metrics:
 
-- `session_started_total` là **số session** (có thể gồm subflow), không phải số execution mới.
-- `execution_started_total` nên được xác định riêng ở biên khởi chạy root flow, hoặc đếm session khởi đầu với điều kiện root rõ ràng nếu contract cho phép.
-- Đừng báo cáo “checkout được khởi chạy ba lần” chỉ vì một execution checkout đi qua ba subflow session.
+- `session_started_total` is **the count of sessions** (potentially including subflows), not the count of new executions.
+- `execution_started_total` should be tracked separately at the root-flow launch boundary, or count session starts filtered explicitly for root sessions when the contract allows.
+- Never report "checkout was launched three times" simply because one checkout execution traversed three subflow sessions.
 
-## 5. Event, transition và thay đổi state
+## 5. Events, Transitions, and State Changes
 
-Ba callback thường được dùng để đọc đường đi thật:
+Three callbacks are commonly used to reconstruct the actual path taken:
 
 ```text
 eventSignaled(event)
-    └─ transitionExecuting(transition)   [nếu có transition khớp]
-           └─ stateEntering(next)        [khi chuẩn bị vào state mới]
+    └─ transitionExecuting(transition)   [if a transition matches]
+           └─ stateEntering(next)        [when preparing to enter new state]
                   └─ stateEntered(prev, next)
 ```
 
-Hãy xem đây là **quan hệ thứ tự mang tính khái niệm**, không bảo đảm mọi callback đều xuất hiện trong mọi tình huống: transition nội bộ, điều kiện chặn, exception hoặc nested action có thể làm trace phức tạp hơn.
+Treat this as a **conceptual ordering relationship**, not a guarantee that every callback appears in all situations: internal transitions, guard conditions, exceptions, or nested actions can make the trace more complex.
 
-### 5.1. eventSignaled — sự kiện đã được phát
+### 5.1. `eventSignaled` — An Event Was Signaled
 
 ```java
 void eventSignaled(RequestContext context, Event event);
 ```
 
-Hữu ích để ghi **ID** của event (ví dụ `next`, `back`, `cancel`) và metadata an toàn. Bên phát có thể là HTML form, action Java hoặc outcome của flow con.
+Useful for recording the **ID** of an event (e.g., `next`, `back`, `cancel`) and safe metadata. The emitter may be an HTML form, a Java action, or a child flow's outcome.
 
-**Đừng suy ra đã đổi state** chỉ từ callback này. Event có thể không khớp transition, bị điều kiện từ chối hoặc gặp exception trong quá trình xử lý. Không log toàn bộ `event.getAttributes()`: payload có thể chứa dữ liệu người dùng, tài liệu hoặc token.
+**Do not infer that the state changed** from this callback alone. The event might match no transition, be rejected by a condition, or hit an exception during processing. Do not log all of `event.getAttributes()`: payloads can contain user data, documents, or tokens.
 
-### 5.2. transitionExecuting — đã chọn được transition
+### 5.2. `transitionExecuting` — A Transition Was Selected
 
 ```java
 void transitionExecuting(
@@ -164,11 +164,11 @@ void transitionExecuting(
     TransitionDefinition transition);
 ```
 
-Callback này chạy **khi transition đã match** nhưng trước khi chuyển đổi hoàn tất. Nó giúp phân biệt sự cố “event không được báo” và “event được báo nhưng chưa chọn được transition”.
+This callback runs **when a transition has matched** but before the transition completes. It helps distinguish "the event was never signaled" from "the event was signaled but no transition was selected."
 
-Bản thân `transitionExecuting` **không chứng minh** state mới đã được vào: một action của transition hoặc một veto có thể làm quá trình bị dừng. Nếu muốn xác nhận đường đi, phải kết hợp với `stateEntered`.
+`transitionExecuting` itself **does not prove** the new state was entered: a transition action or a veto can stop the transition. To confirm the path, combine it with `stateEntered`.
 
-### 5.3. stateEntering — sắp vào state
+### 5.3. `stateEntering` — About to Enter a State
 
 ```java
 void stateEntering(
@@ -176,9 +176,9 @@ void stateEntering(
     StateDefinition state);
 ```
 
-`state.getId()` là state dự kiến vào. Callback có thể xuất hiện lúc khởi tạo start state cũng như lúc chuyển sang state khác. API cho phép ném `EnterStateVetoException` khi phải chặn việc vào state. Tuy nhiên, việc veto có thể thay đổi sâu hành vi flow; các rule nghiệp vụ thông thường nên nằm trong action, transition criterion hoặc service.
+`state.getId()` is the state about to be entered. This callback can occur when initializing the start state as well as when transitioning to another state. The API permits throwing `EnterStateVetoException` when entry must be blocked. However, vetoing can deeply alter flow behavior; routine business rules belong in actions, transition criteria, or services.
 
-### 5.4. stateEntered — đã vào state mới
+### 5.4. `stateEntered` — Entered the New State
 
 ```java
 void stateEntered(
@@ -187,78 +187,78 @@ void stateEntered(
     StateDefinition newState);
 ```
 
-Đây là callback thích hợp để ghi **from-state → to-state** hoặc increment `state_entered_total`. Khi flow vừa bắt đầu, `previousState` có thể không tồn tại; code phải chấp nhận `null`.
+This is the right callback for recording **from-state → to-state** or incrementing `state_entered_total`. When the flow has just started, `previousState` may not exist; your code must accept `null`.
 
-Khi đo `stateEntered`, chỉ dựa vào `newState.getId()` nếu đối số có giá trị; không dùng `context.getCurrentState()` để đoán “state cũ” vì context có thể đã chuyển sang state mới.
+When measuring `stateEntered`, rely on `newState.getId()` when the argument is non-null; do not use `context.getCurrentState()` to guess the "old state," because the context may have already updated to the new state.
 
-### 5.5. Trường hợp transition lỗi
+### 5.5. Failed Transition Scenario
 
-Một chuỗi callback có thể như sau:
+A callback sequence might look like:
 
 ```text
 eventSignaled(next)
 transitionExecuting(next -> review)
 stateEntering(review)
 exceptionThrown(...)
-# không có stateEntered(review) thành công
+# no successful stateEntered(review)
 ```
 
-Đừng ghi metric “đã vào review” ở `stateEntering`. Cần ghi đúng định nghĩa đo lường: **attempted state entry** khác với **successful state entry**.
+Do not record a "reached review" metric in `stateEntering`. Record metric definitions accurately: **attempted state entry** differs from **successful state entry**.
 
-## 6. Tạm dừng và tiếp tục: paused, resuming
+## 6. Pausing and Resuming: `paused`, `resuming`
 
-### 6.1. paused không phải “thread đang ngủ”
+### 6.1. `paused` Is Not a "Sleeping Thread"
 
 ```java
 void paused(RequestContext context);
 ```
 
-Một execution được **paused** khi engine đã xử lý tới điểm tạm dừng, thường là một `view-state` đang chờ người dùng gửi event mới. Nó có thể được lưu hoặc snapshot theo cấu hình `FlowExecutionRepository`.
+An execution is **paused** when the engine has processed up to a pause point, typically a `view-state` waiting for the user to submit a new event. It can be saved or snapshotted according to the `FlowExecutionRepository` configuration.
 
-Điều này **không có nghĩa** Web Flow giữ một Java thread ngủ để đợi người dùng. HTTP response đã được trả hoặc đang hoàn tất, và lần tương tác sau sẽ đi qua một request khác. Flow execution phải có đủ state để **resume** đúng hành trình, nhưng không cần chiếm một thread suốt vài phút người dùng đọc form.
+This **does not mean** Web Flow keeps a Java thread sleeping while waiting for the user. The HTTP response has already been sent or is completing, and the next interaction arrives on a separate request. The flow execution holds enough state to **resume** the journey properly without holding a thread for the several minutes a user spends reading a form.
 
-Điều kiện thường gặp:
+Common situations:
 
-- Vừa khởi chạy flow và render `enterDetails` → execution tạm dừng tại view.
-- Người dùng Submit dữ liệu chưa hợp lệ, view được render lại → execution vẫn chờ event tiếp theo.
-- Người dùng chuyển tới `review` và được render view → execution lại tạm dừng.
-- Flow đi thẳng đến end-state của **root flow** → execution kết thúc, không chờ resume nữa.
+- Just launched the flow and rendered `enterDetails` → execution pauses at the view.
+- User submits invalid data and the view re-renders → execution stays paused waiting for the next event.
+- User moves to `review` and its view renders → execution pauses again.
+- Flow proceeds directly to an `end-state` of the **root flow** → execution ends and no longer waits to resume.
 
-Không suy ra luôn có đúng một lần `paused` cho từng `viewRendered`. Việc render lại, refresh hoặc tình huống exception làm số lần callback phụ thuộc đường thực thi.
+Do not assume there is always exactly one `paused` per `viewRendered`. Re-renders, refreshes, or exceptions make the callback count depend on the execution path.
 
-### 6.2. resuming báo khôi phục thành công trước khi xử lý event
+### 6.2. `resuming` Signals Successful Restoration Before Event Processing
 
 ```java
 void resuming(RequestContext context);
 ```
 
-Contract mô tả callback này xảy ra **sau khi một execution đang paused được kích hoạt lại thành công và trước event processing**. Điều đó giúp chẩn đoán việc tiếp tục:
+The contract states this callback occurs **after a paused execution is successfully reactivated and before event processing**. This helps diagnose resumption issues:
 
-- Có `resuming` và sau đó `eventSignaled(next)`: execution đã được tiếp tục và đang xử lý event.
-- Không có `resuming` dù browser gửi continuation key: có thể request chưa đi đến flow, key không hợp lệ hoặc repository không thể khôi phục; cần xem log của adapter/repository.
-- Có `resuming` nhưng không có `stateEntered`: có thể event không match, validation giữ lại view hoặc exception xảy ra.
+- `resuming` followed by `eventSignaled(next)`: the execution resumed and is processing the event.
+- No `resuming` even though the browser sent a continuation key: the request may not have reached Web Flow, the key may be invalid, or the repository failed to restore it; inspect adapter/repository logs.
+- `resuming` present without `stateEntered`: the event may not have matched, validation kept the current view, or an exception occurred.
 
-**`resuming` không xuất hiện ở lần launch mới** chỉ để cho biết flow vừa bắt đầu. Launch là khởi tạo execution, còn resume là tiếp tục một execution đã paused.
+**`resuming` does not appear on a fresh launch** just to announce the flow started. Launching initializes an execution; resuming continues an already paused execution.
 
-### 6.3. Thời gian chờ người dùng khác thời gian xử lý server
+### 6.3. User Think Time Differs from Server Processing Time
 
-Nếu người dùng rời màn hình `shipping` trong 5 phút rồi bấm `next`, thời gian từ `paused` đến `resuming` chủ yếu là **thời gian người dùng chờ/thao tác**, không phải latency của server.
+If a user leaves the `shipping` screen open for 5 minutes and then clicks `next`, the interval from `paused` to `resuming` is mostly **user wait/think time**, not server latency.
 
-Do đó cần phân biệt:
+Therefore, distinguish clearly:
 
-| Chỉ số | Mốc có thể lấy | Cách hiểu |
+| Metric | Possible Milestones | Interpretation |
 |---|---|---|
-| Thời gian xử lý một lần gọi vào flow | `requestSubmitted` → `requestProcessed` | Thời gian thực thi engine theo lượt gọi, có thể chưa bao gồm mọi thành phần HTTP |
-| Thời gian chờ giữa hai tương tác | `paused` → `resuming` | Thời gian “nghĩ” của người dùng cộng network/session delay |
-| Thời gian tới một state | Từ event/start có định nghĩa đến `stateEntered` | Phụ thuộc có action, validation, subflow |
-| Thời gian render view | `viewRendering` → `viewRendered` | Chỉ phần render liên quan Web Flow, không phải toàn bộ tải trang trên browser |
-| Thời gian hoàn tất hành trình | Root start → root end | Bao gồm nhiều lần người dùng chờ |
+| Processing time of one flow invocation | `requestSubmitted` → `requestProcessed` | Engine execution time per invocation; may exclude outer HTTP components |
+| Wait time between two interactions | `paused` → `resuming` | User "think time" plus network/session delay |
+| Time to reach a state | From defined event/start to `stateEntered` | Depends on actions, validation, subflows |
+| View render time | `viewRendering` → `viewRendered` | Only Web Flow's view rendering portion, not full browser page load |
+| Journey completion time | Root start → root end | Includes multiple user wait intervals |
 
-Nếu có cảnh báo latency server, không nên dùng đơn thuần `paused → resuming` vì con số này dễ tăng cao khi người dùng đặt tab ở nền mà **server hoàn toàn rảnh**.
+If you set server-latency alerts, do not simply alert on `paused → resuming`, because that value spikes whenever users leave a tab in the background while **the server is completely idle**.
 
-## 7. Ví dụ flow dùng để theo dõi lifecycle
+## 7. Example Flow for Lifecycle Tracking
 
-Một flow đặt hàng tối giản có ba view-state và hai end-state:
+A minimal checkout flow with three view-states and two end-states:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -287,9 +287,9 @@ Một flow đặt hàng tối giản có ba view-state và hai end-state:
 </flow>
 ```
 
-Đây là skeleton để học về event và listener. Cần cấu hình view resolver/template cho `enterDetails`/`review`, đồng thời đặt validation và action nghiệp vụ trước khi thực sự xác nhận đơn hàng. Không sử dụng flow trên nguyên trạng để thực hiện thanh toán.
+This is a skeleton for learning events and listeners. You must configure view resolvers/templates for `enterDetails`/`review`, and add validation and business actions before actually confirming an order. Do not use this flow as-is to process payments.
 
-Sơ đồ:
+Diagram:
 
 ```mermaid
 stateDiagram-v2
@@ -303,9 +303,9 @@ stateDiagram-v2
     cancelled --> [*]
 ```
 
-## 8. Một listener Java quan sát các mốc chính
+## 8. A Java Listener Observing Key Milestones
 
-Ví dụ dưới đây sử dụng API kiểu Web Flow 2.5.x, kế thừa `FlowExecutionListenerAdapter` để chỉ override callback cần dùng. Chú trọng **log metadata không nhạy cảm**, không ghi form contents, không gọi service để sửa state và không lưu thông tin theo người dùng trong field của bean singleton.
+The example below uses the Web Flow 2.5.x-style API, extending `FlowExecutionListenerAdapter` to override only the needed callbacks. It focuses on **logging non-sensitive metadata**, never prints form contents, never calls services to mutate state, and never stores per-user info in singleton bean fields.
 
 ```java
 package com.example.checkout.observability;
@@ -331,7 +331,7 @@ public final class CheckoutLifecycleListener
 
     @Override
     public void requestSubmitted(RequestContext context) {
-        // requestScope gắn với lượt xử lý, không dùng field singleton.
+        // requestScope is tied to the processing pass, not a singleton field.
         context.getRequestScope().put(START_NANOS, System.nanoTime());
         log.debug("flow request submitted");
     }
@@ -351,7 +351,7 @@ public final class CheckoutLifecycleListener
 
     @Override
     public void eventSignaled(RequestContext context, Event event) {
-        // Chỉ log ID, không log event.getAttributes().
+        // Log only the ID, never event.getAttributes().
         log.debug("flow event signaled: event={}", event.getId());
     }
 
@@ -407,20 +407,20 @@ public final class CheckoutLifecycleListener
 }
 ```
 
-### 8.1. Giải thích một số quyết định trong mã
+### 8.1. Explaining Certain Decisions in the Code
 
-- **Không có mutable instance field cho execution:** listener có thể phục vụ nhiều người dùng và nhiều execution. Thời điểm bắt đầu request được lưu vào `requestScope` của đúng `RequestContext`.
-- **Dùng `System.nanoTime()` để đo khoảng thời gian:** clock này phù hợp để lấy chênh lệch thời gian trong cùng một lượt xử lý, không dùng làm wall-clock timestamp để audit.
-- **`stateEntered` dùng tham số được truyền:** callback cho biết state đã được vào; `previousState` có thể là null ở bước đầu.
-- **Không ghi `event.getAttributes()`:** một Event có thể chứa dữ liệu riêng tư hoặc graph lớn.
-- **`sessionEnded` không luôn đồng nghĩa root execution kết thúc:** flow con cũng có thể kết thúc và trả kết quả về cha; để biết chắc đó là root session, có thể kiểm tra `session.isRoot()` theo API.
-- **`requestProcessed` là điểm kết thúc xử lý flow request thông thường:** đường thất bại đột ngột hoặc exception ở tầng ngoài có thể yêu cầu quan sát bổ sung tại MVC filter/metrics instrumentation.
+- **No mutable instance fields per execution:** the listener can serve many users and executions. Request start time is stored in `requestScope` of the specific `RequestContext`.
+- **Using `System.nanoTime()` to measure elapsed time:** this clock is suitable for elapsed intervals within a single processing pass, not as a wall-clock timestamp for auditing.
+- **`stateEntered` uses the passed parameters:** the callback indicates the state has been entered; `previousState` can be null on the initial step.
+- **Not logging `event.getAttributes()`:** an `Event` can hold private data or large object graphs.
+- **`sessionEnded` does not always mean the root execution ended:** a child flow can also end and return a result to its parent; to know for sure it is the root session, you can check `session.isRoot()` per the API.
+- **`requestProcessed` marks the end of normal flow request processing:** abrupt failures or exceptions in outer layers may require additional observation in MVC filters or metrics instrumentation.
 
-Trong mã trên, `transition` được nhận nhưng không biến thành log toàn bộ metadata vì có thể khiến log quá ồn. Nếu cần biết transition nào được chọn, có thể thêm thông tin được whitelist từ definition hoặc state/event đang xử lý, không nhất thiết serialize mọi expression của transition.
+In the code above, `transition` is received without dumping all of its metadata, since that could make logs overly noisy. If you need to know which transition was selected, add allow-listed details from the definition or the state/event being processed rather than serializing every transition expression.
 
-### 8.2. Nếu cần thêm mốc trước state
+### 8.2. Adding a Pre-State Milestone If Needed
 
-Có thể override `stateEntering`:
+You can override `stateEntering`:
 
 ```java
 @Override
@@ -429,13 +429,13 @@ public void stateEntering(RequestContext context, StateDefinition state) {
 }
 ```
 
-Điều này giúp đo tỷ lệ **attempted entry** so với **successful entry** (`stateEntered`). Tuy nhiên, tránh để callback này mutate state hoặc ném veto nếu mục đích chỉ là quan sát.
+This helps measure the ratio of **attempted entry** to **successful entry** (`stateEntered`). However, avoid mutating state or throwing a veto here if the goal is solely observation.
 
-## 9. Đăng ký listener với FlowExecutor
+## 9. Registering the Listener with FlowExecutor
 
-Listener Java là một bean bình thường; nó chỉ nhận callback khi được gắn vào FlowExecutor/FlowExecutionListenerLoader mà ứng dụng thực sự sử dụng.
+A Java listener is an ordinary bean; it only receives callbacks when attached to the `FlowExecutor`/`FlowExecutionListenerLoader` that the application actually uses.
 
-Ví dụ XML Spring config với namespace Web Flow:
+Spring XML configuration example with the Web Flow namespace:
 
 ```xml
 <bean id="checkoutLifecycleListener"
@@ -450,14 +450,14 @@ Ví dụ XML Spring config với namespace Web Flow:
 </webflow:flow-executor>
 ```
 
-Trong đó:
+Here:
 
-- `ref` trỏ đến **Spring bean** listener đã đăng ký.
-- `criteria="checkout"` giới hạn listener theo flow ID mong muốn. Khi cần nhiều flow, danh sách có thể phân tách bằng dấu phẩy, ví dụ `criteria="checkout,registration"`.
-- Nếu bỏ `criteria`, listener có thể áp dụng cho mọi flow mà executor quản lý theo cấu hình.
-- `flowRegistry` và các namespace/schema trong file config Spring phải được thiết lập đúng; đoạn trích giả định các phần khác đã có.
+- `ref` points to the registered listener **Spring bean**.
+- `criteria="checkout"` limits the listener to the desired flow ID. When multiple flows are needed, the list can be comma-separated, e.g., `criteria="checkout,registration"`.
+- If `criteria` is omitted, the listener applies to all flows managed by the executor as configured.
+- `flowRegistry` and the Spring config namespaces/schemas must be properly configured; the snippet assumes the rest is already in place.
 
-Với Java configuration theo cách `AbstractFlowConfiguration` của nhánh SWF 2.x:
+With Java configuration in the style of SWF 2.x's `AbstractFlowConfiguration`:
 
 ```java
 @Bean
@@ -473,20 +473,20 @@ public CheckoutLifecycleListener checkoutLifecycleListener() {
 }
 ```
 
-Đây là **đoạn trích** bên trong lớp cấu hình có `flowRegistry()` và `@Bean` đã được định nghĩa; cần thêm imports tương ứng khi dùng thực tế. Các biến thể cấu hình mới hơn có thể khác cú pháp, nên kiểm tra tài liệu của phiên bản đang chạy.
+This is an **excerpt** inside a configuration class where `flowRegistry()` and `@Bean` imports are already defined; add the appropriate imports in real usage. Newer configuration variants may have slightly different syntax, so check the documentation for your running version.
 
-**Lưu ý với subflow:** criteria được dùng để xác định listener có áp dụng cho execution của **flow được chọn** hay không. Khi một listener đã được gắn vào execution checkout, callback session của `payment` subflow vẫn có thể được quan sát trong cùng execution. Nếu metric cần phân biệt root và active subflow, dựa vào `session.getDefinition().getId()`/`session.isRoot()`, không chỉ tên criteria.
+**Note on subflows:** criteria determine whether the listener applies to executions of the **selected flow**. Once a listener is attached to the `checkout` execution, session callbacks for the `payment` subflow can also be observed within that same execution. If metrics need to distinguish the root flow from the active subflow, rely on `session.getDefinition().getId()`/`session.isRoot()`, not just the criteria name.
 
-## 10. Dòng thời gian khởi chạy → pause → resume → end
+## 10. Timeline of Launch → Pause → Resume → End
 
-Giả sử người dùng mở `checkout?orderId=42`, xem `enterDetails`, nhấn `next` để vào `review`, rồi nhấn `confirm`.
+Suppose the user opens `checkout?orderId=42`, views `enterDetails`, clicks `next` to move to `review`, and then clicks `confirm`.
 
 ```mermaid
 sequenceDiagram
-    actor U as Người dùng
+    actor U as User
     participant W as Spring Web Flow
     participant L as FlowExecutionListener
-    U->>W: Khởi chạy checkout(orderId=42)
+    U->>W: Launch checkout(orderId=42)
     W->>L: requestSubmitted
     W->>L: sessionCreating(checkout)
     W->>L: sessionStarting(checkout,input)
@@ -496,8 +496,8 @@ sequenceDiagram
     W->>L: viewRendering / viewRendered
     W->>L: paused
     W->>L: requestProcessed
-    W-->>U: Hiển thị enterDetails
-    Note over U: Người dùng nhập dữ liệu
+    W-->>U: Render enterDetails
+    Note over U: User enters data
     U->>W: Submit event next + execution key
     W->>L: requestSubmitted
     W->>L: resuming
@@ -508,7 +508,7 @@ sequenceDiagram
     W->>L: viewRendering / viewRendered
     W->>L: paused
     W->>L: requestProcessed
-    W-->>U: Hiển thị review
+    W-->>U: Render review
     U->>W: Submit event confirm + execution key
     W->>L: requestSubmitted / resuming
     W->>L: eventSignaled(confirm)
@@ -516,166 +516,166 @@ sequenceDiagram
     W->>L: stateEntered(review,completed)
     W->>L: sessionEnding / sessionEnded
     W->>L: requestProcessed
-    W-->>U: Kết thúc checkout
+    W-->>U: End checkout
 ```
 
-**Sơ đồ là tuyến quan sát đơn giản hóa, không phải thứ tự callback tuyệt đối cho mọi flow engine/config.** Thời điểm `viewRendering`, `paused`, khởi tạo key, render lại form sau validation và xử lý exception có thể làm chuỗi chi tiết khác nhau. Đặc biệt, callback `sessionStarted` được đảm bảo sau startup đã chạy, nhưng các action/state callbacks có thể xen kẽ trong quá trình đó.
+**This diagram is a simplified observation path, not an absolute callback order for every flow engine/configuration.** `viewRendering`, `paused`, key creation, form re-rendering after validation, and exception handling can alter the detailed sequence. In particular, `sessionStarted` is guaranteed after startup completes, though action/state callbacks may interleave during that startup.
 
-Nếu trong `review` người dùng nhấn Back, execution sẽ được tiếp tục thêm một lần và có thể vào lại `enterDetails`. Điều này **không khởi tạo lại root flow session**: `sessionCreating(checkout)` không phải callback xuất hiện chỉ vì chuyển state `review → enterDetails`.
+If the user clicks Back inside `review`, the execution resumes once more and can re-enter `enterDetails`. This **does not re-create the root flow session**: `sessionCreating(checkout)` is not emitted simply because of the `review → enterDetails` transition.
 
-## 11. Phân biệt pause, refresh, expired execution và lỗi
+## 11. Distinguishing Pause, Refresh, Expired Execution, and Errors
 
-### 11.1. Refresh không luôn là resume có event mới
+### 11.1. Refresh Is Not Always a Resume with a New Event
 
-Người dùng F5 ở màn hình hiện tại có thể yêu cầu render lại view hoặc đi qua luồng khôi phục tùy cấu hình MVC/repository. Đừng mặc định mỗi refresh có `eventSignaled`, `transitionExecuting` hoặc `stateEntered`. Hãy kiểm tra đường đi thực tế và dùng `viewRendering`/`viewRendered` nếu cần quan sát render.
+Pressing F5 on the current screen may request a view re-render or go through restoration depending on MVC/repository configuration. Do not assume every refresh produces `eventSignaled`, `transitionExecuting`, or `stateEntered`. Inspect the actual path and use `viewRendering`/`viewRendered` if you need to observe rendering.
 
-### 11.2. Execution key cũ hoặc session hết hạn
+### 11.2. Old Execution Key or Expired Session
 
-Khi key không còn được repository nhận diện, ứng dụng có thể báo lỗi expired/stale execution **trước khi có đối tượng execution được resume thành công**. Do đó, listener có thể **không thấy `resuming`** cho request thất bại này.
+When a key is no longer recognized by the repository, the application may report an expired/stale execution error **before any execution object can be successfully resumed**. Consequently, the listener may **not see `resuming`** for this failed request.
 
-Muốn đo số lần tiếp tục thất bại do key/snapshot/session, kết hợp log của `FlowHandlerAdapter`, `FlowExecutionRepository` hoặc handler điều hướng lỗi ở tầng MVC. Không dựa vào listener đơn độc để khẳng định mọi request đều đã đi tới flow engine.
+To measure failed resume attempts caused by keys/snapshots/sessions, combine logs from `FlowHandlerAdapter`, `FlowExecutionRepository`, or MVC-layer error handlers. Do not rely on the listener alone to assume every request reached the flow engine.
 
-### 11.3. Validation failure và quay lại cùng view
+### 11.3. Validation Failure and Returning to the Same View
 
-Một Submit bị Bean Validation chặn có thể khiến view-state render lại, không chuyển sang state mới. Ta có thể thấy `requestSubmitted`, `resuming` và event-related callbacks tùy đường xử lý, nhưng **không có `stateEntered` sang state đích**. Hãy quan sát `messageContext` ở đúng tầng hoặc đo số validation errors một cách an toàn, không log các field bí mật.
+A Submit blocked by Bean Validation can cause the view-state to re-render without transitioning to a new state. You may see `requestSubmitted`, `resuming`, and event-related callbacks depending on the processing path, yet **no `stateEntered` to the target state**. Observe `messageContext` at the proper layer or count validation errors safely without logging confidential fields.
 
-### 11.4. Exception trong state/action
+### 11.4. Exceptions in States/Actions
 
-Callback `exceptionThrown(context, exception)` thông báo exception trong execution trước khi các handler tương ứng xử lý. Nó **không thay thế** exception handler và không nên nuốt exception để cho user thấy “đã hoàn tất”.
+The `exceptionThrown(context, exception)` callback notifies listeners of an exception in the execution before registered handlers process it. It **does not replace** exception handlers and must not swallow exceptions to show the user "completed."
 
-Sơ đồ diễn giải:
+Explanatory flow:
 
 ```text
 eventSignaled(confirm)
   -> transitionExecuting
   -> action throws exception
   -> exceptionThrown
-  -> exception handler / recovery (nếu cấu hình)
-  -> kết quả có thể là ở lại view, vào state lỗi,
-     hoặc trả lỗi lên tầng tích hợp
+  -> exception handler / recovery (if configured)
+  -> outcome may stay on view, enter error state,
+     or propagate error to integration layer
 ```
 
-Khi listener phát metric, đếm **exception occurrence** riêng với **failed request**; một exception được handler phục hồi thành công chưa chắc làm cả request thất bại.
+When the listener emits metrics, count **exception occurrences** separately from **failed requests**; an exception successfully recovered by a handler does not necessarily fail the whole request.
 
-## 12. Thiết kế metric và log không làm nặng execution
+## 12. Designing Metrics and Logs Without Burdening Execution
 
-### 12.1. Tên chỉ số nên có ý nghĩa rõ
+### 12.1. Metric Names Should Have Clear Meaning
 
-Có thể dùng một nhóm tên ví dụ (không phải metric được SWF phát sẵn):
+You can use an illustrative set of names (these are not metrics emitted automatically by SWF):
 
-| Metric đề xuất | Callback nguồn | Ý nghĩa / cảnh báo |
+| Suggested Metric | Source Callback | Meaning / Caveat |
 |---|---|---|
-| `flow_session_started_total` | `sessionStarted` | Đếm cả root và subflow session nếu không lọc |
-| `flow_event_signaled_total` | `eventSignaled` | Event đã báo, không bảo đảm có transition |
-| `flow_transition_matched_total` | `transitionExecuting` | Transition được chọn, chưa chắc hoàn tất |
-| `flow_state_entered_total` | `stateEntered` | Số lần thực sự vào state |
-| `flow_pause_total` | `paused` | Số lần execution chuyển sang paused |
-| `flow_resume_total` | `resuming` | Số lần resume thành công |
-| `flow_session_ended_total` | `sessionEnded` | Có thể đếm riêng root/subflow |
-| `flow_request_duration_seconds` | `requestSubmitted/requestProcessed` | Latency thao tác flow phía server |
-| `flow_execution_exception_total` | `exceptionThrown` | Lỗi quan sát trong engine, kể cả đã recovery |
+| `flow_session_started_total` | `sessionStarted` | Counts both root and subflow sessions unless filtered |
+| `flow_event_signaled_total` | `eventSignaled` | Event signaled; does not guarantee a transition occurred |
+| `flow_transition_matched_total` | `transitionExecuting` | Transition selected; not necessarily completed |
+| `flow_state_entered_total` | `stateEntered` | Actual count of state entries |
+| `flow_pause_total` | `paused` | Number of times executions transitioned to paused |
+| `flow_resume_total` | `resuming` | Number of successful resumes |
+| `flow_session_ended_total` | `sessionEnded` | Can be counted separately for root/subflow |
+| `flow_request_duration_seconds` | `requestSubmitted/requestProcessed` | Server-side flow operation latency |
+| `flow_execution_exception_total` | `exceptionThrown` | Exceptions observed in the engine, including recovered ones |
 
-Nếu `flow_resume_total` thấp hơn số người dùng nhấn Submit, chưa chắc hệ thống lỗi. Cần phân biệt submit request trùng, flow đã kết thúc, key stale, form bị chặn ở tầng HTTP, và request chưa đến Web Flow.
+If `flow_resume_total` is lower than the number of users clicking Submit, the system is not necessarily broken. Distinguish duplicate submits, already-ended flows, stale keys, HTTP-layer rejections, and requests that never reached Web Flow.
 
-### 12.2. Cardinality, dữ liệu nhạy cảm và độ bền
+### 12.2. Cardinality, Sensitive Data, and Durability
 
-Chỉ nên đưa vào metric labels những giá trị có tập hữu hạn và kiểm soát được, như `flowId`, `stateId`, `eventId` được whitelist, `outcome`, `success/failure`. Không đưa `orderId`, email, raw execution key hay nội dung form vào label.
+Only put bounded, controlled values into metric labels, such as `flowId`, `stateId`, allow-listed `eventId`, `outcome`, and `success/failure`. Never put `orderId`, email, raw execution key, or form contents into labels.
 
-Các nguyên tắc quan trọng:
+Key principles:
 
-1. Listener chạy trên đường xử lý flow, vì vậy callback nên **nhanh và ít side effect**.
-2. Không gọi API mạng chậm hoặc ghi database đồng bộ trong mỗi `stateEntered` để phục vụ log thông thường.
-3. Không lưu `RequestContext`, `FlowSession` hoặc object graph chứa người dùng vào field của singleton listener.
-4. Nếu emit telemetry bất đồng bộ, hãy copy **metadata đã lọc** thành cấu trúc riêng; không đẩy nguyên `RequestContext` sang thread khác.
-5. Khi repository lưu snapshot, đừng làm phình `flowScope`/`conversationScope` chỉ để chứa counters; dùng metrics backend cho các số đo không cần tham gia nghiệp vụ.
-6. Trong môi trường có Spring Security, kiểm tra quyền tại service/flow guard; listener audit không thay thế authorization.
+1. Listeners run on the flow execution path, so callbacks should be **fast with minimal side effects**.
+2. Do not make slow network API calls or synchronous database writes on every `stateEntered` for routine logging.
+3. Do not store `RequestContext`, `FlowSession`, or user-containing object graphs in fields of a singleton listener.
+4. If emitting telemetry asynchronously, copy **filtered metadata** into a separate structure; do not hand the raw `RequestContext` off to another thread.
+5. When the repository stores snapshots, do not bloat `flowScope`/`conversationScope` just to hold counters; use a metrics backend for measurements that do not participate in business logic.
+6. In Spring Security environments, enforce authorization in services/flow guards; an audit listener does not replace authorization.
 
-### 12.3. Phân biệt root flow ID và active flow ID
+### 12.3. Distinguishing Root Flow ID from Active Flow ID
 
-`context.getFlowExecutionContext().getDefinition()` trả về **root definition**, kể cả khi execution đang chạy subflow. Trong khi đó `context.getActiveFlow()` hoặc `session.getDefinition()` chỉ **flow hiện đang hoạt động** theo từng mốc.
+`context.getFlowExecutionContext().getDefinition()` returns the **root definition**, even when the execution is currently running a subflow. Meanwhile, `context.getActiveFlow()` or `session.getDefinition()` identifies the **currently active flow** at that milestone.
 
-Khi thống kê:
+When aggregating stats:
 
-- `rootFlow=checkout, activeFlow=payment` có nghĩa checkout đang ở subflow payment.
-- Nếu chỉ dùng root flow ID, có thể hiểu sai callback `sessionStarted(payment)` là checkout khởi chạy lại.
-- Nếu chỉ dùng active flow ID, có thể mất bối cảnh hành trình gốc.
+- `rootFlow=checkout, activeFlow=payment` means `checkout` is inside the `payment` subflow.
+- Using only the root flow ID could misinterpret `sessionStarted(payment)` as `checkout` starting over.
+- Using only the active flow ID loses the parent journey context.
 
-Ở một số mốc khởi tạo/kết thúc, execution chưa có active session hoặc đã kết thúc; `getActiveFlow()`/`getActiveSession()` có thể ném `IllegalStateException`. Hãy dùng tham số `FlowDefinition`/`FlowSession` được callback cung cấp, hoặc kiểm tra `isActive()` trước khi đọc active flow.
+At certain startup/teardown milestones, the execution does not yet have an active session or has already ended; `getActiveFlow()`/`getActiveSession()` can throw `IllegalStateException`. Prefer the `FlowDefinition`/`FlowSession` parameters passed to the callback, or check `isActive()` before reading the active flow.
 
-## 13. Kiểm thử listener theo hành trình thực tế
+## 13. Testing Listeners Across Realistic Journeys
 
-Hãy chạy flow `enterDetails → review → completed` ở phần 7 với listener đã đăng ký và ghi nhận các mốc.
+Run the `enterDetails → review → completed` flow from section 7 with the registered listener and record the milestones.
 
-| Kịch bản | Các callback kỳ vọng về mặt ngữ nghĩa | Điều cần xác minh |
+| Scenario | Semantically Expected Callbacks | What to Verify |
 |---|---|---|
-| Khởi chạy checkout | Nhóm session create/start; vào start state; pause ở view | Chỉ tạo **một root session** |
-| Nhấn Next hợp lệ | Resume, báo `next`, chọn transition, vào `review` rồi pause | State vào đúng; không tạo root session mới |
-| Nhấn Back | Resume, báo `back`, vào `enterDetails` | Back là transition của execution hiện tại |
-| Confirm | Resume, event/transition, root session end | Execution kết thúc; không pause để chờ input tiếp |
-| Hủy từ view | Event `cancel`, session kết thúc ở `cancelled` | Outcome đúng; không ghi nhầm thành `completed` |
-| Event không có transition | Có thể có `eventSignaled`, không có transition đến state mong muốn | Không đếm state entered giả |
-| Submit sai validation | Có thể render lại view, không vào state mới | Không coi user vẫn ở view là resume thất bại |
-| Gọi subflow payment | Thêm nhóm session callbacks cho payment | Phân biệt root session và session con |
-| Subflow kết thúc | `sessionEnded(payment,...)` | Root checkout có thể tiếp tục |
-| Refresh view | Render/refresh theo tích hợp, không nhất thiết có event mới | Không cộng transition giả |
-| Execution key cũ/hết hạn | Request có thể không tới `resuming` | Quan sát thêm repository/MVC error handling |
-| Exception ở action | `exceptionThrown` trước handler | Metric phân biệt exception với recovery |
+| Launch checkout | Session create/start group; enter start state; pause at view | Only **one root session** created |
+| Click valid Next | Resume, signal `next`, select transition, enter `review`, then pause | Target state entered; no new root session created |
+| Click Back | Resume, signal `back`, enter `enterDetails` | Back is a transition within the current execution |
+| Confirm | Resume, event/transition, root session end | Execution ends; no pause waiting for further input |
+| Cancel from view | `cancel` event, session ends at `cancelled` | Correct outcome; not misrecorded as `completed` |
+| Event with no transition | `eventSignaled` may fire, no transition to desired state | No false state-entered counts |
+| Submit failing validation | View may re-render, no new state entered | Staying on the view is not treated as a failed resume |
+| Invoke `payment` subflow | Additional session callback group for `payment` | Distinguish root session from child session |
+| Subflow ends | `sessionEnded(payment,...)` | Root `checkout` can continue |
+| Refresh view | Render/refresh per integration, not necessarily a new event | No phantom transitions added |
+| Old/expired execution key | Request may never reach `resuming` | Also observe repository/MVC error handling |
+| Exception in action | `exceptionThrown` before handler | Metrics distinguish exceptions from recovery |
 
-Có thể dùng bộ `spring-webflow-test` để thực hiện event và kiểm tra state hoặc viết kiểm thử tích hợp với FlowExecutor. Đừng chỉ test bằng việc tìm chuỗi `stateEntered` trong source code: kiểm thử cần khởi chạy execution thật hoặc mock callback với các `RequestContext`/`FlowSession` hợp lệ.
+You can use `spring-webflow-test` to fire events and assert states, or write integration tests with `FlowExecutor`. Do not test merely by grepping for `stateEntered` in source code: tests should run a real execution or invoke callbacks with valid `RequestContext`/`FlowSession` instances.
 
-### 13.1. Trường hợp cần kiểm thử kỹ
+### 13.1. Edge Cases to Test Thoroughly
 
-**Hai tab:** nếu mở hai flow execution độc lập, listener có thể phục vụ cả hai đồng thời. Không dùng field như `String currentState` trong singleton listener để giữ state của “người dùng hiện tại”.
+**Two tabs:** if two independent flow executions are open, the listener can serve both concurrently. Never use a field like `String currentState` in a singleton listener to hold the state of the "current user."
 
-**Double submit:** browser gửi hai request gần nhau; kết quả có thể chịu ràng buộc locking/version/continuation của repository. Không coi listener là lớp chống gửi lặp; dùng idempotency ở service và kiểm thử race condition.
+**Double submit:** the browser sends two requests close together; behavior may be governed by repository locking/versioning/continuation rules. Never rely on a listener as duplicate-submission protection; implement idempotency in services and test race conditions.
 
-**Flow có nhiều action-state liên tiếp:** một lần request có thể kích hoạt nhiều event nội bộ và chuyển nhiều state trước khi pause. Đừng suy “một request = một event” hoặc “một pause = một state đã vào”.
+**Flows with consecutive action-states:** a single request can trigger multiple internal events and traverse multiple states before pausing. Never assume "one request = one event" or "one pause = one state entered."
 
-**Rolling deploy:** khi definition và object trong flowScope thay đổi giữa lúc execution cũ đang paused, resume có thể lỗi ở repository hoặc khi vào state. Listener chỉ quan sát các execution khôi phục thành công; vẫn phải theo dõi lỗi hạ tầng.
+**Rolling deploy:** when a flow definition and objects in `flowScope` change while an older execution is paused, resuming can fail in the repository or upon entering a state. Listeners only observe executions that restore successfully; infrastructure errors must still be monitored.
 
-## 14. Các lỗi triển khai thường gặp
+## 14. Common Implementation Mistakes
 
-**Lỗi 1 — Không thấy callback dù bean đã tồn tại.** Chưa gắn bean vào đúng `flow-executor`, đăng ký sai `ref`, hoặc `criteria` không khớp flow ID. Kiểm tra FlowExecutor thực tế do Spring MVC dùng.
+**Mistake 1 — No callbacks appear even though the bean exists.** The bean is not attached to the right `flow-executor`, has the wrong `ref`, or `criteria` does not match the flow ID. Inspect the actual `FlowExecutor` used by Spring MVC.
 
-**Lỗi 2 — Nhầm `sessionStarted` với một HTTP request mới.** Session của flow tồn tại xuyên nhiều request và subflow có session riêng. Đếm request bằng request callbacks, đếm flow session bằng session callbacks.
+**Mistake 2 — Confusing `sessionStarted` with a new HTTP request.** A flow session persists across multiple requests, and subflows have their own sessions. Count requests using request callbacks, and count flow sessions using session callbacks.
 
-**Lỗi 3 — Đếm state thành công ở `stateEntering`.** Đây mới là attempt trước chuyển state. Dùng `stateEntered` để xác nhận bước vào state.
+**Mistake 3 — Counting successful state entries in `stateEntering`.** That is only an entry attempt before the transition completes. Use `stateEntered` to confirm state entry.
 
-**Lỗi 4 — Đếm `eventSignaled` như transition thành công.** Event có thể không khớp hoặc bị veto/exception. Ghép dữ liệu `transitionExecuting`, `stateEntered` và error handling.
+**Mistake 4 — Counting `eventSignaled` as a successful transition.** An event may fail to match or be blocked by a veto/exception. Combine `transitionExecuting`, `stateEntered`, and error handling data.
 
-**Lỗi 5 — Dùng thời gian `paused → resuming` làm latency server.** Nó gồm thời gian người dùng đọc/nhập liệu. Đo latency server ở các mốc xử lý request và tầng HTTP/DB tương ứng.
+**Mistake 5 — Using `paused → resuming` duration as server latency.** That interval includes user reading/typing time. Measure server latency around request-processing milestones and the corresponding HTTP/DB layers.
 
-**Lỗi 6 — Cố đọc current state khi chưa có hoặc đã kết thúc execution.** `getCurrentState()` có thể null ở startup; đọc `getActiveFlow()` khi inactive có thể lỗi. Dùng tham số callback hoặc kiểm tra trạng thái trước.
+**Mistake 6 — Trying to read current state before startup or after execution termination.** `getCurrentState()` can be null at startup; reading `getActiveFlow()` when inactive can fail. Use callback parameters or check status first.
 
-**Lỗi 7 — Ghi toàn bộ Event attributes hoặc flowScope vào log.** Có thể rò rỉ thông tin cá nhân, mật khẩu hoặc dữ liệu thanh toán, đồng thời tăng dung lượng log và serialization.
+**Mistake 7 — Logging entire Event attributes or `flowScope`.** This risks leaking personal info, passwords, or payment details, while inflating log volume and serialization cost.
 
-**Lỗi 8 — Chặn flow để “đo” ở listener.** Exception/veto từ callback có thể phá hành trình. Với observability, ưu tiên listener không tác động nghiệp vụ; áp đặt rule trong action/service.
+**Mistake 8 — Blocking the flow just to "measure" in a listener.** Exceptions/vetoes from callbacks can break journeys. For observability, prefer non-intrusive listeners; enforce rules in actions/services.
 
-**Lỗi 9 — Nghĩ paused tương đương kết thúc flow.** Paused là trạng thái chờ tiếp tục; kết thúc root flow cần quan sát session end/outcome.
+**Mistake 9 — Thinking `paused` means the flow ended.** Paused means waiting to resume; root flow completion requires observing root session end/outcome.
 
-**Lỗi 10 — Nghĩ listener luôn thấy request expired.** Nếu key bị từ chối trước khi resume thành công, callback `resuming` có thể không chạy. Cần có log/metric bổ sung ở biên MVC/repository.
+**Mistake 10 — Assuming the listener always sees expired requests.** If a key is rejected before resuming succeeds, `resuming` may never run. Add logging/metrics at the MVC/repository boundary.
 
-## 15. Bài tập: thiết kế dashboard theo dõi Web Flow
+## 15. Exercise: Designing a Web Flow Monitoring Dashboard
 
-Bạn có ba flow definition:
+You have three flow definitions:
 
 - `registration`: `enterAccount → verifyEmail → completed`.
 - `checkout`: `cart → shipping → review → completed`.
-- `payment`: subflow được checkout gọi ở bước xác nhận.
+- `payment`: a subflow invoked by `checkout` at the confirmation step.
 
-Hãy thiết kế dashboard chỉ dùng dữ liệu từ listener và hạ tầng quan sát bổ sung.
+Design a dashboard using only listener data and complementary observability infrastructure.
 
-### Yêu cầu
+### Requirements
 
-1. Đếm số session bắt đầu, phân biệt `root` và `subflow`.
-2. Vẽ biểu đồ event `next`/`back`/`cancel` theo flow ID.
-3. Đếm số lần `review` thực sự được vào.
-4. Đo thời gian xử lý một lượt thao tác và thời gian user chờ giữa các bước như **hai nhóm số liệu riêng**.
-5. Thống kê `completed`/`cancelled`/`failed` bằng outcome của root session, không tính kết quả `payment` thành checkout hoàn tất.
-6. Ghi số trường hợp expired/stale key từ MVC/repository vì listener không nhất thiết thấy được lỗi này.
-7. Không lưu email, mã đơn hàng hoặc raw execution key trong metric labels.
+1. Count started sessions, distinguishing `root` and `subflow`.
+2. Chart `next`/`back`/`cancel` events by flow ID.
+3. Count how many times `review` is actually entered.
+4. Measure single-action processing duration and user wait time between steps as **two separate metric series**.
+5. Aggregate `completed`/`cancelled`/`failed` using the root session's outcome, without counting `payment` outcomes as completed checkouts.
+6. Record expired/stale key occurrences from MVC/repository because listeners will not necessarily see those errors.
+7. Never store emails, order IDs, or raw execution keys in metric labels.
 
-### Gợi ý thiết kế
+### Design Hint
 
 ```text
 sessionStarted(root)        -> root_flow_session_started_total
@@ -689,27 +689,27 @@ exceptionThrown             -> flow_exception_seen_total{flow,type}
 MVC/repository error hook   -> flow_continuation_failure_total{reason}
 ```
 
-Dữ liệu `type`/`reason` cần đưa về tập giá trị giới hạn, không sử dụng nguyên nội dung exception message làm label.
+Keep `type`/`reason` within a bounded set of values; never put raw exception messages into labels.
 
-**Tiêu chí hoàn thành:** dashboard mô tả đúng hành vi nhiều request/một execution, không đếm subflow thành root mới, không nhầm thời gian user chờ với server latency, và hỗ trợ điều tra flow đứng ở state nào khi người dùng gặp lỗi.
+**Completion criteria:** the dashboard accurately reflects multi-request/single-execution behavior, does not count subflows as new root flows, does not confuse user wait time with server latency, and helps investigate which state a flow was in when users encountered errors.
 
-## 16. Tổng kết
+## 16. Summary
 
-Để **theo dõi khởi tạo, chuyển state, tạm dừng và tiếp tục** trong Spring Web Flow, hãy phân biệt:
+To **track initialization, state transitions, pausing, and resuming** in Spring Web Flow, distinguish:
 
 - **Session creation:** `sessionCreating`, `sessionStarting`, `sessionStarted`.
 - **Event/transition/state:** `eventSignaled`, `transitionExecuting`, `stateEntering`, `stateEntered`.
-- **Tạm dừng và khôi phục:** `paused` và `resuming`.
-- **Biên request:** `requestSubmitted` và `requestProcessed`.
-- **Kết thúc và ngoại lệ:** `sessionEnding`/`sessionEnded`, `exceptionThrown`.
+- **Pausing and restoration:** `paused` and `resuming`.
+- **Request boundaries:** `requestSubmitted` and `requestProcessed`.
+- **Termination and exceptions:** `sessionEnding`/`sessionEnded`, `exceptionThrown`.
 
-Listener giúp quan sát hành trình, nhưng không thay thế transition/action, validation, transaction hoặc security. Thiết kế listener **không giữ trạng thái người dùng trong singleton**, tránh log payload nhạy cảm và chỉ ghi những gì callback thật sự bảo đảm. Khi cần lý giải một execution không resume được, phải kết hợp thêm dữ liệu từ MVC adapter và repository.
+Listeners help observe journeys, but they do not replace transitions/actions, validation, transactions, or security. Design listeners **without storing user state in singletons**, avoid logging sensitive payloads, and record only what each callback actually guarantees. When explaining why an execution failed to resume, combine listener traces with data from the MVC adapter and repository.
 
-### Tài liệu tham khảo
+### References
 
-- [Spring Web Flow 2.5.x — FlowExecutionListener API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionListener.html) — danh sách callback và thứ tự ngữ nghĩa.
-- [Spring Web Flow 2.5.x — FlowExecutionListenerAdapter API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionListenerAdapter.html) — adapter với các callback mặc định rỗng.
-- [Spring Web Flow 2.5.1 — System Setup: attaching flow execution listeners](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html) — cấu hình `flow-execution-listeners`, `criteria` và Java builder.
-- [Spring Web Flow 2.5.x — RequestContext API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/RequestContext.html) — flow/current state/event, request scope và execution context.
-- [Spring Web Flow 2.5.x — FlowExecution API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecution.html) — trạng thái start, pause/resume và end.
-- [Spring Web Flow 2.5.x — FlowExecutionContext API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionContext.html) — root definition, active session và execution key.
+- [Spring Web Flow 2.5.x — FlowExecutionListener API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionListener.html) — callback list and semantic ordering.
+- [Spring Web Flow 2.5.x — FlowExecutionListenerAdapter API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionListenerAdapter.html) — adapter with empty default callbacks.
+- [Spring Web Flow 2.5.1 — System Setup: attaching flow execution listeners](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/system-setup.html) — configuring `flow-execution-listeners`, `criteria`, and Java builder.
+- [Spring Web Flow 2.5.x — RequestContext API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/RequestContext.html) — flow/current state/event, request scope, and execution context.
+- [Spring Web Flow 2.5.x — FlowExecution API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecution.html) — start, pause/resume, and end states.
+- [Spring Web Flow 2.5.x — FlowExecutionContext API](https://docs.spring.io/spring-webflow/docs/2.5.x/api/org/springframework/webflow/execution/FlowExecutionContext.html) — root definition, active session, and execution key.

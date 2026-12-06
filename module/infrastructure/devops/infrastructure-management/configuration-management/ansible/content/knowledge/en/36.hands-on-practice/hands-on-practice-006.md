@@ -1,98 +1,98 @@
-# Chứng minh tính lặp lại không đổi và phát hiện sai lệch cấu hình
+# Proving Idempotence and Detecting Configuration Drift
 
-## 1. Mục tiêu của bài thực hành
+## 1. Objectives of This Hands-On Exercise
 
-Trong quản lý cấu hình bằng Ansible, một playbook tốt không chỉ chạy thành công một lần. Khi hệ thống đã ở trạng thái mong muốn, **chạy lại cùng playbook với cùng đầu vào không nên tạo thêm thay đổi**. Đồng thời, nếu ai đó sửa cấu hình ngoài quy trình Ansible, đội vận hành cần **phát hiện được sai lệch (configuration drift)**, xác định mức ảnh hưởng, rồi đưa hệ thống về trạng thái chuẩn sau khi được phép.
+In Ansible configuration management, a good playbook does not merely succeed once. Once a system is in its desired state, **re-running the same playbook with identical inputs must not create further changes**. At the same time, if someone edits configuration outside the Ansible workflow, operations teams must **detect configuration drift**, assess its impact, and restore the system to the approved state once authorized.
 
-Ví dụ: playbook triển khai tệp cấu hình `/etc/ansible-idempotence-lab/catalog.conf` với `log_level=info`. Lần chạy đầu tạo tệp; lần thứ hai phải giữ nguyên. Nếu một người sửa tệp thành `log_level=debug`, lần kiểm tra kế tiếp phải báo **không còn tuân thủ** mà không cần thay đổi hệ thống. Chạy playbook hội tụ sau đó sẽ khôi phục `log_level=info`.
+For example, a playbook deploys `/etc/ansible-idempotence-lab/catalog.conf` with `log_level=info`. The first run creates the file; the second run must leave it untouched. If someone alters the file to `log_level=debug`, the next check must report **non-compliance** without modifying the system. Running the convergence playbook afterward restores `log_level=info`.
 
-Bài nằm trong chương **Thực hành** của module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. Bài kết hợp các kỹ năng inventory, kết nối SSH, playbook, module `file`/`template`, biến Jinja2, tổ chức role, xử lý secret bằng Vault và cách vận hành nhiều máy Linux nhất quán.
+This lesson belongs to the **Hands-on Practice** chapter of module `DEVOPS_INFRASTRUCTURE_MANAGEMENT_CONFIGURATION_MANAGEMENT_ANSIBLE`. It integrates inventory, SSH connectivity, playbooks, `file`/`template` modules, Jinja2 variables, role organization, secret handling with Vault, and consistent multi-host Linux operations.
 
-Hoàn thành bài này, bạn có thể:
+After completing this exercise, you will be able to:
 
-1. Phân biệt **idempotence**, **drift detection** và **drift remediation**.
-2. Viết một role Ansible có trạng thái đích rõ, đầu vào xác định và sử dụng các modules khai báo.
-3. Chứng minh bằng **lần chạy thực thứ hai** rằng các tasks không báo thêm `changed`.
-4. Dùng `check_mode`/`diff_mode` và assertions để phát hiện drift mà **không tự sửa cấu hình**.
-5. Đối chiếu nội dung và metadata của tệp bằng phép kiểm tra độc lập, không chỉ tin cờ `changed`.
-6. Cố ý tạo hai loại drift trong lab, xác minh phát hiện, khôi phục rồi thử lại.
-7. Thiết kế quy trình kiểm tra định kỳ/CI và xử lý các trường hợp giả dương, giả âm.
+1. Distinguish **idempotence**, **drift detection**, and **drift remediation**.
+2. Write an Ansible role with a clear target state, deterministic inputs, and declarative modules.
+3. Prove via a **real second run** that tasks report no additional `changed` states.
+4. Use `check_mode`/`diff_mode` and assertions to detect drift **without automatically altering configuration**.
+5. Verify file content and metadata independently rather than trusting only the `changed` flag.
+6. Intentionally introduce two kinds of drift in a lab, verify detection, remediate, and re-test.
+7. Design periodic/CI verification workflows and handle false positives and false negatives.
 
-> **Giới hạn an toàn:** Toàn bộ ví dụ ghi vào `/etc/ansible-idempotence-lab/` trên **Linux VM/container lab có quyền quản trị và không phục vụ production**. Không chạy playbook cố ý tạo drift trên máy đang vận hành thật. Địa chỉ IP trong tài liệu thuộc dải dùng cho ví dụ, phải thay bằng máy lab của bạn.
+> **Safety boundary:** All examples write into `/etc/ansible-idempotence-lab/` on **authorized non-production Linux lab VMs/containers**. Never run drift-inducing playbooks against live production machines. IP addresses in this document belong to documentation ranges and must be replaced with your lab hosts.
 
-## 2. Ba khái niệm không được đánh đồng
+## 2. Three Concepts Not to Conflate
 
-| Khái niệm | Câu hỏi trả lời | Dấu hiệu mong muốn | Có thay đổi hệ thống không? |
+| Concept | Question Answered | Expected Indicator | Modifies System? |
 | --- | --- | --- | --- |
-| **Idempotence (tính lặp lại không đổi)** | Chạy lặp cùng khai báo trên trạng thái đã chuẩn có tiếp tục thay đổi không? | Lần chạy hội tụ đầu có thể `changed`; lần tiếp theo `changed=0` và trạng thái không đổi | Lần đầu có thể có; lần thứ hai không nên |
-| **Drift detection** | Hiện trạng có khác trạng thái chuẩn đã phê duyệt không? | Audit dự báo khác biệt, trả trạng thái không tuân thủ | **Không** nếu dùng phương pháp kiểm tra phù hợp |
-| **Drift remediation** | Có thể đưa hiện trạng lệch trở lại chuẩn không? | Playbook chỉnh đúng các giá trị lệch, sau đó audit PASS | **Có**, và phải có quyền/change policy |
+| **Idempotence** | Does repeating the same declaration on a compliant state keep changing things? | Initial convergence run may report `changed`; subsequent run reports `changed=0` with unchanged state | First run possibly yes; second run should not |
+| **Drift detection** | Does current reality differ from the approved desired state? | Audit predicts differences and exits non-compliant | **No** when using an appropriate check method |
+| **Drift remediation** | Can drifted reality be returned to the approved state? | Playbook fixes only drifted values, then audit PASSES | **Yes**, requiring proper authorization/change policy |
 
-Về mô hình, gọi `D` là trạng thái mong muốn, `S` là trạng thái quan sát và `T(S, D)` là kết quả của một lần hội tụ Ansible. Khi đầu vào và môi trường không thay đổi, tính idempotent mong muốn:
+Conceptually, let `D` be the desired state, `S` the observed state, and `T(S, D)` the outcome of one Ansible convergence pass. When inputs and environment remain constant, idempotence means:
 
 \[
 T(T(S,D),D)=T(S,D)
 \]
 
-Đối với tài nguyên đã hội tụ, một lần chạy tiếp theo không nên làm thay đổi trạng thái hệ thống. Tuy nhiên, `changed: false` do Ansible báo cáo là **thông tin từ module**, không phải bằng chứng toán học rằng không có side effect. Một task `command` được đặt `changed_when: false` vẫn có thể sửa dữ liệu. Vì vậy, bài thực hành kết hợp:
+For an already-converged resource, a subsequent run should not alter system state. However, `changed: false` reported by Ansible is **information returned by a module**, not a mathematical proof of zero side effects. A `command` task marked `changed_when: false` can still modify data. Therefore, this exercise combines:
 
-- **Bằng chứng điều phối:** lần chạy thứ hai không báo thay đổi.
-- **Bằng chứng trạng thái:** nội dung, quyền và loại tệp được đọc lại từ host.
-- **Bằng chứng phát hiện:** sau khi cố ý làm lệch, audit phát hiện và cho kết quả thất bại, nhưng không tự sửa.
-- **Bằng chứng khôi phục:** chạy lại role đưa giá trị về đúng chuẩn, audit trở lại PASS.
+- **Orchestration evidence:** the second run reports no changes.
+- **State evidence:** file content, permissions, and file type are read back from the host.
+- **Detection evidence:** after intentional drift, audit detects it and fails without auto-fixing.
+- **Remediation evidence:** re-running the role restores the standard value and audit returns to PASS.
 
-### Thay đổi trạng thái mong muốn chưa chắc là drift
+### Changing the Desired State Is Not Necessarily Drift
 
-Nếu người quản trị đổi biến trong Git từ `log_level: info` sang `log_level: warning` theo yêu cầu đã phê duyệt, lần chạy tiếp theo báo `changed: true` là **hành vi đúng**, không phải mất idempotence. Drift là khi **trạng thái thực tế khác với trạng thái mong muốn hiện hành**; muốn phân biệt thay đổi có chủ đích và ngoài luồng phải biết commit, inventory, biến và phiên bản runtime đang là nguồn sự thật.
+If an administrator updates a variable in Git from `log_level: info` to `log_level: warning` via an approved change request, the next run reporting `changed: true` is **correct behavior**, not broken idempotence. Drift occurs when **actual state differs from the current desired state**; distinguishing intentional changes from out-of-band changes requires knowing which commit, inventory, variables, and runtime version constitute the source of truth.
 
-## 3. Sơ đồ vòng đời của lab
+## 3. Lab Lifecycle Diagram
 
 ```mermaid
 flowchart TD
-    A["Chốt inventory + vars + role template"] --> B["Lần 1: site.yml hội tụ"]
-    B --> C["Lần 2: site.yml và assert-repeat.yml"]
-    C --> D{"Có task changed?"}
-    D -- Có --> X["Điều tra tính lặp lại"]
-    D -- Không --> E["audit.yml + verify-state.yml PASS"]
-    E --> F["drift.yml: sửa 1 host lab ngoài chuẩn"]
+    A["Pin inventory + vars + role template"] --> B["Run 1: site.yml converges"]
+    B --> C["Run 2: site.yml and assert-repeat.yml"]
+    C --> D{"Any task changed?"}
+    D -- Yes --> X["Investigate repeatability"]
+    D -- No --> E["audit.yml + verify-state.yml PASS"]
+    E --> F["drift.yml: alter 1 lab host out-of-band"]
     F --> G["audit.yml --check/diff"]
-    G --> H{"Phát hiện lệch?"}
-    H -- Không --> Y["Kiểm tra lại coverage của audit"]
-    H -- Có --> I["Đánh giá nguyên nhân + phê duyệt remediation"]
+    G --> H{"Drift detected?"}
+    H -- No --> Y["Review audit coverage"]
+    H -- Yes --> I["Assess cause + approve remediation"]
     I --> J["site.yml --limit lab-01"]
-    J --> K["audit và phép đo độc lập PASS"]
+    J --> K["audit and independent checks PASS"]
 ```
 
-**Quan trọng:** Mũi tên từ phát hiện drift sang remediation là **quyết định vận hành**, không phải hành động tự động mặc định. Trong production có thể cần mở ticket, chờ phê duyệt, kiểm tra health và rollback trước khi sửa.
+**Important:** The arrow from drift detection to remediation is an **operational decision**, not a default automatic action. In production this may require opening a ticket, approval, health checks, and rollback readiness before fixing.
 
-## 4. Môi trường và điều kiện an toàn
+## 4. Environment and Safety Conditions
 
-Lab dùng hai Linux hosts giả định, quản trị qua SSH:
+The lab uses two hypothetical Linux hosts managed over SSH:
 
-| Host | Địa chỉ tài liệu | Vai trò | Phạm vi kiểm tra |
+| Host | Documentation IP | Role | Test Scope |
 | --- | --- | --- | --- |
-| `lab-01` | `192.0.2.11` | VM Linux thử nghiệm | Được phép cố ý tạo drift và khôi phục |
-| `lab-02` | `192.0.2.12` | VM Linux thử nghiệm | Làm máy đối chứng, không bị chỉnh ngoài luồng |
+| `lab-01` | `192.0.2.11` | Test Linux VM | Authorized for intentional drift and remediation |
+| `lab-02` | `192.0.2.12` | Test Linux VM | Control host, not modified out-of-band |
 
-Cần chuẩn bị:
+Prerequisites:
 
-- Một **control node** có `ansible-core` phù hợp, kết nối SSH tới hai VM và đã xác minh host keys.
-- Tài khoản `automation` trên VM có quyền `become` theo chính sách. Ví dụ ghi tệp dưới `/etc`, nên cần quyền phù hợp.
-- Một repository lab được phép chỉnh sửa; không dùng credentials production hoặc toàn bộ inventory tổ chức.
-- Không có service thật nào phụ thuộc thư mục `/etc/ansible-idempotence-lab`; tên `catalog` chỉ minh họa.
-- Đồng bộ đầu vào: cùng playbook, role, inventory, biến, Ansible/collection versions trong các lần đo.
+- One **control node** with compatible `ansible-core`, SSH reachability to both VMs, and verified host keys.
+- An `automation` account on the VMs with policy-compliant `become` rights. The example writes under `/etc`, so appropriate privileges are needed.
+- An editable lab repository; never use production credentials or the organization's full inventory.
+- No real service depends on `/etc/ansible-idempotence-lab`; the name `catalog` is purely illustrative.
+- Consistent inputs: identical playbook, role, inventory, variables, and Ansible/collection versions across measurements.
 
-Không cần cài ứng dụng web hay mở HTTP port để thực hành tệp cấu hình này. Bài cố tình tách bài toán **hội tụ tệp** khỏi bài toán **restart/availability** để bằng chứng đơn giản và kiểm tra được.
+No web application or HTTP port needs to be opened to practice this configuration file workflow. The lesson deliberately separates **file convergence** from **restart/availability** so evidence remains straightforward and verifiable.
 
-### Tài khoản và bí mật
+### Accounts and Secrets
 
-Dùng SSH key hoặc SSH agent của lab. Nếu `become` cần password, nhập từ nguồn an toàn như `--ask-become-pass` hoặc credential injection của Controller/CI. **Không** đặt `ansible_password` hay `ansible_become_password` plaintext trong Git.
+Use lab SSH keys or an SSH agent. If `become` requires a password, supply it via a secure mechanism such as `--ask-become-pass` or Controller/CI credential injection. **Never** store plaintext `ansible_password` or `ansible_become_password` in Git.
 
-Ansible Vault có thể mã hóa biến bí mật của inventory, nhưng bài này **không cần secret để chứng minh idempotence**. Tránh đưa secrets vào các file thử drift, vì `--diff` có thể hiển thị khác biệt rõ nội dung cấu hình ra log.
+Ansible Vault can encrypt sensitive inventory variables, though this lab **needs no secrets to prove idempotence**. Avoid putting secrets into drift-test files, because `--diff` can display plaintext configuration differences in logs.
 
-## 5. Cấu trúc project thực hành
+## 5. Practice Project Structure
 
-Để mọi playbooks sử dụng **cùng role làm nguồn trạng thái chuẩn**, ta tổ chức như sau:
+So all playbooks share the **same role as the single source of desired state**, organize as follows:
 
 ```text
 ansible-idempotence-lab/
@@ -115,11 +115,11 @@ ansible-idempotence-lab/
 └── drift.yml
 ```
 
-Những tệp trong sơ đồ là **tệp mà người học sẽ tự tạo tại project lab**. Chúng không phải là các file khác của module đang được sửa. Trong workflow thực tế, đặt project dưới Git, review thay đổi template và group vars, đồng thời pin Ansible runtime trong Execution Environment nếu tổ chức dùng CI/AWX.
+These files are **files the learner creates in the lab project**, not edits to other module files. In real workflows, track the project in Git, review template and group-var changes, and pin the Ansible runtime in an Execution Environment if your team uses CI/AWX.
 
-## 6. Inventory và biến trạng thái mong muốn
+## 6. Inventory and Desired-State Variables
 
-### 6.1. Inventory giới hạn đúng lab
+### 6.1. Inventory Scoped Strictly to the Lab
 
 `inventories/lab/hosts.yml`:
 
@@ -135,9 +135,9 @@ all:
           ansible_host: 192.0.2.12
 ```
 
-Thay IP bằng các Linux VM mà bạn **được phép quản trị**. Trước mỗi lệnh thực thi, kiểm tra danh sách host và dùng `--limit` khi cần. Không chạy các thao tác làm drift trên inventory mặc định của một máy quản trị dùng chung.
+Replace the IPs with Linux VMs you are **authorized to manage**. Before each execution, verify the host list and use `--limit` when needed. Never run drift-inducing operations against a default inventory on a shared management host.
 
-### 6.2. Cấu hình Ansible
+### 6.2. Ansible Configuration
 
 `ansible.cfg`:
 
@@ -148,9 +148,9 @@ host_key_checking = True
 interpreter_python = auto
 ```
 
-Giữ host key verification để tránh gửi credentials vào máy không tin cậy. Nếu chạy qua execution environment, xác định đúng file `ansible.cfg` và đường dẫn inventory **bên trong container**.
+Keep host key verification enabled to avoid sending credentials to untrusted hosts. When running inside an execution environment, verify the effective `ansible.cfg` and inventory path **inside the container**.
 
-### 6.3. Group vars ổn định, không chứa timestamp hay ngẫu nhiên
+### 6.3. Stable Group Vars Without Timestamps or Randomness
 
 `inventories/lab/group_vars/lab_linux.yml`:
 
@@ -163,9 +163,9 @@ app_feature_enabled: false
 ansible_user: automation
 ```
 
-Đây là **trạng thái mong muốn**. Không đưa các biểu thức như `lookup('pipe', 'date ...')`, `now()` hay giá trị `random` vào nội dung cấu hình mỗi lần chạy trừ khi thật sự cần thay đổi mỗi lần. Một giá trị được sinh lại liên tục làm module `template` nhìn thấy dữ liệu khác và báo `changed`, dù người dùng không thay yêu cầu nghiệp vụ.
+This defines the **desired state**. Never put expressions like `lookup('pipe', 'date ...')`, `now()`, or `random` values into configuration content unless an update on every run is genuinely required. Dynamically changing values cause `template` to see different content and report `changed` even when business requirements never changed.
 
-### 6.4. Template deterministic
+### 6.4. Deterministic Template
 
 `roles/catalog_lab/templates/catalog.conf.j2`:
 
@@ -177,7 +177,7 @@ port={{ app_port | int }}
 feature_enabled={{ 'true' if app_feature_enabled | bool else 'false' }}
 ```
 
-Với các biến ở trên, tệp được tạo trên host sẽ có nội dung:
+With the variables above, the file created on the host contains:
 
 ```ini
 # Managed by Ansible; do not edit manually.
@@ -187,15 +187,15 @@ port=8080
 feature_enabled=false
 ```
 
-Mỗi dòng có đầu vào cố định. Các giá trị như port được ép kiểu rõ ràng; cờ boolean dùng chuỗi `true`/`false` theo format của file lab. Tệp này không chứa credential.
+Each line has deterministic inputs. Values such as port are explicitly cast; boolean flags render as lowercase `true`/`false` strings matching the lab format. This file holds no credentials.
 
-## 7. Role chuẩn hóa thư mục và tệp
+## 7. Role Standardizing Directory and File
 
 `roles/catalog_lab/tasks/main.yml`:
 
 ```yaml
 ---
-- name: Đảm bảo thư mục cấu hình tồn tại với quyền chuẩn
+- name: Ensure configuration directory exists with standard permissions
   ansible.builtin.file:
     path: /etc/ansible-idempotence-lab
     state: directory
@@ -204,7 +204,7 @@ Mỗi dòng có đầu vào cố định. Các giá trị như port được ép
     mode: "0755"
   register: catalog_dir_result
 
-- name: Đảm bảo tệp cấu hình khớp template đã duyệt
+- name: Ensure configuration file matches approved template
   ansible.builtin.template:
     src: catalog.conf.j2
     dest: /etc/ansible-idempotence-lab/catalog.conf
@@ -214,25 +214,25 @@ Mỗi dòng có đầu vào cố định. Các giá trị như port được ép
   register: catalog_config_result
 ```
 
-Hai module này đều mô tả **trạng thái đích**, không ra lệnh “tạo lại tệp mỗi lần”. Module `file` so sánh existence, owner, group và mode; `template` so sánh nội dung được render cùng metadata, chỉ cập nhật khi cần.
+Both modules declare **desired target state**, rather than issuing "recreate file every time" commands. `file` checks existence, owner, group, and mode; `template` compares rendered content and metadata, updating only when needed.
 
-Các điểm cần hiểu:
+Key details:
 
-- `state: directory` bảo đảm thư mục có mặt, không nhất thiết tạo lại khi đã đúng.
-- `mode: "0755"` và `mode: "0644"` được đặt trong dấu nháy để tránh cách diễn giải số bát phân khác nhau giữa YAML parsers.
-- `src: catalog.conf.j2` tự được Ansible tìm trong thư mục `templates/` của role.
-- `register` lưu kết quả `changed` để các playbook kiểm tra dùng lại; biến được lưu trong context của host sau khi task chạy.
-- Không có task `shell: echo ... > /etc/...` vì lệnh thủ công dễ không có thông tin trạng thái rõ, khó dự đoán trong check mode và khó kiểm soát idempotence.
+- `state: directory` ensures the directory exists without recreating it when already compliant.
+- `mode: "0755"` and `mode: "0644"` are quoted strings to avoid inconsistent octal parsing across YAML parsers.
+- `src: catalog.conf.j2` resolves automatically inside the role's `templates/` directory.
+- `register` captures `changed` results for verification playbooks; the variables stay in host context for the play.
+- No `shell: echo ... > /etc/...` is used, as ad-hoc shell commands lack clear state checks, fail to simulate in check mode, and make idempotence fragile.
 
-**Giới hạn của lab:** quyền file `0644` là phù hợp vì dữ liệu mẫu không nhạy cảm. Nếu tệp chứa mật khẩu hoặc token, phải chọn mode phù hợp hơn, cân nhắc Vault/secret manager và tắt hiển thị diff với nội dung bí mật.
+**Lab limitation:** file mode `0644` is appropriate because sample data is non-sensitive. If a file holds passwords or tokens, choose a stricter mode, consider Vault/secret manager, and disable diff display for secret content.
 
-## 8. Playbook hội tụ trạng thái lần đầu
+## 8. First Convergence Playbook
 
 `site.yml`:
 
 ```yaml
 ---
-- name: Đưa cấu hình lab về trạng thái mong muốn
+- name: Bring lab configuration to desired state
   hosts: lab_linux
   become: true
   gather_facts: false
@@ -242,11 +242,11 @@ Các điểm cần hiểu:
     - catalog_lab
 ```
 
-`serial: 1` giúp học viên quan sát từng host trong lab và thu hẹp ảnh hưởng. Nó **không phải điều kiện bắt buộc để role idempotent**. Độ đồng thời của play không làm thay đổi định nghĩa trạng thái chuẩn, dù có thể ảnh hưởng hiệu năng và các dịch vụ chia sẻ khác.
+`serial: 1` helps learners observe one host at a time and limits blast radius. It is **not a requirement for a role to be idempotent**. Play concurrency does not change the desired state definition, though it can impact performance and shared services.
 
 ### 8.1. Preflight
 
-Chạy từ thư mục gốc `ansible-idempotence-lab/`:
+Run from the `ansible-idempotence-lab/` root:
 
 ```bash
 ansible --version
@@ -254,27 +254,27 @@ ansible-inventory -i inventories/lab/hosts.yml --graph
 ansible-playbook -i inventories/lab/hosts.yml site.yml --list-hosts
 ansible-playbook -i inventories/lab/hosts.yml site.yml --syntax-check
 
-# Nếu VM đã có Python và hỗ trợ module ping:
+# If VMs have Python and support the ping module:
 ansible -i inventories/lab/hosts.yml lab_linux -m ansible.builtin.ping
 ```
 
-`ansible.builtin.ping` kiểm tra khả năng Ansible chạy Python module qua kết nối, **không phải ICMP ping**. `--syntax-check` xác minh cấu trúc playbook, nhưng không chứng minh credentials, tệp đích và quyền `become` đã đúng. Với VM chưa có Python hoặc thiếu quyền truy cập, cần xử lý môi trường lab trước.
+`ansible.builtin.ping` tests Ansible's ability to execute a Python module over the connection, **not ICMP ping**. `--syntax-check` validates playbook syntax, not credentials, target paths, or `become` rights. If a VM lacks Python or access, fix the lab prerequisites first.
 
-Nếu tài khoản lab cần nhập mật khẩu sudo thay vì có cơ chế credential injection hợp lệ, người vận hành có thể thêm `--ask-become-pass`; tuyệt đối không chèn mật khẩu trực tiếp vào ví dụ command.
+If the lab account requires typing a sudo password rather than using an approved credential injection mechanism, operators can append `--ask-become-pass`; never embed plaintext passwords in example commands.
 
-### 8.2. Lần chạy thứ nhất: tạo trạng thái chuẩn
+### 8.2. First Run: Establish Standard State
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml site.yml
 ```
 
-Trên VM mới chưa có thư mục và tệp, kỳ vọng **mỗi host có hai task thay đổi**:
+On clean VMs lacking the directory and file, expect **two changed tasks per host**:
 
 ```text
-TASK [catalog_lab : Đảm bảo thư mục cấu hình tồn tại ...]
+TASK [catalog_lab : Ensure configuration directory exists ...]
 changed: [lab-01]
 
-TASK [catalog_lab : Đảm bảo tệp cấu hình khớp template ...]
+TASK [catalog_lab : Ensure configuration file matches approved template ...]
 changed: [lab-01]
 
 PLAY RECAP
@@ -282,17 +282,17 @@ lab-01 : ok=2 changed=2 unreachable=0 failed=0
 lab-02 : ok=2 changed=2 unreachable=0 failed=0
 ```
 
-Đây là **kết quả minh họa**, không phải output đã chạy trên máy thật. Nếu một VM đã có đúng thư mục/tệp từ trước, số `changed` có thể ít hơn. Nếu kết quả có `failed` hoặc `unreachable` thì chưa có bằng chứng cấu hình đã hội tụ.
+This is **illustrative output**, not output captured from a live machine. If a VM already had the directory or file, `changed` may be lower. Any `failed` or `unreachable` means convergence is not proven.
 
-### 8.3. Lần chạy thứ hai: chứng minh không đổi
+### 8.3. Second Run: Prove Zero Changes
 
-Ngay sau lần đầu thành công, **không sửa Git, inventory, vars, Python hoặc VM**, chạy lại:
+Immediately after the first successful run, **without editing Git, inventory, vars, Python, or VMs**, run again:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml site.yml
 ```
 
-Kỳ vọng:
+Expected output:
 
 ```text
 PLAY RECAP
@@ -300,15 +300,15 @@ lab-01 : ok=2 changed=0 unreachable=0 failed=0
 lab-02 : ok=2 changed=0 unreachable=0 failed=0
 ```
 
-Đây là bằng chứng quan sát rằng modules không báo thay đổi khi đã có cùng trạng thái và đầu vào. **Chưa dừng ở đây**: cần kiểm tra độc lập nội dung/permissions và khả năng phát hiện sai lệch. `changed=0` cũng có thể xuất hiện khi task bị `skip` do điều kiện sai hoặc khi ai đó cố tình viết `changed_when: false` cho task thực sự sửa hệ thống.
+This provides observational evidence that modules report no changes when state and inputs match. **Do not stop here**: also verify content/permissions independently and confirm drift detection works. `changed=0` can also occur if a task is `skipped` due to a wrong conditional or if someone deliberately sets `changed_when: false` on a mutating task.
 
-## 9. Một phép thử thứ ba: assertion cho lần chạy lặp
+## 9. A Third Check: Assertion on the Repeat Run
 
-Thay vì chỉ đọc `PLAY RECAP` bằng mắt, tạo `assert-repeat.yml` để một lần chạy **thực** lặp lại role và thất bại nếu role còn cập nhật gì:
+Instead of reading `PLAY RECAP` only by eye, create `assert-repeat.yml` to execute a **real repeat run** of the role and fail if the role updates anything:
 
 ```yaml
 ---
-- name: Chứng minh role không thay đổi khi trạng thái đã chuẩn
+- name: Prove role makes no changes when state is already compliant
   hosts: lab_linux
   become: true
   gather_facts: false
@@ -316,106 +316,106 @@ Thay vì chỉ đọc `PLAY RECAP` bằng mắt, tạo `assert-repeat.yml` để
   roles:
     - catalog_lab
   tasks:
-    - name: Khẳng định cả thư mục và tệp không cần thay đổi
+    - name: Assert neither directory nor file needed changes
       ansible.builtin.assert:
         that:
           - not catalog_dir_result.changed
           - not catalog_config_result.changed
-        success_msg: "Idempotence PASS: không có thay đổi ở hai tài nguyên"
-        fail_msg: "Idempotence FAIL: có tài nguyên vẫn được cập nhật"
+        success_msg: "Idempotence PASS: zero changes across both resources"
+        fail_msg: "Idempotence FAIL: a resource was modified again"
 ```
 
-Lệnh:
+Command:
 
 ```bash
-# Chỉ chạy sau khi site.yml đã thành công lần đầu.
+# Run only after site.yml has succeeded at least once.
 ansible-playbook -i inventories/lab/hosts.yml assert-repeat.yml
 ```
 
-Nếu trạng thái đã đúng, role chạy lại và hai biến `catalog_dir_result.changed` cùng `catalog_config_result.changed` đều là `false`. Task `assert` trả PASS; đây là một **cổng kiểm tra idempotence tự động**.
+When state is already compliant, the role runs again and both `catalog_dir_result.changed` and `catalog_config_result.changed` evaluate to `false`. The `assert` task passes, acting as an **automated idempotence gate**.
 
-**Phân biệt với audit:** nếu hiện trạng đã lệch, `assert-repeat.yml` sẽ **sửa drift trước**, rồi assertion báo FAIL do đã có `changed`. Vì thế **không dùng playbook này làm phương thức phát hiện không thay đổi hệ thống**. Muốn phát hiện mà không sửa, dùng `audit.yml` trong mục tiếp theo.
+**Difference from audit:** if the target has drifted, `assert-repeat.yml` will **remediate the drift first**, and then fail the assertion because `changed` occurred. Therefore **never use this playbook as a non-mutating drift detector**. To detect without altering state, use `audit.yml` in the next section.
 
-## 10. Audit drift ở chế độ không ghi
+## 10. Non-Writing Drift Audit
 
-Một cách tái sử dụng nguồn trạng thái chuẩn là **import cùng role trong check mode**, ghi nhận mỗi task có dự báo thay đổi hay không, rồi dùng assertion quyết định PASS/FAIL. Trong lab này role chỉ gồm các module `file` và `template`, đều hỗ trợ check mode.
+One way to reuse the single source of truth is to **import the same role in check mode**, record whether any task predicts changes, and use an assertion to determine PASS/FAIL. In this lab the role uses only `file` and `template`, both of which support check mode.
 
 `audit.yml`:
 
 ```yaml
 ---
-- name: Đối chiếu thực tế với trạng thái mong muốn mà không sửa
+- name: Compare reality against desired state without modifying
   hosts: lab_linux
   become: true
   gather_facts: false
   serial: 1
   tasks:
-    - name: Kiểm tra thư mục gốc đang tồn tại
+    - name: Check parent configuration directory exists
       ansible.builtin.stat:
         path: /etc/ansible-idempotence-lab
       register: audit_directory
 
-    - name: Không tiếp tục render nếu thư mục gốc bị mất
+    - name: Do not continue rendering if parent directory was deleted
       ansible.builtin.assert:
         that:
           - audit_directory.stat.isdir | default(false)
-        fail_msg: "Drift: thư mục cấu hình không còn tồn tại"
+        fail_msg: "Drift: configuration directory no longer exists"
 
-    - name: So sánh bằng cùng role nhưng ở check mode
+    - name: Compare using the same role in check mode
       ansible.builtin.import_role:
         name: catalog_lab
       check_mode: true
       diff: true
 
-    - name: Báo không tuân thủ nếu bất kỳ tài nguyên nào lệch
+    - name: Report non-compliance if any resource drifted
       ansible.builtin.assert:
         that:
           - not catalog_dir_result.changed
           - not catalog_config_result.changed
-        success_msg: "Audit PASS: nội dung và metadata đúng chuẩn"
+        success_msg: "Audit PASS: content and metadata match standard"
         fail_msg: >-
-          Audit FAIL: có drift ở directory hoặc catalog.conf;
-          kiểm tra diff và yêu cầu phê duyệt trước remediation
+          Audit FAIL: drift detected in directory or catalog.conf;
+          inspect diff and obtain approval before remediation
 ```
 
-Ở `audit.yml`, keyword `check_mode: true` đặt trên `import_role` sẽ áp vào các tasks được import. Chúng **dự báo** thay đổi nhưng không ghi lại file. `diff: true` giúp hiển thị khác biệt mà module `template`/`file` có thể cung cấp; chỉ dùng với **tệp không nhạy cảm của lab**.
+In `audit.yml`, setting `check_mode: true` on `import_role` applies to the imported tasks. They **predict** changes without writing files. `diff: true` displays differences provided by `template`/`file`; use it only with **non-sensitive lab files**.
 
-Task `stat` và `assert` trước khi import giúp kết quả rõ ràng khi thư mục cha bị xóa. Nếu bỏ kiểm tra, việc template dự báo tạo file dưới một thư mục chưa được tạo thực tế trong check mode có thể gây lỗi khó hiểu.
+Checking `stat` and `assert` before importing makes errors clear if the parent directory was removed. Without that check, `template` predicting a file under a directory not actually created in check mode can trigger confusing errors.
 
-Chạy audit khi trạng thái đã chuẩn:
+Run audit on a compliant system:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml audit.yml --diff
 ```
 
-Kỳ vọng: `Audit PASS`, `catalog_dir_result.changed=false` và `catalog_config_result.changed=false`. Khi có drift, các task `file`/`template` có thể hiển thị `changed` dự đoán, và task `assert` làm play kết thúc lỗi. **`changed` trong check mode không nghĩa là đã thật sự ghi file**.
+Expected: `Audit PASS`, `catalog_dir_result.changed=false`, and `catalog_config_result.changed=false`. When drift exists, `file`/`template` tasks show predicted `changed` and `assert` exits the play with failure. **`changed` in check mode does not mean any file was actually written**.
 
-### Cảnh báo về check mode
+### Warning About Check Mode
 
-`check_mode` không phải sandbox cho mọi module/role. Một số modules không hỗ trợ đầy đủ, có task bị skip, có API trả kết quả mô phỏng không chính xác, còn `command`/`shell` dùng không đúng vẫn có thể gây side effects nếu ép chạy. Trước khi dùng audit cho role khác, hãy kiểm tra **mức hỗ trợ check mode của từng module** và tuyệt đối không đưa các task tự ý vượt check mode vào quy trình audit.
+`check_mode` is not a universal sandbox for every module or role. Some modules have partial or no check-mode support, tasks may be skipped, external APIs may return inaccurate simulations, and misused `command`/`shell` tasks can still cause side effects if forced to run. Before applying this audit pattern to another role, verify **each module's check-mode behavior** and never force mutating commands to bypass check mode inside an audit.
 
-Nếu role có task cần tạo resource cha rồi sử dụng ngay trong một lần chạy `--check`, audit có thể thất bại vì resource cha chưa thật sự được tạo. Bài mẫu giải quyết điều này bằng việc yêu cầu baseline tồn tại và kiểm tra thư mục trước.
+If a role creates a parent resource and immediately consumes it in the same `--check` run, the audit may fail because the parent was never created. The sample handles this by requiring the baseline to exist and verifying the directory first.
 
-## 11. Đọc trực tiếp trạng thái: thêm một phép kiểm chứng độc lập
+## 11. Direct State Readback: An Independent Verification Check
 
-Một role báo `changed=false` có thể vẫn sai nghiệp vụ nếu bản thân template chứa lỗi. Để tránh tin duy nhất vào cơ chế so sánh của role, ta kiểm tra **file thực tế từ host** bằng `ansible.builtin.stat` và `ansible.builtin.slurp`.
+A role reporting `changed=false` could still violate business rules if the template itself has a bug. To avoid relying solely on the role's comparison logic, inspect the **actual host file** using `ansible.builtin.stat` and `ansible.builtin.slurp`.
 
 `verify-state.yml`:
 
 ```yaml
 ---
-- name: Xác minh dữ liệu và quyền file thực tế trên VM lab
+- name: Verify actual file data and permissions on lab VMs
   hosts: lab_linux
   become: true
   gather_facts: false
   tasks:
-    - name: Đọc metadata file và checksum SHA-256
+    - name: Read file metadata and SHA-256 checksum
       ansible.builtin.stat:
         path: /etc/ansible-idempotence-lab/catalog.conf
         checksum_algorithm: sha256
       register: observed_file
 
-    - name: Xác nhận đây là regular file, đúng owner và mode
+    - name: Confirm regular file with expected owner and mode
       ansible.builtin.assert:
         that:
           - observed_file.stat.isreg | default(false)
@@ -423,24 +423,24 @@ Một role báo `changed=false` có thể vẫn sai nghiệp vụ nếu bản th
           - observed_file.stat.gr_name == 'root'
           - observed_file.stat.mode == '0644'
 
-    - name: Đọc nội dung file thực tế từ host
+    - name: Read actual file contents from host
       ansible.builtin.slurp:
         src: /etc/ansible-idempotence-lab/catalog.conf
       register: observed_content
       no_log: true
 
-    - name: Đối chiếu một số giá trị nghiệp vụ quan trọng
+    - name: Verify key business configuration lines
       ansible.builtin.assert:
         that:
           - "'environment=lab' in (observed_content.content | b64decode).splitlines()"
           - "'log_level=info' in (observed_content.content | b64decode).splitlines()"
           - "'port=8080' in (observed_content.content | b64decode).splitlines()"
           - "'feature_enabled=false' in (observed_content.content | b64decode).splitlines()"
-        success_msg: "Trạng thái nghiệp vụ và permissions PASS"
-        fail_msg: "Giá trị cấu hình thực tế không đạt yêu cầu"
+        success_msg: "Business state and permissions PASS"
+        fail_msg: "Actual configuration values do not meet requirements"
       no_log: true
 
-    - name: Chỉ thông báo mã kiểm tra, không xuất nội dung file
+    - name: Print verification digest only, without file contents
       ansible.builtin.debug:
         msg: >-
           host={{ inventory_hostname }}
@@ -448,34 +448,34 @@ Một role báo `changed=false` có thể vẫn sai nghiệp vụ nếu bản th
           permissions={{ observed_file.stat.mode }}
 ```
 
-Đây là **kiểm tra đọc trạng thái**: `stat` không cập nhật metadata, `slurp` đọc nội dung rồi trả về dạng Base64. Dù dữ liệu lab không nhạy cảm, `no_log: true` ở task đọc/so sánh giúp minh họa nguyên tắc không đẩy toàn bộ file cấu hình vào log.
+This is a **read-only state check**: `stat` does not modify metadata, and `slurp` reads contents encoded in Base64. Even though lab data is non-sensitive, `no_log: true` on the read and comparison tasks illustrates avoiding pushing entire config files into logs.
 
-Điều kiện so khớp ở ví dụ xác nhận **các dòng quan trọng**, không bảo đảm toàn bộ file không có dòng dư. `audit.yml` so sánh toàn bộ nội dung theo template, còn `verify-state.yml` xác minh một số yêu cầu nghiệp vụ và metadata bằng phương pháp khác. Dùng cả hai giúp giảm nguy cơ bỏ sót.
+The line assertions verify **key lines**, not the absence of extra stray lines. `audit.yml` compares the entire file against the rendered template, while `verify-state.yml` independently checks key requirements and metadata. Using both reduces blind spots.
 
-### Checksum giúp gì và không giúp gì?
+### What Does a Checksum Prove — and Not Prove?
 
-`observed_file.stat.checksum` là dấu vân tay của nội dung file, hữu ích để so sánh trước/sau. Nếu checksum thay đổi giữa hai lần kiểm tra trong khi template mong muốn không đổi, có dấu hiệu nội dung bị sửa. Nhưng checksum **không đo** owner/mode và không chứng minh nguồn thay đổi; cần kết hợp `stat` metadata, template diff và audit logs.
+`observed_file.stat.checksum` is a fingerprint of file bytes, useful for before/after comparisons. If the checksum shifts between checks while the desired template has not changed, the content was modified. However, a checksum **does not measure** owner/mode or identify who changed it; combine `stat` metadata, template diffs, and audit logs.
 
-Chạy:
+Run:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml verify-state.yml
 ```
 
-## 12. Cố ý tạo drift nội dung trên một host lab
+## 12. Intentionally Create Content Drift on One Lab Host
 
-Sau khi hoàn thành lần chạy thứ hai và `audit.yml` PASS, ta giả lập một chỉnh sửa ngoài quy trình chuẩn. Không sửa source trong Git; thay vào đó tạo lệch **trên file đích của đúng một VM lab**.
+After completing the second run and seeing `audit.yml` PASS, simulate an out-of-band edit. Do not edit Git source; instead modify the **target file on just one lab VM**.
 
 `drift.yml`:
 
 ```yaml
 ---
-- name: Cố ý tạo content drift trên một VM lab duy nhất
+- name: Intentionally create content drift on a single lab VM
   hosts: lab-01
   become: true
   gather_facts: false
   tasks:
-    - name: Sửa log_level ngoài trạng thái mong muốn
+    - name: Alter log_level outside desired state
       ansible.builtin.lineinfile:
         path: /etc/ansible-idempotence-lab/catalog.conf
         regexp: '^log_level='
@@ -483,50 +483,50 @@ Sau khi hoàn thành lần chạy thứ hai và `audit.yml` PASS, ta giả lập
         create: false
 ```
 
-`lineinfile` ở đây **không phải cách triển khai trạng thái chuẩn**; nó mô phỏng một thao tác ngoài nguồn sự thật khiến file bị đổi từ `info` sang `debug`. Lệnh này chạy trên **lab-01**, không đụng `lab-02`.
+Here `lineinfile` is **not how desired state is deployed**; it simulates an out-of-band edit switching `info` to `debug`. It targets **`lab-01`**, leaving `lab-02` untouched.
 
-### 12.1. Thực hiện drift có kiểm soát
+### 12.1. Introduce Controlled Drift
 
 ```bash
-# Phải kiểm tra đúng phạm vi trước.
+# Always preview host scope first.
 ansible-playbook -i inventories/lab/hosts.yml drift.yml --list-hosts
 
-# Chỉ trên host lab đã chỉ định.
+# Target only the specified lab host.
 ansible-playbook -i inventories/lab/hosts.yml drift.yml
 ```
 
-Trạng thái mong muốn vẫn là `app_log_level: info` trong `group_vars`, nhưng file trên `lab-01` giờ có `log_level=debug`. Trên `lab-02` file vẫn là `log_level=info`. Đây là **content drift thực sự** đối với trạng thái mong muốn hiện tại.
+Desired state remains `app_log_level: info` in `group_vars`, while `lab-01` now has `log_level=debug`. On `lab-02` the file still has `log_level=info`. This is genuine **content drift** against the current desired state.
 
-### 12.2. Phát hiện nhưng không sửa
+### 12.2. Detect Without Modifying
 
 ```bash
-# Audit chỉ host đã được cố ý làm lệch.
+# Audit only the drifted host.
 ansible-playbook -i inventories/lab/hosts.yml \
   audit.yml --limit lab-01 --diff
 
-# Kiểm tra nội dung nghiệp vụ độc lập, cũng chỉ đọc.
+# Independent business content check, also read-only.
 ansible-playbook -i inventories/lab/hosts.yml \
   verify-state.yml --limit lab-01
 ```
 
-Kỳ vọng:
+Expectations:
 
-- Task `file` trong role audit báo không cần đổi thư mục.
-- Task `template` ở check mode **dự báo thay đổi** và `--diff` có thể hiển thị `log_level=debug` → `log_level=info`.
-- Assertion cuối `audit.yml` báo **FAIL**; process `ansible-playbook` trả exit code khác 0.
-- `verify-state.yml` báo FAIL vì file thực tế không có dòng `log_level=info`.
-- **Quan trọng:** sau khi audit, file trên `lab-01` **vẫn là `debug`** vì không chạy remediation.
+- The `file` task in the audit role reports no directory change needed.
+- The `template` task in check mode **predicts a change** and `--diff` shows `log_level=debug` → `log_level=info`.
+- The final assertion in `audit.yml` reports **FAIL**; `ansible-playbook` exits non-zero.
+- `verify-state.yml` fails because the actual file lacks `log_level=info`.
+- **Crucially:** after the audit, the file on `lab-01` **still contains `debug`** because no remediation ran.
 
-Nếu audit báo PASS dù file vẫn `debug`, phải điều tra ngay: có thể đang dùng sai inventory/host, sai role/template, task bị skip, check mode không được hỗ trợ hoặc nguồn biến đã thay đổi ngoài dự kiến.
+If the audit passes while the file still has `debug`, investigate immediately: wrong inventory/host, wrong role/template, skipped task, unsupported check mode, or an unexpected change in variable sources.
 
-### 12.3. Khôi phục về chuẩn sau khi đã xác nhận nguyên nhân
+### 12.3. Remediate Back to Standard After Confirming Root Cause
 
 ```bash
-# Lệnh này CÓ THAY ĐỔI hệ thống: chỉ dùng sau khi được phép.
+# This command MODIFIES the system: run only after authorization.
 ansible-playbook -i inventories/lab/hosts.yml \
   site.yml --limit lab-01
 
-# Chứng minh đã về trạng thái chuẩn.
+# Prove return to standard state.
 ansible-playbook -i inventories/lab/hosts.yml \
   audit.yml --limit lab-01 --diff
 ansible-playbook -i inventories/lab/hosts.yml \
@@ -535,24 +535,24 @@ ansible-playbook -i inventories/lab/hosts.yml \
   assert-repeat.yml --limit lab-01
 ```
 
-Lần `site.yml` đầu tiên sau drift được **mong đợi `changed=1` ở task template** trên `lab-01`, vì đó là remediation có chủ đích. Các lần audit và kiểm tra tiếp theo phải PASS, `assert-repeat.yml` không báo thay đổi nữa.
+The first `site.yml` run after drift is **expected to report `changed=1` on the template task** on `lab-01`, as intentional remediation. Subsequent audit and verification runs must PASS, and `assert-repeat.yml` reports zero changes.
 
-## 13. Tạo drift metadata và phát hiện sai lệch quyền
+## 13. Create Metadata Drift and Detect Permission Deviations
 
-Drift không chỉ là nội dung. Một tệp có thể có đúng các dòng cấu hình nhưng quyền `0600` thay vì `0644`, chủ sở hữu khác chuẩn, hoặc bị chuyển thành symlink. Vì thế role đặt `owner`, `group` và `mode` tường minh.
+Drift is not only file content. A file can contain exact lines yet have mode `0600` instead of `0644`, wrong ownership, or be replaced by a symlink. That is why the role explicitly declares `owner`, `group`, and `mode`.
 
-### 13.1. Cố ý đổi quyền file trong lab
+### 13.1. Intentionally Change File Permissions in the Lab
 
-Không cần thêm file playbook mới; dùng ad-hoc module trên `lab-01`:
+No extra playbook is needed; use an ad-hoc module on `lab-01`:
 
 ```bash
-# CÓ THAY ĐỔI quyền file trên lab-01, không dùng production.
+# MODIFIES file mode on lab-01; never run against production.
 ansible -i inventories/lab/hosts.yml lab-01 \
   -b -m ansible.builtin.file \
   -a 'path=/etc/ansible-idempotence-lab/catalog.conf mode=0600'
 ```
 
-Lần này nội dung file vẫn đúng, nhưng metadata `mode` lệch chuẩn. Chạy:
+Now file content is still accurate, while `mode` metadata drifted. Run:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml audit.yml \
@@ -562,9 +562,9 @@ ansible-playbook -i inventories/lab/hosts.yml verify-state.yml \
   --limit lab-01
 ```
 
-`audit.yml` có thể báo task `template` cần sửa metadata dù nội dung Jinja2 không đổi; `verify-state.yml` báo FAIL tại `observed_file.stat.mode == '0644'`. Trạng thái file vẫn `0600` sau audit.
+`audit.yml` reports that `template` needs to fix metadata even though Jinja2 content did not change; `verify-state.yml` fails at `observed_file.stat.mode == '0644'`. The file remains `0600` after the audit.
 
-Khôi phục:
+Remediate:
 
 ```bash
 ansible-playbook -i inventories/lab/hosts.yml site.yml \
@@ -573,58 +573,58 @@ ansible-playbook -i inventories/lab/hosts.yml audit.yml \
   --limit lab-01
 ```
 
-**Lưu ý về mức độ nghiêm trọng:** Mode `0600` thay cho `0644` trong file ví dụ chủ yếu là vi phạm chuẩn đã khai báo; với file chứa secrets, `0600` đôi khi là quyền an toàn hơn. Không tự động “mở rộng quyền để đúng template” khi chính sách bảo mật hoặc loại dữ liệu thực tế yêu cầu hạn chế hơn. Trạng thái chuẩn phải được thiết kế đúng trước khi áp dụng hàng loạt.
+**Note on severity:** Mode `0600` instead of `0644` in this example violates the declared baseline; for files holding secrets, `0600` is the safer permission. Never blindly "loosen permissions to match a template" when security policy or actual data requires stricter access. Design the desired state properly before broad rollout.
 
-### 13.2. Nếu role không khai báo metadata thì sao?
+### 13.2. What If a Role Does Not Declare Metadata?
 
-Nếu template chỉ đặt `dest` và `src` mà không chỉ rõ `mode`, `owner` và `group`, module có thể không kiểm soát những thuộc tính đó theo mong đợi. Một drift về quyền có thể **không được phát hiện** vì chưa có tiêu chí chuẩn để so sánh.
+If `template` sets only `dest` and `src` without `mode`, `owner`, and `group`, the module may leave those attributes unmanaged. Permission drift can then **go undetected** because no baseline standard exists for comparison.
 
-Đây là khác biệt giữa **“playbook chạy không đổi”** và **“trạng thái được quản lý đầy đủ”**. Cần định nghĩa chính sách cho các thuộc tính quan trọng, không chỉ chạy lặp là xong.
+This is the difference between **"a playbook runs without reporting changes"** and **"state is thoroughly managed."** Define policy for all important attributes, not just repeatable execution.
 
-## 14. Sai lệch nội dung, sai lệch khai báo và thay đổi ngoài luồng
+## 14. Content Drift, Declarative Changes, and Out-of-Band Edits
 
-| Tình huống | Có phải drift? | Hành động phù hợp |
+| Scenario | Is It Drift? | Appropriate Action |
 | --- | --- | --- |
-| Người quản trị đổi `app_log_level` từ `info` sang `warning` trong Git, PR được duyệt | **Không nhất thiết**; trạng thái mong muốn đã đổi | Chạy rollout theo change plan, kiểm tra và ghi nhận phiên bản |
-| Ai đó SSH sửa file đang được role quản lý thành `debug` nhưng không đổi Git | **Có** | Audit, xác định nguyên nhân, xem xét remediation |
-| Một công cụ khác được phép quản lý cùng file và thay đổi mỗi giờ | Tùy ranh giới ownership; có thể xảy ra **tranh chấp quản lý** | Quy định lại chủ sở hữu file/field, không tạo vòng tự sửa lẫn nhau |
-| Template dùng `now()` và tạo dòng `generated_at` mỗi lần | Thay đổi từ **đầu vào không ổn định**, dễ tạo changed liên tục | Bỏ dữ liệu động hoặc chỉ cập nhật khi có trigger nghiệp vụ |
-| Một task `shell` sửa file rồi đặt `changed_when: false` | Báo cáo trạng thái **sai** | Thay bằng module khai báo hoặc xác minh độc lập |
-| Task bị skip do `when` sai; recap `changed=0` | Chưa đủ chứng minh đạt desired state | Kiểm tra số skipped và điều kiện, chạy audit/readback |
-| Inventory trỏ nhầm host khác nhưng audit báo PASS | Không chứng minh host mục tiêu đã tuân thủ | Kiểm tra inventory, host IDs, `--list-hosts` và đường kết nối |
-| Một tài nguyên do cloud/controller khác tự bổ sung fields | Có thể là thay đổi hợp lệ của controller khác | Xác định field ownership, chọn module/state thích hợp, tránh ép đổi |
+| Admin changes `app_log_level` from `info` to `warning` in Git via approved PR | **Not necessarily**; desired state changed | Roll out per change plan, verify, and record version |
+| Someone SSHes in and edits a role-managed file to `debug` without updating Git | **Yes** | Audit, find cause, consider remediation |
+| Another tool is allowed to manage the same file and edits it hourly | Depends on ownership boundary; risks **management contention** | Clarify file/field ownership; avoid warring automation loops |
+| Template uses `now()` generating a `generated_at` line on every run | Change from **non-deterministic input**, causing constant `changed` | Remove dynamic data or update only on business triggers |
+| A `shell` task edits a file and sets `changed_when: false` | **Misleading** state reporting | Replace with declarative module or independent verification |
+| Task skipped due to wrong `when`; recap shows `changed=0` | Does not prove desired state | Inspect skipped counts and conditions; run audit/readback |
+| Inventory points to wrong host while audit PASSES | Does not prove target host complies | Verify inventory, host IDs, `--list-hosts`, and connectivity |
+| Cloud/controller adds computed fields to a resource | May be valid controller-owned update | Define field ownership, pick right module/state, avoid fighting it |
 
-### Một nguồn sự thật cho mỗi thuộc tính
+### Single Source of Truth per Attribute
 
-Trong lab, role `catalog_lab` sở hữu **toàn bộ nội dung** file `catalog.conf` và metadata của file. Tránh cho một tool khác tự sửa một dòng trong file đó nếu không có cơ chế phối hợp. Trong hạ tầng thực, có thể phải phân định rõ: Ansible quản lý package và service file, còn ứng dụng tự quản lý dữ liệu động; Kubernetes controller quản lý `status`; cloud provider quản lý computed fields.
+In this lab, role `catalog_lab` owns **both the full contents** of `catalog.conf` and its metadata. Avoid letting another tool patch lines inside that same file without coordination. In real infrastructure, delineate boundaries: Ansible manages packages and service files while the app manages dynamic runtime state; Kubernetes controllers manage `status`; cloud providers manage computed fields.
 
-Nếu hai hệ thống cùng ép những giá trị khác nhau, audit có thể liên tục thấy drift và remediation lặp lại mãi. Đây là dấu hiệu của **conflicting desired state**, không phải lỗi nên chữa bằng cách tăng lịch chạy Ansible.
+If two systems push conflicting values, audits constantly report drift and remediation repeats endlessly. That indicates **conflicting desired states**, not something to fix by scheduling Ansible more frequently.
 
-## 15. Check mode, diff mode và giới hạn chứng minh
+## 15. Check Mode, Diff Mode, and Proof Limitations
 
-### 15.1. `--check` so với chạy thật
+### 15.1. `--check` vs Real Execution
 
-`ansible-playbook --check` yêu cầu các modules hỗ trợ dự báo điều gì sẽ thay đổi, mà không thực sự áp dụng. Nó hữu ích để:
+`ansible-playbook --check` asks supporting modules to predict what would change without applying changes. It is useful to:
 
-- Xem trước một thay đổi được lập kế hoạch.
-- Dò xem file/metadata hiện tại lệch template hay không.
-- Hỗ trợ review trong CI trước bước triển khai thật.
+- Preview a planned change.
+- Detect whether current files/metadata differ from templates.
+- Assist CI review prior to real deployment.
 
-Nhưng:
+However:
 
-- Có modules hỗ trợ check mode đầy đủ, một phần hoặc không hỗ trợ.
-- Một số thao tác cần tài nguyên được tạo ở task trước, khiến check mode không có hiện trạng cần thiết để tiếp tục.
-- Có external API không trả đủ dữ liệu, hoặc module dự báo khác với thực thi thật.
-- Chạy `--check` không thay thế **lần chạy thực thứ hai** để chứng minh module thật sự hội tụ ổn định.
+- Modules vary across full, partial, or zero check-mode support.
+- Some workflows require resources created by earlier tasks, causing check mode to stall without real prior state.
+- External APIs may not return accurate dry-run data, or module predictions may differ from actual execution.
+- `--check` never replaces a **real second run** to prove stable convergence.
 
-`audit.yml` đặt `check_mode: true` trực tiếp lên việc import role để tránh người dùng vô tình quên `--check` khi gọi audit; đây là một lựa chọn thiết kế **phù hợp với role hai module đã kiểm tra trong bài**, không phải cách thần kỳ làm mọi task trong mọi role đều read-only.
+`audit.yml` sets `check_mode: true` directly on `import_role` so operators do not accidentally omit `--check` when running an audit; this design works **for the two tested modules in this lesson**, not as magic making arbitrary roles read-only.
 
-### 15.2. `--diff` có thể lộ dữ liệu nhạy cảm
+### 15.2. `--diff` Can Expose Sensitive Data
 
-`--diff` có thể hiển thị dòng bị xóa/thêm và nội dung file. Không bật mặc định trên file chứa password, token, private key, keytab hoặc thông tin cá nhân. Với task nhạy cảm:
+`--diff` can display removed/added lines and file content. Never enable it by default on files containing passwords, tokens, private keys, keytabs, or PII. For sensitive tasks:
 
 ```yaml
-- name: Áp dụng cấu hình nhạy cảm mà không công khai diff
+- name: Apply sensitive config without exposing diff
   ansible.builtin.template:
     src: secret.conf.j2
     dest: /etc/example/secret.conf
@@ -635,36 +635,36 @@ Nhưng:
   no_log: true
 ```
 
-`secret.conf.j2` và `/etc/example/secret.conf` chỉ minh họa cho một hệ thống khác, **không thuộc lab hiện tại**. `no_log: true` giảm rò rỉ qua output của task nhưng không thể bảo vệ secrets khỏi mã độc đã có quyền chạy trên controller.
+`secret.conf.j2` and `/etc/example/secret.conf` illustrate another system and **are not part of the current lab**. `no_log: true` reduces leakage in task output, though it cannot protect secrets from malicious code running on the controller.
 
-Khi cần báo drift của secret, có thể dựa vào trạng thái compliance/metadata, một digest được quản lý có kiểm soát hoặc hệ thống secret manager, không in giá trị rõ vào CI log. Chú ý: hash của dữ liệu ít entropy cũng có thể làm lộ thông tin qua dò đoán, vì vậy không công khai bừa checksum của secrets.
+When reporting drift on secret files, rely on compliance/metadata status, controlled digests, or a secret manager without printing plaintext to CI logs. Note: hashes of low-entropy secrets can still leak via guessing attacks, so do not publish secret checksums casually.
 
-### 15.3. Những tình huống có thể gây giả dương
+### 15.3. Causes of False Positives
 
-- Template có ngày giờ/timestamp/random được sinh mỗi lần.
-- Task dùng `force`, `update` hoặc tham số không phù hợp khiến tài nguyên được ghi lại luôn.
-- Whitespace, thứ tự dòng hoặc newline được sinh không ổn định.
-- Một daemon tự sửa tệp do Ansible quản lý sau mỗi lần restart.
-- Interpreter, module hoặc phiên bản collection thay đổi giữa hai lần thử.
-- Hệ thống có nhiều controllers cùng quản lý một resource nhưng khác desired state.
+- Templates emitting current date/time/timestamps/random values each run.
+- Tasks using `force`, `update`, or parameters that rewrite resources unconditionally.
+- Unstable whitespace, ordering, or line endings.
+- A daemon rewriting an Ansible-managed file on every restart.
+- Interpreter, module, or collection version shifts between runs.
+- Multiple controllers managing one resource with conflicting desired states.
 
-### 15.4. Những tình huống có thể gây giả âm
+### 15.4. Causes of False Negatives
 
-- Module báo `changed=false` nhưng lệnh có side effect.
-- Role quản lý quá ít thuộc tính, bỏ qua owner/mode, service health hoặc API fields quan trọng.
-- Một task bị `skipped` nên không kiểm tra tài nguyên mong đợi.
-- Audit kiểm tra sai host/namespace/account/region.
-- `check_mode` không được hỗ trợ hoặc bỏ qua task thực sự cần thiết.
-- Bài kiểm tra chỉ nhìn hash file nhưng bỏ qua quyền, symlink hoặc trạng thái dịch vụ.
+- Module reports `changed=false` despite executing mutating side effects.
+- Role manages too few attributes, ignoring owner/mode, service health, or key API fields.
+- A task is `skipped`, failing to check the expected resource.
+- Audit targets the wrong host, namespace, account, or region.
+- `check_mode` is unsupported or skips critical tasks.
+- Checks look only at file hashes while missing permissions, symlinks, or service health.
 
-Vì vậy **PASS có ý nghĩa phải gồm đúng mục tiêu, đúng nguồn sự thật và đúng tiêu chí kiểm tra**, không chỉ một con số recap.
+Thus a **meaningful PASS requires right target, right source of truth, and right verification criteria**, not merely a recap number.
 
-## 16. Idempotence khi có handlers, services và nhiều host
+## 16. Idempotence with Handlers, Services, and Multiple Hosts
 
-Role ví dụ không restart dịch vụ, nên dữ liệu trạng thái dễ cô lập. Trong thực tế, `template` thường có `notify` gọi handler khi cấu hình thay đổi:
+The example role does not restart services, keeping state isolation simple. In practice, `template` often uses `notify` to trigger handlers when config changes:
 
 ```yaml
-- name: Cập nhật cấu hình web
+- name: Update web configuration
   ansible.builtin.template:
     src: web.conf.j2
     dest: /etc/example-web/web.conf
@@ -678,166 +678,166 @@ handlers:
       state: restarted
 ```
 
-Đây là **đoạn khái niệm**, không phải playbook chạy được với `example-web` nếu service/file không tồn tại. Nếu `template` không thay đổi, handler **không** được kích hoạt từ task đó. Nếu task luôn báo changed, service có thể bị restart mỗi lần chạy, làm gián đoạn người dùng dù nội dung cấu hình không khác.
+This is a **conceptual snippet**, not a runnable playbook unless `example-web` service/files exist. If `template` reports no change, the handler is **not** triggered by that task. If a task always reports `changed`, the service restarts every run, disrupting users even when configuration never changed.
 
-Khi áp dụng lên nhiều hosts:
+When applying across multiple hosts:
 
-1. Chọn inventory và `--limit` chính xác.
-2. Với thay đổi ảnh hưởng khả dụng, dùng `serial` theo capacity.
-3. Đặt health checks sau khi handler thực sự chạy, có thể cần `meta: flush_handlers`.
-4. Phân biệt **file idempotent** với **dịch vụ ổn định**: một tệp không đổi không chứng minh HTTP readiness hoặc backend capacity.
-5. Đảm bảo các task chạy một lần toàn hệ thống, như database migration, không bị lặp **một lần mỗi batch** do `run_once` kết hợp `serial`.
+1. Select inventory and `--limit` carefully.
+2. For availability-impacting updates, use `serial` sized to capacity.
+3. Place health checks after handlers execute, using `meta: flush_handlers` if needed.
+4. Distinguish **file idempotence** from **service stability**: an unchanged file does not prove HTTP readiness or backend capacity.
+5. Ensure cluster-wide one-shot tasks, like database migrations, do not repeat **once per batch** when combining `run_once` with `serial`.
 
-Một lần role PASS trên hai VM không chứng minh mọi API, filesystem, package manager và OS version ngoài lab đều idempotent. Khi chuyển sang production, cần test staging, monitoring và rollback tương ứng.
+A role passing on two lab VMs does not prove every API, filesystem, package manager, or OS version in production is idempotent. Before production rollout, ensure staging tests, monitoring, and rollback plans are in place.
 
-## 17. Đưa kiểm tra vào CI/CD và lịch vận hành
+## 17. Integrating Checks into CI/CD and Operations Schedules
 
-### 17.1. Phân tách kiểm thử mã và kiểm thử trạng thái
+### 17.1. Separate Code Checks from State Checks
 
-| Giai đoạn | Công cụ / tác vụ | Có kết nối hệ thống đích? | Có sửa hệ thống đích? |
+| Stage | Tool / Action | Connects to Target? | Modifies Target? |
 | --- | --- | --- | --- |
-| Pull request chưa được tin cậy | `ansible-lint`, `--syntax-check` với dữ liệu thử nghiệm | Không nhất thiết | Không |
-| Staging được phê duyệt | `site.yml` hội tụ lần đầu | Có | Có thể có |
-| Kiểm tra idempotence staging | `assert-repeat.yml` | Có | Có thể có nếu phát hiện drift — và sẽ báo FAIL |
-| Audit định kỳ | `audit.yml` dùng check mode | Có | Không trong phạm vi modules của bài |
-| Kiểm tra độc lập | `verify-state.yml` | Có | Không |
-| Phục hồi drift được duyệt | `site.yml --limit ...` | Có | Có |
+| Untrusted pull request | `ansible-lint`, `--syntax-check` with test data | Not necessarily | No |
+| Approved staging | Initial `site.yml` convergence | Yes | Potentially yes |
+| Staging idempotence check | `assert-repeat.yml` | Yes | Potentially yes if drift found — and will FAIL |
+| Scheduled audit | `audit.yml` using check mode | Yes | No within modules of this lesson |
+| Independent verification | `verify-state.yml` | Yes | No |
+| Approved drift remediation | `site.yml --limit ...` | Yes | Yes |
 
-Không chạy **hội tụ staging** trên mỗi PR từ fork không đáng tin, vì playbook, templates hoặc plugins do người gửi PR sửa có thể chạy code trên controller/managed hosts. Chỉ cấp SSH/Vault credentials cho job có nguồn code đã được review và có phạm vi quyền phù hợp.
+Never run **staging convergence** automatically on PRs from untrusted forks, because modified playbooks, templates, or plugins can execute arbitrary code on the controller or managed hosts. Grant SSH/Vault credentials only to reviewed code within appropriate permission bounds.
 
-### 17.2. Script thủ công tương đương CI gate trên staging
+### 17.2. Manual Script Equivalent to a Staging CI Gate
 
-Các lệnh dưới đây là **chuỗi công việc**, không phải script đã được tạo trong repository:
+The commands below illustrate a **workflow sequence**, not a pre-created repository script:
 
 ```bash
-# 1. Xác minh nguồn và phạm vi.
+# 1. Verify source and scope.
 ansible-playbook -i inventories/lab/hosts.yml site.yml --syntax-check
 ansible-playbook -i inventories/lab/hosts.yml site.yml --list-hosts
 
-# 2. Hội tụ theo thay đổi được phê duyệt.
+# 2. Converge per approved change.
 ansible-playbook -i inventories/lab/hosts.yml site.yml
 
-# 3. Chạy thật lần tiếp theo và fail nếu còn changed.
+# 3. Real subsequent run failing if anything still changes.
 ansible-playbook -i inventories/lab/hosts.yml assert-repeat.yml
 
-# 4. Audit không ghi và kiểm tra trạng thái độc lập.
+# 4. Non-writing audit and independent state check.
 ansible-playbook -i inventories/lab/hosts.yml audit.yml
 ansible-playbook -i inventories/lab/hosts.yml verify-state.yml
 ```
 
-Trong CI thực, job cần **dừng nếu một lệnh trả mã lỗi**; không chạy tiếp và vẫn đánh dấu pipeline xanh. Nếu tách mỗi lệnh thành một CI step, cấu hình fail-fast hoặc điều kiện tương đương. Các lệnh demo không tự cấp credentials; bảo đảm runner nhận đúng inventory, SSH identity và quyền `become` khi đã qua bước phê duyệt.
+In real CI, jobs must **halt if any command returns an error** rather than continuing and marking the pipeline green. If splitting commands across CI steps, enforce fail-fast behavior. Demo commands do not provision credentials; ensure runners receive proper inventory, SSH identity, and `become` permissions only after approval.
 
-### 17.3. Audit định kỳ không đồng nghĩa tự sửa ngay
+### 17.3. Scheduled Audits Do Not Mean Blind Auto-Remediation
 
-Một automation controller có thể lên lịch `audit.yml` hàng ngày hoặc sau sự kiện. Khi audit thất bại:
+An automation controller can schedule `audit.yml` daily or after events. When an audit fails:
 
-- Tạo cảnh báo với host, commit trạng thái mong muốn, loại sai lệch và thời điểm.
-- Tìm nguyên nhân: chỉnh tay, cập nhật package, agent khác, job Ansible trước đó, thay đổi biến hoặc quyền.
-- Phân loại mức độ: drift trên file chứa bí mật, policy firewall hoặc cấu hình routing có thể nghiêm trọng hơn một comment khác biệt.
-- Thực hiện remediation có phê duyệt, theo batch nhỏ nếu ảnh hưởng dịch vụ.
-- Xác minh lại bằng audit, kiểm tra trạng thái độc lập và health monitoring.
+- Alert with host, desired-state commit, drift type, and timestamp.
+- Identify cause: manual edit, package update, external agent, prior Ansible job, variable edit, or permission change.
+- Classify severity: drift on secret files, firewall policies, or routing configs outweighs a comment difference.
+- Remediate with approval, in small batches if services are impacted.
+- Re-verify via audit, independent state checks, and health monitoring.
 
-Việc lịch kiểm tra “chỉ audit” giúp phát hiện sớm mà không tạo vòng thay đổi liên tục khi nhiều hệ thống cùng quản lý một tài nguyên.
+Keeping scheduled checks "audit-only" catches issues early without creating infinite change wars when multiple systems touch a resource.
 
-## 18. Troubleshooting: khi kết quả không như kỳ vọng
+## 18. Troubleshooting: When Results Defy Expectations
 
-| Triệu chứng | Nguyên nhân có thể | Cách xác minh / sửa |
+| Symptom | Possible Cause | How to Verify / Fix |
 | --- | --- | --- |
-| Lần chạy thứ hai vẫn `changed=1` ở `template` | Template dùng giá trị động, metadata thay đổi, line endings không ổn định hoặc agent khác viết file | Xem diff trên lab, xác định input và tiến trình chỉnh file |
-| Task `file` thay đổi mode mỗi lần | Quyền bị daemon/user khác thay đổi hoặc nhiều role dùng mode khác nhau | `stat` owner/group/mode, tìm nguồn sở hữu |
-| `assert-repeat.yml` báo FAIL sau khi đã có drift | Playbook đã sửa drift rồi phát hiện `changed` | Đây là hành vi dự kiến; dùng `audit.yml` nếu không muốn sửa |
-| `audit.yml` lỗi vì thư mục cha không có | Chưa tạo baseline hoặc thư mục bị xóa ngoài luồng | Điều tra; audit sẽ fail trước khi template check mode |
-| Audit báo `changed` nhưng nội dung file không đổi | Metadata owner/group/mode khác, hoặc nội dung render có whitespace khác | Dùng `stat` và `--diff` đúng phạm vi không nhạy cảm |
-| `verify-state.yml` báo FAIL nhưng audit PASS | Assertions kiểm tra giá trị cứng khác desired vars, hoặc role/template sai | Đối chiếu nguồn sự thật, giá trị mong muốn và tiêu chí nghiệp vụ |
-| Audit PASS dù sửa tay một key khác | Role không quản lý key đó hoặc audit không chạy đúng host/file | Xác định ownership, dùng source template đầy đủ và kiểm tra path |
-| `--check` báo lỗi sau khi bỏ thư mục lab | Check mode không tạo thư mục để task kế tiếp sử dụng | Xác nhận preconditions, dùng `stat`/assert hoặc audit riêng |
-| `Permission denied` khi template ghi dưới `/etc` | Không có quyền `become` hoặc thư mục/file bị chặn | Kiểm tra tài khoản, sudo policy, SELinux/AppArmor, filesystem |
-| SSH `UNREACHABLE` | IP tài liệu chưa thay, SSH keys hoặc mạng chưa hoạt động | Sửa inventory lab và đường kết nối, không hạ bảo mật host key |
-| Thay đổi trên `lab-02` dù chỉ muốn thử `lab-01` | Chạy `site.yml` không có `--limit` hoặc inventory sai | Dùng `--list-hosts` và `--limit lab-01` |
-| Pipeline xanh nhưng thực tế file sai | Kiểm tra skipped, `changed_when: false`, asserts quá yếu hoặc CI bỏ qua exit code | Bổ sung verify-state và fail đúng khi không tuân thủ |
-| Diff xuất hiện secrets trong CI logs | Chạy `--diff` trên tệp nhạy cảm | Dừng job, hạn chế log, thu hồi secret nếu lộ, đặt `diff: false`/`no_log` |
+| Second run still shows `changed=1` on `template` | Template uses dynamic values, changing metadata, unstable line endings, or another agent edits the file | Inspect diff in lab, identify dynamic input or editing process |
+| `file` task flips mode every run | Permissions changed by another daemon/user or conflicting roles specify different modes | `stat` owner/group/mode, identify single owner |
+| `assert-repeat.yml` fails after drift existed | Playbook fixed drift first and detected `changed` | Expected behavior; use `audit.yml` when you do not want to modify |
+| `audit.yml` fails due to missing parent directory | Baseline never created or directory deleted out-of-band | Investigate; audit intentionally fails before check-mode template |
+| Audit reports `changed` while file text looks identical | Owner/group/mode differs, or rendered whitespace differs | Use `stat` and `--diff` on non-sensitive scope |
+| `verify-state.yml` fails while audit passes | Hardcoded assertions differ from desired vars, or role/template bug | Cross-check source of truth, desired values, and business criteria |
+| Audit passes even after editing another key manually | Role does not manage that key or audit targeted wrong host/file | Verify ownership, render full template, and check path |
+| `--check` fails after deleting lab directory | Check mode does not create directory for next task | Verify preconditions using `stat`/assert or separate audit |
+| `Permission denied` writing under `/etc` | Missing `become` or directory/file blocked | Check user, sudo policy, SELinux/AppArmor, filesystem |
+| SSH `UNREACHABLE` | Documentation IP unreplaced, SSH key, or network issue | Fix lab inventory and connectivity without lowering host key checks |
+| `lab-02` changed when intending to test `lab-01` | Ran `site.yml` without `--limit` or wrong inventory | Use `--list-hosts` and `--limit lab-01` |
+| Pipeline green while actual file is wrong | Check skipped counts, `changed_when: false`, weak asserts, or CI ignoring exit code | Add `verify-state` and fail properly on non-compliance |
+| Diff exposes secrets in CI logs | Ran `--diff` on sensitive file | Stop job, restrict logs, rotate exposed secret, set `diff: false`/`no_log` |
 
-### Kỹ thuật khoanh vùng sự cố
+### Fault Isolation Steps
 
-1. Chụp trạng thái mong muốn: commit, inventory, group_vars, role/template, phiên bản Ansible.
-2. Xác nhận host thật bằng `ansible-inventory --graph` và `--list-hosts`.
-3. Đọc `PLAY RECAP`: `changed`, `failed`, `unreachable`, `skipped`.
-4. Chạy audit chỉ đọc trên **một** host, dùng diff khi không có secrets.
-5. Đọc metadata và nội dung có chọn lọc bằng `stat`/`slurp`.
-6. Kiểm tra tiến trình/tool khác có khả năng chỉnh tài nguyên.
-7. Nếu cần sửa, chạy hội tụ với `--limit` rồi kiểm tra lại; nếu ảnh hưởng dịch vụ, có rollback và health gate.
+1. Capture desired state: commit, inventory, `group_vars`, role/template, Ansible version.
+2. Confirm real target hosts via `ansible-inventory --graph` and `--list-hosts`.
+3. Inspect `PLAY RECAP`: `changed`, `failed`, `unreachable`, `skipped`.
+4. Run read-only audit on **one** host with diff when no secrets are involved.
+5. Read metadata and contents selectively via `stat`/`slurp`.
+6. Check for other processes/tools capable of altering the resource.
+7. If remediation is required, converge with `--limit` and re-verify; if services are affected, pair with rollback and health gates.
 
-## 19. Bài tập mở rộng
+## 19. Extension Exercises
 
-### Bài tập 1 — Chứng minh lần chạy lặp
+### Exercise 1 — Prove Repeat Run Stability
 
-Tạo project theo mục 5–8 trên hai VM lab. Ghi số task `changed` trong lần đầu và lần thứ hai. Dùng `assert-repeat.yml` để biến tiêu chí `changed=0` thành điều kiện PASS/FAIL tự động. Đừng thay `app_log_level` hoặc template giữa hai lần thử.
+Create the project from sections 5–8 on two lab VMs. Record `changed` task counts on the first and second runs. Use `assert-repeat.yml` to turn `changed=0` into an automated PASS/FAIL gate. Do not alter `app_log_level` or templates between runs.
 
-### Bài tập 2 — Drift nội dung và kiểm chứng không ghi
+### Exercise 2 — Content Drift and Non-Mutating Verification
 
-Chạy `drift.yml` trên `lab-01`. Trước khi khôi phục, dùng `audit.yml --limit lab-01 --diff` và `verify-state.yml --limit lab-01`. Xác nhận cả hai phát hiện sai lệch; sau audit file vẫn là `log_level=debug`. Giải thích vì sao audit phải có exit code lỗi.
+Run `drift.yml` on `lab-01`. Before remediating, run `audit.yml --limit lab-01 --diff` and `verify-state.yml --limit lab-01`. Confirm both detect the deviation and the file still holds `log_level=debug` afterward. Explain why the audit must exit with a failure code.
 
-### Bài tập 3 — Drift metadata
+### Exercise 3 — Metadata Drift
 
-Đổi mode của file thành `0600` trên `lab-01`. Dự đoán kết quả của `template` trong check mode và của `stat`. Chạy audit, sau đó khôi phục bằng `site.yml` và xác nhận `mode=0644`.
+Change the file mode to `0600` on `lab-01`. Predict what `template` in check mode and `stat` will report. Run the audit, then remediate with `site.yml` and verify `mode=0644`.
 
-### Bài tập 4 — Thêm một thuộc tính được quản lý
+### Exercise 4 — Add a Managed Attribute
 
-Mở rộng template và group vars bằng `max_connections: 150`, xuất ra dòng `max_connections=150`. Từ baseline cũ, audit dự báo thay đổi; thực thi `site.yml` để áp dụng. Sau đó chạy lại hai lần và chứng minh ổn định. Phân biệt **thay đổi desired state có chủ đích** với drift.
+Extend the template and group vars with `max_connections: 150`, outputting `max_connections=150`. Against the old baseline, audit predicts a change; execute `site.yml` to apply it. Re-run twice and prove stability. Distinguish an **intentional desired-state change** from drift.
 
-### Bài tập 5 — Tạo một lỗi không idempotent
+### Exercise 5 — Introduce a Non-Idempotent Bug
 
-Trong một **bản sao role lab**, thêm vào template dòng `generated_at={{ now() }}`. Chạy hai lần và quan sát `template` thường báo thay đổi. Xóa trường thời gian động, hội tụ lại và chứng minh `changed=0`. Giải thích vì sao dữ liệu biến đổi liên tục không nên đặt vào file cấu hình cần trạng thái ổn định.
+In a **copy of the lab role**, add `generated_at={{ now() }}` to the template. Run twice and observe `template` repeatedly reporting changes. Remove the dynamic timestamp, re-converge, and prove `changed=0`. Explain why continuously changing values do not belong in configuration files expecting steady state.
 
-### Bài tập 6 — Chứng minh cờ changed có thể đánh lừa
+### Exercise 6 — Show How the `changed` Flag Can Mislead
 
-Trong lab riêng, tạo một task `command` hoặc `shell` có side effect nhưng đặt `changed_when: false`. Giải thích vì sao `PLAY RECAP changed=0` không đủ chứng minh idempotence, và sử dụng `stat`/`slurp` để nhận ra thực tế đã thay đổi. Sau đó loại bỏ task sai, không dùng mẫu đó trong production.
+In an isolated lab, create a `command` or `shell` task with side effects but set `changed_when: false`. Explain why `PLAY RECAP changed=0` fails to prove idempotence, and use `stat`/`slurp` to detect the actual change. Remove that anti-pattern afterward and never use it in production.
 
-### Bài tập 7 — Thiết kế audit không rò rỉ bí mật
+### Exercise 7 — Design a Secret-Safe Audit
 
-Giả sử file thực tế chứa API token hoặc password. Đề xuất các thay đổi với `diff: false`, `no_log: true`, credential injection và quyền đọc log. Hãy nêu rõ điều gì được phép gửi vào ticket (resource, trạng thái compliant/noncompliant, thời điểm) và điều gì không được gửi (nội dung secret).
+Suppose a real file contains an API token or password. Propose adjustments using `diff: false`, `no_log: true`, credential injection, and log permissions. Specify what may appear in tickets (resource, compliant/noncompliant state, timestamp) and what must stay out (secret contents).
 
-### Bài tập 8 — Audit nhiều host với rollback
+### Exercise 8 — Multi-Host Audit with Rollback
 
-Giả sử có 20 backend Linux, audit phát hiện drift trên 3 host. Thiết kế quy trình để xác minh root cause, chọn `--limit` phù hợp, đánh giá tác động và hội tụ từng batch với `serial`, health checks và rollback. Không tự động sửa toàn bộ inventory khi mới thấy một cảnh báo.
+Suppose across 20 Linux backends, an audit finds drift on 3 hosts. Design a workflow to determine root cause, pick appropriate `--limit`, assess impact, and converge in batches with `serial`, health checks, and rollback. Never blindly fix the entire inventory at the first alert.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-1. Vì sao `changed=0` trong một lần chạy **chưa đủ** chứng minh idempotence?
-2. Hai lần chạy đầu trên VM mới dự kiến có số `changed` như thế nào?
-3. Khác nhau giữa `assert-repeat.yml` và `audit.yml` ở khả năng sửa trạng thái là gì?
-4. Vì sao `check_mode: true` trên `import_role` phù hợp với role `file`/`template` nhưng không bảo đảm mọi role đều read-only?
-5. `--diff` hữu ích cho drift, nhưng có rủi ro nào?
-6. Vì sao `stat` phải kiểm tra cả owner, group và mode ngoài nội dung?
-7. Nếu đổi `app_log_level` trong Git được phê duyệt, lần chạy kế tiếp báo `changed=1` có phải mất idempotence không?
-8. Một agent khác luôn sửa cùng file sau Ansible. Vấn đề cốt lõi là gì?
-9. Vì sao `assert-repeat.yml` không phù hợp để làm audit read-only?
-10. Khi nào remediation tự động có thể nguy hiểm hơn việc phát cảnh báo?
+1. Why is `changed=0` on a single run **not enough** to prove idempotence?
+2. What `changed` counts are expected on the first two runs against a clean VM?
+3. How do `assert-repeat.yml` and `audit.yml` differ in whether they modify state?
+4. Why does `check_mode: true` on `import_role` work for a `file`/`template` role without making every arbitrary role read-only?
+5. `--diff` helps visualize drift, yet what risk does it carry?
+6. Why must `stat` verify owner, group, and mode in addition to content?
+7. If `app_log_level` is updated in Git via an approved change, does `changed=1` on the next run mean idempotence broke?
+8. Another agent keeps overwriting the same file after Ansible runs. What is the underlying problem?
+9. Why is `assert-repeat.yml` unsuitable as a read-only audit?
+10. When can automated remediation be riskier than alerting?
 
-## 20. Kết luận: bằng chứng nào mới có ý nghĩa?
+## 20. Conclusion: What Evidence Actually Matters?
 
-Bài thực hành đã xây dựng một **nguồn cấu hình chuẩn duy nhất** bằng role `catalog_lab`, chạy hội tụ lần đầu, chạy lại để chứng minh không có thay đổi, dùng audit check mode để phát hiện sai lệch **mà không ghi**, và kiểm tra nội dung cùng metadata thực tế bằng `stat`/`slurp`. Khi cố ý tạo drift ngoài luồng trên một VM, audit phải báo FAIL; sau khi khôi phục có chủ đích, audit và lần chạy lặp phải PASS.
+This lab built a **single source of configuration truth** in role `catalog_lab`, ran initial convergence, re-ran to prove zero changes, used a check-mode audit to detect drift **without writing**, and independently verified live content and metadata via `stat`/`slurp`. When intentional out-of-band drift was introduced on one VM, the audit failed as required; after deliberate remediation, both audit and repeat verification passed.
 
-Đối với vận hành nhiều máy, kết hợp bốn tiêu chí:
+For multi-host operations, combine four criteria:
 
-1. **Đúng nguồn sự thật:** Git commit, inventory, biến Jinja2, role và EE đã được xác định.
-2. **Đúng trạng thái:** nội dung, quyền và những thuộc tính cần quản lý thật sự khớp khai báo.
-3. **Đúng hành vi lặp:** sau hội tụ, chạy lại không tạo thay đổi ngoài ý muốn.
-4. **Đúng cơ chế kiểm soát drift:** phát hiện không ghi, truy vết nguyên nhân, phê duyệt remediation và xác minh độc lập.
+1. **Right source of truth:** Git commit, inventory, Jinja2 variables, role, and EE are pinned.
+2. **Right state:** content, permissions, and managed attributes genuinely match the declaration.
+3. **Right repeat behavior:** once converged, re-running produces no unintended changes.
+4. **Right drift controls:** non-mutating detection, root-cause tracing, approved remediation, and independent verification.
 
-Đó là cách chuyển “playbook chạy được” thành **quy trình tự động hóa cấu hình đáng tin, có thể chứng minh và có thể kiểm toán**.
+That is how you turn a "working playbook" into a **reliable, provable, auditable configuration automation workflow**.
 
-### Tài liệu tham khảo chính thức
+### Official References
 
-- [Ansible — Check mode và diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
+- [Ansible — Check mode and diff mode](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_checkmode.html)
 - [Ansible — `ansible.builtin.file` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/file_module.html)
 - [Ansible — `ansible.builtin.template` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/template_module.html)
 - [Ansible — `ansible.builtin.lineinfile` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/lineinfile_module.html)
 - [Ansible — `ansible.builtin.stat` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/stat_module.html)
 - [Ansible — `ansible.builtin.slurp` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/slurp_module.html)
 - [Ansible — `ansible.builtin.assert` module](https://docs.ansible.com/projects/ansible/latest/collections/ansible/builtin/assert_module.html)
-- [Ansible — Roles và reuse](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
+- [Ansible — Roles and reuse](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_reuse_roles.html)
 - [Ansible — Handlers](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_handlers.html)
-- [Ansible — Error handling và fatal errors](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
-- [Ansible — Inventory và biến](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
-- [Ansible — Vault và bảo vệ secrets](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html)
+- [Ansible — Error handling and fatal errors](https://docs.ansible.com/projects/ansible/latest/playbook_guide/playbooks_error_handling.html)
+- [Ansible — Inventory and variables](https://docs.ansible.com/projects/ansible/latest/inventory_guide/intro_inventory.html)
+- [Ansible — Vault and protecting secrets](https://docs.ansible.com/projects/ansible/latest/vault_guide/index.html)

@@ -1,62 +1,62 @@
-# Khử trùng tác dụng phụ khi retry sau timeout
+# Deduplicating Side Effects When Retrying After Timeouts
 
-Khi Kafka consumer gọi một HTTP API hoặc ghi dữ liệu vào hệ thống bên ngoài, timeout không cho biết chắc chắn thao tác đã thất bại. Server có thể đã thực hiện side effect nhưng response bị mất trên mạng; nếu consumer gửi lại bằng một request mới, thao tác có thể xảy ra hai lần. Đây là tình huống phổ biến khi xử lý payment, tạo đơn hàng, gửi thông báo hoặc cập nhật một hệ thống khác.
+When a Kafka consumer calls an HTTP API or writes to an external system, a timeout does not prove the operation failed. The server may have executed the side effect while the response was lost on the network; if the consumer retries with a fresh request, the operation can run twice. This is common in payment processing, order creation, notifications, or updating external systems.
 
-Cách xử lý cốt lõi là tạo **idempotency key ổn định cho một ý định nghiệp vụ**, gửi lại cùng key qua mọi lần retry và yêu cầu hệ thống đích lưu/deduplicate key một cách nguyên tử với side effect. Với database do ứng dụng quản lý, có thể dùng inbox table và unique constraint. Với HTTP provider, cần API hỗ trợ idempotency key hoặc operation lookup. Kafka offset chỉ được commit sau khi side effect đã hoàn tất hoặc command đã được lưu bền vững để một worker khác tiếp tục.
+The core solution is generating a **stable idempotency key for a single business intent**, sending that exact key across every retry, and requiring the target system to persist and deduplicate the key atomically alongside the side effect. For application-owned databases, use an inbox table and a unique constraint. For HTTP providers, require an API supporting idempotency keys or operation lookup. Kafka offsets should only be committed after the side effect completes or a command is durably stored for a worker to finish.
 
-## 1. Timeout không đồng nghĩa thao tác thất bại
+## 1. Timeout Does Not Mean Operation Failure
 
-Giả sử consumer đọc event `PaymentRequested` rồi gọi payment service. Client chờ 3 giây nhưng không nhận response. Có nhiều trạng thái có thể xảy ra:
+Suppose a consumer reads `PaymentRequested` and calls a payment service. The client waits 3 seconds and receives no response. Several states are possible:
 
-1. Request chưa rời khỏi client hoặc chưa tới server; payment chưa được tạo.
-2. Server đã nhận request nhưng chưa xử lý xong.
-3. Server đã tạo payment thành công, nhưng response bị mất hoặc đến sau timeout.
-4. Server trả lỗi trước khi thực hiện side effect.
-5. Server thực hiện một phần công việc rồi gặp lỗi nội bộ.
+1. The request never left the client or never reached the server; no payment was created.
+2. The server received the request and is still processing it.
+3. The server created the payment successfully, yet the response was lost or arrived past timeout.
+4. The server returned an error before executing side effects.
+5. The server completed part of the work and hit an internal failure.
 
-Ở phía consumer, nhiều tình huống trên đều có thể biểu hiện thành `SocketTimeoutException`, connection reset hoặc gateway timeout. Client không thể chỉ dựa vào timeout để biết server đã thực hiện nghiệp vụ hay chưa.
+On the consumer side, many of these present identically as `SocketTimeoutException`, connection reset, or gateway timeout. A client cannot tell from a timeout alone whether the server executed the business action.
 
 ```mermaid
 sequenceDiagram
     participant C as Kafka consumer
     participant H as HTTP service
-    participant D as Database của service đích
+    participant D as Target service database
 
     C->>H: POST /payments
-    H->>D: Tạo payment
-    D-->>H: COMMIT thành công
-    H--xC: Response bị mất / timeout
-    Note over C: Consumer không biết payment đã được tạo
+    H->>D: Create payment
+    D-->>H: COMMIT succeeded
+    H--xC: Response lost / timeout
+    Note over C: Consumer does not know if payment was created
     C->>H: Retry POST
-    H->>D: Có thể tạo payment thứ hai
+    H->>D: May create a second payment
 ```
 
-Nếu consumer xem timeout là thất bại chắc chắn rồi tạo request mới, nó có thể lặp side effect. Nếu consumer commit offset ngay khi timeout để tránh retry, payment có thể chưa từng được tạo. Vì vậy, kết quả timeout cần được xem là **UNKNOWN / chưa xác định** cho đến khi được xác minh.
+If the consumer treats a timeout as definite failure and issues a brand-new request, it can duplicate the side effect. If the consumer commits the offset immediately upon timeout to avoid retrying, the payment may never have been created. Therefore, treat timeout outcomes as **UNKNOWN** until verified.
 
-## 2. Phân biệt event deduplication và HTTP idempotency
+## 2. Distinguishing Event Deduplication and HTTP Idempotency
 
-Hai cơ chế thường đi cùng nhau nhưng bảo vệ hai ranh giới khác nhau:
+Both mechanisms work together, yet protect different boundaries:
 
-| Cơ chế | Nơi áp dụng | Mục tiêu |
+| Mechanism | Where Applied | Goal |
 |---|---|---|
-| Event deduplication / inbox | Consumer và database của ứng dụng | Một event ID chỉ áp dụng business update một lần trong phạm vi transaction database |
-| HTTP idempotency key | Client và HTTP API đích | Nhiều lần gửi cùng một ý định nghiệp vụ chỉ tạo một side effect ở server |
-| Kafka producer idempotence | Producer và broker Kafka | Loại duplicate do retry Produce request trong phạm vi producer session/protocol |
-| Consumer offset commit | Kafka consumer group | Lưu vị trí tiếp theo cần đọc; không tự deduplicate side effect ngoài Kafka |
+| Event deduplication / inbox | Consumer and application database | One event ID applies a business update once within a database transaction |
+| HTTP idempotency key | Client and target HTTP API | Multiple submissions of one business intent cause only one server side effect |
+| Kafka producer idempotence | Kafka producer and broker | Prevents duplicates from Produce request retries within a producer session/protocol |
+| Consumer offset commit | Kafka consumer group | Persists next read position; does not deduplicate external side effects |
 
-Producer idempotence không bảo vệ HTTP request. Inbox của consumer cũng không tự bảo vệ một payment API bên ngoài. Phải đặt cơ chế dedup ở đúng hệ thống sở hữu side effect.
+Producer idempotence does not protect HTTP requests. A consumer inbox does not automatically protect an external payment API. Place deduplication inside the system that owns the side effect.
 
-Ví dụ, consumer nhận event `evt-901`:
+For example, a consumer receives event `evt-901`:
 
-- Nếu cập nhật database local, inbox có thể dùng `(consumer_name, event_id)` làm khóa duy nhất.
-- Nếu gọi payment provider, idempotency key có thể là `charge:evt-901` và phải được provider ghi nhận.
-- Nếu cùng event tạo hai thao tác khác nhau, ví dụ charge và gửi receipt, cần hai operation key riêng như `charge:evt-901` và `receipt:evt-901`.
+- When updating a local database, the inbox can use `(consumer_name, event_id)` as a unique key.
+- When calling a payment provider, the idempotency key can be `charge:evt-901`, persisted by the provider.
+- If one event triggers two distinct actions, such as charging and sending a receipt, use two separate operation keys like `charge:evt-901` and `receipt:evt-901`.
 
-## 3. Thiết kế idempotency key ổn định
+## 3. Designing Stable Idempotency Keys
 
-Idempotency key nhận diện **một ý định nghiệp vụ**, không nhận diện một lần thử gửi. Mọi retry của cùng thao tác phải dùng cùng key, kể cả khi consumer restart, rebalance hoặc replay event.
+An idempotency key identifies **one business intent**, not one transmission attempt. Every retry of that operation must send the exact same key—even across consumer restarts, rebalances, or event replays.
 
-Một key có thể được tạo từ:
+Keys can be structured as:
 
 ```text
 <operation>:<eventId>
@@ -66,29 +66,29 @@ reserve-inventory:evt-901
 send-receipt:evt-901
 ```
 
-Nếu ID event không duy nhất toàn hệ thống, thêm namespace nguồn hoặc tenant:
+If event IDs are not globally unique, prepend source or tenant namespaces:
 
 ```text
 <tenantId>:<source>:<operation>:<eventId>
 tenant-42:orders:charge:evt-901
 ```
 
-Các nguyên tắc quan trọng:
+Important principles:
 
-- Tạo event ID ở nguồn phát và giữ nguyên qua retry/replay; không sinh UUID mới mỗi lần gọi API.
-- Dùng scope phù hợp, chẳng hạn tenant, API client và loại operation, để hai nghiệp vụ khác nhau không vô tình dùng chung key.
-- Không đưa attempt number hoặc timestamp của lần retry vào key; làm vậy sẽ biến mỗi lần retry thành một thao tác mới.
-- Lưu payload hash hoặc request fingerprint để phát hiện trường hợp cùng key nhưng payload khác.
-- Key phải được giữ đủ lâu để bao phủ retry window, Kafka retention/replay window và thời gian đối soát cần thiết.
-- Không xem idempotency key là credential hoặc cơ chế authorization; server vẫn phải xác thực và phân quyền request.
+- Generate the event ID at the origin and preserve it across retries/replays; never generate a fresh UUID per API call.
+- Scope appropriately—such as tenant, API client, and operation type—so distinct workflows never collide on keys.
+- Never embed retry attempt numbers or retry timestamps in the key; doing so turns every retry into a brand-new operation.
+- Store a payload hash or request fingerprint to catch cases where the same key arrives with a different payload.
+- Retain keys long enough to span retry windows, Kafka retention/replay windows, and reconciliation periods.
+- Never treat an idempotency key as a credential or authorization check; the server must still authenticate and authorize every request.
 
-Một event có thể gây nhiều side effect. Vì vậy, dùng riêng `eventId` cho mọi endpoint đôi khi không đủ. Hãy xác định khóa theo operation: một event thanh toán có thể tạo thao tác reserve, charge và receipt; mỗi thao tác cần key riêng nhưng ổn định.
+A single event can cause multiple side effects, so reusing a bare `eventId` across every endpoint is often insufficient. Scope keys per operation: one payment event might reserve, charge, and send a receipt, each requiring its own stable key.
 
-## 4. Hệ thống HTTP đích phải lưu key cùng kết quả
+## 4. Target HTTP Systems Must Store Keys Alongside Outcomes
 
-Gửi header `Idempotency-Key` chỉ có ý nghĩa khi server đích thực sự triển khai hợp đồng idempotency. Server cần lưu key, scope, fingerprint của request, trạng thái xử lý và kết quả có thể trả lại cho client.
+Sending an `Idempotency-Key` header only works if the target server implements an idempotency contract. The server must store the key, scope, request fingerprint, processing state, and cached response to return to clients.
 
-Một bảng ví dụ trên PostgreSQL:
+Example PostgreSQL schema:
 
 ```sql
 CREATE TABLE idempotency_requests (
@@ -104,68 +104,68 @@ CREATE TABLE idempotency_requests (
 );
 ```
 
-`scope` có thể chứa tenant/client và tên operation. Unique constraint trên `(scope, idempotency_key)` ngăn hai request đồng thời cùng tạo một operation. `request_hash` được tính từ payload đã canonicalize để cùng key nhưng body khác bị từ chối.
+`scope` can include tenant/client and operation name. A unique constraint on `(scope, idempotency_key)` prevents two concurrent requests from creating the same operation. `request_hash` is computed from a canonicalized payload so mismatched bodies with the same key are rejected.
 
-### Luồng xử lý khi nhận request
+### Request Handling Flow
 
-Một server có thể xử lý theo quy tắc sau:
+A server can enforce these rules:
 
-1. Xác thực client và quyền thực hiện operation.
-2. Đọc idempotency key và tính request hash theo quy tắc canonicalization ổn định.
-3. Cố gắng claim key bằng insert có unique constraint.
-4. Nếu key mới, thực hiện side effect trong cùng local database transaction khi có thể, rồi lưu kết quả và chuyển trạng thái sang `COMPLETED`.
-5. Nếu key đã tồn tại và hash khác, trả lỗi conflict; không chạy side effect.
-6. Nếu key đã `COMPLETED` và hash trùng, trả lại kết quả đã lưu thay vì chạy side effect lần nữa.
-7. Nếu key đang `IN_PROGRESS`, trả trạng thái đang xử lý hoặc operation reference để client truy vấn sau.
+1. Authenticate the client and authorize the operation.
+2. Read the idempotency key and compute the request hash using deterministic canonicalization.
+3. Attempt to claim the key via an insert protected by a unique constraint.
+4. If the key is new, execute the side effect in the same local database transaction when possible, save the response, and mark state `COMPLETED`.
+5. If the key already exists with a different hash, return a conflict error; do not execute the side effect.
+6. If the key is `COMPLETED` with a matching hash, return the saved response instead of re-running the side effect.
+7. If the key is `IN_PROGRESS`, return an in-progress status or operation reference for later polling.
 
 ```mermaid
 flowchart TD
     A["HTTP request + Idempotency-Key"] --> B["Authenticate / authorize"]
-    B --> C["Tính request fingerprint"]
-    C --> D{"Key đã tồn tại?"}
-    D -->|Chưa| E["Claim key bằng unique constraint"]
-    E --> F["Thực hiện side effect"]
-    F --> G["Lưu kết quả + COMPLETED"]
-    G --> H["Trả response"]
-    D -->|Có, hash khác| I["409 Conflict"]
-    D -->|Có, COMPLETED| J["Trả lại kết quả đã lưu"]
-    D -->|Có, IN_PROGRESS| K["Trả trạng thái đang xử lý / Retry-After"]
+    B --> C["Compute request fingerprint"]
+    C --> D{"Key already exists?"}
+    D -->|No| E["Claim key via unique constraint"]
+    E --> F["Execute side effect"]
+    F --> G["Save result + COMPLETED"]
+    G --> H["Return response"]
+    D -->|Yes, hash differs| I["409 Conflict"]
+    D -->|Yes, COMPLETED| J["Return stored response"]
+    D -->|Yes, IN_PROGRESS| K["Return in-progress status / Retry-After"]
 ```
 
-Với side effect nằm trong cùng database, claim key, business update và lưu kết quả nên được commit trong một transaction database. Nếu transaction rollback, key claim cũng rollback để retry có thể thực hiện lại. Nếu side effect gọi một dịch vụ khác, transaction local không bao trùm dịch vụ đó; khi ấy server cần command state machine, downstream idempotency hoặc reconciliation tương tự phía consumer.
+When side effects reside in the same database, key claiming, business updates, and outcome storage should commit within one transaction. If the transaction rolls back, the key claim rolls back too so retries can proceed. If the side effect calls another service, a local transaction does not span that external call; the server needs a command state machine, downstream idempotency, or reconciliation just like the consumer.
 
-### Cùng key nhưng payload khác
+### Same Key with Different Payload
 
-Không nên âm thầm trả kết quả cũ nếu client dùng cùng key cho một payload khác. Ví dụ key `charge:evt-901` lần đầu yêu cầu charge 100.000 đồng, lần sau lại yêu cầu 1.000.000 đồng. Server nên so sánh request hash và trả lỗi conflict có thể quan sát được.
+Never silently return an earlier result if a client reuses a key for a different payload. For example, `charge:evt-901` first requested charging 100,000 VND and later requested 1,000,000 VND. The server should compare request hashes and return an observable conflict error.
 
-Fingerprint cần được tạo từ biểu diễn chuẩn hóa của những field có ảnh hưởng tới side effect. Không hash JSON raw nếu thứ tự field hoặc whitespace có thể thay đổi mà ý nghĩa payload không đổi. Cũng không bỏ qua field nghiệp vụ quan trọng như currency, account hoặc amount.
+Fingerprints must hash a normalized representation of every field impacting the side effect. Avoid hashing raw JSON bytes where field ordering or whitespace can shift without altering meaning. Likewise, never omit critical business fields such as currency, account, or amount.
 
-## 5. Xử lý request đồng thời và trạng thái IN_PROGRESS
+## 5. Handling Concurrent Requests and `IN_PROGRESS` State
 
-Hai consumer instance có thể nhận cùng event trong một cửa sổ rebalance hoặc do replay. Chúng có thể đồng thời gọi cùng API với cùng idempotency key. Chỉ dùng một bước `SELECT` rồi mới `INSERT` là không an toàn: cả hai request có thể cùng đọc thấy chưa có key.
+Two consumer instances may receive the same event during a rebalance window or replay and concurrently call the same API with the same idempotency key. Doing `SELECT` followed by `INSERT` is unsafe: both requests can read that no key exists.
 
-Server phải dựa vào unique constraint/atomic insert hoặc một cơ chế khóa tương đương để chỉ một request claim được key. Request còn lại phải đọc trạng thái của key đã được claim.
+The server must rely on a unique constraint, atomic insert, or equivalent lock so only one request claims the key. The other request must observe the claimed key's state.
 
-Các kết quả thường gặp:
+Typical outcomes:
 
-| Trạng thái key | Hành vi server |
+| Key State | Server Behavior |
 |---|---|
-| Chưa tồn tại | Claim key và bắt đầu operation |
-| `IN_PROGRESS` | Không chạy operation lần hai; trả operation ID, `202 Accepted`, `409 Conflict` hoặc trạng thái retry theo API contract |
-| `COMPLETED` | Trả lại status/body đã lưu |
-| `FAILED_RETRYABLE` | Cho phép tiếp tục theo quy tắc retry đã định nghĩa |
-| `FAILED_FINAL` | Trả lại lỗi cuối cùng; không tự chạy lại side effect |
-| Cùng key, request hash khác | Từ chối bằng conflict |
+| Does not exist | Claim key and start operation |
+| `IN_PROGRESS` | Do not run operation twice; return operation ID, `202 Accepted`, `409 Conflict`, or retry hint per API contract |
+| `COMPLETED` | Return stored status/body |
+| `FAILED_RETRYABLE` | Allow continuation per defined retry rules |
+| `FAILED_FINAL` | Return terminal failure; do not re-run side effect |
+| Same key, different request hash | Reject with conflict |
 
-Với operation kéo dài, đừng giữ một SQL transaction mở trong suốt thời gian gọi dịch vụ ngoài. Hãy claim key và tạo command bền vững trong transaction ngắn, sau đó worker xử lý command và cập nhật trạng thái. Cần có lease/heartbeat hoặc recovery rule cho command bị kẹt `IN_PROGRESS` khi worker chết.
+For long-running operations, never hold an open SQL transaction across external network calls. Claim the key and persist a durable command in a short transaction, then have a worker execute the command and update state. Include leases/heartbeats or recovery rules for commands stuck `IN_PROGRESS` if a worker crashes.
 
-Nếu dùng lease, chỉ worker đang sở hữu lease/version hiện tại mới được cập nhật trạng thái cuối. Dùng fencing token hoặc optimistic version để worker cũ không ghi đè kết quả của worker mới sau khi lease hết hạn.
+With leases, only the worker holding the valid lease/version may write the final state. Use fencing tokens or optimistic versioning so stale workers cannot overwrite newer workers' outcomes after lease expiry.
 
-## 6. Consumer Kafka gọi HTTP và retry cùng key
+## 6. Kafka Consumers Calling HTTP and Retrying with the Same Key
 
-Consumer nên tạo idempotency key một lần từ event ID và operation, sau đó giữ nguyên key qua mọi lần retry. Không dùng số lần thử làm một phần của key.
+Consumers should derive the idempotency key once from the event ID and operation, then preserve it across all retries. Never include attempt numbers in the key.
 
-Ví dụ Java minh họa:
+Illustrative Java example:
 
 ```java
 public PaymentResult charge(OrderPaymentRequested event) {
@@ -179,9 +179,9 @@ public PaymentResult charge(OrderPaymentRequested event) {
 }
 ```
 
-Interface client có thể triển khai bằng `RestClient`, `WebClient` hoặc HTTP client của dự án. Điều quan trọng là mỗi lần gọi cùng event đều gửi đúng key và cùng payload nghiệp vụ.
+The client interface can use `RestClient`, `WebClient`, or your project's HTTP client. What matters is sending the exact same key and business payload on every attempt for that event.
 
-Một vòng xử lý đồng bộ đơn giản:
+A simple synchronous processing loop:
 
 ```java
 @KafkaListener(topics = "payment-requests", groupId = "payment-worker")
@@ -192,19 +192,19 @@ public void onMessage(PaymentRequested event) {
             key, event.orderId(), event.amount(), event.currency());
 
     paymentResultRepository.saveIfAbsent(event.eventId(), result);
-    // Listener trả về thành công; container commit offset theo ack mode.
+    // Listener returns cleanly; container commits offset per ack mode.
 }
 ```
 
-Đây là ví dụ khung. Nếu `paymentClient.charge()` timeout, listener phải ném lỗi hoặc chuyển sang workflow durable phù hợp để event chưa bị commit như đã hoàn tất. Khi Kafka giao lại event, key được tạo lại từ cùng `eventId`, nên API provider có thể trả kết quả cũ nếu hỗ trợ idempotency.
+This is a structural sketch. If `paymentClient.charge()` times out, the listener must throw or transition to an appropriate durable workflow so the event is not committed as complete. When Kafka redelivers the event, the same key is derived from `eventId`, enabling an idempotent provider to return the cached outcome.
 
-Nếu HTTP call thành công nhưng process chết trước khi offset commit, record được giao lại. Lần gọi thứ hai dùng cùng key và không tạo payment thứ hai nếu provider thực hiện đúng hợp đồng idempotency. Nếu offset commit trước khi biết kết quả payment, có nguy cơ bỏ qua một payment chưa được tạo; vì vậy không commit chỉ để né timeout.
+If the HTTP call succeeded yet the process died before committing the offset, the record is redelivered. The second call sends the same key and avoids creating a second payment when the provider honors idempotency. Committing offsets before knowing payment status risks skipping an uncreated payment; never commit merely to bypass timeouts.
 
-## 7. Database consumer: inbox marker và business update trong cùng transaction
+## 7. Database Consumers: Inbox Marker and Business Update in One Transaction
 
-Khi side effect là cập nhật database do chính service sở hữu, dùng inbox table để deduplicate event. Event ID và business update phải nằm trong cùng database transaction.
+When the side effect updates a service-owned database, use an inbox table to deduplicate events. The event ID insert and business update must execute inside the same database transaction.
 
-Ví dụ PostgreSQL:
+PostgreSQL example:
 
 ```sql
 CREATE TABLE processed_events (
@@ -215,7 +215,7 @@ CREATE TABLE processed_events (
 );
 ```
 
-Trong transaction, chỉ cập nhật business row nếu insert inbox thành công:
+Inside the transaction, apply the business update only if the inbox insert succeeds:
 
 ```sql
 WITH newly_processed AS (
@@ -235,9 +235,9 @@ SELECT
     (SELECT count(*) FROM updated_order) AS updated_count;
 ```
 
-Nếu event ID đã có, `inserted_count` bằng 0 và business update không chạy; đây là duplicate có thể coi là đã xử lý. Nếu `inserted_count` bằng 1 nhưng `updated_count` bằng 0, ứng dụng phải rollback transaction (ví dụ order chưa tồn tại) để inbox marker không đánh dấu nhầm event là hoàn tất. Nếu update lỗi, transaction cũng rollback cả inbox insert. SQL trên dùng cú pháp PostgreSQL; database khác cần cú pháp insert-if-absent/upsert tương ứng.
+If the event ID already exists, `inserted_count` is 0 and the business update does not run; this is a duplicate already processed. If `inserted_count` is 1 yet `updated_count` is 0, roll back the transaction (e.g., missing order) so the inbox marker does not falsely record completion. If the update fails, the transaction rolls back the inbox insert as well. This SQL uses PostgreSQL syntax; adapt insert-if-absent/upsert clauses for other databases.
 
-Ví dụ Java với Spring:
+Spring Java example:
 
 ```java
 @Service
@@ -257,7 +257,7 @@ public class PaymentEventHandler {
             """, "order-projection", event.eventId());
 
         if (inserted == 0) {
-            return; // Event đã được áp dụng trước đó.
+            return; // Event was already applied previously.
         }
 
         int updated = jdbc.update("""
@@ -265,61 +265,61 @@ public class PaymentEventHandler {
             """, "PAID", event.orderId());
 
         if (updated != 1) {
-            throw new IllegalStateException("Không tìm thấy order để cập nhật");
+            throw new IllegalStateException("Order not found for update");
         }
     }
 }
 ```
 
-Consumer commit offset sau khi phương thức database transaction hoàn tất thành công. Ví dụ kiểm tra số row được cập nhật; nếu không tìm thấy order hoặc có lỗi nghiệp vụ, exception làm rollback cả business update lẫn inbox marker. Nếu database commit xong nhưng Kafka offset chưa commit, event được giao lại; inbox unique constraint biến lần xử lý lại thành no-op. Nếu database transaction rollback, marker cũng rollback nên event vẫn có thể được thử lại.
+The consumer commits the offset after the database transaction finishes cleanly. Notice the updated-row check: if an order is missing or a business error occurs, throwing an exception rolls back both the business update and the inbox marker. If the database commits yet the Kafka offset does not, redelivery turns into a no-op thanks to the inbox unique constraint. If the database rolls back, the marker rolls back too so the event remains eligible for retry.
 
-Inbox không tự bảo vệ HTTP call được thực hiện bên trong cùng phương thức nếu HTTP server không có idempotency. Database rollback không thể thu hồi request đã được server ngoài thực hiện.
+An inbox does not protect HTTP calls executed inside the same method if the external HTTP server lacks idempotency. Database rollbacks cannot undo requests already executed by external servers.
 
-## 8. Retry có phân loại, backoff và deadline
+## 8. Classified Retries, Backoff, and Deadlines
 
-Không retry mọi lỗi theo cùng một cách. Cần phân loại theo khả năng lỗi tự hết và theo tính an toàn của side effect.
+Do not retry every failure identically. Classify by recoverability and side-effect safety.
 
-| Kết quả | Hướng xử lý thường dùng |
+| Outcome | Common Handling Approach |
 |---|---|
-| Connection timeout trước khi gửi request được xác nhận | Retry cùng key; vẫn giữ khả năng kết quả chưa rõ nếu không chứng minh request chưa tới server |
-| Read timeout sau khi gửi request | Xem là `UNKNOWN`; retry cùng key hoặc query operation status |
-| HTTP 429 | Tôn trọng `Retry-After` nếu có; retry có giới hạn và cùng key |
-| HTTP 5xx | Có thể retry cùng key nếu API có idempotency; áp dụng backoff/jitter |
-| HTTP 400/422 do payload không hợp lệ | Thường không retry tự động; đưa vào xử lý lỗi dữ liệu/DLT |
-| HTTP 401/403 | Sửa credential/quyền; tránh retry dồn dập |
-| HTTP 409 key đang xử lý | Query trạng thái hoặc chờ theo API contract; không tạo key mới |
-| HTTP 409 cùng key, payload khác | Lỗi logic; không retry bằng key đó với payload mới |
+| Connect timeout before confirmed transmission | Retry with the same key; still consider outcome ambiguous unless proven request never reached server |
+| Read timeout after sending request | Treat as `UNKNOWN`; retry with the same key or query operation status |
+| HTTP 429 | Honor `Retry-After` if present; bounded retry with the same key |
+| HTTP 5xx | Retryable with the same key if API is idempotent; apply backoff/jitter |
+| HTTP 400/422 due to invalid payload | Usually no automatic retry; route to data-error handling/DLT |
+| HTTP 401/403 | Fix credentials/permissions; avoid tight retries |
+| HTTP 409 key in progress | Poll status or wait per API contract; never mint a new key |
+| HTTP 409 same key, different payload | Logic defect; do not retry that key with a new payload |
 
-Một backoff exponential có jitter có thể dùng công thức:
+Exponential backoff with jitter can use:
 
 \[
 delay_n = random(0, \min(cap, base \times 2^n))
 \]
 
-Trong đó `base` là thời gian chờ ban đầu, `cap` là giới hạn tối đa và `n` là số lần retry. Jitter giúp nhiều consumer không cùng retry vào một thời điểm sau khi dịch vụ phục hồi.
+Where `base` is the initial wait, `cap` is the maximum delay, and `n` is the retry count. Jitter spreads retries across multiple consumers once a service recovers.
 
-Chính sách retry cần giới hạn:
+Retry policies should bound:
 
-- Số lần retry hoặc tổng thời gian retry.
-- Deadline nghiệp vụ của command.
-- Timeout kết nối và timeout đọc của HTTP client.
-- Backoff tối đa và jitter.
-- Các lỗi retryable/non-retryable.
-- Cách chuyển trạng thái sang `UNKNOWN`, `FAILED_FINAL` hoặc DLT khi hết retry budget.
+- Retry count or total retry duration.
+- Business deadline of the command.
+- HTTP client connect and read timeouts.
+- Maximum backoff and jitter.
+- Retryable vs. non-retryable failures.
+- Transitioning to `UNKNOWN`, `FAILED_FINAL`, or DLT upon budget exhaustion.
 
-Không tăng timeout vô hạn hoặc retry mãi mãi. Một command có thể hết hạn nghiệp vụ dù provider vẫn đang gặp sự cố; cần trạng thái cuối và quy trình vận hành rõ ràng.
+Never inflate timeouts endlessly or retry forever. A command can expire from a business perspective while a provider remains down; define terminal states and clear operational runbooks.
 
-## 9. Không block Kafka poll loop bằng retry dài
+## 9. Never Block the Kafka Poll Loop with Long Retries
 
-Nếu listener gọi HTTP và chờ nhiều lần retry trong thời gian dài, consumer có thể không poll kịp `max.poll.interval.ms`, dẫn đến rebalance. Consumer khác nhận partition và có thể xử lý lại cùng event trong khi request cũ vẫn đang chạy.
+If a listener calls HTTP and blocks across many long retries, the consumer can miss `max.poll.interval.ms` and trigger a rebalance. Another consumer takes over the partition and can process the same event while the old request is still running.
 
-Với retry ngắn, có giới hạn, xử lý đồng bộ có thể chấp nhận được nếu tổng thời gian nằm trong poll interval và SLA. Với retry dài hoặc kết quả HTTP mơ hồ, cân nhắc:
+Short, bounded synchronous retries can work if total duration stays inside poll intervals and SLAs. For long retries or ambiguous HTTP outcomes, consider:
 
-- Ghi event và command vào database trong cùng transaction, sau đó commit Kafka offset.
-- Dùng worker riêng đọc command pending và gọi HTTP.
-- Lưu trạng thái `PENDING`, `IN_PROGRESS`, `UNKNOWN`, `SUCCEEDED`, `FAILED_FINAL`.
-- Dùng idempotency key cố định và query operation status trước khi gửi lại khi kết quả chưa rõ.
-- Dùng retry topic có delay hoặc pause/resume partition theo chính sách; không sleep lâu trong poll loop.
+- Writing the event and command to the database in one transaction, then committing the Kafka offset.
+- Using a separate worker to poll pending commands and invoke HTTP.
+- Tracking states `PENDING`, `IN_PROGRESS`, `UNKNOWN`, `SUCCEEDED`, and `FAILED_FINAL`.
+- Using fixed idempotency keys and querying operation status before re-sending on ambiguous outcomes.
+- Using delayed retry topics or container `pause`/`resume` policies; avoid long sleeps in the poll loop.
 
 ```mermaid
 flowchart LR
@@ -335,128 +335,128 @@ flowchart LR
     R --> W
 ```
 
-Khi command đã được lưu bền vững cùng inbox marker, consumer có thể commit offset vì trách nhiệm xử lý đã được chuyển giao cho command worker. Worker phải có cơ chế claim command, lease, retry và recovery để command không bị bỏ quên.
+Once the command is durably stored alongside the inbox marker, the consumer can safely commit the offset because processing responsibility has transferred to the command worker. Workers must implement command claiming, leases, retries, and crash recovery so commands are never orphaned.
 
-## 10. Key TTL phải bao phủ thời gian replay
+## 10. Key TTL Must Cover Replay Windows
 
-API provider thường chỉ giữ idempotency key trong một khoảng thời gian. Nếu key hết hạn nhưng Kafka vẫn còn event cũ để replay, lần replay có thể tạo side effect mới.
+API providers typically retain idempotency keys only for a limited window. If a key expires while Kafka still retains older events for replay, replaying can trigger a fresh side effect.
 
-Ví dụ:
+Example:
 
-- Provider giữ key trong 24 giờ.
-- Kafka topic giữ event 14 ngày.
-- Operator reset consumer group về earliest sau 5 ngày.
+- Provider retains keys for 24 hours.
+- Kafka topic retains events for 14 days.
+- Operator resets consumer group to `earliest` after 5 days.
 
-Trong trường hợp này, provider có thể đã quên key của event cũ. Replay sẽ không còn được deduplicate bằng cơ chế provider.
+Here, the provider has already evicted keys for older events. Replays will no longer be deduplicated by the provider.
 
-Hãy chọn TTL theo thời gian lớn nhất mà nghiệp vụ cho phép retry/replay, bao gồm:
+Size TTLs to exceed the longest retry/replay window allowed by business rules, covering:
 
-- Thời gian retry tự động.
-- Thời gian service có thể outage.
-- Kafka retention và thời gian operator có thể reset offset.
-- Thời gian DLT được giữ trước khi replay.
-- Khoảng thời gian reconciliation hoặc xử lý thủ công.
+- Automatic retry duration.
+- Potential service outage duration.
+- Kafka retention and potential operator offset resets.
+- DLT retention before replay.
+- Reconciliation or manual handling windows.
 
-Nếu provider không thể giữ key đủ lâu, ứng dụng cần lưu operation ID và kết quả ở database local để chặn replay cũ, hoặc có API tra cứu trạng thái lâu dài. Không xóa inbox/idempotency record chỉ dựa vào một TTL ngắn nếu event vẫn có thể được phát lại.
+If a provider cannot retain keys long enough, store operation IDs and outcomes in a local database to block stale replays, or rely on a long-lived status lookup API. Never purge inbox/idempotency records on short TTLs while old events remain replayable.
 
-## 11. Khi API không hỗ trợ idempotency key
+## 11. When an API Lacks Idempotency Key Support
 
-Nếu API đích không hỗ trợ idempotency, client không thể tự bảo đảm side effect không bị lặp sau timeout. Có thể giảm rủi ro bằng các cách sau:
+If a target API does not support idempotency, the client alone cannot guarantee side effects will not repeat after timeouts. Mitigate risk by:
 
-1. Yêu cầu API đích bổ sung client-supplied operation ID và unique constraint ở server.
-2. Yêu cầu API cung cấp endpoint tra cứu theo business reference/command ID.
-3. Lưu command trong database và đánh dấu `UNKNOWN` khi timeout; không tự gửi lại cho đến khi đối soát được kết quả.
-4. Dùng báo cáo đối soát của provider để xác định operation đã xảy ra hay chưa.
-5. Thiết kế compensating action nếu duplicate không thể ngăn tuyệt đối.
-6. Nếu nghiệp vụ cho phép, dùng thao tác tự nhiên idempotent như `PUT` trạng thái mong muốn hoặc upsert theo business key, thay vì lệnh tạo mới không có khóa dedup.
+1. Requesting the target API to add client-supplied operation IDs with a server-side unique constraint.
+2. Requesting a lookup endpoint queried by business reference or command ID.
+3. Persisting commands in the database and marking timeouts as `UNKNOWN`; never auto-resend until reconciled.
+4. Using provider reconciliation reports to check whether operations occurred.
+5. Designing compensating actions if duplicates cannot be strictly prevented.
+6. Using naturally idempotent operations where business semantics permit—such as `PUT`ting desired state or upserting by business key—rather than unkeyed create commands.
 
-Không được biến timeout thành `FAILED` một cách tùy tiện. Nếu kết quả chưa rõ, giữ trạng thái `UNKNOWN` và tạo cảnh báo/queue xử lý thủ công. Gửi lại bằng một key mới có thể làm side effect lặp.
+Never arbitrarily convert timeouts into `FAILED`. When outcomes are uncertain, stay in `UNKNOWN` and alert or queue for manual review. Re-sending with a new key can duplicate side effects.
 
-## 12. Ma trận sự cố và hành vi mong muốn
+## 12. Failure Matrix and Expected Behavior
 
-| Tình huống | Kafka offset | Hệ thống đích | Hành vi mong muốn |
+| Scenario | Kafka Offset | Target System | Desired Behavior |
 |---|---|---|---|
-| Consumer chết trước khi gửi HTTP | Chưa commit | Chưa có side effect | Kafka giao lại event; gửi cùng key |
-| HTTP thành công, response mất | Chưa commit | Side effect đã xảy ra | Retry cùng key hoặc query operation; nhận kết quả cũ |
-| HTTP timeout, server chưa xử lý | Chưa commit | Chưa có side effect | Retry cùng key; server claim key và xử lý |
-| HTTP thành công, consumer chết trước commit offset | Chưa commit | Side effect đã xảy ra | Replay cùng event/key; dedup tại server |
-| Offset commit trước HTTP | Đã commit | Chưa rõ hoặc chưa có side effect | Có nguy cơ mất nghiệp vụ; tránh thứ tự này |
-| Hai consumer gọi cùng key đồng thời | Chưa commit ở một/both | Có thể cạnh tranh claim | Unique constraint chỉ cho một operation; request còn lại đọc trạng thái |
-| Provider key hết TTL rồi event replay | Chưa commit/reset | Provider không còn dấu vết key | Có nguy cơ side effect mới; cần local ledger/lookup dài hạn |
-| DB inbox commit xong, Kafka offset chưa commit | Chưa commit | Business update đã lưu | Replay bị unique constraint chặn trong cùng DB transaction |
+| Consumer crashes before HTTP call | Uncommitted | No side effect | Kafka redelivers event; sends same key |
+| HTTP succeeds, response lost | Uncommitted | Side effect occurred | Retry same key or query operation; receive cached result |
+| HTTP times out, server never processed | Uncommitted | No side effect | Retry same key; server claims key and executes |
+| HTTP succeeds, consumer crashes before commit | Uncommitted | Side effect occurred | Replays same event/key; deduplicated at server |
+| Offset committed before HTTP call | Committed | Unknown or no side effect | Risks lost business work; avoid this order |
+| Two consumers call with same key concurrently | Uncommitted on one/both | May race to claim | Unique constraint permits one operation; other reads status |
+| Provider key TTL expires before replay | Uncommitted/reset | Provider lost key history | Risks new side effect; needs local ledger/long lookup |
+| DB inbox commits, Kafka offset uncommitted | Uncommitted | Business update persisted | Replay blocked by unique constraint in same DB transaction |
 
-## 13. Kiểm thử idempotency và retry
+## 13. Testing Idempotency and Retries
 
-Đừng chỉ kiểm thử một request thành công. Hãy tạo các tình huống lỗi có thể xảy ra trong production:
+Do not test only happy-path requests. Simulate real production failures:
 
-1. Gửi request thành công nhưng cố ý drop response trước khi client nhận.
-2. Gửi hai request đồng thời với cùng key và cùng payload.
-3. Gửi cùng key nhưng payload khác.
-4. Dừng consumer sau khi HTTP server commit nhưng trước Kafka offset commit.
-5. Restart consumer và xác nhận retry dùng lại đúng key.
-6. Làm worker chết khi command ở `IN_PROGRESS`, sau đó kiểm tra lease/recovery.
-7. Replay event sau khi idempotency key gần hết TTL.
-8. Kiểm tra API trả `202`, `409`, `429`, `5xx` và `Retry-After` theo hợp đồng.
-9. Xác nhận một event chỉ tạo một business operation ở hệ thống đích.
-10. Kiểm tra metric/log có thể truy vết event ID, idempotency key và operation ID mà không lộ payload nhạy cảm.
+1. Execute a successful server request while intentionally dropping the response before client receipt.
+2. Send two concurrent requests with identical keys and payloads.
+3. Send requests with the same key yet different payloads.
+4. Kill the consumer after HTTP server commit yet before Kafka offset commit.
+5. Restart the consumer and confirm retries reuse the exact same key.
+6. Kill a worker while a command is `IN_PROGRESS`, then verify lease recovery.
+7. Replay an event near or past provider idempotency key TTL.
+8. Verify API handling for `202`, `409`, `429`, `5xx`, and `Retry-After` per contract.
+9. Confirm one event creates exactly one business operation on the target system.
+10. Verify logs and metrics trace event ID, idempotency key, and operation ID without leaking sensitive payloads.
 
-Các assertion quan trọng:
+Key assertions:
 
-- Cùng key + cùng payload không tạo side effect thứ hai.
-- Cùng key + payload khác bị từ chối rõ ràng.
-- Response retry trả lại kết quả đã lưu hoặc trạng thái operation hiện tại.
-- Consumer không commit offset khi side effect chưa được xác nhận hoặc command chưa được lưu bền vững.
-- Khi kết quả không thể xác định, command chuyển sang `UNKNOWN` và được đối soát thay vì retry bằng key mới.
+- Same key + same payload creates no second side effect.
+- Same key + different payload is explicitly rejected.
+- Retry responses return stored outcomes or current operation status.
+- Consumers never commit offsets before side effects are confirmed or commands are durably saved.
+- Uncertain outcomes move to `UNKNOWN` for reconciliation instead of retrying with a fresh key.
 
-## 14. Observability và vận hành
+## 14. Observability and Operations
 
-Để tìm lỗi duplicate, cần liên kết được một event với tất cả lần thử và operation bên ngoài:
+To debug duplicates, correlate each event across all attempts and external operations:
 
-| Trường/metric | Mục đích |
+| Field/Metric | Purpose |
 |---|---|
-| `eventId` | Nhận diện event nguồn xuyên các lần replay |
-| `idempotencyKey` | Nhận diện một ý định nghiệp vụ tại API đích |
-| `operationId` | Tra cứu operation do hệ thống đích tạo |
-| `attempt` | Đếm lần thử, chỉ dùng cho telemetry, không đưa vào idempotency key |
-| `requestHash` | Phát hiện cùng key nhưng payload khác |
+| `eventId` | Identifies source event across replays |
+| `idempotencyKey` | Identifies business intent at target API |
+| `operationId` | Looks up operation created by target system |
+| `attempt` | Attempt counter for telemetry only; never put in idempotency key |
+| `requestHash` | Detects same key with altered payload |
 | `outcome` | `SUCCEEDED`, `FAILED`, `UNKNOWN`, `IN_PROGRESS` |
-| HTTP timeout/rate | Phát hiện provider chậm hoặc lỗi |
-| Duplicate hit/conflict rate | Đo số request được deduplicate hoặc dùng key sai |
-| Command age/backlog | Phát hiện command pending hoặc unknown bị tồn đọng |
-| Kafka consumer lag/commit failure | Phân biệt lỗi xử lý với lỗi tiến độ consumer |
+| HTTP timeout/rate | Detects slow or failing providers |
+| Duplicate hit/conflict rate | Measures deduplicated requests and misused keys |
+| Command age/backlog | Spots stuck pending or unknown commands |
+| Kafka consumer lag/commit failures | Separates processing issues from consumer progress issues |
 
-Log nên ghi event ID, key đã mask nếu cần, operation ID, HTTP status, attempt và kết quả. Không log API secret, authorization header, thông tin thẻ hoặc payload nhạy cảm.
+Logs should record event ID, masked key if sensitive, operation ID, HTTP status, attempt, and outcome. Never log API secrets, authorization headers, card details, or sensitive payloads.
 
-Khi duplicate tăng, kiểm tra retry policy, timeout, rebalance, key generation, key scope, TTL và hành vi của provider. Khi `UNKNOWN` tăng, kiểm tra endpoint tra cứu operation và quy trình reconciliation.
+When duplicates spike, audit retry policies, timeouts, rebalances, key derivation, key scoping, TTLs, and provider behavior. When `UNKNOWN` counts climb, check operation lookup endpoints and reconciliation jobs.
 
-## 15. Những hiểu nhầm thường gặp
+## 15. Common Misconceptions
 
-- **“HTTP timeout nghĩa là server chưa làm gì.”** Server có thể đã commit side effect và chỉ mất response.
-- **“Retry tạo request mới là đủ.”** Retry phải giữ cùng idempotency key và payload nghiệp vụ.
-- **“Kafka producer idempotence ngăn duplicate HTTP.”** Nó chỉ áp dụng cho retry ghi Kafka trong phạm vi được hỗ trợ.
-- **“Inbox trong consumer bảo vệ mọi API ngoài.”** Inbox chỉ bảo vệ side effect nằm trong cùng database transaction của inbox.
-- **“Cùng key, payload khác vẫn trả kết quả cũ.”** Server nên phát hiện request hash khác và từ chối.
-- **“Có unique key là đủ cho operation kéo dài.”** Cần trạng thái `IN_PROGRESS`, lease/recovery và quy tắc worker đồng thời.
-- **“Hết retry budget thì tạo key mới.”** Key mới có thể tạo side effect trùng; cần query/reconcile hoặc can thiệp thủ công.
-- **“Idempotency key có thể xóa sau vài giờ.”** TTL phải bao phủ cả thời gian replay và đối soát.
-- **“Commit offset để tránh Kafka retry là an toàn.”** Nếu side effect chưa được xác nhận hoặc command chưa được lưu bền vững, commit có thể làm mất nghiệp vụ.
+- **"An HTTP timeout means the server did nothing."** The server may have committed the side effect and simply dropped the response.
+- **"Retrying with a fresh request is fine."** Retries must preserve the exact same idempotency key and business payload.
+- **"Kafka producer idempotence prevents HTTP duplicates."** It only applies to Kafka write retries within its supported scope.
+- **"A consumer inbox protects every external API."** An inbox only protects side effects inside the inbox's database transaction.
+- **"Same key with a different payload should still return the cached result."** Servers must detect hash mismatches and reject them.
+- **"A unique key alone handles long operations."** You also need `IN_PROGRESS` states, leases/recovery, and concurrent worker rules.
+- **"When retry budget runs out, mint a new key."** A new key can duplicate side effects; query/reconcile or escalate manually.
+- **"Idempotency keys can expire after a few hours."** TTLs must span replay and reconciliation windows.
+- **"Committing offsets to stop Kafka retries is safe."** If side effects aren't confirmed or commands aren't persisted, committing risks losing business work.
 
-## 16. Checklist production
+## 16. Production Checklist
 
-- [ ] Mỗi side effect có operation ID/idempotency key ổn định theo event và loại operation.
-- [ ] Retry không thay đổi key hoặc payload nghiệp vụ.
-- [ ] API đích lưu key, request fingerprint, trạng thái và kết quả bằng cơ chế atomic/unique constraint.
-- [ ] Cùng key nhưng payload khác bị từ chối.
-- [ ] Request đồng thời cùng key không chạy side effect hai lần.
-- [ ] Operation dài có `IN_PROGRESS`, lease/recovery hoặc operation status endpoint.
-- [ ] Key TTL bao phủ retry, outage, Kafka retention, DLT replay và reconciliation window.
-- [ ] HTTP timeout được phân loại là `UNKNOWN` khi chưa xác định kết quả.
-- [ ] Retry có backoff, jitter, deadline, retry budget và tôn trọng `Retry-After`.
-- [ ] Consumer chỉ commit offset sau side effect đã xác nhận hoặc command đã được lưu bền vững.
-- [ ] Database inbox marker và business update nằm trong cùng DB transaction.
-- [ ] Không block poll loop bằng retry dài; dùng command worker/retry topic khi cần.
-- [ ] Có operation lookup/reconciliation nếu provider không hỗ trợ idempotency đầy đủ.
-- [ ] Có log/metric theo event ID, idempotency key, operation ID và outcome.
-- [ ] Đã fault-injection sau side effect, trước response và trước Kafka offset commit.
+- [ ] Every side effect has a stable operation ID / idempotency key derived from event and operation type.
+- [ ] Retries never alter keys or business payloads.
+- [ ] Target APIs persist keys, request fingerprints, states, and results atomically via unique constraints.
+- [ ] Same key with altered payload is rejected.
+- [ ] Concurrent requests sharing one key never run side effects twice.
+- [ ] Long operations implement `IN_PROGRESS`, leases/recovery, or status lookup endpoints.
+- [ ] Key TTL covers retries, outages, Kafka retention, DLT replays, and reconciliation windows.
+- [ ] Ambiguous HTTP timeouts classify as `UNKNOWN`.
+- [ ] Retries apply backoff, jitter, deadlines, retry budgets, and honor `Retry-After`.
+- [ ] Consumers commit offsets only after confirmed side effects or durable command persistence.
+- [ ] Database inbox markers and business updates share the same DB transaction.
+- [ ] Poll loops never block on long retries; use command workers or retry topics when needed.
+- [ ] Operation lookup/reconciliation exists if providers lack complete idempotency support.
+- [ ] Logs/metrics track event ID, idempotency key, operation ID, and outcome.
+- [ ] Fault injection has tested crashes after side effects, before responses, and before Kafka offset commits.
 
-Khử trùng tác dụng phụ khi retry sau timeout cần được thiết kế ở hệ thống sở hữu side effect. Consumer giữ nguyên idempotency key qua mọi lần thử; server đích lưu key và kết quả một cách nguyên tử, xử lý request đồng thời và trả lại trạng thái cũ. Khi kết quả chưa rõ, hãy query/reconcile thay vì tạo key mới. Kết hợp cách này với inbox cho database, command state bền vững cho HTTP dài hạn và offset commit sau khi trách nhiệm xử lý đã được lưu an toàn sẽ giúp Kafka consumer chịu được retry, crash và replay mà không tạo side effect trùng.
+Deduplicating side effects on timeout retries must be designed in the system owning the side effect. Consumers preserve the same idempotency key across all attempts; target servers persist keys and results atomically, serialize concurrent requests, and return cached outcomes. When outcomes are uncertain, query or reconcile instead of minting new keys. Combining this with database inboxes, durable command state for long HTTP calls, and offset commits after responsibility is safely persisted makes Kafka consumers resilient to retries, crashes, and replays without duplicating side effects.

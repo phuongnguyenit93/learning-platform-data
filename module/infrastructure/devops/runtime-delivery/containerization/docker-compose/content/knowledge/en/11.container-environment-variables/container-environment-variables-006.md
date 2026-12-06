@@ -1,73 +1,73 @@
-# Phân biệt cấu hình lúc build với cấu hình lúc container chạy
+# Distinguishing Build-Time Configuration from Container Runtime Configuration
 
-## 1. Một ứng dụng, hai thời điểm cấu hình
+## 1. One Application, Two Configuration Times
 
-Trong Docker Compose, **build image** và **chạy container** là hai giai đoạn khác nhau. Cả hai giai đoạn đều có thể dùng những tên biến như `APP_ENV`, `VERSION` hoặc `API_URL`, nhưng thay đổi giá trị ở giai đoạn này **không mặc nhiên** tác động đến giai đoạn kia.
+In Docker Compose, **building an image** and **running a container** are two distinct stages. Both stages can use variable names like `APP_ENV`, `VERSION`, or `API_URL`, yet changing a value at one stage **does not automatically** affect the other stage.
 
-Hãy tưởng tượng bạn phát triển ứng dụng web và muốn thay hai thông số:
+Imagine you are developing a web application and want to change two parameters:
 
-- `BUILD_FLAVOR=blue`: quyết định nội dung của một file được **ghi vào image khi build**.
-- `APP_ENV=development`: quyết định thông điệp mà ứng dụng đọc **khi container khởi động**.
+- `BUILD_FLAVOR=blue`: determines the contents of a file **written into the image during build**.
+- `APP_ENV=development`: determines the message read by the application **when the container starts**.
 
-Nếu chỉ đổi `APP_ENV` trong `compose.yaml` rồi chạy `docker compose up -d`, Compose có thể **tạo lại container** với biến mới mà **không cần build lại image**. Ngược lại, nếu đổi `BUILD_FLAVOR` dùng bởi Dockerfile `RUN`, bạn phải **build image mới** trước; chỉ restart container cũ không làm các file đã ghi bên trong image thay đổi.
+If you only change `APP_ENV` in `compose.yaml` and run `docker compose up -d`, Compose can **recreate the container** with the new variable **without rebuilding the image**. Conversely, if you change `BUILD_FLAVOR` used by a Dockerfile `RUN` instruction, you must **build a new image** first; merely restarting the old container will not alter files already baked into the image.
 
-Đây là chủ đề của bài **“Phân biệt cấu hình lúc build với cấu hình lúc container chạy”** thuộc chương **Biến môi trường container** trong module **DEVOPS_DOCKER_COMPOSE**. Kỹ năng này giúp tạo stack phát triển, kiểm thử tích hợp và triển khai trên một máy chủ có thể tái tạo, đồng thời tránh lộ secrets, cấu hình sai phụ thuộc hoặc vô tình tác động vào dữ liệu trên volume.
+This is the subject of the lesson **"Distinguishing Build-Time Configuration from Container Runtime Configuration"** in the **Container Environment Variables** chapter of the **DEVOPS_DOCKER_COMPOSE** module. Mastering this skill helps build reproducible development stacks, integration testing stacks, and single-host deployments while avoiding leaked secrets, misconfigured dependencies, or accidental impact on volume data.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `ARG` và `ENV` trong Dockerfile, `build.args` và `environment`/`env_file` trong Compose.
-2. Giải thích được **biến nào tồn tại lúc build**, biến nào nằm trong **image metadata**, biến nào được truyền vào **container runtime**.
-3. Dự đoán khi thay cấu hình thì cần `docker compose build`, `docker compose up` hay cả hai; hiểu vì sao `restart` không đủ.
-4. Kiểm chứng giá trị bằng `docker compose config`, `docker image inspect`, `docker compose exec` và kết quả ứng dụng.
-5. Chọn cách cấp biến/secret an toàn hơn cho dev, CI và môi trường triển khai.
+1. Distinguish `ARG` and `ENV` in a Dockerfile, and `build.args` versus `environment`/`env_file` in Compose.
+2. Explain **which variables exist at build time**, which reside in **image metadata**, and which are passed into **container runtime**.
+3. Predict when a configuration change requires `docker compose build`, `docker compose up`, or both; understand why `restart` is insufficient.
+4. Verify values using `docker compose config`, `docker image inspect`, `docker compose exec`, and application output.
+5. Choose safer ways to supply variables/secrets for dev, CI, and deployment environments.
 
-> **Phạm vi:** Các ví dụ dùng Docker Compose V2, một Docker Engine và một project lab riêng. Không dùng các lệnh xóa volume hoặc thay image trên stack có dữ liệu thật khi chưa có phương án backup và rollback.
+> **Scope:** Examples use Docker Compose V2, a single Docker Engine, and a dedicated lab project. Do not run commands that delete volumes or replace images on stacks with real data without backup and rollback plans.
 
-## 2. Bản đồ giai đoạn build và run
+## 2. Map of Build and Run Stages
 
 ```mermaid
 flowchart TD
-    A["Mã nguồn + Dockerfile"] --> B["docker compose build"]
-    C["Compose build.args<br/>và Dockerfile ARG"] --> B
-    B --> D["Image: layer + metadata<br/>Dockerfile ENV mặc định"]
+    A["Source code + Dockerfile"] --> B["docker compose build"]
+    C["Compose build.args<br/>and Dockerfile ARG"] --> B
+    B --> D["Image: layers + metadata<br/>Default Dockerfile ENV"]
     D --> E["docker compose up"]
-    F["Compose environment / env_file<br/>và cấu hình runtime"] --> E
-    E --> G["Container đang chạy"]
-    G --> H["Ứng dụng đọc biến runtime,<br/>truy cập network và volume"]
-    I["Build secrets"] -.->|"Chỉ có khi build được cấp quyền"| B
-    J["Runtime secrets"] -.->|"Được mount/cấp khi chạy"| G
+    F["Compose environment / env_file<br/>and runtime configuration"] --> E
+    E --> G["Running container"]
+    G --> H["Application reads runtime vars,<br/>accesses network and volumes"]
+    I["Build secrets"] -.->|"Available only during authorized build"| B
+    J["Runtime secrets"] -.->|"Mounted/supplied at runtime"| G
 ```
 
-**Một số điểm không được đánh đồng:**
+**Points that must not be conflated:**
 
-- `build.args` cấu hình **lúc xây image**; nó không tự tạo biến môi trường trong container.
-- `environment` và `env_file` của service chủ yếu cấp biến **lúc tạo container**; không tự đưa biến vào các lệnh `RUN` của Dockerfile.
-- `ENV` trong Dockerfile có thể ảnh hưởng cả **các bước build tiếp theo** và **môi trường mặc định của container tạo từ image**.
-- `docker compose config` hiển thị **mô hình Compose đã được nội suy**, không chứng minh image đã được build hoặc ứng dụng đã dùng giá trị nào.
-- Đổi file `.env`/`--env-file` **không tự biến đổi** container đang chạy; cần áp dụng lại cấu hình bằng lệnh phù hợp.
+- `build.args` configures **image building**; it does not automatically create environment variables inside the container.
+- A service's `environment` and `env_file` mainly supply variables **when creating the container**; they do not automatically pass variables into Dockerfile `RUN` commands.
+- `ENV` in a Dockerfile can affect both **subsequent build steps** and **the default environment of containers created from the image**.
+- `docker compose config` displays the **interpolated Compose model**, which does not prove the image was built or which values the application used.
+- Modifying `.env`/`--env-file` **does not automatically alter** running containers; you must reapply configuration with the appropriate command.
 
-## 3. Bảng so sánh các cơ chế cấu hình
+## 3. Comparison Table of Configuration Mechanisms
 
-| Cơ chế | Đặt ở đâu? | Tác dụng chính | Có sẵn trong container runtime? |
+| Mechanism | Where Defined? | Primary Effect | Available in Container Runtime? |
 | --- | --- | --- | --- |
-| `ARG NAME=default` | Dockerfile | Khai báo **build argument** dùng bởi Dockerfile trong phạm vi hợp lệ | **Không tự động** |
-| `build.args` | `services.<name>.build.args` của Compose | Truyền giá trị cho `ARG` lúc build | **Không tự động** |
-| `ENV NAME=value` | Dockerfile | Đặt biến cho các bước build sau và **mặc định** trong image | **Có**, trừ khi bị ghi đè |
-| `environment` | `services.<name>.environment` | Cấp hoặc ghi đè biến khi tạo container | **Có** |
-| `env_file` | `services.<name>.env_file` | Đọc file để cấp biến vào container | **Có**, theo nội dung file và quy tắc ghi đè |
-| `--env-file` | Tùy chọn **CLI Compose** | Cấp dữ liệu để **nội suy cấu hình Compose** | **Không tự động**; phải được đưa vào service |
-| `.env` được Compose nạp | File biến cho Compose CLI | Nguồn để nội suy các biểu thức `${VAR}` | **Không tự động** |
-| `docker compose run -e` | Khi chạy container one-off | Ghi đè/cấp biến cho lần chạy đó | **Có**, cho container one-off |
-| Build secret | `build.secrets` + Dockerfile `RUN --mount=type=secret` | Cấp dữ liệu nhạy cảm trong bước build được chỉ định | **Không**, trừ khi vô tình ghi vào layer/artifact |
-| Runtime secret | `services.<name>.secrets` | Cấp secret cho ứng dụng lúc chạy, thường qua file | Có thể đọc từ file được mount; **không mặc nhiên là biến env** |
+| `ARG NAME=default` | Dockerfile | Declares a **build argument** used by the Dockerfile within its valid scope | **Not automatically** |
+| `build.args` | `services.<name>.build.args` in Compose | Passes values to `ARG` at build time | **Not automatically** |
+| `ENV NAME=value` | Dockerfile | Sets a variable for later build steps and **defaults** inside the image | **Yes**, unless overridden |
+| `environment` | `services.<name>.environment` | Supplies or overrides variables when creating containers | **Yes** |
+| `env_file` | `services.<name>.env_file` | Reads files to pass variables into the container | **Yes**, per file contents and override rules |
+| `--env-file` | **Compose CLI** option | Supplies data to **interpolate Compose config** | **Not automatically**; must be wired into the service |
+| `.env` loaded by Compose | Variable file for Compose CLI | Source for interpolating `${VAR}` expressions | **Not automatically** |
+| `docker compose run -e` | When running a one-off container | Overrides/supplies variables for that execution | **Yes**, for the one-off container |
+| Build secret | `build.secrets` + Dockerfile `RUN --mount=type=secret` | Provides sensitive data during the specified build step | **No**, unless accidentally written into a layer/artifact |
+| Runtime secret | `services.<name>.secrets` | Supplies secrets to the application at runtime, typically via files | Readable from mounted file; **not an env variable by default** |
 
-Từ bảng, ta rút ra quy tắc thực hành: **nếu một giá trị quyết định nội dung image, hãy quản lý nó trong quy trình build; nếu giá trị phụ thuộc môi trường chạy, hãy truyền khi tạo container**. Không đưa mật khẩu/token vào build args hoặc image chỉ để tiện cấu hình.
+From this table follows a practical rule: **if a value determines image contents, manage it in the build process; if a value depends on the runtime environment, pass it when creating the container**. Never put passwords/tokens into build args or images just for configuration convenience.
 
-## 4. `ARG` trong Dockerfile và `build.args` của Compose
+## 4. `ARG` in Dockerfile and `build.args` in Compose
 
-### 4.1. `ARG` có ý nghĩa gì?
+### 4.1. What Does `ARG` Mean?
 
-Dockerfile đơn giản:
+Simple Dockerfile:
 
 ```dockerfile
 FROM alpine:3.20
@@ -78,17 +78,17 @@ RUN printf 'flavor=%s\n' "$BUILD_FLAVOR" > /build-info.txt
 CMD ["cat", "/build-info.txt"]
 ```
 
-Ở bước `RUN`, shell dùng giá trị `BUILD_FLAVOR` để tạo file `/build-info.txt`. Giá trị mặc định là `local`; người build có thể ghi đè:
+During the `RUN` step, the shell uses `BUILD_FLAVOR` to create `/build-info.txt`. The default value is `local`; the builder can override it:
 
 ```bash
 docker build --build-arg BUILD_FLAVOR=ci -t arg-demo:ci .
 ```
 
-Khi tạo container từ image ấy, file `/build-info.txt` mang nội dung `flavor=ci`. Nhưng `BUILD_FLAVOR` **không tự tồn tại như một biến runtime** chỉ vì Dockerfile đã khai báo `ARG`.
+When creating a container from that image, `/build-info.txt` contains `flavor=ci`. Yet `BUILD_FLAVOR` **does not automatically exist as a runtime variable** merely because the Dockerfile declared `ARG`.
 
-`ARG` là một **đầu vào cho quy trình build**. Kết quả của nó có thể được ghi vào file hoặc tác động đến layer, nhãn, nội dung artifact và lựa chọn package. Do vậy, nói “ARG không tồn tại ở runtime” **không đồng nghĩa** “giá trị ARG không để lại dấu vết trong image”.
+`ARG` is a **build-process input**. Its effect can be written into files or influence layers, labels, artifact contents, and package selection. Thus, saying "`ARG` does not exist at runtime" **does not mean** "`ARG` values leave no trace inside the image."
 
-### 4.2. Compose chuyển `build.args` vào Dockerfile
+### 4.2. Compose Passes `build.args` to the Dockerfile
 
 ```yaml
 services:
@@ -100,7 +100,7 @@ services:
     image: arg-demo:ci
 ```
 
-Compose truyền `BUILD_FLAVOR=ci` cho Dockerfile khi thực hiện build. Nếu bạn sửa:
+Compose passes `BUILD_FLAVOR=ci` to the Dockerfile when building. If you change:
 
 ```diff
      args:
@@ -108,11 +108,11 @@ Compose truyền `BUILD_FLAVOR=ci` cho Dockerfile khi thực hiện build. Nếu
 +      BUILD_FLAVOR: release
 ```
 
-thì **cấu hình nguồn build đã đổi**, nhưng image hiện có không tự biến đổi. Cần thực hiện build lại (ví dụ `docker compose build tool` hoặc `docker compose up -d --build tool` khi phù hợp), sau đó dùng `up` để chạy container từ image mới.
+then the **build source configuration has changed**, while the existing image does not change automatically. You must rebuild (e.g., `docker compose build tool` or `docker compose up -d --build tool` when appropriate), then use `up` to run a container from the new image.
 
-### 4.3. Phạm vi của `ARG` và multi-stage build
+### 4.3. Scope of `ARG` and Multi-Stage Builds
 
-Một `ARG` được khai báo **trước `FROM`** có thể dùng để tạo tham chiếu image của `FROM`. Nếu muốn dùng giá trị đó trong lệnh `RUN` của một stage, bạn thường phải khai báo `ARG` lại bên trong stage:
+An `ARG` declared **before `FROM`** can be used to construct the `FROM` image reference. To use that value in a `RUN` command inside a stage, you usually must redeclare `ARG` inside that stage:
 
 ```dockerfile
 ARG BASE_TAG=3.20
@@ -122,15 +122,15 @@ ARG BASE_TAG
 RUN printf 'base=%s\n' "$BASE_TAG" > /base-tag.txt
 ```
 
-Ngoài ra, `ARG` có phạm vi theo stage; đừng giả định mọi stage độc lập trong multi-stage build đều tự có mọi biến. Khi một giá trị cần thiết ở nhiều stage, hãy khai báo/tiêu thụ rõ trong các stage tương ứng.
+Furthermore, `ARG` is scoped per stage; do not assume every independent stage in a multi-stage build automatically inherits all variables. When a value is needed across multiple stages, declare and consume it explicitly in each corresponding stage.
 
-### 4.4. `ARG` không phải nơi cất secrets
+### 4.4. `ARG` Is Not a Place for Secrets
 
-Build args có thể để lại dấu vết qua lịch sử image, metadata, build provenance, cache hoặc log build. **Không** truyền database password, token registry, khóa API hay private key thật bằng `ARG` hoặc `--build-arg`. Phần 10 giới thiệu BuildKit secrets phù hợp hơn.
+Build args can leave traces in image history, metadata, build provenance, cache, or build logs. **Do not** pass real database passwords, registry tokens, API keys, or private keys via `ARG` or `--build-arg`. Section 10 introduces more suitable BuildKit secrets.
 
-## 5. `ENV` trong Dockerfile: mặc định tồn tại lâu hơn `ARG`
+## 5. `ENV` in Dockerfile: Defaults That Outlive `ARG`
 
-Ví dụ:
+Example:
 
 ```dockerfile
 FROM alpine:3.20
@@ -141,9 +141,9 @@ RUN printf 'build-sees=%s\n' "$APP_ENV" > /build-default.txt
 CMD ["sh", "-c", "printf 'runtime=%s\n' \"$APP_ENV\""]
 ```
 
-Tại bước `RUN`, `APP_ENV` đã tồn tại nên file `/build-default.txt` chứa `build-sees=from-image`. Khi container khởi động mà **không có cấu hình runtime ghi đè**, tiến trình cũng thấy `APP_ENV=from-image`.
+At the `RUN` step, `APP_ENV` already exists, so `/build-default.txt` contains `build-sees=from-image`. When the container starts **without a runtime override**, the process also sees `APP_ENV=from-image`.
 
-Nếu Compose khai báo:
+If Compose declares:
 
 ```yaml
 services:
@@ -153,11 +153,11 @@ services:
       APP_ENV: production
 ```
 
-thì ứng dụng trong container nhận `APP_ENV=production`. **Giá trị mặc định ghi trong image không biến mất khỏi image**, nhưng runtime đã ghi đè nó.
+then the application inside the container receives `APP_ENV=production`. **The default stored inside the image does not disappear from the image**, but runtime overrides it.
 
-### Nếu thực sự muốn chuyển ARG thành ENV?
+### What If You Really Want to Turn an `ARG` into an `ENV`?
 
-Bạn phải yêu cầu tường minh:
+You must ask for it explicitly:
 
 ```dockerfile
 FROM alpine:3.20
@@ -166,33 +166,33 @@ ARG BUILD_FLAVOR=local
 ENV BAKED_BUILD_FLAVOR=$BUILD_FLAVOR
 ```
 
-Lúc này `BAKED_BUILD_FLAVOR` trở thành metadata môi trường **trong image**, có thể xuất hiện ở container và `docker image inspect`. Mẫu này có thể có ích với **metadata không nhạy cảm** như nhãn build hoặc cấu hình mặc định, nhưng không phù hợp để nhúng secrets.
+Now `BAKED_BUILD_FLAVOR` becomes environment metadata **in the image**, visible inside containers and via `docker image inspect`. This pattern can be useful for **non-sensitive metadata** like build labels or default settings, but is unsuitable for embedding secrets.
 
-**So sánh nhanh:**
+**Quick comparison:**
 
-- `ARG`: chỉ cung cấp giá trị cho giai đoạn build theo phạm vi của nó; không tự lưu trong môi trường image.
-- `ENV`: gắn mặc định vào image và tồn tại khi container chạy, trừ khi runtime ghi đè.
-- `ARG` được dùng trong `RUN` tạo artifact: **artifact** vẫn có trong image dù biến ARG không được truyền vào runtime.
+- `ARG`: supplies values strictly for the build phase within its scope; not automatically persisted in the image's environment.
+- `ENV`: attached as a default to the image and persists at container runtime unless overridden at runtime.
+- `ARG` used in `RUN` to create an artifact: the **artifact** remains inside the image even though the `ARG` variable is not passed to runtime.
 
-## 6. `environment` và `env_file`: cấu hình lúc tạo container
+## 6. `environment` and `env_file`: Configuration When Creating Containers
 
-### 6.1. `environment` ở service
+### 6.1. Service `environment`
 
 ```yaml
 services:
   api:
-    image: example/api:1.0  # Chỉ minh họa; không phải image của lab
+    image: example/api:1.0  # Illustrative only; not the lab image
     environment:
       APP_ENV: development
       LOG_LEVEL: debug
       FEATURE_LABEL: ""
 ```
 
-`environment` tạo/ghi đè những biến mà tiến trình trong container được nhận. Ở đây `FEATURE_LABEL` được **đặt thành chuỗi rỗng**; nó không giống trường hợp không khai báo biến. Các giá trị như `"false"`, `"3"` hoặc `""` là **chuỗi** trong môi trường container; ứng dụng phải diễn giải chúng đúng kiểu dữ liệu.
+`environment` creates/overrides variables received by the process inside the container. Here `FEATURE_LABEL` is **set to an empty string**; it differs from leaving the variable undeclared. Values like `"false"`, `"3"`, or `""` are **strings** in the container environment; the application must parse them into the appropriate data types.
 
-### 6.2. `env_file` ở service
+### 6.2. Service `env_file`
 
-File `runtime.env`:
+`runtime.env` file:
 
 ```dotenv
 APP_ENV=from-service-file
@@ -212,42 +212,42 @@ services:
       APP_ENV: from-compose
 ```
 
-Container nhận `APP_ENV=from-compose` vì **`environment` ghi đè `env_file`**, ngay cả khi giá trị ở `environment` là chuỗi rỗng. `LOG_LEVEL=info` và `RUNTIME_LABEL=from-file` vẫn được đưa vào container từ `runtime.env`.
+The container receives `APP_ENV=from-compose` because **`environment` overrides `env_file`**, even when the value in `environment` is an empty string. `LOG_LEVEL=info` and `RUNTIME_LABEL=from-file` are still passed into the container from `runtime.env`.
 
-### 6.3. Thứ tự nguồn trong ví dụ thông thường
+### 6.3. Source Order in Typical Examples
 
-Với một tên biến xuất hiện ở nhiều chỗ:
+When one variable name appears in multiple places:
 
-1. Biến được chỉ định tường minh cho container one-off qua `docker compose run -e NAME=value` có thể ghi đè cấu hình runtime của lần chạy đó.
-2. `environment` của service ghi đè `env_file` của service.
-3. `env_file` của service ghi đè mặc định `ENV` đóng trong image.
-4. `ENV` của Dockerfile là giá trị mặc định khi không có nguồn runtime mạnh hơn.
+1. A variable explicitly set for a one-off container via `docker compose run -e NAME=value` can override runtime config for that execution.
+2. Service `environment` overrides service `env_file`.
+3. Service `env_file` overrides default `ENV` baked into the image.
+4. Dockerfile `ENV` is the default when no stronger runtime source exists.
 
-**Lưu ý:** Các giá trị trong `environment` hoặc `env_file` có thể lại được **nội suy từ shell/`.env`/`--env-file`** trước đó. Vì vậy muốn tìm nguồn cuối cùng, cần phân biệt **quy tắc nội suy** và **quy tắc truyền biến vào container**; đừng coi bảng trên là lời giải cho mọi trường hợp biến được kế thừa khi chạy one-off.
+**Note:** Values in `environment` or `env_file` can themselves be **interpolated earlier from the shell/`.env`/`--env-file`**. Therefore, to determine the final source, distinguish **interpolation rules** from **container variable-passing rules**; do not treat the list above as covering every case of inherited variables in one-off runs.
 
-### 6.4. Runtime environment không sửa layer đã build
+### 6.4. Runtime Environment Does Not Modify Built Layers
 
-Giả sử Dockerfile đã chạy:
+Suppose the Dockerfile ran:
 
 ```dockerfile
 ARG PUBLIC_LABEL=blue
 RUN printf '%s\n' "$PUBLIC_LABEL" > /srv/site/index.html
 ```
 
-Thêm `environment: {PUBLIC_LABEL: green}` ở Compose **không** tự sửa `/srv/site/index.html` đang nằm trong image. Nếu ứng dụng đọc lại `PUBLIC_LABEL` tại thời điểm xử lý request thì nó **có thể** đổi hành vi runtime; nhưng file được tạo sẵn trong `RUN` là artifact build và vẫn giữ giá trị cũ cho tới khi build lại.
+Adding `environment: {PUBLIC_LABEL: green}` in Compose **does not** automatically rewrite `/srv/site/index.html` inside the image. If the application reads `PUBLIC_LABEL` dynamically when handling requests, it **can** change runtime behavior; however, a file generated during `RUN` is a build artifact and retains its old contents until rebuilt.
 
-Ngược lại, biến dùng bởi runtime không nhất thiết phải có trong Dockerfile. Bạn có thể cấp các biến như `DATABASE_HOST=database`, `LOG_LEVEL=info` hoặc `HTTP_PORT=8080` chỉ tại môi trường chạy, nếu ứng dụng hỗ trợ.
+Conversely, variables used at runtime do not have to exist in the Dockerfile. You can supply variables like `DATABASE_HOST=database`, `LOG_LEVEL=info`, or `HTTP_PORT=8080` strictly at runtime, provided the application supports them.
 
-## 7. Nội suy Compose: `--env-file` khác `env_file`
+## 7. Compose Interpolation: `--env-file` Differs from `env_file`
 
-Giả sử có file `vars.dev.env`:
+Suppose you have a file `vars.dev.env`:
 
 ```dotenv
 BUILD_FLAVOR=blue
 APP_ENV=development
 ```
 
-Compose có thể tham chiếu:
+Compose can reference:
 
 ```yaml
 services:
@@ -260,61 +260,61 @@ services:
       APP_ENV: "${APP_ENV:-development}"
 ```
 
-Lệnh:
+The command:
 
 ```bash
 docker compose --env-file vars.dev.env config
 ```
 
-cho Compose nguồn dữ liệu để thay `${BUILD_FLAVOR:-local}` và `${APP_ENV:-development}`. Việc biến nào **được truyền vào build** và biến nào **được truyền vào runtime** vẫn do **vị trí tham chiếu trong YAML** quyết định:
+gives Compose a data source to substitute `${BUILD_FLAVOR:-local}` and `${APP_ENV:-development}`. Which variable **is passed to build** and which **is passed to runtime** is still determined by **where it is referenced in YAML**:
 
-- `build.args.BUILD_FLAVOR` → Dockerfile `ARG BUILD_FLAVOR` khi build.
-- `environment.APP_ENV` → môi trường container khi tạo.
-- Nếu chỉ có `APP_ENV` trong `vars.dev.env` mà Compose **không khai báo** nó trong `environment`/`env_file`, container không mặc nhiên nhận biến.
+- `build.args.BUILD_FLAVOR` → Dockerfile `ARG BUILD_FLAVOR` during build.
+- `environment.APP_ENV` → container environment at creation time.
+- If `APP_ENV` exists only in `vars.dev.env` and Compose **does not declare** it in `environment`/`env_file`, the container does not receive the variable by default.
 
-**Nguồn nội suy và thứ tự ưu tiên:** biến của shell chạy lệnh Compose có thể ghi đè giá trị cùng tên từ `--env-file`; biến được đặt rỗng ở shell cũng có thể ghi đè một giá trị trong file. `${VAR:-default}` dùng default nếu biến **unset hoặc rỗng**; `${VAR-default}` chỉ dùng default khi **unset**. Điều này áp dụng như nhau cho biểu thức nằm trong `build.args` và `environment`.
+**Interpolation sources and precedence:** variables in the shell invoking Compose can override values of the same name from `--env-file`; even a variable set to empty in the shell can shadow a value in the file. `${VAR:-default}` uses the default if the variable is **unset or empty**; `${VAR-default}` uses the default only when **unset**. This applies equally to expressions inside `build.args` and `environment`.
 
-> **Cẩn trọng:** `docker compose config` thường in được giá trị đã nội suy của build args và runtime environment. Chỉ chạy/ghi log toàn bộ output này khi chắc chắn không chứa secrets hoặc dữ liệu nhạy cảm.
+> **Caution:** `docker compose config` typically prints interpolated values of build args and runtime environment variables. Only run/log the full output when you are sure it contains no secrets or sensitive data.
 
-## 8. Lab: đối chiếu ba lần chạy trên cùng một service
+## 8. Lab: Comparing Three Runs on the Same Service
 
-Lab này dùng một image Python để phục vụ file HTML và in thông tin runtime khi khởi động. Bạn sẽ quan sát sự khác nhau giữa **artifact được ghi khi build** và **biến được đọc khi container chạy**.
+This lab uses a Python image to serve an HTML file and print runtime info at startup. You will observe the difference between **an artifact written at build time** and **variables read when the container runs**.
 
-### 8.1. Yêu cầu
+### 8.1. Requirements
 
-- Docker Engine hoạt động, Docker Compose V2 đã cài.
-- Có thể tải image `python:3.12-alpine` ở lần build đầu.
-- Cổng host `127.0.0.1:8096` còn trống; nếu không, chọn cổng khác và sửa nhất quán.
-- Tạo thư mục lab riêng, ví dụ `build-vs-run-lab/`. Không chạy các lệnh này trong project dùng dữ liệu thật.
+- Docker Engine running, Docker Compose V2 installed.
+- Ability to pull `python:3.12-alpine` on the first build.
+- Host port `127.0.0.1:8096` free; otherwise pick another port and update consistently.
+- Create a dedicated lab directory, e.g., `build-vs-run-lab/`. Do not run these commands inside a project with real data.
 
-Tất cả lệnh dùng project `build-run-lab` qua `-p` để không tác động stack khác. Bạn sẽ tạo **sáu file** trong thư mục lab: `Dockerfile`, `compose.yaml`, `runtime.env`, `vars.v1.env`, `vars.runtime.env` và `vars.build.env`.
+All commands use project `build-run-lab` via `-p` so other stacks are unaffected. You will create **six files** in the lab directory: `Dockerfile`, `compose.yaml`, `runtime.env`, `vars.v1.env`, `vars.runtime.env`, and `vars.build.env`.
 
-### 8.2. `Dockerfile` — file được tạo lúc build, biến được đọc lúc run
+### 8.2. `Dockerfile` — File Created at Build Time, Variables Read at Run Time
 
 ```dockerfile
 FROM python:3.12-alpine
 
-# Chỉ dành cho quá trình build
+# Build-time only
 ARG BUILD_FLAVOR=from-dockerfile
 
 WORKDIR /srv/site
 RUN printf 'Artifact BUILD_FLAVOR=%s\n' "$BUILD_FLAVOR" > index.html
 
-# Giá trị mặc định ở image; runtime có thể ghi đè
+# Image default; runtime can override
 ENV APP_ENV=from-image
 
 EXPOSE 8000
 CMD ["sh", "-c", "echo \"Startup APP_ENV=$APP_ENV RUNTIME_LABEL=$RUNTIME_LABEL\"; exec python -m http.server 8000 --bind 0.0.0.0"]
 ```
 
-Có hai bằng chứng độc lập:
+There are two independent pieces of evidence:
 
-1. `/srv/site/index.html` được tạo bởi `RUN` **trong quá trình build**, lấy giá trị `ARG BUILD_FLAVOR`. Sau khi build xong, file này là một phần của image.
-2. Lệnh `CMD` chạy khi container khởi động. Nó in `APP_ENV` và `RUNTIME_LABEL` từ **môi trường container**, rồi thực thi HTTP server. `ENV APP_ENV=from-image` là mặc định nếu Compose không ghi đè.
+1. `/srv/site/index.html` is created by `RUN` **during build**, using `ARG BUILD_FLAVOR`. Once built, this file is part of the image.
+2. `CMD` runs when the container starts. It prints `APP_ENV` and `RUNTIME_LABEL` from the **container environment**, then starts the HTTP server. `ENV APP_ENV=from-image` serves as the default unless Compose overrides it.
 
-`EXPOSE 8000` là metadata về cổng container, không tự publish cổng ra host. Compose sẽ dùng `ports` để ánh xạ cổng trong lab.
+`EXPOSE 8000` is container port metadata and does not publish the port to the host. Compose uses `ports` to map the port in the lab.
 
-### 8.3. `compose.yaml` — hai kênh cấu hình tách biệt
+### 8.3. `compose.yaml` — Two Separate Configuration Channels
 
 ```yaml
 services:
@@ -342,108 +342,108 @@ services:
       start_period: 5s
 ```
 
-`image: build-run-demo:web` là tag local do build tạo ra. Không có registry riêng trong lab và không có thao tác push. `build.context: .` cho phép Docker dùng `Dockerfile` ở thư mục hiện tại. Healthcheck thực sự gọi HTTP nội bộ qua Python, tránh nhầm trạng thái `running` với việc web đã sẵn sàng.
+`image: build-run-demo:web` is a local tag produced by the build. There is no private registry in the lab and no push step. `build.context: .` tells Docker to use `Dockerfile` in the current directory. The healthcheck actually performs an internal HTTP call via Python, avoiding mistaking `running` status for web readiness.
 
-### 8.4. File runtime và ba bộ đầu vào để so sánh
+### 8.4. Runtime File and Three Input Sets for Comparison
 
-**`runtime.env`** (cấp biến cho container của service `web`):
+**`runtime.env`** (supplies variables to the `web` service container):
 
 ```dotenv
 APP_ENV=from-service-env-file
 RUNTIME_LABEL=from-runtime-file
 ```
 
-**`vars.v1.env`** (lần đầu):
+**`vars.v1.env`** (initial run):
 
 ```dotenv
 BUILD_FLAVOR=blue
 APP_ENV=development
 ```
 
-**`vars.runtime.env`** (chỉ đổi giá trị runtime):
+**`vars.runtime.env`** (changes runtime value only):
 
 ```dotenv
 BUILD_FLAVOR=blue
 APP_ENV=integration
 ```
 
-**`vars.build.env`** (đổi giá trị build, giữ runtime):
+**`vars.build.env`** (changes build value, keeps runtime value):
 
 ```dotenv
 BUILD_FLAVOR=green
 APP_ENV=integration
 ```
 
-Ở đây `runtime.env` là `env_file:` **của service**, còn ba file `vars.*.env` là đầu vào của tùy chọn **CLI** `--env-file`. Compose đưa `APP_ENV` từ `vars.*.env` vào `environment.APP_ENV`, nên giá trị ấy ghi đè `APP_ENV=from-service-env-file` khi container được tạo. Trong khi đó `RUNTIME_LABEL` chỉ có trong `runtime.env`, nên vẫn có giá trị `from-runtime-file`.
+Here `runtime.env` is the **service's** `env_file:`, while the three `vars.*.env` files are inputs to the **CLI** `--env-file` option. Compose feeds `APP_ENV` from `vars.*.env` into `environment.APP_ENV`, so that value overrides `APP_ENV=from-service-env-file` when the container is created. Meanwhile, `RUNTIME_LABEL` exists only in `runtime.env`, so it retains `from-runtime-file`.
 
-**Trước khi thực hành:** Nếu shell của bạn đã định nghĩa `BUILD_FLAVOR` hoặc `APP_ENV`, các biến ấy có thể ưu tiên hơn file được truyền qua `--env-file`. Hãy bỏ chúng khỏi **terminal lab** hoặc dùng một terminal sạch. Với bash/zsh:
+**Before starting:** If your shell already defines `BUILD_FLAVOR` or `APP_ENV`, those variables can take precedence over files passed via `--env-file`. Unset them in your **lab terminal** or use a clean terminal. In bash/zsh:
 
 ```bash
 unset BUILD_FLAVOR APP_ENV
 ```
 
-Với PowerShell, chỉ dùng trong terminal riêng và khôi phục biến cũ nếu đang cần chúng:
+In PowerShell, run only in a dedicated terminal and restore old variables if still needed:
 
 ```powershell
 Remove-Item Env:BUILD_FLAVOR -ErrorAction SilentlyContinue
 Remove-Item Env:APP_ENV -ErrorAction SilentlyContinue
 ```
 
-### 8.5. Lần A — build `blue` và chạy `development`
+### 8.5. Run A — Build `blue` and Run `development`
 
-Thực hiện tại thư mục lab:
+Execute in the lab directory:
 
 ```bash
-# Xem cấu hình hiệu lực trước khi tạo tài nguyên
+# Check effective configuration before creating resources
 docker compose --env-file vars.v1.env -p build-run-lab -f compose.yaml config --quiet
 
-# Build image với ARG BUILD_FLAVOR=blue
+# Build image with ARG BUILD_FLAVOR=blue
 docker compose --env-file vars.v1.env -p build-run-lab -f compose.yaml build web
 
-# Tạo/chạy container từ image đã build, KHÔNG build lại trong lệnh up này
+# Create/start container from built image, DO NOT rebuild during this up command
 docker compose --env-file vars.v1.env -p build-run-lab -f compose.yaml up -d --no-build --wait web
 
-# Quan sát URL, log và container
+# Observe URL, logs, and container
 curl -sS http://127.0.0.1:8096/
 docker compose --env-file vars.v1.env -p build-run-lab -f compose.yaml logs --tail=20 web
 docker compose --env-file vars.v1.env -p build-run-lab -f compose.yaml ps -q web
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- HTTP trả `Artifact BUILD_FLAVOR=blue` — do `RUN` trong Dockerfile đã ghi file.
-- Log lúc khởi động có `Startup APP_ENV=development RUNTIME_LABEL=from-runtime-file`.
-- Container có một ID cụ thể; ghi lại là **C1**.
-- Healthcheck báo healthy khi HTTP server đáp ứng.
+- HTTP returns `Artifact BUILD_FLAVOR=blue` — written by `RUN` in the Dockerfile.
+- Startup logs include `Startup APP_ENV=development RUNTIME_LABEL=from-runtime-file`.
+- The container has a specific ID; record it as **C1**.
+- The healthcheck reports healthy once the HTTP server responds.
 
-Nếu môi trường dùng Windows PowerShell 5.1, `curl` có thể là alias của `Invoke-WebRequest`; dùng `curl.exe` khi muốn output theo cú pháp curl chuẩn. Nếu phiên bản Compose chưa hỗ trợ `--wait`, chạy `up -d --no-build` rồi kiểm tra `ps`/`logs` đến khi service healthy.
+In Windows PowerShell 5.1, `curl` may be an alias for `Invoke-WebRequest`; use `curl.exe` when standard curl output is desired. If your Compose version does not support `--wait`, run `up -d --no-build` and inspect `ps`/`logs` until the service is healthy.
 
-Kiểm tra một biến `ARG` **không tự xuất hiện trong runtime**:
+Verify that an `ARG` variable **does not automatically appear at runtime**:
 
 ```bash
 docker compose --env-file vars.v1.env -p build-run-lab -f compose.yaml \
   exec -T web sh -c 'printf "BUILD_FLAVOR runtime=<%s>\n" "${BUILD_FLAVOR-unset}"'
 ```
 
-Lệnh được đặt trong shell **bên trong container**. Vì Dockerfile chỉ dùng `ARG BUILD_FLAVOR` mà không dùng `ENV BUILD_FLAVOR` và Compose không có `environment.BUILD_FLAVOR`, kết quả mong đợi là `BUILD_FLAVOR runtime=<unset>`. Ký hiệu `<unset>` là chuỗi sentinel do phép mở rộng biến shell của container tạo ra; nó không phải một giá trị đặc biệt của Docker.
+This command runs in the shell **inside the container**. Because the Dockerfile uses only `ARG BUILD_FLAVOR` without `ENV BUILD_FLAVOR` and Compose has no `environment.BUILD_FLAVOR`, expected output is `BUILD_FLAVOR runtime=<unset>`. The `<unset>` marker is a sentinel string produced by container shell variable expansion; it is not a special Docker value.
 
-Bạn cũng có thể xem giá trị mặc định của image:
+You can also inspect image defaults:
 
 ```bash
 docker image inspect --format '{{json .Config.Env}}' build-run-demo:web
 ```
 
-Trong metadata của image có `APP_ENV=from-image`, dù container hiện tại nhận `APP_ENV=development` do Compose ghi đè. Lệnh inspect này không chứng minh image có chứa `BUILD_FLAVOR` như biến runtime; **artifact HTML** mới là bằng chứng build arg đã được sử dụng.
+Image metadata contains `APP_ENV=from-image`, even though the running container receives `APP_ENV=development` due to Compose's override. This inspect command does not prove the image contains `BUILD_FLAVOR` as a runtime variable; **the HTML artifact** is proof that the build arg was used.
 
-### 8.6. Lần B — chỉ thay runtime, không build lại image
+### 8.6. Run B — Change Runtime Only, Do Not Rebuild the Image
 
-Lần này dùng `vars.runtime.env`: `BUILD_FLAVOR` vẫn là `blue`, chỉ `APP_ENV` đổi từ `development` sang `integration`.
+This time use `vars.runtime.env`: `BUILD_FLAVOR` stays `blue`, while only `APP_ENV` changes from `development` to `integration`.
 
 ```bash
-# Kiểm tra cấu hình mới
+# Check new configuration
 docker compose --env-file vars.runtime.env -p build-run-lab -f compose.yaml config --quiet
 
-# Không build lại image; để up áp dụng environment mới
+# Do not rebuild image; let up apply the new environment
 docker compose --env-file vars.runtime.env -p build-run-lab -f compose.yaml up -d --no-build --wait web
 
 curl -sS http://127.0.0.1:8096/
@@ -451,30 +451,30 @@ docker compose --env-file vars.runtime.env -p build-run-lab -f compose.yaml logs
 docker compose --env-file vars.runtime.env -p build-run-lab -f compose.yaml ps -q web
 ```
 
-Kết quả cần đối chiếu:
+Results to compare:
 
-| Chỉ báo | Lần A | Lần B |
+| Indicator | Run A | Run B |
 | --- | --- | --- |
 | `build.args.BUILD_FLAVOR` | `blue` | `blue` |
 | `environment.APP_ENV` | `development` | **`integration`** |
-| HTTP từ file có sẵn trong image | `Artifact BUILD_FLAVOR=blue` | **Vẫn là `blue`** |
-| Log lúc khởi động | `APP_ENV=development` | **`APP_ENV=integration`** |
-| Container ID | C1 | Thường là **C2**, khác C1 |
-| Image ID | I1 | **Vẫn là I1** nếu không có build hoặc thao tác thay image khác |
+| HTTP from file inside image | `Artifact BUILD_FLAVOR=blue` | **Still `blue`** |
+| Startup log | `APP_ENV=development` | **`APP_ENV=integration`** |
+| Container ID | C1 | Typically **C2**, different from C1 |
+| Image ID | I1 | **Still I1** if no build or other image replacement occurred |
 
-Compose thông thường tạo lại container `web` để áp dụng thay đổi môi trường runtime. Cấu hình `environment` không tự sửa file được tạo lúc build. `up --no-build` ở đây khiến quy trình **không build lại image**. Đừng cố kết luận từ tên container có đổi hay không; **container ID** là bằng chứng rõ hơn.
+Compose normally recreates the `web` container to apply runtime environment changes. `environment` settings do not automatically edit files created at build time. `up --no-build` here ensures the workflow **does not rebuild the image**. Do not try to judge solely by whether the container name changed; **container ID** is clearer evidence.
 
-**So sánh với `restart`:** Nếu chỉ chạy `docker compose restart web` sau khi đổi file đầu vào, container cũ sẽ được khởi động lại với **môi trường đã được cấp lúc tạo container**. `restart` không tạo lại container để áp dụng `environment` mới. Cần `up` với cấu hình hiệu lực mới.
+**Comparison with `restart`:** If you run only `docker compose restart web` after changing the input file, the old container restarts with **the environment assigned when it was created**. `restart` does not recreate the container to apply a new `environment`. You need `up` with the new effective configuration.
 
-### 8.7. Lần C — thay đầu vào build và build lại image
+### 8.7. Run C — Change Build Input and Rebuild the Image
 
-Lần này dùng `vars.build.env`: `APP_ENV` vẫn là `integration` nhưng `BUILD_FLAVOR` đổi từ `blue` sang `green`.
+This time use `vars.build.env`: `APP_ENV` stays `integration`, while `BUILD_FLAVOR` changes from `blue` to `green`.
 
 ```bash
-# Build lại image với giá trị ARG BUILD_FLAVOR=green
+# Rebuild image with ARG BUILD_FLAVOR=green
 docker compose --env-file vars.build.env -p build-run-lab -f compose.yaml build web
 
-# Áp dụng image mới vào container
+# Apply new image to the container
 docker compose --env-file vars.build.env -p build-run-lab -f compose.yaml up -d --no-build --wait web
 
 curl -sS http://127.0.0.1:8096/
@@ -482,63 +482,63 @@ docker compose --env-file vars.build.env -p build-run-lab -f compose.yaml logs -
 docker compose --env-file vars.build.env -p build-run-lab -f compose.yaml ps -q web
 ```
 
-Kết quả mong đợi:
+Expected results:
 
-- HTTP trả `Artifact BUILD_FLAVOR=green`, vì layer `RUN` sử dụng giá trị build mới.
-- Log vẫn ghi `APP_ENV=integration` vì cấu hình runtime không thay đổi so với lần B.
-- Image ID có thể đổi từ I1 thành **I2** khi nội dung file do `RUN` sinh ra đổi; container mới được tạo lại từ image mới.
-- Cấu hình service dùng cùng tag `build-run-demo:web` nhưng **tag đã trỏ đến image build mới**. Tag không phải bằng chứng nội dung bất biến.
+- HTTP returns `Artifact BUILD_FLAVOR=green`, because the `RUN` layer uses the new build value.
+- Logs still report `APP_ENV=integration` because runtime config did not change from Run B.
+- Image ID can change from I1 to **I2** when the file content generated by `RUN` changes; a new container is recreated from the new image.
+- The service config uses the same tag `build-run-demo:web`, yet **the tag now points to the newly built image**. A tag is not proof of immutable content.
 
-Một cách viết tắt khác cho mục đích build và áp dụng trong một lệnh là:
+A shorthand for building and applying in one command is:
 
 ```bash
 docker compose --env-file vars.build.env -p build-run-lab -f compose.yaml up -d --build --wait web
 ```
 
-Ở lab, ta tách `build` và `up` thành hai bước để thấy ranh giới. Với Dockerfile đơn giản, BuildKit có thể tái sử dụng những layer không phụ thuộc build arg; việc đổi `BUILD_FLAVOR` làm bước `RUN` liên quan phải tạo output mới. Nếu image mới vẫn có cùng nội dung và metadata hiệu lực, kết quả tạo lại container có thể khác dự đoán; **hãy đo bằng image/container ID** thay vì đoán chỉ từ số lần chạy lệnh.
+In the lab, we separated `build` and `up` into two steps to see the boundary clearly. With a simple Dockerfile, BuildKit can reuse layers independent of the build arg; changing `BUILD_FLAVOR` forces the relevant `RUN` step to produce new output. If the new image still yields identical content and effective metadata, container recreation behavior may differ from expectations; **measure by image/container ID** rather than guessing from command counts.
 
-### 8.8. Tổng kết ba lượt chạy
+### 8.8. Summary of the Three Runs
 
-| Lượt | Đầu vào build | Đầu vào runtime | Có build image mới? | Kết quả HTTP | Kết quả log |
+| Run | Build Input | Runtime Input | Image Rebuilt? | HTTP Result | Log Result |
 | --- | --- | --- | --- | --- | --- |
-| A | `blue` | `development` | Có, build đầu | `Artifact BUILD_FLAVOR=blue` | `APP_ENV=development` |
-| B | `blue` | `integration` | **Không** | `Artifact BUILD_FLAVOR=blue` | `APP_ENV=integration` |
-| C | `green` | `integration` | **Có, build lại** | `Artifact BUILD_FLAVOR=green` | `APP_ENV=integration` |
+| A | `blue` | `development` | Yes, initial build | `Artifact BUILD_FLAVOR=blue` | `APP_ENV=development` |
+| B | `blue` | `integration` | **No** | `Artifact BUILD_FLAVOR=blue` | `APP_ENV=integration` |
+| C | `green` | `integration` | **Yes, rebuilt** | `Artifact BUILD_FLAVOR=green` | `APP_ENV=integration` |
 
-**Luồng tư duy:** *“Giá trị có được dùng để tạo image không?”* Nếu có, kiểm tra build. *“Giá trị chỉ được ứng dụng đọc khi container chạy không?”* Nếu có, kiểm tra runtime environment và recreate.
+**Mental checklist:** *"Is the value used to construct the image?"* If yes, inspect the build. *"Is the value only read by the application when the container runs?"* If yes, inspect runtime environment and recreation.
 
-### 8.9. Dọn lab
+### 8.9. Clean Up the Lab
 
-Sau khi đã thu đủ bằng chứng, dừng đúng project:
+After collecting enough evidence, stop the exact project:
 
 ```bash
 docker compose --env-file vars.build.env -p build-run-lab -f compose.yaml down
 ```
 
-Lab không tạo named volume nên không cần `down --volumes`. Image `build-run-demo:web` có thể vẫn nằm trong image store cục bộ sau `down`; đây là hành vi khác với việc gỡ container/network. Nếu mở rộng lab thành database có `volumes:`, dữ liệu bền vững cần được giữ hoặc xóa bằng quyết định riêng và có backup khi thích hợp.
+The lab creates no named volumes, so `down --volumes` is unnecessary. Image `build-run-demo:web` may remain in the local image store after `down`; this behaves differently from removing containers/networks. If you extend the lab to a database with `volumes:`, persistent data should be preserved or deleted through an explicit decision with backups where appropriate.
 
-## 9. Khi nào cần build lại, recreate hay chỉ restart?
+## 9. When Do You Need to Rebuild, Recreate, or Just Restart?
 
-| Thay đổi | Cần build image lại? | Cần áp dụng container mới? | Lý do |
+| Change | Rebuild Image? | Apply New Container? | Reason |
 | --- | --- | --- | --- |
-| `build.args.BUILD_FLAVOR` dùng trong Dockerfile `RUN` | **Có** | **Có**, để dùng image mới | Artifact được tạo lúc build |
-| Dockerfile `ENV APP_ENV=...` | **Có** | Thường **có** | Mặc định môi trường nằm trong image |
-| `environment.APP_ENV` của Compose | **Không** | Thường **có**, qua `up` | Thay đổi cấu hình lúc tạo container |
-| File `env_file: runtime.env` thay giá trị | **Không** | Thường **có**, qua `up` | Runtime env mới cần được đưa vào container |
-| `--env-file` thay biến chỉ được dùng ở `build.args` | **Có** nếu muốn áp dụng build | **Có** sau khi image thay đổi | Nguồn nội suy đổi, nhưng image cũ không tự build |
-| `--env-file` thay biến chỉ được dùng ở `environment` | **Không** | Thường **có** | Chỉ tác động runtime |
-| `image:` trỏ đến phiên bản khác | Không nếu dùng image phát hành sẵn | **Có**, sau khi pull/chọn image | Container phải chạy từ image mới |
-| Chỉ muốn khởi động lại tiến trình với môi trường container hiện hành | **Không** | **Không cần recreate**; `restart` đủ | Không đổi cấu hình container |
-| File bind mount thay đổi trên host | **Không nhất thiết** | **Không nhất thiết** | File có thể được cập nhật qua mount; ứng dụng có thể phải reload |
-| Nội dung named volume database thay đổi | **Không** | Không nhất thiết | Dữ liệu runtime tách biệt với image |
+| `build.args.BUILD_FLAVOR` used in Dockerfile `RUN` | **Yes** | **Yes**, to use the new image | Artifact is generated at build time |
+| Dockerfile `ENV APP_ENV=...` | **Yes** | Usually **yes** | Environment default resides inside the image |
+| Compose `environment.APP_ENV` | **No** | Usually **yes**, via `up` | Changes configuration at container creation time |
+| `env_file: runtime.env` value changed | **No** | Usually **yes**, via `up` | New runtime env must be passed into the container |
+| `--env-file` changes a variable used only in `build.args` | **Yes**, to apply to build | **Yes**, after image changes | Interpolation source changed, but old image does not rebuild automatically |
+| `--env-file` changes a variable used only in `environment` | **No** | Usually **yes** | Affects runtime only |
+| `image:` points to another version | No if using a published image | **Yes**, after pulling/selecting image | Container must run from the new image |
+| Only want to restart the process with current container environment | **No** | **No recreate needed**; `restart` suffices | Container configuration unchanged |
+| Bind-mounted file changed on host | **Not necessarily** | **Not necessarily** | File updates through the mount; app may need to reload |
+| Database named volume contents changed | **No** | Not necessarily | Runtime data is separate from the image |
 
-Hãy phân biệt **cấu hình đã thay đổi** và **cấu hình đã được áp dụng**. `docker compose config` kiểm tra điều đầu, còn việc quan sát image ID, container ID, log, HTTP/healthcheck và dữ liệu volume mới giúp xác minh điều sau.
+Distinguish **configuration changed** from **configuration applied**. `docker compose config` verifies the former, whereas observing image IDs, container IDs, logs, HTTP/healthchecks, and volume data verifies the latter.
 
-## 10. Secrets ở build và runtime: hai cơ chế khác nhau
+## 10. Secrets at Build Time and Runtime: Two Different Mechanisms
 
-### 10.1. Không truyền password qua `ARG` hoặc `ENV`
+### 10.1. Do Not Pass Passwords via `ARG` or `ENV`
 
-Ví dụ **không nên làm**:
+Example of **what not to do**:
 
 ```dockerfile
 FROM alpine:3.20
@@ -546,13 +546,13 @@ ARG PRIVATE_TOKEN
 ENV PRIVATE_TOKEN=$PRIVATE_TOKEN
 ```
 
-Ở đây, token có nguy cơ bị lưu trong metadata image, cache, history, provenance hoặc log. Xóa lệnh sau khi build xong cũng không bảo đảm loại bỏ nội dung đã đi vào image layer cũ.
+Here, the token risks being persisted in image metadata, cache, history, provenance, or logs. Even removing it in a later command after building does not guarantee erasing content already written to earlier image layers.
 
-Đối với build cần tạm truy cập registry hoặc kho dependency riêng, dùng cơ chế secret được hỗ trợ thay vì `ARG`.
+For builds needing temporary access to a private registry or dependency repository, use a supported secret mechanism instead of `ARG`.
 
-### 10.2. BuildKit secret mount
+### 10.2. BuildKit Secret Mount
 
-Ví dụ tách riêng (không thay Dockerfile của lab):
+Standalone example (do not modify the lab's Dockerfile):
 
 ```dockerfile
 # syntax=docker/dockerfile:1
@@ -562,7 +562,7 @@ RUN --mount=type=secret,id=build_token \
     test -s /run/secrets/build_token
 ```
 
-Compose khai báo:
+Compose declares:
 
 ```yaml
 services:
@@ -577,16 +577,16 @@ secrets:
     file: ./build-token.txt
 ```
 
-Secret được cấp **cho bước build có mount**; nó không tự trở thành biến runtime, không nên ghi vào artifact, và file nguồn phải có quyền truy cập phù hợp. Đây là ví dụ minh họa, không phải hướng dẫn đặt token thật vào repository. Với hệ thống CI, sử dụng secret manager hoặc cơ chế cấp credentials an toàn của nền tảng.
+The secret is supplied **to the build step that mounts it**; it does not automatically become a runtime variable, should not be written into artifacts, and the source file must have appropriate access permissions. This is an illustrative example, not a recommendation to put real tokens in a repository. In CI systems, use a secret manager or the platform's secure credential-injection mechanism.
 
-### 10.3. Secret dành cho container runtime
+### 10.3. Secrets for Container Runtime
 
-Nếu chương trình cần password trong lúc chạy, có thể dùng runtime secret:
+If the program needs a password while running, you can use a runtime secret:
 
 ```yaml
 services:
   api:
-    image: example/api:1.0  # Image minh họa
+    image: example/api:1.0  # Illustrative image
     secrets:
       - db_password
 
@@ -595,17 +595,17 @@ secrets:
     file: ./db-password.txt
 ```
 
-Ứng dụng phải đọc từ đường dẫn secret được mount (thường là `/run/secrets/db_password`), hoặc có cơ chế chuyển đổi phù hợp. Việc khai báo runtime `secrets:` **không tự cho phép** Dockerfile `RUN` đọc secret ấy; khi cần build secret phải cấu hình `build.secrets` riêng.
+The application must read from the mounted secret path (typically `/run/secrets/db_password`), or have a suitable conversion mechanism. Declaring runtime `secrets:` **does not automatically allow** Dockerfile `RUN` instructions to read that secret; build secrets must be configured separately via `build.secrets`.
 
-Docker Compose trên một host không tự mã hóa nội dung file plaintext gốc. Cần quản lý quyền file, tránh đưa secret vào Git/log, và thiết kế xoay vòng/reload. `healthcheck` cũng không nên in nội dung secret.
+Docker Compose on a single host does not automatically encrypt plaintext source files. Manage file permissions, keep secrets out of Git/logs, and plan for rotation/reloading. `healthcheck` must also never print secret contents.
 
-## 11. Áp dụng theo môi trường phát triển, CI và triển khai
+## 11. Applying Across Local Development, CI, and Deployment
 
-### 11.1. Phát triển cục bộ
+### 11.1. Local Development
 
-Trong dev, image có thể được build từ source với một vài tham số build **không nhạy cảm** như chế độ tạo frontend artifact. Cấu hình thay đổi hằng ngày như `DATABASE_HOST`, `LOG_LEVEL` hoặc cổng chạy nên nằm ở runtime khi ứng dụng hỗ trợ.
+In dev, images can be built from source with a few **non-sensitive** build parameters such as frontend artifact build mode. Configuration that changes daily like `DATABASE_HOST`, `LOG_LEVEL`, or running ports should live at runtime when supported by the application.
 
-Ví dụ, nếu cần thay hostname database từ `db` sang `db-test`, việc rebuild toàn bộ image có thể tốn thời gian không cần thiết. Hãy dùng:
+For example, if you need to switch database hostname from `db` to `db-test`, rebuilding the entire image wastes time unnecessarily. Use:
 
 ```yaml
 services:
@@ -616,84 +616,84 @@ services:
       LOG_LEVEL: debug
 ```
 
-Với network Compose chung, `DATABASE_HOST=db` được phân giải theo tên service `db`. Nếu DB chưa sẵn sàng, thêm healthcheck và `depends_on: condition: service_healthy` khi phù hợp; ứng dụng vẫn cần retry khi kết nối mất về sau. Biến runtime đúng không thay thế kiểm tra DNS, quyền truy cập, mật khẩu hoặc schema database.
+With a shared Compose network, `DATABASE_HOST=db` resolves by service name `db`. If the DB is not ready yet, add a healthcheck and `depends_on: condition: service_healthy` where appropriate; the application still needs retries if connectivity drops later. Correct runtime variables do not replace checking DNS, permissions, passwords, or database schemas.
 
-### 11.2. Kiểm thử tích hợp và CI
+### 11.2. Integration Testing and CI
 
-Trong CI, cần bảo đảm image được build từ **đúng commit**, sau đó test chính image đó thay vì một tag `latest` đã được ghi đè. Những giá trị quyết định artifact build nên được lưu cùng metadata build/test; các giá trị như URL service, tenant thử nghiệm, chế độ log và credentials tạm nên được cấp lúc runtime và quản lý riêng.
+In CI, ensure the image is built from **the exact commit**, and then test that exact image rather than a `latest` tag that could be overwritten. Values shaping build artifacts should be recorded with build/test metadata; values such as service URLs, test tenants, log levels, and temporary credentials should be supplied at runtime and managed separately.
 
-Một quy trình điển hình:
+A typical workflow:
 
-1. Chọn project Compose duy nhất, ví dụ `-p ci-4821`, tránh dùng chung container/network/volume.
-2. Build image từ commit đã chọn, đưa các build args **không nhạy cảm** cần thiết vào builder.
-3. Dựng database/cache với healthcheck; đợi phụ thuộc sẵn sàng.
-4. Chạy container test với runtime environment tương ứng và thu **exit code** của bài kiểm thử.
-5. Lưu artifact/log phục vụ phân tích rồi dọn đúng project; chỉ xóa volume **test tạm** nếu dữ liệu được phép bỏ.
+1. Pick a unique Compose project name, e.g., `-p ci-4821`, avoiding shared containers/networks/volumes.
+2. Build the image from the selected commit, passing required **non-sensitive** build args to the builder.
+3. Bring up the database/cache with healthchecks; wait for dependencies to become ready.
+4. Run test containers with the corresponding runtime environment and capture the test **exit code**.
+5. Save artifacts/logs for analysis and clean up that exact project; delete **temporary test** volumes only when data is disposable.
 
-Đừng để hai job song song cùng build đè một tag local cố định trên **cùng Docker Engine** rồi xem tag đó là bất biến. Có thể dùng tag gắn với commit/job hoặc image digest phù hợp quy trình CI.
+Never let two parallel jobs build and overwrite the same fixed local tag on **the same Docker Engine** and then treat that tag as immutable. Use tags tied to commits/jobs or image digests per CI workflow.
 
-### 11.3. Triển khai trên một máy chủ
+### 11.3. Single-Host Deployment
 
-Với production, nên phân phối **image đã build và kiểm thử** qua registry, sau đó chỉ đưa cấu hình môi trường vào lúc container chạy nếu ứng dụng hỗ trợ. Ví dụ:
+For production, distribute **already built and tested images** through a registry, then inject only runtime environment configuration when running containers if supported by the app. Example:
 
 ```yaml
 services:
   api:
-    image: "${APP_IMAGE:?Phai_cung_cap_APP_IMAGE}"
+    image: "${APP_IMAGE:?Must_provide_APP_IMAGE}"
     environment:
       APP_ENV: production
       DATABASE_HOST: db
     restart: unless-stopped
 ```
 
-Ở đây `APP_IMAGE` là biến nội suy chọn **image đã phát hành**, không phải một `ARG` để build lại ứng dụng trên host triển khai. Quy trình phải kiểm soát version/digest, quyền pull registry, healthcheck, kế hoạch rollback và backup database.
+Here `APP_IMAGE` is an interpolation variable selecting a **released image**, not an `ARG` to rebuild the application on the deployment host. The workflow must control versions/digests, registry pull credentials, healthchecks, rollback plans, and database backups.
 
-**Không nhúng thông tin riêng của môi trường sản xuất vào image nếu có thể để runtime cấp một cách an toàn.** Điều này làm image dễ tái sử dụng giữa staging và production. Tuy nhiên một số frontend bundle hoặc trình biên dịch tĩnh đọc biến lúc build và nhúng giá trị vào asset; các giá trị này **không đổi** chỉ vì container nhận biến runtime mới. Phải thiết kế runtime config riêng hoặc build artifact theo môi trường và kiểm soát phiên bản một cách rõ ràng.
+**Do not bake production-specific information into an image if runtime can safely supply it.** That keeps images reusable between staging and production. However, some frontend bundles or static compilers read variables at build time and embed values into assets; those values **do not change** just because a container receives new runtime variables. Design a separate runtime config mechanism or build per-environment artifacts with strict version control.
 
-## 12. Chẩn đoán khi thay biến mà ứng dụng không đổi
+## 12. Diagnosing When Changing Variables Does Not Change the Application
 
-| Triệu chứng | Nguyên nhân có thể | Cách kiểm tra và xử lý |
+| Symptom | Possible Cause | How to Check and Fix |
 | --- | --- | --- |
-| Sửa `build.args` nhưng nội dung HTTP vẫn là bản trước | Chưa build lại image, hoặc container chưa được tạo lại | `docker compose build` rồi `up -d`; so image ID và artifact |
-| Sửa `environment` nhưng `restart` vẫn in giá trị cũ | Restart không tạo container với environment mới | `docker compose config`, `up -d`, so container ID và log |
-| Dockerfile `ARG BUILD_FLAVOR` có giá trị nhưng `printenv BUILD_FLAVOR` không thấy | `ARG` không tự thành biến runtime | Dùng `ENV` nếu thực sự cần mặc định trong image hoặc `environment` nếu là runtime |
-| Dockerfile có `ENV APP_ENV=from-image` nhưng app thấy `production` | Runtime `environment`/`env_file` ghi đè mặc định | Kiểm tra model Compose và biến thật trong container |
-| Sửa `runtime.env` mà giá trị `APP_ENV` vẫn không đổi | `environment.APP_ENV` có ưu tiên hơn `env_file` | Xem giá trị trong `environment`, bỏ ghi đè nếu cần |
-| `--env-file vars.v1.env` không đổi được `BUILD_FLAVOR` | Shell có biến cùng tên với ưu tiên cao hơn | Kiểm tra shell; dùng terminal sạch và `config` |
-| Container chạy bản image không như mong đợi | Tag trỏ đến image khác; quên pull/build; dùng sai Engine | `docker image inspect`, `docker context show`, kiểm tra container và image ID |
-| Biến có trong container nhưng giao diện web không đổi | Giá trị đã được biên dịch/bake vào asset lúc build | Kiểm tra Dockerfile/asset pipeline; rebuild hoặc thiết kế runtime injection |
-| `up --wait` báo service unhealthy | App chưa sẵn sàng, healthcheck sai hoặc chạy sai port | Xem `ps`, `logs`, kiểm tra endpoint/cổng và dependency |
-| Log/`config` làm lộ password | Secret được đặt trực tiếp trong ARG/ENV hoặc in ra output | Chuyển sang secrets đúng giai đoạn, giảm log, xoay credentials nếu đã lộ |
-| Deploy image mới làm mất tương thích DB | Schema/volume bền vững không theo đúng migration | Backup trước, quản lý migration riêng, kiểm tra rollback |
+| Changed `build.args` but HTTP still serves previous content | Image was not rebuilt, or container was not recreated | `docker compose build` then `up -d`; compare image ID and artifact |
+| Changed `environment` but `restart` still prints old value | Restart does not create a container with the new environment | `docker compose config`, `up -d`, compare container ID and logs |
+| Dockerfile `ARG BUILD_FLAVOR` has a value yet `printenv BUILD_FLAVOR` finds nothing | `ARG` does not automatically become a runtime variable | Use `ENV` if an image default is truly needed, or `environment` for runtime |
+| Dockerfile has `ENV APP_ENV=from-image` yet app sees `production` | Runtime `environment`/`env_file` overrides the default | Check Compose model and actual container variables |
+| Changed `runtime.env` yet `APP_ENV` stays unchanged | `environment.APP_ENV` takes precedence over `env_file` | Inspect `environment`, remove override if needed |
+| `--env-file vars.v1.env` failed to change `BUILD_FLAVOR` | Shell has a higher-precedence variable of the same name | Check shell; use a clean terminal and `config` |
+| Container runs an unexpected image version | Tag points to another image; forgot to pull/build; wrong Engine | `docker image inspect`, `docker context show`, check container and image IDs |
+| Variable exists in container yet web UI does not change | Value was compiled/baked into assets at build time | Check Dockerfile/asset pipeline; rebuild or design runtime injection |
+| `up --wait` reports service unhealthy | App not ready, wrong healthcheck, or wrong port | Check `ps`, `logs`, inspect endpoint/port and dependencies |
+| Logs/`config` leak password | Secret placed directly in `ARG`/`ENV` or printed to output | Move secrets to the proper stage mechanism, reduce logging, rotate leaked credentials |
+| Deploying new image breaks DB compatibility | Persistent schema/volume does not match migrations | Back up first, manage migrations separately, verify rollback |
 
-### Bộ lệnh kiểm tra theo từng tầng
+### Layered Verification Command Set
 
 ```bash
-# Mô hình cấu hình cuối cùng; cẩn trọng vì có thể in giá trị nhạy cảm
+# Final config model; be careful as it may print sensitive values
 docker compose -p build-run-lab -f compose.yaml config
 
-# Image và container của service
+# Service images and containers
 docker compose -p build-run-lab -f compose.yaml images
 docker compose -p build-run-lab -f compose.yaml ps -a
 docker compose -p build-run-lab -f compose.yaml ps -q web
 
-# Biến thật trong container đang chạy
+# Actual variable inside the running container
 docker compose -p build-run-lab -f compose.yaml exec -T web printenv APP_ENV
 
-# Mặc định ENV đã lưu trong metadata image
+# ENV defaults saved in image metadata
 docker image inspect --format '{{json .Config.Env}}' build-run-demo:web
 
-# Log của tiến trình runtime
+# Runtime process logs
 docker compose -p build-run-lab -f compose.yaml logs --tail=50 web
 ```
 
-Lệnh `config` trong bảng trên không có `--env-file` nên chỉ mang tính nhắc cú pháp. **Trong lab thật phải thêm `--env-file vars.build.env` hoặc file đầu vào tương ứng** để quan sát đúng cấu hình mà bạn đã dùng khi `up`; đồng thời giữ đúng Docker context và project. Đọc `.Config.Env` có thể lộ biến nhạy cảm nếu image được xây dựng sai cách.
+The `config` command in the block above omits `--env-file` and serves only as a syntax reminder. **In the real lab, add `--env-file vars.build.env` or the corresponding input file** to observe the exact configuration used during `up`; also keep the same Docker context and project. Reading `.Config.Env` can expose sensitive variables if an image was built improperly.
 
-## 13. Bài tập tự kiểm tra
+## 13. Self-Check Exercises
 
-### Bài 1. Phân loại biến
+### Exercise 1. Classify Variables
 
-Cho Dockerfile:
+Given Dockerfile:
 
 ```dockerfile
 FROM alpine:3.20
@@ -716,25 +716,25 @@ services:
       LOG_LEVEL: debug
 ```
 
-**Câu hỏi:** Container in gì khi image đã được build từ cấu hình này? `BUILD_MODE` có tự thành biến runtime không?
+**Question:** What does the container print once the image is built from this configuration? Does `BUILD_MODE` automatically become a runtime variable?
 
-**Đáp án gợi ý:** In `debug` và nội dung `optimized` của file `/mode.txt`. `BUILD_MODE` không tự trở thành biến môi trường runtime; dữ liệu từ ARG đã được **ghi vào file ở build time**.
+**Suggested Answer:** Prints `debug` and `optimized` from `/mode.txt`. `BUILD_MODE` does not automatically become a runtime environment variable; the `ARG` data was **written to a file at build time**.
 
-### Bài 2. Chỉ dùng `restart`
+### Exercise 2. Running Only `restart`
 
-Bạn chạy container có `APP_ENV=development`, sửa Compose thành `APP_ENV=staging`, sau đó gọi `docker compose restart app`. Vì sao ứng dụng vẫn đọc `development`?
+You run a container with `APP_ENV=development`, edit Compose to `APP_ENV=staging`, and then run `docker compose restart app`. Why does the application still read `development`?
 
-**Đáp án gợi ý:** Environment được cấp **khi container được tạo**. `restart` chỉ restart container hiện có; chạy `docker compose up -d` với đúng project và file để Compose tạo lại container khi cấu hình thay đổi.
+**Suggested Answer:** The environment is assigned **when the container is created**. `restart` only restarts the existing container; run `docker compose up -d` with the matching project and files so Compose recreates the container when config changes.
 
-### Bài 3. Giá trị nào có ưu tiên?
+### Exercise 3. Which Value Takes Precedence?
 
-Dockerfile có `ENV FEATURE_MODE=from-image`, service `env_file: runtime.env` chứa `FEATURE_MODE=from-file`, và `environment.FEATURE_MODE=from-compose`. Container nhận giá trị nào?
+The Dockerfile has `ENV FEATURE_MODE=from-image`, service `env_file: runtime.env` contains `FEATURE_MODE=from-file`, and `environment.FEATURE_MODE=from-compose`. Which value does the container receive?
 
-**Đáp án gợi ý:** `from-compose`. `environment` của service ghi đè `env_file`, và cả hai đều có thể ghi đè mặc định từ Dockerfile `ENV`.
+**Suggested Answer:** `from-compose`. Service `environment` overrides `env_file`, and both can override defaults from Dockerfile `ENV`.
 
-### Bài 4. Biến trong env file có tự chạy vào Dockerfile?
+### Exercise 4. Do Variables in an Env File Flow Automatically into the Dockerfile?
 
-File `--env-file vars.ci.env` có `BUILD_MODE=ci`. Compose chỉ khai báo:
+`--env-file vars.ci.env` has `BUILD_MODE=ci`. Compose declares only:
 
 ```yaml
 services:
@@ -744,45 +744,45 @@ services:
       BUILD_MODE: "${BUILD_MODE}"
 ```
 
-Dockerfile có `ARG BUILD_MODE=local` và dùng nó trong `RUN`. `RUN` có mặc nhiên nhận `ci` không?
+The Dockerfile has `ARG BUILD_MODE=local` and uses it in `RUN`. Does `RUN` automatically receive `ci`?
 
-**Đáp án gợi ý:** **Không.** `--env-file` chỉ là nguồn nội suy; `environment` cấp runtime, không cấp build. Cần khai báo `build.args.BUILD_MODE: "${BUILD_MODE}"` hoặc dùng `docker build --build-arg`; sau đó build lại.
+**Suggested Answer:** **No.** `--env-file` is only an interpolation source; `environment` supplies runtime, not build. You must declare `build.args.BUILD_MODE: "${BUILD_MODE}"` or use `docker build --build-arg`, and then rebuild.
 
-### Bài 5. Bảo vệ secrets
+### Exercise 5. Protecting Secrets
 
-Một nhóm truyền `NPM_TOKEN` bằng `build.args` để tải package riêng rồi dùng `ENV NPM_TOKEN=$NPM_TOKEN` trong image. Rủi ro và giải pháp là gì?
+A team passes `NPM_TOKEN` via `build.args` to download private packages and then uses `ENV NPM_TOKEN=$NPM_TOKEN` in the image. What are the risks and the fix?
 
-**Đáp án gợi ý:** Token có thể lộ qua image metadata, history, cache, provenance/log hoặc container. Nên dùng BuildKit secret mount cho bước build cần quyền truy cập, không ghi token vào artifact; runtime secret dùng cơ chế riêng và cần quản lý quyền file, rotation, logs.
+**Suggested Answer:** The token can leak through image metadata, history, cache, provenance/logs, or containers. Use a BuildKit secret mount for the build step needing access without writing the token into artifacts; runtime secrets should use a dedicated mechanism with file permissions, rotation, and log protection.
 
-### Bài 6. Chọn hành động cập nhật
+### Exercise 6. Choose the Update Action
 
-Hãy chọn giữa **build lại + up**, **chỉ up**, và **restart**:
+Choose between **rebuild + up**, **up only**, and **restart**:
 
-1. Biến `BUILD_FLAVOR` quyết định HTML được sinh bởi Dockerfile `RUN` và đã đổi.
-2. `DATABASE_HOST` được ứng dụng đọc từ `environment` khi khởi động và đã đổi.
-3. Muốn khởi động lại tiến trình đang lỗi nhưng **không** thay image hoặc cấu hình container.
+1. `BUILD_FLAVOR` controls HTML generated by Dockerfile `RUN` and has changed.
+2. `DATABASE_HOST` is read by the application from `environment` at startup and has changed.
+3. You want to restart a failing process **without** changing the image or container config.
 
-**Đáp án gợi ý:** (1) build lại + up; (2) up để recreate theo cấu hình mới; (3) restart khi thực sự muốn giữ nguyên cấu hình container hiện có.
+**Suggested Answer:** (1) rebuild + up; (2) `up` to recreate with the new configuration; (3) `restart` when you genuinely want to preserve the existing container configuration.
 
-### Bài 7. Cùng image cho staging và production?
+### Exercise 7. Same Image for Staging and Production?
 
-Một frontend đã nhúng URL API vào bundle bằng `ARG API_URL` ở bước build. Có thể dùng chính image đó và chỉ đổi `environment.API_URL` để URL trong bundle HTML/JavaScript thay đổi không?
+A frontend embedded the API URL into its bundle using `ARG API_URL` during the build step. Can you use that exact image and change only `environment.API_URL` so the URL inside the HTML/JavaScript bundle changes?
 
-**Đáp án gợi ý:** Thông thường **không** nếu URL đã được bake vào asset. Có thể build artifact riêng có kiểm soát theo môi trường, hoặc thiết kế cơ chế runtime configuration độc lập và để frontend đọc giá trị ở thời điểm chạy.
+**Suggested Answer:** Typically **no** if the URL was baked into assets. Either build separate controlled artifacts per environment, or design an independent runtime configuration mechanism so the frontend reads the value at runtime.
 
-## 14. Checklist trước khi thay cấu hình Compose
+## 14. Checklist Before Changing Compose Configuration
 
-- [ ] Tôi biết giá trị đang được dùng trong **Dockerfile `RUN`** hay trong **tiến trình runtime**.
-- [ ] Tôi dùng `ARG`/`build.args` cho build input không nhạy cảm, không dùng ARG để lưu mật khẩu/token.
-- [ ] Tôi hiểu `ENV` trong Dockerfile là **mặc định được giữ trong image**.
-- [ ] Tôi biết `environment` và `env_file` của service ghi đè hoặc bổ sung biến runtime.
-- [ ] Tôi phân biệt `--env-file` dành cho nội suy với `env_file` dành cho container.
-- [ ] Tôi không nghĩ thay biến shell hoặc file `.env` là đủ để sửa image/container đã tồn tại.
-- [ ] Tôi biết **đổi build input** có thể cần build lại image; **đổi runtime env** cần áp dụng container mới qua `up`.
-- [ ] Tôi biết `restart` không áp dụng YAML mới vào container hiện có.
-- [ ] Tôi đo bằng image ID, container ID, runtime env, HTTP/log và healthcheck thay vì chỉ nhìn tên tag.
-- [ ] Tôi kiểm soát credentials/BuildKit secrets/runtime secrets đúng giai đoạn, không in secrets trong log hay output `config`.
-- [ ] Tôi bảo vệ named volume và có quy trình migration/backup khi cập nhật image chứa ứng dụng gắn với dữ liệu thật.
-- [ ] Tôi dùng project name và bộ Compose file nhất quán giữa các lệnh build, up, ps, logs và down.
+- [ ] I know whether a value is used inside **Dockerfile `RUN`** or inside **the runtime process**.
+- [ ] I use `ARG`/`build.args` for non-sensitive build inputs and never use `ARG` to store passwords/tokens.
+- [ ] I understand `ENV` in a Dockerfile is **a default persisted inside the image**.
+- [ ] I know service `environment` and `env_file` override or add runtime variables.
+- [ ] I distinguish `--env-file` for interpolation from `env_file` for containers.
+- [ ] I do not assume changing shell variables or `.env` alone updates existing images/containers.
+- [ ] I know **changing build inputs** may require rebuilding the image; **changing runtime env** requires applying a new container via `up`.
+- [ ] I know `restart` does not apply new YAML to an existing container.
+- [ ] I measure by image ID, container ID, runtime env, HTTP/logs, and healthchecks rather than looking only at tag names.
+- [ ] I manage credentials/BuildKit secrets/runtime secrets at the right stage without printing secrets in logs or `config` output.
+- [ ] I protect named volumes and maintain migration/backup workflows when updating images attached to real data.
+- [ ] I use consistent project names and Compose file sets across `build`, `up`, `ps`, `logs`, and `down`.
 
-**Ghi nhớ:** `ARG` và `build.args` phục vụ **lúc tạo image**; Dockerfile `ENV` đặt **mặc định lưu trong image**; `environment` và `env_file` phục vụ **lúc tạo container**. Muốn đổi artifact đã được build, hãy build lại image rồi áp dụng; muốn đổi biến runtime, hãy tạo lại container với cấu hình mới; chỉ `restart` thường không đủ. Phân biệt ba tầng này là nền tảng để vận hành Docker Compose an toàn, tái tạo được và dễ chẩn đoán.
+**Remember:** `ARG` and `build.args` serve **image build time**; Dockerfile `ENV` sets **defaults stored in the image**; `environment` and `env_file` serve **container creation time**. To change built artifacts, rebuild the image and apply it; to change runtime variables, recreate containers with the new config; `restart` alone is usually not enough. Distinguishing these three layers is foundational for operating Docker Compose safely, reproducibly, and diagnosably.

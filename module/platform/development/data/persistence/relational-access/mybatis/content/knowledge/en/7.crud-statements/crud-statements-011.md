@@ -1,63 +1,63 @@
-# Phân biệt gửi câu lệnh thành công với commit giao dịch
+# Distinguishing Statement Execution Success from Transaction Commit
 
-## 1. Mục tiêu và phạm vi
+## 1. Objectives and Scope
 
-Trong chương **Câu lệnh CRUD** của module **MYBATIS**, một lệnh INSERT hoặc UPDATE trả về số dòng mong đợi mới xác nhận một phần của quá trình ghi dữ liệu. Nó chưa tự chứng minh rằng toàn bộ giao dịch đã được commit hoặc nghiệp vụ đã hoàn thành.
+In the **CRUD Statements** chapter of the **MYBATIS** module, an `INSERT` or `UPDATE` returning the expected row count confirms only one part of the data-writing process. It does not by itself prove the entire transaction has been committed or the business operation is complete.
 
-MyBatis cho phép lập trình viên chủ động viết SQL, ánh xạ tham số và kết quả. Việc xác nhận thay đổi còn phụ thuộc SqlSession, chế độ thực thi, auto-commit, transaction manager và cơ sở dữ liệu. Đây là ranh giới cần hiểu rõ trước khi dùng batch, cache hoặc tích hợp Spring Boot.
+MyBatis lets developers write SQL explicitly and map parameters and results. Actually persisting changes also depends on `SqlSession`, execution mode, auto-commit, the transaction manager, and the database. This boundary must be understood clearly before using batching, caching, or Spring Boot integration.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt gọi Mapper, thực thi SQL và commit giao dịch.
-- Giải thích vì sao số dòng ảnh hưởng hoặc khóa vừa sinh chưa phải bằng chứng commit.
-- Viết một đơn vị công việc nhiều câu lệnh với commit/rollback rõ ràng.
-- Phân biệt SIMPLE, BATCH và auto-commit.
-- Kiểm chứng thay đổi bằng một ngữ cảnh đọc phù hợp.
-- Nhận diện tình huống commit có kết quả chưa xác định do lỗi kết nối.
+- Distinguish calling a Mapper, executing SQL, and committing a transaction.
+- Explain why affected row counts or newly generated keys are not yet proof of commit.
+- Write a multi-statement unit of work with clear commit/rollback.
+- Distinguish `SIMPLE`, `BATCH`, and auto-commit.
+- Verify changes using an appropriate read context.
+- Recognize scenarios where commit outcome is uncertain due to connection loss.
 
-Các ví dụ chính dùng MyBatis 3 thuần, transaction JDBC và các bảng hỗ trợ giao dịch. Không áp dụng nguyên mẫu quản lý thủ công cho các session do MyBatis-Spring quản lý.
+The main examples use standalone MyBatis 3, JDBC transactions, and transactional tables. Do not apply manual session-management patterns directly to sessions managed by MyBatis-Spring.
 
-## 2. Có nhiều mốc “thành công” khác nhau
+## 2. There Are Multiple Distinct "Success" Checkpoints
 
-| Mốc | Điều đã xảy ra | Điều chưa được chứng minh |
+| Checkpoint | What Has Happened | What Is Not Proven Yet |
 | --- | --- | --- |
-| Mapper nhận đầu vào | Java gọi được phương thức và bắt đầu xử lý | SQL đã tới database |
-| Tham số được bind | Giá trị được chuẩn bị cho câu lệnh JDBC | Database đã thực thi câu lệnh |
-| SQL thực thi thành công | Trong chế độ thông thường, driver nhận được kết quả thực thi | Các thay đổi trong giao dịch đã được commit |
-| Các bước nghiệp vụ hoàn tất trong transaction | Những lệnh cần thiết đã chạy và điều kiện đã được kiểm tra | Commit không còn có thể lỗi |
-| Commit trả thành công | Cơ chế giao dịch đã xác nhận commit theo cấu hình | Mọi hệ thống bên ngoài đều đã nhận sự kiện hoặc bản sao đọc đã đồng bộ |
-| Ứng dụng trả kết quả cho bên gọi | Phản hồi đã đi qua một ranh giới ứng dụng | Mọi thao tác bên ngoài transaction được bảo đảm nguyên tử cùng database |
+| Mapper receives input | Java invoked the method and began processing | SQL has reached the database |
+| Parameters are bound | Values are prepared on the JDBC statement | Database has executed the statement |
+| SQL executes cleanly | In normal mode, driver received execution outcome | Changes in the transaction are committed |
+| Business steps finish in transaction | Required statements ran and conditions were verified | Commit can no longer fail |
+| Commit returns success | Transaction mechanism confirmed commit per config | All external systems received events or read replicas synced |
+| Application returns result to caller | Response crossed an application boundary | External side effects are atomic with the database |
 
-Trong bài, “câu lệnh thành công” chủ yếu chỉ trường hợp một lệnh ghi ở chế độ SIMPLE được thực thi và trả kết quả không có lỗi. Khái niệm này mạnh hơn việc chỉ gửi vài byte lên mạng, nhưng vẫn khác commit.
+In this lesson, "statement success" mainly refers to a write statement in `SIMPLE` mode executing and returning a result without error. That is stronger than merely sending bytes over the wire, yet still distinct from commit.
 
-Với BATCH, ngay cả lời gọi Mapper trả về cũng có thể mới ở giai đoạn thêm lệnh vào lô, chưa phải kết quả thực thi cuối của database.
+With `BATCH`, even a Mapper method returning may only mean queueing the command into a batch, not final database execution results.
 
-## 3. Một UPDATE trả 1 có ý nghĩa gì?
+## 3. What Does an UPDATE Returning 1 Mean?
 
-Ví dụ:
+Example:
 
 ```java
 int rows = mapper.updateDisplayName(101L, "An Nguyễn");
 ```
 
-Trong chế độ ghi thông thường, `rows == 1` cho biết driver báo một dòng bị tác động theo ngữ nghĩa của câu lệnh và hệ quản trị.
+In normal write mode, `rows == 1` indicates the driver reported one row affected per the semantics of the statement and database engine.
 
-Nó không có nghĩa:
+It does not mean:
 
-- Session đã tự commit.
-- Các câu lệnh tiếp theo chắc chắn thành công.
-- Một transaction bên ngoài không còn có thể rollback.
-- Dữ liệu đã xuất hiện trên mọi replica hoặc trong mọi cache ứng dụng.
+- The session committed automatically.
+- Subsequent statements are guaranteed to succeed.
+- An outer transaction can no longer roll back.
+- The data already appears on every replica or in every application cache.
 
-Câu lệnh có thể đã thay đổi dữ liệu trong transaction hiện tại, giữ khóa tương ứng và cho chính transaction đó thấy trạng thái mới. Nếu rollback xảy ra trước commit, thay đổi có thể bị hoàn tác theo cơ chế của database.
+The statement may have modified data inside the current transaction, acquired corresponding locks, and made the new state visible to that same transaction. If rollback occurs before commit, the changes are undone per database mechanics.
 
-Ngược lại, việc UPDATE trả 0 cũng không luôn có nghĩa kết nối hoặc giao dịch lỗi. Có thể không có dòng khớp WHERE, version đã thay đổi hoặc điều kiện nghiệp vụ không còn đúng.
+Conversely, an `UPDATE` returning 0 does not always mean a connection or transaction failed. No row may have matched `WHERE`, the version may have changed, or business preconditions may no longer hold.
 
-## 4. SqlSession và auto-commit
+## 4. SqlSession and Auto-Commit
 
-### 4.1. Phiên không bật auto-commit
+### 4.1. Session Without Auto-Commit
 
-Trong cách dùng thuần thông thường:
+In typical standalone usage:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -67,13 +67,13 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-`openSession()` mặc định thông thường không bật auto-commit. Ứng dụng gọi commit sau khi các thao tác cần thiết đều thành công.
+`openSession()` normally disables auto-commit by default. The application calls `commit` after all required operations succeed.
 
-Ví dụ giả định Mapper và statement đã được cấu hình. try-with-resources đóng tài nguyên, còn `commit()` thể hiện quyết định xác nhận giao dịch.
+The example assumes Mapper and statements are configured. Try-with-resources closes resources, whereas `commit()` expresses the decision to finalize the transaction.
 
-Nếu bỏ commit, việc câu UPDATE đã chạy không đủ để lưu thay đổi theo mục đích ứng dụng.
+If `commit` is omitted, the fact that `UPDATE` ran is not enough to persist changes as intended by the application.
 
-### 4.2. Phiên bật auto-commit
+### 4.2. Session with Auto-Commit Enabled
 
 ```java
 try (SqlSession session = factory.openSession(true)) {
@@ -82,27 +82,27 @@ try (SqlSession session = factory.openSession(true)) {
 }
 ```
 
-Trong chế độ JDBC tương ứng, auto-commit làm các thao tác được xác nhận tự động theo ranh giới của từng câu lệnh, thay vì chờ một commit chung do ứng dụng gọi cuối đơn vị công việc.
+In the corresponding JDBC mode, auto-commit finalizes operations automatically at each statement boundary instead of waiting for an explicit commit at the end of a unit of work.
 
-Điều đó có thể phù hợp với thao tác độc lập có chủ đích. Nó không phù hợp nếu hai câu ghi phải thành công hoặc thất bại cùng nhau mà lại được thực hiện như hai giao dịch tự commit riêng biệt.
+That may fit an intentionally standalone operation. It does not fit when two write statements must succeed or fail together yet execute as two separate auto-committed transactions.
 
-Đóng session sau khi lệnh sau lỗi không hoàn tác một lệnh trước đã được commit.
+Closing the session after a later statement fails does not undo an earlier statement that already auto-committed.
 
-### 4.3. Cấu hình giao dịch phải phù hợp
+### 4.3. Transaction Configuration Must Match
 
-Các ví dụ trên giả định cơ chế JDBC transaction phù hợp. Nếu transaction do container hoặc framework bên ngoài quản lý, trách nhiệm commit/rollback có thể thuộc thành phần khác.
+The examples above assume an appropriate JDBC transaction mechanism. If transactions are managed by an external container or framework, commit/rollback ownership may belong to another component.
 
-Không suy ra ai sở hữu giao dịch chỉ từ việc biến Java có kiểu SqlSession. Cần biết factory và transaction manager thực tế được cấu hình như thế nào.
+Do not infer who owns the transaction merely because a Java variable has type `SqlSession`. You must know how the factory and transaction manager are actually configured.
 
-## 5. Ví dụ: tạo đơn và giữ tồn kho phải đi cùng nhau
+## 5. Example: Creating an Order and Reserving Stock Together
 
-Giả sử nghiệp vụ yêu cầu:
+Suppose business rules require:
 
-1. Tạo một đơn hàng.
-2. Giảm lượng tồn kho khả dụng theo số lượng đặt.
-3. Nếu không đủ hàng, không giữ lại đơn hàng vừa tạo.
+1. Creating an order.
+2. Decreasing available inventory by the ordered quantity.
+3. If inventory is insufficient, not keeping the newly created order.
 
-Hai bảng tham gia:
+Two participating tables:
 
 ```text
 purchase_order
@@ -112,9 +112,9 @@ inventory
     tenant_id, product_id, available_qty
 ```
 
-Giả định ID đơn là duy nhất, còn inventory có ràng buộc duy nhất phù hợp cho cặp tenant_id và product_id. Các bảng nằm trong cùng nguồn dữ liệu và hỗ trợ giao dịch theo yêu cầu.
+Assume order IDs are unique and `inventory` has an appropriate unique constraint on `(tenant_id, product_id)`. Both tables live in the same data source and support transactions as required.
 
-### 5.1. Đối tượng đầu vào
+### 5.1. Input Object
 
 ```java
 package example.persistence;
@@ -154,9 +154,9 @@ public final class PlaceOrderCommand {
 }
 ```
 
-ID được cung cấp sẵn để ví dụ tập trung vào transaction, chưa cần cơ chế sinh khóa. Các giá trị tenant và quyền thao tác phải được ứng dụng xác nhận từ ngữ cảnh được phép truy cập.
+The ID is pre-supplied so the example stays focused on transactions without key-generation setup. Tenant values and action permissions must be verified by the application from an authorized context.
 
-### 5.2. Mapper interface
+### 5.2. Mapper Interface
 
 ```java
 package example.persistence;
@@ -217,11 +217,11 @@ public interface CheckoutMapper {
 </mapper>
 ```
 
-Điều kiện tồn kho được đặt ngay trong UPDATE. Nó tránh việc chỉ SELECT tồn kho rồi giả định số lượng không đổi cho tới lần ghi sau.
+The inventory condition is placed directly in `UPDATE`. This avoids running a `SELECT` on stock and assuming the quantity stays unchanged until a subsequent write.
 
-MyBatis không tự biết createOrder và reserveStock phải đi cùng nhau. Đơn vị giao dịch cần được tổ chức ở tầng điều phối.
+MyBatis does not automatically know `createOrder` and `reserveStock` must belong together. The transactional unit of work must be coordinated at the service layer.
 
-## 6. Service chỉ commit sau khi cả hai thao tác đạt yêu cầu
+## 6. Service Commits Only After Both Operations Meet Requirements
 
 ```java
 package example.service;
@@ -290,162 +290,162 @@ public final class CheckoutService {
 }
 ```
 
-Ví dụ yêu cầu factory đã đăng ký Mapper, schema và nguồn dữ liệu phù hợp. SIMPLE được chọn tường minh để số dòng trả về có ý nghĩa theo đường thực thi ghi thông thường; auto-commit được tắt.
+The example requires the factory to have registered the Mapper, schema, and appropriate data source. `SIMPLE` is chosen explicitly so returned row counts carry standard immediate write semantics; auto-commit is disabled.
 
-### 6.1. Khi đủ hàng
+### 6.1. When Stock Is Sufficient
 
 ```text
-INSERT đơn trả 1
-    -> UPDATE tồn kho trả 1
-    -> Commit thành công
-    -> Đóng session
+INSERT order returns 1
+    -> UPDATE stock returns 1
+    -> Commit succeeds
+    -> Close session
 ```
 
-Hai thay đổi được xác nhận trong cùng transaction.
+Both changes are finalized in the same transaction.
 
-### 6.2. Khi không đủ hàng
+### 6.2. When Stock Is Insufficient
 
 ```text
-INSERT đơn trả 1
-    -> UPDATE tồn kho trả 0
-    -> Ứng dụng ném lỗi
+INSERT order returns 1
+    -> UPDATE stock returns 0
+    -> Application throws error
     -> Rollback
-    -> Đóng session
+    -> Close session
 ```
 
-INSERT đã thực thi thành công ở bước đầu, nhưng đơn hàng không được giữ lại sau rollback thành công. Đây là sự khác biệt cốt lõi giữa kết quả một câu lệnh và kết quả toàn giao dịch.
+The `INSERT` succeeded in the first step, yet the order is not retained after a successful rollback. This is the core distinction between a single statement's outcome and the entire transaction's outcome.
 
-Nhánh rollback đặt trong phạm vi session còn mở. Nếu rollback cũng lỗi, ngoại lệ ban đầu được giữ và lỗi rollback được gắn dưới dạng suppressed. Không nuốt lỗi rồi trả kết quả thành công cho bên gọi.
+The rollback block runs while the session is still open. If rollback also fails, the original exception is preserved and the rollback error is attached as suppressed. Never swallow the error and return success to the caller.
 
-## 7. Đọc lại trong cùng session chưa chứng minh commit
+## 7. Re-Reading in the Same Session Does Not Prove Commit
 
-Sau khi createOrder trả 1 nhưng trước commit, chính transaction có thể đọc thấy đơn vừa tạo:
+After `createOrder` returns 1 but before commit, the same transaction can read the newly created order:
 
 ```java
 long count = mapper.countOrder(tenantId, orderId);
 ```
 
-`count == 1` trong ngữ cảnh này chưa chứng minh giao dịch khác đã nhìn thấy đơn hoặc dữ liệu đã được commit.
+`count == 1` in this context does not prove other transactions see the order or that the data is committed.
 
-Có hai yếu tố cần nhớ:
+Two factors to keep in mind:
 
-- Transaction có thể nhìn thấy thay đổi của chính nó.
-- MyBatis có cache theo cấu hình; một kết quả quan sát có thể không phải một lần đọc JDBC mới.
+- A transaction can see its own uncommitted changes.
+- MyBatis caches according to configuration; an observed result might not come from a fresh JDBC read.
 
-Để kiểm tra sau commit, có thể mở session mới trên đúng database và gọi phép đọc phù hợp. Nếu muốn kiểm chứng đường database, cần kiểm soát cache liên quan, đặc biệt cache cấp hai nếu dự án có bật.
+To verify after commit, open a new session on the same database and execute the appropriate read. If testing the database path, control relevant caches, especially second-level cache if enabled.
 
-Đối với việc quan sát trước commit từ một connection khác, hành vi phụ thuộc mức cô lập và cơ chế database. Ở ngữ cảnh READ COMMITTED thông thường, không nên kỳ vọng đọc thấy dữ liệu chưa commit; một truy vấn có thể không thấy dòng hoặc phải chờ theo điều kiện khóa. Không viết phép kiểm thử mặc định rằng mọi hệ quản trị đều cho cùng hành vi tức thời.
+Regarding observing changes before commit from another connection, behavior depends on isolation level and database mechanics. Under standard `READ COMMITTED`, do not expect to see uncommitted data; another query may see no row or block depending on locks. Do not write tests assuming every database engine exhibits identical immediate behavior.
 
-Ngoài ra, nếu đọc từ replica hoặc một snapshot giao dịch cũ, “session mới” hoặc “SELECT thành công” chưa tự bảo đảm nhìn thấy trạng thái vừa commit theo thời điểm mong muốn. Phải xác định đúng nguồn và ngữ cảnh đọc.
+Additionally, if reading from a replica or an older transaction snapshot, a "new session" or "successful `SELECT`" does not guarantee seeing freshly committed state on the expected schedule. Identify the exact read source and context.
 
-## 8. Khóa sinh tự động không phải xác nhận commit
+## 8. Auto-Generated Keys Are Not Commit Confirmation
 
-Trong một INSERT dùng cơ chế lấy khóa, MyBatis có thể gán ID vừa sinh vào đối tượng đầu vào trước khi toàn transaction kết thúc.
+In an `INSERT` using key retrieval, MyBatis may assign the generated ID onto the input object before the whole transaction finishes.
 
-Nếu sau đó rollback:
+If rollback happens afterward:
 
-- Bản ghi có thể không còn tồn tại.
-- Đối tượng Java vẫn có thể đang giữ giá trị ID đã được gán.
-- Giá trị sequence hoặc identity có thể đã được sử dụng và không được tái cấp lại theo cách người đọc kỳ vọng.
+- The record may no longer exist.
+- The Java object may still hold the assigned ID value.
+- Sequence or identity values may have been consumed and will not be reissued in the way readers might expect.
 
-Không dùng điều kiện “ID khác null” như bằng chứng đơn hàng đã được lưu bền vững.
+Do not use `id != null` as proof that an order was durably saved.
 
-Tương tự, không xem một khoảng trống trong dãy ID là lỗi cần sửa bằng cách cố gắng rollback bộ sinh số. Ý nghĩa ID và cơ chế cấp số phải được hiểu theo database và thiết kế hệ thống.
+Similarly, do not treat a gap in an ID sequence as a bug requiring fixing by rolling back the number generator. ID semantics and sequence allocation must be understood per database and system design.
 
-## 9. Flush batch không thay thế commit
+## 9. Batch Flush Does Not Replace Commit
 
-Với ExecutorType.BATCH, cần thêm một mốc vào mô hình:
+With `ExecutorType.BATCH`, another checkpoint enters the model:
 
 ```text
-Gọi Mapper ghi
-    -> Thiết lập tham số/thêm lệnh vào batch
-    -> Flush: thực thi lô lệnh theo cơ chế JDBC
-    -> Commit: xác nhận giao dịch
+Call write Mapper
+    -> Bind parameters / add statement to batch
+    -> Flush: execute batch per JDBC mechanism
+    -> Commit: finalize transaction
 ```
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 try (SqlSession session = factory.openSession(ExecutorType.BATCH, false)) {
     BatchMapper mapper = session.getMapper(BatchMapper.class);
 
-    // Gọi các phương thức ghi đã được cấu hình.
+    // Call configured write methods.
 
     session.flushStatements();
     session.commit();
 }
 ```
 
-`BatchMapper` ở đây là interface minh họa của dự án, chưa được định nghĩa trong ví dụ checkout dùng SIMPLE.
+`BatchMapper` here is an illustrative project interface, not defined in the `SIMPLE`-based checkout example.
 
-Sau flush thành công, transaction vẫn có thể rollback nếu chưa commit. Nếu flush lỗi, những thành phần đã được driver xử lý trong lô cần được xem xét trong ngữ cảnh transaction và kết quả batch; không suy ra tính nguyên tử của toàn lô chỉ từ cách gọi Java.
+After a successful flush, the transaction can still roll back if not committed yet. If flush fails, items already processed by the driver in the batch must be examined within the transaction and batch result context; do not infer batch-wide atomicity purely from the Java calls.
 
-Giá trị trả ngay từ từng phương thức ghi trong chế độ BATCH không nên được dùng như số dòng cuối cùng mà database đã xác nhận theo mẫu service SIMPLE.
+Immediate return values from individual write calls in `BATCH` mode must not be used as final database-confirmed row counts as in the `SIMPLE` service pattern.
 
-Commit cũng có thể kích hoạt việc flush cần thiết. Nếu cần tách thời điểm xử lý kết quả lô và quyết định giao dịch, phải hiểu rõ API và hành vi của cấu hình dùng trong dự án.
+Commit may also trigger any pending flush. If you need to separate inspecting batch results from deciding transaction outcome, understand the exact API and behavior of your project's configuration.
 
-## 10. close là giải phóng tài nguyên, không phải commit mặc định
+## 10. `close` Releases Resources, Not Default Commit
 
-Cách viết:
+Writing:
 
 ```java
 try (SqlSession session = factory.openSession()) {
-    // Thực hiện các thao tác ghi.
+    // Perform write operations.
 }
 ```
 
-không tự thể hiện ý định commit khi thoát khối.
+does not express an intent to commit when exiting the block.
 
-Trong MyBatis thuần với JDBC transaction và các thao tác ghi được session theo dõi, đóng session còn thay đổi chưa được xác nhận sẽ đi qua cơ chế rollback tương ứng. Đây là lớp bảo vệ tài nguyên, không phải một cách diễn đạt “công việc thành công”.
+In standalone MyBatis with JDBC transactions and writes tracked by the session, closing a session with uncommitted changes passes through the corresponding rollback mechanism. This is a resource safety net, not a way to signify "work succeeded."
 
-Nếu DataSource dùng pool, đóng session thường dẫn tới trả kết nối về pool theo cơ chế quản lý tài nguyên. Không nên giữ session mở để chờ người dùng xác nhận hoặc để tránh mở lại kết nối.
+If the DataSource uses a pool, closing the session usually returns the connection to the pool per resource management rules. Do not hold sessions open waiting for user confirmation or to avoid reopening connections.
 
-Nếu commit đã thành công rồi bước close lỗi, ứng dụng không được suy ra rằng dữ liệu đã tự rollback. Cần phân biệt lỗi giao dịch trước commit với lỗi giải phóng tài nguyên sau commit.
+If commit succeeded and `close` subsequently fails, the application must not infer that data rolled back automatically. Distinguish pre-commit transaction errors from post-commit resource-cleanup errors.
 
-try-with-resources cũng có thể giữ lỗi đóng dưới dạng suppressed khi thân khối đã có lỗi chính. Đọc đầy đủ chuỗi ngoại lệ giúp biết mốc nào thực sự thất bại.
+Try-with-resources can also attach close errors as suppressed exceptions when the block body threw a primary error. Reading the full exception chain reveals which step actually failed.
 
-## 11. Commit có thể thất bại sau khi các câu lệnh đã chạy
+## 11. Commit Can Fail After Statements Have Executed
 
-Một transaction không hoàn tất chỉ vì mọi câu ghi đã trả kết quả. Commit còn có thể gặp:
+A transaction is not done merely because all write statements returned results. Commit can still encounter:
 
-- Mất kết nối hoặc lỗi mạng.
-- Lỗi ràng buộc được kiểm tra muộn theo cấu hình database.
-- Xung đột hoặc lỗi giao dịch chỉ được xác nhận tại cuối transaction.
-- Lỗi tài nguyên hoặc cơ chế transaction phía hạ tầng.
+- Connection drops or network failures.
+- Deferred constraint checks per database configuration.
+- Serialization/concurrency conflicts validated only at transaction end.
+- Infrastructure resource or transaction-manager failures.
 
-Phân loại cụ thể phụ thuộc database và cơ chế giao dịch. Không viết luồng nghiệp vụ với giả định rằng sau câu UPDATE cuối cùng thì `commit()` không còn khả năng lỗi.
+Exact classification depends on the database and transaction mechanism. Do not write business flows assuming `commit()` can no longer fail after the last `UPDATE`.
 
-### 11.1. Khi không biết commit đã được chấp nhận hay chưa
+### 11.1. When It Is Unknown Whether Commit Was Accepted
 
-Một tình huống quan trọng:
+A critical scenario:
 
 ```text
-Ứng dụng gửi yêu cầu commit
-    -> Database có thể đã commit
-    -> Kết nối mất trước khi ứng dụng nhận phản hồi
+Application sends commit request
+    -> Database may have committed
+    -> Connection drops before application receives response
 ```
 
-Ứng dụng nhận ngoại lệ nhưng trạng thái thật có thể chưa xác định ngay từ góc nhìn của nó. Gọi rollback trên connection đã lỗi không tự làm rõ mọi trường hợp đó, cũng không hoàn tác một commit đã thành công.
+The application receives an exception, yet the true state may be indeterminate from its viewpoint. Calling rollback on a broken connection neither clarifies every such case nor undoes a commit that already succeeded.
 
-Không tự động thử lại một thao tác tạo mới chỉ dựa trên việc có ngoại lệ. Nếu lần đầu đã commit, lần thử sau có thể tạo tác động trùng.
+Do not blindly retry a creation operation based solely on catching an exception. If the first attempt committed, retrying can produce duplicate effects.
 
-Các cách xử lý cần được thiết kế theo nghiệp vụ, chẳng hạn:
+Handling strategies must be designed for the business domain, such as:
 
-- Một mã thao tác duy nhất và ràng buộc duy nhất để nhận diện lần thử lại.
-- Quy trình đối chiếu kết quả bằng kết nối khỏe và nguồn dữ liệu phù hợp.
-- Trạng thái xử lý cho phép giải quyết kết quả chưa xác định.
+- A unique operation key and unique constraint to detect retries.
+- A reconciliation flow over a healthy connection against the proper data source.
+- Processing states allowing indeterminate outcomes to be resolved.
 
-ID duy nhất của đơn trong ví dụ là một yếu tố hỗ trợ nhận diện, nhưng riêng ràng buộc ID không phải toàn bộ một thiết kế idempotency. Cần xác nhận cùng ID có thật sự đại diện cùng yêu cầu và kết quả được trả lại như thế nào.
+A unique order ID in the example helps identification, though an ID constraint alone is not a complete idempotency design. Verify that the same ID genuinely represents the same request and determine what response should be returned.
 
-### 11.2. Commit thành công có giới hạn theo cấu hình hạ tầng
+### 11.2. Successful Commit Has Infrastructure-Bound Guarantees
 
-Commit trả thành công xác nhận transaction theo hợp đồng của hệ quản trị và cấu hình đang dùng. Các bảo đảm về ghi bền, đồng bộ replica và khả năng đọc từ nguồn khác còn phụ thuộc cấu hình database/hạ tầng.
+Commit returning success confirms the transaction per the database engine and configuration in use. Durability guarantees, replica synchronization, and visibility from other read sources still depend on database/infrastructure setup.
 
-Không suy ra rằng mọi hệ thống tích hợp hoặc cache ngoài database đã đổi trạng thái ngay ở cùng thời điểm.
+Do not assume every integrated system or cache outside the database changed state at the exact same instant.
 
-## 12. Tích hợp Spring Boot: ai thực hiện commit?
+## 12. Spring Boot Integration: Who Performs the Commit?
 
-Với MyBatis-Spring, Mapper được inject thường dùng session qua thành phần tích hợp. Service có thể khai báo giao dịch bằng cơ chế Spring:
+With MyBatis-Spring, injected Mappers normally share sessions via the integration layer. Services can declare transactions using Spring mechanisms:
 
 ```java
 @Transactional
@@ -466,90 +466,90 @@ public void placeOrder(PlaceOrderCommand command) {
 }
 ```
 
-Đoạn này là phương án service trong một ứng dụng Spring đã cấu hình Mapper, DataSource, transaction manager và cơ chế gọi qua proxy phù hợp. Cần kiểm tra đầu vào như ví dụ thuần; không tự tạo thêm session hoặc gọi commit/rollback trên template trong thân phương thức.
+This snippet is a service option in a Spring app configured with Mappers, a DataSource, a transaction manager, and proper proxy invocation. Validate inputs as in the standalone example; do not open extra sessions or call commit/rollback on templates inside the method body.
 
-Việc thân phương thức đi đến cuối không nhất thiết là mốc commit đã trả thành công. Commit do interceptor quản lý tại ranh giới giao dịch phù hợp, có thể diễn ra sau khi thân phương thức trả về. Nếu phương thức tham gia một transaction bên ngoài, quyết định commit cuối cùng còn nằm ở ranh giới ngoài đó.
+Reaching the end of the method body is not necessarily the moment commit succeeds. Commit is managed by the interceptor at the appropriate transaction boundary, which may run after the method returns. If the method participates in an outer transaction, final commit ownership resides at that outer boundary.
 
-Các điểm cần kiểm tra gồm:
+Points to verify:
 
-- Mapper dùng đúng DataSource mà transaction manager quản lý.
-- Cơ chế giao dịch thực sự được áp dụng, không bị bỏ qua do cách gọi hoặc cấu hình.
-- Chính sách rollback phù hợp với loại ngoại lệ; mặc định phổ biến của Spring không rollback mọi checked exception như mọi RuntimeException.
-- Không bắt lỗi rồi trả bình thường mà vô tình làm luồng giao dịch hiểu sai kết quả.
+- The Mapper uses the exact DataSource managed by the transaction manager.
+- Transaction interception actually applies rather than being bypassed by self-invocation or configuration.
+- Rollback policy fits the exception types; Spring's common default does not roll back all checked exceptions the way it does `RuntimeException`s.
+- Errors are not caught and swallowed in a way that misleads the transaction flow.
 
-Không dùng một dòng log “đã ghi đơn” trong thân service như bằng chứng transaction Spring đã commit.
+Do not treat a log line saying "order saved" inside the service method as proof the Spring transaction committed.
 
-## 13. Tác động bên ngoài database không tự rollback cùng giao dịch
+## 13. Side Effects Outside the Database Do Not Roll Back with the Transaction
 
-Nếu gửi email hoặc gọi dịch vụ ngoài sau khi INSERT trả 1 nhưng trước commit, tác động bên ngoài có thể xảy ra dù transaction sau đó rollback.
+If you send an email or call an external service after `INSERT` returns 1 but before commit, the external side effect may occur even if the transaction later rolls back.
 
-Ngược lại, nếu commit xong rồi gửi thông báo nhưng bước gửi lỗi, database vẫn đã có dữ liệu. Một giao dịch JDBC thông thường không làm cả hai phía thành một đơn vị nguyên tử.
+Conversely, if you commit first and then send a notification whose delivery fails, the database still holds the committed data. A regular JDBC transaction does not make both sides a single atomic unit.
 
-Với các luồng cần phát sự kiện đáng tin cậy, có thể cần cơ chế sau commit hoặc một thiết kế như transactional outbox tùy yêu cầu. Các cơ chế này phải có chính sách thử lại và xử lý trùng phù hợp; riêng việc chuyển lời gọi sang sau commit chưa giải quyết mọi lỗi phát sự kiện.
+For flows requiring reliable event emission, an after-commit hook or a pattern like transactional outbox may be needed depending on requirements. Those mechanisms require proper retry and deduplication policies; merely moving a call to post-commit does not solve every event-publishing failure.
 
-Điểm cần giữ trong phạm vi CRUD là phân biệt rõ:
+What to keep clear within CRUD scope is separating:
 
 ```text
-Kết quả câu SQL
-Kết quả transaction database
-Kết quả các tác động bên ngoài
+SQL statement result
+Database transaction result
+External side-effect results
 ```
 
-Ba kết quả liên quan nhưng không tự đồng nhất.
+These three outcomes are related, not automatically identical.
 
-## 14. Những điều kiện khiến suy luận rollback sai
+## 14. Conditions That Lead to Wrong Rollback Inferences
 
-| Giả định | Vì sao có thể sai? |
+| Assumption | Why It Can Be Wrong |
 | --- | --- |
-| Có try-with-resources thì lệnh trước được hoàn tác khi lệnh sau lỗi | Auto-commit hoặc transaction khác có thể đã xác nhận lệnh trước |
-| Hai Mapper luôn cùng một transaction | Chúng có thể dùng các session, factory hoặc nguồn dữ liệu khác nhau |
-| Một transaction JDBC bao trùm mọi thao tác database | Một số DDL hoặc loại bảng/hệ quản trị có hành vi khác |
-| Bắt được ngoại lệ nghĩa là database chắc chắn chưa commit | Có thể mất phản hồi sau khi commit được chấp nhận |
-| Đọc thấy thay đổi trong session nghĩa là đã commit | Transaction có thể đọc thấy thay đổi của chính nó |
-| Flush thành công nghĩa là transaction xong | Flush thực thi lệnh; commit xác nhận giao dịch |
-| Có khóa sinh tự động nghĩa là bản ghi còn tồn tại | ID có thể đã được gán trước rollback |
+| Try-with-resources undoes the first statement when the second fails | Auto-commit or another transaction may have already finalized the first |
+| Two Mappers always share one transaction | They may use different sessions, factories, or data sources |
+| One JDBC transaction wraps every database operation | Certain DDL or table/engine types behave differently |
+| Catching an exception proves the DB definitely did not commit | Response may have been lost after commit was accepted |
+| Reading changes in the session proves commit | A transaction can see its own uncommitted changes |
+| Successful flush means the transaction is done | Flush executes statements; commit finalizes the transaction |
+| Having an auto-generated key means the record still exists | The ID may have been assigned before a rollback |
 
-Cache không thay thế commit. TypeHandler chuyển đổi giá trị, không quyết định tính nguyên tử. ResultMap nhận dữ liệu, không xác nhận giao dịch thành công.
+Caching does not replace commit. `TypeHandler` converts values; it does not decide atomicity. `ResultMap` maps read results; it does not confirm transaction success.
 
-## 15. Kiểm chứng bằng hành vi dữ liệu
+## 15. Verifying via Data Behavior
 
-Với ví dụ checkout, nên chuẩn bị dữ liệu tồn kho và các ID đơn xác định trước để kiểm tra:
+With the checkout example, prepare deterministic inventory data and order IDs to test:
 
-| Tình huống | Điều mong đợi |
+| Scenario | Expected Behavior |
 | --- | --- |
-| Đủ hàng, commit thành công | Có đơn và tồn kho giảm đúng số lượng |
-| Không đủ hàng | Không có đơn mới sau rollback; tồn kho giữ nguyên |
-| INSERT lỗi do ràng buộc | Không thực hiện thành công toàn bộ nghiệp vụ |
-| Lỗi ứng dụng sau hai câu ghi nhưng trước commit | Cả hai thay đổi được rollback theo transaction đã thiết kế |
-| Đọc trong chính session trước commit | Có thể thấy trạng thái chưa xác nhận; không dùng làm bằng chứng commit |
-| Đọc phù hợp sau commit | Quan sát được kết quả đã xác nhận trên nguồn dữ liệu mục tiêu |
-| BATCH flush rồi rollback | Các thay đổi chưa commit không được giữ lại theo cơ chế giao dịch tương ứng |
-| Hai thao tác vô tình dùng auto-commit | Phép kiểm tra làm lộ khả năng còn đơn khi giữ tồn kho thất bại |
+| Sufficient stock, commit succeeds | Order exists and inventory decreased by exact quantity |
+| Insufficient stock | No new order after rollback; inventory unchanged |
+| `INSERT` fails constraint | Whole business operation fails cleanly |
+| App error after two writes before commit | Both changes roll back per designed transaction |
+| Read in same session before commit | Can see uncommitted state; do not use as proof of commit |
+| Appropriate read after commit | Confirmed results visible on target data source |
+| `BATCH` flush then rollback | Uncommitted changes are not retained per transaction mechanism |
+| Two operations accidentally using auto-commit | Test exposes leftover order when inventory reservation fails |
 
-Để kiểm chứng commit thực, cần tránh một khung kiểm thử tự bao toàn bộ bài kiểm tra trong transaction rồi rollback cuối cùng mà người viết lại tưởng service đã commit riêng. Phải biết ai sở hữu transaction và thời điểm nó kết thúc.
+To verify real commits, avoid test frameworks wrapping the entire test in a transaction that rolls back at the end while the author thinks the service committed independently. Know who owns the transaction and when it ends.
 
-Các thử nghiệm lỗi kết nối lúc commit cần môi trường và công cụ phù hợp; không thể suy ra đầy đủ bằng một mock Mapper chỉ trả số 1.
+Testing connection drops at commit time requires suitable tooling/environment; you cannot derive those insights from a mock Mapper returning 1.
 
-Những tình huống trên là hướng dẫn kiểm chứng trong dự án, không phải xác nhận rằng các đoạn mã trong bài đã được chạy ở môi trường hiện tại.
+These scenarios are verification guidelines for your project, not confirmation that the lesson's snippets were executed in the current environment.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-1. INSERT trả 1 có chứng minh bản ghi đã commit không?
-2. Vì sao tạo đơn thành công vẫn có thể phải rollback khi giữ tồn kho trả 0?
-3. try-with-resources có tự gọi commit khi thân khối thành công không?
-4. Flush batch và commit khác nhau ở đâu?
-5. ID được gán vào đối tượng có còn là bằng chứng tồn tại sau rollback không?
-6. Khi commit ném ngoại lệ do mất kết nối, có luôn an toàn để chạy lại thao tác tạo mới không?
-7. Trong Spring, thân phương thức @Transactional kết thúc có luôn là commit cuối cùng của transaction không?
+1. Does `INSERT` returning 1 prove the record has committed?
+2. Why might a successful order creation still have to roll back when inventory reservation returns 0?
+3. Does try-with-resources automatically call `commit` when the block body finishes cleanly?
+4. How do batch flush and commit differ?
+5. Is an ID assigned onto an object still proof of existence after rollback?
+6. When commit throws an exception due to connection loss, is it always safe to retry the creation operation?
+7. In Spring, does reaching the end of a `@Transactional` method body always mean the final transaction commit occurred?
 
-**Gợi ý trả lời:**
+**Answer Hints:**
 
-1. Không. Nó phản ánh kết quả câu lệnh trong ngữ cảnh thực thi tương ứng; commit là mốc khác.
-2. Nghiệp vụ yêu cầu hai thay đổi nguyên tử trong cùng transaction, nên đơn không được giữ nếu thiếu hàng.
-3. Không. Nó đóng tài nguyên; quyết định commit cần được quản lý riêng.
-4. Flush đưa lô lệnh tới giai đoạn thực thi phù hợp, còn commit xác nhận giao dịch.
-5. Không. Đối tượng Java có thể giữ ID dù bản ghi đã bị hoàn tác.
-6. Không. Có thể đã commit nhưng mất phản hồi; cần nhận diện thao tác và xử lý kết quả chưa xác định.
-7. Không. Commit phụ thuộc interceptor và ranh giới thực tế, đặc biệt khi đang tham gia một transaction bên ngoài.
+1. No. It reflects the statement's outcome in the corresponding execution context; commit is a separate checkpoint.
+2. Business rules require both changes to be atomic in the same transaction, so the order must not remain if stock is insufficient.
+3. No. It closes resources; commit decisions must be managed explicitly.
+4. Flush drives queued statements to the execution stage; commit finalizes the transaction.
+5. No. The Java object can retain the ID even though the record was rolled back.
+6. No. It may have committed before the response was lost; identify operations and handle indeterminate outcomes.
+7. No. Commit depends on interceptors and actual boundaries, especially when participating in an outer transaction.
 
-Một thao tác ghi chỉ được đánh giá đúng khi bạn chỉ ra được **câu lệnh nào đã thực thi, các câu lệnh nào thuộc cùng transaction, ai xác nhận commit và kết quả được kiểm chứng ở đâu**. Sự phân biệt này giúp tránh báo thành công quá sớm và giữ hành vi CRUD nhất quán khi ứng dụng gặp lỗi.
+A write operation is evaluated properly only when you can point to **which statement executed, which statements share a transaction, who confirmed commit, and where the outcome was verified**. Making this distinction prevents premature success reporting and keeps CRUD behavior consistent when errors strike.

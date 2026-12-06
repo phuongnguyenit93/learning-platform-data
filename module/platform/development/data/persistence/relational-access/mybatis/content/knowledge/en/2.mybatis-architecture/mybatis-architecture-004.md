@@ -1,83 +1,83 @@
-# SqlSession và ranh giới một lần làm việc với dữ liệu
+# SqlSession and the Boundary of a Single Unit of Data Work
 
-## 1. Vì sao cần xác định ranh giới một lần làm việc?
+## 1. Why Define the Boundary of a Single Unit of Work?
 
-Một yêu cầu nghiệp vụ thường cần nhiều câu SQL: đọc trạng thái hiện tại, kiểm tra điều kiện, cập nhật một bản ghi rồi ghi thêm bản ghi liên quan. Nếu mỗi thao tác diễn ra trong một phiên và giao dịch riêng, ứng dụng có thể lưu được một nửa công việc rồi thất bại ở nửa còn lại.
+A business request often requires multiple SQL statements: reading current state, checking conditions, updating one record, and then inserting a related record. If each operation takes place in its own session and transaction, the application may persist half the work and fail on the other half.
 
-Trong chương **Kiến trúc** của module **MYBATIS**, `SqlSession` là điểm nối giữa mã Java và hoạt động truy cập dữ liệu của MyBatis. Thông qua phiên, ứng dụng lấy Mapper, thực thi SQL, quản lý giao dịch trong cách dùng thuần MyBatis và kết thúc việc sử dụng tài nguyên.
+In the **Architecture** chapter of the **MYBATIS** module, `SqlSession` is the bridge between Java code and MyBatis data access activity. Through the session, the application retrieves Mappers, executes SQL, manages transactions in standalone MyBatis usage, and finishes using resources.
 
-MyBatis cho phép chủ động viết SQL, đồng thời ánh xạ tham số và kết quả về đối tượng Java một cách nhất quán. `SqlSession` bổ sung ranh giới thực thi cho những câu SQL đó: chúng được gọi trong phiên nào, chia sẻ trạng thái nào, thuộc giao dịch nào và kết thúc vào lúc nào.
+MyBatis allows writing SQL explicitly while mapping parameters and results to Java objects consistently. `SqlSession` adds an execution boundary for those SQL statements: which session they are called in, what state they share, which transaction they belong to, and when they end.
 
-Một **đơn vị công việc** là nhóm thao tác mà ứng dụng muốn xử lý như một lần làm việc có ý nghĩa. Ví dụ:
+A **unit of work** is a group of operations that the application wants to handle as one meaningful piece of work. For example:
 
-- Tra cứu một tài khoản để hiển thị chi tiết.
-- Chuyển tiền giữa hai tài khoản.
-- Tạo đơn hàng cùng các dòng hàng.
-- Xử lý một phần dữ liệu nhập theo một giao dịch batch.
+- Looking up an account to display details.
+- Transferring funds between two accounts.
+- Creating an order along with its line items.
+- Processing a chunk of imported data within one batch transaction.
 
-Đơn vị công việc do nghiệp vụ và yêu cầu nhất quán quyết định. Không thể chỉ đếm số phương thức Mapper hoặc số câu SQL để suy ra ranh giới giao dịch.
+The unit of work is determined by business logic and consistency requirements. You cannot simply count Mapper methods or SQL statements to deduce transaction boundaries.
 
-## 2. SqlSession nằm ở đâu trong kiến trúc?
+## 2. Where Does SqlSession Sit in the Architecture?
 
 ```mermaid
 flowchart TD
-    A[Service xác định đơn vị công việc] --> B[SqlSessionFactory]
-    B --> C[Mở SqlSession]
-    C --> D[Lấy Mapper gắn với phiên]
+    A[Service defines unit of work] --> B[SqlSessionFactory]
+    B --> C[Open SqlSession]
+    C --> D[Get Mapper bound to session]
     D --> E[Executor]
-    E --> F[JDBC Connection và giao dịch]
-    F --> G[Cơ sở dữ liệu]
-    C -. dùng cấu hình chung .-> H[Configuration]
-    A --> I[Thành công: commit khi cần]
-    A --> J[Lỗi: rollback]
-    I --> K[Đóng phiên]
+    E --> F[JDBC Connection and transaction]
+    F --> G[Database]
+    C -. uses shared configuration .-> H[Configuration]
+    A --> I[Success: commit when needed]
+    A --> J[Error: rollback]
+    I --> K[Close session]
     J --> K
 ```
 
-Trong cách dùng MyBatis thuần, `SqlSessionFactory` được tạo sẵn và dùng lại. Mỗi đơn vị công việc mở một `SqlSession` thích hợp, lấy Mapper từ phiên đó, thực hiện thao tác rồi đóng phiên.
+In standalone MyBatis usage, `SqlSessionFactory` is pre-built and reused. Each unit of work opens an appropriate `SqlSession`, obtains Mappers from that session, performs operations, and closes the session.
 
-| Thành phần | Vai trò | Phạm vi dùng thông thường |
+| Component | Role | Typical Usage Scope |
 | --- | --- | --- |
-| `Configuration` | Thiết lập và siêu dữ liệu của MyBatis | Dùng chung cùng factory |
-| `SqlSessionFactory` | Tạo phiên theo cấu hình | Dùng chung, thường tồn tại lâu dài |
-| `SqlSession` | API thực thi và trạng thái của một lần làm việc | Ngắn hạn, không chia sẻ đồng thời giữa các luồng |
-| Mapper proxy lấy từ phiên | Chuyển phương thức Java thành lời gọi MyBatis | Gắn với phiên đã tạo proxy |
-| `Executor` | Điều phối truy vấn, cập nhật, cache cục bộ và batch | Gắn với phiên trong cách dùng thông thường |
-| JDBC `Connection` | Kênh giao tiếp với cơ sở dữ liệu | Được quản lý theo phiên/giao dịch và cách tích hợp |
+| `Configuration` | MyBatis settings and metadata | Shared alongside the factory |
+| `SqlSessionFactory` | Creates sessions according to configuration | Shared, usually long-lived |
+| `SqlSession` | Execution API and state for one unit of work | Short-lived, not shared concurrently across threads |
+| Mapper proxy obtained from session | Turns Java methods into MyBatis calls | Bound to the session that created the proxy |
+| `Executor` | Coordinates queries, updates, local cache, and batching | Bound to the session in typical usage |
+| JDBC `Connection` | Communication channel with the database | Managed per session/transaction and integration style |
 
-`SqlSession` có thể lấy kết nối khi thực sự cần truy cập cơ sở dữ liệu, tùy cách triển khai và tích hợp. Vì vậy, không nên hiểu mọi lời gọi `openSession()` đều ngay lập tức thực hiện một vòng kết nối mạng.
+`SqlSession` may acquire a connection only when it actually needs to access the database, depending on the implementation and integration. Therefore, every `openSession()` call should not be assumed to immediately perform a network round-trip.
 
-## 3. Một phiên cung cấp những khả năng nào?
+## 3. What Capabilities Does a Session Provide?
 
-Các nhóm API quan trọng của `SqlSession` gồm:
+Important API groups on `SqlSession` include:
 
-| Nhóm | Ví dụ | Ý nghĩa |
+| Group | Examples | Meaning |
 | --- | --- | --- |
-| Truy vấn | `selectOne`, `selectList`, `selectCursor` | Lấy kết quả theo statement đã đăng ký |
-| Thay đổi dữ liệu | `insert`, `update`, `delete` | Gửi thao tác ghi qua MyBatis |
-| Mapper | `getMapper(AccountMapper.class)` | Lấy proxy dùng phiên hiện tại |
-| Giao dịch | `commit`, `rollback` | Hoàn tất hoặc hủy giao dịch khi phiên do ứng dụng quản lý |
-| Batch | `flushStatements` | Đẩy các lệnh batch đang chờ xuống JDBC |
-| Cache cục bộ | `clearCache` | Xóa dữ liệu cache cục bộ của phiên |
-| Vòng đời | `close` | Kết thúc phiên và giải phóng tài nguyên theo cơ chế tích hợp |
+| Querying | `selectOne`, `selectList`, `selectCursor` | Retrieves results by registered statement |
+| Data modification | `insert`, `update`, `delete` | Sends write operations through MyBatis |
+| Mapper | `getMapper(AccountMapper.class)` | Obtains a proxy using the current session |
+| Transaction | `commit`, `rollback` | Completes or aborts the transaction when session is managed by the application |
+| Batch | `flushStatements` | Pushes pending batch statements down to JDBC |
+| Local cache | `clearCache` | Clears the session's local cache data |
+| Lifecycle | `close` | Ends the session and releases resources per integration mechanism |
 
-Trong mã nghiệp vụ, dùng Mapper interface thường giúp tên phương thức và kiểu dữ liệu rõ ràng hơn việc rải các chuỗi statement ID. Hai cách vẫn đi qua phiên và cùng chịu các quy tắc vòng đời của phiên đó.
+In business code, using Mapper interfaces usually makes method names and data types clearer than scattering statement ID strings. Both approaches still go through the session and are subject to the same session lifecycle rules.
 
-Không nên lấy `Connection` từ phiên rồi tự quản lý commit, rollback hoặc close ở tầng khác khi MyBatis đang quản lý giao dịch. Việc có thể truy cập kết nối không có nghĩa nên chia quyền sở hữu tài nguyên cho nhiều nơi.
+Do not obtain a `Connection` from the session and manually manage commit, rollback, or close in another layer while MyBatis is managing the transaction. Being able to access the connection does not mean resource ownership should be split across multiple places.
 
-## 4. Vòng đời thông thường của một SqlSession
+## 4. Typical Lifecycle of a SqlSession
 
-Một vòng đời trong MyBatis thuần gồm:
+A lifecycle in standalone MyBatis includes:
 
-1. Mở phiên từ factory đã được dựng.
-2. Lấy Mapper hoặc gọi trực tiếp API của phiên.
-3. Thực hiện các thao tác của đơn vị công việc.
-4. Commit khi công việc ghi dữ liệu thành công; rollback khi cần hủy.
-5. Đóng phiên trong mọi đường đi, kể cả khi có ngoại lệ.
+1. Open a session from the built factory.
+2. Get a Mapper or call the session API directly.
+3. Perform the operations of the unit of work.
+4. Commit when write work succeeds; rollback when cancellation is needed.
+5. Close the session on every path, including when exceptions occur.
 
-### 4.1. Ví dụ chỉ đọc
+### 4.1. Read-Only Example
 
-Đoạn mã sau giả định `factory` đã được khởi tạo và `AccountMapper` đã được đăng ký:
+The following snippet assumes `factory` is initialized and `AccountMapper` is registered:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -87,19 +87,19 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Ví dụ này dùng một truy vấn thông thường, trả về đối tượng đã được nạp đầy đủ. `try-with-resources` bảo đảm gọi `close()` khi ra khỏi khối lệnh.
+This example runs a regular query, returning a fully loaded object. `try-with-resources` ensures `close()` is called upon exiting the block.
 
-Không nhất thiết phải gọi `commit()` sau mọi truy vấn chỉ đọc thông thường. Tuy vậy, truy vấn có khóa như `SELECT ... FOR UPDATE`, truy vấn có tác dụng thay đổi dữ liệu hoặc kết quả được đọc dần cần được thiết kế vòng đời riêng, thay vì áp dụng máy móc mẫu tra cứu đơn giản này.
+Calling `commit()` after every regular read-only query is not strictly necessary. However, locking queries such as `SELECT ... FOR UPDATE`, queries with data-modifying side effects, or incrementally read results must have their lifecycles designed separately rather than mechanically applying this simple lookup pattern.
 
-### 4.2. Ví dụ ghi dữ liệu
+### 4.2. Write Example
 
 ```java
 try (SqlSession session = factory.openSession(false)) {
     try {
         AccountMapper mapper = session.getMapper(AccountMapper.class);
-        int changed = mapper.rename(42L, "Tên mới");
+        int changed = mapper.rename(42L, "New name");
         if (changed != 1) {
-            throw new IllegalStateException("Không cập nhật được đúng một tài khoản");
+            throw new IllegalStateException("Failed to update exactly one account");
         }
         session.commit();
     } catch (RuntimeException failure) {
@@ -113,73 +113,73 @@ try (SqlSession session = factory.openSession(false)) {
 }
 ```
 
-`openSession(false)` yêu cầu phiên không dùng auto-commit trong cách mở phiên thuần này. Ví dụ bắt lỗi lúc thực thi hoặc commit, cố gắng rollback rồi truyền lỗi ra ngoài. Nếu rollback cũng lỗi, ngoại lệ ban đầu vẫn được giữ làm nguyên nhân chính.
+`openSession(false)` requests a session without auto-commit in this standalone session-opening style. The example catches errors during execution or commit, attempts a rollback, and propagates the error outward. If rollback also fails, the original exception is preserved as the primary cause.
 
-`close()` bảo đảm kết thúc sử dụng phiên; `commit()` thể hiện quyết định chấp nhận thay đổi. Hai thao tác có vai trò khác nhau và không thay thế cho nhau.
+`close()` ensures ending session usage; `commit()` expresses the decision to accept changes. The two operations have different roles and do not substitute for one another.
 
-## 5. SqlSession và giao dịch: liên quan nhưng không đồng nhất
+## 5. SqlSession and Transactions: Related but Not Identical
 
-Trong cách dùng MyBatis thuần với giao dịch JDBC, một phiên thường cung cấp ranh giới thuận tiện để thực hiện một giao dịch. Tuy nhiên, hai khái niệm không có quan hệ đồng nhất trong mọi tình huống:
+In standalone MyBatis usage with JDBC transactions, a session usually provides a convenient boundary for executing a transaction. However, the two concepts are not identical in all situations:
 
-- Một phiên có thể chạy nhiều câu SQL trong cùng giao dịch.
-- Một phiên auto-commit không gom nhiều thao tác ghi thành một giao dịch nguyên tử.
-- Sau commit hoặc rollback, một phiên vẫn có thể tiếp tục được dùng, dù cách tổ chức này dễ làm ranh giới nghiệp vụ khó nhìn hơn.
-- Khi Spring quản lý giao dịch, ranh giới giao dịch được xác định bởi cơ chế transaction của Spring và phạm vi được cấu hình.
+- One session can execute multiple SQL statements within the same transaction.
+- An auto-commit session does not group multiple write operations into an atomic transaction.
+- After commit or rollback, a session can still continue to be used, though that organization can make business boundaries harder to see.
+- When Spring manages transactions, transaction boundaries are determined by Spring's transaction mechanism and configured scope.
 
-Một quy ước dễ kiểm soát cho MyBatis thuần là **mỗi đơn vị công việc dùng một phiên ngắn hạn và một giao dịch được kết thúc rõ ràng**.
+A manageable convention for standalone MyBatis is **one short-lived session and one explicitly ended transaction per unit of work**.
 
-### 5.1. Mặc định của openSession
+### 5.1. Default Behavior of openSession
 
-Trong cách dùng thông thường của `SqlSessionFactory` mặc định:
+In typical usage of the default `SqlSessionFactory`:
 
 ```java
 SqlSession session = factory.openSession();
 ```
 
-Phiên được mở với auto-commit tắt. Điều này không đồng nghĩa mọi thay đổi sẽ được commit khi đóng phiên.
+The session is opened with auto-commit disabled. This does not mean changes will be committed when the session closes.
 
-Ngược lại:
+Conversely:
 
 ```java
 SqlSession session = factory.openSession(true);
 ```
 
-Yêu cầu auto-commit cho phiên. Với kết nối JDBC hoạt động ở chế độ này, các câu lệnh được hoàn tất theo quy tắc auto-commit của JDBC và cơ sở dữ liệu. Nếu câu lệnh đầu đã commit, một `rollback()` sau khi câu lệnh thứ hai lỗi không thể thu hồi thay đổi đã được commit trước đó.
+Requests auto-commit for the session. With a JDBC connection operating in this mode, statements are finalized according to JDBC and database auto-commit rules. If the first statement already committed, a `rollback()` after the second statement fails cannot undo the previously committed change.
 
-Ví dụ chuyển tiền gồm trừ tiền và cộng tiền cần một giao dịch chung. Mở auto-commit để “khỏi quên gọi commit” sẽ phá vỡ yêu cầu nguyên tử của nghiệp vụ đó.
+A funds transfer example involving debit and credit requires a shared transaction. Enabling auto-commit to "avoid forgetting to call commit" breaks the atomicity requirement of that business operation.
 
-### 5.2. Commit không khẳng định logic nghiệp vụ đúng
+### 5.2. Commit Does Not Confirm Business Logic Is Correct
 
-Commit thành công cho biết giao dịch đã được chấp nhận theo cơ chế của hệ thống dữ liệu. Nó không chứng minh rằng:
+A successful commit indicates the transaction was accepted according to the data system's mechanism. It does not prove that:
 
-- `WHERE` chọn đúng bản ghi mong muốn.
-- Số dòng bị thay đổi đúng như dự kiến.
-- Ứng dụng đã kiểm tra đủ điều kiện nghiệp vụ.
-- Giao dịch trên cơ sở dữ liệu khác cũng thành công.
-- Email hoặc thông báo gửi ra ngoài được đồng bộ với dữ liệu.
+- `WHERE` selected the intended records.
+- The number of affected rows matched expectations.
+- The application checked all business preconditions.
+- A transaction on another database also succeeded.
+- Outbound emails or notifications stayed synchronized with the data.
 
-Ứng dụng vẫn cần kiểm tra số dòng cập nhật, điều kiện cạnh tranh và các bất biến của dữ liệu.
+The application still needs to check updated row counts, race conditions, and data invariants.
 
-### 5.3. Lỗi khi commit có thể để lại kết quả chưa xác định
+### 5.3. Errors During Commit Can Leave an Undetermined Outcome
 
-Nếu lỗi xảy ra do mất kết nối đúng lúc commit, phía ứng dụng có thể chưa biết cơ sở dữ liệu đã commit hay chưa. Gọi rollback là bước dọn dẹp hợp lý khi kết nối còn cho phép, nhưng không phải bằng chứng chắc chắn rằng giao dịch trước đó chưa được ghi nhận.
+If an error occurs due to connection loss right at commit time, the application side may not know whether the database committed or not. Calling rollback is a reasonable cleanup step if the connection still allows it, but it is not definitive proof that the preceding transaction was not recorded.
 
-Với nghiệp vụ cần retry như chuyển tiền hoặc tạo đơn, thiết kế phải có định danh nghiệp vụ và cơ chế chống thực hiện lặp phù hợp. Không tự chạy lại toàn bộ công việc chỉ vì nhận một lỗi kết nối mà chưa xác định được tính an toàn của retry.
+For operations needing retries such as transfers or order creation, the design must include business identifiers and appropriate idempotency protection against duplicate execution. Do not blindly re-run the entire task just because a connection error occurred without determining retry safety.
 
-## 6. Ví dụ đầy đủ: chuyển tiền trong một đơn vị công việc
+## 6. Complete Example: Funds Transfer in One Unit of Work
 
-### 6.1. Yêu cầu nghiệp vụ và giả định
+### 6.1. Business Requirements and Assumptions
 
-Cần chuyển một khoản tiền dương từ tài khoản nguồn sang tài khoản đích:
+A positive amount must be transferred from a source account to a destination account:
 
-- Hai tài khoản phải khác nhau và cùng tồn tại.
-- Tài khoản nguồn phải đủ số dư.
-- Trừ tiền và cộng tiền phải cùng thành công hoặc cùng bị hủy.
-- Các giao dịch cạnh tranh phải được xử lý để tránh cùng sử dụng một số dư cũ.
+- The two accounts must be distinct and both must exist.
+- The source account must have sufficient balance.
+- Debit and credit must either both succeed or both be canceled.
+- Concurrent transactions must be handled to avoid using stale balances simultaneously.
 
-Ví dụ dùng PostgreSQL và giả định `SqlSessionFactory` đã được cấu hình với `DataSource`, transaction factory JDBC và Mapper bên dưới. Bài học tập trung vào ranh giới phiên; đây chưa phải toàn bộ thiết kế của một hệ thống thanh toán.
+The example uses PostgreSQL and assumes `SqlSessionFactory` is configured with a `DataSource`, JDBC transaction factory, and the Mapper below. The lesson focuses on session boundaries; this is not yet the complete design of a payment system.
 
-Schema tối giản:
+Minimal schema:
 
 ```sql
 CREATE TABLE account (
@@ -192,7 +192,7 @@ INSERT INTO account (id, balance)
 VALUES (1, 1000.00), (2, 200.00);
 ```
 
-### 6.2. Mapper interface
+### 6.2. Mapper Interface
 
 ```java
 package com.example.persistence;
@@ -215,7 +215,7 @@ public interface AccountTransferMapper {
 }
 ```
 
-XML Mapper, được ứng dụng đăng ký khi dựng factory:
+XML Mapper, registered by the application when building the factory:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" ?>
@@ -245,9 +245,9 @@ XML Mapper, được ứng dụng đăng ký khi dựng factory:
 </mapper>
 ```
 
-`FOR UPDATE` giữ khóa hàng theo giao dịch của PostgreSQL. Nếu dùng hệ quản trị khác, phải chọn cơ chế khóa và kiểm tra cú pháp tương ứng. Cột `balance` là `NOT NULL`, nên kết quả `null` từ `lockBalance` có thể được dùng trong ví dụ để nhận biết không có hàng tương ứng.
+`FOR UPDATE` holds row locks for the duration of the PostgreSQL transaction. When using another DBMS, choose the corresponding locking mechanism and verify syntax. The `balance` column is `NOT NULL`, so a `null` result from `lockBalance` can be used in the example to detect that no matching row exists.
 
-### 6.3. Service sở hữu phiên và quyết định commit
+### 6.3. Service Owning the Session and Commit Decision
 
 ```java
 package com.example.service;
@@ -269,11 +269,11 @@ public final class TransferService {
     public void transfer(long fromId, long toId, BigDecimal amount) {
         Objects.requireNonNull(amount, "amount");
         if (fromId == toId) {
-            throw new IllegalArgumentException("Hai tài khoản phải khác nhau");
+            throw new IllegalArgumentException("The two accounts must be distinct");
         }
         if (amount.signum() <= 0
                 || amount.stripTrailingZeros().scale() > 2) {
-            throw new IllegalArgumentException("Số tiền phải dương, tối đa hai chữ số thập phân");
+            throw new IllegalArgumentException("Amount must be positive with at most two decimal places");
         }
 
         try (SqlSession session = factory.openSession(ExecutorType.SIMPLE, false)) {
@@ -287,20 +287,20 @@ public final class TransferService {
                 BigDecimal secondBalance = mapper.lockBalance(secondId);
 
                 if (firstBalance == null || secondBalance == null) {
-                    throw new IllegalStateException("Không tìm thấy đủ hai tài khoản");
+                    throw new IllegalStateException("Both accounts could not be found");
                 }
 
                 BigDecimal sourceBalance =
                     fromId == firstId ? firstBalance : secondBalance;
                 if (sourceBalance.compareTo(amount) < 0) {
-                    throw new IllegalStateException("Số dư không đủ");
+                    throw new IllegalStateException("Insufficient balance");
                 }
 
                 if (mapper.debit(fromId, amount) != 1) {
-                    throw new IllegalStateException("Trừ tiền không thành công");
+                    throw new IllegalStateException("Debit did not succeed");
                 }
                 if (mapper.credit(toId, amount) != 1) {
-                    throw new IllegalStateException("Cộng tiền không thành công");
+                    throw new IllegalStateException("Credit did not succeed");
                 }
 
                 session.commit();
@@ -317,37 +317,37 @@ public final class TransferService {
 }
 ```
 
-Service cố ý dùng `ExecutorType.SIMPLE` để số dòng trả về sau từng lệnh cập nhật có ý nghĩa trực tiếp trong đoạn kiểm tra này. Không chuyển sang `BATCH` rồi giữ nguyên cách diễn giải giá trị trả về của từng lần gọi Mapper.
+The service intentionally uses `ExecutorType.SIMPLE` so that the row counts returned after each update statement carry direct meaning in this check. Do not switch to `BATCH` and keep interpreting the return value of each individual Mapper call the same way.
 
-Hai hàng được khóa theo thứ tự ID tăng dần. Nếu các luồng đều tuân thủ cùng thứ tự, cách này giảm nguy cơ deadlock do khóa hai tài khoản theo chiều ngược nhau. Nó không loại bỏ mọi deadlock của cả hệ thống, vì còn có thể tồn tại các giao dịch và tài nguyên khác.
+The two rows are locked in ascending ID order. If all threads follow the same order, this reduces the risk of deadlocks from locking two accounts in opposite directions. It does not eliminate every deadlock across the entire system, since other transactions and resources may also exist.
 
-Để luồng khóa này không bị thay thế bởi một kết quả cache cấp hai trước đó, Mapper giao dịch này không khai báo `<cache>` hoặc `<cache-ref>` trong ví dụ. Nếu áp dụng cache trong ứng dụng thật, các truy vấn dùng để khóa và quyết định cập nhật cần được xem xét riêng.
+So that this locking flow is not replaced by a prior second-level cache result, this transactional Mapper does not declare `<cache>` or `<cache-ref>` in the example. If caching is applied in a real application, queries used for locking and update decisions must be examined separately.
 
-### 6.4. Điều gì xảy ra trên hai đường đi?
+### 6.4. What Happens on Both Paths?
 
-Khi chuyển `100.00` từ tài khoản `1` sang `2` thành công, số dư thành `900.00` và `300.00` sau commit.
+When transferring `100.00` from account `1` to `2` succeeds, the balances become `900.00` and `300.00` after commit.
 
-Nếu lệnh cộng tiền thất bại sau khi lệnh trừ tiền đã chạy, ngoại lệ đi tới nhánh rollback. Với giao dịch JDBC và các bảng hỗ trợ giao dịch như trong giả định, cả thay đổi trừ tiền chưa commit cũng bị hủy.
+If the credit statement fails after the debit statement has already run, the exception reaches the rollback branch. With JDBC transactions and transaction-supporting tables as assumed, the uncommitted debit change is also reverted.
 
-Điểm tạo nên tính nguyên tử không phải hai phương thức Java nằm cạnh nhau. Cả hai Mapper call phải sử dụng phiên và giao dịch chung, sau đó chỉ commit khi toàn bộ đơn vị công việc thành công.
+What creates atomicity is not two Java methods sitting next to each other. Both Mapper calls must use a shared session and transaction, and then commit only when the entire unit of work succeeds.
 
-## 7. Đặt ranh giới phiên ở tầng nào?
+## 7. At Which Layer Should Session Boundaries Be Placed?
 
-Với MyBatis thuần, tầng điều phối nghiệp vụ thường phù hợp để sở hữu phiên vì tầng này biết một công việc bao gồm những thao tác nào.
+With standalone MyBatis, the business coordination layer is usually appropriate for owning the session because this layer knows which operations make up a task.
 
-Một cách tổ chức là:
+One way to organize this is:
 
 ```text
-Service mở phiên
-  ├─ Mapper tài khoản dùng phiên đó
-  ├─ Mapper lịch sử dùng phiên đó
-  └─ Service quyết định commit hoặc rollback
-Service đóng phiên
+Service opens session
+  ├─ Account Mapper uses that session
+  ├─ History Mapper uses that session
+  └─ Service decides commit or rollback
+Service closes session
 ```
 
-Không nhất thiết mỗi Mapper phải có một phiên riêng. Có thể lấy nhiều Mapper từ cùng `SqlSession` để chúng cùng tham gia một giao dịch.
+Every Mapper does not need its own separate session. Multiple Mappers can be obtained from the same `SqlSession` so they participate together in one transaction.
 
-### Cách tổ chức làm vỡ tính nguyên tử
+### Organization That Breaks Atomicity
 
 ```java
 void debitInOwnSession(long id, BigDecimal amount) {
@@ -363,16 +363,16 @@ void creditInOwnSession(long id, BigDecimal amount) {
 }
 ```
 
-Nếu một service gọi hai hàm này liên tiếp, tiền có thể bị trừ và commit trước khi bước cộng tiền thất bại. Hai hàm cùng nằm trong một request HTTP không khiến chúng tự động dùng chung giao dịch.
+If a service calls these two functions consecutively, funds may be debited and committed before the credit step fails. Two functions executing within the same HTTP request does not make them automatically share a transaction.
 
-Một cách tổ chức khác cũng cần tránh là helper tự gọi `commit()` trên phiên mà service truyền xuống. Helper đó có thể chấp nhận cả những thay đổi khác trong cùng phiên trước khi service hoàn tất nghiệp vụ. Quyền quyết định commit nên thuộc nơi sở hữu đơn vị công việc.
+Another pattern to avoid is a helper calling `commit()` itself on a session passed down by the service. That helper could accept other changes in the same session before the service finishes the business task. The right to decide commit should belong to the owner of the unit of work.
 
-## 8. SqlSession không an toàn để dùng chung giữa các luồng
+## 8. SqlSession Is Not Safe to Share Across Threads
 
-Một `SqlSession` thông thường chứa trạng thái liên quan đến executor, giao dịch, cache cục bộ và tài nguyên JDBC. Không đặt một phiên như vậy vào biến `static`, singleton service hoặc HTTP session để tái sử dụng đồng thời.
+A typical `SqlSession` holds state related to the executor, transaction, local cache, and JDBC resources. Do not place such a session in a `static` variable, singleton service, or HTTP session for concurrent reuse.
 
 ```java
-// Mẫu sai: nhiều request có thể cùng dùng một phiên mutable.
+// Wrong pattern: multiple requests can use the same mutable session concurrently.
 final class UnsafeAccountRepository {
     private final SqlSession sharedSession;
 
@@ -382,22 +382,22 @@ final class UnsafeAccountRepository {
 }
 ```
 
-Các hậu quả có thể gặp:
+Possible consequences:
 
-- Một request commit hoặc rollback công việc của request khác.
-- Một luồng đóng phiên khi luồng khác còn đang đọc kết quả.
-- Trạng thái batch hoặc cache cục bộ bị sử dụng sai phạm vi.
-- Tài nguyên JDBC bị giữ quá lâu hoặc bị truy cập đồng thời ngoài thiết kế.
+- One request commits or rolls back another request's work.
+- One thread closes the session while another thread is still reading results.
+- Batch state or local cache is used out of scope.
+- JDBC resources are held too long or accessed concurrently outside their design.
 
-Dùng chung `SqlSessionFactory`; mở phiên ngắn hạn cho công việc thích hợp. Quy tắc này cũng áp dụng cho Mapper proxy lấy trực tiếp từ `session.getMapper`: proxy đó gắn với phiên, nên không giữ lại để dùng sau khi phiên đóng hoặc chia sẻ tùy ý giữa các luồng.
+Share `SqlSessionFactory`; open short-lived sessions for appropriate tasks. This rule also applies to Mapper proxies obtained directly from `session.getMapper`: the proxy is bound to the session, so do not retain it for use after the session closes or share it arbitrarily across threads.
 
-Một công việc bất đồng bộ chạy ở luồng khác cần xác lập phạm vi phiên và giao dịch của chính nó. Việc truyền cùng một object Mapper hoặc `SqlSession` sang `CompletableFuture` không tự mang theo giao dịch một cách an toàn.
+An asynchronous task running on another thread needs to establish its own session and transaction scope. Passing the same Mapper or `SqlSession` object to a `CompletableFuture` does not safely carry the transaction along with it.
 
-## 9. Cache cục bộ ảnh hưởng “một lần làm việc” như thế nào?
+## 9. How Does Local Cache Affect "One Unit of Work"?
 
-Với phạm vi local cache `SESSION`, MyBatis có thể tái sử dụng kết quả truy vấn trong cùng phiên khi các điều kiện của khóa cache phù hợp. Cache cục bộ không đơn giản chỉ được định danh bằng tên phương thức Java; nó liên quan statement, SQL, tham số và các thông tin thực thi cần thiết.
+With `SESSION` local cache scope, MyBatis can reuse query results within the same session when cache-key conditions match. Local cache is not identified simply by the Java method name; it involves the statement, SQL, parameters, and necessary execution details.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 try (SqlSession session = factory.openSession()) {
@@ -407,29 +407,29 @@ try (SqlSession session = factory.openSession()) {
 }
 ```
 
-Trong điều kiện thích hợp, lần thứ hai có thể được phục vụ từ local cache thay vì gửi thêm truy vấn xuống cơ sở dữ liệu. Vì vậy:
+Under appropriate conditions, the second call can be served from the local cache instead of sending another query down to the database. Therefore:
 
-- Mở một phiên quá lâu có thể làm ứng dụng sử dụng lại kết quả cũ hơn mong muốn.
-- Các đối tượng kết quả có thể được dùng lại trong phạm vi cache; sửa chúng có thể ảnh hưởng lần đọc sau trong cùng phiên.
-- Việc gọi lại Mapper không luôn đồng nghĩa đã đọc lại dữ liệu mới từ cơ sở dữ liệu.
+- Keeping a session open too long can cause the application to reuse staler results than desired.
+- Result objects may be reused within the cache scope; mutating them can affect subsequent reads in the same session.
+- Calling a Mapper again does not always mean fresh data was re-read from the database.
 
-Các thao tác cập nhật thông thường, commit, rollback và close có cơ chế làm sạch local cache theo vòng đời MyBatis. Có thể chủ động gọi `session.clearCache()` khi cần xóa cache cục bộ hoặc chọn `localCacheScope=STATEMENT` nếu phù hợp với thiết kế.
+Normal update operations, commit, rollback, and close have mechanisms that clear local cache according to the MyBatis lifecycle. You can explicitly call `session.clearCache()` when needing to clear local cache, or choose `localCacheScope=STATEMENT` if suitable for the design.
 
-Tuy nhiên, xóa cache không thay đổi mức cô lập giao dịch. Sau khi xóa local cache và gửi SQL thật, cơ sở dữ liệu vẫn có thể trả dữ liệu theo snapshot của giao dịch hiện tại. Muốn hiểu tính mới của dữ liệu, phải xem đồng thời cache và isolation của cơ sở dữ liệu.
+However, clearing cache does not change the transaction isolation level. After clearing local cache and sending real SQL, the database may still return data according to the current transaction's snapshot. To understand data freshness, both caching and database isolation must be examined together.
 
-## 10. Ranh giới phiên với cursor và lazy loading
+## 10. Session Boundaries with Cursors and Lazy Loading
 
-### 10.1. Cursor cần tài nguyên còn sống
+### 10.1. Cursors Need Live Resources
 
-Cursor cho phép ứng dụng duyệt kết quả dần thay vì tạo toàn bộ danh sách ngay lập tức. Điều đó khiến thời điểm kết thúc xử lý dữ liệu gắn chặt với vòng đời phiên và JDBC resources.
+A Cursor allows the application to iterate over results incrementally rather than materializing the entire list at once. That tightly binds the end of data processing to the lifecycle of the session and JDBC resources.
 
-Giả định Mapper khai báo:
+Suppose the Mapper declares:
 
 ```java
 Cursor<Account> scanAll();
 ```
 
-Mẫu sử dụng trong MyBatis thuần:
+Usage pattern in standalone MyBatis:
 
 ```java
 try (SqlSession session = factory.openSession();
@@ -442,21 +442,21 @@ try (SqlSession session = factory.openSession();
 }
 ```
 
-`Cursor` thuộc `org.apache.ibatis.cursor.Cursor`. `scanAll` phải có SQL và ánh xạ phù hợp; `consume` là xử lý của ứng dụng. Cấu trúc `try-with-resources` đóng cursor trước rồi mới đóng session.
+`Cursor` belongs to `org.apache.ibatis.cursor.Cursor`. `scanAll` must have matching SQL and mapping; `consume` is application processing. The `try-with-resources` block closes the cursor first and then closes the session.
 
-Không trả một cursor từ helper đã đóng phiên rồi mong tầng gọi tiếp tục đọc bình thường. Nếu cần truyền dữ liệu qua nhiều tầng, thiết kế phải chỉ rõ tầng nào sở hữu cursor, phiên và thời điểm đóng tài nguyên.
+Do not return a cursor from a helper that already closed the session and expect the caller to keep reading normally. If data must pass across layers, the design must specify which layer owns the cursor, the session, and when resources close.
 
-Cursor cũng không tự bảo đảm driver chỉ giữ lượng bộ nhớ nhỏ trong mọi cấu hình. Fetch size, chế độ driver và cách xử lý kết quả vẫn cần được kiểm tra khi làm việc với tập dữ liệu lớn.
+A Cursor also does not guarantee the driver keeps only a small amount of memory in every configuration. Fetch size, driver mode, and result-processing behavior still must be checked when working with large datasets.
 
-### 10.2. Lazy loading làm việc đọc dữ liệu xảy ra muộn
+### 10.2. Lazy Loading Causes Data Reads to Happen Late
 
-Nếu đối tượng kết quả có thuộc tính tải lười, một lần gọi getter sau đó có thể dẫn tới truy vấn bổ sung. Hành vi sau khi phiên gốc đóng phụ thuộc cấu hình và cơ chế lazy loading; không nên xem nó là việc tiếp tục giao dịch ban đầu.
+If a result object has lazy-loaded properties, a later getter call can trigger additional queries. Behavior after the original session closes depends on configuration and the lazy-loading mechanism; it should not be viewed as continuing the original transaction.
 
-Để ranh giới rõ ràng, có thể nạp đủ dữ liệu cần dùng và chuyển sang DTO trước khi kết thúc đơn vị công việc. Cách này giúp tầng hiển thị hoặc tuần tự hóa JSON không bất ngờ phát sinh SQL ngoài phạm vi mà service dự kiến.
+For clear boundaries, needed data can be eagerly fetched and mapped to a DTO before ending the unit of work. This prevents the presentation layer or JSON serialization from unexpectedly generating SQL outside the scope intended by the service.
 
-## 11. Batch: flush, commit và close là ba việc khác nhau
+## 11. Batch: flush, commit, and close Are Three Different Things
 
-Với executor `BATCH`, nhiều thao tác ghi có thể được giữ lại để thực thi theo lô:
+With the `BATCH` executor, multiple write operations can be held for batch execution:
 
 ```java
 try (SqlSession session = factory.openSession(ExecutorType.BATCH, false)) {
@@ -475,25 +475,25 @@ try (SqlSession session = factory.openSession(ExecutorType.BATCH, false)) {
 }
 ```
 
-`ImportMapper`, `ImportRow` và `rows` đại diện các thành phần của tác vụ nhập dữ liệu. Đoạn mã minh họa vòng đời, không định nghĩa toàn bộ bài toán nhập.
+`ImportMapper`, `ImportRow`, and `rows` represent components of a data import task. The snippet illustrates lifecycle, not the complete definition of an import problem.
 
-- **Flush** gửi các lệnh đang chờ xuống JDBC và có thể làm lộ lỗi thực thi batch. Nó không đồng nghĩa chấp nhận giao dịch.
-- **Commit** chấp nhận thay đổi của giao dịch và cũng xử lý những công việc batch cần thiết trong luồng thực thi của MyBatis.
-- **Close** kết thúc việc sử dụng phiên; không dùng nó để thay một quyết định commit rõ ràng.
+- **Flush** sends pending statements down to JDBC and can surface batch execution errors. It does not mean accepting the transaction.
+- **Commit** accepts transaction changes and also handles necessary batch work within MyBatis's execution flow.
+- **Close** ends session usage; do not use it in place of an explicit commit decision.
 
-Giá trị trả về ngay từ từng lần gọi `insert` hoặc `update` với batch không được diễn giải như số dòng cuối cùng đã cập nhật. Muốn kiểm tra kết quả batch cần xem thông tin sau khi batch được thực thi và hiểu giới hạn mà JDBC driver cung cấp.
+The immediate return value from each `insert` or `update` call under batch must not be interpreted as the final updated row count. To check batch results, inspect the information after the batch executes and understand the limits provided by the JDBC driver.
 
-Một truy vấn xen giữa các cập nhật batch có thể khiến MyBatis flush các lệnh đang chờ. Vì vậy, không suy ra thời điểm SQL đến cơ sở dữ liệu chỉ dựa trên vị trí gọi `commit()`.
+A query interleaved between batch updates can cause MyBatis to flush pending statements. Therefore, do not infer when SQL reaches the database solely from where `commit()` is called.
 
-Với dữ liệu lớn, cần chọn kích thước mỗi đơn vị công việc theo bộ nhớ, thời gian giữ khóa và khả năng phục hồi. Nếu commit sau mỗi phần, toàn bộ tệp nhập không còn là một giao dịch nguyên tử duy nhất; nghiệp vụ phải chấp nhận và theo dõi trạng thái từng phần.
+With large datasets, choose the size of each unit of work based on memory, lock hold duration, and recoverability. If committing after each chunk, the entire import file is no longer a single atomic transaction; business logic must accept and track per-chunk state.
 
-## 12. Khi Spring quản lý phiên và giao dịch
+## 12. When Spring Manages Sessions and Transactions
 
-Trong tích hợp MyBatis–Spring, ứng dụng thường inject Mapper do framework tạo và dùng `SqlSessionTemplate` bên dưới. Service không tự mở một phiên cho mỗi phương thức Mapper bằng mã thuần như các ví dụ trước.
+In MyBatis–Spring integration, the application typically injects framework-created Mappers and uses `SqlSessionTemplate` underneath. Services do not manually open a session for each Mapper method in standalone code like the earlier examples.
 
-`SqlSessionTemplate` là lớp cung cấp truy cập phiên theo cơ chế tích hợp Spring, được thiết kế để dùng chung an toàn. Nó khác với một `DefaultSqlSession` cụ thể chứa trạng thái mà ứng dụng tự mở.
+`SqlSessionTemplate` is a class providing session access under the Spring integration mechanism, designed to be safely shared. It differs from a concrete `DefaultSqlSession` holding state that the application opens manually.
 
-Ví dụ khái niệm:
+Conceptual example:
 
 ```java
 @Service
@@ -518,81 +518,81 @@ public class OrderService {
 }
 ```
 
-Để hai Mapper cùng tham gia giao dịch, phải cấu hình đúng factory, data source và transaction manager tương ứng. Annotation không tự gom tùy ý mọi kết nối của mọi nguồn dữ liệu thành một giao dịch chung.
+For both Mappers to participate in the transaction, the corresponding factory, data source, and transaction manager must be properly configured. The annotation does not arbitrarily combine connections from any data source into a single shared transaction.
 
-Trong cách tích hợp này:
+In this integration approach:
 
-- Đặt ranh giới giao dịch ở phương thức service phù hợp và để lời gọi đi qua cơ chế proxy giao dịch của Spring.
-- Không tự gọi `commit`, `rollback` hoặc `close` trên `SqlSessionTemplate`.
-- Không trộn một phiên tự mở bằng `factory.openSession()` vào giữa luồng Mapper do Spring quản lý rồi cho rằng tất cả cùng được rollback.
-- Kiểm tra quy tắc rollback cho loại ngoại lệ thực tế. Mặc định phổ biến của Spring phân biệt ngoại lệ unchecked và checked; nếu cần rollback với checked exception, phải cấu hình tương ứng.
+- Place transaction boundaries on appropriate service methods and let calls pass through Spring's transaction proxy mechanism.
+- Do not manually call `commit`, `rollback`, or `close` on `SqlSessionTemplate`.
+- Do not mix a manually opened session via `factory.openSession()` into the middle of a Spring-managed Mapper flow and assume everything will roll back together.
+- Verify rollback rules for actual exception types. Spring's common default distinguishes unchecked and checked exceptions; if rollback on checked exceptions is needed, configure it accordingly.
 
-Cùng nằm trong một phương thức Java chưa đủ chứng minh có giao dịch Spring đang hoạt động. Cần chú ý cách gọi phương thức, cấu hình proxy, transaction manager và các trường hợp tự gọi nội bộ trong cùng đối tượng.
+Being in the same Java method is not enough to prove a Spring transaction is active. Pay attention to how methods are invoked, proxy configuration, transaction manager, and internal self-invocation within the same object.
 
-## 13. Các lỗi thiết kế thường gặp
+## 13. Common Design Mistakes
 
-| Tình huống | Hệ quả | Cách tổ chức phù hợp |
+| Situation | Consequence | Appropriate Organization |
 | --- | --- | --- |
-| Lưu `SqlSession` thuần vào singleton | Nhiều request trộn trạng thái và giao dịch | Dùng chung factory, tạo phiên theo đơn vị công việc |
-| Mỗi Mapper tự mở phiên riêng | Các thay đổi liên quan khó cùng rollback | Service điều phối phiên chung hoặc dùng transaction Spring |
-| Chỉ gọi `close()` sau ghi | Không thể hiện quyết định chấp nhận thay đổi | Commit rõ ràng khi thành công trong MyBatis thuần |
-| Dùng auto-commit cho nghiệp vụ nhiều bước | Bước đầu đã lưu dù bước sau thất bại | Dùng giao dịch chung và commit ở cuối |
-| Helper tự commit phiên của caller | Chấp nhận sớm cả thay đổi ngoài phạm vi helper | Chỉ chủ sở hữu đơn vị công việc quyết định commit |
-| Giữ Mapper từ phiên đã đóng | Gọi vào phiên không còn hợp lệ | Lấy Mapper trong vòng đời phiên đang dùng |
-| Trả cursor ra ngoài sau khi đóng phiên | Không đọc tiếp được dữ liệu như mong muốn | Giữ phạm vi đọc nằm trong phạm vi tài nguyên |
-| Chờ gọi mạng trong lúc giữ giao dịch | Giữ kết nối, khóa và tài nguyên lâu | Thiết kế ranh giới để giảm thời gian giữ giao dịch |
-| Bắt lỗi, ghi log rồi vẫn commit | Ghi nhận trạng thái nghiệp vụ dở dang | Hủy công việc và truyền lỗi phù hợp |
-| Mở một phiên cho toàn bộ tệp nhập rất lớn | Bộ nhớ và khóa tồn tại lâu | Chọn phần xử lý có ranh giới và khả năng phục hồi rõ ràng |
+| Storing a standalone `SqlSession` in a singleton | Multiple requests mix state and transactions | Share factory, create session per unit of work |
+| Each Mapper opens its own session | Related changes are hard to roll back together | Service coordinates shared session or uses Spring transactions |
+| Calling only `close()` after writes | Does not express a decision to accept changes | Explicitly commit on success in standalone MyBatis |
+| Using auto-commit for multi-step operations | First step already saved even when later step fails | Use a shared transaction and commit at the end |
+| Helper commits the caller's session itself | Early acceptance of changes outside helper's scope | Only the unit-of-work owner decides commit |
+| Retaining a Mapper from a closed session | Calling into a session that is no longer valid | Obtain Mapper within the active session lifecycle |
+| Returning a cursor after closing the session | Cannot continue reading data as intended | Keep reading scope within resource scope |
+| Waiting on network calls while holding a transaction | Holds connections, locks, and resources for too long | Design boundaries to reduce transaction hold time |
+| Catching errors, logging, then still committing | Records an incomplete business state | Abort work and propagate error appropriately |
+| Opening one session for an entire huge import file | Memory and locks persist for a long time | Choose processing chunks with clear boundaries and recoverability |
 
-Gửi email hay gọi một dịch vụ ngoài không được JDBC rollback tự động. Với yêu cầu đồng bộ dữ liệu và thông báo, cần thiết kế cơ chế như outbox hoặc điều phối phù hợp, thay vì chỉ đặt lời gọi mạng vào cùng khối `try`.
+Sending emails or calling an external service is not automatically rolled back by JDBC. When data and notifications must stay synchronized, design mechanisms such as an outbox or proper orchestration instead of merely placing network calls inside the same `try` block.
 
-## 14. Kiểm tra ranh giới phiên và giao dịch
+## 14. Verifying Session and Transaction Boundaries
 
-Kiểm tra cấu hình và số lần gọi Mapper chưa đủ chứng minh giao dịch hoạt động. Với ví dụ chuyển tiền, cần kiểm tra trên cơ sở dữ liệu thực hoặc môi trường tích hợp có hành vi giao dịch phù hợp.
+Checking configuration and Mapper call counts is not enough to prove transactions work. For the funds transfer example, test against a real database or an integration environment with proper transactional behavior.
 
-Các tình huống có giá trị gồm:
+Valuable test scenarios include:
 
-1. **Thành công:** số dư nguồn giảm, số dư đích tăng và tổng hai số dư giữ nguyên sau commit.
-2. **Nguồn không đủ tiền:** nghiệp vụ thất bại và cả hai số dư giữ nguyên.
-3. **Đích không tồn tại:** không có thay đổi nào được commit.
-4. **Lỗi sau bước trừ tiền:** tạo lỗi có kiểm soát trước hoặc trong bước cộng tiền, rồi xác nhận số dư nguồn không bị mất tiền sau rollback.
-5. **Hai giao dịch cạnh tranh:** dùng hai phiên và hai kết nối riêng để quan sát khóa và tính nhất quán, thay vì dùng lại cùng một phiên.
-6. **Giải phóng tài nguyên:** lặp lại các đường thành công và lỗi, kiểm tra pool không mất dần kết nối khả dụng.
+1. **Success:** source balance decreases, destination balance increases, and the sum of both balances stays unchanged after commit.
+2. **Insufficient source funds:** operation fails and both balances remain unchanged.
+3. **Destination missing:** no changes are committed.
+4. **Error after debit step:** introduce a controlled error before or during the credit step, then verify the source balance did not lose money after rollback.
+5. **Two concurrent transactions:** use two separate sessions and two connections to observe locking and consistency, instead of reusing the same session.
+6. **Resource release:** repeat success and failure paths, verifying the pool does not gradually lose available connections.
 
-Sau khi đơn vị công việc kết thúc, nên dùng một phiên mới để đọc dữ liệu xác minh. Việc đọc lại ngay trong cùng phiên có thể chịu ảnh hưởng của local cache và không thể hiện góc nhìn của một giao dịch khác.
+After the unit of work finishes, use a new session to read verification data. Re-reading immediately in the same session can be affected by local cache and does not reflect another transaction's view.
 
-Nếu kiểm thử tích hợp chạy bên trong một giao dịch do framework kiểm thử tạo sẵn, cần hiểu giao dịch đó có thể che khuất thời điểm commit thật. Chọn phạm vi kiểm thử sao cho có thể quan sát ranh giới mà ứng dụng cần chứng minh.
+If integration tests run inside a transaction pre-created by a test framework, understand that the transaction can obscure the actual commit point. Choose test scopes so the boundary the application needs to prove can be observed.
 
-## 15. Bài tập tự kiểm tra
+## 15. Self-Check Exercises
 
-### Bài tập 1: Tìm chủ sở hữu commit
+### Exercise 1: Finding the Commit Owner
 
-Một service mở phiên, truyền Mapper cho hai helper. Helper thứ nhất cập nhật tài khoản và commit, helper thứ hai ghi lịch sử rồi thất bại. Thiết kế hiện tại có bảo đảm cập nhật tài khoản và ghi lịch sử cùng bị hủy không?
+A service opens a session and passes Mappers to two helpers. The first helper updates the account and commits; the second helper writes history and then fails. Does the current design guarantee the account update and history write are both reverted?
 
-**Gợi ý:** không. Commit trong helper thứ nhất đã kết thúc giao dịch cho các thay đổi trước đó. Chuyển quyết định commit về service sau khi cả hai helper thành công.
+**Hint:** No. The commit in the first helper already ended the transaction for prior changes. Move the commit decision back to the service after both helpers succeed.
 
-### Bài tập 2: Phân biệt trạng thái dùng chung
+### Exercise 2: Distinguishing Shared State
 
-Trong một ứng dụng có factory dùng chung, hãy xác định có thể dùng chung thành phần nào giữa nhiều request: `SqlSessionFactory`, một `SqlSession` tự mở, Mapper lấy từ phiên tự mở, Mapper do MyBatis–Spring inject.
+In an application with a shared factory, determine which components can be shared across multiple requests: `SqlSessionFactory`, a manually opened `SqlSession`, a Mapper obtained from a manually opened session, a Mapper injected by MyBatis–Spring.
 
-**Gợi ý:** factory được dùng chung; phiên tự mở và Mapper gắn với phiên đó không chia sẻ đồng thời. Mapper do tích hợp Spring quản lý có vòng đời và cơ chế lấy phiên riêng, nên không áp dụng kết luận về Mapper của phiên thuần một cách máy móc.
+**Hint:** The factory is shared; the manually opened session and the Mapper bound to it are not shared concurrently. A Mapper managed by the Spring integration has its own lifecycle and session-retrieval mechanism, so do not mechanically apply conclusions about standalone-session Mappers to it.
 
-### Bài tập 3: Giải thích kết quả đọc lại
+### Exercise 3: Explaining Re-Read Results
 
-Trong cùng một phiên, gọi `findById` hai lần với cùng tham số và thấy cơ sở dữ liệu chỉ nhận một truy vấn. Có thể kết luận hệ quản trị đã bỏ qua truy vấn thứ hai không?
+Within the same session, calling `findById` twice with the same parameter shows the database received only one query. Can we conclude the DBMS skipped the second query?
 
-**Gợi ý:** chưa thể kết luận như vậy. MyBatis có thể trả kết quả từ local cache. Cần quan sát ở tầng MyBatis, kiểm tra phạm vi cache và xác định có SQL thật được gửi hay không.
+**Hint:** We cannot conclude that yet. MyBatis may have returned the result from local cache. Observe at the MyBatis layer, inspect cache scope, and check whether real SQL was sent.
 
-### Bài tập 4: Chia phần dữ liệu nhập
+### Exercise 4: Splitting Import Data
 
-Một tác vụ nhập một triệu bản ghi commit sau mỗi một nghìn bản ghi. Nếu phần thứ sáu thất bại, năm phần trước có tự bị rollback theo không?
+An import job of one million records commits after every one thousand records. If the sixth chunk fails, are the first five chunks automatically rolled back?
 
-**Gợi ý:** không. Các phần đã commit là các giao dịch hoàn tất. Thiết kế cần định danh phần, theo dõi trạng thái và quy tắc chạy lại để xử lý phần còn lại an toàn.
+**Hint:** No. Committed chunks are completed transactions. The design needs chunk identifiers, state tracking, and rerun rules to handle the remaining work safely.
 
-## 16. Những điểm cần ghi nhớ
+## 16. Key Takeaways
 
-`SqlSession` xác lập phạm vi thực thi SQL và trạng thái liên quan cho một lần làm việc với MyBatis. Phiên thường ngắn hạn, không dùng chung đồng thời giữa các luồng và phải được đóng sau khi kết thúc công việc.
+`SqlSession` establishes the SQL execution scope and associated state for a single piece of work with MyBatis. Sessions are typically short-lived, must not be shared concurrently across threads, and must be closed when work finishes.
 
-Với MyBatis thuần, nơi điều phối nghiệp vụ thường mở phiên, dùng các Mapper cần thiết, commit khi toàn bộ công việc thành công và rollback khi thất bại. Với MyBatis–Spring, giữ ranh giới nghiệp vụ rõ ràng nhưng để cơ chế giao dịch và quản lý phiên của Spring thực hiện quyền sở hữu tài nguyên.
+With standalone MyBatis, the business coordinator usually opens the session, uses the required Mappers, commits when all work succeeds, and rolls back on failure. With MyBatis–Spring, keep business boundaries clear while letting Spring's transaction and session management mechanisms hold resource ownership.
 
-Cache, cursor, lazy loading và batch đều có quan hệ với vòng đời phiên. Hiểu các quan hệ đó giúp tránh dữ liệu cũ, tài nguyên bị giữ lâu và những thao tác tưởng như cùng một công việc nhưng thực chất đã bị tách thành nhiều giao dịch.
+Caching, cursors, lazy loading, and batching all relate to session lifecycle. Understanding these relationships helps avoid stale data, prolonged resource holding, and operations that look like one task yet have actually been split into multiple transactions.

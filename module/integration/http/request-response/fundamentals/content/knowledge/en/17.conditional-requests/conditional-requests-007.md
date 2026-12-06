@@ -1,35 +1,35 @@
-# If-Match và kiểm soát cập nhật đồng thời
+# If-Match and Concurrent Update Control
 
-Hãy tưởng tượng hai người cùng mở trang chỉnh sửa một cuốn sách. Người A đổi tên thành “Revised” rồi lưu. Người B vẫn đang nhìn bản cũ, đổi tên thành “Mine” và nhấn lưu sau đó. Nếu server chấp nhận cả hai lần ghi mà không kiểm tra phiên bản, thay đổi của A có thể **bị ghi đè âm thầm**. Đây là lỗi **lost update** — một vấn đề cập nhật đồng thời thường gặp trong API.
+Imagine two people opening the edit page for the same book. User A changes the title to "Revised" and saves. User B is still looking at the old version, changes the title to "Mine," and clicks save afterward. If the server accepts both writes without checking the version, A's change can be **silently overwritten**. This is a **lost update**—a common concurrency problem in APIs.
 
-HTTP cung cấp một cách để client nói rõ **“chỉ thực hiện thao tác này nếu biểu diễn hiện tại vẫn đúng phiên bản tôi đã đọc”**: request field **`If-Match`**. Client nhận **ETag mạnh (strong ETag)** từ response trước, lưu nguyên giá trị, rồi gửi lại ETag đó trong request `PUT`, `PATCH` hoặc một method thích hợp khác. Server kiểm tra điều kiện **trước khi thực hiện thao tác**. Nếu validator không còn khớp, server thông thường trả **`412 Precondition Failed`** thay vì ghi đè dữ liệu mới.
+HTTP provides a way for the client to state explicitly **"perform this operation only if the current representation is still the version I read"**: the **`If-Match`** request field. The client obtains a **strong ETag** from an earlier response, stores the exact value, and sends that ETag back in a `PUT`, `PATCH`, or other appropriate request. The server checks the condition **before performing the operation**. If the validator no longer matches, the server typically returns **`412 Precondition Failed`** instead of overwriting newer data.
 
-Bài học tập trung vào cách sử dụng `If-Match` trong hành trình HTTP request–response: URL xác định tài nguyên, method thể hiện ý định ghi, header mang validator, body mang dữ liệu đề nghị cập nhật, status phản ánh kết quả, và server phải kết hợp điều kiện với **cơ chế cập nhật nhất quán ở tầng lưu trữ**. Cách hiểu này áp dụng trên HTTP/1.1, HTTP/2 và HTTP/3.
+This lesson focuses on using `If-Match` across the HTTP request–response journey: URL identifies the resource, method expresses write intent, headers carry validators, body carries proposed update data, status reflects the outcome, and the server must pair the condition with a **consistent update mechanism at the storage layer**. This understanding applies across HTTP/1.1, HTTP/2, and HTTP/3.
 
-**Sau khi học, bạn có thể:**
+**After learning this, you will be able to:**
 
-1. Giải thích lost update và vì sao một request `PUT` bình thường không tự ngăn được lỗi này.
-2. Đọc đúng cú pháp `If-Match`, phép **strong comparison**, danh sách ETag và ký hiệu `*`.
-3. Theo dõi luồng `GET → ETag → PUT/PATCH + If-Match → 2xx/412`.
-4. Phân biệt `412` với `409`, `428`, `304` và các lỗi HTTP khác.
-5. Thiết kế thao tác kiểm tra phiên bản và cập nhật dữ liệu **nguyên tử/nhất quán**, không chỉ “đọc trước rồi ghi sau”.
-6. Thực hành bằng `curl`, Java HttpClient và tình huống xử lý xung đột.
+1. Explain lost updates and why an ordinary `PUT` request does not prevent them on its own.
+2. Read `If-Match` syntax, **strong comparison**, ETag lists, and the `*` wildcard accurately.
+3. Trace the `GET -> ETag -> PUT/PATCH + If-Match -> 2xx/412` flow.
+4. Distinguish `412` from `409`, `428`, `304`, and other HTTP errors.
+5. Design version checking and data updating to be **atomic/consistent**, not merely "read first, then write later."
+6. Practice with `curl`, Java HttpClient, and conflict-handling scenarios.
 
-## 1. Lost update: lỗi gì xảy ra nếu không kiểm tra phiên bản?
+## 1. Lost update: what goes wrong without version checks?
 
-Xét tài nguyên `/books/7` đang có biểu diễn:
+Consider resource `/books/7` currently having the representation:
 
 ```json
 {"id":7,"name":"Book"}
 ```
 
-Đồng thời:
+Concurrently:
 
-1. **Client A** gọi `GET /books/7` và nhận tên `Book`.
-2. **Client B** cũng gọi `GET /books/7` và nhận cùng tên `Book`.
-3. A cập nhật thành `Revised`. Server lưu thành công.
-4. B, không biết thay đổi của A, cập nhật từ bản mình đang xem thành `Mine`.
-5. Nếu server ghi thẳng yêu cầu của B, tên `Revised` của A bị mất.
+1. **Client A** calls `GET /books/7` and receives the title `Book`.
+2. **Client B** also calls `GET /books/7` and receives the same title `Book`.
+3. A updates the title to `Revised`. The server saves successfully.
+4. B, unaware of A's change, updates from the version it is viewing to `Mine`.
+5. If the server writes B's request directly, A's `Revised` title is lost.
 
 ```mermaid
 sequenceDiagram
@@ -40,28 +40,28 @@ sequenceDiagram
     S-->>A: 200, name=Book
     B->>S: GET /books/7
     S-->>B: 200, name=Book
-    A->>S: PUT name=Revised (không có điều kiện)
-    S-->>A: 204, đã lưu
-    B->>S: PUT name=Mine (không có điều kiện)
-    S-->>B: 204, đã lưu
-    Note over S: Thay đổi của A có thể đã bị ghi đè
+    A->>S: PUT name=Revised (unconditional)
+    S-->>A: 204, saved
+    B->>S: PUT name=Mine (unconditional)
+    S-->>B: 204, saved
+    Note over S: A's change may have been overwritten
 ```
 
-**Vấn đề không nằm ở độ nhanh của HTTP.** Kể cả tất cả request đều đúng cú pháp, TLS hoạt động tốt và mọi response đều là `2xx`, nghiệp vụ vẫn sai vì B ghi trên **trạng thái đã lỗi thời** (*stale state*).
+**The issue is not HTTP speed.** Even if every request is syntactically valid, TLS works properly, and every response is `2xx`, business logic is still broken because B wrote over **stale state**.
 
-### 1.1. Vì sao `PUT` idempotent vẫn có thể gây lost update?
+### 1.1. Why can an idempotent `PUT` still cause a lost update?
 
-Theo HTTP semantics, `PUT` là **idempotent**: nhiều request `PUT` giống nhau liên tiếp có cùng hiệu ứng dự định như một request đó, nếu xét theo ngữ nghĩa method. Nhưng idempotency **không đồng nghĩa kiểm soát cập nhật đồng thời** giữa **những request khác nhau từ các client khác nhau**.
+Under HTTP semantics, `PUT` is **idempotent**: multiple identical consecutive `PUT` requests have the same intended effect as a single such request, at the method-semantics level. Yet idempotency **does not mean concurrent update control** across **different requests from different clients**.
 
-- A gửi `PUT` với nội dung `Revised`.
-- B gửi `PUT` với nội dung `Mine`.
-- Hai nội dung **khác nhau**; server không thể tự biết B đã xem bản trước khi A sửa nếu client không mang thông tin phiên bản.
+- A sends `PUT` with content `Revised`.
+- B sends `PUT` with content `Mine`.
+- The two payloads **differ**; the server cannot automatically know B viewed a version prior to A's edit unless the client supplies version information.
 
-`If-Match` giúp client đưa **precondition về phiên bản** vào request, còn server chịu trách nhiệm kiểm tra đúng điều kiện ấy.
+`If-Match` lets the client attach a **version precondition** to the request, while the server is responsible for enforcing that condition properly.
 
-## 2. ETag mạnh: thông tin phiên bản mà client nhận từ response
+## 2. Strong ETag: version information the client receives from a response
 
-Để sử dụng `If-Match`, client thường đọc ETag từ một response trước đó:
+To use `If-Match`, the client typically reads the ETag from an earlier response:
 
 **Request:**
 
@@ -84,50 +84,50 @@ Content-Length: 22
 {"id":7,"name":"Book"}
 ```
 
-Đọc từng thành phần:
+Reading each component:
 
-| Thành phần | Vai trò |
+| Component | Role |
 | --- | --- |
-| `GET` | Lấy biểu diễn hiện tại của tài nguyên đích |
-| `/books/7` cùng `Host` | Xác định tài nguyên mà client đang đọc |
-| `200 OK` | Request thành công và trả representation content |
-| `Content-Type: application/json` | Mô tả representation JSON |
-| `{"id":7,"name":"Book"}` | Body dài **22 byte ASCII** |
-| `ETag: "book-7-v3"` | **Strong entity tag** của selected representation |
-| `Cache-Control: no-cache` | Response có thể được lưu nếu quy tắc cho phép nhưng phải được xác thực lại trước khi tái sử dụng theo phạm vi chỉ dẫn |
+| `GET` | Retrieves the current representation of the target resource |
+| `/books/7` with `Host` | Identifies the resource the client is reading |
+| `200 OK` | Request succeeded and returns representation content |
+| `Content-Type: application/json` | Describes the JSON representation |
+| `{"id":7,"name":"Book"}` | Body of **22 ASCII bytes** |
+| `ETag: "book-7-v3"` | **Strong entity tag** of the selected representation |
+| `Cache-Control: no-cache` | Response may be stored if rules allow, but must be revalidated before reuse within directive scope |
 
-ETag là **validator**, không phải mật khẩu, token xác thực hay chữ ký số. Phần bên trong dấu nháy kép là **opaque**: client không tự giải nghĩa `book-7-v3` thành một lệnh “version = 3” rồi suy đoán validator tương lai. Client phải **lưu nguyên giá trị**, kể cả dấu nháy.
+An ETag is a **validator**, not a password, authentication token, or digital signature. The part inside double quotes is **opaque**: clients must not interpret `book-7-v3` as a rule meaning "version = 3" and guess future validators. Clients must **preserve the exact value**, including the quotes.
 
-### 2.1. Strong ETag khác weak ETag
+### 2.1. Strong ETag vs. weak ETag
 
 ```http
 ETag: "book-7-v3"
 ```
 
-là **strong ETag** theo cú pháp, còn:
+is syntactically a **strong ETag**, whereas:
 
 ```http
 ETag: W/"book-7-v3"
 ```
 
-là **weak ETag**. Đây là **hai ví dụ tách biệt**, không phải hai field có thể gộp tùy ý.
+is a **weak ETag**. These are **two separate examples**, not two fields to merge arbitrarily.
 
-Strong validator phải phản ánh sự khác nhau của representation data theo yêu cầu mạnh của HTTP. Weak validator có thể coi các biểu diễn khác byte nhưng tương đương ý nghĩa là cùng một nhóm. **`If-Match` dùng phép so sánh mạnh**, nên không được bỏ `W/` để “nâng cấp” weak ETag thành strong ETag.
+A strong validator must reflect changes in representation data per HTTP's strong validator requirements. A weak validator may treat byte-different yet semantically equivalent representations as the same group. **`If-Match` uses strong comparison**, so you must never strip `W/` to "upgrade" a weak ETag into a strong ETag.
 
-### 2.2. Selected representation là phạm vi cần so sánh
+### 2.2. The selected representation is the comparison scope
 
-Một URI có thể có nhiều biểu diễn do `Accept`, `Accept-Language` hoặc `Accept-Encoding`, chẳng hạn JSON/HTML hoặc bản gzip/identity. Validator thuộc **selected representation** trong ngữ cảnh request.
+One URI can have multiple representations due to `Accept`, `Accept-Language`, or `Accept-Encoding`, such as JSON/HTML or gzip/identity copies. A validator belongs to the **selected representation** in the request context.
 
-Do đó, khi thiết kế API:
+Therefore, when designing an API:
 
-- Không dùng một strong tag giống hệt cho hai representation data khác byte theo cách vi phạm yêu cầu strong validator.
-- Nếu server biến đổi representation data, phải bảo đảm validator vẫn đại diện đúng cho biểu diễn mà client nhận.
-- Không lấy ETag từ một URI khác rồi suy rằng nó kiểm chứng được `/books/7`.
-- Cache còn phải xét `Vary` và những điều kiện lựa chọn response, không chỉ ETag.
+- Do not use an identical strong tag for two byte-different representation payloads in violation of strong validator requirements.
+- If the server transforms representation data, ensure the validator still accurately represents the representation the client receives.
+- Do not take an ETag from another URI and assume it validates `/books/7`.
+- Caches must also evaluate `Vary` and response selection conditions, not just ETag.
 
-## 3. Cú pháp If-Match và quy tắc strong comparison
+## 3. If-Match syntax and strong comparison rules
 
-`If-Match` là **request field**. Giá trị có thể là một entity tag, **danh sách entity tags**, hoặc ký hiệu đặc biệt `*`.
+`If-Match` is a **request field**. Its value can be a single entity tag, a **list of entity tags**, or the special token `*`.
 
 ```http
 If-Match: "book-7-v3"
@@ -141,42 +141,42 @@ If-Match: "book-7-v2", "book-7-v3"
 If-Match: *
 ```
 
-Ba khối trên là **ba lựa chọn độc lập**, không phải yêu cầu gửi cả ba trong cùng một request.
+The three blocks above are **three independent options**, not an instruction to send all three in one request.
 
-### 3.1. Điều kiện có ý nghĩa gì?
+### 3.1. What does the condition mean?
 
-Với danh sách ETag, `If-Match` về cơ bản hỏi:
+With an ETag list, `If-Match` essentially asks:
 
-> “Có ít nhất một entity tag tôi gửi **khớp mạnh** với entity tag của selected representation hiện tại không?”
+> "Does at least one entity tag I sent **strongly match** the entity tag of the current selected representation?"
 
-- Nếu **ít nhất một** tag khớp theo strong comparison, điều kiện **thỏa**.
-- Nếu **không có** tag nào khớp, điều kiện **không thỏa**.
-- Điều kiện thỏa **không bảo đảm** việc cập nhật sẽ thành công: còn các kiểm tra khác như quyền truy cập, định dạng body, ràng buộc nghiệp vụ và tình trạng tài nguyên.
+- If **at least one** tag matches under strong comparison, the condition **holds**.
+- If **no** tag matches, the condition **fails**.
+- A satisfied condition **does not guarantee** the update will succeed: other checks still apply, such as access permissions, body format, business constraints, and resource state.
 
-### 3.2. Bảng phép so sánh mạnh
+### 3.2. Strong comparison table
 
-| ETag hiện tại | Một ETag trong `If-Match` | Strong comparison | Ý nghĩa |
+| Current ETag | An ETag in `If-Match` | Strong comparison | Meaning |
 | --- | --- | --- | --- |
-| `"v3"` | `"v3"` | **Khớp** | Có thể tiếp tục xử lý nếu các điều kiện khác cho phép |
-| `"v3"` | `"v4"` | Không khớp | Precondition thất bại nếu được đánh giá |
-| `W/"v3"` | `"v3"` | Không khớp | Một phía là weak tag |
-| `"v3"` | `W/"v3"` | Không khớp | Một phía là weak tag |
-| `W/"v3"` | `W/"v3"` | Không khớp | **Hai weak ETag không khớp mạnh**, dù opaque giống |
-| `"V3"` | `"v3"` | Không khớp | Opaque tag phân biệt hoa/thường |
+| `"v3"` | `"v3"` | **Match** | Processing may continue if other conditions permit |
+| `"v3"` | `"v4"` | No match | Precondition fails if evaluated |
+| `W/"v3"` | `"v3"` | No match | One side is a weak tag |
+| `"v3"` | `W/"v3"` | No match | One side is a weak tag |
+| `W/"v3"` | `W/"v3"` | No match | **Two weak ETags do not strongly match**, even with identical opaque values |
+| `"V3"` | `"v3"` | No match | Opaque tags are case-sensitive |
 
-**Strong comparison yêu cầu cả hai tag đều strong và phần opaque giống hệt nhau.** Nó không phải phép so “gần giống”, không tự bỏ tiền tố `W/` và không tự chuẩn hóa chữ hoa/thường.
+**Strong comparison requires both tags to be strong and their opaque parts to be identical.** It is not an "approximate" match, does not strip `W/`, and does not normalize casing.
 
-**Phân biệt với `If-None-Match`:** field đó dùng **weak comparison**, phù hợp cho revalidation cache của `GET`. Không đổi hai field cho nhau vì tên nghe gần giống:
+**Distinction from `If-None-Match`:** that field uses **weak comparison**, suited for `GET` cache revalidation. Do not swap the two fields just because their names sound similar:
 
-| Field | Câu hỏi cần trả lời | Phép so ETag | Trường hợp thường gặp |
+| Field | Question to answer | ETag comparison | Typical use case |
 | --- | --- | --- | --- |
-| `If-Match: "v3"` | Selected representation **vẫn khớp** v3 chứ? | **Strong** | Cập nhật có điều kiện, ngăn lost update |
-| `If-None-Match: "v3"` | Selected representation **không khớp** v3 chứ? | **Weak** | Conditional GET/cache revalidation |
-| `If-None-Match: *` | Có **không** tồn tại biểu diễn hiện tại? | Kiểm tra tồn tại | `PUT` chỉ tạo khi chưa có |
+| `If-Match: "v3"` | Does the selected representation **still match** v3? | **Strong** | Conditional update, preventing lost updates |
+| `If-None-Match: "v3"` | Does the selected representation **not match** v3? | **Weak** | Conditional GET/cache revalidation |
+| `If-None-Match: *` | Does **no** current representation exist? | Existence check | `PUT` create-if-absent |
 
-## 4. Luồng cập nhật thành công: GET v3 → PUT If-Match v3
+## 4. Successful update flow: GET v3 -> PUT If-Match v3
 
-Giả sử client A đã đọc response với ETag `"book-7-v3"`. Client A muốn thay thế representation theo ngữ nghĩa `PUT`:
+Suppose client A read a response with ETag `"book-7-v3"`. Client A wants to replace the representation per `PUT` semantics:
 
 ```http
 PUT /books/7 HTTP/1.1
@@ -188,15 +188,15 @@ Content-Length: 25
 {"id":7,"name":"Revised"}
 ```
 
-**Giải thích từng phần:**
+**Part-by-part explanation:**
 
-1. Method `PUT` yêu cầu server tạo hoặc thay thế trạng thái tài nguyên đích bằng representation data trong request theo ngữ nghĩa PUT của API.
-2. Request target `/books/7` và `Host` xác định tài nguyên cần cập nhật.
-3. `If-Match: "book-7-v3"` là **precondition** kiểm tra biểu diễn hiện tại trước khi ghi.
-4. `Content-Type: application/json` cho biết request content được gửi ở dạng JSON.
-5. Body `{"id":7,"name":"Revised"}` dài **25 byte ASCII**, khớp `Content-Length: 25`.
+1. Method `PUT` asks the server to create or replace the target resource's state using the request's representation data per the API's PUT semantics.
+2. Request target `/books/7` and `Host` identify the resource to update.
+3. `If-Match: "book-7-v3"` is the **precondition** checking the current representation before writing.
+4. `Content-Type: application/json` indicates the request content is sent as JSON.
+5. Body `{"id":7,"name":"Revised"}` is **25 ASCII bytes**, matching `Content-Length: 25`.
 
-Nếu selected representation hiện tại còn khớp mạnh với `"book-7-v3"`, server có thể thực hiện cập nhật, đáp ứng các điều kiện khác, rồi trả:
+If the current selected representation still strongly matches `"book-7-v3"`, the server can perform the update, satisfy other conditions, and return:
 
 ```http
 HTTP/1.1 204 No Content
@@ -204,13 +204,13 @@ Cache-Control: no-store
 
 ```
 
-**`204 No Content`** có nghĩa thao tác thành công và response không có content. Dòng trống kết thúc header section cũng kết thúc response; **không thêm `Content-Length` vào response `204` của HTTP/1.1**.
+**`204 No Content`** means the operation succeeded and the response has no content. The blank line ending the header section also ends the response; **do not add `Content-Length` to an HTTP/1.1 `204` response**.
 
-Server có thể chọn một status thành công khác (ví dụ `200` với representation) tùy hợp đồng API. Không giả định mọi `PUT` thành công đều phải trả `204`.
+The server may choose a different success status (such as `200` with a representation) depending on the API contract. Do not assume every successful `PUT` must return `204`.
 
-### 4.1. Lấy lại phiên bản mới
+### 4.1. Fetching the new version
 
-Sau cập nhật, một request `GET` mới có thể trả:
+After the update, a new `GET` request can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -221,13 +221,13 @@ Content-Length: 25
 {"id":7,"name":"Revised"}
 ```
 
-ETag mới `"book-7-v4"` là ví dụ server thay validator sau khi dữ liệu biểu diễn thay đổi. **Client không tự suy ra giá trị v4**: nó phải lấy validator thật từ response do server cung cấp.
+The new ETag `"book-7-v4"` illustrates the server changing the validator after representation data changed. **The client must not guess the value v4 itself**: it must read the real validator from a server response.
 
-**Lưu ý RFC 9110 về `PUT`:** Server chỉ được gửi validator như `ETag` hoặc `Last-Modified` trong response thành công của `PUT` khi đáp ứng điều kiện chuẩn về việc lưu representation data **không biến đổi** và validator phản ánh biểu diễn mới. Vì thế ví dụ response `204` ở trên **không tự phát ETag mới**; một lần `GET` có thể lấy bản mới và validator chắc chắn tương ứng.
+**RFC 9110 note on `PUT`:** A server may send validators like `ETag` or `Last-Modified` in a successful `PUT` response only when standard conditions are satisfied regarding storing the representation data **unmodified** and the validator reflecting the new representation. Hence the `204` example above **does not automatically emit a new ETag**; a `GET` can retrieve the updated copy and its assured corresponding validator.
 
-## 5. Luồng xung đột: client B giữ ETag cũ → 412
+## 5. Conflict flow: client B holds stale ETag -> 412
 
-Giả sử cùng lúc A và B đã nhận ETag `"book-7-v3"`. Sau khi A cập nhật thành công, ETag hiện tại của server đã đổi thành `"book-7-v4"`. B vẫn gửi:
+Suppose A and B both received ETag `"book-7-v3"` at the same time. After A updates successfully, the server's current ETag has changed to `"book-7-v4"`. B still sends:
 
 ```http
 PUT /books/7 HTTP/1.1
@@ -239,15 +239,15 @@ Content-Length: 22
 {"id":7,"name":"Mine"}
 ```
 
-Server so sánh:
+The server compares:
 
 ```text
 Current selected representation ETag: "book-7-v4"
 Client If-Match:                    "book-7-v3"
-Strong comparison:                 KHÔNG KHỚP
+Strong comparison:                 NO MATCH
 ```
 
-Kết quả thông thường:
+Typical outcome:
 
 ```http
 HTTP/1.1 412 Precondition Failed
@@ -255,7 +255,7 @@ Content-Length: 0
 
 ```
 
-**`412` nghĩa là precondition gửi trong request không thỏa**. Server không thực hiện thao tác ghi mà precondition đã thất bại theo quy tắc, nên thay đổi của A không bị B ghi đè một cách âm thầm.
+**`412` means the precondition sent in the request failed**. The server does not perform the write whose precondition failed per rules, so A's change is not silently overwritten by B.
 
 ```mermaid
 sequenceDiagram
@@ -267,37 +267,37 @@ sequenceDiagram
     B->>S: GET /books/7
     S-->>B: 200 + ETag "v3"
     A->>S: PUT + If-Match "v3" + Revised
-    Note over S: Kiểm tra v3 và ghi nhất quán
+    Note over S: Check v3 and write consistently
     S-->>A: 204 No Content
-    Note over S: Biểu diễn mới có ETag "v4"
+    Note over S: New representation has ETag "v4"
     B->>S: PUT + If-Match "v3" + Mine
     S-->>B: 412 Precondition Failed
-    Note over B: Tải lại bản hiện tại và giải quyết xung đột
+    Note over B: Reload current copy and resolve conflict
 ```
 
-### 5.1. Client nên làm gì sau `412`?
+### 5.1. What should the client do after `412`?
 
-Một luồng an toàn:
+A safe workflow:
 
-1. **Không tự động bỏ `If-Match` rồi gửi lại `PUT`.** Làm vậy có thể hủy chính cơ chế bảo vệ.
-2. **Đọc lại tài nguyên** bằng một request thích hợp để lấy representation hiện tại và validator mới.
-3. **So sánh bản người dùng đã chỉnh với bản server vừa trả**. Có thể hiển thị xung đột, yêu cầu người dùng chọn, hoặc áp dụng thuật toán hợp nhất được API cho phép.
-4. **Chỉ khi đã quyết định cách giải quyết**, gửi một request có điều kiện mới với ETag tương ứng.
-5. Nếu gặp xung đột lần nữa, xử lý lại thay vì âm thầm ghi đè.
+1. **Do not automatically strip `If-Match` and resend `PUT`.** Doing so defeats the protection mechanism itself.
+2. **Re-read the resource** with an appropriate request to obtain the current representation and new validator.
+3. **Compare the version the user edited against the copy the server just returned.** You can display the conflict, ask the user to choose, or apply a merge algorithm permitted by the API.
+4. **Only after deciding how to resolve**, send a new conditional request with the corresponding ETag.
+5. If another conflict occurs, handle it again instead of silently overwriting.
 
-`412` có thể trả body giải thích lỗi theo hợp đồng API; ví dụ trên chỉ chọn `Content-Length: 0` để làm rõ status. **Không coi body rỗng ở `412` là một response `304`**.
+`412` can return a body explaining the error per the API contract; the example above chose `Content-Length: 0` just to highlight the status. **Do not treat an empty-bodied `412` as a `304` response.**
 
-## 6. If-Match: * và danh sách nhiều ETag
+## 6. If-Match: * and lists of multiple ETags
 
-### 6.1. Dấu sao kiểm tra có biểu diễn hiện tại
+### 6.1. Asterisk checks whether a current representation exists
 
 ```http
 If-Match: *
 ```
 
-Ký hiệu `*` **không phải** literal entity tag `"*"`. Nó có nghĩa điều kiện chỉ thỏa nếu origin có **biểu diễn hiện tại của tài nguyên đích** theo ngữ nghĩa HTTP.
+The `*` token is **not** a literal entity tag `"*"`. It means the condition holds only if the origin has a **current representation of the target resource** under HTTP semantics.
 
-Ví dụ một request chỉ cho phép thao tác với tài nguyên đã có:
+Example of a request allowing an operation only on an already existing resource:
 
 ```http
 DELETE /books/7 HTTP/1.1
@@ -306,54 +306,54 @@ If-Match: *
 
 ```
 
-Nếu có biểu diễn hiện tại, precondition này thỏa; server còn phải quyết định có cho phép xóa hay không. Nếu **không có biểu diễn hiện tại** và server đánh giá precondition, điều kiện thất bại.
+If a current representation exists, this precondition holds; the server still decides whether deletion is permitted. If **no current representation exists** and the server evaluates the precondition, the condition fails.
 
-**Hạn chế quan trọng:** `If-Match: *` chỉ kiểm tra sự hiện diện, **không kiểm tra “vẫn là phiên bản tôi vừa đọc”**. Nó không thay thế một strong ETag cụ thể khi mục tiêu là chống lost update.
+**Important limitation:** `If-Match: *` checks only existence, **not "is this still the exact version I just read."** It does not replace a specific strong ETag when the goal is preventing lost updates.
 
-### 6.2. Danh sách nhiều tag
+### 6.2. List of multiple tags
 
 ```http
 If-Match: "book-7-v2", "book-7-v3"
 ```
 
-Nếu selected representation hiện tại có strong ETag `"book-7-v3"`, **một phần tử trong danh sách khớp mạnh là đủ** để precondition thỏa. Nếu hiện tại là `"book-7-v4"` thì không có phần tử nào khớp.
+If the current selected representation has strong ETag `"book-7-v3"`, **one element in the list strongly matching suffices** for the precondition to hold. If the current one is `"book-7-v4"`, no element matches.
 
-Không gửi danh sách khi ứng dụng thực sự chỉ biết **một phiên bản đã dùng để chỉnh sửa** mà không có lý do chính đáng. Với kiểm soát cập nhật đồng thời, một ETag cụ thể thường khiến ý nghĩa của request rõ ràng hơn.
+Do not send a list when the application actually knows only **one version used for editing** without a sound reason. For concurrent update control, a single specific ETag usually makes the request's intent clearer.
 
-### 6.3. So sánh `If-Match: *` với `If-None-Match: *`
+### 6.3. Comparing `If-Match: *` with `If-None-Match: *`
 
-| Điều kiện | Ý nghĩa | Trường hợp điển hình |
+| Condition | Meaning | Typical use case |
 | --- | --- | --- |
-| `If-Match: *` | Chỉ xử lý nếu **có biểu diễn hiện tại** | Xóa/sửa chỉ khi tài nguyên còn hiện diện |
-| `If-None-Match: *` | Chỉ xử lý nếu **không có biểu diễn hiện tại** | `PUT` tạo mới mà không ghi đè |
-| `If-Match: "v3"` | Chỉ xử lý nếu **selected representation khớp mạnh v3** | Sửa đúng phiên bản đã đọc |
+| `If-Match: *` | Process only if **a current representation exists** | Delete/edit only while resource still exists |
+| `If-None-Match: *` | Process only if **no current representation exists** | `PUT` create new without overwriting |
+| `If-Match: "v3"` | Process only if **selected representation strongly matches v3** | Edit the exact version read |
 
-Ví dụ cùng URI có tài nguyên nhưng đã đổi từ `v3` thành `v4`: `If-Match: *` vẫn có thể thỏa, trong khi `If-Match: "v3"` **không thỏa**.
+For example, the same URI has a resource that changed from `v3` to `v4`: `If-Match: *` can still hold, whereas `If-Match: "v3"` **does not hold**.
 
-## 7. Điều kiện ghi phải được kiểm tra nguyên tử với thao tác cập nhật
+## 7. Write conditions must be checked atomically with the update operation
 
-Chỉ viết code “đọc ETag → so sánh → ghi dữ liệu” **chưa đủ** để chống lost update nếu ba bước ấy không được đồng bộ.
+Simply writing "read ETag -> compare -> write data" is **not enough** to prevent lost updates if those three steps are not synchronized.
 
-### 7.1. Lỗi race condition dù có If-Match
+### 7.1. Race condition despite If-Match
 
 ```text
-T0: Server xử lý A, đọc current ETag = "v3".
-T1: Server xử lý B, đọc current ETag = "v3".
-T2: A so If-Match "v3" -> khớp.
-T3: B so If-Match "v3" -> khớp.
-T4: A ghi tên "Revised", trạng thái thành v4.
-T5: B ghi tên "Mine", trạng thái thành v5.
-KẾT QUẢ: thay đổi của A vẫn bị ghi đè.
+T0: Server handles A, reads current ETag = "v3".
+T1: Server handles B, reads current ETag = "v3".
+T2: A checks If-Match "v3" -> match.
+T3: B checks If-Match "v3" -> match.
+T4: A writes name "Revised", state becomes v4.
+T5: B writes name "Mine", state becomes v5.
+RESULT: A's change is still overwritten.
 ```
 
-Ở đây cả hai request **đã gửi precondition**, nhưng server kiểm tra và ghi **không nhất quán**, nên vẫn gây lost update.
+Here both requests **sent the precondition**, yet the server checked and wrote **inconsistently**, still causing a lost update.
 
-### 7.2. So sánh và ghi trong cùng một thao tác nhất quán
+### 7.2. Compare and write in the same consistent operation
 
-Một cách triển khai là **compare-and-swap** ở tầng lưu trữ, ví dụ cột `version` trong database và một cập nhật SQL có điều kiện:
+One implementation approach is **compare-and-swap** at the storage layer—for example, a `version` column in the database and a conditional SQL update:
 
 ```sql
--- Ví dụ minh họa; :... là tham số do tầng truy cập dữ liệu truyền vào
+-- Illustrative example; :... are parameters passed by the data access layer
 UPDATE books
 SET name = :new_name,
     version = version + 1
@@ -361,47 +361,47 @@ WHERE id = :book_id
   AND version = :expected_version;
 ```
 
-Nếu ảnh hưởng đúng **một hàng**, điều kiện version khớp tại thời điểm ghi và cập nhật đã được thực hiện theo cơ chế nguyên tử của database. Nếu **không cập nhật hàng nào**, server phải xác định nguyên nhân thích hợp: phiên bản đã đổi, tài nguyên không tồn tại, hoặc trạng thái khác. Với precondition `If-Match` không thỏa được đánh giá, response thường là `412`.
+If **one row** is affected, the version matched at write time and the update ran atomically via the database's mechanism. If **zero rows** are updated, the server must determine the appropriate cause: version changed, resource does not exist, or another state. When an evaluated `If-Match` precondition fails, the response is typically `412`.
 
-**Không mặc định ETag phải trùng chuỗi số version của database.** Tầng API có thể ánh xạ một strong ETag sang version nội bộ, nhưng phải đảm bảo quan hệ đó phản ánh **selected representation** và mọi thay đổi có ý nghĩa với tính mạnh của validator.
+**Do not assume the ETag must equal the raw database version number string.** The API layer may map a strong ETag to an internal version, yet must ensure that mapping accurately reflects the **selected representation** and any meaningful changes per validator strength.
 
-### 7.3. Mẫu xử lý phía server
+### 7.3. Server-side processing pattern
 
 ```text
-1. Xác thực request và kiểm tra quyền truy cập thích hợp.
-2. Xác định tài nguyên đích và selected representation.
-3. Kiểm tra cú pháp/giá trị If-Match theo HTTP semantics.
-4. Thực hiện so sánh strong ETag và cập nhật trạng thái một cách
-   nguyên tử/nhất quán với các thao tác ghi cạnh tranh.
-5. Nếu precondition thất bại: không thực hiện ghi, trả 412
-   (trừ ngoại lệ cụ thể của RFC 9110 khi kết quả đã được áp dụng).
-6. Nếu điều kiện thỏa và ghi thành công: trả 2xx thích hợp.
-7. Quản lý validator của representation mới cho những lần đọc tiếp theo.
+1. Authenticate request and check appropriate access permissions.
+2. Identify target resource and selected representation.
+3. Validate If-Match syntax/values per HTTP semantics.
+4. Perform strong ETag comparison and state update atomically/consistently
+   with respect to competing write operations.
+5. If precondition fails: do not write, return 412
+   (except for the specific RFC 9110 exception when the effect was already applied).
+6. If condition holds and write succeeds: return appropriate 2xx.
+7. Manage the new representation's validator for subsequent reads.
 ```
 
-Việc **khóa tài nguyên, transaction, optimistic locking, version column hoặc CAS** là lựa chọn triển khai. HTTP quy định ngữ nghĩa precondition, **không tự cung cấp transaction của database**. Nếu thao tác ảnh hưởng nhiều bảng hoặc nhiều tài nguyên, server còn phải bảo vệ các ràng buộc nhất quán liên quan.
+Whether you use **resource locks, transactions, optimistic locking, version columns, or CAS** is an implementation choice. HTTP defines precondition semantics, **not database transactions by itself**. If an operation spans multiple tables or resources, the server must also protect related consistency invariants.
 
-### 7.4. Không phải mọi loại xung đột đều là lost update
+### 7.4. Not every conflict is a lost update
 
-Ví dụ còn đủ version nhưng số lượng tồn kho không đáp ứng một đơn đặt hàng. Đây có thể là **xung đột nghiệp vụ** được API phản ánh bằng `409 Conflict` hoặc status thích hợp khác, **không nhất thiết** là precondition `If-Match` thất bại. Điều kiện HTTP là một lớp bảo vệ, không thay thế validation và transaction nghiệp vụ.
+For example, the version still matches, yet inventory quantity cannot fulfill an order. This can be a **business conflict** reflected by the API as `409 Conflict` or another suitable status, **not necessarily** a failed `If-Match` precondition. HTTP conditions are one layer of protection, not a replacement for business validation and transactions.
 
-## 8. Phân biệt 412, 428, 409, 304 và các status thường gặp
+## 8. Distinguishing 412, 428, 409, 304, and common statuses
 
-| Status | Ngữ nghĩa chính | Khi nào liên quan tới If-Match? |
+| Status | Primary semantics | When does it relate to If-Match? |
 | --- | --- | --- |
-| **`200 OK`** | Thành công, response có thể mang biểu diễn kết quả | Cập nhật thành công và API trả content |
-| **`204 No Content`** | Thành công, không có response content | Cập nhật thành công mà không trả body |
-| **`201 Created`** | Thành công, một hoặc nhiều tài nguyên được tạo | Có thể xuất hiện khi điều kiện thích hợp và method tạo tài nguyên |
-| **`412 Precondition Failed`** | Một precondition trong request không thỏa | **Kết quả thông thường khi If-Match thất bại** |
-| **`428 Precondition Required`** | Server yêu cầu request có precondition | Request thiếu điều kiện mà chính sách API bắt buộc |
-| **`409 Conflict`** | Xung đột với trạng thái hiện tại của tài nguyên | Có thể là xung đột nghiệp vụ dù If-Match thỏa |
-| **`304 Not Modified`** | Revalidation trên `GET`/`HEAD`, không trả content | **Không phải** status cho If-Match thất bại |
-| **`401/403`** | Vấn đề xác thực/ủy quyền | If-Match **không cấp quyền** |
-| **`404 Not Found`** | Không tìm thấy hoặc không muốn tiết lộ biểu diễn hiện tại | Precondition không mặc nhiên có ưu tiên hơn lỗi này |
+| **`200 OK`** | Success; response may carry resulting representation | Update succeeded and API returns content |
+| **`204 No Content`** | Success; no response content | Update succeeded without returning a body |
+| **`201 Created`** | Success; one or more resources created | May occur when conditions hold and method creates resource |
+| **`412 Precondition Failed`** | A request precondition failed | **Typical outcome when If-Match fails** |
+| **`428 Precondition Required`** | Server requires request to include a precondition | Request omitted condition mandated by API policy |
+| **`409 Conflict`** | Conflict with current resource state | May be a business conflict even when If-Match holds |
+| **`304 Not Modified`** | Revalidation on `GET`/`HEAD`, returns no content | **Not** the status for a failed If-Match |
+| **`401/403`** | Authentication/authorization issue | If-Match **does not grant permissions** |
+| **`404 Not Found`** | Not found or refusing to disclose current representation | Preconditions do not automatically outrank this error |
 
-### 8.1. Nếu server bắt buộc If-Match nhưng client quên gửi
+### 8.1. What if the server requires If-Match and the client forgets to send it?
 
-Một API có chính sách **“mọi PUT/PATCH phải kèm precondition”** có thể trả:
+An API with a policy **"every PUT/PATCH must carry a precondition"** can return:
 
 ```http
 HTTP/1.1 428 Precondition Required
@@ -409,32 +409,32 @@ Content-Length: 0
 
 ```
 
-Đây là một status từ RFC 6585. **`428` khác `412`**:
+This is a status from RFC 6585. **`428` differs from `412`**:
 
-- `428`: server yêu cầu **có precondition**, nhưng request không đáp ứng chính sách đó.
-- `412`: request có điều kiện được đánh giá, nhưng **điều kiện không thỏa**.
+- `428`: server requires a **precondition to be present**, and the request did not satisfy that policy.
+- `412`: request had an evaluated condition, and the **condition failed**.
 
-Việc có bắt buộc field hay dùng status `428` là **quyết định thiết kế API**, không phải quy tắc tất cả HTTP servers đều phải yêu cầu `If-Match`.
+Requiring the field or using status `428` is an **API design decision**, not a rule forcing all HTTP servers to require `If-Match`.
 
-### 8.2. Precondition không bỏ qua xác thực/ủy quyền
+### 8.2. Preconditions do not bypass authentication/authorization
 
-Một request `PUT` với `If-Match: "v3"` **không được phép tự vượt qua** `401 Unauthorized`, `403 Forbidden`, kiểm tra media type hoặc ràng buộc nghiệp vụ. RFC 9110 quy định việc đánh giá conditional request sau khi xét request sẽ được xử lý ra sao **nếu bỏ precondition**.
+A `PUT` request with `If-Match: "v3"` **must not bypass** `401 Unauthorized`, `403 Forbidden`, media-type checks, or business constraints. RFC 9110 specifies evaluating conditional requests after considering how the request would be processed **if preconditions were omitted**.
 
-Do đó, không được kết luận “mọi request có ETag cũ luôn trả 412” khi chúng có thể bị từ chối hợp lệ bởi những điều kiện khác trước đó.
+Therefore, do not conclude "every request with a stale ETag always returns 412" when it can validly be rejected by other checks first.
 
-## 9. Thứ tự ưu tiên các precondition
+## 9. Precedence order of preconditions
 
-Nếu client gửi nhiều trường điều kiện, server phải tuân thủ thứ tự đánh giá trong RFC 9110 thay vì so tùy ý.
+If a client sends multiple conditional fields, the server must follow the evaluation order in RFC 9110 rather than checking arbitrarily.
 
-| Tình huống | Quy tắc nổi bật |
+| Situation | Key rule |
 | --- | --- |
-| Có `If-Match` | Đánh giá theo **strong comparison** ở vị trí ưu tiên cao |
-| Có cả `If-Match` và `If-Unmodified-Since` | **Bỏ qua `If-Unmodified-Since`** |
-| Không có `If-Match` nhưng có `If-Unmodified-Since` | Có thể đánh giá điều kiện thời gian khi thích hợp |
-| Có `If-None-Match` | Đánh giá theo **weak comparison**, và bỏ qua `If-Modified-Since` nếu cùng hiện diện |
-| Có `If-Range` với `Range` | Quy tắc riêng cho gửi byte range, sau các điều kiện liên quan |
+| `If-Match` present | Evaluated via **strong comparison** at high precedence |
+| Both `If-Match` and `If-Unmodified-Since` present | **Ignore `If-Unmodified-Since`** |
+| No `If-Match`, `If-Unmodified-Since` present | Date condition may be evaluated when applicable |
+| `If-None-Match` present | Evaluated via **weak comparison**, and ignores `If-Modified-Since` if also present |
+| `If-Range` with `Range` | Separate rule for serving byte ranges, after related conditions |
 
-Ví dụ:
+Example:
 
 ```http
 PUT /books/7 HTTP/1.1
@@ -447,58 +447,58 @@ Content-Length: 22
 {"id":7,"name":"Mine"}
 ```
 
-Với request này, nếu `If-Match` có mặt, server **bỏ qua `If-Unmodified-Since`**, không xét ngày để tìm cách chấp nhận một request đã thất bại khi so ETag.
+For this request, because `If-Match` is present, the server **ignores `If-Unmodified-Since`**, rather than checking the date to find an excuse to accept a request that failed ETag comparison.
 
-**Vì sao nên ưu tiên ETag mạnh?** HTTP-date như `Last-Modified` có độ phân giải **một giây**. Nếu hai lần sửa xảy ra trong cùng một giây, phép so thời gian có thể bỏ sót thay đổi. Một strong ETag được quản lý đúng thường phù hợp hơn cho kiểm soát cập nhật đồng thời.
+**Why prioritize strong ETags?** HTTP-dates like `Last-Modified` have **one-second** resolution. If two edits happen within the same second, time comparison can miss changes. A properly managed strong ETag is usually better suited for concurrent update control.
 
-## 10. Retry, timeout và trường hợp thao tác đã được áp dụng
+## 10. Retries, timeouts, and the "already applied" exception
 
-Hãy xét client gửi `PUT` với `If-Match: "v3"`, server ghi thành công thành v4, nhưng **kết nối ngắt trước khi client đọc response**. Client không biết request đã hoàn thành hay chưa và gửi lại cùng request.
+Consider a client sending `PUT` with `If-Match: "v3"`; the server successfully writes v4, yet the **connection drops before the client reads the response**. The client does not know whether the request completed and resends the same request.
 
-Trong lần lặp:
+On the retry:
 
-- Current ETag có thể đã là `"v4"`, nên `If-Match: "v3"` **không còn khớp**.
-- Theo mặc định, server sẽ **không ghi tiếp** và trả `412` nếu precondition thất bại.
-- RFC 9110 cho phép một **ngoại lệ hẹp**: origin có thể trả **một status thành công 2xx** nếu đã xác minh rằng **thay đổi trạng thái đã được áp dụng** và trạng thái cuối của tài nguyên tương ứng với điều request yêu cầu.
-- Trong ngoại lệ đó, server **không được gửi validator field trong 2xx**, trừ khi có thể xác minh request là bản lặp của thay đổi ngay trước đó do cùng user agent thực hiện theo quy tắc chuẩn.
+- Current ETag may already be `"v4"`, so `If-Match: "v3"` **no longer matches**.
+- By default, the server will **not write again** and returns `412` when the precondition fails.
+- RFC 9110 permits a **narrow exception**: the origin may return a **2xx success status** if it verifies that the **state change has already been applied** and the final state of the resource matches what the request asked for.
+- Under that exception, the server **must not send validator fields in the 2xx**, unless it can verify the request is a duplicate of the immediately preceding change performed by the same user agent per standard rules.
 
-**Không suy rằng `412` sau timeout chứng minh lần ghi đầu thất bại.** Nó có thể là kết quả của lần ghi đầu đã thành công, hoặc do một client khác cập nhật. Client cần kiểm tra trạng thái hiện tại, sử dụng transaction/operation ID của ứng dụng nếu thích hợp, và tránh retry mù quáng.
+**Do not infer from a `412` after a timeout that the first write failed.** It could be the result of the first write having succeeded, or of another client updating the resource. The client should check the current state, use application-level transaction/operation IDs when appropriate, and avoid blind retries.
 
-### 10.1. PUT, PATCH và idempotency không phải “exactly once”
+### 10.1. PUT, PATCH, and idempotency do not mean "exactly once"
 
-- `PUT` có ngữ nghĩa idempotent, nhưng những lần retry có **precondition** vẫn có thể trả status khác nhau sau khi trạng thái đã đổi.
-- `PATCH` không mặc định idempotent; dùng `If-Match` có thể giúp tránh áp dụng một patch dựa trên phiên bản cũ, nhưng **không tự bảo đảm exactly-once**.
-- API xử lý tiền, kho hàng hoặc các sự kiện không thể đảo ngược còn có thể cần **idempotency key**, transaction và cơ chế đối soát riêng.
+- `PUT` has idempotent semantics, yet retries carrying a **precondition** can still return different statuses once state changes.
+- `PATCH` is not idempotent by default; using `If-Match` helps prevent applying a patch onto a stale version, yet **does not guarantee exactly-once**.
+- APIs handling money, inventory, or irreversible events may also need dedicated **idempotency keys**, transactions, and reconciliation mechanisms.
 
-**Kết luận:** `If-Match` bảo vệ điều kiện phiên bản của tài nguyên; nó không thay toàn bộ cơ chế xử lý retry, mất kết nối và nghiệp vụ phân tán.
+**Conclusion:** `If-Match` guards the resource's version precondition; it does not replace the entirety of retry handling, connection-loss recovery, and distributed business workflows.
 
-## 11. Cache, content negotiation và validator sau cập nhật
+## 11. Caching, content negotiation, and validators after an update
 
-### 11.1. If-Match không phải conditional GET để tiết kiệm body
+### 11.1. If-Match is not conditional GET for saving body bytes
 
-Một conditional `GET` thường dùng:
+A conditional `GET` typically uses:
 
 ```http
 If-None-Match: "book-7-v3"
 ```
 
-Khi selected representation chưa đổi, server có thể trả `304 Not Modified` và cache dùng bản đã lưu. Trong khi đó:
+When the selected representation has not changed, the server can return `304 Not Modified` and the cache reuses its stored copy. Meanwhile:
 
 ```http
 If-Match: "book-7-v3"
 ```
 
-nghĩa là **yêu cầu selected representation hiện tại phải khớp mạnh**; khi không khớp, kết quả thông thường là `412`, **không phải `304`**.
+means **requiring the current selected representation to match strongly**; when it does not match, the typical result is `412`, **not `304`**.
 
-| Nhu cầu | Field ưu tiên | Kết quả hay gặp |
+| Need | Preferred field | Common outcome |
 | --- | --- | --- |
-| Tránh gửi lại representation không đổi | `GET` + `If-None-Match` | `304` hoặc `200` với content mới |
-| Tránh mất cập nhật khi ghi | `PUT/PATCH` + `If-Match` | `2xx` hoặc `412` |
-| Chỉ tạo khi URI chưa có biểu diễn | `PUT` + `If-None-Match: *` | `201` hoặc `412` |
+| Avoid resending unchanged representation | `GET` + `If-None-Match` | `304` or `200` with new content |
+| Prevent lost updates on write | `PUT/PATCH` + `If-Match` | `2xx` or `412` |
+| Create only when URI has no representation | `PUT` + `If-None-Match: *` | `201` or `412` |
 
-### 11.2. Biến thể gzip/identity và strong validator
+### 11.2. gzip/identity variants and strong validators
 
-Giả sử cùng URI trả JSON identity hoặc bản gzip tùy `Accept-Encoding`. Hai selected representations có **representation data khác byte**. Server phải quản lý strong ETag phù hợp với yêu cầu đồng nhất biểu diễn, không dùng một tag mạnh giống nhau tùy tiện.
+Suppose the same URI returns identity JSON or a gzip version depending on `Accept-Encoding`. The two selected representations have **byte-different representation data**. The server must manage strong ETags consistently with representation identity requirements, rather than arbitrarily reusing one identical strong tag.
 
 ```http
 HTTP/1.1 200 OK
@@ -510,26 +510,26 @@ Content-Length: 22
 {"id":7,"name":"Book"}
 ```
 
-Một response gzip sẽ có `Content-Encoding: gzip` và byte body đã mã hóa khác; khi cấp strong validator, server phải quản lý tag tương ứng. Nếu client mang ETag của một biến thể sang request chọn biến thể khác, kết quả so sánh có thể không như mong đợi.
+A gzip response will have `Content-Encoding: gzip` and different encoded body bytes; when issuing strong validators, the server must manage corresponding tags. If a client takes an ETag from one variant into a request selecting another variant, comparison results may be unexpected.
 
-**Trong API**, nên thiết kế quy tắc validator rõ ràng cho tài nguyên có nhiều representations, đồng thời đảm bảo việc lưu và gửi dữ liệu có `Content-Type`/`Content-Encoding`/`Vary` nhất quán.
+**In APIs**, design clear validator rules for resources with multiple representations while ensuring storage and delivery keep `Content-Type`/`Content-Encoding`/`Vary` consistent.
 
-### 11.3. Cache cần xử lý thay đổi sau request ghi
+### 11.3. Caches must handle changes after write requests
 
-Khi một request không an toàn như `PUT` hoặc `PATCH` thành công, các cache liên quan phải xét quy tắc **invalidating stored responses** theo RFC 9111. Một ETag mới **không tự làm** mọi bản cache ở mọi proxy/CDN lập tức được làm mới nếu hệ thống không áp dụng đúng cơ chế invalidation.
+When an unsafe method such as `PUT` or `PATCH` succeeds, relevant caches must follow RFC 9111 rules for **invalidating stored responses**. A new ETag **does not automatically** refresh every cached copy across every proxy/CDN immediately unless the system applies proper invalidation mechanisms.
 
-Không đồng nhất **conditional write** với **cache validation**:
+Do not conflate **conditional write** with **cache validation**:
 
-- Conditional write dùng phiên bản để quyết định có được thay đổi trạng thái không.
-- Cache validation dùng validator để quyết định có thể tái sử dụng một representation đã lưu mà không chuyển lại content không.
+- Conditional write uses a version to decide whether state may be modified.
+- Cache validation uses a validator to decide whether a stored representation can be reused without retransferring content.
 
-Hai cơ chế bổ trợ nhau nhưng bảo vệ những vấn đề khác nhau.
+The two mechanisms complement each other yet protect against different problems.
 
-## 12. Đọc thông điệp If-Match trên HTTP/1.1, HTTP/2 và HTTP/3
+## 12. Reading If-Match messages across HTTP/1.1, HTTP/2, and HTTP/3
 
-### 12.1. HTTP/1.1: request line, fields, CRLF và body
+### 12.1. HTTP/1.1: request line, fields, CRLF, and body
 
-Một request trong HTTP/1.1 trên đường truyền có dạng logic:
+An HTTP/1.1 request on the wire has the logical form:
 
 ```text
 PUT /books/7 HTTP/1.1\r\n
@@ -541,22 +541,22 @@ Content-Length: 22\r\n
 {"id":7,"name":"Mine"}
 ```
 
-Mỗi `\r\n` biểu diễn **hai byte CR và LF**. Dòng trống sau `Content-Length` kết thúc header section; sau đó bên nhận đọc chính xác **22 byte** body trong ví dụ.
+Each `\r\n` represents **two bytes, CR and LF**. The blank line after `Content-Length` ends the header section; then the recipient reads exactly **22 bytes** of body in the example.
 
-**Không gộp sai framing:** `If-Match` không xác định độ dài body, cũng không thay thế `Content-Length` hay các quy tắc chunked. Trường hợp truyền thiếu byte hoặc sai ranh giới message là lỗi giao thức/truyền tải, không phải một lỗi `412` của precondition.
+**Do not conflate framing:** `If-Match` does not determine body length, nor does it replace `Content-Length` or chunked rules. Missing bytes or broken message boundaries are protocol/transport errors, not a `412` precondition error.
 
-### 12.2. HTTP/2 và HTTP/3: cùng semantics, khác wire format
+### 12.2. HTTP/2 and HTTP/3: same semantics, different wire format
 
-| Thành phần | HTTP/1.1 | HTTP/2 | HTTP/3 |
+| Component | HTTP/1.1 | HTTP/2 | HTTP/3 |
 | --- | --- | --- | --- |
-| Method và target | Request line và `Host` | `:method`, `:scheme`, `:authority`, `:path` | Pseudo-header tương tự |
-| If-Match | Field line kết thúc CRLF | Field `if-match` trong HEADERS block (HPACK) | Field `if-match` trong HEADERS block (QPACK) |
-| Request content | Message body theo HTTP/1.1 framing | DATA frames trên HTTP/2 stream | DATA frames trên QUIC request stream |
+| Method and target | Request line and `Host` | `:method`, `:scheme`, `:authority`, `:path` | Similar pseudo-headers |
+| If-Match | Field line terminated with CRLF | `if-match` field in HEADERS block (HPACK) | `if-match` field in HEADERS block (QPACK) |
+| Request content | Message body per HTTP/1.1 framing | DATA frames on HTTP/2 stream | DATA frames on QUIC request stream |
 | Response status `412` | `HTTP/1.1 412 Precondition Failed` | `:status: 412` | `:status: 412` |
 | Response status `204` | `HTTP/1.1 204 No Content` | `:status: 204` | `:status: 204` |
-| Strong comparison | Theo RFC 9110 | **Không đổi** | **Không đổi** |
+| Strong comparison | Per RFC 9110 | **Unchanged** | **Unchanged** |
 
-Biểu diễn logic trên HTTP/2/3 (**không phải byte nguyên dạng trên mạng**):
+Logical representation over HTTP/2/3 (**not raw wire bytes**):
 
 ```text
 REQUEST HEADERS:
@@ -575,13 +575,13 @@ RESPONSE HEADERS:
   content-length: 0
 ```
 
-HTTP/2 dùng frames/streams trên TCP, HTTP/3 dùng QUIC streams. Nhiều request đồng thời có thể nằm trên nhiều stream, nhưng **multiplexing không tự bảo vệ một bản ghi khỏi lost update**. Server vẫn phải thực thi precondition và thao tác ghi nhất quán.
+HTTP/2 uses frames/streams over TCP; HTTP/3 uses QUIC streams. Multiple concurrent requests may travel over multiple streams, yet **multiplexing does not automatically protect a record from lost updates**. The server must still enforce preconditions and consistent writes.
 
-## 13. Thực hành với curl trên môi trường thử nghiệm
+## 13. Practice with curl in a test environment
 
-Các lệnh sau dùng endpoint giả định `http://localhost:8080/books/7`. Chúng chỉ chạy nếu bạn có server/API thử nghiệm phù hợp; **không dùng PUT trên dữ liệu sản xuất nếu chưa xác nhận quyền và tác động**.
+The following commands use the hypothetical endpoint `http://localhost:8080/books/7`. They only work if you have a matching test server/API; **do not run PUT on production data without verifying permissions and impact**.
 
-### 13.1. Đọc ETag ban đầu
+### 13.1. Reading the initial ETag
 
 ```bash
 curl --http1.1 -i -v \
@@ -589,9 +589,9 @@ curl --http1.1 -i -v \
   http://localhost:8080/books/7
 ```
 
-Tìm response `ETag`. Nếu server cung cấp `W/"..."`, đó là weak ETag và **không thể dùng như strong ETag trong `If-Match`**.
+Look for the `ETag` response field. If the server provides `W/"..."`, that is a weak ETag and **cannot be used as a strong ETag in `If-Match`**.
 
-### 13.2. Gửi PUT kèm validator
+### 13.2. Sending PUT with a validator
 
 ```bash
 curl --http1.1 -i -v -X PUT \
@@ -601,21 +601,21 @@ curl --http1.1 -i -v -X PUT \
   http://localhost:8080/books/7
 ```
 
-Giá trị `"book-7-v3"` chỉ là ví dụ: phải thay bằng **ETag thật** server đã trả cho biểu diễn client đọc. Body mẫu dài **25 byte ASCII**. Nếu validator vẫn khớp, server có thể trả `2xx`. Nếu không khớp, thường nhận `412`.
+`"book-7-v3"` is only an example: replace it with the **actual ETag** returned by the server for the representation the client read. The sample body is **25 ASCII bytes** long. If the validator still matches, the server can return `2xx`. If it does not match, `412` is typically returned.
 
-### 13.3. Mô phỏng hai client tranh chấp
+### 13.3. Simulating two competing clients
 
-1. Dùng hai client (hoặc hai terminal) **đọc cùng phiên bản** và ghi nhận cùng ETag.
-2. Client A gửi `PUT` kèm ETag ấy; kiểm tra status thành công.
-3. Client B gửi `PUT` **với ETag cũ** và nội dung khác.
-4. Kiểm tra B nhận `412` nếu server hỗ trợ đúng cơ chế.
-5. Gọi `GET` mới, xác nhận nội dung của A không bị B ghi đè.
+1. Use two clients (or two terminals) to **read the same version** and note the same ETag.
+2. Client A sends `PUT` with that ETag; verify a success status.
+3. Client B sends `PUT` **with the old ETag** and different content.
+4. Verify B receives `412` if the server implements the mechanism properly.
+5. Call `GET` again, confirming A's content was not overwritten by B.
 
-**Trên Windows PowerShell:** Dùng `curl.exe` và chỉnh cách trích dẫn JSON/header phù hợp với shell. Không công khai log có `Authorization`, cookie, token hoặc dữ liệu riêng tư.
+**On Windows PowerShell:** Use `curl.exe` and adjust JSON/header quoting for the shell. Never publish logs containing `Authorization`, cookies, tokens, or private data.
 
-## 14. Java 11+: GET lấy ETag, PUT có If-Match và xử lý 412
+## 14. Java 11+: GET for ETag, PUT with If-Match, and handling 412
 
-Đoạn Java sau minh họa **client-side optimistic concurrency**: lấy ETag từ `GET`, gửi `PUT` kèm validator, phân biệt success và conflict. Chương trình không tự tạo server, không giả định endpoint thật sự tồn tại, và không tự động retry khi gặp `412`.
+The following Java snippet demonstrates **client-side optimistic concurrency**: fetching the ETag via `GET`, sending `PUT` with the validator, and distinguishing success from conflict. The program does not start a server, does not assume a live endpoint exists, and does not auto-retry on `412`.
 
 ```java
 import java.net.URI;
@@ -649,7 +649,7 @@ public class IfMatchUpdateExample {
 
         String json = "{\"id\":7,\"name\":\"Revised\"}";
         HttpRequest put = HttpRequest.newBuilder(uri)
-                .header("If-Match", etag) // Giữ nguyên dấu nháy và opaque tag
+                .header("If-Match", etag) // Preserve quotes and opaque tag
                 .header("Content-Type", "application/json")
                 .PUT(HttpRequest.BodyPublishers.ofString(
                         json, StandardCharsets.UTF_8))
@@ -665,7 +665,7 @@ public class IfMatchUpdateExample {
                 break;
             case 412:
                 System.out.println("Stale version: reload and resolve conflict.");
-                // KHÔNG tự bỏ If-Match rồi gửi lại dữ liệu cũ.
+                // DO NOT strip If-Match and resend old data.
                 break;
             case 428:
                 System.out.println("Server requires an acceptable precondition.");
@@ -677,104 +677,104 @@ public class IfMatchUpdateExample {
 }
 ```
 
-**Giới hạn của ví dụ:** Không có cơ chế hợp nhất dữ liệu hoặc quản lý cache đầy đủ. Code chỉ bảo đảm **client gửi precondition đúng cú pháp**; việc ngăn lost update thực sự phụ thuộc **server đánh giá strong ETag và cập nhật nguyên tử**. Nếu endpoint trả `200` với body lỗi do hợp đồng không chuẩn hoặc trả một status thành công khác, client còn phải tuân theo API contract thực tế.
+**Limitations of the example:** There is no merge mechanism or full cache management. The code only ensures the **client sends a syntactically valid precondition**; actually preventing lost updates depends on the **server evaluating the strong ETag and writing atomically**. If the endpoint returns `200` with an error body under a non-standard contract or returns another success status, the client must also obey the actual API contract.
 
-## 15. Checklist thiết kế và chẩn đoán lỗi
+## 15. Design and troubleshooting checklist
 
-| Triệu chứng | Điều cần kiểm tra | Cách hiểu đúng |
+| Symptom | What to check | Correct interpretation |
 | --- | --- | --- |
-| `PUT` trả `412` | Current ETag đã đổi? Request dùng đúng tag/URI/biến thể? | Precondition không thỏa, không tự ghi đè |
-| `If-Match: W/"v3"` luôn không khớp | Weak vs strong comparison | Weak ETag không khớp mạnh |
-| Hai client đều cập nhật thành công rồi mất dữ liệu | Server có CAS/transaction gắn kiểm tra với ghi? | Chỉ kiểm tra trước rồi ghi sau vẫn có race |
-| `If-Match: *` cho phép ghi đè v4 dù client đọc v3 | Dấu sao chỉ kiểm tra sự hiện diện | Không dùng `*` để chống lost update |
-| `PUT` thiếu If-Match trả `428` | API có chính sách bắt buộc precondition? | `428` khác `412` |
-| `PUT` có If-Match đúng vẫn trả `409` | Ràng buộc nghiệp vụ hay trạng thái khác? | Không phải mọi xung đột là ETag mismatch |
-| Sau timeout, retry PUT với ETag cũ trả `412` | Lần đầu đã ghi thành công chưa? | Đọc lại trạng thái, không suy chắc thất bại |
-| `GET` có `If-None-Match` trả `304` | Đây là cache revalidation | Không nhầm với `If-Match` khi ghi |
-| API trả weak ETag nhưng yêu cầu If-Match | Thiết kế validator/phạm vi selected representation | Cần strong validator thích hợp |
-| Body báo thiếu byte nhưng không có `412` | Framing/Content-Length hoặc stream reset | Lỗi truyền tải khác precondition |
-| Kết quả thay đổi qua proxy hoặc CDN | Proxy chuyển HTTP version, cache/validator selection | Ngữ nghĩa phải giữ, nhưng các chặng khác nhau |
-| ETag từ bản gzip không khớp bản identity | `Vary`, `Content-Encoding`, strong validators | Không tự coi hai biến thể byte khác nhau là đồng nhất |
+| `PUT` returns `412` | Did current ETag change? Did request use right tag/URI/variant? | Precondition failed; do not overwrite blindly |
+| `If-Match: W/"v3"` never matches | Weak vs. strong comparison | Weak ETag does not strongly match |
+| Both clients succeed and data is lost | Does server use CAS/transaction binding check with write? | Checking first then writing later still races |
+| `If-Match: *` allows overwriting v4 when client read v3 | Asterisk checks only existence | Do not use `*` to prevent lost updates |
+| `PUT` missing If-Match returns `428` | Does API enforce precondition policy? | `428` differs from `412` |
+| `PUT` with valid If-Match still returns `409` | Business constraint or other state? | Not every conflict is an ETag mismatch |
+| After timeout, retrying PUT with old ETag returns `412` | Did the first write already succeed? | Re-read state; do not assume failure |
+| `GET` with `If-None-Match` returns `304` | That is cache revalidation | Do not confuse with `If-Match` on writes |
+| API returns weak ETag yet demands If-Match | Validator design/selected representation scope | Requires an appropriate strong validator |
+| Body missing bytes without `412` | Framing/Content-Length or stream reset | Transport errors differ from preconditions |
+| Result changes through proxy or CDN | Proxy converting HTTP version, cache/validator selection | Semantics must hold, yet hops differ |
+| ETag from gzip fails to match identity | `Vary`, `Content-Encoding`, strong validators | Do not assume two byte-different variants are identical |
 
-**Trình tự đọc trace:** (1) URI và method; (2) ETag server đã cấp; (3) `If-Match` có đúng cú pháp, là strong hay weak, có dấu sao không; (4) selected representation hiện tại; (5) kết quả so sánh mạnh; (6) server có cập nhật nguyên tử không; (7) status; (8) body/framing; (9) bước khắc phục của client.
+**Trace-reading sequence:** (1) URI and method; (2) ETag issued by server; (3) whether `If-Match` is syntactically valid, strong or weak, or `*`; (4) current selected representation; (5) strong comparison result; (6) whether server writes atomically; (7) status; (8) body/framing; (9) client recovery step.
 
-## 16. Bài tập tự kiểm tra có đáp án
+## 16. Self-check exercises with answers
 
-**Câu 1.** Lost update là gì?
+**Question 1.** What is a lost update?
 
-**Đáp án:** Một client ghi dựa trên bản đã lỗi thời và **ghi đè thay đổi mới** do client khác vừa lưu, khiến cập nhật trước bị mất mà không được xử lý như xung đột.
+**Answer:** A client writes based on stale data and **overwrites newer changes** recently saved by another client, causing the earlier update to be lost without being handled as a conflict.
 
-**Câu 2.** `If-Match` nằm ở request hay response? Validator ban đầu thường nằm ở đâu?
+**Question 2.** Is `If-Match` in the request or response? Where does the initial validator usually come from?
 
-**Đáp án:** `If-Match` là **request field**. Client thường lấy validator từ **response field `ETag`** của một lần đọc trước.
+**Answer:** `If-Match` is a **request field**. Clients typically obtain the validator from the **`ETag` response field** of an earlier read.
 
-**Câu 3.** Server có strong ETag `"v4"`, client gửi `If-Match: "v3"` với `PUT`. Kết quả thường là gì?
+**Question 3.** The server has strong ETag `"v4"`, and a client sends `PUT` with `If-Match: "v3"`. What is the typical result?
 
-**Đáp án:** Strong comparison **không khớp**; server thông thường **không ghi** và trả **`412 Precondition Failed`**, khi request đủ điều kiện để đánh giá precondition.
+**Answer:** Strong comparison **fails to match**; the server typically **does not write** and returns **`412 Precondition Failed`**, when the request is eligible for precondition evaluation.
 
-**Câu 4.** Hai tag `W/"v3"` và `"v3"` có khớp trong `If-Match` không?
+**Question 4.** Do the two tags `W/"v3"` and `"v3"` match in `If-Match`?
 
-**Đáp án:** Không. `If-Match` dùng **strong comparison**, yêu cầu **cả hai tag đều strong** và opaque tag giống nhau.
+**Answer:** No. `If-Match` uses **strong comparison**, requiring **both tags to be strong** and their opaque tags to be identical.
 
-**Câu 5.** `If-Match: "v2", "v3"` với current ETag `"v3"` cần cả hai phần tử khớp không?
+**Question 5.** Does `If-Match: "v2", "v3"` with current ETag `"v3"` require both elements to match?
 
-**Đáp án:** Không. **Chỉ một entity tag khớp mạnh** trong danh sách là đủ để precondition thỏa.
+**Answer:** No. **A single strongly matching entity tag** in the list suffices for the precondition to hold.
 
-**Câu 6.** `If-Match: *` có ngăn client ghi đè khi server đổi từ v3 sang v4 không?
+**Question 6.** Does `If-Match: *` prevent a client from overwriting when the server changed from v3 to v4?
 
-**Đáp án:** Không chắc. Ký hiệu `*` chỉ yêu cầu **có biểu diễn hiện tại**, không ràng buộc một phiên bản cụ thể. Muốn chống lost update nên dùng **strong ETag đã đọc**.
+**Answer:** Not necessarily. The `*` token requires only **a current representation to exist**, not binding a specific version. To prevent lost updates, use the **strong ETag you read**.
 
-**Câu 7.** Vì sao hai thao tác “kiểm tra current ETag” và “ghi dữ liệu” tách rời có thể vẫn gây lost update?
+**Question 7.** Why can two separate steps—"check current ETag" and "write data"—still cause lost updates?
 
-**Đáp án:** Một request khác có thể ghi **giữa hai thao tác**, khiến điều kiện đã kiểm tra không còn đúng tại thời điểm ghi. Cần transaction/CAS/optimistic locking nhất quán.
+**Answer:** Another request can write **between the two steps**, causing the checked condition to no longer hold at write time. Consistent transactions/CAS/optimistic locking are needed.
 
-**Câu 8.** `PUT` thành công trả `204 No Content` có phải chứa JSON body dài 0 byte được tạo từ `null` không?
+**Question 8.** Does a successful `PUT` returning `204 No Content` contain a 0-byte JSON body constructed from `null`?
 
-**Đáp án:** Không. `204` **không có response content**; không tự tạo JSON `null` hoặc `{}` từ việc không nhận body.
+**Answer:** No. `204` **has no response content**; do not invent JSON `null` or `{}` from the absence of a body.
 
-**Câu 9.** Phân biệt `412` và `428`.
+**Question 9.** Distinguish `412` and `428`.
 
-**Đáp án:** `412` là **precondition không thỏa**; `428` là server **yêu cầu client gửi precondition** theo chính sách, nhưng request chưa đáp ứng.
+**Answer:** `412` means a **precondition failed**; `428` means the server **requires the client to send a precondition** by policy, and the request has not complied.
 
-**Câu 10.** Nếu một `PUT` thất bại vì ràng buộc tồn kho dù ETag vẫn khớp, có buộc phải trả `412` không?
+**Question 10.** If a `PUT` fails due to an inventory constraint even though the ETag still matches, must it return `412`?
 
-**Đáp án:** Không. Có thể là xung đột nghiệp vụ, ví dụ `409 Conflict` theo hợp đồng API. `If-Match` không thay thế validation nghiệp vụ.
+**Answer:** No. That can be a business conflict, such as `409 Conflict` per the API contract. `If-Match` does not replace business validation.
 
-**Câu 11.** Nếu request có cả `If-Match` và `If-Unmodified-Since`, server ưu tiên field nào?
+**Question 11.** If a request has both `If-Match` and `If-Unmodified-Since`, which field does the server prioritize?
 
-**Đáp án:** **`If-Match`**; khi field đó hiện diện, `If-Unmodified-Since` bị bỏ qua theo thứ tự precondition.
+**Answer:** **`If-Match`**; when that field is present, `If-Unmodified-Since` is ignored per precondition precedence order.
 
-**Câu 12.** Sau timeout của `PUT`, client retry với cùng `If-Match` và nhận `412`. Có chắc lần `PUT` đầu thất bại không?
+**Question 12.** After a `PUT` timeout, a client retries with the same `If-Match` and receives `412`. Can you be sure the first `PUT` failed?
 
-**Đáp án:** Không. Lần đầu có thể đã ghi thành công và đổi ETag. Cần kiểm tra trạng thái hiện tại hoặc dùng cơ chế đối soát/idempotency phù hợp.
+**Answer:** No. The first request may have written successfully and changed the ETag. Check current state or use an appropriate reconciliation/idempotency mechanism.
 
-**Câu 13.** Vì sao `PUT` là idempotent vẫn không tự ngăn lost update?
+**Question 13.** Why does `PUT` being idempotent still not prevent lost updates by itself?
 
-**Đáp án:** Idempotency nói về việc **lặp lại cùng một yêu cầu**, không bảo đảm hai yêu cầu khác nhau từ hai client không xung đột. Cần điều kiện phiên bản và xử lý nhất quán ở server.
+**Answer:** Idempotency concerns **repeating the same single request**, not guaranteeing two different requests from two clients do not conflict. Version conditions and consistent server-side handling are required.
 
-**Câu 14.** `If-None-Match` và `If-Match` khác nhau thế nào?
+**Question 14.** How do `If-None-Match` and `If-Match` differ?
 
-**Đáp án:** `If-None-Match` yêu cầu **không khớp** (dùng weak comparison) và thường giúp kiểm chứng cache; `If-Match` yêu cầu **khớp mạnh** và thường bảo vệ cập nhật dựa trên phiên bản đã đọc.
+**Answer:** `If-None-Match` requires **no match** (using weak comparison) and commonly aids cache validation; `If-Match` requires a **strong match** and commonly guards updates based on a read version.
 
-**Câu 15.** Chuyển từ HTTP/1.1 sang HTTP/3 có giải quyết xung đột cập nhật giữa hai client không?
+**Question 15.** Does switching from HTTP/1.1 to HTTP/3 resolve update conflicts between two clients?
 
-**Đáp án:** Không. HTTP/3 thay cách truyền bằng frames và QUIC streams, **không thay đổi ngữ nghĩa `If-Match`** và không tự cung cấp transaction dữ liệu.
+**Answer:** No. HTTP/3 changes transmission to frames and QUIC streams; it **does not alter `If-Match` semantics** and does not provide data transactions by itself.
 
-## Ghi nhớ
+## Key takeaways
 
-- **`If-Match` là request precondition** cho phép client yêu cầu server chỉ thực hiện thao tác khi **selected representation hiện tại khớp** validator đã gửi.
-- `If-Match` dùng **strong ETag comparison**. Weak tag `W/"..."` **không khớp** trong phép so sánh này; đừng bỏ `W/` hoặc tự bịa ETag mới.
-- Với cập nhật đồng thời, dùng luồng **`GET → ETag mạnh → PUT/PATCH + If-Match → 2xx hoặc 412`**, rồi tải lại và giải quyết xung đột nếu nhận `412`.
-- **`If-Match: *` chỉ kiểm tra sự tồn tại của biểu diễn hiện tại**, không bảo vệ một phiên bản cụ thể. Dấu sao của `If-None-Match` mang điều kiện ngược lại.
-- **`412` là precondition thất bại**, **`428` là thiếu điều kiện theo chính sách**, còn `409` có thể là xung đột nghiệp vụ. `304` thuộc conditional GET/cache, không phải kết quả thông thường của If-Match thất bại.
-- **Server phải gắn so sánh validator với thao tác ghi một cách nguyên tử/nhất quán.** Nếu chỉ đọc rồi kiểm tra rồi ghi tách rời, lost update vẫn có thể xảy ra.
-- Retry sau timeout cần thận trọng: `412` ở lần retry **không chứng minh** lần ghi trước chưa từng thành công.
-- HTTP/1.1, HTTP/2 và HTTP/3 **giữ cùng ngữ nghĩa If-Match**; chỉ khác cách biểu diễn thông điệp, framing và kết nối.
+- **`If-Match` is a request precondition** enabling the client to ask the server to execute an operation only when the **current selected representation matches** the sent validator.
+- `If-Match` uses **strong ETag comparison**. A weak tag `W/"..."` **does not match** under this comparison; do not strip `W/` or invent a new ETag yourself.
+- For concurrent updates, use the flow **`GET -> strong ETag -> PUT/PATCH + If-Match -> 2xx or 412`**, then reload and resolve conflicts upon receiving `412`.
+- **`If-Match: *` checks only the existence of a current representation**, not protecting a specific version. The asterisk of `If-None-Match` expresses the opposite condition.
+- **`412` is a failed precondition**, **`428` is a missing condition per policy**, while `409` may be a business conflict. `304` belongs to conditional GET/cache, not the typical result of a failed If-Match.
+- **The server must bind validator comparison with the write operation atomically/consistently.** Reading, checking, and writing as detached steps still leaves room for lost updates.
+- Be careful with retries after timeouts: `412` on retry **does not prove** the previous write never succeeded.
+- HTTP/1.1, HTTP/2, and HTTP/3 **preserve the same If-Match semantics**; only message representation, framing, and connections differ.
 
-### Tài liệu chuẩn
+### Authoritative references
 
-- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §8.8 về validators, §13.1.1 về `If-Match`, §13.2 về thứ tự precondition, §9.3.4 về `PUT` và validator, §15.5.13 về `412`.
-- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache validation, invalidation sau unsafe methods và `Vary`.
+- [RFC 9110 — HTTP Semantics](https://www.rfc-editor.org/rfc/rfc9110): §8.8 on validators, §13.1.1 on `If-Match`, §13.2 on precondition order, §9.3.4 on `PUT` and validators, §15.5.13 on `412`.
+- [RFC 9111 — HTTP Caching](https://www.rfc-editor.org/rfc/rfc9111): cache validation, invalidation after unsafe methods, and `Vary`.
 - [RFC 6585 — Additional HTTP Status Codes](https://www.rfc-editor.org/rfc/rfc6585): `428 Precondition Required`.
-- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): field lines, CRLF, Content-Length và message framing.
-- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) và [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HEADERS/DATA frames, streams và biểu diễn các HTTP fields.
+- [RFC 9112 — HTTP/1.1](https://www.rfc-editor.org/rfc/rfc9112): field lines, CRLF, Content-Length, and message framing.
+- [RFC 9113 — HTTP/2](https://www.rfc-editor.org/rfc/rfc9113) and [RFC 9114 — HTTP/3](https://www.rfc-editor.org/rfc/rfc9114): HEADERS/DATA frames, streams, and representation of HTTP fields.

@@ -1,46 +1,46 @@
-# Tùy biến cấu hình bằng các điểm mở rộng của starter
+# Customizing Configuration with Starter Extension Points
 
-MyBatis Spring Boot starter cung cấp các điểm mở rộng để ứng dụng thay đổi cấu hình mà vẫn sử dụng quá trình tạo `SqlSessionFactory` tự động. Hai điểm thường gặp là `ConfigurationCustomizer` và `SqlSessionFactoryBeanCustomizer`; ngoài ra, một số bean như `Interceptor`, `TypeHandler` hoặc `DatabaseIdProvider` có thể được starter đưa vào factory.
+The MyBatis Spring Boot starter provides extension points allowing applications to adjust configuration while still using automatic `SqlSessionFactory` creation. Two common ones are `ConfigurationCustomizer` and `SqlSessionFactoryBeanCustomizer`; additionally, beans such as `Interceptor`, `TypeHandler`, or `DatabaseIdProvider` can be wired into the factory by the starter.
 
-Chọn đúng điểm mở rộng giúp giữ cấu hình rõ ràng: thuộc tính tĩnh đặt trong YAML, chính sách cần mã Java đặt trong customizer, còn thành phần hành vi được đăng ký bằng loại bean phù hợp. Không cần tự xây lại toàn bộ factory chỉ để thêm một tùy biến nhỏ.
+Choosing the right extension point keeps configuration clear: static properties belong in YAML, policies requiring Java logic belong in customizers, and behavioral components are registered as appropriate bean types. You do not need to rebuild the entire factory manually just to add a small customization.
 
-## 1. Trước hết phải biết ai đang tạo factory
+## 1. First Know Who Is Creating the Factory
 
-Các điểm mở rộng của starter tham gia vào đường tự cấu hình mà starter cung cấp. Có một bean customizer trong Spring context không có nghĩa nó tự chỉnh mọi factory ở mọi nơi.
+Starter extension points participate in the auto-configuration path provided by the starter. Having a customizer bean in the Spring context does not mean it automatically modifies every factory everywhere.
 
 ```text
-Starter được kích hoạt
+Starter activated
     |
-    +-- đọc MybatisProperties và các bean mở rộng
+    +-- reads MybatisProperties and extension beans
     |
-    +-- chuẩn bị Configuration / SqlSessionFactoryBean
+    +-- prepares Configuration / SqlSessionFactoryBean
     |
-    +-- áp dụng các customizer tương ứng
+    +-- applies matching customizers
     |
-    +-- xây dựng SqlSessionFactory
+    +-- builds SqlSessionFactory
 ```
 
-Nếu ứng dụng tự khai báo một `SqlSessionFactory`, bước tạo factory tự động có thể rút lui. Khi đó, mã tạo factory phải chủ động áp dụng cấu hình và thành phần mở rộng mong muốn; customizer của starter không phải một bộ hậu xử lý toàn cục tự chạy trên mọi factory.
+If the application declares a `SqlSessionFactory` itself, automatic factory creation may back off. In that case, the factory creation code must explicitly apply desired settings and extensions; starter customizers are not a global post-processor running automatically on every factory.
 
-Các interface được trình bày trong bài cần tồn tại ở phiên bản starter của dự án. Chọn phiên bản tương thích với Spring Boot và Java đang dùng, thay vì sao chép một import từ ví dụ vào một thế hệ thư viện không hỗ trợ nó.
+The interfaces shown in this lesson must exist in your project's starter version. Choose versions compatible with your Spring Boot and Java baseline instead of copying an import from an example into a library generation that does not support it.
 
-## 2. Chọn đúng công cụ cho từng nhu cầu
+## 2. Choosing the Right Tool for Each Need
 
-| Nhu cầu | Cách thường phù hợp |
+| Need | Typically suitable approach |
 |---|---|
-| Đặt setting tĩnh như ánh xạ tên cột hoặc timeout mặc định | `mybatis.configuration.*` |
-| Đặt đường dẫn XML, package alias hoặc package handler | Các thuộc tính `mybatis.*` tương ứng |
-| Thay đổi đối tượng cấu hình MyBatis bằng Java | `ConfigurationCustomizer` |
-| Điều chỉnh bước chuẩn bị `SqlSessionFactoryBean` | `SqlSessionFactoryBeanCustomizer` |
-| Can thiệp một điểm thực thi được MyBatis hỗ trợ | Bean `Interceptor` |
-| Chuyển đổi một kiểu Java với JDBC | Bean `TypeHandler` hoặc đăng ký handler phù hợp |
-| Chọn statement theo hệ quản trị cơ sở dữ liệu | Bean `DatabaseIdProvider` |
+| Static settings like column mapping or default timeout | `mybatis.configuration.*` |
+| XML paths, alias packages, or handler packages | Corresponding `mybatis.*` properties |
+| Modify the MyBatis configuration object in Java | `ConfigurationCustomizer` |
+| Adjust `SqlSessionFactoryBean` preparation | `SqlSessionFactoryBeanCustomizer` |
+| Intercept a MyBatis-supported execution point | `Interceptor` bean |
+| Convert between a Java type and JDBC | `TypeHandler` bean or appropriate handler registration |
+| Select statements per database vendor | `DatabaseIdProvider` bean |
 
-Customizer cấu hình và plugin thực thi không cùng vai trò. Customizer thường chạy lúc khởi tạo hạ tầng; interceptor chạy ở các điểm thực thi mà plugin khai báo.
+Configuration customizers and execution plugins do not play the same role. Customizers normally run during infrastructure initialization; interceptors run at the execution points declared by the plugin.
 
-## 3. Dùng thuộc tính khi chỉ cần giá trị tĩnh
+## 3. Use Properties When Static Values Suffice
 
-Ví dụ:
+Example:
 
 ```yaml
 mybatis:
@@ -50,17 +50,17 @@ mybatis:
     default-statement-timeout: 15
 ```
 
-Các giá trị này dễ nhìn thấy trong cấu hình môi trường và không cần một lớp Java riêng chỉ để gọi setter tương ứng.
+These values are easy to spot in environment configuration and do not require a separate Java class just to invoke the corresponding setters.
 
-Không đặt cùng một giá trị ở YAML, file cấu hình XML và nhiều customizer rồi dựa vào việc ghi đè để đoán kết quả cuối cùng. Khi một setting có nhiều nơi sở hữu, việc chẩn đoán cấu hình thực tế trở nên khó khăn hơn.
+Do not place the same setting in YAML, an XML config file, and multiple customizers and then rely on override order to guess the final result. When one setting has multiple owners, diagnosing the effective configuration becomes harder.
 
-Nếu dùng `mybatis.config-location` để nạp file cấu hình MyBatis, cần xem cách phiên bản starter kết hợp hoặc giới hạn các nguồn cấu hình. Không mặc định rằng mọi setting từ XML và `mybatis.configuration` luôn được cộng dồn hợp lệ.
+If using `mybatis.config-location` to load a MyBatis config file, verify how your starter version combines or restricts configuration sources. Do not assume settings from XML and `mybatis.configuration` always merge validly.
 
-## 4. ConfigurationCustomizer: chỉnh cấu hình MyBatis
+## 4. ConfigurationCustomizer: Modifying MyBatis Configuration
 
-Interface này làm việc với `org.apache.ibatis.session.Configuration`, tức đối tượng giữ các thiết lập cốt lõi của MyBatis.
+This interface works with `org.apache.ibatis.session.Configuration`, the object holding MyBatis's core settings.
 
-Ví dụ minh họa áp dụng timeout từ một chính sách cấu hình của ứng dụng:
+Illustrative example applying a timeout from an application configuration policy:
 
 ```java
 package example.config;
@@ -78,7 +78,7 @@ public class MyBatisPolicyConfig {
             @Value("${app.persistence.statement-timeout-seconds:15}")
             int timeoutSeconds) {
         if (timeoutSeconds <= 0) {
-            throw new IllegalArgumentException("Timeout phải lớn hơn 0");
+            throw new IllegalArgumentException("Timeout must be greater than 0");
         }
 
         return mybatisConfiguration ->
@@ -87,33 +87,33 @@ public class MyBatisPolicyConfig {
 }
 ```
 
-Ví dụ này hữu ích khi chính sách cần được kiểm tra hoặc tính toán trong Java. Nếu chỉ cần một số cố định cho từng môi trường, `mybatis.configuration.default-statement-timeout` thường ngắn gọn hơn.
+This example helps when the policy needs validation or computation in Java. If only a fixed number per environment is needed, `mybatis.configuration.default-statement-timeout` is usually more concise.
 
-Tên biến `mybatisConfiguration` giúp phân biệt đối tượng cấu hình MyBatis với annotation `@Configuration` của Spring.
+The variable name `mybatisConfiguration` distinguishes MyBatis's configuration object from Spring's `@Configuration` annotation.
 
-### 4.1. Những việc phù hợp với điểm mở rộng này
+### 4.1. Tasks Suited to This Extension Point
 
-Tùy nhu cầu, customizer có thể đặt các setting hỗ trợ bằng Java, đăng ký alias tường minh vào registry hoặc thiết lập một thành phần cốt lõi của MyBatis mà API cấu hình cho phép.
+As needed, a customizer can set supported settings in Java, register aliases explicitly in the registry, or configure a core MyBatis component allowed by the configuration API.
 
-Nên giữ customizer nhỏ và có một mục đích rõ ràng. Không chạy truy vấn nghiệp vụ hoặc bắt đầu giao dịch trong lúc đang cấu hình factory.
+Keep customizers small and single-purpose. Do not execute business queries or start transactions while configuring the factory.
 
-Đặc biệt, không inject chính factory đang được tạo vào customizer cần chạy trước khi factory hoàn tất. Quan hệ đó có thể tạo vòng phụ thuộc trong quá trình khởi tạo bean.
+In particular, do not inject the factory being constructed into a customizer that must run before the factory finishes. That relationship can create a circular dependency during bean initialization.
 
-### 4.2. Customizer không sửa các statement đã được xây tùy tiện
+### 4.2. Customizers Should Not Arbitrarily Mutate Already-Built Statements
 
-Thời điểm áp dụng cấu hình quan trọng vì nhiều setting được dùng khi dựng mapped statement hoặc result mapping. Thay một thuộc tính sau khi factory đã phục vụ yêu cầu không tương đương việc xây lại tất cả metadata liên quan.
+Timing matters because many settings are used while building mapped statements or result mappings. Changing a property after the factory has started serving requests does not rebuild all related metadata.
 
-Hãy coi customizer là cấu hình lúc khởi tạo. Không dùng nó như API thay đổi setting theo từng request, người dùng hoặc giao dịch đang chạy.
+Treat customizers as startup-time configuration. Do not use them as an API to mutate settings per request, per user, or per running transaction.
 
-## 5. SqlSessionFactoryBeanCustomizer: chỉnh bước tạo factory
+## 5. SqlSessionFactoryBeanCustomizer: Adjusting Factory Construction
 
-`SqlSessionFactoryBeanCustomizer` nhận đối tượng `SqlSessionFactoryBean` mà starter đang chuẩn bị trước khi lấy `SqlSessionFactory` hoàn chỉnh.
+`SqlSessionFactoryBeanCustomizer` receives the `SqlSessionFactoryBean` prepared by the starter before obtaining the final `SqlSessionFactory`.
 
-Điểm này phù hợp với các tùy biến thuộc quá trình xây dựng factory, ví dụ phối hợp tài nguyên Mapper từ một module tùy chọn. Nó khác với `ConfigurationCustomizer`, vốn làm việc với cấu hình lõi MyBatis.
+This fits customizations belonging to the factory build step, such as combining Mapper resources from an optional module. It differs from `ConfigurationCustomizer`, which operates on core MyBatis configuration.
 
-### 5.1. Ví dụ bổ sung XML khi bật một module
+### 5.1. Example Adding XML When a Module Is Enabled
 
-Giả sử ứng dụng muốn nạp thêm Mapper XML của module audit khi `app.persistence.audit-mappers-enabled=true`. Các đường dẫn tĩnh thông thường vẫn nằm trong `mybatis.mapper-locations`.
+Suppose the application wants to load additional audit module Mapper XMLs when `app.persistence.audit-mappers-enabled=true`, while standard static paths stay in `mybatis.mapper-locations`.
 
 ```java
 package example.config;
@@ -155,21 +155,21 @@ public class OptionalMapperConfig {
 }
 ```
 
-Đoạn mã giữ các tài nguyên từ thuộc tính của starter rồi bổ sung tài nguyên module. Đây là chủ đích quan trọng: gọi `setMapperLocations` với riêng đường dẫn bổ sung có thể thay thế tập tài nguyên đã được cấu hình trước đó.
+The code preserves resources from the starter's property and appends the module's resources. This is intentional and important: calling `setMapperLocations` with only the extra paths can replace the previously configured resource set.
 
-Nếu danh sách tài nguyên không phụ thuộc logic module, khai báo nhiều mẫu đường dẫn trong thuộc tính thường dễ duy trì hơn customizer này.
+If the resource list does not depend on module toggle logic, declaring multiple path patterns in properties is usually easier to maintain than this customizer.
 
-Nạp XML không thay thế việc đăng ký Mapper interface vào Spring. Package interface của module vẫn cần được quét hoặc đăng ký theo thiết kế tương ứng.
+Loading XML does not replace registering Mapper interfaces into Spring. The module's interface package still needs scanning or registration per the corresponding design.
 
-### 5.2. Cẩn thận với setter có nghĩa thay thế
+### 5.2. Watch Out for Setters with Replacement Semantics
 
-Một số API nhận mảng hoặc đối tượng cấu hình là thao tác đặt lại giá trị, không phải tự động thêm vào danh sách có sẵn. Khi customizer gọi chúng, cần xác định rõ liệu có đang ghi đè tài nguyên, plugin hoặc handler mà starter vừa thu thập hay không.
+Some APIs taking arrays or config objects overwrite values rather than appending to an existing list. When a customizer calls them, verify whether it overwrites resources, plugins, or handlers the starter just collected.
 
-Không suy luận rằng mọi lời gọi `set...` đều cộng dồn an toàn. Đọc hợp đồng API đang dùng và kiểm tra cấu hình cuối cùng của factory.
+Do not assume every `set...` call appends safely. Read the API contract in use and inspect the factory's final configuration.
 
-## 6. Đăng ký Interceptor dưới dạng bean
+## 6. Registering Interceptors as Beans
 
-Với starter hỗ trợ tự tích hợp các bean `Interceptor`, ứng dụng có thể khai báo plugin MyBatis để nó được đưa vào factory tự cấu hình:
+With a starter supporting automatic integration of `Interceptor` beans, an application can declare a MyBatis plugin to have it added to the auto-configured factory:
 
 ```java
 @Bean
@@ -178,19 +178,19 @@ public Interceptor statementObserver() {
 }
 ```
 
-`Interceptor` thuộc `org.apache.ibatis.plugin`; `StatementObserverInterceptor` là lớp triển khai do dự án viết. Plugin vẫn phải khai báo đúng điểm intercept và tuân thủ hợp đồng của MyBatis.
+`Interceptor` belongs to `org.apache.ibatis.plugin`; `StatementObserverInterceptor` is a project-written implementation. The plugin must still declare valid interception signatures and follow MyBatis's contract.
 
-Không cần đồng thời đưa cùng một plugin vào cấu hình XML, bean tự động và một customizer gọi `setPlugins` nếu mục tiêu chỉ là đăng ký một lần. Đăng ký lặp có thể khiến hành vi quan sát hoặc biến đổi được thực hiện nhiều lần.
+Do not simultaneously register the same plugin via XML config, an automatic bean, and a customizer calling `setPlugins` if the goal is single registration. Duplicate registration can cause observation or transformation logic to run multiple times.
 
-Nếu plugin đo thời gian, hãy đặt tên phép đo theo điểm thực thi thật. Ví dụ thời gian của một lời gọi ghi ở Executor BATCH có thể là thời gian thêm vào batch, chưa phải toàn bộ thời gian cơ sở dữ liệu thực thi batch lúc flush.
+If a plugin measures timing, name the metric after the actual execution point. For example, duration of a write call on a `BATCH` executor may measure time to add to the batch, not full database execution time at flush.
 
-Nếu plugin sửa SQL hoặc tham số, việc đăng ký tự động không bảo đảm nó tương thích với cache, batch và các plugin khác. Cần kiểm chứng các luồng dữ liệu liên quan.
+If a plugin rewrites SQL or parameters, automatic registration does not guarantee compatibility with caching, batching, or other plugins. Verify the affected data flows.
 
-## 7. Bean TypeHandler và DatabaseIdProvider
+## 7. TypeHandler and DatabaseIdProvider Beans
 
-### 7.1. TypeHandler cần Spring quản lý
+### 7.1. TypeHandlers Requiring Spring Management
 
-Một handler chuyển đổi kiểu có thể được khai báo là bean để starter tích hợp vào factory. Cách này hữu ích khi thực sự cần một đối tượng được Spring tạo, thay vì để MyBatis khởi tạo lớp từ package scan.
+A type-conversion handler can be declared as a bean for the starter to integrate into the factory. This helps when you genuinely need a Spring-created object rather than letting MyBatis instantiate the class via package scanning.
 
 ```java
 @Bean
@@ -199,13 +199,13 @@ public OrderStatusTypeHandler orderStatusTypeHandler() {
 }
 ```
 
-Handler vẫn phải mô tả đúng Java type/JDBC type và quy tắc đọc ghi. Đừng vừa quét package chứa cùng lớp vừa tạo bean theo một đường khác mà chưa xác định đăng ký nào là nguồn chính.
+The handler must still describe accurate Java type/JDBC type mappings and read/write rules. Do not both package-scan the class and create a bean via another route without deciding which registration is authoritative.
 
-Chỉ đưa các phụ thuộc cần thiết vào handler; tránh để một chuyển đổi dữ liệu đơn giản kéo theo cả service nghiệp vụ hoặc một đường truy vấn khác trong lúc đọc kết quả.
+Pass only necessary dependencies into handlers; avoid letting a simple data conversion pull in business services or trigger extra query paths while reading results.
 
 ### 7.2. DatabaseIdProvider
 
-Nếu Mapper có SQL dành riêng cho từng hệ quản trị, có thể cung cấp một `DatabaseIdProvider`:
+If Mappers contain database-specific SQL, you can provide a `DatabaseIdProvider`:
 
 ```java
 @Bean
@@ -221,9 +221,9 @@ public DatabaseIdProvider databaseIdProvider() {
 }
 ```
 
-Các lớp provider thuộc `org.apache.ibatis.mapping`; `Properties` thuộc `java.util`. Các giá trị tên sản phẩm cần phù hợp metadata mà driver thực tế trả về.
+Provider classes belong to `org.apache.ibatis.mapping`; `Properties` belongs to `java.util`. Product name keys must match the metadata returned by the actual driver.
 
-Mapped statement có thể dùng `databaseId` tương ứng:
+Mapped statements can use the matching `databaseId`:
 
 ```xml
 <select id="findCurrentTime" resultType="java.time.LocalDateTime"
@@ -232,50 +232,50 @@ Mapped statement có thể dùng `databaseId` tương ứng:
 </select>
 ```
 
-Ví dụ chỉ minh họa liên kết ID với statement. `DatabaseIdProvider` chọn biến thể SQL trong cấu hình; nó không phải cơ chế định tuyến từng request sang nhiều nguồn dữ liệu.
+This example only illustrates linking the ID to a statement. `DatabaseIdProvider` selects SQL variants within a configuration; it is not a mechanism for routing individual requests across multiple data sources.
 
-## 8. Thứ tự tùy biến và quyền sở hữu cấu hình
+## 8. Customization Order and Configuration Ownership
 
-Nhiều customizer có thể cùng tồn tại trong Spring context. Khi cần một thứ tự xác định, dùng cơ chế thứ tự bean phù hợp như `@Order` và kiểm chứng cách phiên bản starter thu thập, áp dụng chúng.
+Multiple customizers may coexist in the Spring context. When deterministic ordering is needed, use appropriate bean ordering such as `@Order` and verify how your starter version collects and applies them.
 
-Tuy nhiên, thứ tự không nên là cách chính để giải quyết cấu hình xung đột. Ví dụ:
+However, ordering should not be the primary way to resolve conflicting configuration. For example:
 
 ```text
-Customizer A đặt timeout = 10
-Customizer B đặt timeout = 30
-YAML cũng đặt timeout = 15
+Customizer A sets timeout = 10
+Customizer B sets timeout = 30
+YAML also sets timeout = 15
 ```
 
-Trước khi hỏi giá trị nào thắng, nên xác định thành phần nào sở hữu chính sách timeout. Một nơi sở hữu duy nhất dễ hiểu hơn việc dựa vào thứ tự ghi đè giữa nhiều nguồn.
+Before asking which value wins, decide which component owns the timeout policy. A single owner is much easier to understand than relying on override order across multiple sources.
 
-Tương tự, customizer ở mức factory có thể tác động đến những thành phần đã được chuẩn bị từ properties hoặc bean. Không xem các điểm mở rộng là các ngăn độc lập không bao giờ ảnh hưởng nhau.
+Similarly, factory-level customizers can affect items already prepared from properties or beans. Do not treat extension points as isolated compartments that never interact.
 
-## 9. Nhiều factory và factory thủ công
+## 9. Multiple Factories and Manual Factories
 
-Trong ứng dụng một nguồn dữ liệu, starter thường có thể cung cấp một bộ factory/template mặc định. Với nhiều nguồn hoặc nhiều factory, mỗi factory có cấu hình riêng.
+In a single-datasource application, the starter can usually supply a default factory/template set. With multiple sources or factories, each factory has its own configuration.
 
-Một bean `ConfigurationCustomizer` không tự cho biết nó dành cho factory bán hàng hay factory báo cáo. Nếu chuyển sang xây dựng các factory thủ công, cần thiết kế rõ:
+A `ConfigurationCustomizer` bean does not indicate by itself whether it targets the sales factory or the reporting factory. When switching to manual factory construction, explicitly design:
 
-- Factory nào nhận setting và registry nào.
-- Plugin, handler hoặc database provider nào áp dụng cho từng factory.
-- Có gọi customizer dùng chung hay có cấu hình riêng theo nhóm.
-- Mapper scan và transaction manager nào liên kết với factory đó.
+- Which factory receives which settings and registries.
+- Which plugins, handlers, or database providers apply to each factory.
+- Whether shared customizers are invoked or each group has dedicated config.
+- Which mapper scans and transaction managers link to that factory.
 
-Không mặc định rằng cơ chế auto-configuration sẽ lặp toàn bộ customizer trên mọi factory do người dùng tạo. Nếu mã thủ công muốn tái sử dụng các customizer, chính mã đó phải điều phối chúng theo chủ đích.
+Do not assume auto-configuration will iterate all customizers across user-created factories. If manual code wants to reuse customizers, that code must explicitly orchestrate them.
 
-Tương tự, một bean `Interceptor` có trong context chưa chứng minh mọi factory đều sử dụng nó. Cần nhìn vào cấu hình factory thực tế phục vụ Mapper.
+Likewise, an `Interceptor` bean in the context does not prove every factory uses it. Inspect the actual factory configuration serving each Mapper.
 
-## 10. Giữ tùy biến ở thời điểm khởi tạo
+## 10. Keep Customization at Startup Time
 
-Customizer nên cấu hình đối tượng trước khi factory được sử dụng. Tránh lưu đối tượng `Configuration` hoặc `SqlSessionFactoryBean` vào một service rồi thay đổi theo từng lời gọi.
+Customizers should configure objects before the factory is used. Avoid storing `Configuration` or `SqlSessionFactoryBean` in a service to mutate per call.
 
-Một số metadata, mapped statement và ánh xạ đã được tạo có thể giữ quyết định cấu hình từ trước. Thay đổi setting ở runtime không tương đương một quá trình khởi tạo đồng bộ và an toàn.
+Metadata, mapped statements, and mappings already built may retain earlier configuration decisions. Mutating settings at runtime is not equivalent to synchronized, safe initialization.
 
-Nếu yêu cầu là hành vi theo statement, hãy xem cấu hình statement hoặc plugin được thiết kế đúng điểm mở rộng. Nếu yêu cầu là nhiều nguồn dữ liệu, xem cấu trúc factory và routing phù hợp. Không dùng customizer khởi tạo như một bộ điều khiển giao dịch đang chạy.
+If the requirement is per-statement behavior, use statement configuration or a plugin designed at the proper extension point. If the requirement is multiple data sources, use an appropriate factory and routing design. Do not use startup customizers as a controller for live transactions.
 
-## 11. Kiểm tra kết quả tùy biến
+## 11. Verifying Customization Results
 
-Sau khi context khởi tạo, quan sát factory mà Mapper thực sự sử dụng:
+After context initialization, inspect the factory actually used by Mappers:
 
 ```java
 org.apache.ibatis.session.Configuration configuration =
@@ -287,36 +287,36 @@ configuration.getInterceptors().forEach(interceptor ->
         System.out.println(interceptor.getClass().getName()));
 ```
 
-Nếu customizer bổ sung Mapper XML, kiểm tra statement dự kiến có trong cấu hình và gọi một truy vấn đại diện. Nếu đăng ký handler, kiểm tra cả hướng ghi và hướng đọc bằng giá trị thật.
+If a customizer adds Mapper XMLs, verify expected statements exist in configuration and invoke a representative query. If registering handlers, verify both writes and reads with real values.
 
-Một kiểm thử tích hợp nên tập trung vào kết quả của tùy biến:
+An integration test should focus on the outcome of customization:
 
-| Tùy biến | Điều cần xác nhận |
+| Customization | What to confirm |
 |---|---|
-| Setting cấu hình | Giá trị cuối cùng đúng tại factory thực tế |
-| Tài nguyên XML bổ sung | Statement được nạp, không trùng ID và gọi được qua Mapper |
-| Interceptor | Được đăng ký đúng số lần và chạy ở điểm mong muốn |
-| TypeHandler | Chuyển đổi đúng dữ liệu Java/JDBC, gồm null và dữ liệu không hợp lệ |
-| DatabaseIdProvider | Factory chọn ID phù hợp và dùng biến thể statement dự kiến |
+| Configuration setting | Final value is accurate on the actual factory |
+| Additional XML resources | Statements load without duplicate IDs and run via Mapper |
+| Interceptor | Registered the expected number of times and runs at the intended point |
+| TypeHandler | Converts Java/JDBC data properly, including null and invalid inputs |
+| DatabaseIdProvider | Factory resolves the right ID and uses the expected statement variant |
 
-Context khởi động thành công là bước đầu. Hành vi thực thi mới xác nhận plugin, tài nguyên và registry phối hợp đúng với SQL của ứng dụng.
+Context startup success is only step one. Runtime execution is what confirms plugins, resources, and registries cooperate properly with the application's SQL.
 
-## 12. Các dấu hiệu tùy biến chưa được áp dụng
+## 12. Signs Customization Was Not Applied
 
-| Hiện tượng | Điểm cần kiểm tra |
+| Symptom | What to check |
 |---|---|
-| Customizer có trong mã nhưng không chạy | Lớp cấu hình có được nạp, bean có được tạo và starter có đang tạo factory không |
-| Setting vẫn giữ giá trị khác | Nguồn cấu hình xung đột, customizer khác hoặc kiểm tra nhầm factory |
-| Mất các XML đã khai báo trong YAML | Customizer dùng setter thay thế danh sách mà không giữ tài nguyên cũ |
-| Plugin chạy hai lần | Đăng ký lặp qua bean, XML hoặc customizer |
-| Handler bean không được chọn | Factory thủ công, registry/mapping không khớp hoặc đăng ký vào factory khác |
-| Tạo bean bị vòng phụ thuộc | Customizer cần factory trong khi factory cần customizer để hoàn tất |
-| Chỉ một nguồn dữ liệu nhận tùy biến | Cơ chế tự cấu hình và cấu hình từng factory đang khác nhau |
+| Customizer exists in code, but did not run | Is config class loaded, bean created, and starter creating the factory? |
+| Setting retains a different value | Conflicting config source, another customizer, or checking wrong factory |
+| XMLs declared in YAML disappear | Customizer called a replacing setter without preserving prior resources |
+| Plugin executes twice | Duplicate registration via bean, XML, or customizer |
+| Handler bean is not selected | Manual factory, registry/mapping mismatch, or registered on another factory |
+| Circular dependency during bean creation | Customizer needs the factory while the factory needs the customizer to finish |
+| Only one data source receives customizations | Auto-configuration and per-factory manual config diverge |
 
-Khi chẩn đoán, xác định đường tạo factory trước, rồi kiểm tra bean customizer và trạng thái cấu hình cuối cùng. Thứ tự này giúp phân biệt “không được gọi” với “đã gọi nhưng bị ghi đè hoặc áp dụng nhầm đối tượng”.
+When diagnosing, identify the factory creation path first, then check customizer beans and the final configuration state. This order distinguishes "never invoked" from "invoked but overwritten or applied to the wrong object."
 
-## 13. Nguyên tắc lựa chọn điểm mở rộng
+## 13. Principles for Choosing Extension Points
 
-Bắt đầu từ thuộc tính có sẵn cho cấu hình tĩnh. Dùng `ConfigurationCustomizer` khi cần logic cấu hình lõi bằng Java, dùng `SqlSessionFactoryBeanCustomizer` khi cần can thiệp bước xây dựng factory và dùng các bean mở rộng cho đúng thành phần hành vi của MyBatis.
+Start from built-in properties for static configuration. Use `ConfigurationCustomizer` when core config needs Java logic, `SqlSessionFactoryBeanCustomizer` when intervening in factory construction, and extension beans for MyBatis behavioral components.
 
-Giữ mỗi tùy biến có một mục đích rõ ràng, tránh đăng ký trùng và kiểm tra trên factory thật. Khi cần tự tạo factory, hãy coi đó là việc nhận quyền sở hữu toàn bộ mối liên kết cấu hình tương ứng, thay vì mặc định các điểm mở rộng của starter vẫn tự áp dụng như trước.
+Give each customization a clear single purpose, avoid duplicate registration, and verify on the real factory. When creating a factory manually becomes necessary, treat it as taking ownership of the entire configuration wiring rather than assuming starter extension points still apply automatically as before.

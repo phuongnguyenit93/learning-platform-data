@@ -1,27 +1,27 @@
-# Bốn mô hình tương tác và cách chọn theo nhu cầu trao đổi dữ liệu
+# The Four Interaction Models and How to Choose Based on Data Exchange Needs
 
-Trong module `INTEGRATION_REALTIME_RSOCKET`, chúng ta tìm hiểu RSocket như một giao thức giao tiếp bất đồng bộ, hai chiều và reactive, có thể chạy trên TCP hoặc WebSocket. Một kết nối RSocket có thể phục vụ nhiều luồng tương tác độc lập. Mỗi luồng bắt đầu từ một yêu cầu; tùy mô hình, luồng có thể trả dữ liệu, kết thúc hoặc phát sinh lỗi. Với luồng có phản hồi, requester cũng có thể hủy subscription khi không còn cần dữ liệu.
+In the `INTEGRATION_REALTIME_RSOCKET` module, we explore RSocket as an asynchronous, bidirectional, and reactive communication protocol that can run over TCP or WebSocket. An RSocket connection can serve multiple independent interaction streams. Each stream starts with a request; depending on the model, the stream can return data, complete, or emit an error. For streams with responses, the requester can also cancel the subscription when data is no longer needed.
 
-Điểm quan trọng khi thiết kế ứng dụng RSocket là chọn đúng mô hình tương tác. RSocket cung cấp bốn mô hình: **Request-Response**, **Fire-and-Forget**, **Request-Stream** và **Request-Channel**. Chúng khác nhau ở số lượng thông điệp được trao đổi và hướng dữ liệu di chuyển. Chọn đúng mô hình giúp API thể hiện rõ ý định, tận dụng backpressure và tránh tạo ra cơ chế xác nhận không cần thiết.
+A crucial part of designing an RSocket application is choosing the right interaction model. RSocket provides four models: **Request-Response**, **Fire-and-Forget**, **Request-Stream**, and **Request-Channel**. They differ in the number of messages exchanged and the direction data moves. Choosing the right model makes the API clearly express intent, leverages backpressure, and avoids creating unnecessary confirmation mechanisms.
 
-## 1. Hai vai trò trong một tương tác
+## 1. Two Roles in an Interaction
 
-Trong một tương tác RSocket, hai bên có vai trò:
+In an RSocket interaction, the two sides hold these roles:
 
-- **Requester** là bên khởi tạo tương tác bằng cách gửi yêu cầu.
-- **Responder** là bên nhận yêu cầu và xử lý nó; tùy mô hình, responder có thể gửi lại một hoặc nhiều payload.
+- **Requester** is the side that initiates the interaction by sending a request.
+- **Responder** is the side that receives the request and processes it; depending on the model, the responder may send back one or more payloads.
 
-Requester và responder là tên vai trò của một tương tác cụ thể. Trên cùng kết nối, một ứng dụng có thể khởi tạo tương tác này và đồng thời xử lý tương tác khác. Vì vậy, không nên hiểu RSocket là kết nối cố định theo kiểu một bên chỉ gửi và bên kia chỉ nhận.
+Requester and responder are role names for a specific interaction. Over the same connection, an application can initiate one interaction while simultaneously handling another. Therefore, RSocket should not be understood as a fixed one-way setup where one side only sends and the other only receives.
 
-Mỗi payload có thể mang dữ liệu ứng dụng và metadata. Với Spring Boot, metadata định tuyến thường được khai báo bằng `route(...)`, còn phương thức phía server được ánh xạ bằng `@MessageMapping`. Bốn mô hình dưới đây mô tả cách trao đổi payload; chúng không phụ thuộc vào việc kết nối sử dụng TCP hay WebSocket.
+Each payload can carry application data and metadata. In Spring Boot, routing metadata is usually declared via `route(...)`, while server-side methods are mapped with `@MessageMapping`. The four models below describe how payloads are exchanged; they do not depend on whether the connection uses TCP or WebSocket.
 
-## 2. Bốn mô hình tương tác
+## 2. The Four Interaction Models
 
-### 2.1. Request-Response: một yêu cầu, tối đa một phản hồi
+### 2.1. Request-Response: One Request, at Most One Response
 
-Requester gửi một payload và chờ tối đa một payload phản hồi từ responder. Tương tác có thể hoàn tất với một kết quả hoặc kết thúc mà không có payload. Trong Java reactive, phía gọi thường nhận một `Mono<T>`.
+The requester sends one payload and waits for at most one response payload from the responder. The interaction can complete with a result or complete without a payload. In reactive Java, the caller typically receives a `Mono<T>`.
 
-Mô hình này phù hợp khi bên gọi cần kết quả của một thao tác cụ thể, chẳng hạn tra cứu trạng thái đơn hàng, lấy thông tin hồ sơ hoặc yêu cầu máy chủ tính một giá trị.
+This model fits when the caller needs the result of a specific operation, such as looking up order status, fetching profile details, or asking the server to compute a value.
 
 ```java
 Mono<OrderStatus> status = requester
@@ -30,7 +30,7 @@ Mono<OrderStatus> status = requester
     .retrieveMono(OrderStatus.class);
 ```
 
-Phía server có thể xử lý yêu cầu bằng một phương thức trả về `Mono`:
+The server side can handle the request with a method returning `Mono`:
 
 ```java
 @MessageMapping("orders.status")
@@ -39,13 +39,13 @@ public Mono<OrderStatus> status(OrderStatusQuery query) {
 }
 ```
 
-Không nên dùng Request-Response để mô phỏng một luồng dữ liệu liên tục bằng cách gọi lặp lại thật nhanh. Nếu mục tiêu là đăng ký nhận nhiều bản cập nhật, Request-Stream thường thể hiện đúng ý định hơn.
+Do not use Request-Response to simulate a continuous data stream by calling it repeatedly in rapid succession. If the goal is to subscribe to multiple updates, Request-Stream usually expresses the intent better.
 
-### 2.2. Fire-and-Forget: gửi một chiều, không chờ phản hồi ứng dụng
+### 2.2. Fire-and-Forget: One-Way Send, No Application Response Expected
 
-Requester gửi một payload và không yêu cầu responder trả payload kết quả. Mô hình này phù hợp với thông báo hoặc sự kiện mà bên gửi không cần biết kết quả xử lý ngay trong cùng tương tác, ví dụ gửi tín hiệu telemetry, ghi nhận một sự kiện phụ hoặc phát thông báo không yêu cầu xác nhận.
+The requester sends a payload and does not ask the responder to return a result payload. This model fits notifications or events where the sender does not need to know the processing outcome immediately within the same interaction—for example, sending telemetry signals, recording a secondary event, or emitting a notification that requires no confirmation.
 
-Với Spring `RSocketRequester`, phía client có thể gọi `send()`:
+With Spring's `RSocketRequester`, the client side can call `send()`:
 
 ```java
 Mono<Void> sendCompletion = requester
@@ -54,7 +54,7 @@ Mono<Void> sendCompletion = requester
     .send();
 ```
 
-Phía server có thể nhận và xử lý payload như sau:
+The server side can receive and process the payload as follows:
 
 ```java
 @MessageMapping("notifications.publish")
@@ -63,15 +63,15 @@ public Mono<Void> publish(Notification notification) {
 }
 ```
 
-`Mono<Void>` từ `send()` biểu thị thao tác gửi ở phía client đã hoàn tất theo API. Nó không phải phản hồi nghiệp vụ từ server và không chứng minh rằng server đã xử lý hoặc lưu bền vững sự kiện. Nếu người dùng cần biết lệnh đã được chấp nhận, cần mã kết quả hoặc cần xác nhận giao dịch đã commit, hãy dùng Request-Response hoặc một cơ chế xác nhận phù hợp.
+The `Mono<Void>` from `send()` indicates that the client-side send operation has completed per the API. It is not a business response from the server and does not prove that the server processed or durably stored the event. If the user needs to know whether a command was accepted, needs a result code, or needs confirmation that a transaction committed, use Request-Response or an appropriate confirmation mechanism.
 
-Fire-and-Forget cũng không tự tạo ra hàng đợi bền vững. Nếu ứng dụng cần bảo đảm giao sự kiện qua thời điểm mất kết nối, cần thiết kế thêm lưu trữ, retry, định danh chống trùng hoặc dùng hệ thống messaging có khả năng lưu giữ thông điệp. Không nên dùng Fire-and-Forget cho thao tác thanh toán hay cập nhật dữ liệu quan trọng khi bên gọi cần biết kết quả.
+Fire-and-Forget also does not automatically create a durable queue. If the application needs guaranteed event delivery across disconnects, it must add storage, retries, deduplication IDs, or use a messaging system capable of message persistence. Do not use Fire-and-Forget for payments or critical data updates when the caller needs to know the outcome.
 
-### 2.3. Request-Stream: một yêu cầu, nhiều phản hồi
+### 2.3. Request-Stream: One Request, Multiple Responses
 
-Requester gửi một payload để mô tả dữ liệu muốn nhận. Responder sau đó phát ra một luồng gồm không, một hoặc nhiều payload. Phía client thường nhận một `Flux<T>`.
+The requester sends a payload describing the data it wants to receive. The responder then emits a stream of zero, one, or many payloads. The client side typically receives a `Flux<T>`.
 
-Ví dụ, client đăng ký theo dõi giá của một mã cổ phiếu. Client chỉ cần gửi điều kiện đăng ký một lần; server gửi các bản cập nhật tiếp theo khi có dữ liệu:
+For example, a client subscribes to price updates for a stock ticker. The client only needs to send the subscription condition once; the server sends subsequent updates when data is available:
 
 ```java
 Flux<PriceTick> ticks = requester
@@ -80,7 +80,7 @@ Flux<PriceTick> ticks = requester
     .retrieveFlux(PriceTick.class);
 ```
 
-Phía server trả về một `Flux`:
+The server side returns a `Flux`:
 
 ```java
 @MessageMapping("prices.watch")
@@ -89,15 +89,15 @@ public Flux<PriceTick> watch(PriceSubscription subscription) {
 }
 ```
 
-Request-Stream thích hợp cho bảng giá trực tiếp, trạng thái cảm biến, tiến độ xử lý, log theo dõi hoặc danh sách sự kiện mà server phát cho một client sau một yêu cầu đăng ký. Client có thể hủy subscription khi không còn cần dữ liệu; việc hủy được truyền về luồng để tài nguyên phía server có thể được giải phóng nếu publisher xử lý cancellation đúng cách.
+Request-Stream is well suited for live price boards, sensor statuses, processing progress, log tailing, or event lists that the server emits to a client after a single subscription request. The client can cancel the subscription when data is no longer needed; cancellation propagates back up the stream so server-side resources can be released if the publisher handles cancellation properly.
 
-Request-Stream là luồng một chiều sau yêu cầu khởi tạo: requester mô tả thứ mình muốn nhận, còn dữ liệu liên tục đi từ responder về requester. Nếu client cũng cần gửi nhiều thông điệp trong suốt phiên tương tác, hãy xem xét Request-Channel.
+Request-Stream is a one-way stream after the initial request: the requester describes what it wants to receive, and data flows continuously from responder to requester. If the client also needs to send multiple messages throughout the interaction session, consider Request-Channel.
 
-### 2.4. Request-Channel: nhiều thông điệp theo cả hai hướng
+### 2.4. Request-Channel: Multiple Messages in Both Directions
 
-Requester khởi tạo một luồng đầu vào và đồng thời nhận một luồng đầu ra. Sau payload mở đầu, requester có thể tiếp tục gửi nhiều payload; responder cũng có thể phát nhiều payload về requester. Hai hướng có thể diễn ra đồng thời, và số lượng phản hồi không bắt buộc phải khớp một-một với số lượng yêu cầu.
+The requester initiates an input stream while simultaneously receiving an output stream. After the opening payload, the requester can continue sending multiple payloads; the responder can also emit multiple payloads back to the requester. Both directions can occur concurrently, and the number of responses does not have to match the number of requests one-to-one.
 
-Ví dụ, một client điều khiển phiên làm việc realtime liên tục gửi thao tác của người dùng và nhận trạng thái mới từ server:
+For example, a client controlling a real-time session continuously sends user actions and receives updated state from the server:
 
 ```java
 Flux<ClientSignal> clientSignals = signalSource.asFlux();
@@ -108,7 +108,7 @@ Flux<ServerUpdate> updates = requester
     .retrieveFlux(ServerUpdate.class);
 ```
 
-Phía server nhận một luồng tín hiệu và trả về một luồng cập nhật:
+The server side receives a stream of signals and returns a stream of updates:
 
 ```java
 @MessageMapping("session.interact")
@@ -117,63 +117,63 @@ public Flux<ServerUpdate> interact(Flux<ClientSignal> signals) {
 }
 ```
 
-Đoạn xử lý trên minh họa chữ ký hai luồng: server nhận nhiều `ClientSignal` và phát nhiều `ServerUpdate`. Trong ứng dụng thực tế, luồng đầu ra cũng có thể kết hợp kết quả xử lý từng tín hiệu với các sự kiện realtime phát sinh độc lập từ server. `concatMap` được dùng khi cần xử lý tín hiệu tuần tự và giữ thứ tự kết quả; nếu nghiệp vụ cho phép xử lý song song, có thể cân nhắc toán tử khác nhưng phải xác định rõ yêu cầu về thứ tự.
+The handler above illustrates a two-stream signature: the server receives many `ClientSignal` items and emits many `ServerUpdate` items. In a real application, the output stream can also combine the result of handling each signal with real-time events generated independently by the server. `concatMap` is used when signals must be processed sequentially while preserving result order; if business logic permits parallel processing, another operator may be considered, but ordering requirements must be clearly defined.
 
-Request-Channel phù hợp với phiên cộng tác, điều khiển thiết bị, trò chơi realtime, phiên tương tác trực tiếp hoặc giao diện mà client liên tục gửi thao tác trong khi server liên tục đẩy cập nhật. Nếu chỉ cần gửi một sự kiện một chiều, Request-Channel thường phức tạp hơn mức cần thiết.
+Request-Channel fits collaborative sessions, device control, real-time games, live interactive sessions, or interfaces where the client continuously sends actions while the server continuously pushes updates. If you only need to send a single one-way event, Request-Channel is usually more complex than necessary.
 
-## 3. So sánh nhanh để chọn mô hình
+## 3. Quick Comparison for Choosing a Model
 
-| Mô hình | Dữ liệu requester gửi | Dữ liệu responder gửi | Kiểu reactive thường gặp | Ví dụ phù hợp |
+| Model | Data Sent by Requester | Data Sent by Responder | Common Reactive Shape | Suitable Example |
 |---|---:|---:|---|---|
-| Request-Response | Một yêu cầu | Tối đa một phản hồi | Yêu cầu → `Mono<Response>` | Tra cứu trạng thái đơn hàng |
-| Fire-and-Forget | Một payload | Không có payload phản hồi | `send()` → `Mono<Void>` | Gửi telemetry không cần xác nhận |
-| Request-Stream | Một yêu cầu khởi tạo | Một luồng phản hồi | Yêu cầu → `Flux<Response>` | Theo dõi giá hoặc cảm biến |
-| Request-Channel | Một luồng payload | Một luồng payload | `Flux<Request>` → `Flux<Response>` | Phiên điều khiển hai chiều |
+| Request-Response | One request | At most one response | Request → `Mono<Response>` | Looking up order status |
+| Fire-and-Forget | One payload | No response payload | `send()` → `Mono<Void>` | Sending telemetry needing no confirmation |
+| Request-Stream | One initial request | A response stream | Request → `Flux<Response>` | Watching prices or sensors |
+| Request-Channel | A stream of payloads | A stream of payloads | `Flux<Request>` → `Flux<Response>` | Bidirectional control session |
 
-Có thể chọn theo ba câu hỏi sau:
+You can choose using the following three questions:
 
-1. **Bên gửi có cần kết quả nghiệp vụ không?** Nếu không cần phản hồi, Fire-and-Forget có thể phù hợp. Nếu cần phản hồi, tiếp tục xác định số lượng kết quả.
-2. **Responder trả một kết quả hay phát nhiều kết quả theo thời gian?** Một kết quả phù hợp với Request-Response; nhiều kết quả phù hợp với Request-Stream.
-3. **Requester có cần tiếp tục gửi dữ liệu trong khi đang nhận luồng phản hồi không?** Nếu có, chọn Request-Channel. Nếu requester chỉ gửi yêu cầu đăng ký ban đầu, Request-Stream đơn giản hơn.
+1. **Does the sender need a business result?** If no response is needed, Fire-and-Forget may fit. If a response is needed, determine the number of results next.
+2. **Does the responder return one result or emit many results over time?** One result fits Request-Response; many results fit Request-Stream.
+3. **Does the requester need to keep sending data while receiving the response stream?** If yes, choose Request-Channel. If the requester only sends an initial subscription request, Request-Stream is simpler.
 
-| Nhu cầu thực tế | Mô hình nên cân nhắc | Lý do |
+| Practical Need | Model to Consider | Reason |
 |---|---|---|
-| Gửi lệnh và cần biết lệnh thành công hay thất bại | Request-Response | Có một kết quả nghiệp vụ để client xử lý |
-| Phát một sự kiện không cần xác nhận ngay | Fire-and-Forget | Không cần mở luồng phản hồi |
-| Đăng ký nhận các thay đổi từ server | Request-Stream | Một yêu cầu mở đầu, nhiều dữ liệu trả về |
-| Vừa gửi thao tác liên tục vừa nhận cập nhật liên tục | Request-Channel | Hai phía đều có luồng dữ liệu |
+| Send a command and know whether it succeeded or failed | Request-Response | Provides a business result for the client to handle |
+| Emit an event needing no immediate confirmation | Fire-and-Forget | No need to open a response stream |
+| Subscribe to receive changes from the server | Request-Stream | One opening request, multiple returned items |
+| Continuously send actions while continuously receiving updates | Request-Channel | Both sides have data streams |
 
-## 4. Backpressure và vòng đời của luồng
+## 4. Backpressure and Stream Lifecycle
 
-RSocket được thiết kế để làm việc với Reactive Streams. Với Request-Stream và Request-Channel, bên nhận dữ liệu có thể biểu thị nhu cầu bằng số lượng phần tử muốn nhận. Trong giao thức, cơ chế này được thể hiện qua các thông điệp `REQUEST_N`; publisher phía gửi chỉ nên phát dữ liệu theo lượng demand đã được cấp. Nhờ đó, một client xử lý chậm có thể điều tiết tốc độ dữ liệu đi vào thay vì buộc server đẩy vô hạn.
+RSocket is designed to work with Reactive Streams. With Request-Stream and Request-Channel, the data receiver can express demand by specifying the number of elements it wants to receive. In the protocol, this mechanism is expressed via `REQUEST_N` messages; the sending publisher should only emit data up to the granted demand. As a result, a slow-processing client can regulate incoming data rates instead of forcing the server to push unboundedly.
 
-Trong Request-Channel, hai hướng có nhu cầu độc lập. Client có thể yêu cầu số lượng cập nhật server gửi về, đồng thời server cũng quan sát nhu cầu đối với các tín hiệu client gửi lên. Khi triển khai, cần chú ý các điểm sau:
+In Request-Channel, both directions have independent demand. The client can request the number of updates the server sends back, while the server also observes demand for the signals sent up by the client. When implementing, pay attention to the following points:
 
-- Không biến một luồng có tốc độ cao thành bộ đệm vô hạn. Nếu cần buffer, hãy giới hạn kích thước và xác định cách xử lý khi buffer đầy.
-- Chọn toán tử reactive theo yêu cầu về thứ tự và mức độ song song. `concatMap` giữ thứ tự xử lý; `flatMap` cho phép các tác vụ chạy đồng thời và kết quả có thể đến khác thứ tự đầu vào.
-- Hủy subscription khi người dùng rời màn hình hoặc phiên làm việc kết thúc để dừng công việc không còn cần thiết.
-- Fire-and-Forget không có luồng phản hồi để điều tiết công việc nghiệp vụ. Nếu producer có thể gửi nhanh hơn khả năng xử lý của server, cần giới hạn tốc độ, gom lô, dùng hàng đợi có giới hạn hoặc chọn cơ chế có xác nhận.
+- Do not turn a high-rate stream into an unbounded buffer. If buffering is needed, bound its size and define what happens when the buffer is full.
+- Choose reactive operators according to ordering and concurrency requirements. `concatMap` preserves processing order; `flatMap` allows tasks to run concurrently and results may arrive out of input order.
+- Cancel the subscription when the user leaves the screen or the session ends to stop unnecessary work.
+- Fire-and-Forget has no response stream to regulate business workload. If the producer can send faster than the server can handle, apply rate limiting, batching, bounded queues, or choose a model with confirmation.
 
-Backpressure chỉ phát huy tác dụng khi các publisher và subscriber trong chuỗi xử lý tôn trọng Reactive Streams. Một thành phần tự tạo bộ đệm không giới hạn hoặc bỏ qua demand vẫn có thể làm ứng dụng tiêu thụ quá nhiều bộ nhớ.
+Backpressure only takes effect when publishers and subscribers in the processing chain honor Reactive Streams. A component that creates an unbounded buffer or ignores demand can still cause the application to consume excessive memory.
 
-## 5. Lỗi, retry và phục hồi kết nối
+## 5. Errors, Retries, and Connection Recovery
 
-Với Request-Response, lỗi xử lý thường được chuyển thành tín hiệu lỗi của `Mono`. Với Request-Stream và Request-Channel, lỗi kết thúc luồng tương ứng; client cần quyết định hiển thị lỗi, kết thúc phiên hay thử lại. Khi client hủy luồng, responder nên dừng công việc liên quan nếu có thể.
+With Request-Response, processing errors are typically translated into a `Mono` error signal. With Request-Stream and Request-Channel, errors terminate the respective stream; the client must decide whether to display an error, end the session, or retry. When the client cancels a stream, the responder should stop related work if possible.
 
-Fire-and-Forget không cung cấp payload phản hồi để client nhận lỗi nghiệp vụ từ handler. Vì vậy, những tác vụ cần kiểm tra kết quả phải có đường quan sát khác, chẳng hạn log có correlation ID, trạng thái truy vấn được bằng Request-Response hoặc một thông điệp xác nhận riêng.
+Fire-and-Forget provides no response payload for the client to receive business errors from the handler. Therefore, operations whose results must be checked require another observability path, such as logs with a correlation ID, status queryable via Request-Response, or a separate confirmation message.
 
-Retry cần được thiết kế cùng tính idempotent. Nếu client gửi lại một yêu cầu sau khi mất kết nối, server có thể đã xử lý yêu cầu trước đó nhưng phản hồi chưa đến client. Với lệnh làm thay đổi dữ liệu, nên dùng idempotency key hoặc mã sự kiện để tránh áp dụng cùng một tác động nhiều lần.
+Retries must be designed alongside idempotency. If a client resends a request after losing a connection, the server may have already processed the earlier request before the response reached the client. For state-mutating commands, use an idempotency key or event ID to avoid applying the same side effect multiple times.
 
-Khả năng kết nối lại và khả năng tiếp tục một luồng đang chạy là hai vấn đề khác nhau. RSocket có cơ chế Resume, nhưng ứng dụng phải cấu hình và duy trì trạng thái cần thiết; không nên giả định rằng chỉ cần mở lại TCP hoặc WebSocket là mọi luồng trước đó tự tiếp tục. Cần xác định rõ hành vi khi mất kết nối: tạo subscription mới, truy vấn lại trạng thái, phát lại từ sequence number hay dùng cơ chế resume đã cấu hình.
+Reconnecting and resuming a running stream are two different problems. RSocket has a Resume mechanism, but the application must configure and maintain the necessary state; do not assume that merely reopening TCP or WebSocket automatically resumes all previous streams. Clearly define behavior upon disconnect: create a new subscription, re-query status, replay from a sequence number, or use a configured resume mechanism.
 
-## 6. Những nhầm lẫn thường gặp
+## 6. Common Misconceptions
 
-- **Dùng Fire-and-Forget cho lệnh cần xác nhận:** client không nhận được kết quả nghiệp vụ trong tương tác đó. Hãy dùng Request-Response nếu cần biết lệnh đã được chấp nhận hoặc hoàn tất.
-- **Dùng Request-Response để polling liên tục:** mỗi lần polling tạo một tương tác mới. Nếu server có thể phát thay đổi theo thời gian, Request-Stream thường phù hợp hơn.
-- **Dùng Request-Stream khi hai phía đều cần gửi dữ liệu liên tục:** Request-Stream chỉ có một luồng phản hồi sau yêu cầu khởi tạo. Hãy cân nhắc Request-Channel.
-- **Dùng Request-Channel cho một yêu cầu đơn giản:** một luồng hai chiều làm tăng độ phức tạp quản lý vòng đời. Request-Response thường dễ hiểu hơn nếu chỉ cần một kết quả.
-- **Cho rằng `send()` đồng nghĩa dữ liệu đã được lưu:** hoàn tất thao tác gửi không phải xác nhận commit từ server. Nếu cần bảo đảm nghiệp vụ, hãy thiết kế phản hồi hoặc cơ chế xác nhận riêng.
+- **Using Fire-and-Forget for commands needing confirmation:** the client receives no business result in that interaction. Use Request-Response if you need to know whether the command was accepted or completed.
+- **Using Request-Response for continuous polling:** each poll creates a new interaction. If the server can emit changes over time, Request-Stream is usually a better fit.
+- **Using Request-Stream when both sides need to send data continuously:** Request-Stream has only one response stream after the initial request. Consider Request-Channel.
+- **Using Request-Channel for a simple request:** a bidirectional stream increases lifecycle management complexity. Request-Response is usually easier to understand if only one result is needed.
+- **Assuming `send()` means data has been persisted:** completing the send operation is not a server commit confirmation. If business guarantees are needed, design a dedicated response or confirmation mechanism.
 
-## 7. Kết luận
+## 7. Conclusion
 
-Hãy chọn mô hình dựa trên số lượng payload và hướng trao đổi dữ liệu: Request-Response cho một yêu cầu cần một kết quả; Fire-and-Forget cho một payload không cần phản hồi ứng dụng; Request-Stream cho một yêu cầu mở đầu và nhiều phản hồi; Request-Channel cho hai luồng dữ liệu cùng tồn tại theo hai hướng. Sau khi chọn mô hình, hãy thiết kế thêm backpressure, xử lý lỗi, hủy luồng, retry và phục hồi kết nối theo yêu cầu của nghiệp vụ realtime.
+Choose a model based on payload count and data exchange direction: Request-Response for one request needing one result; Fire-and-Forget for one payload needing no application response; Request-Stream for one initial request and multiple responses; Request-Channel for two coexisting data streams in both directions. After choosing the model, design backpressure, error handling, stream cancellation, retries, and connection recovery according to your real-time business requirements.

@@ -1,58 +1,58 @@
-# VaultPkiOperations và các thao tác được hỗ trợ
+# VaultPkiOperations and Supported Operations
 
-**Chương:** Chứng thư PKI  
+**Chapter:** PKI Certificates  
 **Module:** SPRING_VAULT
 
-## 1. Bài toán: ứng dụng Java lấy và vận hành chứng thư X.509
+## 1. The problem: Java applications obtaining and operating X.509 certificates
 
-Khi triển khai HTTPS hoặc mutual TLS (mTLS) cho dịch vụ Java, mỗi workload cần chứng thư số X.509, khóa riêng tương ứng và chuỗi chứng thư CA tin cậy. Nếu cấp phát thủ công, đội vận hành phải tạo khóa, sinh CSR, chờ CA ký, phân phối chứng thư, theo dõi ngày hết hạn và xử lý thu hồi. **HashiCorp Vault PKI secrets engine** có thể đóng vai trò CA, phát hành chứng thư theo **role** và kiểm soát người gọi bằng cơ chế xác thực/policy của Vault.
+When deploying HTTPS or mutual TLS (mTLS) for Java services, each workload needs an X.509 digital certificate, its corresponding private key, and a trusted CA certificate chain. With manual issuance, operations teams have to generate keys, create CSRs, wait for CA signing, distribute certificates, track expiration dates, and handle revocation. The **HashiCorp Vault PKI secrets engine** can act as a CA, issuing certificates according to a **role** and controlling callers via Vault authentication and policies.
 
-Trong **Spring Vault**, ứng dụng Java sử dụng `VaultTemplate` thông qua giao diện `VaultOperations` và gọi `opsForPki()` hoặc `opsForPki("pki")` để nhận **`VaultPkiOperations`**. Đây là API mức cao cho các thao tác PKI phổ biến; nó dùng phiên Vault đã xác thực của ứng dụng và đóng gói các request/response HTTP thành kiểu Java.
+In **Spring Vault**, Java applications use `VaultTemplate` through the `VaultOperations` interface and call `opsForPki()` or `opsForPki("pki")` to obtain **`VaultPkiOperations`**. This is the high-level API for common PKI operations; it uses the application's authenticated Vault session and wraps HTTP requests/responses into Java types.
 
-Ví dụ xuyên suốt: workload `api.internal.example` cần chứng thư máy chủ có thời hạn ngắn để chạy HTTPS hoặc mTLS. Người vận hành đã chuẩn bị CA/issuer, cấu hình role `web-server` tại mount `pki`, cấp Vault policy cho identity của workload. Ứng dụng Java chỉ yêu cầu chứng thư đúng vai trò; không tự tạo CA và không có quyền quản trị PKI.
+Running example: the workload `api.internal.example` needs a short-lived server certificate to serve HTTPS or mTLS. Operators have prepared the CA/issuer, configured the `web-server` role at the `pki` mount, and granted a Vault policy to the workload's identity. The Java application only requests certificates for its role; it does not create CAs and has no PKI administrative permissions.
 
-**Sau bài học, bạn có thể:**
+**After this lesson, you will be able to:**
 
-1. Giải thích vai trò của `VaultPkiOperations`, mount path, role, CA/issuer và Vault token.
-2. Đọc đúng chữ ký, kiểu trả về và ý nghĩa của các phương thức `issueCertificate`, `signCertificateRequest`, `revoke`, `getCrl` và `getIssuerCertificate`.
-3. Chọn khi nào Vault sinh khóa riêng, khi nào ứng dụng sinh khóa và gửi CSR.
-4. Xử lý `CertificateBundle`, `Certificate`, `KeyStore` và `InputStream` mà không làm lộ private key.
-5. Phân quyền, theo dõi vòng đời chứng thư, kiểm thử tích hợp và xử lý lỗi trong môi trường Java.
+1. Explain the roles of `VaultPkiOperations`, mount path, role, CA/issuer, and Vault token.
+2. Correctly read the signatures, return types, and semantics of `issueCertificate`, `signCertificateRequest`, `revoke`, `getCrl`, and `getIssuerCertificate`.
+3. Choose when Vault generates the private key versus when the application generates the key and submits a CSR.
+4. Handle `CertificateBundle`, `Certificate`, `KeyStore`, and `InputStream` without exposing the private key.
+5. Configure permissions, monitor certificate lifecycle, run integration tests, and troubleshoot errors in a Java environment.
 
-## 2. Các khái niệm phải có trước khi gọi API
+## 2. Essential concepts before calling the API
 
-| Khái niệm | Ý nghĩa | Điểm cần nhớ |
+| Concept | Meaning | Key takeaway |
 | --- | --- | --- |
-| **PKI secrets engine** | Mount cung cấp các khả năng CA và cấp chứng thư X.509 | Thường là `pki`, nhưng có thể mount ở `pki_int`, `team/pki`... |
-| **Issuer / CA** | Thực thể ký và tạo chuỗi tin cậy cho chứng thư | PKI mount có thể quản lý nhiều issuer; cần issuer/default phù hợp. |
-| **Role** | Chính sách phát hành: domain, SAN, TTL, key usage, loại khóa... | `roleName` là tên role **bên trong mount**, không phải Vault auth role. |
-| **Certificate** | Chứng thư công khai có subject/SAN, serial, issuer, thời hạn, public key, chữ ký | Không chứa private key. |
-| **Private key** | Khóa bí mật tương ứng public key trong chứng thư | Phải giữ kín, phân phối và lưu trữ an toàn. |
-| **CSR** | Certificate Signing Request, chứa public key và thông tin đề xuất, được ký bằng private key | Vault ký CSR mà không cần nhận private key từ client. |
-| **CRL** | Certificate Revocation List do CA phát hành | Bên kiểm tra TLS cần thực sự bật/triển khai cơ chế kiểm tra thu hồi. |
-| **Vault identity/token** | Workload chứng thực với Vault để có quyền gọi endpoint | Quyền Vault và độ tin cậy TLS của chứng thư là hai việc độc lập. |
+| **PKI secrets engine** | Mount providing CA capabilities and X.509 certificate issuance | Usually `pki`, though it can be mounted at `pki_int`, `team/pki`, etc. |
+| **Issuer / CA** | Entity that signs certificates and forms the trust chain | A PKI mount can manage multiple issuers; an appropriate issuer/default is needed. |
+| **Role** | Issuance policy: domains, SANs, TTL, key usage, key type, etc. | `roleName` is the role name **inside the mount**, not a Vault auth role. |
+| **Certificate** | Public certificate containing subject/SAN, serial, issuer, validity, public key, and signature | Does not contain the private key. |
+| **Private key** | Secret key matching the public key in the certificate | Must be kept confidential, distributed, and stored securely. |
+| **CSR** | Certificate Signing Request, containing public key and proposed attributes, signed by the private key | Vault signs the CSR without receiving the private key from the client. |
+| **CRL** | Certificate Revocation List published by the CA | The TLS verifier must actually enable/implement revocation checking. |
+| **Vault identity/token** | Workload authenticates to Vault for permission to call endpoints | Vault authorization and TLS trust of the certificate are two separate concerns. |
 
-### Sơ đồ hai cách xin chứng thư
+### Diagram of the two ways to request a certificate
 
 ```mermaid
 flowchart TD
-    A["Java workload<br/>VaultOperations.opsForPki"] --> B{"Ai sinh khóa riêng?"}
+    A["Java workload<br/>VaultOperations.opsForPki"] --> B{"Who generates the private key?"}
     B -->|"Vault"| C["issueCertificate(role, request)"]
-    C --> D["Vault tạo khóa + ký chứng thư"]
+    C --> D["Vault generates key + signs certificate"]
     D --> E["CertificateBundle:<br/>cert + private key + CA chain"]
-    B -->|"Ứng dụng / HSM"| F["Sinh keypair cục bộ<br/>và tạo CSR PEM"]
+    B -->|"Application / HSM"| F["Generate keypair locally<br/>and create PEM CSR"]
     F --> G["signCertificateRequest(role, csr, request)"]
-    G --> H["Vault kiểm tra role + ký CSR"]
-    H --> I["Certificate:<br/>cert + CA chain<br/>private key vẫn ở client"]
-    E --> J["Cấu hình TLS/mTLS<br/>và lên lịch thay chứng thư"]
+    G --> H["Vault checks role + signs CSR"]
+    H --> I["Certificate:<br/>cert + CA chain<br/>private key stays on client"]
+    E --> J["Configure TLS/mTLS<br/>and schedule certificate rotation"]
     I --> J
 ```
 
-Ở cả hai nhánh, **role** quyết định yêu cầu nào được phép (ví dụ hostname và TTL). Tên role trong lời gọi API không thay thế Vault ACL: trước tiên token phải được phép gọi đúng endpoint, sau đó Vault mới kiểm tra các ràng buộc của role.
+In both branches, the **role** decides which requests are allowed (such as hostname and TTL). The role name in the API call does not replace Vault ACLs: the token must first be permitted to call the right endpoint, and then Vault validates the role constraints.
 
-## 3. Khởi tạo VaultPkiOperations
+## 3. Initializing VaultPkiOperations
 
-Các ứng dụng Spring Boot thường được cấu hình bean `VaultOperations` từ Spring Vault/Spring Cloud Vault và cơ chế xác thực workload (Kubernetes, AppRole hoặc cơ chế phù hợp). Không cần hardcode Vault token trong mã. Khi đã có bean này:
+Spring Boot applications typically have a `VaultOperations` bean configured by Spring Vault/Spring Cloud Vault along with a workload authentication mechanism (Kubernetes, AppRole, or another suitable method). There is no need to hardcode a Vault token in code. Once this bean is available:
 
 ```java
 import org.springframework.stereotype.Service;
@@ -65,7 +65,7 @@ public class PkiGateway {
     private final VaultPkiOperations pki;
 
     public PkiGateway(VaultOperations vaultOperations) {
-        // PKI được mount tại "pki".
+        // PKI is mounted at "pki".
         this.pki = vaultOperations.opsForPki("pki");
     }
 
@@ -75,51 +75,51 @@ public class PkiGateway {
 }
 ```
 
-`opsForPki()` là dạng tiện lợi khi mount mặc định là `pki`. `opsForPki("pki-int")` dùng mount `pki-int`; chuỗi truyền vào là **mount path**, không phải role name. Ví dụ `issueCertificate("web-server", request)` trên `opsForPki("pki")` tương ứng endpoint HTTP `POST /v1/pki/issue/web-server`.
+`opsForPki()` is a convenience method when the default mount is `pki`. `opsForPki("pki-int")` uses the `pki-int` mount; the string passed in is the **mount path**, not the role name. For example, calling `issueCertificate("web-server", request)` on `opsForPki("pki")` corresponds to the HTTP endpoint `POST /v1/pki/issue/web-server`.
 
-Giả định môi trường đã tồn tại:
+Assumed existing environment setup:
 
-- PKI engine được enable và có issuer hợp lệ, có thể phát hành chứng thư.
-- Role `web-server` được cấu hình cho tên DNS phù hợp (`api.internal.example`), TTL tối đa và giới hạn SAN.
-- App/workload có Vault identity và policy cần thiết.
-- Đường kết nối HTTPS từ ứng dụng đến Vault đã được xác thực bằng trust store thích hợp.
+- The PKI engine is enabled and has a valid issuer capable of issuing certificates.
+- The `web-server` role is configured for the target DNS name (`api.internal.example`), max TTL, and SAN restrictions.
+- The app/workload has the necessary Vault identity and policy.
+- The HTTPS connection from the application to Vault is authenticated using an appropriate trust store.
 
-Các việc tạo root/intermediate CA, thiết lập issuer, vai trò, AIA/CRL URLs hay mount engine thường thuộc **quy trình quản trị**. `VaultPkiOperations` không trực tiếp cung cấp method chuyên dụng để thực hiện toàn bộ những thao tác quản trị đó.
+Tasks like creating root/intermediate CAs, configuring issuers, roles, AIA/CRL URLs, or mounting the engine typically belong to **administrative workflows**. `VaultPkiOperations` does not directly provide dedicated methods to perform all of those administrative operations.
 
-## 4. Bản đồ đầy đủ các thao tác của VaultPkiOperations
+## 4. Complete map of VaultPkiOperations methods
 
-| Phương thức | Vault HTTP API tương ứng | Kiểu trả về | Dùng khi |
+| Method | Corresponding Vault HTTP API | Return type | When to use |
 | --- | --- | --- | --- |
-| `issueCertificate(String roleName, VaultCertificateRequest request)` | `POST /pki/issue/:role` | `VaultCertificateResponse` chứa `CertificateBundle` | Vault sinh keypair và trả cert **kèm private key**. |
-| `signCertificateRequest(String roleName, String csr, VaultCertificateRequest request)` | `POST /pki/sign/:role` | `VaultSignCertificateRequestResponse` chứa `Certificate` | Client đã tạo keypair/CSR, Vault chỉ ký và trả cert. |
-| `revoke(String serialNumber)` | `POST /pki/revoke` | `void` | Thu hồi chứng thư dựa vào serial number; cần quyền nhạy cảm. |
-| `getCrl(Encoding encoding)` | CRL endpoint của PKI mount, chẳng hạn `GET /pki/crl` | `InputStream`, **có thể null** | Đọc CRL ở dạng `PEM` hoặc `DER`. |
-| `getIssuerCertificate(String issuer)` | `GET /pki/issuer/:issuer_ref/json` | `VaultIssuerCertificateRequestResponse` chứa `Certificate` | Lấy chứng thư CA issuer và chuỗi CA dạng object. |
-| `getIssuerCertificate(String issuer, Encoding encoding)` | Endpoint lấy issuer theo định dạng `PEM`/`DER` | `InputStream` | Lấy dữ liệu chứng thư issuer theo định dạng thô. |
+| `issueCertificate(String roleName, VaultCertificateRequest request)` | `POST /pki/issue/:role` | `VaultCertificateResponse` containing `CertificateBundle` | Vault generates the keypair and returns the cert **with the private key**. |
+| `signCertificateRequest(String roleName, String csr, VaultCertificateRequest request)` | `POST /pki/sign/:role` | `VaultSignCertificateRequestResponse` containing `Certificate` | Client generated the keypair/CSR; Vault only signs and returns the cert. |
+| `revoke(String serialNumber)` | `POST /pki/revoke` | `void` | Revoke a certificate by serial number; requires sensitive permissions. |
+| `getCrl(Encoding encoding)` | CRL endpoint of the PKI mount, such as `GET /pki/crl` | `InputStream`, **may be null** | Read the CRL in `PEM` or `DER` format. |
+| `getIssuerCertificate(String issuer)` | `GET /pki/issuer/:issuer_ref/json` | `VaultIssuerCertificateRequestResponse` containing `Certificate` | Retrieve the CA issuer certificate and CA chain as an object. |
+| `getIssuerCertificate(String issuer, Encoding encoding)` | Endpoint fetching issuer in `PEM`/`DER` format | `InputStream` | Retrieve raw issuer certificate data. |
 
-**Phiên bản API:** Các method `getIssuerCertificate(...)` có từ Spring Vault **3.1**; với phiên bản cũ hơn, hãy kiểm tra tài liệu API tương ứng. Các thao tác issue/sign/revoke/getCrl là phần cốt lõi của giao diện; từng phiên bản Spring Vault/Vault có thể khác hỗ trợ endpoint chi tiết.
+**API version note:** The `getIssuerCertificate(...)` methods were added in Spring Vault **3.1**; for older versions, check the corresponding API documentation. The issue/sign/revoke/getCrl operations form the core of the interface; individual Spring Vault/Vault versions may differ in detailed endpoint support.
 
-### Những việc không có method chuyên dụng trong giao diện
+### Operations without dedicated methods on the interface
 
-`VaultPkiOperations` **không phải bảng điều khiển đầy đủ của PKI engine**. API này không cung cấp các phương thức mức cao riêng để tạo root CA, nhập/gỡ intermediate, tạo/sửa role, cấu hình mount/issuer, thiết lập auto-tidy, OCSP, phân phối CRL/AIA hoặc liệt kê mọi chứng thư. Khi cần các API đặc thù này, xem [Vault PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki) và dùng `VaultOperations.read(...)`, `write(...)`, `invoke(...)` hoặc client REST phù hợp theo tài liệu của phiên bản. Chỉ operator được trao những quyền quản trị tương ứng.
+`VaultPkiOperations` **is not a full control panel for the PKI engine**. This API does not provide separate high-level methods to create root CAs, import/remove intermediates, create/edit roles, configure mounts/issuers, set up auto-tidy, OCSP, CRL/AIA distribution, or list all certificates. When those specialized APIs are needed, consult the [Vault PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki) and use `VaultOperations.read(...)`, `write(...)`, `invoke(...)`, or an appropriate REST client per the version documentation. Only operators should be granted the corresponding administrative permissions.
 
-## 5. Cấp chứng thư: issueCertificate
+## 5. Issuing certificates: issueCertificate
 
-### 5.1. Tạo yêu cầu bằng VaultCertificateRequest
+### 5.1. Building a request with VaultCertificateRequest
 
-`VaultCertificateRequest` là value object mô tả chứng thư cần cấp. Các trường phổ biến:
+`VaultCertificateRequest` is a value object describing the certificate to issue. Common fields:
 
-| Thuộc tính | Ví dụ Java | Ý nghĩa |
+| Property | Java example | Meaning |
 | --- | --- | --- |
-| Common Name | `.commonName("api.internal.example")` | Tên chính của chứng thư; kiểm tra hostname TLS hiện đại chủ yếu dựa vào SAN. |
-| Subject Alternative Names | `.withAltName("api.internal.example")` | DNS SAN cần thiết cho HTTPS. |
-| IP SAN | `.withIpSubjectAltName("10.0.2.15")` | Khi TLS client xác thực bằng IP, nếu role cho phép. |
-| URI SAN | `.withUriSubjectAltName("spiffe://example/ns/prod/sa/api")` | Có thể dùng trong nhận diện workload nếu role/PKI cho phép. |
-| TTL | `.ttl(Duration.ofHours(12))` | Thời hạn *đề nghị*; role/issuer/Vault giới hạn thời hạn thực. |
-| Output format | `.format("pem")` | Định dạng do API Vault hỗ trợ. |
-| Private key format | `.privateKeyFormat("pkcs8")` | Định dạng private key trong phản hồi issue, theo hỗ trợ của Vault. |
+| Common Name | `.commonName("api.internal.example")` | Primary name of the certificate; modern TLS hostname verification relies primarily on SANs. |
+| Subject Alternative Names | `.withAltName("api.internal.example")` | DNS SAN required for HTTPS. |
+| IP SAN | `.withIpSubjectAltName("10.0.2.15")` | When TLS clients verify by IP, if allowed by the role. |
+| URI SAN | `.withUriSubjectAltName("spiffe://example/ns/prod/sa/api")` | Can be used for workload identity if allowed by the role/PKI. |
+| TTL | `.ttl(Duration.ofHours(12))` | *Requested* validity duration; role/issuer/Vault cap the actual lifetime. |
+| Output format | `.format("pem")` | Format supported by the Vault API. |
+| Private key format | `.privateKeyFormat("pkcs8")` | Private key format in the issue response, as supported by Vault. |
 
-Ví dụ trong Java:
+Java example:
 
 ```java
 import java.time.Duration;
@@ -143,11 +143,11 @@ public CertificateBundle issueServerCertificate(VaultPkiOperations pki) {
 }
 ```
 
-`getRequiredData()` lấy dữ liệu bắt buộc và báo lỗi nếu không có phần `data` hợp lệ, tránh xử lý ngầm `null`. Phản hồi thực bao gồm `certificate` (PEM), `issuing_ca`, `ca_chain`, `serial_number` và **`private_key`** (cùng các metadata khác tùy cấu hình/phiên bản).
+`getRequiredData()` retrieves the required data and throws an error if no valid `data` section is present, avoiding silent `null` handling. The actual response contains `certificate` (PEM), `issuing_ca`, `ca_chain`, `serial_number`, and **`private_key`** (along with other metadata depending on configuration/version).
 
-### 5.2. Làm việc với CertificateBundle
+### 5.2. Working with CertificateBundle
 
-`CertificateBundle` kế thừa `Certificate` và có thêm **private key**. Nó hỗ trợ truy xuất chứng thư và tạo `KeyStore`:
+`CertificateBundle` extends `Certificate` and adds the **private key**. It supports retrieving certificates and creating a `KeyStore`:
 
 ```java
 import java.security.KeyStore;
@@ -158,43 +158,43 @@ import org.springframework.vault.support.CertificateBundle;
 public void inspectIssuedCertificate(CertificateBundle bundle)
         throws Exception {
 
-    // Metadata không chứa private key.
+    // Metadata does not contain the private key.
     String serialNumber = bundle.getSerialNumber();
     X509Certificate certificate = bundle.getX509Certificate();
     X509Certificate issuerCertificate =
         bundle.getX509IssuerCertificate();
 
-    certificate.checkValidity(); // Kiểm tra mốc thời gian NotBefore/NotAfter.
+    certificate.checkValidity(); // Checks NotBefore/NotAfter timestamps.
 
-    // Dùng khi thư viện TLS yêu cầu KeyStore; KeyStore có private key.
+    // Use when TLS libraries require a KeyStore; KeyStore contains the private key.
     KeyStore keyStore = bundle.createKeyStore("tls-server");
 
-    // Chuyển KeyStore vào cấu hình TLS an toàn và thiết kế cơ chế reload.
-    // Không in, serialize hoặc đẩy keyStore/private key vào log.
+    // Pass KeyStore into secure TLS configuration and design a reload mechanism.
+    // Do not print, serialize, or push keyStore/private key into logs.
 
     System.out.printf("Issued serial length=%d, notAfter=%s%n",
         serialNumber.length(), certificate.getNotAfter());
 
-    // "issuerCertificate" phục vụ xây dựng chuỗi tin cậy, không đồng nghĩa
-    // mọi CA có trong response đều được client tin cậy tự động.
+    // "issuerCertificate" helps build the trust chain; it does not mean
+    // every CA in the response is automatically trusted by clients.
 }
 ```
 
-Lời gọi `getPrivateKey()` hoặc `getPrivateKeySpec()` có thể truy cập trực tiếp khóa riêng. **Đây là dữ liệu bí mật thực sự**: hạn chế lưu ra đĩa, tránh ghi log/dump, kiểm soát quyền đọc, mã hóa lưu trữ nếu cần và sử dụng kho khóa/keystore an toàn. Kiểm tra certificate chain trước khi triển khai TLS; trust store của phía kết nối phải chứa trust anchor phù hợp, không nên tin mọi CA chỉ vì chúng xuất hiện trong phản hồi.
+Calling `getPrivateKey()` or `getPrivateKeySpec()` accesses the private key directly. **This is truly sensitive secret data**: avoid writing it to disk, avoid logging/dumping it, restrict read permissions, encrypt at rest if needed, and use a secure keystore/vault. Verify the certificate chain before deploying TLS; the connecting peer's trust store must contain the appropriate trust anchor rather than trusting every CA just because it appears in the response.
 
-**Lưu ý:** `createKeyStore(...)` tạo cấu trúc Java `KeyStore` để phục vụ tích hợp. Tạo keystore chưa tự khởi động SSL server, chưa tự hot reload chứng thư và chưa tự phân phối certificate sang ứng dụng khác. Các bước đó cần cấu hình TLS của framework/server riêng.
+**Note:** `createKeyStore(...)` builds a Java `KeyStore` structure for integration. Creating a keystore does not automatically start an SSL server, hot-reload certificates, or distribute certificates to other applications. Those steps require framework/server-specific TLS configuration.
 
-## 6. Ký CSR: signCertificateRequest
+## 6. Signing a CSR: signCertificateRequest
 
-Khi tổ chức yêu cầu private key **không được xuất khỏi host, HSM hoặc kho khóa ứng dụng**, chọn luồng **CSR**:
+When an organization requires that the private key **never leave the host, HSM, or application keystore**, choose the **CSR** flow:
 
-1. Ứng dụng/thiết bị tạo keypair trong môi trường sở hữu khóa.
-2. Bên sở hữu khóa tạo CSR chuẩn PKCS#10 ở dạng PEM (gồm public key, thông tin nhận dạng và chữ ký bằng private key).
-3. Gửi CSR và tham số đề nghị đến `signCertificateRequest(...)`.
-4. Vault kiểm tra yêu cầu theo role rồi ký, trả về chứng thư và CA chain.
-5. Ứng dụng ghép chứng thư đã ký với **private key vẫn được giữ cục bộ** để sử dụng TLS.
+1. The application/device generates a keypair inside the key-owning environment.
+2. The key owner generates a PKCS#10 CSR in PEM format (containing the public key, identity fields, and a signature created with the private key).
+3. Send the CSR and proposed parameters to `signCertificateRequest(...)`.
+4. Vault validates the request against the role, signs it, and returns the certificate and CA chain.
+5. The application pairs the signed certificate with the **private key still held locally** for TLS use.
 
-Ví dụ sử dụng CSR đã được sinh bằng một thư viện như Bouncy Castle hoặc công cụ `openssl`:
+Example using a CSR already generated with a library such as Bouncy Castle or the `openssl` tool:
 
 ```java
 import java.time.Duration;
@@ -215,28 +215,28 @@ public Certificate signCsr(VaultPkiOperations pki, String csrPem) {
 
     Certificate signed = response.getRequiredData();
 
-    // Chỉ có chứng thư + thông tin issuer, KHÔNG có private key.
+    // Only certificate + issuer info, NO private key.
     return signed;
 }
 ```
 
-`csrPem` phải là CSR thực có cấu trúc PEM, ví dụ bắt đầu bằng `-----BEGIN CERTIFICATE REQUEST-----`. Không truyền `-----BEGIN CERTIFICATE-----` (đó là chứng thư đã được ký). Khi tạo CSR có DNS SAN, cần kiểm tra SAN được yêu cầu/được ký và ràng buộc của role; tránh cho rằng mọi trường CSR đều được Vault sao chép mặc định.
+`csrPem` must be an actual PEM-formatted CSR, e.g., starting with `-----BEGIN CERTIFICATE REQUEST-----`. Do not pass `-----BEGIN CERTIFICATE-----` (that is an already-signed certificate). When generating a CSR with DNS SANs, verify the requested/signed SANs and the role's constraints; do not assume Vault copies all CSR fields by default.
 
-### So sánh issue và sign
+### Comparing issue and sign
 
-| Tiêu chí | `issueCertificate` | `signCertificateRequest` |
+| Criterion | `issueCertificate` | `signCertificateRequest` |
 | --- | --- | --- |
-| Ai tạo private key? | Vault PKI engine | Ứng dụng/HSM/thiết bị |
-| Private key có được trả về trong response? | **Có**, nằm trong `CertificateBundle` | **Không**, response là `Certificate` |
-| Input quan trọng nhất | Role + `VaultCertificateRequest` | Role + CSR PEM + `VaultCertificateRequest` |
-| Bảo vệ khóa riêng | Phải bảo vệ khi nhận và lưu/triển khai | Không xuất khóa khỏi môi trường đã tạo |
-| Ứng dụng phù hợp | Bootstrap chứng thư động đơn giản | Quy định key non-exportable, thiết bị có TPM/HSM |
+| Who generates the private key? | Vault PKI engine | Application/HSM/device |
+| Is the private key returned in the response? | **Yes**, inside `CertificateBundle` | **No**, response is `Certificate` |
+| Primary inputs | Role + `VaultCertificateRequest` | Role + PEM CSR + `VaultCertificateRequest` |
+| Private key protection | Must protect upon receipt, storage, and deployment | Key never leaves the environment where it was generated |
+| Best fit | Simple dynamic certificate bootstrapping | Non-exportable key requirements, TPM/HSM-backed devices |
 
-Việc chọn một trong hai luồng phụ thuộc yêu cầu quản lý khóa, cơ chế tải TLS và công cụ vận hành của hệ thống.
+Choosing between the two flows depends on key management requirements, TLS loading mechanisms, and operational tooling.
 
-## 7. Đọc issuer certificate: getIssuerCertificate
+## 7. Reading the issuer certificate: getIssuerCertificate
 
-Từ Spring Vault 3.1, giao diện có hai overload:
+Since Spring Vault 3.1, the interface provides two overloads:
 
 ```java
 import java.io.InputStream;
@@ -262,15 +262,15 @@ public byte[] readIssuerPem(VaultPkiOperations pki)
 }
 ```
 
-`"default"` là tham chiếu đến default issuer của PKI mount; ngoài ra có thể dùng issuer ID hoặc tên issuer do operator đã gán. Overload trả object cho phép đọc chứng thư/CA chain có cấu trúc; overload trả `InputStream` phù hợp lúc cần bytes ở định dạng **PEM** hoặc **DER**.
+`"default"` references the default issuer of the PKI mount; alternatively, you can pass an issuer ID or operator-assigned issuer name. The object-returning overload reads structured certificate/CA chain information; the `InputStream`-returning overload fits cases needing raw bytes in **PEM** or **DER** format.
 
-**PEM** là biểu diễn văn bản Base64 kèm marker (ví dụ `BEGIN CERTIFICATE`), còn **DER** là mã hóa nhị phân ASN.1. Cả hai biểu diễn có thể chứa cùng một chứng thư X.509; đây là **định dạng**, không phải hai kiểu thuật toán ký khác nhau.
+**PEM** is a Base64 text representation with header/footer markers (such as `BEGIN CERTIFICATE`), whereas **DER** is binary ASN.1 encoding. Both representations can hold the exact same X.509 certificate; they are **encodings**, not two different signing algorithms.
 
-Những dữ liệu này thường phục vụ việc xây dựng trust chain và kiểm tra issuer; **không** coi issuer certificate đồng nghĩa với private key của CA. Endpoint public cert có thể được truy cập theo cách khác với endpoint quản trị, và có thể tồn tại issuer chưa được đặt làm mặc định. Nếu chưa có default issuer hoặc role cấu hình sai issuer, cần phối hợp với operator giải quyết.
+This data is typically used to build trust chains and inspect issuers; **do not** equate an issuer certificate with the CA's private key. Public certificate endpoints may be accessed differently from administrative endpoints, and issuers may exist that are not yet set as default. If no default issuer exists or a role points to the wrong issuer, coordinate with an operator to resolve it.
 
-## 8. Đọc danh sách thu hồi: getCrl
+## 8. Reading the revocation list: getCrl
 
-`getCrl(VaultPkiOperations.Encoding.PEM/DER)` lấy **Certificate Revocation List** do CA phát hành từ PKI mount. Dạng trả về là `InputStream` nên đọc có kiểm soát và đóng stream sau khi dùng:
+`getCrl(VaultPkiOperations.Encoding.PEM/DER)` fetches the **Certificate Revocation List** published by the CA from the PKI mount. The return type is `InputStream`, so read it carefully and close the stream afterward:
 
 ```java
 import java.io.IOException;
@@ -294,13 +294,13 @@ public CRL readCrl(VaultPkiOperations pki) throws Exception {
 }
 ```
 
-Theo hợp đồng Java, `getCrl(...)` có thể trả **`null`** khi Vault phản hồi HTTP `204 No Content`. Việc truy xuất được CRL không đồng nghĩa với TLS client đã sử dụng CRL. Một bộ kiểm tra chứng thư muốn phát hiện bị thu hồi phải có **quy trình xác minh revocation** phù hợp: đọc đúng CRL của issuer, cập nhật theo `NextUpdate`, kiểm tra chữ ký/chains hoặc dùng OCSP nếu được hỗ trợ.
+By its Java contract, `getCrl(...)` can return **`null`** when Vault responds with HTTP `204 No Content`. Fetching a CRL does not mean a TLS client is already enforcing it. A certificate verifier that detects revocations must have an active **revocation verification workflow**: reading the right issuer's CRL, refreshing according to `NextUpdate`, checking signatures/chains, or using OCSP if supported.
 
-Trong Vault PKI mới, có thể có nhiều issuer, CRL theo issuer, full/delta CRL và cấu hình tự rebuild. `getCrl()` trỏ tới CRL mặc định/truyền thống của mount; nếu cần CRL cụ thể của issuer hoặc loại phân phối khác, dùng endpoint PKI HTTP tương ứng và theo sát cấu hình Vault. Không xem một CRL đã tải là bằng chứng đầy đủ cho mọi issuer hoặc mọi cluster.
+In newer Vault PKI versions, there may be multiple issuers, per-issuer CRLs, full/delta CRLs, and auto-rebuild settings. `getCrl()` targets the mount's default/legacy CRL; if you need a specific issuer's CRL or another distribution type, use the corresponding PKI HTTP endpoint and follow your Vault configuration. Do not treat a single downloaded CRL as sufficient proof across every issuer or cluster.
 
-## 9. Thu hồi chứng thư: revoke
+## 9. Revoking a certificate: revoke
 
-Chứng thư nên được thu hồi trước hạn khi khóa bị lộ, workload bị loại bỏ hoặc cần dừng chấp nhận danh tính đó. Phương thức:
+A certificate should be revoked early when its key is compromised, a workload is decommissioned, or that identity must no longer be accepted. Method:
 
 ```java
 import org.springframework.vault.core.VaultPkiOperations;
@@ -312,24 +312,24 @@ public void revokeIssuedCertificate(
 }
 ```
 
-`serialNumber` nên lấy từ `Certificate.getSerialNumber()` hoặc record issuance đáng tin cậy, giữ nguyên định dạng serial Vault công bố (thường là hex ngăn bởi dấu `:`). `revoke` thao tác theo **serial**, không có tham số role, CSR hay private key.
+`serialNumber` should come from `Certificate.getSerialNumber()` or a reliable issuance record, keeping the serial format Vault emits (typically colon-separated hex). `revoke` operates by **serial**, with no role, CSR, or private key parameter.
 
-**Phân quyền chặt chẽ:** endpoint `POST /pki/revoke` có thể thu hồi chứng thư của **người khác** nếu token có quyền gọi. Vì vậy, đừng cấp nó cho mọi workload chỉ vì workload đã có quyền `issue`. Tách quyền thu hồi vào service vận hành/identity riêng và xác minh lý do, serial, scope trước khi gọi.
+**Strict authorization:** the `POST /pki/revoke` endpoint can revoke **someone else's** certificate if the token is permitted to call it. Therefore, do not grant it to every workload just because it has `issue` permission. Isolate revocation rights into a dedicated operations service/identity and verify the reason, serial, and scope before calling.
 
-Sau khi thu hồi, Vault cập nhật trạng thái chứng thư và cơ chế CRL/OCSP theo cấu hình. Tùy `auto_rebuild`, bản CRL công khai có thể chưa được tái tạo ngay. Hơn nữa, **client đã thiết lập TLS không nhất thiết tự ngắt kết nối**, và client không kiểm tra CRL/OCSP sẽ không tự biết chứng thư bị thu hồi. Revocation không thay thế việc rotate khóa bị lộ và khởi tạo kết nối mới bằng chứng thư lành.
+After revocation, Vault updates the certificate's status and CRL/OCSP mechanisms per configuration. Depending on `auto_rebuild`, the public CRL might not be regenerated immediately. Furthermore, **clients with established TLS connections do not necessarily disconnect automatically**, and clients that do not check CRL/OCSP will not detect the revocation on their own. Revocation does not replace rotating a compromised key and establishing new connections with a clean certificate.
 
-## 10. Phân quyền Vault ACL cho từng luồng
+## 10. Vault ACL permissions for each flow
 
-Để workload chỉ được **xin chứng thư** theo role `web-server`, policy tối thiểu theo mục tiêu có thể là:
+To allow a workload only to **request certificates** under the `web-server` role, a least-privilege policy for that goal can look like:
 
 ```hcl
-# Gắn policy này vào identity của workload được phép xin cert.
+# Attach this policy to the identity of the workload allowed to request certs.
 path "pki/issue/web-server" {
   capabilities = ["update"]
 }
 ```
 
-Với workload tự sinh khóa và gửi CSR, cấp quyền **sign** tương ứng:
+For a workload that generates its own key and submits a CSR, grant the corresponding **sign** permission:
 
 ```hcl
 path "pki/sign/web-server" {
@@ -337,62 +337,62 @@ path "pki/sign/web-server" {
 }
 ```
 
-Đọc issuer/CRL cần cấp quyền hoặc cấu hình truy cập phù hợp với endpoint/version và mô hình mạng thực tế. Nếu một endpoint cung cấp công khai chứng thư CA, tính công khai đó **không** cho phép suy ra endpoint quản trị có thể truy cập tự do. Ví dụ quyền thu hồi chỉ cho operator:
+Reading issuers/CRLs requires appropriate permissions or access configuration aligned with the endpoint/version and actual network topology. If an endpoint serves CA certificates publicly, that public availability **does not** imply administrative endpoints are freely accessible. Example operator-only revocation policy:
 
 ```hcl
-# Role vận hành chuyên biệt; không gắn vào mọi application identity.
+# Dedicated operations role; do not attach to every application identity.
 path "pki/revoke" {
   capabilities = ["update"]
 }
 ```
 
-Tách **Vault auth role** (AppRole/Kubernetes role, dùng để xác thực) và **PKI role** (ví dụ `web-server`, dùng để giới hạn chứng thư được cấp). Vault policy xác định endpoint được phép gọi; PKI role kiểm soát tên DNS/SAN, TTL, loại khóa và các thuộc tính chứng thư. Một service không tự được cấp wildcard DNS chỉ vì đã có quyền `pki/issue/web-server`: role vẫn có giới hạn.
+Separate **Vault auth roles** (AppRole/Kubernetes roles used for authentication) from **PKI roles** (such as `web-server`, used to constrain issued certificates). Vault policies determine which endpoints can be called; PKI roles control DNS/SAN names, TTL, key types, and certificate attributes. A service cannot arbitrarily issue wildcard DNS names just because it has permission on `pki/issue/web-server`: the role still enforces limits.
 
-### Certificate validity khác Vault token TTL
+### Certificate validity vs. Vault token TTL
 
-- **Token TTL:** xác định trong bao lâu workload có thể xác thực/gọi Vault; token có thể được gia hạn theo policy.
-- **Certificate validity:** thời hạn X.509 từ `NotBefore` đến `NotAfter`; ký/cấp chứng thư mới khi gần hết hạn.
-- **Vault lease:** metadata có thể đi kèm một số phản hồi PKI tùy Vault API/cấu hình, nhưng **không được mặc định** rằng gia hạn Vault token hay lease sẽ gia hạn trường `NotAfter` của chứng thư.
-- **Revoke:** hành động đánh dấu cert không còn được tin cậy theo cơ chế revocation, khác với việc token truy cập Vault hết hạn.
+- **Token TTL:** determines how long a workload can authenticate/call Vault; the token can be renewed per policy.
+- **Certificate validity:** the X.509 lifetime from `NotBefore` to `NotAfter`; a new certificate must be signed/issued before expiration.
+- **Vault lease:** metadata that may accompany some PKI responses depending on Vault API/configuration, but **you must never assume** renewing a Vault token or lease extends the `NotAfter` field of a certificate.
+- **Revoke:** marks a certificate as no longer trusted under the revocation mechanism, distinct from expiration of the Vault access token.
 
-Sự phân biệt này rất quan trọng khi xây dựng cơ chế xoay vòng tự động; quản lý token do Spring Vault đảm nhiệm không làm HTTPS/mTLS tự chuyển sang chứng thư mới.
+This distinction is critical when designing automated rotation; token management handled by Spring Vault does not automatically switch HTTPS/mTLS over to a new certificate.
 
-## 11. Thiết kế tích hợp: cấp, kiểm tra và thay chứng thư an toàn
+## 11. Integration design: issuing, validating, and rotating certificates safely
 
-Với service `api.internal.example`, quy trình thực tế thường như sau:
+For the `api.internal.example` service, a typical production flow looks like:
 
-1. Workload xác thực đến Vault theo cơ chế được cấu hình, nhận quyền gọi `pki/issue/web-server`.
-2. Gọi `issueCertificate` với CN/SAN và TTL nằm trong role. Không để client cuối điều khiển tên cert tùy ý.
-3. Nhận `CertificateBundle`, kiểm tra `X509Certificate.checkValidity()`, SAN, issuer chain và thời điểm `NotAfter`. Nếu dùng CSR, giữ private key ở môi trường client.
-4. Đưa cert/key/chain vào nguồn TLS của server hoặc client dưới cơ chế bảo mật phù hợp; chỉ chuyển sang cấu hình mới khi vật liệu đầy đủ và xác minh thành công.
-5. Lên lịch **cấp lại chứng thư mới trước `NotAfter`** với khoảng đệm cho lỗi Vault/network/rollout. Reload TLS/connection pool bằng API tương ứng với framework đang chạy; xác minh cert thật được phục vụ trên kết nối mới.
-6. Giám sát ngày hết hạn, lỗi cấp phát, tỷ lệ request thất bại, chất lượng CA chain, CRL/OCSP và độ trễ API, tuyệt đối không log private key.
-7. Nếu khóa nghi bị lộ, ngừng sử dụng, cấp chứng thư/khóa mới và thực hiện revoke qua kênh đã phân quyền. Lưu serial/issuer của cert cũ cho audit.
+1. The workload authenticates to Vault using the configured mechanism and receives permission to call `pki/issue/web-server`.
+2. Call `issueCertificate` with CN/SAN and TTL within the role limits. Never let end clients arbitrarily control certificate names.
+3. Receive `CertificateBundle`, check `X509Certificate.checkValidity()`, SANs, issuer chain, and `NotAfter` timestamp. If using a CSR, keep the private key in the client environment.
+4. Load the cert/key/chain into the server or client TLS source using appropriate security protections; switch to the new configuration only after all material is complete and verified.
+5. Schedule **reissuing a new certificate before `NotAfter`** with buffer for Vault/network/rollout failures. Reload the TLS/connection pool using the running framework's API; verify the actual cert served on new connections.
+6. Monitor expiration dates, issuance failures, request error rates, CA chain integrity, CRL/OCSP health, and API latency, and never log private keys.
+7. If a key is suspected of compromise, stop using it, issue a new certificate/key, and revoke via an authorized channel. Record the old cert's serial/issuer for audit.
 
-Giữa các phiên bản Vault, một số API issuer và cấu hình revocation có thể thay đổi. Dựa vào API của phiên bản chạy thực tế khi triển khai. Với tải lớn hoặc yêu cầu không ngắt kết nối, thiết kế renewal cần xử lý đồng thời các instance, kết nối TLS đang mở và bộ nhớ chứa key material.
+Across Vault versions, some issuer APIs and revocation settings may vary. Rely on the API docs for the exact version in use. Under high load or zero-downtime requirements, rotation designs must account for concurrent instances, open TLS connections, and in-memory key material.
 
-## 12. Các lỗi thường gặp và hướng giải quyết
+## 12. Common pitfalls and troubleshooting
 
-| Triệu chứng | Nguyên nhân điển hình | Hướng xử lý |
+| Symptom | Typical cause | Resolution |
 | --- | --- | --- |
-| `403 permission denied` khi issue/sign/revoke | Token/identity không có quyền trên endpoint | Kiểm tra auth role, token policies, mount path và action `update`; không mở rộng quyền bừa bãi. |
-| `404` hoặc không tìm thấy role | Sai tên mount, role hoặc issuer | Kiểm tra `opsForPki("...")` và tên role/issuer thực tế; không lẫn `pki` với `pki_int`. |
-| Vault từ chối CN/SAN | Tên yêu cầu không nằm trong `allowed_domains`, sai DNS/IP hoặc role hạn chế SAN | Điều chỉnh yêu cầu đúng role; operator kiểm tra role nếu chính sách nghiệp vụ thay đổi. |
-| Vault từ chối TTL | TTL vượt role/issuer max TTL, issuer sắp hết hạn, hoặc quy tắc hiệu lực của PKI | Yêu cầu TTL nhỏ hơn, đọc ngày hết hạn CA/issuer và cấu hình role. |
-| `signCertificateRequest` báo CSR sai | Dữ liệu không phải CSR PEM hợp lệ, CSR bị cắt hoặc thuật toán không hỗ trợ | Sinh CSR PKCS#10 hợp lệ, xác minh bằng công cụ PKI trước khi gửi. |
-| Cert cấp thành công nhưng HTTPS lỗi trust | Thiếu root/intermediate CA trong trust store hoặc server chưa gửi đầy đủ chain | Cấu hình trust anchor và chain đúng, kiểm tra hostname/SAN. |
-| Cert còn hạn nhưng mTLS bị từ chối | Certificate usage/EKU/SAN không phù hợp, CRL/OCSP báo đã thu hồi hoặc client chưa tin issuer | Kiểm tra chi tiết TLS, role, chain, EKU, revocation và thời gian hệ thống. |
-| `getCrl(...)` trả `null` | Vault phản hồi không có nội dung CRL | Xử lý nullable, kiểm tra cấu hình CRL/mount, không parse `null` như DER/PEM. |
-| Đã revoke nhưng client vẫn chấp nhận cert | CRL chưa rebuild/cache chưa cập nhật hoặc client không kiểm tra revocation | Kiểm tra kiến trúc CRL/OCSP và tải lại trạng thái tại bên xác thực; không mặc định revoke có hiệu lực tức thời với mọi client. |
-| Lặp issue sinh nhiều chứng thư | Retry khi timeout mà không xác định request trước đã thành công chưa | Quản lý issuance/serial trong ứng dụng, retry có kiểm soát và tránh nhân bản chứng thư ngoài ý muốn. |
+| `403 permission denied` on issue/sign/revoke | Token/identity lacks permission on the endpoint | Check auth role, token policies, mount path, and `update` capability; do not over-grant permissions. |
+| `404` or role not found | Wrong mount, role, or issuer name | Check `opsForPki("...")` and actual role/issuer names; do not confuse `pki` with `pki_int`. |
+| Vault rejects CN/SAN | Requested name is outside `allowed_domains`, wrong DNS/IP, or role SAN restrictions | Adjust the request to match the role; have an operator review the role if business rules changed. |
+| Vault rejects TTL | TTL exceeds role/issuer max TTL, issuer is near expiry, or PKI validity rules | Request a shorter TTL; inspect CA/issuer expiration and role configuration. |
+| `signCertificateRequest` reports invalid CSR | Input is not a valid PEM CSR, truncated CSR, or unsupported algorithm | Generate a valid PKCS#10 CSR and verify it with PKI tools before sending. |
+| Cert issued cleanly but HTTPS fails trust | Missing root/intermediate CA in trust store or server does not send full chain | Configure trust anchor and full chain properly; verify hostname/SAN. |
+| Cert is within validity but mTLS rejects it | Wrong key usage/EKU/SAN, CRL/OCSP reports revoked, or client does not trust issuer | Inspect TLS details, role, chain, EKU, revocation status, and system clock. |
+| `getCrl(...)` returns `null` | Vault responded with no CRL body | Handle nullability, check CRL/mount settings, and never parse `null` as DER/PEM. |
+| Revoked cert still accepted by clients | CRL not rebuilt/cache stale, or client does not check revocation | Inspect CRL/OCSP architecture and refresh status at the verifier; do not assume revocation is instant for every client. |
+| Repeated issuance creates extra certificates | Retrying on timeout without knowing if the prior request succeeded | Track issuance/serials in the app, retry cautiously, and avoid unintended certificate proliferation. |
 
-**Ghi log:** chỉ nên ghi correlation ID, tên thao tác, role/issuer được phép hiển thị, thời gian phản hồi, loại lỗi và metadata không nhạy cảm. Tuyệt đối không ghi `CertificateBundle.getPrivateKey()`, CSR chứa dữ liệu nhận dạng nhạy cảm không cần thiết, Vault token, key store bytes hay toàn bộ response vào log. Các mã lỗi `4xx/5xx` có thể đến từ Vault server, reverse proxy hoặc cấu hình TLS đến Vault; kiểm tra nguồn lỗi thực tế.
+**Logging:** log only correlation ID, operation name, non-sensitive role/issuer identifiers, response time, error category, and non-sensitive metadata. Never log `CertificateBundle.getPrivateKey()`, CSRs with unnecessary sensitive identity fields, Vault tokens, keystore bytes, or full responses. `4xx/5xx` errors can come from the Vault server, a reverse proxy, or the TLS connection to Vault; check the true source of the failure.
 
-## 13. Kiểm thử tích hợp với Vault
+## 13. Integration testing with Vault
 
-Có thể unit-test lớp nghiệp vụ bằng mock `VaultPkiOperations` để kiểm tra đúng role, CN/SAN, TTL và phân nhánh `issue`/`sign`; đó **không thay thế** kiểm thử với CA thật. Môi trường tích hợp nên dùng PKI mount và issuer/role riêng của test, token test có policy giới hạn, không tái sử dụng khóa CA sản xuất.
+You can unit-test business logic by mocking `VaultPkiOperations` to verify role names, CN/SAN, TTL, and `issue`/`sign` branching; that **does not replace** testing against a real CA. Integration environments should use dedicated test PKI mounts, issuers, and roles with scoped test tokens, never reusing production CA keys.
 
-Ví dụ JUnit 5, giả sử test đã inject một `VaultPkiOperations pki` cấu hình test:
+JUnit 5 example assuming the test injects a test-configured `VaultPkiOperations pki`:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -408,7 +408,7 @@ import org.springframework.vault.core.VaultPkiOperations;
 import org.springframework.vault.support.CertificateBundle;
 import org.springframework.vault.support.VaultCertificateRequest;
 
-@SpringBootTest // Dùng cấu hình Vault riêng cho môi trường integration test.
+@SpringBootTest // Uses dedicated Vault configuration for integration tests.
 class VaultPkiIntegrationTest {
 
     @Autowired
@@ -436,33 +436,33 @@ class VaultPkiIntegrationTest {
         x509.checkValidity();
         assertNotNull(x509.getSubjectAlternativeNames());
 
-        // Các assertion/cleanup bổ sung tùy policy và vòng đời test.
-        // Không in private key, không ghi chứng thư test vào repository.
+        // Additional assertions/cleanup based on policy and test lifecycle.
+        // Do not print private keys or commit test certificates to the repository.
     }
 }
 ```
 
-Trong dự án thật, test cần nạp cấu hình Vault riêng cho môi trường kiểm thử, cung cấp bean `VaultOperations` và chuẩn bị mount/issuer/role trước khi chạy. Nếu PKI sandbox cho phép, bổ sung test ký CSR và so sánh public key của cert trả về với keypair đã tạo trước đó. Test revoke cần quyền **operator test** chuyên biệt và không được động đến chứng thư dùng chung của người khác.
+In a real project, tests need test-specific Vault configuration, a `VaultOperations` bean, and pre-configured mounts/issuers/roles before execution. If the PKI sandbox allows, add a CSR signing test and compare the returned certificate's public key with the pre-generated keypair. Revocation tests require dedicated **test operator** permissions and must not touch shared certificates owned by others.
 
-**Checklist có thể kiểm chứng trong test:** (1) cấp chứng thư với CN/SAN hợp lệ thành công; (2) vượt domain/TTL bị từ chối; (3) issue trả private key, sign không trả private key; (4) trả đúng serial, issuer chain; (5) cert được TLS client của hệ thống tin cậy khi trust store phù hợp; (6) workload chỉ issue bị từ chối khi cố revoke; (7) CRL đọc ở dạng mong đợi; (8) sau rotate/reload, kết nối TLS mới phục vụ chứng thư mới.
+**Verifiable test checklist:** (1) issuing a cert with valid CN/SAN succeeds; (2) exceeding domain/TTL is rejected; (3) issue returns a private key while sign does not; (4) serial and issuer chain are returned properly; (5) the system's TLS client trusts the cert when given the matching trust store; (6) an issue-only workload is denied when attempting to revoke; (7) CRL reads in the expected format; (8) after rotation/reload, new TLS connections serve the new certificate.
 
-## 14. Câu hỏi tự đánh giá
+## 14. Self-assessment questions
 
-1. Sự khác nhau giữa `opsForPki("pki")` và `issueCertificate("web-server", request)` nằm ở đâu?
-2. Khi nào nên chọn `signCertificateRequest` thay vì `issueCertificate`?
-3. Vì sao `CertificateBundle` phải được bảo vệ cẩn thận hơn `Certificate`?
-4. `getCrl(Encoding.DER)` trả loại Java nào và khi nào kết quả có thể là `null`?
-5. `getIssuerCertificate("default")` lấy dữ liệu gì? Có lấy được private key CA không?
-6. Vì sao chỉ cấp quyền `pki/issue/web-server` chưa cho phép cấp chứng thư cho mọi domain?
-7. Sự khác nhau giữa token TTL, certificate `NotAfter` và revoke là gì?
-8. Nếu revoke đã thành công nhưng TLS client vẫn chấp nhận chứng thư, bạn cần kiểm tra những gì?
+1. Where does the difference between `opsForPki("pki")` and `issueCertificate("web-server", request)` lie?
+2. When should you choose `signCertificateRequest` instead of `issueCertificate`?
+3. Why must `CertificateBundle` be protected more carefully than `Certificate`?
+4. What Java type does `getCrl(Encoding.DER)` return, and when can the result be `null`?
+5. What data does `getIssuerCertificate("default")` retrieve? Can it retrieve the CA private key?
+6. Why does granting only `pki/issue/web-server` permission not allow issuing certificates for any domain?
+7. What is the difference between token TTL, certificate `NotAfter`, and revocation?
+8. If revocation succeeded yet a TLS client still accepts the certificate, what should you check?
 
-**Gợi ý:** (1) Mount path và role là hai lớp khác nhau; (2) sign khi phải giữ khóa riêng phía client; (3) bundle chứa private key; (4) `InputStream` hoặc `null` nếu HTTP 204; (5) cert/chain của issuer, không có khóa riêng; (6) role vẫn áp giới hạn; (7) quyền gọi Vault, hiệu lực X.509 và trạng thái thu hồi độc lập; (8) CRL/OCSP, cache, client policy và kết nối đã thiết lập.
+**Hints:** (1) Mount path and role are two separate layers; (2) use sign when the private key must remain on the client; (3) the bundle contains the private key; (4) `InputStream`, or `null` on HTTP 204; (5) issuer cert/chain, never the private key; (6) the role still enforces constraints; (7) Vault access permission, X.509 validity, and revocation status are independent; (8) CRL/OCSP, caches, client policy, and already-established connections.
 
-## Tài liệu tham khảo
+## References
 
-- [Spring Vault — PKI secrets engine](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): cấu hình `opsForPki`, yêu cầu chứng thư, `CertificateBundle` và revoke.
-- [Spring Vault — VaultPkiOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html): chữ ký chính xác của các method issue, sign, revoke, CRL và issuer.
-- [Spring Vault — VaultCertificateRequest API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultCertificateRequest.html): các thuộc tính yêu cầu cấp chứng thư.
-- [Spring Vault — CertificateBundle API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/CertificateBundle.html): khóa riêng, certificate chain, `KeyStore` và `KeySpec`.
-- [HashiCorp Vault — PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): issuer, role, cấp/ký chứng thư, serial revocation, CRL/OCSP và cấu hình phiên bản Vault.
+- [Spring Vault — PKI secrets engine](https://docs.spring.io/spring-vault/reference/vault/vault-secret-engines.html): configuring `opsForPki`, requesting certificates, `CertificateBundle`, and revocation.
+- [Spring Vault — VaultPkiOperations API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/core/VaultPkiOperations.html): exact signatures of issue, sign, revoke, CRL, and issuer methods.
+- [Spring Vault — VaultCertificateRequest API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/VaultCertificateRequest.html): properties for certificate requests.
+- [Spring Vault — CertificateBundle API](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/support/CertificateBundle.html): private key, certificate chain, `KeyStore`, and `KeySpec`.
+- [HashiCorp Vault — PKI HTTP API](https://developer.hashicorp.com/vault/api-docs/secret/pki): issuers, roles, issuing/signing certificates, serial revocation, CRL/OCSP, and Vault version configuration.

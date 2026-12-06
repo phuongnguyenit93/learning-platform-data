@@ -1,71 +1,71 @@
-# Các thuật ngữ: kho dữ liệu, bản ghi, lược đồ, truy vấn và giao dịch
+# Terminology: Data Store, Record, Schema, Query, and Transaction
 
-Trong một ứng dụng Java, thao tác “lưu thông tin” thực chất liên quan đến nhiều khái niệm khác nhau: **dữ liệu được lưu ở đâu**, **một đơn vị dữ liệu là gì**, **dữ liệu phải tuân theo cấu trúc nào**, **ứng dụng đọc hoặc thay đổi dữ liệu ra sao**, và **khi nhiều thay đổi liên quan với nhau thì làm thế nào để giữ chúng nhất quán**. Năm thuật ngữ nền tảng tương ứng là **kho dữ liệu (data store)**, **bản ghi (record)**, **lược đồ (schema)**, **truy vấn (query)** và **giao dịch (transaction)**.
+In a Java application, the act of “saving information” actually involves several distinct concepts: **where data is stored**, **what a single unit of data is**, **what structure data must follow**, **how the application reads or modifies data**, and **when multiple related changes occur, how to keep them consistent**. The five foundational terms corresponding to these questions are **data store**, **record**, **schema**, **query**, and **transaction**.
 
-Bài học thuộc phần **Định hướng** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Các khái niệm này là nền tảng để tiếp tục học về mô hình dữ liệu, chỉ mục, giao dịch và cô lập, kiểm soát đồng thời, thiết kế ranh giới persistence trong Java, xử lý lỗi kết nối, tiến hóa lược đồ, bảo mật, sao lưu và hiệu năng.
+This lesson belongs to the **Orientation** section of the `DATA_PERSISTENCE_FUNDAMENTALS` module. These concepts lay the groundwork for further study of data modeling, indexing, transactions and isolation, concurrency control, designing Java persistence boundaries, connection error handling, schema evolution, security, backups, and performance.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Giả sử ứng dụng quản lý **điểm thưởng** cho khách hàng. Tài khoản của An có 120 điểm, tài khoản của Bình có 30 điểm. An muốn chuyển 50 điểm cho Bình. Sau khi chuyển thành công, số điểm phải lần lượt là 70 và 80, đồng thời hệ thống phải lưu lịch sử chuyển điểm.
+Suppose an application manages customer **reward points**. An's account has 120 points, and Binh's account has 30 points. An wants to transfer 50 points to Binh. After a successful transfer, their balances must be 70 and 80 respectively, and the system must record the transfer history.
 
-| Thuật ngữ | Câu hỏi mà thuật ngữ trả lời | Ví dụ trong ứng dụng điểm thưởng |
+| Term | Question the term answers | Example in the reward points app |
 | --- | --- | --- |
-| **Kho dữ liệu (data store)** | Dữ liệu tồn tại ở đâu sau khi chương trình kết thúc? | Cơ sở dữ liệu PostgreSQL lưu tài khoản và lịch sử chuyển điểm. |
-| **Bản ghi (record)** | Một đơn vị thông tin được lưu là gì? | Một hàng mô tả tài khoản của An: `id = 1`, `points = 120`. |
-| **Lược đồ (schema)** | Đơn vị thông tin phải có cấu trúc và ràng buộc nào? | Mỗi tài khoản có `id` duy nhất, tên không rỗng, điểm không âm. |
-| **Truy vấn (query)** | Làm thế nào tìm kiếm, đọc hoặc yêu cầu xử lý dữ liệu? | Tìm tài khoản theo `id`, hoặc liệt kê tài khoản có ít nhất 50 điểm. |
-| **Giao dịch (transaction)** | Làm thế nào thực hiện nhiều thao tác như một đơn vị công việc? | Trừ điểm của An, cộng điểm cho Bình và lưu lịch sử; nếu có lỗi thì hủy toàn bộ. |
+| **Data store** | Where does data survive after the program terminates? | A PostgreSQL database storing accounts and transfer history. |
+| **Record** | What is a single stored unit of information? | One row describing An's account: `id = 1`, `points = 120`. |
+| **Schema** | What structure and constraints must each unit satisfy? | Each account has a unique `id`, non-null name, and non-negative points. |
+| **Query** | How do we search, read, or request processing on data? | Look up an account by `id`, or list accounts with at least 50 points. |
+| **Transaction** | How do we execute multiple operations as a single unit of work? | Deduct An's points, add to Binh's, and log history; if an error occurs, cancel all of it. |
 
-Có thể hình dung mối quan hệ như sau:
+The relationship can be visualized as follows:
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng Java"] -->|"gửi truy vấn/lệnh qua kết nối"| B[("Kho dữ liệu")]
-    B --> C["Các bản ghi"]
-    D["Lược đồ và ràng buộc"] -->|"quy định dữ liệu hợp lệ"| C
-    A -->|"bắt đầu, xác nhận hoặc hủy"| E["Giao dịch"]
-    E -->|"bao trùm các thao tác trên"| B
+    A["Java application"] -->|"sends queries/commands over connection"| B[("Data store")]
+    B --> C["Records"]
+    D["Schema and constraints"] -->|"define valid data"| C
+    A -->|"begins, commits, or rolls back"| E["Transaction"]
+    E -->|"encompasses operations on"| B
 ```
 
-Sơ đồ mang tính khái niệm: trong một hệ quản trị cơ sở dữ liệu, lược đồ, dữ liệu và xử lý giao dịch đều do hệ thống lưu trữ quản lý hoặc phối hợp thực thi.
+This diagram is conceptual: inside a DBMS, the schema, data, and transaction processing are all managed or coordinated by the storage system.
 
-## 2. Kho dữ liệu (data store): nơi dữ liệu được giữ lại
+## 2. Data Store: Where Data Is Retained
 
-**Kho dữ liệu** là thành phần hoặc hệ thống dùng để lưu trữ và truy xuất dữ liệu. Trong ngữ cảnh *data persistence*, điều cần quan tâm là dữ liệu có được giữ lại qua các lần khởi động ứng dụng, sự cố hoặc thay đổi phiên làm việc theo mức độ bảo đảm đã thiết kế hay không.
+A **data store** is a component or system used to store and retrieve data. In the context of *data persistence*, what matters is whether data is retained across application restarts, crashes, or session changes according to the designed level of guarantee.
 
-Một số loại kho dữ liệu thường gặp:
+Common types of data stores:
 
-- **Cơ sở dữ liệu quan hệ** (ví dụ: PostgreSQL, MySQL): lưu dữ liệu dạng bảng, quan hệ và ràng buộc; thường hỗ trợ giao dịch ACID.
-- **Cơ sở dữ liệu tài liệu** (ví dụ: MongoDB): lưu tài liệu có cấu trúc như JSON/BSON; phù hợp khi dữ liệu được truy xuất chủ yếu theo tài liệu.
-- **Kho khóa–giá trị** (ví dụ: Redis): truy xuất theo khóa; khả năng lưu bền vững phụ thuộc cấu hình, cơ chế ghi và triển khai cụ thể. Không mặc định xem mọi dữ liệu trong bộ nhớ đệm là bền vững.
-- **Tệp hoặc kho đối tượng**: phù hợp với tài liệu, ảnh, bản sao lưu và các đối tượng lớn; cách truy vấn và mức hỗ trợ giao dịch có thể khác cơ sở dữ liệu.
-- **Kho phân tích dữ liệu (data warehouse)**: tối ưu cho báo cáo và phân tích trên dữ liệu lớn; thường không phải nơi thực hiện giao dịch cập nhật tức thời của ứng dụng.
+- **Relational databases** (for example, PostgreSQL, MySQL): store data in tables with relationships and constraints; typically support ACID transactions.
+- **Document databases** (for example, MongoDB): store structured documents such as JSON/BSON; well suited when data is primarily accessed by document.
+- **Key–value stores** (for example, Redis): look up by key; durability depends on configuration, write mechanisms, and specific deployment. Do not assume all cached data is durable by default.
+- **Files or object storage**: suited for documents, images, backups, and large objects; query semantics and transaction support differ from databases.
+- **Data warehouses**: optimized for reporting and analytics over large datasets; usually not the place for real-time application transactional updates.
 
-Cần phân biệt **data store** (khái niệm bao quát về nơi lưu dữ liệu) với **data warehouse** (một loại hệ thống phục vụ phân tích, cũng thường được dịch là “kho dữ liệu”). Trong bài này, *kho dữ liệu* được dùng theo nghĩa **data store**, trừ khi ghi rõ *data warehouse*.
+Distinguish **data store** (the broad concept of a storage repository) from **data warehouse** (a specialized analytics system). In this lesson, *data store* refers to storage systems broadly, unless *data warehouse* is stated explicitly.
 
-Ví dụ, đối tượng Java đang nằm trong RAM có thể mất khi tiến trình dừng. Khi ứng dụng ghi thông tin tài khoản vào một cơ sở dữ liệu được cấu hình lưu bền vững và thao tác được xác nhận thành công, dữ liệu có thể tiếp tục tồn tại sau khi tiến trình Java kết thúc. Tuy vậy, **lưu bền vững không có nghĩa là không bao giờ mất dữ liệu**: còn cần xem xét lỗi phần cứng, chính sách ghi đĩa, sao lưu, phục hồi và cam kết của hệ lưu trữ.
+For example, a Java object in RAM may be lost when the process stops. When the application writes account data to a durably configured database and the operation is confirmed, data can survive after the Java process exits. Even so, **durable storage does not mean data can never be lost**: hardware failures, disk write policies, backups, recovery plans, and storage engine guarantees still matter.
 
-Khi chọn kho dữ liệu, cần đánh giá kiểu dữ liệu, cách truy cập, yêu cầu nhất quán, giao dịch, khả năng mở rộng, độ trễ, vận hành và phục hồi. Không có một loại kho phù hợp nhất cho mọi trường hợp.
+When choosing a data store, evaluate data types, access patterns, consistency requirements, transactions, scalability, latency, operations, and recovery. No single store fits every case best.
 
-## 3. Bản ghi (record): một đơn vị dữ liệu đã lưu
+## 3. Record: A Single Unit of Stored Data
 
-**Bản ghi** là một tập hợp các giá trị mô tả một đối tượng hoặc một sự kiện được lưu trữ. Trong cơ sở dữ liệu quan hệ, bản ghi thường tương ứng với **một hàng (row)** trong bảng; các **cột (column)** biểu diễn thuộc tính.
+A **record** is a collection of values describing a stored entity or event. In relational databases, a record typically corresponds to **one row** in a table; **columns** represent attributes.
 
-Bảng `reward_accounts` có thể chứa:
+The `reward_accounts` table might contain:
 
 | id | owner_name | points |
 | ---: | --- | ---: |
 | 1 | An | 120 |
-| 2 | Bình | 30 |
+| 2 | Binh | 30 |
 
-Ở đây:
+Here:
 
-- Mỗi hàng là **một bản ghi tài khoản**.
-- `id` là **định danh** của bản ghi và sẽ được khai báo làm **khóa chính (primary key)**.
-- `owner_name` và `points` là các thuộc tính.
-- Hai bản ghi có cùng số điểm vẫn là hai bản ghi khác nhau vì chúng có định danh khác nhau.
+- Each row is **one account record**.
+- `id` is the record's **identifier** and is declared as the **primary key**.
+- `owner_name` and `points` are attributes.
+- Two records with identical point counts are still two distinct records because they have distinct identifiers.
 
-Trong kho tài liệu, một bản ghi có thể được biểu diễn bằng một tài liệu:
+In a document store, a record can be represented as a document:
 
 ```json
 {
@@ -75,25 +75,25 @@ Trong kho tài liệu, một bản ghi có thể được biểu diễn bằng m
 }
 ```
 
-Cấu trúc cụ thể tùy hệ thống, nhưng ý tưởng “một đơn vị dữ liệu có thể được tìm, đọc và cập nhật” vẫn hữu ích.
+Exact structures vary by system, yet the idea of “a unit of data that can be located, read, and updated” remains useful.
 
-### Bản ghi lưu trữ không đồng nhất với đối tượng Java
+### A Stored Record Is Not the Same as a Java Object
 
-Trong Java, chương trình có thể biểu diễn thông tin bằng một lớp hoặc Java `record`:
+In Java, a program can represent information using a class or a Java `record`:
 
 ```java
 public record RewardAccount(long id, String ownerName, long points) {}
 ```
 
-Một `RewardAccount` trong bộ nhớ **không tự động trở thành bản ghi trong cơ sở dữ liệu**. Ứng dụng cần một cơ chế persistence (ví dụ JDBC, JPA hoặc mã truy cập dữ liệu phù hợp) để ánh xạ, ghi và đọc các giá trị. Ngoài ra, từ khóa `record` của Java là một dạng khai báo kiểu dữ liệu; nó không có nghĩa là “hàng trong cơ sở dữ liệu”.
+An in-memory `RewardAccount` **does not automatically become a database record**. The application needs a persistence mechanism (such as JDBC, JPA, or appropriate data access code) to map, write, and read values. Moreover, Java's `record` keyword is a type declaration syntax; it does not mean “a database row”.
 
-Bản ghi cũng cần được phân biệt với **thực thể nghiệp vụ (entity)**. Chẳng hạn, tài khoản điểm thưởng có thể được biểu diễn bằng một hàng, hoặc bằng nhiều bảng và các bản ghi liên quan. Một thực thể nghiệp vụ không bắt buộc ánh xạ một–một với một hàng.
+A record should also be distinguished from a **business entity**. For instance, a reward account might be represented by one row, or across multiple tables and related records. A business entity does not have to map one-to-one with a single row.
 
-## 4. Lược đồ (schema): cấu trúc và điều kiện hợp lệ
+## 4. Schema: Structure and Validity Rules
 
-**Lược đồ** mô tả cách dữ liệu được tổ chức: bảng, cột, kiểu dữ liệu, khóa, quan hệ và các ràng buộc. Lược đồ giúp hệ quản trị cơ sở dữ liệu và ứng dụng thống nhất cách diễn giải dữ liệu.
+A **schema** describes how data is organized: tables, columns, data types, keys, relationships, and constraints. The schema lets the DBMS and the application agree on how to interpret the data.
 
-Ví dụ sau sử dụng cú pháp gần với PostgreSQL:
+The following example uses PostgreSQL-like syntax:
 
 ```sql
 CREATE TABLE reward_accounts (
@@ -112,36 +112,36 @@ CREATE TABLE point_transfers (
 );
 ```
 
-Các thành phần đáng chú ý:
+Notable elements:
 
-| Thành phần | Tác dụng | Ví dụ |
+| Element | Purpose | Example |
 | --- | --- | --- |
-| Kiểu dữ liệu | Xác định miền giá trị phù hợp | `BIGINT` cho số điểm nguyên; `VARCHAR(100)` cho tên. |
-| `PRIMARY KEY` | Định danh duy nhất, không `NULL` | Mỗi tài khoản có một `id` riêng. |
-| `NOT NULL` | Không chấp nhận thiếu giá trị ở cột đó | Tài khoản phải có tên và số điểm. |
-| `CHECK` | Kiểm soát một điều kiện dữ liệu | Số điểm tài khoản không được âm. |
-| `REFERENCES` | Tạo khóa ngoại, ràng buộc tham chiếu | Lịch sử chuyển phải trỏ tới các tài khoản tồn tại. |
-| Giá trị mặc định | Tự điền khi không cung cấp giá trị | `created_at` mặc định bằng thời điểm hiện tại của cơ sở dữ liệu. |
+| Data type | Defines the valid value domain | `BIGINT` for integer points; `VARCHAR(100)` for names. |
+| `PRIMARY KEY` | Unique, non-`NULL` identifier | Each account has its own `id`. |
+| `NOT NULL` | Disallows missing values in that column | An account must have a name and points. |
+| `CHECK` | Enforces a data predicate | Account points cannot be negative. |
+| `REFERENCES` | Creates a foreign key, referential constraint | Transfer history must reference existing accounts. |
+| Default value | Auto-populated when omitted | `created_at` defaults to the database's current timestamp. |
 
-Một vài bản ghi mẫu:
+A few sample records:
 
 ```sql
 INSERT INTO reward_accounts (id, owner_name, points)
 VALUES (1, 'An', 120),
-       (2, 'Bình', 30);
+       (2, 'Binh', 30);
 ```
 
-Khi cố ghi `points = -10`, ràng buộc `CHECK (points >= 0)` sẽ chặn dữ liệu không hợp lệ trong hệ quản trị có thực thi ràng buộc này. Nhưng lược đồ **chưa đủ để bảo đảm mọi quy tắc nghiệp vụ**. Ví dụ: “một yêu cầu chuyển điểm chỉ được thực hiện một lần” cần thêm thiết kế định danh yêu cầu, ràng buộc duy nhất và quy trình xử lý tương ứng.
+Attempting to write `points = -10` is blocked by `CHECK (points >= 0)` in DBMSs that enforce check constraints. However, a schema **is not enough to guarantee every business rule**. For example, “a transfer request must execute at most once” requires designing request identifiers, uniqueness constraints, and corresponding processing logic.
 
-**Lược đồ không phải là mô hình đối tượng Java.** Một mô hình có thể được biểu diễn bằng nhiều bảng; và một bảng có thể được nhiều chức năng sử dụng. Khi cấu trúc dữ liệu cần thay đổi, ứng dụng thường phải thực hiện **schema migration** có kiểm soát, đặc biệt khi dữ liệu cũ và phiên bản phần mềm cũ vẫn còn hoạt động.
+**A schema is not a Java object model.** One domain concept may span multiple tables, and one table may be used by multiple features. When data structures must change, applications usually perform controlled **schema migrations**, especially while old data and old software versions are still running.
 
-Với kho tài liệu hoặc hệ thống không yêu cầu khai báo cấu trúc cố định, không nên hiểu “không có lược đồ bắt buộc” là “không cần quy tắc dữ liệu”. Ứng dụng vẫn cần xác định các trường, kiểu, phiên bản và cách xác thực phù hợp.
+For document stores or systems that do not require declaring a fixed structure upfront, do not confuse “schemaless” with “no data rules needed”. The application still needs defined fields, types, versions, and proper validation.
 
-## 5. Truy vấn (query): yêu cầu đọc hoặc thao tác dữ liệu
+## 5. Query: Requesting Reads or Data Manipulation
 
-**Truy vấn** là yêu cầu gửi tới hệ lưu trữ để lấy thông tin hoặc thực hiện xử lý dữ liệu. Trong cách nói thông thường, *query* thường chỉ thao tác **đọc** (như `SELECT`); nói rộng hơn, ứng dụng còn gửi các **câu lệnh thao tác dữ liệu** như `INSERT`, `UPDATE` và `DELETE`.
+A **query** is a request sent to a storage system to retrieve information or perform data operations. In everyday speech, *query* often refers to **read** operations (such as `SELECT`); more broadly, applications also send **data manipulation statements** like `INSERT`, `UPDATE`, and `DELETE`.
 
-Ví dụ truy vấn đọc một tài khoản:
+Example query reading an account:
 
 ```sql
 SELECT id, owner_name, points
@@ -149,7 +149,7 @@ FROM reward_accounts
 WHERE id = 1;
 ```
 
-Kết quả ban đầu là `(1, 'An', 120)`. Một truy vấn khác lọc và sắp xếp:
+Initially this returns `(1, 'An', 120)`. Another query filters and sorts:
 
 ```sql
 SELECT id, owner_name, points
@@ -159,9 +159,9 @@ ORDER BY points DESC, id ASC
 LIMIT 20;
 ```
 
-Trong câu lệnh trên, `WHERE` giới hạn các bản ghi cần xét, `ORDER BY` quyết định thứ tự kết quả, và `LIMIT` giới hạn số hàng trả về (cú pháp phân trang có thể khác giữa các hệ quản trị).
+In this statement, `WHERE` narrows the records considered, `ORDER BY` determines output ordering, and `LIMIT` caps the number of returned rows (pagination syntax varies across DBMSs).
 
-Ví dụ cập nhật dữ liệu:
+Example update:
 
 ```sql
 UPDATE reward_accounts
@@ -169,11 +169,11 @@ SET points = points + 10
 WHERE id = 2;
 ```
 
-Câu lệnh trên tăng 10 điểm cho bản ghi `id = 2`; nó **không tự động lưu lịch sử** hoặc bảo đảm các thay đổi nghiệp vụ khác cùng thành công. Đó là lý do cần khái niệm giao dịch ở phần tiếp theo.
+This adds 10 points to record `id = 2`; it **does not automatically record history** or guarantee that other related business changes succeed together. That is why the next concept, transactions, is needed.
 
-### Tham số hóa truy vấn từ Java
+### Parameterizing Queries from Java
 
-Khi tham số xuất phát từ người dùng hoặc tầng nghiệp vụ, sử dụng **`PreparedStatement`** và tham số ràng buộc thay vì nối chuỗi SQL:
+When parameters originate from users or the business layer, use **`PreparedStatement`** and bound parameters instead of concatenating SQL strings:
 
 ```java
 String sql = """
@@ -190,27 +190,27 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
             long id = rows.getLong("id");
             String owner = rows.getString("owner_name");
             long points = rows.getLong("points");
-            // Ánh xạ các giá trị sang kiểu dữ liệu của ứng dụng.
+            // Map values to application data types.
         }
     }
 }
 ```
 
-Cách viết này tách dữ liệu tham số khỏi cấu trúc câu lệnh và giúp hạn chế **SQL injection**. Đoạn mã giả định `connection` đã được tạo và sẽ được quản lý, đóng đúng vòng đời bởi mã gọi.
+This separates parameter data from statement structure and helps prevent **SQL injection**. The snippet assumes `connection` was created and will be properly managed and closed by the caller.
 
-Truy vấn có thể đúng về cú pháp nhưng chậm nếu cần quét nhiều bản ghi. **Chỉ mục (index)** có thể giúp một số cách tìm kiếm, sắp xếp hoặc kết hợp bảng, song cũng làm tăng chi phí ghi và lưu trữ. Việc chọn chỉ mục cần dựa trên truy vấn thực tế và kế hoạch thực thi, không chỉ dựa vào tên cột.
+A query can be syntactically valid yet slow if it must scan many records. **Indexes** can accelerate certain searches, sorts, or joins, though they also add write and storage overhead. Index selection should be guided by actual queries and execution plans, not just column names.
 
-## 6. Giao dịch (transaction): nhiều thay đổi thành một đơn vị công việc
+## 6. Transaction: Grouping Multiple Changes into One Unit of Work
 
-Trong ví dụ chuyển 50 điểm từ An sang Bình, ứng dụng cần thực hiện ba thay đổi liên quan:
+In the example of transferring 50 points from An to Binh, the application must make three related changes:
 
-1. Trừ 50 điểm khỏi tài khoản An, với điều kiện An đủ điểm.
-2. Cộng 50 điểm vào tài khoản Bình.
-3. Thêm một bản ghi vào `point_transfers` để lưu lịch sử.
+1. Deduct 50 points from An's account, provided An has enough points.
+2. Add 50 points to Binh's account.
+3. Insert a record into `point_transfers` to log history.
 
-Nếu bước 1 thành công nhưng bước 2 hoặc 3 thất bại, dữ liệu sẽ không còn phản ánh đầy đủ nghiệp vụ. **Giao dịch** cho phép nhóm các thao tác để **hoặc tất cả được xác nhận (`COMMIT`), hoặc các thay đổi chưa xác nhận bị hủy (`ROLLBACK`)** trong phạm vi hỗ trợ của hệ thống.
+If step 1 succeeds while step 2 or 3 fails, the data no longer reflects the complete business event. A **transaction** groups operations so that **either all are confirmed (`COMMIT`), or uncommitted changes are canceled (`ROLLBACK`)** within the system's guarantees.
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ```sql
 BEGIN;
@@ -218,12 +218,12 @@ BEGIN;
 UPDATE reward_accounts
 SET points = points - 50
 WHERE id = 1 AND points >= 50;
--- Ứng dụng PHẢI kiểm tra có đúng 1 hàng được cập nhật.
+-- The application MUST verify that exactly 1 row was updated.
 
 UPDATE reward_accounts
 SET points = points + 50
 WHERE id = 2;
--- Ứng dụng PHẢI kiểm tra có đúng 1 hàng được cập nhật.
+-- The application MUST verify that exactly 1 row was updated.
 
 INSERT INTO point_transfers
     (from_account_id, to_account_id, points)
@@ -232,32 +232,32 @@ VALUES (1, 2, 50);
 COMMIT;
 ```
 
-**Lưu ý:** đây là *luồng minh họa*, không phải một script an toàn để chạy nguyên khối mà không kiểm tra kết quả. Sau mỗi lệnh `UPDATE`, ứng dụng phải kiểm tra số hàng bị ảnh hưởng. Nếu không đúng một hàng, hoặc nếu lệnh nào gặp lỗi, ứng dụng phải gọi `ROLLBACK` và không đi tiếp đến `COMMIT`. Với một giao dịch thành công, kết quả là An có **70 điểm**, Bình có **80 điểm**, và có **một** bản ghi lịch sử; tổng điểm của hai tài khoản vẫn là **150**.
+**Note:** this is an *illustrative flow*, not a script safe to run blindly as a single block without checking outcomes. After each `UPDATE`, the application must inspect the affected row count. If it is not exactly one row, or if any statement errors, the application must invoke `ROLLBACK` and not proceed to `COMMIT`. In a successful transaction, An ends up with **70 points**, Binh with **80 points**, and **one** history record is added; total points across both accounts remain **150**.
 
-Điều kiện `WHERE points >= 50` kết hợp với phép trừ ngay trong `UPDATE` giúp cơ sở dữ liệu kiểm tra điều kiện và cập nhật cùng một câu lệnh, tránh cách làm dễ lỗi là đọc số điểm sang Java rồi ghi đè một giá trị tính toán từ dữ liệu có thể đã cũ. Thiết kế đồng thời cụ thể vẫn phụ thuộc hệ quản trị và mức cô lập của giao dịch.
+Combining `WHERE points >= 50` with the subtraction directly inside `UPDATE` lets the database check the condition and update in one statement, avoiding the error-prone pattern of reading points into Java and overwriting with a value computed from potentially stale data. Exact concurrency behavior still depends on the DBMS and transaction isolation level.
 
-### Bốn thuộc tính ACID
+### The Four ACID Properties
 
-| Thuộc tính | Ý nghĩa cốt lõi | Áp dụng vào ví dụ |
+| Property | Core meaning | Applied to the example |
 | --- | --- | --- |
-| **Atomicity – Tính nguyên tử** | Các thao tác của giao dịch được xác nhận cùng nhau hoặc bị hủy cùng nhau. | Không thể chỉ trừ điểm mà quên cộng điểm sau khi giao dịch bị hủy. |
-| **Consistency – Tính nhất quán** | Giao dịch hợp lệ phải đưa dữ liệu từ trạng thái thỏa các bất biến sang trạng thái cũng thỏa chúng. | Ràng buộc không âm, khóa ngoại và quy tắc chuyển điểm phải tiếp tục được đáp ứng. |
-| **Isolation – Tính cô lập** | Các giao dịch đồng thời tương tác theo một mức cô lập được cấu hình. | Hai yêu cầu chuyển đồng thời không nên cùng tiêu dùng số điểm dựa trên một kết quả đọc cũ. |
-| **Durability – Tính bền vững** | Sau khi `COMMIT` thành công, dữ liệu được bảo vệ theo cam kết độ bền của hệ lưu trữ. | Lịch sử chuyển điểm và số dư mới phải được giữ lại theo bảo đảm đã cấu hình. |
+| **Atomicity** | Transaction operations are committed together or rolled back together. | Cannot deduct points without crediting points when a transaction rolls back. |
+| **Consistency** | A valid transaction moves data from one invariant-satisfying state to another. | Non-negative constraints, foreign keys, and transfer rules remain satisfied. |
+| **Isolation** | Concurrent transactions interact according to a configured isolation level. | Two concurrent transfer requests must not spend the same points based on stale reads. |
+| **Durability** | After `COMMIT` succeeds, data is protected per the store's durability commitment. | Transfer history and updated balances are preserved per configured guarantees. |
 
-**ACID không tự động giải quyết mọi bài toán.** Các mức cô lập khác nhau cho phép hoặc ngăn chặn những hiện tượng đồng thời khác nhau. Ngoài ra, nếu mạng bị ngắt đúng lúc `COMMIT`, ứng dụng có thể **không biết chắc** giao dịch đã thành công hay chưa. Thử lại mù quáng có thể ghi một lần chuyển điểm thứ hai. Đối với thao tác quan trọng, cần thiết kế thêm **khóa định danh yêu cầu (idempotency key)**, ràng buộc duy nhất, kiểm tra trạng thái hoặc cơ chế khôi phục phù hợp.
+**ACID does not automatically solve every problem.** Different isolation levels allow or prevent different concurrency anomalies. Moreover, if the network drops right during `COMMIT`, the application may **not know for certain** whether the transaction succeeded. Blindly retrying could record a second transfer. For critical operations, design **idempotency keys**, unique constraints, status checks, or recovery mechanisms.
 
-### Ranh giới giao dịch trong Java
+### Transaction Boundaries in Java
 
-Với JDBC, ứng dụng có thể tắt chế độ tự động xác nhận để kiểm soát giao dịch:
+With JDBC, the application can disable auto-commit mode to control transactions explicitly:
 
 ```java
 try (Connection connection = dataSource.getConnection()) {
     connection.setAutoCommit(false);
 
     try {
-        // Thực thi trừ điểm, cộng điểm, ghi lịch sử bằng PreparedStatement.
-        // Kiểm tra số hàng cập nhật và mọi quy tắc nghiệp vụ cần thiết.
+        // Execute debit, credit, and history insert using PreparedStatements.
+        // Verify updated row counts and all required business rules.
         connection.commit();
     } catch (SQLException | RuntimeException error) {
         try {
@@ -270,58 +270,58 @@ try (Connection connection = dataSource.getConnection()) {
 }
 ```
 
-Đây là **khung mô tả ranh giới giao dịch**, chưa phải phương thức chuyển điểm hoàn chỉnh: phần thực thi câu lệnh, kiểm tra số hàng và chính sách xử lý lỗi phải được triển khai. Kết nối được đóng qua `try-with-resources`; trong ứng dụng sử dụng connection pool hoặc framework transaction, việc quản lý trạng thái kết nối và giao dịch phải tuân theo hợp đồng của thành phần đó. Nếu xảy ra lỗi ở thời điểm xác nhận, cần xác minh kết quả trước khi thử lại.
+This is a **transaction boundary skeleton**, not a complete transfer method: statement execution, row-count checks, and error policies must be implemented. The connection is closed via `try-with-resources`; in applications using connection pools or framework transaction managers, connection state and transaction lifecycle must follow that component's contract. If an error occurs at commit time, verify the outcome before retrying.
 
-Một giao dịch cơ sở dữ liệu cục bộ cũng không mặc nhiên bao trùm việc gửi email, gọi HTTP hoặc ghi sang một dịch vụ khác. Các tác vụ xuyên hệ thống cần cách thiết kế phù hợp như **outbox**, quy trình bù trừ hoặc xử lý sự kiện đáng tin cậy.
+A local database transaction also does not implicitly cover sending emails, making HTTP calls, or writing to another service. Cross-system tasks require appropriate designs such as **outbox**, compensation workflows, or reliable event processing.
 
-## 7. Kết nối năm khái niệm trong thiết kế persistence
+## 7. Connecting the Five Concepts in Persistence Design
 
-Đường đi phổ biến của một chức năng Java có thể được diễn đạt như sau:
+The typical path of a Java feature can be expressed as:
 
-1. **Tầng nghiệp vụ** nhận yêu cầu chuyển điểm và kiểm tra đầu vào: số điểm dương, tài khoản nguồn khác tài khoản đích.
-2. **Tầng truy cập dữ liệu** mở kết nối tới **kho dữ liệu** và bắt đầu **giao dịch**.
-3. Ứng dụng thực thi các **truy vấn/câu lệnh** trên những **bản ghi** tài khoản và lịch sử.
-4. **Lược đồ** kiểm tra kiểu dữ liệu, khóa và các ràng buộc; ứng dụng kiểm tra thêm bất biến nghiệp vụ.
-5. Nếu mọi bước hợp lệ, ứng dụng `COMMIT`; nếu xảy ra lỗi cần hủy, ứng dụng `ROLLBACK`. Kết quả được trả về sau khi xác định trạng thái xử lý.
+1. **The business layer** receives the point-transfer request and validates input: positive point amount, distinct source and destination accounts.
+2. **The data access layer** opens a connection to the **data store** and begins a **transaction**.
+3. The application executes **queries/statements** against account and history **records**.
+4. The **schema** checks types, keys, and constraints; the application checks additional business invariants.
+5. If every step is valid, the application runs `COMMIT`; if a rollback-worthy error occurs, it runs `ROLLBACK`. The response is returned once the processing outcome is established.
 
-Khi phát triển chức năng thực tế, năm khái niệm này gắn với các câu hỏi tiếp theo của module:
+When building real features, these five concepts map to subsequent topics in the module:
 
-| Vấn đề cần giải quyết | Khái niệm nền tảng liên quan |
+| Problem to solve | Related foundational concept |
 | --- | --- |
-| Chọn SQL, tài liệu hay khóa–giá trị | Kho dữ liệu và cách tổ chức bản ghi |
-| Kiểm soát định danh và quan hệ | Bản ghi, khóa và lược đồ |
-| Ngăn dữ liệu sai hoặc thiếu | Lược đồ, ràng buộc và kiểm tra nghiệp vụ |
-| Đọc danh sách lớn hiệu quả | Truy vấn, phân trang và chỉ mục |
-| Tránh mất cập nhật khi có nhiều người dùng | Giao dịch, cô lập và kiểm soát đồng thời |
-| Thay đổi cột hoặc quan hệ khi ứng dụng đang chạy | Lược đồ và tiến hóa schema |
-| Phục hồi sau sự cố | Độ bền dữ liệu, sao lưu, nhật ký và khôi phục |
-| Bảo vệ dữ liệu cá nhân | Quyền truy cập, câu lệnh tham số hóa và bảo mật kho dữ liệu |
+| Choosing SQL, document, or key–value | Data store and record organization |
+| Controlling identifiers and relationships | Records, keys, and schema |
+| Preventing invalid or missing data | Schema, constraints, and business validation |
+| Reading large lists efficiently | Queries, pagination, and indexes |
+| Avoiding lost updates under concurrency | Transactions, isolation, and concurrency control |
+| Changing columns or relationships while live | Schema and schema evolution |
+| Recovering from failures | Durability, backups, logs, and recovery |
+| Protecting personal data | Access control, parameterized queries, and store security |
 
-## 8. Những nhầm lẫn thường gặp
+## 8. Common Misconceptions
 
-- **“Dữ liệu đang ở trong biến Java nghĩa là đã được lưu.”** Sai: dữ liệu trong RAM và dữ liệu đã được ghi bền vững có vòng đời khác nhau.
-- **“Bản ghi là cùng một thứ với Java `record`.”** Sai: một bên là đơn vị dữ liệu được lưu, một bên là cú pháp khai báo kiểu trong Java.
-- **“Cơ sở dữ liệu không áp schema thì dữ liệu không cần cấu trúc.”** Sai: vẫn cần thỏa thuận dữ liệu và kiểm tra hợp lệ ở cấp phù hợp.
-- **“Một câu `SELECT` luôn nhanh nếu có `WHERE`.”** Sai: tốc độ còn phụ thuộc lượng dữ liệu, chỉ mục, điều kiện lọc và kế hoạch thực thi.
-- **“Có `BEGIN` và `COMMIT` là đủ để an toàn.”** Sai: phải kiểm tra lỗi, số hàng bị ảnh hưởng, mức cô lập và khả năng yêu cầu được gửi lặp lại.
-- **“`COMMIT` thành công nghĩa là không cần sao lưu.”** Sai: transaction durability và chiến lược phục hồi sau thảm họa giải quyết các loại rủi ro khác nhau.
+- **“Data in a Java variable is already saved.”** False: data in RAM and persistently written data have different lifecycles.
+- **“A stored record is the same thing as a Java `record`.”** False: one is a stored unit of data, while the other is a Java type declaration syntax.
+- **“A database without strict schemas means data needs no structure.”** False: data agreements and validation at appropriate layers are still necessary.
+- **“Any `SELECT` with a `WHERE` clause is always fast.”** False: speed depends on data volume, indexes, filter selectivity, and the execution plan.
+- **“Having `BEGIN` and `COMMIT` is enough for safety.”** False: you must check errors, affected row counts, isolation levels, and duplicate requests.
+- **“A successful `COMMIT` means backups are unnecessary.”** False: transaction durability and disaster recovery address different classes of risk.
 
-## 9. Tự kiểm tra
+## 9. Self-Check
 
-**Câu 1.** Ứng dụng lưu `new RewardAccount(1, "An", 120)` vào một biến cục bộ rồi kết thúc. Đã có bản ghi bền vững chưa?
+**Question 1.** An application stores `new RewardAccount(1, "An", 120)` in a local variable and then exits. Does a persistent record exist?
 
-**Đáp án:** Chưa. Đối tượng Java chưa chứng minh đã có thao tác ghi vào một kho lưu trữ có bảo đảm persistence.
+**Answer:** No. Creating a Java object does not prove any write was made to a storage system providing persistence.
 
-**Câu 2.** Một lệnh `UPDATE reward_accounts SET points = points - 50 WHERE id = 1 AND points >= 50` cập nhật **0 hàng**. Ứng dụng nên làm gì trước khi cộng điểm cho tài khoản nhận?
+**Question 2.** An `UPDATE reward_accounts SET points = points - 50 WHERE id = 1 AND points >= 50` statement updates **0 rows**. What should the application do before crediting the recipient account?
 
-**Đáp án:** Dừng quy trình, hủy giao dịch và xác định nguyên nhân (không đủ điểm hoặc tài khoản không tồn tại). Không được tiếp tục cộng điểm hoặc `COMMIT`.
+**Answer:** Stop the flow, roll back the transaction, and determine the cause (insufficient points or missing account). It must not proceed to credit points or `COMMIT`.
 
-**Câu 3.** Lược đồ đã có khóa ngoại từ lịch sử chuyển điểm sang tài khoản. Vậy có cần giao dịch khi vừa trừ, vừa cộng và vừa ghi lịch sử không?
+**Question 3.** The schema already has foreign keys from transfer history to accounts. Is a transaction still needed when debiting, crediting, and recording history?
 
-**Đáp án:** Có. Khóa ngoại kiểm soát tính hợp lệ của tham chiếu, nhưng không bảo đảm cả ba thao tác thành công hoặc thất bại như một đơn vị.
+**Answer:** Yes. Foreign keys validate referential integrity, but they do not ensure all three operations succeed or fail together as one unit.
 
-**Câu 4.** Tại sao một yêu cầu chuyển điểm có thể cần mã yêu cầu duy nhất dù các câu lệnh đã nằm trong giao dịch?
+**Question 4.** Why might a transfer request still need a unique request ID even when all statements are inside a transaction?
 
-**Đáp án:** Giao dịch bảo vệ tính nguyên tử của **mỗi lần thực thi**. Khi ứng dụng không nhận được phản hồi sau `COMMIT`, yêu cầu có thể bị gửi lại; mã yêu cầu và cơ chế kiểm tra duy nhất giúp tránh xử lý nghiệp vụ hai lần.
+**Answer:** A transaction protects atomicity for **each individual execution**. When the application receives no response after `COMMIT`, the request may be retried; a request ID and uniqueness check prevent processing the business action twice.
 
-Sau bài học, hãy luôn xác định rõ **nơi lưu dữ liệu**, **đơn vị dữ liệu**, **quy tắc cấu trúc**, **cách truy cập** và **ranh giới giao dịch** khi phân tích bất kỳ chức năng persistence nào trong Java.
+After this lesson, always identify **where data lives**, **the unit of data**, **structural rules**, **access patterns**, and **transaction boundaries** whenever analyzing any persistence feature in Java.

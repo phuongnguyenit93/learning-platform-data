@@ -1,168 +1,168 @@
-# Phối hợp HPA, scheduler và dung lượng cụm trong quá trình rollout
+# Coordinating HPA, the Scheduler, and Cluster Capacity During Rollouts
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, rollout an toàn trên Kubernetes phụ thuộc đồng thời vào số Pod cần chạy, khả năng đặt Pod lên node và dung lượng thực tế của cluster. Horizontal Pod Autoscaler (HPA) có thể tăng hoặc giảm số replica theo tải; Deployment controller tạo Pod surge và thay Pod cũ theo rollout strategy; scheduler quyết định Pod mới có node phù hợp hay không; Cluster Autoscaler hoặc cơ chế cấp node tương đương có thể bổ sung capacity khi cluster thiếu tài nguyên.
+In module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, safe rollouts on Kubernetes depend simultaneously on how many Pods need to run, whether Pods can be placed onto nodes, and actual cluster capacity. Horizontal Pod Autoscaler (HPA) can scale desired replicas up or down with load; the Deployment controller creates surge Pods and replaces old Pods per its rollout strategy; the scheduler decides whether suitable nodes exist for new Pods; and Cluster Autoscaler or an equivalent node provisioner can add capacity when the cluster runs short of resources.
 
-Nếu chỉ cấu hình HPA và Rolling Update riêng rẽ mà không tính tổng tài nguyên, HPA có thể tạo thêm Pod trong khi rollout cũng cần Pod surge. Các Pod mới chuyển sang Pending vì không đủ CPU, memory, quota hoặc topology phù hợp. Ngược lại, nếu giảm replica quá nhanh trong lúc rollout, service có thể mất capacity hoặc bị dồn tải vào một số Pod còn lại. Vì vậy cần lập capacity budget cho tải đỉnh và rollout, hiểu rõ vai trò từng controller, phối hợp ngưỡng scale và rollout batch, rồi theo dõi trạng thái scheduling/availability trong suốt quá trình phát hành.
+Configuring HPA and Rolling Update separately without calculating total resources can cause HPA to add Pods right as the rollout needs surge Pods. New Pods turn Pending due to missing CPU, memory, quota, or matching topology. Conversely, scaling replicas down too aggressively mid-rollout can starve the service of capacity or concentrate traffic onto remaining Pods. Therefore, establish a capacity budget for peak load plus rollout, understand each controller's role, align scaling thresholds with rollout batches, and track scheduling/availability status throughout the release.
 
-Bài học này giúp người học tính dung lượng cần thiết khi HPA scale đồng thời với rollout, hiểu scheduler dựa trên resource requests và các ràng buộc node, sử dụng Cluster Autoscaler đúng kỳ vọng, thiết kế HPA behavior và Deployment strategy, xử lý Pod Pending/Unschedulable, tránh scale-down gây thiếu capacity và áp dụng vào Recreate, Rolling Update, Blue-Green hoặc Canary.
+This lesson helps learners calculate required capacity when HPA scales concurrently with rollouts, understand how the scheduler relies on resource requests and node constraints, set accurate expectations for Cluster Autoscaler, design HPA behavior alongside Deployment strategies, troubleshoot Pending/Unschedulable Pods, prevent scale-down capacity shortages, and apply these principles to Recreate, Rolling Update, Blue-Green, and Canary.
 
-## 1. Bốn thành phần và trách nhiệm của chúng
+## 1. Four Components and Their Responsibilities
 
-| Thành phần | Trách nhiệm | Không tự giải quyết được |
+| Component | Responsibility | Cannot resolve on its own |
 |---|---|---|
-| HPA | Điều chỉnh số replica mong muốn của workload dựa trên CPU, memory, custom hoặc external metrics | Không tạo node, không bảo đảm Pod schedule được, không điều khiển trực tiếp traffic weight |
-| Deployment controller | Tạo/quản lý ReplicaSet và thay Pod theo Recreate hoặc RollingUpdate; áp dụng `maxSurge` và `maxUnavailable` | Không tự bổ sung CPU/memory cho cluster, không đánh giá chất lượng nghiệp vụ |
-| kube-scheduler | Chọn node phù hợp cho Pod chưa được gán node dựa trên requests và constraints | Không tự sửa resource request, affinity, quota hoặc cấu hình Pod không thể thỏa mãn |
-| Cluster Autoscaler / node provisioner | Thêm node khi có Pod unschedulable phù hợp với node group/provisioning policy; có thể scale down node nhàn rỗi | Không giải quyết mọi constraint không thể thỏa mãn, không cấp capacity tức thì và không thay HPA |
+| HPA | Adjusts desired workload replicas based on CPU, memory, custom, or external metrics | Does not create nodes, guarantee Pod scheduling, or control traffic weights directly |
+| Deployment controller | Creates/manages ReplicaSets and swaps Pods per Recreate or RollingUpdate; enforces `maxSurge` and `maxUnavailable` | Does not add CPU/memory to the cluster or evaluate business quality |
+| `kube-scheduler` | Selects suitable nodes for unscheduled Pods based on requests and constraints | Cannot fix impossible resource requests, affinities, quotas, or invalid Pod configs |
+| Cluster Autoscaler / node provisioner | Adds nodes for unschedulable Pods matching node group/provisioning policies; may scale down idle nodes | Cannot fix unsatisfiable constraints, cannot supply instant capacity, and does not replace HPA |
 
-Các thành phần hoạt động độc lập nhưng tác động lên cùng một workload. HPA thay đổi số replica mong muốn; Deployment biến số replica đó thành Pod; scheduler tìm chỗ đặt Pod; node autoscaler phản ứng khi Pod không thể schedule vì thiếu capacity có thể mở rộng.
+These components operate independently yet act on the same workload. HPA updates desired replicas; Deployment translates desired replicas into Pods; the scheduler finds places for Pods; the node autoscaler reacts when Pods cannot schedule due to expandable capacity shortages.
 
 ```mermaid
 flowchart TD
-    A[Metrics: CPU / memory / custom] --> B[HPA tính desired replicas]
+    A[Metrics: CPU / memory / custom] --> B[HPA computes desired replicas]
     B --> C[Deployment controller]
-    C --> D[ReplicaSet tạo hoặc xóa Pod]
-    D --> E{kube-scheduler tìm node?}
-    E -->|Có node phù hợp| F[Pod được bind và khởi động]
-    E -->|Không có node phù hợp| G[Pod Pending / Unschedulable]
+    C --> D[ReplicaSet creates or deletes Pods]
+    D --> E{kube-scheduler finds node?}
+    E -->|Matching node found| F[Pod bound and starts]
+    E -->|No matching node| G[Pod Pending / Unschedulable]
     G --> H[Cluster Autoscaler / node provisioner]
-    H --> I[Node mới được cấp và Ready]
+    H --> I[New node provisioned and Ready]
     I --> E
     F --> J[Startup / Readiness / Available]
-    J --> K[Deployment tiếp tục rollout]
+    J --> K[Deployment continues rollout]
 ```
 
-## 2. HPA thay đổi replica như thế nào?
+## 2. How Does HPA Change Replicas?
 
-HPA theo dõi metric và cập nhật số replica mong muốn của target thông qua scale subresource. Với một metric dạng utilization, công thức trực quan thường dùng là:
+HPA watches metrics and updates the target's desired replica count via the scale subresource. For a utilization-based metric, the intuitive formula commonly used is:
 
 \[
 desiredReplicas=\left\lceil currentReplicas\times\frac{currentMetric}{targetMetric}\right\rceil
 \]
 
-Ví dụ Deployment hiện có 4 Pod, CPU utilization trung bình là 90% và target là 60%:
+For example, if a Deployment currently runs 4 Pods, average CPU utilization is 90%, and target is 60%:
 
 \[
 \left\lceil4\times\frac{90}{60}\right\rceil=6
 \]
 
-HPA có thể đề xuất 6 replicas, trong giới hạn `minReplicas` và `maxReplicas`, sau khi áp dụng các quy tắc làm mượt và giới hạn tốc độ scale. Đây là mô hình tính toán để hiểu hành vi; kết quả thực tế còn phụ thuộc metric availability, Pod chưa Ready, metric thiếu, tolerance và `behavior`.
+HPA may propose 6 replicas, clamped by `minReplicas` and `maxReplicas`, after applying smoothing rules and rate-limiting policies. This is an analytical model to understand behavior; actual output also depends on metric availability, unready Pods, missing metrics, tolerance, and `behavior`.
 
-### 2.1. HPA và CPU utilization
+### 2.1. HPA and CPU Utilization
 
-CPU utilization của HPA được tính tương quan với CPU request của container, không phải phần trăm CPU limit hoặc tổng CPU của node. Nếu container request 500m CPU và sử dụng trung bình 300m, utilization là 60%.
+HPA calculates CPU utilization relative to container CPU `requests`, not CPU `limits` or total node CPU. If a container requests 500m CPU and uses 300m on average, utilization is 60%.
 
-Điều này làm cho `resources.requests.cpu` ảnh hưởng đồng thời đến hai hệ thống:
+Consequently, `resources.requests.cpu` affects two systems simultaneously:
 
-- Scheduler dùng request để quyết định Pod có thể đặt lên node không.
-- HPA dùng request làm mẫu số để tính CPU utilization target.
+- The scheduler uses requests to decide whether a Pod fits on a node.
+- HPA uses requests as the denominator for CPU utilization targets.
 
-Nếu request quá thấp, Pod có thể bị đặt quá dày trên node và utilization phần trăm tăng nhanh, khiến HPA scale mạnh trong lúc cluster đã thiếu capacity. Nếu request quá cao, scheduler khó tìm node phù hợp và CPU utilization phần trăm có thể thấp hơn thực tế tương đối, làm HPA scale ít hơn mong đợi.
+If requests are set too low, Pods pack too densely onto nodes and percentage utilization spikes quickly, prompting HPA to scale aggressively when the cluster is already tight on capacity. If requests are set too high, the scheduler struggles to place Pods and percentage utilization appears lower than relative load, causing HPA to scale less than expected.
 
-Với resource utilization metric, các container cần có request phù hợp để HPA tính utilization. Nếu thiếu request ở container liên quan, metric có thể không tính được như mong muốn. Hãy khai báo request cho application container và sidecar; nếu cần chỉ theo dõi một container, cân nhắc metric theo container trong API HPA phù hợp với phiên bản cluster.
+With resource utilization metrics, relevant containers must define requests so HPA can compute utilization. If a container lacks requests, metrics may not compute as intended. Declare requests for application containers and sidecars; if targeting only one container, consider container-specific resource metrics supported by your cluster's HPA API version.
 
-### 2.2. HPA với nhiều metric
+### 2.2. HPA with Multiple Metrics
 
-HPA có thể dùng nhiều metric, ví dụ CPU và queue depth. Controller tính replica đề xuất từ từng metric và thường chọn giá trị lớn nhất trong các đề xuất hợp lệ để đáp ứng metric cần nhiều replica nhất.
+HPA can evaluate multiple metrics, such as CPU and queue depth. The controller computes proposed replicas per metric and typically selects the highest valid proposal to satisfy the metric demanding the most replicas.
 
-Ví dụ:
+Example:
 
-- CPU đề xuất 8 replicas.
-- Queue depth đề xuất 12 replicas.
-- HPA chọn mục tiêu 12 replicas, sau khi áp dụng min/max và behavior.
+- CPU proposes 8 replicas.
+- Queue depth proposes 12 replicas.
+- HPA chooses 12 replicas as target, subject to min/max and `behavior`.
 
-Custom/external metrics cần adapter và API tương ứng hoạt động. Nếu metric không truy xuất được, HPA có thể không tính được scale theo metric đó; không nên giả định metric lỗi sẽ được xem như bằng 0.
+Custom/external metrics require working adapters and APIs. If a metric cannot be retrieved, HPA cannot scale on that metric; never assume a failing metric evaluates as 0.
 
-Nếu HPA dùng nhiều metric và một metric bị lỗi, controller vẫn có thể scale up khi một metric hợp lệ khác yêu cầu tăng replica; nhưng lỗi metric có thể ngăn quyết định scale down vì controller không đủ dữ liệu để chắc chắn giảm capacity an toàn. Nếu tất cả metric cần thiết đều không lấy được, HPA không thể đưa ra quyết định scale đáng tin cậy. Theo dõi condition `ScalingActive` và Events của HPA để phân biệt metric không có dữ liệu với tải thực sự thấp.
+When HPA uses multiple metrics and one fails, the controller can still scale up if another valid metric demands more replicas; however, a failing metric can block scale-down decisions because the controller lacks complete data to ensure scaling down is safe. If all required metrics are unavailable, HPA cannot make reliable scaling decisions. Watch HPA's `ScalingActive` condition and Events to distinguish missing metric data from genuinely low load.
 
-### 2.3. HPA không biết toàn bộ release capacity budget
+### 2.3. HPA Does Not Know the Full Release Capacity Budget
 
-HPA tập trung vào số replica cần thiết theo metric. Deployment controller đồng thời có thể cần thêm Pod surge để thay thế Pod cũ. Vì vậy, `maxReplicas` của HPA không phải tổng số Pod tối đa trong mọi thời điểm của rollout.
+HPA focuses on replicas needed for current metrics. Meanwhile, the Deployment controller may need additional surge Pods to swap old Pods. Hence, HPA's `maxReplicas` is not the maximum Pod count across every moment of a rollout.
 
-Ví dụ HPA muốn 20 replicas và Deployment cho phép `maxSurge: 25%`. Trong rollout, Deployment có thể cần thêm tối đa khoảng 5 Pod surge ngoài số replicas mong muốn. Capacity planning phải xét cả phần surge, không chỉ `maxReplicas: 20`.
+For example, HPA targets 20 replicas and Deployment allows `maxSurge: 25%`. During rollout, the Deployment may need up to roughly 5 extra surge Pods beyond desired replicas. Capacity planning must include that surge, not just `maxReplicas: 20`.
 
-## 3. Deployment Rolling Update và HPA cùng hoạt động
+## 3. Deployment Rolling Update and HPA Running Concurrently
 
-Deployment `spec.replicas` thể hiện số replica mong muốn. HPA có thể cập nhật con số này khi tải thay đổi. Deployment controller sau đó phân bổ replica giữa ReplicaSet cũ và mới, đồng thời tuân theo `maxSurge` và `maxUnavailable`.
+A Deployment's `spec.replicas` specifies desired replicas. HPA updates this field as load shifts. The Deployment controller then distributes replicas between the old and new ReplicaSets while obeying `maxSurge` and `maxUnavailable`.
 
-Trong thời gian rollout:
+During a rollout:
 
-- HPA scale out có thể làm số replica mục tiêu tăng.
-- Deployment có thể tạo Pod mới cho revision mới và giữ Pod cũ trong giới hạn rollout.
-- `maxSurge` cho phép tổng Pod vượt số replica mục tiêu trong quá trình thay thế.
-- `maxUnavailable` giới hạn số replica không Available theo strategy.
-- HPA scale down có thể giảm replica mục tiêu khi metric giảm; Deployment phải điều chỉnh ReplicaSet tương ứng.
+- HPA scaling out can increase target replicas.
+- Deployment creates new Pods for the new revision while retaining old Pods within rollout limits.
+- `maxSurge` allows total Pods to exceed target replicas during replacement.
+- `maxUnavailable` bounds non-Available replicas per strategy.
+- HPA scaling down can lower target replicas when metrics drop; Deployment must adjust ReplicaSets accordingly.
 
-Điều này tạo ra các tình huống cần dự phòng:
+This creates several scenarios to plan for:
 
-1. Tải tăng đúng lúc rollout: HPA muốn thêm replica phục vụ tải và Deployment cần surge để thay phiên bản.
-2. Pod mới Pending: HPA có thể đã tăng desired replicas nhưng scheduler không tìm được node.
-3. Pod mới khởi động chậm: Pod surge chiếm request capacity nhưng chưa Available; rollout chờ readiness.
-4. Tải giảm trong rollout: HPA có thể scale down; nếu scale quá nhanh, số Pod khỏe còn lại có thể thấp hơn mức vận hành mong muốn.
-5. Metric trộn hai version: HPA có thể nhìn utilization tổng hợp của Pod cũ và mới, trong khi bản mới có mức sử dụng CPU khác đáng kể.
+1. Load spikes mid-rollout: HPA wants extra replicas for traffic while Deployment needs surge to swap versions.
+2. New Pods Pending: HPA raised desired replicas, yet the scheduler finds no fitting nodes.
+3. New Pods boot slowly: surge Pods consume request capacity while remaining unready; rollout waits on readiness.
+4. Load drops mid-rollout: HPA scales down; if too abrupt, remaining healthy Pods fall below desired operational headroom.
+5. Mixed-version metrics: HPA aggregates utilization across old and new Pods even if the new version uses significantly different CPU.
 
-### 3.1. HPA và mixed-version metrics
+### 3.1. HPA and Mixed-Version Metrics
 
-Deployment selector thường chọn cả Pod thuộc ReplicaSet cũ và mới trong cùng workload. Metric HPA ở cấp Deployment có thể phản ánh cả hai nhóm. Nếu phiên bản mới tốn CPU gấp đôi, metric tổng hợp có thể tăng và HPA scale workload; nếu chỉ một nhóm canary có vấn đề nhưng chiếm tỷ lệ nhỏ, metric trung bình có thể che khuất bất thường.
+A Deployment's selector typically matches Pods in both old and new ReplicaSets. Deployment-level HPA metrics therefore blend both cohorts. If the new version uses twice the CPU, aggregate metrics rise and trigger HPA scaling; if a small canary cohort behaves abnormally, aggregate averages can mask the anomaly.
 
-HPA phục vụ capacity scaling; phân tích rollout cần metric tách theo version, chẳng hạn request count, CPU, latency và error rate theo label `version`. Không dùng HPA metric tổng hợp thay cho release analysis.
+HPA handles capacity scaling; rollout analysis needs metrics separated by version—such as request count, CPU, latency, and error rate labeled by `version`. Never use aggregate HPA metrics in place of release analysis.
 
-### 3.2. HPA và GitOps
+### 3.2. HPA and GitOps
 
-Nếu GitOps liên tục reconcile `spec.replicas` cố định trong manifest trong khi HPA cũng quản lý scale, hai controller có thể ghi đè qua lại. Hãy xác định rõ HPA là owner của replica count và cấu hình GitOps bỏ qua hoặc không áp đặt field replicas theo cơ chế của công cụ đang dùng.
+If GitOps continuously reconciles a hardcoded `spec.replicas` in manifests while HPA manages scaling, the two controllers overwrite each other. Explicitly designate HPA as the owner of replica counts and configure GitOps to ignore or skip enforcing the `replicas` field per your tool's mechanisms.
 
-Giữ source of truth cho min/max và metric trong manifest HPA; tránh commit số replica runtime mỗi lần HPA thay đổi. Khi review Git diff, phân biệt thay đổi cấu hình autoscaling với observed replica count.
+Keep min/max and metric configs as the source of truth in HPA manifests; avoid committing runtime replica counts every time HPA scales. When reviewing Git diffs, distinguish autoscaling config changes from observed replica counts.
 
-## 4. Scheduler đặt Pod dựa trên requests và ràng buộc
+## 4. Scheduler Places Pods Based on Requests and Constraints
 
-Scheduler không chỉ nhìn tổng CPU/memory đang sử dụng trên node. Khi đánh giá Pod mới, nó kiểm tra node có đủ tài nguyên allocatable cho requests và có thỏa các ràng buộc hay không.
+The scheduler does not look only at current node CPU/memory usage. When evaluating a new Pod, it verifies whether a node has enough allocatable capacity for requests and satisfies all placement constraints.
 
-Các yếu tố quan trọng:
+Key factors:
 
-- **CPU/memory requests:** tài nguyên được dùng để lập lịch và tính khả năng chứa Pod.
-- **Node allocatable:** phần tài nguyên node có thể cấp cho workload sau khi trừ hệ thống/kubelet reservation.
-- **ResourceQuota/LimitRange:** giới hạn số Pod hoặc tổng requests/limits trong namespace.
-- **Node selector/required node affinity:** Pod chỉ chạy trên nhóm node phù hợp.
-- **Taints/tolerations:** node có taint chỉ nhận Pod có toleration phù hợp.
-- **Topology spread/anti-affinity:** phân tán Pod theo zone/node hoặc tránh đặt cùng nhóm trên một node.
-- **PersistentVolume:** yêu cầu topology, access mode và khả năng attach của storage.
-- **Host port/extended resources:** port, GPU hoặc tài nguyên đặc biệt có thể giới hạn node phù hợp.
-- **Pod count limit:** node có thể hết số Pod tối đa dù CPU/memory còn.
+- **CPU/memory requests:** logical reservations used for scheduling and capacity packing.
+- **Node allocatable:** node capacity available to workloads after system/kubelet reservations.
+- **`ResourceQuota`/`LimitRange`:** caps total Pods or requests/limits within a namespace.
+- **Node selectors/required node affinity:** restricts Pods to matching node groups.
+- **Taints/tolerations:** tainted nodes accept only Pods carrying matching tolerations.
+- **Topology spread/anti-affinity:** spreads Pods across zones/nodes or prevents co-locating replicas on one node.
+- **PersistentVolumes:** topology, access mode, and storage attachment constraints.
+- **Host ports/extended resources:** ports, GPUs, or special resources restricting eligible nodes.
+- **Pod count limits:** a node can hit its max-Pods ceiling despite having free CPU/memory.
 
-Sau bước lọc node phù hợp, scheduler xếp hạng các node theo scoring plugins và chọn node tốt nhất theo cấu hình. Nếu không có node nào qua được filter, Pod ở Pending/Unschedulable.
+After filtering eligible nodes, the scheduler scores them using scoring plugins and selects the optimal node per configuration. If zero nodes pass filtering, the Pod remains Pending/Unschedulable.
 
-### 4.1. Requests và limits khác nhau
+### 4.1. Requests and Limits Differ
 
-| Thuộc tính | Vai trò chính | Ảnh hưởng đến rollout |
+| Attribute | Primary role | Impact on rollout |
 |---|---|---|
-| CPU request | Đặt chỗ CPU logic cho scheduler; là mẫu số utilization của HPA CPU | Request quá cao có thể làm Pod Pending; quá thấp có thể overpack node và làm HPA phản ứng khác dự kiến |
-| Memory request | Đặt chỗ memory logic cho scheduler; là mẫu số utilization của HPA memory | Request thấp hơn nhu cầu thực làm tăng rủi ro node pressure/OOM; request cao làm giảm số Pod có thể đặt |
-| CPU limit | Giới hạn CPU runtime; có thể gây throttling | Limit quá thấp làm startup/readiness chậm và tăng latency dù scheduler vẫn schedule được |
-| Memory limit | Giới hạn memory runtime; vượt giới hạn có thể bị OOMKilled | Pod crash/restart làm rollout không ổn định |
+| CPU request | Logical CPU reservation for scheduler; denominator for HPA CPU utilization | Too high can leave Pods Pending; too low overpacks nodes and distorts HPA reactions |
+| Memory request | Logical memory reservation for scheduler; denominator for HPA memory utilization | Lower than real usage raises node pressure/OOM risk; too high reduces Pod density |
+| CPU limit | Runtime CPU cap; can trigger throttling | Too low slows startup/readiness and raises latency even when Pods schedule fine |
+| Memory limit | Runtime memory cap; exceeding triggers OOMKilled | Pod crashes/restarts destabilize rollouts |
 
-Scheduler lập lịch theo requests chứ không bảo đảm runtime không vượt limit. Vì vậy capacity plan cần dùng requests để tính khả năng schedule, đồng thời kiểm tra actual usage và limits để tránh contention/throttling/OOM.
+The scheduler places Pods by requests rather than guaranteeing runtime never hits limits. Capacity planning therefore uses requests to verify schedulability while checking actual usage and limits to prevent contention/throttling/OOMs.
 
-## 5. Tính capacity envelope cho HPA và rollout
+## 5. Calculating the Capacity Envelope for HPA and Rollouts
 
-Không nên chỉ tính tài nguyên theo replica count bình thường. Hãy dự trù trường hợp HPA scale đến mức tối đa trong lúc Deployment cần surge.
+Never budget resources solely for normal replica counts. Plan for HPA scaling to its maximum simultaneously with Deployment surge.
 
-### 5.1. Ước lượng số Pod đỉnh
+### 5.1. Estimating Peak Pod Count
 
-Với HPA `maxReplicas = H` và `maxSurge = S`:
+Given HPA `maxReplicas = H` and `maxSurge = S`:
 
-- Nếu `maxSurge` là số nguyên, surge tối đa là số Pod được cấu hình.
-- Nếu `maxSurge` là phần trăm, Kubernetes làm tròn lên theo số replicas mục tiêu.
-- Capacity envelope sơ bộ cho một Deployment là:
+- If `maxSurge` is an integer, max surge equals the configured Pod count.
+- If `maxSurge` is a percentage, Kubernetes rounds up against target replicas.
+- Preliminary capacity envelope for one Deployment:
 
 \[
 N_{peak}\approx H+S
 \]
 
-Đây là công thức dự trù bảo thủ ở mức workload; cần kiểm tra trạng thái controller và các giới hạn khác. HPA có thể tăng desired replicas giữa rollout, nên dùng `maxReplicas` cho kế hoạch peak thay vì chỉ dùng replica count tại lúc bắt đầu.
+This is a conservative workload-level planning formula; inspect controller behavior and secondary caps. Because HPA can raise desired replicas mid-rollout, use `maxReplicas` for peak planning rather than the starting replica count alone.
 
-### 5.2. Ước lượng CPU và memory request
+### 5.2. Estimating CPU and Memory Requests
 
-Nếu mọi Pod có cùng request:
+If all Pods share identical requests:
 
 \[
 CPU_{peak}=N_{peak}\times CPU_{request\ per\ Pod}
@@ -172,16 +172,16 @@ CPU_{peak}=N_{peak}\times CPU_{request\ per\ Pod}
 Memory_{peak}=N_{peak}\times Memory_{request\ per\ Pod}
 \]
 
-Nếu Pod cũ và mới có request khác nhau, tính riêng theo số Pod từng revision. Khi chưa biết phân bổ chính xác, có thể dùng request lớn hơn cho toàn bộ peak để có biên an toàn.
+If old and new Pods have different requests, compute per-revision counts separately. When exact split distribution is unknown, apply the larger request across the entire peak for safety margin.
 
-Ví dụ:
+Example:
 
 - HPA min 4, max 20 replicas.
-- Deployment `maxSurge: 25%`, tức khoảng 5 Pod surge khi mục tiêu là 20.
-- Pod mới request 700m CPU và 768Mi memory.
-- Capacity envelope xấp xỉ 25 Pod.
+- Deployment `maxSurge: 25%`, roughly 5 surge Pods when target is 20.
+- New Pods request 700m CPU and 768Mi memory.
+- Capacity envelope is roughly 25 Pods.
 
-Khi đó:
+Then:
 
 \[
 CPU_{peak}=25\times0.7=17.5\ CPU
@@ -191,68 +191,68 @@ CPU_{peak}=25\times0.7=17.5\ CPU
 Memory_{peak}=25\times768Mi=19200Mi\approx18.75Gi
 \]
 
-Đây mới là request của workload checkout-api. Cần cộng sidecar nếu chưa nằm trong tổng request Pod, các workload khác, DaemonSet, system reservation và headroom vận hành. Cũng phải kiểm tra phân bố theo node/zone; tổng cluster còn 20 CPU không bảo đảm một Pod request 700m có node phù hợp.
+That covers `checkout-api` workload requests alone. Add sidecars if not already included in Pod request totals, plus other workloads, DaemonSets, system reservations, and operational headroom. Also check per-node/zone distribution; 20 free cluster CPUs do not guarantee a node exists to fit a 700m Pod.
 
-### 5.3. Tính capacity theo từng node và zone
+### 5.3. Calculate Capacity per Node and Zone
 
-Tổng tài nguyên cluster là điều kiện cần nhưng chưa đủ. Scheduler phải tìm được node thỏa mọi constraint. Ví dụ, zone A còn 4 CPU nhưng Pod yêu cầu PVC chỉ attach ở zone B; cluster vẫn có thể không schedule được Pod.
+Total cluster resources are necessary but insufficient. The scheduler must find a node satisfying every constraint. For example, zone A has 4 free CPUs while the Pod needs a PVC attachable only in zone B; the cluster still fails to schedule the Pod.
 
-Hãy kiểm tra:
+Verify:
 
-- Allocatable CPU/memory còn lại trên từng node.
-- Requests đã đặt chỗ của Pod hiện tại và DaemonSet.
-- Node pool có đúng instance type, zone, GPU hoặc storage topology không.
-- Topology spread và anti-affinity có làm giới hạn vị trí không.
-- Namespace quota và node pod-count limit.
-- Capacity cần thiết khi nhiều service rollout đồng thời.
+- Remaining allocatable CPU/memory on each node.
+- Already-allocated requests from existing Pods and DaemonSets.
+- Whether node pools match required instance types, zones, GPUs, or storage topology.
+- Whether topology spread and anti-affinity narrow valid placements.
+- Namespace quotas and per-node Pod limits.
+- Combined capacity when multiple services roll out concurrently.
 
-Không dùng tổng `kubectl top nodes` làm phép tính duy nhất. `kubectl top` phản ánh usage hiện tại, trong khi scheduler chủ yếu quyết định theo requests và constraints.
+Never use aggregate `kubectl top nodes` as the sole calculation. `kubectl top` reflects live usage, whereas the scheduler operates primarily on requests and constraints.
 
-## 6. Cluster Autoscaler và độ trễ cấp node
+## 6. Cluster Autoscaler and Node Provisioning Latency
 
-Cluster Autoscaler thường phát hiện Pod unschedulable và đánh giá liệu thêm node trong một node group có thể làm Pod schedule được hay không. Nếu có, nó yêu cầu cloud provider tăng node; sau đó node cần được tạo, boot, đăng ký vào cluster và trở thành Ready trước khi Pod được schedule.
+Cluster Autoscaler typically detects unschedulable Pods and evaluates whether adding nodes in an eligible node group enables scheduling. If so, it requests VMs from the cloud provider; nodes must then be created, booted, registered into the cluster, and transition to Ready before Pods schedule.
 
-Quá trình này có độ trễ:
+This sequence introduces latency:
 
-1. Pod được tạo và scheduler xác định không có node phù hợp.
-2. Cluster Autoscaler quan sát Pod unschedulable.
-3. Autoscaler chọn node group có thể đáp ứng Pod constraints.
-4. Cloud provider cấp VM/node.
-5. Node bootstrap, cài agent/CNI và đăng ký vào cluster.
-6. Node trở thành Ready; scheduler thử lại Pod.
-7. Pod kéo image, chạy init container và khởi động ứng dụng.
+1. Pod is created and the scheduler finds no matching node.
+2. Cluster Autoscaler observes the unschedulable Pod.
+3. Autoscaler selects a node group satisfying the Pod's constraints.
+4. Cloud provider provisions the VM/node.
+5. Node bootstraps, starts agents/CNI, and registers with the cluster.
+6. Node turns Ready; scheduler retries binding the Pod.
+7. Pod pulls image, runs init containers, and starts the app.
 
-Trong khoảng chờ, Pod vẫn Pending và rollout có thể không tiến triển. Vì vậy, không được giả định autoscaler tạo node ngay khi HPA tăng replicas.
+During this wait, Pods remain Pending and rollout progress pauses. Never assume an autoscaler adds nodes instantaneously when HPA increments replicas.
 
-### 6.1. Khi autoscaler không thể giúp
+### 6.1. When the Autoscaler Cannot Help
 
-Node autoscaler có thể không scale nếu:
+A node autoscaler may fail to scale when:
 
-- Tất cả node group đã đạt maximum size.
-- Cloud quota hoặc capacity provider không cấp được instance.
-- Không có node type phù hợp với CPU/memory/GPU hoặc extended resource của Pod.
-- Pod bị chặn bởi PVC zone, affinity, taint/toleration hoặc host port không thể thỏa mãn.
-- Namespace quota hoặc giới hạn Pod vẫn chặn workload dù node mới có thể được tạo.
-- Pod yêu cầu tài nguyên lớn hơn mọi node type có thể cấp.
+- All matching node groups have hit maximum size.
+- Cloud quotas or capacity providers cannot fulfill the instance request.
+- No node type satisfies the Pod's CPU/memory/GPU or extended resources.
+- Pods are blocked by unsatisfiable PVC zones, affinities, taints/tolerations, or host ports.
+- Namespace quotas or Pod limits block the workload even if nodes could be added.
+- A single Pod requests more resources than any provisionable node type offers.
 
-Đọc Events của Pod và log autoscaler để phân biệt “thiếu node” với “không có node nào thỏa constraint”. Tăng max node count không sửa được affinity hoặc PVC sai.
+Read Pod Events and autoscaler logs to separate "out of nodes" from "no node satisfies constraints." Increasing max node count cannot fix broken affinities or mismatched PVCs.
 
-### 6.2. Scale-down node trong lúc rollout
+### 6.2. Node Scale-Down During Rollouts
 
-Autoscaler cũng có thể loại node ít sử dụng. Tuy nhiên, việc drain node bị ảnh hưởng bởi PodDisruptionBudget, local storage, system Pod, workload không thể eviction và các điều kiện khác. Node scale-down có thể bị trì hoãn.
+Autoscalers can also remove underutilized nodes. However, draining nodes interacts with PodDisruptionBudgets, local storage, system Pods, non-evictable workloads, and other constraints. Node scale-down may be delayed.
 
-PDB bảo vệ một số voluntary disruption thông qua eviction API; nó không phải công cụ thay thế `maxUnavailable` của Deployment và không tự bảo đảm request đang chạy hoàn tất. Deployment strategy điều khiển thay Pod của chính rollout; PDB thường quan trọng với thao tác eviction như node drain.
+PDB protects certain voluntary disruptions via the eviction API; it does not replace Deployment's `maxUnavailable` and does not ensure in-flight requests finish. Deployment strategy governs Pod replacement during rollouts; PDB matters primarily for eviction operations like node drains.
 
-## 7. Thiết kế HPA behavior để tránh dao động khi rollout
+## 7. Designing HPA `behavior` to Avoid Rollout Oscillation
 
-HPA có `behavior` để điều khiển tốc độ scale up/down và cửa sổ ổn định. Điều này hữu ích khi tải biến động hoặc trong lúc rollout.
+HPA supports `behavior` to regulate scale-up/scale-down rates and stabilization windows. This helps under fluctuating traffic or during rollouts.
 
-- Scale up quá chậm có thể không bổ sung capacity kịp khi tải tăng.
-- Scale up quá nhanh có thể tạo nhiều Pod Pending và gây áp lực lên cluster/dependency.
-- Scale down quá nhanh trong lúc rollout có thể giảm capacity hoặc làm batch thay thế khó ổn định.
-- Scale down có stabilization window giúp tránh phản ứng quá nhanh với một đợt tải giảm ngắn.
+- Scaling up too slowly can fail to supply capacity during traffic surges.
+- Scaling up too fast can flood Pending Pods and strain clusters/dependencies.
+- Scaling down too fast mid-rollout can strip capacity or destabilize replacement batches.
+- Scale-down stabilization windows prevent overreacting to brief traffic dips.
 
-Ví dụ HPA dùng CPU utilization 65%, scale up tối đa 4 Pod hoặc 100% số replica mỗi 60 giây (chọn chính sách cho phép nhiều hơn), và scale down chờ 5 phút để làm mượt:
+Example HPA targeting 65% CPU utilization, scaling up at most 4 Pods or 100% of replicas every 60 seconds (picking whichever allows more), and waiting 5 minutes to smooth scale-downs:
 
 ```yaml
 apiVersion: autoscaling/v2
@@ -293,60 +293,60 @@ spec:
           periodSeconds: 60
 ```
 
-Đây là ví dụ, không phải profile phù hợp mọi workload. `selectPolicy: Max` cho scale up chọn mức cho phép lớn hơn giữa các policy; scale down `Min` giới hạn giảm theo policy chặt hơn. Cần thử với traffic thực tế và giới hạn capacity của cluster.
+This is an example, not a universal profile. `selectPolicy: Max` for scale-up picks the larger allowance among policies; `Min` for scale-down enforces the stricter reduction cap. Validate against real traffic and cluster capacity limits.
 
-### 7.1. Scale-down stabilization và rollout
+### 7.1. Scale-Down Stabilization and Rollouts
 
-Khi tải giảm ngay sau peak, HPA có thể đề xuất ít replica hơn. Scale-down stabilization giữ lại đề xuất cao hơn trong một khoảng thời gian để tránh scale xuống quá nhanh. Điều này có thể giúp giữ capacity trong khi rollout vẫn đang thay Pod.
+When traffic dips right after a peak, HPA may propose fewer replicas. Scale-down stabilization retains the higher proposal over the window to avoid scaling down prematurely. This helps preserve capacity while a rollout is still swapping Pods.
 
-Tuy nhiên, stabilization không thay thế capacity plan. Nếu minReplicas quá thấp, service vẫn có thể thiếu capacity khi traffic tăng đột ngột; nếu maxReplicas quá cao so với cluster, HPA tạo nhiều Pod Pending mà không tăng throughput.
+However, stabilization does not replace capacity planning. If `minReplicas` is too low, the service can still starve on sudden traffic spikes; if `maxReplicas` exceeds cluster limits, HPA simply creates Pending Pods without adding throughput.
 
-### 7.2. Scale theo queue hoặc request concurrency
+### 7.2. Scaling on Queue Depth or Request Concurrency
 
-Với worker, CPU không phải lúc nào cũng phản ánh backlog. Một consumer có thể chờ I/O, CPU thấp nhưng queue depth tăng. Dùng external/custom metric như queue length, oldest message age hoặc in-flight requests có thể phù hợp hơn.
+For workers, CPU does not always reflect backlog. Consumers waiting on I/O may show low CPU while queue depth climbs. External/custom metrics like queue length, oldest message age, or in-flight requests may fit better.
 
-Khi scale worker theo queue:
+When scaling workers by queue:
 
-- Chọn metric có quan hệ với throughput và thời gian xử lý.
-- Đặt maxReplicas theo capacity broker, database và downstream.
-- Đặt scale-down stabilization để tránh xóa worker khi backlog dao động.
-- Bảo đảm worker có graceful shutdown/drain để không mất message đang xử lý.
-- Tính Pod surge khi rollout worker cùng lúc HPA scale out.
+- Pick metrics tied directly to throughput and processing latency.
+- Cap `maxReplicas` within broker, database, and downstream limits.
+- Configure scale-down stabilization to avoid thrashing workers on fluctuating backlogs.
+- Ensure graceful shutdown/draining so workers do not drop in-flight messages.
+- Budget surge Pods when rolling out workers concurrently with HPA scale-out.
 
-## 8. Phối hợp `maxSurge`, `maxUnavailable` và HPA
+## 8. Coordinating `maxSurge`, `maxUnavailable`, and HPA
 
-`maxSurge` và `maxUnavailable` quyết định cách Deployment thay Pod trong Rolling Update. Chúng không phải giới hạn autoscaling tổng thể.
+`maxSurge` and `maxUnavailable` determine how Deployment swaps Pods during Rolling Updates. They do not cap overall autoscaling.
 
-| Cấu hình | Hành vi | Tác động capacity |
+| Configuration | Behavior | Capacity impact |
 |---|---|---|
-| `maxSurge: 25%`, `maxUnavailable: 0` | Tạo Pod mới trước khi giảm Pod cũ | Cần thêm headroom; ưu tiên giữ số Pod Available |
-| `maxSurge: 0`, `maxUnavailable: 25%` | Phải giảm một phần Pod cũ trước khi tạo Pod mới | Ít cần surge capacity hơn nhưng giảm capacity tạm thời |
-| Surge lớn | Thay nhanh hơn nếu cluster đủ tài nguyên | Có thể tạo nhiều Pod Pending hoặc gây pressure |
-| Surge nhỏ | Giảm peak resource cần thiết | Rollout chậm hơn, đặc biệt khi startup lâu |
-| Unavailable lớn | Cho phép giảm nhiều Pod cũ trước | Tăng nguy cơ thiếu capacity khi HPA chưa scale kịp |
+| `maxSurge: 25%`, `maxUnavailable: 0` | Creates new Pods before scaling down old Pods | Needs extra headroom; prioritizes preserving Available count |
+| `maxSurge: 0`, `maxUnavailable: 25%` | Must scale down old Pods before creating new ones | Needs less surge capacity, but lowers capacity temporarily |
+| Large surge | Faster swap if cluster has resources | Can spawn many Pending Pods or resource pressure |
+| Small surge | Lowers peak resource demand | Slower rollout, especially with slow startups |
+| Large unavailable | Allows removing many old Pods early | Raises capacity shortfall risk if HPA cannot scale fast enough |
 
-Với HPA, hãy dùng `maxReplicas` để tính peak. Ví dụ HPA có max 20, Deployment surge 25%, cần lập kế hoạch cho khoảng 25 Pod. Nếu `maxUnavailable: 0`, phải có capacity để thêm Pod mới trước khi scale down Pod cũ.
+With HPA, use `maxReplicas` to plan peak capacity. For example, HPA max 20 with 25% surge requires budgeting around 25 Pods. With `maxUnavailable: 0`, capacity must exist to add new Pods before scaling down old ones.
 
-### 8.1. Không tăng surge chỉ để “rollout nhanh”
+### 8.1. Do Not Crank Surge Just for "Faster Rollouts"
 
-Surge cao có thể tăng tốc rollout nhưng tạo áp lực đồng thời lên CPU, memory, image registry, database connection và startup dependency. Nếu tất cả Pod mới mở connection pool cùng lúc, database có thể quá tải dù node đủ tài nguyên.
+High surge speeds up rollouts while creating simultaneous spikes in CPU, memory, image registry pulls, database connections, and startup dependency load. If every new Pod opens a connection pool concurrently, databases can overload even when nodes have ample CPU/memory.
 
-Đánh giá cả:
+Evaluate all of:
 
-- Node capacity và pod density.
-- Image pull bandwidth/cache.
+- Node capacity and Pod density.
+- Image pull bandwidth/caches.
 - Database/broker connection limits.
-- Rate limit của external API.
-- Startup time và readiness.
-- PodDisruptionBudget và topology resilience.
+- External API rate limits.
+- Startup duration and readiness.
+- PodDisruptionBudgets and topology resilience.
 
-## 9. PodDisruptionBudget, rollout và node drain
+## 9. PodDisruptionBudget, Rollouts, and Node Drains
 
-PodDisruptionBudget (PDB) quy định mức disruption tối thiểu/tối đa cho phép trong các voluntary eviction được kiểm soát qua eviction API. PDB hữu ích khi Cluster Autoscaler hoặc người vận hành drain node, nhưng không thay thế Deployment rollout strategy.
+PodDisruptionBudget (PDB) defines minimum/maximum disruption bounds for voluntary evictions handled through the eviction API. PDB helps when Cluster Autoscaler or operators drain nodes, yet does not replace Deployment rollout strategies.
 
-PDB không giới hạn trực tiếp việc Deployment controller xóa Pod cũ trong chính Rolling Update; phần đó do `maxUnavailable` của Deployment kiểm soát. PDB chủ yếu bảo vệ các thao tác eviction tự nguyện như drain node. Vì vậy không dùng PDB thay cho `maxUnavailable`, và cũng không giả định PDB sẽ ngăn mọi Pod bị thay trong rollout.
+PDB does not directly restrict the Deployment controller from removing old Pods during its own Rolling Update; that is governed by Deployment's `maxUnavailable`. PDB primarily protects voluntary eviction operations such as node drains. Therefore, never use PDB in place of `maxUnavailable`, and never assume PDB stops a rollout from replacing Pods.
 
-Ví dụ:
+Example:
 
 ```yaml
 apiVersion: policy/v1
@@ -360,13 +360,13 @@ spec:
       app: checkout-api
 ```
 
-Với 4 Pod, `minAvailable: 3` cho phép tối đa một Pod bị voluntary disruption cùng lúc nếu các điều kiện khác phù hợp. Khi HPA scale xuống còn 3 Pod, PDB này có thể làm node drain bị chặn vì không còn Pod dư để eviction.
+With 4 Pods, `minAvailable: 3` allows at most one voluntary disruption at a time if conditions permit. Once HPA scales down to 3 Pods, this PDB can block node drains because zero spare Pods remain for eviction.
 
-Không đặt PDB quá chặt mà không xem xét HPA minReplicas và khả năng drain node. PDB không tạo capacity; nếu mọi Pod đã nằm sát giới hạn, Cluster Autoscaler có thể không scale down node được.
+Never set a PDB so tight that it conflicts with HPA `minReplicas` and node drain needs. PDB does not create capacity; if every Pod sits at its minimum floor, Cluster Autoscaler may be unable to scale down nodes.
 
-## 10. Ví dụ manifest Deployment phối hợp HPA
+## 10. Example Deployment Manifest Coordinated with HPA
 
-Deployment nên khai báo requests phù hợp, Rolling Update có surge có tính toán và probe phản ánh readiness thực tế. HPA quản lý số replicas theo policy riêng.
+Deployments should declare accurate requests, calculated Rolling Update surge, and probes reflecting real readiness. HPA manages replica counts under its own policy.
 
 ```yaml
 apiVersion: apps/v1
@@ -374,7 +374,7 @@ kind: Deployment
 metadata:
   name: checkout-api
 spec:
-  # HPA quản lý replica count; tránh để GitOps liên tục ghi đè scale.
+  # HPA manages replica count; prevent GitOps from overwriting scale continuously.
   replicas: 4
   selector:
     matchLabels:
@@ -432,11 +432,11 @@ spec:
             failureThreshold: 3
 ```
 
-Manifest này minh họa phối hợp requests, topology spread, surge và health check. HPA ở phần trước tham chiếu cùng Deployment. Trong môi trường GitOps, cấu hình để controller không liên tục ghi đè `spec.replicas` do HPA điều chỉnh; cách cấu hình cụ thể tùy GitOps tool.
+This manifest illustrates coordinating requests, topology spread, surge, and health checks. The earlier HPA targets this same Deployment. In GitOps setups, configure controllers not to continuously overwrite HPA-managed `spec.replicas`; exact configuration depends on your GitOps tool.
 
-## 11. Chiến lược xử lý khi Pod Pending trong rollout
+## 11. Handling Pending Pods During a Rollout
 
-Khi Pod mới Pending, đọc Events trước khi chỉnh HPA hoặc tăng deadline.
+When new Pods turn Pending, inspect Events before editing HPA or raising deadlines.
 
 ```bash
 kubectl get hpa checkout-api
@@ -450,135 +450,135 @@ kubectl top nodes
 kubectl top pods -l app=checkout-api
 ```
 
-`kubectl top` cho biết usage hiện tại, còn scheduler quyết định theo requests và constraints. Kết hợp cả hai để xác định thiếu capacity thật hay request/constraint không hợp lý.
+`kubectl top` shows current live usage, whereas the scheduler acts on requests and constraints. Combine both to diagnose whether capacity is genuinely exhausted or requests/constraints are misconfigured.
 
-| Dấu hiệu/Event | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom/Event | Common cause | Remediation |
 |---|---|---|
-| `Insufficient cpu` | Node không còn allocatable CPU theo requests | Kiểm tra request, node capacity, surge và node autoscaler |
-| `Insufficient memory` | Không đủ allocatable memory hoặc request quá lớn | Kiểm tra memory request, node type và memory pressure |
-| `Too many pods` | Node đạt pod-count limit | Tăng node phù hợp hoặc giảm mật độ Pod theo thiết kế |
-| `node(s) didn't match Pod's node affinity/selector` | Selector/affinity không khớp node | Sửa constraint hoặc bổ sung node pool phù hợp |
-| `untolerated taint` | Pod thiếu toleration cần thiết | Xác minh taint/toleration; không xóa taint tùy tiện |
-| PVC topology/volume conflict | Volume không thể attach ở node/zone được chọn | Kiểm tra StorageClass, PV topology và zone placement |
-| ResourceQuota exceeded | Namespace chạm quota | Điều chỉnh quota theo policy hoặc giảm resource envelope |
-| Node autoscaler max size reached | Node group đã đạt giới hạn | Mở rộng node group/quota hoặc giảm peak demand |
+| `Insufficient cpu` | Nodes lack allocatable CPU for requests | Check requests, node capacity, surge, and node autoscaler |
+| `Insufficient memory` | Insufficient allocatable memory or oversized request | Check memory requests, node types, and memory pressure |
+| `Too many pods` | Node reached max Pod count | Add suitable nodes or adjust Pod density design |
+| `node(s) didn't match Pod's node affinity/selector` | Selector/affinity matches no nodes | Fix constraints or provision matching node pool |
+| `untolerated taint` | Pod lacks needed toleration | Verify taint/toleration; never strip taints arbitrarily |
+| PVC topology/volume conflict | Volume cannot attach on selected node/zone | Check `StorageClass`, PV topology, and zone placement |
+| `ResourceQuota` exceeded | Namespace hit quota | Adjust quota per policy or shrink resource envelope |
+| Node autoscaler max size reached | Node group hit upper limit | Expand node group/quota or lower peak demand |
 
-### 11.1. Quy trình chẩn đoán
+### 11.1. Diagnostic Sequence
 
-1. Xác nhận HPA desired replicas, current replicas và metric status.
-2. Kiểm tra Deployment desired/updated/available replicas và `maxSurge`.
-3. Xem Pod Events để biết scheduler filter nào thất bại.
-4. So sánh request của Pod với allocatable từng node phù hợp.
-5. Kiểm tra node autoscaler có nhận Pod unschedulable và lý do có thể scale hay không.
-6. Kiểm tra quota, topology, PVC, taint/affinity và giới hạn cloud.
-7. Chọn giải pháp: thêm capacity, sửa request/constraint, giảm surge hoặc điều chỉnh rollout window.
-8. Chỉ tiếp tục rollout khi Pod mới schedule, Ready và capacity còn đủ cho tải.
+1. Check HPA desired replicas, current replicas, and metric status.
+2. Check Deployment desired/updated/available replicas and `maxSurge`.
+3. Inspect Pod Events to see which scheduler filter failed.
+4. Compare Pod requests against remaining allocatable capacity on eligible nodes.
+5. Check whether the node autoscaler noticed unschedulable Pods and why it can or cannot scale.
+6. Check quotas, topology, PVCs, taints/affinities, and cloud limits.
+7. Choose a fix: add capacity, correct requests/constraints, lower surge, or reschedule the rollout window.
+8. Resume rollout only when new Pods schedule, turn Ready, and capacity suffices for traffic.
 
-Không tăng `maxReplicas` khi Pod Pending vì thiếu node; thao tác đó có thể tạo thêm Pod Pending. Không giảm request chỉ để vượt scheduler nếu chưa xác minh ứng dụng vẫn có đủ CPU/memory khi chạy thật.
+Never raise `maxReplicas` when Pods are Pending due to missing nodes; that only creates more Pending Pods. Never cut requests just to slip past the scheduler unless verified that the app still has enough CPU/memory under live traffic.
 
-## 12. Điều phối rollout theo tải và capacity
+## 12. Aligning Rollouts with Load and Capacity
 
-Trước rollout, xác định workload đang ở tải bình thường hay gần HPA max. Nếu traffic đang cao, HPA có thể scale out trong lúc rollout cần surge. Có thể chọn một trong các cách:
+Before rolling out, determine whether the workload is at normal load or near HPA max. Under high load, HPA may scale out just as rollout requires surge. Options include:
 
-- **Rollout ngoài peak:** giảm khả năng HPA scale đồng thời và để node autoscaler có thời gian bổ sung capacity.
-- **Pre-scale có kiểm soát:** tăng node pool/capacity trước khi rollout, sau đó xác minh node Ready và đủ allocatable.
-- **Giới hạn batch:** giảm surge hoặc dùng progressive delivery theo cohort để giới hạn số Pod mới cùng khởi động.
-- **Tạm giữ scale-down:** dùng HPA behavior/stabilization phù hợp để tránh giảm replica ngay khi metric dao động ngắn.
-- **Giới hạn downstream:** bảo vệ database, broker và API ngoài khỏi connection storm do nhiều Pod mới khởi động cùng lúc.
+- **Roll out off-peak:** reduces the chance of concurrent HPA scaling and gives node autoscalers time to provision capacity.
+- **Controlled pre-scaling:** expand node pools/capacity prior to rollout, then confirm nodes are Ready with sufficient allocatable resources.
+- **Batch limiting:** lower surge or use cohort-based progressive delivery to limit concurrent booting Pods.
+- **Temporary scale-down hold:** configure HPA `behavior`/stabilization to avoid dropping replicas on brief metric dips.
+- **Downstream protection:** shield databases, brokers, and external APIs from connection storms caused by many new Pods booting together.
 
-Không nên tắt HPA tùy tiện trong rollout. Nếu cần cố định capacity cho một thao tác đặc biệt, phải có owner, thời gian, giá trị replica, guardrail và bước bật lại rõ ràng; nếu không, hệ thống có thể mất autoscaling sau khi release.
+Do not arbitrarily disable HPA during rollouts. If capacity must be pinned for a special operation, document owner, duration, replica count, guardrails, and an explicit re-enable step; otherwise the service risks losing autoscaling post-release.
 
-## 13. Ảnh hưởng theo Recreate, Rolling Update, Blue-Green và Canary
+## 13. Impact Across Recreate, Rolling Update, Blue-Green, and Canary
 
-HPA và capacity planning cần điều chỉnh theo cách mỗi chiến lược tạo workload mới:
+HPA and capacity planning must adapt to how each strategy creates workloads:
 
-| Chiến lược | Nhu cầu capacity | Cách phối hợp HPA/scheduler |
+| Strategy | Capacity demand | Coordinating HPA/scheduler |
 |---|---|---|
-| Recreate | Thường không cần chạy đồng thời toàn bộ old/new Pod, nhưng cần capacity để khởi động lại và giữ thời gian downtime trong SLO | HPA có thể tiếp tục điều chỉnh desired replicas; kiểm soát scale trong lúc workload cũ về 0 và workload mới khởi động |
-| Rolling Update | Cần capacity cho replicas mục tiêu cộng Pod surge; old/new version có thể cùng tồn tại | Dùng HPA maxReplicas và `maxSurge` để tính peak; readiness và scheduler capacity quyết định tốc độ batch |
-| Blue-Green | Có thể cần chạy gần hai bộ workload đầy đủ cùng lúc, cộng autoscaling headroom cho môi trường active | Tính capacity cho cả Blue và Green; tránh để hai HPA cùng scale vượt quota/node budget; kiểm tra route/capacity trước cutover |
-| Canary | Cần capacity cho stable và candidate cùng lúc; candidate replicas có thể tăng theo traffic hoặc metric riêng | Có thể dùng HPA riêng cho canary hoặc scale theo workload; tính candidate surge và theo dõi metric theo version/cohort |
+| Recreate | Generally does not run full old/new Pods concurrently, yet needs capacity to reboot within downtime SLOs | HPA may still adjust desired replicas; manage scaling while old Pods hit 0 and new Pods boot |
+| Rolling Update | Needs capacity for target replicas plus surge Pods; old/new coexist | Compute peak from HPA `maxReplicas` and `maxSurge`; readiness and scheduler capacity govern batch speed |
+| Blue-Green | May need nearly two full workload fleets concurrently plus active autoscaling headroom | Budget capacity for both Blue and Green; prevent two HPAs from breaching quotas/node limits; verify routes/capacity before cutover |
+| Canary | Needs capacity for stable and candidate simultaneously; candidate replicas may scale with traffic or dedicated metrics | Can use separate HPA for canary or workload-based scaling; include candidate surge and track metrics by version/cohort |
 
-Với Blue-Green, nếu cả Blue và Green đều có HPA max 20, cluster có thể cần capacity cho gần 40 Pod cộng surge và các workload khác. Với Canary, không nên suy ra số Pod canary chỉ từ traffic percentage; request rate, session affinity và mức tài nguyên mỗi version có thể khác nhau.
+With Blue-Green, if both Blue and Green have HPA max 20, the cluster may need capacity for nearly 40 Pods plus surge and other workloads. With Canary, do not derive canary Pod counts solely from traffic percentage; request rates, session affinity, and per-version resource profiles may differ.
 
-### 13.1. HPA riêng cho stable và canary
+### 13.1. Separate HPAs for Stable and Canary
 
-Nếu stable và canary là hai Deployment riêng, có thể có HPA riêng để scale từng nhóm. Tuy nhiên, cần đặt maxReplicas sao cho tổng capacity không vượt ngân sách cluster và downstream.
+When stable and canary are separate Deployments, each can have its own HPA. Set `maxReplicas` so combined capacity never exceeds cluster and downstream budgets.
 
-Ví dụ:
+Example:
 
 - Stable HPA: min 6, max 24.
 - Canary HPA: min 1, max 4.
-- Rollout canary cho phép thêm 1 Pod surge.
-- Capacity planning phải dự trù stable 24 + canary 4 + surge 1, không phải chỉ 5% của số Pod stable.
+- Canary rollout permits 1 surge Pod.
+- Capacity planning must budget for 24 stable + 4 canary + 1 surge, not merely 5% of stable Pods.
 
-Nếu dùng một Deployment chung cho stable/candidate trong Rolling Update, HPA quản lý replica count chung và không phân biệt traffic weight. Routing/controller progressive delivery chịu trách nhiệm phân phối request.
+If using a single shared Deployment for stable/candidate during Rolling Update, one HPA manages shared replica counts without distinguishing traffic weights. Progressive delivery routing/controllers handle request distribution.
 
-## 14. Ví dụ thực hành: HPA scale-out trong lúc Rolling Update
+## 14. Practical Example: HPA Scale-Out During Rolling Update
 
-Giả sử `checkout-api` có:
+Suppose `checkout-api` has:
 
 - HPA min 4, max 20, CPU target 65%.
 - Deployment Rolling Update `maxSurge: 25%`, `maxUnavailable: 0`.
-- Pod request 700m CPU và 768Mi memory.
-- Tải tăng khiến HPA đề xuất 16 replicas trong khi rollout bắt đầu.
-- Node pool hiện chỉ đủ request capacity cho 18 Pod checkout-api.
+- Pod requests 700m CPU and 768Mi memory.
+- Rising traffic causes HPA to propose 16 replicas as a rollout begins.
+- Current node pool only holds request capacity for 18 `checkout-api` Pods.
 
-**Bước 1 — Tính peak.** Ở mức 16 replicas, surge 25% tương ứng 4 Pod. Workload có thể cần khoảng 20 Pod trong giai đoạn rollout. Capacity hiện tại chỉ đủ 18 Pod, nên có nguy cơ ít nhất một Pod Pending.
+**Step 1 — Calculate peak.** At 16 replicas, 25% surge equals 4 Pods. The workload can need around 20 Pods during rollout. Current capacity covers only 18 Pods, risking at least two Pending Pods.
 
-**Bước 2 — Quan sát HPA và Deployment.** `kubectl get hpa` cho thấy desired replicas 16; Deployment có 16 desired nhưng ReplicaSet đang có Pod cũ và mới. `kubectl describe pod` cho biết Pod surge Pending do `Insufficient cpu`.
+**Step 2 — Observe HPA and Deployment.** `kubectl get hpa` shows desired replicas at 16; Deployment has 16 desired while ReplicaSets hold old and new Pods. `kubectl describe pod` shows surge Pods Pending with `Insufficient cpu`.
 
-**Bước 3 — Kiểm tra autoscaler.** Node autoscaler nhận Pod unschedulable nhưng node group đang gần max size. Nhóm kiểm tra cloud quota và node type phù hợp, không chỉ tăng HPA maxReplicas.
+**Step 3 — Check autoscaler.** The node autoscaler sees unschedulable Pods, yet the node group is near max size. The team checks cloud quotas and matching node types rather than merely raising HPA `maxReplicas`.
 
-**Bước 4 — Chọn biện pháp.** Có thể mở rộng node pool, chọn node type phù hợp hoặc giảm surge theo mức availability cho phép. Vì `maxUnavailable: 0`, giảm surge có thể làm rollout chậm hơn nhưng vẫn giữ Pod cũ phục vụ.
+**Step 4 — Choose remediation.** Expand the node pool, pick a suitable node type, or reduce surge within allowed availability bounds. Because `maxUnavailable: 0`, lowering surge slows the rollout while keeping old Pods serving.
 
-**Bước 5 — Theo dõi tiến triển.** Khi node mới Ready, scheduler bind Pod Pending; Pod kéo image, startup và readiness đạt. Deployment tiếp tục thay Pod cũ. HPA vẫn có thể điều chỉnh replica nếu tải thay đổi.
+**Step 5 — Monitor progress.** Once new nodes turn Ready, the scheduler binds Pending Pods; Pods pull images, start up, and pass readiness. Deployment continues replacing old Pods. HPA keeps adjusting replicas if load shifts.
 
-**Bước 6 — Xác minh.** Kiểm tra available replicas, CPU/memory pressure, request latency, 5xx, database connections và observed traffic theo version. Chỉ tiếp tục batch tiếp theo khi capacity và health ổn định.
+**Step 6 — Verify.** Check available replicas, CPU/memory pressure, request latency, 5xx rates, database connections, and observed traffic by version. Proceed to subsequent batches only while capacity and health remain stable.
 
-## 15. Các anti-pattern cần tránh
+## 15. Anti-Patterns to Avoid
 
-- **Chỉ tính HPA maxReplicas:** quên cộng surge, sidecar, DaemonSet và system reservation.
-- **Dùng `kubectl top` làm capacity planner duy nhất:** usage thấp không đồng nghĩa requests còn chỗ trên node.
-- **Đặt CPU request quá thấp:** scheduler overpack node và HPA utilization tăng bất thường.
-- **Đặt request quá cao:** Pod Pending dù node có usage thấp.
-- **Tăng HPA max để chữa Pod Pending:** tạo thêm Pod nhưng không tạo node phù hợp.
-- **Tăng maxSurge mà không kiểm tra downstream:** tạo connection storm hoặc image pull burst.
-- **Scale down quá nhanh:** giảm capacity trong khi rollout chưa ổn định.
-- **PDB quá chặt:** ngăn node drain dù HPA minReplicas không tạo đủ Pod dư.
-- **HPA và GitOps cùng quản lý replicas:** tạo drift/reconcile loop.
-- **Dùng metric HPA tổng hợp để đánh giá Canary:** lỗi của candidate có thể bị stable che khuất.
-- **Cho rằng Cluster Autoscaler tức thời:** Pod có thể Pending trong lúc node provisioning và bootstrap.
+- **Budgeting only HPA `maxReplicas`:** forgetting surge, sidecars, DaemonSets, and system reservations.
+- **Using `kubectl top` as sole capacity planner:** low live usage does not mean nodes have room for requests.
+- **Setting CPU requests too low:** scheduler overpacks nodes and HPA utilization swings abnormally.
+- **Setting requests too high:** Pods sit Pending even when node usage looks low.
+- **Raising HPA max to fix Pending Pods:** creates even more Pending Pods without adding nodes.
+- **Increasing `maxSurge` without checking downstreams:** triggers connection storms or image pull bursts.
+- **Scaling down too aggressively:** drops capacity before the rollout stabilizes.
+- **Overly tight PDBs:** blocks node drains when HPA `minReplicas` leaves zero spare Pods.
+- **HPA and GitOps fighting over `replicas`:** causes drift/reconciliation loops.
+- **Evaluating Canary via aggregate HPA metrics:** candidate regressions get masked by stable traffic.
+- **Assuming Cluster Autoscaler is instant:** Pods stay Pending throughout VM provisioning and node bootstrap.
 
-## 16. Checklist phối hợp HPA, scheduler và dung lượng cụm
+## 16. Checklist for Coordinating HPA, Scheduler, and Cluster Capacity
 
-### Trước rollout
+### Before Rollout
 
-- [ ] Xác định HPA min/max, metrics, target và behavior scale-up/scale-down.
-- [ ] Xác định Deployment replicas, `maxSurge`, `maxUnavailable` và startup/readiness duration.
-- [ ] Tính peak Pod count từ HPA max cộng surge.
-- [ ] Tính CPU/memory requests theo từng version; cộng sidecar và overhead.
-- [ ] Kiểm tra allocatable theo node/zone, quota, pod-count limit, affinity, taint và PVC topology.
-- [ ] Xác minh node autoscaler max size, cloud quota, node type và thời gian provisioning.
-- [ ] Đặt PDB phù hợp với HPA minReplicas và nhu cầu node drain.
-- [ ] Xác định GitOps không ghi đè replica count do HPA quản lý.
+- [ ] Identify HPA min/max, metrics, targets, and scale-up/scale-down `behavior`.
+- [ ] Identify Deployment replicas, `maxSurge`, `maxUnavailable`, and startup/readiness durations.
+- [ ] Calculate peak Pod count from HPA max plus surge.
+- [ ] Calculate CPU/memory requests per version; add sidecars and overhead.
+- [ ] Check allocatable capacity per node/zone, quotas, Pod limits, affinities, taints, and PVC topology.
+- [ ] Verify node autoscaler max size, cloud quotas, node types, and provisioning times.
+- [ ] Align PDB with HPA `minReplicas` and node drain needs.
+- [ ] Confirm GitOps does not overwrite HPA-managed replica counts.
 
-### Trong rollout
+### During Rollout
 
-- [ ] Theo dõi HPA current/desired replicas và metric status.
-- [ ] Theo dõi Deployment desired/updated/ready/available replicas.
-- [ ] Theo dõi Pod Pending, scheduler Events và node autoscaler logs.
-- [ ] Kiểm tra CPU/memory pressure, throttling, OOM và connection pool.
-- [ ] Điều chỉnh surge/batch theo capacity còn lại và SLO availability.
-- [ ] Tránh scale-down làm giảm capacity dưới nhu cầu tải.
-- [ ] Theo dõi error rate, latency và business metric theo version/region.
+- [ ] Watch HPA current/desired replicas and metric statuses.
+- [ ] Watch Deployment desired/updated/ready/available replicas.
+- [ ] Watch Pending Pods, scheduler Events, and node autoscaler logs.
+- [ ] Monitor CPU/memory pressure, throttling, OOMs, and connection pools.
+- [ ] Adjust surge/batches based on remaining capacity and availability SLOs.
+- [ ] Prevent scale-downs from pushing capacity below live traffic demand.
+- [ ] Monitor error rates, latency, and business metrics by version/region.
 
-### Sau rollout
+### After Rollout
 
-- [ ] Xác minh tất cả Pod mới Available và traffic thực tế đã chuyển đúng.
-- [ ] Kiểm tra HPA không chạm maxReplicas kéo dài hoặc liên tục dao động.
-- [ ] Kiểm tra node autoscaler không scale down làm mất headroom cần thiết.
-- [ ] Thu hồi capacity tạm thời theo kế hoạch và quan sát service sau scale-down.
-- [ ] Cập nhật capacity baseline và rollout budget cho lần phát hành tiếp theo.
+- [ ] Confirm all new Pods are Available and live traffic shifted properly.
+- [ ] Verify HPA is not pegged at `maxReplicas` or oscillating continuously.
+- [ ] Verify node autoscaler does not scale down required headroom prematurely.
+- [ ] Reclaim temporary capacity per plan and observe service health post-scale-down.
+- [ ] Update capacity baselines and rollout budgets for the next release.
 
-Phối hợp HPA, scheduler và dung lượng cụm là bài toán capacity xuyên suốt rollout. Hãy dùng HPA để điều chỉnh số replica theo tải, Deployment để kiểm soát thay thế phiên bản, scheduler để xác nhận Pod có thể đặt lên node và node autoscaler để bổ sung capacity khi có thể. Tính peak từ `maxReplicas` cộng surge, kiểm tra requests theo từng node/zone và tính đến độ trễ cấp node; nhờ đó rollout không bị bất ngờ bởi Pod Pending hoặc scale-down làm thiếu capacity.
+Coordinating HPA, the scheduler, and cluster capacity is a continuous capacity-management problem across the entire rollout. Use HPA to adjust replicas to load, Deployment to govern version replacement, the scheduler to confirm node placement, and node autoscalers to expand capacity where permitted. Calculate peak from `maxReplicas` plus surge, verify requests per node/zone, and account for node provisioning latency—ensuring rollouts are never blindsided by Pending Pods or scale-down capacity gaps.

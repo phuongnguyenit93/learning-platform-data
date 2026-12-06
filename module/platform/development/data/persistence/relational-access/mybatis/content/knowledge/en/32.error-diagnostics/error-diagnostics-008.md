@@ -1,27 +1,27 @@
-# TooManyResultsException khi truy vấn kỳ vọng một bản ghi
+# TooManyResultsException When a Query Expects One Record
 
-Trong MyBatis, một phương thức mapper trả về một đối tượng thường thể hiện hợp đồng: truy vấn được phép tạo ra tối đa một kết quả. Khi truy vấn thực tế tạo ra nhiều kết quả, MyBatis có thể ném lỗi:
+In MyBatis, a mapper method returning a single object normally expresses a contract: the query is allowed to produce at most one result. When the actual query produces multiple results, MyBatis can throw:
 
 ```text
 org.apache.ibatis.exceptions.TooManyResultsException:
 Expected one result (or null) to be returned by selectOne(), but found: 2
 ```
 
-Lỗi này không có nghĩa database không thực thi được SQL. Database có thể đã trả dữ liệu hoàn toàn hợp lệ theo câu lệnh được gửi. Vấn đề nằm ở sự không khớp giữa **số kết quả truy vấn tạo ra** và **số kết quả mà mã gọi chấp nhận**.
+This error does not mean the database failed to execute the SQL. The database may have returned completely valid data for the statement sent. The problem lies in the mismatch between **how many results the query produced** and **how many results the caller accepts**.
 
-Bài học thuộc chương **Chẩn đoán lỗi** của **MYBATIS**, tập trung vào cách xác định hợp đồng truy vấn, kiểm tra điều kiện SQL, dữ liệu, join và `resultMap`. Mục tiêu là sửa đúng nguyên nhân, giữ việc ánh xạ SQL về đối tượng Java nhất quán, đồng thời tránh che giấu dữ liệu không duy nhất bằng một giới hạn dòng tùy tiện.
+This lesson in the **Error Diagnostics** chapter of **MYBATIS** focuses on identifying query contracts, inspecting SQL conditions, data, joins, and `resultMap`. The goal is to fix the actual cause, keep SQL-to-Java object mapping consistent, and avoid hiding non-unique data with an arbitrary row limit.
 
-## 1. selectOne thực sự yêu cầu điều gì?
+## 1. What does selectOne actually require?
 
-Về mặt hành vi, `SqlSession.selectOne` xử lý kết quả theo quy tắc:
+Behaviorally, `SqlSession.selectOne` handles results according to this rule:
 
-| Số kết quả sau ánh xạ | Hành vi |
+| Mapped result count | Behavior |
 |---|---|
-| 0 | Trả về `null` |
-| 1 | Trả về đối tượng đó |
-| Từ 2 trở lên | Ném `TooManyResultsException` |
+| 0 | Returns `null` |
+| 1 | Returns that object |
+| 2 or more | Throws `TooManyResultsException` |
 
-Có thể hình dung bằng mã giả:
+You can picture this in pseudocode:
 
 ```java
 List<User> results = selectList(statementId, parameter);
@@ -35,27 +35,27 @@ if (results.size() > 1) {
 return null;
 ```
 
-Đây là mô hình giải thích hành vi, không phải mã để sao chép vào service. Nó cho thấy `selectOne` không mặc nhiên lấy dòng đầu tiên và bỏ các dòng còn lại.
+This is a behavioral explanation model, not code to copy into a service. It illustrates that `selectOne` does not silently pick the first row and discard the rest.
 
-Mapper sau thường sử dụng đường thực thi một kết quả:
+A mapper like the following typically uses the single-result execution path:
 
 ```java
 User findByEmail(@Param("email") String email);
 ```
 
-Nếu SQL trả hai đối tượng `User`, việc kiểu trả về là `User` không giúp MyBatis tự chọn một đối tượng.
+If SQL returns two `User` objects, having `User` as the return type does not make MyBatis automatically choose one object.
 
-`Optional<User>` cũng không chuyển truy vấn thành lấy phần tử đầu tiên. Nó biểu diễn khả năng không có kết quả ở phía API Java; trường hợp có nhiều kết quả vẫn vi phạm hợp đồng một kết quả.
+`Optional<User>` does not turn the query into taking the first element either. It represents the possibility of zero results at the Java API level; having multiple results still violates the single-result contract.
 
-### “Một bản ghi” cần hiểu ở tầng ánh xạ
+### "One record" must be understood at the mapping layer
 
-Với ánh xạ phẳng bằng `resultType`, mỗi dòng SQL thường tạo một đối tượng kết quả. Khi đó hai dòng thường tương ứng hai kết quả.
+With flat mapping via `resultType`, each SQL row typically produces one result object. In that case, two rows usually mean two results.
 
-Với `resultMap` có nested result mapping cho quan hệ một nhiều, nhiều dòng join có thể được gom thành một đối tượng gốc cùng collection con. Vì vậy, số trong thông báo lỗi là số kết quả cấp cao nhất mà `selectOne` nhận được, không phải luôn là số dòng vật lý của JDBC result set.
+With a `resultMap` using nested result mapping for a one-to-many relationship, multiple joined rows can be folded into a single root object with its child collection. Thus, the count in the error message is the number of top-level mapped results `selectOne` received, not always the physical row count of the JDBC result set.
 
-Phân biệt này đặc biệt quan trọng khi một người dùng có nhiều vai trò hoặc một đơn hàng có nhiều dòng hàng.
+This distinction matters especially when one user has many roles or one order has many line items.
 
-## 2. Tái hiện lỗi từ một truy vấn theo email
+## 2. Reproducing the error from an email lookup query
 
 Mapper:
 
@@ -83,22 +83,22 @@ XML:
 </mapper>
 ```
 
-Dữ liệu:
+Data:
 
 | id | tenant_id | normalized_email |
 |---:|---:|---|
 | 101 | 7 | learner@example.test |
 | 202 | 8 | learner@example.test |
 
-Lời gọi:
+Call:
 
 ```java
 User user = mapper.findByEmail("learner@example.test");
 ```
 
-SQL tìm được hai người dùng ở hai tenant khác nhau. Nếu quy tắc nghiệp vụ là email chỉ duy nhất **trong từng tenant**, truy vấn thiếu một phần của khóa nghiệp vụ.
+The SQL finds two users in two different tenants. If the business rule is that email is unique only **within each tenant**, the query is missing part of the business key.
 
-Mapper sửa lại:
+Revised mapper:
 
 ```java
 User findActiveByEmail(
@@ -106,7 +106,7 @@ User findActiveByEmail(
         @Param("email") String normalizedEmail);
 ```
 
-XML tương ứng:
+Corresponding XML:
 
 ```xml
 <select id="findActiveByEmail" resultType="example.domain.User">
@@ -120,40 +120,40 @@ XML tương ứng:
 </select>
 ```
 
-Việc bổ sung tenant và trạng thái xóa chỉ đúng nếu đó là phạm vi duy nhất mà nghiệp vụ quy định. Nếu vẫn có hai tài khoản chưa xóa dùng cùng email trong cùng tenant, cần xử lý dữ liệu và ràng buộc, không tiếp tục thêm điều kiện tùy ý chỉ để truy vấn còn một dòng.
+Adding tenant and deletion status is only right if that defines the uniqueness scope specified by the business domain. If two non-deleted accounts still share an email in the same tenant, fix the data and constraints instead of piling on arbitrary filters just to leave one row.
 
-## 3. Bắt đầu bằng hợp đồng số lượng kết quả
+## 3. Start with the result-cardinality contract
 
-Trước khi sửa SQL, cần xác định yêu cầu của phương thức:
+Before editing SQL, establish what the method requires:
 
-| Hợp đồng nghiệp vụ | Hình dạng API phù hợp | Việc cần bảo đảm |
+| Business contract | Suitable API shape | What must be guaranteed |
 |---|---|---|
-| Có tối đa một thực thể theo khóa | `User` hoặc `Optional<User>` | Khóa và điều kiện truy vấn phải xác định duy nhất |
-| Bắt buộc có đúng một thực thể | Một đối tượng và xử lý rõ trường hợp không tồn tại | MyBatis cho phép 0 kết quả, nên tầng ứng dụng phải bổ sung quy tắc bắt buộc |
-| Có nhiều thực thể phù hợp | `List<User>` hoặc API nhiều kết quả thích hợp | Mã gọi xử lý toàn bộ tập kết quả |
-| Cần một thực thể được ưu tiên | Một đối tượng | SQL phải định nghĩa thứ tự chọn và giới hạn một cách có chủ đích |
-| Chỉ cần biết có tồn tại hay không | Giá trị boolean hoặc số lượng theo SQL phù hợp | Không tải một danh sách thực thể chỉ để kiểm tra tồn tại |
+| At most one entity by key | `User` or `Optional<User>` | Key and query predicates must uniquely identify it |
+| Exactly one entity required | Single object plus explicit missing-entity handling | MyBatis allows 0 results, so the application layer must enforce the requirement |
+| Multiple matching entities possible | `List<User>` or appropriate multi-result API | Caller processes the entire result set |
+| One prioritized entity wanted | Single object | SQL must define deterministic ordering and limiting intentionally |
+| Only existence needs checking | Boolean or count via appropriate SQL | Do not load a list of entities just to check existence |
 
-Không đổi từ `User` sang `List<User>` chỉ để làm exception biến mất nếu nghiệp vụ vẫn yêu cầu duy nhất. Ngược lại, không ép một tìm kiếm tự nhiên có nhiều kết quả vào API một đối tượng.
+Do not change `User` to `List<User>` merely to make the exception vanish if business rules still require uniqueness. Conversely, do not force an inherently multi-result search into a single-object API.
 
-Một `Map<String, Object>` biểu diễn các cột của một dòng cũng không tự biến phương thức thành API nhiều dòng. Trong mapper, cơ chế trả map được đánh chỉ mục bằng `@MapKey` là một trường hợp khác, cần được thiết kế theo hợp đồng nhiều kết quả riêng.
+A `Map<String, Object>` representing one row's columns does not turn a method into a multi-row API either. In mappers, returning an indexed map via `@MapKey` is a different case designed under its own multi-result contract.
 
-## 4. Nhóm nguyên nhân thứ nhất: thiếu hoặc sai điều kiện lọc
+## 4. First cause group: missing or wrong filter predicates
 
-### 4.1 Thiếu thành phần của khóa nghiệp vụ
+### 4.1 Missing part of the business key
 
-Các trường hợp thường gặp:
+Common situations:
 
-- Tìm theo `username` nhưng quy tắc duy nhất là `(tenant_id, username)`.
-- Tìm theo mã sản phẩm nhưng cần thêm mã cửa hàng.
-- Tìm theo số phiên bản nhưng cần thêm ID thực thể.
-- Tìm theo email nhưng chưa thống nhất chính sách chuẩn hóa và so sánh.
+- Looking up by `username` when the uniqueness rule is `(tenant_id, username)`.
+- Looking up by product code when store ID is also required.
+- Looking up by version number when entity ID is also required.
+- Looking up by email without aligning normalization and comparison rules.
 
-Cần so sánh câu SQL với định nghĩa khóa nghiệp vụ, không chỉ với tên phương thức. Một tên như `findUniqueUser` không tạo ra tính duy nhất cho dữ liệu.
+Compare the SQL against the business key definition, not merely against the method name. A name like `findUniqueUser` does not make data unique.
 
-### 4.2 Điều kiện SQL động bị bỏ đi
+### 4.2 Dynamic SQL predicate dropped
 
-Ví dụ nguy hiểm đối với API kỳ vọng một tài khoản:
+Dangerous example for an API expecting a single account:
 
 ```xml
 <select id="findActiveByEmail" resultType="example.domain.User">
@@ -169,9 +169,9 @@ Ví dụ nguy hiểm đối với API kỳ vọng một tài khoản:
 </select>
 ```
 
-Khi `email` rỗng, SQL trở thành tìm mọi tài khoản đang hoạt động trong tenant. Nếu mapper trả một `User`, lỗi nhiều kết quả là hệ quả tự nhiên.
+When `email` is blank, the SQL becomes a query for all active accounts in the tenant. Since the mapper returns one `User`, a multiple-results error naturally follows.
 
-Nếu email là điều kiện bắt buộc của phép tra cứu, nên kiểm tra đầu vào trước khi gọi mapper và để điều kiện luôn hiện diện:
+If email is a mandatory lookup predicate, validate input before calling the mapper and keep the predicate unconditional:
 
 ```java
 if (normalizedEmail == null || normalizedEmail.isBlank()) {
@@ -187,11 +187,11 @@ WHERE tenant_id = #{tenantId}
   AND deleted_at IS NULL
 ```
 
-Nếu cần một màn hình tìm kiếm với các bộ lọc tùy chọn, tạo API tìm kiếm nhiều kết quả riêng. Một statement vừa dùng để tra cứu duy nhất, vừa dùng để tìm kiếm mở rộng thường dễ tạo ra sự mơ hồ về hợp đồng.
+If you need a search screen with optional filters, create a separate multi-result search API. Using one statement for both unique lookup and open-ended search easily blurs the contract.
 
-### 4.3 Thiếu dấu ngoặc khi kết hợp AND và OR
+### 4.3 Missing parentheses when mixing AND and OR
 
-SQL sau có thể mở rộng phạm vi ngoài dự kiến:
+The following SQL can widen scope unexpectedly:
 
 ```sql
 WHERE tenant_id = ?
@@ -199,22 +199,22 @@ WHERE tenant_id = ?
    OR normalized_email = ?
 ```
 
-Do thứ tự ưu tiên của toán tử, điều kiện email không bị giới hạn bởi `tenant_id` như người viết có thể mong muốn.
+Due to operator precedence, the email condition is not scoped by `tenant_id` as the author may have intended.
 
-Nếu ý định là tìm trong cùng tenant:
+If the intent is to search within the same tenant:
 
 ```sql
 WHERE tenant_id = ?
   AND (username = ? OR normalized_email = ?)
 ```
 
-Tuy vậy, ngay cả câu đã thêm ngoặc vẫn có thể tìm hai người: một người khớp username và người khác khớp email. Cần xác định cách xử lý tình huống này trong nghiệp vụ thay vì mặc định rằng `OR` vẫn duy trì tính duy nhất.
+Even with parentheses added, the query can still match two people: one matching username and another matching email. Define how the business handles that case rather than assuming `OR` preserves uniqueness.
 
-## 5. Nhóm nguyên nhân thứ hai: dữ liệu không còn duy nhất
+## 5. Second cause group: data is no longer unique
 
-Có những truy vấn đã có đầy đủ điều kiện nhưng dữ liệu vi phạm quy tắc nghiệp vụ.
+Some queries already have complete predicates yet data violates business rules.
 
-Ví dụ kiểm tra các email chưa xóa bị trùng trong một tenant:
+Example check for duplicate active emails within a tenant:
 
 ```sql
 SELECT tenant_id,
@@ -226,40 +226,40 @@ GROUP BY tenant_id, normalized_email
 HAVING COUNT(*) > 1;
 ```
 
-Truy vấn này phục vụ chẩn đoán dữ liệu. Nó không quyết định bản ghi nào nên giữ lại. Việc hợp nhất hoặc loại bỏ bản ghi cần xét các quan hệ tham chiếu, lịch sử nghiệp vụ và quy tắc sở hữu dữ liệu.
+This query serves data diagnosis. It does not decide which record to keep. Merging or removing records requires examining foreign-key references, business history, and data ownership rules.
 
-### Tại sao kiểm tra trước khi insert vẫn có thể bị trùng?
+### Why checking before insert can still produce duplicates
 
-Một quy trình có dạng:
+A flow like this:
 
 ```text
-Request A: chưa có email này
-Request B: chưa có email này
+Request A: email does not exist yet
+Request B: email does not exist yet
 Request A: insert
 Request B: insert
 ```
 
-Nếu database không có ràng buộc phù hợp, cả hai request có thể tạo dữ liệu thành công. Kiểm tra ở service giúp thông báo sớm nhưng không thay thế ràng buộc duy nhất khi có cạnh tranh đồng thời.
+Without a matching database constraint, both requests can insert successfully. Service-level checks provide early user feedback, yet they do not replace a uniqueness constraint under concurrent requests.
 
-Sau khi xử lý dữ liệu hiện có, bổ sung ràng buộc đúng với phạm vi nghiệp vụ. Ví dụ, nếu email phải duy nhất trong tenant cho toàn bộ lịch sử, có thể thiết kế unique constraint trên `(tenant_id, normalized_email)`.
+After cleaning up existing data, add a constraint matching the business scope. For example, if email must be unique within a tenant across all history, design a unique constraint on `(tenant_id, normalized_email)`.
 
-Nếu email chỉ cần duy nhất đối với các tài khoản chưa xóa, PostgreSQL hỗ trợ partial unique index như sau:
+If email only needs to be unique among non-deleted accounts, PostgreSQL supports a partial unique index like this:
 
 ```sql
--- Ví dụ dành cho PostgreSQL.
--- tenant_id và normalized_email được thiết kế NOT NULL.
+-- PostgreSQL example.
+-- tenant_id and normalized_email are designed as NOT NULL.
 CREATE UNIQUE INDEX uq_app_user_active_email
     ON app_user (tenant_id, normalized_email)
     WHERE deleted_at IS NULL;
 ```
 
-Cú pháp và khả năng biểu diễn điều kiện duy nhất phụ thuộc hệ quản trị. Không chép nguyên partial index này sang mọi database.
+Syntax and conditional-uniqueness capabilities depend on the database engine. Do not copy this partial index verbatim to every database.
 
-Cũng cần định nghĩa rõ cách chuẩn hóa email và cách database so sánh chuỗi. Một unique constraint trên giá trị gốc có thể không tương ứng với phép tra cứu dùng hàm chuẩn hóa hoặc collation khác. Tính duy nhất ở database phải khớp với ý nghĩa mà mapper đang sử dụng.
+Also define clearly how emails are normalized and how the database compares strings. A unique constraint on raw values may not match a lookup using a normalization function or a different collation. Database uniqueness must align with the semantics the mapper uses.
 
-## 6. Nhóm nguyên nhân thứ ba: join làm nhân dòng
+## 6. Third cause group: joins multiplying rows
 
-Một tài khoản có nhiều vai trò. Câu SQL sau có thể trả nhiều dòng dù `u.id` là khóa chính:
+One account has many roles. The SQL below can return multiple rows even though `u.id` is a primary key:
 
 ```sql
 SELECT u.id,
@@ -271,18 +271,18 @@ JOIN app_role r ON r.id = ur.role_id
 WHERE u.id = ?;
 ```
 
-Dữ liệu trả về:
+Returned data:
 
 | id | display_name | role_name |
 |---:|---|---|
 | 101 | Linh | READER |
 | 101 | Linh | EDITOR |
 
-Khóa chính của bảng `app_user` chỉ bảo đảm một dòng người dùng trong bảng đó. Nó không bảo đảm kết quả join chỉ có một dòng.
+The primary key on `app_user` only guarantees one user row in that table. It does not guarantee a joined result has only one row.
 
-### 6.1 Nếu chỉ cần người dùng và một điều kiện tồn tại
+### 6.1 If you only need the user and an existence condition
 
-Giả sử mục tiêu là lấy người dùng nếu họ có ít nhất một vai trò đang hoạt động. Thay vì join để đưa mỗi vai trò thành một dòng kết quả, có thể dùng `EXISTS`:
+Suppose the goal is to fetch a user if they have at least one active role. Instead of joining and turning each role into a result row, use `EXISTS`:
 
 ```xml
 <select id="findUserWithActiveRole" resultType="example.domain.User">
@@ -300,13 +300,13 @@ Giả sử mục tiêu là lấy người dùng nếu họ có ít nhất một 
 </select>
 ```
 
-Ví dụ giả định database dùng kiểu boolean phù hợp với `TRUE`. Điều kiện tồn tại không đưa các dòng vai trò vào tập kết quả cấp ngoài. Với `u.id` duy nhất, truy vấn ngoài trả tối đa một dòng người dùng.
+This example assumes the database uses a boolean type compatible with `TRUE`. The existence predicate does not bring role rows into the outer result set. With `u.id` unique, the outer query returns at most one user row.
 
-`DISTINCT` cũng có thể loại các dòng hoàn toàn trùng nhau trong phép chiếu phù hợp, nhưng phải hiểu dữ liệu đang chọn. Nếu vẫn chọn `role_name`, hai dòng ở ví dụ không giống nhau và không bị gộp bởi `DISTINCT`.
+`DISTINCT` can also collapse completely identical rows under an appropriate projection, yet you must examine what columns are selected. If `role_name` stays in the projection, the two rows in the example are not identical and will not be collapsed by `DISTINCT`.
 
-### 6.2 Nếu cần người dùng cùng danh sách vai trò
+### 6.2 If you need the user along with the list of roles
 
-Lúc này nhiều dòng SQL là cần thiết để mô tả một đối tượng gốc có nhiều đối tượng con. Sử dụng `resultMap` tương ứng:
+Here multiple SQL rows are needed to represent one root object with multiple child objects. Use an appropriate `resultMap`:
 
 ```xml
 <resultMap id="userWithRolesMap" type="example.domain.User">
@@ -333,25 +333,25 @@ Lúc này nhiều dòng SQL là cần thiết để mô tả một đối tượ
 </select>
 ```
 
-Ví dụ giả định `User` có thuộc tính `id`, `displayName`, `roles` và `Role` có `id`, `name`, cùng cơ chế khởi tạo và truy cập thuộc tính tương thích với cấu hình MyBatis.
+This example assumes `User` has properties `id`, `displayName`, `roles`, and `Role` has `id`, `name`, with instantiation and property-access mechanisms compatible with your MyBatis setup.
 
-`user_id` nhận diện đối tượng gốc; `role_id` nhận diện phần tử con. Các dòng cùng người dùng có thể được gom vào một `User` với nhiều vai trò.
+`user_id` identifies the root object; `role_id` identifies each child item. Rows sharing the same user can then be folded into a single `User` with multiple roles.
 
-Không đưa `role_id` vào nhóm `<id>` của đối tượng `User` để phân biệt từng dòng join. Nếu khóa nhận diện đối tượng gốc thay đổi theo vai trò, MyBatis có thể tạo nhiều đối tượng gốc và `selectOne` vẫn thất bại.
+Do not include `role_id` in the `<id>` group of the `User` object just to differentiate join rows. If the root object's identity key changes per role, MyBatis may construct multiple root objects and `selectOne` will still fail.
 
-Ngược lại, không tùy tiện làm khóa ánh xạ giống nhau để ép các thực thể khác nhau thành một đối tượng. `resultMap` phải mô tả đúng danh tính dữ liệu, không phải công cụ che giấu dữ liệu trùng.
+Conversely, do not arbitrarily force mapping keys to match so different entities collapse into one object. A `resultMap` must represent true data identity, not serve as a tool to hide duplicate data.
 
-## 7. Nhóm nguyên nhân thứ tư: scalar query vẫn trả nhiều dòng
+## 7. Fourth cause group: scalar queries still returning multiple rows
 
-Một kiểu trả về số không tự bảo đảm SQL chỉ có một dòng.
+A numeric return type does not guarantee SQL yields only one row.
 
-Ví dụ mapper kỳ vọng một số:
+Example mapper expecting a single number:
 
 ```java
 long countActiveUsers();
 ```
 
-SQL sau lại trả một dòng cho mỗi tenant:
+Yet the SQL returns one row per tenant:
 
 ```sql
 SELECT COUNT(*)
@@ -360,9 +360,9 @@ WHERE deleted_at IS NULL
 GROUP BY tenant_id;
 ```
 
-Nếu có nhiều tenant, MyBatis nhận nhiều kết quả số và có thể ném `TooManyResultsException`.
+If there are multiple tenants, MyBatis receives multiple numeric results and can throw `TooManyResultsException`.
 
-Nếu muốn tổng số người dùng, bỏ `GROUP BY` khi điều đó đúng với yêu cầu:
+If you want the total user count, remove `GROUP BY` when that matches the requirement:
 
 ```sql
 SELECT COUNT(*)
@@ -370,7 +370,7 @@ FROM app_user
 WHERE deleted_at IS NULL;
 ```
 
-Nếu muốn thống kê theo tenant, mapper phải trả danh sách các đối tượng chứa `tenantId` và `userCount`:
+If you want per-tenant statistics, the mapper must return a list of objects containing `tenantId` and `userCount`:
 
 ```sql
 SELECT tenant_id AS tenantId,
@@ -380,15 +380,15 @@ WHERE deleted_at IS NULL
 GROUP BY tenant_id;
 ```
 
-Các câu `UNION ALL` hoặc subquery được tổ chức không đúng cũng có thể làm một truy vấn tưởng như trả scalar thực tế trả nhiều dòng. Luôn chạy và quan sát hình dạng kết quả SQL, không chỉ nhìn kiểu Java.
+Improperly structured `UNION ALL` statements or subqueries can also cause an ostensibly scalar query to return multiple rows. Always execute and inspect the SQL result shape, not just the Java return type.
 
-## 8. Khi nào được phép giới hạn một dòng?
+## 8. When is limiting to one row permitted?
 
-Nếu hợp đồng là “tìm đúng thực thể theo khóa duy nhất”, thêm `LIMIT 1` chỉ làm mất dấu hiệu dữ liệu trùng hoặc điều kiện thiếu. Nó có thể trả một tài khoản bất kỳ mà mã gọi vẫn hiểu là tài khoản duy nhất.
+If the contract is "find the exact entity by unique key", adding `LIMIT 1` merely erases evidence of duplicate data or missing predicates. It can return an arbitrary account while the caller treats it as the unique account.
 
-Nếu hợp đồng thực sự là “lấy sự kiện mới nhất”, giới hạn một dòng là một phần của yêu cầu. Khi đó phải định nghĩa thứ tự chọn rõ ràng.
+If the contract truly is "get the latest event", limiting to one row is part of the requirement. In that case, a deterministic sort order must be defined.
 
-Ví dụ PostgreSQL hoặc MySQL:
+PostgreSQL or MySQL example:
 
 ```sql
 SELECT id, user_id, created_at, event_type
@@ -398,68 +398,68 @@ ORDER BY created_at DESC, id DESC
 LIMIT 1;
 ```
 
-`id DESC` xử lý trường hợp nhiều sự kiện có cùng thời điểm tạo. Nếu `id` là khóa duy nhất, tổ hợp thứ tự này xác định được một dòng ưu tiên trong trạng thái dữ liệu hiện tại.
+`id DESC` breaks ties when multiple events share the same creation timestamp. If `id` is a unique key, this ordering combination deterministically picks a prioritized row in the current data state.
 
-Tên mapper nên thể hiện ý định:
+The mapper name should reflect that intent:
 
 ```java
 UserEvent findLatestEvent(@Param("userId") long userId);
 ```
 
-Cú pháp giới hạn phụ thuộc database, chẳng hạn `TOP` hoặc `FETCH FIRST` ở các hệ khác. Điều cần giữ nhất quán là hợp đồng chọn một phần tử theo thứ tự, không phải giả định tập dữ liệu vốn duy nhất.
+Limiting syntax depends on the database, such as `TOP` or `FETCH FIRST` in other systems. What must stay consistent is the contract of picking one element by ordering, not pretending the underlying dataset is unique.
 
-Nếu cần lấy mới nhất theo từng người dùng, kết quả vẫn có thể gồm nhiều người dùng. Đó là bài toán “một dòng cho mỗi nhóm”, không phải một dòng cho toàn bộ truy vấn.
+If you need the latest event per user, the result can still contain multiple users. That is a "one row per group" problem, not one row for the whole query.
 
-## 9. Quy trình chẩn đoán từ exception đến nguyên nhân
+## 9. Diagnostic workflow from exception to cause
 
-### Bước 1: Xác định đường gọi một kết quả
+### Step 1: Identify the single-result call path
 
-Tìm statement ID và phương thức mapper gây lỗi. Kiểm tra kiểu trả về là đối tượng đơn, `Optional`, scalar hay lời gọi trực tiếp `SqlSession.selectOne`.
+Locate the statement ID and mapper method causing the error. Check whether the return type is a single object, `Optional`, scalar, or a direct `SqlSession.selectOne` call.
 
-Trong Spring Boot, exception có thể được bọc bởi tầng tích hợp MyBatis Spring. Tìm `TooManyResultsException` trong chuỗi nguyên nhân, thay vì chỉ đọc tên exception ngoài cùng.
+In Spring Boot, the exception may be wrapped by the MyBatis Spring integration layer. Look for `TooManyResultsException` in the cause chain rather than reading only the outermost exception name.
 
-### Bước 2: Lấy đúng SQL và đúng tham số của lần lỗi
+### Step 2: Capture the exact SQL and parameters of the failing call
 
-Đối chiếu SQL sau khi áp dụng điều kiện động, tham số đã bind, tenant, schema và datasource thực tế. Cùng một mapper có thể tạo SQL khác nhau khi bộ lọc rỗng hoặc khi một nhánh `choose` được chọn.
+Inspect the SQL after dynamic conditions, bound parameters, tenant, schema, and active datasource. The same mapper can generate different SQL when a filter is empty or when a `choose` branch runs.
 
-Khi kiểm tra thủ công, dùng cùng phạm vi dữ liệu và điều kiện giao dịch có liên quan. Một câu truy vấn chạy trên database khác, tenant khác hoặc sau khi dữ liệu đã thay đổi không chứng minh lần gọi trước chỉ có một kết quả.
+When testing manually, use the same data scope and relevant transaction conditions. A query run against a different database, different tenant, or after data changed does not prove the prior call had only one result.
 
-Chỉ thu thập những tham số cần thiết cho chẩn đoán theo cách ghi log của ứng dụng; tránh biến việc điều tra một lỗi số lượng kết quả thành việc ghi toàn bộ dữ liệu cá nhân.
+Collect only the parameters necessary for diagnosis in accordance with the application's logging practices; avoid turning a result-count investigation into logging full personal data.
 
-### Bước 3: So sánh dòng SQL với đối tượng được ánh xạ
+### Step 3: Compare SQL rows with mapped objects
 
-Nếu SQL phẳng trả hai dòng có hai ID thực thể khác nhau, kiểm tra điều kiện lọc và tính duy nhất.
+If flat SQL returns two rows with two different entity IDs, inspect filter predicates and uniqueness.
 
-Nếu SQL join trả nhiều dòng cùng ID gốc, xác định liệu chúng có phải các phần tử con hợp lệ và `resultMap` có mô tả đúng cấu trúc đó hay không.
+If joined SQL returns multiple rows with the same root ID, determine whether they are valid child elements and whether `resultMap` models that structure accurately.
 
-Nếu SQL trả nhiều scalar, kiểm tra `GROUP BY`, `UNION` và các nhánh tổng hợp.
+If SQL returns multiple scalars, inspect `GROUP BY`, `UNION`, and aggregation branches.
 
-### Bước 4: Chọn cách sửa theo hợp đồng
+### Step 4: Pick the fix according to the contract
 
 ```mermaid
 flowchart TD
-    A[Truy vấn tạo nhiều kết quả] --> B{Nghiệp vụ cho phép nhiều?}
-    B -->|Có| C[Thiết kế API nhiều kết quả]
-    B -->|Không| D{Cần chọn theo thứ tự ưu tiên?}
-    D -->|Có| E[ORDER BY xác định và giới hạn phù hợp]
-    D -->|Không| F[Kiểm tra khóa, điều kiện và dữ liệu duy nhất]
-    F --> G{Nhiều dòng do quan hệ một nhiều?}
-    G -->|Có| H[Sửa SQL hoặc resultMap theo cấu trúc mong muốn]
-    G -->|Không| I[Sửa dữ liệu và ràng buộc nghiệp vụ]
+    A[Query produces multiple results] --> B{Does business allow multiple?}
+    B -->|Yes| C[Design multi-result API]
+    B -->|No| D{Need selection by priority order?}
+    D -->|Yes| E[Deterministic ORDER BY and appropriate limit]
+    D -->|No| F[Check keys, predicates, and unique data]
+    F --> G{Multiple rows from one-to-many?}
+    G -->|Yes| H[Fix SQL or resultMap to match intended structure]
+    G -->|No| I[Fix data and business constraints]
 ```
 
-### Bước 5: Kiểm thử trường hợp 0, 1 và nhiều kết quả
+### Step 5: Test 0, 1, and multiple result cases
 
-Không chỉ kiểm tra dữ liệu “đẹp” có đúng một bản ghi. Các trường hợp biên giúp xác nhận hợp đồng:
+Do not test only the "happy path" with exactly one record. Edge cases confirm the contract:
 
-- Không tìm thấy: trả `null`, `Optional.empty()` hoặc lỗi nghiệp vụ theo thiết kế.
-- Có đúng một thực thể phù hợp: trả đúng thực thể trong đúng tenant.
-- Có nhiều thực thể khi đáng lẽ phải duy nhất: phát hiện lỗi hoặc bị ràng buộc database ngăn từ bước ghi.
-- Có nhiều dòng con hợp lệ: vẫn tạo đúng một đối tượng gốc và đủ phần tử collection.
+- Not found: returns `null`, `Optional.empty()`, or business error per design.
+- Exactly one matching entity: returns the right entity in the right tenant.
+- Multiple entities when uniqueness was expected: surfaces an error or is prevented at write time by database constraints.
+- Multiple valid child rows: still builds one root object with all collection elements.
 
-## 10. Ví dụ kiểm thử hồi quy bằng mapper thật
+## 10. Regression test example using a real mapper
 
-Ví dụ dưới đây dùng MyBatis Spring Boot Test, JUnit 5 và H2 trong database kiểm thử riêng. Mapper chỉ trả ID để tập trung vào số lượng kết quả, không phụ thuộc lớp domain.
+The example below uses MyBatis Spring Boot Test, JUnit 5, and H2 in an isolated test database. The mapper returns only IDs to focus on result count without depending on domain classes.
 
 ```java
 package example.persistence;
@@ -481,7 +481,7 @@ public interface UserLookupMapper {
 }
 ```
 
-Kiểm thử tạo dữ liệu có chủ đích bao gồm trường hợp trùng trong cùng tenant:
+The test intentionally inserts data including a duplicate within the same tenant:
 
 ```java
 package example.persistence;
@@ -554,26 +554,26 @@ class UserLookupMapperTest {
 }
 ```
 
-Ví dụ giả định database kiểm thử sạch và mapper nằm trong vùng quét của cấu hình ứng dụng. Nếu dự án đã dùng migration để tạo schema, chuẩn bị fixture theo cơ chế đó thay vì tạo lại bảng cùng tên.
+This example assumes a clean test database and that the mapper falls within the application's scan scope. If the project already uses migrations to build the schema, prepare fixtures via that mechanism instead of recreating tables with the same name.
 
-Việc duyệt chuỗi nguyên nhân giúp kiểm tra được `TooManyResultsException` dù tầng Spring đã bọc exception. Chỉ kiểm tra một `RuntimeException` bất kỳ là chưa đủ: một lỗi cú pháp SQL cũng có thể làm kiểm thử đó vượt qua nếu không kiểm tra nguyên nhân.
+Traversing the cause chain verifies `TooManyResultsException` even when Spring wraps the exception. Simply catching any `RuntimeException` is insufficient: an SQL syntax error could also pass that check if the cause is not verified.
 
-Fixture cố tình không có unique constraint để minh họa chẩn đoán dữ liệu cũ. Khi schema chính thức đã có ràng buộc duy nhất, nên kiểm thử thêm rằng thao tác ghi trùng bị database từ chối. Không gỡ ràng buộc trong schema sản phẩm để giữ một kiểm thử tái hiện exception này.
+The fixture intentionally omits a unique constraint to illustrate diagnosing legacy duplicate data. Once the production schema has a uniqueness constraint, also test that duplicate writes are rejected by the database. Do not drop production constraints just to keep a test reproducing this exception.
 
-Mock một mapper rồi cấu hình nó trả về một `User` sẽ không kiểm tra được hành vi `selectOne`, SQL hay `resultMap`. Với lỗi này, cần ít nhất một kiểm thử đi qua mapper và MyBatis thật.
+Mocking a mapper and configuring it to return a `User` will not test `selectOne`, SQL, or `resultMap`. For this error, at least one test must run through a real mapper and MyBatis.
 
-## 11. Những cách xử lý dễ che giấu lỗi
+## 11. Approaches that easily mask the bug
 
-| Cách xử lý | Vấn đề bị che giấu | Cách sửa theo nguyên nhân |
+| Workaround | Hidden problem | Cause-based fix |
 |---|---|---|
-| Thêm `LIMIT 1` vào truy vấn theo khóa | Dữ liệu trùng hoặc điều kiện thiếu | Sửa khóa, điều kiện và ràng buộc |
-| Đổi mapper thành `List` rồi lấy phần tử đầu | Hợp đồng duy nhất không còn được kiểm tra | Chỉ trả danh sách nếu nghiệp vụ cho phép nhiều |
-| Bắt exception rồi trả `null` | Nhầm dữ liệu không nhất quán với không tìm thấy | Giữ lỗi và xử lý nguyên nhân dữ liệu hoặc SQL |
-| Thêm `DISTINCT` bất kỳ | Có thể làm mất dấu hiệu join sai; có thể không giảm dòng | Xác định phép chiếu và quan hệ trước khi sửa SQL |
-| Xóa cache như cách sửa chính | Không thay đổi hợp đồng hoặc tính duy nhất | Kiểm tra SQL, dữ liệu và ánh xạ ở đúng phạm vi |
-| Sửa `<id>` để mọi dòng cùng khóa | Gộp nhầm các thực thể khác nhau | Ánh xạ đúng danh tính thực thể gốc và con |
-| Tăng timeout hoặc đổi connection pool | Không liên quan đến số kết quả được ánh xạ | Theo dõi nguyên nhân `TooManyResultsException` |
+| Adding `LIMIT 1` to a key lookup | Duplicate data or missing predicate | Fix keys, predicates, and constraints |
+| Switching mapper to `List` and taking first element | Uniqueness contract is no longer checked | Return a list only if business allows multiples |
+| Catching exception and returning `null` | Confuses inconsistent data with not found | Keep the error and fix data or SQL |
+| Adding `DISTINCT` indiscriminately | Can hide broken joins; may not reduce rows | Check projections and relations before editing SQL |
+| Clearing cache as main fix | Does not alter contract or uniqueness | Inspect SQL, data, and mapping in proper scope |
+| Changing `<id>` so all rows share key | Merges distinct entities wrongly | Map root and child identities accurately |
+| Increasing timeout or changing pool | Unrelated to mapped result count | Trace the cause of `TooManyResultsException` |
 
-`selectOne` không phải một ràng buộc duy nhất ở database, cũng không phải một phép tối ưu chỉ tải một dòng. Nếu SQL sai điều kiện và trả tập dữ liệu lớn, lỗi chỉ xuất hiện sau quá trình tạo danh sách kết quả ở đường thực thi tương ứng. Sửa điều kiện càng sớm càng giúp cả tính đúng đắn lẫn chi phí truy vấn.
+`selectOne` is neither a database uniqueness constraint nor an optimization that loads only one row. If SQL lacks predicates and returns a large dataset, the error surfaces only after building the result list in the corresponding execution path. Fixing predicates early improves both correctness and query cost.
 
-Khi gặp `TooManyResultsException`, hãy xác định rõ **vì sao lời gọi được phép kỳ vọng một kết quả**. Nếu câu trả lời là một khóa nghiệp vụ, kiểm tra khóa đó trong SQL và schema. Nếu câu trả lời là cần chọn bản ghi ưu tiên, thể hiện quy tắc trong SQL. Nếu nhiều dòng chỉ biểu diễn các phần tử con của cùng một thực thể, thiết kế `resultMap` để ánh xạ đúng cấu trúc đó.
+When facing `TooManyResultsException`, clearly determine **why the call is entitled to expect one result**. If the answer is a business key, verify that key in SQL and schema. If the answer is choosing a prioritized record, express that rule in SQL. If multiple rows merely represent child elements of one entity, design `resultMap` to map that structure cleanly.

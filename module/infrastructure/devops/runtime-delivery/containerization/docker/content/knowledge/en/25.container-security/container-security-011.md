@@ -1,8 +1,8 @@
-# Kiểm tra quyền thực tế của tiến trình thay vì chỉ dựa vào Dockerfile
+# Verifying Actual Process Privileges Instead of Relying Only on the Dockerfile
 
-## 1. Vì sao `USER app` trong Dockerfile chưa đủ chứng minh container an toàn?
+## 1. Why Is `USER app` in a Dockerfile Insufficient Proof That a Container Is Safe?
 
-Một Dockerfile có thể kết thúc bằng:
+A Dockerfile may end with:
 
 ```dockerfile
 FROM alpine:3.21
@@ -11,104 +11,104 @@ USER app
 CMD ["sleep", "3600"]
 ```
 
-Nhiều người nhìn `USER app` rồi kết luận: “Container không chạy root, đã đủ an toàn”. Đây mới là **dự định mặc định của image**, không phải bằng chứng đầy đủ về quyền của **tiến trình thực sự chạy**. Khi tạo container, runtime/Compose có thể ghi đè user, bổ sung Linux capabilities, mở quyền thiết bị, bind mount một đường dẫn nhạy cảm hoặc cho tiến trình tương tác với Docker socket. Một tiến trình bắt đầu bằng UID không phải root cũng có thể thực thi chương trình setuid, có file capabilities, nằm trong nhóm có quyền, hoặc được áp dụng các quy tắc kernel khác với điều người viết Dockerfile tưởng tượng.
+Many people see `USER app` and conclude: “The container doesn't run as root, so it's secure enough.” That is only the **image's default intent**, not complete evidence of the privileges held by the **actually running process**. At container creation, the runtime/Compose can override the user, add Linux capabilities, expose devices, bind-mount a sensitive path, or let the process talk to the Docker socket. A process starting with a non-root UID can also execute setuid programs, trigger file capabilities, belong to privileged groups, or encounter different kernel rules than the Dockerfile author imagined.
 
-Các câu hỏi đúng cần trả lời là:
+The right questions to answer are:
 
-- **Tiến trình nào** đang xử lý request hoặc công việc? PID 1 có phải tiến trình ứng dụng hay chỉ là shell/wrapper? Worker con chạy cùng identity hay khác?
-- **Real, effective, saved, filesystem UID/GID** hiện tại là gì, có supplementary groups nào và user namespace đang ánh xạ ra sao?
-- **Linux capabilities** thực tế nằm trong `CapEff`, `CapPrm`, `CapBnd`, `CapInh`, `CapAmb` là những bit nào? Có bị thu hẹp bằng `cap_drop`?
-- `NoNewPrivs`, seccomp, AppArmor/SELinux, user namespaces/rootless có thực sự có hiệu lực không?
-- Root filesystem, bind mounts, named volumes, sockets và device nodes có cho phép **đọc/ghi/thực thi** ngoài phạm vi cần thiết không?
-- Docker daemon, Compose, orchestrator hoặc người có quyền truy cập API có thể **ghi đè** những mặc định an toàn từ image theo cách nào?
-- Đã thử hành vi **được phép** và **bị từ chối** trong môi trường lab, rồi ghi bằng chứng chưa?
+- **Which process** actually handles requests or business work? Is PID 1 the app process itself, or merely a shell/wrapper? Do child workers share the same identity or differ?
+- What are the current **real, effective, saved, and filesystem UID/GID**, what supplementary groups are held, and how does the user namespace map them?
+- Which **Linux capabilities** actually sit in `CapEff`, `CapPrm`, `CapBnd`, `CapInh`, and `CapAmb`? Were they narrowed via `cap_drop`?
+- Are `NoNewPrivs`, seccomp, AppArmor/SELinux, and user namespaces/rootless genuinely enforced?
+- Do the root filesystem, bind mounts, named volumes, sockets, and device nodes permit **reads/writes/executions** beyond required scope?
+- How could the Docker daemon, Compose, orchestrators, or API-authorized users **override** safe image defaults?
+- Have both **permitted** and **denied** behaviors been tested in a lab environment, with evidence recorded?
 
-Bài thuộc chương **Bảo mật container** của module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. Nó áp dụng kiến thức Docker Engine, image, runtime configuration, volumes, resource controls, Compose và security assurance: không chỉ khai báo controls mà còn **xác minh bằng chứng thực tế** rằng tiến trình có quyền vừa đủ cho nhiệm vụ.
+This lesson belongs to the **Container Security** chapter of module `DEVOPS_RUNTIME_DELIVERY_CONTAINERIZATION_DOCKER`. It applies Docker Engine, images, runtime configs, volumes, resource controls, Compose, and security assurance: not merely declaring controls, but **verifying live evidence** that processes hold just enough privilege for their task.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **Dockerfile image defaults**, **cấu hình Docker/Compose khi tạo container** và **credentials thực của process lúc chạy**.
-2. Đọc `id`, `/proc/<pid>/status` và các trường Linux capability/security liên quan mà không nhầm PID 1 với một shell debug.
-3. Kiểm tra `Config.User`, `HostConfig.Privileged`, `CapAdd`, `CapDrop`, `SecurityOpt`, `ReadonlyRootfs` và `Mounts` bằng `docker inspect`.
-4. Hiểu ranh giới giữa UID 0 trong container và quyền trên host khi có/không có user namespaces hoặc rootless Docker.
-5. Thiết kế runtime ít quyền: non-root user, `cap_drop: [ALL]`, `no-new-privileges`, rootfs chỉ đọc, tmpfs/volumes đúng phạm vi, network exposure tối thiểu.
-6. Thực hành với lab Alpine có PID 1 `sleep`, đọc credentials/capabilities của **đúng process** và kiểm tra filesystem read-only.
-7. Nhận diện rủi ro của `privileged`, Docker socket, host namespaces, device mounts, group membership, setuid binaries và runtime overrides.
-8. Lập bảng đối chiếu **yêu cầu quyền → cấu hình → bằng chứng runtime → negative test → quyết định pass/fail** để đưa vào CI/CD hoặc review triển khai.
+1. Distinguish **Dockerfile image defaults**, **container creation Docker/Compose settings**, and **live running process credentials**.
+2. Read `id`, `/proc/<pid>/status`, and Linux capability/security fields without confusing PID 1 with a debug shell.
+3. Inspect `Config.User`, `HostConfig.Privileged`, `CapAdd`, `CapDrop`, `SecurityOpt`, `ReadonlyRootfs`, and `Mounts` using `docker inspect`.
+4. Understand the boundary between container UID 0 and host privileges with or without user namespaces or rootless Docker.
+5. Design a low-privilege runtime: non-root user, `cap_drop: [ALL]`, `no-new-privileges`, read-only rootfs, tightly scoped tmpfs/volumes, minimal network exposure.
+6. Practice on an Alpine lab running `sleep` as PID 1, inspect credentials/capabilities of the **exact process**, and verify a read-only filesystem.
+7. Identify risks of `privileged`, the Docker socket, host namespaces, device mounts, group memberships, setuid binaries, and runtime overrides.
+8. Build a traceability matrix (**privilege requirement → configuration → runtime evidence → negative test → pass/fail decision**) for CI/CD or deployment reviews.
 
-> **An toàn:** Chỉ thực hành trên Docker host/lab được phép. Không chạy `--privileged`, gắn Docker socket, thử khai thác kernel hoặc can thiệp host security policy. Những bài kiểm tra “bị từ chối” dưới đây chỉ ghi một file test vào đường dẫn lab và đọc các metadata không nhạy cảm; không truy cập secrets của ứng dụng thật. Không có lệnh nào trong bài được thực thi trên máy chủ khi soạn tài liệu này.
+> **Safety:** Practice only on authorized Docker hosts/labs. Never run `--privileged`, mount the Docker socket, test kernel exploits, or tamper with host security policies. “Denied” tests below write only a marker file into a lab path and read non-sensitive metadata, never touching real application secrets. No commands in this lesson were executed against a live host while authoring this document.
 
-## 2. Ba lớp cần kiểm chứng: image, container và process
+## 2. Three Layers to Verify: Image, Container, and Process
 
 ```mermaid
 flowchart TD
     Dockerfile["Dockerfile / image defaults\nUSER, CMD, file owners"] --> Runtime["Docker / Compose runtime config\nuser, capabilities, seccomp,\nsecurity_opt, mounts, namespaces"]
     Runtime --> Kernel["Linux kernel enforcement\nUID/GID, capabilities, LSM,\nseccomp, namespaces, filesystem"]
-    Kernel --> Process["Process thực tế\nPID 1 + worker processes"]
-    Process --> Evidence["Bằng chứng\n/proc/PID/status, id,\ninspect, mount behavior"]
-    Evidence --> Gate{"Đạt yêu cầu least privilege?"}
-    Gate -->|Chưa| Fix["Điều chỉnh image, policy,\nCompose hoặc ứng dụng"]
-    Gate -->|Đạt| Record["Lưu evidence và giám sát drift"]
+    Kernel --> Process["Actual process\nPID 1 + worker processes"]
+    Process --> Evidence["Evidence\n/proc/PID/status, id,\ninspect, mount behavior"]
+    Evidence --> Gate{"Meets least-privilege criteria?"}
+    Gate -->|No| Fix["Adjust image, policy,\nCompose, or application"]
+    Gate -->|Yes| Record["Store evidence and monitor drift"]
 ```
 
-Ví dụ Dockerfile ghi `USER 10001` nhưng người vận hành tạo container bằng `docker run --user 0`. Trong ảnh image, `Config.User` vẫn cho biết mặc định `10001`, trong khi process được khởi động với UID 0. Nếu chỉ kiểm tra image, bạn bỏ sót override.
+For example, a Dockerfile sets `USER 10001` yet an operator launches the container with `docker run --user 0`. In the image, `Config.User` still shows default `10001`, while the live process starts as UID 0. Inspecting only the image misses the override.
 
-Ngược lại, một image mặc định root có thể được chạy với `user: "10001:10001"` trong Compose. Khi đó, kiểm tra chỉ Dockerfile có thể kết luận sai rằng process đang chạy root. Tuy nhiên, override user chưa giải quyết được các quyền khác như privileged mode, devices, capabilities hoặc bind mounts.
+Conversely, a root-default image may be launched with `user: "10001:10001"` in Compose. Checking only the Dockerfile falsely concludes the process runs as root. Yet overriding the user still leaves other vectors unchecked—such as privileged mode, devices, capabilities, or bind mounts.
 
-### 2.1. Bảng chứng cứ theo tầng
+### 2.1. Evidence Table by Layer
 
-| Tầng | Cấu hình/nguồn thông tin | Có thể xác nhận | Không thể tự xác nhận |
+| Layer | Config / Information Source | Can Confirm | Cannot Confirm Alone |
 | --- | --- | --- | --- |
-| Dockerfile | `USER`, `RUN chown`, `ENTRYPOINT`/`CMD` | Mặc định image và nội dung build | Effective UID/caps của mọi process lúc runtime |
-| Image metadata | `docker image inspect .Config.User` | User mặc định image được build | Compose `user` override, process tự đổi identity |
-| Container configuration | `docker inspect .Config.User`/`.HostConfig` | Thiết lập runtime mà Engine lưu | Mọi quyền file/LSM/capabilities **đã áp dụng** với từng process |
-| Kernel process view | `/proc/1/status`, `/proc/<pid>/status` | Credentials/capabilities/seccomp/NNP hiện tại theo kernel | Quyền thực tế của process **khác** nếu chỉ xem PID 1 |
-| Host enforcement | LSM status, userns mapping, filesystem ACL, device permissions | Các lớp kiểm soát bổ sung | Toàn bộ chính sách bảo mật chỉ từ một giá trị |
-| Behavioral test | Thử đọc/ghi/truy cập **được cấp phép** và một negative test an toàn | Hành vi thật trong test context | Bảo đảm tuyệt đối không thể bị khai thác |
+| Dockerfile | `USER`, `RUN chown`, `ENTRYPOINT`/`CMD` | Image defaults and build contents | Live runtime effective UID/caps of all processes |
+| Image metadata | `docker image inspect .Config.User` | Default user baked into image | Compose `user` override, process self-switching identity |
+| Container configuration | `docker inspect .Config.User`/`.HostConfig` | Runtime settings stored by Engine | Effective file/LSM/capability state **enforced** on every process |
+| Kernel process view | `/proc/1/status`, `/proc/<pid>/status` | Live kernel credentials/capabilities/seccomp/NNP | Privileges of **other** processes if checking only PID 1 |
+| Host enforcement | LSM status, userns mapping, filesystem ACLs, device perms | Complementary control layers | Entire security posture from a single value |
+| Behavioral test | Run an **allowed** read/write/access and a safe negative test | Real behavior in test context | Absolute immunity against exploitation |
 
-**Quy tắc:** Một khai báo bảo mật mạnh là **đầu vào** của phép kiểm chứng, không phải kết quả. Một kết luận vững cần ít nhất **kết quả cấu hình + kernel process state + kiểm thử hành vi** phù hợp với threat model.
+**Rule:** A strong security declaration is the **input** to verification, not the output. A sound conclusion requires at least **configuration + kernel process state + behavioral tests** aligned with the threat model.
 
-### 2.2. Root không phải thuộc tính duy nhất của “quyền cao”
+### 2.2. Root Is Not the Only Dimension of “High Privilege”
 
-Linux dùng nhiều cơ chế phối hợp:
+Linux combines multiple mechanisms:
 
-- **DAC (Discretionary Access Control):** UID/GID, nhóm phụ, mode bits, ACL của file/dir.
-- **Capabilities:** Chia bớt những quyền truyền thống của UID 0 thành nhóm bit như `CAP_NET_BIND_SERVICE`, `CAP_CHOWN`, `CAP_SETUID`.
-- **Mandatory Access Control (MAC):** AppArmor hoặc SELinux theo cấu hình host; có thể chặn thao tác dù DAC cho phép.
-- **Seccomp:** Giới hạn các system calls có thể dùng, không phân quyền file theo path.
-- **Namespaces:** Cách ly/ánh xạ process IDs, network, mounts, users, IPC và các tài nguyên khác.
-- **Cgroups:** Giới hạn/quản lý CPU, memory, PIDs và I/O; không phải cơ chế thay thế phân quyền.
-- **Filesystem/mount controls:** Read-only rootfs, read-only bind mounts, mount flags, ownership/ACL.
-- **Runtime configuration:** `privileged`, `userns`, host PID/network, devices, security options và Docker API access.
+- **DAC (Discretionary Access Control):** UID/GID, supplementary groups, mode bits, file/dir ACLs.
+- **Capabilities:** Splits traditional UID 0 privileges into bit flags such as `CAP_NET_BIND_SERVICE`, `CAP_CHOWN`, `CAP_SETUID`.
+- **Mandatory Access Control (MAC):** AppArmor or SELinux per host setup; can deny operations even when DAC allows them.
+- **Seccomp:** Restricts invokable system calls; does not govern file permissions by pathname.
+- **Namespaces:** Isolates/maps process IDs, networking, mounts, users, IPC, and other resources.
+- **Cgroups:** Bounds/accounts for CPU, memory, PIDs, and I/O; does not replace access control.
+- **Filesystem/mount controls:** Read-only rootfs, read-only bind mounts, mount flags, ownership/ACLs.
+- **Runtime configuration:** `privileged`, `userns`, host PID/network, devices, security options, and Docker API access.
 
-Một tiến trình non-root với bind mount ghi được một thư mục host nhạy cảm vẫn có thể gây hại. Một container root với `privileged` và Docker socket có khả năng tác động host lớn hơn nhiều so với non-root/cap-drop container có network/file access được giới hạn.
+A non-root process with a writable bind mount onto a sensitive host directory can still cause damage. A root container with `privileged` and the Docker socket holds vastly greater host impact than a non-root/cap-drop container with tightly scoped network and file access.
 
-### 2.3. Threat model phải nêu tài sản cần bảo vệ
+### 2.3. Threat Models Must Name Protected Assets
 
-Ví dụ dịch vụ HTTP chỉ cần listen port 8080 và đọc cấu hình không nhạy cảm. Mục tiêu an ninh phù hợp có thể là:
+Consider an HTTP service needing only port 8080 and non-sensitive configs. Appropriate security targets might be:
 
-1. Process phục vụ HTTP chạy UID/GID chuyên biệt không phải root.
-2. Không yêu cầu Linux capabilities; bounding/effective set được thu hẹp.
-3. Không nhận thêm quyền qua `execve` nếu không cần.
-4. Không dùng host network/PID namespace, không mount Docker socket, không có devices đặc biệt.
-5. Code/rootfs là read-only; chỉ `/tmp` có dung lượng giới hạn nếu app cần scratch.
-6. Service không được đọc secrets ngoài phạm vi và không thể ghi lên source host.
-7. Chỉ công bố host port theo topology, có authentication/TLS nếu client ngoài thực sự cần.
-8. Có bằng chứng kiểm tra cả PID 1 và worker thực thi nghiệp vụ.
+1. HTTP-serving process runs under a dedicated non-root UID/GID.
+2. No extra Linux capabilities needed; bounding/effective sets narrowed.
+3. No new privileges gained via `execve` unless required.
+4. No host network/PID namespaces, no Docker socket mount, no special devices.
+5. Code/rootfs read-only; only size-bounded `/tmp` if scratch space is needed.
+6. Service cannot read out-of-scope secrets or write to host source paths.
+7. Publish only topology-required host ports, with auth/TLS if external clients connect.
+8. Verification evidence covers both PID 1 and request-handling workers.
 
-Đây là **yêu cầu ví dụ**, không phải mọi container phải có cùng bộ rules. Một agent quản trị, network tool hoặc process cần port thấp có thể cần capability cụ thể, nhưng phải chứng minh nhu cầu và cấp **đúng bit, đúng process, đúng thời gian** thay vì bỏ hết controls.
+These are **example requirements**, not rules identical for every container. Admin agents, network tools, or low-port daemons may need specific capabilities—prove the need and grant **the right bit, to the right process, for the right duration** instead of dropping controls.
 
-## 3. Dockerfile `USER` là mặc định, có thể bị ghi đè khi chạy
+## 3. Dockerfile `USER` Is a Default Overridable at Runtime
 
-### 3.1. `USER` tác động tới runtime mặc định và các bước build sau nó
+### 3.1. `USER` Affects Runtime Defaults and Subsequent Build Steps
 
 ```dockerfile
 FROM alpine:3.21
 
-RUN addgroup -g 10001 -S app \
-    && adduser -u 10001 -S -G app app
+RUN addgroup -S -g 10001 app \
+    && adduser -S -u 10001 -G app app
 
 WORKDIR /app
 USER 10001:10001
@@ -116,30 +116,30 @@ USER 10001:10001
 CMD ["sleep", "600"]
 ```
 
-Trong Dockerfile này:
+In this Dockerfile:
 
-- `RUN addgroup/adduser` chạy khi **build** (vì chưa có `USER` trước đó).
-- `USER 10001:10001` đặt user mặc định cho **các lệnh sau trong build** và process runtime khi không bị override.
-- `CMD` mô tả command mặc định khi tạo container, không chứng minh đó là process cuối cùng sẽ chạy sau mọi entrypoint/wrapper.
-- UID/GID dạng số giúp giảm phụ thuộc vào name resolution trong `/etc/passwd` giữa các image, nhưng vẫn cần bảo đảm filesystem ownership phù hợp.
+- `RUN addgroup/adduser` executes during **build** (no prior `USER`).
+- `USER 10001:10001` sets the default user for **later build steps** and runtime processes when not overridden.
+- `CMD` specifies the default command at container creation, not necessarily the final worker process after entrypoints/wrappers.
+- Numeric UID/GID avoids reliance on `/etc/passwd` name resolution across images, while still requiring matching filesystem ownership.
 
-Một process có thể cần quyền root ở **giai đoạn build** để cài package và chuẩn bị file, nhưng runtime nên dùng quyền thấp. Không suy “Dockerfile có `RUN apk add` chạy root” đồng nghĩa runtime sẽ root nếu `USER` cuối được set đúng.
+A build may require root **during build time** to install packages and lay out files, while runtime drops to low privileges. Never equate “Dockerfile runs `RUN apk add` as root” with “runtime runs as root” if a final `USER` is properly set.
 
-### 3.2. Runtime CLI hoặc Compose có thể override
+### 3.2. Runtime CLI or Compose Can Override It
 
-Ví dụ cú pháp, **chỉ chạy trên container lab tự sở hữu**:
+Syntax examples—**run only on lab containers you own**:
 
 ```bash
-# Dùng image lab được build theo Dockerfile tương ứng.
+# Using a lab image built from the corresponding Dockerfile.
 docker run --rm --user 10001:10001 alpine:3.21 id
 
-# Dockerfile USER 10001 vẫn có thể bị override qua Docker CLI:
+# Dockerfile USER 10001 can still be overridden via Docker CLI:
 docker run --rm --user 0:0 alpine:3.21 id
 ```
 
-Hai lệnh trên minh họa `--user` chọn UID/GID process được tạo, nhưng dùng image Alpine mặc định để không yêu cầu chuẩn bị Dockerfile trước. **Không dùng `--user 0` trên workloads production chỉ để debug dễ hơn**: người có quyền Docker API mạnh có thể tạo container có quyền cao, và việc đó phải được kiểm soát ở cấp runtime/admission/host access.
+These illustrate `--user` choosing the created process's UID/GID using standard Alpine so no prior Dockerfile build is required. **Never use `--user 0` on production workloads for debugging convenience**: users holding strong Docker API rights can launch high-privilege containers, so govern runtime/admission/host access carefully.
 
-Compose:
+In Compose:
 
 ```yaml
 services:
@@ -148,12 +148,12 @@ services:
     user: "10001:10001"
 ```
 
-`user:` trong Compose có thể override `USER` của image cho container mới. Một lệnh one-off như `docker compose run --user 0` hoặc `docker exec --user 0` cũng có thể tạo **một process khác** với identity khác, tùy runtime policy. Vì vậy, ghi rõ process nào được kiểm tra. `docker exec id` mặc định có thể kiểm tra user của exec command, **không nhất thiết** chính xác user/capabilities của app process.
+Compose `user:` overrides the image's `USER` for new containers. One-off commands like `docker compose run --user 0` or `docker exec --user 0` also spawn **another process** with a different identity depending on policy. Always record exactly which process was inspected. Default `docker exec id` checks the exec command's user, **not necessarily** the running app process's user/capabilities.
 
-### 3.3. Tại sao `docker inspect` và `id` có thể trả khác nhau?
+### 3.3. Why Can `docker inspect` and `id` Differ?
 
 ```bash
-# Chỉ dùng tên container của lab, thay TEN_CONTAINER_ID bằng ID thực.
+# Use lab container names only; replace TEN_CONTAINER_ID with a real ID.
 docker inspect --format \
   'container_user={{.Config.User}} image={{.Image}}' \
   TEN_CONTAINER_ID
@@ -161,37 +161,37 @@ docker inspect --format \
 docker exec TEN_CONTAINER_ID id
 ```
 
-Nếu ứng dụng tạo child process qua `su`, `setpriv`, custom entrypoint hoặc setuid binary, PID 1 và child process có thể có identity khác. Nếu một người dùng `docker exec -u 0`, shell debug có UID 0 dù process chính non-root.
+If an app spawns children via `su`, `setpriv`, a custom entrypoint, or setuid binaries, PID 1 and child processes can have distinct identities. If someone runs `docker exec -u 0`, the debug shell runs as UID 0 even while the main service runs non-root.
 
-Đó không phải lúc nào cũng là dấu hiệu container bị xâm nhập, nhưng là bằng chứng bạn **không thể kết luận quyền của tất cả process** chỉ từ một lệnh `id` trong shell. Đọc trực tiếp `/proc/<pid>/status` cho process đích khi có quyền.
+That is not automatically a sign of compromise, yet proves you **cannot deduce all processes' privileges** from a single `id` in a shell. Inspect `/proc/<pid>/status` for the target process when authorized.
 
-### 3.4. Process startup không nhất thiết trùng `CMD`
+### 3.4. Startup Process Need Not Match `CMD`
 
-Một Dockerfile có:
+A Dockerfile may have:
 
 ```dockerfile
 ENTRYPOINT ["/usr/local/bin/start.sh"]
 CMD ["serve"]
 ```
 
-Script `start.sh` có thể chạy với root trước rồi drop privileges để chạy app, hoặc ngược lại gọi một helper setuid có quyền cao. Trong trường hợp đó:
+`start.sh` may start as root and then drop privileges before exec'ing the app, or conversely invoke a privileged setuid helper. In that case:
 
-- `USER`/`Config.User` là một dữ kiện về startup, không mô tả mọi bước trong process tree.
-- Cần xác định PID 1 có phải app server không, app worker nào nhận requests.
-- Cần kiểm tra `Exec/CapEff` của process đích và logs startup.
-- Nếu image không có `ps`, có thể dùng `/proc`, công cụ observability do tổ chức cấp hoặc host telemetry; không thêm `--privileged` chỉ để cài debugger.
+- `USER`/`Config.User` describes startup state, not the entire process tree.
+- Identify whether PID 1 is the app server or which worker handles requests.
+- Inspect `Exec/CapEff` of the target process plus startup logs.
+- If the image omits `ps`, inspect `/proc`, org-provided observability tools, or host telemetry; never add `--privileged` just to install a debugger.
 
-### 3.5. `root` trong container và `root` trên host cần phân biệt
+### 3.5. Container `root` vs. Host `root` Must Be Distinguished
 
-UID 0 trong container khi **không có user namespace mapping** thường ánh xạ trực tiếp tới UID 0 trên host ở tầng DAC, nhưng khả năng tác động host còn bị namespaces, capabilities, mounts, LSM và runtime policy hạn chế. Đây là lý do UID 0 trong container **không mặc nhiên đồng nghĩa toàn quyền host**, nhưng vẫn là bề mặt rủi ro đáng giảm.
+Container UID 0 **without user namespace mapping** typically aligns directly with host UID 0 at the DAC layer, though host impact remains constrained by namespaces, capabilities, mounts, LSMs, and runtime policy. Thus container UID 0 **does not automatically grant full host root**, yet remains an unnecessary risk surface worth removing.
 
-Khi dùng **user namespaces** hoặc **rootless Docker**, UID 0 trong container có thể ánh xạ tới UID không đặc quyền trên host. Cần đọc `/proc/<pid>/uid_map`, `gid_map` và Docker daemon context để hiểu mapping. **Không kết luận** “container UID 0 vô hại vì rootless” hoặc “non-root tuyệt đối an toàn” mà không xem devices, socket mounts, host privileges và threat model.
+With **user namespaces** or **Rootless Docker**, container UID 0 can map to an unprivileged host UID. Read `/proc/<pid>/uid_map`, `gid_map`, and the Docker daemon context to see the mapping. **Never conclude** “container UID 0 is harmless because rootless” or “non-root is completely safe” without inspecting devices, socket mounts, host privileges, and the threat model.
 
-## 4. Đọc credentials thật của một tiến trình Linux
+## 4. Reading Live Credentials of a Linux Process
 
-### 4.1. `id` chỉ mô tả process đã chạy chính lệnh `id`
+### 4.1. `id` Describes Only the Process Running `id`
 
-Trong shell của container:
+Inside a container shell:
 
 ```bash
 id
@@ -200,20 +200,20 @@ id -g
 id -G
 ```
 
-`id` thường hiển thị UID, GID và supplementary groups **của process thực thi lệnh**. Nó hữu ích để kiểm tra shell debug, nhưng không chứng minh worker HTTP đang chạy cùng credentials nếu entrypoint/child process tự đổi UID/GID hoặc shell được tạo bằng `docker exec --user ...`.
+`id` displays UID, GID, and supplementary groups **of the process executing `id`**. It verifies a debug shell, yet does not prove an HTTP worker shares those credentials if an entrypoint/child switched UID/GID or the shell started via `docker exec --user ...`.
 
-Đối với service thực tế, phải xác định PID 1 và PID workers; rồi đọc `/proc/<pid>/status` của **đúng đối tượng**.
+For real services, locate PID 1 and worker PIDs, then read `/proc/<pid>/status` on the **exact target process**.
 
-### 4.2. `/proc/<pid>/status` và bốn bộ UID/GID
+### 4.2. `/proc/<pid>/status` and the Four UID/GID Values
 
-Trên Linux có procfs phù hợp:
+On Linux with compatible procfs:
 
 ```bash
-# PID 1 của PID namespace container, nếu thực sự là app chính:
+# Container PID 1, if it is actually the main application:
 grep -E '^(Name|Pid|PPid|Uid|Gid|Groups):' /proc/1/status
 ```
 
-Ví dụ **giá trị minh họa**:
+**Illustrative** values:
 
 ```text
 Name:   sleep
@@ -224,34 +224,34 @@ Gid:    10001   10001   10001   10001
 Groups: 10001
 ```
 
-Thứ tự bốn giá trị trong `Uid:`/`Gid:` là:
+The four values on `Uid:`/`Gid:` are ordered:
 
-1. **Real UID/GID:** nhận dạng gốc của tiến trình theo quy tắc kernel.
-2. **Effective UID/GID:** thường dùng để quyết định quyền tại nhiều kiểm tra.
-3. **Saved set-user-ID/GID:** cho phép một số chương trình được phép thay đổi identity trở lại theo semantics kernel.
-4. **Filesystem UID/GID (fsuid/fsgid):** credentials được dùng cho nhiều kiểm tra quyền truy cập filesystem.
+1. **Real UID/GID:** process's underlying identity per kernel rules.
+2. **Effective UID/GID:** typically evaluated for most permission checks.
+3. **Saved set-user-ID/GID:** lets certain programs restore prior identity per kernel semantics.
+4. **Filesystem UID/GID (fsuid/fsgid):** credentials checked for most filesystem access operations.
 
-Mặc dù thông thường cả bốn giống nhau, một chương trình setuid hoặc code tự đổi user có thể khiến chúng **khác nhau**. Vì vậy “`id -u` in 10001” chưa mô tả toàn bộ cách kernel kiểm tra file access nếu fsuid/capabilities/ACL khác.
+Although all four usually match, setuid programs or identity-switching code can make them **differ**. Therefore “`id -u` printed 10001” does not describe all file-access checks if fsuid, capabilities, or ACLs differ.
 
-### 4.3. Supplementary groups, ACL và permission trên mount
+### 4.3. Supplementary Groups, ACLs, and Mount Permissions
 
-Trong `/proc/<pid>/status`, `Groups:` thể hiện supplementary group IDs. Một process non-root có thể vẫn đọc/ghi file nhạy cảm nếu thuộc nhóm được cấp quyền. Ngoài `chmod` mode bits còn có POSIX ACL, SELinux/AppArmor labels và mount flags.
+In `/proc/<pid>/status`, `Groups:` lists supplementary group IDs. A non-root process can still read/write sensitive files if it belongs to a permitted group. Beyond `chmod` mode bits, POSIX ACLs, SELinux/AppArmor labels, and mount flags apply.
 
-Ví dụ:
+Example:
 
 ```bash
-# Chỉ đọc metadata; target file phải thuộc lab.
+# Read-only metadata check; target paths belong to the lab.
 ls -ld /app /tmp
 cat /proc/1/status | grep -E '^(Uid|Gid|Groups):'
 ```
 
-Đừng đoán từ tên user trên `/etc/passwd` rằng quyền như nhau ở mọi image. Nếu host bind mount dùng UID/GID không khớp, `Permission denied` có thể đến từ DAC/ACL hoặc cơ chế labeling chứ không phải thiếu capability.
+Never assume usernames in `/etc/passwd` carry identical privileges across images. If a host bind mount has mismatched UID/GID, `Permission denied` may stem from DAC/ACLs or labeling rather than missing capabilities.
 
-### 4.4. PID namespace và xác định đúng process
+### 4.4. PID Namespaces and Identifying the Exact Process
 
-`/proc/1/status` mô tả PID 1 **trong PID namespace bạn đang quan sát**. Nếu dùng `pid: host` hoặc process namespace được chia sẻ, `/proc/1` có thể là process khác, **không phải app container**. Khi container có init wrapper, PID 1 cũng không nhất thiết là application worker.
+`/proc/1/status` describes PID 1 **in the PID namespace you are observing**. Under `pid: host` or shared PID namespaces, `/proc/1` may be a different process, **not the container app**. When a container runs an init wrapper, PID 1 is not the application worker either.
 
-Một đường kiểm tra từ Docker Engine:
+One check from Docker Engine:
 
 ```bash
 docker inspect --format \
@@ -259,13 +259,13 @@ docker inspect --format \
   TEN_CONTAINER_ID
 ```
 
-`.State.Pid` là PID do daemon quan sát trên host Linux thông thường; `.HostConfig.PidMode` cho biết PID namespace mode. **Đừng tự kết luận** process trong container có cùng PID với host hay có quyền xem `/proc` đầy đủ trên mọi Docker Desktop/rootless setup.
+`.State.Pid` is the PID observed by the daemon on standard Linux hosts; `.HostConfig.PidMode` reports the PID namespace mode. **Never assume** container PIDs match host PIDs or that `/proc` exposes everything identically across Docker Desktop/rootless setups.
 
-Để kiểm tra worker con, có thể dùng `ps` nếu image có, hoặc đọc danh sách `/proc/[0-9]*/status` trong môi trường đủ quyền với đúng process identity. Bài lab phía sau cố ý dùng một process `sleep` làm PID 1 để giảm mơ hồ.
+To inspect child workers, use `ps` if available, or scan `/proc/[0-9]*/status` in an authorized environment matching process identity. The lab below intentionally uses `sleep` as PID 1 to eliminate ambiguity.
 
-### 4.5. User namespace mapping
+### 4.5. User Namespace Mappings
 
-Nếu có user namespace:
+When user namespaces apply:
 
 ```bash
 cat /proc/1/uid_map
@@ -273,36 +273,36 @@ cat /proc/1/gid_map
 readlink /proc/1/ns/user
 ```
 
-Ví dụ mapping hiển thị một dải UID từ container sang host, nhưng **không có một giá trị áp dụng cho mọi daemon**. Có thể thấy mapping identity hoặc subuid/subgid ranges tùy rootful userns-remap, rootless daemon, host OS và namespace. Không suy từ `UID=0` bên trong container rằng host cũng luôn nhìn thấy UID 0 với toàn bộ quyền host.
+Mappings show container-to-host UID ranges, yet **no single value fits every daemon**. Expect either identity mapping or subuid/subgid ranges depending on rootful `userns-remap`, rootless daemon, host OS, and namespaces. Never infer from `UID=0` inside the container that the host sees UID 0 with full host rights.
 
-## 5. Linux capabilities: non-root không phải bằng chứng đủ
+## 5. Linux Capabilities: Non-Root Alone Is Insufficient Evidence
 
-### 5.1. Capabilities là các quyền cụ thể của kernel
+### 5.1. Capabilities Are Granular Kernel Privileges
 
-Một số Linux capabilities thường liên quan container:
+Common container-relevant Linux capabilities:
 
-| Capability | Mục đích tổng quát | Rủi ro khi cấp không cần |
+| Capability | General Purpose | Risk When Unnecessarily Granted |
 | --- | --- | --- |
-| `CAP_NET_BIND_SERVICE` | Bind một số privileged low ports (phụ thuộc sysctl/userns) | Mở rộng quyền network không cần nếu app đã dùng 8080 |
-| `CAP_CHOWN` | Thay owner file trong những điều kiện phù hợp | Có thể làm thay đổi ownership trên writable mounts |
-| `CAP_DAC_OVERRIDE` | Bỏ qua một số kiểm tra DAC mode bits | Giảm hiệu lực phân quyền file thông thường |
-| `CAP_SETUID` / `CAP_SETGID` | Thao tác thay UID/GID theo semantics kernel | Tăng khả năng thay identity |
-| `CAP_NET_ADMIN` | Quản lý nhiều thiết lập network | Mở rộng bề mặt network manipulation |
-| `CAP_SYS_PTRACE` | Một số thao tác trace/debug process khác | Có nguy cơ đọc memory/process data |
-| `CAP_SYS_ADMIN` | Nhiều thao tác quản trị nhạy cảm | Capability rất rộng, cần tránh khi không bắt buộc |
-| `CAP_SYS_MODULE` | Tải/gỡ kernel modules trong điều kiện cho phép | Không phù hợp với application containers |
-| `CAP_MKNOD` | Tạo special files/device nodes trong giới hạn | Có thể liên quan quyền truy cập thiết bị |
-| `CAP_KILL` | Gửi signals đến processes theo điều kiện | Có thể ảnh hưởng processes khác nếu namespaces/permissions cho phép |
+| `CAP_NET_BIND_SERVICE` | Bind privileged low ports (depends on sysctl/userns) | Unneeded network expansion if app already uses 8080 |
+| `CAP_CHOWN` | Change file ownership under suitable conditions | Can alter ownership on writable mounts |
+| `CAP_DAC_OVERRIDE` | Bypass certain DAC mode-bit checks | Weakens standard file access controls |
+| `CAP_SETUID` / `CAP_SETGID` | Switch UID/GID per kernel semantics | Enables identity transitions |
+| `CAP_NET_ADMIN` | Administer broad network settings | Expands network manipulation surface |
+| `CAP_SYS_PTRACE` | Certain process tracing/debugging ops | Risk of reading memory/data of other processes |
+| `CAP_SYS_ADMIN` | Broad sensitive administration ops | Extremely wide capability; avoid unless mandatory |
+| `CAP_SYS_MODULE` | Load/unload kernel modules where permitted | Unsuitable for application containers |
+| `CAP_MKNOD` | Create special files/device nodes within limits | Ties to device access risks |
+| `CAP_KILL` | Send signals to processes under conditions | Can impact sibling processes if namespaces/perms allow |
 
-Không phải capability nào cũng cấp toàn quyền cho syscall tương ứng; vẫn có namespaces, seccomp, LSM và kernel policy. Một ứng dụng HTTP lắng nghe port 8080 thường **không cần capabilities bổ sung**, nên `cap_drop: [ALL]` là điểm bắt đầu tốt cho lab.
+No single capability grants unrestricted syscall power; namespaces, seccomp, LSMs, and kernel policies still apply. An HTTP app listening on port 8080 normally **needs no extra capabilities**, making `cap_drop: [ALL]` a strong lab starting point.
 
-### 5.2. Năm tập capability trong `/proc/<pid>/status`
+### 5.2. Five Capability Sets in `/proc/<pid>/status`
 
 ```bash
 grep -E '^(CapInh|CapPrm|CapEff|CapBnd|CapAmb):' /proc/1/status
 ```
 
-Có thể nhận các hex bitmasks:
+May return hex bitmasks:
 
 ```text
 CapInh: 0000000000000000
@@ -312,19 +312,19 @@ CapBnd: 0000000000000000
 CapAmb: 0000000000000000
 ```
 
-**Đây là ví dụ sau hardening, không phải kết quả mặc định của mọi Docker container.** Ý nghĩa:
+**This illustrates post-hardening output, not the default of every Docker container.** Meanings:
 
-- `CapInh` — Inheritable: tập có liên quan đến khả năng kế thừa qua `execve` theo quy tắc kernel.
-- `CapPrm` — Permitted: những capabilities process được phép đưa vào effective set trong điều kiện phù hợp.
-- `CapEff` — Effective: capabilities **đang có hiệu lực** với kernel permission checks.
-- `CapBnd` — Bounding: giới hạn những capabilities có thể được nhận thêm qua một số đường `execve`; thu hẹp bounding set quan trọng để giảm khả năng nâng quyền.
-- `CapAmb` — Ambient: capabilities có thể được truyền qua `execve` của chương trình không privileged theo cơ chế kernel.
+- `CapInh` — Inheritable: capabilities eligible for inheritance across `execve` per kernel rules.
+- `CapPrm` — Permitted: capabilities the process may raise into its effective set under valid conditions.
+- `CapEff` — Effective: capabilities **currently active** for kernel privilege checks.
+- `CapBnd` — Bounding: ceiling limiting capabilities acquirable via eligible `execve` paths; narrowing bounding helps block escalation.
+- `CapAmb` — Ambient: capabilities preserved across `execve` of unprivileged binaries per kernel mechanics.
 
-`CapEff=0` là tín hiệu tốt nhưng **không chứng minh tuyệt đối** tiến trình không thể nhận thêm quyền về sau hoặc không thể ghi host mounts. Kiểm tra `CapPrm`, `CapBnd`, `CapAmb`, `NoNewPrivs` và quyền filesystem. Không suy một chuỗi hex thành danh sách capability bằng cách đoán: công cụ `capsh --decode=...` hoặc `getpcaps` có thể hỗ trợ trên host/tool image được cấp phép, nhưng **không mặc định có trong Alpine/distroless**.
+`CapEff=0` is a good indicator yet **does not absolutely prove** the process can never gain privileges later or cannot modify host mounts. Inspect `CapPrm`, `CapBnd`, `CapAmb`, `NoNewPrivs`, and filesystem rights. Never guess capability names from hex masks: use `capsh --decode=...` or `getpcaps` on authorized hosts/tool images (**absent by default in Alpine/distroless**).
 
-### 5.3. `cap_drop: [ALL]` và cấp lại capability tối thiểu
+### 5.3. `cap_drop: [ALL]` and Adding Back Minimal Capabilities
 
-Compose có thể yêu cầu:
+Compose can enforce:
 
 ```yaml
 services:
@@ -334,7 +334,7 @@ services:
       - ALL
 ```
 
-Nếu một chức năng cần `CAP_NET_BIND_SERVICE`, cấu hình có thể là:
+If a feature genuinely needs `CAP_NET_BIND_SERVICE`:
 
 ```yaml
 services:
@@ -346,19 +346,19 @@ services:
       - NET_BIND_SERVICE
 ```
 
-Nhưng trước khi cấp, hỏi: **ứng dụng có thể dùng container port 8080 thay vì privileged port không?** Host publishing `-p 443:8080` thường không yêu cầu app trong container bind port 443. Ngoài ra, trên các Linux setups hiện đại, sysctl `net.ipv4.ip_unprivileged_port_start` có thể ảnh hưởng khái niệm low port trong network namespace; đừng suy chỉ từ số port rằng một process chắc chắn cần capability.
+Before granting it, ask: **can the app listen on container port 8080 instead of a privileged port?** Host publishing `-p 443:8080` does not require binding 443 inside the container. Also, on modern Linux setups, `net.ipv4.ip_unprivileged_port_start` can alter low-port rules in the network namespace; never assume port numbers alone dictate capability requirements.
 
-### 5.4. File capabilities và setuid chương trình có thể ảnh hưởng quyền tương lai
+### 5.4. File Capabilities and Setuid Programs Can Affect Future Privileges
 
-Một executable trên filesystem có thể có setuid bit hoặc file capabilities (xattrs). Khi `execve`, các cơ chế này có thể thay credentials/capability sets theo các quy tắc kernel, trừ khi bị kiểm soát bởi `NoNewPrivs`, mount `nosuid`, LSM hoặc policy khác.
+On-disk executables can carry setuid bits or file capabilities (xattrs). On `execve`, these can alter credentials/capability sets per kernel rules unless constrained by `NoNewPrivs`, `nosuid` mounts, LSMs, or policy.
 
-Vì vậy **không chỉ kiểm tra `CapEff` của một shell debug**, mà phải kiểm tra process thực thi nghiệp vụ và xác minh ứng dụng không phụ thuộc helper nâng quyền ngoài dự kiến. Đừng chạy một setuid exploit hay tùy ý bật capability để “thử an ninh” trên host dùng chung; lab ở mục sau chỉ kiểm tra cấu hình và những hành vi filesystem vô hại.
+Hence **never inspect only `CapEff` of a debug shell**; check the actual business-logic process and verify the app does not rely on unexpected privilege-elevating helpers. Never run setuid exploits or add arbitrary capabilities to “test security” on shared hosts; the lab below inspects only config and harmless filesystem checks.
 
-## 6. `NoNewPrivs`, seccomp và LSM: quyền phải được kiểm tra theo nhiều lớp
+## 6. `NoNewPrivs`, Seccomp, and LSMs: Verify Privileges Across Multiple Layers
 
-### 6.1. `no-new-privileges`: chặn một số con đường nhận thêm quyền khi exec
+### 6.1. `no-new-privileges`: Blocking Certain Privilege Gains on Exec
 
-Linux hỗ trợ cờ `no_new_privs`. Khi bật, tiến trình và hậu duệ của nó không được nhận **quyền mới** qua `execve` theo những cơ chế như setuid/setgid và file capabilities vốn có thể làm tăng privilege. Trong Compose:
+Linux supports the `no_new_privs` flag. When active, a process and its descendants cannot gain **new privileges** via `execve` through mechanisms like setuid/setgid or file capabilities. In Compose:
 
 ```yaml
 services:
@@ -368,57 +368,57 @@ services:
       - "no-new-privileges:true"
 ```
 
-Có thể kiểm tra process từ kernel:
+Inspect from kernel state:
 
 ```bash
 grep '^NoNewPrivs:' /proc/1/status
 ```
 
-Giá trị `NoNewPrivs: 1` là tín hiệu cờ đang bật đối với process này. Nếu `0`, bạn cần kiểm tra runtime config, cách start và kernel support; không tự kết luận Compose đã enforce chỉ vì YAML chứa `security_opt`.
+`NoNewPrivs: 1` confirms the flag is active for that process. If `0`, check runtime config, startup path, and kernel support; never claim Compose enforced it solely because YAML contains `security_opt`.
 
-**Phạm vi của control:** `no_new_privs` không tự bỏ các capabilities hiện đã có, không tự thay UID 0 thành non-root, không hạn chế Docker socket, không làm filesystem read-only. Do đó phải phối hợp với `cap_drop`, user, seccomp, LSM, mount policy và hạn chế Docker API.
+**Control scope:** `no_new_privs` does not strip already-held capabilities, does not change UID 0 to non-root, does not restrict the Docker socket, and does not make filesystems read-only. Pair it with `cap_drop`, user, seccomp, LSMs, mount policies, and Docker API controls.
 
-### 6.2. Seccomp kiểm soát system calls, không phải policy theo tên file
+### 6.2. Seccomp Controls System Calls, Not Filename Policies
 
-Docker thường sử dụng một seccomp profile mặc định trên Linux Engine được cấu hình hỗ trợ. Seccomp filters ở kernel giúp giới hạn những syscalls mà process có thể gọi, ví dụ một số hoạt động nhạy cảm liên quan kernel namespaces, keyrings hay debugging. Trên Linux:
+Docker typically loads a default seccomp profile on supported Linux Engines. Kernel seccomp filters limit which syscalls processes can invoke—restricting sensitive operations around namespaces, keyrings, or debugging. On Linux:
 
 ```bash
 grep -E '^(Seccomp|Seccomp_filters):' /proc/1/status
 ```
 
-`Seccomp: 2` thường nghĩa là **filter mode**. `Seccomp: 0` là không có seccomp filter theo trường đó; `1` là strict mode. Một số kernel có `Seccomp_filters` thể hiện số filters gắn vào process.
+`Seccomp: 2` normally denotes **filter mode**. `Seccomp: 0` indicates no active seccomp filter for that field; `1` denotes strict mode. Some kernels also report `Seccomp_filters` showing the number of attached filters.
 
-Nhưng:
+Caveats:
 
-- `Seccomp: 2` **không cho biết đầy đủ profile nào** đang được áp dụng hoặc syscalls nào bị chặn.
-- Các Docker Engine/rootless/kernel/OS combinations có thể dùng chính sách khác nhau.
-- `HostConfig.SecurityOpt` có thể không liệt kê **default profile** mà daemon áp dụng ngầm.
-- Một process có thể thất bại syscall vì thiếu capability, LSM hoặc seccomp; không thể chỉ từ `Operation not permitted` kết luận nguồn chặn.
-- **Không** thêm `seccomp=unconfined` chỉ để vượt lỗi vận hành trên production; cần xác định syscall requirement và review profile trước.
+- `Seccomp: 2` **does not disclose which exact profile** is enforced or which syscalls are blocked.
+- Docker Engine/rootless/kernel/OS combinations vary in default policies.
+- `HostConfig.SecurityOpt` may omit the **default profile** applied implicitly by the daemon.
+- A syscall failing with `Operation not permitted` may come from missing capabilities, LSMs, or seccomp—never guess the cause from that error string alone.
+- **Never** add `seccomp=unconfined` in production just to bypass an error; determine syscall requirements and review profiles first.
 
-Muốn xác minh một rule quan trọng, cần cấu hình profile đã được kiểm soát, kiểm tra nó có hiệu lực và kiểm thử hành vi phù hợp trên môi trường cách ly. Đừng tạo syscall khai thác thật hoặc probe host kernel không cần thiết cho bài học.
+To verify critical rules, load a controlled profile, confirm enforcement, and test legitimate/denied behavior in isolation. Never trigger real exploit syscalls or probe the host kernel unnecessarily.
 
-### 6.3. AppArmor/SELinux: kiểm soát bổ sung ở host
+### 6.3. AppArmor/SELinux: Host-Level Complementary Controls
 
-Tùy hệ điều hành, Docker có thể hoạt động cùng AppArmor hoặc SELinux. Chúng thuộc lớp MAC và có khả năng chặn các thao tác dù UID/GID và capabilities trông hợp lệ.
+Depending on OS, Docker integrates with AppArmor or SELinux. These MAC layers can deny operations even when UID/GID and capabilities look sufficient.
 
-Trên một số hệ thống Linux:
+On some Linux systems:
 
 ```bash
 cat /proc/1/attr/current
 ```
 
-Kết quả có thể mang tên AppArmor profile như `docker-default (enforce)`, một SELinux security context hoặc giá trị khác; file có thể không tồn tại/không đọc được tùy kernel/LSM/container setup. Cũng có thể dùng thông tin security options từ Docker Engine:
+Output may show an AppArmor profile like `docker-default (enforce)`, an SELinux context, or another value; the file may be absent or unreadable depending on kernel/LSM/container config. You can also query Docker Engine security options:
 
 ```bash
 docker info --format '{{json .SecurityOptions}}'
 ```
 
-Đây là **thông tin năng lực/chế độ của daemon**, không đồng nghĩa tất cả containers có cùng policy hay một profile đang enforce mọi quyền cần thiết. Muốn xem SELinux labels của host mounts/process có thể cần công cụ có sẵn trên host và quyền phù hợp; không cấp `--privileged` để đọc thông tin nếu không được phép.
+This reflects **daemon capability/mode**, not proving all containers share one policy or that a profile enforces every expected rule. Inspecting host mount/process SELinux labels may require host tools and permissions; never grant `--privileged` just to read status if unauthorized.
 
-### 6.4. Read-only rootfs, mount permissions và `nosuid`
+### 6.4. Read-Only Rootfs, Mount Permissions, and `nosuid`
 
-`read_only: true` của Compose đặt root filesystem container ở chế độ read-only theo khả năng runtime. Tuy nhiên, một bind/named volume được mount **writable** vẫn có thể ghi nếu UID/GID/ACL/LSM cho phép.
+Compose `read_only: true` mounts the container root filesystem read-only per runtime capability. Still, a **writable** bind/named volume remains writable if UID/GID/ACLs/LSMs permit.
 
 ```yaml
 services:
@@ -437,30 +437,30 @@ volumes:
   app-data:
 ```
 
-Ý định: code/rootfs không bị sửa qua filesystem bình thường; `/tmp` dành cho scratch; `/var/lib/app` là state bền vững. **Không suy** “read-only rootfs” đồng nghĩa container không ghi được ở đâu hoặc không thể dùng network. Mount flags như `nosuid`, `noexec`, `nodev` và các quyền của volume phụ thuộc chính sách host/runtime/mount type; cần kiểm tra đúng điểm mount và các đường ghi.
+Intent: code/rootfs cannot be altered via normal filesystem calls; `/tmp` serves scratch needs; `/var/lib/app` holds persistent state. **Never assume** “read-only rootfs” means the container cannot write anywhere or reach the network. Mount flags like `nosuid`, `noexec`, `nodev` and volume rights depend on host/runtime/mount-type policies; inspect each mount point and write path.
 
-Ngược lại, nếu app cần ghi log/temporary files nhưng bạn không cấp vị trí phù hợp, nó có thể lỗi `EROFS`, `Permission denied` hoặc không khởi động. Giải pháp là **tách dữ liệu tạm và state** khỏi source, không phải bỏ hết read-only controls.
+Conversely, if an app needs temp/log writes without provisioned paths, it can crash with `EROFS`, `Permission denied`, or startup errors. Fix by **separating temp/state paths** from code, never by stripping read-only protections.
 
-### 6.5. Quyền network và devices không được suy chỉ từ UID
+### 6.5. Network and Device Rights Cannot Be Inferred from UID Alone
 
-Một process non-root đôi khi vẫn có thể gửi request ra mạng, listen trên port cao, truy cập UNIX sockets hoặc giao tiếp với services nội bộ. `cap_drop: [ALL]` không tự ngắt kết nối network. Muốn kiểm soát egress/ingress cần network topology, DNS, firewall và policies phù hợp.
+A non-root process can still initiate outbound network calls, listen on high ports, open UNIX sockets, or reach internal services. `cap_drop: [ALL]` does not sever networking. Control ingress/egress via network topology, DNS, firewalls, and policies.
 
-Device access phụ thuộc `devices`, device cgroup và capabilities/LSM. Container `privileged` có thể có mức tiếp cận devices/kernel rộng hơn hẳn; phải tránh nếu ứng dụng không có nhu cầu đặc biệt và có policy phê duyệt riêng khi thực sự cần.
+Device access depends on `devices`, device cgroups, and capabilities/LSMs. `privileged` containers receive far wider device/kernel access; avoid them unless uniquely justified under separate approval policies.
 
-## 7. User namespaces, rootless Docker và host boundary
+## 7. User Namespaces, Rootless Docker, and Host Boundaries
 
-### 7.1. Vì sao `id -u = 0` chưa xác định được host UID?
+### 7.1. Why Does `id -u = 0` Not Identify the Host UID?
 
-Một process thấy UID 0 **bên trong user namespace** nhưng có thể được ánh xạ thành một UID không đặc quyền ngoài namespace. Ví dụ trên một host có user namespace mapping, `/proc/1/uid_map` có thể biểu diễn quan hệ:
+A process sees UID 0 **inside its user namespace** yet may map to an unprivileged UID outside the namespace. On a host with user namespace mapping, `/proc/1/uid_map` might look like:
 
 ```text
-# CHỈ MINH HỌA; số và dải thực tế phụ thuộc host.
+# ILLUSTRATIVE ONLY; actual IDs and ranges depend on host.
          0     100000      65536
 ```
 
-Có nghĩa container UID 0 trong namespace đó ánh xạ sang host-side UID khác 0 theo mapping được áp dụng. Trên host khác có thể thấy identity mapping. **Không copy giá trị minh họa này để cấu hình userns.**
+This means container UID 0 maps to a non-zero host UID per active mapping. Other hosts show identity mapping. **Never copy these illustrative numbers directly to configure userns.**
 
-Đọc trong container:
+Inspect inside the container:
 
 ```bash
 cat /proc/1/uid_map
@@ -468,83 +468,83 @@ cat /proc/1/gid_map
 readlink /proc/1/ns/user
 ```
 
-Để hiểu security boundary cần biết **namespace nào** process đang thuộc, daemon chạy rootful/rootless và cách volumes/devices được ánh xạ.
+Understanding the security boundary requires knowing **which namespace** the process occupies, whether the daemon is rootful/rootless, and how volumes/devices map.
 
-### 7.2. Rootless Docker không đồng nghĩa rootless process
+### 7.2. Rootless Docker Does Not Mean Non-Root App Process
 
-**Rootless Docker** nói về cách Docker daemon/container runtime được vận hành trong user namespace của tài khoản không có quyền root host. Một container chạy dưới rootless daemon vẫn có thể nhìn thấy UID 0 **bên trong namespace của nó**, hoặc chạy UID 10001 theo `USER`. Đây là hai lớp khác nhau:
+**Rootless Docker** refers to running the Docker daemon and container runtime inside the user namespace of an unprivileged host account. A container running under a rootless daemon can still see UID 0 **inside its own namespace**, or run UID 10001 via `USER`. These are two distinct layers:
 
-- Quyền của **Docker daemon trên host**.
-- Credentials của **process ứng dụng trong container**.
+- Privileges of the **Docker daemon on the host**.
+- Credentials of the **application process inside the container**.
 
-Rootless giúp giảm một số rủi ro từ daemon/runtime trên host, nhưng không loại bỏ nhu cầu hạn chế mounts, secrets, network, capabilities và quyền của tài khoản host. Một socket điều khiển rootless daemon vẫn cho phép tạo/sửa containers và thao tác tài nguyên mà tài khoản đó kiểm soát. Đừng coi nó là tài nguyên công khai an toàn.
+Rootless reduces host daemon/runtime risks, yet does not eliminate the need to restrict mounts, secrets, networking, capabilities, and host-account permissions. A rootless daemon's socket still lets callers manage containers and resources controlled by that host account—never treat it as safely public.
 
-### 7.3. Userns-remap, ownership và bind mount
+### 7.3. `userns-remap`, Ownership, and Bind Mounts
 
-Nếu host file được sở hữu bởi UID 1000 nhưng process trong container ánh xạ UID khác, bind mount có thể báo permission denied dù `USER app` trông đúng. Cần xác định:
+If a host file is owned by UID 1000 while the container process maps to another UID, bind mounts may raise `Permission denied` even when `USER app` looks valid. Identify:
 
-1. Process UID/GID tại namespace đang dùng.
-2. Mapping host/container qua `uid_map`/`gid_map`.
-3. Owner, group, ACL, SELinux labels và mount mode của **file trên Docker host**.
-4. Docker rootless/userns-remap policy và khả năng idmapped mounts của platform nếu dùng.
+1. Process UID/GID inside the active namespace.
+2. Host/container mapping via `uid_map`/`gid_map`.
+3. Owner, group, ACLs, SELinux labels, and mount mode of the **file on the Docker host**.
+4. Rootless/`userns-remap` policies and platform idmapped-mount support if used.
 
-Không nên sửa bằng `chmod 777`, cấp `privileged` hoặc tắt user namespaces ngay khi gặp quyền truy cập file. Với dev bind mounts, bố trí UID/GID và ownership đúng; với deploy, chuẩn bị ownership của named volume trong image/init workflow đã được review.
+Avoid fixing file access via `chmod 777`, `privileged`, or disabling user namespaces. For dev bind mounts, align UID/GID and ownership; for deployments, provision named volume ownership cleanly in reviewed image/init steps.
 
-### 7.4. Các namespace và host sharing có thể phá kỳ vọng cách ly
+### 7.4. Shared Namespaces Can Break Isolation Expectations
 
-Một container có `network_mode: host`, `pid: host` hoặc mounts host nhạy cảm không còn mức cách ly giống Docker bridge/PID namespace mặc định. Quyền thực tế phải xét **cả host namespace exposure**:
+A container with `network_mode: host`, `pid: host`, or sensitive host mounts no longer holds standard Docker bridge/PID isolation. Live privileges must account for **host namespace exposure**:
 
-| Cấu hình | Cần chú ý |
+| Setting | Watch Out For |
 | --- | --- |
-| `network_mode: host` | Dùng host networking theo OS/runtime support; ingress/egress boundary khác bridge |
-| `pid: host` / `--pid=host` | Có thể nhìn namespace process host; kết hợp capabilities/debug quyền cao rất rủi ro |
-| `privileged: true` | Mở rộng capabilities/devices và có thể làm suy yếu nhiều sandbox controls |
-| `devices:` | Cấp thiết bị cụ thể; phải xác minh path, quyền và device cgroup |
-| Bind mount `/`, `/etc`, `/var/run` | Có thể expose dữ liệu hoặc socket nhạy cảm trên host |
-| Bind Docker socket | Process có thể điều khiển Docker daemon qua API, rủi ro vượt xa UID hiện tại |
+| `network_mode: host` | Shares host networking per OS/runtime support; alters ingress/egress boundary vs. bridge |
+| `pid: host` / `--pid=host` | Exposes host process namespace; high risk combined with capabilities/debug tools |
+| `privileged: true` | Expands capabilities/devices and can weaken multiple sandbox controls |
+| `devices:` | Grants specific hardware devices; verify paths, permissions, and device cgroups |
+| Bind-mount `/`, `/etc`, `/var/run` | Exposes sensitive host files or sockets |
+| Bind-mount Docker socket | Process can drive the Docker daemon via API; risk far exceeds current UID |
 
-Thực hành container security phải luôn hỏi: **UID/capabilities cho phép thao tác gì trên những tài nguyên thực sự được gắn vào container và những namespaces nó tham gia?** Không chỉ hỏi “có root không?”.
+Container security practice must always ask: **What do UID and capabilities allow against the resources actually attached to the container and the namespaces it shares?** Never ask only “is it root?”
 
-## 8. Xây ma trận quyền và bằng chứng trước khi chọn lệnh kiểm tra
+## 8. Building a Privilege and Evidence Matrix Before Selecting Checks
 
-Đối với HTTP service chỉ phục vụ port 8080, tạo bảng mục tiêu:
+For an HTTP service listening only on port 8080, define a target verification matrix:
 
-| Yêu cầu | Khai báo kỳ vọng | Bằng chứng kiểm tra | Negative test an toàn |
+| Requirement | Expected Declaration | Verification Evidence | Safe Negative Test |
 | --- | --- | --- | --- |
-| Process chính non-root | Dockerfile `USER` và Compose `user` | `/proc/1/status` UID/GID | So không có effective UID 0 |
-| Không cần extra capabilities | `cap_drop: [ALL]` | `CapEff/CapPrm/CapBnd/CapAmb` | Không chạy thử khai thác capability |
-| Không nhận thêm quyền từ exec | `no-new-privileges:true` | `NoNewPrivs: 1` | Kiểm tra flags, không thực thi setuid exploit |
-| Syscall sandbox phù hợp | Docker default/custom seccomp | `Seccomp` process, policy runtime | Chỉ test syscall được phép trong lab nếu cần |
-| LSM đang enforce | Host AppArmor/SELinux policy | `/proc/1/attr/current`, host telemetry | Không disable LSM để “thử” |
-| Rootfs không ghi được | `read_only: true` | `HostConfig.ReadonlyRootfs` | Thử `touch /app/probe` trên path lab |
-| Scratch ghi được | `tmpfs: [/tmp]` | Mount config + thao tác ghi | Thử `touch /tmp/probe` rồi xóa |
-| Không có host source bind | Không khai báo source host mounts | `docker inspect .Mounts` | Quan sát danh sách mounts |
-| Không có host network | `network_mode: none` trong lab | `HostConfig.NetworkMode` | Không thử scan host |
-| Không privileged | `privileged: false` | `HostConfig.Privileged=false` | So cấu hình và devices, không chạy privileged |
-| Giới hạn process | `pids_limit: 32` | `HostConfig.PidsLimit`/cgroup | Không fork bomb; chỉ đọc giới hạn |
-| Không mount Docker socket | Không cấp `/var/run/docker.sock` | `docker inspect .Mounts` | Chỉ đối chiếu đường dẫn, không kết nối socket |
+| Main process non-root | Dockerfile `USER` and Compose `user` | `/proc/1/status` UID/GID | Confirm effective UID is not 0 |
+| No extra capabilities | `cap_drop: [ALL]` | `CapEff/CapPrm/CapBnd/CapAmb` | Do not test capability exploits |
+| No privilege gain on exec | `no-new-privileges:true` | `NoNewPrivs: 1` | Check flag; do not run setuid exploits |
+| Suitable syscall sandbox | Docker default/custom seccomp | Process `Seccomp`, runtime policy | Test only permitted lab syscalls if needed |
+| LSM enforcing | Host AppArmor/SELinux policy | `/proc/1/attr/current`, host telemetry | Never disable LSM “to test” |
+| Rootfs non-writable | `read_only: true` | `HostConfig.ReadonlyRootfs` | Attempt `touch /app/probe` on lab path |
+| Scratch writable | `tmpfs: [/tmp]` | Mount config + write test | Run `touch /tmp/probe` then delete |
+| No host source binds | No host source mounts declared | `docker inspect .Mounts` | Inspect mount list |
+| No host networking | `network_mode: none` in lab | `HostConfig.NetworkMode` | Never scan the host |
+| Not privileged | `privileged: false` | `HostConfig.Privileged=false` | Check config and devices; never run privileged |
+| Process cap | `pids_limit: 32` | `HostConfig.PidsLimit`/cgroup | Never fork-bomb; read limit only |
+| No Docker socket mount | No `/var/run/docker.sock` | `docker inspect .Mounts` | Inspect paths only; never connect to socket |
 
-**Pass/fail không chỉ là tick hộp:** Nếu service cần ghi data mà rootfs read-only làm nó chết, phải cấp **một data volume đúng chỗ** thay vì đơn giản tuyên bố bảo mật tốt. Nếu server cần kết nối database, `network_mode: none` của lab **không phù hợp với deployment thật**; phải dùng network policy đủ chặt nhưng cho phép luồng nghiệp vụ cần thiết.
+**Pass/fail is more than ticking checkboxes:** If a service needs persistent writes and a read-only rootfs breaks it, provision a **properly scoped data volume** instead of declaring victory on broken functionality. If the server needs a database, lab `network_mode: none` **does not fit production**—design a tight network policy permitting only required business flows.
 
-### 8.1. Cấu hình được yêu cầu có hiệu lực hay không?
+### 8.1. Did the Requested Settings Take Effect?
 
-Phân biệt:
+Distinguish:
 
-1. `Dockerfile`/Compose **mong muốn** kiểm soát gì?
-2. Docker Engine **lưu cấu hình** gì trong `HostConfig`?
-3. Process kernel **đang có** UID/GID/capability/security state gì?
-4. Một **hành vi vô hại** cho thấy quyền cho phép/chặn đúng phạm vi chưa?
-5. Bằng chứng có gắn với **container ID, image digest, config revision và timestamp** không?
+1. What did `Dockerfile`/Compose **request**?
+2. What did Docker Engine **store** in `HostConfig`?
+3. Which UID/GID/capability/security state does the kernel **currently apply** to the process?
+4. Did a **harmless behavioral test** confirm permitted/blocked boundaries?
+5. Is the evidence tied to **container ID, image digest, config revision, and timestamp**?
 
-Nếu câu trả lời ở bước 3 hoặc 4 không như kỳ vọng, bài kiểm thử nên **FAIL hoặc cần điều tra**, ngay cả khi Dockerfile trông đẹp.
+If step 3 or 4 disagrees with expectations, mark the check **FAIL or investigate**, even if the Dockerfile looks spotless.
 
-## 9. Lab: một container tối thiểu, không cần internet hay quyền host đặc biệt
+## 9. Lab: Minimal Container Requiring No Internet or Special Host Rights
 
-Bài thực hành này dùng Alpine và `sleep` để có **PID 1 rõ ràng**, không cần cài security scanner hay tải scripts từ mạng. Mọi lệnh thực thi chỉ tác động **container lab**; Docker image có thể cần được pull lần đầu từ registry theo policy.
+This lab uses Alpine and `sleep` for an **unambiguous PID 1**, requiring no external security scanners or downloaded scripts. Commands touch only the **lab container**; the base image may pull once from your registry per policy.
 
-### 9.1. Chuẩn bị file
+### 9.1. Prepare Files
 
-Trong một thư mục lab mới trên host được phép:
+Inside a new lab folder on an authorized host:
 
 ```text
 effective-rights-lab/
@@ -552,16 +552,16 @@ effective-rights-lab/
 └── compose.yaml
 ```
 
-Ví dụ tạo thư mục trên POSIX shell:
+POSIX shell setup:
 
 ```bash
 mkdir effective-rights-lab
 cd effective-rights-lab
 ```
 
-Nếu trùng tên thư mục hiện có, chọn tên khác; không ghi đè dữ liệu người dùng. Hai file dưới đây là **nội dung mẫu** để người học tự tạo.
+If that folder already exists, choose another name; never overwrite existing files. Create the two sample files below yourself.
 
-### 9.2. Dockerfile: tạo user và cấp ownership phù hợp
+### 9.2. Dockerfile: Create User and Set Appropriate Ownership
 
 ```dockerfile
 FROM alpine:3.21
@@ -577,15 +577,15 @@ USER 10001:10001
 CMD ["sleep", "3600"]
 ```
 
-Trong lab:
+In this lab:
 
-- Alpine có `sh`, `id`, `grep`, `cat`, `touch` để kiểm tra; image distroless có thể không có các tools này.
-- `USER 10001:10001` chỉ là mặc định của image; sẽ xác minh lại runtime.
-- `/app` được sở hữu bởi UID/GID 10001, cố tình chuẩn bị directory **mà user có thể ghi nếu filesystem writable**. Điều này giúp bài negative test phân biệt dễ hơn việc thất bại chỉ vì DAC owner khác.
-- `CMD ["sleep","3600"]` để PID 1 là process `sleep` trong PID namespace thông thường, thay vì shell wrapper.
-- Không chứa secrets, Docker socket, network service hoặc lệnh tác động host.
+- Alpine includes `sh`, `id`, `grep`, `cat`, and `touch` for inspection; distroless images omit these utilities.
+- `USER 10001:10001` is only the image default; we will verify runtime separately.
+- `/app` is owned by UID/GID 10001, deliberately creating a directory **that user could write if the filesystem were writable**. That helps our negative test avoid failing merely from a different DAC owner.
+- `CMD ["sleep","3600"]` ensures PID 1 is `sleep` inside a standard PID namespace rather than a shell wrapper.
+- Contains zero secrets, Docker sockets, network services, or host-modifying steps.
 
-### 9.3. Compose: áp dụng controls ở runtime
+### 9.3. Compose: Apply Runtime Controls
 
 ```yaml
 name: effective-rights-lab
@@ -614,20 +614,20 @@ services:
     network_mode: "none"
 ```
 
-Các mục đích an toàn:
+Security controls:
 
-- `user` là ràng buộc trong service config; nếu Dockerfile thay user mặc định, Compose vẫn yêu cầu UID/GID này.
-- `cap_drop: [ALL]` yêu cầu bỏ các capabilities mặc định được cấp cho container.
-- `security_opt` bật no-new-privileges để giới hạn cơ chế nhận thêm quyền.
-- `read_only: true` làm rootfs read-only; `tmpfs: /tmp` tạo vùng scratch khi cần.
-- `pids_limit` hạn chế số tasks theo khả năng kernel/cgroup.
-- `network_mode: none` không tạo kết nối network thông thường cho lab; vì service chỉ `sleep` nên không cần giao tiếp bên ngoài.
-- Không có `ports`, `devices`, host PID namespace hay source bind mounts.
-- `privileged: false` được ghi tường minh để thể hiện intent, **không tự thay thế** việc inspect runtime.
+- `user` enforces the service identity; even if the Dockerfile changed its default user, Compose requests this UID/GID.
+- `cap_drop: [ALL]` requests dropping default container capabilities.
+- `security_opt` enables `no-new-privileges` to block exec-based privilege escalation.
+- `read_only: true` locks the rootfs read-only; `tmpfs: /tmp` provides scratch space.
+- `pids_limit` bounds task counts per kernel/cgroup support.
+- `network_mode: none` attaches no normal network interfaces since `sleep` needs no communication.
+- No `ports`, `devices`, host PID namespace, or host bind mounts.
+- `privileged: false` makes intent explicit **without replacing** runtime inspection.
 
-**Không copy nguyên file này sang HTTP production:** Một ứng dụng cần DB/network hoặc writable data volume sẽ không hoạt động với `network_mode:none` và chỉ có `/tmp` writable. Least privilege là **đủ quyền theo nghiệp vụ**, không phải khóa mọi thứ rồi mặc kệ service hỏng.
+**Never copy this file verbatim to HTTP production:** apps needing databases, networks, or persistent data volumes will break under `network_mode: none` and tmpfs-only storage. Least privilege means **sufficient privilege for business requirements**, not breaking the service.
 
-### 9.4. Build và start lab
+### 9.4. Build and Start the Lab
 
 ```bash
 docker compose version
@@ -636,21 +636,21 @@ docker compose up -d --build
 docker compose ps
 ```
 
-Đọc logs có thể trống do `sleep` không ghi stdout; đây không phải lỗi nếu `ps` cho thấy container đang running. Nếu image không pull được, cần policy registry hợp lệ; không đổi sang unverified image chỉ để chạy được.
+Logs will be empty because `sleep` emits no stdout; that is normal if `ps` shows the container running. If the base image cannot pull, follow approved registry policy rather than swapping in unverified images.
 
-Nếu có lỗi `no-new-privileges`, `tmpfs` hoặc `pids_limit` unsupported, cần kiểm tra Docker/Compose/OS/rootless support. **Không lặng lẽ xóa control** rồi báo bài test PASS; phải ghi rõ cấu hình nào chưa enforce.
+If `no-new-privileges`, `tmpfs`, or `pids_limit` reports unsupported errors, investigate Docker/Compose/OS/rootless support. **Never silently delete a control** and mark the test PASS; record which control failed to enforce.
 
-### 9.5. Nhận diện container ID của service
+### 9.5. Retrieve the Service Container ID
 
 ```bash
 docker compose ps -q locked
 ```
 
-Đặt kết quả vào chỗ `TEN_CONTAINER_ID` ở các lệnh sau; không dùng literal placeholder. Mỗi lần `up --force-recreate` có thể tạo container ID mới, nên đừng lưu cứng ID cũ.
+Substitute the output for `TEN_CONTAINER_ID` in the commands below; never pass literal placeholder strings. Each `up --force-recreate` generates a new container ID, so avoid hardcoding stale IDs.
 
-## 10. Lab xác minh: đối chiếu Docker inspect với kernel process state
+## 10. Verification Lab: Comparing Docker Inspect Against Kernel Process State
 
-### 10.1. Image nói gì về user?
+### 10.1. What Does the Image Say About User?
 
 ```bash
 docker image inspect --format \
@@ -658,9 +658,9 @@ docker image inspect --format \
   local/effective-rights-lab:1.0
 ```
 
-Mong đợi `image_default_user=10001:10001`. Nhưng đây **chỉ là image default**: chưa chứng minh process hiện tại không bị runtime override.
+Expected: `image_default_user=10001:10001`. Yet this is **only the image default**; it does not prove runtime did not override it.
 
-### 10.2. Docker Engine ghi nhận runtime controls nào?
+### 10.2. Which Runtime Controls Did Docker Engine Record?
 
 ```bash
 docker inspect --format \
@@ -676,7 +676,7 @@ docker inspect --format \
   TEN_CONTAINER_ID
 ```
 
-Kỳ vọng theo cấu hình: UID/GID `10001:10001`, `privileged=false`, rootfs read-only, pids limit 32, cap drop ALL, security option no-new-privileges, network mode none và tmpfs `/tmp`. `.Mounts`/`HostConfig.Tmpfs` hiển thị mount tùy kiểu runtime; nếu cần, kiểm tra thêm:
+Expected per config: UID/GID `10001:10001`, `privileged=false`, read-only rootfs, pids limit 32, cap drop ALL, `no-new-privileges`, network mode none, and `/tmp` tmpfs. `.Mounts`/`HostConfig.Tmpfs` report mounts depending on runtime; also verify:
 
 ```bash
 docker inspect --format \
@@ -684,9 +684,9 @@ docker inspect --format \
   TEN_CONTAINER_ID
 ```
 
-`HostConfig` là **cấu hình Engine lưu**, không phải bằng chứng tuyệt đối rằng mọi OS/kernel đang enforce đúng như bạn kỳ vọng; vì vậy tiếp tục xem credentials trong `/proc`.
+`HostConfig` shows the **configuration stored by the Engine**, not absolute proof that every OS/kernel layer enforced it as expected; proceed to inspecting `/proc` credentials.
 
-### 10.3. Kiểm tra PID 1, không chỉ shell `docker exec`
+### 10.3. Inspect PID 1, Not Just the `docker exec` Shell
 
 ```bash
 docker compose exec locked sh -c '
@@ -697,11 +697,11 @@ docker compose exec locked sh -c '
 '
 ```
 
-Vì `locked` chạy `sleep` như PID 1, dòng `Name: sleep` là một tín hiệu bạn đang kiểm tra process chính. Trong lab bình thường, `Uid` và `Gid` của PID 1 có bốn giá trị 10001, `CapEff/CapBnd` được mong đợi là 0 khi drop ALL, `NoNewPrivs: 1` nếu control được thực thi. `Seccomp` có thể cho thấy filter mode trên Linux Docker Engine có default seccomp; **không ép một giá trị Seccomp cho mọi host**.
+Because `locked` runs `sleep` as PID 1, `Name: sleep` confirms you are reading the main process. In a normal lab run, PID 1's `Uid` and `Gid` show four `10001` values, `CapEff`/`CapBnd` are expected to be 0 under `drop ALL`, and `NoNewPrivs: 1` confirms enforcement. `Seccomp` may show filter mode on Linux Docker Engines using default seccomp; **never demand one hardcoded Seccomp value across every host**.
 
-Nếu `id` của shell debug có cùng user, điều đó hữu ích nhưng **bằng chứng cần lưu là `/proc/1/status` của process chính**. Nếu về sau thay `CMD` thành một wrapper tạo workers, phải tìm và đọc thêm `/proc/<worker_pid>/status`.
+Seeing the debug shell's `id` match is helpful, yet **the primary evidence to store is `/proc/1/status` of the main process**. If you later change `CMD` to a wrapper spawning workers, locate and inspect `/proc/<worker_pid>/status` as well.
 
-### 10.4. Xem user namespace, LSM và mount config
+### 10.4. Check User Namespace, LSM, and Mount Config
 
 ```bash
 docker compose exec locked sh -c '
@@ -713,9 +713,9 @@ docker compose exec locked sh -c '
 '
 ```
 
-Kết quả user mapping/LSM khác nhau giữa Linux native, Docker Desktop, rootless, userns-remap, AppArmor/SELinux settings. Nếu `/proc/1/attr/current` báo lỗi, **không tự coi kiểm tra bảo mật PASS hay FAIL**: ghi trạng thái `NOT_OBSERVABLE` và xem các bằng chứng từ host/daemon được phê duyệt.
+User mapping/LSM output differs across native Linux, Docker Desktop, rootless, `userns-remap`, and AppArmor/SELinux setups. If `/proc/1/attr/current` fails or is unreadable, **never mark that check PASS or FAIL**: record `NOT_OBSERVABLE` and consult authorized host/daemon telemetry.
 
-### 10.5. Negative test vô hại: rootfs không ghi được, tmpfs ghi được
+### 10.5. Harmless Negative Test: Rootfs Non-Writable, Tmpfs Writable
 
 ```bash
 docker compose exec locked sh -c '
@@ -735,126 +735,126 @@ docker compose exec locked sh -c '
 '
 ```
 
-Ở Dockerfile lab, `/app` thuộc user 10001, nên khi rootfs read-only thao tác tạo file bị chặn ngay cả với owner bình thường. `/tmp` là tmpfs riêng, cho phép file tạm theo permissions runtime. Bài test chỉ dùng hai file tên `probe` trong container lab và xóa file nếu được tạo.
+In our lab Dockerfile, `/app` belongs to user 10001, so a read-only rootfs blocks file creation even by the normal directory owner. `/tmp` is a dedicated tmpfs allowing temp files under runtime permissions. This test creates only two marker files named `probe` inside the lab container and removes them if created.
 
-Nếu kết quả khác, kiểm tra `HostConfig.ReadonlyRootfs`, mounts, uid/gid và lỗi stderr (test đã ẩn stderr của phép ghi `/app` để in dòng PASS/FAIL rõ). Không vội cấp root hoặc privileged để “sửa”.
+If results differ, inspect `HostConfig.ReadonlyRootfs`, mounts, uid/gid, and stderr (stderr was suppressed on the `/app` write to print clean PASS/FAIL lines). Never rush to grant root or `privileged` to “fix” it.
 
-### 10.6. Vì sao không kết luận mọi quyền từ một negative test?
+### 10.6. Why Not Conclude All Privileges from One Negative Test?
 
-Thao tác `touch /app/probe` thất bại có thể do rootfs read-only, permissions, ACL, LSM hoặc mount options. Lab đã chuẩn bị `/app` owner 10001 để giảm một yếu tố nhiễu, nhưng trên host khác vẫn có thể có policy khác. Để kết luận **đúng control**, phải kết hợp cấu hình, kernel/mount status và hành vi.
+`touch /app/probe` failing can result from read-only rootfs, permissions, ACLs, LSMs, or mount flags. Our lab gave `/app` owner 10001 to eliminate one confounding variable, yet other hosts may enforce extra policies. Attributing the **exact control** requires combining config, kernel/mount state, and live behavior.
 
-Tương tự, `CapEff=0` không có nghĩa app không thể đọc secrets bị mount nhầm; `network_mode:none` chỉ dành cho lab offline và không chứng minh network policy production an toàn; `NoNewPrivs=1` không chứng minh seccomp đang enforce. **Mỗi yêu cầu bảo mật cần bằng chứng của chính nó**.
+Similarly, `CapEff=0` does not mean the app cannot read mis-mounted secrets; `network_mode: none` fits only offline labs and proves nothing about production networking; `NoNewPrivs=1` does not prove seccomp is active. **Each security requirement needs its own evidence.**
 
-### 10.7. Dọn container lab an toàn
+### 10.7. Safe Cleanup of the Lab Container
 
-Sau khi ghi nhận kết quả:
+After recording outputs:
 
 ```bash
 docker compose down
 ```
 
-Chạy từ **đúng thư mục/project lab**. Lệnh này dừng/xóa container/network thuộc project; lab không cần named volume. Không dùng `docker system prune`/`docker volume prune` hoặc `down -v` chỉ để dọn bài. Nếu muốn xóa image local, kiểm tra trước rằng không có container khác sử dụng nó.
+Run from the **exact lab project folder**. This stops/removes the project's container and network; this lab uses no named volumes. Never run `docker system prune`/`docker volume prune` or `down -v` just to clean up an exercise. Before removing local images, confirm no other container still references them.
 
-## 11. Runtime overrides và process phụ: Dockerfile không phải quyền bất biến
+## 11. Runtime Overrides and Helper Processes: Dockerfile Is Not Immutable Privilege
 
-### 11.1. Chứng minh `USER` là mặc định, không phải enforcement boundary
+### 11.1. Proving `USER` Is a Default, Not an Enforcement Boundary
 
-Trong lab, Dockerfile và Compose đều yêu cầu user 10001. Một người **có quyền truy cập Docker API phù hợp** vẫn có thể tạo process exec mới với identity khác. Ví dụ **chỉ trên container lab**:
+In our lab, both Dockerfile and Compose specify user 10001. Anyone **with sufficient Docker API privileges** can still start a new exec process with another identity. Example **on the lab container only**:
 
 ```bash
-# Môi trường user mặc định của exec process.
+# Default user context of an exec process.
 docker compose exec locked id
 
-# Credentials của PID 1 thực sự đang chạy.
+# Credentials of the actual running PID 1.
 docker compose exec locked \
   sh -c 'grep -E "^(Name|Uid|Gid|CapEff|CapBnd|NoNewPrivs):" /proc/1/status'
 
-# Minh họa quyền của người vận hành được phép:
-# Process exec mới UID 0, KHÔNG thay đổi credentials của PID 1.
+# Illustrating an authorized operator's capability:
+# New exec process has UID 0, WITHOUT altering PID 1's credentials.
 docker compose exec --user 0 locked id
 ```
 
-Lệnh cuối không phải khuyến nghị dùng root để debug production; nó minh họa **bề mặt quyền của Docker API**. Process `sleep` PID 1 tiếp tục có UID 10001, nhưng một exec process khác trong cùng container có thể hiện UID 0. Root bên trong một namespace không tự có toàn bộ quyền host do capability drops/userns/LSM/mounts, song việc người dùng Docker API có thể ghi đè identity phải được quản trị.
+That final command is not advice to use root when debugging production; it illustrates the **Docker API privilege surface**. `sleep` PID 1 keeps UID 10001, while a separate exec process inside the exact same container runs as UID 0. Root inside a namespace still faces capability drops/userns/LSM/mount restrictions, yet API-level identity overrides must be governed.
 
-**Kết luận:** `docker exec id` trả 10001 cho shell debug không chứng minh mọi process của service non-root. Đọc `/proc/<PID thực tế>/status` của process phục vụ nghiệp vụ; nếu image có supervisor, liệt kê workers/helpers cần kiểm tra.
+**Conclusion:** `docker exec id` returning 10001 in a debug shell does not prove every process in the service runs non-root. Inspect `/proc/<actual_PID>/status` of the business-serving process; if an image uses a supervisor, inventory all workers/helpers to check.
 
-### 11.2. Startup root rồi drop quyền: phải xem cả quá trình
+### 11.2. Startup as Root Then Dropping Privileges: Inspect the Whole Lifecycle
 
-Một số entrypoints chạy dưới UID 0 trong pha khởi tạo để tạo directory/chown volume rồi dùng `gosu`, `su-exec` hoặc `setpriv` chạy app non-root. Ngược lại, một worker hoặc helper có setuid bit/file capability có thể nhận credentials khác khi thực thi.
+Some entrypoints start as UID 0 during initialization to create directories/`chown` volumes, then use `gosu`, `su-exec`, or `setpriv` to run the non-root app. Conversely, a worker or helper with a setuid bit/file capability can elevate credentials upon execution.
 
-Cần hỏi:
+Ask:
 
-- PID 1 là app, init hay shell wrapper?
-- Trong startup có pha process chạy root không, nó thao tác filesystem nào?
-- App runtime chính có dropped quyền **thực sự** chưa?
-- Các child workers có cùng effective/fs UID/GID và `CapEff/CapBnd` không?
-- Có supplementary groups hoặc writable host mounts cho quyền ngoài dự kiến không?
-- Các helper setuid/file capabilities có cần tồn tại trong image runtime không?
+- Is PID 1 the app, an init, or a shell wrapper?
+- During startup, does any phase run as root, and which filesystems does it touch?
+- Did the main runtime app **actually** drop privileges?
+- Do child workers share the exact same effective/fs UID/GID and `CapEff/CapBnd`?
+- Do supplementary groups or writable host mounts grant unexpected access?
+- Do any setuid helpers/file capabilities even belong in the runtime image?
 
-Nếu phải cấp quyền một lần khi chuẩn bị volume, có thể thực hiện trong build/provisioning hoặc một bước init được phê duyệt, sau đó chạy app với UID thấp. Không để HTTP process giữ root/capabilities chỉ vì việc tạo data directory ở startup.
+If one-time volume ownership setup is needed, prefer doing it in build/provisioning or an approved init step, then running the app under a low UID. Never leave an HTTP process holding root/capabilities solely because startup creates one data directory.
 
-### 11.3. `docker exec`, `docker run`, `docker compose run` là process khác
+### 11.3. `docker exec`, `docker run`, and `docker compose run` Spawn Separate Processes
 
-| Công cụ | Đối tượng được tạo | Giới hạn của bằng chứng |
+| Tool | Created Entity | Evidence Limitation |
 | --- | --- | --- |
-| `docker exec ... id` | Process mới trong container hiện có | Không tự mô tả credentials worker đã chạy trước đó |
-| `docker exec --user 0 ... id` | Process exec mới UID 0 nếu runtime cho phép | Không làm PID 1 đổi UID |
-| `docker run --user ... IMAGE` | Container mới với user runtime được chọn | Không đại diện cho Compose container đã deploy |
-| `docker compose run --user ... SERVICE` | Container one-off từ service config với runtime override | Không nhất thiết có port bindings/lifecycle như `compose up` |
-| `cat /proc/1/status` | Metadata PID 1 trong namespace được quan sát | Không chứng minh credentials mọi workers |
-| `cat /proc/<pid>/status` | Metadata process đích | Chỉ là snapshot, không thay behavioral tests |
+| `docker exec ... id` | New process inside existing container | Does not describe credentials of pre-existing workers |
+| `docker exec --user 0 ... id` | New exec process as UID 0 if runtime permits | Does not change PID 1's UID |
+| `docker run --user ... IMAGE` | Brand-new container with chosen runtime user | Does not represent already-deployed Compose containers |
+| `docker compose run --user ... SERVICE` | One-off container from service config with override | May differ in port bindings/lifecycle from `compose up` |
+| `cat /proc/1/status` | Metadata of PID 1 in observed namespace | Does not prove credentials of all workers |
+| `cat /proc/<pid>/status` | Metadata of target process | Point-in-time snapshot; does not replace behavioral tests |
 
-Không ghi vào report “image non-root nên workload production non-root” nếu chưa kiểm chứng **đúng container ID, PID và thời điểm**. Một process có thể thay UID giữa các pha lifecycle; audit cần kiểm tra những thời điểm có ý nghĩa.
+Never write in a report “image is non-root so production workload is non-root” without checking the **exact container ID, PID, and timestamp**. Processes can transition UIDs across lifecycle phases; audit at meaningful steady-state points.
 
-## 12. Chuyển kiểm chứng thủ công thành security assurance trong CI/CD
+## 12. Turning Manual Verification into CI/CD Security Assurance
 
-### 12.1. Các gate khác nhau giải quyết rủi ro khác nhau
+### 12.1. Different Gates Address Different Risks
 
-| Gate | Bằng chứng | Không tự chứng minh |
+| Gate | Evidence | Does Not Prove Alone |
 | --- | --- | --- |
-| Dockerfile/image review | `USER`, files ownership, base image scan, no secrets | Runtime overrides, capabilities, host mounts |
-| Compose/config review | `user`, `cap_drop`, `security_opt`, `read_only`, network | Kernel có enforce với process không |
-| Container inspect | `Config.User`, `HostConfig`, mounts, devices, namespaces | Credentials thực của mọi process |
-| Kernel process check | UID/GID, `CapEff/CapBnd`, NNP, seccomp, userns mapping | Mọi file-access/LSM control và business permission |
-| Behavioral verification | Allow/deny tests, startup và healthchecks | Bảo đảm không có lỗ hổng app/kernel |
-| Ongoing monitoring | Runtime changes, privileged/host-mount drift, audit events | Tự thay thế điều tra root cause |
+| Dockerfile/image review | `USER`, file ownership, base image scan, no secrets | Runtime overrides, capabilities, host mounts |
+| Compose/config review | `user`, `cap_drop`, `security_opt`, `read_only`, network | Whether the kernel enforces them on processes |
+| Container inspect | `Config.User`, `HostConfig`, mounts, devices, namespaces | Live credentials of every process |
+| Kernel process check | UID/GID, `CapEff/CapBnd`, NNP, seccomp, userns mapping | All file-access/LSM rules and business permissions |
+| Behavioral verification | Allow/deny tests, startup and healthchecks | Absence of app/kernel vulnerabilities |
+| Ongoing monitoring | Runtime changes, privileged/host-mount drift, audit events | Replaces root-cause investigation |
 
-Một chương trình security assurance nên nối **yêu cầu → cấu hình → bằng chứng kernel → phép thử hành vi → quyết định**. PASS lint Dockerfile chỉ là một bước.
+Security assurance pipelines must link **requirement → configuration → kernel evidence → behavioral test → gate decision**. Passing Dockerfile linting is just one early step.
 
-### 12.2. Ma trận kết quả mẫu
+### 12.2. Sample Results Matrix
 
-Các dòng sau là **kết quả giả định** minh họa cách báo cáo, không phải output đã thu từ Docker host:
+The rows below are **hypothetical results** illustrating a report format, not captured live output:
 
-| Control | Yêu cầu | Bằng chứng bắt buộc | Trạng thái ví dụ |
+| Control | Requirement | Required Evidence | Example Status |
 | --- | --- | --- | --- |
 | USER | App non-root | `/proc/<app_pid>/status` Uid/Gid 10001 | PASS |
-| CAPS | Không capabilities | `CapEff=0`, `CapBnd=0` + `CapDrop=ALL` | PASS |
-| NNP | Không tăng quyền qua exec | `NoNewPrivs: 1` | PASS |
-| SECCOMP | Filter mode đúng policy | `Seccomp: 2` và profile đã kiểm chứng | PASS có điều kiện |
-| LSM | Profile mong đợi đang enforce | LSM label và host policy evidence | NOT_OBSERVABLE nếu không đọc được |
-| ROOTFS | Rootfs read-only | HostConfig + `touch /app/probe` thất bại | PASS |
-| TMPFS | Scratch writable | Tmpfs config + `touch /tmp/probe` thành công | PASS |
-| MOUNTS | Không host mounts nhạy cảm | `.Mounts` so với allowlist | PASS |
-| PRIVILEGED | Không privileged/devices tùy ý | HostConfig + policy review | PASS |
-| AVAILABILITY | App vẫn hoạt động | Startup/health/functional smoke test | PASS |
+| CAPS | Zero capabilities | `CapEff=0`, `CapBnd=0` + `CapDrop=ALL` | PASS |
+| NNP | No exec privilege gain | `NoNewPrivs: 1` | PASS |
+| SECCOMP | Filter mode per policy | `Seccomp: 2` and vetted profile | Conditional PASS |
+| LSM | Expected profile enforcing | LSM label and host policy evidence | `NOT_OBSERVABLE` if unreadable |
+| ROOTFS | Read-only rootfs | HostConfig + `touch /app/probe` fails | PASS |
+| TMPFS | Scratch writable | Tmpfs config + `touch /tmp/probe` succeeds | PASS |
+| MOUNTS | No sensitive host mounts | `.Mounts` verified against allowlist | PASS |
+| PRIVILEGED | No privileged/arbitrary devices | HostConfig + policy review | PASS |
+| AVAILABILITY | App still serves | Startup/health/functional smoke test | PASS |
 
-Nếu một control không thể quan sát, dùng `NOT_OBSERVABLE`, `NOT_APPLICABLE` hoặc `NEEDS_REVIEW` **có giải thích**, không tự gán PASS. Một container bị khóa tới mức ứng dụng không phục vụ nghiệp vụ cũng không đạt deployment acceptance.
+When a control cannot be observed, record `NOT_OBSERVABLE`, `NOT_APPLICABLE`, or `NEEDS_REVIEW` **with explanation**—never mark it PASS automatically. Equally, a container locked down so tightly it breaks business functionality fails deployment acceptance.
 
-### 12.3. Metadata làm bằng chứng có thể tái lập
+### 12.3. Metadata Making Evidence Reproducible
 
-Lưu tối thiểu:
+Record at minimum:
 
-- Source commit, Dockerfile/Compose revision và image registry digest.
-- Docker Engine/Compose version, host/kernel, rootless/userns/LSM nếu quan trọng.
-- Docker context, project/service/container ID, đúng process PID, thời điểm có timezone.
-- Image `Config.User` và container `HostConfig` về user, caps, privileged, security options, namespaces, mounts.
+- Source commit, Dockerfile/Compose revision, and image registry digest.
+- Docker Engine/Compose versions, host/kernel, rootless/userns/LSM details where relevant.
+- Docker context, project/service/container ID, exact process PID, timestamp with timezone.
+- Image `Config.User` and container `HostConfig` for user, caps, privileged, security options, namespaces, and mounts.
 - Kernel fields `Uid`, `Gid`, `Groups`, `CapEff`, `CapBnd`, `NoNewPrivs`, `Seccomp`.
-- Kết quả positive/negative test và logs **đã che dữ liệu nhạy cảm**.
-- Các ngoại lệ/skip, người review, hành động remediation và lần xác minh tiếp theo.
+- Positive/negative test outputs and logs **with sensitive data redacted**.
+- Exceptions/skips, reviewer, remediation actions, and next verification date.
 
-Container ID thay sau recreate và image tag có thể di chuyển; không chỉ chụp một ảnh màn hình `id` mà không có timestamp/instance identity.
+Container IDs change on recreate and image tags are mutable; never rely on an undated `id` screenshot lacking instance identity.
 
-### 12.4. Quy trình release gate
+### 12.4. Release Gate Workflow
 
 ```mermaid
 flowchart TD
@@ -864,39 +864,39 @@ flowchart TD
     Start --> Proc["Inspect actual PID credentials\ncaps, NNP, seccomp, userns"]
     Proc --> Test["Functional positive tests\n+ harmless negative tests"]
     Test --> Gate{"Controls + app behavior PASS?"}
-    Gate -->|Không| Fix["Fix and retest"]
+    Gate -->|No| Fix["Fix and retest"]
     Fix --> Config
-    Gate -->|Có| Evidence["Store evidence + exceptions"]
+    Gate -->|Yes| Evidence["Store evidence + exceptions"]
     Evidence --> Deploy["Controlled rollout"]
     Deploy --> Monitor["Audit/monitor runtime drift"]
 ```
 
-Trong production cần chính sách kiểm soát **khả năng override**: ai có quyền Docker API, Compose config nào được duyệt, có cấm `privileged`, host PID/network, Docker socket, `CAP_SYS_ADMIN` và sensitive bind mounts hay không. Không nghĩ một image lint PASS có thể ngăn người có quyền host tạo container mới với flags khác.
+Production needs policies governing **override power**: who controls the Docker API, which Compose configs are approved, and hard bans on `privileged`, host PID/network, the Docker socket, `CAP_SYS_ADMIN`, and sensitive bind mounts. Never assume an image lint PASS stops a host-privileged user from launching a container with different flags.
 
-### 12.5. Phát hiện drift sau deployment
+### 12.5. Detecting Post-Deployment Drift
 
-Một container PASS ở staging có thể khác ở production vì Compose override, image version, userns/rootless mode, LSM policy, mounts hoặc một helper được thêm vào entrypoint. Một người debug còn có thể tạo exec process với UID khác.
+A container passing in staging can diverge in production due to Compose overrides, image versions, userns/rootless modes, LSM policies, mounts, or entrypoint helpers. An operator debugging live can also spawn exec processes with different UIDs.
 
-Các dấu hiệu cần audit:
+Signals to audit:
 
-- Container mới chạy `Config.User=0` dù policy yêu cầu non-root.
-- `HostConfig.Privileged=true`, `CapAdd` có capability nhạy cảm.
-- Host-sensitive mounts hoặc `/var/run/docker.sock` xuất hiện.
-- `SecurityOpt` bị bỏ hoặc vô hiệu hóa seccomp/LSM theo policy.
-- Rootfs đổi từ read-only thành writable.
-- Container dùng host network/PID mode ngoài ngoại lệ đã được duyệt.
-- Image digest khác release đã phê duyệt.
-- App worker hiện `CapEff`/UID khác baseline.
+- New containers running `Config.User=0` despite non-root policy.
+- `HostConfig.Privileged=true` or `CapAdd` containing sensitive capabilities.
+- Host-sensitive mounts or `/var/run/docker.sock` appearing.
+- `SecurityOpt` dropped or seccomp/LSM disabled outside policy.
+- Rootfs switched from read-only to writable.
+- Container running host network/PID mode outside approved exceptions.
+- Image digest diverging from the approved release.
+- App worker showing different `CapEff`/UID from baseline.
 
-Cần kết hợp Docker events/audit records và kiểm tra container instances mới; **snapshot cũ không đại diện cho container mới**. Khi môi trường hỗ trợ admission/policy engine, enforce cấm cấu hình nguy hiểm trước khi workload được tạo.
+Combine Docker events/audit records with periodic checks on newly spawned container instances; **stale snapshots do not cover new containers**. Where admission/policy engines exist, reject dangerous configurations before containers are created.
 
-### 12.6. Đối với quyền đặc biệt, dùng ngoại lệ có phạm vi
+### 12.6. Scoped Exceptions for Specialized Privileges
 
-Nếu một agent hoặc network appliance thật sự cần capability/device, phải ghi: owner, lý do nghiệp vụ, quyền cụ thể, thời gian áp dụng, host/network phạm vi, controls bù trừ và ngày review. Đừng dùng `privileged: true` như lựa chọn mặc định khi có lỗi `Operation not permitted`.
+If an agent or network appliance genuinely needs a capability/device, document: owner, business rationale, exact privilege, duration, host/network scope, compensating controls, and review date. Never default to `privileged: true` upon hitting `Operation not permitted`.
 
-## 13. Tình huống vận hành và cách kết luận theo chứng cứ
+## 13. Operational Scenarios and Evidence-Based Conclusions
 
-### 13.1. Dockerfile non-root nhưng Compose yêu cầu UID 0
+### 13.1. Non-Root Dockerfile Yet Compose Requests UID 0
 
 ```yaml
 services:
@@ -905,77 +905,77 @@ services:
     user: "0:0"
 ```
 
-**Kết luận:** Runtime ghi đè image default. Kiểm tra `docker inspect .Config.User` và `/proc/<app_pid>/status`, xem ai/điều gì yêu cầu UID 0. Sửa runtime policy hoặc ứng dụng để non-root nếu phù hợp. Image là placeholder.
+**Conclusion:** Runtime overrides the image default. Inspect `docker inspect .Config.User` and `/proc/<app_pid>/status`, investigate who/what requested UID 0, and fix the runtime policy or app to run non-root. The image here is a placeholder.
 
-### 13.2. Non-root nhưng ghi được file host nhạy cảm
+### 13.2. Non-Root Yet Able to Write Sensitive Host Files
 
-App UID 10001 có supplementary group quyền ghi vào thư mục bind `/srv/shared`. **Kết luận:** DAC/ACL/group và mount permissions cho phép thao tác ngoài mong đợi. Kiểm tra `Groups`, host owner/ACL và `.Mounts`; thu hẹp bind source/rights. Không xem non-root là bằng chứng an toàn đủ.
+App UID 10001 holds a supplementary group granting write access to bind-mounted `/srv/shared`. **Conclusion:** DAC/ACL/group and mount permissions allow unexpected writes. Check `Groups`, host ownership/ACLs, and `.Mounts`; narrow the bind source/rights. Never treat non-root as sufficient security proof alone.
 
-### 13.3. `CapEff=0` nhưng container có Docker socket
+### 13.3. `CapEff=0` Yet Container Mounts Docker Socket
 
-Container không có effective capabilities nhưng mount `/var/run/docker.sock` và có quyền kết nối Docker daemon. **Kết luận:** Docker API access là đường quản trị tài nguyên có rủi ro cao, không phụ thuộc đơn giản vào `CapEff`. Loại socket không cần, kiểm soát daemon permissions và dùng API/collector ít quyền.
+The container holds zero effective capabilities yet mounts `/var/run/docker.sock` with permission to connect to the Docker daemon. **Conclusion:** Docker API access creates high resource-management risk independent of `CapEff`. Remove unneeded sockets, enforce daemon permissions, and use low-privilege APIs/collectors.
 
-### 13.4. App không bind được port 80
+### 13.4. App Cannot Bind Port 80
 
-App non-root báo permission denied khi listen container port 80 trên host/network setup có low-port restriction. **Kết luận:** Trước khi cấp `NET_BIND_SERVICE`, cân nhắc dùng container port 8080 và host mapping 80→8080; kiểm tra `net.ipv4.ip_unprivileged_port_start`, caps hiện tại và policy. Không thêm `NET_ADMIN`/`privileged` vì lỗi một port.
+A non-root app gets permission denied listening on container port 80 under low-port restrictions. **Conclusion:** Before adding `NET_BIND_SERVICE`, prefer container port 8080 with host mapping 80→8080; inspect `net.ipv4.ip_unprivileged_port_start`, current caps, and policy. Never add `NET_ADMIN`/`privileged` over a single port error.
 
-### 13.5. Rootfs read-only làm ứng dụng lỗi
+### 13.5. Read-Only Rootfs Breaks the App
 
-App ghi cache vào `/app/cache` và gặp `EROFS`. **Kết luận:** Tách scratch sang tmpfs hoặc volume phù hợp; cấp write path tối thiểu thay vì bỏ rootfs read-only. Kiểm chứng lại startup/health và dữ liệu bền vững.
+The app writes caches to `/app/cache` and hits `EROFS`. **Conclusion:** Separate scratch space to tmpfs or a suitable volume; grant the minimal write path instead of dropping read-only rootfs. Re-verify startup/health and persistence.
 
-### 13.6. `Seccomp: 2` nhưng syscall báo EPERM
+### 13.6. `Seccomp: 2` Yet a Syscall Returns EPERM
 
-**Kết luận:** Seccomp filter mode đang có, nhưng `EPERM` có thể do capability/LSM/DAC/seccomp. Cần xác định syscall và profile được phê duyệt; không tắt seccomp hoặc dùng privileged để che lỗi.
+**Conclusion:** Seccomp filter mode is active, yet `EPERM` may come from capabilities, LSMs, DAC, or seccomp. Identify the exact syscall and approved profile; never disable seccomp or use privileged mode to mask the error.
 
-### 13.7. UID 0 trong container của rootless daemon
+### 13.7. UID 0 Inside a Rootless Daemon Container
 
-**Kết luận:** `uid_map` và daemon mode quyết định cách UID 0 ánh xạ ra host; nó không tự tương đương host root. Nhưng vẫn cần least privilege cho application, mounts và bảo vệ socket rootless.
+**Conclusion:** `uid_map` and daemon mode govern how UID 0 maps to the host; it does not equate to host root. Still apply least privilege for the app, mounts, and protecting the rootless socket.
 
-### 13.8. `docker exec id` non-root nhưng helper process có UID khác
+### 13.8. `docker exec id` Is Non-Root Yet a Helper Process Runs as Another UID
 
-**Kết luận:** Shell debug không đại diện cho helper; phải lấy PID helper và đọc `/proc/<pid>/status`, kiểm tra startup/identity transitions.
+**Conclusion:** Debug shells do not represent helpers; find the helper's PID and read `/proc/<pid>/status`, inspecting startup and identity transitions.
 
-### 13.9. Dockerfile scan PASS nhưng Compose dùng `privileged`
+### 13.9. Dockerfile Scan Passes Yet Compose Sets `privileged`
 
-**Kết luận:** Static image scan không chứng minh runtime đúng. `HostConfig.Privileged`/`Mounts`/caps policy có thể FAIL ngay cả khi Dockerfile hoàn hảo; cần admission review và audit release.
+**Conclusion:** Static image scans do not verify runtime posture. `HostConfig.Privileged`/`Mounts`/caps policy can FAIL even with a spotless Dockerfile; enforce admission review and release audits.
 
-### 13.10. Hai container cùng `USER 10001` nhưng quyền khác nhau
+### 13.10. Two Containers Share `USER 10001` Yet Hold Different Privileges
 
-Container A dùng `cap_drop ALL`/rootfs read-only/no host mounts; container B có `CAP_SYS_ADMIN` và writable host bind. **Kết luận:** Cùng UID **không đồng nghĩa cùng effective privileges**. So `CapEff/CapBnd`, mounts, userns, LSM/seccomp, network và hành vi.
+Container A runs `cap_drop ALL`/read-only rootfs/no host mounts; Container B runs `CAP_SYS_ADMIN` with a writable host bind mount. **Conclusion:** Same UID **does not mean equal effective privileges**. Compare `CapEff/CapBnd`, mounts, userns, LSM/seccomp, networking, and live behavior.
 
-## 14. Xử lý lỗi: kiểm tra control nào chặn hành vi nào
+## 14. Troubleshooting: Finding Which Control Blocked Which Action
 
-### 14.1. Bảng triệu chứng, giả thuyết và bằng chứng
+### 14.1. Symptom, Hypothesis, and Evidence Table
 
-| Triệu chứng | Giả thuyết khả dĩ | Cách xác minh đúng |
+| Symptom | Plausible Hypothesis | Proper Verification |
 | --- | --- | --- |
-| Dockerfile có `USER app` nhưng `Uid: 0 ...` | Compose/CLI `user` override, entrypoint đổi UID, xem nhầm PID | `docker inspect .Config.User`, `/proc/<app_pid>/status`, process tree |
-| `docker exec id` non-root, HTTP worker vẫn có quyền cao | Shell exec khác worker, worker dùng credentials khác | Đọc status của **worker PID**; xem CapEff/Groups |
-| `CapEff=0` nhưng process vẫn sửa file host | Writable bind mount và DAC/ACL cho phép, không cần capability | `.Mounts`, UID/GID/Groups, ACL, behavioral test |
-| `NoNewPrivs: 0` dù Compose khai báo NNP | Security option không áp dụng, container cũ, phiên bản/runtime không hỗ trợ | `docker compose config`, HostConfig, recreate hợp lệ, `/proc/PID/status` |
-| `Seccomp: 0` | Runtime chưa áp filter, policy opt-out hoặc platform khác | Daemon security options, container config và host/kernel support |
-| `Seccomp: 2` nhưng một thao tác bị chặn | Seccomp, capabilities, DAC hoặc LSM | Xác định syscall/action, profile và audit logs; không tắt filter bừa |
-| `/proc/1/attr/current` không tồn tại | Host/LSM/procfs khác hoặc thiếu quyền quan sát | Ghi NOT_OBSERVABLE; xem host LSM policy bằng công cụ được phép |
-| `/app` không ghi được dù user sở hữu | Read-only rootfs, LSM, permissions hoặc mount flags | `ReadonlyRootfs`, mount mode, `ls -ld`, test path lab |
-| `/tmp` không ghi được sau khi bật rootfs RO | Thiếu tmpfs hoặc permissions/mode/size không phù hợp | `HostConfig.Tmpfs`, `Mounts`, UID/GID và error stderr |
-| `Permission denied` với named volume | UID/GID host/container mismatch, ACL, SELinux, read-only mount | `uid_map/gid_map`, owner/mode/LSM label, mount RW |
-| App listen port 80 bị lỗi, port 8080 được | Low port permission hoặc syscall policy | `CapEff`, `net.ipv4.ip_unprivileged_port_start`, bind requirement |
-| `CAP_NET_ADMIN` được cấp nhưng network thao tác vẫn thất bại | Seccomp/LSM, userns hoặc network mode còn giới hạn | Process caps + daemon policy + đúng namespace |
-| Container rootless vẫn ghi được file người dùng host | Bind mounts nằm trong quyền của tài khoản chạy daemon | Kiểm tra host user, path permissions và daemon socket policy |
-| Container có `privileged: true` ngoài ý định | Compose override, operator flags, admission thiếu | `HostConfig.Privileged`, config source, change records |
-| `docker image inspect .Config.User` khác container `.Config.User` | Runtime override | So image ID, container ID, Compose resolved config |
-| Container mới FAIL trong khi staging PASS | Khác LSM, rootless/userns, mounts, image digest hoặc Compose settings | So runtime evidence, host characteristics, policy exceptions |
-| `docker compose config` PASS nhưng app không chạy | YAML hợp lệ, app cần quyền/paths/network chưa cấp | Logs, `State.ExitCode`, positive smoke test và negative test |
-| App không cần capabilities nhưng `CapBnd` vẫn có bit | Chưa drop ALL hoặc process có different bounding set | `CapBnd` process + `HostConfig.CapDrop`, policy review |
-| Một helper có UID 0 dù PID 1 UID 10001 | Setuid/helper/supervisor, process privilege transitions | Inventory process IDs, status từng PID, startup policy |
-| Rootfs RO nhưng app vẫn ghi /data | Writable volume được mount đúng policy | `.Mounts` RW và target; kiểm tra chủ đích data |
-| Không thấy Docker socket trong image nhưng có ở runtime | Runtime bind mount cung cấp socket | `docker inspect .Mounts`, security admission policy |
+| Dockerfile has `USER app` yet `Uid: 0 ...` | Compose/CLI `user` override, entrypoint switched UID, checked wrong PID | `docker inspect .Config.User`, `/proc/<app_pid>/status`, process tree |
+| `docker exec id` non-root, HTTP worker still privileged | Exec shell differs from worker; worker holds different creds | Read status of **worker PID**; check `CapEff`/`Groups` |
+| `CapEff=0` yet process modifies host files | Writable bind mount and DAC/ACLs allow writes without capabilities | `.Mounts`, UID/GID/Groups, ACLs, behavioral test |
+| `NoNewPrivs: 0` despite Compose declaring NNP | Security opt unapplied, stale container, unsupported version/runtime | `docker compose config`, HostConfig, proper recreate, `/proc/PID/status` |
+| `Seccomp: 0` | Runtime omitted filter, policy opt-out, or platform difference | Daemon security options, container config, host/kernel support |
+| `Seccomp: 2` yet an operation is blocked | Seccomp, capabilities, DAC, or LSM | Identify syscall/action, profile, audit logs; avoid disabling filter |
+| `/proc/1/attr/current` missing | Different host/LSM/procfs or lacks read permission | Record `NOT_OBSERVABLE`; check host LSM via authorized tools |
+| `/app` non-writable despite user owning it | Read-only rootfs, LSM, permissions, or mount flags | `ReadonlyRootfs`, mount mode, `ls -ld`, lab path test |
+| `/tmp` non-writable after enabling RO rootfs | Missing tmpfs or bad permissions/mode/size | `HostConfig.Tmpfs`, `Mounts`, UID/GID, error stderr |
+| `Permission denied` on named volume | Host/container UID/GID mismatch, ACL, SELinux, RO mount | `uid_map/gid_map`, owner/mode/LSM label, mount RW |
+| App binds 8080 cleanly, fails on 80 | Low-port permission or syscall policy | `CapEff`, `net.ipv4.ip_unprivileged_port_start`, bind requirements |
+| `CAP_NET_ADMIN` granted yet network op still fails | Seccomp/LSM, userns, or network mode still restricts | Process caps + daemon policy + exact namespace |
+| Rootless container modifies host user's files | Bind mounts fall inside the daemon user's host rights | Inspect host user, path permissions, daemon socket policy |
+| Container unexpectedly `privileged: true` | Compose override, operator flags, missing admission gate | `HostConfig.Privileged`, config sources, change records |
+| `docker image inspect .Config.User` differs from container `.Config.User` | Runtime override | Compare image ID, container ID, merged Compose config |
+| New container fails where staging passed | Different LSM, rootless/userns, mounts, digest, or Compose settings | Compare runtime evidence, host traits, policy exceptions |
+| `docker compose config` passes yet app fails startup | Valid YAML, app lacks needed permissions/paths/network | Logs, `State.ExitCode`, positive smoke test, negative test |
+| App needs zero caps yet `CapBnd` keeps bits | Missing `drop ALL` or different bounding set | Process `CapBnd` + `HostConfig.CapDrop`, policy review |
+| Helper runs as UID 0 despite PID 1 UID 10001 | Setuid/helper/supervisor, process privilege transitions | Inventory PIDs, status per PID, startup policy |
+| Rootfs RO yet app writes `/data` | Writable volume mounted per policy | `.Mounts` RW and target; verify data intent |
+| No Docker socket in image yet present at runtime | Runtime bind mount injected socket | `docker inspect .Mounts`, security admission policy |
 
-Không nên quy lỗi `EPERM` về một control duy nhất chỉ dựa vào một dòng log: cùng một hành vi có thể bị từ chối bởi DAC, capability checks, seccomp, AppArmor, SELinux, mount flags hoặc namespace restrictions. Để sửa, xác định **nhu cầu nghiệp vụ** và **control cụ thể** đang chặn; chỉ nới lỏng phần cần thiết, có review và kiểm thử lại.
+Never blame a single control for `EPERM` from a lone log line: the same operation can be blocked by DAC, capability checks, seccomp, AppArmor, SELinux, mount flags, or namespace restrictions. Fix by identifying the **business need** and the **exact blocking control**, relaxing only what is required with review and re-testing.
 
-### 14.2. Runbook khi ứng dụng không chạy sau hardening
+### 14.2. Runbook When an App Fails After Hardening
 
-**Bước 1 — Kiểm tra đúng Docker daemon/project/container.**
+**Step 1 — Verify the right Docker daemon/project/container.**
 
 ```bash
 docker context ls
@@ -984,9 +984,9 @@ docker compose config
 docker compose ps --all
 ```
 
-Nếu service đã exited, `docker compose exec` không còn làm việc được. Cần đọc logs, exit code và HostConfig **trước khi** recreate; không tự sửa file khác hoặc bật privileged để “test nhanh”.
+If the service already exited, `docker compose exec` will not work. Read logs, exit code, and HostConfig **before** recreating; never edit unrelated files or enable privileged “to test quickly.”
 
-**Bước 2 — Đọc lỗi ứng dụng và status.**
+**Step 2 — Read application errors and status.**
 
 ```bash
 docker compose logs --tail=100 locked
@@ -994,9 +994,9 @@ docker compose logs --tail=100 locked
 docker compose ps --all
 ```
 
-Đây là ví dụ service lab `locked`. Với workload thật, thay bằng service tương ứng và kiểm tra timeline trong logs; đừng coi log rỗng là chứng cứ app đang khỏe (lab `sleep` không tạo logs).
+This uses lab service `locked`. For real workloads, substitute the actual service and inspect log timelines; never mistake empty logs for a healthy app (`sleep` emits no logs).
 
-**Bước 3 — So khai báo và cấu hình hiện tại.**
+**Step 3 — Compare declarations against live config.**
 
 ```bash
 docker compose config
@@ -1010,34 +1010,34 @@ docker inspect --format \
   TEN_CONTAINER_ID
 ```
 
-Nếu Compose config đã thay nhưng container chưa được recreate, status/HostConfig có thể vẫn là cấu hình cũ. **Không** nhầm `docker compose restart` với apply config mới. Áp dụng theo quy trình `up -d`/recreate khi đã hiểu ảnh hưởng.
+If Compose config changed without recreating the container, status/HostConfig still reflect the old config. **Never confuse `docker compose restart` with applying new config.** Recreate via `up -d` once impact is understood.
 
-**Bước 4 — Kiểm tra process có đang chạy không.** Nếu còn running, đọc `/proc/<pid>/status` cho đúng process, không chỉ shell exec. Nếu app cần ghi file, xác định path đó thuộc image rootfs, tmpfs, named volume hay bind mount. Nếu app cần network, kiểm tra `network_mode` và endpoint cần thiết.
+**Step 4 — Check whether the process is running.** If running, inspect `/proc/<pid>/status` on the real process, not just an exec shell. If the app needs file writes, determine whether the path sits in image rootfs, tmpfs, a named volume, or a bind mount. If it needs networking, check `network_mode` and target endpoints.
 
-**Bước 5 — Điều chỉnh từng control có lý do.** Ví dụ app chỉ cần scratch: thêm tmpfs đúng path. App cần database: dùng network được cấp thay vì `network_mode:none`. App cần port 80: ưu tiên bind port 8080 và publish ở host. App cần ghi state: mount volume có ownership đúng. **Không** giải quyết bằng tắt đồng thời seccomp, LSM, NNP, read-only rootfs và capabilities.
+**Step 5 — Adjust one control at a time with justification.** Needs scratch space: add a scoped tmpfs. Needs a database: attach an authorized network instead of `network_mode: none`. Needs port 80: prefer binding 8080 and publishing on the host. Needs persistent state: mount an appropriately owned volume. **Never** fix issues by turning off seccomp, LSMs, NNP, read-only rootfs, and capabilities simultaneously.
 
-**Bước 6 — Test lại cả an ninh lẫn chức năng.** Lưu hai phần: negative test cho path/hành vi phải bị chặn, và positive test cho chức năng nghiệp vụ phải được phép. Đọc lại process credentials sau khi app đã start và có worker thực tế.
+**Step 6 — Re-test both security and functionality.** Record both parts: negative tests for paths/actions that must be blocked, and positive tests for required business behavior. Re-inspect process credentials after startup and once real workers spawn.
 
-### 14.3. Đừng “chữa” một lỗi vận hành bằng thay đổi rủi ro cao
+### 14.3. Do Not “Fix” Operational Errors with High-Risk Changes
 
-Không nên:
+Never:
 
-- Bật `privileged: true` để sửa lỗi permission không rõ nguồn.
-- Dùng `--security-opt seccomp=unconfined` hoặc tắt LSM mà không phân tích/duyệt policy.
-- Mount `/var/run/docker.sock` chỉ để lấy một số liệu mà không có phương pháp least-privilege.
-- Bind toàn bộ host `/`, `/etc`, `/proc` hoặc thư mục cá nhân để “dễ debug”.
-- Chạy `docker exec --user 0` trên production như một thao tác mặc định.
-- Gọi `chmod -R 777` hoặc chown diện rộng trên volume có dữ liệu quan trọng.
-- Tăng capabilities theo danh sách dài hơn app thực sự cần.
-- Bỏ qua userns/rootless mapping khi sửa quyền host file.
-- Đọc/dump `.Config.Env`, process `cmdline` hoặc file secrets vào ticket công khai.
-- Khẳng định một `CapEff=0` là đủ chứng nhận container an toàn trước mọi attack.
+- Enable `privileged: true` to clear an uninvestigated permission error.
+- Set `--security-opt seccomp=unconfined` or disable LSMs without policy analysis/approval.
+- Mount `/var/run/docker.sock` just to read one metric without a least-privilege mechanism.
+- Bind-mount host `/`, `/etc`, `/proc`, or home directories “for easy debugging.”
+- Run `docker exec --user 0` in production as a routine habit.
+- Run `chmod -R 777` or broad `chown` across critical data volumes.
+- Add longer capability lists than the app genuinely needs.
+- Ignore userns/rootless mappings when fixing host file permissions.
+- Paste `.Config.Env`, process `cmdline`, or secret files into public tickets.
+- Claim `CapEff=0` alone certifies a container safe against all attacks.
 
-## 15. Bài tập, câu hỏi tự kiểm tra và checklist security assurance
+## 15. Exercises, Self-Check Questions, and Security Assurance Checklist
 
-### 15.1. Bài tập 1 — Phân loại bằng chứng
+### 15.1. Exercise 1 — Classifying Evidence
 
-Được cung cấp bốn kết quả giả định:
+Given four hypothetical outputs:
 
 ```text
 Dockerfile:        USER 10001:10001
@@ -1046,134 +1046,134 @@ docker inspect:    Config.User=0:0
 docker exec id:    uid=10001 gid=10001
 ```
 
-**Câu hỏi:** Có thể có những nguyên nhân nào khiến output `docker exec id` khác PID 1? Dòng nào chứng minh user runtime **hiện tại** của process chính? Trạng thái security PASS hay FAIL nếu policy yêu cầu PID 1 non-root?
+**Questions:** What could cause `docker exec id` to differ from PID 1? Which line proves the **current** runtime user of the main process? Is the security status PASS or FAIL if policy requires non-root PID 1?
 
-### 15.2. Bài tập 2 — Chọn capability tối thiểu
+### 15.2. Exercise 2 — Selecting Minimal Capabilities
 
-Một ứng dụng chỉ phục vụ HTTP trên container port 8080, không dùng network raw sockets và không quản lý host network. Compose hiện cấp `NET_ADMIN` và `SYS_ADMIN`.
+An app only serves HTTP on container port 8080, uses no raw sockets, and manages no host networking. Compose currently grants `NET_ADMIN` and `SYS_ADMIN`.
 
-**Yêu cầu:** Đề xuất `cap_drop: [ALL]`, thử positive HTTP request rồi đọc `CapEff`/`CapBnd`. Vì sao nên bỏ quyền không cần thay vì giả định chúng vô hại vì `USER 10001`?
+**Task:** Propose `cap_drop: [ALL]`, test a positive HTTP request, and inspect `CapEff`/`CapBnd`. Why drop unneeded rights instead of assuming `USER 10001` makes them harmless?
 
-### 15.3. Bài tập 3 — Rootfs chỉ đọc nhưng data volume vẫn writable
+### 15.3. Exercise 3 — Read-Only Rootfs with a Writable Data Volume
 
-App cần lưu file upload vào `/var/lib/app` và cache tạm vào `/tmp`. Không cần thay source code runtime.
+An app saves uploads to `/var/lib/app` and temp caches to `/tmp`. Runtime needs zero source modifications.
 
-**Yêu cầu:** Thiết kế `read_only: true` + `tmpfs: [/tmp]` + named volume ở `/var/lib/app`. Nêu positive test tại hai paths được phép và negative test tại `/app`; giải thích vì sao “rootfs read-only” không có nghĩa container không ghi được ở mọi nơi.
+**Task:** Design `read_only: true` + `tmpfs: [/tmp]` + a named volume at `/var/lib/app`. Define positive tests for the two allowed paths and a negative test at `/app`; explain why “read-only rootfs” does not mean zero writes anywhere in the container.
 
-### 15.4. Bài tập 4 — Seccomp/LSM có thực sự enforce?
+### 15.4. Exercise 4 — Are Seccomp/LSM Actually Enforced?
 
-Process có `NoNewPrivs: 1` và `Seccomp: 2`; `/proc/1/attr/current` trả `Permission denied`. Docker daemon dùng kernel/rootless mode khác staging.
+A process shows `NoNewPrivs: 1` and `Seccomp: 2`; `/proc/1/attr/current` returns `Permission denied`. The Docker daemon runs a different kernel/rootless mode from staging.
 
-**Yêu cầu:** Báo cáo control nào có thể coi đã quan sát, control nào là `NOT_OBSERVABLE` và cần bổ sung nguồn chứng cứ nào. Vì sao không suy từ một giá trị seccomp rằng mọi syscalls nhạy cảm đều đã chặn?
+**Task:** Report which controls are observed, which are `NOT_OBSERVABLE`, and what extra evidence to collect. Why can't you infer from a `Seccomp` number alone that all sensitive syscalls are blocked?
 
-### 15.5. Bài tập 5 — Docker socket phá giả định non-root
+### 15.5. Exercise 5 — Docker Socket Breaking Non-Root Assumptions
 
-Container chạy UID 10001, `CapEff=0` nhưng group membership cho phép kết nối socket Docker được bind vào `/var/run/docker.sock`.
+A container runs UID 10001 with `CapEff=0`, yet group membership lets it open a Docker socket bind-mounted at `/var/run/docker.sock`.
 
-**Yêu cầu:** Đánh giá phạm vi rủi ro qua Docker API, không cần khai thác socket. Nêu cách hạn chế quyền điều khiển daemon, loại mount và cung cấp telemetry qua collector/API ít quyền.
+**Task:** Assess risk scope via the Docker API without exploiting the socket. Explain how to restrict daemon control, remove the mount, and supply telemetry via a lower-privilege collector/API.
 
-### 15.6. Bài tập 6 — Rootless và user namespaces
+### 15.6. Exercise 6 — Rootless and User Namespaces
 
-Một process báo `id -u=0` bên trong container; `uid_map` ánh xạ UID container tới UID không đặc quyền trên host.
+A process reports `id -u=0` inside the container; `uid_map` maps container UIDs to an unprivileged host UID.
 
-**Yêu cầu:** Vì sao hai phép quan sát không mâu thuẫn? Cần kiểm tra thêm quyền mount, capabilities, host account/socket và kernel/LSM để xác định mức rủi ro thực tế?
+**Task:** Why do these two observations not contradict each other? What additional checks on mounts, capabilities, host account/socket, and kernel/LSM are needed to determine true risk?
 
-### 15.7. Bài tập 7 — Runtime override làm mất hiệu lực review image
+### 15.7. Exercise 7 — Runtime Overrides Invalidating Image Review
 
-Security scan xác nhận Dockerfile có `USER app`. Deployment bị tạo với `user: "0:0"` và `privileged: true` do một Compose override không được review.
+A security scan confirms the Dockerfile has `USER app`. Deployment is created with `user: "0:0"` and `privileged: true` via an unreviewed Compose override.
 
-**Yêu cầu:** Nêu control nào đang FAIL, cần inspect những trường gì, kiểm tra `/proc/PID/status` ra sao và cách thiết kế gate chặn override nguy hiểm trước khi rollout.
+**Task:** Identify which controls FAIL, which fields to inspect, how to inspect `/proc/PID/status`, and how to build a gate blocking dangerous overrides before rollout.
 
-### 15.8. Bài tập 8 — Lệnh debug không đại diện application process
+### 15.8. Exercise 8 — Debug Commands Misrepresenting App Processes
 
-Một container có supervisor PID 1 và bốn worker PIDs. `docker exec id` trả UID 10001, nhưng worker ghi file nhạy cảm ngoài dự kiến.
+A container runs a supervisor as PID 1 and four worker PIDs. `docker exec id` prints UID 10001, yet a worker writes an unexpected sensitive file.
 
-**Yêu cầu:** Xác định cách inventory process, xem `/proc/<worker_pid>/status`, supplementary groups, fsuid, CapEff và bind mounts; tránh kết luận từ shell debug.
+**Task:** Explain how to inventory processes, inspect `/proc/<worker_pid>/status`, supplementary groups, fsuid, `CapEff`, and bind mounts—avoiding false conclusions from a debug shell.
 
-### 15.9. Câu hỏi tự kiểm tra
+### 15.9. Self-Check Questions
 
-1. Vì sao `USER app` trong Dockerfile **không** chứng minh PID 1 luôn chạy non-root?
-2. `docker image inspect .Config.User` khác `docker inspect .Config.User` ở đối tượng nào?
-3. Cú pháp Compose nào có thể override image user khi tạo container?
-4. Tại sao `docker exec id` không đủ chứng minh credentials của HTTP worker?
-5. `Uid:` trong `/proc/<pid>/status` có bốn giá trị theo thứ tự nào?
-6. Effective UID và filesystem UID khác nhau trong những tình huống nào?
-7. `Groups:` và filesystem ACL có thể làm non-root process ghi file host như thế nào?
-8. `CapEff`, `CapPrm`, `CapBnd`, `CapInh`, `CapAmb` khác nhau thế nào?
-9. Vì sao `CapEff=0` chưa đủ để kết luận process không thể nhận quyền về sau hoặc không có đường truy cập nhạy cảm?
-10. `cap_drop: [ALL]` và `cap_add: [NET_BIND_SERVICE]` có vai trò gì?
-11. Một app dùng port 8080 có thường cần `CAP_NET_BIND_SERVICE` không?
-12. `NoNewPrivs: 1` giới hạn cơ chế nào và không thay thế những controls nào?
-13. `Seccomp: 2` cho biết điều gì, không cho biết điều gì?
-14. `/proc/<pid>/attr/current` có thể giúp quan sát lớp kiểm soát nào?
-15. Vì sao một `EPERM` có thể đến từ DAC, capabilities, seccomp hoặc LSM?
-16. `read_only: true` ở service khác với `volumes[].read_only` ở mức mount ra sao?
-17. Vì sao một rootfs read-only vẫn có thể ghi vào tmpfs hoặc named volume?
-18. `/proc/1/uid_map` giúp hiểu khía cạnh nào của user namespaces?
-19. Rootless Docker có tự buộc mọi app process non-root trong container không?
-20. Vì sao bind Docker socket vào container non-root vẫn có thể rủi ro?
-21. `network_mode: host` và `pid: host` làm thay đổi những ranh giới cách ly nào?
-22. Làm sao xác minh `privileged` đã bị tắt thực tế trên container?
-23. Tại sao container có cùng user ID vẫn có thể có khả năng tác động host khác nhau?
-24. Vì sao phải kiểm tra cả **negative test** và **positive application smoke test**?
-25. Khi container bị recreate, container ID và evidence snapshot cũ còn đại diện instance mới không?
-26. Khi một control không quan sát được, nên dùng `PASS` hay `NOT_OBSERVABLE`?
-27. Quyền nào thường cần kiểm soát ở cấp Docker daemon/admission thay vì chỉ Dockerfile?
-28. Những metadata nào cần ghi để một kết quả kiểm tra quyền có thể tái lập?
-29. Vì sao nên tách quyền khởi tạo volume và quyền phục vụ HTTP của app?
-30. Vì sao security hardening không thể chỉ dựa vào một checklist tĩnh?
+1. Why does Dockerfile `USER app` **not** prove PID 1 always runs non-root?
+2. How does `docker image inspect .Config.User` differ from `docker inspect .Config.User` in target object?
+3. Which Compose field overrides the image user at container creation?
+4. Why is `docker exec id` insufficient to prove an HTTP worker's credentials?
+5. In what order are the four values on `Uid:` in `/proc/<pid>/status` listed?
+6. In which situations can effective UID and filesystem UID differ?
+7. How can `Groups:` and filesystem ACLs let a non-root process write host files?
+8. How do `CapEff`, `CapPrm`, `CapBnd`, `CapInh`, and `CapAmb` differ?
+9. Why is `CapEff=0` insufficient to conclude a process cannot gain privileges later or access sensitive resources?
+10. What roles do `cap_drop: [ALL]` and `cap_add: [NET_BIND_SERVICE]` serve?
+11. Does an app listening on port 8080 normally need `CAP_NET_BIND_SERVICE`?
+12. What does `NoNewPrivs: 1` restrict, and which controls does it not replace?
+13. What does `Seccomp: 2` tell you, and what does it fail to tell you?
+14. Which control layer can `/proc/<pid>/attr/current` help observe?
+15. Why can `EPERM` originate from DAC, capabilities, seccomp, or LSMs?
+16. How does service-level `read_only: true` differ from `volumes[].read_only` at the mount layer?
+17. Why can a read-only rootfs container still write to tmpfs or named volumes?
+18. Which aspect of user namespaces does `/proc/1/uid_map` clarify?
+19. Does Rootless Docker force every application process inside containers to be non-root?
+20. Why can bind-mounting the Docker socket into a non-root container remain dangerous?
+21. Which isolation boundaries do `network_mode: host` and `pid: host` alter?
+22. How do you verify `privileged` is actually off on a live container?
+23. Why can two containers with identical user IDs hold very different host impact?
+24. Why must both **negative tests** and **positive application smoke tests** be run?
+25. When a container is recreated, do the old container ID and evidence snapshot still represent the new instance?
+26. When a control cannot be observed, should you mark `PASS` or `NOT_OBSERVABLE`?
+27. Which privileges generally require enforcement at the Docker daemon/admission layer rather than Dockerfile alone?
+28. Which metadata must be recorded to make a privilege verification reproducible?
+29. Why separate volume initialization privileges from the app's HTTP-serving privileges?
+30. Why can security hardening never rely solely on a static checklist?
 
-### 15.10. Checklist trước khi chấp nhận quyền runtime của container
+### 15.10. Pre-Acceptance Checklist for Container Runtime Privileges
 
-**Định danh và cấu hình**
+**Identity and Configuration**
 
-- [ ] Đúng Docker context/daemon, project/service và container ID.
-- [ ] Ghi image source digest, Dockerfile/Compose revision, thời điểm và host environment.
-- [ ] Kiểm tra image `Config.User` **và** container `Config.User` sau runtime override.
-- [ ] Kiểm tra `HostConfig.Privileged`, `CapAdd`, `CapDrop`, `SecurityOpt`, `ReadonlyRootfs` và `PidsLimit`.
-- [ ] Xem network/PID/user namespace mode và userns/rootless mapping.
-- [ ] Inspect mounts/devices: không có Docker socket, host-sensitive paths hoặc thiết bị không được cấp phép.
-- [ ] Có chính sách ngăn overrides trái phép của operator/CI/orchestrator.
+- [ ] Exact Docker context/daemon, project/service, and container ID identified.
+- [ ] Recorded image source digest, Dockerfile/Compose revision, timestamp, and host environment.
+- [ ] Checked image `Config.User` **and** container `Config.User` after runtime overrides.
+- [ ] Checked `HostConfig.Privileged`, `CapAdd`, `CapDrop`, `SecurityOpt`, `ReadonlyRootfs`, and `PidsLimit`.
+- [ ] Reviewed network/PID/user namespace modes and userns/rootless mapping.
+- [ ] Audited mounts/devices: no Docker socket, host-sensitive paths, or unapproved devices.
+- [ ] Policies in place preventing unauthorized operator/CI/orchestrator overrides.
 
-**Tiến trình và kernel enforcement**
+**Processes and Kernel Enforcement**
 
-- [ ] Xác định PID 1 có thực sự là app không; liệt kê workers/helpers khi có.
-- [ ] Đọc `Uid/Gid/Groups` cho **đúng PID**, không chỉ `docker exec id`.
-- [ ] So effective/fs UID/GID với file ownership/ACL trên các mount.
-- [ ] Đọc `CapEff/CapPrm/CapBnd/CapInh/CapAmb` và đối chiếu capability allowlist.
-- [ ] Xác minh `NoNewPrivs`, seccomp và LSM theo mức observability cho phép.
-- [ ] Không tự gán PASS cho control chỉ vì một trường cấu hình tồn tại.
-- [ ] Kiểm tra worker/child process và privilege transitions có yêu cầu nghiệp vụ đặc biệt.
+- [ ] Verified whether PID 1 is actually the app; inventoried workers/helpers if present.
+- [ ] Read `Uid/Gid/Groups` on the **exact target PID**, not only `docker exec id`.
+- [ ] Cross-checked effective/fs UID/GID against mount file ownership/ACLs.
+- [ ] Read `CapEff/CapPrm/CapBnd/CapInh/CapAmb` and verified against capability allowlist.
+- [ ] Verified `NoNewPrivs`, seccomp, and LSM within observability bounds.
+- [ ] Never automatically marked a control PASS solely from a config field existing.
+- [ ] Checked worker/child processes and privilege transitions for special business needs.
 
-**Hành vi được phép và bị chặn**
+**Permitted and Denied Behavior**
 
-- [ ] Positive test: process start, phục vụ request/task và truy cập paths được phép.
-- [ ] Negative test an toàn: writable source/rootfs paths không cần thiết bị chặn.
-- [ ] Ghi vào tmpfs/data volume đúng mục đích, không dùng rootfs để lưu state.
-- [ ] Network access chỉ đúng endpoints/ports cần thiết.
-- [ ] Không tăng quyền bằng `privileged`/capabilities/host mounts để vượt lỗi chưa phân tích.
-- [ ] Kiểm tra health/logs, exit code và errors sau khi áp hardening.
+- [ ] Positive test: process starts, handles requests/tasks, and accesses permitted paths.
+- [ ] Safe negative test: unneeded source/rootfs write paths are blocked.
+- [ ] Scratch/state writes go strictly to tmpfs/data volumes, never rootfs.
+- [ ] Network access restricted strictly to needed endpoints/ports.
+- [ ] Never elevated privileges via `privileged`/capabilities/host mounts to mask unanalyzed errors.
+- [ ] Inspected health/logs, exit codes, and errors after applying hardening.
 
-**Quản trị lâu dài**
+**Long-Term Governance**
 
-- [ ] Kết quả pass/fail và exceptions có evidence, owner, timestamp, retention.
-- [ ] Có CI/admission policy chặn cấu hình có quyền cao ngoài danh sách duyệt.
-- [ ] Có audit và phát hiện drift khi image/config/host/runtime đổi.
-- [ ] Logs/inspect outputs được redaction, không lộ secrets hoặc dữ liệu người dùng.
-- [ ] Có quy trình rollback và kiểm thử lại sau mỗi thay đổi security context.
-- [ ] Quyền Docker API và socket được quản lý riêng, theo least privilege.
+- [ ] Pass/fail results and exceptions backed by evidence, owner, timestamp, and retention.
+- [ ] CI/admission policies block high-privilege configurations outside approved allowlists.
+- [ ] Auditing and drift detection active when images/configs/hosts/runtimes change.
+- [ ] Logs/inspect outputs redacted to omit secrets or user data.
+- [ ] Rollback and re-verification procedures defined for every security context change.
+- [ ] Docker API and socket permissions governed separately under least privilege.
 
-### 15.11. Quy tắc kết luận ngắn gọn
+### 15.11. Concise Conclusion Rules
 
-| Khẳng định | Cần có bằng chứng |
+| Claim | Required Evidence |
 | --- | --- |
-| “Image mặc định non-root” | Dockerfile và image `Config.User` |
-| “Container được cấu hình non-root” | Container `Config.User`/Compose config |
-| “App process thực sự non-root” | `/proc/<app_pid>/status` UID/GID ở đúng thời điểm |
-| “Process hiện không giữ capability” | `CapEff`, `CapPrm` và các sets liên quan |
-| “Không dễ nhận thêm capability qua exec” | `CapBnd`/`NoNewPrivs` + policy thực tế |
-| “Container không sửa được source/rootfs” | Mount/readonly settings + negative test |
-| “Không có host admin channel ngoài ý định” | Mounts/devices/socket/network review |
-| “Đủ an toàn để triển khai” | Tất cả controls liên quan **và** ứng dụng vẫn đạt yêu cầu nghiệp vụ/SLO |
+| “Image defaults to non-root” | Dockerfile and image `Config.User` |
+| “Container is configured non-root” | Container `Config.User`/Compose config |
+| “App process actually runs non-root” | `/proc/<app_pid>/status` UID/GID at steady state |
+| “Process currently holds zero capabilities” | `CapEff`, `CapPrm`, and related sets |
+| “Cannot easily gain capabilities via exec” | `CapBnd`/`NoNewPrivs` + actual policy |
+| “Container cannot alter source/rootfs” | Mount/read-only settings + negative test |
+| “No unintended host admin channel” | Mount/device/socket/network review |
+| “Secure enough to deploy” | All relevant controls **and** app meets business/SLO goals |
 
-**Ghi nhớ:** Dockerfile cho biết **quyền mặc định mong muốn của image**, không chứng minh **quyền thật của tiến trình**. Khi đánh giá container security, phải kết hợp `docker inspect`, `/proc/<pid>/status`, Linux capabilities, `NoNewPrivs`, seccomp, LSM, user namespaces, mounts và behavioral tests. Quan trọng nhất là kiểm tra **đúng process xử lý nghiệp vụ, đúng container instance, đúng thời điểm**, rồi xác nhận cả những việc được phép lẫn những việc phải bị từ chối. Chỉ khi đó cấu hình least privilege mới có bằng chứng đủ rõ để review, triển khai và tiếp tục giám sát.
+**Key Takeaway:** A Dockerfile expresses the **image's intended default privileges**, not **actual live process privileges**. Evaluating container security requires combining `docker inspect`, `/proc/<pid>/status`, Linux capabilities, `NoNewPrivs`, seccomp, LSMs, user namespaces, mounts, and behavioral tests. Above all, inspect **the exact business-serving process, exact container instance, and exact point in time**, confirming both allowed functionality and denied boundaries. Only then does least-privilege configuration carry clear evidence for review, rollout, and ongoing drift monitoring.

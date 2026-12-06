@@ -1,182 +1,182 @@
-# Xác định điều kiện giữ nguyên, tiếp tục, tạm dừng và hủy
+# Defining Conditions for Hold, Continue, Pause, and Abort
 
-Trong module `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, phát hành tăng dần (progressive delivery) đưa phiên bản mới đến production theo từng giai đoạn có kiểm soát. Sau mỗi giai đoạn, nhóm cần quyết định giữ nguyên mức tiếp xúc hiện tại, tiếp tục mở rộng, tạm dừng quy trình hay hủy bản phát hành. Quyết định phải dựa trên dữ liệu quan sát, điều kiện sức khỏe và mức rủi ro đã thống nhất trước.
+In the `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` module, progressive delivery brings a new version to production through controlled stages. After each stage, the team must decide whether to hold the current exposure, continue expanding, pause the workflow, or abort the release. Decisions must be grounded in observed data, health criteria, and pre-agreed risk levels.
 
-Bốn hành động này có mục đích khác nhau. **Giữ nguyên** duy trì tỷ lệ traffic hiện tại để thu thập thêm bằng chứng. **Tiếp tục** xác nhận các điều kiện đạt và chuyển sang giai đoạn tiếp theo. **Tạm dừng** đóng băng tiến trình tự động hoặc thủ công để điều tra, trong khi quyết định về traffic hiện tại được xử lý riêng. **Hủy** kết thúc lần phát hành và đưa dịch vụ về trạng thái ổn định theo runbook. Nếu không phân biệt rõ, nhóm có thể tăng traffic khi chưa đủ bằng chứng hoặc giữ canary đang gây hại quá lâu.
+These four actions serve distinct purposes. **Hold** maintains the current traffic percentage to collect more evidence. **Continue** confirms criteria are met and advances to the next stage. **Pause** freezes automated or manual progression for investigation, while decisions about current traffic are handled separately. **Abort** terminates the release and restores the service to a stable state per the runbook. Failing to distinguish them clearly can lead to ramping traffic without enough evidence or keeping a harmful canary running too long.
 
-## 1. Bốn quyết định tại mỗi checkpoint
+## 1. Four decisions at each checkpoint
 
-Một đợt Canary có thể đi qua các mức 1%, 5%, 10%, 25%, 50% và 100%. Sau mỗi bước, hệ thống thu thập metric và đánh giá các guardrail. Người chịu trách nhiệm chọn một trong bốn hướng:
+A Canary rollout might step through 1%, 5%, 10%, 25%, 50%, and 100%. After each step, the system collects metrics and evaluates guardrails. The accountable owner selects one of four paths:
 
-| Quyết định | Ý nghĩa | Traffic của phiên bản mới | Trạng thái rollout |
+| Decision | Meaning | New version traffic | Rollout state |
 |---|---|---|---|
-| **Giữ nguyên (Hold)** | Mức hiện tại chưa cho thấy vấn đề nghiêm trọng nhưng cần thêm thời gian hoặc mẫu đo | Giữ nguyên tỷ lệ đang chạy | Vẫn ở checkpoint hiện tại, tiếp tục quan sát |
-| **Tiếp tục (Continue / Promote)** | Tất cả điều kiện bắt buộc đã đạt, bằng chứng đủ tin cậy | Tăng lên tỷ lệ hoặc giai đoạn tiếp theo | Tiếp tục rollout |
-| **Tạm dừng (Pause)** | Có điều chưa rõ, tín hiệu bất thường hoặc phụ thuộc vận hành cần điều tra | Quyết định riêng: giữ nguyên nếu an toàn hoặc giảm/chuyển về stable nếu cần | Đóng băng việc tạo thêm bước hoặc tăng tỷ lệ |
-| **Hủy (Abort)** | Có bằng chứng bản phát hành không an toàn hoặc vi phạm guardrail nghiêm trọng | Chuyển traffic khỏi phiên bản mới về stable theo runbook | Kết thúc lần phát hành, thực hiện rollback/cleanup phù hợp |
+| **Hold** | Current level shows no severe issues, but more time or sample size is needed | Keep current running percentage | Remains at current checkpoint, observing |
+| **Continue / Promote** | All required conditions pass, evidence is sufficiently reliable | Ramp to next percentage or stage | Rollout advances |
+| **Pause** | Unclear state, abnormal signals, or operational dependencies require investigation | Decided separately: hold if safe, or reduce/return to stable if needed | Progression or weight changes frozen |
+| **Abort** | Evidence shows the release is unsafe or violates critical guardrails | Shift traffic off the new version back to stable per runbook | Release terminated, appropriate rollback/cleanup executed |
 
-### 1.1. Giữ nguyên — chờ thêm bằng chứng
+### 1.1. Hold — waiting for more evidence
 
-Chọn Hold khi số liệu hiện tại vẫn nằm trong vùng chấp nhận được nhưng chưa đủ cơ sở để tăng mức tiếp xúc. Ví dụ: tỷ lệ lỗi chưa vượt ngưỡng nhưng số request còn thấp; độ trễ có dao động nhưng chưa rõ xu hướng; một nhóm người dùng chưa trải qua chu kỳ nghiệp vụ đầy đủ; hoặc metric quan trọng mới có vài phút dữ liệu.
+Choose Hold when current metrics remain within acceptable bounds but lack sufficient basis to increase exposure. For example: error rate has not breached thresholds but request count is low; latency fluctuates without a clear trend; a user segment has not yet completed a full business cycle; or key metrics only have a few minutes of data.
 
-Trong trạng thái này, canary tiếp tục nhận tỷ lệ traffic hiện tại. Nhóm không tăng phần trăm và không thay đổi phiên bản. Người quan sát tiếp tục thu thập số liệu đến khi đạt cỡ mẫu hoặc thời gian tối thiểu. Hold là một quyết định chủ động để giảm bất định, không phải dấu hiệu rollout bị lỗi.
+In this state, the canary continues receiving its current traffic share. The team neither raises the percentage nor changes versions. Observers keep collecting data until minimum sample sizes or durations are reached. Hold is an intentional choice to reduce uncertainty, not a sign that the rollout failed.
 
-Ví dụ: canary đang nhận 5% request. Error rate là 0,12%, stable là 0,10%, chưa vượt ngưỡng đã định; tuy nhiên chỉ có 300 request canary trong cửa sổ đo. Nhóm giữ 5% để thu thập thêm mẫu trước khi quyết định tăng lên 10%.
+Example: canary receives 5% of requests. Error rate is 0.12% versus stable's 0.10%, within the defined threshold; however, there are only 300 canary requests in the measurement window. The team holds at 5% to gather more samples before deciding whether to ramp to 10%.
 
-### 1.2. Tiếp tục — mở rộng mức tiếp xúc
+### 1.2. Continue — expanding exposure
 
-Chọn Continue/Promote khi mọi guardrail bắt buộc đều đạt, dữ liệu đủ đại diện và không có cảnh báo chưa được giải quyết. Nhóm tăng tỷ lệ traffic hoặc chuyển sang bước tiếp theo, chẳng hạn từ 5% lên 10%.
+Choose Continue/Promote when all mandatory guardrails pass, data is sufficiently representative, and no unresolved alerts exist. The team increases traffic share or advances to the next step, such as from 5% to 10%.
 
-Trước khi tiếp tục, xác nhận:
+Before continuing, confirm:
 
-- Error rate, latency và các chỉ số quan trọng nằm trong ngưỡng.
-- Số request hoặc user đủ lớn để đánh giá với mức tin cậy mong muốn.
-- Không có lỗi nghiêm trọng, sai lệch dữ liệu hoặc suy giảm chỉ số nghiệp vụ.
-- Canary còn đủ CPU, memory, connection pool và năng lực xử lý cho mức traffic tiếp theo.
-- Stable và canary vẫn tương thích với database, API, message và các dịch vụ dùng chung.
-- Dashboard, alert và người trực tiếp theo dõi vẫn sẵn sàng.
+- Error rate, latency, and key indicators are within thresholds.
+- Request or user counts are large enough to evaluate with the desired confidence.
+- No critical errors, data discrepancies, or business metric regressions exist.
+- Canary has enough CPU, memory, connection pools, and capacity for the next traffic tier.
+- Stable and canary remain compatible across databases, APIs, messages, and shared services.
+- Dashboards, alerts, and on-call observers remain ready.
 
-Tiếp tục không có nghĩa là bỏ qua quan sát. Sau khi tăng tỷ lệ, nhóm bắt đầu cửa sổ đo mới và đánh giá lại ở checkpoint tiếp theo.
+Continuing does not mean stopping observation. After ramping traffic, the team starts a new measurement window and re-evaluates at the next checkpoint.
 
-### 1.3. Tạm dừng — đóng băng tiến trình để điều tra
+### 1.3. Pause — freezing progression to investigate
 
-Chọn Pause khi nhóm không thể đưa ra quyết định an toàn vì thiếu dữ liệu, hệ thống quan sát gặp lỗi, phụ thuộc bên ngoài đang bất ổn hoặc có dấu hiệu bất thường cần người có chuyên môn xác minh. Ví dụ: dashboard không nhận metric từ canary; database đang có sự cố độc lập; rollout controller không cập nhật đúng trọng số; hoặc người chịu trách nhiệm phê duyệt/ứng phó không thể tiếp tục giám sát.
+Choose Pause when the team cannot make a safe decision due to missing data, observability failures, unstable external dependencies, or anomalies requiring expert verification. Examples: dashboards stop receiving canary metrics; the database suffers an independent incident; the rollout controller fails to update weights accurately; or the approver/responder cannot continue monitoring.
 
-Pause là hành động đóng băng tiến trình phát hành: không tăng tỷ lệ, không triển khai thêm batch và không tự động chuyển sang checkpoint mới. Việc giữ traffic ở mức hiện tại hay giảm về stable là một quyết định an toàn riêng. Nếu canary vẫn trong ngưỡng và vấn đề chỉ nằm ở khả năng quan sát, có thể giữ traffic để thu thập bằng chứng sau khi khôi phục telemetry. Nếu có nguy cơ tác động người dùng, hãy giảm traffic hoặc chuyển về stable ngay cả khi rollout đang ở trạng thái pause.
+Pause freezes the release workflow: no weight increases, no additional batches deployed, and no automatic advancement to the next checkpoint. Whether to hold current traffic or revert to stable is a separate safety decision. If the canary remains within thresholds and the issue is purely observability, traffic may be held to collect evidence once telemetry recovers. If user impact is possible, reduce traffic or shift back to stable even while the rollout is paused.
 
-Pause khác Hold ở chỗ Hold là quyết định bình thường tại checkpoint để chờ thêm dữ liệu trong khi canary tiếp tục hoạt động theo kế hoạch. Pause là trạng thái đóng băng quy trình do có vấn đề cần xử lý; cần ghi rõ nguyên nhân, người phụ trách và điều kiện để resume hoặc abort.
+Pause differs from Hold in that Hold is a normal checkpoint decision to wait for more data while the canary proceeds as planned. Pause is a workflow freeze triggered by an issue needing resolution; record the cause, owner, and criteria to resume or abort.
 
-### 1.4. Hủy — kết thúc lần phát hành
+### 1.4. Abort — terminating the release
 
-Chọn Abort khi có bằng chứng cho thấy phiên bản mới không an toàn hoặc vi phạm guardrail không thể chấp nhận. Ví dụ: lỗi thanh toán hoặc giao dịch tăng mạnh, dữ liệu bị ghi sai, có lỗ hổng bảo mật, error rate vượt ngưỡng nghiêm trọng, latency làm vi phạm SLO, hoặc canary gây quá tải dependency dùng chung.
+Choose Abort when evidence shows the new version is unsafe or breaches unacceptable guardrails. Examples: payment or transaction failures spike, data is written incorrectly, security vulnerabilities appear, error rate exceeds critical thresholds, latency violates SLOs, or the canary overloads a shared dependency.
 
-Hủy nghĩa là dừng rollout, đưa traffic khỏi phiên bản mới và khôi phục trạng thái ứng dụng ổn định theo runbook. Tùy công cụ, nhóm có thể chuyển weight về 0 cho canary, đổi route về stable, rollback Deployment/ReplicaSet hoặc khôi phục môi trường Blue. Sau khi traffic đã rời canary, có thể scale phiên bản mới về 0 hoặc giữ lại để điều tra, tùy yêu cầu thu thập bằng chứng.
+Abort means halting the rollout, removing traffic from the new version, and restoring a stable application state per the runbook. Depending on the tooling, teams may set canary weight to 0, switch routes to stable, roll back the Deployment/ReplicaSet, or restore the Blue environment. Once traffic leaves the canary, the new version can be scaled to 0 or retained for investigation depending on evidence collection needs.
 
-Abort ứng dụng không tự hoàn tác database migration, message đã phát, file đã ghi hoặc side effect bên ngoài. Cần kiểm tra dữ liệu và thực hiện kế hoạch phục hồi riêng trước khi tuyên bố dịch vụ đã khôi phục.
+Application abort does not automatically undo database migrations, emitted messages, written files, or external side effects. Inspect data and execute separate recovery plans before declaring the service recovered.
 
-## 2. Xây dựng guardrail trước khi phát hành
+## 2. Defining guardrails before release
 
-Guardrail là điều kiện định lượng hoặc định tính dùng để quyết định có được tiếp tục hay phải giữ, tạm dừng hoặc hủy. Không nên đợi đến khi canary đã có lỗi mới nghĩ ra ngưỡng. Hãy thống nhất guardrail trước khi bắt đầu, gắn mỗi guardrail với nguồn metric, cửa sổ đo, người chịu trách nhiệm và hành động tương ứng.
+Guardrails are quantitative or qualitative criteria used to decide whether to continue, hold, pause, or abort. Do not wait until the canary fails to invent thresholds. Agree on guardrails beforehand, tying each guardrail to its metric source, measurement window, owner, and corresponding action.
 
-### 2.1. Nhóm chỉ số cần theo dõi
+### 2.1. Metric groups to monitor
 
-| Nhóm | Chỉ số ví dụ | Điều cần phát hiện |
+| Group | Example metrics | What to detect |
 |---|---|---|
-| Độ tin cậy | Tỷ lệ 5xx, timeout, exception, retry | Phiên bản mới tạo thêm lỗi hoặc không hoàn thành request |
-| Hiệu năng | p50, p95, p99 latency, throughput | Request chậm hơn hoặc năng lực giảm |
-| Tài nguyên | CPU, memory, throttling, restart, concurrency | Canary quá tải hoặc gây áp lực lên node |
-| Dependency | Database latency, connection pool, queue lag, cache hit rate | Phiên bản mới gây tải hoặc lỗi lan sang hệ thống phụ thuộc |
-| Nghiệp vụ | Thanh toán thành công, tạo đơn, đăng nhập, hoàn tất job | Hệ thống kỹ thuật có vẻ khỏe nhưng kết quả kinh doanh sai |
-| Dữ liệu và bảo mật | Vi phạm schema, dữ liệu sai, truy cập bất thường, audit event | Rủi ro không thể chấp nhận dù tỷ lệ lỗi thấp |
+| Reliability | 5xx rate, timeouts, exceptions, retries | New version generates extra errors or fails to complete requests |
+| Performance | p50, p95, p99 latency, throughput | Requests are slower or capacity dropped |
+| Resources | CPU, memory, throttling, restarts, concurrency | Canary is overloaded or pressuring nodes |
+| Dependencies | Database latency, connection pools, queue lag, cache hit rate | New version transfers load or errors to dependent systems |
+| Business | Payment success, order creation, login, job completion | Technical layer looks healthy while business outcomes fail |
+| Data and security | Schema violations, corrupted data, anomalous access, audit events | Unacceptable risk even at low error rates |
 
-Nên phân biệt metric của canary và stable. So sánh hai nhóm trong cùng thời gian giúp giảm ảnh hưởng của thay đổi tải nền, chiến dịch kinh doanh hoặc sự cố chung. Với chỉ số nghiệp vụ, cần kiểm tra theo cohort và loại giao dịch để tránh che khuất lỗi ở một luồng nhỏ nhưng quan trọng.
+Separate canary and stable metrics. Concurrent comparison reduces noise from baseline load shifts, marketing campaigns, or shared outages. For business metrics, check by cohort and transaction type to avoid hiding failures in a small but critical flow.
 
-### 2.2. Ngưỡng tuyệt đối và ngưỡng tương đối
+### 2.2. Absolute and relative thresholds
 
-Ngưỡng tuyệt đối đặt giới hạn trực tiếp, ví dụ error rate không vượt 0,5%. Ngưỡng tương đối so sánh canary với stable, ví dụ p95 latency của canary không cao hơn stable quá 20%.
+Absolute thresholds set direct limits, such as error rate not exceeding 0.5%. Relative thresholds compare canary against stable, such as canary p95 latency no more than 20% higher than stable.
 
-Có thể biểu diễn mức chênh lệch lỗi:
+Error difference can be expressed as:
 
 \[
 \Delta Error = ErrorRate_{canary}-ErrorRate_{stable}
 \]
 
-Và tỷ lệ độ trễ:
+And latency ratio as:
 
 \[
 LatencyRatio=\frac{p95_{canary}}{p95_{stable}}
 \]
 
-Ví dụ, stable có error rate 0,10%, canary có 0,14%; chênh lệch là 0,04 điểm phần trăm. Nếu p95 của stable là 200 ms và canary là 220 ms, latency ratio là 1,10, tức canary cao hơn 10%. Nhóm cần đánh giá các giá trị này theo SLO và chính sách rủi ro của dịch vụ, không áp dụng một con số chung cho mọi hệ thống.
+For example, stable has a 0.10% error rate and canary has 0.14%; the difference is 0.04 percentage points. If stable p95 is 200 ms and canary is 220 ms, the latency ratio is 1.10, meaning canary is 10% higher. Teams must evaluate these values against the service's SLO and risk policy rather than applying a single global number to every system.
 
-Nên kết hợp cả hai loại ngưỡng. Nếu cả stable và canary cùng tăng lỗi do database chung, so sánh tương đối có thể không phát hiện mức suy giảm tuyệt đối. Ngược lại, nếu stable ổn định nhưng canary tăng lỗi nhẹ, so sánh tương đối có thể phát hiện khác biệt mà ngưỡng tuyệt đối chưa chạm.
+Combine both threshold types. If both stable and canary suffer elevated errors due to a shared database, relative comparison may fail to detect the absolute degradation. Conversely, if stable is steady while canary errors climb slightly, relative comparison can catch differences before an absolute cap is reached.
 
-### 2.3. Guardrail cứng và tín hiệu mềm
+### 2.3. Hard guardrails and soft signals
 
-- **Guardrail cứng (hard stop):** dữ liệu sai, lỗi bảo mật nghiêm trọng, giao dịch sai, vi phạm SLO ở mức nghiêm trọng hoặc ngưỡng lỗi đã xác định là không thể chấp nhận. Khi xảy ra, dừng tăng tỷ lệ và thường phải giảm traffic hoặc Abort theo runbook.
-- **Tín hiệu mềm (soft signal):** độ trễ dao động nhẹ, mẫu chưa đủ, metric chưa ổn định hoặc một cảnh báo chưa xác định nguyên nhân. Tùy mức độ, có thể Hold hoặc Pause để điều tra.
+- **Hard guardrail (hard stop):** corrupted data, critical security flaws, incorrect transactions, severe SLO breaches, or error limits deemed unacceptable. When triggered, halt weight increases and typically shed traffic or Abort per runbook.
+- **Soft signal:** slight latency fluctuations, insufficient samples, unstable metrics, or an alert with an unconfirmed cause. Depending on severity, Hold or Pause to investigate.
 
-Không nên để điểm trung bình che giấu lỗi nghiêm trọng. Một sự cố rò rỉ dữ liệu hoặc ghi sai giao dịch cần kích hoạt hành động khẩn cấp dù error rate tổng thể vẫn thấp.
+Do not allow averages to mask critical faults. A data leak or misrecorded transaction must trigger emergency action even if the overall error rate remains low.
 
-## 3. Cỡ mẫu và cửa sổ quan sát
+## 3. Sample size and observation windows
 
-Tỷ lệ lỗi chỉ có ý nghĩa khi có đủ số request hoặc giao dịch. Nếu canary nhận 1% traffic của dịch vụ có 100 request trong một phút, số mẫu rất nhỏ. Không thấy lỗi trong vài request không chứng minh phiên bản mới an toàn.
+Error rates are only meaningful with enough requests or transactions. If a canary gets 1% traffic on a service receiving 100 requests per minute, the sample size is tiny. Seeing zero errors across a few requests does not prove the new version is safe.
 
-Trước khi phát hành, cần quy định:
+Before release, specify:
 
-- **Cửa sổ tối thiểu:** khoảng thời gian nhỏ nhất phải quan sát ở mỗi checkpoint.
-- **Cỡ mẫu tối thiểu:** số request, session hoặc giao dịch cần có trước khi kết luận.
-- **Chu kỳ nghiệp vụ:** thời gian cần để các luồng quan trọng diễn ra, ví dụ thanh toán, xử lý batch hoặc đồng bộ dữ liệu.
-- **Độ trễ của metric:** thời gian từ lúc request xảy ra đến khi dashboard hoặc hệ thống phân tích nhận dữ liệu.
-- **Điều kiện kết thúc:** đạt cả thời gian và cỡ mẫu, hoặc có hard stop khiến phải hành động sớm.
+- **Minimum window:** shortest duration that must be observed at each checkpoint.
+- **Minimum sample size:** number of requests, sessions, or transactions required before concluding.
+- **Business cycle:** time needed for critical flows to occur, such as payments, batch processing, or data syncs.
+- **Metric latency:** time from when a request happens until dashboards or analysis systems ingest the data.
+- **Exit criteria:** meeting both time and sample size, or hitting a hard stop requiring early action.
 
-Ví dụ, nhóm có thể yêu cầu ít nhất 10 phút và 5.000 request canary ở một bước. Đây chỉ là giá trị minh họa; hệ thống lưu lượng thấp, nghiệp vụ chạy theo giờ hoặc rủi ro cao có thể cần cửa sổ dài hơn và cỡ mẫu khác. Không tăng traffic chỉ vì hết giờ nếu số mẫu chưa đạt.
+For example, a team might require at least 10 minutes and 5,000 canary requests at a step. These are illustrative values; low-traffic systems, hourly business workflows, or high-risk changes may need longer windows and different sample sizes. Never ramp traffic simply because time ran out if sample counts are unmet.
 
-Với chỉ số có tần suất thấp như chargeback hoặc lỗi đồng bộ ban đêm, cần quan sát theo chu kỳ phù hợp. Một Canary chạy 15 phút không thể kết luận an toàn cho một job chỉ chạy mỗi ngày.
+For low-frequency signals like chargebacks or nightly sync errors, observe over an appropriate cycle. A 15-minute Canary cannot prove safety for a job that runs once daily.
 
-## 4. Ma trận quyết định tại checkpoint
+## 4. Checkpoint decision matrix
 
-Ma trận dưới đây là mẫu để nhóm thống nhất trước khi phát hành. Ngưỡng thực tế phải được điền theo SLO, baseline và mức rủi ro của dịch vụ.
+The matrix below is a template for teams to align on before release. Real thresholds must be populated from SLOs, baselines, and service risk profiles.
 
-| Tình huống quan sát | Quyết định ưu tiên | Hành động tiếp theo |
+| Observed situation | Preferred decision | Next action |
 |---|---|---|
-| Guardrail đạt, đủ cỡ mẫu và đủ cửa sổ, metric nghiệp vụ ổn định | Tiếp tục | Tăng traffic một bước, mở cửa sổ quan sát mới |
-| Metric trong ngưỡng nhưng chưa đủ mẫu hoặc chưa qua chu kỳ nghiệp vụ | Giữ nguyên | Duy trì tỷ lệ hiện tại và thu thập thêm dữ liệu |
-| Metric thiếu, dashboard lỗi, kết quả giữa các nguồn mâu thuẫn | Tạm dừng | Đóng băng rollout, khôi phục telemetry và xác minh mẫu số |
-| Dependency chung gặp sự cố, chưa xác định được tác động lên canary | Tạm dừng | Ngừng tăng traffic; giữ hoặc giảm tỷ lệ theo đánh giá rủi ro |
-| Lỗi canary tăng nhẹ nhưng chưa vượt hard threshold, nguyên nhân chưa rõ | Giữ nguyên hoặc tạm dừng | Không tăng tỷ lệ; điều tra trong thời hạn đã định |
-| Hard guardrail bị vi phạm, dữ liệu sai hoặc sự cố bảo mật | Hủy | Chuyển traffic về stable, rollback và kích hoạt ứng phó sự cố |
-| Stable và canary cùng vi phạm SLO do sự cố hạ tầng chung | Tạm dừng rollout | Xử lý sự cố chung; không kết luận riêng về chất lượng phiên bản mới |
-| Canary ổn định nhưng năng lực không đủ cho bước traffic kế tiếp | Giữ nguyên hoặc tạm dừng | Tăng capacity, kiểm thử tải rồi đánh giá lại |
+| Guardrails pass, sufficient samples and window, business metrics stable | Continue | Ramp traffic one step, open a new observation window |
+| Metrics within thresholds, but insufficient samples or incomplete business cycle | Hold | Maintain current percentage and collect more data |
+| Missing metrics, broken dashboards, conflicting sources | Pause | Freeze rollout, restore telemetry, and verify denominators |
+| Shared dependency incident, impact on canary unconfirmed | Pause | Stop ramping traffic; hold or reduce share based on risk |
+| Canary errors rise slightly below hard threshold, cause unclear | Hold or Pause | Do not ramp traffic; investigate within defined timebox |
+| Hard guardrail violated, corrupted data, or security incident | Abort | Shift traffic to stable, roll back, and trigger incident response |
+| Both stable and canary violate SLO due to shared infrastructure outage | Pause rollout | Mitigate shared outage; do not draw conclusions about the new version alone |
+| Canary stable, but lacks capacity for next traffic step | Hold or Pause | Add capacity, load test, then re-evaluate |
 
-Nếu một điều kiện hard stop xuất hiện, nó có quyền ưu tiên cao hơn các tín hiệu mềm. Nếu có nhiều điều kiện cùng lúc, chọn hành động bảo vệ người dùng và dữ liệu trước, sau đó mới tối ưu tiến độ phát hành.
+When a hard stop condition occurs, it takes precedence over soft signals. When multiple conditions appear simultaneously, choose the action that protects users and data first before optimizing release velocity.
 
-## 5. Quy trình ra quyết định và quyền hạn
+## 5. Decision workflow and authority
 
-Trước khi phát hành, cần xác định ai theo dõi, ai đề xuất quyết định và ai có quyền phê duyệt. Với dịch vụ nhỏ, một người có thể kiêm nhiều vai trò; với dịch vụ quan trọng, nên có người quan sát độc lập và người điều phối sự cố.
+Before release, establish who monitors, who proposes decisions, and who holds approval authority. On small services, one person may wear multiple hats; on critical services, separate independent observers and incident coordinators.
 
-| Vai trò | Trách nhiệm trong checkpoint |
+| Role | Checkpoint responsibility |
 |---|---|
-| Release Owner | Tổng hợp trạng thái, xác nhận các điều kiện đã định và ghi lại quyết định |
-| Implementer / Operator | Thay đổi trọng số, pause/resume controller hoặc thực hiện rollback theo quyền được giao |
-| Approver / Service Owner | Phê duyệt tăng mức tiếp xúc hoặc quyết định vượt phạm vi đã duyệt |
-| Observer / SRE | Theo dõi dashboard, kiểm tra metric và cảnh báo bất thường |
-| Incident Commander | Điều phối khi có sự cố, yêu cầu dừng hoặc hủy theo runbook và phân công xử lý |
+| Release Owner | Aggregates status, verifies predefined criteria, and logs decisions |
+| Implementer / Operator | Adjusts weights, pauses/resumes controllers, or executes rollbacks within granted authority |
+| Approver / Service Owner | Approves exposure increases or decisions beyond pre-approved bounds |
+| Observer / SRE | Monitors dashboards, inspects metrics, and flags anomalies |
+| Incident Commander | Coordinates during incidents, directs halts or aborts per runbook, and assigns remediation |
 
-Một quy trình checkpoint có thể gồm:
+A checkpoint workflow can follow:
 
-1. Observer xác nhận metric đã cập nhật và cửa sổ đo/cỡ mẫu đã đạt.
-2. Release Owner so sánh canary với stable, kiểm tra hard guardrail, soft signal và chỉ số nghiệp vụ.
-3. Implementer xác nhận trạng thái rollout, tỷ lệ traffic thực tế và năng lực còn lại.
-4. Release Owner đề xuất Hold, Continue, Pause hoặc Abort; Approver xác nhận khi chính sách yêu cầu.
-5. Implementer thực hiện hành động, thông báo kết quả và xác minh cấu hình traffic sau thay đổi.
-6. Observer bắt đầu cửa sổ đo mới hoặc theo dõi phục hồi; Release Owner ghi lại quyết định và thời điểm.
+1. Observer confirms metrics are fresh and measurement window/sample sizes are met.
+2. Release Owner compares canary to stable, checking hard guardrails, soft signals, and business metrics.
+3. Implementer verifies rollout status, actual traffic percentage, and remaining capacity.
+4. Release Owner proposes Hold, Continue, Pause, or Abort; Approver confirms when policy requires.
+5. Implementer executes the action, announces results, and verifies post-change traffic configuration.
+6. Observer starts the next measurement window or monitors recovery; Release Owner logs the decision and timestamp.
 
-Không nên yêu cầu chờ phê duyệt mới để thực hiện hard stop đã được ủy quyền trong runbook. Khi phát hiện dữ liệu sai, lộ dữ liệu hoặc ảnh hưởng nghiêm trọng, người trực có quyền dừng tăng traffic và kích hoạt hành động khẩn cấp theo quy trình.
+Do not require waiting for approval to execute a hard stop already authorized in the runbook. When corrupted data, data leaks, or severe user impacts are detected, on-call responders must be empowered to stop traffic ramps and initiate emergency actions per procedure.
 
-## 6. Điều khiển rollout trên Kubernetes và cloud
+## 6. Controlling rollouts on Kubernetes and cloud
 
-### 6.1. Tách điều khiển traffic khỏi trạng thái rollout
+### 6.1. Separate traffic control from rollout status
 
-Trong progressive delivery, có ít nhất hai lớp điều khiển:
+In progressive delivery, there are at least two control layers:
 
-- **Rollout controller:** quản lý việc tạo phiên bản mới, replica, checkpoint và tiến trình triển khai.
-- **Traffic router:** quyết định request nào đến stable và request nào đến canary.
+- **Rollout controller:** manages creating the new version, replicas, checkpoints, and deployment progression.
+- **Traffic router:** decides which requests go to stable and which go to canary.
 
-Hai lớp này có thể được tích hợp trong một công cụ hoặc vận hành riêng. Pause rollout không nhất thiết tự chuyển traffic về stable. Tương tự, đặt weight canary về 0 không nhất thiết xóa Pod canary hoặc dừng controller. Runbook phải nêu rõ lệnh hoặc thao tác cho từng lớp.
+These two layers may be integrated in one tool or operated independently. Pausing a rollout does not necessarily route traffic back to stable. Similarly, setting canary weight to 0 does not necessarily delete canary Pods or stop the controller. Runbooks must specify commands or procedures for each layer.
 
-Kubernetes Deployment tiêu chuẩn hỗ trợ pause và resume quá trình rollout, nhưng không tự cung cấp weighted traffic theo request. Để triển khai Canary có điều khiển traffic, có thể dùng ingress controller, Gateway API implementation, service mesh hoặc controller progressive delivery như Argo Rollouts/Flagger. Hãy kiểm tra tính năng của controller và phiên bản đang sử dụng.
+Standard Kubernetes Deployments support pausing and resuming rollouts, but do not natively provide per-request weighted traffic. To implement Canary with traffic control, use an ingress controller, Gateway API implementation, service mesh, or progressive delivery controller such as Argo Rollouts/Flagger. Verify the capabilities of the controller and version in use.
 
-### 6.2. Hành động tương ứng
+### 6.2. Corresponding actions
 
-| Quyết định | Rollout controller | Traffic router | Theo dõi |
+| Decision | Rollout controller | Traffic router | Monitoring |
 |---|---|---|---|
-| Giữ nguyên | Không promote sang bước tiếp theo | Giữ weight hiện tại | Tiếp tục đo ở checkpoint hiện tại |
-| Tiếp tục | Promote hoặc cho phép bước kế tiếp | Tăng weight theo kế hoạch | Mở cửa sổ đo mới |
-| Tạm dừng | Pause/freeze controller | Giữ nguyên hoặc giảm weight theo mức rủi ro | Điều tra, xác minh điều kiện resume |
-| Hủy | Abort/stop rollout, rollback revision hoặc scale phiên bản mới theo runbook | Đưa weight canary về 0 hoặc route toàn bộ về stable | Xác nhận stable khỏe và dữ liệu an toàn |
+| Hold | Do not promote to next step | Keep current weight | Continue measuring at current checkpoint |
+| Continue | Promote or allow next step | Increase weight per plan | Open new measurement window |
+| Pause | Pause/freeze controller | Hold or reduce weight based on risk | Investigate, verify resume conditions |
+| Abort | Abort/stop rollout, roll back revision, or scale new version per runbook | Set canary weight to 0 or route 100% to stable | Confirm stable is healthy and data is safe |
 
-Ví dụ thao tác Kubernetes native để tạm dừng một Deployment rollout:
+Example native Kubernetes commands to pause a Deployment rollout:
 
 ```bash
 kubectl rollout pause deployment/checkout
@@ -184,81 +184,81 @@ kubectl rollout status deployment/checkout
 kubectl rollout resume deployment/checkout
 ```
 
-Các lệnh trên điều khiển rollout của Deployment; chúng không tự đặt tỷ lệ traffic Canary. Nếu dùng Argo Rollouts hoặc công cụ khác, thao tác pause, promote và abort theo CLI/API của công cụ đó. Khi hủy, có thể cần đổi route trước, sau đó mới rollback hoặc scale workload theo runbook để tránh request mới đi vào phiên bản lỗi.
+These commands control Deployment rollout mechanics; they do not set Canary traffic percentages. When using Argo Rollouts or other tools, run pause, promote, and abort via that tool's CLI/API. When aborting, you may need to shift routes first before rolling back or scaling workloads per runbook so new requests do not hit the faulty version.
 
-### 6.3. Progressive delivery trên cloud
+### 6.3. Progressive delivery on cloud
 
-Với cloud load balancer hoặc nền tảng phát hành có traffic shifting, bốn quyết định cũng có ý nghĩa tương tự:
+With cloud load balancers or release platforms offering traffic shifting, the four decisions carry the same meaning:
 
-- Giữ nguyên: giữ trọng số target group hoặc backend hiện tại.
-- Tiếp tục: tăng trọng số của target group phiên bản mới.
-- Tạm dừng: dừng automation hoặc pipeline, giữ nguyên cấu hình an toàn và điều tra.
-- Hủy: chuyển trọng số về target group stable, dừng phát hành và khôi phục phiên bản trước.
+- Hold: maintain current target group or backend weights.
+- Continue: increase weight for the new version's target group.
+- Pause: stop automation or pipelines, preserve a safe configuration, and investigate.
+- Abort: shift weights back to the stable target group, halt the release, and restore the previous version.
 
-Cần xác minh health check, connection draining, thời gian hội tụ route và quyền thay đổi target group. Không kết luận đã rollback chỉ vì pipeline báo thất bại; phải kiểm tra backend nào đang nhận traffic thực tế.
+Verify health checks, connection draining, route convergence time, and target-group modification permissions. Never assume a rollback succeeded simply because a pipeline failed; inspect which backend actually receives production traffic.
 
-## 7. Ví dụ thực hành: Canary cho dịch vụ checkout
+## 7. Practical example: Canary for a checkout service
 
-Giả sử dịch vụ checkout đang chạy phiên bản `v1`. Nhóm triển khai `v2` với kế hoạch tăng traffic theo các mốc 5%, 10%, 25%, 50% và 100%. Trước phát hành, nhóm thống nhất guardrail minh họa:
+Suppose the checkout service is running version `v1`. The team deploys `v2` with a traffic-ramp plan of 5%, 10%, 25%, 50%, and 100%. Prior to release, the team agrees on illustrative guardrails:
 
-| Chỉ số | Điều kiện tiếp tục | Điều kiện hard stop |
+| Metric | Continue criteria | Hard stop criteria |
 |---|---|---|
-| Error rate | Chênh lệch canary so với stable không quá 0,10 điểm phần trăm | Error rate canary vượt 1% trong cửa sổ 5 phút hoặc có lỗi giao dịch nghiêm trọng |
-| p95 latency | Không cao hơn stable quá 15% | Cao hơn stable 50% liên tục trong 5 phút |
-| Thanh toán thành công | Không giảm đáng kể so với stable | Phát hiện giao dịch sai hoặc tỷ lệ thành công giảm vượt ngưỡng nghiệp vụ |
-| Dữ liệu | Không có lỗi schema hoặc sai lệch | Có bằng chứng ghi sai hoặc mất dữ liệu |
-| Cỡ mẫu | Ít nhất 5.000 request canary và đủ 10 phút quan sát | Hard stop không cần chờ đủ mẫu |
+| Error rate | Canary vs. stable difference at most 0.10 percentage points | Canary error rate exceeds 1% over 5 minutes or severe transaction errors occur |
+| p95 latency | No more than 15% higher than stable | More than 50% higher than stable continuously for 5 minutes |
+| Payment success | No significant drop vs. stable | Corrupted transactions detected or success rate drops past business threshold |
+| Data | No schema errors or mismatches | Evidence of data corruption or loss |
+| Sample size | At least 5,000 canary requests and 10 minutes observed | Hard stops do not wait for full sample size |
 
-Các ngưỡng trên chỉ là ví dụ cho bài thực hành. Dịch vụ thực tế cần đặt ngưỡng theo SLO, baseline, loại giao dịch và mức thiệt hại có thể chấp nhận.
+These thresholds are illustrative lab examples. Real services must set thresholds based on SLOs, baselines, transaction types, and acceptable loss.
 
-**Checkpoint 1 — 5% traffic:** canary có error rate 0,12%, stable 0,10%, chênh lệch 0,02 điểm phần trăm; p95 cao hơn stable 8%. Nhưng canary mới nhận 1.200 request sau 10 phút, chưa đủ 5.000 request. Quyết định: **Giữ nguyên** 5%, tiếp tục thu thập mẫu.
+**Checkpoint 1 — 5% traffic:** canary error rate is 0.12%, stable is 0.10% (0.02 percentage points higher); p95 is 8% higher than stable. However, canary received only 1,200 requests after 10 minutes, short of 5,000 requests. Decision: **Hold** at 5%, continue collecting samples.
 
-**Checkpoint 2 — vẫn 5%:** canary đã nhận 5.800 request trong 18 phút; error rate và latency vẫn trong ngưỡng, thanh toán thành công tương đương stable, không có lỗi dữ liệu. Quyết định: **Tiếp tục** và tăng lên 10%.
+**Checkpoint 2 — still 5%:** canary has now received 5,800 requests over 18 minutes; error rate and latency remain within thresholds, payment success matches stable, and no data errors exist. Decision: **Continue** and ramp to 10%.
 
-**Checkpoint 3 — 10%:** dashboard metrics ngừng cập nhật do collector gặp lỗi, trong khi chưa có dấu hiệu ứng dụng lỗi. Không thể xác nhận guardrail. Quyết định: **Tạm dừng** controller; giữ traffic 10% chỉ khi người trực xác nhận các chỉ số thay thế và mức rủi ro chấp nhận được. Nếu không thể quan sát an toàn, giảm traffic về stable trong khi khôi phục telemetry.
+**Checkpoint 3 — 10%:** metrics dashboards stop updating due to a collector failure, while no application errors are apparent. Guardrails cannot be verified. Decision: **Pause** the controller; keep 10% traffic only if on-call confirms alternate indicators and acceptable risk. If safe observation is impossible, return traffic to stable while restoring telemetry.
 
-**Checkpoint 4 — sau khi telemetry phục hồi:** nếu metric xác nhận canary tiếp tục trong ngưỡng và mẫu đủ, nhóm có thể resume rồi quyết định tiếp tục. Nhưng nếu phát hiện `v2` ghi sai trạng thái thanh toán, quyết định phải là **Hủy**: đưa traffic về `v1`, dừng rollout, xác minh giao dịch bị ảnh hưởng và thực hiện quy trình phục hồi dữ liệu.
+**Checkpoint 4 — after telemetry recovers:** if metrics confirm canary stays within thresholds and samples are sufficient, the team can resume and decide to continue. However, if `v2` is found writing incorrect payment statuses, the decision must be **Abort**: route traffic back to `v1`, halt the rollout, identify impacted transactions, and execute the data recovery procedure.
 
 ```mermaid
 flowchart TD
-    A[Checkpoint 5%] --> B{Đủ mẫu và guardrail đạt?}
-    B -- Thiếu mẫu, chưa có lỗi --> C[Giữ nguyên 5%]
+    A[Checkpoint 5%] --> B{Samples sufficient and guardrails pass?}
+    B -- Insufficient samples, no errors --> C[Hold at 5%]
     C --> A
-    B -- Đạt --> D[Tiếp tục lên 10%]
-    B -- Telemetry hoặc dependency không rõ --> E[Tạm dừng rollout]
-    E --> F{Có thể quan sát an toàn?}
-    F -- Có --> G[Giữ traffic hiện tại, điều tra]
+    B -- Pass --> D[Continue to 10%]
+    B -- Telemetry or dependency unclear --> E[Pause rollout]
+    E --> F{Can observe safely?}
+    F -- Yes --> G[Keep current traffic, investigate]
     G --> A
-    F -- Không --> H[Giảm traffic về stable]
-    B -- Hard stop --> I[Hủy và rollback]
+    F -- No --> H[Return traffic to stable]
+    B -- Hard stop --> I[Abort and roll back]
 ```
 
-## 8. Ghi nhận quyết định và điều kiện resume
+## 8. Logging decisions and resume conditions
 
-Mỗi lần Hold, Continue, Pause hoặc Abort cần được ghi lại. Một bản ghi ngắn nên có:
+Every Hold, Continue, Pause, or Abort must be recorded. A brief record should contain:
 
-- Thời điểm, môi trường, dịch vụ, phiên bản và tỷ lệ traffic hiện tại.
-- Cửa sổ đo, cỡ mẫu và nguồn metric được dùng.
-- Giá trị quan sát của canary và stable, các guardrail đạt hoặc vi phạm.
-- Quyết định, lý do, người đề xuất, người phê duyệt và người thực hiện.
-- Hành động đã thực hiện ở rollout controller và traffic router.
-- Điều kiện để tiếp tục, resume hoặc đóng lần phát hành.
+- Timestamp, environment, service, versions, and current traffic percentage.
+- Measurement window, sample size, and metric sources used.
+- Observed canary and stable values, and guardrails passed or breached.
+- Decision, rationale, proposer, approver, and implementer.
+- Actions executed in both the rollout controller and traffic router.
+- Conditions required to continue, resume, or close the release.
 
-Sau Pause, không tự động resume chỉ vì hết thời gian. Cần xác nhận nguyên nhân đã được xử lý, telemetry đáng tin cậy trở lại, traffic hiện tại an toàn, người chịu trách nhiệm có mặt và các guardrail có thể đánh giá lại. Nếu không thể khôi phục điều kiện an toàn trong thời hạn đã định, cân nhắc Abort thay vì giữ một rollout treo vô thời hạn.
+After a Pause, do not auto-resume merely because time has elapsed. Confirm the root cause is resolved, telemetry is reliable again, current traffic is safe, an accountable owner is present, and guardrails can be re-evaluated. If safe conditions cannot be restored within the allotted timeframe, consider Abort rather than leaving a rollout hanging indefinitely.
 
-Sau Abort, xác nhận traffic đã rời phiên bản mới, stable nhận tải bình thường, metric phục hồi và dữ liệu đã được kiểm tra. Giữ log, trace và artifact cần thiết để điều tra nguyên nhân gốc trước khi xóa môi trường canary.
+After an Abort, confirm traffic has left the new version, stable handles normal load, metrics recover, and data has been checked. Preserve necessary logs, traces, and artifacts for root-cause analysis before tearing down the canary environment.
 
-## 9. Checklist quyết định tại mỗi checkpoint
+## 9. Decision checklist at each checkpoint
 
-- [ ] Đã xác định tỷ lệ traffic thực tế và phiên bản đang nhận request.
-- [ ] Cửa sổ quan sát và cỡ mẫu đã đủ theo kế hoạch.
-- [ ] Error rate, latency, tài nguyên và dependency nằm trong guardrail.
-- [ ] Chỉ số nghiệp vụ và tính toàn vẹn dữ liệu không có dấu hiệu bất thường.
-- [ ] Đã so sánh canary với stable trong cùng thời gian và cùng định nghĩa metric.
-- [ ] Không có hard stop hoặc cảnh báo nghiêm trọng chưa được xử lý.
-- [ ] Có đủ capacity để tăng lên bước traffic tiếp theo.
-- [ ] Người có quyền quyết định và người thực thi đang sẵn sàng.
-- [ ] Hành động của rollout controller và traffic router đã được xác định riêng.
-- [ ] Nếu Pause hoặc Abort, có runbook và điều kiện xác nhận trạng thái ổn định sau hành động.
+- [ ] Actual traffic share and versions receiving requests verified.
+- [ ] Observation window and sample size meet plan requirements.
+- [ ] Error rate, latency, resources, and dependencies within guardrails.
+- [ ] Business metrics and data integrity show no anomalies.
+- [ ] Canary compared against stable over the same period and metric definitions.
+- [ ] No active hard stops or unresolved critical alerts.
+- [ ] Sufficient capacity exists to increase to the next traffic step.
+- [ ] Decision-makers and operators are available.
+- [ ] Actions for rollout controller and traffic router specified separately.
+- [ ] For Pause or Abort, runbooks and post-action stability verification criteria exist.
 
-Phát hành tăng dần an toàn khi mỗi checkpoint đều có điều kiện rõ ràng và người chịu trách nhiệm. Giữ nguyên giúp thu thập thêm bằng chứng, tiếp tục mở rộng khi guardrail đạt, tạm dừng để xử lý điều chưa rõ và hủy khi bản phát hành gây rủi ro không thể chấp nhận. Quyết định phải dựa trên dữ liệu quan sát được và hành động thực tế của cả rollout controller lẫn traffic router.
+Progressive delivery is safe when every checkpoint has clear criteria and accountable owners. Hold enables collecting additional evidence, continue expands when guardrails pass, pause freezes to investigate uncertainties, and abort halts unacceptable risks. Decisions must rely on observed data and verified actions across both the rollout controller and the traffic router.

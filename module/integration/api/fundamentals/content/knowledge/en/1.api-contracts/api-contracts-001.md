@@ -1,77 +1,77 @@
-# API là gì và ranh giới giữa giao diện, hợp đồng và phần triển khai
+# What Is an API and the Boundary Between Interface, Contract, and Implementation
 
-## 1. Vì sao các hệ thống cần API?
+## 1. Why Do Systems Need APIs?
 
-Một ứng dụng bán hàng cần biết sản phẩm còn trong kho hay không. Ứng dụng này có thể do một đội phát triển, trong khi dữ liệu tồn kho nằm trong hệ thống của đội khác. Hai bên không nên phải biết bảng dữ liệu, ngôn ngữ lập trình hay cách triển khai nội bộ của nhau. Thay vào đó, hệ thống kho cung cấp một **API** để ứng dụng bán hàng yêu cầu thông tin và nhận kết quả theo những quy tắc đã thống nhất.
+A sales application needs to know whether a product is in stock. This application may be developed by one team, while inventory data resides in another team's system. The two sides should not have to know each other's database tables, programming languages, or internal implementation details. Instead, the inventory system exposes an **API** so that the sales application can request information and receive results according to agreed-upon rules.
 
-**API (Application Programming Interface)** là giao diện mà một thành phần phần mềm công bố để thành phần khác sử dụng các khả năng hoặc dữ liệu của nó. API có thể xuất hiện dưới dạng hàm trong thư viện, phương thức của đối tượng, giao thức trao đổi thông điệp hoặc các điểm truy cập qua mạng. Trong tích hợp giữa các hệ thống, loại thường gặp là **Web API**, nơi bên gọi gửi yêu cầu qua HTTP và bên cung cấp trả về phản hồi, thường mang dữ liệu JSON.
+An **API (Application Programming Interface)** is the interface that a software component publishes for another component to use its capabilities or data. An API can take the form of library functions, object methods, messaging protocols, or network-accessible endpoints. In cross-system integration, the common form is a **Web API**, where the caller sends requests over HTTP and the provider returns responses, typically carrying JSON data.
 
-API giúp hai phía phát triển tương đối độc lập, nhưng sự độc lập đó chỉ tồn tại khi hai bên cùng hiểu **điều gì được phép gửi, kết quả có ý nghĩa gì và hệ thống sẽ hành xử ra sao**. Vì vậy, khi thiết kế API cho tích hợp, cần phân biệt ba lớp: **giao diện (interface)**, **hợp đồng (contract)** và **phần triển khai (implementation)**.
+An API enables both sides to evolve relatively independently, but that independence only exists when both parties share the same understanding of **what may be sent, what the results mean, and how the system will behave**. Therefore, when designing an API for integration, it is necessary to distinguish three layers: the **interface**, the **contract**, and the **implementation**.
 
-## 2. Ba khái niệm có liên quan nhưng không đồng nhất
+## 2. Three Related but Distinct Concepts
 
-| Khía cạnh | Giao diện API | Hợp đồng API | Phần triển khai |
+| Aspect | API Interface | API Contract | Implementation |
 | --- | --- | --- | --- |
-| Câu hỏi chính | Bên ngoài **gọi bằng cách nào**? | Hai bên **cam kết điều gì khi giao tiếp**? | Bên trong **thực hiện bằng cách nào**? |
-| Thành phần điển hình | Đường dẫn, phương thức HTTP, tham số, header, định dạng thông điệp | Cấu trúc và ý nghĩa dữ liệu, điều kiện hợp lệ, mã lỗi, quyền truy cập, hành vi, giới hạn và quy tắc tương thích | Mã nguồn, thuật toán, cơ sở dữ liệu, bộ nhớ đệm, hàng đợi, dịch vụ nội bộ, hạ tầng |
-| Ai cần biết? | Bên gọi và bên cung cấp | Bên gọi, bên cung cấp và người kiểm thử/tích hợp | Chủ yếu là đội vận hành, phát triển dịch vụ |
-| Có thể thay đổi độc lập? | Thay đổi giao diện công khai thường ảnh hưởng bên gọi | Đổi cam kết quan sát được có thể làm hỏng tích hợp | Có thể thay đổi nếu vẫn giữ đúng hợp đồng |
+| Primary question | **How** does the outside **call** it? | What do both sides **commit to when communicating**? | **How** does the inside **execute** it? |
+| Typical elements | Paths, HTTP methods, parameters, headers, message formats | Data structure and meaning, validity conditions, error codes, access permissions, behavior, limits, and compatibility rules | Source code, algorithms, databases, caches, queues, internal services, infrastructure |
+| Who needs to know? | Caller and provider | Caller, provider, and testers/integrators | Primarily the service operations and development team |
+| Can it change independently? | Changing the public interface usually affects callers | Changing observable commitments can break integrations | Can change as long as the contract is still honored |
 
-### 2.1. Giao diện: bề mặt mà bên gọi nhìn thấy
+### 2.1. Interface: The Surface Visible to Callers
 
-Giả sử dịch vụ kho công bố:
+Suppose the inventory service publishes:
 
 ```http
 GET /v1/inventory/{sku}?warehouseId={warehouseId}
 ```
 
-Đây là một phần của **giao diện**: phương thức `GET`, đường dẫn `/v1/inventory/{sku}` và tham số truy vấn `warehouseId`. Bên gọi còn cần biết các header như `Accept` và `Authorization`, cùng định dạng dữ liệu trả về.
+This is part of the **interface**: the `GET` method, the path `/v1/inventory/{sku}`, and the query parameter `warehouseId`. The caller also needs to know headers such as `Accept` and `Authorization`, along with the response data format.
 
-Trong Web API, một **endpoint** là một điểm truy cập cụ thể, thường được nhận diện bằng đường dẫn kết hợp với phương thức HTTP. Một API có thể có nhiều endpoint. Chẳng hạn, `GET /v1/inventory/{sku}` và `POST /v1/reservations` là hai thao tác khác nhau, dù có thể thuộc cùng dịch vụ kho.
+In a Web API, an **endpoint** is a specific access point, typically identified by a path combined with an HTTP method. An API can have multiple endpoints. For example, `GET /v1/inventory/{sku}` and `POST /v1/reservations` are two different operations, even though they may belong to the same inventory service.
 
-Giao diện trả lời câu hỏi *cách tương tác được công bố là gì*, nhưng chỉ thấy endpoint và các trường JSON vẫn chưa đủ để tích hợp đúng.
+The interface answers *what the published way of interacting is*, yet merely seeing the endpoint and JSON fields is still not enough to integrate correctly.
 
-### 2.2. Hợp đồng: những cam kết có thể kiểm chứng
+### 2.2. Contract: Verifiable Commitments
 
-**Hợp đồng API** là tập hợp quy tắc mà bên cung cấp và bên sử dụng dựa vào để giao tiếp ổn định. Hợp đồng bao gồm giao diện công khai **và** ngữ nghĩa, điều kiện, hành vi quan sát được của nó.
+An **API contract** is the set of rules that the provider and consumer rely on for stable communication. The contract includes the public interface **and** its semantics, conditions, and observable behavior.
 
-Với API tồn kho, hợp đồng cần làm rõ ít nhất:
+For the inventory API, the contract needs to clarify at least:
 
-- `sku` và `warehouseId` có bắt buộc không, giá trị hợp lệ là gì?
-- `availableQuantity` là số đơn vị sẵn có để xuất, số lượng vật lý trong kho hay số lượng đã trừ phần giữ chỗ?
-- SKU tồn tại nhưng hết hàng thì trả `200` cùng số lượng `0`, hay trả lỗi?
-- SKU không tồn tại, người gọi thiếu quyền và dịch vụ tạm thời không sẵn sàng được phân biệt thế nào?
-- Bên gọi phải xác thực ra sao, có giới hạn tần suất hay độ trễ cam kết không?
-- Dữ liệu có thể cũ đến mức nào, thay đổi phiên bản có ảnh hưởng tới ứng dụng cũ không?
+- Are `sku` and `warehouseId` required, and what are their valid values?
+- Does `availableQuantity` represent units available to ship, physical quantity in the warehouse, or quantity minus reserved stock?
+- If a SKU exists but is out of stock, does it return `200` with quantity `0`, or an error?
+- How are a nonexistent SKU, an unauthorized caller, and a temporarily unavailable service distinguished?
+- How must the caller authenticate, and are there rate limits or latency commitments?
+- How stale can the data be, and do version changes affect older applications?
 
-Hợp đồng có thể được thể hiện bằng tài liệu, ví dụ request/response, đặc tả OpenAPI, chính sách vận hành và các bài kiểm thử hợp đồng. **OpenAPI mô tả tốt hình dạng giao diện và dữ liệu, nhưng một tệp schema chưa tự động diễn đạt hết quy tắc nghiệp vụ**. Ví dụ, kiểu `integer` không cho biết trường số lượng đã trừ hàng đang được giữ cho đơn khác hay chưa; ý nghĩa đó phải được ghi rõ.
+A contract can be expressed through documentation, request/response examples, OpenAPI specifications, operational policies, and contract tests. **OpenAPI describes the shape of the interface and data well, but a schema file does not automatically express all business rules**. For example, the `integer` type does not indicate whether the quantity field already subtracts stock reserved for other orders; that meaning must be stated explicitly.
 
-Hai bên đều có trách nhiệm: **bên cung cấp** duy trì hành vi đã công bố; **bên gọi** gửi dữ liệu hợp lệ, có quyền thích hợp và xử lý các trường hợp thành công/lỗi theo hợp đồng.
+Both sides have responsibilities: the **provider** maintains the published behavior; the **caller** sends valid data, holds appropriate permissions, and handles success and error cases according to the contract.
 
-### 2.3. Phần triển khai: cách dịch vụ đáp ứng cam kết
+### 2.3. Implementation: How the Service Fulfills Its Commitments
 
-Để trả số lượng còn bán được, dịch vụ kho có thể truy vấn PostgreSQL, đọc Redis, gọi hệ thống quản lý kho hoặc kết hợp nhiều nguồn. Nó cũng có thể được viết bằng Java rồi chuyển sang Go, hoặc đổi từ một dịch vụ sang nhiều dịch vụ. Những lựa chọn này thuộc **phần triển khai**.
+To return the sellable quantity, the inventory service might query PostgreSQL, read from Redis, call a warehouse management system, or combine multiple sources. It could also be written in Java and later rewritten in Go, or split from one service into several services. These choices belong to the **implementation**.
 
-Bên gọi không cần phụ thuộc vào các chi tiết đó. Tuy nhiên, thay đổi nội bộ **chỉ thực sự an toàn** nếu đầu ra và hành vi quan sát được vẫn phù hợp hợp đồng. Ví dụ, thay truy vấn trực tiếp bằng cache nhưng trả số lượng quá cũ so với độ tươi dữ liệu đã cam kết là một thay đổi ảnh hưởng hợp đồng, dù đường dẫn và JSON không đổi.
+Callers do not need to depend on those details. However, an internal change is **only truly safe** if the outputs and observable behavior still conform to the contract. For example, replacing a direct query with a cache that returns quantities staler than the committed data freshness is a contract-affecting change, even if the path and JSON remain unchanged.
 
 ```mermaid
 flowchart LR
-    Client["Ứng dụng bán hàng<br/>(bên gọi)"] -->|"Yêu cầu HTTP"| Interface["Giao diện API<br/>GET /v1/inventory/..."]
-    Interface --> Implementation["Phần triển khai<br/>dịch vụ kho"]
-    Implementation --> Storage[("CSDL / cache / dịch vụ nội bộ")]
-    Implementation -->|"Phản hồi HTTP"| Client
-    Contract["Hợp đồng API<br/>dữ liệu, ngữ nghĩa, lỗi, bảo mật, giới hạn"] -. "quy định kỳ vọng" .-> Client
-    Contract -. "ràng buộc hành vi" .-> Interface
-    Contract -. "ràng buộc hành vi" .-> Implementation
+    Client["Sales application<br/>(caller)"] -->|"HTTP request"| Interface["API interface<br/>GET /v1/inventory/..."]
+    Interface --> Implementation["Implementation<br/>inventory service"]
+    Implementation --> Storage[("DB / cache / internal services")]
+    Implementation -->|"HTTP response"| Client
+    Contract["API contract<br/>data, semantics, errors, security, limits"] -. "defines expectations" .-> Client
+    Contract -. "constrains behavior" .-> Interface
+    Contract -. "constrains behavior" .-> Implementation
 ```
 
-Sơ đồ minh họa một nguyên tắc: **hợp đồng là các quy tắc chi phối tương tác**, không phải một thành phần phần mềm phải chạy ở giữa yêu cầu và dịch vụ.
+The diagram illustrates a core principle: **the contract is the set of rules governing the interaction**, not a software component that has to run between the request and the service.
 
-## 3. Ví dụ xuyên suốt: truy vấn tồn kho qua HTTP
+## 3. End-to-End Example: Querying Inventory Over HTTP
 
-Giả sử bên cung cấp công bố thao tác tra cứu tồn kho theo SKU và mã kho. Các giá trị dưới đây chỉ là **hợp đồng minh họa** để thấy mỗi lớp đóng vai trò gì.
+Suppose the provider publishes an inventory lookup operation by SKU and warehouse code. The values below are purely an **illustrative contract** to show what role each layer plays.
 
-### 3.1. Yêu cầu từ ứng dụng bán hàng
+### 3.1. Request from the Sales Application
 
 ```http
 GET /v1/inventory/SKU-1024?warehouseId=HCM-01 HTTP/1.1
@@ -80,9 +80,9 @@ Accept: application/json
 Authorization: Bearer <access-token>
 ```
 
-Phương thức `GET` thể hiện thao tác đọc thông tin; theo ngữ nghĩa HTTP, nó phải là thao tác **an toàn** (không yêu cầu thay đổi trạng thái nghiệp vụ) và **idempotent** (gửi lặp lại cùng yêu cầu không làm tăng tác động chủ đích lên tài nguyên). Kết quả số lượng vẫn có thể khác nhau giữa hai lần gọi vì tồn kho thực tế thay đổi; idempotent không có nghĩa phản hồi luôn giống nhau.
+The `GET` method represents an information-reading operation; under HTTP semantics, it must be **safe** (not requesting any business state change) and **idempotent** (repeating the same request does not multiply intended side effects on the resource). The returned quantity may still differ between two calls because actual inventory changes; idempotent does not mean responses are always identical.
 
-### 3.2. Phản hồi thành công
+### 3.2. Successful Response
 
 ```http
 HTTP/1.1 200 OK
@@ -97,18 +97,18 @@ Cache-Control: private, max-age=15
 }
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `availableQuantity` là **số đơn vị sẵn sàng xuất**, đã loại phần hàng được giữ chỗ cho các đơn khác; giá trị là số nguyên không âm.
-- `asOf` là thời điểm số liệu được ghi nhận, dùng định dạng ngày giờ ISO 8601 theo UTC. Thông tin này cho phép bên gọi đánh giá độ mới của dữ liệu.
-- `Cache-Control: private, max-age=15` cho phép bộ nhớ đệm dành riêng cho một người dùng lưu phản hồi tối đa 15 giây theo chỉ dẫn HTTP. Nếu cần dữ liệu luôn mới tại thời điểm xác nhận đơn, nghiệp vụ đó nên có một thao tác đặt giữ/xác nhận tồn kho riêng với hợp đồng phù hợp.
-- SKU hợp lệ nhưng hết hàng vẫn trả `200 OK` với `availableQuantity: 0`; **hết hàng** và **không tìm thấy SKU** là hai trạng thái nghiệp vụ khác nhau.
+- `availableQuantity` is the **number of units ready to ship**, excluding stock already reserved for other orders; the value is a non-negative integer.
+- `asOf` is the timestamp when the figure was recorded, using ISO 8601 date-time format in UTC. This allows the caller to evaluate the freshness of the data.
+- `Cache-Control: private, max-age=15` allows a cache dedicated to a single user to store the response for up to 15 seconds per HTTP directives. If always-fresh data is required at order confirmation time, that business flow should have a dedicated reservation/confirmation operation with an appropriate contract.
+- A valid SKU that is out of stock still returns `200 OK` with `availableQuantity: 0`; **out of stock** and **SKU not found** are two distinct business states.
 
-Các ý trên là **ngữ nghĩa hợp đồng**, không thể suy ra đầy đủ chỉ từ tên trường JSON.
+These points are **contract semantics**, which cannot be fully inferred from JSON field names alone.
 
-### 3.3. Phản hồi lỗi có cấu trúc
+### 3.3. Structured Error Response
 
-Khi SKU không tồn tại, dịch vụ trả:
+When the SKU does not exist, the service returns:
 
 ```http
 HTTP/1.1 404 Not Found
@@ -117,33 +117,33 @@ Content-Type: application/json
 {
   "error": {
     "code": "SKU_NOT_FOUND",
-    "message": "Không tìm thấy sản phẩm theo mã SKU",
+    "message": "Product not found for SKU",
     "requestId": "req_7cf9"
   }
 }
 ```
 
-Mã trạng thái HTTP giúp phân nhóm kết quả; `error.code` cung cấp định danh ổn định để chương trình xử lý; `message` giúp con người hiểu lỗi; `requestId` hỗ trợ đối chiếu log khi cần hỗ trợ vận hành. Bên gọi nên dựa vào mã lỗi được công bố thay vì phân tích chuỗi `message`, vì thông báo có thể thay đổi ngôn ngữ hoặc cách diễn đạt.
+The HTTP status code categorizes the outcome; `error.code` provides a stable identifier for programmatic handling; `message` helps humans understand the error; `requestId` supports log correlation during operational support. Callers should rely on the published error code rather than parsing the `message` string, because messages may change language or wording.
 
-### 3.4. Bản hợp đồng tối thiểu cho endpoint
+### 3.4. Minimal Contract for the Endpoint
 
-| Nội dung cam kết | Quy tắc trong ví dụ |
+| Commitment | Rule in the Example |
 | --- | --- |
-| Thao tác | `GET /v1/inventory/{sku}`; bắt buộc có tham số `warehouseId` |
-| Đầu vào | `sku` và `warehouseId` là chuỗi khác rỗng; tên tham số phân biệt chính xác chữ hoa/chữ thường |
-| Xác thực, phân quyền | Gửi Bearer token hợp lệ; người gọi phải được phép đọc tồn kho của kho chỉ định |
-| Thành công | `200` với `sku`, `warehouseId`, `availableQuantity`, `asOf`; số lượng là số nguyên `>= 0` |
-| Ý nghĩa của số lượng | Đơn vị hàng có thể xuất sau khi trừ phần đã giữ chỗ; `0` nghĩa là hết hàng tại thời điểm ghi nhận |
-| Lỗi đầu vào/quyền | `400` cho tham số không hợp lệ; `401` khi chưa xác thực hoặc thông tin xác thực không hợp lệ; `403` khi thiếu quyền |
-| Không tìm thấy | `404` với `error.code = SKU_NOT_FOUND` khi SKU không tồn tại |
-| Giới hạn và sự cố | `429` khi vượt giới hạn yêu cầu; `503` khi dịch vụ tạm thời không khả dụng; bên cung cấp có thể trả `Retry-After` để hướng dẫn thời điểm thử lại |
-| Độ tươi dữ liệu | Phản hồi mang `asOf`; chỉ dẫn cache trong ví dụ là `private, max-age=15` |
+| Operation | `GET /v1/inventory/{sku}`; `warehouseId` parameter is required |
+| Input | `sku` and `warehouseId` are non-empty strings; parameter names are strictly case-sensitive |
+| Authentication & authorization | Send a valid Bearer token; caller must be permitted to read inventory for the specified warehouse |
+| Success | `200` with `sku`, `warehouseId`, `availableQuantity`, `asOf`; quantity is an integer `>= 0` |
+| Meaning of quantity | Units available to ship after subtracting reserved stock; `0` means out of stock at the recorded timestamp |
+| Input / permission errors | `400` for invalid parameters; `401` when unauthenticated or credentials are invalid; `403` when lacking permission |
+| Not found | `404` with `error.code = SKU_NOT_FOUND` when the SKU does not exist |
+| Limits & incidents | `429` when rate limit is exceeded; `503` when the service is temporarily unavailable; provider may return `Retry-After` to guide when to retry |
+| Data freshness | Response carries `asOf`; example cache directive is `private, max-age=15` |
 
-Bảng cho thấy hợp đồng không dừng ở đường dẫn và schema. Trong hệ thống thực tế, cần làm rõ thêm giới hạn độ trễ, chính sách giữ dữ liệu, điều kiện hiển thị SKU/kho và ý nghĩa từng mã lỗi. Không nên tự coi mục tiêu vận hành như “phản hồi nhanh” là một SLA có thể kiểm chứng nếu chưa thống nhất ngưỡng đo, phạm vi và điều kiện đo.
+The table shows that a contract does not stop at paths and schemas. In a real system, it is also necessary to clarify latency limits, data retention policies, SKU/warehouse visibility conditions, and the meaning of each error code. An operational goal like "fast response" should not be treated as a verifiable SLA without agreeing on measurement thresholds, scope, and measurement conditions.
 
-### 3.5. Dùng OpenAPI để ghi lại phần có cấu trúc
+### 3.5. Using OpenAPI to Document the Structured Part
 
-Một phần hợp đồng trên có thể chuyển thành đặc tả OpenAPI. Đoạn sau minh họa hình dạng endpoint, xác thực và phản hồi thành công; đây **chưa phải** đặc tả đầy đủ cho API sản xuất vì còn thiếu schema lỗi, giới hạn yêu cầu và các chính sách vận hành.
+Part of the contract above can be translated into an OpenAPI specification. The following snippet illustrates the endpoint shape, authentication, and successful response; this is **not yet** a complete specification for a production API because it lacks error schemas, rate limits, and operational policies.
 
 ```yaml
 openapi: 3.0.3
@@ -154,8 +154,8 @@ paths:
   /v1/inventory/{sku}:
     get:
       description: >
-        Trả số đơn vị sẵn sàng xuất. SKU tồn tại nhưng hết hàng
-        trả 200 với availableQuantity bằng 0.
+        Returns units ready to ship. An existing SKU that is out of stock
+        returns 200 with availableQuantity equal to 0.
       security:
         - bearerAuth: []
       parameters:
@@ -169,7 +169,7 @@ paths:
           schema: { type: string, minLength: 1 }
       responses:
         '200':
-          description: Tìm thấy SKU
+          description: SKU found
           content:
             application/json:
               schema:
@@ -181,7 +181,7 @@ paths:
                   availableQuantity: { type: integer, minimum: 0 }
                   asOf: { type: string, format: date-time }
         '404':
-          description: SKU không tồn tại
+          description: SKU does not exist
 components:
   securitySchemes:
     bearerAuth:
@@ -189,61 +189,61 @@ components:
       scheme: bearer
 ```
 
-Đặc tả hỗ trợ sinh tài liệu, kiểm tra dữ liệu, tạo client và đối chiếu cách triển khai. Tuy nhiên, công cụ kiểm tra `integer, minimum: 0` sẽ không phát hiện được trường hợp dịch vụ trả **số lượng trước khi trừ hàng giữ chỗ**, vì đó là lỗi ngữ nghĩa nghiệp vụ. Cần thêm ví dụ và kiểm thử hành vi để bảo vệ cam kết này.
+The specification assists with generating documentation, validating data, generating clients, and verifying the implementation. However, a validator checking `integer, minimum: 0` will not detect a bug where the service returns the **quantity before subtracting reserved stock**, because that is a business semantic error. Examples and behavioral tests are needed to protect this commitment.
 
-## 4. Cách nhận biết một thay đổi có vượt qua ranh giới hợp đồng hay không
+## 4. How to Tell Whether a Change Crosses the Contract Boundary
 
-Tiêu chí thực tế là: **bên gọi đang tuân thủ hợp đồng cũ có tiếp tục hoạt động đúng mà không phải chỉnh sửa hay không?** Không thể chỉ nhìn vào việc endpoint có đổi URL hay không.
+The practical criterion is: **will a caller complying with the old contract continue to work properly without modification?** You cannot just look at whether the endpoint URL changed.
 
-| Thay đổi đề xuất | Đánh giá | Vì sao? |
+| Proposed Change | Assessment | Why? |
 | --- | --- | --- |
-| Đổi PostgreSQL sang cơ sở dữ liệu khác nhưng giữ nguyên ngữ nghĩa, lỗi và đặc tính đã cam kết | Thường chỉ là thay đổi triển khai | Bên gọi không quan sát thấy khác biệt trái hợp đồng |
-| Tối ưu truy vấn hoặc thêm cache vẫn đáp ứng quy định về độ tươi dữ liệu | Thường chỉ là thay đổi triển khai | Giao diện và cam kết được duy trì |
-| Thêm trường tùy chọn `stockStatus` vào JSON | Có thể tương thích | Thường an toàn nếu bên gọi chấp nhận trường không biết; client kiểm tra JSON quá chặt có thể bị lỗi |
-| Đổi tên `availableQuantity` thành `quantity` hoặc xóa trường bắt buộc | Phá vỡ hợp đồng | Bên gọi phụ thuộc tên trường cũ sẽ không đọc được dữ liệu |
-| Đổi đơn vị từ **sản phẩm** sang **thùng** dù vẫn giữ kiểu `integer` | Phá vỡ hợp đồng | Cấu trúc vẫn hợp lệ nhưng ý nghĩa dữ liệu đã thay đổi |
-| Trả `404` khi số lượng bằng `0`, thay vì `200` như đã công bố | Phá vỡ hợp đồng | Bên gọi không thể phân biệt hết hàng với SKU không tồn tại theo quy tắc cũ |
-| Bắt buộc thêm một tham số mới hoặc siết quyền/giới hạn khiến client hợp lệ cũ bị từ chối | Có nguy cơ phá vỡ hợp đồng | Thay đổi điều kiện để gọi thành công |
+| Switch PostgreSQL to another database while keeping semantics, errors, and committed characteristics unchanged | Usually just an implementation change | Callers observe no contract-violating difference |
+| Optimize queries or add caching while still meeting data freshness rules | Usually just an implementation change | Interface and commitments are preserved |
+| Add an optional `stockStatus` field to JSON | Potentially compatible | Usually safe if callers accept unknown fields; clients performing overly strict JSON validation may fail |
+| Rename `availableQuantity` to `quantity` or remove a required field | Breaks the contract | Callers depending on the old field name will fail to read the data |
+| Change the unit from **items** to **cartons** while keeping type `integer` | Breaks the contract | Structure remains valid, but the meaning of the data has changed |
+| Return `404` when quantity is `0`, instead of `200` as published | Breaks the contract | Callers cannot distinguish out-of-stock from nonexistent SKU under the old rules |
+| Require a new parameter or tighten permissions/limits so previously valid clients are rejected | Risks breaking the contract | Changes the conditions required for a successful call |
 
-**Tương thích ngược** (backward compatibility) có nghĩa bên sử dụng hợp đồng trước vẫn giao tiếp đúng với phiên bản mới trong phạm vi hành vi đã công bố. Việc thêm trường không phải lúc nào cũng bảo đảm an toàn: cần xem quy ước client có được phép bỏ qua trường lạ hay không. Tương tự, đổi cách tính dữ liệu có thể phá vỡ nghiệp vụ dù schema và mã HTTP không đổi.
+**Backward compatibility** means consumers using the prior contract still communicate properly with the new version within the scope of published behavior. Adding a field is not always guaranteed safe: you must check whether clients are required to ignore unknown fields. Similarly, changing how data is calculated can break business logic even if the schema and HTTP status codes do not change.
 
-Khi buộc phải thay đổi không tương thích, đội cung cấp có thể đưa ra `/v2`, chạy song song với `/v1` trong thời gian chuyển đổi, thông báo thời hạn ngừng hỗ trợ và cung cấp hướng dẫn di trú. **Phiên bản là công cụ tổ chức thay đổi**, không tự nó bảo đảm tương thích: hai bản có thể dùng URL khác nhau nhưng vẫn thiếu tài liệu hoặc có hành vi không nhất quán.
+When an incompatible change is unavoidable, the provider team can introduce `/v2`, run it in parallel with `/v1` during a transition period, announce a deprecation deadline, and provide migration guidance. **Versioning is a tool for organizing change**, not a guarantee of compatibility in itself: two versions can use different URLs yet still lack documentation or exhibit inconsistent behavior.
 
-## 5. Hợp đồng API còn liên quan đến bảo mật, độ tin cậy và hiệu năng
+## 5. API Contracts Also Involve Security, Reliability, and Performance
 
-Ranh giới API là nơi các hệ thống có mức tin cậy và tốc độ xử lý khác nhau gặp nhau. Do đó, bên thiết kế phải biến các yêu cầu quan trọng thành cam kết rõ ràng.
+The API boundary is where systems with different trust levels and processing speeds meet. Therefore, designers must turn critical requirements into explicit commitments.
 
-**Bảo mật.** Hợp đồng cần nêu cơ chế xác thực, yêu cầu phân quyền cho tài nguyên, những dữ liệu nhạy cảm không được trả ra và phản hồi khi thiếu quyền. `401` thông thường cho biết yêu cầu chưa được xác thực hợp lệ; `403` cho biết đã nhận diện được yêu cầu nhưng không cho phép thao tác. Phần triển khai phải thực sự kiểm tra quyền truy cập ở phía máy chủ, thay vì chỉ ẩn nút bấm trên giao diện người dùng. Không đưa token hay bí mật vào ví dụ log có thể truy cập công khai.
+**Security.** The contract needs to state the authentication mechanism, authorization requirements for resources, sensitive data that must not be returned, and responses when permission is lacking. `401` typically indicates the request is not validly authenticated; `403` indicates the request is identified but the action is not permitted. The implementation must genuinely enforce access checks server-side rather than merely hiding buttons in the UI. Do not put tokens or secrets into publicly accessible log examples.
 
-**Độ tin cậy.** Hợp đồng nên chỉ rõ lỗi nào là tạm thời, có thể thử lại và có thể gây thao tác lặp. `GET` dùng để đọc có đặc tính an toàn/idempotent theo thiết kế HTTP nên thường phù hợp để thử lại khi gặp lỗi truyền thông có kiểm soát. Ngược lại, với thao tác tạo đơn hay giữ hàng bằng `POST`, thử lại một cách mù quáng có thể tạo hai đơn; khi nghiệp vụ cần retry, có thể thiết kế **idempotency key** với phạm vi và thời hạn hiệu lực được công bố. Bên gọi vẫn cần timeout, giới hạn số lần thử và khoảng chờ tăng dần để tránh làm dịch vụ quá tải.
+**Reliability.** The contract should specify which errors are transient, which can be retried, and which could cause duplicate operations. `GET` for reading is safe and idempotent by HTTP design, so it is usually suitable for controlled retries on transport errors. Conversely, for creating an order or reserving stock with `POST`, blind retries can create two orders; when the business flow requires retries, an **idempotency key** can be designed with a published scope and validity window. Callers still need timeouts, retry limits, and increasing backoff intervals to avoid overloading the service.
 
-**Hiệu năng.** Giới hạn kích thước payload, phân trang, quy tắc cache, rate limit và thời gian đáp ứng kỳ vọng đều ảnh hưởng cách client sử dụng API. Một yêu cầu trả hàng triệu dòng mà không có phân trang có thể tạo tải lớn cho cả hai phía. Cần phân biệt **cam kết có ngưỡng đo** (ví dụ SLA đã ký và cách đo cụ thể) với **mục tiêu tối ưu nội bộ**. Không tự coi mọi mục tiêu kỹ thuật là nghĩa vụ công khai.
+**Performance.** Payload size limits, pagination, caching rules, rate limits, and expected response times all affect how clients use the API. A request returning millions of rows without pagination can place heavy load on both sides. Distinguish **measurable commitments** (such as a signed SLA and specific measurement method) from **internal optimization targets**. Do not treat every engineering target as a public obligation.
 
-**Quan sát và hỗ trợ sự cố.** Mã lỗi có cấu trúc, `requestId` và quy định về logging giúp truy vết tương tác xuyên hệ thống. ID yêu cầu hữu ích cho hỗ trợ, nhưng không nên vô tình tiết lộ khóa nội bộ, thông tin xác thực hoặc dữ liệu nhạy cảm qua thông báo lỗi.
+**Observability and incident support.** Structured error codes, `requestId`, and logging conventions help trace interactions across systems. A request ID is useful for support, but error messages must not inadvertently leak internal keys, credentials, or sensitive data.
 
-Những nội dung này không có nghĩa mọi API đều cần một tài liệu vận hành đồ sộ. Mức chi tiết phải tương xứng độ quan trọng của tích hợp, rủi ro dữ liệu, số lượng bên sử dụng và chi phí khi có lỗi.
+These points do not mean every API requires a massive operations manual. The level of detail must be proportional to the criticality of the integration, data risk, number of consumers, and cost of failure.
 
-## 6. Thiết kế theo hợp đồng và kiểm tra tính đúng đắn
+## 6. Designing by Contract and Verifying Correctness
 
-Một quy trình thực tế là:
+A practical process is:
 
-1. **Xác định bên sử dụng và mục đích nghiệp vụ.** Chẳng hạn, màn hình xem tồn kho khác với thao tác xác nhận đơn hàng: bên thứ nhất chấp nhận dữ liệu gần đúng trong thời gian ngắn, bên thứ hai có thể cần đảm bảo giữ hàng để tránh bán vượt tồn.
-2. **Định nghĩa giao diện và ngữ nghĩa.** Chọn phương thức, đường dẫn, tham số, schema, đơn vị đo, quy tắc xử lý `null`/thiếu trường, trạng thái thành công và lỗi. Viết ví dụ cho cả tình huống bình thường lẫn trường hợp biên.
-3. **Thống nhất các điều kiện giao tiếp.** Ghi rõ xác thực, phân quyền, retry, giới hạn, độ mới dữ liệu, chính sách phiên bản và kỳ vọng vận hành cần thiết cho bên tích hợp.
-4. **Ghi thành tài liệu có thể đối chiếu.** Kết hợp OpenAPI/schema với diễn giải nghiệp vụ và ví dụ; mời bên sử dụng đánh giá trước khi xây dựng để phát hiện khác biệt trong cách hiểu.
-5. **Triển khai và kiểm thử theo hợp đồng.** Kiểm tra schema request/response, mã lỗi, điều kiện biên, phân quyền và hành vi nghiệp vụ. Khi đổi mã nguồn hoặc hạ tầng, chạy lại các kiểm thử này; nếu cần thay hợp đồng thì áp dụng kế hoạch phiên bản và di trú.
+1. **Identify consumers and business intent.** For example, an inventory display screen differs from an order confirmation action: the former accepts briefly approximate data, while the latter may need a stock reservation guarantee to avoid overselling.
+2. **Define the interface and semantics.** Choose methods, paths, parameters, schemas, units of measure, rules for handling `null`/missing fields, and success/error states. Write examples for both normal scenarios and edge cases.
+3. **Agree on communication conditions.** Document authentication, authorization, retries, limits, data freshness, versioning policy, and operational expectations needed by integrators.
+4. **Record verifiable documentation.** Combine OpenAPI/schemas with business explanations and examples; invite consumers to review before building to surface misunderstandings.
+5. **Implement and test against the contract.** Verify request/response schemas, error codes, boundary conditions, authorization, and business behavior. When changing source code or infrastructure, re-run these tests; if the contract must change, apply a versioning and migration plan.
 
-Ví dụ, kiểm thử schema xác nhận `availableQuantity` không âm; kiểm thử hợp đồng nghiệp vụ xác nhận SKU còn `0` vẫn trả `200`; kiểm thử quyền xác nhận một khách hàng không đọc được tồn kho của kho không được phép. Ba kiểm thử bảo vệ ba kỳ vọng khác nhau, không nên thay thế lẫn nhau.
+For instance, a schema test verifies `availableQuantity` is non-negative; a business contract test verifies a SKU with `0` still returns `200`; an authorization test verifies a customer cannot read inventory from an unauthorized warehouse. Three tests protect three different expectations and should not replace one another.
 
-## 7. Những nhầm lẫn thường gặp
+## 7. Common Misconceptions
 
-| Nhầm lẫn | Cách hiểu chính xác hơn |
+| Misconception | More Accurate Understanding |
 | --- | --- |
-| “Có URL và JSON là đã có hợp đồng đầy đủ.” | Cần thêm ý nghĩa dữ liệu, điều kiện hợp lệ, lỗi, bảo mật và hành vi quan trọng. |
-| “API chính là REST/HTTP.” | REST/HTTP là một cách thiết kế Web API; API còn tồn tại trong thư viện, RPC, sự kiện và các hình thức khác. |
-| “Sửa nội bộ thì chắc chắn không ảnh hưởng client.” | Chỉ an toàn khi vẫn giữ đúng hành vi quan sát được và cam kết vận hành. |
-| “Schema không đổi thì tương thích ngược.” | Ngữ nghĩa dữ liệu, quyền và cách xử lý lỗi cũng là thành phần của hợp đồng. |
-| “OpenAPI tự động đảm bảo API hoạt động đúng.” | Đặc tả có ích cho công cụ và kiểm thử cấu trúc; cần kiểm thử thực tế, đặc biệt về nghiệp vụ và quyền. |
-| “Mọi lỗi đều thử lại được.” | Chỉ thử lại khi an toàn và phù hợp ngữ nghĩa thao tác; cần kiểm soát timeout, số lần thử và tình huống lặp. |
+| "Having a URL and JSON is a complete contract." | Data meaning, validity conditions, errors, security, and key behavior are also needed. |
+| "An API is REST/HTTP." | REST/HTTP is one style for designing Web APIs; APIs also exist in libraries, RPC, events, and other forms. |
+| "Internal edits definitely will not affect clients." | Safe only when observable behavior and operational commitments are preserved. |
+| "An unchanged schema means backward compatibility." | Data semantics, permissions, and error handling are also parts of the contract. |
+| "OpenAPI automatically guarantees the API works properly." | Specifications help with tooling and structural validation; actual tests are still needed, especially for business rules and authorization. |
+| "Every error can be retried." | Retry only when safe and appropriate for the operation's semantics; control timeouts, retry counts, and duplicate scenarios. |
 
-Khi thiết kế một tích hợp mới, hãy bắt đầu bằng câu hỏi: **bên gọi cần có khả năng dựa vào những điều gì, kể cả khi cách triển khai phía cung cấp thay đổi?** Câu trả lời tạo nên hợp đồng. Giao diện là nơi những cam kết đó được sử dụng; phần triển khai là nơi bên cung cấp thực hiện chúng.
+When designing a new integration, start with the question: **what does the caller need to be able to rely on, even when the provider's implementation changes?** The answer forms the contract. The interface is where those commitments are used; the implementation is where the provider fulfills them.

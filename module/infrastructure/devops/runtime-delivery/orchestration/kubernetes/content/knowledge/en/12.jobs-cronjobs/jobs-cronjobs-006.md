@@ -1,115 +1,115 @@
-# Xóa Job hoàn tất bằng TTL và quản lý dữ liệu đầu ra
+# Cleaning Up Finished Jobs with TTL and Managing Output Data
 
-Giả sử ứng dụng thương mại điện tử chạy một **Job** mỗi đêm để xuất báo cáo đơn hàng. Job chạy thành công, ghi ra vài dòng log và tạo file báo cáo. Sau nhiều tháng, hàng nghìn Job và Pod đã hoàn tất vẫn xuất hiện trong Kubernetes API; đội vận hành muốn tự động dọn chúng. Một kỹ sư thêm `ttlSecondsAfterFinished: 3600` vào manifest, nhưng hôm sau phát hiện không còn lấy được log và file báo cáo qua Pod cũ. TTL đã hoạt động đúng hay hệ thống đánh mất dữ liệu?
+Suppose an e-commerce application runs a nightly **Job** to export order reports. The Job succeeds, prints a few log lines, and generates a report file. After several months, thousands of completed Jobs and Pods still linger in the Kubernetes API; the operations team wants to clean them up automatically. An engineer adds `ttlSecondsAfterFinished: 3600` to the manifest, only to discover the next day that logs and the report file can no longer be retrieved from the old Pod. Did TTL work properly, or did the system lose data?
 
-**TTL của Job là chính sách dọn tài nguyên Kubernetes sau khi Job kết thúc, không phải chính sách lưu giữ dữ liệu đầu ra.** Một thiết kế đúng phải phân biệt **tài nguyên thực thi** (Job, Pod), **log vận hành**, **kết quả nghiệp vụ** và **bằng chứng hoàn thành**. Những thứ này cần vòng đời khác nhau.
+**Job TTL is a Kubernetes resource cleanup policy after a Job finishes, not an output data retention policy.** A sound design separates **execution resources** (Jobs, Pods), **operational logs**, **business outputs**, and **completion evidence**. Each requires its own lifecycle.
 
-Bài học thuộc chương **Job và CronJob**, tiếp nối kiến thức về Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và giám sát workload. Trọng tâm là vận hành tác vụ hữu hạn theo **trạng thái mong muốn**, đồng thời dọn tài nguyên có kiểm soát mà không vô tình xóa kết quả cần lưu hoặc làm mất khả năng chẩn đoán.
+This lesson belongs to the **Jobs and CronJobs** chapter, building on Pods, Deployments, Services, networking, storage, scheduling, RBAC, and workload monitoring. The focus is operating finite workloads toward **desired state**, cleaning up resources safely without accidentally deleting needed outputs or losing diagnostic visibility.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích cách `spec.ttlSecondsAfterFinished` hoạt động với Job **Complete** và **Failed**.
-- Xác định tài nguyên nào được dọn khi Job bị xóa và vì sao log trên Pod không phải kho lưu trữ dài hạn.
-- Phân biệt TTL Job với `successfulJobsHistoryLimit` và `failedJobsHistoryLimit` của CronJob.
-- Thiết kế cách lưu file, báo cáo, kết quả giao dịch và audit trail độc lập với vòng đời Pod/Job.
-- Thực hành triển khai Job có TTL, lấy log trước khi xóa, quan sát Job/Pod biến mất và xử lý các trường hợp chưa bị xóa.
-- Đánh giá tác động của retry, chạy lặp, lỗi giữa chừng, RBAC, PVC và chính sách bảo mật đối với dữ liệu đầu ra.
+- Explain how `spec.ttlSecondsAfterFinished` behaves for **Complete** and **Failed** Jobs.
+- Identify which resources are deleted when a Job is removed and why Pod logs are not long-term storage.
+- Distinguish Job TTL from CronJob `successfulJobsHistoryLimit` and `failedJobsHistoryLimit`.
+- Design storage for files, reports, transaction outcomes, and audit trails independent of the Pod/Job lifecycle.
+- Deploy a Job with TTL, capture logs before cleanup, observe Job/Pod disappearance, and troubleshoot cases where Jobs are not deleted.
+- Assess the impact of retries, repeated runs, mid-flight failures, RBAC, PVCs, and security policies on output data.
 
-## 1. Job, Pod và đầu ra của một tác vụ là ba khái niệm khác nhau
+## 1. Jobs, Pods, and Task Outputs Are Three Distinct Concepts
 
-Một **Job** diễn tả công việc hữu hạn cần chạy đến khi đủ số lần hoàn thành thành công, thường là một tác vụ batch như xuất báo cáo, đồng bộ dữ liệu hoặc migration. Job controller tạo và giám sát các Pod thực thi. Khi tác vụ kết thúc, trạng thái Job được cập nhật; Kubernetes không mặc định xóa mọi Job đã hoàn thành ngay lập tức.
+A **Job** expresses finite work that runs until enough successful completions are achieved, typically a batch task like exporting reports, syncing data, or running migrations. The Job controller creates and monitors execution Pods. When the work finishes, Job status updates; Kubernetes does not automatically delete every finished Job immediately by default.
 
-Một **CronJob** lại diễn tả lịch tạo Job. Ví dụ lịch `0 2 * * *` tạo một Job vào thời điểm phù hợp mỗi ngày theo múi giờ được cấu hình. CronJob không trực tiếp chạy container; nó tạo **Job**, rồi Job tạo **Pod**.
+A **CronJob**, by contrast, defines a schedule for creating Jobs. For example, schedule `0 2 * * *` spawns a Job each day at the appropriate time in the configured timezone. A CronJob does not run containers directly; it creates a **Job**, which in turn creates **Pods**.
 
 ~~~mermaid
 flowchart TD
-    CR["CronJob<br/>Lịch chạy"] -->|Đến lịch| J["Job<br/>Công việc hữu hạn"]
-    J --> P["Pod thực thi<br/>Container chạy chương trình"]
-    P --> L["stdout/stderr<br/>Log của container"]
-    P --> F["File tạm trên filesystem Pod"]
-    P --> E["Kết quả bền vững<br/>PVC, object storage, database..."]
+    CR["CronJob<br/>Schedule"] -->|Schedule due| J["Job<br/>Finite workload"]
+    J --> P["Execution Pod<br/>Container running program"]
+    P --> L["stdout/stderr<br/>Container logs"]
+    P --> F["Temporary files on Pod filesystem"]
+    P --> E["Durable outputs<br/>PVC, object storage, database..."]
     J --> T["TTL-after-finished controller"]
-    T -->|Hết TTL| X["Xóa Job và dọn Pod phụ thuộc"]
-    X -.->|"Không phải cơ chế lưu đầu ra"| E
+    T -->|TTL expired| X["Delete Job and clean up owned Pods"]
+    X -.->|"Not an output retention mechanism"| E
 ~~~
 
-Trong sơ đồ, đường từ Pod tới kho kết quả bền vững **chỉ tồn tại nếu chương trình thực sự ghi dữ liệu ra đó**. Kubernetes không tự sao chép file trong container lên object storage hoặc PVC.
+In this diagram, the path from the Pod to durable storage **only exists if the program actually writes data there**. Kubernetes does not automatically copy container files to object storage or PVCs.
 
-### 1.1. Một tác vụ thành công có thể để lại những gì?
+### 1.1. What Can a Successful Task Leave Behind?
 
-| Loại | Ví dụ | Nơi dữ liệu thường tồn tại | Cần bảo vệ bằng cách nào? |
+| Category | Example | Where Data Typically Lives | How Should It Be Protected? |
 | --- | --- | --- | --- |
-| **Trạng thái điều khiển** | Job `Complete`, số lần thành công/thất bại, Pod ownerReferences | Kubernetes API/etcd | Theo dõi metrics, event và audit nếu cần giữ lâu |
-| **Log thực thi** | Dòng stdout/stderr, stack trace, thời gian xử lý | Hệ thống log trên node và/hoặc nền tảng log tập trung | Thu thập log tập trung, retention có kiểm soát |
-| **File tạm** | `/tmp/report.csv`, `emptyDir`, scratch data | Filesystem container hoặc volume tạm của Pod | Không coi là dữ liệu bền vững; xuất file trước khi Pod biến mất |
-| **Kết quả nghiệp vụ** | Báo cáo CSV, dữ liệu đã đồng bộ, bản ghi import | Object storage, database, PVC khi phù hợp | Commit/validate, lưu giữ, sao lưu, phân quyền, kiểm thử restore |
-| **Bằng chứng/audit** | Job ID, loại dữ liệu, phiên bản, checksum, thời điểm hoàn thành | Database quản trị hoặc hệ thống audit riêng | Metadata có cấu trúc, truy vết, chống sửa đổi theo nhu cầu |
+| **Control state** | Job `Complete`, success/failure counts, Pod `ownerReferences` | Kubernetes API/etcd | Monitor metrics, events, and audit if long retention is required |
+| **Execution logs** | `stdout`/`stderr` lines, stack traces, runtime duration | Node logging system and/or centralized logging platform | Centralized log collection with controlled retention |
+| **Temporary files** | `/tmp/report.csv`, `emptyDir`, scratch data | Container filesystem or ephemeral Pod volume | Never treat as durable data; export before the Pod vanishes |
+| **Business output** | CSV reports, synced data, imported records | Object storage, database, PVC where appropriate | Commit/validate, persist, back up, enforce permissions, test restores |
+| **Evidence / audit** | Job ID, data type, version, checksum, completion timestamp | Governance database or dedicated audit store | Structured metadata, traceability, tamper resistance per needs |
 
-Một Job `Complete` **chỉ chứng minh các điều kiện hoàn thành mà controller nhận thấy đã được đáp ứng**. Nếu script xử lý dữ liệu lỗi nhưng vẫn thoát với exit code `0`, Kubernetes có thể coi Job thành công dù báo cáo rỗng hoặc upload thiếu. Ngược lại, chương trình có thể upload thành công rồi crash trước khi ghi nhận hoàn tất, khiến lần retry tạo kết quả trùng lặp.
+A `Complete` Job **only proves that the completion criteria observed by the controller were met**. If a data-processing script hits an error yet still exits with `0`, Kubernetes treats the Job as successful even if the report is empty or the upload was incomplete. Conversely, the program might upload successfully and crash before recording completion, causing a retry to create duplicate output.
 
-## 2. Vòng đời Job: Active, Complete, Failed
+## 2. Job Lifecycle: Active, Complete, Failed
 
-Một Job có thể có Pod đang chạy, đã hoàn thành hoặc thất bại. Controller dùng trạng thái Pod, các điều kiện Job và thông số như `completions`, `parallelism`, `backoffLimit`, `activeDeadlineSeconds` để quản lý tiến độ.
+A Job may have Pods that are running, finished, or failed. The controller uses Pod states, Job conditions, and parameters like `completions`, `parallelism`, `backoffLimit`, and `activeDeadlineSeconds` to drive progress.
 
-Ví dụ với một Job thông thường:
+Example for a standard Job:
 
 ~~~text
-Job được tạo
+Job created
     |
     v
 Job Active → Pod Pending/Running
     |
-    +-- Container thoát 0 ------------------> thành công
+    +-- Container exits 0 ------------------> success
     |                                         |
     |                                         v
     |                                    Job Complete
     |
-    +-- Container thoát lỗi → retry nếu còn được phép
+    +-- Container exits non-zero → retry if permitted
                                               |
                                               v
                                          Job Failed
 
-Job có điều kiện kết thúc (Complete hoặc Failed)
+Job reaches terminal condition (Complete or Failed)
     |
-    +-- Không có TTL: thường còn trong API tới khi bị xóa bằng cách khác
+    +-- No TTL: typically stays in API until deleted otherwise
     |
-    +-- Có TTL: bắt đầu tính thời gian tới lúc đủ điều kiện dọn
+    +-- With TTL: begins counting time until eligible for cleanup
 ~~~
 
-### 2.1. Không nhầm Job Failed với Pod Failed
+### 2.1. Do Not Confuse Job Failed with Pod Failed
 
-Một Pod chạy tác vụ có thể thất bại trong khi Job **vẫn đang thử lại**. Lúc đó Job chưa nhất thiết có điều kiện cuối cùng `Failed`. `ttlSecondsAfterFinished` **không đếm từ lần Pod đầu tiên thất bại**; nó liên quan đến thời điểm Job đạt trạng thái kết thúc.
+A Pod running the task may fail while the Job is **still retrying**. At that point, the Job does not yet necessarily hold the terminal `Failed` condition. `ttlSecondsAfterFinished` **does not count from the first Pod failure**; it relates to when the Job reaches its terminal state.
 
-Một số trường cần biết:
+Key fields to know:
 
-| Trường | Phạm vi | Ý nghĩa |
+| Field | Scope | Meaning |
 | --- | --- | --- |
-| `spec.completions` | Job | Số lần hoàn thành thành công mong muốn trong mô hình Job tương ứng |
-| `spec.parallelism` | Job | Số Pod tối đa Job cố gắng chạy song song trong điều kiện thông thường |
-| `spec.backoffLimit` | Job | Giới hạn thử lại trước khi Job bị coi là thất bại theo quy tắc controller |
-| `spec.activeDeadlineSeconds` | Job | Giới hạn thời gian Job được hoạt động; khác với thời gian lưu giữ sau khi kết thúc |
-| `spec.ttlSecondsAfterFinished` | Job | Số giây lưu Job **sau khi có điều kiện kết thúc** trước khi đủ điều kiện dọn |
-| `status.conditions` | Job status | Các điều kiện như `Complete`, `Failed` cùng thời điểm/thông điệp |
+| `spec.completions` | Job | Desired number of successful completions in the corresponding Job mode |
+| `spec.parallelism` | Job | Maximum Pods the Job tries to run concurrently under normal conditions |
+| `spec.backoffLimit` | Job | Retry limit before the Job is considered failed per controller rules |
+| `spec.activeDeadlineSeconds` | Job | Active runtime limit for the Job; distinct from post-finish retention |
+| `spec.ttlSecondsAfterFinished` | Job | Seconds to keep the Job **after reaching a terminal condition** before becoming eligible for cleanup |
+| `status.conditions` | Job status | Conditions such as `Complete`, `Failed` with timestamps/messages |
 
-Đặc biệt, `activeDeadlineSeconds: 300` và `ttlSecondsAfterFinished: 3600` có **đồng hồ khác nhau**. Trường thứ nhất giới hạn thời gian làm việc; trường thứ hai mới quy định thời điểm Job đã kết thúc đủ điều kiện dọn.
+Notably, `activeDeadlineSeconds: 300` and `ttlSecondsAfterFinished: 3600` run on **different clocks**. The first limits active work duration; the second governs when a finished Job becomes eligible for deletion.
 
-### 2.2. Hoàn thành không đồng nghĩa dữ liệu đã an toàn
+### 2.2. Completion Does Not Mean Data Is Safe
 
-Điều kiện `Complete` thường xuất hiện sau khi controller xác định số Pod thành công cần thiết đã đạt yêu cầu. Kubernetes không kiểm tra:
+The `Complete` condition normally appears once the controller confirms the required number of successful Pods has been reached. Kubernetes does not verify:
 
-- Báo cáo có đủ dòng và đúng checksum không.
-- File đã được tải tới kho lưu trữ ngoài cluster chưa.
-- Giao dịch business đã commit và có thể truy vấn lại chưa.
-- Dữ liệu được mã hóa, có backup hay tuân thủ thời hạn retention chưa.
-- Bên nhận đã đọc/ký xác nhận báo cáo chưa.
+- Whether the report has all expected rows and a valid checksum.
+- Whether the file reached external storage outside the cluster.
+- Whether the business transaction committed and can be queried.
+- Whether data is encrypted, backed up, or meets retention rules.
+- Whether downstream consumers read/acknowledged the report.
 
-Những kiểm tra này phải nằm trong logic ứng dụng, quy trình xuất bản kết quả và giám sát. **Không dựa vào số `Succeeded=1` của Job làm bằng chứng duy nhất cho thành công nghiệp vụ.**
+These checks must live in application logic, output publishing workflows, and monitoring. **Never use `Succeeded=1` on a Job as the sole proof of business success.**
 
-## 3. TTL-after-finished hoạt động thế nào?
+## 3. How Does TTL-After-Finished Work?
 
-Kubernetes có **TTL-after-finished controller**, theo dõi các Job đã kết thúc và có trường `spec.ttlSecondsAfterFinished`. Trường này là số giây **không âm**, được tính từ thời điểm Job có trạng thái hoàn tất `Complete` hoặc `Failed`.
+Kubernetes includes a **TTL-after-finished controller** that watches finished Jobs carrying `spec.ttlSecondsAfterFinished`. This field is a **non-negative** integer of seconds measured from when the Job reaches `Complete` or `Failed`.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -127,103 +127,103 @@ spec:
           command: ["/bin/sh", "-c", "echo report-finished"]
 ~~~
 
-Với manifest này, sau khi Job đạt trạng thái kết thúc, **khoảng một giờ sau** nó đủ điều kiện bị controller xóa. Việc xóa **không bắt buộc diễn ra đúng đến từng giây** vì controller phải reconcile, API còn chịu tải và có thể có finalizer hoặc sự cố mạng/control plane.
+With this manifest, once the Job reaches a terminal state, **roughly one hour later** it becomes eligible for deletion by the controller. Deletion **is not guaranteed down to the exact second**, as the controller must reconcile, the API experiences load, and finalizers or control-plane/network glitches may occur.
 
-### 3.1. Dòng thời gian một Job thành công
+### 3.1. Timeline of a Successful Job
 
-Giả sử `ttlSecondsAfterFinished: 600`:
+Suppose `ttlSecondsAfterFinished: 600`:
 
 ~~~text
-10:00  Job được tạo
-10:01  Pod bắt đầu chạy
-10:04  Container hoàn tất và Job chuyển Complete
-10:04  Bắt đầu đếm TTL 600 giây
-10:14  Job đủ điều kiện xóa
-10:14+ Controller xử lý xóa Job và garbage collection Pod phụ thuộc
+10:00  Job is created
+10:01  Pod starts running
+10:04  Container finishes and Job transitions to Complete
+10:04  600-second TTL countdown begins
+10:14  Job becomes eligible for deletion
+10:14+ Controller processes Job deletion and garbage-collects owned Pods
 ~~~
 
-Nếu lúc 10:10 bạn hỏi “vì sao Pod Completed vẫn còn?”, câu trả lời là **TTL chưa hết**. Nếu tới 10:14:01 Job vẫn còn, không nên lập tức coi controller lỗi: việc dọn có thể có độ trễ.
+If at 10:10 you ask "why is the Completed Pod still here?", the answer is **TTL has not expired**. If at 10:14:01 the Job is still there, do not immediately assume the controller is broken: cleanup can lag slightly.
 
-**TTL áp dụng cho cả Job `Complete` và `Failed`.** Đây là chi tiết quan trọng: Job thất bại cũng có thể bị dọn nhanh, khiến log và bằng chứng điều tra biến mất nếu không được thu thập trước.
+**TTL applies to both `Complete` and `Failed` Jobs.** This is crucial: failed Jobs can also be cleaned up quickly, causing logs and diagnostic evidence to disappear unless collected beforehand.
 
-### 3.2. Những trường hợp cấu hình thường gặp
+### 3.2. Common Configuration Cases
 
-| Cấu hình | Hành vi |
+| Configuration | Behavior |
 | --- | --- |
-| Không có `ttlSecondsAfterFinished` | TTL controller không tự xóa Job theo chính sách này; Job vẫn có thể bị xóa bởi CronJob history, người dùng hoặc controller khác |
-| `ttlSecondsAfterFinished: 0` | Job đủ điều kiện xóa **ngay sau khi kết thúc**; rất khó kiểm tra log bằng tay |
-| `ttlSecondsAfterFinished: 600` | Job đủ điều kiện dọn sau 10 phút kể từ khi hoàn tất/thất bại |
-| `ttlSecondsAfterFinished: 86400` | Job đủ điều kiện dọn sau 24 giờ |
-| TTL được thêm vào Job **đã kết thúc** | Thời hạn được đánh giá từ thời điểm Job đã kết thúc; nếu đã quá hạn, Job có thể bị dọn rất sớm |
-| TTL được điều chỉnh khi Job đã kết thúc | Có thể thay đổi thời điểm đủ điều kiện xóa, nhưng không thể cứu Job mà controller đã bắt đầu xóa |
+| No `ttlSecondsAfterFinished` | TTL controller does not auto-delete the Job under this policy; CronJob history, users, or other controllers may still delete it |
+| `ttlSecondsAfterFinished: 0` | Job is eligible for deletion **immediately upon finishing**; very hard to inspect logs manually |
+| `ttlSecondsAfterFinished: 600` | Job eligible for cleanup 10 minutes after completion/failure |
+| `ttlSecondsAfterFinished: 86400` | Job eligible for cleanup after 24 hours |
+| TTL added to an **already finished** Job | Deadline is evaluated from when the Job finished; if already past due, the Job may be cleaned up almost immediately |
+| TTL adjusted after Job finished | May shift eligibility time, but cannot rescue a Job the controller already started deleting |
 
-**Không nhầm TTL với hạn dùng một Pod đang chạy.** Một Job có `ttlSecondsAfterFinished: 30` nhưng chạy 2 giờ thì TTL **không buộc Job dừng sau 30 giây**; Job chỉ bắt đầu tính thời gian sau khi kết thúc.
+**Do not confuse TTL with a running Pod's lifetime limit.** A Job with `ttlSecondsAfterFinished: 30` that runs for 2 hours **is not stopped after 30 seconds**; the TTL clock only starts after the Job finishes.
 
-### 3.3. Tại sao phải cẩn thận khi thêm TTL vào Job cũ?
+### 3.3. Why Be Careful Adding TTL to Existing Jobs?
 
-Nếu một Job đã `Complete` từ hôm qua và bạn mới cập nhật `ttlSecondsAfterFinished: 300`, tổng thời gian từ lúc hoàn tất đã vượt 300 giây. Job có thể **đủ điều kiện bị dọn ngay** sau cập nhật, thay vì được giữ thêm năm phút.
+If a Job reached `Complete` yesterday and you now patch `ttlSecondsAfterFinished: 300`, the elapsed time since finishing already exceeds 300 seconds. The Job may **become immediately eligible for deletion** upon update, rather than staying around for another five minutes.
 
-Khi áp chính sách đồng loạt, cần:
+When applying policies in bulk:
 
-1. Kiểm kê các Job hoàn tất/thất bại còn cần phục vụ audit hoặc điều tra.
-2. Thu thập log và kết quả trước.
-3. Xác định retention phù hợp và chủ sở hữu dữ liệu.
-4. Áp TTL có kiểm soát, quan sát garbage collection.
-5. Không dựa vào thay đổi TTL như một cách “khóa lưu trữ” sau khi đã phát lệnh xóa.
+1. Inventory finished/failed Jobs still needed for audits or investigations.
+2. Collect logs and outputs beforehand.
+3. Determine proper retention and data ownership.
+4. Apply TTL deliberately and observe garbage collection.
+5. Never rely on editing TTL as a "storage lock" once deletion has already begun.
 
-## 4. TTL thực sự xóa những gì?
+## 4. What Does TTL Actually Delete?
 
-Khi TTL controller quyết định dọn một Job, nó thực hiện xóa đối tượng **Job**. Các **Pod phụ thuộc** được tạo bởi Job thông thường có ownerReference trỏ tới Job, nên cơ chế Kubernetes garbage collection sẽ dọn chúng theo quá trình xóa phù hợp.
+When the TTL controller decides to clean up a Job, it deletes the **Job** object. **Dependent Pods** created by the Job normally have an `ownerReference` pointing to the Job, so Kubernetes garbage collection cleans them up via the appropriate deletion flow.
 
 ~~~mermaid
 flowchart TD
-    A["Job Complete / Failed"] --> B["Hết ttlSecondsAfterFinished"]
-    B --> C["TTL controller yêu cầu xóa Job"]
-    C --> D["Garbage collector dọn Pod phụ thuộc"]
-    D --> E["Không còn lấy Pod logs qua API như trước"]
-    C -.->|"Không tự xóa theo quan hệ mặc định"| F["Object storage / Database / PVC độc lập"]
-    C -.->|"Không tự lưu"| G["Log tập trung / Báo cáo / Audit"]
+    A["Job Complete / Failed"] --> B["ttlSecondsAfterFinished expires"]
+    B --> C["TTL controller requests Job deletion"]
+    C --> D["Garbage collector cleans up dependent Pods"]
+    D --> E["Pod logs no longer accessible via API as before"]
+    C -.->|"Not deleted by default ownership"| F["Object storage / Database / Standalone PVC"]
+    C -.->|"Not stored automatically"| G["Centralized logs / Reports / Audit"]
 ~~~
 
-### 4.1. Phạm vi dọn mặc định
+### 4.1. Default Cleanup Scope
 
-| Thành phần | Khi xóa Job bằng TTL | Cần lưu ý |
+| Component | When Job Is Deleted by TTL | Notes |
 | --- | --- | --- |
-| Job object | Bị xóa khi controller xử lý, theo quy trình xóa API | Condition/status trong API không còn để truy vấn thông thường |
-| Pod do Job sở hữu | Thông thường được garbage collector xóa theo ownerReferences | Có độ trễ và có thể bị finalizer/quy tắc xóa ảnh hưởng |
-| Log của Pod trong Kubernetes | Không còn truy cập đáng tin cậy qua `kubectl logs` khi Pod bị xóa | Hệ thống log riêng có retention độc lập nếu đã thu thập |
-| File trong writable layer của container | Không phải nơi lưu bền vững sau khi container/Pod bị dọn | Không dùng cho báo cáo cần giữ |
-| `emptyDir` | Dữ liệu gắn với vòng đời Pod và bị mất khi Pod bị loại | Container restart cùng Pod khác với Pod bị xóa |
-| PVC độc lập | **Không bị TTL Job tự xóa chỉ vì từng được Pod mount** | Có thể bị xóa bởi thao tác/policy khác; kiểm tra ownership và reclaim policy |
-| Object storage / database ngoài Pod | Không bị TTL Job tự động xóa | Retention, lifecycle, backup và quyền do hệ thống riêng quản lý |
-| ConfigMap/Secret độc lập | Không mặc định bị dọn theo Job chỉ vì Job đã đọc chúng | Các tài nguyên có ownerReference thực tế có thể bị garbage collection theo chủ sở hữu |
+| Job object | Deleted when processed by controller per API deletion flow | Conditions/status are no longer queryable in the API |
+| Pods owned by the Job | Normally deleted by garbage collector via `ownerReferences` | Subject to delay, finalizers, or propagation rules |
+| Pod logs inside Kubernetes | No longer reliably accessible via `kubectl logs` once Pod is deleted | Dedicated logging systems retain logs independently if already shipped |
+| Files in container writable layer | Not durable storage once container/Pod is cleaned up | Never use for reports that must be kept |
+| `emptyDir` | Data is bound to Pod lifecycle and lost when Pod is removed | Container restart in same Pod differs from Pod deletion |
+| Standalone PVC | **Not automatically deleted by Job TTL merely because a Pod mounted it** | May be deleted by other operations/policies; verify ownership and reclaim policy |
+| External object storage / database | Not automatically deleted by Job TTL | Retention, lifecycle, backups, and access are managed by those systems |
+| Standalone ConfigMap/Secret | Not deleted with the Job merely because the Job read them | Resources carrying actual `ownerReferences` may be garbage-collected with their owner |
 
-**Quan trọng:** đây là mô hình cho các tài nguyên độc lập và Pod do Job sở hữu trong cấu hình bình thường. Nếu ai đó gắn ownerReference từ một tài nguyên khác tới Job hoặc có controller/operator dọn riêng, tài nguyên đó có thể có vòng đời khác. Phải đọc metadata/ownerReferences và policy thực tế, không suy từ việc “Job đã sử dụng tài nguyên” rằng TTL chắc chắn giữ hoặc xóa nó.
+**Important:** this describes standalone resources and Job-owned Pods under normal configuration. If an `ownerReference` was manually attached from another resource to the Job, or a custom controller/operator cleans it up, its lifecycle may differ. Inspect `metadata.ownerReferences` and active policies—never assume "the Job used this resource" means TTL keeps or deletes it.
 
-### 4.2. Dọn Job không phải là dọn dữ liệu nghiệp vụ
+### 4.2. Cleaning Up a Job Is Not Cleaning Up Business Data
 
-Ví dụ Job tạo báo cáo:
+Report-generation Job example:
 
 ~~~text
 Job report-2026-11-29
-  ├── Pod tính toán
+  ├── Computing Pod
   │    ├── stdout: "rows=1425"
   │    └── /tmp/report.csv
-  └── Có thể xuất:
+  └── May export to:
        s3://example-bucket/reports/2026-11-29/report.csv
-       hoặc PVC: /reports/2026-11-29/report.csv
-       hoặc Database: report_exports(id, path, checksum, status)
+       or PVC: /reports/2026-11-29/report.csv
+       or Database: report_exports(id, path, checksum, status)
 ~~~
 
-Các địa chỉ là **ví dụ minh họa**, không phải kho lưu trữ có thật. Nếu chương trình chỉ ghi `/tmp/report.csv` thì khi Pod bị dọn, báo cáo có nguy cơ mất. Nếu chương trình upload file và xác nhận thành công trước khi thoát `0`, TTL có thể dọn Job mà không ảnh hưởng bản báo cáo đã xuất ra ngoài.
+These addresses are **illustrative examples**, not real storage locations. If the program only writes `/tmp/report.csv`, the report risks being lost when the Pod is cleaned up. If the program uploads the file and confirms success before exiting `0`, TTL can delete the Job without affecting the exported report.
 
-Điều ngược lại cũng quan trọng: xóa Job **không tự xóa báo cáo cũ trên object storage**, nên phải có retention/lifecycle riêng nếu muốn tự động dọn kết quả sau một thời gian.
+The converse also holds: deleting the Job **does not clean up old reports in object storage**, so separate retention/lifecycle rules are needed if outputs should expire over time.
 
-## 5. Viết Job có TTL đúng vị trí trong YAML
+## 5. Placing TTL Correctly in Job YAML
 
-Trường TTL thuộc `Job.spec`, **không** nằm ở `Pod.spec` hoặc `Job.spec.template.spec`.
+The TTL field belongs under `Job.spec`, **not** under `Pod.spec` or `Job.spec.template.spec`.
 
-Một Job có thể chạy hoàn chỉnh với image BusyBox:
+A complete runnable Job using BusyBox:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -260,28 +260,28 @@ spec:
               memory: 64Mi
 ~~~
 
-Ý nghĩa:
+Meaning:
 
-- `completions: 1`: cần một lần hoàn thành thành công.
-- `parallelism: 1`: số Pod thực thi song song mục tiêu là một trong trường hợp thông thường, **không phải cơ chế exactly-once tuyệt đối** dưới mọi loại lỗi/phục hồi.
-- `backoffLimit: 2`: giới hạn retry theo cách controller theo dõi.
-- `ttlSecondsAfterFinished: 900`: Job đủ điều kiện bị dọn 15 phút sau khi kết thúc.
-- `restartPolicy: Never`: Pod Job được phép dùng `Never` hoặc `OnFailure`; với `Never`, các lần retry thường tạo Pod mới dễ quan sát hơn.
-- `resources`: yêu cầu và giới hạn tài nguyên giúp scheduler/quản trị tài nguyên; cần điều chỉnh theo tải thật.
+- `completions: 1`: requires one successful completion.
+- `parallelism: 1`: target concurrent Pods is one under normal conditions, **not an absolute exactly-once guarantee** across all failure/recovery modes.
+- `backoffLimit: 2`: retry limit tracked by the controller.
+- `ttlSecondsAfterFinished: 900`: Job becomes eligible for cleanup 15 minutes after finishing.
+- `restartPolicy: Never`: Job Pods allow `Never` or `OnFailure`; `Never` normally creates a new Pod per retry, making observation easier.
+- `resources`: CPU/memory requests and limits help scheduling and resource governance; tune for real workloads.
 
-Kiểm chứng trước khi apply:
+Verify before applying:
 
 ~~~bash
 kubectl config current-context
-kubectl -n TEN_NAMESPACE auth can-i create jobs
-kubectl -n TEN_NAMESPACE apply --dry-run=client -f export-demo.yaml
+kubectl -n YOUR_NAMESPACE auth can-i create jobs
+kubectl -n YOUR_NAMESPACE apply --dry-run=client -f export-demo.yaml
 ~~~
 
-Trong các lệnh trên, `TEN_NAMESPACE` là namespace thử nghiệm thực tế và `export-demo.yaml` là tên file bạn đã lưu. Dry-run client giúp phát hiện một số lỗi định dạng, nhưng không thay thế admission và kiểm tra quyền trên API server.
+In these commands, `YOUR_NAMESPACE` is your actual test namespace and `export-demo.yaml` is the saved filename. Client dry-run catches basic formatting issues, but does not replace API server admission and permission checks.
 
-### 5.1. TTL có phải công cụ ngăn Job chạy quá lâu?
+### 5.1. Is TTL a Tool to Stop Long-Running Jobs?
 
-Không. Để giới hạn thời gian chạy, xem `activeDeadlineSeconds`:
+No. To bound runtime, use `activeDeadlineSeconds`:
 
 ~~~yaml
 spec:
@@ -289,16 +289,16 @@ spec:
   ttlSecondsAfterFinished: 900
 ~~~
 
-Nếu Job hoạt động quá 1200 giây, Job controller có thể kết thúc các Pod còn chạy và đánh dấu Job thất bại theo điều kiện deadline. **Sau đó** TTL 900 giây mới tính cho việc dọn Job đã kết thúc. Lỗi do deadline là tín hiệu vận hành quan trọng; cần lưu log trước khi TTL xóa chứng cứ.
+If the Job runs active beyond 1,200 seconds, the Job controller can terminate running Pods and mark the Job failed under the deadline condition. **Only after that** does the 900-second TTL begin counting toward cleaning up the finished Job. Deadline failures are important operational signals; capture logs before TTL deletes the evidence.
 
-## 6. CronJob: TTL và history limits là hai cơ chế khác nhau
+## 6. CronJob: TTL and History Limits Are Two Separate Mechanisms
 
-CronJob điều khiển **thời điểm tạo Job**, trong khi Job điều khiển công việc cần hoàn thành. Có hai nhóm cấu hình dễ bị nhầm:
+CronJob controls **when Jobs are created**, while Jobs manage work to completion. Two configuration groups are often confused:
 
-1. `CronJob.spec.successfulJobsHistoryLimit` và `failedJobsHistoryLimit`: giới hạn **số lượng Job cũ** theo kết quả được CronJob giữ.
-2. `CronJob.spec.jobTemplate.spec.ttlSecondsAfterFinished`: áp TTL cho **mỗi Job được tạo từ template**.
+1. `CronJob.spec.successfulJobsHistoryLimit` and `failedJobsHistoryLimit`: limit **how many past Jobs** per outcome the CronJob keeps.
+2. `CronJob.spec.jobTemplate.spec.ttlSecondsAfterFinished`: applies TTL to **each Job created from the template**.
 
-Ví dụ CronJob:
+CronJob example:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -328,104 +328,104 @@ spec:
                   echo "example-output-only"
 ~~~
 
-Đây là ví dụ lịch chạy **02:00 UTC mỗi ngày**, không phải 02:00 giờ Việt Nam. `timeZone` được hỗ trợ trên các phiên bản Kubernetes phù hợp; nếu cluster cũ từ chối trường này, cần kiểm tra khả năng hỗ trợ và quy tắc lịch của cluster. Trong thực tế nên chọn múi giờ rõ ràng và kiểm tra tác động của daylight saving time đối với khu vực áp dụng.
+This example schedules **02:00 UTC daily**, not 02:00 Vietnam time. `timeZone` is supported on compatible Kubernetes versions; if an older cluster rejects this field, check cluster support and scheduling conventions. In practice, pick an explicit timezone and check daylight saving time effects for the target region.
 
-### 6.1. Phân biệt trên một bảng
+### 6.1. Comparison Table
 
-| Cơ chế | Đo bằng gì? | Được cấu hình tại đâu? | Ví dụ |
+| Mechanism | Measured By | Configured At | Example |
 | --- | --- | --- | --- |
-| Job TTL | Số giây từ khi Job kết thúc | `Job.spec.ttlSecondsAfterFinished` | Job Complete được 24 giờ thì đủ điều kiện xóa |
-| CronJob success history | Số Job thành công cũ được giữ | `CronJob.spec.successfulJobsHistoryLimit` | Chỉ giữ lịch sử ba Job thành công gần đây theo controller |
-| CronJob failure history | Số Job thất bại cũ được giữ | `CronJob.spec.failedJobsHistoryLimit` | Giữ hai Job thất bại gần đây |
-| `activeDeadlineSeconds` | Giới hạn thời gian thực thi Job | `Job.spec.activeDeadlineSeconds` | Job vượt 20 phút có thể bị kết thúc |
-| `concurrencyPolicy` | Quan hệ giữa các Job do cùng CronJob tạo | `CronJob.spec.concurrencyPolicy` | `Forbid` tránh bắt đầu lịch mới khi Job trước còn chạy |
-| `startingDeadlineSeconds` | Giới hạn chậm trễ cho lần chạy theo lịch | `CronJob.spec.startingDeadlineSeconds` | Bỏ lịch chạy bị lỡ quá hạn cho phép |
+| Job TTL | Seconds since Job finished | `Job.spec.ttlSecondsAfterFinished` | Complete Job becomes eligible for deletion after 24 hours |
+| CronJob success history | Count of old successful Jobs kept | `CronJob.spec.successfulJobsHistoryLimit` | Retain history of three recent successful Jobs per controller |
+| CronJob failure history | Count of old failed Jobs kept | `CronJob.spec.failedJobsHistoryLimit` | Retain two recent failed Jobs |
+| `activeDeadlineSeconds` | Job execution duration limit | `Job.spec.activeDeadlineSeconds` | Job exceeding 20 minutes may be terminated |
+| `concurrencyPolicy` | Relationship across Jobs from the same CronJob | `CronJob.spec.concurrencyPolicy` | `Forbid` avoids starting a new tick while prior Job still runs |
+| `startingDeadlineSeconds` | Lateness limit for scheduled runs | `CronJob.spec.startingDeadlineSeconds` | Skip a schedule missed past the allowed window |
 
-**History limit tính theo số lượng, TTL tính theo thời gian.** Khi cấu hình cả hai, Job có thể bị xóa bởi cơ chế nào đến trước. Ví dụ, Job đã hoàn tất 30 phút nhưng có nhiều lượt CronJob mới, history controller có thể xóa nó trước TTL 24 giờ.
+**History limits count quantity; TTL measures elapsed time.** When both are configured, whichever triggers first can delete the Job. For instance, a Job that finished 30 minutes ago may be purged by the history controller before its 24-hour TTL expires if many newer CronJob runs occur.
 
-### 6.2. Mặc định của history limits
+### 6.2. History Limit Defaults
 
-Trong cấu hình CronJob Kubernetes thông thường, nếu không đặt:
+In typical Kubernetes CronJob configurations, if omitted:
 
-- `successfulJobsHistoryLimit` mặc định là **3**.
-- `failedJobsHistoryLimit` mặc định là **1**.
+- `successfulJobsHistoryLimit` defaults to **3**.
+- `failedJobsHistoryLimit` defaults to **1**.
 
-Đặt giá trị `0` cho phép CronJob dọn các Job thuộc nhóm lịch sử tương ứng thay vì giữ bản đã hoàn tất. Đây không phải cơ chế “lưu log dài hạn”; lịch sử Jobs bị dọn đồng nghĩa khó đọc Pod/log cũ qua Kubernetes.
+Setting `0` tells the CronJob to clean up Jobs of that outcome category instead of keeping finished copies. This is not "long-term log storage"; deleting historical Jobs makes reading old Pods/logs through Kubernetes difficult.
 
-**CronJob history limits không phải cam kết chính xác rằng mọi thời điểm luôn có đúng N Job**: controller hoạt động bất đồng bộ, có Job đang chạy, có quyền/Finalizer và có sự kiện điều khiển khác. Nó cũng không thay thế lưu trữ kết quả nghiệp vụ.
+**CronJob history limits do not guarantee strictly N Jobs exist at every instant**: the controller acts asynchronously, active Jobs may exist, and permissions/finalizers or other control events apply. Nor do they replace business output storage.
 
-### 6.3. Forbid không bảo đảm tác vụ chỉ chạy đúng một lần
+### 6.3. `Forbid` Does Not Guarantee Single Execution
 
-`concurrencyPolicy: Forbid` yêu cầu CronJob không tạo lịch chạy mới nếu còn Job trước thuộc CronJob đang hoạt động. Nhưng các tình huống lịch bị bỏ lỡ, controller chạy lại, kết nối lỗi, người vận hành tự tạo Job hoặc Job retry có thể khiến bài toán idempotency vẫn còn.
+`concurrencyPolicy: Forbid` instructs CronJob not to create a new scheduled run while a previous Job belonging to that CronJob is still active. Yet missed schedules, controller restarts, connection faults, operator-created manual Jobs, or Job retries mean idempotency challenges still remain.
 
-Một CronJob có thể tạo Job nhiều hơn hoặc ít hơn so với lịch kỳ vọng trong các điều kiện đặc biệt. Thiết kế ứng dụng phải chịu được **chạy trễ, chạy lại hoặc trùng công việc**. Với tác vụ thanh toán/ghi dữ liệu, không dùng `Forbid` như sự đảm bảo exactly-once ở cấp nghiệp vụ.
+A CronJob can spawn more or fewer Jobs than expected under edge conditions. Applications must handle **late runs, retries, or duplicate runs**. For payments or database writes, never rely on `Forbid` as a business-level exactly-once guarantee.
 
-## 7. Log của Job: quan sát ngắn hạn khác lưu trữ dài hạn
+## 7. Job Logs: Short-Term Observation vs. Long-Term Storage
 
-Các dòng `stdout`/`stderr` của container là đầu ra vận hành tiện để xem bằng `kubectl logs` khi Pod còn tồn tại và kubelet/runtime vẫn giữ log.
+Container `stdout`/`stderr` streams are convenient operational output readable via `kubectl logs` while the Pod exists and kubelet/runtime retain the logs.
 
-Ví dụ:
-
-~~~bash
-kubectl -n TEN_NAMESPACE get jobs
-kubectl -n TEN_NAMESPACE get pods -l job-name=export-demo
-kubectl -n TEN_NAMESPACE logs job/export-demo
-kubectl -n TEN_NAMESPACE describe job export-demo
-~~~
-
-Ở một Job chạy nhiều Pod do `parallelism`, `completions` hoặc retry, `kubectl logs job/TEN_JOB` có thể không đại diện cho log của **mọi Pod**. Phải xác định Pod cụ thể và thu thập log tương ứng:
+Example:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get pods --show-labels
-kubectl -n TEN_NAMESPACE logs POD_NAME -c CONTAINER_NAME
+kubectl -n YOUR_NAMESPACE get jobs
+kubectl -n YOUR_NAMESPACE get pods -l job-name=export-demo
+kubectl -n YOUR_NAMESPACE logs job/export-demo
+kubectl -n YOUR_NAMESPACE describe job export-demo
 ~~~
 
-Các selector/label từ Job có thể thay đổi theo phiên bản và cách controller tạo Pod; nên kiểm tra `kubectl describe job`/`get pods --show-labels` thay vì giả định mọi cluster chỉ dùng nhãn `job-name`.
-
-### 7.1. Vì sao không dựa vào kubectl logs cho audit?
-
-`kubectl logs` thường truy cập log container thông qua kubelet/runtime và Kubernetes API. Khả năng đọc phụ thuộc **Pod còn tồn tại**, quyền truy cập và chính sách lưu log của node/runtime. Pod bị xóa, node thay thế, log bị rotate hoặc cluster được rebuild có thể khiến dữ liệu không còn truy cập được.
-
-Nếu yêu cầu giữ log 30 ngày/90 ngày hoặc truy vết lỗi production:
-
-- Thu thập `stdout`/`stderr` qua agent hoặc nền tảng logging tập trung khi Pod đang chạy.
-- Gắn nhãn/metadata như namespace, Job name, Pod UID, execution ID, version và thời điểm.
-- Quy định retention, kiểm soát truy cập, mã hóa và cơ chế tìm kiếm.
-- Dùng metric/alert về số Job Complete/Failed và thời gian thực thi để không phải “đào lại” một Job đã bị xóa.
-
-TTL dọn đối tượng Kubernetes không tự xóa log đã gửi sang hệ thống log tập trung, nhưng log retention của hệ thống đó phải được thiết kế riêng.
-
-### 7.2. Thu log thủ công trước khi TTL hết
-
-Trong môi trường thử nghiệm hoặc khi được cho phép xuất log:
+In Jobs spawning multiple Pods via `parallelism`, `completions`, or retries, `kubectl logs job/JOB_NAME` may not cover logs from **every Pod**. Identify specific Pods and fetch each Pod's logs:
 
 ~~~bash
-# Bash/POSIX shell: lưu log vào file trên máy gọi kubectl
-kubectl -n TEN_NAMESPACE logs job/export-demo > export-demo.log
+kubectl -n YOUR_NAMESPACE get pods --show-labels
+kubectl -n YOUR_NAMESPACE logs POD_NAME -c CONTAINER_NAME
 ~~~
 
-Lệnh redirect `>` ghi file **trên máy chạy terminal**, không lưu vào PVC trong cluster. File log có thể chứa dữ liệu nhạy cảm; cần kiểm tra phân quyền và không commit vào repository.
+Job-applied selectors/labels can vary across versions and controller mechanics; check `kubectl describe job`/`get pods --show-labels` instead of assuming every cluster relies solely on `job-name`.
 
-Nếu Job có nhiều Pod, cần trích log từng Pod hoặc dùng hệ thống log tập trung để không bỏ sót những Pod retry. Đối với CronJob, nên gắn execution ID/ngày dữ liệu và kết quả vào từng dòng để phân biệt các lần chạy.
+### 7.1. Why Not Rely on `kubectl logs` for Auditing?
 
-## 8. Lưu dữ liệu đầu ra ở đâu sau khi Job bị dọn?
+`kubectl logs` accesses container logs through kubelet/runtime and the Kubernetes API. Availability depends on the **Pod still existing**, access permissions, and node/runtime log retention. Pod deletion, node replacement, log rotation, or cluster rebuilds can make logs unreachable.
 
-Lựa chọn phụ thuộc **dung lượng, độ bền, số người đọc, bảo mật và khả năng truy xuất**.
+If 30-day/90-day log retention or production incident forensics are required:
 
-| Đích | Khi phù hợp | Ưu điểm | Giới hạn/rủi ro |
+- Collect `stdout`/`stderr` via an agent or centralized logging platform while Pods are running.
+- Attach metadata such as namespace, Job name, Pod UID, execution ID, version, and timestamps.
+- Define retention, access controls, encryption, and searchability.
+- Use metrics/alerts for Job Complete/Failed counts and runtimes so you do not have to "dig up" an already-deleted Job.
+
+TTL deleting Kubernetes objects does not delete logs already shipped to a centralized logging platform, though that platform's own retention must be configured separately.
+
+### 7.2. Exporting Logs Manually Before TTL Expires
+
+In test environments or when permitted to export logs:
+
+~~~bash
+# Bash/POSIX shell: save logs to a file on the machine running kubectl
+kubectl -n YOUR_NAMESPACE logs job/export-demo > export-demo.log
+~~~
+
+The `>` redirect writes a file **on your terminal machine**, not inside a cluster PVC. Log files may contain sensitive data; enforce file permissions and never commit them to a repository.
+
+If a Job has multiple Pods, extract logs from each Pod or use centralized logging so retry Pods are not missed. For CronJobs, print execution ID/data date and status on log lines to distinguish runs.
+
+## 8. Where Should Output Data Live After the Job Is Cleaned Up?
+
+The choice depends on **size, durability, number of readers, security, and queryability**.
+
+| Destination | When Suitable | Pros | Limitations / Risks |
 | --- | --- | --- | --- |
-| `stdout/stderr` | Thông tin debug, đếm số bản ghi, lỗi thực thi | Dễ tích hợp logging | Không nên chứa file lớn/bí mật; cần log collector và retention |
-| Writable layer / `emptyDir` | File tạm, staging dữ liệu, cache | Nhanh, không cần provision storage riêng | Dữ liệu mất khi Pod bị loại; không bảo đảm tồn tại sau TTL |
-| **PVC/PV** | File cần giữ và truy cập lại trong cùng cluster hoặc hệ thống storage hỗ trợ | Tách vòng đời dữ liệu khỏi Pod nếu quản trị đúng | Access mode, attach/node topology, backup, chi phí, reclaim policy |
-| **Object storage** | Báo cáo, ảnh, artifact, archive, file lớn | Thường có lifecycle/versioning, URL/key, tích hợp lưu trữ | Phải xác thực upload, quản lý quyền và tính nhất quán nghiệp vụ |
-| **Database** | Kết quả có cấu trúc, trạng thái giao dịch, checkpoint, execution metadata | Query và transaction phù hợp | Phải thiết kế schema, khóa idempotency, retention và backup |
-| **Message queue/stream** | Bàn giao sự kiện cho hệ thống khác | Tách người xử lý khỏi nơi nhận, retry | Ack, ordering, duplicate và TTL của broker cần xử lý riêng |
+| `stdout/stderr` | Debug info, record counts, execution errors | Easy logging integration | Avoid large files/secrets; requires log collector and retention |
+| Writable layer / `emptyDir` | Scratch files, data staging, cache | Fast, no storage provisioning needed | Lost on Pod removal; not durable past TTL |
+| **PVC/PV** | Files needing retention and re-access within the cluster or supported storage | Decouples data lifespan from Pods if managed properly | Access modes, node attach/topology, backups, cost, reclaim policy |
+| **Object storage** | Reports, images, artifacts, archives, large files | Lifecycle/versioning, URLs/keys, scalable storage | Must verify uploads, manage permissions, ensure business consistency |
+| **Database** | Structured results, transaction state, checkpoints, execution metadata | Querying and transactions | Requires schema design, idempotency keys, retention, backups |
+| **Message queue/stream** | Handing off events to downstream systems | Decouples producers and consumers, retries | Acks, ordering, duplicates, broker TTL must be handled explicitly |
 
-**Quy tắc chọn:** file tạm có thể đặt trong `emptyDir`; dữ liệu cần sống lâu hơn Pod phải được xuất ra một hệ thống có vòng đời độc lập. Sau đó phải kiểm chứng lưu trữ, độ toàn vẹn và khả năng đọc lại.
+**Rule of thumb:** scratch files belong in `emptyDir`; data that must outlive the Pod must be exported to a system with an independent lifecycle. Always verify storage, integrity, and readability afterwards.
 
-### 8.1. Dùng PVC: cùng namespace và có quyền phù hợp
+### 8.1. Using a PVC: Same Namespace and Proper Permissions
 
-Một Job có thể mount PVC đã tồn tại:
+A Job can mount an existing PVC:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -456,72 +456,72 @@ spec:
             claimName: report-data
 ~~~
 
-Đây là ví dụ **Job đầy đủ về cấu trúc**, nhưng đòi hỏi PVC `report-data` đã có trong **cùng namespace** và được bind/mount thành công. PVC không tự được tạo chỉ vì `claimName` xuất hiện. Với một Job khác mount cùng PVC sau khi Job đầu bị xóa, file có thể còn nếu backend/PVC vẫn tồn tại và access mode/topology hỗ trợ.
+This is a **structurally complete Job example**, yet requires PVC `report-data` to already exist in **the same namespace** and bind/mount cleanly. A PVC is not automatically created just because `claimName` appears. When another Job mounts the same PVC after the first Job is deleted, the file remains if the backend/PVC still exists and access modes/topology permit.
 
-Đặc biệt:
+Specifically:
 
-- `ReadWriteOnce` không phải khóa file; nhiều tiến trình cùng ghi có thể va chạm nếu cùng mount hợp lệ.
-- PVC `Bound` không chứng minh backend có backup hoặc chịu lỗi mất zone.
-- Không giả định xóa Job có thể dọn PVC; cũng không giả định xóa PVC là vô hại. Reclaim policy `Delete` có thể kéo theo xóa volume.
-- Nếu nhiều Job dùng chung đường dẫn `report.csv`, lần chạy mới có thể ghi đè dữ liệu cũ. Nên dùng tên theo execution/date hoặc cơ chế versioning và publish nguyên tử phù hợp.
+- `ReadWriteOnce` is not a file lock; multiple processes writing concurrently can collide if permitted to mount.
+- A `Bound` PVC does not prove the backend has backups or survives zone loss.
+- Do not assume deleting the Job deletes the PVC; equally, do not assume deleting a PVC is harmless. Reclaim policy `Delete` can destroy the backing volume.
+- If multiple Jobs write to the same `report.csv` path, newer runs overwrite older outputs. Name outputs by execution/date or use versioning and atomic publishing.
 
-### 8.2. Dùng object storage: mẫu lưu kết quả an toàn hơn
+### 8.2. Using Object Storage: A Safer Pattern for Outputs
 
-Với báo cáo dài hạn, có thể thiết kế theo các bước sau:
+For long-lived reports, structure the workflow as follows:
 
 ~~~text
-Job nhận execution_id và logical_date
+Job receives execution_id and logical_date
     |
     v
-Tạo báo cáo vào file tạm
+Generate report into temporary file
     |
     v
-Validate schema, số dòng, checksum
+Validate schema, row count, checksum
     |
     v
-Upload lên object storage bằng quyền tối thiểu
+Upload to object storage using least-privilege credentials
     |
     v
-Xác nhận upload thành công, lưu key + checksum + metadata
+Confirm upload succeeded; record key + checksum + metadata
     |
     v
-Đánh dấu nghiệp vụ COMPLETED, thoát 0
+Mark business state COMPLETED, exit 0
     |
     v
-Kubernetes Job Complete → TTL dọn Job/Pod
+Kubernetes Job Complete → TTL cleans up Job/Pod
 ~~~
 
-Ví dụ tên object:
+Example object keys:
 
 ~~~text
 reports/orders/date=2026-11-29/execution=run-123/report.csv
 reports/orders/date=2026-11-29/execution=run-123/manifest.json
 ~~~
 
-Các đường dẫn trên chỉ mang tính minh họa. Không đưa access key vào image hoặc manifest Git. Dùng Secret management, workload identity/ServiceAccount và RBAC/quyền object-storage theo nguyên tắc tối thiểu. Chỉ ghi `Complete` ở cấp nghiệp vụ sau khi output đã được kiểm tra; không xem log “upload started” là bằng chứng upload hoàn tất.
+These paths are **illustrative only**. Never embed access keys in images or Git manifests. Use secret management, workload identity/ServiceAccounts, and least-privilege object-storage permissions. Mark business `Complete` only after outputs are verified; never treat an "upload started" log line as proof the upload succeeded.
 
-### 8.3. Cập nhật dữ liệu phải chịu được retry
+### 8.3. Data Updates Must Tolerate Retries
 
-Job có thể tạo lại Pod, CronJob có thể tạo Job vào lịch mới và người vận hành có thể chạy lại thủ công. Vì vậy cần thiết kế **idempotency**:
+Jobs can recreate Pods, CronJobs can spawn new Jobs on schedule, and operators can trigger manual reruns. Therefore design **idempotency**:
 
-- Định nghĩa khóa tác vụ theo **business operation / logical date / input version** thay vì chỉ tên Pod.
-- Ghi file tạm với execution ID, validate, rồi công bố key/record kết quả cuối theo quy tắc kiểm soát cạnh tranh.
-- Dùng transaction, upsert có ràng buộc khóa duy nhất hoặc compare-and-swap ở hệ thống dữ liệu khi phù hợp.
-- Lưu trạng thái `STARTED`, `COMMITTED`, `FAILED` cùng số bản ghi, checksum và nguyên nhân.
-- Nếu có retry sau upload thành công nhưng trước lúc cập nhật metadata, lần chạy sau phải nhận diện bản đã tồn tại để tránh nhân đôi dữ liệu hoặc gửi thông báo hai lần.
+- Key tasks by **business operation / logical date / input version**, not just Pod name.
+- Write staging files keyed by execution ID, validate, then publish the final key/record using concurrency controls.
+- Use transactions, unique-constrained upserts, or compare-and-swap in the datastore where appropriate.
+- Persist states `STARTED`, `COMMITTED`, `FAILED` alongside row counts, checksums, and causes.
+- If a retry occurs after upload succeeded but before metadata updated, the rerun must recognize the existing artifact rather than duplicating data or sending duplicate notifications.
 
-**`completions: 1`, `parallelism: 1` và `concurrencyPolicy: Forbid` không thay thế thiết kế idempotent.** Chúng điều khiển Pod/Job ở cấp Kubernetes, không cung cấp exactly-once transaction qua database, object storage và hệ thống thông báo.
+**`completions: 1`, `parallelism: 1`, and `concurrencyPolicy: Forbid` do not replace idempotent design.** They govern Pods/Jobs in Kubernetes, not exactly-once transactions across databases, object storage, and notification systems.
 
-## 9. Bài lab 1: Job hoàn tất và được dọn bằng TTL
+## 9. Lab 1: Job Completes and Is Cleaned Up by TTL
 
-Lab này cố ý tạo output trên **stdout và file tạm**, sau đó quan sát TTL dọn Job/Pod để thấy vì sao cần thu log/kết quả trước. Chỉ thực hiện trên **cluster thử nghiệm** và namespace do bạn sở hữu.
+This lab intentionally generates output on **stdout and a temporary file**, then watches TTL delete the Job/Pod to illustrate why logs/outputs must be captured beforehand. Run strictly on a **test cluster** and namespace you own.
 
-### 9.1. Điều kiện trước khi chạy
+### 9.1. Prerequisites
 
-- Có quyền tạo/xóa Namespace, Job và đọc Job/Pod/log trong namespace lab.
-- Cluster có thể tải `busybox:1.36` hoặc image mirror đã được cho phép.
-- Không chạy bài này trên namespace production hoặc namespace chứa batch quan trọng.
-- Không chứa dữ liệu bí mật trong câu lệnh/log ví dụ.
+- Permissions to create/delete Namespaces and Jobs, and read Jobs/Pods/logs in the lab namespace.
+- Cluster can pull `busybox:1.36` or an approved mirror image.
+- Do not run in a production namespace or one holding important batches.
+- Do not include sensitive data in commands/example logs.
 
 ~~~bash
 kubectl config current-context
@@ -529,7 +529,7 @@ kubectl get nodes
 kubectl get namespace job-ttl-lab
 ~~~
 
-Lệnh cuối có thể báo `NotFound` khi namespace chưa có. Nếu đã tồn tại và không thuộc về bạn, **không dùng lại hoặc xóa**. Chọn tên lab khác theo quy trình của đội.
+The last command may return `NotFound` when the namespace does not exist yet. If it already exists and is not yours, **do not reuse or delete it**. Choose another lab name per team policy.
 
 ~~~bash
 kubectl create namespace job-ttl-lab
@@ -539,9 +539,9 @@ kubectl auth can-i get pods/log -n job-ttl-lab
 kubectl auth can-i delete jobs -n job-ttl-lab
 ~~~
 
-### 9.2. Manifest Job có TTL
+### 9.2. Job Manifest with TTL
 
-Tạo file `ttl-report.yaml` trên máy có `kubectl`:
+Create `ttl-report.yaml` on a machine with `kubectl`:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -582,9 +582,9 @@ spec:
               memory: 64Mi
 ~~~
 
-Lệnh `set -eu` khiến script dừng khi một câu lệnh thất bại hoặc dùng biến chưa được khai báo (theo shell BusyBox), giúp giảm trường hợp script lỗi nhưng vẫn thoát `0`. File `/tmp/report.csv` chỉ tồn tại trong filesystem của container; không có PVC hay object storage nào được cấu hình trong lab này.
+`set -eu` causes the script to stop on failed commands or unset variables (in BusyBox shell), reducing silent errors that exit `0`. `/tmp/report.csv` exists solely inside the container filesystem; no PVC or object storage is configured in this lab.
 
-### 9.3. Triển khai và quan sát
+### 9.3. Deploy and Observe
 
 ~~~bash
 kubectl -n job-ttl-lab apply -f ttl-report.yaml
@@ -594,11 +594,11 @@ kubectl -n job-ttl-lab get job ttl-report -o yaml
 kubectl -n job-ttl-lab logs job/ttl-report
 ~~~
 
-**Kỳ vọng ban đầu:** Job đạt `Complete`, `status.succeeded` thường là `1`, log chứa `ROWS=2` và dòng nội dung báo cáo. Trạng thái thực tế có thể khác nếu image pull hoặc scheduling lỗi.
+**Initial expectation:** the Job reaches `Complete`, `status.succeeded` is typically `1`, and logs contain `ROWS=2` plus the report rows. Real status may differ if image pulls or scheduling fail.
 
-Nếu Job thất bại, `kubectl wait --for=condition=complete` có thể hết timeout vì Job không Complete. Khi đó cần `kubectl describe job`, `get pods` và log Pod để kiểm tra nguyên nhân.
+If the Job fails, `kubectl wait --for=condition=complete` will time out because the Job never completes. Run `kubectl describe job`, `get pods`, and check Pod logs to diagnose.
 
-### 9.4. Đọc dấu thời gian và thời điểm TTL
+### 9.4. Inspect Timestamps and TTL Window
 
 ~~~bash
 kubectl -n job-ttl-lab get job ttl-report \
@@ -608,28 +608,28 @@ kubectl -n job-ttl-lab get job ttl-report \
 kubectl -n job-ttl-lab get pods --show-labels
 ~~~
 
-Ở Bash, `\` cuối dòng dùng để nối lệnh; trên PowerShell, hãy viết toàn bộ lệnh `kubectl` trên **một dòng**. Mốc `lastTransitionTime` chỉ là một dấu thời gian trạng thái giúp đối chiếu; thời điểm TTL controller thực sự xử lý có thể trễ.
+In Bash, trailing `\` continues lines; in PowerShell, write each `kubectl` command on **one line**. `lastTransitionTime` is a status timestamp for reference; actual deletion by the TTL controller may lag slightly.
 
-### 9.5. Xuất log trước khi dọn
+### 9.5. Export Logs Before Cleanup
 
 ~~~bash
-# Chạy trên Bash/PowerShell ở máy cá nhân: redirect kết quả stdout vào file địa phương
+# Run in Bash/PowerShell on your local machine: redirect stdout to a local file
 kubectl -n job-ttl-lab logs job/ttl-report > ttl-report.log
 ~~~
 
-File `ttl-report.log` được tạo **trên máy gọi lệnh**, không nằm trong Pod và không tự là giải pháp log tập trung production. Việc lưu file log như vậy chỉ để chứng minh rằng **bản sao đã trích xuất** sẽ không mất ngay khi Job/Pod bị TTL dọn.
+`ttl-report.log` is created **on the client machine**, not inside the Pod, and is not a production centralized logging solution. Saving the file here simply proves an **extracted copy** survives after TTL cleans up the Job/Pod.
 
-### 9.6. Theo dõi tài nguyên được dọn
+### 9.6. Watch Resources Get Cleaned Up
 
 ~~~bash
 kubectl -n job-ttl-lab get jobs,pods -w
 ~~~
 
-Để tránh chờ trên terminal liên tục, bạn cũng có thể kiểm tra lại bằng `kubectl -n job-ttl-lab get job ttl-report` và `kubectl -n job-ttl-lab get pods` khi đã đủ thời gian.
+To avoid waiting continuously in a terminal, you can also re-check with `kubectl -n job-ttl-lab get job ttl-report` and `kubectl -n job-ttl-lab get pods` once enough time has elapsed.
 
-**Kỳ vọng:** sau khoảng 180 giây tính từ khi Job kết thúc, TTL controller sẽ đủ điều kiện xóa Job; các Pod do Job sở hữu sẽ được garbage collector dọn theo. Có thể có độ trễ. Nhấn `Ctrl+C` để dừng `-w`.
+**Expectation:** roughly 180 seconds after the Job finishes, the TTL controller becomes eligible to delete the Job; owned Pods are garbage-collected accordingly. Delays are possible. Press `Ctrl+C` to exit `-w`.
 
-Sau khi Job/Pod đã biến mất:
+After the Job/Pod have disappeared:
 
 ~~~bash
 kubectl -n job-ttl-lab get job ttl-report
@@ -637,24 +637,24 @@ kubectl -n job-ttl-lab get pods
 kubectl -n job-ttl-lab logs job/ttl-report
 ~~~
 
-`get job` thường trả `NotFound`; `logs job` cũng không còn cách lấy log qua Job đã bị xóa. Đây là **kết quả mong đợi**, không phải lỗi của TTL. Trong khi đó file `ttl-report.log` mà bạn đã trích xuất từ trước vẫn ở trên máy, và một nền tảng logging tập trung (nếu có) có retention riêng.
+`get job` normally returns `NotFound`; `logs job` can no longer fetch logs via the deleted Job. That is the **expected result**, not a TTL bug. Meanwhile, your previously extracted `ttl-report.log` still sits on your machine, and a centralized logging platform (if present) maintains its own retention.
 
-**PASS lab:** đã quan sát Job hoàn tất, đọc log trước khi dọn, Job bị xóa theo TTL và Pod phụ thuộc biến mất. **NOT TESTED** nếu không chờ đủ thời gian; **BLOCKED** nếu cluster không cho phép tạo Job hoặc controller không hoạt động và chưa xử lý được nguyên nhân.
+**PASS lab:** observed Job completion, captured logs before cleanup, Job deleted via TTL, and dependent Pod removed. **NOT TESTED** if you did not wait long enough; **BLOCKED** if the cluster disallowed Job creation or the controller was non-functional and unresolved.
 
-## 10. Bài lab 2 (tùy chọn): dữ liệu trên PVC còn sau khi Job biến mất
+## 10. Lab 2 (Optional): PVC Data Persists After the Job Disappears
 
-Bài này **không bắt buộc**, vì cần một lớp lưu trữ có thể cấp PVC; cluster không có StorageClass/PV phù hợp thì dừng ở phần giải thích. Mục tiêu là chứng minh TTL Job **không tự dọn một PVC độc lập**.
+This lab is **optional** because it requires storage capable of provisioning PVCs; on clusters lacking a suitable StorageClass/PV, stop after reading the explanation. Its goal is proving Job TTL **does not automatically delete a standalone PVC**.
 
-### 10.1. Tạo PVC riêng trong namespace lab
+### 10.1. Create a Dedicated PVC in the Lab Namespace
 
-Kiểm tra trước:
+Check first:
 
 ~~~bash
 kubectl get storageclass
 kubectl auth can-i create persistentvolumeclaims -n job-ttl-lab
 ~~~
 
-Tạo file `report-pvc.yaml`:
+Create `report-pvc.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -669,18 +669,18 @@ spec:
       storage: 1Gi
 ~~~
 
-Manifest này giả định có **StorageClass mặc định** hoặc PV phù hợp; nếu không, phải chọn `storageClassName` hợp lệ hoặc đánh dấu bài thử `BLOCKED: storage provisioning`. Không cài CSI driver mới chỉ để chạy lab.
+This manifest assumes a **default StorageClass** or compatible PV exists; otherwise specify a valid `storageClassName` or mark the lab `BLOCKED: storage provisioning`. Never install a new CSI driver just to run a lab.
 
 ~~~bash
 kubectl -n job-ttl-lab apply -f report-pvc.yaml
 kubectl -n job-ttl-lab get pvc report-data
 ~~~
 
-Nếu StorageClass dùng `WaitForFirstConsumer`, PVC có thể `Pending` cho đến khi Pod sử dụng nó và scheduler chọn node. Không mặc định `Pending` ngay sau tạo là lỗi.
+If the StorageClass uses `WaitForFirstConsumer`, the PVC stays `Pending` until a Pod mounts it and the scheduler selects a node. Do not immediately treat `Pending` right after creation as an error.
 
-### 10.2. Chạy Job ghi file trên PVC
+### 10.2. Run a Job That Writes to the PVC
 
-Lưu manifest `report-pvc-job.yaml`:
+Save `report-pvc-job.yaml`:
 
 ~~~yaml
 apiVersion: batch/v1
@@ -712,7 +712,7 @@ spec:
             claimName: report-data
 ~~~
 
-Áp dụng:
+Apply:
 
 ~~~bash
 kubectl -n job-ttl-lab apply -f report-pvc-job.yaml
@@ -721,9 +721,9 @@ kubectl -n job-ttl-lab logs job/report-on-pvc
 kubectl -n job-ttl-lab get pvc report-data
 ~~~
 
-Khi Job bị dọn sau TTL, **PVC `report-data` vẫn có thể còn Bound** vì nó không có quan hệ sở hữu phụ thuộc mặc định với Job. Để xác nhận file còn, một Pod **khác** cần mount PVC cùng namespace, sau khi Job cũ đã dừng và volume không còn gắn theo cách cản trở Pod mới.
+Once the Job is cleaned up after TTL, **PVC `report-data` remains Bound** because it has no default dependent ownership pointing to the Job. To verify the file persists, **another** Pod in the same namespace mounts the PVC after the old Job has stopped and the volume is detached.
 
-Ví dụ Pod kiểm tra ngắn hạn `pvc-reader.yaml`:
+Example short-lived verification Pod `pvc-reader.yaml`:
 
 ~~~yaml
 apiVersion: v1
@@ -750,7 +750,7 @@ spec:
         claimName: report-data
 ~~~
 
-Sau khi Job/Pod writer đã bị dọn:
+After the writer Job/Pod have been cleaned up:
 
 ~~~bash
 kubectl -n job-ttl-lab apply -f pvc-reader.yaml
@@ -758,31 +758,31 @@ kubectl -n job-ttl-lab logs pod/pvc-reader
 kubectl -n job-ttl-lab get pvc report-data
 ~~~
 
-**Kỳ vọng:** log reader in `saved-outside-pod`. Nếu `pvc-reader` còn `Pending` hoặc `ContainerCreating`, kiểm tra Events, access mode, node affinity, CSI mount. Đừng force-delete Pod/volume chỉ để nhận kết quả lab. Do reader ngủ 30 giây, bạn có thể đọc log ngay cả khi Pod chuyển `Succeeded` sau đó, miễn Pod còn tồn tại.
+**Expectation:** reader logs print `saved-outside-pod`. If `pvc-reader` remains `Pending` or `ContainerCreating`, check Events, access mode, node affinity, and CSI mounts. Never force-delete Pods/volumes just to pass a lab. Because the reader sleeps 30 seconds, you can still read logs even once the Pod transitions to `Succeeded`, as long as the Pod object remains.
 
-**Giới hạn:** ví dụ chứng minh dữ liệu ở PVC có thể sống lâu hơn Job trong cluster đang thử. Nó **không chứng minh** đã có backup, replication storage, khả năng restore sau mất node/zone hoặc an toàn với nhiều writer.
+**Limitation:** this proves PVC data can outlive the Job in the test cluster. It **does not prove** backups exist, storage is replicated, recovery works after node/zone loss, or multi-writer concurrency is safe.
 
-## 11. Một Job có thể thất bại sau khi đã tạo ra kết quả
+## 11. A Job Can Fail After Already Producing Output
 
-Đây là tình huống gây lỗi nghiệp vụ phổ biến:
+This is a common cause of business data bugs:
 
 ~~~text
-Job lần 1:
-  1. Upload report.csv thành công
-  2. Tiến trình crash trước khi cập nhật trạng thái COMPLETED
-  3. Job controller nhìn thấy Pod Failed
-  4. Retry tạo Pod khác
+Job attempt 1:
+  1. Successfully uploads report.csv
+  2. Process crashes before updating status to COMPLETED
+  3. Job controller sees Failed Pod
+  4. Retries by creating another Pod
 
-Job lần 2:
-  1. Tính lại cùng báo cáo
-  2. Upload hoặc phát thông báo lần nữa
+Job attempt 2:
+  1. Recomputes the same report
+  2. Uploads or sends notifications a second time
 
-Nếu không có idempotency → có thể trùng bản ghi/notification.
+Without idempotency → duplicate records/notifications possible.
 ~~~
 
-### 11.1. Sử dụng khóa nghiệp vụ
+### 11.1. Using a Business Key
 
-Một khóa ví dụ:
+Example key:
 
 ~~~text
 task_type = "daily-orders-export"
@@ -791,191 +791,191 @@ input_version = "snapshot-42"
 idempotency_key = "daily-orders-export/2026-11-29/snapshot-42"
 ~~~
 
-Trước khi ghi kết quả cuối, ứng dụng kiểm tra xem khóa này đã `COMMITTED` chưa. Nếu đã thành công và checksum phù hợp, lần retry có thể tái sử dụng kết quả/đánh dấu thành công thay vì ghi đè hoặc phát sự kiện trùng. Nếu có hai executor chạy đồng thời, phải dùng khóa duy nhất/transaction/conditional write thật ở nơi lưu dữ liệu; **kiểm tra rồi ghi không có đồng bộ** có thể tạo race condition.
+Before writing final output, the application checks whether this key is already `COMMITTED`. If already complete with a matching checksum, the retry reuses the result/marks success rather than overwriting or emitting duplicate events. If two executors could run concurrently, enforce real unique keys/transactions/conditional writes in the datastore; **unsynchronized check-then-write introduces race conditions**.
 
-### 11.2. Không coi file đang ghi dở là báo cáo hoàn chỉnh
+### 11.2. Never Treat a Partially Written File as a Finished Report
 
-Mẫu an toàn hơn:
+Safer pattern:
 
 ~~~text
-1. Tạo tên tạm: report.csv.partial.<execution_id>
-2. Ghi đầy đủ và validate số dòng, schema, checksum.
-3. Upload/ghi vào kho lưu trữ bền vững.
-4. Công bố một record/manifest "ready" bằng thao tác có kiểm soát.
-5. Chỉ khi hoàn tất các bước trên mới thoát 0.
+1. Write to temp name: report.csv.partial.<execution_id>
+2. Write completely and validate row count, schema, checksum.
+3. Upload/write to durable storage.
+4. Publish a "ready" record/manifest via controlled operation.
+5. Exit 0 only once all above steps succeed.
 ~~~
 
-Nếu lưu trên filesystem hỗ trợ rename nguyên tử trong cùng volume, có thể dùng file tạm + rename để giảm nguy cơ người đọc thấy file bị ghi nửa chừng. Nếu lưu trên object storage, thường cần tận dụng metadata/manifest, conditional put, versioning hoặc khả năng transaction của hệ thống đích; **không suy rằng rename của filesystem có cùng ý nghĩa trên object storage**.
+On filesystems supporting atomic rename within the same volume, temp write + rename reduces the chance readers see partial files. On object storage, leverage metadata/manifests, conditional puts, versioning, or target-side transactions; **do not assume filesystem rename semantics apply identically to object storage**.
 
-### 11.3. Quản lý output khi Job Failed
+### 11.3. Handling Output When a Job Fails
 
-Đừng mặc định “Job Failed thì không có output”. Có thể tác vụ đã xuất một phần dữ liệu hoặc ghi các thay đổi ngoài hệ thống. Khi xử lý:
+Never assume "Job Failed means zero output was created." The task may have exported partial data or triggered external mutations. When handling:
 
-1. Xác định phần dữ liệu đã commit.
-2. Dùng execution ID để tra output/transaction.
-3. Quyết định rollback, resume, retry hay bù trừ theo nghiệp vụ.
-4. Ghi kết quả điều tra vào audit/incident record.
-5. Lưu log trước khi TTL hoặc history policy dọn bằng chứng.
+1. Identify what data was already committed.
+2. Use the execution ID to look up outputs/transactions.
+3. Decide between rollback, resume, retry, or business compensation.
+4. Record findings in audit/incident logs.
+5. Capture logs before TTL or history policy purges evidence.
 
-Trên hệ thống thanh toán, import dữ liệu hoặc migration, việc **tái chạy Job thiếu idempotency** có thể nguy hiểm hơn lỗi ban đầu.
+In payment, import, or migration systems, **rerunning a Job lacking idempotency** can be worse than the original error.
 
-## 12. Chẩn đoán Job không được xóa hoặc bị xóa quá sớm
+## 12. Diagnosing Jobs Not Deleted or Deleted Too Early
 
-Một bài toán TTL thường có hai nhóm sự cố: Job **còn lâu hơn dự kiến** hoặc Job **biến mất trước khi người vận hành thu log**.
+TTL problems fall into two categories: Jobs **lingering longer than expected**, or Jobs **vanishing before operators collect logs**.
 
-### 12.1. Lệnh khoanh vùng
+### 12.1. Triage Commands
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get jobs -o wide
-kubectl -n TEN_NAMESPACE describe job TEN_JOB
-kubectl -n TEN_NAMESPACE get job TEN_JOB -o yaml
-kubectl -n TEN_NAMESPACE get pods --show-labels
-kubectl -n TEN_NAMESPACE get events --sort-by=.lastTimestamp
+kubectl -n YOUR_NAMESPACE get jobs -o wide
+kubectl -n YOUR_NAMESPACE describe job YOUR_JOB
+kubectl -n YOUR_NAMESPACE get job YOUR_JOB -o yaml
+kubectl -n YOUR_NAMESPACE get pods --show-labels
+kubectl -n YOUR_NAMESPACE get events --sort-by=.lastTimestamp
 ~~~
 
-Đọc thêm khi Job còn tồn tại:
+Inspect further while the Job still exists:
 
 ~~~bash
-kubectl -n TEN_NAMESPACE get job TEN_JOB \
+kubectl -n YOUR_NAMESPACE get job YOUR_JOB \
   -o jsonpath='{.spec.ttlSecondsAfterFinished}{"\n"}{.status.conditions}{"\n"}{.metadata.deletionTimestamp}{"\n"}{.metadata.finalizers}{"\n"}'
 ~~~
 
-Đừng bỏ qua `status.conditions`. Một Job có `status.failed` lớn nhưng chưa đạt điều kiện terminal `Failed` có thể đang retry hoặc chờ controller xử lý; TTL chưa bắt đầu tính theo điều kiện hoàn tất.
+Do not overlook `status.conditions`. A Job with a high `status.failed` count that has not reached terminal condition `Failed` may still be retrying or awaiting controller reconciliation; TTL does not start until terminal completion/failure.
 
-### 12.2. Ma trận triệu chứng
+### 12.2. Symptom Matrix
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra đầu tiên |
+| Symptom | Possible Cause | Check First |
 | --- | --- | --- |
-| Job vẫn còn sau nhiều giờ | Không khai báo TTL; CronJob history vẫn cho phép giữ | `spec.ttlSecondsAfterFinished` và cấu hình CronJob |
-| Job chưa bị dọn dù Pod Failed | Job chưa đạt điều kiện terminal, vẫn retry | `status.conditions`, `backoffLimit`, Pod Events |
-| Job Complete nhưng chưa đủ thời gian | TTL tính từ mốc kết thúc, không từ lúc tạo | Condition timestamp và TTL |
-| Job quá hạn nhưng vẫn tồn tại | Controller reconciliation trễ, finalizer, lỗi API/control plane | `metadata.finalizers`, `deletionTimestamp`, Events/controller health |
-| Job biến mất trước thời gian TTL dự kiến | CronJob history limits, xóa tay, automation khác hoặc TTL đã hết từ trước | CronJob spec, audit log, ownerReferences |
-| Pod còn vài lúc sau Job bị xóa | Garbage collection bất đồng bộ, finalizer hoặc quy tắc propagation | Pod ownerReferences, deletionTimestamp, Events |
-| `kubectl logs job/...` báo NotFound | Job/Pod đã xóa | Tìm log tập trung/đầu ra đã xuất trước đó |
-| Pod vẫn Running nên TTL không chạy | TTL chỉ cho Job đã kết thúc | Job condition, tiến trình, `activeDeadlineSeconds` |
-| Job mới chạy lại tạo trùng file | Retry/cron lịch lặp, idempotency thiếu | Execution ID, logical date, khóa lưu trữ |
-| PVC vẫn còn sau TTL | PVC độc lập với Job | PVC/PV, retention policy, ownerReferences |
-| CronJob không tạo Job mới | Suspend, concurrency policy, missed schedule, starting deadline | `describe cronjob`, lịch/múi giờ, events |
+| Job still present hours later | No TTL set; CronJob history retains it | `spec.ttlSecondsAfterFinished` and CronJob config |
+| Job not cleaned up though Pod Failed | Job not yet terminal; still retrying | `status.conditions`, `backoffLimit`, Pod Events |
+| Job Complete, but elapsed time too short | TTL starts at finish time, not creation time | Condition timestamp and TTL value |
+| Job past TTL yet still exists | Controller lag, finalizer, API/control-plane error | `metadata.finalizers`, `deletionTimestamp`, Events/controller health |
+| Job vanished before expected TTL | CronJob history limits, manual delete, external automation, or TTL already expired | CronJob spec, audit logs, `ownerReferences` |
+| Pods remain briefly after Job deleted | Asynchronous garbage collection, finalizers, or propagation policy | Pod `ownerReferences`, `deletionTimestamp`, Events |
+| `kubectl logs job/...` returns NotFound | Job/Pods already deleted | Check centralized logging / previously exported output |
+| Pod still Running so TTL never runs | TTL applies only to finished Jobs | Job conditions, process state, `activeDeadlineSeconds` |
+| New rerun Job produces duplicate files | Retries/cron ticks lacking idempotency | Execution ID, logical date, storage locks |
+| PVC remains after TTL | PVC is independent of the Job | PVC/PV, reclaim policy, `ownerReferences` |
+| CronJob spawns no new Jobs | Suspend, concurrency policy, missed schedule, starting deadline | `describe cronjob`, schedule/timezone, Events |
 
-### 12.3. Tránh can thiệp finalizer tùy tiện
+### 12.3. Avoid Removing Finalizers Recklessly
 
-Nếu Job có `metadata.deletionTimestamp` nhưng vẫn còn, có thể tồn tại finalizer của controller hoặc cơ chế dọn phụ thuộc. Với các phiên bản Kubernetes hiện đại, Job tracking có thể sử dụng finalizer trên Pod trong quá trình đối soát hoàn thành.
+If a Job carries `metadata.deletionTimestamp` yet stays present, a controller finalizer or dependent cleanup mechanism may be active. In modern Kubernetes versions, Job tracking may place finalizers on Pods while reconciling completion.
 
-**Không tự loại finalizer để “ép TTL chạy”** nếu chưa hiểu controller đang chờ gì. Làm như vậy có thể che lỗi tracking, gây rò rỉ tài nguyên hoặc phá quy trình hoàn tất. Thu thập trạng thái Job/Pod, Events, controller logs qua đội quản trị và xử lý gốc rễ.
+**Never remove finalizers manually just to "force TTL deletion"** without understanding what the controller is waiting for. Doing so can mask tracking bugs, leak resources, or break completion accounting. Gather Job/Pod statuses, Events, and controller logs with administrators to resolve the root cause.
 
-### 12.4. Lỗi ở lớp nào?
+### 12.4. Which Layer Failed?
 
 ~~~mermaid
 flowchart TD
-    A["Job không ở trạng thái mong đợi"] --> B{"Job đã terminal?<br/>Complete hoặc Failed"}
-    B -->|Chưa| C["Pod/Job execution:<br/>image, scheduling, retry, deadline"]
-    B -->|Rồi| D{"Có ttlSecondsAfterFinished?"}
-    D -->|Không| E["Giữ tới khi cơ chế khác xóa"]
-    D -->|Có| F{"TTL đã qua?"}
-    F -->|Chưa| G["Tiếp tục quan sát/thu log"]
-    F -->|Rồi| H["Kiểm tra TTL controller,<br/>finalizer, API và garbage collector"]
+    A["Job not in expected state"] --> B{"Is Job terminal?<br/>Complete or Failed"}
+    B -->|No| C["Pod/Job execution:<br/>image, scheduling, retries, deadline"]
+    B -->|Yes| D{"Is ttlSecondsAfterFinished set?"}
+    D -->|No| E["Kept until another mechanism deletes it"]
+    D -->|Yes| F{"Has TTL expired?"}
+    F -->|No| G["Continue observing / collect logs"]
+    F -->|Yes| H["Inspect TTL controller,<br/>finalizers, API, and garbage collector"]
 ~~~
 
-Sơ đồ này chỉ chẩn đoán **vòng đời tài nguyên Job**. Nếu kết quả báo cáo thiếu, phải đi thêm nhánh dữ liệu: Job có thực sự ghi file lên nơi bền vững chưa, checksum đúng không và có thể đọc lại sau khi Job bị dọn không?
+This flowchart only diagnoses the **Job resource lifecycle**. If report outputs are missing, follow the data branch as well: did the Job actually write to durable storage, is the checksum valid, and can it still be read after the Job is deleted?
 
-## 13. Vận hành an toàn: quyền, chi phí và retention
+## 13. Safe Operations: Permissions, Cost, and Retention
 
-### 13.1. Tách trách nhiệm xử lý dữ liệu và dọn Kubernetes
+### 13.1. Separating Data Processing from Kubernetes Cleanup
 
-Một kiến trúc vận hành tốt có thể chia thành:
+A solid operational architecture splits responsibilities into:
 
-- **Job workload:** đọc input, tính toán, validate, lưu output và metadata, thoát `0` khi business commit thành công.
-- **CronJob scheduler:** quyết định lịch tạo Job, concurrency, missed schedule; không giữ kết quả lâu dài.
-- **TTL/history controllers:** dọn Job/Pod cũ theo policy.
-- **Logging/monitoring:** thu thập log, metric, tracing và cảnh báo độc lập với Pod.
-- **Storage retention:** quyết định thời gian giữ file, DB record, snapshot và phiên bản dữ liệu.
+- **Job workload:** read input, compute, validate, store outputs and metadata, exit `0` only on business commit.
+- **CronJob scheduler:** manage schedule, concurrency, missed schedules; never hold long-term outputs.
+- **TTL/history controllers:** purge old Jobs/Pods per policy.
+- **Logging/monitoring:** capture logs, metrics, traces, and alerts independently of Pods.
+- **Storage retention:** govern retention of files, DB rows, snapshots, and data versions.
 
-Khi phân quyền, ServiceAccount của Job chỉ nên có quyền API tối thiểu nếu cần gọi Kubernetes API; quyền ghi object storage/database phải được cấp riêng và giới hạn theo prefix/schema/operation. Không cần chạy Job bằng `cluster-admin` chỉ để tạo báo cáo.
+For permissions, a Job's ServiceAccount needs only minimal API rights if it calls the Kubernetes API; object-storage/database write credentials should be granted separately and scoped to prefixes/schemas/operations. Never run a reporting Job as `cluster-admin`.
 
-### 13.2. Nên chọn TTL bao lâu?
+### 13.2. How Long Should TTL Be?
 
-Không có một giá trị tối ưu cho mọi Job. Gợi ý cân nhắc:
+No single value fits every Job. Considerations:
 
-| Đặc điểm tác vụ | Hướng lựa chọn |
+| Workload Characteristic | Guidance |
 | --- | --- |
-| Job thử nghiệm, log đã được thu thập tự động | TTL ngắn hợp lý để hạn chế số object, vẫn đủ cho debug nhanh |
-| Job production dễ lỗi, chưa có log tập trung tốt | Ưu tiên xây logging/alert trước, không đặt TTL quá ngắn |
-| Job chứa thông tin nhạy cảm trong log | Hạn chế ghi bí mật ngay từ đầu; retention và quyền phải theo chính sách |
-| Job cần audit nhiều tháng | Lưu metadata/kết quả/audit **ngoài Job object** theo chuẩn lưu giữ dữ liệu |
-| CronJob tần suất cao | TTL và history limit cân bằng tải API, khả năng debug và mục tiêu retention |
-| Job thất bại cần forensics | Có cảnh báo và thu thập log trước khi cleanup, cân nhắc policy khác biệt theo yêu cầu |
+| Test Jobs with automated log collection | Reasonably short TTL to limit object clutter, yet long enough for quick debugging |
+| Error-prone production Jobs without centralized logging | Prioritize logging/alerting first; avoid overly short TTLs |
+| Jobs logging sensitive information | Avoid logging secrets in the first place; align retention and access with policy |
+| Jobs requiring multi-month audits | Persist metadata/outputs/audits **outside Job objects** per compliance rules |
+| High-frequency CronJobs | Balance TTL and history limits across API load, debuggability, and retention |
+| Failed Jobs needing forensics | Alert and capture logs before cleanup; consider distinct policies if required |
 
-TTL của Job áp dụng theo từng Job, không có trường YAML đơn giản để giữ Job `Failed` lâu hơn `Complete` trong cùng một Job cố định tùy kết quả. Nếu cần thời gian giữ khác nhau, có thể dùng automation/controller đáng tin cậy đặt TTL sau khi kết thúc, hoặc quy trình chọn policy riêng; phải cẩn thận khi cập nhật một Job đã quá hạn.
+Job TTL is set per Job; there is no simple YAML field to retain `Failed` Jobs longer than `Complete` Jobs dynamically within a single static Job definition. If differentiated retention is needed, rely on trusted automation/controllers to patch TTL post-completion or separate workflows—bearing in mind the risks of modifying TTL on already-expired Jobs.
 
-### 13.3. Chi phí và giới hạn tài nguyên
+### 13.3. Cost and Resource Limits
 
-Giữ hàng chục nghìn Job/Pod đã xong có thể tăng số object trong API/etcd và làm các thao tác `kubectl get`, controller hoặc dashboard khó quản lý hơn. TTL và CronJob history limits giúp dọn metadata không còn cần thiết.
+Keeping tens of thousands of finished Jobs/Pods inflates API/etcd object counts and degrades `kubectl get`, controllers, and dashboards. TTL and CronJob history limits clean up unneeded metadata.
 
-Nhưng xóa Job/Pod **không nhất thiết giảm chi phí object storage hoặc PVC**. Nếu mỗi Job upload 2 GiB/ngày mà không có lifecycle policy, dung lượng sẽ tiếp tục tăng. Ngược lại, nếu file cần lưu theo quy định pháp lý, không dùng lifecycle xóa sớm hơn hạn lưu giữ đã phê duyệt.
+However, deleting Jobs/Pods **does not reduce object storage or PVC costs**. If each Job uploads 2 GiB/day without a lifecycle policy, storage keeps growing. Conversely, if files fall under legal retention mandates, ensure storage lifecycle rules do not purge them prematurely.
 
-### 13.4. Kiểm tra source of truth khi thay đổi CronJob
+### 13.4. Check the Source of Truth Before Editing CronJobs
 
-Với Helm, GitOps hoặc CI/CD, sửa CronJob trực tiếp bằng `kubectl edit` có thể bị controller quản lý cấu hình ghi đè. Thay đổi `jobTemplate` thường áp dụng cho **Job được tạo sau đó**, không mặc định sửa mọi Job đã tồn tại.
+With Helm, GitOps, or CI/CD, editing a CronJob directly with `kubectl edit` can be overwritten by configuration reconciliation. Edits to `jobTemplate` generally apply to **subsequently created Jobs**, not existing Jobs retroactively.
 
-Khi thay chính sách TTL:
+When changing TTL policies:
 
-1. Xác định manifest/Helm values/nguồn GitOps được quản lý.
-2. Điều chỉnh Job template tại nguồn.
-3. Kiểm tra các Job tạo mới có `spec.ttlSecondsAfterFinished` như kỳ vọng.
-4. Đánh giá liệu có cần xử lý Job cũ hay không; nếu cần, làm theo quy trình migration retention, **không tự áp TTL khiến dữ liệu điều tra biến mất**.
+1. Locate the managed manifest/Helm values/GitOps source.
+2. Update the Job template at the source.
+3. Verify newly created Jobs carry the expected `spec.ttlSecondsAfterFinished`.
+4. Decide whether older Jobs need handling; if so, migrate retention carefully—**never apply TTL blindly in a way that wipes investigative data**.
 
-## 14. Bài tập tự đánh giá
+## 14. Self-Assessment Exercises
 
-1. Một Job chạy 90 phút, có `ttlSecondsAfterFinished: 600`. Khi nào TTL bắt đầu đếm? Có buộc Job dừng sau 10 phút không?
-2. Job `Failed` sau khi hết `backoffLimit`. Nó có được TTL dọn không? Có khác Job `Complete` không?
-3. CronJob khai báo `successfulJobsHistoryLimit: 1` và `jobTemplate.spec.ttlSecondsAfterFinished: 86400`. Vì sao Job vừa xong 30 phút vẫn có thể bị xóa?
-4. Nêu ít nhất bốn loại dữ liệu cần phân biệt khi một batch job kết thúc và chính sách retention thích hợp.
-5. Vì sao `kubectl logs job/TEN_JOB` có thể không có đủ log nếu Job có retry hoặc nhiều Pod?
-6. Một Job tạo file `/tmp/report.csv` rồi thoát `0`. Khi Pod bị xóa theo TTL, điều gì xảy ra với file? Bạn sẽ thay đổi thiết kế như thế nào để giữ nó 90 ngày?
-7. Job upload báo cáo thành công, sau đó process crash trước khi cập nhật trạng thái thành công. Vì sao retry có thể tạo bản trùng, dù `parallelism: 1`?
-8. PVC vẫn ở trạng thái `Bound` sau khi Job đã bị TTL dọn. Đây là lỗi cleanup không? Cần xem những metadata/policy nào trước khi xóa PVC?
-9. Khi Job quá hạn TTL nhưng chưa bị dọn, cần phân biệt các vấn đề nào giữa terminal condition, controller, finalizer và API?
-10. Vì sao xóa Job không tự xóa object storage, và vì sao đó vừa là ưu điểm vừa là trách nhiệm vận hành?
-11. Bạn muốn giữ log lỗi bảy ngày nhưng chỉ giữ Job object một giờ. Cần những thành phần nào ngoài TTL?
-12. Một CronJob dùng `concurrencyPolicy: Forbid`. Tại sao vẫn cần idempotency key khi cập nhật database?
+1. A Job runs for 90 minutes and specifies `ttlSecondsAfterFinished: 600`. When does TTL start counting? Does it force the Job to stop after 10 minutes?
+2. A Job reaches `Failed` after exhausting `backoffLimit`. Does TTL clean it up? Does it behave differently from `Complete`?
+3. A CronJob sets `successfulJobsHistoryLimit: 1` and `jobTemplate.spec.ttlSecondsAfterFinished: 86400`. Why might a Job finished just 30 minutes ago already be deleted?
+4. Name at least four distinct data categories to separate when a batch job ends, along with appropriate retention strategies.
+5. Why can `kubectl logs job/JOB_NAME` miss logs if a Job retried or ran multiple Pods?
+6. A Job writes `/tmp/report.csv` and exits `0`. When the Pod is deleted by TTL, what happens to the file? How would you redesign to retain it for 90 days?
+7. A Job uploads a report successfully, then crashes before updating completion status. Why can a retry create a duplicate despite `parallelism: 1`?
+8. A PVC remains `Bound` after the Job is cleaned up by TTL. Is this a cleanup bug? What metadata/policies should be checked before deleting the PVC?
+9. When a Job stays around past its TTL, what checks distinguish terminal conditions, controller health, finalizers, and API issues?
+10. Why does deleting a Job not auto-delete object storage, and why is this both a benefit and an operational responsibility?
+11. You want to keep error logs for seven days while keeping Job objects for one hour. What components are needed besides TTL?
+12. A CronJob uses `concurrencyPolicy: Forbid`. Why is an idempotency key still required when updating the database?
 
-### Gợi ý đối chiếu
+### Reference Hints
 
-- **Câu 1:** đếm từ khi Job terminal Complete/Failed; không hạn chế runtime. `activeDeadlineSeconds` là cơ chế khác.
-- **Câu 2:** có, TTL áp cho Job terminal thành công hoặc thất bại.
-- **Câu 3:** history limit đếm số Job cũ; một lịch mới hoàn tất có thể khiến bản cũ bị dọn trước TTL.
-- **Câu 4:** Job/Pod status, container logs, file tạm, dữ liệu kết quả bền vững và audit metadata có vòng đời khác nhau.
-- **Câu 5:** mỗi lần retry có thể tạo Pod riêng; lệnh logs qua Job không bảo đảm tổng hợp toàn bộ lần thử.
-- **Câu 6:** file trong lớp ghi container không bền qua Pod bị xóa; cần xuất sang object storage, PVC phù hợp hoặc database cùng chính sách retention.
-- **Câu 7:** retry sau hiệu ứng phụ đã xảy ra; cần transaction/unique key hoặc conditional write ở hệ thống đích.
-- **Câu 8:** bình thường với PVC độc lập; xem ownerReferences, reclaim policy, storage backend, backup và quyền sở hữu.
-- **Câu 9:** Job đã terminal chưa, TTL có khai báo/đã hết chưa, controller đang reconcile được không, có finalizer hoặc lỗi xóa không.
-- **Câu 10:** output bên ngoài có vòng đời tách biệt, an toàn khi Pod dọn; nhưng cần lifecycle riêng tránh tăng chi phí hoặc xóa sai hạn.
-- **Câu 11:** log collector, kho log trung tâm, retention, kiểm soát truy cập và alert/metadata theo execution ID.
-- **Câu 12:** CronJob/Job có thể bị retry hoặc chạy lại thủ công; `Forbid` không bảo đảm exactly-once business transaction.
+- **Q1:** Counts from when the Job reaches terminal Complete/Failed; does not bound runtime. `activeDeadlineSeconds` is the separate mechanism.
+- **Q2:** Yes, TTL applies to terminal Jobs whether succeeded or failed.
+- **Q3:** History limits count old Jobs; a newer completion can trigger cleanup before TTL expires.
+- **Q4:** Job/Pod status, container logs, temporary files, durable output data, and audit metadata have separate lifecycles.
+- **Q5:** Each retry can spawn a separate Pod; Job-level logs do not guarantee aggregating all attempts.
+- **Q6:** Files in the container writable layer do not survive Pod deletion; export to object storage, suitable PVCs, or databases with explicit retention.
+- **Q7:** Retry occurred after side effects succeeded; requires transactions/unique keys or conditional writes at the destination.
+- **Q8:** Normal for standalone PVCs; inspect `ownerReferences`, reclaim policy, storage backend, backups, and ownership.
+- **Q9:** Check whether the Job is terminal, whether TTL is set/expired, whether the controller is reconciling, and whether finalizers or deletion errors exist.
+- **Q10:** External outputs have an independent lifecycle, keeping them safe during Pod cleanup; however, separate lifecycle policies are needed to control cost or prevent premature deletion.
+- **Q11:** Log collector, centralized log store, retention policies, access controls, and alerts/metadata keyed by execution ID.
+- **Q12:** CronJobs/Jobs can still retry or be launched manually; `Forbid` does not guarantee an exactly-once business transaction.
 
-## 15. Checklist nghiệm thu cho Job/CronJob có TTL
+## 15. Acceptance Checklist for Jobs/CronJobs with TTL
 
-| Hạng mục | Cách kiểm chứng | Tiêu chí |
+| Item | How to Verify | Criteria |
 | --- | --- | --- |
-| Context và namespace | `kubectl config current-context`; dùng `-n` rõ ràng | Không thao tác nhầm cluster |
-| Job terminal đúng | `get job -o yaml`, `describe job` | Complete/Failed phản ánh exit code và logic ứng dụng |
-| TTL ở đúng chỗ | `spec.ttlSecondsAfterFinished` của Job | Thời gian phù hợp, không đặt nhầm dưới Pod template |
-| CronJob history | `successfulJobsHistoryLimit`, `failedJobsHistoryLimit` | Đã xét xóa trước TTL nếu lịch chạy thường xuyên |
-| Thời gian thực thi | `activeDeadlineSeconds` và resource limits | Không nhầm với TTL sau khi kết thúc |
-| Log đã thu thập | Query hệ thống log theo Job/Pod/execution ID | Vẫn đọc được sau khi Pod bị xóa |
-| File/kết quả bền vững | Đọc lại từ PVC/object storage/database | Không phụ thuộc Job/Pod còn trong API |
-| Idempotency/retry | Chạy lại cùng logical key trong staging | Không nhân đôi giao dịch hoặc ghi đè sai |
-| Kết quả có checksum/manifest | So số lượng, hash, schema và trạng thái commit | Không nhận file partial làm kết quả thành công |
-| Tách retention nghiệp vụ | Policy object/PVC/database | Thời gian lưu đầu ra độc lập với TTL Job |
-| Quyền tối thiểu | ServiceAccount, RBAC, storage credentials | Không rò Secret vào logs, quyền ghi giới hạn |
-| Thu dọn đúng phạm vi | Job/Pod biến mất; PVC và output theo thiết kế | Không xóa nhầm dữ liệu hoặc tài nguyên ngoài Job |
-| Xử lý lỗi rõ ràng | Alerts cho Failed/missed run, runbook | Điều tra được ngay cả khi Job object đã bị dọn |
+| Context and namespace | `kubectl config current-context`; explicit `-n` | No accidental changes in the wrong cluster |
+| Accurate Job terminal state | `get job -o yaml`, `describe job` | Complete/Failed reflects exit codes and app logic |
+| TTL in the right place | Job `spec.ttlSecondsAfterFinished` | Appropriate duration, not misplaced under Pod template |
+| CronJob history | `successfulJobsHistoryLimit`, `failedJobsHistoryLimit` | Accounted for deletion ahead of TTL on frequent schedules |
+| Runtime limits | `activeDeadlineSeconds` and resource limits | Not confused with post-finish TTL |
+| Logs collected | Query log store by Job/Pod/execution ID | Still readable after Pods are deleted |
+| Durable files/outputs | Read back from PVC/object storage/database | Independent of Job/Pod remaining in API |
+| Idempotency/retries | Rerun with same logical key in staging | No duplicate transactions or bad overwrites |
+| Outputs verified with checksum/manifest | Compare row count, hash, schema, commit state | Never accept partial files as valid outputs |
+| Decoupled business retention | Object/PVC/database policies | Output retention independent of Job TTL |
+| Least privilege | ServiceAccount, RBAC, storage credentials | No leaked Secrets in logs; scoped write permissions |
+| Scoped cleanup | Job/Pods gone; PVCs and outputs match design | No accidental deletion of external data/resources |
+| Clear error handling | Alerts for Failed/missed runs, runbook | Investigable even after the Job object is purged |
 
-## 16. Dọn dẹp lab
+## 16. Cleaning Up the Lab
 
-Sau khi hoàn tất, hãy xác nhận `job-ttl-lab` là namespace **do bạn tạo** và chỉ chứa tài nguyên thử nghiệm:
+Once finished, confirm `job-ttl-lab` is a namespace **created by you** holding only test resources:
 
 ~~~bash
 kubectl -n job-ttl-lab get jobs,pods
@@ -983,7 +983,7 @@ kubectl -n job-ttl-lab get pvc
 kubectl -n job-ttl-lab get configmaps,secrets
 ~~~
 
-Nếu đã thực hiện bài lab PVC, hãy kiểm tra tài nguyên và chính sách trước khi xóa:
+If you ran the PVC lab, inspect resources and policies before deleting:
 
 ~~~bash
 kubectl -n job-ttl-lab delete pod pvc-reader --ignore-not-found
@@ -991,16 +991,16 @@ kubectl -n job-ttl-lab delete job ttl-report report-on-pvc --ignore-not-found
 kubectl -n job-ttl-lab get pvc report-data
 ~~~
 
-**Chỉ khi file `marker.txt` không còn cần giữ và bạn chấp nhận xóa dữ liệu thử nghiệm** mới xóa PVC:
+**Only if `marker.txt` no longer needs to be kept and deleting test data is acceptable**, delete the PVC:
 
 ~~~bash
-# CÓ THỂ XÓA DỮ LIỆU BACKEND nếu PV dùng reclaimPolicy Delete
+# MAY DELETE BACKEND DATA if PV uses reclaimPolicy Delete
 kubectl -n job-ttl-lab delete pvc report-data --ignore-not-found
 kubectl delete namespace job-ttl-lab
 ~~~
 
-Xóa namespace có thể xóa nhiều tài nguyên namespaced, kể cả tài nguyên mà `kubectl get all` không liệt kê. Nếu namespace không do bạn sở hữu, **không chạy lệnh xóa namespace**; chỉ yêu cầu chủ sở hữu hoặc quản trị viên hỗ trợ dọn phần tài nguyên được phép.
+Deleting a namespace can remove many namespaced resources, including types omitted from `kubectl get all`. If you do not own the namespace, **never run namespace deletion**; ask the owner or administrator to clean up authorized resources.
 
-## Ghi nhớ
+## Key Takeaways
 
-**`ttlSecondsAfterFinished` xóa Job đã `Complete` hoặc `Failed` sau thời gian được cấu hình và thường kéo theo dọn Pod thuộc Job; nó không lưu dữ liệu đầu ra, không bảo đảm còn log và không tự xóa PVC hoặc object storage độc lập.** Với CronJob, `successfulJobsHistoryLimit`/`failedJobsHistoryLimit` quản lý **số Job lịch sử**, có thể xóa chúng trước khi TTL hết. Vì vậy, trước khi cho controller tự dọn, ứng dụng phải **ghi kết quả bền vững, kiểm tra thành công, xử lý retry/idempotency và phát log/metadata vào hệ thống lưu giữ độc lập**. Phân biệt vòng đời Job/Pod với vòng đời báo cáo, database và audit record là nền tảng để triển khai batch workload gọn gàng nhưng vẫn quan sát, truy vết và phục hồi an toàn.
+**`ttlSecondsAfterFinished` deletes `Complete` or `Failed` Jobs after the configured duration and normally cascades to owned Pods; it does not preserve output data, guarantee log availability, or automatically delete standalone PVCs or object storage.** On CronJobs, `successfulJobsHistoryLimit`/`failedJobsHistoryLimit` govern **historical Job counts** and may delete Jobs before TTL expires. Therefore, before allowing controllers to clean up, applications must **persist outputs durably, verify success, enforce retry/idempotency safety, and ship logs/metadata to independent storage**. Separating the Pod/Job lifecycle from reports, databases, and audit records keeps batch workloads tidy while preserving observability, traceability, and safe recovery.

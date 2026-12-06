@@ -1,14 +1,14 @@
-# Phân biệt kiểu số khi đọc dữ liệu không định kiểu
+# Distinguishing Numeric Types When Reading Untyped Data
 
-JSON chỉ có một loại giá trị số là `number`. Nó không khai báo riêng `int`, `long`, `float`, `double`, `BigInteger` hay `BigDecimal` như Java. Khi Jackson đọc một số vào thuộc tính Java có kiểu cụ thể, kiểu đích đã cho biết cách chuyển đổi. Nhưng khi đọc dữ liệu **không định kiểu** như `Object`, `Map<String, Object>` hoặc `List<Object>`, Jackson phải tự chọn một kiểu Java để biểu diễn mỗi số.
+JSON has only one numeric value type: `number`. It does not separately declare `int`, `long`, `float`, `double`, `BigInteger`, or `BigDecimal` as Java does. When Jackson reads a number into a Java property with a specific type, the target type tells it how to convert. However, when reading **untyped** data such as `Object`, `Map<String, Object>`, or `List<Object>`, Jackson must choose a Java type itself to represent each number.
 
-Lựa chọn đó có thể ảnh hưởng đến độ chính xác, miền giá trị, phép tính tiếp theo và cách code xử lý dữ liệu. Ví dụ, một giá trị thập phân được đọc thành `Double` có thể không giữ chính xác biểu diễn thập phân ban đầu; một số nguyên rất lớn có thể vượt giới hạn `long`; còn một số nguyên nhỏ thường được biểu diễn bằng `Integer`.
+That choice can affect precision, value range, subsequent calculations, and how code processes the data. For example, a decimal value read as `Double` may not accurately preserve the original decimal representation; a very large integer may exceed the `long` limit; and a small integer is typically represented as `Integer`.
 
-Jackson cung cấp các cấu hình như `USE_BIG_DECIMAL_FOR_FLOATS`, `USE_BIG_INTEGER_FOR_INTS` và `USE_LONG_FOR_INTS` để điều chỉnh cách ánh xạ số trong dữ liệu không định kiểu. Khi cần kiểm soát chi tiết hơn, có thể đọc bằng `JsonNode`, kiểm tra loại token hoặc ánh xạ vào DTO có kiểu rõ ràng.
+Jackson provides configuration options such as `USE_BIG_DECIMAL_FOR_FLOATS`, `USE_BIG_INTEGER_FOR_INTS`, and `USE_LONG_FOR_INTS` to adjust how numbers are mapped in untyped data. When finer control is needed, you can read using `JsonNode`, inspect token types, or map into a strongly typed DTO.
 
-## 1. JSON không phân biệt int, long, float và double
+## 1. JSON does not distinguish int, long, float, and double
 
-JSON có sáu loại giá trị cơ bản: object, array, string, number, boolean và null. Trong đó, `number` có thể được viết theo dạng số nguyên hoặc dạng có phần thập phân/số mũ.
+JSON has six basic value types: object, array, string, number, boolean, and null. Among them, `number` can be written in integer form or with a fractional/exponent part.
 
 ```json
 {
@@ -19,44 +19,44 @@ JSON có sáu loại giá trị cơ bản: object, array, string, number, boolea
 }
 ```
 
-Các giá trị trên đều là JSON number. Cú pháp JSON không ghi rằng `quantity` là Java `int`, `unitPrice` là `double` hay `largeId` là `BigInteger`. Hệ thống nhận phải chọn kiểu biểu diễn phù hợp.
+All of the values above are JSON numbers. JSON syntax does not state that `quantity` is a Java `int`, `unitPrice` is a `double`, or `largeId` is a `BigInteger`. The receiving system must select an appropriate representation type.
 
-Một số cách viết số có ý nghĩa cú pháp khác nhau:
+Different ways of writing numbers have different syntactic meanings:
 
-| JSON number | Hình thức | Nhận xét |
+| JSON number | Form | Remarks |
 |---|---|---|
-| `12` | Số nguyên | Không có phần thập phân hoặc số mũ |
-| `12.0` | Số có phần thập phân | Giá trị toán học bằng 12 nhưng token có phần thập phân |
-| `1e3` | Số có số mũ | Giá trị toán học bằng 1000 nhưng token dùng ký pháp số mũ |
-| `-0` | Số nguyên âm không | Cú pháp có dấu âm |
-| `-0.0` | Số có phần thập phân âm không | Có thể khác `-0` ở cách biểu diễn dấu của số dấu phẩy động |
-| `123456789012345678901234567890` | Số nguyên rất lớn | Vượt giới hạn của `long` |
+| `12` | Integer | No fractional or exponent part |
+| `12.0` | Number with fractional part | Mathematically equal to 12, but the token has a fractional part |
+| `1e3` | Number with exponent | Mathematically equal to 1000, but the token uses exponent notation |
+| `-0` | Negative zero integer | Syntactically has a minus sign |
+| `-0.0` | Negative zero with fractional part | May differ from `-0` in floating-point sign representation |
+| `123456789012345678901234567890` | Very large integer | Exceeds the limit of `long` |
 
-JSON không quy định miền giá trị hay độ chính xác tối đa mà mọi triển khai phải hỗ trợ giống nhau. Một hệ thống có thể giới hạn độ dài token hoặc phạm vi số. Vì vậy, hợp đồng API cần quy định rõ miền giá trị nếu dữ liệu có yêu cầu chính xác hoặc giới hạn nghiệp vụ.
+JSON does not mandate a universal value range or maximum precision that every implementation must support identically. A system may limit token length or numeric range. Therefore, the API contract should clearly define value ranges if the data has precision requirements or business limits.
 
-## 2. Kiểu Java thường dùng để biểu diễn số
+## 2. Java types commonly used to represent numbers
 
-Các kiểu Java có miền giá trị và đặc tính khác nhau:
+Java types have different value ranges and characteristics:
 
-| Kiểu Java | Đặc điểm | Trường hợp thường gặp |
+| Java Type | Characteristics | Common use cases |
 |---|---|---|
-| `Integer` / `int` | Số nguyên 32 bit có dấu | Số lượng nhỏ, trạng thái đếm có giới hạn |
-| `Long` / `long` | Số nguyên 64 bit có dấu | ID số, timestamp dạng số, bộ đếm lớn |
-| `BigInteger` | Số nguyên độ dài tùy ý, giới hạn bởi tài nguyên | Số nguyên vượt miền `long` hoặc cần giữ chính xác |
-| `Float` / `float` | Số dấu phẩy động 32 bit | Dữ liệu khoa học/đồ họa khi chấp nhận sai số |
-| `Double` / `double` | Số dấu phẩy động 64 bit | Tính toán số gần đúng, đo lường |
-| `BigDecimal` | Số thập phân độ chính xác tùy ý với scale | Tiền tệ, tỷ lệ, dữ liệu thập phân cần chính xác |
+| `Integer` / `int` | Signed 32-bit integer | Small quantities, bounded counters |
+| `Long` / `long` | Signed 64-bit integer | Numeric IDs, numeric timestamps, large counters |
+| `BigInteger` | Arbitrary-length integer, limited by resources | Integers exceeding the `long` range or needing exact preservation |
+| `Float` / `float` | 32-bit floating-point number | Scientific/graphics data when approximation is acceptable |
+| `Double` / `double` | 64-bit floating-point number | Approximate numerical calculations, measurements |
+| `BigDecimal` | Arbitrary-precision decimal number with scale | Currencies, rates, decimal data requiring precision |
 
-`Integer` và `Long` có giới hạn. `BigInteger` có thể giữ số nguyên lớn mà không tràn trong phạm vi tài nguyên cho phép. `Double` và `Float` dùng biểu diễn nhị phân IEEE 754 nên nhiều phân số thập phân không thể biểu diễn chính xác. `BigDecimal` phù hợp khi cần thao tác với giá trị thập phân theo quy tắc chính xác và scale rõ ràng.
+`Integer` and `Long` have fixed bounds. `BigInteger` can hold large integers without overflowing within available resource limits. `Double` and `Float` use IEEE 754 binary representation, so many decimal fractions cannot be represented accurately. `BigDecimal` is suitable when operating on decimal values with exact rules and explicit scale.
 
-Ví dụ, `0.1` không có biểu diễn nhị phân hữu hạn trong `double`. Phép tính:
+For example, `0.1` has no finite binary representation in `double`. The calculation:
 
 ```java
 double total = 0.1 + 0.2;
 System.out.println(total);
 ```
 
-có thể in ra giá trị gần `0.30000000000000004`, thay vì đúng bằng `0.3`. Nếu cần tính toán tiền, nên dùng `BigDecimal`:
+may print a value near `0.30000000000000004` rather than exactly `0.3`. If monetary calculations are needed, use `BigDecimal`:
 
 ```java
 BigDecimal total = new BigDecimal("0.1")
@@ -65,21 +65,21 @@ BigDecimal total = new BigDecimal("0.1")
 System.out.println(total); // 0.3
 ```
 
-Nên tạo `BigDecimal` từ chuỗi thập phân hoặc từ dữ liệu đã được parse chính xác. Tránh `new BigDecimal(0.1)` vì lúc đó giá trị `double` đã có sai số trước khi được đưa vào `BigDecimal`.
+You should create `BigDecimal` from a decimal string or from accurately parsed data. Avoid `new BigDecimal(0.1)` because the `double` value already contains precision error before being passed to `BigDecimal`.
 
-## 3. Jackson ánh xạ số không định kiểu như thế nào?
+## 3. How does Jackson map untyped numbers?
 
-Khi đọc JSON vào `Object`, `Map<String, Object>` hoặc `List<Object>`, Jackson phải chọn kiểu Java tự nhiên cho từng giá trị.
+When reading JSON into `Object`, `Map<String, Object>`, or `List<Object>`, Jackson must choose a natural Java type for each value.
 
-Với cấu hình mặc định phổ biến của Jackson Databind:
+With the common default configuration of Jackson Databind:
 
-- Số nguyên được ánh xạ thành `Integer` nếu giá trị nằm trong miền `int`.
-- Nếu vượt miền `int` nhưng vẫn nằm trong miền `long`, giá trị được ánh xạ thành `Long`.
-- Nếu vượt miền `long`, Jackson có thể dùng `BigInteger`.
-- Số có phần thập phân hoặc số mũ thường được ánh xạ thành `Double`.
-- Chuỗi vẫn là `String`; JSON boolean thành `Boolean`; object thành `Map`; array thành `List`; null thành null Java.
+- An integer is mapped to `Integer` if the value fits within the `int` range.
+- If it exceeds the `int` range but still fits within the `long` range, the value is mapped to `Long`.
+- If it exceeds the `long` range, Jackson can use `BigInteger`.
+- Numbers with fractional parts or exponents are typically mapped to `Double`.
+- Strings remain `String`; JSON booleans become `Boolean`; objects become `Map`; arrays become `List`; null becomes Java null.
 
-Ví dụ:
+Example:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -104,29 +104,29 @@ values.forEach((key, value) ->
 );
 ```
 
-Với dữ liệu minh họa và cấu hình mặc định, các giá trị số nguyên sẽ được chọn theo miền biểu diễn; các giá trị có phần thập phân/số mũ thường là `Double`. Kết quả cụ thể cần được xác nhận theo phiên bản Jackson và cấu hình đang dùng.
+With the sample data and default configuration, integer values will be chosen according to their representation range; values with fractional/exponent parts will typically be `Double`. Exact results should be verified against the Jackson version and configuration in use.
 
-Điều cần nhớ là kiểu khai báo ở vế trái không quyết định kiểu phần tử bên trong nếu Jackson không nhận được thông tin generic. Ví dụ:
+A key point to remember is that the declared type on the left-hand side does not determine the inner element types if Jackson does not receive generic type information. For example:
 
 ```java
 Map<String, Object> values = mapper.readValue(json, Map.class);
 ```
 
-Các giá trị trong map vẫn là kiểu tự nhiên của quá trình untyped deserialization. Nếu cần kiểu số khác, phải cấu hình mapper/reader hoặc chuyển đổi có kiểm soát sau khi parse.
+The values inside the map remain the natural types from untyped deserialization. If different numeric types are needed, configure the mapper/reader or perform controlled conversion after parsing.
 
-## 4. Điều chỉnh kiểu số bằng DeserializationFeature
+## 4. Adjusting numeric types with DeserializationFeature
 
-Jackson có các feature dành cho số khi deserialize dữ liệu không định kiểu.
+Jackson has features for numbers when deserializing untyped data.
 
-| Feature | Hành vi |
+| Feature | Behavior |
 |---|---|
-| `USE_LONG_FOR_INTS` | Dùng `Long` thay cho `Integer` đối với các số nguyên không định kiểu nằm trong phạm vi phù hợp |
-| `USE_BIG_INTEGER_FOR_INTS` | Dùng `BigInteger` cho các số nguyên không định kiểu |
-| `USE_BIG_DECIMAL_FOR_FLOATS` | Dùng `BigDecimal` thay cho `Double` cho các số có phần thập phân/số mũ không định kiểu |
+| `USE_LONG_FOR_INTS` | Uses `Long` instead of `Integer` for untyped integers within the appropriate range |
+| `USE_BIG_INTEGER_FOR_INTS` | Uses `BigInteger` for untyped integers |
+| `USE_BIG_DECIMAL_FOR_FLOATS` | Uses `BigDecimal` instead of `Double` for untyped numbers with fractional parts or exponents |
 
-Các feature này chủ yếu ảnh hưởng tới quá trình ánh xạ giá trị số không định kiểu, chẳng hạn thuộc tính khai báo là `Object`, phần tử trong `List<Object>` hoặc giá trị trong `Map<String, Object>`. Nếu DTO khai báo rõ một field là `int`, `long`, `double` hay `BigDecimal`, Jackson vẫn ánh xạ theo kiểu đích và quy tắc chuyển đổi tương ứng; không nên kỳ vọng các feature untyped sẽ thay đổi kiểu đã khai báo của DTO.
+These features mainly affect the mapping of untyped numeric values, such as properties declared as `Object`, elements in `List<Object>`, or values in `Map<String, Object>`. If a DTO explicitly declares a field as `int`, `long`, `double`, or `BigDecimal`, Jackson still maps according to the target type and corresponding conversion rules; do not expect untyped features to alter explicitly declared DTO types.
 
-### 4.1. Dùng Long cho số nguyên không định kiểu
+### 4.1. Using Long for untyped integers
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -138,9 +138,9 @@ Map<String, Object> data = mapper.readValue(
 );
 ```
 
-Feature này hữu ích khi ứng dụng muốn các số nguyên thông thường trong dữ liệu động có kiểu nhất quán là `Long`, chẳng hạn khi chuyển dữ liệu từ một nguồn JSON vào mô hình map dùng chung.
+This feature is useful when an application wants regular integers in dynamic data to consistently have the `Long` type, such as when transferring data from a JSON source into a shared map model.
 
-### 4.2. Dùng BigInteger cho số nguyên không định kiểu
+### 4.2. Using BigInteger for untyped integers
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -154,9 +154,9 @@ Map<String, Object> data = mapper.readValue(
 BigInteger id = (BigInteger) data.get("largeId");
 ```
 
-Với feature này, các số nguyên không định kiểu được biểu diễn bằng `BigInteger`, kể cả khi giá trị nhỏ. Điều này tránh phải suy đoán xem một số cụ thể có rơi vào `Integer` hay `Long`, nhưng làm thay đổi kiểu runtime mà code downstream nhận được.
+With this feature, untyped integers are represented as `BigInteger`, even when the value is small. This avoids guessing whether a specific number will fall into `Integer` or `Long`, though it changes the runtime type received by downstream code.
 
-### 4.3. Dùng BigDecimal cho số thập phân không định kiểu
+### 4.3. Using BigDecimal for untyped decimal numbers
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -170,11 +170,11 @@ Map<String, Object> data = mapper.readValue(
 BigDecimal ratio = (BigDecimal) data.get("ratio");
 ```
 
-Feature này đặc biệt hữu ích khi dữ liệu thập phân được đọc vào `Object`, map hoặc collection không có kiểu phần tử cố định. Nó giúp tránh việc chuyển token thập phân sang `double` trước khi ứng dụng xử lý.
+This feature is especially useful when decimal data is read into `Object`, maps, or collections without fixed element types. It avoids converting decimal tokens to `double` before the application processes them.
 
-### 4.4. Kết hợp các feature
+### 4.4. Combining features
 
-Nếu dữ liệu động cần giữ số nguyên lớn và số thập phân chính xác, có thể cấu hình:
+If dynamic data needs to preserve both large integers and exact decimals, you can configure:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -182,11 +182,11 @@ mapper.enable(DeserializationFeature.USE_BIG_INTEGER_FOR_INTS);
 mapper.enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS);
 ```
 
-Không cần bật `USE_LONG_FOR_INTS` đồng thời với `USE_BIG_INTEGER_FOR_INTS` nếu mục tiêu là buộc mọi số nguyên không định kiểu thành `BigInteger`; feature BigInteger đã quy định kiểu đó. Hãy chọn chính sách có chủ đích để code xử lý map không phải kiểm tra quá nhiều kiểu số khác nhau.
+There is no need to enable `USE_LONG_FOR_INTS` alongside `USE_BIG_INTEGER_FOR_INTS` if the goal is to force all untyped integers to `BigInteger`; the `BigInteger` feature already dictates that type. Choose an intentional policy so map-handling code does not have to check too many different numeric types.
 
-## 5. Đặt feature trên ObjectReader thay vì thay đổi mapper dùng chung
+## 5. Setting features on ObjectReader instead of changing a shared mapper
 
-Nếu chỉ một luồng tích hợp cần số thập phân chính xác, không nhất thiết phải thay đổi chính sách của toàn ứng dụng. Có thể tạo reader riêng:
+If only one integration flow needs exact decimal numbers, it is not necessary to change the policy for the entire application. You can create a dedicated reader:
 
 ```java
 ObjectReader exactNumberReader = mapper.reader()
@@ -196,7 +196,7 @@ ObjectReader exactNumberReader = mapper.reader()
 Map<String, Object> payload = exactNumberReader.readValue(json);
 ```
 
-Reader giữ chính sách đọc riêng mà không làm thay đổi mapper gốc. Có thể tạo reader chuyên biệt trong constructor của adapter và tái sử dụng:
+The reader keeps its own reading policy without modifying the original mapper. You can create a specialized reader in an adapter's constructor and reuse it:
 
 ```java
 public final class DynamicPayloadReader {
@@ -214,13 +214,13 @@ public final class DynamicPayloadReader {
 }
 ```
 
-Đây là cách hữu ích khi một hệ thống có nhiều loại dữ liệu: một API nghiệp vụ dùng DTO với kiểu cụ thể, trong khi một bộ xử lý event động cần bảo toàn số trong map.
+This is a useful approach when a system has multiple kinds of data: a business API uses DTOs with specific types, while a dynamic event processor needs to preserve numbers inside a map.
 
-## 6. Ánh xạ số vào DTO có kiểu rõ ràng
+## 6. Mapping numbers into strongly typed DTOs
 
-Nếu hợp đồng dữ liệu ổn định, cách tốt nhất thường là khai báo kiểu đích rõ ràng thay vì nhận mọi giá trị dưới dạng `Object`.
+If the data contract is stable, the best practice is usually to declare explicit target types rather than receiving every value as `Object`.
 
-Ví dụ dữ liệu thanh toán:
+Example payment data:
 
 ```json
 {
@@ -264,26 +264,26 @@ public class PaymentLine {
 }
 ```
 
-Jackson sẽ ánh xạ theo kiểu đã khai báo:
+Jackson will map according to the declared types:
 
-- `transactionId` vào `long`.
-- `quantity` vào `int`.
-- `unitPrice` vào `BigDecimal`.
+- `transactionId` into `long`.
+- `quantity` into `int`.
+- `unitPrice` into `BigDecimal`.
 
-Việc dùng `BigDecimal` cho giá tiền giúp tránh sai số nhị phân của `double`. Ứng dụng vẫn cần xác định scale, quy tắc làm tròn, đơn vị tiền tệ và giới hạn giá trị hợp lệ.
+Using `BigDecimal` for prices avoids the binary precision error of `double`. The application still needs to specify scale, rounding rules, currency unit, and valid value limits.
 
-Ví dụ tính tổng:
+Example total calculation:
 
 ```java
 BigDecimal total = line.getUnitPrice()
     .multiply(BigDecimal.valueOf(line.getQuantity()));
 ```
 
-Không nên dùng `double` cho tiền chỉ vì JSON gửi số có dấu thập phân. Kiểu Java nên được chọn theo ý nghĩa dữ liệu và yêu cầu chính xác của nghiệp vụ.
+Do not use `double` for money just because JSON sends a number with a decimal point. The Java type should be chosen based on the meaning of the data and business precision requirements.
 
-## 7. Đọc dữ liệu không định kiểu bằng JsonNode
+## 7. Reading untyped data with JsonNode
 
-Tree Model là lựa chọn hữu ích khi cấu trúc JSON chưa biết trước hoặc một số trường có thể mang kiểu số khác nhau. `JsonNode` cung cấp các phương thức để kiểm tra loại node trước khi lấy giá trị.
+The Tree Model is a useful option when the JSON structure is unknown beforehand or some fields may carry different numeric types. `JsonNode` provides methods to inspect the node type before retrieving the value.
 
 ```java
 JsonNode root = mapper.readTree(json);
@@ -296,22 +296,22 @@ if (!amountNode.isNumber()) {
 BigDecimal amount = amountNode.decimalValue();
 ```
 
-Các phương thức kiểm tra thường dùng:
+Commonly used inspection methods:
 
-| Phương thức | Ý nghĩa |
+| Method | Meaning |
 |---|---|
-| `isNumber()` | Node là giá trị số |
-| `isIntegralNumber()` | Node là số nguyên |
-| `isFloatingPointNumber()` | Node là số có phần thập phân hoặc số mũ |
-| `numberType()` | Cho biết kiểu số nội bộ của node |
-| `canConvertToInt()` | Kiểm tra khả năng chuyển về miền `int` |
-| `canConvertToLong()` | Kiểm tra khả năng chuyển về miền `long` |
-| `bigIntegerValue()` | Lấy giá trị dưới dạng `BigInteger` |
-| `decimalValue()` | Lấy giá trị dưới dạng `BigDecimal` |
+| `isNumber()` | Node is a numeric value |
+| `isIntegralNumber()` | Node is an integer |
+| `isFloatingPointNumber()` | Node is a number with a fractional part or exponent |
+| `numberType()` | Reports the internal numeric type of the node |
+| `canConvertToInt()` | Checks whether it can convert into the `int` range |
+| `canConvertToLong()` | Checks whether it can convert into the `long` range |
+| `bigIntegerValue()` | Retrieves the value as `BigInteger` |
+| `decimalValue()` | Retrieves the value as `BigDecimal` |
 
-Trước khi chuyển sang `int` hoặc `long`, cần kiểm tra node là số nguyên và nằm trong miền giá trị đích. Tránh gọi `asInt()` một cách mù quáng vì các phương thức `asXxx()` có thể thực hiện coercion hoặc trả giá trị mặc định trong một số tình huống, làm mất dấu hiệu dữ liệu sai.
+Before converting to `int` or `long`, verify that the node is an integer and within the target range. Avoid calling `asInt()` blindly because `asXxx()` methods may perform coercion or return default values in certain situations, masking invalid data.
 
-Ví dụ kiểm tra số nguyên trong miền `long`:
+Example checking an integer within the `long` range:
 
 ```java
 JsonNode idNode = root.path("id");
@@ -323,11 +323,11 @@ if (!idNode.isIntegralNumber() || !idNode.canConvertToLong()) {
 long id = idNode.longValue();
 ```
 
-Nếu cần số nguyên lớn hơn `long`, hãy lấy `bigIntegerValue()` và kiểm tra miền nghiệp vụ sau đó.
+If an integer larger than `long` is needed, retrieve `bigIntegerValue()` and validate business ranges afterward.
 
-### 7.1. Giữ số thập phân chính xác trong Tree Model
+### 7.1. Preserving exact decimals in the Tree Model
 
-Khi đọc JSON vào cây, số dấu phẩy động mặc định có thể được biểu diễn bằng `DoubleNode`. Nếu cần `BigDecimal`, cấu hình `USE_BIG_DECIMAL_FOR_FLOATS` trước khi đọc:
+When reading JSON into a tree, floating-point numbers may be represented as `DoubleNode` by default. If `BigDecimal` is required, configure `USE_BIG_DECIMAL_FOR_FLOATS` before reading:
 
 ```java
 ObjectReader exactTreeReader = mapper.reader()
@@ -337,11 +337,11 @@ JsonNode root = exactTreeReader.readTree(json);
 BigDecimal amount = root.path("amount").decimalValue();
 ```
 
-Nếu dữ liệu cần giữ cả scale hoặc cách viết nguyên văn của token như `1.00` so với `1.0`, cần kiểm tra thêm cấu hình node factory và yêu cầu lưu trữ. `BigDecimal` có cả giá trị và scale, nhưng việc parse/ghi JSON có thể chuẩn hóa cách biểu diễn theo cấu hình. Nếu cần bảo toàn chính xác văn bản gốc, hãy lưu token/string gốc thay vì chỉ lưu giá trị số đã parse.
+If the data needs to preserve scale or the verbatim lexical representation of the token such as `1.00` versus `1.0`, inspect additional node factory configuration and storage requirements. `BigDecimal` has both value and scale, but parsing/writing JSON may normalize the representation depending on configuration. If preserving the exact original text is required, store the original token/string rather than only the parsed numeric value.
 
-## 8. Kiểm tra kiểu số ở mức Streaming API
+## 8. Checking numeric types at the Streaming API level
 
-Khi đọc một luồng JSON lớn, có thể kiểm tra kiểu token và lấy số theo kiểu phù hợp mà không cần tạo toàn bộ object graph.
+When reading a large JSON stream, you can inspect the token type and retrieve the number in the appropriate type without building an entire object graph.
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -360,22 +360,22 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ```
 
-`getNumberType()` có thể cho biết Jackson đang biểu diễn token bằng `INT`, `LONG`, `BIG_INTEGER`, `FLOAT`, `DOUBLE` hoặc `BIG_DECIMAL`. Chỉ gọi các phương thức lấy số sau khi xác nhận token hiện tại là token số.
+`getNumberType()` can report whether Jackson is representing the token as `INT`, `LONG`, `BIG_INTEGER`, `FLOAT`, `DOUBLE`, or `BIG_DECIMAL`. Only call numeric retrieval methods after confirming the current token is a numeric token.
 
-Nếu cần độ chính xác cụ thể, có thể yêu cầu parser lấy giá trị tương ứng:
+If specific precision is required, you can ask the parser for the corresponding value:
 
 ```java
 BigInteger integer = parser.getBigIntegerValue();
 BigDecimal decimal = parser.getDecimalValue();
 ```
 
-Các phương thức này giúp tránh việc ép một số lớn vào kiểu nhỏ. Tuy nhiên, parser vẫn chịu giới hạn tài nguyên và giới hạn token được cấu hình trong `JsonFactory`; dữ liệu quá dài hoặc quá lớn cần được từ chối theo chính sách đầu vào.
+These methods help avoid forcing a large number into a small type. However, the parser is still subject to resource limits and token constraints configured in `JsonFactory`; overly long or overly large inputs must be rejected according to input policy.
 
-## 9. Phân biệt số nguyên và số thập phân theo cú pháp
+## 9. Distinguishing integers and decimals syntactically
 
-Một JSON number không có kiểu Java được chỉ định, nhưng cách viết token vẫn giúp parser phân biệt dạng số nguyên và dạng dấu phẩy động.
+A JSON number does not have a specified Java type, yet how the token is written still lets the parser distinguish integer form from floating-point form.
 
-Ví dụ:
+For example:
 
 ```json
 {
@@ -385,23 +385,23 @@ Ví dụ:
 }
 ```
 
-Ba giá trị có cùng giá trị toán học, nhưng `a` là token số nguyên, còn `b` và `c` là token dấu phẩy động theo cú pháp JSON. Với dữ liệu không định kiểu, điều này có thể dẫn đến kiểu Java khác nhau.
+The three values have the same mathematical value, but `a` is an integer token, whereas `b` and `c` are floating-point tokens according to JSON syntax. For untyped data, this can result in different Java types.
 
-Nếu ứng dụng muốn chấp nhận cả `1`, `1.0` và `1e0` cho một trường số nguyên, cần quy định rõ cách chuyển đổi. Không nên tự động cắt phần thập phân bằng `intValue()` nếu phần thập phân khác 0. Ví dụ `3.9` chuyển thành `3` có thể làm sai dữ liệu mà không báo lỗi.
+If an application wants to accept `1`, `1.0`, and `1e0` for an integer field, it must clearly specify the conversion rules. Do not automatically truncate the fractional part using `intValue()` if the fractional part is non-zero. For example, converting `3.9` to `3` can corrupt data without raising an error.
 
-Đối với trường bắt buộc là số nguyên, hãy xác nhận token hoặc node là integral. Đối với trường chấp nhận số thập phân, dùng kiểu phù hợp như `BigDecimal` và kiểm tra scale/range theo yêu cầu.
+For fields that must be integers, verify that the token or node is integral. For fields accepting decimal numbers, use an appropriate type such as `BigDecimal` and validate scale/range as required.
 
-## 10. Giới hạn chính xác của số và hệ thống JavaScript
+## 10. Numeric precision limits and JavaScript systems
 
-Một số nguyên có thể nằm trong miền `long` của Java nhưng vẫn vượt phạm vi số nguyên an toàn của JavaScript. JavaScript `Number` sử dụng số dấu phẩy động IEEE 754 double; các số nguyên chỉ được biểu diễn chính xác liên tục trong khoảng:
+An integer may fit within Java's `long` range yet still exceed JavaScript's safe integer range. JavaScript `Number` uses IEEE 754 double-precision floating point; integers are represented continuously and accurately only within the range:
 
 \[
 -(2^{53}-1) \le n \le 2^{53}-1
 \]
 
-Nếu API gửi ID lớn hơn giới hạn này dưới dạng JSON number, client JavaScript có thể làm tròn giá trị khi parse. Ví dụ một ID 64-bit có thể không còn nguyên vẹn dù server Java dùng `long` chính xác.
+If an API sends an ID larger than this limit as a JSON number, a JavaScript client may round the value when parsing. For example, a 64-bit ID may no longer remain intact even though the Java server uses `long` accurately.
 
-Với ID lớn hoặc số nguyên cần giữ chính xác qua nhiều nền tảng, cân nhắc biểu diễn bằng chuỗi:
+For large IDs or integers that must remain exact across multiple platforms, consider representing them as strings:
 
 ```json
 {
@@ -425,22 +425,22 @@ public class AccountReference {
 }
 ```
 
-Nếu cần tính toán số học, có thể chuyển chuỗi sang `BigInteger` ở tầng ứng dụng sau khi xác thực định dạng. Nếu giá trị chỉ là định danh, giữ dưới dạng chuỗi thường đơn giản và an toàn hơn.
+If arithmetic operations are needed, the string can be converted to `BigInteger` in the application layer after format validation. If the value is purely an identifier, keeping it as a string is usually simpler and safer.
 
-## 11. Không để kiểu số không định kiểu lan vào toàn bộ ứng dụng
+## 11. Do not let untyped numeric types leak across the application
 
-`Map<String, Object>` hữu ích cho dữ liệu động, nhưng downstream phải xử lý nhiều kiểu runtime khác nhau. Một giá trị có thể là `Integer`, `Long`, `BigInteger`, `Double` hoặc `BigDecimal`, tùy giá trị JSON và cấu hình mapper.
+`Map<String, Object>` is useful for dynamic data, but downstream code must handle many different runtime types. A value might be `Integer`, `Long`, `BigInteger`, `Double`, or `BigDecimal`, depending on the JSON value and mapper configuration.
 
-Ví dụ code dễ phát sinh lỗi:
+Example of error-prone code:
 
 ```java
 Object value = data.get("amount");
 Double amount = (Double) value;
 ```
 
-Nếu JSON chứa `100` thay vì `100.0`, giá trị có thể được ánh xạ thành `Integer` hoặc `Long`, dẫn đến `ClassCastException`.
+If the JSON contains `100` instead of `100.0`, the value may be mapped to `Integer` or `Long`, leading to a `ClassCastException`.
 
-Nếu cần làm việc với một giá trị số tổng quát, có thể kiểm tra `Number`:
+If you need to work with a general numeric value, you can check for `Number`:
 
 ```java
 Object value = data.get("amount");
@@ -459,9 +459,9 @@ if (number instanceof BigDecimal decimal) {
 }
 ```
 
-Đoạn code trên xử lý các kiểu số thường gặp. Nếu `number` là `Double`, `number.toString()` tạo biểu diễn thập phân ngắn nhất của giá trị double hiện có; nó không khôi phục được độ chính xác của token JSON ban đầu nếu trước đó đã mất. Muốn bảo toàn độ chính xác, hãy bật `USE_BIG_DECIMAL_FOR_FLOATS` ngay từ lúc deserialize hoặc ánh xạ trường thành `BigDecimal`.
+The code above handles common numeric types. If `number` is a `Double`, `number.toString()` produces the shortest decimal representation of the current double value; it does not recover the precision of the original JSON token if it was already lost earlier. To preserve precision, enable `USE_BIG_DECIMAL_FOR_FLOATS` right at deserialization or map the field to `BigDecimal`.
 
-Với schema ổn định, DTO có kiểu cụ thể thường tốt hơn map động:
+With a stable schema, a strongly typed DTO is generally better than a dynamic map:
 
 ```java
 public record InvoiceLine(
@@ -472,32 +472,32 @@ public record InvoiceLine(
 }
 ```
 
-Kiểu cụ thể giúp compiler hỗ trợ kiểm tra, làm rõ hợp đồng và giảm các phép ép kiểu ở code nghiệp vụ.
+Explicit types allow the compiler to assist with type checking, clarify the contract, and reduce casts in business code.
 
-## 12. Coercion và validation khi đọc số
+## 12. Coercion and validation when reading numbers
 
-Jackson có thể hỗ trợ một số chuyển đổi giữa dạng chuỗi và dạng số tùy cấu hình coercion. Ví dụ, một API có thể nhận:
+Jackson can support certain conversions between string form and numeric form depending on coercion configuration. For example, an API may receive:
 
 ```json
 {"quantity": "12"}
 ```
 
-trong khi DTO khai báo `int quantity`. Việc chấp nhận chuỗi số hay từ chối phải là quyết định của hợp đồng API. Không nên phụ thuộc vào coercion ngầm nếu client cần gửi đúng kiểu JSON.
+while the DTO declares `int quantity`. Whether to accept numeric strings or reject them must be an API contract decision. Do not rely on implicit coercion if clients are expected to send the proper JSON type.
 
-Khi cần chính sách nghiêm ngặt, có thể cấu hình coercion theo kiểu logic hoặc kiểm tra JSON đầu vào trước khi ánh xạ. Dù cách nào, validation nghiệp vụ vẫn cần kiểm tra:
+When a strict policy is needed, you can configure coercion by logical type or validate the input JSON before mapping. Either way, business validation still needs to check:
 
-- Giá trị có nằm trong miền hợp lệ không.
-- Số lượng có âm hoặc vượt giới hạn không.
-- Số thập phân có quá nhiều chữ số sau dấu thập phân không.
-- Số tiền có đúng đơn vị và quy tắc làm tròn không.
-- Trường bắt buộc có bị thiếu hoặc null không.
-- Số nguyên có thể chuyển an toàn sang kiểu đích không.
+- Whether the value falls within the valid range.
+- Whether quantities are negative or exceed limits.
+- Whether decimal numbers have too many digits after the decimal point.
+- Whether monetary amounts match the unit and rounding rules.
+- Whether required fields are missing or null.
+- Whether integers can be safely converted to the target type.
 
-Parse thành công chỉ có nghĩa Jackson có thể tạo giá trị Java theo quy tắc chuyển đổi; không đồng nghĩa giá trị đó hợp lệ về nghiệp vụ.
+Successful parsing only means Jackson could construct a Java value according to conversion rules; it does not mean the value is valid for business logic.
 
-## 13. Kiểm thử kiểu số
+## 13. Testing numeric types
 
-Khi sử dụng dữ liệu không định kiểu, nên kiểm tra cả giá trị lẫn class runtime:
+When using untyped data, you should test both the value and the runtime class:
 
 ```java
 class UntypedNumberTest {
@@ -517,48 +517,48 @@ class UntypedNumberTest {
 }
 ```
 
-Nếu hợp đồng cần giữ scale, hãy kiểm tra cả `scale()` thay vì chỉ so sánh giá trị bằng `compareTo`, vì `BigDecimal("0.10")` và `BigDecimal("0.1")` có cùng giá trị số nhưng scale khác nhau.
+If the contract requires preserving scale, also test `scale()` rather than only comparing values with `compareTo`, since `BigDecimal("0.10")` and `BigDecimal("0.1")` have the same numeric value but different scales.
 
-Nên có test cho các biên quan trọng:
+Tests should cover important boundaries:
 
-- Số nguyên nằm trong miền `int`.
-- Số nguyên lớn hơn `Integer.MAX_VALUE` nhưng vẫn nằm trong miền `long`.
-- Số nguyên vượt miền `long`.
-- Số thập phân có nhiều chữ số sau dấu phẩy.
-- Số ở dạng exponent như `1.25e6`.
-- Giá trị âm, zero và `-0.0` nếu dấu âm của zero có ý nghĩa.
-- Chuỗi số khi API có hoặc không cho phép coercion.
-- Số vượt giới hạn nghiệp vụ hoặc giới hạn parser.
+- Integers within the `int` range.
+- Integers larger than `Integer.MAX_VALUE` yet still within the `long` range.
+- Integers exceeding the `long` range.
+- Decimal numbers with many digits after the decimal point.
+- Numbers in exponent form such as `1.25e6`.
+- Negative values, zero, and `-0.0` if the negative sign of zero is meaningful.
+- Numeric strings when the API does or does not allow coercion.
+- Numbers exceeding business limits or parser limits.
 
-Không chỉ test với số nhỏ như `1` hoặc `2`; các lỗi về tràn số và mất chính xác thường chỉ xuất hiện ở biên miền giá trị.
+Do not test only with small numbers like `1` or `2`; overflow and precision loss bugs often appear only at range boundaries.
 
-## 14. Quy trình chọn kiểu số
+## 14. Numeric type selection workflow
 
-Khi thiết kế DTO hoặc xử lý JSON động, hãy đi theo các bước:
+When designing a DTO or processing dynamic JSON, follow these steps:
 
-1. Xác định ý nghĩa của trường: số đếm, định danh, tiền, tỷ lệ, phép đo hay giá trị kỹ thuật.
-2. Xác định miền giá trị tối thiểu/tối đa và độ chính xác cần giữ.
-3. Nếu schema ổn định, khai báo kiểu Java cụ thể trong DTO.
-4. Nếu đọc dữ liệu không định kiểu, chọn feature phù hợp: `USE_LONG_FOR_INTS`, `USE_BIG_INTEGER_FOR_INTS` hoặc `USE_BIG_DECIMAL_FOR_FLOATS`.
-5. Nếu chỉ một adapter cần chính sách riêng, dùng `ObjectReader` thay vì sửa mapper dùng chung.
-6. Nếu dùng `JsonNode` hoặc Streaming API, kiểm tra token/type và range trước khi chuyển đổi.
-7. Xác thực giá trị theo quy tắc nghiệp vụ sau khi parse.
-8. Kiểm thử dữ liệu biên, số lớn, số thập phân và các dạng biểu diễn khác nhau.
-9. Nếu JSON đi qua JavaScript hoặc hệ thống khác, kiểm tra khả năng giữ chính xác ở phía consumer.
+1. Identify the meaning of the field: count, identifier, monetary amount, ratio, measurement, or technical value.
+2. Determine the minimum/maximum value range and the required precision.
+3. If the schema is stable, declare explicit Java types in the DTO.
+4. If reading untyped data, choose the appropriate feature: `USE_LONG_FOR_INTS`, `USE_BIG_INTEGER_FOR_INTS`, or `USE_BIG_DECIMAL_FOR_FLOATS`.
+5. If only a single adapter needs a dedicated policy, use `ObjectReader` instead of modifying the shared mapper.
+6. If using `JsonNode` or the Streaming API, check the token/type and range before converting.
+7. Validate values against business rules after parsing.
+8. Test boundary values, large numbers, decimals, and different representations.
+9. If JSON passes through JavaScript or other systems, verify precision preservation on the consumer side.
 
-## 15. Bảng ghi nhớ
+## 15. Cheat sheet
 
-| Nhu cầu | Kiểu hoặc cấu hình phù hợp |
+| Need | Suitable type or configuration |
 |---|---|
-| Số đếm có miền nhỏ, xác định | `int` / `Integer` |
-| Số nguyên 64-bit | `long` / `Long` |
-| Số nguyên rất lớn | `BigInteger` |
-| Phép tính gần đúng | `double` / `Double` |
-| Tiền và số thập phân cần chính xác | `BigDecimal` |
-| Số nguyên không định kiểu muốn dùng Long | `USE_LONG_FOR_INTS` |
-| Số nguyên không định kiểu muốn dùng BigInteger | `USE_BIG_INTEGER_FOR_INTS` |
-| Số thập phân không định kiểu muốn dùng BigDecimal | `USE_BIG_DECIMAL_FOR_FLOATS` |
-| Cần kiểm tra loại và miền số trong cây JSON | `JsonNode.isIntegralNumber()`, `numberType()`, `canConvertToLong()` |
-| Cần đọc token số theo luồng | `JsonParser.getNumberType()`, `getBigIntegerValue()`, `getDecimalValue()` |
+| Small, bounded count | `int` / `Integer` |
+| 64-bit integer | `long` / `Long` |
+| Very large integer | `BigInteger` |
+| Approximate calculations | `double` / `Double` |
+| Money and decimals requiring precision | `BigDecimal` |
+| Untyped integers wanting Long | `USE_LONG_FOR_INTS` |
+| Untyped integers wanting BigInteger | `USE_BIG_INTEGER_FOR_INTS` |
+| Untyped decimals wanting BigDecimal | `USE_BIG_DECIMAL_FOR_FLOATS` |
+| Need to check numeric type and range in JSON tree | `JsonNode.isIntegralNumber()`, `numberType()`, `canConvertToLong()` |
+| Need to read numeric tokens in a stream | `JsonParser.getNumberType()`, `getBigIntegerValue()`, `getDecimalValue()` |
 
-JSON không truyền theo nó thông tin `int`, `long`, `double` hay `BigDecimal`; ứng dụng phải lựa chọn cách biểu diễn. Với dữ liệu có schema rõ ràng, DTO khai báo kiểu cụ thể là lựa chọn dễ hiểu. Với `Object`, map hoặc collection không định kiểu, cần quyết định chính sách số của Jackson để tránh ép kiểu sai và mất chính xác. Đối với dữ liệu tiền hoặc số thập phân quan trọng, hãy dùng `BigDecimal` từ đầu và kiểm thử các giá trị biên thay vì chuyển đổi sau khi đã mất độ chính xác.
+JSON does not carry `int`, `long`, `double`, or `BigDecimal` metadata with it; the application must choose the representation. For data with a clear schema, a DTO declaring explicit types is the easiest option to understand. For `Object`, maps, or untyped collections, you must decide Jackson's numeric policy to avoid wrong casts and precision loss. For monetary data or critical decimal numbers, use `BigDecimal` from the beginning and test boundary values rather than converting after precision has already been lost.

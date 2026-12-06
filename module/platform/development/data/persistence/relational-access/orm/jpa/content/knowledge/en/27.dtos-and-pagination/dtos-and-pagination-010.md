@@ -1,12 +1,12 @@
-# Tránh trả đồ thị entity trực tiếp qua lớp giao tiếp ứng dụng
+# Avoiding Returning Entity Graphs Directly Across the Application Communication Layer
 
-Khi xây ứng dụng với **JPA**, một entity không chỉ là đối tượng chứa dữ liệu. Nó còn gắn với những khái niệm quan trọng của ORM: **persistence context**, **lazy loading**, **identity map**, **dirty checking**, **quan hệ hai chiều**, **cơ chế fetch** và **transaction**. Trái lại, lớp giao tiếp ứng dụng như REST API, GraphQL, gRPC hay message event cần một **hợp đồng dữ liệu rõ ràng, có phạm vi và được kiểm soát**.
+When building applications with **JPA**, an entity is not merely a plain data container. It is tied to core ORM mechanisms: the **persistence context**, **lazy loading**, **identity map**, **dirty checking**, **bidirectional relationships**, **fetch strategies**, and **transactions**. By contrast, the application communication boundary—such as REST APIs, GraphQL, gRPC, or message events—requires a **clear, bounded, and controlled data contract**.
 
-Vì vậy, một nguyên tắc thiết kế quan trọng là:
+Therefore, a key architectural principle is:
 
-> **Không mặc định trả nguyên JPA entity hoặc toàn bộ entity graph từ service/repository ra API. Hãy tạo DTO (Data Transfer Object) theo đúng use case, tải trước những dữ liệu DTO cần và chỉ công bố những trường được phép.**
+> **Do not return raw JPA entities or entire entity graphs from services/repositories to APIs by default. Create use-case-specific DTOs (Data Transfer Objects), load only the data each DTO needs beforehand, and expose only authorized fields.**
 
-Một controller có vẻ rất gọn:
+A controller may look remarkably concise:
 
 ```java
 @GetMapping("/orders/{id}")
@@ -15,20 +15,20 @@ public SalesOrder getOrder(@PathVariable Long id) {
 }
 ```
 
-nhưng có thể phát sinh hàng loạt vấn đề:
+yet it can trigger a cascade of problems:
 
-- Serializer đụng vào `@OneToMany(fetch = LAZY)` khi persistence context đã đóng → `LazyInitializationException` hoặc lỗi tương đương.
-- Persistence context vẫn mở thì serializer tự kích hoạt **N+1 queries**, thậm chí tải hàng nghìn bản ghi ngoài dự kiến.
-- `SalesOrder` có quan hệ ngược `OrderItem.order` → JSON đệ quy vô hạn.
-- `Customer` chứa email, số điện thoại hoặc thông tin nội bộ mà endpoint không có quyền công bố.
-- Trả một entity graph lớn khiến response chậm, memory tăng và contract API thay đổi mỗi khi entity mapping thay đổi.
-- Dùng chính entity làm request body để `save/merge` còn mở ra nguy cơ **mass assignment/over-posting**.
+- The serializer accesses a `@OneToMany(fetch = LAZY)` association after the persistence context closes → `LazyInitializationException` or an equivalent error.
+- If the persistence context stays open, the serializer triggers **N+1 queries**, potentially loading thousands of unexpected rows.
+- `SalesOrder` has a back-reference `OrderItem.order` → infinite JSON recursion.
+- `Customer` contains email, phone number, or internal fields that the endpoint has no permission to expose.
+- Returning a large entity graph slows responses, increases memory consumption, and breaks the API contract whenever entity mappings change.
+- Accepting an entity as a request body for `save`/`merge` opens the door to **mass assignment/over-posting**.
 
-Bài học này giải thích bản chất các rủi ro ấy và xây dựng kiến trúc **entity ở tầng persistence, DTO ở ranh giới giao tiếp, query/projection theo nhu cầu, phân trang có kiểm soát, mapping trong transaction**, cùng cách kiểm thử để bảo đảm tính đúng đắn, bảo mật và hiệu năng. Ngữ cảnh là chương **DTO và phân trang** thuộc module **Data Persistence Relational Access ORM JPA**.
+This lesson explains the root causes of those risks and establishes an architecture with **entities in the persistence layer, DTOs at communication boundaries, use-case-driven queries/projections, controlled pagination, and mapping inside transactions**, along with testing practices to safeguard correctness, security, and performance. The context is the **DTOs and Pagination** chapter in the **Data Persistence Relational Access ORM JPA** module.
 
-## 1. Entity graph khác với API response như thế nào?
+## 1. How Does an Entity Graph Differ from an API Response?
 
-**Entity graph** trong nghĩa domain/ORM là mạng các entity và associations liên quan:
+An **entity graph** in domain/ORM terms is a network of entities and related associations:
 
 ```text
 SalesOrder
@@ -43,9 +43,9 @@ SalesOrder
  └── AuditRecord [0..N]
 ```
 
-Trong JPA, một số quan hệ được nạp ngay, một số chỉ là proxy/lazy collection. **Cấu trúc Java object graph không đồng nghĩa toàn bộ dữ liệu đã nằm trong RAM**, và một getter có thể khiến provider truy vấn database.
+In JPA, some associations are loaded eagerly while others are proxies or lazy collections. **The Java object graph topology does not mean all data is already in RAM**, and calling a getter can cause the provider to query the database.
 
-**API response** là thông tin được ứng dụng chủ động công bố cho caller:
+An **API response** is the information the application deliberately exposes to a caller:
 
 ```json
 {
@@ -61,17 +61,17 @@ Trong JPA, một số quan hệ được nạp ngay, một số chỉ là proxy/
 }
 ```
 
-Response trên không cần:
+This response does not need:
 
-- Địa chỉ chi tiết của customer.
-- Token, cờ nội bộ, ghi chú hỗ trợ, lịch sử audit.
-- Toàn bộ products, suppliers và orders khác của customer.
-- Mọi payment/line/shipment của order.
-- Các proxy/metadata nội bộ của ORM.
+- Detailed customer addresses.
+- Tokens, internal flags, support notes, or audit history.
+- All products, suppliers, or other orders of the customer.
+- Every payment, line item, or shipment of the order.
+- Internal ORM proxies or metadata.
 
-Entity graph mô tả **khả năng đi từ object này sang object khác**; response DTO mô tả **những dữ liệu caller được nhận trong một operation cụ thể**.
+An entity graph models **navigation paths from object to object**; a response DTO specifies **what data the caller is permitted to receive for a given operation**.
 
-### 1.1. Sơ đồ ranh giới kiến trúc
+### 1.1. Architectural Boundary Diagram
 
 ```mermaid
 flowchart LR
@@ -91,17 +91,17 @@ flowchart LR
     A -->|"JSON / message"| C
 ```
 
-Đặc điểm cần giữ:
+Properties to preserve:
 
-1. **Entities** được quản lý bên trong vùng persistence/application.
-2. **DTO** được tạo ở một điểm rõ ràng trước khi rời application boundary.
-3. Dữ liệu DTO phải được lấy có chủ đích qua projection/fetch plan phù hợp.
-4. Quyền truy cập và tenant scope được kiểm tra **trước khi** dữ liệu được trả.
-5. Serialization chỉ đọc DTO đã xây xong, không bị coi là nơi thực thi truy vấn.
+1. **Entities** stay managed inside the persistence/application boundary.
+2. **DTOs** are constructed at a clear point before leaving the application boundary.
+3. DTO data is fetched intentionally through projections or explicit fetch plans.
+4. Access rights and tenant scope are enforced **before** data is returned.
+5. Serialization reads pre-built DTOs and is never used as a query execution layer.
 
-## 2. Một mô hình entity dễ gây vấn đề
+## 2. An Entity Model Prone to Trouble
 
-Ta dùng ví dụ bán hàng với một `SalesOrder` có customer, items và payments.
+Consider a sales domain where `SalesOrder` references customer, items, and payments.
 
 ### 2.1. `SalesOrder`
 
@@ -160,7 +160,7 @@ public class SalesOrder {
     public long getVersion() { return version; }
 
     public void changeStatus(OrderStatus next) {
-        // Một hệ thống thật cần kiểm tra state transition hợp lệ.
+        // A real system must validate legal state transitions.
         this.status = next;
     }
 }
@@ -176,7 +176,7 @@ public enum OrderStatus {
 }
 ```
 
-### 2.2. `Customer` có trường không nên công bố
+### 2.2. `Customer` with Fields That Should Not Be Exposed
 
 ```java
 package example.sales.domain;
@@ -213,9 +213,9 @@ public class Customer {
 }
 ```
 
-Trường `internalRiskScore` phục vụ quản trị/rủi ro nội bộ. Một API dành cho người mua không được tự động nhận trường này chỉ vì entity có public getter.
+`internalRiskScore` exists for internal administration and risk assessment. A buyer-facing API must not automatically expose it merely because the entity has a public getter.
 
-### 2.3. `OrderItem` và `Payment`
+### 2.3. `OrderItem` and `Payment`
 
 ```java
 package example.sales.domain;
@@ -281,11 +281,11 @@ public class Payment {
 }
 ```
 
-Mô hình này rất bình thường cho JPA persistence. Vấn đề nảy sinh khi **cố serialize trực tiếp toàn bộ các entity đó** thành response JSON.
+This model is completely normal for JPA persistence. Problems emerge when you **try to serialize these entities directly** into JSON responses.
 
-## 3. Anti-pattern: controller trả `@Entity`
+## 3. Anti-Pattern: Controller Returning `@Entity`
 
-Ví dụ:
+Example:
 
 ```java
 @RestController
@@ -306,7 +306,7 @@ public class OrderController {
 }
 ```
 
-Controller này cho JSON serializer thấy `SalesOrder` và các getter:
+This controller exposes `SalesOrder` and its getters to the JSON serializer:
 
 ```text
 getCustomer()
@@ -316,7 +316,7 @@ getVersion()
 ...
 ```
 
-Serializer (ví dụ Jackson trong Spring MVC) có thể duyệt qua chúng theo bean/property introspection, tùy cấu hình:
+A serializer (such as Jackson in Spring MVC) can traverse them via bean/property introspection depending on configuration:
 
 ```text
 SalesOrder.getCustomer()
@@ -325,7 +325,7 @@ SalesOrder.getCustomer()
         -> ...
 ```
 
-Hoặc:
+Or:
 
 ```text
 SalesOrder.getItems()
@@ -333,19 +333,19 @@ SalesOrder.getItems()
      -> SQL SELECT ...
 ```
 
-Hoặc:
+Or:
 
 ```text
 SalesOrder.getCustomer()
   -> Customer.getInternalRiskScore()
-     -> field nội bộ xuất hiện trong response
+     -> internal field leaks into response
 ```
 
-Không nên giả định rằng Hibernate proxy hay Jackson tự hiểu **ý định nghiệp vụ và quyền công bố thông tin**. Jackson nhìn thấy object properties; nó không biết endpoint “chỉ muốn đơn hàng và tên người mua”.
+Never assume Hibernate proxies or Jackson automatically understand **business intent and authorization rules**. Jackson inspects Java properties; it does not know this endpoint “only wants the order and customer name.”
 
-### 3.1. Thiết kế sai cả ở chiều nhận request
+### 3.1. Equally Flawed on the Request Input Side
 
-Một controller:
+A controller like:
 
 ```java
 @PutMapping("/{id}")
@@ -356,46 +356,46 @@ public SalesOrder update(
 }
 ```
 
-còn nguy hiểm hơn:
+is even more hazardous:
 
-- Caller có thể gửi fields không được phép sửa.
-- `tenantId`, `status`, `customer`, `version` hoặc ID bị điều khiển ngoài ý định.
-- `save`/`merge` của JPA không phải bộ kiểm tra authorization và không tự áp business state transitions.
-- Nested collections trong request có thể dẫn tới cascading, replacement hoặc detached-state bugs.
+- The caller can submit fields they are not allowed to modify.
+- `tenantId`, `status`, `customer`, `version`, or `id` can be manipulated unintentionally.
+- JPA `save`/`merge` is not an authorization guard and does not enforce valid business state transitions.
+- Nested collections in the request can trigger cascading, replacement, or detached-state bugs.
 
-Hai chiều **request** và **response** đều cần DTO riêng; “trả entity trực tiếp” và “nhận entity trực tiếp” đều gây coupling giữa persistence model và API contract.
+Both **request** and **response** directions require dedicated DTOs; both “returning entities directly” and “accepting entities directly” tightly couple the persistence model to the API contract.
 
-## 4. Rủi ro thứ nhất: lazy loading khi serialization
+## 4. Risk 1: Lazy Loading During Serialization
 
-JPA associations có thể được cấu hình:
+JPA associations are commonly configured as:
 
 ```java
 @OneToMany(mappedBy = "order", fetch = FetchType.LAZY)
 private List<OrderItem> items;
 ```
 
-Khi service lấy `SalesOrder`, `items` thường chưa được nạp. Sau khi transaction/persistence context đóng:
+When the service fetches `SalesOrder`, `items` is typically uninitialized. Once the transaction/persistence context closes:
 
 ```text
-Controller nhận SalesOrder
+Controller receives SalesOrder
      |
      v
-HTTP framework bắt đầu serialize JSON
+HTTP framework begins JSON serialization
      |
      v
-Jackson gọi order.getItems()
+Jackson calls order.getItems()
      |
      v
-Hibernate cần truy vấn DB để khởi tạo collection
+Hibernate needs to query DB to initialize collection
      |
      v
-Không còn Session/Persistence Context phù hợp
+No active Session / Persistence Context
      |
      v
 LazyInitializationException
 ```
 
-Lỗi điển hình trong Hibernate:
+Typical Hibernate error:
 
 ```text
 org.hibernate.LazyInitializationException:
@@ -404,76 +404,76 @@ example.sales.domain.SalesOrder.items
 could not initialize proxy - no Session
 ```
 
-Thông điệp cụ thể tùy Hibernate version và collection/proxy. Đây là lỗi Hibernate-specific; provider JPA khác có thể biểu hiện khác.
+Exact messages vary across Hibernate versions and proxy/collection types. This exception is Hibernate-specific; other JPA providers behave differently.
 
-### 4.1. Nguyên nhân không phải “JPA bị hỏng”
+### 4.1. The Root Cause Is Not “JPA Is Broken”
 
-Entity có lazy association cần một persistence context/Session phù hợp để khởi tạo. Nếu lớp giao tiếp đòi thêm dữ liệu **sau khi unit of work đã kết thúc**, kiến trúc đang để serialization quyết định fetch plan quá muộn.
+An entity with lazy associations needs an active persistence context/Session to initialize them. If the communication layer asks for more data **after the unit of work ends**, the architecture is letting serialization dictate the fetch plan too late.
 
-### 4.2. Không chữa bằng EAGER ở tất cả associations
+### 4.2. Do Not Fix This by Making All Associations EAGER
 
-Một phản ứng:
+Reacting with:
 
 ```java
 @OneToMany(fetch = FetchType.EAGER)
 private List<OrderItem> items;
 ```
 
-có thể làm mất lỗi lazy ở một tình huống, nhưng tạo nhiều truy vấn hoặc hàng JOIN không cần cho các use case khác. Đặc biệt, nhiều EAGER to-many collections có thể gây nhân số hàng SQL hoặc restriction như multiple bags trên Hibernate.
+may hide a lazy error in one spot while spawning unwanted queries or large JOINs across every unrelated use case. In particular, multiple `EAGER` to-many collections cause SQL row multiplication or provider limits such as Hibernate's multiple-bag restriction.
 
-**Đúng hơn:** quyết định DTO cần fields nào, tải fields đó trong service boundary, rồi trả DTO không chứa lazy proxy.
+**Better approach:** Decide which fields the DTO requires, load those fields inside the service boundary, and return a DTO containing zero lazy proxies.
 
-## 5. Open EntityManager in View không phải giải pháp thiết kế API
+## 5. Open EntityManager in View Is Not an API Design Solution
 
-Một số ứng dụng Spring Web sử dụng **Open EntityManager in View** (OEIV/OSIV). Cơ chế này có thể giữ persistence context gắn với request lâu hơn transaction service, tạo điều kiện cho lazy loading xảy ra khi view/serializer duyệt associations.
+Some Spring Web applications enable **Open EntityManager in View** (OEIV/OSIV). It keeps the persistence context bound to the HTTP request past the service transaction, allowing lazy loading while views or serializers traverse associations.
 
-Vì vậy, một endpoint trả entity có thể:
+As a result, an entity-returning endpoint might behave as:
 
 ```text
-Ở máy A:
-    trả JSON thành công (OSIV đang bật)
+On machine A:
+    JSON succeeds (OSIV enabled)
 
-Ở máy B:
-    LazyInitializationException (OSIV tắt)
+On machine B:
+    LazyInitializationException (OSIV disabled)
 ```
 
-Điều đó **không có nghĩa endpoint ở máy A đã tốt hơn**. Khi OSIV mở:
+That **does not mean machine A's endpoint is well designed**. With OSIV active:
 
-- Serializer có thể phát SQL mà controller/service không chủ động thiết kế.
-- Các association lồng nhau có thể gây N+1 và tải dữ liệu rất rộng.
-- Có thể xảy ra truy cập dữ liệu ngoài transaction nghiệp vụ đã kết thúc, ảnh hưởng cách nhìn về consistency.
-- Request giữ tài nguyên persistence lâu hơn theo hành vi cấu hình.
-- Cấu trúc JSON có thể phụ thuộc vào những getters/relations mới được thêm.
+- Serializers emit SQL queries that neither controllers nor services intentionally designed.
+- Nested associations trigger N+1 queries and pull unexpectedly wide graphs.
+- Data reads can occur outside the completed business transaction, hurting consistency guarantees.
+- Requests hold onto persistence resources longer per configuration behavior.
+- JSON output can implicitly change whenever new getters or relations are added.
 
-Trong một dự án Spring Boot có thể cấu hình:
+In Spring Boot, applications often configure:
 
 ```properties
 spring.jpa.open-in-view=false
 ```
 
-Đây là lựa chọn kiến trúc để không phụ thuộc vào lazy SQL trong lớp web; không phải setting bắt buộc của mọi hệ thống. Ngay cả khi OSIV được bật vì lý do khác, **service nên trả DTO đã được xây đủ dữ liệu** và serializer không nên truy cập entities.
+This is an architectural choice to avoid relying on lazy SQL in the web layer rather than a mandatory setting for every system. Even if OSIV remains enabled for other reasons, **services should return fully populated DTOs** so serializers never touch entities.
 
-### 5.1. Không áp `@Transactional` ở controller chỉ để serialize entity
+### 5.1. Do Not Put `@Transactional` on Controllers Just to Serialize Entities
 
-`@Transactional` trên controller không tự là một hợp đồng bảo đảm serialization chạy bên trong transaction, vì việc ghi response body thường được framework thực hiện sau khi method controller trả kết quả. Cơ chế proxy/AOP, filter và request lifecycle khác nhau theo framework.
+`@Transactional` on a controller does not guarantee that response body serialization runs inside the transaction, because HTTP frameworks typically serialize the return value after the controller method exits. Proxy/AOP mechanics, filters, and request lifecycles vary across frameworks.
 
-Thay vì kéo transaction tới HTTP rendering, nên:
+Instead of stretching transactions over HTTP rendering:
 
 ```text
 Service transaction:
     query + authorization + DTO mapping
-    -> đóng transaction
+    -> close transaction
 
 Controller:
-    trả DTO
+    return DTO
 
 HTTP serializer:
-    chỉ serialize dữ liệu Java thuần
+    serialize plain Java data only
 ```
 
-## 6. Rủi ro thứ hai: vòng lặp JSON do quan hệ hai chiều
+## 6. Risk 2: JSON Infinite Loops from Bidirectional Relationships
 
-Với:
+Given:
 
 ```java
 class SalesOrder {
@@ -487,7 +487,7 @@ class OrderItem {
 }
 ```
 
-Object graph chứa chu trình:
+The object graph contains cycles:
 
 ```text
 Order#101
@@ -498,19 +498,19 @@ Order#101
               -> ...
 ```
 
-Khi serializer đi theo mọi relation, nó có thể đệ quy đến khi phát sinh lỗi như StackOverflowError, lỗi mapping/serialization cycle hoặc JSON cực lớn, tùy serializer/configuration.
+When a serializer follows every relation, it recurses until failing with `StackOverflowError`, cycle-detection mapping errors, or huge JSON payloads depending on serializer configuration.
 
-### 6.1. Vì sao domain cần hai chiều?
+### 6.1. Why Does the Domain Have Bidirectional Relationships?
 
-Trong persistence/domain, bidirectional relation có thể hữu ích:
+In persistence/domain code, bidirectional mappings can be handy:
 
-- Từ order xem các items.
-- Từ item truy cập order sở hữu.
-- Thiết lập quan hệ để đồng bộ FK đúng.
+- Navigate from order to its items.
+- Navigate from an item to its owning order.
+- Synchronize both sides when setting foreign keys.
 
-Nhưng **API response không cần sao chép nguyên từng cạnh của object graph**. Một JSON detail có thể trả items, mỗi item chỉ cần ID/SKU/quantity chứ không cần nhúng lại toàn bộ order.
+However, **an API response does not need to mirror every edge of the object graph**. A detail JSON payload can return items with just ID, SKU, and quantity without embedding the parent order back inside each item.
 
-### 6.2. DTO làm graph trở thành cây có độ sâu hữu hạn
+### 6.2. DTOs Turn the Graph Into a Bounded-Depth Tree
 
 ```json
 {
@@ -523,11 +523,11 @@ Nhưng **API response không cần sao chép nguyên từng cạnh của object 
 }
 ```
 
-Những object `items` chỉ chứa dữ liệu cần cho người xem. Không có trường `item.order` dẫn ngược đến parent, nên không xuất hiện recursion ngoài ý muốn.
+`items` entries hold only what the viewer needs. With no `item.order` reference pointing back to the parent, unintended recursion disappears.
 
-## 7. Rủi ro thứ ba: tải nhiều dữ liệu và N+1
+## 7. Risk 3: Over-Fetching and N+1 Queries
 
-Giả sử một endpoint trả 50 orders:
+Suppose an endpoint returns 50 orders:
 
 ```java
 @GetMapping
@@ -536,7 +536,7 @@ public List<SalesOrder> list() {
 }
 ```
 
-Nếu JSON serializer truy cập:
+If the JSON serializer accesses:
 
 ```text
 order.customer.displayName
@@ -544,18 +544,18 @@ order.items
 order.payments
 ```
 
-thì với lazy associations provider có thể chạy:
+then with lazy associations the provider can execute:
 
 ```text
 1 SELECT orders
-50 SELECT customers   (ít hơn nếu customer trùng hoặc cache hit)
+50 SELECT customers   (fewer if customers repeat or hit cache)
 50 SELECT items
 50 SELECT payments
 ```
 
-Tổng có thể lên đến **151 SQL statements**, thay vì một kế hoạch được thiết kế có chủ đích. Số thực tế phụ thuộc cache, batch fetching, entity graph, provider và trạng thái persistence context.
+Totaling up to **151 SQL statements** instead of a deliberate query plan. Exact counts depend on caches, batch fetching, entity graphs, provider behavior, and persistence context state.
 
-### 7.1. Thêm cả hai collection vào JOIN FETCH cũng chưa chắc tốt
+### 7.1. Putting Both Collections Into JOIN FETCH Isn't Great Either
 
 ```sql
 select distinct o
@@ -564,34 +564,34 @@ left join fetch o.items
 left join fetch o.payments
 ```
 
-Nếu mỗi order có 10 items và 6 payments, query có thể sinh:
+If each order has 10 items and 6 payments, the query can generate:
 
 \[
 50 \times 10 \times 6 = 3000
 \]
 
-SQL rows, dù danh sách chỉ cần 50 root orders. Với Hibernate, nhiều collections có bag semantics còn có thể dẫn đến `MultipleBagFetchException`.
+SQL rows, even though the list only needs 50 root orders. On Hibernate, multiple bag-semantic collections can also throw `MultipleBagFetchException`.
 
-### 7.2. Không ép serializer thành fetch planner
+### 7.2. Do Not Force the Serializer to Be Your Fetch Planner
 
-Nếu serializer được tự do truy cập bất kỳ association nào, việc thêm một getter mới trong entity có thể thay đổi đáng kể query behavior của endpoint mà không thay đổi code controller. Đây là **hiệu năng khó dự đoán**.
+When a serializer can freely traverse any association, adding a single getter on an entity can drastically change an endpoint's SQL behavior without touching controller code—causing **unpredictable performance**.
 
-DTO giúp khai báo rõ:
+DTOs declare data contracts upfront:
 
 ```text
-API order list:
+Order list API:
     id, orderNumber, status, createdAt, customerName
 
-API order detail:
+Order detail API:
     id, orderNumber, status, customer brief,
-    các items được giới hạn hoặc lấy qua API riêng
+    bounded items preview or dedicated endpoint
 ```
 
-Mỗi trường có một nguồn query/fetch plan cụ thể; serialization không gây SQL mới.
+Every field has an explicit query/fetch plan source; serialization triggers zero SQL.
 
-## 8. Rủi ro thứ tư: rò rỉ dữ liệu và quyền truy cập
+## 8. Risk 4: Data Leakage and Broken Access Control
 
-Nếu entity `Customer` có:
+If the `Customer` entity has:
 
 ```java
 private String email;
@@ -599,12 +599,12 @@ private Integer internalRiskScore;
 private String supportNote;
 ```
 
-thì việc trả `SalesOrder.customer` có thể khiến các thuộc tính này được serialize nếu getter/field visibility cho phép. Không phải cứ user được xem order là được xem **tất cả** thông tin customer.
+returning `SalesOrder.customer` exposes all readable properties whenever getters/field visibility allow. Being permitted to view an order does not imply permission to read **every** attribute of the customer.
 
-Một thay đổi persistence bình thường:
+A routine persistence change:
 
 ```java
-// Developer thêm để phục vụ công việc hỗ trợ nội bộ.
+// Added by a developer for internal support workflows.
 private String investigationMemo;
 
 public String getInvestigationMemo() {
@@ -612,18 +612,18 @@ public String getInvestigationMemo() {
 }
 ```
 
-có thể vô tình trở thành **thay đổi public API** nếu entity đang được trả trực tiếp.
+accidentally alters the **public API** if the entity is serialized directly.
 
-### 8.1. DTO theo nguyên tắc allowlist
+### 8.1. Allowlist-Based DTOs
 
-Thay vì ẩn một số field bằng danh sách loại trừ:
+Instead of hiding fields with a denylist:
 
 ```java
 @JsonIgnore
 private String internalRiskScore;
 ```
 
-hãy chọn rõ **những field được phép xuất hiện**:
+explicitly declare **only the fields permitted to be exposed**:
 
 ```java
 public record CustomerBriefResponse(
@@ -632,13 +632,13 @@ public record CustomerBriefResponse(
 ) {}
 ```
 
-Ở đây, dù entity sau này có thêm `internalRiskScore` hay `investigationMemo`, kiểu `CustomerBriefResponse` **không tự thêm chúng vào JSON**.
+Now even if `internalRiskScore` or `investigationMemo` is added to the entity later, `CustomerBriefResponse` **never leaks them into JSON**.
 
-### 8.2. DTO không thay thế authorization
+### 8.2. DTOs Do Not Replace Authorization
 
-Một DTO chỉ chứa `id` và `status` vẫn có thể rò rỉ dữ liệu nếu query cho phép đọc order của tenant khác. **DTO kiểm soát hình dạng dữ liệu; authorization kiểm soát ai được xem đối tượng nào.**
+A DTO containing only `id` and `status` still leaks data if the query returns orders belonging to another tenant. **DTOs control field shape; authorization controls who may access which rows.**
 
-Ví dụ repository phải lọc:
+Repository queries must filter properly:
 
 ```java
 select o
@@ -647,11 +647,11 @@ where o.id = :id
   and o.tenantId = :tenantId
 ```
 
-Trong đó `tenantId` đến từ authenticated context/authorized scope, không tin tùy ý request parameter.
+where `tenantId` comes from the authenticated context/authorized scope, never blindly from a request parameter.
 
-### 8.3. Response cho vai trò khác nhau
+### 8.3. Role-Specific Responses
 
-Một staff có thể được xem payment reference, còn người mua chỉ thấy trạng thái/tổng tiền. Tạo các DTO phù hợp:
+Support staff may view payment references while buyers only see order status and totals. Define role-appropriate DTOs:
 
 ```java
 public record CustomerOrderResponse(
@@ -668,30 +668,30 @@ public record StaffOrderResponse(
 ) {}
 ```
 
-Không nên dùng cùng một entity cho mọi role rồi hy vọng serializer tự đoán quyền dựa vào endpoint.
+Do not share one entity across every role hoping the serializer guesses permissions per endpoint.
 
-## 9. Rủi ro thứ năm: API contract bị khóa vào database model
+## 9. Risk 5: Locking the API Contract to the Database Model
 
-Entity thường đổi vì:
+Entities evolve frequently due to:
 
-- Thêm/move quan hệ.
-- Đổi tên persistent property.
-- Refactor inheritance/embedded object.
-- Chuyển từ một bảng sang nhiều bảng.
-- Bổ sung cache/audit/technical metadata.
-- Đổi JPA provider hoặc lazy enhancement strategy.
+- Adding or moving relationships.
+- Renaming persistent attributes.
+- Refactoring inheritance or embedded value objects.
+- Splitting one table into several.
+- Adding caching, auditing, or technical metadata.
+- Switching JPA providers or bytecode-enhancement strategies.
 
-Nếu HTTP response là JSON của entity, những thay đổi ấy có thể ảnh hưởng public field names, cấu trúc nested objects hoặc giá trị null/lazy ngay cả khi **yêu cầu API không thay đổi**.
+When HTTP responses serialize entities directly, those persistence changes alter public field names, nested structures, or null/lazy values even though **API requirements never changed**.
 
-### 9.1. DTO là lớp cách ly
+### 9.1. DTOs Act as an Anti-Corruption Layer
 
-Entity có thể:
+The entity may use:
 
 ```java
 private String orderNumber;
 ```
 
-API lại muốn:
+while the API specifies:
 
 ```json
 {
@@ -699,7 +699,7 @@ API lại muốn:
 }
 ```
 
-DTO giúp định nghĩa property theo contract API:
+A DTO defines the API contract:
 
 ```java
 public record OrderPublicResponse(
@@ -716,37 +716,37 @@ new OrderPublicResponse(
     entity.getOrderNumber());
 ```
 
-Sau đó đổi persistence field từ `orderNumber` sang `externalReference` có thể chỉ cần sửa mapper/query, **không buộc đổi JSON contract**.
+Later, renaming `orderNumber` to `externalReference` only updates the mapper or query, **without breaking the JSON contract**.
 
-### 9.2. DTO không nhất thiết là 1:1 với bảng
+### 9.2. DTOs Need Not Be 1:1 with Database Tables
 
-Một response có thể kết hợp:
+A response can combine:
 
-- Columns từ nhiều entities.
-- Giá trị tổng hợp `itemCount`.
-- Format dữ liệu dành cho client.
-- Link/ID tham chiếu tới resource khác.
-- Trạng thái được suy diễn từ nhiều trường.
+- Columns from multiple entities.
+- Computed aggregates like `itemCount`.
+- Client-oriented formatting.
+- Links/IDs referencing related resources.
+- Status derived from multiple fields.
 
-Đó là hợp đồng use case, không phải “entity nhưng bỏ annotation”.
+It represents a use-case contract, not “the entity minus annotations.”
 
-## 10. DTO là gì? Phân biệt ba loại thường dùng
+## 10. What Is a DTO? Distinguishing Three Common Roles
 
-**Data Transfer Object (DTO)** là một kiểu dữ liệu dùng để truyền thông tin giữa các tầng/hệ thống theo hợp đồng đã chọn. Nó thường không chứa JPA mapping annotation và không được quản lý bởi EntityManager.
+A **Data Transfer Object (DTO)** is a data carrier used to transfer information across layers or systems under a defined contract. It typically carries no JPA mapping annotations and is not managed by an `EntityManager`.
 
-Trong thiết kế ứng dụng, nên phân biệt:
+In application design, distinguish:
 
-| Loại | Mục đích | Ví dụ |
+| Type | Purpose | Examples |
 |---|---|---|
-| **Request DTO** | Nhận những trường caller được phép cung cấp | `CreateOrderRequest`, `UpdateOrderStatusRequest` |
-| **Response DTO** | Công bố chính xác dữ liệu client cần | `OrderListResponse`, `OrderDetailResponse` |
-| **Query projection DTO** | Nhận dữ liệu chọn lọc trực tiếp từ JPQL/Criteria/SQL | `OrderSummaryRow`, `ItemCountRow` |
+| **Request DTO** | Accepts strictly the fields callers may supply | `CreateOrderRequest`, `UpdateOrderStatusRequest` |
+| **Response DTO** | Exposes exact data clients need | `OrderListResponse`, `OrderDetailResponse` |
+| **Query Projection DTO** | Receives selected columns directly from JPQL/Criteria/SQL | `OrderSummaryRow`, `ItemCountRow` |
 
-Một class đôi khi có thể dùng vừa làm projection vừa làm response, nhưng không phải luôn là lựa chọn tốt. Khi query/domain và public API cần tiến hóa khác nhịp, tách projection nội bộ và response contract giúp tránh coupling.
+A single class can occasionally serve as both projection and response, though that is not always ideal. When query/domain models and public APIs evolve at different speeds, separating internal projections from response contracts prevents coupling.
 
-### 10.1. Java `record` phù hợp cho DTO bất biến
+### 10.1. Java `record` Fits Immutable DTOs Well
 
-Với Java 17+:
+With Java 17+:
 
 ```java
 package example.sales.api;
@@ -763,13 +763,13 @@ public record OrderListResponse(
 ) {}
 ```
 
-`record` cung cấp constructor và accessors, biểu diễn snapshot dữ liệu. Nó không yêu cầu `@Entity` và không mang persistence context theo.
+A `record` provides a canonical constructor and accessors representing a data snapshot. It needs no `@Entity` annotation and carries no persistence context.
 
-**Giới hạn:** record nông bất biến. Nếu record chứa `List` mutable, phần tử trong danh sách vẫn có thể bị sửa qua reference. Có thể dùng `List.copyOf(...)` tại constructor/mapping khi cần snapshot chắc chắn.
+**Caveat:** records are shallowly immutable. If a record holds a mutable `List`, callers can still mutate list contents through that reference. Use `List.copyOf(...)` in constructors or mappers when strict snapshot immutability is needed.
 
-### 10.2. DTO không tự động bảo mật
+### 10.2. DTOs Do Not Guarantee Security Automatically
 
-Một record:
+A record like:
 
 ```java
 public record UnsafeCustomerResponse(
@@ -778,13 +778,13 @@ public record UnsafeCustomerResponse(
 ) {}
 ```
 
-vẫn công bố dữ liệu nhạy cảm nếu developer chủ động đưa vào. DTO là công cụ **cho phép thiết kế allowlist và review**, không thay thế chính sách bảo mật, code review hay authorization.
+still exposes sensitive data if a developer deliberately adds those fields. DTOs **enable allowlist design and code review**, rather than replacing security policies, reviews, or authorization.
 
-## 11. Thiết kế response riêng cho list và detail
+## 11. Designing Separate Responses for List vs Detail
 
-Một endpoint danh sách thường không cần tất cả chi tiết.
+A list endpoint rarely needs every detail.
 
-### 11.1. List response gọn
+### 11.1. Compact List Response
 
 ```java
 public record OrderListResponse(
@@ -796,7 +796,7 @@ public record OrderListResponse(
 ) {}
 ```
 
-Ví dụ JSON:
+Example JSON:
 
 ```json
 {
@@ -808,9 +808,9 @@ Ví dụ JSON:
 }
 ```
 
-Không có items/payments. List API có thể trả hàng chục bản ghi mà payload vẫn nhỏ và predictable.
+No items or payments are included. The list API can return dozens of records with a small, predictable payload.
 
-### 11.2. Detail response có giới hạn
+### 11.2. Bounded Detail Response
 
 ```java
 import java.time.Instant;
@@ -848,25 +848,25 @@ public record OrderDetailResponse(
 ) {}
 ```
 
-Các record trên được trình bày cùng nhau để minh họa cấu trúc; trong Java thực tế, nhiều `public` top-level types cần nằm trong các source files tương ứng hoặc điều chỉnh visibility hợp lệ.
+These records are grouped together to illustrate structure; in real Java projects, multiple `public` top-level types go in separate source files or adjust visibility appropriately.
 
-Điểm cần chú ý:
+Key details:
 
-- `customer` chỉ chứa ID và displayName.
-- `itemPreview` là **một tập giới hạn**, không được hiểu là toàn bộ items.
-- `totalItemCount`/`hasMoreItems` giúp client biết còn dữ liệu.
-- `version` có thể phục vụ optimistic locking cho write requests nếu API contract yêu cầu.
-- Không trả `Payment` trực tiếp hoặc nhúng mọi payment vào detail mặc định; payment details có thể nằm ở endpoint/role riêng.
+- `customer` contains only ID and `displayName`.
+- `itemPreview` is **explicitly bounded**, never mistaken for all items.
+- `totalItemCount`/`hasMoreItems` inform the client whether more records exist.
+- `version` supports optimistic locking on subsequent write requests if the API requires it.
+- Do not embed raw `Payment` entities or all payments into the default detail response; payment details can live under a separate endpoint/role check.
 
-### 11.3. Không đặt tên field “items” nếu chỉ trả một phần mà không mô tả rõ
+### 11.3. Never Name a Field “items” If Only a Subset Is Returned Without Clarifying
 
-Nếu server trả 20 items đầu tiên trong 50 items nhưng đặt:
+If the server returns 20 out of 50 items labeled as:
 
 ```json
-{"items":[{"id":1}, {"id":2}]}
+{"items":[{"id":1}, {"id": 2}]}
 ```
 
-client có thể hiểu nhầm là order chỉ có 2 items. Các tên `itemPreview` hoặc một cấu trúc có metadata phân trang làm contract rõ hơn:
+clients may assume the order has only 2 items. Naming it `itemPreview` or wrapping with pagination metadata makes the contract explicit:
 
 ```json
 {
@@ -876,11 +876,11 @@ client có thể hiểu nhầm là order chỉ có 2 items. Các tên `itemPrevi
 }
 ```
 
-Trường hợp không cần preview, chỉ trả `itemCount` và link tới `/orders/{id}/items` cũng hợp lý.
+Where no preview is needed, returning just `itemCount` and a link to `/orders/{id}/items` is also clean.
 
-## 12. Vì sao không bao giờ mặc định nhúng vô hạn collections?
+## 12. Why Never Embed Unbounded Collections by Default?
 
-Ví dụ một customer có 40.000 orders, mỗi order 20 items và 5 payments. Nếu trả:
+Suppose a customer has 40,000 orders, each with 20 items and 5 payments. Returning:
 
 ```text
 Customer
@@ -889,11 +889,11 @@ Customer
      -> all Payments
 ```
 
-số records có thể hàng triệu, chưa tính product details. Một endpoint đọc “customer” trở thành một phép export khổng lồ.
+spans millions of records before even counting products. A single “get customer” endpoint turns into a massive export job.
 
-### 12.1. Đặt giới hạn theo level
+### 12.1. Bound Every Level
 
-Một hợp đồng hợp lý:
+A well-bounded contract:
 
 ```text
 GET /customers/7
@@ -903,25 +903,25 @@ GET /customers/7/orders?page=0&size=20
     -> Page<OrderListResponse>
 
 GET /orders/101
-    -> OrderDetailResponse + itemPreview (tối đa 10)
+    -> OrderDetailResponse + itemPreview (max 10)
 
 GET /orders/101/items?page=0&size=50
     -> Page<OrderItemResponse>
 ```
 
-**Độ sâu graph phải có giới hạn.** Đó không chỉ là vấn đề serialization; nó là quyết định về khả năng mở rộng và tính ổn định của API.
+**Graph depth must be bounded.** This is not merely a serialization concern; it is fundamental to API scalability and stability.
 
-### 12.2. Child collection có thể rất lệch kích thước
+### 12.2. Child Collections Can Have Extreme Skew
 
-Đừng giả định “mỗi order nhiều nhất 5 items” chỉ vì dữ liệu thử nghiệm như vậy. Cần xem p95/p99/max, đặt giới hạn hoặc thực thi phân trang trên child resource. Một vài outliers có thể gây OOM dù giá trị trung bình nhỏ.
+Never assume “each order has at most 5 items” based on test fixtures. Inspect p95/p99/max cardinalities, impose bounds, or paginate child resources. A few outlier records can trigger OutOfMemoryErrors even when average size looks tiny.
 
-### 12.3. Khi nào nhúng collection là hợp lý?
+### 12.3. When Is Embedding a Collection Reasonable?
 
-Nhúng một collection nhỏ và **có upper bound rõ** có thể tiện hơn gọi endpoint riêng. Ví dụ địa chỉ giao hàng đã được giới hạn bởi business rule, hoặc một enum-like list dưới 10 phần tử. Nhưng phải xuất phát từ business contract chứ không phải vì entity relation đã có sẵn.
+Embedding a small collection with a **hard business-enforced upper bound** can be more convenient than an extra endpoint—for example, a strictly capped delivery address list or an enum-like list under 10 items. Still, let the business contract drive that choice rather than just following an existing entity association.
 
-## 13. Cách thứ nhất: projection trực tiếp từ JPQL sang DTO
+## 13. Approach 1: Direct Projection from JPQL to DTO
 
-Với list page, cách tối ưu thường là **không tải SalesOrder entities rồi mới map**, mà SELECT đúng những columns response cần.
+For list pages, the cleanest approach is usually **not loading `SalesOrder` entities at all**, instead `SELECT`ing strictly the response columns.
 
 JPQL constructor projection:
 
@@ -940,56 +940,56 @@ List<OrderListResponse> result = em.createQuery(
     .getResultList();
 ```
 
-Giải thích:
+Explanation:
 
-1. `select new ...OrderListResponse(...)` tạo DTO theo constructor.
-2. `join o.customer c` là **to-one join**, không tạo phép nhân to-many như join items/payments.
-3. WHERE lọc tenant **ngay tại database**.
-4. ORDER BY có tie-breaker ID để thứ tự ổn định hơn.
-5. `setMaxResults(20)` giới hạn số parent list rows; không fetch to-many collection trong query.
-6. Result là DTO, không phải managed `SalesOrder`, nên serializer không thể lén gọi `getItems()` trên entity.
+1. `select new ...OrderListResponse(...)` constructs DTOs directly.
+2. `join o.customer c` is a **to-one join**, avoiding to-many multiplication caused by joining items or payments.
+3. `WHERE` enforces tenant filtering **at the database level**.
+4. `ORDER BY` includes an `id` tie-breaker for deterministic ordering.
+5. `setMaxResults(20)` bounds parent list rows; no to-many collection is fetched.
+6. The result is a DTO, not a managed `SalesOrder`, so serializers cannot secretly call `getItems()` on an entity.
 
-### 13.1. Vì sao projection thường tiết kiệm hơn entity fetch?
+### 13.1. Why Are Projections Typically Cheaper Than Entity Fetches?
 
-Entity query:
+An entity query:
 
 ```java
 select o from SalesOrder o
 ```
 
-có thể đọc nhiều mapped columns và tạo managed entities trong persistence context. Projection:
+reads all mapped columns and registers managed entities in the persistence context. A projection:
 
 ```java
 select new ...OrderListResponse(
     o.id, o.orderNumber, o.status, o.createdAt, c.displayName)
 ```
 
-chỉ yêu cầu những values cần thiết. Có thể giảm:
+requests only the needed values, reducing:
 
-- Bytes truyền từ database.
-- Số managed entities và dirty-checking overhead.
-- Rủi ro serialization associations.
-- Tải những fields không dùng.
+- Bytes transferred from the database.
+- Managed entity count and dirty-checking overhead.
+- Risk of accidental association serialization.
+- Loading unused columns.
 
-**Đừng đánh đồng DTO projection với mọi phép SELECT chắc chắn nhanh hơn:** query plan, joins, index và volume vẫn quyết định. Lợi ích là shape rõ ràng, dễ kiểm soát.
+**Do not assume every DTO projection SELECT is automatically faster:** query plans, joins, indexes, and data volume still govern speed. The clear win is explicit, predictable shape.
 
-### 13.2. Giới hạn constructor projection
+### 13.2. Limitations of Constructor Projections
 
-JPQL `select new` yêu cầu:
+JPQL `select new` requires:
 
-- Tên class/constructor phù hợp.
-- Thứ tự và kiểu arguments phù hợp.
-- Các field là persistent attributes/expressions hợp lệ.
+- Matching class name and constructor.
+- Matching argument order and types.
+- Valid persistent attributes/expressions.
 
-Compiler không phải lúc nào kiểm tra đủ JPQL string và constructor mapping tại compile time. Việc đổi constructor, kiểu trường hoặc provider có thể làm query lỗi runtime; cần integration tests.
+Compilers do not always validate JPQL strings against DTO constructors at compile time. Refactoring constructor signatures, field types, or switching providers can cause runtime query errors; cover them with integration tests.
 
-### 13.3. Không trả `Map<String,Object>` tùy tiện khi có contract rõ
+### 13.3. Avoid Returning Arbitrary `Map<String, Object>` When a Contract Exists
 
-Tuple/map projection linh hoạt nhưng dễ làm contract yếu kiểu và khó refactor. Với response ổn định, một record/class DTO rõ các fields giúp API documentation, tests và client generation chính xác hơn.
+Tuple/map projections are flexible yet weakly typed and fragile during refactoring. For stable APIs, dedicated record/class DTOs make API docs, tests, and client SDK generation far more reliable.
 
-## 14. Cách thứ hai: entity-to-DTO mapping ở service boundary
+## 14. Approach 2: Entity-to-DTO Mapping at the Service Boundary
 
-Nếu use case có nghiệp vụ trên managed entities hoặc cần truy cập một graph nhỏ đã biết, có thể nạp entity và map sang DTO trong transaction.
+When a use case executes domain logic on managed entities or reads a small, known graph, load entities and map them into DTOs within the transaction.
 
 Manual mapper:
 
@@ -1015,25 +1015,25 @@ public final class OrderMapper {
 }
 ```
 
-### 14.1. Mapper không tự biết fetch plan
+### 14.1. Mappers Do Not Control the Fetch Plan
 
-Đoạn:
+Code like:
 
 ```java
 entity.getCustomer().getDisplayName()
 ```
 
-có thể kích hoạt lazy loading nếu customer chưa được tải. Tương tự:
+triggers lazy loading if `customer` was not fetched. Likewise:
 
 ```java
 entity.getItems().stream().map(...)
 ```
 
-có thể nạp toàn bộ items, không phù hợp nếu có hàng chục nghìn items.
+can load tens of thousands of items unexpectedly.
 
-Vì vậy, **manual mapping không tự giải quyết N+1**. Nên thiết kế query để dữ liệu cần cho mapper đã được tải hoặc dùng direct projection.
+Hence **manual mapping does not eliminate N+1 automatically**. Design the query so everything the mapper touches is already fetched, or use a direct projection.
 
-### 14.2. Mapping nằm trong transaction/đơn vị công việc
+### 14.2. Keep Mapping Inside the Transaction / Unit of Work
 
 ```java
 @Service
@@ -1053,24 +1053,24 @@ public class OrderQueryService {
 }
 ```
 
-Đây là một ví dụ kiến trúc: `ResourceNotFoundException` là exception do ứng dụng tự định nghĩa và map ra HTTP 404 theo policy. Với dữ liệu nhiều tenant, truy vấn cũng phải kiểm tra tenant/ownership thay vì chỉ `find` theo ID toàn cục.
+This is an architectural illustration: `ResourceNotFoundException` is an application exception mapped to HTTP 404 per policy. In multi-tenant systems, queries must also filter by tenant/ownership rather than doing global ID lookups via `find`.
 
-DTO được tạo **trước khi method service kết thúc**. Sau đó controller chỉ serialize record chứa scalar values, không yêu cầu EntityManager mở.
+The DTO is constructed **before the service method exits**. Afterward the controller serializes a scalar record with no open `EntityManager` required.
 
-### 14.3. Khi nào ưu tiên mapping thay projection?
+### 14.3. When to Prefer Mapping Over Direct Projections?
 
-- Use case cần gọi domain methods trên managed entity.
-- Entity graph nhỏ, cố định, được kiểm soát.
-- Query đã fetch đủ dữ liệu và không tạo multiplication lớn.
-- Có business validations trước khi trả.
+- The use case invokes domain methods on managed entities.
+- The entity graph is small, fixed, and well-controlled.
+- The query already fetches the required associations without heavy row multiplication.
+- Business validations run before returning data.
 
-Khi use case là read-only list/reporting, direct DTO projection thường đơn giản và hiệu quả hơn.
+For read-only lists or reporting, direct DTO projections are generally simpler and more efficient.
 
-## 15. Cách thứ ba: dùng mapping library như MapStruct
+## 15. Approach 3: Using a Mapping Library Such as MapStruct
 
-Khi có nhiều DTO, mapper thủ công có thể dài. Một library như **MapStruct** có thể sinh mapping code từ source annotations trong quá trình compile.
+With many DTOs, hand-written mappers can get repetitive. Libraries like **MapStruct** generate mapping code at compile time from annotations.
 
-Ví dụ ý tưởng:
+Conceptual example:
 
 ```java
 import org.mapstruct.Mapper;
@@ -1087,44 +1087,44 @@ public interface OrderSummaryMapper {
 }
 ```
 
-MapStruct cần cấu hình dependency/annotation processor theo phiên bản dự án; đây **không phải API chuẩn của JPA**.
+MapStruct requires configuring dependencies and annotation processors per project version; it is **not a standard JPA API**.
 
-### 15.1. Mapper library không tự sửa lỗi fetch
+### 15.1. Mapping Libraries Do Not Fix Fetch Bugs
 
-`source = "customer.displayName"` có thể tương đương gọi getter trên lazy `Customer`. Nếu mapper chạy trên 100 `SalesOrder` mà chưa fetch customer, vẫn có nguy cơ N+1.
+`source = "customer.displayName"` simply emits a getter call on lazy `Customer`. Running that mapper across 100 `SalesOrder` entities with unfetched customers still causes N+1.
 
-Một rule khác:
+Similarly:
 
 ```java
 @Mapping(target = "items", source = "items")
 ```
 
-không tự động là ý tưởng tốt nếu items có thể rất lớn. Annotation không thay thế quyết định **DTO cần trường nào, dữ liệu được tải bằng query nào**.
+is not automatically safe if `items` can be huge. Mapping annotations never replace deciding **which DTO fields are allowed and which queries fetch the data**.
 
-### 15.2. Review generated mapper
+### 15.2. Review Generated Mappers
 
-Khi mapping entity-to-DTO:
+When mapping entity-to-DTO:
 
-- Tránh tự động map mọi property trùng tên vào public response nếu security contract yêu cầu allowlist.
-- Chỉ map nested fields cần thiết.
-- Không vô tình truy cập collection chưa được khởi tạo.
-- Kiểm tra null mappings, enum changes và nested cycles.
-- Dùng tests để xác minh chính xác trường xuất hiện trong JSON.
+- Avoid auto-mapping every matching property name into public responses if security demands an allowlist.
+- Map only needed nested fields.
+- Never accidentally touch uninitialized collections.
+- Check null handling, enum mapping, and cyclic paths.
+- Verify exact JSON output via tests.
 
-Lợi ích của mapper library là giảm boilerplate, không phải khiến entities tự động trở thành API-safe.
+Mapping libraries reduce boilerplate; they do not make raw entities API-safe automatically.
 
-## 16. Thiết kế truy vấn detail không trả nguyên collection graph
+## 16. Designing Detail Queries Without Returning Full Collection Graphs
 
-Giả sử endpoint `GET /orders/{id}` muốn:
+Suppose `GET /orders/{id}` wants:
 
 - Order metadata.
-- Tên khách hàng.
-- Preview tối đa 10 items.
-- Tổng item count.
+- Customer name.
+- Preview of at most 10 items.
+- Total item count.
 
-Có thể chia thành vài query **rõ ràng và có giới hạn**, trả một DTO.
+Split into a few **explicit, bounded** queries returning a single DTO.
 
-### 16.1. Query root + to-one
+### 16.1. Query Root + To-One
 
 ```java
 SalesOrder order = em.createQuery(
@@ -1138,9 +1138,9 @@ SalesOrder order = em.createQuery(
     .getSingleResult();
 ```
 
-Vì `customer` là to-one, một `JOIN FETCH` tại đây thường không tạo phép nhân các tập hợp. Nếu không tìm thấy row, `getSingleResult()` ném `NoResultException`, nên service chuyển thành ứng xử 404 hoặc access denial theo security policy.
+Since `customer` is to-one, a `JOIN FETCH` here avoids collection row multiplication. If no row matches, `getSingleResult()` throws `NoResultException`, which the service translates into 404 or access denial per security policy.
 
-### 16.2. Query preview items bằng DTO
+### 16.2. Query Preview Items via DTO
 
 ```java
 List<OrderItemResponse> itemPreview = em.createQuery(
@@ -1155,9 +1155,9 @@ List<OrderItemResponse> itemPreview = em.createQuery(
     .getResultList();
 ```
 
-Chỉ truy vấn 10 items đầu, **không gọi `order.getItems()` để materialize toàn bộ collection rồi cắt List trong Java**.
+This fetches only the first 10 items, **never calling `order.getItems()` to materialize the entire collection and slice in Java**.
 
-### 16.3. Query count
+### 16.3. Query Count
 
 ```java
 long totalItemCount = em.createQuery(
@@ -1168,9 +1168,9 @@ long totalItemCount = em.createQuery(
     .getSingleResult();
 ```
 
-`COUNT` chỉ tính items của order đã được xác minh ownership/tenant trước. Nếu database thiết kế child IDs toàn cục và query có thể bị gọi độc lập từ service khác, thêm tenant/ownership guard ở query child hoặc service authorization phù hợp.
+`COUNT` runs only after the order's tenant/ownership was verified. If child IDs are global and this query might be called independently from another service, include a tenant/ownership predicate on the child query or enforce service-level authorization.
 
-### 16.4. Dựng response rõ ràng
+### 16.4. Assemble the Response Cleanly
 
 ```java
 return new OrderDetailResponse(
@@ -1188,15 +1188,15 @@ return new OrderDetailResponse(
 );
 ```
 
-Điểm mạnh:
+Strengths:
 
-- Không serialize Hibernate proxies.
-- Chỉ chọn customer fields được phép.
-- Preview items có giới hạn SQL.
-- JSON không chứa back-reference `OrderItem.order`.
-- Không cần truy cập payments nếu endpoint không dùng.
+- Serializes no Hibernate proxies.
+- Selects only authorized customer fields.
+- Item preview is bounded in SQL.
+- JSON contains no `OrderItem.order` back-reference.
+- Never loads `payments` when the endpoint does not use them.
 
-### 16.5. Tách service transaction ra khỏi JSON serialization
+### 16.5. Separate Service Transactions from JSON Serialization
 
 Service:
 
@@ -1205,7 +1205,7 @@ Service:
 public OrderDetailResponse getOrderDetail(
         String tenantId, Long orderId) {
     // Query root + customer.
-    // Query item preview và count.
+    // Query item preview and count.
     // Return response DTO.
 }
 ```
@@ -1221,11 +1221,11 @@ public OrderDetailResponse get(
 }
 ```
 
-`authenticatedTenant()` là ví dụ abstraction lấy tenant từ security context của ứng dụng, không phải một method chuẩn của Spring. Triển khai thật phải được kết nối với authentication/authorization infrastructure.
+`authenticatedTenant()` illustrates an application abstraction retrieving the verified tenant from the security context, not a built-in Spring method. Production code hooks into your authentication/authorization infrastructure.
 
-## 17. Cách lập API quan hệ theo resource và ID
+## 17. Structuring Related APIs by Resource and ID
 
-Không phải relation nào cũng nên biểu diễn bằng object lồng nhau. Trong một hệ thống REST, một response có thể trả **ID tham chiếu** và liên kết tới endpoint tài nguyên riêng:
+Not every association belongs as a nested JSON object. In REST designs, responses often return **reference IDs** and links to dedicated endpoints:
 
 ```json
 {
@@ -1240,27 +1240,27 @@ Không phải relation nào cũng nên biểu diễn bằng object lồng nhau. 
 }
 ```
 
-Đây chỉ là một cấu trúc API minh họa; việc công bố link customer phải qua cùng chính sách authorization. Nó có ưu điểm:
+This is an illustrative API shape; exposing customer links must still obey authorization policies. Benefits:
 
-- Order detail không phải trả mọi item.
-- Items có thể phân trang riêng.
-- Customer resource có contract/permissions riêng.
-- Không nhân độ sâu JSON theo các quan hệ domain mới.
-- Client chủ động chọn dữ liệu cần đọc.
+- Order details avoid dumping every item.
+- Items paginate independently.
+- The Customer resource maintains its own contract and permissions.
+- JSON depth does not explode as domain relationships grow.
+- Clients fetch only the related resources they actually need.
 
-### 17.1. Tránh JSON có độ sâu không xác định
+### 17.1. Avoid Unbounded JSON Depth
 
-Không thiết kế:
+Avoid designing:
 
 ```text
 Order -> Customer -> Orders -> Customers -> ...
 ```
 
-Kể cả khi serializer được cấu hình xử lý cycle bằng object identity, payload vẫn có thể khó dùng, không ổn định và đòi nhiều database queries.
+Even if the serializer resolves cycles via object identity, payloads become awkward, unstable, and expensive to query.
 
-### 17.2. ID references không đủ cho mọi trường hợp
+### 17.2. ID References Alone Aren't Always Enough
 
-Đôi khi danh sách cần tên customer mà không muốn client gọi thêm N requests. Hãy **denormalize có kiểm soát ở response DTO**:
+Sometimes a list needs the customer's name so clients do not make N follow-up requests. **Denormalize selectively in the response DTO**:
 
 ```java
 public record OrderListResponse(
@@ -1270,11 +1270,11 @@ public record OrderListResponse(
 ) {}
 ```
 
-Đây là một projection to-one nhẹ; không phải nhúng toàn bộ `Customer`.
+This is a lightweight to-one projection, not embedding the full `Customer` entity.
 
-### 17.3. Contract event/message cũng nên có DTO riêng
+### 17.3. Event/Message Contracts Need Dedicated DTOs Too
 
-Nguyên tắc không chỉ áp dụng cho REST. Khi publish message:
+This principle extends beyond REST. When publishing events:
 
 ```json
 {
@@ -1286,11 +1286,11 @@ Nguyên tắc không chỉ áp dụng cho REST. Khi publish message:
 }
 ```
 
-Một domain event payload có schema ổn định hơn việc serialize nguyên `SalesOrder`. Nhưng khi publish ra broker, cần quản lý transaction/outbox và data classification; DTO chỉ giải quyết cấu trúc payload, không tự giải quyết tính nhất quán của event delivery.
+A dedicated domain event payload provides a far more stable schema than serializing raw `SalesOrder` entities. Still, when publishing to a broker, handle transactional outbox guarantees and data classification—DTOs govern payload shape, not delivery consistency.
 
-## 18. Phân trang là một phần của API contract
+## 18. Pagination Is Part of the API Contract
 
-Không chỉ tránh trả nguyên entity graph, ứng dụng còn phải tránh trả **vô hạn số lượng root entities**. Một endpoint:
+Beyond avoiding full entity graphs, applications must avoid returning **unbounded numbers of root entities**. An endpoint like:
 
 ```java
 @GetMapping("/orders")
@@ -1299,15 +1299,15 @@ public List<SalesOrder> list() {
 }
 ```
 
-vừa trả entities vừa không có giới hạn. Khi dữ liệu tăng từ 1.000 tới 10 triệu rows, endpoint có thể tăng latency, dùng nhiều heap, bị gateway timeout hoặc làm cạn connection pool.
+both leaks entities and lacks pagination bounds. As data grows from 1,000 to 10 million rows, latency spikes, heap usage balloons, gateways time out, and connection pools starve.
 
-Thiết kế nên chuyển sang:
+Switch to:
 
 ```text
 GET /api/orders?page=0&size=20
 ```
 
-và trả những trường đã chọn:
+returning only chosen fields:
 
 ```json
 {
@@ -1328,36 +1328,36 @@ và trả những trường đã chọn:
 }
 ```
 
-Trang dữ liệu này chứa **DTO**, không phải `Page<SalesOrder>` trực tiếp.
+This page contains **DTOs**, never `Page<SalesOrder>` directly.
 
-### 18.1. Metadata cần được diễn giải chính xác
+### 18.1. Interpreting Page Metadata Accurately
 
-| Trường | Ý nghĩa |
+| Field | Meaning |
 |---|---|
-| `page` | Chỉ số trang, thường bắt đầu từ 0 ở Spring Data |
-| `size` | Số phần tử tối đa/trang |
-| `content` | Danh sách DTO của trang hiện tại |
-| `totalElements` | Tổng số roots phù hợp filter tại thời điểm query count |
-| `totalPages` | Số trang theo tổng rows và page size |
-| `hasNext` | Còn trang sau theo cơ chế phân trang đang dùng |
+| `page` | Zero-based page index, standard in Spring Data |
+| `size` | Maximum items per page |
+| `content` | List of DTOs on the current page |
+| `totalElements` | Total matching roots as of the count query |
+| `totalPages` | Total pages given total rows and page size |
+| `hasNext` | Whether a subsequent page exists under the active pagination strategy |
 
-Không nhất thiết mọi API cần `totalElements`. Nếu COUNT đắt hoặc dữ liệu biến động liên tục, có thể dùng **Slice** hoặc cursor/keyset pagination thay vì Page.
+Not every API needs `totalElements`. When `COUNT` is costly or data mutates continuously, prefer `Slice` or cursor/keyset pagination over `Page`.
 
-### 18.2. Giới hạn đầu vào là bắt buộc
+### 18.2. Input Validation Limits Are Mandatory
 
-Đặt:
+Enforce:
 
 ```text
 page >= 0
 1 <= size <= 100
-sort chỉ thuộc allowlist của API
+sort restricted to an API allowlist
 ```
 
-Không để client yêu cầu `size=100000000` hoặc sort theo thuộc tính nhạy cảm, quan hệ to-many lớn.
+Never let clients request `size=100000000` or sort by sensitive fields or large to-many associations.
 
-## 19. Spring Data JPA: trả `Page<DTO>` thay vì `Page<Entity>`
+## 19. Spring Data JPA: Returning `Page<DTO>` Instead of `Page<Entity>`
 
-Một ví dụ repository dùng JPQL constructor projection:
+Repository example using JPQL constructor projection:
 
 ```java
 package example.sales.persistence;
@@ -1396,19 +1396,19 @@ public interface SalesOrderRepository
 }
 ```
 
-Ở đây:
+Key properties:
 
-- Query dữ liệu trả đúng fields của `OrderListResponse`.
-- Query count độc lập, không fetch collection.
-- `join o.customer c` là to-one, phù hợp với schema mẫu `customer` không optional.
-- ORDER BY có `o.id` làm tie-breaker.
-- `Pageable` quyết định offset/limit của danh sách roots.
+- The data query returns strictly `OrderListResponse` fields.
+- The count query is independent and fetches no collections.
+- `join o.customer c` is to-one, safe given required `customer`.
+- `ORDER BY` includes `o.id` as tie-breaker.
+- `Pageable` controls offset/limit over root orders.
 
-**Lưu ý phiên bản:** đây là API Spring Data JPA, không phải Jakarta Persistence thuần. Annotation `@Query` có thể được Spring Data xử lý khác nhau theo phiên bản; integration test nên xác nhận constructor projection, countQuery và phân trang thực tế.
+**Version note:** this uses Spring Data JPA rather than pure Jakarta Persistence. `@Query` handling can vary slightly across Spring Data versions; integration tests should verify constructor projections, `countQuery`, and real pagination behavior.
 
-### 19.1. Service không trả `Page` framework trực tiếp ra public JSON
+### 19.1. Do Not Expose Framework `Page` Directly in Public JSON
 
-Ta có thể định nghĩa response wrapper có shape API chủ động kiểm soát:
+Define a controlled public wrapper:
 
 ```java
 package example.sales.api;
@@ -1455,23 +1455,23 @@ public PageResponse<OrderListResponse> listOrders(
 }
 ```
 
-Các imports Spring Data tương ứng là `Page` và `PageRequest`; `@Transactional` là của `org.springframework.transaction.annotation.Transactional`.
+Corresponding Spring Data imports are `Page` and `PageRequest`; `@Transactional` is `org.springframework.transaction.annotation.Transactional`.
 
-Wrapper này tránh phụ thuộc vào JSON shape nội bộ của Spring `PageImpl`. Nó cũng cho phép thay cơ chế pagination trong service/repository mà giữ hợp đồng HTTP ổn định, nếu cần.
+Wrapping avoids coupling your HTTP JSON contract to Spring's internal `PageImpl` serialization shape and lets you swap pagination internals cleanly later.
 
-### 19.2. Vì sao không viết `repository.findAll(pageable)` rồi trả entity?
+### 19.2. Why Not Call `repository.findAll(pageable)` and Return Entities?
 
-`Page<SalesOrder>` vẫn chứa managed/detached entities. Bản thân pagination **không giải quyết lazy loading, graph recursion hoặc data exposure**. Cần kiểm soát **cả shape lẫn số lượng**:
+`Page<SalesOrder>` still holds managed/detached entities. Pagination alone **does not fix lazy loading, cyclic graphs, or field exposure**. You must control **both shape and volume**:
 
 ```text
-Pageable -> giới hạn root count
-DTO      -> giới hạn fields và nested graph
-Query    -> giới hạn SQL rows/cột được tải
+Pageable -> bounds root count
+DTO      -> bounds fields and nested depth
+Query    -> bounds SQL rows and columns loaded
 ```
 
-### 19.3. `Page.map` có thể dùng khi nào?
+### 19.3. When Can `Page.map` Be Used?
 
-Nếu repository trả entity đã được tải phù hợp:
+When a repository returns properly loaded entities:
 
 ```java
 Page<SalesOrder> page = repository.findByTenantId(...);
@@ -1479,45 +1479,45 @@ Page<OrderListResponse> mapped =
     page.map(orderMapper::toListResponse);
 ```
 
-`Page.map` tạo page nội dung đã chuyển đổi, nhưng mapper có thể truy cập lazy relation. Để dùng an toàn:
+`Page.map` converts page contents, yet the mapper can still touch lazy relations. To use safely:
 
-1. Map khi persistence context còn phù hợp.
-2. Dữ liệu mà mapper đọc được fetch đúng kế hoạch.
-3. Không dùng to-many fetch join kèm pageable tùy tiện.
-4. Đừng giả định map chỉ tác động in-memory nếu getter còn lazy.
+1. Map while the persistence context is still open.
+2. Ensure everything the mapper reads is fetched intentionally.
+3. Never pair arbitrary to-many fetch joins with `Pageable`.
+4. Never assume `map` stays purely in-memory if getters trigger lazy loading.
 
-Với list endpoint chỉ cần scalar fields, direct DTO projection thường rõ hơn.
+For scalar-only list endpoints, direct DTO projection is usually cleaner.
 
-## 20. `Page` hay `Slice`?
+## 20. `Page` vs `Slice`?
 
-Spring Data phân biệt:
+Spring Data distinguishes:
 
-- `Page<T>`: nội dung trang cộng metadata tổng số, thường cần count query.
-- `Slice<T>`: nội dung và thông tin có trang tiếp theo, không đòi tổng số đầy đủ.
+- `Page<T>`: page content plus total counts, typically needing a count query.
+- `Slice<T>`: chunk content and whether another chunk exists, without requiring a full total count.
 
-### 20.1. Khi dùng `Page`
+### 20.1. When to Use `Page`
 
-Phù hợp nếu UI cần:
+Fits UIs needing:
 
 ```text
-Trang 1/53
-Tổng 1.042 đơn
-Nhảy tới trang bất kỳ
+Page 1 / 53
+Total 1,042 orders
+Jump to any page number
 ```
 
-Trade-off: cần query COUNT hoặc chiến lược đếm tương đương. Với filter/join phức tạp, count có thể tốn chi phí đáng kể.
+Trade-off: requires `COUNT` or an equivalent count strategy, which can be expensive alongside complex filters or joins.
 
-### 20.2. Khi dùng `Slice`
+### 20.2. When to Use `Slice`
 
-Phù hợp cho:
+Fits:
 
 ```text
-Xem 20 đơn tiếp theo
+Load next 20 orders
 Load more
 Infinite scroll
 ```
 
-Nó có thể lấy thêm một phần tử để xác định `hasNext` mà không cần một COUNT riêng, theo cơ chế của Spring Data. DTO response:
+It fetches one extra item internally to set `hasNext` without a separate `COUNT`, per Spring Data mechanics. Response DTO:
 
 ```java
 public record SliceResponse<T>(
@@ -1528,17 +1528,17 @@ public record SliceResponse<T>(
 ) {}
 ```
 
-Không ghi `totalElements` nếu API không thật sự tính con số đó.
+Do not emit `totalElements` when the API does not actually compute it.
 
-### 20.3. Offset, keyset và tính ổn định khi concurrent writes
+### 20.3. Offset, Keyset, and Stability Under Concurrent Writes
 
-Với:
+With:
 
 ```sql
 order by o.createdAt desc, o.id desc
 ```
 
-offset pagination có thể bị lặp/bỏ qua rows khi data thay đổi giữa các requests. Keyset pagination dùng key của row cuối trang:
+offset pagination can duplicate or skip rows when data shifts between calls. Keyset pagination anchors on the last row's keys:
 
 ```sql
 where o.tenantId = :tenantId
@@ -1552,11 +1552,11 @@ where o.tenantId = :tenantId
 order by o.createdAt desc, o.id desc
 ```
 
-với `setMaxResults(size)` có thể phù hợp khi đi tới trang tiếp theo trên dataset lớn. Nhưng keyset không tự cung cấp tổng số trang, và concurrent updates của sort key vẫn cần xem xét. Quan trọng hơn, **cả hai kiểu phân trang vẫn nên trả DTO, không phải entity graph**.
+with `setMaxResults(size)` to advance cleanly on large datasets. Still, keyset provides no total page count and remains affected if sort keys mutate. Above all, **both offset and keyset APIs must return DTOs rather than entity graphs**.
 
-## 21. Bẫy phân trang cùng `JOIN FETCH` collection
+## 21. Pagination Traps with Collection `JOIN FETCH`
 
-Một query:
+A query like:
 
 ```java
 List<SalesOrder> page = em.createQuery(
@@ -1570,19 +1570,19 @@ List<SalesOrder> page = em.createQuery(
     .getResultList();
 ```
 
-không phải cách portable để lấy **đúng 20 orders với đầy đủ items** bằng một câu SQL LIMIT. Vì mỗi order có N items, SQL JOIN tạo N rows/order. Nếu LIMIT cắt giữa các rows của một order, collection có thể bị thiếu dữ liệu; một số provider phải load nhiều rows rồi phân trang trong memory.
+is not a portable way to fetch **exactly 20 orders with full items** in a single SQL `LIMIT`. Each order with N items generates N joined rows. Limiting SQL rows cuts across items, risking truncated collections; providers often respond by loading large sets and paginating in memory.
 
-Với Hibernate, cấu hình:
+In Hibernate, setting:
 
 ```properties
 hibernate.query.fail_on_pagination_over_collection_fetch=true
 ```
 
-có thể giúp phát hiện một số trường hợp pagination over collection fetch. Đây là **Hibernate-specific**; thông điệp lỗi và phạm vi áp dụng phụ thuộc phiên bản.
+catches many collection-fetch pagination bugs fast. This is **Hibernate-specific**; exact error details and coverage depend on version.
 
-### 21.1. Chiến lược hai giai đoạn
+### 21.1. Two-Stage Strategy
 
-**Bước 1:** chọn parent IDs ở đúng độ hạt parent:
+**Stage 1:** Select parent IDs at parent granularity:
 
 ```java
 List<Long> ids = em.createQuery(
@@ -1596,7 +1596,7 @@ List<Long> ids = em.createQuery(
     .getResultList();
 ```
 
-**Bước 2:** query DTO của đúng IDs đó:
+**Stage 2:** Query DTOs for those exact IDs:
 
 ```java
 if (ids.isEmpty()) {
@@ -1615,34 +1615,34 @@ List<OrderListResponse> rows = em.createQuery(
     .getResultList();
 ```
 
-**Lưu ý:** SQL `IN :ids` không bảo đảm giữ thứ tự của `ids`. Nếu cần giữ nguyên thứ tự page, sắp xếp lại theo ID list ban đầu hoặc dùng ORDER BY thích hợp.
+**Note:** SQL `IN :ids` does not guarantee preserving the order of `ids`. If page ordering must hold, reorder in Java against the initial ID list or use an explicit `ORDER BY`.
 
-### 21.2. Khi detail cần hai tập hợp
+### 21.2. When Details Need Two Collections
 
-Nếu cần cả `items` và `payments`:
+If both `items` and `payments` are needed:
 
-1. Chọn page root IDs.
-2. Query items cho đúng IDs bằng DTO projection.
-3. Query payments cho đúng IDs theo quyền.
-4. Group child DTOs theo `orderId` rồi gắn vào response DTOs.
+1. Select root page IDs.
+2. Query `items` DTO projections for those IDs.
+3. Query `payments` DTO projections for those IDs per authorization.
+4. Group child DTOs by `orderId` and attach to response DTOs.
 
-Không cần JOIN FETCH cả hai to-many collections trong cùng SQL. Như vậy tránh nhân số hàng theo `items × payments`.
+Never `JOIN FETCH` two to-many collections in a single SQL query; doing so avoids `items × payments` row multiplication.
 
-### 21.3. Không luôn phải dùng hai giai đoạn cho list projection
+### 21.3. Two Stages Aren't Always Necessary for Simple List Projections
 
-Nếu list query chỉ có root scalar + to-one columns như ví dụ `OrderListResponse` ở mục trước, có thể **phân trang ngay trên DTO projection**. Hai giai đoạn thường hữu ích khi cần child data, aggregate queries hoặc fetch strategies đặc thù. Không nên thêm phức tạp vào một list endpoint vốn đã có SQL shape an toàn.
+When a list query selects only root scalars plus to-one fields—as in `OrderListResponse` earlier—**paginate directly on the DTO projection**. Two stages shine when child collections, separate aggregates, or specialized fetch plans are needed. Avoid adding needless complexity when the list query already has a safe SQL shape.
 
-## 22. Phân trang riêng cho child resource
+## 22. Dedicated Pagination for Child Resources
 
-Khi `OrderDetailResponse` không trả toàn bộ items, dùng endpoint:
+When `OrderDetailResponse` omits the full item list, expose:
 
 ```text
 GET /api/orders/101/items?page=0&size=50
 ```
 
-Service cần xác nhận caller **được phép xem order 101** rồi mới query items.
+The service must confirm the caller **is permitted to access order 101** before querying items.
 
-Ví dụ repository projection:
+Repository projection example:
 
 ```java
 @Query(
@@ -1665,40 +1665,40 @@ Page<OrderItemResponse> findItems(
 );
 ```
 
-**Quan trọng:** đoạn này giả định authorization của order đã được service xử lý trước. Nếu có thể, đưa tenant/ownership vào chính query items:
+**Important:** this snippet assumes order authorization was already checked by the service. Better yet, include the tenant/ownership guard directly in the child query:
 
 ```sql
 where i.order.id = :orderId
   and i.order.tenantId = :tenantId
 ```
 
-để phòng ngừa một đường gọi khác vô tình bỏ qua check. Client không được chọn tenant tùy ý.
+as defense in depth in case another caller skips the pre-check. Never let clients specify `tenantId` arbitrarily.
 
-### 22.1. Các fields của child DTO
+### 22.1. Child DTO Fields
 
-`OrderItemResponse` chỉ có:
+`OrderItemResponse` exposes only:
 
 ```text
 id, productSku, quantity, unitPrice
 ```
 
-Không có `order` back-reference, không có `Product.supplier` hay mọi stock records. Điều này giúp endpoint item page giữ payload nhỏ và không phát sinh graph serialization ngoài dự kiến.
+No `order` back-reference, no `Product.supplier`, and no inventory internals. Child page payloads stay lean and predictable.
 
-### 22.2. Giới hạn page size vẫn áp dụng cho children
+### 22.2. Page Size Limits Still Apply to Children
 
-Ngay cả với một order, items có thể lên tới hàng nghìn. `setMaxResults(50)` ở query **không fetch collection** giúp database trả một số item DTO có giới hạn. Page count có thể lớn; nếu không cần total, dùng Slice.
+Even a single order can hold thousands of items. `setMaxResults(50)` on a **non-fetch-collection** query keeps item DTO pages bounded. If totals grow costly, consider `Slice`.
 
-## 23. Khi cần child counts hoặc sums, không cần tải cả collection
+## 23. When Only Child Counts or Sums Are Needed, Never Load Collections
 
-Trên trang list, UI có thể yêu cầu:
+A list screen might display:
 
 ```text
-Order SO-101 | 5 items | Paid 1.250.000 VND
+Order SO-101 | 5 items | Paid 1,250,000 VND
 ```
 
-Không cần `order.getItems().size()` và `order.getPayments()` trên từng order nếu database có thể aggregate.
+Do not call `order.getItems().size()` or traverse `order.getPayments()` when the database can aggregate directly.
 
-### 23.1. Count items theo danh sách root IDs
+### 23.1. Count Items by Root ID List
 
 ```java
 List<Object[]> counts = em.createQuery(
@@ -1711,15 +1711,15 @@ List<Object[]> counts = em.createQuery(
     .getResultList();
 ```
 
-Kết quả là từng cặp:
+The result consists of pairs:
 
 ```text
 (orderId, itemCount)
 ```
 
-Ứng dụng map nó thành `Map<Long, Long>` rồi ghép vào response rows; orders không có items sẽ không xuất hiện trong group query nên cần gán `0L` cho chúng.
+The application maps them into `Map<Long, Long>` and merges them into response rows; orders without items will not appear in the grouped query and must be assigned `0L`.
 
-### 23.2. Sum payments theo IDs
+### 23.2. Sum Payments by ID List
 
 ```java
 List<Object[]> totals = em.createQuery(
@@ -1732,11 +1732,11 @@ List<Object[]> totals = em.createQuery(
     .getResultList();
 ```
 
-Tổng `BigDecimal` có thể map vào DTO đúng nghiệp vụ tiền tệ. Nếu payment có nhiều loại trạng thái (authorized, captured, refunded), query aggregate phải lọc đúng trạng thái nghiệp vụ; `sum(p.amount)` của mọi payment không tự đồng nghĩa “đã thanh toán”.
+The summed `BigDecimal` maps into the DTO per currency rules. When payments carry statuses (`AUTHORIZED`, `CAPTURED`, `REFUNDED`), filter explicitly for the business-valid status; `sum(p.amount)` across all payments does not automatically equal “paid total.”
 
-### 23.3. Tránh JOIN hai collections để aggregate
+### 23.3. Never JOIN Two Collections to Aggregate Together
 
-Sai:
+Wrong:
 
 ```sql
 select o.id, count(i), sum(p.amount)
@@ -1746,17 +1746,17 @@ left join o.payments p
 group by o.id
 ```
 
-Nếu order có 4 items và 3 payments, SQL JOIN tạo 12 combinations, dễ làm `count(i)` và `sum(p.amount)` phình lên. `SUM(DISTINCT p.amount)` cũng không đúng tổng quát khi hai payments có cùng amount.
+With 4 items and 3 payments, the join produces 12 combinations, inflating both `count(i)` and `sum(p.amount)`. Even `SUM(DISTINCT p.amount)` fails in general when two payments happen to have the same amount.
 
-Giải pháp: aggregate **mỗi collection riêng** hoặc pre-aggregate theo root ID trước khi join bằng SQL/database capabilities phù hợp.
+Solution: aggregate **each collection independently** or pre-aggregate per root ID using appropriate SQL/database constructs before combining.
 
-### 23.4. Bảo mật aggregate
+### 23.4. Securing Aggregates
 
-Ngay cả count và total cũng có thể là dữ liệu nhạy cảm. Caller được xem order không nhất thiết được xem tổng thanh toán hoặc thống kê gian lận. DTO nào có `paidTotal` phải tuân thủ authorization riêng, không coi aggregate là vô hại.
+Even counts and totals can be sensitive data. Permission to view an order does not always grant permission to view total paid amounts or fraud summaries. DTOs carrying `paidTotal` must pass explicit authorization checks.
 
-## 24. Input DTO: chống over-posting và mass assignment
+## 24. Input DTOs: Preventing Over-Posting and Mass Assignment
 
-Ranh giới giao tiếp cần DTO **cả chiều ghi**. Một request:
+Communication boundaries need DTOs **on the write path too**. An incoming payload:
 
 ```json
 {
@@ -1771,7 +1771,7 @@ Ranh giới giao tiếp cần DTO **cả chiều ghi**. Một request:
 }
 ```
 
-không được phép tự động thay đổi tất cả properties của managed `SalesOrder`.
+must never be allowed to overwrite arbitrary properties of a managed `SalesOrder`.
 
 Anti-pattern:
 
@@ -1784,18 +1784,18 @@ public SalesOrder update(
 }
 ```
 
-Rủi ro:
+Risks:
 
-1. `id` ở path và body có thể mâu thuẫn.
-2. Caller có thể cố thay `tenantId`.
-3. Status transition có thể bỏ qua quy tắc nghiệp vụ.
-4. Nested customer/payments/items có thể được gán hoặc merge không mong muốn.
-5. JPA cascade, orphan removal và dirty checking có thể làm những thay đổi không được dự kiến.
-6. Tên fields API phụ thuộc trực tiếp vào entity model.
+1. Path `id` and body `id` can conflict.
+2. Callers can try overwriting `tenantId`.
+3. Status transitions can bypass domain rules.
+4. Nested customer/payments/items can be hijacked or merged destructively.
+5. JPA cascading, orphan removal, and dirty checking can trigger unintended writes.
+6. Public API field names become locked to entity attributes.
 
-### 24.1. Chỉ định request DTO theo use case
+### 24.1. Scope Request DTOs to Each Use Case
 
-Ví dụ chỉ cho phép đổi trạng thái:
+For an endpoint that only updates status:
 
 ```java
 package example.sales.api;
@@ -1810,16 +1810,16 @@ public record ChangeOrderStatusRequest(
 ) {}
 ```
 
-Ở đây:
+Notice:
 
-- Không có `tenantId` từ caller để ghi.
-- Không có `payments`, `customer`, `items`.
-- `nextStatus` là field được công bố có chủ đích.
-- `expectedVersion` giúp client gửi phiên bản mà họ đã đọc trước đó.
+- No writable `tenantId` from the caller.
+- No `payments`, `customer`, or `items`.
+- `nextStatus` is explicitly scoped.
+- `expectedVersion` supplies the version the client previously observed.
 
-Bean Validation annotation thuộc `jakarta.validation`; ứng dụng cần validation provider và cấu hình framework thích hợp. Validation hình thức **không thay thế authorization hoặc business state machine**.
+Bean Validation annotations come from `jakarta.validation` and require a validation provider and framework integration. Structural validation **does not replace authorization or domain state-machine rules**.
 
-### 24.2. Controller nhận DTO, không nhận entity
+### 24.2. Controller Accepts Request DTO, Not Entity
 
 ```java
 @PatchMapping("/{id}/status")
@@ -1833,9 +1833,9 @@ public ResponseEntity<Void> changeStatus(
 }
 ```
 
-Ví dụ giả định `authenticatedTenant()` lấy tenant đã được xác minh từ security context. `@Valid` là Jakarta Bean Validation, `ResponseEntity` là Spring Web.
+Assuming `authenticatedTenant()` retrieves the verified tenant from security context. `@Valid` is Jakarta Bean Validation; `ResponseEntity` is Spring Web.
 
-### 24.3. Service tải managed entity có quyền, rồi gọi domain method
+### 24.3. Service Loads Authorized Managed Entity, Then Calls Domain Method
 
 ```java
 @Transactional
@@ -1857,33 +1857,33 @@ public void changeStatus(
     }
 
     order.changeStatus(request.nextStatus());
-    // Dirty checking/flush/commit của managed entity.
+    // Managed entity dirty checking / flush / commit.
 }
 ```
 
-`ConflictException` là application exception cần mapping thành HTTP 409 theo policy. `changeStatus` trong entity mẫu là đơn giản hóa; nghiệp vụ thật phải kiểm tra transition (ví dụ SHIPPED không được quay lại DRAFT).
+`ConflictException` maps to HTTP 409 per policy. `changeStatus` in the sample entity is simplified; real logic rejects illegal transitions (e.g., `SHIPPED` back to `DRAFT`).
 
-**Điểm concurrency quan trọng:** so sánh `expectedVersion` với entity đã đọc giúp phát hiện request dùng snapshot cũ, nhưng một transaction khác vẫn có thể sửa row **sau khi check**. `@Version` trên managed entity sẽ giúp phát hiện xung đột tại flush/commit theo optimistic-locking semantics. Cần xử lý exception và trả 409/response phù hợp; không coi một phép so sánh Java là đủ thay thế version check của database.
+**Key concurrency point:** comparing `expectedVersion` against the loaded entity catches stale snapshots, yet another transaction can still update the row **after that check**. `@Version` on the managed entity catches flush/commit conflicts via optimistic locking. Handle the resulting optimistic-lock exception cleanly with 409 rather than treating the Java `if` check as sufficient by itself.
 
-### 24.4. Đừng `merge()` cả entity do client gửi
+### 24.4. Never `merge()` Client-Supplied Entities Directly
 
-`em.merge(incoming)` copy state của detached entity theo JPA semantics vào managed instance. Nó không hiểu danh sách fields caller được phép cập nhật, không tự biết tenant rule và không làm cho request trở nên an toàn.
+`em.merge(incoming)` copies detached state per JPA semantics onto a managed instance. It has no awareness of allowed fields, tenant boundaries, or write safety.
 
-Với API cập nhật, hướng thường đúng hơn:
+For update APIs, prefer:
 
 ```text
 Request DTO
     -> validate
     -> authorize
-    -> load managed aggregate by tenant/id
-    -> domain method/update allowed fields
+    -> load managed aggregate by tenant + id
+    -> domain method / update allowed fields
     -> commit
-    -> response DTO (nếu cần)
+    -> response DTO (if needed)
 ```
 
-## 25. Create request: không gửi nested entity graph từ client
+## 25. Create Requests: Do Not Accept Nested Entity Graphs from Clients
 
-Một create order request có thể biểu diễn bằng ID và dữ liệu cần thiết:
+A create-order request uses IDs and plain input data:
 
 ```java
 public record NewOrderItemRequest(
@@ -1897,22 +1897,22 @@ public record CreateOrderRequest(
 ) {}
 ```
 
-Với Jakarta Bean Validation, các annotations `@NotBlank`, `@Positive`, `@NotNull`, `@NotEmpty`, `@Valid` cần imports và validation provider tương ứng. Đoạn ví dụ thể hiện cấu trúc request, không phải toàn bộ quy trình đặt hàng.
+Jakarta Bean Validation annotations (`@NotBlank`, `@Positive`, `@NotNull`, `@NotEmpty`, `@Valid`) need proper imports and a validation provider. This illustrates request structure rather than a complete ordering workflow.
 
-Service cần:
+The service should:
 
-1. Xác minh authenticated tenant.
-2. Kiểm tra customerId thuộc tenant/caller có quyền.
-3. Tra product SKUs, kiểm tra giá/tồn kho/quy tắc nghiệp vụ ở server.
-4. Tạo `SalesOrder` và `OrderItem` thông qua factory/domain methods thích hợp.
-5. Persist theo transaction, dùng cascade phù hợp.
-6. Trả DTO chứa ID/status, không trả toàn bộ aggregate mới managed.
+1. Verify the authenticated tenant.
+2. Verify `customerId` belongs to that tenant/authorized caller.
+3. Look up product SKUs, authoritative prices, stock, and business rules server-side.
+4. Construct `SalesOrder` and `OrderItem` via factory/domain methods.
+5. Persist inside a transaction with appropriate cascading.
+6. Return a DTO with ID/status rather than the newly managed aggregate.
 
-Không tin trực tiếp client gửi `totalAmount`, `discount`, `paidStatus` hoặc `customer.tenantId` nếu những dữ liệu đó phải được tính/xác minh phía server.
+Never trust client-supplied `totalAmount`, `discount`, `paidStatus`, or `customer.tenantId` when the server owns calculation or verification.
 
-### 25.1. Request DTO cũng cần giới hạn collection size
+### 25.1. Request DTOs Need Collection Size Bounds Too
 
-Ngay cả khi client không gửi entities, request vẫn có thể chứa:
+Even without entities, a request can still contain:
 
 ```json
 {
@@ -1921,73 +1921,73 @@ Ngay cả khi client không gửi entities, request vẫn có thể chứa:
 }
 ```
 
-Đặt giới hạn kích thước request, số items, độ dài strings và validation. DTO không tự chống payload quá lớn.
+Enforce request payload limits, max item counts, string length caps, and validation. DTOs do not stop oversized payloads by themselves.
 
-### 25.2. PUT và PATCH cần semantics rõ
+### 25.2. PUT vs PATCH Needs Clear Semantics
 
-`PUT` thường biểu diễn việc thay thế một resource representation theo contract; `PATCH` mô tả cập nhật một phần. Không thể suy ra rằng mọi field `null` trong DTO phải được ghi thành NULL trong database:
+`PUT` typically replaces a resource representation per contract; `PATCH` performs partial updates. Do not assume every `null` field in a DTO means writing `NULL` to the database:
 
-- Field không được gửi.
-- Field được gửi với null.
-- Field được gửi để xóa giá trị.
+- Field omitted.
+- Field explicitly sent as `null`.
+- Field sent to clear a value.
 
-ba tình huống có thể cần phân biệt. Với patch phức tạp, dùng request DTO/command type thể hiện rõ operation hoặc JSON Patch/Merge Patch có validation, không trực tiếp merge vào JPA entity graph.
+These three cases may need distinct handling. For non-trivial patches, use explicit command/request DTOs or validated JSON Patch / Merge Patch rather than merging into a JPA entity graph.
 
-## 26. Khai báo fetch plan theo response DTO
+## 26. Drive the Fetch Plan from the Response DTO
 
-DTO nào cần thông tin nào nên quyết định query/fetch plan:
+Let each DTO's required fields dictate the query/fetch strategy:
 
-| DTO | Trường cần | Phương án fetch/query |
+| DTO | Fields Needed | Fetch / Query Strategy |
 |---|---|---|
-| `OrderListResponse` | Order scalar + customerName | JPQL constructor projection + to-one JOIN |
-| `OrderDetailResponse` | Order + customer brief + 10 items | To-one JOIN/projection, item preview query riêng |
-| `OrderItemResponse` page | Một item với SKU/quantity/price | Item DTO projection, pageable |
-| `PaymentBriefResponse` page | Payment summary theo quyền | Payment DTO projection, permission check |
-| `OrderCountResponse` | Count orders theo trạng thái | Aggregate query; không load order entities |
-| `OrderExportRow` | Một tập fields lớn nhưng cố định | Paged DTO/read-only export, chunking |
+| `OrderListResponse` | Order scalars + `customerName` | JPQL constructor projection + to-one JOIN |
+| `OrderDetailResponse` | Order + customer brief + 10 items | To-one JOIN/projection + separate bounded item query |
+| `OrderItemResponse` page | Single item SKU/quantity/price | Pageable item DTO projection |
+| `PaymentBriefResponse` page | Authorized payment summaries | Payment DTO projection + permission guard |
+| `OrderCountResponse` | Order counts by status | Aggregate query; no order entities loaded |
+| `OrderExportRow` | Large yet fixed column set | Paged DTO / read-only chunked export |
 
-### 26.1. FetchType là mapping default, không phải API contract
+### 26.1. `FetchType` Is a Default Mapping Hint, Not an API Contract
 
-`fetch = FetchType.LAZY` là gợi ý/quy tắc nạp liên quan entity. API cần những dữ liệu nào được quyết định ở service/query.
+`fetch = FetchType.LAZY` configures entity association loading defaults. Which data an API needs belongs to service and query design.
 
-### 26.2. Entity graph là công cụ, không phải response graph
+### 26.2. Entity Graphs Are a Tool, Not a Response Schema
 
-`@EntityGraph` hoặc `EntityGraph<?>` có thể giúp bảo đảm một số association được tải trước khi mapper truy cập. Nhưng entity graph **không tự giới hạn public fields** và không bảo đảm provider chọn một SQL plan không gây row multiplication.
+`@EntityGraph` or `EntityGraph<?>` ensures chosen associations load before a mapper touches them. Yet an entity graph **does not restrict exposed JSON fields** and does not guarantee a SQL plan free of row multiplication.
 
-Đừng nhầm:
+Keep these distinct:
 
 ```text
-EntityGraph (JPA) = kế hoạch nạp persistent attributes
-Response DTO graph = cấu trúc JSON/transport contract
+EntityGraph (JPA) = loading plan for persistent attributes
+Response DTO graph = JSON / transport contract structure
 ```
 
-Hai graph có thể liên quan nhưng **không nên sao chép nguyên nhau**.
+They relate closely, yet **should never be blind copies of each other**.
 
-### 26.3. Tránh EAGER để chiều theo serializer
+### 26.3. Avoid Switching to EAGER Just to Satisfy Serialization
 
-Nếu thêm một trường response mới, hãy cập nhật projection/fetch plan phù hợp cho endpoint đó; đừng tự động đổi quan hệ entity từ LAZY sang EAGER vì một màn hình cần thêm dữ liệu.
+When a new response field is requested, update the endpoint's projection or fetch plan—never flip an entity association from `LAZY` to `EAGER` globally because one screen needs it.
 
-## 27. Vấn đề `@JsonIgnore`, `@JsonManagedReference` và `@JsonIdentityInfo`
+## 27. Issues with `@JsonIgnore`, `@JsonManagedReference`, and `@JsonIdentityInfo`
 
-Khi trả entity trực tiếp, nhiều dự án thêm Jackson annotations vào entity:
+When returning entities directly, many teams add Jackson annotations to entities:
 
 ```java
 @JsonIgnore
 private List<OrderItem> items;
 ```
 
-hoặc:
+or:
 
 ```java
 @JsonManagedReference
 private List<OrderItem> items;
 
-// Ở OrderItem:
+// On OrderItem:
 @JsonBackReference
 private SalesOrder order;
 ```
 
-hoặc:
+or:
 
 ```java
 @JsonIdentityInfo(
@@ -1997,69 +1997,69 @@ hoặc:
 public class SalesOrder { ... }
 ```
 
-Các annotations này có thể điều khiển **serialization shape/cycle** của Jackson trong những trường hợp tương ứng. Tuy nhiên, chúng **không giải quyết đầy đủ** bài toán:
+These annotations control Jackson's **serialization shape/cycles** in specific cases, yet they **do not solve** the full problem:
 
-- `@JsonIgnore` có thể làm endpoint này thiếu field cần thiết, endpoint khác cần lại phải tạo cấu hình khác.
-- `@JsonManagedReference`/`@JsonBackReference` khắc phục một kiểu cycle nhưng không kiểm soát query scope hoặc data permissions.
-- `@JsonIdentityInfo` có thể biểu diễn relation qua IDs thay vì đệ quy, nhưng không tự loại bỏ associations không được phép hay SQL N+1.
-- Annotation trên entity tạo coupling giữa persistence class và transport serializer.
-- Dữ liệu có thể vẫn được tải dù JSON bỏ qua một số field, nếu fetch plan đã nạp nó.
+- `@JsonIgnore` hides a field globally even when another endpoint needs it, forcing complex workarounds.
+- `@JsonManagedReference`/`@JsonBackReference` break one cycle type without controlling query scope or permissions.
+- `@JsonIdentityInfo` prints IDs to break recursion, yet neither removes unauthorized associations nor stops SQL N+1.
+- Placing annotations on entities couples persistence classes to transport serialization.
+- Ignored fields may still be loaded from the database if the fetch plan initialized them.
 
-### 27.1. Hibernate Jackson modules có giải quyết vấn đề không?
+### 27.1. Do Hibernate Jackson Modules Solve It?
 
-Các Jackson modules tương thích Hibernate có thể xử lý lazy proxies hoặc uninitialized associations theo những options riêng. Chúng có thể làm serialization không báo lỗi trong vài tình huống, nhưng **không tạo API contract an toàn mặc định**.
+Jackson's Hibernate modules handle lazy proxies and uninitialized associations according to module options. They can suppress exceptions in some scenarios, yet they **do not create a safe API contract by default**.
 
-Một module được cấu hình “không initialize lazy associations” có thể trả null/ID cho quan hệ chưa nạp; sau khi thêm fetch hoặc đổi request path, response có thể khác. Một option “force lazy loading” lại có thể kích hoạt SQL ngoài kế hoạch.
+An option configured “do not initialize lazy associations” returns `null`/IDs for unloaded relations—so changing a query fetch path silently alters JSON output. Conversely, “force lazy loading” triggers unplanned SQL during serialization.
 
-DTO tách ranh giới vẫn là giải pháp kiến trúc rõ ràng hơn khi public API cần ổn định, kiểm soát quyền và hiệu năng.
+Explicit boundary DTOs remain far cleaner whenever public APIs require stability, authorization control, and predictable performance.
 
-### 27.2. Khi nào Jackson annotations vẫn hữu ích?
+### 27.2. When Are Jackson Annotations Still Useful?
 
-Chúng có thể phù hợp với các object được thiết kế cho serialization hoặc trong legacy systems có constraints nhất định. Nhưng đừng coi “không còn StackOverflowError” là bằng chứng endpoint không rò rỉ thông tin, không N+1 và không phụ thuộc persistence context.
+They fit serialization-specific objects or legacy systems under strict constraints. Still, never mistake “no more StackOverflowError” for proof that an endpoint has no data leaks, no N+1 queries, and no persistence-context coupling.
 
 ### 27.3. `@JsonView`
 
-Jackson `@JsonView` có thể tạo các góc nhìn response khác nhau. Nó giải quyết một phần việc chọn properties, nhưng dễ tạo coupling vào entity và không thay thế authorization/query projection. Khi contract giữa các endpoint khác nhau nhiều, các DTO rõ ràng thường dễ review hơn.
+Jackson's `@JsonView` offers different views over one class. It helps pick properties partially, yet keeps persistence entities coupled to serialization and does not replace authorization or query projections. Once contracts diverge across endpoints, separate DTOs are much easier to audit.
 
-## 28. Entity identity, JSON identity và client identity khác nhau
+## 28. Entity Identity, JSON Identity, and Client Identity Differ
 
-Trong JPA:
+In JPA:
 
 ```java
 em.find(SalesOrder.class, 101L)
 ```
 
-trả managed entity có identity trong persistence context. Hai lần truy cập cùng entity có thể tham chiếu cùng Java object instance.
+returns a managed entity tracked by persistence-context identity. Accessing it twice within the same context yields the same Java instance.
 
-Trong JSON:
+In JSON:
 
 ```json
 {"id":101}
 ```
 
-chỉ là dữ liệu truyền qua mạng. Client không có persistence context và không nhận được lifecycle của managed entity.
+is simply serialized data over the wire. The client holds no persistence context and participates in no managed-entity lifecycle.
 
-### 28.1. Không truyền ý tưởng “managed object” qua HTTP
+### 28.1. Do Not Tunnel “Managed Objects” Over HTTP
 
-Không có chuyện client nhận `SalesOrder` JSON rồi “sửa field, gửi lại, database tự dirty-check”. JSON là representation; server phải kiểm tra quyền, xác thực input và áp dụng command vào entity state dưới transaction.
+Clients do not receive a `SalesOrder` JSON, “edit a field, POST it back, and let the database dirty-check.” JSON is merely a representation; the server must authorize, validate inputs, and apply explicit commands to entity state inside a transaction.
 
-### 28.2. Entity ID không phải authorization token
+### 28.2. An Entity ID Is Not an Authorization Token
 
-Caller biết `orderId=101` không tự chứng minh quyền truy cập. Khi GET/PATCH:
+Knowing `orderId = 101` proves no access right. On `GET`/`PATCH`:
 
 ```sql
 where o.id = :id and o.tenantId = :authorizedTenantId
 ```
 
-và kiểm tra ownership/role tương ứng. DTO không thay việc ràng buộc ID vào quyền truy cập.
+along with role/ownership checks. DTOs never replace binding IDs to authorization rules.
 
-### 28.3. Public IDs có thể khác database IDs
+### 28.3. Public IDs May Differ from Database Primary Keys
 
-Một hệ thống có thể dùng UUID/external reference để biểu diễn public resources thay cho sequence database primary key. DTO là nơi có thể công bố public ID mà vẫn giữ internal persistence ID không phải một phần API contract. Nhưng UUID cũng không phải authorization.
+Systems often expose UUIDs or external references publicly instead of internal sequential database primary keys. DTOs let you publish external IDs while keeping internal persistence IDs out of the API contract. Still, UUIDs are not authorization either.
 
-## 29. Multi-tenant và dữ liệu nhạy cảm trong nested DTO
+## 29. Multi-Tenancy and Sensitive Data in Nested DTOs
 
-Một endpoint trả:
+Returning the right JSON shape:
 
 ```json
 {
@@ -2069,16 +2069,16 @@ Một endpoint trả:
 }
 ```
 
-đúng shape chưa đủ nếu:
+is still insecure if:
 
-- Order thuộc tenant khác.
-- Customer join sai tenant do dữ liệu legacy.
-- Item/order relation bị trỏ tới parent khác hoặc query child bỏ điều kiện ownership.
-- Caller không có quyền xem giá/tình trạng thanh toán.
+- The order belongs to another tenant.
+- Legacy data links a customer from the wrong tenant.
+- Child items point elsewhere or child queries omit ownership checks.
+- The caller lacks permission to view prices or payment status.
 
-### 29.1. Filter ở database/query boundary
+### 29.1. Filter at the Database / Query Boundary
 
-Ví dụ:
+Example:
 
 ```java
 SalesOrder order = em.createQuery(
@@ -2090,19 +2090,19 @@ SalesOrder order = em.createQuery(
     .getSingleResult();
 ```
 
-Rồi chỉ lấy child data cho `orderId` đã được xác nhận, hoặc để tenant predicate xuất hiện trong child query qua association.
+Only then fetch child data for the verified `orderId`, or include the tenant predicate on child queries via the association.
 
-### 29.2. Không dựa hoàn toàn vào JSON field hiding
+### 29.2. Do Not Rely Solely on Hiding JSON Fields
 
-`@JsonIgnore` trên `tenantId` hoặc `internalRiskScore` không bảo vệ dữ liệu tenant khác nếu query trả sai order. **Security là lựa chọn đúng rows cộng lựa chọn đúng fields**, và cả hai phải được kiểm soát.
+Putting `@JsonIgnore` on `tenantId` or `internalRiskScore` fails to protect another tenant's data if the query returned the wrong order. **Security requires both row-level and field-level enforcement.**
 
-### 29.3. Không tự động cho phép export toàn bộ theo URL
+### 29.3. Never Expose Unrestricted Bulk Exports
 
-Một API `GET /orders/export` có thể được phân quyền khác list. DTO fields bị giới hạn vẫn có thể chứa hàng triệu rows, dẫn đến data exfiltration ở quy mô lớn. Cần thêm access checks, quotas, bounded filters, audit và cơ chế export riêng.
+An endpoint like `GET /orders/export` needs stricter authorization than ordinary lists. Even field-restricted DTOs across millions of rows enable large-scale data exfiltration. Enforce permissions, quotas, bounded filters, auditing, and dedicated export pipelines.
 
-## 30. Transaction boundary và vòng đời DTO
+## 30. Transaction Boundaries and DTO Lifecycles
 
-Nguyên tắc:
+Guiding flow:
 
 ```text
 Transaction start
@@ -2113,9 +2113,9 @@ Transaction ends
   -> Serialize DTO
 ```
 
-### 30.1. Read-only transaction là một tối ưu/cách diễn đạt ý định
+### 30.1. Read-Only Transactions Express Intent and Hints
 
-Trong Spring:
+In Spring:
 
 ```java
 @Transactional(readOnly = true)
@@ -2124,117 +2124,117 @@ public OrderDetailResponse getDetail(...) {
 }
 ```
 
-đánh dấu method đọc dữ liệu. Nó có thể ảnh hưởng flush mode và transaction hints tùy provider/transaction manager, nhưng **không phải rào chắn tuyệt đối cấm mọi SQL write** và không tự bảo đảm một database snapshot bất biến.
+marks a read operation. It can tune flush modes and transaction hints depending on the provider and transaction manager, yet **it is neither an absolute barrier against SQL writes nor a guarantee of an immutable database snapshot**.
 
-### 30.2. Mapping sau transaction gây lỗi lazy
+### 30.2. Mapping After Transaction Closure Causes Lazy Failures
 
 Anti-pattern:
 
 ```java
 SalesOrder entity = orderService.findOrder(id);
 OrderDetailResponse dto =
-    mapper.toDetail(entity); // Ngoài transaction!
+    mapper.toDetail(entity); // Outside transaction!
 ```
 
-Nếu mapper chạm lazy associations đã bị detach, exception có thể xảy ra. Cách tốt hơn: service query và map tất cả fields DTO **trong cùng method/transaction**.
+If the mapper touches detached lazy associations, exceptions occur. Keep querying and full DTO construction **inside the same service method/transaction**.
 
-### 30.3. Self-invocation của Spring `@Transactional`
+### 30.3. Spring `@Transactional` Self-Invocation
 
-Nếu gọi:
+Calling:
 
 ```java
 this.loadAndMapOrder(id);
 ```
 
-tới một method `@Transactional` trong cùng bean, với Spring proxy-based interception, lời gọi nội bộ có thể bỏ qua transaction advice. Không mặc định annotation đã được kích hoạt. Cần thiết kế service boundaries và kiểm thử transaction setup.
+on a `@Transactional` method within the same Spring bean bypasses proxy-based AOP interception. Never assume annotations took effect without checking bean boundaries and integration tests.
 
-### 30.4. Khi response yêu cầu nhiều queries
+### 30.4. When a Response Needs Multiple Queries
 
-Split queries cho root, item count và preview có thể đọc dữ liệu ở những thời điểm khác nhau theo transaction isolation. Nếu cần thống nhất tuyệt đối như báo cáo tài chính:
+Separate queries for the root, item count, and item preview can observe slightly different states depending on isolation level. When strict point-in-time consistency is mandatory (such as financial reporting):
 
-- Chọn isolation/snapshot phù hợp.
-- Cân nhắc read model/materialized snapshot.
-- Dùng version/as-of semantics theo domain.
-- Test concurrency với database mục tiêu.
+- Choose an appropriate isolation/snapshot level.
+- Consider dedicated read models or materialized snapshots.
+- Use domain version or as-of semantics.
+- Test concurrency on the target database.
 
-DTO không tự biến nhiều SELECT thành một snapshot nhất quán; nó chỉ giúp kiểm soát shape và thời điểm nạp.
+DTOs do not automatically combine multiple `SELECT`s into one consistent snapshot; they strictly govern output shape and loading timing.
 
-## 31. DTO và dữ liệu cache
+## 31. DTOs and Caching
 
-Một endpoint có thể cache response DTO khi:
+Caching response DTOs makes sense when:
 
-- Contract public rõ ràng.
-- Data classification và authorization đã được xét.
-- Cache key bao gồm tenant/role/filter/version phù hợp.
-- Có invalidation/TTL khi dữ liệu thay đổi.
+- The public contract is stable.
+- Data classification and authorization are respected.
+- Cache keys incorporate tenant, role, filters, and version.
+- Invalidation or TTL bounds stale reads.
 
-Ngược lại, cache nguyên managed entity hoặc Hibernate proxy và serialize lại ở request khác là nguy hiểm: object có thể detached, chứa lazy references, mang state lỗi thời và phụ thuộc persistence context trước.
+By contrast, caching raw managed entities or Hibernate proxies for reuse across requests is hazardous: objects become detached, hold lazy references, carry stale state, and remain tied to prior persistence contexts.
 
-### 31.1. Cache không chỉ theo entity ID
+### 31.1. Never Key Caches Solely by Entity ID
 
-Sai:
+Broken:
 
 ```text
 cacheKey = "order:101"
 ```
 
-nếu các tenant có ID trùng hoặc response khác theo role. Một key phù hợp có thể cần:
+when tenants can collide or responses differ by role. Keys generally need:
 
 ```text
 tenantId + orderId + representationVersion + authorizationView
 ```
 
-Nhưng ngay cả key tốt cũng không thay thế access check trước khi trả cache hit.
+Even a well-scoped key never replaces checking access permissions before serving a cache hit.
 
-### 31.2. Public DTO có thể bất biến nhưng cache vẫn stale
+### 31.2. Immutable DTOs Can Still Become Stale in Cache
 
-Record là immutable snapshot; database có thể thay đổi sau đó. Cần thời hạn cache và invalidation phù hợp với business freshness, đặc biệt trạng thái đơn hàng/thanh toán.
+A `record` is an immutable snapshot, yet underlying database rows change afterward. Align TTL and invalidation policies with business freshness requirements—especially for order and payment statuses.
 
-## 32. Tính toán payload, memory và thời gian serialize
+## 32. Calculating Payload Size, Memory, and Serialization Time
 
-Giả sử:
+Suppose:
 
 ```text
-100 orders / trang
-Mỗi order có 30 items
-Mỗi item có Product
-Mỗi Product có Supplier
-Mỗi order có 10 Payments
+100 orders / page
+Each order has 30 items
+Each item references Product
+Each Product references Supplier
+Each order has 10 Payments
 ```
 
-Trả entity graph có thể dẫn tới:
+Returning an entity graph produces:
 
-- Hàng nghìn managed entities.
-- Các lazy queries tới products/suppliers/payments.
-- JSON payload lớn, nhiều dữ liệu trùng lặp.
-- Thời gian serialization phụ thuộc cấu trúc graph.
-- Áp lực garbage collector/heap khi nhiều requests đồng thời.
-- API clients phải parse dữ liệu không dùng.
+- Thousands of managed entities.
+- Lazy queries to products, suppliers, and payments.
+- Bloated JSON payloads with repeated nested data.
+- Serialization latency scaling with graph complexity.
+- Heap and GC pressure under concurrency.
+- Wasted parsing overhead on API clients.
 
-Một DTO list chỉ có 5 scalar fields/order mang **độ lớn gần tuyến tính theo page size**. Quan trọng là tránh phụ thuộc vào kích thước collections bên dưới.
+A list DTO with 5 scalar fields per order scales **nearly linearly with page size**, avoiding dependence on underlying collection sizes.
 
-### 32.1. Nên đo gì?
+### 32.1. What to Measure?
 
-| Chỉ số | Ý nghĩa |
+| Metric | Purpose |
 |---|---|
-| SQL statement count | Phát hiện N+1 |
-| Rows transferred | Phát hiện JOIN multiplication |
-| Query elapsed time | Tìm bottleneck database/network |
-| DTO mapping time | Chi phí chuyển dữ liệu |
-| Serialization time | Chi phí JSON processing |
-| Response bytes | Chi phí network/client parsing |
-| Heap allocations | Rủi ro GC/OOM |
-| Page size distribution | Phát hiện clients yêu cầu quá lớn |
-| Cache hits/misses | Hiểu ảnh hưởng cache |
-| Lazy loads during serialization | Dấu hiệu ranh giới bị phá |
+| SQL statement count | Detect N+1 queries |
+| Rows transferred | Detect JOIN multiplication |
+| Query elapsed time | Pinpoint database/network bottlenecks |
+| DTO mapping time | Measure conversion overhead |
+| Serialization time | Measure JSON encoding cost |
+| Response bytes | Measure network and client parsing load |
+| Heap allocations | Spot GC/OOM pressure |
+| Page size distribution | Catch clients requesting huge pages |
+| Cache hits/misses | Measure cache effectiveness |
+| Lazy loads during serialization | Catch boundary violations |
 
-### 32.2. Ít câu SQL không có nghĩa nhẹ
+### 32.2. Fewer SQL Statements Does Not Automatically Mean Lightweight
 
-Một query fetch 2 collections bằng JOIN có thể chỉ dùng 1 statement nhưng trả hàng chục nghìn rows. Một cách gồm 3 statements trả đúng 100 root DTOs và 2 nhóm aggregates có thể nhanh hơn và ít memory hơn.
+One query fetching two collections via `JOIN` counts as 1 statement while transferring tens of thousands of rows. Three focused statements loading 100 root DTOs and two small aggregates can run faster with far less memory.
 
-### 32.3. Một DTO quá lớn vẫn là anti-pattern
+### 32.3. Overweight DTOs Are Still an Anti-Pattern
 
-Nếu response DTO chứa:
+If a response DTO bundles:
 
 ```java
 List<OrderItemResponse> allItems;
@@ -2242,82 +2242,82 @@ List<PaymentBriefResponse> allPayments;
 List<AuditResponse> allAudit;
 ```
 
-mà không có bound, đổi từ entity sang DTO **chỉ giải quyết một phần**. Vẫn cần chọn fields, giới hạn collections và pagination theo use case.
+with zero bounds, switching from entities to DTOs **only fixes half the problem**. You still must pick needed fields, cap collections, and paginate by use case.
 
-## 33. DTO trong GraphQL và các transport khác
+## 33. DTOs in GraphQL and Other Transports
 
-GraphQL cho client chọn nested fields và relations; điều này có thể hữu ích, nhưng cũng làm tăng nguy cơ resolver N+1 và query depth/complexity quá lớn.
+GraphQL lets clients pick nested fields and relations dynamically—powerful, yet prone to resolver N+1 queries and excessive query depth or complexity.
 
-Nguyên tắc vẫn giống REST:
+The same principles apply:
 
-- Không biến GraphQL resolver thành “serialize mọi JPA getter”.
-- Dùng projection hoặc query service theo selection set.
-- Dùng batching/DataLoader cho các relations phổ biến.
-- Đặt depth/complexity/size/authorization limits.
-- Không để caller duyệt graph vô hạn chỉ vì schema cho phép nhiều nested fields.
+- Never turn GraphQL resolvers into “expose every JPA getter.”
+- Back selection sets with projections or dedicated query services.
+- Use batching/`DataLoader` for shared associations.
+- Enforce depth, complexity, page size, and field authorization limits.
+- Never allow arbitrary deep traversal merely because the schema connects types.
 
-Với gRPC/Protobuf hoặc message broker, schema rõ ràng thường đã thúc đẩy DTO tách khỏi entity. Nhưng nếu dùng ORM entities làm source trực tiếp cho serialization mà không kiểm soát fetch, rủi ro N+1 và data leakage vẫn còn.
+With gRPC/Protobuf or message brokers, explicit schemas naturally push teams toward separate DTOs. Still, if converters read directly from ORM entities without disciplined fetch plans, N+1 and data leaks persist.
 
-## 34. API versioning và tiến hóa contract
+## 34. API Versioning and Contract Evolution
 
-Khi public API trả entity trực tiếp, refactor một field Java có thể vô tình đổi JSON. Dùng DTO giúp áp dụng các chiến lược:
+Returning entities directly means renaming a Java field silently breaks JSON. Using DTOs unlocks clean versioning:
 
-- Thêm optional field trong version hiện tại khi backward compatible.
-- Đổi tên/loại bỏ field qua version mới.
-- Giữ conversion/mapping từ entity nội bộ sang nhiều public response versions.
-- Định nghĩa serialization format cho time, enum, money, null values.
-- Sinh OpenAPI/client SDK từ public schemas thay vì quét persistence model.
+- Add optional fields backward-compatibly in the current version.
+- Rename or drop fields cleanly in a new version.
+- Map internal entities to multiple concurrent public response versions.
+- Standardize formatting for timestamps, enums, currency, and nulls.
+- Generate OpenAPI specs and client SDKs from public DTO schemas rather than persistence models.
 
-### 34.1. Enum cần chiến lược versioning
+### 34.1. Enums Require a Versioning Strategy
 
-Nếu entity status có:
+If an entity has:
 
 ```java
 enum OrderStatus { DRAFT, PAID, SHIPPED, CANCELLED }
 ```
 
-và sau này thêm `PARTIALLY_REFUNDED`, client có thể chưa xử lý enum value mới. Một response DTO có thể giữ API enum riêng hoặc có explicit mapping/compatibility plan.
+and later adds `PARTIALLY_REFUNDED`, older clients may break on the unknown enum value. Response DTOs can retain API-specific enums or apply explicit compatibility mappings.
 
-### 34.2. Thay đổi @Column không nên buộc đổi API
+### 34.2. `@Column` Changes Must Not Force API Changes
 
-Đổi database column:
+Changing column names:
 
 ```java
 @Column(name = "external_order_ref")
 private String orderNumber;
 ```
 
-không nhất thiết làm đổi JSON `orderNumber`. DTO giúp giữ persistence schema và transport schema tiến hóa độc lập.
+does not alter JSON `orderNumber`. DTOs keep persistence schemas and transport contracts decoupled.
 
-### 34.3. Tránh contract phụ thuộc vào thứ tự items ngầm định
+### 34.3. Avoid Contracts Depending on Implicit Item Ordering
 
-Một `List<OrderItem>` trong entity không tự bảo đảm JSON items order theo nghiệp vụ trên mọi query. DTO query cần `ORDER BY` rõ ràng khi client phụ thuộc thứ tự; không dựa vào thứ tự row trả về nếu SQL không chỉ định.
+A `List<OrderItem>` on an entity does not guarantee business ordering across every query. Whenever clients rely on item order, add an explicit `ORDER BY` to DTO queries instead of assuming default DB row order.
 
-## 35. Những lựa chọn thay thế và giới hạn của chúng
+## 35. Alternatives and Their Limitations
 
-| Cách làm | Giúp giải quyết | Không tự giải quyết |
+| Approach | Helps Solve | Does Not Solve Automatically |
 |---|---|---|
-| `@JsonIgnore` trên entity | Ẩn một số properties trong Jackson | Query scope, N+1, versioning per use case |
-| `@JsonManagedReference`/`@JsonBackReference` | Một số cycle serialization | Performance, security, API coupling |
-| `@JsonIdentityInfo` | Biểu diễn object references bằng identity | Boundary/data minimization |
-| Hibernate Jackson module | Proxy/lazy serialization behavior | Authorization, consistent response contract |
-| `FetchType.EAGER` | Association có sẵn sớm hơn | Payload lớn, row multiplication, API fields |
-| OSIV | Có thể cho phép lazy load khi render | N+1, consistency và tính chủ động của fetch |
-| `@EntityGraph` | Chọn associations cần fetch | Giới hạn JSON fields, pagination, luôn ít SQL |
-| `@BatchSize` | Giảm N+1 một số lazy associations | DTO shape, security, serialization cycles |
-| Entity-to-DTO mapper | Tách transport contract | Fetch plan nếu mapper gọi lazy getters |
-| Direct DTO projection | Chỉ lấy fields được chọn | Authorization, SQL plan và business rules |
-| DTO + pagination + service boundary | Kiểm soát shape/volume/transaction | Mọi vấn đề concurrency hoặc security nếu logic sai |
+| `@JsonIgnore` on entity | Hides selected properties in Jackson | Query scope, N+1, per-use-case versioning |
+| `@JsonManagedReference`/`@JsonBackReference` | Certain serialization cycles | Performance, security, API coupling |
+| `@JsonIdentityInfo` | Represents object links via identity | Boundary enforcement and data minimization |
+| Hibernate Jackson module | Proxy/lazy handling behavior | Authorization and stable response contracts |
+| `FetchType.EAGER` | Loads associations earlier | Large payloads, row multiplication, API fields |
+| OSIV | Permits lazy loads during rendering | N+1, consistency, intentional fetching |
+| `@EntityGraph` | Specifies associations to fetch | JSON field filtering, pagination, minimal SQL |
+| `@BatchSize` | Reduces N+1 on some lazy relations | DTO shape, security, serialization cycles |
+| Entity-to-DTO mapper | Decouples transport contract | Fetch plan if mapper calls lazy getters |
+| Direct DTO projection | Fetches strictly chosen columns | Authorization, SQL plan tuning, business rules |
+| DTO + pagination + service boundary | Controls shape, volume, transactions | Concurrency or security bugs if logic is flawed |
 
-**Không có một annotation nào biến cả JPA entity graph thành public API an toàn**. Cần kết hợp DTO contract, query plan, quyền truy cập và transaction.
+**No single annotation turns a JPA entity graph into a safe public API.** Combine DTO contracts, query plans, access controls, and transaction boundaries.
 
-## 36. Kiểm thử correctness, bảo mật và hiệu năng
+## 36. Testing Correctness, Security, and Performance
 
-Một endpoint trả DTO tốt cần được kiểm tra ở nhiều lớp.
+A well-engineered DTO endpoint should be verified across multiple dimensions.
 
-### 36.1. Test JSON shape
+### 36.1. JSON Shape Tests
 
-`GET /api/orders/101` phải có những fields cho phép:
+`GET /api/orders/101` must expose permitted fields:
 
 ```json
 {
@@ -2335,21 +2335,21 @@ Một endpoint trả DTO tốt cần được kiểm tra ở nhiều lớp.
 }
 ```
 
-Và **không chứa**:
+and **must not contain**:
 
 ```text
 internalRiskScore
 providerReference
-tenantId (nếu không thuộc public contract)
+tenantId (unless part of public contract)
 customer.orders
 item.order
 hibernateLazyInitializer
 handler
 ```
 
-Sử dụng integration/API tests hoặc JSON-path assertions để xác minh cả trường **có** và **không có**.
+Use integration/API tests or JSONPath assertions checking both **present** and **absent** fields.
 
-### 36.2. Test chống tenant leak
+### 36.2. Tenant Isolation Tests
 
 Fixtures:
 
@@ -2358,61 +2358,61 @@ Order#101 -> TENANT_A
 Order#202 -> TENANT_B
 ```
 
-Caller TENANT_A:
+As `TENANT_A`:
 
-- Đọc `/orders/101` thành công nếu có quyền.
-- Đọc `/orders/202` phải bị từ chối hoặc trả 404 theo chính sách che giấu sự tồn tại.
-- Đọc `/orders/202/items` cũng không được phép.
-- List pagination phải chỉ tính `totalElements` trong phạm vi TENANT_A.
+- Reading `/orders/101` succeeds when authorized.
+- Reading `/orders/202` is denied or returns 404 per existence-hiding policy.
+- Reading `/orders/202/items` is likewise forbidden.
+- List pagination computes `totalElements` strictly within `TENANT_A`.
 
-### 36.3. Test nested DTO không bị recursion
+### 36.3. Cycle-Free Nested DTO Tests
 
-Gọi endpoint detail và xác minh JSON serialize thành công, không có `item.order.items...` recursive path. Nên kiểm tra schema JSON thay vì chỉ tin `@JsonIgnore`.
+Call detail endpoints and confirm JSON serializes cleanly with no `item.order.items...` recursive paths. Verify serialized JSON structure directly rather than relying on `@JsonIgnore` assumptions.
 
-### 36.4. Test không phát SQL trong serialization
+### 36.4. Zero-SQL Serialization Tests
 
-Một cách kiểm tra:
+Verification pattern:
 
-1. Gọi service để lấy DTO và kết thúc transaction.
-2. Serialize DTO ở ngoài persistence context.
-3. Xác nhận serialization vẫn thành công.
-4. Dùng SQL statement counter/instrumentation để xác nhận serialization không tạo SQL mới.
+1. Invoke the service to return DTOs and close the transaction.
+2. Serialize DTOs completely outside any persistence context.
+3. Confirm serialization succeeds.
+4. Use SQL statement counters/instrumentation to verify zero SQL statements execute during serialization.
 
-Nếu DTO chỉ chứa scalar/DTO values, serializer không cần JPA Session. Đây là một invariant kiến trúc hữu ích.
+When DTOs hold only scalars and nested DTOs, serializers need no JPA `Session`—a valuable architectural invariant.
 
-### 36.5. Test pagination
+### 36.5. Pagination Tests
 
-- Page 0 size 20 có tối đa 20 roots.
-- Thứ tự `createdAt DESC, id DESC` đúng.
-- Không có root trùng do joins.
-- Page 1 không trùng page 0 trong dữ liệu ổn định.
-- `totalElements`/`totalPages` hợp lệ nếu dùng Page.
-- Trả empty page khi hết dữ liệu.
-- Từ chối size vượt giới hạn.
-- Với child items, chỉ trả items của order đã xác minh quyền.
+- Page 0 size 20 contains at most 20 roots.
+- Ordering by `createdAt DESC, id DESC` holds.
+- Joins produce no duplicate roots.
+- Page 1 does not overlap page 0 on static data.
+- `totalElements`/`totalPages` match when using `Page`.
+- Past-end pages return empty content.
+- Oversized `size` values are rejected.
+- Child item pages return only items of authorized orders.
 
-### 36.6. Test query count và dữ liệu lệch
+### 36.6. Query Count and Skewed Data Tests
 
-Chuẩn bị:
+Seed:
 
 | Order | Items | Payments |
 |---|---:|---:|
 | A | 0 | 0 |
 | B | 2 | 1 |
 | C | 10 | 5 |
-| D | 10.000 | 3 |
+| D | 10,000 | 3 |
 
-Xác minh:
+Verify:
 
-- List endpoint không tải 10.000 items của D.
-- Detail preview của D chỉ tải tối đa 10 items.
-- API items có phân trang.
-- Không có N+1 khi list nhiều orders.
-- Aggregate count/payment đúng dù hai collections tồn tại.
+- The list endpoint does not load D's 10,000 items.
+- D's detail preview loads at most 10 items.
+- The items endpoint paginates cleanly.
+- Listing many orders triggers no N+1 queries.
+- Aggregate item counts and payment sums remain accurate despite both collections existing.
 
-### 36.7. Test cập nhật qua DTO
+### 36.7. Input DTO Over-Posting Tests
 
-Request cố gửi:
+Send a malicious payload:
 
 ```json
 {
@@ -2423,20 +2423,20 @@ Request cố gửi:
 }
 ```
 
-Framework có thể từ chối unknown fields hoặc ignore chúng tùy Jackson configuration. Quan trọng là service **không dùng những trường ngoài request contract**, không thay tenant/customer và vẫn kiểm tra quyền.
+Jackson can either fail on unknown properties or ignore them depending on configuration. Crucially, the service **never applies fields outside the request contract**, never mutates tenant/customer, and always enforces authorization.
 
-### 36.8. Test optimistic locking
+### 36.8. Optimistic Locking Tests
 
-- T1 đọc order version 3.
-- T2 cập nhật, version thành 4.
-- T1 gửi expectedVersion 3.
-- Server trả conflict phù hợp, không ghi đè silent.
+- T1 reads order at version 3.
+- T2 updates it to version 4.
+- T1 submits `expectedVersion = 3`.
+- Server returns conflict rather than overwriting silently.
 
-Mock không đủ để kiểm chứng transaction/version concurrency; nên dùng integration test với database phù hợp.
+Mocks cannot verify database-level concurrency and `@Version` behavior; run integration tests against a real database.
 
-## 37. Ví dụ ứng dụng end-to-end
+## 37. End-to-End Application Example
 
-Ta muốn:
+Goal endpoints:
 
 ```text
 GET /api/orders?page=0&size=20
@@ -2445,7 +2445,7 @@ GET /api/orders/{id}/items?page=0&size=50
 PATCH /api/orders/{id}/status
 ```
 
-Thiết kế:
+Architecture:
 
 ```mermaid
 flowchart TD
@@ -2519,9 +2519,9 @@ public class OrderApi {
 }
 ```
 
-Đây là skeleton minh họa integration: `CurrentTenant` là abstraction của dự án để lấy tenant đã được xác thực; `OrderQueryService`, `OrderCommandService` và `PageResponse` được mô tả ở các phần trước. Không có một `CurrentTenant` chuẩn bắt buộc trong Spring/JPA.
+This is an integration skeleton: `CurrentTenant` represents a project-defined abstraction returning the authenticated tenant; `OrderQueryService`, `OrderCommandService`, and `PageResponse` match earlier sections. There is no built-in standard `CurrentTenant` interface in Spring or JPA.
 
-### 37.2. Query service
+### 37.2. Query Service
 
 ```java
 @Service
@@ -2600,13 +2600,13 @@ public class OrderQueryService {
             page.hasNext());
     }
 
-    // getOrderDetail(...) triển khai theo phần 16.
+    // getOrderDetail(...) implemented as in Section 16.
 }
 ```
 
-Đây là thiết kế minh họa, không phải lớp copy-paste hoàn chỉnh: cần imports, exceptions, repository interfaces và implementation `getOrderDetail(...)` phù hợp. Trong hệ thống cần chống race về quyền/ownership giữa `ensureOrderAccessible` và query items, nên **đưa tenant guard vào chính query item** hoặc sử dụng database row-level security và chính sách transaction phù hợp.
+This is an illustrative outline rather than a copy-paste-ready file; complete imports, exception classes, repository interfaces, and `getOrderDetail(...)` implementation are needed. Where race conditions between `ensureOrderAccessible` and the item query must be prevented, **include the tenant guard directly inside the item query** or apply database row-level security and matching transaction isolation.
 
-### 37.3. Command service
+### 37.3. Command Service
 
 ```java
 @Service
@@ -2634,69 +2634,69 @@ public class OrderCommandService {
         }
 
         order.changeStatus(request.nextStatus());
-        // @Version + dirty checking phát SQL khi flush/commit.
+        // @Version + dirty checking emits SQL at flush/commit.
     }
 }
 ```
 
-Khi business có state transitions, `changeStatus` phải từ chối các chuyển đổi bất hợp lệ. Với read-modify-write concurrency, `@Version` chỉ bảo vệ nếu mapping và update path sử dụng optimistic locking đúng cách. Không coi code này là authorization đầy đủ cho mọi vai trò.
+Where domain rules constrain state transitions, `changeStatus` must reject invalid transitions. Under concurrent read-modify-write workflows, `@Version` protects only when mappings and update paths consistently honor optimistic locking. Do not treat this snippet as full role-based authorization.
 
-### 37.4. Đặc điểm của kiến trúc
+### 37.4. Architectural Highlights
 
-- Controller không trả `SalesOrder`.
-- List trả DTO projection, có page size limit.
-- Detail chỉ công bố bounded item preview.
-- Items có endpoint pageable riêng.
-- Write API chỉ nhận allowed fields.
-- Tenant đến từ security context.
-- Mapping/query chạy trước khi serializer làm việc.
-- API contract không phụ thuộc graph topology của entity.
+- Controllers never return `SalesOrder`.
+- Lists return DTO projections with bounded page sizes.
+- Details expose bounded item previews.
+- Items paginate on a dedicated endpoint.
+- Write endpoints accept only allowlisted input fields.
+- Tenant scope comes from the security context.
+- Queries and DTO mapping complete before serialization begins.
+- API contracts stay decoupled from entity graph topology.
 
-## 38. Những lỗi phổ biến và cách chẩn đoán
+## 38. Common Bugs and Diagnosis
 
-| Hiện tượng | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common Cause | Resolution |
 |---|---|---|
-| `LazyInitializationException` khi trả JSON | Serializer đụng lazy relation ngoài persistence context | Map DTO trong service; query/fetch fields cần |
-| Endpoint chạy với OSIV nhưng query rất nhiều | Lazy loads phát sinh trong serialization | Tạo DTO/projection, đo SQL/N+1 |
-| `StackOverflowError` hoặc recursion | Bidirectional entity relationship | DTO hữu hạn, không serialize ngược parent |
-| JSON có `hibernateLazyInitializer`/`handler` | Proxy internals bị serialize | Không trả entity/proxy; không chỉ ẩn internal props |
-| Customer internal fields xuất hiện | Entity có getter và không có allowlist | Response DTO rõ các public fields |
-| Một API change khi thêm entity field | Transport phụ thuộc persistence model | Tách DTO/schema contract |
-| Trang list rất chậm | Fetch quá nhiều associations/rows | Projection + pagination; SQL plan |
-| Page 20 roots nhưng provider load cả nghìn rows | Collection fetch join + pagination | Chọn root IDs trước, fetch riêng |
-| `MultipleBagFetchException` | Fetch đồng thời nhiều bags | Split collection fetch, batch |
-| Count bị sai khi JOIN to-many | Nhân root rows | Count distinct root hoặc tách query |
-| Tổng tiền bị nhân | JOIN items/payments trước SUM | Aggregate riêng mỗi collection |
-| Page order không ổn định | Thiếu sort/tie-breaker | ORDER BY createdAt + id |
-| Order list có payment provider reference | Nested entity bị công bố ngoài dự kiến | DTO theo role/use case |
-| PATCH đổi được tenant/customer | @RequestBody entity + save/merge | Request DTO + allowed-field update |
-| API hiển thị order tenant khác | Repository query không scope quyền | Authenticated tenant predicate/RLS |
-| DTO mapper vẫn gây N+1 | Mapper đọc lazy getters | Direct projection hoặc fetch/batch plan |
-| `PageImpl` JSON shape đổi theo framework | Trả Page framework trực tiếp | Wrap public `PageResponse` |
-| Memory tăng khi response detail | DTO vẫn nhúng full collection | Bounded preview + child pagination |
-| Trạng thái ghi đè không báo lỗi | Thiếu version/transition validation | @Version + expectedVersion + domain rules |
-| Cache trả dữ liệu sai role | Cache key thiếu tenant/authorization view | Scope cache và check quyền |
-| Một DTO chứa entity property | Nested field type còn là JPA entity | Chỉ dùng DTO/scalar/reference IDs |
+| `LazyInitializationException` during JSON serialization | Serializer hits lazy association outside persistence context | Map DTOs inside service; query/fetch needed fields |
+| Endpoint works with OSIV yet fires tons of queries | Lazy loading occurring during serialization | Switch to DTOs/projections; measure SQL/N+1 |
+| `StackOverflowError` or recursion | Bidirectional entity association | Bounded DTOs without parent back-references |
+| JSON shows `hibernateLazyInitializer`/`handler` | Proxy internals serialized | Stop returning entities/proxies instead of merely hiding fields |
+| Internal customer fields leak out | Exposed entity getters without allowlist | Define response DTO with explicit public fields |
+| Public API breaks after adding an entity field | Transport depends directly on persistence model | Separate DTO/schema contracts |
+| Slow list page | Over-fetching associations/rows | Projection + pagination; inspect SQL plan |
+| 20-root page triggers thousands of loaded rows | Collection fetch join + pagination | Paginate root IDs first, then fetch separately |
+| `MultipleBagFetchException` | Fetching multiple bags simultaneously | Split collection fetches or batch load |
+| Wrong count on to-many JOIN | Root rows multiplied | Count distinct roots or split queries |
+| Inflated sums | JOINing items and payments before `SUM` | Aggregate each collection separately |
+| Unstable page ordering | Missing sort tie-breaker | `ORDER BY createdAt, id` |
+| Order list leaks payment provider reference | Nested entity serialized accidentally | Use role/use-case DTOs |
+| `PATCH` overwrites tenant or customer | `@RequestBody` entity passed to `save`/`merge` | Use request DTO + update allowlisted fields |
+| API returns another tenant's order | Missing scope filter in repository query | Enforce authenticated tenant predicate / RLS |
+| DTO mapper still causes N+1 | Mapper calls lazy getters | Use direct projections or explicit fetch/batch plans |
+| `PageImpl` JSON shape shifts across framework upgrades | Returning framework `Page` directly | Wrap in public `PageResponse` |
+| Memory spikes on detail responses | DTO still embeds unbounded collection | Bounded preview + child pagination |
+| Concurrent updates silently overwrite | Missing version/transition checks | `@Version` + `expectedVersion` + domain rules |
+| Cache returns data for wrong role | Cache key omits tenant/auth view | Scope cache keys properly and verify access |
+| DTO contains an entity property | Nested DTO field typed as JPA entity | Use only DTOs, scalars, or reference IDs |
 
-### 38.1. Debug theo ba điểm
+### 38.1. Three-Point Diagnostic Check
 
-Khi một endpoint trả entity gặp lỗi:
+When an entity-returning endpoint fails:
 
-1. **Serialization:** response type có chứa JPA entity/proxy/collection không?
-2. **Persistence:** dữ liệu cần có đã được tải trong transaction/service boundary chưa? Có N+1 hoặc Cartesian multiplication không?
-3. **Contract & security:** những fields/rows có thực sự được phép trả không? Có pagination/authorization không?
+1. **Serialization:** Does the response type contain any JPA entity, proxy, or managed collection?
+2. **Persistence:** Was all required data loaded within the service/transaction boundary? Are there N+1 queries or Cartesian row explosions?
+3. **Contract & Security:** Are returned fields and rows strictly authorized? Are pagination and tenant checks enforced?
 
-Chỉ sửa một điểm thường không đủ. Ví dụ bật OSIV có thể che LazyInitializationException nhưng không giải quyết hai điểm còn lại.
+Fixing only one area rarely suffices. Turning on OSIV hides `LazyInitializationException` while leaving the other two problems intact.
 
-## 39. Bài tập thực hành
+## 39. Practice Exercises
 
-### Bài 1 — Tách entity và list DTO
+### Exercise 1 — Separate Entity and List DTO
 
-Cho `SalesOrder(id, orderNumber, status, createdAt, customer, items)`. Viết `OrderListResponse` chỉ gồm ID, mã đơn, status, time và customerName. Viết JPQL `select new` lấy đúng những columns đó, không fetch items.
+Given `SalesOrder(id, orderNumber, status, createdAt, customer, items)`, define `OrderListResponse` with only ID, order number, status, creation time, and customer name. Write a JPQL `select new` query selecting only those columns without fetching `items`.
 
-### Bài 2 — Sửa controller trả entity
+### Exercise 2 — Refactor Entity-Returning Controller
 
-Code ban đầu:
+Starting code:
 
 ```java
 @GetMapping("/{id}")
@@ -2705,301 +2705,301 @@ public SalesOrder get(@PathVariable Long id) {
 }
 ```
 
-**Yêu cầu:** chuyển thành response DTO, thêm tenant/ownership check, map trong service transaction, không để serialization chạm entity.
+**Task:** Return a response DTO, enforce tenant/ownership checks, perform mapping inside a service transaction, and ensure serialization never touches entities.
 
-### Bài 3 — Vòng lặp JSON
+### Exercise 3 — JSON Infinite Recursion
 
-Cho `SalesOrder.items` và `OrderItem.order` là hai chiều.
+Given bidirectional `SalesOrder.items` and `OrderItem.order`:
 
-**Yêu cầu:** vẽ đường đệ quy khi serialize; thiết kế `OrderDetailResponse` với `List<OrderItemResponse>` không chứa back-reference.
+**Task:** Trace the recursive serialization path; design `OrderDetailResponse` with `List<OrderItemResponse>` omitting any back-reference.
 
-### Bài 4 — LazyInitializationException
+### Exercise 4 — LazyInitializationException
 
-Một service trả detached `SalesOrder`; controller mới gọi mapper để đọc `order.getCustomer().getDisplayName()`. Giải thích tại sao có thể lỗi, rồi đưa mapping vào service hoặc viết direct DTO projection.
+A service returns a detached `SalesOrder`, and the controller calls a mapper reading `order.getCustomer().getDisplayName()`. Explain why this fails, then move mapping inside the service or switch to a direct DTO projection.
 
-### Bài 5 — N+1 ở list response
+### Exercise 5 — N+1 in List Responses
 
-Tải 100 orders và mỗi order đọc customer name. Trình bày:
+Loading 100 orders and reading each customer's name. Outline:
 
-- Kịch bản có 101 SQL statements.
-- Phương án JPQL projection có to-one JOIN.
-- Phương án batch fetching và giới hạn của nó.
-- Metrics cần đo trước khi kết luận tối ưu.
+- The 101-SQL-statement scenario.
+- A JPQL projection solution with a to-one JOIN.
+- A batch-fetching approach and its trade-offs.
+- Metrics to measure before claiming optimization.
 
-### Bài 6 — Đặt giới hạn nested collection
+### Exercise 6 — Bounding Nested Collections
 
-Một order có 20.000 items. Thiết kế API detail chỉ trả 10 preview items, total count và `hasMoreItems`; thêm endpoint `GET /orders/{id}/items?page=...`. Giải thích vì sao `order.getItems().subList(0,10)` có thể vẫn load 20.000 rows.
+An order has 20,000 items. Design a detail API returning 10 preview items, total count, and `hasMoreItems`, plus `GET /orders/{id}/items?page=...`. Explain why `order.getItems().subList(0, 10)` can still load all 20,000 rows.
 
-### Bài 7 — Page vs Slice
+### Exercise 7 — Page vs Slice
 
-Một màn hình infinite scroll cần 20 orders tiếp theo, không cần tổng số. Chọn `Slice<DTO>` hoặc cursor/keyset pagination và giải thích vì sao COUNT không cần cho contract này. Nếu UI cần nhảy trang 53/53, nêu khi nào dùng Page.
+An infinite-scroll screen loads 20 orders at a time without needing totals. Pick `Slice<DTO>` or cursor/keyset pagination and explain why `COUNT` is unnecessary for that contract. Contrast with a UI jumping to page 53/53 where `Page` is appropriate.
 
-### Bài 8 — Phân trang và JOIN FETCH
+### Exercise 8 — Pagination and JOIN FETCH
 
-Viết query có `left join fetch o.items` và `setMaxResults(20)`. Giải thích bẫy root-vs-row pagination. Thiết kế query chọn IDs rồi fetch child DTOs theo IDs.
+Write a query with `left join fetch o.items` and `setMaxResults(20)`. Explain the root-vs-row pagination trap. Redesign using an ID-selection query followed by fetching child DTOs by IDs.
 
-### Bài 9 — Aggregate đúng
+### Exercise 9 — Accurate Aggregates
 
-Một order có 4 items và 3 payments. Viết hai aggregate queries:
+An order has 4 items and 3 payments. Write two separate aggregate queries:
 
 ```sql
 select i.order.id, count(i) ...
 select p.order.id, sum(p.amount) ...
 ```
 
-Giải thích vì sao JOIN cả items và payments trước khi COUNT/SUM có thể nhân kết quả.
+Explain why joining both `items` and `payments` before `COUNT`/`SUM` multiplies the results.
 
-### Bài 10 — Chống mass assignment
+### Exercise 10 — Preventing Mass Assignment
 
-Một malicious client gửi `tenantId`, `customer.id` và `status` trong JSON dù endpoint chỉ cho sửa note.
+A malicious client sends `tenantId`, `customer.id`, and `status` in JSON to an endpoint meant only for editing `note`.
 
-**Yêu cầu:** định nghĩa `UpdateOrderNoteRequest(String note, long expectedVersion)`; service load order theo tenant, kiểm tra version/role, update đúng một trường. Không `save(requestEntity)`.
+**Task:** Define `UpdateOrderNoteRequest(String note, long expectedVersion)`; have the service load the order scoped by tenant, check version/role, and update only that single field. Never call `save(requestEntity)`.
 
-### Bài 11 — Đóng transaction trước serialization
+### Exercise 11 — Closing Transactions Before Serialization
 
-Xây test: service trả DTO, đóng transaction, sau đó serialize JSON. Xác minh serialization không gây SQL hoặc lazy exception.
+Write a test where the service returns a DTO, closes the transaction, and then serializes to JSON. Assert serialization emits zero SQL and throws no lazy exceptions.
 
-### Bài 12 — Multi-tenant
+### Exercise 12 — Multi-Tenancy
 
-Tạo Order#1 thuộc TENANT_A, Order#2 thuộc TENANT_B. Test list/GET/items/PATCH với tenant A: không được thấy/sửa data tenant B. Giải thích vì sao việc không trả `tenantId` trong JSON không đủ bảo mật.
+Create `Order#1` under `TENANT_A` and `Order#2` under `TENANT_B`. Test list/`GET`/items/`PATCH` as `TENANT_A`: neither read nor modification of `TENANT_B` data may succeed. Explain why omitting `tenantId` from JSON is not enough for security.
 
-### Bài 13 — Field leak sau refactor
+### Exercise 13 — Field Leakage After Refactoring
 
-Thêm `Customer.internalRiskScore` và getter vào entity. So sánh một endpoint trả entity trực tiếp với endpoint trả `CustomerBriefResponse(id, displayName)`. Kiểm tra response schema trước/sau thay đổi.
+Add `Customer.internalRiskScore` with a public getter to the entity. Compare an entity-returning endpoint against one returning `CustomerBriefResponse(id, displayName)`. Inspect the JSON schema before and after the change.
 
-### Bài 14 — DTO theo vai trò
+### Exercise 14 — Role-Specific DTOs
 
-Thiết kế một DTO cho người mua chỉ có `orderNumber/status` và một DTO cho nhân viên có thêm payment metadata được cho phép. Chỉ rõ nguồn authorization và query/mapper để mỗi role nhận đúng fields.
+Design one DTO for buyers exposing only `orderNumber`/`status`, and one for internal staff exposing authorized payment metadata. Specify authorization checks and queries/mappers ensuring each role sees only its permitted fields.
 
-### Bài 15 — Optimistic locking
+### Exercise 15 — Optimistic Locking
 
-T1 đọc version 5, T2 cập nhật thành 6, T1 PATCH version 5. Giải thích cách dùng request `expectedVersion` và entity `@Version` để tránh lost update; ứng dụng nên xử lý conflict thế nào.
+T1 reads version 5, T2 updates to version 6, and T1 sends a `PATCH` with version 5. Explain how `expectedVersion` in the request DTO and `@Version` on the entity prevent lost updates, and how the application should report conflicts.
 
-### Bài 16 — DTO mapper gây N+1
+### Exercise 16 — DTO Mapper Triggering N+1
 
-MapStruct mapper có `source = "customer.displayName"` và được gọi trên Page entity. Hãy giải thích tại sao compiler sinh mapper thành công vẫn không bảo đảm query plan tốt; đề xuất direct projection hoặc fetch/batch plan.
+A MapStruct mapper specifies `source = "customer.displayName"` and runs across a `Page` of entities. Explain why a clean compile-time mapper still fails to guarantee an efficient query plan, and propose a direct projection or fetch/batch plan.
 
-### Bài 17 — Cache contract
+### Exercise 17 — Cache Key Contracts
 
-Thiết kế cache key cho `OrderListResponse` theo tenant, filter, page/sort và role. Phân tích vì sao cache keyed chỉ theo orderId có thể rò rỉ dữ liệu hoặc dùng snapshot stale.
+Design a cache key for `OrderListResponse` incorporating tenant, filters, page/sort, and role. Analyze why keying solely by `orderId` risks cross-tenant leakage or stale snapshots.
 
-## 40. Câu hỏi tự kiểm tra
+## 40. Self-Check Questions
 
-**1. Vì sao không nên trả JPA entity trực tiếp qua REST?**
+**1. Why shouldn't JPA entities be returned directly over REST?**
 
-Vì entity gắn với ORM lifecycle/relations, có thể tạo lazy exception, N+1, JSON recursion, data leak và coupling với public API.
+Because entities are tied to ORM lifecycles and associations, inviting lazy exceptions, N+1 queries, JSON cycles, data leaks, and tight coupling to public APIs.
 
-**2. Entity graph và response DTO graph có cùng mục đích không?**
+**2. Do entity graphs and response DTO graphs serve the same purpose?**
 
-Không. Entity graph biểu diễn quan hệ/persistence; response DTO graph biểu diễn fields được phép công bố cho một use case.
+No. Entity graphs model persistence associations; response DTO graphs define authorized fields exposed for a specific use case.
 
-**3. `LazyInitializationException` xuất hiện khi nào?**
+**3. When does `LazyInitializationException` happen?**
 
-Khi code cần nạp lazy association nhưng không còn Hibernate Session/persistence context thích hợp để thực hiện.
+When code attempts to initialize a lazy association without an active Hibernate Session or persistence context.
 
-**4. Bật OSIV có loại bỏ mọi vấn đề không?**
+**4. Does enabling OSIV eliminate all of these problems?**
 
-Không. Nó có thể cho phép lazy loading trong rendering nhưng còn N+1, security, transaction consistency và payload size.
+No. It may allow lazy loading during rendering while leaving N+1 queries, security risks, transaction consistency gaps, and oversized payloads unresolved.
 
-**5. Quan hệ hai chiều gây JSON recursion như thế nào?**
+**5. How do bidirectional relationships cause JSON recursion?**
 
-Parent chứa children, mỗi child lại tham chiếu parent, serializer duyệt lặp lại vô hạn nếu không có contract/identity/cycle handling phù hợp.
+Parent references children and each child references parent back, causing serializers to loop infinitely without cycle handling or separate DTOs.
 
-**6. `@JsonIgnore` có thay DTO không?**
+**6. Can `@JsonIgnore` replace DTOs?**
 
-Không. Nó ẩn field trong serializer cụ thể nhưng không định nghĩa rõ per-use-case contract và không kiểm soát SQL/authorization.
+No. It hides fields for a specific serializer without defining per-use-case contracts or controlling SQL queries and authorization.
 
-**7. `@JsonIdentityInfo` có thể làm gì?**
+**7. What does `@JsonIdentityInfo` accomplish?**
 
-Có thể xử lý object references qua identity, nhưng không làm graph trở nên API-safe hoặc ít query.
+It handles cycles via object identity references, yet it neither makes graphs API-safe nor reduces SQL queries.
 
-**8. DTO response nên dùng blacklist hay allowlist?**
+**8. Should response DTOs follow a denylist or an allowlist?**
 
-Allowlist: chỉ khai báo fields thực sự được phép và cần thiết.
+Allowlist: declare strictly the fields that are explicitly needed and permitted.
 
-**9. DTO có ngăn đọc order của tenant khác không?**
+**9. Do DTOs prevent reading another tenant's order?**
 
-Không. Query/authorization phải bảo vệ rows; DTO kiểm soát fields được công bố.
+No. Query predicates and authorization protect rows; DTOs protect exposed fields.
 
-**10. Request DTO giúp tránh gì?**
+**10. What do request DTOs prevent?**
 
-Giảm over-posting/mass assignment bằng cách chỉ nhận những fields caller được phép gửi.
+Over-posting and mass assignment by accepting only the fields callers are permitted to submit.
 
-**11. Có nên `em.merge()` nguyên entity từ request JSON không?**
+**11. Should you `em.merge()` an entity deserialized straight from request JSON?**
 
-Không nên. Merge không phải authorization/business validation và có thể copy unintended state.
+No. `merge` performs neither authorization nor domain validation and can overwrite unintended state.
 
-**12. `record` có thể dùng làm response DTO không?**
+**12. Are Java `record`s suitable for response DTOs?**
 
-Có, phù hợp cho typed immutable snapshot trong Java 17+; nested mutable objects cần được xử lý riêng.
+Yes, they fit typed immutable snapshots well in Java 17+, provided any nested mutable collections are copied safely.
 
-**13. Trả `Page<SalesOrder>` có giải quyết data leak không?**
+**13. Does returning `Page<SalesOrder>` solve data leakage?**
 
-Không. Nó chỉ giới hạn số roots, còn entity graph và getter exposure vẫn tồn tại.
+No. It bounds root count, yet still exposes the full entity graph and getters.
 
-**14. `Page<DTO>` và `Slice<DTO>` khác gì?**
+**14. How do `Page<DTO>` and `Slice<DTO>` differ?**
 
-Page cung cấp total count/page metadata; Slice chỉ cần nội dung và trạng thái còn trang tiếp theo.
+`Page` provides total element/page counts; `Slice` provides chunk content and whether another chunk exists.
 
-**15. Tại sao list endpoint thường ưu tiên DTO projection?**
+**15. Why do list endpoints typically favor DTO projections?**
 
-Vì nó chọn đúng scalar fields, tránh hydrate full entity graph và cho pagination rõ ràng.
+They fetch only scalar columns, avoid hydrating full entity graphs, and paginate cleanly.
 
-**16. `select new ...` cần điều gì?**
+**16. What does `select new ...` require?**
 
-DTO constructor và kiểu/thứ tự expression tương thích; query cần được integration-test.
+A matching DTO constructor with compatible parameter types and ordering; verify queries with integration tests.
 
-**17. Mapper entity-to-DTO có tự tránh N+1 không?**
+**17. Do entity-to-DTO mappers automatically prevent N+1?**
 
-Không. Mapper đọc lazy getters vẫn có thể phát SQL.
+No. Mappers calling lazy getters still emit extra SQL queries.
 
-**18. Có nên map entity sang DTO sau khi transaction kết thúc?**
+**18. Should entities be mapped to DTOs after the transaction closes?**
 
-Không nếu mapper cần lazy data. Map trong service boundary hoặc dùng direct projection.
+Not when lazy associations are involved. Perform mapping inside the service boundary or use direct projections.
 
-**19. Vì sao không nên fetch nhiều to-many collections bằng một JOIN?**
+**19. Why shouldn't you fetch multiple to-many collections in a single JOIN?**
 
-SQL rows có thể bị nhân theo tích collection cardinalities và làm query nặng.
+SQL row counts multiply across collection cardinalities, degrading query performance.
 
-**20. `DISTINCT` có tự giải quyết Cartesian multiplication không?**
+**20. Does `DISTINCT` solve Cartesian multiplication?**
 
-Không. Nó có thể loại root duplicates, không giảm các tổ hợp child rows khác nhau.
+No. It deduplicates roots in results, yet does not stop SQL from processing multiplied child combinations.
 
-**21. Kết hợp pagination với collection fetch join có rủi ro gì?**
+**21. What is the risk of combining pagination with a collection fetch join?**
 
-Row-level LIMIT không tương ứng root-level pagination; provider có thể phải phân trang trong memory.
+Row-level `LIMIT` does not match root-level pagination; providers may fall back to in-memory pagination or cut collections.
 
-**22. Phân trang two-phase gồm những bước nào?**
+**22. What are the steps of two-phase pagination?**
 
-Chọn page root IDs, sau đó query/fetch dữ liệu liên quan cho đúng IDs, rồi khôi phục thứ tự roots.
+Select page root IDs first, fetch related data for those exact IDs without limits, and restore root ordering.
 
-**23. `IN :ids` có giữ thứ tự đầu vào không?**
+**23. Does `IN :ids` preserve input ordering?**
 
-Không. Cần ORDER BY hoặc sắp xếp lại theo danh sách IDs ban đầu.
+No. Use `ORDER BY` or reorder in Java against the initial ID list.
 
-**24. Với 20.000 order items, cách nào an toàn hơn?**
+**24. With 20,000 order items, what is the safer API design?**
 
-Detail chỉ trả preview/count; child items có API pageable hoặc bounded query riêng.
+Return a bounded preview and count on the detail endpoint, plus a separate paginated API or bounded query for items.
 
-**25. Có cần tải mọi Payment entities để tính tổng tiền không?**
+**25. Do you need to load all `Payment` entities just to calculate total paid?**
 
-Không. Dùng aggregate query với điều kiện payment status phù hợp.
+No. Run an aggregate query filtered by the appropriate payment status.
 
-**26. Vì sao COUNT/SUM qua JOIN hai collections có thể sai?**
+**26. Why can `COUNT`/`SUM` over a JOIN of two collections be wrong?**
 
-Các tổ hợp child rows nhân giá trị đếm/tổng trước aggregation.
+Child combinations multiply rows before aggregation runs.
 
-**27. `@Transactional(readOnly = true)` có tự cấm mọi write không?**
+**27. Does `@Transactional(readOnly = true)` strictly block all writes?**
 
-Không nhất thiết; đó là transaction hint/intent, tùy manager/provider/database.
+Not necessarily; it is a transaction hint/intent whose exact effect depends on the manager, provider, and database.
 
-**28. `@Version` có vai trò gì trong PATCH?**
+**28. What role does `@Version` play in `PATCH` workflows?**
 
-Hỗ trợ phát hiện optimistic locking conflicts; client có thể gửi expectedVersion theo API contract.
+It detects optimistic locking conflicts at flush/commit, complementing `expectedVersion` in the request DTO.
 
-**29. Đổi field entity có nên tự động đổi JSON API không?**
+**29. Should renaming an entity field change public JSON?**
 
-Không. DTO tách contract và cho phép persistence model refactor độc lập.
+No. DTOs decouple contracts so persistence models can be refactored independently.
 
-**30. Thêm `@EntityGraph` có bảo đảm không N+1/row explosion không?**
+**30. Does `@EntityGraph` guarantee no N+1 and no row explosion?**
 
-Không. Cần kiểm tra SQL plan và số associations được tải.
+No. You still must inspect the SQL plan and loaded association cardinalities.
 
-**31. DTO có tự hạn chế payload lớn không?**
+**31. Do DTOs automatically prevent oversized payloads?**
 
-Không. Nếu DTO có list không giới hạn, vẫn gây tải quá lớn.
+No. If a DTO contains unbounded lists, payloads can still grow huge.
 
-**32. Serialization nên tạo thêm SQL query không?**
+**32. Should serialization emit SQL queries?**
 
-Với kiến trúc DTO boundary tốt, không. Serializer chỉ xử lý dữ liệu đã chuẩn bị.
+Under clean DTO boundary design, never. Serializers process pre-built data only.
 
-**33. Khi nào dùng `@BatchSize`?**
+**33. When is `@BatchSize` useful?**
 
-Khi cần giảm N+1 cho lazy associations theo nhóm owners, với hành vi Hibernate-specific.
+When reducing N+1 queries across lazy associations by owner batches, using Hibernate-specific configuration.
 
-**34. API có thể trả customer ID thay vì cả Customer entity không?**
+**34. Can an API return a customer ID instead of nesting the entire `Customer` entity?**
 
-Có. Tốt hơn khi không cần nested details, miễn link/ID access cũng được phân quyền.
+Yes, and it is often preferable when nested details are unnecessary—provided access to the referenced resource/ID is also authorized.
 
-**35. Có nên đưa internalRiskScore vào response DTO cho người mua?**
+**35. Should `internalRiskScore` appear in a buyer-facing response DTO?**
 
-Không, trừ khi contract/quyền cho phép rõ ràng; DTO nên chỉ công bố fields cần thiết.
+No, unless explicitly permitted by contract and role; DTOs should expose only necessary fields.
 
-**36. Nếu GraphQL cho query nested graph sâu, vấn đề có biến mất không?**
+**36. If GraphQL allows deep nested queries, do these risks go away?**
 
-Không. Vẫn cần field-level authorization, depth limits, batching/DataLoader và DTO/projection.
+No. You still need field-level authorization, depth caps, batching/`DataLoader`, and projection/DTO backing.
 
-**37. Cache raw JPA entity có thể gây rủi ro gì?**
+**37. What risks come from caching raw JPA entities?**
 
-Entity có thể detached, chứa lazy proxies, state stale và data exposure phụ thuộc serializer.
+Cached entities can be detached, retain lazy proxies, hold stale state, and leak unintended fields during serialization.
 
-**38. Có thể để Spring serialize `PageImpl` trực tiếp không?**
+**38. Can Spring serialize `PageImpl` directly?**
 
-Có thể về mặt kỹ thuật, nhưng public JSON phụ thuộc framework shape; wrapper DTO cho contract ổn định hơn.
+Technically yes, though it couples your public JSON format to framework internals; a custom `PageResponse` DTO gives a stable contract.
 
-**39. Làm sao kiểm chứng API không phát SQL khi serialize?**
+**39. How do you verify serialization executes zero SQL?**
 
-Serialize DTO sau khi service transaction kết thúc, kết hợp SQL statement instrumentation/integration tests.
+Close the service transaction first, then serialize the DTO outside persistence context while observing SQL statement instrumentation/tests.
 
-**40. Quy tắc ngắn nhất khi xây DTO là gì?**
+**40. What is the shortest rule when designing DTOs?**
 
-Chọn đúng fields, đúng rows, đúng số lượng và đúng transaction boundary theo use case.
+Select strictly the right fields, rows, quantities, and transaction boundaries for each use case.
 
-## 41. Checklist thiết kế ranh giới entity → DTO
+## 41. Entity → DTO Boundary Review Checklist
 
-Khi review một endpoint có dữ liệu JPA, hãy hỏi:
+When reviewing any JPA-backed endpoint, verify:
 
-1. **Response type:** controller có trả entity, proxy hay collection managed entity trực tiếp không?
-2. **Allowlist:** DTO chỉ có fields người gọi được phép xem chưa?
-3. **Tenant & authorization:** root query và child queries có scope theo authenticated caller chưa?
-4. **Depth:** nested DTO graph có độ sâu hữu hạn và dễ hiểu không?
-5. **Cardinality:** các collections có giới hạn/child pagination chưa?
-6. **Projection:** list có thể SELECT trực tiếp DTO thay vì hydrate entities không?
-7. **Fetch plan:** mapper có chạm lazy associations không? Những associations cần được tải bằng cách nào?
-8. **N+1:** đã quan sát số SQL statements khi trả nhiều rows chưa?
-9. **Row multiplication:** có JOIN nhiều to-many collections hoặc aggregate chung gây nhân hàng không?
-10. **Pagination:** có parent-level page size, stable order và count/slice semantics rõ không?
-11. **Transaction:** DTO mapping xảy ra trong unit of work thích hợp và trước serialization không?
-12. **OSIV:** endpoint có còn hoạt động đúng nếu không phụ thuộc lazy loads trong serializer không?
-13. **Input DTO:** create/update request chỉ nhận fields được phép chưa?
-14. **Write path:** service tải managed entity theo tenant và dùng domain method/allowed-field update thay vì merge request?
-15. **Concurrency:** có @Version/expectedVersion và conflict handling phù hợp không?
-16. **Serialization tests:** JSON không có ORM internals, back-references hay private fields chứ?
-17. **Contract evolution:** một refactor entity có khiến public JSON đổi không?
-18. **Performance:** response bytes, mapping time, SQL rows và heap allocations có nằm trong mục tiêu không?
-19. **Caching:** cache key có đủ tenant/role/filter/version và invalidation không?
-20. **Events/exports:** không publish hoặc export raw entity graph không kiểm soát chứ?
+1. **Response type:** Does the controller ever return an entity, proxy, or managed collection directly?
+2. **Allowlist:** Does the DTO expose solely the fields the caller is authorized to see?
+3. **Tenant & authorization:** Are both root and child queries scoped to the authenticated caller?
+4. **Depth:** Is the nested DTO graph finite and easy to reason about?
+5. **Cardinality:** Are collections bounded or paginated via dedicated endpoints?
+6. **Projection:** Can lists `SELECT` DTOs directly instead of hydrating entities?
+7. **Fetch plan:** Does the mapper trigger lazy associations? How are needed associations loaded?
+8. **N+1:** Have SQL statement counts been measured when returning multiple rows?
+9. **Row multiplication:** Do queries join multiple to-many collections or aggregate across multiplied joins?
+10. **Pagination:** Are parent-level page sizes, stable sorting, and `Page`/`Slice`/keyset semantics clear?
+11. **Transaction:** Does DTO mapping finish inside the unit of work prior to serialization?
+12. **OSIV:** Does the endpoint work cleanly without relying on lazy loading during serialization?
+13. **Input DTO:** Do create/update requests accept only permitted fields?
+14. **Write path:** Does the service load the managed entity by tenant and apply domain methods / allowlisted updates rather than merging client payloads?
+15. **Concurrency:** Are `@Version`/`expectedVersion` and conflict handling in place?
+16. **Serialization tests:** Is JSON free of ORM internals, back-references, and private fields?
+17. **Contract evolution:** Can entities be refactored without altering public JSON?
+18. **Performance:** Are response size, mapping time, SQL row counts, and heap allocations within budget?
+19. **Caching:** Do cache keys include tenant/role/filter/version and invalidation?
+20. **Events/exports:** Are raw entity graphs kept out of published messages and bulk exports?
 
-Đây là các câu hỏi thiết kế hữu ích cho JPA application; việc đánh giá đạt/không đạt theo quy trình dự án cần được thực hiện ở bước kiểm thử/QA riêng.
+These are practical design checks for JPA applications; pass/fail verification according to project standards belongs in dedicated testing and QA steps.
 
-## 42. Tổng kết
+## 42. Summary
 
-JPA entity là mô hình phục vụ **persistence và domain behavior**, không phải một hợp đồng tự động thích hợp cho HTTP, GraphQL hay message transport. Một entity graph có thể chứa lazy proxies, quan hệ hai chiều, hàng nghìn child objects và các trường nội bộ mà client không nên nhận.
+JPA entities are built for **persistence and domain behavior**, not as ready-made contracts for HTTP, GraphQL, or messaging transports. Entity graphs carry lazy proxies, bidirectional links, potentially thousands of child objects, and internal fields clients must never receive.
 
-Những nguyên tắc cốt lõi:
+Core principles:
 
-1. **Đừng trả trực tiếp `@Entity` từ public API chỉ vì code ngắn.** Hậu quả có thể là lazy exception, recursion, N+1, data leak và API coupling.
-2. **Thiết kế response DTO theo use case**: list DTO gọn, detail DTO có giới hạn, child resources có pagination riêng.
-3. **Tách request DTO khỏi entity** để ngăn mass assignment, thực hiện authorization và business validation trước khi thay đổi managed state.
-4. **Ưu tiên direct DTO projection cho read-only lists**; chỉ SELECT những fields cần, dùng to-one JOIN phù hợp và tránh fetch to-many không cần.
-5. **Nếu dùng entity-to-DTO mapping, hãy map trong service transaction** sau khi đã xác định fetch plan. Mapper library không tự sửa N+1.
-6. **Không nhầm entity graph với response graph.** `EntityGraph`, EAGER, Jackson annotations và OSIV không thay thế API DTO contract.
-7. **Đặt giới hạn cả số roots lẫn số children**. Page/Slice/keyset có mục đích riêng; không dùng collection fetch join với root pagination tùy tiện.
-8. **Đo SQL, không chỉ đếm response objects.** Một SQL JOIN nhiều collections có thể nhân hàng, gây sai aggregates và tốn nhiều memory.
-9. **Kiểm tra quyền ở cả row lẫn field level**. DTO bảo vệ hình dạng response, nhưng query tenant/authorization phải bảo vệ đối tượng được truy cập.
-10. **Kiểm thử serialization ngoài persistence context** và kiểm chứng JSON shape, query count, pagination, concurrency, security và API compatibility.
+1. **Never return raw `@Entity` types from public APIs just for brevity.** Doing so invites lazy exceptions, recursion, N+1 queries, data leaks, and API coupling.
+2. **Design response DTOs per use case:** compact list DTOs, bounded detail DTOs, and separate paginated endpoints for child resources.
+3. **Keep request DTOs separate from entities** to prevent mass assignment and enforce authorization and domain validation before altering managed state.
+4. **Prefer direct DTO projections for read-only lists:** `SELECT` only needed columns, use to-one joins safely, and avoid unnecessary to-many fetches.
+5. **When mapping entities to DTOs, complete mapping inside the service transaction** with a planned fetch strategy. Mapping libraries do not eliminate N+1.
+6. **Never confuse entity graphs with response graphs.** `@EntityGraph`, `EAGER`, Jackson annotations, and OSIV do not replace explicit DTO contracts.
+7. **Bound both roots and children.** `Page`, `Slice`, and keyset each have specific roles; avoid combining collection fetch joins with root pagination.
+8. **Measure SQL, not just returned Java objects.** One query joining multiple collections can multiply rows, distort aggregates, and spike memory usage.
+9. **Enforce access control at both row and field levels.** DTOs govern field visibility, while tenant and authorization filters protect accessible rows.
+10. **Test serialization outside the persistence context** and verify JSON shapes, SQL counts, pagination, concurrency, security, and API compatibility.
 
-Một luồng tốt có thể tóm tắt:
+A clean request lifecycle follows:
 
 ```text
 HTTP request / command
     -> validate & authorize
-    -> query/projection hoặc load managed entity
-    -> domain logic trong transaction (nếu cần)
-    -> dựng DTO được giới hạn đúng use case
-    -> kết thúc transaction
+    -> query/projection or load managed entity
+    -> domain logic in transaction (if needed)
+    -> build use-case-bounded DTO
+    -> end transaction
     -> serialize DTO
     -> HTTP response
 ```
 
-Khi ranh giới này được giữ rõ ràng, **JPA có thể tối ưu persistence theo nhu cầu nội bộ**, trong khi **API có thể tiến hóa ổn định, bảo mật và có hiệu năng dự đoán được** mà không phụ thuộc cách ORM đang tải entity graph.
+Keeping this boundary sharp lets **JPA optimize persistence internally** while allowing **APIs to evolve cleanly, securely, and with predictable performance**, independent of how the ORM loads entity graphs.

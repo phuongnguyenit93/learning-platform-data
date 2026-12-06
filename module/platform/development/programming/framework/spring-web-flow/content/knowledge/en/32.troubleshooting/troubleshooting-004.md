@@ -1,10 +1,10 @@
-# Lỗi biểu thức, tên bean và phương thức không phù hợp trong Spring Web Flow
+# Expression Errors, Wrong Bean Names, and Mismatched Methods in Spring Web Flow
 
-## 1. Bối cảnh và mục tiêu
+## 1. Context and Objectives
 
-Trong **Spring Web Flow (SWF)**, các luồng web nhiều bước được tổ chức bằng `state`, `event`, `transition` và `subflow`. Một flow có thể dùng biểu thức để lấy dữ liệu từ `flowScope`, gọi Spring bean, quyết định điều kiện chuyển trạng thái hoặc xác định view được render. Biểu thức giúp flow XML gọn, nhưng cũng tạo một nhóm lỗi khó nhận biết khi chạy: sai tên bean, chưa có biến trong scope, gọi nhầm phương thức hoặc truyền sai kiểu tham số.
+In **Spring Web Flow (SWF)**, multi-step web journeys are structured around `state`, `event`, `transition`, and `subflow`. A flow can use expressions to read data from `flowScope`, invoke Spring beans, evaluate transition guards, or determine which view to render. Expressions keep flow XML concise, but they also introduce a subtle class of runtime failures: wrong bean names, variables missing from scope, calling the wrong method, or passing arguments of the wrong type.
 
-Xét một action trong flow đặt lịch:
+Consider an action in a booking flow:
 
 ```xml
 <on-start>
@@ -13,56 +13,56 @@ Xét một action trong flow đặt lịch:
 </on-start>
 ```
 
-Chỉ một dòng này chứa nhiều điều kiện phải đúng: parser hiểu cú pháp; Spring Web Flow nhìn thấy bean `bookingService`; bean có phương thức phù hợp với tham số `bookingId`; dữ liệu đầu vào chuyển được sang kiểu đích; và method chạy thành công. Người dùng có thể chỉ nhìn thấy trang lỗi, trong khi log ở server ghi một `ActionExecutionException` bọc nguyên nhân sâu hơn.
+This single line carries multiple requirements that must all hold: the parser understands the syntax; Spring Web Flow sees the `bookingService` bean; the bean exposes a method compatible with `bookingId`; the input converts to the target type; and the method executes successfully. Users may only see an error page while the server logs an `ActionExecutionException` wrapping a deeper cause.
 
-Bài thuộc chương **Chẩn đoán lỗi**, trực tiếp trả lời câu hỏi: **khi một biểu thức Web Flow lỗi, làm thế nào xác định đúng lớp lỗi và sửa nguyên nhân gốc?** Nội dung áp dụng cho Spring Web Flow tích hợp Spring MVC và lưu ý riêng cho JSF/Facelets, tập trung vào cách điều tra trên *đúng phiên bản và cấu hình* của ứng dụng.
+Belonging to the **Troubleshooting** chapter, this lesson directly answers: **when a Web Flow expression fails, how do you identify the exact failing layer and fix the root cause?** The content applies to Spring Web Flow integrated with Spring MVC, with specific notes for JSF/Facelets, focusing on investigating the *exact version and configuration* of your application.
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **lỗi parse**, **lỗi resolve bean/biến/property**, **lỗi chữ ký method/conversion**, **exception do nghiệp vụ** và **lỗi event/transition**.
-2. Kiểm tra parser thực tế, cú pháp *standard expression* và *template expression*, context đánh giá và thứ tự tra cứu scope.
-3. Xác minh chính xác tên bean trong Spring ApplicationContext đang được FlowBuilderServices sử dụng.
-4. Kiểm tra visibility, tên, số lượng và kiểu tham số của method; hiểu trường hợp proxy/overload và action outcome.
-5. Tạo ví dụ tối thiểu, kiểm thử đường chạy flow và ghi bằng chứng đủ để sửa lỗi mà không làm thay đổi nghiệp vụ ngoài ý muốn.
+1. Distinguish **parse errors**, **bean/variable/property resolution errors**, **method signature/conversion errors**, **business exceptions**, and **event/transition errors**.
+2. Inspect the active parser, *standard expression* vs. *template expression* syntax, evaluation context, and scope lookup order.
+3. Verify the exact bean name inside the Spring `ApplicationContext` used by `FlowBuilderServices`.
+4. Check method visibility, name, parameter count, and parameter types; understand proxies/overloads and action outcomes.
+5. Build minimal reproductions, test flow execution paths, and collect sufficient evidence to fix bugs without unintended business changes.
 
-## 2. Một dòng biểu thức đi qua những tầng nào?
+## 2. Which Layers Does One Expression Line Pass Through?
 
 ```mermaid
 flowchart TD
-    A["Flow XML / Java configuration"] --> B{"Biểu thức hợp lệ với parser?"}
-    B -->|Không| P["Parse / build error"]
-    B -->|Có| C["Tạo EvaluationContext của Web Flow"]
-    C --> D{"Tìm thấy biến hoặc Spring bean?"}
-    D -->|Không| R["Resolution error"]
-    D -->|Có| E{"Property và method truy cập được?"}
-    E -->|Không| M["Property / method error"]
-    E -->|Có| F{"Đối số có convert và match signature?"}
-    F -->|Không| T["Argument / type conversion error"]
-    F -->|Có| G{"Method chạy thành công?"}
-    G -->|Không| X["Business exception (có thể bị bọc)"]
-    G -->|Có| H{"Outcome / condition / transition đúng?"}
-    H -->|Không| Y["Flow navigation hoặc action-result mismatch"]
-    H -->|Có| Z["Flow tiếp tục"]
+    A["Flow XML / Java configuration"] --> B{"Valid syntax for parser?"}
+    B -->|No| P["Parse / build error"]
+    B -->|Yes| C["Create Web Flow EvaluationContext"]
+    C --> D{"Variable or Spring bean found?"}
+    D -->|No| R["Resolution error"]
+    D -->|Yes| E{"Property and method accessible?"}
+    E -->|No| M["Property / method error"]
+    E -->|Yes| F{"Arguments convert and match signature?"}
+    F -->|No| T["Argument / type conversion error"]
+    F -->|Yes| G{"Method runs successfully?"}
+    G -->|No| X["Business exception (possibly wrapped)"]
+    G -->|Yes| H{"Outcome / condition / transition valid?"}
+    H -->|No| Y["Flow navigation or action-result mismatch"]
+    H -->|Yes| Z["Flow continues"]
 ```
 
-Để chẩn đoán, cần xác định **nơi phát sinh lỗi**, thay vì sửa ngẫu nhiên XML, controller và service cùng lúc.
+To diagnose effectively, pinpoint **where the error originates**, instead of randomly editing XML, controllers, and services at the same time.
 
-| Nhóm | Triệu chứng thường gặp | Câu hỏi đầu tiên |
+| Category | Common Symptoms | First Question |
 |---|---|---|
-| **Cú pháp/parser** | Flow không build được, hoặc `ParseException`/`SpelParseException` | Cú pháp thuộc loại expression nào, parser nào đang dùng? |
-| **Tên bean** | Không resolve được `bookingService` hoặc root object | Bean có đúng ID và nằm trong context mà flow nhìn thấy? |
-| **Biến/scope** | `bookingId` không tồn tại, đọc `viewScope.booking` ngoài state | Biến được tạo ở bước nào, có tồn tại tại thời điểm evaluate? |
-| **Property** | `PROPERTY_OR_FIELD_NOT_READABLE` hoặc getter không tìm thấy | Tên thuộc tính JavaBean đúng chưa, receiver có null không? |
-| **Method** | `METHOD_NOT_FOUND`, lỗi invoke, sai số đối số | Method có public, đúng tên, đúng kiểu và arity không? |
-| **Conversion** | Không convert được `"abc"` sang `Long` hoặc enum | Kiểu runtime thật, converter/formatter nào được dùng? |
-| **Nghiệp vụ** | `IllegalStateException`, lỗi database, quyền truy cập bị từ chối | Method đã chạy rồi ném exception ở dòng nào? |
-| **Outcome/event** | Action chạy nhưng flow đứng hoặc đi nhánh bất ngờ | Giá trị trả về map thành event gì, transition đang chờ gì? |
+| **Syntax/parser** | Flow fails to build, or `ParseException`/`SpelParseException` | Which expression type applies, and which parser is active? |
+| **Bean name** | Cannot resolve `bookingService` or root object | Does the bean have the exact ID and live in a context visible to the flow? |
+| **Variable/scope** | `bookingId` does not exist, reading `viewScope.booking` outside its state | At which step is the variable created, and does it exist at evaluation time? |
+| **Property** | `PROPERTY_OR_FIELD_NOT_READABLE` or getter not found | Is the JavaBean property name right, and is the receiver non-null? |
+| **Method** | `METHOD_NOT_FOUND`, invocation error, wrong argument count | Is the method public with matching name, types, and arity? |
+| **Conversion** | Cannot convert `"abc"` to `Long` or enum | What is the actual runtime type, and which converter/formatter is used? |
+| **Business logic** | `IllegalStateException`, database error, access denied | The method already ran—at which line did it throw? |
+| **Outcome/event** | Action runs, yet flow stalls or takes an unexpected branch | What event does the return value map to, and what is the transition expecting? |
 
-Tên exception và nội dung message có thể thay đổi theo **Spring Framework/SWF version**, parser (SpEL/Unified EL) và tầng wrapper. Đừng dùng một chuỗi log cụ thể như hợp đồng ổn định của framework.
+Exception names and messages can vary across **Spring Framework/SWF versions**, parsers (SpEL/Unified EL), and wrapper layers. Do not treat a specific log string as a stable framework contract.
 
-### 2.1. Đọc exception từ ngoài vào trong
+### 2.1. Reading Exceptions from Outside In
 
-Ví dụ *log minh họa*, không phải thông báo nguyên văn của một bản SWF cụ thể:
+Illustrative *sample log* (not guaranteed verbatim across every SWF version):
 
 ```text
 org.springframework.webflow.execution.ActionExecutionException:
@@ -71,23 +71,23 @@ Caused by: org.springframework.expression.spel.SpelEvaluationException:
   Method loadBooking(java.lang.String) cannot be found on BookingService
 ```
 
-Ở đây, `ActionExecutionException` chỉ nói **action không thực thi thành công**. Nguyên nhân cần xử lý là cách resolve method/đối số trong `Caused by`. Ngược lại, nếu nguyên nhân sâu nhất là `IllegalStateException: booking already confirmed` thì việc sửa cú pháp expression có thể hoàn toàn không liên quan.
+Here, `ActionExecutionException` only tells you **the action did not succeed**. The cause to address is method/argument resolution in `Caused by`. Conversely, if the deepest cause is `IllegalStateException: booking already confirmed`, tweaking expression syntax may be completely irrelevant.
 
-Cách đọc thực tế:
+Practical reading steps:
 
-1. Ghi flow ID, state ID, event và action XML bị lỗi (đã ẩn thông tin nhạy cảm).
-2. Đọc toàn bộ chuỗi `Caused by` tới lỗi gốc; nếu có nhiều cause, xác định cái đầu tiên liên quan logic ứng dụng.
-3. Xác minh flow có thực sự chạy tới action đó hay không.
-4. Tách **parse-time** (thường khi định nghĩa được build) khỏi **evaluation-time** (khi state/event đang chạy).
-5. Dựa vào **receiver + method signature + kiểu runtime** của lỗi để chọn một phép kiểm chứng nhỏ.
+1. Record the flow ID, state ID, event, and failing action XML (redacting sensitive details).
+2. Read the entire `Caused by` chain down to the root error; if multiple causes exist, locate the first one tied to application logic.
+3. Confirm the flow actually reached that action.
+4. Separate **parse-time** (usually while building the definition) from **evaluation-time** (while a state/event runs).
+5. Use the **receiver + method signature + runtime types** in the error to design one small verification test.
 
-## 3. Lỗi biểu thức: standard hay template, SpEL hay Unified EL?
+## 3. Expression Errors: Standard vs. Template, SpEL vs. Unified EL?
 
-### 3.1. Standard expression không bọc `#{...}`
+### 3.1. Standard Expressions Do Not Wrap in `#{...}`
 
-Spring Web Flow nhận *standard expression* ở nhiều thuộc tính như `<evaluate expression="...">`, `<set value="...">` và điều kiện `<transition if="...">`. Parser đánh giá trực tiếp nội dung của chuỗi.
+Spring Web Flow expects a *standard expression* in many attributes such as `<evaluate expression="...">`, `<set value="...">`, and `<transition if="...">`. The parser evaluates the string contents directly.
 
-**Đúng:**
+**Correct:**
 
 ```xml
 <evaluate expression="bookingService.loadBooking(bookingId)"
@@ -97,74 +97,74 @@ Spring Web Flow nhận *standard expression* ở nhiều thuộc tính như `<ev
             if="bookingService.canReview(booking)" />
 ```
 
-**Sai loại biểu thức:**
+**Wrong expression type:**
 
 ```xml
 <evaluate expression="#{bookingService.loadBooking(bookingId)}" />
 ```
 
-Tài liệu Spring Web Flow nêu việc bọc `#{...}` trong *standard expression* là dư thừa và có thể gây `IllegalArgumentException`. Đừng “sửa” lỗi bằng cách thử thêm/bớt delimiter ở tất cả thuộc tính; hãy xác định loại expression của **chính attribute** qua XML schema/reference.
+Spring Web Flow documentation notes that wrapping a *standard expression* in `#{...}` is redundant and can throw `IllegalArgumentException`. Do not "fix" errors by trial-and-error adding/removing delimiters everywhere; determine the attribute's expected expression kind via the XML schema/reference.
 
-### 3.2. Template expression có đoạn text và đoạn động
+### 3.2. Template Expressions Mix Static Text and Dynamic Segments
 
-Khi cấu hình view ID kết hợp chuỗi tĩnh với một giá trị:
+When configuring a view ID combining static text with a dynamic value:
 
 ```xml
 <view-state id="error"
             view="error-#{externalContext.locale}.xhtml" />
 ```
 
-Đây là *template expression*: `error-` và `.xhtml` là văn bản cố định, còn `#{externalContext.locale}` được evaluate. Nếu viết `view="error-externalContext.locale.xhtml"`, template engine có thể hiểu toàn bộ là text; nếu viết chuỗi không phù hợp với ViewResolver, expression hợp lệ nhưng **view vẫn không được tìm thấy**.
+This is a *template expression*: `error-` and `.xhtml` are literal text, while `#{externalContext.locale}` is evaluated. Writing `view="error-externalContext.locale.xhtml"` makes the template engine treat the whole string as literal text; writing an expression whose output mismatches the `ViewResolver` produces a valid expression yet **still fails to locate the view**.
 
-Nên phân biệt:
+Distinguish clearly:
 
-| Vị trí | Cú pháp thường dùng | Ai đánh giá? |
+| Location | Common Syntax | Evaluated By? |
 |---|---|---|
 | `<evaluate expression="...">` | `bookingService.loadBooking(bookingId)` | Web Flow expression parser |
 | `<transition if="...">` | `booking != null and booking.ready` | Web Flow expression parser |
 | `<set name="..." value="...">` | `requestParameters.bookingId` | Web Flow expression parser + conversion |
-| `<view-state view="...">` | `error-#{externalContext.locale}.xhtml` | Template expression của flow |
+| `<view-state view="...">` | `error-#{externalContext.locale}.xhtml` | Flow template expression |
 | `<h:inputText value="#{booking.email}">` | `#{booking.email}` | JSF/Facelets EL lifecycle |
-| `<span th:text="${booking.email}">` | `${booking.email}` | Thymeleaf, ngữ cảnh khác với flow XML |
+| `<span th:text="${booking.email}">` | `${booking.email}` | Thymeleaf, different context from flow XML |
 
-Cùng ký hiệu `#{...}` không có nghĩa cùng parser/context. Trong tích hợp JSF, phần expression của Facelets được JSF đánh giá; còn `<evaluate>` trong flow vẫn do parser cấu hình ở `FlowBuilderServices` xử lý.
+Seeing `#{...}` in both places does not mean the same parser or context applies. In JSF integrations, Facelets expressions are evaluated by JSF, whereas `<evaluate>` in the flow is still handled by the parser configured in `FlowBuilderServices`.
 
-### 3.3. Xác minh parser thật của ứng dụng
+### 3.3. Verifying the Application's Actual Parser
 
-Spring Web Flow có interface:
+Spring Web Flow defines the interface:
 
 ```java
 org.springframework.binding.expression.ExpressionParser
 ```
 
-Nó **khác interface**:
+It is **distinct from**:
 
 ```java
 org.springframework.expression.ExpressionParser
 ```
 
-Các class adapter của SWF thường được gặp:
+Common SWF adapter classes include:
 
-- `org.springframework.webflow.expression.spel.WebFlowSpringELExpressionParser` — dùng Spring Expression Language.
-- `org.springframework.webflow.expression.el.WebFlowELExpressionParser` — dùng Unified EL với `ExpressionFactory` phù hợp.
+- `org.springframework.webflow.expression.spel.WebFlowSpringELExpressionParser` — uses Spring Expression Language.
+- `org.springframework.webflow.expression.el.WebFlowELExpressionParser` — uses Unified EL with a suitable `ExpressionFactory`.
 
-Chọn parser thường diễn ra ở nơi cấu hình `flow-builder-services`:
+Parser selection typically happens where `flow-builder-services` is configured:
 
 ```xml
-<!-- Mảnh cấu hình Spring, không phải nội dung của flow XML -->
+<!-- Spring configuration snippet, not inside a flow XML definition -->
 <webflow:flow-builder-services id="flowBuilderServices"
                                expression-parser="webFlowExpressionParser" />
 ```
 
-Khi gặp khác biệt cú pháp sau nâng cấp, cần kiểm kê parser **đã khai báo**, parser **builder/registry thực sự sử dụng**, phiên bản SWF/Spring và EL provider. Các lộ trình builder và classpath có thể ảnh hưởng default; đừng khẳng định parser dựa trên việc thấy jar `spring-expression` hoặc Jakarta EL trong dependency tree.
+When syntax differences appear after an upgrade, inventory the **declared** parser, the parser **actually used by the builder/registry**, the SWF/Spring versions, and the EL provider. Builder wiring and classpath entries can alter defaults; never claim which parser is active merely by spotting `spring-expression` or Jakarta EL jars in the dependency tree.
 
-**Thử nghiệm đúng:** nạp ApplicationContext chứa registry/flow builder thực tế, kiểm tra instance `FlowBuilderServices.getExpressionParser()`, sau đó chạy một flow test với expression lỗi. Chỉ tự tạo `new SpelExpressionParser()` rồi test cú pháp chưa chứng minh flow runtime có cùng property accessor, bean resolver và scope.
+**Proper test:** load the `ApplicationContext` holding the real registry/flow builder, inspect `FlowBuilderServices.getExpressionParser()`, and run a flow test hitting the failing expression. Instantiating `new SpelExpressionParser()` standalone to test syntax does not prove the flow runtime shares the same property accessors, bean resolver, and scopes.
 
-## 4. Sai tên bean: có bean trong dự án chưa chắc flow nhìn thấy
+## 4. Wrong Bean Name: Having a Bean in the Project Does Not Guarantee the Flow Sees It
 
-### 4.1. Bean ID phải khớp expression
+### 4.1. Bean ID Must Match the Expression
 
-Ví dụ Java service:
+Example Java service:
 
 ```java
 package com.example.booking;
@@ -174,54 +174,54 @@ import org.springframework.stereotype.Service;
 @Service("bookingService")
 public class BookingService {
     public BookingDraft loadBooking(Long bookingId) {
-        // Đọc dữ liệu đã được kiểm tra quyền trong service thật.
+        // Real service reads data with authorization checks.
         return new BookingDraft(bookingId);
     }
 }
 ```
 
-Expression tương ứng:
+Matching expression:
 
 ```xml
 <evaluate expression="bookingService.loadBooking(bookingId)"
           result="flowScope.booking" />
 ```
 
-Nếu đổi annotation thành `@Service("reservationService")` nhưng vẫn giữ `bookingService` trong XML, flow có thể không resolve được bean như mong đợi. Nếu dùng `@Service` **không ghi tên**, quy ước mặc định thường đặt bean theo tên class đã decapitalize, nhưng tên thực có thể bị ảnh hưởng bởi custom bean name generator. Trong hệ thống quan trọng, hãy kiểm tra **ID thực tế trong context**, đừng suy từ tên file.
+If the annotation changes to `@Service("reservationService")` while XML still uses `bookingService`, the flow fails to resolve the bean. If using `@Service` **without an explicit name**, default naming usually uncapitalizes the class name, though a custom bean name generator can alter it. In production systems, verify the **actual ID in the context** rather than guessing from filenames.
 
-Các trường hợp dễ nhầm:
+Easily confused cases:
 
-| Cấu hình | Expression | Vấn đề khả dĩ |
+| Configuration | Expression | Likely Problem |
 |---|---|---|
-| `@Service("bookingService")` | `bookingService.loadBooking(...)` | Tên khớp, kiểm tra tiếp method và args. |
-| `@Service("reservationService")` | `bookingService.loadBooking(...)` | Bean không còn tên `bookingService`. |
-| `@Bean(name="bookingLookup")` | `bookingService.loadBooking(...)` | Bean tồn tại nhưng dưới ID khác. |
-| Bean chỉ có ở context của servlet khác | `bookingService.loadBooking(...)` | Registry đang dùng context không nhìn thấy bean đó. |
-| `@Qualifier("special")` trên bean | `special.loadBooking(...)` | Qualifier không nhất thiết là tên bean để resolve expression. |
+| `@Service("bookingService")` | `bookingService.loadBooking(...)` | Name matches; check method and arguments next. |
+| `@Service("reservationService")` | `bookingService.loadBooking(...)` | Bean is no longer named `bookingService`. |
+| `@Bean(name="bookingLookup")` | `bookingService.loadBooking(...)` | Bean exists, but under another ID. |
+| Bean lives only in another servlet's context | `bookingService.loadBooking(...)` | Registry uses a context that cannot see that bean. |
+| `@Qualifier("special")` on bean | `special.loadBooking(...)` | A qualifier is not automatically a bean name for expression resolution. |
 
-`@Primary` giải quyết xung đột khi **autowire theo type**; nó không tự đổi bean ID. `@Qualifier` giúp chọn dependency phù hợp nhưng cũng không bảo đảm chuỗi qualifier là tên bean có thể dùng trong EL.
+`@Primary` resolves conflicts when **autowiring by type**; it does not change the bean ID. `@Qualifier` selects matching dependencies, nor does it guarantee the qualifier string is a bean name usable in EL.
 
-### 4.2. Kiểm tra ApplicationContext đúng, không nhìn nhầm context
+### 4.2. Check the Right ApplicationContext, Not the Wrong One
 
-Ứng dụng dùng Spring MVC có thể có **root WebApplicationContext** và **child WebApplicationContext** của `DispatcherServlet`. Flow registry được khởi tạo ở context nào quyết định nó nhìn thấy các bean nào. Theo hướng phân cấp thông thường, child context nhìn thấy bean của parent, còn parent không tự nhìn thấy bean chỉ khai báo tại child.
+A Spring MVC application can have a **root `WebApplicationContext`** and a **`DispatcherServlet` child `WebApplicationContext`**. Which context initializes the flow registry determines which beans it can see. Under normal hierarchy rules, a child context sees parent beans, whereas a parent cannot automatically see beans declared only in a child.
 
-Một số dấu hiệu:
+Warning signs:
 
-- Controller Spring MVC inject được `bookingService` nhưng Web Flow báo không resolve được.
-- Unit test tạo `BookingService` trực tiếp thì chạy, flow test nạp context thật lại lỗi.
-- Spring profile `dev` có bean, profile `prod` không tạo bean.
-- Component scan chỉ quét `com.example.web`, bỏ qua `com.example.booking`.
-- Bean chỉ có sau một `@Conditional...` mà điều kiện môi trường chưa thỏa.
+- A Spring MVC controller can inject `bookingService`, yet Web Flow reports it cannot resolve it.
+- Unit tests constructing `BookingService` directly pass, while flow tests loading the real context fail.
+- Spring profile `dev` creates the bean, while profile `prod` omits it.
+- Component scanning covers `com.example.web` and misses `com.example.booking`.
+- The bean is gated behind `@Conditional...` whose condition is unmet in that environment.
 
-Quy trình xác minh:
+Verification procedure:
 
-1. Tìm bean name trong context **chứa FlowDefinitionRegistry/FlowBuilderServices**.
-2. Xác định bean được tạo bằng component scan, XML bean, `@Bean`, factory method hay configuration có điều kiện.
-3. Đọc startup log nếu có `BeanCreationException` do bản thân service tạo lỗi trước khi flow chạy.
-4. Xác nhận bean thuộc đúng profile, được tạo ở environment đang xảy ra lỗi.
-5. Nếu dùng nhiều registry/builder, kiểm tra chính registry phục vụ flow lỗi.
+1. Check the bean name inside the context **hosting `FlowDefinitionRegistry`/`FlowBuilderServices`**.
+2. Verify whether the bean is created via component scan, XML `<bean>`, `@Bean`, factory method, or conditional configuration.
+3. Inspect startup logs for `BeanCreationException` if the service itself failed to instantiate before the flow ran.
+4. Confirm the bean belongs to the active profile in the failing environment.
+5. If multiple registries/builders exist, inspect the specific registry serving the failing flow.
 
-Mã test smoke nhỏ (giả định test dùng Spring Test/JUnit 5 và context thực được nạp):
+Small smoke test (assuming Spring Test/JUnit 5 loading the real context):
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -229,7 +229,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.context.ApplicationContext;
 
-// Đặt trong class test được khởi tạo qua @SpringJUnitConfig(...)
+// Placed in a test class initialized via @SpringJUnitConfig(...)
 class BookingBeanSmokeTest {
     @Autowired
     ApplicationContext context;
@@ -242,21 +242,21 @@ class BookingBeanSmokeTest {
 }
 ```
 
-Test trên chỉ hữu ích nếu context được load là **context thực mà flow nhìn thấy**. Tạo một `@TestConfiguration` tự đăng ký `bookingService` rồi assert thành công có thể che vấn đề production.
+This test is only meaningful if the loaded context is **the real context seen by the flow**. Adding a `@TestConfiguration` that registers `bookingService` and then asserting success can mask a production wiring bug.
 
-### 4.3. Không thêm `@` theo thói quen rồi coi là đã sửa
+### 4.3. Do Not Blindly Add `@` and Call It Fixed
 
-Trong SpEL nói chung, ký hiệu `@beanName` có thể tham chiếu bean khi EvaluationContext có `BeanResolver`. Tuy nhiên, reference của Spring Web Flow thường gọi Spring bean qua dạng `bookingService.method(...)` do SWF tích hợp resolver vào context.
+In general SpEL, `@beanName` references a bean when the `EvaluationContext` has a `BeanResolver`. However, Spring Web Flow reference expressions normally call Spring beans as `bookingService.method(...)` because SWF integrates its own resolver into the context.
 
-Vì thế, nếu expression `bookingService.loadBooking(...)` thất bại, **đừng thay đại thành `@bookingService.loadBooking(...)` hoặc ngược lại**. Hãy xác minh parser và bean resolver thực, rồi kiểm tra tên bean trong đúng ApplicationContext.
+Therefore, if `bookingService.loadBooking(...)` fails, **do not blindly rewrite it to `@bookingService.loadBooking(...)` or vice versa**. Verify the actual parser and bean resolver, then check the bean name in the right `ApplicationContext`.
 
-## 5. Sai biến hoặc sai scope: lỗi có thể xuất hiện trước khi chạm bean
+## 5. Wrong Variable or Scope: Errors Can Occur Before Touching the Bean
 
-Một service đúng tên và đúng method vẫn có thể không được gọi vì đối số không tồn tại.
+Even a properly named service with the right method can fail to be invoked if an argument does not exist.
 
-### 5.1. Thứ tự tìm biến khi không ghi rõ scope
+### 5.1. Variable Lookup Order When Scope Is Omitted
 
-Reference SWF 3.0 mô tả khi đọc biến không ghi scope, engine tra lần lượt:
+The SWF 3.0 Reference explains that when reading an unscoped variable, the engine searches in order:
 
 1. `requestScope`.
 2. `flashScope`.
@@ -264,7 +264,7 @@ Reference SWF 3.0 mô tả khi đọc biến không ghi scope, engine tra lần 
 4. `flowScope`.
 5. `conversationScope`.
 
-Nếu không có biến, một `EvaluationException` có thể phát sinh. Khi **gán biến vào scope**, nên ghi scope rõ ràng; chẳng hạn:
+If the variable is absent, an `EvaluationException` can occur. When **assigning a variable to a scope**, specify the scope explicitly; for example:
 
 ```xml
 <set name="flowScope.bookingId"
@@ -272,36 +272,36 @@ Nếu không có biến, một `EvaluationException` có thể phát sinh. Khi *
      type="long" />
 ```
 
-Ví dụ khác cho đọc biến:
+Another example for reading a variable:
 
 ```xml
 <evaluate expression="bookingService.loadBooking(bookingId)"
           result="flowScope.booking" />
 ```
 
-Nếu `bookingId` không tồn tại trong các scope hiện hành, lỗi không phải vì `loadBooking` thiếu method. Có thể fix bằng cách khai báo input cho flow:
+If `bookingId` does not exist in active scopes, the failure is not a missing `loadBooking` method. You can fix it by declaring a flow input:
 
 ```xml
 <input name="bookingId" type="long" required="true" />
 ```
 
-Ở flow được khởi chạy bởi URL, hãy xác minh input mapping thực sự cấp giá trị `bookingId` (hoặc chuyển từ request parameter theo một action có kiểm tra) trước khi dùng; khai báo input không tự phát minh dữ liệu cho một request chưa gửi tham số.
+For URL-launched flows, verify that input mapping actually supplies `bookingId` (or converts it from a validated request parameter in an action) before use; declaring `<input>` does not invent data for a request that omitted the parameter.
 
-### 5.2. Đừng nhầm một scope với scope khác
+### 5.2. Do Not Confuse One Scope with Another
 
-| Biến | Vòng đời | Lỗi hay gặp |
+| Scope | Lifetime | Common Mistake |
 |---|---|---|
-| `requestScope` | Trong một flow request | Gán ở request trước rồi muốn dùng ở request sau. |
-| `flashScope` | Thường được dọn sau lần render view | Dùng như chỗ lưu dữ liệu form nhiều bước. |
-| `viewScope` | Khi còn trong `view-state` | Rời state rồi vẫn đòi một property trong viewScope cũ. |
-| `flowScope` | Trong flow execution | Không khởi tạo hoặc vô tình gán đè bằng dữ liệu khác kiểu. |
-| `conversationScope` | Conversation chứa top-level flow và các subflow liên quan | Tưởng là global cache cho mọi người dùng hoặc mọi session. |
+| `requestScope` | Single flow request | Setting it on one request and expecting it on the next. |
+| `flashScope` | Typically cleared after view rendering | Using it as storage for multi-step form data. |
+| `viewScope` | While inside a `view-state` | Leaving the state and still reading a property from the old viewScope. |
+| `flowScope` | Within a flow execution | Leaving it uninitialized or accidentally overwriting it with another type. |
+| `conversationScope` | Conversation spanning top-level flow and related subflows | Treating it as a global cache across users or sessions. |
 
-Ví dụ nếu `booking` chỉ được tạo trong `on-render` của `review`, nhưng một `on-entry` khác gọi `bookingService.verify(booking)` **trước lúc render**, receiver hoặc đối số vẫn có thể là null. Phải đọc **thời điểm** action chạy: `on-start`, `on-entry`, `on-render`, action-state hoặc transition action.
+For instance, if `booking` is created only in `on-render` of `review`, yet an `on-entry` action calls `bookingService.verify(booking)` **before rendering**, the receiver or argument may still be null. Check **when** the action runs: `on-start`, `on-entry`, `on-render`, `action-state`, or transition action.
 
-Đừng sửa lỗi bằng cách đưa mọi object vào `conversationScope`; scope rộng không giải quyết tình trạng sai tên, sai thời điểm hoặc dependency chưa có. Nó còn kéo dài thời gian lưu object trong session.
+Do not "fix" scope bugs by moving everything into `conversationScope`; a broader scope will not solve wrong names, wrong timing, or missing dependencies, and it keeps objects in session longer than needed.
 
-### 5.3. Null object và safe navigation
+### 5.3. Null Objects and Safe Navigation
 
 ```xml
 <transition on="next"
@@ -309,24 +309,24 @@ Ví dụ nếu `booking` chỉ được tạo trong `on-render` của `review`, 
             if="booking != null and booking.ready" />
 ```
 
-Khi dùng Spring EL, có thể sử dụng safe navigation với trường hợp cần đọc:
+With Spring EL, you can use safe navigation when reading optional properties:
 
 ```xml
 <set name="flashScope.customerName"
      value="currentUser?.name" />
 ```
 
-Tuy nhiên, nếu logic yêu cầu người dùng đăng nhập hoặc booking phải tồn tại, `?.` chỉ **tránh lỗi đọc null**; nó không thay cho kiểm tra quyền, ràng buộc nghiệp vụ hay xử lý input thiếu. Ví dụ `bookingService.confirm(booking?.id)` vẫn có thể gọi service với `null` và gây lỗi ở bên trong.
+However, if business logic requires an authenticated user or an existing booking, `?.` only **avoids a null read error**; it does not replace authorization checks, business constraints, or missing-input handling. For example, `bookingService.confirm(booking?.id)` can still pass `null` into the service and fail inside.
 
-## 6. Sai tên property và quy tắc truy cập JavaBean
+## 6. Wrong Property Names and JavaBean Access Rules
 
-Một biểu thức như:
+An expression such as:
 
 ```xml
 <evaluate expression="bookingService.verify(booking.customerEmail)" />
 ```
 
-đòi object `booking` có property `customerEmail` mà parser có thể đọc. Theo convention JavaBean, property đó thường được cung cấp bởi:
+requires the `booking` object to expose a readable `customerEmail` property. By JavaBean conventions, that property is typically provided by:
 
 ```java
 public String getCustomerEmail() {
@@ -334,31 +334,31 @@ public String getCustomerEmail() {
 }
 ```
 
-Các lỗi thường gặp:
+Common pitfalls:
 
-- Class chỉ có `getEmail()` nên property thực tế là `email`.
-- Gõ khác chữ hoa/thường: `booking.customeremail` thay vì `booking.customerEmail`.
-- Đối tượng `booking` đang null; lỗi ở đoạn receiver, không phải getter.
-- Property là nested path, ví dụ `booking.customer.email`, nhưng `booking.customer` chưa được khởi tạo.
-- Getter ném `IllegalStateException`; lỗi phát sinh **bên trong getter** khác lỗi không tìm thấy getter.
-- Expression đang chạy trên object khác kiểu do biến bị shadow ở `requestScope` hoặc một scope gần hơn.
+- The class only defines `getEmail()`, so the actual property is `email`.
+- Case typo: `booking.customeremail` instead of `booking.customerEmail`.
+- `booking` itself is null; the fault is the null receiver, not a missing getter.
+- Nested path, e.g. `booking.customer.email`, where `booking.customer` is uninitialized.
+- The getter throws `IllegalStateException`; an error **inside the getter** is different from a missing getter.
+- The expression runs against an object of an unexpected type because the variable name was shadowed in `requestScope` or a closer scope.
 
-Trong SpEL, message có thể liên quan `PROPERTY_OR_FIELD_NOT_READABLE`, `PROPERTY_OR_FIELD_NOT_READABLE_ON_NULL` hoặc lỗi invocation của property accessor. Các tên đó giúp nhóm lỗi, nhưng nguyên nhân cụ thể phải xác minh bằng **kiểu runtime của receiver** và **getter thực sự có/được gọi**.
+In SpEL, messages may mention `PROPERTY_OR_FIELD_NOT_READABLE`, `PROPERTY_OR_FIELD_NOT_READABLE_ON_NULL`, or a property accessor invocation failure. Those labels help categorize the issue, while the exact cause must be confirmed via the **runtime type of the receiver** and **which getter actually exists/was invoked**.
 
-Một sửa đổi nhỏ nhưng đúng nguyên nhân:
+A minimal fix targeting the real cause:
 
 ```xml
-<!-- Model có getEmail(), không có getCustomerEmail() -->
+<!-- Model has getEmail(), not getCustomerEmail() -->
 <evaluate expression="bookingService.verify(booking.email)" />
 ```
 
-Không thêm getter giả `getCustomerEmail()` chỉ để làm log im lặng nếu business model thực chất không có thuộc tính đó. Hãy chọn một tên thống nhất giữa DTO, service contract và flow.
+Do not add a dummy `getCustomerEmail()` getter just to silence logs if the domain model truly uses a different property name. Standardize one name across DTO, service contract, and flow.
 
-## 7. Sai phương thức: tên, overload, tham số và visibility
+## 7. Mismatched Methods: Name, Overloads, Parameters, and Visibility
 
-Đây là nhóm lỗi thường tốn thời gian nhất vì **bean có tồn tại** và class cũng có một method gần giống.
+This group often consumes the most debugging time because **the bean exists** and the class even has a similarly named method.
 
-### 7.1. Đối chiếu chữ ký như một hợp đồng
+### 7.1. Treat the Signature as a Contract
 
 Java service:
 
@@ -373,7 +373,7 @@ public interface BookingLookup {
 public class BookingService implements BookingLookup {
     @Override
     public BookingDraft loadBooking(Long bookingId) {
-        // Ví dụ: tra cứu bản nháp và kiểm tra quyền ở service thật.
+        // Example: look up draft and verify permissions in the real service.
         return new BookingDraft(bookingId);
     }
 
@@ -384,7 +384,7 @@ public class BookingService implements BookingLookup {
 }
 ```
 
-Flow hợp lý:
+Consistent flow:
 
 ```xml
 <evaluate expression="bookingService.loadBooking(bookingId)"
@@ -395,60 +395,60 @@ Flow hợp lý:
             if="bookingService.canConfirm(booking)" />
 ```
 
-Nếu Java đổi thành `loadBooking(Long id, String tenantId)` mà flow vẫn gọi một đối số, biểu thức không còn khớp chữ ký. Nếu flow truyền `currentUser` (một `Principal`) nhưng method nhận `String username`, cần quyết định có nên truyền `currentUser.name` hoặc thay signature, dựa vào contract nghiệp vụ. Việc parser có khả năng conversion một số kiểu không có nghĩa nó sẽ tự chuyển mọi object thành thứ service mong đợi.
+If Java changes to `loadBooking(Long id, String tenantId)` while the flow still passes one argument, the expression no longer matches the signature. If the flow passes `currentUser` (a `Principal`) while the method expects `String username`, decide whether to pass `currentUser.name` or update the signature based on your business contract. Just because a parser can convert certain types does not mean it automatically transforms arbitrary objects into whatever the service expects.
 
-### 7.2. Ma trận lỗi chữ ký thường gặp
+### 7.2. Common Signature Mismatch Matrix
 
-| Expression | Method thật | Vấn đề |
+| Expression | Actual Method | Problem |
 |---|---|---|
-| `bookingService.loadBooking(id)` | `loadBooking(Long)` | Đúng nếu `id` resolve được và convert tương thích. |
-| `bookingService.loadBooking(id)` | `loadBooking(Long, String)` | Thiếu một đối số. |
-| `bookingService.loadBooking(id, tenant)` | `loadBooking(Long)` | Thừa đối số. |
-| `bookingService.loadbooking(id)` | `loadBooking(Long)` | Sai chữ hoa/thường của method. |
-| `bookingService.canConfirm(bookingId)` | `canConfirm(BookingDraft)` | Đang truyền ID thay vì DTO, không chắc có converter. |
-| `bookingService.process("12")` | `process(Long)` và `process(String)` | Overload có thể chọn nhánh khác với dự định. |
-| `bookingService.hiddenMethod()` | `private hiddenMethod()` | Không có public method tương ứng để gọi theo contract reflection/proxy thông thường. |
-| `bookingService.loadBooking(id)` | Method nằm ở implementation nhưng bean là JDK dynamic proxy theo interface khác | Method có thể không được exposed qua type/interface của proxy. |
+| `bookingService.loadBooking(id)` | `loadBooking(Long)` | Valid if `id` resolves and converts cleanly. |
+| `bookingService.loadBooking(id)` | `loadBooking(Long, String)` | Missing one argument. |
+| `bookingService.loadBooking(id, tenant)` | `loadBooking(Long)` | Too many arguments. |
+| `bookingService.loadbooking(id)` | `loadBooking(Long)` | Wrong method casing. |
+| `bookingService.canConfirm(bookingId)` | `canConfirm(BookingDraft)` | Passing ID instead of DTO; unlikely to have a converter. |
+| `bookingService.process("12")` | `process(Long)` and `process(String)` | Overload resolution may pick a different branch than intended. |
+| `bookingService.hiddenMethod()` | `private hiddenMethod()` | No matching public method callable via normal reflection/proxy rules. |
+| `bookingService.loadBooking(id)` | Method is on implementation, but bean is a JDK dynamic proxy for another interface | Method may not be exposed on the proxy's interface. |
 
-**Các bước kiểm chứng:**
+**Verification steps:**
 
-1. Xác nhận **tên và class/interface runtime của bean** được gọi.
-2. Xem các overload **public** và số lượng tham số; chú ý method trên interface nếu dùng JDK proxy.
-3. Kiểm tra loại từng argument **trước khi gọi**: `Long`, `String`, `Principal`, enum hay object khác.
-4. Kiểm tra conversion service mà Web Flow expression parser sử dụng, không chỉ converter của MVC form binder.
-5. Chạy test integration với đúng bean proxy/configuration của ứng dụng.
-6. Khi có overload mơ hồ, ưu tiên **đổi tên method cho rõ nghĩa** hoặc biến đổi kiểu trước action thay vì phụ thuộc coercion.
+1. Confirm the **name and runtime class/interface of the bean** being invoked.
+2. Check **public** overloads and parameter counts; pay attention to interface methods when JDK proxies are used.
+3. Inspect the runtime type of each argument **before the call**: `Long`, `String`, `Principal`, enum, or another object.
+4. Check the conversion service used by the Web Flow expression parser, not only MVC form-binding converters.
+5. Run integration tests with the application's actual proxy/AOP configuration.
+6. When overloads are ambiguous, prefer **renaming methods clearly** or converting types before the action rather than relying on implicit coercion.
 
-Không nên dựa vào khả năng tự chuyển `"42"` sang `Long` để che input mapping thiếu. Với dữ liệu từ URL, có thể khai báo `<input name="bookingId" type="long" />` hoặc chuyển đổi rõ tại một action rồi mới gọi service.
+Do not rely on implicit string-to-`Long` coercion of `"42"` to mask missing input mapping. For URL parameters, declare `<input name="bookingId" type="long" />` or convert explicitly in an action before calling the service.
 
-### 7.3. Có phải service method đã chạy rồi mới lỗi?
+### 7.3. Did the Service Method Actually Run Before Failing?
 
-So sánh hai tình huống:
+Compare two cases:
 
-**A. Method resolution thất bại trước khi invoke:**
+**A. Method resolution fails before invocation:**
 
 ```text
 Expression: bookingService.confirm(bookingId)
-Method thật: confirm(BookingDraft draft)
-Dấu hiệu: method not found hoặc không convert được đối số
+Actual method: confirm(BookingDraft draft)
+Symptom: method not found or argument cannot be converted
 ```
 
-**B. Method đã chạy nhưng tự ném exception:**
+**B. Method ran and threw an exception itself:**
 
 ```java
 public void confirm(BookingDraft draft) {
     if (draft.isAlreadyConfirmed()) {
-        throw new IllegalStateException("Đơn đã được xác nhận");
+        throw new IllegalStateException("Booking already confirmed");
     }
-    // Giao dịch nghiệp vụ ...
+    // Business transaction ...
 }
 ```
 
-Tình huống B là lỗi nghiệp vụ; biểu thức có thể **hoàn toàn đúng**. Đừng “khắc phục” bằng cách đổi `confirm` thành một method khác nếu chưa xem cause, trace và quy tắc idempotency. Nếu hành động ghi có thể bị gửi lại, xử lý trùng lặp ở service/database.
+Case B is a business error; the expression itself may be **completely valid**. Do not "fix" it by calling another method without inspecting the cause, trace, and idempotency rules. If a write action can be resubmitted, handle duplicates in the service/database.
 
-### 7.4. Điều kiện phải trả ra giá trị phù hợp
+### 7.4. Conditions Must Return a Suitable Value
 
-Ví dụ:
+Example:
 
 ```xml
 <transition on="confirm"
@@ -456,9 +456,9 @@ Ví dụ:
             if="bookingService.canConfirm(booking)" />
 ```
 
-Ở đây `canConfirm` cần có ý nghĩa **boolean**; tránh trả về một DTO hoặc chuỗi trạng thái rồi kỳ vọng parser tự đoán true/false. Nếu method trả `Boolean` và có thể null, hãy thiết kế contract xử lý null tường minh trong service hoặc expression.
+Here `canConfirm` should carry **boolean** semantics; avoid returning a DTO or status string and expecting the parser to guess true/false. If the method returns `Boolean` and may return null, design explicit null handling in the service or expression.
 
-Một `decision-state` cũng cần điều kiện đúng kiểu:
+A `decision-state` also needs an appropriately typed condition:
 
 ```xml
 <decision-state id="checkBooking">
@@ -468,21 +468,21 @@ Một `decision-state` cũng cần điều kiện đúng kiểu:
 </decision-state>
 ```
 
-Method trả Boolean cần được kiểm tra trên cả trường hợp true/false, cũng như khi data thiếu hoặc service lỗi.
+Boolean-returning methods must be tested for both true and false, as well as missing data or service errors.
 
-## 8. Action outcome và transition: lỗi thường bị tưởng là lỗi method
+## 8. Action Outcomes and Transitions: Often Mistaken for Method Errors
 
-Một `action-state` có thể invoke method rồi phát outcome để Web Flow chọn transition. Reference SWF mô tả mapping thường gặp của kết quả action:
+An `action-state` can invoke a method and emit an outcome so Web Flow picks a transition. The SWF Reference documents common mappings for POJO action results:
 
-| Giá trị trả về từ POJO action | Event ID được chuyển thành trong action-state |
+| Return Value from POJO Action | Resulting Event ID in `action-state` |
 |---|---|
-| `String` | Nội dung của String |
+| `String` | The String's content |
 | `Boolean true` | `yes` |
 | `Boolean false` | `no` |
-| `Enum` | Tên enum |
-| Kiểu khác / kết quả thành công thông thường | `success` theo quy tắc action mapping |
+| `Enum` | The enum's name |
+| Other types / normal completion | `success` per action mapping rules |
 
-Ví dụ:
+Example:
 
 ```xml
 <action-state id="checkAvailability">
@@ -492,7 +492,7 @@ Ví dụ:
 </action-state>
 ```
 
-Nếu `hasCapacity` trả `boolean` thì các transition cần chờ `yes`/`no`. Cấu hình:
+If `hasCapacity` returns `boolean`, transitions must expect `yes`/`no`. Configuring:
 
 ```xml
 <action-state id="checkAvailability">
@@ -502,27 +502,27 @@ Nếu `hasCapacity` trả `boolean` thì các transition cần chờ `yes`/`no`.
 </action-state>
 ```
 
-có thể không chọn được nhánh mong muốn, dù method chạy đúng và không có lỗi EL. Đừng kết luận `hasCapacity` “không được gọi” chỉ vì không thấy chuyển state.
+can fail to select the intended branch even though the method ran cleanly with zero EL errors. Do not conclude `hasCapacity` was "never called" just because the state did not advance as expected.
 
-**Phân biệt thêm:** `<transition on="confirm">` ở `view-state` lọc event do người dùng phát (ví dụ `_eventId_confirm`), còn outcome của `action-state` là kết quả action được ánh xạ thành event. Hai nguồn event khác nhau, nên cách tìm lỗi cũng khác.
+**Further distinction:** `<transition on="confirm">` inside a `view-state` matches user-triggered events (like `_eventId_confirm`), whereas `action-state` outcomes come from mapped action results. Because the event sources differ, troubleshooting differs too.
 
-### 8.1. Exception không tự biến thành outcome `error`
+### 8.1. Exceptions Do Not Automatically Become an `error` Outcome
 
-Nếu service ném exception không được xử lý, không nên mặc định rằng:
+If a service throws an unhandled exception, do not assume that:
 
 ```xml
 <transition on="error" to="errorView" />
 ```
 
-sẽ bắt được mọi Java exception. Đó là transition theo **event ID** `error`. Exception có thể được bọc bởi `ActionExecutionException` và phải được xử lý theo cơ chế exception handling của flow hoặc được chuyển có chủ đích thành kết quả `error` ở tầng action.
+will catch arbitrary Java exceptions. That transition matches **event ID** `error`. Exceptions may be wrapped in `ActionExecutionException` and must be handled via Web Flow's exception-handling mechanism or deliberately converted into an `error` outcome in the action layer.
 
-Khi xử lý lỗi, cần cân nhắc có thể retry an toàn hay không. Nếu method đã gửi thanh toán hoặc email trước khi ném exception, việc chạy lại expression có thể lặp tác dụng phụ.
+When handling failures, consider whether retrying is safe. If the method already charged a payment or sent an email before throwing, re-evaluating the expression can duplicate side effects.
 
-## 9. Ví dụ xuyên suốt: từ cấu hình lỗi đến cấu hình đúng
+## 9. End-to-End Example: From Broken Configuration to Fixed Configuration
 
-### 9.1. Code service và model
+### 9.1. Service and Model Code
 
-Ứng dụng có Spring bean:
+The application defines a Spring bean:
 
 ```java
 package com.example.booking;
@@ -534,9 +534,9 @@ public class BookingService {
 
     public BookingDraft loadBooking(Long bookingId) {
         if (bookingId == null) {
-            throw new IllegalArgumentException("Cần bookingId");
+            throw new IllegalArgumentException("bookingId is required");
         }
-        // Trong ứng dụng thật: đọc DB + kiểm tra quyền.
+        // In a real app: query DB + check authorization.
         return new BookingDraft(bookingId);
     }
 
@@ -548,15 +548,15 @@ public class BookingService {
         if (draft == null || !draft.isReady()) {
             return "invalid";
         }
-        // Trong thực tế: có transaction và idempotency.
+        // In production: transaction and idempotency checks.
         return "submitted";
     }
 }
 ```
 
-Giả định `BookingDraft` là Java bean có constructor nhận `Long`, getter `getBookingId()`, boolean getter `isReady()` và các thuộc tính form cần thiết. Flow lưu DTO này trong `flowScope` để tiếp tục nhiều bước.
+Assume `BookingDraft` is a JavaBean with a `Long` constructor, `getBookingId()`, boolean getter `isReady()`, and required form properties. The flow stores this DTO in `flowScope` across steps.
 
-### 9.2. Một cấu hình cố tình chứa ba lỗi
+### 9.2. A Configuration Intentionally Containing Three Bugs
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -564,13 +564,13 @@ Giả định `BookingDraft` là Java bean có constructor nhận `Long`, getter
     <input name="bookingId" type="long" required="true" />
 
     <on-start>
-        <!-- Sai bean name + standard expression bị bọc delimiter -->
+        <!-- Wrong bean name + standard expression wrapped in delimiters -->
         <evaluate expression="#{reservationService.loadBooking(bookingId)}"
                   result="flowScope.booking" />
     </on-start>
 
     <view-state id="review" view="booking/review">
-        <!-- Sai method: service có canConfirm(BookingDraft) -->
+        <!-- Wrong argument: service expects canConfirm(BookingDraft) -->
         <transition on="confirm"
                     to="submit"
                     if="bookingService.canConfirm(bookingId)" />
@@ -586,13 +586,13 @@ Giả định `BookingDraft` là Java bean có constructor nhận `Long`, getter
 </flow>
 ```
 
-**Phân tích:** lỗi đầu tiên có thể làm định nghĩa lỗi ở parse/build hoặc lúc action được đánh giá trước khi đến transition. Vì vậy phải **sửa từng lớp** và test lại; không có nghĩa cả ba lỗi luôn xuất hiện trong một lần khởi chạy.
+**Analysis:** the first error can fail parsing/building or fail evaluation before reaching later transitions. Always **fix one layer at a time** and retest; all three bugs will not necessarily surface in a single run.
 
-1. `#{...}` không phù hợp với standard expression.
-2. `reservationService` không khớp `@Service("bookingService")`.
-3. `canConfirm(bookingId)` truyền `Long` trong khi method nhận `BookingDraft`.
+1. `#{...}` is invalid in a standard expression.
+2. `reservationService` does not match `@Service("bookingService")`.
+3. `canConfirm(bookingId)` passes `Long` where the method expects `BookingDraft`.
 
-### 9.3. Cấu hình đã sửa
+### 9.3. Fixed Configuration
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -624,36 +624,36 @@ Giả định `BookingDraft` là Java bean có constructor nhận `Long`, getter
 </flow>
 ```
 
-Trong ví dụ này:
+In this example:
 
-- `bookingId` là input có kiểu `long`, đã được flow cung cấp hợp lệ.
-- Spring bean có ID `bookingService` và method `loadBooking(Long)`.
-- `result="flowScope.booking"` lưu DTO vào flow scope.
-- `canConfirm(booking)` dùng đúng kiểu `BookingDraft`.
-- `submit(booking)` trả `"submitted"` hoặc `"invalid"`, khớp transition của action-state.
-- Màn `review` chỉ đọc model từ flow scope nên không cần bật binding cho `view-state`; `cancel` có thể điều hướng thẳng đến end-state mà không nhận dữ liệu form.
+- `bookingId` is a `long` input supplied cleanly to the flow.
+- The Spring bean has ID `bookingService` and method `loadBooking(Long)`.
+- `result="flowScope.booking"` stores the DTO in flow scope.
+- `canConfirm(booking)` passes the proper `BookingDraft` type.
+- `submit(booking)` returns `"submitted"` or `"invalid"`, matching the action-state transitions.
+- The `review` screen only reads the model from flow scope, so form binding is not needed on this `view-state`; `cancel` navigates directly to an end-state without submitting form data.
 
-Ví dụ là **khung minh họa về expression/transition**: template `review`, lớp `BookingDraft` đầy đủ, Spring MVC integration, Spring Security và quy trình persistence cần được bổ sung theo ứng dụng thực tế. Không dùng trực tiếp flow này như chức năng đặt chỗ production.
+This example is an **illustrative skeleton for expressions and transitions**: the `review` template, full `BookingDraft` class, Spring MVC integration, Spring Security, and persistence logic must be completed for a real application. Do not deploy this flow directly as production booking functionality.
 
-### 9.4. Điều gì vẫn có thể lỗi sau khi sửa expression?
+### 9.4. What Can Still Fail After Fixing the Expressions?
 
-Nếu sau khi sửa ba lỗi trên, log báo `Booking not found` từ service, có thể request chứa ID không tồn tại. Nếu `currentUser` chưa xác thực thì service có thể từ chối. Nếu phiên HTTP đã hết hạn, flow execution không còn để đánh giá expression. Đó là các lỗi **input, nghiệp vụ hoặc execution lifecycle** cần xử lý đúng tầng.
+If after fixing these three bugs the logs report `Booking not found` from the service, the request may carry a nonexistent ID. If `currentUser` is unauthenticated, the service may deny access. If the HTTP session expired, the flow execution is gone before any expression runs. Those are **input, business, or execution lifecycle** failures that must be handled at the right layer.
 
-## 10. Chẩn đoán qua log và một quy trình có thứ tự
+## 10. Log-Based Diagnosis and an Ordered Workflow
 
-### 10.1. Những thông tin nên thu thập trước
+### 10.1. Information to Gather First
 
-Với một lỗi tái hiện được, hãy ghi:
+For a reproducible failure, record:
 
-- **Môi trường, phiên bản:** Java, Spring Framework, Spring Web Flow, Spring MVC/JSF, parser được cấu hình.
-- **Vị trí:** flow ID, state ID, loại action (`on-start`, `on-entry`, `on-render`, action-state, transition).
-- **Biểu thức lỗi:** nội dung từ XML tại bản build tương ứng; không lấy từ source ở branch khác.
-- **Tên bean:** ID thực, class/interface và Spring context đang phục vụ flow.
-- **Kiểu đối số:** các kiểu runtime liên quan, không cần in giá trị cá nhân/nhạy cảm.
-- **Exception chain:** tên exception/cause gốc và stack trace phía server.
-- **Kết quả:** flow build lỗi, action lỗi, hay action chạy xong nhưng không có transition phù hợp.
+- **Environment, versions:** Java, Spring Framework, Spring Web Flow, Spring MVC/JSF, configured parser.
+- **Location:** flow ID, state ID, action hook (`on-start`, `on-entry`, `on-render`, `action-state`, `transition`).
+- **Failing expression:** exact XML from the deployed build; do not read from a different branch.
+- **Bean name:** actual ID, class/interface, and Spring context serving the flow.
+- **Argument types:** relevant runtime types without printing personal/sensitive values.
+- **Exception chain:** exception class, root cause, and server-side stack trace.
+- **Outcome:** failed during flow build, failed during action, or action finished without a matching transition.
 
-Ví dụ log có cấu trúc (minh họa, không phải tính năng mặc định SWF):
+Illustrative structured log (example only, not a default SWF format):
 
 ```text
 flowId=booking
@@ -666,47 +666,47 @@ exceptionType=SpelEvaluationException
 causeCategory=METHOD_NOT_FOUND
 ```
 
-**Không đưa vào log** cookie/session ID nguyên vẹn, flow execution key đầy đủ, mật khẩu, token, email hay toàn bộ DTO. Một event cần theo dõi qua nhiều request nên dùng trace/correlation ID đã thiết kế phù hợp, giới hạn cardinality metrics và quy định retention.
+**Never log** raw cookies/session IDs, full flow execution keys, passwords, tokens, emails, or entire DTOs. Tracking an event across requests should use a properly designed trace/correlation ID with bounded metric cardinality and defined retention.
 
-### 10.2. Tăng log có chọn lọc
+### 10.2. Selective Log Elevation
 
-Trong môi trường test, có thể tạm tăng mức log cho các package phù hợp với bản thư viện sử dụng, ví dụ:
+In test environments, temporarily increase log levels for packages matching your library stack, for example:
 
 ```properties
-# Ví dụ cấu hình logging Spring Boot, chỉ bật trong môi trường chẩn đoán
+# Spring Boot logging example; enable only while diagnosing
 logging.level.org.springframework.webflow=DEBUG
 logging.level.org.springframework.binding=DEBUG
 logging.level.org.springframework.expression=DEBUG
 ```
 
-Phạm vi log thực tế có thể khác giữa các phiên bản; hãy xác minh logger class đang phát thông báo. Trên production, tránh bật DEBUG diện rộng kéo dài vì có thể tăng tải và phát tán dữ liệu input. Nên thu một lần tái hiện nhỏ, tắt mức log tăng cường và lưu evidence cần thiết.
+Actual logger scopes can vary by version; verify which logger class emits the messages. In production, avoid prolonged broad `DEBUG` logging since it increases load and risks leaking user input. Capture one minimal reproduction, revert elevated logging, and retain only necessary evidence.
 
-### 10.3. Checklist chẩn đoán theo thứ tự
+### 10.3. Ordered Diagnostic Checklist
 
 ```mermaid
 flowchart TD
-    Q["Có lỗi trong flow"] --> S{"Flow definition load được?"}
-    S -->|Không| X["Kiểm tra XML schema + parse expression"]
-    S -->|Có| A{"Đã chạy tới evaluate/transition?"}
-    A -->|Không| B["Kiểm tra state/event và điều kiện điều hướng"]
-    A -->|Có| C{"Bean/biến được resolve?"}
-    C -->|Không| D["Kiểm tra ID bean, context, scope, thời điểm khởi tạo"]
-    C -->|Có| E{"Property/method match?"}
-    E -->|Không| F["Kiểm tra getter, public method, proxy, overload"]
-    E -->|Có| G{"Đối số có đúng kiểu?"}
-    G -->|Không| H["Input mapping, converter/formatter, null"]
-    G -->|Có| I{"Method ném lỗi?"}
-    I -->|Có| J["Business logic, DB, security, idempotency"]
-    I -->|Không| K["Kiểm tra outcome yes/no/success/string, transition"]
+    Q["Error in flow"] --> S{"Flow definition loads?"}
+    S -->|No| X["Check XML schema + expression parsing"]
+    S -->|Yes| A{"Reached evaluate/transition?"}
+    A -->|No| B["Check state/event and navigation conditions"]
+    A -->|Yes| C{"Bean/variable resolved?"}
+    C -->|No| D["Check bean ID, context, scope, initialization timing"]
+    C -->|Yes| E{"Property/method matched?"}
+    E -->|No| F["Check getter, public method, proxy, overloads"]
+    E -->|Yes| G{"Arguments right type?"}
+    G -->|No| H["Input mapping, converter/formatter, null"]
+    G -->|Yes| I{"Method threw exception?"}
+    I -->|Yes| J["Business logic, DB, security, idempotency"]
+    I -->|No| K["Check yes/no/success/string outcome, transition"]
 ```
 
-Hãy chọn **một giả thuyết** từ bảng trên, đưa ra phép thử nhỏ nhất để phủ định/xác nhận, sau đó mới chỉnh code. Ví dụ nếu lỗi method not found, việc đổi tên view resolver không phải hướng điều tra hợp lý.
+Pick **one hypothesis** from the chart, run the smallest test to confirm or refute it, and only then edit code. For example, if the error is method not found, changing the view resolver is not a sensible investigation step.
 
-## 11. Bộ kiểm thử có giá trị hơn việc chỉ chạy parser thuần
+## 11. Tests More Valuable Than Running a Standalone Parser
 
-### 11.1. Test bean name và contract method
+### 11.1. Testing Bean Name and Method Contract
 
-Trong test có Spring ApplicationContext thực mà flow registry sử dụng:
+Inside a test using the real Spring `ApplicationContext` that the flow registry uses:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -733,62 +733,62 @@ class BookingExpressionContractTest {
 }
 ```
 
-Ví dụ giả định test được khởi tạo bằng `@SpringJUnitConfig(...)`/test context tương ứng, service implement `BookingLookup` như mục 7 và environment có bản nháp ID 7. Trong test thực, thay DB bằng fixture/double theo cách cấu hình application; không gọi dữ liệu production.
+This example assumes initialization via `@SpringJUnitConfig(...)` or an equivalent test context, that the service implements `BookingLookup` as in section 7, and that draft ID 7 exists in the test environment. In real tests, replace production databases with fixtures/test doubles per your project setup; never call production data.
 
-Bài test này xác minh bean ID và API cơ bản nhưng **chưa bảo đảm** expression adapter của SWF dùng cùng context và conversion service.
+This test verifies the bean ID and basic Java API, yet **does not guarantee** SWF's expression adapter uses the same context and conversion service.
 
-### 11.2. Test flow execution thật
+### 11.2. Real Flow Execution Tests
 
-Cần một bài kiểm thử tích hợp với chính định nghĩa flow XML:
+You need integration tests exercising the actual XML flow definition:
 
-1. Khởi chạy `booking` với `bookingId=7` hợp lệ; assert đi tới `review` và `flowScope.booking` có đúng kiểu.
-2. Khởi chạy thiếu `bookingId`; assert phản hồi/exception theo quy tắc input và flow setup.
-3. Gửi event `confirm` khi `canConfirm=true`; assert action-state `submit` chạy và đi tới `completed` khi service trả `"submitted"`.
-4. Gửi event `confirm` khi `canConfirm=false`; assert không điều hướng như trường hợp hợp lệ.
-5. Test riêng method ném lỗi nghiệp vụ; assert exception handler hoặc recovery policy xử lý đúng, không lặp giao dịch.
-6. Test service đổi tên bean nhưng XML chưa cập nhật để bảo đảm regression test phát hiện mismatch khi refactor.
+1. Start `booking` with valid `bookingId=7`; assert arrival at `review` and that `flowScope.booking` has the expected type.
+2. Start without `bookingId`; assert response/exception matches input and flow setup rules.
+3. Send `confirm` when `canConfirm=true`; assert `action-state` `submit` runs and finishes at `completed` when the service returns `"submitted"`.
+4. Send `confirm` when `canConfirm=false`; assert navigation does not proceed as in the valid case.
+5. Separately test the method throwing a business exception; assert the exception handler or recovery policy handles it cleanly without duplicating transactions.
+6. Test renaming the service bean without updating XML to ensure regression tests catch refactoring mismatches.
 
-Với SWF có thể dùng test support (chẳng hạn `AbstractXmlFlowExecutionTests` hoặc bộ kiểm thử flow phù hợp version). Khi test qua web, cần giữ session và sử dụng execution URL/key thực lấy từ response; đừng ghép thủ công giá trị cố định như `e1s1`.
+With SWF, use its test support (such as `AbstractXmlFlowExecutionTests` or the test harness for your version). When testing over HTTP, preserve sessions and use the real execution URL/key extracted from responses; never hardcode fixed values like `e1s1`.
 
-### 11.3. Ma trận ca kiểm thử
+### 11.3. Test Case Matrix
 
-| ID | Trạng thái/biểu thức | Kỳ vọng |
+| ID | State / Expression | Expectation |
 |---|---|---|
-| T01 | Standard expression hợp lệ `bookingService.loadBooking(id)` | Parse và invoke thành công. |
-| T02 | Bọc `#{...}` sai vào `evaluate expression` | Phát hiện lỗi expression, có vị trí rõ ràng. |
-| T03 | Đổi `bookingService` thành tên không tồn tại | Resolution thất bại, test chỉ ra bean name. |
-| T04 | Đưa bean vào context không nhìn thấy registry | Test tích hợp phát hiện lỗi, tránh false positive của test context giả. |
-| T05 | Dùng `booking.email` khi DTO chỉ có `getContactEmail()` | Property access thất bại. |
-| T06 | Truy cập `booking.customer.email` khi customer null | Có lỗi null hoặc xử lý null theo thiết kế. |
-| T07 | Truyền `Long` cho method nhận `BookingDraft` | Phát hiện type/signature mismatch. |
-| T08 | Đổi method thành quá tải nhận hai args | Test phát hiện arity mismatch. |
-| T09 | Trả `boolean true/false` trong action-state | Kết quả ánh xạ sang `yes/no` đúng. |
-| T10 | Trả `String "submitted"` từ action-state | Đi theo event `submitted`. |
-| T11 | Method chạy rồi ném lỗi business | Cause được giữ, recovery an toàn. |
-| T12 | `currentEvent.id` và `requestParameters.id` | Dữ liệu đúng context theo thời điểm action. |
-| T13 | POST form qua Spring MVC/JSF | Binding/validation hoạt động và event tới đúng transition. |
-| T14 | Flow execution key cũ/hết hạn | Phân biệt lỗi resume với lỗi expression. |
-| T15 | Chuyển parser hoặc tăng Spring/SWF version | Cùng bộ test nêu rõ sai khác giữa hai stack. |
+| T01 | Valid standard expression `bookingService.loadBooking(id)` | Parses and invokes successfully. |
+| T02 | Wrongly wrapping `#{...}` in `evaluate expression` | Expression error detected with clear location. |
+| T03 | Changing `bookingService` to a nonexistent name | Resolution fails; test identifies bean name. |
+| T04 | Placing bean in a context invisible to the registry | Integration test catches the bug, avoiding false positives from mock test contexts. |
+| T05 | Using `booking.email` when DTO only has `getContactEmail()` | Property access fails. |
+| T06 | Accessing `booking.customer.email` when customer is null | Null error or designed null-handling triggers. |
+| T07 | Passing `Long` to a method expecting `BookingDraft` | Type/signature mismatch caught. |
+| T08 | Changing method to a two-argument overload | Test catches arity mismatch. |
+| T09 | Returning `boolean true/false` in `action-state` | Outcome maps accurately to `yes/no`. |
+| T10 | Returning `String "submitted"` from `action-state` | Follows `submitted` transition. |
+| T11 | Method runs and throws business exception | Root cause preserved; recovery is safe. |
+| T12 | `currentEvent.id` and `requestParameters.id` | Values match context at action execution time. |
+| T13 | Form POST through Spring MVC/JSF | Binding/validation runs and event reaches the right transition. |
+| T14 | Stale/expired flow execution key | Resume error distinguished from expression error. |
+| T15 | Switching parser or upgrading Spring/SWF version | Same suite highlights behavioral differences between stacks. |
 
-Trong STEP 4 của quá trình soạn tài liệu, các ca ở đây là **kế hoạch kiểm thử để người học thực hiện**, chưa phải kết quả đã chạy trên một ứng dụng cụ thể.
+Within STEP 4 of authoring this guide, the cases above represent a **test plan for learners to implement**, not results already executed against a specific application.
 
-## 12. Chú ý riêng khi tích hợp Spring MVC, JSF và subflow
+## 12. Special Notes for Spring MVC, JSF, and Subflows
 
 ### Spring MVC
 
-Với Spring MVC, lỗi **binding** của form (ví dụ chuyển `"abc"` sang `Long` cho một field) khác lỗi **evaluation** của expression (gọi `bookingService.loadBooking(...)`). Cần kiểm tra xem request đã bind/validate chưa, event có bị chặn do lỗi form không, rồi mới tìm lý do service method không chạy.
+With Spring MVC, form **binding** errors (such as converting `"abc"` to `Long` on a form field) differ from expression **evaluation** errors (invoking `bookingService.loadBooking(...)`). Check whether the request completed binding/validation and whether form errors blocked the event before investigating why a service method did not execute.
 
-Ví dụ người dùng bấm `next` nhưng email invalid. Flow vẫn có thể ở `view-state` để render lỗi; đó là hành vi mong đợi, **không phải lỗi bean resolution**. Một form có nút `cancel` thường cần `bind="false"` để không bị dữ liệu nhập sai cản điều hướng.
+For example, the user clicks `next` with an invalid email. The flow stays in `view-state` to render validation errors; that is expected behavior, **not a bean resolution failure**. Forms with a `cancel` button usually need `bind="false"` so invalid input does not block navigation.
 
 ### JSF/Facelets
 
-Khi dùng Spring Faces, expression `#{registration.email}` của Facelets được JSF xử lý trong component lifecycle. Nếu log có `jakarta.el.PropertyNotFoundException` hoặc lỗi `MethodExpression` từ JSF, cần kiểm tra **Faces EL resolver, component tree, getter/setter và backing bean** trước. Nó có thể hoàn toàn tách khỏi parser Web Flow dùng cho `<evaluate>`.
+When using Spring Faces, Facelets expressions like `#{registration.email}` are processed by JSF during the component lifecycle. If logs show `jakarta.el.PropertyNotFoundException` or a JSF `MethodExpression` failure, inspect the **Faces EL resolver, component tree, getters/setters, and backing beans** first. It may be completely separate from the Web Flow parser used by `<evaluate>`.
 
-Ngược lại, `<evaluate expression="bookingService.loadBooking(id)">` trong flow XML vẫn dùng context của SWF. Đừng cố sửa JSF `faces-config.xml` để chữa một bean name sai trong Spring flow config nếu lỗi gốc phát sinh tại SWF action.
+Conversely, `<evaluate expression="bookingService.loadBooking(id)">` in flow XML still uses SWF's context. Do not edit JSF `faces-config.xml` trying to cure a wrong bean name in Spring flow config if the root error comes from an SWF action.
 
-### Subflow
+### Subflows
 
-Một subflow có input/output mapping riêng. Nếu flow cha truyền `bookingId` nhưng flow con yêu cầu `reservationId`, expression ở flow con có thể thiếu biến dù parent đang giữ dữ liệu.
+A subflow has its own input/output mapping. If the parent passes `bookingId` while the subflow declares `reservationId`, expressions inside the subflow will lack the variable even though the parent holds the data.
 
 ```xml
 <subflow-state id="collectDetails" subflow="editBooking">
@@ -797,33 +797,33 @@ Một subflow có input/output mapping riêng. Nếu flow cha truyền `bookingI
 </subflow-state>
 ```
 
-Flow con cần khai báo input `reservationId` phù hợp. Khi chẩn đoán, phân biệt **lỗi truyền input vào subflow** với **lỗi bean/method trong subflow**. Hãy kiểm tra scope thuộc execution/conversation nào, thời điểm input được gán và outcome trả về khi subflow kết thúc.
+The child flow must declare a matching `reservationId` input. During diagnosis, separate **subflow input-passing errors** from **bean/method errors inside the subflow**. Check which execution/conversation owns the scope, when inputs are assigned, and which outcome returns when the subflow ends.
 
-## 13. Một số sai lầm khi sửa lỗi
+## 13. Common Mistakes When Fixing Bugs
 
-**“Bean tồn tại trong source code nên Web Flow chắc chắn resolve được.”** Bean cần được tạo đúng ID trong context mà flow sử dụng. Class có annotation nhưng không được scan vẫn không có bean runtime.
+**"The bean exists in source code, so Web Flow can definitely resolve it."** The bean must be instantiated under the exact ID in the context used by the flow. An annotated class excluded from component scanning has no runtime bean.
 
-**“Chỉ thêm `@` trước bean name là xong.”** Cú pháp SpEL nói chung và resolver của SWF có khác biệt ngữ cảnh. Cần xác minh parser/context và tên bean thực.
+**"Just adding `@` before the bean name fixes it."** General SpEL syntax and SWF's resolver have contextual differences. Verify the active parser/context and real bean name.
 
-**“Có method cùng tên là parser sẽ tự chọn đúng overload.”** Overload phụ thuộc số lượng/kiểu tham số và converter. Nếu ký tự request chưa chuyển kiểu, invocation có thể mơ hồ hoặc chọn method khác ý định.
+**"If a method with that name exists, the parser picks the right overload."** Overload selection depends on argument count, types, and converters. Unconverted request strings can make invocation ambiguous or hit an unintended overload.
 
-**“Bị `ActionExecutionException` nghĩa là expression syntax sai.”** Wrapper này có thể chứa exception do chính business method ném. Phải đọc nguyên nhân sâu nhất.
+**"Seeing `ActionExecutionException` means the expression syntax is wrong."** This wrapper can hold an exception thrown by the business method itself. Always inspect the deepest cause.
 
-**“Action trả `true` thì transition `on="true"` sẽ chạy.”** POJO boolean outcome trong action-state thường được ánh xạ thành `yes/no`. Cần đọc quy tắc mapping.
+**"If an action returns `true`, transition `on="true"` will run."** POJO boolean outcomes in `action-state` normally map to `yes/no`. Check the mapping rules.
 
-**“Biến có trong `viewScope` ở bước trước thì sang bước sau vẫn đọc được.”** Rời view-state có thể kết thúc viewScope; form nhiều bước thường cần `flowScope` hoặc explicit subflow input/output.
+**"A variable in `viewScope` at the previous step is still readable at the next step."** Leaving a `view-state` can discard `viewScope`; multi-step forms typically need `flowScope` or explicit subflow inputs/outputs.
 
-**“Thêm `?.` là đã xử lý xong trường hợp thiếu dữ liệu.”** Safe navigation tránh một số lỗi dereference, nhưng không thay thế validation, authorization, xử lý lỗi nghiệp vụ hay thông báo cho người dùng.
+**"Adding `?.` handles missing data completely."** Safe navigation avoids certain dereference errors, but it does not replace validation, authorization, business error handling, or user feedback.
 
-**“Lỗi trên production thì bật DEBUG mọi package và log toàn bộ request.”** Điều này có thể lộ thông tin nhạy cảm và tăng tải. Hãy log có chọn lọc, gắn mã tương quan và thu thông tin type/cause tối thiểu.
+**"When production breaks, enable DEBUG on every package and log full requests."** Doing so risks leaking sensitive data and adding overhead. Log selectively with correlation IDs and minimal type/cause metadata.
 
-**“Một test SpEL với `new SpelExpressionParser()` đủ xác nhận Web Flow.”** Parser thuần thiếu Web Flow request context, scope accessor, bean resolver và builder configuration thực. Cần test flow.
+**"Testing SpEL with `new SpelExpressionParser()` is enough to verify Web Flow."** A standalone parser lacks Web Flow's request context, scope accessors, bean resolver, and real builder configuration. Use a flow test.
 
-## 14. Bài tập thực hành: sửa bốn lỗi biểu thức trong flow
+## 14. Practice Exercise: Fix Four Expression Bugs in a Flow
 
-### Đề bài
+### Prompt
 
-Một flow gửi hồ sơ sử dụng service:
+An application submission flow uses this service:
 
 ```java
 @Service("applicationService")
@@ -834,7 +834,7 @@ public class ApplicationService {
 }
 ```
 
-Đoạn flow cũ (cố tình sai):
+Broken flow snippet (intentionally buggy):
 
 ```xml
 <flow xmlns="http://www.springframework.org/schema/webflow">
@@ -860,17 +860,17 @@ public class ApplicationService {
 </flow>
 ```
 
-### Yêu cầu
+### Tasks
 
-1. Tìm lỗi delimiter ở `<evaluate>` và sửa thành standard expression.
-2. Sửa tên bean `draftService` thành ID thực của Spring bean.
-3. Giải thích vì sao `result="viewScope.draft"` ở `on-start` không phù hợp: lúc flow bắt đầu, `viewScope` của một view-state chưa có; chọn `flowScope.draft` để dùng xuyên các state.
-4. Sửa điều kiện `maySubmit(draftId)` thành gọi đúng kiểu `ApplicationDraft`, bảo đảm biến `draft` tồn tại khi evaluate.
-5. Xác minh `submit(draft)` trả String event nào; nếu trả `"submitted"` thì transition `on="success"` không khớp. Thiết kế enum/string outcome rõ ràng và test cả nhánh lỗi.
-6. Viết test khi `draftId` thiếu, không convert được, không tìm thấy bản nháp, người dùng không có quyền, và service ném exception sau khi bắt đầu giao dịch.
-7. Chạy thử form qua Web Flow execution, phân biệt lỗi binding/validation với lỗi method invocation.
+1. Find the delimiter error in `<evaluate>` and rewrite it as a standard expression.
+2. Fix bean name `draftService` to match the real Spring bean ID.
+3. Explain why `result="viewScope.draft"` inside `on-start` is unsuitable: when a flow starts, no `view-state`'s `viewScope` exists yet; choose `flowScope.draft` so it persists across states.
+4. Fix the condition `maySubmit(draftId)` to pass the proper `ApplicationDraft` type, ensuring `draft` exists at evaluation time.
+5. Determine which String event `submit(draft)` returns; if it returns `"submitted"`, `on="success"` will not match. Design explicit enum/string outcomes and test failure branches as well.
+6. Write tests for missing `draftId`, unconvertible `draftId`, draft not found, unauthorized user, and service throwing an exception mid-transaction.
+7. Run the form through Web Flow execution and distinguish binding/validation failures from method invocation errors.
 
-**Gợi ý lời giải cho một phần:**
+**Partial solution hint:**
 
 ```xml
 <on-start>
@@ -885,43 +885,43 @@ public class ApplicationService {
 </view-state>
 ```
 
-Điều kiện về quyền truy cập và không tìm thấy bản nháp cần được xử lý ở service/flow design trước khi cố tiếp tục. Nếu `submit` trả `"submitted"`, transition của `action-state` phải nhận đúng event đó; đồng thời cần có chính sách xử lý `invalid/error` hoặc exception phù hợp. Đừng chọn thay `submit` bằng `void` chỉ để nhận mặc định `success` nếu điều đó làm mất thông tin trạng thái nghiệp vụ.
+Authorization checks and missing-draft handling should be built into the service/flow design before advancing. If `submit` returns `"submitted"`, the `action-state` transition must match that event, paired with a policy for `invalid/error` or exceptions. Do not change `submit` to `void` solely to get the default `success` event if doing so discards business state information.
 
-### Câu hỏi tự đánh giá
+### Self-Assessment Questions
 
-- Một `SpelParseException` và một `SpelEvaluationException` khác nhau về giai đoạn nào?
-- Vì sao `@Service` có thể không tạo bean trong context Web Flow?
-- Vì sao `currentEvent == 'submit'` có thể sai dù `currentEvent.id == 'submit'` là điều kiện phù hợp?
-- Khi nào một `String` request có thể trở thành `Long`, và dịch vụ chuyển kiểu nào được dùng?
-- Tại sao một method đã chạy rồi mà flow vẫn không chuyển state?
-- Vì sao không thể coi `ActionExecutionException` là lỗi syntax?
-- Cách xác minh bean runtime, method proxy và input mapping của subflow là gì?
+- At which stage do `SpelParseException` and `SpelEvaluationException` differ?
+- Why might a `@Service` class fail to register a bean inside Web Flow's context?
+- Why can `currentEvent == 'submit'` fail even when `currentEvent.id == 'submit'` is appropriate?
+- When can a request `String` become a `Long`, and which conversion mechanism handles it?
+- Why might a flow remain in the same state even after a method executed cleanly?
+- Why can `ActionExecutionException` not be assumed to mean syntax error?
+- How do you verify runtime beans, proxy methods, and subflow input mappings?
 
-## 15. Checklist chẩn đoán và tài liệu tham khảo
+## 15. Diagnostic Checklist and References
 
-| Câu hỏi kiểm tra | Bằng chứng mong đợi |
+| Check Question | Expected Evidence |
 |---|---|
-| Biết chính xác flow/state/action gặp lỗi? | Flow ID, state ID và event, không kèm PII |
-| Đã đọc chuỗi exception cause? | Root cause, class và method liên quan |
-| Phân biệt standard/template expression? | Đối chiếu attribute XML + parser |
-| Biết instance parser thực sự của FlowBuilderServices? | Test runtime / bean wiring |
-| Tên bean khớp Spring ApplicationContext? | `containsBean/getBean` ở context đúng |
-| Biến có scope và thời điểm tồn tại đúng? | Input mapping, scope lookup, state lifecycle |
-| Getter/property có trên receiver đúng kiểu? | JavaBean API và object runtime |
-| Method đúng tên, arity, visibility, proxy? | Public contract/interface + argument types |
-| Conversion service/formatter hoạt động? | Test input đúng/sai và locale nếu cần |
-| Action result map đúng event? | Event IDs và transition test |
-| Có kiểm thử exception nghiệp vụ? | Recovery, transaction, idempotency |
-| Log an toàn và có thể tái hiện? | Correlation ID, version, trace/cause cần thiết |
+| Know the exact failing flow/state/action? | Flow ID, state ID, and event, without PII |
+| Read the exception cause chain? | Root cause, class, and relevant method |
+| Distinguished standard vs. template expression? | Cross-checked XML attribute + parser |
+| Know the actual parser instance of `FlowBuilderServices`? | Runtime test / bean wiring |
+| Bean name matches Spring `ApplicationContext`? | `containsBean/getBean` in the right context |
+| Variable has the right scope and lifetime? | Input mapping, scope lookup, state lifecycle |
+| Getter/property exists on receiver of the right type? | JavaBean API and runtime object |
+| Method matches name, arity, visibility, proxy? | Public contract/interface + argument types |
+| Conversion service/formatter works? | Valid/invalid input tests and locale if applicable |
+| Action result maps to the right event? | Event IDs and transition tests |
+| Tested business exceptions? | Recovery, transactions, idempotency |
+| Safe and reproducible logging? | Correlation ID, versions, necessary trace/cause |
 
-Khi chẩn đoán lỗi biểu thức trong Spring Web Flow, cách hiệu quả nhất là **đi theo chiều từ XML expression → parser → context → bean/biến → property/method → kiểu đối số → business action → outcome/transition**. Mỗi bước chỉ cần một phép kiểm chứng có thể tái hiện. Nhờ vậy, việc sửa lỗi không vô tình làm thay đổi điều hướng, dữ liệu biểu mẫu hoặc logic bảo mật của hành trình nhiều bước.
+When diagnosing expression errors in Spring Web Flow, the most reliable path is **XML expression → parser → context → bean/variable → property/method → argument types → business action → outcome/transition**. Each step takes one reproducible check, ensuring fixes do not accidentally alter navigation, form data, or security across your multi-step journey.
 
-### Tài liệu chính thức
+### Official References
 
-1. [Spring Web Flow 3.0.x Reference — Expression Language](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — standard/template expressions, scope searching algorithm, implicit variables và parser configuration.
-2. [Spring Web Flow 4.0.x Reference](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — đối chiếu cú pháp và tích hợp trên dòng Spring Web Flow 4.
-3. [Spring Web Flow 3.0.x Reference — Actions](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — POJO method invocation, action outcome mapping và transition.
-4. [Spring Web Flow 3.0.1 Javadoc — ActionExecutionException](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/ActionExecutionException.html) — exception bọc lỗi từ action và thông tin flow/state/action.
-5. [Spring Framework — SpEL Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html) — parse versus evaluation, EvaluationContext và lưu ý bảo mật.
-6. [Spring Framework — SpEL Language Reference](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref.html) — property, method, operators, bean reference, safe navigation và method overload.
-7. [Spring Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — đối chiếu khi bảo trì flow legacy sử dụng Unified EL hoặc cú pháp cũ.
+1. [Spring Web Flow 3.0.x Reference — Expression Language](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — standard/template expressions, scope searching algorithm, implicit variables, and parser configuration.
+2. [Spring Web Flow 4.0.x Reference](https://docs.spring.io/spring-webflow/docs/4.0.x/reference/) — syntax and integration reference for Spring Web Flow 4.
+3. [Spring Web Flow 3.0.x Reference — Actions](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/) — POJO method invocation, action outcome mapping, and transitions.
+4. [Spring Web Flow 3.0.1 Javadoc — ActionExecutionException](https://docs.spring.io/spring-webflow/docs/3.0.1/api/org/springframework/webflow/execution/ActionExecutionException.html) — exception wrapping action failures with flow/state/action context.
+5. [Spring Framework — SpEL Evaluation](https://docs.spring.io/spring-framework/reference/core/expressions/evaluation.html) — parsing vs. evaluation, `EvaluationContext`, and security notes.
+6. [Spring Framework — SpEL Language Reference](https://docs.spring.io/spring-framework/reference/core/expressions/language-ref.html) — properties, methods, operators, bean references, safe navigation, and method overloading.
+7. [Spring Web Flow 2.5.1 Reference](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/htmlsingle/) — reference when maintaining legacy flows using Unified EL or older syntax.

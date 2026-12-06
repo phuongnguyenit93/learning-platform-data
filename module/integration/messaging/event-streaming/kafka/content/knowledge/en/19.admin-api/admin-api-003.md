@@ -1,46 +1,46 @@
-# Đọc và thay đổi cấu hình bằng `incrementalAlterConfigs`
+# Reading and Modifying Configurations with `incrementalAlterConfigs`
 
-## Quản trị cấu hình Kafka bằng Java Admin API
+## Kafka Configuration Administration via the Java Admin API
 
-Kafka cung cấp `AdminClient` để ứng dụng quản trị cluster mà không cần chạy lệnh CLI thủ công. Với Admin API, ứng dụng có thể đọc cấu hình của topic hoặc broker, thay đổi cấu hình khi cần, kiểm tra kết quả và tự động hóa quy trình vận hành.
+Kafka provides `AdminClient` so applications can administer a cluster without running CLI commands manually. With the Admin API, applications can read topic or broker configurations, modify configurations when needed, inspect results, and automate operational workflows.
 
-Một thao tác quản trị thường gồm hai bước:
+An administrative configuration workflow typically involves two steps:
 
-1. Dùng `describeConfigs()` để đọc cấu hình hiện tại của một `ConfigResource`.
-2. Dùng `incrementalAlterConfigs()` để áp dụng một hoặc nhiều thay đổi có chủ đích.
+1. Use `describeConfigs()` to read the current configuration of a `ConfigResource`.
+2. Use `incrementalAlterConfigs()` to apply one or more intentional changes.
 
-`incrementalAlterConfigs()` hỗ trợ các thao tác `SET`, `DELETE`, `APPEND` và `SUBTRACT`. Điểm quan trọng là API này chỉ thay đổi các key được chỉ định; những cấu hình khác của resource được giữ nguyên. Điều này giúp giảm rủi ro khi tự động hóa quản trị topic/broker trong hệ thống KAFKA.
+`incrementalAlterConfigs()` supports `SET`, `DELETE`, `APPEND`, and `SUBTRACT` operations. Importantly, this API only modifies the specified keys; other configurations on the resource remain unchanged. This reduces risk when automating topic/broker management in KAFKA systems.
 
-## 1. AdminClient và ConfigResource
+## 1. AdminClient and ConfigResource
 
-### 1.1 Tạo AdminClient
+### 1.1 Creating AdminClient
 
-`AdminClient` là client quản trị Kafka. Nó kết nối đến cluster thông qua `bootstrap.servers`, lấy metadata cần thiết rồi gửi các request quản trị đến broker phù hợp.
+`AdminClient` is the Kafka administrative client. It connects to the cluster via `bootstrap.servers`, retrieves required metadata, and sends administrative requests to the appropriate broker.
 
 ```java
 Properties props = new Properties();
 props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, "localhost:9092");
 
 try (AdminClient admin = AdminClient.create(props)) {
-    // Thực hiện các thao tác quản trị tại đây.
+    // Perform administrative operations here.
 }
 ```
 
-Trong production, cấu hình thêm SASL/TLS, truststore/keystore, timeout và các thuộc tính bảo mật theo cluster. Không nhúng username/password hoặc private key trực tiếp vào source code; dùng secret manager hoặc cơ chế cấp credential phù hợp.
+In production, also configure SASL/TLS, truststore/keystore, timeouts, and cluster security properties. Do not embed usernames/passwords or private keys directly in source code; use a secret manager or an appropriate credential provisioning mechanism.
 
-`AdminClient` hỗ trợ gọi bất đồng bộ và thread-safe. Các phương thức quản trị thường trả về một result chứa `KafkaFuture`; ứng dụng quyết định chờ kết quả bằng `get()`, kết hợp nhiều future hoặc xử lý theo callback. Luôn đóng client khi hoàn tất để giải phóng network connection và thread.
+`AdminClient` supports asynchronous calls and is thread-safe. Administrative methods typically return a result object containing `KafkaFuture` instances; the application decides whether to wait with `get()`, combine multiple futures, or handle them via callbacks. Always close the client when done to release network connections and threads.
 
-### 1.2 ConfigResource xác định đối tượng cần quản trị
+### 1.2 ConfigResource identifies the target object
 
-`ConfigResource` xác định loại resource và tên resource. Một số loại thường dùng:
+`ConfigResource` identifies the resource type and resource name. Common types include:
 
-| Resource type | Tên resource | Ví dụ |
+| Resource type | Resource name | Example |
 |---|---|---|
-| `TOPIC` | Tên topic | `orders` |
-| `BROKER` | Broker ID dạng chuỗi | `1` |
+| `TOPIC` | Topic name | `orders` |
+| `BROKER` | Broker ID as a string | `1` |
 | `BROKER_LOGGER` | Broker ID | `1` |
 
-Ví dụ tạo resource cho topic:
+Example creating a resource for a topic:
 
 ```java
 ConfigResource topic = new ConfigResource(
@@ -49,13 +49,13 @@ ConfigResource topic = new ConfigResource(
 );
 ```
 
-Khi thao tác broker config, phải xác định đúng phạm vi cấu hình: dynamic config áp dụng cho một broker, cấu hình mặc định cho broker hoặc cấu hình logger. Cách biểu diễn resource và quyền cần có phụ thuộc loại cấu hình cùng phiên bản Kafka; không dùng một `ConfigResource` của topic cho cấu hình broker.
+When operating on broker configs, you must identify the right configuration scope: dynamic configs applied to a single broker, default configs for brokers, or logger configs. How the resource is represented and which permissions are required depend on the config type and Kafka version; do not use a topic `ConfigResource` for broker configurations.
 
-## 2. Đọc cấu hình bằng `describeConfigs()`
+## 2. Reading configurations with `describeConfigs()`
 
-### 2.1 Lấy cấu hình hiện tại của topic
+### 2.1 Retrieving current topic configurations
 
-`describeConfigs()` trả về cấu hình của resource. Với topic, kết quả bao gồm các config entry mà broker công bố, chẳng hạn `cleanup.policy`, `retention.ms`, `min.insync.replicas`.
+`describeConfigs()` returns the configuration of a resource. For a topic, the result includes config entries exposed by the broker, such as `cleanup.policy`, `retention.ms`, and `min.insync.replicas`.
 
 ```java
 ConfigResource resource = new ConfigResource(
@@ -73,63 +73,63 @@ for (ConfigEntry entry : config.entries()) {
 }
 ```
 
-Đoạn code chỉ in giá trị không nhạy cảm. Một số config nhạy cảm có thể được broker đánh dấu `isSensitive()` và không trả giá trị thực; không cố đọc hoặc ghi giá trị bí mật vào log.
+The snippet prints only non-sensitive values. Certain sensitive configs may be marked `isSensitive()` by the broker and omit their actual value; do not attempt to read or write secret values into logs.
 
-### 2.2 Hiểu nguồn của cấu hình
+### 2.2 Understanding configuration sources
 
-Một giá trị cấu hình có thể đến từ override riêng của topic/broker hoặc được kế thừa từ mặc định. `ConfigEntry.source()` giúp nhận diện nguồn, ví dụ:
+A configuration value may come from a topic/broker-specific override or be inherited from defaults. `ConfigEntry.source()` helps identify the source, for example:
 
-- `DYNAMIC_TOPIC_CONFIG`: cấu hình động được đặt riêng cho topic.
-- `DYNAMIC_BROKER_CONFIG`: cấu hình động được đặt riêng cho broker.
-- `DYNAMIC_DEFAULT_BROKER_CONFIG`: cấu hình mặc định động áp dụng cho broker.
-- `STATIC_BROKER_CONFIG`: cấu hình broker đến từ file cấu hình tĩnh.
-- `DEFAULT_CONFIG`: giá trị mặc định của Kafka.
+- `DYNAMIC_TOPIC_CONFIG`: dynamic configuration set specifically for the topic.
+- `DYNAMIC_BROKER_CONFIG`: dynamic configuration set specifically for a broker.
+- `DYNAMIC_DEFAULT_BROKER_CONFIG`: dynamic default configuration applied to brokers.
+- `STATIC_BROKER_CONFIG`: broker configuration loaded from a static configuration file.
+- `DEFAULT_CONFIG`: Kafka default value.
 
-Các giá trị source cụ thể và cách thể hiện có thể thay đổi theo phiên bản Kafka. Khi cần giải thích vì sao một giá trị có hiệu lực, xem cả source và synonyms của entry nếu API phiên bản đang dùng cung cấp chúng. Đừng suy ra một giá trị là override riêng chỉ vì nó xuất hiện trong danh sách cấu hình.
+Exact source values and representations may vary across Kafka versions. When you need to explain why a value is in effect, check both the source and the entry's synonyms if your API version provides them. Do not infer that a value is a dedicated override simply because it appears in the configuration list.
 
-### 2.3 Đọc cấu hình không đồng nghĩa mọi key đều có thể thay đổi
+### 2.3 Reading a config does not mean every key can be modified
 
-`describeConfigs()` cho biết cấu hình và metadata của entry, nhưng không bảo đảm mọi key đều có thể cập nhật động. Một số broker config chỉ đọc, một số cần restart, một số cho phép cập nhật động theo broker hoặc toàn cluster.
+`describeConfigs()` shows the configuration and entry metadata, but does not guarantee that every key can be updated dynamically. Some broker configs are read-only, some require a restart, and some allow dynamic updates per broker or cluster-wide.
 
-Trước khi thay đổi broker config, kiểm tra tài liệu cấu hình của đúng phiên bản Kafka để biết update mode. Với topic config, phần lớn cấu hình vận hành thông thường có thể cập nhật động, nhưng vẫn cần xem giới hạn và tác động của từng key.
+Before modifying a broker config, check the configuration documentation for the exact Kafka version to determine its update mode. For topic configs, most operational settings can be updated dynamically, though you still need to review each key's constraints and impact.
 
-## 3. Vì sao dùng `incrementalAlterConfigs`?
+## 3. Why use `incrementalAlterConfigs`?
 
-### 3.1 Khác biệt với `alterConfigs()` cũ
+### 3.1 Differences from the legacy `alterConfigs()`
 
-API `alterConfigs()` kiểu cũ thay thế cấu hình của resource theo tập cấu hình gửi lên. Nếu ứng dụng chỉ gửi một key trong khi các key khác đang có override, có nguy cơ xóa/reset những override không được gửi kèm.
+The legacy `alterConfigs()` API replaces a resource's configuration according to the full set of configs submitted. If the application sends only one key while other keys already have overrides, there is a risk of deleting/resetting overrides that were omitted from the request.
 
-`incrementalAlterConfigs()` áp dụng thay đổi theo từng key và operation. Các key không xuất hiện trong request giữ nguyên giá trị hiện tại.
+`incrementalAlterConfigs()` applies changes per key and operation. Keys not present in the request retain their current values.
 
-Incremental AlterConfigs được bổ sung trong Kafka 2.3. Khi triển khai, hãy xác nhận broker và Java client đang dùng hỗ trợ API này; nếu môi trường có nhiều phiên bản broker, kiểm tra compatibility theo broker đích trước khi rollout công cụ quản trị.
+Incremental AlterConfigs was introduced in Kafka 2.3. When deploying, confirm that both brokers and the Java client support this API; if an environment runs multiple broker versions, check compatibility against target brokers before rolling out administrative tooling.
 
-| API | Hành vi |
+| API | Behavior |
 |---|---|
-| `alterConfigs()` | Thay thế cấu hình resource theo tập entry được gửi; entry bị bỏ khỏi request có thể bị reset |
-| `incrementalAlterConfigs()` | Áp dụng operation trên các key được chỉ định; key khác không bị thay đổi |
+| `alterConfigs()` | Replaces resource configuration with the submitted entries; omitted entries may be reset |
+| `incrementalAlterConfigs()` | Applies operations to the specified keys; other keys remain unchanged |
 
-Khi chỉ muốn thay đổi `retention.ms` mà giữ nguyên `cleanup.policy`, `min.insync.replicas` và các override khác, incremental API thể hiện ý định rõ ràng hơn.
+When you only want to change `retention.ms` while preserving `cleanup.policy`, `min.insync.replicas`, and other overrides, the incremental API expresses intent much more clearly.
 
-### 3.2 Bốn operation chính
+### 3.2 Four main operations
 
-`AlterConfigOp` kết hợp một `ConfigEntry` với operation type:
+`AlterConfigOp` pairs a `ConfigEntry` with an operation type:
 
-| Operation | Ý nghĩa | Trường hợp sử dụng |
+| Operation | Meaning | Use case |
 |---|---|---|
-| `SET` | Đặt giá trị mới cho key | Đặt `retention.ms=604800000` |
-| `DELETE` | Xóa override của key để resource quay về giá trị kế thừa/mặc định | Bỏ override `retention.ms` của topic |
-| `APPEND` | Thêm giá trị vào cấu hình dạng danh sách | Thêm `compact` vào `cleanup.policy` |
-| `SUBTRACT` | Loại giá trị khỏi cấu hình dạng danh sách | Bỏ `delete` khỏi `cleanup.policy` |
+| `SET` | Sets a new value for the key | Set `retention.ms=604800000` |
+| `DELETE` | Removes the key's override so the resource falls back to inherited/default value | Remove topic override for `retention.ms` |
+| `APPEND` | Adds a value to a list-typed configuration | Add `compact` to `cleanup.policy` |
+| `SUBTRACT` | Removes a value from a list-typed configuration | Remove `delete` from `cleanup.policy` |
 
-`APPEND` và `SUBTRACT` dành cho cấu hình kiểu list. Không dùng chúng cho một giá trị scalar như `retention.ms`. `SET` trên cấu hình list thay thế giá trị danh sách; `APPEND`/`SUBTRACT` thay đổi các phần tử được chỉ định.
+`APPEND` and `SUBTRACT` are intended for list-typed configurations. Do not use them for scalar values such as `retention.ms`. `SET` on a list config replaces the entire list value; `APPEND`/`SUBTRACT` modify the specified elements.
 
-`DELETE` không có nghĩa đặt chuỗi rỗng. Nó xóa override tương ứng để Kafka dùng giá trị kế thừa hoặc mặc định theo phạm vi cấu hình.
+`DELETE` does not mean setting an empty string. It removes the corresponding override so Kafka uses the inherited or default value according to configuration scope.
 
-## 4. Thay đổi topic config bằng `incrementalAlterConfigs`
+## 4. Modifying topic configs with `incrementalAlterConfigs`
 
-### 4.1 Tạo operation `SET`
+### 4.1 Creating `SET` operations
 
-Ví dụ đặt `min.insync.replicas` thành 2 và `retention.ms` thành 7 ngày:
+Example setting `min.insync.replicas` to 2 and `retention.ms` to 7 days:
 
 ```java
 ConfigResource topic = new ConfigResource(
@@ -156,11 +156,11 @@ AlterConfigsResult result = admin.incrementalAlterConfigs(changes);
 result.values().get(topic).get();
 ```
 
-Giá trị config được truyền dưới dạng chuỗi. Broker xác thực kiểu và miền giá trị theo định nghĩa của config. Nếu key không tồn tại hoặc giá trị không hợp lệ, future tương ứng sẽ hoàn tất với lỗi.
+Config values are passed as strings. The broker validates type and value domain according to the config definition. If a key does not exist or a value is invalid, the corresponding future completes with an error.
 
-### 4.2 Thêm một phần tử bằng `APPEND`
+### 4.2 Adding an element with `APPEND`
 
-Giả sử `cleanup.policy` hiện tại là `delete` và muốn bật thêm compaction. Có thể append `compact`:
+Suppose `cleanup.policy` is currently `delete` and you want to also enable compaction. You can append `compact`:
 
 ```java
 AlterConfigOp appendCompact = new AlterConfigOp(
@@ -172,13 +172,13 @@ admin.incrementalAlterConfigs(Map.of(topic, List.of(appendCompact)))
         .values().get(topic).get();
 ```
 
-Kết quả mong muốn là cấu hình chứa cả `delete` và `compact`, tức `cleanup.policy=delete,compact`. Đây là thay đổi danh sách, không phải thay thế toàn bộ bằng `compact`.
+The expected result is a config containing both `delete` and `compact`, i.e., `cleanup.policy=delete,compact`. This is a list modification, not a full replacement with `compact`.
 
-Trước khi append, nên đọc cấu hình hiện tại để xác định phần tử đã tồn tại chưa. Điều này đặc biệt quan trọng khi retry request sau timeout hoặc khi nhiều quy trình quản trị có thể cùng sửa một key.
+Before appending, read the current configuration to determine whether the element already exists. This is especially important when retrying requests after a timeout or when multiple administrative processes may modify the same key concurrently.
 
-### 4.3 Loại phần tử bằng `SUBTRACT`
+### 4.3 Removing an element with `SUBTRACT`
 
-Nếu muốn bỏ `delete` nhưng giữ `compact`:
+If you want to remove `delete` while keeping `compact`:
 
 ```java
 AlterConfigOp subtractDelete = new AlterConfigOp(
@@ -190,11 +190,11 @@ admin.incrementalAlterConfigs(Map.of(topic, List.of(subtractDelete)))
         .values().get(topic).get();
 ```
 
-Sau thao tác, `cleanup.policy` còn `compact`. Hãy kiểm tra ý nghĩa của policy sau khi thay đổi: topic chỉ compact không còn hành vi xóa theo thời gian/dung lượng như `delete`.
+After the operation, `cleanup.policy` retains `compact`. Check the semantic impact of the policy after the change: a compact-only topic no longer deletes segments by time/size as `delete` does.
 
-### 4.4 Xóa override bằng `DELETE`
+### 4.4 Removing an override with `DELETE`
 
-Nếu topic đang có override riêng `retention.ms` và muốn quay về giá trị kế thừa:
+If a topic has its own `retention.ms` override and you want to revert to the inherited value:
 
 ```java
 AlterConfigOp deleteRetentionOverride = new AlterConfigOp(
@@ -207,11 +207,11 @@ admin.incrementalAlterConfigs(
 ).values().get(topic).get();
 ```
 
-Với operation `DELETE`, giá trị trong `ConfigEntry` không được dùng như giá trị mới; `null` thể hiện không có giá trị cần đặt. Không dùng `SET` với chuỗi rỗng để thay cho DELETE.
+For the `DELETE` operation, the value in `ConfigEntry` is not used as a new setting; `null` indicates no value is being set. Do not use `SET` with an empty string as a substitute for `DELETE`.
 
-## 5. Validate trước khi áp dụng
+## 5. Validating before applying
 
-`AlterConfigsOptions` hỗ trợ `validateOnly(true)` trên các phiên bản API tương ứng. Chế độ này yêu cầu broker kiểm tra request nhưng không lưu thay đổi.
+`AlterConfigsOptions` supports `validateOnly(true)` on compatible API versions. This mode asks the broker to validate the request without persisting changes.
 
 ```java
 AlterConfigsOptions validateOptions = new AlterConfigsOptions()
@@ -226,13 +226,13 @@ AlterConfigsResult validation = admin.incrementalAlterConfigs(
 validation.values().get(topic).get();
 ```
 
-Nếu validation thành công, có thể gửi request thật với `validateOnly(false)` hoặc options mặc định. Validate-only không giữ khóa hay reservation trên cấu hình; trạng thái resource có thể thay đổi giữa lúc validate và lúc apply. Vì vậy, vẫn cần xử lý lỗi ở request thật và đọc lại sau khi cập nhật.
+If validation succeeds, you can send the real request with `validateOnly(false)` or default options. Validate-only does not hold a lock or reservation on the configuration; resource state can change between validation and application. Therefore, still handle errors on the real request and read back after updating.
 
-## 6. Thay đổi nhiều resource và xử lý kết quả bất đồng bộ
+## 6. Modifying multiple resources and handling asynchronous results
 
-### 6.1 Một request có thể chứa nhiều resource
+### 6.1 A single request can contain multiple resources
 
-Admin API nhận map từ `ConfigResource` đến danh sách operation. Ví dụ có thể thay đổi cấu hình của hai topic trong cùng request:
+The Admin API accepts a map from `ConfigResource` to a collection of operations. For example, you can alter configurations for two topics in the same request:
 
 ```java
 ConfigResource orders = new ConfigResource(
@@ -253,11 +253,11 @@ changes.put(payments, List.of(
 AlterConfigsResult result = admin.incrementalAlterConfigs(changes);
 ```
 
-Kết quả được trả theo từng resource. Không giả định một request nhiều resource là transaction nguyên tử: một resource có thể thành công trong khi resource khác thất bại.
+Results are returned per resource. Do not assume a multi-resource request is an atomic transaction: one resource can succeed while another fails.
 
-### 6.2 Kiểm tra từng future
+### 6.2 Checking each future
 
-Có thể chờ từng resource để biết kết quả cụ thể:
+You can wait on each resource individually to determine its specific outcome:
 
 ```java
 for (Map.Entry<ConfigResource, KafkaFuture<Void>> entry
@@ -273,25 +273,25 @@ for (Map.Entry<ConfigResource, KafkaFuture<Void>> entry
 }
 ```
 
-Trong production, xử lý thêm `InterruptedException`, timeout và cancellation. Khi thread bị interrupt, khôi phục interrupt flag bằng `Thread.currentThread().interrupt()` trước khi trả quyền điều khiển.
+In production, also handle `InterruptedException`, timeouts, and cancellation. When a thread is interrupted, restore the interrupt flag via `Thread.currentThread().interrupt()` before returning control.
 
-### 6.3 Timeout không đồng nghĩa chắc chắn chưa cập nhật
+### 6.3 Timeout does not mean the update definitely did not happen
 
-Nếu client timeout hoặc mất kết nối khi chờ future, broker có thể đã áp dụng cấu hình nhưng phản hồi không đến client. Không gửi lại `APPEND` hoặc `SUBTRACT` ngay mà chưa đọc trạng thái hiện tại.
+If the client times out or loses connectivity while waiting on the future, the broker may already have applied the configuration while the response failed to reach the client. Do not immediately resend `APPEND` or `SUBTRACT` without reading the current state first.
 
-Quy trình an toàn:
+Safe procedure:
 
-1. Ghi nhận resource, key, operation và request correlation ID.
-2. Khi kết nối ổn định, gọi `describeConfigs()` để đọc trạng thái thực tế.
-3. So sánh giá trị hiện tại với trạng thái mong muốn.
-4. Chỉ gửi operation còn thiếu; tránh append trùng hoặc xóa nhầm phần tử.
-5. Ghi lại kết quả và nguồn thay đổi.
+1. Record the resource, key, operation, and request correlation ID.
+2. Once connectivity stabilizes, call `describeConfigs()` to read the actual state.
+3. Compare the current value with the desired state.
+4. Send only the missing operations; avoid duplicate appends or accidental element removals.
+5. Record the result and source of the change.
 
-`SET` đến một giá trị cố định thường dễ lặp lại hơn `APPEND`/`SUBTRACT`, nhưng vẫn cần xác minh vì cấu hình có thể bị một operator khác thay đổi đồng thời.
+`SET` to a fixed value is generally easier to repeat than `APPEND`/`SUBTRACT`, yet verification is still needed because another operator could have modified the configuration concurrently.
 
-## 7. Đọc lại và xác minh sau khi thay đổi
+## 7. Reading back and verifying after changes
 
-Sau khi future báo thành công, gọi `describeConfigs()` để kiểm tra giá trị có hiệu lực:
+After the future reports success, call `describeConfigs()` to check the effective value:
 
 ```java
 DescribeConfigsResult described = admin.describeConfigs(List.of(topic));
@@ -308,15 +308,15 @@ for (ConfigEntry entry : updated.entries()) {
 }
 ```
 
-Xác minh cả giá trị và source. Ví dụ, sau `DELETE`, giá trị có thể trở về mặc định broker; nếu chỉ so sánh chuỗi mà không xem source, ứng dụng có thể nhầm rằng override vẫn còn.
+Verify both the value and the source. For example, after `DELETE`, the value may revert to the broker default; if you only compare the string without inspecting the source, the application might mistakenly assume the override still exists.
 
-Với broker config, một số thay đổi động có thể có hiệu lực ngay, một số thay đổi chỉ có hiệu lực sau restart hoặc bị giới hạn theo update mode. Đọc lại cấu hình xác nhận metadata đã được lưu; không tự chứng minh rằng mọi thành phần runtime đã áp dụng thay đổi. Cần kiểm tra tài liệu update mode và metric/runtime behavior của broker.
+For broker configs, some dynamic changes take effect immediately, while others take effect only after a restart or are constrained by update mode. Reading the configuration back confirms that metadata was saved; it does not by itself prove that every runtime component has applied the change. Check update mode documentation and broker metrics/runtime behavior.
 
-## 8. Thay đổi cấu hình broker
+## 8. Modifying broker configurations
 
-`incrementalAlterConfigs()` có thể quản lý dynamic broker config nếu config đó cho phép cập nhật động và broker hỗ trợ operation tương ứng. Resource thường dùng `ConfigResource.Type.BROKER` với broker ID.
+`incrementalAlterConfigs()` can manage dynamic broker configs if the config allows dynamic updates and the broker supports the corresponding operation. The resource typically uses `ConfigResource.Type.BROKER` with the broker ID.
 
-Ví dụ về cách biểu diễn resource broker:
+Example representing a broker resource:
 
 ```java
 ConfigResource broker = new ConfigResource(
@@ -325,71 +325,71 @@ ConfigResource broker = new ConfigResource(
 );
 ```
 
-Sau đó tạo operation và gửi qua `incrementalAlterConfigs()` như với topic. Tuy nhiên, phải kiểm tra config cụ thể có update mode phù hợp, có cho phép thay đổi ở cấp broker hay cluster-wide, và có yêu cầu restart không.
+You then construct operations and submit them via `incrementalAlterConfigs()` just as with topics. However, you must verify that the specific config has a suitable update mode, whether it can be changed per-broker or cluster-wide, and whether it requires a restart.
 
-Không dùng Admin API để cố thay đổi config tĩnh chỉ đọc hoặc config không hỗ trợ dynamic update. Những cấu hình đó cần quy trình chỉnh sửa file/broker deployment và restart có kiểm soát.
+Do not use the Admin API to attempt changing read-only static configs or configs that do not support dynamic updates. Those configurations require a controlled config-file/broker-deployment edit and rolling restart workflow.
 
-## 9. Bảo mật và quyền ACL
+## 9. Security and ACL permissions
 
-Admin API chịu sự kiểm soát của Kafka authorization. Thông thường:
+The Admin API is governed by Kafka authorization. Typically:
 
-- Đọc cấu hình resource cần quyền `DESCRIBE_CONFIGS` trên resource tương ứng.
-- Thay đổi cấu hình cần quyền `ALTER_CONFIGS` trên resource tương ứng.
-- Kết nối và xác thực còn phụ thuộc listener, SASL/TLS và cấu hình authorizer của cluster.
+- Reading resource configurations requires `DESCRIBE_CONFIGS` permission on the corresponding resource.
+- Modifying configurations requires `ALTER_CONFIGS` permission on the corresponding resource.
+- Connections and authentication also depend on listeners, SASL/TLS, and cluster authorizer configuration.
 
-Quyền thực tế phụ thuộc loại resource và cấu hình bảo mật. Hãy cấp quyền tối thiểu cho service quản trị: chỉ các topic/broker mà nó cần thao tác, tránh dùng credential superuser trong ứng dụng nghiệp vụ.
+Actual required permissions depend on the resource type and security configuration. Grant least privilege to administrative services: only the topics/brokers they need to operate on, avoiding superuser credentials in business applications.
 
-Không ghi giá trị nhạy cảm, JAAS config, password hoặc certificate material vào log. Khi log operation, chỉ ghi resource, key, loại operation và kết quả; che giá trị nếu config có thể chứa secret.
+Do not write sensitive values, JAAS configs, passwords, or certificate material to logs. When logging operations, log only the resource, key, operation type, and outcome; mask values if the config could contain secrets.
 
-## 10. Các lỗi thường gặp
+## 10. Common mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Dùng `alterConfigs()` để sửa một key | Có thể reset các override khác không gửi kèm | Dùng `incrementalAlterConfigs()` cho thay đổi từng phần |
-| Dùng `SET` cho list khi chỉ muốn thêm một phần tử | Thay thế toàn bộ danh sách | Dùng `APPEND` |
-| Dùng `APPEND` cho scalar config | Request không hợp lệ | Dùng `SET` cho giá trị scalar |
-| Dùng chuỗi rỗng thay cho `DELETE` | Tạo giá trị không hợp lệ hoặc không đúng ý định | Dùng `AlterConfigOp.OpType.DELETE` |
-| Retry `APPEND` sau timeout mà không đọc lại | Có thể thêm phần tử trùng hoặc áp dụng sai trạng thái | `describeConfigs()` rồi so sánh trước khi retry |
-| Nghĩ request nhiều resource là atomic | Một phần thành công, phần khác thất bại | Kiểm tra future theo từng resource và xử lý bù |
-| Thay đổi broker config không kiểm tra update mode | Giá trị lưu nhưng runtime chưa áp dụng hoặc cần restart | Kiểm tra config documentation và runtime state |
-| Thiếu ACL | Nhận `ClusterAuthorizationException` hoặc `TopicAuthorizationException` | Cấp `ALTER_CONFIGS`/`DESCRIBE_CONFIGS` đúng resource |
-| Không đọc lại sau update | Không phát hiện cấu hình không như mong đợi | Describe và xác minh value/source |
-| Log toàn bộ config | Có thể lộ thông tin nhạy cảm | Kiểm tra `isSensitive()` và redact |
+| Using `alterConfigs()` to edit one key | May reset other overrides not included in the request | Use `incrementalAlterConfigs()` for partial updates |
+| Using `SET` on a list when only adding an element | Replaces the entire list | Use `APPEND` |
+| Using `APPEND` on a scalar config | Invalid request | Use `SET` for scalar values |
+| Using an empty string instead of `DELETE` | Produces an invalid or unintended value | Use `AlterConfigOp.OpType.DELETE` |
+| Retrying `APPEND` after timeout without reading back | May add duplicate elements or apply wrong state | Call `describeConfigs()` and compare before retrying |
+| Assuming a multi-resource request is atomic | Partial success, partial failure | Check futures per resource and handle compensation |
+| Modifying broker config without checking update mode | Value saved but not applied at runtime or requires restart | Check config documentation and runtime state |
+| Missing ACLs | Receives `ClusterAuthorizationException` or `TopicAuthorizationException` | Grant `ALTER_CONFIGS`/`DESCRIBE_CONFIGS` on the proper resource |
+| Not reading back after update | Fails to detect unexpected effective configuration | Describe and verify value/source |
+| Logging entire configs | May expose sensitive information | Check `isSensitive()` and redact |
 
-## 11. Quy trình quản trị cấu hình an toàn
+## 11. Safe configuration administration workflow
 
-Một quy trình có thể dùng trong công cụ vận hành nội bộ:
+A workflow suitable for internal operational tooling:
 
-1. Xác thực cluster, environment và danh tính operator/service.
-2. Xác định `ConfigResource` chính xác và kiểm tra resource tồn tại.
-3. Đọc cấu hình hiện tại bằng `describeConfigs()`.
-4. So sánh giá trị hiện tại với giá trị mục tiêu; không tạo operation nếu đã đúng.
-5. Kiểm tra update mode, kiểu config, ACL và tác động vận hành.
-6. Gửi request `validateOnly` nếu broker/client hỗ trợ và kiểm tra kết quả.
-7. Áp dụng operation bằng `incrementalAlterConfigs()`.
-8. Kiểm tra từng future, không giả định tất cả resource thành công cùng nhau.
-9. Đọc lại cấu hình và xác minh value/source/runtime behavior.
-10. Ghi audit event gồm actor, resource, key, operation, timestamp và kết quả.
+1. Verify the cluster, environment, and operator/service identity.
+2. Identify the exact `ConfigResource` and verify that the resource exists.
+3. Read the current configuration with `describeConfigs()`.
+4. Compare current values with target values; skip creating operations if already matching.
+5. Check update mode, config type, ACLs, and operational impact.
+6. Send a `validateOnly` request if supported by the broker/client and inspect results.
+7. Apply operations using `incrementalAlterConfigs()`.
+8. Check each future individually; do not assume all resources succeed together.
+9. Re-read configurations and verify value/source/runtime behavior.
+10. Write an audit event including actor, resource, key, operation, timestamp, and outcome.
 
-Với thay đổi ảnh hưởng đến retention, replication hoặc durability như `retention.ms`, `cleanup.policy` và `min.insync.replicas`, hãy đánh giá tác động đến dung lượng, khả năng replay, availability và producer behavior trước khi áp dụng.
+For changes affecting retention, replication, or durability—such as `retention.ms`, `cleanup.policy`, and `min.insync.replicas`—evaluate the impact on storage capacity, replay capability, availability, and producer behavior before applying.
 
-## 12. Checklist production
+## 12. Production checklist
 
-- `AdminClient` dùng TLS/SASL và credential được quản lý an toàn.
-- Resource type/name được xác định chính xác.
-- Có quyền `DESCRIBE_CONFIGS` và `ALTER_CONFIGS` tối thiểu cần thiết.
-- Đã đọc cấu hình hiện tại và hiểu source/inheritance.
-- Chọn đúng `SET`, `DELETE`, `APPEND` hoặc `SUBTRACT`.
-- `APPEND`/`SUBTRACT` chỉ dùng với config dạng list.
-- Validate-only được dùng khi phù hợp, nhưng vẫn kiểm tra request thật.
-- Future được xử lý theo từng resource và có timeout rõ ràng.
-- Khi timeout không rõ kết quả, describe trước khi retry.
-- Đã xác minh config sau khi cập nhật và kiểm tra update mode của broker.
-- Có audit log nhưng redact giá trị nhạy cảm.
-- Có kế hoạch rollback hoặc operation ngược tương ứng.
+- `AdminClient` uses TLS/SASL and credentials are managed securely.
+- Resource type and name are specified accurately.
+- Minimum required `DESCRIBE_CONFIGS` and `ALTER_CONFIGS` permissions are configured.
+- Current configuration has been read and source/inheritance is understood.
+- Correct choice of `SET`, `DELETE`, `APPEND`, or `SUBTRACT`.
+- `APPEND`/`SUBTRACT` used only on list-typed configs.
+- `validateOnly` used where appropriate, while still checking the real request.
+- Futures handled per resource with explicit timeouts.
+- On ambiguous timeouts, describe before retrying.
+- Config verified after update and broker update mode checked.
+- Audit logging in place with sensitive values redacted.
+- Rollback plan or inverse operation prepared.
 
-## Kết luận
+## Conclusion
 
-`describeConfigs()` đọc cấu hình hiện tại và metadata của resource; `incrementalAlterConfigs()` thay đổi có chủ đích theo từng key bằng `SET`, `DELETE`, `APPEND` hoặc `SUBTRACT`. Khác với API thay thế cấu hình cũ, incremental API giữ nguyên các key không được chỉ định, phù hợp cho công cụ quản trị topic và broker.
+`describeConfigs()` reads current configurations and resource metadata; `incrementalAlterConfigs()` applies targeted per-key changes via `SET`, `DELETE`, `APPEND`, or `SUBTRACT`. Unlike the legacy full-replacement config API, the incremental API preserves unspecified keys, making it suitable for topic and broker administration tools.
 
-Khi dùng Admin API trong KAFKA, hãy xác định đúng resource, đọc source và update mode, chọn operation phù hợp với kiểu config, kiểm tra từng future và đọc lại sau khi thay đổi. Đặc biệt, timeout không chứng minh request chưa được áp dụng; hãy đối chiếu trạng thái trước khi retry. Kết hợp ACL tối thiểu, validate-only, audit log và redaction giúp tự động hóa quản trị cấu hình an toàn, có thể quan sát và phục hồi.
+When using the Admin API in KAFKA, identify the right resource, inspect config sources and update modes, match operations to config types, check each future, and read back after modifications. In particular, a timeout does not prove a request was not applied; reconcile state before retrying. Combining least-privilege ACLs, validate-only checks, audit logs, and redaction makes configuration administration automated, observable, and recoverable.

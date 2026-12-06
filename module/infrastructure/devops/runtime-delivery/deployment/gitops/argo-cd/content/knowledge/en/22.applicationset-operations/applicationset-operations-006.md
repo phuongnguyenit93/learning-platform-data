@@ -1,68 +1,68 @@
-# Đánh giá Progressive Syncs và điều kiện bật theo phiên bản
+# Evaluating Progressive Syncs and Version-Specific Enablement Conditions
 
-Progressive Syncs cho phép ApplicationSet điều phối việc đồng bộ nhiều Application theo từng nhóm. Một thay đổi có thể đi qua dev, dừng ở QA để kiểm tra, rồi tiếp tục sang từng phần của prod. Giá trị của cơ chế này nằm ở việc hạn chế phạm vi thay đổi cùng lúc và dùng trạng thái của nhóm trước làm điều kiện cho nhóm sau.
+Progressive Syncs allows an ApplicationSet to orchestrate the synchronization of multiple Applications in groups. A change can pass through `dev`, pause at `qa` for verification, and then roll out across portions of `prod`. The value of this mechanism lies in limiting the simultaneous blast radius of a change and using the preceding group's health as a gate for the next group.
 
-Trong module **DEVOPS_ARGO_CD**, đây là một lựa chọn vận hành phân phối ứng dụng Kubernetes theo GitOps: Git lưu cấu hình mong muốn; ApplicationSet sinh Application; Argo CD đối soát và thực hiện sync; Kubernetes triển khai workload. Muốn đánh giá Progressive Syncs đúng, cần kiểm tra cả phiên bản, cấu hình controller, chất lượng health check và các đường sync có thể vượt qua thứ tự dự kiến.
+Within the **DEVOPS_ARGO_CD** module, this is an operational option for GitOps Kubernetes application delivery: Git stores desired configuration; ApplicationSet generates Applications; Argo CD reconciles and executes syncs; Kubernetes deploys workloads. To evaluate Progressive Syncs accurately, you must inspect version, controller settings, health check quality, and sync paths that might bypass the intended sequence.
 
-Bài học xây dựng một phép thử có thể lặp lại với Helm, một gate QA thủ công và một lần triển khai lỗi. Các địa chỉ repo, commit và tên môi trường trong ví dụ là dữ liệu minh họa; cần thay bằng tài nguyên lab thực tế trước khi chạy.
+This lesson builds a repeatable test using Helm, a manual QA gate, and an intentionally broken deployment. Repo URLs, commits, and environment names in the examples are illustrative data; replace them with real lab resources before running.
 
-## 1. Progressive Syncs điều phối ở cấp nào?
+## 1. At Which Level Does Progressive Syncs Coordinate?
 
-Một Application thường chứa nhiều resource như Deployment, Service, ConfigMap hoặc một custom resource. ApplicationSet lại quản lý tập hợp nhiều Application. Progressive Syncs hoạt động ở cấp tập hợp đó: chọn các Application theo nhãn, phân nhóm rồi quyết định Application nào được bắt đầu sync tiếp.
+A single Application typically contains multiple resources such as a Deployment, Service, ConfigMap, or custom resource. An ApplicationSet manages a collection of multiple Applications. Progressive Syncs operates at that collection level: selecting Applications by label, grouping them, and deciding which Application starts syncing next.
 
 ```mermaid
 flowchart TD
-    G[Git: cấu hình ApplicationSet và workload] --> S[ApplicationSet controller]
-    S --> D[Nhóm dev]
-    D --> H1{Đủ điều kiện sức khỏe?}
-    H1 -->|Có| Q[Nhóm QA: sync thủ công]
-    Q --> H2{QA đã sync và khỏe?}
-    H2 -->|Có| P[Nhóm prod: giới hạn số Application đồng thời]
-    H1 -->|Chưa| W1[Chẩn đoán dev]
-    H2 -->|Chưa| W2[Chờ kiểm tra hoặc xử lý QA]
+    G[Git: ApplicationSet and workload configs] --> S[ApplicationSet controller]
+    S --> D[Dev group]
+    D --> H1{Healthy enough?}
+    H1 -->|Yes| Q[QA group: manual sync]
+    Q --> H2{QA synced and healthy?}
+    H2 -->|Yes| P[Prod group: concurrent Application limit]
+    H1 -->|Not yet| W1[Diagnose dev]
+    H2 -->|Not yet| W2[Await verification or troubleshoot QA]
 ```
 
-Đừng dùng tên gọi “progressive” để suy ra rằng mọi lớp triển khai đều được điều khiển như nhau:
+Do not infer from the word "progressive" that every deployment layer is controlled identically:
 
-| Nhu cầu | Cơ chế phù hợp để xem xét |
+| Requirement | Mechanism to Consider |
 |---|---|
-| Namespace, migration Job rồi Deployment trong một Application | Sync phases, hooks và sync waves |
-| Nhiều Application đi theo nhóm dev, QA, prod | ApplicationSet RollingSync |
-| Chia lưu lượng 5%, 20%, 100% trong một dịch vụ | Rollout controller và cơ chế quản lý traffic tương ứng |
-| Đánh giá latency, tỷ lệ lỗi trước khi tăng traffic | Hệ thống phân tích chỉ số hoặc rollout controller có tích hợp phân tích |
-| Quan hệ phụ thuộc bất kỳ giữa nhiều ApplicationSet | Cần thiết kế điều phối riêng; không suy ra từ một danh sách steps |
+| Namespace, migration Job, then Deployment within one Application | Sync phases, hooks, and sync waves |
+| Multiple Applications progressing through dev, QA, and prod groups | ApplicationSet RollingSync |
+| Splitting traffic 5%, 20%, 100% within one service | Rollout controller and corresponding traffic management mechanism |
+| Evaluating latency and error rates before increasing traffic | Metric analysis system or rollout controller with integrated analysis |
+| Arbitrary dependencies across multiple ApplicationSets | Requires separate orchestration design; do not infer from a single `steps` list |
 
-Sync waves sắp thứ tự resource trong một lần sync của một Application. Đặt annotation wave lên các Application thuộc nhiều bộ quản lý khác nhau không tự tạo ra một RollingSync toàn hệ thống. Có thể kết hợp hai cấp: RollingSync chọn Application tiếp theo; bên trong Application đó, sync waves sắp các resource. Xem [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/release-3.3/user-guide/sync-waves/).
+Sync waves order resources within a single sync of one Application. Putting wave annotations on Applications across different managers does not automatically create a system-wide RollingSync. Both levels can be combined: RollingSync picks the next Application; inside that Application, sync waves order resources. See [Sync Phases and Waves](https://argo-cd.readthedocs.io/en/release-3.3/user-guide/sync-waves/).
 
-Progressive Syncs dựa vào health của Application, không trực tiếp phân tích traffic hay kết quả kinh doanh. Nếu một dịch vụ báo Healthy trong khi trả lỗi nghiệp vụ, thứ tự triển khai có thể vẫn tiếp tục. Đây là lý do phải đánh giá health check trước khi đánh giá tốc độ rollout.
+Progressive Syncs relies on Application health, not direct traffic analysis or business metrics. If a service reports Healthy while returning business errors, progression can still continue. That is why health checks must be evaluated before evaluating rollout speed.
 
-## 2. Xác định phiên bản trước khi chọn cấu hình
+## 2. Determine the Version Before Choosing Configuration
 
-Progressive Syncs xuất hiện từ Argo CD 2.6.0 dưới dạng Alpha. Tài liệu nhánh 2.14 và 3.2 vẫn đánh dấu Alpha; từ 3.3.0 tài liệu đánh dấu Beta. Beta vẫn cần bật tính năng rõ ràng. Không dùng số `v1alpha1` của API ApplicationSet để suy ra mức trưởng thành của riêng Progressive Syncs.
+Progressive Syncs debuted in Argo CD 2.6.0 as Alpha. The 2.14 and 3.2 documentation branches still mark it Alpha; starting with 3.3.0, the documentation marks it Beta. Beta still requires explicitly enabling the feature. Do not use the `v1alpha1` API version of the ApplicationSet CRD to infer the maturity of Progressive Syncs itself.
 
-| Mốc phiên bản | Điều có thể kết luận | Việc cần làm |
+| Version Milestone | What Can Be Concluded | Action Required |
 |---|---|---|
-| Trước 2.6 | Chưa có tính năng theo mốc giới thiệu chính thức | Chọn cơ chế khác hoặc lên kế hoạch nâng cấp |
-| 2.6 đến trước 3.3 | Thuộc giai đoạn Alpha | Đọc tài liệu đúng minor/patch, thử các trường hợp lỗi trước khi áp dụng |
-| Từ 3.3 | Được công bố Beta từ mốc này | Vẫn xác minh feature flag, CRD, hành vi từng patch và release notes |
-| Bản đóng gói của nhà cung cấp | Có thể có cấu hình hoặc bản vá riêng | Kiểm tra tài liệu bản phân phối và image thực chạy |
+| Before 2.6 | Feature does not exist per official introduction milestone | Choose another mechanism or plan an upgrade |
+| 2.6 to before 3.3 | In Alpha stage | Read exact minor/patch docs, test failure scenarios before adoption |
+| 3.3 and later | Announced Beta from this milestone | Still verify feature flag, CRDs, patch-level behavior, and release notes |
+| Vendor-packaged distributions | May carry custom configs or patches | Check vendor distribution docs and actual running image |
 
-Các mốc trên có thể đối chiếu tại [tài liệu release-2.14](https://argo-cd.readthedocs.io/en/release-2.14/operator-manual/applicationset/Progressive-Syncs/), [release-3.2](https://argo-cd.readthedocs.io/en/release-3.2/operator-manual/applicationset/Progressive-Syncs/) và [release-3.3](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/applicationset/Progressive-Syncs/). Khi thao tác trên một cluster, ưu tiên đường dẫn tài liệu gắn với minor đang cài thay vì mặc định dùng `stable`.
+These milestones can be verified in [release-2.14 docs](https://argo-cd.readthedocs.io/en/release-2.14/operator-manual/applicationset/Progressive-Syncs/), [release-3.2](https://argo-cd.readthedocs.io/en/release-3.2/operator-manual/applicationset/Progressive-Syncs/), and [release-3.3](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/applicationset/Progressive-Syncs/). When working on a cluster, prefer documentation URLs tied to your installed minor version instead of defaulting to `stable`.
 
-Một chi tiết thể hiện rõ sự khác nhau theo phiên bản là timeout: tài liệu 2.14/3.2 mô tả timeout tiến triển mặc định 300 giây gắn với việc chuyển trạng thái nội bộ sang Healthy. Mô tả đó không còn ở trang 3.3. Không đem con số này làm cam kết rằng mọi phiên bản sẽ tự mở gate sau năm phút, cũng không xem đó là thời gian tối đa triển khai workload. Cần đọc tài liệu, tham số và mã nguồn đúng tag nếu hệ thống phụ thuộc hành vi này.
+One detail highlighting version differences is timeouts: 2.14/3.2 documentation describes a 300-second default progression timeout tied to internal state transitions to Healthy. That description no longer appears on the 3.3 page. Do not treat that number as a guarantee that every version opens gates after five minutes, nor as a maximum workload deployment duration. Read docs, flags, and source code for your exact tag if your system depends on that behavior.
 
-Bài lab dưới đây lấy **hành vi dòng 3.3 đã được kiểm tra trong môi trường của người học** làm cơ sở. Nó không yêu cầu hạ phiên bản một cluster mới hơn về 3.3 và không coi 3.3 là phiên bản mới nhất.
+The lab below takes **3.3-line behavior verified in the learner's own environment** as its baseline. It does not require downgrading a newer cluster to 3.3 and does not treat 3.3 as the latest release.
 
-## 3. Kiểm tra đủ bốn lớp hỗ trợ
+## 3. Verify All Four Support Layers
 
-Một YAML được API server nhận chưa chứng minh tính năng đang chạy. Cần có bằng chứng ở bốn lớp:
+An API server accepting a YAML manifest does not prove the feature is active. Evidence is required across four layers:
 
-1. **Controller:** image ApplicationSet controller hỗ trợ chiến lược cần dùng.
-2. **CRD:** schema ApplicationSet đã được nâng cấp phù hợp, không loại bỏ trường cần thiết.
-3. **Cấu hình khởi động:** Progressive Syncs thực sự được bật trong Pod đang chạy.
-4. **Hành vi:** một phép thử cho thấy nhóm sau chờ nhóm trước, kể cả khi nhóm trước lỗi.
+1. **Controller:** the ApplicationSet controller image supports the desired strategy.
+2. **CRD:** the ApplicationSet schema is upgraded appropriately and does not strip required fields.
+3. **Startup configuration:** Progressive Syncs is actually enabled in the running Pod.
+4. **Behavior:** a test demonstrates that a later group waits on an earlier group, even when the earlier group fails.
 
-Các lệnh dưới đây chỉ đọc thông tin; tên Deployment giả định là `argocd-applicationset-controller` trong namespace `argocd`:
+The commands below are read-only; the assumed Deployment name is `argocd-applicationset-controller` in namespace `argocd`:
 
 ```bash
 argocd version
@@ -74,29 +74,29 @@ kubectl get crd applicationsets.argoproj.io -o yaml
 kubectl -n argocd get configmap argocd-cmd-params-cm -o yaml
 ```
 
-`argocd version` giúp ghi nhận client/server, nhưng cần xem thêm image của chính ApplicationSet controller. Một đợt nâng cấp chưa hoàn tất có thể để các thành phần ở phiên bản khác nhau. Nếu dùng Helm, ghi cả chart version và image tag/digest được render; chart version không đồng nghĩa Argo CD version.
+`argocd version` records client/server versions, but also inspect the ApplicationSet controller's own image. An incomplete upgrade can leave components on mismatched versions. With Helm, record both chart version and rendered image tag/digest; chart version does not equal Argo CD version.
 
-Trong schema CRD, tìm `spec.strategy`, `type`, `rollingSync.steps` và `maxUpdate`. Nếu `kubectl explain` không cung cấp đủ chi tiết, xem trực tiếp schema thay vì suy ra rằng field chắc chắn tồn tại. Có thể dùng server-side dry-run với manifest lab sau khi đã thay dữ liệu minh họa:
+In the CRD schema, look for `spec.strategy`, `type`, `rollingSync.steps`, and `maxUpdate`. If `kubectl explain` lacks enough detail, inspect the CRD schema directly rather than assuming fields exist. You can run server-side dry-run on the lab manifest after replacing illustrative data:
 
 ```bash
 kubectl apply --dry-run=server --validate=strict -f applicationset.yaml
 ```
 
-Dry-run kiểm tra tiếp nhận manifest, không mô phỏng thứ tự sync. Sau khi apply thật trong lab, đọc lại ApplicationSet để xác nhận các trường còn nguyên.
+Dry-run validates manifest acceptance, not sync ordering. After applying for real in the lab, read back the ApplicationSet to verify all fields stayed intact.
 
-Khi nâng từ 3.2 lên 3.3, tài liệu nâng cấp có lưu ý riêng về kích thước CRD ApplicationSet và cách apply. Không giải quyết một lỗi CRD bằng cách bật thêm feature flag. Hãy theo đúng hướng dẫn của phương thức cài đặt tại [v3.2 to 3.3](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/upgrading/3.2-3.3/).
+When upgrading from 3.2 to 3.3, the upgrade guide includes specific notes on ApplicationSet CRD size and how to apply it. Never try to fix a CRD error by flipping more feature flags. Follow your installation method's instructions in [v3.2 to 3.3](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/upgrading/3.2-3.3/).
 
-## 4. Bật tính năng bằng một nguồn cấu hình rõ ràng
+## 4. Enable the Feature Using One Clear Configuration Source
 
-Tài liệu đưa ra ba cách bật Progressive Syncs trên ApplicationSet controller:
+Documentation lists three ways to enable Progressive Syncs on the ApplicationSet controller:
 
-| Cách | Giá trị |
+| Method | Value |
 |---|---|
-| Tham số dòng lệnh | `--enable-progressive-syncs` |
-| Biến môi trường | `ARGOCD_APPLICATIONSET_CONTROLLER_ENABLE_PROGRESSIVE_SYNCS=true` |
+| Command-line flag | `--enable-progressive-syncs` |
+| Environment variable | `ARGOCD_APPLICATIONSET_CONTROLLER_ENABLE_PROGRESSIVE_SYNCS=true` |
 | `argocd-cmd-params-cm` | `applicationsetcontroller.enable.progressive.syncs: "true"` |
 
-Chọn cách phù hợp với hệ thống cài đặt đang quản lý Argo CD. Không cần đặt cả ba cách rồi để chúng mang các giá trị trái nhau. Ví dụ sau chỉ là **fragment cần hợp nhất** vào ConfigMap hiện hữu:
+Pick the method suited to the installer managing Argo CD. Do not configure all three and let them carry conflicting values. The example below is only a **fragment to merge** into an existing ConfigMap:
 
 ```yaml
 apiVersion: v1
@@ -108,9 +108,9 @@ data:
   applicationsetcontroller.enable.progressive.syncs: "true"
 ```
 
-ConfigMap `data` nhận chuỗi, vì vậy dùng `"true"` có dấu nháy. Đừng thay toàn bộ ConfigMap thật bằng một fragment chỉ chứa một key; có thể làm mất những tham số khác. Nếu Argo CD được quản lý bằng Git, sửa nguồn manifest hoặc values đang tạo ConfigMap đó.
+ConfigMap `data` expects strings, so quote `"true"`. Do not overwrite a real ConfigMap with a fragment containing only one key; that can wipe out other parameters. If Argo CD is managed from Git, update the manifest source or values generating that ConfigMap.
 
-Sau khi thay cấu hình, bảo đảm Pod controller được tạo lại theo cơ chế triển khai của hệ thống. Nếu Deployment lấy biến môi trường từ ConfigMap, cập nhật ConfigMap không thay biến môi trường trong container đã chạy. Chỉ thực hiện restart theo quy trình vận hành sau khi xác định đúng Deployment; sau đó kiểm tra rollout và log khởi động.
+After changing configuration, ensure controller Pods are recreated according to your deployment mechanism. If the Deployment consumes ConfigMap keys as environment variables, editing the ConfigMap does not update env vars inside running containers. Restart only via operational procedures after verifying the right Deployment; then check rollout status and startup logs.
 
 ```bash
 kubectl -n argocd rollout status deployment/argocd-applicationset-controller
@@ -118,11 +118,11 @@ kubectl -n argocd logs deployment/argocd-applicationset-controller \
   --all-containers=true --since=10m
 ```
 
-Bằng chứng cuối cùng vẫn là phép thử thứ tự, không phải một giá trị `true` xuất hiện trong Git. Tham khảo [cấu hình tham số release-3.3](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/argocd-cmd-params-cm-yaml/).
+Final proof still lies in an ordering test, not a `true` value appearing in Git. Refer to [release-3.3 parameter configuration](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/argocd-cmd-params-cm-yaml/).
 
-## 5. Hiểu RollingSync, selector và maxUpdate
+## 5. Understanding RollingSync, Selectors, and maxUpdate
 
-`AllAtOnce` là chiến lược mặc định. `RollingSync` chia tập Application thành các bước theo nhãn trên **Application được sinh ra**. Nhãn trên Pod hoặc nhãn của ApplicationSet cha không tự trở thành nhãn chọn bước.
+`AllAtOnce` is the default strategy. `RollingSync` divides the Application set into steps based on labels on **generated Applications**. Labels on Pods or on the parent ApplicationSet do not become step selection labels.
 
 ```yaml
 spec:
@@ -147,69 +147,69 @@ spec:
           maxUpdate: 1
 ```
 
-Trong thiết kế này, dev có thể chạy một Application mỗi lần; QA chờ người vận hành sync; prod được giới hạn một Application đang tiến triển mỗi lần. Nếu có nhiều biểu thức trong một bước, tất cả phải thỏa mãn. Để dễ kiểm tra, bài lab chỉ dùng nhãn stage có đúng một giá trị và ba tập rời nhau.
+In this design, `dev` runs one Application at a time; `qa` waits for an operator to sync manually; `prod` is capped at one progressing Application at a time. When multiple expressions exist in a step, all must match. To keep checks straightforward, the lab uses a single-valued `stage` label producing three disjoint groups.
 
-`maxUpdate` nhận số nguyên hoặc chuỗi phần trăm. Không khai báo có nghĩa là 100% của nhóm. Phần trăm làm tròn xuống nhưng giá trị dương có sàn một Application; `0` là trường hợp chặn việc tự bắt đầu sync của nhóm đó.
+`maxUpdate` accepts an integer or percentage string. Omitting it defaults to 100% of the group. Percentages round down, except positive percentages have a floor of one Application; `0` blocks automatic sync initiation for that group.
 
-| Nhóm có 7 Application | Giới hạn khai báo | Cách hiểu |
+| Group of 7 Applications | Declared Limit | Interpretation |
 |---|---|---|
-| 7 | `1` | Tối đa một Application được RollingSync cho tiến triển cùng lúc |
-| 7 | `"30%"` | Hai Application |
-| 7 | `"10%"` | Một Application nhờ sàn cho phần trăm dương |
-| 7 | `"100%"` hoặc bỏ trống | Cả bảy có thể bắt đầu cùng nhóm |
-| 7 | `0` | Cần đường sync thủ công cho các Application đang chờ |
+| 7 | `1` | At most one Application allowed by RollingSync to progress concurrently |
+| 7 | `"30%"` | Two Applications |
+| 7 | `"10%"` | One Application due to the floor for positive percentages |
+| 7 | `"100%"` or omitted | All seven can start together in the group |
+| 7 | `0` | Manual sync path required for waiting Applications |
 
-Giới hạn này đếm Application, không đếm Pod, node hay phần trăm traffic. Hai Application có thể có kích thước rất khác nhau. Nếu một Application chứa 500 Deployment, `maxUpdate: 1` vẫn có thể tác động tới số lượng workload lớn.
+This limit counts Applications, not Pods, nodes, or traffic percentages. Two Applications can differ dramatically in size. If one Application holds 500 Deployments, `maxUpdate: 1` can still affect a large number of workloads.
 
-Application không khớp bước nào sẽ không được RollingSync tự đồng bộ; người vận hành phải sync riêng. Vì vậy cần kiểm tra độ phủ nhãn trước khi triển khai và sau mỗi thay đổi generator. Tránh selector chồng lấn hoặc phụ thuộc vào một nhãn không được template tạo ra. Cơ chế chi tiết được mô tả ở [RollingSync](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/applicationset/Progressive-Syncs/#rollingsync).
+Applications matching no step will not be auto-synced by RollingSync; operators must sync them separately. Therefore, verify label coverage before rollout and after every generator change. Avoid overlapping selectors or relying on labels the template does not emit. Details are documented under [RollingSync](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/applicationset/Progressive-Syncs/#rollingsync).
 
-## 6. Gate sức khỏe không thay thế gate quyền hạn
+## 6. Health Gates Do Not Replace Authorization Gates
 
-RollingSync vô hiệu auto-sync trên các Application mà nó sinh ra, rồi chủ động tạo sync operation cho Application được chọn. Vì thế không thêm `automated` vào template với mong đợi có thêm một lớp tự đồng bộ độc lập. Các thiết lập sync khác, chẳng hạn retry, vẫn cần được xác định theo nhu cầu.
+RollingSync disables auto-sync on Applications it generates, then proactively triggers sync operations for selected Applications. Therefore, do not add `automated` to the template expecting an independent auto-sync layer. Other sync settings, such as `retry`, still need configuring as required.
 
-`maxUpdate: 0` tạo điểm chờ vận hành, không định nghĩa ai có quyền chấp thuận. Một người hoặc token có quyền sync trực tiếp Application prod vẫn có thể tạo operation ngoài thứ tự dự kiến. Muốn QA là bước phê duyệt có ý nghĩa, cần giới hạn quyền sync, kiểm soát token CI và ghi lại thao tác của người phê duyệt.
+`maxUpdate: 0` creates an operational pause point, not an authorization boundary defining who may approve. Anyone—or any token—holding direct sync permission on `prod` Applications can still trigger operations out of sequence. For QA to be a meaningful approval gate, restrict sync rights, control CI tokens, and audit approver actions.
 
-RollingSync cũng tôn trọng sync windows. Một Application Pending có thể đang chờ cửa sổ cho phép, không nhất thiết controller bị treo. Cần đọc cấu hình cửa sổ và quyền manual sync thay vì thay selector để “gỡ kẹt”.
+RollingSync also respects sync windows. A `Pending` Application may simply be waiting for an allowed window rather than indicating a hung controller. Inspect window configs and manual sync rights instead of changing selectors to "unstick" it.
 
-Trong dòng 3.3, trạng thái theo Application của ApplicationSet có thể thể hiện các giai đoạn như Waiting, Pending, Progressing và Healthy. Đây là trạng thái điều phối, cần đọc cùng `status.sync`, `status.health` và `status.operationState` của Application. Ví dụ, Progressing ở tầng điều phối không cho biết Pod đang kéo image, readiness lỗi hay operation đã thất bại.
+In the 3.3 line, ApplicationSet per-Application status can expose phases like `Waiting`, `Pending`, `Progressing`, and `Healthy`. These are orchestration states and must be read alongside the Application's `status.sync`, `status.health`, and `status.operationState`. For example, `Progressing` at the orchestration layer does not tell you whether a Pod is pulling images, failing readiness, or suffering a failed operation.
 
-Mã nguồn tại [tag v3.3.0 của ApplicationSet controller](https://github.com/argoproj/argo-cd/blob/v3.3.0/applicationset/controllers/applicationset_controller.go) kiểm tra trạng thái sync cùng health khi chuyển tiến triển sang Healthy. Không dùng riêng một dòng Healthy cũ để khẳng định revision mới đã triển khai xong.
+Source code at [ApplicationSet controller tag v3.3.0](https://github.com/argoproj/argo-cd/blob/v3.3.0/applicationset/controllers/applicationset_controller.go) inspects both sync and health status when transitioning progression to `Healthy`. Never rely solely on an old `Healthy` line to claim a new revision has finished deploying.
 
-## 7. Thiết kế health check đủ sức làm điều kiện chuyển bước
+## 7. Design Health Checks Strong Enough to Gate Steps
 
-Bài đánh giá nên trả lời: khi workload hỏng, Application có biểu hiện đủ rõ để nhóm sau dừng lại hay không? Nếu chỉ triển khai ConfigMap, Application có thể đạt Healthy rất nhanh; phép thử đó chưa chứng minh được gate chờ workload sẵn sàng.
+Your evaluation should answer: when a workload breaks, does the Application surface it clearly enough to halt later groups? Deploying only a ConfigMap lets Applications turn `Healthy` almost instantly; that test cannot prove the gate waits for workload readiness.
 
-Các nguồn tín hiệu cần kiểm tra gồm:
+Signals to verify include:
 
-- Readiness probe có kiểm tra khả năng phục vụ hay chỉ kiểm tra tiến trình còn sống.
-- Deployment có phản ánh đúng số replica cập nhật và khả dụng.
-- Custom resource có health assessment phù hợp với trạng thái của controller riêng.
-- Một resource bị loại khỏi health tổng hợp có đang che mất lỗi cần chặn rollout.
-- Smoke test có thực sự chạy cho revision mới, và lỗi test có làm operation thất bại.
+- Does the readiness probe verify actual serving capability rather than just process liveness?
+- Does the Deployment reflect accurate updated and available replica counts?
+- Do custom resources have health assessments aligned with their specific controller's status?
+- Is any resource excluded from overall health masking a failure that should block rollout?
+- Do smoke tests actually run for the new revision, and do test failures fail the operation?
 
-Khi cần kiểm thử sau triển khai, có thể thiết kế PostSync hook và lưu log/kết quả test. Hook thuộc vòng đời sync của Application; cần kiểm tra cả đường full sync và các thao tác vận hành đặc biệt. Selective sync không chạy hooks, nên không coi kết quả selective sync là bằng chứng đã chạy đủ kiểm thử. Tham khảo [Resource hooks](https://argo-cd.readthedocs.io/en/release-3.3/user-guide/resource_hooks/).
+When post-deployment verification is needed, design a PostSync hook and retain test logs/results. Hooks belong to the Application sync lifecycle; test both full syncs and special operational paths. Selective sync skips hooks, so never treat a selective sync result as proof that tests ran. See [Resource hooks](https://argo-cd.readthedocs.io/en/release-3.3/user-guide/resource_hooks/).
 
-Health tổng hợp không tự suy ra mọi quan hệ con cháu của một custom resource. Khi ứng dụng phụ thuộc vào một operator, kiểm tra cách resource đó đưa trạng thái sẵn sàng lên Application tại [Resource Health](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/health/). Tránh health script luôn trả Healthy chỉ để rollout tiếp tục; nó làm phép đánh giá mất điều kiện dừng cần thiết.
+Aggregate health does not automatically infer all descendant relationships of a custom resource. When applications depend on operators, inspect how those resources surface readiness to the Application in [Resource Health](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/health/). Avoid custom health scripts that unconditionally return `Healthy` just to keep rollouts moving; doing so strips away the stop condition.
 
-## 8. Chuẩn bị lab có thể quan sát được
+## 8. Preparing an Observable Lab
 
-Lab tạo bốn Application trong namespace quản lý `argocd` và bốn Deployment riêng trong namespace workload `progressive-lab`. Tên dev, QA, prod chỉ biểu diễn thứ tự trong một cluster dùng thử; chúng không phải môi trường production thật.
+The lab creates four Applications in management namespace `argocd` and four distinct Deployments in workload namespace `progressive-lab`. Names `dev`, `qa`, and `prod` represent progression stages within a single test cluster; they are not real production environments.
 
-| Application | Nhãn stage | Cách bắt đầu sync |
+| Application | Stage Label | How Sync Starts |
 |---|---|---|
-| `progressive-dev` | dev | RollingSync |
-| `progressive-qa` | qa | Thủ công, sau khi kiểm tra dev |
-| `progressive-prod-a` | prod | RollingSync, tối đa một prod cùng lúc |
-| `progressive-prod-b` | prod | RollingSync, tối đa một prod cùng lúc |
+| `progressive-dev` | `dev` | RollingSync |
+| `progressive-qa` | `qa` | Manual, after verifying `dev` |
+| `progressive-prod-a` | `prod` | RollingSync, max one `prod` at a time |
+| `progressive-prod-b` | `prod` | RollingSync, max one `prod` at a time |
 
-Điều kiện chuẩn bị: có cluster dùng thử, Argo CD hoạt động, feature đã bật và được kiểm chứng; repo Git được Argo CD đọc; người thực hành có quyền tạo AppProject/ApplicationSet trong namespace quản lý. Namespace workload được tạo trước để không lẫn việc cấp namespace vào phép thử.
+Prerequisites: a test cluster, working Argo CD with the feature enabled and verified, Git repo readable by Argo CD, and permissions to create AppProjects/ApplicationSets in the management namespace. Pre-create the workload namespace so namespace provisioning does not confound the test.
 
 ```bash
 kubectl config current-context
 kubectl create namespace progressive-lab
 ```
 
-Nếu namespace đã tồn tại, xác nhận nó dành cho lab này rồi bỏ qua lệnh tạo. Tạo chart trong repo riêng có cấu trúc:
+If the namespace already exists, confirm it belongs to this lab and skip creation. Create a chart in a dedicated repo with this layout:
 
 ```text
 progressive-sync-lab/
@@ -288,13 +288,13 @@ spec:
               memory: 64Mi
 ```
 
-Đây là workload thăm dò tối giản. Nếu cluster bắt buộc security context, image mirror hoặc policy khác, điều chỉnh chart để baseline chạy được trước. Với môi trường thật, khóa image bằng digest đã kiểm tra. Lab không có Service vì readiness probe gọi trực tiếp Pod; không dùng khả năng truy cập Ingress làm biến số phụ.
+This is a minimal probe workload. If your cluster enforces security contexts, image mirrors, or other policies, adjust the chart so the baseline runs first. In real environments, pin images by verified digests. The lab omits a Service because the readiness probe hits the Pod directly; do not make Ingress reachability an extra variable.
 
-Commit chart, lấy một commit SHA thực và thay `<CHART_COMMIT_SHA>` trong manifest tiếp theo. Chuỗi `https://git.example.com/platform/progressive-sync-lab.git` cũng phải thay ở cả AppProject lẫn ApplicationSet. Giữ chart ở SHA cố định giúp mỗi lần thử dùng cùng nội dung render, trong khi marker được thay qua Helm parameter để tạo thay đổi có thể quan sát.
+Commit the chart, grab an actual commit SHA, and substitute `<CHART_COMMIT_SHA>` in the manifest below. Also replace `https://git.example.com/platform/progressive-sync-lab.git` in both the AppProject and ApplicationSet. Pinning the chart at a fixed SHA keeps rendered chart templates constant across runs while Helm parameters update the marker to produce observable changes.
 
-## 9. Khai báo AppProject và ApplicationSet
+## 9. Declaring AppProject and ApplicationSet
 
-Tạo AppProject dành riêng cho repo và namespace lab. Fragment sau là một resource hoàn chỉnh sau khi đã thay URL repo:
+Create an AppProject scoped to the lab repo and namespace. The fragment below is a complete resource once you replace the repo URL:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -313,9 +313,9 @@ spec:
       kind: Deployment
 ```
 
-AppProject này không cấp quyền người dùng sync; quyền đó thuộc cấu hình RBAC riêng. Destination cũng phải tương ứng cluster đã được Argo CD quản lý. Nếu cài Argo CD bên ngoài cluster đích, thay `server` bằng địa chỉ cluster đích đã đăng ký ở cả project và template.
+This AppProject does not grant users sync rights; those belong in separate RBAC configuration. The destination must match a cluster managed by Argo CD. If Argo CD runs outside the target cluster, replace `server` with the registered target cluster address in both the project and template.
 
-Nội dung `applicationset.yaml`:
+Contents of `applicationset.yaml`:
 
 ```yaml
 apiVersion: argoproj.io/v1alpha1
@@ -394,15 +394,15 @@ spec:
             maxDuration: 30s
 ```
 
-Helm release name mặc định theo tên Application, nên bốn Deployment có tên khác nhau. Không dùng tên resource cố định cho cả bốn Application trong một namespace vì sẽ tạo tranh chấp quyền quản lý resource.
+Helm release names default to the Application name, giving four distinct Deployments. Never use a fixed resource name for all four Applications in the same namespace, as that creates resource ownership contention.
 
-Template không có `automated`. QA chờ manual sync vì `maxUpdate: 0`, không phải vì riêng Application QA được đặt manual còn dev/prod bật auto-sync. Trong lab, không khai báo `applicationsSync` nhằm tránh đưa thêm policy sửa Application vào phép thử; cần bảo đảm policy hiệu lực của controller cho phép tạo và cập nhật các Application này.
+The template omits `automated`. QA waits for manual sync because `maxUpdate: 0`, not because QA was set manual while dev/prod use auto-sync. The lab omits `applicationsSync` to avoid mixing Application-edit policies into the test; ensure effective controller policy permits creating and updating these Applications.
 
-Apply AppProject rồi ApplicationSet từ nguồn đã kiểm tra. Nếu dùng một Application cha quản lý hai resource đó, quan sát cả việc resource được apply xuống cluster; một file đã commit nhưng chưa được sync chưa thay đổi hệ thống.
+Apply the AppProject and then the ApplicationSet from your verified source. If a parent management Application deploys both resources, verify the resources actually apply to the cluster; a committed file not yet synced has not changed the system.
 
-## 10. Chạy baseline và phát hành v2
+## 10. Run the Baseline and Release v2
 
-Sau khi tạo ApplicationSet, mở hai phiên quan sát: một phiên theo dõi Application, một phiên theo dõi Deployment. Các lệnh đọc có thể chạy từ terminal với context phù hợp:
+After creating the ApplicationSet, open two watch sessions: one watching Applications and one watching Deployments. Read commands can run from terminals using the appropriate context:
 
 ```bash
 kubectl -n argocd get applications -l progressive-lab=enabled \
@@ -410,7 +410,7 @@ kubectl -n argocd get applications -l progressive-lab=enabled \
 kubectl -n progressive-lab get deployments -w
 ```
 
-Để thấy cột sync/health rõ hơn trong một ảnh chụp trạng thái:
+For clearer sync/health columns in a point-in-time snapshot:
 
 ```bash
 kubectl -n argocd get applications -l progressive-lab=enabled \
@@ -418,7 +418,7 @@ kubectl -n argocd get applications -l progressive-lab=enabled \
 kubectl -n argocd get applicationset progressive-lab -o yaml
 ```
 
-Kỳ vọng baseline: dev được sync, sau đó QA chờ thao tác thủ công. Chờ dev Synced/Healthy và kiểm tra Deployment dev. Khi đã xác nhận đúng baseline, sync QA bằng quyền được cấp:
+Expected baseline: `dev` syncs, then `qa` waits for manual action. Wait for `dev` to become `Synced`/`Healthy` and inspect the `dev` Deployment. Once baseline is confirmed, sync `qa` using authorized permissions:
 
 ```bash
 argocd app get progressive-dev
@@ -428,11 +428,11 @@ argocd app sync progressive-qa
 argocd app wait progressive-qa --sync --health --timeout 180
 ```
 
-Sau QA, prod được cho đi tiếp với giới hạn một Application. Không dựa vào tên `prod-a` để khẳng định nó chắc chắn chạy trước `prod-b`: cả hai thuộc cùng bước, manifest không định nghĩa thứ tự giữa chúng. Chờ cả bốn Synced/Healthy trước khi thử v2.
+After QA, `prod` proceeds capped at one Application at a time. Do not rely on `prod-a`'s name to claim it always runs before `prod-b`: both belong to the same step, and the manifest defines no ordering between them. Wait for all four to be `Synced`/`Healthy` before testing `v2`.
 
-Để phát hành v2, sửa `marker: v1` thành `marker: v2` cho cả bốn phần tử trong nguồn ApplicationSet, commit và triển khai thay đổi đó theo cách quản lý lab. Giữ nguyên SHA chart và các stage. Marker mới nằm trong Pod template nên tạo rollout Deployment mới.
+To release `v2`, change `marker: v1` to `marker: v2` for all four elements in the ApplicationSet source, commit, and deploy that change via your lab management process. Keep the chart SHA and stages unchanged. The new marker sits in the Pod template, triggering a new Deployment rollout.
 
-Lần này, khi dev đã lên v2, QA và prod vẫn có thể đang phục vụ v1. Dùng Deployment thực tế để kiểm tra marker, thay vì chỉ nhìn Helm parameter trong Application:
+This time, once `dev` reaches `v2`, QA and prod should still serve `v1`. Inspect the actual Deployments for the marker rather than just reading Helm parameters in the Application:
 
 ```bash
 kubectl -n progressive-lab get deployments \
@@ -440,15 +440,15 @@ kubectl -n progressive-lab get deployments \
 argocd app diff progressive-qa
 ```
 
-Một thay đổi Application CR và một thay đổi workload là hai bằng chứng khác nhau. Chỉ thấy targetRevision hoặc parameter mới trong Application chưa đủ kết luận workload đã áp dụng thay đổi đó.
+An Application CR change and a workload change are two distinct pieces of evidence. Seeing a new `targetRevision` or parameter in an Application is insufficient to conclude the workload applied it.
 
-Sau khi xác nhận dev v2 khỏe, thực hiện sync QA như baseline. Ghi thời điểm QA hoàn tất và thời điểm từng prod bắt đầu operation. Trong khoảng chờ, có thể prod đang Healthy ở v1; Healthy của revision cũ không thay thế bằng chứng Synced với desired state mới.
+Once `dev` `v2` is confirmed healthy, manually sync QA as in the baseline. Record when QA completes and when each `prod` operation begins. During the wait, `prod` may show `Healthy` on `v1`; `Healthy` on an old revision does not replace proof of being `Synced` to the new desired state.
 
-## 11. Thử lỗi để biết gate có giữ được không
+## 11. Inject a Failure to Verify the Gate Holds
 
-Từ trạng thái cả bốn đang v2 và khỏe, tạo thay đổi v3: đặt `marker: v3` cho cả bốn, riêng phần tử `progressive-dev` đổi `readyPath` thành `/missing-page`. Server lab chỉ tạo `index.html`, nên probe vào đường dẫn không có sẽ thất bại.
+Starting with all four healthy on `v2`, introduce a `v3` change: set `marker: v3` on all four, and change `readyPath` on `progressive-dev` alone to `/missing-page`. The lab server only creates `index.html`, so probing a nonexistent path will fail.
 
-Trước khi phát hành phép thử lỗi, lưu mốc trạng thái của QA và hai prod: marker, revision, operation bắt đầu gần nhất. Không sync thủ công các Application phía sau trong phép thử này.
+Before releasing the failure test, record baseline markers, revisions, and latest operation timestamps for QA and both `prod` apps. Do not manually sync downstream Applications during this test.
 
 ```bash
 kubectl -n progressive-lab describe deployment progressive-dev
@@ -459,70 +459,70 @@ kubectl -n argocd logs deployment/argocd-applicationset-controller \
   --all-containers=true --since=10m
 ```
 
-Các dấu hiệu cần phân biệt:
+Signals to distinguish:
 
-| Quan sát | Ý nghĩa cần kiểm tra |
+| Observation | Meaning to Check |
 |---|---|
-| Deployment dev đã có marker v3 nhưng Pod không Ready | Manifest đã apply, rollout chưa đạt yêu cầu |
-| Application Synced nhưng health chưa Healthy | Desired/live có thể khớp, nhưng workload chưa khỏe |
-| Deployment báo vượt progress deadline | Lỗi triển khai cần xử lý; không phải tín hiệu thành công |
-| QA/prod vẫn ở marker v2 và không có operation mới | Bằng chứng nhóm sau chưa được rollout trong phép thử |
-| QA/prod tự lên v3 dù không thao tác | Kiểm tra phiên bản, feature flag, nhãn, health và tác nhân sync khác |
+| `dev` Deployment has `v3` marker yet Pod is not Ready | Manifest applied, rollout hasn't satisfied readiness |
+| Application is `Synced` yet health is not `Healthy` | Desired/live match, but workload isn't healthy |
+| Deployment reports progress deadline exceeded | Deployment failure needing remediation; not a success signal |
+| QA/prod stay at `v2` marker with no new operations | Evidence downstream groups did not roll out during the test |
+| QA/prod advance to `v3` without action | Inspect version, feature flag, labels, health, and other sync actors |
 
-Không yêu cầu tất cả trạng thái chuyển ngay trong một lần đọc: Kubernetes, application-controller và ApplicationSet controller đối soát bất đồng bộ. Quan sát qua nhiều mốc và đọc message. `argocd app wait --timeout` chỉ giới hạn thời gian chờ của lệnh CLI; nó không cấu hình timeout RollingSync.
+Do not expect all statuses to update instantaneously in a single read: Kubernetes, `application-controller`, and the ApplicationSet controller reconcile asynchronously. Observe across multiple points and read messages. `argocd app wait --timeout` only bounds CLI wait duration; it does not configure a RollingSync timeout.
 
-Khôi phục bằng cách sửa nguồn ApplicationSet để dev trở lại `readyPath: /`, giữ marker v3, rồi triển khai sửa đó. Xác nhận dev khỏe; QA vẫn cần manual sync cho v3; prod tiếp tục sau QA. Phép thử đạt khi nhóm sau bị giữ lúc dev lỗi và chỉ đi tiếp sau khi điều kiện được khôi phục cùng gate QA được thực hiện.
+Recover by editing the ApplicationSet source to restore `dev` back to `readyPath: /`, keeping `marker: v3`, and deploying the fix. Verify `dev` turns healthy; QA still requires manual sync for `v3`; `prod` proceeds after QA. The test succeeds when downstream groups pause while `dev` fails and advance only after recovery plus the QA gate.
 
-## 12. Chẩn đoán khi rollout không giống dự kiến
+## 12. Troubleshooting When Rollouts Deviate from Expectations
 
-Bắt đầu từ ApplicationSet conditions, danh sách Application được sinh, nhãn live và operation gần nhất. Sau đó mới đi xuống Pod hoặc repo-server tùy lỗi; không tăng `maxUpdate` chỉ vì thấy hệ thống chậm.
+Start with ApplicationSet conditions, the generated Application list, live labels, and latest operations. Only then drill down to Pods or `repo-server` depending on errors; never raise `maxUpdate` just because things look slow.
 
-| Hiện tượng | Kiểm tra ưu tiên | Cách xử lý theo nguyên nhân |
+| Symptom | Priority Check | Root-Cause Action |
 |---|---|---|
-| Tất cả Application chạy cùng lúc | Feature hiệu lực, strategy live, ai tạo operation | Sửa nguồn cấu hình hoặc luồng sync đang vượt thứ tự |
-| Không có Application nào được sync | Feature, step selector, sync window, policy cập nhật Application | Phân biệt cấu hình chưa chạy với gate đang chặn hợp lệ |
-| Chỉ một số Application bị bỏ lại | Nhãn Application so với mọi step | Sửa template/generator và kiểm tra lại độ phủ |
-| QA chờ mãi | `maxUpdate: 0`, người có quyền sync, lỗi diff hoặc cửa sổ | Thực hiện đúng bước kiểm tra và sync QA |
-| Operation thành công nhưng nhóm sau chưa đi | Health resource và trạng thái target mới | Sửa readiness/custom health, không chỉ xem operation phase |
-| Application Healthy nhưng chưa có workload mới | Sync status, revision, manifest thực tế | Đối chiếu desired/live và lần sync gần nhất |
-| Pod không tạo hoặc bị từ chối | Admission policy, quota, quyền cluster, event | Sửa điều kiện workload trong lab |
-| Lỗi render Helm hoặc đọc repo | Source SHA/path, tham số, credential, repo-server | Sửa nguồn Git hoặc quyền repo trước khi thử lại |
-| Nhóm prod có nhiều operation đồng thời | Operation thủ công, CI, số group, trạng thái của bản cài | Xác định tác nhân; maxUpdate không khóa mọi đường API |
-| Thay đổi bị mất sau khi sửa live | Nguồn Git/Application cha/ApplicationSet ghi lại | Sửa đúng nơi khai báo, tránh sửa Application con như cấu hình lâu dài |
+| All Applications run simultaneously | Effective feature flag, live strategy, who triggered operations | Fix config source or sync path bypassing sequence |
+| No Applications sync at all | Feature flag, step selectors, sync windows, Application update policy | Distinguish unconfigured feature from a legitimate blocking gate |
+| Only some Applications are skipped | Application labels vs. every step | Fix template/generator and re-check coverage |
+| QA waits forever | `maxUpdate: 0`, users with sync rights, diff errors, or windows | Execute proper verification and QA sync |
+| Operation succeeds yet next group stalls | Resource health and new target state | Fix readiness/custom health instead of looking only at operation phase |
+| Application `Healthy` yet lacks new workload | Sync status, revision, actual manifests | Compare desired/live and last sync timestamp |
+| Pod fails to create or is rejected | Admission policy, quota, cluster permissions, events | Fix workload conditions in the lab |
+| Helm render or repo read error | Source SHA/path, parameters, credentials, `repo-server` | Fix Git source or repo access before retrying |
+| Multiple concurrent operations in `prod` | Manual operations, CI, group counts, installation behavior | Identify the actor; `maxUpdate` cannot lock every API path |
+| Changes vanish after live edits | Git source / parent Application / ApplicationSet overwriting | Edit the declarative source rather than treating child Apps as permanent config |
 
-Khi hỗ trợ vận hành, thu thập tên và UID ApplicationSet, phiên bản controller, strategy live, stage label, thời điểm và revision của operation, cùng event lỗi workload. Không chỉ gửi ảnh một cột màu trên UI vì thiếu chuỗi bằng chứng giữa desired state và workload.
+When escalating operationally, collect the ApplicationSet name and UID, controller version, live strategy, stage labels, operation timestamps and revisions, and workload failure events. Do not send just a screenshot of a colored UI column, as it lacks the evidence chain between desired state and workload.
 
-Nếu nhiều ApplicationSet cùng quản lý các nhóm khác nhau, một bộ có thể hoàn tất trong khi bộ khác đang chờ. RollingSync của một ApplicationSet không tạo khóa đồng thời toàn cluster. Cần tính tổng số workload được phép thay đổi qua toàn bộ các bộ quản lý.
+If multiple ApplicationSets manage different groups, one set can complete while another waits. RollingSync in one ApplicationSet creates no cluster-wide concurrency lock. Account for total concurrent workload changes across all managing sets.
 
-## 13. Rollback, nâng cấp và vòng đời xóa
+## 13. Rollback, Upgrades, and Deletion Lifecycle
 
-RollingSync không tự tạo một transaction bao trùm tất cả Application và không hứa tự rollback nhóm đã thành công khi một nhóm sau thất bại. Thiết kế phát hành cần chấp nhận giai đoạn nhiều nhóm chạy nhiều phiên bản.
+RollingSync does not create a cross-Application transaction and never automatically rolls back succeeded groups if a later group fails. Release design must tolerate periods where different groups run different versions.
 
-Một kế hoạch khôi phục có thể gồm: dừng promotion mới ở nguồn quản lý phát hành; xác định chính xác nhóm đã thay đổi; chọn revision/chart/image đã kiểm chứng; cập nhật desired state trong Git; theo dõi sync, health và dữ liệu nghiệp vụ. Nếu QA vẫn là bước `maxUpdate: 0`, luồng khôi phục qua QA cũng cần thao tác đúng gate đó.
+A recovery plan may include: halting further promotion in the release source; identifying exactly which groups changed; choosing a verified revision/chart/image; updating desired state in Git; and monitoring sync, health, and business data. If QA remains a `maxUpdate: 0` step, rolling back through QA requires clearing that gate too.
 
-Với ApplicationSet quản lý Application, rollback bằng cách sửa live Application con có thể bị nguồn cha ghi lại. Cần xác định nơi sở hữu `targetRevision`, Helm values hoặc Kustomize image. Một lần `argocd app rollback` cũng không sửa Git và không khôi phục schema database hay dữ liệu đã bị migration thay đổi. Ưu tiên kế hoạch tương thích tiến/lùi cho những thay đổi có trạng thái.
+When an ApplicationSet manages Applications, rolling back by editing live child Applications can be overwritten by the parent source. Know who owns `targetRevision`, Helm values, or Kustomize images. `argocd app rollback` also does not update Git and does not revert database schemas or migrated data. Prefer forward/backward-compatible designs for stateful changes.
 
-Không dùng tắt feature flag hoặc đổi `type: AllAtOnce` làm thao tác “pause” mặc định. Đó là thay đổi cơ chế điều phối; phần đang chờ có thể không còn được bảo vệ theo thứ tự mong muốn. Trước khi thay chiến lược, kiểm kê desired state, operation đang chạy, auto-sync template và người/token có quyền sync trực tiếp.
+Do not disable the feature flag or switch `type: AllAtOnce` as a default "pause" action. That changes the orchestration engine; waiting groups may lose their ordered protection. Before altering strategies, inventory desired state, active operations, template auto-sync, and actors/tokens with direct sync access.
 
-Khi nâng cấp Argo CD, lặp lại phép thử baseline, QA, lỗi readiness và khôi phục trên phiên bản đích. Ghi cả patch version và cấu hình hiệu lực để so sánh. Việc API còn cùng tên không bảo đảm máy trạng thái điều phối và cách ghi status không thay đổi.
+When upgrading Argo CD, repeat baseline, QA, readiness-failure, and recovery tests on the target version. Record both patch version and effective configuration for comparison. Identical API names do not guarantee identical orchestration state machines or status reporting.
 
-Tài liệu 3.3 còn có `strategy.deletionOrder`, với `AllAtOnce` và `Reverse`; `Reverse` dùng cùng RollingSync và danh sách steps để đảo thứ tự xóa. Không suy rằng mọi bản từng có Progressive Syncs đều hỗ trợ field này. Kiểm tra schema/version riêng và đánh giá finalizer, cascade deletion, policy giữ Application/workload trước khi dùng. Bài lab này không bật thứ tự xóa và không dùng xóa ApplicationSet như một phép thử rollback. Xem [Deletion Strategies](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/applicationset/Progressive-Syncs/#deletion-strategies).
+The 3.3 docs also cover `strategy.deletionOrder`, with `AllAtOnce` and `Reverse`; `Reverse` pairs with RollingSync and the `steps` list to invert deletion order. Do not assume every version that ever had Progressive Syncs supports this field. Verify schema/version independently and evaluate finalizers, cascade deletion, and Application/workload retention policies before using it. This lab does not enable deletion ordering and does not use deleting the ApplicationSet as a rollback test. See [Deletion Strategies](https://argo-cd.readthedocs.io/en/release-3.3/operator-manual/applicationset/Progressive-Syncs/#deletion-strategies).
 
-## 14. Kết luận đánh giá bằng bằng chứng vận hành
+## 14. Concluding Evaluation with Operational Evidence
 
-Quyết định áp dụng nên dựa trên kết quả của một release cụ thể trong môi trường đại diện, thay vì chỉ dựa vào trạng thái Beta hoặc một manifest hợp lệ.
+Adoption decisions should rest on results from a specific release in a representative environment rather than Beta status or a valid-looking manifest alone.
 
-| Tiêu chí | Bằng chứng nên có | Dấu hiệu cần hoàn thiện trước |
+| Criterion | Required Evidence | Sign It Needs Work First |
 |---|---|---|
-| Hỗ trợ phiên bản | Image, CRD, tài liệu cùng nhánh | Chỉ biết chart version hoặc client version |
-| Bật tính năng | Cấu hình nguồn, Pod mới và phép thử thứ tự | Chỉ nhìn ConfigMap trong Git |
-| Độ phủ stage | Mỗi Application thuộc đúng nhóm dự định | Nhãn thiếu, nhóm trống ngoài ý muốn, app bị bỏ sót |
-| Hạn chế đồng thời | Timeline operation và workload ở prod | Chỉ tính phần trăm Application trên giấy |
-| Chặn khi lỗi | Dev lỗi readiness, QA/prod giữ bản trước | Workload hỏng nhưng health vẫn Healthy |
-| Gate QA | Diff, người sync, thời điểm, kết quả | Token CI có thể sync thẳng prod mà không kiểm soát |
-| Khôi phục | Desired state được sửa ở nguồn sở hữu | Chỉ patch live rồi hy vọng không bị ghi lại |
-| Nâng cấp | Phép thử tương tự trên bản đích | Giữ nguyên giả định timeout từ bản cũ |
+| Version support | Matching image, CRD, and branch docs | Knowing only chart version or client version |
+| Feature enablement | Config source, restarted Pod, and ordering test | Looking only at a ConfigMap in Git |
+| Stage coverage | Every Application falls into its intended group | Missing labels, unexpectedly empty groups, orphaned apps |
+| Concurrency limits | Operation and workload timelines in `prod` | Calculating Application percentages only on paper |
+| Failure gating | `dev` fails readiness while QA/prod hold prior release | Broken workload still reports `Healthy` |
+| QA gate | Diff, sync actor, timestamp, outcome | CI token can sync `prod` directly without controls |
+| Recovery | Desired state corrected in owning source | Patching live hoping it won't be overwritten |
+| Upgrades | Identical tests repeated on target version | Retaining old timeout assumptions from earlier versions |
 
-Một nhóm ít Application, health check rõ và luồng sync được kiểm soát có thể thử RollingSync sớm trong phạm vi hẹp. Nếu cần phê duyệt phức tạp, phân tích chỉ số tự động, nhiều quan hệ phụ thuộc hoặc transaction dữ liệu, phải thiết kế thêm các cơ chế tương ứng và kiểm tra cách chúng phối hợp.
+A small set of Applications with sharp health checks and controlled sync paths can adopt RollingSync early in a narrow scope. If you require complex approvals, automated metric analysis, intricate dependencies, or data transactions, design matching mechanisms alongside it and verify how they interact.
 
-Kết quả thực hành cần lưu được bốn mốc: dev lên revision mới, QA còn chờ, QA hoàn tất sau manual sync, prod lần lượt đạt desired state và khỏe. Thêm một lần dev lỗi rồi khôi phục cho thấy điều kiện chuyển bước có tác dụng. Khi những bằng chứng đó lặp lại được trên phiên bản thực cài, Progressive Syncs mới trở thành một lựa chọn phân phối có thể vận hành và giải thích được.
+Lab results should preserve four milestones: `dev` moves to the new revision, QA waits, QA completes after manual sync, and `prod` reaches desired state and health sequentially. Add one `dev` failure-and-recovery pass to prove step gating works. Once that evidence repeats reliably on your installed version, Progressive Syncs becomes an operable and explainable delivery choice.

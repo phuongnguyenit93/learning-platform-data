@@ -1,68 +1,68 @@
-# Quản lý phiên bản hợp đồng API và trạng thái vòng đời
+# Managing API Contract Versions and Lifecycle States
 
-> **Học phần:** DEVOPS_BACKSTAGE  
-> **Chương:** API Catalog  
-> **Mục tiêu:** Mô hình hóa API trong Backstage Software Catalog, phân biệt phiên bản hợp đồng với định danh Catalog, quản lý thay đổi tương thích và không tương thích, liên kết API với component cung cấp/tiêu thụ, và điều phối vòng đời từ experimental đến production, deprecated và ngừng cung cấp.
+> **Module:** DEVOPS_BACKSTAGE  
+> **Chapter:** API Catalog  
+> **Objective:** Model APIs in the Backstage Software Catalog, distinguish contract versions from Catalog identifiers, manage compatible and breaking changes, link APIs with providing/consuming components, and coordinate lifecycles from experimental through production, deprecated, and sunset.
 
-## 1. API Catalog quản lý điều gì?
+## 1. What Does the API Catalog Manage?
 
-API Catalog là cách tổ chức các giao diện mà service hoặc component cung cấp cho những hệ thống khác. Một API entity trong Backstage mô tả hợp đồng có thể tiêu thụ, owner chịu trách nhiệm, System liên quan và trạng thái vòng đời. Phần hợp đồng có thể là OpenAPI, AsyncAPI, GraphQL, gRPC/Protocol Buffers hoặc một định dạng khác mà tổ chức quy ước.
+The API Catalog is how organizations structure the interfaces that services or components expose to other systems. An API entity in Backstage describes a consumable contract, its accountable owner, related System, and lifecycle state. The contract can be OpenAPI, AsyncAPI, GraphQL, gRPC/Protocol Buffers, or another convention adopted by the organization.
 
-Trong DEVOPS_BACKSTAGE, API Catalog giúp developer trả lời các câu hỏi:
+In DEVOPS_BACKSTAGE, the API Catalog helps developers answer:
 
-- API nào đang tồn tại và dùng cho mục đích gì?
-- Nhóm nào chịu trách nhiệm về hợp đồng?
-- Component nào cung cấp API?
-- Component nào đang tiêu thụ API?
-- API đang ở giai đoạn thử nghiệm, production hay deprecated?
-- Phiên bản hợp đồng nào đang được hỗ trợ?
-- Consumer cần chuyển sang phiên bản nào khi một API sắp ngừng hoạt động?
+- Which APIs exist and what purpose do they serve?
+- Which team is responsible for the contract?
+- Which Component provides the API?
+- Which Components are consuming the API?
+- Is the API in experimental, production, or deprecated stage?
+- Which contract version is currently supported?
+- Which version should consumers migrate to when an API is scheduled for retirement?
 
-Backstage Catalog lưu metadata và quan hệ để khám phá phần mềm. Nó không thay thế API gateway, schema registry, runtime telemetry hay hệ thống phát hành contract. Source of truth của hợp đồng vẫn nên nằm trong Git hoặc registry chuyên dụng; Catalog cung cấp góc nhìn thống nhất và liên kết tới nguồn đó.
+The Backstage Catalog stores metadata and relationships for software discovery. It does not replace an API gateway, schema registry, runtime telemetry, or contract publishing platform. The source of truth for contracts should still live in Git or a dedicated registry; the Catalog provides a unified view and links back to that source.
 
-## 2. Phân biệt ba loại version thường bị nhầm
+## 2. Distinguishing Three Commonly Confused Versions
 
-Một API trong Backstage có thể xuất hiện nhiều trường mang chữ version, nhưng chúng mô tả các lớp khác nhau:
+An API in Backstage can feature several fields containing the word "version," yet they describe different layers:
 
-| Trường | Ví dụ | Ý nghĩa |
+| Field | Example | Meaning |
 | --- | --- | --- |
-| Entity apiVersion | backstage.io/v1alpha1 | Phiên bản định dạng descriptor của Backstage Catalog |
-| Contract version | info.version: 2.1.0 | Phiên bản hợp đồng API được mô tả trong OpenAPI/AsyncAPI |
-| API specification version | openapi: 3.1.0 | Phiên bản chuẩn OpenAPI dùng để viết tài liệu hợp đồng |
+| Entity apiVersion | backstage.io/v1alpha1 | Descriptor format version of the Backstage Catalog |
+| Contract version | info.version: 2.1.0 | API contract version declared inside OpenAPI/AsyncAPI |
+| API specification version | openapi: 3.1.0 | Version of the OpenAPI specification standard used to author the contract |
 
-Ví dụ, apiVersion: backstage.io/v1alpha1 không có nghĩa API nghiệp vụ đang ở phiên bản 1.0. Nó cho biết Catalog phải diễn giải descriptor theo schema API entity của Backstage.
+For example, `apiVersion: backstage.io/v1alpha1` does not mean the business API is at version 1.0. It tells the Catalog to parse the descriptor using Backstage's API entity schema.
 
-Tương tự, openapi: 3.1.0 là phiên bản của chuẩn OpenAPI. Phiên bản hợp đồng Payments API được khai báo riêng trong info.version, chẳng hạn 2.1.0.
+Likewise, `openapi: 3.1.0` is the version of the OpenAPI standard. The Payments API contract version is declared separately under `info.version`, such as `2.1.0`.
 
-Định danh entity của Catalog lại là bộ ba kind, namespace và name. Ví dụ api:default/payments-api-v2. Đây là khóa nhận diện API entity trong Catalog, không phải chuỗi SemVer của tài liệu OpenAPI.
+Meanwhile, the Catalog entity identifier is the tuple of `kind`, `namespace`, and `name`—for example, `api:default/payments-api-v2`. This is the key identifying the API entity in the Catalog, not the SemVer string of the OpenAPI document.
 
-Không tạo một trường spec.version rồi kỳ vọng Catalog hiểu đó là trường version chuẩn. API entity mặc định có các trường chính spec.type, spec.lifecycle, spec.owner, spec.system (tùy chọn) và spec.definition; contract version nằm trong nội dung definition hoặc metadata mà tổ chức tự quy ước.
+Do not invent a `spec.version` field expecting the Catalog to treat it as a standard version field. By default, an API entity's core fields are `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.system` (optional), and `spec.definition`; contract versions live inside the definition content or in organization-defined metadata.
 
-## 3. Cấu trúc API entity trong Software Catalog
+## 3. API Entity Structure in the Software Catalog
 
-API entity dùng apiVersion: backstage.io/v1alpha1 và kind: API. Các trường quan trọng:
+An API entity uses `apiVersion: backstage.io/v1alpha1` and `kind: API`. Key fields:
 
-| Trường | Bắt buộc | Vai trò |
+| Field | Required | Role |
 | --- | --- | --- |
-| metadata.name | Có | Định danh entity trong namespace |
-| metadata.namespace | Không | Namespace; mặc định là default |
-| metadata.description | Không | Mô tả API |
-| metadata.tags | Không | Từ khóa để tìm kiếm và phân loại |
-| metadata.links | Không | Liên kết tới portal, changelog hoặc migration guide |
-| spec.type | Có | Định dạng hợp đồng: openapi, asyncapi, graphql, grpc... |
-| spec.lifecycle | Có | Trạng thái vòng đời API |
-| spec.owner | Có | User hoặc Group chịu trách nhiệm |
-| spec.system | Không | System mà API thuộc về |
-| spec.definition | Có | Nội dung hợp đồng tương ứng với spec.type |
+| metadata.name | Yes | Entity identifier within the namespace |
+| metadata.namespace | No | Namespace; defaults to default |
+| metadata.description | No | API description |
+| metadata.tags | No | Keywords for search and classification |
+| metadata.links | No | Links to portal, changelog, or migration guide |
+| spec.type | Yes | Contract format: openapi, asyncapi, graphql, grpc... |
+| spec.lifecycle | Yes | API lifecycle state |
+| spec.owner | Yes | Responsible User or Group |
+| spec.system | No | System to which the API belongs |
+| spec.definition | Yes | Contract content matching spec.type |
 
-Ví dụ descriptor:
+Example descriptor:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
 kind: API
 metadata:
   name: payments-api
-  description: API xử lý thanh toán và truy vấn giao dịch
+  description: API for processing payments and querying transactions
   tags:
     - payments
     - public-api
@@ -80,13 +80,13 @@ spec:
     $text: ./apis/payments/openapi.yaml
 ~~~
 
-spec.owner là nhóm chịu trách nhiệm cuối cùng và là đầu mối khi có sự cố hoặc yêu cầu thay đổi. spec.system liên kết API với System nghiệp vụ. Các reference nên dùng dạng đầy đủ như group:default/payments và system:default/commerce trong descriptor để giảm nhầm lẫn namespace.
+`spec.owner` is the ultimately accountable group and point of contact during incidents or change requests. `spec.system` links the API to a business System. Use full references such as `group:default/payments` and `system:default/commerce` in descriptors to minimize namespace confusion.
 
-spec.definition có thể chứa nội dung hợp đồng trực tiếp hoặc dùng $text để nạp nội dung từ file tương đối với descriptor. Cách tham chiếu file giúp contract được review độc lập và có thể được sử dụng bởi công cụ lint/test trong CI.
+`spec.definition` can hold contract content inline or use `$text` to load content from a file relative to the descriptor. Referencing a file keeps contracts independently reviewable and usable by CI lint/test tools.
 
-## 4. Tổ chức hợp đồng trong repository
+## 4. Organizing Contracts in a Repository
 
-Với một service có nhiều API hoặc nhiều major version, nên tổ chức file sao cho dễ review và không nhầm nguồn:
+For a service with multiple APIs or multiple major versions, organize files so they are easy to review without confusing sources:
 
 ~~~text
 payments-api/
@@ -107,36 +107,36 @@ payments-api/
         └── api-contract.yml
 ~~~
 
-Quy ước:
+Conventions:
 
-- Đặt mỗi contract gần service hoặc component sở hữu nó.
-- Dùng thư mục theo API name và major version khi nhiều major cùng tồn tại.
-- Không ghi đè contract cũ khi cần giữ lịch sử hỗ trợ; giữ release/tag hoặc file phiên bản.
-- Để catalog-info.yaml khai báo API entity và liên kết tới đúng file definition.
-- Dùng pull request để review thay đổi hợp đồng trước khi publish.
+- Place each contract near the service or component that owns it.
+- Use directories per API name and major version when multiple major versions coexist.
+- Do not overwrite old contracts when support history must be preserved; retain release tags or versioned files.
+- Use `catalog-info.yaml` to declare API entities and link to the exact definition files.
+- Use pull requests to review contract changes prior to publishing.
 
-Nếu nhiều API entity nằm trong một repository, có thể duy trì nhiều descriptor riêng hoặc nhiều entity document theo quy ước Catalog. Điều quan trọng là mỗi API entity có identity ổn định và definition trỏ đúng contract.
+If multiple API entities reside in one repository, you can maintain separate descriptors or multi-document YAML files per Catalog conventions. What matters is that each API entity maintains a stable identity and its `definition` points to the right contract.
 
-## 5. Đặt contract version trong OpenAPI
+## 5. Setting the Contract Version in OpenAPI
 
-Ví dụ OpenAPI 3.x cho Payments API v1:
+OpenAPI 3.x example for Payments API v1:
 
 ~~~yaml
 openapi: 3.1.0
 info:
   title: Payments API
   version: 1.8.2
-  description: API xử lý thanh toán
+  description: API for payment processing
 servers:
   - url: https://api.example.com/v1
 paths:
   /payments:
     get:
       operationId: listPayments
-      summary: Liệt kê giao dịch
+      summary: List transactions
       responses:
         '200':
-          description: Danh sách giao dịch
+          description: Transaction list
           content:
             application/json:
               schema:
@@ -159,20 +159,20 @@ components:
           type: string
 ~~~
 
-Ở đây:
+Here:
 
-- openapi: 3.1.0 là phiên bản chuẩn OpenAPI.
-- info.version: 1.8.2 là phiên bản contract của Payments API.
-- servers.url chỉ ra base URL thực tế mà consumer dùng.
-- paths và components mô tả operation, request, response và schema.
+- `openapi: 3.1.0` is the OpenAPI specification version.
+- `info.version: 1.8.2` is the Payments API contract version.
+- `servers.url` specifies the actual base URL used by consumers.
+- `paths` and `components` describe operations, requests, responses, and schemas.
 
-Khi phát hành thay đổi tương thích, cập nhật info.version theo quy ước SemVer của tổ chức. Không chỉ đổi info.version mà quên thay đổi schema hoặc endpoint thực tế; version phải phản ánh contract đã được review và phát hành.
+When releasing compatible changes, update `info.version` according to your organization's SemVer conventions. Do not bump `info.version` while forgetting to update the actual schemas or endpoints; the version must reflect the reviewed and released contract.
 
-Nếu API hỗ trợ nhiều deployment environment, có thể khai báo server variables hoặc tài liệu riêng cho môi trường. Không dùng URL Backstage làm base URL API; servers phải trỏ tới API runtime thực tế.
+If the API supports multiple deployment environments, declare server variables or separate environment documentation. Never use the Backstage URL as the API base URL; `servers` must point to the real API runtime.
 
-## 6. Tham chiếu contract từ API entity bằng $text
+## 6. Referencing a Contract from an API Entity with $text
 
-API entity có thể tham chiếu file OpenAPI thay vì nhúng toàn bộ nội dung trong descriptor:
+An API entity can reference an OpenAPI file instead of embedding the full contents in the descriptor:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -180,7 +180,7 @@ kind: API
 metadata:
   name: payments-api-v1
   title: Payments API v1
-  description: Hợp đồng REST cho major version 1
+  description: REST contract for major version 1
 spec:
   type: openapi
   lifecycle: production
@@ -190,55 +190,55 @@ spec:
     $text: ./apis/payments/v1/openapi.yaml
 ~~~
 
-Catalog thay $text bằng nội dung file được tham chiếu và lưu nó trong spec.definition. Đường dẫn tương đối được phân giải từ thư mục chứa descriptor catalog-info.yaml.
+The Catalog substitutes `$text` with the contents of the referenced file and stores it in `spec.definition`. Relative paths are resolved from the directory containing the `catalog-info.yaml` descriptor.
 
-Nếu dùng URL ngoài các SCM integration thông thường, backend có thể cần cấu hình backend.reading.allow cho host/path tương ứng. Chỉ allow các nguồn tin cậy; không cho descriptor tham chiếu tùy ý tới host không được kiểm soát.
+If using URLs outside standard SCM integrations, the backend may require `backend.reading.allow` configured for the corresponding host/path. Only allowlist trusted sources; never let descriptors arbitrarily reference uncontrolled hosts.
 
-Với OpenAPI có nhiều $ref sang file khác, kiểm tra cơ chế bundle/resolve của pipeline và cách descriptor được xử lý. Có thể build một file contract đã bundle để Catalog và consumer tool cùng đọc được một artifact nhất quán.
+For OpenAPI specs with many `$ref` pointers to other files, inspect your pipeline's bundling/resolution mechanism and how descriptors are processed. You can build a single bundled contract artifact so both the Catalog and consumer tools read a consistent file.
 
-## 7. Quản lý SemVer và quy tắc tương thích
+## 7. Managing SemVer and Compatibility Rules
 
-SemVer có dạng MAJOR.MINOR.PATCH:
+SemVer has the form `MAJOR.MINOR.PATCH`:
 
-| Phần | Khi tăng | Ví dụ |
+| Segment | When to Increment | Example |
 | --- | --- | --- |
-| MAJOR | Có thay đổi không tương thích với consumer | 1.8.2 → 2.0.0 |
-| MINOR | Thêm chức năng tương thích ngược | 1.8.2 → 1.9.0 |
-| PATCH | Sửa lỗi hợp đồng tương thích ngược | 1.8.2 → 1.8.3 |
+| MAJOR | Breaking changes incompatible with consumers | 1.8.2 → 2.0.0 |
+| MINOR | Backward-compatible functionality additions | 1.8.2 → 1.9.0 |
+| PATCH | Backward-compatible contract bug fixes | 1.8.2 → 1.8.3 |
 
-Quy tắc cụ thể phải được tổ chức công bố cùng API governance. Một số thay đổi tưởng như tương thích vẫn có thể làm hỏng client được generate hoặc client có validation nghiêm ngặt.
+Specific rules must be published alongside your organization's API governance. Even seemingly compatible changes can break generated clients or clients enforcing strict validation.
 
-Ví dụ các thay đổi thường được xem là breaking:
+Examples of changes generally considered breaking:
 
-- Xóa hoặc đổi tên endpoint, method hay operation.
-- Xóa field response mà consumer đang sử dụng.
-- Đổi kiểu dữ liệu hoặc ý nghĩa của field.
-- Chuyển request parameter tùy chọn thành bắt buộc.
-- Thu hẹp tập giá trị enum mà consumer có thể gửi.
-- Thay đổi authentication, authorization hoặc error contract theo cách consumer hiện tại không đáp ứng được.
-- Đổi semantics của một operation dù schema không đổi.
+- Removing or renaming an endpoint, method, or operation.
+- Removing a response field that consumers rely on.
+- Changing the data type or semantics of a field.
+- Turning an optional request parameter into a required one.
+- Narrowing the set of enum values a consumer can send.
+- Changing authentication, authorization, or error contracts in ways current consumers cannot satisfy.
+- Changing the semantics of an operation even if the schema remains unchanged.
 
-Các thay đổi thường có thể tương thích:
+Changes generally considered compatible:
 
-- Thêm endpoint mới.
-- Thêm operation mới.
-- Thêm request field tùy chọn.
-- Sửa mô tả hoặc ví dụ mà không đổi semantics.
-- Sửa lỗi triển khai mà không thay đổi contract công bố.
+- Adding a new endpoint.
+- Adding a new operation.
+- Adding an optional request field.
+- Editing descriptions or examples without altering semantics.
+- Fixing implementation bugs without changing the published contract.
 
-Cần thận trọng với việc thêm response field hoặc enum value. Client có thể dùng strict schema validation, generated enum hoặc exhaustive switch; vì vậy thêm không phải lúc nào cũng an toàn cho mọi consumer. Kiểm tra chính sách tương thích và loại client mà tổ chức hỗ trợ.
+Be cautious when adding response fields or enum values. Clients may use strict schema validation, generated enums, or exhaustive switches, meaning additions are not always safe for every consumer. Check your compatibility policy and supported client types.
 
-## 8. Chọn chiến lược versioning cho API
+## 8. Choosing an API Versioning Strategy
 
-Không phải mỗi lần tăng patch/minor đều cần tạo một API entity mới trong Catalog. Backstage khuyến nghị có thể mô hình hóa major version thành các API entity riêng, nhưng không nên tạo entity cho mọi thay đổi minor hoặc patch.
+Not every patch or minor bump requires creating a new API entity in the Catalog. Backstage recommends modeling major versions as separate API entities when needed, while avoiding creating entities for every minor or patch change.
 
-| Chiến lược | Ví dụ | Khi phù hợp |
+| Strategy | Example | When Appropriate |
 | --- | --- | --- |
-| Một entity cho một API product | api:default/payments-api, definition có info.version: 1.8.2 | Chỉ một major đang được hỗ trợ hoặc Catalog chỉ cần biểu diễn phiên bản hiện hành |
-| Một entity cho mỗi major | payments-api-v1, payments-api-v2 | Hai major cùng tồn tại và consumer cần chọn contract rõ ràng |
-| Một entity cho từng patch | payments-api-v1-8-2 | Thường quá chi tiết, không phù hợp để mô hình hóa graph Catalog |
+| One entity per API product | `api:default/payments-api`, definition has `info.version: 1.8.2` | Only one major version is supported or the Catalog only needs to represent the current version |
+| One entity per major version | `payments-api-v1`, `payments-api-v2` | Two major versions coexist and consumers need to select a contract explicitly |
+| One entity per patch | `payments-api-v1-8-2` | Usually too granular and unsuitable for modeling the Catalog graph |
 
-Ví dụ hai major version được hỗ trợ song song:
+Example of two major versions supported in parallel:
 
 ~~~text
 API entities
@@ -250,38 +250,38 @@ API entities
     └── lifecycle: production
 ~~~
 
-Mỗi major version có contract riêng, consumer relation riêng và kế hoạch deprecation riêng. Các release minor/patch tiếp tục được ghi trong info.version, Git tag, release note hoặc API registry.
+Each major version has its own contract, consumer relations, and deprecation plan. Minor/patch releases continue to be tracked via `info.version`, Git tags, release notes, or an API registry.
 
-## 9. Phân biệt lifecycle của Catalog và version của contract
+## 9. Distinguishing Catalog Lifecycle from Contract Version
 
-spec.lifecycle mô tả trạng thái vòng đời của API entity. Nó không thay thế contract version:
+`spec.lifecycle` describes the lifecycle state of the API entity. It does not replace the contract version:
 
-| Lifecycle | Ý nghĩa |
+| Lifecycle | Meaning |
 | --- | --- |
-| experimental | API đang thử nghiệm, chưa có cam kết ổn định đầy đủ |
-| production | API được duy trì và hỗ trợ như một giao diện chính thức |
-| deprecated | API ở cuối vòng đời và có thể bị ngừng cung cấp sau này |
+| experimental | API under experimentation without full stability commitments |
+| production | API maintained and supported as an official interface |
+| deprecated | API at the end of its lifecycle and subject to future sunsetting |
 
-Catalog chấp nhận giá trị lifecycle khác theo taxonomy của tổ chức, nhưng ba giá trị trên là các giá trị thông dụng. Hãy định nghĩa ý nghĩa, tiêu chí chuyển trạng thái và trách nhiệm của owner rõ ràng.
+The Catalog accepts other lifecycle values defined by your organization's taxonomy, though the three above are the most common. Clearly define the meaning, transition criteria, and owner responsibilities for each state.
 
-Ví dụ một API vẫn có contract version 1.8.2 nhưng lifecycle đã là deprecated. Contract version cho biết schema đang được công bố; lifecycle cho biết trạng thái hỗ trợ của API entity đó.
+For instance, an API may still carry contract version `1.8.2` while its lifecycle is already `deprecated`. The contract version indicates which schema is published; the lifecycle indicates the support status of that API entity.
 
-Backstage không tự chuyển API sang deprecated khi contract đạt một số tuổi nhất định. Catalog cũng không tự chặn request runtime khi lifecycle đổi. Owner và quy trình CI/release phải quản lý transition; API gateway hoặc runtime platform thực thi chính sách ngừng cung cấp.
+Backstage does not automatically transition an API to `deprecated` once a contract reaches a certain age, nor does the Catalog block runtime requests when lifecycle changes. Owners and CI/release workflows must manage transitions; the API gateway or runtime platform enforces sunset policies.
 
-## 10. Thiết kế quy trình deprecation và sunset
+## 10. Designing a Deprecation and Sunset Process
 
-Deprecation cần thời gian chuyển đổi cho consumer. Một quy trình thực tế có thể gồm:
+Deprecation requires a transition period for consumers. A practical workflow includes:
 
-1. **Thông báo:** công bố API/operation sẽ deprecated và lý do.
-2. **Chỉ định thay thế:** xác định major version hoặc endpoint mới.
-3. **Công bố thời hạn:** nêu ngày dự kiến ngừng hỗ trợ (sunset date).
-4. **Hướng dẫn migration:** cung cấp bảng mapping request/response và ví dụ code.
-5. **Theo dõi consumer:** xác định component nào còn dùng phiên bản cũ.
-6. **Hỗ trợ chuyển đổi:** phối hợp với owner các consumer và cung cấp môi trường thử nghiệm.
-7. **Ngừng cung cấp:** chỉ thực hiện sau khi policy, thông báo và điều kiện hỗ trợ được đáp ứng.
-8. **Dọn Catalog:** cập nhật hoặc gỡ API entity khỏi nguồn quản lý sau khi API thực sự ngừng và không còn cần hiển thị.
+1. **Announcement:** publish notice that the API/operation will be deprecated and why.
+2. **Replacement designation:** identify the new major version or endpoint.
+3. **Timeline publication:** state the expected sunset date.
+4. **Migration guide:** provide request/response mapping tables and code examples.
+5. **Consumer tracking:** identify which components still rely on the old version.
+6. **Migration support:** coordinate with consumer owners and provide a test environment.
+7. **Decommissioning:** execute only after policy, notice, and support conditions are met.
+8. **Catalog cleanup:** update or remove the API entity from its management source once the API is truly shut down and no longer needs visibility.
 
-Có thể dùng annotation theo quy ước nội bộ để công bố ngày và API thay thế:
+You can use internal-convention annotations to publish dates and replacement APIs:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -304,16 +304,16 @@ spec:
     $text: ./apis/payments/v1/openapi.yaml
 ~~~
 
-Các annotation platform.example.com/sunset-date và platform.example.com/replaced-by là ví dụ metadata do tổ chức tự định nghĩa, không phải annotation chuẩn được Backstage tự hiểu. Có thể dùng chúng để hiển thị qua custom plugin, query hoặc báo cáo governance.
+Annotations like `platform.example.com/sunset-date` and `platform.example.com/replaced-by` are examples of organization-defined metadata, not standard annotations natively understood by Backstage. They can be surfaced via custom plugins, queries, or governance reports.
 
-### 10.1. Deprecation ở cấp API và cấp operation
+### 10.1. API-Level vs. Operation-Level Deprecation
 
-Có hai phạm vi cần phân biệt:
+Distinguish two scopes:
 
-- spec.lifecycle: deprecated đánh dấu toàn bộ API entity trong Catalog.
-- Trường deprecated: true trong một operation của OpenAPI đánh dấu operation cụ thể đã bị deprecated trong contract.
+- `spec.lifecycle: deprecated` marks the entire API entity in the Catalog.
+- The `deprecated: true` field on an OpenAPI operation marks that specific operation as deprecated in the contract.
 
-Ví dụ:
+Example:
 
 ~~~yaml
 paths:
@@ -321,22 +321,22 @@ paths:
     get:
       operationId: listLegacyPayments
       deprecated: true
-      summary: Liệt kê giao dịch theo API cũ
+      summary: List transactions via legacy API
       responses:
         '200':
-          description: Danh sách giao dịch
+          description: Transaction list
 ~~~
 
-Một API có thể vẫn ở lifecycle production trong khi một operation riêng đã deprecated. Ngược lại, khi toàn bộ major version sắp ngừng, chuyển API entity sang lifecycle deprecated và cung cấp thông tin migration.
+An API can remain in `production` lifecycle while a single operation is deprecated. Conversely, when an entire major version is being retired, transition the API entity to `deprecated` lifecycle and provide migration details.
 
-## 11. Liên kết API với component cung cấp và consumer
+## 11. Linking APIs with Provider and Consumer Components
 
-API entity mô tả hợp đồng; Component entity mô tả phần mềm thực thi hoặc tiêu thụ hợp đồng. Backstage tạo quan hệ từ các field trên Component:
+API entities describe contracts; Component entities describe software implementing or consuming contracts. Backstage generates relations from Component fields:
 
-- spec.providesApis: API mà Component cung cấp.
-- spec.consumesApis: API mà Component sử dụng.
+- `spec.providesApis`: APIs provided by the Component.
+- `spec.consumesApis`: APIs consumed by the Component.
 
-Ví dụ Component Payments API cung cấp hai major:
+Example Component Payments API providing two major versions:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -353,7 +353,7 @@ spec:
     - api:default/payments-api-v2
 ~~~
 
-Một component consumer:
+A consumer component:
 
 ~~~yaml
 apiVersion: backstage.io/v1alpha1
@@ -369,47 +369,47 @@ spec:
     - api:default/payments-api-v2
 ~~~
 
-Catalog tạo các quan hệ providesApi/apiProvidedBy và consumesApi/apiConsumedBy. Nhờ đó, owner có thể tìm component nào cung cấp API và component nào khai báo đang tiêu thụ API đó.
+The Catalog creates `providesApi`/`apiProvidedBy` and `consumesApi`/`apiConsumedBy` relations. Consequently, owners can identify which components provide an API and which components declare they are consuming it.
 
-Không khai báo quan hệ tiêu thụ từ API entity này sang API entity khác như thể contract tự gọi contract. Quan hệ tiêu thụ thường thuộc về Component thực hiện request.
+Do not declare a consumption relation directly from one API entity to another as if a contract calls a contract. Consumption relations normally belong to the Component making requests.
 
-## 12. Dùng Catalog graph để điều phối migration
+## 12. Using the Catalog Graph to Coordinate Migrations
 
-Khi payments-api-v1 chuyển sang deprecated, owner có thể truy vấn các Component có quan hệ consumesApi tới API v1. Từ danh sách đó, tạo kế hoạch migration theo từng consumer team.
+When `payments-api-v1` transitions to `deprecated`, the owner can query Components with a `consumesApi` relation to v1. From that list, create a migration plan per consumer team.
 
-Ví dụ bảng theo dõi:
+Example tracking table:
 
-| Consumer | Owner | API đang dùng | Trạng thái migration |
+| Consumer | Owner | API Used | Migration Status |
 | --- | --- | --- | --- |
-| checkout-service | group:default/checkout | v1 | Chuyển sang v2 |
-| invoice-service | group:default/billing | v1 | Đang kiểm thử |
-| reporting-service | group:default/data | v2 | Đã chuyển |
-| mobile-bff | group:default/mobile | v1 | Cần xác nhận release |
+| checkout-service | group:default/checkout | v1 | Migrating to v2 |
+| invoice-service | group:default/billing | v1 | Testing |
+| reporting-service | group:default/data | v2 | Migrated |
+| mobile-bff | group:default/mobile | v1 | Needs release confirmation |
 
-Quan hệ Catalog chỉ phản ánh metadata được khai báo và xử lý trong Catalog. Nó không tự chứng minh rằng mọi request runtime đều được ghi nhận, cũng không bảo đảm danh sách consumer đầy đủ nếu một component chưa khai báo consumesApis.
+Catalog relations only reflect metadata declared and processed in the Catalog. They do not prove all runtime traffic is captured, nor do they guarantee the consumer list is complete if a component has omitted `consumesApis`.
 
-Để quyết định có thể sunset hay chưa, kết hợp:
+To decide whether an API is ready to sunset, combine:
 
-- Catalog graph để xác định owner và consumer được khai báo.
-- API gateway/service mesh telemetry để kiểm tra traffic thực tế.
-- Access log hoặc client identity để phát hiện consumer chưa được đăng ký.
-- Release/deployment inventory để biết phiên bản client đang chạy.
-- Xác nhận của owner consumer theo quy trình migration.
+- The Catalog graph to identify owners and declared consumers.
+- API gateway/service mesh telemetry to verify actual runtime traffic.
+- Access logs or client identities to detect unregistered consumers.
+- Release/deployment inventories to know which client versions are running.
+- Confirmation from consumer owners per migration procedures.
 
-Không ngừng API chỉ vì Catalog không còn consumer relation; hãy kiểm tra traffic và các consumer ngoài Backstage.
+Never shut down an API solely because no consumer relations remain in the Catalog; always check live traffic and consumers outside Backstage.
 
-## 13. Quản lý version theo định dạng API
+## 13. Managing Versions by API Format
 
-Các định dạng có cách thể hiện version khác nhau:
+Different formats express versions differently:
 
-| Định dạng | Vị trí thường dùng | Lưu ý |
+| Format | Common Location | Notes |
 | --- | --- | --- |
-| OpenAPI | info.version | openapi là phiên bản chuẩn OpenAPI, không phải version contract |
-| AsyncAPI | info.version | asyncapi là phiên bản chuẩn AsyncAPI |
-| GraphQL | Schema, changelog và release/tag của schema registry | GraphQL thường tiến hóa bằng thêm field/argument và deprecate field cũ |
-| gRPC/Protobuf | Package/version namespace, ví dụ payments.v1, cùng release metadata | Tuân theo quy tắc tương thích của Protocol Buffers và gRPC |
+| OpenAPI | info.version | `openapi` is the OpenAPI specification version, not the contract version |
+| AsyncAPI | info.version | `asyncapi` is the AsyncAPI specification version |
+| GraphQL | Schema, changelog, and schema registry releases/tags | GraphQL typically evolves by adding fields/arguments and deprecating old fields |
+| gRPC/Protobuf | Package/version namespace, e.g., `payments.v1`, plus release metadata | Follow Protocol Buffers and gRPC compatibility rules |
 
-Ví dụ AsyncAPI:
+AsyncAPI example:
 
 ~~~yaml
 asyncapi: 3.0.0
@@ -438,7 +438,7 @@ components:
             type: number
 ~~~
 
-Ví dụ Protobuf có package version:
+Protobuf example with package version:
 
 ~~~protobuf
 syntax = "proto3";
@@ -459,91 +459,91 @@ message GetPaymentResponse {
 }
 ~~~
 
-Không áp dụng máy móc info.version cho mọi định dạng. Hãy xác định trường version chính thức của format, quy tắc release và cách Catalog entity đại diện cho major version.
+Do not mechanically apply `info.version` across every format. Identify each format's official versioning mechanism, release rules, and how Catalog entities represent major versions.
 
-## 14. Quy trình CI kiểm tra thay đổi hợp đồng API
+## 14. CI Workflow for Checking API Contract Changes
 
-CI cần kiểm tra contract trước khi cập nhật API entity hoặc phát hành service. Một pipeline có thể gồm:
+CI must inspect contracts before updating API entities or releasing services. A pipeline can include:
 
 ~~~mermaid
 flowchart TD
-  PR["Pull request thay đổi contract"]
-  Lint["Lint và validate schema"]
-  Diff["So sánh với contract đã phát hành"]
-  Compat{"Có breaking change?"}
-  Bump["Kiểm tra version bump"]
+  PR["Pull request changing contract"]
+  Lint["Lint and validate schema"]
+  Diff["Compare against released contract"]
+  Compat{"Breaking change?"}
+  Bump["Check version bump"]
   Review["Owner/API review"]
   Test["Contract & integration tests"]
   Publish["Publish contract/release"]
-  Catalog["Cập nhật API entity và quan hệ"]
-  Fail["Fail pipeline / yêu cầu major version"]
+  Catalog["Update API entity and relations"]
+  Fail["Fail pipeline / require major version"]
 
   PR --> Lint --> Diff --> Compat
-  Compat -->|Có| Fail
-  Compat -->|Không| Bump --> Review --> Test --> Publish --> Catalog
+  Compat -->|Yes| Fail
+  Compat -->|No| Bump --> Review --> Test --> Publish --> Catalog
 ~~~
 
-Các bước nên có:
+Recommended steps:
 
-1. **Parse/validate:** contract đúng chuẩn OpenAPI/AsyncAPI/GraphQL/Protobuf.
-2. **Lint:** kiểm tra naming, operationId, error schema, security và quy ước nội bộ.
-3. **Diff:** so sánh contract với bản phát hành trước.
-4. **Compatibility check:** phân loại thay đổi breaking/non-breaking theo policy.
-5. **SemVer check:** kiểm tra MAJOR/MINOR/PATCH có phù hợp kết quả diff.
-6. **Review:** API owner và đại diện consumer review các thay đổi ảnh hưởng.
-7. **Test:** chạy contract test, provider test và consumer-driven test nếu có.
-8. **Publish:** phát hành contract artifact và changelog.
-9. **Catalog update:** cập nhật API entity definition, lifecycle, version metadata và quan hệ.
+1. **Parse/validate:** verify the contract complies with OpenAPI/AsyncAPI/GraphQL/Protobuf standards.
+2. **Lint:** check naming, `operationId`, error schemas, security, and internal conventions.
+3. **Diff:** compare the contract against the previously released version.
+4. **Compatibility check:** classify breaking vs. non-breaking changes per policy.
+5. **SemVer check:** verify MAJOR/MINOR/PATCH bump aligns with the diff result.
+6. **Review:** API owner and consumer representatives review impactful changes.
+7. **Test:** run contract tests, provider tests, and consumer-driven tests if applicable.
+8. **Publish:** publish the contract artifact and changelog.
+9. **Catalog update:** update the API entity definition, lifecycle, version metadata, and relations.
 
-Một số công cụ có thể được tích hợp như Spectral để lint OpenAPI hoặc công cụ diff chuyên dụng để phát hiện breaking change. Kết quả của công cụ cần được áp dụng theo policy của tổ chức; không coi mọi thay đổi được công cụ đánh dấu là non-breaking đều an toàn với tất cả consumer.
+Tools like Spectral can be integrated for OpenAPI linting, or specialized diff tools for breaking-change detection. Tool outputs must be applied under organizational policy; do not assume every change flagged non-breaking by a tool is safe for all consumers.
 
-## 15. Quy trình phát hành major version mới
+## 15. Releasing a New Major Version
 
-Khi cần breaking change, giữ v1 và v2 song song trong giai đoạn chuyển đổi:
+When a breaking change is needed, keep v1 and v2 running in parallel during migration:
 
-1. Tạo contract v2 và kiểm tra độc lập.
-2. Tạo API entity payments-api-v2 với lifecycle experimental.
-3. Liên kết v2 với Component cung cấp bằng providesApis.
-4. Consumer thử tích hợp và chạy contract test.
-5. Khi v2 đáp ứng tiêu chí vận hành, chuyển lifecycle thành production.
-6. Đánh dấu v1 là deprecated, thêm migration guide và sunset date.
-7. Cập nhật consumesApis của từng Component khi migration hoàn tất.
-8. Theo dõi runtime traffic để xác nhận không còn consumer dùng v1.
-9. Ngừng v1 theo lịch đã công bố.
-10. Gỡ entity v1 khỏi Catalog khi source of truth không còn công bố API đó.
+1. Author the v2 contract and validate it independently.
+2. Create API entity `payments-api-v2` with lifecycle `experimental`.
+3. Link v2 to the providing Component using `providesApis`.
+4. Have consumers test integration and run contract tests.
+5. Once v2 meets operational readiness criteria, transition lifecycle to `production`.
+6. Mark v1 as `deprecated`, adding a migration guide and sunset date.
+7. Update `consumesApis` on each Component as migrations complete.
+8. Monitor runtime traffic to verify no consumers still call v1.
+9. Decommission v1 according to the announced schedule.
+10. Remove the v1 entity from the Catalog once the source of truth no longer publishes it.
 
-Không đổi metadata.name của payments-api-v1 thành payments-api-v2 khi đó là major API khác. Tạo entity mới giúp giữ lịch sử quan hệ và cho phép hai major tồn tại cùng lúc.
+Do not rename `metadata.name` from `payments-api-v1` to `payments-api-v2` when introducing a new major API. Creating a new entity preserves relation history and allows both major versions to exist simultaneously.
 
-## 16. Những lỗi thường gặp
+## 16. Common Pitfalls
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible Cause | Resolution |
 | --- | --- | --- |
-| API entity không xuất hiện | Descriptor sai kind/apiVersion hoặc thiếu field bắt buộc | Kiểm tra kind: API, spec.type, lifecycle, owner và definition |
-| API definition rỗng | $text sai đường dẫn hoặc backend không đọc được file | Kiểm tra path tương đối và SCM integration |
-| API viewer không hiển thị endpoint đúng | Thiếu servers hoặc base URL | Khai báo OpenAPI servers hoặc AsyncAPI servers |
-| Catalog hiển thị nhầm version | Nhầm openapi với info.version hoặc nhầm apiVersion descriptor | Kiểm tra đúng lớp version |
-| Hai major version ghi đè nhau | Dùng chung metadata.name | Tạo entity name riêng cho mỗi major |
-| Catalog có quá nhiều entity | Tạo entity cho từng patch/minor | Giữ patch/minor trong contract release, chỉ tách major khi cần |
-| Consumer không hiện trong API relation | Component chưa khai báo consumesApis | Cập nhật descriptor consumer |
-| Component không hiện là provider | Component thiếu providesApis | Cập nhật descriptor provider |
-| API chuyển deprecated nhưng traffic vẫn còn | Catalog lifecycle không điều khiển runtime | Dùng telemetry và quy trình sunset |
-| API bị xóa nhưng lại xuất hiện | Source descriptor/provider vẫn còn quản lý entity | Cập nhật source of truth và xử lý Location/provider |
-| Version tăng nhưng contract không đổi đúng | Không có compatibility check trong CI | Thêm diff, SemVer policy và contract tests |
-| Consumer không biết cách chuyển version | Thiếu migration guide và thông tin thay thế | Thêm link migration, owner và sunset date |
+| API entity does not appear | Wrong `kind`/`apiVersion` in descriptor or missing required fields | Check `kind: API`, `spec.type`, `lifecycle`, `owner`, and `definition` |
+| API definition is empty | Wrong `$text` path or backend cannot read file | Check relative path and SCM integration |
+| API viewer does not show right endpoint | Missing `servers` or base URL | Declare OpenAPI `servers` or AsyncAPI `servers` |
+| Catalog displays wrong version | Confused `openapi` with `info.version` or descriptor `apiVersion` | Inspect the exact version layer |
+| Two major versions overwrite each other | Shared `metadata.name` | Assign distinct entity names per major version |
+| Catalog has too many entities | Created entities for every patch/minor | Keep patch/minor inside contract releases; split entities only for major versions when needed |
+| Consumer missing from API relations | Component has not declared `consumesApis` | Update consumer descriptor |
+| Component missing as provider | Component lacks `providesApis` | Update provider descriptor |
+| API marked deprecated yet traffic persists | Catalog lifecycle does not control runtime | Use telemetry and sunset procedures |
+| Deleted API reappears | Source descriptor/provider still manages the entity | Update the source of truth and manage Location/provider |
+| Version bumped without accurate contract update | Missing compatibility checks in CI | Add diff, SemVer policy, and contract tests |
+| Consumers do not know how to migrate | Missing migration guide and replacement info | Add migration link, owner, and sunset date |
 
-## 17. Bài thực hành: quản lý Payments API v1 và v2
+## 17. Practice Lab: Managing Payments API v1 and v2
 
-### Mục tiêu
+### Objective
 
-Tạo hai API entity trong Catalog, quản lý lifecycle song song và migration của consumer.
+Create two API entities in the Catalog, manage parallel lifecycles, and coordinate consumer migration.
 
-### Bước 1 — Tạo hai contract
+### Step 1 — Create Two Contracts
 
-- apis/payments/v1/openapi.yaml có info.version: 1.8.2 và server /v1.
-- apis/payments/v2/openapi.yaml có info.version: 2.0.0 và server /v2.
-- Ghi rõ thay đổi breaking trong changelog v2.
+- `apis/payments/v1/openapi.yaml` with `info.version: 1.8.2` and server `/v1`.
+- `apis/payments/v2/openapi.yaml` with `info.version: 2.0.0` and server `/v2`.
+- Clearly document breaking changes in the v2 changelog.
 
-### Bước 2 — Tạo API entity
+### Step 2 — Create API Entities
 
 Descriptor v1:
 
@@ -577,9 +577,9 @@ spec:
     $text: ./apis/payments/v2/openapi.yaml
 ~~~
 
-### Bước 3 — Khai báo provider và consumer
+### Step 3 — Declare Provider and Consumer
 
-Component Payments Service cung cấp cả hai API:
+Component Payments Service provides both APIs:
 
 ~~~yaml
 spec:
@@ -588,7 +588,7 @@ spec:
     - api:default/payments-api-v2
 ~~~
 
-Component Checkout đang dùng v1:
+Component Checkout currently consumes v1:
 
 ~~~yaml
 spec:
@@ -596,68 +596,68 @@ spec:
     - api:default/payments-api-v1
 ~~~
 
-### Bước 4 — Chuyển lifecycle
+### Step 4 — Transition Lifecycles
 
-Sau khi v2 vượt qua contract test và production readiness review:
+After v2 passes contract tests and production readiness review:
 
-- Chuyển v2 từ experimental sang production.
-- Chuyển v1 từ production sang deprecated.
-- Thêm annotation sunset date và link migration guide cho v1.
-- Thông báo cho owner của các Component đang consume v1.
+- Transition v2 from `experimental` to `production`.
+- Transition v1 from `production` to `deprecated`.
+- Add the sunset date annotation and migration guide link to v1.
+- Notify owners of all Components consuming v1.
 
-### Bước 5 — Xác minh migration
+### Step 5 — Verify Migration
 
-- Tìm các Component có quan hệ consumesApi tới v1.
-- Xác nhận từng owner đã cập nhật descriptor.
-- Đối chiếu Catalog với API gateway traffic.
-- Chỉ ngừng v1 khi đạt điều kiện sunset của tổ chức.
-- Cập nhật source descriptor và gỡ entity cũ khỏi Catalog khi phù hợp.
+- Locate all Components with a `consumesApi` relation to v1.
+- Confirm each owner has updated their descriptor.
+- Cross-check the Catalog against API gateway traffic.
+- Only retire v1 once organizational sunset criteria are satisfied.
+- Update source descriptors and remove the legacy entity from the Catalog when appropriate.
 
-### Ma trận kiểm thử
+### Test Matrix
 
-| Trường hợp | Kết quả mong đợi |
+| Test Case | Expected Result |
 | --- | --- |
-| API descriptor có đủ field bắt buộc | Entity được Catalog xử lý |
-| info.version tăng patch | Không tạo entity Catalog mới |
-| Phát hành major v2 | Có entity API riêng nếu cần hai major cùng tồn tại |
-| Breaking change nhưng chỉ bump minor | CI từ chối theo SemVer policy |
-| Component khai báo providesApis | Catalog tạo quan hệ provider |
-| Component khai báo consumesApis | Catalog tạo quan hệ consumer |
-| V1 chuyển deprecated | Catalog thể hiện trạng thái deprecated |
-| Consumer còn traffic v1 | Chưa thực hiện sunset |
-| Tất cả consumer đã chuyển và traffic về 0 | Có thể xem xét ngừng v1 theo quy trình |
+| API descriptor has all required fields | Entity processed by Catalog |
+| `info.version` increments patch | No new Catalog entity created |
+| Major v2 released | Separate API entity created if parallel major versions are needed |
+| Breaking change with only a minor bump | CI rejects per SemVer policy |
+| Component declares `providesApis` | Catalog creates provider relation |
+| Component declares `consumesApis` | Catalog creates consumer relation |
+| v1 transitions to `deprecated` | Catalog displays `deprecated` state |
+| Consumers still send v1 traffic | Do not execute sunset yet |
+| All consumers migrated and traffic is 0 | v1 may be retired per procedure |
 
-## 18. Checklist quản lý phiên bản và lifecycle API
+## 18. API Versioning and Lifecycle Management Checklist
 
-- [ ] Mỗi API có một API entity với kind: API.
-- [ ] spec.type, spec.lifecycle, spec.owner và spec.definition được khai báo.
-- [ ] spec.system được khai báo nếu API thuộc một System.
-- [ ] Phân biệt apiVersion của descriptor, contract version và specification version.
-- [ ] Contract có version theo format và quy ước release.
-- [ ] OpenAPI có servers; AsyncAPI có servers phù hợp runtime.
-- [ ] Contract source được quản lý trong Git hoặc registry có version.
-- [ ] API entity tham chiếu đúng contract file.
-- [ ] Major version có entity riêng khi cần được khám phá và hỗ trợ song song.
-- [ ] Minor/patch không tạo entity Catalog mới nếu không có nhu cầu graph rõ ràng.
-- [ ] Component provider khai báo providesApis.
-- [ ] Component consumer khai báo consumesApis.
-- [ ] CI lint, validate, diff và kiểm tra SemVer.
-- [ ] Breaking change có API owner và consumer review.
-- [ ] Lifecycle experimental/production/deprecated có tiêu chí chuyển rõ ràng.
-- [ ] API deprecated có migration guide, replacement và sunset date.
-- [ ] Runtime telemetry được kiểm tra trước khi ngừng API.
-- [ ] Không dùng Catalog lifecycle như cơ chế chặn request runtime.
-- [ ] Source of truth được cập nhật trước khi xóa API entity.
+- [ ] Every API has an API entity with `kind: API`.
+- [ ] `spec.type`, `spec.lifecycle`, `spec.owner`, and `spec.definition` are declared.
+- [ ] `spec.system` is declared if the API belongs to a System.
+- [ ] Descriptor `apiVersion`, contract version, and specification version are clearly distinguished.
+- [ ] Contracts are versioned per format and release conventions.
+- [ ] OpenAPI includes `servers`; AsyncAPI includes runtime-appropriate `servers`.
+- [ ] Contract sources are managed in Git or a versioned registry.
+- [ ] API entities reference the right contract files.
+- [ ] Major versions have separate entities when parallel discovery and support are needed.
+- [ ] Minor/patch releases do not create new Catalog entities without a clear graph requirement.
+- [ ] Providing Components declare `providesApis`.
+- [ ] Consuming Components declare `consumesApis`.
+- [ ] CI lints, validates, diffs, and enforces SemVer.
+- [ ] Breaking changes undergo API owner and consumer reviews.
+- [ ] `experimental`/`production`/`deprecated` lifecycles have clear transition criteria.
+- [ ] Deprecated APIs include migration guides, replacements, and sunset dates.
+- [ ] Runtime telemetry is checked prior to shutting down an API.
+- [ ] Catalog lifecycle is never used as a runtime request-blocking mechanism.
+- [ ] The source of truth is updated before deleting an API entity.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): cấu trúc API entity, spec.type, spec.lifecycle, spec.owner, spec.definition và $text.
-- [Backstage — Creating the Catalog Graph](https://backstage.io/docs/features/software-catalog/creating-the-catalog-graph/): khuyến nghị mô hình major API versions và quan hệ giữa Component với API.
-- [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/): providesApi, apiProvidedBy, consumesApi, apiConsumedBy và partOf.
-- [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/): định danh entity theo kind, namespace và name.
-- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): ingestion, processing và stitching của Catalog.
-- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): định nghĩa hợp đồng HTTP API.
-- [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest): định nghĩa hợp đồng message-driven API.
-- [Semantic Versioning](https://semver.org/): quy tắc MAJOR, MINOR và PATCH.
+- [Backstage — Descriptor Format of Catalog Entities](https://backstage.io/docs/features/software-catalog/descriptor-format/): API entity structure, `spec.type`, `spec.lifecycle`, `spec.owner`, `spec.definition`, and `$text`.
+- [Backstage — Creating the Catalog Graph](https://backstage.io/docs/features/software-catalog/creating-the-catalog-graph/): recommendations for modeling major API versions and Component/API relationships.
+- [Backstage — Well-known Relations](https://backstage.io/docs/features/software-catalog/well-known-relations/): `providesApi`, `apiProvidedBy`, `consumesApi`, `apiConsumedBy`, and `partOf`.
+- [Backstage — Entity References](https://backstage.io/docs/features/software-catalog/references/): identifying entities by kind, namespace, and name.
+- [Backstage — The Life of an Entity](https://backstage.io/docs/features/software-catalog/life-of-an-entity/): Catalog ingestion, processing, and stitching.
+- [OpenAPI Specification](https://spec.openapis.org/oas/latest.html): HTTP API contract definition.
+- [AsyncAPI Specification](https://www.asyncapi.com/docs/reference/specification/latest): message-driven API contract definition.
+- [Semantic Versioning](https://semver.org/): MAJOR, MINOR, and PATCH rules.
 
-> **Lưu ý phiên bản:** API entity hiện dùng backstage.io/v1alpha1. Trường và hành vi của API viewer phụ thuộc phiên bản Backstage và plugin được cài. Hãy kiểm tra schema Catalog, contract tooling và API gateway policy của tổ chức trước khi áp dụng quy trình production.
+> **Version Note:** API entities currently use `backstage.io/v1alpha1`. Fields and API viewer behavior depend on the Backstage version and installed plugins. Verify the Catalog schema, contract tooling, and organizational API gateway policies before applying production workflows.

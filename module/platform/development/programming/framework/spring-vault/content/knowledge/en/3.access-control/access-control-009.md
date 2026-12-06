@@ -1,95 +1,95 @@
-# Quyền khám phá mount và các API nội bộ mà abstraction có thể gọi trong Spring Vault
+# Mount Discovery Permissions and Internal APIs That Abstractions May Call in Spring Vault
 
-Một service Java dùng **Spring Vault** chỉ cần đọc KV secret `orders-api/runtime`. Đội phát triển đã viết policy `read` cho secret đó, nhưng khi chạy CLI hoặc một lớp tích hợp tự nhận biết KV backend, request đầu tiên lại hướng tới `sys/internal/ui/mounts/...` thay vì `data/...`. Có môi trường trả thông tin mount bình thường, có môi trường trả `403` hoặc lỗi *preflight capability check*. Nếu không hiểu luồng này, người vận hành dễ cấp `sys/*` hoặc `sudo` cho ứng dụng để “chữa lỗi” — một thay đổi không cần thiết và có thể nguy hiểm.
+A Java service using **Spring Vault** only needs to read KV secret `orders-api/runtime`. The development team writes a `read` policy for that secret, yet when running the CLI or a KV-backend auto-detecting integration layer, the very first request targets `sys/internal/ui/mounts/...` instead of `data/...`. Some environments return mount info normally; others return `403` or a *preflight capability check* error. Without understanding this flow, operators are tempted to grant `sys/*` or `sudo` to the application to "fix the error"—an unnecessary and potentially dangerous change.
 
-Bài học thuộc chương **Phân quyền truy cập** trong module **SPRING_VAULT**. Trọng tâm là phân biệt **API nghiệp vụ** với **API khám phá mount**, **API quản trị mount** và **API phụ trợ của abstraction/client**. Chúng ta xem cách `VaultTemplate`, công cụ CLI và một số cơ chế tích hợp Spring Cloud Vault có thể xác định phiên bản KV, gắn quyền ACL theo đường dẫn thật, giới hạn quyền tra cứu token/session và kiểm thử chính xác request mà Java workload phát ra.
+This lesson belongs to the **Access Control** chapter in the **SPRING_VAULT** module. Its focus is distinguishing **business APIs** from **mount discovery APIs**, **mount administration APIs**, and **auxiliary client/abstraction APIs**. We examine how `VaultTemplate`, CLI tools, and certain Spring Cloud Vault integration mechanisms can determine the KV version, bind ACL permissions to real paths, restrict token/session lookup permissions, and accurately test the requests a Java workload emits.
 
-## 1. Mục tiêu học tập
+## 1. Learning Outcomes
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt **mount path**, **logical key**, **HTTP API path** và **ACL policy path**.
-- Nêu mục đích của `sys/internal/ui/mounts` và khác biệt với API quản trị `sys/mounts`.
-- Giải thích vì sao một request khám phá mount có thể xuất hiện **trước** GET secret và vì sao không nên mặc định cấp `read`/`sudo` trên toàn bộ `sys/*`.
-- Nhận biết những API phụ trợ mà client/session có thể gọi: `auth/token/lookup-self`, `renew-self`, `sys/capabilities-self` và các endpoint sức khỏe/metadata khi ứng dụng được cấu hình sử dụng.
-- Viết ACL cho KV v2, Transit và PKI mà không trao quyền quản trị secrets engine cho workload.
-- Dùng cấu hình rõ ràng của Spring Vault để hạn chế việc tự suy đoán backend; hiểu giới hạn khi thay đổi thư viện hoặc sử dụng Spring Cloud Vault.
-- Kiểm thử cả luồng **khám phá mount → gọi nghiệp vụ**, xác định chính xác request `403` và quan sát an toàn bằng audit/telemetry.
+- Distinguish **mount path**, **logical key**, **HTTP API path**, and **ACL policy path**.
+- State the purpose of `sys/internal/ui/mounts` and how it differs from the administrative `sys/mounts` API.
+- Explain why a mount-discovery request can appear **before** a secret GET and why you should not grant `read`/`sudo` across `sys/*` by default.
+- Recognize auxiliary APIs a client/session may call: `auth/token/lookup-self`, `renew-self`, `sys/capabilities-self`, and health/metadata endpoints when configured by the application.
+- Write ACLs for KV v2, Transit, and PKI without giving workloads secrets-engine administration permissions.
+- Use explicit Spring Vault configuration to avoid backend auto-guessing; understand limits when swapping libraries or using Spring Cloud Vault.
+- Test the full **mount discovery → business call** flow, pinpoint `403` requests accurately, and observe safely via audit/telemetry.
 
-## 2. Bốn lớp đường dẫn khi đọc một secret KV v2
+## 2. Four Path Layers When Reading a KV v2 Secret
 
-Giả sử Vault mount **KV version 2** tại `app-kv/` và key logic là `orders-api/runtime`.
+Suppose Vault mounts **KV version 2** at `app-kv/` and the logical key is `orders-api/runtime`.
 
-| Lớp | Giá trị | Ý nghĩa |
+| Layer | Value | Meaning |
 | --- | --- | --- |
-| Mount path | `app-kv/` | Điểm Vault định tuyến request đến KV secrets engine |
-| Logical key | `orders-api/runtime` | Tên secret bên trong mount, được API tiện ích KV dùng |
-| HTTP API path | `GET /v1/app-kv/data/orders-api/runtime` | Request mà KV v2 nhận khi đọc giá trị |
-| ACL policy path | `app-kv/data/orders-api/runtime` | Rule cấp `read`, **không có `/v1/`** |
+| Mount path | `app-kv/` | Where Vault routes requests to the KV secrets engine |
+| Logical key | `orders-api/runtime` | Secret name inside the mount, used by KV utility APIs |
+| HTTP API path | `GET /v1/app-kv/data/orders-api/runtime` | Request KV v2 receives when reading a value |
+| ACL policy path | `app-kv/data/orders-api/runtime` | Rule granting `read`, **without `/v1/`** |
 
 ```hcl
-# Policy của orders-api khi chỉ cần đọc đúng một key KV v2.
+# Policy for orders-api when it only needs to read one KV v2 key.
 path "app-kv/data/orders-api/runtime" {
   capabilities = ["read"]
 }
 ```
 
-Với KV v2, đọc/ghi giá trị dùng nhánh `data/`, còn tra cứu metadata và liệt kê key dùng nhánh `metadata/`. **Khám phá mount** lại là việc khác: nó trả lời câu hỏi *“Đường dẫn này thuộc engine nào, được mount ở đâu, có thông tin phiên bản nào?”*, chứ không trực tiếp trả password hay cấu hình trong secret.
+For KV v2, reading/writing values uses `data/`, while inspecting metadata and listing keys use `metadata/`. **Mount discovery** is something else: it answers *"Which engine owns this path, where is it mounted, and what version options does it have?"*, rather than directly returning passwords or secret configurations.
 
 ```mermaid
 flowchart TD
-    A["Ứng dụng / CLI cần đọc orders-api/runtime"] --> B{"Đã biết mount và phiên bản KV?"}
-    B -->|"Có, cấu hình rõ ràng"| D["GET /v1/app-kv/data/orders-api/runtime"]
-    B -->|"Cần tự nhận biết"| C["Có thể gọi GET /v1/sys/internal/ui/mounts/<path>"]
-    C --> E["Thông tin mount / loại engine / options khi được hiển thị"]
+    A["Application / CLI needs orders-api/runtime"] --> B{"Mount and KV version already known?"}
+    B -->|"Yes, explicitly configured"| D["GET /v1/app-kv/data/orders-api/runtime"]
+    B -->|"Needs auto-detection"| C["May call GET /v1/sys/internal/ui/mounts/<path>"]
+    C --> E["Mount info / engine type / options when visible"]
     E --> D
-    D --> F{"Token có read trên data path?"}
-    F -->|"Có"| G["KV v2 xử lý secret/version"]
-    F -->|"Không"| H["403 permission denied"]
+    D --> F{"Token has read on data path?"}
+    F -->|"Yes"| G["KV v2 processes secret/version"]
+    F -->|"No"| H["403 permission denied"]
 ```
 
-Sơ đồ chỉ mô tả **một khả năng của công cụ hoặc abstraction**. Không có quy tắc “mọi lời gọi `VaultTemplate` luôn hỏi `sys/internal/ui/mounts` trước”. Đường đi cụ thể phụ thuộc phiên bản Spring Vault/Spring Cloud Vault, cách bạn khai báo backend, luồng khởi tạo và các thư viện tích hợp thực sự chạy.
+This diagram shows **one possible behavior of a tool or abstraction**. There is no rule that "every `VaultTemplate` call always queries `sys/internal/ui/mounts` first". The actual path depends on the Spring Vault/Spring Cloud Vault version, how you declare the backend, startup sequence, and which integration libraries actually execute.
 
-## 3. Vì sao abstraction cần khám phá mount?
+## 3. Why Do Abstractions Need Mount Discovery?
 
-Một client nhận chuỗi `app-kv/orders-api/runtime` có thể phải quyết định:
+A client receiving a string like `app-kv/orders-api/runtime` may need to decide:
 
-1. Phần nào là **mount path**? Mount có thể là `app-kv/` hoặc dài hơn như `teams/orders/kv/`.
-2. Secrets engine tại đó là **KV v1, KV v2, Transit, PKI** hay loại khác?
-3. Nếu là KV v2, endpoint cần gọi có thêm `data/` hoặc `metadata/` không?
-4. Trong namespace đang dùng, token có thể nhìn thấy mount hoặc đường dẫn liên quan không?
+1. Which portion is the **mount path**? A mount could be `app-kv/` or deeper like `teams/orders/kv/`.
+2. Is the secrets engine there **KV v1, KV v2, Transit, PKI**, or another type?
+3. If it is KV v2, does the target endpoint need `data/` or `metadata/`?
+4. Within the current namespace, can the token see the mount or relevant path?
 
-Một số công cụ cung cấp thao tác tiện ích như `vault kv get` hoặc lớp cấu hình tự động muốn làm bớt công việc đó cho lập trình viên. Chúng có thể thực hiện **preflight mount lookup**, sau đó mới gọi endpoint secret.
+Some tools offering convenience operations like `vault kv get` or auto-configuration layers aim to relieve developers of that work. They may perform a **preflight mount lookup** before calling the secret endpoint.
 
-Ví dụ:
+Example:
 
 ```text
-Input ở lớp tiện ích:
+Input at utility layer:
   mount = app-kv
   key   = orders-api/runtime
 
-Khả năng phát sinh:
+Possible emitted requests:
   GET /v1/sys/internal/ui/mounts/app-kv
   GET /v1/app-kv/data/orders-api/runtime
 ```
 
-Đây là ví dụ về **mẫu request**, không phải cam kết thứ tự của mọi thư viện/phiên bản. Nếu mount và KV version đã được cung cấp rõ ràng cho API, một client có thể dựng thẳng request `/data/` mà không phải hỏi Vault để suy phiên bản.
+This illustrates a **request pattern**, not a guaranteed sequence across every library/version. When mount and KV version are explicitly supplied to the API, a client can build the `/data/` request directly without asking Vault to infer the version.
 
-### Khám phá mount không phải liệt kê secret
+### Mount Discovery Is Not Secret Listing
 
-So sánh ba request đều có vẻ “liệt kê/xem thông tin”:
+Compare three requests that all seem to "list/inspect info":
 
-| Request | Mục đích | Có trả giá trị KV secret không? |
+| Request | Purpose | Returns KV secret values? |
 | --- | --- | --- |
-| `GET sys/internal/ui/mounts/<path>` | Khám phá thông tin mount có thể truy cập | Không |
-| `LIST app-kv/metadata/orders-api` | Liệt kê **tên key** dưới một prefix KV v2 | Không |
-| `GET app-kv/data/orders-api/runtime` | Đọc **nội dung** secret KV v2 | Có, nếu policy và backend cho phép |
+| `GET sys/internal/ui/mounts/<path>` | Discover accessible mount details | No |
+| `LIST app-kv/metadata/orders-api` | List **key names** under a KV v2 prefix | No |
+| `GET app-kv/data/orders-api/runtime` | Read KV v2 secret **contents** | Yes, if policy and backend allow |
 
-Vì vậy, quyền `list` trên `app-kv/metadata/orders-api` **không phải** quyền khám phá mount. Ngược lại, nhìn thấy mount không có nghĩa token được phép liệt kê tên hoặc đọc tất cả secret trong mount đó.
+Thus, `list` on `app-kv/metadata/orders-api` **is not** mount discovery permission. Conversely, seeing a mount does not mean the token can list names or read all secrets inside that mount.
 
-## 4. `sys/internal/ui/mounts`: API hỗ trợ UI và khám phá mount
+## 4. `sys/internal/ui/mounts`: API Supporting UI and Mount Discovery
 
-HashiCorp Vault có nhóm endpoint dưới `sys/internal/ui/mounts` phục vụ việc hiển thị/khám phá thông tin mount theo ngữ cảnh token. Các request thường gặp:
+HashiCorp Vault provides endpoints under `sys/internal/ui/mounts` for displaying/discovering mount metadata within the token's context. Common requests:
 
 ```text
 GET /v1/sys/internal/ui/mounts
@@ -97,24 +97,24 @@ GET /v1/sys/internal/ui/mounts/app-kv
 GET /v1/sys/internal/ui/mounts/app-kv/data/orders-api/runtime
 ```
 
-Tùy API và phiên bản Vault, phần đường dẫn cuối có thể là **mount point** hoặc một path nằm trong mount để Vault phân giải mount tương ứng. Công cụ có thể dùng một biến thể khác phù hợp với việc suy mount. Hãy **quan sát request thực tế**, không tự suy rằng chỉ một biến thể luôn được gọi.
+Depending on the API and Vault version, the trailing path segment can be a **mount point** or a path inside a mount for Vault to resolve to its owning mount. Tools may use whichever variant suits mount inference. Always **observe actual requests** rather than assuming only one variant is ever called.
 
-Thông tin phản hồi có thể giúp client biết `type` của engine, `path` của mount và `options` (chẳng hạn `version=2` với KV). **Phản hồi được lọc/giới hạn theo khả năng nhìn thấy hoặc quyền liên quan của token**; nó không phải danh mục quản trị đầy đủ để mọi service đọc mọi mount.
+Response details can tell the client the engine `type`, mount `path`, and `options` (such as `version=2` for KV). **Responses are filtered/scoped by the token's visibility or associated permissions**; this is not a full administrative catalog letting every service read every mount.
 
-### 4.1. Quy tắc truy cập đặc biệt
+### 4.1. Special Access Rules
 
-Điểm dễ gây nhầm là các endpoint `sys/internal/ui/mounts` không đơn giản tương đương một endpoint KV mà cứ thêm rule `path "sys/internal/ui/mounts" { capabilities = ["read"] }` là giải quyết được.
+A common source of confusion is that `sys/internal/ui/mounts` endpoints do not behave like a simple KV endpoint where adding `path "sys/internal/ui/mounts" { capabilities = ["read"] }` solves everything.
 
-Tùy endpoint và phiên bản Vault, việc nhìn thấy mount ở nhóm API này liên quan tới **khả năng truy cập mount/path đích** và logic hiển thị dành cho UI, không phải chỉ riêng ACL trên tên endpoint nội bộ. Thậm chí một số trường hợp truy cập thông tin mount được xử lý khác với kiểm tra capability thông thường. Vì thế:
+Depending on the endpoint and Vault version, seeing mounts in this API group depends on **accessibility of the target mount/path** and UI-oriented visibility logic, not just ACLs on the internal endpoint name alone. In some cases, mount metadata access is handled differently from standard capability checks. Therefore:
 
-- **Đừng** mặc định mở `sys/internal/ui/mounts/*` để “chữa” lỗi preflight.
-- **Đừng** suy rằng thiếu entry trong danh sách đồng nghĩa mount không tồn tại: danh sách có thể lọc theo quyền/namespace.
-- **Đừng** coi endpoint có chữ `internal` là một giao diện quản trị công khai, ổn định vĩnh viễn cho logic nghiệp vụ tự phát triển.
-- **Đừng** dựa vào khả năng xem metadata mount như bằng chứng token đọc được `app-kv/data/orders-api/runtime`.
+- **Do not** open `sys/internal/ui/mounts/*` by default to "fix" preflight errors.
+- **Do not** assume a missing entry in the list means the mount does not exist: the list can be filtered by permissions/namespace.
+- **Do not** treat an endpoint containing `internal` as a public, permanently stable admin contract for custom business logic.
+- **Do not** rely on being able to view mount metadata as proof the token can read `app-kv/data/orders-api/runtime`.
 
-Khi preflight trả `403`, hãy kiểm tra **path đích mà client đang thử phân giải**, token thực tế, namespace, mount version và ACL nghiệp vụ trước. Nếu cần đặc quyền quản trị mount thật sự, xử lý bằng danh tính vận hành riêng; không chuyển quyền quản trị cho ứng dụng.
+When preflight returns `403`, inspect the **target path the client is trying to resolve**, the actual token, namespace, mount version, and business ACL first. If real mount-administration privileges are needed, handle them via a separate operations identity; never hand admin rights to applications.
 
-### 4.2. Ví dụ policy đọc secret đúng path
+### 4.2. Example Policy Reading a Secret at the Right Path
 
 ```hcl
 path "app-kv/data/orders-api/runtime" {
@@ -122,26 +122,26 @@ path "app-kv/data/orders-api/runtime" {
 }
 ```
 
-Nếu client muốn đọc secret này nhưng policy lại là:
+If the client wants to read this secret yet the policy says:
 
 ```hcl
-# PHẢN VÍ DỤ cho KV v2: thiếu data/.
+# ANTI-PATTERN for KV v2: missing data/.
 path "app-kv/orders-api/runtime" {
   capabilities = ["read"]
 }
 ```
 
-thì token không có quyền trên **API path KV v2 thực**. Sửa policy thành `app-kv/data/...` và kiểm tra cách client dựng đường dẫn. Đừng sửa bằng `path "sys/*"` hoặc bằng cách cho service xem mọi mounts.
+then the token lacks permission on the **actual KV v2 API path**. Fix the policy to `app-kv/data/...` and check how the client builds the path. Never fix it with `path "sys/*"` or by letting the service inspect all mounts.
 
-### 4.3. Một mount có thể bị ẩn với UI
+### 4.3. A Mount Can Be Hidden from the UI
 
-Các mount có thể có thiết lập visibility/listing và còn chịu ranh giới namespace. Kết quả của API phục vụ UI có thể phụ thuộc cách mount được cấu hình, khả năng truy cập của token và từng Vault version. Vì vậy, kiểm tra API này hữu ích để **chẩn đoán một client cụ thể**, nhưng không thay thế inventory cấu hình Vault được quản lý bởi đội vận hành.
+Mounts can carry visibility/listing settings and are also subject to namespace boundaries. Output from UI-facing APIs can vary with mount configuration, token accessibility, and Vault version. Thus, checking this API is useful for **diagnosing a specific client**, not as a replacement for the Vault configuration inventory maintained by operations.
 
-## 5. `sys/mounts`: API quản trị secrets engines, không phải cách service đọc KV
+## 5. `sys/mounts`: Secrets Engine Admin API, Not How Services Read KV
 
-Nhóm `sys/mounts` phục vụ **quản lý mount**: xem danh sách/cấu hình, enable/disable secrets engine hoặc điều chỉnh tuning theo các endpoint tương ứng. Đây là bề mặt quản trị Vault, có quyền nhạy cảm và ở một số endpoint còn áp dụng bảo vệ đặc biệt như `sudo`.
+The `sys/mounts` family manages **mounts**: listing/inspecting configs, enabling/disabling secrets engines, or tuning settings via dedicated endpoints. This is Vault's administrative surface, carrying sensitive privileges and in some endpoints special protection like `sudo`.
 
-Ví dụ các đường dẫn quản trị:
+Example administrative paths:
 
 ```text
 GET    /v1/sys/mounts
@@ -150,31 +150,31 @@ DELETE /v1/sys/mounts/<mount>
 POST   /v1/sys/mounts/<mount>/tune
 ```
 
-Không có lý do để một Spring Boot service chỉ đọc secret phải nhận quyền quản trị những endpoint này.
+There is no reason for a Spring Boot service that merely reads secrets to receive admin permissions on these endpoints.
 
-| Nhóm API | Người dùng hợp lý | Vì sao không cấp đại trà? |
+| API group | Appropriate user | Why not grant broadly? |
 | --- | --- | --- |
-| `sys/internal/ui/mounts[/<path>]` | Công cụ/UI cần nhận biết mount, theo logic kiểm soát truy cập của Vault | Không phải quyền đọc secret, cũng không phải API quản trị cần dùng như mặc định |
-| `sys/mounts[/<mount>]` | Operator/IaC quản lý secrets engine | Có thể làm thay đổi bề mặt secrets và cấu hình Vault |
-| `app-kv/data/<key>` | Workload nghiệp vụ được cấp `read`/`create`/`update`/`delete` thích hợp | Chỉ phạm vi key đã duyệt |
-| `app-kv/metadata/<prefix>` | Công cụ thật sự cần đọc metadata hoặc liệt kê tên key | Có thể tiết lộ cấu trúc key, không đồng nghĩa được đọc giá trị |
+| `sys/internal/ui/mounts[/<path>]` | Tools/UI needing mount awareness under Vault's access logic | Not secret-read permission, nor a default admin API to grant |
+| `sys/mounts[/<mount>]` | Operators/IaC managing secrets engines | Can alter the secrets surface and Vault configuration |
+| `app-kv/data/<key>` | Business workloads granted appropriate `read`/`create`/`update`/`delete` | Scoped only to approved keys |
+| `app-kv/metadata/<prefix>` | Tools genuinely needing metadata reads or key-name listing | Can reveal key structure; does not imply value read access |
 
-Một quản trị viên được phép xem inventory có thể dùng:
+An administrator authorized to inspect inventory can run:
 
 ```bash
-# Chỉ chạy bằng danh tính vận hành được cấp quyền phù hợp.
+# Run only with an operations identity granted appropriate permissions.
 vault secrets list -detailed
 ```
 
-Lệnh này giúp xác minh **mount path, loại engine và options KV version**, nhưng không nên xem là một thao tác ứng dụng runtime phải chạy. Nếu token workload không được đọc danh sách mount quản trị, đó thường là một kết quả **đúng theo nguyên tắc quyền tối thiểu**.
+This command verifies **mount path, engine type, and KV version options**, yet should never be treated as an operation runtime apps must perform. If a workload token cannot read the admin mount list, that is usually **working as intended under least privilege**.
 
-### Vì sao `sudo` không phải cách sửa?
+### Why `sudo` Is Not the Fix
 
-Một số API hệ thống được bảo vệ đặc biệt. Việc cấp `sudo` cho token ứng dụng để “đảm bảo đọc được mount” làm tăng mức đặc quyền nhưng **không giải quyết gốc rễ** của sai đường dẫn KV v2, sai mount hoặc sai namespace. Hãy xác định request thật sự gây `403`, rồi sửa cấu hình hoặc policy ở đúng lớp.
+Some system APIs carry elevated protection. Granting `sudo` to an application token to "make sure it can read mounts" raises privilege levels without **addressing the root cause** of a wrong KV v2 path, wrong mount, or wrong namespace. Identify the exact request returning `403`, then fix configuration or policy at the right layer.
 
-## 6. Spring Vault: cấu hình backend rõ ràng để tránh suy đoán
+## 6. Spring Vault: Configure the Backend Explicitly to Avoid Guessing
 
-Với API KV tiện ích, Spring Vault cho phép chỉ rõ mount và phiên bản backend. Ví dụ:
+With the KV utility API, Spring Vault lets you specify both the mount and backend version explicitly. Example:
 
 ```java
 import java.util.Map;
@@ -191,70 +191,70 @@ public class OrdersRuntimeSecrets {
     private final VaultKeyValueOperations kv;
 
     public OrdersRuntimeSecrets(VaultTemplate vaultTemplate) {
-        // Mount và KV version được xác định rõ bởi cấu hình/triển khai.
+        // Mount and KV version are explicitly defined by config/deployment.
         this.kv = vaultTemplate.opsForKeyValue(
                 "app-kv", KeyValueBackend.KV_2);
     }
 
     public Map<String, Object> readRuntime() {
-        // Key logic: không thêm mount hoặc data/.
+        // Logical key: do not prepend mount or data/.
         VaultResponse response = kv.get("orders-api/runtime");
         if (response == null || response.getData() == null) {
             throw new IllegalStateException(
-                    "Thiếu secret orders-api/runtime");
+                    "Missing secret orders-api/runtime");
         }
         return response.getData();
     }
 }
 ```
 
-Lời gọi đọc của ví dụ được ánh xạ thành:
+The read call in this example maps to:
 
 ```text
 GET /v1/app-kv/data/orders-api/runtime
 ```
 
-Với `KeyValueBackend.KV_2` được chọn tường minh, API KV trong ví dụ **đã biết** cách ghép nhánh `data/`; không cần tự khám phá phiên bản KV chỉ để quyết định có thêm nhánh đó hay không. Tuy nhiên, **đừng khẳng định toàn bộ ứng dụng chắc chắn không gọi API khám phá mount**: một starter khác, lệnh CLI chẩn đoán, actuator/custom health check hoặc cơ chế cấu hình tự động vẫn có thể thực hiện các request phụ trợ.
+With `KeyValueBackend.KV_2` chosen explicitly, the KV API in this example **already knows** to insert `data/`; it does not need to probe the KV version just to decide whether to add that segment. Still, **do not claim the entire application never calls mount-discovery APIs**: another starter, diagnostic CLI command, actuator/custom health check, or auto-configuration hook could still issue auxiliary requests.
 
-### Khi dùng `VaultTemplate.read(...)` trực tiếp
+### When Using `VaultTemplate.read(...)` Directly
 
 ```java
-// API low-level: caller truyền đúng API path, đã bao gồm data/ của KV v2.
+// Low-level API: caller passes the exact API path, already including KV v2's data/.
 VaultResponse response = vaultTemplate.read(
         "app-kv/data/orders-api/runtime");
 ```
 
-Khác với `opsForKeyValue(..., KV_2).get(...)`, lời gọi low-level không nhận một logical key rồi tự quyết định phiên bản KV cho bạn. Lập trình viên chịu trách nhiệm dựng path và xử lý cấu trúc response KV v2 phù hợp.
+Unlike `opsForKeyValue(..., KV_2).get(...)`, the low-level call does not take a logical key and infer the KV version for you. The developer is responsible for building the path and handling the KV v2 response structure.
 
-### Ba sai sót thường gặp
+### Three Common Mistakes
 
 ```java
-// ĐÚNG: mount = app-kv, key = orders-api/runtime.
+// CORRECT: mount = app-kv, key = orders-api/runtime.
 vaultTemplate.opsForKeyValue("app-kv", KeyValueBackend.KV_2)
              .get("orders-api/runtime");
 
-// SAI: lặp nhánh data/ trong key logic của KV_2.
+// WRONG: duplicating data/ inside the KV_2 logical key.
 vaultTemplate.opsForKeyValue("app-kv", KeyValueBackend.KV_2)
              .get("data/orders-api/runtime");
 
-// SAI: lặp mount trong key logic.
+// WRONG: duplicating mount inside the logical key.
 vaultTemplate.opsForKeyValue("app-kv", KeyValueBackend.KV_2)
              .get("app-kv/orders-api/runtime");
 ```
 
-Không thêm policy để hợp thức hóa đường dẫn sai do Java ghép nhầm.
+Never add policies to legitimize malformed paths constructed by Java bugs.
 
-## 7. Spring Cloud Vault và các tích hợp có thể gọi API trước khi tải secret
+## 7. Spring Cloud Vault and Integrations That May Call APIs Before Loading Secrets
 
-**Spring Vault** là thư viện truy cập Vault cho ứng dụng Java. **Spring Cloud Vault** có thêm chức năng lấy cấu hình từ Vault và đưa vào Spring Environment. Trong một hệ thống sử dụng Spring Cloud Vault, quá trình startup có thể phải:
+**Spring Vault** is the Vault access library for Java applications. **Spring Cloud Vault** adds configuration loading from Vault into the Spring Environment. In a system using Spring Cloud Vault, startup may need to:
 
-1. Khởi tạo kết nối tới Vault.
-2. Xác thực workload để có token.
-3. Xác định backend/context/profile cần tải; tùy cấu hình và phiên bản có thể cần kiểm tra metadata hoặc thông tin mount.
-4. GET một hoặc nhiều API path KV tương ứng.
-5. Gia hạn hoặc đăng nhập lại theo session lifecycle khi cần.
+1. Initialize the Vault connection.
+2. Authenticate the workload to obtain a token.
+3. Determine backends/contexts/profiles to load; depending on config and version, it may inspect metadata or mount info.
+4. GET one or more corresponding KV API paths.
+5. Renew or re-login per session lifecycle as needed.
 
-Ví dụ cấu hình minh họa, cần kiểm tra phiên bản Spring Cloud Vault đang triển khai:
+Illustrative configuration—check the Spring Cloud Vault version in use:
 
 ```yaml
 spring:
@@ -266,11 +266,11 @@ spring:
         backend-version: 2
 ```
 
-Cấu hình trên thể hiện ý định sử dụng KV v2 mount `app-kv`. Các thuộc tính context/profile, cách import configuration và quy trình phát sinh request phụ trợ có thể khác theo phiên bản Spring Cloud Vault/Spring Boot. Vì vậy, khi startup có lỗi `403`, hãy kiểm tra **toàn bộ những context và endpoint mà integration đã yêu cầu**, không chỉ một lời gọi `VaultTemplate.get()` trong code.
+This config expresses the intent to use KV v2 mount `app-kv`. Context/profile properties, config-import behavior, and auxiliary requests can differ across Spring Cloud Vault/Spring Boot versions. Therefore, when startup hits `403`, inspect **every context and endpoint the integration requested**, not just a single `VaultTemplate.get()` call in application code.
 
-### Ví dụ quyền đọc nhiều context
+### Example of Reading Multiple Contexts
 
-Giả sử ứng dụng được cấu hình đọc:
+Suppose the application is configured to read:
 
 ```text
 app-kv/data/application
@@ -278,42 +278,42 @@ app-kv/data/orders-api
 app-kv/data/orders-api/production
 ```
 
-Đây là các **path minh họa**: đường dẫn thực tế phụ thuộc cách hệ thống ghép backend, application name, profile separator và context. Policy phải bám vào các API path **thật sự phát sinh**. Nếu workload chỉ được phép đọc `app-kv/data/orders-api` mà integration lại cố đọc `app-kv/data/application`, lỗi startup có thể bắt nguồn từ **một context bổ sung** chứ không phải endpoint khám phá mount.
+These are **illustrative paths**: actual paths depend on how the system composes backend, application name, profile separator, and contexts. Policies must match the API paths **actually emitted**. If the workload is only permitted to read `app-kv/data/orders-api` while the integration also tries to read `app-kv/data/application`, the startup error may stem from **an extra context** rather than a mount-discovery endpoint.
 
-Để xử lý, xác nhận context nào cần về mặt nghiệp vụ, tắt context không cần thiết hoặc thêm quyền `read` cho đúng path đã duyệt. **Không mở `app-kv/data/*`** chỉ vì không biết client đang tìm context nào.
+To resolve it, verify which contexts are genuinely needed, disable unused contexts, or grant `read` on the exact approved paths. **Never open `app-kv/data/*`** just because you are unsure which contexts the client queries.
 
-### Những API phụ trợ khác có thể xuất hiện
+### Other Auxiliary APIs That May Appear
 
-| API path | Lý do client/tool có thể gọi | Capability/kiểm soát thường gặp |
+| API path | Why a client/tool might call it | Common capability/control |
 | --- | --- | --- |
-| `auth/kubernetes/login` hoặc `auth/approle/login` | Workload đăng nhập Vault | Kiểm tra theo auth method/role; không phải quyền đọc cấu hình auth role |
-| `auth/token/lookup-self` | Xem thông tin/TTL token hiện tại | Thường `read`, có thể do policy `default` cấp |
-| `auth/token/renew-self` | Session manager xin gia hạn token | Thường `update`, còn phụ thuộc renewable/max TTL |
-| `sys/capabilities-self` | Công cụ kiểm tra effective capabilities trên path được yêu cầu | Thường `update`; không tự cấp quyền trên path được kiểm tra |
-| `sys/internal/ui/mounts/<path>` | UI/CLI/abstraction khám phá mount khi cần | Logic khám phá/visibility đặc thù; không coi là quyền quản trị mount |
-| `sys/health` | Health check nếu ứng dụng/monitor cấu hình gọi | Kiểm soát theo endpoint/deployment; không chứng minh quyền đọc secret |
-| `sys/mounts` | Inventory hoặc quản trị secrets engines | Quyền quản trị riêng, không dành cho KV runtime |
+| `auth/kubernetes/login` or `auth/approle/login` | Workload logs into Vault | Evaluated by auth method/role; not permission to read auth role config |
+| `auth/token/lookup-self` | Inspect current token info/TTL | Typically `read`, often granted by `default` policy |
+| `auth/token/renew-self` | Session manager requests token renewal | Typically `update`, also subject to renewable/max TTL |
+| `sys/capabilities-self` | Tool checks effective capabilities on requested paths | Typically `update`; does not grant rights on the checked paths |
+| `sys/internal/ui/mounts/<path>` | UI/CLI/abstraction discovers mount when needed | Specific discovery/visibility logic; not mount-admin permission |
+| `sys/health` | Health check if configured by app/monitor | Controlled per endpoint/deployment; does not prove secret-read access |
+| `sys/mounts` | Secrets engine inventory or administration | Separate admin permission, not for KV runtime |
 
-**Bảng này là tập các khả năng, không phải danh sách endpoint mà mọi Spring Vault client luôn gọi.** Chỉ cấp những quyền phụ trợ mà stack thực tế cần và được duyệt. Nếu tắt policy `default`, một session manager hoặc công cụ chẩn đoán từng hoạt động có thể đột ngột thiếu `lookup-self`/`renew-self`/`capabilities-self`; cần đọc đúng request trước khi sửa.
+**This table shows possibilities, not a list every Spring Vault client always calls.** Grant only auxiliary permissions that your actual stack needs and approves. If the `default` policy is disabled, a session manager or diagnostic tool that previously worked may suddenly lack `lookup-self`/`renew-self`/`capabilities-self`; inspect the exact failing request before changing anything.
 
-## 8. Policy mẫu: quyền nghiệp vụ và quyền phụ trợ được tách bạch
+## 8. Sample Policy: Business Rights and Auxiliary Rights Kept Separate
 
-Giả sử `orders-api` cần đọc KV v2 và gọi Transit encrypt, session manager cần tự lookup/renew token.
+Suppose `orders-api` needs to read KV v2 and call Transit encrypt, while its session manager needs to look up and renew its own token.
 
 ```hcl
 # orders-api-runtime.hcl
 
-# Đọc đúng một secret KV v2.
+# Read exactly one KV v2 secret.
 path "app-kv/data/orders-api/runtime" {
   capabilities = ["read"]
 }
 
-# Chỉ mã hóa, không được decrypt/quản lý key.
+# Encrypt only; cannot decrypt or manage keys.
 path "crypto/encrypt/orders-pii" {
   capabilities = ["update"]
 }
 
-# Chỉ khi cơ chế session thực sự cần và không đã được cấp qua default.
+# Only if session management genuinely needs these and lacks them via default.
 path "auth/token/lookup-self" {
   capabilities = ["read"]
 }
@@ -323,7 +323,7 @@ path "auth/token/renew-self" {
 }
 ```
 
-Policy không cấp:
+This policy does not grant:
 
 ```text
 sys/mounts
@@ -336,32 +336,32 @@ crypto/keys/*
 crypto/decrypt/orders-pii
 ```
 
-Token có policy trên không tự động được quyền gọi các endpoint trong danh sách “không cấp”. Với hệ thống thực tế, phải kiểm tra **toàn bộ effective policies**, tránh một policy thứ hai vô tình mở các path rộng.
+A token with the policy above cannot call endpoints in the "not granted" list. In real systems, verify **all effective policies** so a second policy does not accidentally open broad paths.
 
-### Có nên thêm ACL `sys/internal/ui/mounts/*`?
+### Should You Add an ACL for `sys/internal/ui/mounts/*`?
 
-Không thêm theo phản xạ. Nếu công cụ khám phá mount trả `403`:
+Do not add it reflexively. If a mount-discovery tool returns `403`:
 
-1. Xác nhận token có **capability nghiệp vụ** trên chính path đang được suy mount, ví dụ `app-kv/data/orders-api/runtime`.
-2. Xác nhận mount và namespace chính xác.
-3. Kiểm tra backend có thực sự là KV v2 không, client có đang dựng một path sai không.
-4. Xác định phiên bản/tính năng client có thể tránh preflight bằng cấu hình mount/backend-version rõ ràng không.
-5. Nếu Vault có chính sách/phiên bản yêu cầu quyền đặc biệt khác cho API liên quan, để nhóm vận hành xác minh tài liệu chính thức và giới hạn scope trước khi thay đổi ACL.
+1. Confirm the token holds the **business capability** on the exact path whose mount is being resolved, e.g., `app-kv/data/orders-api/runtime`.
+2. Confirm the exact mount and namespace.
+3. Verify the backend is truly KV v2 and the client is not building a malformed path.
+4. Determine whether your client version/config can avoid preflight via explicit mount/backend-version settings.
+5. If a specific Vault version/policy requires distinct permissions for that API, have operations verify official docs and keep scope tight before altering ACLs.
 
-Mục tiêu không phải “làm mọi API nội bộ trả 200”, mà là đảm bảo **request nghiệp vụ cần thiết** hoạt động với đúng danh tính và chính sách quyền tối thiểu.
+The goal is not "make every internal API return 200", but to ensure **required business requests** succeed under the right identity and least-privilege policy.
 
-## 9. Transit, PKI và database: đường dẫn API tùy secrets engine
+## 9. Transit, PKI, and Database: API Paths Depend on the Secrets Engine
 
-Một lỗi khác là nghĩ mọi engine đều có `data/`, hoặc khi biết mount thì được phép dùng tất cả endpoint dưới mount.
+Another mistake is thinking every engine uses `data/`, or that knowing a mount grants access to every endpoint under that mount.
 
-| Engine/mount | Request nghiệp vụ | ACL capability thường cần | Endpoint quản trị cần tách riêng |
+| Engine/mount | Business request | Typical ACL capability | Admin endpoints to separate |
 | --- | --- | --- | --- |
-| KV v2 `app-kv/` | GET `app-kv/data/orders-api/runtime` | `read` | `sys/mounts/app-kv`, thay metadata/xóa version |
+| KV v2 `app-kv/` | GET `app-kv/data/orders-api/runtime` | `read` | `sys/mounts/app-kv`, metadata edits/version deletion |
 | Transit `crypto/` | POST `crypto/encrypt/orders-pii` | `update` | `crypto/keys/orders-pii` |
 | PKI `pki-int/` | POST `pki-int/issue/orders-client` | `update` | `pki-int/roles/orders-client`, CA/issuer management |
 | Database `db-prod/` | GET `db-prod/creds/orders-ro` | `read` | `db-prod/roles/orders-ro`, `db-prod/config/...` |
 
-Ví dụ các policy nghiệp vụ riêng, **không gộp nếu không cùng trách nhiệm workload**:
+Example separate business policies—**do not merge unless the same workload owns both responsibilities**:
 
 ```hcl
 path "pki-int/issue/orders-client" {
@@ -373,113 +373,113 @@ path "db-prod/creds/orders-ro" {
 }
 ```
 
-Một PKI role còn giới hạn tên miền/SAN/TTL sau khi Vault ACL cho phép gọi `issue/`. Một database role còn có logic tạo user và lease. **Khám phá được mount** hoặc **có token hợp lệ** không tự chứng minh mọi request phát hành cert/DB credential sẽ thành công.
+A PKI role still constrains domains/SANs/TTLs after Vault ACLs allow calling `issue/`. A database role still runs user-creation and lease logic. **Discovering a mount** or **holding a valid token** does not prove every certificate or DB credential request will succeed.
 
-## 10. Kiểm tra CLI: cùng mục tiêu, request phụ trợ khác nhau
+## 10. CLI Checks: Same Goal, Different Auxiliary Requests
 
-Giả sử người phát triển chạy:
+Suppose a developer runs:
 
 ```bash
-# CLI tiện ích cho KV có thể cần xác định mount và KV version.
+# KV CLI utilities may need to identify the mount and KV version.
 vault kv get -mount=app-kv orders-api/runtime
 ```
 
-Ở các phiên bản/cấu hình nhất định, CLI có thể gọi API preflight như `sys/internal/ui/mounts/<path>` để quyết định cách dựng request. Vì vậy, **lỗi CLI không tự động chứng minh lời gọi Java `VaultTemplate` sử dụng đúng cùng chuỗi request**.
+In certain versions/configs, the CLI may call a preflight API like `sys/internal/ui/mounts/<path>` to decide how to construct the request. Thus, **a CLI error does not automatically mean Java `VaultTemplate` issues the exact same request sequence**.
 
-Để kiểm tra capability tại path thật:
+To check capabilities at the actual path:
 
 ```bash
-# Chạy bằng token của workload test (không phải root).
+# Run with the test workload token (not root).
 vault token capabilities app-kv/data/orders-api/runtime
 vault token capabilities app-kv/metadata/orders-api
 vault token capabilities crypto/encrypt/orders-pii
 
-# Endpoint quản trị mount không phải quyền runtime cần có.
+# Mount-admin endpoint is not a permission runtime needs.
 vault token capabilities sys/mounts
 ```
 
-Kỳ vọng với token ứng dụng ở ví dụ: `read` trên data key, `update` trên Transit encrypt và `deny` ở metadata LIST/sys mounts nếu không có policy khác. `vault token capabilities` bản thân gọi `sys/capabilities-self`; nếu token không có quyền kiểm tra, thao tác chẩn đoán này có thể thất bại mà không chứng minh ACL đọc secret đã sai.
+Expected output for our example application token: `read` on the data key, `update` on Transit encrypt, and `deny` on metadata LIST/`sys/mounts` if no other policy grants them. `vault token capabilities` itself calls `sys/capabilities-self`; if the token lacks inspection rights, that diagnostic step can fail without proving the secret-read ACL is broken.
 
-Người vận hành có thể đọc policy và inventory bằng danh tính quản trị:
+Operators can inspect policies and inventory using an administrative identity:
 
 ```bash
-# Dành cho operator có quyền tương ứng.
+# For authorized operators only.
 vault policy read orders-api-runtime
 vault secrets list -detailed
 ```
 
-Đừng trao các quyền quản trị này cho token ứng dụng chỉ vì CLI chẩn đoán được chạy ở Pod.
+Never grant these administrative permissions to the application token just because diagnostic CLI commands are run inside a Pod.
 
-### Khi cần quan sát request thực bằng HTTP
+### When Observing Actual HTTP Requests
 
-Trong môi trường test, operator có thể đối chiếu lệnh tiện ích với các endpoint:
+In a test environment, operators can cross-reference utility commands against endpoints:
 
 ```text
 GET /v1/sys/internal/ui/mounts/app-kv
 GET /v1/app-kv/data/orders-api/runtime
 ```
 
-Cần xác minh request bằng audit/trace ở mức **không lộ token hoặc secret**. Việc gọi trực tiếp API nội bộ chỉ nhằm chẩn đoán và kiểm chứng theo Vault version đang dùng, không nên trở thành phụ thuộc nghiệp vụ lâu dài nếu không có hợp đồng hỗ trợ phù hợp.
+Verify requests via audits/traces in a way that **never leaks tokens or secrets**. Calling internal APIs directly is only for diagnostics and verification on the active Vault version; do not build long-term business dependencies on internal endpoints without an explicit support contract.
 
-## 11. Chẩn đoán `403` và lỗi preflight theo request thực
+## 11. Diagnosing `403` and Preflight Errors by Exact Request
 
-Một thông báo `permission denied` không đủ để kết luận thiếu capability `read` trên KV. Hãy xác định **request nào** trả lỗi:
+A `permission denied` message is not enough to conclude KV lacks `read`. Pinpoint **which request** returned the error:
 
-| Request lỗi | Nguyên nhân cần xét | Cách xử lý |
+| Failing request | Causes to examine | Resolution |
 | --- | --- | --- |
-| `auth/kubernetes/login` | JWT, ServiceAccount, Vault auth role, audience hoặc auth mount sai | Sửa cấu hình identity/auth; chưa bàn ACL đọc secret |
-| `sys/internal/ui/mounts/<path>` | Token không thấy path/mount đích, sai namespace, sai mount, backend detection hoặc logic preflight | Đối chiếu API path đích, mounts/options, effective policy; tránh mở `sys/*` |
-| `sys/mounts` | Token runtime không có quyền quản trị mount | Thường là đúng kỳ vọng; bỏ thao tác inventory khỏi runtime |
-| `app-kv/data/orders-api/runtime` | Thiếu `read` trên data path, sai mount hoặc token không hợp lệ | Xác minh KV v2 path và ACL |
-| `app-kv/metadata/orders-api` (LIST) | Có `read` data nhưng thiếu `list` metadata prefix | Chỉ cấp `list` nếu nghiệp vụ thật sự cần |
-| `auth/token/lookup-self` | Thiếu quyền self lookup, token hết hạn | Kiểm tra session policy/default và token |
-| `auth/token/renew-self` | Thiếu `update` hoặc token không renewable/hết giới hạn | Dùng đúng strategy renew/re-login |
-| `sys/capabilities-self` | Công cụ tự kiểm tra thiếu quyền phụ trợ | Sử dụng cách kiểm tra do admin cho phép; không suy KV GET bị lỗi |
-| `pki-int/issue/orders-client` | Thiếu `update` hoặc PKI role từ chối payload | Phân biệt ACL với rule domain/SAN/TTL |
-| `db-prod/creds/orders-ro` | Thiếu `read` hoặc database role/backend có lỗi | Phân biệt policy với khả năng phát hành credential |
+| `auth/kubernetes/login` | Wrong JWT, ServiceAccount, Vault auth role, audience, or auth mount | Fix identity/auth config; not a secret ACL issue yet |
+| `sys/internal/ui/mounts/<path>` | Token cannot see target path/mount, wrong namespace, wrong mount, backend detection, or preflight logic | Check target API path, mounts/options, effective policies; avoid opening `sys/*` |
+| `sys/mounts` | Runtime token lacks mount-admin rights | Usually expected; remove inventory calls from runtime |
+| `app-kv/data/orders-api/runtime` | Missing `read` on data path, wrong mount, or invalid token | Verify KV v2 path and ACL |
+| `app-kv/metadata/orders-api` (LIST) | Has `read` on data but lacks `list` on metadata prefix | Grant `list` only if business logic genuinely needs it |
+| `auth/token/lookup-self` | Missing self-lookup permission or expired token | Inspect session/default policy and token |
+| `auth/token/renew-self` | Missing `update` or non-renewable/maxed-out token | Use the right renew/re-login strategy |
+| `sys/capabilities-self` | Self-check tool lacks auxiliary permission | Use an admin-approved check method; do not assume KV GET is broken |
+| `pki-int/issue/orders-client` | Missing `update` or PKI role rejects payload | Separate ACL errors from domain/SAN/TTL rules |
+| `db-prod/creds/orders-ro` | Missing `read` or database role/backend failure | Separate policy issues from credential issuance |
 
-Ngoài `403`, một `404` ở endpoint khám phá có thể do path/mount không tồn tại, đang ở sai namespace hoặc khả năng hiển thị bị giới hạn. `404` khi GET KV cũng có thể do key/version không tồn tại. Đừng sử dụng **một mã lỗi** để kết luận chắc chắn rằng policy đúng hoặc sai; kết hợp API path, mã HTTP, Vault audit, backend state và client configuration.
+Besides `403`, a `404` on a discovery endpoint can stem from a non-existent path/mount, wrong namespace, or visibility restrictions. A `404` on KV GET can also mean a missing key/version. Never use **a single status code** alone to declare a policy right or wrong; combine API path, HTTP code, Vault audit, backend state, and client config.
 
-### Quy trình xử lý có thứ tự
+### Ordered Troubleshooting Workflow
 
-1. **Lấy dấu vết request:** endpoint nào thực sự trả lỗi — discovery, token self API hay KV GET?
-2. **Kiểm tra kết nối:** Vault address, cluster, namespace, auth mount và token của đúng workload.
-3. **Xác nhận mount:** `app-kv/` có thật và là KV v2 trong namespace/cluster đó không?
-4. **Xem cách abstraction dựng đường dẫn:** phiên bản SDK, backend config, context/profile và các request preflight.
-5. **Kiểm tra ACL trên path đích:** `app-kv/data/orders-api/runtime`, không phải chỉ `app-kv/orders-api/runtime`.
-6. **Kiểm tra quyền phụ trợ khi cần:** self lookup/renew/capabilities và tình trạng policy `default`.
-7. **Thử dương tính/âm tính:** token đọc đúng key thành công, không thể đọc key khác hoặc thao tác quản trị.
-8. **Chỉ sửa đúng lớp:** sai client path thì sửa code/config, sai ACL thì sửa policy, sai mount thì sửa cấu hình triển khai, sai auth thì sửa identity.
+1. **Capture the request trace:** which endpoint actually failed—discovery, token self API, or KV GET?
+2. **Check connectivity:** Vault address, cluster, namespace, auth mount, and exact workload token.
+3. **Confirm the mount:** does `app-kv/` actually exist as KV v2 in that namespace/cluster?
+4. **Inspect how the abstraction builds paths:** SDK version, backend config, context/profile, and preflight calls.
+5. **Inspect the ACL on the target path:** `app-kv/data/orders-api/runtime`, not just `app-kv/orders-api/runtime`.
+6. **Check auxiliary permissions when needed:** self lookup/renew/capabilities and status of the `default` policy.
+7. **Test positive/negative cases:** token reads the right key cleanly, fails on other keys and admin operations.
+8. **Fix only the right layer:** client path bug → code/config, ACL error → policy, wrong mount → deployment config, auth error → identity.
 
-## 12. Kiểm thử tích hợp: xác nhận cả request phụ và quyền tối thiểu
+## 12. Integration Testing: Verify Auxiliary Calls and Least Privilege
 
-Thiết lập một Vault test instance hoặc namespace tích hợp riêng với:
+Set up a dedicated Vault test instance or integration namespace with:
 
-- KV v2 mount `app-kv/`, có test key `orders-api/runtime`.
-- Một auth role Kubernetes/AppRole cấp token có policy `orders-api-runtime` hẹp.
-- Transit test mount `crypto/` với key `orders-pii` nếu cần.
-- Spring Vault client `VaultTemplate` dùng `KeyValueBackend.KV_2` tường minh.
-- Một cấu hình Spring Cloud Vault/CLI test độc lập để quan sát trường hợp có mount preflight.
-- Tài khoản vận hành test dùng cho chuẩn bị mounts, policies và fixtures, tách khỏi token runtime.
+- KV v2 mount `app-kv/`, containing test key `orders-api/runtime`.
+- A Kubernetes/AppRole auth role issuing tokens with the narrow `orders-api-runtime` policy.
+- Test Transit mount `crypto/` with key `orders-pii` if needed.
+- Spring Vault `VaultTemplate` explicitly using `KeyValueBackend.KV_2`.
+- An independent Spring Cloud Vault/CLI test config to observe cases where mount preflight occurs.
+- A test operations account for provisioning mounts, policies, and fixtures, separate from the runtime token.
 
-| Kiểm thử | Kết quả mong muốn | Điều cần quan sát |
+| Test | Expected result | What to observe |
 | --- | --- | --- |
-| Login workload hợp lệ | Thành công | Auth method/role cấp token đúng |
-| `VaultTemplate.opsForKeyValue("app-kv", KV_2).get(...)` | Đọc dữ liệu test thành công | API data path và capability `read` |
-| Tự kiểm tra/khám phá mount khi client cần | Hoạt động phù hợp với quyền và cấu hình Vault | Preflight path được gọi thực tế, không suy từ giả định |
-| Dùng token runtime truy cập `sys/mounts` | Bị ACL từ chối | Không có quyền inventory/quản trị mount |
-| Runtime LIST `app-kv/metadata/orders-api` | Bị từ chối | Không cấp `list` khi chỉ đọc key cố định |
-| Runtime GET `app-kv/data/payroll-api/runtime` | Bị từ chối | Phân vùng secret giữa workload |
-| Runtime POST `crypto/encrypt/orders-pii` | Thành công nếu cần | Chỉ capability Transit cần thiết |
-| Runtime POST `crypto/decrypt/orders-pii` | Bị từ chối nếu không có nhu cầu | Không cấp quyền decrypt thừa |
-| Tắt quyền hỗ trợ tự kiểm tra trong test | Lệnh capability có thể lỗi nhưng KV GET vẫn cần đánh giá riêng | Không nhầm API phụ trợ với quyền dữ liệu |
-| Sai mount hoặc sai `KV_1`/`KV_2` trong test có chủ đích | Không thành công, có chẩn đoán rõ | Detect lỗi cấu hình thay vì mở policy |
+| Valid workload login | Succeeds | Auth method/role issues the right token |
+| `VaultTemplate.opsForKeyValue("app-kv", KV_2).get(...)` | Reads test data successfully | Data API path and `read` capability |
+| Self-check/mount discovery when client requires it | Behaves consistently with permissions and Vault config | Actual preflight paths emitted, not assumptions |
+| Runtime token accesses `sys/mounts` | Denied by ACL | No mount inventory/admin permissions |
+| Runtime LIST `app-kv/metadata/orders-api` | Denied | No `list` granted when reading a fixed key |
+| Runtime GET `app-kv/data/payroll-api/runtime` | Denied | Secret isolation across workloads |
+| Runtime POST `crypto/encrypt/orders-pii` | Succeeds if needed | Only required Transit capability |
+| Runtime POST `crypto/decrypt/orders-pii` | Denied if unnecessary | No excess decrypt permission |
+| Disable self-check helper rights in test | Capability command may fail while KV GET still passes | Do not confuse auxiliary APIs with data permissions |
+| Intentional wrong mount or `KV_1`/`KV_2` in test | Fails with clear diagnostics | Catches config bugs instead of widening policies |
 
-Đặc biệt, test âm tính phải sử dụng **mount và key hợp lệ**; một request `404` do tài nguyên không tồn tại không thể thay cho bài test ACL từ chối. Test nên kiểm tra mã lỗi authorization cụ thể và ngữ cảnh operation, không chỉ khẳng định “có exception”.
+In particular, negative tests must target **valid mounts and keys**; a `404` from a missing resource cannot substitute for an ACL denial test. Tests should verify specific authorization error codes and operation context, not merely assert "an exception occurred".
 
-### Cách kiểm tra request phát sinh từ Java
+### How to Inspect Requests Emitted by Java
 
-Với integration test dùng Vault test container/môi trường riêng, có thể ghi nhận đường dẫn HTTP qua HTTP client instrumentation hoặc Vault audit được cấu hình bảo mật. So sánh thực tế:
+In integration tests using a Vault test container or isolated environment, capture HTTP paths via HTTP client instrumentation or securely configured Vault audits. Compare actual traffic:
 
 ```text
 Expected for explicit KV_2 read:
@@ -493,39 +493,39 @@ Possible session call:
   POST /v1/auth/token/renew-self
 ```
 
-Không viết test khẳng định mọi Spring Vault version phải luôn gọi (hoặc luôn không gọi) `sys/internal/ui/mounts`. Hãy kiểm tra **hành vi phiên bản/thành phần đã được chọn** và cập nhật kỳ vọng khi nâng cấp SDK có kiểm soát.
+Do not write tests asserting every Spring Vault version must always call (or never call) `sys/internal/ui/mounts`. Verify the **behavior of the selected version/component** and update expectations under controlled SDK upgrades.
 
-## 13. Giám sát và bảo vệ thông tin trong mount metadata
+## 13. Monitoring and Protecting Mount Metadata
 
-Dù API khám phá không trả nội dung secret, **tên mount, engine type, đường dẫn và options** vẫn có thể tiết lộ kiến trúc hệ thống. Vì vậy:
+Even though discovery APIs do not return secret contents, **mount names, engine types, paths, and options** still reveal system architecture. Therefore:
 
-1. Chỉ cung cấp quyền khám phá/kiểm kê theo đúng nhu cầu, không bật API quản trị toàn Vault cho runtime.
-2. Phân tách danh tính ứng dụng với danh tính vận hành/IaC có quyền sửa mounts, auth methods và ACL policies.
-3. Bảo vệ Vault audit logs; các request path, token accessor và thông tin workload có thể nhạy cảm ngay cả khi secret value đã được che.
-4. Không log Vault token, SecretID, ServiceAccount JWT, private key, DB password hoặc payload secret khi debug preflight.
-5. Theo dõi lỗi `403` riêng theo **loại endpoint**: auth, discovery, KV data, KV metadata, Transit, PKI và token self-service.
-6. Kiểm tra đột biến request `sys/mounts` hoặc `sys/internal/ui/mounts` từ workload không được thiết kế dùng khám phá mount.
-7. Khi nâng cấp Spring Vault/Spring Cloud Vault hoặc Vault server, chạy lại integration tests để phát hiện thay đổi request phụ, context được đọc và cách xác định KV backend.
+1. Grant discovery/inventory access strictly as needed; never enable Vault-wide admin APIs for runtime.
+2. Separate application identities from operations/IaC identities allowed to modify mounts, auth methods, and ACL policies.
+3. Protect Vault audit logs; request paths, token accessors, and workload details can still be sensitive even when secret values are redacted.
+4. Never log Vault tokens, SecretIDs, ServiceAccount JWTs, private keys, DB passwords, or secret payloads while debugging preflight calls.
+5. Track `403` errors separately by **endpoint category**: auth, discovery, KV data, KV metadata, Transit, PKI, and token self-service.
+6. Alert on sudden spikes in `sys/mounts` or `sys/internal/ui/mounts` requests from workloads not designed to perform mount discovery.
+7. When upgrading Spring Vault/Spring Cloud Vault or Vault server, re-run integration tests to catch changes in auxiliary calls, loaded contexts, and KV backend detection.
 
-Giám sát hữu ích nhất là **biết request nào phát sinh và vì sao**, thay vì chỉ báo “Vault unreachable” cho mọi lỗi. Khi thấy preflight mới xuất hiện sau nâng cấp, có thể xử lý đúng cấu hình mà không tạo một policy mở rộng kéo dài.
+The most useful monitoring tells you **which request occurred and why**, rather than reporting "Vault unreachable" for every error. When a new preflight call appears after an upgrade, you can fix the configuration accurately instead of leaving a broad policy permanently open.
 
-## 14. Bài tập vận dụng
+## 14. Practice Exercises
 
-### Bài 1 — GET KV v2 có `403` nhưng policy “đúng tên secret”
+### Exercise 1 — KV v2 GET Returns `403` Even Though Policy Has "Right Secret Name"
 
-Vault mount KV v2 tại `config-kv/`. Code gọi:
+Vault mounts KV v2 at `config-kv/`. Code calls:
 
 ```java
 vaultTemplate.opsForKeyValue("config-kv", KeyValueBackend.KV_2)
              .get("checkout-api/payment");
 ```
 
-Policy hiện có `path "config-kv/checkout-api/payment" { capabilities = ["read"] }`. Có nên cấp `sys/mounts/*` để xử lý?
+The current policy has `path "config-kv/checkout-api/payment" { capabilities = ["read"] }`. Should `sys/mounts/*` be granted to fix it?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. API KV v2 thực là `GET /v1/config-kv/data/checkout-api/payment`. Cần sửa policy thành:
+No. The actual KV v2 API is `GET /v1/config-kv/data/checkout-api/payment`. Fix the policy to:
 
 ```hcl
 path "config-kv/data/checkout-api/payment" {
@@ -533,76 +533,76 @@ path "config-kv/data/checkout-api/payment" {
 }
 ```
 
-Không cần quyền quản trị mount. Kiểm tra bằng token workload và key có thật.
+No mount-admin permissions are needed. Verify using the workload token and an existing key.
 
 </details>
 
-### Bài 2 — Lỗi ở `sys/internal/ui/mounts`
+### Exercise 2 — Error at `sys/internal/ui/mounts`
 
-CLI hoặc lớp tích hợp trả lỗi preflight khi truy vấn `sys/internal/ui/mounts/config-kv`. Điều đầu tiên nên làm là thêm `read` trên `sys/internal/ui/mounts/*`?
+The CLI or integration layer returns a preflight error when querying `sys/internal/ui/mounts/config-kv`. Should the first step be adding `read` on `sys/internal/ui/mounts/*`?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Trước hết xác minh mount/namespace, token workload, policy tại **path API nghiệp vụ** và cách client dựng request. API khám phá có cơ chế hiển thị/quyền đặc thù; việc mở wildcard nội bộ không phải giải pháp mặc định. Nếu cần, cấu hình backend/version rõ ràng và đối chiếu request qua audit.
+No. First verify mount/namespace, workload token, policy on the **business API path**, and how the client builds requests. Discovery APIs have specific visibility/permission rules; opening internal wildcards is not the default solution. Where applicable, configure backend/version explicitly and inspect emitted requests via audit logs.
 
 </details>
 
-### Bài 3 — Quyền `list` có giúp nhận biết KV version không?
+### Exercise 3 — Does `list` Reveal the KV Version?
 
-Token có `list` tại `config-kv/metadata/checkout-api`. Có thể kết luận rằng token được phép xem toàn bộ inventory mounts hoặc đọc giá trị KV dưới prefix?
+A token has `list` at `config-kv/metadata/checkout-api`. Can you conclude the token is allowed to inspect the full mount inventory or read KV values under that prefix?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. `list` ở KV v2 metadata chỉ liệt kê **tên key** tại prefix; nó không trao quyền `sys/mounts`, không phải quyền đọc `data/<key>` và không đồng nghĩa với API khám phá mount.
+No. `list` on KV v2 metadata only lists **key names** under the prefix; it does not grant `sys/mounts`, does not grant read access to `data/<key>`, and is unrelated to mount-discovery APIs.
 
 </details>
 
-### Bài 4 — Spring Cloud Vault thử tải thêm context
+### Exercise 4 — Spring Cloud Vault Tries to Load Extra Contexts
 
-App runtime cần `app-kv/data/orders-api`, nhưng cơ chế nạp cấu hình còn gọi `app-kv/data/application` và bị `403`. Có nhất thiết mở `app-kv/data/*`?
+A runtime app needs `app-kv/data/orders-api`, yet the configuration loader also calls `app-kv/data/application` and gets `403`. Must you open `app-kv/data/*`?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Kiểm tra context nào thực sự cần. Tắt hoặc điều chỉnh context thừa, hoặc cấp `read` đúng các path đã được duyệt. Không mở wildcard chỉ vì abstraction tự ghép nhiều context.
+No. Check which contexts are genuinely needed. Disable or adjust unnecessary contexts, or grant `read` only on approved paths. Never open wildcards simply because an abstraction composes multiple contexts automatically.
 
 </details>
 
-### Bài 5 — Mount inventory và runtime
+### Exercise 5 — Mount Inventory vs. Runtime
 
-Operator chạy `vault secrets list -detailed` thành công, nhưng token `orders-api` không gọi được `GET /v1/sys/mounts`. Điều này có phải lỗi ACL của service?
+An operator runs `vault secrets list -detailed` successfully, yet the `orders-api` token cannot call `GET /v1/sys/mounts`. Is this an ACL bug for the service?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Không. Đây là phân tách trách nhiệm mong muốn: inventory và quản lý secrets engines thuộc danh tính vận hành, còn ứng dụng chỉ có quyền gọi endpoint nghiệp vụ như `app-kv/data/orders-api/runtime`. Hai token có policy khác nhau.
+No. This is the intended separation of duties: inventory and secrets-engine management belong to operator identities, while the application only holds rights to call business endpoints like `app-kv/data/orders-api/runtime`. The two tokens carry different policies.
 
 </details>
 
-### Bài 6 — CLI capability lỗi nhưng Java GET hoạt động
+### Exercise 6 — CLI Capability Check Fails While Java GET Works
 
-Token bị từ chối khi chạy `vault token capabilities ...`, trong khi `VaultTemplate` đọc secret đã cấp quyền thành công. Có thể xảy ra không?
+A token is denied when running `vault token capabilities ...`, while `VaultTemplate` successfully reads its permitted secret. Can this happen?
 
 <details>
-<summary>Đáp án gợi ý</summary>
+<summary>Suggested answer</summary>
 
-Có. Công cụ tra cứu capability có thể cần quyền trên `sys/capabilities-self`, vốn là endpoint phụ trợ khác với KV GET. Nếu token đã loại `default` hoặc thiếu quyền này, công cụ có thể lỗi. Không coi việc công cụ lỗi là bằng chứng token thiếu quyền KV; dùng phương pháp kiểm tra được quản trị cho phép.
+Yes. The capability-lookup tool may require access to `sys/capabilities-self`, an auxiliary endpoint distinct from KV GET. If the token omits `default` or lacks that permission, the tool can fail. Do not treat the tool failure as proof the token lacks KV rights; use an administrator-approved inspection method.
 
 </details>
 
-## 15. Checklist trước khi mở quyền cho API “nội bộ”
+## 15. Checklist Before Granting Permissions to "Internal" APIs
 
-1. **Đã biết request thật chưa?** Phân biệt login, khám phá mount, KV GET, metadata LIST, token self API và API quản trị.
-2. **Mount và namespace đúng chưa?** Tên mount có thể tùy chỉnh và nhiều thành phần; không suy từ tên ví dụ `secret/`.
-3. **Backend version đúng chưa?** KV v2 dùng `data/`/`metadata/`, KV v1 có cách ánh xạ khác.
-4. **Abstraction nào gây request?** `VaultTemplate`, Spring Cloud Vault, CLI, health check hay mã tùy chỉnh?
-5. **Có thể cấu hình rõ mount/version/context không?** Tránh discovery không cần thiết nếu hệ thống đã quản lý thông tin đó.
-6. **ACL nghiệp vụ đúng chưa?** `read` trên `app-kv/data/<key>`; Transit encrypt `update` trên `crypto/encrypt/<key>`; PKI issue `update` trên `pki-int/issue/<role>`.
-7. **Quyền phụ trợ có thật sự cần không?** Chỉ bổ sung token lookup/renew/capability check theo session/tool đã triển khai và policy hiện có.
-8. **Có đang nhầm API UI và API quản trị không?** `sys/internal/ui/mounts` không tương đương `sys/mounts`; không cấp `sys/*` hoặc `sudo` cho runtime theo phản xạ.
-9. **Đã kiểm thử giới hạn chưa?** Runtime đọc đúng secret nhưng không được quản lý mount, đọc secret khác hay tự mở metadata LIST.
-10. **Có audit đủ an toàn không?** Ghi loại request và mã lỗi để chẩn đoán, không ghi token, secret, private key hoặc dữ liệu nhạy cảm.
+1. **Do you know the actual request?** Distinguish login, mount discovery, KV GET, metadata LIST, token self APIs, and admin APIs.
+2. **Are mount and namespace right?** Mount names can be custom and multi-segment; never guess from example names like `secret/`.
+3. **Is the backend version right?** KV v2 uses `data/`/`metadata/`, while KV v1 maps paths differently.
+4. **Which abstraction emitted the request?** `VaultTemplate`, Spring Cloud Vault, CLI, health check, or custom code?
+5. **Can mount/version/context be configured explicitly?** Avoid unnecessary discovery when the system already manages that configuration.
+6. **Is the business ACL accurate?** `read` on `app-kv/data/<key>`; Transit encrypt `update` on `crypto/encrypt/<key>`; PKI issue `update` on `pki-int/issue/<role>`.
+7. **Are auxiliary permissions genuinely needed?** Only add token lookup/renew/capability checks required by the deployed session/tooling and current policies.
+8. **Are UI APIs confused with admin APIs?** `sys/internal/ui/mounts` is not `sys/mounts`; never grant `sys/*` or `sudo` to runtime by reflex.
+9. **Were boundaries tested?** Runtime reads its exact secret yet cannot manage mounts, read other secrets, or list metadata.
+10. **Is auditing safe enough?** Log request types and status codes for diagnosis, never tokens, secrets, private keys, or sensitive data.
 
-**Ghi nhớ:** Abstraction có thể gọi **API phụ trợ trước khi gọi secret**, nhưng điều đó không biến mọi API phụ trợ thành quyền phải cấp cho ứng dụng. Trong Spring Vault, hãy đối chiếu **request thực tế – mount và phiên bản engine – token effective policies – capability trên đúng API path**. Cách làm này giúp xử lý lỗi preflight/`403` chính xác, giữ quyền tối thiểu cho workload và tách bạch rõ truy cập secrets với quản trị Vault.
+**Remember:** Abstractions may call **auxiliary APIs before fetching a secret**, yet that does not turn every auxiliary API into a permission applications must hold. In Spring Vault, align **actual requests – mount and engine version – token effective policies – capabilities on the exact API path**. Doing so resolves preflight/`403` errors accurately, preserves least privilege for workloads, and keeps secret access cleanly separated from Vault administration.

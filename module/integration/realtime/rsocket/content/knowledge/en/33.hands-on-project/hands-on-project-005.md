@@ -1,22 +1,22 @@
-# Tích hợp giao diện trình duyệt qua RSocket over WebSocket
+# Integrating a Browser UI via RSocket over WebSocket
 
-Trong bài thực hành này, chúng ta xây dựng một giao diện trình duyệt kết nối tới ứng dụng Java Spring Boot bằng RSocket over WebSocket. Trình duyệt gửi yêu cầu lấy lời chào, nhận một luồng thông báo realtime và gửi lệnh cập nhật. Backend xử lý các route RSocket, còn giao diện quản lý trạng thái kết nối, hiển thị dữ liệu, hủy subscription khi component không còn dùng và kết nối lại khi mạng phục hồi.
+In this hands-on lab, we build a browser interface that connects to a Java Spring Boot application using RSocket over WebSocket. The browser sends a greeting request, receives a real-time notification stream, and dispatches update commands. The backend handles RSocket routes, while the UI manages connection state, renders data, cancels subscriptions when components unmount, and reconnects when the network recovers.
 
-RSocket cung cấp giao tiếp bất đồng bộ, hai chiều và reactive qua TCP hoặc WebSocket, với request-response, fire-and-forget, stream và channel. Khi đưa RSocket vào trình duyệt, WebSocket là lớp vận chuyển phù hợp vì trình duyệt có sẵn WebSocket API. RSocket vẫn đảm nhiệm framing, setup, routing metadata, flow control và các interaction model ở bên trong kết nối đó.
+RSocket provides asynchronous, bidirectional, and reactive communication over TCP or WebSocket, supporting request-response, fire-and-forget, stream, and channel models. When bringing RSocket into the browser, WebSocket is the appropriate transport layer because browsers natively provide a WebSocket API. RSocket continues to handle framing, setup, routing metadata, flow control, and interaction models inside that connection.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài thực hành, ứng dụng có các khả năng sau:
+After this lab, the application provides the following capabilities:
 
-1. Trình duyệt mở kết nối WebSocket tới endpoint RSocket `/rsocket` và hoàn tất RSocket SETUP.
-2. Người dùng nhập tên, gửi request-response tới route `browser.greeting` và hiển thị kết quả từ server.
-3. Giao diện đăng ký request-stream `browser.notifications`, nhận thông báo mới và cập nhật danh sách realtime.
-4. Người dùng gửi một lệnh không cần phản hồi qua fire-and-forget tới route `browser.command`; giao diện phân biệt trạng thái đã gửi với trạng thái nghiệp vụ đã được xác nhận.
-5. Khi component bị unmount hoặc người dùng rời màn hình, subscription được hủy và kết nối được đóng theo quyền sở hữu của ứng dụng.
-6. Khi kết nối mất, giao diện hiển thị trạng thái, thử kết nối lại có backoff và không tạo nhiều kết nối song song.
-7. Khi triển khai production, trang HTTPS sử dụng `wss://`, server kiểm soát Origin và xác thực kết nối trước khi cho phép gọi route.
+1. The browser opens a WebSocket connection to the RSocket endpoint `/rsocket` and completes RSocket SETUP.
+2. Users enter a name, send a request-response to route `browser.greeting`, and display the result from the server.
+3. The UI subscribes to request-stream `browser.notifications`, receives new notifications, and updates the list in real time.
+4. Users send a command requiring no reply via fire-and-forget to route `browser.command`; the UI distinguishes between sent status and confirmed business status.
+5. When a component unmounts or the user navigates away, subscriptions are canceled and connections are closed according to application ownership.
+6. When the connection drops, the UI displays the status, attempts to reconnect with backoff, and avoids creating multiple parallel connections.
+7. In production deployments, HTTPS pages use `wss://`, and the server enforces Origin checks and authenticates connections before allowing route calls.
 
-## 2. Kiến trúc tổng thể
+## 2. Overall Architecture
 
 ```mermaid
 flowchart LR
@@ -27,21 +27,21 @@ flowchart LR
     RS --> C[browser.command<br/>fire-and-forget]
 ```
 
-Trình duyệt không gọi trực tiếp một phương thức Java. Nó gửi payload cùng routing metadata. Spring ánh xạ route metadata vào phương thức `@MessageMapping`. Hai phía cần thống nhất data MIME type, metadata MIME type, tên route và cấu trúc dữ liệu.
+The browser does not invoke a Java method directly. It sends payloads along with routing metadata. Spring maps route metadata to `@MessageMapping` methods. Both sides must agree on data MIME type, metadata MIME type, route names, and data schemas.
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| React UI | Thu thập thao tác người dùng, hiển thị trạng thái và dữ liệu realtime |
-| RSocket JS client | SETUP, serialize payload, thêm routing metadata, quản lý interaction và demand |
-| WebSocket transport | Chuyển RSocket frame qua kết nối WebSocket của trình duyệt |
-| Spring Boot RSocket server | Nhận frame, xác thực, phân tuyến và gọi handler reactive |
-| Service layer | Thực hiện nghiệp vụ, truy cập dữ liệu và phát sự kiện |
+| React UI | Collects user actions, displays status and real-time data |
+| RSocket JS client | Performs SETUP, serializes payloads, attaches routing metadata, manages interactions and demand |
+| WebSocket transport | Carries RSocket frames over the browser's WebSocket connection |
+| Spring Boot RSocket server | Receives frames, authenticates, routes, and invokes reactive handlers |
+| Service layer | Executes business logic, accesses data, and emits events |
 
-WebSocket là một kết nối song công lâu dài. Sau khi HTTP Upgrade hoàn tất, hai phía có thể gửi frame trên cùng kết nối. RSocket chạy bên trong kết nối này và hỗ trợ các mô hình tương tác riêng. Một WebSocket mở thành công chưa có nghĩa RSocket SETUP hoặc xác thực ứng dụng đã thành công.
+WebSocket is a long-lived full-duplex connection. After HTTP Upgrade completes, both sides can send frames over the same connection. RSocket runs inside this connection and supports its own interaction models. An open WebSocket alone does not mean RSocket SETUP or application authentication has succeeded.
 
-## 3. Chuẩn bị backend Spring Boot
+## 3. Preparing the Spring Boot Backend
 
-Backend cần Spring Boot, Spring WebFlux và RSocket. Với Maven, các dependency thường dùng là:
+The backend requires Spring Boot, Spring WebFlux, and RSocket. With Maven, common dependencies are:
 
 ```xml
 <dependency>
@@ -54,7 +54,7 @@ Backend cần Spring Boot, Spring WebFlux và RSocket. Với Maven, các depende
 </dependency>
 ```
 
-Khai báo RSocket server dùng WebSocket transport trong `application.yml`:
+Configure the RSocket server to use WebSocket transport in `application.yml`:
 
 ```yaml
 server:
@@ -67,11 +67,11 @@ spring:
       mapping-path: /rsocket
 ```
 
-Khi chạy local, endpoint là `ws://localhost:8080/rsocket`. Production cần kết thúc TLS ở ứng dụng hoặc reverse proxy và cung cấp endpoint `wss://`. Nếu dùng reverse proxy, proxy phải chuyển tiếp HTTP Upgrade và giữ kết nối đủ lâu cho heartbeat RSocket.
+When running locally, the endpoint is `ws://localhost:8080/rsocket`. Production must terminate TLS at the application or reverse proxy and serve a `wss://` endpoint. If using a reverse proxy, the proxy must forward HTTP Upgrade headers and keep connections open long enough for RSocket heartbeats.
 
-### 3.1. Khai báo các payload
+### 3.1. Defining Payloads
 
-Các record sau mô tả dữ liệu trao đổi. Có thể đặt chúng trong các file Java riêng theo cấu trúc dự án.
+The following records describe the exchanged data. They can be placed in separate Java files according to project layout.
 
 ```java
 public record GreetingRequest(String name) {}
@@ -91,9 +91,9 @@ public record BrowserCommand(
 ) {}
 ```
 
-Ví dụ sử dụng `Instant` yêu cầu import `java.time.Instant`. Khi serialize JSON, hai phía phải thống nhất cách biểu diễn thời gian, giá trị null và tên field. Nếu dùng một serializer khác JSON, hãy đổi data MIME type tương ứng và cấu hình serializer tương thích ở cả hai phía.
+Using `Instant` requires importing `java.time.Instant`. When serializing JSON, both sides must agree on timestamp representation, null handling, and field names. If using a serializer other than JSON, update the data MIME type accordingly and configure compatible serializers on both sides.
 
-### 3.2. Viết các route RSocket
+### 3.2. Writing the RSocket Routes
 
 ```java
 import java.time.Duration;
@@ -118,10 +118,10 @@ public class BrowserRSocketController {
     @MessageMapping("browser.greeting")
     public Mono<GreetingResponse> greeting(GreetingRequest request) {
         String name = request.name() == null || request.name().isBlank()
-            ? "bạn"
+            ? "friend"
             : request.name().trim();
 
-        return Mono.just(new GreetingResponse("Xin chào, " + name + "!"));
+        return Mono.just(new GreetingResponse("Hello, " + name + "!"));
     }
 
     @MessageMapping("browser.notifications")
@@ -131,7 +131,7 @@ public class BrowserRSocketController {
             .map(tick -> new Notification(
                 sequence.incrementAndGet(),
                 Instant.now(),
-                "Thông báo realtime số " + (tick + 1)
+                "Real-time notification #" + (tick + 1)
             ));
     }
 
@@ -142,13 +142,13 @@ public class BrowserRSocketController {
 }
 ```
 
-`BrowserCommandService` đại diện cho service nghiệp vụ của ứng dụng. Trong dự án thật, service cần kiểm tra quyền, xác thực dữ liệu và xử lý `commandId` theo cách idempotent nếu client có thể gửi lại lệnh sau khi mất kết nối. Handler trả `Mono<Void>` phù hợp với fire-and-forget: client không nhận kết quả nghiệp vụ từ interaction này. Nếu UI cần biết lệnh đã được chấp nhận hoặc hoàn tất, hãy dùng request-response và trả về một receipt có trạng thái rõ ràng.
+`BrowserCommandService` represents the application's business service. In a real project, the service must check permissions, validate inputs, and handle `commandId` idempotently if clients may resend commands after disconnects. Returning `Mono<Void>` fits fire-and-forget: the client receives no business result from this interaction. If the UI needs confirmation that a command was accepted or completed, use request-response and return a receipt with an explicit status.
 
-`Flux.interval` chỉ là nguồn dữ liệu minh họa. Trong hệ thống thực, thay bằng publisher từ event bus, database change feed hoặc service phát sự kiện. Khi client hủy stream, subscription phía server phải được hủy để giải phóng tài nguyên. Nếu sự kiện cần được phát lại sau reconnect, cần cursor, sequence hoặc cơ chế resume ở tầng ứng dụng; stream mới không tự biết client đã nhận sự kiện nào trước đó.
+`Flux.interval` is only a sample data source. In a real system, replace it with a publisher from an event bus, database change feed, or event-emitting service. When the client cancels the stream, the server-side subscription must cancel to release resources. If events need to be replayed after a reconnect, application-level cursors, sequences, or resume mechanisms are required; a new stream does not automatically know which events the client previously received.
 
-## 4. Chuẩn bị ứng dụng trình duyệt
+## 4. Preparing the Browser Application
 
-Ví dụ sử dụng React, TypeScript và Vite. Tạo ứng dụng Vite theo template React TypeScript, sau đó cài các package RSocket JS và browser buffer encoder:
+The example uses React, TypeScript, and Vite. Scaffold a Vite app with the React TypeScript template, then install the RSocket JS packages and browser buffer encoders:
 
 ```bash
 npm create vite@latest rsocket-browser -- --template react-ts
@@ -157,22 +157,22 @@ npm install
 npm install rsocket-core rsocket-websocket-client rsocket-buffer-utils rsocket-types buffer
 ```
 
-Các package RSocket JS cần cùng một thế hệ API tương thích. Giữ lockfile trong source control để các môi trường cài lại cùng dependency graph. Nếu dự án dùng phiên bản package đã được khóa, hãy đối chiếu tên export và kiểu TypeScript với phiên bản đó trước khi nâng cấp.
+The RSocket JS packages must come from a compatible API generation. Keep the lockfile in source control so environments reinstall the exact same dependency graph. If your project pins specific package versions, verify export names and TypeScript types against those versions before upgrading.
 
-### 4.1. Cấu hình URL WebSocket
+### 4.1. Configuring the WebSocket URL
 
-Tạo biến môi trường `VITE_RSOCKET_URL`:
+Create the `VITE_RSOCKET_URL` environment variable:
 
 ```dotenv
 # Local development
 VITE_RSOCKET_URL=ws://localhost:8080/rsocket
 ```
 
-Production dùng URL `wss://` của endpoint đã cấu hình TLS, ví dụ `wss://api.example.com/rsocket`. Trang được tải qua HTTPS phải kết nối bằng WSS; trình duyệt chặn kết nối WebSocket không mã hóa tới `ws://` trong ngữ cảnh bảo mật do mixed-content policy.
+Production uses a `wss://` URL pointing to the TLS-configured endpoint, such as `wss://api.example.com/rsocket`. Pages loaded over HTTPS must connect via WSS; browsers block unencrypted `ws://` connections in secure contexts under mixed-content policies.
 
-Nếu frontend và backend chạy hai origin khác nhau, cấu hình allowlist Origin ở WebSocket server hoặc proxy. WebSocket handshake có header `Origin`; server phải kiểm tra Origin theo danh sách domain được phép. CORS HTTP thông thường không thay thế chính sách kiểm tra Origin cho WebSocket.
+If frontend and backend run on different origins, configure an Origin allowlist on the WebSocket server or proxy. The WebSocket handshake includes an `Origin` header; the server must validate `Origin` against allowed domains. Standard HTTP CORS does not replace Origin validation for WebSockets.
 
-Trong local development, có thể proxy WebSocket qua Vite để frontend dùng cùng host:
+In local development, you can proxy WebSockets through Vite so the frontend shares the same host:
 
 ```ts
 // vite.config.ts
@@ -193,11 +193,11 @@ export default defineConfig({
 });
 ```
 
-Khi dùng proxy này, frontend có thể kết nối tới `ws://localhost:5173/rsocket` trong môi trường local. Không đưa địa chỉ development vào bundle production.
+With this proxy, the frontend can connect to `ws://localhost:5173/rsocket` locally. Do not ship development addresses in production bundles.
 
-## 5. Tạo RSocket JS client
+## 5. Creating the RSocket JS Client
 
-RSocket JS cần biết cách serialize data và metadata. Ví dụ dưới đây dùng JSON cho data và giữ nguyên Buffer metadata. Routing metadata được mã hóa dưới dạng composite metadata với well-known MIME type `MESSAGE_RSOCKET_ROUTING`.
+RSocket JS needs to know how to serialize data and metadata. The example below uses JSON for data and keeps Buffer metadata intact. Routing metadata is encoded as composite metadata with the well-known MIME type `MESSAGE_RSOCKET_ROUTING`.
 
 ```ts
 // src/rsocket/client.ts
@@ -242,13 +242,13 @@ export function createRSocketClient(url: string) {
 }
 ```
 
-`keepAlive` là khoảng thời gian client gửi tín hiệu keepalive; `lifetime` là giới hạn mà peer dùng để phát hiện kết nối không còn hoạt động theo giao thức. Hai giá trị phải phù hợp với mạng và timeout của proxy. Nếu proxy đóng kết nối nhàn rỗi trước khi keepalive tới, cần điều chỉnh proxy hoặc heartbeat thay vì chỉ tăng retry ở giao diện.
+`keepAlive` is the interval at which the client sends keepalive signals; `lifetime` is the threshold peers use to detect dead connections at the protocol level. Both values must align with network conditions and proxy timeouts. If a proxy closes idle connections before keepalive arrives, adjust the proxy or heartbeat intervals rather than merely increasing UI retries.
 
-`metadataMimeType` khai báo composite metadata vì routing là một entry trong metadata đó. `routeMetadata` tạo entry routing cho từng request. Tên route phải khớp chính xác với `@MessageMapping` ở backend. Nếu thay đổi MIME type, serializer hoặc định dạng metadata ở một phía mà không cập nhật phía còn lại, SETUP hoặc xử lý route có thể thất bại.
+`metadataMimeType` declares composite metadata because routing is an entry inside that metadata. `routeMetadata` builds the routing entry per request. Route names must match `@MessageMapping` on the backend verbatim. Changing MIME types, serializers, or metadata formats on one side without updating the other causes SETUP or route handling to fail.
 
-## 6. Quản lý vòng đời kết nối trong React
+## 6. Managing Connection Lifecycle in React
 
-Không tạo một RSocket connection mới mỗi lần render. Kết nối là tài nguyên dài hạn; hãy tạo nó trong một hook hoặc service có chủ sở hữu rõ ràng, lưu trạng thái kết nối và đóng nó khi chủ sở hữu kết thúc vòng đời.
+Do not create a new RSocket connection on every render. A connection is a long-lived resource; create it inside a hook or service with clear ownership, store connection state, and close it when the owner's lifecycle ends.
 
 ```tsx
 // src/rsocket/useRSocket.ts
@@ -341,13 +341,13 @@ export function useRSocket(url: string, shouldRetry: RetryPolicy = retryAll) {
 }
 ```
 
-Đoạn hook tạo một kết nối và tự thử lại khi transport đóng hoặc connect thất bại. Khoảng chờ tăng theo cấp số nhân, tối đa 30 giây, có jitter; bộ đếm chỉ trở về 0 sau khi kết nối ổn định 30 giây. Truyền `shouldRetry` để dừng retry với lỗi xác thực không thể tự phục hồi, chẳng hạn token hết hạn cần người dùng đăng nhập lại. Khi URL thay đổi hoặc component unmount, timer và subscription bị hủy, socket đang hoạt động được đóng. Type `RSocket` được lấy từ package `rsocket-types` đã cài ở bước chuẩn bị.
+This hook creates a connection and automatically retries when the transport closes or `connect` fails. Delays grow exponentially up to 30 seconds with jitter; the attempt counter resets to 0 only after the connection remains stable for 30 seconds. Pass `shouldRetry` to stop retrying on non-recoverable authentication errors, such as an expired token requiring re-login. When the URL changes or the component unmounts, timers and subscriptions are canceled, and the active socket is closed. The `RSocket` type comes from the `rsocket-types` package installed earlier.
 
-Trong ứng dụng lớn, nên đặt connection manager ở cấp provider/context hoặc service singleton có lifecycle được quản lý. Khi đó, mỗi màn hình chỉ đăng ký interaction cần thiết; màn hình không tự đóng socket dùng chung. Quy tắc sở hữu phải rõ ràng để tránh một component đóng kết nối mà component khác vẫn đang sử dụng.
+In larger applications, place the connection manager in a provider/context or managed singleton service. Each screen then registers only the interactions it needs and never closes the shared socket itself. Ownership rules must be clear so one component does not close a connection still used by another.
 
-## 7. Gửi request-response từ giao diện
+## 7. Sending Request-Response from the UI
 
-Request-response phù hợp khi UI cần một kết quả cho một yêu cầu, chẳng hạn lấy lời chào, thông tin hồ sơ hoặc chi tiết một tài nguyên.
+Request-response is suitable when the UI needs a single result for a request, such as fetching a greeting, profile info, or resource details.
 
 ```tsx
 import { useState } from 'react';
@@ -373,7 +373,7 @@ export function GreetingPanel() {
         subscription.request(1);
       },
       onError(requestError) {
-        setMessage(`Không thể lấy lời chào: ${String(requestError)}`);
+        setMessage(`Unable to fetch greeting: ${String(requestError)}`);
         setPending(false);
       },
       onComplete(payload) {
@@ -385,14 +385,14 @@ export function GreetingPanel() {
 
   return (
     <section>
-      <p>Trạng thái: {state}</p>
+      <p>Status: {state}</p>
       {error && <p role="alert">{error}</p>}
       <label>
-        Tên
+        Name
         <input value={name} onChange={event => setName(event.target.value)} />
       </label>
       <button disabled={!socket || pending} onClick={sendGreeting}>
-        {pending ? 'Đang gửi...' : 'Gửi lời chào'}
+        {pending ? 'Sending...' : 'Send greeting'}
       </button>
       <p aria-live="polite">{message}</p>
     </section>
@@ -400,11 +400,11 @@ export function GreetingPanel() {
 }
 ```
 
-Trong RSocket JS, request-response trả về một `Single`: callback `onComplete(payload)` nhận payload kết quả, còn `onError` nhận lỗi. Request-stream là `Flowable` và dùng `onNext(payload)` cho từng item. Với yêu cầu có thể mất nhiều thời gian, hiển thị trạng thái pending, đặt timeout phù hợp và cho phép người dùng thử lại. Chỉ retry tự động nếu thao tác an toàn khi thực hiện nhiều lần hoặc có idempotency key.
+In RSocket JS, request-response returns a `Single`: the `onComplete(payload)` callback receives the result payload, while `onError` receives errors. Request-stream is a `Flowable` and uses `onNext(payload)` for each item. For requests that may take longer, display a pending indicator, set an appropriate timeout, and allow the user to retry. Only auto-retry if the operation is safe to repeat or uses an idempotency key.
 
-## 8. Nhận dữ liệu realtime bằng request-stream
+## 8. Receiving Real-Time Data with Request-Stream
 
-Request-stream phù hợp khi client đăng ký một nguồn dữ liệu liên tục, chẳng hạn thông báo, trạng thái xử lý hoặc số liệu dashboard. RSocket dùng demand để điều tiết số payload được phép gửi tới client.
+Request-stream fits when the client subscribes to a continuous data source, such as notifications, processing statuses, or dashboard metrics. RSocket uses demand to regulate how many payloads may be sent to the client.
 
 ```tsx
 import { useEffect, useState } from 'react';
@@ -439,7 +439,7 @@ export function NotificationPanel() {
       onNext(payload) {
         const notification = payload.data as Notification;
         setItems(previous => [...previous, notification].slice(-100));
-        // Yêu cầu thêm một item sau khi item hiện tại đã được tiếp nhận.
+        // Request one more item after the current item is accepted.
         subscriptionRef?.request(1);
       },
       onError(error) {
@@ -458,8 +458,8 @@ export function NotificationPanel() {
 
   return (
     <section>
-      <p>Trạng thái kết nối: {state}</p>
-      {streamError && <p role="alert">Luồng đã lỗi: {streamError}</p>}
+      <p>Connection status: {state}</p>
+      {streamError && <p role="alert">Stream error: {streamError}</p>}
       <ul aria-live="polite">
         {items.map(item => (
           <li key={item.sequence}>
@@ -472,13 +472,13 @@ export function NotificationPanel() {
 }
 ```
 
-Ví dụ yêu cầu ban đầu 10 item rồi yêu cầu thêm một item sau mỗi lần nhận. Đây là cách minh họa demand hữu hạn; điều chỉnh số lượng theo khả năng xử lý và kích thước payload. Không yêu cầu vô hạn nếu UI có thể bị nghẽn hoặc dữ liệu đến nhanh hơn tốc độ render. Danh sách trong state được giới hạn 100 phần tử để tránh bộ nhớ tăng mãi. Với tốc độ sự kiện cao, nên gom nhiều event thành một lần cập nhật UI.
+The example initially requests 10 items and then requests one more item after each receipt. This demonstrates bounded demand; tune the request size based on processing capacity and payload size. Do not request unbounded items if the UI could stall or data arrives faster than render speed. The state list is capped at 100 items to prevent unbounded memory growth. At high event rates, batch multiple events into a single UI update.
 
-Khi component unmount, `subscription.cancel()` dừng stream. Server cần quan sát cancel để dừng công việc upstream. Nếu không hủy, mỗi lần người dùng mở lại màn hình có thể tạo thêm một stream và tăng tải server.
+When the component unmounts, `subscription.cancel()` stops the stream. The server must observe cancellation to stop upstream work. Without cancellation, reopening the screen repeatedly creates extra streams and increases server load.
 
-## 9. Gửi lệnh bằng fire-and-forget
+## 9. Sending Commands with Fire-and-Forget
 
-Fire-and-forget dùng cho lệnh mà client không cần một payload phản hồi, ví dụ yêu cầu làm mới cache hoặc ghi nhận một tín hiệu không quan trọng. Phía client vẫn có thể quan sát lỗi gửi ở transport, nhưng không nhận xác nhận nghiệp vụ từ handler.
+Fire-and-forget is used for commands where the client needs no response payload, such as requesting a cache refresh or recording a non-critical signal. The client can still observe transport-level send failures, but receives no business confirmation from the handler.
 
 ```ts
 import { routeMetadata } from './rsocket/client';
@@ -506,21 +506,21 @@ export function sendRefreshCommand(
       onSent();
     },
     onError(error) {
-      console.error('Không gửi được command:', error);
+      console.error('Failed to send command:', error);
     },
   });
 }
 ```
 
-Hàm subscribe để thực sự khởi chạy interaction; trong UI, truyền callback `onComplete` để hiển thị “đã gửi” và callback `onError` để báo lỗi transport. `RSocket` là type của socket đã được kết nối. Không hiển thị “đã xử lý thành công” vì fire-and-forget không mang acknowledgment nghiệp vụ. Nếu người dùng cần biết kết quả, đổi route thành request-response và trả về `CommandReceipt`, ví dụ `{ commandId, status }`.
+Call `subscribe` to actually execute the interaction; in the UI, pass `onComplete` to display "sent" and `onError` to report transport failures. `RSocket` is the type of a connected socket. Never display "processed successfully" because fire-and-forget carries no business acknowledgement. If users need to know the outcome, switch the route to request-response and return a `CommandReceipt`, such as `{ commandId, status }`.
 
-`commandId` hỗ trợ idempotency khi ứng dụng cần retry sau lỗi mạng. Backend nên lưu hoặc kiểm tra ID theo phạm vi người dùng/workload và trả cùng kết quả cho lần gửi lặp. Không phải mọi lệnh đều an toàn để gửi lại.
+`commandId` supports idempotency when the application must retry after network errors. The backend should store or check IDs scoped to user/workload and return the same result for duplicate submissions. Not all commands are safe to retry.
 
-## 10. Request-channel cho trao đổi hai chiều
+## 10. Request-Channel for Bidirectional Exchange
 
-Request-channel dùng khi client gửi một luồng payload và đồng thời nhận một luồng phản hồi trên cùng interaction. Một ví dụ là giao diện gửi liên tiếp các điểm vị trí hoặc tiến độ nhập liệu và nhận kết quả xử lý theo thời gian thực.
+Request-channel is used when the client sends a stream of payloads while simultaneously receiving a stream of responses over the same interaction. An example is a UI continuously sending location points or typing progress and receiving real-time validation results.
 
-Về phía server, handler nhận một `Flux` đầu vào và trả một `Flux` đầu ra:
+On the server side, the handler takes an input `Flux` and returns an output `Flux`:
 
 ```java
 @MessageMapping("browser.live-validation")
@@ -531,13 +531,13 @@ public Flux<ValidationResult> validateLive(Flux<ValidationInput> inputs) {
 }
 ```
 
-Phía browser truyền một `Flowable` làm nguồn payload cho `requestChannel`. Cách tạo `Flowable` phụ thuộc package và phiên bản RSocket JS đang dùng. Dù dùng API nào, nguồn phải tôn trọng demand và có cơ chế hủy khi người dùng dừng thao tác. Không tạo một vòng lặp phát dữ liệu không giới hạn vào channel. Đặt giới hạn hàng đợi và xác định cách xử lý khi producer nhanh hơn consumer.
+On the browser side, pass a `Flowable` as the payload source for `requestChannel`. How you construct a `Flowable` depends on the RSocket JS package and version in use. Regardless of API, the source must respect demand and support cancellation when the user stops the action. Never feed an unbounded emission loop into a channel. Set queue bounds and define how to handle producers faster than consumers.
 
-Không dùng request-channel chỉ vì cần gửi nhiều request độc lập. Nếu các lệnh không liên quan và cần kết quả riêng, nhiều request-response thường dễ theo dõi hơn. Chọn channel khi hai luồng có quan hệ trong cùng một phiên trao đổi và cần đồng bộ vòng đời.
+Do not use request-channel just to send multiple independent requests. If commands are unrelated and require separate results, multiple request-response calls are usually easier to track. Choose a channel when the two streams are coupled within a single session and share a synchronized lifecycle.
 
-## 11. Kết hợp các panel thành một màn hình
+## 11. Combining Panels into One Screen
 
-Một trang dashboard có thể bố trí ba khu vực: trạng thái kết nối ở đầu trang, panel request-response để tải thông tin và panel stream để hiển thị thông báo. Nút gửi lệnh chỉ bật khi socket đã kết nối và dữ liệu đầu vào hợp lệ. Các panel dùng chung một provider để tránh tạo nhiều WebSocket session cho cùng một trang.
+A dashboard page can organize three areas: connection status at the top, a request-response panel to fetch data, and a stream panel to display notifications. Action buttons are enabled only when the socket is connected and inputs are valid. All panels share one provider to avoid opening multiple WebSocket sessions per page.
 
 ```tsx
 // src/rsocket/RSocketProvider.tsx
@@ -562,13 +562,13 @@ export function RSocketProvider({
 export function useRSocketContext() {
   const value = useContext(RSocketContext);
   if (!value) {
-    throw new Error('useRSocketContext phải nằm trong RSocketProvider');
+    throw new Error('useRSocketContext must be used inside RSocketProvider');
   }
   return value;
 }
 ```
 
-Ví dụ component gốc:
+Root component example:
 
 ```tsx
 import { RSocketProvider } from './rsocket/RSocketProvider';
@@ -588,59 +588,59 @@ export function App() {
 }
 ```
 
-Các panel chỉ sở hữu subscription của riêng mình. Khi panel unmount, nó hủy interaction tương ứng; provider đóng socket khi toàn bộ ứng dụng hoặc phiên đăng nhập kết thúc.
+Panels own only their individual subscriptions. When a panel unmounts, it cancels its own interaction; the provider closes the socket when the entire application or login session ends.
 
-Trạng thái UI nên phân biệt ít nhất: `connecting`, `connected`, `reconnecting` và `error`. Không để nút gửi hoạt động khi chưa có socket. Thông báo lỗi cho người dùng nên ngắn gọn; chi tiết kỹ thuật có thể được ghi log ở client/server với correlation ID, nhưng không ghi token hoặc dữ liệu nhạy cảm.
+The UI state should distinguish at least: `connecting`, `connected`, `reconnecting`, and `error`. Disable send buttons when no socket is available. User-facing error messages should stay concise; technical details can be logged on client/server with a correlation ID, without logging tokens or sensitive data.
 
-## 12. Kết nối lại khi mạng phục hồi
+## 12. Reconnecting When the Network Recovers
 
-RSocket/WebSocket connection là một phiên transport. Khi laptop chuyển mạng, tab ngủ, proxy đóng idle connection hoặc server restart, phiên đó có thể kết thúc. Ứng dụng cần một chính sách reconnect rõ ràng.
+An RSocket/WebSocket connection is a transport session. When a laptop switches networks, a tab sleeps, a proxy closes an idle connection, or the server restarts, that session can terminate. The application needs an explicit reconnect policy.
 
-Một chiến lược thường dùng:
+A common strategy:
 
-1. Chuyển UI sang `closed` hoặc `error` khi `onClose` báo kết thúc.
-2. Chờ exponential backoff, ví dụ 1, 2, 4, 8 giây, có giới hạn tối đa.
-3. Thêm jitter ngẫu nhiên để nhiều browser không đồng loạt kết nối lại.
-4. Dừng retry khi người dùng đăng xuất, component/provider bị hủy hoặc lỗi xác thực không thể tự phục hồi.
-5. Khi kết nối mới thành công, đăng ký lại các stream đang cần và đồng bộ dữ liệu theo cursor/sequence nếu nghiệp vụ yêu cầu.
-6. Giới hạn số lần retry hoặc tiếp tục ở nhịp chậm sau khi đạt giới hạn; cung cấp nút thử lại thủ công khi cần.
+1. Transition UI state to `closed` or `error` when `onClose` signals termination.
+2. Wait with exponential backoff, such as 1, 2, 4, 8 seconds, up to a cap.
+3. Add random jitter so multiple browsers do not reconnect simultaneously.
+4. Stop retrying on user logout, component/provider unmount, or unrecoverable authentication errors.
+5. Once the new connection succeeds, re-subscribe to needed streams and synchronize data via cursor/sequence if required by business rules.
+6. Cap retry counts or fall back to a slower cadence after hitting the cap; provide a manual retry button when appropriate.
 
-Không tạo một timer reconnect độc lập trong từng panel. Connection manager nên là nơi duy nhất quyết định thời điểm tạo socket mới. Khi reconnect, hủy stream của socket cũ trước khi đăng ký stream trên socket mới. Nếu server phát thông báo theo sequence, client có thể gửi sequence cuối cùng đã xử lý để lấy phần dữ liệu bị bỏ lỡ. Nếu server không hỗ trợ replay, UI phải thể hiện rằng dữ liệu trong thời gian mất kết nối có thể không được nhận.
+Do not run separate reconnect timers inside individual panels. The connection manager should be the single authority deciding when to create a new socket. When reconnecting, cancel streams on the old socket before registering streams on the new socket. If the server emits notifications with sequence numbers, the client can send the last processed sequence to recover missed items. If the server does not support replay, the UI must indicate that data during the disconnection window may have been missed.
 
-## 13. Bảo mật kết nối từ trình duyệt
+## 13. Securing Browser Connections
 
-### 13.1. WSS và kiểm soát Origin
+### 13.1. WSS and Origin Validation
 
-Production nên phục vụ trang qua HTTPS và kết nối `wss://`. Server hoặc reverse proxy phải kiểm tra header `Origin` theo allowlist chính xác, ví dụ chỉ cho phép `https://app.example.com`. Không phản chiếu mọi Origin hoặc cho phép `*` khi endpoint dùng cookie hoặc thông tin xác thực. Origin kiểm soát trang web nào được phép khởi tạo kết nối từ browser; nó không thay thế authentication và authorization.
+Production must serve pages over HTTPS and connect over `wss://`. The server or reverse proxy must validate the `Origin` header against an exact allowlist, such as permitting only `https://app.example.com`. Never reflect arbitrary Origins or allow `*` when endpoints use cookies or credentials. `Origin` restricts which web pages may initiate browser connections; it does not replace authentication and authorization.
 
-### 13.2. Xác thực người dùng
+### 13.2. User Authentication
 
-Browser WebSocket API không cho JavaScript tự đặt header tùy ý như `Authorization` khi tạo `new WebSocket(url)`. Các lựa chọn thường dùng là:
+The Browser WebSocket API does not allow JavaScript to set arbitrary headers like `Authorization` when calling `new WebSocket(url)`. Common options include:
 
-- Cookie phiên được bảo vệ bằng `Secure`, `HttpOnly` và chính sách `SameSite` phù hợp; kiểm tra Origin và chống các tình huống cross-site WebSocket hijacking.
-- Token ngắn hạn được gửi trong RSocket SETUP payload/metadata hoặc metadata của request theo cơ chế Spring Security RSocket mà backend hỗ trợ. Server phải xác thực trước khi cho phép gọi route.
-- Vé kết nối dùng một lần, thời hạn ngắn được cấp qua một HTTPS request đã xác thực, sau đó được xác minh khi thiết lập phiên.
+- Session cookies protected with `Secure`, `HttpOnly`, and appropriate `SameSite` policies; validate Origin and defend against cross-site WebSocket hijacking.
+- Short-lived tokens sent in RSocket SETUP payload/metadata or per-request metadata according to the backend's Spring Security RSocket configuration. The server must authenticate before allowing route calls.
+- Single-use, short-lived connection tickets issued over an authenticated HTTPS request and verified during session establishment.
 
-Không đặt bearer token hoặc secret dài hạn trong query string: URL có thể xuất hiện trong access log, telemetry và công cụ giám sát. Nếu dùng token trong SETUP metadata, hãy giới hạn thời hạn và quyền, không log metadata nhạy cảm, và đóng kết nối khi xác thực thất bại. Không giả định browser đã được xác thực chỉ vì WebSocket Upgrade thành công.
+Never pass bearer tokens or long-lived secrets in query strings: URLs appear in access logs, telemetry, and monitoring tools. When placing tokens in SETUP metadata, restrict lifetime and scope, never log sensitive metadata, and close connections on authentication failure. Never assume a browser is authenticated just because the WebSocket Upgrade succeeded.
 
-### 13.3. Phân quyền route và dữ liệu
+### 13.3. Route and Data Authorization
 
-Xác thực ở cấp kết nối chưa đủ. Mỗi route phải kiểm tra người dùng có quyền thực hiện thao tác hay đọc dữ liệu tương ứng. Kiểm tra quyền sở hữu đối tượng ở backend; không tin `userId`, `tenantId` hoặc role do browser tự gửi trong data payload. Lấy danh tính từ security context đã được xác thực và giới hạn kích thước payload/metadata.
+Connection-level authentication is not enough. Every route must check whether the user is authorized to perform the operation or read the corresponding data. Enforce object ownership on the backend; do not trust `userId`, `tenantId`, or roles sent by the browser in data payloads. Derive identity from the authenticated security context and enforce payload/metadata size limits.
 
-mTLS thường phù hợp hơn cho xác thực workload giữa các service. Trình duyệt không cung cấp API JavaScript để gắn client certificate tùy ý vào từng WebSocket; việc dùng client certificate phụ thuộc cấu hình trình duyệt và thiết bị được quản trị. Với người dùng browser thông thường, dùng cơ chế session/token phù hợp và vẫn bảo vệ TLS server.
+mTLS is generally better suited for service-to-service workload authentication. Browsers do not expose a JavaScript API to attach arbitrary client certificates per WebSocket; client certificate usage depends on browser configuration and managed devices. For typical browser users, use an appropriate session/token mechanism while keeping server TLS enforced.
 
-### 13.4. Bảo vệ giao diện
+### 13.4. Protecting the Frontend
 
-- Không lưu private key, mật khẩu keystore hoặc secret server trong frontend bundle.
-- Hạn chế token sống lâu trong `localStorage`; ưu tiên cookie HttpOnly hoặc cơ chế cấp token ngắn hạn theo kiến trúc xác thực.
-- Áp dụng Content Security Policy với `connect-src` chỉ cho phép các endpoint HTTPS/WSS cần thiết.
-- Escape dữ liệu khi hiển thị; không đưa nội dung server gửi vào `innerHTML` nếu chưa sanitize.
-- Không ghi payload, cookie, access token hoặc thông tin cá nhân nhạy cảm vào console và telemetry.
-- Giới hạn số stream đồng thời, kích thước payload và tốc độ gửi từ browser; server phải có timeout và quota theo người dùng.
+- Never embed private keys, keystore passwords, or server secrets in frontend bundles.
+- Avoid long-lived tokens in `localStorage`; prefer `HttpOnly` cookies or short-lived token issuance aligned with your auth architecture.
+- Apply a Content Security Policy with `connect-src` allowing only required HTTPS/WSS endpoints.
+- Escape data before rendering; never inject server-sent content into `innerHTML` without sanitization.
+- Never log payloads, cookies, access tokens, or sensitive personal data to the browser console or telemetry.
+- Limit concurrent streams, payload sizes, and send rates from the browser; the server must enforce per-user timeouts and quotas.
 
-## 14. Cấu hình reverse proxy và triển khai
+## 14. Reverse Proxy Configuration and Deployment
 
-Ví dụ Nginx kết thúc TLS ở proxy và chuyển tiếp WebSocket tới Spring Boot:
+Example Nginx configuration terminating TLS at the proxy and forwarding WebSocket traffic to Spring Boot:
 
 ```nginx
 location /rsocket {
@@ -655,80 +655,80 @@ location /rsocket {
 }
 ```
 
-Đây là cấu hình minh họa; khai báo upstream, TLS certificate, Origin allowlist, authentication và timeout phải phù hợp hạ tầng thực tế. `proxy_read_timeout` cần lớn hơn khoảng im lặng tối đa dự kiến và phải tương thích với RSocket keepalive. Nếu client gửi keepalive mỗi 30 giây, timeout 120 giây tạo khoảng dự phòng, nhưng cần đo và xác minh trên toàn bộ đường truyền.
+This is an illustrative configuration; upstream definitions, TLS certificates, Origin allowlists, authentication, and timeouts must fit your actual infrastructure. `proxy_read_timeout` must exceed the longest expected idle interval and align with RSocket keepalive settings. If the client sends keepalives every 30 seconds, a 120-second timeout leaves a buffer, though this should be measured and verified end-to-end across all hops.
 
-Khi TLS kết thúc ở Nginx, trình duyệt kết nối WSS tới Nginx; đoạn Nginx tới Spring Boot là HTTP trong ví dụ. Chỉ dùng đoạn nội bộ không mã hóa khi nó nằm trong ranh giới mạng được kiểm soát và chính sách cho phép. Nếu cần mã hóa end-to-end qua mạng nội bộ, cấu hình TLS giữa proxy và backend.
+When TLS terminates at Nginx, the browser connects via WSS to Nginx; the leg from Nginx to Spring Boot is HTTP in the example. Use an unencrypted internal leg only inside a controlled network boundary permitted by policy. If end-to-end encryption across the internal network is required, configure TLS between the proxy and backend.
 
-Kết nối WebSocket lâu dài được gắn với một backend instance trong suốt phiên. Load balancer phân phối các kết nối mới, còn kết nối đang mở không tự chuyển sang instance khác khi deploy. Khi rolling update, cần drain kết nối, cho client reconnect và bảo đảm dữ liệu phiên cần thiết được lưu ở nơi dùng chung nếu có nhiều instance. Không dựa vào state trong bộ nhớ của một instance nếu client có thể reconnect sang instance khác.
+Long-lived WebSocket connections stay pinned to a single backend instance for the session's duration. Load balancers distribute new connections, while open connections do not automatically migrate across instances during deployment. During rolling updates, drain connections, let clients reconnect, and store necessary session state in shared storage when running multiple instances. Do not rely on single-instance in-memory state if clients can reconnect to a different instance.
 
-## 15. Kiểm thử end-to-end và tình huống lỗi
+## 15. End-to-End Testing and Failure Scenarios
 
-Kiểm thử cần bao gồm browser thật hoặc công cụ tự động hóa trình duyệt, backend RSocket và proxy nếu production sử dụng proxy. Bảng sau là checklist cho bài thực hành:
+Testing should cover a real browser or browser automation tool, the RSocket backend, and the proxy if production uses one. The table below serves as a lab checklist:
 
-| Tình huống | Cách kiểm tra | Kết quả mong đợi |
+| Scenario | How to Test | Expected Result |
 | --- | --- | --- |
-| Mở endpoint WSS hợp lệ | Tải trang HTTPS và quan sát kết nối WebSocket | WSS mở, RSocket SETUP thành công, UI báo connected |
-| Request-response | Nhập tên và gửi lời chào | UI hiển thị đúng payload trả về |
-| Route không tồn tại | Gửi tới route sai trong môi trường kiểm thử | Client nhận lỗi rõ ràng; server ghi nhận route lỗi |
-| Request-stream | Mở panel thông báo | Nhận nhiều payload theo demand; danh sách được giới hạn |
-| Hủy stream | Đóng panel hoặc unmount component | Subscription bị cancel và server dừng publisher liên quan |
-| Fire-and-forget | Gửi lệnh refresh | Client xác nhận đã gửi; backend ghi nhận xử lý; UI không giả định có business acknowledgment |
-| Mạng bị ngắt | Tắt mạng hoặc đóng proxy | UI chuyển trạng thái; reconnect theo backoff và jitter |
-| Server restart | Restart backend khi browser đang mở | Kết nối cũ đóng; client kết nối lại và đăng ký lại stream |
-| Chứng chỉ không tin cậy/sai hostname | Dùng endpoint kiểm thử có TLS sai | Browser từ chối WSS; UI báo lỗi kết nối phù hợp |
-| Origin không được phép | Mở app từ origin khác trong môi trường test | Server/proxy từ chối handshake theo policy |
-| Token hết hạn hoặc sai | Kết nối bằng credential không hợp lệ | SETUP hoặc request bị từ chối; route bảo vệ không chạy |
-| Payload quá lớn hoặc gửi quá nhanh | Tạo dữ liệu test vượt giới hạn | Server áp quota/giới hạn và hệ thống giữ ổn định |
+| Open valid WSS endpoint | Load HTTPS page and inspect WebSocket connection | WSS opens, RSocket SETUP succeeds, UI reports connected |
+| Request-response | Enter a name and send greeting | UI displays the exact returned payload |
+| Non-existent route | Send to an invalid route in a test environment | Client receives a clear error; server logs route failure |
+| Request-stream | Open the notifications panel | Receives multiple payloads by demand; list stays bounded |
+| Cancel stream | Close panel or unmount component | Subscription is canceled and server stops the associated publisher |
+| Fire-and-forget | Send refresh command | Client confirms sent; backend logs execution; UI does not assume business ack |
+| Network drop | Disable network or stop proxy | UI transitions state; reconnects with backoff and jitter |
+| Server restart | Restart backend while browser is open | Old connection closes; client reconnects and re-subscribes to streams |
+| Untrusted cert / wrong hostname | Use test endpoint with invalid TLS | Browser rejects WSS; UI reports appropriate connection error |
+| Disallowed Origin | Open app from another origin in test | Server/proxy rejects handshake per policy |
+| Expired or invalid token | Connect with invalid credentials | SETUP or request rejected; protected routes do not execute |
+| Oversized payload or rapid sends | Generate test data exceeding limits | Server enforces quotas/limits and stays stable |
 
-Ngoài kiểm thử giao diện, viết test cho handler Java: request-response trả dữ liệu đúng, stream dừng khi cancel, lệnh có kiểm tra quyền và idempotency. Integration test cần xác nhận WebSocket mapping path và RSocket SETUP, không chỉ gọi trực tiếp method của controller.
+Alongside UI tests, write Java handler tests verifying request-response outputs, stream termination on cancel, permission checks, and command idempotency. Integration tests must verify the WebSocket mapping path and RSocket SETUP, not merely invoke controller methods directly.
 
-## 16. Quan sát và xử lý sự cố
+## 16. Observability and Troubleshooting
 
-Theo dõi ở cả browser, proxy và backend:
+Monitor across browser, proxy, and backend:
 
-- Số kết nối WebSocket/RSocket đang hoạt động, kết nối mới, đóng và reconnect.
-- Tỷ lệ RSocket SETUP thành công, lỗi handshake, lỗi xác thực và lỗi route.
-- Số request-response, fire-and-forget, stream và channel; tỷ lệ lỗi và độ trễ.
-- Số stream đang mở, số lần cancel, demand, kích thước payload và hàng đợi upstream.
-- Phiên bản frontend/backend, endpoint, Origin đã được chuẩn hóa và correlation ID không chứa dữ liệu nhạy cảm.
+- Active WebSocket/RSocket connections, new connections, closures, and reconnects.
+- RSocket SETUP success rate, handshake failures, auth failures, and route errors.
+- Counts, error rates, and latencies for request-response, fire-and-forget, stream, and channel.
+- Open streams, cancellation counts, demand, payload sizes, and upstream queue depth.
+- Normalized frontend/backend versions, endpoints, Origins, and correlation IDs without sensitive data.
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng kiểm tra |
+| Symptom | Common Cause | Where to Check |
 | --- | --- | --- |
-| HTTP 404 khi mở WebSocket | Sai mapping path hoặc proxy route | Kiểm tra `/rsocket`, `mapping-path` và `proxy_pass` |
-| HTTP 400/426 hoặc Upgrade thất bại | Proxy thiếu header Upgrade/Connection hoặc HTTP version sai | Kiểm tra cấu hình WebSocket proxy |
-| Trang HTTPS báo mixed content | Frontend vẫn dùng `ws://` | Chuyển endpoint production sang `wss://` |
-| WebSocket mở nhưng RSocket SETUP lỗi | MIME type, serializer hoặc SETUP không tương thích | Đối chiếu data/metadata MIME type và phiên bản client/server |
-| Unknown route | Routing metadata sai hoặc tên route không khớp | Kiểm tra `routeMetadata` và `@MessageMapping` |
-| Client nhận dữ liệu lặp sau reconnect | Stream mới đọc lại dữ liệu mà không có cursor | Dùng sequence/cursor và xử lý idempotent ở client |
-| Stream tiếp tục chạy sau khi rời màn hình | Không cancel subscription hoặc server không xử lý cancel | Kiểm tra cleanup trong React và lifecycle publisher |
-| Kết nối rớt theo chu kỳ | Proxy idle timeout thấp hơn keepalive hoặc heartbeat không tới | Đối chiếu keepAlive, lifetime và timeout mọi hop |
-| Chỉ một số người dùng không kết nối được | Origin, cookie, token hoặc quyền khác nhau | Kiểm tra handshake, authentication và authorization theo correlation ID |
+| HTTP 404 opening WebSocket | Wrong mapping path or proxy route | Verify `/rsocket`, `mapping-path`, and `proxy_pass` |
+| HTTP 400/426 or Upgrade failure | Proxy missing Upgrade/Connection headers or wrong HTTP version | Check WebSocket proxy configuration |
+| HTTPS page reports mixed content | Frontend still using `ws://` | Switch production endpoint to `wss://` |
+| WebSocket opens but RSocket SETUP fails | Incompatible MIME types, serializers, or SETUP | Compare data/metadata MIME types and client/server versions |
+| Unknown route | Invalid routing metadata or mismatched route name | Check `routeMetadata` and `@MessageMapping` |
+| Client receives duplicate data after reconnect | New stream reads data without a cursor | Use sequence/cursor and idempotent client handling |
+| Stream keeps running after leaving screen | Subscription not canceled or server ignores cancel | Inspect React cleanup and publisher lifecycle |
+| Connections drop periodically | Proxy idle timeout lower than keepalive or missed heartbeats | Align `keepAlive`, `lifetime`, and timeouts across all hops |
+| Only some users fail to connect | Differing Origin, cookies, tokens, or permissions | Check handshake, authentication, and authorization by correlation ID |
 
-Không ghi access token, cookie, session ID hoặc toàn bộ payload nhạy cảm vào log khi chẩn đoán. Ghi mã lỗi, route, thời điểm, phiên bản client và correlation ID là đủ trong nhiều trường hợp.
+Never log access tokens, cookies, session IDs, or full sensitive payloads during troubleshooting. Error codes, routes, timestamps, client versions, and correlation IDs are sufficient in most cases.
 
-## 17. Bài tập mở rộng
+## 17. Extension Exercises
 
-Sau khi hoàn thành dashboard cơ bản, thực hiện các phần mở rộng sau:
+After completing the basic dashboard, implement the following extensions:
 
-1. Thay `Flux.interval` bằng stream lấy từ event publisher thật và hỗ trợ lọc thông báo theo tenant.
-2. Thêm request-response `browser.notifications.history` nhận cursor để tải lịch sử trước khi mở stream realtime.
-3. Bổ sung sequence number, reconnect và replay để UI không bỏ lỡ thông báo trong thời gian mất mạng.
-4. Thêm authentication metadata hoặc cookie session, kiểm thử token hết hạn và phân quyền theo route.
-5. Bổ sung request-channel cho màn hình nhập liệu có phản hồi validation liên tục.
-6. Thêm metrics về active connection, stream cancellation, reconnect và độ trễ end-to-end.
-7. Triển khai WSS qua reverse proxy, kiểm thử Origin allowlist, TLS certificate và rolling deployment.
+1. Replace `Flux.interval` with a stream from a real event publisher and support tenant-scoped notification filtering.
+2. Add a `browser.notifications.history` request-response route taking a cursor to load history before opening the real-time stream.
+3. Add sequence numbers, reconnects, and replay so the UI does not miss notifications during network outages.
+4. Add authentication metadata or session cookies, testing expired tokens and route-level authorization.
+5. Add a request-channel for an input screen with continuous validation feedback.
+6. Add metrics for active connections, stream cancellations, reconnects, and end-to-end latency.
+7. Deploy WSS behind a reverse proxy, testing Origin allowlists, TLS certificates, and rolling deployments.
 
-## 18. Tiêu chí hoàn thành
+## 18. Completion Criteria
 
-- [ ] Backend Spring Boot phục vụ RSocket qua WebSocket tại mapping path `/rsocket`.
-- [ ] Browser kết nối được bằng RSocket JS và thống nhất MIME type với backend.
-- [ ] Route `browser.greeting` hoạt động theo request-response.
-- [ ] Route `browser.notifications` phát stream và UI cập nhật theo demand.
-- [ ] Route `browser.command` nhận fire-and-forget; UI mô tả chính xác mức xác nhận.
-- [ ] React cleanup hủy subscription và đóng kết nối đúng chủ sở hữu.
-- [ ] Reconnect có backoff/jitter, không tạo nhiều socket hoặc stream trùng.
-- [ ] Production dùng WSS, allowlist Origin, authentication và authorization cho route.
-- [ ] Kiểm thử được các trường hợp lỗi handshake, route, cancel, mất mạng và chứng chỉ.
-- [ ] Log/metrics đủ chẩn đoán nhưng không làm lộ credential hoặc payload nhạy cảm.
+- [ ] Spring Boot backend serves RSocket over WebSocket at mapping path `/rsocket`.
+- [ ] Browser connects using RSocket JS with MIME types aligned with the backend.
+- [ ] Route `browser.greeting` works via request-response.
+- [ ] Route `browser.notifications` emits a stream and the UI updates based on demand.
+- [ ] Route `browser.command` accepts fire-and-forget; the UI accurately reflects the level of confirmation.
+- [ ] React cleanup cancels subscriptions and closes connections according to ownership.
+- [ ] Reconnects use backoff/jitter without creating duplicate sockets or streams.
+- [ ] Production uses WSS, an Origin allowlist, authentication, and route authorization.
+- [ ] Failure cases are tested for handshakes, routes, cancellations, network drops, and certificates.
+- [ ] Logs/metrics provide sufficient diagnostics without exposing credentials or sensitive payloads.
 
-Qua dự án này, người học kết hợp RSocket reactive với giao diện browser thực tế. WebSocket giúp trình duyệt vận chuyển frame, còn RSocket cung cấp request-response, fire-and-forget, stream và channel cùng cơ chế flow control. Chất lượng tích hợp phụ thuộc vào việc quản lý đúng lifecycle, demand, reconnect, xác thực, proxy và quan sát vận hành; các yếu tố này cần được thiết kế như một phần của ứng dụng ngay từ đầu.
+Through this project, learners combine reactive RSocket with a real browser interface. WebSocket transports frames for the browser, while RSocket delivers request-response, fire-and-forget, stream, and channel models with flow control. Integration quality depends on properly managing lifecycles, demand, reconnects, authentication, proxies, and operational observability; these concerns must be designed into the application from the outset.

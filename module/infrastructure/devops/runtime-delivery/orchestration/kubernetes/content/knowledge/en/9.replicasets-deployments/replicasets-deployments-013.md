@@ -1,243 +1,243 @@
-# Tổng quan canary, blue-green và phần điều phối cần bổ sung ngoài Deployment
+# Overview of Canary, Blue-Green, and Orchestration Needed Outside Deployment
 
-Kubernetes `Deployment` có sẵn cơ chế **RollingUpdate** để thay dần các Pod của phiên bản cũ bằng Pod của phiên bản mới. Nhưng yêu cầu thực tế thường cao hơn: “Cho **5% lưu lượng** dùng bản mới trước”, “Chỉ chuyển toàn bộ người dùng khi tỷ lệ lỗi ổn định”, “Giữ bản cũ sẵn sàng để quay lại ngay” hoặc “Dừng rollout nếu độ trễ p95 tăng”. Đó là phạm vi của **canary** và **blue-green deployment** cùng những thành phần điều phối **nằm ngoài một Deployment thông thường**.
+Kubernetes `Deployment` includes built-in **RollingUpdate** to gradually replace old-version Pods with new-version Pods. However, real-world requirements often go further: "Route **5% of traffic** to the new version first," "Shift all users only when error rates hold steady," "Keep the old version warm for instant rollback," or "Halt the rollout if p95 latency spikes." That is the domain of **canary** and **blue-green deployments**, along with orchestration components **outside a standard Deployment**.
 
-Bài thuộc chương **ReplicaSet và Deployment** trong mô-đun **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES**. Chủ đề kết nối việc duy trì trạng thái mong muốn qua Pod/Deployment/ReplicaSet với Service, networking, scheduling, lưu trữ, RBAC, autoscaling, giám sát và xử lý sự cố workload trên cluster theo nguyên tắc vận hành an toàn.
+This lesson belongs to the **ReplicaSets and Deployments** chapter of the **DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES** module. It connects maintaining desired state via Pods/Deployments/ReplicaSets with Services, networking, scheduling, storage, RBAC, autoscaling, monitoring, and safe cluster workload troubleshooting.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **RollingUpdate**, **canary** và **blue-green** theo đơn vị cập nhật, cách đưa traffic đến phiên bản mới, điều kiện thành công và đường rollback.
-- Giải thích chính xác **Deployment và ReplicaSet làm được gì**, cũng như những việc **không tự cung cấp**: phân phối traffic có trọng số, đo SLO, kiểm tra tự động và quảng bá phiên bản.
-- Triển khai thử hai phiên bản song song, dùng Service selector để chuyển đổi **blue → green → blue** mà không phải đổi image của một Deployment.
-- Hiểu cách Gateway API/Ingress controller/service mesh hoặc hệ thống delivery có thể bổ sung **weighted routing** cho canary.
-- Thiết kế quy trình phát hành, xác minh metric, điều kiện dừng, kiểm soát dữ liệu và xử lý rollback khi sự cố xảy ra.
+- Distinguish **RollingUpdate**, **canary**, and **blue-green** by update unit, how traffic shifts to the new version, success criteria, and rollback paths.
+- Explain accurately **what Deployment and ReplicaSet can do**, as well as what they **do not provide natively**: weighted traffic splitting, SLO evaluation, automated verification, and version promotion.
+- Deploy two versions in parallel and use a Service selector to switch **blue → green → blue** without modifying a single Deployment's image.
+- Understand how Gateway API / Ingress controllers / service meshes or delivery systems add **weighted routing** for canary releases.
+- Design release workflows with metric verification, halt gates, data controls, and rollback handling when incidents occur.
 
-## 1. Ba chiến lược khác nhau ở điểm nào?
+## 1. How Do the Three Strategies Differ?
 
-### 1.1. RollingUpdate: thay dần Pod của một Deployment
+### 1.1. RollingUpdate: Gradually Replacing Pods Within One Deployment
 
-Với một Deployment có `replicas: 4` và `strategy.type: RollingUpdate`, khi thay `spec.template` (chẳng hạn đổi image), Deployment controller tạo hoặc dùng ReplicaSet tương ứng với template mới, rồi điều chỉnh số replica cũ/mới theo `maxSurge` và `maxUnavailable`.
+On a Deployment with `replicas: 4` and `strategy.type: RollingUpdate`, updating `spec.template` (such as changing the image) prompts the Deployment controller to create or reuse a ReplicaSet matching the new template, then adjust old/new replica counts per `maxSurge` and `maxUnavailable`.
 
-Trong quá trình này, Service có selector khớp cả hai nhóm Pod **có thể** đưa request tới cả phiên bản cũ và mới khi chúng Ready. Nhưng **không có trường native nào trong Deployment để nói “chỉ 5% HTTP request đi đến bản mới”**, và Kubernetes không mặc định kiểm tra tỷ lệ lỗi ứng dụng trước khi quyết định tăng mức traffic.
+During this transition, a Service whose selector matches both Pod groups **may** route requests to both old and new versions once they are Ready. However, **there is no native Deployment field to say "send only 5% of HTTP requests to the new version,"** and Kubernetes does not natively evaluate application error rates before raising traffic share.
 
-### 1.2. Canary: đưa một phần traffic qua phiên bản ứng viên
+### 1.2. Canary: Routing a Slice of Traffic Through a Candidate Version
 
-**Canary release** chạy phiên bản ứng viên bên cạnh phiên bản ổn định và chỉ đưa **một phần người dùng/request** đến bản mới. Đội vận hành quan sát metric, log và các tín hiệu nghiệp vụ, sau đó:
+A **canary release** runs a candidate version alongside the stable version and routes only **a fraction of users/requests** to the new version. Operators watch metrics, logs, and business signals, then:
 
-1. **Promote**: tăng traffic sang canary theo từng bước, cuối cùng đưa phiên bản mới thành stable.
-2. **Hold**: giữ nguyên mức traffic để điều tra, chờ đủ mẫu hoặc chờ phê duyệt.
-3. **Abort/Rollback**: đưa traffic về stable, ngừng phiên bản lỗi và điều tra.
+1. **Promote**: increase traffic to the canary step by step until the new version becomes stable.
+2. **Hold**: keep the current traffic split to investigate, gather enough samples, or await approval.
+3. **Abort/Rollback**: shift traffic back to stable, halt the failing version, and investigate.
 
-Canary có thể là **theo tỷ lệ request**, **theo cohort người dùng**, header/cookie, vùng địa lý hoặc tiêu chí khác. Cần xác định rõ “5% của cái gì”: request HTTP, connection, user hay tenant. Những cách chia này không tương đương.
+Canaries can split **by request percentage**, **by user cohort**, headers/cookies, region, or other criteria. Clarify "5% of what": HTTP requests, connections, users, or tenants. These splits are not equivalent.
 
-### 1.3. Blue-green: hai môi trường ứng dụng song song và một điểm chuyển traffic
+### 1.3. Blue-Green: Two Parallel App Environments and One Traffic Switch
 
-**Blue-green deployment** duy trì hai môi trường/nhóm workload có thể phục vụ:
+A **blue-green deployment** maintains two servable environments/workload groups:
 
-- **Blue**: phiên bản đang nhận traffic chính.
-- **Green**: phiên bản mới được triển khai song song và kiểm tra trước khi công bố.
+- **Blue**: the version currently serving primary traffic.
+- **Green**: the new version deployed in parallel and verified prior to cutover.
 
-Khi green đạt yêu cầu, đổi điểm định tuyến (ví dụ Service selector, Gateway/Ingress backend hoặc load balancer) để traffic mới đi tới green. Blue thường được giữ trong một khoảng thời gian phù hợp để rollback nhanh. Từ “môi trường” ở đây không nhất thiết là **hai cluster riêng**; có thể là hai Deployment trong cùng namespace/cluster, nhưng yêu cầu cô lập sẽ phụ thuộc tổ chức.
+Once green passes verification, flip the routing point (e.g., Service selector, Gateway/Ingress backend, or load balancer) so new traffic goes to green. Blue is typically kept warm for an appropriate window for fast rollback. "Environment" here does not strictly mean **two separate clusters**; it can be two Deployments in the same namespace/cluster, though isolation requirements depend on your organization.
 
-### 1.4. Bảng so sánh quyết định
+### 1.4. Decision Comparison Matrix
 
-| Tiêu chí | RollingUpdate | Canary | Blue-green |
+| Criterion | RollingUpdate | Canary | Blue-green |
 | --- | --- | --- | --- |
-| Đơn vị quản lý thường gặp | Một Deployment, nhiều ReplicaSet theo revision | Hai nhóm stable/canary (Deployment hoặc cơ chế do rollout controller quản lý) | Hai nhóm blue/green chạy song song |
-| Cách chuyển traffic | Pod cũ/mới thay dần qua readiness và selector Service | Thay đổi có kiểm soát tỷ lệ/cohort trên router/LB/mesh | Chuyển định tuyến từ nhóm active sang nhóm inactive đã kiểm tra |
-| Kiểm tra chất lượng tự động theo metric | Không có sẵn | Cần hệ thống phân tích/điều phối bổ sung | Cần kiểm chứng và cổng phê duyệt bổ sung |
-| Mức độ đổi mới tại một thời điểm | Theo số Pod thay thế | Có thể bắt đầu với một tỷ lệ nhỏ | Thường chuyển phần lớn traffic tại một bước cutover |
-| Tài nguyên chạy song song | Pod cũ/mới tạm thời trong rollout | Stable và canary cùng chạy | Hai bộ blue/green thường cần capacity đáng kể |
-| Rollback | Đổi lại template/revision Deployment | Đưa traffic về stable; sau đó xử lý canary | Chuyển router về blue khi blue còn dùng được |
-| Rủi ro điển hình | Pod mới không Ready, rollout đứng | Phân phối sai tỷ lệ, thiếu mẫu, nhiễu metric | Cutover sai backend, quá tải, dữ liệu không còn tương thích |
-| Phù hợp | Thay đổi thường lệ, hệ thống có khả năng tương thích giữa các Pod | Thay đổi rủi ro cao, cần kiểm chứng dần | Cần kiểm thử bản mới đầy đủ và chuyển đổi có đường quay lại rõ |
+| Typical management unit | One Deployment, multiple revision ReplicaSets | Two stable/canary groups (Deployments or rollout-controller objects) | Two parallel blue/green groups |
+| How traffic shifts | Old/new Pods swap gradually via readiness and Service selector | Controlled weight/cohort routing at router/LB/mesh | Switch routing from active group to verified inactive group |
+| Automated metric-based quality checks | Not built in | Requires external analysis/orchestration system | Requires extra verification and approval gates |
+| Blast radius per step | Driven by replaced Pod count | Can start with a tiny traffic slice | Typically shifts most traffic in one cutover step |
+| Parallel resource usage | Temporary old/new overlap during rollout | Stable and canary run concurrently | Both full blue/green sets often need substantial capacity |
+| Rollback | Revert Deployment template/revision | Shift traffic back to stable; then clean up canary | Flip router back to blue while blue remains viable |
+| Typical risks | Unready new Pods stall rollout | Skewed split, insufficient sample size, noisy metrics | Wrong backend cutover, overload, incompatible data |
+| Best suited for | Routine changes with Pod-level backward compatibility | High-risk changes needing gradual validation | Full pre-cutover testing with an explicit fallback path |
 
-**Không có chiến lược nào bảo đảm zero downtime**. Kết nối đang mở, readiness, tốc độ cập nhật endpoint, quota, node capacity, thay đổi dữ liệu và phụ thuộc ngoài Kubernetes vẫn ảnh hưởng người dùng.
+**No strategy guarantees zero downtime.** Open connections, readiness, endpoint propagation speed, quotas, node capacity, data mutations, and external dependencies still affect users.
 
-## 2. Phạm vi thực sự của Deployment và ReplicaSet
+## 2. The Actual Scope of Deployment and ReplicaSet
 
-Deployment đảm nhiệm phần **duy trì trạng thái mong muốn của Pod**:
+Deployment is responsible for **maintaining Pod desired state**:
 
-- Quản lý `spec.replicas` và Pod template `spec.template`.
-- Phối hợp ReplicaSet mới/cũ khi template đổi.
-- Hỗ trợ `RollingUpdate`/`Recreate`, `maxSurge`, `maxUnavailable`, `minReadySeconds` và `progressDeadlineSeconds`.
-- Công bố các trường số Pod updated/ready/available cùng conditions; hỗ trợ lịch sử revision và `kubectl rollout undo` trong giới hạn lịch sử còn giữ.
-- Phục hồi số replica khi Pod bị xóa hoặc node không còn đáp ứng, phối hợp với ReplicaSet controller.
+- Managing `spec.replicas` and Pod template `spec.template`.
+- Coordinating old/new ReplicaSets when the template changes.
+- Supporting `RollingUpdate`/`Recreate`, `maxSurge`, `maxUnavailable`, `minReadySeconds`, and `progressDeadlineSeconds`.
+- Publishing updated/ready/available Pod counts and conditions; supporting revision history and `kubectl rollout undo` within retained history.
+- Restoring replica counts when Pods are deleted or nodes fail, coordinating with the ReplicaSet controller.
 
-Deployment **không tự**:
+Deployment **does not natively**:
 
-- Quản lý **phần trăm HTTP request** theo stable/canary.
-- Chuyển **Service selector** hoặc cấu hình Gateway từ blue sang green.
-- Chạy synthetic test, so tỷ lệ lỗi ứng dụng, độ trễ p95 hoặc chỉ số doanh thu để phê duyệt release.
-- Tự lấy kết quả observability rồi abort rollout khi chất lượng giảm.
-- Hoàn tác schema database, dữ liệu đã ghi, trạng thái queue, phiên bản API bên ngoài hoặc đối tượng cấu hình không nằm trong Pod template.
-- Tự bảo đảm nhất quán phiên người dùng, session affinity hay đồng bộ dữ liệu giữa hai phiên bản.
+- Control **percentages of HTTP requests** between stable and canary.
+- Flip a **Service selector** or Gateway config from blue to green.
+- Run synthetic tests, compare app error rates, p95 latency, or revenue metrics to approve releases.
+- Automatically read observability telemetry and abort rollouts when quality degrades.
+- Undo database schemas, written rows, queue states, external API versions, or config objects outside the Pod template.
+- Guarantee user session consistency, session affinity, or data sync across two versions.
 
-### 2.1. Một Deployment có hai ReplicaSet chưa phải canary hoàn chỉnh
+### 2.1. One Deployment with Two ReplicaSets Is Not a True Canary
 
-Giả sử một Deployment bốn replica đang rolling update, có 3 Pod bản cũ và 1 Pod bản mới đều Ready. Nếu Service chọn cả bốn Pod, bạn có thể **xấp xỉ** nghĩ bản mới nhận 1/4 tải. Nhưng đó **không phải bảo đảm chính xác 25% request**: cân bằng tải, kết nối HTTP keep-alive, retry, session affinity, thời điểm endpoint cập nhật và đặc điểm traffic đều ảnh hưởng phân phối.
+Suppose a four-replica Deployment mid-rolling-update has 3 Ready old Pods and 1 Ready new Pod. If the Service selects all four Pods, you might **roughly** assume the new version gets 1/4 of traffic. Yet that **does not guarantee exactly 25% of requests**: load balancing, HTTP keep-alive connections, retries, session affinity, endpoint update timing, and traffic patterns all skew distribution.
 
-Quan trọng hơn, Deployment controller đang tiến tới **hoàn tất rollout**, không tự dừng tại 25% để chờ SLO. Để thực hiện canary thực thụ, cần **điều khiển tốc độ quảng bá và phân luồng**, hoặc một controller triển khai lũy tiến làm việc đó theo chính sách.
+More importantly, the Deployment controller drives toward **completing the rollout**, rather than pausing at 25% to wait for SLO validation. Real canaries require **controlling promotion pace and traffic splitting**, or a progressive delivery controller doing so per policy.
 
-### 2.2. Readiness là điều kiện cần, chưa đủ để promote
+### 2.2. Readiness Is Necessary, Not Sufficient for Promotion
 
-`readinessProbe` cho kubelet biết container có đang sẵn sàng nhận traffic hay không. Pod Ready và Deployment Available chưa chứng minh:
+`readinessProbe` tells kubelet whether a container is ready to receive traffic. Pod Ready and Deployment Available do not prove:
 
-- Tỷ lệ HTTP 5xx có nằm trong ngân sách lỗi.
-- Latency p95/p99 có tăng bất thường.
-- User đăng nhập hoặc thanh toán có hoạt động đúng.
-- Kết quả API/DB có đúng về nghiệp vụ.
-- Ảnh hưởng chỉ xuất hiện ở một cohort hoặc vùng địa lý.
+- HTTP 5xx rates stay within error budget.
+- p95/p99 latency hasn't spiked abnormally.
+- User login or checkout actually works.
+- API/DB outputs are business-valid.
+- Regressions aren't isolated to one cohort or region.
 
-**Rollout đã hoàn thành về mặt Kubernetes không đồng nghĩa release đã được xác nhận về chất lượng dịch vụ.** Cần metric, kiểm thử chức năng và điều kiện quyết định riêng.
+**Rollout completion in Kubernetes does not mean a release passed service-quality verification.** You need metrics, functional tests, and explicit promotion criteria.
 
-## 3. Canary hoạt động thế nào?
+## 3. How Does Canary Work?
 
-Ở cách triển khai phổ biến, ta có **nhóm stable**, **nhóm canary** và **điểm điều khiển traffic** chung trước cả hai nhóm:
+In the standard pattern, you run a **stable group**, a **canary group**, and a shared **traffic control point** in front of both:
 
 ```mermaid
 flowchart LR
     C["Client requests"] --> G["Gateway / Ingress controller / service mesh"]
-    G -->|"95% (mục tiêu)"| SS["Service stable"]
-    G -->|"5% (mục tiêu)"| CS["Service canary"]
+    G -->|"95% (target)"| SS["Service stable"]
+    G -->|"5% (target)"| CS["Service canary"]
     SS --> SD["Deployment stable"]
     CS --> CD["Deployment canary"]
     SD --> SP["Pods stable"]
     CD --> CP["Pods canary"]
     SP --> M["Metrics, logs, traces"]
     CP --> M
-    M --> A["Đánh giá SLO & quyết định promote/abort"]
-    A -. "điều chỉnh routing / replica" .-> G
+    M --> A["Evaluate SLOs & decide promote/abort"]
+    A -. "adjust routing / replicas" .-> G
 ```
 
-Đường chấm là **logic điều phối**: một hệ thống tự động hoặc người vận hành phải chủ động cập nhật rule/routing và khi cần scale workload. Không có controller phân tích nào tự xuất hiện chỉ vì manifest có hai Deployment.
+The dashed line is **orchestration logic**: an automation controller or operator must actively update routing rules and scale workloads as needed. No analysis controller magically appears just because your manifest defines two Deployments.
 
-### 3.1. Các giai đoạn ví dụ
+### 3.1. Example Stages
 
-| Giai đoạn | Stable | Canary | Hành động kiểm chứng |
+| Stage | Stable | Canary | Verification action |
 | --- | --- | --- | --- |
-| Chuẩn bị | 100% | 0% từ người dùng thật | Deploy canary, smoke test qua preview route |
-| Bước 1 | 95% | 5% | Xác nhận lỗi kỹ thuật và chỉ số cơ bản |
-| Bước 2 | 80% | 20% | Theo dõi latency, lỗi nghiệp vụ, saturation theo cohort |
-| Bước 3 | 50% | 50% | Kiểm tra capacity, kết nối và tương thích phiên bản |
-| Promote | 0% | 100% | Xác nhận ổn định rồi biến canary thành stable |
-| Abort | 100% | 0% | Ngừng traffic canary, giữ logs/metrics điều tra |
+| Staging / Dark | 100% | 0% from real users | Deploy canary, run smoke tests via preview route |
+| Step 1 | 95% | 5% | Check technical errors and baseline metrics |
+| Step 2 | 80% | 20% | Monitor latency, business errors, saturation per cohort |
+| Step 3 | 50% | 50% | Verify capacity, connections, and version compatibility |
+| Promote | 0% | 100% | Confirm stability, then promote canary to stable |
+| Abort | 100% | 0% | Cut canary traffic; retain logs/metrics to investigate |
 
-Các tỷ lệ trên **là ví dụ**, không phải lịch chuẩn cho mọi sản phẩm. Có thể bắt đầu từ 1% hoặc chỉ chọn tài khoản nhân viên, sau đó tăng nhanh/chậm dựa theo mức độ rủi ro và lượng traffic.
+These percentages are **examples**, not a universal schedule. You might start at 1% or internal employee accounts only, scaling faster or slower based on risk and traffic volume.
 
-### 3.2. Vì sao tỷ lệ replica không đồng nghĩa tỷ lệ traffic?
+### 3.2. Why Doesn't Replica Ratio Equal Traffic Ratio?
 
-Ví dụ có 9 Pod stable và 1 Pod canary:
+Suppose you have 9 stable Pods and 1 canary Pod:
 
-- Một Service chọn cả 10 Pod có thể phân phối connection tương đối đều trong một cấu hình, nhưng request HTTP không được bảo đảm 90/10.
-- Một client giữ một kết nối lâu dài hoặc một Pod xử lý request lâu hơn sẽ tạo phân phối lệch.
-- HPA có thể tự tăng/giảm replica của stable và canary, khiến tỷ lệ Pod thay đổi mà không có quyết định release.
-- Một số proxy cân bằng **connection**, không cân bằng request, nên tỷ lệ của phiên làm việc dài có thể khác hẳn tỷ lệ của request.
+- One Service selecting all 10 Pods might balance connections roughly evenly in one setup, yet HTTP requests are not guaranteed to split 90/10.
+- Clients holding persistent connections or slower request processing on one Pod skew distribution.
+- HPA can scale stable and canary replicas independently, shifting the Pod ratio without any release decision.
+- Some proxies balance **connections** rather than requests, so long-lived sessions diverge sharply from request proportions.
 
-Vì vậy khi cần **5% request**, hãy dùng router có hỗ trợ **weighted backends**, xác định thuật toán và quan sát **tỷ lệ traffic thực tế**. Với canary theo user/cookie/header, phải cấu hình quy tắc phân nhóm phù hợp thay vì diễn giải weight như tỷ lệ người dùng duy nhất.
+When you need **5% of requests**, use a router supporting **weighted backends**, verify its balancing algorithm, and measure **actual traffic proportions**. For user/cookie/header canaries, configure matching cohort rules rather than interpreting weights as unique-user percentages.
 
-### 3.3. Tính tương thích khi stable và canary cùng chạy
+### 3.3. Compatibility While Stable and Canary Run Side by Side
 
-Trong giai đoạn canary, request có thể chạm vào **cả hai phiên bản**. Cần xem xét:
+During a canary, requests touch **both versions**. Check:
 
-- API/response format và client SDK có tương thích ngược không?
-- Cookie/session được chia sẻ như thế nào; có cần pin một phiên người dùng vào cùng bản?
-- Cache key, queue message, event schema có được cả hai version đọc và ghi an toàn không?
-- Có tạo side effect hoặc ghi dữ liệu khiến stable không đọc được sau rollback không?
-- Các endpoint nội bộ, TLS/mTLS, NetworkPolicy và ServiceAccount có cho phép hai bản hoạt động đồng thời không?
+- Are API/response formats and client SDKs backward compatible?
+- How are cookies/sessions shared, or should a user session stick to one version?
+- Can both versions safely read and write cache keys, queue messages, and event schemas?
+- Could canary produce side effects or write data that stable cannot read upon rollback?
+- Do internal endpoints, TLS/mTLS, NetworkPolicies, and ServiceAccounts permit both versions running concurrently?
 
-Điều kiện thành công không chỉ là **canary Pod Ready** mà còn là khả năng **phục vụ song song** trong thời gian thử nghiệm.
+Success requires more than **canary Pods Ready**—it requires **safe concurrent serving** throughout the experiment.
 
-## 4. Blue-green hoạt động thế nào?
+## 4. How Does Blue-Green Work?
 
-Trong blue-green, router trỏ tới **một nhóm đang active** trong khi nhóm còn lại được triển khai và kiểm thử độc lập:
+In blue-green, the router points to **one active group** while the other group is deployed and tested independently:
 
 ```mermaid
 flowchart TD
     U["Client"] --> L["Service web-live / Gateway / Load balancer"]
-    L -->|"Trước cutover"| B["Blue: phiên bản đang phục vụ"]
-    L -. "Sau cutover" .-> G["Green: phiên bản đã kiểm thử"]
+    L -->|"Before cutover"| B["Blue: currently serving version"]
+    L -. "After cutover" .-> G["Green: verified version"]
     T["Preview route / smoke test"] --> G
     B --> BS["Blue Pods"]
     G --> GS["Green Pods"]
-    OK{"Green đủ điều kiện?"} -->|"Có"| SW["Đổi điểm routing từ blue sang green"]
-    OK -->|"Không"| HOLD["Giữ blue active; điều tra green"]
-    SW -. "Rollback nếu cần và còn an toàn" .-> L
+    OK{"Green passes checks?"} -->|"Yes"| SW["Switch routing from blue to green"]
+    OK -->|"No"| HOLD["Keep blue active; investigate green"]
+    SW -. "Rollback if needed & safe" .-> L
 ```
 
-Một chu trình blue-green chuẩn:
+A standard blue-green cycle:
 
-1. Deploy green với image digest và cấu hình mới, **không đưa traffic production trực tiếp**.
-2. Kiểm tra green qua preview route, synthetic test và metric khởi động; bảo đảm Service/Pod/Secret/PVC đúng.
-3. Chuẩn bị capacity: cả hai nhóm có thể cùng chạy nên CPU/RAM/volume quota phải đủ.
-4. Chuyển điểm routing cho request mới sang green.
-5. Theo dõi lỗi, latency, saturation, nghiệp vụ và xác nhận traffic thực tế đang đến green.
-6. Giữ blue trong cửa sổ rollback phù hợp nếu dữ liệu và chi phí cho phép, sau đó mới retire blue.
+1. Deploy green with its new image digest and config **without live production traffic**.
+2. Verify green via a preview route, synthetic tests, and startup metrics; confirm Services, Pods, Secrets, and PVCs.
+3. Ensure capacity: both groups may run simultaneously, so CPU/RAM/volume quotas must suffice.
+4. Switch the routing point for new requests to green.
+5. Watch errors, latency, saturation, business flows, and verify live traffic reaches green.
+6. Keep blue warm during a rollback window if data and budget allow, then retire blue.
 
-### 4.1. “Chuyển tức thì” có giới hạn thực tế
+### 4.1. Practical Limits of "Instant Cutover"
 
-Sửa selector của một Service hoặc backend của Gateway là **cập nhật cấu hình**, nhưng không có nghĩa mọi client ngừng gửi đến blue trong cùng một nano-giây:
+Updating a Service selector or Gateway backend is a **config update**, not every client instantaneously ceasing traffic to blue in the same nanosecond:
 
-- Controller cần cập nhật EndpointSlice, rồi dataplane/proxy áp dụng cấu hình.
-- Kết nối TCP/WebSocket đang mở có thể tiếp tục tới backend cũ hoặc bị ngắt khi Pod bị dừng.
-- Các lớp DNS, external load balancer, proxy cache và session affinity có độ trễ, tùy kiến trúc.
-- Nếu green chưa đủ capacity hoặc chưa Ready, traffic mới có thể lỗi sau cutover.
+- Controllers must update EndpointSlices, then dataplanes/proxies apply changes.
+- Open TCP/WebSocket connections may stay on old backends or drop when Pods terminate.
+- DNS caches, external load balancers, proxy caches, and session affinity introduce architecture-specific lag.
+- If green lacks capacity or readiness, new traffic immediately errors post-cutover.
 
-Giữ blue chạy trong giai đoạn xác nhận giúp phục hồi đường traffic nhanh hơn, nhưng **rollback ứng dụng không nhất thiết rollback được dữ liệu** đã được green ghi.
+Keeping blue alive during validation enables rapid traffic restoration, yet **application routing rollback does not automatically undo data** written by green.
 
-### 4.2. Blue-green không yêu cầu sửa Pod template của blue
+### 4.2. Blue-Green Does Not Require Editing Blue's Pod Template
 
-Có thể có hai Deployment độc lập `web-blue` và `web-green`, mỗi Deployment tự quản lý ReplicaSet/Pod riêng. Việc chuyển `Service.spec.selector.track` từ `blue` sang `green` **không** tạo revision mới cho hai Deployment, vì chỉ thay cấu hình Service. Đây là một ví dụ rõ ràng của “phần điều phối cần bổ sung ngoài Deployment”.
+You can run two independent Deployments `web-blue` and `web-green`, each managing its own ReplicaSets/Pods. Flipping `Service.spec.selector.track` from `blue` to `green` **does not** increment revisions on either Deployment, since only the Service changed. This cleanly demonstrates "orchestration added outside Deployment."
 
-## 5. Những thành phần bổ sung ngoài Deployment
+## 5. Components Added Outside Deployment
 
-Canary/blue-green là **quy trình phát hành**, không chỉ là tên một trường YAML.
+Canary and blue-green are **release workflows**, not just a YAML field name.
 
-| Nhu cầu | Thành phần/công cụ có thể dùng | Trách nhiệm thực tế |
+| Need | Possible component / tool | Actual responsibility |
 | --- | --- | --- |
-| Duy trì Pod theo version | Deployment, ReplicaSet, đôi khi rollout controller chuyên dụng | Tạo/scale/restart Pod, phối hợp số replica |
-| Khám phá backend | Service, EndpointSlice, DNS | Tìm endpoint phù hợp selector/readiness |
-| Chia request theo weight hoặc cohort | Gateway API có implementation, Ingress controller hỗ trợ, service mesh, L7 LB | Quyết định request nào tới stable/canary |
-| Chuyển blue/green | Service selector, backend route, load balancer hoặc hệ thống quản lý release | Cutover active backend và kế hoạch rollback |
-| Xác nhận phiên bản | Smoke test, integration/contract test, synthetic probe | Kiểm chứng chức năng thay vì chỉ trạng thái Running |
-| Đánh giá chất lượng | Metrics, logs, tracing, SLI/SLO, phân tích so sánh | Phát hiện lỗi tăng, latency xấu hoặc hành vi sai |
-| Phân tích/gate | CI/CD, GitOps workflow, hệ thống progressive-delivery/controller | Tạm dừng, promote, abort theo chính sách/phê duyệt |
-| Tài nguyên & scaling | Requests/limits, HPA, quota, cluster autoscaler, scheduling | Bảo đảm cả hai phiên bản có sức chứa và cách scale hợp lý |
-| Bảo mật/kết nối | RBAC, ServiceAccount, NetworkPolicy, TLS/mTLS, admission policy | Cho phép đúng đường request và giới hạn quyền |
-| Phụ thuộc & dữ liệu | Migration có chiến lược, backup, schema compatibility, retry/idempotency | Bảo đảm chuyển/rollback không phá trạng thái hệ thống |
-| Quản lý lịch sử | Registry digest, GitOps/CI artifact, audit log, runbook | Truy vết chính xác bản nào được gửi đến nhóm người dùng nào |
+| Maintain Pods by version | Deployment, ReplicaSet, or dedicated rollout controller | Create/scale/restart Pods, manage replica counts |
+| Backend discovery | Service, EndpointSlice, DNS | Locate endpoints matching selector/readiness |
+| Split requests by weight or cohort | Gateway API implementation, capable Ingress controller, service mesh, L7 LB | Decide which requests go to stable vs. canary |
+| Blue/green switch | Service selector, backend route, load balancer, release manager | Cut over active backends and handle rollback |
+| Version verification | Smoke tests, integration/contract tests, synthetic probes | Verify functionality beyond Running status |
+| Quality evaluation | Metrics, logs, tracing, SLIs/SLOs, comparative analysis | Detect error spikes, latency regressions, or wrong behavior |
+| Analysis / gating | CI/CD, GitOps workflows, progressive-delivery controllers | Pause, promote, or abort per policy/approvals |
+| Resources & scaling | Requests/limits, HPA, quotas, cluster autoscaler, scheduling | Ensure both versions have capacity and scale properly |
+| Security & connectivity | RBAC, ServiceAccount, NetworkPolicy, TLS/mTLS, admission policies | Permit valid traffic paths and enforce least privilege |
+| Dependencies & data | Strategic migrations, backups, schema compatibility, retries/idempotency | Prevent switching/rollback from corrupting system state |
+| Release traceability | Registry digests, GitOps/CI artifacts, audit logs, runbooks | Trace exactly which build served which user cohort |
 
-Những bộ điều khiển như **Argo Rollouts** hoặc **Flagger** có thể hỗ trợ điều phối progressive delivery khi được cài đặt và tích hợp đúng. Chúng không thay thế một cách mặc định cho Deployment tích hợp sẵn và **không tự hoạt động** trên một cluster chưa được cấu hình. Khả năng thực tế phụ thuộc phiên bản, CRD/controller, traffic provider và nguồn metric mà tổ chức dùng.
+Controllers like **Argo Rollouts** or **Flagger** can orchestrate progressive delivery when properly installed and integrated. They do not replace built-in Deployments by default and **do not work automatically** on unconfigured clusters. Capabilities depend on versions, CRDs/controllers, traffic providers, and metric sources used by your organization.
 
-### 5.1. Ai quyết định promote?
+### 5.1. Who Decides to Promote?
 
-Một pipeline canary có thể triển khai các bước như:
+A canary pipeline might execute:
 
 ```text
-Build + test + ký/kiểm tra image
+Build + test + sign/verify image
            ↓
 Deploy canary (0% traffic)
            ↓
-Smoke test qua preview route
+Smoke test via preview route
            ↓
-Route 5% → quan sát metric tối thiểu N phút và đủ số mẫu
+Route 5% → observe metrics for at least N minutes and min sample size
            ↓
-Metric đạt? ── Không → route về stable → dừng/abort
+Metrics pass? ── No → route back to stable → halt/abort
      │
-    Có
+    Yes
      ↓
-Route 20% → 50% → 100%, qua các cổng đánh giá
+Route 20% → 50% → 100% through evaluation gates
            ↓
-Promote & ghi nhận release → giữ/retire stable cũ
+Promote & record release → keep/retire old stable
 ```
 
-Đây là luồng **orchestration do người/công cụ bổ sung thực hiện**. `kubectl rollout status` chỉ cho biết tiến độ Deployment, không tự đánh giá lỗi nghiệp vụ ở từng mức canary.
+This is **orchestration performed by external people/tools**. `kubectl rollout status` only reports Deployment progress—it does not evaluate business errors at each canary step.
 
-## 6. Cách điều khiển traffic: mức Service và mức HTTP routing
+## 6. Controlling Traffic: Service Level vs. HTTP Routing Level
 
-### 6.1. Service selector: thích hợp cho blue-green đơn giản
+### 6.1. Service Selector: Suitable for Simple Blue-Green
 
-Với hai nhóm Pod có nhãn:
+With two Pod groups labeled:
 
 ```yaml
 # Blue Pod labels
@@ -249,7 +249,7 @@ app: web-demo
 track: green
 ```
 
-Service đang active có thể chỉ chọn blue:
+The active Service initially selects only blue:
 
 ```yaml
 apiVersion: v1
@@ -265,11 +265,11 @@ spec:
       targetPort: 80
 ```
 
-Khi đổi `track: blue` thành `track: green`, các EndpointSlice của Service sẽ được cập nhật để trỏ tới Pod green Ready. Cách này thuận tiện cho **cutover 0% → 100%**. Nó **không hỗ trợ trực tiếp** đặt mức “95% tới blue, 5% tới green” cho hai Service backend bằng một selector thông thường.
+Changing `track: blue` to `track: green` updates the Service's EndpointSlices to point to Ready green Pods. This works cleanly for **0% → 100% cutovers**. It **does not natively support** splitting "95% to blue, 5% to green" across two backend Services via a standard selector.
 
-### 6.2. Gateway API: cân bằng backend có trọng số
+### 6.2. Gateway API: Weighted Backend Balancing
 
-**Gateway API** định nghĩa các resource như `GatewayClass`, `Gateway` và `HTTPRoute`. Khi cluster **đã cài CRD và controller thực thi thích hợp**, một `HTTPRoute` có thể mô tả hai backend Service với weight:
+**Gateway API** defines resources such as `GatewayClass`, `Gateway`, and `HTTPRoute`. When a cluster **has the CRDs and a conforming controller installed**, an `HTTPRoute` can describe two backend Services with weights:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -296,39 +296,39 @@ spec:
           weight: 5
 ```
 
-**Không áp dụng mẫu này nguyên trạng vào một cluster chưa có Gateway API.** Đây là manifest minh họa: phải có `Gateway` tên `lab-gateway` cùng namespace (hoặc parentRef/allowedRoutes phù hợp), listener cho phép route đính kèm và nhận hostname cần thiết, `HTTPRoute` version được API server phục vụ, Service `web-blue`/`web-green`, network path, DNS/LB và Gateway controller đã cấu hình.
+**Do not apply this verbatim on a cluster without Gateway API.** This is an illustrative manifest: you need a `Gateway` named `lab-gateway` in the namespace (or matching `parentRef`/`allowedRoutes`), a listener permitting the route and hostname, an `HTTPRoute` API version served by the API server, `web-blue`/`web-green` Services, network paths, DNS/LB, and a configured Gateway controller.
 
-Các bước kiểm tra điều kiện:
+Prerequisite verification steps:
 
 ```bash
 kubectl api-resources --api-group=gateway.networking.k8s.io
 kubectl -n progressive-lab get gateway lab-gateway
 
-# Chỉ sau khi hệ thống Gateway đã được tổ chức cài/cho phép:
+# Only after your organization has installed/authorized Gateway:
 kubectl -n progressive-lab apply --dry-run=server -f canary-route.yaml
 kubectl -n progressive-lab apply -f canary-route.yaml
 kubectl -n progressive-lab describe httproute web-progressive
 ```
 
-Ở đây `canary-route.yaml` là tên file bạn lưu manifest `HTTPRoute` bên trên, **không phải tệp được tạo sẵn**. Nếu `HTTPRoute` không được nhận diện, request báo thiếu CRD hoặc `Gateway` chưa tồn tại, đừng tự cài các extension trên cluster dùng chung chỉ để thử bài.
+Here `canary-route.yaml` is the file where you saved the `HTTPRoute` manifest above, **not a pre-existing file**. If `HTTPRoute` is unrecognized, CRDs are missing, or `Gateway` does not exist, never install cluster-wide extensions yourself on a shared cluster just to run an exercise.
 
-Kiểm tra conditions như `Accepted` và `ResolvedRefs` trên trạng thái route, sau đó xác minh DNS/traffic từ phía client. **Được API server chấp nhận chưa bảo đảm Gateway controller thực thi route thành công.** Tỷ lệ weight là mục tiêu điều hướng theo logic của route, không bảo đảm cứ đúng 100 request sẽ có chính xác 95/5, đặc biệt khi số request thấp hoặc có kết nối/session kéo dài.
+Inspect conditions such as `Accepted` and `ResolvedRefs` on route status, then test DNS/traffic from a client. **API server acceptance does not guarantee the Gateway controller successfully programmed the route.** Weights represent routing targets across requests, not an exact guarantee that every 100 requests split 95/5—especially at low volume or with persistent sessions.
 
-### 6.3. Ingress controller và service mesh
+### 6.3. Ingress Controllers and Service Meshes
 
-- Một số **Ingress controller** hỗ trợ canary qua annotation hoặc CRD riêng; **không có một cú pháp canary annotation chuẩn áp dụng cho mọi Ingress controller**. Phải đọc khả năng implementation được cài.
-- **Service mesh** có thể định tuyến theo HTTP path/header, version label và tỷ lệ, nhưng cần kiểm tra sidecar/ambient mode, mTLS, policy và sự phù hợp với dataplane thực tế.
-- **External L7 load balancer/API gateway** cũng có thể làm canary/blue-green, nhưng routing ở ngoài cluster phải được đồng bộ với cấu hình release và mạng.
+- Some **Ingress controllers** support canaries via annotations or custom CRDs; **there is no universal standard canary annotation syntax across all Ingress controllers**. Check your installed implementation's capabilities.
+- **Service meshes** can route by HTTP path/headers, version labels, and weights, though you must check sidecar/ambient mode, mTLS, policies, and dataplane compatibility.
+- **External L7 load balancers/API gateways** can also run canary/blue-green, provided external routing stays synced with release configs and cluster networking.
 
-Chọn một **nguồn sự thật cho traffic**. Nếu vừa có Gateway, vừa có mesh hoặc ingress cùng sửa phân phối theo các mức khác nhau, “5% canary” ở một lớp không bảo đảm là 5% request từ người dùng cuối.
+Choose one **source of truth for traffic splitting**. If Gateway, mesh, and ingress all independently adjust traffic splits, "5% canary" at one layer does not guarantee 5% of end-user requests.
 
-## 7. Thực hành blue-green bằng hai Deployment và Service selector
+## 7. Hands-On Blue-Green with Two Deployments and a Service Selector
 
-Thực hành này **không yêu cầu Gateway API**. Bạn sẽ chạy blue và green song song, kiểm tra hai bản qua Service riêng, rồi chuyển Service `web-live` từ blue sang green và có thể rollback. Mẫu dùng `nginx:stable-alpine` và thay nội dung trang mặc định bằng script khởi động để phân biệt hai nhóm.
+This exercise **does not require Gateway API**. You will run blue and green in parallel, inspect both via dedicated preview Services, then switch `web-live` from blue to green and practice rolling back. The example uses `nginx:stable-alpine` and rewrites the default index page via startup script to differentiate versions.
 
-**Điều kiện:** cluster thử nghiệm có `kubectl`, quyền tạo namespace/Deployment/Pod/Service, node có thể kéo image; chính sách bảo mật cho phép image nginx mẫu chạy. Trên cluster áp dụng chính sách `runAsNonRoot`, filesystem read-only hoặc cấm bind port thấp, manifest demo có thể không phù hợp và cần thay bằng image unprivileged/port thích hợp. Không dùng lệnh thay đổi Service production khi chưa có kế hoạch cutover và rollback.
+**Prerequisites:** a test cluster with `kubectl`, permissions to create namespaces/Deployments/Pods/Services, nodes able to pull images, and security policies allowing the sample nginx image. On clusters enforcing `runAsNonRoot`, read-only root filesystems, or forbidding low ports, this demo manifest will need adapting to an unprivileged image/port. Never run commands changing production Services without cutover and rollback plans.
 
-### 7.1. Tạo namespace
+### 7.1. Create the namespace
 
 ```bash
 kubectl config current-context
@@ -339,9 +339,9 @@ kubectl auth can-i create services -n progressive-lab
 kubectl auth can-i create pods -n progressive-lab
 ```
 
-Nếu namespace đã tồn tại hoặc có chủ sở hữu khác, chọn namespace được cấp riêng và thay nhất quán trong các lệnh. Tránh tạo trùng hoặc xóa resource của đội khác.
+If the namespace already exists or belongs to someone else, use an assigned dedicated namespace and update commands consistently. Avoid colliding with or deleting another team's resources.
 
-### 7.2. Tạo file `blue-green-lab.yaml`
+### 7.2. Create `blue-green-lab.yaml`
 
 ```yaml
 apiVersion: apps/v1
@@ -490,11 +490,11 @@ spec:
           memory: 64Mi
 ```
 
-**Vì sao hai Deployment không quản lý nhầm Pod của nhau?** `spec.selector.matchLabels` của mỗi Deployment gồm cả `track` tương ứng. Service `web-live` ban đầu cũng chọn `track: blue`. Hai Service `web-blue`/`web-green` dùng để **preview và định tuyến có trọng số nếu bổ sung Gateway API**.
+**Why don't the two Deployments manage each other's Pods?** Each Deployment's `spec.selector.matchLabels` includes its respective `track`. Service `web-live` also initially selects `track: blue`. Services `web-blue` and `web-green` serve **for previewing and for weighted routing if Gateway API is added**.
 
-Các nội dung `version=blue` và `version=green` chỉ là cách giúp quan sát routing. Đây chưa phải quy trình build hai version ứng dụng thật. Thư mục html của nginx phải cho phép ghi khi container khởi chạy; cluster có policy chặt có thể yêu cầu thay đổi cách xây dựng image.
+Writing `version=blue` and `version=green` is purely for observing routing, not a real multi-version app build pipeline. Nginx's html directory must be writable at startup; strict cluster policies may require baking content into separate images.
 
-### 7.3. Áp dụng và chờ cả hai version Ready
+### 7.3. Apply and wait for both versions to become Ready
 
 ```bash
 kubectl -n progressive-lab apply --dry-run=server -f blue-green-lab.yaml
@@ -509,11 +509,11 @@ kubectl -n progressive-lab get endpointslices \
   -l kubernetes.io/service-name=web-live
 ```
 
-Kỳ vọng hai Deployment đủ replica Ready, Pod `requester` chạy và `web-live` có endpoint thuộc blue. Nếu thiếu tài nguyên, image pull thất bại hoặc policy chặn nginx, cần xem Events trước khi chuyển Service.
+Expect both Deployments to reach Ready replicas, `requester` Pod running, and `web-live` holding endpoints belonging to blue. If resources run short, image pulls fail, or policy blocks nginx, inspect Events before switching the Service.
 
-### 7.4. Kiểm tra trước cutover
+### 7.4. Verify before cutover
 
-Từ Pod `requester` trong cùng namespace, chạy HTTP client BusyBox tới ba Service:
+From `requester` in the same namespace, query all three Services with BusyBox HTTP client:
 
 ```bash
 kubectl -n progressive-lab exec requester -- wget -qO- http://web-blue/
@@ -521,7 +521,7 @@ kubectl -n progressive-lab exec requester -- wget -qO- http://web-green/
 kubectl -n progressive-lab exec requester -- wget -qO- http://web-live/
 ```
 
-Kết quả kỳ vọng:
+Expected results:
 
 ```text
 web-blue  → version=blue
@@ -529,35 +529,35 @@ web-green → version=green
 web-live  → version=blue
 ```
 
-Ba dòng trên là **mô tả kết quả**, không phải output nguyên văn của một lệnh đơn. Bài tập gửi request trong cluster, không tự tạo địa chỉ Internet; muốn kiểm tra từ bên ngoài cần một đường truy cập được phê duyệt.
+These three lines **summarize expected output**, not literal output from one single command. This lab sends in-cluster requests without creating public Internet addresses; external testing requires an approved ingress path.
 
-### 7.5. Cutover blue → green
+### 7.5. Cut over blue → green
 
-Chỉ sau khi green sẵn sàng:
+Only once green is ready:
 
 ```bash
-# Chuyển selector Service web-live sang Pods green
+# Switch web-live Service selector to green Pods
 kubectl -n progressive-lab patch service web-live --type=merge \
   -p '{"spec":{"selector":{"app":"web-demo","track":"green"}}}'
 
-# Quan sát selector và endpoint thực tế
+# Inspect actual selector and endpoints
 kubectl -n progressive-lab get service web-live -o yaml
 kubectl -n progressive-lab get endpointslices \
   -l kubernetes.io/service-name=web-live
 
-# Tạo request HTTP mới qua DNS Service
+# Send fresh HTTP request via Service DNS
 kubectl -n progressive-lab exec requester -- wget -qO- http://web-live/
 ```
 
-Sau khi controller/dataplane hội tụ, request mới qua `web-live` phải trả `version=green`. Nếu trong thời gian ngắn vẫn thấy blue, kiểm tra EndpointSlice, readiness và thử **request mới** sau khi cập nhật lan truyền; không vội xóa blue.
+Once controller/dataplane converge, new requests via `web-live` should return `version=green`. If you briefly still see blue, inspect EndpointSlices, readiness, and send a **fresh request** after updates propagate; do not rush to delete blue.
 
-**Đừng dùng `kubectl port-forward service/web-live` để kết luận traffic đã chuyển 100%**: port-forward thường gắn với một Pod được chọn khi thiết lập phiên, nên phiên đã mở có thể tiếp tục tới Pod cũ dù selector Service đã đổi. Kiểm tra qua DNS/Service trên một client tạo kết nối mới hoặc qua đường gateway/LB thực tế.
+**Do not use `kubectl port-forward service/web-live` to conclude traffic switched 100%**: port-forward binds to a single Pod selected when the session opened, so an open session keeps hitting the old Pod even after the Service selector changes. Test via Service DNS from a client opening fresh connections or through your real gateway/LB path.
 
-Việc đổi Service selector **không** làm revision của Deployment `web-blue`/`web-green` thay đổi. Blue vẫn chạy với hai replica và có thể được gọi qua Service `web-blue`, hữu ích khi cần rollback.
+Changing the Service selector **does not** bump revisions on `web-blue` or `web-green`. Blue keeps running two replicas and remains reachable via `web-blue`, ready if rollback is needed.
 
-### 7.6. Rollback traffic green → blue
+### 7.6. Roll back traffic green → blue
 
-Giả sử sau cutover phát hiện lỗi nghiệp vụ chỉ có ở green. Nếu dữ liệu vẫn tương thích và blue còn đủ sức phục vụ:
+Suppose post-cutover monitoring reveals a business bug in green. Provided data remains compatible and blue has capacity:
 
 ```bash
 kubectl -n progressive-lab patch service web-live --type=merge \
@@ -568,29 +568,29 @@ kubectl -n progressive-lab get endpointslices \
 kubectl -n progressive-lab exec requester -- wget -qO- http://web-live/
 ```
 
-Khi hội tụ, kết quả trở lại `version=blue`. Đây là **rollback điểm routing**, không phải `kubectl rollout undo` của Deployment. Nếu green đã ghi dữ liệu mà blue không hiểu, rollback routing có thể gây lỗi lớn hơn; xem mục về dữ liệu và migration trước khi áp dụng vào production.
+Once converged, output returns to `version=blue`. This is a **routing rollback**, not a Deployment `kubectl rollout undo`. If green already wrote data blue cannot parse, routing rollback can worsen errors; review data and migration rules before applying in production.
 
-### 7.7. Dọn dẹp
+### 7.7. Cleanup
 
-Nếu đã tạo `HTTPRoute` tùy chọn ở mục tiếp theo, hãy xóa route đó trước. Với tài nguyên lab:
+If you created the optional `HTTPRoute` in the next section, delete that route first. For lab resources:
 
 ```bash
 kubectl -n progressive-lab delete -f blue-green-lab.yaml
 ```
 
-Chỉ xóa namespace nếu **bạn tự tạo riêng** cho lab và đã kiểm tra không chứa resource/dữ liệu của người khác:
+Only delete the namespace if **you created it exclusively** for this lab and confirmed no one else's resources/data exist inside:
 
 ```bash
 kubectl delete namespace progressive-lab
 ```
 
-## 8. Mở rộng lab sang canary bằng Gateway API (tùy chọn)
+## 8. Extending the Lab to Canary with Gateway API (Optional)
 
-Hai Service `web-blue` và `web-green` của lab cũng có thể làm backend cho `HTTPRoute`. Điều kiện tiên quyết là cluster **đã có** Gateway API và một `Gateway` hoạt động được phép sử dụng. Đây là phần **tùy chọn**, không cần thực hiện nếu cluster không có controller/CRD hoặc bạn không có quyền.
+Both lab Services `web-blue` and `web-green` can also serve as backends for an `HTTPRoute`. The prerequisite is a cluster that **already has** Gateway API and an active `Gateway` you are allowed to use. This section is **optional**—skip it if your cluster lacks the CRDs/controller or permissions.
 
-### 8.1. Gắn route đến hai backend
+### 8.1. Attach route to both backends
 
-Lưu manifest `HTTPRoute` ở mục 6 thành file `canary-route.yaml`, rồi **thay giá trị placeholder** `lab-gateway` và `web.example.test` theo Gateway/hostname thực tế đã được cấp. Có thể bắt đầu với weight `95` và `5`, rồi kiểm tra:
+Save the `HTTPRoute` manifest from Section 6 as `canary-route.yaml`, and **replace placeholders** `lab-gateway` and `web.example.test` with your assigned Gateway and hostname. Start with weights `95` and `5`, then inspect:
 
 ```bash
 kubectl -n progressive-lab apply --dry-run=server -f canary-route.yaml
@@ -600,53 +600,53 @@ kubectl -n progressive-lab get httproute web-progressive -o yaml
 kubectl -n progressive-lab describe httproute web-progressive
 ```
 
-Trước khi gửi traffic thật, xác minh `Accepted`, `ResolvedRefs`, listener/hostname, DNS, chứng chỉ TLS, backend readiness và chính sách network. Rule 95/5 này **đi qua Gateway**, không phải qua `Service/web-live`. Service `web-live` vẫn có selector của riêng nó; sửa `web-live` không tự thay weights của HTTPRoute.
+Before sending live traffic, check `Accepted`, `ResolvedRefs`, listener/hostname, DNS, TLS certs, backend readiness, and network policies. This 95/5 rule **flows through the Gateway**, not through `Service/web-live`. `Service/web-live` keeps its own selector; editing `web-live` does not change HTTPRoute weights.
 
-### 8.2. Tăng traffic dần và kiểm chứng
+### 8.2. Shift traffic incrementally and verify
 
-Khi metric/quality gate đạt yêu cầu, thay weight của `web-blue`/`web-green` trong `canary-route.yaml` từ `95/5` sang `80/20` hoặc `50/50`, rồi apply và kiểm tra lại route/status. Không cần sửa Deployment nếu chỉ thay **định tuyến traffic**.
+When metrics and quality gates pass, update `web-blue`/`web-green` weights in `canary-route.yaml` from `95/5` to `80/20` or `50/50`, apply, and re-verify route status. No Deployment edits are needed when adjusting **traffic routing** alone.
 
-Nếu canary thất bại, đặt `web-blue: 100`, `web-green: 0` trong route hoặc dùng quy trình abort được tổ chức phê duyệt. Kiểm tra **traffic thực** bằng số request theo version ở gateway/mesh/app; không lấy 10 lần gọi thử làm bằng chứng thống kê chính xác cho phân phối 95/5.
+If the canary fails, set `web-blue: 100`, `web-green: 0` in the route or follow your organization's abort procedure. Verify **real traffic** via per-version request counts at the gateway/mesh/app; never treat 10 manual test calls as statistical proof of a 95/5 split.
 
-Để tránh request không mong muốn khi kết thúc bài tập:
+To prevent unintended traffic after finishing the exercise:
 
 ```bash
 kubectl -n progressive-lab delete -f canary-route.yaml
 ```
 
-**Chỉ chạy lệnh trên khi bạn thực sự đã tạo file/HTTPRoute này trong lab.** Việc xóa route có thể khiến hostname tương ứng ngừng phục vụ, nên không thực hiện trên route dùng chung.
+**Run this command only if you actually created that file/`HTTPRoute` in the lab.** Deleting a route can make its hostname stop serving, so never run it against shared routes.
 
-## 9. Điều kiện promote/abort: từ readiness sang SLO
+## 9. Promote/Abort Criteria: From Readiness to SLOs
 
-Một rollout có thể thành công về mặt Pod nhưng thất bại về chất lượng. Cần **phân tích tác động của canary so với stable** trên cùng thời gian và điều kiện tương đương.
+A rollout can succeed at the Pod layer yet fail on service quality. Perform **comparative analysis of canary vs. stable** over matching time windows and conditions.
 
-| Nhóm chỉ số | Ví dụ | Câu hỏi đánh giá |
+| Metric group | Examples | Evaluation question |
 | --- | --- | --- |
-| Availability | Tỷ lệ HTTP 5xx, timeout, kết nối lỗi | Canary có làm tăng tỷ lệ request lỗi so với stable không? |
-| Latency | p50/p95/p99 theo route và version | Tail latency có xấu đi, nhất là ở cohort chịu tải cao không? |
-| Saturation | CPU throttling, memory, queue depth, connection pool | Canary có tiến gần giới hạn tài nguyên hoặc gây backpressure không? |
-| Runtime/Kubernetes | CrashLoopBackOff, restartCount, OOMKilled, Pod Ready | Version mới có bất ổn ở runtime/health không? |
-| Nghiệp vụ | Checkout success, payment errors, job completion, invalid output | Hành vi người dùng và dữ liệu có đúng không? |
-| Phụ thuộc | Database errors, cache misses, message broker lag | Canary có gây áp lực lên dependency dùng chung không? |
-| Truy cập & security | 401/403 bất thường, policy violation, auth handshake | Có lỗi giao tiếp hoặc sai quyền ở bản mới không? |
+| Availability | HTTP 5xx rate, timeouts, connection errors | Is the canary increasing error rates compared to stable? |
+| Latency | p50/p95/p99 by route and version | Is tail latency degrading, especially under high-load cohorts? |
+| Saturation | CPU throttling, memory, queue depth, connection pools | Is the canary nearing resource limits or causing backpressure? |
+| Runtime/Kubernetes | `CrashLoopBackOff`, `restartCount`, `OOMKilled`, Pod Ready | Is the new version unstable at the runtime/health level? |
+| Business | Checkout success, payment errors, job completions, invalid outputs | Are user behavior and data intact? |
+| Dependencies | Database errors, cache misses, message broker lag | Is the canary overloading shared dependencies? |
+| Access & security | Unexpected 401/403, policy violations, auth handshakes | Are there auth/permission bugs in the new build? |
 
-### 9.1. Đặt gate theo dữ liệu, không chỉ cảm giác
+### 9.1. Gate on Data, Not Gut Feel
 
-Một chính sách **minh họa, không phải ngưỡng chuẩn** có thể là:
+An **illustrative policy (not a universal threshold)** might specify:
 
-- Route 5% traffic đến canary trong ít nhất một cửa sổ quan sát phù hợp.
-- Chỉ promote nếu canary có đủ số request/transaction để đánh giá.
-- So sánh tỷ lệ lỗi và p95 latency với stable cùng thời điểm; loại trừ khác biệt do cohort, địa lý hoặc loại request.
-- Tạm dừng nếu không đủ mẫu hoặc telemetry bị thiếu; abort nếu vượt ngưỡng lỗi đã thống nhất.
-- Cho phép người phụ trách phê duyệt thủ công khi thay đổi có rủi ro cao.
+- Route 5% of traffic to canary for at least a meaningful observation window.
+- Promote only once canary accumulates enough requests/transactions for statistical relevance.
+- Compare error rate and p95 latency against stable over the same window; control for cohort, region, or request-type skew.
+- Pause if samples are insufficient or telemetry is missing; abort if agreed error thresholds are breached.
+- Require human sign-off for high-risk changes.
 
-Ví dụ, ở mức 5% với một dịch vụ có lưu lượng rất thấp, chỉ vài request có thể tới canary trong một giờ. Việc **không quan sát thấy 5xx** trong mẫu nhỏ không đủ chứng minh an toàn; cần test chức năng, kéo dài thời gian hoặc tăng mẫu có kiểm soát. Ngược lại, nếu một canary nhận toàn request nặng còn stable nhận request nhẹ, so sánh p95 trực tiếp có thể gây kết luận sai.
+For instance, 5% on a low-traffic service might send only a few requests per hour to canary. Observing **zero 5xx** in a tiny sample does not prove safety; run functional tests, extend the window, or increase samples safely. Conversely, if canary receives heavy endpoints while stable receives light ones, comparing raw p95 directly misleads.
 
-### 9.2. Quan sát phiên bản bằng nhãn và metric
+### 9.2. Tag Metrics and Logs by Version
 
-Để so sánh stable/canary, metric và log phải có cách nhận diện **version/track**, ví dụ label `release_track=stable|canary` hoặc image digest. Cần giới hạn độ phân mảnh nhãn (cardinality) và bảo vệ dữ liệu người dùng.
+To compare stable vs. canary, metrics and logs must distinguish **version/track**, e.g., `release_track=stable|canary` or image digest. Keep label cardinality bounded and protect sensitive user data.
 
-Kiểm tra phía Kubernetes:
+Kubernetes-side checks:
 
 ```bash
 kubectl -n progressive-lab get deployments -o wide
@@ -658,123 +658,123 @@ kubectl -n progressive-lab get events \
   --sort-by=.metadata.creationTimestamp
 ```
 
-Các lệnh trên giúp kiểm tra **trạng thái hạ tầng**, không thay thế Prometheus/metrics backend, tracing, logs ứng dụng hay business KPI. Đặc biệt, `kubectl top` (nếu có Metrics Server) chỉ phản ánh mức dùng tài nguyên gần thời điểm đo, không đủ quyết định chất lượng toàn bộ canary.
+These check **infrastructure state**, not replacing Prometheus/metrics backends, tracing, app logs, or business KPIs. In particular, `kubectl top` (if Metrics Server exists) only reflects recent resource usage and is insufficient to judge overall canary quality.
 
-## 10. Rollback an toàn phải xét cả dữ liệu và phiên đang xử lý
+## 10. Safe Rollback Must Account for Data and In-Flight Sessions
 
-Thao tác rollback traffic có thể rất nhanh, nhưng một deployment thực tế có thể tạo **thay đổi không thể quay ngược chỉ bằng routing**.
+Rolling back traffic can be fast, yet real deployments can leave **changes that routing alone cannot reverse**.
 
-### 10.1. Database migration theo kiểu mở rộng rồi thu hẹp
+### 10.1. Database Migrations via Expand-and-Contract
 
-Giả sử ứng dụng green cần thêm một cột mới:
+Suppose green needs a new column:
 
-1. **Expand:** thêm cột/bảng mới theo cách backward-compatible, giữ blue hoạt động được.
-2. Deploy green; trong giai đoạn canary/blue-green, cả blue và green vẫn đọc/ghi theo hợp đồng tương thích.
-3. Kiểm tra tính đúng đắn dữ liệu và metric, promote green.
-4. **Contract:** chỉ bỏ field/schema cũ khi chắc chắn blue không còn cần và không có đường rollback yêu cầu schema cũ.
+1. **Expand:** add new columns/tables in a backward-compatible way so blue continues functioning.
+2. Deploy green; during canary/blue-green, both blue and green read/write under the compatible contract.
+3. Verify data correctness and metrics, then promote green.
+4. **Contract:** drop old fields/schemas only once blue is gone and no rollback path needs the old schema.
 
-Nếu green vừa triển khai đã **xóa cột blue còn dùng**, chuyển traffic về blue có thể làm blue liên tục lỗi. Khi ấy rollback cần một kế hoạch data migration riêng; đôi khi giải pháp đúng là **roll forward** bằng bản sửa lỗi chứ không phải rollback về binary cũ.
+If green **dropped a column blue still uses**, flipping traffic back to blue causes blue to fail continuously. Rollback then requires a separate data migration plan—sometimes **rolling forward** with a fix is safer than reverting to the old binary.
 
-### 10.2. Những phụ thuộc khác dễ bị bỏ sót
+### 10.2. Other Easily Overlooked Dependencies
 
-- **Queue/event schema:** consumer blue có đọc event mới do green phát hành không?
-- **Session/cookie:** green ghi cookie hoặc session format mà blue không hiểu thì rollback người dùng có thể đăng xuất hoặc lỗi.
-- **Cache:** phiên bản mới thay namespace/key encoding có gây dữ liệu sai cho bản cũ không?
-- **PersistentVolume:** hai phiên bản có dùng chung volume với access mode/topology tương thích không? Tránh mount read-write đồng thời khi workload/storage không hỗ trợ.
-- **Migration job:** job đã chạy một lần không tự được hoàn tác khi Service selector đổi.
-- **External side effects:** email đã gửi, thanh toán đã thực hiện, webhook đã gọi cần idempotency/compensation theo nghiệp vụ.
-- **Long-lived connections:** WebSocket/gRPC stream có thể tiếp tục trên Pod cũ, cần graceful drain và quyết định khi nào được retire.
+- **Queue/event schemas:** can blue consumers parse new events published by green?
+- **Sessions/cookies:** if green writes cookies or session formats blue cannot read, rollback logs users out or errors.
+- **Caches:** did the new version change namespaces/key encoding in a way that corrupts reads for the old version?
+- **PersistentVolumes:** do both versions share volumes with compatible access modes/topology? Avoid concurrent read-write mounts unsupported by storage/workload.
+- **Migration Jobs:** a Job that already ran does not reverse when a Service selector changes.
+- **External side effects:** emails sent, payments charged, webhooks fired require business-level idempotency/compensation.
+- **Long-lived connections:** WebSocket/gRPC streams stay pinned to old Pods; plan graceful draining before retiring old backends.
 
-### 10.3. Rollback Deployment khác rollback routing
+### 10.3. Deployment Rollback vs. Routing Rollback
 
-| Đang sử dụng | Hành động khôi phục điển hình | Thứ cần kiểm tra tiếp |
+| Mechanism in use | Typical recovery action | Follow-up checks needed |
 | --- | --- | --- |
-| RollingUpdate một Deployment | `kubectl rollout undo deployment/<name>` khi còn lịch sử phù hợp | Pod template cũ, availability, DB/config ngoài Deployment |
-| Canary weighted route | Đưa weight canary về 0, stable về 100; kiểm tra route đã áp dụng | Kết nối cũ, tỷ lệ request thực, Pod canary, telemetry |
-| Blue-green Service selector | Đổi selector active về blue và kiểm tra EndpointSlice/requests | Blue Ready/đủ capacity, kết nối, tương thích dữ liệu |
-| Blue-green qua gateway/LB | Trả backend rule về blue theo quy trình rollback | Gateway accepted, certificate, health checks, DNS/cache |
+| Single Deployment RollingUpdate | `kubectl rollout undo deployment/<name>` if history remains | Old Pod template, availability, external DB/config |
+| Canary weighted route | Set canary weight to 0, stable to 100; confirm route applied | Existing connections, real request split, canary Pods, telemetry |
+| Blue-green Service selector | Flip active selector back to blue; inspect EndpointSlices/requests | Blue Ready/capacity, open connections, data compatibility |
+| Blue-green via gateway/LB | Revert backend rule to blue per rollback runbook | Gateway accepted, certificates, health checks, DNS/caches |
 
-**Không giả định `kubectl rollout undo` sẽ thay đổi `HTTPRoute`/`Service`**, cũng không giả định revert traffic sẽ thay image/digest của một Deployment. Lựa chọn “rollback” phải nói rõ **đối tượng được hoàn tác**.
+**Never assume `kubectl rollout undo` modifies `HTTPRoute`/`Service`**, nor assume reverting traffic swaps a Deployment's image/digest. Any rollback plan must name **the exact object being reverted**.
 
-## 11. Sự cố thường gặp và runbook khoanh vùng
+## 11. Common Failures and Isolation Runbook
 
-| Triệu chứng | Lớp có thể lỗi | Cách xác minh |
+| Symptom | Possible failing layer | How to verify |
 | --- | --- | --- |
-| Canary Deployment có Pod Running nhưng không nhận request | Gateway/Ingress route, backend weight, Service selector, hostname | Kiểm tra route conditions, Service, EndpointSlice và telemetry ở router |
-| Weight 5% nhưng request đo được không đúng 5% | Mẫu nhỏ, keep-alive, session affinity, nhiều lớp routing, retry | Kiểm tra loại traffic được cân trọng số và số mẫu/chu kỳ đo |
-| Blue-green cutover rồi trả 503 | Green NotReady, thiếu endpoint, sai port/selector hoặc proxy chưa cập nhật | `describe` Service/Pod, EndpointSlice, Gateway/LB health |
-| Green chạy được nhưng p95 xấu hơn | Tài nguyên/CPU throttle, config, dependency, cache lạnh | So sánh metric theo version và cùng nhóm request |
-| Canary và stable đều báo 5xx | Dependency chung, DB/schema, network hoặc quá tải cluster | Truy theo dependency trước khi abort/restart hàng loạt |
-| Route Accepted nhưng không có traffic | Hostname/listener/DNS/LB/TLS hoặc policy mạng sai | Kiểm tra `HTTPRoute` status, Gateway listener, DNS và network path |
-| Rollback selector nhưng một số client còn thấy green | Endpoint propagation, kết nối dài, proxy/session affinity | Tạo request mới, theo dõi connection draining và metric route |
-| HPA scale canary làm lệch tỷ lệ replica | Scale là độc lập với quyết định traffic | Phân biệt replica và request weight, kiểm tra HPA mỗi nhóm |
-| Cả hai nhóm thiếu capacity | Quota, node resources, PV/volume topology, affinity | Events `FailedScheduling`, requests/limits, quota và node |
-| Deployment revision rollback nhưng hệ thống vẫn lỗi | DB migration, Secret/ConfigMap, Gateway route không rollback | So release artifact và toàn bộ dependency được cập nhật |
-| Pod mới bị restart liên tục | Image/command/probe/secret/OOMKilled | `kubectl describe pod`, Events, logs `--previous` |
+| Canary Deployment Pods Running yet receiving zero traffic | Gateway/Ingress route, backend weights, Service selector, hostname | Check route conditions, Service, EndpointSlices, router telemetry |
+| Weight set to 5% yet measured split differs from 5% | Small sample, keep-alive, session affinity, multi-layer routing, retries | Check what traffic unit is weighted and sample size/window |
+| Blue-green cutover returns 503 | Green NotReady, missing endpoints, wrong port/selector, or proxy lag | `describe` Service/Pod, EndpointSlices, Gateway/LB health |
+| Green runs yet p95 latency worsens | Resource/CPU throttling, config, dependencies, cold cache | Compare metrics by version on matching request types |
+| Both canary and stable report 5xx | Shared dependency, DB/schema, network, or cluster overload | Trace shared dependencies before aborting/restarting blindly |
+| Route `Accepted` yet no traffic arrives | Hostname/listener/DNS/LB/TLS or network policy mismatch | Inspect `HTTPRoute` status, Gateway listener, DNS, network path |
+| Selector rolled back yet some clients still hit green | Endpoint propagation, persistent connections, proxy/session affinity | Issue fresh requests; monitor draining and route metrics |
+| HPA scaling canary shifts replica ratio | Scaling is independent of traffic-routing rules | Separate replica counts from request weights; check each HPA |
+| Both groups run out of capacity | Quotas, node resources, PV/volume topology, affinity | `FailedScheduling` Events, requests/limits, quotas, nodes |
+| Deployment revision rolled back yet system stays broken | Unreverted DB migration, Secret/ConfigMap, or Gateway route | Compare release artifacts and all updated dependencies |
+| New Pods crash-loop repeatedly | Image/command/probes/secrets/`OOMKilled` | `kubectl describe pod`, Events, `logs --previous` |
 
-### 11.1. Chuỗi điều tra theo từng tầng
+### 11.1. Layered Investigation Sequence
 
 ```bash
-# 1. Đúng cluster và namespace?
+# 1. Right cluster and namespace?
 kubectl config current-context
 kubectl -n progressive-lab get deployments,pods,services -o wide
 
-# 2. Workload có sẵn sàng không?
+# 2. Is the workload ready?
 kubectl -n progressive-lab describe deployment web-green
 kubectl -n progressive-lab get pods -l app=web-demo --show-labels
 kubectl -n progressive-lab get events \
   --sort-by=.metadata.creationTimestamp
 
-# 3. Điểm routing đang chọn backend nào?
+# 3. Which backends is routing selecting?
 kubectl -n progressive-lab get service web-live -o yaml
 kubectl -n progressive-lab get endpointslices \
   -l kubernetes.io/service-name=web-live
 
-# 4. Chỉ khi HTTPRoute tồn tại và bạn có quyền đọc:
+# 4. Only if HTTPRoute exists and you have read permission:
 kubectl -n progressive-lab describe httproute web-progressive
 ```
 
-Tiếp tục điều tra theo chặng:
+Continue tracing by stage:
 
-1. **API:** manifest/CRD/controller đã tồn tại và không bị admission từ chối?
-2. **Deployment/ReplicaSet:** số replica desired/available, rollout status và revision là gì?
-3. **Pod:** đang ở node nào, Ready chưa, Events/scheduling/image/volume/probe có vấn đề?
-4. **Service/EndpointSlice:** selector và endpoint có khớp phiên bản được chọn không?
-5. **Gateway/LB:** route Accepted, ResolvedRefs, hostname và weight có đúng, metric request từng backend thế nào?
-6. **Ứng dụng/dữ liệu:** HTTP errors, latency, auth, database, queue và side effect khác nhau ra sao?
+1. **API:** do manifests/CRDs/controllers exist without admission rejections?
+2. **Deployment/ReplicaSet:** what are desired/available replicas, rollout status, and revisions?
+3. **Pods:** which nodes are they on, are they Ready, any Events/scheduling/image/volume/probe failures?
+4. **Service/EndpointSlices:** do selectors and endpoints match the intended version?
+5. **Gateway/LB:** are routes `Accepted` and `ResolvedRefs`, do hostnames/weights match, and what do per-backend request metrics show?
+6. **App/data:** how do HTTP errors, latency, auth, databases, queues, and side effects differ?
 
-Lỗi `Forbidden` khi đọc resource có thể chỉ là thiếu RBAC, không chứng minh resource không tồn tại. Không tự cấp quyền cluster-admin hoặc sửa resource sản xuất để “xác minh nhanh”.
+`Forbidden` errors when reading resources may simply mean insufficient RBAC rather than missing objects. Never grant `cluster-admin` or edit production resources "for a quick check."
 
-## 12. Checklist trước khi dùng canary hoặc blue-green ở production
+## 12. Checklist Before Using Canary or Blue-Green in Production
 
-1. **Định nghĩa rõ version:** image digest, commit Git, manifest release, config và DB migration tương ứng.
-2. **Chọn một cơ chế routing chính:** Service selector, Gateway, ingress hay mesh; biết chính xác nơi quyết định traffic.
-3. **Kiểm tra selector/hostname/port:** stable và canary không bị chọn nhầm; preview backend truy cập đúng bản.
-4. **Bảo đảm readiness và startup:** Pod mới nhận traffic chỉ khi thực sự phục vụ được; liveness không restart nhầm khi tải cao.
-5. **Dự toán capacity:** blue+green hoặc stable+canary cùng chạy, tính CPU/RAM, quota, surge, HPA và node placement.
-6. **Thiết kế dữ liệu cùng sống:** schema/database/event/session/cache tương thích trong thời gian hai version hoạt động.
-7. **Có quality gate rõ:** metric, khoảng quan sát, mức sample tối thiểu, ngưỡng promote/hold/abort, phân công phê duyệt.
-8. **Kiểm chứng từ client thật:** không chỉ dựa vào `kubectl get pods` hoặc giả định Service selector đã hội tụ ngay tức thì.
-9. **Chuẩn bị rollback nhiều lớp:** traffic rule, workload, config, dữ liệu, kết nối dài và phương án roll forward khi cần.
-10. **Chạy thử ở staging:** diễn tập failed readiness, 503 ở Gateway, quota thiếu, mất dependency và sai định tuyến.
-11. **Quan sát và audit:** lưu bản ghi ai đổi weights/selector lúc nào, image digest đang active và metric trước/sau cutover.
-12. **Dọn đúng thời điểm:** retire stable/blue cũ chỉ khi đủ tự tin; tránh xóa vội nhóm dự phòng hoặc PVC chưa có backup.
+1. **Define versions explicitly:** image digests, Git commits, release manifests, configs, and matching DB migrations.
+2. **Choose one primary routing mechanism:** Service selector, Gateway, ingress, or mesh; know clearly where traffic is steered.
+3. **Verify selectors/hostnames/ports:** stable and canary never mix accidentally; preview backends hit the right version.
+4. **Ensure accurate readiness and startup:** new Pods receive traffic only when truly ready to serve; liveness does not kill Pods under high load.
+5. **Size capacity:** blue+green or stable+canary run concurrently—budget CPU/RAM, quotas, surge, HPA, and node placement.
+6. **Design coexisting data compatibility:** schemas/databases/events/sessions/caches remain compatible while two versions run.
+7. **Set explicit quality gates:** metrics, observation windows, minimum sample sizes, promote/hold/abort thresholds, and approval owners.
+8. **Verify from real clients:** never rely solely on `kubectl get pods` or assume Service selectors converge instantaneously.
+9. **Prepare multi-layer rollback:** traffic rules, workloads, configs, data, long-lived connections, and roll-forward plans when needed.
+10. **Rehearse in staging:** test failing readiness, Gateway 503s, quota exhaustion, dependency outages, and misrouting.
+11. **Audit and observe:** log who changed weights/selectors and when, active image digests, and pre/post-cutover metrics.
+12. **Clean up at the right time:** retire old stable/blue only once confident; never prematurely delete fallback groups or unbacked-up PVCs.
 
-## 13. Câu hỏi tự kiểm tra
+## 13. Self-Check Questions
 
-1. Vì sao một Deployment có 3 Pod cũ và 1 Pod mới trong RollingUpdate **không tự tương đương** canary 25% request?
-2. Deployment có thể tự từ chối promote khi p95 latency của ứng dụng tăng vượt ngưỡng không? Thành phần bổ sung nào cần tham gia?
-3. Phân biệt **blue-green cutover** qua `Service.spec.selector` với **canary weighted routing** qua `HTTPRoute.spec.rules[].backendRefs`.
-4. Nếu Gateway API chưa được cài hoặc không có controller, manifest `HTTPRoute` sẽ gặp những vấn đề gì?
-5. Một HTTPRoute có weight blue=95, green=5. Có phải đúng 5 trong mọi nhóm 100 request sẽ tới green không? Vì sao?
-6. Khi chuyển `web-live` từ blue sang green, revision của Deployment blue/green có bắt buộc tăng không?
-7. Vì sao `kubectl port-forward service/web-live` không phải cách kiểm chứng đáng tin cậy cho một cutover vừa diễn ra?
-8. Rollback traffic về blue có hoàn tác database migration do green thực hiện không?
-9. Khi giữ cả blue và green, rủi ro nào có thể xảy ra về node capacity, PVC và kết nối dài?
-10. HPA thay số replica canary có nghĩa tỷ lệ traffic canary từ 5% sẽ tự tăng theo không, nếu Gateway đang giữ weight cố định?
-11. Nếu Pod green Ready nhưng HTTPRoute chưa `Accepted` hoặc `ResolvedRefs`, nên điều tra ở lớp nào trước?
-12. Một release tăng lỗi 5xx từ cả stable và canary cùng lúc. Vì sao cần điều tra dependency chung trước khi cho rằng canary là nguyên nhân?
+1. Why is a Deployment with 3 old Pods and 1 new Pod during RollingUpdate **not automatically equivalent** to a 25% request canary?
+2. Can a Deployment automatically reject promotion when app p95 latency breaches a threshold? What additional components are needed?
+3. Contrast **blue-green cutover** via `Service.spec.selector` with **canary weighted routing** via `HTTPRoute.spec.rules[].backendRefs`.
+4. If Gateway API is not installed or lacks a controller, what issues will an `HTTPRoute` manifest encounter?
+5. An `HTTPRoute` specifies `blue=95`, `green=5`. Will exactly 5 out of every 100 requests always hit green? Why or why not?
+6. When switching `web-live` from blue to green, must the revisions of the blue/green Deployments increment?
+7. Why is `kubectl port-forward service/web-live` an unreliable way to verify a cutover that just occurred?
+8. Does rolling traffic back to blue undo database migrations executed by green?
+9. When keeping both blue and green alive, what risks arise around node capacity, PVCs, and long-lived connections?
+10. If HPA changes canary replica counts while Gateway holds fixed weights, does the 5% canary traffic share automatically rise too?
+11. If green Pods are Ready yet `HTTPRoute` lacks `Accepted` or `ResolvedRefs`, which layer should you inspect first?
+12. A release spikes 5xx errors on both stable and canary simultaneously. Why check shared dependencies before blaming the canary?
 
-**Gợi ý trả lời:** (1) Tỷ lệ Pod không bảo đảm tỷ lệ request; còn phụ thuộc connection, readiness và thuật toán proxy. (2) Không; cần metric/SLI, quality gate, controller/pipeline/người vận hành. (3) Service selector chuyển nhóm backend active; HTTPRoute có thể chia traffic theo weight. (4) API có thể không nhận Kind, controller không lập trình dataplane hoặc route không gắn được Gateway. (5) Không, weight là mục tiêu trên nhiều request và chịu ảnh hưởng mẫu/triển khai. (6) Không; Service riêng thay đổi không sửa Pod template. (7) Port-forward có thể gắn với một Pod được chọn trước khi Service đổi. (8) Không. (9) Thiếu quota/node, volume mount không tương thích, session/connection draining. (10) Không nếu route weight giữ nguyên; replica và traffic là hai vòng điều khiển khác nhau. (11) Gateway listener, reference, hostname, controller và routing. (12) Dependency chung có thể gây cả hai nhóm lỗi; cần so sánh telemetry trước khi kết luận.
+**Answer hints:** (1) Pod ratio does not guarantee request ratio; connections, readiness, and proxy algorithms matter. (2) No; requires metrics/SLIs, quality gates, and controller/pipeline/operator decisions. (3) Service selector switches the active backend group; `HTTPRoute` splits traffic by weights. (4) API may not recognize the Kind, no controller programs the dataplane, or the route fails to attach to a Gateway. (5) No, weights are statistical targets across many requests influenced by sample size and implementation. (6) No; editing a separate Service does not modify Pod templates. (7) Port-forward binds to a Pod picked before the Service selector changed. (8) No. (9) Quota/node exhaustion, incompatible volume mounts, session/connection draining issues. (10) Not if route weights stay fixed; replicas and traffic routing are separate control loops. (11) Gateway listeners, references, hostnames, controller, and routing config. (12) Shared dependencies can fail both groups; compare telemetry before concluding.
 
-**Ghi nhớ:** **Deployment/ReplicaSet quản lý Pod theo trạng thái mong muốn; canary và blue-green còn cần điều khiển đường traffic, xác minh chất lượng, quyết định promote/abort và kế hoạch rollback nhiều lớp.** Canary chuyển một phần request có đo lường; blue-green giữ hai nhóm rồi chuyển backend active. Để triển khai an toàn, hãy đánh giá **Pod Ready → Service endpoint → Gateway/LB routing → SLO/nghiệp vụ → dữ liệu và khả năng phục hồi**, không chỉ nhìn rollout đã hoàn tất.
+**Takeaway:** **Deployment/ReplicaSet manage Pods toward desired state; canary and blue-green additionally require traffic control, quality verification, promote/abort decisions, and multi-layer rollback plans.** Canary shifts a measured slice of requests; blue-green runs two groups and flips the active backend. For safe releases, evaluate **Pod Ready → Service endpoints → Gateway/LB routing → SLOs/business correctness → data and recovery readiness**, rather than stopping at rollout completion.

@@ -1,64 +1,64 @@
-# Lựa chọn cách xử lý theo kích thước dữ liệu và yêu cầu kiểm soát
+# Choosing a Processing Approach by Data Size and Control Requirements
 
-Trong Jackson, cùng một tài liệu JSON có thể được xử lý bằng Data Binding, Tree Model hoặc Streaming API. Không có cách nào luôn tốt nhất cho mọi tình huống. Lựa chọn phù hợp phụ thuộc vào lượng dữ liệu, cấu trúc có ổn định hay không, phần dữ liệu cần truy cập và mức độ kiểm soát mà ứng dụng cần đối với bộ nhớ, luồng đọc/ghi và lỗi.
+In Jackson, the same JSON document can be processed using Data Binding, the Tree Model, or the Streaming API. No single approach is always best for every situation. The right choice depends on data volume, whether the structure is stable, which parts of the data need to be accessed, and the level of control the application needs over memory, read/write flow, and errors.
 
-Một request API chỉ chứa vài thuộc tính thường có thể ánh xạ thẳng vào DTO. Một tệp JSON chứa hàng triệu bản ghi lại cần cách xử lý khác: nếu đọc toàn bộ thành một `List` hoặc một cây `JsonNode`, ứng dụng có thể phải giữ toàn bộ dữ liệu trong heap cùng lúc. Khi đó, Streaming API hoặc cách kết hợp streaming với ánh xạ từng bản ghi sẽ phù hợp hơn.
+An API request containing only a few properties can usually be mapped straight into a DTO. A JSON file containing millions of records requires a different approach: if read entirely into a `List` or a `JsonNode` tree, the application may have to keep all the data in the heap at the same time. In that case, the Streaming API or a hybrid of streaming with per-record mapping is more suitable.
 
-Chủ đề này tập trung vào việc chọn cách xử lý trong kiến trúc Jackson theo hai trục chính: **kích thước và hình dạng dữ liệu**, cùng với **mức kiểm soát cần thiết**.
+This topic focuses on choosing a processing approach in Jackson's architecture along two main axes: **data size and shape**, along with **required level of control**.
 
-## 1. Ba cách xử lý chính trong Jackson
+## 1. Three Primary Processing Approaches in Jackson
 
-Jackson cung cấp ba mức làm việc thường gặp với JSON:
+Jackson provides three common levels of working with JSON:
 
-| Cách xử lý | API tiêu biểu | Cách chương trình nhìn dữ liệu | Đặc điểm chính |
+| Processing Approach | Representative APIs | How the Program Sees Data | Key Characteristics |
 |---|---|---|---|
-| Data Binding | `ObjectMapper`, `ObjectReader`, `ObjectWriter` | Đối tượng Java có kiểu rõ ràng | Thuận tiện khi cấu trúc đã biết; thường tạo toàn bộ object graph của giá trị được đọc |
-| Tree Model | `JsonNode`, `ObjectNode`, `ArrayNode` | Cây nút JSON | Linh hoạt khi cấu trúc thay đổi hoặc cần truy cập, sửa nhiều vị trí |
-| Streaming API | `JsonParser`, `JsonGenerator` | Chuỗi token được đọc hoặc ghi tuần tự | Kiểm soát chi tiết, có thể xử lý từng phần mà không giữ toàn bộ tài liệu trong bộ nhớ |
+| Data Binding | `ObjectMapper`, `ObjectReader`, `ObjectWriter` | Strongly typed Java objects | Convenient when structure is known; typically creates the entire object graph of the read value |
+| Tree Model | `JsonNode`, `ObjectNode`, `ArrayNode` | Tree of JSON nodes | Flexible when structure varies or multiple locations need inspection and editing |
+| Streaming API | `JsonParser`, `JsonGenerator` | Sequence of tokens read or written sequentially | Fine-grained control; can process incrementally without holding the entire document in memory |
 
-Các cách này không loại trừ nhau. Data Binding và Tree Model của Jackson Databind cũng được xây dựng trên nền parser/generator của Jackson Core. Một ứng dụng có thể dùng Streaming API để duyệt một mảng rất lớn, sau đó dùng Data Binding để chuyển từng object trong mảng thành DTO. Đây thường là lựa chọn cân bằng giữa khả năng kiểm soát và độ dễ đọc của code.
+These approaches are not mutually exclusive. Jackson Databind's Data Binding and Tree Model are themselves built on top of Jackson Core's parsers/generators. An application can use the Streaming API to iterate over a very large array, then use Data Binding to convert each object in the array into a DTO. This is often a balanced choice between control and code readability.
 
-## 2. Kích thước dữ liệu không chỉ là số byte của tệp
+## 2. Data Size Is More Than Just File Byte Count
 
-Trước khi chọn API, cần hiểu dữ liệu thực sự tiêu tốn tài nguyên ở đâu. Kích thước tệp JSON trên đĩa hoặc kích thước body HTTP không đồng nghĩa với lượng heap mà ứng dụng cần.
+Before choosing an API, you need to understand where data actually consumes resources. The size of a JSON file on disk or an HTTP body does not equal the amount of heap the application needs.
 
-Khi đọc JSON, dữ liệu có thể tồn tại qua nhiều dạng:
+When reading JSON, data can exist in several forms:
 
 ```text
-Body HTTP / tệp JSON
+HTTP Body / JSON file
         |
         v
-Byte đầu vào và bộ đệm đọc
+Input bytes and read buffers
         |
         v
-Token JSON hoặc cây JsonNode
+JSON tokens or JsonNode tree
         |
         v
-Đối tượng Java, String, List, Map và các object lồng nhau
+Java objects, Strings, Lists, Maps, and nested objects
         |
         v
-Xử lý nghiệp vụ / lưu trữ / phản hồi
+Business processing / persistence / response
 ```
 
-Một chuỗi JSON ngắn có thể tạo ra nhiều đối tượng Java, chuỗi ký tự và phần tử collection. Object graph trong heap thường lớn hơn kích thước văn bản đầu vào do chi phí header đối tượng, tham chiếu, cấu trúc collection và cách lưu chuỗi. Nếu dữ liệu được nén khi truyền, kích thước sau giải nén còn có thể lớn hơn đáng kể kích thước trên mạng.
+A short JSON string can create many Java objects, character strings, and collection elements. The object graph in the heap is often larger than the input text size due to object header overhead, references, collection structures, and string storage. If data is compressed during transit, the decompressed size can also be substantially larger than the size over the network.
 
-Vì vậy, khi đánh giá quy mô dữ liệu, hãy xem xét:
+Therefore, when evaluating data scale, consider:
 
-- Số byte sau giải nén và số ký tự cần xử lý.
-- Số lượng phần tử trong array hoặc số object cần tạo.
-- Độ sâu lồng nhau và số thuộc tính trong mỗi object.
-- Độ dài tối đa của chuỗi, số và tên trường.
-- Số lượng object Java được giữ đồng thời trong heap.
-- Dữ liệu có cần truy cập ngẫu nhiên, sắp xếp hoặc tổng hợp toàn cục hay chỉ cần duyệt một lần.
-- Tốc độ dữ liệu đến và khả năng xử lý của tầng phía sau.
+- Decompressed byte count and number of characters to process.
+- Number of elements in arrays or number of objects to instantiate.
+- Nesting depth and number of properties per object.
+- Maximum length of strings, numbers, and field names.
+- Number of Java objects held simultaneously in the heap.
+- Whether the data needs random access, sorting, or global aggregation, or only a single pass.
+- Arrival rate of data and processing capacity of downstream layers.
 
-Không nên đặt một ngưỡng byte cố định để kết luận khi nào phải dùng Streaming API. Cùng một kích thước JSON, danh sách nhiều object nhỏ có thể có chi phí khác với một object chứa các chuỗi rất dài hoặc cây lồng sâu. Hãy đo trên dữ liệu đại diện và trong giới hạn bộ nhớ thực tế của ứng dụng.
+Do not set a fixed byte threshold to decide when to use the Streaming API. For the same JSON size, a list of many small objects can have a different cost profile than a single object containing very long strings or a deeply nested tree. Measure on representative data within the application's actual memory limits.
 
-## 3. Data Binding: chọn khi cấu trúc rõ ràng và object graph có thể giữ trong bộ nhớ
+## 3. Data Binding: Choose When Structure Is Clear and the Object Graph Fits in Memory
 
-Data Binding phù hợp khi ứng dụng biết trước cấu trúc dữ liệu và muốn làm việc với các lớp Java có kiểu cụ thể. Đây là lựa chọn phổ biến cho request/response API, DTO, cấu hình nhỏ và message có kích thước vừa phải.
+Data Binding is suitable when the application knows the data structure in advance and wants to work with concretely typed Java classes. This is a common choice for API requests/responses, DTOs, small configurations, and moderately sized messages.
 
-Ví dụ, JSON mô tả một học viên:
+For example, JSON describing a student:
 
 ```json
 {
@@ -68,7 +68,7 @@ Ví dụ, JSON mô tả một học viên:
 }
 ```
 
-Mô hình Java:
+Java model:
 
 ```java
 public class Student {
@@ -105,7 +105,7 @@ public class Student {
 }
 ```
 
-Đọc một object:
+Reading a single object:
 
 ```java
 ObjectMapper mapper = new ObjectMapper();
@@ -116,9 +116,9 @@ try (InputStream input = Files.newInputStream(path)) {
 }
 ```
 
-Truyền `InputStream` giúp tránh bước tự đọc toàn bộ tệp vào một `String` trước khi parse. Tuy nhiên, Jackson vẫn tạo object graph tương ứng với giá trị được ánh xạ. Nếu giá trị gốc là một array lớn được ánh xạ thành `List<Student>`, toàn bộ danh sách thường vẫn được giữ trong bộ nhớ sau khi đọc xong.
+Passing an `InputStream` avoids manually reading the entire file into a `String` before parsing. However, Jackson still constructs the object graph corresponding to the mapped value. If the root value is a large array mapped to `List<Student>`, the entire list typically remains held in memory after reading completes.
 
-Ví dụ đọc toàn bộ danh sách:
+Example reading the entire list:
 
 ```java
 List<Student> students;
@@ -135,23 +135,23 @@ for (Student student : students) {
 }
 ```
 
-Đoạn code trên ngắn và dễ hiểu. Nó phù hợp khi số phần tử được giới hạn ở mức ứng dụng có thể chứa an toàn. Nhưng nếu tệp có hàng triệu phần tử, `List<Student>` cùng các object con có thể chiếm nhiều heap, gây tăng thời gian garbage collection hoặc dẫn đến `OutOfMemoryError`.
+The snippet above is concise and easy to read. It is suitable when the number of elements is bounded within what the application can safely hold. However, if the file has millions of elements, `List<Student>` and its child objects can consume large amounts of heap, increasing garbage collection time or leading to `OutOfMemoryError`.
 
-**Nên chọn Data Binding trực tiếp khi:**
+**Choose direct Data Binding when:**
 
-- Cấu trúc JSON ổn định, có DTO hoặc mô hình Java tương ứng.
-- Dữ liệu mỗi request hoặc message có giới hạn kích thước hợp lý.
-- Logic nghiệp vụ cần dùng nhiều trường và quan hệ kiểu của đối tượng.
-- Việc giữ object graph trong bộ nhớ không vượt ngân sách heap.
-- Code rõ ràng và khả năng bảo trì quan trọng hơn việc tự kiểm soát từng token.
+- The JSON structure is stable and has a corresponding DTO or Java model.
+- Each request or message payload has a reasonable size bound.
+- Business logic needs to use many fields and typed relationships on the objects.
+- Keeping the object graph in memory fits within the heap budget.
+- Code clarity and maintainability matter more than manual token-level control.
 
-Data Binding không đồng nghĩa với việc phải nạp toàn bộ tệp thành chuỗi. Dùng `InputStream` hoặc `Reader` vẫn cho phép Jackson đọc từ nguồn tuần tự; điểm cần phân biệt là **đối tượng kết quả có được giữ toàn bộ trong bộ nhớ hay không**.
+Data Binding does not mean loading the entire file into a string. Using `InputStream` or `Reader` still allows Jackson to read from a sequential source; the distinction to watch is **whether the resulting objects are held entirely in memory**.
 
-## 4. Tree Model: chọn khi cần linh hoạt và truy cập cấu trúc động
+## 4. Tree Model: Choose When Flexibility and Dynamic Structure Access Are Needed
 
-Tree Model biểu diễn JSON thành cây nút. `ObjectNode` đại diện object, `ArrayNode` đại diện array, còn `JsonNode` là kiểu cơ sở để làm việc với các loại nút khác nhau.
+The Tree Model represents JSON as a tree of nodes. `ObjectNode` represents objects, `ArrayNode` represents arrays, and `JsonNode` is the base type for working with different kinds of nodes.
 
-Ví dụ đọc một tài liệu:
+Example reading a document:
 
 ```java
 JsonNode root;
@@ -164,15 +164,15 @@ String eventType = root.path("eventType").asText();
 JsonNode payload = root.path("payload");
 ```
 
-Tree Model hữu ích khi:
+The Tree Model is useful when:
 
-- JSON có cấu trúc thay đổi giữa các loại message.
-- Chỉ một phần tài liệu có schema ổn định.
-- Chương trình cần duyệt, tìm kiếm hoặc sửa nhiều vị trí trong JSON.
-- Cần giữ nguyên phần dữ liệu chưa biết trong khi cập nhật một số trường.
-- Cần xây dựng JSON động trước khi ghi ra ngoài.
+- JSON structure varies across message types.
+- Only part of the document has a stable schema.
+- The program needs to traverse, search, or modify multiple places in JSON.
+- Unknown data parts must be preserved intact while updating a few fields.
+- Dynamic JSON must be built before writing it out.
 
-Ví dụ thay đổi một thuộc tính:
+Example modifying a property:
 
 ```java
 ObjectNode root = (ObjectNode) mapper.readTree(json);
@@ -182,21 +182,21 @@ root.put("source", "import-job");
 String updatedJson = mapper.writeValueAsString(root);
 ```
 
-Tree Model giúp thao tác thuận tiện vì chương trình có thể truy cập một nút nhiều lần. Đổi lại, toàn bộ cây thường phải tồn tại trong bộ nhớ. Với một JSON khổng lồ, việc tạo cây có thể tốn nhiều heap hơn cả việc ánh xạ trực tiếp sang một mô hình Java gọn, do cây cần các đối tượng nút và cấu trúc tham chiếu cho từng phần tử.
+The Tree Model makes operations convenient because the program can access a node multiple times. In return, the whole tree usually has to reside in memory. For a huge JSON document, building a tree can take even more heap than mapping directly to a compact Java model, since the tree requires node objects and reference structures for every element.
 
-Một lưu ý khác: `path("field")` trả về `MissingNode` nếu không tìm thấy đường dẫn; `get("field")` có thể trả về `null` khi trường không tồn tại. Dù dùng cách nào, cần phân biệt trường bị thiếu, trường JSON có giá trị `null` và giá trị sai kiểu khi hợp đồng dữ liệu yêu cầu phân biệt các trạng thái đó.
+Another note: `path("field")` returns `MissingNode` if the path is not found; `get("field")` can return `null` when the field does not exist. Whichever approach you use, distinguish missing fields, JSON fields with value `null`, and mistyped values when the data contract requires differentiating those states.
 
-**Nên chọn Tree Model khi** tính linh hoạt và khả năng thao tác theo cấu trúc JSON quan trọng hơn việc tiết kiệm bộ nhớ ở mức tối đa, và tài liệu đủ nhỏ để giữ trong heap.
+**Choose the Tree Model when** flexibility and structural JSON manipulation matter more than maximizing memory savings, and the document is small enough to fit in the heap.
 
-## 5. Streaming API: chọn khi cần xử lý tuần tự và kiểm soát tài nguyên
+## 5. Streaming API: Choose When Sequential Processing and Resource Control Are Needed
 
-Streaming API của Jackson Core làm việc với các token như `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING`, `START_ARRAY` và `END_ARRAY`. Parser đọc lần lượt từ nguồn dữ liệu; generator ghi JSON theo từng phần.
+Jackson Core's Streaming API works with tokens such as `START_OBJECT`, `FIELD_NAME`, `VALUE_STRING`, `START_ARRAY`, and `END_ARRAY`. The parser reads sequentially from the data source; the generator writes JSON incrementally.
 
-Ưu điểm chính là chương trình có thể xử lý một phần rồi giải phóng hoặc chuyển tiếp phần đó, thay vì giữ toàn bộ tài liệu trong bộ nhớ. Cách này đặc biệt hữu ích với tệp lớn, luồng dữ liệu liên tục hoặc pipeline cần xử lý từng bản ghi.
+The main advantage is that the program can process a chunk and then release or forward it, rather than holding the entire document in memory. This is particularly useful for large files, continuous data streams, or pipelines that process records one by one.
 
-### 5.1. Đọc một array lớn theo từng object
+### 5.1. Reading a Large Array Object by Object
 
-Giả sử tệp JSON có cấu trúc array gồm nhiều object `Student`:
+Suppose a JSON file contains an array of many `Student` objects:
 
 ```json
 [
@@ -206,7 +206,7 @@ Giả sử tệp JSON có cấu trúc array gồm nhiều object `Student`:
 ]
 ```
 
-Có thể dùng parser để duyệt từng phần tử, sau đó nhờ `ObjectMapper` ánh xạ riêng từng object:
+You can use a parser to iterate over each element, then have `ObjectMapper` map each individual object:
 
 ```java
 import com.fasterxml.jackson.core.JsonParser;
@@ -252,13 +252,13 @@ public class LargeStudentImport {
 }
 ```
 
-Parser dừng ở đầu array, sau đó vòng lặp đi tới từng `START_OBJECT`. `mapper.readValue(parser, Student.class)` tiêu thụ object hiện tại và trả về một `Student`. Vòng lặp tiếp tục với token kế tiếp. Nhờ vậy, ứng dụng chỉ cần giữ bản ghi đang xử lý và những dữ liệu mà tầng nghiệp vụ chủ động tích lũy.
+The parser stops at the start of the array, and then the loop advances to each `START_OBJECT`. `mapper.readValue(parser, Student.class)` consumes the current object and returns a `Student`. The loop continues with the next token. As a result, the application only needs to hold the record currently being processed and whatever data the business layer intentionally accumulates.
 
-Đây là mô hình kết hợp: Streaming API điều khiển việc duyệt tài liệu lớn, còn Data Binding xử lý cấu trúc của từng phần tử. Code vẫn làm việc với DTO có kiểu rõ ràng mà không phải tạo `List<Student>` cho toàn bộ tệp.
+This is a hybrid pattern: the Streaming API controls traversal of the large document, while Data Binding handles the structure of each element. Code still works with strongly typed DTOs without creating a `List<Student>` for the entire file.
 
-### 5.2. Đọc thủ công các trường cần thiết
+### 5.2. Manually Reading Only Needed Fields
 
-Nếu chỉ cần một vài trường từ mỗi object, có thể đọc token trực tiếp thay vì tạo đầy đủ DTO:
+If only a few fields are needed from each object, tokens can be read directly instead of creating full DTOs:
 
 ```java
 try (JsonParser parser = mapper.getFactory().createParser(input)) {
@@ -273,13 +273,13 @@ try (JsonParser parser = mapper.getFactory().createParser(input)) {
 }
 ```
 
-Đây chỉ là minh họa cho việc tìm một trường trong luồng token. Với cấu trúc lồng nhau, code thực tế phải theo dõi vị trí object/array và xử lý đúng phạm vi của từng trường. Nếu cần bỏ qua toàn bộ một object hoặc array con mà không đọc từng token bên trong, `parser.skipChildren()` có thể giúp chuyển tới cuối cấu trúc con đó.
+This only illustrates finding a field in a token stream. With nested structures, real code must track object/array positions and handle each field's proper scope. If you need to skip an entire nested object or array without reading every token inside, `parser.skipChildren()` can advance to the end of that child structure.
 
-Đọc token thủ công đem lại quyền kiểm soát cao, nhưng dễ phát sinh code phức tạp nếu cấu trúc có nhiều nhánh, trường tùy chọn hoặc kiểu lồng nhau. Khi phần tử có mô hình ổn định, ánh xạ từng object thường dễ bảo trì hơn.
+Manual token reading provides high control, but easily leads to complex code when structures have many branches, optional fields, or nested types. When elements have a stable model, mapping individual objects is usually easier to maintain.
 
-### 5.3. Ghi JSON theo luồng
+### 5.3. Writing JSON in a Stream
 
-Khi tạo một kết quả lớn, tránh ghép toàn bộ JSON thành một chuỗi nếu không cần thiết. Có thể dùng `JsonGenerator` để ghi array và từng object lần lượt:
+When generating a large output, avoid concatenating the entire JSON into one string unnecessarily. You can use `JsonGenerator` to write an array and each object sequentially:
 
 ```java
 import com.fasterxml.jackson.core.JsonGenerator;
@@ -305,104 +305,104 @@ public static void exportStudents(
 }
 ```
 
-Generator ghi dấu bắt đầu array, từng object và dấu kết thúc array ra output stream. `Iterable<Student>` ở đây cần cung cấp dữ liệu theo cách phù hợp với mục tiêu tiết kiệm bộ nhớ; nếu nó đã là một `List` rất lớn được nạp sẵn, phần lưu trữ danh sách vẫn tiêu tốn heap. Streaming ở tầng JSON không tự động làm cho toàn bộ pipeline trở thành streaming.
+The generator writes the array start marker, each object, and the array end marker to the output stream. `Iterable<Student>` here must supply data in a way aligned with memory-saving goals; if it is already a huge pre-loaded `List`, storing the list still consumes heap. Streaming at the JSON layer does not automatically make the entire pipeline streaming.
 
-**Nên chọn Streaming API khi:**
+**Choose the Streaming API when:**
 
-- Tài liệu lớn đến mức không thể hoặc không nên giữ toàn bộ object graph trong heap.
-- Có thể xử lý dữ liệu theo thứ tự, từng bản ghi hoặc từng đoạn.
-- Cần dừng sớm khi gặp điều kiện, bỏ qua nhánh không cần thiết hoặc kiểm soát thứ tự đọc/ghi.
-- Cần giới hạn lượng dữ liệu được đưa vào từng bước của pipeline.
-- Cần đọc/ghi liên tục từ file, network stream hoặc nguồn dữ liệu khác.
+- The document is too large to keep, or should not keep, the entire object graph in the heap.
+- Data can be processed sequentially, record by record or chunk by chunk.
+- You need to stop early on a condition, skip unnecessary branches, or control read/write order.
+- You need to bound the amount of data entering each step of a pipeline.
+- You need continuous reading/writing from files, network streams, or other data sources.
 
-## 6. Chọn cách kết hợp: streaming bên ngoài, binding bên trong
+## 6. Choosing a Hybrid Approach: Streaming Outside, Binding Inside
 
-Trong nhiều hệ thống nhập/xuất dữ liệu, phương án thực tế nhất là không chọn một API duy nhất cho mọi cấp cấu trúc.
+In many data import/export systems, the most practical option is not picking a single API for every structural level.
 
-Ví dụ một tệp chứa hàng triệu đơn hàng:
+For example, a file containing millions of orders:
 
 ```text
 InputStream
     |
     v
-JsonParser đọc array theo thứ tự
+JsonParser reads array sequentially
     |
-    +--> ObjectMapper ánh xạ một order thành Order DTO
+    +--> ObjectMapper maps one order into Order DTO
     |        |
     |        v
-    |     Validate bản ghi
+    |     Validate record
     |        |
     |        v
-    |     Ghi theo batch vào database
+    |     Write in batches to database
     |
-    +--> Đọc object tiếp theo
+    +--> Read next object
     |
     v
-Kết thúc array và xác nhận không còn nội dung thừa
+End array and verify no trailing content remains
 ```
 
-Cách kết hợp này có một số lợi ích:
+This hybrid approach offers several benefits:
 
-- Parser kiểm soát phạm vi tài liệu lớn và vị trí hiện tại.
-- Data Binding chuyển từng phần tử thành kiểu Java có cấu trúc.
-- Validation và ghi dữ liệu có thể thực hiện theo batch để cân bằng chi phí I/O.
-- Bộ nhớ được giới hạn gần với kích thước một bản ghi cộng với batch đang xử lý, nếu các tầng phía sau cũng không tích lũy vô hạn.
+- The parser controls the scope of the large document and the current position.
+- Data Binding turns each element into a structured Java type.
+- Validation and persistence can be done in batches to balance I/O overhead.
+- Memory is bounded close to the size of one record plus the active batch, provided downstream layers also do not accumulate unboundedly.
 
-Nếu mỗi batch có `B` bản ghi và mỗi bản ghi có object graph trung bình chiếm `M` byte, phần dữ liệu bản ghi được giữ trong bộ nhớ có thể tỷ lệ với `B × M`, cộng thêm parser buffer, batch metadata và các cấu trúc khác. Đây chỉ là mô hình ước lượng; cần đo heap thực tế vì kích thước object thay đổi theo nội dung và JVM.
+If each batch has `B` records and each record has an average object graph taking `M` bytes, the record data held in memory can be proportional to `B × M`, plus parser buffers, batch metadata, and other structures. This is only an estimation model; measure actual heap usage because object size varies with content and the JVM.
 
-Batch nhỏ giảm lượng heap và thời gian giữ dữ liệu, nhưng có thể tăng số lần gọi database. Batch lớn giảm số lần ghi nhưng tăng bộ nhớ và chi phí khi phải rollback hoặc retry. Hãy chọn kích thước batch dựa trên throughput, giới hạn bộ nhớ và khả năng giao dịch của hệ thống đích.
+Small batches reduce heap usage and data retention time, but may increase the number of database calls. Large batches reduce write calls, but increase memory usage and the cost of rollbacks or retries. Choose batch size based on throughput, memory limits, and transactional capabilities of the target system.
 
-## 7. Chọn theo yêu cầu kiểm soát
+## 7. Choosing by Control Requirements
 
-Kích thước dữ liệu chỉ là một phần của quyết định. Mức kiểm soát cần thiết cũng ảnh hưởng đến API nên dùng.
+Data size is only part of the decision. The required level of control also affects which API to use.
 
-| Yêu cầu | Data Binding | Tree Model | Streaming API |
+| Requirement | Data Binding | Tree Model | Streaming API |
 |---|---|---|---|
-| Schema ổn định, cần DTO có kiểu | Rất phù hợp | Có thể dùng nhưng phải tự lấy giá trị | Có thể kết hợp binding từng object |
-| Schema động hoặc có nhiều biến thể | Cần nhiều kiểu hoặc custom deserializer | Phù hợp | Phù hợp nếu xử lý tuần tự và tự quản lý cấu trúc |
-| Truy cập cùng một trường nhiều lần, ở nhiều vị trí | Qua thuộc tính Java | Thuận tiện bằng đường dẫn node | Khó hơn vì luồng chủ yếu tiến về phía trước |
-| Chỉnh sửa nhiều vị trí trong tài liệu | Thường chỉnh trên object rồi serialize | Rất thuận tiện | Cần xây dựng luồng ghi mới hoặc logic chuyển đổi |
-| Xử lý một lần, bỏ qua phần không cần | Có thể đọc cả object | Thường tạo cả cây | Rất phù hợp |
-| Giới hạn heap khi tài liệu rất lớn | Khó nếu ánh xạ toàn bộ tài liệu | Khó nếu giữ toàn bộ cây | Phù hợp nhất nếu downstream cũng xử lý tăng dần |
-| Kiểm soát token, thứ tự và cấu trúc cú pháp | Ít chi tiết hơn | Thể hiện qua cây đã parse | Kiểm soát trực tiếp nhất |
-| Độ đơn giản của code nghiệp vụ | Thường cao nhất | Trung bình | Thấp hơn nếu phải tự quản lý trạng thái |
+| Stable schema, typed DTOs needed | Very suitable | Usable, but values must be extracted manually | Can be combined with per-object binding |
+| Dynamic schema or many variants | Needs multiple types or custom deserializers | Suitable | Suitable if processed sequentially with manual structure handling |
+| Accessing the same field multiple times, across multiple places | Via Java properties | Convenient via node paths | Harder because the stream primarily moves forward |
+| Editing multiple places in a document | Usually edit objects then serialize | Very convenient | Requires building a new write stream or transformation logic |
+| Single-pass processing, skipping unneeded parts | Can read whole objects | Usually builds the whole tree | Very suitable |
+| Bounding heap on very large documents | Hard if mapping the whole document | Hard if holding the whole tree | Best fit if downstream also processes incrementally |
+| Control over tokens, ordering, and syntax structure | Less granular | Exposed via parsed tree | Most direct control |
+| Simplicity of business code | Usually highest | Moderate | Lower if state must be managed manually |
 
-Hãy đặt câu hỏi cụ thể trước khi chọn:
+Ask concrete questions before choosing:
 
-1. Ứng dụng có cần toàn bộ dữ liệu cùng lúc không? Nếu có, Data Binding hoặc Tree Model có thể phù hợp, miễn là bộ nhớ đủ.
-2. Có thể xử lý từng object độc lập không? Nếu có, streaming từng phần tử thường là phương án tốt.
-3. Cấu trúc có ổn định và được mô tả bằng DTO không? Nếu có, Data Binding giảm code chuyển đổi thủ công.
-4. Có cần giữ hoặc sửa những trường không biết trước không? Nếu có, Tree Model có thể thuận tiện khi tài liệu vừa bộ nhớ.
-5. Có cần truy cập ngược, sắp xếp hoặc tham chiếu chéo giữa các phần tử không? Nếu có, streaming có thể cần thêm chỉ mục, bộ lưu tạm hoặc một bước xử lý khác.
-6. Có yêu cầu giới hạn độ sâu, độ dài chuỗi, số phần tử hoặc thời gian xử lý không? Nếu có, phải thiết kế giới hạn ở cả parser lẫn các tầng phía sau.
+1. Does the application need all the data at the same time? If yes, Data Binding or Tree Model may work, provided memory is sufficient.
+2. Can each object be processed independently? If yes, streaming element by element is usually a good option.
+3. Is the structure stable and described by DTOs? If yes, Data Binding reduces manual conversion code.
+4. Do unknown fields need to be preserved or edited? If yes, the Tree Model can be convenient when the document fits in memory.
+5. Is backward access, sorting, or cross-referencing between elements needed? If yes, streaming may need additional indexes, temporary storage, or a separate processing pass.
+6. Are there limits on depth, string length, element count, or processing time? If yes, design limits in both the parser and downstream layers.
 
-## 8. Kiểm soát bộ nhớ và tài nguyên ở toàn bộ pipeline
+## 8. Controlling Memory and Resources Across the Entire Pipeline
 
-Streaming API giúp tránh giữ toàn bộ tài liệu, nhưng chỉ đạt hiệu quả khi các tầng tiếp theo cũng xử lý theo luồng. Một số lỗi thiết kế thường làm mất lợi ích này:
+The Streaming API helps avoid holding the entire document, but is only effective when subsequent layers also process in a streaming fashion. Several design mistakes commonly negate this benefit:
 
-- Đọc toàn bộ tệp bằng `Files.readString` hoặc `readAllBytes` trước khi tạo parser.
-- Dùng parser streaming nhưng thêm tất cả DTO vào một `ArrayList` không giới hạn.
-- Đọc từng bản ghi nhưng giữ toàn bộ kết quả trong cache hoặc log.
-- Ghi output bằng cách ghép một chuỗi JSON rất lớn trong bộ nhớ.
-- Đưa dữ liệu vào queue không giới hạn nhanh hơn tốc độ consumer xử lý.
-- Dùng một batch quá lớn hoặc giữ nhiều batch đồng thời trong khi chờ I/O.
+- Reading the entire file with `Files.readString` or `readAllBytes` before creating a parser.
+- Using a streaming parser but adding every DTO to an unbounded `ArrayList`.
+- Reading record by record but keeping all results in a cache or log.
+- Writing output by building one massive JSON string in memory.
+- Pushing data into an unbounded queue faster than consumers can process it.
+- Using an overly large batch or holding many batches concurrently while waiting on I/O.
 
-Một pipeline streaming cần có cơ chế điều tiết tốc độ. Nếu tầng ghi database chậm hơn tầng đọc JSON, producer phải chờ hoặc dùng queue có giới hạn. Nếu queue không giới hạn, lượng dữ liệu chờ có thể tăng đến khi hết heap dù parser đọc từng token.
+A streaming pipeline needs flow-control mechanisms. If database writing is slower than JSON reading, the producer must wait or use a bounded queue. If a queue is unbounded, queued data can grow until heap runs out even though the parser reads token by token.
 
-Ngoài heap, cần tính đến:
+Beyond heap, account for:
 
-- **Tài nguyên I/O:** đóng stream, parser và generator đúng lúc; xử lý timeout và lỗi đọc/ghi.
-- **Giới hạn đầu vào:** giới hạn kích thước body hoặc tệp sau giải nén, số bản ghi, độ sâu lồng nhau, độ dài chuỗi và độ dài số.
-- **Áp lực CPU:** JSON lồng sâu, chuỗi lớn, biểu thức chuyển đổi hoặc validation tốn kém đều ảnh hưởng throughput.
-- **Backpressure:** giới hạn tốc độ đọc hoặc số phần tử đang chờ khi downstream không theo kịp.
-- **Dừng và hủy:** khi request bị hủy hoặc deadline hết, pipeline cần ngừng đọc và giải phóng tài nguyên.
-- **Tính nhất quán:** xử lý từng bản ghi có thể đã ghi một phần dữ liệu trước khi gặp lỗi ở bản ghi sau; cần xác định transaction, checkpoint, retry và idempotency phù hợp.
+- **I/O resources:** close streams, parsers, and generators promptly; handle timeouts and read/write errors.
+- **Input limits:** limit decompressed body or file size, record counts, nesting depth, string length, and number length.
+- **CPU pressure:** deeply nested JSON, large strings, conversion expressions, or expensive validation all affect throughput.
+- **Backpressure:** throttle read rate or number of pending items when downstream cannot keep up.
+- **Stopping and cancellation:** when a request is cancelled or a deadline expires, the pipeline must stop reading and release resources.
+- **Consistency:** record-by-record processing may have already persisted partial data before hitting an error on a later record; define appropriate transactions, checkpoints, retries, and idempotency.
 
-### 8.1. Giới hạn cấu trúc khi đọc dữ liệu không tin cậy
+### 8.1. Structural Limits When Reading Untrusted Data
 
-Với dữ liệu từ client hoặc nguồn bên ngoài, không nên mặc định tài liệu có kích thước và độ sâu hợp lý. Các phiên bản Jackson mới có `StreamReadConstraints` để đặt giới hạn cho một số đặc điểm của nội dung, chẳng hạn độ sâu lồng nhau, độ dài chuỗi và độ dài số.
+For data from clients or external sources, never assume documents have reasonable size and depth. Newer Jackson versions provide `StreamReadConstraints` to set limits on certain content characteristics, such as nesting depth, string length, and number length.
 
-Ví dụ với phiên bản Jackson có hỗ trợ API này:
+Example with a Jackson version supporting this API:
 
 ```java
 import com.fasterxml.jackson.core.JsonFactory;
@@ -422,57 +422,57 @@ JsonFactory factory = JsonFactory.builder()
 ObjectMapper mapper = new ObjectMapper(factory);
 ```
 
-Các con số trên chỉ minh họa cách cấu hình, không phải giới hạn phù hợp cho mọi ứng dụng. Cần chọn giá trị theo hợp đồng API, kích thước dữ liệu hợp lệ và phiên bản Jackson đang dùng. Giới hạn parser cũng không thay thế giới hạn request ở HTTP server, giới hạn tổng số bản ghi hoặc validation nghiệp vụ.
+The numbers above only illustrate how to configure, not limits suitable for every application. Choose values according to API contracts, valid data sizes, and the Jackson version in use. Parser limits also do not replace HTTP server request limits, total record limits, or business validation.
 
-Đối với JSON không tin cậy, tránh bật cơ chế polymorphic default typing một cách tùy tiện. Nếu cần giải tuần tự hóa kiểu đa hình, hãy khai báo rõ các kiểu được phép và thiết kế hợp đồng dữ liệu có kiểm soát.
+For untrusted JSON, avoid enabling polymorphic default typing indiscriminately. If polymorphic deserialization is needed, explicitly declare allowed types and design a controlled data contract.
 
-### 8.2. Đóng tài nguyên đúng cách
+### 8.2. Closing Resources Properly
 
-Parser và generator thường được quản lý bằng try-with-resources:
+Parsers and generators are typically managed with try-with-resources:
 
 ```java
 try (InputStream input = Files.newInputStream(inputPath);
      JsonParser parser = mapper.getFactory().createParser(input)) {
-    // Đọc token hoặc ánh xạ từng phần tử.
+    // Read tokens or map individual elements.
 }
 ```
 
 ```java
 try (OutputStream output = Files.newOutputStream(outputPath);
      JsonGenerator generator = mapper.getFactory().createGenerator(output)) {
-    // Ghi JSON tuần tự.
+    // Write JSON sequentially.
 }
 ```
 
-Mặc định, parser/generator có thể đóng nguồn hoặc đích theo cấu hình của Jackson. Khi nguồn hoặc đích được chia sẻ và vòng đời do thành phần khác quản lý, cần kiểm tra các tùy chọn auto-close phù hợp để tránh đóng tài nguyên ngoài ý muốn. Dù chọn cấu hình nào, quyền sở hữu và thời điểm đóng stream phải rõ ràng.
+By default, parsers/generators may close the source or target according to Jackson configuration. When a source or target is shared and its lifecycle is managed by another component, check appropriate auto-close options to avoid closing resources unintentionally. Regardless of configuration, stream ownership and closing time must be clear.
 
-## 9. Hiệu năng: đo theo workload thay vì chọn theo cảm tính
+## 9. Performance: Measure by Workload Instead of Guessing
 
-Streaming thường giảm bộ nhớ đỉnh khi có thể xử lý từng phần, nhưng không đảm bảo luôn nhanh hơn. Data Binding có thể nhanh và gọn code cho DTO ổn định. Tree Model có chi phí tạo node nhưng thuận tiện khi phải truy cập nhiều lần. Streaming thủ công có thể giảm allocation nhưng tăng số nhánh và thao tác trong code.
+Streaming typically lowers peak memory when incremental processing is possible, but does not guarantee always being faster. Data Binding can be fast and concise for stable DTOs. Tree Model incurs node creation cost but is convenient when multiple accesses are needed. Manual streaming can reduce allocations but increases branching and operations in code.
 
-Khi so sánh, cần dùng cùng dữ liệu và cùng công việc nghiệp vụ. Nếu một phương án chỉ parse còn phương án khác parse, validate và ghi database, kết quả thời gian không thể so sánh trực tiếp.
+When comparing, use the same data and the same business work. If one approach only parses while another parses, validates, and writes to a database, timing results cannot be compared directly.
 
-Một phép đo có ý nghĩa nên theo dõi:
+A meaningful measurement should track:
 
-| Chỉ số | Cho biết điều gì |
+| Metric | What It Indicates |
 |---|---|
-| Thời gian xử lý toàn bộ | Tổng độ trễ của tác vụ |
-| Throughput (bản ghi/giây hoặc MB/giây) | Tốc độ xử lý ổn định |
-| Heap đỉnh và allocation rate | Áp lực bộ nhớ và lượng đối tượng được tạo |
-| GC pause và tần suất GC | Ảnh hưởng của cấp phát đến độ trễ |
-| CPU time | Chi phí parse, chuyển đổi và validation |
-| Số lần gọi downstream và batch size | Chi phí ghi dữ liệu và khả năng điều tiết |
-| Hành vi khi dữ liệu lỗi | Khả năng dừng, phục hồi và giới hạn tác động |
+| Total processing time | Overall task latency |
+| Throughput (records/sec or MB/sec) | Steady-state processing speed |
+| Peak heap and allocation rate | Memory pressure and volume of allocated objects |
+| GC pauses and GC frequency | Impact of allocation on latency |
+| CPU time | Cost of parsing, conversion, and validation |
+| Downstream call count and batch size | Data write cost and throttling capability |
+| Behavior on malformed data | Ability to stop, recover, and limit blast radius |
 
-Nên đo với nhiều trường hợp: payload nhỏ và lớn, object phẳng và lồng sâu, chuỗi ngắn và dài, dữ liệu hợp lệ và dữ liệu lỗi, cũng như các mức concurrency đại diện. Chạy đủ lâu để quan sát GC và trạng thái ổn định; một lần chạy ngắn có thể chỉ phản ánh tác động của JIT hoặc cache.
+Test across varied cases: small and large payloads, flat and deeply nested objects, short and long strings, valid and invalid data, as well as representative concurrency levels. Run long enough to observe GC and steady state; a short run may only reflect JIT or cache effects.
 
-Nếu cần benchmark vi mô, có thể dùng JMH để đo riêng chi phí parse hoặc ánh xạ. Với tác vụ thực tế, hãy đo end-to-end trên pipeline gần với môi trường triển khai, bao gồm I/O và downstream. Đừng tối ưu parser khi thời gian thực tế chủ yếu nằm ở database hoặc network.
+If microbenchmarking is needed, JMH can measure parsing or mapping cost in isolation. For real workloads, measure end-to-end on a pipeline close to the deployment environment, including I/O and downstream. Do not optimize the parser when actual time is mostly spent in the database or network.
 
-## 10. Một số tình huống lựa chọn cụ thể
+## 10. Concrete Selection Scenarios
 
-### Tình huống A: request REST chứa một object nhỏ
+### Scenario A: REST Request Containing a Small Object
 
-Một endpoint nhận thông tin tài khoản với vài chục trường và payload có giới hạn. Dùng Data Binding vào request DTO là lựa chọn tự nhiên. Controller hoặc tầng service có thể xác thực và xử lý bằng các thuộc tính Java.
+An endpoint receives account information with a few dozen fields and a bounded payload. Using Data Binding into a request DTO is the natural choice. The controller or service layer can validate and process using Java properties.
 
 ```java
 AccountRequest request = mapper.readValue(body, AccountRequest.class);
@@ -480,17 +480,17 @@ validate(request);
 accountService.update(request);
 ```
 
-Nếu framework web đã tự tích hợp Jackson, thường không cần gọi `ObjectMapper` thủ công trong controller; khai báo DTO ở tham số request giúp framework thực hiện ánh xạ theo cấu hình chung.
+If a web framework already integrates Jackson automatically, you usually do not need to call `ObjectMapper` manually in the controller; declaring the DTO as a request parameter lets the framework perform mapping under shared configuration.
 
-### Tình huống B: tệp import có hàng triệu bản ghi
+### Scenario B: Import File with Millions of Records
 
-Không nên đọc toàn bộ thành `List<Record>`. Dùng `JsonParser` duyệt array, ánh xạ từng object thành DTO, validate và ghi theo batch. Giới hạn số bản ghi, kích thước payload và batch đang chờ. Nếu cần retry, thiết kế checkpoint hoặc khóa idempotency để không nhập trùng khi chạy lại.
+Do not read the entire file into `List<Record>`. Use `JsonParser` to iterate through the array, map each object to a DTO, validate, and write in batches. Bound record count, payload size, and pending batches. If retries are needed, design checkpoints or idempotency keys to avoid duplicate imports on reruns.
 
-### Tình huống C: gateway nhận nhiều loại event
+### Scenario C: Gateway Receiving Multiple Event Types
 
-Các event có trường chung như `type`, `timestamp`, nhưng payload khác nhau. Có thể đọc phần envelope bằng Tree Model hoặc dùng Data Binding cho một lớp envelope có trường `JsonNode payload`. Sau khi xác định `type`, chuyển payload thành DTO tương ứng. Nếu mỗi message nhỏ, Tree Model tiện dụng; nếu là một luồng event khổng lồ trong một tệp, nên dùng streaming để duyệt từng message trước khi xử lý payload.
+Events share common fields such as `type`, `timestamp`, but have different payloads. You can read the envelope using the Tree Model or use Data Binding for an envelope class with a `JsonNode payload` field. After determining `type`, convert the payload into the matching DTO. If each message is small, the Tree Model is convenient; if it is a massive stream of events in one file, use streaming to iterate message by message before processing the payload.
 
-Ví dụ mô hình envelope:
+Example envelope model:
 
 ```java
 public class EventEnvelope {
@@ -515,7 +515,7 @@ public class EventEnvelope {
 }
 ```
 
-Sau khi đọc envelope, chương trình có thể chọn kiểu đích theo danh sách loại event đã cho phép:
+After reading the envelope, the program can select the target type from an allowlist of event types:
 
 ```java
 switch (envelope.getType()) {
@@ -533,96 +533,98 @@ switch (envelope.getType()) {
 }
 ```
 
-Việc chọn kiểu theo danh sách rõ ràng giúp hợp đồng event dễ kiểm soát hơn. Không lấy tên lớp tùy ý từ dữ liệu đầu vào để nạp hoặc khởi tạo kiểu Java.
+Selecting types from an explicit allowlist keeps the event contract easier to control. Do not take arbitrary class names from input data to load or instantiate Java types.
 
-### Tình huống D: sửa một vài trường trong file cấu hình
+### Scenario D: Editing a Few Fields in a Configuration File
 
-Một file cấu hình JSON có kích thước nhỏ, chứa nhiều nhóm thuộc tính và cần cập nhật vài node mà không muốn tạo hàng loạt DTO. Tree Model phù hợp vì có thể đọc cây, sửa node và ghi lại tài liệu. Nếu file rất lớn, cần cân nhắc một bước chuyển đổi streaming tạo tài liệu đầu ra mới, vì Tree Model giữ toàn bộ cây trong bộ nhớ.
+A small JSON configuration file contains several property groups and needs a few nodes updated without creating dozens of DTOs. The Tree Model fits because you can read the tree, edit nodes, and write the document back out. If the file is very large, consider a streaming transformation step producing a new output document, since the Tree Model keeps the entire tree in memory.
 
-### Tình huống E: xuất báo cáo có số lượng dòng lớn
+### Scenario E: Exporting a Report with a Large Row Count
 
-Nếu nguồn dữ liệu trả về từng dòng hoặc từng trang, dùng `JsonGenerator` để ghi array hoặc chuỗi JSON theo từng phần. Tránh gom mọi dòng vào `List` rồi mới serialize. Cần xác định cách xử lý khi nguồn dữ liệu lỗi giữa chừng: file đầu ra có thể chưa phải JSON hoàn chỉnh, vì vậy có thể ghi vào file tạm và chỉ đổi tên sang file chính sau khi hoàn tất thành công.
+If the data source returns rows or pages incrementally, use `JsonGenerator` to write an array or JSON lines incrementally. Avoid collecting all rows into a `List` before serializing. Define how to handle mid-stream data source failures: the output file might not be complete JSON yet, so you can write to a temporary file and rename it to the target file only after successful completion.
 
-## 11. Quy trình ra quyết định
+## 11. Decision Process
 
-Có thể áp dụng quy trình sau khi thiết kế một luồng JSON mới:
+You can apply the following process when designing a new JSON flow:
 
 ```text
-Bắt đầu: xác định kích thước và cấu trúc dữ liệu
+Start: determine data size and structure
                     |
                     v
-       Có cần toàn bộ tài liệu cùng lúc?
+      Is the entire document needed at once?
              /               \
-           Có                 Không
+           Yes                No
            |                    |
            v                    v
-  Payload có vừa heap?    Có thể xử lý tuần tự?
+   Does payload fit      Can it be processed
+       in heap?             sequentially?
       /       \              /       \
-    Có         Không        Có         Không
+    Yes        No          Yes        No
     |            |           |           |
     v            v           v           v
- Data Binding  Thiết kế lại  Streaming  Bổ sung lưu tạm,
- hoặc Tree     theo batch,   hoặc kết   chỉ mục hay bước
- Model         streaming     hợp binding xử lý trung gian
+ Data Binding  Redesign     Streaming  Add temporary
+ or Tree       around       or hybrid  storage, index, or
+ Model         batches,     binding    intermediate step
+               streaming
                     |
                     v
-       Đo heap, latency, throughput,
-       GC và hành vi khi lỗi trên dữ liệu thật
+       Measure heap, latency, throughput,
+       GC, and error behavior on real data
 ```
 
-Diễn giải quy trình:
+Explaining the process:
 
-1. Xác định nguồn dữ liệu, kích thước sau giải nén, số phần tử và cấu trúc lồng nhau.
-2. Xác định ứng dụng có thật sự cần truy cập toàn bộ tài liệu cùng lúc hay không.
-3. Nếu không cần, kiểm tra liệu từng phần tử có thể xử lý độc lập hoặc theo batch không.
-4. Nếu schema ổn định, ưu tiên ánh xạ từng phần tử vào DTO; nếu cấu trúc động và cần chỉnh sửa, cân nhắc Tree Model cho phần dữ liệu vừa bộ nhớ.
-5. Nếu cần truy cập ngược, sắp xếp toàn cục hoặc tham chiếu chéo, xác định nơi lưu trữ bổ sung thay vì cố giữ mọi thứ trong heap.
-6. Đặt giới hạn tài nguyên, cách xử lý lỗi và chính sách retry trước khi đưa vào production.
-7. Đo bằng dữ liệu đại diện và concurrency thực tế, sau đó điều chỉnh lựa chọn hoặc batch size theo kết quả.
+1. Identify the data source, decompressed size, element count, and nested structure.
+2. Determine whether the application genuinely needs access to the entire document simultaneously.
+3. If not, check whether individual elements can be processed independently or in batches.
+4. If the schema is stable, prefer mapping individual elements to DTOs; if the structure is dynamic and requires editing, consider the Tree Model for data that fits in memory.
+5. If backward access, global sorting, or cross-referencing is needed, identify supplementary storage instead of trying to hold everything in the heap.
+6. Set resource limits, error handling, and retry policies before moving to production.
+7. Measure with representative data and realistic concurrency, then adjust the approach or batch size based on results.
 
-## 12. Bảng quyết định tham khảo
+## 12. Reference Decision Table
 
-| Đặc điểm bài toán | Lựa chọn khởi đầu | Lý do |
+| Problem Characteristics | Starting Choice | Reason |
 |---|---|---|
-| JSON nhỏ, schema ổn định, cần làm việc với DTO | Data Binding | Code ngắn, kiểu dữ liệu rõ |
-| JSON nhỏ/vừa, schema động, cần sửa nhiều node | Tree Model | Dễ truy cập và biến đổi cấu trúc |
-| JSON rất lớn, chỉ cần duyệt một lần | Streaming API | Không cần giữ toàn bộ tài liệu |
-| Array lớn gồm các record có schema ổn định | Streaming + Data Binding từng record | Kết hợp tiết kiệm bộ nhớ với DTO dễ dùng |
-| Luồng đầu vào cần bỏ qua nhiều nhánh không liên quan | Streaming API | Có thể skip phần không cần xử lý |
-| JSON động nhưng mỗi message nhỏ | Tree Model hoặc envelope + `JsonNode` | Linh hoạt theo từng loại payload |
-| Cần ghi output lớn từ nguồn tuần tự | `JsonGenerator` | Ghi tăng dần, tránh chuỗi kết quả khổng lồ |
-| Cần sắp xếp hoặc tham chiếu chéo trên toàn bộ dữ liệu lớn | Streaming kết hợp storage/index | Streaming đơn thuần không cung cấp truy cập ngẫu nhiên |
+| Small JSON, stable schema, working with DTOs needed | Data Binding | Concise code, clear data types |
+| Small/medium JSON, dynamic schema, many nodes need editing | Tree Model | Easy to access and transform structure |
+| Very large JSON, single-pass traversal only | Streaming API | Avoids keeping the entire document |
+| Large array of records with stable schema | Streaming + per-record Data Binding | Combines memory efficiency with convenient DTOs |
+| Input stream needs many irrelevant branches skipped | Streaming API | Can skip parts not needing processing |
+| Dynamic JSON but each message is small | Tree Model or envelope + `JsonNode` | Flexible per payload type |
+| Need to write large output from sequential source | `JsonGenerator` | Incremental writing, avoids giant output strings |
+| Need sorting or cross-referencing across large dataset | Streaming combined with storage/index | Pure streaming does not provide random access |
 
-Không coi bảng này là luật cứng. Một payload được gọi là “lớn” trong môi trường có heap nhỏ có thể vẫn phù hợp với Data Binding ở môi trường khác. Ngược lại, một API nhận payload vừa phải nhưng có concurrency cao cũng có thể cần giới hạn và xử lý theo luồng để tránh tổng lượng object đang sống vượt ngân sách.
+Do not treat this table as a rigid rule. A payload considered “large” in a small-heap environment might still fit Data Binding elsewhere. Conversely, an API receiving moderate payloads under high concurrency may still need limits and streaming processing to keep total live objects within budget.
 
-## 13. Những nhầm lẫn thường gặp
+## 13. Common Misconceptions
 
-### “Dùng InputStream nghĩa là đã streaming tiết kiệm bộ nhớ”
+### “Using InputStream means memory-efficient streaming”
 
-Không hẳn. `ObjectMapper.readValue(input, new TypeReference<List<Item>>() {})` đọc từ stream nhưng vẫn tạo và trả về toàn bộ danh sách. Cần phân biệt nguồn đọc tuần tự với cách ứng dụng giữ kết quả.
+Not necessarily. `ObjectMapper.readValue(input, new TypeReference<List<Item>>() {})` reads from a stream yet still constructs and returns the entire list. Distinguish a sequential read source from how the application retains results.
 
-### “Streaming parser luôn nhanh hơn Data Binding”
+### “Streaming parser is always faster than Data Binding”
 
-Không. Streaming có thể giảm allocation và heap đỉnh, nhưng logic token thủ công có thể tốn CPU và làm code phức tạp. Hãy đo trên cùng workload.
+No. Streaming can reduce allocations and peak heap, but manual token logic can consume CPU and complicate code. Measure on the same workload.
 
-### “Dữ liệu JSON nhỏ trên mạng thì chắc chắn nhỏ trong heap”
+### “JSON data small on the network is definitely small in the heap”
 
-Không. Giải nén, chuỗi, object header, collection và tham chiếu làm lượng heap khác với số byte truyền đi.
+No. Decompression, strings, object headers, collections, and references make heap size differ from bytes transmitted.
 
-### “Đã xử lý từng bản ghi thì pipeline không thể hết bộ nhớ”
+### “Processing record by record means the pipeline cannot run out of memory”
 
-Không. Queue, cache, batch, log hoặc danh sách kết quả không giới hạn vẫn có thể tích lũy dữ liệu. Cần điều tiết tốc độ từ đầu vào đến nơi lưu trữ.
+No. Unbounded queues, caches, batches, logs, or result lists can still accumulate data. Throttle the pace from input to storage.
 
-### “Tree Model tiết kiệm bộ nhớ hơn DTO”
+### “Tree Model uses less memory than DTOs”
 
-Không có bảo đảm như vậy. Tree Model thuận tiện và linh hoạt, nhưng mỗi node có cấu trúc đối tượng riêng. Với schema ổn định, ánh xạ sang DTO gọn có thể phù hợp hơn; với tài liệu lớn, cả hai đều có thể quá tốn bộ nhớ nếu giữ toàn bộ.
+There is no such guarantee. The Tree Model is convenient and flexible, but each node has its own object overhead. With a stable schema, mapping to compact DTOs may fit better; for large documents, both can use too much memory if held in full.
 
-### “Streaming giải quyết luôn việc truy cập ngẫu nhiên và sắp xếp”
+### “Streaming automatically solves random access and sorting”
 
-Streaming chủ yếu hỗ trợ xử lý tuần tự. Nếu nghiệp vụ cần truy cập ngược, sắp xếp toàn cục hoặc liên kết các bản ghi cách xa nhau, phải bổ sung storage, index, partition hoặc một bước xử lý riêng.
+Streaming primarily supports sequential processing. If business logic requires backward access, global sorting, or joining distant records, you must add storage, indexes, partitions, or a separate processing stage.
 
-## 14. Kết luận về lựa chọn kiến trúc
+## 14. Architectural Conclusion
 
-Hãy bắt đầu từ yêu cầu của luồng dữ liệu. Khi schema ổn định và payload nằm trong giới hạn bộ nhớ, Data Binding thường đem lại code nghiệp vụ rõ ràng. Khi cấu trúc động và cần truy cập hoặc biến đổi nhiều node, Tree Model thuận tiện nếu tài liệu đủ nhỏ để giữ trong heap. Khi dữ liệu lớn, cần xử lý tuần tự hoặc cần kiểm soát chi tiết tài nguyên, Streaming API là lựa chọn phù hợp; kết hợp parser với Data Binding từng bản ghi thường cân bằng giữa hiệu quả và khả năng bảo trì.
+Start from the requirements of the data flow. When the schema is stable and payloads fit within memory bounds, Data Binding usually yields clear business code. When the structure is dynamic and many nodes must be accessed or transformed, the Tree Model is convenient if the document is small enough to stay in the heap. When data is large, must be processed sequentially, or requires granular resource control, the Streaming API is the right choice; combining a parser with per-record Data Binding often balances efficiency and maintainability.
 
-Điểm quyết định cuối cùng là toàn bộ pipeline. Parser có thể đọc từng token, nhưng nếu ứng dụng tích lũy mọi kết quả, queue không giới hạn hoặc tạo một chuỗi output khổng lồ thì áp lực bộ nhớ vẫn còn. Hãy thiết kế giới hạn đầu vào, batch, backpressure, xử lý lỗi và vòng đời tài nguyên cùng với cách parse JSON, rồi xác nhận lựa chọn bằng số đo trên dữ liệu thực tế.
+The ultimate deciding factor is the entire pipeline. A parser may read token by token, but if the application accumulates every result, uses unbounded queues, or constructs a gigantic output string, memory pressure remains. Design input limits, batching, backpressure, error handling, and resource lifecycles alongside JSON parsing, and verify your choice with measurements on real data.

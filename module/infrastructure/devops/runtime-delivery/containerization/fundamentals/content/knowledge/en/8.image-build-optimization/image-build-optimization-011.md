@@ -1,42 +1,42 @@
-# Ghim đầu vào và nhận diện nguyên nhân build không thể tái tạo
+# Pinning Inputs and Identifying Causes of Non-Reproducible Builds
 
-Trong chương **Build image, tối ưu cache và tổ chức multi-stage build**, bài học này giải thích cách cố định các đầu vào của quy trình build và tìm nguyên nhân khiến cùng một source code tạo ra image khác nhau ở những lần chạy khác nhau. Một image có thể build thành công nhưng chưa chắc tái tạo được: base image có thể thay đổi theo tag, dependency có thể được tải ở phiên bản mới, công cụ build có thể khác, hoặc bước build có thể phụ thuộc thời gian và trạng thái bên ngoài.
+In the **Image Build, Cache Optimization, and Multi-Stage Build Organization** chapter, this lesson explains how to lock down build inputs and pinpoint why the same source code produces different images across runs. An image may build successfully without being reproducible: a base image may shift under a tag, dependencies may be downloaded at newer versions, build tools may differ, or a build step may depend on timestamps and external state.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng thông qua image, layers, runtime, namespaces và cgroups; phân biệt container với máy ảo; đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Ghim đầu vào và truy vết nguyên nhân build không tái tạo được giúp tạo image đáng tin cậy, có thể kiểm tra và triển khai nhất quán.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups; distinguish containers from virtual machines; and practice building, distributing, and running images as well as managing networking, storage, resources, security, and the deployment lifecycle. Pinning inputs and tracing causes of non-reproducible builds helps produce trustworthy, inspectable, and consistently deployed images.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, you will be able to:
 
-- Phân biệt build thành công, build lặp lại được về chức năng và build tái tạo được về nội dung.
-- Nhận diện các đầu vào có thể thay đổi như base image tag, package repository, dependency, toolchain, build context và platform.
-- Ghim base image bằng digest và quản lý phiên bản của builder, Dockerfile frontend cùng công cụ build.
-- Dùng lockfile, checksum và repository snapshot để cố định dependency.
-- Kiểm soát biến môi trường, thời gian, locale, network và dữ liệu sinh tự động trong bước build.
-- Phân biệt build cache với tính tái tạo; biết khi nào --no-cache và --pull hữu ích.
-- Thu thập thông tin build và so sánh image để tìm nguồn khác biệt.
-- Thiết kế quy trình build có đầu vào được khai báo, kiểm tra và lưu dấu vết.
+- Distinguish a successful build, a functionally repeatable build, and a content-reproducible build.
+- Identify mutable inputs such as base image tags, package repositories, dependencies, toolchains, build contexts, and platforms.
+- Pin base images by digest and manage versions of the builder, Dockerfile frontend, and build tools.
+- Use lockfiles, checksums, and repository snapshots to fix dependencies.
+- Control environment variables, timestamps, locale, network access, and generated data during build steps.
+- Distinguish build caching from reproducibility; know when `--no-cache` and `--pull` are useful.
+- Collect build metadata and compare images to trace sources of divergence.
+- Design a build workflow with declared, verified, and auditable inputs.
 
-## 1. Build tái tạo được nghĩa là gì?
+## 1. What Does a Reproducible Build Mean?
 
-Một quy trình build nhận đầu vào và tạo ra artifact. Với container image, đầu vào thường gồm source code, Dockerfile, build context, base image, dependency, công cụ build, cấu hình platform và các dữ liệu bên ngoài được tải trong quá trình build.
+A build takes inputs and emits an artifact. For container images, inputs typically include source code, the Dockerfile, build context, base images, dependencies, build tools, platform settings, and external data fetched during the build.
 
-Có nhiều mức độ tái tạo:
+There are multiple levels of reproducibility:
 
-| Mức độ | Ý nghĩa | Ví dụ |
+| Level | Meaning | Example |
 |---|---|---|
-| Build thành công | Một lần build hoàn tất và tạo image | docker build trả exit code 0 |
-| Có thể build lại | Có thể chạy lại quy trình và nhận image chạy được | Hai lần build đều tạo ứng dụng hoạt động |
-| Tương đương về chức năng | Image khác nhau về metadata hoặc byte nhưng cho hành vi ứng dụng tương đương | Timestamp khác nhưng binary hoạt động giống nhau |
-| Tái tạo bit-for-bit | Cùng tập đầu vào được kiểm soát tạo ra artifact có nội dung byte giống nhau, thường có cùng digest | Image config và các layer có digest trùng nhau |
+| Successful build | A build completes and produces an image | `docker build` exits with code 0 |
+| Rebuildable | The process can run again and yield a runnable image | Two builds both yield a working application |
+| Functionally equivalent | Images differ in metadata or bytes yet deliver equivalent app behavior | Timestamps differ while binaries behave identically |
+| Bit-for-bit reproducible | Identical controlled inputs produce byte-identical artifacts, typically with matching digests | Image configs and layers share identical digests |
 
-Mục tiêu cần đạt phụ thuộc use case. Với nhiều hệ thống, tái tạo chức năng và truy vết nguồn gốc đã là yêu cầu tối thiểu. Với supply chain bảo mật, phát hành có kiểm soát hoặc điều tra sự cố, khả năng tái tạo bit-for-bit giúp xác minh artifact có đúng là kết quả của source và toolchain đã khai báo hay không.
+The target level depends on the use case. For many systems, functional reproducibility and provenance tracking are the baseline requirement. For supply-chain security, controlled releases, or incident investigation, bit-for-bit reproducibility lets you verify whether an artifact genuinely matches the declared source and toolchain.
 
-Một build không tái tạo được không nhất thiết là lỗi Docker. Nguyên nhân thường nằm trong đầu vào không được ghim hoặc bước build có phụ thuộc ngầm. Builder chỉ thực thi các instruction; nếu instruction tải dữ liệu mới nhất từ một repository thay đổi, kết quả có thể khác dù Dockerfile không đổi.
+A non-reproducible build is not necessarily a Docker bug. The cause usually lies in unpinned inputs or build steps with implicit dependencies. The builder merely executes instructions; if an instruction pulls the latest data from a changing repository, the output can differ even though the Dockerfile stayed the same.
 
-## 2. Xem quy trình build như một hàm có đầu vào rõ ràng
+## 2. Viewing the Build Process as a Function with Explicit Inputs
 
-Có thể mô hình hóa build như sau:
+A build can be modeled as:
 
 ~~~text
 Image output = Build(
@@ -54,47 +54,47 @@ Image output = Build(
 )
 ~~~
 
-Nếu một trong các đầu vào thay đổi, image output có thể thay đổi. Vì vậy, chỉ lưu Dockerfile và source commit là chưa đủ để tái tạo một image trong mọi trường hợp.
+If any of these inputs changes, the output image can change. Therefore, storing only the Dockerfile and source commit is insufficient to reproduce an image in all cases.
 
-Các nhóm đầu vào cần kiểm soát:
+Input groups to control:
 
-1. **Source:** commit, submodule, generated files, file permissions và trạng thái working tree.
-2. **Base image:** repository, tag, digest, platform và image index.
-3. **Dependency:** lockfile, phiên bản package, checksum và nguồn repository.
-4. **Toolchain:** compiler, SDK, package manager, Dockerfile frontend, BuildKit và công cụ build.
-5. **Build context:** chính xác các file được gửi cho builder và quy tắc .dockerignore.
-6. **Môi trường:** OS/architecture, biến môi trường, locale, timezone, thời gian và cấu hình proxy.
-7. **Nguồn bên ngoài:** URL tải binary, Git repository, package mirror, API hoặc dữ liệu được truy cập trong RUN.
-8. **Output metadata:** timestamp, labels, image config, compression và provenance/attestation.
+1. **Source:** commit, submodules, generated files, file permissions, and working tree status.
+2. **Base images:** repository, tag, digest, platform, and image index.
+3. **Dependencies:** lockfiles, package versions, checksums, and repository sources.
+4. **Toolchain:** compiler, SDK, package manager, Dockerfile frontend, BuildKit, and build utilities.
+5. **Build context:** the exact files sent to the builder and `.dockerignore` rules.
+6. **Environment:** OS/architecture, environment variables, locale, timezone, timestamps, and proxy settings.
+7. **External sources:** binary download URLs, Git repositories, package mirrors, APIs, or data accessed in `RUN`.
+8. **Output metadata:** timestamps, labels, image config, compression, and provenance/attestation.
 
-Quy trình tốt cần khai báo đầu vào quan trọng, ghim những đầu vào có thể thay đổi và lưu lại thông tin để người khác biết image được tạo từ đâu.
+A solid workflow declares critical inputs, pins mutable inputs, and records metadata so others know what produced an image.
 
-## 3. Ghim base image bằng digest
+## 3. Pinning Base Images by Digest
 
-Một nguyên nhân phổ biến của build không tái tạo được là dùng base image với tag có thể thay đổi:
+A common cause of non-reproducible builds is referencing a base image with a mutable tag:
 
 ~~~dockerfile
 FROM ubuntu:24.04
 ~~~
 
-Tag ubuntu:24.04 là tên dễ đọc, nhưng registry có thể cập nhật tag để trỏ tới digest mới. Khi builder tải image ở hai thời điểm khác nhau, cùng Dockerfile có thể nhận filesystem nền khác nhau.
+The tag `ubuntu:24.04` is a human-readable name, but the registry can update the tag to point to a new digest. When the builder pulls the image at two different times, the same Dockerfile can receive different underlying filesystems.
 
-Có thể ghim base image bằng digest:
+You can pin a base image by digest:
 
 ~~~dockerfile
 FROM ubuntu:24.04@sha256:REPLACE_WITH_REAL_DIGEST
 ~~~
 
-Phải thay placeholder bằng digest thực lấy từ registry đáng tin cậy. Khi dùng tag kết hợp digest, tag giúp người đọc nhận biết phiên bản dự kiến, còn digest xác định chính xác nội dung manifest được tham chiếu.
+Replace the placeholder with a real digest retrieved from a trusted registry. Combining tag and digest lets readers see the intended version while the digest identifies the exact referenced manifest content.
 
-Kiểm tra thông tin image:
+Inspect image details:
 
 ~~~bash
 docker buildx imagetools inspect ubuntu:24.04
 docker image inspect ubuntu:24.04
 ~~~
 
-Với Dockerfile nhiều stage, cần ghim base image ở từng stage:
+In a multi-stage Dockerfile, pin the base image in every stage:
 
 ~~~dockerfile
 FROM golang:1.23@sha256:GO_IMAGE_DIGEST AS build
@@ -107,32 +107,32 @@ COPY --from=build /out/service /service
 ENTRYPOINT ["/service"]
 ~~~
 
-Các chuỗi digest ở ví dụ là chỗ thay thế, không phải digest hợp lệ để copy dùng trực tiếp. Cần lấy digest thực cho đúng repository và platform.
+The digest strings in the example are placeholders, not valid digests to copy directly. Obtain the real digest for the right repository and platform.
 
-Nếu dùng COPY --from=nginx:... hoặc image nguồn bên ngoài trong stage, nguồn đó cũng là đầu vào và cần được ghim. Không chỉ ghim stage cuối cùng rồi bỏ qua các image tham chiếu khác.
+If using `COPY --from=nginx:...` or an external source image inside a stage, that source is also an input and must be pinned. Do not pin only the final stage and leave other referenced images unpinned.
 
-### Digest của image đơn nền tảng và image index
+### Single-Platform Digests and Image Indexes
 
-Một tag đa nền tảng có thể trỏ đến OCI image index hoặc Docker manifest list, trong đó mỗi platform có manifest riêng. Digest của index khác digest của manifest linux/amd64 hoặc linux/arm64.
+A multi-platform tag can point to an OCI image index or Docker manifest list, where each platform has its own manifest. The index digest differs from the `linux/amd64` or `linux/arm64` manifest digest.
 
-Khi ghim digest, cần biết muốn cố định:
+When pinning a digest, clarify whether you intend to lock:
 
-- Image index để giữ tập platform được công bố.
-- Manifest của một platform cụ thể để cố định image cho kiến trúc đích.
+- The image index to keep the published set of platforms.
+- A specific platform manifest to lock the image for one target architecture.
 
-Nếu pipeline chỉ chạy trên linux/amd64, có thể chỉ định rõ platform khi build và xác minh manifest tương ứng. Nếu phát hành đa nền tảng, cần kiểm tra index và từng manifest con.
+If the pipeline runs only on `linux/amd64`, specify the platform explicitly during builds and verify the corresponding manifest. If publishing multi-platform images, inspect both the index and each child manifest.
 
-## 4. Ghim phiên bản Dockerfile frontend, BuildKit và toolchain
+## 4. Pinning Dockerfile Frontend, BuildKit, and Toolchains
 
-Dockerfile có thể chọn frontend bằng chỉ thị syntax:
+A Dockerfile can select its frontend using the syntax directive:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
 ~~~
 
-Chỉ thị này giúp chọn phiên bản Dockerfile frontend. Tag frontend cũng là một tham chiếu có thể được cập nhật. Khi yêu cầu tái tạo nghiêm ngặt, cần quản lý phiên bản frontend và builder theo chính sách đã định, thay vì để môi trường build tự chọn một phiên bản không được ghi nhận.
+This directive selects the Dockerfile frontend version. Frontend tags are also references that can be updated. When strict reproducibility is required, manage frontend and builder versions under an explicit policy instead of letting the build environment pick an unrecorded version.
 
-BuildKit là builder thực thi build graph và cache. Phiên bản BuildKit, driver và cấu hình builder có thể ảnh hưởng đến tính năng, cách xuất artifact và metadata. Ghi nhận thông tin builder:
+BuildKit is the builder executing the build graph and caching. BuildKit version, driver, and builder settings can affect features, artifact export behavior, and metadata. Record builder info:
 
 ~~~bash
 docker buildx version
@@ -141,15 +141,15 @@ docker buildx inspect --bootstrap
 docker version
 ~~~
 
-Ngoài Docker/BuildKit, cần ghim các toolchain chạy bên trong image build:
+Beyond Docker/BuildKit, pin the toolchains running inside build images:
 
-- Compiler và linker.
-- JDK, .NET SDK, Go toolchain, Node.js hoặc Python.
-- Package manager và plugin.
-- Công cụ sinh code, minifier, bundler hoặc tài liệu.
-- Công cụ đóng gói và nén artifact.
+- Compilers and linkers.
+- JDK, .NET SDK, Go toolchain, Node.js, or Python.
+- Package managers and plugins.
+- Code generators, minifiers, bundlers, or documentation tools.
+- Packaging and compression tools.
 
-Ví dụ với Go:
+Example with Go:
 
 ~~~dockerfile
 FROM golang:1.23.4@sha256:GO_IMAGE_DIGEST AS build
@@ -162,15 +162,15 @@ COPY . .
 RUN CGO_ENABLED=0 go build -trimpath -o /out/api ./cmd/api
 ~~~
 
-Ví dụ này cố định phiên bản Go và dùng go.sum để xác minh module. Để tái tạo chặt chẽ hơn, cần ghim digest image chứa toolchain, giữ module proxy đáng tin cậy và kiểm soát dependency cùng build flags.
+This example fixes the Go version and uses `go.sum` to verify modules. For stricter reproducibility, pin the toolchain image digest, maintain a trusted module proxy, and control dependencies and build flags.
 
-Không nên dùng các tag trôi nổi như golang:latest, node:current hoặc python:3 trong quy trình phát hành cần tái tạo chính xác.
+Avoid floating tags such as `golang:latest`, `node:current`, or `python:3` in release workflows requiring accurate reproducibility.
 
-## 5. Ghim dependency bằng lockfile và checksum
+## 5. Pinning Dependencies with Lockfiles and Checksums
 
-Dependency là nguồn biến động rất phổ biến. Nếu Dockerfile tải package theo khoảng phiên bản hoặc tên package không có version, lần build sau có thể nhận bản mới.
+Dependencies are a very common source of drift. If a Dockerfile installs packages by version range or unversioned package names, later builds can pull newer releases.
 
-Ví dụ không ổn định:
+Unstable examples:
 
 ~~~dockerfile
 RUN npm install
@@ -178,49 +178,49 @@ RUN pip install requests
 RUN apt-get update && apt-get install -y curl
 ~~~
 
-Các lệnh này không tự mô tả đầy đủ phiên bản dependency. Kết quả có thể thay đổi theo thời điểm, trạng thái registry và dependency bắc cầu.
+These commands do not fully specify dependency versions. Results can vary by time, registry state, and transitive dependencies.
 
-### Node.js: dùng lockfile và npm ci
+### Node.js: Use Lockfiles and npm ci
 
-Giữ package-lock.json trong source và dùng:
+Keep `package-lock.json` in source control and use:
 
 ~~~dockerfile
 COPY package.json package-lock.json ./
 RUN npm ci
 ~~~
 
-npm ci cài theo lockfile và phù hợp với build tự động. Cần cố định phiên bản Node.js và npm trong toolchain; thay đổi lockfile phải được review cùng thay đổi package.
+`npm ci` installs from the lockfile and fits automated builds. Fix Node.js and npm versions in the toolchain; lockfile changes should be reviewed alongside package changes.
 
-### Python: pin version và kiểm tra hash
+### Python: Pin Versions and Verify Hashes
 
-Một file requirements có thể ghi phiên bản cụ thể:
+A requirements file can declare exact versions:
 
 ~~~text
 requests==2.32.3
 urllib3==2.2.3
 ~~~
 
-Để xác minh nội dung package, có thể tạo lockfile chứa hash và cài bằng:
+To verify package contents, generate a lockfile with hashes and install using:
 
 ~~~bash
 pip install --require-hashes -r requirements.lock
 ~~~
 
-Chỉ pin version có thể chưa đủ nếu nguồn package cho phép thay artifact dưới cùng tên/version hoặc dependency bắc cầu chưa được khóa. Hash giúp xác nhận nội dung package tải về khớp với artifact đã được phê duyệt.
+Version pinning alone may be insufficient if a package source permits replacing artifacts under the same name/version or if transitive dependencies are unlocked. Hashes confirm downloaded packages match approved artifacts.
 
-### Java/Maven: tránh version động
+### Java/Maven: Avoid Dynamic Versions
 
-Ưu tiên version cố định và dependency management được kiểm soát. Tránh version range và SNAPSHOT trong build phát hành nếu cần kết quả ổn định. Giữ wrapper và cấu hình plugin có version:
+Prefer fixed versions and controlled dependency management. Avoid version ranges and `SNAPSHOT` dependencies in release builds when stable outputs are needed. Maintain a wrapper and versioned plugin configurations:
 
 ~~~bash
 ./mvnw -B -ntp verify
 ~~~
 
-Maven Wrapper giúp chọn phiên bản Maven nhất quán, nhưng vẫn cần ghim JDK, plugin, dependency và repository. Với Gradle, dùng Gradle Wrapper và dependency locking/verification khi phù hợp.
+The Maven Wrapper selects a consistent Maven version, though you still need to pin JDK, plugins, dependencies, and repositories. With Gradle, use the Gradle Wrapper and dependency locking/verification where appropriate.
 
-### Hệ điều hành: package repository có thể thay đổi
+### Operating System: Package Repositories Can Change
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -229,19 +229,19 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 ~~~
 
-Đặt apt-get update và apt-get install trong cùng một instruction giúp tránh cache cũ của danh sách package. Tuy nhiên, cách này **không tự bảo đảm tái tạo bit-for-bit**: package repository có thể cập nhật phiên bản và dependency bắc cầu.
+Putting `apt-get update` and `apt-get install` in the same instruction prevents stale cached package lists. However, this **does not guarantee bit-for-bit reproducibility**: the package repository can update package versions and transitive dependencies.
 
-Để cố định đầu vào, cần dùng repository snapshot có thời điểm xác định hoặc mirror nội bộ bất biến, ghim version package và ghi nhận metadata của repository. Phải kiểm tra package version cùng dependency bắc cầu, không chỉ package trực tiếp.
+To fix OS package inputs, use a timestamped repository snapshot or an immutable internal mirror, pin package versions, and record repository metadata. Check transitive package versions, not only direct packages.
 
-## 6. Kiểm soát các binary hoặc source tải từ Internet
+## 6. Controlling Binaries or Source Downloaded from the Internet
 
-Một lệnh tải binary trực tiếp từ URL có thể nhận nội dung khác ở lần build sau nếu file tại URL được thay thế:
+Downloading a binary directly from a URL can yield different content on a later build if the file at that URL is replaced:
 
 ~~~dockerfile
 RUN curl -fsSL https://example.com/tool/latest/tool.tar.gz -o /tmp/tool.tar.gz
 ~~~
 
-URL latest không xác định nội dung cố định. Thay vào đó, dùng version cụ thể và xác minh checksum:
+A `latest` URL does not identify fixed content. Instead, use an explicit version and verify its checksum:
 
 ~~~dockerfile
 ARG TOOL_VERSION=2.4.1
@@ -254,22 +254,22 @@ RUN curl -fsSLo /tmp/tool.tar.gz \
     && rm /tmp/tool.tar.gz
 ~~~
 
-Checksum phải đến từ nguồn tin cậy hoặc metadata phát hành đã được xác minh. Nếu tải từ Git, nên ghim commit SHA đầy đủ thay vì branch như main hoặc tag có thể bị thay đổi. Với Git submodule, cần ghi nhận commit của từng submodule.
+Checksums must come from a trusted source or verified release metadata. If fetching from Git, pin a full commit SHA rather than a branch like `main` or a mutable tag. For Git submodules, record each submodule's commit.
 
-Nếu công cụ hỗ trợ chữ ký số, xác minh chữ ký và nguồn phát hành bên cạnh checksum. Checksum chứng minh file tải về trùng với hash được cung cấp; nó không tự chứng minh hash đó đến từ nhà phát hành đáng tin cậy.
+When tools support digital signatures, verify signatures and publisher identity in addition to checksums. A checksum proves a downloaded file matches the provided hash; it does not by itself prove the hash came from a trusted publisher.
 
-## 7. Ghim build context và source revision
+## 7. Pinning Build Context and Source Revision
 
-Cùng Dockerfile nhưng build context khác có thể tạo image khác. Build context có thể chứa:
+With the same Dockerfile, a different build context can yield a different image. A build context may contain:
 
-- Source code chưa commit.
-- File được sinh bởi bước trước.
-- File cấu hình cục bộ.
-- File có quyền thực thi hoặc metadata khác.
-- Git submodule ở commit khác.
-- File bị thêm hoặc loại bỏ bởi .dockerignore.
+- Uncommitted source code.
+- Files generated by an earlier step.
+- Local configuration files.
+- Files with differing executable bits or metadata.
+- Git submodules on different commits.
+- Files added or excluded by `.dockerignore`.
 
-Trong CI, nên checkout một commit xác định và build từ working tree sạch. Ghi lại commit SHA:
+In CI, check out an explicit commit and build from a clean working tree. Record the commit SHA:
 
 ~~~bash
 git rev-parse HEAD
@@ -277,17 +277,17 @@ git status --short
 git submodule status
 ~~~
 
-Nếu git status --short có thay đổi chưa commit, cần xác định những file đó có thuộc build context hay không. Một build từ máy developer có file sinh cục bộ có thể khác build từ CI dù commit giống nhau.
+If `git status --short` shows uncommitted changes, determine whether those files enter the build context. A build on a developer laptop with locally generated files can differ from a CI build even on the same commit.
 
-.dockerignore cũng là một phần của đầu vào build. Thay đổi file này có thể làm file được đưa vào hoặc loại khỏi context, ảnh hưởng cache và output. Không dùng quy tắc ignore quá rộng mà không kiểm tra.
+`.dockerignore` is also part of the build inputs. Editing this file changes which files are included in or excluded from the context, affecting caching and output. Do not use overly broad ignore rules without checking.
 
-Nên lưu dấu vết của context bằng commit SHA, trạng thái submodule, hash của các file sinh tự động và thông tin build. Khi cần mức kiểm soát cao, tạo context từ source archive hoặc checkout sạch theo quy trình chuẩn.
+Trace context inputs using the commit SHA, submodule status, hashes of generated files, and build metadata. When tight control is needed, construct the context from a source archive or clean checkout via a standardized process.
 
-## 8. Cố định platform và môi trường thực thi
+## 8. Fixing Platform and Execution Environment
 
-Image có thể khác nhau theo OS và CPU architecture. Build trên linux/amd64 và linux/arm64 có thể tạo binary, package hoặc layer khác nhau. Nếu không chỉ định platform, builder có thể dùng platform mặc định của môi trường.
+Images can vary by OS and CPU architecture. Building on `linux/amd64` versus `linux/arm64` can produce different binaries, packages, or layers. If no platform is specified, the builder may default to the host environment's platform.
 
-Chỉ định rõ platform:
+Specify the platform explicitly:
 
 ~~~bash
 docker buildx build \
@@ -297,7 +297,7 @@ docker buildx build \
   .
 ~~~
 
-Với multi-platform:
+For multi-platform:
 
 ~~~bash
 docker buildx build \
@@ -307,19 +307,19 @@ docker buildx build \
   .
 ~~~
 
-Cần ghi nhận:
+Record:
 
-- Platform đích.
-- Platform của builder.
-- Có dùng QEMU/emulation hay native builder không.
-- Phiên bản compiler và toolchain cho từng platform.
-- Các dependency có binary native hay không.
+- Target platform.
+- Builder platform.
+- Whether QEMU/emulation or a native builder is used.
+- Compiler and toolchain versions for each platform.
+- Whether dependencies include native binaries.
 
-Build bằng QEMU có thể khác build native do môi trường thực thi và toolchain. Nếu cần so sánh chính xác, hãy chạy trên builder cùng platform hoặc ghi nhận rõ cấu hình emulation.
+Building via QEMU can differ from native builds due to execution environment and toolchain differences. For exact comparisons, run on builders matching the platform or document the emulation setup clearly.
 
-Ngoài architecture, các biến môi trường như LANG, LC_ALL, TZ, umask và cấu hình timezone có thể ảnh hưởng đến thứ tự sắp xếp, encoding, định dạng ngày giờ hoặc file sinh ra. Nên đặt giá trị rõ ràng thay vì dựa vào mặc định của host.
+Beyond architecture, environment variables such as `LANG`, `LC_ALL`, `TZ`, `umask`, and timezone settings can affect sort ordering, encoding, date/time formatting, or generated files. Set explicit values rather than relying on host defaults.
 
-Ví dụ:
+Example:
 
 ~~~dockerfile
 ENV LANG=C.UTF-8 \
@@ -327,19 +327,19 @@ ENV LANG=C.UTF-8 \
     TZ=UTC
 ~~~
 
-Cần bảo đảm image có dữ liệu timezone phù hợp nếu ứng dụng phụ thuộc vào timezone database. Chỉ đặt biến TZ không tự cài hoặc cập nhật dữ liệu timezone.
+Ensure the image includes matching timezone data if the application depends on a timezone database. Setting `TZ` alone does not install or update timezone data.
 
-## 9. Kiểm soát timestamp và dữ liệu sinh theo thời gian
+## 9. Controlling Timestamps and Time-Dependent Generated Data
 
-Một nguyên nhân khó nhận diện là build output chứa timestamp của thời điểm chạy. Ví dụ:
+A subtle cause of non-reproducibility is build output containing the timestamp of when the build ran. Example:
 
 ~~~dockerfile
 RUN date -u > /app/build-time.txt
 ~~~
 
-Mỗi lần build sẽ ghi một nội dung khác, khiến layer và image thay đổi. Công cụ đóng gói cũng có thể lưu thời gian sửa file, thời gian archive hoặc metadata được sinh trong quá trình build.
+Every build writes different content, altering the layer and image. Packaging tools can also embed file modification times, archive timestamps, or generated metadata during the build.
 
-Một số dự án hỗ trợ biến SOURCE_DATE_EPOCH để chuẩn hóa timestamp. Có thể lấy timestamp của commit:
+Some tools support `SOURCE_DATE_EPOCH` to normalize timestamps. You can use the commit timestamp:
 
 ~~~bash
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
@@ -350,33 +350,33 @@ docker buildx build \
   .
 ~~~
 
-Dockerfile cần khai báo ARG nếu build step sử dụng biến này:
+The Dockerfile must declare `ARG` if build steps read this variable:
 
 ~~~dockerfile
 ARG SOURCE_DATE_EPOCH
 ~~~
 
-BuildKit có thể sử dụng SOURCE_DATE_EPOCH cho một số metadata và quy trình; các công cụ tạo binary, archive hoặc package bên trong image cũng phải hỗ trợ biến này hoặc có tùy chọn chuẩn hóa timestamp riêng. Chỉ truyền biến mà không có công cụ nào sử dụng thì không làm mọi file trở nên deterministic.
+BuildKit can apply `SOURCE_DATE_EPOCH` to certain metadata and processes; tools inside the image that create binaries, archives, or packages must also honor the variable or have their own timestamp normalization flags. Passing the variable without tools that consume it will not automatically make every file deterministic.
 
-Tránh sinh dữ liệu theo thời gian thực trong image nếu không cần. Nếu cần lưu thời điểm build để truy vết, hãy cân nhắc đặt nó trong provenance/attestation hoặc metadata phát hành tách biệt, vì timestamp thay đổi có thể làm digest image khác nhau.
+Avoid embedding real-time timestamps inside the image unless required. If you need to record build timestamps for traceability, consider placing them in provenance/attestation or separate release metadata, because changing timestamps can alter image digests.
 
-## 10. Build argument, environment và secret có thể làm thay đổi output
+## 10. Build Arguments, Environment, and Secrets Can Alter Outputs
 
-ARG và ENV có vai trò khác nhau:
+`ARG` and `ENV` play different roles:
 
-- ARG cung cấp giá trị trong quá trình build.
-- ENV đặt biến môi trường trong image và có thể được kế thừa khi container chạy.
+- `ARG` supplies values during the build.
+- `ENV` sets environment variables inside the image, which can be inherited when containers run.
 
-Nếu build phụ thuộc ARG, cần ghi lại giá trị được truyền. Ví dụ:
+If a build depends on `ARG`, record the values passed. Example:
 
 ~~~dockerfile
 ARG APP_VERSION
 RUN ./build.sh --version "$APP_VERSION"
 ~~~
 
-Nếu pipeline truyền APP_VERSION khác nhau, output có thể khác dù source không đổi. Các build argument dùng để chọn dependency hoặc feature phải được lưu trong metadata build.
+If a pipeline passes different `APP_VERSION` values, outputs can differ even when source is unchanged. Build arguments that select dependencies or features must be saved in build metadata.
 
-Không dùng ARG hoặc ENV để truyền secret. Secret có thể bị lưu trong layer, build history hoặc metadata. Với BuildKit, dùng secret mount:
+Never use `ARG` or `ENV` to pass secrets. Secrets can persist in layers, build history, or metadata. With BuildKit, use secret mounts:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1.7
@@ -393,63 +393,63 @@ docker buildx build \
   .
 ~~~
 
-Secret mount tránh đưa secret trực tiếp vào layer theo cách thông thường, nhưng script vẫn có thể vô tình ghi secret ra file hoặc log. Nếu nội dung dependency tải về thay đổi theo quyền hoặc trạng thái secret, kết quả build vẫn có thể thay đổi. Hãy ghim dependency và ghi nhận phiên bản secret hoặc policy truy cập, không ghi giá trị bí mật vào log.
+Secret mounts avoid placing secrets directly into layers normally, though scripts can still accidentally write secrets to files or logs. If downloaded dependencies vary depending on permissions or secret state, build outputs can still vary. Pin dependencies and record secret versions or access policies, never logging secret values.
 
-## 11. Phân biệt build cache với tính tái tạo
+## 11. Distinguishing Build Cache from Reproducibility
 
-Build cache là cơ chế tối ưu thời gian. Builder có thể bỏ qua một instruction nếu xác định đầu vào liên quan không thay đổi và có kết quả cache phù hợp.
+Build caching is a speed optimization. The builder can skip an instruction if it determines relevant inputs have not changed and a valid cache entry exists.
 
-Cache không phải nguồn chân lý về tính tái tạo:
+Caching is not a source of truth for reproducibility:
 
-- Cache hit không chứng minh các đầu vào bên ngoài được ghim.
-- Cache miss không bảo đảm output giống lần trước.
-- Đặt tag mới không buộc builder chạy lại các instruction.
-- --no-cache không làm package repository hoặc URL bên ngoài trở nên bất biến.
-- --pull có thể cập nhật base image khi dùng tag mutable, làm output thay đổi.
+- A cache hit does not prove external inputs are pinned.
+- A cache miss does not guarantee the output will match the previous run.
+- Assigning a new tag does not force the builder to rerun instructions.
+- `--no-cache` does not make package repositories or external URLs immutable.
+- `--pull` can update the base image when using a mutable tag, changing the output.
 
-Hai tùy chọn thường bị nhầm:
+Two frequently confused options:
 
 ~~~bash
-# Bỏ qua build cache
+# Bypass build cache
 docker build --no-cache -t example/api:check .
 
-# Kiểm tra/tải image nền theo pull policy
+# Check/pull base image per pull policy
 docker build --pull -t example/api:check .
 
-# Kết hợp cả hai khi cần chẩn đoán
+# Combine both when diagnosing
 docker build --pull --no-cache -t example/api:check .
 ~~~
 
-Nếu base image được ghim bằng digest, --pull có thể tải nội dung tương ứng digest đó nhưng không làm digest đổi sang nội dung khác. Nếu base image dùng tag mutable, --pull có thể nhận bản mới hơn.
+If the base image is pinned by digest, `--pull` can fetch content matching that digest without shifting the digest to new content. If the base image uses a mutable tag, `--pull` can fetch a newer release.
 
-Khi chẩn đoán, hãy chạy thử cả build có cache và không cache, nhưng không kết luận chỉ từ một kết quả. Cần kiểm tra đầu vào và layer nào thay đổi. Cache có thể che việc một bước phụ thuộc dữ liệu ngoài không được ghim, nhưng xóa cache không sửa nguyên nhân đó.
+When diagnosing, test builds both with and without cache, but do not draw conclusions from one run alone. Inspect which inputs and layers changed. Caching can hide a step's reliance on unpinned external data, yet clearing cache does not fix that root cause.
 
-## 12. Nguồn gây build không tái tạo được
+## 12. Sources of Non-Reproducible Builds
 
-Bảng dưới đây tổng hợp các nguyên nhân phổ biến và cách kiểm tra:
+The table below summarizes common causes and controls:
 
-| Nguồn biến động | Dấu hiệu | Cách kiểm soát |
+| Source of Variation | Symptom | How to Control |
 |---|---|---|
-| Base image dùng tag mutable | Build ở thời điểm khác có filesystem nền khác | Ghim digest cho từng stage |
-| Package repository thay đổi | Cùng lệnh cài package nhận phiên bản khác | Snapshot repository, pin version và dependency bắc cầu |
-| Dependency không có lockfile | Phiên bản hoặc cây dependency thay đổi | Lockfile, checksum/hash verification |
-| URL tải binary không cố định | File tải về thay đổi theo thời gian | Version cụ thể, checksum và chữ ký |
-| Git branch hoặc tag thay đổi | Source bên ngoài thay đổi dù Dockerfile không đổi | Ghim commit SHA |
-| Build context không sạch | Máy developer và CI có file khác nhau | Checkout sạch, kiểm tra status, kiểm soát generated files |
-| Toolchain không cố định | Compiler hoặc package manager tạo output khác | Pin image/toolchain và wrapper |
-| Platform khác nhau | Binary hoặc package khác theo architecture | Chỉ định --platform, builder và emulation rõ ràng |
-| Timestamp hoặc random data | Image thay đổi sau mỗi lần build | Chuẩn hóa timestamp, seed và thứ tự sinh file |
-| Locale/timezone mặc định | Nội dung sinh ra khác theo host | Đặt LANG, LC_ALL, TZ rõ ràng |
-| Biến môi trường hoặc build args ẩn | Build local khác CI | Khai báo và lưu mọi giá trị ảnh hưởng output |
-| Network/API trong RUN | Kết quả phụ thuộc trạng thái dịch vụ bên ngoài | Vendoring, snapshot, checksum hoặc tắt network ở bước build |
-| Dockerfile frontend/BuildKit thay đổi | Cache, metadata hoặc output khác | Ghi nhận và quản lý phiên bản builder/frontend |
-| Metadata/provenance/compression | Manifest hoặc digest khác dù filesystem tương tự | So sánh config/layer digest và chuẩn hóa output policy |
+| Base image uses a mutable tag | Builds at different times get different base filesystems | Pin digests for every stage |
+| Package repository changes | Same install command receives different versions | Snapshot repositories, pin versions and transitive dependencies |
+| Dependencies lack lockfiles | Versions or dependency trees shift | Lockfiles, checksum/hash verification |
+| Unpinned binary download URL | Downloaded file changes over time | Explicit version, checksum, and signature verification |
+| Mutable Git branch or tag | External source changes while Dockerfile is unchanged | Pin full commit SHA |
+| Unclean build context | Developer machine and CI have different files | Clean checkout, check `git status`, control generated files |
+| Unpinned toolchain | Compiler or package manager produces different output | Pin toolchain images and wrappers |
+| Different platforms | Binaries or packages vary by architecture | Specify `--platform`, builder, and emulation explicitly |
+| Timestamps or random data | Image changes after every build | Normalize timestamps, seeds, and file generation order |
+| Default locale/timezone | Generated contents vary by host | Set `LANG`, `LC_ALL`, `TZ` explicitly |
+| Hidden env vars or build args | Local build differs from CI | Declare and record all values affecting output |
+| Network/API calls in `RUN` | Output depends on external service state | Vendoring, snapshots, checksums, or disable network in build steps |
+| Dockerfile frontend/BuildKit changed | Cache, metadata, or outputs differ | Record and manage builder/frontend versions |
+| Metadata/provenance/compression | Manifest or digest differs despite similar filesystem | Compare config/layer digests and standardize output policy |
 
-## 13. Quy trình chẩn đoán khi hai lần build cho kết quả khác nhau
+## 13. Diagnostic Workflow When Two Builds Produce Different Results
 
-Khi cùng source revision tạo image khác digest, nên điều tra theo thứ tự từ đầu vào đến output:
+When the same source revision produces images with different digests, investigate systematically from inputs to outputs:
 
-### Bước 1: xác nhận source và build context
+### Step 1: Verify Source and Build Context
 
 ~~~bash
 git rev-parse HEAD
@@ -457,17 +457,17 @@ git status --short
 git submodule status
 ~~~
 
-So sánh commit, submodule, generated files và .dockerignore. Nếu context khác, hãy xử lý sự khác biệt trước khi so sánh builder.
+Compare commits, submodules, generated files, and `.dockerignore`. If contexts differ, resolve those differences before comparing builders.
 
-### Bước 2: kiểm tra Dockerfile và base image
+### Step 2: Inspect the Dockerfile and Base Images
 
-Tìm tất cả chỉ thị FROM, COPY --from, ADD dùng URL/Git và các lệnh RUN tải dữ liệu. Xác định tag nào mutable, digest nào đã được ghim và platform nào được chọn.
+Locate every `FROM`, `COPY --from`, `ADD` using URLs/Git, and `RUN` commands fetching data. Identify which tags are mutable, which digests are pinned, and which platform is selected.
 
-### Bước 3: kiểm tra dependency
+### Step 3: Check Dependencies
 
-Xem lockfile có được commit không, package version có chính xác không, repository có snapshot không và công cụ cài dependency có được cố định không. Kiểm tra dependency bắc cầu, không chỉ package trực tiếp.
+Verify whether lockfiles are committed, package versions are exact, repositories are snapshotted, and dependency installers are pinned. Check transitive dependencies, not only direct packages.
 
-### Bước 4: kiểm tra builder và môi trường
+### Step 4: Inspect Builder and Environment
 
 ~~~bash
 docker version
@@ -476,19 +476,19 @@ docker buildx ls
 docker buildx inspect --bootstrap
 ~~~
 
-So sánh BuildKit, driver, platform, OS/architecture, build args, environment, locale và timezone giữa hai môi trường.
+Compare BuildKit, driver, platform, OS/architecture, build arguments, environment, locale, and timezone across both environments.
 
-### Bước 5: so sánh build có và không có cache
+### Step 5: Compare Builds With and Without Cache
 
 ~~~bash
 docker buildx build --no-cache --platform linux/amd64 --load -t example/api:rebuild-a .
 ~~~
 
-Chạy lại với cùng đầu vào và tag tạm khác. Nếu kết quả thay đổi, kiểm tra các bước có timestamp, tải network hoặc dữ liệu động. Không dùng tag khác làm bằng chứng nội dung khác nhau; cần so sánh image ID, config và layer digest.
+Rerun with identical inputs and a different temporary tag. If results vary, inspect steps with timestamps, network downloads, or dynamic data. Do not treat a different tag as proof of different content; compare image IDs, configs, and layer digests.
 
-### Bước 6: xác định phần nào khác nhau
+### Step 6: Pinpoint What Differs
 
-Có thể xem thông tin image:
+Inspect image details:
 
 ~~~bash
 docker image inspect \
@@ -496,21 +496,21 @@ docker image inspect \
   example/api:rebuild-a
 ~~~
 
-Image ID của Docker là digest của image configuration, không phải digest của manifest registry. Để kiểm tra manifest và digest đã push:
+Docker's Image ID is the digest of the image configuration, not the registry manifest digest. To inspect the pushed manifest and digest:
 
 ~~~bash
 docker buildx imagetools inspect registry.example.com/team/api:rebuild-a
 ~~~
 
-Nếu image config digest khác, so sánh config metadata, history, timestamps, environment, labels và entrypoint. Nếu config giống nhưng manifest digest khác, xem xét manifest annotations, compression, media type, provenance hoặc cách export. Với layer digest khác, tìm layer tương ứng và kiểm tra file hoặc command tạo ra layer đó.
+If image config digests differ, compare config metadata, history, timestamps, environment, labels, and entrypoint. If configs match while manifest digests differ, inspect manifest annotations, compression, media types, provenance, or export flags. When a layer digest differs, locate that layer and examine the files or command that produced it.
 
-### Bước 7: loại bỏ phụ thuộc ngầm
+### Step 7: Eliminate Implicit Dependencies
 
-Thay URL mutable bằng version và checksum, pin base image, thêm lockfile, chuẩn hóa timestamp, cố định platform và đưa mọi tham số ảnh hưởng output thành input có ghi nhận. Sau đó build lại trong môi trường sạch.
+Replace mutable URLs with versions and checksums, pin base images, add lockfiles, normalize timestamps, fix platforms, and make every output-affecting parameter a recorded input. Then rebuild in a clean environment.
 
-## 14. Ví dụ Dockerfile có đầu vào được ghim rõ ràng
+## 14. Example Dockerfile with Explicitly Pinned Inputs
 
-Ví dụ sau minh họa một Dockerfile Go. Các digest cần thay bằng giá trị thực đã xác minh:
+The following illustrates a Go Dockerfile. Replace digests with real verified values:
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1.7
@@ -538,121 +538,120 @@ USER 65532:65532
 ENTRYPOINT ["/api"]
 ~~~
 
-Các điểm kiểm soát trong ví dụ:
+Controls in this example:
 
-- Base image của cả build stage và runtime stage được ghim bằng digest.
-- Phiên bản Go được chỉ định rõ trong tag và digest.
-- go.mod và go.sum được dùng để khóa module.
-- Build context được kiểm soát bởi source revision và .dockerignore.
-- Binary được build với -trimpath để giảm đường dẫn máy build trong output.
-- Runtime stage chỉ chứa binary cần chạy, không mang theo compiler.
+- Base images for both `build` and `runtime` stages are pinned by digest.
+- The Go version is explicit in both tag and digest.
+- `go.mod` and `go.sum` lock modules.
+- Build context is controlled by source revision and `.dockerignore`.
+- The binary is built with `-trimpath` to reduce build machine paths in the output.
+- The `runtime` stage holds only the runnable binary, without the compiler.
 
-SOURCE_DATE_EPOCH được khai báo để có thể truyền timestamp chuẩn hóa nếu các bước build hoặc công cụ sử dụng nó. Ví dụ này không tự bảo đảm mọi output bit-for-bit; vẫn cần xác minh toolchain, module proxy, builder, digest thực, platform và metadata.
+`SOURCE_DATE_EPOCH` is declared so normalized timestamps can be passed if build steps or tools consume it. This example does not by itself guarantee bit-for-bit output across all scenarios; you must still verify toolchains, module proxies, builder, real digests, platform, and metadata.
 
-## 15. Ghi nhận provenance và metadata của build
+## 15. Recording Build Provenance and Metadata
 
-Để có thể điều tra image sau này, nên lưu metadata gắn với lần build:
+To investigate an image later, store metadata alongside each build:
 
-| Metadata | Giá trị cần ghi |
+| Metadata | Values to Record |
 |---|---|
-| Source revision | Commit SHA và submodule commits |
-| Build context | Nguồn context, trạng thái checkout và hash dữ liệu sinh |
-| Dockerfile | Đường dẫn và nội dung/version |
-| Base images | Repository, platform và digest từng stage |
-| Dependencies | Lockfile hash và repository snapshot |
-| Toolchain | Docker CLI, BuildKit, frontend, compiler và package manager |
-| Build parameters | Build args không nhạy cảm, target và platform |
-| Output | Repository, tag, image/config digest và manifest digest |
-| Thời gian | Thời điểm build và SOURCE_DATE_EPOCH nếu dùng |
-| Provenance | Attestation hoặc metadata do pipeline tạo, nếu có |
+| Source revision | Commit SHA and submodule commits |
+| Build context | Context source, checkout status, and generated file hashes |
+| Dockerfile | File path and contents/version |
+| Base images | Repository, platform, and digest per stage |
+| Dependencies | Lockfile hashes and repository snapshots |
+| Toolchain | Docker CLI, BuildKit, frontend, compiler, and package manager |
+| Build parameters | Non-sensitive build args, target, and platform |
+| Output | Repository, tag, image/config digest, and manifest digest |
+| Timestamps | Build time and `SOURCE_DATE_EPOCH` if used |
+| Provenance | Pipeline-generated attestation or metadata, if any |
 
-BuildKit có thể tạo provenance attestation tùy phiên bản và cấu hình. Attestation giúp mô tả nguồn gốc và quy trình tạo artifact; nó không tự làm build deterministic. Cần kiểm tra policy của builder và registry để biết attestation được xuất, lưu hoặc gắn với image như thế nào.
+BuildKit can generate provenance attestations depending on version and configuration. Attestations document the origin and build process of an artifact; they do not by themselves make a build deterministic. Check builder and registry policies to see how attestations are exported, stored, or attached to images.
 
-Không ghi secret vào provenance, build log hoặc labels. Chỉ lưu định danh an toàn, version hoặc reference cần thiết để truy vết.
+Never record secrets in provenance, build logs, or labels. Store only safe identifiers, versions, or references needed for traceability.
 
-## 16. Thiết kế build hermetic hơn
+## 16. Designing More Hermetic Builds
 
-Một build hermetic là build chỉ sử dụng những đầu vào được khai báo và kiểm soát, thay vì âm thầm truy cập trạng thái bên ngoài. Mức hermetic có thể tăng dần:
+A hermetic build uses only declared and controlled inputs rather than silently accessing external state. Hermeticity can be increased incrementally:
 
-1. Ghim base image và toolchain.
-2. Dùng lockfile và xác minh hash dependency.
-3. Dùng package mirror hoặc snapshot repository.
-4. Kiểm soát source, submodule và generated files.
-5. Truyền rõ build args và environment.
-6. Chuẩn hóa timestamp, locale, timezone và random seed khi công cụ hỗ trợ.
-7. Hạn chế network ở các bước không cần tải dữ liệu.
-8. Lưu provenance và digest của artifact.
+1. Pin base images and toolchains.
+2. Use lockfiles and verify dependency hashes.
+3. Use package mirrors or repository snapshots.
+4. Control source, submodules, and generated files.
+5. Pass build args and environment explicitly.
+6. Normalize timestamps, locale, timezone, and random seeds where tools support it.
+7. Restrict network access in steps that do not need to download data.
+8. Store provenance and artifact digests.
 
-BuildKit hỗ trợ giới hạn network cho một instruction:
+BuildKit supports restricting network access for an instruction:
 
 ~~~dockerfile
 RUN --network=none ./build-from-vendored-dependencies.sh
 ~~~
 
-Cách này phù hợp khi mọi dependency đã được tải hoặc vendored trước đó. Nếu bước build vẫn cần package repository hoặc gọi API, tắt network sẽ làm build thất bại; khi đó hãy thiết kế bước fetch riêng với version và checksum, sau đó build offline từ dữ liệu đã cố định.
+This works when all dependencies have already been downloaded or vendored. If a build step still needs a package repository or API call, disabling network access will fail the build; in that case, separate a versioned, checksum-verified fetch step and build offline from the fixed data.
 
-Hermetic build giảm phụ thuộc môi trường, nhưng không tự bảo đảm an toàn hay đúng chức năng. Cần kiểm tra tính toàn vẹn của input, nguồn phát hành, quyền truy cập và chất lượng artifact.
+Hermetic builds reduce environmental coupling, though they do not automatically guarantee safety or correctness. Verify input integrity, publisher provenance, access controls, and artifact quality.
 
-## 17. Checklist trước khi công bố image
+## 17. Pre-Release Image Checklist
 
-- [ ] Source revision và submodule được xác định rõ.
-- [ ] Working tree sạch; generated files và build context được kiểm soát.
-- [ ] Mọi base image trong tất cả stage đã được ghim digest.
-- [ ] Dockerfile frontend, BuildKit và toolchain có version được ghi nhận.
-- [ ] Dependency lockfile được commit và được dùng trong build.
-- [ ] Package repository hoặc mirror có trạng thái được kiểm soát.
-- [ ] Binary tải ngoài được xác minh bằng checksum/chữ ký.
-- [ ] Platform, architecture và chế độ emulation được xác định.
-- [ ] Build args và environment ảnh hưởng output được khai báo.
-- [ ] Timestamp, locale và timezone được chuẩn hóa khi cần.
-- [ ] Secret không bị ghi vào image, layer hoặc log.
-- [ ] Build cache được xem như tối ưu, không phải nguồn bảo đảm tính tái tạo.
-- [ ] Image config, layer digest và registry manifest digest được ghi nhận.
-- [ ] Smoke test và kiểm tra artifact đã hoàn tất.
-- [ ] Provenance hoặc metadata build được lưu cùng release record.
+- [ ] Source revision and submodules are clearly identified.
+- [ ] Working tree is clean; generated files and build context are controlled.
+- [ ] Every base image across all stages is pinned by digest.
+- [ ] Dockerfile frontend, BuildKit, and toolchain versions are recorded.
+- [ ] Dependency lockfiles are committed and used in the build.
+- [ ] Package repositories or mirrors have controlled state.
+- [ ] Externally downloaded binaries are verified with checksums/signatures.
+- [ ] Platform, architecture, and emulation mode are specified.
+- [ ] Build args and environment affecting output are declared.
+- [ ] Timestamps, locale, and timezone are normalized when needed.
+- [ ] Secrets are never written into images, layers, or logs.
+- [ ] Build cache is treated as an optimization, not a guarantee of reproducibility.
+- [ ] Image config, layer digests, and registry manifest digest are recorded.
+- [ ] Smoke tests and artifact checks are complete.
+- [ ] Provenance or build metadata is stored with the release record.
 
-## Những nhầm lẫn thường gặp
+## Common Misconceptions
 
-### Dùng tag version nghĩa là đã ghim base image
+### Using a version tag means the base image is pinned
 
-Tag có thể được cập nhật. Muốn cố định nội dung image nền, hãy dùng digest và xác định platform tương ứng.
+Tags can be updated. To lock base image content, use a digest and specify the matching platform.
 
-### Có lockfile là build chắc chắn tái tạo được
+### Having a lockfile guarantees a reproducible build
 
-Lockfile khóa một phần dependency. Vẫn cần kiểm soát package manager, toolchain, repository, base image, source, platform và timestamp.
+Lockfiles lock only part of the dependencies. You must still control the package manager, toolchain, repository, base image, source, platform, and timestamps.
 
-### --no-cache làm build luôn tái tạo được
+### --no-cache makes builds reproducible
 
---no-cache chỉ yêu cầu builder không dùng cache cho các bước build. Nó không cố định URL, package repository, base image tag hoặc dữ liệu động.
+`--no-cache` only tells the builder not to reuse cache for build steps. It does not lock URLs, package repositories, base image tags, or dynamic data.
 
-### --pull luôn làm build đáng tin cậy hơn
+### --pull always makes builds more reliable
 
---pull kiểm tra/tải image nền theo pull policy. Với tag mutable, nó có thể làm đầu vào thay đổi; với digest cố định, nội dung được xác định rõ hơn.
+`--pull` checks/pulls base images per pull policy. With mutable tags, it can cause inputs to change; with pinned digests, content stays defined.
 
-### Hai image có tag giống nhau thì nội dung giống nhau
+### Two images with the same tag have identical content
 
-Tag là tham chiếu có thể thay đổi. Cần so sánh digest hoặc metadata nội dung, không chỉ tên tag.
+Tags are mutable references. Compare digests or content metadata, not just tag names.
 
-### Hai manifest digest khác nhau nghĩa là binary ứng dụng chắc chắn khác
+### Two differing manifest digests mean the application binary must differ
 
-Manifest có thể khác do metadata, compression, annotation hoặc provenance trong khi binary giống nhau. Cần so sánh config digest, layer digest và nội dung ở mức phù hợp.
+Manifests can differ due to metadata, compression, annotations, or provenance while binaries are identical. Compare config digests, layer digests, and contents at the appropriate level.
 
-### Build offline tự động đồng nghĩa an toàn
+### Offline builds automatically mean secure
 
-Tắt network giảm phụ thuộc bên ngoài trong bước build, nhưng input đã tải vẫn cần được xác minh nguồn gốc, checksum và quyền truy cập.
+Disabling network access reduces external dependencies during a build step, yet previously downloaded inputs still require source, checksum, and access verification.
 
-## Tự kiểm tra
+## Self-Check
 
-1. Vì sao FROM ubuntu:24.04 có thể tạo image khác ở hai thời điểm dù Dockerfile không đổi?
-2. Digest khác tag ở điểm nào và cần ghim digest cho những stage nào trong Dockerfile multi-stage?
-3. Lockfile và checksum bổ sung hai lớp kiểm soát nào cho dependency?
-4. Vì sao apt-get update && apt-get install trong cùng một RUN vẫn chưa bảo đảm build tái tạo bit-for-bit?
-5. --pull và --no-cache khác nhau như thế nào?
-6. Những nguồn nào trong build context có thể khiến máy developer và CI tạo image khác nhau?
-7. SOURCE_DATE_EPOCH hỗ trợ điều gì và vì sao chỉ truyền biến này chưa đủ?
-8. Nếu hai lần build có manifest digest khác nhưng layer digest giống nhau, cần kiểm tra metadata nào?
-9. Hãy thiết kế quy trình build hermetic hơn cho ứng dụng dùng package manager và tải một binary bên ngoài.
-10. Những metadata nào cần lưu để truy vết image đã phát hành về source revision và toolchain?
+1. Why can `FROM ubuntu:24.04` produce different images at two points in time even if the Dockerfile did not change?
+2. How does a digest differ from a tag, and which stages in a multi-stage Dockerfile need pinned digests?
+3. What two layers of control do lockfiles and checksums add for dependencies?
+4. Why does running `apt-get update && apt-get install` in a single `RUN` still not guarantee bit-for-bit reproducible builds?
+5. How do `--pull` and `--no-cache` differ?
+6. What sources in the build context can cause a developer machine and CI to produce different images?
+7. What does `SOURCE_DATE_EPOCH` assist with, and why is passing this variable alone not enough?
+8. If two builds have different manifest digests yet identical layer digests, which metadata should be checked?
+9. Design a more hermetic build workflow for an application using a package manager and an externally downloaded binary.
+10. What metadata should be saved to trace a published image back to its source revision and toolchain?
 
-Khi ghim được base image, dependency, toolchain, build context, platform và các nguồn dữ liệu bên ngoài, người học có thể giảm biến động giữa các lần build và chẩn đoán có hệ thống khi image đầu ra không tái tạo được.
-
+Once you can pin base images, dependencies, toolchains, build contexts, platforms, and external data sources, you can reduce variation across builds and systematically diagnose why an output image is not reproducible.

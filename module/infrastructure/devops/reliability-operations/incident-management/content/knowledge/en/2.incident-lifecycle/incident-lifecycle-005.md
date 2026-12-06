@@ -1,282 +1,282 @@
-# Tiêu chí mở lại sự cố sau khi đã xác nhận phục hồi
+# Criteria for Reopening an Incident After Confirmed Recovery
 
-Một sự cố thanh toán được tuyên bố **đã phục hồi** lúc 09:38: giao dịch đầu-cuối thành công, tỷ lệ lỗi về mức bình thường và hàng đợi không còn tồn đọng nguy hiểm. Đến 09:50, đội trực phát hiện lỗi checkout xuất hiện trở lại ở cùng một nhóm giao dịch. Đội nên **mở lại incident cũ**, tạo một incident mới hay chỉ tạo ticket xử lý kỹ thuật? Câu trả lời phụ thuộc vào **ảnh hưởng thực tế, mối liên hệ với sự cố trước, tình trạng đóng, bằng chứng và quy định của tổ chức**, chứ không chỉ phụ thuộc vào số phút đã trôi qua.
+A payment incident was declared **recovered** at 09:38: end-to-end transactions succeeded, error rates returned to normal, and the queue held no dangerous backlog. At 09:50, the on-call team discovers checkout errors reappearing on the same transaction cohort. Should the team **reopen the old incident**, create a new incident, or merely file an engineering ticket? The answer depends on **actual impact, relationship to the prior incident, closure status, evidence, and organizational policy**, rather than simply how many minutes elapsed.
 
-Trong module **DEVOPS_INCIDENT_MANAGEMENT**, bài học thuộc chương **Vòng đời sự cố** và đi sâu vào quyết định sau mốc khôi phục. Quyết định này nối liền phát hiện, đánh giá severity, điều phối Incident Command, điều tra và giảm thiểu, xác nhận khôi phục, truyền thông khẩn cấp và postmortem không đổ lỗi. Nó cũng quyết định runbook và các buổi diễn tập có xử lý đúng tình huống **phục hồi thất bại hoặc lỗi tái phát** hay không.
+Within the **DEVOPS_INCIDENT_MANAGEMENT** module, this lesson belongs to the **Incident Lifecycle** chapter and focuses on decisions after the recovery milestone. That decision connects detection, severity grading, Incident Command coordination, investigation and mitigation, recovery verification, emergency communication, and blameless postmortems. It also determines whether runbooks and drills properly handle **failed recoveries or recurring faults**.
 
-**Mục tiêu học tập:** Sau bài này, bạn sẽ biết khi nào phải kích hoạt ứng phó trở lại, cách phân biệt **tái mở incident** với **incident mới có liên kết**, điều kiện và thẩm quyền chuyển từ trạng thái đã phục hồi về đang ứng phó, cách giữ bằng chứng và lịch sử thời gian, và cách thông báo cho khách hàng khi một tuyên bố phục hồi trước đó không còn đúng với hiện tại.
+**Learning objectives:** After this lesson, you will know when to reactivate response, how to distinguish **reopening an incident** from a **new linked incident**, the conditions and authority to move from a recovered state back to active response, how to preserve evidence and timeline history, and how to notify customers when an earlier recovery announcement no longer holds true.
 
-## 1. Đặt đúng các khái niệm trước khi quyết định mở lại
+## 1. Establish Clear Concepts Before Deciding to Reopen
 
-| Khái niệm | Ý nghĩa | Điều không được suy ra |
+| Concept | Meaning | What Must Not Be Inferred |
 |---|---|---|
-| **Mitigated – đã giảm thiểu** | Biện pháp ứng phó đã giúp giảm ảnh hưởng quan sát được. | Không có nghĩa mọi luồng nghiệp vụ và dữ liệu đã khôi phục. |
-| **Monitoring – đang theo dõi** | Đang kiểm tra độ ổn định và các điều kiện phục hồi sau khi ảnh hưởng đã được kiểm soát. | Chưa có quyết định xác nhận phục hồi cuối cùng. |
-| **Recovered/Resolved – đã xác nhận phục hồi** | Dịch vụ đạt tiêu chí phục hồi theo bằng chứng, người có thẩm quyền đã xác nhận. | Không chứng minh mọi lỗi gốc đã được sửa vĩnh viễn; vẫn có nguy cơ tái phát. |
-| **Closed – đã đóng điều phối** | Đã hoàn thành thông báo, lưu hồ sơ và bàn giao việc tiếp theo; chế độ ứng phó khẩn cấp kết thúc. | Không có nghĩa postmortem hay mọi hành động cải tiến đã hoàn tất. |
-| **Reopened – mở lại** | Cùng bản ghi incident được đưa trở lại trạng thái ứng phó vì có căn cứ xử lý tiếp. | Không đương nhiên là tạo thêm một incident ID. |
-| **Recurrence/relapse – tái phát** | Ảnh hưởng giống hoặc liên quan xuất hiện trở lại sau giai đoạn có vẻ phục hồi. | Không đủ để kết luận nguyên nhân gốc giống hệt lần trước. |
-| **New linked incident – sự cố mới có liên kết** | Đợt ảnh hưởng được quản lý bằng ID mới, có quan hệ với sự cố trước. | Không làm mất nhu cầu ghi bối cảnh và liên kết điều tra chung. |
+| **Mitigated** | A response measure reduced observable impact. | Does not mean all business flows and data have recovered. |
+| **Monitoring** | Verifying stability and recovery criteria after impact is controlled. | Not yet a final confirmed recovery decision. |
+| **Recovered/Resolved** | Service satisfies recovery criteria per evidence, confirmed by an authorized owner. | Does not prove all root bugs are permanently fixed; recurrence risk remains. |
+| **Closed** | Notices, record-keeping, and follow-up handoffs completed; emergency coordination ends. | Does not mean the postmortem or all improvement actions are complete. |
+| **Reopened** | The same incident record moves back to active response with valid grounds to continue handling. | Not automatically creating a second incident ID. |
+| **Recurrence/relapse** | Identical or related impact reappears after an apparent recovery period. | Insufficient by itself to conclude the exact same root cause recurred. |
+| **New linked incident** | A subsequent impact wave managed under a new ID, linked to the prior incident. | Does not remove the need to record context and shared investigation links. |
 
-**Resolved và Closed phải được phân biệt trong quy tắc vận hành.** Nhiều tổ chức cho phép quay từ **RESOLVED → RESPONDING** nếu tái phát trước khi đóng; sau khi **CLOSED**, chính sách có thể yêu cầu **incident mới có liên kết** để không sửa lại một hồ sơ đã chốt. Một số công cụ hỗ trợ mở lại CLOSED trong cửa sổ quy định. Không có một quy tắc tên trạng thái hay thời hạn áp dụng cho mọi hệ thống.
+**Resolved and Closed must be separated in operational rules.** Many organizations allow transitioning **RESOLVED → RESPONDING** on recurrence before closure; after **CLOSED**, policy may require a **new linked incident** to avoid mutating a finalized record. Some tools support reopening CLOSED within a defined window. No single state-naming scheme or time limit fits every system.
 
-Tách tiếp ba trường hợp dễ lẫn:
+Further separate three easily confused cases:
 
-1. **Tác động thực sự quay trở lại:** người dùng lại gặp lỗi, SLO/SLI suy giảm, hệ thống dữ liệu tiếp tục sai hoặc nguy cơ nghiêm trọng đã được xác minh. Cần triage như một tình huống ứng phó mới về thời điểm, dù cuối cùng dùng ID cũ hay mới.
-2. **Bằng chứng mới cho thấy việc phục hồi trước đó chưa hoàn chỉnh:** phát hiện một nhóm khách hàng, vùng hoặc luồng bất đồng bộ vẫn bị ảnh hưởng xuyên suốt. Khi đó cần điều chỉnh lịch sử ảnh hưởng, quay lại ứng phó và ghi lý do vì sao bằng chứng trước chưa đủ.
-3. **Một alert mới nhưng không có ảnh hưởng có ý nghĩa:** telemetry nhiễu, một request lỗi nằm trong mức nền, alert lặp hoặc thông báo cũ được gửi lại. Cần kiểm tra, **không tự động reopen** chỉ vì thấy alert.
+1. **Real impact returns:** users experience errors again, SLOs/SLIs degrade, data systems corrupt records again, or severe verified risk appears. Triage it as a fresh response situation in time, regardless of whether the old or a new ID is ultimately used.
+2. **New evidence shows prior recovery was incomplete:** a customer cohort, region, or async flow turns out to have remained impacted throughout. Adjust the impact history, resume active response, and document why prior evidence fell short.
+3. **A new alert without meaningful impact:** noisy telemetry, a single baseline error, a repeated alert, or a re-sent old notification. Inspect it, and **do not auto-reopen** merely because an alert fired.
 
-## 2. Mở lại dựa trên ảnh hưởng và bằng chứng, không chỉ vì đã thấy lỗi
+## 2. Reopen Based on Impact and Evidence, Not Just Seeing an Error
 
-Sau khi đã tuyên bố phục hồi, câu hỏi đầu tiên không phải “ticket đã CLOSED chưa?” mà là **“Có ảnh hưởng hoặc nguy cơ cần phản ứng khẩn cấp đang xuất hiện trở lại không?”**.
+After recovery has been declared, the first question is not "is the ticket CLOSED yet?" but **"Is impact or risk requiring emergency response reappearing?"**.
 
-### 2.1. Tín hiệu đủ mạnh để kích hoạt đánh giá lại
+### 2.1. Signals Strong Enough to Trigger Re-Evaluation
 
-- **Luồng người dùng suy giảm:** checkout thất bại tăng bền vững, đăng nhập lỗi theo nhóm khách hàng, thanh toán chậm hơn ngưỡng chấp nhận hoặc API gây timeout trên diện rộng.
-- **Nghiệp vụ không hoàn tất:** đơn hàng không cập nhật, hóa đơn chưa phát hành, sự kiện bị treo, yêu cầu trả về HTTP 200 nhưng trạng thái nghiệp vụ sai.
-- **Dữ liệu và tính toàn vẹn:** đối soát lệch, phát hiện ghi trùng/mất bản ghi, đồng bộ vùng sai hoặc batch tiếp tục làm sai dữ liệu.
-- **Dấu hiệu tái phát trên thành phần từng lỗi:** cùng service, vùng, dependency hoặc canary bắt đầu xuất hiện mẫu lỗi có tương quan; vẫn phải xác minh tác động chứ không suy từ thành phần đơn lẻ.
-- **Nguy cơ đặc biệt cao đã được xác minh:** lỗi có khả năng gây mất dữ liệu hoặc lan rộng ngay, dù người dùng chưa kịp gửi phản ánh. Tổ chức có thể declare khẩn cấp theo ngưỡng rủi ro được quy định.
-- **Phản ánh từ khách hàng/nhà cung cấp:** ticket mới có giao dịch thất bại hoặc vendor báo gián đoạn phù hợp với dấu hiệu đo lường.
+- **Degraded user flows:** checkout failures rise sustainably, logins fail for user cohorts, payments exceed latency thresholds, or APIs time out broadly.
+- **Incomplete business outcomes:** orders fail to update, invoices are not issued, events hang, or requests return HTTP 200 with wrong business state.
+- **Data and integrity:** reconciliation mismatches, duplicate or dropped writes detected, cross-region sync errors, or batches continuing to corrupt data.
+- **Recurrence signs on previously faulty components:** the same service, region, dependency, or canary begins exhibiting correlated error patterns; still verify user impact rather than inferring from one component alone.
+- **Verified high-severity risk:** a fault likely to cause data loss or immediate cascading failure even before user complaints arrive. Policy may allow emergency declaration based on risk thresholds.
+- **Customer or vendor reports:** new tickets with failed transactions or vendor outage notices matching telemetry indicators.
 
-Điều cần ghi rõ là **phạm vi, mức độ và độ chắc chắn**. Ví dụ “một giao dịch thử lỗi lúc 10:05” chưa đủ để nói toàn bộ checkout lại gián đoạn; nhưng một lỗi giao dịch quan trọng có nguy cơ ghi tiền hai lần có thể đủ để kích hoạt điều tra khẩn cấp theo tiêu chí an toàn dữ liệu.
+Always capture **scope, severity, and certainty**. For instance, "one test transaction failed at 10:05" is not enough to claim all of checkout is down again; yet one critical transaction flaw risking double-charges can justify urgent investigation under data-safety criteria.
 
-### 2.2. Bằng chứng tối thiểu khi yêu cầu reopen
+### 2.2. Minimum Evidence When Requesting a Reopen
 
-| Câu hỏi | Dữ liệu cần thu thập | Lý do |
+| Question | Data to Gather | Reason |
 |---|---|---|
-| **Tác động nào đã quay lại?** | SLI, tỷ lệ thành công, log/trace, giao dịch đầu-cuối, ticket hoặc bằng chứng dữ liệu. | Phân biệt sự cố thực với cảnh báo nhiễu. |
-| **Bắt đầu từ khi nào?** | Event time của lỗi đầu tiên có ý nghĩa, bucket metric, báo cáo khách hàng; ghi độ chính xác. | Không gộp mốc tái phát vào mốc phát hiện. |
-| **Có liên hệ với incident trước không?** | Cùng dịch vụ, chức năng, nhóm người dùng, dependency, điều kiện kích hoạt, biện pháp tạm thời. | Quyết định dùng bản ghi cũ hay incident mới liên kết. |
-| **Phục hồi trước đó dựa trên gì?** | Cửa sổ theo dõi, chỉ số, kết quả kiểm tra dữ liệu và quyết định của IC. | Xác định lỗi mới hay chưa từng phục hồi đầy đủ. |
-| **Hiện nghiêm trọng đến đâu?** | Phạm vi, số người dùng, thời gian, rủi ro dữ liệu, khả năng workaround. | Phân cấp lại severity và nguồn lực, tránh giữ nguyên mức cũ theo thói quen. |
-| **Ai cần điều phối?** | Lịch trực, IC, technical owner, communications owner, kênh chính. | Khởi động ứng phó ngay khi đạt ngưỡng. |
+| **What impact returned?** | SLIs, success rate, logs/traces, end-to-end transactions, tickets, or data evidence. | Distinguish a real incident from alert noise. |
+| **When did it start?** | Event time of the first meaningful fault, metric buckets, customer reports; note precision. | Avoid collapsing recurrence start into detection time. |
+| **Is it linked to the prior incident?** | Same service, feature, user cohort, dependency, trigger condition, or temporary workaround. | Decide between reusing the old record or creating a new linked incident. |
+| **What did prior recovery rely on?** | Observation window, metrics, data check results, and IC decision. | Determine whether this is a new fault or incomplete prior recovery. |
+| **How severe is it now?** | Blast radius, affected users, duration, data risk, workaround viability. | Re-grade severity and staffing rather than copying the old level by habit. |
+| **Who needs to coordinate?** | On-call schedule, IC, technical owner, communications owner, primary channel. | Activate response immediately once thresholds are met. |
 
-**Không cần chứng minh root cause trùng nhau mới được phản ứng.** Trong sự cố đang diễn ra, nguyên nhân có thể chỉ là giả thuyết. Triage dựa trên tác động và bằng chứng hiện có; quyết định liên kết hồ sơ có thể được chỉnh sau khi điều tra.
+**You do not need to prove the root cause is identical before reacting.** During an active incident, cause may still be a hypothesis. Triage on current impact and evidence; record linkage decisions can be adjusted after investigation.
 
-## 3. Ba quyết định riêng: có incident, có liên quan, dùng hồ sơ nào
+## 3. Three Separate Decisions: Is There an Incident, Is It Related, Which Record to Use
 
-Phân biệt ba lớp quyết định tránh trộn lẫn đánh giá kỹ thuật với thủ tục công cụ:
+Separating three decision layers keeps technical judgment apart from tool mechanics:
 
-| Lớp | Câu hỏi | Kết quả |
+| Layer | Question | Outcome |
 |---|---|---|
-| **1. Đánh giá lại mức khẩn cấp** | Có tác động/nguy cơ đủ để cần ứng phó khẩn cấp không? | Kích hoạt IC/escalation hoặc theo dõi có owner; không chờ phân loại hồ sơ mới hành động. |
-| **2. Đánh giá quan hệ** | Đây là cùng một đợt chưa ổn định, hậu quả bỏ sót, hay một đợt riêng biệt? | Ghi liên hệ và mức chắc chắn, có thể cập nhật sau. |
-| **3. Chọn bản ghi** | Incident trước đang RESOLVED hay CLOSED, chính sách cho reopen hay buộc tạo mới? | Reopen cùng ID hoặc tạo ID mới liên kết; lưu lý do và lịch sử. |
+| **1. Reassess urgency** | Is there sufficient impact/risk to warrant emergency response? | Activate IC/escalation or assign a monitor owner; do not wait for record classification before acting. |
+| **2. Assess relationship** | Is this the same unstabilized wave, missed fallout, or a separate wave? | Record the relationship and confidence level, updatable later. |
+| **3. Select record** | Was the prior incident RESOLVED or CLOSED, and does policy allow reopen or require a new ID? | Reopen the same ID or create a new linked ID; store reason and history. |
 
-Một lỗi có **cùng nguyên nhân gốc** nhưng xuất hiện trong đợt triển khai khác ba ngày sau thường vẫn là **đợt ảnh hưởng mới**. Ngược lại, hai triệu chứng kỹ thuật hơi khác nhau trong vài phút có thể thuộc **một đợt incident đang diễn ra**. Không dùng điều kiện “cùng thông báo lỗi” làm tiêu chí duy nhất.
+A fault sharing **the same root cause** triggered by a different deployment three days later is usually a **new impact episode**. Conversely, two slightly different technical symptoms minutes apart may belong to **one ongoing incident wave**. Never use "identical error message" as the sole criterion.
 
-## 4. Tiêu chí đề xuất để mở lại cùng incident
+## 4. Proposed Criteria for Reopening the Same Incident
 
-Đây là bộ tiêu chí tham khảo; đội vận hành cần chuẩn hóa theo SLO, hành vi nghiệp vụ và công cụ đang dùng.
+This is a reference criteria set; operations teams should standardize it around their SLOs, business behavior, and tooling.
 
-**Thường phù hợp để reopen cùng incident** khi:
+**Reopening the same incident is usually appropriate** when:
 
-1. **Tác động đáng kể tái xuất hiện hoặc phát hiện còn tồn tại**, đủ theo quy định để duy trì ứng phó.
-2. **Bằng chứng chỉ ra cùng đợt ảnh hưởng hoặc giai đoạn phục hồi chưa ổn định**: cùng phạm vi, cùng đường xử lý, cùng biện pháp tạm thời vừa hết tác dụng, cùng hậu quả tồn đọng hoặc cùng nhóm người dùng chưa được xác minh.
-3. **Incident chưa đóng hoặc chính sách cho phép mở lại**: ví dụ đang RESOLVED chờ hoàn tất thông báo/đóng, hoặc nằm trong cửa sổ reopen nội bộ.
-4. **IC/người có thẩm quyền xác nhận** sau khi xem bằng chứng, đánh giá severity lại và chỉ định owner.
-5. **Lịch sử trước và sau được giữ nguyên**: mốc recovered cũ vẫn tồn tại như một quyết định đã từng được đưa ra; thêm event reopen, mốc tái phát, tác động hiện tại và lần xác nhận phục hồi mới.
+1. **Significant impact reappears or is found still active**, meeting policy criteria to sustain response.
+2. **Evidence points to the same impact episode or an unstabilized recovery**: same scope, same failure path, temporary mitigation just wore off, lingering fallout, or an unverified user cohort.
+3. **The incident is not yet closed or policy permits reopening**: e.g., in RESOLVED awaiting notices/closure, or within an internal reopen window.
+4. **IC/authorized owner confirms** after reviewing evidence, re-evaluating severity, and assigning owners.
+5. **Before-and-after history is preserved**: the old recovered milestone remains as a historical decision; append a reopen event, recurrence timestamp, current impact, and the next recovery confirmation.
 
-Nếu không thỏa một điều kiện, **không nhất thiết bỏ qua sự cố**; có thể tạo **incident mới có liên kết** để xử lý khẩn cấp. Ví dụ CLOSED đã được chốt theo chính sách thì một đợt lỗi sau đó vẫn phải có người chịu trách nhiệm, nhưng thường nên có ID mới.
+If one condition is missing, **do not ignore the issue**; create a **new linked incident** to handle it urgently. For example, once CLOSED is finalized by policy, a later wave still demands an accountable owner, just under a new ID.
 
-### Bảng quyết định nhanh
+### Quick Decision Table
 
-| Tình huống sau khi Resolved | Quyết định hợp lý | Lưu ý |
+| Situation After Resolved | Reasonable Decision | Notes |
 |---|---|---|
-| Lỗi người dùng quay lại trong lúc chưa CLOSED; cùng đường lỗi và biện pháp vừa triển khai mất hiệu quả. | **Reopen cùng incident** và chuyển về ứng phó. | Ghi mốc tái phát, cập nhật severity, thông báo đang điều tra lại. |
-| Hệ thống đã Resolved nhưng một vùng ít traffic chưa hề phục hồi, giờ mới có bằng chứng. | **Reopen/correct recovery** của incident hiện hữu. | Cần đánh giá lại tính hợp lệ của mốc phục hồi trước và diễn giải trong postmortem. |
-| Sự cố đã CLOSED ba ngày; cùng bug gây ảnh hưởng lại sau deploy mới. | **Incident mới có liên kết**, theo chính sách thường gặp. | Cùng root cause không có nghĩa cùng một đợt tác động. |
-| Sự cố CLOSED cách vài phút do đóng nhầm, chưa phát thông báo hoàn tất; công cụ cho phép sửa. | Có thể **reopen CLOSED theo ngoại lệ** hoặc lập mới; theo chính sách. | Ghi lý do, người phê duyệt và tác động đến báo cáo. |
-| Alert đỏ trở lại nhưng synthetic checks và nghiệp vụ ổn, lỗi nằm trong mức nền. | **Xác minh rồi giữ trạng thái**, không tự động reopen. | Tạo ticket tối ưu alert nếu có nhiễu. |
-| Postmortem phát hiện nguyên nhân sâu hơn, không có ảnh hưởng hiện tại. | **Cập nhật postmortem/action item**, không reopen chỉ vì RCA đổi. | Giữ lịch sử hiểu biết tại thời điểm ứng phó. |
-| Sửa dài hạn chưa hoàn thành nhưng dịch vụ vẫn ổn định. | **Theo dõi follow-up** có owner/deadline. | Việc còn mở không tự tạo một incident mới. |
-| Một dependency khác gây lỗi độc lập trên cùng dịch vụ khi incident cũ mới Resolved. | Thường **incident mới**, có thể liên kết sự phụ thuộc nếu thực sự liên quan. | Xác định phạm vi và người điều phối của đợt mới. |
+| User errors return before CLOSED; same failure path and recent mitigation lost effect. | **Reopen the same incident** and return to active response. | Record recurrence timestamp, update severity, announce re-investigation. |
+| System marked Resolved, yet a low-traffic region never recovered, with evidence arriving now. | **Reopen/correct recovery** of the existing incident. | Re-evaluate validity of the prior recovery milestone and explain in the postmortem. |
+| Incident CLOSED three days ago; same bug causes impact again after a new deploy. | **New linked incident**, per common policy. | Same root cause does not mean the same impact episode. |
+| Incident CLOSED minutes ago by mistake before final notices; tool permits correction. | May **reopen CLOSED by exception** or file new; follow policy. | Log reason, approver, and reporting impact. |
+| Alert turns red again, yet synthetic checks and business flows are healthy at baseline error rates. | **Verify and keep state**, do not auto-reopen. | File an alert-tuning ticket if noisy. |
+| Postmortem uncovers a deeper cause with no current impact. | **Update postmortem/action items**, do not reopen solely because RCA changed. | Preserve what was known at response time. |
+| Long-term fix unfinished while service remains stable. | **Track follow-up** with owner/deadline. | Open tasks do not create a new incident. |
+| A different dependency causes an independent fault on the same service right after old incident Resolved. | Usually **new incident**, optionally linked if dependency-related. | Assign scope and coordinator for the new wave. |
 
-Không nên mặc định “trong vòng 24 giờ là reopen, sau 24 giờ là incident mới”. Cửa sổ thời gian chỉ là **một tiêu chí hỗ trợ**, không thay thế tác động, quan hệ và chính sách quản lý hồ sơ.
+Avoid hardcoding a rule like "within 24 hours reopen, after 24 hours new incident." Time windows are only **a supporting heuristic**, not a replacement for impact, relationship, and record-governance policy.
 
-## 5. Trạng thái nào được chuyển về đâu?
+## 5. Which State Transitions Back to Where?
 
-Một state machine minh họa:
+An illustrative state machine:
 
 ~~~mermaid
 flowchart TD
-    M["MONITORING: xác minh phục hồi"] -->|"Đạt tiêu chí phục hồi"| R["RESOLVED"]
-    M -->|"Lỗi tái phát"| A["RESPONDING / INVESTIGATING"]
-    R -->|"Tái phát cùng đợt, chưa đóng"| A
-    R -->|"Thông báo, timeline và follow-up hoàn tất"| C["CLOSED"]
-    C -->|"Đợt ảnh hưởng mới"| N["Incident mới có liên kết"]
-    C -->|"Ngoại lệ reopen CLOSED theo chính sách"| E["Ghi quyết định và mở lại có kiểm toán"]
+    M["MONITORING: verifying recovery"] -->|"Recovery criteria met"| R["RESOLVED"]
+    M -->|"Fault recurs"| A["RESPONDING / INVESTIGATING"]
+    R -->|"Same-wave recurrence, not closed"| A
+    R -->|"Notices, timeline, and follow-ups complete"| C["CLOSED"]
+    C -->|"New impact wave"| N["New linked incident"]
+    C -->|"Policy exception to reopen CLOSED"| E["Record decision and reopen with audit"]
     E --> A
-    A -->|"Giảm thiểu có tác dụng"| M
-    N --> A2["Điều phối incident mới"]
+    A -->|"Mitigation effective"| M
+    N --> A2["Coordinate new incident"]
 ~~~
 
-**RESPONDING** là nhãn điều phối nội bộ; trong công cụ khác có thể dùng **INVESTIGATING** hoặc **MITIGATING**. Khi tái phát, đội có thể **quay thẳng về Mitigating** nếu biết cách giảm tác động, hoặc về Investigating nếu bằng chứng cũ bị bác bỏ. Không nên ép mọi lần reopen phải lặp lại đầy đủ từng trạng thái hình thức.
+**RESPONDING** is an internal coordination label; other tools may use **INVESTIGATING** or **MITIGATING**. On recurrence, teams can **jump straight back to Mitigating** if they know how to cut impact, or to Investigating if prior evidence was refuted. Do not force every reopen to click mechanically through every formal state.
 
-### Guard cho chuyển RESOLVED → RESPONDING
+### Guards for Transitioning RESOLVED → RESPONDING
 
-| Nhóm guard | Yêu cầu |
+| Guard Group | Requirement |
 |---|---|
-| **Bằng chứng ảnh hưởng** | Có SLI/luồng nghiệp vụ/dữ liệu hoặc tín hiệu rủi ro trọng yếu đủ để cần ứng phó theo chính sách. |
-| **Liên hệ incident** | Có mô tả vì sao xem là cùng đợt hoặc chưa phục hồi đủ; mức tin cậy có thể là “suspected” lúc đầu. |
-| **Trạng thái và quyền** | Incident đang RESOLVED hoặc thuộc trường hợp reopen được cho phép; IC/người trực được ủy quyền thực hiện. |
-| **Chủ sở hữu** | Có IC mới hoặc IC tiếp tục, người kỹ thuật và người truyền thông; khi chuyển ca phải có xác nhận bàn giao. |
-| **Lịch sử** | Không xóa mốc recovered cũ, lưu event reopen, nguồn bằng chứng và lần cập nhật tiếp. |
-| **Thông báo** | Nếu đã thông báo phục hồi, phải phát thông báo điều chỉnh/tái phát đến đối tượng liên quan theo chính sách. |
+| **Impact evidence** | SLI, business flow, data, or material risk signal sufficient to warrant response per policy. |
+| **Incident relation** | Explanation of why it is considered the same wave or incomplete recovery; confidence may start as "suspected." |
+| **State and authority** | Incident is RESOLVED or eligible for permitted reopen; executed by IC or authorized on-call. |
+| **Ownership** | Active or incoming IC, technical owner, and communications owner; shift changes require handoff confirmation. |
+| **History** | Do not delete old recovered timestamp; store reopen event, evidence source, and next update time. |
+| **Communication** | If recovery was previously announced, issue a correction/recurrence notice to relevant audiences per policy. |
 
-**Guard không được chặn việc bảo vệ người dùng khi dữ liệu còn thiếu.** Khi có ảnh hưởng lớn nhưng chưa biết có phải cùng nguyên nhân, IC vẫn phải kích hoạt ứng phó, ghi quan hệ “chưa xác minh”, rồi quyết định ID theo policy. Một state machine kỹ thuật nên hỗ trợ **quyết định khẩn cấp có lưu vết**, không yêu cầu RCA hoàn chỉnh trong lúc khủng hoảng.
+**Guards must never block protecting users when data is incomplete.** During major impact where cause overlap is still uncertain, the IC must activate response, mark relationship "unverified," and finalize ID selection per policy. An engineering state machine should support **audited emergency decisions**, not demand a finished RCA mid-crisis.
 
-## 6. Lặp lại triage và Incident Command khi mở lại
+## 6. Repeating Triage and Incident Command Upon Reopening
 
-Mở lại không chỉ là kéo ticket từ cột RESOLVED về OPEN. Sau khi xác nhận ngưỡng phản ứng, cần thực hiện lại những bước có ý nghĩa vận hành:
+Reopening is not just dragging a ticket from RESOLVED back to OPEN. Once response thresholds are met, execute operationally meaningful steps again:
 
-1. **Công nhận tác động mới.** Ghi mốc bắt đầu tái phát (ước lượng nếu cần), mốc phát hiện, nguồn cảnh báo/ticket và dịch vụ/nhóm khách hàng bị ảnh hưởng.
-2. **Đánh giá lại severity theo hiện tại.** SEV2 trước đó có thể thành SEV1 nếu lỗi lan rộng, hoặc thấp hơn nếu chỉ còn một nhánh bị ảnh hưởng. Không sao chép máy móc severity cũ.
-3. **Chỉ định IC và kiểm tra đường liên lạc.** IC ca cũ có thể đã bàn giao. Mở cầu họp/kênh chính hoặc khôi phục kênh cũ theo chính sách; bảo đảm các SME liên quan đã được gọi.
-4. **Cập nhật sự thật và giả thuyết.** Biện pháp nào trước đó đã có tác dụng? Tại sao tác dụng mất đi? Có thay đổi mới sau recovered? Chưa biết thì ghi chưa biết.
-5. **Chọn biện pháp giảm thiểu phù hợp.** Kiểm tra rủi ro, tính đảo ngược, dữ liệu và phụ thuộc; không lặp lại một thao tác thất bại chỉ vì nó từng dùng.
-6. **Thiết lập tiêu chí phục hồi lần tiếp theo.** Kiểm tra thêm các phân đoạn, queue, đối soát hoặc điều kiện mà lần trước đã bỏ sót; xác định cửa sổ ổn định từ lần giảm thiểu mới.
-7. **Khởi động lại truyền thông.** Thông báo ảnh hưởng tái phát, phạm vi đã biết, hành động đang làm và thời điểm cập nhật tiếp; sau đó mới thông báo recovered khi đủ bằng chứng.
-8. **Ghi rõ lý do reopen hoặc new linked incident.** Lưu event ID, người quyết định, timestamp, bằng chứng, incident liên quan và nơi chịu trách nhiệm follow-up.
+1. **Acknowledge new impact.** Record recurrence start time (estimated if needed), detection time, alert/ticket source, and affected services/user cohorts.
+2. **Re-grade severity based on current state.** A previous SEV2 may become SEV1 if impact expanded, or lower if limited to one branch. Do not copy old severity blindly.
+3. **Assign IC and check communication channels.** The prior shift's IC may have handed off. Open a bridge/primary channel or reactivate the old one per policy; ensure relevant SMEs are paged.
+4. **Update facts and hypotheses.** Which prior mitigation worked? Why did its effect fade? Were any changes made after recovery? Label unknowns as unknown.
+5. **Select appropriate mitigation.** Check risks, reversibility, data, and dependencies; do not blindly repeat a failed step just because it was used earlier.
+6. **Set next recovery criteria.** Inspect segments, queues, reconciliations, or conditions missed last time; start a fresh stability window from the new mitigation.
+7. **Restart communications.** Announce the recurrence, known scope, active actions, and next update time; announce recovery again only when verified.
+8. **Document why reopened or newly linked.** Record event ID, decision maker, timestamp, evidence, linked incidents, and follow-up ownership.
 
-Các bước có thể diễn ra song song trong sự cố nghiêm trọng. Mục tiêu là **khôi phục trải nghiệm và giảm rủi ro**, đồng thời bảo toàn lịch sử và trách nhiệm điều phối.
+Steps can run concurrently in severe incidents. The goal is **restoring user experience and reducing risk** while preserving coordination history and accountability.
 
-## 7. Xác nhận tái phát theo nhiều tín hiệu
+## 7. Confirming Recurrence Across Multiple Signals
 
-Một alert có thể cảnh báo đúng hoặc sai; quan sát một chỉ số riêng lẻ dễ gây đánh giá nhầm. Nên dựa trên **sự trùng khớp giữa tín hiệu hướng người dùng, dữ liệu nền và phạm vi ảnh hưởng**.
+Any single alert can be true or false; watching one metric in isolation invites misjudgment. Rely on **convergence across user-facing signals, background data, and impact scope**.
 
-| Tín hiệu | Dấu hiệu nên xem xét reopen | Điều cần kiểm chứng trước quyết định |
+| Signal | Indicator to Consider Reopening | What to Verify Before Deciding |
 |---|---|---|
-| Tỷ lệ lỗi API | Checkout 5xx tăng từ mức nền khoảng 0,2% lên 7% và duy trì qua nhiều điểm đo. | Lượng request đại diện, vùng bị ảnh hưởng, lỗi thật hay do test. |
-| Luồng thanh toán | Giao dịch không hoàn tất dù API vẫn phản hồi 200. | Xác minh kết quả nghiệp vụ, số giao dịch thất bại và loại thanh toán. |
-| Queue và xử lý nền | Backlog tiếp tục lớn dần, độ tuổi message tăng, retry không thành công. | Đây là tác động mới hay hậu quả đã được đánh giá trước đó? |
-| Tính toàn vẹn dữ liệu | Đối soát cho thấy ghi trùng hoặc lệch tiền sau mốc recovered. | Có ghi sai mới, tác động đang tiếp diễn hay chỉ dữ liệu lịch sử đang được xử lý? |
-| Vùng/tenant | Một phân đoạn từng lỗi lại thất bại, dù tổng tỷ lệ thành công vẫn cao. | Mức độ ảnh hưởng riêng của phân đoạn và ngưỡng dịch vụ. |
-| Vendor/dependency | Nhà cung cấp báo mất kết nối lần nữa. | Có làm suy giảm hành vi nghiệp vụ thật hoặc rủi ro trực tiếp không? |
-| Synthetic và phản ánh khách hàng | Giao dịch mẫu thất bại và ticket khách hàng mới có mẫu tương đồng. | Tránh nhầm dữ liệu cũ hoặc cùng một request được báo trùng. |
+| API error rate | Checkout 5xx rises from ~0.2% baseline to 7% across multiple data points. | Representative request volume, affected region, real errors vs. synthetic test traffic. |
+| Payment flow | Transactions fail to complete even though API returns 200. | Verify business outcomes, failed transaction counts, and payment types. |
+| Queues and background jobs | Backlog grows steadily, message age climbs, retries fail. | Is this new impact or previously accounted fallout? |
+| Data integrity | Reconciliation shows duplicates or amount mismatches after recovered timestamp. | New bad writes, ongoing impact, or historical data being processed? |
+| Region/tenant | A previously faulty segment fails again despite high aggregate success rate. | Segment-specific impact severity and service thresholds. |
+| Vendor/dependency | Provider reports connectivity loss again. | Does it cause real business degradation or direct risk? |
+| Synthetics and customer reports | Sample transactions fail and new customer tickets match the pattern. | Avoid mistaking stale data or duplicate reports of the same request. |
 
-### Ngưỡng minh họa, không phải mặc định
+### Illustrative Thresholds, Not Defaults
 
-Một runbook giả định có thể quy định: “Nếu checkout success rate giảm dưới 99% liên tục ít nhất 5 phút **và** ảnh hưởng giao dịch đủ đại diện; hoặc có bằng chứng lỗi dữ liệu nghiêm trọng bất kể lưu lượng, lập tức yêu cầu IC đánh giá reopen/escalation.”
+A hypothetical runbook might state: "If checkout success rate drops below 99% continuously for at least 5 minutes **with** representative transaction volume; or upon verified critical data-error evidence regardless of traffic, immediately require the IC to evaluate reopen/escalation."
 
-Đây là **ngưỡng minh họa cho bài học**. Dịch vụ ít lưu lượng cần synthetic check và bằng chứng khách hàng, chứ không thể chờ đủ 5 phút thống kê. Dịch vụ có rủi ro tiền hoặc dữ liệu cần điều kiện đặc biệt để không trì hoãn phản ứng.
+These are **illustrative thresholds for learning**. Low-traffic services require synthetic checks and customer evidence rather than waiting for 5 minutes of statistical significance. Services carrying financial or data risks need special criteria so responses are never delayed.
 
-**Tiêu chí để phản ứng nhanh có thể khác tiêu chí xác nhận đã phục hồi.** Kích hoạt ứng phó có thể dựa trên cảnh báo rủi ro lớn; xác nhận recovered lại đòi bằng chứng ổn định trên toàn bộ luồng chịu ảnh hưởng.
+**Criteria for fast reaction can differ from criteria to confirm recovery.** Triggering response can rest on major risk alerts; confirming recovered requires stability evidence across all affected flows.
 
-## 8. Khi nào phải tạo incident mới thay vì reopen?
+## 8. When Must You Create a New Incident Instead of Reopening?
 
-### 8.1. Sau khi CLOSED và hồ sơ đã chốt
+### 8.1. After CLOSED When the Record Is Finalized
 
-Khi một incident đã CLOSED, timeline và thông báo đã hoàn tất, một đợt tác động mới thường nên có **ID riêng** và liên kết tham chiếu:
+Once an incident is CLOSED with timeline and notices finalized, a new impact wave should generally get its **own ID** and a reference link:
 
-- Bảo toàn quyết định phục hồi và đóng ở thời điểm trước đó.
-- Phân biệt hai đợt tác động để đo thời lượng, số lần tái phát, mức độ ảnh hưởng.
-- Giao IC và severity mới theo bối cảnh thực tế.
-- Cho phép postmortem phân tích vấn đề lặp lại hoặc lớp bảo vệ không hiệu quả.
+- Preserves the prior recovery and closure decisions at that point in time.
+- Separates two distinct impact waves for measuring duration, recurrence count, and impact level.
+- Assigns a fresh IC and severity tailored to current reality.
+- Enables postmortems to analyze recurring issues or ineffective safeguards.
 
-Ví dụ: ngày 01/12 lỗi thanh toán được đóng; ngày 04/12 một đợt triển khai khác kích hoạt lại cùng bug. Dù nguyên nhân sâu có thể giống nhau, đó vẫn là **hai lần ảnh hưởng tách biệt**. Tạo incident mới liên kết sẽ giúp đo tần suất tái phát và đánh giá hiệu quả của action item.
+For example, on Dec 1 a payment bug is closed; on Dec 4 a different deployment triggers the same bug again. Even if the deep cause matches, these are **two separate impact events**. Creating a new linked incident tracks recurrence frequency and measures whether action items worked.
 
-Nếu chính sách có **cửa sổ reopen CLOSED** (ví dụ trong vòng một giờ sau đóng do lỗi thủ tục), cần ghi rõ điều kiện, ai được phê duyệt, phương pháp tính thời gian và quy tắc sửa thông báo. Một con số như “một giờ” chỉ là ví dụ thiết kế policy, không phải khuyến nghị chung cho tất cả doanh nghiệp.
+If policy permits a **CLOSED reopen window** (e.g., within one hour of closure due to procedural error), specify conditions, approvers, duration math, and notice-correction rules. A figure like "one hour" is solely a policy-design example, not a universal recommendation.
 
-### 8.2. Lỗi độc lập, phạm vi và cơ chế khác
+### 8.2. Independent Faults with Different Scope and Mechanisms
 
-Checkout có thể gặp hai sự cố gần nhau: vùng A lỗi vì circuit breaker, rồi vùng B lỗi vì chứng chỉ TLS của dependency khác. Chỉ vì cùng dịch vụ và thời điểm gần nhau **không đủ** để gộp thành một incident. Nếu chúng đòi nhóm xử lý và biện pháp khôi phục khác nhau, dùng ID riêng có thể tốt hơn.
+Checkout might suffer two incidents close together: region A fails from a circuit breaker, then region B fails from an expired TLS certificate on another dependency. Proximity in service name and time **is not enough** to merge them. When they require distinct teams and recovery actions, separate IDs work better.
 
-Tuy nhiên, một lỗi hạ tầng dùng chung có thể khiến nhiều dịch vụ gặp triệu chứng khác nhau. Khi đó có thể quản lý dưới **một incident điều phối chính** với các workstream, hoặc liên kết incident con theo chính sách. IC cần nhìn vào **cùng nguồn tác động và cách tổ chức phản ứng**, không chỉ tên dịch vụ.
+Conversely, a shared infrastructure fault may cause varied symptoms across multiple services. That can be managed under **one primary coordinating incident** with workstreams, or linked child incidents per policy. The IC should look at **shared impact source and response structure**, not merely service names.
 
-### 8.3. Công việc còn mở sau phục hồi không phải incident mới
+### 8.3. Open Post-Recovery Tasks Are Not a New Incident
 
-Thêm cảnh báo, sửa unit test, tối ưu timeout, viết postmortem hoặc cập nhật runbook là **follow-up**, dù bắt nguồn từ incident cũ. Nếu không có tác động mới cần ứng phó, giữ chúng trong hệ thống công việc có owner/deadline; không reopen để làm báo cáo “chưa hoàn thành” trông rõ hơn.
+Adding alerts, fixing unit tests, tuning timeouts, writing postmortems, or updating runbooks are **follow-ups**, even if spawned by the old incident. Without new impact needing response, keep them in a task tracker with owners and deadlines; never reopen an incident just to make "unfinished work" look visible.
 
-## 9. Tình huống thực hành: phục hồi rồi lỗi tái phát trước khi đóng
+## 9. Hands-On Scenario: Recovered, Then Fault Recurs Before Closure
 
-Giả định checkout vùng A gặp lỗi do nhánh định tuyến mới. Đội có telemetry theo user journey, backlog và hệ thống đối soát. Các mốc dưới đây **chỉ dùng để minh họa**:
+Assume region A checkout fails due to a new routing branch. The team has telemetry across user journeys, backlogs, and reconciliation. Timestamps below are **for illustration only**:
 
-| Thời gian (UTC+07:00) | Quan sát / quyết định | Trạng thái và ý nghĩa |
+| Time (UTC+07:00) | Observation / Decision | State and Meaning |
 |---|---|---|
-| **09:00** | Checkout thất bại tăng nhanh, người dùng bắt đầu bị ảnh hưởng. | Impact start của đợt 1. |
-| **09:05** | Alert thanh toán phát, on-call nhận biết. | Detected. |
-| **09:08** | Công bố SEV2, chỉ định IC, mở kênh incident. | DECLARED → RESPONDING. |
-| **09:18** | Tắt nhánh định tuyến lỗi; tỷ lệ lỗi mới giảm dần. | Biện pháp giảm thiểu đã áp dụng. |
-| **09:20** | API trở về ngưỡng bình thường, nhưng hàng đợi tồn dư còn tác động nghiệp vụ. | Chưa tuyên bố recovered. |
-| **09:38** | Queue đã xử lý, giao dịch đầu-cuối và dữ liệu đối soát đạt chuẩn qua cửa sổ quan sát. | **RESOLVED** – phục hồi đã xác nhận. |
-| **09:47** | Một phần giao dịch vùng A bắt đầu lỗi lại do cấu hình tuyến phụ chưa đồng nhất. | Impact start của đợt 2, được xác định sau. |
-| **09:50** | Synthetic checkout và cảnh báo theo tenant phát hiện tái phát. | Đội nhận diện dấu hiệu mới. |
-| **09:53** | IC xác minh tác động, cùng đợt chưa ổn định và incident chưa CLOSED. | **Reopen RESOLVED → RESPONDING**; đánh giá severity lại. |
-| **10:03** | Đồng bộ cấu hình failover và giới hạn retry; lỗi giảm. | Mitigating có tác dụng, tiếp tục quan sát. |
-| **10:27** | Kết quả người dùng, backlog, đối soát và độ ổn định đều đạt tiêu chí mới. | **RESOLVED lần 2**, có bằng chứng riêng. |
-| **10:40** | Gửi thông báo phục hồi lần 2, ghi đủ timeline và giao follow-up. | **CLOSED**. |
+| **09:00** | Checkout failures surge, users begin suffering impact. | Impact start of episode 1. |
+| **09:05** | Payment alert fires, on-call recognizes signal. | Detected. |
+| **09:08** | Declared SEV2, IC assigned, incident channel opened. | DECLARED → RESPONDING. |
+| **09:18** | Faulty routing branch disabled; new error rate drops gradually. | Mitigation applied. |
+| **09:20** | API returns within normal threshold, yet residual queue still affects business flow. | Not declared recovered yet. |
+| **09:38** | Queue drained, E2E transactions and reconciliation pass across observation window. | **RESOLVED** – recovery confirmed. |
+| **09:47** | Subset of region A transactions fails again due to inconsistent secondary route config. | Impact start of episode 2, determined afterward. |
+| **09:50** | Synthetic checkout and per-tenant alert detect recurrence. | Team recognizes new signal. |
+| **09:53** | IC verifies impact, same unstabilized wave, incident not yet CLOSED. | **Reopen RESOLVED → RESPONDING**; re-grade severity. |
+| **10:03** | Failover config synced and retries capped; errors drop. | Mitigating effective, continue observing. |
+| **10:27** | User outcomes, backlog, reconciliation, and stability pass new criteria. | **RESOLVED (2nd time)**, with separate evidence. |
+| **10:40** | Second recovery notice sent, full timeline logged, follow-ups assigned. | **CLOSED**. |
 
-### Vì sao dùng cùng incident?
+### Why Reuse the Same Incident?
 
-Tại 09:53, sự cố chưa CLOSED; lỗi tái xuất hiện ở **cùng chức năng, cùng nhóm giao dịch và cơ chế cấu hình liên quan đến biện pháp vừa thực hiện**. Đây là ví dụ phù hợp với chính sách cho reopen sau RESOLVED. IC phải **kích hoạt ứng phó lại** và thông báo sự thay đổi, không được giữ trạng thái RESOLVED vì “đã từng ổn”.
+At 09:53, the incident was not yet CLOSED; failures reappeared in **the same functionality, transaction cohort, and configuration mechanism tied to the prior intervention**. This fits policies permitting reopen after RESOLVED. The IC must **reactivate response** and announce the change, rather than leaving RESOLVED intact because "it was fine earlier."
 
-### Khoảng thời gian cần tính đúng
+### Calculating Intervals Accurately
 
-Nếu theo tiêu chí ảnh hưởng của ví dụ, đợt 1 kéo dài từ **09:00 đến 09:38 = 38 phút** (bao gồm giao dịch tồn đọng đến khi được xác minh xử lý). Đợt 2 kéo dài từ **09:47 đến 10:27 = 40 phút**. Tổng thời gian ảnh hưởng theo hai khoảng là **78 phút**.
+Under the example's impact criteria, episode 1 lasted from **09:00 to 09:38 = 38 minutes** (including queued transactions until verified processed). Episode 2 lasted from **09:47 to 10:27 = 40 minutes**. Cumulative impact time across the two intervals is **78 minutes**.
 
-Khoảng từ lần bắt đầu đầu tiên đến lần phục hồi cuối là **09:00–10:27 = 87 phút**. Trong đó có **9 phút giữa 09:38 và 09:47** mà dịch vụ đã được xác minh bình thường. Vì thế **87 phút elapsed time** không đồng nghĩa **78 phút tác động cộng dồn**.
+Elapsed time from first start to final recovery is **09:00–10:27 = 87 minutes**. This includes **9 minutes between 09:38 and 09:47** when the service was verified healthy. Therefore, **87 minutes elapsed time** does not equal **78 minutes of cumulative impact**.
 
-Nếu công cụ chỉ có một trường recovered_at, không thể biết đã từng phục hồi lúc 09:38. Cần lưu **nhiều sự kiện phục hồi/tái phát**. Nếu sau điều tra nhận ra người dùng vẫn chịu tác động âm thầm trong 9 phút đó, phải **hiệu chỉnh các khoảng ảnh hưởng có ghi lý do** thay vì cố giữ số liệu ban đầu.
+If the tool only stores one `recovered_at` field, it loses the fact that recovery occurred at 09:38. Store **multiple recovery/recurrence events**. If later investigation shows users suffered silent impact during those 9 minutes, **revise the impact intervals with a recorded reason** rather than clinging to initial figures.
 
-### Ví dụ timeline sự kiện
+### Sample Event Timeline
 
 ~~~text
-INC-2026-055 / checkout vùng A
-09:08  DECLARED   SEV2; IC nhận điều phối
-09:18  MITIGATION Tắt đường định tuyến checkout mới
-09:38  RECOVERED  E2E, queue, đối soát và quan sát đạt tiêu chí
-09:47  IMPACT     Đợt ảnh hưởng 2 bắt đầu (ước lượng từ telemetry)
-09:50  DETECTED   Synthetic checkout và cảnh báo tenant phát hiện lỗi
-09:53  REOPENED   RESOLVED -> RESPONDING; IC ghi lý do cùng đợt tái phát
-10:03  MITIGATION Đồng bộ cấu hình failover, giới hạn retry
-10:27  RECOVERED  Đạt cửa sổ ổn định và kiểm tra dữ liệu lần 2
-10:40  CLOSED     Thông báo phục hồi, bàn giao postmortem và action item
+INC-2026-055 / checkout region A
+09:08  DECLARED   SEV2; IC took command
+09:18  MITIGATION Disabled new checkout routing path
+09:38  RECOVERED  E2E, queue, reconciliation, and observation met criteria
+09:47  IMPACT     Episode 2 impact began (estimated from telemetry)
+09:50  DETECTED   Synthetic checkout and tenant alert detected errors
+09:53  REOPENED   RESOLVED -> RESPONDING; IC recorded same-wave recurrence reason
+10:03  MITIGATION Synced failover config, capped retries
+10:27  RECOVERED  Passed stability window and data checks (2nd time)
+10:40  CLOSED     Recovery notice sent, postmortem and action items handed off
 ~~~
 
-**Mốc thời gian minh họa chỉ ghi giờ để dễ theo dõi**. Trong bản ghi thật, cần đầy đủ ngày, múi giờ ISO 8601, nguồn evidence và người thực hiện.
+**Illustrative timestamps omit dates for readability.** Real records require full dates, ISO 8601 timezones, evidence links, and actors.
 
-## 10. Những trường hợp đặc biệt cần xử lý rõ
+## 10. Special Cases Requiring Explicit Handling
 
-### 10.1. Phát hiện sau Resolved rằng một vùng chưa hề phục hồi
+### 10.1. Discovering After Resolved That a Region Never Recovered
 
-Ví dụ IC tuyên bố recovered lúc 12:00 dựa trên tổng tỷ lệ 5xx rất thấp, nhưng đến 12:15 mới phát hiện một tenant nhỏ liên tục lỗi từ 11:30. Đây có thể là **phục hồi trước đó được xác nhận thiếu bằng chứng**, không phải một đợt lỗi hoàn toàn mới.
+Suppose an IC declares recovered at 12:00 based on very low aggregate 5xx, yet at 12:15 discovers a small tenant has failed continuously since 11:30. This is likely **a prior recovery confirmed with insufficient evidence**, rather than a brand-new fault wave.
 
-Cần kích hoạt lại ứng phó; ghi vùng/tenant chưa phục hồi và đánh giá lại mốc tác động. Trong postmortem, mô tả rõ **vì sao dashboard tổng che khuất phân đoạn đó**, bổ sung SLI theo tenant và kiểm tra đại diện trước khi Resolved. Không sửa lặng lẽ mốc 12:00 như chưa từng có quyết định.
+Reactivate response; document the unrecovered region/tenant and reassess impact timestamps. In the postmortem, explain **why aggregate dashboards masked that segment**, add per-tenant SLIs, and enforce representative segment checks before Resolved. Never silently erase the 12:00 milestone as if no decision occurred.
 
-### 10.2. Alert hết đỏ rồi đỏ trở lại nhưng người dùng vẫn ổn
+### 10.2. Alerts Clear and Refire While Users Remain Healthy
 
-Một alert CPU dao động hoặc một lỗi synthetic giả có thể xuất hiện ngay sau phục hồi. On-call vẫn phải kiểm tra, nhưng nếu không đủ bằng chứng incident theo chính sách, **không reopen**. Ghi một event đánh giá lại và mở issue cải thiện chất lượng alert nếu cần.
+A fluctuating CPU alert or a false synthetic failure may appear right after recovery. On-call must still inspect it, yet if it lacks incident-grade evidence per policy, **do not reopen**. Log a re-evaluation event and open an alert-quality improvement issue if needed.
 
-### 10.3. Tái phát ngay sau CLOSED
+### 10.3. Recurrence Immediately After CLOSED
 
-Nếu CLOSED lúc 16:00, lỗi quay lại lúc 16:07, quy tắc phải được định nghĩa **trước khi gặp tình huống**. Theo policy tạo mới, lập incident mới và liên kết ngay; nếu policy cho mở lại CLOSED trong cửa sổ ngắn, bảo toàn event đóng cũ và lý do reopen. Dù chọn cách nào, **không chờ hoàn tất thủ tục phân loại mới bắt đầu giảm ảnh hưởng**.
+If CLOSED at 16:00 and errors return at 16:07, rules must be defined **before the situation hits**. Under a create-new policy, open and link a new incident right away; if policy permits reopening CLOSED within a short window, preserve the prior closure event and reopen reason. Either way, **never delay cutting impact while finishing ticket classification**.
 
-### 10.4. Cùng nguyên nhân gốc nhưng khác đợt ảnh hưởng
+### 10.4. Same Root Cause, Different Impact Episode
 
-Thứ Hai một lỗi retry làm checkout suy giảm, đã phục hồi và CLOSED. Thứ Sáu cùng lỗi được kích hoạt lại bởi lưu lượng cao. Đó có thể là **incident mới có liên kết tới RCA cũ**. Tạo ID riêng giúp thấy việc cải tiến chưa đủ và tránh gộp hai đợt rời nhau thành một gián đoạn dài liên tục.
+On Monday a retry bug degrades checkout, recovers, and is CLOSED. On Friday high traffic triggers the same bug again. That can be a **new incident linked to the prior RCA**. Separate IDs reveal that prior improvements fell short and avoid merging disjoint events into one long continuous outage.
 
-### 10.5. Sự cố dữ liệu phát hiện muộn
+### 10.5. Late-Detected Data Incidents
 
-Service có thể trả HTTP 200 nhưng dữ liệu ghi sai liên tục sau khi đã Resolved. Nếu ảnh hưởng dữ liệu **đang tồn tại, lan rộng hoặc đòi điều phối khẩn cấp**, cần reopen hoặc khai báo incident mới theo ngữ cảnh. Nếu chỉ phát hiện một số bản ghi lịch sử đã có kế hoạch sửa, không làm phát sinh tác động mới vượt ngưỡng, có thể xử lý follow-up; quyết định phải ghi phạm vi, rủi ro và người chấp thuận.
+A service may return HTTP 200 while continuously writing bad data after Resolved. If data impact is **ongoing, spreading, or requires urgent coordination**, reopen or declare a new incident as appropriate. If only a few historical records surfaced with a remediation plan and no new threshold-breaching impact exists, handle as a follow-up; record scope, risk, and approver.
 
-### 10.6. Hệ thống theo dõi lỗi hoặc mất dữ liệu trong lúc hồi phục
+### 10.6. Monitoring Fails or Drops Data During Recovery
 
-Khi dashboard mất telemetry, **không thể kết luận không có tái phát chỉ vì không thấy lỗi**. Có thể kiểm tra nguồn độc lập như synthetic check, đối soát, ticket khách hàng và log phía dependency. Nếu mất khả năng quan sát khiến nguy cơ không thể kiểm soát, IC cần giữ cơ chế điều phối phù hợp, chỉ định người khôi phục quan sát và ghi rõ độ tin cậy của trạng thái.
+When dashboards lose telemetry, **you cannot conclude there is no recurrence just because no errors appear**. Check independent sources like synthetic checks, reconciliation, customer tickets, and dependency logs. If lost observability renders risk uncontrollable, the IC should keep appropriate coordination active, assign someone to restore telemetry, and note status confidence.
 
-## 11. Cấu trúc dữ liệu để hỗ trợ reopen an toàn
+## 11. Data Structures to Support Safe Reopening
 
-Một schema tối giản không nên chỉ có một timestamp **recovered_at** và một field **status**. Nếu một incident được reopen nhiều lần, cần ít nhất **event log** để tái dựng các mốc và quyết định.
+A minimal schema should not hold only a single **recovered_at** timestamp and a single **status** field. If an incident reopens multiple times, at least an **event log** is needed to reconstruct milestones and decisions.
 
-### Ví dụ hồ sơ có các đợt ảnh hưởng
+### Example Record with Multiple Impact Episodes
 
 ~~~yaml
 incident_id: INC-2026-055
 service: checkout
 severity_current: SEV2
 workflow_state: RESPONDING
-incident_commander: 'IC ca truc'
+incident_commander: 'On-call IC'
 
 episodes:
   - number: 1
@@ -284,22 +284,22 @@ episodes:
     detected_at: '2026-12-01T09:05:00+07:00'
     recovered_at: '2026-12-01T09:38:00+07:00'
     recovery_evidence:
-      - 'Checkout E2E thanh cong'
-      - 'Backlog va doi soat dat dieu kien'
+      - 'Checkout E2E passed'
+      - 'Backlog and reconciliation met criteria'
   - number: 2
     impact_start_at: '2026-12-01T09:47:00+07:00'
     detected_at: '2026-12-01T09:50:00+07:00'
     reopened_at: '2026-12-01T09:53:00+07:00'
     recovered_at: null
-    suspected_relation: 'Failover trong cung dot xu ly'
+    suspected_relation: 'Failover within the same handling wave'
 
 related_incident_ids: []
 next_update_at: '2026-12-01T10:05:00+07:00'
 ~~~
 
-Ví dụ trên mô tả **ảnh chụp hồ sơ ở thời điểm 09:53**, nên episode 2 vẫn có recovered_at bằng null. Sau khi hồi phục, hệ thống thêm sự kiện recovered mới, không ghi đè mốc của episode 1. Dữ liệu là mẫu học tập, không phải cấu hình mặc định của một công cụ.
+This example depicts a **snapshot of the record at 09:53**, so episode 2 still has `recovered_at: null`. Upon recovery, the system appends a new recovery event rather than overwriting episode 1's timestamp. This data is a learning sample, not a default configuration for any specific tool.
 
-### Ví dụ sự kiện reopen
+### Example Reopen Event
 
 ~~~yaml
 event_id: evt-203
@@ -309,33 +309,33 @@ from_state: RESOLVED
 to_state: RESPONDING
 effective_at: '2026-12-01T09:53:00+07:00'
 recorded_at: '2026-12-01T09:53:05+07:00'
-actor: 'IC ca truc'
+actor: 'On-call IC'
 impact_restarted_at: '2026-12-01T09:47:00+07:00'
-reason: 'Loi checkout tai cung luong thanh toan xuat hien lai'
+reason: 'Checkout errors on the same payment flow reappeared'
 relation_confidence: suspected
 evidence:
-  - 'Dashboard success rate theo tenant'
+  - 'Per-tenant success rate dashboard'
   - 'Synthetic checkout failing'
 severity_at_reopen: SEV2
 communication_required: true
 next_review_at: '2026-12-01T10:05:00+07:00'
 ~~~
 
-**effective_at** là thời điểm quyết định mở lại có hiệu lực; **recorded_at** là lúc hệ thống lưu. **impact_restarted_at** có thể sớm hơn cả hai và có thể được hiệu chỉnh sau khi điều tra. Mọi timestamp nên lưu **ngày, giờ và múi giờ**. Sự kiện mới phải có actor, lý do và nguồn bằng chứng; không xóa event RESOLVED cũ để “sửa” lịch sử.
+**effective_at** is when the reopen decision took effect; **recorded_at** is when the system saved it. **impact_restarted_at** can precede both and be refined after investigation. Store every timestamp with **date, time, and timezone**. New events require actor, reason, and evidence sources; never delete the old RESOLVED event to "fix" history.
 
-### Chống cập nhật đồng thời và sự kiện trùng
+### Preventing Concurrent Updates and Duplicate Events
 
-Trong hệ thống tự động hóa, hai IC hoặc hai bot có thể cùng yêu cầu reopen, hoặc một webhook bị gửi lại:
+In automated tooling, two ICs or bots might request a reopen simultaneously, or a webhook might redeliver:
 
-- Dùng **event ID/idempotency key** để một yêu cầu gửi lặp không tạo hai lần reopen hoặc gửi hai thông báo.
-- Kiểm tra phiên bản và trạng thái hiện hành trước khi cập nhật, lưu transition nguyên tử để tránh người A ghi đè người B.
-- Nếu từ RESOLVED đã chuyển RESPONDING, yêu cầu reopen giống hệt nên trả về trạng thái hiện tại kèm event gốc, không tạo một episode mới giả.
-- Khi gửi thông báo thất bại, lưu và retry tác vụ thông báo riêng; **không làm biến mất quyết định reopen đã được ghi nhận**.
-- Khi công cụ incident ngừng hoạt động, IC sử dụng kênh dự phòng, ghi mốc và đồng bộ sau theo runbook.
+- Use **event IDs/idempotency keys** so retried requests do not trigger two reopens or two notices.
+- Check version and current state before updating, saving transitions atomically so person A never overwrites person B.
+- If already transitioned from RESOLVED to RESPONDING, an identical reopen request should return the current state and original event rather than fabricating a new episode.
+- When notification delivery fails, persist and retry the notification task separately; **never drop the recorded reopen decision**.
+- When the incident tool is down, the IC uses fallback channels, logs timestamps, and syncs afterward per runbook.
 
-## 12. Pseudocode kiểm soát quyết định
+## 12. Decision-Control Pseudocode
 
-Đoạn sau chỉ nhằm mô tả policy; không phải mã chạy trực tiếp trong PagerDuty, Jira hay ServiceNow:
+The snippet below illustrates policy logic only; it is not executable directly in PagerDuty, Jira, or ServiceNow:
 
 ~~~text
 on_regression_signal(signal):
@@ -370,102 +370,102 @@ on_regression_signal(signal):
     create_new_incident_if_impact_requires_response(evidence)
 ~~~
 
-Quy trình thực tế cần chấp nhận kết quả **relation = UNKNOWN**. Khi tác động lớn, điều phối phải được kích hoạt trước; việc chọn ID có thể tạm thời và được chỉnh lại theo chính sách, nhưng không tự khẳng định cùng root cause chỉ để phù hợp một nhánh pseudocode. Hệ thống cũng nên ghi lý do khi **không reopen** để kiểm tra chất lượng alert và phân tích near miss.
+Real workflows must accommodate **relation = UNKNOWN**. Under major impact, coordination activates first; ID selection can be provisional and revised per policy, without falsely asserting identical root cause just to satisfy a pseudocode branch. Systems should also record reasons when **not reopening** to audit alert quality and analyze near misses.
 
-## 13. Truyền thông khi phục hồi rồi tái phát
+## 13. Communicating When Recovery Is Followed by Recurrence
 
-Một thông báo RESOLVED trước đó được phát dựa trên bằng chứng tại thời điểm đó. Khi thông tin mới cho thấy dịch vụ lại suy giảm, cần **thông báo cập nhật tình trạng**, không giấu việc tái phát và không tự quy kết rằng đội đã sai khi xác nhận lần đầu.
+A prior RESOLVED notice was issued based on evidence available at that moment. When new data shows the service degrading again, **issue a status update immediately**, without concealing the recurrence or blaming the team for confirming recovery earlier.
 
-### Mẫu thông báo nội bộ
+### Sample Internal Notice
 
-> **09:53 — REOPENED — INC-2026-055 (SEV2 tạm thời).** Checkout vùng A xuất hiện lại lỗi giao dịch từ khoảng 09:47 sau khi được xác nhận phục hồi lúc 09:38. Synthetic check và biểu đồ theo tenant cho thấy tác động thực. IC đã kích hoạt lại ứng phó, đang kiểm tra cấu hình failover; nguyên nhân chính xác chưa được xác nhận. Cập nhật tiếp lúc 10:05.
+> **09:53 — REOPENED — INC-2026-055 (provisional SEV2).** Region A checkout is seeing failed transactions again since ~09:47 after being confirmed recovered at 09:38. Synthetic checks and per-tenant charts confirm real impact. IC reactivated response and is checking failover config; exact cause not yet confirmed. Next update at 10:05.
 
-### Mẫu thông báo khách hàng
+### Sample Customer Notice
 
-> **09:55 — Đang điều tra trở lại.** Sau khi chúng tôi thông báo phục hồi dịch vụ thanh toán tại vùng A, một phần giao dịch đã gặp lỗi trở lại. Đội kỹ thuật đang thực hiện biện pháp giảm ảnh hưởng và xác minh phạm vi tác động. Chúng tôi xin cập nhật tình trạng tiếp lúc 10:10.
+> **09:55 — Re-investigating.** Following our earlier recovery notice for payment services in region A, a subset of transactions began failing again. Engineering is applying impact-reduction measures and verifying scope. We will provide our next status update at 10:10.
 
-### Mẫu thông báo phục hồi lần hai
+### Sample Second Recovery Notice
 
-> **10:30 — Đã xác nhận phục hồi.** Thanh toán tại vùng A được xác minh ổn định trở lại lúc 10:27 sau khi điều chỉnh cấu hình và kiểm tra giao dịch đầu-cuối, xử lý nền và đối soát. Chúng tôi tiếp tục phân tích nguyên nhân tái phát và bổ sung biện pháp phòng ngừa.
+> **10:30 — Recovery confirmed.** Checkout in region A was verified stable again at 10:27 after adjusting configuration and checking end-to-end transactions, background processing, and reconciliation. We are continuing to analyze the recurrence cause and add preventive controls.
 
-**Phân biệt thời điểm quyết định và thời điểm truyền thông:** reopened_at có thể là 09:53, còn thông báo khách hàng phát lúc 09:55. Không dùng thời điểm status page được cập nhật thay cho mốc ảnh hưởng mới bắt đầu.
+**Separate decision time from communication time:** `reopened_at` may be 09:53 while customer notice goes out at 09:55. Never substitute status page update times for when new impact began.
 
-Nếu mức ảnh hưởng lan rộng hoặc severity đổi, Communications Lead cần điều chỉnh nhịp cập nhật và bên nhận theo chính sách. Khi chưa có ETA chắc chắn, hãy công bố **mốc cập nhật tiếp theo**, không hứa thời điểm sửa xong.
+If impact expands or severity changes, the Communications Lead must adjust update cadence and recipients per policy. When no solid ETA exists, announce the **next update time** rather than promising a fix time.
 
-## 14. Báo cáo thời gian và KPI khi có nhiều lần phục hồi
+## 14. Time Reporting and KPIs Across Multiple Recoveries
 
-Reopen dễ làm méo số liệu nếu hệ thống chỉ giữ một cặp timestamp. Cần quy định rõ báo cáo ở **cấp incident** và **cấp episode/đợt ảnh hưởng**:
+Reopens skew metrics if systems hold only one pair of timestamps. Specify reporting rules at both **incident level** and **episode/impact-wave level**:
 
-| Chỉ số | Quy ước cần ghi | Sai lầm thường gặp |
+| Metric | Convention to Document | Common Mistake |
 |---|---|---|
-| **Detection delay** | Tính riêng cho mỗi đợt từ mốc impact đến phát hiện theo quy ước. | Dùng detected_at lần 1 cho cả lần tái phát. |
-| **Declaration/reopen delay** | Từ phát hiện đợt mới đến khi quyết định điều phối/reopen có hiệu lực. | Gộp với thời gian mở incident đầu tiên. |
-| **Thời gian tác động cộng dồn** | Tổng các khoảng thực sự có ảnh hưởng, không tính thời gian ổn định nằm giữa nếu có bằng chứng. | Lấy mốc đầu tiên tới lần phục hồi cuối làm thời gian mất dịch vụ liên tục. |
-| **Elapsed response duration** | Khoảng từ thời điểm quy ước bắt đầu incident đến cuối đợt phản ứng, gồm cả thời gian chờ/ổn định. | Gọi mọi thời gian elapsed là downtime. |
-| **Số lần tái phát** | Đếm theo episode có bằng chứng và quy tắc liên kết nhất quán. | Coi mỗi alert trùng là một lần tái phát. |
-| **MTTR/MTTD** | Nêu rõ lấy trung bình trên tập nào và mốc nào. | Dùng một sự cố đơn lẻ và gọi đó là “mean”; so sánh hai đội có định nghĩa khác. |
+| **Detection delay** | Calculated per episode from impact start to detection per convention. | Reusing episode 1's `detected_at` for recurrences. |
+| **Declaration/reopen delay** | From detecting the new wave until coordination/reopen decision takes effect. | Merging with initial incident opening time. |
+| **Cumulative impact duration** | Sum of intervals with actual impact, excluding verified healthy intervals in between. | Subtracting first start from final recovery as continuous downtime. |
+| **Elapsed response duration** | Interval from incident convention start to end of response, including waiting/stability windows. | Calling all elapsed time "downtime." |
+| **Recurrence count** | Count evidenced episodes under consistent linking rules. | Counting every repeated alert as a recurrence. |
+| **MTTR/MTTD** | Explicitly state sample set and anchor timestamps. | Taking one incident and calling it a "mean"; comparing teams with different definitions. |
 
-Với ví dụ 09:00–09:38 và 09:47–10:27: **cộng dồn ảnh hưởng là 78 phút**, còn **elapsed từ lần bắt đầu đầu đến phục hồi cuối là 87 phút**, theo bằng chứng đã giả định. Nếu thiếu telemetry, mốc bắt đầu mỗi episode nên ghi là **ước lượng hoặc một khoảng**, không tự tạo độ chính xác đến từng giây.
+For the 09:00–09:38 and 09:47–10:27 example: **cumulative impact is 78 minutes**, while **elapsed from first start to final recovery is 87 minutes**, under the assumed evidence. When telemetry is sparse, record each episode's start as an **estimate or range** rather than fabricating second-level accuracy.
 
-Sau khi reopen, báo cáo hậu sự cố phải cho thấy **lần phục hồi đầu từng được xác minh bằng dữ liệu nào** và **vì sao dữ liệu đó không ngăn hoặc không phát hiện lần tái phát**. Đây là thông tin cải tiến giám sát và runbook, không phải chỉ số dùng để đổ lỗi cá nhân.
+After a reopen, post-incident reporting must show **which data verified the first recovery** and **why that data missed or failed to prevent the recurrence**. That fuels monitoring and runbook improvements, not individual blame.
 
-## 15. Postmortem không đổ lỗi và cải tiến runbook
+## 15. Blameless Postmortems and Runbook Improvements
 
-Tái phát sau RESOLVED là tình huống có giá trị học tập cao. Câu hỏi tốt trong postmortem:
+Recurrence after RESOLVED offers high learning value. Good postmortem questions:
 
-1. **Khi tuyên bố phục hồi**, đội có dữ liệu gì, những phân đoạn nào được kiểm tra, cửa sổ quan sát dài bao nhiêu?
-2. **Tác động tái phát** là một lỗi mới, cùng cơ chế chưa được xử lý hoàn toàn, hay ảnh hưởng chưa từng chấm dứt?
-3. **Biện pháp tạm thời** có giả định gì về cấu hình, lưu lượng, dependency, retry và dữ liệu?
-4. **Điều kiện guard** nào cho phép RESOLVED trước đó? Có thiếu kiểm tra vùng ít traffic, queue, dữ liệu hoặc chu kỳ batch không?
-5. **Tín hiệu cảnh báo** nào phát hiện lần tái phát, mất bao lâu và có bị suppress khi incident đã RESOLVED không?
-6. **Thông báo và bàn giao** có rõ ai trực sau khi tuyên bố recovered, ai sẽ nhận page nếu lỗi quay lại?
-7. **Runbook và diễn tập** cần sửa gì để đội tiếp theo có thể xác minh lại hiệu quả và xử lý nhanh hơn?
+1. **When declaring recovery**, what data did the team have, which segments were checked, and how long was the observation window?
+2. Was the **recurring impact** a new fault, the same mechanism incompletely resolved, or impact that never truly stopped?
+3. What assumptions did the **temporary mitigation** make about config, traffic, dependencies, retries, and data?
+4. Which **guard conditions** allowed the prior RESOLVED transition? Did it miss low-traffic regions, queues, data, or batch cycles?
+5. Which **alert signal** detected the recurrence, how long did it take, and were alerts suppressed once the incident hit RESOLVED?
+6. Did **notices and handoffs** make clear who was on duty after recovery and who would get paged if errors returned?
+7. What changes do **runbooks and drills** need so the next team verifies recovery effectively and responds faster?
 
-Đầu ra nên là hành động có người sở hữu, thời hạn và cách kiểm chứng, ví dụ:
+Outputs should be actions with owners, deadlines, and verification methods, for example:
 
-| Phát hiện | Hành động cải tiến | Cách kiểm chứng |
+| Finding | Improvement Action | Verification Method |
 |---|---|---|
-| Chỉ kiểm tra tổng success rate, bỏ sót tenant ít traffic. | Thêm dashboard/alert theo tenant quan trọng và synthetic test đại diện. | Diễn tập giả lập lỗi một tenant, xác nhận alert và guard phục hồi phát hiện được. |
-| Monitoring dừng khi API xanh, queue vẫn có nguy cơ. | Thêm kiểm tra queue lag, đối soát và dead-letter vào checklist phục hồi. | Chạy kịch bản API xanh nhưng backlog tăng; không cho Resolved. |
-| Khi Resolved, paging bị tắt quá sớm. | Quy định người trực và nhịp giám sát sau phục hồi, kênh escalation nếu tái phát. | Diễn tập alert phát sau Resolved, đo thời gian nhận/trả lời. |
-| Hai IC chưa rõ quyền reopen. | Bổ sung quyền, owner dự phòng, mẫu quyết định và nguyên tắc linked incident. | Diễn tập bàn giao giữa hai ca và xác nhận lịch sử không bị ghi đè. |
-| Thông báo đã phục hồi nhưng tái phát không được cập nhật. | Tạo mẫu thông báo tái phát và nhắc Communications Lead khi state đổi. | Diễn tập cập nhật status page và kiểm tra nội dung đúng mức chắc chắn. |
+| Checked only aggregate success rate, missing low-traffic tenants. | Add per-key-tenant dashboards/alerts and representative synthetic tests. | Drill simulating single-tenant failure; confirm alert and recovery guard catch it. |
+| Monitoring stopped when API turned green while queue still posed risk. | Add queue lag, reconciliation, and dead-letter checks to recovery checklist. | Run scenario with green API yet rising backlog; must block Resolved. |
+| Paging muted too early upon Resolved. | Define post-recovery watch owner, cadence, and escalation channel on recurrence. | Drill alert firing after Resolved; measure acknowledgment/response time. |
+| Two ICs unclear on reopen authority. | Document permissions, backup owner, decision templates, and linked-incident rules. | Drill shift handoff and confirm history is not overwritten. |
+| Recovery notice sent yet recurrence went un-updated. | Build recurrence notice templates and remind Communications Lead on state change. | Drill status page updates and check phrasing matches certainty. |
 
-Không cần để incident **mãi mở** cho đến khi mọi hành động cải tiến hoàn thành; việc đóng điều phối và tiến độ follow-up phải được quản lý riêng. Nhưng **không được dùng CLOSED để che giấu tác động đang tiếp diễn**.
+You do not need to keep an incident **open forever** until every improvement action finishes; closure and follow-up progress must be managed separately. Yet **never use CLOSED to conceal ongoing impact**.
 
-## 16. Checklist ra quyết định trong ca trực
+## 16. On-Shift Decision Checklist
 
-- [ ] Có **ảnh hưởng hoặc nguy cơ đủ ngưỡng ứng phó** sau khi đã xác nhận recovered không?
-- [ ] Đã tách **impact restarted**, **detected**, **reopened/declared** và **public update** thành các mốc khác nhau chưa?
-- [ ] Có bằng chứng kỹ thuật/nghiệp vụ từ nguồn phù hợp, đặc biệt ở những vùng/tenant từng chịu ảnh hưởng không?
-- [ ] Đây là **tác động mới**, **hậu quả chưa xử lý**, **phục hồi trước chưa đầy đủ** hay **alert nhiễu**?
-- [ ] Sự cố trước đang RESOLVED hay CLOSED; quy tắc nội bộ cho reopen hay yêu cầu ID mới có liên kết?
-- [ ] IC/người trực đã nhận trách nhiệm và **phân cấp severity theo tác động hiện tại** chưa?
-- [ ] Đã lưu **reopen event** (actor, lý do, bằng chứng, timestamp, liên kết) mà không xóa lịch sử lần phục hồi đầu chưa?
-- [ ] Đã thông báo điều chỉnh tình hình tới những người đã nhận thông báo recovered chưa?
-- [ ] Có phương án giảm thiểu, tiêu chí kiểm chứng và cửa sổ ổn định mới phù hợp nguyên nhân tái phát không?
-- [ ] Có follow-up để cải tiến quan sát, runbook, thông báo và diễn tập kịch bản tái phát không?
+- [ ] Is there **impact or risk crossing response thresholds** after confirmed recovery?
+- [ ] Have **impact restarted**, **detected**, **reopened/declared**, and **public update** been kept as distinct timestamps?
+- [ ] Is there technical/business evidence from appropriate sources, especially across previously affected regions/tenants?
+- [ ] Is this **new impact**, **unhandled fallout**, **incomplete prior recovery**, or **alert noise**?
+- [ ] Was the prior incident RESOLVED or CLOSED; does internal policy allow reopen or require a new linked ID?
+- [ ] Has an IC/on-call taken ownership and **re-graded severity based on current impact**?
+- [ ] Was a **reopen event** saved (actor, reason, evidence, timestamp, link) without deleting the first recovery history?
+- [ ] Were correction notices sent to recipients of the prior recovery notice?
+- [ ] Are there a mitigation plan, verification criteria, and a new stability window suited to the recurrence mechanism?
+- [ ] Are there follow-ups to improve observability, runbooks, notices, and recurrence drills?
 
-## 17. Bài tập tự kiểm tra và đáp án
+## 17. Self-Check Exercises and Answers
 
-**Tình huống 1.** Incident checkout đã RESOLVED lúc 14:00, chưa CLOSED. Lúc 14:12, 10% giao dịch cùng vùng lại thất bại; trace cho thấy nhánh failover vừa sử dụng mất kết nối. IC xác minh ảnh hưởng và đủ thẩm quyền. Nên làm gì?
+**Scenario 1.** A checkout incident hit RESOLVED at 14:00, not yet CLOSED. At 14:12, 10% of transactions in the same region fail again; traces show the newly enabled failover path lost connectivity. The IC verifies impact and holds authority. What should be done?
 
-**Đáp án:** Kích hoạt ứng phó lại và **reopen cùng incident** theo policy cho phép RESOLVED → RESPONDING, ghi mốc tái phát và evidence. Đánh giá severity lại, phân công Technical Lead, thực hiện giảm thiểu có kiểm soát và thông báo tình hình mới. Không giữ RESOLVED chỉ vì đã từng xác nhận hồi phục.
+**Answer:** Reactivate response and **reopen the same incident** under policy permitting RESOLVED → RESPONDING, recording the recurrence timestamp and evidence. Re-evaluate severity, assign a Technical Lead, execute controlled mitigation, and announce the updated status. Do not stay RESOLVED just because recovery was confirmed earlier.
 
-**Tình huống 2.** Incident thanh toán CLOSED ba ngày trước. Hôm nay cùng lỗi retry được kích hoạt bởi đợt deploy khác, người dùng lại không thể thanh toán. Có phải cùng một episode vì root cause giống?
+**Scenario 2.** A payment incident CLOSED three days ago. Today another deployment triggers the same retry bug and users cannot pay again. Is it the same episode because the root cause matches?
 
-**Đáp án:** Không nhất thiết. Đây là **đợt ảnh hưởng mới**; cách thông thường là **tạo incident mới liên kết** với RCA cũ theo quy định của tổ chức, sau đó điều phối và đo các mốc riêng. Cùng root cause không bắt buộc dùng một incident ID.
+**Answer:** Not necessarily. This is a **new impact episode**; standard practice is to **create a new incident linked** to the old RCA per organizational policy, then coordinate and measure milestones separately. Sharing a root cause does not mandate sharing one incident ID.
 
-**Tình huống 3.** Monitoring đã hoàn tất và IC ghi RESOLVED. Hai phút sau CPU tăng, alert phát lại nhưng checkout success rate vẫn ổn, synthetic tests pass, không thấy dấu hiệu dữ liệu sai. Có nên tự động reopen?
+**Scenario 3.** Monitoring completed and the IC marked RESOLVED. Two minutes later CPU spikes and an alert refires, yet checkout success rate stays healthy, synthetic tests pass, and no data corruption appears. Should you automatically reopen?
 
-**Đáp án:** **Không.** Cần triage alert, kiểm tra rủi ro và nguồn tín hiệu khác; nếu không có ảnh hưởng/nguy cơ đáp ứng tiêu chí, ghi kết quả theo dõi và xử lý chất lượng alert. Không dùng một chỉ số hạ tầng để tự kết luận có incident mới.
+**Answer:** **No.** Triage the alert, check risks and other signals; if no impact/risk meets incident criteria, log the check outcome and address alert quality. Never infer a new incident from a single infrastructure metric alone.
 
-**Tình huống 4.** Incident RESOLVED lúc 11:00; 11:20 đối soát cho thấy một tenant đã sai số dư liên tục từ 10:30, dù dashboard tổng báo bình thường. Đây chắc chắn là hai đợt khác nhau?
+**Scenario 4.** An incident hit RESOLVED at 11:00; at 11:20 reconciliation reveals one tenant has had wrong balances continuously since 10:30, even though aggregate dashboards looked normal. Are these definitely two separate episodes?
 
-**Đáp án:** **Chưa thể kết luận.** Bằng chứng cho thấy **có thể chưa từng phục hồi hoàn chỉnh** đối với tenant đó. Phải kích hoạt ứng phó dữ liệu theo mức khẩn cấp, kiểm tra phạm vi, ghi lý do điều chỉnh mốc recovered/impact có lịch sử, và đánh giá reopen incident hiện hữu hoặc linked incident theo policy. Postmortem cần xem lại độ phủ của guard phục hồi.
+**Answer:** **Not conclusive.** Evidence suggests that tenant **may never have fully recovered**. Trigger an urgent data-incident response, check scope, record a reasoned historical correction to the recovered/impact timestamps, and evaluate reopening the existing incident or creating a linked one per policy. The postmortem must examine recovery guard coverage.
 
-**Tình huống 5.** Một incident có hai episode ảnh hưởng 20 phút và 15 phút, giữa chúng 30 phút phục hồi được xác minh. Báo cáo downtime cộng dồn bằng bao nhiêu? Có thể gọi toàn bộ 65 phút là downtime liên tục?
+**Scenario 5.** An incident had two impact episodes of 20 minutes and 15 minutes, separated by 30 minutes of verified recovery. What is the cumulative downtime reported? Can the entire 65 minutes be called continuous downtime?
 
-**Đáp án:** Tổng thời gian ảnh hưởng theo giả định là **35 phút**. Khoảng từ đầu episode 1 đến hết episode 2 là **65 phút elapsed**; không được gọi là downtime liên tục vì có **30 phút dịch vụ được xác nhận ổn định** ở giữa.
+**Answer:** Total impact duration under these assumptions is **35 minutes**. Elapsed time from episode 1 start to episode 2 end is **65 minutes**; it must not be called continuous downtime because **30 minutes of verified stability** sat in between.
 
-**Nguyên tắc cuối:** Sau khi đã xác nhận phục hồi, **một tác động mới cần được nhận diện và ứng phó theo mức rủi ro hiện tại**. Chọn **reopen** khi cùng đợt hoặc phục hồi chưa ổn định và policy cho phép; chọn **incident mới có liên kết** khi đó là đợt độc lập hoặc hồ sơ cũ đã chốt theo policy. Trong cả hai trường hợp, hãy giữ lịch sử quyết định, tái xác minh phục hồi và cập nhật truyền thông đầy đủ để biến lần tái phát thành cơ hội cải tiến hệ thống.
+**Final principle:** After confirmed recovery, **any new impact must be recognized and handled at its current risk level**. Choose **reopen** when it belongs to the same wave or unstabilized recovery and policy permits; choose **a new linked incident** when it is an independent episode or the prior record is finalized per policy. In both cases, preserve decision history, re-verify recovery, and update communications thoroughly so every recurrence becomes an opportunity to strengthen the system.

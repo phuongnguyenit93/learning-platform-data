@@ -1,35 +1,35 @@
-# Xử lý quan hệ tới entity chưa tồn tại
+# Handling Relations to Non-Existent Entities
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Software Catalog của Backstage mô tả phần mềm bằng các entity và quan hệ giữa chúng. Một Component có thể khai báo owner là Group, thuộc System, cung cấp API hoặc phụ thuộc Resource. Các tham chiếu này giúp developer portal trả lời câu hỏi ai sở hữu service, hệ thống gồm những thành phần nào và thay đổi một API sẽ ảnh hưởng tới những consumer nào.
+Backstage's Software Catalog describes software through entities and the relations between them. A Component can declare a Group as its owner, belong to a System, provide an API, or depend on a Resource. These references help the developer portal answer who owns a service, what components belong to a system, and which consumers are affected when an API changes.
 
-Một vấn đề thường gặp là **entity nguồn đã được Catalog nhận nhưng entity đích mà nó tham chiếu chưa tồn tại trong Catalog**. Ví dụ, Component khai báo owner là `group:default/payments` nhưng Group `payments` chưa được đồng bộ; hoặc service khai báo phụ thuộc Resource `resource:default/orders-db` trong khi descriptor của database chưa được ingest.
+A common issue is that **the source entity has been received by the Catalog, while the target entity it references does not yet exist in the Catalog**. For example, a Component declares its owner as `group:default/payments`, but the `payments` Group has not been synced yet; or a service declares a dependency on Resource `resource:default/orders-db` while the database descriptor has not yet been ingested.
 
-Bài học này hướng dẫn cách nhận diện và xử lý những quan hệ như vậy trong vòng đời entity. Sau bài này, bạn có thể:
+This lesson guides you on identifying and handling such relations within the entity lifecycle. After this lesson, you will be able to:
 
-- Phân biệt entity reference hợp lệ về cú pháp với entity đích thực sự tồn tại.
-- Nhận diện quan hệ treo (dangling reference) và hiểu ảnh hưởng của nó đến việc điều hướng trong Catalog.
-- Kiểm tra entity nguồn, entity đích, relation và processing status qua giao diện hoặc Catalog API.
-- Sửa tham chiếu sai, bổ sung entity còn thiếu hoặc điều chỉnh nguồn đồng bộ.
-- Xử lý việc đổi tên, chuyển namespace và ngừng sử dụng entity mà không để lại quan hệ cũ.
-- Thiết lập quy trình kiểm tra chất lượng metadata để phát hiện reference không được phân giải.
+- Distinguish a syntactically valid entity reference from a target entity that actually exists.
+- Identify dangling references and understand their impact on navigation in the Catalog.
+- Inspect source entities, target entities, relations, and processing status via the UI or Catalog API.
+- Fix broken references, add missing entities, or adjust sync sources.
+- Handle entity renaming, namespace migration, and retirement without leaving stale relations behind.
+- Establish metadata quality checks to detect unresolved references.
 
-Trong module **DEVOPS_BACKSTAGE**, việc duy trì các quan hệ chính xác giúp Software Catalog trở thành bản đồ đáng tin cậy cho ownership, Software Templates, TechDocs và các tích hợp DevOps.
+In the **DEVOPS_BACKSTAGE** module, maintaining accurate relations makes the Software Catalog a reliable map for ownership, Software Templates, TechDocs, and DevOps integrations.
 
-## 2. Entity reference và entity đích là hai việc khác nhau
+## 2. Entity References and Target Entities Are Two Different Things
 
-### 2.1. Reference mô tả một định danh
+### 2.1. A Reference Describes an Identifier
 
-Một entity thường được tham chiếu bằng cấu trúc:
+An entity is typically referenced using the structure:
 
 ```text
 <kind>:<namespace>/<name>
 ```
 
-Ví dụ:
+Examples:
 
-| Reference | Entity được mong đợi |
+| Reference | Expected Entity |
 | --- | --- |
 | `component:default/payments-api` | Component `payments-api` |
 | `group:default/payments` | Group `payments` |
@@ -37,18 +37,18 @@ Ví dụ:
 | `api:default/payments-api` | API `payments-api` |
 | `resource:default/orders-db` | Resource `orders-db` |
 
-Reference cho Catalog biết **đích dự kiến là entity nào**. Nó không tự tạo entity đó, cũng không đảm bảo rằng nguồn dữ liệu của entity đích đã được đăng ký hoặc đồng bộ.
+A reference tells the Catalog **which entity is the intended target**. It does not create that entity on its own, nor does it guarantee that the target entity's data source has been registered or synchronized.
 
-### 2.2. Một descriptor có thể tham chiếu tới entity chưa tồn tại
+### 2.2. A Descriptor Can Reference an Entity That Does Not Yet Exist
 
-Ví dụ Component sau khai báo owner, System, API và Resource:
+For example, the following Component declares an owner, System, API, and Resource:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Component
 metadata:
   name: payments-api
-  description: Service xử lý thanh toán
+  description: Payment processing service
 spec:
   type: service
   lifecycle: production
@@ -60,111 +60,111 @@ spec:
     - resource:default/orders-db
 ```
 
-Giả sử Catalog đã ingest Component `payments-api` nhưng chưa ingest Group `payments`, System `checkout`, API `payments-api` và Resource `orders-db`. Khi đó, metadata nguồn đã có các reference, nhưng một số đích chưa thể được mở hoặc khám phá như entity đầy đủ.
+Suppose the Catalog has ingested Component `payments-api` but has not yet ingested Group `payments`, System `checkout`, API `payments-api`, or Resource `orders-db`. In that case, the source metadata contains the references, but several targets cannot yet be opened or explored as full entities.
 
-Điểm cần nhớ:
+Key points to remember:
 
-- Reference có thể đúng cú pháp nhưng trỏ tới entity chưa được ingest.
-- Catalog không tự sinh Group, System, API hay Resource chỉ vì một Component nhắc đến chúng.
-- Quan hệ metadata và sự tồn tại của entity đích là hai điều cần kiểm tra riêng.
-- Việc xử lý/hiển thị relation cụ thể còn phụ thuộc processor, provider và phiên bản Catalog; hãy kiểm tra response thực tế thay vì chỉ suy luận từ file YAML.
+- A reference can be syntactically valid yet point to an entity that has not been ingested.
+- The Catalog does not automatically generate a Group, System, API, or Resource just because a Component mentions them.
+- Metadata relations and target entity existence must be checked separately.
+- Exact relation processing/rendering also depends on processors, providers, and the Catalog version; inspect actual responses rather than inferring solely from the YAML file.
 
-### 2.3. Quan hệ treo (dangling reference)
+### 2.3. Dangling References
 
-Một **dangling reference** là tham chiếu từ entity nguồn tới một entity đích không thể tìm thấy trong Catalog tại thời điểm kiểm tra.
+A **dangling reference** is a reference from a source entity to a target entity that cannot be found in the Catalog at the time of inspection.
 
 ```mermaid
 flowchart LR
-    C["Component: payments-api<br/>Đã ingest"]
-    G["Group: payments<br/>Chưa tồn tại"]
-    S["System: checkout<br/>Chưa tồn tại"]
-    R["Resource: orders-db<br/>Chưa tồn tại"]
+    C["Component: payments-api<br/>Ingested"]
+    G["Group: payments<br/>Does not exist yet"]
+    S["System: checkout<br/>Does not exist yet"]
+    R["Resource: orders-db<br/>Does not exist yet"]
 
     C -. "ownedBy" .-> G
     C -. "partOf" .-> S
     C -. "dependsOn" .-> R
 ```
 
-Sơ đồ biểu diễn tình huống nguồn đã có metadata nhưng các đích chưa được Catalog phân giải. Đường nét đứt chỉ trạng thái minh họa, không phải một kiểu relation riêng trong Backstage.
+The diagram illustrates a state where the source has metadata, but the targets have not been resolved by the Catalog. Dashed lines denote an illustrative status, not a separate relation type in Backstage.
 
-Khi entity đích chưa có, người dùng có thể thấy reference trong metadata hoặc relation response nhưng không thể mở một trang entity đầy đủ cho đích đó. Nếu entity đích được ingest sau này, Catalog có thể hoàn thiện việc điều hướng và biểu diễn quan hệ đối ứng theo cơ chế stitching. Không cần tạo một khai báo inverse thủ công để “bù” cho entity còn thiếu.
+When the target entity does not exist yet, users may see the reference in metadata or relation responses but cannot open a full entity page for that target. Once the target entity is ingested later, the Catalog can complete navigation and represent inverse relations via stitching. You do not need to manually add an inverse declaration to “compensate” for a missing entity.
 
-## 3. Những nguyên nhân thường gặp
+## 3. Common Causes
 
-### 3.1. Entity đích chưa được đăng ký
+### 3.1. Target Entity Is Not Yet Registered
 
-Repository có Component descriptor nhưng Group/User hoặc Resource descriptor chưa được thêm vào Catalog. Trường hợp này thường gặp khi onboarding một service mới, trong khi danh mục tổ chức hoặc hạ tầng chưa được đồng bộ.
+The repository contains a Component descriptor, while the Group/User or Resource descriptor has not been added to the Catalog. This commonly occurs when onboarding a new service before the organizational directory or infrastructure catalog has been synced.
 
-Ví dụ: team đã tạo `catalog-info.yaml` cho `payments-api` nhưng quy trình đồng bộ Group từ identity provider chưa chạy.
+For example, the team created `catalog-info.yaml` for `payments-api`, but the Group sync job from the identity provider has not run yet.
 
-### 3.2. Nguồn đã tồn tại nhưng chưa được ingest
+### 3.2. Source Exists but Has Not Been Ingested
 
-Entity đích có file YAML trong Git, nhưng Catalog chưa biết vị trí của file. Nguyên nhân có thể là:
+The target entity has a YAML file in Git, yet the Catalog does not know where the file is. Possible causes include:
 
-- Chưa đăng ký Catalog location.
-- Entity provider chưa được cấu hình cho repository hoặc tổ chức đó.
-- Provider chưa chạy lần đồng bộ tiếp theo.
-- Location có rule chỉ cho phép một số kind nên entity đích bị loại.
-- Repository private nhưng integration credential không đọc được nguồn.
-- Đường dẫn hoặc branch của descriptor không đúng.
+- The Catalog location has not been registered.
+- The entity provider has not been configured for that repository or organization.
+- The provider has not run its next sync cycle yet.
+- The location has a rule allowing only certain kinds, filtering out the target entity.
+- The repository is private, and integration credentials cannot read the source.
+- The descriptor path or branch is incorrect.
 
-### 3.3. Reference sai kind, namespace hoặc name
+### 3.3. Reference Has the Wrong Kind, Namespace, or Name
 
-Ví dụ file khai báo:
+For example, the file declares:
 
 ```yaml
 spec:
   owner: group:default/payments
 ```
 
-nhưng entity đích thực tế là `group:platform/payments-platform`. Hai reference này không tương đương: khác namespace và name. Tương tự, `user:default/payments` không thể thay thế Group `group:default/payments`.
+whereas the actual target entity is `group:platform/payments-platform`. These two references are not equivalent: they differ in namespace and name. Similarly, `user:default/payments` cannot substitute for Group `group:default/payments`.
 
-Khi kiểm tra, so sánh đủ ba phần: **kind, namespace và name**. Nếu không khai báo namespace trong entity descriptor, Catalog thường dùng namespace mặc định `default`; hãy kiểm tra entity thực tế để tránh tự suy đoán.
+When checking, compare all three parts: **kind, namespace, and name**. If namespace is omitted in an entity descriptor, the Catalog typically uses the default namespace `default`; inspect the actual entity rather than guessing.
 
-### 3.4. Entity đích đã bị đổi tên hoặc xóa
+### 3.4. Target Entity Was Renamed or Deleted
 
-Một nhóm đổi tên, một database được thay thế hoặc một System được tách thành hai System mới có thể khiến các Component vẫn giữ reference cũ. Nếu entity đích cũ đã bị xóa khỏi Catalog, các nguồn chưa cập nhật có thể tạo ra quan hệ treo.
+A team rename, a database replacement, or splitting a System into two new Systems can leave Components holding old references. If the old target entity was deleted from the Catalog, un-updated sources can produce dangling references.
 
-Đây là lỗi vòng đời dữ liệu: việc đổi tên/xóa một entity cần đi cùng kế hoạch cập nhật các entity tham chiếu tới nó.
+This is a data lifecycle issue: renaming or deleting an entity must go hand in hand with a plan to update entities referencing it.
 
-### 3.5. Provider chỉ đồng bộ một phần dữ liệu
+### 3.5. Provider Only Syncs Partial Data
 
-Một nguồn có thể chứa nhiều entity nhưng provider chỉ khám phá một phạm vi nhất định. Ví dụ, provider đọc repository service nhưng không đồng bộ Group; hoặc location chỉ cho phép Component và API trong khi nguồn còn có Resource.
+A source may contain multiple entities while the provider only discovers a limited scope. For example, a provider reads service repositories without syncing Groups; or a location only allows Components and APIs while the source also contains Resources.
 
-Cần kiểm tra phạm vi provider, rule cho phép kind, credential, lịch refresh và log đồng bộ. Đừng kết luận entity không tồn tại chỉ vì không tìm thấy ở một location đơn lẻ.
+Check provider scope, kind allow rules, credentials, refresh schedules, and sync logs. Do not conclude an entity does not exist merely because it is not found in a single location.
 
-## 4. Cách xác định entity đích có thực sự tồn tại
+## 4. Determining Whether the Target Entity Actually Exists
 
-### 4.1. Tìm trong giao diện Catalog
+### 4.1. Searching in the Catalog UI
 
-1. Mở trang **Catalog**.
-2. Tìm theo tên entity đích, ví dụ `payments`.
-3. Lọc theo kind tương ứng, ví dụ Group.
-4. Mở kết quả và xác nhận namespace, name, owner và metadata.
-5. Nếu không có kết quả, kiểm tra các nguồn Catalog location/provider có trách nhiệm đưa entity đó vào.
+1. Open the **Catalog** page.
+2. Search by the target entity name, e.g., `payments`.
+3. Filter by the corresponding kind, e.g., Group.
+4. Open the result and confirm its namespace, name, owner, and metadata.
+5. If there are no results, check the Catalog locations/providers responsible for bringing that entity in.
 
-Tìm theo tên hiển thị có thể gây nhầm nếu có nhiều entity cùng tên ở namespace khác nhau. Khi xử lý reference, hãy xác minh entity reference đầy đủ.
+Searching by display name can be misleading if multiple entities share the same name across different namespaces. When handling references, verify the full entity reference.
 
-### 4.2. Kiểm tra entity nguồn qua Catalog API
+### 4.2. Checking the Source Entity via the Catalog API
 
-Ví dụ backend local chạy ở cổng `7007`:
+Assuming a local backend running on port `7007`:
 
 ```bash
 curl -i http://localhost:7007/api/catalog/entities/by-name/component/default/payments-api
 ```
 
-Nếu Component tồn tại, response trả về entity metadata và có thể chứa trường `relations`. Đọc các relation để biết Catalog đang ghi nhận reference nào và targetRef trỏ tới đâu.
+If the Component exists, the response returns entity metadata and may contain a `relations` field. Inspect the relations to see which references the Catalog currently records and where `targetRef` points.
 
-Có thể chỉ lấy các trường cần xem bằng `jq`:
+You can extract only the fields you need using `jq`:
 
 ```bash
 curl -s http://localhost:7007/api/catalog/entities/by-name/component/default/payments-api |
   jq '{name: .metadata.name, owner: .spec.owner, relations: .relations}'
 ```
 
-### 4.3. Kiểm tra entity đích
+### 4.3. Checking the Target Entity
 
-Thử truy vấn entity đích theo đúng kind, namespace và name:
+Try querying the target entity by exact kind, namespace, and name:
 
 ```bash
 # Group owner
@@ -177,35 +177,35 @@ curl -i http://localhost:7007/api/catalog/entities/by-name/system/default/checko
 curl -i http://localhost:7007/api/catalog/entities/by-name/resource/default/orders-db
 ```
 
-Nếu API trả về entity, kiểm tra nội dung và relations của nó. Nếu không tìm thấy, kiểm tra lại reference và nguồn ingest. Phản hồi 404 cho biết entity không có tại endpoint/định danh được hỏi; nó không tự chỉ ra nguyên nhân là thiếu file, sai namespace hay provider chưa đồng bộ.
+If the API returns the entity, inspect its content and relations. If not found, re-check the reference and ingestion source. A 404 response indicates the entity is absent at the queried endpoint/identifier; it does not by itself tell you whether the cause is a missing file, wrong namespace, or unsynced provider.
 
-### 4.4. Phân biệt lỗi tìm thấy entity với lỗi xử lý descriptor
+### 4.4. Distinguishing Missing Entities from Descriptor Processing Errors
 
-| Dấu hiệu | Ý nghĩa có thể có | Hành động |
+| Symptom | Possible Meaning | Action |
 | --- | --- | --- |
-| Entity nguồn trả về bình thường, target API không tìm thấy | Reference đích đang treo hoặc target dùng định danh khác | Kiểm tra source descriptor và target sources |
-| Entity nguồn có processing error | Descriptor hoặc processor có vấn đề | Đọc processing errors và sửa nguồn gây lỗi |
-| Cả source và target đều không tìm thấy | Location/provider chưa đưa các entity vào Catalog | Kiểm tra đăng ký nguồn và quyền đọc |
-| Target tồn tại nhưng relation không có | Field nguồn sai, không được xử lý hoặc quan hệ không được tạo | Kiểm tra schema của kind, field và processor |
-| Target tồn tại ở namespace khác | Reference dùng sai namespace | Cập nhật reference về đúng entity |
-| API trả dữ liệu mới nhưng UI còn cũ | Giao diện/cache hoặc refresh chưa cập nhật | Tải lại, kiểm tra response và thời điểm đồng bộ |
+| Source entity returns normally; target API not found | Target reference is dangling or target uses a different identifier | Inspect source descriptor and target sources |
+| Source entity has processing errors | Problem with the descriptor or a processor | Read processing errors and fix the offending source |
+| Both source and target not found | Location/provider has not ingested the entities into the Catalog | Check source registration and read permissions |
+| Target exists, but relation is missing | Wrong source field, unprocessed, or relation not emitted | Check kind schema, fields, and processors |
+| Target exists in a different namespace | Reference uses the wrong namespace | Update the reference to the right entity |
+| API returns new data, but UI is stale | UI/cache or refresh has not updated yet | Reload, check response, and sync timestamp |
 
-Một reference trỏ tới entity chưa tồn tại không nhất thiết đồng nghĩa YAML của entity nguồn sai cú pháp. Hãy đọc processing status và API response để phân biệt lỗi cấu trúc với lỗi thiếu dữ liệu đích.
+A reference pointing to a non-existent entity does not necessarily mean the source entity's YAML has syntax errors. Read the processing status and API response to separate structural errors from missing target data.
 
-## 5. Quy trình xử lý theo từng tình huống
+## 5. Remediation Workflows by Scenario
 
-### 5.1. Bổ sung entity đích còn thiếu
+### 5.1. Adding a Missing Target Entity
 
-Nếu entity đích là một phần hợp lệ của Catalog, hãy tạo descriptor hoặc cấu hình provider tương ứng.
+If the target entity is a valid part of the Catalog, create the descriptor or configure the corresponding provider.
 
-Ví dụ bổ sung Group `payments`:
+Example adding the `payments` Group:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
 kind: Group
 metadata:
   name: payments
-  description: Nhóm phát triển và vận hành thanh toán
+  description: Payments development and operations team
 spec:
   type: team
   profile:
@@ -214,53 +214,53 @@ spec:
   members: []
 ```
 
-Sau đó:
+Then:
 
-1. Đặt descriptor ở repository hoặc nguồn quản lý metadata có thẩm quyền.
-2. Đăng ký location hoặc cấu hình entity provider để Catalog đọc được nguồn.
-3. Kiểm tra credential, branch, path và rule cho phép kind Group.
-4. Chờ hoặc kích hoạt refresh theo cơ chế provider/location đang dùng.
-5. Tìm Group trong Catalog và xác nhận entity reference.
-6. Mở lại Component nguồn để kiểm tra relation đã được xử lý/hiển thị đúng chưa.
+1. Place the descriptor in the authoritative repository or metadata management source.
+2. Register the location or configure the entity provider so the Catalog can read the source.
+3. Check credentials, branch, path, and rules allowing the Group kind.
+4. Wait for or trigger a refresh per the active provider/location mechanism.
+5. Find the Group in the Catalog and confirm its entity reference.
+6. Reopen the source Component to verify the relation is properly processed/displayed.
 
-Không tạo Group trùng lặp nếu tổ chức đã có Group tương ứng được đồng bộ từ identity provider. Hãy sửa nguồn hoặc reference để thống nhất với entity chuẩn.
+Do not create a duplicate Group if the organization already has a corresponding Group synced from an identity provider. Fix the source or reference to align with the canonical entity instead.
 
-### 5.2. Sửa reference sai
+### 5.2. Fixing an Incorrect Reference
 
-Nếu entity đích đã tồn tại nhưng reference trong Component bị sai, sửa metadata tại nguồn có thẩm quyền.
+If the target entity already exists but the reference in the Component is wrong, fix the metadata at the authoritative source.
 
-Trước:
+Before:
 
 ```yaml
 spec:
   owner: group:default/payment
 ```
 
-Sau, nếu entity chuẩn là `group:default/payments`:
+After, if the canonical entity is `group:default/payments`:
 
 ```yaml
 spec:
   owner: group:default/payments
 ```
 
-Sau khi thay đổi, commit theo quy trình review của repository và đợi Catalog ingest lại entity. Không sửa trực tiếp database của Catalog để ép relation về đúng; lần processing sau có thể ghi đè thay đổi thủ công và làm mất khả năng truy vết.
+After making the change, commit according to the repository's review workflow and wait for the Catalog to re-ingest the entity. Do not edit the Catalog database directly to force the relation; the next processing run may overwrite manual changes and break traceability.
 
-### 5.3. Cập nhật namespace
+### 5.3. Updating the Namespace
 
-Giả sử Group thực tế là `group:platform/payments` thay vì `group:default/payments`. Hãy cập nhật các entity nguồn tham chiếu tới Group đó:
+Suppose the actual Group is `group:platform/payments` instead of `group:default/payments`. Update the source entities referencing that Group:
 
 ```yaml
 spec:
   owner: group:platform/payments
 ```
 
-Kiểm tra các Component, API và Resource liên quan. Nếu nhiều repository dùng cùng một reference cũ, nên tìm và sửa tập trung qua pull request hoặc quy trình quản lý metadata; không chỉ sửa một entity khiến graph vẫn còn các relation treo khác.
+Check related Components, APIs, and Resources. If multiple repositories use the same old reference, search and fix them centrally via pull requests or metadata management workflows; do not fix just one entity and leave other dangling relations in the graph.
 
-### 5.4. Xóa relation đã lỗi thời
+### 5.4. Removing an Obsolete Relation
 
-Nếu dependency không còn tồn tại, xóa hoặc thay field tạo relation tại entity nguồn.
+If a dependency no longer exists, remove or replace the field generating the relation on the source entity.
 
-Ví dụ Component không còn phụ thuộc database cũ:
+For example, a Component no longer depends on the old database:
 
 ```yaml
 spec:
@@ -271,13 +271,13 @@ spec:
     - resource:default/payments-db-v2
 ```
 
-Sau khi cập nhật, Catalog sẽ xử lý lại metadata và phản ánh quan hệ mới theo pipeline. Hãy xác nhận không còn entity nào hợp lệ vẫn cần database cũ trước khi loại bỏ reference. Việc xóa một dòng dependsOn không thay thế quy trình decommission database thực tế.
+After updating, the Catalog will reprocess metadata and reflect the new relations per the pipeline. Confirm no other valid entity still needs the old database before removing the reference. Deleting a `dependsOn` line does not replace the actual database decommissioning process.
 
-### 5.5. Entity đích là hệ thống ngoài Catalog
+### 5.5. Target Entity Is an External System Outside the Catalog
 
-Không phải mọi tài nguyên bên ngoài đều cần tạo entity. Nếu mục tiêu chỉ là cung cấp đường dẫn tới dashboard, trang quản trị hoặc tài liệu bên ngoài, dùng metadata.links hoặc annotation mà plugin hỗ trợ có thể phù hợp hơn.
+Not every external resource needs an entity. If the goal is merely to provide a link to a dashboard, admin page, or external documentation, using `metadata.links` or plugin-supported annotations may be more appropriate.
 
-Ví dụ:
+Example:
 
 ```yaml
 metadata:
@@ -287,13 +287,13 @@ metadata:
       icon: dashboard
 ```
 
-Nếu cần mô tả tài nguyên ngoài như một dependency có quan hệ, hãy tạo Resource entity và quản lý vòng đời của nó. Nếu chỉ cần điều hướng, link có thể đơn giản và chính xác hơn một entity giả không có nguồn dữ liệu.
+If you need to model an external resource as a dependency with relations, create a Resource entity and manage its lifecycle. If you only need navigation, a link can be simpler and more accurate than a dummy entity with no data source.
 
-## 6. Quan hệ đối ứng khi target chưa tồn tại
+## 6. Inverse Relations When the Target Does Not Exist Yet
 
-### 6.1. Relation nguồn và target
+### 6.1. Source Relations and Targets
 
-Một relation có thể được đọc theo dạng:
+A relation can be read in the form:
 
 ```json
 {
@@ -302,158 +302,158 @@ Một relation có thể được đọc theo dạng:
 }
 ```
 
-type cho biết hướng relation từ entity nguồn; targetRef cho biết entity đích dự kiến. Khi target chưa được Catalog ingest, bạn không thể mở một entity Group đầy đủ từ reference đó.
+`type` indicates the relation direction from the source entity; `targetRef` indicates the intended target entity. When the target has not been ingested by the Catalog, you cannot open a full Group entity from that reference.
 
-Khi Group được ingest và reference khớp, Catalog có thể hiển thị quan hệ đối ứng từ Group về Component. Ví dụ:
+When the Group is ingested and the reference matches, the Catalog can display the inverse relation from the Group back to the Component. Example:
 
 ```text
 Component -- ownedBy --> Group
 Group     -- ownerOf --> Component
 ```
 
-Đừng tự thêm ownerOf vào descriptor của Group để bù cho Group chưa tồn tại hoặc để sửa một relation bị treo. Hãy làm cho hai entity nguồn/đích tồn tại và khai báo quan hệ theo field chuẩn; Catalog xử lý quan hệ theo model của nó.
+Do not manually add `ownerOf` to a Group descriptor to compensate for a missing Group or fix a dangling relation. Make both source and target entities exist and declare relations using standard fields; the Catalog handles relations according to its model.
 
-### 6.2. Các cặp relation cần kiểm tra
+### 6.2. Relation Pairs to Check
 
-| Field nguồn | Relation từ nguồn | Relation đối ứng trên target |
+| Source Field | Relation from Source | Inverse Relation on Target |
 | --- | --- | --- |
-| spec.owner | ownedBy | ownerOf |
-| spec.system | partOf | hasPart |
-| spec.domain trên System | partOf | hasPart |
-| spec.dependsOn | dependsOn | dependencyOf |
-| spec.providesApis | providesApi | apiProvidedBy |
-| spec.consumesApis | consumesApi | apiConsumedBy |
-| spec.members trên Group | hasMember | memberOf |
-| spec.parent trên Group | childOf | parentOf |
+| `spec.owner` | `ownedBy` | `ownerOf` |
+| `spec.system` | `partOf` | `hasPart` |
+| `spec.domain` on System | `partOf` | `hasPart` |
+| `spec.dependsOn` | `dependsOn` | `dependencyOf` |
+| `spec.providesApis` | `providesApi` | `apiProvidedBy` |
+| `spec.consumesApis` | `consumesApi` | `apiConsumedBy` |
+| `spec.members` on Group | `hasMember` | `memberOf` |
+| `spec.parent` on Group | `childOf` | `parentOf` |
 
-Khi target chưa tồn tại, kiểm tra source relation trước để biết chính xác entity nào đang được tham chiếu. Sau khi target xuất hiện, mở target và xác nhận relation ngược tương ứng.
+When a target does not exist yet, inspect the source relations first to know exactly which entity is being referenced. After the target appears, open the target and confirm the corresponding inverse relation.
 
-## 7. Vòng đời của reference khi entity thay đổi
+## 7. Lifecycle of a Reference When Entities Change
 
-### 7.1. Khi tạo entity mới
+### 7.1. When Creating a New Entity
 
-Một quy trình onboarding ổn định nên đưa entity đích và entity nguồn vào Catalog theo trình tự có thể kiểm soát:
+A stable onboarding workflow should bring target entities and source entities into the Catalog in a controlled sequence:
 
-1. Xác định các entity nền tảng cần có, ví dụ Group và System.
-2. Đảm bảo các entity đó đã có nguồn metadata chuẩn.
-3. Tạo Component descriptor với owner/system/API/resource reference đúng.
-4. Đăng ký hoặc đồng bộ descriptor của Component.
-5. Kiểm tra entity và relations sau khi processing.
+1. Identify the foundational entities required, such as Group and System.
+2. Ensure those entities already have canonical metadata sources.
+3. Create the Component descriptor with accurate owner/system/API/resource references.
+4. Register or sync the Component descriptor.
+5. Check the entity and relations after processing.
 
-Nếu nguồn provider đồng bộ không đồng thời, có thể tồn tại một khoảng thời gian Component đã xuất hiện nhưng Group hoặc System chưa được ingest. Điều này cần được nhận diện là trạng thái đồng bộ chưa hoàn tất.
+If provider sources sync asynchronously, there may be a window where a Component appears before its Group or System is ingested. Recognize this as an incomplete sync state.
 
-### 7.2. Khi đổi tên entity
+### 7.2. When Renaming an Entity
 
-Đổi tên entity làm thay đổi entity reference. Ví dụ Group từ `group:default/payments` thành `group:default/payment-platform`. Các Component còn tham chiếu tên cũ cần được cập nhật.
+Renaming an entity changes its entity reference—for example, changing Group `group:default/payments` to `group:default/payment-platform`. Components still referencing the old name must be updated.
 
-Quy trình an toàn:
+Safe workflow:
 
-- Xác định entity reference cũ và mới.
-- Tìm các entity đang tham chiếu reference cũ.
-- Cập nhật owner, membership hoặc relation field trong nguồn có thẩm quyền.
-- Đưa entity mới vào Catalog và xác nhận tồn tại.
-- Đồng bộ các entity nguồn.
-- Kiểm tra quan hệ từ cả hai phía.
-- Chỉ loại bỏ entity cũ sau khi các tham chiếu hợp lệ đã chuyển xong.
+- Identify the old and new entity references.
+- Find entities referencing the old reference.
+- Update owner, membership, or relation fields in authoritative sources.
+- Bring the new entity into the Catalog and confirm it exists.
+- Sync source entities.
+- Verify relations from both sides.
+- Only remove the old entity after valid references have finished migrating.
 
-Không giả định đổi metadata.name sẽ tự động sửa mọi file đang tham chiếu entity đó.
+Do not assume changing `metadata.name` automatically updates every file referencing that entity.
 
-### 7.3. Khi ngừng sử dụng entity
+### 7.3. When Retiring an Entity
 
-Trước khi xóa Group, System, API hoặc Resource, hãy kiểm tra các entity phụ thuộc và quyết định:
+Before deleting a Group, System, API, or Resource, check dependent entities and decide how to:
 
-- Chuyển owner sang Group mới.
-- Chuyển Component sang System thay thế.
-- Cập nhật consumer sang API version mới.
-- Di chuyển dependency sang Resource mới.
-- Loại bỏ reference nếu quan hệ không còn đúng.
-- Đưa entity vào trạng thái deprecation theo quy ước tổ chức trước khi xóa nguồn.
+- Transfer ownership to a new Group.
+- Move Components to a replacement System.
+- Update consumers to a new API version.
+- Migrate dependencies to a new Resource.
+- Remove references if the relation is no longer valid.
+- Transition the entity into a deprecated state per organizational conventions before removing its source.
 
-Catalog phản ánh metadata được ingest. Xóa entity khỏi nguồn có thể khiến entity biến mất sau khi provider/location cập nhật, nhưng không thay thế quy trình decommission service, database hoặc API trong môi trường runtime.
+The Catalog reflects ingested metadata. Removing an entity from a source can make it disappear after the provider/location updates, but it does not replace decommissioning the service, database, or API in runtime environments.
 
-### 7.4. Chuyển tiếp và xóa có kiểm soát
+### 7.4. Controlled Transition and Removal
 
 ```mermaid
 flowchart TD
-    A["Phát hiện reference tới entity không tìm thấy"]
-    B["Xác minh kind / namespace / name"]
-    C{"Entity đích có nguồn hợp lệ?"}
-    D["Bổ sung hoặc khôi phục entity target"]
-    E["Sửa reference ở entity source"]
-    F["Xóa relation lỗi thời khỏi metadata"]
-    G["Refresh / đồng bộ Catalog"]
-    H["Kiểm tra source relation và target inverse"]
-    I["Đóng việc xử lý"]
+    A["Detect reference to missing entity"]
+    B["Verify kind / namespace / name"]
+    C{"Does target entity have a valid source?"}
+    D["Add or restore target entity"]
+    E["Fix reference on source entity"]
+    F["Remove obsolete relation from metadata"]
+    G["Refresh / sync Catalog"]
+    H["Check source relation and target inverse"]
+    I["Close issue"]
     A --> B --> C
-    C -->|"Có"| D
-    C -->|"Không, target không thuộc Catalog"| E
+    C -->|"Yes"| D
+    C -->|"No, target outside Catalog"| E
     D --> G
     E --> G
-    C -->|"Quan hệ không còn hợp lệ"| F
+    C -->|"Relation no longer valid"| F
     F --> G
     G --> H --> I
 ```
 
-Sơ đồ là quy trình quyết định ở mức vận hành. Trước khi xóa entity hoặc dependency thật, cần phối hợp với owner và quy trình thay đổi tương ứng.
+This diagram represents an operational decision flow. Before deleting an actual entity or dependency, coordinate with owners and follow the corresponding change process.
 
-## 8. Tự động phát hiện reference không được phân giải
+## 8. Automatically Detecting Unresolved References
 
-### 8.1. Kiểm tra tĩnh trong repository
+### 8.1. Static Checks in Repositories
 
-Một script hoặc CI job có thể:
+A script or CI job can:
 
-1. Đọc các entity descriptor trong phạm vi repository/tổ chức.
-2. Thu thập các reference từ field như owner, system, domain, dependsOn, providesApis, consumesApis, members, parent.
-3. Tạo tập entity reference được khai báo.
-4. So sánh tập reference đích với tập entity hiện có từ các nguồn chuẩn.
-5. Báo cáo reference không có target hoặc target không đúng kind/namespace.
+1. Read entity descriptors within the repository/organization scope.
+2. Collect references from fields such as `owner`, `system`, `domain`, `dependsOn`, `providesApis`, `consumesApis`, `members`, and `parent`.
+3. Build the set of declared entity references.
+4. Compare the target reference set against existing entities from canonical sources.
+5. Report references lacking a target or targeting the wrong kind/namespace.
 
-Kiểm tra tĩnh chỉ chính xác khi biết đầy đủ nguồn entity. Nếu Group/User được quản lý bởi identity provider và Resource đến từ provider hạ tầng, CI của một repository đơn lẻ không có đủ dữ liệu để kết luận target không tồn tại.
+Static checks are only accurate when the full set of entity sources is known. If Groups/Users are managed by an identity provider and Resources come from an infrastructure provider, CI in a single repository lacks enough data to conclude a target does not exist.
 
-### 8.2. Kiểm tra sau ingestion
+### 8.2. Post-Ingestion Checks
 
-Một job hậu kiểm có thể truy vấn Catalog API để lấy entity và relation đã xử lý. Với từng targetRef, job kiểm tra target có thể được tìm thấy qua endpoint entity theo định danh hay không. Kết quả có thể phân loại:
+A post-check job can query the Catalog API to retrieve processed entities and relations. For each `targetRef`, the job checks whether the target can be found via the entity-by-name endpoint. Results can be classified as:
 
-- **Resolved:** target tồn tại và đúng reference.
-- **Missing:** target không tìm thấy trong Catalog.
-- **Wrong target:** cùng tên nhưng sai kind hoặc namespace.
-- **Stale:** reference trỏ đến entity đã ngừng dùng.
-- **Out of scope:** target nằm ngoài phạm vi Catalog theo thiết kế, nên nên dùng link/annotation thay thế.
+- **Resolved:** target exists and matches the reference.
+- **Missing:** target not found in the Catalog.
+- **Wrong target:** same name, but wrong kind or namespace.
+- **Stale:** reference points to a retired entity.
+- **Out of scope:** target lies outside Catalog scope by design, so a link/annotation should be used instead.
 
-Job nên tạo báo cáo và giao cho owner xử lý, không tự động xóa reference hoặc entity production.
+The job should produce reports and assign them to owners to fix, rather than automatically deleting references or production entities.
 
-### 8.3. Chính sách chất lượng metadata
+### 8.3. Metadata Quality Policies
 
-Một tổ chức có thể quy định:
+An organization can stipulate:
 
-- Component production phải có owner tồn tại.
-- Owner phải là Group/User hợp lệ theo mô hình tổ chức.
-- System và Domain phải có target khi trường tương ứng được khai báo.
-- API/Resource dependency phải trỏ đến entity được quản lý hoặc có ngoại lệ rõ ràng.
-- Reference cũ phải được cập nhật trong thời hạn sau khi đổi tên/deprecate.
-- Pull request thay đổi metadata phải được review bởi nhóm sở hữu hoặc platform team.
+- Production Components must have an existing owner.
+- Owners must be valid Groups/Users per the organizational model.
+- Systems and Domains must have targets when the corresponding fields are declared.
+- API/Resource dependencies must point to managed entities or have explicit exceptions.
+- Old references must be updated within a grace period after renaming/deprecation.
+- Pull requests modifying metadata must be reviewed by the owning team or platform team.
 
-Các rule này nên phản ánh quy ước thực tế; không bắt buộc mọi Component phải có đầy đủ mọi relation nếu mô hình sản phẩm không cần chúng.
+These rules should reflect actual conventions; do not force every Component to declare every relation if the product model does not need them.
 
-## 9. Tình huống thực tế và hướng xử lý
+## 9. Practical Scenarios and Remediations
 
-| Tình huống | Dấu hiệu | Cách xử lý |
+| Scenario | Symptom | Remediation |
 | --- | --- | --- |
-| Group chưa đồng bộ | Component có owner, Group không tìm thấy | Kiểm tra identity provider/entity provider hoặc bổ sung Group từ nguồn chuẩn |
-| System chưa đăng ký | Component có spec.system, System không có trong Catalog | Đăng ký System descriptor hoặc sửa reference |
-| API được khai báo nhưng chưa ingest | Component có providesApis, API không tìm thấy | Bổ sung API entity và xác minh definition |
-| Database Resource bị đổi tên | Component vẫn phụ thuộc Resource cũ | Cập nhật dependsOn sang Resource mới sau khi xác minh migration |
-| Sai namespace | Target cùng tên nhưng reference không resolve | Dùng entity reference đúng namespace |
-| Provider loại bỏ kind | File có Group nhưng location chỉ cho phép Component/API | Điều chỉnh allow rules hoặc dùng provider phù hợp |
-| Repository private | Provider/location không đọc được file đích | Cấp integration credential tối thiểu và kiểm tra log |
-| Entity ngoài phạm vi quản lý | Reference trỏ tới hệ thống không đăng ký trong Catalog | Dùng link/annotation hoặc quản lý một Resource entity rõ ràng |
-| Entity đã deprecate | Source vẫn trỏ tới target cũ | Chuyển reference và thực hiện cleanup sau khi kiểm chứng |
+| Group not yet synced | Component has an owner; Group not found | Check identity provider/entity provider or add Group from canonical source |
+| System not yet registered | Component has `spec.system`; System missing in Catalog | Register System descriptor or fix reference |
+| API declared but not ingested | Component has `providesApis`; API not found | Add API entity and verify definition |
+| Database Resource renamed | Component still depends on old Resource | Update `dependsOn` to new Resource after verifying migration |
+| Wrong namespace | Target has same name, but reference does not resolve | Use the entity reference with the correct namespace |
+| Provider filters out kind | File contains Group, but location only allows Component/API | Adjust allow rules or use an appropriate provider |
+| Private repository | Provider/location cannot read target file | Grant minimal integration credentials and check logs |
+| Unmanaged external entity | Reference points to a system not registered in the Catalog | Use links/annotations or explicitly manage a Resource entity |
+| Deprecated entity | Source still points to old target | Migrate references and perform cleanup after verification |
 
-## 10. Bài thực hành: khắc phục owner và dependency bị thiếu
+## 10. Hands-on Exercise: Fixing Missing Owner and Dependencies
 
-### Bối cảnh
+### Context
 
-Catalog đã có Component `orders-api` với metadata:
+The Catalog already has Component `orders-api` with metadata:
 
 ```yaml
 apiVersion: backstage.io/v1alpha1
@@ -469,55 +469,55 @@ spec:
     - resource:default/orders-db
 ```
 
-Nhưng khi tìm trong Catalog, bạn chỉ thấy Component; Group `orders`, System `fulfillment` và Resource `orders-db` chưa được tìm thấy.
+However, when searching the Catalog, you only see the Component; Group `orders`, System `fulfillment`, and Resource `orders-db` are not found.
 
-### Các bước thực hiện
+### Steps
 
-1. Gọi Catalog API để lấy Component `orders-api`; ghi lại `spec.owner`, `spec.system`, `spec.dependsOn` và `relations`.
-2. Gọi API theo entity reference của Group, System và Resource; xác định target nào thực sự chưa tồn tại.
-3. Kiểm tra nguồn metadata chuẩn của từng target: Group từ hệ thống tổ chức, System từ repository platform, Resource từ repo hạ tầng hoặc provider.
-4. Nếu target hợp lệ nhưng chưa ingest, đăng ký location hoặc cấu hình provider để Catalog đọc nguồn.
-5. Nếu target đã đổi tên, cập nhật reference của Component theo định danh chuẩn.
-6. Nếu dependency không còn tồn tại, xác nhận với owner rồi loại bỏ hoặc thay reference trong metadata nguồn.
-7. Chờ/trigger refresh theo cơ chế đồng bộ; xác minh các target có thể truy vấn bằng API.
-8. Mở Component và từng target; kiểm tra `ownedBy`/`ownerOf`, `partOf`/`hasPart`, `dependsOn`/`dependencyOf`.
-9. Lưu lại nguyên nhân gốc và cách khắc phục để đưa vào checklist onboarding.
+1. Call the Catalog API to fetch Component `orders-api`; record `spec.owner`, `spec.system`, `spec.dependsOn`, and `relations`.
+2. Call the API using the entity references for the Group, System, and Resource; determine which targets truly do not exist.
+3. Check the canonical metadata source for each target: Group from the organizational directory, System from the platform repository, Resource from the infrastructure repo or provider.
+4. If a target is valid but not yet ingested, register the location or configure the provider so the Catalog reads the source.
+5. If a target was renamed, update the Component's reference to the canonical identifier.
+6. If a dependency no longer exists, confirm with the owner and then remove or replace the reference in the source metadata.
+7. Wait for/trigger refresh per the sync mechanism; verify targets can be queried via the API.
+8. Open the Component and each target; check `ownedBy`/`ownerOf`, `partOf`/`hasPart`, and `dependsOn`/`dependencyOf`.
+9. Document the root cause and fix to incorporate into the onboarding checklist.
 
-### Tiêu chí hoàn thành
+### Completion Criteria
 
-- Xác định được chính xác reference nào bị treo.
-- Phân biệt target chưa ingest với reference sai.
-- Bổ sung/sửa nguồn metadata đúng, không tạo entity trùng.
-- Catalog API tìm được target sau khi đồng bộ.
-- Quan hệ từ source và chiều đối ứng trên target được xác minh.
-- Không sửa trực tiếp database của Catalog để ép relation.
-- Không để lại secret hoặc thông tin kết nối nhạy cảm trong descriptor.
+- Accurately identify which references are dangling.
+- Distinguish un-ingested targets from incorrect references.
+- Add/fix the right metadata source without creating duplicate entities.
+- Catalog API locates targets after sync.
+- Relations from the source and inverse directions on targets are verified.
+- Do not edit the Catalog database directly to force relations.
+- Do not leave secrets or sensitive connection details in descriptors.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Vì sao một reference đúng cú pháp vẫn có thể trỏ tới entity chưa tồn tại?
-2. Khi target API trả 404, những nguyên nhân nào cần được kiểm tra?
-3. Vì sao không nên khai báo relation inverse thủ công để bù target còn thiếu?
-4. Khi đổi tên Group, những Component nào cần được cập nhật?
-5. Khi nào nên dùng metadata link thay vì tạo một entity reference?
-6. Vì sao CI tĩnh trong một repository có thể không biết Group/User từ identity provider?
+1. Why can a syntactically valid reference still point to a non-existent entity?
+2. When the target API returns 404, which causes need checking?
+3. Why should you not declare inverse relations manually to compensate for a missing target?
+4. When renaming a Group, which Components need to be updated?
+5. When should you use a metadata link instead of creating an entity reference?
+6. Why might static CI in a single repository not know about Groups/Users from an identity provider?
 
-## 11. Nguyên tắc xử lý quan hệ tới entity chưa tồn tại
+## 11. Principles for Handling Relations to Non-Existent Entities
 
-- Kiểm tra đầy đủ **kind, namespace và name** của target.
-- Xác minh entity nguồn, entity đích và processing status độc lập.
-- Đưa entity còn thiếu vào Catalog qua nguồn metadata có thẩm quyền hoặc sửa reference sai.
-- Không tạo entity giả, không sửa trực tiếp Catalog database và không khai báo inverse thủ công để che lỗi.
-- Khi đổi tên hoặc xóa entity, chuyển các reference trước rồi mới cleanup.
-- Dùng Catalog API để xác minh target và relation ở hai phía.
-- Tự động kiểm tra metadata khi số lượng entity lớn, nhưng giao kết quả cho owner xử lý.
-- Chỉ tạo relation tới những entity có ý nghĩa trong mô hình Catalog; dùng link cho tài nguyên ngoài phạm vi quản lý.
+- Check the target's full **kind, namespace, and name**.
+- Verify source entity, target entity, and processing status independently.
+- Bring missing entities into the Catalog through authoritative metadata sources, or fix broken references.
+- Do not create dummy entities, edit the Catalog database directly, or manually declare inverse relations to mask errors.
+- When renaming or deleting entities, migrate references first before cleaning up.
+- Use the Catalog API to verify targets and relations on both sides.
+- Automate metadata checks when entity volume grows, while assigning findings to owners for remediation.
+- Only create relations to entities meaningful within the Catalog model; use links for resources outside management scope.
 
-## Tài liệu tham khảo
+## References
 
-- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): khái niệm entity, reference và cách sử dụng Catalog.
-- [Backstage — System Model](https://backstage.io/docs/features/software-catalog/system-model/): các kind và quan hệ giữa entity.
-- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): định dạng entity descriptor và cách khai báo reference.
-- [Backstage — Catalog Architecture](https://backstage.io/docs/features/software-catalog/architecture/): ingestion, processing, stitching và lưu trữ.
-- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): locations, providers và rule cấu hình nguồn dữ liệu.
-- [Backstage — Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): truy vấn entity và kiểm tra dữ liệu Catalog.
+- [Backstage — Software Catalog](https://backstage.io/docs/features/software-catalog/): entity concepts, references, and Catalog usage.
+- [Backstage — System Model](https://backstage.io/docs/features/software-catalog/system-model/): kinds and relationships between entities.
+- [Backstage — Descriptor Format](https://backstage.io/docs/features/software-catalog/descriptor-format/): entity descriptor format and declaring references.
+- [Backstage — Catalog Architecture](https://backstage.io/docs/features/software-catalog/architecture/): ingestion, processing, stitching, and storage.
+- [Backstage — Catalog Configuration](https://backstage.io/docs/features/software-catalog/configuration/): locations, providers, and data source configuration rules.
+- [Backstage — Catalog API](https://backstage.io/docs/features/software-catalog/software-catalog-api/): querying entities and inspecting Catalog data.

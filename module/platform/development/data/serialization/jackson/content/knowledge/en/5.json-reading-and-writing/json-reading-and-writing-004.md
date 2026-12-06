@@ -1,12 +1,12 @@
-# Đọc ghi đối tượng lồng nhau và mảng dữ liệu
+# Reading and Writing Nested Objects and Data Arrays
 
-JSON thường biểu diễn dữ liệu theo cấu trúc phân cấp: một đối tượng có thể chứa đối tượng khác, một mảng có thể chứa nhiều đối tượng, và mỗi phần tử lại có thể chứa các mảng hoặc đối tượng con. Khi làm việc với Jackson Databind, ObjectMapper có thể chuyển toàn bộ cấu trúc đó thành các lớp Java tương ứng và ghi ngược lại thành JSON.
+JSON often represents data in a hierarchical structure: an object can contain another object, an array can contain multiple objects, and each element can in turn contain nested arrays or child objects. When working with Jackson Databind, `ObjectMapper` can convert that entire structure into corresponding Java classes and serialize it back to JSON.
 
-Điểm quan trọng là mô hình Java cần phản ánh đúng hình dạng dữ liệu. Thuộc tính JSON dạng object thường ánh xạ thành một thuộc tính có kiểu lớp Java; thuộc tính dạng array thường ánh xạ thành mảng Java hoặc collection như List. Với collection có generic type, cần cung cấp đủ thông tin kiểu cho Jackson vì Java xóa phần lớn generic type ở runtime.
+The key point is that the Java model must accurately reflect the shape of the data. An object-type JSON property typically maps to a property whose type is a Java class; an array-type property typically maps to a Java array or a collection such as `List`. For collections with generic types, you must provide sufficient type information to Jackson because Java erases most generic type information at runtime.
 
-## 1. JSON lồng nhau tương ứng với mô hình Java như thế nào?
+## 1. How does nested JSON correspond to a Java model?
 
-Xét JSON mô tả một đơn hàng, trong đó có thông tin khách hàng và danh sách sản phẩm:
+Consider JSON describing an order that includes customer information and a list of items:
 
 ~~~json
 {
@@ -30,13 +30,13 @@ Xét JSON mô tả một đơn hàng, trong đó có thông tin khách hàng và
 }
 ~~~
 
-Cấu trúc này có ba cấp dữ liệu:
+This structure has three levels of data:
 
-- Đối tượng gốc là đơn hàng.
-- Thuộc tính customer là một đối tượng lồng nhau.
-- Thuộc tính items là một mảng các đối tượng sản phẩm.
+- The root object is the order.
+- The `customer` property is a nested object.
+- The `items` property is an array of product item objects.
 
-Có thể biểu diễn bằng các lớp Java:
+It can be represented by the following Java classes:
 
 ~~~java
 public class Customer {
@@ -134,7 +134,7 @@ public class Order {
 }
 ~~~
 
-Jackson có thể đọc JSON vào Order và tự tiếp tục ánh xạ customer thành Customer, từng phần tử trong items thành OrderItem. Không cần tự gọi readValue riêng cho từng đối tượng con.
+Jackson can read the JSON into `Order` and automatically continue mapping `customer` into `Customer` and each element in `items` into `OrderItem`. There is no need to call `readValue` separately for each child object.
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
@@ -145,17 +145,17 @@ System.out.println(order.getCustomer().getName());
 System.out.println(order.getItems().get(0).getName());
 ~~~
 
-Khi ghi, Jackson đi theo cấu trúc thuộc tính của đối tượng Java và tạo lại JSON lồng nhau:
+When writing, Jackson traverses the property structure of the Java object and recreates the nested JSON:
 
 ~~~java
 String output = mapper.writeValueAsString(order);
 ~~~
 
-Jackson xử lý đệ quy các thuộc tính có kiểu đối tượng và các phần tử trong collection. Điều kiện là từng kiểu dữ liệu phải có cách tạo và chuyển đổi phù hợp, chẳng hạn constructor, getter/setter, annotation hoặc serializer/deserializer đã đăng ký.
+Jackson recursively processes object-typed properties and collection elements. The requirement is that each data type must have an appropriate way to be instantiated and converted, such as constructors, getters/setters, annotations, or registered serializers/deserializers.
 
-## 2. Ánh xạ đối tượng con (nested object)
+## 2. Mapping nested objects
 
-Một thuộc tính JSON có dấu ngoặc nhọn là object. Trong Java, khai báo thuộc tính bằng kiểu lớp tương ứng:
+A JSON property enclosed in curly braces is an object. In Java, declare the property using the corresponding class type:
 
 ~~~json
 {
@@ -217,7 +217,7 @@ public class Shipment {
 }
 ~~~
 
-Đọc dữ liệu:
+Reading the data:
 
 ~~~java
 Shipment shipment = mapper.readValue(json, Shipment.class);
@@ -225,7 +225,7 @@ Shipment shipment = mapper.readValue(json, Shipment.class);
 String city = shipment.getShippingAddress().getCity();
 ~~~
 
-Jackson nhận diện shippingAddress là một thuộc tính kiểu Address, sau đó ánh xạ object JSON bên trong vào instance Address. Cấu trúc có thể lồng nhiều cấp; mỗi cấp chỉ cần được khai báo đúng kiểu:
+Jackson recognizes `shippingAddress` as a property of type `Address`, then maps the inner JSON object into an `Address` instance. Structures can be nested across many levels; each level simply needs to be declared with the proper type:
 
 ~~~text
 Company
@@ -234,11 +234,11 @@ Company
               └── Contact
 ~~~
 
-Khi ghi, các đối tượng con được chuyển thành object JSON tương ứng. Nếu thuộc tính đối tượng con là null, cách xuất ra phụ thuộc chính sách inclusion, chẳng hạn có giữ lại trường với giá trị null hay bỏ trường đó.
+When writing, child objects are converted into corresponding JSON objects. If a child object property is null, how it is emitted depends on the inclusion policy—for example, whether the field is kept with a null value or omitted.
 
-## 3. Ánh xạ mảng JSON vào Java array
+## 3. Mapping JSON arrays to Java arrays
 
-JSON array được đặt trong dấu ngoặc vuông. Nếu số lượng phần tử là dữ liệu cố định hoặc muốn dùng cấu trúc mảng, có thể ánh xạ vào Java array:
+A JSON array is enclosed in square brackets. If the element count is fixed data or you want to use an array structure, you can map it into a Java array:
 
 ~~~json
 [
@@ -279,7 +279,7 @@ public class Product {
 }
 ~~~
 
-Đọc thành mảng:
+Reading as an array:
 
 ~~~java
 Product[] products = mapper.readValue(json, Product[].class);
@@ -289,24 +289,24 @@ for (Product product : products) {
 }
 ~~~
 
-Jackson tạo một mảng Product với số phần tử tương ứng và ánh xạ từng object JSON thành một Product. Có thể ghi mảng trở lại JSON bằng cùng ObjectMapper:
+Jackson creates a `Product` array with the corresponding number of elements and maps each JSON object to a `Product`. You can write the array back to JSON using the same `ObjectMapper`:
 
 ~~~java
 String jsonArray = mapper.writeValueAsString(products);
 ~~~
 
-Mảng kiểu nguyên thủy cũng được hỗ trợ:
+Primitive arrays are also supported:
 
 ~~~java
 int[] scores = mapper.readValue("[8, 9, 10]", int[].class);
 String output = mapper.writeValueAsString(scores);
 ~~~
 
-Java array có kích thước cố định sau khi tạo. Nếu cần thêm hoặc xóa phần tử trong quá trình xử lý, collection như List thường thuận tiện hơn.
+A Java array has a fixed size once created. If you need to add or remove elements during processing, a collection such as `List` is usually more convenient.
 
-## 4. Ánh xạ mảng JSON vào List
+## 4. Mapping JSON arrays to List
 
-Trong ứng dụng, List thường được dùng cho danh sách có số lượng phần tử thay đổi. Nếu JSON gốc là một mảng các Product, có thể đọc vào List<Product>:
+In applications, `List` is commonly used for lists with a variable number of elements. If the root JSON is an array of `Product` items, you can read it into `List<Product>`:
 
 ~~~java
 List<Product> products = mapper.readValue(
@@ -315,30 +315,30 @@ List<Product> products = mapper.readValue(
 );
 ~~~
 
-TypeReference giữ thông tin generic type tại runtime thông qua anonymous subclass. Nhờ đó Jackson biết phần tử của List là Product thay vì chỉ biết kiểu raw List.
+`TypeReference` retains generic type information at runtime via an anonymous subclass. Thanks to this, Jackson knows the `List` element type is `Product` instead of knowing only the raw `List` type.
 
-Có thể dùng List trong thuộc tính của lớp như ví dụ Order.items ở phần đầu. Khi Jackson đã biết kiểu thuộc tính là List<OrderItem>, nó có đủ thông tin để tạo danh sách và ánh xạ từng phần tử.
+`List` can be used as a property of a class as in the `Order.items` example at the beginning. Since Jackson already knows the property type is `List<OrderItem>`, it has enough information to create the list and map each element.
 
-So sánh hai cách khai báo:
+Comparing the two type declarations:
 
-| Java type | Cách khai báo kiểu cho readValue |
+| Java type | Type specification for readValue |
 |---|---|
-| Mảng Product | Product[].class |
-| List<Product> | new TypeReference<List<Product>>() {} |
-| List<String> | new TypeReference<List<String>>() {} |
-| List<OrderItem> | new TypeReference<List<OrderItem>>() {} |
+| `Product` array | `Product[].class` |
+| `List<Product>` | `new TypeReference<List<Product>>() {}` |
+| `List<String>` | `new TypeReference<List<String>>() {}` |
+| `List<OrderItem>` | `new TypeReference<List<OrderItem>>() {}` |
 
-Ghi một List thành JSON cũng tương tự ghi mảng:
+Writing a `List` to JSON is similar to writing an array:
 
 ~~~java
 String json = mapper.writeValueAsString(products);
 ~~~
 
-Jackson tạo một JSON array và ghi lần lượt từng phần tử theo serializer tương ứng. Kiểu khai báo của biến Java không làm JSON trở thành một object bọc bên ngoài; nếu ghi trực tiếp List, kết quả mặc định là một mảng ở root.
+Jackson creates a JSON array and writes each element sequentially using its corresponding serializer. The declared type of the Java variable does not wrap the JSON in an outer object; if you serialize a `List` directly, the default output is an array at the root.
 
-## 5. Collection lồng nhau và mảng nhiều chiều
+## 5. Nested collections and multidimensional arrays
 
-JSON có thể chứa mảng bên trong mảng:
+JSON can contain arrays inside arrays:
 
 ~~~json
 [
@@ -347,13 +347,13 @@ JSON có thể chứa mảng bên trong mảng:
 ]
 ~~~
 
-Có thể ánh xạ vào mảng hai chiều:
+You can map this into a two-dimensional array:
 
 ~~~java
 int[][] matrix = mapper.readValue(json, int[][].class);
 ~~~
 
-Hoặc vào List lồng nhau:
+Or into a nested `List`:
 
 ~~~java
 List<List<Integer>> matrix = mapper.readValue(
@@ -362,7 +362,7 @@ List<List<Integer>> matrix = mapper.readValue(
 );
 ~~~
 
-Với mảng các object, cấu trúc lồng nhau cũng tương tự:
+For arrays of objects, nested structures work the same way:
 
 ~~~json
 [
@@ -383,11 +383,11 @@ List<List<Product>> groups = mapper.readValue(
 );
 ~~~
 
-Jackson đọc từng cấp theo generic type đã khai báo: cấp ngoài là List, cấp tiếp theo là List<Product>, còn từng object được chuyển thành Product. Khi ghi, cấu trúc collection lồng nhau được chuyển lại thành các mảng JSON lồng nhau.
+Jackson reads each level according to the declared generic type: the outer level is `List`, the next level is `List<Product>`, and each object is converted to `Product`. When writing, the nested collection structure is converted back into nested JSON arrays.
 
-## 6. Đọc mảng ở root và object bọc danh sách
+## 6. Reading a root array vs. an object wrapping a list
 
-Hai cấu trúc JSON dưới đây khác nhau:
+The two JSON structures below are different:
 
 ~~~json
 [
@@ -406,7 +406,7 @@ Hai cấu trúc JSON dưới đây khác nhau:
 }
 ~~~
 
-Trường hợp thứ nhất có array ở root, vì vậy kiểu đích là User[] hoặc List<User>. Trường hợp thứ hai có object ở root với thuộc tính users là array và total là số; cần một lớp bao:
+The first case has an array at the root, so the target type is `User[]` or `List<User>`. The second case has an object at the root with a `users` array property and a numeric `total` property; a wrapper class is required:
 
 ~~~java
 public class User {
@@ -458,18 +458,18 @@ public class UserPage {
 }
 ~~~
 
-Đọc object bọc:
+Reading the wrapper object:
 
 ~~~java
 UserPage page = mapper.readValue(json, UserPage.class);
 List<User> users = page.getUsers();
 ~~~
 
-Không nên dùng List<User> làm kiểu đích cho JSON object bọc danh sách. Kiểu đích phải khớp với hình dạng root của JSON. Jackson không tự bỏ qua lớp bao để lấy riêng thuộc tính users.
+You should not use `List<User>` as the target type for a JSON object that wraps a list. The target type must match the root shape of the JSON. Jackson does not automatically skip the wrapper layer to extract just the `users` property.
 
-## 7. Đọc và ghi Map có cấu trúc lồng nhau
+## 7. Reading and writing a Map with nested structure
 
-Khi JSON có cấu trúc linh hoạt hoặc chưa có lớp Java cố định, có thể ánh xạ object thành Map:
+When JSON has a flexible structure or does not yet have a fixed Java class, you can map the object to a `Map`:
 
 ~~~json
 {
@@ -481,7 +481,7 @@ Khi JSON có cấu trúc linh hoạt hoặc chưa có lớp Java cố định, c
 }
 ~~~
 
-Đọc thành Map:
+Reading into a `Map`:
 
 ~~~java
 Map<String, Object> data = mapper.readValue(
@@ -490,7 +490,7 @@ Map<String, Object> data = mapper.readValue(
 );
 ~~~
 
-Giá trị object con thường được biểu diễn thành Map lồng nhau, còn array thường thành List. Có thể truy cập:
+Nested object values are typically represented as nested `Map` instances, while arrays become `List` instances. You can access them as follows:
 
 ~~~java
 Map<String, Object> customer =
@@ -501,29 +501,29 @@ String name = (String) customer.get("name");
 List<String> tags = (List<String>) data.get("tags");
 ~~~
 
-Vì kiểu Object không giữ thông tin cấu trúc cụ thể tại thời điểm biên dịch, thao tác ép kiểu cần thận trọng. Với dữ liệu nghiệp vụ ổn định, DTO có kiểu rõ ràng thường an toàn và dễ bảo trì hơn Map.
+Because `Object` does not retain specific structural type information at compile time, casting must be done carefully. For stable business data, strongly typed DTOs are usually safer and easier to maintain than `Map`.
 
-Nếu cần ghi Map thành JSON, có thể dùng:
+If you need to write a `Map` to JSON, you can use:
 
 ~~~java
 String json = mapper.writeValueAsString(data);
 ~~~
 
-Jackson duyệt Map, List và các giá trị lồng nhau để tạo object hoặc array JSON tương ứng.
+Jackson traverses the `Map`, `List`, and nested values to generate the corresponding JSON objects or arrays.
 
-## 8. Generic type lồng nhau: TypeReference và JavaType
+## 8. Nested generic types: TypeReference and JavaType
 
-Java type erasure khiến biểu thức List.class chỉ thể hiện kiểu List, không thể hiện phần tử là User, Product hay một kiểu khác. Vì vậy, đoạn sau không cung cấp đủ thông tin generic cho Jackson:
+Java type erasure makes the expression `List.class` represent only the raw `List` type, not whether the element is `User`, `Product`, or another type. Therefore, the following snippet does not supply enough generic information to Jackson:
 
 ~~~java
 List<User> users = mapper.readValue(json, List.class);
 ~~~
 
-Jackson chỉ biết kiểu raw List; các phần tử thường được tạo thành kiểu tổng quát như LinkedHashMap thay vì User. Khi lấy phần tử và ép kiểu sang User, ứng dụng có thể gặp ClassCastException.
+Jackson knows only the raw `List` type; elements are typically created as generic types such as `LinkedHashMap` instead of `User`. When retrieving an element and casting it to `User`, the application may encounter a `ClassCastException`.
 
-### Dùng TypeReference
+### Using TypeReference
 
-Với kiểu generic được biết ngay tại thời điểm viết mã, TypeReference là cách trực tiếp:
+When the generic type is known at coding time, `TypeReference` is the direct approach:
 
 ~~~java
 List<User> users = mapper.readValue(
@@ -537,11 +537,11 @@ Map<String, List<User>> usersByGroup = mapper.readValue(
 );
 ~~~
 
-TypeReference có thể mô tả nhiều cấp generic, ví dụ Map<String, List<User>> hoặc List<Map<String, Product>>.
+`TypeReference` can describe multiple levels of generics, such as `Map<String, List<User>>` or `List<Map<String, Product>>`.
 
-### Dùng JavaType khi kiểu được xây dựng động
+### Using JavaType when the type is built dynamically
 
-Khi kiểu phần tử được xác định lúc chạy, có thể tạo JavaType qua TypeFactory:
+When the element type is determined at runtime, you can construct a `JavaType` via `TypeFactory`:
 
 ~~~java
 JavaType userListType = mapper.getTypeFactory()
@@ -550,7 +550,7 @@ JavaType userListType = mapper.getTypeFactory()
 List<User> users = mapper.readValue(json, userListType);
 ~~~
 
-Với Map có giá trị là List<User>:
+For a `Map` whose values are `List<User>`:
 
 ~~~java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -569,7 +569,7 @@ Map<String, List<User>> groupedUsers =
     mapper.readValue(groupedJson, groupedUsersType);
 ~~~
 
-JavaType hữu ích khi lớp bao hoặc kiểu phần tử được truyền vào như tham số, chẳng hạn một hàm tiện ích đọc JSON tổng quát:
+`JavaType` is useful when the wrapper class or element type is passed in as a parameter, such as a generic JSON-reading helper method:
 
 ~~~java
 public <T> List<T> readList(String json, Class<T> elementType)
@@ -581,11 +581,11 @@ public <T> List<T> readList(String json, Class<T> elementType)
 }
 ~~~
 
-Hàm này có thể đọc List<User>, List<Product> hoặc một danh sách kiểu khác mà không cần viết riêng một TypeReference cho từng kiểu.
+This method can read `List<User>`, `List<Product>`, or a list of another type without writing a separate `TypeReference` for each type.
 
-## 9. Generic wrapper chứa dữ liệu lồng nhau
+## 9. Generic wrappers containing nested data
 
-Một API thường trả về một object bao quanh payload:
+An API often returns an object wrapping a payload:
 
 ~~~json
 {
@@ -597,7 +597,7 @@ Một API thường trả về một object bao quanh payload:
 }
 ~~~
 
-Có thể mô hình hóa bằng generic class:
+It can be modeled with a generic class:
 
 ~~~java
 public class ApiResponse<T> {
@@ -625,7 +625,7 @@ public class ApiResponse<T> {
 }
 ~~~
 
-Khi đọc, cần cung cấp kiểu đầy đủ ApiResponse<User>:
+When reading, you must supply the complete type `ApiResponse<User>`:
 
 ~~~java
 ApiResponse<User> response = mapper.readValue(
@@ -634,7 +634,7 @@ ApiResponse<User> response = mapper.readValue(
 );
 ~~~
 
-Nếu data là một danh sách, kiểu cần đọc là ApiResponse<List<User>>:
+If `data` is a list, the type to read is `ApiResponse<List<User>>`:
 
 ~~~java
 ApiResponse<List<User>> response = mapper.readValue(
@@ -643,7 +643,7 @@ ApiResponse<List<User>> response = mapper.readValue(
 );
 ~~~
 
-Với kiểu động, dùng JavaType để kết hợp các cấp:
+For dynamic types, use `JavaType` to combine levels:
 
 ~~~java
 TypeFactory typeFactory = mapper.getTypeFactory();
@@ -658,11 +658,11 @@ ApiResponse<List<User>> response =
     mapper.readValue(json, responseType);
 ~~~
 
-Quy tắc chung là xây dựng JavaType từ trong ra ngoài: tạo kiểu phần tử, tạo collection chứa phần tử, rồi dùng kiểu collection làm tham số của wrapper.
+The general rule is to construct `JavaType` from the inside out: create the element type, create the collection holding the elements, and then pass the collection type as the parameter to the wrapper.
 
-## 10. Xử lý null, trường thiếu và mảng rỗng
+## 10. Handling null, missing fields, and empty arrays
 
-Khi đọc dữ liệu lồng nhau, cần phân biệt các trạng thái JSON có ý nghĩa khác nhau:
+When reading nested data, distinguish JSON states that carry different meanings:
 
 ~~~json
 {
@@ -671,20 +671,20 @@ Khi đọc dữ liệu lồng nhau, cần phân biệt các trạng thái JSON c
 }
 ~~~
 
-Ở đây customer hiện diện nhưng có giá trị null; items hiện diện và là mảng rỗng. Một JSON khác có thể bỏ hẳn thuộc tính customer hoặc items.
+Here `customer` is present with the value `null`; `items` is present and is an empty array. Another JSON payload might omit the `customer` or `items` property altogether.
 
-| JSON đầu vào | Kết quả thường gặp với DTO thông thường |
+| JSON input | Typical result with a standard DTO |
 |---|---|
-| Không có thuộc tính customer | Thuộc tính Java giữ giá trị mặc định, thường là null nếu chưa được khởi tạo. |
-| "customer": null | Thuộc tính customer được gán null. |
-| "customer": {} | Jackson tạo Customer, các thuộc tính con không có trong JSON giữ giá trị mặc định. |
-| Không có thuộc tính items | List thường giữ null nếu chưa được khởi tạo. |
-| "items": null | List được gán null. |
-| "items": [] | List được tạo nhưng không có phần tử. |
+| `customer` property absent | The Java property retains its default value, usually `null` if uninitialized. |
+| `"customer": null` | The `customer` property is assigned `null`. |
+| `"customer": {}` | Jackson creates `Customer`; child properties absent from JSON keep their default values. |
+| `items` property absent | The `List` usually remains `null` if uninitialized. |
+| `"items": null` | The `List` is assigned `null`. |
+| `"items": []` | A `List` is created with zero elements. |
 
-Sự khác biệt giữa null và collection rỗng có thể quan trọng trong nghiệp vụ. Ví dụ, null có thể biểu thị dữ liệu chưa được cung cấp, còn [] biểu thị đã biết danh sách hiện không có phần tử.
+The distinction between `null` and an empty collection can be important in business logic. For example, `null` may signify that data was not provided, whereas `[]` signifies it is known that the list currently has no elements.
 
-Nếu muốn thuộc tính danh sách mặc định là rỗng khi JSON không truyền trường đó, có thể khởi tạo trong DTO:
+If you want a list property to default to empty when JSON omits that field, you can initialize it in the DTO:
 
 ~~~java
 public class Order {
@@ -700,11 +700,11 @@ public class Order {
 }
 ~~~
 
-Với cách này, trường items bị thiếu thường giữ danh sách rỗng đã khởi tạo; nếu JSON truyền rõ items: null, setter vẫn có thể nhận null. Nếu muốn chuẩn hóa cả trường hợp null, cần xử lý trong setter, constructor hoặc tầng nghiệp vụ theo yêu cầu của ứng dụng.
+With this approach, a missing `items` field usually retains the initialized empty list; if JSON explicitly passes `items: null`, the setter may still receive `null`. If you want to normalize the `null` case as well, handle it in the setter, constructor, or business layer according to the application's requirements.
 
-## 11. Đổi tên thuộc tính và annotation trong cấu trúc lồng nhau
+## 11. Renaming properties and annotations in nested structures
 
-Tên thuộc tính của các lớp con cũng tuân theo quy tắc ánh xạ của Jackson. Ví dụ JSON dùng snake_case:
+Property names of child classes also follow Jackson's mapping rules. For example, JSON using snake_case:
 
 ~~~json
 {
@@ -715,7 +715,7 @@ Tên thuộc tính của các lớp con cũng tuân theo quy tắc ánh xạ c�
 }
 ~~~
 
-Có thể dùng naming strategy chung:
+You can use a global naming strategy:
 
 ~~~java
 ObjectMapper mapper = JsonMapper.builder()
@@ -723,35 +723,35 @@ ObjectMapper mapper = JsonMapper.builder()
     .build();
 ~~~
 
-Các thuộc tính orderId, shippingAddress và postalCode có thể được ánh xạ với order_id, shipping_address và postal_code. Quy tắc này áp dụng trong quá trình khám phá thuộc tính cho các kiểu con được Jackson xử lý.
+The properties `orderId`, `shippingAddress`, and `postalCode` can be mapped to `order_id`, `shipping_address`, and `postal_code`. This rule applies during property discovery for child types processed by Jackson.
 
-Nếu chỉ một thuộc tính có tên khác, dùng @JsonProperty:
+If only one property has a different name, use `@JsonProperty`:
 
 ~~~java
 public class Order {
     @JsonProperty("order_id")
     private Long orderId;
 
-    // Các thuộc tính khác
+    // Other properties
 }
 ~~~
 
-Nếu API có nhiều tên cũ cho cùng một trường khi đọc, có thể dùng @JsonAlias:
+If an API has multiple legacy names for the same field on read, you can use `@JsonAlias`:
 
 ~~~java
 public class Customer {
     @JsonAlias({"customer_name", "full_name"})
     private String name;
 
-    // Getter và setter
+    // Getters and setters
 }
 ~~~
 
-@JsonAlias chấp nhận các tên thay thế khi đọc; khi ghi, Jackson vẫn sử dụng tên thuộc tính chính theo quy tắc ánh xạ hiện tại.
+`@JsonAlias` accepts alternative names when reading; when writing, Jackson still uses the primary property name according to the active mapping rules.
 
-## 12. Đối tượng bất biến và record lồng nhau
+## 12. Nested immutable objects and records
 
-DTO không nhất thiết phải có setter. Với lớp bất biến, có thể dùng @JsonCreator và @JsonProperty để chỉ rõ constructor mà Jackson dùng:
+DTOs do not necessarily need setters. For immutable classes, you can use `@JsonCreator` and `@JsonProperty` to designate the constructor Jackson should use:
 
 ~~~java
 public class Coordinates {
@@ -776,7 +776,7 @@ public class Coordinates {
 }
 ~~~
 
-Lớp cha có thể chứa Coordinates như một thuộc tính bình thường:
+The parent class can contain `Coordinates` as an ordinary property:
 
 ~~~java
 public class Place {
@@ -804,7 +804,7 @@ public class Place {
 }
 ~~~
 
-Với Jackson 2.12 trở lên, Java record được hỗ trợ trực tiếp trong các phiên bản phù hợp:
+With Jackson 2.12 and later, Java records are directly supported in compatible versions:
 
 ~~~java
 public record Coordinates(double latitude, double longitude) {
@@ -814,13 +814,13 @@ public record Place(String name, Coordinates coordinates) {
 }
 ~~~
 
-Jackson ánh xạ các thành phần record theo tên component. Khi dự án dùng phiên bản Jackson cũ hoặc có cấu hình đặc biệt, cần kiểm tra khả năng hỗ trợ record và cách Jackson chọn creator tương ứng.
+Jackson maps record components by component name. When a project uses an older Jackson version or a special configuration, verify record support and how Jackson selects the corresponding creator.
 
-## 13. Mảng và collection chứa kiểu đa hình
+## 13. Arrays and collections containing polymorphic types
 
-Một mảng có thể chứa các đối tượng thuộc những lớp con khác nhau của cùng một kiểu cha. Khi đó, chỉ khai báo List<Payment> có thể chưa đủ để Jackson biết phải tạo lớp con nào nếu JSON không có thông tin phân biệt.
+An array may contain objects belonging to different subclasses of the same parent type. In that case, declaring only `List<Payment>` may not be enough for Jackson to know which subclass to instantiate if the JSON has no distinguishing information.
 
-Ví dụ mô hình:
+Model example:
 
 ~~~java
 public abstract class Payment {
@@ -860,7 +860,7 @@ public class CashPayment extends Payment {
 }
 ~~~
 
-Có thể dùng @JsonTypeInfo và @JsonSubTypes để thêm discriminator:
+You can use `@JsonTypeInfo` and `@JsonSubTypes` to add a discriminator:
 
 ~~~java
 @JsonTypeInfo(
@@ -873,7 +873,7 @@ Có thể dùng @JsonTypeInfo và @JsonSubTypes để thêm discriminator:
     @JsonSubTypes.Type(value = CashPayment.class, name = "cash")
 })
 public abstract class Payment {
-    // Các thuộc tính chung
+    // Common properties
 }
 ~~~
 
@@ -894,7 +894,7 @@ JSON:
 ]
 ~~~
 
-Khi đọc vào List<Payment>, discriminator type cho biết lớp con cần tạo cho từng phần tử:
+When reading into `List<Payment>`, the discriminator `type` tells Jackson which subclass to instantiate for each element:
 
 ~~~java
 List<Payment> payments = mapper.readValue(
@@ -903,11 +903,11 @@ List<Payment> payments = mapper.readValue(
 );
 ~~~
 
-Thông tin subtype phải được thiết kế có kiểm soát và phù hợp với dữ liệu tin cậy của ứng dụng. Không nên bật cơ chế nhận diện kiểu đa hình rộng theo tên lớp tùy ý từ JSON bên ngoài.
+Subtype information must be designed in a controlled manner and be appropriate for trusted application data. Do not enable broad polymorphic type detection based on arbitrary class names from external JSON.
 
-## 14. Dùng JsonNode khi cấu trúc chưa cố định
+## 14. Using JsonNode when the structure is not fixed
 
-Nếu chưa biết trước cấu trúc hoặc chỉ cần đọc một phần của JSON lồng nhau, có thể dùng tree model:
+If you do not know the structure beforehand or only need to read part of a nested JSON document, you can use the tree model:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
@@ -925,18 +925,18 @@ if (items.isArray()) {
 }
 ~~~
 
-JsonNode cho phép duyệt object bằng tên thuộc tính và duyệt array bằng vòng lặp hoặc chỉ số. Phương thức path trả về MissingNode khi đường dẫn không tồn tại, giúp tránh lỗi null khi truy cập từng cấp. Khi cấu trúc đã rõ, có thể chuyển node sang kiểu Java:
+`JsonNode` lets you traverse objects by property name and traverse arrays by loop or index. The `path` method returns `MissingNode` when a path does not exist, helping avoid null errors when accessing level by level. Once the structure is clear, you can convert a node to a Java type:
 
 ~~~java
 JsonNode root = mapper.readTree(json);
 Order order = mapper.treeToValue(root, Order.class);
 ~~~
 
-Tree model phù hợp với dữ liệu linh hoạt, thao tác một vài trường hoặc xử lý JSON có schema thay đổi. DTO có kiểu rõ ràng phù hợp hơn khi cấu trúc ổn định và cần kiểm soát kiểu dữ liệu ở compile time.
+The tree model is suited for flexible data, manipulating a few fields, or handling JSON with a changing schema. Strongly typed DTOs are better suited when the structure is stable and compile-time type checking is desired.
 
-## 15. Đọc mảng lớn theo từng phần tử
+## 15. Reading large arrays element by element
 
-Khi JSON chứa mảng rất lớn, đọc toàn bộ thành List có thể tiêu tốn nhiều bộ nhớ vì toàn bộ object và collection cùng tồn tại trong heap. Jackson cung cấp ObjectReader và MappingIterator để đọc tuần tự từng phần tử:
+When JSON contains a very large array, reading the entire array into a `List` can consume substantial memory because all objects and the collection exist on the heap simultaneously. Jackson provides `ObjectReader` and `MappingIterator` to read elements sequentially:
 
 ~~~java
 ObjectReader productReader = mapper.readerFor(Product.class);
@@ -950,29 +950,29 @@ try (MappingIterator<Product> iterator =
 }
 ~~~
 
-Ví dụ này giả định inputStream chứa chuỗi các giá trị JSON mà reader có thể đọc tuần tự, thường là một JSON array khi dùng cấu hình mặc định phù hợp. MappingIterator cho phép xử lý từng phần tử mà không cần giữ toàn bộ danh sách trong bộ nhớ.
+This example assumes `inputStream` contains a sequence of JSON values that the reader can read sequentially, typically a JSON array under appropriate default configuration. `MappingIterator` allows processing each element without holding the entire list in memory.
 
-Nếu ứng dụng chỉ cần ghi nhiều phần tử ra output mà không cần tạo một collection lớn, có thể dùng JsonGenerator để ghi từng phần tử theo luồng. Đây là cách tiếp cận streaming ở tầng parser/generator, phù hợp với dữ liệu lớn hoặc pipeline xử lý tuần tự.
+If the application only needs to write many elements to output without constructing a large collection, `JsonGenerator` can be used to stream each element out. This is the streaming approach at the parser/generator layer, suitable for large data or sequential processing pipelines.
 
-## 16. Lựa chọn kiểu Java theo cấu trúc JSON
+## 16. Choosing Java types based on JSON structure
 
-| Cấu trúc JSON | Kiểu Java thường dùng | Ví dụ kiểu đích |
+| JSON structure | Common Java type | Example target type |
 |---|---|---|
-| Object | Một lớp DTO | Order.class |
-| Object lồng nhau | DTO có thuộc tính kiểu DTO khác | Shipment.class |
-| Array các giá trị đơn | Array hoặc List | int[].class, List<String> |
-| Array các object | Array hoặc List có kiểu phần tử | Product[].class, List<Product> |
-| Array lồng nhau | Mảng nhiều chiều hoặc collection lồng nhau | int[][].class, List<List<Integer>> |
-| Object với key động | Map | Map<String, Object> |
-| Generic wrapper | TypeReference hoặc JavaType đầy đủ | ApiResponse<User> |
-| Cấu trúc chưa biết trước | JsonNode | JsonNode.class |
-| Mảng rất lớn cần xử lý tuần tự | MappingIterator | ObjectReader cho kiểu phần tử |
+| Object | A DTO class | `Order.class` |
+| Nested object | DTO with a property typed as another DTO | `Shipment.class` |
+| Array of simple values | Array or `List` | `int[].class`, `List<String>` |
+| Array of objects | Array or `List` with element type | `Product[].class`, `List<Product>` |
+| Nested arrays | Multidimensional array or nested collection | `int[][].class`, `List<List<Integer>>` |
+| Object with dynamic keys | `Map` | `Map<String, Object>` |
+| Generic wrapper | Complete `TypeReference` or `JavaType` | `ApiResponse<User>` |
+| Unknown structure beforehand | `JsonNode` | `JsonNode.class` |
+| Very large array needing sequential processing | `MappingIterator` | `ObjectReader` for element type |
 
-Khi đọc, kiểu đích phải khớp với cấu trúc ở root. Nếu root là array, dùng array hoặc collection; nếu root là object có thuộc tính chứa array, dùng DTO hoặc Map tương ứng. Với generic lồng nhau, truyền TypeReference hoặc JavaType để Jackson biết chính xác kiểu phần tử ở từng cấp.
+When reading, the target type must match the structure at the root. If the root is an array, use an array or collection; if the root is an object with a property containing an array, use the corresponding DTO or `Map`. With nested generics, pass `TypeReference` or `JavaType` so Jackson knows the exact element type at every level.
 
-## 17. Một ví dụ hoàn chỉnh đọc và ghi dữ liệu lồng nhau
+## 17. A complete example reading and writing nested data
 
-Ví dụ sau kết hợp object con, List phần tử và generic type khi cần đọc response:
+The following example combines child objects, a `List` of elements, and generic types when reading a response:
 
 ~~~java
 import com.fasterxml.jackson.core.type.TypeReference;
@@ -1029,12 +1029,12 @@ public class OrderExample {
 }
 ~~~
 
-Trong ví dụ:
+In the example:
 
-1. Order.class mô tả object ở root.
-2. Thuộc tính customer cho Jackson biết kiểu Customer của object con.
-3. Thuộc tính items khai báo List<OrderItem>, cho biết kiểu của từng phần tử trong array.
-4. writerWithDefaultPrettyPrinter() tạo JSON có định dạng dễ đọc mà không phải thay đổi cấu hình dùng chung của mapper.
-5. Khi đọc riêng JSON array thành List<OrderItem>, TypeReference giữ thông tin generic type để Jackson tạo đúng kiểu phần tử.
+1. `Order.class` describes the object at the root.
+2. The `customer` property tells Jackson the `Customer` type for the child object.
+3. The `items` property declares `List<OrderItem>`, indicating the type of each element in the array.
+4. `writerWithDefaultPrettyPrinter()` produces human-readable JSON without modifying the mapper's shared configuration.
+5. When reading a standalone JSON array into `List<OrderItem>`, `TypeReference` preserves generic type information so Jackson instantiates the right element type.
 
-Với cấu trúc lồng nhau, Jackson thực hiện việc chuyển đổi theo kiểu Java đã khai báo. Thiết kế DTO phản ánh đúng object và array ở từng cấp, đồng thời cung cấp đầy đủ thông tin generic, là nền tảng để đọc và ghi JSON một cách rõ ràng và ổn định.
+With nested structures, Jackson performs conversion according to the declared Java types. Designing DTOs that faithfully mirror objects and arrays at each level, while providing complete generic information, is the foundation for reading and writing JSON clearly and reliably.

@@ -1,26 +1,26 @@
-# Code-on-demand là ràng buộc tùy chọn
+# Code-on-Demand as an Optional Constraint
 
-## 1. Mục tiêu bài học
+## 1. Lesson Objectives
 
-Trong chương **Ràng buộc REST** của module **INTEGRATION_API_REST**, bài học này trình bày **code-on-demand**: khả năng server cung cấp mã để client tải về và thực thi, qua đó mở rộng hành vi của client.
+In the **REST Constraints** chapter of the **INTEGRATION_API_REST** module, this lesson introduces **code-on-demand**: the ability for a server to supply executable code for a client to download and run, thereby extending client behavior.
 
-Code-on-demand là ràng buộc tùy chọn trong REST. Một API không cung cấp mã thực thi cho client vẫn có thể tuân thủ REST nếu đáp ứng các ràng buộc còn lại. Ngược lại, có tải JavaScript không đủ để chứng minh một hệ thống đã tuân thủ REST.
+Code-on-demand is an optional constraint in REST. An API that does not supply executable code to clients can still comply with REST if it satisfies the remaining constraints. Conversely, loading JavaScript alone is not enough to prove a system complies with REST.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Nhận diện lúc nào server đang truyền dữ liệu và lúc nào đang cung cấp mã để thực thi tại client.
-- Giải thích ý nghĩa của tính tùy chọn đối với việc thiết kế REST API.
-- Mô tả lợi ích và đánh đổi khi tải mã về client.
-- Thiết kế một chức năng bổ sung bằng mã tải về mà vẫn giữ việc kiểm tra nghiệp vụ tại server.
-- Lựa chọn phù hợp cho ứng dụng trình duyệt, client Java và các hệ thống tích hợp khác.
+- Distinguish when a server is sending data versus supplying code for client-side execution.
+- Explain what optionality means for REST API design.
+- Describe the benefits and trade-offs of downloading code to clients.
+- Design a feature enhanced by downloaded code while keeping business validation on the server.
+- Make appropriate choices for browser apps, Java clients, and other integrating systems.
 
-## 2. Bắt đầu từ hai cách cung cấp khả năng cho client
+## 2. Starting from Two Ways to Supply Capabilities to Clients
 
-Một ứng dụng đặt hàng cần hiển thị tổng tiền dự kiến khi người dùng thay đổi số lượng sản phẩm.
+An ordering app needs to display an estimated total when the user changes product quantity.
 
-### 2.1. Client đã có sẵn logic
+### 2.1. Client Already Has Built-In Logic
 
-Ứng dụng di động hoặc chương trình Java được phát hành với logic tính toán đã cài sẵn. Nó gọi API để lấy giá sản phẩm:
+A mobile app or Java program ships with pre-installed calculation logic. It calls the API to get product price:
 
 ```http
 GET /products/P-100 HTTP/1.1
@@ -28,7 +28,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Server trả dữ liệu:
+The server returns data:
 
 ```http
 HTTP/1.1 200 OK
@@ -36,103 +36,103 @@ Content-Type: application/json
 
 {
   "id": "P-100",
-  "name": "Sổ tay",
+  "name": "Notebook",
   "unitPrice": 125000,
   "currency": "VND"
 }
 ```
 
-Client dùng chương trình đã có để nhân đơn giá với số lượng và định dạng kết quả. Trong tương tác này, server chỉ cung cấp dữ liệu sản phẩm, không cung cấp chương trình tính toán mới cho client.
+The client uses its existing program to multiply unit price by quantity and format the result. In this interaction, the server provides only product data, not a new calculation program for the client.
 
-### 2.2. Client tải thêm logic từ server
+### 2.2. Client Downloads Additional Logic from the Server
 
-Một trình duyệt có thể tải trang HTML rồi tải tiếp tài nguyên JavaScript mà trang tham chiếu:
+A browser can load an HTML page and then fetch a referenced JavaScript resource:
 
 ```html
 <script src="/assets/order-preview.v1.js" defer></script>
 ```
 
-Server cung cấp mã JavaScript. Trình duyệt tải mã đó, thực thi và có thêm hành vi cập nhật tổng tiền dự kiến khi số lượng thay đổi.
+The server supplies JavaScript code. The browser downloads that code, executes it, and gains behavior to update the estimated total whenever quantity changes.
 
-Đây là ví dụ quen thuộc của code-on-demand: khả năng thực thi đã có trong trình duyệt được dùng để chạy mã do phía server cung cấp.
+This is a familiar example of code-on-demand: an execution environment already present in the browser runs code provided by the server.
 
-Không cần đợi người dùng bấm một nút tải riêng mới được gọi là code-on-demand. Việc trình duyệt tải script khi mở trang cũng có thể thể hiện cơ chế này.
+It does not require waiting for the user to click a separate download button to count as code-on-demand. A browser fetching a script on page load can also exemplify this mechanism.
 
-## 3. Code-on-demand thực chất là gì?
+## 3. What Is Code-on-Demand Really?
 
-### 3.1. Mã được truyền đến nơi sẽ thực thi nó
+### 3.1. Code Transferred to Where It Will Execute
 
-Ba thành phần cần xác định là:
+Three parts must be identified:
 
-1. Bên cung cấp mã, chẳng hạn server cung cấp tài nguyên JavaScript.
-2. Client có môi trường thực thi phù hợp, chẳng hạn trình duyệt có JavaScript runtime.
-3. Việc client thực thi mã được tải để bổ sung hoặc điều chỉnh hành vi.
+1. The code provider, such as a server serving a JavaScript resource.
+2. A client with a suitable execution environment, such as a browser with a JavaScript runtime.
+3. The client executing the downloaded code to add or adjust behavior.
 
 ```mermaid
 sequenceDiagram
-    participant B as Trình duyệt
-    participant W as Server cung cấp trang và mã
+    participant B as Browser
+    participant W as Page and Code Server
     participant A as REST API
     B->>W: GET /order-form
-    W-->>B: HTML tham chiếu tài nguyên script
+    W-->>B: HTML referencing script resource
     B->>W: GET /assets/order-preview.v1.js
     W-->>B: JavaScript
-    Note over B: Thực thi script, bổ sung hành vi giao diện
-    B->>A: POST /orders với dữ liệu đặt hàng
-    Note over A: Kiểm tra và xử lý nghiệp vụ tại server
-    A-->>B: 201 Created và biểu diễn đơn hàng
+    Note over B: Execute script, add UI behavior
+    B->>A: POST /orders with order data
+    Note over A: Validate and process business logic on server
+    A-->>B: 201 Created and order representation
 ```
 
-Server cung cấp trang, server cung cấp mã và REST API có thể là những thành phần khác nhau. Chúng cũng có thể nằm trong cùng một ứng dụng triển khai. Code-on-demand không quy định phải tách chúng thành bao nhiêu dịch vụ.
+The page server, code server, and REST API can be separate components. They can also reside in the same deployed application. Code-on-demand does not dictate how many services they must be split into.
 
-### 3.2. Không đồng nhất với mã chạy ở server
+### 3.2. Not the Same as Server-Side Code Execution
 
-Một chương trình Java trên server có thể xử lý yêu cầu, đọc cơ sở dữ liệu và tạo response. Nếu mã đó chỉ chạy trên server, đó không phải code-on-demand đối với client.
+A Java program on the server can handle requests, read a database, and build responses. If that code runs only on the server, it is not code-on-demand for the client.
 
-Tương tự, server dùng một template để sinh HTML không có nghĩa đã gửi chương trình thực thi cho trình duyệt. Cần xem nội dung được gửi và cách phía nhận sử dụng nó.
+Likewise, a server rendering HTML from templates does not mean it sent an executable program to the browser. Inspect what content is sent and how the recipient uses it.
 
-### 3.3. Không bị giới hạn vào một ngôn ngữ
+### 3.3. Not Restricted to One Language
 
-JavaScript trong trình duyệt là ví dụ thực tế dễ quan sát. Về cơ chế, mã có thể thuộc một dạng khác nếu client có môi trường tương thích để thực thi nó.
+JavaScript in browsers is an easily observed practical example. Mechanically, code can take another form if the client has a compatible runtime to execute it.
 
-Điều quyết định là server cung cấp mã để mở rộng hành vi tại client, không phải tên ngôn ngữ hoặc phần mở rộng của file. Một REST API không cần trả source code Java chỉ vì backend được viết bằng Java.
+What decides it is whether the server supplies code to extend client-side behavior, not the language name or file extension. A REST API does not have to return Java source code just because its backend is written in Java.
 
-## 4. Vì sao đây là ràng buộc tùy chọn?
+## 4. Why Is This an Optional Constraint?
 
-### 4.1. REST không yêu cầu mọi client tải mã
+### 4.1. REST Does Not Require Every Client to Download Code
 
-Những ràng buộc cốt lõi khác của REST bao gồm client-server, stateless, cache, uniform interface và layered system. Code-on-demand được xác định là tùy chọn.
+The other core REST constraints include client-server, stateless, cache, uniform interface, and layered system. Code-on-demand is designated optional.
 
-Tính tùy chọn có những hệ quả trực tiếp:
+Optionality has direct consequences:
 
-- Server không bắt buộc có endpoint trả mã thực thi cho client.
-- Client không bắt buộc có khả năng tải và chạy mã do API cung cấp.
-- Một chương trình Java gọi API và chỉ xử lý dữ liệu vẫn có thể tham gia tương tác REST.
-- Nếu có dùng code-on-demand, nó không miễn trừ các ràng buộc REST khác.
+- Servers are not required to expose endpoints returning executable client code.
+- Clients are not required to support downloading and running API-supplied code.
+- A Java program calling an API and processing data alone can still participate in REST interactions.
+- Using code-on-demand does not exempt a system from the other REST constraints.
 
-Ràng buộc cache cũng không có nghĩa mọi response đều phải được lưu cache. Tương tự, cần hiểu đúng từng ràng buộc thay vì biến danh sách tên gọi thành một danh sách tính năng phải bật.
+Similarly, the cache constraint does not mean every response must be cached. Understand each constraint accurately rather than turning the list of names into a checklist of features to force-enable.
 
-### 4.2. Tùy chọn phản ánh một đánh đổi kiến trúc
+### 4.2. Optionality Reflects an Architectural Trade-Off
 
-Tải mã giúp server mở rộng chức năng của client mà không đòi hỏi mọi khả năng phải được cài sẵn từ đầu. Nhưng thông điệp lúc này mang chương trình mà hành vi chỉ bộc lộ đầy đủ khi được thực thi trong môi trường phù hợp.
+Downloading code lets the server extend client functionality without requiring every capability to be pre-installed. Yet messages then carry programs whose behavior is fully revealed only when executed in a suitable environment.
 
-Điều đó làm giảm **tính quan sát và hiểu được tương tác**, thường được gọi là visibility trong thảo luận kiến trúc REST. Một thành phần trung gian có thể hiểu phương thức, header hoặc kiểu nội dung, nhưng khó suy ra toàn bộ hành vi sẽ xảy ra sau khi client chạy một đoạn mã tùy ý.
+That reduces **visibility of interactions**, often termed visibility in REST architectural discussions. An intermediary can inspect methods, headers, or content types, but struggles to deduce all behavior that will occur after the client executes arbitrary code.
 
-Đây là một lý do quan trọng khiến code-on-demand là lựa chọn tùy tình huống, thay vì yêu cầu bắt buộc cho mọi hệ thống REST.
+This is a primary reason code-on-demand is situational rather than mandatory for all REST systems.
 
-Visibility ở đây không chỉ là việc có ghi log hay không. Nó nói đến khả năng hiểu ý nghĩa và tác động của tương tác từ những gì có thể quan sát được, mà không phải thực thi toàn bộ chương trình trong hoàn cảnh của client.
+Visibility here is not merely whether logs are written. It refers to the ability to understand interaction meaning and effects from observable elements without executing full programs in the client's context.
 
-### 4.3. Không bắt buộc cũng không đồng nghĩa nên luôn tránh
+### 4.3. Optional Does Not Mean Always Avoid
 
-Một website tương tác có thể hưởng lợi rõ rệt từ JavaScript được tải theo trang. Một API tích hợp giữa các doanh nghiệp có thể chỉ cần trao đổi dữ liệu với những client có chương trình cố định.
+An interactive website can benefit significantly from JavaScript loaded with pages. A business-to-business integration API may only need to exchange data with fixed-logic clients.
 
-Hai lựa chọn đáp ứng những nhu cầu khác nhau. Không cần bổ sung cơ chế tải mã chỉ để API có vẻ đầy đủ hơn, cũng không cần loại bỏ một script hữu ích chỉ vì REST cho phép không dùng nó.
+The two options address different needs. Do not add code-loading mechanisms merely to make an API seem more complete, and do not remove a useful script solely because REST allows omitting it.
 
-## 5. Phân biệt dữ liệu, cấu hình và mã thực thi
+## 5. Distinguishing Data, Configuration, and Executable Code
 
-### 5.1. Dữ liệu được xử lý bởi chương trình đã có
+### 5.1. Data Processed by Existing Programs
 
-Ví dụ response sau cung cấp dữ liệu và một giới hạn:
+For instance, this response provides data and a bound:
 
 ```json
 {
@@ -142,11 +142,11 @@ Ví dụ response sau cung cấp dữ liệu và một giới hạn:
 }
 ```
 
-Client dùng logic đã có để đọc các trường và cập nhật màn hình. Việc giá trị `maxQuantity` thay đổi không tự có nghĩa server đã cung cấp mã mới.
+The client uses existing logic to read fields and update the screen. Changing `maxQuantity` does not mean the server supplied new code.
 
-### 5.2. Cấu hình có thể chọn hành vi có sẵn
+### 5.2. Configuration Can Select Built-In Behavior
 
-Một response khác có thể chọn khả năng đã được client triển khai:
+Another response may toggle capabilities already implemented in the client:
 
 ```json
 {
@@ -155,53 +155,53 @@ Một response khác có thể chọn khả năng đã được client triển k
 }
 ```
 
-Nếu client đã biết các tùy chọn này và chỉ bật hoặc tắt những nhánh xử lý có sẵn, đây là điều khiển bằng cấu hình trong ví dụ đang xét. Không nên coi mọi dữ liệu ảnh hưởng hành vi là code-on-demand.
+If the client already knows these options and only enables or disables pre-existing branches, that is configuration control in this scenario. Do not label every piece of data influencing behavior as code-on-demand.
 
-### 5.3. Cần xét cách nội dung được diễn giải
+### 5.3. Inspect How Content Is Interpreted
 
-Một chương trình cũng có thể được đặt trong một chuỗi JSON hoặc một ngôn ngữ mô tả riêng. Nếu client diễn giải và thực thi nội dung đó như chương trình, việc đóng gói bằng JSON không làm nó trở thành dữ liệu nghiệp vụ thông thường.
+A program could also be embedded inside a JSON string or custom description language. If the client interprets and executes that content as a program, wrapping it in JSON does not make it ordinary business data.
 
-Vì vậy, không thể chỉ dựa vào `Content-Type: application/json` hay đuôi `.js` để kết luận. Hãy xem nội dung có đang bổ sung chỉ dẫn thực thi cho client hay chỉ là đầu vào của một thuật toán đã có.
+Therefore, you cannot judge solely by `Content-Type: application/json` or a `.js` extension. Examine whether the payload supplies executable instructions to the client or merely inputs to an existing algorithm.
 
-| Tình huống | Phân loại trong ví dụ |
+| Scenario | Classification in Example |
 |---|---|
-| Client nhận danh sách sản phẩm rồi dùng bộ hiển thị đã cài sẵn | Truyền dữ liệu |
-| Client nhận cờ để bật một chức năng đã được triển khai | Truyền cấu hình |
-| Trình duyệt tải script và thực thi để bổ sung hành vi | Code-on-demand |
-| Server chạy logic Java rồi chỉ trả kết quả JSON | Xử lý tại server |
-| Server trả một chuỗi chứa chương trình và client thực thi chuỗi đó | Có cơ chế truyền mã để thực thi; cần đánh giá theo hành vi thực tế |
+| Client receives product list and renders with pre-installed UI logic | Data transfer |
+| Client receives flag enabling an already-implemented feature | Configuration transfer |
+| Browser downloads script and runs it to add behavior | Code-on-demand |
+| Server runs Java logic and returns only JSON result | Server-side processing |
+| Server returns string containing a program and client executes it | Code-delivery mechanism; evaluate by actual runtime behavior |
 
-## 6. Ví dụ: tải mã tính tổng tiền dự kiến
+## 6. Example: Downloading Code to Preview Estimated Total
 
-### 6.1. Phạm vi của ví dụ
+### 6.1. Scope of the Example
 
-Website muốn cập nhật tổng tiền dự kiến ngay khi người dùng đổi số lượng. Server cung cấp một script hỗ trợ giao diện; server vẫn quyết định giá hợp lệ và tổng tiền chính thức khi tạo đơn.
+A website wants to update an estimated total immediately when the user changes quantity. The server supplies a script supporting the UI; the server still decides valid prices and the official total when creating the order.
 
-Ví dụ chỉ tính đơn giá nhân số lượng, chưa có phí vận chuyển, thuế hoặc giảm giá. Các số tiền được biểu diễn bằng số nguyên đồng Việt Nam trong phạm vi này.
+This example computes only unit price times quantity, excluding shipping, taxes, or discounts. Monetary amounts are represented as integer Vietnamese dong within this scope.
 
-### 6.2. HTML tham chiếu mã bổ sung
+### 6.2. HTML Referencing Supporting Code
 
 ```html
 <section>
-  <label for="quantity">Số lượng</label>
+  <label for="quantity">Quantity</label>
   <input id="quantity" type="number" min="1" step="1" value="2">
 
   <p>
-    Tổng tiền dự kiến:
+    Estimated total:
     <output id="price-preview" data-unit-price="125000">
-      Sẽ được tính khi xác nhận đơn
+      Will be calculated when confirming order
     </output>
   </p>
 
-  <p>Tổng tiền chính thức do server xác định khi tạo đơn.</p>
+  <p>Official total is determined by the server when creating the order.</p>
 </section>
 
 <script src="/assets/order-preview.v1.js" defer></script>
 ```
 
-Trong ví dụ, HTML và script đã thống nhất các ID phần tử cùng thuộc tính `data-unit-price`. Đó là một hợp đồng giữa tài liệu và mã giao diện, cần được giữ tương thích khi thay đổi.
+In this example, HTML and script agree on element IDs and the `data-unit-price` attribute. That is a contract between document and UI code that must remain compatible across changes.
 
-### 6.3. Server trả JavaScript
+### 6.3. Server Returns JavaScript
 
 ```http
 GET /assets/order-preview.v1.js HTTP/1.1
@@ -230,7 +230,7 @@ function updatePreview() {
   if (!Number.isSafeInteger(unitPriceVnd) || unitPriceVnd < 0 ||
       !Number.isSafeInteger(quantity) || quantity <= 0 ||
       !Number.isSafeInteger(total)) {
-    previewOutput.textContent = "Chưa thể tính tổng tiền dự kiến.";
+    previewOutput.textContent = "Unable to estimate total yet.";
     return;
   }
 
@@ -241,15 +241,15 @@ quantityInput.addEventListener("input", updatePreview);
 updatePreview();
 ```
 
-Mã được viết cho cấu trúc HTML cụ thể ở trên và giả định hai phần tử đã tồn tại khi script chạy. Thuộc tính `defer` trên script ngoài giúp thực thi sau khi tài liệu đã được phân tích, phù hợp với việc truy cập các phần tử đó.
+The code targets the specific HTML structure above and assumes both elements exist when the script runs. The `defer` attribute on the external script ensures execution after document parsing, fitting element access.
 
-`Content-Type: text/javascript` khai báo nội dung mã. Chỉ thị cache trong ví dụ cho phép dùng lại tài nguyên script công khai theo thời gian đã nêu. Việc có media type đúng không thay cho quyết định của client về việc có tải và thực thi tài nguyên hay không.
+`Content-Type: text/javascript` declares the code content type. The cache directive allows reusing this public script resource for the stated period. Having the right media type does not replace the client's decision on whether to load and execute the resource.
 
-Đoạn mã dùng `textContent` để hiển thị kết quả dạng văn bản. Nó không cần chuyển chuỗi dữ liệu từ API thành chương trình thực thi.
+The script uses `textContent` to display plain text output. It never needs to turn API data strings into executable code.
 
-### 6.4. Client vẫn gửi ý định đặt hàng
+### 6.4. Client Still Submits Ordering Intent
 
-Khi tạo đơn, phần xử lý gửi request của ứng dụng có thể gửi:
+When placing the order, the application's request sender submits:
 
 ```http
 POST /orders HTTP/1.1
@@ -267,9 +267,9 @@ Accept: application/json
 }
 ```
 
-Script minh họa chỉ bổ sung tính năng xem trước, không triển khai toàn bộ thao tác gửi đơn. Phần gửi đơn phải được thiết kế trong ứng dụng theo hợp đồng API.
+The illustrative script only adds preview behavior; it does not implement the whole order-submission flow. Submission must be designed in the application per the API contract.
 
-Server kiểm tra sản phẩm, số lượng, quyền đặt hàng và giá áp dụng. Sau đó server tạo đơn và trả dữ liệu đã chấp nhận:
+The server checks product, quantity, ordering permissions, and applicable price. It then creates the order and returns accepted data:
 
 ```http
 HTTP/1.1 201 Created
@@ -284,103 +284,103 @@ Location: /orders/ord_8421
 }
 ```
 
-Nếu giá đã thay đổi, kết quả chính thức có thể khác số đang xem trước. Hệ thống cần có cách thông báo hoặc yêu cầu xác nhận lại phù hợp với quy tắc bán hàng; script tính thử không tự giải quyết vấn đề đó.
+If prices changed, the official outcome may differ from the previewed number. The system needs a way to notify or ask for re-confirmation per sales rules; a preview script does not solve that by itself.
 
-## 7. Lợi ích và đánh đổi
+## 7. Benefits and Trade-Offs
 
-### 7.1. Lợi ích
+### 7.1. Benefits
 
-| Lợi ích | Biểu hiện trong ví dụ |
+| Benefit | Manifestation in Example |
 |---|---|
-| Bổ sung khả năng cho client | Trình duyệt có thêm phản ứng khi thay đổi số lượng |
-| Phản hồi tương tác nhanh | Có thể tính thử mà không gửi request cho từng lần nhập |
-| Phát hành hành vi qua tài nguyên tải được | Server cung cấp phiên bản script phù hợp với trang |
-| Giảm khả năng phải cài sẵn mọi tính năng | Client dùng runtime chung để thực thi mã được cung cấp |
+| Extends client capability | Browser gains reactive response when quantity changes |
+| Fast interactive feedback | Can preview totals without sending a request on every keystroke |
+| Distributes behavior via downloadable resources | Server serves script version matching the page |
+| Reduces need to pre-bundle every feature | Client uses shared runtime to execute delivered code |
 
-Giảm số request không đồng nghĩa mọi trường hợp đều nhanh hơn. Tải, phân tích và thực thi mã cũng có chi phí. Cần đánh giá theo kích thước tài nguyên, thiết bị và chức năng thực tế.
+Reducing request count does not automatically mean faster in every case. Downloading, parsing, and executing code also carry costs. Evaluate against resource size, devices, and real features.
 
-### 7.2. Đánh đổi
+### 7.2. Trade-Offs
 
-| Đánh đổi | Hệ quả thiết kế |
+| Trade-Off | Design Consequence |
 |---|---|
-| Giảm visibility | Khó suy ra đầy đủ hành vi chỉ từ việc quan sát thông điệp chứa mã |
-| Phụ thuộc runtime | Mã có thể không chạy được trong mọi client hoặc môi trường |
-| Phụ thuộc giữa mã và tài liệu | Script mới có thể đòi hỏi cấu trúc HTML hoặc dữ liệu khác |
-| Chi phí tải và thực thi | Client yếu hoặc mạng chậm có thể chịu ảnh hưởng rõ |
-| Mở rộng phạm vi tin cậy | Nguồn cung cấp mã có ảnh hưởng đến hành vi ứng dụng tại client |
+| Reduced visibility | Harder to deduce full behavior just by observing messages carrying code |
+| Runtime dependency | Code may fail to run across all clients or environments |
+| Coupling between code and document | Updated scripts may require different HTML structures or data |
+| Download and execution cost | Weak devices or slow networks may feel noticeable impact |
+| Expanded trust boundary | Code origin influences application behavior on the client |
 
-Vì vậy, một tính năng phù hợp với trình duyệt không mặc nhiên phù hợp với client Java gọi API, tác vụ nền hoặc hệ thống của đối tác.
+Thus, a feature suited for browsers is not automatically suited for Java API clients, background jobs, or partner integrations.
 
-## 8. Ranh giới trách nhiệm vẫn cần được giữ rõ
+## 8. Responsibility Boundaries Still Must Hold
 
-### 8.1. Mã từ server vẫn chạy trong môi trường client
+### 8.1. Server-Delivered Code Still Runs in the Client Environment
 
-Nguồn phát hành là server không biến kết quả tính tại client thành dữ liệu có thẩm quyền. Người dùng có thể sửa dữ liệu HTML, chặn script, sửa JavaScript đang chạy hoặc gọi HTTP trực tiếp bằng chương trình khác.
+Being published by the server does not make client-computed results authoritative. Users can edit HTML data, block scripts, modify running JavaScript, or invoke HTTP directly from another tool.
 
-Server vẫn phải kiểm tra các điều kiện quan trọng:
+The server must still enforce critical checks:
 
-- Sản phẩm và số lượng hợp lệ.
-- Người gọi được phép thực hiện thao tác.
-- Giá, phí và tổng tiền đúng theo quy tắc tại thời điểm xử lý.
-- Chuyển trạng thái của tài nguyên hợp lệ và được bảo vệ trước các cập nhật cạnh tranh khi cần.
+- Valid products and quantities.
+- Caller authorization for the operation.
+- Prices, fees, and totals computed per rules at processing time.
+- Valid resource state transitions protected against concurrent updates where needed.
 
-Đây là trách nhiệm nghiệp vụ của server, dù client có tải script hỗ trợ hay không.
+This remains the server's business responsibility whether or not clients download helper scripts.
 
-### 8.2. Tính tùy chọn ở cấp REST khác tính bắt buộc của một sản phẩm
+### 8.2. Optionality at the REST Level Differs from a Product Requirement
 
-Một website cụ thể có thể được xây dựng với yêu cầu phải chạy JavaScript mới hoạt động. Điều đó không mâu thuẫn với việc code-on-demand là tùy chọn trong kiến trúc REST.
+A specific website may require JavaScript to function. That does not contradict code-on-demand being optional in the REST architectural style.
 
-Hai nhận định đang nói về hai cấp độ khác nhau:
+The two statements address different levels:
 
-- REST không bắt buộc mọi hệ thống áp dụng code-on-demand.
-- Một sản phẩm đã chọn dùng code-on-demand có thể phụ thuộc vào mã tải về cho một số chức năng.
+- REST does not force every system to adopt code-on-demand.
+- A product that chooses code-on-demand may depend on downloaded code for certain features.
 
-Nếu muốn hỗ trợ client không chạy script, cần thiết kế đường tương tác tương ứng. Không nên suy rằng mọi chức năng tự động có phương án thay thế chỉ vì ràng buộc này là tùy chọn.
+If non-script clients must be supported, design corresponding interaction paths. Do not assume every feature automatically has a fallback merely because this constraint is optional.
 
-### 8.3. Tải mã không thay hợp đồng API
+### 8.3. Downloading Code Does Not Replace the API Contract
 
-Website có thể cập nhật script tính thử, nhưng ứng dụng di động cũ hoặc hệ thống đối tác vẫn gọi API bằng mã đã cài sẵn. Hợp đồng URI, phương thức HTTP, mã trạng thái và dữ liệu vẫn cần được quản lý tương thích.
+A website may update its preview script, while older mobile apps or partner systems still call the API with pre-compiled code. URI contracts, HTTP methods, status codes, and payloads still require compatibility management.
 
-Không nên chuyển một quy tắc nghiệp vụ bắt buộc hoàn toàn sang script rồi kỳ vọng mọi client sẽ tự nhận được quy tắc đó. Server cần giữ khả năng thực thi quy tắc cho mọi bên gọi.
+Do not move a mandatory business rule solely into a script and expect every caller to pick it up. The server must enforce rules across all callers.
 
-## 9. Cache, phiên bản và nguồn phát hành mã
+## 9. Caching, Versioning, and Code Origin
 
-### 9.1. Mã cũng là một tài nguyên có biểu diễn
+### 9.1. Code Is Also a Resource with Representations
 
-Tài nguyên script có thể được lấy bằng HTTP và có các metadata như `Content-Type`, `Cache-Control` hoặc validator khi được thiết kế phù hợp. Nó có thể được cung cấp qua một tầng phân phối nội dung, không nhất thiết từ cùng tiến trình với API nghiệp vụ.
+A script resource can be fetched over HTTP and carry metadata such as `Content-Type`, `Cache-Control`, or validators when properly designed. It can be served through a CDN rather than from the same process as the business API.
 
-Điều này cho thấy code-on-demand có thể phối hợp với cache và layered system. Tuy nhiên, việc tải script không tự chứng minh toàn bộ thiết kế đã đáp ứng các ràng buộc REST.
+This shows code-on-demand works alongside caching and layered systems. Still, serving scripts does not prove the overall design meets all REST constraints.
 
-### 9.2. Cache tạo yêu cầu về phối hợp phiên bản
+### 9.2. Caching Creates Versioning Coordination Needs
 
-Giả sử client còn giữ script cũ trong cache, nhưng server đã phát hành HTML mới với tên phần tử khác. Đoạn mã cũ có thể không tìm được phần tử hoặc diễn giải sai dữ liệu.
+Suppose a client holds an older script in cache while the server deploys new HTML with changed element names. The cached script may fail to locate elements or misread data.
 
-Một cách quản lý là phát hành URI tài nguyên mới khi nội dung thay đổi, chẳng hạn:
+One management approach is publishing a new resource URI when content changes, such as:
 
 ```text
-HTML phiên bản A -> /assets/order-preview.v1.js
-HTML phiên bản B -> /assets/order-preview.v2.js
+HTML version A -> /assets/order-preview.v1.js
+HTML version B -> /assets/order-preview.v2.js
 ```
 
-Tên phiên bản trong ví dụ là một quy ước triển khai, không phải cú pháp bắt buộc của REST. Có thể dùng chiến lược khác, miễn thời gian cache và khả năng tương thích được tính cùng nhau.
+Versioned filenames here are an implementation convention, not mandatory REST syntax. Other strategies work as long as cache lifetimes and compatibility are reasoned together.
 
-Nếu chọn chính sách giữ nội dung cố định theo URI phiên bản, cần thực hiện đúng cam kết đó. Đổi âm thầm nội dung dưới một URI còn được cache lâu có thể khiến các client chạy những hành vi khác nhau ngoài dự kiến.
+If adopting immutable content per versioned URI, honor that commitment strictly. Silently swapping contents under a long-cached URI can leave different clients running inconsistent behavior.
 
-### 9.3. Phát hành mã là quyết định về phạm vi tin cậy
+### 9.3. Publishing Code Is a Trust-Boundary Decision
 
-Mã tải về có thể tác động đến dữ liệu và khả năng mà runtime cho phép. Vì vậy, nguồn cung cấp mã và quá trình phát hành thuộc thiết kế của ứng dụng, không chỉ là một đường dẫn file tiện lợi.
+Downloaded code can interact with whatever data and capabilities the runtime exposes. Therefore, code origin and release pipelines belong to application security design, not merely convenient static file paths.
 
-Với ứng dụng trình duyệt, các cơ chế kiểm soát nguồn script và tính toàn vẹn có thể hỗ trợ thiết kế khi được áp dụng phù hợp. Chúng không làm cho mọi mã tải được trở nên đáng tin một cách tự động.
+For browser applications, script-source controls and integrity mechanisms can support the design when applied properly. They do not automatically make arbitrary downloaded code trustworthy.
 
-Không nên biến một trường văn bản do người dùng hoặc API khác cung cấp thành mã thực thi chỉ để đạt nhãn code-on-demand. Khả năng mở rộng của client cần có phạm vi và nguồn phát hành được xác định rõ.
+Never turn a user-supplied or third-party text field into executable code just to claim code-on-demand. Client extensibility needs an explicitly bounded scope and trusted origin.
 
-## 10. Áp dụng trong Java/Spring và client tích hợp
+## 10. Applying in Java/Spring and Integration Clients
 
-### 10.1. Backend Java không bắt buộc cung cấp mã thực thi
+### 10.1. Java Backends Are Not Required to Serve Executable Code
 
-Một ứng dụng Java/Spring có thể cung cấp tài nguyên dữ liệu qua REST API, còn client Java dùng logic đã phát hành để đọc và xử lý dữ liệu đó.
+A Java/Spring application can expose data resources via a REST API, while Java clients use pre-deployed logic to read and process that data.
 
-Ví dụ DTO cho đơn hàng:
+Example order DTO:
 
 ```java
 import java.math.BigDecimal;
@@ -393,78 +393,78 @@ record OrderResponse(
 ) {}
 ```
 
-Client nhận JSON và ánh xạ sang một kiểu dữ liệu phù hợp. Việc đọc dữ liệu này không có nghĩa client đang tải một lớp Java mới từ server để thực thi.
+The client receives JSON and maps it to an appropriate type. Reading this data does not mean the client downloads a new Java class from the server to run.
 
-Các `record` trong ví dụ chỉ mô tả dữ liệu; chúng không tự cung cấp xác thực, chuyển đổi HTTP hoặc kiểm tra nghiệp vụ.
+The `record` definitions only model data; they do not provide authentication, HTTP conversion, or business checks.
 
-### 10.2. Phân chia trách nhiệm trong một hệ thống có dùng script
+### 10.2. Dividing Responsibilities in a System Using Scripts
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| Tài nguyên HTML và script | Cung cấp cấu trúc trang cùng hành vi tương tác đã thiết kế |
-| Client trình duyệt | Tải, thực thi mã theo khả năng và chính sách của môi trường |
-| HTTP controller hoặc adapter | Nhận request nghiệp vụ, kiểm tra dạng đầu vào và ánh xạ response |
-| Service và logic nghiệp vụ | Kiểm tra quy tắc, quyền và dữ liệu có thẩm quyền |
-| Tầng lưu trữ | Đọc, ghi tài nguyên theo yêu cầu nhất quán của bài toán |
-| Client tích hợp Java | Gọi hợp đồng API bằng chương trình đã triển khai; không phải chạy script của website |
+| HTML & script resources | Supply page structure and designed interactive behavior |
+| Browser client | Download and execute code within environment capabilities and policies |
+| HTTP controller or adapter | Receive business requests, validate input shape, map responses |
+| Services & business logic | Enforce rules, permissions, and authoritative data |
+| Persistence layer | Read/write resources per consistency requirements |
+| Java integration client | Call API contract with deployed code; does not execute website scripts |
 
-Java/Spring có thể tham gia cung cấp tài nguyên tĩnh hoặc có thể chỉ cung cấp API. Sự lựa chọn nơi đặt tài nguyên script thuộc kiến trúc triển khai, không phải điều kiện bắt buộc của code-on-demand.
+Java/Spring may serve static assets too or serve only the API. Where script assets live is a deployment architecture choice, not a requirement of code-on-demand.
 
-### 10.3. Không tự mở rộng cơ chế thực thi cho client không cần nó
+### 10.3. Do Not Invent Execution Mechanisms for Clients That Do Not Need Them
 
-Một dịch vụ Java gọi API đặt hàng thường chỉ cần đọc dữ liệu, kiểm tra kết quả HTTP và thực hiện luồng tích hợp đã định nghĩa. Nó không cần tải mã từ response rồi thực thi để chứng minh API tuân thủ REST.
+A Java service calling the ordering API typically only needs to fetch data, check HTTP results, and run its defined integration flow. It does not need to download and execute code from responses to prove REST compliance.
 
-Nếu có yêu cầu sản phẩm thực sự về nạp chương trình hoặc plugin, cần thiết kế riêng hợp đồng, môi trường thực thi, quyền và vòng đời của khả năng đó. Việc REST cho phép code-on-demand không tự cung cấp thiết kế hoàn chỉnh cho một nền tảng plugin.
+If a real product requirement calls for loading programs or plugins, design that capability's contract, sandboxed runtime, permissions, and lifecycle explicitly. The fact that REST permits code-on-demand does not supply a complete plugin-platform design.
 
-## 11. Những cách hiểu sai thường gặp
+## 11. Common Misconceptions
 
-| Nhận định | Cách hiểu phù hợp |
+| Statement | Appropriate Understanding |
 |---|---|
-| Không có JavaScript thì API không RESTful | Code-on-demand là tùy chọn; cần đánh giá những ràng buộc khác |
-| Có JavaScript thì toàn bộ hệ thống đã RESTful | Tải mã chỉ phản ánh một cơ chế, không chứng minh mọi ràng buộc |
-| Mọi response JSON đều là code-on-demand | JSON thường là dữ liệu; phải xem client có thực thi nội dung như chương trình không |
-| Mã chạy tại server cũng là code-on-demand cho client | Cần có việc truyền mã và thực thi ở client trong tương tác đang xét |
-| Script do server viết thì kết quả phía client đáng tin tuyệt đối | Kết quả tại client vẫn cần kiểm tra theo hợp đồng và nghiệp vụ |
-| Tùy chọn nghĩa là script lỗi thì mọi chức năng vẫn chạy | Khả năng hoạt động khi thiếu script là yêu cầu sản phẩm cần được thiết kế |
-| Thay script là có thể bỏ quản lý phiên bản API | Các client khác vẫn phụ thuộc hợp đồng API hiện có |
+| "Without JavaScript, an API isn't RESTful" | Code-on-demand is optional; evaluate the other constraints |
+| "Having JavaScript makes the whole system RESTful" | Downloading code reflects one mechanism, not every constraint |
+| "Every JSON response is code-on-demand" | JSON is usually data; check whether clients execute its content as a program |
+| "Server-side code is also code-on-demand for clients" | Requires delivering code to and executing it on the client in that interaction |
+| "If the server wrote the script, client results are 100% trustworthy" | Client results still require server validation per contract and domain rules |
+| "Optional means everything must still work if scripts fail" | Graceful fallback without scripts is a product requirement to design explicitly |
+| "Updating scripts removes the need for API versioning" | Other clients still depend on the existing API contract |
 
-## 12. Bài tập vận dụng
+## 12. Practice Exercises
 
-### 12.1. Nhận diện cơ chế
+### 12.1. Identifying the Mechanism
 
-Hãy phân loại các tình huống sau:
+Classify the following scenarios:
 
-1. Một client Java nhận JSON đơn hàng rồi hiển thị bằng logic đã cài sẵn.
-2. Trình duyệt nhận HTML, tải một file JavaScript và chạy nó để thêm chức năng lọc danh sách.
-3. Server chạy chương trình tính phí rồi trả kết quả cuối cùng bằng JSON.
-4. Client nhận `showDiscount: true` và bật một thành phần đã được triển khai.
-5. Client nhận một nội dung mô tả chương trình và đưa nó vào môi trường thực thi để bổ sung hành vi.
+1. A Java client receives order JSON and displays it with pre-compiled logic.
+2. A browser receives HTML, downloads a JavaScript file, and runs it to add list filtering.
+3. A server runs a fee-calculation program and returns only the final JSON result.
+4. A client receives `showDiscount: true` and toggles an already-implemented component.
+5. A client receives a program description and feeds it into an execution runtime to add behavior.
 
-Gợi ý:
+Hints:
 
-| Tình huống | Giải thích |
+| Scenario | Explanation |
 |---|---|
-| 1 | Truyền dữ liệu, không có mã mới được tải để chạy |
-| 2 | Ví dụ code-on-demand trong trình duyệt |
-| 3 | Xử lý ở server, không phải truyền mã cho client |
-| 4 | Cấu hình chọn hành vi có sẵn trong giả thiết đã nêu |
-| 5 | Có cơ chế tải nội dung để thực thi như chương trình; cần xét môi trường và hợp đồng cụ thể |
+| 1 | Data transfer; no new code downloaded to run |
+| 2 | Browser example of code-on-demand |
+| 3 | Server-side processing, not delivering code to clients |
+| 4 | Configuration selecting built-in behavior under stated assumptions |
+| 5 | Mechanism delivering content for program execution; inspect concrete runtime and contract |
 
-### 12.2. Thiết kế tính năng xem trước giảm giá
+### 12.2. Designing a Discount Preview Feature
 
-Một website tải script để tính mức giảm giá dự kiến. Ứng dụng di động và đối tác tích hợp không sử dụng script này. Nhóm phát triển đề xuất bỏ kiểm tra giảm giá ở server vì “script đã được server cung cấp”.
+A website downloads a script to estimate discounts. Mobile apps and integration partners do not use this script. A developer proposes removing server-side discount validation because "the script was provided by the server."
 
-Hãy trả lời:
+Answer:
 
-1. Phần nào trong hệ thống thể hiện code-on-demand?
-2. Vì sao API không nên tin kết quả giảm giá từ client?
-3. Những client không chạy script phải gửi dữ liệu gì để thực hiện cùng nghiệp vụ?
-4. Server cần trả kết quả nào để mọi client biết giá đã được chấp nhận?
+1. Which part of the system demonstrates code-on-demand?
+2. Why must the API not trust discount results from clients?
+3. What data must non-script clients send to perform the same business operation?
+4. What results must the server return so all clients know the accepted price?
 
-Một phương án là cho client gửi sản phẩm, số lượng và mã giảm giá được đề nghị. Server kiểm tra quyền sử dụng mã, thời hạn, điều kiện áp dụng và dữ liệu đơn hàng; sau đó trả các thành phần tiền cùng tổng tiền chính thức theo hợp đồng. Script chỉ hỗ trợ xem trước và cần hiển thị rõ giới hạn của kết quả dự kiến.
+One solution is having clients send products, quantities, and proposed discount codes. The server checks code eligibility, expiration, applicability rules, and order data; then returns line breakdowns and official total per contract. The script only assists previewing and must clearly label preview limits.
 
-### 12.3. Quyết định có cần dùng hay không
+### 12.3. Deciding Whether to Use It
 
-Với một chức năng mới, hãy xác định client mục tiêu, khả năng thực thi sẵn có, lợi ích tương tác và chi phí phối hợp phiên bản. Nếu client đã có đủ khả năng và chỉ cần dữ liệu, API có thể tiếp tục trao đổi biểu diễn dữ liệu. Nếu mã tải về tạo ra giá trị cụ thể, hãy thiết kế nó cùng hợp đồng và trách nhiệm của các bên.
+For a new feature, identify target clients, available runtimes, interactive benefits, and version-coordination costs. If clients already have sufficient logic and only need data, the API can keep exchanging data representations. When downloaded code provides clear value, design it alongside contracts and each side's responsibilities.
 
-Code-on-demand cho phép mở rộng hành vi tại client. Tính tùy chọn của nó giúp REST phục vụ cả hệ thống dùng mã tải về lẫn hệ thống chỉ cần những client có logic cố định, trong khi các quyết định nghiệp vụ có thẩm quyền vẫn được thực thi tại server theo thiết kế của API.
+Code-on-demand enables extending client-side behavior. Its optionality allows REST to serve both systems using downloaded code and systems relying strictly on fixed-logic clients, while authoritative business decisions remain enforced on the server per API design.

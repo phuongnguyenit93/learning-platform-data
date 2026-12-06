@@ -1,55 +1,55 @@
-# Giới hạn số bản ghi, kích thước trang và thời gian thực thi
+# Result Limits, Page Size, and Execution Timeouts
 
-Một câu truy vấn trả đúng dữ liệu khi thử với vài trăm bản ghi vẫn có thể làm API Java hết bộ nhớ, giữ connection quá lâu hoặc gây quá tải khi dữ liệu tăng lên hàng triệu bản ghi. Chẳng hạn, yêu cầu “lấy danh sách 50 đơn hàng gần nhất” có ít nhất ba giới hạn khác nhau: **tối đa 50 đơn hàng trả về**, **mỗi lần trao đổi với database lấy bao nhiêu bản ghi** và **một thao tác được phép chạy bao lâu**. Nếu chỉ cấu hình một trong ba, ứng dụng vẫn có thể xử lý lượng dữ liệu quá lớn hoặc chờ quá lâu.
+A query returning accurate data in tests with a few hundred records can still exhaust Java API memory, hold connections too long, or overload databases once datasets reach millions of records. For instance, “fetch the 50 most recent orders” involves at least three distinct bounds: **at most 50 orders returned**, **how many records are fetched per database exchange**, and **how long an operation is allowed to run**. Configuring only one of the three still leaves the application exposed to excessive data volumes or long waits.
 
-Bài học thuộc chương **Truy vấn và chỉ mục** của module **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS**. Nội dung hướng tới ứng dụng Java làm việc với MongoDB (document), Redis (key-value), Apache Cassandra (wide-column) và Neo4j (graph), đồng thời liên hệ đến chỉ mục, phân vùng, consistency, transaction, mở rộng và lỗi.
+This lesson belongs to the **Queries and Indexes** chapter of the **DATA_PERSISTENCE_NON_RELATIONAL_ACCESS** module. It targets Java applications working with MongoDB (document), Redis (key-value), Apache Cassandra (wide-column), and Neo4j (graph), connecting to indexes, partitioning, consistency, transactions, scaling, and error handling.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt **giới hạn tổng số kết quả**, **kích thước trang/batch** và **timeout/deadline**.
-- Áp dụng chính xác các khái niệm này vào MongoDB Java Driver, Lettuce/Spring Data Redis, Cassandra Java Driver và Neo4j Java Driver.
-- Chọn **phân trang theo khóa (keyset/cursor)** khi offset lớn gây tốn tài nguyên hoặc dữ liệu thường xuyên thay đổi.
-- Đọc query plan và đo chi phí thực thi, thay vì suy từ số bản ghi trả về rằng truy vấn đã hiệu quả.
-- Xây dựng giới hạn an toàn cho API, đóng tài nguyên đúng vòng đời và xử lý timeout không gây retry mù.
+- Distinguish **total result limits**, **page/fetch/batch sizes**, and **timeouts/deadlines**.
+- Apply these concepts accurately in MongoDB Java Driver, Lettuce/Spring Data Redis, Cassandra Java Driver, and Neo4j Java Driver.
+- Choose **keyset/cursor pagination** when deep offsets waste resources or data mutates frequently.
+- Inspect query plans and measure execution cost instead of inferring query efficiency from returned row counts.
+- Build safe API bounds, close resources properly, and handle timeouts without blind retries.
 
-## 1. Ba loại giới hạn giải quyết ba vấn đề
+## 1. Three Bounds Solve Three Different Problems
 
-| Giới hạn | Câu hỏi nó trả lời | Ví dụ | Điều nó **không** bảo đảm |
+| Bound | Question It Answers | Example | What It Does **Not** Guarantee |
 | --- | --- | --- | --- |
-| **Result limit** | Tổng số phần tử của một kết quả/query tối đa là bao nhiêu? | Lấy 50 customer, LIMIT 50 | Database chỉ phải đọc/duyệt 50 bản ghi |
-| **Page size / fetch size / batch size** | Trong một lần lấy dữ liệu hoặc một lần truyền kết quả, khoảng bao nhiêu phần tử được xử lý? | Nhận 25 bản ghi mỗi lần fetch | Tổng số bản ghi cuối cùng chỉ là 25 |
-| **Timeout / deadline** | Được phép chờ hoặc thực thi tối đa trong khoảng thời gian nào? | Query timeout 2 giây, request deadline 4 giây | Server chắc chắn đã dừng mọi công việc ngay khi client timeout |
+| **Result limit** | What is the maximum total items for one result/query? | Fetch 50 customers, LIMIT 50 | That the database only reads/scans 50 records |
+| **Page size / fetch size / batch size** | Roughly how many items are processed in one network fetch or batch? | Receive 25 records per fetch | That total final records equal 25 |
+| **Timeout / deadline** | How long may an operation wait or execute? | 2s query timeout, 4s request deadline | That the server stopped all work the instant the client timed out |
 
-**Result limit** nói về *số phần tử có thể nhìn thấy*. **Batch/page size** nói về *cách chuyển hoặc chia tập kết quả*. **Timeout** nói về *ngân sách thời gian*. Chúng cần được thiết kế cùng nhau nhưng không thay thế nhau.
+**Result limit** governs *visible item count*. **Batch/page size** governs *chunking or transport of results*. **Timeout** governs *time budgets*. They must be designed together and do not substitute for one another.
 
-Ví dụ, một truy vấn trả tối đa **50** bản ghi với **batchSize = 10** có thể cần nhiều lần nhận dữ liệu. Một truy vấn khác không có result limit nhưng **batchSize = 10** vẫn có thể đọc tới hàng triệu bản ghi nếu code duyệt hết cursor. Và ngay cả truy vấn **LIMIT 1** vẫn có thể chậm nếu phải scan dữ liệu lớn hoặc thực hiện phép sắp xếp tốn kém.
+For example, a query returning at most **50** records with **batchSize = 10** can require multiple fetches. Another query with no result limit yet **batchSize = 10** can still read millions of records if code drains the cursor. Even a **LIMIT 1** query can be slow if it must scan huge datasets or perform an expensive sort.
 
 ~~~mermaid
 flowchart TD
-    A["API nhận filter, cursor, pageSize"] --> B["Kiểm tra quyền, đặt max page size và deadline"]
-    B --> C["Tạo truy vấn với filter + thứ tự ổn định"]
-    C --> D["Engine dùng index/partition/traversal"]
-    D --> E["Áp result limit"]
-    E --> F["Driver nhận kết quả theo batch/page"]
-    F --> G["Ứng dụng đóng cursor/session và tạo nextCursor"]
-    G --> H["Trả trang kết quả có giới hạn"]
-    T["Timeout/deadline"] -.->|"Ràng buộc thời gian nhiều tầng"| C
-    T -.->|"Ràng buộc thời gian nhiều tầng"| F
+    A["API receives filter, cursor, pageSize"] --> B["Check permissions, enforce max page size and deadline"]
+    B --> C["Build query with filter + stable order"]
+    C --> D["Engine uses index/partition/traversal"]
+    D --> E["Apply result limit"]
+    E --> F["Driver receives results in batches/pages"]
+    F --> G["App closes cursor/session and builds nextCursor"]
+    G --> H["Return bounded page of results"]
+    T["Timeout/deadline"] -.->|"Multi-layer time constraint"| C
+    T -.->|"Multi-layer time constraint"| F
 ~~~
 
-Sơ đồ có tính logic: thứ tự xử lý nội bộ của engine tùy query plan. **LIMIT không nhất thiết được thực hiện trước mọi bước lọc, sort hoặc traversal**.
+This diagram is logical: internal engine execution order depends on the query plan. **LIMIT is not guaranteed to run before filtering, sorting, or traversal.**
 
-## 2. Thiết kế ngân sách ở ranh giới API Java
+## 2. Designing Budgets at the Java API Boundary
 
-Giả sử endpoint liệt kê đơn hàng cho người dùng với yêu cầu:
+Suppose an order-listing endpoint specifies:
 
-- Mặc định **50** phần tử/trang, tối đa **200**; không chấp nhận số âm hay 0.
-- Mỗi trang trả dữ liệu thuộc đúng tenant và có thứ tự xác định.
-- Database có ngân sách thời gian nhỏ hơn deadline của toàn HTTP request.
-- Không đọc toàn bộ dữ liệu để tính tổng số trang nếu người dùng chỉ cần tiếp tục đến trang sau.
-- Khi query vượt thời gian, trả trạng thái lỗi/thử lại có kiểm soát; không tự động tăng limit hay retry vô hạn.
+- Default **50** items/page, maximum **200**; reject zero or negative values.
+- Each page returns data strictly for the authorized tenant in deterministic order.
+- Database time budget is smaller than the overall HTTP request deadline.
+- Avoid scanning all data to compute total pages when users only advance sequentially.
+- When a query exceeds time bounds, return a controlled error/retry state; never silently raise limits or retry forever.
 
-Một hàm Java để kiểm soát kích thước trang ngay khi nhận request:
+A Java helper enforcing page bounds at request entry:
 
 ~~~java
 public final class PagePolicy {
@@ -64,59 +64,59 @@ public final class PagePolicy {
         }
         if (requested < 1 || requested > MAX_SIZE) {
             throw new IllegalArgumentException(
-                "pageSize phải nằm trong khoảng 1..200");
+                "pageSize must be between 1 and 200");
         }
         return requested;
     }
 }
 ~~~
 
-Đặt giới hạn này tại **controller hoặc application service** và kiểm tra lại các tác vụ nội bộ nếu chúng có thể vượt qua controller. Các giá trị ví dụ không phải khuyến nghị bắt buộc cho mọi workload: bản ghi 1 KB và document 5 MB cần giới hạn khác nhau. Ngoài số lượng, nên tính **ngân sách byte kết quả**, giới hạn độ phức tạp filter và số truy vấn đồng thời.
+Enforce this limit at the **controller or application service** and validate internal jobs too if they bypass controllers. Illustrative constants are not universal recommendations: 1 KB records and 5 MB documents need different caps. Alongside item counts, consider **response byte budgets**, filter complexity caps, and concurrent query limits.
 
-### Lấy thêm một phần tử để xác định còn trang sau
+### Fetching One Extra Item to Detect Next Pages
 
-Với API dùng result limit và thứ tự ổn định, kỹ thuật phổ biến là truy vấn **pageSize + 1** phần tử:
+For APIs with result limits and stable ordering, a common technique is querying **pageSize + 1** items:
 
-1. Người dùng yêu cầu 50 phần tử; server giới hạn con số đó theo chính sách.
-2. Query lấy tối đa 51 phần tử.
-3. Nếu nhận được 51, trả 50 phần tử đầu và tạo **nextCursor** từ phần tử cuối thực sự trả về.
-4. Nếu nhận không quá 50, thường không có phần tử tiếp theo *theo tập kết quả tại thời điểm truy vấn*. Các ghi mới có thể làm kết quả thay đổi sau đó.
+1. User requests 50 items; server caps per policy.
+2. Query fetches up to 51 items.
+3. If 51 arrive, return the first 50 and generate **nextCursor** from the last actually returned item.
+4. If at most 50 arrive, no next item exists *in the dataset observed at query time*. Subsequent writes may change that later.
 
-Không nhầm **batchSize = 51** với **limit = 51**. Batch chỉ quyết định kích thước mỗi lần lấy; để giới hạn tổng, cần điều kiện ở query/logic và một giới hạn an toàn tại API.
+Do not confuse **batchSize = 51** with **limit = 51**. Batch size only hints per-round fetch sizing; bounding total items requires query/logic limits plus API caps.
 
-## 3. Phân trang phải có thứ tự ổn định
+## 3. Pagination Must Have Stable Ordering
 
-Khi phân trang, một câu lệnh chỉ có LIMIT nhưng **không có ORDER BY/sort tường minh** thường không tạo hợp đồng thứ tự ổn định. Ngay cả khi query đã được sắp theo **createdAt**, nhiều bản ghi có thể có cùng timestamp và làm trang sau thiếu hoặc trùng phần tử. Hãy thêm một khóa phụ duy nhất.
+When paginating, a query with LIMIT yet **no explicit ORDER BY/sort** lacks a stable ordering contract. Even when sorted by **createdAt**, multiple records can share timestamps and cause skipped or duplicated items on subsequent pages. Always add a unique tie-breaker key.
 
-Ví dụ thứ tự tăng theo cặp **(createdAt, id)**:
+Example ascending order on **(createdAt, id)**:
 
 ~~~text
-Trang 1: (10:00, A), (10:00, B), (10:01, C)
-Trang 2: (10:02, D), (10:02, E), (10:05, F)
-Cursor sau trang 1: (10:01, C)
-Điều kiện trang sau:
+Page 1: (10:00, A), (10:00, B), (10:01, C)
+Page 2: (10:02, D), (10:02, E), (10:05, F)
+Cursor after Page 1: (10:01, C)
+Next page predicate:
   createdAt > 10:01
   OR (createdAt = 10:01 AND id > C)
 ~~~
 
-Thao tác so sánh phải dùng **đúng kiểu và cùng quy tắc sắp xếp** của datastore. Nếu sắp giảm dần, đảo hướng so sánh. Nếu cột/field có thể null hoặc đổi giá trị trong lúc phân trang, phải quy định vị trí null và semantics của việc thay đổi giữa các trang.
+Comparisons must use **the exact types and sort rules** of the datastore. Flip comparison signs for descending order. If fields can be null or mutate mid-pagination, explicitly specify null ordering and mutation semantics.
 
-### Offset và keyset khác nhau như thế nào?
+### How Do Offset and Keyset Differ?
 
-| Cách | Ví dụ | Ưu điểm | Hạn chế |
+| Approach | Example | Pros | Cons |
 | --- | --- | --- | --- |
-| **Offset pagination** | SKIP/OFFSET 10.000, LIMIT 50 | Dễ diễn đạt “trang 201” | Có thể phải bỏ qua lượng dữ liệu lớn, trang bị trôi nếu thêm/xóa bản ghi |
-| **Keyset pagination** | Sau khóa (createdAt, id), lấy 50 | Thường tận dụng index tốt hơn khi truy cập tuần tự sâu | Cần sort key ổn định, cursor và xử lý dữ liệu thay đổi |
-| **Database paging state** | Cassandra trả trạng thái tiếp tục của truy vấn | Không cần tự giả lập OFFSET | Trạng thái thường opaque, phụ thuộc truy vấn/driver và không là snapshot dữ liệu |
-| **Streaming/scan cursor** | Redis SCAN hoặc cursor MongoDB | Có thể duyệt tuần tự với bộ nhớ giới hạn | Không đồng nghĩa có tập kết quả cố định hoặc tổng số đã giới hạn |
+| **Offset pagination** | SKIP/OFFSET 10,000, LIMIT 50 | Easy to express “page 201” | Can skip past huge datasets; pages shift on inserts/deletes |
+| **Keyset pagination** | After key (createdAt, id), take 50 | Often leverages indexes cleanly for deep sequential reads | Requires stable sort keys, cursors, and mutation handling |
+| **Database paging state** | Cassandra returns query continuation state | No manual OFFSET emulation needed | State is usually opaque, query/driver-bound, and not a snapshot |
+| **Streaming/scan cursor** | Redis SCAN or MongoDB cursor | Iterates sequentially with bounded memory | Does not imply fixed result set or bounded total count |
 
-**Keyset không tự tạo snapshot nhất quán.** Khi dữ liệu đổi giữa các lần gọi, có thể xuất hiện hoặc biến mất phần tử. Nếu ứng dụng cần “xuất báo cáo chính xác tại một thời điểm”, phải thiết kế snapshot, mốc thời gian hoặc transaction/consistency theo khả năng của engine; phân trang một mình không bảo đảm điều đó.
+**Keyset does not create a consistent snapshot.** Mutations between calls can cause items to appear or vanish. If an app needs a “consistent point-in-time export”, design snapshots, timestamp cutoffs, or transactions/consistency per engine capabilities; pagination alone cannot ensure that.
 
-Token tiếp tục nên là một giá trị **opaque**, có hạn dùng và được bảo vệ chống sửa đổi (chẳng hạn ký HMAC). Nó cần gắn với filter, sort, tenant và phiên bản định dạng. Không nhận một cursor do người dùng sửa thành điều kiện truy vấn tùy ý, và không dùng cursor của tenant này để đọc dữ liệu tenant khác.
+Continuation tokens should be **opaque**, time-limited, and tamper-protected (e.g., HMAC signed). Bind them to filters, sort order, tenant, and format version. Never let user-edited cursors inject arbitrary query predicates or let one tenant's cursor read another tenant's data.
 
-## 4. MongoDB: limit, batchSize và maxTime là ba thiết lập riêng
+## 4. MongoDB: `limit`, `batchSize`, and `maxTime` Are Three Distinct Settings
 
-MongoDB Java Driver có các tùy chọn trên **FindIterable**: **limit()**, **batchSize()** và **maxTime()**. Ví dụ collection **orders** có **tenantId**, **createdAt** và **_id** là BSON String; ứng dụng muốn lấy 50 đơn hàng đầu tiên của tenant theo thứ tự ổn định:
+MongoDB Java Driver exposes **limit()**, **batchSize()**, and **maxTime()** on **FindIterable**. Suppose collection **orders** has **tenantId**, **createdAt**, and String **_id**, and the app wants the first 50 orders for a tenant in stable order:
 
 ~~~java
 import com.mongodb.client.MongoCollection;
@@ -130,14 +130,14 @@ import java.util.concurrent.TimeUnit;
 import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Sorts.ascending;
 
-// orders là MongoCollection<Document> dùng chung trong adapter.
+// orders is a shared MongoCollection<Document> in the adapter.
 List<Document> page = new ArrayList<>();
 
 try (MongoCursor<Document> cursor = orders
         .find(eq("tenantId", "tenant-01"))
         .sort(ascending("createdAt", "_id"))
-        .limit(51)                // pageSize 50 + 1 để kiểm tra hasNext.
-        .batchSize(20)            // Đề nghị driver nhận 20 document/batch.
+        .limit(51)                // pageSize 50 + 1 to check hasNext.
+        .batchSize(20)            // Suggest driver receives 20 documents/batch.
         .maxTime(2, TimeUnit.SECONDS)
         .iterator()) {
 
@@ -150,16 +150,16 @@ boolean hasNext = page.size() > 50;
 if (hasNext) {
     page.remove(page.size() - 1);
 }
-// Tạo nextCursor từ (createdAt, _id) của phần tử cuối được trả.
+// Build nextCursor from (createdAt, _id) of the last returned item.
 ~~~
 
-Ở đây **limit(51)** giới hạn số document của truy vấn, còn **batchSize(20)** chỉ là kích thước batch được đề nghị; số phần tử thực tế mỗi batch có thể thấp hơn do byte limit hoặc hành vi server. **maxTime(...)** giới hạn thời gian thực thi được gửi tới server theo cơ chế MongoDB, không đồng nhất với deadline end-to-end của request HTTP, việc chờ pool, DNS hay mọi bước xử lý tại Java.
+Here **limit(51)** caps total query documents, while **batchSize(20)** only suggests batch size; actual batch counts may be smaller due to byte limits or server behavior. **maxTime(...)** asks the MongoDB server to cap execution time per MongoDB semantics—it is not identical to end-to-end HTTP request deadlines, pool wait, DNS, or Java processing.
 
-**MongoCursor** cần được đóng khi không đọc hết, kể cả khi exception xảy ra. Client dùng chung vẫn tồn tại sau khi cursor đóng; không khởi tạo MongoClient cho từng trang.
+**MongoCursor** must always be closed when not exhausted, even on exceptions. Shared clients outlive closed cursors; never instantiate a `MongoClient` per page.
 
-### 4.1. Keyset query thay cho skip sâu
+### 4.1. Keyset Queries Instead of Deep `skip`
 
-Giả sử trang trước kết thúc tại **lastCreatedAt** (kiểu Date BSON phù hợp với field) và **lastId** (chuỗi ID). Điều kiện để đi tiếp theo thứ tự tăng:
+Suppose the prior page ended at **lastCreatedAt** (BSON Date matching the field) and String **lastId**. Ascending continuation condition:
 
 ~~~java
 import java.util.Date;
@@ -170,7 +170,7 @@ import static com.mongodb.client.model.Filters.eq;
 import static com.mongodb.client.model.Filters.gt;
 import static com.mongodb.client.model.Filters.or;
 
-// Giá trị minh họa; ứng dụng thật lấy từ cursor đã xác minh.
+// Illustrative values; real apps extract from verified cursors.
 Date lastCreatedAt = Date.from(
     java.time.Instant.parse("2026-11-28T10:01:00Z"));
 String lastId = "order-42";
@@ -192,7 +192,7 @@ var query = orders.find(filter)
     .maxTime(2, TimeUnit.SECONDS);
 ~~~
 
-Hai giá trị chỉ minh họa đầu vào từ cursor; trong mã chạy thực tế cần parse, kiểm tra tenant, sort/filter và cấu trúc token trước khi truy vấn. Một chỉ mục ghép thường đáng cân nhắc cho đường đọc này:
+These literals illustrate cursor inputs; real code must parse and validate tenant, sort/filter bindings, and token integrity first. A compound index worth evaluating for this path:
 
 ~~~javascript
 db.orders.createIndex({
@@ -202,35 +202,35 @@ db.orders.createIndex({
 });
 ~~~
 
-Đây là chỉ mục tham khảo; hãy dùng **explain()** và số liệu tải thật để xác minh nó hỗ trợ filter + sort theo cách mong đợi. Với sort khác, collation khác hoặc truy vấn đa điều kiện, chỉ mục có thể cần thiết kế lại.
+This index is a reference starting point; verify with **explain()** and real-load metrics that it serves filter + sort as intended. Different sorts, collations, or multi-condition queries may require redesigning the index.
 
-### 4.2. Những điều LIMIT không giải quyết
+### 4.2. What LIMIT Does Not Solve
 
-- **skip(100000).limit(50)** có thể phải đi qua nhiều entry trước khi lấy 50 bản ghi; với trang sâu, thử keyset nếu yêu cầu cho phép.
-- **sort** không có index phù hợp có thể đòi hỏi nhiều công việc trước khi đưa ra phần tử đầu tiên.
-- **Aggregation** có các stage ảnh hưởng chi phí trước khi áp limit; vị trí của **$match**, **$sort**, **$limit** và cấu trúc pipeline phải được kiểm tra bằng explain.
-- **countDocuments()** là truy vấn đếm riêng, có chi phí riêng; không cần đếm toàn bộ chỉ để biết có trang kế tiếp.
-- Truy vấn trả 50 document có kích thước hàng MB vẫn tốn mạng và heap. Dùng projection để chỉ lấy trường cần thiết, đồng thời giới hạn tổng số byte ở tầng ứng dụng khi cần.
+- **skip(100000).limit(50)** still walks past many entries before returning 50 records; for deep pages, use keyset if requirements allow.
+- **sort** without a matching index can do heavy work before emitting the first item.
+- **Aggregation** stages before `$limit` drive cost; verify **`$match`**, **`$sort`**, **`$limit`** placement and pipeline plans via `explain`.
+- **countDocuments()** is a separate count query with its own cost; skip full counts when only detecting whether a next page exists.
+- Returning 50 multi-MB documents still strains network and heap. Use projections to fetch only needed fields, and bound total bytes at the application layer.
 
-Khi server báo quá thời gian hoặc driver timeout, đừng mặc định mọi node đã ngừng thực hiện công việc ngay tại thời điểm Java nhận exception. Đặt client timeout/deadline phù hợp và đo độ trễ thực tế.
+When the server times out or driver throws a timeout exception, do not assume every node stopped executing right when Java caught the exception. Set appropriate client timeouts/deadlines and measure actual latency.
 
-## 5. Redis: giới hạn phạm vi lệnh và hiểu SCAN COUNT
+## 5. Redis: Bounding Command Ranges and Understanding `SCAN COUNT`
 
-Redis không có một câu SELECT tổng quát giống MongoDB/CQL. Với key biết trước, ứng dụng đọc bằng **GET/HGET**, còn các cấu trúc có thứ tự cho phép lấy một đoạn theo chỉ số hoặc score. Ví dụ **ZRANGE** dùng khoảng chỉ số với **điểm cuối bao gồm**:
+Redis has no universal `SELECT` like MongoDB/CQL. Known keys use **GET/HGET**, while ordered structures read slices by index or score. For example, **ZRANGE** uses **inclusive index endpoints**:
 
 ~~~text
 ZRANGE leaderboard:week 0 49
 ~~~
 
-Lệnh trên lấy tối đa 50 phần tử đầu của sorted set tại thời điểm thực thi (nếu tồn tại đủ). Tương tự, **LRANGE listKey 0 49** lấy tối đa 50 phần tử của list. Không truyền một khoảng cực lớn hoặc đọc cả cấu trúc chỉ vì command hỗ trợ.
+This returns up to the first 50 elements of the sorted set at execution time (if enough exist). Similarly, **LRANGE listKey 0 49** reads up to 50 list items. Never request massive ranges or dump whole structures merely because commands allow it.
 
-Ví dụ Java với Spring Data Redis:
+Java example with Spring Data Redis:
 
 ~~~java
 import java.util.Set;
 import org.springframework.data.redis.core.StringRedisTemplate;
 
-// redis là StringRedisTemplate do Spring quản lý.
+// redis is a Spring-managed StringRedisTemplate.
 Set<String> leaders =
     redis.opsForZSet().range("leaderboard:week", 0, 49);
 
@@ -239,21 +239,21 @@ if (leaders != null) {
 }
 ~~~
 
-Đoạn này trả một tập phần tử theo phạm vi sorted set, nhưng không giải quyết chuyện phân trang trên tập dữ liệu **liên tục thay đổi thứ hạng**. Nếu điểm số thay đổi giữa các lần lấy trang, offset/range theo chỉ số có thể bỏ sót hoặc lặp phần tử; cần xác định consistency và thiết kế cursor theo score/member nếu nghiệp vụ đòi hỏi.
+This returns a slice of the sorted set, yet does not solve pagination over **continuously mutating ranks**. If scores shift between page calls, rank-based ranges skip or duplicate items; define consistency and design score/member cursors if required.
 
-### 5.1. SCAN COUNT là gợi ý, không phải giới hạn cứng
+### 5.1. `SCAN COUNT` Is a Hint, Not a Hard Cap
 
-Để duyệt key theo pattern, Redis có **SCAN**. Ví dụ:
+To iterate keys matching a pattern, Redis provides **SCAN**. Example:
 
 ~~~text
 SCAN 0 MATCH customer:* COUNT 100
 ~~~
 
-**COUNT 100** là *work hint*, không phải “mỗi trang chắc chắn có đúng hoặc tối đa 100 key”. Một lần SCAN có thể trả **0 key** nhưng cursor chưa kết thúc, hoặc trả số lượng khác gợi ý. Redis có thể trả bản ghi trùng khi keyspace thay đổi; việc duyệt hoàn chỉnh có những bảo đảm và hạn chế riêng, không tương đương snapshot bất biến.
+**COUNT 100** is a *work hint*, not “each page returns exactly or at most 100 keys”. A single `SCAN` step can return **0 keys** with a non-zero cursor, or return more/fewer than hinted. Redis can emit duplicates while the keyspace mutates; full scans carry specific guarantees and caveats rather than forming an immutable snapshot.
 
-Ứng dụng cần lặp theo cursor trả về cho tới **cursor = 0** (sau khi đã bắt đầu), hoặc dừng vì giới hạn công việc do ứng dụng đặt. Không suy từ “batch rỗng” rằng đã duyệt xong.
+Applications loop on the returned cursor until **cursor = 0** (after starting) or an application-defined work cap triggers. Never infer completion from an “empty batch”.
 
-Spring Data Redis có API cursor scan tương ứng. Ví dụ minh họa khi dùng **StringRedisTemplate**:
+Spring Data Redis exposes matching cursor scan APIs. Illustrative example using **StringRedisTemplate**:
 
 ~~~java
 import org.springframework.data.redis.core.Cursor;
@@ -272,22 +272,22 @@ try (Cursor<String> cursor = redis.scan(options)) {
         processed++;
     }
 }
-// processKey là hàm nghiệp vụ; cursor phải được đóng sau dùng.
+// processKey is domain logic; cursor must be closed after use.
 ~~~
 
-Ví dụ chỉ giới hạn **số key được xử lý bởi code này**, không giới hạn tổng công việc Redis đã thực hiện trong mọi trường hợp. Khi dùng Redis Cluster, cần kiểm tra cách client triển khai SCAN trên các primary node; không mặc định một lệnh scan trên một node là đã duyệt toàn cluster.
+This limits **keys processed by this loop**, not total work Redis performs in all cases. In Redis Cluster, verify how your client scans primary nodes; scanning one node does not scan the entire cluster.
 
-**Tránh dùng KEYS pattern trên keyspace lớn trong luồng request** vì nó có thể buộc server duyệt toàn bộ không gian khóa và gây ảnh hưởng các client khác. SCAN phù hợp hơn cho công việc duyệt từng phần, nhưng nếu một API thường xuyên phải liệt kê “khách hàng theo thời gian”, có thể cần duy trì **sorted set/index ứng dụng** riêng thay vì quét tên key.
+**Avoid running `KEYS pattern` on large keyspaces during request paths**, as it can scan the entire keyspace and stall other clients. `SCAN` fits incremental sweeps better, though an API routinely listing “customers by time” should maintain a dedicated **application sorted set/index** instead of scanning key names.
 
-### 5.2. Timeout Redis thuộc phía client và vận hành
+### 5.2. Redis Timeouts Are Client-Side and Operational
 
-Một client Redis như Lettuce/Jedis có các thiết lập timeout kết nối/command, nhưng Redis không có một cơ chế chuẩn cho **mọi lệnh** tương đương MongoDB **maxTimeMS**. Timeout của Java có thể chỉ nói client không nhận được phản hồi trước hạn; server có thể vẫn đang thực hiện hoặc đã hoàn thành lệnh.
+Redis clients like Lettuce/Jedis configure connection/command timeouts, yet Redis has no universal per-command server mechanism equivalent to MongoDB's **maxTimeMS**. A Java timeout only means the client gave up waiting; the server may still be running or may have already completed the command.
 
-Với lệnh chậm, phải giảm kích thước dữ liệu mỗi lệnh, tránh truy vấn blocking nguy hiểm, đo server latency và xử lý số lượng client đồng thời. **Hủy future hoặc ném TimeoutException ở Java không phải bằng chứng Redis đã hoàn tác công việc**. Khi retry các lệnh như **INCR**, hãy xét idempotency.
+For slow operations, shrink per-command payload sizes, avoid dangerous blocking queries, measure server latency, and limit concurrent clients. **Cancelling a future or catching `TimeoutException` in Java does not prove Redis rolled back the work.** When retrying commands like **INCR**, address idempotency.
 
-## 6. Cassandra: CQL LIMIT khác Java Driver page size
+## 6. Cassandra: CQL `LIMIT` vs. Java Driver Page Size
 
-Cassandra tổ chức dữ liệu theo **partition key** và **clustering columns**. Một câu CQL như sau giới hạn số hàng được trả theo query, trong khi **setPageSize** điều khiển lượng hàng mục tiêu được driver lấy mỗi lần:
+Cassandra organizes data by **partition key** and **clustering columns**. A CQL `LIMIT` caps total rows returned by the query, whereas **setPageSize** controls the target row count fetched by the driver per round trip:
 
 ~~~sql
 SELECT occurred_at, event_id, payload
@@ -296,9 +296,9 @@ WHERE device_id = ?
 LIMIT 100;
 ~~~
 
-Với bảng thiết kế theo device và thời gian, để truy vấn khoảng thời gian hiệu quả phải biết partition key và thứ tự clustering tương ứng. **LIMIT 100 không sửa một truy vấn vốn cần lọc/scan rộng hoặc thiết kế partition không đúng access pattern**.
+In a table keyed by device and time, efficient time-range queries require knowing the partition key and clustering order. **LIMIT 100 will not salvage a query requiring broad scans/filtering or misaligned partition design.**
 
-Ví dụ Apache Cassandra Java Driver 4.x:
+Apache Cassandra Java Driver 4.x example:
 
 ~~~java
 import com.datastax.oss.driver.api.core.CqlSession;
@@ -307,7 +307,7 @@ import com.datastax.oss.driver.api.core.cql.AsyncResultSet;
 import com.datastax.oss.driver.api.core.cql.Row;
 import java.util.UUID;
 
-// session là CqlSession được ứng dụng khởi tạo một lần.
+// session is a once-initialized application CqlSession.
 UUID deviceId = UUID.fromString(
     "6f9f2d4e-94d3-47bd-94a4-55853e534d35");
 
@@ -335,20 +335,20 @@ while (true) {
 }
 ~~~
 
-**consumeEvent(Row)** là hàm xử lý giả định. Đoạn dùng **join()** để diễn giải rõ từng trang trong một chương trình đồng bộ; không gọi **join()** trực tiếp trên event-loop hoặc thread cần giữ bất đồng bộ. Trong production có thể nối các **CompletionStage** bất đồng bộ và dừng đúng lúc theo ngân sách request.
+**consumeEvent(Row)** is an illustrative handler. Using **join()** keeps the paging loop clear in synchronous code; never call **join()** on an event-loop or async thread. In production, chain asynchronous **CompletionStage** callbacks and stop cleanly within request budgets.
 
-Điều cần phân biệt:
+Distinctions to keep clear:
 
-- **LIMIT 100** giới hạn số hàng trả về từ CQL theo semantics của truy vấn.
-- **setPageSize(25)** đặt kích thước trang driver đề nghị, **không** bảo đảm mỗi trang có đúng 25 row; page có thể nhỏ hơn do byte limit hoặc điều kiện thực thi.
-- **fetchNextPage()** chủ động lấy trang tiếp; không gọi nếu **hasMorePages()** là false.
-- **paging state** là token opaque của driver/protocol; không sửa bằng tay, không tái sử dụng cho query/parameter/schema khác và cần ràng buộc bảo mật nếu chuyển qua client.
+- **LIMIT 100** caps total returned rows in CQL per query semantics.
+- **setPageSize(25)** sets the driver's requested page size, **not** a guarantee every page holds 25 rows; pages can be smaller due to byte limits or execution boundaries.
+- **fetchNextPage()** explicitly fetches the next page; never call it when **hasMorePages()** is false.
+- **paging state** is an opaque driver/protocol token; never edit it manually, never reuse across differing queries/parameters/schemas, and protect it securely if sent to clients.
 
-Với API trả một trang rồi chờ người dùng yêu cầu tiếp, không nên chạy vòng **while** lấy tất cả các trang ngay trong request. Hãy trả trang hiện tại và trạng thái tiếp tục đã được bảo vệ. Cần chọn giữa **CQL LIMIT**, page size và số trang tối đa cho mỗi HTTP request theo hợp đồng cụ thể.
+For APIs returning one page and awaiting further user requests, never run a **while** loop draining all pages inside one HTTP request. Return the current page and a protected continuation state. Coordinate **CQL LIMIT**, page size, and maximum pages per HTTP request per API contract.
 
-### 6.1. Timeout và consistency
+### 6.1. Timeouts and Consistency
 
-Driver Cassandra có **request timeout** ở phía client, thường cấu hình qua **datastax-java-driver.basic.request.timeout** theo phiên bản tương ứng. Ví dụ khái niệm:
+The Cassandra driver exposes a client-side **request timeout**, commonly configured via **datastax-java-driver.basic.request.timeout** per driver version. Conceptual example:
 
 ~~~hocon
 datastax-java-driver {
@@ -356,19 +356,19 @@ datastax-java-driver {
 }
 ~~~
 
-Tham số này giới hạn thời gian chờ request theo cơ chế driver, không có nghĩa mọi replica chắc chắn đã dừng công việc khi Java hết hạn. Với paging, mỗi lần lấy trang có thể cần một request riêng; nếu ngân sách HTTP tổng chỉ 4 giây mà liên tiếp fetch nhiều trang mỗi lần 2 giây, tổng thời gian vẫn có thể vượt deadline. Cần giới hạn **số trang và tổng thời gian** ở cấp use case.
+This caps how long the driver waits per request, without guaranteeing replicas stop work once Java times out. With paging, each page fetch can be its own request; under a 4-second HTTP budget, sequentially fetching multiple 2-second pages still breaks the deadline. Bound **page count and total elapsed time** at the use-case level.
 
-Consistency level của Cassandra quyết định điều kiện ghi/đọc được xác nhận giữa các replica; nó không thay thế page size, LIMIT hay request timeout. Một truy vấn có tính nhất quán mạnh hơn có thể có đặc tính độ trễ và availability khác, phải được đo trên cụm thực tế.
+Cassandra's consistency level governs replica read/write acknowledgment rules; it does not replace page size, LIMIT, or request timeouts. Higher consistency levels alter latency and availability characteristics and must be measured on real clusters.
 
-### 6.2. Tránh partition quá rộng
+### 6.2. Avoiding Wide Partitions
 
-Một partition chứa hàng triệu sự kiện có thể gây độ trễ cao và chi phí compaction/repair, dù mỗi query lấy 50 hàng. Hãy xem cách bucket theo thời gian, clustering key và đường truy cập, nhưng nhớ rằng đổi partition key là thay mô hình dữ liệu cần migration. Đừng dùng **ALLOW FILTERING** chỉ để làm một truy vấn không phù hợp chạy được rồi hy vọng **LIMIT** sẽ bảo vệ hiệu năng.
+A partition holding millions of events increases latency and compaction/repair overhead even when queries read only 50 rows. Evaluate time bucketing, clustering keys, and access paths—keeping in mind changing partition keys requires data migration. Never use **ALLOW FILTERING** just to make an ill-fitting query run hoping **LIMIT** protects performance.
 
-## 7. Neo4j: Cypher LIMIT, fetch size và transaction timeout
+## 7. Neo4j: Cypher `LIMIT`, Fetch Size, and Transaction Timeout
 
-Neo4j cần phân biệt số **row Cypher trả ra** với lượng công việc đồ thị phải thực hiện. Một query **MATCH** có thể duyệt nhiều node/relationship trước khi trả 50 row.
+Neo4j requires separating **Cypher returned rows** from graph traversal work. A **MATCH** query can visit many nodes/relationships before emitting 50 rows.
 
-Ví dụ truy vấn danh sách người dùng có thứ tự ổn định:
+Example stably ordered user list:
 
 ~~~cypher
 MATCH (p:Person {tenantId: $tenant})
@@ -377,9 +377,9 @@ ORDER BY id
 LIMIT $n;
 ~~~
 
-Ứng dụng nên có index/constraint phù hợp với **tenantId** và cách tìm/sắp xếp theo **id**; dùng **PROFILE** hoặc **EXPLAIN** để kiểm tra số DB hits và kế hoạch thực tế.
+Ensure indexes/constraints fit **tenantId** and **id** lookup/sorting; verify DB hits and plans with **PROFILE** or **EXPLAIN**.
 
-Ví dụ Neo4j Java Driver 5.x, giới hạn kết quả, fetch size và transaction timeout tách biệt:
+Neo4j Java Driver 5.x example separating result limit, fetch size, and transaction timeout:
 
 ~~~java
 import java.time.Duration;
@@ -390,7 +390,7 @@ import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.TransactionConfig;
 import org.neo4j.driver.Values;
 
-// driver là Neo4j Driver dùng chung.
+// driver is a shared Neo4j Driver.
 int resultLimit = 50;
 
 SessionConfig sessionConfig =
@@ -416,18 +416,18 @@ try (Session session = driver.session(sessionConfig)) {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **LIMIT $n** giới hạn số row Cypher trả về.
-- **withFetchSize(20)** gợi ý số row được truyền theo batch qua Bolt; không có nghĩa query chỉ trả 20 row.
-- **TransactionConfig.withTimeout(...)** đặt timeout transaction theo khả năng server/driver hỗ trợ, khác với timeout kết nối hoặc toàn HTTP request.
-- **list(...)** vật hóa kết quả vào bộ nhớ, chỉ hợp lý khi có result limit nhỏ. Với streaming dài, cần tiêu thụ theo scope session/transaction và giới hạn tài nguyên.
+- **LIMIT $n** caps returned Cypher rows.
+- **withFetchSize(20)** hints Bolt batch streaming size; it does not limit the query to 20 rows.
+- **TransactionConfig.withTimeout(...)** caps server-side transaction duration where supported, distinct from connect timeouts or total HTTP deadlines.
+- **list(...)** materializes all results in memory, safe only with small result limits. For long streams, consume inside session/transaction scope with resource bounds.
 
-Neo4j có thể dùng **SKIP** và **LIMIT** để phân trang, nhưng SKIP rất sâu có thể tốn chi phí; truy vấn keyset theo **id** hoặc **(createdAt, id)** đáng cân nhắc nếu query semantics cho phép.
+Neo4j supports **SKIP** and **LIMIT** for paging, though deep SKIPs can grow costly; keyset queries on **id** or **(createdAt, id)** are worth considering when semantics permit.
 
-### 7.1. LIMIT không khóa được độ phức tạp của traversal
+### 7.1. `LIMIT` Does Not Bound Traversal Complexity
 
-Ví dụ câu truy vấn đường đi nhiều hop:
+Multi-hop path query example:
 
 ~~~cypher
 MATCH p = (root:Service {id: $id})-[:DEPENDS_ON*1..5]->(target)
@@ -435,86 +435,86 @@ RETURN p
 LIMIT 20;
 ~~~
 
-Ngay cả với **LIMIT 20**, số đường đi ứng viên có thể tăng mạnh nếu graph có node bậc cao và nhiều nhánh. Cần giới hạn **độ sâu duyệt**, chọn node bắt đầu có index, hướng và loại relationship cụ thể, lọc phù hợp và đánh giá bằng **PROFILE**. Một giới hạn 20 kết quả không bảo đảm tối đa 20 relationship được duyệt.
+Even with **LIMIT 20**, candidate paths explode if the graph has high-degree nodes and heavy branching. Bound **traversal depth**, anchor starting nodes with indexes, specify edge direction and relationship types, apply early filters, and check **PROFILE**. A 20-result cap does not limit traversed relationships to 20.
 
-Trong truy vấn ghi, transaction timeout không thay thế ranh giới transaction và chính sách retry. Driver có thể thực thi lại callback managed transaction khi lỗi transient; không đưa tác dụng phụ bên ngoài database vào callback nếu chưa có idempotency.
+For writes, transaction timeouts do not replace transaction boundaries or retry policies. Drivers can replay managed transaction callbacks on transient errors; keep non-database side effects out of callbacks unless idempotent.
 
-## 8. So sánh nhanh bốn hệ
+## 8. Quick Comparison Across Four Systems
 
-| Hệ quản trị | Giới hạn số kết quả | Kích thước trang/batch | Thời gian | Cạm bẫy cần tránh |
+| Database | Result Limit | Page / Batch Size | Timeout | Pitfalls to Avoid |
 | --- | --- | --- | --- | --- |
-| **MongoDB** | **find().limit(n)**, **$limit** trong aggregation | **batchSize(n)** của cursor | **maxTime(...)** trên lệnh có hỗ trợ; client timeout riêng | LIMIT nhỏ vẫn có thể scan/sort lớn; cursor không đóng; skip sâu |
-| **Redis** | **ZRANGE/LRANGE** theo phạm vi, lệnh chuyên biệt | **SCAN COUNT** là hint, không phải page size cứng | Timeout phía client; không có maxTimeMS chung cho mọi lệnh | SCAN rỗng chưa kết thúc; trùng key; KEYS trên tập lớn; retry lệnh không idempotent |
-| **Cassandra** | **CQL LIMIT n** | **setPageSize(n)** và paging state | Request timeout của driver; deadline API tổng | Tạo query sai partition; coi page size là total limit; đọc hết trang tự động |
-| **Neo4j** | **Cypher LIMIT n** | **Session fetch size** | Transaction timeout và client deadline | LIMIT không chặn traversal lớn; materialize graph path khổng lồ; SKIP sâu |
+| **MongoDB** | **find().limit(n)**, **$limit** in aggregation | Cursor **batchSize(n)** | **maxTime(...)** where supported; separate client timeouts | Small LIMIT still scanning/sorting hugely; unclosed cursors; deep skip |
+| **Redis** | **ZRANGE/LRANGE** ranges, specialized commands | **SCAN COUNT** is a hint, not a strict page size | Client timeouts; no universal maxTimeMS across all commands | Stopping on empty SCAN batch; duplicate keys; KEYS on big sets; non-idempotent retries |
+| **Cassandra** | **CQL LIMIT n** | **setPageSize(n)** and paging state | Driver request timeout; overall API deadline | Missing partition key; treating page size as total limit; draining all pages blindly |
+| **Neo4j** | **Cypher LIMIT n** | **Session fetch size** | Transaction timeout and client deadline | LIMIT not preventing huge traversals; materializing giant paths; deep SKIP |
 
-Các API có thể thay đổi theo phiên bản thư viện. Khi triển khai, cần kiểm tra phiên bản driver, server và cấu hình cluster; quan trọng hơn là đo **workload thực tế** để biết giới hạn có được áp đúng như mong đợi không.
+APIs can vary across library versions. Verify driver, server, and cluster configurations during implementation; above all, measure **real workloads** to verify limits enforce as intended.
 
-## 9. Chỉ mục, filter và thứ tự truy vấn quan trọng hơn con số LIMIT
+## 9. Indexes, Filters, and Ordering Matter More Than LIMIT
 
-Hãy so sánh hai truy vấn cùng trả tối đa 20 phần tử:
+Compare two queries both returning at most 20 items:
 
-- **Truy vấn A** lọc theo tenant, một khoảng thời gian hữu hạn và sort được index hỗ trợ. Engine có thể đi thẳng vào vùng dữ liệu phù hợp rồi dừng sau khi lấy đủ phần tử.
-- **Truy vấn B** dùng filter không có index phù hợp, sort một trường khác và chỉ cuối cùng trả 20 kết quả. Engine có thể phải đọc hoặc sắp xếp tập dữ liệu lớn trước khi chọn 20 phần tử.
+- **Query A** filters by tenant, a bounded time window, and a sort supported by an index. The engine seeks straight into the matching slice and stops after gathering enough items.
+- **Query B** uses an unindexed filter, sorts another field, and only then returns 20 items. The engine may read or sort massive data before selecting 20.
 
-Mục tiêu tối ưu không chỉ là **returned rows = 20**, mà là chi phí đọc, CPU, bộ nhớ, network và thời gian theo percentile ở tải cao.
+Optimization aims not merely at **returned rows = 20**, but at low read cost, CPU, memory, network, and percentile latency under load.
 
-| Hệ | Kiểm tra thực tế |
+| Store | What to Inspect in Practice |
 | --- | --- |
-| MongoDB | **explain()**, index được chọn, số document/key được xem xét, sort stage, thời gian và projection |
-| Redis | Độ phức tạp lệnh, kích thước key/value, latency, số lượt SCAN và tải trên primary |
-| Cassandra | Query đúng partition/clustering, kích thước partition, tombstone, số trang và độ trễ giữa các node |
-| Neo4j | **EXPLAIN/PROFILE**, node/relationship được expand, DB hits, index seek/scan, cardinality |
+| MongoDB | **explain()**, chosen index, keys/docs examined, sort stages, timing, and projections |
+| Redis | Command complexity, key/value sizes, latency, SCAN iterations, and primary load |
+| Cassandra | Partition/clustering alignment, partition size, tombstones, page counts, cross-node latency |
+| Neo4j | **EXPLAIN/PROFILE**, expanded nodes/relationships, DB hits, index seek/scan, cardinality |
 
-Một index giúp tăng tốc đọc nhưng tốn storage và công ghi cập nhật. Chọn index dựa trên access pattern quan trọng; không tạo index cho mọi field chỉ vì có filter. Với Cassandra, tổ chức bảng theo query thường quan trọng hơn việc trông chờ secondary index cho mọi thao tác. Với Redis, nhiều cách truy cập phải được mô hình hóa thành các cấu trúc dữ liệu bổ sung.
+Indexes speed reads at the expense of storage and write overhead. Choose indexes for critical access paths rather than indexing every filtered field. In Cassandra, query-driven table layout generally beats hoping secondary indexes solve everything. In Redis, many read paths must be modeled explicitly using auxiliary structures.
 
-## 10. Giới hạn thời gian ở nhiều tầng và ngân sách end-to-end
+## 10. Multi-Layer Timeouts and End-to-End Budgets
 
-Giả sử endpoint có deadline tổng **4 giây**. Một phân bổ minh họa:
+Suppose an endpoint has a **4-second** total deadline. An illustrative breakdown:
 
-| Hoạt động | Ngân sách tối đa dự kiến |
+| Activity | Max Expected Budget |
 | --- | --- |
-| Xác thực/ủy quyền, parse filter và cursor | 300 ms |
-| Chờ pool/kết nối và gửi lệnh | 400 ms |
-| Thực thi và lấy một trang từ database | 2.500 ms |
-| Chuyển đổi dữ liệu, tạo token, serialize JSON, truyền phản hồi | 500 ms |
-| Phần đệm cho biến động | 300 ms |
+| Auth/authz, parsing filters and cursor | 300 ms |
+| Pool/connection acquisition and command dispatch | 400 ms |
+| Database execution and fetching one page | 2,500 ms |
+| Mapping, token signing, JSON serialization, sending response | 500 ms |
+| Variance buffer | 300 ms |
 
-Các con số cộng thành 4.000 ms nhưng chỉ có ý nghĩa nếu ứng dụng **thực sự theo dõi deadline còn lại**; không nên đặt riêng mỗi bước timeout 4 giây rồi cho chúng chạy tuần tự không kiểm soát. Khi một bước tiêu tốn quá nhiều thời gian, các bước tiếp theo phải dùng ngân sách còn lại hoặc dừng có kiểm soát.
+These numbers sum to 4,000 ms, yet only work if the application **actively tracks remaining deadline**; never give every step an independent 4-second timeout and run them sequentially unchecked. When an earlier step runs long, downstream steps must use remaining budget or fail gracefully.
 
-Có ba nhóm thời gian cần phân biệt:
+Distinguish three timeout layers:
 
-1. **Connect/pool acquisition timeout:** chờ mở kết nối, chọn server hoặc mượn connection.
-2. **Query/transaction/request timeout:** giới hạn một lệnh hoặc transaction theo API và phạm vi được engine/driver hỗ trợ.
-3. **Deadline nghiệp vụ:** giới hạn tổng thời gian từ khi nhận yêu cầu đến khi trả kết quả, bao gồm các trang bổ sung và service phụ thuộc.
+1. **Connect / pool acquisition timeout:** waiting to open connections, select servers, or borrow from pools.
+2. **Query / transaction / request timeout:** bounding a single command or transaction per engine/driver support.
+3. **Business deadline:** bounding total end-to-end request time including extra pages and downstream calls.
 
-**Timeout không chứng minh thao tác chưa xảy ra.** Với truy vấn đọc, có thể hủy/không dùng kết quả muộn. Với ghi, server có thể đã ghi và chỉ phản hồi bị mất. Mọi retry cần dựa vào loại thao tác, idempotency key và semantics engine.
+**A timeout does not prove an operation did not run.** For reads, you can discard late results. For writes, the server may have committed while only the response was lost. Retries must reflect operation type, idempotency keys, and engine semantics.
 
-### Phối hợp với retry
+### Coordinating with Retries
 
-Một request có deadline 4 giây, nếu query đầu đã mất 3 giây rồi retry hai lần với timeout 3 giây, sẽ phá vỡ SLA. Retry nên có **giới hạn số lần, backoff, điều kiện lỗi rõ và ngân sách thời gian còn lại**. Tránh lặp retry ở cả driver, Spring và application service mà không tính tổng số attempt.
+With a 4-second deadline, if the first query spends 3 seconds and retries twice with 3-second timeouts, the SLA shatters. Retries need **bounded attempts, backoff, explicit retryable-error filters, and remaining-deadline checks**. Avoid stacked retries across driver, Spring, and application service without counting total attempts.
 
-Giới hạn số truy vấn đồng thời cũng cần thiết: một query chỉ tốn 2 giây nhưng hàng nghìn query đồng thời có thể làm pool và database quá tải. Sử dụng pool, bulkhead/concurrency limit, queue có giới hạn và backpressure phù hợp với kiến trúc Java.
+Concurrency caps also matter: a 2-second query repeated thousands of times concurrently overwhelms pools and databases. Apply sizing for pools, bulkheads/concurrency limits, bounded queues, and backpressure fitting your Java architecture.
 
-## 11. Streaming, phân trang và quản lý tài nguyên
+## 11. Streaming, Pagination, and Resource Management
 
-Thao tác lấy dữ liệu theo cursor có thể giữ tài nguyên trên client/server. Một API trả **Stream**, **Publisher** hoặc **Flux** không có nghĩa nó được xử lý trọn vẹn khi method tạo stream kết thúc.
+Cursor-based reads hold client/server resources. Returning a **Stream**, **Publisher**, or **Flux** does not mean execution finished when the method returned the stream object.
 
-Quy tắc:
+Rules:
 
-- **Đóng cursor/session** sau khi dùng hoặc hủy, kể cả khi không duyệt đến cuối.
-- **Không trả cursor sống** ra ngoài scope mà MongoClient/Neo4j Session/CqlSession đã đóng.
-- Nếu dùng API async/reactive, không chặn event-loop để chờ trang tiếp theo; gắn cancellation với resource cleanup.
-- Khi xuất dữ liệu rất lớn, dùng batch có giới hạn cùng backpressure; nếu là job dài, áp deadline và checkpoint phù hợp thay vì một HTTP request không giới hạn.
-- Nếu chỉ cần một trang trả cho frontend, dừng sau trang đó; không fetch tất cả rồi lấy phần đầu trong Java.
+- **Close cursors/sessions** after consumption or cancellation, even when stopping early.
+- **Never return live cursors** outside scopes where MongoClient/Neo4j Session/CqlSession is already closed.
+- With async/reactive APIs, never block event loops waiting for next pages; wire cancellation to resource cleanup.
+- For very large exports, use bounded batches with backpressure; for long jobs, enforce deadlines and checkpoints instead of unbounded HTTP requests.
+- When serving one UI page, stop after that page; never fetch everything and slice in Java.
 
-### Phân biệt tốc độ xử lý với tốc độ sinh dữ liệu
+### Producer Rate vs. Consumer Rate
 
-Nếu database trả 5.000 kết quả/giây nhưng consumer chỉ xử lý 200/giây, đọc hết vào **List** có thể làm heap tăng không kiểm soát. Chọn batch/prefetch và giới hạn số tác vụ in-flight phù hợp; với queue/stream, tôn trọng tín hiệu backpressure của API được dùng. Batch lớn giảm số round-trip nhưng tăng bộ nhớ và thời gian chiếm giữ tài nguyên, vì vậy cần benchmark để tìm kích thước phù hợp.
+If the database yields 5,000 records/second while consumers process 200/second, buffering into a **List** bloats heap uncontrollably. Tune batch/prefetch sizes and cap in-flight tasks; in streams/queues, honor backpressure signals. Larger batches cut round trips yet raise memory usage and resource hold times, so benchmark to tune sizes.
 
-## 12. Thiết kế kết quả phân trang trả về client
+## 12. Designing Paginated Responses Returned to Clients
 
-Một hợp đồng API có thể dùng cấu trúc:
+An API contract can look like:
 
 ~~~json
 {
@@ -527,77 +527,77 @@ Một hợp đồng API có thể dùng cấu trúc:
 }
 ~~~
 
-**nextCursor** là minh họa, chưa phải token thật; token cần được tạo từ vị trí cuối, filter và thứ tự truy vấn, ký xác thực, gắn tenant/user context và thời hạn. Không lấy chỉ số trang từ Redis SCAN hay Cassandra paging state rồi mặc định trao thẳng cho client không kiểm tra.
+**nextCursor** here is illustrative; real tokens must encode final position, filters, sort order, signature verification, tenant/user context, and expiration. Never hand raw Redis `SCAN` cursors or Cassandra paging states straight to clients without validation.
 
-Không phải API nào cũng cần **totalPages** và **totalCount**. Với dữ liệu hàng triệu bản ghi, việc đếm toàn bộ có thể chiếm phần đáng kể ngân sách truy vấn. Nếu giao diện cần tổng số, hãy cân nhắc truy vấn đếm riêng, số liệu gần đúng hoặc kết quả cache với thông tin về độ mới.
+Not every API needs **totalPages** and **totalCount**. Across millions of records, full counts eat considerable query budgets. If UI needs totals, consider separate count queries, approximate counts, or cached counts annotated with freshness.
 
-Một trang rỗng và không có nextCursor có thể là “không còn kết quả” với keyset query ổn định. Với **Redis SCAN**, một batch rỗng có thể vẫn còn cursor tiếp; hợp đồng adapter phải xử lý riêng chứ không dùng chung logic suy đoán.
+An empty page without a nextCursor means “no more results” in stable keyset queries. In **Redis `SCAN`**, an empty batch can still carry a non-zero cursor; adapters must handle this separately rather than sharing generic heuristics.
 
-## 13. Những lỗi cấu hình thường gặp
+## 13. Common Misconfiguration Symptoms
 
-| Hiện tượng | Nguyên nhân có thể | Cách khắc phục |
+| Symptom | Likely Cause | Fix |
 | --- | --- | --- |
-| API chỉ trả 20 bản ghi nhưng vẫn chậm | Sort/scan trước limit, thiếu index hoặc traversal rộng | Xem explain/profile/partition, giảm work phía engine |
-| Đã đặt batchSize 50 nhưng heap vẫn tăng | Code tiếp tục đọc mọi batch và tích vào List | Đặt result limit, giới hạn tổng, stream/consume từng phần |
-| Đã đặt timeout 2 giây nhưng HTTP mất 20 giây | Timeout chỉ áp cho từng query; nhiều trang/retry nối tiếp | Đặt deadline tổng, giới hạn số trang và retry |
-| Redis SCAN trả 0 key nên dừng sớm | Nhầm batch rỗng với cursor kết thúc | Chỉ kết thúc theo trạng thái cursor, xử lý duplicate |
-| Cassandra trang đầu nhỏ hơn pageSize | Paging state, byte threshold hoặc ít kết quả còn lại | Không dựa vào kích thước trang để đoán kết thúc; kiểm tra hasMorePages |
-| Neo4j LIMIT 10 vẫn chiếm CPU cao | Expansion/traversal lớn trước khi có kết quả | Giới hạn độ sâu, anchor/index và kiểm tra PROFILE |
-| MongoDB thiếu/trùng phần tử khi phân trang | Sort không duy nhất, skip trên dữ liệu thay đổi | Thêm tie-breaker ID, cân nhắc keyset/snapshot |
-| Client báo timeout nhưng database còn tải cao | Hủy ở client chưa đồng nghĩa hủy thực thi trên server | Giảm workload, server-side guard khi hỗ trợ, giám sát và kiểm tra cancel semantics |
-| Phân trang đọc được dữ liệu tenant khác | Cursor/parameters không gắn tenant hoặc thiếu auth filter | Xác thực token, cưỡng chế tenant filter trong mọi query |
+| API returns only 20 items yet stays slow | Pre-limit sort/scan, missing index, or broad traversal | Inspect explain/profile/partitions; cut engine work |
+| Set `batchSize` 50 yet heap keeps growing | Code drains every batch into a `List` | Enforce result limit, total caps, stream/consume incrementally |
+| Set 2s timeout yet HTTP takes 20s | Timeout applies per query across many sequential pages/retries | Enforce overall deadline, cap page count and retries |
+| Redis `SCAN` returns 0 keys and stops early | Confused empty batch with finished cursor | Terminate only on cursor status; handle duplicates |
+| Cassandra first page smaller than `pageSize` | Paging state, byte threshold, or fewer remaining rows | Never use page length to detect end; check `hasMorePages` |
+| Neo4j `LIMIT 10` still spikes CPU | Large expansion/traversal before emitting rows | Bound depth, index anchors, inspect `PROFILE` |
+| MongoDB skips/dupes items across pages | Non-unique sort, `skip` over mutating data | Add unique tie-breaker ID; use keyset/snapshots |
+| Client times out yet DB load stays high | Client cancellation does not kill server execution | Shrink workload, use server guards where available, monitor cancel behavior |
+| Pagination leaks another tenant's data | Cursor/params lack tenant binding or auth filter | Verify tokens, enforce tenant filters on every query |
 
-## 14. Kiểm thử đúng ba giới hạn
+## 14. Testing All Three Bounds
 
-| Kịch bản | Điều cần chứng minh |
+| Scenario | What to Prove |
 | --- | --- |
-| Yêu cầu pageSize 0, âm hoặc vượt MAX | API từ chối/điều chỉnh theo hợp đồng, không truyền limit nguy hiểm |
-| 500 bản ghi với pageSize 50 | Trả không quá 50 item và có nextCursor đúng |
-| 10.000 bản ghi cùng timestamp | Sort có ID phụ duy nhất, không thiếu/trùng do tie |
-| Thêm/xóa bản ghi giữa hai trang | Semantics keyset và mức nhất quán được mô tả đúng |
-| Cursor của tenant A dùng cho tenant B | Bị từ chối, không rò dữ liệu |
-| MongoDB có chỉ mục và thiếu chỉ mục | So sánh explain, latency và lượng scan trước khi nhận 50 kết quả |
-| Redis SCAN batch rỗng nhưng cursor chưa xong | Code vẫn có khả năng tiếp tục, không kết luận đã hết dữ liệu |
-| Cassandra pageSize 25 và LIMIT 100 | Không hiểu 25 là tổng giới hạn; chỉ fetch số trang cần thiết |
-| Neo4j graph có node bậc rất cao | LIMIT nhỏ vẫn phải được bảo vệ bằng access pattern, depth, timeout và đo DB hits |
-| Truy vấn vượt thời gian | Client dừng chờ theo deadline; ứng dụng không retry vô hạn |
-| Hủy streaming giữa chừng | Cursor/session được đóng, số connection không tăng |
-| 100 request đồng thời | Không làm pool/heap và số task in-flight tăng không kiểm soát |
+| Request `pageSize` 0, negative, or above MAX | API rejects/clamps per contract; dangerous limits never reach DB |
+| 500 records with `pageSize` 50 | Returns at most 50 items with valid `nextCursor` |
+| 10,000 records sharing identical timestamp | Sort uses unique secondary ID; zero skips/dupes from ties |
+| Insert/delete records between pages | Keyset semantics and consistency behave as documented |
+| Tenant A cursor passed to Tenant B | Rejected, zero data leakage |
+| MongoDB with vs. without index | Compare `explain`, latency, and scan counts before getting 50 results |
+| Redis `SCAN` empty batch with non-zero cursor | Code continues iterating without assuming completion |
+| Cassandra `pageSize` 25 and `LIMIT 100` | Does not mistake 25 for total limit; fetches only needed pages |
+| Neo4j graph with high-degree nodes | Small LIMIT still protected by access path, depth, timeout, DB hit checks |
+| Query exceeds timeout | Client stops waiting per deadline; no unbounded retries |
+| Stream cancelled mid-way | Cursors/sessions close cleanly; connection count stays flat |
+| 100 concurrent requests | Pools, heap, and in-flight tasks remain bounded |
 
-Khi benchmark, ghi lại **số phần tử trả về, số phần tử hoặc entry đã duyệt (nếu engine cung cấp), kích thước byte, thời gian p50/p95/p99, pool wait, số round-trip, CPU/bộ nhớ database và tỷ lệ timeout**. Đừng dựa vào một lần chạy trên dữ liệu nhỏ để chọn page size cho production.
+During benchmarks, record **returned counts, examined items/entries (where exposed), byte sizes, p50/p95/p99 timings, pool wait, round trips, DB CPU/memory, and timeout rates**. Never pick production page sizes from a single tiny-dataset run.
 
-## 15. Bài tập tình huống
+## 15. Case-Study Exercises
 
-**Tình huống 1 — MongoDB.** Truy vấn có **limit(50)** và **batchSize(10)**. Service trả 50 bản ghi sau nhiều lần fetch. Hai cấu hình này có mâu thuẫn không? Nếu query chậm vì sort không có index, tăng batchSize có giải quyết nguyên nhân không?
+**Scenario 1 — MongoDB.** A query sets **limit(50)** and **batchSize(10)**. The service returns 50 records across multiple fetches. Do these two settings conflict? If the query is slow due to an unindexed sort, will raising `batchSize` fix the root cause?
 
-**Tình huống 2 — Redis.** Một lần **SCAN cursor MATCH user:* COUNT 100** trả 0 key nhưng cursor khác 0. Có nên kết thúc? COUNT 100 có bảo đảm không bao giờ trả 101 key không?
+**Scenario 2 — Redis.** One **SCAN cursor MATCH user:* COUNT 100** call returns 0 keys with a non-zero cursor. Should iteration stop? Does `COUNT 100` guarantee never returning 101 keys?
 
-**Tình huống 3 — Cassandra.** Query **SELECT ... LIMIT 100** được thực thi với **setPageSize(25)**. Sau khi lấy trang đầu, service dùng **hasMorePages() = true**. Nếu chỉ muốn trả đúng một trang HTTP, nên làm gì?
+**Scenario 3 — Cassandra.** **SELECT ... LIMIT 100** runs with **setPageSize(25)**. After reading page 1, the service sees **hasMorePages() = true**. To return just one HTTP page, what should it do?
 
-**Tình huống 4 — Neo4j.** Một Cypher MATCH theo đường đi 1–6 hop có LIMIT 10 nhưng mất 5 giây. Vì sao kết quả ít chưa đủ để khẳng định query hiệu quả? Cần kiểm tra phần nào?
+**Scenario 4 — Neo4j.** A Cypher `MATCH` across 1–6 hops with `LIMIT 10` takes 5 seconds. Why are few returned results insufficient to call the query efficient? What should you inspect?
 
-**Tình huống 5 — Phân trang.** Danh sách được sắp chỉ theo **createdAt**; nhiều item có cùng timestamp. Người dùng thấy một số item trùng khi đi trang tiếp. Nên thay sort/cursor như thế nào?
+**Scenario 5 — Pagination.** A list sorts solely by **createdAt**; many items share timestamps. Users observe duplicate items on subsequent pages. How should sort and cursors change?
 
-**Tình huống 6 — Timeout.** Java có request timeout 2 giây mỗi lệnh nhưng thực hiện 10 lệnh nối tiếp. Endpoint có SLO 4 giây. Giới hạn hiện tại có đủ không?
+**Scenario 6 — Timeouts.** Java sets a 2-second request timeout per command, executing 10 sequential commands. The endpoint has a 4-second SLO. Are current bounds adequate?
 
-**Tình huống 7 — Index.** MongoDB trả đúng 20 document nhưng explain báo scan hàng trăm nghìn entry. Nên kiểm tra điều kiện filter, sort, projection và index như thế nào?
+**Scenario 7 — Indexes.** MongoDB returns 20 documents while `explain` reports scanning hundreds of thousands of entries. What should you inspect across filters, sort, projection, and indexes?
 
-**Tình huống 8 — Bảo mật.** API nhận nextCursor do client gửi nhưng không xác thực cursor gắn với tenant. Điều gì có thể xảy ra?
+**Scenario 8 — Security.** An API accepts client-supplied `nextCursor` without verifying tenant binding. What can go wrong?
 
-**Tình huống 9 — Timeout ghi.** Một command Redis dùng để tăng bộ đếm bị timeout; lập trình viên retry ngay ba lần. Vì sao đây là hành vi nguy hiểm dù API đã đặt deadline?
+**Scenario 9 — Write Timeout.** A Redis command incrementing a counter times out; the developer immediately retries three times. Why is this dangerous even with an API deadline?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Không mâu thuẫn. LIMIT giới hạn tổng, batchSize kiểm soát từng lần fetch. Nếu thiếu index gây sort/scan lớn, cần sửa query/index; tăng batchSize không xử lý gốc.
-2. Chưa được kết thúc nếu cursor chưa về 0. COUNT chỉ là gợi ý khối lượng công việc, không bảo đảm số key chính xác hay trần cứng.
-3. Chỉ tiêu thụ trang hiện tại và trả trạng thái tiếp tục được bảo vệ; không gọi fetchNextPage liên tục đến khi hết nếu frontend chưa yêu cầu.
-4. LIMIT có thể được áp sau traversal/expand nhiều quan hệ; cần xem PROFILE, điểm bắt đầu, index, số DB hits, chiều sâu, hướng cạnh và cardinality.
-5. Thêm ID duy nhất vào thứ tự, ví dụ (createdAt, id), và keyset cursor giữ cả hai giá trị với cùng comparator.
-6. Không. Mười lệnh nối tiếp có thể vượt xa 4 giây; cần deadline end-to-end, số trang/lệnh tối đa và retry theo ngân sách còn lại.
-7. Đánh giá đường truy cập dữ liệu trước LIMIT; cân nhắc chỉ mục ghép theo tenant/filter/sort, projection gọn và đo lại explain/latency.
-8. Kẻ tấn công có thể sửa hoặc dùng lại cursor để đọc dữ liệu ngoài quyền; token phải được xác thực và ràng buộc tenant, filter, sort.
-9. INCR không idempotent: server có thể đã tăng dù phản hồi bị mất, retry sẽ tăng thêm. Cần operationId/deduplication và xử lý trạng thái kết quả chưa rõ.
+1. No conflict. `LIMIT` bounds total items, while `batchSize` controls per-fetch chunking. If missing indexes cause large sorts/scans, fix the query/index; increasing `batchSize` does not fix the root cause.
+2. Do not stop until cursor returns to 0. `COUNT` is only a work hint, neither guaranteeing exact key counts nor acting as a hard ceiling.
+3. Consume only the current page and return a protected continuation state; do not loop `fetchNextPage` until exhausted unless the frontend requested all pages.
+4. `LIMIT` may run after expanding many relationships; inspect `PROFILE`, entry points, indexes, DB hits, depth, edge direction, and cardinality.
+5. Add a unique ID to the ordering, e.g., `(createdAt, id)`, and store both keys in the keyset cursor using matching comparators.
+6. No. Ten sequential commands can vastly exceed 4 seconds; enforce an end-to-end deadline, max command/page counts, and remaining-budget-aware retries.
+7. Evaluate the pre-LIMIT access path; consider a compound index matching tenant/filter/sort, tight projections, and re-measure `explain` and latency.
+8. Attackers can tamper with or replay cursors to read unauthorized data; tokens must be verified and bound to tenant, filters, and sort.
+9. `INCR` is not idempotent: the server may have incremented even though the response was lost, so retries over-increment. Use `operationId`/deduplication and handle ambiguous outcomes.
 
-## Ghi nhớ
+## Key Takeaways
 
-**Giới hạn số bản ghi, kích thước trang và thời gian thực thi là ba ràng buộc độc lập.** MongoDB dùng limit/batchSize/maxTime; Redis có lệnh lấy phạm vi và SCAN với COUNT chỉ là hint; Cassandra phân biệt CQL LIMIT và driver page size; Neo4j phân biệt Cypher LIMIT, fetch size và transaction timeout. Hiệu quả thực sự phụ thuộc vào index, partition, query plan và mức độ traversal trước khi có kết quả. Trong Java, cần giới hạn số phần tử và byte, đặt deadline tổng, phân trang theo thứ tự ổn định, đóng cursor/session, kiểm soát retry và đo trên workload thực tế.
+**Result limits, page sizes, and execution timeouts are three independent constraints.** MongoDB uses `limit`/`batchSize`/`maxTime`; Redis uses bounded range commands and `SCAN` where `COUNT` is only a hint; Cassandra separates CQL `LIMIT` from driver page size; Neo4j separates Cypher `LIMIT`, fetch size, and transaction timeouts. True efficiency depends on indexes, partitions, query plans, and pre-result traversal volume. In Java, bound both item counts and bytes, enforce overall deadlines, paginate along stable orders, close cursors/sessions, discipline retries, and measure under realistic workloads.

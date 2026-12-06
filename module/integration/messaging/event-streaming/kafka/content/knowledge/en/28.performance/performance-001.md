@@ -1,202 +1,202 @@
-# Xác định mục tiêu throughput, latency và giới hạn tài nguyên
+# Defining Throughput, Latency, and Resource Limit Targets
 
-## Mục tiêu
+## Objectives
 
-Tối ưu Kafka bắt đầu bằng việc xác định hệ thống cần phục vụ bao nhiêu sự kiện, trong thời gian bao lâu và với độ trễ nào. Một cluster có throughput trung bình cao vẫn có thể không đạt yêu cầu nếu latency p99 tăng mạnh vào giờ cao điểm, consumer lag không giảm sau burst hoặc broker cạn disk/network headroom.
+Kafka optimization begins with defining how many events the system must serve, over what duration, and at what latency. A cluster with high average throughput may still fail requirements if p99 latency spikes during peak hours, consumer lag does not decrease after a burst, or brokers run out of disk/network headroom.
 
-Bài học này xây dựng cách đặt mục tiêu hiệu năng, mô tả workload, ước lượng tài nguyên, đo baseline, chạy benchmark và tìm nút thắt trước khi thay đổi cấu hình. Các ví dụ dùng Kafka 4.4 làm mốc tham chiếu; hãy kiểm tra config reference của đúng phiên bản broker/client đang chạy vì default và khả năng dynamic update có thể thay đổi.
+This lesson establishes how to set performance targets, describe workloads, estimate resources, measure baselines, run benchmarks, and identify bottlenecks before changing configurations. Examples use Kafka 4.4 as a reference point; check the configuration reference for the exact broker/client version running in your environment because defaults and dynamic update capabilities may change.
 
-Sau bài học, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt throughput, latency, lag, saturation và headroom.
-- Chuyển yêu cầu nghiệp vụ thành SLI/SLO có thể đo.
-- Mô tả workload bằng record size, key distribution, partition, replication và processing cost.
-- Ước lượng storage, network, CPU và mức song song cần thiết.
-- Thiết lập benchmark producer/consumer có thể lặp lại.
-- Điều chỉnh producer batching, compression, buffer và acknowledgement.
-- Điều chỉnh consumer fetch, poll và concurrency.
-- Đọc broker metrics để nhận biết CPU, disk, network, request queue và replication bottleneck.
-- Chọn thay đổi theo số liệu và kiểm chứng tác động tới độ trễ, độ bền dữ liệu và chi phí.
+- Distinguish throughput, latency, lag, saturation, and headroom.
+- Translate business requirements into measurable SLIs/SLOs.
+- Describe a workload using record size, key distribution, partitions, replication, and processing cost.
+- Estimate required storage, network, CPU, and parallelism levels.
+- Set up repeatable producer/consumer benchmarks.
+- Tune producer batching, compression, buffering, and acknowledgements.
+- Tune consumer fetch, poll, and concurrency.
+- Read broker metrics to identify CPU, disk, network, request queue, and replication bottlenecks.
+- Select data-driven changes and verify their impact on latency, durability, and cost.
 
-## 1. Ba mục tiêu hiệu năng
+## 1. Three Performance Targets
 
 ### 1.1. Throughput
 
-Throughput là lượng công việc hệ thống xử lý trong một đơn vị thời gian. Với Kafka, nên đo ít nhất:
+Throughput is the amount of work a system processes per unit of time. For Kafka, measure at least:
 
-- Records per second (records/s): số record được producer ghi hoặc consumer xử lý mỗi giây.
-- Bytes per second (MiB/s hoặc GiB/s): lưu lượng dữ liệu thực tế.
-- Throughput theo topic, partition, broker và toàn cluster.
-- Throughput của từng consumer group và từng ứng dụng downstream.
+- Records per second (records/s): number of records written by producers or processed by consumers per second.
+- Bytes per second (MiB/s or GiB/s): actual data volume rate.
+- Throughput per topic, partition, broker, and across the entire cluster.
+- Throughput of each consumer group and each downstream application.
 
-Records/s và bytes/s bổ sung cho nhau. 100.000 record/s với record 100 byte có tải mạng rất khác 100.000 record/s với record 20 KiB. Luôn ghi kèm kích thước record và cách tính byte (trước hay sau compression).
+Records/s and bytes/s complement each other. 100,000 records/s with 100-byte records creates a very different network load than 100,000 records/s with 20 KiB records. Always record the record size and how bytes are counted (before or after compression).
 
-Phân biệt:
+Distinguish between:
 
-- **Sustained throughput:** tốc độ duy trì trong thời gian đủ dài để disk, page cache, replication và consumer đều đi vào trạng thái ổn định.
-- **Burst throughput:** tốc độ trong một khoảng ngắn khi có đợt traffic tăng.
-- **Catch-up throughput:** tốc độ consumer cần đạt để xử lý backlog sau khi dependency phục hồi.
+- **Sustained throughput:** the rate maintained long enough for disk, page cache, replication, and consumers to all reach steady state.
+- **Burst throughput:** the rate over a short interval during a traffic spike.
+- **Catch-up throughput:** the rate a consumer must achieve to drain a backlog after a dependency recovers.
 
-Một benchmark chạy 30 giây có thể đo được burst nhưng chưa chắc phản ánh khả năng duy trì trong vài giờ.
+A 30-second benchmark may measure burst capacity, but it does not necessarily reflect sustained capability over several hours.
 
 ### 1.2. Latency
 
-Latency là thời gian từ một mốc bắt đầu tới một mốc kết thúc. Cần định nghĩa rõ hai mốc đo:
+Latency is the time from a start point to an end point. Define the two measurement boundaries clearly:
 
-| Loại latency | Điểm bắt đầu và kết thúc | Dùng để đánh giá |
+| Latency Type | Start and End Points | Used to Evaluate |
 |---|---|---|
-| Producer send latency | Ứng dụng gọi send đến khi callback/future hoàn tất | Producer, broker acknowledgement và mạng |
-| Broker request latency | Broker nhận request đến khi gửi response | Queue, xử lý request, replication và response |
-| Consumer fetch latency | Client gửi fetch đến khi nhận dữ liệu | Fetch wait, batching và broker response |
-| Processing latency | Consumer nhận record đến khi business handler hoàn tất | CPU, database/API downstream và code ứng dụng |
-| End-to-end latency | Event được tạo tại nguồn đến khi side effect đích hoàn tất | Toàn bộ event pipeline |
+| Producer send latency | Application calls send until callback/future completes | Producer, broker acknowledgement, and network |
+| Broker request latency | Broker receives request until response is sent | Queue, request processing, replication, and response |
+| Consumer fetch latency | Client sends fetch until data is received | Fetch wait, batching, and broker response |
+| Processing latency | Consumer receives record until business handler completes | CPU, downstream database/API, and application code |
+| End-to-end latency | Event is created at source until target side effect completes | The entire event pipeline |
 
-Đừng dùng producer callback latency thay cho end-to-end latency. Producer có thể nhận ACK rất nhanh trong khi consumer đang lag nhiều phút.
+Do not use producer callback latency as a substitute for end-to-end latency. A producer may receive an ACK very quickly while consumers are lagging by several minutes.
 
-Latency thường có phân phối lệch. Hãy theo dõi percentile:
+Latency typically has a skewed distribution. Track percentiles:
 
-- **p50:** trải nghiệm của record ở giữa phân phối.
-- **p95:** 95% record có latency không vượt ngưỡng này.
-- **p99:** phản ánh tail latency và các trường hợp chậm đáng kể.
-- **p99.9:** hữu ích cho workload nhạy cảm, nhưng cần đủ mẫu và histogram tốt.
+- **p50:** the experience of the record in the middle of the distribution.
+- **p95:** 95% of records have latency not exceeding this threshold.
+- **p99:** reflects tail latency and significantly slow cases.
+- **p99.9:** useful for sensitive workloads, but requires sufficient samples and a good histogram.
 
-Average có thể che khuất một nhóm request rất chậm. Khi đặt SLO, thường dùng p95/p99 và error rate thay vì chỉ dùng trung bình.
+An average can hide a group of very slow requests. When setting SLOs, p95/p99 and error rate are commonly used instead of relying on the mean alone.
 
-### 1.3. Resource limit và headroom
+### 1.3. Resource Limits and Headroom
 
-Resource limit là giới hạn thực tế của CPU, RAM, disk, network, file descriptor, thread pool hoặc dependency bên ngoài. **Saturation** xảy ra khi một tài nguyên gần hoặc đã chạm giới hạn khiến queue tăng và latency phình ra.
+A resource limit is the practical limit of CPU, RAM, disk, network, file descriptors, thread pools, or external dependencies. **Saturation** occurs when a resource approaches or hits its limit, causing queues to grow and latency to swell.
 
-**Headroom** là phần năng lực còn dự phòng khi tải tăng hoặc node gặp sự cố. Không thiết kế cluster chạy liên tục sát 100% CPU, network hoặc disk throughput; khi leader chuyển, replica phục hồi hoặc consumer catch up, tải có thể tăng đột ngột.
+**Headroom** is the remaining reserve capacity when load increases or a node fails. Do not design a cluster to run continuously near 100% CPU, network, or disk throughput; when leaders move, replicas recover, or consumers catch up, load can spike suddenly.
 
-Các tài nguyên cần theo dõi:
+Resources to monitor:
 
-| Tài nguyên | Dấu hiệu gần bão hòa | Hệ quả |
+| Resource | Signs of Approaching Saturation | Consequences |
 |---|---|---|
-| CPU | CPU usage cao kéo dài, run queue tăng, throttling | Compression, TLS, request handler và ứng dụng chậm |
-| Heap/GC | GC pause dài, allocation rate cao, heap pressure | Request latency tăng, process có thể mất liveness |
-| RAM/page cache | Page cache bị thu hẹp, memory pressure, swap | Đọc log phải chờ disk, latency tăng |
-| Disk | IOPS/throughput đạt trần, await/queue depth tăng | Produce, fetch và replica recovery chậm |
-| Network | NIC gần line rate, retransmit/drop, socket queue | Broker response và replication bị trễ |
-| Threads | Request queue tăng, idle percent giảm | Request chờ trước khi được xử lý |
-| Dependency | Database/API pool cạn, timeout tăng | Consumer xử lý chậm và lag tăng |
+| CPU | Sustained high CPU usage, growing run queue, throttling | Compression, TLS, request handlers, and applications slow down |
+| Heap/GC | Long GC pauses, high allocation rate, heap pressure | Request latency rises, process may lose liveness |
+| RAM/page cache | Page cache shrinks, memory pressure, swap | Log reads must wait on disk, latency increases |
+| Disk | IOPS/throughput hits ceiling, await/queue depth rises | Produce, fetch, and replica recovery slow down |
+| Network | NIC near line rate, retransmits/drops, socket queue | Broker responses and replication are delayed |
+| Threads | Request queue grows, idle percent drops | Requests wait before being processed |
+| Dependency | Database/API pool exhausted, timeouts rise | Consumer processing slows and lag grows |
 
-## 2. Chuyển yêu cầu nghiệp vụ thành SLI/SLO
+## 2. Translating Business Requirements into SLIs/SLOs
 
-Không bắt đầu bằng câu “Kafka cần nhanh”. Hãy xác định workload và mức dịch vụ mong muốn.
+Do not start with "Kafka needs to be fast." Define the workload and desired service levels.
 
-Ví dụ một hệ thống nhận đơn hàng:
+Example for an order-ingestion system:
 
-| Yêu cầu | SLI đo lường | Ví dụ SLO |
+| Requirement | Measurable SLI | Example SLO |
 |---|---|---|
-| Nhận event ổn định | Producer accepted records/s | Duy trì 20.000 records/s trong giờ cao điểm |
-| Phản hồi nhanh | Producer send latency p99 | p99 dưới 100 ms trong workload chuẩn |
-| Consumer xử lý kịp | End-to-end latency p99 | p99 từ lúc tạo event đến khi inventory cập nhật dưới 2 giây |
-| Không tích backlog kéo dài | Consumer lag theo thời gian | Lag không tăng liên tục khi tải nằm trong profile đã cam kết |
-| Phục hồi sau burst | Backlog drain time | Xử lý hết backlog 5 phút trong vòng 10 phút sau burst |
-| Có khả năng chịu lỗi | Error rate và availability | Không mất event đã được xác nhận theo durability policy |
+| Receive events steadily | Producer accepted records/s | Sustain 20,000 records/s during peak hours |
+| Fast response | Producer send latency p99 | p99 under 100 ms under standard workload |
+| Consumer keeps up | End-to-end latency p99 | p99 from event creation to inventory update under 2 seconds |
+| No prolonged backlog accumulation | Consumer lag over time | Lag does not grow continuously when load is within the committed profile |
+| Recover after burst | Backlog drain time | Drain a 5-minute backlog within 10 minutes after a burst |
+| Fault tolerance | Error rate and availability | Zero loss of acknowledged events per durability policy |
 
-Các con số trên chỉ là ví dụ để minh họa cách viết SLO, không phải benchmark hay cam kết mặc định của Kafka. Mỗi hệ thống cần đo trên hạ tầng, payload và yêu cầu nghiệp vụ thật.
+The numbers above are illustrative examples of how to write SLOs, not benchmarks or default Kafka guarantees. Every system must be measured against real infrastructure, payloads, and business requirements.
 
-### 2.1. Xác định ranh giới SLO
+### 2.1. Defining SLO Boundaries
 
-Một SLO cần trả lời:
+An SLO must answer:
 
-1. Đo trên topic, cluster hay toàn bộ pipeline?
-2. Đo record được producer gửi, broker ACK hay side effect cuối cùng?
-3. Có tính thời gian retry và thời gian chờ dependency không?
-4. Tải được đo theo trung bình, peak hay burst?
-5. SLO áp dụng khi một broker mất hay chỉ khi cluster khỏe mạnh?
-6. Có loại trừ maintenance, replay hoặc backfill không?
+1. Is it measured per topic, cluster, or the entire pipeline?
+2. Does it measure records sent by the producer, acknowledged by the broker, or the final side effect?
+3. Does it include retry time and dependency wait time?
+4. Is load measured at average, peak, or burst?
+5. Does the SLO apply when one broker is down or only when the cluster is healthy?
+6. Does it exclude maintenance, replay, or backfill?
 
-Nếu không xác định ranh giới, hai nhóm có thể báo cáo hai latency khác nhau nhưng cùng gọi là “Kafka latency”.
+Without defined boundaries, two teams may report two different latencies while calling both "Kafka latency."
 
-### 2.2. Định nghĩa workload profile
+### 2.2. Defining the Workload Profile
 
-Ghi lại ít nhất:
+Record at least:
 
-- Record size trung bình, p95 và lớn nhất.
-- Records/s và bytes/s ở giờ bình thường, peak và burst.
-- Số topic, partition/topic và replication factor.
-- Phân phối key: đều, lệch, hot key hay nhiều key null.
-- Tỷ lệ producer đồng bộ/bất đồng bộ.
-- acks, idempotence, transaction và compression.
-- Số consumer group, số member và processing cost mỗi record.
-- Retention, compaction, replay và tốc độ catch-up.
-- TLS/SASL, quota, schema serialization và interceptor có bật không.
-- Tỷ lệ lỗi, retry, record lớn và downstream call.
+- Average, p95, and maximum record size.
+- Records/s and bytes/s during normal hours, peak, and burst.
+- Number of topics, partitions/topic, and replication factor.
+- Key distribution: uniform, skewed, hot keys, or many null keys.
+- Synchronous/asynchronous producer ratio.
+- `acks`, idempotence, transactions, and compression.
+- Number of consumer groups, members, and processing cost per record.
+- Retention, compaction, replay, and catch-up rate.
+- Whether TLS/SASL, quotas, schema serialization, and interceptors are enabled.
+- Error rate, retries, large records, and downstream calls.
 
-Workload profile là điều kiện đầu vào cho benchmark. Benchmark dùng record 1 KiB, key phân phối đều và không có consumer sẽ không đại diện cho hệ thống thực nếu production dùng record 20 KiB, hot key, ba consumer group và TLS.
+The workload profile is the input condition for benchmarks. A benchmark using 1 KiB records, uniform keys, and no consumers does not represent production if production uses 20 KiB records, hot keys, three consumer groups, and TLS.
 
-## 3. Ước lượng tài nguyên trước khi benchmark
+## 3. Estimating Resources Before Benchmarking
 
-Ước lượng không thay thế benchmark, nhưng giúp phát hiện cấu hình không khả thi và xác định giới hạn cần đo.
+Estimation does not replace benchmarking, but it helps catch infeasible configurations and identify limits to measure.
 
-### 3.1. Lưu lượng dữ liệu
+### 3.1. Data Volume
 
-Nếu:
+If:
 
-- R là số record mỗi giây.
-- S là kích thước payload trung bình tính bằng byte.
+- $R$ is the number of records per second.
+- $S$ is the average payload size in bytes.
 
-Thì lưu lượng payload thô xấp xỉ:
+Then raw payload traffic is approximately:
 
 \[
 Ingress_{raw} = R \times S
 \]
 
-Ví dụ 20.000 records/s, mỗi record trung bình 2 KiB:
+For example, 20,000 records/s with an average record size of 2 KiB:
 
 \[
 20.000 \times 2.048 = 40.960.000\ bytes/s
 \]
 
-Tương đương khoảng 39,1 MiB/s payload thô trước overhead và compression.
+Equivalent to about 39.1 MiB/s of raw payload before overhead and compression.
 
-Con số thực tế còn phụ thuộc record headers, key, batch framing, protocol overhead, compression ratio và phân phối kích thước record.
+Actual figures also depend on record headers, keys, batch framing, protocol overhead, compression ratio, and record size distribution.
 
-### 3.2. Ước lượng storage
+### 3.2. Estimating Storage
 
-Với:
+With:
 
-- I là ingress byte/s sau khi chọn cách tính nhất quán.
-- T là retention tính bằng giây.
-- RF là replication factor.
+- $I$ as ingress bytes/s using a consistent calculation method.
+- $T$ as retention in seconds.
+- $RF$ as the replication factor.
 
-Dung lượng dữ liệu logic cần giữ trên toàn cluster có thể ước lượng sơ bộ:
+Logical data capacity needed across the entire cluster can be roughly estimated as:
 
 \[
 Storage \approx I \times T \times RF
 \]
 
-Ví dụ 40 MiB/s, retention 3 ngày và replication factor 3:
+For example, 40 MiB/s, 3-day retention, and replication factor 3:
 
 \[
 40 \times 86.400 \times 3 = 10.368.000\ MiB
 \]
 
-Tương đương khoảng 9,89 TiB dữ liệu logic nhân replication trên toàn cluster. Phép tính này chưa bao gồm index, segment, metadata, filesystem overhead, compaction, retention overlap, unclean shutdown, replica movement và headroom vận hành.
+Equivalent to about 9.89 TiB of logical data multiplied by replication across the cluster. This calculation excludes indexes, segments, metadata, filesystem overhead, compaction, retention overlap, unclean shutdowns, replica movement, and operational headroom.
 
-Nếu I là payload thô, công thức cho ước lượng dung lượng chưa nén. Hãy benchmark compression trên batch thực tế để ước lượng bytes lưu trên disk, không áp dụng một compression ratio giả định cho mọi topic. Với topic compacted, dung lượng còn phụ thuộc số key còn sống, tombstone retention và tốc độ log cleaner.
+If $I$ is raw payload, the formula estimates uncompressed capacity. Benchmark compression on realistic batches to estimate bytes stored on disk rather than applying one assumed compression ratio to all topics. For compacted topics, capacity also depends on live key count, tombstone retention, and log cleaner speed.
 
-### 3.3. Ước lượng network
+### 3.3. Estimating Network
 
-Network cần phục vụ nhiều luồng:
+The network must serve multiple streams:
 
-- Producer gửi record tới leader.
-- Leader replicate record tới follower replicas.
-- Consumer fetch dữ liệu từ broker.
-- Broker/controller trao đổi metadata và điều phối.
-- Replica reassignment, recovery và catch-up.
+- Producers sending records to leaders.
+- Leaders replicating records to follower replicas.
+- Consumers fetching data from brokers.
+- Brokers/controllers exchanging metadata and coordination.
+- Replica reassignment, recovery, and catch-up.
 
-Replication factor 3 không có nghĩa mọi broker đều gửi ba bản sao tới mọi node. Tuy nhiên, khi leader nhận dữ liệu, follower replicas phải fetch dữ liệu đó; tổng lưu lượng inter-broker tăng theo số replica và phân bố leader/follower.
+Replication factor 3 does not mean every broker sends three copies to every node. However, when a leader receives data, follower replicas must fetch that data; total inter-broker traffic grows with replica count and leader/follower placement.
 
-Consumer group thứ hai hoặc thứ ba đọc cùng topic sẽ tạo thêm egress traffic. Khi tính network, cộng cả replication traffic, consumer traffic, cross-rack/cross-zone transfer và traffic nền; kiểm tra từng NIC và từng rack thay vì chỉ nhìn tổng băng thông cluster.
+A second or third consumer group reading the same topic generates additional egress traffic. When sizing the network, include replication traffic, consumer traffic, cross-rack/cross-zone transfers, and background traffic; inspect per NIC and per rack rather than looking only at total cluster bandwidth.
 
-### 3.4. Partition và khả năng song song
+### 3.4. Partitions and Parallelism
 
-Partition là đơn vị song song quan trọng của Kafka. Một consumer group truyền thống không thể có nhiều consumer active xử lý cùng một partition tại cùng thời điểm.
+Partitions are a critical unit of parallelism in Kafka. A traditional consumer group cannot have multiple active consumers processing the same partition at the same time.
 
-Có thể ước lượng số partition ban đầu:
+Initial partition count can be estimated as:
 
 \[
 P \geq \left\lceil\max\left(
@@ -205,42 +205,42 @@ RequiredConsumerParallelism
 \right)\right\rceil
 \]
 
-Trong đó MeasuredThroughputPerPartition phải lấy từ benchmark với record size, replication, acks, compression và consumer behavior tương tự production. Công thức làm tròn P lên số nguyên tiếp theo; đây chỉ là mức khởi điểm để thử tải, không phải partition count tối ưu tự động.
+Where `MeasuredThroughputPerPartition` must come from a benchmark with record size, replication, `acks`, compression, and consumer behavior similar to production. The formula rounds $P$ up to the next integer; this is only a starting point for load testing, not an automatic optimal partition count.
 
-Đây chỉ là ước lượng ban đầu. Partition quá nhiều làm tăng metadata, file handles, leader/replica management, recovery time và chi phí rebalance. Partition quá ít giới hạn parallelism và có thể tạo hot partition nếu key distribution lệch.
+This is only an initial estimate. Too many partitions increase metadata, file handles, leader/replica management, recovery time, and rebalance cost. Too few partitions limit parallelism and can create hot partitions if key distribution is skewed.
 
-Kiểm tra key distribution:
+Check key distribution:
 
-- Key nào chiếm tỷ lệ record lớn?
-- Có hot customer/order/device không?
-- Partition có phân phối byte và record đều không?
-- Có key null khiến producer dùng sticky partitioning; batch có phân phối đủ đều qua thời gian không?
-- Có thể thay key hoặc tách workload theo topic không?
+- Which keys account for a large share of records?
+- Are there hot customers/orders/devices?
+- Do partitions distribute bytes and records evenly?
+- Are there null keys causing the producer to use sticky partitioning; do batches distribute evenly enough over time?
+- Can keys be changed or workloads split across topics?
 
-Đừng tăng partition chỉ để “tăng throughput” khi bottleneck thực tế là một hot key hoặc database downstream.
+Do not increase partitions just to "increase throughput" when the actual bottleneck is a hot key or a downstream database.
 
-## 4. Thiết lập baseline và benchmark có thể lặp lại
+## 4. Establishing a Baseline and Repeatable Benchmarks
 
-Một benchmark có ích phải có thể chạy lại và so sánh trước/sau.
+A useful benchmark must be repeatable and allow before/after comparison.
 
-### 4.1. Chuẩn bị môi trường
+### 4.1. Preparing the Environment
 
-Trước khi đo:
+Before measuring:
 
-1. Dùng cluster có broker, disk, network và replication gần với production.
-2. Tạo topic benchmark riêng, không ghi đè dữ liệu nghiệp vụ.
-3. Cố định partition count, replication factor, min ISR và retention.
-4. Ghi phiên bản Kafka, JVM, OS, filesystem và client.
-5. Ghi lại producer/consumer configs và record schema.
-6. Đồng bộ clock giữa các máy nếu đo end-to-end latency.
-7. Kiểm tra cluster khỏe mạnh, ISR đủ và không có rebalance/reassignment ngoài kế hoạch.
-8. Chạy warm-up trước khi lấy số liệu.
+1. Use a cluster with brokers, disks, network, and replication close to production.
+2. Create a dedicated benchmark topic; do not overwrite business data.
+3. Fix partition count, replication factor, min ISR, and retention.
+4. Record Kafka, JVM, OS, filesystem, and client versions.
+5. Record producer/consumer configs and record schemas.
+6. Synchronize clocks across machines if measuring end-to-end latency.
+7. Verify the cluster is healthy, ISR is complete, and there are no unplanned rebalances/reassignments.
+8. Run a warm-up before collecting measurements.
 
-Nếu benchmark trên một broker với replication factor 1, không suy ra hiệu năng hoặc durability của cluster production có nhiều broker và RF=3.
+If benchmarking on a single broker with replication factor 1, do not extrapolate the performance or durability of a multi-broker production cluster with RF=3.
 
-### 4.2. Chạy producer performance test
+### 4.2. Running the Producer Performance Test
 
-Kafka phân phối công cụ kafka-producer-perf-test.sh để đo tốc độ ghi với record có kích thước cố định. Từ Kafka 4.2, các công cụ performance test có các option nhất quán hơn; ví dụ dưới đây dùng --bootstrap-server và --command-config theo CLI Kafka 4.4:
+Kafka ships `kafka-producer-perf-test.sh` to measure write speed with fixed-size records. Since Kafka 4.2, performance test tools have more consistent options; the example below uses `--bootstrap-server` and `--command-config` per the Kafka 4.4 CLI:
 
 ~~~bash
 bin/kafka-producer-perf-test.sh \
@@ -252,7 +252,7 @@ bin/kafka-producer-perf-test.sh \
   --command-config producer-perf.properties
 ~~~
 
-Nội dung file producer-perf.properties:
+Contents of `producer-perf.properties`:
 
 ~~~properties
 acks=all
@@ -262,22 +262,22 @@ batch.size=65536
 linger.ms=5
 ~~~
 
-Ví dụ này chạy không giới hạn rate ở phía test tool (throughput=-1) để tìm mức producer có thể đạt trong điều kiện đã chọn. Cần kiểm tra cú pháp và options của script trong đúng bản Kafka đang cài.
+This example runs without rate limiting on the test tool side (`throughput=-1`) to find the rate the producer can achieve under the chosen conditions. Verify script syntax and options for the exact Kafka version installed.
 
-Chạy nhiều vòng với cùng điều kiện:
+Run multiple rounds under the same conditions:
 
-- Baseline với cấu hình mặc định phù hợp.
-- Thay một biến như compression hoặc linger.
-- So sánh records/s, MiB/s, average record size, request latency và broker resource.
-- Lặp lại để tránh kết luận từ một lần chạy may mắn.
+- Baseline with appropriate default settings.
+- Change one variable such as compression or linger.
+- Compare records/s, MiB/s, average record size, request latency, and broker resources.
+- Repeat to avoid drawing conclusions from a single lucky run.
 
-Perf test dùng record size cố định không thay thế benchmark với phân phối payload production. Công cụ này hữu ích để đo throughput và latency tổng hợp mà tool cung cấp; nếu cần p95/p99 theo record, hãy thu histogram từ ứng dụng/client hoặc tracing riêng vì average/max của một công cụ benchmark không thay thế percentile histogram.
+A perf test using a fixed record size does not replace benchmarking with a production payload distribution. This tool is useful for measuring aggregate throughput and latency reported by the tool; if per-record p95/p99 is needed, collect a histogram from the application/client or separate tracing because a benchmark tool's average/max does not replace a percentile histogram.
 
-Kafka 4.4 còn hỗ trợ các option producer performance test để kiểm soát key distribution như record-key-range, key-distribution (range hoặc random) và random-seed. Dùng chúng để tạo workload key lặp lại được hoặc mô phỏng phân phối key lệch; đừng chỉ benchmark với key phân phối đều nếu production có hot key.
+Kafka 4.4 also supports producer performance test options to control key distribution such as `record-key-range`, `key-distribution` (`range` or `random`), and `random-seed`. Use them to generate repeatable key workloads or simulate skewed key distributions; do not benchmark only with uniformly distributed keys if production has hot keys.
 
-### 4.3. Chạy consumer performance test
+### 4.3. Running the Consumer Performance Test
 
-Ví dụ đo tốc độ đọc:
+Example of measuring read speed:
 
 ~~~bash
 bin/kafka-consumer-perf-test.sh \
@@ -287,46 +287,46 @@ bin/kafka-consumer-perf-test.sh \
   --command-config consumer-perf.properties
 ~~~
 
-Nội dung file consumer-perf.properties:
+Contents of `consumer-perf.properties`:
 
 ~~~properties
 group.id=perf-consumer
 ~~~
 
-Trong Kafka 4.4, --messages đã được deprecated để thống nhất thành --num-records. Consumer perf test giúp đo khả năng fetch/deserialize ở workload đơn giản. Nó không bao gồm chi phí business handler, database, API call, commit policy hoặc serialization downstream. Muốn biết consumer application có theo kịp production hay không, cần benchmark end-to-end với handler thật hoặc workload mô phỏng sát thực tế.
+In Kafka 4.4, `--messages` was deprecated to standardize on `--num-records`. The consumer perf test helps measure fetch/deserialize capability on a simple workload. It does not include business handler costs, databases, API calls, commit policies, or downstream serialization. To know whether a consumer application can keep up with production, run an end-to-end benchmark with the real handler or a closely simulated workload.
 
-### 4.4. Benchmark end-to-end
+### 4.4. End-to-End Benchmark
 
-Với ứng dụng thực:
+With a real application:
 
-1. Tạo event có event ID và timestamp nguồn.
-2. Producer ghi event với cấu hình production.
-3. Consumer xử lý và ghi timestamp hoàn tất.
-4. Tính end-to-end latency từ timestamp nguồn đến side effect.
-5. Thu thập p50, p95, p99, throughput, error rate và consumer lag.
-6. Chạy steady load, peak load và burst.
-7. Thử khi một broker restart hoặc consumer bị rebalance nếu đó là tình huống SLO phải chịu được.
+1. Generate events with an event ID and source timestamp.
+2. Producer writes events with production settings.
+3. Consumer processes and records the completion timestamp.
+4. Calculate end-to-end latency from source timestamp to side effect.
+5. Collect p50, p95, p99, throughput, error rate, and consumer lag.
+6. Run steady load, peak load, and burst.
+7. Test during a broker restart or consumer rebalance if the SLO must withstand those scenarios.
 
-Đồng hồ giữa máy nguồn và máy consumer phải được đồng bộ; nếu clock skew lớn hơn latency đang đo, kết quả end-to-end không đáng tin cậy. Có thể đo duration bằng monotonic clock trong cùng process cho từng chặng, rồi truyền trace context để liên kết các span.
+Clocks between source machines and consumer machines must be synchronized; if clock skew is larger than the latency being measured, end-to-end results are unreliable. You can measure duration with a monotonic clock within the same process for each hop, then propagate trace context to correlate spans.
 
-### 4.5. Ma trận thử nghiệm
+### 4.5. Test Matrix
 
-| Lần thử | Thay đổi | Điều cần quan sát |
+| Run | Change | What to Observe |
 |---|---|---|
-| A | Cấu hình baseline | Throughput, p99, CPU, disk, network |
-| B | Tăng batch.size | Batch fullness, request rate, memory, p99 |
-| C | Tăng linger.ms | Batch size, request rate, producer latency |
-| D | Đổi compression codec | CPU, bytes trên wire/disk, throughput |
-| E | Điều chỉnh fetch.min.bytes | Consumer throughput và fetch latency |
-| F | Tăng partition/consumer | Parallelism, skew, broker overhead |
-| G | Tăng replication factor hoặc bật acks=all | Durability, replication latency, network |
-| H | Tăng processing cost | Consumer lag và catch-up rate |
+| A | Baseline config | Throughput, p99, CPU, disk, network |
+| B | Increase `batch.size` | Batch fullness, request rate, memory, p99 |
+| C | Increase `linger.ms` | Batch size, request rate, producer latency |
+| D | Change compression codec | CPU, wire/disk bytes, throughput |
+| E | Adjust `fetch.min.bytes` | Consumer throughput and fetch latency |
+| F | Increase partitions/consumers | Parallelism, skew, broker overhead |
+| G | Increase replication factor or enable `acks=all` | Durability, replication latency, network |
+| H | Increase processing cost | Consumer lag and catch-up rate |
 
-Chỉ thay một biến hoặc một nhóm biến có quan hệ trực tiếp mỗi lần. Nếu đồng thời tăng batch, partition, thread, buffer và disk, bạn sẽ không biết thay đổi nào tạo ra kết quả.
+Change only one variable or one directly related group of variables at a time. If you simultaneously increase batch, partitions, threads, buffers, and disk, you will not know which change produced the result.
 
-## 5. Đọc throughput-latency curve
+## 5. Reading the Throughput-Latency Curve
 
-Khi tăng tải từ thấp lên cao, throughput thường tăng gần tuyến tính ở giai đoạn đầu. Đến một điểm, throughput bắt đầu tăng chậm trong khi latency tăng nhanh. Đây là vùng saturation knee.
+As load increases from low to high, throughput typically scales nearly linearly at first. At a certain point, throughput begins growing slowly while latency rises rapidly. This is the saturation knee region.
 
 ~~~mermaid
 flowchart LR
@@ -336,36 +336,36 @@ flowchart LR
     D --> E[Latency spike / timeout]
 ~~~
 
-Mục tiêu vận hành là chọn tải mục tiêu nằm dưới saturation knee với headroom đủ cho burst, failover và catch-up. Không chọn điểm cao nhất mà benchmark có thể đạt trong vài giây nếu latency p99 đã tăng mạnh hoặc error rate bắt đầu xuất hiện.
+The operational goal is to choose a target load below the saturation knee with enough headroom for bursts, failover, and catch-up. Do not choose the highest point a benchmark can reach for a few seconds if p99 latency has already spiked or error rates have started appearing.
 
-Một kết quả benchmark cần trình bày ít nhất:
+A benchmark result should present at least:
 
-| Chỉ số | Baseline | Candidate | Mục tiêu |
+| Metric | Baseline | Candidate | Target |
 |---|---:|---:|---|
-| Producer records/s | Đo thực tế | Đo thực tế | Đạt workload |
-| Producer p99 | Đo thực tế | Đo thực tế | Không vượt SLO |
-| Consumer records/s | Đo thực tế | Đo thực tế | Cao hơn ingress khi catch up |
-| End-to-end p99 | Đo thực tế | Đo thực tế | Không vượt SLO |
-| CPU broker | Đo thực tế | Đo thực tế | Còn headroom |
-| Disk latency/queue | Đo thực tế | Đo thực tế | Không bão hòa |
-| Network throughput | Đo thực tế | Đo thực tế | Không chạm NIC limit |
-| Error/throttle rate | Đo thực tế | Đo thực tế | Không tăng bất thường |
+| Producer records/s | Measured | Measured | Meets workload |
+| Producer p99 | Measured | Measured | Within SLO |
+| Consumer records/s | Measured | Measured | Higher than ingress during catch-up |
+| End-to-end p99 | Measured | Measured | Within SLO |
+| Broker CPU | Measured | Measured | Headroom remaining |
+| Disk latency/queue | Measured | Measured | Not saturated |
+| Network throughput | Measured | Measured | Below NIC limit |
+| Error/throttle rate | Measured | Measured | No abnormal increase |
 
-Không so sánh throughput nếu điều kiện durability khác nhau. Ví dụ acks=1 và acks=all không phải hai cấu hình tương đương về guarantee.
+Do not compare throughput when durability conditions differ. For example, `acks=1` and `acks=all` are not equivalent configurations in terms of guarantees.
 
-## 6. Tối ưu producer
+## 6. Optimizing the Producer
 
-Producer hiệu quả thường gom nhiều record thành batch, nén theo batch và gửi nhiều request song song trong giới hạn an toàn.
+Efficient producers typically group multiple records into batches, compress per batch, and send multiple requests in parallel within safe limits.
 
-### 6.1. Batching: batch.size và linger.ms
+### 6.1. Batching: batch.size and linger.ms
 
-- batch.size là giới hạn kích thước batch theo partition. Batch lớn hơn có thể giảm số request và tăng hiệu quả compression, nhưng dùng thêm buffer memory.
-- linger.ms là thời gian producer chờ thêm record để gom batch nếu batch chưa đầy.
-- Batch được tạo riêng theo partition; nhiều partition hoạt động đồng thời cần nhiều batch buffer.
+- `batch.size` is the per-partition batch size limit. Larger batches can reduce request count and improve compression efficiency, but use more buffer memory.
+- `linger.ms` is how long the producer waits for more records to accumulate into a batch if the batch is not yet full.
+- Batches are created per partition; many concurrently active partitions require many batch buffers.
 
-Trong Kafka 4.4, linger.ms mặc định là 5 ms; default đổi từ 0 lên 5 ms ở Kafka 4.0 vì batch lớn thường cải thiện hiệu suất với latency tương đương hoặc thấp hơn trong nhiều workload. Không áp dụng con số này như SLO; hãy đo với tốc độ event và số partition của ứng dụng.
+In Kafka 4.4, `linger.ms` defaults to 5 ms; the default changed from 0 to 5 ms in Kafka 4.0 because larger batches often improve efficiency with comparable or lower latency across many workloads. Do not treat this number as an SLO; measure against your application's event rate and partition count.
 
-Ví dụ cấu hình thử nghiệm:
+Example test configuration:
 
 ~~~properties
 batch.size=65536
@@ -373,33 +373,33 @@ linger.ms=5
 buffer.memory=67108864
 ~~~
 
-Nếu producer gửi record thưa, tăng linger có thể làm latency tăng mà batch vẫn nhỏ. Nếu producer có traffic dày trên nhiều partition, batch lớn hơn có thể giảm request rate. Theo dõi batch-size-avg, records-per-request-avg và request rate để xác nhận.
+If the producer sends sparse records, increasing linger can raise latency while batches remain small. If the producer has heavy traffic across many partitions, larger batches can reduce request rate. Monitor `batch-size-avg`, `records-per-request-avg`, and request rate to confirm.
 
 ### 6.2. Compression
 
-Kafka producer nén toàn batch. Codec phổ biến:
+The Kafka producer compresses the entire batch. Common codecs:
 
-| Codec | Đặc điểm |
+| Codec | Characteristics |
 |---|---|
-| none | Không tốn CPU nén nhưng tốn network và disk hơn |
-| gzip | Compression ratio thường tốt nhưng CPU cost cao hơn |
-| snappy | Tập trung tốc độ nén/giải nén |
-| lz4 | Thường có độ trễ thấp và throughput tốt |
-| zstd | Có thể đạt compression ratio cao, tùy level và CPU |
+| none | No compression CPU cost, higher network and disk usage |
+| gzip | Often good compression ratio, higher CPU cost |
+| snappy | Focused on compression/decompression speed |
+| lz4 | Typically low latency and good throughput |
+| zstd | Can achieve high compression ratio, depending on level and CPU |
 
-Compression hiệu quả hơn khi batch có nhiều record tương tự. Hãy so sánh:
+Compression is more effective when a batch contains many similar records. Compare:
 
-- CPU producer và broker.
-- Bytes/s trên network.
-- Disk write rate và storage footprint.
-- Compression ratio thực tế.
+- Producer and broker CPU.
+- Bytes/s on the network.
+- Disk write rate and storage footprint.
+- Actual compression ratio.
 - Producer/consumer latency.
 
-Chọn codec theo tổng chi phí, không chỉ theo compression ratio. Nếu producer đã CPU-bound, codec nặng có thể làm throughput giảm dù network bytes giảm.
+Choose a codec based on total cost, not compression ratio alone. If the producer is already CPU-bound, a heavy codec can reduce throughput even though network bytes decrease.
 
-### 6.3. Acknowledgement và idempotence
+### 6.3. Acknowledgement and Idempotence
 
-Ví dụ cấu hình ưu tiên durability:
+Example durability-first configuration:
 
 ~~~properties
 acks=all
@@ -408,35 +408,35 @@ max.in.flight.requests.per.connection=5
 compression.type=lz4
 ~~~
 
-acks=all yêu cầu leader chờ các replica trong ISR theo semantics của Kafka. Kết hợp min.insync.replicas ở topic/broker để xác định số replica tối thiểu phải có trước khi write được chấp nhận.
+`acks=all` requires the leader to wait for in-sync replicas according to Kafka semantics. Combine with `min.insync.replicas` at the topic/broker level to define the minimum number of replicas that must be present before a write is accepted.
 
-Idempotent producer giúp tránh duplicate do retry của cùng producer session. Nó không loại bỏ duplicate do ứng dụng gửi lại cùng business event trong một producer session mới hoặc do retry ở tầng nghiệp vụ. Dùng event ID/idempotency ở downstream nếu nghiệp vụ cần.
+An idempotent producer helps prevent duplicates caused by retries within the same producer session. It does not eliminate duplicates caused by the application re-sending the same business event in a new producer session or by business-layer retries. Use event IDs/idempotency downstream if business logic requires it.
 
-Kafka producer hiện đại bật idempotence mặc định nếu không có cấu hình xung đột. Khi bật rõ ràng, các ràng buộc quan trọng gồm acks=all, retries lớn hơn 0 và max.in.flight.requests.per.connection không vượt 5.
+Modern Kafka producers enable idempotence by default if there are no conflicting configurations. When explicitly enabled, important constraints include `acks=all`, `retries` greater than 0, and `max.in.flight.requests.per.connection` not exceeding 5.
 
-Không giảm acks hoặc tắt idempotence chỉ để tăng benchmark throughput nếu durability/ordering là yêu cầu của production.
+Do not lower `acks` or disable idempotence solely to increase benchmark throughput if durability/ordering is a production requirement.
 
-### 6.4. Buffer và backpressure
+### 6.4. Buffers and Backpressure
 
-buffer.memory là ngân sách buffer record chờ gửi. Đây không phải giới hạn cứng tổng memory của producer; compression và request in-flight có thể dùng thêm memory.
+`buffer.memory` is the buffer budget for records waiting to be sent. This is not a hard cap on total producer memory; compression and in-flight requests can use additional memory.
 
-Khi producer gửi nhanh hơn tốc độ broker nhận, buffer đầy. send() có thể block tối đa max.block.ms rồi ném exception. Đây là backpressure có chủ đích, không nên che bằng cách tăng buffer vô hạn.
+When the producer sends faster than brokers can accept, the buffer fills up. `send()` can block for up to `max.block.ms` and then throw an exception. This is intentional backpressure and should not be masked by increasing the buffer indefinitely.
 
-Theo dõi:
+Monitor:
 
-- buffer-available-bytes.
-- bufferpool-wait-time.
-- buffer-exhausted-rate và buffer-exhausted-total.
-- waiting-threads.
-- request latency và retry rate.
+- `buffer-available-bytes`.
+- `bufferpool-wait-time`.
+- `buffer-exhausted-rate` and `buffer-exhausted-total`.
+- `waiting-threads`.
+- Request latency and retry rate.
 
-Nếu buffer cạn, hãy tìm nguyên nhân broker/network chậm hoặc producer quá tải trước khi tăng memory. Tăng buffer chỉ kéo dài thời gian trước khi ứng dụng chịu backpressure.
+If the buffer runs dry, investigate why brokers/network are slow or why the producer is overloaded before increasing memory. Increasing the buffer only delays the time until the application experiences backpressure.
 
-### 6.5. Gửi bất đồng bộ
+### 6.5. Asynchronous Sending
 
-Tránh gọi get() ngay sau từng send() nếu không cần đồng bộ từng record. Cách đó biến producer thành tuần tự và giảm batching/in-flight concurrency.
+Avoid calling `get()` immediately after every `send()` unless per-record synchronization is required. That turns the producer sequential and reduces batching/in-flight concurrency.
 
-Ví dụ:
+Example:
 
 ~~~java
 ProducerRecord<String, String> record =
@@ -452,415 +452,415 @@ producer.send(record, (metadata, exception) -> {
 });
 ~~~
 
-Callback cần ngắn và không thực hiện database/API call chậm. Nếu callback làm công việc nặng, chuyển sang executor có giới hạn và quản lý backpressure.
+Callbacks must be short and must not perform slow database/API calls. If a callback needs heavy work, offload it to a bounded executor with backpressure management.
 
-## 7. Tối ưu consumer
+## 7. Optimizing the Consumer
 
-Consumer fetch theo batch và có thể lấy dữ liệu từ nhiều partition trong một request. Tối ưu fetch cần cân bằng throughput, latency, memory và thời gian xử lý trước lần poll tiếp theo.
+Consumers fetch in batches and can retrieve data from multiple partitions in a single request. Fetch tuning must balance throughput, latency, memory, and processing time before the next poll.
 
-### 7.1. fetch.min.bytes và fetch.max.wait.ms
+### 7.1. fetch.min.bytes and fetch.max.wait.ms
 
-- fetch.min.bytes: số byte tối thiểu broker nên trả về; nếu chưa đủ, broker có thể đợi thêm dữ liệu.
-- fetch.max.wait.ms: thời gian tối đa broker chờ để đạt fetch.min.bytes trước khi trả response.
+- `fetch.min.bytes`: minimum bytes the broker should return; if not yet met, the broker can wait for more data.
+- `fetch.max.wait.ms`: maximum time the broker waits to reach `fetch.min.bytes` before returning a response.
 
-Default fetch.min.bytes=1 và fetch.max.wait.ms=500 ưu tiên trả dữ liệu sớm khi có record, nhưng server có thể đợi tối đa thời gian fetch wait nếu chưa đạt fetch.min.bytes. fetch.max.wait.ms áp dụng cho local log fetch; remote fetch có cấu hình wait riêng. Tăng fetch.min.bytes có thể tăng throughput khi traffic dày nhưng tăng latency khi traffic thưa.
+Defaults `fetch.min.bytes=1` and `fetch.max.wait.ms=500` favor returning data early when records are available, though the server can wait up to the fetch wait duration if `fetch.min.bytes` is not yet satisfied. `fetch.max.wait.ms` applies to local log fetches; remote fetches have a separate wait configuration. Increasing `fetch.min.bytes` can raise throughput under heavy traffic but increases latency when traffic is sparse.
 
-Ví dụ workload ưu tiên batch:
+Example batch-oriented workload:
 
 ~~~properties
 fetch.min.bytes=65536
 fetch.max.wait.ms=50
 ~~~
 
-Đây là điểm thử nghiệm, không phải cấu hình chung cho mọi consumer. Nếu consumer cần event gần realtime, tăng fetch wait có thể làm p99 end-to-end xấu đi.
+This is an experimental starting point, not a universal configuration for all consumers. If a consumer requires near-real-time events, increasing fetch wait can worsen end-to-end p99.
 
-### 7.2. Giới hạn kích thước fetch
+### 7.2. Fetch Size Limits
 
-- max.partition.fetch.bytes: lượng dữ liệu tối đa broker trả về cho mỗi partition trong fetch.
-- fetch.max.bytes: giới hạn tổng dữ liệu cho một fetch request.
-- max.poll.records: số record tối đa trả về trong một lần poll().
+- `max.partition.fetch.bytes`: maximum data the broker returns per partition in a fetch.
+- `fetch.max.bytes`: total data limit for a single fetch request.
+- `max.poll.records`: maximum number of records returned in a single `poll()` call.
 
-Trong Kafka 4.4, default max.partition.fetch.bytes là 1 MiB, fetch.max.bytes là 50 MiB và max.poll.records là 500. Fetch limit không phải hard cap tuyệt đối nếu batch đầu tiên cần được trả để consumer có thể tiến triển.
+In Kafka 4.4, default `max.partition.fetch.bytes` is 1 MiB, `fetch.max.bytes` is 50 MiB, and `max.poll.records` is 500. Fetch limits are not absolute hard caps if the first batch must be returned so the consumer can make progress.
 
-max.poll.records chỉ giới hạn số record được trả về trong một lần poll; nó không thay đổi underlying fetch behavior. Consumer có thể đã cache record từ fetch request trước và trả dần qua nhiều lần poll.
+`max.poll.records` only limits the number of records returned in one poll; it does not change underlying fetch behavior. The consumer may already have cached records from a previous fetch request and return them gradually across multiple poll calls.
 
-Nếu record batch lớn hơn per-partition fetch limit, cần kiểm tra cả broker/topic message.max.bytes hoặc max.message.bytes và khả năng memory của consumer. Không tăng giới hạn tùy tiện vì một record batch lớn có thể làm tăng peak memory.
+If a record batch exceeds the per-partition fetch limit, check broker/topic `message.max.bytes` or `max.message.bytes` as well as consumer memory capacity. Do not raise limits arbitrarily because a large record batch can spike peak memory.
 
-### 7.3. Poll, xử lý và commit
+### 7.3. Poll, Processing, and Commit
 
-Consumer phải gọi poll() đều đặn. Nếu business processing trong một batch quá lâu, consumer có thể vượt max.poll.interval.ms, bị xem là không còn tiến triển và dẫn tới rebalance.
+The consumer must call `poll()` regularly. If business processing in a batch takes too long, the consumer can exceed `max.poll.interval.ms`, be considered no longer making progress, and trigger a rebalance.
 
-Hướng xử lý:
+Mitigation approaches:
 
-- Giảm max.poll.records để giới hạn công việc mỗi batch.
-- Tối ưu business handler và downstream pool.
-- Dùng pause/resume khi cần kiểm soát partition đang bị nghẽn.
-- Chỉ tăng max.poll.interval.ms sau khi hiểu thời gian xử lý p99 và tác động tới recovery.
-- Nếu xử lý song song, giữ thứ tự commit offset theo partition; không commit vượt qua record chưa hoàn tất.
+- Reduce `max.poll.records` to bound the work per batch.
+- Optimize business handlers and downstream pools.
+- Use `pause`/`resume` when needed to control congested partitions.
+- Increase `max.poll.interval.ms` only after understanding p99 processing time and recovery impact.
+- If processing in parallel, preserve per-partition offset commit order; never commit past incomplete records.
 
-Không gọi commitSync() sau mỗi record nếu không cần guarantee đó; commit quá thường xuyên tạo thêm request và latency. Ngược lại, commit quá thưa làm tăng lượng record có thể phải xử lý lại sau crash. Chọn commit interval/batch theo durability và idempotency của consumer.
+Do not call `commitSync()` after every record unless that guarantee is required; committing too frequently creates extra requests and latency. Conversely, committing too infrequently increases the number of records that may have to be reprocessed after a crash. Choose commit interval/batching according to consumer durability and idempotency.
 
-### 7.4. Consumer concurrency và partition
+### 7.4. Consumer Concurrency and Partitions
 
-Trong consumer group truyền thống, số consumer active song song bị giới hạn bởi số partition được assign. Nếu topic có 8 partition và chạy 20 consumer member, một số member sẽ idle.
+In a traditional consumer group, the number of concurrently active consumers is bounded by the number of assigned partitions. If a topic has 8 partitions and 20 consumer members run, some members will remain idle.
 
-Tăng số partition có thể tăng parallelism nhưng cần đánh giá:
+Increasing partition count can raise parallelism, but evaluate:
 
-- Key ordering và partition mapping.
-- Metadata, file handles và replica overhead.
+- Key ordering and partition mapping.
+- Metadata, file handles, and replica overhead.
 - Rebalance duration.
-- Khả năng xử lý của broker.
-- Hot key và downstream contention.
+- Broker processing capacity.
+- Hot keys and downstream contention.
 
-Nếu consumer lag chỉ tăng ở một partition, tăng consumer count không giải quyết được hot partition. Kiểm tra key distribution, record processing time và downstream contention.
+If consumer lag grows on only one partition, adding consumers will not solve the hot partition. Inspect key distribution, record processing time, and downstream contention.
 
-## 8. Tối ưu broker và hạ tầng
+## 8. Optimizing Brokers and Infrastructure
 
-### 8.1. Disk và page cache
+### 8.1. Disk and Page Cache
 
-Kafka dựa nhiều vào filesystem page cache để phục vụ log reads. RAM dành cho page cache có thể quan trọng không kém heap JVM.
+Kafka relies heavily on the filesystem page cache to serve log reads. RAM reserved for page cache can be just as important as JVM heap.
 
-Các điểm cần kiểm tra:
+Checkpoints:
 
-- Disk latency, throughput, IOPS và queue depth.
-- Có bị noisy neighbor hoặc volume throttling không?
-- Dữ liệu log có nằm trên volume nhanh, ổn định không?
-- Có đủ dung lượng cho retention, replica recovery và reassignment không?
-- Có swap hoặc memory pressure làm giảm page cache không?
-- Có đang flush đồng bộ quá thường xuyên do cấu hình hoặc workload không?
+- Disk latency, throughput, IOPS, and queue depth.
+- Are there noisy neighbors or volume throttling?
+- Are log data files placed on fast, consistent volumes?
+- Is there enough capacity for retention, replica recovery, and reassignment?
+- Is swap or memory pressure shrinking the page cache?
+- Is synchronous flushing happening too frequently due to configuration or workload?
 
-Không đặt log.flush.interval.ms rất thấp chỉ để cố tăng durability mà chưa hiểu fsync cost. Kafka dựa vào replication và OS page cache; durability cần được thiết kế bằng replication, acks, ISR, storage và failure model phù hợp. flush không thay thế replication.
+Do not set `log.flush.interval.ms` very low just to try to increase durability without understanding fsync cost. Kafka relies on replication and OS page cache; durability must be designed with proper replication, `acks`, ISR, storage, and failure models. Flushing does not replace replication.
 
-### 8.2. CPU, network và thread pools
+### 8.2. CPU, Network, and Thread Pools
 
-Broker có thread pools cho network request và I/O processing. Trong Kafka 4.4, các cấu hình phổ biến gồm:
+Brokers have thread pools for network requests and I/O processing. In Kafka 4.4, common configs include:
 
-- num.network.threads: thread nhận request từ network và gửi response; mỗi listener (trừ controller listener) có pool riêng.
-- num.io.threads: thread xử lý request, có thể bao gồm disk I/O.
-- num.replica.fetchers: số fetcher threads dùng cho replication.
+- `num.network.threads`: threads receiving requests from the network and sending responses; each listener (except the controller listener) has its own pool.
+- `num.io.threads`: threads processing requests, which may include disk I/O.
+- `num.replica.fetchers`: number of fetcher threads used for replication.
 
-Default không phải khuyến nghị sizing cho mọi cluster. Tăng thread có thể cải thiện parallelism khi pool thực sự là bottleneck, nhưng cũng tăng context switching, memory và CPU contention. Theo dõi request queue và idle percent trước khi điều chỉnh.
+Defaults are not sizing recommendations for all clusters. Adding threads can improve parallelism when a pool is genuinely the bottleneck, but it also increases context switching, memory usage, and CPU contention. Monitor request queues and idle percentages before tuning.
 
-Kafka cho phép cập nhật động một số thread pool configs trong giới hạn nhất định của phiên bản. Đọc cột Update Mode trong broker config reference; không giả định mọi cấu hình đều dynamic hoặc thay đổi có hiệu lực ngay.
+Kafka allows dynamic updates to certain thread pool configs within version-specific limits. Read the Update Mode column in the broker config reference; do not assume every setting is dynamic or takes effect immediately.
 
-### 8.3. Replication và durability
+### 8.3. Replication and Durability
 
-Replication tăng độ bền dữ liệu nhưng tiêu thụ network, disk và CPU. Khi producer dùng acks=all, latency có thể phụ thuộc follower replication và ISR health.
+Replication increases durability but consumes network, disk, and CPU. When producers use `acks=all`, latency can depend on follower replication and ISR health.
 
-Theo dõi:
+Monitor:
 
 - Under-replicated partitions.
 - Under-min-ISR partitions.
 - ISR shrink/expand.
 - Replica fetch lag.
 - Produce request remote time.
-- Leader distribution giữa broker.
+- Leader distribution across brokers.
 
-Không giảm replication factor hoặc min.insync.replicas chỉ để cải thiện benchmark. Nếu broker chậm vì replica fetcher hoặc network inter-broker, cần xử lý đúng bottleneck.
+Do not lower the replication factor or `min.insync.replicas` solely to improve benchmarks. If brokers are slow due to replica fetchers or the inter-broker network, address the actual bottleneck.
 
-### 8.4. Compression ở broker và topic
+### 8.4. Compression at Broker and Topic Level
 
-Topic-level compression.type=producer giữ codec producer đã chọn; broker có thể được cấu hình để recompress theo codec topic. Recompression làm tăng CPU broker và có thể ảnh hưởng throughput. Chỉ thay đổi khi có lý do lưu trữ hoặc tương thích rõ ràng.
+Topic-level `compression.type=producer` preserves the codec chosen by the producer; the broker can be configured to recompress according to the topic codec. Recompression increases broker CPU and can impact throughput. Change it only when there is a clear storage or compatibility reason.
 
-Đo compression ratio và CPU ở producer, broker và consumer. Codec tốt nhất phụ thuộc payload, batch size, hardware và tỷ lệ nén.
+Measure compression ratio and CPU across producer, broker, and consumer. The best codec depends on payload, batch size, hardware, and compression ratio.
 
-### 8.5. Quota và noisy neighbor
+### 8.5. Quotas and Noisy Neighbors
 
-Quota theo user/client-id có thể giới hạn producer/consumer bandwidth hoặc request rate. Quota bảo vệ cluster khỏi một client chiếm hết tài nguyên nhưng có thể tạo throttle time.
+Quotas by user/client-id can cap producer/consumer bandwidth or request rate. Quotas protect the cluster from a single client consuming all resources, though they can introduce throttle time.
 
-Theo dõi throttle-time và byte-rate theo principal/client-id. Nếu chỉ một service bị chậm, kiểm tra quota trước khi tăng tài nguyên toàn cluster.
+Monitor `throttle-time` and `byte-rate` by principal/client-id. If only one service is slow, check quotas before scaling cluster-wide resources.
 
-## 9. Đọc metrics để tìm bottleneck
+## 9. Reading Metrics to Find Bottlenecks
 
-Không tối ưu bằng cảm giác. Ghép metrics của client, broker, OS và dependency theo cùng một khoảng thời gian.
+Do not optimize by guesswork. Correlate client, broker, OS, and dependency metrics over the same time window.
 
-### 9.1. Producer metrics
+### 9.1. Producer Metrics
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signs to Investigate |
 |---|---|---|
-| record-send-rate | Tốc độ gửi record | Thấp hơn workload trong khi app vẫn tạo event |
-| request-latency-avg / request-latency-max | Thời gian request producer | Tăng cùng broker/network saturation |
-| batch-size-avg | Kích thước batch trung bình | Quá nhỏ so với batch.size khi traffic dày |
-| records-per-request-avg | Số record mỗi request | Thấp có thể tạo nhiều request overhead |
-| compression-rate-avg | Tỷ lệ kích thước batch đã nén trên kích thước trước nén | Giá trị thấp hơn thường biểu thị batch nén nhỏ hơn |
-| buffer-available-bytes | Buffer còn trống | Giảm liên tục khi broker không theo kịp |
-| bufferpool-wait-time | Thời gian chờ buffer | Tăng nghĩa là producer chịu backpressure |
-| buffer-exhausted-rate | Tần suất cạn buffer | Tăng là dấu hiệu nghiêm trọng |
-| waiting-threads | Số thread ứng dụng chờ buffer | Tăng khi buffer pool bị nghẽn |
-| record-error-rate / retry rate | Lỗi và retry | Có thể do broker, network, timeout hoặc quota |
+| `record-send-rate` | Record send rate | Lower than workload while the app is still generating events |
+| `request-latency-avg` / `request-latency-max` | Producer request duration | Rises alongside broker/network saturation |
+| `batch-size-avg` | Average batch size | Too small relative to `batch.size` under heavy traffic |
+| `records-per-request-avg` | Records per request | Low values may cause high request overhead |
+| `compression-rate-avg` | Ratio of compressed batch size to uncompressed size | Lower values generally indicate smaller compressed batches |
+| `buffer-available-bytes` | Remaining free buffer | Drops continuously when brokers cannot keep up |
+| `bufferpool-wait-time` | Buffer wait time | Rising values mean the producer is experiencing backpressure |
+| `buffer-exhausted-rate` | Rate of buffer exhaustion | Rising values are a serious warning sign |
+| `waiting-threads` | Number of application threads waiting for buffer | Rises when the buffer pool is congested |
+| `record-error-rate` / retry rate | Errors and retries | May stem from brokers, network, timeouts, or quotas |
 
-### 9.2. Consumer metrics
+### 9.2. Consumer Metrics
 
-| Metric | Ý nghĩa | Dấu hiệu cần điều tra |
+| Metric | Meaning | Signs to Investigate |
 |---|---|---|
-| records-consumed-rate | Tốc độ nhận record | Thấp hơn producer ingress |
-| bytes-consumed-rate | Tốc độ byte nhận | So với network và fetch batch |
-| fetch-latency-avg / max | Latency fetch request | Cao có thể do broker hoặc fetch wait |
-| fetch-size-avg | Kích thước fetch trung bình | Quá nhỏ khi traffic dày |
-| records-lag-avg / records-lag-max | Lag trung bình/lớn nhất theo partition | Theo dõi xu hướng và phát hiện partition nóng |
-| commit-latency-avg | Thời gian commit offset | Tăng khi coordinator/network chậm |
-| poll-idle-ratio-avg | Tỷ lệ thời gian consumer idle giữa các poll | Giá trị thấp có thể cho thấy app bận xử lý |
+| `records-consumed-rate` | Record consumption rate | Lower than producer ingress |
+| `bytes-consumed-rate` | Byte consumption rate | Compare against network and fetch batches |
+| `fetch-latency-avg` / `max` | Fetch request latency | High values may be due to brokers or fetch wait |
+| `fetch-size-avg` | Average fetch size | Too small under heavy traffic |
+| `records-lag-avg` / `records-lag-max` | Average/maximum lag per partition | Track trends and detect hot partitions |
+| `commit-latency-avg` | Offset commit duration | Rises when coordinator/network is slow |
+| `poll-idle-ratio-avg` | Fraction of time consumer is idle between polls | Low values may indicate the app is busy processing |
 
-Tên metric JMX có thể khác giữa client version và exporter. Dùng metric catalog của phiên bản đang chạy và kiểm tra MBean thực tế.
+JMX metric names may vary across client versions and exporters. Consult the metric catalog for the running version and inspect actual MBeans.
 
-### 9.3. Broker request metrics
+### 9.3. Broker Request Metrics
 
-Request latency của broker có thể phân rã thành:
+Broker request latency can be broken down into:
 
-- RequestQueueTimeMs: thời gian request chờ trong queue.
-- LocalTimeMs: thời gian broker xử lý request tại node.
-- RemoteTimeMs: thời gian chờ remote/follower trong một số request như produce với acks=all.
-- ResponseSendTimeMs: thời gian gửi response về client.
-- TotalTimeMs: tổng thời gian request.
+- `RequestQueueTimeMs`: time a request waits in the queue.
+- `LocalTimeMs`: time the broker spends processing the request locally on the node.
+- `RemoteTimeMs`: time waiting on remote/followers in certain requests such as produce with `acks=all`.
+- `ResponseSendTimeMs`: time spent sending the response back to the client.
+- `TotalTimeMs`: total request duration.
 
-Một số pattern:
+Common patterns:
 
-| Pattern | Khả năng cần kiểm tra |
+| Pattern | Likely Areas to Check |
 |---|---|
-| QueueTime tăng, LocalTime thấp | Request handler/network pool hoặc burst queue |
-| LocalTime tăng, CPU cao | Serialization, compression, request processing hoặc CPU contention |
-| RemoteTime tăng với produce acks=all | Follower lag, inter-broker network hoặc disk follower |
-| ResponseSendTime tăng | Network egress, socket buffer hoặc client chậm đọc |
-| Fetch latency tăng cùng disk await | Disk read/page cache pressure |
-| Throttle time tăng | Quota đang áp dụng |
+| QueueTime rises, LocalTime low | Request handler/network pool or burst queue |
+| LocalTime rises, CPU high | Serialization, compression, request processing, or CPU contention |
+| RemoteTime rises with produce `acks=all` | Follower lag, inter-broker network, or follower disk |
+| ResponseSendTime rises | Network egress, socket buffers, or slow-reading clients |
+| Fetch latency rises with disk await | Disk read/page cache pressure |
+| Throttle time rises | Quotas are being enforced |
 
-### 9.4. Broker idle metrics
+### 9.4. Broker Idle Metrics
 
-Hai metric quan trọng:
+Two key metrics:
 
-- NetworkProcessorAvgIdlePercent: tỷ lệ thời gian network processor idle.
-- RequestHandlerAvgIdlePercent: tỷ lệ thời gian request handler thread idle.
+- `NetworkProcessorAvgIdlePercent`: fraction of time network processors are idle.
+- `RequestHandlerAvgIdlePercent`: fraction of time request handler threads are idle.
 
-Nếu idle percent giảm kéo dài đồng thời queue và latency tăng, pool tương ứng có thể đang bão hòa. Không dùng một ngưỡng cố định cho mọi cluster; so sánh với baseline và các metric khác.
+If idle percent stays low while queues and latency rise, the corresponding pool may be saturating. Do not apply one fixed threshold to every cluster; compare against baselines and other metrics.
 
-### 9.5. OS và JVM metrics
+### 9.5. OS and JVM Metrics
 
-Quan sát:
+Observe:
 
 - CPU user/system, run queue, CPU throttling.
-- Disk read/write latency, utilization, queue depth và throughput.
-- Network bytes, packet drop, retransmit, connection count.
-- Heap used/committed, allocation rate, GC pause và safepoint.
-- Page cache, swap, major page faults và memory pressure.
-- File descriptors và socket backlog.
+- Disk read/write latency, utilization, queue depth, and throughput.
+- Network bytes, packet drops, retransmits, connection count.
+- Heap used/committed, allocation rate, GC pauses, and safepoints.
+- Page cache, swap, major page faults, and memory pressure.
+- File descriptors and socket backlog.
 
-Nếu broker metrics bình thường nhưng end-to-end latency tăng, kiểm tra application thread pool, serialization, database/API downstream và network giữa các zone.
+If broker metrics look normal while end-to-end latency rises, check application thread pools, serialization, downstream databases/APIs, and cross-zone networking.
 
-## 10. Chẩn đoán theo triệu chứng
+## 10. Diagnosing by Symptom
 
-### 10.1. Producer throughput thấp, CPU thấp
+### 10.1. Low Producer Throughput, Low CPU
 
-Kiểm tra:
+Check:
 
-1. linger.ms và batch size có khiến request quá nhỏ không?
-2. Producer có gọi get() đồng bộ sau từng send không?
-3. Có quá nhiều partition ít traffic khiến batch không đầy không?
-4. Network latency hoặc quota có đang giới hạn không?
-5. Producer có buffer wait hoặc retry không?
-6. Broker có queue/remote time tăng không?
+1. Are `linger.ms` and `batch.size` making requests too small?
+2. Is the producer calling synchronous `get()` after every send?
+3. Are there too many low-traffic partitions preventing batches from filling?
+4. Are network latency or quotas limiting throughput?
+5. Is the producer experiencing buffer waits or retries?
+6. Are brokers showing rising queue/remote time?
 
-### 10.2. Producer throughput thấp, CPU cao
+### 10.2. Low Producer Throughput, High CPU
 
-Kiểm tra compression codec/level, serializer, interceptor, TLS, garbage collection và record transformation. Thử codec khác trên cùng workload và so sánh CPU với network/disk savings.
+Check compression codec/level, serializers, interceptors, TLS, garbage collection, and record transformations. Test another codec on the same workload and compare CPU against network/disk savings.
 
-### 10.3. Consumer lag tăng liên tục
+### 10.3. Continuously Growing Consumer Lag
 
-Tính:
+Calculate:
 
 \[
 LagGrowthRate = ProduceRate - ConsumeRate
 \]
 
-Nếu producer duy trì 30.000 records/s nhưng consumer chỉ xử lý 24.000 records/s, backlog tăng khoảng 6.000 records mỗi giây trong điều kiện đơn giản.
+If the producer sustains 30,000 records/s while consumers process only 24,000 records/s, the backlog grows by roughly 6,000 records per second under simple conditions.
 
-Kiểm tra partition nóng, processing time, downstream pool, commit behavior, rebalance và quota. Tăng consumer count chỉ có tác dụng nếu còn partition/task có thể phân phối và downstream còn capacity.
+Check hot partitions, processing time, downstream pools, commit behavior, rebalances, and quotas. Adding consumers only helps if partitions/tasks remain available to distribute and downstream systems still have capacity.
 
-### 10.4. Latency p99 tăng nhưng throughput không đổi
+### 10.4. p99 Latency Rises While Throughput Stays Flat
 
-Đây thường là dấu hiệu queueing hoặc tail latency ở một thành phần:
+This is typically a sign of queueing or tail latency in one component:
 
-- Broker request queue hoặc disk latency tăng.
-- Một partition/leader bị nóng.
-- GC pause hoặc CPU throttling.
-- Downstream dependency có latency tail cao.
-- Retry/backoff tạo đuôi latency.
-- Quota throttle.
+- Broker request queue or disk latency increasing.
+- A hot partition/leader.
+- GC pauses or CPU throttling.
+- A downstream dependency with high tail latency.
+- Retries/backoff creating a latency tail.
+- Quota throttling.
 
-Phân rã end-to-end trace theo producer, broker, fetch, processing và downstream để tìm chặng tăng.
+Break down end-to-end traces across producer, broker, fetch, processing, and downstream to locate the rising stage.
 
-### 10.5. Sau khi tăng partition, hiệu năng giảm
+### 10.5. Performance Drops After Increasing Partitions
 
-Kiểm tra:
+Check:
 
-- Metadata và leader count tăng.
-- File descriptors và replica count tăng.
-- Rebalance hoặc replica reassignment đang chạy.
-- Key distribution không đều.
-- Consumer concurrency vượt khả năng database/API.
-- Partition nhỏ làm batch producer khó đầy hơn.
+- Metadata and leader count increased.
+- File descriptors and replica count increased.
+- Rebalance or replica reassignment is in progress.
+- Uneven key distribution.
+- Consumer concurrency exceeds database/API capacity.
+- Smaller per-partition volume makes producer batches harder to fill.
 
-Tăng partition không phải lúc nào cũng tăng throughput.
+Adding partitions does not always increase throughput.
 
-## 11. Capacity planning cho burst và catch-up
+## 11. Capacity Planning for Bursts and Catch-Up
 
-### 11.1. Backlog trong burst
+### 11.1. Backlog During Bursts
 
-Nếu ingress rate lớn hơn consumer processing rate, backlog tăng:
+If ingress rate exceeds consumer processing rate, backlog grows:
 
 \[
 Backlog(t) = (IngressRate - ConsumeRate) \times t
 \]
 
-Ví dụ producer nhận 25.000 records/s trong 10 phút, consumer xử lý 20.000 records/s:
+For example, the producer ingests 25,000 records/s for 10 minutes while the consumer processes 20,000 records/s:
 
 \[
 (25.000 - 20.000) \times 600 = 3.000.000\ records
 \]
 
-Sau burst, nếu producer trở về 15.000 records/s và consumer có thể xử lý 25.000 records/s, tốc độ drain backlog là 10.000 records/s. Thời gian xử lý backlog:
+After the burst, if the producer returns to 15,000 records/s and the consumer can process 25,000 records/s, the backlog drain rate is 10,000 records/s. Time to clear the backlog:
 
 \[
 3.000.000 / 10.000 = 300\ seconds
 \]
 
-Tức khoảng 5 phút, giả sử không có giới hạn khác và processing rate ổn định.
+That is roughly 5 minutes, assuming no other limits and a stable processing rate.
 
-### 11.2. Consumer catch-up
+### 11.2. Consumer Catch-Up
 
-Consumer cần có capacity lớn hơn ingress trong giai đoạn drain:
+Consumers need higher capacity than ingress during the drain phase:
 
 \[
 CatchUpRate = ConsumeRate - IngressRate
 \]
 
-Nếu catch-up rate bằng 0 hoặc âm, backlog không giảm. Nếu workload downstream không cho phép tăng concurrency, cần điều chỉnh SLO recovery hoặc giới hạn burst ở producer.
+If catch-up rate is zero or negative, the backlog will not shrink. If the downstream workload does not allow increasing concurrency, adjust the recovery SLO or rate-limit bursts at the producer.
 
-### 11.3. Node failure và headroom
+### 11.3. Node Failure and Headroom
 
-Capacity planning cần kiểm tra cluster khi mất một broker:
+Capacity planning must test the cluster when one broker is lost:
 
-- Leader partitions có được phân phối lại không?
-- Network còn đủ để replica catch up không?
-- Disk còn đủ để nhận replica và retention không?
-- Consumer có bị rebalance đồng thời không?
-- Controller quorum còn khỏe mạnh không?
-- Broker còn lại có đủ CPU/network để nhận traffic không?
+- Are leader partitions redistributed?
+- Is network capacity sufficient for replicas to catch up?
+- Is disk space sufficient for replicas and retention?
+- Do consumers rebalance simultaneously?
+- Is the controller quorum healthy?
+- Do remaining brokers have enough CPU/network to absorb the traffic?
 
-Đừng chỉ benchmark cluster ở trạng thái tất cả node khỏe mạnh nếu SLO yêu cầu chịu được một broker failure.
+Do not benchmark the cluster only when all nodes are healthy if the SLO requires surviving a broker failure.
 
-## 12. Quy trình tối ưu có kiểm soát
+## 12. Controlled Optimization Process
 
-Thực hiện theo thứ tự:
+Follow this order:
 
-1. **Định nghĩa SLO:** throughput, latency percentile, error rate, backlog và recovery time.
-2. **Chụp workload:** record size, key distribution, partition, replication, acks, compression, consumer groups.
-3. **Đo baseline:** client, broker, OS, disk, network và dependency.
-4. **Xác định bottleneck:** CPU, disk, network, thread, partition skew hay downstream.
-5. **Chọn một thay đổi:** chỉ thay một biến hoặc một nhóm biến có quan hệ trực tiếp.
-6. **Chạy lại cùng benchmark:** giữ nguyên data shape và thời lượng.
-7. **So sánh trade-off:** throughput, p99, error, durability, resource và chi phí.
-8. **Canary production:** áp dụng trên phạm vi nhỏ, quan sát trước khi rollout rộng.
-9. **Rollback:** có ngưỡng dừng và cấu hình cũ sẵn sàng.
-10. **Ghi lại kết quả:** version, config diff, workload, thời điểm và số liệu.
+1. **Define SLOs:** throughput, latency percentiles, error rate, backlog, and recovery time.
+2. **Capture the workload:** record size, key distribution, partitions, replication, `acks`, compression, consumer groups.
+3. **Measure baseline:** client, broker, OS, disk, network, and dependencies.
+4. **Identify the bottleneck:** CPU, disk, network, threads, partition skew, or downstream.
+5. **Choose one change:** change only one variable or one directly related group of variables.
+6. **Re-run the same benchmark:** keep data shape and duration identical.
+7. **Compare trade-offs:** throughput, p99, errors, durability, resources, and cost.
+8. **Production canary:** roll out to a small scope and observe before broad deployment.
+9. **Rollback:** keep stop thresholds and previous configurations ready.
+10. **Document results:** versions, config diffs, workload, timestamps, and metrics.
 
-### 12.1. Bảng quyết định nhanh
+### 12.1. Quick Decision Table
 
-| Nút thắt đã xác nhận | Thử nghiệm có thể thực hiện | Rủi ro cần theo dõi |
+| Confirmed Bottleneck | Experiment to Try | Risks to Monitor |
 |---|---|---|
-| Batch nhỏ, request rate cao | Tăng linger/batch hoặc cải thiện async send | Producer p99 và buffer memory |
-| Network bandwidth cao | Thử compression và kiểm tra consumer egress | CPU compression, consumer CPU |
-| Producer buffer cạn | Tìm broker/network bottleneck, sau đó sizing buffer | Memory và thời gian backpressure |
-| Consumer fetch batch nhỏ | Điều chỉnh fetch.min.bytes/wait và fetch limits | End-to-end latency và memory |
-| Consumer processing chậm | Tối ưu handler, bounded concurrency, partition capacity | Ordering, database pool, rebalance |
-| Broker request queue tăng | Kiểm tra network threads, client burst và connection pattern | Context switching, thread contention |
-| Broker LocalTime tăng | Kiểm tra CPU, disk, compression và request workload | CPU/IO saturation |
-| RemoteTime/replica lag tăng | Kiểm tra follower disk/network và replica fetchers | ISR shrink và durability |
-| Một partition nóng | Kiểm tra key skew và partitioner strategy | Ordering và key migration |
-| Quota throttle | Điều chỉnh quota theo capacity và fairness | Noisy neighbor, tenant isolation |
+| Small batches, high request rate | Increase linger/batch or improve async send | Producer p99 and buffer memory |
+| High network bandwidth | Try compression and inspect consumer egress | Compression CPU, consumer CPU |
+| Producer buffer exhausted | Find broker/network bottleneck, then size buffer | Memory and backpressure duration |
+| Small consumer fetch batches | Adjust `fetch.min.bytes`/wait and fetch limits | End-to-end latency and memory |
+| Slow consumer processing | Optimize handler, bounded concurrency, partition capacity | Ordering, database pool, rebalances |
+| Growing broker request queue | Check network threads, client bursts, and connection patterns | Context switching, thread contention |
+| Growing broker `LocalTime` | Check CPU, disk, compression, and request workload | CPU/IO saturation |
+| Growing `RemoteTime`/replica lag | Check follower disk/network and replica fetchers | ISR shrink and durability |
+| One hot partition | Check key skew and partitioner strategy | Ordering and key migration |
+| Quota throttling | Tune quotas according to capacity and fairness | Noisy neighbors, tenant isolation |
 
-Không áp dụng bảng như công thức tự động. Mỗi thay đổi phải được kiểm chứng trên workload cụ thể và đúng version.
+Do not apply this table as an automatic formula. Every change must be verified against the specific workload and version.
 
-## 13. Những lỗi tối ưu thường gặp
+## 13. Common Optimization Mistakes
 
-- Chỉ đo records/s: bỏ qua kích thước payload và byte throughput.
-- Chỉ nhìn average latency: không phát hiện p99/p99.9 tăng.
-- Benchmark trên một broker: không đại diện replication và failover production.
-- Tăng batch quá lớn: tăng memory và latency khi traffic thưa.
-- Tăng buffer vô hạn: trì hoãn backpressure thay vì sửa bottleneck.
-- Tắt compression: có thể làm network/disk trở thành bottleneck.
-- Giảm acks hoặc replication: đổi durability lấy throughput mà không đánh giá rủi ro.
-- Tăng partition liên tục: làm tăng overhead và có thể không giải quyết hot key.
-- Tăng số consumer member vượt số partition: tạo member idle mà không tăng parallelism hữu ích.
-- Tăng max.poll.interval để che handler chậm: kéo dài thời gian phát hiện consumer không tiến triển.
-- Thay nhiều config cùng lúc: không biết biến nào tạo ra kết quả.
-- Dùng benchmark ngắn: bỏ qua page cache, GC, compaction, retention và backlog dài hạn.
-- Không ghi lại config/version: không thể tái lập hoặc rollback kết quả.
+- Measuring only records/s: ignoring payload size and byte throughput.
+- Looking only at average latency: missing p99/p99.9 spikes.
+- Benchmarking on a single broker: failing to represent production replication and failover.
+- Making batches too large: increasing memory usage and latency under sparse traffic.
+- Expanding buffers indefinitely: delaying backpressure instead of fixing the bottleneck.
+- Disabling compression: potentially making network/disk the bottleneck.
+- Lowering `acks` or replication: trading durability for throughput without assessing risk.
+- Continuously increasing partitions: increasing overhead and possibly failing to solve hot keys.
+- Scaling consumer members beyond partition count: creating idle members without adding useful parallelism.
+- Increasing `max.poll.interval` to hide slow handlers: delaying detection of stalled consumers.
+- Changing multiple configs simultaneously: unable to tell which variable caused the outcome.
+- Running short benchmarks: missing page cache effects, GC, compaction, retention, and long-term backlogs.
+- Not recording configs/versions: unable to reproduce or roll back results.
 
-## 14. Bài thực hành và tự kiểm tra
+## 14. Practice Exercises and Self-Check
 
-### Thực hành A — Xác định SLO
+### Practice A — Define an SLO
 
-1. Chọn một workload như order events hoặc telemetry.
-2. Ghi records/s, bytes/s, record size p50/p95, peak và burst.
-3. Đặt producer p99 và end-to-end p99.
-4. Xác định consumer lag tối đa và backlog drain time.
-5. Ghi durability policy: replication factor, min ISR, acks và idempotence.
-6. Viết workload profile để nhóm khác có thể chạy lại benchmark.
+1. Pick a workload such as order events or telemetry.
+2. Record records/s, bytes/s, p50/p95 record size, peak, and burst.
+3. Set producer p99 and end-to-end p99.
+4. Define maximum consumer lag and backlog drain time.
+5. Document the durability policy: replication factor, min ISR, `acks`, and idempotence.
+6. Write a workload profile so another team can reproduce the benchmark.
 
-### Thực hành B — Producer benchmark
+### Practice B — Producer Benchmark
 
-1. Tạo topic perf-events với partition và replication factor đã định.
-2. Chạy kafka-producer-perf-test.sh với record size cố định.
-3. Ghi baseline records/s, MiB/s và broker resource.
-4. Thử thay batch.size và linger.ms.
-5. Thử lz4 và zstd trên cùng workload.
-6. So sánh p99, CPU, network và disk.
-7. Giữ lại cấu hình có trade-off phù hợp SLO thay vì chọn throughput cao nhất.
+1. Create a `perf-events` topic with the planned partition count and replication factor.
+2. Run `kafka-producer-perf-test.sh` with a fixed record size.
+3. Record baseline records/s, MiB/s, and broker resources.
+4. Experiment with changing `batch.size` and `linger.ms`.
+5. Test `lz4` and `zstd` on the same workload.
+6. Compare p99, CPU, network, and disk.
+7. Keep the configuration with trade-offs matching the SLO rather than picking the highest throughput.
 
-### Thực hành C — Consumer benchmark
+### Practice C — Consumer Benchmark
 
-1. Tạo đủ dữ liệu trên topic benchmark.
-2. Chạy kafka-consumer-perf-test.sh và đo bytes/s, records/s.
-3. Chạy consumer application có business handler mô phỏng.
-4. Thử fetch.min.bytes và fetch.max.wait.ms.
-5. Thử max.poll.records và số consumer member.
-6. Quan sát lag theo từng partition và thời gian drain backlog.
-7. Tạo một hot key để thấy tác động của partition skew.
+1. Populate sufficient data on the benchmark topic.
+2. Run `kafka-consumer-perf-test.sh` and measure bytes/s and records/s.
+3. Run a consumer application with a simulated business handler.
+4. Experiment with `fetch.min.bytes` and `fetch.max.wait.ms`.
+5. Experiment with `max.poll.records` and number of consumer members.
+6. Observe per-partition lag and backlog drain time.
+7. Introduce a hot key to observe the impact of partition skew.
 
-### Thực hành D — Tìm bottleneck
+### Practice D — Find the Bottleneck
 
-1. Thu producer, consumer, broker JMX và OS metrics cùng thời điểm.
-2. Tạo tải tăng dần từ thấp tới peak.
-3. Quan sát thời điểm throughput không tăng nhưng p99 bắt đầu tăng.
-4. Đối chiếu RequestQueueTimeMs, LocalTimeMs, RemoteTimeMs và ResponseSendTimeMs.
-5. Kiểm tra CPU, disk latency, network và quota.
-6. Đưa ra một giả thuyết bottleneck và một thay đổi kiểm chứng.
-7. Chạy lại benchmark và ghi kết quả trước/sau.
+1. Collect producer, consumer, broker JMX, and OS metrics over the same period.
+2. Ramp load gradually from low to peak.
+3. Observe when throughput stops growing while p99 begins climbing.
+4. Correlate `RequestQueueTimeMs`, `LocalTimeMs`, `RemoteTimeMs`, and `ResponseSendTimeMs`.
+5. Inspect CPU, disk latency, network, and quotas.
+6. Formulate one bottleneck hypothesis and one verification change.
+7. Re-run the benchmark and record before/after results.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-1. Throughput records/s khác bytes/s như thế nào?
-2. Vì sao p99 có thể xấu dù average latency vẫn thấp?
-3. SLO producer ACK có khác end-to-end SLO không?
-4. Workload profile cần chứa những thuộc tính nào?
-5. Công thức sơ bộ ước lượng storage có những biến nào và thiếu những overhead gì?
-6. Vì sao replication factor làm tăng network và storage cost?
-7. Làm thế nào ước lượng số partition ban đầu?
-8. Vì sao hot key không được giải quyết chỉ bằng tăng consumer count?
-9. batch.size và linger.ms ảnh hưởng throughput/latency ra sao?
-10. Vì sao compression ratio cao chưa chắc là lựa chọn tốt nhất?
-11. acks=all và idempotence bảo vệ điều gì?
-12. max.poll.records có thay đổi underlying fetch behavior không?
-13. Consumer lag tăng liên tục cho biết điều gì?
-14. RequestQueueTimeMs và RemoteTimeMs giúp phân biệt bottleneck nào?
-15. Vì sao benchmark cần chạy đủ lâu và giữ workload giống production?
-16. Saturation knee là gì và nên chọn operating point ở đâu?
+1. How does records/s throughput differ from bytes/s?
+2. Why can p99 be poor even when average latency remains low?
+3. How does a producer ACK SLO differ from an end-to-end SLO?
+4. What attributes should a workload profile contain?
+5. What variables are in the rough storage estimation formula and what overheads are omitted?
+6. Why does replication factor increase network and storage costs?
+7. How do you estimate an initial partition count?
+8. Why is a hot key not solved merely by increasing consumer count?
+9. How do `batch.size` and `linger.ms` affect throughput/latency?
+10. Why is a high compression ratio not necessarily the best choice?
+11. What do `acks=all` and idempotence protect against?
+12. Does `max.poll.records` change underlying fetch behavior?
+13. What does continuously growing consumer lag indicate?
+14. Which bottlenecks do `RequestQueueTimeMs` and `RemoteTimeMs` help distinguish?
+15. Why must benchmarks run long enough and maintain a production-like workload?
+16. What is the saturation knee and where should the operating point be chosen?
 
-## Kết luận
+## Conclusion
 
-Hiệu năng Kafka cần được quản lý bằng SLO và workload profile có thể đo. Throughput cho biết lượng dữ liệu xử lý, latency percentile phản ánh trải nghiệm và tail behavior, còn resource metrics cho thấy cluster còn headroom hay đang bão hòa. Hãy ước lượng storage/network/partition trước, đo baseline bằng benchmark lặp lại, sau đó điều chỉnh producer batching/compression, consumer fetch/poll và broker resource theo bottleneck đã xác nhận. Mọi tối ưu phải giữ đúng durability, ordering và recovery requirement; cấu hình nhanh nhất trong một bài test ngắn chưa chắc là cấu hình phù hợp cho production.
+Kafka performance must be managed through measurable SLOs and workload profiles. Throughput shows how much data is processed, latency percentiles reflect user experience and tail behavior, and resource metrics show whether the cluster has headroom or is saturating. Estimate storage/network/partitions first, measure a baseline with repeatable benchmarks, then tune producer batching/compression, consumer fetch/poll, and broker resources according to confirmed bottlenecks. All optimizations must preserve durability, ordering, and recovery requirements; the fastest configuration in a short test is not necessarily the right configuration for production.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka 4.4 — Producer Configs](https://kafka.apache.org/44/configuration/producer-configs/)
 - [Apache Kafka 4.4 — Consumer and Share Consumer Configs](https://kafka.apache.org/44/configuration/consumer-configs/)

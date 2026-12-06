@@ -1,47 +1,47 @@
-# Thiết kế đối tượng giá trị có ý nghĩa nghiệp vụ
+# Designing Value Objects with Domain Meaning
 
-> **Chủ đề:** Data Persistence Relational Access ORM JPA  
-> **Chương:** Kiểu giá trị
+> **Topic:** Data Persistence Relational Access ORM JPA  
+> **Chapter:** Value Types
 
-Trong hệ thống dùng JPA, một thuộc tính không nhất thiết chỉ là `String`, `BigDecimal` hay `LocalDate`. Những dữ liệu như **số tiền kèm đơn vị tiền tệ**, **mã sản phẩm**, **địa chỉ giao hàng** hoặc **khoảng ngày có hiệu lực** thường mang quy tắc nghiệp vụ riêng. Nếu chỉ lưu chúng dưới dạng các field rời rạc, code có thể cho phép trạng thái vô nghĩa: cộng USD với VND, lưu số tiền không đúng độ chính xác, ghép mã sản phẩm không hợp lệ hoặc tạo khoảng ngày có điểm kết thúc trước điểm bắt đầu.
+In a system using JPA, an attribute does not necessarily have to be just `String`, `BigDecimal`, or `LocalDate`. Data such as **a monetary amount with a currency**, **a product code**, **a shipping address**, or **an effective date range** often carry their own domain rules. If they are stored only as loose fields, the code can allow meaningless states: adding USD and VND, storing an amount with the wrong precision, assembling an invalid product code, or creating a date range whose end is before its start.
 
-**Value Object (đối tượng giá trị)** giúp đưa ý nghĩa và quy tắc đó vào một kiểu dữ liệu. Giá trị được nhận diện bởi **nội dung có ý nghĩa nghiệp vụ**, thay vì một ID riêng. Trong JPA, đối tượng giá trị thường được ánh xạ qua `@Embeddable`/`@Embedded`, `AttributeConverter` hoặc `@ElementCollection`, nhưng quyết định thiết kế domain phải đi trước quyết định annotation.
+A **Value Object** helps encapsulate that meaning and those rules into a dedicated data type. A value is identified by **its domain-meaningful content**, rather than by a separate ID. In JPA, value objects are commonly mapped via `@Embeddable`/`@Embedded`, `AttributeConverter`, or `@ElementCollection`, but the domain design decision must precede the annotation decision.
 
-Bài này hướng dẫn từ cách nhận diện một value object, xây dựng các bất biến (*invariants*), xác định equality và tính bất biến, đến ánh xạ JPA và cập nhật dữ liệu an toàn.
+This lesson guides you from identifying a value object, enforcing invariants, and defining equality and immutability, to JPA mapping and safe data updates.
 
-## 1. Kết quả cần đạt
+## 1. Learning Outcomes
 
-Sau bài học, bạn nên có thể:
+After this lesson, you should be able to:
 
-- Phân biệt **Entity** và **Value Object** qua identity, vòng đời và cách so sánh.
-- Nhận biết khi nào cần tạo một kiểu `Money`, `ProductCode`, `Address` hay `DateRange` thay vì truyền các primitive rời rạc.
-- Thiết kế constructor/factory chỉ cho phép giá trị hợp lệ; đặt hành vi nghiệp vụ bên trong kiểu dữ liệu.
-- Áp dụng tư duy **immutable value**: thay thế đối tượng khi giá trị đổi, giữ `equals()`/`hashCode()` ổn định.
-- Ánh xạ một value object có nhiều thuộc tính bằng `@Embeddable` và `@Embedded`; tái sử dụng cùng kiểu bằng `@AttributeOverrides`.
-- Ánh xạ một value object vào **một cột** với `AttributeConverter`; hiểu khác biệt với embedded object.
-- Dùng `@ElementCollection` khi entity sở hữu một tập giá trị và hiểu hệ quả về lifecycle, SQL và hiệu năng.
-- Giữ ràng buộc nghiệp vụ nhất quán giữa Java, JPA mapping, database constraint và các đường nhập dữ liệu.
+- Distinguish between an **Entity** and a **Value Object** by identity, lifecycle, and comparison semantics.
+- Recognize when to introduce a `Money`, `ProductCode`, `Address`, or `DateRange` type instead of passing loose primitives.
+- Design constructors/factories that only allow valid values, and place domain behavior inside the data type itself.
+- Apply the **immutable value** mindset: replace the object when the value changes, keeping `equals()`/`hashCode()` stable.
+- Map a multi-attribute value object with `@Embeddable` and `@Embedded`; reuse the same type with `@AttributeOverrides`.
+- Map a value object to a **single column** with `AttributeConverter`; understand how it differs from an embedded object.
+- Use `@ElementCollection` when an entity owns a collection of values and understand its lifecycle, SQL, and performance implications.
+- Keep domain constraints consistent across Java, JPA mappings, database constraints, and data ingestion paths.
 
-## 2. Value Object khác Entity ở đâu?
+## 2. How Is a Value Object Different from an Entity?
 
-Xét hai đối tượng:
+Consider two objects:
 
-- **Đơn hàng #1024:** dù khách thay địa chỉ nhận hàng, đó vẫn là cùng đơn hàng. Đơn hàng có identity và lịch sử riêng.
-- **Địa chỉ giao hàng:** “12 Nguyễn Huệ, Quận 1, TP.HCM” mô tả một giá trị. Nếu hai đơn hàng có cùng địa chỉ này, hai bản địa chỉ có thể có **giá trị bằng nhau** mà không nhất thiết phải chia sẻ một bản ghi địa chỉ độc lập.
+- **Order #1024:** even if the customer changes the delivery address, it is still the same order. An order has its own identity and history.
+- **Shipping address:** "12 Nguyễn Huệ, District 1, Ho Chi Minh City" describes a value. If two orders have this same address, the two address instances can have **equal values** without necessarily sharing an independent address record.
 
-| Tiêu chí | Entity | Value Object |
+| Criterion | Entity | Value Object |
 |---|---|---|
-| Câu hỏi nhận diện | “Có phải **cùng thực thể**?” | “Có mang **cùng giá trị**?” |
-| Identity | Thường có ID riêng và tồn tại xuyên qua thay đổi | Không cần identity độc lập để so sánh |
-| Equality | Thường dựa trên entity identity theo chính sách domain | Thường dựa trên các thành phần tạo nên giá trị |
-| Thay đổi | Có thể đổi thuộc tính trong khi vẫn là cùng entity | Thường tạo giá trị mới để thay thế |
-| Vòng đời | Có thể được tìm, cập nhật, xóa độc lập | Thường thuộc về một entity hoặc aggregate |
-| Ví dụ | `Order`, `Customer`, `Invoice` | `Money`, `ProductCode`, `Address`, `DateRange` |
-| JPA thông dụng | `@Entity`, `@Id` | `@Embeddable`, `@Embedded` hoặc `@Convert` |
+| Identifying question | "Is it the **same entity**?" | "Does it carry the **same value**?" |
+| Identity | Typically has its own ID and persists across changes | Does not need an independent identity for comparison |
+| Equality | Typically based on entity identity per domain policy | Typically based on the components that make up the value |
+| Mutability | Can change attributes while remaining the same entity | Typically creates a new value to replace the old one |
+| Lifecycle | Can be looked up, updated, and deleted independently | Typically belongs to an entity or aggregate |
+| Examples | `Order`, `Customer`, `Invoice` | `Money`, `ProductCode`, `Address`, `DateRange` |
+| Common JPA annotations | `@Entity`, `@Id` | `@Embeddable`, `@Embedded`, or `@Convert` |
 
-**Điểm phân biệt quan trọng:** có nhiều bản ghi chứa cùng một địa chỉ không làm địa chỉ tự trở thành entity. Ngược lại, nếu hệ thống quản lý “địa điểm nhận hàng” với trạng thái hoạt động, phân quyền, lịch sử, mã định danh và quan hệ dùng chung, **địa điểm** có thể là một entity. Cùng tên gọi “Address” có thể dẫn đến hai mô hình khác nhau tùy nghiệp vụ.
+**Key distinction:** having multiple records containing the same address does not automatically make the address an entity. Conversely, if a system manages "delivery locations" with active status, permissions, history, an identifier, and shared relationships, a **location** may be an entity. The same name "Address" can lead to two different models depending on the business domain.
 
-### 2.1. Identity, equality và vòng đời
+### 2.1. Identity, Equality, and Lifecycle
 
 ```text
 Entity: Order#1024
@@ -56,53 +56,53 @@ Entity: Order#2048
    |
    +-- total = Money(120.00, "USD")
 
-Hai Order khác nhau vì ID khác nhau.
-Hai Address có thể bằng nhau về nội dung.
-Hai Money có thể bằng nhau nếu cả amount và currency đều bằng nhau.
+The two Orders are different because their IDs are different.
+The two Addresses can be equal in content.
+The two Money instances can be equal if both amount and currency are equal.
 ```
 
-Không nên dùng toàn bộ dữ liệu hiện tại để định nghĩa identity của `Order`: thay đổi địa chỉ không được làm đơn hàng “biến thành” entity khác. Nhưng với `Money`, thay đổi số tiền chính là tạo ra một giá trị khác.
+You should not use all of the current data to define the identity of `Order`: changing the address must not make the order "turn into" a different entity. With `Money`, however, changing the monetary amount literally creates a different value.
 
-### 2.2. Domain Value Object và JPA embeddable không hoàn toàn đồng nghĩa
+### 2.2. Domain Value Object and JPA Embeddable Are Not Strictly Synonymous
 
-**Value Object** là quyết định thiết kế mô hình nghiệp vụ. **`@Embeddable`** là một cơ chế ánh xạ của JPA. Nhiều value object phù hợp với embeddable, nhưng có loại được ánh xạ vào một cột bằng converter hoặc được dùng chỉ trong domain mà không cần lưu trực tiếp.
+A **Value Object** is a domain modeling decision. **`@Embeddable`** is a JPA mapping mechanism. Many value objects fit well as embeddables, while others are mapped to a single column using a converter or used solely within the domain without being persisted directly.
 
-Ngược lại, đánh dấu một lớp `@Embeddable` **không tự động** khiến nó có bất biến nghiệp vụ, immutable, hoặc có implementation `equals()/hashCode()` đúng. Annotation chỉ nói cho JPA biết cách ánh xạ các thuộc tính của lớp vào dữ liệu lưu trữ.
+Conversely, annotating a class with `@Embeddable` **does not automatically** give it domain invariants, immutability, or a correct `equals()/hashCode()` implementation. The annotation only tells JPA how to map the class's attributes to stored data.
 
-## 3. Khi nào nên trích xuất một Value Object?
+## 3. When Should You Extract a Value Object?
 
-Một kiểu dữ liệu đáng cân nhắc khi xuất hiện một hoặc nhiều tín hiệu sau:
+A dedicated type is worth considering when one or more of the following signals appear:
 
-1. **Có tên và ý nghĩa nghiệp vụ riêng:** số tiền, mã SKU, số điện thoại, khoảng hiệu lực, địa chỉ.
-2. **Có quy tắc hợp lệ:** amount không thể cộng khác currency, khoảng ngày phải có start trước end, mã hàng phải theo định dạng được chấp nhận.
-3. **Các field luôn đi cùng nhau:** `amount` và `currencyCode` mà bị tách ra thì dễ sử dụng sai.
-4. **Có hành vi dựa trên chính giá trị:** `Money.add`, `DateRange.contains`, `ProductCode.of`.
-5. **Cần so sánh theo nội dung:** hai mã chuẩn hóa bằng nhau, hai khoản tiền cùng amount và currency.
-6. **Nhiều use case lặp lại cùng quy tắc:** nếu mỗi service tự kiểm tra định dạng hay rounding, logic sẽ lệch nhau.
-7. **Truyền tham số kiểu primitive dễ nhầm:** `createPayment("USD", 120)` có thể đảo vị trí hoặc thiếu kiểm tra; `createPayment(Money.of(...))` diễn đạt ý nghĩa hơn.
+1. **It has a distinct domain name and meaning:** monetary amount, SKU code, phone number, validity period, address.
+2. **It has validation rules:** amounts cannot be added across different currencies, a date range must have start before end, a product code must follow an accepted format.
+3. **Fields always travel together:** separating `amount` and `currencyCode` makes them easy to misuse.
+4. **There is behavior tied to the value itself:** `Money.add`, `DateRange.contains`, `ProductCode.of`.
+5. **Comparison by content is needed:** two normalized codes are equal, two monetary amounts with the same amount and currency are equal.
+6. **Multiple use cases repeat the same rules:** if every service checks formatting or rounding on its own, logic will drift.
+7. **Passing primitive parameters is error-prone:** `createPayment("USD", 120)` can swap arguments or skip validation; `createPayment(Money.of(...))` expresses intent much more clearly.
 
-Không cần biến mọi `String` hay `int` thành một lớp riêng. Một kiểu value object đáng giá khi nó **đặt tên đúng cho khái niệm và chịu trách nhiệm thực thi quy tắc**, không đơn thuần đóng gói field để thêm boilerplate.
+There is no need to turn every `String` or `int` into its own class. A value object type is worthwhile when it **names the concept accurately and takes responsibility for enforcing rules**, rather than merely wrapping fields and adding boilerplate.
 
-### 3.1. Câu hỏi trước khi viết class
+### 3.1. Questions to Answer Before Writing the Class
 
-Với mỗi ứng viên, ghi rõ:
+For each candidate, write down:
 
-- **Các thành phần:** giá trị gồm những thông tin nào? Ví dụ `Money` = số tiền + mã tiền tệ.
-- **Invariant:** trạng thái nào bị cấm? Ví dụ amount không phải `null`; scale lưu trữ phù hợp.
-- **Chuẩn hóa:** có loại bỏ khoảng trắng, chuẩn hóa chữ hoa hoặc scale không? Có mất thông tin không?
-- **Equality:** hai giá trị nào được xem là cùng một giá trị?
-- **Các phép toán:** cộng, so sánh, đổi đơn vị, kiểm tra bao gồm… có quy tắc gì?
-- **Ownership:** đối tượng giá trị thuộc entity nào? Có cần được truy cập/cập nhật độc lập không?
-- **Persistence shape:** lưu vào một cột, nhiều cột cùng bảng hay bảng collection riêng?
-- **Lỗi:** đầu vào sai được báo ở đâu, bằng exception/validation nào và database kiểm tra lại ra sao?
+- **Components:** what information makes up the value? For example, `Money` = amount + currency code.
+- **Invariants:** what states are forbidden? For example, amount must not be `null`; storage scale must be appropriate.
+- **Normalization:** should whitespace be trimmed, or letter case or scale normalized? Does normalization lose information?
+- **Equality:** which two values are considered the same value?
+- **Operations:** addition, comparison, unit conversion, containment checks... what rules apply?
+- **Ownership:** which entity owns the value object? Does it need to be accessed/updated independently?
+- **Persistence shape:** stored in a single column, multiple columns in the same table, or a separate collection table?
+- **Errors:** where is invalid input reported, via which exception/validation, and how does the database re-check it?
 
-Sau khi trả lời, mới quyết định mapping JPA cụ thể.
+Only after answering these should you decide on the specific JPA mapping.
 
-## 4. Nguyên tắc thiết kế: tạo giá trị hợp lệ và giữ nguyên ngữ nghĩa
+## 4. Design Principles: Creating Valid Values and Preserving Semantics
 
-### 4.1. Encapsulation thay cho các field tách rời
+### 4.1. Encapsulation Instead of Loose Fields
 
-Thiết kế dễ sai:
+Error-prone design:
 
 ```java
 class Product {
@@ -111,26 +111,26 @@ class Product {
 }
 
 BigDecimal total = product.priceAmount.add(discountAmount);
-// Không ai kiểm tra currency của hai số tiền.
+// Nobody checks the currency of the two monetary amounts.
 ```
 
-Cách tiếp cận value object:
+Value object approach:
 
 ```java
 Money price = Money.of(new BigDecimal("125.00"), "USD");
 Money fee = Money.of(new BigDecimal("5.00"), "USD");
 
-Money total = price.add(fee); // Kết quả: 130.00 USD
+Money total = price.add(fee); // Result: 130.00 USD
 
 // price.add(Money.of(new BigDecimal("5.00"), "VND"))
-// => Bị từ chối vì khác loại tiền.
+// => Rejected because currencies differ.
 ```
 
-Một `Money` có thể từ chối phép cộng không hợp lệ ngay tại phương thức `add`. Quy tắc nằm tại **chính kiểu dữ liệu mang ý nghĩa**, thay vì đặt rải rác ở controller, service, mapper và repository.
+A `Money` instance can reject an invalid addition right inside its `add` method. The rule lives in **the meaningful type itself**, instead of being scattered across controllers, services, mappers, and repositories.
 
-### 4.2. Bất biến về nghiệp vụ
+### 4.2. Domain Invariants
 
-Một value object nên bảo vệ invariant ngay lúc tạo. Ví dụ một khoảng thời gian không thể có ngày bắt đầu sau ngày kết thúc:
+A value object should protect its invariants upon creation. For example, a date range cannot have its start date after its end date:
 
 ```java
 public final class DateRange {
@@ -144,7 +144,7 @@ public final class DateRange {
 
         if (!startInclusive.isBefore(endExclusive)) {
             throw new IllegalArgumentException(
-                    "Khoảng ngày phải có độ dài dương");
+                    "Date range must have positive length");
         }
 
         this.startInclusive = startInclusive;
@@ -158,17 +158,17 @@ public final class DateRange {
 }
 ```
 
-Đây là ví dụ **domain class thuần Java**, chưa khai báo mapping JPA. Nó minh họa một quyết định phải nói rõ: khoảng trên **bao gồm đầu** và **không bao gồm cuối** (quy ước nửa mở). Nếu nghiệp vụ chọn hai đầu đều bao gồm, thay đổi điều kiện và tên field tương ứng.
+This is a **pure Java domain class** example, without JPA mapping declarations yet. It illustrates a decision that must be stated explicitly: the range above is **start-inclusive** and **end-exclusive** (a half-open interval convention). If the business chooses both ends to be inclusive, adjust the condition and field names accordingly.
 
-### 4.3. Tư duy immutable: thay giá trị, không sửa tại chỗ
+### 4.3. Immutability Mindset: Replace the Value, Do Not Mutate In Place
 
-Thay vì:
+Instead of:
 
 ```java
 order.getShippingAddress().setCity("Da Nang");
 ```
 
-hãy ưu tiên:
+prefer:
 
 ```java
 order.changeShippingAddress(
@@ -176,15 +176,15 @@ order.changeShippingAddress(
 );
 ```
 
-Phương thức `withCity` trả về **một `Address` mới**, giữ nguyên các field còn lại. Cách này giúp object dùng trong `Set` hoặc làm key của `Map` không bị thay đổi hash vì sửa field sau khi thêm vào collection.
+The `withCity` method returns **a new `Address`**, keeping the remaining fields intact. This prevents an object used in a `Set` or as a `Map` key from changing its hash because a field was mutated after insertion into the collection.
 
-Với JPA, **immutable ở mức API/domain** không nhất thiết đồng nghĩa mọi field phải là `final`. Đặc tả/provider có những yêu cầu và cơ chế khởi tạo, hydrate object; lớp `@Embeddable` tương thích rộng thường cần constructor không tham số và các field có thể được provider gán. Ta có thể **không cung cấp setter công khai** và chỉ cho phép ứng dụng tạo instance hợp lệ qua factory, trong khi để provider hydrate dữ liệu bằng field access.
+With JPA, **immutability at the API/domain level** does not necessarily mean every field must be `final`. The specification/provider has requirements and mechanisms for instantiating and hydrating objects; a broadly compatible `@Embeddable` class typically needs a no-arg constructor and fields that the provider can assign. You can **provide no public setters** and only allow application code to create valid instances through a factory, while letting the provider hydrate data via field access.
 
-Đây là một thỏa hiệp giữa mô hình nghiệp vụ và cơ chế persistence: application code đối xử với object như giá trị bất biến; provider được phép khởi tạo nó để tái tạo dữ liệu đã lưu.
+This is a practical compromise between domain modeling and persistence mechanics: application code treats the object as an immutable value; the provider is allowed to instantiate it to reconstruct stored data.
 
-### 4.4. Equality theo tất cả thành phần tạo nên giá trị
+### 4.4. Equality Across All Value-Defining Components
 
-Với `Money`, hai số tiền chỉ nên bằng nhau khi **amount và currency** đều tương đương theo quy tắc mà domain đã chọn:
+For `Money`, two monetary amounts should only be equal when **both amount and currency** are equivalent according to the rules chosen by the domain:
 
 ```text
 Money(100.00, USD) == Money(100.00, USD)  -> true
@@ -192,18 +192,18 @@ Money(100.00, USD) == Money(100.00, VND)  -> false
 Money(100.00, USD) == Money(200.00, USD)  -> false
 ```
 
-Nếu bỏ qua mã tiền tệ khi viết `equals()`, ứng dụng có thể coi hai giá trị hoàn toàn khác nhau là cùng một giá trị.
+If you omit the currency code when writing `equals()`, the application may treat two completely different values as the same value.
 
-## 5. Ví dụ đầy đủ: Money là Value Object được nhúng bằng JPA
+## 5. Complete Example: Money as a JPA-Embedded Value Object
 
-Ta xây `Money` có hai thành phần:
+We build `Money` with two components:
 
-- `BigDecimal amount`: lượng tiền, tránh sai số nhị phân của `double` khi tính toán tiền.
-- `String currencyCode`: mã tiền tệ, ví dụ `USD` hoặc `VND`.
+- `BigDecimal amount`: monetary amount, avoiding binary floating-point rounding errors of `double` in monetary calculations.
+- `String currencyCode`: currency code, e.g., `USD` or `VND`.
 
-Ví dụ này chọn **hai chữ số thập phân cố định** và chỉ chấp nhận giá trị biểu diễn chính xác ở scale đó. Đây là **quy tắc của ứng dụng mẫu**, không phải quy tắc chung cho mọi currency: VND thường dùng không có phần lẻ trong nhiều quy trình; có loại tiền cần ba chữ số thập phân và nhiều phép tính trung gian cần độ chính xác cao hơn.
+This example chooses **two fixed decimal places** and only accepts values that can be represented exactly at that scale. This is a **rule of the sample application**, not a universal rule for all currencies: VND typically has no fractional part in many workflows; some currencies require three decimal places, and many intermediate calculations require higher precision.
 
-### 5.1. Implementation `Money`
+### 5.1. `Money` Implementation
 
 ```java
 package demo.domain;
@@ -226,7 +226,7 @@ public class Money {
     private String currencyCode;
 
     protected Money() {
-        // JPA tạo object trước, sau đó hydrate các field.
+        // JPA instantiates the object first, then hydrates the fields.
     }
 
     private Money(BigDecimal amount, String currencyCode) {
@@ -245,8 +245,8 @@ public class Money {
     private static BigDecimal normalizeAmount(BigDecimal source) {
         Objects.requireNonNull(source, "amount");
 
-        // Không tự làm tròn: yêu cầu caller đưa ra giá trị
-        // biểu diễn chính xác với 2 chữ số thập phân.
+        // Do not round implicitly: require the caller to supply a value
+        // representable with exactly 2 decimal places.
         return source.setScale(2, RoundingMode.UNNECESSARY);
     }
 
@@ -254,7 +254,7 @@ public class Money {
         Objects.requireNonNull(source, "currencyCode");
 
         String code = source.trim().toUpperCase(Locale.ROOT);
-        Currency.getInstance(code); // Từ chối mã tiền tệ không hợp lệ.
+        Currency.getInstance(code); // Reject invalid currency codes.
         return code;
     }
 
@@ -318,22 +318,22 @@ public class Money {
 }
 ```
 
-Những quyết định cần hiểu:
+Decisions to understand:
 
-1. `Money` không có `@Id` vì không cần identity độc lập. Hai instance có cùng amount/currency được xem là cùng một giá trị.
-2. Factory `of` tập trung kiểm tra và chuẩn hóa đầu vào. Mã nghiệp vụ không được đặt tùy tiện `amount = null` hoặc `currencyCode = "???"`.
-3. Dùng `BigDecimal(String)` để tạo giá trị chính xác theo chuỗi thập phân, tránh khởi tạo bằng `new BigDecimal(0.1)`.
-4. `setScale(2, UNNECESSARY)` chuẩn hóa `1`, `1.0` và `1.00` về `1.00`, đồng thời từ chối dữ liệu cần làm tròn. Chính sách rounding khi thật sự cần làm tròn phải nằm ở phép toán/use case có quy định nghiệp vụ.
-5. `add` và `subtract` giữ nguyên currency, từ chối cộng/trừ khác đơn vị. Quy đổi tiền tệ là một nghiệp vụ khác, đòi hỏi tỷ giá, thời điểm hiệu lực và quy tắc làm tròn.
-6. Mẫu cho phép amount âm ở cấp `Money` để hỗ trợ hiệu số, điều chỉnh hoặc hoàn tiền. Nếu **giá bán** không được âm, invariant đó nằm ở `Product` hoặc một kiểu chuyên biệt `NonNegativeMoney`.
-7. `Objects.equals`/`Objects.hash` diễn đạt equality trên các thành phần. Provider có thể tạo đối tượng bằng constructor không tham số và gán field sau đó; application code chỉ nên dùng các giá trị đã được khởi tạo hợp lệ.
-8. Các thành phần `BigDecimal` và `String` tự chúng là immutable; mã nghiệp vụ không có setter thay đổi field sau khi `Money` được tạo.
+1. `Money` has no `@Id` because it does not need an independent identity. Two instances with the same amount/currency are considered the same value.
+2. The `of` factory centralizes input validation and normalization. Domain code cannot arbitrarily set `amount = null` or `currencyCode = "???"`.
+3. `BigDecimal(String)` is used to construct values accurately from decimal strings, avoiding `new BigDecimal(0.1)`.
+4. `setScale(2, UNNECESSARY)` normalizes `1`, `1.0`, and `1.00` to `1.00`, while rejecting inputs that would require rounding. Any rounding policy when rounding is genuinely required must live in the operation/use case with explicit business rules.
+5. `add` and `subtract` preserve the currency and reject adding/subtracting different units. Currency conversion is a separate domain operation requiring exchange rates, effective timestamps, and rounding rules.
+6. The sample allows negative amounts at the `Money` level to support differences, adjustments, or refunds. If a **selling price** cannot be negative, that invariant belongs in `Product` or a specialized `NonNegativeMoney` type.
+7. `Objects.equals`/`Objects.hash` express equality over the components. The provider can instantiate the object via the no-arg constructor and assign fields afterward; application code should only use validly initialized values.
+8. Both `BigDecimal` and `String` are themselves immutable; domain code has no setters to mutate fields after `Money` is created.
 
-**Giới hạn có chủ đích:** `Currency.getInstance` kiểm tra mã được Java nhận diện, nhưng không tự xác nhận đồng tiền đó được phép thanh toán trong thị trường của ứng dụng. Nếu domain chỉ chấp nhận một tập tiền tệ, hãy kiểm tra tập đó hoặc xây một quy tắc riêng.
+**Intentional limitation:** `Currency.getInstance` checks whether the code is recognized by Java, but does not confirm whether that currency is permitted for payment in the application's market. If the domain accepts only a specific set of currencies, validate against that set or build a dedicated rule.
 
-### 5.2. Equality của BigDecimal: vì sao phải thống nhất scale?
+### 5.2. BigDecimal Equality: Why Must Scale Be Standardized?
 
-`BigDecimal` có hai khái niệm so sánh cần phân biệt:
+`BigDecimal` has two comparison concepts that must be distinguished:
 
 ```java
 BigDecimal a = new BigDecimal("1.0");
@@ -343,28 +343,28 @@ System.out.println(a.compareTo(b) == 0); // true
 System.out.println(a.equals(b));          // false
 ```
 
-`compareTo` so giá trị số học, còn `equals` cũng xét scale. Nếu một value object tính `equals` theo `compareTo` nhưng vẫn hash theo `BigDecimal.hashCode()`, **hai object bằng nhau có thể có mã băm khác nhau**, vi phạm hợp đồng `equals/hashCode`.
+`compareTo` compares numeric value, whereas `equals` also considers scale. If a value object computes `equals` using `compareTo` while still hashing with `BigDecimal.hashCode()`, **two equal objects can have different hash codes**, violating the `equals/hashCode` contract.
 
-Mẫu `Money` ở trên **chuẩn hóa scale** khi tạo nên có thể dùng `BigDecimal.equals/hashCode` nhất quán cho các giá trị đã chuẩn hóa. Nếu hệ thống cần nhiều scale khác nhau, bạn phải xác định một dạng chuẩn khác và áp dụng nó cho cả equals lẫn hash.
+The `Money` sample above **normalizes the scale** at creation time so `BigDecimal.equals/hashCode` can be used consistently for normalized values. If a system requires multiple different scales, you must define another canonical form and apply it to both `equals` and `hashCode`.
 
-Đặc biệt không dùng `double` làm cơ sở cho equality số tiền vì lỗi biểu diễn thập phân có thể lan sang điều kiện nghiệp vụ.
+In particular, never use `double` as the basis for monetary equality because decimal representation errors can leak into business conditions.
 
-### 5.3. Không để validation “ẩn” trong persistence annotation
+### 5.3. Do Not Hide Validation in Persistence Annotations
 
-`@Embeddable` không tự kiểm tra tiền âm hay currency khác. `@Column(nullable=false)` chủ yếu cung cấp metadata mapping/DDL; ứng dụng vẫn cần factory/constructor bảo vệ invariant, database cần constraint, và các đường nhập dữ liệu khác cũng phải được kiểm soát.
+`@Embeddable` does not automatically check for negative money or mismatched currencies. `@Column(nullable=false)` primarily supplies mapping/DDL metadata; the application still needs factories/constructors to guard invariants, the database needs constraints, and other data ingestion paths must also be controlled.
 
-Khi provider hydrate entity từ các hàng đã lưu, nó có thể gán trực tiếp field mà **không gọi factory `Money.of`**. Vì vậy dữ liệu lỗi từ SQL trực tiếp, migration sai hoặc dữ liệu lịch sử vẫn có thể vào object. Thiết kế production thường kết hợp:
+When the provider hydrates an entity from stored rows, it can assign fields directly **without calling the `Money.of` factory**. Therefore, bad data from direct SQL, faulty migrations, or historical data can still enter the object. Production designs typically combine:
 
-- **Domain validation:** factory và phương thức thay giá trị.
-- **Bean Validation:** ví dụ `@NotNull`, `@Valid`, custom validator nếu ứng dụng tích hợp Jakarta Validation.
-- **Database constraint:** `NOT NULL`, `CHECK`, `UNIQUE` và kiểu cột thích hợp.
-- **Migration và backfill:** xử lý dữ liệu cũ trước khi siết constraint mới.
+- **Domain validation:** factories and value-replacement methods.
+- **Bean Validation:** e.g., `@NotNull`, `@Valid`, custom validators if the application integrates Jakarta Validation.
+- **Database constraints:** `NOT NULL`, `CHECK`, `UNIQUE`, and appropriate column types.
+- **Migrations and backfills:** cleaning up legacy data before tightening new constraints.
 
-Không một tầng riêng lẻ nào nên bị xem là thay thế toàn bộ các tầng còn lại.
+No single layer should be treated as a complete substitute for all the other layers.
 
-## 6. Ánh xạ Money vào entity bằng @Embedded
+## 6. Mapping Money to an Entity Using @Embedded
 
-Giả sử `Product` có giá bán `unitPrice`. Vì `Money` gồm hai thành phần, ta lưu nó trong **hai cột của bảng sản phẩm**:
+Suppose `Product` has a selling price `unitPrice`. Because `Money` consists of two components, we store it in **two columns of the product table**:
 
 ```text
 products
@@ -454,11 +454,11 @@ public class Product {
 }
 ```
 
-Trong ví dụ, `Product` là **Entity** có ID, còn `Money` là **Value Object** nằm trong trạng thái của Product. Việc thay giá bán **không đổi identity của Product**.
+In this example, `Product` is an **Entity** with an ID, whereas `Money` is a **Value Object** embedded in the state of `Product`. Changing the selling price **does not change the identity of `Product`**.
 
-`@AttributeOverride(name = "amount")` và `@AttributeOverride(name = "currencyCode")` chỉ rõ cột vật lý cho **field của Money**, không phải tên getter ở Product. `precision = 19, scale = 2` là thông tin mapping hữu ích nhưng cần kiểm tra DDL thực tế và khả năng của database; quy định giới hạn và chính sách số học của domain vẫn phải được viết rõ.
+`@AttributeOverride(name = "amount")` and `@AttributeOverride(name = "currencyCode")` specify the physical columns for **the fields of `Money`**, not the getter names on `Product`. `precision = 19, scale = 2` is useful mapping metadata, but actual DDL and database capabilities must be verified; domain bounds and arithmetic policies must still be written explicitly.
 
-### 6.1. Sử dụng trong transaction
+### 6.1. Usage Inside a Transaction
 
 ```java
 EntityTransaction tx = em.getTransaction();
@@ -482,17 +482,17 @@ try {
 }
 ```
 
-Đoạn này giả định `em` là `EntityManager` của persistence unit `RESOURCE_LOCAL` và được tạo/đóng trong phạm vi bên ngoài. Entity `Product` được `find` trong transaction thường ở trạng thái managed; provider phát hiện thay đổi field embedded khi flush/commit.
+This snippet assumes `em` is an `EntityManager` from a `RESOURCE_LOCAL` persistence unit created and closed in an outer scope. The `Product` entity retrieved via `find` inside the transaction is typically managed; the provider detects the change to the embedded field on flush/commit.
 
-Tư duy domain ở đây là **thay toàn bộ giá trị Money**, không gọi `product.getUnitPrice().setAmount(...)`. Cách này giữ invariant “amount đi cùng currency” và tránh đột biến object value được nhiều đoạn mã tham chiếu.
+The domain mindset here is to **replace the entire `Money` value**, rather than calling `product.getUnitPrice().setAmount(...)`. This preserves the "amount travels with currency" invariant and avoids mutating a value object referenced by multiple code paths.
 
-Trong ứng dụng Spring dùng `@Transactional`, transaction do Spring quản lý; không dùng lại `getTransaction()` của resource-local một cách máy móc.
+In a Spring application using `@Transactional`, transactions are managed by Spring; do not mechanically reuse resource-local `getTransaction()`.
 
-## 7. Nhúng cùng một kiểu Value Object nhiều lần
+## 7. Embedding the Same Value Object Type Multiple Times
 
-Một đơn hàng có thể có **địa chỉ giao hàng** và **địa chỉ xuất hóa đơn**. Cả hai là `Address`, nhưng cần cột riêng. Đây là tình huống tự nhiên cho `@AttributeOverrides`.
+An order can have both a **shipping address** and a **billing address**. Both are `Address`, yet each needs its own columns. This is the natural situation for `@AttributeOverrides`.
 
-### 7.1. Domain type Address
+### 7.1. Domain Type Address
 
 ```java
 package demo.domain;
@@ -563,9 +563,9 @@ public class Address {
 }
 ```
 
-Ở đây, `Address` không có `id`, không có public setter và có phương thức `withCity` tạo bản mới. Equality dùng các thành phần có ý nghĩa nghiệp vụ mà mô hình đã chọn. Trong một hệ thống đa quốc gia, định dạng địa chỉ thường phức tạp hơn nhiều; mã quốc gia, mã bưu chính, khu vực hành chính và quy tắc chuẩn hóa cần được thiết kế theo phạm vi hỗ trợ của sản phẩm. Không nên tự động xóa dấu, đổi toàn bộ sang chữ hoa hoặc ghép chuỗi hiển thị để làm khóa định danh địa chỉ.
+Here, `Address` has no `id`, no public setters, and provides `withCity` to create a new instance. Equality uses the domain-meaningful components chosen by the model. In an international system, address formats are often much more complex; country codes, postal codes, administrative regions, and normalization rules must be designed according to the product's supported scope. Do not automatically strip diacritics, convert everything to uppercase, or concatenate display strings to serve as an address identifier key.
 
-### 7.2. Hai @Embedded trong cùng entity
+### 7.2. Two @Embedded Fields in the Same Entity
 
 ```java
 package demo.domain;
@@ -640,18 +640,18 @@ public class PurchaseOrder {
 }
 ```
 
-Về mặt dữ liệu, một hàng của `purchase_orders` có thể gồm:
+At the data level, a row in `purchase_orders` might look like:
 
 ```text
 id | ship_street | ship_city | ship_country_code |
    | bill_street | bill_city | bill_country_code
 ```
 
-Không có bảng `addresses` riêng chỉ vì dùng class `Address`. Mỗi lần nhúng, các thuộc tính của value được ánh xạ vào cột của bảng entity sở hữu nó. Nếu không override khi nhúng nhiều instance, tên cột mặc định có thể trùng nhau hoặc phụ thuộc naming strategy của provider.
+There is no separate `addresses` table just because the `Address` class is used. On each embedding, the value's attributes are mapped into columns of the owning entity's table. If you do not override when embedding multiple instances, default column names may collide or depend on the provider's naming strategy.
 
-### 7.3. Quyết định null cho một value object nhiều cột
+### 7.3. Nullability Decisions for a Multi-Column Value Object
 
-Một `@Embedded Address` có thể được xem là `null` khi không có dữ liệu, nhưng biểu diễn thực tế phụ thuộc mapping/provider và các giá trị cột. Với một `Address` gồm ba cột, các trạng thái có thể phát sinh:
+An `@Embedded Address` can be considered `null` when absent, but actual representation depends on the mapping/provider and column values. For a three-column `Address`, the following states can arise:
 
 ```text
 street = null, city = null, country = null
@@ -659,23 +659,23 @@ street = "12 ...", city = null, country = "VN"
 street = "12 ...", city = "HCM", country = "VN"
 ```
 
-Domain phải quyết định địa chỉ **bắt buộc**, **tùy chọn**, hay cho phép **một phần**. Nếu một địa chỉ bắt buộc phải đầy đủ, có thể dùng `NOT NULL` ở các cột, validation của entity và constructor domain; nếu địa chỉ tùy chọn, có thể cho phép toàn bộ nhóm cột null và áp dụng thêm ràng buộc “hoặc tất cả null, hoặc tất cả có dữ liệu” tại database khi phù hợp.
+The domain must decide whether the address is **required**, **optional**, or allowed to be **partial**. If a required address must be complete, you can use `NOT NULL` on the columns, entity validation, and domain constructors; if the address is optional, you can allow the entire column group to be null and add an "either all null or all populated" constraint at the database level when appropriate.
 
-Đừng giả định `@Embedded` tự áp đặt quy tắc “tất cả field hoặc không field nào”.
+Do not assume `@Embedded` automatically enforces an "all fields or no fields" rule.
 
-## 8. Value Object một cột: AttributeConverter
+## 8. Single-Column Value Objects: AttributeConverter
 
-Không phải value object nào cũng cần nhiều cột. Một **mã sản phẩm** có thể là một chuỗi, nhưng có ý nghĩa nghiệp vụ và quy tắc riêng:
+Not every value object needs multiple columns. A **product code** can be a single string, yet carry its own domain meaning and rules:
 
-- Không được bỏ trống.
-- Chỉ chấp nhận một tập ký tự quy định.
-- Quy ước mã không phân biệt chữ thường/chữ hoa.
-- Được chuẩn hóa ngay lúc tạo.
-- Hai mã đã chuẩn hóa giống nhau thì bằng nhau.
+- Must not be blank.
+- Accepts only a specified character set.
+- Case-insensitive code convention.
+- Normalized upon creation.
+- Two codes with the same normalized form are equal.
 
-Trong trường hợp này, mô hình domain có thể là một class Java độc lập, còn database chỉ lưu một cột `VARCHAR`. `AttributeConverter` là một lựa chọn phù hợp.
+In this case, the domain model can be a standalone Java class, while the database stores only a single `VARCHAR` column. `AttributeConverter` is an appropriate choice.
 
-### 8.1. Domain type ProductCode
+### 8.1. Domain Type ProductCode
 
 ```java
 package demo.domain;
@@ -726,9 +726,9 @@ public final class ProductCode {
 }
 ```
 
-Class này **không cần `@Embeddable` hoặc constructor JPA**: khi được ánh xạ qua converter, JPA xem nó như một thuộc tính được chuyển đổi tới một cột. Nó là một value object immutable thuần Java.
+This class **does not need `@Embeddable` or a JPA constructor**: when mapped via a converter, JPA treats it as an attribute converted to a single column. It is a pure Java immutable value object.
 
-Quy tắc regex ở trên là ví dụ của **domain mẫu**, không phải chuẩn mã sản phẩm phổ quát. Hãy thay bằng quy tắc của hệ thống thật.
+The regex rule above is a **sample domain** example, not a universal product code standard. Replace it with your real system's rules.
 
 ### 8.2. Converter
 
@@ -756,7 +756,7 @@ public class ProductCodeConverter
 }
 ```
 
-Hai hướng chuyển đổi:
+Two conversion directions:
 
 ```text
 Java domain:
@@ -773,7 +773,7 @@ Java domain:
 ProductCode("PEN-001")
 ```
 
-Gắn converter lên field:
+Attach the converter to the field:
 
 ```java
 @Convert(converter = ProductCodeConverter.class)
@@ -781,30 +781,30 @@ Gắn converter lên field:
 private ProductCode sku;
 ```
 
-Nếu muốn đưa converter này vào class `Product` ở phần 6, thay field `String sku` bằng `ProductCode sku` và thay constructor tương ứng thành `Product(ProductCode sku, Money unitPrice)`. Đây là phiên bản cải tiến, không phải một entity khác.
+If you want to apply this converter to the `Product` class in section 6, replace the `String sku` field with `ProductCode sku` and update the corresponding constructor to `Product(ProductCode sku, Money unitPrice)`. This is an improved version, not a different entity.
 
-- `autoApply = false`: converter chỉ được áp dụng tại vị trí khai báo `@Convert`.
-- Nếu bật `autoApply = true`, nó có thể tự áp dụng cho các thuộc tính cùng kiểu trong persistence unit theo quy tắc JPA; cần tránh ảnh hưởng ngoài ý muốn.
-- `@Column(unique = true)` là metadata; quy tắc duy nhất phải tồn tại trong schema thực tế, đặc biệt khi môi trường dùng migration thay vì tự sinh DDL.
-- Chuẩn hóa ở Java chỉ áp dụng khi giá trị đi qua factory/converter. Nếu có luồng SQL ghi trực tiếp, cần kiểm soát chuẩn hóa và uniqueness ở tầng database/nhập dữ liệu.
+- `autoApply = false`: the converter is only applied where `@Convert` is declared.
+- If `autoApply = true` is enabled, it can apply automatically to attributes of the same type across the persistence unit per JPA rules; avoid unintended side effects.
+- `@Column(unique = true)` is metadata; the uniqueness rule must exist in the actual schema, especially when environments use migrations rather than auto-generated DDL.
+- Normalization in Java only applies when values pass through the factory/converter. If there are direct SQL write paths, normalization and uniqueness must also be enforced at the database/ingestion layer.
 
-### 8.3. Chọn @Convert hay @Embedded?
+### 8.3. Choosing @Convert or @Embedded?
 
-| Câu hỏi | `AttributeConverter` | `@Embeddable` + `@Embedded` |
+| Question | `AttributeConverter` | `@Embeddable` + `@Embedded` |
 |---|---|---|
-| Dữ liệu lưu vật lý | Thường một giá trị JDBC/cột đích | Nhiều thuộc tính/cột của bảng owner, hoặc mapping phức tạp hơn |
-| Ví dụ | `ProductCode` → `VARCHAR` | `Money` → amount + currency |
-| Truy vấn theo thành phần | Phụ thuộc cách converter mã hóa; DB chỉ thấy một cột | JPQL có thể đi theo thuộc tính con, như `p.price.amount` |
-| Mapping độc lập với chi tiết bên trong | Converter kiểm soát serialization sang cột | JPA nhìn các field persistent của embeddable |
-| Khi phù hợp | Một giá trị đơn có invariant/domain logic | Một nhóm giá trị có cấu trúc và thành phần cần truy vấn |
+| Physical stored data | Typically a single JDBC value / target column | Multiple attributes/columns in the owner table, or more complex mapping |
+| Example | `ProductCode` → `VARCHAR` | `Money` → amount + currency |
+| Querying by sub-component | Depends on how the converter encodes it; DB only sees one column | JPQL can navigate sub-attributes, such as `p.price.amount` |
+| Mapping decoupled from internal details | Converter controls serialization to column | JPA inspects the persistent fields of the embeddable |
+| When appropriate | A single value with domain invariants/logic | A structured group of values whose components need querying |
 
-Một value object có thể có hai field Java nhưng được serialization thành một JSON/text column thông qua converter; ngược lại, một VO gồm một field vẫn có thể được `@Embeddable`. Quyết định phụ thuộc yêu cầu truy vấn, indexing, constraint, portability và mô hình schema. Tránh cố gắn `@Convert` và `@Embedded` lên **cùng một thuộc tính** như hai cách ánh xạ đồng thời.
+A value object can have two Java fields yet be serialized into a single JSON/text column via a converter; conversely, a single-field VO can still be `@Embeddable`. The decision depends on query, indexing, constraint, portability, and schema requirements. Avoid putting both `@Convert` and `@Embedded` on **the same attribute** as two simultaneous mapping mechanisms.
 
-## 9. Tập hợp Value Object bằng @ElementCollection
+## 9. Collections of Value Objects with @ElementCollection
 
-Đôi khi một entity sở hữu **nhiều giá trị**, mỗi giá trị không có lifecycle độc lập. Ví dụ một bài viết có nhiều nhãn nội dung (*tag*). Nếu nhãn không được quản lý như một entity trong domain, có thể dùng `Set<Tag>` và `@ElementCollection`.
+Sometimes an entity owns **multiple values**, none of which have an independent lifecycle. For example, an article has multiple content tags. If tags are not managed as entities in the domain, you can use `Set<Tag>` and `@ElementCollection`.
 
-### 9.1. Tag là Value Object
+### 9.1. Tag as a Value Object
 
 ```java
 package demo.domain;
@@ -859,9 +859,9 @@ public class Tag {
 }
 ```
 
-Vì `Tag` không cung cấp setter và `value` không thay đổi sau khi tạo, nó phù hợp làm phần tử của `HashSet`. Nếu cho phép sửa `value` tại chỗ khi phần tử đang ở trong Set, mã băm sẽ thay đổi và có thể làm `contains`/`remove` không còn tìm được phần tử.
+Because `Tag` provides no setters and `value` does not change after creation, it is suitable as an element of a `HashSet`. If `value` were allowed to mutate in place while inside the Set, its hash code would change and `contains`/`remove` could fail to locate the element.
 
-### 9.2. Entity sở hữu collection
+### 9.2. Entity Owning the Collection
 
 ```java
 package demo.domain;
@@ -905,7 +905,7 @@ public class Article {
 }
 ```
 
-Cấu trúc lưu trữ có thể là:
+The storage structure can be:
 
 ```text
 articles
@@ -916,13 +916,13 @@ article_tags
   tag_value
 ```
 
-Không có entity `Tag` độc lập, không có `@Id` cho mỗi phần tử collection. `article_tags` là bảng lưu giá trị thuộc `Article`. Nếu domain cần quản lý tag dùng chung với thông tin người tạo, trạng thái duyệt, số lượt sử dụng hoặc quan hệ riêng, **Tag có thể cần thành entity**, và mapping sẽ đổi thành association giữa các entity.
+There is no independent `Tag` entity and no `@Id` for each collection element. `article_tags` is a table storing values belonging to `Article`. If the domain needs to manage shared tags with creator info, moderation status, usage counts, or separate relationships, **`Tag` may need to become an entity**, and the mapping will change to an entity association.
 
-`@ElementCollection` mặc định tải lazy theo đặc tả JPA, nhưng hành vi SQL thực tế vẫn phụ thuộc provider và cách truy cập. Không mặc nhiên có một lệnh SQL cho mọi thay đổi collection: một số provider có thể xóa/ghi lại nhiều hàng khi thay đổi tập giá trị, tùy mapping và khả năng định danh hàng. Quan sát SQL trước khi áp dụng collection lớn hoặc cập nhật thường xuyên.
+`@ElementCollection` defaults to lazy loading per the JPA specification, though actual SQL behavior still depends on the provider and access pattern. Do not assume a single SQL statement for every collection mutation: some providers may delete and re-insert multiple rows when the set of values changes, depending on the mapping and row identification. Observe the generated SQL before using large or frequently updated collections.
 
-### 9.3. Set trong JPA cần equals/hashCode ổn định
+### 9.3. Sets in JPA Require Stable equals/hashCode
 
-Với value object, equality theo **nội dung bất biến** là tự nhiên:
+With value objects, equality by **immutable content** is natural:
 
 ```java
 Set<Tag> tags = new HashSet<>();
@@ -933,25 +933,25 @@ tags.add(new Tag(" java "));
 System.out.println(tags.size()); // 1
 ```
 
-Hai `Tag` có cùng giá trị chuẩn hóa nên trùng trong Set. Nhưng Set chỉ áp dụng trong bộ nhớ Java. Khi tính nhất quán dữ liệu quan trọng, schema database cũng nên có unique constraint phù hợp cho cặp `(article_id, tag_value)`; điều đó cần được cấu hình/quản lý trong migration.
+Both `Tag` instances have the same normalized value, so they deduplicate in the Set. However, a Set only enforces uniqueness in Java memory. When data consistency matters, the database schema should also have an appropriate unique constraint on the `(article_id, tag_value)` pair; that must be configured/managed in migrations.
 
-Cần phân biệt `@ElementCollection` và `@OneToMany`:
+Distinguish `@ElementCollection` from `@OneToMany`:
 
-| Đặc điểm | `@ElementCollection` | `@OneToMany` |
+| Characteristic | `@ElementCollection` | `@OneToMany` |
 |---|---|---|
-| Phần tử | Basic type hoặc embeddable/value | Entity có identity riêng |
-| Lifecycle | Thuộc về owner entity | Phụ thuộc mapping, cascade và quan hệ ownership |
-| ID từng phần tử | Không có entity ID độc lập | Entity thường có `@Id` |
-| Truy cập độc lập qua EntityManager | Không `find(Tag.class, id)` | Có thể `find(ChildEntity.class, id)` |
-| Ví dụ | Tập tag, nhóm giá trị, danh sách mã | Order–OrderLine, Customer–AddressEntity nếu địa chỉ có identity |
+| Elements | Basic type or embeddable/value | Entities with independent identity |
+| Lifecycle | Belongs to the owning entity | Depends on mapping, cascade, and ownership |
+| Per-element ID | No independent entity ID | Entity typically has `@Id` |
+| Independent lookup via EntityManager | Cannot `find(Tag.class, id)` | Can `find(ChildEntity.class, id)` |
+| Examples | Tag set, value group, code list | Order–OrderLine, Customer–AddressEntity if address has identity |
 
-Không dùng `@ElementCollection` chỉ vì “khỏi tạo entity” khi phần tử thực sự có lifecycle riêng hoặc lượng dữ liệu khiến cập nhật collection trở thành điểm nghẽn.
+Do not use `@ElementCollection` merely to "avoid creating an entity" when elements genuinely have their own lifecycle or data volume makes collection updates a bottleneck.
 
-## 10. Truy vấn với Value Object trong JPA
+## 10. Querying with Value Objects in JPA
 
-Với `@Embedded`, JPQL thường dùng **tên thuộc tính Java** của object graph, không dùng trực tiếp tên cột trong database.
+With `@Embedded`, JPQL normally uses **Java property names** of the object graph, not directly the column names in the database.
 
-Ví dụ tìm sản phẩm có giá từ `10.00 USD` trở lên:
+Example finding products priced at `10.00 USD` or higher:
 
 ```java
 List<Product> products = em.createQuery(
@@ -964,9 +964,9 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-`p.unitPrice.currencyCode` đi qua field embedded `unitPrice` đến field `currencyCode` của `Money`; provider ánh xạ xuống `unit_price_currency`. Điều kiện currency **không nên bị bỏ qua** khi so sánh amount vì `100.00 USD` và `100.00 VND` không thể so sánh trực tiếp về sức mua.
+`p.unitPrice.currencyCode` traverses the embedded `unitPrice` field to the `currencyCode` field of `Money`; the provider maps it down to `unit_price_currency`. The currency condition **must not be omitted** when comparing amounts because `100.00 USD` and `100.00 VND` cannot be compared directly in purchasing power.
 
-Với `@Convert`, truy vấn theo thuộc tính value object:
+With `@Convert`, querying by the value object attribute:
 
 ```java
 ProductCode code = ProductCode.of("PEN-001");
@@ -978,88 +978,88 @@ List<Product> products = em.createQuery(
     .getResultList();
 ```
 
-Đoạn này giả định `Product.sku` đã được chuyển sang kiểu `ProductCode` và cấu hình `@Convert` như phần 8. Khi truy vấn JPQL qua thuộc tính được convert, provider áp dụng converter theo mapping. Với native SQL, câu SQL thao tác trực tiếp cột vật lý nên không nên mặc định provider sẽ chuyển mọi tham số native thành value object theo cùng cơ chế.
+This snippet assumes `Product.sku` has been changed to type `ProductCode` and configured with `@Convert` as in section 8. When querying via JPQL over a converted attribute, the provider applies the converter according to the mapping. With native SQL, the SQL operates directly on physical columns, so do not assume the provider will automatically convert every native parameter to/from a value object via the same mechanism.
 
-### 10.1. Value Object không loại bỏ nhu cầu thiết kế index
+### 10.1. Value Objects Do Not Eliminate the Need for Index Design
 
-`@Embedded` vẫn là cột thật trong bảng owner. Nếu truy vấn thường lọc theo `unit_price_currency` và `unit_price_amount`, database có thể cần index phù hợp. Nếu lọc nhiều theo `sku`, cần unique index hoặc index có hỗ trợ truy vấn tương ứng.
+`@Embedded` still maps to real columns in the owning table. If queries frequently filter by `unit_price_currency` and `unit_price_amount`, the database may need an appropriate index. If filtering heavily by `sku`, a unique index or query-supporting index is needed.
 
-Không để abstract domain khiến ta quên cấu trúc dữ liệu thực tế. Domain có thể nói “giá” là một Money bất biến, nhưng optimizer vẫn nhìn các cột số và chuỗi.
+Do not let domain abstractions make you forget the physical data layout. The domain may call a "price" an immutable `Money`, but the query optimizer still sees numeric and string columns.
 
-## 11. Value Object và tính nhất quán khi cập nhật
+## 11. Value Objects and Consistency During Updates
 
-### 11.1. Thay cả value thay vì sửa từng thành phần
+### 11.1. Replace the Whole Value Instead of Mutating Individual Components
 
-Giả sử yêu cầu thay giá bán từ 100 USD thành 120 EUR. Nếu code thay từng field:
+Suppose a requirement changes the selling price from 100 USD to 120 EUR. If code mutates field by field:
 
 ```java
 price.setAmount(new BigDecimal("120.00"));
 price.setCurrencyCode("EUR");
 ```
 
-giữa hai lần gán có trạng thái trung gian **120 USD**, có thể bị quan sát hoặc dùng sai bởi logic khác. Với immutable value, người gọi cung cấp giá trị hoàn chỉnh:
+between the two assignments there is an intermediate state of **120 USD**, which could be observed or misused by other logic. With an immutable value, the caller supplies the complete value:
 
 ```java
 product.changeUnitPrice(Money.of("120.00", "EUR"));
 ```
 
-Product kiểm tra invariant của price, provider sau đó đồng bộ các cột tương ứng khi transaction hoàn tất. Nếu chuyển từ USD sang EUR là một quy trình quy đổi, **phải dùng tỷ giá theo thời điểm/chính sách nghiệp vụ**; không chỉ thay code tiền tệ trên cùng amount.
+`Product` validates the price invariant, and the provider subsequently synchronizes the corresponding columns when the transaction completes. If converting from USD to EUR is a currency exchange workflow, **you must use an exchange rate with a timestamp/business policy**; do not merely change the currency code on the same amount.
 
-### 11.2. Chọn đúng nơi đặt invariant
+### 11.2. Placing Invariants in the Right Location
 
-| Invariant | Vị trí phù hợp |
+| Invariant | Appropriate Location |
 |---|---|
-| Tiền phải có amount và currency hợp lệ | `Money.of` |
-| Hai Money muốn cộng phải cùng currency | `Money.add` |
-| Giá bán Product không được âm | `Product.changeUnitPrice` hoặc kiểu giá bán chuyên biệt |
-| SKU đúng quy tắc định dạng | `ProductCode.of` |
-| Mỗi SKU chỉ thuộc một Product | Unique constraint database + xử lý conflict nghiệp vụ |
-| Địa chỉ phải có street/city/country | `Address` factory/constructor và constraint |
-| Đơn hàng đã giao không được sửa địa chỉ | Hành vi của `Order`/aggregate và quy tắc trạng thái |
-| Không có hai transaction cùng ghi đè ngoài ý muốn | Transaction/locking/version ở entity và database |
+| Money must have valid amount and currency | `Money.of` |
+| Two Money values to be added must have the same currency | `Money.add` |
+| Product selling price must not be negative | `Product.changeUnitPrice` or a specialized selling-price type |
+| SKU follows format rules | `ProductCode.of` |
+| Each SKU belongs to at most one Product | Database unique constraint + domain conflict handling |
+| Address must have street/city/country | `Address` factory/constructor and constraints |
+| Shipped order cannot change address | `Order`/aggregate behavior and state rules |
+| Two transactions cannot silently overwrite each other | Transactions/locking/versioning on entity and database |
 
-**Value object nên bảo vệ những điều luôn đúng cho chính giá trị đó.** Quy tắc liên quan trạng thái của entity, quyền thao tác hoặc nhiều aggregate thường thuộc entity/service/domain policy tương ứng.
+**A value object should protect what is always true for that value itself.** Rules involving entity state, authorization, or multiple aggregates typically belong in the corresponding entity, aggregate, or domain service.
 
-### 11.3. Dữ liệu lịch sử và bản chụp giá trị
+### 11.3. Historical Data and Value Snapshots
 
-Trong thương mại điện tử, địa chỉ giao hàng trong **đơn hàng đã đặt** thường là một bản chụp của địa chỉ tại thời điểm đặt. Nếu khách hàng sửa địa chỉ mặc định, đơn hàng cũ thường **không nên thay đổi lịch sử**. Đây là ví dụ mạnh cho việc lưu một `Address` value object trong `Order` thay vì buộc mọi order cùng tham chiếu một Address entity dùng chung.
+In e-commerce, the shipping address on a **placed order** is typically a snapshot of the address at checkout time. If a customer later edits their default address, past orders usually **must not have their history altered**. This is a strong case for storing an `Address` value object inside `Order` rather than forcing every order to reference a shared `Address` entity.
 
-Tương tự, đơn giá tại thời điểm mua có thể là `Money` lưu trong `OrderLine`, dù giá hiện tại của sản phẩm thay đổi. Domain phải quyết định cái gì là **giá trị tại thời điểm sự kiện** và cái gì là **quan hệ đến entity có dữ liệu đang thay đổi**.
+Similarly, the unit price at purchase time can be a `Money` stored in `OrderLine`, even as the product's current price changes. The domain must decide what is a **point-in-time value** and what is a **relationship to an entity whose data evolves**.
 
-## 12. Giá trị ngày giờ, đơn vị đo và mã định danh
+## 12. Dates/Times, Units of Measure, and Identifiers
 
-Tư duy Value Object không chỉ áp dụng cho Money.
+The Value Object mindset does not apply only to `Money`.
 
 ### 12.1. DateRange / ValidityPeriod
 
-Một `ValidityPeriod` gồm `startInclusive` và `endExclusive`, chỉ hợp lệ khi start trước end. Các thao tác có thể gồm `contains(date)`, `overlaps(other)` và `intersect(other)`, với quy ước biên được viết rõ.
+A `ValidityPeriod` consisting of `startInclusive` and `endExclusive` is valid only when start is before end. Operations can include `contains(date)`, `overlaps(other)`, and `intersect(other)`, with explicitly documented boundary conventions.
 
-Khi ánh xạ JPA bằng `@Embeddable`, hai thuộc tính `LocalDate` tương ứng hai cột `DATE`. **`LocalDate` không chứa timezone**; nó thích hợp cho một ngày lịch chứ không đại diện chính xác một thời điểm trên dòng thời gian. Với thời điểm tuyệt đối, cân nhắc `Instant` và chính sách timezone/UTC thống nhất.
+When mapped in JPA with `@Embeddable`, two `LocalDate` attributes correspond to two `DATE` columns. **`LocalDate` carries no timezone**; it is suited for a calendar date rather than representing an exact instant on the timeline. For absolute points in time, consider `Instant` and a consistent timezone/UTC policy.
 
-### 12.2. Quantity có đơn vị
+### 12.2. Quantity with Units
 
 ```text
 Quantity(5, "kg")
 Quantity(5000, "g")
 ```
 
-Hai giá trị này có thể tương đương sau khi quy đổi, nhưng equality và cách lưu phải theo quy tắc đã thiết kế. Nếu hệ thống dùng nhiều đơn vị, cần quy tắc chuyển đổi, độ chính xác và kiểu đơn vị; không nên cộng số `5` với `5000` mà không biết đơn vị.
+These two values can be equivalent after conversion, but equality and storage must follow the designed rules. If a system uses multiple units, conversion rules, precision, and unit types are needed; do not add `5` and `5000` without knowing their units.
 
-Nếu chọn một đơn vị chuẩn duy nhất (ví dụ gram) làm representation nội bộ, factory có thể chuyển đổi đầu vào về đơn vị đó. Equality/hash dựa trên representation chuẩn sẽ đơn giản và nhất quán hơn.
+If a single canonical unit (e.g., grams) is chosen as the internal representation, the factory can convert inputs into that unit. Equality/hashing based on the canonical representation will be simpler and more consistent.
 
 ### 12.3. EmailAddress / PhoneNumber / CustomerCode
 
-Các kiểu này có thể giúp tránh truyền nhầm tham số `String`. Tuy nhiên, chuẩn hóa cần thận trọng:
+These types help prevent mixing up `String` parameters. However, normalization requires care:
 
-- Email local-part có các quy tắc phức tạp; không tự động giả định mọi địa chỉ email có thể lowercase toàn bộ mà không ảnh hưởng ngữ nghĩa.
-- Số điện thoại liên quan mã quốc gia, cách nhập và định dạng hiển thị. Một định dạng canonical như E.164 có thể phù hợp nếu phạm vi sản phẩm cho phép và có công cụ validation tin cậy.
-- Mã khách hàng có thể là business key bất biến hoặc chỉ là mã hiển thị có thể thay đổi; hai trường hợp không nên dùng cùng chính sách equality.
+- Email local-parts have complex rules; do not automatically assume every email address can be lowercased entirely without affecting semantics.
+- Phone numbers involve country codes, input formats, and display formatting. A canonical format such as E.164 can be appropriate if the product scope allows it and a reliable validation tool is used.
+- A customer code may be an immutable business key or merely a mutable display code; the two cases should not share the same equality policy.
 
-Nhãn “Value Object” không thay thế cho việc viết **bộ quy tắc nghiệp vụ cụ thể** của từng kiểu.
+The label "Value Object" is no substitute for writing the **specific domain rules** of each type.
 
-## 13. Các bẫy thiết kế thường gặp
+## 13. Common Design Pitfalls
 
-### 13.1. Value Object chỉ có getter/setter, không có quy tắc
+### 13.1. Value Object with Only Getters/Setters and No Rules
 
 ```java
 class Money {
@@ -1068,62 +1068,62 @@ class Money {
 }
 ```
 
-Đoạn này chỉ nhóm field, chưa bảo vệ invariant và chưa cho phép các phép toán có ý nghĩa. Nó có thể là một DTO thích hợp trong một số ngữ cảnh, nhưng chưa thể hiện sức mạnh của value object trong domain.
+This snippet only groups fields; it does not enforce invariants or provide meaningful operations. It might be a suitable DTO in some contexts, but it does not realize the strength of a value object in the domain.
 
-### 13.2. Dùng @Entity cho mọi nhóm dữ liệu
+### 13.2. Using @Entity for Every Data Group
 
-Nếu `Money` là entity có ID riêng, việc lưu giá có thể đòi hỏi bảng money, khóa ngoại, lifecycle riêng và nhiều join không cần thiết. Value Object có thể được nhúng trực tiếp vào owner. **Chỉ dùng entity khi đối tượng thực sự có identity và vòng đời cần quản lý.**
+If `Money` is an entity with its own ID, storing prices may require a money table, foreign keys, a separate lifecycle, and unnecessary joins. A Value Object can be embedded directly in its owner. **Only use an entity when the object genuinely has an identity and lifecycle to manage.**
 
-### 13.3. Nhầm immutable với final class/field bắt buộc
+### 13.3. Confusing Immutability with Mandatory final Class/Fields
 
-Trong Java thuần, `final` field giúp biểu đạt bất biến. Nhưng với `@Embeddable` JPA truyền thống, constructor không tham số và field access của provider là yêu cầu thực tế. Không áp đặt `final` lên class hoặc persistent fields chỉ vì muốn immutable nếu provider không hỗ trợ kiểu đó. Một số phiên bản/provider hỗ trợ constructor mapping, record hoặc chiến lược immutable nâng cao; cần kiểm tra khả năng thực tế của stack đang dùng. Mẫu an toàn phổ biến là lớp không có public mutator, constructor nghiệp vụ tạo giá trị hợp lệ và JPA hydrate qua field access.
+In plain Java, `final` fields express immutability. With traditional JPA `@Embeddable`, however, a no-arg constructor and field access by the provider are practical requirements. Do not force `final` on the class or persistent fields purely for immutability if your provider does not support it. Some versions/providers support constructor mapping, records, or advanced immutability strategies; verify what your actual stack supports. A broadly safe pattern is a class with no public mutators, domain constructors producing valid values, and JPA hydrating via field access.
 
-### 13.4. Đưa collection hoặc entity liên quan vào equals/hashCode
+### 13.4. Including Collections or Related Entities in equals/hashCode
 
-Value Object nên so sánh các **thành phần thật sự xác định giá trị**. Nếu đưa một association mutable/lazy hoặc graph object vào `equals()`, có thể xảy ra recursion, truy vấn ngoài ý muốn, hoặc kết quả equality thay đổi theo dữ liệu không thuộc giá trị.
+A Value Object should compare **the components that truly define its value**. Including a mutable/lazy association or object graph in `equals()` can cause recursion, unintended queries, or equality results that change based on data not belonging to the value.
 
-Ví dụ với `Address`, so sánh street/city/country. Không cần đi truy cập `Customer.orders` để so sánh hai địa chỉ.
+For example, with `Address`, compare street/city/country. There is no need to touch `Customer.orders` to compare two addresses.
 
-### 13.5. Sửa field của Value Object sau khi thêm vào Set
+### 13.5. Mutating a Value Object's Field After Adding It to a Set
 
 ```java
 Set<Address> addresses = new HashSet<>();
 Address address = new Address("12 A", "HCM", "VN");
 addresses.add(address);
 
-// Nếu address có setter làm đổi city, hash có thể đổi
-// và Set.contains/address removal có thể thất bại.
+// If address had a setter changing city, the hash could change
+// and Set.contains / removal could fail.
 ```
 
-Cách thiết kế trong bài chỉ cho phép `address.withCity(...)` trả về object mới. Khi cần thay giá trị trong Set, hãy **remove giá trị cũ, add giá trị mới** với đối tượng có equality/hash ổn định. Với `@ElementCollection Set<Tag>`, quy tắc này đặc biệt quan trọng.
+The design in this lesson only allows `address.withCity(...)` returning a new object. When replacing a value in a Set, **remove the old value and add the new value** using objects with stable equality/hashing. With `@ElementCollection Set<Tag>`, this rule is especially important.
 
-### 13.6. Nhầm business key với identity lâu dài của entity
+### 13.6. Confusing a Business Key with Long-Term Entity Identity
 
-`ProductCode` có thể là một value object, nhưng `Product` vẫn có entity identity riêng. Nếu nghiệp vụ cho phép đổi SKU, hãy quyết định đó là thuộc tính thay đổi của cùng Product hay là hành động tạo Product mới. Không tự động viết `Product.equals()` dựa trên SKU nếu chính SKU có thể đổi.
+`ProductCode` can be a value object, yet `Product` still has its own entity identity. If the business allows changing SKUs, decide whether that is a mutable attribute of the same `Product` or an action creating a new `Product`. Do not automatically implement `Product.equals()` based on SKU if the SKU itself can change.
 
-### 13.7. Gộp các loại tiền mà không bảo toàn currency
+### 13.7. Merging Currencies Without Preserving Currency Code
 
-Một cột amount đơn lẻ không đủ cho dữ liệu tiền đa đơn vị. Nếu API nhận `Money` nhưng schema chỉ lưu amount rồi tự mặc định USD, dữ liệu VND có thể bị diễn giải sai. Thiết kế persistence phải giữ đầy đủ ý nghĩa của value object, trừ khi có quy ước hệ thống bắt buộc một currency và được kiểm chứng rõ.
+A single amount column is not enough for multi-currency monetary data. If an API receives `Money` but the schema only stores amount and silently assumes USD, VND data can be misinterpreted. Persistence design must preserve the full meaning of the value object, unless a system convention strictly enforces one currency and is explicitly verified.
 
-### 13.8. Để logic normalize phụ thuộc Locale mặc định
+### 13.8. Letting Normalization Logic Depend on the Default Locale
 
-Ví dụ mã SKU cần uppercase theo quy tắc ký tự Latin/A-Z, hãy dùng `Locale.ROOT` hoặc chuẩn hóa đã xác định. Việc dùng `toUpperCase()` phụ thuộc locale máy chạy có thể tạo kết quả khác nhau trong một số ngôn ngữ. Với nội dung ngôn ngữ tự nhiên hoặc địa chỉ, không nên chuẩn hóa máy móc nếu làm mất thông tin.
+For example, if an SKU code must be uppercased according to Latin/A-Z rules, use `Locale.ROOT` or a defined normalization. Using `toUpperCase()` dependent on the host machine's default locale can produce different results in certain languages. For natural-language text or addresses, avoid mechanical normalization if it destroys information.
 
-### 13.9. Nghĩ @Embeddable tự sinh bảng riêng
+### 13.9. Thinking @Embeddable Automatically Creates a Separate Table
 
-`@Embedded` thông thường ánh xạ field của value object vào cột bảng owner. Muốn lưu collection value trong bảng phụ, dùng `@ElementCollection` cùng `@CollectionTable`. Muốn đối tượng có identity và bảng riêng để tìm độc lập, cân nhắc một `@Entity`.
+A standard `@Embedded` maps the value object's fields to columns in the owner's table. To store a collection of values in a secondary table, use `@ElementCollection` with `@CollectionTable`. To give an object its own identity and independent table for standalone lookup, consider an `@Entity`.
 
-### 13.10. Chỉ dựa vào @Column/Bean Validation để bảo toàn domain
+### 13.10. Relying Solely on @Column/Bean Validation to Protect the Domain
 
-`@Column(nullable=false)` không diễn đạt “end phải sau start” hoặc “hai loại tiền phải giống nhau khi cộng”. Bean Validation có thể kiểm tra một số ràng buộc trước khi ghi nhưng không tự bao hết mọi đường ghi dữ liệu. Domain factory/hành vi, application transaction, schema constraint và migration cần phối hợp.
+`@Column(nullable=false)` cannot express "end must be after start" or "two currencies must match when adding." Bean Validation can check certain constraints before writing, but does not automatically cover every write path. Domain factories/behaviors, application transactions, schema constraints, and migrations must work together.
 
-## 14. Kiểm thử Value Object theo hành vi nghiệp vụ
+## 14. Testing Value Objects by Domain Behavior
 
-Với value object, các test quan trọng nhất thường **không cần khởi động JPA**. Ta có thể kiểm tra invariant, equality và phép toán bằng unit test Java thuần; sau đó bổ sung integration test để xác nhận mapping.
+For value objects, the most important tests usually **do not need to start JPA**. You can verify invariants, equality, and operations with plain Java unit tests, then add integration tests to confirm the mapping.
 
-### 14.1. Unit test Money
+### 14.1. Unit Testing Money
 
-Ví dụ cú pháp JUnit 5:
+JUnit 5 syntax example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -1172,59 +1172,59 @@ class MoneyTest {
 }
 ```
 
-Các bài kiểm tra này diễn đạt **hành vi của domain type**: cộng đúng đơn vị, không tự làm tròn và chuẩn hóa scale/currency nhất quán. Chúng không phụ thuộc vào việc dùng Hibernate, EclipseLink hay Spring Data JPA.
+These tests express **domain type behavior**: adding matching units, disallowing implicit rounding, and normalizing scale/currency consistently. They do not depend on Hibernate, EclipseLink, or Spring Data JPA.
 
-### 14.2. Integration test cho persistence
+### 14.2. Persistence Integration Testing
 
-Với cơ sở dữ liệu kiểm thử có schema tương thích:
+With a test database having a compatible schema:
 
-1. Tạo `Product` với `Money.of("15.50", "USD")`.
-2. Persist và commit.
-3. Tạo `EntityManager` mới, load lại Product theo ID.
-4. Kiểm tra `product.getUnitPrice()` bằng giá trị ban đầu.
-5. Thay `unitPrice` bằng `Money.of("20.00", "USD")` trong transaction.
-6. Commit, mở context mới và xác nhận cả amount/currency được lưu đúng.
-7. Thử dữ liệu vi phạm `NOT NULL`/`UNIQUE` qua đường persistence thích hợp để kiểm tra database constraint.
-8. Truy vấn JPQL theo `p.unitPrice.currencyCode` và `p.unitPrice.amount`, kiểm tra kết quả.
+1. Create a `Product` with `Money.of("15.50", "USD")`.
+2. Persist and commit.
+3. Create a new `EntityManager` and reload `Product` by ID.
+4. Verify `product.getUnitPrice()` equals the original value.
+5. Replace `unitPrice` with `Money.of("20.00", "USD")` inside a transaction.
+6. Commit, open a new context, and confirm both amount and currency were saved properly.
+7. Test data violating `NOT NULL`/`UNIQUE` through an appropriate persistence path to verify database constraints.
+8. Query with JPQL on `p.unitPrice.currencyCode` and `p.unitPrice.amount`, checking results.
 
-Với `ProductCodeConverter`, bổ sung thí nghiệm:
+For `ProductCodeConverter`, add tests:
 
-- Persist `ProductCode.of(" pen-001 ")`; kiểm tra DB lưu `PEN-001`.
-- Load lại qua JPA; nhận object `ProductCode` chứ không phải chuỗi thô.
-- Tìm kiếm theo tham số kiểu `ProductCode`.
-- Kiểm tra cách ứng dụng xử lý dữ liệu database cũ vi phạm quy tắc factory.
+- Persist `ProductCode.of(" pen-001 ")`; verify the DB stores `PEN-001`.
+- Reload via JPA; receive a `ProductCode` object rather than a raw string.
+- Query using a `ProductCode` parameter.
+- Verify how the application handles legacy database rows that violate factory rules.
 
-Với `Set<Tag>`, kiểm tra thêm tag trùng, xóa tag, tải lại collection và uniqueness ở DB nếu nghiệp vụ yêu cầu. Đây là **kịch bản kiểm thử được đề xuất** cho bài học; nội dung minh họa không khẳng định đã chạy trong một dự án cụ thể.
+For `Set<Tag>`, test adding duplicate tags, removing tags, reloading the collection, and DB uniqueness if required by the business. These are **recommended test scenarios** for the lesson; the illustrative content does not claim they were run in a specific project.
 
-## 15. Bài tập thiết kế: hệ thống đặt hàng
+## 15. Design Exercise: Ordering System
 
-Hãy thực hiện một mini project với các yêu cầu:
+Build a mini project with the following requirements:
 
-- `Product` có `ProductCode` bất biến theo quy tắc ứng dụng và `Money unitPrice`.
-- `Order` có `Address shippingAddress`, `Money total`, trạng thái đơn hàng và ID riêng.
-- `OrderLine` lưu giá chốt tại thời điểm đặt, số lượng và tổng dòng.
-- `Article` hoặc `Product` có tập nhãn `Set<Tag>`.
-- Đơn hàng đã giao không được thay địa chỉ; thay địa chỉ trước lúc giao bằng **một Address mới**.
-- Không được cộng tiền khác currency; đổi ngoại tệ phải qua dịch vụ tỷ giá riêng.
-- Mỗi ProductCode chỉ được dùng cho một Product trong DB.
+- `Product` has an immutable `ProductCode` per application rules and `Money unitPrice`.
+- `Order` has `Address shippingAddress`, `Money total`, order status, and its own ID.
+- `OrderLine` stores the price locked at order placement, quantity, and line total.
+- `Article` or `Product` has a `Set<Tag>` of tags.
+- A shipped order cannot change its address; changing the address before shipment uses **a new `Address`**.
+- Currencies cannot be mixed in addition; currency conversion must go through a separate exchange-rate service.
+- Each `ProductCode` may belong to only one `Product` in the DB.
 
-Thực hành từng bước:
+Step-by-step practice:
 
-1. Liệt kê **entity** và **value object** rồi giải thích vì sao có hoặc không có identity riêng.
-2. Viết constructor/factory cho từng value object; đặt tên rõ những bất biến và đầu vào bị từ chối.
-3. Viết `equals()/hashCode()` theo đúng các thành phần giá trị; xử lý chuẩn hóa để so sánh nhất quán.
-4. Chọn `@Embedded` cho cấu trúc nhiều cột, `@Convert` cho mã một cột và `@ElementCollection` cho tập giá trị.
-5. Xác định ràng buộc database và migration trước khi lưu dữ liệu thật.
-6. Xây use case đổi giá, thay địa chỉ và thêm/xóa tag bằng thao tác thay giá trị.
-7. Quan sát SQL khi cập nhật `@ElementCollection`; xem số câu lệnh và số hàng bị ảnh hưởng.
-8. Viết unit test cho domain behavior, integration test cho mapping và constraint.
+1. List the **entities** and **value objects** and explain why each does or does not have an independent identity.
+2. Write constructors/factories for each value object; clearly document invariants and rejected inputs.
+3. Implement `equals()/hashCode()` across the exact value components; handle normalization for consistent comparison.
+4. Choose `@Embedded` for multi-column structures, `@Convert` for single-column codes, and `@ElementCollection` for value sets.
+5. Define database constraints and migrations before persisting real data.
+6. Build use cases for changing price, replacing address, and adding/removing tags via value replacement.
+7. Observe the SQL when updating `@ElementCollection`; inspect statement count and affected rows.
+8. Write unit tests for domain behavior and integration tests for mappings and constraints.
 
-### 15.1. Sơ đồ phân chia trách nhiệm
+### 15.1. Responsibility Breakdown Diagram
 
 ```text
 Application / Service
     |
-    | tạo unit of work, tổ chức transaction, gọi domain
+    | creates unit of work, manages transaction, invokes domain
     v
 Entity: Order
     |  id, status, lines
@@ -1235,36 +1235,35 @@ Entity: Order
     +-- Money total (Value Object)
     |     amount, currencyCode
     |
-    +-- OrderLine (Entity hoặc cấu trúc sở hữu
-          vòng đời, tùy yêu cầu domain)
+    +-- OrderLine (Entity or lifecycle-owned structure,
+          depending on domain requirements)
           |
           +-- Money agreedPrice (Value Object)
 
 JPA provider:
-    @Entity -> bảng và identity
-    @Embedded -> nhiều cột trong bảng owner
-    @Convert -> một cột qua converter
-    @ElementCollection -> collection value do owner sở hữu
+    @Entity -> table and identity
+    @Embedded -> multiple columns in owner table
+    @Convert -> single column via converter
+    @ElementCollection -> value collection owned by owner
 
 Database:
     PK / FK / UNIQUE / CHECK / NOT NULL / INDEX
 ```
 
-Trong sơ đồ, `OrderLine` có thể là entity thuộc aggregate Order, hoặc một mô hình khác theo yêu cầu identity/vòng đời. Không tự động coi mọi phần tử trong collection của Order là value object.
+In this diagram, `OrderLine` may be an entity inside the `Order` aggregate or another model depending on identity/lifecycle needs. Do not automatically treat every element in an `Order` collection as a value object.
 
-## 16. Tóm tắt tiêu chí lựa chọn
+## 16. Summary of Selection Criteria
 
-| Nếu dữ liệu… | Hướng thiết kế |
+| If the data… | Design Direction |
 |---|---|
-| Có identity, lifecycle và lịch sử độc lập | Mô hình `@Entity` |
-| Được nhận diện bằng nội dung, có invariant riêng | Tạo Value Object |
-| Có một giá trị lưu trữ và quy tắc domain | Value Object + `AttributeConverter` |
-| Có nhiều thành phần cần lưu/truy vấn riêng | Value Object + `@Embeddable`/`@Embedded` |
-| Cùng một kiểu được nhúng hai lần trong một owner | Dùng `@AttributeOverrides` để đặt tên cột rõ ràng |
-| Là tập giá trị thuộc vòng đời entity sở hữu | Xem xét `@ElementCollection` |
-| Cần so sánh theo nội dung trong Set/Map | Thiết kế equality/hash theo giá trị **ổn định** |
-| Quy tắc hợp lệ liên quan nhiều entity hoặc trạng thái nghiệp vụ | Đặt tại entity, aggregate hoặc domain service phù hợp |
-| Dữ liệu có thể được ghi bởi nhiều hệ thống/transaction | Bổ sung database constraints, migration và chiến lược đồng thời |
+| Has independent identity, lifecycle, and history | Model as `@Entity` |
+| Is identified by content and has its own invariants | Create a Value Object |
+| Has one stored value and domain rules | Value Object + `AttributeConverter` |
+| Has multiple components needing separate storage/querying | Value Object + `@Embeddable`/`@Embedded` |
+| Has the same type embedded twice in one owner | Use `@AttributeOverrides` for explicit column names |
+| Is a set of values tied to the owner entity's lifecycle | Consider `@ElementCollection` |
+| Needs content-based comparison in Set/Map | Design equality/hashing over **stable** values |
+| Has validation spanning multiple entities or domain state | Place on the appropriate entity, aggregate, or domain service |
+| Can be written by multiple systems/transactions | Add database constraints, migrations, and concurrency strategies |
 
-**Nguyên tắc mang theo:** *Một value object tốt mang ý nghĩa nghiệp vụ, chỉ biểu diễn trạng thái hợp lệ và cung cấp hành vi dựa trên chính giá trị đó*. Khi tích hợp JPA, hãy chọn cách ánh xạ bảo toàn đầy đủ ngữ nghĩa này; JPA là cơ chế lưu trữ, còn quy tắc “điều gì tạo thành một giá trị hợp lệ” vẫn thuộc mô hình nghiệp vụ.
-
+**Takeaway principle:** *A good value object carries domain meaning, represents only valid states, and provides behavior based on those values*. When integrating JPA, choose a mapping that preserves these semantics in full; JPA is the persistence mechanism, while the rules for "what makes a valid value" remain in the domain model.

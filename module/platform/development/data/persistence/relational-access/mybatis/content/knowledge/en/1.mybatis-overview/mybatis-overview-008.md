@@ -1,41 +1,41 @@
-# Điều kiện kiến thức nền về Java, SQL và giao dịch
+# Prerequisite Knowledge in Java, SQL, and Transactions
 
-## Mục tiêu của bài học
+## Lesson Objectives
 
-MyBatis giúp ứng dụng Java thực thi SQL do lập trình viên chủ động viết, truyền tham số vào câu lệnh và ánh xạ kết quả về đối tượng Java. Vì vậy, học MyBatis thuận lợi nhất khi bạn đã hiểu những gì diễn ra ở hai phía: chương trình Java và cơ sở dữ liệu quan hệ.
+MyBatis helps Java applications execute SQL actively written by developers, pass parameters into statements, and map query results back to Java objects. Therefore, learning MyBatis goes smoothest when you already understand what happens on both sides: the Java program and the relational database.
 
-Trong chương **Định hướng** của module **MYBATIS**, bài này giúp bạn xác định mức kiến thức nền cần có trước khi học Mapper, `SqlSession`, `resultMap`, SQL động, `TypeHandler`, giao dịch, cache, batch và tích hợp Spring Boot. Bạn chưa cần biết triển khai tất cả các thành phần đó; điều cần thiết là hiểu vấn đề mà chúng sẽ giải quyết.
+In the **Overview** chapter of the **MYBATIS** module, this lesson helps you assess the baseline knowledge needed before learning Mappers, `SqlSession`, `resultMap`, dynamic SQL, `TypeHandler`, transactions, caching, batching, and Spring Boot integration. You do not yet need to know how to implement all of those components; what matters is understanding the problems they will solve.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Đọc một lớp Java dùng để nhận kết quả truy vấn và giải thích kiểu dữ liệu của các thuộc tính.
-- Viết, đọc và kiểm tra các câu SQL CRUD, JOIN, tổng hợp và truy vấn có điều kiện.
-- Giải thích ranh giới giao dịch, `commit`, `rollback` và lỗi cập nhật đồng thời.
-- Phân biệt trách nhiệm của SQL, ánh xạ dữ liệu và quản lý giao dịch.
-- Tự xác định phần nền tảng cần bổ sung trước khi bắt đầu các bài thực hành MyBatis.
+- Read a Java class used to hold query results and explain the data types of its properties.
+- Write, read, and verify SQL CRUD, JOIN, aggregation, and conditional queries.
+- Explain transaction boundaries, `commit`, `rollback`, and concurrent update anomalies.
+- Distinguish the responsibilities of SQL, data mapping, and transaction management.
+- Identify which foundational areas you need to reinforce before starting MyBatis hands-on exercises.
 
-## 1. Bản đồ kiến thức cần chuẩn bị
+## 1. Prerequisite Knowledge Map
 
-Không cần trở thành chuyên gia Java hoặc quản trị cơ sở dữ liệu trước khi học MyBatis. Tuy nhiên, bạn nên tự viết được một chương trình Java nhỏ, hiểu một bảng quan hệ và lần theo luồng thực thi từ phương thức Java đến câu SQL.
+You do not need to become a Java expert or database administrator before learning MyBatis. However, you should be able to write a small Java program, understand a relational table, and trace execution flow from a Java method to a SQL statement.
 
-| Nhóm kiến thức | Mức tối thiểu trước khi học | Vai trò khi học MyBatis |
+| Knowledge area | Minimum level before learning | Role when learning MyBatis |
 | --- | --- | --- |
-| Java cơ bản | Lớp, đối tượng, phương thức, interface, package | Đọc mô hình dữ liệu và khai báo Mapper |
-| Kiểu dữ liệu và collection | Primitive, wrapper, `null`, generic, `List`, `Map` | Truyền tham số và nhận nhiều dòng kết quả |
-| Ngoại lệ và tài nguyên | `try`, `catch`, `finally`, try-with-resources | Hiểu lỗi truy cập dữ liệu và vòng đời session |
-| SQL quan hệ | Khóa, ràng buộc, CRUD, JOIN, GROUP BY | Viết đúng câu lệnh mà MyBatis thực thi |
-| JDBC căn bản | Connection, prepared statement, result set | Hiểu lớp truy cập dữ liệu bên dưới MyBatis |
-| Giao dịch | Atomicity, commit, rollback, auto-commit | Bảo vệ tính nhất quán qua nhiều câu lệnh |
-| Đồng thời | Hiểu tình huống đọc và sửa cùng một dữ liệu | Nhận biết lost update, isolation và khóa |
-| Công cụ | Chạy Java, kết nối DB, xem log, chạy SQL | Kiểm tra độc lập lỗi Java, SQL và cấu hình |
+| Core Java | Classes, objects, methods, interfaces, packages | Reading data models and declaring Mappers |
+| Data types and collections | Primitives, wrappers, `null`, generics, `List`, `Map` | Passing parameters and receiving multi-row results |
+| Exceptions and resources | `try`, `catch`, `finally`, try-with-resources | Understanding data access errors and session lifecycles |
+| Relational SQL | Keys, constraints, CRUD, JOIN, GROUP BY | Writing accurate statements for MyBatis to execute |
+| Basic JDBC | Connection, prepared statement, result set | Understanding the data access layer beneath MyBatis |
+| Transactions | Atomicity, commit, rollback, auto-commit | Protecting consistency across multiple statements |
+| Concurrency | Understanding reading and modifying the same data | Recognizing lost updates, isolation, and locking |
+| Tooling | Running Java, connecting to DB, viewing logs, running SQL | Independently verifying Java, SQL, and configuration issues |
 
-Các kiến thức nâng cao như thiết kế cache nhiều tầng, tối ưu batch lớn hoặc triển khai `TypeHandler` riêng có thể học sau. Không cần trì hoãn việc bắt đầu chỉ vì chưa biết những chủ đề này.
+Advanced topics such as multi-level cache design, tuning large batches, or implementing custom `TypeHandler`s can be learned later. You do not need to delay starting simply because you do not know those topics yet.
 
-## 2. Java: đọc được hợp đồng dữ liệu và phương thức
+## 2. Java: Reading Data and Method Contracts
 
-### 2.1. Lớp, đối tượng và thuộc tính
+### 2.1. Classes, Objects, and Properties
 
-Giả sử ứng dụng quản lý sản phẩm cần đọc bảng sau:
+Suppose a product management application needs to read the following table:
 
 ```sql
 CREATE TABLE product (
@@ -47,7 +47,7 @@ CREATE TABLE product (
 );
 ```
 
-Một lớp Java dùng để nhận dữ liệu có thể được viết theo kiểu JavaBean:
+A Java class used to receive data can be written in JavaBean style:
 
 ```java
 import java.math.BigDecimal;
@@ -104,13 +104,13 @@ public class Product {
 }
 ```
 
-Bạn cần hiểu rằng tên cột SQL và tên thuộc tính Java thuộc hai mô hình khác nhau. Ví dụ, `unit_price` và `unitPrice` không tự có cùng một tên. Sau này, MyBatis sẽ cần một cách ánh xạ phù hợp như alias, cấu hình hoặc `resultMap`.
+You need to understand that SQL column names and Java property names belong to two different naming models. For instance, `unit_price` and `unitPrice` do not automatically match. Later, MyBatis will need an appropriate mapping mechanism such as aliases, settings, or `resultMap`.
 
-Ví dụ dùng constructor không tham số và getter/setter để dễ quan sát dữ liệu. Đây không phải yêu cầu rằng mọi đối tượng MyBatis đều bắt buộc phải có setter: các mô hình dùng constructor cũng có thể được ánh xạ khi được khai báo phù hợp.
+The example uses a no-arg constructor and getters/setters to make data observation straightforward. This is not a requirement that every MyBatis object must have setters: models using constructors can also be mapped when declared appropriately.
 
-### 2.2. Interface và hợp đồng phương thức
+### 2.2. Interfaces and Method Contracts
 
-Một Mapper thường xuất hiện dưới dạng interface. Trước khi học cách MyBatis tạo đối tượng thực thi, bạn nên đọc được hợp đồng Java thông thường:
+A Mapper typically appears as an interface. Before learning how MyBatis generates an implementation object, you should be able to read an ordinary Java contract:
 
 ```java
 import java.util.List;
@@ -124,72 +124,72 @@ public interface ProductRepository {
 }
 ```
 
-Ví dụ trên chỉ minh họa interface Java, chưa phải cấu hình Mapper hoàn chỉnh. Cách đặt tên và liên kết nhiều tham số với SQL sẽ được học riêng.
+The snippet above illustrates a Java interface only, not a complete Mapper configuration. Naming and binding multiple parameters to SQL will be studied separately.
 
-Những câu hỏi bạn cần trả lời được:
+Questions you should be able to answer:
 
-- `findById` nhận kiểu gì và trả về kiểu gì?
-- Nếu không tìm thấy, hợp đồng của ứng dụng biểu diễn điều đó bằng cách nào?
-- `List<Product>` khác gì một `Product`?
-- Giá trị `int` của một phương thức cập nhật có thể dùng làm số dòng bị tác động như thế nào?
+- What type does `findById` accept, and what type does it return?
+- If not found, how does the application contract represent that?
+- How does `List<Product>` differ from a single `Product`?
+- How can an update method's `int` return value serve as the affected row count?
 
-Đừng suy ra rằng mọi phương thức trả về `int` đều có nghĩa là mã thành công. Trong truy cập dữ liệu, số dòng bị tác động thường là tín hiệu quan trọng để phát hiện bản ghi không tồn tại hoặc điều kiện cập nhật không còn đúng.
+Do not assume every method returning `int` means a status success code. In data access, the affected row count is often a critical signal for detecting a nonexistent record or an update condition that no longer holds.
 
-### 2.3. Primitive, wrapper và `null`
+### 2.3. Primitives, Wrappers, and `null`
 
-Java phân biệt `long` với `Long`, `int` với `Integer`. Primitive không biểu diễn được `null`; wrapper có thể biểu diễn được.
+Java distinguishes `long` from `Long`, and `int` from `Integer`. Primitives cannot represent `null`; wrappers can.
 
-Điều này đặc biệt quan trọng khi đọc cột có thể rỗng hoặc cột từ phía không khớp của một `LEFT JOIN`. Nếu truy vấn trả về SQL `NULL`, bạn cần quyết định đối tượng Java sẽ lưu trạng thái đó ra sao, thay vì mặc nhiên biến nó thành `0`.
+This is especially important when reading nullable columns or columns from the unmatched side of a `LEFT JOIN`. If a query returns SQL `NULL`, you must decide how the Java object stores that state rather than silently turning it into `0`.
 
 ```java
 Integer stock = null;
-// int quantity = stock; // Unboxing null sẽ gây NullPointerException.
+// int quantity = stock; // Unboxing null causes a NullPointerException.
 ```
 
-Bạn cũng nên phân biệt:
+You should also distinguish:
 
-- Không có dòng kết quả.
-- Có một dòng nhưng một cột mang giá trị `NULL`.
-- Có một dòng với số lượng bằng `0`.
-- Có chuỗi rỗng `""` trong đối tượng Java.
+- Zero result rows.
+- One row where a column has value `NULL`.
+- One row with quantity equal to `0`.
+- An empty string `""` in a Java object.
 
-Đây là các trạng thái khác nhau về mặt nghiệp vụ. Một số hệ quản trị còn có quy tắc riêng về chuỗi rỗng, nên cần kiểm tra hành vi của DB đang sử dụng.
+These are distinct states from a business perspective. Some DBMSs also have specific rules for empty strings, so check the behavior of the database you are using.
 
-### 2.4. Số thập phân, ngày giờ và collection
+### 2.4. Decimals, Date/Time, and Collections
 
-Với tiền hoặc số thập phân yêu cầu độ chính xác, hãy hiểu `BigDecimal` trước khi ánh xạ cột `DECIMAL`:
+For money or decimals requiring exactness, understand `BigDecimal` before mapping `DECIMAL` columns:
 
 ```java
 BigDecimal unitPrice = new BigDecimal("129000.00");
 BigDecimal total = unitPrice.multiply(BigDecimal.valueOf(3));
 ```
 
-Tạo `BigDecimal` từ chuỗi trong ví dụ giúp tránh đưa sai số biểu diễn nhị phân của `double` vào giá trị ban đầu. Bạn cũng cần biết chính sách scale và làm tròn của nghiệp vụ; MyBatis không tự lựa chọn quy tắc tính tiền cho ứng dụng.
+Constructing `BigDecimal` from a string in the example avoids introducing `double` binary representation error into the initial value. You also need to know the business's scale and rounding policy; MyBatis does not pick currency calculation rules for the application.
 
-Với ngày giờ, tối thiểu cần hiểu ý nghĩa của `LocalDate`, `LocalDateTime` và `Instant`. `LocalDateTime` không chứa múi giờ; chỉ thay kiểu Java không đủ để đảm bảo một mốc thời gian được hiểu thống nhất giữa ứng dụng và DB. Kiểu SQL, driver và quy ước lưu trữ đều có vai trò.
+For date/time, at minimum understand the meaning of `LocalDate`, `LocalDateTime`, and `Instant`. `LocalDateTime` carries no time zone; changing only the Java type is not enough to guarantee a timestamp is interpreted consistently between the application and DB. SQL types, drivers, and storage conventions all play a role.
 
-Với collection, nên biết:
+For collections, you should know how to:
 
-- Duyệt và xử lý `List<Product>`.
-- Phân biệt danh sách rỗng với danh sách `null`.
-- Dùng `Map` với key có tên rõ ràng khi cần.
-- Hiểu generic để không ép kiểu tùy tiện khi nhận kết quả.
+- Iterate and process a `List<Product>`.
+- Distinguish an empty list from a `null` list.
+- Use `Map` with clear key names when needed.
+- Understand generics so you do not cast recklessly when receiving results.
 
-### 2.5. Ngoại lệ và đóng tài nguyên
+### 2.5. Exceptions and Closing Resources
 
-Bạn cần đọc được `try`, `catch`, `throw` và try-with-resources. Trong Java, một tài nguyên triển khai `AutoCloseable` có thể được đóng tự động khi khối try-with-resources kết thúc.
+You need to be able to read `try`, `catch`, `throw`, and try-with-resources. In Java, a resource implementing `AutoCloseable` can be closed automatically when the try-with-resources block exits.
 
-Đóng tài nguyên và hoàn tất giao dịch là hai trách nhiệm cần phân biệt. Một lệnh `close()` không đồng nghĩa với yêu cầu `commit()`; hành vi dọn dẹp phụ thuộc tài nguyên và cách quản lý giao dịch.
+Closing resources and completing a transaction are two responsibilities to keep separate. A `close()` call does not mean a `commit()` request; cleanup behavior depends on the resource and how transactions are managed.
 
-Khi có lỗi, hãy đọc nguyên nhân gốc trong chuỗi ngoại lệ. Lỗi cú pháp SQL, vi phạm khóa duy nhất, không lấy được connection và ánh xạ sai kiểu dữ liệu cần những cách xử lý khác nhau. Không nên bắt mọi ngoại lệ rồi trả về danh sách rỗng vì cách đó làm mất thông tin cần thiết để chẩn đoán.
+When an error occurs, read the root cause in the exception chain. SQL syntax errors, unique key violations, failing to acquire a connection, and data type mapping errors require different handling. Do not catch all exceptions and return an empty list, because doing so discards the information needed for diagnosis.
 
-## 3. SQL: tự kiểm soát câu lệnh trước khi đưa vào Mapper
+## 3. SQL: Controlling Statements Before Putting Them Into a Mapper
 
-### 3.1. Bảng, khóa và ràng buộc
+### 3.1. Tables, Keys, and Constraints
 
-Bạn nên hiểu vai trò của khóa chính, khóa ngoại, `NOT NULL` và `UNIQUE`. Các ràng buộc này bảo vệ dữ liệu tại DB ngay cả khi có nhiều ứng dụng cùng ghi dữ liệu.
+You should understand the roles of primary keys, foreign keys, `NOT NULL`, and `UNIQUE`. These constraints protect data at the DB even when multiple applications write data concurrently.
 
-Xét mô hình đặt hàng tối giản:
+Consider a minimal ordering model:
 
 ```sql
 CREATE TABLE customer (
@@ -216,17 +216,17 @@ CREATE TABLE order_item (
 );
 ```
 
-Các câu lệnh minh họa dùng ID được cấp sẵn để tránh phụ thuộc cú pháp sinh khóa của từng DB. Schema này cũng chưa thể hiện mọi ràng buộc nghiệp vụ; ví dụ, điều kiện số lượng dương còn cần được kiểm soát phù hợp.
+The illustrative statements use pre-assigned IDs to avoid depending on DBMS-specific key generation syntax. This schema does not capture every business constraint either; for example, a positive-quantity condition still needs appropriate enforcement.
 
-Bạn nên giải thích được vì sao một `order_item` tham chiếu sản phẩm không tồn tại sẽ bị từ chối, cũng như vì sao cập nhật Java object không tự thay đổi dữ liệu trong bảng nếu chưa có câu lệnh ghi.
+You should be able to explain why an `order_item` referencing a nonexistent product will be rejected, as well as why updating a Java object does not automatically alter table data without a write statement.
 
-### 3.2. CRUD và điều kiện tác động
+### 3.2. CRUD and Affected Conditions
 
-Trước khi dùng MyBatis, hãy tự viết được bốn thao tác cơ bản:
+Before using MyBatis, be able to write the four basic operations yourself:
 
 ```sql
 INSERT INTO product (id, name, price, stock, description)
-VALUES (101, 'Bàn phím', 500000.00, 20, NULL);
+VALUES (101, 'Keyboard', 500000.00, 20, NULL);
 
 SELECT id, name, price, stock, description
 FROM product
@@ -240,15 +240,15 @@ DELETE FROM product
 WHERE id = 101;
 ```
 
-Đây là các câu minh họa độc lập; không cần thực thi lệnh xóa nếu sản phẩm đã được tham chiếu bởi đơn hàng. Khi thực hành, dùng cơ sở dữ liệu thử nghiệm có thể khôi phục.
+These are standalone illustrative statements; do not run the delete command if the product is already referenced by an order. When practicing, use a test database that can be reset.
 
-Với mỗi câu `UPDATE` hoặc `DELETE`, hãy đọc điều kiện `WHERE` trước. Thiếu điều kiện có thể tác động toàn bảng. Điều kiện sai cũng nguy hiểm dù SQL vẫn hợp lệ và không ném ngoại lệ.
+For every `UPDATE` or `DELETE`, read the `WHERE` condition first. A missing condition can affect the entire table. A wrong condition is also dangerous even when the SQL is valid and throws no exception.
 
-Trong câu trừ tồn kho, số dòng bị cập nhật bằng `0` có thể do sản phẩm không tồn tại hoặc lượng tồn không đủ. Ứng dụng cần diễn giải kết quả theo hợp đồng nghiệp vụ, không mặc nhiên coi việc không có ngoại lệ là đặt hàng thành công.
+In the stock-deduction statement, an updated row count of `0` may mean the product does not exist or stock is insufficient. The application must interpret the result per the business contract rather than assuming no exception means the order succeeded.
 
-### 3.3. JOIN và số lượng dòng trả về
+### 3.3. JOINs and Returned Row Counts
 
-Bạn cần phân biệt `INNER JOIN` với `LEFT JOIN` và dự đoán được số dòng trước khi ánh xạ sang Java.
+You must distinguish `INNER JOIN` from `LEFT JOIN` and predict row counts before mapping to Java.
 
 ```sql
 SELECT
@@ -263,15 +263,15 @@ WHERE o.id = 1001
 ORDER BY i.product_id;
 ```
 
-Một đơn hàng có ba dòng hàng thường tạo ra ba dòng kết quả. Việc cột `order_id` lặp lại ở đây không tự chứng minh truy vấn bị sai. Đó là hệ quả của quan hệ một-nhiều; cách gom thành một đối tượng đơn hàng chứa danh sách dòng hàng thuộc bước ánh xạ.
+An order with three line items normally produces three result rows. The repetition of `order_id` here does not prove the query is wrong. That is a consequence of a one-to-many relationship; collapsing them into one order object containing a list of line items belongs to the mapping step.
 
-Ngược lại, nếu JOIN thiếu điều kiện hoặc JOIN hai tập con một-nhiều độc lập, số dòng có thể tăng ngoài dự kiến. MyBatis không tự sửa được lỗi logic đó.
+Conversely, if a JOIN misses a condition or joins two independent one-to-many child sets, row counts can multiply unexpectedly. MyBatis cannot fix that logic error on its own.
 
-Khi dùng `LEFT JOIN`, bạn cần biết đặt điều kiện của bảng bên phải trong `WHERE` có thể loại các dòng không khớp. Ví dụ, `WHERE i.quantity > 0` sẽ loại các dòng mà `i.quantity` là `NULL`, khác với việc giữ điều kiện tương ứng trong `ON` khi muốn bảo toàn dòng bên trái.
+When using `LEFT JOIN`, you need to know that placing a condition on the right-hand table inside `WHERE` can filter out unmatched rows. For example, `WHERE i.quantity > 0` excludes rows where `i.quantity` is `NULL`, unlike keeping the condition inside `ON` when you want to preserve left-hand rows.
 
-### 3.4. NULL, lọc và tổng hợp
+### 3.4. NULL, Filtering, and Aggregation
 
-SQL sử dụng logic ba giá trị: đúng, sai và không xác định. Muốn kiểm tra cột rỗng, dùng `IS NULL` hoặc `IS NOT NULL`:
+SQL uses three-valued logic: true, false, and unknown. To check for an empty column, use `IS NULL` or `IS NOT NULL`:
 
 ```sql
 SELECT id, name
@@ -279,9 +279,9 @@ FROM product
 WHERE description IS NULL;
 ```
 
-`description = NULL` không phải cách kiểm tra SQL `NULL`. Tương tự, `description <> 'x'` cũng không tự chọn những dòng có `description IS NULL`.
+`description = NULL` is not how to test for SQL `NULL`. Similarly, `description <> 'x'` does not automatically select rows where `description IS NULL`.
 
-Bạn nên đọc được truy vấn tổng hợp:
+You should be able to read aggregation queries:
 
 ```sql
 SELECT customer_id, COUNT(*) AS order_count,
@@ -292,11 +292,11 @@ GROUP BY customer_id
 HAVING COUNT(*) >= 2;
 ```
 
-`WHERE` lọc dòng trước khi nhóm; `HAVING` lọc nhóm sau khi tổng hợp. `COUNT(*)` đếm dòng, còn `COUNT(column)` đếm giá trị khác `NULL` của cột đó. Nắm được khác biệt này giúp tránh nhận một kết quả Java đúng kiểu nhưng sai ý nghĩa.
+`WHERE` filters rows before grouping; `HAVING` filters groups after aggregation. `COUNT(*)` counts rows, whereas `COUNT(column)` counts non-`NULL` values in that column. Grasping this difference avoids getting a Java result with the right type yet the wrong meaning.
 
-### 3.5. Thứ tự, phân trang và chỉ mục
+### 3.5. Ordering, Pagination, and Indexes
 
-Một truy vấn không có `ORDER BY` không cam kết thứ tự trả về. Muốn phân trang ổn định, cần thứ tự xác định và thường cần cột phân định duy nhất khi các giá trị sắp xếp bằng nhau.
+A query without `ORDER BY` makes no guarantee about return order. For stable pagination, deterministic ordering is needed, often requiring a unique tie-breaker column when sort values are equal.
 
 ```sql
 SELECT id, name, price
@@ -304,22 +304,22 @@ FROM product
 ORDER BY price ASC, id ASC;
 ```
 
-Cú pháp giới hạn số dòng phụ thuộc DB. Trước khi đưa phân trang vào Mapper, hãy kiểm tra trực tiếp câu SQL trên hệ quản trị đang dùng.
+Row-limiting syntax depends on the DB. Before placing pagination into a Mapper, test the SQL directly against the DBMS in use.
 
-Ở mức nền tảng, bạn chỉ cần hiểu chỉ mục có thể hỗ trợ tìm kiếm, JOIN hoặc sắp xếp trong những điều kiện phù hợp, đồng thời làm tăng chi phí ghi và chiếm dung lượng. Không phải mọi truy vấn có `WHERE` đều tự dùng chỉ mục hiệu quả. Biết mở kế hoạch thực thi và đọc số dòng dự kiến sẽ giúp bạn học tối ưu truy vấn sau này.
+At a foundational level, you only need to understand that indexes can assist lookups, JOINs, or sorting under suitable conditions, while adding write overhead and taking up storage. Not every query with a `WHERE` clause automatically uses an index effectively. Knowing how to view an execution plan and read estimated row counts will help when you learn query optimization later.
 
-## 4. JDBC: hiểu điều MyBatis sẽ hỗ trợ
+## 4. JDBC: Understanding What MyBatis Will Assist With
 
-JDBC cung cấp các khái niệm quan trọng:
+JDBC provides essential concepts:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 | --- | --- |
-| `DataSource` | Cung cấp connection; có thể được triển khai bằng connection pool |
-| `Connection` | Đại diện kết nối JDBC, gắn với trạng thái và thao tác giao dịch |
-| `PreparedStatement` | Thực thi câu SQL với tham số giá trị được bind riêng |
-| `ResultSet` | Đọc các dòng và cột của kết quả truy vấn |
+| `DataSource` | Supplies connections; can be implemented with a connection pool |
+| `Connection` | Represents a JDBC connection, associated with transaction state and operations |
+| `PreparedStatement` | Executes SQL with separately bound parameter values |
+| `ResultSet` | Reads rows and columns of a query result |
 
-Ví dụ Java dưới đây giả định đã có `DataSource dataSource` và biến `long productId`; đoạn mã nằm trong một phương thức khai báo hoặc xử lý `SQLException`:
+The Java example below assumes `DataSource dataSource` and `long productId` are available; the snippet sits inside a method declaring or handling `SQLException`:
 
 ```java
 String sql = "SELECT id, name, price FROM product WHERE id = ?";
@@ -333,95 +333,95 @@ try (Connection connection = dataSource.getConnection();
             long id = resultSet.getLong("id");
             String name = resultSet.getString("name");
             BigDecimal price = resultSet.getBigDecimal("price");
-            // Chuyển các giá trị đọc được thành đối tượng của ứng dụng.
+            // Convert the read values into an application object.
         }
     }
 }
 ```
 
-Các import tương ứng thuộc `java.sql`, `javax.sql` và `java.math`. Ví dụ lược bỏ phần khởi tạo hạ tầng để tập trung vào luồng truy cập dữ liệu.
+The corresponding imports belong to `java.sql`, `javax.sql`, and `java.math`. The example omits infrastructure initialization to focus on the data access flow.
 
-Bạn không cần thuộc mọi phương thức JDBC. Chỉ cần thấy được phần việc lặp lại: mở tài nguyên, bind tham số, thực thi SQL, đọc từng cột, tạo đối tượng và đóng tài nguyên. MyBatis hỗ trợ tổ chức những việc này, trong khi bạn vẫn chịu trách nhiệm về SQL và ý nghĩa dữ liệu.
+You do not need to memorize every JDBC method. Just see the repetitive work: opening resources, binding parameters, executing SQL, reading each column, building objects, and closing resources. MyBatis organizes this work while you remain responsible for the SQL and data semantics.
 
-### Giá trị tham số khác với cấu trúc SQL
+### Parameter Values vs. SQL Structure
 
-Không ghép trực tiếp đầu vào người dùng vào câu SQL:
+Do not concatenate user input directly into SQL statements:
 
 ```java
-// Không dùng cách này với đầu vào không tin cậy.
+// Do not do this with untrusted input.
 String sql = "SELECT id, name FROM product WHERE name = '"
         + userInput + "'";
 ```
 
-Dùng placeholder và bind giá trị giúp dữ liệu đầu vào được xử lý như giá trị tham số. Tuy nhiên, placeholder không thay thế tùy ý tên bảng, tên cột hoặc từ khóa sắp xếp. Nếu cho phép người dùng chọn cột sắp xếp, ứng dụng cần ánh xạ lựa chọn sang tập giá trị được phép.
+Using placeholders and binding values ensures input data is treated as a parameter value. However, placeholders cannot arbitrarily substitute table names, column names, or sort keywords. If users are allowed to select a sort column, the application must map the selection to an allowlist of values.
 
-Trong MyBatis, bạn sẽ gặp `#{...}` để bind tham số và `${...}` để chèn trực tiếp chuỗi vào SQL. Chúng có ý nghĩa khác nhau; chèn trực tiếp chuỗi từ nguồn không tin cậy có thể dẫn đến SQL injection. Kiến thức về prepared statement là nền tảng để hiểu khác biệt này.
+In MyBatis, you will encounter `#{...}` for parameter binding and `${...}` for direct string interpolation into SQL. They have different meanings; interpolating strings from untrusted sources can lead to SQL injection. Understanding prepared statements is the foundation for grasping this distinction.
 
-## 5. Giao dịch: xác định một thay đổi nghiệp vụ hoàn chỉnh
+## 5. Transactions: Defining a Complete Business Change
 
-### 5.1. Vì sao nhiều câu SQL cần chung một giao dịch?
+### 5.1. Why Do Multiple SQL Statements Need One Transaction?
 
-Một thao tác đặt hàng có thể gồm:
+An order-placement operation might consist of:
 
-1. Trừ tồn kho sản phẩm.
-2. Thêm bản ghi đơn hàng.
-3. Thêm các dòng hàng.
+1. Deducting product stock.
+2. Inserting an order record.
+3. Inserting order line items.
 
-Nếu mỗi câu được commit riêng, bước 1 có thể thành công nhưng bước 2 hoặc bước 3 thất bại. Dữ liệu khi đó không còn phản ánh đầy đủ kết quả nghiệp vụ mong muốn.
+If each statement commits separately, step 1 may succeed while step 2 or step 3 fails. Data then no longer reflects the intended complete business outcome.
 
-Nếu các thay đổi thuộc cùng một cơ sở dữ liệu và cần thành công hoặc thất bại cùng nhau, chúng nên được đặt trong một ranh giới giao dịch phù hợp. Mọi thao tác cần tham gia cùng giao dịch phải sử dụng tài nguyên được quản lý trong giao dịch đó.
+If changes target the same database and must succeed or fail together, they should sit inside an appropriate transaction boundary. Every operation participating in the same transaction must use resources managed within that transaction.
 
-Một giao dịch DB cục bộ không tự bao phủ việc gửi email hoặc gọi hệ thống thanh toán từ xa. Các tác động bên ngoài cần thiết kế riêng; chỉ gọi chúng bên trong phương thức có giao dịch chưa tạo ra tính nguyên tử xuyên hệ thống.
+A local DB transaction does not automatically cover sending emails or calling a remote payment system. External side effects require separate design; merely calling them inside a transactional method does not create cross-system atomicity.
 
-### 5.2. Hiểu ACID qua ví dụ
+### 5.2. Understanding ACID Through an Example
 
-| Thuộc tính | Ý nghĩa trong bài toán đặt hàng |
+| Property | Meaning in the ordering problem |
 | --- | --- |
-| Atomicity — tính nguyên tử | Các thay đổi thuộc giao dịch cùng được hoàn tất hoặc cùng bị hủy |
-| Consistency — tính nhất quán | Dữ liệu chuyển giữa các trạng thái đáp ứng ràng buộc đã thiết kế |
-| Isolation — tính cô lập | Quy định cách giao dịch đồng thời quan sát và tác động đến dữ liệu |
-| Durability — tính bền vững | Dữ liệu đã commit được bảo đảm lưu bền theo cơ chế và cấu hình DB |
+| Atomicity | Changes in the transaction either all complete or are all aborted |
+| Consistency | Data transitions between states satisfying designed constraints |
+| Isolation | Governs how concurrent transactions observe and affect data |
+| Durability | Committed data is guaranteed to persist per DB mechanism and configuration |
 
-Tính nhất quán không có nghĩa DB tự biết mọi quy tắc nghiệp vụ. Nếu quy tắc “không bán quá tồn kho” không được thể hiện trong câu lệnh, khóa hoặc cơ chế kiểm soát phù hợp, việc có giao dịch chưa đủ để bảo vệ nó.
+Consistency does not mean the DB knows every business rule on its own. If the rule "do not oversell stock" is not expressed in statements, locks, or proper controls, having a transaction alone is not enough to enforce it.
 
-### 5.3. Auto-commit, commit và rollback
+### 5.3. Auto-Commit, Commit, and Rollback
 
-Với JDBC, bạn cần hiểu:
+With JDBC, you need to understand:
 
-- Connection thường khởi đầu ở chế độ auto-commit theo mặc định JDBC; pool hoặc transaction manager có thể cấu hình trạng thái sử dụng thực tế.
-- Khi auto-commit bị tắt, ứng dụng hoặc cơ chế quản lý giao dịch phải quyết định lúc commit và rollback.
-- `commit()` hoàn tất giao dịch thành công.
-- `rollback()` hủy các thay đổi chưa commit trong phạm vi giao dịch tương ứng.
-- Rollback không đảo ngược một giao dịch đã commit trước đó.
+- Connections normally start in auto-commit mode per JDBC default; a pool or transaction manager may configure the actual active state.
+- When auto-commit is off, the application or transaction management mechanism must decide when to commit and roll back.
+- `commit()` completes a successful transaction.
+- `rollback()` discards uncommitted changes within the corresponding transaction scope.
+- Rollback does not undo an earlier committed transaction.
 
-Luồng minh họa khi ứng dụng tự quản lý JDBC:
+Illustrative flow when the application manages JDBC directly:
 
 ```text
-Lấy connection
-  → Tắt auto-commit
-  → Trừ tồn kho, kiểm tra số dòng bị tác động
-  → Ghi đơn hàng và dòng hàng
-  → Thành công: commit
-  → Có lỗi: rollback rồi truyền lỗi cho tầng gọi
-  → Dọn dẹp trạng thái và trả connection
+Acquire connection
+  → Disable auto-commit
+  → Deduct stock, check affected row count
+  → Write order and order items
+  → On success: commit
+  → On error: rollback then propagate error to caller
+  → Clean up state and return connection
 ```
 
-Đây là mô tả trách nhiệm, chưa phải mã quản lý connection hoàn chỉnh. Trong ứng dụng thực tế, việc phục hồi trạng thái, xử lý lỗi rollback và phối hợp với pool cần được làm đúng. Khi tích hợp Spring, transaction manager thường quản lý các bước này; không tự thêm `commit()` vào Mapper đang tham gia giao dịch do Spring quản lý.
+This describes responsibilities, not complete connection-management code. In production applications, state restoration, rollback error handling, and pool coordination must be done properly. When integrated with Spring, the transaction manager typically handles these steps; do not manually add `commit()` to a Mapper participating in a Spring-managed transaction.
 
-### 5.4. Đồng thời: giao dịch chưa đủ để tránh lost update
+### 5.4. Concurrency: Transactions Alone Are Not Enough to Prevent Lost Updates
 
-Giả sử tồn kho ban đầu là `5`, hai yêu cầu cùng mua `4`:
+Suppose initial stock is `5`, and two requests both purchase `4`:
 
-| Thời điểm | Yêu cầu A | Yêu cầu B |
+| Step | Request A | Request B |
 | --- | --- | --- |
-| 1 | Đọc stock = 5 | |
-| 2 | | Đọc stock = 5 |
-| 3 | Tính 5 - 4 = 1, ghi stock = 1 | |
-| 4 | | Tính 5 - 4 = 1, ghi stock = 1 |
+| 1 | Read stock = 5 | |
+| 2 | | Read stock = 5 |
+| 3 | Compute 5 - 4 = 1, write stock = 1 | |
+| 4 | | Compute 5 - 4 = 1, write stock = 1 |
 
-Tùy mức cô lập và cách DB xử lý xung đột, cách đọc rồi ghi giá trị tính ở Java có thể gây lost update: hai giao dịch cùng báo thành công nhưng kết quả không phản ánh đủ hai lần trừ.
+Depending on the isolation level and how the DB handles conflicts, reading and then writing a value computed in Java can cause a lost update: both transactions report success, yet the result does not reflect both deductions.
 
-Một lựa chọn cho bài toán này là cập nhật có điều kiện trong một câu SQL:
+One option for this problem is a conditional update in a single SQL statement:
 
 ```sql
 UPDATE product
@@ -429,94 +429,94 @@ SET stock = stock - 4
 WHERE id = 101 AND stock >= 4;
 ```
 
-Ứng dụng chỉ tiếp tục ghi đơn hàng nếu câu lệnh tác động đúng một dòng. Câu lệnh này giúp đưa điều kiện và phép trừ vào cùng thao tác cập nhật tại DB. Toàn bộ nghiệp vụ vẫn cần giao dịch chung, xử lý lỗi đồng thời và chính sách thử lại phù hợp khi DB báo xung đột hoặc deadlock.
+The application only proceeds to insert the order if the statement affects exactly one row. This puts the condition and subtraction into the same atomic update operation at the DB. The whole business operation still needs a shared transaction, concurrency error handling, and an appropriate retry policy when the DB reports conflicts or deadlocks.
 
-Các kỹ thuật như khóa bi quan hoặc cột phiên bản để khóa lạc quan sẽ được học sâu hơn sau. Điều cần có lúc này là khả năng mô tả một lịch thực thi đồng thời và giải thích vì sao kiểm tra ở Java có thể lỗi thời trước khi lệnh ghi chạy.
+Techniques such as pessimistic locking or a version column for optimistic locking will be studied in depth later. What is needed now is the ability to trace a concurrent schedule and explain why a check in Java can become stale before the write executes.
 
-### 5.5. Mức cô lập và phạm vi session
+### 5.5. Isolation Levels and Session Scope
 
-Bạn nên nhận diện các hiện tượng cơ bản:
+You should recognize the basic anomalies:
 
-- **Dirty read:** đọc thay đổi chưa commit của giao dịch khác.
-- **Non-repeatable read:** đọc lại cùng dữ liệu nhưng thấy giá trị khác do giao dịch khác đã commit.
-- **Phantom read:** chạy lại điều kiện truy vấn nhưng tập dòng phù hợp thay đổi do giao dịch đồng thời.
+- **Dirty read:** reading uncommitted changes from another transaction.
+- **Non-repeatable read:** re-reading the same data and seeing a different value because another transaction committed.
+- **Phantom read:** re-running a query condition and seeing the matching row set change due to a concurrent transaction.
 
-Các tên mức cô lập như Read Committed, Repeatable Read và Serializable là điểm bắt đầu để học cách kiểm soát những hiện tượng này. Hành vi thực tế còn tùy DB, MVCC, loại truy vấn và khóa được dùng. Không nên suy ra một mức cô lập sẽ hoạt động giống hệt nhau trên mọi hệ quản trị.
+Isolation level names such as Read Committed, Repeatable Read, and Serializable are starting points for learning how to control these anomalies. Actual behavior also depends on the DB, MVCC, query types, and locks used. Do not assume an isolation level behaves identically across every DBMS.
 
-Ngoài ra, hãy phân biệt `SqlSession`, connection và giao dịch. Chúng liên quan nhưng không đồng nghĩa. Vòng đời và cách quản lý tài nguyên phụ thuộc việc bạn dùng MyBatis trực tiếp hay tích hợp Spring. Một `SqlSession` thông thường không được chia sẻ tùy tiện giữa nhiều thread; cơ chế tích hợp như `SqlSessionTemplate` được thiết kế để quản lý việc sử dụng session theo ngữ cảnh.
+Also distinguish `SqlSession`, connection, and transaction. They are related yet not synonymous. Lifecycles and resource management depend on whether you use MyBatis directly or integrate with Spring. A regular `SqlSession` must not be arbitrarily shared across threads; integration mechanisms like `SqlSessionTemplate` are designed to manage session usage by context.
 
-## 6. Chuẩn bị môi trường và cách kiểm tra lỗi
+## 6. Preparing the Environment and Checking Errors
 
-Để bắt đầu thực hành, bạn nên làm được các việc sau trên môi trường học:
+To start practicing, you should be able to do the following in your learning environment:
 
-1. Chạy một chương trình Java nhỏ với JDK tương thích cấu hình dự án.
-2. Đọc dependency JDBC driver và MyBatis trong cấu hình build đã có.
-3. Kết nối tới một DB thử nghiệm và chạy trực tiếp câu `SELECT`.
-4. Tạo bảng, thêm vài dòng dữ liệu và biết khôi phục dữ liệu thử nghiệm.
-5. Đọc stack trace và xem SQL cùng giá trị tham số khi cần chẩn đoán.
+1. Run a small Java program with a JDK compatible with the project configuration.
+2. Read the JDBC driver and MyBatis dependencies in the existing build configuration.
+3. Connect to a test DB and run a `SELECT` statement directly.
+4. Create tables, insert sample rows, and know how to reset test data.
+5. Read stack traces and inspect SQL along with parameter values when diagnosing.
 
-Chưa cần thuộc cấu hình đầy đủ của Spring Boot. Hiểu dependency injection và vai trò transaction manager sẽ hữu ích trước phần tích hợp Spring.
+You do not yet need to memorize the full Spring Boot configuration. Understanding dependency injection and the role of a transaction manager will be helpful before the Spring integration section.
 
-Khi gặp lỗi, hãy lần theo từng lớp:
+When errors happen, trace layer by layer:
 
-| Dấu hiệu | Điểm kiểm tra ban đầu |
+| Symptom | Initial check point |
 | --- | --- |
-| Không kết nối được DB | Địa chỉ, cổng, tài khoản, driver và khả năng truy cập mạng |
-| SQL chạy lỗi ngay trên công cụ DB | Cú pháp, tên bảng/cột và dialect |
-| SQL có dòng nhưng đối tượng thiếu thuộc tính | Alias, ánh xạ tên, kiểu dữ liệu và cấu trúc kết quả |
-| SQL chạy được nhưng trả sai số dòng | Điều kiện JOIN, WHERE, GROUP BY và dữ liệu thử |
-| Cập nhật không bền vững hoặc chỉ thành công một phần | Commit, rollback, auto-commit và ranh giới giao dịch |
-| Đúng khi chạy một yêu cầu nhưng sai khi chạy đồng thời | Lost update, isolation, khóa và số dòng bị tác động |
+| Cannot connect to DB | Host, port, credentials, driver, and network reachability |
+| SQL fails directly in DB tool | Syntax, table/column names, and dialect |
+| SQL returns rows yet object lacks properties | Aliases, name mapping, data types, and result structure |
+| SQL runs yet returns wrong row count | JOIN conditions, WHERE, GROUP BY, and test data |
+| Updates are not durable or only partially succeed | Commit, rollback, auto-commit, and transaction boundaries |
+| Works for single request yet fails under concurrency | Lost update, isolation, locking, and affected row counts |
 
-Kiểm thử truy cập dữ liệu nên có ít nhất trường hợp tìm thấy, không tìm thấy, dữ liệu `NULL`, vi phạm ràng buộc và rollback. Với thao tác tồn kho, nên thêm tình huống hai giao dịch cạnh tranh trên cùng sản phẩm. Mock Mapper có thể kiểm tra luồng gọi, nhưng không chứng minh câu SQL thực sự chạy đúng trên DB.
+Data access tests should include at least found, not found, `NULL` data, constraint violations, and rollback cases. For inventory operations, add a case where two transactions contend on the same product. Mocking Mappers can test call flows, yet does not prove the SQL actually runs properly on the DB.
 
-## 7. Bài tự kiểm tra trước khi học MyBatis
+## 7. Self-Assessment Before Learning MyBatis
 
-Dùng cơ sở dữ liệu thử nghiệm và mô hình sản phẩm, đơn hàng ở trên. Không cần MyBatis để hoàn thành các yêu cầu này.
+Use the test database and the product/order model above. MyBatis is not needed to complete these tasks.
 
-### Phần A — Java
+### Part A — Java
 
-1. Tạo hai đối tượng `Product` và lưu trong `List<Product>`.
-2. Viết phương thức tính thành tiền bằng `BigDecimal` theo giá và số lượng.
-3. Giải thích vì sao một thuộc tính số có thể cần `Integer` thay vì `int`.
-4. Đọc ví dụ JDBC và chỉ ra tài nguyên nào được đóng tự động.
+1. Create two `Product` objects and store them in a `List<Product>`.
+2. Write a method to calculate line total using `BigDecimal` from price and quantity.
+3. Explain why a numeric property might need `Integer` instead of `int`.
+4. Read the JDBC example and identify which resources are closed automatically.
 
-**Tiêu chí đạt:** chương trình xử lý được danh sách rỗng, không unbox giá trị `null` ngoài ý muốn và không dùng `double` làm bước trung gian để tính tiền trong ví dụ.
+**Pass criteria:** the program handles empty lists, avoids unintended unboxing of `null`, and does not use `double` as an intermediate step for money calculations in the example.
 
-### Phần B — SQL
+### Part B — SQL
 
-1. Viết truy vấn tìm sản phẩm theo ID, chỉ chọn các cột cần thiết.
-2. Viết truy vấn lấy tất cả đơn hàng cùng tên khách hàng.
-3. Viết truy vấn lấy mỗi khách hàng và số đơn của họ, bao gồm người chưa có đơn.
-4. Viết lệnh trừ tồn kho với điều kiện lượng tồn đủ.
-5. Giải thích truy vấn trả về bao nhiêu dòng khi một đơn có ba dòng hàng.
+1. Write a query to find a product by ID, selecting only the necessary columns.
+2. Write a query to retrieve all orders along with customer names.
+3. Write a query to retrieve each customer and their order count, including customers with no orders.
+4. Write a stock deduction command guarded by sufficient stock.
+5. Explain how many rows the query returns when an order has three line items.
 
-**Gợi ý cho câu 3:** bắt đầu từ `customer`, dùng `LEFT JOIN sales_order`, rồi `COUNT(o.id)` thay vì `COUNT(*)` để khách không có đơn nhận kết quả đếm bằng `0`. Chọn và nhóm theo các cột cần thiết, chẳng hạn ID và tên khách hàng.
+**Hint for item 3:** start from `customer`, use `LEFT JOIN sales_order`, then `COUNT(o.id)` instead of `COUNT(*)` so customers without orders get a count of `0`. Select and group by the necessary columns, such as customer ID and name.
 
-**Tiêu chí đạt:** bạn dự đoán đúng số dòng, phân biệt được `NULL` và `0`, đồng thời giải thích được điều kiện nào bảo vệ lệnh cập nhật tồn kho.
+**Pass criteria:** you predict row counts accurately, distinguish `NULL` from `0`, and explain which condition guards the stock update statement.
 
-### Phần C — Giao dịch
+### Part C — Transactions
 
-1. Mô tả luồng tạo đơn hàng với hai câu ghi dữ liệu trở lên.
-2. Chủ động tạo lỗi ở bước ghi dòng hàng, chẳng hạn tham chiếu sản phẩm không tồn tại.
-3. Rollback và kiểm tra tồn kho cùng các bản ghi đơn hàng đã trở về trạng thái trước giao dịch.
-4. Giải thích điều gì thay đổi nếu từng câu SQL đã được commit riêng.
+1. Describe an order creation flow with two or more write statements.
+2. Intentionally trigger an error at the order-item insertion step, such as referencing a nonexistent product.
+3. Roll back and verify that stock and order records returned to their pre-transaction state.
+4. Explain what changes if each SQL statement had been committed individually.
 
-**Tiêu chí đạt:** bạn chỉ ra được điểm bắt đầu và kết thúc giao dịch, tài nguyên chung mà các câu SQL sử dụng và lý do rollback không thể hủy một lần commit trước đó.
+**Pass criteria:** you pinpoint the start and end of the transaction, the shared resource used by the SQL statements, and why rollback cannot undo an earlier commit.
 
-## 8. Tự đánh giá mức sẵn sàng
+## 8. Self-Evaluating Readiness
 
-Bạn có thể bắt đầu các bài MyBatis cơ bản khi đọc được JavaBean, interface, `List<T>`, tự viết CRUD và giải thích được `commit` với `rollback`.
+You are ready to begin basic MyBatis lessons once you can read JavaBeans, interfaces, `List<T>`, write CRUD yourself, and explain `commit` vs. `rollback`.
 
-Nếu còn vướng, hãy bổ sung đúng phần đang thiếu:
+If gaps remain, reinforce the exact missing piece:
 
-| Điều chưa làm được | Nội dung nên ôn |
+| What you cannot do yet | Topic to review |
 | --- | --- |
-| Không hiểu kiểu trả về của phương thức | Java interface, generic và collection |
-| Không phân biệt `null`, không có dòng và giá trị 0 | Wrapper Java, SQL NULL và hợp đồng dữ liệu |
-| JOIN tạo số dòng ngoài dự kiến | Quan hệ một-nhiều, điều kiện JOIN và tổng hợp |
-| Chưa giải thích được bind tham số | JDBC `PreparedStatement` và SQL injection |
-| Nghĩ rằng đóng connection luôn đồng nghĩa commit | Auto-commit, vòng đời connection và giao dịch |
-| Chưa hình dung lỗi khi hai yêu cầu cùng cập nhật | Lịch thực thi đồng thời, lost update và cập nhật có điều kiện |
+| Do not understand method return types | Java interfaces, generics, and collections |
+| Cannot distinguish `null`, zero rows, and value 0 | Java wrappers, SQL NULL, and data contracts |
+| JOIN produces unexpected row counts | One-to-many relationships, JOIN conditions, and aggregation |
+| Cannot explain parameter binding | JDBC `PreparedStatement` and SQL injection |
+| Think closing a connection always equals commit | Auto-commit, connection lifecycle, and transactions |
+| Cannot picture bugs when two requests update concurrently | Concurrent schedules, lost updates, and conditional updates |
 
-Nền tảng tốt giúp bạn sử dụng MyBatis có chủ đích: SQL quyết định dữ liệu được đọc và ghi, ánh xạ quyết định cách biểu diễn dữ liệu trong Java, còn giao dịch quyết định các thay đổi nào phải hoàn tất cùng nhau. Khi hiểu rõ ba trách nhiệm này, bạn đã có điểm xuất phát phù hợp để học cấu hình MyBatis và xây dựng Mapper đầu tiên.
+A solid foundation helps you use MyBatis intentionally: SQL determines what data is read and written, mapping determines how data is represented in Java, and transactions determine which changes must complete together. Once these three responsibilities are clear, you have the right starting point to learn MyBatis configuration and build your first Mapper.

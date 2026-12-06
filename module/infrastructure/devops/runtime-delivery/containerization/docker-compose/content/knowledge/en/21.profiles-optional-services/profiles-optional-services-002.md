@@ -1,24 +1,24 @@
-# Khai báo profiles cho công cụ quản trị, kiểm thử và chẩn đoán
+# Declaring Profiles for Administrative, Testing, and Diagnostic Tools
 
-## 1. Bài toán: cùng một stack nhưng không phải công cụ nào cũng cần chạy
+## 1. The Problem: One Stack, Yet Not Every Tool Needs to Run
 
-Khi dựng ứng dụng nhiều container bằng Docker Compose, một stack phát triển thường cần các service **cốt lõi** như web/API và database. Đôi khi ta còn cần những service **phụ trợ**:
+When building a multi-container application with Docker Compose, a development stack typically needs **core** services such as web/API and a database. Sometimes we also need **auxiliary** services:
 
-- **Công cụ quản trị**: giao diện truy vấn database, bảng điều khiển nội bộ, công cụ nhập dữ liệu.
-- **Công cụ kiểm thử**: container chạy smoke test hoặc integration test rồi thoát.
-- **Công cụ chẩn đoán**: container chứa shell và các tiện ích kiểm tra DNS, HTTP, mạng, log hoặc cấu hình.
+- **Administrative tools**: database query interfaces, internal dashboards, data import tools.
+- **Testing tools**: containers that run smoke tests or integration tests and then exit.
+- **Diagnostic tools**: containers containing a shell and utilities to inspect DNS, HTTP, networking, logs, or configuration.
 
-Nếu khai báo tất cả như những service mặc định, mỗi lần chạy `docker compose up -d` có thể khởi động thêm giao diện quản trị không cần thiết, tạo container chẩn đoán nhàn rỗi hoặc chạy test ngoài ý muốn. Điều đó gây tốn tài nguyên, làm tăng bề mặt truy cập và khiến việc vận hành khó dự đoán.
+If all of them are declared as default services, every `docker compose up -d` run could launch unnecessary admin interfaces, create idle diagnostic containers, or trigger tests unintentionally. That wastes resources, widens the access surface, and makes operations harder to predict.
 
-**Docker Compose profiles** giải quyết bài toán bằng cách **bật hoặc loại service tùy chọn ra khỏi mô hình chạy của một lệnh Compose**, trong khi vẫn giữ các khai báo trong cùng `compose.yaml`.
+**Docker Compose profiles** solve this problem by **including or excluding optional services from the runtime model of a Compose command**, while keeping the declarations in the same `compose.yaml`.
 
-Bài thuộc chương **Profiles và dịch vụ tùy chọn**, module **DEVOPS_DOCKER_COMPOSE**. Bạn sẽ thực hành thiết kế một stack có web, PostgreSQL, Adminer, smoke test và container debug; biết khi nào dùng `--profile`, `COMPOSE_PROFILES`, gọi đích danh service, và kiểm tra ranh giới dependency, network, secrets, volume, healthcheck và quyền truy cập.
+This lesson belongs to the **Profiles and Optional Services** chapter, module **DEVOPS_DOCKER_COMPOSE**. You will practice designing a stack with web, PostgreSQL, Adminer, a smoke test, and a debug container; learn when to use `--profile`, `COMPOSE_PROFILES`, or explicit service targeting; and verify boundaries across dependencies, networks, secrets, volumes, healthchecks, and access permissions.
 
-> **Nguyên tắc thiết kế:** service bắt buộc để ứng dụng chạy bình thường **không nên gắn profile**; service quản trị, kiểm thử và chẩn đoán **nên có profile rõ nghĩa**. Profile là công cụ **chọn service**, không phải cơ chế phân quyền hay tường lửa.
+> **Design principle:** Services required for the application to function normally **should not carry a profile**; administrative, testing, and diagnostic services **should have clear, meaningful profiles**. Profiles are a **service selection** tool, not an authorization or firewall mechanism.
 
-## 2. Profiles hoạt động như thế nào?
+## 2. How Do Profiles Work?
 
-### 2.1. Khai báo profiles ở cấp service
+### 2.1. Declaring Profiles at the Service Level
 
 ```yaml
 services:
@@ -40,155 +40,155 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Đây là **ví dụ minh họa cấu trúc**, chưa phải stack chạy ngay: PostgreSQL cần cấu hình mật khẩu khởi tạo/volume, còn các service cần network và quyền truy cập phù hợp trong môi trường thực tế.
+This is a **structural illustrative example**, not a ready-to-run stack: PostgreSQL needs initialization password/volume configuration, and services need appropriate networks and access controls in a real environment.
 
-Diễn giải:
+Interpretation:
 
-- `web` và `db` **không có** `profiles` → luôn nằm trong mô hình service được bật mặc định.
-- `adminer` có `profiles: ["admin"]` → chỉ được chọn nếu profile `admin` được kích hoạt hoặc người dùng **gọi đích danh** service `adminer`.
-- `diagnostic` có `profiles: ["debug"]` → tương tự với `debug`.
-- Cú pháp `profiles` là **mảng tên**, ngay cả khi chỉ có một profile.
+- `web` and `db` **do not have** `profiles` → always included in the default enabled service model.
+- `adminer` has `profiles: ["admin"]` → only selected if the `admin` profile is activated or the user **explicitly targets** the `adminer` service.
+- `diagnostic` has `profiles: ["debug"]` → same behavior for `debug`.
+- The `profiles` syntax is an **array of names**, even when there is only one profile.
 
-### 2.2. Hình dung tập service theo profile
+### 2.2. Visualizing Service Sets by Profile
 
 ```mermaid
 flowchart TD
-    Core["Service lõi luôn được chọn<br/>web, db"]
-    Profiles{"Lệnh Compose bật profile nào?"}
+    Core["Core services always selected<br/>web, db"]
+    Profiles{"Which profile does the Compose command enable?"}
     Admin["adminer<br/>profiles: [admin]"]
     Test["smoke_test<br/>profiles: [test]"]
     Debug["diagnostic<br/>profiles: [debug]"]
     Core --> Profiles
-    Profiles -->|"Không có profile"| Core
+    Profiles -->|"No profile"| Core
     Profiles -->|"admin"| Admin
     Profiles -->|"test"| Test
     Profiles -->|"debug"| Debug
 ```
 
-Sơ đồ diễn tả **chọn service**, không phải cơ chế tự động gắn thêm tất cả dependency. Khi một service được chọn có `depends_on`, Compose còn phải kiểm tra ràng buộc dependency có hợp lệ trong mô hình đã lọc profile hay không.
+The diagram depicts **service selection**, not a mechanism that automatically attaches all dependencies. When a selected service has `depends_on`, Compose must still verify whether the dependency constraints are valid within the profile-filtered model.
 
-### 2.3. Quy tắc chọn
+### 2.3. Selection Rules
 
-| Khai báo service | Không bật profile | Bật `admin` | Bật `test` | Bật `admin` và `test` |
+| Service declaration | No profile enabled | Enable `admin` | Enable `test` | Enable `admin` and `test` |
 |---|---|---|---|---|
-| Không có `profiles` | **Chọn** | **Chọn** | **Chọn** | **Chọn** |
-| `profiles: ["admin"]` | Bỏ qua | **Chọn** | Bỏ qua | **Chọn** |
-| `profiles: ["test"]` | Bỏ qua | Bỏ qua | **Chọn** | **Chọn** |
-| `profiles: ["admin", "test"]` | Bỏ qua | **Chọn** | **Chọn** | **Chọn** |
-| `profiles: ["debug"]` | Bỏ qua | Bỏ qua | Bỏ qua | Bỏ qua |
+| No `profiles` | **Selected** | **Selected** | **Selected** | **Selected** |
+| `profiles: ["admin"]` | Skipped | **Selected** | Skipped | **Selected** |
+| `profiles: ["test"]` | Skipped | Skipped | **Selected** | **Selected** |
+| `profiles: ["admin", "test"]` | Skipped | **Selected** | **Selected** | **Selected** |
+| `profiles: ["debug"]` | Skipped | Skipped | Skipped | Skipped |
 
-Một service có nhiều profile dùng logic **OR**: chỉ cần **ít nhất một** profile tương ứng được bật. Không phải đợi tất cả tên trong mảng cùng được bật.
+A service with multiple profiles uses **OR** logic: matching **at least one** corresponding profile is enough. It does not wait for every name in the array to be enabled together.
 
-Các tên profile hợp lệ tuân theo mẫu trong Compose Specification `[a-zA-Z0-9][a-zA-Z0-9_.-]+`. Dùng những tên có nghĩa như `admin`, `test`, `debug`, `dev-tools`. Tránh tên chứa khoảng trắng hoặc ký tự `/`; không nhầm **tên profile** với **tên project**.
+Valid profile names follow the pattern in the Compose Specification `[a-zA-Z0-9][a-zA-Z0-9_.-]+`. Use meaningful names such as `admin`, `test`, `debug`, `dev-tools`. Avoid names with spaces or `/` characters; do not confuse **profile name** with **project name**.
 
-## 3. Ba cách bật service tùy chọn
+## 3. Three Ways to Enable Optional Services
 
-### 3.1. Bật một profile cho một lệnh
+### 3.1. Enabling One Profile for a Single Command
 
 ```bash
 docker compose --profile admin up -d
 ```
 
-Khi bật `admin`, Compose chọn **các service lõi** và **mọi service gắn profile admin**. Không cần sửa YAML hoặc copy sang tệp Compose riêng.
+When `admin` is enabled, Compose selects **the core services** and **every service tagged with the `admin` profile**. No YAML edits or copying to a separate Compose file are needed.
 
-Để chỉ khởi động các service lõi:
+To start only the core services:
 
 ```bash
 docker compose up -d
 ```
 
-Để bật cả quản trị và debug:
+To enable both admin and debug:
 
 ```bash
 docker compose --profile admin --profile debug up -d
 ```
 
-`--profile` là tùy chọn **cấp lệnh Compose**, đặt trước subcommand `up`/`config`/`down` theo cú pháp thông thường.
+`--profile` is a **Compose-level** option, placed before the `up`/`config`/`down` subcommand using standard syntax.
 
-### 3.2. Dùng COMPOSE_PROFILES
+### 3.2. Using COMPOSE_PROFILES
 
-Trên Bash/Zsh:
+In Bash/Zsh:
 
 ```bash
 COMPOSE_PROFILES=admin docker compose up -d
 COMPOSE_PROFILES=admin,debug docker compose up -d
 ```
 
-Hoặc trong shell đã đặt biến:
+Or in a shell where the variable is exported:
 
 ```bash
 export COMPOSE_PROFILES=admin,debug
 docker compose up -d
 ```
 
-Trên PowerShell:
+In PowerShell:
 
 ```powershell
 $env:COMPOSE_PROFILES = "admin,debug"
 docker compose up -d
 ```
 
-**Lưu ý:** khi để biến `COMPOSE_PROFILES` trong terminal hoặc pipeline, những lệnh Compose tiếp theo cũng có thể tiếp tục bật profile đó. Nếu muốn quay về mặc định, hãy xóa hoặc đặt lại biến theo shell; trên PowerShell có thể dùng:
+**Note:** When `COMPOSE_PROFILES` is left set in a terminal or pipeline, subsequent Compose commands may continue enabling those profiles. If you want to return to the default, remove or reset the variable in your shell; in PowerShell you can use:
 
 ```powershell
 Remove-Item Env:COMPOSE_PROFILES -ErrorAction SilentlyContinue
 ```
 
-Với Bash:
+In Bash:
 
 ```bash
 unset COMPOSE_PROFILES
 ```
 
-Một tệp `.env` dùng để Compose cấu hình cũng có thể chứa `COMPOSE_PROFILES`. Đừng bỏ sót nguồn này khi thấy một công cụ tùy chọn bất ngờ được kích hoạt trên CI.
+A `.env` file used for Compose configuration can also contain `COMPOSE_PROFILES`. Do not overlook this source when an optional tool unexpectedly activates in CI.
 
-### 3.3. Gọi đích danh một service có profile
+### 3.3. Explicitly Targeting a Profiled Service
 
-Đây là điểm **rất quan trọng** đối với công cụ test/debug:
+This is a **very important** point for test/debug tools:
 
 ```bash
 docker compose run --rm smoke_test
 ```
 
-Nếu `smoke_test` khai báo `profiles: ["test"]`, Compose **cho phép gọi trực tiếp** service đó dù lệnh không có `--profile test`.
+If `smoke_test` declares `profiles: ["test"]`, Compose **allows invoking that service directly** even if the command lacks `--profile test`.
 
-Tương tự:
+Similarly:
 
 ```bash
 docker compose up -d adminer
 ```
 
-có thể khởi động **riêng service adminer** và các dependency phù hợp dù profile `admin` không được bật tường minh.
+can start **only the `adminer` service** and its valid dependencies even though the `admin` profile is not explicitly enabled.
 
-Nhưng **không được hiểu** là gọi một service có profile sẽ làm **mọi service khác cùng profile** đều khởi động. Compose chỉ chọn service được chỉ định và những dependency hợp lệ, trừ khi bạn thật sự bật profile cho toàn bộ mô hình.
+However, **do not assume** that invoking one profiled service will start **every other service in the same profile**. Compose only selects the specified service and its valid dependencies unless you actually enable the profile for the entire model.
 
-| Lệnh | Ý nghĩa chính |
+| Command | Primary meaning |
 |---|---|
-| `docker compose up -d` | Bật các service **không có profile**. |
-| `docker compose --profile admin up -d` | Bật service lõi cùng **tất cả service thuộc admin**. |
-| `docker compose --profile test --profile debug up -d` | Bật lõi, test và debug. |
-| `docker compose run --rm smoke_test` | Chạy một container **one-off** của smoke_test và dependency phù hợp; không bật mọi service test khác. |
-| `docker compose up -d adminer` | Khởi động service adminer được chỉ đích danh và dependency hợp lệ. |
+| `docker compose up -d` | Starts services **without profiles**. |
+| `docker compose --profile admin up -d` | Starts core services along with **all services belonging to `admin`**. |
+| `docker compose --profile test --profile debug up -d` | Starts core, test, and debug. |
+| `docker compose run --rm smoke_test` | Runs a **one-off** container of `smoke_test` and valid dependencies; does not enable all other test services. |
+| `docker compose up -d adminer` | Starts the explicitly targeted `adminer` service and valid dependencies. |
 
-Chạy `run` là một quyết định khác với `up`: `run` tạo container one-off, `--rm` xóa container one-off khi kết thúc, và **không tự publish service ports** trừ khi dùng `--service-ports`/`-p`. Do đó, với công cụ quản trị giao diện web như Adminer, nên dùng `up -d adminer` thay vì `run adminer` khi cần truy cập cổng host được khai báo.
+Running `run` is a different decision from `up`: `run` creates a one-off container, `--rm` deletes the one-off container when it finishes, and it **does not automatically publish service ports** unless `--service-ports`/`-p` is used. Therefore, for a web UI admin tool like Adminer, use `up -d adminer` rather than `run adminer` when you need access to the declared host port.
 
-### 3.4. Bật tất cả profile — chỉ dùng khi thật cần
+### 3.4. Enabling All Profiles — Only When Truly Needed
 
-Docker Compose hỗ trợ:
+Docker Compose supports:
 
 ```bash
 docker compose --profile "*" config --services
 ```
 
-Dấu sao được đặt trong quote để shell không mở rộng thành danh sách file. Lệnh này giúp xem mô hình khi **mọi profile** cùng bật.
+The asterisk is quoted so the shell does not expand it into a list of files. This command lets you inspect the model when **all profiles** are active together.
 
-Cẩn trọng nếu đổi thành `up -d`: việc bật toàn bộ profile có thể chạy cả các service kiểm thử one-off, công cụ quản trị hoặc container chẩn đoán. **Không nên dùng `--profile "*" up` làm thói quen vận hành.**
+Be careful if changing it to `up -d`: enabling all profiles can launch one-off test services, admin tools, and diagnostic containers together. **Do not use `--profile "*" up` as an operational habit.**
 
-## 4. Chọn profile theo chức năng: admin, test và debug
+## 4. Choosing Profiles by Function: admin, test, and debug
 
-### 4.1. Profile admin: công cụ quản trị
+### 4.1. The admin Profile: Administrative Tools
 
-Giao diện quản trị database có thể hữu ích trong development nhưng không nhất thiết cần chạy cả ngày.
+A database management interface can be useful in development, yet does not necessarily need to run all day.
 
 ```yaml
 services:
@@ -204,14 +204,14 @@ services:
         condition: service_healthy
 ```
 
-- `profiles: ["admin"]` giúp giao diện chỉ chạy khi cần.
-- `ADMINER_DEFAULT_SERVER: db` trỏ tới **tên service database** trên network Compose, không phải host port.
-- `127.0.0.1:18081:8080` publish Adminer trên **loopback của Docker host**, không mở mặc định ra mọi giao diện host.
-- `depends_on.db.condition: service_healthy` yêu cầu database có healthcheck phù hợp để chờ lúc khởi động.
+- `profiles: ["admin"]` ensures the UI only runs when needed.
+- `ADMINER_DEFAULT_SERVER: db` points to the **database service name** on the Compose network, not the host port.
+- `127.0.0.1:18081:8080` publishes Adminer on the **Docker host loopback**, rather than exposing it on all host interfaces by default.
+- `depends_on.db.condition: service_healthy` requires the database to have a suitable healthcheck to wait on during startup.
 
-**Bảo mật:** profile **không phải quyền truy cập**. Người có quyền điều khiển Docker Engine vẫn có thể gọi `adminer` trực tiếp dù profile không active. Hãy giới hạn tài khoản DB, bảo vệ secrets, tránh công bố Adminer ra Internet và xem xét network/firewall/auth phù hợp. Đối với Engine từ xa, `127.0.0.1` nói tới loopback **của host chạy Engine**, không tự là loopback laptop.
+**Security:** Profiles **are not access permissions**. Anyone with control over the Docker Engine can still invoke `adminer` directly even if the profile is inactive. Restrict DB accounts, protect secrets, avoid exposing Adminer to the Internet, and evaluate appropriate networking/firewalls/authentication. For a remote Engine, `127.0.0.1` refers to the loopback **of the host running the Engine**, not automatically your laptop's loopback.
 
-### 4.2. Profile test: công việc chạy rồi kết thúc
+### 4.2. The test Profile: Jobs That Run and Exit
 
 ```yaml
 services:
@@ -222,19 +222,19 @@ services:
     restart: "no"
 ```
 
-Một test container thường **không cần chạy lâu dài**. Dùng:
+A test container generally **does not need to stay running long-term**. Use:
 
 ```bash
 docker compose run --rm smoke_test
 ```
 
-để chạy khi cần và dọn one-off container sau khi kết thúc. Lệnh `run` truyền exit code của chương trình test theo hành vi CLI, phù hợp làm tín hiệu pass/fail cho CI.
+to run it on demand and clean up the one-off container upon completion. The `run` command propagates the test program's exit code according to CLI behavior, making it suitable as a pass/fail signal for CI.
 
-Nếu chạy `docker compose --profile test up -d`, Compose có thể tạo một service container test chạy xong rồi ở trạng thái `Exited`; điều đó **không đồng nghĩa test cần được duy trì chạy nền**. Với quy trình test rõ ràng, gọi test một lần theo mục đích thường dễ quản lý hơn.
+If you run `docker compose --profile test up -d`, Compose may create a test service container that finishes and enters the `Exited` state; that **does not mean the test needs to be kept running in the background**. For a clear test workflow, invoking the test once purposefully is usually easier to manage.
 
-Một test thật nên kiểm tra endpoint/credential đúng môi trường, có timeout hữu hạn và không phá dữ liệu của service production.
+A real test should verify endpoints/credentials for the right environment, use a finite timeout, and avoid corrupting production service data.
 
-### 4.3. Profile debug: dụng cụ chẩn đoán chủ động
+### 4.3. The debug Profile: Active Diagnostic Tools
 
 ```yaml
 services:
@@ -244,27 +244,27 @@ services:
     command: ["sleep", "3600"]
 ```
 
-Một container chẩn đoán nên:
+A diagnostic container should:
 
-- Chỉ chạy **khi điều tra sự cố**.
-- Ở trên **Docker network cần kiểm tra**; nếu cần gọi API/DB, dùng tên service và cổng container.
-- Có **ít quyền nhất có thể**: tránh `privileged: true`, tránh mount `/var/run/docker.sock`, tránh bind mount cả host filesystem hoặc file secret không cần thiết.
-- Có vòng đời rõ ràng: ưu tiên `docker compose run --rm debug ...` khi chỉ cần một lệnh, thay vì để container debug chạy thường trực.
-- Không in token, URL chứa credential hoặc payload cá nhân lên output/log.
+- Only run **when investigating an incident**.
+- Be on the **Docker network to inspect**; if it needs to call the API/DB, use the service name and container port.
+- Have **least privilege**: avoid `privileged: true`, avoid mounting `/var/run/docker.sock`, avoid bind-mounting the entire host filesystem or unnecessary secret files.
+- Have a clear lifecycle: prefer `docker compose run --rm debug ...` when only one command is needed, rather than leaving a debug container running permanently.
+- Never print tokens, URLs containing credentials, or personal payloads to output/logs.
 
-Đối với nhu cầu network sâu hơn (ví dụ tcpdump), hãy dùng image/capabilities được phê duyệt riêng cho môi trường đó; đừng mặc định thêm `NET_ADMIN` hoặc cấp quyền root rộng chỉ để chạy một phép thử DNS.
+For deeper networking needs (such as tcpdump), use an image/capabilities approved specifically for that environment; do not add `NET_ADMIN` or broad root privileges by default just to run a DNS check.
 
-## 5. Dependencies: profiles không tự giải quyết mọi ràng buộc
+## 5. Dependencies: Profiles Do Not Solve All Constraints Automatically
 
-Profile bật/tắt service là một cơ chế **lọc mô hình**, còn `depends_on` là ràng buộc giữa các service trong mô hình đang hiệu lực. Hai cơ chế phải nhất quán.
+Enabling/disabling services with profiles is a **model filtering** mechanism, whereas `depends_on` is a constraint between services in the effective model. The two mechanisms must be consistent.
 
-### 5.1. Thiết kế tốt: optional phụ thuộc core
+### 5.1. Good Design: Optional Depends on Core
 
 ```yaml
 services:
   db:
     image: postgres:17-alpine
-    # Cần cấu hình init/password và healthcheck khi chạy thực tế.
+    # Needs init/password and healthcheck configuration for real runs.
 
   adminer:
     image: adminer:4
@@ -273,9 +273,9 @@ services:
       - db
 ```
 
-Ở đây, `db` không có profile, nên luôn có mặt trong mô hình. Bật `admin` hoặc gọi đích danh `adminer` không tạo ràng buộc thiếu service. Đây là mẫu rất phù hợp: **công cụ phụ thuộc vào ứng dụng lõi, không phải ngược lại**.
+Here, `db` has no profile, so it is always present in the model. Enabling `admin` or targeting `adminer` creates no missing-service constraint. This is a very solid pattern: **the tool depends on the core application, not the other way around**.
 
-### 5.2. Thiết kế sai: core phụ thuộc vào optional
+### 5.2. Bad Design: Core Depends on Optional
 
 ```yaml
 services:
@@ -289,11 +289,11 @@ services:
     profiles: ["debug"]
 ```
 
-Khi `docker compose up` mà không bật `debug`, `api` vẫn được chọn nhưng `debug_sidecar` bị lọc khỏi model. Ràng buộc `depends_on` không được đáp ứng, nên Compose có thể báo **lỗi cấu hình/mô hình không hợp lệ**, thay vì tự kích hoạt profile debug.
+When running `docker compose up` without enabling `debug`, `api` is selected while `debug_sidecar` is filtered out of the model. The `depends_on` constraint is unsatisfied, so Compose may report an **invalid configuration/model error**, instead of automatically activating the debug profile.
 
-**Sửa:** bỏ phụ thuộc bắt buộc của API vào tool debug nếu debug thật sự chỉ là tùy chọn; hoặc thiết kế lại dependency/cùng profile khi dependency thực sự chỉ phục vụ mode đặc biệt. Đừng dùng profile để giấu một dependency bắt buộc của core.
+**Fix:** Remove the API's mandatory dependency on the debug tool if debugging is truly optional; or redesign the dependency/shared profile when the dependency genuinely serves only a special mode. Do not use profiles to hide a mandatory core dependency.
 
-### 5.3. Bẫy cross-profile dependency
+### 5.3. The Cross-Profile Dependency Trap
 
 ```yaml
 services:
@@ -308,38 +308,38 @@ services:
       - test_data
 ```
 
-Bật **chỉ** `debug` làm `debug_tool` được chọn nhưng `test_data` vẫn bị loại vì chỉ thuộc `test`. Compose **không tự bật một profile khác** chỉ vì `depends_on` nhắc đến service của profile đó. Theo Compose Specification, cấu hình có thể trở thành không hợp lệ.
+Enabling **only** `debug` selects `debug_tool`, yet `test_data` remains excluded because it only belongs to `test`. Compose **does not automatically enable another profile** simply because `depends_on` references a service in that profile. Per the Compose Specification, the configuration can become invalid.
 
-Cách xử lý:
+How to handle it:
 
-- Nếu tool debug cần dependency này mọi khi, đặt service dependency **không có profile** khi nó thực sự là core.
-- Nếu cả hai thật sự thuộc cùng mode, gắn **profile chung** thích hợp, ví dụ `test_data.profiles: ["debug", "test"]` và kiểm tra lại các trường hợp.
-- Nếu cần phối hợp hai mode rõ ràng, bật **cả hai**: `docker compose --profile debug --profile test ...`.
-- Tránh thiết kế trong đó người dùng phải đoán quan hệ ẩn giữa nhiều profile mới có thể chạy công cụ.
+- If the debug tool always needs this dependency, place the dependency service **without a profile** when it is truly core.
+- If both truly belong to the same mode, assign an appropriate **shared profile**, e.g., `test_data.profiles: ["debug", "test"]`, and verify all cases.
+- If two modes must be coordinated explicitly, enable **both**: `docker compose --profile debug --profile test ...`.
+- Avoid designs where users must guess hidden relationships across multiple profiles just to run a tool.
 
-**Lưu ý về gọi đích danh:** khi chỉ định `docker compose run debug_tool`, Compose tự xét profile của **debug_tool**, chứ không tự đảm bảo dependency ở một profile khác không liên quan được đưa vào. Hãy kiểm tra tính hợp lệ của đồ thị dependency trước khi dựa vào cơ chế này.
+**Note on explicit targeting:** When specifying `docker compose run debug_tool`, Compose evaluates the profile of **`debug_tool`**, rather than automatically ensuring a dependency in an unrelated profile is brought in. Verify the validity of the dependency graph before relying on this mechanism.
 
-### 5.4. Profiles không lọc tất cả tài nguyên cấp cao nhất
+### 5.4. Profiles Do Not Filter All Top-Level Resources
 
-Compose Specification xác định phần **service** (và jobs trong các phiên bản có hỗ trợ) là nơi áp dụng profile. Các khai báo cấp cao như `networks`, `volumes`, `configs`, `secrets` **không tự trở thành tài nguyên “có profile”**.
+The Compose Specification defines **services** (and jobs in supported versions) as the target of profiles. Top-level declarations such as `networks`, `volumes`, `configs`, and `secrets` **do not automatically become "profiled" resources**.
 
-Điều này không có nghĩa Docker Engine phải tạo mọi volume/network ngay lập tức; việc tạo tài nguyên còn phụ thuộc các service thực sự được chạy. Nhưng khai báo một secret ở cấp cao cũng **không tự cấp nó cho mọi container** — mỗi service vẫn phải được cấp secret qua `services.<name>.secrets`.
+This does not mean Docker Engine must create every volume/network immediately; resource creation still depends on the services actually started. However, declaring a top-level secret also **does not automatically grant it to every container** — each service must still be granted the secret via `services.<name>.secrets`.
 
-Một debug service **không** được có quyền đọc secret chỉ vì nó được bật cùng profile với app đang sử dụng secret đó.
+A debug service **does not** gain permission to read a secret merely because it is enabled alongside an app that uses that secret.
 
-## 6. Lab tự chứa: core web+Postgres, Adminer theo admin, test theo test, debug theo debug
+## 6. Self-Contained Lab: Core web+Postgres, Adminer via admin, Test via test, Debug via debug
 
-Lab dùng những image phổ biến và không cần build mã ứng dụng. Nó tập trung vào **profile selection** và chứng minh:
+The lab uses common images and requires no application code builds. It focuses on **profile selection** and demonstrates:
 
-1. Chạy mặc định chỉ có **web và database**.
-2. Bật `admin` mới chạy **Adminer**.
-3. Gọi `smoke_test` đích danh bằng `run --rm` dù không bật `test`.
-4. Gọi `debug` đích danh, dùng DNS Docker để chẩn đoán network.
-5. Không có service tùy chọn nào được cấp secret database một cách tự động.
+1. Default run starts only **web and database**.
+2. Enabling `admin` starts **Adminer**.
+3. Explicitly targeting `smoke_test` via `run --rm` even without enabling `test`.
+4. Explicitly targeting `debug`, using Docker DNS to diagnose the network.
+5. No optional service is automatically granted the database secret.
 
-### 6.1. Chuẩn bị thư mục
+### 6.1. Preparing the Directory
 
-Tạo một thư mục thực hành riêng, ví dụ:
+Create a dedicated practice directory, for example:
 
 ```text
 compose-profiles-lab/
@@ -350,7 +350,7 @@ compose-profiles-lab/
     └── db_password.txt
 ```
 
-**Chỉ dùng thông tin giả phục vụ lab.** Tệp `db_password.txt` chứa mật khẩu phát triển demo, không dùng lại trên hệ thống thật, không commit vào Git. Trên Bash/Zsh:
+**Use dummy data strictly for the lab.** The file `db_password.txt` holds a demo development password; do not reuse it on real systems and do not commit it to Git. In Bash/Zsh:
 
 ```bash
 mkdir -p site secrets
@@ -358,7 +358,7 @@ printf 'OK\n' > site/ready.txt
 printf 'training-only-password' > secrets/db_password.txt
 ```
 
-Trên PowerShell (dùng encoding ASCII cho nội dung đơn giản):
+In PowerShell (using ASCII encoding for simple content):
 
 ```powershell
 New-Item -ItemType Directory -Force -Path site, secrets
@@ -366,9 +366,9 @@ Set-Content -Path site/ready.txt -Value "OK" -Encoding Ascii
 Set-Content -Path secrets/db_password.txt -Value "training-only-password" -NoNewline -Encoding Ascii
 ```
 
-PostgreSQL official image hỗ trợ `POSTGRES_PASSWORD_FILE` để nhận mật khẩu từ file secret. Khi volume database đã khởi tạo, sửa file password **không tự đổi password trong database hiện có**. Lab giả định volume chưa có cluster hoặc đã khởi tạo đúng mật khẩu demo từ trước.
+The official PostgreSQL image supports `POSTGRES_PASSWORD_FILE` to read the password from a secret file. Once the database volume is initialized, editing the password file **does not automatically change the password inside the existing database**. The lab assumes the volume has no initialized cluster yet or was initialized with the demo password beforehand.
 
-### 6.2. Tệp compose.yaml đầy đủ
+### 6.2. Complete compose.yaml File
 
 ```yaml
 name: compose-profiles-lab
@@ -489,30 +489,30 @@ secrets:
     file: ./secrets/db_password.txt
 ```
 
-Các service không có `profiles` là **web** và **db**. Các service có `profiles` là **adminer**, **smoke_test** và **debug**.
+The services without `profiles` are **web** and **db**. The services with `profiles` are **adminer**, **smoke_test**, and **debug**.
 
-### 6.3. Phân tích thiết kế lab
+### 6.3. Analyzing the Lab Design
 
-| Service | Profile | Cách truy cập/ý định | Dependency | Có secret DB? |
+| Service | Profile | Access method / intent | Dependency | Has DB secret? |
 |---|---|---|---|---|
-| `web` | **Không có** | HTTP nội bộ `web:8000`, host loopback `18080` | Không | Không |
-| `db` | **Không có** | PostgreSQL nội bộ `db:5432` | Không | **Có**, qua file |
-| `adminer` | `admin` | GUI trên loopback `18081`, kết nối DB qua service DNS | DB healthy | Không; đăng nhập DB bằng credential demo |
-| `smoke_test` | `test` | Test HTTP web + kết nối TCP tới DB, kết thúc rồi thoát | Web và DB healthy | Không |
-| `debug` | `debug` | Kiểm tra DNS/HTTP trên network Compose | Web started | Không |
+| `web` | **None** | Internal HTTP `web:8000`, host loopback `18080` | None | No |
+| `db` | **None** | Internal PostgreSQL `db:5432` | None | **Yes**, via file |
+| `adminer` | `admin` | GUI on loopback `18081`, connects to DB via service DNS | DB healthy | No; logs into DB using demo credentials |
+| `smoke_test` | `test` | Tests web HTTP + TCP connection to DB, finishes and exits | Web and DB healthy | No |
+| `debug` | `debug` | Checks DNS/HTTP on the Compose network | Web started | No |
 
-Điểm thiết kế quan trọng:
+Important design points:
 
-- Không publish port 5432 của PostgreSQL ra host. Adminer, test và debug ở **cùng Docker network** với DB nên dùng tên `db` và cổng container `5432`.
-- Healthcheck PostgreSQL dùng `pg_isready`: chỉ cho biết server đang chấp nhận kết nối, **không chứng minh credentials đã đúng hay migrations hoàn thành**.
-- `smoke_test` kiểm tra HTTP và **TCP reachability** đến database, chưa phải integration test đăng nhập hay chạy SQL thật. Nếu cần kiểm tra SQL, bổ sung test client có quyền và dữ liệu test riêng.
-- `adminer` không cần được cấp file `db_password`; người thực hành đăng nhập bằng mật khẩu **demo** đã tạo ở `db_password.txt`, nhưng không nên cho tool debug được mount file đó mặc định.
-- Database có **named volume** để giữ dữ liệu khi service được recreate; profile không thay đổi quy tắc vòng đời volume.
-- `web` không dùng DB trực tiếp trong lab nên **không tạo phụ thuộc giả** `web depends_on db`.
+- PostgreSQL port 5432 is not published to the host. Adminer, test, and debug are on the **same Docker network** as the DB, so they use the name `db` and container port `5432`.
+- PostgreSQL healthcheck uses `pg_isready`: this only indicates the server is accepting connections; **it does not prove credentials are correct or migrations are complete**.
+- `smoke_test` checks HTTP and **TCP reachability** to the database, not a full integration test that logs in or runs real SQL. If SQL checks are needed, add a test client with separate scoped privileges and test data.
+- `adminer` does not need the `db_password` file mounted; the practitioner logs in using the **demo** password created in `db_password.txt`, while debug tools should not mount that file by default.
+- The database has a **named volume** to persist data across service recreation; profiles do not change volume lifecycle rules.
+- `web` does not use the DB directly in this lab, so **do not create a fake dependency** `web depends_on db`.
 
-### 6.4. Preflight: xem mô hình trước khi chạy
+### 6.4. Preflight: Inspecting the Model Before Running
 
-Từ đúng thư mục `compose-profiles-lab`:
+From the `compose-profiles-lab` directory:
 
 ```bash
 docker compose version
@@ -523,219 +523,219 @@ docker compose config --profiles
 docker compose config --services
 ```
 
-Kết quả `config --profiles` dự kiến liệt kê `admin`, `debug` và `test`, thứ tự hiển thị tùy phiên bản. Danh sách này cho biết **những profile được khai báo**, không có nghĩa chúng đang chạy.
+`config --profiles` is expected to list `admin`, `debug`, and `test`, with display order depending on the version. This list shows **which profiles are declared**, not that they are running.
 
-`config --services` khi không bật profile giúp kiểm tra **các service đang được chọn trong model**, dự kiến là `web` và `db`. Nếu `COMPOSE_PROFILES` đã được đặt trong shell hoặc `.env`, kết quả có thể khác; hãy kiểm tra nguồn biến khi thấy công cụ phụ trợ tự xuất hiện.
+`config --services` with no profile enabled checks **the services currently selected in the model**, expected to be `web` and `db`. If `COMPOSE_PROFILES` is already set in your shell or `.env`, the output may differ; inspect variable sources when auxiliary tools appear unexpectedly.
 
-Xem model khi bật admin:
+View the model when enabling `admin`:
 
 ```bash
 docker compose --profile admin config --services
 ```
 
-Dự kiến có `web`, `db`, `adminer`; không tự thêm `smoke_test` hoặc `debug`.
+Expected to show `web`, `db`, `adminer`; it does not automatically add `smoke_test` or `debug`.
 
-### 6.5. Chạy mặc định: chỉ core services
+### 6.5. Default Run: Core Services Only
 
 ```bash
 docker compose up -d
 docker compose ps
 ```
 
-Dự kiến `web` và `db` được tạo/khởi động. `adminer`, `smoke_test`, `debug` **không tự chạy** nếu chưa bật profile và chưa chỉ định service.
+Expect `web` and `db` to be created/started. `adminer`, `smoke_test`, and `debug` **do not run automatically** if no profile is enabled and no service is targeted.
 
-Kiểm tra web:
+Check `web`:
 
 ```bash
 docker compose exec web python -c "import urllib.request; print(urllib.request.urlopen('http://127.0.0.1:8000/ready.txt', timeout=3).read().decode().strip())"
 ```
 
-Dự kiến:
+Expected:
 
 ```text
 OK
 ```
 
-Từ Docker host cục bộ cũng có thể gọi:
+From the local Docker host, you can also call:
 
 ```bash
 curl http://127.0.0.1:18080/ready.txt
 ```
 
-Nếu Docker Engine là remote context, cổng loopback ở host từ xa; đừng mặc định `localhost:18080` trên laptop phải truy cập được.
+If the Docker Engine is on a remote context, the loopback port is on the remote host; do not assume `localhost:18080` on your laptop is reachable.
 
-### 6.6. Bật admin profile và quản trị DB
+### 6.6. Enabling the admin Profile and Managing the DB
 
 ```bash
 docker compose --profile admin up -d
 docker compose --profile admin ps
 ```
 
-Dự kiến gồm ba service `web`, `db`, `adminer`. Khi database khỏe, truy cập Adminer trên host có Engine local:
+Expected to include three services: `web`, `db`, `adminer`. Once the database is healthy, access Adminer on the host running the local Engine:
 
 ```text
 http://127.0.0.1:18081/
 ```
 
-Thông số đăng nhập **chỉ cho lab**:
+Login details **strictly for the lab**:
 
-| Trường Adminer | Giá trị |
+| Adminer field | Value |
 |---|---|
 | System | PostgreSQL |
 | Server | `db` |
 | Username | `labuser` |
-| Password | Giá trị demo trong `secrets/db_password.txt` |
+| Password | Demo value in `secrets/db_password.txt` |
 | Database | `labdb` |
 
-Đừng nhập mật khẩu hệ thống thật vào Adminer không được quản trị/kiểm soát phù hợp. Bind loopback hạn chế bề mặt mạng nhưng **không phải biện pháp xác thực bổ sung**; với remote Engine hoặc Docker Desktop cần kiểm chứng chính sách truy cập thực tế.
+Never enter real system passwords into an Adminer instance that is not properly governed/controlled. Binding loopback restricts the network surface, yet **is not an additional authentication measure**; for a remote Engine or Docker Desktop, verify actual access policies.
 
-Tắt riêng Adminer nếu không còn cần:
+Stop only Adminer when no longer needed:
 
 ```bash
 docker compose --profile admin stop adminer
 ```
 
-`stop` giữ container đã tạo để có thể start lại; nếu muốn dọn các container của một tập profile, xem mục **dọn dẹp cuối lab**. Đừng dùng `down` khi vẫn muốn giữ web/database đang chạy, vì `down` áp dụng tới những service lõi trong model.
+`stop` preserves the created container so it can be started again; to clean up containers for a profile set, see the **end-of-lab cleanup** section. Do not use `down` while you still want web/database running, because `down` applies to the core services in the model.
 
-### 6.7. Chạy smoke test một lần dù không bật profile
+### 6.7. Running the Smoke Test Once Without Enabling the Profile
 
 ```bash
 docker compose run --rm smoke_test
 ```
 
-Đây là **targeted service**: Compose tự chọn `smoke_test` có profile `test` và khởi động những dependency hợp lệ đã khai báo nếu cần. Những service khác chỉ thuộc `test` **không mặc nhiên chạy theo**.
+This is a **targeted service**: Compose automatically selects `smoke_test` (which has the `test` profile) and starts declared valid dependencies if needed. Other services belonging solely to `test` **do not run along with it by default**.
 
-Kết quả dự kiến:
+Expected output:
 
 ```text
 SMOKE_TEST_PASS
 ```
 
-Nếu lệnh trả exit code khác 0, test đã thất bại và cần xem output/health status, không kết luận Compose profiles lỗi. Câu lệnh Python này kiểm chứng HTTP response từ web và TCP connection tới DB; **không kiểm tra mật khẩu DB hay truy vấn SQL**.
+If the command exits with a non-zero status, the test failed and you should check its output/health status rather than concluding Compose profiles are broken. This Python command verifies an HTTP response from `web` and a TCP connection to the DB; **it does not check the DB password or SQL queries**.
 
-Với CI, sử dụng exit code của test trong pipeline. `--rm` xóa container one-off sau khi nó kết thúc, nhưng **không xóa named volume database** và **không tự dọn toàn bộ core stack**.
+In CI, use the test's exit code in the pipeline. `--rm` deletes the one-off container after it finishes, but **does not delete the database named volume** and **does not automatically tear down the entire core stack**.
 
-**Phân biệt:** nếu bạn chạy `docker compose --profile test up -d`, `smoke_test` được chọn như một service và có thể chạy xong ở trạng thái `Exited`. Đó không phải cách thích hợp để giữ test “đang sống” lâu dài.
+**Distinction:** If you run `docker compose --profile test up -d`, `smoke_test` is selected as a service and may finish in the `Exited` state. That is not the right way to keep tests "alive" long-term.
 
-### 6.8. Chạy công cụ chẩn đoán đúng network
+### 6.8. Running the Diagnostic Tool on the Right Network
 
-Lệnh một lần để kiểm tra nội bộ:
+One-off command for internal inspection:
 
 ```bash
 docker compose run --rm debug sh -c 'wget -qO- http://web:8000/ready.txt && nslookup db'
 ```
 
-Kỳ vọng thấy `OK` từ web và thông tin DNS về service `db`. Image Alpine có những tiện ích BusyBox cơ bản; nếu một tag image custom thiếu `wget` hay `nslookup`, hãy kiểm tra công cụ sẵn có và chọn image phù hợp thay vì tuyên bố network hỏng.
+Expect `OK` from `web` and DNS details for the `db` service. The Alpine image includes basic BusyBox utilities; if a custom image tag lacks `wget` or `nslookup`, check available tools and choose an appropriate image instead of declaring the network broken.
 
-Lệnh `run --rm debug` chỉ tạo **một container debug one-off**, không khởi động Adminer hoặc test. Tên `web` và `db` được phân giải qua Docker network `appnet`; dùng host port `18080` ở trong container khác sẽ nhầm với container port `8000`.
+`run --rm debug` only creates **one one-off debug container** and does not start Adminer or the test. The names `web` and `db` resolve via the `appnet` Docker network; using host port `18080` from inside another container would be confusing it with container port `8000`.
 
-Muốn mở phiên làm việc tương tác khi terminal hỗ trợ:
+To open an interactive session when the terminal supports it:
 
 ```bash
 docker compose run --rm debug sh
 ```
 
-Trong shell của debug, có thể chạy:
+Inside the debug shell, you can run:
 
 ```sh
 wget -qO- http://web:8000/ready.txt
 nslookup db
 ```
 
-Thoát `sh` để xóa container one-off. Không mount Docker socket, filesystem host hay secret chỉ để chạy hai lệnh trên.
+Exit `sh` to remove the one-off container. Do not mount the Docker socket, host filesystem, or secrets just to run these two commands.
 
-### 6.9. Bật nhiều profile đồng thời
+### 6.9. Enabling Multiple Profiles Simultaneously
 
-Để thấy cả Adminer và debug tool:
+To see both Adminer and the debug tool:
 
 ```bash
 docker compose --profile admin --profile debug up -d
 docker compose --profile admin --profile debug ps
 ```
 
-Lúc này `debug` là service dài hạn chạy `sleep 3600`, còn `adminer` chạy HTTP server; `smoke_test` không được chọn vì `test` chưa active. Đây là ví dụ cho thấy **bật cả profile** khác với **gọi một service debug one-off**.
+Here `debug` is a long-running service executing `sleep 3600`, while `adminer` runs an HTTP server; `smoke_test` is not selected because `test` is not active. This example illustrates how **enabling an entire profile** differs from **invoking a one-off debug service**.
 
-Nếu chỉ cần debug một lệnh, `docker compose run --rm debug ...` tiết kiệm tài nguyên và dễ cleanup hơn.
+If you only need a single debug command, `docker compose run --rm debug ...` saves resources and is easier to clean up.
 
-### 6.10. Dọn lab đúng phạm vi, không xóa dữ liệu
+### 6.10. Cleaning Up the Lab Within Scope Without Deleting Data
 
-Nếu trước đó đã bật cả admin/debug, có thể dọn stack với đủ profile để Compose nhìn thấy các service tùy chọn:
+If you previously enabled admin/debug, you can clean up the stack with enough profiles so Compose sees the optional services:
 
 ```bash
 docker compose --profile admin --profile test --profile debug down
 ```
 
-`down` không chỉ dừng công cụ tùy chọn; nó cũng dừng và xóa các **core service** và network được Compose quản lý, nên chỉ chạy khi bạn thực sự muốn kết thúc toàn bộ lab.
+`down` does not stop only optional tools; it also stops and removes **core services** and networks managed by Compose, so only run it when you genuinely want to end the entire lab.
 
-**Không dùng** lệnh sau nếu muốn giữ PostgreSQL data:
+**Do not use** the following command if you want to keep PostgreSQL data:
 
 ```bash
 docker compose --profile admin --profile test --profile debug down -v
 ```
 
-`down -v` có thể xóa named volume `db_data` và toàn bộ dữ liệu trong đó. Một lần test fail hoặc Adminer không đăng nhập được **không phải lý do** để xóa volume.
+`down -v` can delete the named volume `db_data` and all data inside it. A failed test or inability to log into Adminer **is no reason** to delete the volume.
 
-**Lưu ý quan trọng:** sau khi chạy một profile với `up -d`, việc gọi lại `docker compose up -d` **không đảm bảo dừng công cụ đã chạy trước đó**. Dùng `stop adminer` hoặc `down` với profile tương ứng khi muốn kiểm soát vòng đời rõ ràng.
+**Important note:** After running a profile with `up -d`, calling `docker compose up -d` again **does not guarantee stopping tools started earlier**. Use `stop adminer` or `down` with the corresponding profiles when you want explicit lifecycle control.
 
-## 7. Tại sao profile không thay thế môi trường và quyền truy cập?
+## 7. Why Do Profiles Not Replace Environments or Access Control?
 
-### 7.1. Profile không phải bảo mật
+### 7.1. Profiles Are Not Security
 
-Một service `adminer` bị bỏ qua khi chạy `docker compose up` không có nghĩa người có quyền truy cập Docker Engine bị **cấm** chạy Adminer. Họ có thể gọi service đó đích danh. Vì vậy:
+Having an `adminer` service skipped during `docker compose up` does not mean someone with access to the Docker Engine is **forbidden** from running Adminer. They can invoke that service directly. Therefore:
 
-- Phân quyền truy cập **Docker Engine** và host phù hợp.
-- Không dùng `profiles` để bảo vệ secrets.
-- Chỉ cấp `secrets`, `configs` hoặc bind mount nhạy cảm cho service thực sự cần.
-- Không publish database port nếu các công cụ nội bộ có thể kết nối bằng Docker DNS.
-- Cấp tài khoản database quyền tối thiểu; phân tách tài khoản đọc/ghi nếu có giao diện quản trị.
-- Không đặt công cụ chẩn đoán ở mạng production chỉ vì profile `debug` có vẻ “ẩn”.
+- Enforce proper access control on the **Docker Engine** and host.
+- Do not use `profiles` to protect secrets.
+- Only grant `secrets`, `configs`, or sensitive bind mounts to services that genuinely need them.
+- Do not publish database ports if internal tools can connect via Docker DNS.
+- Grant least-privilege database accounts; separate read/write accounts if an admin UI exists.
+- Do not place diagnostic tools on a production network merely because the `debug` profile seems "hidden."
 
-### 7.2. Profile không phải ranh giới project
+### 7.2. Profiles Are Not a Project Boundary
 
-Hai project khác nhau có thể đều bật `admin`:
+Two different projects can both enable `admin`:
 
 ```bash
 docker compose -p app-dev --profile admin up -d
 docker compose -p app-test --profile admin up -d
 ```
 
-Hai project có tên volume/network container được phân tách theo quy tắc thông thường, nhưng nếu cả hai cùng publish `127.0.0.1:18081` trên **cùng Engine**, project thứ hai có thể gặp **xung đột host port**.
+The two projects have container/volume/network names separated according to standard rules, yet if both publish `127.0.0.1:18081` on **the same Engine**, the second project may hit a **host port conflict**.
 
-`-p` quản lý định danh project, còn `--profile` quản lý **service nào được chọn** trong project. Chúng giải quyết hai vấn đề khác nhau.
+`-p` manages project identity, while `--profile` manages **which services are selected** within a project. They solve two different problems.
 
-### 7.3. Không phải mọi công cụ nên tồn tại thường trực
+### 7.3. Not Every Tool Should Persist Permanently
 
-Một công cụ chẩn đoán có quyền truy cập network nội bộ có thể tăng bề mặt quan sát. Một service test chạy theo profile `test` có thể sửa dữ liệu nếu test script được viết như vậy.
+A diagnostic tool with access to the internal network can widen the inspection surface. A test service running under the `test` profile can modify data if the test script is written that way.
 
-Đối với dev/test:
+For dev/test:
 
-- Dùng `run --rm` cho tác vụ một lần.
-- Dùng database test và dữ liệu giả, tránh thao tác lên volume chung với production.
-- Đặt tài nguyên debug sau profile và **không bật profile này mặc định trên CI/deploy**.
-- Lưu log đủ để điều tra, không ghi password/token lên output.
-- Bảo đảm cleanup không đụng vào volume ngoài phạm vi thử nghiệm.
+- Use `run --rm` for one-off tasks.
+- Use test databases and dummy data; avoid operating on volumes shared with production.
+- Place debug resources behind a profile and **do not enable this profile by default in CI/deploy**.
+- Retain sufficient logs for investigation without printing passwords/tokens in output.
+- Ensure cleanup never touches volumes outside the test scope.
 
-## 8. Profiles so với những cách tách cấu hình khác
+## 8. Profiles Compared to Other Ways of Splitting Configuration
 
-Profiles là cách chọn **service**, không phải công cụ biến đổi mọi thuộc tính của service.
+Profiles are a way of selecting **services**, not a tool for transforming every property of a service.
 
-| Cơ chế | Giải quyết vấn đề | Ví dụ |
+| Mechanism | Problem solved | Example |
 |---|---|---|
-| `profiles` | Có chọn service tùy chọn không? | Chỉ bật Adminer khi `admin` active. |
-| `-f compose.yaml -f compose.dev.yaml` | Ghi đè/bổ sung cấu hình của service hoặc tài nguyên | Dev bind mount source, đổi host port. |
-| `--env-file` / `.env` | Cung cấp giá trị để nội suy cấu hình | Chọn host port, image tag, biến môi trường. |
-| `-p` / `COMPOSE_PROJECT_NAME` | Tách định danh container/network/volume theo project | Hai stack chạy song song. |
-| `depends_on` + healthcheck | Điều phối dependency lúc startup | Adminer đợi DB healthy. |
-| `networks` | Điều khiển đường kết nối giữa service | Debug tham gia đúng network để kiểm tra. |
-| `secrets` / `configs` | Cấp dữ liệu nhạy cảm/config theo service | DB nhận password file, debug không tự nhận. |
+| `profiles` | Should an optional service be selected? | Enable Adminer only when `admin` is active. |
+| `-f compose.yaml -f compose.dev.yaml` | Override/extend service or resource configuration | Dev bind-mounts source, changes host port. |
+| `--env-file` / `.env` | Supply values for configuration interpolation | Choose host port, image tag, environment variables. |
+| `-p` / `COMPOSE_PROJECT_NAME` | Separate container/network/volume identity per project | Two stacks running side by side. |
+| `depends_on` + healthcheck | Coordinate dependencies at startup | Adminer waits for DB healthy. |
+| `networks` | Control connection paths between services | Debug joins the right network to inspect. |
+| `secrets` / `configs` | Supply sensitive data/config per service | DB receives password file; debug does not automatically receive it. |
 
-Nếu bạn muốn bật **Adminer** nhưng cũng muốn **thay memory limit, image tag, command của web** theo môi trường, profiles một mình không thực hiện những ghi đè đó. Có thể kết hợp profiles với override Compose file hoặc biến nội suy, theo thiết kế rõ ràng.
+If you want to enable **Adminer** while also **changing memory limits, image tags, or web commands** per environment, profiles alone do not perform those overrides. You can combine profiles with Compose override files or interpolated variables, using a clear design.
 
-Đừng tạo nhiều profile như `admin-prod`, `admin-test` để thay thế chiến lược phân quyền hoặc quản lý môi trường. Trong sản xuất, công cụ quản trị nên chịu quy trình phê duyệt, network và credential riêng.
+Do not create multiple profiles like `admin-prod` or `admin-test` to replace authorization or environment management strategies. In production, administrative tools should follow dedicated approval processes, networks, and credentials.
 
-## 9. Những lỗi thường gặp khi dùng profiles
+## 9. Common Mistakes When Using Profiles
 
-### 9.1. Dịch vụ core vô tình bị gắn profile
+### 9.1. Core Service Accidentally Assigned a Profile
 
 ```yaml
 services:
@@ -744,9 +744,9 @@ services:
     profiles: ["dev"]
 ```
 
-Nếu không bật `dev`, API bị lọc khỏi mô hình khi `docker compose up`. Với những service **luôn phải có mặt**, hãy bỏ `profiles`. Dùng override file nếu chỉ muốn thay cấu hình API trong development.
+If `dev` is not enabled, the API is filtered out of the model during `docker compose up`. For services that **must always be present**, remove `profiles`. Use an override file if you only want to change API configuration in development.
 
-### 9.2. Tool optional phụ thuộc service thuộc profile khác
+### 9.2. Optional Tool Depends on a Service in Another Profile
 
 ```yaml
 services:
@@ -761,52 +761,52 @@ services:
       - test_db
 ```
 
-Bật `debug` một mình có thể làm đồ thị dependency không hợp lệ vì `test_db` bị loại. Hãy thiết kế chung profile, kích hoạt cả hai có chủ đích, hoặc tách dependency phù hợp.
+Enabling `debug` alone can make the dependency graph invalid because `test_db` is excluded. Design a shared profile, explicitly enable both, or split the dependency appropriately.
 
-### 9.3. Bật profile nhưng tưởng công cụ chỉ chạy một lần
+### 9.3. Enabling a Profile While Assuming the Tool Runs Only Once
 
-`docker compose --profile test up -d` có thể chạy test như service; nếu test kết thúc, container có thể vẫn được liệt kê ở trạng thái exited. Nếu muốn one-off test và exit code cho CI, dùng `docker compose run --rm smoke_test`.
+`docker compose --profile test up -d` can run tests as a service; once the test finishes, the container may remain listed in the `exited` state. If you want a one-off test with an exit code for CI, use `docker compose run --rm smoke_test`.
 
-### 9.4. Gọi trực tiếp tool rồi tưởng mọi tool cùng profile được bật
+### 9.4. Invoking a Tool Directly and Assuming All Tools in That Profile Start
 
-Một profile `debug` có hai service `debug_shell` và `log_viewer`. Chạy:
+A `debug` profile has two services: `debug_shell` and `log_viewer`. Running:
 
 ```bash
 docker compose run --rm debug_shell sh
 ```
 
-không mặc nhiên khởi động `log_viewer`. Muốn cả nhóm, bật `--profile debug` khi chạy `up`; muốn một công cụ, gọi đích danh như trên.
+does not automatically start `log_viewer`. If you want the whole group, enable `--profile debug` when running `up`; if you want one tool, target it explicitly as above.
 
-### 9.5. Port công cụ quản trị bị chiếm
+### 9.5. Admin Tool Port Occupied
 
-Adminer ở profile `admin` publish host `18081`; một project khác cũng dùng cổng này. Lỗi port allocated là lỗi **host port conflict**, không phải lỗi kích hoạt profile. Đổi host port hoặc dừng đúng service sau khi xác minh, không xóa database volume.
+Adminer in the `admin` profile publishes host port `18081`; another project is also using this port. A port-allocated error is a **host port conflict**, not a profile activation failure. Change the host port or stop the right service after verifying—do not delete the database volume.
 
-### 9.6. Down không dọn hết tool đã bật
+### 9.6. `down` Fails to Clean Up All Enabled Tools
 
-Sau một lần chạy `docker compose --profile admin up -d`, việc gọi `docker compose down` không bật profile có thể chỉ xét core services. Muốn dọn tool còn chạy, dùng cùng profile khi `down` hoặc gọi `stop`/`rm` đúng service, theo lệnh và phiên bản Compose hỗ trợ.
+After running `docker compose --profile admin up -d`, calling `docker compose down` without enabling the profile may only consider core services. To clean up still-running tools, include the same profiles during `down` or call `stop`/`rm` on the specific services, depending on what your Compose version and commands support.
 
-### 9.7. Profile active do biến môi trường quên xóa
+### 9.7. Profile Active Due to Forgotten Environment Variable
 
-CI runner có `COMPOSE_PROFILES=debug`, dẫn tới debug service xuất hiện ngoài ý muốn khi gọi `docker compose up`. Kiểm tra shell/`.env` và `docker compose config --services`; xóa biến tại đúng phạm vi trước khi chạy lệnh dự kiến chỉ có core.
+A CI runner has `COMPOSE_PROFILES=debug`, causing the debug service to appear unexpectedly when calling `docker compose up`. Inspect the shell/`.env` and `docker compose config --services`; unset the variable in the appropriate scope before running a command expected to start only core services.
 
-### Bảng khắc phục nhanh
+### Quick Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân có thể | Kiểm tra/khắc phục |
+| Symptom | Possible cause | Check/Fix |
 |---|---|---|
-| `docker compose up` không tạo Adminer | Adminer nằm trong profile không active | `--profile admin up -d` hoặc gọi `up -d adminer`. |
-| Bật debug nhưng dependency không có | Dependency nằm ở profile khác bị loại | Kiểm tra `depends_on`, kích hoạt profile phù hợp hoặc thiết kế lại. |
-| Gọi `run debug` mà cổng host không mở | `run` không publish service ports mặc định | Dùng `up` cho GUI/web tool; chỉ dùng `--service-ports` nếu chủ động và port trống. |
-| Test chạy xong rồi bị `Exited` | One-off test được chạy bằng `up` | Sử dụng `run --rm` khi cần job kiểm thử một lần. |
-| Bật admin nhưng core DB chưa ready | `depends_on` chỉ `service_started` hoặc healthcheck DB sai | Dùng DB healthcheck và `condition: service_healthy`. |
-| Tool debug không thấy hostname `db` | Không ở cùng network, DNS/service chưa chạy | Kiểm tra `networks`, `docker compose ps`, thử DNS. |
-| Adminer truy cập host không được | Bind loopback ở **remote Engine**, port conflict hoặc firewall | Xác minh Docker context/host port, không mở tất cả interface bừa bãi. |
-| Profile vô tình bật trên CI | `COMPOSE_PROFILES` từ shell/`.env` | Xóa/ghi đè biến; đối chiếu `config --services`. |
-| Cùng project nhưng lần khác không thấy tool đã dừng | Lệnh chỉ chọn core/profile khác hoặc đã stop tool | Kiểm tra `docker ps -a` theo project, bật đúng profile khi thao tác. |
-| Xóa volume sau chạy test | Dùng `down -v` thay vì `run --rm`/`down` | Khôi phục từ backup nếu có; không dùng -v trong cleanup thường lệ. |
+| `docker compose up` does not create Adminer | Adminer is in an inactive profile | `--profile admin up -d` or call `up -d adminer`. |
+| Enabling debug fails due to missing dependency | Dependency is in another excluded profile | Inspect `depends_on`, enable the appropriate profile, or redesign. |
+| Calling `run debug` leaves host port closed | `run` does not publish service ports by default | Use `up` for GUI/web tools; only use `--service-ports` deliberately when the port is free. |
+| Test finishes and stays `Exited` | One-off test was run using `up` | Use `run --rm` when a one-time test job is needed. |
+| Enabling admin succeeds, yet core DB is not ready | `depends_on` uses only `service_started` or DB healthcheck is wrong | Use a DB healthcheck and `condition: service_healthy`. |
+| Debug tool cannot resolve hostname `db` | Not on the same network, or DNS/service not running | Check `networks`, `docker compose ps`, and test DNS. |
+| Adminer is unreachable from host | Loopback bound on a **remote Engine**, port conflict, or firewall | Verify Docker context/host port; do not expose on all interfaces indiscriminately. |
+| Profile accidentally enabled in CI | `COMPOSE_PROFILES` from shell/`.env` | Unset/override variable; verify against `config --services`. |
+| Same project, yet stopped tool missing elsewhere | Command selected only core/another profile or tool was stopped | Check `docker ps -a` by project; enable the right profile when operating. |
+| Volume deleted after running tests | Used `down -v` instead of `run --rm`/`down` | Restore from backup if available; never use `-v` in routine cleanup. |
 
-## 10. Quy trình vận hành đề xuất
+## 10. Recommended Operational Workflow
 
-### Khi bắt đầu một ngày phát triển
+### Starting a Development Day
 
 ```bash
 docker compose config --quiet
@@ -814,73 +814,73 @@ docker compose up -d
 docker compose ps
 ```
 
-Chỉ core nên chạy. Nếu cần quản trị database:
+Only core should be running. If database administration is needed:
 
 ```bash
 docker compose --profile admin up -d adminer
 ```
 
-Sau khi làm xong:
+When finished:
 
 ```bash
 docker compose --profile admin stop adminer
 ```
 
-Nếu cần kiểm thử nhanh:
+If a quick check is needed:
 
 ```bash
 docker compose run --rm smoke_test
 ```
 
-Nếu có lỗi DNS/HTTP:
+If a DNS/HTTP error occurs:
 
 ```bash
 docker compose run --rm debug sh -c 'nslookup db; wget -qO- http://web:8000/ready.txt'
 ```
 
-Chỉ dọn **toàn bộ** khi muốn kết thúc stack:
+Clean up **everything** only when you want to end the stack:
 
 ```bash
 docker compose --profile admin --profile test --profile debug down
 ```
 
-### Khi đưa vào CI
+### Integrating into CI
 
-- Đặt **project name riêng cho job** nếu nhiều job cùng dùng một Engine, tránh trùng container/network/volume.
-- Không bật `admin` hoặc `debug` mặc định; chỉ bật `test` khi test tool thực sự cần.
-- Dùng `docker compose run --rm smoke_test` và kiểm tra exit code.
-- Healthcheck/`depends_on` giúp giảm race lúc startup nhưng **không thay thế retry và integration test**.
-- Không dùng database production hoặc volume external production cho test.
-- Dọn đúng project và theo retention policy; không chạy `down -v` thiếu kiểm soát.
+- Assign a **job-specific project name** if multiple jobs share one Engine, avoiding container/network/volume collisions.
+- Do not enable `admin` or `debug` by default; only enable `test` when test tools genuinely need it.
+- Use `docker compose run --rm smoke_test` and inspect the exit code.
+- Healthchecks/`depends_on` reduce startup races but **do not replace retries and integration tests**.
+- Never use production databases or production external volumes for tests.
+- Clean up the right project according to retention policy; never run `down -v` uncontrollably.
 
-### Khi triển khai lên môi trường chia sẻ
+### Deploying to Shared Environments
 
-- Audit `COMPOSE_PROFILES` và tất cả `--profile` trong script.
-- Không coi “không active” là hạn chế quyền: người có Docker Engine access vẫn có thể gọi tool.
-- Không để debug container có Docker socket hoặc mount credential không cần thiết.
-- Đảm bảo port công cụ quản trị không public; ưu tiên VPN, tunnel, gateway và auth theo chính sách tổ chức.
-- Thiết kế backup/rollback cho dữ liệu bền vững; profile không quản lý lifecycle database thay bạn.
+- Audit `COMPOSE_PROFILES` and all `--profile` flags in scripts.
+- Never treat "inactive" as an access restriction: anyone with Docker Engine access can still invoke the tool.
+- Never give debug containers the Docker socket or unnecessary credential mounts.
+- Ensure admin tool ports are not public; prefer VPNs, tunnels, gateways, and authentication per organizational policy.
+- Design backup/rollback for persistent data; profiles do not manage the database lifecycle for you.
 
-## 11. Checklist thiết kế profiles
+## 11. Profile Design Checklist
 
-1. **Xác định core services**: thiếu những service nào thì ứng dụng không phục vụ được?
-2. **Để core không có profiles**, tránh lệ thuộc vào một biến shell có thể quên đặt.
-3. **Đặt profile theo mục đích**: `admin`, `test`, `debug`; không dùng tên mơ hồ.
-4. **Một service có thể thuộc nhiều profile** khi hợp lý; hiểu rằng match **bất kỳ một** profile là đủ.
-5. **Optional chỉ phụ thuộc vào core**, hoặc profile tương thích; kiểm tra `depends_on` theo mọi cách bật dự kiến.
-6. **Chọn lệnh đúng**: `up` cho GUI cần chạy lâu; `run --rm` cho test/chẩn đoán một lần.
-7. **Xem model trước**: `docker compose config --profiles` và `config --services` theo profile active.
-8. **Giữ network và port tối thiểu**: không publish DB chỉ vì Adminer hoặc debug cần truy cập nội bộ.
-9. **Cấp secrets theo service**, không cấp mặc định cho công cụ test/debug.
-10. **Biết nguồn COMPOSE_PROFILES**: shell, `.env`, CI variables; tránh bật công cụ bất ngờ.
-11. **Xây cleanup có chủ đích**, nhớ rằng `down` không profile có thể không dọn tool đã bật riêng.
-12. **Không xóa named volumes vô cớ** khi tắt profile hay gặp lỗi test.
-13. **Kiểm chứng trên đúng Docker Engine/context**, nhất là khi host port chỉ bind loopback.
-14. **Không dùng profile làm lớp bảo mật**; cần quyền Engine, auth, network và quy trình vận hành độc lập.
+1. **Identify core services**: without which services can the application no longer serve traffic?
+2. **Keep core without profiles**, avoiding dependence on a shell variable someone might forget to set.
+3. **Name profiles by purpose**: `admin`, `test`, `debug`; avoid ambiguous names.
+4. **A service may belong to multiple profiles** when sensible; remember matching **any single** profile suffices.
+5. **Optional depends only on core**, or compatible profiles; verify `depends_on` across every expected activation mode.
+6. **Choose the right command**: `up` for long-running GUIs; `run --rm` for one-off tests/diagnostics.
+7. **Inspect the model first**: `docker compose config --profiles` and `config --services` for active profiles.
+8. **Keep networks and ports minimal**: do not publish DB just because Adminer or debug needs internal access.
+9. **Grant secrets per service**, never by default to test/debug tools.
+10. **Know `COMPOSE_PROFILES` sources**: shell, `.env`, CI variables; prevent unexpected tool activation.
+11. **Build deliberate cleanup**, remembering `down` without profiles may not remove individually started tools.
+12. **Do not delete named volumes needlessly** when turning off a profile or encountering a test failure.
+13. **Verify on the right Docker Engine/context**, especially when host ports bind only to loopback.
+14. **Do not use profiles as a security layer**; independent Engine permissions, auth, networking, and operational procedures are required.
 
-## 12. Bài tập tự kiểm tra
+## 12. Self-Check Exercises
 
-### Câu 1 — Mặc định có những service nào?
+### Question 1 — Which services run by default?
 
 ```yaml
 services:
@@ -899,11 +899,11 @@ services:
     profiles: ["test"]
 ```
 
-Chạy `docker compose up -d` không bật profile nào. Service nào được chọn?
+You run `docker compose up -d` with no profiles enabled. Which services are selected?
 
-**Đáp án:** `app` và `db`. `ui` và `test` bị bỏ qua khi profile tương ứng không active, trừ khi được gọi đích danh.
+**Answer:** `app` and `db`. `ui` and `test` are skipped when their respective profiles are inactive, unless explicitly targeted.
 
-### Câu 2 — Một service có hai profile
+### Question 2 — One service with two profiles
 
 ```yaml
 services:
@@ -912,68 +912,68 @@ services:
     profiles: ["admin", "debug"]
 ```
 
-Nếu chỉ bật `debug`, `inspector` có được chọn không?
+If only `debug` is enabled, is `inspector` selected?
 
-**Đáp án:** Có. Danh sách profiles có nghĩa **OR**, không phải AND; một profile khớp là đủ.
+**Answer:** Yes. The `profiles` list has **OR** semantics, not AND; matching one profile is enough.
 
-### Câu 3 — Gọi đích danh test có cần bật profile không?
+### Question 3 — Does targeting a test require enabling the profile?
 
-`smoke_test` thuộc profile `test`. Lệnh nào phù hợp để chạy một lần và dọn container khi xong?
+`smoke_test` belongs to the `test` profile. Which command is appropriate to run it once and remove the container afterward?
 
-**Đáp án:** `docker compose run --rm smoke_test`. Target service được chọn dù không có `--profile test`, đồng thời Compose xử lý các dependency hợp lệ theo khai báo.
+**Answer:** `docker compose run --rm smoke_test`. The target service is selected even without `--profile test`, and Compose resolves valid declared dependencies.
 
-### Câu 4 — Gọi một debug service có bật tất cả debug service?
+### Question 4 — Does invoking one debug service start all debug services?
 
-Có hai service `shell_tool` và `trace_tool`, cùng profile `debug`. Chạy `docker compose run --rm shell_tool sh`. `trace_tool` có tự chạy không?
+There are two services, `shell_tool` and `trace_tool`, both in the `debug` profile. You run `docker compose run --rm shell_tool sh`. Does `trace_tool` start automatically?
 
-**Đáp án:** Không. Gọi đích danh chỉ chọn target và dependency cần thiết; muốn cả nhóm thì bật `--profile debug` cho lệnh `up`.
+**Answer:** No. Explicit targeting selects only the target and required dependencies; to start the whole group, enable `--profile debug` for `up`.
 
-### Câu 5 — Dependency qua profile khác
+### Question 5 — Cross-profile dependency
 
-`debug_tool` thuộc `debug` nhưng `depends_on` service `test_data` chỉ thuộc `test`. Chỉ bật `debug` có bảo đảm chạy được không?
+`debug_tool` belongs to `debug`, yet has `depends_on` for `test_data`, which belongs only to `test`. Does enabling only `debug` guarantee it can run?
 
-**Đáp án:** Không. Service dependency có thể bị loại khỏi model, khiến cấu hình không hợp lệ. Cần profile chung, bật cả hai có chủ đích hoặc điều chỉnh dependency.
+**Answer:** No. The dependency service may be excluded from the model, rendering the configuration invalid. A shared profile, explicit activation of both, or dependency adjustment is required.
 
-### Câu 6 — Profile có ngăn quyền truy cập Adminer?
+### Question 6 — Does a profile block access to Adminer?
 
-Adminer thuộc profile `admin` và không chạy mặc định. Người đã có quyền điều khiển Docker Engine có thể gọi `docker compose up -d adminer` không?
+Adminer belongs to the `admin` profile and does not run by default. Can someone with permission to control the Docker Engine run `docker compose up -d adminer`?
 
-**Đáp án:** Có thể. Profile là cơ chế **chọn service**, không phải ACL. Bảo vệ Adminer bằng quyền Engine, network, auth và secrets phù hợp.
+**Answer:** Yes. Profiles are a **service selection** mechanism, not an ACL. Protect Adminer with appropriate Engine permissions, networks, authentication, and secrets.
 
-### Câu 7 — Vì sao run không có host port?
+### Question 7 — Why does `run` lack a host port?
 
-`adminer` có `ports: ["127.0.0.1:18081:8080"]` nhưng bạn gọi `docker compose run --rm adminer` và không thấy UI ở host port 18081. Tại sao?
+`adminer` has `ports: ["127.0.0.1:18081:8080"]`, yet you run `docker compose run --rm adminer` and do not see the UI on host port 18081. Why?
 
-**Đáp án:** `docker compose run` không publish service ports theo mặc định. Dùng `docker compose up -d adminer` cho công cụ web chạy lâu dài, hoặc `--service-ports` khi có yêu cầu đặc biệt và host port còn trống.
+**Answer:** `docker compose run` does not publish service ports by default. Use `docker compose up -d adminer` for long-running web tools, or `--service-ports` for special cases when the host port is free.
 
-### Câu 8 — Sự khác nhau của project name và profile
+### Question 8 — Difference between project name and profile
 
-Hai lệnh:
+Two commands:
 
 ```bash
 docker compose -p demo-a --profile admin up -d
 docker compose -p demo-b --profile admin up -d
 ```
 
-Có bảo đảm hai project không xung đột cổng host không?
+Does this guarantee the two projects will not collide on host ports?
 
-**Đáp án:** Không. `-p` tách định danh project và volume/network theo quy tắc thông thường; cả hai vẫn dùng cùng không gian host port trên một Engine. Nếu cùng publish 18081, có thể xung đột.
+**Answer:** No. `-p` separates project identity and volumes/networks according to normal rules; both still share the same host port space on one Engine. If both publish 18081, they can conflict.
 
-### Câu 9 — Down có tự xóa volume không?
+### Question 9 — Does `down` delete volumes automatically?
 
-Bạn đã chạy `--profile admin up -d` với PostgreSQL dùng `db_data`. Có nên chạy `docker compose down -v` chỉ để tắt Adminer không?
+You ran `--profile admin up -d` with PostgreSQL using `db_data`. Should you run `docker compose down -v` just to turn off Adminer?
 
-**Đáp án:** Không. Dùng `docker compose --profile admin stop adminer` để dừng riêng GUI. `down -v` có thể xóa dữ liệu PostgreSQL, không liên quan nhu cầu tắt công cụ.
+**Answer:** No. Use `docker compose --profile admin stop adminer` to stop only the GUI. `down -v` can delete PostgreSQL data, which is unrelated to turning off the tool.
 
-### Câu 10 — Phát hiện profile bật ngoài ý muốn
+### Question 10 — Detecting an accidentally enabled profile
 
-CI báo `debug` được tạo dù pipeline chỉ gọi `docker compose up -d`. Bạn nên kiểm tra gì?
+CI reports `debug` was created even though the pipeline only called `docker compose up -d`. What should you check?
 
-**Đáp án:** Kiểm tra `COMPOSE_PROFILES` trong shell/`.env`/runner và output `docker compose config --services`; xóa biến hoặc xác định lại tập profile đúng trước khi deploy.
+**Answer:** Check `COMPOSE_PROFILES` in shell/`.env`/runner and the output of `docker compose config --services`; unset the variable or redefine the proper profile set before deploying.
 
 ---
 
-## Tài liệu tham khảo
+## References
 
 - [Docker Docs — Using profiles with Compose](https://docs.docker.com/compose/how-tos/profiles/)
 - [Docker Docs — Compose Specification: profiles](https://docs.docker.com/reference/compose-file/profiles/)
@@ -985,4 +985,4 @@ CI báo `debug` được tạo dù pipeline chỉ gọi `docker compose up -d`. 
 - [Docker Docs — Startup order with depends_on and healthchecks](https://docs.docker.com/compose/how-tos/startup-order/)
 - [Docker Docs — Secrets in Compose](https://docs.docker.com/compose/how-tos/use-secrets/)
 
-**Ghi nhớ:** dùng **`profiles`** để lựa chọn các service **quản trị, kiểm thử, chẩn đoán** mà không làm chúng chạy mỗi khi `docker compose up`. Giữ service lõi không có profile; bật nhóm bằng `--profile`/`COMPOSE_PROFILES`, hoặc gọi đích danh một tool với `run --rm`/`up`. Profile không tự sửa dependency qua các nhóm không tương thích, không publish port cho `run`, không cấp secrets và **không phải ranh giới bảo mật**. Hãy kiểm tra model thực tế, dùng Docker network và healthcheck đúng mục đích, dọn tool theo đúng profile và bảo vệ named volumes.
+**Remember:** Use **`profiles`** to select **administrative, testing, and diagnostic** services without making them run on every `docker compose up`. Keep core services without profiles; enable groups via `--profile`/`COMPOSE_PROFILES`, or target a single tool explicitly with `run --rm`/`up`. Profiles do not fix dependencies across incompatible groups, do not publish ports for `run`, do not grant secrets, and **are not a security boundary**. Verify the actual model, use Docker networks and healthchecks for their intended purpose, clean up tools under the right profiles, and protect named volumes.

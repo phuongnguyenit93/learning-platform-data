@@ -1,111 +1,111 @@
-# Luồng yêu cầu từ giao diện tới plugin backend và hệ thống ngoài
+# Request Flow from the Frontend to Backend Plugins and External Systems
 
-> **Phạm vi:** Kiến trúc của **DEVOPS_BACKSTAGE**, cổng thông tin lập trình viên xây dựng bằng Backstage. Bài học theo dõi một yêu cầu từ giao diện React, qua API của Backstage và plugin backend, đến hệ thống DevOps bên ngoài rồi trở về giao diện. Các ví dụ gắn với Software Catalog, metadata sở hữu, Software Templates, TechDocs, plugin tùy biến, danh tính và triển khai portal an toàn.
+> **Scope:** Architecture of **DEVOPS_BACKSTAGE**, a developer portal built with Backstage. This lesson traces a request from the React frontend, through Backstage APIs and a backend plugin, to an external DevOps system and back to the UI. Examples tie into the Software Catalog, ownership metadata, Software Templates, TechDocs, custom plugins, identity, and secure portal deployment.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **route trên giao diện**, **endpoint của plugin backend** và **API của hệ thống ngoài**.
-2. Mô tả chính xác đường đi của một HTTP request, bao gồm khám phá địa chỉ dịch vụ, thông tin xác thực, phân quyền, xử lý nghiệp vụ, chuyển đổi dữ liệu và trả phản hồi.
-3. Thiết kế một frontend plugin gọi đúng backend plugin bằng Discovery API và Fetch API, không hardcode địa chỉ máy chủ.
-4. Giải thích khi nào dùng request trực tiếp, Backstage Proxy hoặc backend plugin tùy biến.
-5. Xác định vị trí cần kiểm tra danh tính, quyền truy cập, bí mật tích hợp, lỗi mạng, timeout và khả năng quan sát.
-6. Phân tích vì sao các tác vụ dài như tạo repository hoặc chạy pipeline cần một vòng đời bất đồng bộ.
+1. Distinguish between **frontend routes**, **backend plugin endpoints**, and **external system APIs**.
+2. Accurately describe the path of an HTTP request, including service discovery, authentication credentials, authorization, business logic, data transformation, and response handling.
+3. Design a frontend plugin that calls the right backend plugin using the Discovery API and Fetch API without hardcoding server addresses.
+4. Explain when to use a direct request, the Backstage Proxy, or a custom backend plugin.
+5. Identify where to verify identity, access permissions, integration secrets, network errors, timeouts, and observability.
+6. Analyze why long-running tasks such as creating a repository or running a pipeline require an asynchronous lifecycle.
 
-## 2. Backstage tham gia vào luồng ở đâu?
+## 2. Where Does Backstage Fit in the Flow?
 
-Backstage là **developer portal**: tập hợp trải nghiệm phát hiện phần mềm, tài liệu, tạo thành phần và sử dụng các công cụ kỹ thuật. Nó không mặc nhiên thay thế Git, CI/CD, Kubernetes, công cụ giám sát hay hệ thống quản lý danh tính.
+Backstage is a **developer portal**: it brings together software discovery, documentation, component creation, and usage of engineering tools. By default, it does not replace Git, CI/CD, Kubernetes, monitoring tools, or identity management systems.
 
-Trong triển khai phổ biến:
+In a typical deployment:
 
-- **Trình duyệt:** chạy ứng dụng Backstage frontend và các plugin giao diện. Người dùng nhấn nút, mở trang entity, đọc tài liệu, xem pipeline.
-- **Frontend plugin:** cung cấp trang, thành phần React, route giao diện và API client. Frontend chỉ nên giữ dữ liệu có thể công khai cho trình duyệt và dùng cơ chế xác thực phù hợp.
-- **Backstage backend:** ứng dụng Node.js chứa các backend plugin và core services. Có thể chạy chung trong một tiến trình hoặc tách thành nhiều deployment.
-- **Backend plugin:** cung cấp endpoint và nghiệp vụ cho một miền chức năng, ví dụ Catalog, Scaffolder, TechDocs, hoặc plugin tùy biến tên `delivery`.
-- **Core services:** cung cấp HTTP router, discovery, auth/httpAuth, cấu hình, logging, database, cache, scheduler và các tiện ích được tiêm vào plugin.
-- **Hệ thống ngoài:** GitHub/GitLab, Jenkins, Argo CD, Kubernetes API, Vault, hệ thống quan sát hoặc các API nội bộ.
+- **Browser:** runs the Backstage frontend app and UI plugins. Users click buttons, open entity pages, read documentation, and inspect pipelines.
+- **Frontend plugin:** provides pages, React components, UI routes, and API clients. The frontend should only hold data safe to expose to the browser and use appropriate authentication mechanisms.
+- **Backstage backend:** a Node.js application hosting backend plugins and core services. It can run in a single process or be split into multiple deployments.
+- **Backend plugin:** provides endpoints and business logic for a functional domain, such as Catalog, Scaffolder, TechDocs, or a custom plugin named `delivery`.
+- **Core services:** provide the HTTP router, discovery, auth/httpAuth, configuration, logging, database, cache, scheduler, and utilities injected into plugins.
+- **External systems:** GitHub/GitLab, Jenkins, Argo CD, the Kubernetes API, Vault, observability systems, or internal APIs.
 
-Một màn hình Backstage có thể gọi nhiều backend plugin, và một backend plugin có thể gọi nhiều hệ thống ngoài. Vì vậy **không có một chuỗi request duy nhất cho mọi plugin**; mỗi hành động có topology và vòng đời riêng.
+A single Backstage screen may call multiple backend plugins, and a single backend plugin may call multiple external systems. Therefore, **there is no single request chain for every plugin**; each action has its own topology and lifecycle.
 
-### 2.1 Sơ đồ logic
+### 2.1 Logical Diagram
 
 ```mermaid
 flowchart LR
-  U["Lập trình viên"] --> B["Trình duyệt<br/>Backstage frontend"]
+  U["Developer"] --> B["Browser<br/>Backstage frontend"]
   B --> F["Frontend plugin<br/>React + API client"]
-  F --> D["Discovery API<br/>xác định base URL"]
+  F --> D["Discovery API<br/>resolve base URL"]
   D --> F
   F -->|"HTTPS + credentials"| G["Ingress / reverse proxy<br/>Backstage backend"]
   G --> H["HTTP router<br/>/api/:pluginId"]
-  H --> P["Backend plugin<br/>xác thực, phân quyền,<br/>nghiệp vụ, chuyển đổi"]
-  P --> C[("Database / Cache<br/>nếu cần")]
-  P --> E["API ngoài<br/>CI/CD, Git, K8s..."]
+  H --> P["Backend plugin<br/>auth, permissions,<br/>business logic, transformation"]
+  P --> C[("Database / Cache<br/>if needed")]
+  P --> E["External API<br/>CI/CD, Git, K8s..."]
   E --> P
-  P -->|"JSON / mã lỗi"| F
+  P -->|"JSON / error code"| F
   F --> B
 ```
 
-**Điểm dễ nhầm:** URL giao diện như `/catalog/default/component/payment` thuộc router của ứng dụng frontend. URL `/api/catalog/entities` là một endpoint HTTP backend. Một đường dẫn giao diện **không tự động** ánh xạ thành endpoint backend cùng tên.
+**Common pitfall:** UI URLs like `/catalog/default/component/payment` belong to the frontend application router. `/api/catalog/entities` is a backend HTTP endpoint. A UI path **does not automatically** map to a backend endpoint of the same name.
 
-### 2.2 Ba loại route và chủ thể sở hữu
+### 2.2 Three Route Types and Their Owners
 
-| Loại | Ví dụ | Ai xử lý? | Vai trò |
+| Type | Example | Who handles it? | Role |
 |---|---|---|---|
-| Route giao diện | `/catalog/default/component/payment` | React router / frontend plugin | Hiển thị trang và trạng thái |
-| Endpoint Backstage | `/api/delivery/jobs` | `httpRouter` của backend plugin `delivery` | Kiểm tra request và cung cấp API nội bộ |
-| Endpoint bên ngoài | `https://ci.example.internal/api/jobs` | Máy chủ CI độc lập | Truy xuất thông tin job thực tế |
+| Frontend route | `/catalog/default/component/payment` | React router / frontend plugin | Render pages and UI state |
+| Backstage endpoint | `/api/delivery/jobs` | `httpRouter` of the `delivery` backend plugin | Validate requests and provide internal APIs |
+| External endpoint | `https://ci.example.internal/api/jobs` | Standalone CI server | Retrieve actual job information |
 
-Trong production, một reverse proxy có thể phục vụ tài nguyên frontend và chuyển tiếp `/api/*` tới backend. `app.baseUrl` và `backend.baseUrl` có thể là các URL khác nhau tùy cách triển khai. Đừng suy ra URL backend bằng cách nối chuỗi với URL hiện tại của trình duyệt.
+In production, a reverse proxy may serve frontend assets and forward `/api/*` to the backend. `app.baseUrl` and `backend.baseUrl` may be different URLs depending on the deployment layout. Never infer the backend URL by concatenating strings onto the browser's current URL.
 
-## 3. Luồng đồng bộ: xem tình trạng job CI từ giao diện
+## 3. Synchronous Flow: Viewing CI Job Status from the UI
 
-Giả sử cổng **DEVOPS_BACKSTAGE** có trang `Delivery` hiển thị các pipeline CI liên quan đến thành phần trong Software Catalog. Một người dùng mở trang và nhấn **Tải job**. Ở đây ta chọn một backend plugin `delivery` làm lớp tích hợp.
+Suppose the **DEVOPS_BACKSTAGE** portal has a `Delivery` page showing CI pipelines linked to components in the Software Catalog. A user opens the page and clicks **Load jobs**. Here we choose a backend plugin named `delivery` as the integration layer.
 
-### 3.1 Sơ đồ trình tự từ yêu cầu tới phản hồi
+### 3.1 Sequence Diagram from Request to Response
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor User as Lập trình viên
+    actor User as Developer
     participant UI as Frontend plugin (React)
     participant Discovery as Discovery API
     participant Fetch as Fetch API
     participant Router as Backstage HTTP router
     participant Plugin as delivery backend plugin
-    participant CI as CI API bên ngoài
+    participant CI as External CI API
 
-    User->>UI: Mở trang /delivery
+    User->>UI: Open /delivery page
     UI->>Discovery: getBaseUrl("delivery")
-    Discovery-->>UI: URL gốc của backend plugin
+    Discovery-->>UI: Base URL of backend plugin
     UI->>Fetch: GET {baseUrl}/jobs
     Fetch->>Router: HTTP request + Backstage credentials
-    Router->>Router: Kiểm tra auth policy mặc định
-    Router->>Plugin: Chuyển tới route GET /jobs
-    Plugin->>Plugin: Kiểm tra danh tính và quyền nghiệp vụ
-    Plugin->>CI: GET /api/jobs + secret của backend
-    CI-->>Plugin: Kết quả CI hoặc lỗi
-    Plugin->>Plugin: Chuẩn hóa dữ liệu / lỗi
+    Router->>Router: Enforce default auth policy
+    Router->>Plugin: Forward to route GET /jobs
+    Plugin->>Plugin: Verify identity and domain permissions
+    Plugin->>CI: GET /api/jobs + backend secret
+    CI-->>Plugin: CI result or error
+    Plugin->>Plugin: Normalize data / error
     Plugin-->>Fetch: HTTP status + JSON
     Fetch-->>UI: Response
-    UI-->>User: Danh sách job, trạng thái hoặc thông báo lỗi
+    UI-->>User: Job list, status, or error message
 ```
 
-Các bước quan trọng:
+Key steps:
 
-1. **Tương tác:** component React nhận sự kiện tải dữ liệu và chuyển giao cho API client; frontend giữ trạng thái `loading`, `success` và `error`.
-2. **Service discovery:** API client gọi `discoveryApi.getBaseUrl('delivery')` để tìm URL endpoint của backend plugin. Đây là bước xác định đường dẫn, chưa phải gọi dữ liệu CI.
-3. **Gọi API Backstage:** `fetchApi.fetch(...)` thực hiện HTTP request tới backend. Khi được cấu hình đúng, Fetch API hỗ trợ luồng thông tin xác thực của Backstage; tránh tự tạo một request không kèm credential tới endpoint được bảo vệ.
-4. **Định tuyến:** reverse proxy đưa request tới backend; core `httpRouter` gắn route plugin dưới tiền tố `/api/delivery`. Route `GET /jobs` vì vậy trở thành `GET /api/delivery/jobs`.
-5. **Xác thực và phân quyền:** framework áp dụng auth policy; plugin đọc credentials khi cần biết người gọi và thực hiện các kiểm tra quyền theo nghiệp vụ. Đã xác thực không có nghĩa là được phép thực hiện mọi hành động.
-6. **Tích hợp ngoài:** backend lấy secret từ cấu hình phía server, gọi CI API, xử lý timeout/lỗi và chuyển dữ liệu về một contract ổn định cho frontend.
-7. **Trả dữ liệu và render:** backend trả mã HTTP + JSON, component cập nhật trạng thái tương ứng. Nếu request bị hủy do chuyển trang, frontend tránh cập nhật component đã không còn sử dụng.
+1. **Interaction:** the React component receives the load event and delegates to the API client; the frontend tracks `loading`, `success`, and `error` states.
+2. **Service discovery:** the API client calls `discoveryApi.getBaseUrl('delivery')` to resolve the backend plugin's endpoint URL. This step determines the address; it does not fetch CI data yet.
+3. **Calling the Backstage API:** `fetchApi.fetch(...)` sends the HTTP request to the backend. When properly configured, the Fetch API handles Backstage's credential flow; avoid issuing unauthenticated custom requests to protected endpoints.
+4. **Routing:** the reverse proxy routes the request to the backend; core `httpRouter` mounts the plugin's routes under the `/api/delivery` prefix. `GET /jobs` thus becomes `GET /api/delivery/jobs`.
+5. **Authentication and authorization:** the framework applies the auth policy; the plugin reads credentials when it needs caller identity and performs domain-level permission checks. Being authenticated does not mean being authorized for every action.
+6. **External integration:** the backend retrieves the secret from server-side configuration, calls the CI API, handles timeouts/errors, and normalizes the response into a stable contract for the frontend.
+7. **Response and rendering:** the backend returns an HTTP status + JSON, and the component updates state accordingly. If the request is aborted due to navigation, the frontend avoids updating an unmounted component.
 
-> **Hai lớp credentials khác nhau:** token Backstage dùng để xác thực frontend với backend; token CI dùng để backend giao tiếp với CI. Không gửi token CI xuống browser và không mặc định chuyển nguyên token Backstage sang hệ thống ngoài.
+> **Two separate credential layers:** the Backstage token authenticates the frontend to the backend; the CI token authenticates the backend to the CI system. Never send the CI token to the browser, and do not blindly forward the Backstage token to external systems.
 
-### 3.2 URL và địa chỉ được xác định như thế nào?
+### 3.2 How Are URLs and Addresses Determined?
 
-Một triển khai minh họa:
+Illustrative deployment:
 
 ```text
 Frontend route:        https://portal.example.com/delivery
@@ -113,13 +113,13 @@ Backend plugin route:  https://portal.example.com/api/delivery/jobs
 External CI route:     https://ci.example.internal/api/jobs
 ```
 
-Đây chỉ là **ví dụ topology**. Trong môi trường khác, frontend và backend nằm trên hai host khác nhau, chẳng hạn `portal.example.com` và `backstage-api.example.com`. Discovery API giúp frontend không phụ thuộc vào sơ đồ triển khai cụ thể.
+This is only an **example topology**. In other environments, frontend and backend reside on different hosts, such as `portal.example.com` and `backstage-api.example.com`. The Discovery API decouples the frontend from the specific deployment layout.
 
-Nếu backend plugin được tạo với `pluginId: 'delivery'` và đăng ký `router.get('/jobs', ...)` vào `coreServices.httpRouter`, framework cung cấp endpoint `/api/delivery/jobs` theo mặc định. Plugin phải được thêm vào backend instance và khởi động thành công thì route mới tồn tại.
+If a backend plugin is created with `pluginId: 'delivery'` and registers `router.get('/jobs', ...)` on `coreServices.httpRouter`, the framework exposes `/api/delivery/jobs` by default. The plugin must be added to the backend instance and initialized successfully for the route to exist.
 
-## 4. Frontend gọi backend plugin
+## 4. Frontend Calling a Backend Plugin
 
-Ví dụ tối thiểu dùng kiểu API quen thuộc với Backstage frontend truyền thống. Với frontend system mới, các utility API tương ứng cũng có thể được truy cập qua `@backstage/frontend-plugin-api`; cách đóng gói plugin/extension có thể khác, nhưng nguyên tắc discovery và fetch vẫn giữ nguyên.
+The minimal example uses the API style familiar from the classic Backstage frontend. In the new frontend system, corresponding utility APIs can also be accessed via `@backstage/frontend-plugin-api`; plugin/extension packaging differs, but discovery and fetch principles remain the same.
 
 ```tsx
 import {
@@ -136,7 +136,7 @@ type Job = {
 
 type JobsResponse = { jobs: Job[] };
 
-// Ví dụ bên trong một React component của frontend plugin
+// Example inside a React component of a frontend plugin
 function useDeliveryApis() {
   const discoveryApi = useApi(discoveryApiRef);
   const fetchApi = useApi(fetchApiRef);
@@ -146,7 +146,7 @@ function useDeliveryApis() {
     const response = await fetchApi.fetch(`${baseUrl}/jobs`, { signal });
 
     if (!response.ok) {
-      throw new Error(`Backstage API trả về HTTP ${response.status}`);
+      throw new Error(`Backstage API returned HTTP ${response.status}`);
     }
 
     const body = (await response.json()) as JobsResponse;
@@ -157,18 +157,18 @@ function useDeliveryApis() {
 }
 ```
 
-Khi sử dụng trong trang thật:
+When using this in a real page:
 
-- Gọi `loadJobs` trong sự kiện người dùng hoặc effect có kiểm soát, quản lý `loading/error/data`. Có thể dùng `AbortController` để hủy request khi unmount hay thay bộ lọc.
-- Thực hiện kiểm tra schema phản hồi trong API client cho dữ liệu không đáng tin cậy; phép ép kiểu `as JobsResponse` ở trên chỉ để bài học ngắn gọn, **không phải kiểm tra runtime**.
-- Hiển thị thông báo thân thiện cho 401/403/404/502, có thao tác thử lại phù hợp.
-- Chỉ lấy dữ liệu cần để hiển thị. Tránh đưa secret và đặc điểm kết nối nội bộ của CI vào state hoặc log phía browser.
+- Invoke `loadJobs` in a user event or controlled effect, managing `loading/error/data`. You can use `AbortController` to cancel requests on unmount or filter changes.
+- Perform response schema validation in the API client for untrusted data; the `as JobsResponse` cast above is for brevity in this lesson and **is not runtime validation**.
+- Show user-friendly messages for 401/403/404/502 with an appropriate retry action.
+- Fetch only the data needed for display. Avoid exposing secrets or internal CI connection details in browser state or logs.
 
-Một frontend plugin có thể dùng client chuyên biệt, ví dụ Catalog API hoặc Scaffolder API, thay vì tự gọi `fetch` từng endpoint. Cùng một nguyên tắc áp dụng: frontend truy cập qua API client thích hợp, còn backend chịu trách nhiệm cho phần công việc phía server.
+A frontend plugin may use a specialized client, such as the Catalog API or Scaffolder API, instead of calling `fetch` on each endpoint manually. The same principle applies: the frontend accesses data through the appropriate API client, while the backend handles server-side work.
 
-## 5. Backend plugin: định tuyến, xử lý và gọi hệ thống ngoài
+## 5. Backend Plugin: Routing, Processing, and Calling External Systems
 
-Backend system mới sử dụng `createBackendPlugin`, `registerInit` và dependency injection qua `coreServices`. Ví dụ sau minh họa cấu trúc, không phải toàn bộ tích hợp CI cấp production.
+The new backend system uses `createBackendPlugin`, `registerInit`, and dependency injection via `coreServices`. The following example illustrates the structure, not a full production-grade CI integration.
 
 ```ts
 // plugins/delivery-backend/src/plugin.ts
@@ -191,10 +191,10 @@ export const deliveryPlugin = createBackendPlugin({
         const router = Router();
 
         router.get('/jobs', async (req, res) => {
-          // Chỉ người dùng đã xác thực được gọi route này.
+          // Only authenticated users can call this route.
           await httpAuth.credentials(req, { allow: ['user'] });
 
-          // TODO: kiểm tra quyền xem job tương ứng với entity/team.
+          // TODO: check permission to view jobs for the entity/team.
           const baseUrl = config.getString('delivery.ci.baseUrl');
           const apiToken = config.getString('delivery.ci.token');
           const url = new URL('/api/jobs', baseUrl);
@@ -214,8 +214,8 @@ export const deliveryPlugin = createBackendPlugin({
               return;
             }
 
-            // Giả định CI trả { jobs: [...] }.
-            // Production: kiểm tra schema và chuẩn hóa status trước khi trả.
+            // Assumes CI returns { jobs: [...] }.
+            // Production: validate schema and normalize status before returning.
             const payload = await upstream.json();
             res.status(200).json(payload);
           } catch (error) {
@@ -232,18 +232,18 @@ export const deliveryPlugin = createBackendPlugin({
 });
 ```
 
-Trong ứng dụng backend, tính năng phải được đăng ký, ví dụ:
+In the backend application, the feature must be registered, for example:
 
 ```ts
 import { createBackend } from '@backstage/backend-defaults';
 
 const backend = createBackend();
 backend.add(import('@internal/plugin-delivery-backend'));
-// ...các plugin và module khác
+// ...other plugins and modules
 backend.start();
 ```
 
-Cấu hình chỉ phía server có thể có dạng:
+Server-only configuration may look like:
 
 ```yaml
 delivery:
@@ -252,27 +252,27 @@ delivery:
     token: ${CI_API_TOKEN}
 ```
 
-`CI_API_TOKEN` cần được cấp qua cơ chế secret của môi trường chạy backend. Không hardcode token thật trong source control, không expose trường `delivery.ci.token` ra frontend, không ghi giá trị token vào log. Cấu hình và cơ chế truyền secret thực tế phụ thuộc môi trường triển khai.
+`CI_API_TOKEN` must be provided via the backend runtime's secret mechanism. Do not hardcode real tokens in source control, do not expose `delivery.ci.token` to the frontend, and do not log token values. Actual configuration and secret injection mechanisms depend on the deployment environment.
 
-**Các điểm cần bổ sung để đưa ví dụ vào production:**
+**Items required to make this example production-ready:**
 
-- Kiểm tra quyền truy cập theo entity, nhóm sở hữu hoặc permission policy trước khi yêu cầu CI; chỉ kiểm tra `allow: ['user']` mới là kiểm tra loại principal, chưa đủ phân quyền nghiệp vụ.
-- Xác thực dữ liệu CI và ánh xạ sang DTO cố định (`id`, `name`, `status`) để frontend không phụ thuộc vào schema upstream.
-- Phân loại lỗi timeout, DNS, 401/403 từ CI, 429 và 5xx; ánh xạ response không rò rỉ thông tin hạ tầng hoặc credential.
-- Dùng timeout, retry có giới hạn (chỉ khi thao tác an toàn), connection pool, cache hoặc giới hạn đồng thời tùy đặc tính API.
-- Đảm bảo plugin hoạt động khi có nhiều replica; trạng thái dùng chung nên lưu ở DB/cache phù hợp, không chỉ nằm trong biến bộ nhớ của một process.
+- Check access permissions by entity, owning group, or permission policy before querying CI; checking `allow: ['user']` only verifies principal type and is insufficient for domain authorization.
+- Validate CI data and map it to a fixed DTO (`id`, `name`, `status`) so the frontend does not depend on the upstream schema.
+- Classify timeouts, DNS failures, CI 401/403 responses, 429, and 5xx errors; map responses without leaking infrastructure details or credentials.
+- Use timeouts, bounded retries (only for safe operations), connection pooling, caching, or concurrency limits based on API characteristics.
+- Ensure the plugin works with multiple replicas; shared state should be stored in a suitable DB/cache rather than in-memory variables of a single process.
 
-### 5.1 Auth policy mặc định và kiểm tra quyền
+### 5.1 Default Auth Policy and Permission Checks
 
-Trong backend system hiện đại, `httpRouter` mặc định yêu cầu request có credentials hợp lệ khi vào route plugin; có thể thay đổi policy cho một số route với `addAuthPolicy`. **Không thêm cấu hình cho phép unauthenticated chỉ vì muốn thử endpoint bằng curl.**
+In the modern backend system, `httpRouter` requires valid credentials on plugin routes by default; policies for specific routes can be adjusted with `addAuthPolicy`. **Never add configuration allowing unauthenticated access just to test an endpoint with curl.**
 
-Khi cần biết người gọi, `httpAuth.credentials(req, { allow: ['user'] })` xác định đây là request của người dùng. Nếu cần danh tính Backstage như entity ref hoặc danh sách sở hữu, plugin có thể dùng `coreServices.userInfo` và `userInfo.getUserInfo(credentials)`. Để quyết định người dùng có quyền xem/job hoặc kích hoạt deployment hay không, cần chính sách ủy quyền cụ thể: kiểm tra trên backend, gắn tài nguyên với entity/team, và áp dụng permission framework khi phù hợp.
+When caller identity is needed, `httpAuth.credentials(req, { allow: ['user'] })` verifies the request comes from a user. If Backstage identity details such as entity ref or ownership refs are needed, the plugin can use `coreServices.userInfo` and `userInfo.getUserInfo(credentials)`. Deciding whether a user can view jobs or trigger a deployment requires explicit authorization policies: check on the backend, associate resources with entities/teams, and apply the permission framework where appropriate.
 
-Ẩn một nút ở frontend chỉ là cải thiện trải nghiệm. Người dùng vẫn có thể tự gọi URL API, nên việc bảo vệ thao tác nhạy cảm luôn cần ở backend.
+Hiding a button in the frontend only improves UX. Users can still call the API URL directly, so protecting sensitive operations must always occur in the backend.
 
-### 5.2 Độ ổn định của API contract
+### 5.2 API Contract Stability
 
-Một contract nội bộ nên giữ dạng nhất quán:
+An internal contract should maintain a consistent format:
 
 ```http
 GET /api/delivery/jobs
@@ -280,7 +280,7 @@ Authorization: Bearer <backstage-user-token>
 Accept: application/json
 ```
 
-Phản hồi thành công:
+Success response:
 
 ```json
 {
@@ -291,7 +291,7 @@ Phản hồi thành công:
 }
 ```
 
-Phản hồi lỗi từ plugin:
+Plugin error response:
 
 ```json
 {
@@ -299,19 +299,19 @@ Phản hồi lỗi từ plugin:
 }
 ```
 
-Dấu `<backstage-user-token>` ở ví dụ request chỉ là placeholder, không phải token thật. Contract nên có type/schema, quy ước mã lỗi, cơ chế phân trang cho danh sách lớn và kế hoạch tiến hóa khi upstream thay đổi.
+`<backstage-user-token>` in the example request is merely a placeholder, not a real token. The contract should include types/schemas, error code conventions, pagination for large lists, and an evolution plan when upstream changes.
 
-## 6. Chọn cách kết nối tới hệ thống ngoài
+## 6. Choosing How to Connect to External Systems
 
-Backstage hỗ trợ nhiều chiến lược. Quyết định phụ thuộc yêu cầu bảo mật, CORS, nghiệp vụ và vận hành.
+Backstage supports several strategies. The choice depends on security, CORS, business logic, and operational requirements.
 
-| Cách đi | Luồng chính | Phù hợp khi | Giới hạn cần quản lý |
+| Approach | Main flow | Suitable when | Constraints to manage |
 |---|---|---|---|
-| **Frontend gọi trực tiếp API ngoài** | Browser → API ngoài | API hỗ trợ HTTPS, CORS, người dùng có quyền truy cập trực tiếp, không cần secret server | CORS, mạng người dùng, cấp token và lộ thông tin ngoài |
-| **Backstage Proxy plugin** | Browser → `/api/proxy/...` → API ngoài | Chuyển tiếp đơn giản, chuẩn hóa điểm truy cập, bổ sung header theo cấu hình | Cấu hình route chặt chẽ, giới hạn truy cập và nguy cơ proxy quá rộng |
-| **Backend plugin riêng** | Browser → `/api/delivery/...` → nghiệp vụ → API ngoài | Phân quyền theo entity, tổng hợp nguồn, cache, chuyển đổi schema, workflow, truy vết | Cần viết, kiểm thử và vận hành backend logic |
+| **Frontend calls external API directly** | Browser → External API | API supports HTTPS and CORS, users have direct access rights, no server secret needed | CORS, user network reachability, token issuance, and external info exposure |
+| **Backstage Proxy plugin** | Browser → `/api/proxy/...` → External API | Simple forwarding, standardized access point, config-based header injection | Strict route configuration, access limits, and overly broad proxy risks |
+| **Dedicated backend plugin** | Browser → `/api/delivery/...` → business logic → External API | Per-entity authorization, multi-source aggregation, caching, schema transformation, workflows, tracing | Writing, testing, and operating backend logic |
 
-Ví dụ cấu hình proxy (mang tính minh họa):
+Illustrative proxy configuration:
 
 ```yaml
 proxy:
@@ -321,158 +321,158 @@ proxy:
       credentials: require
 ```
 
-Frontend có thể lấy `discoveryApi.getBaseUrl('proxy')` rồi gọi `${baseUrl}/ci/jobs` thông qua Fetch API. Cần đối chiếu khả năng cấu hình proxy của phiên bản Backstage đang dùng; các header chứa secret hay đường dẫn cho phép truy cập phải được rà soát cẩn thận.
+The frontend can call `discoveryApi.getBaseUrl('proxy')` and then call `${baseUrl}/ci/jobs` via the Fetch API. Verify proxy configuration capabilities for your Backstage version; headers containing secrets and allowed paths must be carefully reviewed.
 
-**Nguyên tắc chọn lựa:** nếu mục tiêu chỉ là chuyển tiếp GET tới API đủ an toàn, proxy thường giảm số mã cần duy trì; nếu cần phân quyền, quy tắc nghiệp vụ hoặc chuẩn hóa dữ liệu, backend plugin là ranh giới dễ quản lý hơn.
+**Selection rule:** if the goal is simply forwarding GET requests to a sufficiently safe API, the proxy typically reduces code maintenance; if authorization, business rules, or data normalization are required, a dedicated backend plugin provides a more manageable boundary.
 
-## 7. Không phải mọi nghiệp vụ đều là request–response tức thời
+## 7. Not Every Business Flow Is an Immediate Request–Response
 
-Ba tính năng cốt lõi của DEVOPS_BACKSTAGE minh họa các biến thể khác nhau:
+The three core features of DEVOPS_BACKSTAGE illustrate different variations:
 
-### 7.1 Software Catalog: truy vấn và thu thập dữ liệu là hai luồng khác nhau
+### 7.1 Software Catalog: Querying and Ingesting Data Are Two Separate Flows
 
-Khi người dùng mở trang entity, frontend gọi Catalog API để đọc entity đã được lưu/index trong Backstage. Dữ liệu catalog thường được hình thành từ `catalog-info.yaml`, location, entity providers, processors và tác vụ xử lý nền. Do đó:
+When a user opens an entity page, the frontend calls the Catalog API to read entities already stored/indexed in Backstage. Catalog data is typically built from `catalog-info.yaml`, locations, entity providers, processors, and background processing jobs. Thus:
 
-- **Luồng đọc:** trang Catalog → Catalog API → backend catalog → dữ liệu catalog hiện có → frontend.
-- **Luồng đồng bộ hóa:** nguồn Git/đăng ký location/provider → ingestion/processing → lưu trạng thái catalog. Nó không nhất thiết xảy ra ngay trong cùng request mà người dùng mở trang.
-- Thuộc tính như `metadata.name`, `metadata.annotations`, `spec.owner` được frontend sử dụng để hiển thị danh mục, liên kết và quyền sở hữu; độ mới của dữ liệu tùy chu kỳ cập nhật.
+- **Read flow:** Catalog page → Catalog API → catalog backend → existing catalog data → frontend.
+- **Sync flow:** Git source/location registration/provider → ingestion/processing → persist catalog state. This does not necessarily happen inside the same request when a user opens a page.
+- Attributes like `metadata.name`, `metadata.annotations`, and `spec.owner` are used by the frontend to display listings, links, and ownership; data freshness depends on the update cycle.
 
-Điều này giải thích trường hợp Git đã đổi YAML nhưng trang Catalog vẫn chưa hiển thị ngay: cần kiểm tra lịch xử lý và lỗi ingestion, ngoài request GET của frontend.
+This explains why updating YAML in Git might not immediately appear on the Catalog page: check processing schedules and ingestion errors in addition to the frontend GET request.
 
-### 7.2 Software Templates: gửi tác vụ, theo dõi và nhận kết quả
+### 7.2 Software Templates: Submitting Tasks, Tracking, and Receiving Results
 
-Người dùng chọn template, nhập tham số và submit form. Scaffolder backend tạo **task**; các actions có thể tạo repository, đẩy code, mở pull request hoặc gọi hệ thống CI. Tác vụ có thể kéo dài hơn một HTTP request.
+A user chooses a template, fills in parameters, and submits the form. The Scaffolder backend creates a **task**; actions may create repositories, push code, open pull requests, or call CI systems. Tasks can outlast a single HTTP request.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    actor Dev as Lập trình viên
+    actor Dev as Developer
     participant FE as Template UI
     participant SF as Scaffolder API / backend
     participant Store as Task storage
     participant Git as Git provider / CI
-    Dev->>FE: Điền biểu mẫu, Submit
-    FE->>SF: POST tạo task (tham số, template)
-    SF->>Store: Lưu task và trạng thái
+    Dev->>FE: Fill form, Submit
+    FE->>SF: POST create task (params, template)
+    SF->>Store: Save task and status
     SF-->>FE: taskId
-    SF->>Git: Chạy các action theo workflow
-    Git-->>SF: Kết quả / lỗi
-    SF->>Store: Cập nhật trạng thái và log
-    FE->>SF: Theo dõi trạng thái/log (poll/stream)
-    SF-->>FE: Sự kiện / trạng thái
-    FE-->>Dev: Hoàn tất hoặc thất bại + liên kết đầu ra
+    SF->>Git: Execute actions per workflow
+    Git-->>SF: Result / error
+    SF->>Store: Update status and logs
+    FE->>SF: Track status/logs (poll/stream)
+    SF-->>FE: Events / status
+    FE-->>Dev: Succeeded or failed + output links
 ```
 
-API submit thành công nghĩa là **đã nhận công việc**, chưa chứng minh repository đã được tạo hoặc pipeline đã xong. Quyền chạy action, secret cho Git và kiểm tra đầu vào vẫn thuộc phía backend/task runtime.
+A successful submit API call means **the job was accepted**, not that the repository has been created or the pipeline has finished. Action execution permissions, Git secrets, and input validation still belong to the backend/task runtime.
 
-### 7.3 TechDocs: đọc nội dung đã xuất bản
+### 7.3 TechDocs: Reading Published Content
 
-Trang tài liệu TechDocs thường đọc metadata và nội dung tài liệu đã được dựng/lưu trữ theo cấu hình TechDocs. Quy trình build/publish tài liệu (local, CI hoặc dịch vụ build) có thể tách biệt với request đọc. Vì thế một trang TechDocs lỗi có thể bắt nguồn từ quyền truy cập storage, tài liệu chưa được publish, cấu hình TechDocs hoặc API backend, chứ không nhất thiết do frontend.
+TechDocs pages typically read metadata and documentation content that has been built and stored according to TechDocs configuration. The documentation build/publish process (local, CI, or build service) can be decoupled from read requests. Therefore, a broken TechDocs page can originate from storage permissions, unpublished docs, TechDocs configuration, or the backend API rather than the frontend.
 
-## 8. Danh tính, quyền và bí mật đi qua các ranh giới tin cậy
+## 8. Identity, Permissions, and Secrets Across Trust Boundaries
 
-Đọc luồng dưới góc độ ranh giới:
+Read the flow from a boundary perspective:
 
 ```text
-Ranh giới A: Trình duyệt -> Backstage backend
-  Người gọi: Backstage user/service principal
-  Kiểm tra: authentication + authorization với tài nguyên/tác vụ
+Boundary A: Browser -> Backstage backend
+  Caller: Backstage user/service principal
+  Checks: authentication + authorization for resource/action
 
-Ranh giới B: Backstage backend -> Hệ thống DevOps ngoài
-  Người gọi: service account / token riêng / cơ chế ủy quyền được thiết kế
-  Kiểm tra: quyền tối thiểu, scope, network policy, audit
+Boundary B: Backstage backend -> External DevOps system
+  Caller: service account / dedicated token / designed delegation mechanism
+  Checks: least privilege, scopes, network policy, audit
 
-Ranh giới C: Plugin -> Plugin trong backend
-  Giao tiếp: API qua mạng và service discovery/auth phù hợp
-  Không chia sẻ trực tiếp trạng thái nội bộ như một thư viện tùy ý
+Boundary C: Plugin -> Plugin inside backend
+  Communication: network APIs and appropriate service discovery/auth
+  Do not directly share internal state as an arbitrary library
 ```
 
-Các điểm thực hành:
+Best practices:
 
-1. **Dùng HTTPS** cho đường truy cập thực; cấu hình CORS theo đúng origin khi frontend/backend khác host.
-2. **Tách secret** khỏi frontend bundle. Cấu hình bí mật chỉ được truy cập từ runtime backend; dùng secret manager hoặc environment injection.
-3. **Kiểm tra quyền phía server:** ví dụ user có thể xem pipeline của một Component nhưng chưa chắc có quyền kích hoạt deploy production.
-4. **Không tin dữ liệu từ browser:** validate ID, query, payload, giới hạn kích thước và chống truyền URL tùy ý gây SSRF.
-5. **Không mặc định chuyển tiếp credential:** khi gọi API ngoài, sử dụng cơ chế token/ủy quyền phù hợp cho API đó, cân nhắc user delegation nếu thực sự cần.
-6. **Ghi log có chọn lọc:** giữ request ID, plugin ID, route, mã trạng thái, thời gian và loại lỗi; loại bỏ Authorization header, cookies, access token và dữ liệu nhạy cảm.
-7. **Bảo vệ chức năng ghi:** cân nhắc idempotency key hoặc cơ chế chống gọi trùng khi kích hoạt CI, tạo resource hay triển khai.
+1. **Use HTTPS** for real traffic; configure CORS to exact origins when frontend and backend use different hosts.
+2. **Isolate secrets** from the frontend bundle. Secret configuration must only be accessible at backend runtime; use a secret manager or environment injection.
+3. **Enforce server-side permissions:** for example, a user may view a Component's pipeline without having permission to trigger a production deployment.
+4. **Never trust browser input:** validate IDs, queries, payloads, enforce size limits, and prevent arbitrary URLs causing SSRF.
+5. **Do not blindly forward credentials:** when calling external APIs, use the token/delegation mechanism appropriate for that API, considering user delegation only when truly needed.
+6. **Log selectively:** keep request ID, plugin ID, route, status code, duration, and error category; strip Authorization headers, cookies, access tokens, and sensitive data.
+7. **Protect write operations:** consider idempotency keys or deduplication when triggering CI, creating resources, or deploying.
 
-## 9. Lỗi và quan sát luồng end-to-end
+## 9. Errors and End-to-End Flow Observability
 
-Một yêu cầu người dùng báo "trang không tải" có thể thất bại ở bất kỳ chặng nào. Kiểm tra từ trong ra ngoài theo thứ tự có tín hiệu.
+A user report that "the page won't load" can fail at any stage. Inspect from inside out following available signals.
 
-| Triệu chứng | Điểm cần kiểm tra | Cách xác minh |
+| Symptom | Where to check | How to verify |
 |---|---|---|
-| Trắng trang / lỗi chunk JS | Frontend build hoặc cấu hình route | DevTools Console, Network, version artifact |
-| Request gửi sai host | Discovery / `backend.baseUrl` / ingress | Xem Request URL, host, path |
-| 404 tại `/api/delivery/jobs` | Plugin chưa được đăng ký, sai `pluginId` hoặc route | Xác nhận backend startup và định tuyến plugin |
-| 401 | Không có/không hợp lệ credentials, token hết hạn, auth policy | Network headers an toàn, backend auth log |
-| 403 | User hợp lệ nhưng thiếu quyền | Kiểm tra permission policy, ownership, tài nguyên |
-| 429 | Rate limit Backstage hoặc API ngoài | Kiểm tra response, giới hạn và retry policy |
-| 502/503/504 | Upstream không sẵn sàng, lỗi mạng, timeout, gateway | Plugin log, DNS/TLS, health, latency |
-| API 200 nhưng UI sai | Không thống nhất contract, mapping dữ liệu, stale cache | So sánh JSON với schema, kiểm tra thời điểm cập nhật |
-| Tác vụ Scaffolder đứng lâu | Task worker/action, Git/CI và hàng đợi | Task ID, trạng thái, task log và upstream |
+| Blank page / JS chunk error | Frontend build or route config | DevTools Console, Network, artifact version |
+| Request sent to wrong host | Discovery / `backend.baseUrl` / ingress | Inspect Request URL, host, path |
+| 404 at `/api/delivery/jobs` | Unregistered plugin, wrong `pluginId` or route | Confirm backend startup and plugin routing |
+| 401 | Missing/invalid credentials, expired token, auth policy | Safe network headers, backend auth logs |
+| 403 | Valid user lacking permissions | Check permission policy, ownership, resource |
+| 429 | Backstage or external API rate limit | Check response, limits, and retry policy |
+| 502/503/504 | Upstream unavailable, network error, timeout, gateway | Plugin logs, DNS/TLS, health, latency |
+| API 200 but wrong UI | Contract mismatch, data mapping, stale cache | Compare JSON with schema, check update timestamp |
+| Scaffolder task stuck | Task worker/action, Git/CI, and queue | Task ID, status, task logs, and upstream |
 
-### 9.1 Quan sát một request cụ thể
+### 9.1 Observing a Specific Request
 
-Mẫu chẩn đoán theo từng lớp:
+Layer-by-layer diagnostic pattern:
 
-1. Mở **Browser DevTools → Network**, chọn request cụ thể, kiểm tra URL, method, HTTP status, duration và body không nhạy cảm.
-2. Xác minh `pluginId` ở Discovery và path route. Phân biệt lỗi "không tới được backend" với lỗi "đã vào plugin nhưng upstream lỗi".
-3. Tra **backend log** theo request/correlation ID và plugin ID. Nên ghi thời gian chờ upstream, mã trạng thái upstream và loại lỗi đã chuẩn hóa.
-4. Kiểm tra health, DNS, TLS, egress policy và quyền của secret từ **nơi backend chạy**; kết nối hoạt động trên laptop chưa chứng minh pod backend truy cập được.
-5. Với request chạy dài, theo dõi trace xuyên qua frontend/API/plugin/API ngoài; đặt timeout và retry theo ngân sách thời gian chung.
-6. Với tác vụ bất đồng bộ, liên kết request submit với `taskId` và log từng action để xác định lỗi thực sự.
+1. Open **Browser DevTools → Network**, select the specific request, and inspect URL, method, HTTP status, duration, and non-sensitive body.
+2. Verify `pluginId` in Discovery and the route path. Distinguish "did not reach backend" from "reached plugin but upstream failed."
+3. Search **backend logs** by request/correlation ID and plugin ID. Log upstream wait time, upstream status code, and normalized error category.
+4. Check health, DNS, TLS, egress policies, and secret permissions from **where the backend runs**; a connection working on a developer laptop does not prove the backend pod can reach it.
+5. For long-running requests, trace across frontend/API/plugin/external API; align timeouts and retries within the overall time budget.
+6. For asynchronous tasks, correlate the submit request with `taskId` and per-action logs to pinpoint the real failure.
 
-### 9.2 Khả năng phục hồi
+### 9.2 Resilience
 
-- **Timeout:** đặt giới hạn rõ ràng cho API ngoài, tránh treo request vô thời hạn.
-- **Retry:** chỉ retry tự động khi lỗi tạm thời và thao tác có thể lặp an toàn. POST tạo resource có thể tạo trùng.
-- **Cache:** dùng cho dữ liệu đọc ít biến động như trạng thái tổng hợp, kèm TTL và cơ chế invalidation thích hợp; không cache kết quả nhạy cảm chung cho mọi user.
-- **Phân trang / batch:** tránh hàng trăm HTTP request từ một bảng entity; backend có thể tổng hợp dữ liệu theo batch.
-- **Rate limiting:** bảo vệ cả Backstage API lẫn downstream; cân nhắc tải lên server khi nhiều người truy cập portal.
-- **Circuit breaking / graceful degradation:** khi CI hỏng, phần Catalog và TechDocs vẫn nên dùng được; hiển thị lỗi cục bộ ở widget CI.
+- **Timeouts:** set explicit limits on external APIs to avoid hanging requests indefinitely.
+- **Retries:** only auto-retry on transient errors and idempotent operations. Retrying a resource-creating POST can create duplicates.
+- **Caching:** use for low-churn read data like aggregated statuses, with appropriate TTL and invalidation; never cache sensitive user-specific results globally.
+- **Pagination / batching:** avoid firing hundreds of HTTP requests from an entity table; the backend can aggregate data in batches.
+- **Rate limiting:** protect both Backstage APIs and downstream services; consider server load when many users access the portal.
+- **Circuit breaking / graceful degradation:** when CI is down, Catalog and TechDocs should remain usable; show a localized error inside the CI widget.
 
-## 10. Thiết kế một integration theo từng quyết định
+## 10. Designing an Integration Decision by Decision
 
-Giả sử muốn thêm nút **Xem pipeline của Component** vào trang entity. Hãy phân tích từ yêu cầu trước khi code:
+Suppose you want to add a **View Component pipelines** button to the entity page. Analyze from requirements before coding:
 
-1. **Dữ liệu nguồn:** entity có annotation định danh CI nào? Đầu vào phải được validate, không dùng URL do người dùng tùy ý truyền.
-2. **Frontend:** component chỉ truyền entity ref hoặc pipeline ID hợp lệ, gọi API client và render trạng thái.
-3. **Backend:** plugin sở hữu `GET /jobs?entityRef=...`, kiểm tra principal, quyền xem entity/pipeline và mapping tới hệ thống CI.
-4. **Upstream:** dùng token phía server, giới hạn scope đọc, áp dụng timeout và chuyển dữ liệu về DTO riêng của portal.
-5. **Contract:** định nghĩa trạng thái chuẩn; phản hồi 404 khi entity/pipeline không tồn tại, 403 khi không có quyền, và thông báo lỗi upstream ổn định khi CI lỗi.
-6. **Observability:** gắn request ID; log có cấu trúc, đo độ trễ từng lớp, thống kê tỷ lệ lỗi và tránh ghi thông tin bí mật.
+1. **Source data:** which CI-identifying annotation does the entity have? Inputs must be validated; never allow user-supplied arbitrary URLs.
+2. **Frontend:** the component only passes a valid entity ref or pipeline ID, calls the API client, and renders status.
+3. **Backend:** the plugin owns `GET /jobs?entityRef=...`, verifies the principal, checks view permission for the entity/pipeline, and maps to the CI system.
+4. **Upstream:** use a server-side token with read-only scope, apply a timeout, and transform data into the portal's own DTO.
+5. **Contract:** define standard statuses; return 404 when the entity/pipeline does not exist, 403 when unauthorized, and a stable upstream error message when CI fails.
+6. **Observability:** attach a request ID; use structured logging, measure per-layer latency, track error rates, and avoid logging secrets.
 
-Thiết kế được ưu tiên khi UI chỉ biết contract `delivery` của portal. Nếu đổi Jenkins sang hệ thống CI khác, backend adapter có thể thay đổi mà không buộc các component React sửa hàng loạt.
+A design is preferable when the UI only knows the portal's `delivery` contract. If switching from Jenkins to another CI system, the backend adapter can change without forcing widespread edits to React components.
 
-## 11. Bài thực hành và tiêu chí hoàn thành
+## 11. Practice Exercise and Completion Criteria
 
-**Bài tập:** Thiết kế một plugin `delivery` hiển thị tối đa 20 job mới nhất của một Component trong Catalog và cho phép xem chi tiết job. Chưa cần tích hợp hệ thống CI thật; có thể sử dụng một upstream giả lập trong môi trường phát triển.
+**Exercise:** Design a `delivery` plugin that displays up to the 20 latest jobs for a Catalog Component and allows viewing job details. No real CI system integration is needed yet; a mock upstream can be used in development.
 
-Các việc cần làm:
+Tasks:
 
-1. Vẽ đường đi cho hai request: tải danh sách job và xem chi tiết một job. Chỉ rõ bên sở hữu từng URL.
-2. Tạo một API client frontend dùng Discovery API + Fetch API; mô tả trạng thái loading, empty và error.
-3. Tạo backend plugin với `pluginId='delivery'`, đăng ký `GET /jobs` và `GET /jobs/:id` qua `coreServices.httpRouter`.
-4. Đề xuất quy tắc phân quyền: chỉ thành viên nhóm sở hữu Component mới xem được job nội bộ; chỉ vai trò được cấp quyền mới được kích hoạt deploy.
-5. Cho upstream giả lập trả lần lượt 200, 401, 429, 500, phản hồi chậm quá timeout và JSON sai schema; ghi lại mã lỗi hiển thị cho frontend.
-6. Mô tả cách debug một request có mã tương quan từ DevTools tới backend log và upstream; giải thích bí mật nào tuyệt đối không xuất hiện trong log.
+1. Draw the paths for two requests: loading the job list and viewing a single job's details. Clearly identify who owns each URL.
+2. Create a frontend API client using the Discovery API + Fetch API; describe loading, empty, and error states.
+3. Create a backend plugin with `pluginId='delivery'`, registering `GET /jobs` and `GET /jobs/:id` via `coreServices.httpRouter`.
+4. Propose authorization rules: only members of the Component's owning group can view internal jobs; only authorized roles can trigger deployments.
+5. Make the mock upstream return 200, 401, 429, 500, responses slower than timeout, and malformed JSON; record the error codes displayed to the frontend.
+6. Describe how to debug a request with a correlation ID from DevTools to backend logs and upstream; explain which secrets must never appear in logs.
 
-**Tiêu chí đạt:** giải thích được route, base URL, auth và quyền truy cập; không nhầm token của Backstage với token CI; không để secret ở frontend; chuẩn hóa được dữ liệu/lỗi; phân biệt GET đồng bộ với Scaffolder task bất đồng bộ.
+**Completion criteria:** able to explain routes, base URLs, auth, and access control; never confuse the Backstage token with the CI token; keep secrets out of the frontend; normalize data and errors; distinguish synchronous GET requests from asynchronous Scaffolder tasks.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-- Vì sao frontend nên gọi `discoveryApi.getBaseUrl('delivery')` thay vì hardcode `http://localhost:7007/api/delivery`?
-- `httpRouter.use(router)` và `router.get('/jobs')` kết hợp tạo path nào khi `pluginId='delivery'`?
-- Một request đã vượt qua xác thực của Backstage thì có tự động được phép deploy production không? Vì sao?
-- Vì sao user nhấn Submit trong Software Templates có thể nhận `taskId` trước khi repository được tạo?
-- Bạn sẽ kiểm tra gì nếu request thành công ở máy lập trình viên nhưng từ backend chạy trong Kubernetes lại timeout?
-- Khi nào dùng Backstage Proxy là đủ và khi nào một backend plugin riêng mang lại giá trị?
+- Why should the frontend call `discoveryApi.getBaseUrl('delivery')` instead of hardcoding `http://localhost:7007/api/delivery`?
+- What path do `httpRouter.use(router)` and `router.get('/jobs')` produce when `pluginId='delivery'`?
+- If a request passes Backstage authentication, is it automatically authorized to deploy to production? Why?
+- Why might a user clicking Submit in Software Templates receive a `taskId` before the repository is created?
+- What would you check if a request succeeds on a developer's laptop but times out from the backend running in Kubernetes?
+- When is the Backstage Proxy sufficient, and when does a dedicated backend plugin add value?
 
-## 12. Tài liệu tham khảo
+## 12. References
 
-Các tài liệu chính thức của Backstage giúp đối chiếu với phiên bản framework bạn đang triển khai:
+Official Backstage documentation to cross-reference against the framework version you are deploying:
 
 - [Architecture overview](https://backstage.io/docs/overview/architecture-overview/)
 - [Backend Plugins](https://backstage.io/docs/backend-system/architecture/plugins/)
@@ -482,4 +482,4 @@ Các tài liệu chính thức của Backstage giúp đối chiếu với phiên
 - [Call Existing API](https://backstage.io/docs/plugins/call-existing-api/)
 - [Proxying](https://backstage.io/docs/plugins/proxying/)
 
-> **Lưu ý phiên bản:** hệ sinh thái Backstage có frontend system truyền thống và frontend system mới. Ví dụ minh họa sử dụng API/hình thức phổ biến để làm rõ kiến trúc; khi triển khai, kiểm tra package và hướng dẫn đúng với phiên bản Backstage thực tế.
+> **Version note:** the Backstage ecosystem has both a classic frontend system and a new frontend system. Examples use common APIs/patterns to clarify architecture; during implementation, check the packages and guides matching your exact Backstage version.

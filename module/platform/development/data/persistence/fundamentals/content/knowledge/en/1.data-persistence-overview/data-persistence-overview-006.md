@@ -1,92 +1,92 @@
-# Phân biệt persistence, serialization, object mapping và ORM
+# Distinguishing Persistence, Serialization, Object Mapping, and ORM
 
-Một ứng dụng Java có thể **biến đối tượng thành JSON**, **chuyển dữ liệu từ JSON thành đối tượng**, **ánh xạ đối tượng sang bảng** và **ghi dữ liệu xuống cơ sở dữ liệu**. Bốn hành động này thường xuất hiện cạnh nhau nhưng không đồng nghĩa với nhau. Phân biệt đúng **persistence**, **serialization**, **object mapping** và **ORM** giúp thiết kế tầng truy cập dữ liệu rõ ràng, tránh hiểu sai về độ bền dữ liệu, giao dịch và trách nhiệm của framework.
+A Java application may **convert an object into JSON**, **turn JSON into an object**, **map objects to tables**, and **write data to a database**. These four actions often appear side by side, yet they are not synonymous. Accurately distinguishing **persistence**, **serialization**, **object mapping**, and **ORM** leads to clearer data access layer design and avoids misconceptions about durability, transactions, and framework responsibilities.
 
-Bài học thuộc chương **Định hướng** của module `DATA_PERSISTENCE_FUNDAMENTALS`. Các khái niệm ở đây làm nền cho việc chọn mô hình lưu trữ, thiết kế lược đồ, tối ưu truy vấn và chỉ mục, kiểm soát giao dịch và đồng thời, thiết kế ranh giới persistence trong Java, xử lý lỗi kết nối, tiến hóa schema, bảo mật và sao lưu.
+This lesson belongs to the **Orientation** chapter of the `DATA_PERSISTENCE_FUNDAMENTALS` module. These concepts lay the foundation for choosing storage models, designing schemas, tuning queries and indexes, controlling transactions and concurrency, designing Java persistence boundaries, handling connection errors, schema evolution, security, and backups.
 
-## 1. Nhìn nhanh bốn khái niệm
+## 1. Quick Overview of the Four Concepts
 
-| Khái niệm | Mục tiêu chính | Đầu vào → đầu ra điển hình | Bản thân có bảo đảm dữ liệu được lưu bền vững không? |
+| Concept | Primary goal | Typical input → output | Does it guarantee persistence by itself? |
 | --- | --- | --- | --- |
-| **Persistence** (lưu trữ bền vững) | Duy trì trạng thái cần giữ qua vòng đời tiến trình và cho phép truy xuất lại | Lệnh ghi/đọc ↔ dữ liệu trong database hoặc tệp | **Là mục tiêu và cơ chế lưu giữ**, nhưng mức bảo đảm cụ thể phụ thuộc hệ lưu trữ, giao dịch và cấu hình. |
-| **Serialization** (tuần tự hóa) | Biểu diễn dữ liệu/đối tượng ở một định dạng có thể truyền hoặc lưu | Đối tượng Java → JSON, XML, Protobuf hoặc byte | **Không**. Tạo biểu diễn chưa có nghĩa đã ghi vào nơi lưu bền vững. |
-| **Object mapping** (ánh xạ đối tượng) | Chuyển dữ liệu giữa các mô hình hoặc kiểu có cấu trúc khác nhau | DTO ↔ domain object; `ResultSet` → đối tượng Java | **Không**. Việc chuyển đổi có thể diễn ra hoàn toàn trong bộ nhớ. |
-| **ORM** (Object–Relational Mapping) | Ánh xạ mô hình đối tượng với mô hình cơ sở dữ liệu quan hệ | Entity Java ↔ hàng/cột/bảng và quan hệ | **Không tự nó**. ORM thường hỗ trợ thực hiện persistence, nhưng còn phụ thuộc kết nối, transaction, SQL và database. |
+| **Persistence** | Preserve state across process lifecycles and enable retrieval later | Read/write commands ↔ data in a database or file | **It is the goal and retention mechanism**, though exact guarantees depend on the store, transactions, and configuration. |
+| **Serialization** | Represent data/objects in a format suitable for transmission or storage | Java object → JSON, XML, Protobuf, or bytes | **No**. Creating a representation does not mean writing to durable storage. |
+| **Object mapping** | Convert data between models or structures with different shapes | DTO ↔ domain object; `ResultSet` → Java object | **No**. Conversions can take place entirely in memory. |
+| **ORM** (Object–Relational Mapping) | Map object models to relational database models | Java entity ↔ rows/columns/tables and relationships | **Not by itself**. ORM helps execute persistence, yet still relies on connections, transactions, SQL, and the database. |
 
-Một câu ngắn để nhận diện: **serialization nói về cách biểu diễn**, **object mapping nói về cách chuyển giữa mô hình**, **ORM nói về ánh xạ đối tượng–quan hệ**, còn **persistence nói về việc lưu và khôi phục trạng thái theo yêu cầu độ bền**.
+A concise summary: **serialization is about representation**, **object mapping is about translating between models**, **ORM is about object–relational mapping**, and **persistence is about storing and recovering state under durability requirements**.
 
-Các phạm vi có thể giao nhau: thư viện JSON vừa serialize vừa ánh xạ thuộc tính Java sang trường JSON; ORM là một dạng ánh xạ chuyên biệt, đồng thời cung cấp cơ chế tương tác cơ sở dữ liệu; ứng dụng có thể persist dữ liệu qua JDBC mà không dùng ORM.
+Their scopes can overlap: a JSON library both serializes and maps Java fields to JSON keys; an ORM is a specialized form of mapping that also provides database interaction mechanics; and an application can persist data via JDBC without using an ORM.
 
-## 2. Một luồng dữ liệu Java thực tế
+## 2. A Real-World Java Data Flow
 
-Giả sử một API nhận yêu cầu tạo sách:
+Suppose an API receives a request to create a book:
 
 ~~~http
 POST /books
 Content-Type: application/json
 
-{"title":"Java và dữ liệu"}
+{"title":"Java and Data"}
 ~~~
 
-Ứng dụng cần nhận JSON, tạo đối tượng nghiệp vụ, lưu bản ghi sách, rồi phản hồi:
+The application must parse the JSON, create a domain object, persist a book record, and respond:
 
 ~~~json
-{"id": 42, "title": "Java và dữ liệu"}
+{"id": 42, "title": "Java and Data"}
 ~~~
 
-Một kiến trúc minh họa:
+An illustrative architecture:
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request chứa JSON"] -->|"Deserialization / JSON mapping"| B["CreateBookRequest (DTO)"]
-    B -->|"Object mapping + kiểm tra nghiệp vụ"| C["BookEntity / domain model"]
-    C -->|"ORM: ánh xạ lớp ↔ bảng"| D["SQL qua JDBC"]
-    D -->|"Persistence: ghi trong transaction"| E[("Cơ sở dữ liệu")]
-    E -->|"Truy vấn + ORM hoặc JDBC"| F["Dữ liệu sách được đọc"]
+    A["HTTP request with JSON"] -->|"Deserialization / JSON mapping"| B["CreateBookRequest (DTO)"]
+    B -->|"Object mapping + business validation"| C["BookEntity / domain model"]
+    C -->|"ORM: class ↔ table mapping"| D["SQL via JDBC"]
+    D -->|"Persistence: write in transaction"| E[("Database")]
+    E -->|"Query + ORM or JDBC"| F["Book data read"]
     F -->|"Object mapping"| G["BookResponse (DTO)"]
-    G -->|"Serialization"| H["HTTP response chứa JSON"]
+    G -->|"Serialization"| H["HTTP response with JSON"]
 ~~~
 
-Sơ đồ phân chia trách nhiệm theo mục đích; thực tế ORM thường tạo và thực thi SQL thông qua cơ chế truy cập dữ liệu, còn persistence bao gồm toàn bộ quyết định giữ và khôi phục trạng thái. Không phải ứng dụng nào cũng có đủ các tầng: ứng dụng ghi tệp có thể không cần ORM; một dịch vụ chỉ chuyển tiếp dữ liệu có thể serialize mà không persist.
+The diagram separates responsibilities by purpose; in practice, an ORM typically generates and executes SQL via the data access mechanism, while persistence encompasses every decision about retaining and restoring state. Not every app uses every layer: a file-writing app needs no ORM; a pass-through forwarding service may serialize without persisting.
 
-## 3. Persistence: giữ lại trạng thái để đọc được về sau
+## 3. Persistence: Preserving State to Read Later
 
-**Persistence** là khả năng lưu trạng thái dữ liệu cần được duy trì độc lập với vòng đời một đối tượng trong RAM hoặc tiến trình ứng dụng. Thường ứng dụng cần đọc lại dữ liệu sau khi khởi động lại; với nghiệp vụ quan trọng còn cần mức độ bền vững, tính nhất quán và khả năng phục hồi được xác định rõ.
+**Persistence** is the ability to store data state that must endure independently of an in-RAM object's or application process's lifecycle. Usually the application needs to read the data back after restarting; critical business workflows also demand well-defined durability, consistency, and recoverability.
 
-Ví dụ:
+For example:
 
-- Gán `book.setTitle("Java và dữ liệu")` chỉ thay đổi một đối tượng Java trong bộ nhớ.
-- Chuyển đối tượng thành chuỗi JSON chỉ tạo ra biểu diễn của dữ liệu.
-- Ghi dữ liệu vào database và xác nhận giao dịch thành công mới là một hoạt động persistence theo cơ chế cơ sở dữ liệu.
-- Ghi JSON vào tệp trên ổ lưu trữ cũng **có thể** là persistence, nếu ứng dụng thực hiện và quản lý việc ghi, đóng, đọc lại và bảo đảm phục hồi theo yêu cầu.
+- Calling `book.setTitle("Java and Data")` only mutates a Java object in memory.
+- Converting the object into a JSON string only creates a representation of the data.
+- Writing the data to a database and committing the transaction successfully constitutes persistence under database semantics.
+- Writing JSON to a file on storage **can also** be persistence if the application manages writing, closing, reading back, and recovery guarantees as required.
 
-Persistence không bắt buộc dùng SQL hoặc ORM. Các lựa chọn phổ biến gồm cơ sở dữ liệu quan hệ, cơ sở dữ liệu tài liệu, kho khóa–giá trị cấu hình lưu bền, tệp và kho đối tượng. Sự phù hợp tùy cách truy cập, kiểu dữ liệu, mức nhất quán, chi phí và vận hành.
+Persistence does not require SQL or an ORM. Common choices include relational databases, document databases, persistently configured key–value stores, files, and object stores. Suitability depends on access patterns, data types, consistency needs, cost, and operations.
 
-Ví dụ JDBC ghi một bản ghi vào bảng quan hệ:
+Example using JDBC to insert a record into a relational table:
 
 ~~~java
 String sql = "INSERT INTO books (title) VALUES (?)";
 
 try (Connection connection = dataSource.getConnection();
      PreparedStatement statement = connection.prepareStatement(sql)) {
-    statement.setString(1, "Java và dữ liệu");
+    statement.setString(1, "Java and Data");
     statement.executeUpdate();
 }
 ~~~
 
-Trong ví dụ tối giản này, `dataSource` là nguồn kết nối đã được cấu hình; việc xác nhận giao dịch phụ thuộc chế độ `autoCommit` hoặc transaction do tầng bao ngoài quản lý. Đoạn mã minh họa thao tác ghi không dùng ORM; không diễn đạt toàn bộ chính sách lỗi, số bản ghi, khóa sinh tự động hoặc xử lý yêu cầu lặp.
+In this minimal snippet, `dataSource` is an already configured connection source; transaction confirmation depends on `autoCommit` mode or an enclosing transaction manager. The code illustrates writing without an ORM; it omits full error policies, affected row checks, generated keys, or duplicate-request handling.
 
-### Persistence khác tính bền vững tuyệt đối
+### Persistence vs. Absolute Durability
 
-**Durability** là thuộc tính/cam kết về khả năng giữ các thay đổi đã được xác nhận, chẳng hạn trong giao dịch ACID. Kết quả thực tế còn phụ thuộc cơ chế ghi log, cấu hình đồng bộ đĩa, replication, sao lưu và khả năng phục hồi. Không nên suy ra “đã gọi hàm save” đồng nghĩa “dữ liệu chắc chắn không thể mất”. Cũng cần phân biệt việc ghi thành công với tính nhất quán khi hai yêu cầu cùng sửa một bản ghi.
+**Durability** is the property/commitment that confirmed changes—for instance, within an ACID transaction—survive failures. Actual outcomes depend on logging mechanisms, disk sync configuration, replication, backups, and recovery capabilities. Never equate “called `save()`” with “data can never be lost”. Also distinguish a successful write from consistency when two concurrent requests edit the same record.
 
-Persistence bao gồm các quyết định vượt xa chuyển đổi dữ liệu: **khóa định danh**, **ràng buộc**, **giao dịch**, **cô lập**, **retry**, **migrations**, **quyền truy cập**, **giám sát**, **backup/restore** và **hiệu năng truy vấn**.
+Persistence spans decisions well beyond data conversion: **identifiers**, **constraints**, **transactions**, **isolation**, **retries**, **migrations**, **access control**, **monitoring**, **backup/restore**, and **query performance**.
 
-## 4. Serialization: chuyển dữ liệu sang biểu diễn có thể lưu hoặc truyền
+## 4. Serialization: Converting Data to a Transmissible or Storable Representation
 
-**Serialization** (tuần tự hóa) chuyển trạng thái hoặc giá trị dữ liệu sang một biểu diễn có định dạng. **Deserialization** (giải tuần tự hóa) diễn giải biểu diễn đó trở lại thành dữ liệu/đối tượng có cấu trúc.
+**Serialization** converts state or data values into a formatted representation. **Deserialization** interprets that representation back into structured data/objects.
 
-Ví dụ một Java `record` được biểu diễn thành JSON:
+Example of a Java `record` represented as JSON:
 
 ~~~java
 public record BookResponse(long id, String title) {}
@@ -95,53 +95,53 @@ public record BookResponse(long id, String title) {}
 ~~~json
 {
   "id": 42,
-  "title": "Java và dữ liệu"
+  "title": "Java and Data"
 }
 ~~~
 
-Với thư viện Jackson hỗ trợ Java records:
+Using Jackson with Java records:
 
 ~~~java
 ObjectMapper mapper = new ObjectMapper();
 
-BookResponse book = new BookResponse(42L, "Java và dữ liệu");
+BookResponse book = new BookResponse(42L, "Java and Data");
 String json = mapper.writeValueAsString(book);        // serialization
 BookResponse copy = mapper.readValue(json, BookResponse.class); // deserialization
 ~~~
 
-Đoạn mã giả định project có dependency Jackson phù hợp và xử lý ngoại lệ theo hợp đồng của thư viện. **Cả `json` và `copy` ở đây vẫn chỉ tồn tại trong bộ nhớ**. Chúng không tự được ghi xuống tệp hoặc database. Nếu ghi chuỗi JSON vào một nơi lưu trữ bền vững, việc ghi đó thuộc phạm vi persistence, còn biến đổi đối tượng → JSON vẫn là serialization.
+This snippet assumes the project includes the appropriate Jackson dependency and handles exceptions per the library's contract. **Both `json` and `copy` exist only in memory here.** They are not automatically written to a file or database. If you write the JSON string to durable storage, that write belongs to persistence, while converting object → JSON remains serialization.
 
-Các định dạng thường thấy:
+Common formats:
 
-| Định dạng | Đặc điểm đáng chú ý | Ứng dụng thường gặp |
+| Format | Notable characteristics | Typical uses |
 | --- | --- | --- |
-| JSON | Dạng văn bản, dễ trao đổi và kiểm tra | REST API, cấu hình, tài liệu |
-| XML | Dạng văn bản có cấu trúc, namespace/schema | Tích hợp hệ thống, tài liệu |
-| Protocol Buffers | Định dạng nhị phân theo schema, gọn | Giao tiếp giữa dịch vụ, message |
-| Avro | Biểu diễn theo schema, hỗ trợ tiến hóa schema theo quy tắc | Stream và xử lý dữ liệu |
-| Java native serialization | Cơ chế nhị phân đặc thù Java | Một số hệ thống cũ; không ưu tiên làm định dạng lưu trữ dài hạn hoặc dữ liệu không tin cậy |
+| JSON | Text-based, easy to inspect and exchange | REST APIs, configuration, documents |
+| XML | Structured text, namespaces/schemas | System integration, documents |
+| Protocol Buffers | Schema-driven binary format, compact | Inter-service communication, messaging |
+| Avro | Schema-based representation supporting rule-governed schema evolution | Streaming and data processing |
+| Java native serialization | Java-specific binary mechanism | Certain legacy systems; discouraged for long-term storage or untrusted data |
 
-Những điều serialization **không tự bảo đảm**:
+What serialization **does not guarantee on its own**:
 
-1. **Persistence:** chuỗi JSON có thể bị mất khi tiến trình kết thúc.
-2. **Tính hợp lệ nghiệp vụ:** JSON hợp cú pháp vẫn có thể mang `price = -100` hoặc thiếu trường bắt buộc.
-3. **Bảo mật:** JSON không mặc nhiên mã hóa, ký số hay phân quyền truy cập.
-4. **Tương thích theo thời gian:** đổi tên hoặc kiểu trường có thể khiến bản dữ liệu cũ không còn đọc được nếu không quản lý phiên bản.
+1. **Persistence:** a JSON string can be lost when the process exits.
+2. **Business validity:** syntactically valid JSON can still contain `price = -100` or omit required fields.
+3. **Security:** JSON does not implicitly encrypt, sign, or enforce access permissions.
+4. **Compatibility over time:** renaming fields or changing types can make older stored payloads unreadable unless versioned.
 
-**Lưu ý bảo mật:** không giải tuần tự hóa đầu vào không tin cậy bằng các cơ chế cho phép tạo loại đối tượng tùy ý; đặc biệt cần tránh dùng Java native deserialization cho dữ liệu không tin cậy. Với JSON, giới hạn kiểu dữ liệu được ánh xạ, kích thước đầu vào và kiểm tra validation sau deserialization.
+**Security note:** never deserialize untrusted input using mechanisms capable of instantiating arbitrary types; in particular, avoid Java native deserialization for untrusted data. With JSON, constrain target types, cap input sizes, and validate after deserialization.
 
-## 5. Object mapping: chuyển giữa các mô hình dữ liệu
+## 5. Object Mapping: Translating Between Data Models
 
-**Object mapping** là quá trình xác định cách thuộc tính/giá trị của một đối tượng hoặc cấu trúc dữ liệu tương ứng với một đối tượng hoặc cấu trúc khác. Hai bên không nhất thiết có tên trường hoặc kiểu dữ liệu giống nhau.
+**Object mapping** defines how fields/values of one object or data structure correspond to another object or structure. The two sides need not share identical field names or data types.
 
-Một ứng dụng thường có nhiều mô hình với mục đích khác nhau:
+An application commonly maintains distinct models for different purposes:
 
-- **API DTO:** biểu diễn hợp đồng dữ liệu nhận/trả qua HTTP.
-- **Domain model:** thể hiện khái niệm và quy tắc nghiệp vụ.
-- **Persistence model:** thể hiện dữ liệu phù hợp bảng, cột, khóa và quan hệ.
-- **Read model:** tập trường chuyên dùng cho hiển thị hoặc truy vấn.
+- **API DTO:** represents the data contract sent/received over HTTP.
+- **Domain model:** captures business concepts and rules.
+- **Persistence model:** aligns with tables, columns, keys, and relationships.
+- **Read model:** a projection tailored for display or querying.
 
-Ví dụ một API trả giá bằng đơn vị nhỏ nhất:
+Example where an API returns prices in the smallest currency unit:
 
 ~~~java
 public record ProductResponse(long id, String displayName, long priceInCents) {}
@@ -163,7 +163,7 @@ public final class Product {
 }
 ~~~
 
-Ánh xạ thủ công:
+Manual mapping:
 
 ~~~java
 ProductResponse toResponse(Product product) {
@@ -175,11 +175,11 @@ ProductResponse toResponse(Product product) {
 }
 ~~~
 
-Ở đây `name` của domain model được đưa sang `displayName` của DTO. Phương thức không gọi database và cũng không tạo JSON. Nếu sau đó dùng Jackson để biến `ProductResponse` thành JSON, đó là một bước serialization riêng.
+Here `name` from the domain model maps to `displayName` on the DTO. The method neither calls a database nor produces JSON. If Jackson later turns `ProductResponse` into JSON, that is a separate serialization step.
 
-### Ánh xạ một hàng SQL sang đối tượng Java
+### Mapping an SQL Row to a Java Object
 
-Khi dùng JDBC, ứng dụng có thể tự đọc `ResultSet` và tạo DTO:
+With JDBC, an application can read a `ResultSet` directly and construct a DTO:
 
 ~~~java
 BookResponse mapRow(ResultSet rows) throws SQLException {
@@ -190,45 +190,45 @@ BookResponse mapRow(ResultSet rows) throws SQLException {
 }
 ~~~
 
-Phương thức này là **object mapping**, cụ thể là *row mapping*. Còn lệnh `SELECT`, kết nối, quản lý transaction và việc dữ liệu đã có trong database thuộc trách nhiệm truy cập/persistence. Có thể dùng thư viện hỗ trợ mapping (ví dụ Spring JDBC `RowMapper`, MapStruct cho ánh xạ Java-to-Java), nhưng bản chất không thay đổi.
+This method performs **object mapping**, specifically *row mapping*. Meanwhile, the `SELECT` query, connection, transaction management, and ensuring data exists in the database belong to data access/persistence. Mapping libraries (such as Spring JDBC `RowMapper`, or MapStruct for Java-to-Java mapping) can assist, yet the underlying distinction stays the same.
 
-**Object mapping rộng hơn ORM.** Chuyển `CreateBookRequest` thành `Book`, chuyển đối tượng sang DTO, hoặc đọc hàng SQL thủ công đều là ánh xạ mà không cần ORM. Jackson cũng làm mapping trường JSON với thuộc tính Java trong quá trình serialize/deserialize; một thư viện có thể tham gia nhiều khâu cùng lúc.
+**Object mapping is broader than ORM.** Converting `CreateBookRequest` into `Book`, translating entities to DTOs, or manually reading SQL rows are all mapping without requiring an ORM. Jackson also maps JSON fields to Java properties during serialization/deserialization; a single library can participate in multiple steps at once.
 
-### Vì sao không dùng một kiểu đối tượng cho mọi tầng?
+### Why Not Share One Object Type Across Every Layer?
 
-Dùng chung một entity của database làm request và response có thể dẫn đến:
+Exposing a database entity directly as both request and response can lead to:
 
-- Lộ trường nội bộ như mật khẩu băm, trạng thái nội bộ hoặc khóa không cần công khai.
-- Bị phụ thuộc vào cấu trúc bảng khi thay đổi hợp đồng API.
-- Vô tình ghi những trường người dùng không được phép sửa (*mass assignment*).
-- Kéo theo quan hệ dữ liệu lớn hoặc vòng lặp khi serialize entity.
-- Khó kiểm soát validation ở ranh giới nhập và bất biến nghiệp vụ.
+- Leaking internal fields such as password hashes, internal flags, or private keys.
+- Coupling API contracts to table layouts when schemas change.
+- Accidentally allowing users to overwrite restricted fields (*mass assignment*).
+- Pulling in large relationship graphs or circular references when serializing entities.
+- Difficulty enforcing input validation and domain invariants cleanly at boundaries.
 
-Vì vậy, khi yêu cầu đủ phức tạp, DTO và lớp mapping rõ ràng thường giúp giới hạn dữ liệu đi qua từng ranh giới. Điều này không bắt buộc mọi ứng dụng phải có nhiều lớp: chọn mức tách biệt theo độ phức tạp và rủi ro thật sự.
+Thus, once complexity warrants it, dedicated DTOs and explicit mapping help control what crosses each boundary. Not every app requires many layers; choose separation proportional to real complexity and risk.
 
-## 6. ORM: một kiểu mapping chuyên cho cơ sở dữ liệu quan hệ
+## 6. ORM: Specialized Mapping for Relational Databases
 
-**Object–Relational Mapping (ORM)** là kỹ thuật và bộ công cụ ánh xạ dữ liệu giữa **đối tượng trong ứng dụng** và **bảng, cột, khóa, quan hệ** trong cơ sở dữ liệu quan hệ.
+**Object–Relational Mapping (ORM)** is a technique and toolset for mapping data between **application objects** and **tables, columns, keys, and relationships** in a relational database.
 
-Ví dụ ánh xạ:
+Example mapping:
 
-| Mô hình Java | Mô hình quan hệ |
+| Java model | Relational model |
 | --- | --- |
-| Lớp `BookEntity` | Bảng `books` |
-| Trường `id` | Cột `id`, khóa chính |
-| Trường `title` | Cột `title` |
-| Tham chiếu `BookEntity` → `AuthorEntity` | Khóa ngoại hoặc bảng liên kết, tùy quan hệ |
-| `EntityManager.find(...)` | Truy vấn tải hàng có khóa tương ứng, có xét persistence context/cache |
+| Class `BookEntity` | Table `books` |
+| Field `id` | Column `id`, primary key |
+| Field `title` | Column `title` |
+| Reference `BookEntity` → `AuthorEntity` | Foreign key or join table, depending on cardinality |
+| `EntityManager.find(...)` | Query loading the matching row by key, considering persistence context/cache |
 
-Trong hệ sinh thái Java:
+In the Java ecosystem:
 
-- **JPA/Jakarta Persistence** định nghĩa API và quy tắc ánh xạ, vòng đời entity và quản lý persistence context.
-- **Hibernate ORM** là một triển khai ORM/JPA phổ biến, có thêm các khả năng riêng.
-- **EclipseLink** là một triển khai khác.
-- **JDBC** là API truy cập cơ sở dữ liệu ở mức câu lệnh/kết nối; dùng JDBC không có nghĩa đang dùng ORM.
-- **jOOQ** hỗ trợ xây dựng SQL có kiểu và ánh xạ kết quả nhưng không phải ORM theo mô hình entity lifecycle giống JPA/Hibernate.
+- **JPA/Jakarta Persistence** defines the API, mapping annotations, entity lifecycle, and persistence context rules.
+- **Hibernate ORM** is a popular ORM/JPA implementation offering additional capabilities.
+- **EclipseLink** is another implementation.
+- **JDBC** is a statement/connection-level database API; using JDBC does not mean using an ORM.
+- **jOOQ** provides type-safe SQL construction and result mapping, rather than an entity-lifecycle ORM like JPA/Hibernate.
 
-Một entity JPA đơn giản, giả sử database đã có bảng `books`:
+A simple JPA entity, assuming the database already has a `books` table:
 
 ~~~sql
 CREATE TABLE books (
@@ -251,7 +251,7 @@ public class BookEntity {
     private String title;
 
     protected BookEntity() {
-        // Constructor để ORM khởi tạo entity.
+        // Constructor for ORM entity instantiation.
     }
 
     public BookEntity(String title) {
@@ -263,39 +263,39 @@ public class BookEntity {
 }
 ~~~
 
-Khi ứng dụng gọi `entityManager.persist(book)` trong một persistence context hợp lệ, provider ORM quản lý entity mới và lên lịch ghi dữ liệu. Provider tạo câu lệnh SQL phù hợp (có thể gửi SQL khi cần lấy khóa sinh hoặc khi `flush`). **`persist()` hoặc `flush()` chưa tương đương một giao dịch đã `COMMIT` thành công**. Kết quả cuối cùng phụ thuộc vào transaction, lỗi ràng buộc và cơ chế lưu trữ.
+When the application calls `entityManager.persist(book)` inside a valid persistence context, the ORM provider manages the new entity and schedules a write. The provider generates appropriate SQL (possibly issuing SQL immediately when needed to obtain generated keys, or at `flush`). **`persist()` or `flush()` does not equal a successfully committed (`COMMIT`) transaction**. The final outcome still depends on the transaction, constraint checks, and storage engine.
 
-ORM thường cung cấp:
+ORMs commonly provide:
 
-1. **Ánh xạ metadata:** bảng, cột, khóa, quan hệ, converter.
-2. **Quản lý entity:** trạng thái mới, managed, detached, removed.
-3. **Persistence context / identity map:** theo dõi các entity trong phạm vi context; thường một định danh entity ánh xạ tới một đối tượng managed trong context đó.
-4. **Dirty checking:** phát hiện thay đổi của managed entity và phát sinh cập nhật khi flush nếu cần.
-5. **Quan hệ và chiến lược tải:** liên kết one-to-many, many-to-one; lazy/eager fetching theo cấu hình và provider.
-6. **Truy vấn:** JPQL, Criteria hoặc SQL trực tiếp; ORM không loại bỏ nhu cầu hiểu SQL.
+1. **Metadata mapping:** tables, columns, keys, relationships, converters.
+2. **Entity lifecycle management:** new, managed, detached, removed states.
+3. **Persistence context / identity map:** tracks managed entities within a context; typically maps one entity ID to one managed instance in that context.
+4. **Dirty checking:** detects mutations on managed entities and emits updates on flush when needed.
+5. **Relationships and fetch strategies:** one-to-many, many-to-one associations; lazy/eager fetching per configuration and provider.
+6. **Querying:** JPQL, Criteria, or native SQL; an ORM does not remove the need to understand SQL.
 
-ORM **không phải** database, cũng không phải một phương án thay thế cho tư duy về SQL, chỉ mục hoặc giao dịch. Nó che bớt mã lặp, nhưng truy vấn và chi phí I/O vẫn tồn tại.
+An ORM **is not** a database, nor a substitute for reasoning about SQL, indexes, or transactions. It reduces boilerplate mapping code, yet queries and I/O costs remain real.
 
-## 7. Ví dụ xuyên suốt: từ JSON đến bản ghi và ngược lại
+## 7. End-to-End Example: From JSON to Stored Record and Back
 
-Thiết kế một API tạo sách có thể dùng **DTO để trao đổi**, **object mapping để chuyển dữ liệu**, **ORM để tương tác với bảng** và **database để persist**.
+Designing a book creation API can combine **DTOs for exchange**, **object mapping for translation**, **ORM for table interaction**, and **a database for persistence**.
 
-### Bước A — Deserialize dữ liệu HTTP thành request DTO
+### Step A — Deserialize HTTP Payload into a Request DTO
 
 ~~~java
-// Giả sử class được khai báo trong file riêng:
+// Assuming the class is declared in its own file:
 public record CreateBookRequest(String title) {}
 
 ObjectMapper mapper = new ObjectMapper();
 CreateBookRequest request =
-    mapper.readValue("{\"title\":\"Java và dữ liệu\"}", CreateBookRequest.class);
+    mapper.readValue("{\"title\":\"Java and Data\"}", CreateBookRequest.class);
 ~~~
 
-Jackson đọc JSON và tạo đối tượng `CreateBookRequest`. Đây là deserialization và JSON-to-object mapping; chưa có câu lệnh SQL.
+Jackson parses JSON and instantiates `CreateBookRequest`. This is deserialization and JSON-to-object mapping; no SQL has executed yet.
 
-### Bước B — Kiểm tra và chuyển DTO sang entity; ORM ghi theo transaction
+### Step B — Validate and Map DTO to Entity; ORM Writes in a Transaction
 
-Trong môi trường Jakarta EE có CDI và quản lý transaction, phần service có thể viết theo dạng:
+In a Jakarta EE environment with CDI and managed transactions, the service layer might look like:
 
 ~~~java
 import jakarta.enterprise.context.ApplicationScoped;
@@ -312,49 +312,49 @@ public class BookService {
     public BookResponse create(CreateBookRequest request) {
         if (request == null || request.title() == null
                 || request.title().isBlank()) {
-            throw new IllegalArgumentException("Tiêu đề không được rỗng");
+            throw new IllegalArgumentException("Title cannot be blank");
         }
 
         String title = request.title().trim();
         if (title.length() > 200) {
-            throw new IllegalArgumentException("Tiêu đề quá dài");
+            throw new IllegalArgumentException("Title is too long");
         }
 
         BookEntity book = new BookEntity(title); // DTO -> entity
-        entityManager.persist(book);             // ORM quản lý entity mới
-        entityManager.flush();                   // Đồng bộ SQL trong transaction
+        entityManager.persist(book);             // ORM manages new entity
+        entityManager.flush();                   // Synchronize SQL within transaction
 
         return new BookResponse(book.getId(), book.getTitle());
     }
 }
 ~~~
 
-Và response DTO (định nghĩa ở một file nguồn riêng):
+And the response DTO (defined in its own source file):
 
 ~~~java
 public record BookResponse(Long id, String title) {}
 ~~~
 
-Những chú ý khi đọc ví dụ:
+Points to note when reading this example:
 
-- `@Transactional` cần môi trường/framework thực thi interceptor transaction; annotation tự nó không mở giao dịch trong một chương trình Java độc lập.
-- `entityManager.persist(...)` chuyển entity mới vào trạng thái managed; ORM chuyển trạng thái thành SQL theo vòng đời của persistence context.
-- `flush()` có thể phát hiện lỗi ràng buộc và đồng bộ SQL **trước khi commit**, nhưng **chưa xác nhận giao dịch**. Một lỗi ở `COMMIT` vẫn có thể khiến thao tác thất bại. Tầng gọi API chỉ nên công bố thành công sau khi transaction thực sự hoàn tất.
-- Ví dụ lược bỏ các chi tiết cấu hình `DataSource`, JPA provider, xử lý lỗi HTTP, logging và chính sách rollback. Trong triển khai thực, cần đối chiếu transaction semantics với framework đang dùng.
-- Kiểm tra tiêu đề trong service hữu ích cho nghiệp vụ; ràng buộc `NOT NULL` và chiều dài cột ở database là lớp bảo vệ dữ liệu khác.
+- `@Transactional` requires a container/framework interceptor to manage transactions; the annotation alone does not start a transaction in a plain standalone Java program.
+- `entityManager.persist(...)` transitions the new entity into the managed state; the ORM translates state to SQL according to persistence context rules.
+- `flush()` can surface constraint errors and synchronize SQL **before commit**, yet **does not commit the transaction**. An error at `COMMIT` can still cause the operation to fail. The API caller should announce success only after the transaction completes.
+- This example omits `DataSource` configuration, JPA provider setup, HTTP error mapping, logging, and rollback policies. In production code, verify transaction semantics with your framework.
+- Title validation in the service provides business feedback; `NOT NULL` and column length constraints in the database act as an independent data-integrity layer.
 
-### Bước C — Serialize DTO thành JSON phản hồi
+### Step C — Serialize DTO into the JSON Response
 
 ~~~java
-BookResponse result = new BookResponse(42L, "Java và dữ liệu");
+BookResponse result = new BookResponse(42L, "Java and Data");
 String responseBody = mapper.writeValueAsString(result);
 ~~~
 
-Việc chuyển `BookResponse` thành JSON là serialization. Bản ghi đã được lưu (nếu giao dịch đã commit thành công) là vấn đề persistence. Giá trị `42` ở đây chỉ minh họa cho khóa được cấp bởi database.
+Turning `BookResponse` into JSON is serialization. Whether the record was stored (if the transaction committed) is persistence. The value `42` here illustrates a database-generated primary key.
 
-### Bước D — Đọc dữ liệu mà không dùng ORM cũng được
+### Step D — Reading Data Without an ORM Works Too
 
-Nếu bỏ Hibernate/JPA, ứng dụng vẫn có thể thực hiện persistence bằng JDBC:
+Without Hibernate/JPA, the application can still perform persistence via JDBC:
 
 ~~~java
 String sql = "SELECT id, title FROM books WHERE id = ?";
@@ -368,83 +368,83 @@ try (PreparedStatement statement = connection.prepareStatement(sql)) {
                 rows.getLong("id"),
                 rows.getString("title")
             );
-            // Dùng book để xây dựng phản hồi.
+            // Use book to build the response.
         }
     }
 }
 ~~~
 
-Ở đây `connection` đã được cấp và quản lý bởi mã gọi. JDBC gửi truy vấn, còn khối tạo `BookResponse` thực hiện row mapping. Không có ORM, nhưng dữ liệu vẫn có thể được lưu, đọc và trả về bình thường.
+Here `connection` is supplied and managed by the caller. JDBC runs the query, while constructing `BookResponse` performs row mapping. No ORM is present, yet data can be stored, read, and returned normally.
 
-## 8. ORM giải quyết điều gì và tạo ra chi phí gì?
+## 8. What Problems Does ORM Solve, and What Costs Does It Introduce?
 
-ORM phù hợp khi có nhiều entity, quan hệ và thao tác CRUD theo một mô hình thống nhất, hoặc khi nhóm cần cơ chế quản lý entity và transaction tích hợp với framework. Tuy vậy cần nhận biết các tình huống khiến ORM phát sinh SQL khó đoán:
+An ORM fits well when managing many entities, relationships, and uniform CRUD operations, or when a team benefits from entity lifecycle and transaction integration with a framework. Still, recognize patterns where ORMs generate surprising SQL:
 
-| Hiện tượng | Vì sao xảy ra | Cách tiếp cận |
+| Symptom | Why it happens | Approach |
 | --- | --- | --- |
-| **N+1 queries** | Tải danh sách `N` entity rồi tải riêng quan hệ cho từng entity | Kiểm tra SQL thực thi; cân nhắc fetch join, entity graph, batch fetching hoặc query DTO. |
-| **Lazy loading ngoài context** | Truy cập thuộc tính/quan hệ chưa tải khi entity đã detached/context đóng | Thiết kế ranh giới transaction và truy vấn dữ liệu cần dùng trước khi rời tầng persistence. |
-| **Ghi ngoài ý muốn** | Thay đổi thuộc tính của managed entity được dirty checking phát hiện | Kiểm soát chặt lệnh cập nhật, trạng thái entity và phạm vi giao dịch. |
-| **Tải quá nhiều cột/hàng** | Tải full entity hoặc quan hệ khi chỉ cần vài trường | Sử dụng projection/DTO query và phân trang; kiểm tra execution plan. |
-| **Xung đột đồng thời** | Nhiều transaction cùng cập nhật một hàng | Cân nhắc optimistic locking (ví dụ `@Version`), khóa phù hợp và chính sách thử lại. |
-| **Lược đồ lệch với entity** | Schema database và annotation thay đổi không đồng bộ | Quản lý migration và kiểm thử tương thích; không mặc định dựa vào tự động tạo schema ở production. |
+| **N+1 queries** | Loading `N` entities and then fetching each entity's association separately | Inspect executed SQL; consider fetch joins, entity graphs, batch fetching, or DTO queries. |
+| **Lazy loading outside context** | Accessing unloaded associations after an entity is detached/context closes | Design transaction boundaries and fetch required data before leaving the persistence layer. |
+| **Unintended writes** | Mutations on managed entities detected by dirty checking | Tightly control update paths, entity state, and transaction scopes. |
+| **Over-fetching columns/rows** | Loading entire entities or associations when only a few fields are needed | Use projections/DTO queries and pagination; inspect execution plans. |
+| **Concurrency conflicts** | Multiple transactions updating the same row | Consider optimistic locking (such as `@Version`), proper locks, and retry policies. |
+| **Schema–entity drift** | Database schema and entity annotations fall out of sync | Manage migrations and compatibility tests; avoid relying on auto-DDL in production. |
 
-ORM không quyết định thay ứng dụng về quy tắc nghiệp vụ. Chẳng hạn, ORM có thể cập nhật hai tài khoản, nhưng vẫn phải xác định nghiệp vụ chuyển tiền, điều kiện đủ số dư, khóa yêu cầu, ranh giới transaction và xử lý kết quả không chắc chắn khi kết nối đứt lúc commit.
+An ORM does not make business decisions for the application. For instance, it can update two accounts, yet you still must define transfer rules, sufficient-balance conditions, idempotency keys, transaction boundaries, and how to handle uncertain outcomes if the connection drops during commit.
 
-## 9. Khi nào chọn cách nào?
+## 9. When to Choose Which Tool?
 
-Các câu hỏi thiết kế nên được giải đáp độc lập:
+Design questions should be answered independently:
 
-| Câu hỏi | Công cụ/kỹ thuật liên quan |
+| Question | Relevant tool/technique |
 | --- | --- |
-| Dữ liệu có cần tồn tại sau khi chương trình kết thúc? | Thiết kế **persistence** và chọn kho lưu trữ thích hợp. |
-| Dữ liệu phải trao đổi qua HTTP, hàng đợi hay tệp theo định dạng nào? | **Serialization** và versioning của hợp đồng dữ liệu. |
-| API dùng tên trường khác domain; ai chuyển đổi và kiểm tra? | **Object mapping** cùng validation/nghiệp vụ. |
-| Ứng dụng truy cập bảng quan hệ bằng mô hình entity? | Cân nhắc **ORM** như JPA/Hibernate. |
-| Chỉ cần SQL rõ ràng hoặc truy vấn báo cáo phức tạp? | Có thể chọn **JDBC**, Spring JDBC hoặc **jOOQ**, không nhất thiết dùng ORM. |
-| Cần nhiều thay đổi cùng thành công, có xử lý đồng thời? | **Transaction**, isolation, locking và ràng buộc ở tầng persistence/database. |
-| Dữ liệu cũ phải đọc được sau thay đổi phiên bản? | **Schema migration** ở storage và **schema evolution** của định dạng serialize. |
+| Does data need to outlive the program? | **Persistence** design and choosing an appropriate data store. |
+| In what format must data travel over HTTP, queues, or files? | **Serialization** and data contract versioning. |
+| API uses different field names from domain; who converts and validates? | **Object mapping** paired with validation/business rules. |
+| Does the app access relational tables via an entity model? | Consider an **ORM** such as JPA/Hibernate. |
+| Do you only need explicit SQL or complex reporting queries? | **JDBC**, Spring JDBC, or **jOOQ** may fit without needing an ORM. |
+| Must multiple changes succeed together under concurrency? | **Transactions**, isolation, locking, and constraints at the persistence/database layer. |
+| Must legacy data remain readable across version changes? | **Schema migrations** in storage and **schema evolution** for serialized formats. |
 
-Chọn ORM hay SQL trực tiếp là quyết định triển khai truy cập quan hệ; nó **không thay thế** câu hỏi chọn loại kho dữ liệu hoặc yêu cầu persistence. Một ứng dụng thực tế hoàn toàn có thể kết hợp ORM cho CRUD và SQL thủ công cho truy vấn cần tối ưu.
+Choosing an ORM versus direct SQL is an implementation choice for relational access; it **does not replace** choosing a storage engine or defining persistence guarantees. Real applications frequently combine an ORM for CRUD with hand-written SQL for performance-critical queries.
 
-## 10. Các nhầm lẫn cần tránh
+## 10. Misconceptions to Avoid
 
-**Nhầm lẫn 1: “Đã serialize thành JSON là đã persist.”** Sai. JSON là cách biểu diễn. Chỉ khi dữ liệu được ghi vào một hệ lưu trữ phù hợp và hoàn tất theo cơ chế của hệ đó, ứng dụng mới đạt hành vi persistence mong muốn.
+**Misconception 1: “Once serialized to JSON, it is persisted.”** False. JSON is a representation. Persistence is achieved only when data is written to a suitable store and finalized under that store's guarantees.
 
-**Nhầm lẫn 2: “Serialization và object mapping là hai thứ luôn tách rời.”** Không hẳn. Thư viện JSON ánh xạ trường vào thuộc tính Java trong quá trình chuyển định dạng. Hai khái niệm mô tả **hai trách nhiệm**, có thể cùng được một thư viện thực hiện.
+**Misconception 2: “Serialization and object mapping are always strictly separate.”** Not strictly. JSON libraries map JSON fields onto Java properties while converting formats. The two terms describe **two distinct responsibilities**, which one library may perform together.
 
-**Nhầm lẫn 3: “Object mapping đồng nghĩa ORM.”** Sai. DTO-to-domain, entity-to-response và JDBC row mapping đều là mapping, nhưng không tự động là ORM.
+**Misconception 3: “Object mapping means ORM.”** False. DTO-to-domain, entity-to-response, and JDBC row mapping are all mapping, yet none inherently implies an ORM.
 
-**Nhầm lẫn 4: “Dùng ORM thì không cần biết SQL.”** Sai. Truy vấn sinh ra có chi phí thực, cần chỉ mục, kế hoạch thực thi, phân trang và chiến lược tải quan hệ phù hợp.
+**Misconception 4: “Using an ORM means you don't need to know SQL.”** False. Generated queries incur real costs and require proper indexes, execution plans, pagination, and fetching strategies.
 
-**Nhầm lẫn 5: “Gọi `save()`, `persist()` hoặc `flush()` là dữ liệu đã commit.”** Không nhất thiết. Hành vi cụ thể phụ thuộc API và transaction; flush chỉ đồng bộ thay đổi trong bối cảnh giao dịch, không thay thế commit.
+**Misconception 5: “Calling `save()`, `persist()`, or `flush()` means the data is committed.”** Not necessarily. Exact behavior depends on API and transaction scope; flushing synchronizes changes within the transaction context and does not replace committing.
 
-**Nhầm lẫn 6: “Đối tượng vừa deserialize chắc chắn an toàn và hợp lệ.”** Sai. Deserialization không thay thế xác thực kiểu, giới hạn dữ liệu, kiểm tra quyền hoặc các bất biến nghiệp vụ.
+**Misconception 6: “A freshly deserialized object is guaranteed safe and valid.”** False. Deserialization does not substitute for type constraints, input bounds, authorization checks, or business invariants.
 
-**Nhầm lẫn 7: “Entity nên được trả thẳng thành JSON để tiết kiệm mapping.”** Có thể gây lộ dữ liệu, kéo theo lazy loading, quan hệ vòng và phụ thuộc schema. DTO riêng thường cần thiết khi hợp đồng API và model lưu trữ có yêu cầu khác nhau.
+**Misconception 7: “Entities should be returned directly as JSON to save mapping code.”** Doing so risks leaking sensitive fields, triggering lazy loading, hitting circular references, and coupling APIs to table schemas. Separate DTOs are usually warranted when API contracts and storage models diverge.
 
-## 11. Tự kiểm tra và bài tập tình huống
+## 11. Self-Check and Case Exercises
 
-**Tình huống 1.** Ứng dụng tạo `String json = mapper.writeValueAsString(order)`, sau đó kết thúc mà không ghi chuỗi vào database/tệp. Đơn hàng có được giữ lại không?
+**Scenario 1.** An application calls `String json = mapper.writeValueAsString(order)` and exits without writing the string to a database or file. Is the order retained?
 
-**Đáp án:** Không, nếu không có cơ chế lưu trữ khác. Phương thức chỉ serialization; biến `json` trong RAM không phải bằng chứng persistence.
+**Answer:** No, unless another storage mechanism ran. That call only performs serialization; an in-RAM `json` variable is not persistence.
 
-**Tình huống 2.** Một lập trình viên dùng `PreparedStatement` để `INSERT` vào bảng và dùng `ResultSet` tạo đối tượng Java. Công việc đó có persistence và ORM không?
+**Scenario 2.** A developer uses `PreparedStatement` to `INSERT` into a table and uses `ResultSet` to construct Java objects. Does this involve persistence and ORM?
 
-**Đáp án:** Có persistence khi dữ liệu được ghi/đọc qua cơ sở dữ liệu theo bảo đảm cần thiết; có row mapping khi dựng đối tượng từ `ResultSet`; **không bắt buộc có ORM**.
+**Answer:** It involves persistence when reading/writing through a database under required guarantees, and row mapping when building objects from `ResultSet`; **no ORM is required**.
 
-**Tình huống 3.** `BookEntity` có annotation `@Entity`. Một hàm `entityManager.persist(book)` đã chạy, nhưng transaction sau đó rollback. Có thể khẳng định sách đã được lưu thành công không?
+**Scenario 3.** `BookEntity` is annotated with `@Entity`. `entityManager.persist(book)` executed, yet the transaction later rolled back. Can we claim the book was saved successfully?
 
-**Đáp án:** Không. ORM đã quản lý entity và có thể đã gửi SQL, nhưng thay đổi của transaction bị rollback nên không trở thành kết quả commit của giao dịch đó.
+**Answer:** No. The ORM managed the entity and may even have emitted SQL, but the transaction rolled back so the change never became a committed outcome of that transaction.
 
-**Tình huống 4.** API cần trả tên hiển thị `displayName`, còn entity lưu `fullName`. Cần giải quyết ở đâu?
+**Scenario 4.** The API needs to return `displayName`, whereas the entity stores `fullName`. Where should this be handled?
 
-**Đáp án:** Tạo phép object mapping từ entity/domain model sang response DTO rồi serialize DTO. Không cần đổi tên cột database chỉ để hợp với tên trường phản hồi.
+**Answer:** Create an object mapping from the entity/domain model to a response DTO and serialize that DTO. Do not rename database columns merely to match response field names.
 
-**Tình huống 5.** Dịch vụ thay JSON `{"title":"..."}` thành `{"name":"..."}` trong một phiên bản mới. Đây là vấn đề schema migration của database hay của serialization?
+**Scenario 5.** A service changes JSON from `{"title":"..."}` to `{"name":"..."}` in a new release. Is this a database schema migration issue or a serialization contract issue?
 
-**Đáp án:** Chủ yếu là **hợp đồng định dạng trao đổi/serialization** và mapping ở API. Chỉ là schema migration của database nếu cấu trúc bảng hoặc dữ liệu lưu trữ cũng thay đổi.
+**Answer:** Primarily an **exchange format/serialization contract** and API mapping change. It becomes a database schema migration only if table structures or stored data also change.
 
-**Bài thực hành:** Viết một API tạo đơn hàng trong Java. Hãy mô tả riêng (1) DTO nhận JSON và validation, (2) phép mapping sang domain/entity, (3) truy vấn SQL hoặc ORM thực hiện ghi, (4) ranh giới transaction nếu đơn hàng có nhiều dòng, (5) DTO phản hồi được serialize. Sau đó thử thay ORM bằng JDBC và giải thích bước nào vẫn giữ nguyên. Bài tập không yêu cầu triển khai ngay mọi cơ chế nâng cao, nhưng phải gọi đúng tên trách nhiệm của từng bước.
+**Practice exercise:** Build a simple order-creation API in Java. Separately describe: (1) the request DTO and validation, (2) mapping to domain/entity, (3) SQL or ORM code performing the write, (4) transaction boundaries if the order contains multiple items, and (5) the serialized response DTO. Next, try replacing the ORM with JDBC and explain which steps remain unchanged. The exercise does not require implementing advanced features immediately, but it requires naming each layer's responsibility accurately.
 
-Khi đọc bất kỳ luồng dữ liệu nào, hãy lần lượt hỏi: **dữ liệu được biểu diễn thế nào, chuyển đổi giữa các mô hình ra sao, ai truy cập kho lưu trữ và tại thời điểm nào trạng thái được xác nhận bền vững?** Trả lời được bốn câu hỏi sẽ giúp sử dụng serialization, object mapping và ORM đúng chỗ trong thiết kế persistence của Java.
+Whenever examining any data flow, ask in order: **how is data represented, how is it translated between models, what accesses the store, and at what point is state durably confirmed?** Answering these four questions keeps serialization, object mapping, and ORM in their proper places within Java persistence design.

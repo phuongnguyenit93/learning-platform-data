@@ -1,72 +1,72 @@
-# Mô hình quan hệ: Bảng, hàng và cột
+# Relational Model: Tables, Rows, and Columns
 
-## 1. Vì sao cần mô hình quan hệ?
+## 1. Why Do We Need the Relational Model?
 
-Giả sử một ứng dụng Java bán hàng phải lưu khách hàng, sản phẩm, đơn hàng và các sản phẩm trong từng đơn. Nếu mọi thông tin được nhét vào một chuỗi hoặc một bản ghi lớn, cùng một email khách hàng có thể bị sao chép hàng trăm lần; đổi email dễ dẫn tới dữ liệu không nhất quán, còn việc tìm tổng doanh thu theo khách hàng trở nên khó khăn.
+Suppose a Java e-commerce application must store customers, products, orders, and the items within each order. If everything is stuffed into one string or one large record, the same customer email may be duplicated hundreds of times; changing an email easily leads to inconsistent data, and calculating total revenue per customer becomes difficult.
 
-**Mô hình quan hệ (relational model)** tổ chức dữ liệu thành các *quan hệ*. Trong cách triển khai SQL phổ biến, quan hệ được biểu diễn bằng **bảng (table)**, mỗi đối tượng hoặc sự kiện được biểu diễn bởi **hàng (row)** và mỗi thuộc tính được biểu diễn bởi **cột (column)**. Các bảng liên kết với nhau bằng giá trị khóa, cho phép lưu dữ liệu có cấu trúc và truy vấn kết hợp chúng.
+The **relational model** organizes data into *relations*. In common SQL implementations, a relation is represented by a **table**, each object or event is represented by a **row**, and each attribute is represented by a **column**. Tables link to one another using key values, enabling structured data storage and combined queries across them.
 
-Bài này thuộc chương **Mô hình lưu trữ** của học phần **DATA_PERSISTENCE_FUNDAMENTALS**. Trọng tâm là cách biểu diễn dữ liệu lâu bền, thiết kế lược đồ hợp lý và nhận biết những ràng buộc quan trọng trước khi viết tầng persistence bằng Java.
+This lesson belongs to the **Storage Models** chapter of **DATA_PERSISTENCE_FUNDAMENTALS**. The focus is on how to represent durable data, design sound schemas, and recognize key constraints before writing a Java persistence layer.
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt bảng, hàng, cột, lược đồ và dữ liệu hiện tại của bảng.
-- Xác định khóa chính, khóa ngoại và mối quan hệ một–nhiều, nhiều–nhiều.
-- Tạo một lược đồ SQL nhỏ với kiểu dữ liệu và ràng buộc toàn vẹn phù hợp.
-- Đọc truy vấn kết hợp nhiều bảng, hiểu khi nào kết quả bị nhân hàng hoặc có giá trị NULL.
-- Nhận diện lỗi mô hình dữ liệu thường gặp và ánh xạ kết quả SQL về đối tượng Java.
+- Distinguish tables, rows, columns, schemas, and the current data instance of a table.
+- Identify primary keys, foreign keys, and one-to-many and many-to-many relationships.
+- Create a small SQL schema with appropriate data types and integrity constraints.
+- Read multi-table join queries and understand when results multiply rows or produce NULL values.
+- Spot common data-modeling mistakes and map SQL results back to Java objects.
 
-## 2. Bảng, hàng, cột và lược đồ
+## 2. Tables, Rows, Columns, and Schemas
 
-Ví dụ bảng **customer**:
+Example **customer** table:
 
 | customer_id | full_name | email |
 | ---: | --- | --- |
 | 1 | Nguyễn An | an@example.com |
 | 2 | Trần Bình | binh@example.com |
 
-Ba khái niệm cốt lõi:
+Core concepts:
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Bảng (table)** | Tập hợp bản ghi cùng cấu trúc trong một lược đồ SQL | **customer** |
-| **Cột (column)** | Thuộc tính có tên và kiểu dữ liệu xác định | **email** có kiểu VARCHAR(255) |
-| **Hàng (row)** | Một bản ghi gồm các giá trị tương ứng với các cột | Khách hàng có **customer_id = 1** |
-| **Lược đồ (schema)** | Định nghĩa cấu trúc: bảng, cột, kiểu, khóa, ràng buộc và quan hệ | Định nghĩa **customer(customer_id, full_name, email)** |
-| **Thể hiện dữ liệu (instance)** | Tập hàng đang tồn tại tại một thời điểm | Hai khách hàng trong bảng ví dụ |
+| **Table** | Collection of identically structured records in a SQL schema | **customer** |
+| **Column** | Attribute with a defined name and data type | **email** with type VARCHAR(255) |
+| **Row** | A record consisting of values corresponding to the columns | Customer with **customer_id = 1** |
+| **Schema** | Structural definition: tables, columns, types, keys, constraints, and relationships | Definition **customer(customer_id, full_name, email)** |
+| **Data instance** | Set of rows existing at a given point in time | The two customers in the example table |
 
-**Lược đồ** thay đổi tương đối ít, thường thông qua migration; **dữ liệu** thay đổi liên tục qua các thao tác thêm, sửa, xóa. Trong một số hệ quản trị như PostgreSQL, từ *schema* còn chỉ một không gian tên chứa bảng. Cần xác định rõ đang nói về *cấu trúc dữ liệu* hay *không gian tên*.
+The **schema** changes relatively infrequently, usually via migrations; **data** changes continuously through inserts, updates, and deletes. In some database systems like PostgreSQL, the term *schema* also refers to a namespace containing tables. Always clarify whether you mean the *data structure* or the *namespace*.
 
-Một hàng có thể được hình dung như một bộ giá trị (tuple), một cột như một thuộc tính (attribute). Trong mô hình quan hệ toán học, quan hệ là tập hợp bộ giá trị: không có thứ tự hàng cố định và không có bộ trùng lặp. SQL triển khai các ý tưởng này nhưng có những khác biệt thực dụng: bảng không có khóa vẫn có thể chứa hàng giống nhau; kết quả SELECT thường giữ bản sao trùng nếu không dùng DISTINCT hoặc phép gom nhóm. **Không được dựa vào thứ tự lưu vật lý của hàng**; muốn kết quả có thứ tự phải dùng ORDER BY.
+A row can be thought of as a tuple of values, and a column as an attribute. In the mathematical relational model, a relation is a set of tuples: there is no fixed row order and no duplicate tuples. SQL implements these ideas with pragmatic differences: a table without a key can still hold identical rows; SELECT results usually preserve duplicates unless DISTINCT or grouping is used. **Never rely on physical row storage order**; if ordered output is needed, use ORDER BY.
 
-### 2.1. Chọn kiểu dữ liệu đúng
+### 2.1. Choosing the Right Data Types
 
-Kiểu dữ liệu giới hạn miền giá trị mà một cột được phép chứa. Ví dụ:
+Data types restrict the domain of values a column is permitted to hold. For example:
 
-- **BIGINT** cho mã định danh số nguyên có phạm vi lớn.
-- **VARCHAR(n)** cho chuỗi có giới hạn độ dài; email, mã SKU cần quy tắc kiểm tra riêng ở ứng dụng hoặc cơ sở dữ liệu nếu cần.
-- **INTEGER** cho số lượng.
-- **NUMERIC(12,2)** cho số tiền thập phân có độ chính xác cố định; tránh dùng số thực nhị phân như FLOAT để tính tiền trực tiếp.
-- **TIMESTAMPTZ** (PostgreSQL) cho thời điểm có ý nghĩa múi giờ; ứng dụng thường trao đổi thời điểm qua kiểu Java Instant hoặc OffsetDateTime phù hợp với driver.
+- **BIGINT** for large-range integer identifiers.
+- **VARCHAR(n)** for length-bounded strings; emails and SKUs need dedicated validation rules in the application or database if required.
+- **INTEGER** for quantities.
+- **NUMERIC(12,2)** for fixed-precision decimal monetary amounts; avoid binary floating-point types like FLOAT for direct money calculations.
+- **TIMESTAMPTZ** (PostgreSQL) for points in time with timezone semantics; applications typically exchange timestamps via Java `Instant` or `OffsetDateTime` compatible with the driver.
 
-Kiểu dữ liệu là một phần của hợp đồng giữa ứng dụng và cơ sở dữ liệu. Lựa chọn quá lỏng làm dữ liệu sai dễ lọt vào; lựa chọn quá chặt có thể gây lỗi khi yêu cầu nghiệp vụ phát triển.
+Data types form part of the contract between the application and the database. Choices that are too loose allow invalid data in; choices that are too restrictive can cause errors as business requirements evolve.
 
-## 3. Từ nghiệp vụ đến các bảng liên quan
+## 3. From Business Domain to Related Tables
 
-Với ứng dụng bán hàng, có bốn thực thể chính:
+For a sales application, there are four main entities:
 
-1. **customer**: thông tin khách hàng.
-2. **product**: thông tin sản phẩm hiện tại.
-3. **purchase_order**: một đơn hàng do một khách hàng đặt.
-4. **order_item**: một dòng sản phẩm thuộc một đơn hàng, gồm số lượng và đơn giá tại lúc đặt.
+1. **customer**: customer information.
+2. **product**: current product information.
+3. **purchase_order**: an order placed by a customer.
+4. **order_item**: a product line item belonging to an order, containing quantity and unit price at order time.
 
-Quan hệ giữa chúng:
+Relationships between them:
 
 ~~~mermaid
 erDiagram
-    CUSTOMER ||--o{ PURCHASE_ORDER : "dat"
-    PURCHASE_ORDER ||--o{ ORDER_ITEM : "gom"
-    PRODUCT ||--o{ ORDER_ITEM : "duoc_mua_trong"
+    CUSTOMER ||--o{ PURCHASE_ORDER : "places"
+    PURCHASE_ORDER ||--o{ ORDER_ITEM : "contains"
+    PRODUCT ||--o{ ORDER_ITEM : "purchased_in"
 
     CUSTOMER {
         bigint customer_id PK
@@ -92,9 +92,9 @@ erDiagram
     }
 ~~~
 
-Ký hiệu **1–n** có nghĩa một khách hàng có thể có nhiều đơn hàng, nhưng mỗi đơn hàng thuộc về một khách hàng. Một đơn có nhiều dòng sản phẩm; một sản phẩm có thể xuất hiện trong nhiều đơn. Vì vậy, mối quan hệ **nhiều–nhiều** giữa đơn hàng và sản phẩm được tách thành bảng trung gian **order_item**.
+The **1–n** notation means one customer can have many orders, while each order belongs to one customer. An order has many line items; a product can appear in many orders. Therefore, the **many-to-many** relationship between orders and products is split into the junction table **order_item**.
 
-Dữ liệu minh họa:
+Sample data:
 
 **customer**
 
@@ -122,36 +122,36 @@ Dữ liệu minh họa:
 | 100 | 10 | 2 | 150000.00 |
 | 100 | 11 | 1 | 350000.00 |
 
-Tổng tiền của đơn **100** là **2 × 150000 + 1 × 350000 = 650000**. Cột **unit_price** lưu giá tại thời điểm mua: nếu **product.current_price** được thay đổi sau đó, lịch sử đơn hàng vẫn giữ nguyên số tiền đã giao dịch. Đây là một ví dụ *cố ý lưu một giá trị lịch sử riêng* theo yêu cầu nghiệp vụ.
+The total for order **100** is **2 × 150000 + 1 × 350000 = 650000**. The **unit_price** column records the price at the time of purchase: if **product.current_price** changes later, order history retains the actual transacted amount. This is an example of *intentionally storing a separate historical value* according to business requirements.
 
-## 4. Khóa định danh và ràng buộc toàn vẹn
+## 4. Identifying Keys and Integrity Constraints
 
-### 4.1. Khóa chính (PRIMARY KEY)
+### 4.1. Primary Key (PRIMARY KEY)
 
-**Khóa chính** xác định duy nhất mỗi hàng trong một bảng và không được NULL. Trong bảng **customer**, **customer_id** là khóa chính. ID số được tạo tự động là một dạng *khóa thay thế* (surrogate key); mã số định danh có ý nghĩa nghiệp vụ cũng có thể là khóa tự nhiên khi ổn định và thực sự duy nhất.
+A **primary key** uniquely identifies each row in a table and cannot be NULL. In **customer**, **customer_id** is the primary key. An auto-generated numeric ID is a form of *surrogate key*; a business-meaningful identifier can also serve as a natural key when it is stable and truly unique.
 
-Một khóa chính có thể gồm nhiều cột. Với quy ước một sản phẩm chỉ có một dòng trong mỗi đơn, **(order_id, product_id)** là khóa chính ghép của **order_item**. Nếu nghiệp vụ cho phép cùng sản phẩm xuất hiện trên nhiều dòng (ví dụ khác cấu hình/khuyến mãi), phải đổi thiết kế khóa, chẳng hạn dùng **order_item_id** và thêm các thuộc tính phân biệt.
+A primary key can span multiple columns. Under the rule that a product appears at most once per order, **(order_id, product_id)** is the composite primary key of **order_item**. If business rules allow the same product on multiple lines (e.g., different configurations/promotions), the key design must change, such as using **order_item_id** and adding distinguishing attributes.
 
-### 4.2. Khóa ngoại (FOREIGN KEY)
+### 4.2. Foreign Key (FOREIGN KEY)
 
-**Khóa ngoại** bảo đảm giá trị tham chiếu trỏ đến hàng tồn tại trong bảng được tham chiếu, trừ trường hợp cột được phép NULL. Ví dụ **purchase_order.customer_id** tham chiếu **customer.customer_id**.
+A **foreign key** ensures that a referencing value points to an existing row in the referenced table, unless the column allows NULL. For example, **purchase_order.customer_id** references **customer.customer_id**.
 
-Không thể lưu đơn hàng có **customer_id = 999** khi khách hàng 999 không tồn tại (nếu ràng buộc khóa ngoại đang được thực thi). Điều này bảo vệ **toàn vẹn tham chiếu**, kể cả khi có nhiều ứng dụng cùng ghi vào cơ sở dữ liệu.
+An order with **customer_id = 999** cannot be saved when customer 999 does not exist (assuming foreign key constraints are enforced). This protects **referential integrity**, even when multiple applications write to the database concurrently.
 
-Khi xóa hàng được tham chiếu, cần lựa chọn quy tắc phù hợp như **RESTRICT / NO ACTION**, **CASCADE** hoặc **SET NULL** (tên và thời điểm kiểm tra tùy hệ quản trị). Với dữ liệu đơn hàng cần bảo toàn lịch sử, thường nên ngăn xóa khách hàng hoặc sản phẩm đang được tham chiếu, hay áp dụng cơ chế ngừng hoạt động, thay vì xóa dây chuyền.
+When deleting a referenced row, choose an appropriate rule such as **RESTRICT / NO ACTION**, **CASCADE**, or **SET NULL** (exact names and check timing depend on the DBMS). For order data requiring historical preservation, it is usually better to prevent deleting referenced customers or products—or apply deactivation—rather than cascading deletes.
 
-### 4.3. Các ràng buộc khác
+### 4.3. Other Constraints
 
-- **NOT NULL**: bắt buộc có giá trị, chẳng hạn tên khách hàng và số lượng.
-- **UNIQUE**: chặn giá trị trùng trên tập cột áp dụng, chẳng hạn email đã được chuẩn hóa theo quy tắc nghiệp vụ. Cách xử lý nhiều giá trị NULL trong UNIQUE có thể khác giữa các hệ quản trị.
-- **CHECK**: điều kiện hợp lệ, chẳng hạn số lượng lớn hơn 0 và giá không âm.
-- **DEFAULT**: điền giá trị mặc định khi câu lệnh chèn không cung cấp giá trị, chẳng hạn trạng thái NEW.
+- **NOT NULL**: requires a value, such as customer name and quantity.
+- **UNIQUE**: prevents duplicate values across the constrained columns, such as normalized emails per business rules. Handling of multiple NULLs under UNIQUE can vary across DBMSs.
+- **CHECK**: validity predicate, such as quantity > 0 and non-negative price.
+- **DEFAULT**: supplies a default value when an insert statement omits the column, such as status NEW.
 
-Ràng buộc nằm trong cơ sở dữ liệu bổ sung cho kiểm tra ở tầng Java: Java giúp báo lỗi dễ hiểu, còn database là hàng rào cuối cùng bảo vệ dữ liệu khi có tác nhân khác truy cập.
+Constraints inside the database complement checks in the Java layer: Java provides user-friendly error messages, while the database serves as the final line of defense when other actors access the data.
 
-## 5. Khai báo lược đồ SQL cụ thể
+## 5. Concrete SQL Schema Declaration
 
-Đoạn DDL dưới đây sử dụng **PostgreSQL** để minh họa. Cú pháp tạo ID, kiểu thời gian và một số chi tiết ràng buộc có thể khác ở MySQL, SQL Server hoặc hệ quản trị khác.
+The DDL below uses **PostgreSQL** for illustration. ID generation syntax, timestamp types, and certain constraint details may differ in MySQL, SQL Server, or other DBMSs.
 
 ~~~sql
 CREATE TABLE customer (
@@ -185,19 +185,19 @@ CREATE TABLE order_item (
 );
 ~~~
 
-Quan sát một số quyết định:
+Note several design decisions:
 
-- Thứ tự tạo bảng đi theo phụ thuộc khóa ngoại: tạo bảng gốc trước bảng tham chiếu.
-- **order_item** chứa cả **order_id** và **product_id** để nối đơn hàng với sản phẩm.
-- Giá lưu tại **order_item.unit_price** là giá đã chốt; giá hiện tại trong **product** chỉ phục vụ thông tin sản phẩm ở hiện tại.
-- Đơn mới có **status = NEW** nhờ DEFAULT; CHECK chỉ cho phép ba trạng thái được liệt kê. CHECK không thể tự bảo đảm *quy trình chuyển trạng thái* (chẳng hạn NEW → PAID); quy tắc đó cần được kiểm soát bổ sung.
-- Ràng buộc FK đang dùng quy tắc xóa mặc định của PostgreSQL; chính sách xóa thực tế phải được thiết kế theo yêu cầu lưu lịch sử.
+- Table creation order follows foreign key dependencies: parent tables before referencing tables.
+- **order_item** holds both **order_id** and **product_id** to connect orders to products.
+- The price stored in **order_item.unit_price** is the locked-in price; **product.current_price** only represents current product information.
+- New orders get **status = NEW** via DEFAULT; CHECK permits only the three listed states. CHECK cannot enforce *state transitions* (such as NEW → PAID) by itself; those rules require additional control.
+- The FK constraints use PostgreSQL's default delete behavior; actual deletion policies must be designed around historical retention needs.
 
-DDL mô tả **hình dạng và bất biến dữ liệu**, còn thao tác thêm, sửa và truy vấn (DML) tác động đến các hàng nằm trong hình dạng đó.
+DDL describes the **shape and invariants of data**, whereas insert, update, and query operations (DML) act upon the rows inside that shape.
 
-## 6. Truy vấn dữ liệu từ bảng và hàng
+## 6. Querying Data from Tables and Rows
 
-### 6.1. Chọn cột, lọc hàng và sắp xếp
+### 6.1. Selecting Columns, Filtering Rows, and Sorting
 
 ~~~sql
 SELECT order_id, created_at, status
@@ -206,14 +206,14 @@ WHERE customer_id = 1
 ORDER BY created_at DESC, order_id DESC;
 ~~~
 
-- **SELECT** xác định cột cần đọc.
-- **FROM** xác định bảng nguồn.
-- **WHERE** lọc hàng thỏa điều kiện.
-- **ORDER BY** chỉ định thứ tự trả về.
+- **SELECT** specifies columns to read.
+- **FROM** specifies the source table.
+- **WHERE** filters rows matching the predicate.
+- **ORDER BY** specifies the return order.
 
-Không có ORDER BY, kết quả **không được bảo đảm có thứ tự ổn định**, dù một lần chạy có vẻ trùng với thứ tự ID.
+Without ORDER BY, the result **is not guaranteed to have a stable order**, even if one run happens to align with ID order.
 
-### 6.2. Kết hợp các bảng bằng JOIN
+### 6.2. Combining Tables with JOIN
 
 ~~~sql
 SELECT
@@ -230,9 +230,9 @@ WHERE o.order_id = 100
 ORDER BY p.sku;
 ~~~
 
-Với dữ liệu minh họa, truy vấn trả **hai hàng**, mỗi hàng cho một sản phẩm thuộc đơn 100. Việc cột **order_id** và **full_name** xuất hiện lặp trong kết quả là bình thường: **JOIN một–nhiều có thể làm một hàng cha tạo ra nhiều hàng kết quả**. Lập trình viên không nên giả định mỗi đơn chỉ tương ứng một hàng sau khi JOIN với bảng chi tiết.
+With the sample data, this query returns **two rows**, one per product in order 100. Seeing **order_id** and **full_name** repeated across result rows is normal: **a one-to-many JOIN can expand one parent row into multiple result rows**. Developers must not assume each order corresponds to a single row after joining with detail tables.
 
-**INNER JOIN** chỉ giữ các cặp hàng khớp điều kiện. **LEFT JOIN** giữ mọi hàng phía trái ngay cả khi không có hàng khớp phía phải; cột của phía phải sẽ xuất hiện dưới dạng NULL. Ví dụ, muốn tìm cả đơn chưa có dòng hàng:
+**INNER JOIN** keeps only pairs of rows matching the join condition. **LEFT JOIN** keeps all rows from the left side even when there is no matching row on the right; right-side columns appear as NULL. For example, to include orders with no line items yet:
 
 ~~~sql
 SELECT o.order_id, oi.product_id
@@ -240,9 +240,9 @@ FROM purchase_order AS o
 LEFT JOIN order_item AS oi ON oi.order_id = o.order_id;
 ~~~
 
-Nếu chuyển điều kiện trên **oi** sang WHERE mà không xử lý NULL, câu truy vấn có thể vô tình loại bỏ các đơn rỗng và mất ý nghĩa LEFT JOIN.
+If you move conditions on **oi** into WHERE without handling NULL, the query can unintentionally filter out empty orders and defeat the LEFT JOIN.
 
-### 6.3. Gom nhóm để tính tổng
+### 6.3. Grouping to Compute Totals
 
 ~~~sql
 SELECT
@@ -257,9 +257,9 @@ GROUP BY o.order_id, c.full_name
 ORDER BY o.order_id;
 ~~~
 
-Với đơn 100, **total_amount = 650000.00**. **GROUP BY** gộp những hàng có cùng khóa nhóm, còn **SUM** cộng các dòng tiền. Truy vấn dùng INNER JOIN nên đơn không có dòng sản phẩm không xuất hiện trong kết quả. Muốn hiển thị cả đơn rỗng với tổng bằng 0, có thể dùng LEFT JOIN và **COALESCE(SUM(...), 0)**.
+For order 100, **total_amount = 650000.00**. **GROUP BY** collapses rows sharing the same grouping key, and **SUM** totals the line amounts. Because the query uses INNER JOIN, orders without line items do not appear. To include empty orders with a total of 0, use LEFT JOIN and **COALESCE(SUM(...), 0)**.
 
-### 6.4. Thêm và sửa hàng
+### 6.4. Inserting and Updating Rows
 
 ~~~sql
 INSERT INTO customer (email, full_name)
@@ -270,48 +270,48 @@ SET full_name = 'Lê Ngọc Lan'
 WHERE email = 'lan@example.com';
 ~~~
 
-Cần kiểm tra phạm vi của WHERE trước khi UPDATE hoặc DELETE: bỏ WHERE có thể tác động đến mọi hàng trong bảng. Trong ứng dụng, nên cập nhật theo định danh ổn định như khóa chính, đồng thời kiểm tra số hàng chịu tác động khi nghiệp vụ yêu cầu chính xác một bản ghi.
+Always verify the WHERE scope before UPDATE or DELETE: omitting WHERE affects every row in the table. In applications, update by a stable identifier such as the primary key, and verify the affected row count when business logic requires exactly one record.
 
-## 7. Giá trị NULL và tính đúng đắn của kết quả
+## 7. NULL Values and Result Correctness
 
-**NULL** biểu diễn sự vắng mặt của một giá trị trong SQL. Nó không đồng nghĩa với chuỗi rỗng, số 0 hoặc FALSE. Phép so sánh thông thường với NULL trả về trạng thái **UNKNOWN** (logic ba giá trị: TRUE, FALSE, UNKNOWN).
+**NULL** represents the absence of a value in SQL. It is not synonymous with an empty string, 0, or FALSE. Standard comparisons with NULL evaluate to **UNKNOWN** (three-valued logic: TRUE, FALSE, UNKNOWN).
 
 ~~~sql
--- Đúng: tìm hàng chưa có giá trị
+-- Correct: find rows missing a value
 SELECT customer_id
 FROM customer
 WHERE email IS NULL;
 
--- Không đúng mục đích: biểu thức email = NULL không cho TRUE
+-- Incorrect intent: email = NULL never evaluates to TRUE
 SELECT customer_id
 FROM customer
 WHERE email = NULL;
 ~~~
 
-Ở lược đồ của bài, **customer.email** được khai báo NOT NULL nên truy vấn đầu tiên sẽ không trả hàng nào; ví dụ trên dùng để giải thích cú pháp chung. Nếu một cột cho phép NULL, hãy dùng **IS NULL / IS NOT NULL** để kiểm tra. Cần đặc biệt cẩn thận với **NOT IN** khi tập so sánh có NULL và với cách nhóm, lọc, tổng hợp giá trị thiếu.
+In this lesson's schema, **customer.email** is declared NOT NULL so the first query returns no rows; the example illustrates general syntax. When a column permits NULL, use **IS NULL / IS NOT NULL** to check it. Be especially careful with **NOT IN** when the comparison set contains NULL, and with how grouping, filtering, and aggregation treat missing values.
 
-## 8. Chuẩn hóa: đặt mỗi thông tin vào đúng chỗ
+## 8. Normalization: Putting Each Piece of Information in Its Proper Place
 
-Một lỗi thiết kế phổ biến là tạo bảng đơn hàng như sau:
+A common design mistake is structuring an order table like this:
 
 | order_id | customer_name | customer_email | product_1 | product_2 |
 | ---: | --- | --- | --- | --- |
 | 100 | Nguyễn An | an@example.com | MOUSE-01 | KEY-01 |
 
-Thiết kế này gây nhiều vấn đề:
+This design causes several problems:
 
-- Cột **product_1**, **product_2** không mở rộng được khi đơn có 3 hoặc 20 sản phẩm.
-- Tên và email khách hàng bị lặp trên nhiều đơn; đổi email dễ khiến các bản ghi không đồng nhất (**update anomaly**).
-- Chưa có đơn hàng thì khó biểu diễn khách hàng riêng biệt nếu hệ thống chỉ có bảng đơn (**insertion anomaly**).
-- Xóa đơn duy nhất của một khách có thể làm mất thông tin khách (**deletion anomaly**).
+- Columns **product_1**, **product_2** do not scale when an order has 3 or 20 products.
+- Customer name and email repeat across many orders; changing an email easily leaves inconsistent records (**update anomaly**).
+- Before placing an order, a customer cannot be represented separately if the system only has an orders table (**insertion anomaly**).
+- Deleting a customer's sole order can lose the customer's information (**deletion anomaly**).
 
-Cách tách **customer → purchase_order → order_item** giải quyết các vấn đề chính bằng việc biểu diễn mỗi loại sự thật ở một bảng thích hợp và liên kết bằng khóa. Ý tưởng này là nền tảng của **chuẩn hóa (normalization)**: giảm dư thừa và những phụ thuộc dữ liệu không phù hợp.
+Splitting into **customer → purchase_order → order_item** solves the core issues by representing each kind of fact in an appropriate table and linking via keys. This idea underpins **normalization**: reducing redundancy and improper data dependencies.
 
-Chuẩn hóa không có nghĩa là cấm lưu mọi dữ liệu lặp. **order_item.unit_price** được giữ riêng vì đó là một sự thật lịch sử khác với **product.current_price**. Khi chủ động phi chuẩn hóa để tối ưu truy vấn, cần nêu rõ nguồn dữ liệu chuẩn và cách duy trì tính nhất quán.
+Normalization does not forbid all duplicated data. **order_item.unit_price** is stored separately because it is a historical fact distinct from **product.current_price**. Whenever intentionally denormalizing to optimize queries, document the authoritative source and how consistency is maintained.
 
-## 9. Từ hàng SQL về đối tượng Java
+## 9. From SQL Rows to Java Objects
 
-Khi làm tầng persistence, một hàng SQL thường được ánh xạ thành một đối tượng Java hoặc một bản ghi đọc dữ liệu (DTO). Ví dụ dưới đây dùng JDBC, giả sử đã có **java.sql.Connection** hợp lệ:
+In a persistence layer, a SQL row is typically mapped to a Java object or read DTO. The JDBC example below assumes a valid **java.sql.Connection**:
 
 ~~~java
 import java.sql.Connection;
@@ -350,61 +350,61 @@ final class OrderQueries {
 }
 ~~~
 
-Ở đây:
+Here:
 
-- **PreparedStatement** truyền tham số theo kiểu dữ liệu, giúp tránh ghép trực tiếp giá trị đầu vào vào chuỗi SQL và giảm rủi ro SQL injection.
-- **ResultSet** cung cấp các hàng từ truy vấn; mã Java đọc từng hàng và ánh xạ cột sang trường.
-- **try-with-resources** đóng statement và result set ngay cả khi xảy ra lỗi.
-- **long** phù hợp với cột ID NOT NULL; nếu ánh xạ một cột số có thể NULL, cần chú ý rằng **getLong** trả 0 khi giá trị SQL là NULL và phải kiểm tra **wasNull()** hoặc dùng cách ánh xạ phù hợp.
-- Ví dụ giả định vòng đời của Connection do tầng gọi quản lý; mã truy vấn không tự mở hoặc đóng kết nối.
+- **PreparedStatement** binds parameters by type, avoiding direct string concatenation of inputs into SQL and reducing SQL injection risk.
+- **ResultSet** exposes query rows; Java reads row by row and maps columns to fields.
+- **try-with-resources** closes the statement and result set even if an error occurs.
+- **long** suits NOT NULL ID columns; if mapping a nullable numeric column, note that **getLong** returns 0 for SQL NULL, so check **wasNull()** or use an appropriate mapping.
+- The example assumes the caller manages Connection lifecycle; query code does not open or close the connection itself.
 
-Một đối tượng Java **không nhất thiết tương ứng một bảng**: DTO tổng tiền đơn hàng có thể lấy từ JOIN và GROUP BY, còn một aggregate nghiệp vụ có thể trải qua nhiều bảng. Đơn hàng và các dòng hàng cần được ghi trong **cùng một giao dịch** nếu nghiệp vụ yêu cầu tạo chúng như một thao tác nguyên tử. Ví dụ, nếu ghi được đầu đơn nhưng ghi dòng hàng thất bại, rollback sẽ tránh trạng thái đơn dở dang. Mức cô lập và kiểm soát đồng thời là những khía cạnh tiếp theo của persistence; chúng dựa trên lược đồ đúng nhưng không thể được thay thế bằng lược đồ.
+A Java object **does not necessarily correspond one-to-one with a table**: an order-total DTO may come from JOIN and GROUP BY, while a business aggregate can span multiple tables. An order and its line items must be written in **the same transaction** when business logic requires creating them atomically. For example, if inserting the order header succeeds but inserting line items fails, rollback prevents an incomplete order state. Isolation levels and concurrency control are subsequent aspects of persistence; they build on a sound schema but cannot be replaced by schema alone.
 
-## 10. Quan hệ logic và cách lưu trữ vật lý
+## 10. Logical Relations vs. Physical Storage
 
-Mô hình quan hệ mô tả **dữ liệu có nghĩa gì** và **các ràng buộc cần thỏa**. Nó không quy định chi tiết các trang dữ liệu được sắp trên đĩa ra sao. Hệ quản trị quyết định cách lưu trang, tổ chức chỉ mục, chọn thuật toán JOIN và thực thi truy vấn.
+The relational model describes **what the data means** and **what constraints must hold**. It does not dictate exactly how data pages are arranged on disk. The DBMS decides page layout, index organization, JOIN algorithms, and query execution.
 
-Tuy nhiên, thiết kế bảng ảnh hưởng trực tiếp tới hiệu năng:
+Still, table design directly impacts performance:
 
-- Truy vấn theo **purchase_order.customer_id** thường cần cân nhắc chỉ mục cột đó nếu lọc theo khách hàng là thao tác phổ biến.
-- Khóa chính thường được hệ quản trị hỗ trợ bằng chỉ mục duy nhất, nhưng **khóa ngoại không mặc nhiên có chỉ mục ở mọi hệ quản trị**; phải kiểm tra cụ thể.
-- Mỗi chỉ mục hỗ trợ một số cách đọc nhưng cũng tăng chi phí lưu trữ và ghi dữ liệu.
-- SELECT chỉ các cột cần thiết giúp giảm lượng dữ liệu truyền và chi phí chuyển đổi sang Java.
+- Queries filtering by **purchase_order.customer_id** often warrant indexing that column if customer lookups are frequent.
+- Primary keys are usually backed by a unique index in the DBMS, whereas **foreign keys are not automatically indexed in every DBMS**; check your specific system.
+- Each index speeds up certain read patterns while increasing storage and write overhead.
+- Selecting only needed columns reduces data transfer and Java mapping overhead.
 
-Ví dụ chỉ mục tùy chọn trong PostgreSQL:
+Example optional index in PostgreSQL:
 
 ~~~sql
 CREATE INDEX idx_purchase_order_customer_created
 ON purchase_order (customer_id, created_at DESC);
 ~~~
 
-Chỉ mục này có thể hữu ích cho truy vấn lọc theo khách hàng và sắp xếp theo thời gian. **Không thể khẳng định truy vấn luôn nhanh hơn** nếu chưa xem dữ liệu, phân bố giá trị, kế hoạch thực thi và tải hệ thống. Khi hiệu năng thành vấn đề, dùng **EXPLAIN (ANALYZE, BUFFERS)** trong môi trường kiểm soát để quan sát thực tế.
+This index can help queries filtering by customer and sorting by timestamp. **You cannot claim a query is always faster** without inspecting actual data, value distribution, execution plans, and system load. When performance matters, use **EXPLAIN (ANALYZE, BUFFERS)** in a controlled environment to observe actual execution.
 
-Mô hình quan hệ đặc biệt phù hợp khi dữ liệu có cấu trúc rõ, nhiều ràng buộc, quan hệ giữa thực thể và nhu cầu truy vấn tổ hợp. Đổi lại, thay đổi lược đồ phải được quản lý qua migration và các JOIN phức tạp cần chú ý hiệu năng. Không nên chọn mô hình chỉ theo việc JSON hay bảng trông thuận tiện hơn; hãy dựa vào cấu trúc dữ liệu, tính toàn vẹn và kiểu truy vấn chính.
+The relational model is especially well suited when data has clear structure, rich constraints, inter-entity relationships, and combinatorial query needs. In return, schema changes must be managed via migrations and complex JOINs require performance attention. Do not choose a model merely because JSON or tables look more convenient; decide based on data structure, integrity requirements, and primary query patterns.
 
-## 11. Lỗi thường gặp và cách tự kiểm tra
+## 11. Common Mistakes and Self-Check
 
-| Dấu hiệu | Hậu quả | Hướng xử lý |
+| Symptom | Consequence | Fix |
 | --- | --- | --- |
-| Lưu danh sách sản phẩm thành các cột product_1, product_2... | Số dòng chi tiết bị giới hạn; khó lọc và thống kê | Dùng bảng **order_item** nhiều hàng |
-| Không có khóa chính hoặc UNIQUE cho định danh nghiệp vụ | Hàng trùng, cập nhật nhầm | Khai báo PK; dùng UNIQUE nơi phù hợp |
-| Ghi customer_id mà không ràng buộc FK | Đơn có thể trỏ đến khách không tồn tại | Khai báo FOREIGN KEY và quy tắc xóa |
-| Dùng FLOAT để tính tiền | Sai số biểu diễn số thập phân | Dùng NUMERIC/DECIMAL và BigDecimal ở Java |
-| Lấy giá hiện tại làm giá của đơn cũ | Thay giá sản phẩm làm sai lịch sử thanh toán | Lưu đơn giá tại thời điểm giao dịch |
-| Dựa vào thứ tự xuất hiện của các hàng | Trang dữ liệu/đầu ra thay đổi khó đoán | ORDER BY có tiêu chí xác định |
-| JOIN một–nhiều rồi COUNT(*) như đếm đơn hàng | Đếm số dòng hàng thay vì số đơn | Gom nhóm theo đơn hoặc COUNT(DISTINCT order_id), tùy mục tiêu |
-| Giả định NULL bằng 0 hoặc chuỗi rỗng | Lọc thiếu hoặc xử lý sai dữ liệu | Xác định ý nghĩa NULL, dùng IS NULL |
+| Storing product lists as columns product_1, product_2... | Line count is capped; hard to filter and aggregate | Use a multi-row **order_item** table |
+| Missing primary key or UNIQUE on business identifiers | Duplicate rows, erroneous updates | Declare PK; add UNIQUE where appropriate |
+| Storing customer_id without an FK constraint | Orders can point to nonexistent customers | Declare FOREIGN KEY and delete rules |
+| Using FLOAT for monetary calculations | Binary floating-point rounding errors | Use NUMERIC/DECIMAL and BigDecimal in Java |
+| Using current product price for historical orders | Price changes corrupt historical payment records | Store unit price at transaction time |
+| Relying on row insertion order | Pagination/output shifts unpredictably | Use ORDER BY with deterministic tie-breakers |
+| One-to-many JOIN then COUNT(*) as order count | Counts line items instead of orders | Group by order or COUNT(DISTINCT order_id), depending on goal |
+| Assuming NULL equals 0 or empty string | Missed filter results or wrong logic | Define NULL semantics, use IS NULL |
 
-### Tình huống thực hành
+### Practice Scenario
 
-Một hệ thống có 100 khách hàng, mỗi khách có nhiều đơn; mỗi đơn có thể có nhiều sản phẩm.
+A system has 100 customers, each with many orders; each order can have many products.
 
-1. **Vì sao không lưu danh sách product_id trong một chuỗi ở purchase_order?** Vì khó áp dụng khóa ngoại cho từng sản phẩm, khó truy vấn/gom nhóm và khó kiểm soát số lượng hoặc đơn giá từng dòng.
-2. **Dùng khóa nào để xác định một dòng trong order_item?** Trong thiết kế đã nêu, dùng khóa ghép (**order_id**, **product_id**) vì một sản phẩm xuất hiện tối đa một lần trên mỗi đơn.
-3. **Khi đổi giá sản phẩm từ 150000 thành 170000, tổng đơn 100 có đổi không?** Không, vì tổng đơn dùng **order_item.unit_price** đã ghi khi giao dịch.
-4. **Muốn lấy đơn hàng của một khách theo mới nhất, nên dùng gì?** Lọc **customer_id**, dùng **ORDER BY created_at DESC, order_id DESC**; cân nhắc chỉ mục dựa trên kết quả đo.
-5. **Nếu Java lưu purchase_order thành công nhưng lưu order_item thất bại thì sao?** Nên dùng giao dịch để cả hai bước cùng commit hoặc cùng rollback, tránh dữ liệu không hoàn chỉnh.
+1. **Why not store a list of product_ids in a single string on purchase_order?** Because you cannot enforce foreign keys per product, cannot easily query/aggregate, and cannot control per-line quantities or unit prices.
+2. **Which key identifies a row in order_item?** In the stated design, use the composite key (**order_id**, **product_id**) because each product appears at most once per order.
+3. **When product price changes from 150000 to 170000, does order 100's total change?** No, because the order total uses **order_item.unit_price** captured at transaction time.
+4. **To fetch a customer's newest orders, what should be used?** Filter by **customer_id**, use **ORDER BY created_at DESC, order_id DESC**; consider an index based on measurements.
+5. **What if Java saves purchase_order successfully but fails to save order_item?** Use a transaction so both steps commit or roll back together, avoiding incomplete data.
 
-## 12. Ghi nhớ
+## 12. Key Takeaways
 
-**Bảng** biểu diễn một loại thực thể hoặc quan hệ; **hàng** là một bản ghi; **cột** là một thuộc tính có miền dữ liệu cụ thể. **Khóa chính** định danh hàng, **khóa ngoại** nối các bảng, còn **NOT NULL / UNIQUE / CHECK** giúp bảo vệ tính toàn vẹn. Truy vấn SQL có thể ghép và gom nhóm dữ liệu từ nhiều bảng, nhưng phải hiểu quy tắc JOIN, NULL và thứ tự kết quả. Một lược đồ quan hệ rõ ràng là nền tảng để tầng persistence Java lưu dữ liệu bền vững, nhất quán và có thể mở rộng.
+A **table** represents an entity or relationship type; a **row** is a record; a **column** is an attribute with a specific domain. **Primary keys** identify rows, **foreign keys** link tables, and **NOT NULL / UNIQUE / CHECK** protect integrity. SQL queries can join and aggregate data across multiple tables, provided you understand JOIN expansion, NULL logic, and result ordering. A clear relational schema is the foundation for a durable, consistent, and scalable Java persistence layer.

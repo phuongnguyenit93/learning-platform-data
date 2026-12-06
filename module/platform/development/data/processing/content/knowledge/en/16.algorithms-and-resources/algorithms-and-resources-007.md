@@ -1,78 +1,78 @@
-# Giảm sao chép, cấp phát đối tượng và biểu diễn trung gian
+# Reducing Copying, Object Allocation, and Intermediate Representations
 
-> **Chương:** Thuật toán và tài nguyên  
+> **Chapter:** Algorithms and Resources  
 > **Module:** DATA_PROCESSING  
-> **Trọng tâm:** Thiết kế luồng xử lý dữ liệu ít cấp phát và ít sao chép không cần thiết, nhưng vẫn giữ hợp đồng nghiệp vụ, tính đúng đắn, khả năng quan sát lỗi và giới hạn tài nguyên khi chạy batch, streaming hoặc phân tán.
+> **Focus:** Designing data processing flows with minimal unnecessary allocation and copying while preserving business contracts, correctness, error observability, and resource bounds across batch, streaming, and distributed execution.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt **sao chép dữ liệu**, **cấp phát đối tượng**, **boxing**, **materialization** và **giữ tham chiếu làm kéo dài vòng đời đối tượng**.
-2. Chỉ ra các điểm tạo dữ liệu trung gian trong pipeline **đọc → chuẩn hóa → lọc → biến đổi → khử trùng lặp → gom nhóm → tổng hợp**.
-3. Lựa chọn giữa **vòng lặp một lượt**, **Stream API có các phép toán lười**, **collector**, **primitive stream**, **view** và **buffer tái sử dụng** phù hợp với yêu cầu.
-4. Cải thiện việc gom nhóm bằng cách lưu **accumulator gọn** thay vì giữ toàn bộ danh sách bản ghi trong từng nhóm.
-5. Nhận diện rủi ro của **zero-copy/shared buffer**, dữ liệu mutable, cache/pooling, parallel stream, backpressure và state retention.
-6. Viết ví dụ **Java 17 dùng Collections và Stream API** so sánh phiên bản tạo nhiều danh sách trung gian với phiên bản một lượt, xác minh chúng cho **cùng kết quả**.
-7. Đo và đánh giá thay đổi bằng **allocation rate, bộ nhớ sống (live set), GC, CPU, throughput, latency và đối soát**, không dựa vào phỏng đoán.
+1. Distinguish **data copying**, **object allocation**, **boxing**, **materialization**, and **retaining references that extend object lifetimes**.
+2. Pinpoint sources of intermediate data in a **read → normalize → filter → transform → deduplicate → group → aggregate** pipeline.
+3. Choose appropriately among **single-pass loops**, **lazy Stream API pipelines**, **collectors**, **primitive streams**, **views**, and **reusable buffers**.
+4. Optimize grouping by storing **compact accumulators** instead of retaining full lists of records per group.
+5. Recognize the risks of **zero-copy/shared buffers**, mutable data, caching/pooling, parallel streams, backpressure, and state retention.
+6. Write a **Java 17 example using Collections and the Stream API** comparing a version with multiple intermediate lists against a single-pass version, verifying they produce **identical results**.
+7. Measure and evaluate changes via **allocation rate, live set, GC, CPU, throughput, latency, and reconciliation**, rather than guessing.
 
-## 1. Tại sao cấp phát và sao chép lại quan trọng?
+## 1. Why Do Allocation and Copying Matter?
 
-Một hệ thống xử lý vài trăm bản ghi thường khó nhận thấy chi phí của việc tạo thêm một `List` hoặc một đối tượng nhỏ. Nhưng khi nguồn gửi **hàng triệu sự kiện**, một thao tác tạo thêm nhiều đối tượng cho **mỗi** bản ghi có thể làm:
+A system handling a few hundred records rarely notices creating an extra `List` or small object. Yet when a source emits **millions of events**, creating multiple extra objects **per** record can:
 
-- Tăng số byte được cấp phát trên heap và tốc độ tạo rác.
-- Tăng chi phí garbage collection (GC), áp lực vùng nhớ và khả năng xuất hiện độ trễ đột biến.
-- Tăng bộ nhớ sống khi các danh sách hoặc bản sao được giữ qua nhiều giai đoạn.
-- Tăng số byte được truyền giữa các worker, shuffle qua mạng, serialize và deserialize.
-- Tăng thời gian chuyển dữ liệu giữa các biểu diễn mà không tạo thêm giá trị nghiệp vụ.
-- Kéo dài hàng đợi và tạo **backpressure** khi downstream xử lý chậm.
+- Increase bytes allocated on the heap and garbage generation rate.
+- Increase garbage collection (GC) cost, memory pressure, and latency spikes.
+- Enlarge the live set when lists or copies persist across stages.
+- Inflate bytes transferred across workers, shuffled over the network, serialized, and deserialized.
+- Waste time converting between representations without adding business value.
+- Lengthen queues and trigger **backpressure** when downstream falls behind.
 
-Ví dụ, nếu có 1 triệu giao dịch và một bước biến đổi tạo thêm đối tượng 80 byte cho **mỗi** giao dịch, riêng các đối tượng đó đã tương ứng khoảng **80 MB dữ liệu đối tượng theo giả định**. Đây **không phải con số cố định của JVM**: kích thước thật thay đổi theo class layout, alignment, compressed references, chuỗi và cấu trúc dữ liệu.
+For example, given 1 million transactions, if one transformation step allocates an extra 80-byte object **per** transaction, those objects alone represent roughly **80 MB of assumed object data**. This **is not a fixed JVM constant**: actual size varies with class layout, alignment, compressed references, strings, and data structures.
 
-**Vấn đề cốt lõi không phải “tạo ít đối tượng bằng mọi giá”, mà là giảm những lần tạo và sao chép không giúp ích cho kết quả hoặc bảo đảm an toàn.** Một bản sao phòng vệ để tránh dữ liệu nguồn bị sửa có thể hoàn toàn đáng giá; loại bỏ nó một cách mù quáng có thể gây lỗi khó phát hiện.
+**The core point is not "allocate as few objects as possible at any cost," but eliminating allocations and copies that contribute neither to the output nor to safety.** A defensive copy that prevents source data from mutating can be well worth its cost; removing it blindly can introduce subtle bugs.
 
-### 1.1. Pipeline mẫu
+### 1.1. Sample Pipeline
 
 ~~~mermaid
 flowchart LR
-    A["Dữ liệu đầu vào"] --> B["Decode / normalize"]
+    A["Input data"] --> B["Decode / normalize"]
     B --> C["Validate"]
     C --> D["Dedup + business filter"]
-    D --> E["Tính đóng góp"]
+    D --> E["Compute contribution"]
     E --> F["Group / aggregate"]
-    F --> G["Đối soát + sink"]
-    C -->|Sai hợp đồng| H["Quarantine"]
-    D -->|Replay / ngoài phạm vi| I["Đếm + reason"]
+    F --> G["Reconcile + sink"]
+    C -->|Contract violation| H["Quarantine"]
+    D -->|Replay / out of scope| I["Count + reason"]
 ~~~
 
-Điều cần giảm là **dữ liệu trung gian không cần thiết giữa những giai đoạn này**, nhưng **không được giảm khả năng giải thích đường đi của bản ghi**. Một tối ưu khiến sự kiện không hợp lệ biến mất không dấu vết là tối ưu sai.
+What we want to reduce is **unnecessary intermediate data between these stages**, while **never reducing visibility into how each record was routed**. An optimization that causes invalid events to vanish without a trace is a broken optimization.
 
-## 2. Bốn loại chi phí thường bị nhầm lẫn
+## 2. Four Frequently Confused Costs
 
-| Khái niệm | Ví dụ Java | Chi phí chính | Điều cần kiểm tra |
+| Concept | Java Example | Primary Cost | What to Check |
 | --- | --- | --- | --- |
-| **Cấp phát đối tượng** | `new Sale(...)`, `new ArrayList<>()` | Heap, metadata, GC | Đối tượng có được dùng hoặc có thể loại bỏ? |
-| **Sao chép dữ liệu** | `Arrays.copyOf`, `new ArrayList<>(old)` | Đọc/ghi bộ nhớ, dung lượng bản sao | Có cần độc lập quyền sở hữu dữ liệu? |
-| **Materialization** | `.toList()`, `.collect(toList())` | Giữ toàn bộ kết quả của một giai đoạn | Có thể xử lý tiếp ngay mà không giữ tập trung gian? |
-| **Biểu diễn trung gian** | JSON → `Map<String,Object>` → DTO → record | Parse/convert, boxing, object graph | Có thể giải mã trực tiếp vào kiểu dữ liệu tối thiểu? |
-| **Giữ tham chiếu lâu** | Cache, `subList`, callback giữ buffer | Làm bộ nhớ sống lớn | Đối tượng gốc còn được tham chiếu đến bao lâu? |
+| **Object allocation** | `new Sale(...)`, `new ArrayList<>()` | Heap, metadata, GC | Is the object needed or avoidable? |
+| **Data copying** | `Arrays.copyOf`, `new ArrayList<>(old)` | Memory read/write, copy footprint | Is independent data ownership required? |
+| **Materialization** | `.toList()`, `.collect(toList())` | Holding the entire stage result | Can downstream process immediately without staging? |
+| **Intermediate representations** | JSON → `Map<String,Object>` → DTO → record | Parse/convert, boxing, object graphs | Can you decode directly into minimal typed fields? |
+| **Long-lived references** | Caches, `subList`, callbacks holding buffers | Inflates live memory set | How long does the backing object stay referenced? |
 
-**Cấp phát không đồng nghĩa sao chép.** `new ArrayList<>(size)` cấp phát mảng nhưng chưa sao chép phần tử. `new ArrayList<>(existingList)` tạo cấu trúc mới và sao chép **tham chiếu đến phần tử**, không tự deep-copy từng đối tượng. Việc tạo đối tượng `record` có thể chỉ chép giá trị trường vào đối tượng mới, không tự chép sâu các đối tượng được tham chiếu.
+**Allocation is not copying.** `new ArrayList<>(size)` allocates an array without copying elements. `new ArrayList<>(existingList)` creates a new list structure and copies **element references**, without deep-copying individual objects. Creating a `record` copies field values into a new instance without deep-copying referenced mutable objects.
 
-### 2.1. Bộ nhớ được cấp phát và bộ nhớ đang còn sống
+### 2.1. Allocated Memory vs Live Memory
 
-Hai đại lượng khác nhau:
+Two distinct quantities:
 
-- **Allocated bytes:** tổng lượng bộ nhớ được cấp phát trong một khoảng thời gian, kể cả đối tượng đã hết sử dụng.
-- **Live set/retained memory:** bộ nhớ của các đối tượng vẫn còn có thể truy cập từ các GC root tại một thời điểm.
+- **Allocated bytes:** total memory allocated over a period, including short-lived objects already dead.
+- **Live set / retained memory:** memory occupied by objects still reachable from GC roots at a point in time.
 
-Một pipeline tạo nhiều đối tượng ngắn hạn có thể gây **allocation rate/GC** cao mà live set nhỏ. Ngược lại, một cache giữ tất cả sự kiện từ đầu ngày có thể có **allocation rate thấp hơn nhưng live set tăng liên tục**, dễ gây thiếu RAM.
+A pipeline creating many short-lived objects can have a high **allocation rate/GC** with a tiny live set. Conversely, a cache holding every event since the start of the day can have a **lower allocation rate yet a continuously growing live set**, risking out-of-memory errors.
 
-Vì vậy, chỉ giảm số lần gọi `new` trong mã nguồn **không chứng minh** cải thiện heap hoặc tốc độ. JIT có thể tối ưu một số cấp phát qua **escape analysis/scalar replacement** tùy JVM và trường hợp; các tối ưu đó **không được xem là bảo đảm** ở mọi môi trường.
+Thus, merely counting fewer `new` keywords in source code **does not prove** better heap usage or speed. The JIT compiler may eliminate some allocations via **escape analysis/scalar replacement** depending on the JVM and case; such optimizations **cannot be assumed guaranteed** everywhere.
 
-## 3. Nhận diện biểu diễn trung gian không cần thiết
+## 3. Identifying Unnecessary Intermediate Representations
 
-Một cách tổ chức dễ hiểu nhưng có nhiều điểm materialize:
+A readable approach with multiple materialization points:
 
 ~~~java
 List<Event> normalized = input.stream()
@@ -96,9 +96,9 @@ long total = amounts.stream()
     .reduce(0L, Math::addExact);
 ~~~
 
-Đây là **đoạn minh họa**, các phương thức và kiểu được định nghĩa theo ứng dụng. Mỗi `.toList()` tạo một tập kết quả để giữ ở ranh giới giai đoạn. Nó có thể hữu ích khi cần kiểm tra dữ liệu trung gian, tái sử dụng nhiều lần hoặc có giao thức xử lý lô rõ ràng; nhưng không phải lúc nào cũng cần.
+This is an **illustrative snippet**; methods and types are application-defined. Each `.toList()` materializes a collection at a stage boundary. That can be useful when inspecting intermediate results, reusing outputs, or enforcing explicit batch boundaries, yet it is not always necessary.
 
-### 3.1. Stream API có thể xử lý lười
+### 3.1. The Stream API Can Process Lazily
 
 ~~~java
 long total = input.stream()
@@ -110,49 +110,49 @@ long total = input.stream()
     .reduce(0L, Math::addExact);
 ~~~
 
-`map()` và `filter()` là **intermediate operations lười**: với phần lớn pipeline tuần tự, phần tử có thể đi qua các giai đoạn trước khi phần tử tiếp theo được xử lý. Không có ba `List` ở giữa chỉ vì chuỗi có ba lần gọi `map/filter`.
+`map()` and `filter()` are **lazy intermediate operations**: in most sequential pipelines, each element flows through all stages before the next element begins. Three `map/filter` calls do not allocate three intermediate `List` instances.
 
-Tuy nhiên, **không được suy rằng mọi Stream đều không giữ dữ liệu**:
+However, **do not assume every Stream holds no state**:
 
-- `sorted()` có thể cần lưu nhiều hoặc tất cả phần tử để sắp xếp.
-- `distinct()` có trạng thái để nhớ các phần tử đã thấy.
-- `groupingBy(..., toList())` giữ các phần tử trong nhóm.
-- `toList()`, `collect(toList())` materialize kết quả.
-- `limit()` trong pipeline song song có thứ tự có thể kéo theo cơ chế phối hợp và chi phí khác với pipeline tuần tự.
+- `sorted()` typically buffers many or all elements to sort them.
+- `distinct()` holds state tracking previously seen elements.
+- `groupingBy(..., toList())` retains elements inside each group.
+- `toList()` and `collect(toList())` materialize the output.
+- `limit()` in ordered parallel pipelines can incur coordination overhead unlike sequential execution.
 
-**Đừng cắt bỏ bước validation, dedup hoặc phân tuyến lỗi chỉ để ghép được một chuỗi Stream ngắn.** Ví dụ trên cố ý chưa mô hình hóa duplicate/conflict/quarantine, nên **không thay thế trực tiếp** một pipeline doanh thu có các yêu cầu đó.
+**Never remove validation, deduplication, or error routing just to write a shorter Stream chain.** The snippet above deliberately omits duplicate/conflict/quarantine handling, so it is **not a drop-in replacement** for a production revenue pipeline with those requirements.
 
-### 3.2. Fusion và duyệt một lượt
+### 3.2. Fusion and Single-Pass Traversal
 
-**Fusion** là kết hợp các bước tương thích để tránh:
+**Fusion** combines compatible steps to avoid:
 
-1. Ghi kết quả tạm vào danh sách.
-2. Đọc lại danh sách đó ở giai đoạn tiếp theo.
-3. Cấp phát một số đối tượng chỉ phục vụ truyền dữ liệu qua các bước.
+1. Writing temporary results into intermediate lists.
+2. Re-reading those lists in subsequent stages.
+3. Allocating objects solely to pass values between adjacent steps.
 
-Một vòng lặp có thể thực hiện **normalize → validate → dedup → filter → aggregate** trên từng bản ghi rồi giải phóng các giá trị tạm ngay khi không cần. Nhưng sự hợp nhất này phải giữ:
+A single loop can run **normalize → validate → dedup → filter → aggregate** per record and discard temporary values immediately. Yet fusion must preserve:
 
-- **Cùng thứ tự quyết định nghiệp vụ** khi thứ tự có ảnh hưởng.
-- **Cùng chính sách lỗi**, reason code và đối soát.
-- **Cùng hành vi đối với replay/conflict**.
-- **Cùng kiểu số và kiểm tra tràn số**.
-- **Cùng định nghĩa aggregate**, kể cả khi source rỗng.
+- **Identical business evaluation order** whenever order affects outcomes.
+- **Identical error policies**, reason codes, and reconciliation.
+- **Identical replay/conflict behavior**.
+- **Identical numeric types and overflow checks**.
+- **Identical aggregate definitions**, including on empty input.
 
-Không có yêu cầu rằng mọi bước **phải** được hợp nhất. Khi một giai đoạn cần snapshot cố định, sort, repartition, join state hoặc kiểm tra/quarantining có giao dịch riêng, một ranh giới materialization có thể cần thiết.
+There is no rule saying all steps **must** be fused. When a stage needs a fixed snapshot, sorting, repartitioning, join state, or isolated transactional quarantine, a materialization boundary can be essential.
 
-## 4. Lọc và chiếu cột sớm: giảm cả CPU, heap lẫn mạng
+## 4. Early Filtering and Projection: Cutting CPU, Heap, and Network
 
-Trong pipeline lớn, **lọc (filter pushdown)** và **chiếu cột (projection pushdown)** thường có tác động lớn hơn việc thay đổi một vài lệnh `new`.
+In large pipelines, **filter pushdown** and **projection pushdown** often yield larger savings than micro-optimizing a few `new` calls.
 
-### 4.1. Projection pushdown
+### 4.1. Projection Pushdown
 
-Giả sử một bản ghi nguồn có 35 trường, nhưng báo cáo theo SKU chỉ cần:
+Suppose a source record has 35 fields, yet an SKU report only needs:
 
 ~~~text
 eventId, sku, quantity, unitPriceVnd, eventType, occurredAt
 ~~~
 
-Nếu connector/nguồn hỗ trợ, hãy chỉ đọc các trường đó:
+If the connector/source supports it, read only those columns:
 
 ~~~sql
 SELECT event_id, sku, quantity, unit_price_vnd,
@@ -160,52 +160,52 @@ SELECT event_id, sku, quantity, unit_price_vnd,
 FROM sale_events;
 ~~~
 
-**Lợi ích:** giảm bytes đọc, parse, serialize và truyền qua các giai đoạn; giảm số object field phải dựng.
+**Benefits:** cuts bytes read, parsed, serialized, and transferred across stages; constructs fewer object fields.
 
-**Ranh giới:** Không được bỏ các trường cần cho:
+**Boundary:** Never drop fields required for:
 
-- Dedup và phát hiện conflict.
-- Xác minh trạng thái/currency/đơn vị hoặc điều kiện nghiệp vụ.
-- Xử lý sửa/xóa khi cần before-image.
-- Truy vết/quarantine được hợp đồng yêu cầu.
+- Deduplication and conflict detection.
+- Verifying status, currency, units, or business rules.
+- Handling updates/deletes needing before-images.
+- Audit lineage or quarantine mandated by contract.
 
-Đọc ít cột hơn chỉ đúng nếu những cột bỏ đi **không ảnh hưởng** tới quyết định hoặc nghĩa vụ kiểm toán.
+Reading fewer columns is valid only if omitted columns **have zero effect** on decisions or audit obligations.
 
-### 4.2. Filter pushdown
+### 4.2. Filter Pushdown
 
-Nếu nguồn hỗ trợ lọc `eventType='SALE'` và chỉ cần sự kiện loại đó, đẩy lọc gần nguồn có thể giảm lượng dữ liệu downstream.
+If the source supports filtering `eventType='SALE'` and only those events are needed, pushing the filter close to the source trims downstream volume.
 
-Nhưng nếu yêu cầu **đối soát toàn nguồn** hoặc phân loại mọi sự kiện thành `SELECTED / OUT_OF_SCOPE / INVALID / DUPLICATE`, pushdown bỏ hẳn bản ghi ngoài phạm vi sẽ khiến các bộ đếm downstream **không còn phản ánh số lượng ban đầu**. Cần phân biệt:
+Yet if the contract requires **source-wide reconciliation** or classifying every event as `SELECTED / OUT_OF_SCOPE / INVALID / DUPLICATE`, pushing a filter down to drop out-of-scope records makes downstream counters **fail to match original input totals**. Distinguish:
 
-- **Nguồn đã định nghĩa chỉ phát phần dữ liệu đủ điều kiện** và báo count theo phạm vi đó.
-- **Nguồn phát đủ**, pipeline tự phân loại và lưu reason/đối soát.
+- **The source contractually emits only eligible records** and reports counts within that scope.
+- **The source emits everything**, and the pipeline classifies and records reasons/reconciliation itself.
 
-Đặc biệt, việc lọc trước validation có thể làm một bản ghi sai không đi qua đường quarantine. Chỉ thay đổi thứ tự khi có **chứng minh ngữ nghĩa tương đương** với hợp đồng.
+In particular, filtering before validation can cause malformed records to skip quarantine. Reorder stages only with **proof of semantic equivalence** under the contract.
 
-### 4.3. Chỉ giữ dữ liệu đã chọn hay chỉ giữ state?
+### 4.3. Keep Selected Records or Keep Only State?
 
-Nếu mục tiêu cuối là `count/sum` theo SKU, không nhất thiết giữ `List<Sale>` của mọi SKU. Có thể giữ:
+If the final goal is `count/sum` per SKU, there is no need to retain `List<Sale>` for every SKU. Retain:
 
 ~~~text
 Map<SKU, (count, totalUnits, totalRevenue)>
 ~~~
 
-Số lượng accumulator tăng theo **số khóa nhóm K**, không theo số bản ghi được chấp nhận N. Nhưng nếu phải khử trùng lặp chính xác trong toàn batch, vẫn có thể cần **Set/Map của U event ID duy nhất**. Không được tuyên bố một pipeline cần dedup toàn lịch sử có thể dùng **O(K) bộ nhớ tổng cộng** chỉ vì phần aggregate nhỏ.
+Accumulator count grows with **group key count K**, not accepted record count N. Still, if exact deduplication is required across the batch, you may need a **Set/Map of U unique event IDs**. Never claim a pipeline requiring full-history deduplication uses **O(K) total memory** merely because the final aggregation map is small.
 
-## 5. Chọn biểu diễn dữ liệu tối thiểu nhưng đúng ngữ nghĩa
+## 5. Choosing Minimal Yet Semantically Sound Data Representations
 
-| Biểu diễn | Khi có ích | Rủi ro |
+| Representation | When Useful | Risks |
 | --- | --- | --- |
-| **`record` typed** | Hợp đồng rõ, bất biến ở cấp trường tham chiếu, code dễ đọc | Đối tượng vẫn có chi phí; record chứa mảng không tự deep-immutable |
-| **`Map<String,Object>` cho mọi record** | Dữ liệu động, schema chưa ổn định | Tra cứu/ép kiểu, boxing, overhead nhiều entry |
-| **Primitive `long/int`** | Count, quantity, money minor units, timestamp đã kiểm tra | Overflow, nhầm đơn vị, null không biểu diễn trực tiếp |
-| **`LongStream`/`IntStream`** | Tính tổng/so sánh trên kiểu nguyên thủy | Không thay thế grouping phức tạp; `sum()` không tự kiểm overflow |
-| **`BigInteger`/`BigDecimal`** | Miền lớn, số thập phân tiền cần chính xác | Tăng cấp phát/chi phí phép toán; phải thống nhất scale |
-| **Mảng primitive** | Dữ liệu có schema cố định, xử lý vector/batch | Quản lý index/độ dài khó, nguy cơ sai cột |
-| **Columnar batch** | Đọc vài cột, scan/aggregate lớn, SIMD/vector hóa tùy engine | Chuyển đổi row/column có chi phí; không phù hợp mọi thuật toán |
-| **ByteBuffer/view** | Giảm sao chép buffer ở boundary phù hợp | Shared lifetime, mutation, thread-safety, ownership |
+| **Typed `record`** | Clear contract, shallow field immutability, readable code | Still incurs object overhead; arrays inside records are not deep-immutable |
+| **`Map<String,Object>` for every record** | Dynamic data, unstable schemas | Map lookup/casting, boxing, heavy per-entry overhead |
+| **Primitive `long/int`** | Counts, quantities, money minor units, validated timestamps | Overflow, unit mismatches, cannot represent null directly |
+| **`LongStream`/`IntStream`** | Sums/comparisons over primitives | Cannot replace complex grouping; `sum()` does not check overflow |
+| **`BigInteger`/`BigDecimal`** | Huge ranges, exact decimal money | More allocation/arithmetic cost; must standardize scale |
+| **Primitive arrays** | Fixed schemas, vectorized/batched processing | Complex index/length management, column misalignment bugs |
+| **Columnar batches** | Narrow column reads, large scans/aggregates, SIMD/vectorization | Row/column conversion cost; not suited to all algorithms |
+| **ByteBuffer/views** | Cutting buffer copies at clean boundaries | Shared lifetime, mutation, thread-safety, ownership |
 
-### 5.1. Tránh boxing khi làm phép tính lớn
+### 5.1. Avoiding Boxing in Heavy Arithmetic
 
 ~~~java
 List<Long> boxed = List.of(100L, 200L, 300L);
@@ -218,33 +218,33 @@ long resultB = Arrays.stream(primitive)
     .reduce(0L, Math::addExact);
 ~~~
 
-Khi nguồn đã ở dạng `long[]`, xử lý trên primitive tránh việc tạo `Long` cho **mỗi giá trị** chỉ để tính tổng. Không nên chuyển một `List<Long>` thành mảng primitive trong mọi trường hợp: chính thao tác chuyển đổi cũng đọc/cấp phát dữ liệu; cần xét nơi dữ liệu xuất phát và số lần dùng.
+When data is already in `long[]`, primitive streams avoid allocating a `Long` wrapper for **every value** just to sum. Do not blindly convert every `List<Long>` into a primitive array: the conversion itself allocates and copies data; evaluate where data originates and how often it is used.
 
-**Chú ý:** `LongStream.sum()` không mặc nhiên kiểm tra overflow; dùng `reduce(0L, Math::addExact)` khi hợp đồng yêu cầu phát hiện số nguyên vượt miền. Nếu tổng hợp lệ có thể vượt `long`, chọn kiểu rộng hơn thay vì bỏ kiểm tra.
+**Caution:** `LongStream.sum()` does not check overflow by default; use `reduce(0L, Math::addExact)` when integer overflow detection is required. If valid totals can exceed `long`, pick a wider type instead of dropping checks.
 
-### 5.2. Tránh xây cây đối tượng động khi không cần
+### 5.2. Avoiding Dynamic Object Trees When Unnecessary
 
-Một cách parse tổng quát:
+A generic parsing chain:
 
 ~~~text
 JSON bytes → Map<String,Object> → DTO → normalized record → aggregate
 ~~~
 
-Có thể thay bằng:
+Can often be replaced with:
 
 ~~~text
 JSON bytes → validated typed fields → aggregate
 ~~~
 
-**Chỉ làm khi parser/connector hỗ trợ và hợp đồng đã rõ.** Một biểu diễn typed vẫn cần kiểm tra schema, null, miền số, encoding và trường bắt buộc. Không được dùng truy cập byte trực tiếp thiếu kiểm tra chỉ để tránh cấp phát `Map`.
+**Do this only when the parser/connector supports it and the contract is clear.** A typed representation must still enforce schema, nulls, numeric bounds, encodings, and required fields. Never resort to unchecked raw-byte indexing solely to dodge allocating a `Map`.
 
-Khi nguồn là CSV rất lớn, có thể parse số nguyên ngay vào `long` từ vùng ký tự có kiểm soát thay vì tạo nhiều chuỗi con; nhưng phải xử lý dấu âm, giá trị rỗng, overflow và escape/quote theo đúng chuẩn dữ liệu. Sai một trường số sẽ nguy hiểm hơn nhiều so với tiết kiệm vài MB bộ nhớ.
+On huge CSV inputs, numbers can be parsed straight into `long` from bounded character slices rather than allocating substrings—provided you handle negative signs, empty values, overflow, and quotes/escapes properly. One misparsed number is far worse than spending a few extra MB of RAM.
 
-## 6. View, copy, zero-copy và quyền sở hữu bộ nhớ
+## 6. Views, Copies, Zero-Copy, and Memory Ownership
 
-**Zero-copy** thường là cách nói về việc **tránh một hoặc nhiều lần sao chép bytes** tại một ranh giới. Nó không phải cam kết rằng toàn pipeline không cấp phát đối tượng, không có chi phí CPU hoặc không copy ở driver, kernel, serializer hay network.
+**Zero-copy** usually refers to **avoiding one or more byte copies** across a boundary. It is not a guarantee that the entire pipeline allocates zero objects, uses zero CPU, or performs zero copies inside drivers, kernels, serializers, or networks.
 
-### 6.1. Sao chép và chia sẻ tham chiếu
+### 6.1. Reference Copies vs Views
 
 ~~~java
 List<String> source = new ArrayList<>(
@@ -255,11 +255,11 @@ List<String> copiedReferences = new ArrayList<>(source);
 List<String> view = source.subList(0, 2);
 ~~~
 
-`copiedReferences` có cấu trúc danh sách độc lập nhưng vẫn giữ tham chiếu tới **cùng các đối tượng String**. `view` là một phần nhìn vào **danh sách gốc**, có quan hệ vòng đời và sửa đổi với nguồn; với các implementation như `ArrayList`, giữ sublist có thể tiếp tục giữ cả backing storage.
+`copiedReferences` owns an independent list structure while referencing **the same String objects**. `view` is a window into the **backing list**, sharing lifetime and mutations with the source; on implementations like `ArrayList`, holding a sublist can keep the entire backing array alive.
 
-**Không trả view vào dữ liệu mutable của upstream** nếu downstream cần sở hữu một snapshot không đổi qua nhiều lần xử lý. Một lần copy phòng vệ có thể là ranh giới an toàn bắt buộc.
+**Never return a view into mutable upstream data** if downstream needs an immutable snapshot across operations. A defensive copy can be a mandatory safety boundary.
 
-### 6.2. `ByteBuffer.slice()` tạo view chia sẻ storage
+### 6.2. `ByteBuffer.slice()` Creates a Shared-Storage View
 
 ~~~java
 ByteBuffer parent = ByteBuffer.wrap(
@@ -276,26 +276,26 @@ if (parent.get(1) != 99) {
 }
 ~~~
 
-Đoạn trên tạo view của vùng chứa bytes 20 và 30, nên sửa thông qua `view` cũng thay bytes trong storage của `parent`. Muốn dùng đoạn mã độc lập, cần `import java.nio.ByteBuffer;`.
+This creates a view over the slice holding bytes 20 and 30, so writing via `view` mutates bytes inside `parent`'s backing storage. To run standalone, include `import java.nio.ByteBuffer;`.
 
-**Đây là lợi ích và rủi ro của zero-copy**:
+**This shows both the upside and danger of zero-copy**:
 
-- Lợi ích: không phải sao chép toàn bộ bytes để tạo một vùng nhìn mới.
-- Rủi ro: downstream có thể thấy dữ liệu bị upstream ghi đè.
-- Rủi ro: vùng nhớ gốc có thể phải sống lâu hơn vì còn view tham chiếu.
-- Rủi ro: phân phối cho nhiều thread mà không có quy tắc quyền sở hữu/synchronization có thể tạo race condition.
+- Upside: avoids copying all bytes to create a sub-region view.
+- Risk: downstream may observe data overwritten by upstream.
+- Risk: the parent buffer may stay pinned in memory longer while views live.
+- Risk: sharing across threads without ownership/synchronization causes race conditions.
 
-`asReadOnlyBuffer()` ngăn sửa **qua view đó** nhưng không bảo đảm không có luồng khác sửa backing storage. Cần hợp đồng ownership rõ ràng, đặc biệt với buffer được **pool/tái sử dụng**.
+`asReadOnlyBuffer()` blocks writes **through that view**, yet does not stop another owner from mutating the backing storage. Define explicit ownership contracts, especially for **pooled/reused** buffers.
 
-### 6.3. Tránh nhầm với `String.substring()` hoặc `Arrays.copyOf()`
+### 6.3. Avoid Assumptions About `String.substring()` or `Arrays.copyOf()`
 
-Không nên khẳng định mọi API tên “slice/substring” đều zero-copy. Hành vi lưu trữ phụ thuộc **kiểu dữ liệu, Java version và implementation**. Chẳng hạn `Arrays.copyOf(...)` được thiết kế để copy; còn `ByteBuffer.slice()` là view chia sẻ dữ liệu.
+Never claim every "slice/substring" API is zero-copy. Storage behavior depends on **type, Java version, and implementation**. For example, `Arrays.copyOf(...)` explicitly copies, whereas `ByteBuffer.slice()` shares backing storage.
 
-Nếu cần một chuỗi đầu ra sống độc lập với buffer parse lớn, **việc tạo chuỗi/bản sao cần thiết** có thể là quyết định hợp lý. Tối ưu phải dựa trên phép đo vòng đời dữ liệu, không phải chỉ đếm số dòng code.
+If an output string must outlive a huge parse buffer, **allocating the needed string/copy** can be the right call. Base optimizations on measured data lifetimes, not line-counting heuristics.
 
-## 7. Tái sử dụng buffer và object pooling: không phải lúc nào cũng tốt
+## 7. Buffer Reuse and Object Pooling: Not Always Better
 
-Một buffer có thể được tái sử dụng qua nhiều bản ghi:
+A buffer can be reused across records:
 
 ~~~java
 StringBuilder builder = new StringBuilder(256);
@@ -308,69 +308,69 @@ for (Event event : events) {
 }
 ~~~
 
-Đây là **minh họa tuần tự**. `StringBuilder` được tái sử dụng phần buffer ký tự, nhưng **`toString()` vẫn tạo giá trị String** cho kết quả xuất bản. Điều đó có thể cần thiết: `emit()` có thể dùng kết quả bất đồng bộ, và truyền builder mutable cho nó là không an toàn.
+This is a **sequential illustration**. `StringBuilder` reuses its character buffer, yet **`toString()` still allocates a String** for publication. That may be necessary: `emit()` might consume outputs asynchronously, making passing a mutable builder unsafe.
 
-**Không chia sẻ một `StringBuilder` mutable giữa các thread** nếu không có cơ chế đồng bộ/ownership. Nếu dữ liệu từng bản ghi có thể rất lớn, một builder giữ lại capacity cực lớn có thể làm live set tăng dù phần lớn bản ghi nhỏ. Cần quy tắc đặt giới hạn, trim hoặc thay mới khi cần.
+**Never share a mutable `StringBuilder` across threads** without synchronization/ownership. If occasional records are huge, a retained oversized builder keeps its expanded capacity forever, inflating the live set even when typical records are tiny. Enforce capacity bounds, trim, or replace when needed.
 
-### 7.1. Object pooling có thể phản tác dụng
+### 7.1. Object Pooling Can Backfire
 
-Việc đặt tất cả DTO vào một pool riêng không luôn hiệu quả hơn để GC xử lý đối tượng sống ngắn:
+Putting every DTO into a custom object pool does not automatically beat letting the GC reclaim short-lived objects:
 
-| Lợi ích tiềm năng | Chi phí/rủi ro |
+| Potential Benefit | Cost / Risk |
 | --- | --- |
-| Giảm cấp phát buffer lớn hoặc đối tượng khởi tạo đắt | Quản lý acquire/release, reset state |
-| Kiểm soát số buffer in-flight | Block khi pool hết, gây backpressure |
-| Tránh lặp tạo vùng nhớ đặc biệt | Rò rỉ pool, dùng đối tượng sau khi release |
-| Giới hạn chi phí off-heap | Khó xác định ownership, race và lifetime |
+| Cuts allocations of large buffers or costly-to-init objects | Acquire/release lifecycle and state reset overhead |
+| Caps concurrent in-flight buffers | Blocks when pool empties, causing backpressure |
+| Avoids repeatedly allocating specialized memory regions | Pool leaks, use-after-release bugs |
+| Bounds off-heap footprint | Hard-to-reason ownership, races, and lifetimes |
 
-Pooling có thể phù hợp với **buffer lớn, kết nối hoặc tài nguyên có chi phí thiết lập cao**. Với những object Java nhỏ, ngắn hạn, JVM thường đã tối ưu cấp phát; chỉ thêm pool khi benchmark cho thấy lợi ích thực trên workload mục tiêu.
+Pooling fits **large buffers, connections, or expensive-to-construct resources**. For small, short-lived Java objects, modern JVMs already optimize allocation heavily; introduce pooling only when benchmarks prove real gains on your target workload.
 
-### 7.2. Chuỗi, định dạng và logging
+### 7.2. Strings, Formatting, and Logging
 
-Trong đường nóng của pipeline, việc tạo `String.format(...)`, `String.split(...)`, regex/serializer hay log payload của **mọi bản ghi** có thể tốn nhiều allocation hơn phép cộng. Hãy:
+On a pipeline's hot path, calling `String.format(...)`, `String.split(...)`, compiling regexes/serializers, or logging payloads for **every record** can allocate more than the core math itself. Instead:
 
-- Chỉ tạo thông điệp lỗi **khi thật sự lỗi** nếu framework hỗ trợ lazy formatting.
-- Tránh log toàn bộ bản ghi nhạy cảm hoặc dữ liệu cardinality cao.
-- Tái sử dụng cấu hình parser, `Pattern` đã compile khi phù hợp và thread-safe.
-- Quan sát tỷ lệ lỗi, vì tối ưu đường happy path có thể vô ích nếu 40% dữ liệu đang đi qua nhánh quarantine tạo nhiều object.
+- Construct error messages **only when errors actually occur** via lazy formatting where supported.
+- Avoid logging full sensitive records or high-cardinality values.
+- Reuse parser configs and compiled thread-safe `Pattern` instances.
+- Watch error rates: optimizing the happy path accomplishes little if 40% of records hit an object-heavy quarantine path.
 
-Không bỏ mã lỗi/lineage để tăng throughput. Cần ghi đủ thông tin có kiểm soát nhằm **đối soát và xử lý lại**.
+Never strip error codes or lineage to boost throughput. Log controlled metadata sufficient for **reconciliation and reprocessing**.
 
-## 8. Bài toán thực hành: hai cách tính cùng một báo cáo
+## 8. Practice Scenario: Two Ways to Compute the Same Report
 
-**Yêu cầu nghiệp vụ:** từ một batch sự kiện bán hàng đã parse thành Java, tính doanh thu, số sự kiện và tổng số lượng theo SKU. Đồng thời:
+**Business requirements:** from a batch of sales events parsed into Java, compute revenue, event count, and total units by SKU. Additionally:
 
-1. Chuẩn hóa `sku` bằng `trim()` và `toUpperCase(Locale.ROOT)`.
-2. Kiểm tra `eventId` không rỗng; SKU chỉ thuộc `PEN`, `BOOK`, `USB`.
-3. Yêu cầu `quantity > 0`, `unitPriceVnd > 0` và số tiền từng dòng phải vừa `long`.
-4. Loại replay theo `eventId` và **payload chuẩn hóa**, phát hiện conflict nếu cùng ID nhưng khác payload.
-5. Những sự kiện hợp lệ nhưng `reportable=false` được đếm là **FILTERED**, không đưa vào báo cáo.
-6. Chỉ những sự kiện `ACCEPTED` được cộng bằng `Math.addExact`.
-7. Đối soát mọi lần nhận: `ACCEPTED + FILTERED + INVALID + DUPLICATE + CONFLICT`.
+1. Normalize `sku` via `trim()` and `toUpperCase(Locale.ROOT)`.
+2. Verify `eventId` is non-blank; SKU must be `PEN`, `BOOK`, or `USB`.
+3. Require `quantity > 0`, `unitPriceVnd > 0`, and line amount fits in `long`.
+4. Deduplicate replays by `eventId` and **normalized payload**; flag conflicts when the same ID carries a different payload.
+5. Valid events with `reportable=false` are counted as **FILTERED**, excluded from the report.
+6. Only `ACCEPTED` events are summed via `Math.addExact`.
+7. Reconcile all deliveries: `ACCEPTED + FILTERED + INVALID + DUPLICATE + CONFLICT`.
 
-**Phạm vi:** minh họa **batch hữu hạn** có event ID duy nhất toàn batch. Nguồn và sink thực tế có thể cần khóa ghép `(source,eventId)`, state dedup xuyên batch, checkpoint, điều chỉnh/hoàn tiền, và chính sách retry.
+**Scope:** illustrates a **bounded batch** with batch-wide unique event IDs. Production sources and sinks may require composite keys `(source,eventId)`, cross-batch dedup state, checkpoints, adjustments/refunds, and retry policies.
 
-### 8.1. Bộ dữ liệu gồm 13 lần nhận
+### 8.1. Dataset of 13 Deliveries
 
-| Dòng | ID | SKU | Lượng | Đơn giá VND | Reportable | Phân loại |
+| Row | ID | SKU | Qty | Unit Price VND | Reportable | Classification |
 | ---: | --- | --- | ---: | ---: | --- | --- |
-| R-01 | E-01 | ` pen ` | 2 | 5.000 | Có | ACCEPTED |
-| R-02 | E-02 | BOOK | 1 | 20.000 | Có | ACCEPTED |
-| R-03 | E-03 | PEN | 3 | 5.000 | Có | ACCEPTED |
-| R-04 | E-04 | BOOK | 2 | 20.000 | Có | ACCEPTED |
-| R-05 | E-05 | USB | 1 | 75.000 | Có | ACCEPTED |
-| R-06 | E-06 | PEN | 1 | 5.000 | Có | ACCEPTED |
-| R-07 | E-02 | BOOK | 1 | 20.000 | Có | DUPLICATE của R-02 |
-| R-08 | E-07 | PEN | **0** | 5.000 | Có | INVALID_QUANTITY |
-| R-09 | E-08 | BOOK | 1 | **−2** | Có | INVALID_PRICE |
-| R-10 | E-09 | BOOK | 1 | 20.000 | Không | FILTERED |
-| R-11 | E-10 | USB | 2 | 75.000 | Không | FILTERED |
-| R-12 | E-01 | PEN | **4** | 5.000 | Có | CONFLICT với R-01 |
-| R-13 | E-11 | BOOK | 3 | 20.000 | Có | ACCEPTED |
+| R-01 | E-01 | ` pen ` | 2 | 5,000 | Yes | ACCEPTED |
+| R-02 | E-02 | BOOK | 1 | 20,000 | Yes | ACCEPTED |
+| R-03 | E-03 | PEN | 3 | 5,000 | Yes | ACCEPTED |
+| R-04 | E-04 | BOOK | 2 | 20,000 | Yes | ACCEPTED |
+| R-05 | E-05 | USB | 1 | 75,000 | Yes | ACCEPTED |
+| R-06 | E-06 | PEN | 1 | 5,000 | Yes | ACCEPTED |
+| R-07 | E-02 | BOOK | 1 | 20,000 | Yes | DUPLICATE of R-02 |
+| R-08 | E-07 | PEN | **0** | 5,000 | Yes | INVALID_QUANTITY |
+| R-09 | E-08 | BOOK | 1 | **−2** | Yes | INVALID_PRICE |
+| R-10 | E-09 | BOOK | 1 | 20,000 | No | FILTERED |
+| R-11 | E-10 | USB | 2 | 75,000 | No | FILTERED |
+| R-12 | E-01 | PEN | **4** | 5,000 | Yes | CONFLICT with R-01 |
+| R-13 | E-11 | BOOK | 3 | 20,000 | Yes | ACCEPTED |
 
-**Kết quả đúng:**
+**Expected counts:**
 
-| Nhánh | Số lần nhận |
+| Branch | Deliveries |
 | --- | ---: |
 | ACCEPTED | **7** |
 | FILTERED | **2** |
@@ -379,51 +379,51 @@ Không bỏ mã lỗi/lineage để tăng throughput. Cần ghi đủ thông tin
 | CONFLICT | **1** |
 | **INPUT** | **13** |
 
-Đối soát:
+Reconciliation:
 
 \[
 13=7+2+2+1+1
 \]
 
-Tổng theo SKU:
+Totals by SKU:
 
-| SKU | Sự kiện accepted | Tổng sản phẩm | Tổng doanh thu |
+| SKU | Accepted Events | Total Units | Total Revenue |
 | --- | ---: | ---: | ---: |
-| BOOK | 3 | 6 | **120.000 VND** |
-| PEN | 3 | 6 | **30.000 VND** |
-| USB | 1 | 1 | **75.000 VND** |
-| **Tổng** | **7** | **13** | **225.000 VND** |
+| BOOK | 3 | 6 | **120,000 VND** |
+| PEN | 3 | 6 | **30,000 VND** |
+| USB | 1 | 1 | **75,000 VND** |
+| **Total** | **7** | **13** | **225,000 VND** |
 
-Trong phần thực hành, hai cách triển khai phải tạo ra **cùng bảng kết quả trên**, kể cả khi một cách tạo các danh sách/record trung gian còn cách kia tránh phần lớn những biểu diễn ấy.
+In the code below, both implementations must produce **the exact same results**, even though one builds intermediate lists/records while the other avoids most of those representations.
 
-## 9. Java 17: phiên bản materialized và phiên bản one-pass
+## 9. Java 17: Materialized Version vs One-Pass Version
 
-Mã đầy đủ dưới đây chủ ý giữ nghiệp vụ giống nhau để so sánh **cấu trúc dữ liệu cần cấp phát**, không khẳng định mức tăng tốc bằng một tỷ lệ chưa đo.
+The complete code below intentionally keeps identical business logic to compare **allocated data structures**, without claiming an unmeasured speedup percentage.
 
-**Phiên bản A – materialized:**
+**Version A – materialized:**
 
 ~~~text
 input
-→ List đã chuẩn hóa (tạo Event mới)
-→ List hợp lệ
-→ Map dedup + List duy nhất
-→ List selected
-→ Map<SKU, Metric record> bằng Stream collector
+→ normalized List (new Event per item)
+→ valid List
+→ dedup Map + unique List
+→ selected List
+→ Map<SKU, Metric record> via Stream collector
 ~~~
 
-**Phiên bản B – one-pass:**
+**Version B – one-pass:**
 
 ~~~text
-input → chuẩn hóa các giá trị cục bộ
-      → validate / tra Map dedup
-      → tăng bộ đếm nhánh
-      → cập nhật MutableMetric theo SKU
-      → đóng băng kết quả Metric để xuất
+input → normalize into local variables
+      → validate / check dedup Map
+      → increment branch counter
+      → update MutableMetric per SKU
+      → freeze Metric results for output
 ~~~
 
-### 9.1. Chương trình hoàn chỉnh
+### 9.1. Complete Program
 
-Lưu thành **AllocationAwarePipelineDemo.java**, chạy với **Java 17 trở lên**:
+Save as **AllocationAwarePipelineDemo.java** and run on **Java 17 or higher**:
 
 ~~~java
 import java.util.*;
@@ -521,7 +521,7 @@ public class AllocationAwarePipelineDemo {
         );
     }
 
-    // A: minh hoa nhieu danh sach va object trung gian.
+    // A: illustrates multiple intermediate lists and objects.
     static Report materialized(List<Event> input) {
         List<Event> normalized = input.stream()
             .map(AllocationAwarePipelineDemo::normalize)
@@ -571,14 +571,14 @@ public class AllocationAwarePipelineDemo {
         );
     }
 
-    // State mutable duoc so huu boi DUY NHAT mot luong xu ly.
+    // Mutable state owned by a SINGLE execution thread.
     static final class MutableMetric {
         private long events;
         private long units;
         private long revenueVnd;
 
         void add(long quantity, long unitPriceVnd) {
-            // Tinh het gia tri moi truoc khi mutate state.
+            // Compute all new values before mutating state.
             long amount = Math.multiplyExact(
                 quantity, unitPriceVnd
             );
@@ -597,7 +597,7 @@ public class AllocationAwarePipelineDemo {
         }
     }
 
-    // B: khong can Event chuan hoa, valid/unique/selected List.
+    // B: avoids normalized Event objects and valid/unique/selected lists.
     static Report onePass(List<Event> input) {
         Map<String, Payload> firstById = new HashMap<>();
         Map<String, MutableMetric> stateBySku =
@@ -622,7 +622,7 @@ public class AllocationAwarePipelineDemo {
                 continue;
             }
 
-            // Khong tao Payload moi khi key da ton tai.
+            // Avoid allocating a new Payload when the key already exists.
             Payload first = firstById.get(id);
             if (first != null) {
                 if (first.sku().equals(sku)
@@ -654,7 +654,7 @@ public class AllocationAwarePipelineDemo {
             accepted++;
         }
 
-        // Materialize CHI ket qua cuoi theo so SKU, khong theo N.
+        // Materialize ONLY the final result per SKU, not per N.
         Map<String, Metric> bySku = new TreeMap<>();
         stateBySku.forEach((sku, state) ->
             bySku.put(sku, state.snapshot()));
@@ -740,14 +740,14 @@ public class AllocationAwarePipelineDemo {
 }
 ~~~
 
-Chạy:
+Run:
 
 ~~~bash
 javac AllocationAwarePipelineDemo.java
 java AllocationAwarePipelineDemo
 ~~~
 
-Đầu ra dự kiến:
+Expected output:
 
 ~~~text
 input=13 accepted=7 filtered=2 invalid=2 duplicate=1 conflict=1
@@ -758,265 +758,265 @@ grandTotalVnd=225000
 baselineEqualsFused=true
 ~~~
 
-### 9.2. Vì sao one-pass tiết kiệm hơn về cấu trúc?
+### 9.2. Why Is One-Pass Structurally More Economical?
 
-| Thành phần | Materialized | One-pass |
+| Component | Materialized | One-Pass |
 | --- | --- | --- |
-| `Event` chuẩn hóa mới | Có thể tạo **một record cho mỗi input** | Dùng các giá trị cục bộ, không tạo record chuẩn hóa |
-| `List<Event>` hợp lệ | Có | Không |
-| `List<Event>` duy nhất | Có | Không |
-| `List<Event>` selected | Có | Không |
-| `Payload` cho dedup | Tạo trước `putIfAbsent`, kể cả lần nhận trùng | Chỉ tạo khi ID mới |
-| Trạng thái nhóm | Immutable `Metric` từ mỗi event và kết quả merge | Một `MutableMetric` cho mỗi SKU |
-| Kết quả cuối | `Map<SKU,Metric>` | Cũng `Map<SKU,Metric>` |
-| Kiểm tra overflow | `Math.multiplyExact/addExact` | Cùng chính sách |
-| Bất biến đầu ra | 13 = 7 + 2 + 2 + 1 + 1 | Cùng bất biến |
+| New normalized `Event` | Allocates **one record per input** | Uses local variables; no normalized record |
+| Valid `List<Event>` | Yes | No |
+| Unique `List<Event>` | Yes | No |
+| Selected `List<Event>` | Yes | No |
+| `Payload` for dedup | Allocated before `putIfAbsent`, even on duplicates | Allocated only for new IDs |
+| Group state | Immutable `Metric` per event plus merge outputs | One `MutableMetric` per SKU |
+| Final output | `Map<SKU,Metric>` | Also `Map<SKU,Metric>` |
+| Overflow checks | `Math.multiplyExact/addExact` | Same policy |
+| Output invariant | 13 = 7 + 2 + 2 + 1 + 1 | Identical invariant |
 
-**Điểm đáng chú ý:** One-pass **vẫn cần** `Map<eventId,Payload>` để khử trùng lặp chính xác trong toàn batch. Tối ưu không thể xóa đi dữ liệu cần thiết cho hợp đồng.
+**Notable point:** One-pass **still needs** `Map<eventId,Payload>` for exact batch-wide deduplication. Optimization cannot eliminate state mandated by the contract.
 
-Nếu \(N\) là số bản ghi nguồn, \(U\) là số ID hợp lệ duy nhất và \(K\) là số SKU:
+If \(N\) is source record count, \(U\) is unique valid ID count, and \(K\) is SKU count:
 
-- Bản materialized giữ thêm các danh sách trung gian có tổng số tham chiếu **tỷ lệ với \(N\)**; state dedup giữ **\(O(U)\)** phần tử; aggregate giữ **\(O(K)\)**.
-- Bản one-pass không giữ các danh sách trung gian, nhưng vẫn có **\(O(U+K)\)** state.
-- Trong ví dụ, **danh sách `input` đã nằm sẵn trong RAM**, nên tổng bộ nhớ chương trình vẫn có thành phần **\(O(N)\)** ở **cả hai cách**. Lợi ích one-pass rõ hơn khi dữ liệu được đọc **từng bản ghi từ nguồn** thay vì pre-load toàn bộ.
+- Materialized holds intermediate lists whose references scale **with \(N\)**; dedup state holds **\(O(U)\)** entries; aggregation holds **\(O(K)\)**.
+- One-pass drops the intermediate lists, yet still holds **\(O(U+K)\)** state.
+- In the demo, **the `input` list already sits in RAM**, so total program memory still includes **\(O(N)\)** in **both versions**. One-pass shines when streaming **record-by-record from an external source** instead of preloading everything.
 
-**Không kết luận one-pass luôn nhanh hơn:** vòng lặp có nhiều nhánh, `HashMap` lookup và thay đổi locality; Stream collector có thể được JIT tối ưu tốt. Phải **benchmark** đúng workload, dữ liệu và phiên bản JVM trước khi công bố kết quả hiệu năng.
+**Never assume one-pass is always faster:** a multi-branch loop involves `HashMap` lookups and different locality, while Stream collectors can be heavily optimized by JIT. Always **benchmark** on your actual workload, data, and JVM version before claiming speedup figures.
 
-### 9.3. Một khác biệt quan trọng: quyền sở hữu mutable state
+### 9.3. One Crucial Difference: Ownership of Mutable State
 
-`MutableMetric` trong one-pass **chỉ được một luồng cập nhật**. Không dùng nguyên trạng nó với:
+`MutableMetric` in one-pass **must be updated by a single thread**. Never use it as-is inside:
 
 ~~~java
 input.parallelStream().forEach(e -> {
-    // KHONG cap nhat chung HashMap<String, MutableMetric>
-    // trong nhieu thread ma khong co thiet ke dong bo.
+    // NEVER mutate a shared HashMap<String, MutableMetric>
+    // across multiple threads without proper synchronization design.
 });
 ~~~
 
-Trong xử lý song song, có thể:
+In parallel execution, you can:
 
-- Dùng accumulator **cục bộ mỗi partition/thread**, sau đó merge bằng phép toán hợp lệ.
-- Dùng collector có **supplier, accumulator, combiner** phù hợp và không chia sẻ mutable container sai cách.
-- Giữ keyed state trong một worker theo khóa hoặc dùng state backend có cơ chế đồng bộ.
+- Use **partition/thread-local** accumulators and merge with an associative combiner.
+- Use a collector with proper **supplier, accumulator, and combiner** without sharing mutable containers improperly.
+- Keep keyed state owned by one worker per key, or use a synchronized state backend.
 
-**Đừng đổi tính đúng đắn concurrency để đổi lấy ít allocation.** Tối ưu chỉ được chấp nhận khi cả phép gộp, đếm replay và sink vẫn đúng.
+**Never sacrifice concurrency correctness for fewer allocations.** Optimizations are valid only when merges, replay counts, and sinks remain accurate.
 
-## 10. Độ phức tạp và chi phí tài nguyên cần đánh giá
+## 10. Complexity and Resource Costs to Evaluate
 
-| Thao tác | Chi phí điển hình | Điểm cần lưu ý |
+| Operation | Typical Cost | Points to Watch |
 | --- | --- | --- |
-| Quét \(N\) sự kiện | \(O(N)\) | Còn chi phí parse và đọc I/O |
-| `HashMap.get/put` | Gần \(O(1)\) trung bình | Phụ thuộc hash, tải, collision, resize |
-| `TreeMap.get/put` | \(O(\log K)\) | Duy trì thứ tự khóa, có chi phí nút |
-| Giữ toàn bộ `List<Event>` | \(O(N)\) tham chiếu + đối tượng | Có thể kéo dài live set |
-| Aggregate gọn theo SKU | \(O(K)\) state | Một số khóa nóng vẫn nghẽn |
-| Exact dedup theo event ID | \(O(U)\) state | Luồng vô hạn cần retention/persistent state |
-| Sort \(N\) sự kiện | \(O(N\log N)\) thời gian | Thường cần buffer tạm và giữ dữ liệu |
-| Giữ top-k bằng heap | \(O(k)\) state, \(O(N\log k)\) điển hình | Khóa, tie-break và ordering phải cố định |
-| Serialize lại toàn bộ object graph | Phụ thuộc số bytes và cấu trúc | Có thể chiếm nhiều CPU/network |
+| Scan \(N\) events | \(O(N)\) | Plus parsing and I/O read cost |
+| `HashMap.get/put` | Near \(O(1)\) average | Depends on hashes, load factor, collisions, resizing |
+| `TreeMap.get/put` | \(O(\log K)\) | Maintains key order, node overhead |
+| Hold full `List<Event>` | \(O(N)\) references + objects | Can inflate live set |
+| Compact aggregate by SKU | \(O(K)\) state | Hot keys can still bottleneck |
+| Exact dedup by event ID | \(O(U)\) state | Unbounded streams need retention/persistent state |
+| Sort \(N\) events | \(O(N\log N)\) time | Often needs temporary buffers and retained data |
+| Top-k via heap | \(O(k)\) state, typically \(O(N\log k)\) | Keys, tie-breakers, and ordering must be fixed |
+| Reserialize entire object graph | Proportional to bytes & structure | Can dominate CPU/network |
 
-Không được lấy **Big-O** làm số đo thời gian thật. Hai phương án đều \(O(N)\) nhưng khác **số lần quét, số bytes chép, loại đối tượng, branch prediction, locality và hành vi GC**.
+Never treat **Big-O** as a real runtime measurement. Two \(O(N)\) approaches can differ vastly in **scan passes, bytes copied, object types, branch prediction, cache locality, and GC behavior**.
 
-### 10.1. Cấp phát lại `HashMap` và `ArrayList`
+### 10.1. Resizing `HashMap` and `ArrayList`
 
-`ArrayList` và `HashMap` có thể phải tăng capacity khi số phần tử tăng, gây cấp phát/copy/rehash. Khi biết trước **ước lượng kích thước đáng tin**, tạo capacity phù hợp có thể giảm lần mở rộng:
+`ArrayList` and `HashMap` resize capacity as elements grow, triggering allocation/copying/rehashing. When you have a **reliable size estimate**, pre-sizing capacity cuts resizing overhead:
 
 ~~~java
 List<Event> batch = new ArrayList<>(expectedBatchSize);
 Map<String, Payload> dedup = new HashMap<>(estimatedUniqueKeys);
 ~~~
 
-`estimatedUniqueKeys` là **gợi ý capacity**, không phải cam kết số phần tử thực tế hoặc số bucket chính xác. Đặt capacity quá lớn có thể làm phí heap và tăng chi phí khởi tạo; đừng cấp phát cho peak giả định rất xa nếu workload thường nhỏ.
+`estimatedUniqueKeys` is a **capacity hint**, not a guarantee of actual count or exact bucket count. Over-sizing for a distant worst-case peak wastes heap and initialization cost on typically small workloads.
 
-Trong bài toán streaming, một bảng dedup không hết hạn vẫn sẽ tăng theo số ID mới. Pre-size không giải quyết **giới hạn bộ nhớ về lâu dài**.
+In streaming, an unexpiring dedup table still grows with new IDs. Pre-sizing does not solve **long-term memory bounds**.
 
-## 11. Tối ưu các điểm shuffle, join và serialization
+## 11. Optimizing Shuffle, Joins, and Serialization
 
-Giảm allocation trong một JVM chưa đủ nếu pipeline phân tán vẫn gửi quá nhiều dữ liệu qua mạng.
+Cutting allocations inside one JVM is not enough if a distributed pipeline ships bloated payloads over the network.
 
-### 11.1. Giảm bytes trước shuffle
+### 11.1. Shrink Bytes Before Shuffling
 
-Ví dụ pipeline muốn tổng doanh thu theo SKU:
-
-~~~text
-Raw events  → parse/validate/dedup → (sku, amount)
-                                     ↓
-                                  shuffle
-                                     ↓
-                              group / aggregate
-~~~
-
-Chỉ shuffle **khóa SKU và amount cần thiết** thay vì cả JSON payload lớn sẽ giảm bytes truyền. Khi phép gộp phù hợp và các partition không chồng lấn, có thể **partial aggregate** trước shuffle:
+Suppose a pipeline computes total revenue by SKU:
 
 ~~~text
-Worker A: (PEN, 10.000), (PEN, 15.000) → (PEN, 25.000)
-Worker B: (PEN,  5.000), (BOOK,20.000) → (PEN,5.000),(BOOK,20.000)
-Fan-in: PEN=30.000, BOOK=20.000
+Raw events → parse/validate/dedup → (sku, amount)
+                                    ↓
+                                 shuffle
+                                    ↓
+                             group / aggregate
 ~~~
 
-**Điều kiện:** cùng đơn vị VND, cùng cửa sổ/rule version, dedup đúng phạm vi và phép merge bảo toàn bất biến. Không được partial aggregate trước một phép join/filter có thể thay đổi tập đóng góp, trừ khi chứng minh được ngữ nghĩa tương đương.
+Shuffling only **the needed SKU key and amount** instead of the entire raw JSON payload cuts network bytes. When the merge is associative and partitions do not overlap, **partial aggregation** before shuffling reduces traffic further:
 
-### 11.2. Join và biểu diễn trung gian
+~~~text
+Worker A: (PEN, 10,000), (PEN, 15,000) → (PEN, 25,000)
+Worker B: (PEN,  5,000), (BOOK,20,000) → (PEN,5,000),(BOOK,20,000)
+Fan-in: PEN=30,000, BOOK=20,000
+~~~
 
-Khi join dữ liệu đơn hàng với danh mục sản phẩm:
+**Conditions:** identical VND unit, identical window/rule version, properly scoped deduplication, and an invariant-preserving merge. Never partially aggregate before a join or filter that alters which records contribute, unless proven semantically equivalent.
 
-- Chỉ giữ các trường tham chiếu mà phép join và kết quả thật sự cần.
-- Tránh **join ra object đầy đủ**, rồi lọc bỏ hầu hết các cột ngay sau đó.
-- Nếu dùng lookup cache, xác định version/TTL và khi nào được phép dùng giá trị cũ.
-- Khi cùng khóa xuất hiện ở nhiều nguồn, phân biệt join key với event dedup key.
-- Nếu thực hiện batch hash join, giữ bảng nhỏ ở bộ nhớ có thể giảm shuffle; nhưng sai ước lượng kích thước có thể gây OOM.
+### 11.2. Joins and Intermediate Representations
 
-### 11.3. Serialization có thể triệt tiêu lợi ích
+When joining orders with a product catalog:
 
-Một object Java nhỏ không đồng nghĩa message truyền qua mạng nhỏ nếu serializer thêm metadata, field name, schema, framing hoặc encode dữ liệu nhiều lần. Chọn định dạng:
+- Keep only reference columns actually needed by the join and downstream output.
+- Avoid **joining into bloated full objects** only to project away most columns right afterward.
+- If using a lookup cache, define version/TTL rules and staleness boundaries.
+- When keys repeat across sources, separate join keys from event dedup keys.
+- In batch hash joins, keeping the small side in memory cuts shuffle, yet underestimating its size can cause OOM.
 
-- Có schema rõ và version phù hợp.
-- Không mang các trường không dùng.
-- Có khả năng phân biệt null, missing, delete/tombstone.
-- Có chi phí CPU/GC/bytes phù hợp.
-- Không làm mất độ chính xác tiền, timestamp hoặc ID.
+### 11.3. Serialization Can Erase Local Gains
 
-**Tối ưu size không được tự thay đổi định nghĩa dữ liệu**: giảm số chữ số tiền, cast timestamp hoặc lược bỏ before-image có thể khiến downstream sai ngay cả khi tốc độ tăng.
+A compact Java object does not mean small network messages if the serializer adds verbose metadata, field names, schema headers, framing, or re-encodes repeatedly. Pick a format that:
 
-## 12. Batch, streaming và xử lý phân tán
+- Has explicit schemas and compatible versioning.
+- Carries no unused fields.
+- Distinguishes null, missing, and delete/tombstone markers.
+- Balances CPU, GC, and byte footprint.
+- Preserves precision on money, timestamps, and IDs.
 
-### 12.1. Batch hữu hạn
+**Size optimization must never silently alter data definitions**: truncating monetary decimals, casting timestamps, or dropping before-images breaks downstream accuracy even if throughput jumps.
 
-Ở batch, có thể cân bằng tốc độ và bộ nhớ bằng:
+## 12. Batch, Streaming, and Distributed Execution
 
-1. Đọc dữ liệu theo chunk phù hợp, tránh load toàn bộ nếu không cần.
-2. Chỉ parse trường cần thiết và ghi lỗi có đủ lineage.
-3. Duyệt một lượt những phép toán tương thích.
-4. Tích lũy theo khóa thay vì giữ list trong group khi chỉ cần count/sum.
-5. Khi cần sort/join, đặt buffer/memory budget và spill ra đĩa nếu engine hỗ trợ.
-6. Đối soát tổng input, accepted, filtered, invalid, duplicate, conflict và kết quả tổng hợp.
+### 12.1. Bounded Batch
 
-Một batch phải cần **kết quả cuối chính xác** có thể chọn fail-fast khi phép tổng tràn số hoặc dữ liệu trọng yếu thiếu. Không bỏ bản ghi lỗi để đạt KPI throughput đẹp rồi công bố tổng thiếu.
+In batch jobs, balance speed and memory by:
 
-### 12.2. Streaming liên tục
+1. Reading in appropriately sized chunks, avoiding loading everything upfront.
+2. Parsing only needed fields while preserving error lineage.
+3. Combining compatible operations in a single pass.
+4. Accumulating per key instead of retaining per-group lists when only counts/sums are needed.
+5. Setting buffer/memory budgets and disk spill for sorts/joins when supported.
+6. Reconciling input, accepted, filtered, invalid, duplicate, conflict, and aggregated totals.
 
-Streaming có **nguồn không kết thúc**, nên “ít allocation mỗi bản ghi” chưa đủ. Cần giới hạn **số bản ghi đang đồng thời chờ xử lý** và **state được giữ**:
+A batch needing **exact final results** may fail fast on integer overflow or missing critical data. Never discard bad records just to boost throughput metrics and emit incomplete totals.
 
-| Câu hỏi | Thiết kế cần chốt |
+### 12.2. Continuous Streaming
+
+Streaming has an **unbounded source**, so "low allocation per record" is not enough. Bound both **concurrent in-flight records** and **retained state**:
+
+| Question | Design Decision Needed |
 | --- | --- |
-| **Đọc nguồn** | Bao nhiêu message/batch, buffer tối đa bao nhiêu? |
-| **Giải mã** | Buffer nào có thể tái sử dụng và khi nào downstream đã đọc xong? |
-| **Dedup** | Giữ key bao lâu, theo event time hay processing time? |
-| **Window** | Tumbling/sliding/session, số window đang mở và allowed lateness? |
-| **State** | Số key, state size và backend RAM/disk phân tầng? |
-| **Backpressure** | Downstream chậm thì điều tiết, queue hoặc tạm dừng nguồn ra sao? |
-| **Retry** | Có replay vượt thời hạn giữ state không? |
-| **Checkpoint** | State, offset và sink được khôi phục nhất quán không? |
+| **Source read** | How many messages/batches, max buffer size? |
+| **Decoding** | Which buffers can be reused and when has downstream finished reading? |
+| **Deduplication** | How long are keys kept, by event time or processing time? |
+| **Windows** | Tumbling/sliding/session, max open windows, allowed lateness? |
+| **State** | Key count, state size, tiered RAM/disk backend? |
+| **Backpressure** | How are queues, throttling, or source pauses handled when downstream lags? |
+| **Retries** | Can replays arrive past the state retention horizon? |
+| **Checkpoints** | Are state, offsets, and sinks recovered consistently? |
 
-Một buffer tái sử dụng chỉ an toàn khi người nhận **không còn giữ tham chiếu** khi buffer được ghi đè. Nếu pipeline bất đồng bộ, cần cơ chế reference counting/ownership, copy phòng vệ hoặc buffer pool có hợp đồng release rõ ràng.
+A reused buffer is safe only when the receiver **no longer holds references** when the buffer is overwritten. In asynchronous pipelines, use reference counting/ownership, defensive copies, or buffer pools with explicit release contracts.
 
-### 12.3. Phân tán và chi phí mạng
+### 12.3. Distributed and Network Costs
 
-Khi chia cho nhiều worker:
+Across multiple workers:
 
-- Projection và filter trước shuffle có thể giảm lượng bytes truyền.
-- Partial aggregation có thể giảm số bản ghi fan-in nếu phép gộp hợp lệ.
-- Mỗi worker cần quản lý **đỉnh bộ nhớ**, không chỉ mức trung bình.
-- Hot keys và partition skew có thể gây nghẽn một worker dù tổng cluster còn nhiều RAM.
-- Nhiều worker dùng chung mutable state không có đồng bộ có thể gây race và sai số liệu.
-- Chuyển partition/rebalance cần migration state; không tự xóa dedup để tiết kiệm RAM nếu sẽ cho replay lọt.
-- Checkpoint, serialization state và lưu bản sao cũng tiêu tốn tài nguyên; giảm object trên hot path có thể chuyển áp lực sang backend hoặc network.
+- Early projection and filtering before shuffle cut network bytes.
+- Partial aggregation cuts fan-in rows when combiners are valid.
+- Each worker must bound **peak memory**, not cluster averages.
+- Hot keys and partition skew can bottleneck one worker even with ample cluster RAM.
+- Unsynchronized shared mutable state causes races and corrupted totals.
+- Partition rebalancing requires state migration; never wipe dedup state just to save RAM if replays can slip through.
+- Checkpointing, state serialization, and replication consume resources too; cutting hot-path objects can shift pressure onto state backends or the network.
 
-**Không phải giảm copy ở mọi nơi**: một bản sao qua ranh giới process/thread giúp độc lập ownership và failure domain. Đôi khi một copy đúng chỗ vừa an toàn vừa nhanh hơn việc đồng bộ nhiều đối tượng mutable chia sẻ.
+**Do not eliminate copying everywhere**: copying across process or thread boundaries isolates ownership and failure domains. Sometimes a well-placed copy is both safer and faster than synchronizing shared mutable objects.
 
-## 13. Đo thay vì đoán: phân tích hiệu năng và tính đúng
+## 13. Measure Rather Than Guess: Profiling Performance and Correctness
 
-### 13.1. Đặt mục tiêu đo cụ thể
+### 13.1. Set Concrete Measurement Goals
 
-Một thay đổi nên trả lời:
+Any optimization should answer:
 
-- Giảm **bytes cấp phát trên mỗi sự kiện** bao nhiêu?
-- Giảm **peak heap/live set** hay chỉ giảm số object ngắn hạn?
-- Thay đổi **throughput (events/s)** và **end-to-end p95/p99 latency** thế nào?
-- Có giảm **GC pause**, số lần GC hoặc mức sử dụng CPU không?
-- Có tăng chi phí lookup, branch, contention hoặc serialize ở một điểm khác không?
-- Khi tải tăng đột biến, **backpressure** và memory budget có còn ổn định?
-- Kết quả nghiệp vụ và phân loại lỗi có **giống phiên bản trước** không?
+- By how much did **bytes allocated per event** drop?
+- Did **peak heap / live set** drop, or only transient short-lived objects?
+- How did **throughput (events/s)** and **end-to-end p95/p99 latency** change?
+- Did **GC pause time**, GC frequency, or CPU usage drop?
+- Did lookup, branch, contention, or serialization costs rise elsewhere?
+- Under traffic spikes, do **backpressure** and memory budgets remain stable?
+- Are business outputs and error classifications **identical to the baseline**?
 
-### 13.2. Công cụ và cách kiểm chứng trên JVM
+### 13.2. JVM Tools and Verification Techniques
 
-| Công cụ/kỹ thuật | Điều có thể quan sát | Lưu ý |
+| Tool / Technique | What It Observes | Notes |
 | --- | --- | --- |
-| **JDK Flight Recorder (JFR)** | Allocation hotspots, CPU, GC, object statistics tùy event được bật | Cần cấu hình phù hợp; ghi đo cũng có overhead |
-| **JVM GC logs** | Số lần GC, pause, heap usage trước/sau GC | Không cho biết trực tiếp nguyên nhân nghiệp vụ |
-| **Heap dump/profiler** | Retained objects, đường giữ tham chiếu | Có thể nặng và chứa dữ liệu nhạy cảm |
-| **JMH benchmark** | Throughput, average time, sample time, allocation khi có profiler phù hợp | Cần warmup, fork, tránh dead-code elimination |
-| **Load test end-to-end** | Lag, p95/p99, network, backpressure, sink | Phản ánh cả connector/state/sink |
-| **Differential/property tests** | Tính đúng giữa hai thuật toán | Không thay thế benchmark, nhưng bắt buộc trước tối ưu |
+| **JDK Flight Recorder (JFR)** | Allocation hotspots, CPU, GC, object stats per enabled events | Requires proper config; recording adds slight overhead |
+| **JVM GC logs** | GC frequency, pause duration, pre/post-GC heap usage | Does not directly identify business causes |
+| **Heap dump / profiler** | Retained objects, GC root reference chains | Can be large and contain sensitive data |
+| **JMH benchmark** | Throughput, average/sample time, allocations with suitable profilers | Needs warm-up, forks, dead-code-elimination guards |
+| **End-to-end load test** | Lag, p95/p99, network, backpressure, sink | Reflects full connector/state/sink behavior |
+| **Differential/property tests** | Equivalence between two implementations | Not a benchmark, yet mandatory before optimizing |
 
-Ví dụ bật JFR cho một **ứng dụng Java thật** theo cấu hình môi trường:
+Example command enabling JFR on a **real Java application** per environment policy:
 
 ~~~bash
 java -XX:StartFlightRecording=filename=processing.jfr,dumponexit=true -jar processing-app.jar
 ~~~
 
-Đây chỉ là **lệnh minh họa**; bài tập không yêu cầu thực thi hay tạo file JFR. Chạy profiling trong môi trường có quyền và dữ liệu phù hợp, không công bố heap dump chứa payload nhạy cảm.
+This is an **illustrative command**; this lesson does not require running or generating JFR files. Profile only in authorized environments on appropriate data, and never expose heap dumps holding sensitive payloads.
 
-### 13.3. Thử nghiệm công bằng
+### 13.3. Fair Comparisons
 
-Để so hai cách materialized/one-pass:
+To compare materialized vs one-pass fairly:
 
-1. Giữ cùng tập dữ liệu, schema, số lượng group, tỷ lệ lỗi, tỷ lệ duplicate và kích thước payload.
-2. Giữ cùng JDK, GC, cấu hình heap, CPU và nguồn/sink.
-3. Warm up đủ để JIT có cơ hội tối ưu.
-4. Chạy nhiều lần độc lập, thu cả throughput và phân bố latency; không chỉ một thời gian đơn lẻ.
-5. Không tính tạo input vào một bên nhưng không tính vào bên kia nếu đang đo riêng thuật toán.
-6. Tránh loại bỏ kết quả tính toán hoặc để benchmark bị tối ưu toàn bộ vì không sử dụng đầu ra.
-7. Xác minh **bằng đối soát đầu ra trước và sau mỗi đợt đo**.
+1. Use the exact same dataset, schema, group count, error rate, duplicate rate, and payload sizes.
+2. Use the exact same JDK, GC, heap settings, CPU, and source/sink.
+3. Warm up sufficiently so JIT optimizations stabilize.
+4. Run multiple independent trials capturing both throughput and latency distributions—never a single timing run.
+5. Do not include input setup in one side's timing while excluding it from the other when measuring the algorithm alone.
+6. Prevent dead-code elimination from optimizing away unused computation.
+7. Verify **output reconciliation before and after every benchmark**.
 
-Mục tiêu có thể là giảm **allocation rate/GC pause** trong khi throughput giữ nguyên; không phải mọi cải tiến đều thể hiện ở thời gian chạy một batch rất nhỏ.
+Success may mean lower **allocation rate / GC pauses** at constant throughput; not every improvement shows up in wall-clock time on tiny batches.
 
-## 14. Các lỗi tối ưu thường gặp
+## 14. Common Optimization Pitfalls
 
-| Cách làm dễ sai | Hậu quả | Hướng xử lý |
+| Pitfall | Consequence | Fix |
 | --- | --- | --- |
-| Gọi `.toList()` sau mọi `map/filter` | Tạo nhiều danh sách trung gian | Nối các bước lười hoặc gộp vòng lặp khi ngữ nghĩa cho phép |
-| Dùng `groupingBy(..., toList())` chỉ để tính `sum` | Giữ toàn bộ bản ghi trong mỗi nhóm | Aggregate trực tiếp theo khóa |
-| Giữ object graph JSON đầy đủ suốt pipeline | Tăng parse, boxing, memory retention | Projection/typed decode khi đủ hợp đồng |
-| Dùng `List<Long>` cho số đo đã có `long[]` | Boxing và chi phí object | Primitive arrays/streams khi hợp lý |
-| Tạo `new Random/Pattern/formatter` trên hot path | Chi phí không cần thiết hoặc sai hành vi | Quản lý trạng thái, cache cấu hình an toàn |
-| Tạo `new StringBuilder()` cho mỗi bản ghi | Có thể tạo buffer ngắn hạn quá nhiều | Tái sử dụng có ownership và capacity giới hạn |
-| Dùng mutable object chung giữa thread | Race và state sai | Partition-local state hoặc đồng bộ phù hợp |
-| Reuse buffer trước khi sink đọc xong | Payload bị thay đổi, dữ liệu hỏng | Ownership, copy phòng vệ hoặc release protocol |
-| Giữ `subList` của list khổng lồ trong cache | Có thể giữ cả backing storage sống lâu | Copy đúng phần cần giữ nếu lifetime dài |
-| Tự dùng zero-copy vì “luôn nhanh hơn” | Shared lifetime, pinning, GC/race | Đo bytes copy và rủi ro ownership |
-| Pre-size hash table quá lớn | Lãng phí heap | Đo cardinality và giới hạn capacity |
-| Chuyển `long` tiền thành `double` để giảm object | Mất chính xác tài chính | Giữ minor units hoặc decimal theo hợp đồng |
-| Bỏ validation/quarantine vì “ít allocation hơn” | Dữ liệu lỗi lẫn vào hoặc biến mất | Giữ phân loại, tối ưu cách tạo thông tin lỗi |
-| Dùng `parallelStream` và cập nhật `HashMap` chung | Không thread-safe | Collector đúng hoặc state theo partition |
-| Dùng `Math.addExact` ở tổng nhưng nhân `int * int` trước | Tràn số ở phép trung gian | `Math.multiplyExact` trên kiểu được nâng đúng |
-| Chỉ quan sát số object được tạo | Không thấy live set, network, CPU, GC | Đo nhiều chiều và end-to-end |
+| Calling `.toList()` after every `map/filter` | Creates multiple intermediate lists | Chain lazily or fuse loops when semantics allow |
+| Using `groupingBy(..., toList())` just to compute `sum` | Retains every record inside each group | Aggregate directly per key |
+| Carrying full JSON object trees through the pipeline | Extra parsing, boxing, memory retention | Push down projections / decode typed fields per contract |
+| Using `List<Long>` for numeric arrays already in `long[]` | Boxing and object overhead | Primitive arrays/streams when suitable |
+| Constructing `new Random/Pattern/formatter` on the hot path | Needless cost or broken behavior | Reuse safe, properly scoped configurations |
+| Allocating `new StringBuilder()` per record | Excessive short-lived buffers | Reuse with strict ownership and capacity caps |
+| Sharing mutable objects across threads | Races and corrupted state | Partition-local state or proper synchronization |
+| Reusing buffers before async sinks finish reading | Mutated payloads, corrupted output | Ownership, defensive copies, or release protocols |
+| Caching `subList` of a giant list | Pins the whole backing array alive | Copy only the needed slice when lifetime is long |
+| Adopting zero-copy assuming "always faster" | Shared lifetimes, pinning, GC/race bugs | Measure bytes copied vs ownership risk |
+| Massively over-sizing hash tables | Wastes heap | Measure cardinality and cap capacities |
+| Switching monetary `long` to `double` to shrink objects | Financial rounding inaccuracies | Keep minor units or decimals per contract |
+| Skipping validation/quarantine to "save allocations" | Bad data leaks in or vanishes | Keep classification; optimize error object construction |
+| Using `parallelStream` updating a shared `HashMap` | Not thread-safe | Proper collectors or partitioned state |
+| Using `Math.addExact` on sums after unguarded `int * int` | Silent overflow in intermediate multiply | `Math.multiplyExact` on widened types |
+| Counting only allocated objects | Misses live set, network, CPU, GC | Measure multi-dimensionally end-to-end |
 
-## 15. Hợp đồng kiểm thử tính tương đương khi tối ưu
+## 15. Equivalence Testing Contract During Optimization
 
-**Tối ưu tài nguyên phải giữ nguyên kết quả nghiệp vụ** trừ khi thay đổi hợp đồng đã được phê duyệt. Một bộ test nên bao gồm:
+**Resource optimization must preserve business outputs** unless a contract change is approved. A test suite should cover:
 
-| Tình huống | Điều phải giữ |
+| Scenario | What Must Hold |
 | --- | --- |
-| Tập đầu vào rỗng | Không lỗi chia 0; report count/total đúng theo contract |
-| Một bản ghi hợp lệ | Cùng SKU và amount ở hai cách |
-| Nhiều SKU xen kẽ | Không trộn state giữa khóa |
-| Cùng ID/payload | Duplicate không làm tăng aggregate |
-| Cùng ID, payload khác | Conflict, không tự chọn giá trị mới |
-| Null/missing/unknown SKU | Invalid với reason tương đương |
-| Quantity/price âm hoặc 0 | Không cộng vào báo cáo |
-| Nhân hoặc cộng vượt `long` | Đều phát hiện overflow, không công bố kết quả sai |
-| Bản ghi hợp lệ nhưng ngoài phạm vi | FILTERED, không làm biến mất bộ đếm |
-| Đảo thứ tự sự kiện độc lập | Final aggregate bằng nhau |
-| Đảo thứ tự có conflict ID | Cần chính sách giữ bản/chọn version rõ, không giả định độc lập |
-| Rerun sau crash | State/sink idempotent, không nhân đôi tác động |
-| Ghi buffer bất đồng bộ | Không dùng lại buffer trước release |
-| Dữ liệu đến muộn trong streaming | Tuân thủ window và revision policy |
-| Thay partition khi phân tán | Gộp đúng theo khóa, không mất state |
+| Empty input | No divide-by-zero; counts/totals follow contract |
+| Single valid record | Identical SKU and amount in both implementations |
+| Interleaved SKUs | No cross-key state mixing |
+| Identical ID and payload | Duplicates never inflate aggregates |
+| Same ID, different payload | Conflict flagged; never arbitrarily overwrites |
+| Null/missing/unknown SKU | Invalid with matching reason |
+| Negative or zero quantity/price | Excluded from report |
+| Multiply or sum exceeding `long` | Both detect overflow; never publish wrapped totals |
+| Valid out-of-scope record | FILTERED; counters remain accounted for |
+| Reordering independent events | Identical final aggregates |
+| Reordering conflicting IDs | Explicit conflict/version policy; never assume order-independence |
+| Rerun after crash | Idempotent state/sink; no double effects |
+| Asynchronous buffer writes | Never mutates buffers before release |
+| Late events in streaming | Honors windows and revision policy |
+| Repartitioning in distributed mode | Merges accurately by key without losing state |
 
-### 15.1. Các bất biến hữu ích
+### 15.1. Useful Invariants
 
-Với 13 lần nhận từ ví dụ:
+For the 13 deliveries in the example:
 
 \[
 N_{\mathrm{input}}=
@@ -1031,7 +1031,7 @@ N_{\mathrm{conflict}}
 13=7+2+2+1+1
 \]
 
-Và với 7 sự kiện accepted:
+And for the 7 accepted events:
 
 \[
 \operatorname{sum}(\mathrm{lineAmount})
@@ -1039,69 +1039,69 @@ Và với 7 sự kiện accepted:
 =225000\ \text{VND}
 \]
 
-**Điều kiện so sánh:** cả hai phiên bản phải dùng cùng tập input, cùng cách chuẩn hóa, cùng thứ tự xét validation/dedup/filter, cùng phạm vi duy nhất của `eventId`, cùng chính sách overflow và cùng phiên bản quy tắc.
+**Comparison preconditions:** both versions must receive identical inputs, identical normalization, identical order of validation/dedup/filter checks, identical `eventId` uniqueness scope, identical overflow policies, and identical rule versions.
 
-### 15.2. Đo được gì, chưa đo được gì?
+### 15.2. What Was Measured vs Not Measured?
 
-Chương trình Java ở trên **kiểm tra tính tương đương kết quả**, nhưng **không đo**:
+The Java program above **verifies output equivalence**, yet **does not measure**:
 
-- Số byte cấp phát thực sự sau tối ưu JIT.
-- Thời gian xử lý trên một triệu sự kiện.
-- Tốc độ GC, tần suất safepoint và pause.
-- Ảnh hưởng của input không vừa RAM, I/O hoặc network.
-- Chi phí của dedup state khi tăng số ID duy nhất.
-- Hiệu quả khi chạy multi-thread/distributed.
+- Actual bytes allocated after JIT optimizations.
+- Runtime over one million events.
+- GC rate, safepoint frequency, and pause times.
+- Effects of out-of-RAM inputs, disk I/O, or network.
+- Dedup state cost as unique IDs scale.
+- Multi-threaded or distributed efficiency.
 
-Vì vậy, không được ghi một con số “nhanh hơn 50%”, “ít RAM hơn 80%” hay “zero allocation” chỉ từ việc đọc code. Tính đúng có thể kiểm tra bằng bất biến, nhưng **hiệu năng phải đo**.
+Therefore, never claim "50% faster," "80% less RAM," or "zero allocation" solely by reading code. Correctness can be proved with invariants, but **performance must be measured**.
 
-## 16. Tự kiểm tra
+## 16. Self-Check
 
-### Câu hỏi
+### Questions
 
-1. Vì sao `.map().filter().toList()` thường ít materialization hơn `.map().toList()` rồi `.filter().toList()`?
-2. `new ArrayList<>(existingList)` có deep-copy từng đối tượng trong list không?
-3. Một cache giữ `subList(0,10)` của danh sách có một triệu phần tử có thể gây rủi ro bộ nhớ nào?
-4. Vì sao `ByteBuffer.slice()` giúp tránh sao chép nhưng vẫn có nguy cơ dữ liệu hỏng?
-5. Nếu pipeline chỉ cần `sum` theo SKU, vì sao `groupingBy(..., toList())` có thể tốn bộ nhớ hơn `Map<SKU,Accumulator>`?
-6. Với 13 bản ghi mẫu, các nhánh accepted, filtered, invalid, duplicate và conflict có số lượng bao nhiêu?
-7. Tổng doanh thu của PEN, BOOK và USB lần lượt là bao nhiêu VND?
-8. Tối ưu one-pass có thể tự bỏ `Map<eventId,Payload>` nếu phải khử trùng lặp chính xác trong toàn batch không?
-9. Tại sao dùng một `MutableMetric` chung trong `parallelStream().forEach()` không an toàn?
-10. Tại sao `LongStream.sum()` không thay thế hoàn toàn `reduce(0L, Math::addExact)` nếu nghiệp vụ yêu cầu kiểm tra overflow?
-11. Projection pushdown có thể nguy hiểm thế nào nếu bỏ cột cần phát hiện event ID conflict?
-12. Một buffer được dùng lại ngay sau khi gọi `sendAsync(buffer)`. Khi nào có thể xảy ra lỗi?
-13. Nếu phiên bản one-pass tạo ít đối tượng hơn trong mã nguồn, có thể khẳng định nó nhanh hơn trên mọi JVM không?
-14. Những chỉ số nào cần đo để đánh giá tối ưu nếu throughput tăng nhưng p99 latency xấu đi?
-15. Tại sao giữ nguyên `count` và `sum` chưa đủ nếu pipeline còn cần thống kê `min/max` có hỗ trợ DELETE?
-16. Khi partial aggregate trước shuffle, điều kiện nào bảo đảm gộp các tổng từ nhiều worker là đúng?
+1. Why does `.map().filter().toList()` usually materialize less than `.map().toList()` followed by `.filter().toList()`?
+2. Does `new ArrayList<>(existingList)` deep-copy each object inside the list?
+3. What memory risk arises if a cache keeps `subList(0,10)` of a one-million-element list?
+4. Why does `ByteBuffer.slice()` avoid copying yet still risk data corruption?
+5. If a pipeline only needs `sum` by SKU, why can `groupingBy(..., toList())` use far more memory than `Map<SKU,Accumulator>`?
+6. For the 13 sample deliveries, what are the counts of accepted, filtered, invalid, duplicate, and conflict?
+7. What are the total revenues in VND for PEN, BOOK, and USB respectively?
+8. Can a one-pass optimization omit `Map<eventId,Payload>` when exact batch-wide deduplication is required?
+9. Why is mutating a shared `MutableMetric` inside `parallelStream().forEach()` unsafe?
+10. Why does `LongStream.sum()` not fully replace `reduce(0L, Math::addExact)` when overflow detection is required?
+11. How can projection pushdown become dangerous if it drops columns needed to detect event ID conflicts?
+12. A buffer is reused immediately after calling `sendAsync(buffer)`. When can corruption occur?
+13. If the one-pass version creates fewer objects in source code, can we claim it is faster on every JVM?
+14. Which metrics should you inspect if an optimization raises throughput yet worsens p99 latency?
+15. Why are `count` and `sum` insufficient if the pipeline also tracks `min/max` with DELETE support?
+16. When partially aggregating before a shuffle, what conditions guarantee merged totals across workers remain accurate?
 
-### Gợi ý trả lời
+### Suggested Answers
 
-1. Vì `map/filter` là thao tác lười, thường đi qua các bước mà không tạo danh sách giữa chúng; chỉ `.toList()` cuối materialize tập kết quả.
-2. **Không.** Nó tạo cấu trúc danh sách mới nhưng các phần tử được tham chiếu vẫn là những object cũ.
-3. View có thể giữ liên hệ với backing list/array, khiến vùng nhớ lớn không được giải phóng khi đáng ra có thể bỏ.
-4. Vì view và parent dùng chung storage; upstream ghi lại buffer trước khi downstream dùng xong sẽ thay đổi bytes được quan sát.
-5. `toList()` giữ các phần tử theo nhóm, còn accumulator chỉ giữ state cần thiết cho sum/count theo khóa.
-6. **7 ACCEPTED, 2 FILTERED, 2 INVALID, 1 DUPLICATE, 1 CONFLICT**, tổng 13.
-7. **PEN=30.000**, **BOOK=120.000**, **USB=75.000**, tổng **225.000 VND**.
-8. **Không**, nếu không có cơ chế dedup tương đương khác; phạm vi chính xác theo ID cần lưu hoặc tra cứu trạng thái.
-9. Vì `HashMap`/state mutable không thread-safe, có thể lost update hoặc làm hỏng invariant khi nhiều luồng ghi cùng khóa.
-10. Vì `sum()` không tự ném khi tràn số nguyên; `Math.addExact` phát hiện overflow trong phép cộng.
-11. Một bản ghi cùng ID nhưng payload khác có thể bị xem là replay hoặc biến mất; cần giữ thông tin đủ cho kiểm tra hợp đồng.
-12. Khi việc gửi bất đồng bộ chưa hoàn tất và serializer/network vẫn đọc vùng nhớ ấy. Cần ownership/release hoặc copy an toàn.
-13. **Không.** JIT, locality, branch, GC, nguồn/sink và kích thước tập ảnh hưởng; cần benchmark cùng workload.
-14. Đo **allocation bytes/event, live set, GC pauses, p95/p99 latency, throughput, CPU, lag/backpressure**, cùng đối soát kết quả.
-15. Vì khi xóa bản ghi tạo giá trị nhỏ nhất/lớn nhất, một số min/max đơn lẻ không đủ tìm cực trị kế tiếp; cần thêm state hoặc tái tính.
-16. Các partial phải dùng cùng key/window/version/đơn vị, đại diện tập đóng góp không chồng lấn, có phép merge kết hợp phù hợp và sink chống retry trùng.
+1. Because `map/filter` are lazy, streaming elements across steps without creating intermediate lists; only the final `.toList()` materializes the result.
+2. **No.** It allocates a new list container, while element references still point to the exact same objects.
+3. The view retains a reference to the backing list/array, preventing a huge backing region from being garbage-collected.
+4. Because view and parent share backing storage; if upstream overwrites the buffer before downstream finishes reading, downstream sees corrupted bytes.
+5. `toList()` retains every element per group, whereas an accumulator holds only fixed summary state per key.
+6. **7 ACCEPTED, 2 FILTERED, 2 INVALID, 1 DUPLICATE, 1 CONFLICT**, totaling 13.
+7. **PEN=30,000**, **BOOK=120,000**, **USB=75,000**, grand total **225,000 VND**.
+8. **No**, unless replaced by an equivalent exact dedup mechanism; exact ID-scoped dedup must store or look up state.
+9. Because an unsynchronized `HashMap` and mutable state suffer lost updates or invariant corruption when concurrent threads write to the same key.
+10. Because `sum()` silently wraps on integer overflow, whereas `Math.addExact` throws on overflow.
+11. Two records with the same ID and differing dropped fields could be misclassified as identical replays or vanish; keep all columns required by the contract.
+12. While the async send is still in flight and the serializer/network reads that buffer. Use ownership/release tracking or defensive copying.
+13. **No.** JIT, locality, branching, GC, I/O, and dataset size all matter; benchmark on the target workload.
+14. Measure **allocation bytes/event, live set, GC pauses, p95/p99 latency, throughput, CPU, and lag/backpressure**, alongside result reconciliation.
+15. Because deleting the record holding the current min/max leaves insufficient information to determine the next extremum without extra state or recomputation.
+16. Partials must share identical key/window/version/unit definitions, cover non-overlapping deliveries, use an associative merge, and have retry-safe sinks.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **Giảm biểu diễn trung gian** có thể giảm số lượt quét, sao chép tham chiếu, object tạm và bộ nhớ sống, nhưng **không được thay đổi ngữ nghĩa** pipeline.
-- **Stream API không tự materialize sau mỗi `map/filter`**; chính `toList`, `sorted`, `distinct`, collector và ranh giới lưu state mới quyết định nhiều loại chi phí.
-- **Projection/filter pushdown và partial aggregation** có thể giảm nhiều bytes hơn tối ưu nhỏ ở cấp đối tượng, nhưng phải giữ validation, dedup và các điều kiện nghiệp vụ.
-- **Accumulator theo khóa** tiết kiệm hơn việc giữ mọi phần tử khi chỉ cần `count/sum`, nhưng exact dedup vẫn có chi phí state theo khóa sự kiện.
-- **Zero-copy là chia sẻ dữ liệu có kiểm soát**, không đồng nghĩa zero allocation; view, buffer pool và mutable state đều cần hợp đồng ownership/lifetime/thread-safety.
-- **Batch, streaming và phân tán** có các chi phí khác nhau: heap, GC, state, checkpoint, network, shuffle, backpressure và retry.
-- **Không tự tuyên bố nhanh hơn hoặc dùng ít RAM hơn khi chưa đo**; phải đo hiệu năng end-to-end và đối soát cùng kết quả trước/sau tối ưu.
+- **Reducing intermediate representations** cuts scans, reference copies, temporary objects, and live memory, yet **must never change pipeline semantics**.
+- **The Stream API does not materialize after every `map/filter`**; `toList`, `sorted`, `distinct`, collectors, and state boundaries drive most retention costs.
+- **Projection/filter pushdown and partial aggregation** often save far more bytes than object-level micro-tuning, provided validation, dedup, and business rules stay intact.
+- **Per-key accumulators** save memory over keeping all elements when only `count/sum` is needed, while exact deduplication still carries state proportional to unique event keys.
+- **Zero-copy is controlled data sharing**, not zero allocation; views, buffer pools, and mutable state all demand strict ownership, lifetime, and thread-safety contracts.
+- **Batch, streaming, and distributed execution** carry distinct cost profiles: heap, GC, state, checkpoints, network, shuffle, backpressure, and retries.
+- **Never claim faster execution or lower RAM without measuring**; run end-to-end benchmarks and reconcile results before and after every optimization.
 
-Trong **DATA_PROCESSING**, mục tiêu cuối không phải tạo ít object nhất mà là tạo một pipeline **đúng dữ liệu, đúng kết quả, dễ khôi phục và sử dụng tài nguyên có kiểm soát**. Chỉ loại bỏ những bản sao, lần cấp phát hoặc biểu diễn trung gian **không cần cho hợp đồng, an toàn hay khả năng kiểm chứng** của các bước chuẩn hóa, lọc, biến đổi, join, gom nhóm và tổng hợp.
+In **DATA_PROCESSING**, the ultimate goal is not allocating the fewest objects—it is building a pipeline that is **data-accurate, result-correct, recoverable, and resource-bounded**. Eliminate only copies, allocations, and intermediate representations that **are unnecessary for contracts, safety, or verifiability** across normalization, filtering, transformation, joining, grouping, and aggregation.

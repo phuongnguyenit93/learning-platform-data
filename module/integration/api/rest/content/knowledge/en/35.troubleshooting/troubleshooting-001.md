@@ -1,25 +1,25 @@
-# 404 do sai route, context path hoặc đường dẫn sau proxy
+# 404 Due to Wrong Route, Context Path, or Post-Proxy Path
 
-Một API trả `404 Not Found` không nhất thiết có nghĩa bản ghi cần tìm đã bị xóa. Client có thể gửi đúng ID nhưng sai tiền tố `/api`; ứng dụng Spring Boot có thể chạy dưới `server.servlet.context-path` mà gateway không biết; hoặc reverse proxy có thể âm thầm bỏ hay thêm một đoạn path khi chuyển tiếp. Cùng một request, gọi trực tiếp vào service thì thành công nhưng qua tên miền công khai lại 404.
+An API returning `404 Not Found` does not necessarily mean the target record has been deleted. The client might be sending the right ID with the wrong `/api` prefix; a Spring Boot application might be running under a `server.servlet.context-path` unknown to the gateway; or a reverse proxy might silently strip or prepend a path segment when forwarding. The exact same request can succeed when calling the service directly yet return 404 through the public domain.
 
-Trong mô-đun **INTEGRATION_API_REST**, người học thiết kế REST API dựa trên resource, URI, HTTP method, status code và hợp đồng dữ liệu. Chương **Chẩn đoán sự cố** yêu cầu sử dụng chính hợp đồng ấy để khoanh vùng lỗi, thay vì sửa ngẫu nhiên annotation hoặc thêm redirect. Bài này xây quy trình điều tra **404 do sai route, context path hoặc đường dẫn sau proxy** với Java/Spring Boot 3, Spring MVC, Nginx và Kubernetes Ingress. Các ví dụ có thể điều chỉnh cho WebFlux hoặc gateway khác, nhưng cơ chế định tuyến của từng sản phẩm cần được đối chiếu riêng.
+In the **INTEGRATION_API_REST** module, learners design REST APIs based on resources, URIs, HTTP methods, status codes, and data contracts. The **Troubleshooting** chapter requires using that very contract to isolate faults, rather than randomly editing annotations or adding redirects. This lesson builds an investigation workflow for **404 due to wrong route, context path, or post-proxy path** using Java/Spring Boot 3, Spring MVC, Nginx, and Kubernetes Ingress. Examples can be adapted to WebFlux or other gateways, though each product's routing mechanics must be verified separately.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài học, người học có thể:
+After this lesson, learners will be able to:
 
-1. Phân biệt 404 do **gateway/ingress không chọn được upstream**, 404 do **Spring không khớp handler**, và 404 do **resource nghiệp vụ không tồn tại hoặc bị che theo chính sách bảo mật**.
-2. Tính được đường dẫn request thực tế từ **public path → proxy rewrite → servlet context path → controller mapping**.
-3. Nhận diện lỗi của `server.servlet.context-path`, `spring.mvc.servlet.path`, `@RequestMapping`, prefix, version, dấu slash cuối và quy tắc encode URI.
-4. Giải thích khác biệt giữa `proxy_pass` có và không có URI kết thúc bằng `/` trong Nginx, cũng như tác động của ingress rewrite.
-5. Sử dụng `curl`, log, trace, Actuator mappings và kiểm thử MockMvc/HTTP integration để xác định **tầng đầu tiên** xuất hiện 404.
-6. Khắc phục lỗi mà không vô tình thay đổi hợp đồng API, bỏ qua xác thực/phân quyền hoặc tạo redirect nguy hiểm cho request ghi.
+1. Distinguish between a 404 caused by a **gateway/ingress failing to select an upstream**, a 404 caused by **Spring failing to match a handler**, and a 404 caused by a **non-existent business resource or intentional masking under security policy**.
+2. Compute the actual request path through **public path → proxy rewrite → servlet context path → controller mapping**.
+3. Identify misconfigurations involving `server.servlet.context-path`, `spring.mvc.servlet.path`, `@RequestMapping`, prefixes, versions, trailing slashes, and URI encoding rules.
+4. Explain the difference between `proxy_pass` with and without a trailing `/` URI in Nginx, as well as the effect of ingress rewrites.
+5. Use `curl`, logs, traces, Actuator mappings, and MockMvc/HTTP integration tests to identify the **first layer** where 404 occurs.
+6. Fix the issue without accidentally altering the API contract, bypassing authentication/authorization, or creating dangerous redirects for write requests.
 
-**Nguyên tắc quan trọng:** đừng kết luận “database không có record” chỉ từ mã 404. Trước tiên phải trả lời **404 được tạo ở tầng nào và tầng đó đã nhìn thấy đường dẫn nào?**
+**Core principle:** do not conclude "the record is missing from the database" solely from a 404 status. First answer: **which layer generated the 404, and what path did that layer see?**
 
-## 2. Một URL đi qua nhiều ranh giới định tuyến
+## 2. A URL Crosses Multiple Routing Boundaries
 
-Giả sử client gọi:
+Suppose the client calls:
 
 ~~~http
 GET /api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f HTTP/1.1
@@ -28,7 +28,7 @@ Authorization: Bearer <access-token>
 Accept: application/json
 ~~~
 
-Ứng dụng nội bộ được triển khai dưới context path `/orders-service`, nhưng hợp đồng public chỉ có prefix `/api`. Đường đi dự kiến:
+The internal application is deployed under the `/orders-service` context path, while the public contract only exposes the `/api` prefix. Expected path flow:
 
 ~~~mermaid
 flowchart LR
@@ -38,21 +38,21 @@ flowchart LR
     M --> D["Service / Database"]
 ~~~
 
-Trong sơ đồ, ID `42` được rút gọn cho dễ đọc; API ví dụ thật dùng UUID. Có thể diễn tả đường đi thành bốn câu hỏi độc lập:
+In the diagram, ID `42` is shortened for readability; the real example API uses a UUID. The path traversal can be broken down into five independent checks:
 
-| Bước | Thành phần | Path cần thấy | Nếu sai |
+| Step | Component | Expected path | If wrong |
 | --- | --- | --- | --- |
-| 1 | Client/gateway public | `/api/v1/orders/{id}` | Client ghép sai base URL, prefix hoặc phiên bản |
-| 2 | Reverse proxy tới backend | `/orders-service/api/v1/orders/{id}` | Rewrite sai, strip/append prefix hai lần |
-| 3 | Servlet container | Context path `/orders-service` | Request nằm ngoài context, chưa tới controller |
-| 4 | Spring MVC handler | `/api/v1/orders/{id}` | Annotation/method/trailing slash không khớp |
-| 5 | Nghiệp vụ | Đối tượng `id` thuộc phạm vi được xem | 404 nghiệp vụ hoặc 404 chủ ý để che tài nguyên |
+| 1 | Public client/gateway | `/api/v1/orders/{id}` | Client constructs wrong base URL, prefix, or version |
+| 2 | Reverse proxy to backend | `/orders-service/api/v1/orders/{id}` | Wrong rewrite, prefix stripped/appended twice |
+| 3 | Servlet container | Context path `/orders-service` | Request falls outside the context and never reaches the controller |
+| 4 | Spring MVC handler | `/api/v1/orders/{id}` | Annotation/method/trailing slash mismatch |
+| 5 | Business logic | Object `id` within visible scope | Business 404 or intentional 404 to hide resource existence |
 
-Không có quy tắc rằng mọi proxy phải strip prefix hoặc mọi service phải có context path. **Chọn đúng một hợp đồng public và ghi rõ phép biến đổi sang internal path**. Sau đó kiểm tra phép biến đổi trên request thực thay vì đoán từ tên thư mục hoặc tên Kubernetes Service.
+There is no universal rule that every proxy must strip prefixes or every service must have a context path. **Pick one clear public contract and explicitly document the transformation to the internal path**. Then verify the transformation on actual requests instead of guessing from folder names or Kubernetes Service names.
 
-### 2.1. Phân biệt URL, URI path, context path, servlet path và handler mapping
+### 2.1. Distinguishing URL, URI Path, Context Path, Servlet Path, and Handler Mapping
 
-Giả sử cấu hình:
+Suppose the configuration is:
 
 ~~~yaml
 server:
@@ -83,95 +83,95 @@ public class OrderController {
 }
 ~~~
 
-`OrderQueryService` và `OrderView` là thành phần ứng dụng giả định. Service phải xác minh chủ sở hữu/tenant và xử lý trạng thái resource không tồn tại. Trong cấu hình này, URL khi gọi **trực tiếp** vào cổng nội bộ là:
+`OrderQueryService` and `OrderView` are placeholder application components. The service must verify owner/tenant ownership and handle non-existent resource states. With this configuration, the URL when calling the internal port **directly** is:
 
 ~~~text
 http://orders-api:8080/orders-service/api/v1/orders/{id}
 ~~~
 
-Phần `/orders-service` do servlet container nhận diện; Spring MVC đối chiếu `@RequestMapping("/api/v1/orders")` và `@GetMapping("/{id}")` trên path còn lại. Nếu gọi thẳng `http://orders-api:8080/api/v1/orders/{id}`, có thể nhận 404 **trước khi controller chạy**.
+The `/orders-service` segment is recognized by the servlet container; Spring MVC matches `@RequestMapping("/api/v1/orders")` and `@GetMapping("/{id}")` against the remaining path. Calling `http://orders-api:8080/api/v1/orders/{id}` directly can yield a 404 **before the controller ever runs**.
 
-Một tiền tố khác là `spring.mvc.servlet.path`, ví dụ `/internal`, áp dụng cho dispatcher servlet của Spring MVC. Nếu dùng đồng thời context path, servlet path và mapping thì cần ghép chính xác từng phần; chúng không đồng nghĩa và có thể có tương tác với cấu hình path matching theo phiên bản Spring. **Đừng đổi cả ba để chữa một 404**. Bắt đầu bằng cấu hình thực tế đang chạy và danh sách mapping được framework đăng ký.
+Another prefix is `spring.mvc.servlet.path`, for example `/internal`, which applies to Spring MVC's dispatcher servlet. If context path, servlet path, and controller mapping are used together, each segment must be concatenated accurately; they are not synonymous and may interact with path matching configuration depending on the Spring version. **Do not change all three to fix a single 404.** Start from the actual running configuration and the list of mappings registered by the framework.
 
-### 2.2. Hợp đồng public khác URL nội bộ là bình thường
+### 2.2. Public Contract Differing from Internal URL Is Normal
 
-Một tài liệu OpenAPI có thể công bố server `https://api.example.test`, resource path `/api/v1/orders/{id}` trong khi backend dùng thêm `/orders-service`. Client **không cần biết** context path riêng của dịch vụ nếu gateway đã ánh xạ đúng. Ngược lại, nếu spec/client generator lấy sai `servers.url` hoặc bị ghép hai lần `/api`, client có thể gửi `/api/api/v1/orders` và nhận 404 dù backend không lỗi.
+An OpenAPI document may publish server `https://api.example.test` with resource path `/api/v1/orders/{id}` while the backend additionally uses `/orders-service`. The client **does not need to know** the service's private context path if the gateway maps it properly. Conversely, if a spec/client generator gets `servers.url` wrong or prepends `/api` twice, the client may send `/api/api/v1/orders` and receive a 404 even though the backend has no bug.
 
-Ví dụ cấu hình client thiếu nhất quán:
+Example of inconsistent client configuration:
 
 ~~~text
 base URL  = https://api.example.test/api
 endpoint = /api/v1/orders
-result   = https://api.example.test/api/api/v1/orders   (SAI)
+result   = https://api.example.test/api/api/v1/orders   (WRONG)
 ~~~
 
-Khi điều tra, ghi **URL cuối cùng thực sự được gửi**, không chỉ xem biến cấu hình `baseUrl` và annotation riêng lẻ. Một số HTTP client xử lý dấu `/` đầu tiên của relative path khác nhau; ví dụ trình giải quyết URI theo RFC có thể thay thế phần path của base URL khi relative reference bắt đầu bằng `/`. Kiểm tra request thực trên wire hoặc mock HTTP server.
+When investigating, record the **final URL actually sent**, not just the `baseUrl` config variable and annotation in isolation. Some HTTP clients handle a leading `/` on relative paths differently; for example, an RFC-compliant URI resolver may replace the base URL's path when the relative reference starts with `/`. Inspect the actual request on the wire or via a mock HTTP server.
 
-## 3. 404 không phải lúc nào cũng có cùng nguyên nhân
+## 3. A 404 Does Not Always Have the Same Root Cause
 
-| Nhóm | Ví dụ | Ai có thể tạo 404? | Tín hiệu phân biệt |
+| Category | Example | Who can generate the 404? | Distinguishing signal |
 | --- | --- | --- | --- |
-| Public host/path không có route | Ingress không có rule cho `api.example.test/api` | Gateway/default backend | Không có inbound request tương ứng ở application |
-| Proxy rewrite sai | Public `/api/v1/orders` thành `/v1/orders` | Backend Spring hoặc proxy tiếp theo | Backend log thấy path khác dự kiến |
-| Context path thiếu/thừa | Backend cần `/orders-service/...` nhưng proxy gửi `/api/...` | Servlet container | Controller không chạy, direct URL đúng context hoạt động |
-| Controller mapping không có | Code chỉ map `/v2/orders` nhưng client gọi `/v1/orders` | Spring MVC | Actuator mappings không có handler tương ứng |
-| Không khớp trailing slash/case/regex | `/orders/` khác `/orders`; ID bị encode sai | Spring/router/container | Một biến thể URL hoạt động, biến thể khác không |
-| Resource nghiệp vụ không tồn tại | ID hợp lệ nhưng DB không có | Application service/advice | Handler đã match, có truy vấn tài nguyên |
-| Resource bị ẩn vì quyền | ID thuộc tenant khác và API cố tình trả 404 | Security/domain layer | Handler có thể đã chạy; theo policy không tiết lộ tồn tại |
-| Static asset/SPA fallback | `/api/...` bị rewrite tới trang frontend, hoặc static handler nhận request | Web server/static handler | Body HTML, asset path, status 200/404 lạ |
-| Rollout không đồng nhất | Replica cũ chưa có route mới | Một phần backend replicas | Kết quả khác nhau tùy instance/version |
-| Negative caching | CDN cache response 404 cũ | CDN/reverse proxy cache | `Age`/`Via`/cache metadata, direct backend đã có route |
+| Public host/path has no route | Ingress has no rule for `api.example.test/api` | Gateway/default backend | No corresponding inbound request at the application |
+| Wrong proxy rewrite | Public `/api/v1/orders` becomes `/v1/orders` | Spring backend or downstream proxy | Backend logs show a different path than expected |
+| Missing/extra context path | Backend expects `/orders-service/...` but proxy sends `/api/...` | Servlet container | Controller does not run; direct URL with right context works |
+| Missing controller mapping | Code maps `/v2/orders` while client calls `/v1/orders` | Spring MVC | Actuator mappings has no corresponding handler |
+| Trailing slash/case/regex mismatch | `/orders/` differs from `/orders`; ID encoded incorrectly | Spring/router/container | One URL variant works, another does not |
+| Business resource does not exist | Valid ID but no row in DB | Application service/advice | Handler matched, resource lookup ran |
+| Resource hidden by permissions | ID belongs to another tenant and API intentionally returns 404 | Security/domain layer | Handler may have run; policy hides resource existence |
+| Static asset/SPA fallback | `/api/...` rewritten to frontend page, or static handler catches request | Web server/static handler | HTML body, asset path, unexpected 200/404 status |
+| Inconsistent rollout | Old replica does not yet have the new route | Subset of backend replicas | Results vary across instances/versions |
+| Negative caching | CDN serves cached stale 404 | CDN/reverse proxy cache | `Age`/`Via`/cache metadata; direct backend already has the route |
 
-**Mã HTTP là manh mối, không phải chứng cứ đủ.** `Server`, `Via`, `X-Cache` hoặc mẫu HTML error có thể gợi ý nguồn 404, nhưng proxy có thể sửa header và dùng chung error page. Bằng chứng đáng tin là **đối chiếu trace/log theo request ID tại từng hop và URI thực tế ứng dụng nhận**.
+**The HTTP status code is a clue, not sufficient proof.** `Server`, `Via`, `X-Cache`, or HTML error templates can hint at the 404 source, but proxies may alter headers and share error pages. Reliable evidence comes from **correlating traces/logs by request ID at each hop and inspecting the exact URI the application received**.
 
-### 3.1. Phân biệt 404 với 400, 405, 406, 415 và 403
+### 3.1. Distinguishing 404 from 400, 405, 406, 415, and 403
 
-Không nên đổ mọi request thất bại vào “route sai”:
+Do not blame every failed request on "wrong route":
 
-- **404 Not Found:** không tìm thấy target resource/route hoặc cố tình che sự tồn tại; phải xác định tầng tạo.
-- **405 Method Not Allowed:** đường dẫn được nhận diện cho phương thức khác, ví dụ route chỉ `GET` nhưng client dùng `POST`. Framework có thể trả `Allow`; middleware có thể thay đổi hành vi.
-- **400 Bad Request:** URI, path variable hoặc body sai định dạng (ví dụ string không parse thành UUID sau khi route đã match). Container cũng có thể trả 400 khi percent encoding không hợp lệ.
-- **406 Not Acceptable:** route tồn tại nhưng không đáp ứng `Accept` theo content negotiation.
-- **415 Unsupported Media Type:** content type request không được handler chấp nhận.
-- **401/403:** chưa xác thực hoặc không đủ quyền. Security rule/exception handler riêng có thể **chủ đích trả 404** để không tiết lộ resource.
+- **404 Not Found:** target resource/route not found or existence intentionally hidden; must identify which layer generated it.
+- **405 Method Not Allowed:** path is recognized for another HTTP method, e.g., route only allows `GET` but client sends `POST`. The framework may return `Allow`; middleware may alter behavior.
+- **400 Bad Request:** malformed URI, path variable, or body (e.g., string fails to parse as UUID after the route matched). The container may also return 400 on invalid percent-encoding.
+- **406 Not Acceptable:** route exists but cannot satisfy `Accept` during content negotiation.
+- **415 Unsupported Media Type:** request content type is not accepted by the handler.
+- **401/403:** unauthenticated or unauthorized. A security rule or custom exception handler may **intentionally return 404** to avoid leaking resource existence.
 
-Nếu API `GET /api/v1/orders/{id}` yêu cầu UUID và client gửi `/api/v1/orders/abc`, Spring có thể match route nhưng trả `400` do chuyển kiểu thất bại; nó **không bắt buộc** phải trả 404. Đừng sửa mapping để biến lỗi input thành 404 nếu hợp đồng công khai không yêu cầu.
+If `GET /api/v1/orders/{id}` expects a UUID and the client sends `/api/v1/orders/abc`, Spring may match the route and return `400` due to type conversion failure; it is **not required** to return 404. Do not modify mappings to turn input errors into 404 unless the public contract specifies it.
 
-## 4. Quy trình điều tra 404: khoanh vùng trước, sửa sau
+## 4. 404 Investigation Workflow: Isolate First, Fix Later
 
-Một quy trình hiệu quả là xác minh đường đi từ ngoài vào trong:
+An effective workflow verifies the request path from the outside in:
 
 ~~~mermaid
 flowchart TD
-    A["Nhận 404 từ URL công khai"] --> B{"Request đến gateway đúng host/path?"}
-    B -- "Không" --> C["Kiểm tra DNS, Host, route ingress, base URL"]
-    B -- "Có" --> D{"Backend có nhận request?"}
-    D -- "Không" --> E["Gateway path/rule, service endpoints, cache, route khác"]
-    D -- "Có" --> F{"Backend thấy URI đúng?"}
-    F -- "Không" --> G["Sửa prefix rewrite/context path/encoding"]
-    F -- "Có" --> H{"Spring có mapping tương ứng?"}
-    H -- "Không" --> I["Kiểm tra @RequestMapping, method, servlet path, version"]
-    H -- "Có" --> J["Kiểm tra service, resource ID, tenant, auth policy"]
+    A["Receive 404 from public URL"] --> B{"Did request reach gateway with right host/path?"}
+    B -- "No" --> C["Check DNS, Host, ingress route, base URL"]
+    B -- "Yes" --> D{"Did backend receive the request?"}
+    D -- "No" --> E["Gateway path/rule, service endpoints, cache, other route"]
+    D -- "Yes" --> F{"Did backend see the expected URI?"}
+    F -- "No" --> G["Fix prefix rewrite/context path/encoding"]
+    F -- "Yes" --> H{"Does Spring have a matching mapping?"}
+    H -- "No" --> I["Check @RequestMapping, method, servlet path, version"]
+    H -- "Yes" --> J["Check service, resource ID, tenant, auth policy"]
 ~~~
 
-### Bước 1 — Thu thập request thật
+### Step 1 — Capture the Actual Request
 
-Ghi thông tin tối thiểu:
+Record minimal details:
 
 ~~~text
 method: GET
 scheme + host: https://api.example.test
 path: /api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f
-query: (nếu có)
+query: (if any)
 status: 404
 timestamp / region / deployment version
-request-id / trace-id: giá trị lấy từ hệ thống
-response content-type và một đoạn body đã loại dữ liệu nhạy cảm
+request-id / trace-id: value obtained from the system
+response content-type and a redacted body snippet
 ~~~
 
-Không ghi bearer token, cookie session, URL chứa token, thông tin khách hàng hoặc full request body nhạy cảm vào ticket/log. Với path có ID, có thể dùng ID test riêng hoặc masking theo chính sách. Đối chiếu đúng **HTTP method**: gọi `GET` trong trình duyệt không tái hiện được một lỗi `POST`/`PATCH` mà client thật đang gặp.
+Never record bearer tokens, session cookies, URLs containing tokens, customer PII, or full sensitive request bodies in tickets/logs. For paths with IDs, use dedicated test IDs or apply masking per policy. Match the exact **HTTP method**: calling `GET` in a browser will not reproduce a `POST`/`PATCH` failure that a real client is hitting.
 
-### Bước 2 — Gọi lại public endpoint một cách kiểm soát
+### Step 2 — Replay the Public Endpoint Under Controlled Conditions
 
 ~~~bash
 curl -i -sS \
@@ -181,64 +181,64 @@ curl -i -sS \
   "https://api.example.test/api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f"
 ~~~
 
-Sử dụng credential kiểm thử hợp lệ và không lưu command chứa secret vào lịch sử shell công khai. `-i` in response headers, `-sS` giảm progress nhưng vẫn hiển thị lỗi của curl. Nếu cần xem redirect/đường đi, dùng `-v` trong môi trường được kiểm soát, **không dump token/cookie ra log**. Không dùng `-k/--insecure` để “chữa 404”: nó bỏ xác minh TLS, không xác minh định tuyến đúng, và có thể che lỗi chứng chỉ.
+Use valid test credentials and avoid saving commands containing secrets into shared shell history. `-i` prints response headers, `-sS` suppresses progress output while still showing curl errors. If you need to inspect redirects/routing, use `-v` in a controlled environment and **never dump tokens/cookies into logs**. Do not use `-k/--insecure` to "fix a 404": it skips TLS verification, does not verify correct routing, and can mask certificate errors.
 
-Nếu nghi URL bị client chuẩn hóa sai, có thể dùng:
+If you suspect the client normalized the URL incorrectly, you can use:
 
 ~~~bash
 curl --path-as-is -i \
   "https://api.example.test/api/v1/orders/%2Fspecial"
 ~~~
 
-Lệnh chỉ để **chẩn đoán cách path đi qua các tầng**, không khuyến nghị dùng slash đã encode làm ID. Các proxy/container có thể từ chối hoặc xử lý `%2F` khác nhau; không vội tắt bảo vệ encoded slash để một route lạ hoạt động.
+This command is strictly for **diagnosing how the path traverses layers**, not a recommendation to use encoded slashes as IDs. Proxies/containers may reject or handle `%2F` differently; do not rush to disable encoded-slash protections just to make an unusual route work.
 
-### Bước 3 — So sánh direct backend và public proxy
+### Step 3 — Compare Direct Backend vs. Public Proxy
 
-Giả sử backend cần context `/orders-service`:
+Suppose the backend requires context `/orders-service`:
 
 ~~~bash
-# Chạy từ môi trường test có quyền truy cập mạng nội bộ.
+# Run from a test environment authorized to access the internal network.
 curl -i \
   -H "Authorization: Bearer <test-access-token>" \
   "http://orders-api:8080/orders-service/api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f"
 ~~~
 
-Đọc kết quả:
+Interpret the results:
 
-| Public URL | Direct backend đúng context | Hướng điều tra |
+| Public URL | Direct backend with right context | Investigation direction |
 | --- | --- | --- |
-| 404 | 200 | Gateway/ingress rewrite, routing, cache hoặc auth khác đường đi |
-| 404 | 404 | Kiểm tra context path, controller mapping, ID/tenant và response origin |
-| 200 | 404 | Có thể public đi tới **backend khác**, proxy phục vụ cache hoặc direct URL chưa đúng |
-| 404 ngẫu nhiên | 200 theo từng pod/instance | Deployment version, canary, routing, cấu hình từng replica |
-| 403 public | 200 direct | Gateway auth/WAF policy hoặc khác credential; đây không phải cùng một 404 |
+| 404 | 200 | Gateway/ingress rewrite, routing, cache, or auth differences along the path |
+| 404 | 404 | Check context path, controller mapping, ID/tenant, and response origin |
+| 200 | 404 | Public may hit a **different backend**, proxy serves cache, or direct URL is wrong |
+| Intermittent 404 | 200 per pod/instance | Deployment version, canary, routing, per-replica configuration |
+| 403 public | 200 direct | Gateway auth/WAF policy or different credentials; not the same 404 |
 
-Không suy ra nguyên nhân chỉ từ bảng; phải bảo đảm hai thử nghiệm dùng cùng method, principal, tenant, path tương đương và dữ liệu đúng. Gọi trực tiếp backend có thể bỏ qua TLS termination, auth gateway hoặc header nhận dạng tenant; **không coi việc direct trả 200 là lý do bỏ lớp bảo vệ ở gateway**.
+Do not deduce root cause solely from the table; ensure both tests use the same method, principal, tenant, equivalent path, and valid data. Calling the backend directly may bypass TLS termination, gateway auth, or tenant identification headers; **do not treat a direct 200 as justification to remove gateway protections**.
 
-Với Kubernetes, có thể dùng `kubectl port-forward` trên môi trường được ủy quyền:
+With Kubernetes, you can use `kubectl port-forward` in an authorized environment:
 
 ~~~bash
 kubectl -n api port-forward svc/orders-service 18080:8080
 
-# Ở terminal khác, giữ nguyên context path mà ứng dụng mong đợi:
+# In another terminal, keep the context path the application expects:
 curl -i \
   -H "Authorization: Bearer <test-access-token>" \
   "http://127.0.0.1:18080/orders-service/api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f"
 ~~~
 
-`port-forward` chỉ giúp vượt qua một phần network ingress để khoanh vùng; nó không thay thế E2E qua gateway. Service port/namespace là ví dụ và cần đối chiếu manifest đang chạy.
+`port-forward` only bypasses part of the ingress network to isolate the layer; it does not replace E2E testing through the gateway. Service port/namespace are examples and must be checked against the running manifests.
 
-### Bước 4 — Kiểm tra route đã đăng ký trong Spring
+### Step 4 — Verify Registered Routes in Spring
 
-Một route dự kiến có thể **không được đăng ký** vì controller không nằm trong component scan, profile/condition không bật bean, chương trình khởi động bản build cũ, hoặc endpoint đã đổi version. Có thể kiểm tra startup logs hoặc dùng **Spring Boot Actuator mappings** trong môi trường được bảo vệ:
+An expected route may **not be registered** because the controller is outside component scan, a profile/condition disabled the bean, an old build started up, or the endpoint changed version. You can check startup logs or use **Spring Boot Actuator mappings** in a protected environment:
 
 ~~~text
 GET /orders-service/actuator/mappings
 ~~~
 
-Đường dẫn trên giả định Actuator dùng **cùng application port/context path** và base path mặc định `/actuator`. Nếu management server có port/base path/context riêng, URL sẽ khác. Endpoint `mappings` không luôn được web-expose mặc định; nếu cần mở cho chẩn đoán, hãy chỉ cho phép qua mạng quản trị và authentication/authorization phù hợp, sau đó đóng lại theo chính sách. Nó có thể tiết lộ danh sách endpoint nội bộ.
+That path assumes Actuator shares the **same application port/context path** and default `/actuator` base path. If the management server has a separate port, base path, or context, the URL will differ. The `mappings` endpoint is not always web-exposed by default; if enabled for diagnostics, restrict access to the admin network with proper authentication/authorization, then close it per policy. It can expose the list of internal endpoints.
 
-Một số logging tạm thời ở môi trường test:
+Temporary logging for test environments:
 
 ~~~yaml
 logging:
@@ -247,26 +247,26 @@ logging:
     org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping: TRACE
 ~~~
 
-Các logger này mang tính minh họa, độ chi tiết và thông điệp thay đổi theo phiên bản Spring. Chỉ bật đủ lâu để chẩn đoán; tránh bật log request headers/body nhạy cảm trên production. **Không phải mọi 404 đều tạo `NoHandlerFoundException`**: cách Spring Boot/Spring MVC trả lỗi cho không tìm thấy handler hoặc static resource phụ thuộc phiên bản/cấu hình. Trong Spring Framework 6.1+, static resource handler cũng có thể sinh `NoResourceFoundException`; một lỗi này không có nghĩa controller bị gọi.
+These loggers are illustrative; verbosity and messages vary by Spring version. Enable only long enough to diagnose; avoid logging sensitive request headers/bodies in production. **Not every 404 produces `NoHandlerFoundException`**: how Spring Boot/Spring MVC reports missing handlers or static resources depends on version and configuration. In Spring Framework 6.1+, the static resource handler can also raise `NoResourceFoundException`; that exception does not mean a controller was invoked.
 
-### Bước 5 — Xác minh nghiệp vụ sau khi route thực sự match
+### Step 5 — Verify Business Logic Once the Route Actually Matches
 
-Nếu handler có mặt và service đã được gọi, `404` có thể là:
+If the handler is registered and the service was invoked, a `404` may mean:
 
-- ID hợp lệ nhưng không có row tương ứng.
-- Row tồn tại nhưng đã soft-delete/archived và API không cho hiển thị.
-- Principal không có quyền thấy object của tenant khác; API cố tình trả `404` thay vì `403`.
-- Query có filter tenant/status vô tình quá chặt.
-- Read replica chưa bắt kịp transaction mới commit; client đọc ngay sau ghi thấy dữ liệu cũ theo consistency model.
-- Cache hoặc tầng data access giữ negative result cũ.
+- Valid ID with no matching row.
+- Row exists but is soft-deleted/archived and excluded by the API.
+- Principal lacks permission to see another tenant's object; the API intentionally returns `404` instead of `403`.
+- Query has an overly restrictive tenant/status filter.
+- Read replica lags behind a newly committed transaction; read-after-write sees stale data under the consistency model.
+- Cache or data access layer holds a stale negative result.
 
-Phải giữ đúng policy bảo mật: **không thay `404` thành `200` hoặc bỏ tenant filter chỉ để hết lỗi**. Đối chiếu service/query bằng dữ liệu test đã được cấp quyền, kiểm tra trace/SQL parameters đã mask, sau đó phân biệt “resource chưa có” với “request không tới handler”.
+Preserve security policy: **never change `404` to `200` or remove a tenant filter just to make the error go away**. Verify the service/query with authorized test data, inspect traces/masked SQL parameters, and distinguish "resource does not exist" from "request never reached handler".
 
-## 5. Nginx: dấu slash trong proxy_pass là quyết định quan trọng
+## 5. Nginx: Trailing Slashes in proxy_pass Are a Critical Decision
 
-Nginx có quy tắc thay phần URI khớp `location` khi `proxy_pass` **chứa phần URI**. Với prefix location đơn giản và không có rewrite đặc biệt, hai cấu hình sau **không tương đương**.
+Nginx replaces the URI portion matching `location` whenever `proxy_pass` **includes a URI part**. For a simple prefix location without special rewrites, the following two configs are **not equivalent**.
 
-### 5.1. Có dấu / ở cuối proxy_pass: strip và thay prefix
+### 5.1. Trailing `/` in proxy_pass: Strip and Replace Prefix
 
 ~~~nginx
 location /api/ {
@@ -274,16 +274,16 @@ location /api/ {
 }
 ~~~
 
-Trong tình huống prefix location đơn giản:
+In a simple prefix location scenario:
 
 ~~~text
 Client:    /api/v1/orders/42
 Upstream:  /v1/orders/42
 ~~~
 
-Phần `/api/` đã được thay bằng `/`. Nếu backend controller nhận `/api/v1/orders/{id}` ở context root, nó không match. Đây là nguyên nhân 404 rất phổ biến khi đội vận hành nghĩ rằng Nginx “chỉ chuyển nguyên path”.
+The `/api/` prefix is replaced with `/`. If the backend controller maps `/api/v1/orders/{id}` at the context root, it will not match. This is a very common 404 cause when operations teams assume Nginx "just forwards the path as-is".
 
-### 5.2. Không có phần URI ở proxy_pass: thường giữ request URI
+### 5.2. No URI Part in proxy_pass: Usually Preserves Request URI
 
 ~~~nginx
 location /api/ {
@@ -291,18 +291,18 @@ location /api/ {
 }
 ~~~
 
-Với request thông thường không trải qua các rewrite đặc biệt:
+For a normal request without special prior rewrites:
 
 ~~~text
 Client:    /api/v1/orders/42
 Upstream:  /api/v1/orders/42
 ~~~
 
-Hai ví dụ này khác nhau chính ở phần URI trong `proxy_pass`. Các quy tắc còn phụ thuộc `location` regex, biến trong `proxy_pass`, rewrite trước đó và URI đã normalize; **không áp dụng máy móc** cho mọi cấu hình Nginx.
+These two examples differ specifically by the presence of a URI part in `proxy_pass`. Behavior also depends on regex `location`s, variables in `proxy_pass`, prior rewrites, and normalized URIs; **do not apply this rule mechanically** to every Nginx configuration.
 
-### 5.3. Cấu hình phù hợp với context path của Spring Boot
+### 5.3. Matching Spring Boot's Context Path
 
-Backend của bài chạy dưới `/orders-service`, nhưng public route vẫn là `/api/v1/orders/{id}`. Một mapping ví dụ:
+In this lesson's backend, the service runs under `/orders-service`, while the public route remains `/api/v1/orders/{id}`. Example mapping:
 
 ~~~nginx
 upstream orders_backend {
@@ -312,7 +312,7 @@ upstream orders_backend {
 server {
     listen 443 ssl;
     server_name api.example.test;
-    # ssl_certificate / ssl_certificate_key được cấu hình an toàn.
+    # ssl_certificate / ssl_certificate_key configured securely.
 
     location /api/ {
         proxy_pass http://orders_backend/orders-service/api/;
@@ -325,19 +325,19 @@ server {
 }
 ~~~
 
-Với prefix location này:
+With this prefix location:
 
 ~~~text
 Public path:  /api/v1/orders/42
 Rewritten:    /orders-service/api/v1/orders/42
-Spring MVC:   /api/v1/orders/42 sau khi bỏ context path
+Spring MVC:   /api/v1/orders/42 after stripping context path
 ~~~
 
-Đây là cấu hình **minh họa**, chưa phải virtual host production hoàn chỉnh: cần TLS certificate thật, kiểm soát host, rate limit, body/timeouts, logging và chính sách network. Nếu môi trường đã có proxy ngoài thêm prefix, phải tính **toàn bộ chuỗi proxy**, không thêm một rewrite nữa cho chắc.
+This is an **illustrative** config, not a complete production virtual host: you still need real TLS certificates, host validation, rate limiting, body/timeout limits, logging, and network policies. If an outer proxy already prepends a prefix, calculate **the entire proxy chain** rather than adding another rewrite "just in case".
 
-### 5.4. Kiểm tra đường dẫn trước và sau rewrite bằng log
+### 5.4. Inspecting Paths Before and After Rewrite via Logs
 
-Trong môi trường được phép, có thể cấu hình access log Nginx ghi route và upstream status bằng các trường hữu hạn, đã loại thông tin nhạy cảm:
+In permitted environments, you can configure Nginx access logs to record route and upstream status using bounded, sanitized fields:
 
 ~~~nginx
 log_format api_route_diag
@@ -347,13 +347,13 @@ log_format api_route_diag
   'upstream_addr=$upstream_addr';
 ~~~
 
-`$request` chứa method và URI gốc, **có thể chứa query string hoặc dữ liệu nhạy cảm trong URL**. Không dùng format này trên production nếu chưa có redaction/retention/access policy. `$uri` là URI đã normalize trong ngữ cảnh xử lý Nginx, không phải lúc nào cũng là **URI cuối cùng gửi upstream**, đặc biệt khi có rewrite; xác minh upstream URI bằng log ứng dụng hoặc trace ở downstream. `$upstream_status` rỗng nếu Nginx không gọi upstream, giúp phân biệt lỗi tạo tại proxy với lỗi downstream, nhưng cũng cần xem cache, subrequest và retry.
+`$request` contains the method and original URI, **which may include query strings or sensitive data in the URL**. Do not use this format in production without redaction, retention, and access controls. `$uri` is the normalized URI in Nginx's processing context and is not always the **final URI sent upstream**, especially when rewrites occur; verify the upstream URI using downstream application logs or traces. `$upstream_status` is empty if Nginx did not contact an upstream, helping distinguish proxy-generated errors from downstream errors, though cache, subrequests, and retries must also be considered.
 
-Đừng sửa `proxy_pass` bằng thử-sai trên production. Hãy viết bảng expected mapping, thử trên staging/canary và so sánh nhiều URL biên như `/api`, `/api/`, `/api/v1/orders` và `/api/v1/orders/{id}`.
+Do not tune `proxy_pass` by trial-and-error in production. Write an expected mapping table, test on staging/canary, and check edge URLs like `/api`, `/api/`, `/api/v1/orders`, and `/api/v1/orders/{id}`.
 
-## 6. Kubernetes Ingress và API Gateway: rewrite có tính đặc thù
+## 6. Kubernetes Ingress and API Gateway: Rewrites Are Product-Specific
 
-Kubernetes `Ingress` chọn backend theo host/path; việc viết lại path tùy **Ingress controller**, không phải mọi annotation đều do chuẩn Kubernetes định nghĩa. Dưới đây là ví dụ dành riêng cho **ingress-nginx** và backend có context `/orders-service`:
+Kubernetes `Ingress` selects a backend by host/path; path rewriting depends on the **Ingress controller**, and not all annotations are standardized by Kubernetes. Below is an example specific to **ingress-nginx** for a backend with context `/orders-service`:
 
 ~~~yaml
 apiVersion: networking.k8s.io/v1
@@ -378,22 +378,22 @@ spec:
                   number: 8080
 ~~~
 
-Với rule này, request `/api/v1/orders/42` khớp, capture `$2` là `v1/orders/42`; rewrite thành `/orders-service/api/v1/orders/42`. Đây là **ví dụ về quy tắc của ingress-nginx**, không được sao chép vào controller khác hoặc Gateway API và mặc định sẽ hoạt động. Việc dùng regex, thứ tự location, host chung với những Ingress khác và version controller có thể ảnh hưởng khớp route. TLS và các phần manifest khác được lược bớt.
+With this rule, `/api/v1/orders/42` matches, capturing `$2` as `v1/orders/42` and rewriting to `/orders-service/api/v1/orders/42`. This is an **ingress-nginx rule example**—do not copy it to another controller or Gateway API assuming it will work out of the box. Regex usage, location ordering, shared hosts across multiple Ingresses, and controller versions can affect route matching. TLS and other manifest fields are omitted.
 
-### 6.1. Những sai lệch phổ biến trong ingress
+### 6.1. Common Ingress Mismatches
 
-| Cấu hình/hiện tượng | Hệ quả | Cách xác minh |
+| Config / symptom | Consequence | How to verify |
 | --- | --- | --- |
-| `host` không khớp request | Request vào default backend hoặc rule host khác | `curl` với hostname công khai đúng; kiểm tra host/SNI và Ingress rule |
-| `path`/`pathType` sai | `/api` match nhưng `/api/v1` không match hoặc ngược lại | Đối chiếu Prefix/Exact/ImplementationSpecific |
-| `rewrite-target` thiếu capture | Bỏ mất `/v1/orders` hoặc ghép sai prefix | Kiểm tra URI backend nhận và capture groups |
-| Thêm prefix hai lần | Backend thấy `/api/api/v1/...` | Truy vết ingress → service → container |
-| Dùng annotation controller khác | Rewrite không được áp dụng | Kiểm tra `ingressClassName` và controller đang quản lý |
-| Service port/targetPort sai | Thường 502/503/timeout hơn là 404, nhưng có thể route sang app khác | Kiểm tra Service, EndpointSlice và upstream address |
-| Cùng host có nhiều Ingress/rule | Một route bị rule khác ưu tiên | Kiểm tra cấu hình Nginx thực đã sinh và thứ tự match |
-| Canary/rolling update | Một replica nhận path cũ, một replica nhận path mới | Gắn version/instance vào trace/log |
+| `host` does not match request | Hits default backend or another host rule | `curl` with exact public hostname; inspect host/SNI and Ingress rule |
+| Wrong `path`/`pathType` | `/api` matches but `/api/v1` does not, or vice versa | Check Prefix/Exact/ImplementationSpecific |
+| `rewrite-target` missing capture | Drops `/v1/orders` or builds wrong prefix | Check backend-received URI and capture groups |
+| Prefix added twice | Backend sees `/api/api/v1/...` | Trace ingress → service → container |
+| Annotation from wrong controller | Rewrite is ignored | Check `ingressClassName` and active controller |
+| Wrong Service port/targetPort | Usually 502/503/timeout rather than 404, but can hit wrong app | Inspect Service, EndpointSlice, and upstream address |
+| Multiple Ingresses/rules on same host | Another rule takes precedence | Inspect generated Nginx config and match order |
+| Canary/rolling update | One replica receives old path, another receives new path | Tag version/instance in traces/logs |
 
-Lệnh quan sát định tuyến, chỉ chạy khi có quyền vào cluster:
+Routing observation commands, to be run only with authorized cluster access:
 
 ~~~bash
 kubectl -n api get ingress
@@ -403,11 +403,11 @@ kubectl -n api get endpointslices
 kubectl -n api get pods -l app=orders-api
 ~~~
 
-Kết quả mô tả trạng thái Kubernetes, **không tự chứng minh** cấu hình Nginx đang áp dụng đúng URI cho một request cụ thể. Kết hợp access log ingress/controller và inbound log ứng dụng có cùng request ID. Đừng chạy lệnh debug công khai làm lộ secret hoặc cấp quyền cluster-admin chỉ để điều tra 404.
+The output describes Kubernetes state and **does not by itself prove** the active Nginx config applies the right URI to a given request. Correlate ingress/controller access logs with application inbound logs sharing the same request ID. Never run public debug commands that leak secrets or grant cluster-admin permissions just to troubleshoot a 404.
 
-### 6.2. Forwarded headers không đồng nghĩa rewrite route
+### 6.2. Forwarded Headers Do Not Rewrite Routes
 
-Proxy thường gửi:
+Proxies often send:
 
 ~~~http
 X-Forwarded-Proto: https
@@ -415,20 +415,20 @@ X-Forwarded-Host: api.example.test
 X-Forwarded-Prefix: /api
 ~~~
 
-Chúng có thể giúp framework hiểu public scheme/host/prefix khi tạo absolute URL, redirect hoặc link, tùy cấu hình và implementation. **Không được mặc định rằng thêm `X-Forwarded-Prefix` sẽ khiến một `@GetMapping` sai tự match.** Ở ví dụ này, proxy vẫn cần gửi đúng URI mà Spring/container mong đợi.
+Depending on configuration and implementation, these help frameworks construct absolute URLs, redirects, or links using the public scheme/host/prefix. **Never assume that adding `X-Forwarded-Prefix` will make a mismatched `@GetMapping` start matching.** In this example, the proxy must still forward the exact URI expected by Spring/the container.
 
-Một cấu hình Spring Boot có thể sử dụng:
+A Spring Boot configuration that may be used:
 
 ~~~yaml
 server:
   forward-headers-strategy: framework
 ~~~
 
-Cấu hình này yêu cầu **trust boundary đúng**: gateway phải loại bỏ hoặc ghi đè forwarded headers do client bên ngoài tự gửi, backend không được nhận trực tiếp header giả. Khi có nhiều proxy, kiểm tra chain và cấu hình theo môi trường. Header giả mạo có thể làm sinh link/redirect sai host, bypass một số quyết định dựa vào scheme hoặc tạo rủi ro bảo mật. Không bật forwarded header trust bừa để chữa route 404.
+This setting requires a **proper trust boundary**: the gateway must strip or overwrite externally supplied forwarded headers so the backend never trusts spoofed client headers. Across multiple proxies, verify the full chain and environment-specific settings. Spoofed headers can generate links/redirects to wrong hosts, bypass scheme-based decisions, or create security risks. Never enable forwarded header trust blindly to fix a 404 route.
 
-## 7. Spring MVC: những nguyên nhân mapping không khớp
+## 7. Spring MVC: Why Controller Mappings Fail to Match
 
-### 7.1. Annotation ghép prefix nhưng code và client nhìn khác nhau
+### 7.1. Annotation Concatenation Differs Between Code and Client
 
 ~~~java
 @RestController
@@ -441,32 +441,32 @@ class OrderController {
 }
 ~~~
 
-Trong context root, ví dụ trên nhận `GET /api/v1/orders/{id}`, không nhận `GET /v1/orders/{id}`. Ở context `/orders-service`, đường HTTP trực tiếp lại là `/orders-service/api/v1/orders/{id}`. Nếu client dùng `POST` hoặc ID có dạng làm conversion thất bại, cần đọc `405`/`400` tương ứng, không tự kết luận mapping bị mất.
+At the root context, this handles `GET /api/v1/orders/{id}`, not `GET /v1/orders/{id}`. Under context `/orders-service`, the direct HTTP path becomes `/orders-service/api/v1/orders/{id}`. If the client uses `POST` or passes an ID format that fails conversion, read the corresponding `405`/`400` rather than assuming the mapping is missing.
 
-Đừng so route với **tên class/file**, vì Spring chỉ đăng ký những bean/controller được component scan hoặc cấu hình đưa vào context. Một controller nằm ngoài package scan, bị `@Profile`/`@Conditional` tắt hoặc class không được build/deploy có thể không tạo mapping. Kiểm tra version build và mappings thực tế của replica đang trả lỗi.
+Do not infer routes from **class/file names**: Spring only registers beans/controllers picked up by component scan or explicit configuration. A controller outside the scanned package, disabled via `@Profile`/`@Conditional`, or absent from the built/deployed artifact will register no mapping. Check the deployed build version and actual mappings of the failing replica.
 
-### 7.2. Trailing slash và case sensitivity
+### 7.2. Trailing Slash and Case Sensitivity
 
-Trong cấu hình thường gặp của Spring Framework 6/Spring Boot 3, việc khớp dấu `/` cuối **không còn được nới lỏng mặc định như trước ở nhiều cấu hình cũ**. Vì thế:
+In typical Spring Framework 6/Spring Boot 3 configurations, **lenient trailing-slash matching is no longer enabled by default as in many older setups**. Therefore:
 
 ~~~text
 /api/v1/orders
 /api/v1/orders/
 ~~~
 
-có thể là hai path khác nhau. Tương tự, `/Orders` và `/orders` thường không thể hoán đổi nếu router phân biệt chữ hoa/chữ thường. Nên chọn URI chuẩn trong OpenAPI, frontend và test, sau đó áp dụng nhất quán. Nếu phải hỗ trợ alias cũ, khai báo mapping/redirect có chủ đích và kiểm thử.
+can be two distinct paths. Likewise, `/Orders` and `/orders` are typically not interchangeable when routing is case-sensitive. Define canonical URIs in OpenAPI, frontend code, and tests, and enforce them consistently. If legacy aliases must be supported, declare explicit mappings or intentional redirects and test them.
 
-**Cẩn trọng với redirect:** `301`/`302` có lịch sử hành vi đổi `POST` thành `GET` ở một số client; `307`/`308` giữ method/body theo chuẩn nhưng vẫn có hậu quả với authentication, retry, cache và client không hỗ trợ. Không tự động redirect request ghi chỉ để chữa dấu slash.
+**Be careful with redirects:** `301`/`302` historically caused some clients to change `POST` to `GET`; `307`/`308` preserve method/body per spec, but still have implications for authentication, retries, caching, and unsupported clients. Never auto-redirect write requests just to work around a trailing slash.
 
-### 7.3. URL encoding và dấu phân tách
+### 7.3. URL Encoding and Path Separators
 
-Với path variable, dấu `/` là separator path segment; một ID chứa slash cần thiết kế URI đặc biệt hoặc chuyển sang query/opaque identifier phù hợp. `%2F` có thể bị proxy, WAF hoặc servlet container chặn hay normalize khác nhau. `..`, dấu `//`, percent-encoding không chuẩn, Unicode normalization và dấu `;` (matrix parameter) cũng có thể dẫn tới URL khác kỳ vọng hoặc trả 400/404.
+In path variables, `/` acts as a path segment separator; an ID containing slashes requires a dedicated URI design or switching to a query parameter or appropriate opaque identifier. `%2F` may be rejected or normalized differently by proxies, WAFs, or servlet containers. `..`, `//`, non-standard percent-encoding, Unicode normalization, and `;` (matrix parameters) can also produce unexpected URLs or 400/404 responses.
 
-**Không nới lỏng bảo vệ path traversal/encoded slash** chỉ để một request mẫu chạy được. Trước tiên xác định kiểu ID hợp đồng cho phép; với UUID, ID hợp lệ vốn không cần ký tự slash. Test chính xác client encoding và backend path handling.
+**Never relax path-traversal or encoded-slash protections** just to make one sample request pass. First verify what ID format the contract allows; with UUIDs, valid IDs never require slash characters. Test exact client encoding and backend path handling.
 
-### 7.4. CORS/preflight và authentication có thể làm lẫn triệu chứng
+### 7.4. CORS Preflight and Authentication Can Mask Symptoms
 
-Browser có thể gửi `OPTIONS` preflight trước request mang custom header hoặc content type nhất định. Nếu OPTIONS bị proxy route sai, frontend có thể báo “network/CORS error” thay vì hiển thị 404 từ API. Khi debug, kiểm tra **cả preflight OPTIONS và request thật**:
+Browsers may send an `OPTIONS` preflight before requests carrying custom headers or certain content types. If `OPTIONS` is misrouted by the proxy, the frontend may report a "network/CORS error" instead of surfacing an API 404. When debugging, inspect **both the OPTIONS preflight and the actual request**:
 
 ~~~http
 OPTIONS /api/v1/orders HTTP/1.1
@@ -476,13 +476,13 @@ Access-Control-Request-Method: POST
 Access-Control-Request-Headers: content-type,authorization
 ~~~
 
-Không chữa CORS bằng `Access-Control-Allow-Origin: *` cho request dùng credential. CORS không thay thế authentication, authorization hoặc CSRF protection khi API dùng cookie. Chỉ thay route/response policy sau khi xác định request nào thật sự bị 404.
+Never fix CORS with `Access-Control-Allow-Origin: *` for credentialed requests. CORS does not replace authentication, authorization, or CSRF protection for cookie-based APIs. Only adjust route/response policies after identifying which request actually received the 404.
 
-## 8. Kiểm tra tự động bằng Java/Spring và HTTP integration
+## 8. Automated Verification with Java/Spring and HTTP Integration Tests
 
-### 8.1. Controller test xác nhận handler path
+### 8.1. Controller Test Verifying Handler Path
 
-Giả định Spring MVC có `OrderController` và service đọc đơn:
+Assume Spring MVC has `OrderController` and a read service:
 
 ~~~java
 public record OrderView(UUID id, String status) {}
@@ -503,7 +503,7 @@ class OrderController {
 }
 ~~~
 
-Unit/slice test không cần proxy:
+Unit/slice test without proxy:
 
 ~~~java
 @WebMvcTest(OrderController.class)
@@ -534,11 +534,11 @@ class OrderRouteTest {
 }
 ~~~
 
-Ví dụ dùng Spring Boot 3, JUnit, Mockito, MockMvc và `@MockitoBean` (Spring Framework 6.2/Spring Boot 3.4+); bản Boot 3 cũ hơn thường dùng `@MockBean`. `addFilters=false` chỉ nhằm cô lập routing ở **bài test này**; nó **không kiểm tra Spring Security** và không được dùng làm bằng chứng auth hoạt động. Viết security test riêng với filter chain thật, đồng thời dùng controller/service thực để xác minh logic 404 vì không đủ quyền theo thiết kế.
+This example uses Spring Boot 3, JUnit, Mockito, MockMvc, and `@MockitoBean` (Spring Framework 6.2/Spring Boot 3.4+); older Boot 3 versions typically use `@MockBean`. `addFilters = false` only isolates routing in **this test**; it **does not test Spring Security** and must not be treated as proof that auth works. Write separate security tests with the real filter chain, and use real controller/service logic to verify intentional 404s for unauthorized access.
 
-### 8.2. MockMvc và context path: phải dựng request cho đúng
+### 8.2. MockMvc and Context Path: Construct the Request Accurately
 
-MockMvc không tạo một HTTP socket qua Nginx, và đường dẫn trong mock request có thể cần đặt context path tường minh. Với ví dụ backend có context `/orders-service`:
+MockMvc does not open an HTTP socket through Nginx, and mock requests may need the context path set explicitly. For our backend with context `/orders-service`:
 
 ~~~java
 mvc.perform(get("/orders-service/api/v1/orders/" + ID)
@@ -546,13 +546,13 @@ mvc.perform(get("/orders-service/api/v1/orders/" + ID)
     .andExpect(status().isOk());
 ~~~
 
-`contextPath("/orders-service")` khiến handler path tương ứng là `/api/v1/orders/{id}` khi servlet path mặc định phù hợp. Test này kiểm tra Spring MVC request mapping **trong mô hình mock**, không chứng minh Boot embedded server thực sự lắng nghe với context đó hoặc Ingress rewrite đúng. Nếu muốn kiểm tra property `server.servlet.context-path` và network stack thật, sử dụng `@SpringBootTest(webEnvironment = RANDOM_PORT)` với HTTP client.
+`contextPath("/orders-service")` leaves `/api/v1/orders/{id}` as the handler path when the default servlet path matches. This tests Spring MVC request mapping **in a mock model**; it does not prove Boot's embedded server actually listens under that context or that Ingress rewrites correctly. To verify `server.servlet.context-path` and the real network stack, use `@SpringBootTest(webEnvironment = RANDOM_PORT)` with an HTTP client.
 
-Một controller test vẫn có thể pass khi gateway rewrite sai. Đây là lý do test contract qua **public ingress URL** nên nằm trong pipeline deploy/smoke test, không chỉ trong PR unit tests.
+A controller test can still pass when gateway rewrites are broken. That is why contract tests against the **public ingress URL** belong in deploy/smoke pipelines, not only PR unit tests.
 
-### 8.3. Test backend socket thật
+### 8.3. Testing the Real Backend Socket
 
-Phác thảo integration test chạy embedded server:
+Skeleton integration test running the embedded server:
 
 ~~~java
 @SpringBootTest(
@@ -568,38 +568,38 @@ class OrderContextPathIT {
         ResponseEntity<String> missingPrefix = http.getForEntity(
             root + "/api/v1/orders", String.class);
 
-        // Có thể là 404 nếu không có mapping khác ngoài context;
-        // kết quả path đúng cần thêm fixture/credential hợp lệ.
+        // May be 404 if no mapping exists outside the context;
+        // valid path checks require proper fixtures/credentials.
         assertThat(missingPrefix.getStatusCode().value()).isEqualTo(404);
     }
 }
 ~~~
 
-Mã khung không thực hiện xác thực/fixture đầy đủ và không kết luận đường `/orders-service/api/v1/orders` sẽ 200 nếu ứng dụng không có handler GET collection. Cần bổ sung test với ID hợp lệ, principal test hoặc endpoint public chuyên dụng, và kiểm tra status/body mong đợi. Với Boot 3, `@LocalServerPort` thuộc package `org.springframework.boot.test.web.server`; import/phụ thuộc theo project thực tế.
+This skeleton lacks full auth/fixtures and does not imply `/orders-service/api/v1/orders` returns 200 if the app has no collection GET handler. Add tests with valid IDs, test principals, or dedicated public endpoints, and assert expected status/body. In Boot 3, `@LocalServerPort` is in package `org.springframework.boot.test.web.server`; adjust imports/dependencies to match the project.
 
-Để chứng minh routing public cuối cùng, hãy chạy test ngoài ứng dụng, qua **gateway với host/TLS thật của staging**, assert HTTP status, media type, version và resource. Không cho phép test vượt auth ở production.
+To prove end-to-end public routing, run external tests through the **gateway using staging's real host/TLS**, asserting HTTP status, media type, version, and resource. Never bypass auth in production for tests.
 
-### 8.4. Contract test ma trận đường dẫn
+### 8.4. Path Matrix Contract Tests
 
-| URL/method | Đường dẫn giả định qua proxy | Kết quả mong đợi |
+| URL / method | Assumed path through proxy | Expected result |
 | --- | --- | --- |
-| `GET /api/v1/orders/{validId}` | `/orders-service/api/v1/orders/{id}` | `200` nếu resource nhìn thấy được |
-| `GET /api/v1/orders/{missingId}` | Cùng route, ID không có | `404` nghiệp vụ |
-| `GET /v1/orders/{id}` | Không có rule public | `404` tại ingress/proxy |
-| `GET /api/api/v1/orders/{id}` | Prefix nhân đôi | `404`; test phát hiện lỗi client |
-| `GET /api/v1/orders/{badUuid}` | Route khớp nhưng conversion sai | Thường `400` khi path variable UUID |
-| `POST /api/v1/orders/{id}` | Route chỉ GET | Thường `405` nếu security cho phép và route tồn tại |
-| `GET /api/v1/orders/` | Tùy controller mapping/route | Có thể `404` theo trailing slash policy |
-| `OPTIONS /api/v1/orders` | Preflight nếu cần | Theo CORS policy, không bị rewrite nhầm |
-| `GET /api/v2/orders/{id}` | Chưa hỗ trợ v2 | `404` hoặc version policy đã công bố |
+| `GET /api/v1/orders/{validId}` | `/orders-service/api/v1/orders/{id}` | `200` if resource is visible |
+| `GET /api/v1/orders/{missingId}` | Same route, missing ID | Business `404` |
+| `GET /v1/orders/{id}` | No public rule | `404` at ingress/proxy |
+| `GET /api/api/v1/orders/{id}` | Doubled prefix | `404`; test catches client bug |
+| `GET /api/v1/orders/{badUuid}` | Route matches, conversion fails | Usually `400` for UUID path variable |
+| `POST /api/v1/orders/{id}` | GET-only route | Usually `405` if security allows and route exists |
+| `GET /api/v1/orders/` | Depends on controller mapping/route | May be `404` under trailing slash policy |
+| `OPTIONS /api/v1/orders` | Preflight if needed | Per CORS policy, not mis-rewritten |
+| `GET /api/v2/orders/{id}` | v2 not yet supported | `404` or published version policy |
 
-Các status “thường” có thể thay đổi nếu auth middleware chạy trước, resource bị che, CORS filter, fallback route hoặc custom handler. Test thực phải cố định **hợp đồng mong muốn** và khởi tạo cùng điều kiện xác thực, tránh hardcode kỳ vọng mà chính sách API không xác nhận.
+"Usually" statuses can change if auth middleware runs first, resources are hidden, CORS filters trigger, fallback routes match, or custom handlers apply. Real tests must pin the **intended contract** with matching auth preconditions rather than hardcoding expectations unconfirmed by API policy.
 
-## 9. Các trường hợp dễ bỏ sót khi 404 chỉ xuất hiện ngoài production
+## 9. Edge Cases Easy to Miss When 404 Only Appears in Production
 
-### 9.1. Tài liệu OpenAPI, Swagger UI và client generator
+### 9.1. OpenAPI Specs, Swagger UI, and Client Generators
 
-Kiểm tra `servers` trong OpenAPI:
+Check `servers` in OpenAPI:
 
 ~~~yaml
 openapi: 3.0.3
@@ -621,125 +621,125 @@ paths:
             format: uuid
       responses:
         "200":
-          description: Tìm thấy đơn hàng
+          description: Order found
         "404":
-          description: Không tìm thấy hoặc không được phép xem
+          description: Not found or not permitted to view
 ~~~
 
-Nếu `servers.url` đã có `/api` **và** `paths` lại bắt đầu `/api/v1/...` thì client generator có thể gọi `/api/api/v1/...`. OpenAPI path bắt đầu bằng `/` và được ghép theo quy tắc của spec, không thể bỏ qua việc kiểm tra URL sinh ra thực tế. API documentation endpoint cũng có thể bị sai context path; việc Swagger UI mở được không có nghĩa “Try it out” đang trỏ đúng domain/prefix.
+If `servers.url` already ends in `/api` **and** `paths` also start with `/api/v1/...`, client generators may call `/api/api/v1/...`. OpenAPI paths start with `/` and are concatenated per spec rules, so always verify the actual generated URLs. API documentation endpoints can also have context-path mismatches; Swagger UI loading does not guarantee its "Try it out" button targets the right domain/prefix.
 
-### 9.2. SPA catch-all và reverse proxy phục vụ static content
+### 9.2. SPA Catch-All and Reverse Proxy Serving Static Content
 
-Một cấu hình frontend có thể có catch-all trả `index.html` cho mọi path. Nếu rule `location /` ưu tiên sai hoặc backend route bị loại bỏ, request `/api/v1/orders` có thể nhận **`200 text/html`** thay vì 404 JSON. Client sẽ báo JSON parse error, dù nguyên nhân ban đầu vẫn là route API không được chuyển tới backend. Kiểm tra `Content-Type` và đầu body; đừng chỉ theo status.
+A frontend config may include a catch-all returning `index.html` for all paths. If `location /` precedence is wrong or the backend route is missing, `/api/v1/orders` may return **`200 text/html`** instead of a JSON 404. Clients will report a JSON parse error even though the root cause is an unforwarded API route. Always check `Content-Type` and the start of the body—never rely on status alone.
 
-Ngược lại, request `/api` có thể đi sang static server và trả trang HTML 404 mang branding của frontend. Khi cần, tách route `/api/` và fallback SPA rõ ràng, test cả link deep route frontend và API resource.
+Conversely, `/api` requests may hit a static server and return a branded frontend HTML 404 page. Separate `/api/` routes from SPA fallbacks explicitly, and test both frontend deep links and API resources.
 
-### 9.3. CDN cache 404 hoặc redirect cũ
+### 9.3. CDN Caching Stale 404s or Redirects
 
-Một số CDN/reverse proxy có cơ chế **negative caching** cho 404 hoặc cache error/redirect theo cấu hình. Sau khi deploy route mới, request vẫn có thể bị trả 404 từ edge cho đến khi TTL hết hoặc cache được invalidate. Kiểm tra `Age`, `Via`, `X-Cache`/header nhà cung cấp nếu có, HTTP cache policy và khác biệt giữa các PoP/region.
+Some CDNs/reverse proxies perform **negative caching** for 404s or cache errors/redirects per config. After deploying a new route, requests may keep getting 404 from the edge until TTL expires or cache is invalidated. Inspect `Age`, `Via`, `X-Cache`/provider headers if present, HTTP cache policies, and differences across PoPs/regions.
 
-Không thêm query ngẫu nhiên làm workaround lâu dài: nó có thể tăng cache cardinality, bỏ kiểm soát cache hoặc che bug origin. Xác minh với cache-bypass có kiểm soát và điều chỉnh cache policy/invalidation theo hợp đồng.
+Do not add random query strings as a permanent workaround: it increases cache cardinality, defeats caching controls, or masks origin bugs. Verify with controlled cache-bypass and adjust cache/invalidation policy per contract.
 
-### 9.4. Canary/rolling deployment và version skew
+### 9.4. Canary/Rolling Deployments and Version Skew
 
-Nếu route chỉ có ở bản N+1 nhưng 30% traffic vẫn vào N, sẽ có lỗi 404 **không ổn định**. Phân loại theo `deployment.version` và replica trong trace/log; so sánh mapping đã đăng ký ở cả N và N+1. Chỉ route qua nhóm backend đã triển khai feature hoặc thực hiện rollout tương thích. Đừng bật retry vô hạn trên 404: client có thể liên tục gửi đến phiên bản cũ và che lỗi phát hành.
+If a route only exists in version N+1 while 30% of traffic still hits N, you will see **intermittent 404s**. Group traces/logs by `deployment.version` and replica; compare registered mappings across N and N+1. Route only to backends that already have the feature or perform backwards-compatible rollouts. Never enable infinite retries on 404: clients may keep hitting old instances and hide rollout bugs.
 
-### 9.5. Host, SNI, HTTPS và nhiều virtual host
+### 9.5. Host, SNI, HTTPS, and Multiple Virtual Hosts
 
-Với TLS, tên host dùng khi chọn virtual host/certificate có thể phụ thuộc SNI; HTTP routing dùng `Host`/`:authority` và path. Để điều tra IP cụ thể mà vẫn giữ hostname/TLS validation, `curl --resolve` có thể hữu ích:
+With TLS, selecting the virtual host/certificate can depend on SNI; HTTP routing uses `Host`/`:authority` and path. To target a specific IP while preserving hostname/TLS validation, `curl --resolve` can help:
 
 ~~~bash
 curl --resolve api.example.test:443:203.0.113.10 -i \
   "https://api.example.test/api/v1/orders/8c9b4ca4-2211-4cd0-a949-d176bcb8e35f"
 ~~~
 
-`203.0.113.10` là địa chỉ mẫu dành cho tài liệu, **không phải IP thật để gọi**. `--resolve` giúp kết nối tới IP chọn trước trong khi URL vẫn chứa hostname phục vụ SNI/Host; khác với `-H 'Host: ...'` trên HTTPS IP literal. Chỉ dùng với hệ thống và quyền kiểm thử được cho phép. Nếu kết quả khác theo edge IP, hãy điều tra config rollout/DNS/virtual host, không bỏ kiểm tra chứng chỉ.
+`203.0.113.10` is a documentation example address, **not a real IP to call**. `--resolve` connects to a chosen IP while keeping the hostname in the URL for SNI/Host, unlike `-H 'Host: ...'` against a literal HTTPS IP. Use only on authorized systems and test permissions. If results vary by edge IP, investigate rollout/DNS/virtual-host config rather than disabling certificate verification.
 
-## 10. Chẩn đoán 404 mà không phá bảo mật
+## 10. Diagnosing 404 Without Breaking Security
 
-Khắc phục route cần tôn trọng các ranh giới sẵn có:
+Route fixes must respect existing boundaries:
 
-1. Không sửa `authorizeHttpRequests(...).anyRequest().permitAll()` để một URL thôi trả 404. 404 có thể do security policy cố tình che resource.
-2. Không trả ID hoặc trạng thái tồn tại của record cross-tenant để “điều tra” qua public API.
-3. Không bật Actuator mappings hoặc debug log header/body chứa token trên Internet.
-4. Không tin tùy ý `X-Forwarded-Host`, `X-Forwarded-Proto` hay `X-Forwarded-Prefix` từ client ngoài; proxy phải làm sạch.
-5. Không bật unsafe path normalization hoặc encoded slash trên servlet container nếu chưa đánh giá traversal/WAF/auth.
-6. Không redirect `POST` sang path mới mà không kiểm tra method/body, idempotency và khả năng client retry.
-7. Không cho SPA static handler hoặc fallback proxy trả nội dung thành công giả cho API bị lỗi.
-8. Giữ request-id/trace-id nhất quán giữa proxy và app nhưng không dùng ID nhạy cảm làm metric label.
+1. Never set `authorizeHttpRequests(...).anyRequest().permitAll()` just to stop a URL from returning 404. The 404 may be an intentional security policy hiding resources.
+2. Never return cross-tenant record IDs or existence status through a public API for "investigation".
+3. Never expose Actuator mappings or debug logs containing header/body tokens on the public Internet.
+4. Never blindly trust `X-Forwarded-Host`, `X-Forwarded-Proto`, or `X-Forwarded-Prefix` from external clients; proxies must sanitize them.
+5. Never enable unsafe path normalization or encoded slashes on servlet containers without evaluating traversal/WAF/auth impact.
+6. Never redirect `POST` to a new path without checking method/body preservation, idempotency, and client retry behavior.
+7. Never let an SPA static handler or fallback proxy return fake success content for a failed API route.
+8. Keep request-id/trace-id consistent between proxy and app, without using sensitive IDs as metric labels.
 
-Với domain resource, trả 404 hay 403 là **quyết định bảo mật**: một số API chủ ý trả 404 khi principal không được phép biết tài nguyên có tồn tại. Test phải kiểm tra không có data leakage và không có side effect sai, thay vì tự động biến tất cả thành 403.
+For domain resources, returning 404 vs. 403 is a **security decision**: some APIs intentionally return 404 when the principal is not permitted to know whether the resource exists. Tests must verify zero data leakage and zero unwanted side effects, rather than blindly converting everything to 403.
 
-## 11. Runbook xử lý 404 trong sự cố thực tế
+## 11. Runbook for 404 Incidents in Practice
 
-| Giai đoạn | Việc cần làm | Kết quả |
+| Phase | Action | Outcome |
 | --- | --- | --- |
-| **Triage** | Thu method, full public URL (đã mask), status, trace ID, thời điểm, version | Tái hiện được lỗi |
-| **Provenance** | Đối chiếu ingress/proxy log và app log cùng request ID | Biết tầng tạo 404 |
-| **Path mapping** | Viết bảng public → rewritten URI → context → handler path | Xác định đoạn prefix sai/mất/thừa |
-| **Application route** | Kiểm tra Spring mappings, annotation, scan, method, trailing slash | Biết route có được đăng ký không |
-| **Business/resource** | Nếu handler match: ID, tenant, quyền, DB/read replica/cache | Phân biệt 404 nghiệp vụ |
-| **Mitigation** | Điều chỉnh một nơi: client base URL, proxy rewrite hoặc app mapping | Khôi phục mà không nhân đôi prefix |
-| **Validation** | Test direct + public, GET/POST/OPTIONS, resource tồn tại/vắng, auth | Không làm hỏng contract hoặc security |
-| **Follow-up** | Thêm contract/smoke test, dashboard/log path, rollback plan | Ngăn lỗi tái diễn |
+| **Triage** | Capture method, full masked public URL, status, trace ID, timestamp, version | Issue is reproducible |
+| **Provenance** | Correlate ingress/proxy logs and app logs by request ID | Identify which layer generated the 404 |
+| **Path mapping** | Write out public → rewritten URI → context → handler path table | Pinpoint missing/extra/wrong prefix |
+| **Application route** | Inspect Spring mappings, annotations, component scan, method, trailing slash | Confirm whether route is registered |
+| **Business/resource** | If handler matched: ID, tenant, permissions, DB/read replica/cache | Distinguish business 404 |
+| **Mitigation** | Adjust in one place: client base URL, proxy rewrite, or app mapping | Restore routing without doubling prefixes |
+| **Validation** | Test direct + public, GET/POST/OPTIONS, existing/missing resource, auth | Preserve contract and security |
+| **Follow-up** | Add contract/smoke tests, dashboard/path logging, rollback plan | Prevent recurrence |
 
-Một cách ghi incident ngắn gọn:
+Concise incident report template:
 
 ~~~text
-Triệu chứng:
-  GET https://api.example.test/api/v1/orders/{id} -> 404 (từ ingress)
+Symptom:
+  GET https://api.example.test/api/v1/orders/{id} -> 404 (from ingress)
 
-Bằng chứng:
-  Gọi trực tiếp backend /orders-service/api/v1/orders/{id} -> 200
-  Ingress ghi không có upstream cho request đó
-  Rule hiện tại chỉ match /order/ (thiếu s)
+Evidence:
+  Direct backend call /orders-service/api/v1/orders/{id} -> 200
+  Ingress logs show no upstream hit for that request
+  Current rule only matches /order/ (missing s)
 
-Nguyên nhân:
-  Path rule ingress không khớp hợp đồng công khai /api/...
+Root cause:
+  Ingress path rule does not match public contract /api/...
 
-Khắc phục:
-  Sửa path rule và kiểm chứng rewrite theo bảng mapping
+Remediation:
+  Fix path rule and verify rewrite against the mapping table
 
-Kiểm thử hồi quy:
-  Cùng request qua gateway -> 200
-  Resource không tồn tại -> 404 nghiệp vụ
-  Token sai -> 401/403 theo policy; không lộ dữ liệu
+Regression checks:
+  Same request via gateway -> 200
+  Non-existent resource -> business 404
+  Invalid token -> 401/403 per policy; no data leakage
 ~~~
 
-Đây là ví dụ báo cáo giả định. Nếu access log ingress cho thấy `upstream_status=404`, request có thể đã tới backend; cần đối chiếu đường dẫn backend nhận trước khi kết luận lỗi nằm tại ingress.
+This is an illustrative example report. If ingress access logs show `upstream_status=404`, the request likely reached the backend; verify the exact path the backend received before blaming ingress.
 
-## 12. Bài tập thực hành
+## 12. Practice Exercises
 
-**Bài tập 1 — Tính path qua Nginx.** Backend map `GET /api/v1/orders/{id}` và chạy context root. Cho hai cấu hình `proxy_pass http://backend:8080;` và `proxy_pass http://backend:8080/;` bên trong `location /api/`. Hãy viết upstream URI khi client gọi `/api/v1/orders/42`, xác định cấu hình nào phù hợp, giải thích vì sao sự khác nhau nằm ở **phần URI** của `proxy_pass` chứ không chỉ cổng upstream.
+**Exercise 1 — Calculate Path Through Nginx.** Backend maps `GET /api/v1/orders/{id}` at the root context. Given two configs inside `location /api/`: `proxy_pass http://backend:8080;` and `proxy_pass http://backend:8080/;`. Write the upstream URI when the client calls `/api/v1/orders/42`, identify which config fits, and explain why the difference comes from the **URI part** of `proxy_pass` rather than just the upstream port.
 
-**Bài tập 2 — Context path và annotation.** Spring Boot cấu hình `server.servlet.context-path=/orders-service`, controller có `@RequestMapping("/api/v1/orders")`, method `@GetMapping("/{id}")`. Gọi backend trực tiếp bằng hai URL `/api/v1/orders/42` và `/orders-service/api/v1/orders/42`. Giải thích tầng nào có thể trả 404; viết test MockMvc có `contextPath` và HTTP integration test trên port thật.
+**Exercise 2 — Context Path and Annotations.** Spring Boot sets `server.servlet.context-path=/orders-service`, controller has `@RequestMapping("/api/v1/orders")`, and method has `@GetMapping("/{id}")`. Call the backend directly with `/api/v1/orders/42` and `/orders-service/api/v1/orders/42`. Explain which layer can return 404; write a MockMvc test with `contextPath` and an HTTP integration test on a real port.
 
-**Bài tập 3 — Ingress rewrite.** Public URL là `/api/v1/orders/42`, backend cần `/orders-service/api/v1/orders/42`. Viết hoặc chỉnh annotation/rule của ingress-nginx để URI chuyển đúng. Thử thêm `/api`, `/api/`, `/api/v1/orders` và ID có ký tự encode; kiểm tra không tạo `/api/api` hoặc mất `/v1`. Nêu lý do không bê annotation này sang controller khác mà chưa xác minh.
+**Exercise 3 — Ingress Rewrite.** Public URL is `/api/v1/orders/42`, backend expects `/orders-service/api/v1/orders/42`. Write or adjust ingress-nginx annotations/rules so the URI rewrites properly. Test edge cases `/api`, `/api/`, `/api/v1/orders`, and an ID with encoded characters; verify it neither creates `/api/api` nor drops `/v1`. Explain why this annotation should not be copied blindly to another controller without verification.
 
-**Bài tập 4 — Nhận diện nguồn 404.** Nhận bốn response: (a) HTML 404 ở gateway, app không có trace; (b) app log thấy `/v1/orders/42` nhưng mapping là `/api/v1/orders/{id}`; (c) handler chạy, repository không tìm thấy UUID; (d) handler tìm thấy record tenant B nhưng người gọi tenant A. Hãy xác định nguyên nhân, cách phản hồi HTTP phù hợp và dữ liệu nào không được tiết lộ.
+**Exercise 4 — Identify the 404 Source.** Four responses arrive: (a) gateway HTML 404 with no app trace; (b) app logs `/v1/orders/42` while mapping is `/api/v1/orders/{id}`; (c) handler runs, repository finds no UUID; (d) handler finds tenant B's record while caller is tenant A. Identify each root cause, appropriate HTTP response, and data that must not be leaked.
 
-**Bài tập 5 — OpenAPI và client URL.** OpenAPI `servers.url` là `https://api.example.test/api`, trong khi `paths` có `/api/v1/orders/{id}`. Client generator gửi `/api/api/v1/orders/42`. Chọn một cách sửa hợp đồng để không nhân đôi tiền tố, tạo controller/contract test và smoke test từ public URL. Kiểm tra thêm phiên bản `/v2` chưa triển khai.
+**Exercise 5 — OpenAPI and Client URLs.** OpenAPI `servers.url` is `https://api.example.test/api` while `paths` has `/api/v1/orders/{id}`. The client generator calls `/api/api/v1/orders/42`. Pick one way to fix the contract without duplicating the prefix, write controller/contract tests and a public-URL smoke test. Also test an unimplemented `/v2` path.
 
-**Bài tập 6 — 404 không ổn định sau deploy.** Bản N chưa có `GET /api/v1/orders/{id}` nhưng N+1 đã có; load balancer gửi traffic đến cả hai. Đề xuất cách chứng minh bằng version/trace ID, chiến lược rollout/compatibility và test hồi quy. Phân biệt với CDN negative cache hoặc read replica lag.
+**Exercise 6 — Intermittent 404 After Deploy.** Version N lacks `GET /api/v1/orders/{id}` while N+1 has it; the load balancer sends traffic to both. Propose how to prove this via version/trace IDs, a compatible rollout strategy, and regression tests. Contrast this with CDN negative caching or read replica lag.
 
-**Bài tập 7 — Runbook và bảo mật.** Viết quy trình điều tra 404 cho một API có Spring Security và CORS. Dùng request GET, POST và OPTIONS hợp lệ; mô tả cách kiểm tra forwarded headers, Actuator mappings, ingress log mà không lộ token/PII. Chứng minh sửa route không vô hiệu hóa object-level authorization hoặc CSRF cho cookie authentication.
+**Exercise 7 — Runbook and Security.** Write a 404 investigation runbook for an API using Spring Security and CORS. Include valid GET, POST, and OPTIONS requests; describe how to inspect forwarded headers, Actuator mappings, and ingress logs without exposing tokens/PII. Prove that fixing the route does not disable object-level authorization or CSRF for cookie authentication.
 
-### Tiêu chí đánh giá
+### Evaluation Criteria
 
-Lời giải đạt yêu cầu khi (1) chỉ được tầng tạo 404 bằng bằng chứng; (2) tính chính xác public URI → upstream URI → context/servlet path → handler mapping; (3) phân biệt 404 với 400/405/403 và 404 nghiệp vụ; (4) đưa ra thay đổi nhỏ nhất ở đúng tầng; (5) chứng minh bằng direct/backend và public/gateway test; (6) giữ nguyên contract, security và tính đúng đắn khi rollout.
+Solutions pass when they (1) prove which layer produced the 404 with evidence; (2) accurately compute public URI → upstream URI → context/servlet path → handler mapping; (3) distinguish 404 from 400/405/403 and business 404s; (4) apply the minimal fix at the right boundary; (5) verify with both direct/backend and public/gateway tests; and (6) preserve the contract, security, and rollout correctness.
 
-## 13. Checklist trước khi kết luận đã sửa xong 404
+## 13. Pre-Closure Checklist for Fixing a 404
 
-- [ ] Method, Host, scheme, port, public path và query của request thực đã được xác minh.
-- [ ] Đã xác định proxy/gateway có forward request tới backend hay tạo 404 tại edge.
-- [ ] Có bảng mapping path từ client qua từng proxy tới servlet context và Spring handler.
-- [ ] Cấu hình Nginx `location`/`proxy_pass` (có/không URI `/`) hoặc Ingress rewrite đã được kiểm tra theo đúng controller/version.
-- [ ] `server.servlet.context-path`, servlet path và `@RequestMapping` được đối chiếu với route đăng ký thực tế.
-- [ ] Dấu slash cuối, case, percent encoding và base URL/`servers` OpenAPI không tạo URI khác hợp đồng.
-- [ ] Nếu route match, đã kiểm tra ID, tenant, auth, soft delete, read replica/cache trước khi gọi đó là “lỗi routing”.
-- [ ] Không dùng `-k`, mở Actuator công khai, tắt filter/auth hoặc cho phép encoded slash tùy tiện để che lỗi.
-- [ ] Đã kiểm thử public và direct URL trong cùng điều kiện quyền, bao gồm response `200`/`404`/`401`/`403` theo policy.
-- [ ] Đã có test cho method `POST`/`OPTIONS`, path version, N/N+1 deployment và đường đi qua gateway.
-- [ ] Dashboard/log/trace phân biệt status gateway và backend, cùng request ID nhưng không ghi credential/PII.
+- [ ] Verified actual request Method, Host, scheme, port, public path, and query.
+- [ ] Determined whether the proxy/gateway forwarded the request or returned 404 at the edge.
+- [ ] Documented the path mapping table from client through every proxy to servlet context and Spring handler.
+- [ ] Checked Nginx `location`/`proxy_pass` (with/without `/` URI) or Ingress rewrite against the exact controller/version.
+- [ ] Verified `server.servlet.context-path`, servlet path, and `@RequestMapping` against actually registered routes.
+- [ ] Confirmed trailing slashes, case, percent-encoding, and OpenAPI base URL/`servers` do not alter the contract URI.
+- [ ] If the route matched, checked ID, tenant, auth, soft delete, and read replica/cache before calling it a "routing bug".
+- [ ] Avoided `-k`, public Actuator exposure, disabling filters/auth, or permitting encoded slashes arbitrarily to mask the issue.
+- [ ] Tested both public and direct URLs under the same permissions, covering `200`/`404`/`401`/`403` per policy.
+- [ ] Added tests for `POST`/`OPTIONS`, versioned paths, N/N+1 deployments, and gateway traversal.
+- [ ] Confirmed dashboards/logs/traces separate gateway vs. backend status with request IDs and no credentials/PII.
 
-**Kết luận:** 404 ở REST API là **kết quả của một đường định tuyến và một quyết định nghiệp vụ**, không chỉ là “không có record”. Điều tra hiệu quả nhất là đi từ URL client vào từng hop, ghi nhận path đã biến đổi và xác nhận nơi tạo response. Khi đã biết sai ở proxy, context path, controller hay business query, hãy sửa đúng ranh giới, kiểm thử qua public endpoint và giữ nguyên bảo mật cùng hợp đồng HTTP.
+**Conclusion:** A 404 in a REST API is **the outcome of a routing chain and a business decision**, not merely "no record found". The most effective investigation walks from the client URL hop by hop, recording each path transformation and verifying where the response originates. Once you know whether the fault lies in the proxy, context path, controller, or business query, fix that exact boundary, test through the public endpoint, and preserve both security and the HTTP contract.

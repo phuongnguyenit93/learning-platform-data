@@ -1,35 +1,35 @@
-# Tính top K và báo cáo tổng hợp trên dữ liệu lớn
+# Computing Top K and Aggregated Reports on Large Datasets
 
-## 1. Bài toán thực hành và mục tiêu đầu ra
+## 1. Practice Problem and Output Objectives
 
-Trong module **DATA_PROCESSING**, chúng ta xây dựng pipeline **chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp** bằng Java Collections và Stream API, sau đó xét cách vận hành với **batch, streaming và xử lý phân tán**. Bài thực hành này kết hợp các kỹ năng đó vào một yêu cầu rất phổ biến: **tìm K sản phẩm có doanh thu lớn nhất và lập báo cáo doanh thu theo khu vực trên một tập dữ liệu lớn**.
+In the **DATA_PROCESSING** module, we build pipelines to **normalize, filter, transform, group, join, and aggregate** using Java Collections and the Stream API, and then examine how to operate them in **batch, streaming, and distributed processing**. This exercise combines those skills into a very common requirement: **finding the top K highest-revenue products and producing a regional revenue summary report over a large dataset**.
 
-Giả sử hệ thống bán hàng có hàng triệu dòng giao dịch. Mỗi dòng là **một dòng doanh số độc lập** gồm khu vực, mã sản phẩm, trạng thái thanh toán và số tiền. Báo cáo cần:
+Suppose a sales system has millions of transaction lines. Each line is **an independent sales line** containing region, product code, payment status, and amount. The report must:
 
-1. **Chuẩn hóa** mã khu vực, mã sản phẩm và trạng thái.
-2. **Lọc** chỉ các dòng đã thanh toán: `PAID`.
-3. **Gom nhóm** và tính số dòng giao dịch, tổng doanh thu theo sản phẩm.
-4. Lấy **top K sản phẩm** theo tổng doanh thu, với quy tắc xử lý bằng điểm rõ ràng.
-5. Đồng thời tạo **báo cáo tổng hợp theo khu vực** (số dòng và tổng doanh thu).
-6. **Đối soát** tổng tiền giữa các nhánh báo cáo; không chấp nhận tràn số, âm thầm bỏ dòng hay tính trùng.
-7. Hạn chế bộ nhớ và tài nguyên khi lượng dữ liệu lớn; biết lúc nào cần đưa phép tổng hợp sang database hoặc engine phân tán.
+1. **Normalize** region codes, product codes, and statuses.
+2. **Filter** only paid lines: `PAID`.
+3. **Group** and compute line count and total revenue by product.
+4. Retrieve the **top K products** by total revenue, with an explicit tie-breaking rule.
+5. Simultaneously produce a **regional summary report** (line count and total revenue).
+6. **Reconcile** monetary totals across reporting branches; never allow arithmetic overflow, silently dropped lines, or double counting.
+7. Bound memory and resources at large scale; know when to push aggregation down to a database or distributed engine.
 
-### Điều sẽ học được
+### What You Will Learn
 
-Sau khi hoàn thành, bạn có thể:
+After completing this exercise, you can:
 
-- Phân biệt lấy top K **dòng giao dịch lớn nhất** với lấy top K **nhóm sản phẩm có tổng doanh thu lớn nhất**.
-- Sử dụng `HashMap` để tổng hợp, `PriorityQueue` dạng min-heap giới hạn kích thước K để tìm thứ hạng.
-- Thiết kế so sánh thứ hạng **xác định** khi có nhiều nhóm bằng điểm.
-- Đọc dữ liệu theo dòng thay vì nạp toàn bộ file, hiểu giới hạn bộ nhớ vẫn phụ thuộc **số khóa phân biệt**.
-- Xây hai nhánh báo cáo từ cùng dòng dữ liệu và xác minh chúng cho kết quả nhất quán.
-- Tránh chọn sai top K khi chia partition, shuffle, join hoặc xử lý streaming có trạng thái.
+- Distinguish finding the top K **largest individual transactions** from finding the top K **product groups with the highest total revenue**.
+- Use `HashMap` to aggregate and a `PriorityQueue` configured as a bounded size-K min-heap to rank results.
+- Design a **deterministic** comparator when multiple groups tie.
+- Stream data line by line rather than loading an entire file, understanding that memory still scales with the **number of distinct keys**.
+- Build two reporting branches from the same data stream and verify their consistency.
+- Avoid incorrect top K selection across partitioning, shuffling, joins, or stateful streaming.
 
-> **Phạm vi:** bài này dùng **batch hữu hạn** để trình bày thuật toán chính. Sau đó mở rộng sang xử lý streaming có cửa sổ và môi trường nhiều worker. Code Java không tự biến thành hệ thống phân tán chỉ bằng cách gọi `parallelStream()`.
+> **Scope:** this lesson uses a **bounded batch** to present the core algorithm, then extends to windowed streaming and multi-worker environments. Java code does not become a distributed system merely by calling `parallelStream()`.
 
-## 2. Hợp đồng dữ liệu và ngữ nghĩa kinh doanh
+## 2. Data Contract and Business Semantics
 
-Tệp nguồn có định dạng CSV đơn giản, gồm chính xác bốn trường:
+The source file is a simple CSV with exactly four fields:
 
 ```csv
 region,productId,status,amountVnd
@@ -47,57 +47,57 @@ HCM,P01,PENDING,999
 HN,P03,CANCELLED,600
 ```
 
-Đây là **12 dòng sự kiện doanh số**, trong đó 10 dòng được chấp nhận và 2 dòng bị loại theo trạng thái. Đơn vị ví dụ là **VND nguyên**, không chứa phần thập phân. Tên cột và giá trị chỉ phục vụ thực hành.
+This consists of **12 sales event lines**, of which 10 are accepted and 2 are excluded by status. The sample unit is **whole VND** without decimals. Column names and values are for practice purposes only.
 
-### Quy tắc rõ ràng trước khi tính
+### Explicit Rules Before Computing
 
-| Thuộc tính hoặc hành vi | Hợp đồng cho bài thực hành |
+| Property or behavior | Contract for this exercise |
 | --- | --- |
-| `region` | Mã khu vực không rỗng, chuẩn hóa `trim()` và chữ hoa bằng `Locale.ROOT` |
-| `productId` | Mã sản phẩm không rỗng, chuẩn hóa tương tự |
-| `status` | Chỉ nhận `PAID`, `PENDING`, `CANCELLED`; chỉ `PAID` được tổng hợp |
-| `amountVnd` | Số nguyên `long` không âm; phép cộng dùng `Math.addExact` |
-| Mỗi dòng | Một khoản doanh số độc lập; **hai dòng giống hệt vẫn là hai khoản** theo hợp đồng mẫu |
-| Dữ liệu sai | **Fail-fast toàn bộ lần chạy**: báo lỗi cùng số dòng, không công bố báo cáo một phần |
-| Top K | Xếp `totalVnd` **giảm dần**; khi bằng nhau, mã sản phẩm **tăng dần** |
-| K | Số nguyên dương; nếu K lớn hơn số sản phẩm có doanh thu được tổng hợp, trả tất cả nhóm có mặt |
-| Số tiền 0 | Dòng `PAID` có tiền 0 vẫn được đếm là một dòng hợp lệ |
+| `region` | Non-blank region code, normalized with `trim()` and uppercase via `Locale.ROOT` |
+| `productId` | Non-blank product code, normalized similarly |
+| `status` | Accepts only `PAID`, `PENDING`, `CANCELLED`; only `PAID` is aggregated |
+| `amountVnd` | Non-negative `long` integer; addition uses `Math.addExact` |
+| Each line | An independent sales entry; **two identical lines count as two entries** under the sample contract |
+| Invalid data | **Fail-fast for the entire run**: report error with line number, never publish a partial report |
+| Top K | Order `totalVnd` **descending**; on ties, `productId` **ascending** |
+| K | Positive integer; if K exceeds the number of aggregated products, return all present groups |
+| Zero amount | A `PAID` line with amount 0 still counts as one valid line |
 
-**Đừng bỏ qua quy tắc chống trùng:** tệp đơn giản không chứa `eventId`, nên **không thể xác định hai dòng giống nhau là retry hay hai khoản doanh số khác nhau**. Trong hệ thống thật, nếu nguồn có thể gửi trùng, phải đưa thêm ID và khử trùng theo khóa nghiệp vụ **trước khi cộng tiền**; việc khử trùng chính xác có thể cần state hay kho lưu trữ riêng.
+**Do not overlook deduplication rules:** the simple file lacks an `eventId`, so it **cannot tell whether two identical rows are a retry or two separate sales**. In a real system where sources can send duplicates, include an ID and deduplicate by business key **before summing money**; exact deduplication may require dedicated state or storage.
 
-Tương tự, nếu nguồn là CDC gồm `INSERT`, `UPDATE` và `DELETE`, không được coi mỗi bản ghi là doanh số mới. Khi ấy cần mô hình **giá trị hiện hành hoặc chênh lệch (delta)** và quy tắc bù trừ tương ứng.
+Similarly, if the source is CDC containing `INSERT`, `UPDATE`, and `DELETE`, do not treat every record as new sales. That requires a **current-value or delta** model with corresponding compensation rules.
 
-## 3. Tính tay kết quả kỳ vọng
+## 3. Hand-Calculating Expected Results
 
-Sau khi bỏ hai dòng không phải `PAID`, tổng theo sản phẩm là:
+After dropping the two non-`PAID` lines, product totals are:
 
-| Sản phẩm | Số dòng đã thanh toán | Tổng doanh thu |
+| Product | Paid lines | Total revenue |
 | --- | ---: | ---: |
 | P01 | 2 | 200 |
 | P02 | 3 | 300 |
 | P03 | 2 | 250 |
 | P04 | 2 | 250 |
 | P05 | 1 | 150 |
-| **Tất cả** | **10** | **1.150** |
+| **All** | **10** | **1.150** |
 
-Với `K = 3`, ba sản phẩm đứng đầu là:
+With `K = 3`, the top three products are:
 
-| Hạng | Mã sản phẩm | Tổng tiền | Lý do |
+| Rank | Product ID | Total amount | Reason |
 | ---: | --- | ---: | --- |
-| 1 | **P02** | **300** | Doanh thu lớn nhất |
-| 2 | **P03** | **250** | Cùng 250 với P04 nhưng mã P03 nhỏ hơn |
-| 3 | **P04** | **250** | Đồng hạng tiền, xếp sau P03 theo ID |
+| 1 | **P02** | **300** | Highest revenue |
+| 2 | **P03** | **250** | Tied at 250 with P04, but P03 sorts earlier |
+| 3 | **P04** | **250** | Tied on revenue, ranked after P03 by ID |
 
-Báo cáo theo khu vực:
+Regional report:
 
-| Khu vực | Số dòng PAID | Tổng doanh thu |
+| Region | PAID lines | Total revenue |
 | --- | ---: | ---: |
 | DN | 3 | 400 |
 | HCM | 3 | 300 |
 | HN | 4 | 450 |
-| **Tất cả** | **10** | **1.150** |
+| **All** | **10** | **1.150** |
 
-Vậy phải có:
+Therefore we must have:
 
 \[
 \sum_{\text{products}}\mathrm{revenue}
@@ -105,83 +105,83 @@ Vậy phải có:
 =\mathrm{totalPaidRevenue}=1150
 \]
 
-**Không được** đối chiếu tổng của **top 3** với tổng toàn bộ dữ liệu: top 3 chỉ chứa `300 + 250 + 250 = 800`, bỏ các sản phẩm ngoài bảng xếp hạng theo yêu cầu. Đối soát tổng dữ liệu phải dùng **toàn bộ nhóm**, trước khi chỉ lấy K nhóm đầu.
+**Do not** reconcile the **top 3** sum against the total dataset: top 3 contains only `300 + 250 + 250 = 800`, intentionally omitting unranked products. Dataset reconciliation must use **all groups** before keeping only the top K.
 
-## 4. Thiết kế pipeline tổng hợp không cần giữ mọi dòng nguồn
+## 4. Designing an Aggregation Pipeline Without Holding Every Source Line
 
-Một cách viết ngắn nhưng tốn bộ nhớ:
+A concise but memory-heavy approach:
 
 ```java
-// Không thích hợp nếu file rất lớn: giữ toàn bộ dòng trong RAM.
+// Unsuitable for very large files: keeps every line in RAM.
 List<String> allLines = java.nio.file.Files.readAllLines(path);
 ```
 
-Tương tự, dùng `Collectors.groupingBy(productId)` để tạo `Map<String,List<Sale>>` giữ nguyên **mọi đối tượng giao dịch theo nhóm**, trong khi báo cáo cuối chỉ cần **count** và **sum**.
+Likewise, `Collectors.groupingBy(productId)` creating `Map<String,List<Sale>>` retains **every transaction object per group**, whereas the final report needs only **count** and **sum**.
 
-Một luồng dữ liệu tiết kiệm hơn:
+A leaner data flow:
 
 ```mermaid
 flowchart TD
-    A["Tệp CSV / nguồn dữ liệu"] --> B["Đọc từng dòng, validate và normalize"]
+    A["CSV file / data source"] --> B["Read line by line, validate and normalize"]
     B --> C{"status = PAID?"}
-    C -->|Không| D["Đếm filtered"]
-    C -->|Có| E["Cập nhật count + sum theo productId"]
-    C -->|Có| F["Cập nhật count + sum theo region"]
-    E --> G["Min-heap chỉ giữ K sản phẩm tốt nhất"]
-    F --> H["Báo cáo theo khu vực"]
-    G --> I["Đối soát và công bố"]
+    C -->|No| D["Count filtered"]
+    C -->|Yes| E["Update count + sum by productId"]
+    C -->|Yes| F["Update count + sum by region"]
+    E --> G["Min-heap keeping only K best products"]
+    F --> H["Regional report"]
+    G --> I["Reconcile and publish"]
     H --> I
 ```
 
-Chương trình có thể đọc lần lượt từng dòng với `BufferedReader` và giữ:
+The program can read line by line with `BufferedReader` and keep:
 
-- Một map `productId → (count, sum)`.
-- Một map `region → (count, sum)`.
-- Các bộ đếm `input / paid / filtered` và tổng doanh thu.
-- Khi quét xong, một heap kích thước không quá K để chọn nhóm dẫn đầu.
+- One map `productId → (count, sum)`.
+- One map `region → (count, sum)`.
+- Counters `input / paid / filtered` and total revenue.
+- Once scanning finishes, a heap of size at most K to select the leading groups.
 
-Điều này tiết kiệm bộ nhớ so với giữ `N` dòng, nhưng **chưa phải thuật toán bộ nhớ hằng số**. Nếu số sản phẩm khác nhau `U` quá lớn, map vẫn chiếm bộ nhớ tương ứng `O(U)`. Khi `U` vượt khả năng một JVM, cần tổng hợp ngoài bộ nhớ hoặc phân tán như ở phần sau.
+This saves memory over retaining all `N` lines, yet it **is not a constant-memory algorithm**. If the number of distinct products `U` is huge, the map still consumes `O(U)` memory. When `U` exceeds one JVM's capacity, external or distributed aggregation is required as discussed later.
 
-## 5. Top K đúng: so sánh, min-heap và trường hợp bằng điểm
+## 5. Correct Top K: Comparators, Min-Heaps, and Ties
 
-### 5.1. Top K của bản ghi khác Top K của nhóm
+### 5.1. Top K Records vs. Top K Groups
 
-Cho:
+Given:
 
 ```text
-P01: hai giao dịch 80 và 90  -> tổng 170
-P02: một giao dịch 150      -> tổng 150
+P01: two transactions 80 and 90  -> total 170
+P02: one transaction 150         -> total 150
 ```
 
-Nếu chọn **giao dịch lớn nhất**, kết quả là dòng `P02,150`. Nhưng nếu chọn **sản phẩm có doanh thu cao nhất**, kết quả là **P01 = 170**. Vì vậy thứ tự bắt buộc là:
+Picking the **largest transaction** returns `P02,150`. Picking the **highest-revenue product** returns **P01 = 170**. Thus the mandatory order is:
 
-**Lọc → tổng hợp theo sản phẩm → xếp hạng các sản phẩm → lấy K**, không phải lọc → lấy K giao dịch → tổng hợp.
+**Filter → aggregate by product → rank products → take K**, never filter → take K transactions → aggregate.
 
-### 5.2. Quy tắc xếp hạng xác định
+### 5.2. Deterministic Ranking Rule
 
-Cho hai sản phẩm `a` và `b`:
+Given two products `a` and `b`:
 
-1. Tổng tiền lớn hơn xếp trước.
-2. Nếu tổng bằng nhau, mã sản phẩm theo thứ tự từ điển tăng dần xếp trước.
+1. Higher total amount ranks first.
+2. On equal totals, smaller lexicographical `productId` ranks first.
 
-Ví dụ `P03,250` **tốt hơn** `P04,250`. Quy tắc xử lý bằng điểm phải được thống nhất ở mọi giai đoạn, đặc biệt khi chạy song song hoặc phân tán.
+For instance, `P03,250` **ranks ahead of** `P04,250`. Tie-breaking rules must stay consistent across all stages, especially in parallel or distributed runs.
 
-### 5.3. Vì sao dùng min-heap kích thước K?
+### 5.3. Why Use a Size-K Min-Heap?
 
-Nếu sắp xếp toàn bộ `U` nhóm theo doanh thu, cần khoảng `O(U log U)` phép so sánh. Nếu chỉ muốn K nhóm cao nhất, dùng `PriorityQueue` dạng **min-heap của K ứng viên tốt nhất**:
+Sorting all `U` groups by revenue takes roughly `O(U log U)` comparisons. When only the top K groups are needed, use a `PriorityQueue` as a **min-heap of the K best candidates**:
 
-1. Đưa các nhóm đầu tiên vào heap tới khi đủ K.
-2. Phần tử ở đỉnh heap là **ứng viên tệ nhất đang được giữ**: doanh thu nhỏ nhất; khi bằng tiền thì ID lớn nhất.
-3. Với ứng viên mới tốt hơn đỉnh, bỏ đỉnh và đưa ứng viên mới vào.
-4. Sau khi xét mọi nhóm, chỉ sắp xếp **K ứng viên cuối** để hiển thị.
+1. Insert the first groups into the heap until it holds K items.
+2. The heap root is the **worst currently retained candidate**: lowest revenue; on ties, largest ID.
+3. Whenever a new candidate beats the root, evict the root and insert the new candidate.
+4. After scanning all groups, sort only the **final K candidates** for display.
 
-Phần chọn top K tốn khoảng `O(U log K + K log K)` thời gian và `O(K)` bộ nhớ bổ sung. Việc tổng hợp map trước đó vẫn tốn khoảng `O(N)` thời gian trung bình và `O(U + R)` bộ nhớ, với `R` là số khu vực khác nhau.
+The top-K selection takes roughly `O(U log K + K log K)` time and `O(K)` extra memory. Building the aggregation maps beforehand still takes `O(N)` average time and `O(U + R)` memory, where `R` is the number of distinct regions.
 
-**Quy ước bộ so sánh là quan trọng:** trong heap, “bé hơn” nghĩa là **tệ hơn** để đỉnh có thể bị thay thế. Khi hiển thị, ta dùng bộ so sánh **tốt nhất đứng trước**. Dùng sai chiều ở bước tie-break sẽ trả nhóm khác khi số tiền bằng nhau.
+**Comparator convention matters:** inside the heap, "smaller" means **worse** so the root gets evicted. For final output, use the **best-first** comparator. Inverting the tie-break direction changes which group is chosen when totals tie.
 
-## 6. Chương trình Java 11 đầy đủ: đọc lớn theo dòng, tổng hợp, top K
+## 6. Complete Java 11 Program: Line-by-Line Reading, Aggregation, Top K
 
-Lưu dưới tên `TopKLargeDataReport.java`. Chương trình dùng **JDK 11+**, không cần thư viện ngoài. Một tham số là đường dẫn CSV, tham số còn lại là K. Mỗi dòng được xử lý tuần tự đúng một lần, không đọc cả file vào bộ nhớ.
+Save as `TopKLargeDataReport.java`. It uses **JDK 11+** with no external libraries. One argument is the CSV path; the second is K. Each line is processed sequentially once without loading the whole file into memory.
 
 ```java
 import java.io.BufferedReader;
@@ -208,7 +208,7 @@ public final class TopKLargeDataReport {
         long revenue;
 
         void add(long amount) {
-            // Tính trước, không cập nhật nửa chừng khi phép cộng tràn.
+            // Compute first so overflow does not leave partial state.
             long newCount = Math.addExact(count, 1L);
             long newRevenue = Math.addExact(revenue, amount);
             count = newCount;
@@ -237,7 +237,7 @@ public final class TopKLargeDataReport {
         }
     }
 
-    // Phần tử "tệ nhất" được xếp trước để nằm ở đỉnh min-heap.
+    // "Worst" element orders first so it sits at the min-heap root.
     private static final Comparator<RankedProduct> WORST_FIRST =
             (a, b) -> {
                 int byRevenue = Long.compare(a.revenue, b.revenue);
@@ -246,7 +246,7 @@ public final class TopKLargeDataReport {
                         : b.productId.compareTo(a.productId);
             };
 
-    // Thứ tự hiển thị: doanh thu giảm dần, ID tăng dần.
+    // Display order: revenue descending, ID ascending.
     private static final Comparator<RankedProduct> BEST_FIRST =
             (a, b) -> {
                 int byRevenue = Long.compare(b.revenue, a.revenue);
@@ -259,7 +259,7 @@ public final class TopKLargeDataReport {
         String value = raw.trim().toUpperCase(Locale.ROOT);
         if (value.isEmpty() || !value.matches("[A-Z0-9_-]+")) {
             throw new IllegalArgumentException(
-                    "Dòng " + lineNo + ": mã khóa không hợp lệ");
+                    "Line " + lineNo + ": invalid key");
         }
         return value;
     }
@@ -272,7 +272,7 @@ public final class TopKLargeDataReport {
             String actualHeader = reader.readLine();
             if (!HEADER.equals(actualHeader)) {
                 throw new IllegalArgumentException(
-                        "Header CSV không đúng hợp đồng");
+                        "CSV header does not match contract");
             }
 
             String line;
@@ -281,11 +281,11 @@ public final class TopKLargeDataReport {
                 lineNo = Math.addExact(lineNo, 1L);
                 report.inputRows = Math.addExact(report.inputRows, 1L);
 
-                // CSV minh họa: không hỗ trợ trường có dấu phẩy trong nháy.
+                // Illustrative CSV: does not support quoted commas.
                 String[] f = line.split(",", -1);
                 if (f.length != 4) {
                     throw new IllegalArgumentException(
-                            "Dòng " + lineNo + ": sai số cột");
+                            "Line " + lineNo + ": wrong column count");
                 }
 
                 String region = normalizedKey(f[0], lineNo);
@@ -296,7 +296,7 @@ public final class TopKLargeDataReport {
                         && !status.equals("PENDING")
                         && !status.equals("CANCELLED")) {
                     throw new IllegalArgumentException(
-                            "Dòng " + lineNo + ": trạng thái không hợp lệ");
+                            "Line " + lineNo + ": invalid status");
                 }
 
                 final long amount;
@@ -304,11 +304,11 @@ public final class TopKLargeDataReport {
                     amount = Long.parseLong(f[3].trim());
                 } catch (NumberFormatException ex) {
                     throw new IllegalArgumentException(
-                            "Dòng " + lineNo + ": amount không hợp lệ", ex);
+                            "Line " + lineNo + ": invalid amount", ex);
                 }
                 if (amount < 0L) {
                     throw new IllegalArgumentException(
-                            "Dòng " + lineNo + ": amount âm");
+                            "Line " + lineNo + ": negative amount");
                 }
 
                 if (!status.equals("PAID")) {
@@ -335,7 +335,7 @@ public final class TopKLargeDataReport {
     static List<RankedProduct> topK(
             Map<String, Stats> byProduct, int k) {
         if (k <= 0) {
-            throw new IllegalArgumentException("K phải lớn hơn 0");
+            throw new IllegalArgumentException("K must be greater than 0");
         }
 
         PriorityQueue<RankedProduct> heap = new PriorityQueue<>(
@@ -383,7 +383,7 @@ public final class TopKLargeDataReport {
                 || sumRevenue(report.byProduct) != report.paidRevenue
                 || sumRevenue(report.byRegion) != report.paidRevenue) {
             throw new IllegalStateException(
-                    "Đối soát dữ liệu không thành công");
+                    "Data reconciliation failed");
         }
 
         System.out.printf(Locale.ROOT,
@@ -412,31 +412,31 @@ public final class TopKLargeDataReport {
     public static void main(String[] args) throws IOException {
         if (args.length != 2) {
             System.err.println(
-                    "Cách dùng: java TopKLargeDataReport <input.csv> <K>");
+                    "Usage: java TopKLargeDataReport <input.csv> <K>");
             return;
         }
 
         int k = Integer.parseInt(args[1]);
         if (k <= 0) {
-            throw new IllegalArgumentException("K phải lớn hơn 0");
+            throw new IllegalArgumentException("K must be greater than 0");
         }
         Report report = aggregate(Paths.get(args[0]));
-        // Chỉ công bố khi toàn bộ file đã được xác thực và đối soát.
+        // Publish only after the entire file is validated and reconciled.
         printReport(report, k);
     }
 }
 ```
 
-### Cách chạy
+### How to Run
 
-Lưu 12 dòng mẫu ở mục 2 vào `sales.csv`, đặt cùng thư mục với `TopKLargeDataReport.java`:
+Save the 12 sample lines from Section 2 into `sales.csv` in the same directory as `TopKLargeDataReport.java`:
 
 ```bash
 javac TopKLargeDataReport.java
 java TopKLargeDataReport sales.csv 3
 ```
 
-Kết quả kỳ vọng:
+Expected output:
 
 ```text
 INPUT=12 PAID=10 FILTERED=2 PRODUCTS=5 REGIONS=3 TOTAL=1150
@@ -452,55 +452,55 @@ HCM,3,300
 HN,4,450
 ```
 
-Chương trình ghi báo cáo ra standard output để học cách đối soát. Trong hệ thống thật, trước khi dùng kết quả cho báo cáo tài chính hoặc bảng điều khiển, cần ghi vào **sink có cơ chế commit** và chỉ công bố trạng thái thành công khi sink xác nhận theo hợp đồng.
+The program prints to standard output to teach reconciliation. In a real system, before using outputs for financial reporting or dashboards, write to a **commit-capable sink** and publish success only when the sink confirms per contract.
 
-## 7. Giải thích thiết kế và độ phức tạp của lời giải
+## 7. Explaining the Design and Complexity of the Solution
 
-### 7.1. Vì sao đọc theo dòng?
+### 7.1. Why Read Line by Line?
 
-`Files.newBufferedReader` đọc tuần tự; ở mỗi vòng lặp chỉ cần giữ dòng hiện tại và các cấu trúc tổng hợp. Không có `List<String>` chứa toàn bộ N dòng.
+`Files.newBufferedReader` reads sequentially; each iteration holds only the current line and the aggregation structures. There is no `List<String>` holding all N lines.
 
-Với N dòng và U sản phẩm, R khu vực:
+With N lines, U products, and R regions:
 
-| Thành phần | Thời gian điển hình | Bộ nhớ thêm |
+| Component | Typical time | Extra memory |
 | --- | --- | --- |
-| Đọc, parse, chuẩn hóa và lọc | `O(N)` theo số trường có giới hạn | Bộ đệm và một dòng hiện tại |
-| Cập nhật map sản phẩm và khu vực | Trung bình `O(N)` với hash map | `O(U + R)` |
-| Tạo top K bằng min-heap | `O(U log K)` | `O(K)` |
-| Sắp xếp K kết quả đã chọn | `O(K log K)` | `O(K)` |
-| Sắp xếp các khu vực để hiển thị | `O(R log R)` | `O(R)` |
+| Read, parse, normalize, and filter | `O(N)` for bounded fields | Buffer and one current line |
+| Update product and region maps | Average `O(N)` with hash maps | `O(U + R)` |
+| Select top K via min-heap | `O(U log K)` | `O(K)` |
+| Sort selected K results | `O(K log K)` | `O(K)` |
+| Sort regions for display | `O(R log R)` | `O(R)` |
 
-Trong thực tế, chi phí còn phụ thuộc kích thước chuỗi, hashing, GC, I/O đĩa, dữ liệu lệch khóa và cấu trúc map. Với **số khóa phân biệt rất lớn**, `O(U)` vẫn có thể vượt heap Java.
+In practice, cost also depends on string sizes, hashing, GC, disk I/O, key skew, and map structure. With **very large numbers of distinct keys**, `O(U)` can still exceed Java heap.
 
-### 7.2. Vì sao không giữ danh sách giao dịch theo nhóm?
+### 7.2. Why Not Keep Lists of Transactions per Group?
 
-Không cần `Map<String,List<Sale>>` vì mỗi nhóm chỉ sử dụng hai đại lượng `count` và `revenue`. Mỗi lần gặp dòng đã thanh toán, ta tăng số dòng và cộng doanh thu vào `Stats`. Điều này giúp giảm số object được giữ lại và phạm vi dữ liệu thô bị lưu trong heap.
+`Map<String,List<Sale>>` is unnecessary because each group uses only `count` and `revenue`. Each time a paid line is read, we increment count and add revenue into `Stats`. This reduces retained objects and raw data kept on the heap.
 
-### 7.3. Cần hiểu đúng `Math.addExact`
+### 7.3. Understanding `Math.addExact` Correctly
 
-Ví dụ dùng số `long` và `Math.addExact` để **phát hiện tràn** khi tổng vượt miền. Nó không tự hỗ trợ số tiền thập phân hay chuyển đổi tiền tệ. Nếu số liệu nghiệp vụ có phần lẻ, cần mô hình phù hợp như **đơn vị nhỏ nhất** đã được quy định hoặc `BigDecimal` với quy tắc scale/rounding rõ ràng.
+The example uses `long` and `Math.addExact` to **detect overflow** when sums exceed range limits. It does not handle fractional amounts or currency conversion. If business numbers have decimals, use a defined **smallest integer unit** or `BigDecimal` with explicit scale/rounding rules.
 
-Nếu một bước cộng bị tràn, ví dụ **fail-fast** chứ không xuất bản báo cáo một phần. Trong pipeline dài, phải đảm bảo không ghi kết quả cuối trước khi kiểm chứng phép tính và không để các side effect ngoài hệ thống thoát khỏi cơ chế rollback/compensation.
+If an addition overflows, the example **fails fast** rather than publishing a partial report. In long pipelines, avoid writing final outputs before verifying calculations, and ensure external side effects cannot escape rollback/compensation.
 
-### 7.4. Thứ tự bản ghi có ảnh hưởng gì?
+### 7.4. Does Record Order Affect Results?
 
-Đối với số nguyên không tràn, phép cộng có tính kết hợp và giao hoán; đổi thứ tự đầu vào không đổi tổng của một nhóm. Nhưng thứ tự duyệt `HashMap` không được bảo đảm. Bộ so sánh với tie-break ID khiến **kết quả top K xác định** bất kể thứ tự duyệt map.
+For non-overflowing integers, addition is associative and commutative; reordering inputs does not change a group's total. However, `HashMap` iteration order is unspecified. Adding the ID tie-breaker makes **the top K output deterministic** regardless of map iteration order.
 
-Với doanh thu tính bằng `double`, thứ tự cộng có thể tạo sai khác làm tròn. Không nên áp dụng chứng minh tính xác định của số nguyên cho phép cộng số thực mà không quy định dung sai hoặc thuật toán phù hợp.
+For revenues using `double`, addition order can introduce rounding differences. Never assume integer determinism applies to floating-point sums without specifying tolerance or a suitable algorithm.
 
-## 8. Vì sao streaming top K khác với báo cáo batch?
+## 8. Why Streaming Top K Differs from Batch Reporting
 
-Chương trình Java ở mục 6 xử lý **file hữu hạn**, tạo kết quả khi quét hết file. Với **luồng sự kiện liên tục**, các câu hỏi quan trọng thay đổi:
+The Java program in Section 6 processes a **bounded file**, producing results once the scan completes. For a **continuous event stream**, key questions change:
 
-- Top K của **toàn bộ lịch sử** hay của **cửa sổ 5 phút gần nhất**?
-- Một bản ghi đến muộn được đưa vào cửa sổ cũ trong bao lâu?
-- Khi một sản phẩm từ hạng 3 xuống hạng 4, sink phải **rút kết quả cũ** hay chỉ ghi kết quả mới?
-- Nếu sản phẩm bị hủy/hoàn tiền, có sự kiện điều chỉnh âm hay cần xử lý theo trạng thái đơn hàng?
-- Top K được phát **sau mỗi sự kiện**, theo chu kỳ, hay chỉ khi window đã chốt?
+- Is top K over **all history** or over the **latest 5-minute window**?
+- How long can a late-arriving record enter an earlier window?
+- When a product drops from rank 3 to rank 4, must the sink **retract the old result** or only emit the new one?
+- If a product is cancelled/refunded, are there negative adjustment events or order-state updates?
+- Is top K emitted **after every event**, periodically, or only when the window finalizes?
 
-### 8.1. Top K cửa sổ với event time
+### 8.1. Windowed Top K with Event Time
 
-Ví dụ yêu cầu **top 3 sản phẩm theo doanh thu cho mỗi cửa sổ 5 phút**:
+For example, compute **top 3 products by revenue for each 5-minute window**:
 
 ```text
 Window: [10:00, 10:05)
@@ -513,25 +513,25 @@ Final top 3:
   P02=900, P03=900, P01=500
 ```
 
-Một sự kiện có **event time 10:04:58** nhưng được nhận lúc **10:06** vẫn có thể ảnh hưởng cửa sổ cũ nếu chính sách watermark/grace cho phép. Nếu đã chốt và công bố kết quả không sửa được, cần quy tắc rõ về dữ liệu trễ và correction.
+An event with **event time 10:04:58** arriving at **10:06** may still update the earlier window if watermark/grace policies permit. If final results have already been published immutably, define explicit rules for late data and corrections.
 
-Trong Kafka Streams, Flink hoặc Spark Structured Streaming, state của phép tổng hợp thường được tổ chức theo khóa và cửa sổ. Không được chỉ giữ heap top K rồi quên những khóa còn lại nếu điểm số của một khóa có thể **thay đổi, giảm hoặc được hiệu chỉnh**: một ứng viên trước đó không nằm trong top K có thể cần quay lại khi khóa dẫn đầu bị giảm. Cần dữ liệu nền/cơ chế state phù hợp để cập nhật thứ hạng chính xác.
+In Kafka Streams, Flink, or Spark Structured Streaming, aggregation state is typically keyed by `(window, key)`. Never keep only a top-K heap and discard remaining keys if scores can **change, decrease, or be corrected**: a previously unranked candidate might need to re-enter top K when a leader drops. You need underlying state/structures capable of updating ranks accurately.
 
-### 8.2. Tốc độ xử lý và tốc độ công bố đầu ra
+### 8.2. Processing Rate vs. Output Publication Rate
 
-Một phút có thể nhận 120.000 sự kiện nhưng chỉ công bố **một bảng top 3** cho mỗi cửa sổ. Điều này không có nghĩa throughput xử lý chậm: số **input records** và số **output reports** khác nhau.
+A pipeline may ingest 120,000 events per minute yet emit **one top-3 table** per window. That does not mean processing throughput is low: **input records** and **output reports** have different units.
 
-Theo dõi tách biệt `records_processed/s`, `windows_finalized/s`, `topK_updates/s`, độ trễ từ `eventTime` đến lúc công bố kết quả cuối, consumer lag, state size và tỷ lệ late events.
+Track `records_processed/s`, `windows_finalized/s`, `topK_updates/s`, latency from `eventTime` to final publication, consumer lag, state size, and late-event rates separately.
 
-### 8.3. Backpressure và giới hạn trạng thái
+### 8.3. Backpressure and State Limits
 
-Khi nguồn đẩy sự kiện nhanh hơn processor hoặc sink có thể xử lý, hàng đợi và state tăng. Một engine streaming cần cơ chế giới hạn tải, checkpoint, TTL/cleanup theo cửa sổ đã kết thúc và kế hoạch phục hồi. Nếu số nhóm `(window, productId)` rất lớn, state có thể tốn đáng kể tài nguyên dù mỗi báo cáo chỉ chứa K dòng.
+When sources push events faster than processors or sinks can handle, queues and state grow. Streaming engines need load shedding/throttling, checkpoints, TTL/cleanup for closed windows, and recovery plans. If `(window, productId)` cardinality is high, state can consume substantial resources even though each report contains only K rows.
 
-## 9. Dữ liệu lớn vượt RAM: SQL, external aggregation và phân tán
+## 9. Data Exceeding RAM: SQL, External Aggregation, and Distributed Execution
 
-### 9.1. Đẩy phép tổng hợp xuống database hoặc engine SQL
+### 9.1. Pushing Aggregation Down to Databases or SQL Engines
 
-Nếu dữ liệu ở một hệ thống có khả năng tổng hợp tốt, cân nhắc **projection và aggregation tại nơi lưu trữ** thay vì tải tất cả dòng sang JVM:
+If data lives in a system capable of fast aggregation, consider **projection and aggregation at storage** instead of shipping all rows to the JVM:
 
 ```sql
 SELECT
@@ -545,55 +545,55 @@ ORDER BY total_vnd DESC, product_id ASC
 LIMIT 3;
 ```
 
-Truy vấn trên là **mẫu SQL khái niệm**. Cách viết `LIMIT`, kiểu số của `SUM`, cách xử lý `NULL`, thứ tự chuỗi (*collation*) và hỗ trợ pushdown phụ thuộc database. Trong hệ thống thật, cần kiểm soát dữ liệu hỏng, trạng thái không hợp lệ và tràn số theo cùng hợp đồng của pipeline.
+This is a **conceptual SQL template**. `LIMIT` syntax, `SUM` return types, `NULL` behavior, string *collation*, and pushdown support depend on the database. In production, enforce the same contract checks for corrupt records, invalid statuses, and overflow.
 
-Để lập báo cáo khu vực, dùng một truy vấn `GROUP BY region` tương ứng. Khi hai báo cáo phải cùng snapshot, đọc chúng trên **cùng snapshot/transaction hoặc nguồn dữ liệu versioned**; nếu không, dữ liệu thay đổi giữa hai truy vấn có thể khiến tổng của hai báo cáo lệch nhau mà không phải lỗi phép cộng.
+For the regional report, run a corresponding `GROUP BY region` query. When both reports must reflect the same snapshot, read them inside **the same snapshot/transaction or versioned source**; otherwise concurrent data changes between queries can cause totals to diverge without any arithmetic bug.
 
-### 9.2. Khi map tổng hợp không vừa bộ nhớ
+### 9.2. When the Aggregation Map Exceeds Memory
 
-Các lựa chọn:
+Options include:
 
-1. **External aggregation:** chia dữ liệu thành các phần, tổng hợp tạm và ghi kết quả trung gian theo khóa vào kho ngoài bộ nhớ; sau đó merge theo khóa.
-2. **Partition theo khóa:** đưa cùng mã sản phẩm về một vùng xử lý hoặc kết hợp partial aggregates trước khi reduce.
-3. **Kho key-value có hỗ trợ ghi trên đĩa** hoặc engine nhóm dữ liệu ngoài bộ nhớ.
-4. **Engine phân tán** khi dữ liệu, CPU hoặc I/O vượt khả năng một máy, với khả năng xử lý shuffle và phục hồi task.
+1. **External aggregation:** split data into chunks, compute partial aggregates, write intermediate keyed totals out of core, and merge by key.
+2. **Partition by key:** route the same product ID to the same worker or combine partial aggregates before reducing.
+3. **Disk-backed key-value stores** or out-of-core grouping engines.
+4. **Distributed engines** when data, CPU, or I/O exceeds a single machine, handling shuffles and task recovery.
 
-Không giải quyết vấn đề **U quá lớn** bằng cách chỉ tăng K hoặc giảm K: heap chỉ tốn `O(K)`, còn state của phép tổng hợp mới là phần `O(U)`.
+Do not try to solve **U being too large** by adjusting K: the heap takes only `O(K)`, whereas aggregation state takes `O(U)`.
 
-### 9.3. Cách mở rộng sang nhiều worker
+### 9.3. Scaling Across Multiple Workers
 
-Trình tự chính xác cho top K **doanh thu cộng dồn theo sản phẩm**:
+Correct sequence for top K **cumulative revenue by product**:
 
 ```mermaid
 flowchart TD
-    A["Nguồn dữ liệu lớn"] --> B["Nhiều partition đầu vào"]
+    A["Large data source"] --> B["Multiple input partitions"]
     B --> C["Filter PAID + normalize"]
-    C --> D["Local pre-aggregation theo productId"]
-    D --> E["Shuffle và global reduce theo productId"]
-    E --> F["Mỗi khóa có tổng doanh thu cuối cùng"]
-    F --> G["Top K cục bộ trên các khóa đã hoàn tất"]
-    G --> H["Merge ứng viên để ra global top K"]
-    H --> I["Kiểm chứng và ghi báo cáo"]
+    C --> D["Local pre-aggregation by productId"]
+    D --> E["Shuffle and global reduce by productId"]
+    E --> F["Each key has its final total revenue"]
+    F --> G["Local top K over finalized groups"]
+    G --> H["Merge candidates into global top K"]
+    H --> I["Verify and write report"]
 ```
 
-**Điểm cần đặc biệt cẩn thận:** không thể luôn tính **top K theo từng partition từ tổng chưa hoàn tất** rồi chỉ merge các ứng viên đó để ra top K toàn cục.
+**Critical pitfall:** you cannot always compute **per-partition top K from incomplete sums** and merge just those candidates into the global top K.
 
-Phản ví dụ với `K = 1`:
+Counterexample with `K = 1`:
 
-| Partition 1 | Tiền | Partition 2 | Tiền |
+| Partition 1 | Amount | Partition 2 | Amount |
 | --- | ---: | --- | ---: |
 | A | 100 | B | 100 |
 | X | 60 | X | 60 |
 
-Top 1 ở partition 1 là A, ở partition 2 là B; nếu loại X sớm thì chỉ còn ứng viên A và B. Nhưng **tổng toàn cục X = 120** mới là lớn nhất! Phải **gộp tất cả phần của cùng productId trước khi quyết định top K theo tổng doanh thu toàn cục**.
+Top 1 in partition 1 is A, and in partition 2 is B; dropping X early leaves only A and B. Yet **X's global total = 120** is actually the largest! All parts of the same `productId` must be **merged before deciding top K by global revenue**.
 
-Sau bước **global reduce**, khi mỗi sản phẩm có đúng **một tổng hoàn chỉnh** thuộc một partition phân công, có thể chọn top K giữa các nhóm hoàn chỉnh trên từng partition rồi merge các danh sách ứng viên thành top K toàn cục, với **cùng một bộ so sánh xác định**. Lý do: một nhóm nằm trong top K toàn cục cũng không thể bị quá K nhóm tốt hơn nó loại khỏi top K trong chính partition chứa nhóm đó.
+After **global reduce**, when every product has **one complete total** owned by one assigned partition, each partition can select a local top K among its complete groups and merge candidate lists into the global top K using **the exact same deterministic comparator**. Why: any group in the global top K cannot have more than K better groups ahead of it within its own partition.
 
-Đây cũng là nơi phải tách **shuffle để gom theo productId** với **bước lựa chọn top K**; gọi `parallelStream()` trên JVM không tự cung cấp mạng, checkpoint, shuffle hoặc cơ chế khôi phục của engine phân tán.
+This is also why you must separate **shuffling by productId** from **top-K selection**; calling `parallelStream()` on a JVM does not provide networking, checkpoints, shuffles, or distributed engine recovery.
 
-## 10. Join, skew và kết quả báo cáo tổng hợp
+## 10. Joins, Skew, and Aggregated Reports
 
-Một bài báo cáo thực tế thường cần join dữ liệu giao dịch với danh mục sản phẩm:
+Real reporting often joins transactions with a product catalog:
 
 ```text
 sales:   region, productId, status, amountVnd
@@ -601,47 +601,47 @@ catalog: productId, category, displayName
 report:  category, paidRows, totalVnd
 ```
 
-Khi đó cần chú ý:
+Watch out for:
 
-- **Projection sớm:** chỉ đưa `productId, category` qua join nếu báo cáo không cần dữ liệu khác trong catalog.
-- **Cardinality:** nếu mỗi `productId` có đúng một dòng catalog, left join không được nhân bản dòng doanh số; nếu catalog có nhiều dòng cùng khóa, tổng tiền có thể bị nhân lên.
-- **Unmatched keys:** catalog thiếu một số `productId`; quyết định gán `UNKNOWN`, từ chối, hay tách nhóm lỗi phải được mô tả và đo lường.
-- **Định nghĩa top K:** nếu sau join đổi báo cáo từ top sản phẩm thành top **loại sản phẩm**, phải thực hiện tổng hợp **theo category** rồi mới chọn K.
-- **Data skew:** một sản phẩm bán chạy có thể chiếm phần lớn lưu lượng; số partition tăng không tự phá một khóa “nóng” thành nhiều khóa độc lập. Có thể dùng pre-aggregation, salting có gộp lại hoặc chiến lược partition phù hợp.
+- **Early projection:** pass only `productId, category` through the join if other catalog fields are unused.
+- **Cardinality:** if every `productId` has one catalog row, a left join must not multiply sales lines; duplicate catalog keys inflate totals.
+- **Unmatched keys:** missing catalog entries require an explicit, measured policy (`UNKNOWN`, reject, or quarantine).
+- **Top K definition:** if switching from top products to top **categories**, aggregate **by category** before selecting K.
+- **Data skew:** a bestselling product can dominate traffic; increasing partitions alone does not split a single "hot" key. Use local pre-aggregation, salting with re-merge, or appropriate partitioning.
 
-Ví dụ, báo cáo `GROUP BY category` có thể cho doanh thu khác với top K sản phẩm. **Không được** lấy top K sản phẩm trước rồi cộng theo category và coi đó là top K category; những sản phẩm ngoài top K vẫn góp doanh thu của category.
+For example, `GROUP BY category` yields different totals than top K products. **Never** take the top K products first, sum them by category, and call that the top K categories; products outside the top K still contribute to category revenue.
 
-## 11. Kiểm thử tính đúng và bất biến
+## 11. Testing Correctness and Invariants
 
-Một thuật toán hiệu quả nhưng xếp sai khi bằng điểm hoặc làm thiếu dữ liệu **không đạt yêu cầu**. Tạo một **oracle đơn giản** trên tập nhỏ để so sánh:
+A fast algorithm that misranks ties or drops data **is unacceptable**. Build a **simple oracle** on small datasets for comparison:
 
-1. Đọc toàn bộ đầu vào nhỏ vào bộ nhớ.
-2. Chuẩn hóa, lọc và tổng hợp theo đúng hợp đồng.
-3. Sắp xếp **tất cả** nhóm theo `(revenue DESC, productId ASC)`.
-4. Lấy `min(K, numberOfGroups)` dòng đầu.
-5. So sánh danh sách kết quả với thuật toán min-heap.
+1. Read the entire small input into memory.
+2. Normalize, filter, and aggregate strictly per contract.
+3. Sort **all** groups by `(revenue DESC, productId ASC)`.
+4. Take the first `min(K, numberOfGroups)` rows.
+5. Compare the resulting list against the min-heap algorithm.
 
-### Những trường hợp cần kiểm tra
+### Cases to Test
 
-| Ca kiểm thử | Kỳ vọng |
+| Test case | Expected |
 | --- | --- |
-| File chỉ có header | Không có nhóm, top K rỗng, tổng bằng 0 |
-| Mọi dòng là `PENDING` hoặc `CANCELLED` | Không có nhóm PAID, đối soát `paid=0` |
-| `K=1` | Đúng một nhóm tốt nhất nếu có nhóm |
-| `K=3` với dữ liệu mẫu | `P02, P03, P04` |
-| K lớn hơn số khóa | Trả tất cả nhóm có mặt, không thêm nhóm giả |
-| Các nhóm cùng doanh thu | Sắp đúng theo `productId ASC` |
-| Mã vùng/sản phẩm có khoảng trắng, khác chữ hoa | Cùng nhóm theo quy tắc normalize |
-| Dòng PAID tiền 0 | Vẫn tăng `count`, không thay đổi `sum` |
-| CSV sai số cột, amount âm, status lạ | Fail-fast có số dòng, không công bố báo cáo |
-| Tổng tiền vượt `Long.MAX_VALUE` | Báo lỗi tràn, không trả kết quả số âm |
-| Đổi thứ tự dòng | Không đổi map tổng hợp và danh sách top K |
-| Chia đầu vào thành nhiều phần | Sau khi gộp **đầy đủ theo khóa**, kết quả bằng chạy toàn bộ |
-| Hai bản ghi có nội dung giống nhau | Đếm hai lần theo hợp đồng append-only của ví dụ |
+| Header-only file | No groups, empty top K, total equals 0 |
+| All lines `PENDING` or `CANCELLED` | No PAID groups, reconciliation `paid=0` |
+| `K=1` | Exactly the single best group if non-empty |
+| `K=3` on sample data | `P02, P03, P04` |
+| K larger than group count | Returns all present groups without phantom groups |
+| Groups tied on revenue | Sorted properly by `productId ASC` |
+| Region/product with whitespace or mixed case | Grouped together per normalization rules |
+| Zero-amount PAID line | Increments `count`, leaves `sum` unchanged |
+| Bad CSV column count, negative amount, unknown status | Fail-fast with line number, no report published |
+| Sum exceeds `Long.MAX_VALUE` | Raises overflow error, never returns wrapped negative |
+| Reordered lines | Same aggregation maps and top K list |
+| Split input into multiple chunks | After **full per-key merge**, equals single-pass result |
+| Two identical records | Counted twice per the example's append-only contract |
 
-### Các bất biến cốt lõi
+### Core Invariants
 
-Với mỗi tệp hoàn toàn hợp lệ:
+For every completely valid file:
 
 \[
 \mathrm{inputRows}=\mathrm{paidRows}+\mathrm{filteredRows}
@@ -659,121 +659,121 @@ Với mỗi tệp hoàn toàn hợp lệ:
 =\sum_r \mathrm{revenueByRegion}(r)
 \]
 
-Nếu pipeline có phép **join một-nhiều**, **deduplication**, **update/retraction** hoặc **quy đổi tiền**, những bất biến phải được điều chỉnh theo hợp đồng dữ liệu thực tế.
+If the pipeline involves **one-to-many joins**, **deduplication**, **updates/retractions**, or **currency conversion**, adapt these invariants to the actual data contract.
 
-### Gợi ý property-based testing
+### Property-Based Testing Ideas
 
-Sinh một danh sách nhỏ gồm:
+Generate small datasets containing:
 
-- Số sản phẩm từ 0 tới 30, số khu vực từ 0 tới 6, khóa có thể lặp;
-- Số tiền nguyên không âm nhỏ để không tràn;
-- `PAID/PENDING/CANCELLED` phân bố ngẫu nhiên;
-- K trong khoảng `[1,40]`;
-- Các trường hợp tất cả khóa cùng tiền, mọi dòng cùng sản phẩm, danh sách rỗng.
+- 0 to 30 products, 0 to 6 regions, potentially repeated keys;
+- small non-negative integer amounts to avoid overflow;
+- random `PAID/PENDING/CANCELLED` statuses;
+- K in `[1,40]`;
+- edge cases: all keys tied on revenue, all lines same product, empty list.
 
-Sau đó đối chiếu top K từ heap với oracle sắp xếp toàn bộ nhóm, thử **hoán vị đầu vào** và **chia/gộp partition**. Với test tạo tràn số hoặc dữ liệu lỗi, kiểm tra ngoại lệ theo hợp đồng thay vì tiếp tục giả định các bất biến thành công.
+Compare the heap-based top K against the full-sort oracle, test **input permutations**, and test **partition splitting/merging**. For overflow or malformed-input tests, assert expected contract exceptions rather than assuming success invariants.
 
-**Lưu ý:** test theo thuộc tính kiểm chứng các trường hợp sinh ra, không phải chứng minh toán học hoàn chỉnh. Trong hệ thống lớn, cần thêm test tích hợp cho database, file lỗi, partition thất bại, retry và tính nhất quán của snapshot nguồn.
+**Note:** property-based tests verify generated cases, not a complete mathematical proof. Large systems still need integration tests for databases, corrupt files, failed partitions, retries, and source snapshot consistency.
 
-## 12. Đo hiệu năng khi dữ liệu đủ lớn
+## 12. Measuring Performance at Sufficient Scale
 
-Hãy đo ít nhất bốn nhóm chỉ số:
+Measure at least four metric groups:
 
-| Nhóm | Chỉ số | Câu hỏi vận hành |
+| Group | Metrics | Operational question |
 | --- | --- | --- |
-| **Nguồn** | Bản ghi đọc/s, byte/s, lỗi I/O, độ trễ nguồn | Có đọc đủ nhanh và đủ dữ liệu không? |
-| **Tính toán** | Bản ghi PAID/s, CPU, heap, GC, số khóa U, độ lớn state | Nút thắt nằm ở parse/aggregate hay bộ nhớ? |
-| **Xếp hạng** | Thời gian build top K, kích thước heap, số nhóm được xét | Có sử dụng đúng thuật toán `O(U log K)`? |
-| **Công bố** | Kết quả ack/s, ghi/commit latency, lỗi sink | Đã ghi đủ báo cáo và xác nhận thành công chưa? |
+| **Source** | Records read/s, bytes/s, I/O errors, source latency | Are we reading fast enough and completely? |
+| **Compute** | PAID records/s, CPU, heap, GC, distinct keys U, state size | Is the bottleneck parsing/aggregation or memory? |
+| **Ranking** | Top-K build time, heap size, groups evaluated | Are we achieving `O(U log K)`? |
+| **Publish** | Acked outputs/s, write/commit latency, sink errors | Were all reports written and confirmed? |
 
-**Thông lượng xử lý** và **tốc độ công bố đầu ra** dùng đơn vị khác nhau. Ví dụ một batch đọc một triệu dòng, tổng hợp thành 20.000 sản phẩm và chỉ công bố top 10; không thể nhìn 10 output records rồi kết luận pipeline bỏ mất 999.990 dòng. Cần đối soát bằng số dòng hợp lệ, tổng tiền và toàn bộ nhóm **trước khi rút gọn top K**.
+**Processing throughput** and **output publication rate** have different units. A batch reading one million lines, aggregating into 20,000 products, and publishing top 10 cannot look at 10 output records and conclude 999,990 rows were lost. Reconcile using valid line counts, total revenue, and all groups **before top-K truncation**.
 
-Khi thử tải:
+When load testing:
 
-1. Dùng tập dữ liệu đại diện về **số dòng N, số khóa U, phân bố hot key** và kích thước record.
-2. Đo riêng thời gian đọc, normalize/filter, cập nhật map, chọn top K và ghi kết quả.
-3. Tăng N với U cố định, rồi tăng U với N cố định để thấy hai kiểu áp lực khác nhau.
-4. Theo dõi kích thước heap, GC pause, memory pressure, file I/O, queue và sink acknowledgment.
-5. So sánh một luồng với parallel/distributed **chỉ sau khi xác minh tính đúng**.
+1. Use datasets representative of **row count N, key count U, hot-key skew**, and record sizes.
+2. Measure reading, normalizing/filtering, map updates, top-K selection, and output writing separately.
+3. Vary N with fixed U, then vary U with fixed N to expose both bottlenecks.
+4. Monitor heap size, GC pauses, memory pressure, file I/O, queues, and sink acknowledgments.
+5. Compare single-threaded against parallel/distributed **only after verifying correctness**.
 
-Với batch đã nạp đủ vào RAM, Java Stream API và `Collectors.groupingBy` có thể rất tiện. Nhưng **đưa toàn bộ file vào `List` chỉ để tận dụng `parallelStream`** thường không phải chiến lược tốt khi dữ liệu lớn hơn RAM.
+For batches that fit comfortably in RAM, Java Streams and `Collectors.groupingBy` are convenient. However, **loading an entire file into a `List` just to use `parallelStream`** is usually a poor strategy when data exceeds RAM.
 
-## 13. Lỗi, idempotency và công bố an toàn
+## 13. Failures, Idempotency, and Safe Publication
 
-### 13.1. Không công bố kết quả nửa chừng
+### 13.1. Never Publish Partial Results
 
-Với file lỗi ở dòng cuối, chương trình đã có thể tính nhiều nhóm trước khi phát hiện vấn đề. Nếu đang gửi từng nhóm ra hệ ngoài trong lúc còn đọc, một báo cáo **không đầy đủ** có thể đã đến đích.
+When a file fails on its last line, the program may have already aggregated many groups before detecting the error. If groups were streamed directly to external systems during reading, an **incomplete** report may already have been delivered.
 
-Thiết kế batch an toàn hơn:
+Safer batch lifecycle:
 
 ```text
 READING -> VALIDATING -> AGGREGATING -> VERIFYING
         -> WRITING_STAGING -> COMMITTING -> COMPLETED
-                  \-> FAILED / QUARANTINED (theo chính sách)
+                  \-> FAILED / QUARANTINED (per policy)
 ```
 
-Ví dụ Java ghi console sau khi hoàn tất và đối soát; với sink thật, có thể ghi bản báo cáo vào **vùng staging gắn runId**, kiểm tra count/hash/total, rồi commit hoặc chuyển con trỏ phiên bản báo cáo theo giao dịch/hợp đồng hệ thống đích.
+The Java example prints to the console only after completing and reconciling; for real sinks, write the report to a **`runId`-tagged staging area**, check counts/hashes/totals, and atomically commit or swap the active report pointer per destination contract.
 
-### 13.2. Retry không được cộng trùng
+### 13.2. Retries Must Not Double-Count
 
-Khi xử lý event hoặc file có thể chạy lại:
+When events or files can be re-executed:
 
-- Xác định **run ID, batch ID, source snapshot** và khóa idempotency.
-- Đừng ghi kết quả kiểu “cộng thêm vào doanh thu hiện tại” nếu retry có thể chạy hai lần mà không phát hiện.
-- Ưu tiên **upsert theo khóa kết quả** như `(reportDate, productId, reportVersion)` hoặc công bố một bản báo cáo nguyên tử đã đối soát.
-- Với Kafka/streaming, checkpoint/transaction có phạm vi bảo đảm cụ thể; **exactly-once ở một stage không tự đảm bảo exactly-once cho mọi sink bên ngoài**.
-- Tách sự kiện nghiệp vụ bị phát trùng với task retry; hai loại trùng lặp cần cơ chế phát hiện khác nhau.
+- Track **run ID, batch ID, source snapshot**, and an idempotency key.
+- Never write results as "add to current revenue" if retries can run twice undetected.
+- Prefer **upserts by result key** such as `(reportDate, productId, reportVersion)` or atomic publication of a reconciled report.
+- In Kafka/streaming, checkpoints/transactions have bounded scope; **exactly-once at one stage does not automatically guarantee exactly-once at every external sink**.
+- Distinguish duplicate business events from task retries; the two require different detection mechanisms.
 
-### 13.3. Dữ liệu nhạy cảm và lineage
+### 13.3. Sensitive Data and Lineage
 
-Không cần đưa email, địa chỉ, số điện thoại vào phép tính top K theo mã sản phẩm. Hãy projection trước aggregation, join và shuffle. Log lỗi nên chứa **mã lỗi, số dòng hoặc ID có kiểm soát**, không ghi nguyên bản ghi có thông tin khách hàng. Lineage có thể lưu **nguồn file, snapshot, phiên bản transform, số dòng hợp lệ/bị loại và kiểm chứng tổng**, giúp truy vết khi kết quả bất thường.
+Do not pass emails, addresses, or phone numbers into product-level top-K calculations. Project early before aggregation, joins, and shuffles. Error logs should include **error codes, line numbers, or controlled IDs**, never full records with customer info. Lineage should store **source file, snapshot, transform version, valid/rejected counts, and total checks**, aiding investigation when numbers look unusual.
 
-### 13.4. Sự khác biệt giữa báo cáo chính xác và xấp xỉ
+### 13.4. Exact vs. Approximate Reports
 
-Với tập khóa quá lớn hoặc yêu cầu độ trễ thấp, một số thuật toán **heavy hitters/approximate top K** dùng bộ nhớ nhỏ hơn nhưng trả ứng viên/điểm số xấp xỉ. Chúng có thể phù hợp để giám sát xu hướng, nhưng phải công bố **sai số và phạm vi bảo đảm**.
+With huge key cardinalities or strict low-latency budgets, **heavy hitters / approximate top K** algorithms use less memory while returning approximate candidates or scores. They fit trend monitoring, provided **error bounds and guarantees are declared**.
 
-Nếu hợp đồng yêu cầu **top K doanh thu chính xác để đối soát tài chính**, không nên thay bằng thuật toán xấp xỉ mà không thông báo. Đặc biệt khi chỉ cần top K theo **tổng doanh thu từng khóa**, loại ứng viên dựa trên số lần xuất hiện mà bỏ qua số tiền có thể làm sai thứ hạng.
+When the contract requires **exact top-K revenue for financial reconciliation**, never substitute an approximate algorithm silently. In particular, for top K by **total revenue per key**, dropping candidates based only on occurrence frequency while ignoring amounts can produce wrong rankings.
 
-## 14. Bài tập mở rộng và tiêu chí hoàn thành
+## 14. Extension Exercises and Completion Criteria
 
-### Bài tập A — Top K theo số lượng
+### Exercise A — Top K by Line Count
 
-Thay tiêu chí xếp hạng từ `totalVnd DESC` thành `paidRows DESC`, tie-break vẫn bằng `productId ASC`. Không thay đổi phép tổng hợp vì `Stats` đã có cả số dòng và doanh thu.
+Change ranking from `totalVnd DESC` to `paidRows DESC`, keeping `productId ASC` as tie-breaker. Do not change aggregation since `Stats` already stores both line count and revenue.
 
-**Câu hỏi kiểm chứng:** với dữ liệu mẫu, sản phẩm nào dẫn đầu theo số dòng? `P02` có 3 dòng, còn P01/P03/P04 có 2 dòng. Với K lớn hơn 1, tie-break theo mã sản phẩm sẽ quyết định thứ tự các nhóm cùng 2 dòng.
+**Check question:** on the sample dataset, which product leads by line count? `P02` has 3 lines, while P01/P03/P04 have 2 lines each. For K > 1, the product ID tie-breaker orders the 2-line groups.
 
-### Bài tập B — Top K cho từng khu vực
+### Exercise B — Top K per Region
 
-Đổi khóa tổng hợp thành cặp `(region, productId)`. Sau khi có doanh thu cuối theo cặp:
+Change the aggregation key to `(region, productId)`. Once each pair has its final revenue:
 
-1. Nhóm cặp theo khu vực.
-2. Dùng một heap kích thước K **cho mỗi khu vực**.
-3. Sắp từng top K theo cùng quy tắc `revenue DESC, productId ASC`.
-4. Đối soát tổng theo từng khu vực **trước khi chỉ giữ K sản phẩm**.
+1. Group pairs by region.
+2. Maintain a size-K heap **per region**.
+3. Sort each regional top K by `revenue DESC, productId ASC`.
+4. Reconcile regional totals **before truncating to K products**.
 
-**Không lấy top K toàn quốc rồi lọc theo khu vực**, vì sản phẩm đứng đầu riêng ở một khu vực có thể không xuất hiện trong bảng toàn quốc.
+**Do not take national top K and filter by region**, because a region's top product may not appear in the national leaderboard.
 
-### Bài tập C — Join danh mục sản phẩm
+### Exercise C — Product Catalog Join
 
-Tạo danh mục `(productId, category)` có khóa duy nhất, join với dữ liệu bán hàng rồi lập **top 3 category** theo doanh thu. Kiểm chứng `count/sum` không đổi qua join khi mọi sản phẩm có đúng một category hợp lệ; thêm trường hợp thiếu khóa để xác định chính sách `UNKNOWN` hoặc từ chối.
+Create a uniquely keyed catalog `(productId, category)`, join it with sales, and find the **top 3 categories** by revenue. Verify `count/sum` remain invariant across the join when every product has one valid category; add missing-key cases to enforce `UNKNOWN` or rejection policies.
 
-### Bài tập D — Dữ liệu nhiều partition
+### Exercise D — Multi-Partition Data
 
-Chia tệp thành hai phần. Thử **top K từ partial sums** rồi merge và dùng phản ví dụ X/A/B ở mục 9 để chứng minh cách làm sai. Sau đó sửa bằng **global reduce theo khóa trước**; so top K sau sửa với kết quả xử lý toàn bộ tệp.
+Split the file into two parts. Test taking **top K from partial sums** and merging, using the X/A/B counterexample from Section 9 to prove why that fails. Then fix it using **global reduce by key first** and verify the fixed top K matches the full-file run.
 
-### Checklist đánh giá
+### Assessment Checklist
 
-| Tiêu chí | Dấu hiệu đạt |
+| Criterion | Evidence of completion |
 | --- | --- |
-| Đúng hợp đồng | Filter, chuẩn hóa, giá trị âm, trạng thái và tie-break được định nghĩa rõ |
-| Đúng kết quả | K=3 cho `P02, P03, P04` với doanh thu `300, 250, 250` |
-| Đối soát | Số dòng `12=10+2`; tổng các nhóm sản phẩm và khu vực đều bằng `1150` |
-| Giới hạn bộ nhớ | Không giữ toàn bộ N dòng; hiểu map vẫn giữ U sản phẩm và R khu vực |
-| Top K hiệu quả | Heap không quá K phần tử; tie-break xác định |
-| Dữ liệu lớn | Có phương án external aggregation/SQL/distributed khi U vượt RAM |
-| Phân tán đúng | Không bỏ khóa trước global aggregation; partition retry không nhân đôi kết quả |
-| Streaming đúng | Xác định window, lateness, state, cập nhật/rút lại kết quả và thời điểm công bố |
-| An toàn vận hành | Không xuất bản báo cáo một phần khi lỗi; có runId, commit/idempotency |
-| Đo đạc | Có throughput, heap/GC, số khóa, độ trễ ghi/ack và kiểm chứng kết quả |
+| Right contract | Filter, normalization, negative values, statuses, and tie-breaking clearly defined |
+| Right result | K=3 gives `P02, P03, P04` with revenues `300, 250, 250` |
+| Reconciliation | Line count `12=10+2`; product and region group sums both equal `1150` |
+| Bounded memory | Does not buffer all N lines; recognizes maps still hold U products and R regions |
+| Efficient top K | Heap stays at most size K; tie-breaker is deterministic |
+| Large scale | Plan for external aggregation/SQL/distributed execution when U exceeds RAM |
+| Correct distribution | Never drops keys before global aggregation; partition retries do not duplicate results |
+| Correct streaming | Defines windows, lateness, state, updates/retractions, and publication timing |
+| Operational safety | No partial publication on errors; uses runId, commit/idempotency |
+| Measurement | Tracks throughput, heap/GC, key counts, write/ack latency, and verification checks |
 
-**Ghi nhớ:** bài toán **top K của doanh thu tổng hợp** luôn cần xác định **khóa và phép gộp**, hoàn tất số liệu của mỗi nhóm, rồi **mới chọn K nhóm cao nhất**. Trong một JVM, `HashMap` kết hợp min-heap kích thước K là lời giải hữu ích khi số khóa còn vừa bộ nhớ. Với dữ liệu thực sự lớn, cần **external hoặc distributed aggregation trước khi xếp hạng**, cùng đối soát count/sum, quy tắc tie-break, xử lý lỗi và công bố kết quả có kiểm soát.
+**Remember:** solving **top K over aggregated revenue** always requires defining **the key and merge operator**, finalizing each group's totals, and **only then selecting the top K groups**. Within a single JVM, a `HashMap` paired with a size-K min-heap works well when keys fit in memory. At truly large scale, apply **external or distributed aggregation before ranking**, paired with count/sum reconciliation, deterministic tie-breaking, error handling, and controlled result publication.

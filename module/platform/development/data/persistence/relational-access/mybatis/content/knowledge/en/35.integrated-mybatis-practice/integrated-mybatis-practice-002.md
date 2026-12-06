@@ -1,31 +1,31 @@
-# Thiết kế Mapper XML có tham số rõ ràng và resultMap tường minh
+# Designing Mapper XML with Clear Parameters and Explicit resultMap
 
-Bài thực hành này xây dựng một mapper quản lý người dùng theo tenant. Hợp đồng Java đặt tên rõ cho mọi tham số; XML chủ động viết SQL và ánh xạ từng cột về DTO. Kết quả cần đạt là người đọc có thể lần theo một giá trị từ lời gọi Java đến placeholder JDBC, rồi từ cột kết quả về thuộc tính mà không phải suy đoán.
+This hands-on exercise builds a mapper for managing users per tenant. The Java contract clearly names every parameter; the XML explicitly writes the SQL and maps each column to the DTO. The expected outcome is that a reader can trace a value from the Java call to the JDBC placeholder, and then from the result column to the property without guessing.
 
-Bài thuộc chương **Thực hành tổng hợp** của module **MYBATIS**. Phạm vi gồm Mapper, SQL động, `resultMap`, TypeHandler enum, generated key, tích hợp giao dịch Spring và kiểm thử hợp đồng. Ví dụ sử dụng Java hiện đại có `java.time`, Spring Boot/MyBatis-Spring và PostgreSQL; cơ chế identity, `timestamptz` và `LIMIT` cần điều chỉnh nếu dùng database khác.
+This exercise belongs to the **Integrated Practice** chapter of the **MYBATIS** module. The scope covers Mappers, dynamic SQL, `resultMap`, enum TypeHandlers, generated keys, Spring transaction integration, and contract testing. The example uses modern Java with `java.time`, Spring Boot/MyBatis-Spring, and PostgreSQL; identity mechanisms, `timestamptz`, and `LIMIT` require adjustment if using another database.
 
-## 1. Yêu cầu và hợp đồng dữ liệu
+## 1. Requirements and Data Contract
 
-Xây dựng bốn thao tác:
+Implement four operations:
 
-1. Tìm một người dùng theo `tenantId` và `userId`.
-2. Tìm danh sách theo tenant, email/trạng thái tùy chọn và cursor id.
-3. Thêm người dùng, nhận id do database sinh.
-4. Cập nhật tên hiển thị và trạng thái theo tenant/id.
+1. Find one user by `tenantId` and `userId`.
+2. Search a list by tenant, optional email/status, and cursor id.
+3. Insert a user and receive the database-generated id.
+4. Update display name and status by tenant/id.
 
-Quy ước:
+Conventions:
 
-- Mọi truy vấn nghiệp vụ đều giới hạn tenant.
-- Tenant lấy từ ngữ cảnh ứng dụng đã xác thực, không tin tùy ý giá trị trong request body.
-- Email được so sánh bằng giá trị đã chuẩn hóa theo quy tắc nghiệp vụ của ứng dụng.
-- Trạng thái Java và giá trị database dùng cùng tên `ACTIVE`, `DISABLED`.
-- Trang kết quả sắp xếp id tăng dần; `afterId` là id cuối trang trước.
-- `limit` phải được kiểm tra trong khoảng 1 đến 100 trước khi gọi mapper.
-- UPDATE trong bài là thay thế hai trường bắt buộc; null không có nghĩa “giữ nguyên”.
+- Every business query is scoped to a tenant.
+- The tenant comes from the authenticated application context, never blindly trusting a value from the request body.
+- Email is compared using a value normalized according to the application's business rules.
+- Java status and database values share the same names: `ACTIVE`, `DISABLED`.
+- Result pages are ordered by ascending id; `afterId` is the last id of the previous page.
+- `limit` must be validated in the range 1 to 100 before calling the mapper.
+- UPDATE in this exercise replaces two required fields; null does not mean "keep unchanged".
 
-Hợp đồng này giúp SQL động chỉ biểu diễn điều kiện tùy chọn thật sự, không phải tự đoán ý nghĩa của đầu vào.
+This contract ensures dynamic SQL only expresses genuinely optional conditions rather than guessing the meaning of inputs.
 
-## 2. Schema PostgreSQL cho môi trường thực hành
+## 2. PostgreSQL Schema for the Practice Environment
 
 ```sql
 CREATE TABLE app_user (
@@ -44,11 +44,11 @@ CREATE INDEX idx_app_user_tenant_id
 ON app_user (tenant_id, id);
 ```
 
-Unique constraint bảo vệ email trong từng tenant. Nó không tự thực hiện chuẩn hóa chữ hoa/thường; cần định nghĩa yêu cầu đó riêng và áp dụng nhất quán ở schema/ứng dụng nếu nghiệp vụ cần.
+The unique constraint protects email uniqueness within each tenant. It does not automatically perform case normalization; that requirement must be defined separately and applied consistently across schema and application if business rules require it.
 
-Index `(tenant_id, id)` là điểm khởi đầu cho cách duyệt trang trong bài, không thay việc xem kế hoạch trên workload thực tế. Một truy vấn lọc trạng thái phổ biến có thể cần đánh giá riêng khi dữ liệu lớn.
+The `(tenant_id, id)` index is a starting point for the pagination approach in this exercise, not a substitute for inspecting execution plans on real workloads. A common status-filtering query may need separate evaluation as data grows.
 
-## 3. DTO kết quả có hợp đồng truy cập rõ
+## 3. Result DTO with a Clear Access Contract
 
 Enum:
 
@@ -103,11 +103,11 @@ public class UserRow {
 }
 ```
 
-Bài dùng bean có constructor không tham số và accessor rõ để tập trung vào XML. Nếu thay bằng kiểu bất biến, cần thiết kế constructor mapping tương ứng, không giữ nguyên mapping setter rồi giả định mọi kiểu đối tượng đều tương đương.
+This exercise uses a bean with a no-arg constructor and explicit accessors to focus on the XML. If you replace it with an immutable type, you must design the corresponding constructor mapping rather than keeping setter mapping and assuming all object types behave identically.
 
-`OffsetDateTime` được dùng theo hợp đồng JDBC/driver hỗ trợ cột thời gian có múi giờ của PostgreSQL. Khi kiểm thử, cần so thời điểm theo semantics mong muốn, không giả định database luôn trả nguyên offset mà ứng dụng đã gửi.
+`OffsetDateTime` is used per the JDBC/driver contract supporting PostgreSQL timezone-aware timestamp columns. In tests, compare instants according to the intended semantics rather than assuming the database always returns the exact offset sent by the application.
 
-## 4. Đối tượng lọc chỉ chứa tham số của tìm kiếm
+## 4. Filter Object Containing Only Search Parameters
 
 ```java
 package com.example.user;
@@ -139,11 +139,11 @@ public final class UserFilter {
 }
 ```
 
-Null ở `email`, `status`, `afterId` nghĩa là không có bộ lọc tương ứng. Chuỗi rỗng không tự động có nghĩa null; lớp xử lý đầu vào phải chuẩn hóa hoặc từ chối theo hợp đồng API.
+Null in `email`, `status`, or `afterId` means no corresponding filter is applied. An empty string does not automatically mean null; the input-handling layer must normalize or reject it per the API contract.
 
-Không đưa `tenantId` vào filter tùy ý của request. Nó được truyền riêng từ ngữ cảnh đáng tin cậy để điều kiện bắt buộc dễ nhận ra khi review mapper.
+Do not place `tenantId` inside an arbitrary request filter. It is passed separately from a trusted context so that the mandatory condition is easy to spot during mapper review.
 
-## 5. Mapper interface đặt tên mọi tham số
+## 5. Mapper Interface Naming Every Parameter
 
 ```java
 package com.example.user;
@@ -173,22 +173,22 @@ public interface UserMapper {
 }
 ```
 
-Các tên là một phần hợp đồng với XML:
+These names form part of the contract with the XML:
 
-| Java | Đường dẫn trong XML |
+| Java | Path in XML |
 | --- | --- |
 | `@Param("tenantId")` | `#{tenantId}` |
-| `@Param("filter") UserFilter` | `#{filter.email}`, `filter.status` trong biểu thức |
+| `@Param("filter") UserFilter` | `#{filter.email}`, `filter.status` in expressions |
 | `@Param("user") UserRow` | `#{user.email}`, `keyProperty="user.id"` |
 | `@Param("displayName")` | `#{displayName}` |
 
-Không dựa vào tên tham số có còn trong bytecode hoặc tên mặc định như `param1`. Khi đổi tên `@Param`, phải cập nhật cả placeholder và biểu thức SQL động liên quan.
+Do not rely on parameter names remaining in bytecode or on default names like `param1`. Whenever a `@Param` name changes, update all related placeholders and dynamic SQL expressions.
 
-Không đặt overload cùng tên để biểu diễn các SQL khác nhau. Statement được liên kết với namespace và tên method; tên như `findById`, `search`, `insert`, `updateProfile` thể hiện trách nhiệm rõ hơn.
+Do not overload methods with the same name to represent different SQL statements. A statement is bound to the namespace and method name; names like `findById`, `search`, `insert`, and `updateProfile` express responsibility more clearly.
 
-## 6. Mapper XML hoàn chỉnh
+## 6. Complete Mapper XML
 
-Đặt tài nguyên, chẳng hạn `mybatis/user/UserMapper.xml`, vào vị trí được cấu hình nạp. Nội dung:
+Place the resource, such as `mybatis/user/UserMapper.xml`, in a configured loading location. Content:
 
 ```xml
 <?xml version="1.0" encoding="UTF-8"?>
@@ -280,32 +280,32 @@ Không đặt overload cùng tên để biểu diễn các SQL khác nhau. State
 </mapper>
 ```
 
-Các placeholder nhiều dòng chỉ để dễ đọc; tên property và các thuộc tính của mapping vẫn là cùng một biểu thức `#{...}`.
+Multi-line placeholders are solely for readability; the property name and mapping attributes remain a single `#{...}` expression.
 
-### Vì sao thiết kế như vậy?
+### Why Design It This Way?
 
-- Namespace khớp tên đầy đủ của interface.
-- Mỗi id statement khớp một method tương ứng.
-- `resultMap` mô tả đầy đủ các thuộc tính cần dùng.
-- `autoMapping="false"` giúp bài không phụ thuộc cấu hình tự động toàn cục.
-- Fragment chỉ chứa danh sách cột, không có dấu phẩy cuối hay FROM/WHERE.
-- Tenant luôn có mặt, không nằm trong một `<if>` có thể biến mất.
-- Giá trị được bind bằng `#{...}`; không có thay văn bản từ đầu vào bằng `${...}`.
-- Enum dùng TypeHandler theo tên, không theo ordinal dễ lệch khi đổi thứ tự enum.
-- Generated key chỉ rõ đối tượng nhận bằng `user.id`.
+- The namespace matches the fully qualified interface name.
+- Each statement id matches a corresponding method.
+- `resultMap` describes all properties to be used.
+- `autoMapping="false"` prevents this exercise from depending on global auto-mapping settings.
+- The fragment contains only the column list, without trailing commas or FROM/WHERE clauses.
+- The tenant condition is always present, not inside an `<if>` that could disappear.
+- Values are bound with `#{...}`; there is no text substitution from input via `${...}`.
+- The enum uses the name-based TypeHandler, not ordinal which breaks if enum order changes.
+- The generated key explicitly specifies the target object via `user.id`.
 
-Việc ghi rõ `javaType`/`jdbcType` ở ví dụ nhằm làm hợp đồng nhìn thấy được. Trong project thực tế có thể lược bớt thông tin MyBatis đã suy ra đáng tin cậy; không thêm kiểu sai chỉ để mapper trông “tường minh hơn”.
+Explicitly specifying `javaType`/`jdbcType` in the example makes the contract visible. In real projects, attributes that MyBatis reliably infers can be omitted; do not add incorrect types just to make the mapper look "more explicit".
 
-## 7. Cấu hình tích hợp tối thiểu
+## 7. Minimal Integration Configuration
 
-Ví dụ cấu hình tài nguyên qua Spring Boot starter:
+Example resource configuration via the Spring Boot starter:
 
 ```yaml
 mybatis:
   mapper-locations: classpath*:/mybatis/user/*.xml
 ```
 
-Đăng ký interface bằng cơ chế scan của ứng dụng, chẳng hạn:
+Register the interface using the application's scan mechanism, for example:
 
 ```java
 @Configuration
@@ -314,15 +314,15 @@ public class UserMyBatisConfiguration {
 }
 ```
 
-`Configuration` thuộc Spring và `MapperScan` thuộc MyBatis-Spring. Ví dụ giả định một datasource/factory đã được cấu hình phù hợp. Với nhiều factory, cần chỉ rõ mapper thuộc factory/template nào theo cấu hình của project.
+`Configuration` belongs to Spring and `MapperScan` belongs to MyBatis-Spring. The example assumes a suitable datasource/factory is already configured. With multiple factories, specify which factory/template the mapper belongs to per your project's configuration.
 
-Không đồng thời khai báo SQL annotation trên các method đã được định nghĩa bằng XML trong bài. Điều đó có thể đăng ký trùng mapped statement.
+Do not simultaneously declare SQL annotations on methods already defined via XML in this exercise. That can register duplicate mapped statements.
 
-Pattern nạp tài nguyên cần khớp artifact thật. Chỉ có file trong thư mục nguồn chưa chứng minh nó đã được đóng gói và được factory sử dụng.
+The resource loading pattern must match the actual packaged artifact. Having a file in the source directory alone does not prove it was packaged and loaded by the factory.
 
-## 8. Service đặt ranh giới giao dịch và kiểm tra đầu vào
+## 8. Service Setting Transaction Boundaries and Validating Input
 
-Ví dụ thao tác tạo:
+Example create operation:
 
 ```java
 @Transactional
@@ -358,17 +358,17 @@ public UserRow createUser(long trustedTenantId,
 }
 ```
 
-Ví dụ giả định mapper chạy theo executor thông thường có update count tức thời, không phải `ExecutorType.BATCH`. Trong batch, giá trị trả về của mapper không có cùng ý nghĩa và generated key có thể chỉ sẵn sàng sau flush theo driver/cấu hình.
+The example assumes the mapper runs under a standard executor with immediate update counts, not `ExecutorType.BATCH`. In batch mode, mapper return values do not have the same meaning, and generated keys may only become available after flush depending on driver/configuration.
 
-Chỉ id được cấu hình nhận bằng generated key. `createdAt` do database sinh không tự được gán vào bean chỉ vì insert thành công; truy vấn lại trong ví dụ giúp trả DTO đầy đủ theo hợp đồng.
+Only the id is configured to be populated via generated keys. Database-generated `createdAt` is not automatically populated onto the bean just because the insert succeeded; re-querying in the example ensures the full DTO is returned per the contract.
 
-Giao dịch phải thực sự được kích hoạt, chẳng hạn lời gọi qua bean proxy Spring trong cấu hình tương ứng. Một annotation trên method bị tự gọi nội bộ không tự bảo đảm advice đã chạy.
+Transactions must actually be active, such as calling through a Spring proxy bean in the appropriate configuration. An annotation on an internally self-invoked method does not guarantee the advice ran.
 
-Kiểm tra độ dài, định dạng và chuẩn hóa email/tên cần được hoàn thiện theo yêu cầu ứng dụng. Unique constraint vẫn là lớp bảo vệ khi hai yêu cầu cạnh tranh; kiểm tra “đã tồn tại chưa” trước insert không thay thế constraint.
+Length, format, and normalization checks for email/name should be completed according to application requirements. The unique constraint remains the safeguard when two requests race; checking "does it already exist" before inserting does not replace the constraint.
 
-## 9. Cập nhật: tách không tồn tại khỏi dữ liệu không hợp lệ
+## 9. Update: Separating Non-Existence from Invalid Data
 
-Ví dụ service:
+Example service:
 
 ```java
 @Transactional
@@ -392,15 +392,15 @@ public void updateProfile(long trustedTenantId,
 }
 ```
 
-`UserNotFoundException` là ngoại lệ ứng dụng cần cung cấp. Đối với PostgreSQL và UPDATE theo khóa trong bài, hợp đồng số hàng được kiểm thử theo driver đang dùng. Với hệ quản trị/driver khác, cần xác nhận semantics update count trước khi dùng cùng điều kiện xử lý.
+`UserNotFoundException` is an application exception you must provide. For PostgreSQL and keyed UPDATEs in this exercise, the row-count contract is tested under the active driver. With other database engines/drivers, verify update-count semantics before relying on the same condition.
 
-Tenant sai cũng không được phép sửa bản ghi. Cách phản hồi không tồn tại cần phù hợp chính sách tránh tiết lộ dữ liệu giữa tenant.
+A wrong tenant must not be allowed to modify the record either. The way non-existence is reported must align with policies that prevent cross-tenant data leakage.
 
-Nếu yêu cầu chống ghi đè khi cập nhật đồng thời, bổ sung cột version và điều kiện optimistic locking. Mapper hiện tại chưa cung cấp cơ chế đó; một WHERE theo id không tự ngăn lost update.
+If overwrite protection during concurrent updates is required, add a version column and optimistic locking condition. The current mapper does not provide that mechanism; a WHERE clause on id alone does not prevent lost updates.
 
-## 10. Đọc và phân trang theo hợp đồng
+## 10. Reading and Paginating by Contract
 
-Lời gọi trang đầu:
+First page call:
 
 ```java
 UserFilter firstPage = new UserFilter(
@@ -409,7 +409,7 @@ UserFilter firstPage = new UserFilter(
 List<UserRow> rows = userMapper.search(trustedTenantId, firstPage);
 ```
 
-Trang tiếp theo dùng id cuối cùng của trang trước nếu có dữ liệu:
+The next page uses the last id of the previous page if data was returned:
 
 ```java
 Long afterId = rows.get(rows.size() - 1).getId();
@@ -418,73 +418,73 @@ UserFilter nextPage = new UserFilter(
 );
 ```
 
-Đoạn lấy phần tử cuối chỉ chạy khi danh sách không rỗng. Bộ lọc khác và tenant phải được giữ nhất quán khi đi tiếp.
+Extracting the last element only runs when the list is non-empty. Other filters and the tenant must stay consistent when moving forward.
 
-`ORDER BY id ASC` và điều kiện `id > afterId` tạo cách đi tiếp rõ ràng. Nó không phải API nhảy tới trang số bất kỳ, và không tự tạo snapshot cố định trước các thay đổi dữ liệu đồng thời.
+`ORDER BY id ASC` and `id > afterId` create a clear forward-navigation scheme. It is not an API for jumping to an arbitrary page number, and it does not create a fixed snapshot across concurrent data modifications.
 
-Service phải từ chối `filter == null` hoặc tạo filter mặc định hợp lệ trước lời gọi mapper. XML trong bài dùng hợp đồng filter bắt buộc, không tự suy ra giá trị khi đối tượng này vắng mặt.
+The service must reject `filter == null` or construct a valid default filter before calling the mapper. The XML in this exercise uses a required-filter contract and does not infer defaults when the object is absent.
 
-## 11. Ma trận kiểm thử cần thực hiện
+## 11. Test Matrix to Execute
 
-### Hợp đồng tham số
+### Parameter Contract
 
-- `findById` đọc đúng khi có tenant/id hợp lệ.
-- Cùng user id nhưng tenant khác không trả dữ liệu.
-- Mọi tên `@Param` khớp XML.
-- Filter null bị xử lý trước mapper theo hợp đồng.
+- `findById` reads properly with valid tenant/id.
+- Same user id with a different tenant returns no data.
+- Every `@Param` name matches the XML.
+- Null filter is handled before the mapper per the contract.
 
-### Ánh xạ
+### Mapping
 
-- `tenant_id` được gán vào `tenantId`.
-- `display_name` được gán vào `displayName`.
-- Enum đọc đúng cả ACTIVE và DISABLED.
-- `created_at` ánh xạ đúng thời điểm theo TypeHandler/driver.
-- Không phụ thuộc `mapUnderscoreToCamelCase` vì result map đã tường minh.
+- `tenant_id` is assigned to `tenantId`.
+- `display_name` is assigned to `displayName`.
+- Enum reads both ACTIVE and DISABLED correctly.
+- `created_at` maps the instant correctly per the TypeHandler/driver.
+- Does not depend on `mapUnderscoreToCamelCase` because the result map is explicit.
 
-### SQL động và trang
+### Dynamic SQL and Pagination
 
-- Không có bộ lọc tùy chọn vẫn giữ tenant và LIMIT.
-- Chỉ email, chỉ status, chỉ afterId và các tổ hợp đều hợp lệ.
-- Kết quả tăng theo id và không lặp giữa hai trang với dữ liệu cố định.
-- Limit ngoài khoảng bị từ chối.
-- Trang không có dữ liệu trả danh sách rỗng.
+- With no optional filters, tenant and LIMIT remain intact.
+- Email-only, status-only, afterId-only, and combined filters are all valid.
+- Results increase by id with no duplicates across two pages on fixed data.
+- Out-of-range limit is rejected.
+- An empty page returns an empty list.
 
-### Ghi và giao dịch
+### Writes and Transactions
 
-- Insert nhận id và truy vấn lại có createdAt.
-- Email trùng trong cùng tenant bị constraint từ chối.
-- Email giống nhau ở hai tenant được xử lý theo schema đã định.
-- Update không thay đổi dữ liệu tenant khác.
-- Một lỗi trong giao dịch gây rollback đúng phạm vi.
-- Enum/database value không hợp lệ không bị chuyển thành một trạng thái mặc định âm thầm.
+- Insert receives an id and re-querying retrieves createdAt.
+- Duplicate email within the same tenant is rejected by the constraint.
+- Same email across two tenants is handled according to the defined schema.
+- Update does not alter another tenant's data.
+- An error inside the transaction rolls back the proper scope.
+- Invalid enum/database values are not silently converted into a default status.
 
-Dùng PostgreSQL hoặc môi trường tương ứng schema/driver của bài cho kiểm thử tích hợp. Một database thay thế có dialect hoặc kiểu thời gian khác có thể không chứng minh đúng các hợp đồng này.
+Use PostgreSQL or an environment matching the exercise's schema/driver for integration tests. A substitute database with a different dialect or timestamp type may not accurately verify these contracts.
 
-## 12. Khi cần chẩn đoán lỗi trong bài
+## 12. Diagnosing Issues in This Exercise
 
-| Dấu hiệu | Nơi kiểm tra trước |
+| Symptom | Where to check first |
 | --- | --- |
-| Không tìm thấy mapped statement | Namespace, method id, scan và mapperLocations |
-| Parameter không tồn tại | Tên `@Param` và đường dẫn như `filter.email` |
-| Không có getter cho `user`/`filter` | Hình dạng tham số thực tế so với XML |
-| Không gán được property | `property`, DTO, kiểu cột và TypeHandler |
-| Enum không đọc được | Giá trị database và tên enum, không đổi sang ordinal để che lỗi |
-| Insert không có id | Key property, key column và khả năng generated key của driver |
-| SQL chỉ lỗi ở một bộ lọc | SQL cuối cùng của đúng nhánh động |
-| Trùng statement/resultMap | Bản sao mapper hoặc SQL annotation chồng XML |
+| Mapped statement not found | Namespace, method id, scan, and mapperLocations |
+| Parameter not found | `@Param` names and paths like `filter.email` |
+| No getter for `user`/`filter` | Actual parameter shape vs. XML |
+| Property cannot be set | `property`, DTO, column type, and TypeHandler |
+| Enum cannot be read | Database value and enum names; do not switch to ordinal to mask the error |
+| Insert produces no id | Key property, key column, and driver generated-key support |
+| SQL fails only on one filter | Final SQL of that exact dynamic branch |
+| Duplicate statement/resultMap | Duplicate mapper copies or SQL annotations overlapping XML |
 
-Khi xem SQL, có thể dùng `BoundSql` hoặc log được khoanh phạm vi với dữ liệu giả. DEBUG có thể ghi tham số và TRACE có thể ghi hàng kết quả; không dùng dữ liệu thật chỉ để kiểm tra cách ánh xạ tên.
+When inspecting SQL, you can use `BoundSql` or scoped logging with synthetic data. DEBUG can log parameters and TRACE can log result rows; do not use real data just to verify name mapping.
 
-## 13. Điều kiện hoàn thành bài thực hành
+## 13. Completion Criteria for the Exercise
 
-Bài được xem là hoàn thành khi:
+The exercise is considered complete when:
 
-1. Interface, namespace và statement id nhất quán.
-2. Mọi tham số có tên rõ, không phụ thuộc tên mặc định của compiler/MyBatis.
-3. Cột và property được nối bằng `resultMap` tường minh.
-4. SQL động giữ điều kiện tenant, thứ tự và giới hạn đúng hợp đồng.
-5. Enum, thời gian và generated key được kiểm chứng trên driver/database dự kiến.
-6. Service quản lý kiểm tra đầu vào, giao dịch và kết quả ghi.
-7. Các ca đọc/ghi, tenant, nhánh động và rollback trong ma trận được kiểm tra.
+1. Interface, namespace, and statement ids are consistent.
+2. All parameters are explicitly named, without relying on compiler/MyBatis defaults.
+3. Columns and properties are connected via an explicit `resultMap`.
+4. Dynamic SQL preserves tenant conditions, ordering, and limits per the contract.
+5. Enums, timestamps, and generated keys are verified on the target driver/database.
+6. The service manages input validation, transactions, and write results.
+7. Read/write, tenant, dynamic branch, and rollback cases in the matrix are tested.
 
-Thiết kế Mapper XML rõ ràng tạo ra ba hợp đồng có thể review riêng: Java truyền gì, SQL thực thi gì và kết quả được ánh xạ về đâu. Khi ba hợp đồng khớp nhau, việc mở rộng truy vấn, kiểm thử và tối ưu MyBatis sẽ có nền tảng dễ kiểm chứng hơn.
+Clear Mapper XML design creates three independently reviewable contracts: what Java passes, what SQL executes, and where results map. When those three contracts align, extending queries, testing, and optimizing MyBatis rest on a verifiable foundation.

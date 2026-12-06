@@ -1,12 +1,12 @@
-# Văn bản thuần, HTML, JSON và XML trong giao tiếp HTTP
+# Plain Text, HTML, JSON, and XML in HTTP Communication
 
-HTTP vận chuyển thông điệp giữa client và server, nhưng bản thân HTTP không yêu cầu body luôn là một kiểu dữ liệu cố định. Cùng một endpoint có thể trả về **văn bản thuần**, **HTML**, **JSON** hoặc **XML** tùy mục đích và khả năng hỗ trợ. Bên nhận cần biết mình đang nhận định dạng gì để hiển thị, giải mã hoặc phân tích cú pháp chính xác.
+HTTP transports messages between client and server, but HTTP itself does not require the body to always be a single fixed data type. The same endpoint can return **plain text**, **HTML**, **JSON**, or **XML** depending on purpose and support. The receiver must know which format it is receiving in order to display, decode, or parse it accurately.
 
-Bài này thuộc chương **Nội dung và định dạng** của module **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS**. Trong hành trình HTTP request–response từ URL, method và status code đến header, body, phiên bản giao thức và kết nối, bài học tập trung vào **đặc điểm, cách dùng và cách xử lý bốn định dạng nội dung phổ biến**, đồng thời liên hệ với `Content-Type`, `Accept`, content negotiation, cache, redirect và lỗi truyền tải.
+This lesson belongs to the **Content and Formats** chapter of the **INTEGRATION_HTTP_REQUEST_RESPONSE_FUNDAMENTALS** module. Along the HTTP request–response journey from URL, method, and status code to headers, body, protocol version, and connection, this lesson focuses on **the characteristics, usage, and handling of the four common content formats**, while linking them to `Content-Type`, `Accept`, content negotiation, caching, redirects, and transport errors.
 
-## 1. Định dạng nội dung nằm ở đâu trong HTTP?
+## 1. Where Does Content Format Sit in HTTP?
 
-Một thông điệp HTTP có phần điều khiển (method, URL hoặc status code), các header và có thể có body. Ví dụ response HTTP/1.1 rút gọn:
+An HTTP message has control data (method, URL, or status code), headers, and optionally a body. A concise HTTP/1.1 response example:
 
 ```http
 HTTP/1.1 200 OK
@@ -15,42 +15,42 @@ Content-Type: application/json
 {"id":42,"name":"Bình giữ nhiệt"}
 ```
 
-Đọc theo thứ tự:
+Reading in order:
 
-1. `HTTP/1.1 200 OK` cho biết phiên bản được trình bày trong dòng trạng thái và kết quả xử lý request.
-2. `Content-Type: application/json` cho biết **dạng biểu diễn nội dung** đang gửi là JSON.
-3. Dòng trống phân cách header với body.
-4. `{"id":42,"name":"Bình giữ nhiệt"}` là body; ứng dụng chỉ nên đọc thành một đối tượng dữ liệu sau khi giải mã và parse JSON thành công.
+1. `HTTP/1.1 200 OK` indicates the protocol version shown in the status line and the request processing outcome.
+2. `Content-Type: application/json` indicates **the content representation format** being sent is JSON.
+3. The blank line separates headers from the body.
+4. `{"id":42,"name":"Bình giữ nhiệt"}` is the body; the application should read it into a data object only after decoding and parsing JSON successfully.
 
-**Status code và media type trả lời hai câu hỏi khác nhau.** `200 OK` không đồng nghĩa với JSON; `404 Not Found` cũng có thể đi cùng JSON, HTML, XML hoặc text/plain. Một URL như `/products/42` không tự tiết lộ định dạng body của response.
+**Status code and media type answer two different questions.** `200 OK` does not equate to JSON; `404 Not Found` can also come with JSON, HTML, XML, or `text/plain`. A URL such as `/products/42` does not by itself reveal the format of the response body.
 
-Ở HTTP/2 và HTTP/3, thông điệp không còn được đóng khung trên đường truyền bằng dòng văn bản giống HTTP/1.1, nhưng ngữ nghĩa của `Content-Type` và sự phân biệt bốn định dạng vẫn như nhau.
+In HTTP/2 and HTTP/3, messages are no longer framed on the wire as text lines like HTTP/1.1, but the semantics of `Content-Type` and the distinction among the four formats remain the same.
 
-### Cần phân biệt representation với dữ liệu nghiệp vụ
+### Distinguishing Representation from Business Data
 
-Một tài nguyên sản phẩm có thể có giá trị nghiệp vụ:
+A product resource may have business values:
 
 ```text
-Mã: 42
-Tên: Bình giữ nhiệt
-Giá: 129000 VND
-Còn hàng: có
+ID: 42
+Name: Bình giữ nhiệt
+Price: 129000 VND
+In stock: yes
 ```
 
-Để gửi qua HTTP, server chọn **representation** thích hợp. JSON có thể biểu diễn những trường có kiểu số/boolean; HTML có thể hiển thị thành trang để người đọc; XML mô hình hóa bằng element/attribute; text/plain có thể dùng câu chữ hoặc quy ước riêng. Chúng là các cách biểu diễn cùng thông tin, không phải bốn loại tài nguyên bắt buộc khác nhau.
+To send it over HTTP, the server chooses an appropriate **representation**. JSON can express fields with number/boolean types; HTML can render a page for human readers; XML models data with elements/attributes; `text/plain` can use prose or custom conventions. They are ways of representing the same information, not four inherently different resources.
 
-## 2. So sánh nhanh bốn định dạng
+## 2. Quick Comparison of the Four Formats
 
-| Định dạng | `Content-Type` thường gặp | Đặc điểm chính | Thường dùng khi |
+| Format | Common `Content-Type` | Key characteristics | Typical use cases |
 |---|---|---|---|
-| Văn bản thuần | `text/plain; charset=utf-8` | Chuỗi ký tự; không có cấu trúc máy hiểu chung | Trả thông báo, log, nội dung đơn giản |
-| HTML | `text/html; charset=utf-8` | Markup gồm element và attribute; trình duyệt render | Trang web, giao diện để con người đọc |
-| JSON | `application/json` | Giá trị có cấu trúc: object, array, string, number, boolean, null | REST API, web/mobile client, trao đổi dữ liệu |
-| XML | `application/xml` hoặc `text/xml` | Cây element, attribute, namespace và text | Tích hợp hệ thống, dữ liệu tài liệu, hợp đồng XML |
+| Plain text | `text/plain; charset=utf-8` | Character string; no universal machine-readable structure | Returning notices, logs, simple content |
+| HTML | `text/html; charset=utf-8` | Markup with elements and attributes; rendered by browsers | Web pages, human-readable UIs |
+| JSON | `application/json` | Structured values: object, array, string, number, boolean, null | REST APIs, web/mobile clients, data exchange |
+| XML | `application/xml` or `text/xml` | Tree of elements, attributes, namespaces, and text | System integration, document data, XML contracts |
 
-Không có định dạng nào “tốt nhất” cho mọi bài toán. Chọn dựa trên người nhận, nhu cầu hiển thị, cấu trúc dữ liệu, hợp đồng tương thích và khả năng parse.
+There is no single “best” format for every problem. Choose based on the receiver, display needs, data structure, compatibility contract, and parsing capabilities.
 
-Ví dụ câu trả lời `Xin chào`:
+Example of the message `Xin chào`:
 
 ```text
 Xin chào
@@ -68,13 +68,13 @@ Xin chào
 <message>Xin chào</message>
 ```
 
-Dù nói đến cùng một thông điệp, bốn body trên **không thể thay thế cho nhau** nếu phía nhận đang chờ cú pháp cụ thể. JSON parser sẽ không đọc trực tiếp `<message>Xin chào</message>` thành JSON; trình duyệt không tự suy ra một API contract chỉ từ câu text/plain.
+Although expressing the same message, the four bodies above **cannot substitute for one another** if the receiver expects a specific syntax. A JSON parser will not directly parse `<message>Xin chào</message>` as JSON; a browser cannot infer an API contract solely from a `text/plain` sentence.
 
-## 3. Văn bản thuần: `text/plain`
+## 3. Plain Text: `text/plain`
 
-### Văn bản thuần nghĩa là gì?
+### What Does Plain Text Mean?
 
-`text/plain` biểu diễn một chuỗi ký tự mà không gán ý nghĩa markup HTML hoặc cấu trúc dữ liệu JSON/XML cho chúng. Ví dụ một health-check hoặc endpoint trả thông báo:
+`text/plain` represents a sequence of characters without assigning HTML markup meaning or JSON/XML data structure to them. For example, a health-check or message endpoint:
 
 ```http
 GET /health HTTP/1.1
@@ -90,9 +90,9 @@ Content-Type: text/plain; charset=utf-8
 OK
 ```
 
-Với response này, nội dung `OK` chỉ là văn bản. Nếu hệ thống định nghĩa chính xác `OK` là tín hiệu khỏe mạnh thì đó là **hợp đồng của endpoint**, không phải ngữ nghĩa chung được `text/plain` đảm bảo.
+With this response, the content `OK` is purely text. If the system defines the exact string `OK` as a healthy signal, that is **the endpoint's contract**, not general semantics guaranteed by `text/plain`.
 
-Một ví dụ khác:
+Another example:
 
 ```http
 HTTP/1.1 200 OK
@@ -103,20 +103,20 @@ Giá: 129000 VND
 Còn hàng: có
 ```
 
-Người đọc hiểu được, nhưng chương trình phải tự thỏa thuận cách tìm tên, giá và trạng thái. Chỉ cần thay `Giá:` thành `Giá bán:` hoặc đổi thứ tự dòng là parser viết thủ công có thể hỏng.
+A human reader understands it, but a program must agree on custom rules to extract name, price, and status. Merely changing `Giá:` to `Giá bán:` or reordering lines can break a hand-written parser.
 
-### Ưu điểm và giới hạn
+### Strengths and Limitations
 
-- Dễ tạo, đọc bằng terminal, xem log và thử nghiệm thủ công.
-- Ít ký hiệu cú pháp; thích hợp với thông báo ngắn hoặc dữ liệu thực sự chỉ là văn bản.
-- Không có chuẩn chung về trường, kiểu dữ liệu, nesting hay validation cho mọi tài liệu `text/plain`.
-- Ký tự xuống dòng, dấu phân tách và cấu trúc nếu có đều cần quy ước ứng dụng riêng.
+- Easy to generate, read in a terminal, view in logs, and test manually.
+- Minimal syntactic symbols; suited for short notices or truly plain-text data.
+- No universal standard for fields, data types, nesting, or validation across all `text/plain` documents.
+- Line breaks, delimiters, and any structure require application-specific conventions.
 
-**Đừng tự coi text/plain là HTML hoặc JSON.** Nếu body là `<b>Quan trọng</b>` nhưng server gửi `text/plain`, nên hiển thị nguyên văn chuỗi đó theo dạng văn bản; không dùng nội dung để tự suy đoán và render HTML.
+**Do not treat `text/plain` as HTML or JSON on your own.** If the body is `<b>Quan trọng</b>` but the server sends `text/plain`, display that string verbatim as text; do not use the content to guess and render HTML.
 
 ## 4. HTML: `text/html`
 
-HTML cung cấp **cấu trúc tài liệu** bằng element, attribute và text. Trình duyệt có thể tạo giao diện từ body HTML:
+HTML provides **document structure** using elements, attributes, and text. Browsers can build a user interface from an HTML body:
 
 ```http
 HTTP/1.1 200 OK
@@ -138,31 +138,31 @@ Content-Type: text/html; charset=utf-8
 </html>
 ```
 
-Ở đây:
+Here:
 
-- `<h1>` và `<p>` giúp trình duyệt tổ chức và hiển thị nội dung.
-- `lang="vi"` khai báo ngôn ngữ của tài liệu/element; nó không phải chỉ thị charset.
-- `<meta charset="utf-8">` khai báo bộ mã ký tự trong HTML; nên thống nhất với `charset=utf-8` ở HTTP header và byte UTF-8 thực tế.
-- Body HTML có thể liên kết CSS, JavaScript, ảnh và những tài nguyên khác. Trình duyệt có thể phát sinh **request HTTP tiếp theo** để tải chúng.
+- `<h1>` and `<p>` help the browser organize and display content.
+- `lang="vi"` declares the language of the document/element; it is not a charset directive.
+- `<meta charset="utf-8">` declares the character encoding within HTML; it should agree with `charset=utf-8` in the HTTP header and the actual UTF-8 bytes.
+- An HTML body can link to CSS, JavaScript, images, and other resources. The browser may issue **subsequent HTTP requests** to fetch them.
 
-### HTML không tương đương JSON API
+### HTML Is Not Equivalent to a JSON API
 
-Client muốn dữ liệu để vẽ một ứng dụng thường cần đối tượng có trường cụ thể. Nếu chỉ nhận HTML, client có thể phải parse DOM rồi tìm phần tử, phương pháp dễ phụ thuộc vào cấu trúc giao diện. Ngược lại, trình duyệt cần trang web để người dùng xem thường dùng `text/html` một cách tự nhiên.
+A client wanting data to draw an application typically needs objects with specific fields. If it receives only HTML, the client may have to parse the DOM and look up elements, an approach that tightly depends on UI layout. Conversely, browsers needing web pages for human users naturally use `text/html`.
 
-Cũng cần phân biệt:
+Also distinguish:
 
-- **Response HTML:** server gửi một trang `text/html` cho trình duyệt.
-- **HTML form submission:** trình duyệt có thể gửi request với `application/x-www-form-urlencoded`, `multipart/form-data` hoặc `text/plain` theo cấu hình form; `Content-Type` của request **không bắt buộc là `text/html`** chỉ vì giao diện viết bằng HTML.
+- **HTML response:** the server sends a `text/html` page to the browser.
+- **HTML form submission:** the browser can send requests with `application/x-www-form-urlencoded`, `multipart/form-data`, or `text/plain` depending on the form configuration; the request `Content-Type` **does not have to be `text/html`** simply because the UI is written in HTML.
 
-### HTML parser và an toàn nội dung
+### HTML Parsers and Content Safety
 
-HTML parser của trình duyệt có các cơ chế phục hồi lỗi markup nên tài liệu thiếu thẻ đóng đôi khi vẫn render được. Đó không phải lý do để bỏ qua kiểm tra hoặc tin tưởng nội dung từ bên ngoài.
+Browser HTML parsers have markup error-recovery mechanisms, so a document missing closing tags may still render. That is no reason to skip validation or trust external input.
 
-Nếu đưa văn bản người dùng vào trang HTML, cần escape/encode đúng ngữ cảnh; gán trực tiếp chuỗi không tin cậy vào `innerHTML` có thể dẫn đến **cross-site scripting (XSS)**. Với giao diện trình duyệt, có thể bổ sung `Content-Security-Policy` và `X-Content-Type-Options: nosniff` phù hợp, nhưng các header này không thay thế xử lý dữ liệu an toàn.
+If user-supplied text is inserted into an HTML page, it must be escaped/encoded for the right context; assigning untrusted strings directly to `innerHTML` can lead to **cross-site scripting (XSS)**. For browser UIs, appropriate `Content-Security-Policy` and `X-Content-Type-Options: nosniff` headers can be added, though these headers do not replace safe data handling.
 
 ## 5. JSON: `application/json`
 
-JSON là định dạng dữ liệu có cấu trúc gọn, phổ biến giữa backend với frontend, mobile client và service khác. Một response:
+JSON is a compact structured data format, widely used between backends and frontends, mobile clients, and other services. A response:
 
 ```http
 HTTP/1.1 200 OK
@@ -179,69 +179,69 @@ Content-Type: application/json
 }
 ```
 
-JSON có sáu nhóm giá trị căn bản:
+JSON has six fundamental value types:
 
-| Kiểu JSON | Ví dụ | Ghi chú |
+| JSON type | Example | Notes |
 |---|---|---|
-| Object | `{"id":42}` | Tập hợp các cặp tên–giá trị; tên property là string |
-| Array | `["a","b"]` | Dãy phần tử có thứ tự |
-| String | `"Xin chào"` | Chuỗi trong dấu nháy kép |
-| Number | `129000`, `3.5` | Không có kiểu integer/float riêng trong cú pháp JSON |
-| Boolean | `true`, `false` | Giá trị logic, không phải string |
-| Null | `null` | Giá trị null, khác chuỗi `"null"` |
+| Object | `{"id":42}` | Collection of name–value pairs; property names are strings |
+| Array | `["a","b"]` | Ordered sequence of elements |
+| String | `"Xin chào"` | Text enclosed in double quotes |
+| Number | `129000`, `3.5` | No separate integer/float types in JSON syntax |
+| Boolean | `true`, `false` | Logical value, not a string |
+| Null | `null` | Null value, distinct from the string `"null"` |
 
-**Đối tượng JSON không phải lúc nào cũng là cấu trúc gốc.** Một tài liệu JSON hợp lệ có thể là array, string, number, boolean hoặc null, dù hợp đồng của một API cụ thể có thể yêu cầu object ở cấp cao nhất.
+**A JSON object is not always the root structure.** A valid JSON document can be an array, string, number, boolean, or null, even though a specific API contract may require a top-level object.
 
-### Những quy tắc cú pháp dễ sai
+### Easily Violated Syntax Rules
 
 ```json
 {"name":"Bình giữ nhiệt","inStock":true}
 ```
 
-Là JSON hợp lệ. Các ví dụ dưới đây **không hợp lệ** theo JSON chuẩn:
+Is valid JSON. The examples below are **invalid** according to standard JSON:
 
 ```javascript
-// Dùng nháy đơn và tên field không nằm trong nháy kép:
+// Single quotes and unquoted field name:
 {name: 'Bình giữ nhiệt'}
 
-// Dấu phẩy cuối:
+// Trailing comma:
 {"id": 42,}
 
-// Chèn chú thích trong tài liệu JSON:
-{"id": 42 /* mã sản phẩm */}
+// Comments inside a JSON document:
+{"id": 42 /* product ID */}
 ```
 
-Khi viết JSON, cần phân biệt:
+When writing JSON, distinguish:
 
-- `"42"` là string, còn `42` là number.
-- `"false"` là string, còn `false` là boolean.
-- `null` là một giá trị, còn **không có property** là tình trạng khác.
-- Thứ tự property của object không nên mang ngữ nghĩa nghiệp vụ; thứ tự phần tử trong array có ý nghĩa.
-- JSON chỉ đảm bảo **cú pháp**, không tự xác nhận `price` phải dương, `currency` phải là `VND` hoặc `id` có tồn tại. Những ràng buộc đó thuộc schema và nghiệp vụ.
+- `"42"` is a string, whereas `42` is a number.
+- `"false"` is a string, whereas `false` is a boolean.
+- `null` is a value, whereas **an absent property** is a different state.
+- Object property order should not carry business semantics; element order in an array is meaningful.
+- JSON guarantees **syntax** only; it does not validate that `price` must be positive, `currency` must be `VND`, or `id` exists. Those constraints belong to schema and business rules.
 
-### Charset của JSON
+### Charset of JSON
 
-Khi trao đổi JSON giữa các hệ thống không nằm trong một hệ sinh thái đóng, RFC 8259 yêu cầu **UTF-8**. Media type `application/json` không định nghĩa tham số `charset`, nên cách khai báo điển hình là:
+When exchanging JSON between systems outside a closed ecosystem, RFC 8259 requires **UTF-8**. The `application/json` media type does not define a `charset` parameter, so the typical declaration is:
 
 ```http
 Content-Type: application/json
 ```
 
-với body thực sự được mã hóa UTF-8. JSON phát ra trên mạng không nên có UTF-8 BOM. Đừng chỉ thêm `charset=utf-8` rồi nghĩ header đã chuyển đổi các byte của body thành UTF-8.
+with the body actually encoded in UTF-8. JSON emitted over the network should not contain a UTF-8 BOM. Do not just add `charset=utf-8` and assume the header converted the body bytes to UTF-8.
 
-### Các subtype dùng cú pháp JSON
+### Subtypes Using JSON Syntax
 
-Một số media type có hậu tố `+json`, chẳng hạn:
+Some media types carry the `+json` suffix, for example:
 
 ```http
 Content-Type: application/problem+json
 ```
 
-Nội dung vẫn có thể được JSON parser đọc ở tầng cú pháp, nhưng mang **ngữ nghĩa khác JSON tùy ý**. Ví dụ `application/problem+json` được dùng cho thông tin lỗi có cấu trúc theo Problem Details. Một client cần kiểm tra schema/hợp đồng của subtype cụ thể sau bước parse JSON.
+The content can still be read by a JSON parser at the syntax layer, but it carries **semantics distinct from arbitrary JSON**. For instance, `application/problem+json` is used for structured error details per Problem Details. A client must validate the schema/contract of the specific subtype after the JSON parsing step.
 
-## 6. XML: `application/xml` và `text/xml`
+## 6. XML: `application/xml` and `text/xml`
 
-XML biểu diễn dữ liệu bằng cây các element có thể chứa attribute, nội dung văn bản, phần tử lồng nhau và namespace. Ví dụ:
+XML represents data as a tree of elements that can contain attributes, text content, nested elements, and namespaces. Example:
 
 ```http
 HTTP/1.1 200 OK
@@ -255,42 +255,42 @@ Content-Type: application/xml; charset=utf-8
 </product>
 ```
 
-Đọc nội dung:
+Reading the content:
 
-- `<product>` là phần tử gốc; các phần tử `<name>`, `<price>` và `<inStock>` lồng trong nó.
-- `id="42"` và `currency="VND"` là attribute.
-- `xmlns="urn:example:catalog"` khai báo namespace mặc định. Namespace giúp phân biệt các tên element/attribute có thể trùng chữ nhưng thuộc các từ vựng XML khác nhau.
-- Dữ liệu bên trong element như `129000` và `true` về mặt XML là **text**; chỉ khi kết hợp schema hoặc logic ứng dụng thì mới xác định kiểu số/boolean.
+- `<product>` is the root element; `<name>`, `<price>`, and `<inStock>` are nested inside it.
+- `id="42"` and `currency="VND"` are attributes.
+- `xmlns="urn:example:catalog"` declares the default namespace. Namespaces distinguish element/attribute names that may share the same spelling but belong to different XML vocabularies.
+- Data inside elements like `129000` and `true` is **text** as far as XML syntax is concerned; only when combined with a schema or application logic are numeric/boolean types determined.
 
-XML có thể biểu diễn nội dung tài liệu trộn văn bản với markup, và phù hợp với các hệ thống có hợp đồng XML/XSD, namespace hoặc các tiêu chuẩn tích hợp lâu đời.
+XML can represent document content mixing text and markup, and fits systems with XML/XSD contracts, namespaces, or long-standing integration standards.
 
-### Khác biệt thực chất với JSON
+### Essential Differences from JSON
 
-| Vấn đề | JSON | XML |
+| Aspect | JSON | XML |
 |---|---|---|
-| Tổ chức dữ liệu | Object/array/primitive | Cây element/attribute/text |
-| Kiểu giá trị nguyên thủy | Có number, boolean, null, string | Giá trị element/attribute thường là text, có thể gán kiểu qua schema |
-| Namespace | Không có cơ chế namespace cú pháp tương đương XML | Có namespace bằng URI |
-| Kiểm tra cấu trúc | Thường dùng JSON Schema hoặc hợp đồng API | Có thể dùng XSD/Relax NG/hợp đồng XML |
-| Nội dung tài liệu có markup lẫn text | Không phải mục tiêu chính | Hỗ trợ mixed content |
+| Data organization | Object/array/primitive | Tree of elements/attributes/text |
+| Primitive value types | Has number, boolean, null, string | Element/attribute values are typically text; typed via schema |
+| Namespaces | No syntactic namespace mechanism equivalent to XML | Supports URI-based namespaces |
+| Structural validation | Often uses JSON Schema or API contracts | Can use XSD/Relax NG/XML contracts |
+| Document content mixing markup and text | Not the primary target | Supports mixed content |
 
-Ví dụ, JSON có `"inStock":true` là boolean thật; XML có `<inStock>true</inStock>` chỉ là text theo cú pháp XML. Parser và schema quyết định cách chuyển thành kiểu logic.
+For example, JSON has `"inStock":true` as a real boolean; XML has `<inStock>true</inStock>`, which is just text in XML syntax. The parser and schema determine how to convert it into a logical type.
 
-### Quy tắc XML cần nhớ
+### XML Rules to Remember
 
-- XML phân biệt chữ hoa/thường ở tên element: `<Name>` và `<name>` không phải cùng một tên.
-- XML phải **well-formed**: thẻ lồng đúng, đóng đúng, có một document element, attribute được trích dẫn hợp lệ.
-- Ký tự đặc biệt cần escape trong nội dung, như `&amp;` cho `&` và `&lt;` cho dấu `<` khi đó là ký tự dữ liệu.
-- Thứ tự element có thể quan trọng theo schema hoặc hợp đồng tích hợp.
-- Với XML, bộ xử lý cần tuân thủ các quy tắc encoding của XML kết hợp với metadata truyền tải; tránh để `Content-Type` và prolog `encoding` mâu thuẫn.
+- XML element names are case-sensitive: `<Name>` and `<name>` are not the same name.
+- XML must be **well-formed**: properly nested tags, properly closed tags, a single document element, validly quoted attributes.
+- Special characters in content must be escaped, such as `&amp;` for `&` and `&lt;` for `<` when used as data characters.
+- Element order can matter depending on the schema or integration contract.
+- With XML, processors must follow XML's encoding rules combined with transport metadata; avoid conflicts between `Content-Type` and the prolog `encoding`.
 
-**An toàn parser:** với XML nhận từ bên ngoài, cấu hình parser để không tự nạp external entity, tài nguyên mạng hoặc DTD không cần thiết. Nếu xử lý thiếu an toàn, XML có thể dẫn tới lỗi kiểu **XML External Entity (XXE)** hoặc tiêu tốn tài nguyên quá mức.
+**Parser security:** for XML received from external sources, configure the parser not to automatically load external entities, network resources, or unnecessary DTDs. If handled unsafely, XML can lead to **XML External Entity (XXE)** vulnerabilities or excessive resource consumption.
 
-## 7. Cùng tài nguyên, bốn cách biểu diễn
+## 7. Same Resource, Four Representations
 
-Giả sử `GET /products/42` có thể cung cấp nhiều representation cho cùng sản phẩm. Các ví dụ sau minh họa **body** tương ứng; mỗi response cần khai báo đúng media type.
+Suppose `GET /products/42` can provide multiple representations for the same product. The following examples illustrate the corresponding **bodies**; each response must declare the correct media type.
 
-### Văn bản thuần
+### Plain Text
 
 ```http
 HTTP/1.1 200 OK
@@ -345,21 +345,21 @@ Vary: Accept
 </product>
 ```
 
-**Lưu ý:** đây là ví dụ về khả năng cung cấp nhiều representation, không có nghĩa mọi API tự hỗ trợ cả bốn. Nếu server chỉ hỗ trợ JSON, client yêu cầu XML cũng không làm server tự chuyển sang XML.
+**Note:** these illustrate the capability to offer multiple representations, not that every API automatically supports all four. If a server supports only JSON, a client requesting XML will not cause the server to convert to XML automatically.
 
-Trong các response minh họa, `Vary: Accept` có ích khi server thực sự chọn representation dựa trên `Accept`. Nó báo cho cache rằng cùng URL có thể cho kết quả khác tùy header `Accept` của request.
+In the illustrative responses, `Vary: Accept` is useful when the server actually selects the representation based on `Accept`. It tells caches that the same URL can yield different results depending on the request's `Accept` header.
 
-## 8. `Content-Type` và `Accept` làm việc cùng nhau như thế nào?
+## 8. How Do `Content-Type` and `Accept` Work Together?
 
-Hai header rất hay bị nhầm:
+Two headers that are very often confused:
 
-| Header | Ai gửi? | Ý nghĩa |
+| Header | Who sends it? | Meaning |
 |---|---|---|
-| `Content-Type` trong request | Client | **Body tôi đang gửi** theo định dạng nào? |
-| `Accept` trong request | Client | **Response tôi muốn nhận** thuộc những media type nào? |
-| `Content-Type` trong response | Server | **Body tôi trả về** thuộc định dạng nào? |
+| `Content-Type` in request | Client | What format is **the body I am sending**? |
+| `Accept` in request | Client | What media types do I want for **the response I receive**? |
+| `Content-Type` in response | Server | What format is **the body I am returning**? |
 
-Ví dụ gửi dữ liệu JSON và mong nhận HTML:
+Example of sending JSON data and expecting HTML back:
 
 ```http
 POST /preview HTTP/1.1
@@ -370,7 +370,7 @@ Accept: text/html
 {"title":"Thông báo"}
 ```
 
-Nếu endpoint hỗ trợ, server có thể trả:
+If the endpoint supports it, the server can return:
 
 ```http
 HTTP/1.1 200 OK
@@ -379,25 +379,25 @@ Content-Type: text/html; charset=utf-8
 <h1>Thông báo</h1>
 ```
 
-Không có mâu thuẫn: request JSON và response HTML là hai hướng truyền khác nhau.
+There is no contradiction: a JSON request and an HTML response are two separate directions of transfer.
 
-### Media range và thứ tự ưu tiên của `Accept`
+### Media Ranges and Priority Order in `Accept`
 
 ```http
 Accept: application/json;q=1.0, text/html;q=0.8, application/xml;q=0.5
 ```
 
-Client nói rằng JSON được ưu tiên hơn HTML, rồi XML. `q` là trọng số chất lượng trong khoảng `0`–`1`; `q=0` có nghĩa không chấp nhận media range tương ứng theo quy tắc chọn phù hợp. Khi không ghi `q`, mặc định là `1`.
+The client indicates that JSON is preferred over HTML, then XML. `q` is the quality weight in the range `0`–`1`; `q=0` means the corresponding media range is unacceptable under the matching rules. When `q` is omitted, it defaults to `1`.
 
-Các giá trị `text/*` và `*/*` trong `Accept` là **media range** với ký tự đại diện, không phải định dạng cụ thể của body. Khi trả response thực tế, server vẫn nên khai báo media type cụ thể như `text/html`, `application/json`.
+Values like `text/*` and `*/*` in `Accept` are **media ranges** with wildcards, not concrete formats for a body. When returning an actual response, the server should still declare a specific media type such as `text/html` or `application/json`.
 
-Nếu không tìm được representation đáp ứng yêu cầu, server **có thể** trả `406 Not Acceptable`; HTTP cũng cho phép server bỏ qua sở thích được nêu trong `Accept` trong một số trường hợp. Vì vậy cần xem **response thực tế** thay vì suy đoán chỉ từ request.
+If no representation satisfies the request, the server **may** return `406 Not Acceptable`; HTTP also allows a server to disregard the preferences in `Accept` in certain cases. Therefore, inspect the **actual response** instead of inferring solely from the request.
 
-Nếu body request có media type mà endpoint không hỗ trợ, ví dụ gửi XML cho một endpoint chỉ nhận JSON, server có thể trả **`415 Unsupported Media Type`**. `406` và `415` là hai vấn đề ở hai chiều giao tiếp khác nhau.
+If the request body has a media type unsupported by the endpoint—for example, sending XML to an endpoint that only accepts JSON—the server may return **`415 Unsupported Media Type`**. `406` and `415` are issues on two opposite sides of communication.
 
-### Content negotiation liên quan đến cache
+### Content Negotiation Related to Caching
 
-Nếu server hỗ trợ cả HTML lẫn JSON cho cùng URL và chọn dựa trên `Accept`, hãy xét:
+If a server supports both HTML and JSON at the same URL and selects based on `Accept`, consider:
 
 ```http
 HTTP/1.1 200 OK
@@ -408,21 +408,21 @@ Cache-Control: public, max-age=60
 {"id":42,"name":"Bình giữ nhiệt"}
 ```
 
-`Vary: Accept` cho phép cache nhận biết request có `Accept` khác nhau có thể cần representation khác nhau. Nếu bỏ qua điều này khi cache chia sẻ, một client muốn JSON có thể nhận nhầm response HTML đã lưu trước đó. Các điều kiện cache còn phụ thuộc `Cache-Control`, status code và những header khác.
+`Vary: Accept` enables caches to recognize that requests with different `Accept` values may need different representations. If this is omitted in a shared cache, a client wanting JSON could mistakenly receive a previously cached HTML response. Caching eligibility also depends on `Cache-Control`, status code, and other headers.
 
-## 9. Method, status code, redirect và body: điều gì không đổi?
+## 9. Methods, Status Codes, Redirects, and Bodies: What Stays Constant?
 
-Media type không quyết định method hoặc status code:
+Media types do not dictate methods or status codes:
 
-- `GET` thường lấy representation để đọc; response `200 OK` có thể chứa text, HTML, JSON hoặc XML.
-- `POST`/`PUT`/`PATCH` có thể mang body theo định dạng mà endpoint chấp nhận. Method nói lên ngữ nghĩa thao tác, còn `Content-Type` cho biết dạng body.
-- `201 Created` có thể trả JSON mô tả tài nguyên mới; `Location` có thể trỏ tới URI của tài nguyên.
-- `400 Bad Request` hoặc `404 Not Found` có thể mang trang HTML, đoạn text hoặc cấu trúc lỗi JSON/XML. **Status code là tín hiệu thành/bại**, không phải định dạng.
-- `204 No Content` và `304 Not Modified` **không có message body**; response cho request `HEAD` cũng không chứa body. Đừng cố JSON.parse hoặc XML.parse từ body không tồn tại.
+- `GET` typically retrieves a representation to read; a `200 OK` response may contain text, HTML, JSON, or XML.
+- `POST`/`PUT`/`PATCH` may carry a body in a format accepted by the endpoint. The method expresses operation semantics, whereas `Content-Type` states the body format.
+- `201 Created` may return JSON describing the newly created resource; `Location` may point to the resource's URI.
+- `400 Bad Request` or `404 Not Found` may carry an HTML page, a text snippet, or a JSON/XML error structure. **The status code is the success/failure signal**, not the format.
+- `204 No Content` and `304 Not Modified` **have no message body**; responses to `HEAD` requests also contain no body. Do not attempt `JSON.parse` or `XML.parse` on a nonexistent body.
 
-### Response lỗi có thể khác định dạng mong đợi
+### Error Responses May Differ from the Expected Format
 
-Giả sử một ứng dụng luôn muốn JSON:
+Suppose an application always expects JSON:
 
 ```http
 GET /api/products/42 HTTP/1.1
@@ -430,7 +430,7 @@ Host: api.example.test
 Accept: application/json
 ```
 
-Nhưng một reverse proxy gặp lỗi và trả:
+However, a reverse proxy encounters an error and returns:
 
 ```http
 HTTP/1.1 502 Bad Gateway
@@ -439,11 +439,11 @@ Content-Type: text/html; charset=utf-8
 <html><body><h1>Bad Gateway</h1></body></html>
 ```
 
-Nếu client gọi JSON parser ngay mà không kiểm tra, lỗi “unexpected token '<'” có thể che đi nguyên nhân thật là HTTP `502`. Cần xem cả **status**, `Content-Type` và body thực tế trước khi phân tích dữ liệu.
+If the client calls the JSON parser right away without checking, an “unexpected token '<'” error can obscure the true cause, which is HTTP `502`. Check **status**, `Content-Type`, and the actual body before parsing data.
 
-### Redirect cũng là response HTTP
+### Redirects Are Also HTTP Responses
 
-Ví dụ:
+Example:
 
 ```http
 HTTP/1.1 302 Found
@@ -453,97 +453,97 @@ Content-Type: text/html; charset=utf-8
 <p>Vui lòng đăng nhập.</p>
 ```
 
-Chức năng redirect được quyết định bởi **status `302` và `Location`**, không phải `Content-Type`. Một client tự đi theo redirect có thể nhận HTML ở `/login` ngay cả khi request ban đầu nhắm tới endpoint JSON. Khi debug “API trả HTML thay vì JSON”, hãy xem cả **chuỗi redirect** và URL cuối cùng.
+Redirect behavior is determined by **status `302` and `Location`**, not `Content-Type`. A client that automatically follows redirects may receive HTML at `/login` even when the original request targeted a JSON endpoint. When debugging “API returns HTML instead of JSON,” examine both the **redirect chain** and the final URL.
 
-## 10. Bộ mã ký tự và nén ảnh hưởng thế nào?
+## 10. How Do Character Encoding and Compression Affect It?
 
-Media type chỉ là một phần của cách đọc body. Với văn bản, bên nhận còn phải giải mã byte:
+Media type is only part of reading a body. For text, the receiver must also decode bytes:
 
 ```text
-Byte body nhận được
-    ↓ nếu Content-Encoding: gzip thì giải nén
-Byte của representation
-    ↓ giải mã ký tự theo media type/charset và quy tắc định dạng
-Chuỗi ký tự Unicode
-    ↓ parse theo text/plain, HTML, JSON hoặc XML
-Giá trị/tài liệu có ý nghĩa với ứng dụng
+Received body bytes
+    ↓ if Content-Encoding: gzip, decompress
+Representation bytes
+    ↓ decode characters per media type/charset and format rules
+Unicode character string
+    ↓ parse as text/plain, HTML, JSON, or XML
+Application-meaningful values/document
 ```
 
-Ví dụ:
+Example:
 
 ```http
 Content-Type: text/html; charset=utf-8
 Content-Encoding: gzip
 ```
 
-Đây là **HTML được mã hóa UTF-8 và nén gzip**. `gzip` không phải charset, và `UTF-8` không phải thuật toán nén.
+This is **UTF-8 encoded and gzip-compressed HTML**. `gzip` is not a charset, and `UTF-8` is not a compression algorithm.
 
-Những điểm cần nhớ:
+Points to remember:
 
-- Với `text/plain` và `text/html`, khai báo `charset=utf-8` khi thực sự gửi UTF-8 giúp bên nhận xử lý rõ ràng.
-- Với `application/json`, JSON trao đổi qua các hệ thống phải dùng UTF-8 theo RFC 8259; đăng ký media type `application/json` không định nghĩa `charset`.
-- XML có quy tắc xác định encoding riêng, có thể sử dụng thông tin HTTP và khai báo `<?xml ... encoding="UTF-8"?>`. Cần tránh mâu thuẫn giữa byte thực tế và khai báo.
-- `Content-Length` (nếu áp dụng) đếm **byte**, không đếm số ký tự. Tiếng Việt trong UTF-8 có thể sử dụng nhiều byte cho mỗi code point.
-- `Content-Language: vi` mô tả ngôn ngữ nội dung, không phải media type hay charset.
+- For `text/plain` and `text/html`, declaring `charset=utf-8` when actually sending UTF-8 makes handling explicit for the receiver.
+- For `application/json`, JSON exchanged across systems must use UTF-8 per RFC 8259; the `application/json` media type registration does not define `charset`.
+- XML has its own encoding determination rules, which may use HTTP metadata and the `<?xml ... encoding="UTF-8"?>` declaration. Avoid conflicts between actual bytes and declarations.
+- `Content-Length` (when applicable) counts **bytes**, not character count. Vietnamese in UTF-8 can use multiple bytes per code point.
+- `Content-Language: vi` describes the content's natural language, not its media type or charset.
 
-Không có một cơ chế mặc định charset duy nhất để áp dụng tùy tiện cho mọi media type khi `charset` vắng mặt. Muốn giải mã chính xác phải dựa trên đặc tả định dạng, metadata nhận được và hợp đồng tích hợp.
+There is no single default charset mechanism to apply arbitrarily to every media type when `charset` is absent. Accurate decoding requires relying on the format specification, received metadata, and the integration contract.
 
-## 11. Chọn định dạng trong thực tế
+## 11. Choosing a Format in Practice
 
-Xét một vài trường hợp:
+Consider a few cases:
 
-| Nhu cầu | Lựa chọn thường hợp lý | Lý do |
+| Need | Often reasonable choice | Reason |
 |---|---|---|
-| Trả chuỗi `OK` cho công cụ quan sát đơn giản | `text/plain` | Dễ đọc, ít cú pháp |
-| Phục vụ trang sản phẩm để người dùng xem | `text/html` | Có markup và hành vi render của trình duyệt |
-| Cung cấp sản phẩm cho ứng dụng web/mobile | `application/json` | Cấu trúc gọn, hỗ trợ kiểu dữ liệu phổ biến |
-| Tích hợp dịch vụ yêu cầu XSD và namespace | `application/xml` | Phù hợp hợp đồng/schema XML |
-| Trả lỗi có cấu trúc theo Problem Details | `application/problem+json` | Dùng ngữ nghĩa chuẩn hóa trên cú pháp JSON |
+| Returning `OK` string to a simple monitoring tool | `text/plain` | Readable, minimal syntax |
+| Serving a product page for human users | `text/html` | Supports markup and browser rendering |
+| Providing product data to web/mobile apps | `application/json` | Compact structure, supports common data types |
+| Integrating a service requiring XSD and namespaces | `application/xml` | Fits XML contract/schema |
+| Returning structured errors per Problem Details | `application/problem+json` | Uses standardized semantics over JSON syntax |
 
-Bảng này thể hiện xu hướng sử dụng, không phải giới hạn của giao thức. Một hệ thống hoàn toàn có thể dùng XML cho API hoặc HTML cho phần thông tin lỗi nếu hợp đồng yêu cầu.
+This table reflects common practice, not protocol restrictions. A system can certainly use XML for an API or HTML for error details if the contract requires it.
 
-### Tiêu chí lựa chọn
+### Selection Criteria
 
-1. **Ai là bên nhận?** Người đọc qua trình duyệt, chương trình gọi API hay hệ thống tích hợp dùng chuẩn ngành?
-2. **Có cần cấu trúc có kiểu dữ liệu không?** JSON hỗ trợ number/boolean/null trực tiếp; XML có thể kết hợp schema; text/plain không có schema chung.
-3. **Có cần tài liệu và markup phức tạp không?** HTML để trình duyệt render; XML hỗ trợ cấu trúc tài liệu và namespace.
-4. **Khả năng tương thích hiện tại là gì?** Bên gửi và bên nhận cần thống nhất media type, encoding, schema và phiên bản hợp đồng.
-5. **An toàn và hiệu năng xử lý?** Không format nào miễn nhiễm rủi ro input; cần cấu hình parser, giới hạn kích thước và xác thực dữ liệu đúng cách.
+1. **Who is the receiver?** A human reader in a browser, a program calling an API, or an integration system using an industry standard?
+2. **Is typed structure needed?** JSON supports number/boolean/null directly; XML can pair with schemas; `text/plain` lacks a universal schema.
+3. **Are complex documents and markup needed?** HTML for browser rendering; XML supports document structures and namespaces.
+4. **What is the existing compatibility?** Sender and receiver must agree on media type, encoding, schema, and contract version.
+5. **Security and processing performance?** No format is immune to input risks; configure parsers properly, enforce size limits, and validate data.
 
-Không nên quyết định chỉ dựa vào độ dài tệp. JSON thường gọn hơn XML trong nhiều trường hợp, nhưng cấu trúc dữ liệu, tên field, whitespace, nén và hợp đồng có thể làm kết quả thực tế khác nhau.
+Do not decide solely based on payload size. JSON is often more compact than XML in many cases, but data structure, field names, whitespace, compression, and contracts can make actual outcomes vary.
 
-## 12. Thực hành bằng HTTP và `curl`
+## 12. Hands-On with HTTP and `curl`
 
-Các URL `api.example.test` là địa chỉ minh họa, dùng để đọc cú pháp; không phải server thật để gọi.
+The `api.example.test` URLs are illustrative addresses for reading syntax; they are not real servers to call.
 
-### Nhận JSON
+### Receiving JSON
 
 ```bash
 curl -i 'https://api.example.test/products/42' \
   -H 'Accept: application/json'
 ```
 
-Quan sát status code, `Content-Type` và body. Nếu server trả `application/json`, client có thể parse JSON và kiểm tra cấu trúc theo API contract.
+Observe the status code, `Content-Type`, and body. If the server returns `application/json`, the client can parse JSON and validate the structure against the API contract.
 
-### Nhận HTML
+### Receiving HTML
 
 ```bash
 curl -i 'https://api.example.test/products/42' \
   -H 'Accept: text/html'
 ```
 
-Nếu endpoint hỗ trợ HTML, response có thể chứa tài liệu `text/html`. Cùng URL có thể cho representation khác; `Vary: Accept` cần được cân nhắc khi có cache.
+If the endpoint supports HTML, the response can contain a `text/html` document. The same URL can yield a different representation; `Vary: Accept` should be considered when caching is involved.
 
-### Nhận XML
+### Receiving XML
 
 ```bash
 curl -i 'https://api.example.test/products/42' \
   -H 'Accept: application/xml'
 ```
 
-Nếu server hỗ trợ, kiểm tra media type và parse XML bằng XML parser có cấu hình an toàn. Đừng giả định XML chỉ vì request đã gửi `Accept: application/xml`.
+If supported by the server, verify the media type and parse XML with a securely configured XML parser. Do not assume XML solely because the request sent `Accept: application/xml`.
 
-### Gửi JSON
+### Sending JSON
 
 ```bash
 curl -i 'https://api.example.test/products' \
@@ -553,14 +553,14 @@ curl -i 'https://api.example.test/products' \
   --data-binary '{"name":"Bình giữ nhiệt","price":129000}'
 ```
 
-Trong request này:
+In this request:
 
-- `Content-Type` mô tả body bạn đang gửi.
-- `Accept` mô tả media type response mong muốn.
-- `--data-binary` giúp gửi chính xác các byte của đối số. Với chữ tiếng Việt, môi trường gửi vẫn cần encode dữ liệu đúng UTF-8.
-- `-i` hiển thị response header; các tùy chọn curl không biến server thành endpoint hỗ trợ JSON nếu server không hỗ trợ.
+- `Content-Type` describes the body you are sending.
+- `Accept` describes the desired response media type.
+- `--data-binary` sends the exact bytes of the argument. With Vietnamese characters, the sending environment must still encode the data properly as UTF-8.
+- `-i` displays response headers; curl flags do not turn a server into a JSON-supporting endpoint if the server does not support it.
 
-### Kiểm tra redirect
+### Checking Redirects
 
 ```bash
 curl -i 'https://api.example.test/products/42'
@@ -570,36 +570,36 @@ curl -i 'https://api.example.test/products/42'
 curl -i -L 'https://api.example.test/products/42'
 ```
 
-Lệnh đầu hiển thị response ban đầu. `-L` cho phép curl theo redirect; khi so sánh hai cách gọi, có thể phát hiện response HTML của trang đăng nhập xuất hiện sau redirect. Với endpoint thật, cần kiểm tra các yêu cầu xác thực và bảo vệ thông tin đăng nhập.
+The first command shows the initial response. `-L` lets curl follow redirects; comparing the two calls can reveal an HTML login page appearing after a redirect. With real endpoints, inspect authentication requirements and protect credentials.
 
-### Quy trình debug khi client nhận sai định dạng
+### Debugging Workflow When the Client Receives the Wrong Format
 
-1. Xem **URL, method, status code** của response cuối cùng và các response redirect trung gian.
-2. Đọc `Content-Type` **thực tế** của response, không suy đoán từ URL hoặc header `Accept` đã gửi.
-3. Nếu có `Content-Encoding`, xác định công cụ đã giải nén response hay chưa.
-4. Giải mã ký tự phù hợp và **chọn parser đúng**: text reader, HTML parser, JSON parser hay XML parser.
-5. Kiểm tra cú pháp; sau đó mới kiểm tra schema và giá trị nghiệp vụ.
-6. Nếu server trả `406`, `415`, `400` hoặc `5xx`, đọc body lỗi theo **media type được trả về**, vì trang lỗi của proxy có thể khác định dạng thông thường của API.
-7. Khi một URL có nhiều representation và cache, kiểm tra `Vary: Accept` cùng các header cache khác.
+1. Inspect **URL, method, and status code** of the final response and any intermediate redirect responses.
+2. Read the **actual** `Content-Type` of the response; do not guess from the URL or the `Accept` header sent.
+3. If `Content-Encoding` is present, verify whether the tool has already decompressed the response.
+4. Decode characters appropriately and **choose the right parser**: text reader, HTML parser, JSON parser, or XML parser.
+5. Check syntax first; only then validate schema and business values.
+6. If the server returns `406`, `415`, `400`, or `5xx`, read the error body according to **the returned media type**, as proxy error pages may differ from the API's normal format.
+7. When a URL has multiple representations and caching, inspect `Vary: Accept` along with other cache headers.
 
-## 13. Những lỗi phổ biến và cách xử lý
+## 13. Common Errors and How to Handle Them
 
-| Triệu chứng | Nguyên nhân có thể | Cách xử lý |
+| Symptom | Possible cause | Resolution |
 |---|---|---|
-| JSON parser báo ký tự `<` ở đầu | Response là HTML (trang lỗi, redirect đến login, reverse proxy) | Kiểm tra status, URL cuối, `Content-Type` và raw body |
-| JSON parser lỗi dấu phẩy cuối | JSON không đúng cú pháp | Sửa tài liệu JSON, không parse như JavaScript object literal |
-| XML parser báo không đóng thẻ | XML không well-formed | Xác định vị trí lỗi, sửa markup hoặc dữ liệu được escape |
-| Chữ tiếng Việt bị sai | Header charset và byte không khớp; decode sai | Xác minh encoding nguồn, bytes, charset/quy tắc định dạng |
-| API trả `415` khi gửi XML | Endpoint không hỗ trợ media type của request | Đổi `Content-Type` và body đúng hợp đồng, không chỉ đổi header |
-| API trả `406` khi yêu cầu XML | Server không có representation XML được chấp nhận | Chọn định dạng server hỗ trợ hoặc thay hợp đồng |
-| Client cố parse response `204` | HTTP `204` không có body | Xử lý riêng status không có body |
-| Dữ liệu số từ XML thành string | Giá trị XML là text trừ khi được diễn giải theo schema | Chuyển kiểu dựa trên schema/hợp đồng |
-| Browser hiển thị dữ liệu người dùng thành HTML | Đưa nội dung không tin cậy vào HTML sai ngữ cảnh | Escape đúng ngữ cảnh, tránh `innerHTML` tùy tiện |
-| XML parser đọc file hoặc URL ngoài ý muốn | Cho phép external entity/DTD không an toàn | Hạn chế entity resolution, DTD/tài nguyên ngoài theo yêu cầu sử dụng |
+| JSON parser reports `<` at start | Response is HTML (error page, redirect to login, reverse proxy) | Check status, final URL, `Content-Type`, and raw body |
+| JSON parser fails on trailing comma | Malformed JSON syntax | Fix the JSON document; do not parse as a JavaScript object literal |
+| XML parser reports unclosed tag | Non-well-formed XML | Locate the error; fix markup or escaped data |
+| Vietnamese text is garbled | Header charset and bytes mismatch; wrong decoding | Verify source encoding, bytes, and charset/format rules |
+| API returns `415` when sending XML | Endpoint does not support the request's media type | Change both `Content-Type` and body to match the contract, not just the header |
+| API returns `406` when requesting XML | Server has no acceptable XML representation | Choose a server-supported format or update the contract |
+| Client tries to parse a `204` response | HTTP `204` has no body | Handle bodyless statuses separately |
+| Numeric XML data becomes a string | XML values are text unless interpreted via schema | Convert types based on schema/contract |
+| Browser renders user data as HTML | Untrusted content inserted into HTML in the wrong context | Escape in context; avoid unsafe `innerHTML` |
+| XML parser reads unexpected files or URLs | Unsafe external entities/DTDs allowed | Restrict entity resolution and DTD/external resources as needed |
 
-### Một response đầy đủ cần được kiểm tra ở nhiều lớp
+### A Complete Response Must Be Validated Across Multiple Layers
 
-Ví dụ một ứng dụng nhận:
+For example, suppose an application receives:
 
 ```http
 HTTP/1.1 200 OK
@@ -608,7 +608,7 @@ Content-Type: application/json
 {"price":"một trăm nghìn"}
 ```
 
-Đây có thể là JSON **đúng cú pháp** nhưng **sai schema** nếu API yêu cầu `price` là number. Ngược lại:
+This may be **syntactically valid JSON** yet **fail schema validation** if the API requires `price` to be a number. Conversely:
 
 ```http
 HTTP/1.1 200 OK
@@ -617,46 +617,46 @@ Content-Type: text/plain; charset=utf-8
 {"price":100000}
 ```
 
-Body nhìn giống JSON, nhưng server **khai báo văn bản thuần**. Chương trình không nên lặng lẽ coi đó là JSON chỉ dựa trên ký tự `{`. Nếu hợp đồng thật sự yêu cầu JSON, đây là lỗi không nhất quán giữa header, body hoặc cấu hình server cần được sửa rõ ràng.
+The body looks like JSON, but the server **declared plain text**. A program should not silently treat it as JSON merely because of the `{` character. If the contract truly requires JSON, this is an inconsistency between headers, body, or server configuration that must be fixed explicitly.
 
-## 14. Tự kiểm tra kiến thức
+## 14. Knowledge Self-Check
 
-**Câu 1.** Server trả `Content-Type: text/plain; charset=utf-8` với body `<h1>Hello</h1>`. Client nên hiểu nội dung theo định dạng nào?
+**Question 1.** The server returns `Content-Type: text/plain; charset=utf-8` with body `<h1>Hello</h1>`. In which format should the client interpret the content?
 
-**Đáp án:** text/plain. Chuỗi `<h1>Hello</h1>` là văn bản, không phải tài liệu HTML theo media type đã khai báo.
+**Answer:** `text/plain`. The string `<h1>Hello</h1>` is plain text, not an HTML document per the declared media type.
 
-**Câu 2.** Client gửi `Accept: application/xml` nhưng server trả `Content-Type: application/json`. Có thể gọi XML parser trực tiếp không?
+**Question 2.** The client sends `Accept: application/xml` but the server returns `Content-Type: application/json`. Can it invoke the XML parser directly?
 
-**Đáp án:** Không. `Accept` chỉ nêu mong muốn. Cần kiểm tra response thực tế; nếu hợp đồng yêu cầu XML, xử lý như trường hợp server không đáp ứng yêu cầu hoặc cấu hình negotiation chưa phù hợp.
+**Answer:** No. `Accept` only expresses a preference. Inspect the actual response; if the contract requires XML, handle it as the server failing to meet the requirement or negotiation being misconfigured.
 
-**Câu 3.** JSON `{"active":"true"}` và `{"active":true}` có cùng kiểu dữ liệu không?
+**Question 3.** Do JSON `{"active":"true"}` and `{"active":true}` have the same data type?
 
-**Đáp án:** Không. `"true"` là string, `true` là boolean. Kiểm tra schema sau parse để phát hiện lỗi kiểu dữ liệu.
+**Answer:** No. `"true"` is a string, whereas `true` is a boolean. Validate the schema after parsing to catch data type mismatches.
 
-**Câu 4.** XML `<price currency="VND">129000</price>` có thể parse ra số `129000` ngay từ cú pháp XML không?
+**Question 4.** Can XML `<price currency="VND">129000</price>` be parsed directly into the number `129000` from XML syntax alone?
 
-**Đáp án:** Parser XML đọc nội dung là text; ứng dụng hoặc schema sẽ xác định cách diễn giải thành số.
+**Answer:** An XML parser reads the content as text; the application or schema determines how to interpret it as a number.
 
-**Câu 5.** Client được redirect tới trang đăng nhập HTML sau khi gọi API JSON. Lỗi này nằm ở JSON parser hay ở quá trình giao tiếp HTTP?
+**Question 5.** The client is redirected to an HTML login page after calling a JSON API. Is this bug in the JSON parser or in the HTTP communication flow?
 
-**Đáp án:** JSON parser chỉ báo không thể đọc body HTML như JSON. Cần điều tra redirect, xác thực, status và `Content-Type`. Nguyên nhân nằm ở luồng HTTP/ứng dụng trả representation khác hợp đồng mong đợi.
+**Answer:** The JSON parser is only reporting that it cannot parse an HTML body as JSON. Investigate redirects, authentication, status, and `Content-Type`. The root cause lies in the HTTP/application flow returning a representation different from the expected contract.
 
-**Câu 6.** Một URL trả HTML khi `Accept: text/html` và JSON khi `Accept: application/json`. Header response nào giúp cache phân biệt hai biến thể?
+**Question 6.** A URL returns HTML when `Accept: text/html` and JSON when `Accept: application/json`. Which response header helps caches distinguish the two variants?
 
-**Đáp án:** `Vary: Accept`. Điều này vẫn phải kết hợp với các quy tắc cache liên quan.
+**Answer:** `Vary: Accept`. This still needs to be combined with the relevant caching rules.
 
-## Ghi nhớ
+## Key Takeaways
 
-- **`text/plain`** là văn bản; **`text/html`** là tài liệu markup để trình duyệt render.
-- **`application/json`** biểu diễn dữ liệu có cấu trúc với string, number, boolean, null, object và array.
-- **`application/xml`** biểu diễn cây XML với element, attribute, text và namespace; kiểu dữ liệu bổ sung thường đến từ schema.
-- **`Content-Type` mô tả body thực tế**; **`Accept` mô tả định dạng response mong muốn**. Header không tự chuyển đổi byte hoặc cú pháp body.
-- Khi debug, đọc **status, URL cuối, headers và body thực tế**, nhận diện encoding, chọn parser đúng rồi mới kiểm tra schema và nghiệp vụ.
+- **`text/plain`** is plain text; **`text/html`** is markup for browsers to render.
+- **`application/json`** represents structured data with string, number, boolean, null, object, and array.
+- **`application/xml`** represents an XML tree with elements, attributes, text, and namespaces; additional data typing usually comes from a schema.
+- **`Content-Type` describes the actual body**; **`Accept` describes the desired response format**. Headers do not automatically convert bytes or body syntax.
+- When debugging, inspect **status, final URL, actual headers, and actual body**, identify the encoding, pick the right parser, and only then validate schema and business rules.
 
-### Tài liệu tham khảo
+### References
 
 - [RFC 9110 — HTTP Semantics: representation, Content-Type, Accept, status code](https://www.rfc-editor.org/rfc/rfc9110.html)
-- [RFC 9111 — HTTP Caching: Vary và cache](https://www.rfc-editor.org/rfc/rfc9111.html)
+- [RFC 9111 — HTTP Caching: Vary and caching](https://www.rfc-editor.org/rfc/rfc9111.html)
 - [RFC 8259 — JSON Data Interchange Format](https://www.rfc-editor.org/rfc/rfc8259.html)
 - [RFC 7303 — XML Media Types](https://www.rfc-editor.org/rfc/rfc7303.html)
 - [RFC 9457 — Problem Details for HTTP APIs](https://www.rfc-editor.org/rfc/rfc9457.html)

@@ -1,56 +1,56 @@
-# Xử lý ngoại lệ phát sinh trong lúc đóng tài nguyên
+# Handling Exceptions Thrown While Closing Resources
 
-Trong **JDBC (Java Database Connectivity)**, công việc với cơ sở dữ liệu quan hệ không kết thúc ngay khi câu SQL chạy xong. Ứng dụng còn phải giải phóng những tài nguyên đã mở, thường gồm `ResultSet`, `Statement`/`PreparedStatement` và `Connection`. Các thao tác `close()` này **cũng có thể ném `SQLException`**. Nếu xử lý không đúng, ngoại lệ lúc đóng có thể che lấp lỗi SQL ban đầu, bị bỏ qua khiến khó điều tra, hoặc khiến chương trình báo sai trạng thái giao dịch.
+In **JDBC (Java Database Connectivity)**, work with a relational database does not end the moment a SQL statement finishes running. The application must also release opened resources, typically including `ResultSet`, `Statement`/`PreparedStatement`, and `Connection`. These `close()` operations **can also throw `SQLException`**. If handled improperly, an exception during closing can mask the original SQL error, get ignored making investigation difficult, or cause the program to report the wrong transaction status.
 
-Ví dụ, một lệnh `INSERT` thất bại vì vi phạm ràng buộc, rồi `Connection.close()` lại thất bại do sự cố mạng. Nhà phát triển cần biết **cả hai vấn đề**, nhưng thường phải ưu tiên giữ nguyên **lỗi `INSERT`** vì đó là nguyên nhân trực tiếp khiến công việc không hoàn thành.
+For example, an `INSERT` fails due to a constraint violation, and then `Connection.close()` also fails due to a network issue. Developers need to know **both issues**, yet usually must prioritize preserving **the `INSERT` error** because it is the direct cause preventing the work from completing.
 
-Bài này thuộc chương **Vòng đời tài nguyên**, tập trung vào cách xử lý lỗi khi đóng tài nguyên JDBC, cơ chế **try-with-resources**, ngoại lệ **suppressed**, thứ tự đóng và những điểm cần chú ý khi kết hợp `rollback()` với việc trả kết nối về pool.
+This lesson belongs to the **Resource Lifecycle** chapter and focuses on handling errors when closing JDBC resources, the **`try-with-resources`** mechanism, **suppressed** exceptions, closing order, and key considerations when combining `rollback()` with returning a connection to a pool.
 
-## 1. Tại sao `close()` có thể thất bại?
+## 1. Why Can `close()` Fail?
 
-`ResultSet`, `Statement` và `Connection` là các giao diện JDBC có phương thức `close()` khai báo `throws SQLException`. Tùy DBMS và JDBC driver, thao tác đóng có thể liên quan đến việc hủy con trỏ trên server, giải phóng trạng thái statement, hoàn tất trao đổi giao thức, trả kết nối về pool hoặc xử lý phiên kết nối vật lý.
+`ResultSet`, `Statement`, and `Connection` are JDBC interfaces whose `close()` methods declare `throws SQLException`. Depending on the DBMS and JDBC driver, closing may involve destroying a server-side cursor, releasing statement state, completing protocol exchanges, returning the connection to a pool, or handling the physical connection session.
 
-Một số nguyên nhân có thể gặp:
+Some possible causes include:
 
-- **Lỗi mạng hoặc máy chủ:** kết nối mất trong lúc driver gửi hoặc nhận thông điệp liên quan đến việc đóng.
-- **Trạng thái tài nguyên hoặc giao dịch không hợp lệ:** driver hoặc hạ tầng quản lý kết nối phát hiện phiên đang ở trạng thái không thể hoàn tất thao tác như mong đợi.
-- **Pool không thể thu hồi kết nối an toàn:** lớp bọc connection có thể phát hiện kết nối hỏng hoặc không khôi phục được trạng thái phiên.
-- **Driver/DBMS gặp lỗi nội bộ:** việc dọn dẹp con trỏ, statement hoặc kết nối có thể phát sinh `SQLException`.
+- **Network or server errors:** the connection drops while the driver is sending or receiving messages related to closing.
+- **Invalid resource or transaction state:** the driver or connection management layer detects that the session is in a state where it cannot finish the operation as expected.
+- **Pool cannot safely reclaim the connection:** the connection wrapper may detect a broken connection or fail to restore session state.
+- **Internal driver/DBMS error:** cleaning up cursors, statements, or connections may throw `SQLException`.
 
-Không phải mọi lần đóng đều phát sinh trao đổi mạng, và không phải mọi driver đóng tài nguyên theo cùng cách. **Hợp đồng API cho phép `close()` báo lỗi**, nên mã ứng dụng cần có đường xử lý dù việc đóng thường thành công.
+Not every close triggers network communication, and not every driver closes resources the exact same way. **The API contract allows `close()` to report errors**, so application code needs an error-handling path even though closing usually succeeds.
 
-### Những tài nguyên nào cần được đóng?
+### Which resources need to be closed?
 
-| Tài nguyên | Ai thường tạo? | Cách đóng | Điều cần nhớ |
+| Resource | Who usually creates it? | How to close | Thing to remember |
 |---|---|---|---|
-| `Connection` | `DataSource` hoặc `DriverManager` | `connection.close()` | Với pool, thường trả connection logic về pool; không đồng nghĩa luôn đóng socket vật lý. |
-| `Statement` | `Connection#createStatement()` | `statement.close()` | Có thể giữ tài nguyên phía driver/DBMS; nên đóng sau khi dùng. |
-| `PreparedStatement` | `Connection#prepareStatement(...)` | `statement.close()` | Cũng là một `Statement`; đóng khi hết phạm vi thực thi. |
-| `CallableStatement` | `Connection#prepareCall(...)` | `statement.close()` | Có thể gắn với lời gọi stored procedure và tài nguyên liên quan. |
-| `ResultSet` | `Statement#executeQuery()` và các API tương tự | `resultSet.close()` | Đóng sau khi đọc xong; không để `ResultSet` sống ngoài scope của statement/connection sở hữu nó. |
-| `Blob`, `Clob`, `NClob`, `SQLXML`, `Array` | Driver hoặc DBMS | `free()` theo hợp đồng từng loại | Đây không phải toàn bộ là `AutoCloseable`; `free()` có thể ném `SQLException`, nên cần xử lý riêng. |
+| `Connection` | `DataSource` or `DriverManager` | `connection.close()` | With a pool, usually returns the logical connection to the pool; does not always mean closing the physical socket. |
+| `Statement` | `Connection#createStatement()` | `statement.close()` | May hold driver/DBMS resources; should be closed after use. |
+| `PreparedStatement` | `Connection#prepareStatement(...)` | `statement.close()` | Also a `Statement`; close when execution scope ends. |
+| `CallableStatement` | `Connection#prepareCall(...)` | `statement.close()` | May be associated with stored procedure calls and related resources. |
+| `ResultSet` | `Statement#executeQuery()` and similar APIs | `resultSet.close()` | Close after finishing reading; do not let `ResultSet` outlive its owning statement/connection scope. |
+| `Blob`, `Clob`, `NClob`, `SQLXML`, `Array` | Driver or DBMS | `free()` per each type's contract | Not all of these are `AutoCloseable`; `free()` can throw `SQLException`, so handle separately. |
 
-Đóng một `Statement` thường đóng cả `ResultSet` hiện tại của nó theo hợp đồng JDBC, nhưng **đóng rõ ràng những tài nguyên mình sở hữu** giúp code dễ hiểu và xử lý lỗi chính xác hơn. Một số tài nguyên được trả ra cho bên gọi có hợp đồng sở hữu khác; không tự đóng tài nguyên của bên ngoài nếu phương thức chỉ đang mượn.
+Closing a `Statement` normally closes its current `ResultSet` per the JDBC contract, yet **explicitly closing the resources you own** makes code easier to understand and handles errors more accurately. Some resources returned to a caller have a different ownership contract; do not close external resources yourself if the method is merely borrowing them.
 
-## 2. Hai loại lỗi có thể xảy ra cùng lúc
+## 2. Two Types of Errors Can Happen Together
 
-Giả sử một phương thức đọc dữ liệu:
+Suppose a method reads data:
 
 ```text
-Mở Connection → Tạo PreparedStatement → Đọc ResultSet → Đóng ResultSet
-                                  ↑                              ↑
-                           Lỗi khi đọc SQL                  Lỗi khi close()
+Open Connection -> Create PreparedStatement -> Read ResultSet -> Close ResultSet
+                                   ^                                  ^
+                            Error reading SQL                  Error in close()
 ```
 
-Có ba trường hợp chính:
+There are three main cases:
 
-1. **Thân thao tác thành công, đóng thất bại:** lỗi đóng trở thành lỗi cần báo ra cho bên gọi.
-2. **Thân thao tác thất bại, đóng thành công:** lỗi thao tác được truyền ra nguyên vẹn.
-3. **Cả thao tác và đóng đều thất bại:** phải giữ lỗi thao tác làm **ngoại lệ chính** và lưu lỗi đóng như **ngoại lệ bổ sung** để không làm mất thông tin.
+1. **Operation body succeeds, close fails:** the close error becomes the error reported to the caller.
+2. **Operation body fails, close succeeds:** the operation error is propagated intact.
+3. **Both operation and close fail:** the operation error must be preserved as the **primary exception**, and the close error saved as an **additional exception** so information is not lost.
 
-Java hỗ trợ yêu cầu này bằng cú pháp **`try-with-resources`**, có từ Java 7. Các giao diện tài nguyên JDBC phổ biến như `Connection`, `Statement` và `ResultSet` triển khai `AutoCloseable`; vì vậy chúng có thể được khai báo trực tiếp trong phần tài nguyên của `try`.
+Java supports this requirement via the **`try-with-resources`** syntax, introduced in Java 7. Common JDBC resource interfaces such as `Connection`, `Statement`, and `ResultSet` implement `AutoCloseable`; thus they can be declared directly in the resource section of `try`.
 
-## 3. `try-with-resources`: lựa chọn mặc định cho JDBC
+## 3. `try-with-resources`: The Default Choice for JDBC
 
 ```java
 import java.sql.Connection;
@@ -74,18 +74,18 @@ public String findEmail(DataSource dataSource, long customerId)
 }
 ```
 
-Đoạn mã giả định `DataSource` đã được cấu hình và bảng `customers` tồn tại. Ngay cả khi `rows.next()` hoặc `rows.getString(...)` ném `SQLException`, Java vẫn cố gọi `close()` cho các tài nguyên đã khởi tạo thành công.
+This snippet assumes `DataSource` is configured and table `customers` exists. Even if `rows.next()` or `rows.getString(...)` throws `SQLException`, Java still attempts to call `close()` on all successfully initialized resources.
 
-Khi thân `try` và `close()` cùng ném lỗi, Java xử lý theo quy tắc:
+When both the `try` body and `close()` throw errors, Java follows these rules:
 
-- **Giữ ngoại lệ từ thân `try` làm ngoại lệ chính**.
-- **Gắn ngoại lệ phát sinh trong `close()` vào ngoại lệ chính** bằng cơ chế `Throwable.addSuppressed(...)`.
-- **Đóng các tài nguyên theo thứ tự ngược với thứ tự khai báo**, kể cả khi một thao tác đóng đã thất bại.
-- **Nếu không có lỗi từ thân `try`**, lỗi từ `close()` trở thành ngoại lệ chính; lỗi từ các `close()` tiếp theo có thể được gắn vào nó dưới dạng suppressed.
+- **Keep the exception from the `try` body as the primary exception**.
+- **Attach exceptions thrown in `close()` to the primary exception** using the `Throwable.addSuppressed(...)` mechanism.
+- **Close resources in the reverse order of declaration**, even when one close operation has already failed.
+- **If there is no error from the `try` body**, the error from `close()` becomes the primary exception; errors from subsequent `close()` calls may be attached to it as suppressed.
 
-Ví dụ này giúp tránh phải tự viết nhiều khối `finally` và giảm nguy cơ che mất ngoại lệ ban đầu.
+This pattern avoids writing multiple manual `finally` blocks and reduces the risk of masking the original exception.
 
-### Thứ tự đóng khi nhiều tài nguyên cùng nằm trong `try`
+### Closing order when multiple resources are in the same `try`
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -98,11 +98,11 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Thứ tự tạo là **`Connection` → `PreparedStatement` → `ResultSet`**. Khi rời khối, Java đóng theo thứ tự **`ResultSet` → `PreparedStatement` → `Connection`**. Nếu `ResultSet.close()` ném lỗi, Java vẫn tiếp tục thử đóng statement và connection.
+Creation order is **`Connection` -> `PreparedStatement` -> `ResultSet`**. Upon leaving the block, Java closes in order **`ResultSet` -> `PreparedStatement` -> `Connection`**. If `ResultSet.close()` throws an error, Java still continues trying to close the statement and connection.
 
-Điều này quan trọng bởi một tài nguyên cấp cao hơn thường phụ thuộc vào tài nguyên cấp thấp hơn: muốn giải phóng con trỏ của `ResultSet`, connection và statement thường vẫn cần ở trạng thái có thể làm việc.
+This matters because a higher-level resource typically depends on a lower-level resource: to release a `ResultSet` cursor, the connection and statement usually still need to be in a working state.
 
-### Nếu tạo tài nguyên thứ hai bị lỗi?
+### What if creating the second resource fails?
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -111,11 +111,11 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Nếu `getConnection()` thành công nhưng `prepareStatement(...)` ném `SQLException`, Java vẫn đóng `connection` đã tạo. Nếu thao tác đóng connection cũng ném lỗi, lỗi đóng được thêm vào ngoại lệ khởi tạo statement. Nếu chính `getConnection()` thất bại trước khi trả về một `Connection`, không có đối tượng connection nào được khai báo thành công trong khối để Java đóng.
+If `getConnection()` succeeds but `prepareStatement(...)` throws `SQLException`, Java still closes the created `connection`. If closing the connection also throws an error, the close error is added to the statement initialization exception. If `getConnection()` itself fails before returning a `Connection`, no connection object was successfully declared in the block for Java to close.
 
-## 4. Hiểu ngoại lệ *primary* và *suppressed*
+## 4. Understanding *Primary* and *Suppressed* Exceptions
 
-Để thấy rõ cơ chế của Java, hãy xem ví dụ `AutoCloseable` độc lập với DBMS:
+To see Java's mechanism clearly, look at an `AutoCloseable` example independent of a DBMS:
 
 ```java
 public class SuppressedDemo {
@@ -128,14 +128,14 @@ public class SuppressedDemo {
 
         @Override
         public void close() throws Exception {
-            throw new Exception("Không đóng được " + name);
+            throw new Exception("Unable to close " + name);
         }
     }
 
     public static void main(String[] args) {
         try (Resource first = new Resource("A");
              Resource second = new Resource("B")) {
-            throw new Exception("Lỗi khi thực thi công việc");
+            throw new Exception("Error executing work");
         } catch (Exception error) {
             System.out.println("Primary: " + error.getMessage());
             for (Throwable suppressed : error.getSuppressed()) {
@@ -146,25 +146,25 @@ public class SuppressedDemo {
 }
 ```
 
-Kết quả theo thứ tự:
+Output in order:
 
 ```text
-Primary: Lỗi khi thực thi công việc
-Suppressed: Không đóng được B
-Suppressed: Không đóng được A
+Primary: Error executing work
+Suppressed: Unable to close B
+Suppressed: Unable to close A
 ```
 
-`B` được đóng trước vì nó khai báo sau `A`. Khi thân `try` đã ném lỗi, hai lỗi đóng được đính kèm vào lỗi đó. **Ngoại lệ suppressed không phải là `cause`**: `getCause()` trả về nguyên nhân theo chuỗi *causal chain*, còn `getSuppressed()` trả về những ngoại lệ phụ xảy ra trong lúc giải phóng tài nguyên hoặc được thêm tường minh.
+`B` is closed first because it was declared after `A`. Since the `try` body already threw an error, both closing errors are attached to it. **A suppressed exception is not a `cause`**: `getCause()` returns the underlying cause in a *causal chain*, whereas `getSuppressed()` returns secondary exceptions that occurred while releasing resources or were explicitly added.
 
-| Tình huống | Ngoại lệ được ném ra ngoài | Thông tin bổ sung |
+| Scenario | Exception thrown outward | Additional information |
 |---|---|---|
-| Thân `try` lỗi, không có lỗi đóng | Lỗi từ thân `try` | Không có suppressed do `close()` |
-| Thân `try` thành công, `close()` cuối cùng lỗi | Lỗi đóng | Không nhất thiết có suppressed |
-| Thân `try` lỗi, hai `close()` cũng lỗi | Lỗi từ thân `try` | Hai lỗi đóng nằm trong `getSuppressed()` |
-| Thân `try` thành công, nhiều `close()` lỗi | Lỗi đóng đầu tiên theo thứ tự đóng ngược | Các lỗi đóng tiếp theo được suppressed vào lỗi chính |
-| Khởi tạo một tài nguyên lỗi, các tài nguyên đã tạo trước đó cũng không đóng được | Lỗi khởi tạo | Lỗi đóng được suppressed vào lỗi khởi tạo |
+| `try` body fails, no close error | Error from `try` body | No suppressed from `close()` |
+| `try` body succeeds, final `close()` fails | Close error | Not necessarily any suppressed |
+| `try` body fails, two `close()` calls also fail | Error from `try` body | Both close errors are in `getSuppressed()` |
+| `try` body succeeds, multiple `close()` calls fail | First close error in reverse closing order | Subsequent close errors are suppressed on the primary error |
+| Resource initialization fails, earlier resources also fail to close | Initialization error | Close errors are suppressed on the initialization error |
 
-### Xem suppressed exceptions trong code JDBC
+### Viewing suppressed exceptions in JDBC code
 
 ```java
 try (Connection connection = dataSource.getConnection();
@@ -185,40 +185,40 @@ try (Connection connection = dataSource.getConnection();
 }
 ```
 
-Đây là ví dụ hiển thị để học; trong sản phẩm thật nên dùng hệ thống logging tập trung. Nhiều framework logging khi nhận cả đối tượng `Throwable` sẽ in stack trace và phần suppressed; tuy nhiên điều đó phụ thuộc cấu hình trình ghi log. Nếu cần phân tích sự cố, **đừng chỉ lưu `exception.getMessage()`** rồi bỏ đi đối tượng ngoại lệ hoặc stack trace.
+This is a display example for learning; in real production, use a centralized logging system. Many logging frameworks, when passed the whole `Throwable` object, print the stack trace and suppressed section; however, that depends on the logger configuration. If you need to analyze incidents, **do not log only `exception.getMessage()`** and discard the exception object or stack trace.
 
-## 5. Vì sao `finally` thủ công dễ che mất lỗi?
+## 5. Why Does Manual `finally` Easily Mask Errors?
 
-Trong code cũ, người ta thường gặp mẫu sau:
+In older code, the following pattern is common:
 
 ```java
 Connection connection = dataSource.getConnection();
 try {
-    executeBusinessSql(connection); // Có thể ném SQLException
+    executeBusinessSql(connection); // May throw SQLException
 } finally {
-    connection.close();             // Cũng có thể ném SQLException
+    connection.close();             // May also throw SQLException
 }
 ```
 
-Nếu `executeBusinessSql(...)` ném lỗi và `connection.close()` cũng ném lỗi, exception từ `finally` **có thể thay thế** exception gốc được truyền ra ngoài. Khi đó log chỉ còn lỗi đóng kết nối, còn lỗi truy vấn bị che khuất. Đây là khác biệt quan trọng so với `try-with-resources`.
+If `executeBusinessSql(...)` throws an error and `connection.close()` also throws an error, the exception from `finally` **can replace** the original exception propagating outward. Then the logs contain only the connection-close error while the query error is hidden. This is a crucial difference compared to `try-with-resources`.
 
-Một cách khác tưởng như đơn giản cũng có vấn đề:
+Another seemingly simple approach also has issues:
 
 ```java
 finally {
     try {
         connection.close();
     } catch (SQLException ignored) {
-        // Sai: âm thầm mất tín hiệu lỗi khi giải phóng tài nguyên.
+        // Wrong: silently loses error signal when releasing resources.
     }
 }
 ```
 
-Việc nuốt lỗi đóng làm người vận hành không biết tài nguyên có được giải phóng an toàn hay không. Chỉ ghi log lỗi đóng rồi bỏ qua lỗi nghiệp vụ gốc cũng có thể làm kết quả xử lý trở nên khó hiểu.
+Swallowing close errors prevents operators from knowing whether resources are being safely released. Logging only the close error and discarding the original business error can also make execution results confusing.
 
-### Trường hợp buộc phải dọn dẹp thủ công
+### Cases requiring manual cleanup
 
-Khi một tài nguyên không triển khai `AutoCloseable`, hoặc cần logic dọn dẹp riêng, hãy chủ động bảo vệ ngoại lệ chính. Ví dụ sau dùng một phương thức `release()` có thể ném `SQLException`:
+When a resource does not implement `AutoCloseable`, or custom cleanup logic is needed, actively protect the primary exception. The example below uses a `release()` method that can throw `SQLException`:
 
 ```java
 SQLException primary = null;
@@ -241,16 +241,16 @@ try {
 }
 ```
 
-Ví dụ chỉ xử lý tình huống `performSqlWork()` ném **`SQLException`** và giả định hai phương thức minh họa đã tồn tại; nếu thân thao tác cũng có thể ném `RuntimeException` hoặc `Error`, cách giữ exception chính phải bao quát các trường hợp ấy. Với tài nguyên JDBC chuẩn, **dùng `try-with-resources` thường đúng và dễ bảo trì hơn** việc tự xây lại toàn bộ cơ chế suppressed.
+This example only handles the case where `performSqlWork()` throws **`SQLException`** and assumes the two illustrative methods already exist; if the operation body can also throw `RuntimeException` or `Error`, the primary-exception preservation logic must cover those cases as well. For standard JDBC resources, **using `try-with-resources` is normally more accurate and maintainable** than rebuilding the entire suppressed mechanism manually.
 
-## 6. Phân biệt lỗi `rollback()` với lỗi `close()`
+## 6. Distinguishing `rollback()` Errors from `close()` Errors
 
-`rollback()` và `close()` là **hai thao tác có mục đích khác nhau**:
+`rollback()` and `close()` are **two operations with different purposes**:
 
-- `rollback()` yêu cầu DBMS hủy công việc chưa được commit trong giao dịch hiện tại.
-- `close()` giải phóng hoặc trả connection logic sau khi phần việc đã kết thúc.
+- `rollback()` asks the DBMS to cancel uncommitted work in the current transaction.
+- `close()` releases or returns the logical connection after work has finished.
 
-Khi dùng giao dịch cục bộ thủ công, một lỗi SQL có thể làm phát sinh **cả lỗi thực thi, lỗi rollback và lỗi close**. Trong nhiều tình huống, nên giữ lỗi thực thi làm ngoại lệ chính, gắn lỗi rollback làm suppressed; Java sẽ tiếp tục quản lý lỗi close qua `try-with-resources`.
+When using a manual local transaction, a SQL error can trigger **an execution error, a rollback error, and a close error**. In many situations, keep the execution error as the primary exception and attach the rollback error as suppressed; Java will continue managing close errors via `try-with-resources`.
 
 ```java
 import java.sql.Connection;
@@ -269,7 +269,7 @@ public void updatePrice(DataSource dataSource, long productId, int newPrice)
                 statement.setInt(1, newPrice);
                 statement.setLong(2, productId);
                 if (statement.executeUpdate() != 1) {
-                    throw new SQLException("Không tìm thấy sản phẩm");
+                    throw new SQLException("Product not found");
                 }
             }
 
@@ -286,52 +286,52 @@ public void updatePrice(DataSource dataSource, long productId, int newPrice)
 }
 ```
 
-Trong ví dụ, `Connection` thuộc sở hữu của phương thức và được đóng khi khối `try` ngoài kết thúc. Nếu thao tác SQL thất bại, Java cố rollback; rollback thất bại sẽ được thêm vào ngoại lệ gốc. Nếu sau đó `connection.close()` cũng thất bại, lỗi close được `try-with-resources` thêm vào ngoại lệ chính. Ví dụ giả định `DataSource` cấp connection dành cho giao dịch JDBC cục bộ; **không áp dụng nguyên xi trên kết nối đã được transaction manager/JTA điều phối**.
+In the example, `Connection` is owned by the method and closed when the outer `try` block ends. If the SQL operation fails, Java attempts to roll back; a failed rollback is added to the original exception. If `connection.close()` then fails too, the close error is added to the primary exception by `try-with-resources`. The example assumes `DataSource` supplies connections for local JDBC transactions; **do not apply this verbatim to connections coordinated by a transaction manager/JTA**.
 
-Mẫu minh họa chưa bao gồm mọi nhánh của quản lý giao dịch production, đặc biệt là phục hồi trạng thái của kết nối trước khi trả pool, retry và lỗi khi `commit()`. Khi dùng Spring/JTA, nên giao việc điều phối transaction cho framework và chỉ đóng những tài nguyên mà mình thực sự sở hữu.
+This illustrative pattern does not cover every branch of production transaction management, especially restoring connection state before returning to the pool, retries, and errors during `commit()`. When using Spring/JTA, delegate transaction coordination to the framework and close only resources you genuinely own.
 
-### Nếu `commit()` thành công nhưng `close()` thất bại?
+### What if `commit()` succeeds but `close()` fails?
 
-Đây là tình huống quan trọng: **lỗi đóng không tự suy ra giao dịch đã rollback**. Nếu ứng dụng đã nhận được xác nhận `commit()` thành công từ DBMS, sau đó `Connection.close()` ném `SQLException`, cần báo lỗi giải phóng kết nối, nhưng không được tự động mô tả mọi thay đổi là chưa được lưu.
+This is an important situation: **a close error does not imply the transaction rolled back**. If the application already received confirmation from the DBMS that `commit()` succeeded, and then `Connection.close()` throws `SQLException`, report the connection-release error, but do not automatically describe the changes as unsaved.
 
-Ngược lại, nếu chính `commit()` ném lỗi mạng, có thể **chưa xác định được** DBMS đã commit hay chưa. Đừng tự động chạy lại một thao tác có tác dụng phụ chỉ dựa vào việc thấy `SQLException`; với các nghiệp vụ như thanh toán hoặc tạo đơn hàng, cần cơ chế idempotency, tra cứu trạng thái, hoặc quy trình đối soát.
+Conversely, if `commit()` itself throws a network error, it may be **undetermined** whether the DBMS committed or not. Do not automatically re-run an operation with side effects solely because you see a `SQLException`; for operations like payments or order creation, you need idempotency, status lookup, or reconciliation workflows.
 
-Để phân biệt hai trường hợp này trong quan sát vận hành, log nên cho biết lỗi xảy ra ở bước **SQL, `commit`, `rollback` hay `close`**, nhưng không đánh đổi việc giữ lại ngoại lệ gốc và các ngoại lệ suppressed.
+To distinguish these two cases in operational observability, logs should indicate whether the error occurred at the **SQL, `commit`, `rollback`, or `close`** step, without sacrificing preservation of the original exception and suppressed exceptions.
 
-## 7. Trả kết nối về pool khi phát sinh lỗi đóng
+## 7. Returning a Connection to the Pool When a Close Error Occurs
 
-Với connection pool, `close()` trên connection logic thường có nghĩa là **trả quyền sử dụng về pool**. Pool có thể kiểm tra/khôi phục trạng thái phiên, đánh dấu kết nối hỏng và hủy kết nối vật lý nếu cần. Vì vậy:
+With a connection pool, `close()` on a logical connection usually means **returning usage rights to the pool**. The pool may validate/restore session state, mark a broken connection, and destroy the physical connection if needed. Therefore:
 
-1. **Ứng dụng vẫn phải gọi `close()`** sau khi sử dụng, kể cả khi đã gặp ngoại lệ SQL.
-2. **Không giả định connection còn tái sử dụng được** nếu `close()` ném lỗi; hạ tầng pool có thể đã hủy hoặc đang xử lý nó.
-3. **Không gọi lại `close()` vô hạn** hay giữ một reference để cố tái sử dụng sau khi scope đã kết thúc.
-4. **Không nuốt thông tin lỗi đóng** khi đang điều tra tình trạng cạn pool, rò rỉ connection hoặc sự cố mạng.
-5. **Đừng tự đóng connection vật lý của pool** bằng API driver đặc thù nếu không thuộc trách nhiệm hạ tầng pool.
+1. **The application must still call `close()`** after use, even when a SQL exception occurred.
+2. **Do not assume the connection is still reusable** if `close()` threw an error; the pool infrastructure may have destroyed or be handling it.
+3. **Do not call `close()` infinitely** or keep a reference trying to reuse it after the scope has ended.
+4. **Do not swallow close error information** when investigating pool exhaustion, connection leaks, or network issues.
+5. **Do not manually close the pool's physical connection** using driver-specific APIs if that is not the application's responsibility outside pool infrastructure.
 
-Cần lưu ý riêng với giao dịch đang mở: JDBC không bảo đảm rằng mọi implementation sẽ tự giải quyết transaction chưa hoàn tất theo một cách giống nhau khi gọi `close()`. Hãy kết thúc transaction bằng `commit()` hoặc `rollback()` theo đúng owner trước khi trả connection; với transaction do framework quản lý, để framework xác định ranh giới này.
+Special care is needed with open transactions: JDBC does not guarantee that every implementation resolves an unfinished transaction identically when `close()` is called. End the transaction with `commit()` or `rollback()` via the proper owner before returning the connection; for framework-managed transactions, let the framework define that boundary.
 
-### Đóng `ResultSet`/`Statement` trước connection
+### Closing `ResultSet`/`Statement` before the connection
 
-Khi một `Connection` bị đóng, driver thường làm các tài nguyên liên quan trở nên không sử dụng được. Tuy nhiên, vẫn nên khai báo `try-with-resources` theo **thứ tự tạo tài nguyên** và để Java đóng theo chiều ngược. Điều này bảo toàn cơ hội nhận diện lỗi của từng thao tác dọn dẹp và giúp code rõ ràng với người bảo trì.
+When a `Connection` closes, the driver usually renders associated resources unusable. However, you should still declare `try-with-resources` in **resource creation order** and let Java close in reverse. This preserves the opportunity to identify errors from each cleanup step and keeps the code clear for maintainers.
 
-## 8. Phân tích `SQLException` đúng cách
+## 8. Analyzing `SQLException` Properly
 
-Trong JDBC, một `SQLException` cung cấp nhiều thông tin ngoài message:
+In JDBC, a `SQLException` provides much more information beyond its message:
 
-| API | Ý nghĩa |
+| API | Meaning |
 |---|---|
-| `getMessage()` | Thông điệp do driver hoặc DBMS cung cấp; thường cần thêm ngữ cảnh để hiểu đầy đủ. |
-| `getSQLState()` | Mã trạng thái SQL theo quy ước JDBC/DBMS; hữu ích để phân nhóm lỗi. |
-| `getErrorCode()` | Mã lỗi riêng do nhà cung cấp DBMS/driver báo. |
-| `getNextException()` | Ngoại lệ SQL tiếp theo trong chuỗi JDBC; thường xuất hiện ở các tình huống có nhiều lỗi liên quan. |
-| `getCause()` | Nguyên nhân sâu hơn theo chuỗi exception của Java. |
-| `getSuppressed()` | Ngoại lệ bổ sung, thường gồm lỗi xảy ra khi `close()` trong `try-with-resources`. |
+| `getMessage()` | Message provided by the driver or DBMS; often needs extra context to understand fully. |
+| `getSQLState()` | SQL state code per JDBC/DBMS convention; useful for grouping errors. |
+| `getErrorCode()` | Vendor-specific error code reported by the DBMS/driver. |
+| `getNextException()` | Next SQL exception in the JDBC chain; often appears in scenarios with multiple related errors. |
+| `getCause()` | Deeper underlying cause in Java's exception chain. |
+| `getSuppressed()` | Additional exceptions, usually including errors occurring in `close()` within `try-with-resources`. |
 
-**`getNextException()` không thay thế `getSuppressed()`**. Hai cơ chế phục vụ những mối liên hệ khác nhau, nên khi điều tra lỗi phức tạp cần kiểm tra cả hai nếu log mặc định chưa hiển thị đầy đủ.
+**`getNextException()` does not replace `getSuppressed()`**. The two mechanisms serve different relationships, so when investigating complex failures, inspect both if default logs do not display everything.
 
 ```java
 static void report(SQLException error) {
-    System.err.printf("JDBC lỗi: %s, SQLState=%s, VendorCode=%d%n",
+    System.err.printf("JDBC error: %s, SQLState=%s, VendorCode=%d%n",
         error.getMessage(), error.getSQLState(), error.getErrorCode());
 
     for (Throwable suppressed : error.getSuppressed()) {
@@ -345,60 +345,60 @@ static void report(SQLException error) {
 }
 ```
 
-Đây là mã minh họa việc đọc metadata lỗi; trong dịch vụ thật, ghi log có cấu trúc và giới hạn dữ liệu được phép đưa vào log. Tránh ghi mật khẩu, JDBC URL chứa credentials, giá trị nhạy cảm hoặc toàn bộ câu SQL đã ghép dữ liệu người dùng. Khi dùng một hệ thống logging đã tự in stack trace/suppressed, không cần lặp lại toàn bộ exception ở nhiều lớp khiến log khó đọc.
+This is code illustrating reading error metadata; in real services, use structured logging and restrict data allowed in logs. Avoid logging passwords, JDBC URLs containing credentials, sensitive values, or full SQL statements concatenated with user data. When using a logging system that already prints stack traces and suppressed exceptions automatically, avoid repeating the entire exception at multiple layers, which makes logs hard to read.
 
-## 9. Những lỗi thiết kế thường gặp
+## 9. Common Design Mistakes
 
-| Cách viết hoặc giả định | Hệ quả | Hướng xử lý |
+| Coding pattern or assumption | Consequence | Recommended handling |
 |---|---|---|
-| `connection.close()` trực tiếp trong `finally` mà không bảo vệ ngoại lệ gốc | Lỗi close có thể che lỗi SQL trước đó | Ưu tiên `try-with-resources` để giữ primary/suppressed |
-| `catch (SQLException ignored)` khi đóng | Mất thông tin rò rỉ tài nguyên hoặc lỗi driver | Giữ/ghi nhận lỗi phù hợp, ưu tiên suppressed khi đã có lỗi chính |
-| `return` trong `finally` | Có thể che cả giá trị trả về hoặc ngoại lệ đang truyền ra | Không dùng `return` trong `finally` để điều khiển kết quả JDBC |
-| Chỉ đóng `Connection`, để tài nguyên phụ hoạt động đến cuối scope | Khó xác định lúc giải phóng result set/statement | Đóng `ResultSet`, `Statement` khi hết sử dụng, trước connection |
-| Gọi `close()` trên connection do caller cấp | Đóng tài nguyên mà phương thức không sở hữu | Chỉ đóng những tài nguyên do phương thức tạo và sở hữu |
-| Có lỗi close sau commit rồi tự động retry toàn bộ `INSERT` | Có thể tạo bản ghi trùng hoặc tác dụng phụ lặp | Xác định trạng thái commit; dùng idempotency và đối soát khi cần |
-| Xem mọi lỗi trong `SQLException` là lỗi truy vấn SQL | Khó phân biệt lỗi execute, rollback, close | Lưu ngữ cảnh bước thực thi và giữ exception chain |
-| Tắt log suppressed vì “chỉ là lỗi cleanup” | Bỏ sót lỗi tài nguyên, mạng và pool | Giữ suppressed trong log của lỗi chính |
+| `connection.close()` directly in `finally` without protecting original exception | Close error can mask preceding SQL error | Prefer `try-with-resources` to keep primary/suppressed |
+| `catch (SQLException ignored)` when closing | Loses resource leak or driver error information | Preserve/record error appropriately, preferring suppressed when primary error exists |
+| `return` in `finally` | Can mask both return value and propagating exception | Do not use `return` in `finally` to control JDBC results |
+| Closing only `Connection`, leaving child resources active until scope end | Hard to know when result set/statement are released | Close `ResultSet`, `Statement` when done using them, before connection |
+| Calling `close()` on a caller-provided connection | Closes a resource the method does not own | Close only resources created and owned by the method |
+| Close error after commit triggers automatic retry of entire `INSERT` | May create duplicate records or repeated side effects | Determine commit status; use idempotency and reconciliation when needed |
+| Treating every `SQLException` as a SQL query error | Hard to distinguish execute, rollback, and close errors | Record execution step context and preserve exception chain |
+| Turning off suppressed logs because they are "just cleanup errors" | Misses resource, network, and pool errors | Keep suppressed exceptions in the primary error's log |
 
-### Cần làm gì nếu có nhiều tầng xử lý ngoại lệ?
+### What to do when there are multiple exception-handling layers?
 
-Repository nên **giữ nguyên hoặc bọc ngoại lệ có `cause` đúng**, service bổ sung ngữ cảnh nghiệp vụ cần thiết, còn lớp API quyết định thông tin nào được trả cho client. Khi bọc exception, đừng làm mất cause hoặc suppressed ở exception gốc; thông thường:
+A repository should **keep or wrap the exception with the proper `cause`**, the service adds necessary business context, and the API layer decides what information is returned to the client. When wrapping exceptions, do not lose the cause or suppressed exceptions on the original exception; typically:
 
 ```java
 try {
     repositoryOperation();
 } catch (SQLException sqlError) {
-    throw new DataAccessException("Không đọc được dữ liệu khách hàng", sqlError);
+    throw new DataAccessException("Unable to read customer data", sqlError);
 }
 ```
 
-Ví dụ giả định `DataAccessException` là kiểu runtime exception do ứng dụng định nghĩa với constructor `(String, Throwable)`. Chuỗi `cause` trỏ về `SQLException` gốc, và các suppressed trên lỗi gốc vẫn có thể được tra cứu qua `getCause()`.
+This example assumes `DataAccessException` is an application-defined runtime exception type with a `(String, Throwable)` constructor. The `cause` chain points to the original `SQLException`, and the suppressed exceptions on the original error can still be inspected via `getCause()`.
 
-## 10. Checklist khi thiết kế API JDBC
+## 10. Checklist When Designing a JDBC API
 
-Trước khi hoàn thiện một phương thức làm việc với JDBC, hãy kiểm tra:
+Before finalizing a method working with JDBC, check:
 
-1. **Ai sở hữu từng tài nguyên?** Phương thức tự mở thì thường tự đóng; connection truyền từ caller cần giữ hợp đồng mượn rõ ràng.
-2. **Dùng `try-with-resources` được không?** Với `Connection`, `Statement`, `ResultSet`, gần như luôn có thể áp dụng.
-3. **Thứ tự tạo/đóng đã hợp lý chưa?** Khai báo connection trước, statement sau, result set cuối; Java đóng ngược.
-4. **Nếu SQL và close đều lỗi, có giữ được lỗi SQL không?** Kiểm tra suppressed exceptions và hành vi logging.
-5. **Nếu transaction thủ công bị lỗi, rollback có được thử và ghi nhận thất bại không?** Lỗi rollback bổ sung không được nuốt hoặc che lỗi ban đầu.
-6. **Nếu commit thành công rồi close lỗi, code có báo nhầm là rollback không?** Không tự động retry tác vụ có tác dụng phụ.
-7. **Nếu dùng pool/framework, việc đóng connection có đúng owner không?** Không tự đóng tài nguyên ngoài hợp đồng.
-8. **Nếu lỗi khi mở statement hoặc result set, các tài nguyên đã mở có được thu hồi không?** Dùng cơ chế khởi tạo tài nguyên trong `try-with-resources`.
+1. **Who owns each resource?** A method that opens a resource usually closes it; connections passed from the caller must maintain a clear borrowing contract.
+2. **Can `try-with-resources` be used?** With `Connection`, `Statement`, and `ResultSet`, it can almost always be applied.
+3. **Is the creation/closing order reasonable?** Declare connection first, statement second, result set last; Java closes in reverse.
+4. **If both SQL and close fail, is the SQL error preserved?** Verify suppressed exceptions and logging behavior.
+5. **If a manual transaction fails, is rollback attempted and failure recorded?** Additional rollback errors must not be swallowed or mask the initial error.
+6. **If commit succeeds and then close fails, does code mistakenly report rollback?** Do not automatically retry operations with side effects.
+7. **If using a pool/framework, is closing the connection done by the proper owner?** Do not close resources outside the contract.
+8. **If opening statement or result set fails, are already-opened resources reclaimed?** Use resource initialization inside `try-with-resources`.
 
-### Tình huống tự kiểm tra
+### Self-check scenarios
 
-**Tình huống A:** `executeQuery()` ném `SQLException("query failed")`; sau đó `ResultSet` chưa khởi tạo nhưng `PreparedStatement.close()` cũng lỗi. Ngoại lệ nào cần ưu tiên? → Ngoại lệ từ `executeQuery()` là **primary**; lỗi đóng statement được **suppressed** khi dùng `try-with-resources`. Connection vẫn được thử đóng.
+**Scenario A:** `executeQuery()` throws `SQLException("query failed")`; afterward `ResultSet` was not initialized, and `PreparedStatement.close()` also fails. Which exception should take priority? -> The exception from `executeQuery()` is **primary**; the statement close error is **suppressed** when using `try-with-resources`. `Connection` is still attempted to be closed.
 
-**Tình huống B:** Thân khối JDBC chạy thành công; `ResultSet.close()` và `Connection.close()` cùng thất bại. Java truyền ngoại lệ nào ra ngoài? → Do thứ tự đóng ngược, lỗi từ `ResultSet.close()` thường trở thành **primary**; lỗi `Connection.close()` được suppressed, giả sử các tài nguyên nằm trong cùng thứ tự khai báo và statement được đóng giữa hai bước này.
+**Scenario B:** The JDBC block body succeeds; both `ResultSet.close()` and `Connection.close()` fail. Which exception does Java propagate outward? -> Due to reverse closing order, the error from `ResultSet.close()` usually becomes **primary**; the `Connection.close()` error is suppressed, assuming resources are in the same declaration order and the statement closes between these two steps.
 
-**Tình huống C:** Câu `UPDATE` thất bại, `rollback()` cũng ném lỗi, rồi `close()` lại lỗi. Nên giữ thông tin thế nào? → Giữ lỗi `UPDATE` làm ngoại lệ chính; thêm lỗi rollback như suppressed; để try-with-resources thêm lỗi đóng connection. Điều này cho phép người vận hành thấy đầy đủ chuỗi sự cố.
+**Scenario C:** An `UPDATE` fails, `rollback()` also throws an error, and then `close()` fails. How should information be preserved? -> Keep the `UPDATE` error as the primary exception; add the rollback error as suppressed; let `try-with-resources` add the connection-close error. This lets operators see the full incident chain.
 
-**Tình huống D:** `commit()` đã trả về thành công, nhưng `Connection.close()` ném `SQLException`. Có nên báo với người dùng rằng giao dịch bị hủy? → Không. Cần phân biệt lỗi giải phóng kết nối và kết quả commit đã xác nhận; không tự retry thao tác ghi có tác dụng phụ.
+**Scenario D:** `commit()` already returned successfully, yet `Connection.close()` throws `SQLException`. Should you tell the user the transaction was aborted? -> No. Distinguish connection-release failure from a confirmed commit result; do not automatically retry write operations with side effects.
 
-**Tình huống E:** Repository được truyền `Connection` do service sở hữu. Repository có nên đưa connection ấy vào danh sách tài nguyên của `try-with-resources` không? → Không, vì khi thoát khối nó sẽ đóng connection của service. Repository chỉ đóng statement/result set do chính nó tạo.
+**Scenario E:** A repository is passed a `Connection` owned by a service. Should the repository place that connection in its `try-with-resources` resource list? -> No, because exiting the block would close the service's connection. The repository closes only the statement/result set it created itself.
 
-## Ghi nhớ
+## Key Takeaways
 
-Trong JDBC, **đóng tài nguyên là một thao tác có thể thất bại**, vì vậy ngoại lệ trong `close()` phải được xử lý với cùng sự cẩn trọng như ngoại lệ khi thực thi SQL. `try-with-resources` giúp tự đóng đúng thứ tự và **giữ lỗi thao tác làm primary, lỗi dọn dẹp làm suppressed** khi cả hai cùng xảy ra. Khi kết hợp với transaction, cần phân biệt `execute`, `commit`, `rollback` và `close` để không che nguyên nhân hoặc báo sai kết quả lưu dữ liệu. Hãy đóng đúng tài nguyên mình sở hữu, giữ ngữ cảnh ngoại lệ đầy đủ và để transaction manager/pool thực hiện phần việc thuộc trách nhiệm của chúng.
+In JDBC, **closing a resource is an operation that can fail**, so exceptions in `close()` must be handled with the same care as exceptions during SQL execution. `try-with-resources` closes in the proper order and **keeps the operation error as primary and cleanup errors as suppressed** when both occur. When combined with transactions, distinguish `execute`, `commit`, `rollback`, and `close` so you neither mask the root cause nor misreport persistence outcomes. Close only the resources you own, preserve full exception context, and let the transaction manager or pool perform the work within their responsibility.

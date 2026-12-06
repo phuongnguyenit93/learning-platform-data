@@ -1,16 +1,16 @@
-# Thiết kế quy trình nhiều bước với trạng thái trung gian có thể quan sát
+# Designing Multi-Step Workflows with Observable Intermediate States
 
-## 1. Vì sao một API nhận yêu cầu thành công chưa có nghĩa nghiệp vụ đã hoàn tất?
+## 1. Why Does an API Accepting a Request Not Mean Business Completion?
 
-Trong mô-đun **INTEGRATION_API_FUNDAMENTALS**, API được xem như **hợp đồng giao tiếp giữa các hệ thống**: request–response, dữ liệu, HTTP, lỗi, phiên bản, bảo mật, độ tin cậy và hiệu năng đều góp phần xác định điều mà client có thể tin cậy. Khi một nghiệp vụ cần nhiều hệ thống phối hợp, hợp đồng ấy còn phải mô tả **điều gì đang diễn ra trong thời gian chờ**.
+In the **INTEGRATION_API_FUNDAMENTALS** module, an API is viewed as a **communication contract between systems**: request–response, data, HTTP, errors, versioning, security, reliability, and performance all define what clients can rely on. When a business process spans multiple systems, that contract must also describe **what is happening while waiting**.
 
-Giả sử một khách hàng đặt đơn hàng gồm ba việc:
+Suppose a customer places an order involving three steps:
 
-1. **Inventory Service** giữ hàng.
-2. **Payment Service** xác nhận thanh toán.
-3. **Fulfillment Service** tạo yêu cầu giao hàng.
+1. **Inventory Service** reserves stock.
+2. **Payment Service** confirms payment.
+3. **Fulfillment Service** creates a shipping request.
 
-Sau đó **Notification Service** gửi thông báo. Bốn dịch vụ không dùng chung một database transaction. Mỗi dịch vụ có timeout, retry, phiên bản dữ liệu và failure mode riêng.
+Afterward, **Notification Service** sends a notification. These four services do not share a database transaction. Each has its own timeouts, retries, data versions, and failure modes.
 
 ~~~mermaid
 flowchart LR
@@ -25,49 +25,49 @@ flowchart LR
     F --> O
 ~~~
 
-Một API trả:
+An API returning:
 
 ~~~http
 HTTP/1.1 202 Accepted
 ~~~
 
-chỉ nói rằng **yêu cầu đã được tiếp nhận theo semantics của API**; nó **không chứng minh** Inventory đã giữ hàng, Payment đã xác nhận tiền hoặc Fulfillment đã tạo lệnh giao. Nếu client không có cách hỏi tiếp, kết quả là trạng thái mơ hồ: người dùng bấm lại, hệ thống có thể thu tiền hai lần hoặc tạo đơn trùng.
+only states that **the request was accepted per API semantics**; it **does not prove** Inventory reserved stock, Payment confirmed funds, or Fulfillment created a shipment. If the client has no way to check progress, the result is ambiguity: users click again, and the system risks double-charging or creating duplicate orders.
 
-Giải pháp không phải giữ kết nối HTTP mở vô thời hạn. Cần thiết kế **workflow có trạng thái trung gian được lưu bền vững, có thể quan sát và có ý nghĩa nghiệp vụ**.
+The solution is not holding HTTP connections open indefinitely. Design a **workflow with durably persisted, observable, and business-meaningful intermediate states**.
 
-### 1.1. Mục tiêu học tập
+### 1.1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-- Phân biệt **business resource state**, **operation state**, **step state** và **attempt state**.
-- Thiết kế **state machine**, transitions, invariants và terminal states cho một workflow nhiều bước.
-- Trả `202 Accepted` với **operation resource** để client có thể polling, nhận webhook hoặc tra cứu lại.
-- Chọn **orchestration/choreography** và hiểu giới hạn của distributed transactions/sagas.
-- Xử lý **timeout không rõ kết quả, retry, idempotency, at-least-once delivery, outbox và compensation**.
-- Quan sát **progress, last update, blocked reason, correlation ID, per-step outcomes** mà không lộ dữ liệu nhạy cảm.
-- Kiểm thử thành công, thất bại một phần, hủy, race conditions, khởi động lại worker và các kết quả sau commit.
+- Distinguish **business resource state**, **operation state**, **step state**, and **attempt state**.
+- Design **state machines**, transitions, invariants, and terminal states for a multi-step workflow.
+- Return `202 Accepted` with an **operation resource** so clients can poll, receive webhooks, or look up status later.
+- Choose between **orchestration and choreography** and understand limits of distributed transactions/sagas.
+- Handle **unknown-outcome timeouts, retries, idempotency, at-least-once delivery, outboxes, and compensation**.
+- Expose **progress, last update, blocked reason, correlation IDs, and per-step outcomes** without leaking sensitive data.
+- Test successes, partial failures, cancellations, race conditions, worker restarts, and post-commit outcomes.
 
-## 2. Xác định ranh giới nghiệp vụ trước khi vẽ các trạng thái
+## 2. Define Business Boundaries Before Drawing States
 
-Trước khi đặt tên `processing` hay `completed`, phải hiểu người dùng thực sự muốn gì.
+Before naming states `processing` or `completed`, understand what the user actually wants.
 
-### 2.1. Ví dụ mục tiêu và điều kiện hoàn tất
+### 2.1. Example Goals and Completion Criteria
 
-Người dùng muốn **đơn hàng có thể giao**, không chỉ muốn API chấp nhận một JSON.
+The user wants a **deliverable order**, not merely an API accepting JSON.
 
-| Bước | Hệ thống chịu trách nhiệm | Điều kiện thành công |
+| Step | Responsible System | Success Condition |
 | --- | --- | --- |
-| Xác thực/đối chiếu đầu vào | Orders API | Caller được quyền, dữ liệu hợp lệ |
-| Giữ hàng | Inventory | Có reservation reference còn hiệu lực |
-| Xác nhận thanh toán | Payment | Có provider-confirmed authorization/capture theo chính sách |
-| Tạo giao vận | Fulfillment | Có shipment request được chấp nhận |
-| Thông báo | Notification | Thông báo được xếp gửi hoặc gửi theo hợp đồng |
+| Validate/reconcile input | Orders API | Caller authorized, data valid |
+| Reserve stock | Inventory | Valid reservation reference exists |
+| Confirm payment | Payment | Provider-confirmed authorization/capture per policy |
+| Create fulfillment | Fulfillment | Accepted shipment request exists |
+| Notify | Notification | Notification queued or sent per contract |
 
-Một nghiệp vụ có thể định nghĩa **đơn đã tạo** ngay sau reservation + payment, còn shipment và email tiếp tục chạy sau đó. Một nghiệp vụ khác yêu cầu shipment phải được tạo mới được coi thành công. **Không có một định nghĩa `completed` mặc định cho mọi workflow**.
+One business might define an **order as created** right after reservation + payment, while shipment and email continue afterward. Another requires shipment creation before declaring success. **There is no universal default definition of `completed` for every workflow.**
 
-### 2.2. Liệt kê điều kiện bắt buộc và điều kiện bổ trợ
+### 2.2. List Mandatory vs. Supplemental Conditions
 
-Ví dụ policy:
+Example policy:
 
 ~~~text
 OrderCreation.required:
@@ -79,13 +79,13 @@ OrderCreation.bestEffort:
   notificationScheduled = true
 ~~~
 
-Nếu email thất bại, operation tạo đơn **không nhất thiết** phải thành `failed`. Thông báo có thể là một workflow phụ với retries riêng.
+If the email fails, the order creation operation **does not necessarily** need to become `failed`. Notifications can be a secondary workflow with separate retries.
 
-### 2.3. Hợp đồng bước phải rõ nguồn sự thật
+### 2.3. Step Contracts Must Clarify Sources of Truth
 
-“Payment trả 200” không luôn có nghĩa “đã thu tiền”. API có thể chỉ nhận request thanh toán và trả operation riêng.
+"Payment returned 200" does not always mean "money was collected." The API might only have accepted a payment request and returned a separate operation.
 
-Cần phân biệt:
+Distinguish:
 
 ~~~text
 Payment request accepted
@@ -95,13 +95,13 @@ Payment capture confirmed
 Payment settlement reconciled
 ~~~
 
-Nếu các bước có semantics khác nhau, trạng thái trung gian cần **giữ khác biệt quan trọng**. Không ép tất cả về boolean `paymentOk`.
+When steps carry distinct semantics, intermediate states must **preserve crucial distinctions**. Never collapse everything into a boolean `paymentOk`.
 
-## 3. Đồng bộ, bất đồng bộ và ngưỡng chuyển sang operation resource
+## 3. Sync, Async, and the Threshold for Moving to Operation Resources
 
-### 3.1. Khi request–response đồng bộ vẫn phù hợp
+### 3.1. When Synchronous Request–Response Still Fits
 
-Một operation chỉ gọi database cục bộ, hoàn tất dự đoán được trong ngân sách độ trễ, ít side effects và có failure semantics rõ có thể trả kết quả ngay:
+An operation touching only a local database, finishing predictably within latency budgets, with minimal side effects and clear failure semantics can return results immediately:
 
 ~~~http
 POST /v1/preferences HTTP/1.1
@@ -115,18 +115,18 @@ Content-Type: application/json
 {"language":"vi"}
 ~~~
 
-Không cần tạo `operationId` cho mọi update nhỏ.
+There is no need to create an `operationId` for every minor update.
 
-### 3.2. Khi nên cân nhắc xử lý bất đồng bộ
+### 3.2. When to Consider Asynchronous Processing
 
-- Công việc thường dài hơn HTTP/client timeout.
-- Gọi nhiều hệ thống có latency và availability độc lập.
-- Có bước chờ đối tác, người duyệt hoặc callback.
-- Có retry/backoff kéo dài hoặc rate limit downstream.
-- Kết quả có thể đến sau response HTTP ban đầu.
-- Cần audit tiến độ hoặc khôi phục sau process restart.
+- Work routinely outlasts HTTP/client timeouts.
+- Calls span multiple systems with independent latencies and availabilities.
+- Steps await partners, human approvals, or callbacks.
+- Prolonged retries/backoff or downstream rate limits apply.
+- Results can arrive after the initial HTTP response.
+- Progress auditing or recovery across process restarts is needed.
 
-### 3.3. `202 Accepted` cần hợp đồng tiếp diễn
+### 3.3. `202 Accepted` Requires a Continuation Contract
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -141,19 +141,19 @@ Retry-After: 3
 }
 ~~~
 
-`Location` và `Retry-After` trong ví dụ là **lựa chọn thiết kế**, không phải mọi response 202 đều bắt buộc dùng y hệt. Nhưng nếu API hứa công việc tiếp tục, client cần biết **cách xem tiến độ và kết quả cuối**.
+`Location` and `Retry-After` in this example are **design choices**, not mandatory headers on every 202 response. Yet if the API promises work continues, clients must know **how to observe progress and final outcomes**.
 
-### 3.4. Không trả 201 khi chỉ mới xếp hàng
+### 3.4. Do Not Return 201 When Merely Enqueued
 
-Nếu `POST /v1/orders` chỉ enqueue một command chưa tạo resource `Order`, trả `201 Created` với `Location: /orders/ORD-81` có thể gây hiểu nhầm. `202` với `Location` trỏ tới **operation resource** thường rõ hơn.
+If `POST /v1/orders` only enqueues a command without creating an `Order` resource yet, returning `201 Created` with `Location: /orders/ORD-81` is misleading. `202` with `Location` pointing to an **operation resource** is usually clearer.
 
-Nếu API thực sự đã **tạo một order resource ở trạng thái pending** trước khi enqueue, `201` có thể hợp lý với hợp đồng khác. Điều quan trọng là công bố **resource nào đã được tạo**, và trạng thái nào còn chưa hoàn tất.
+If the API actually **created an order resource in a pending state** before enqueueing, `201` can fit under a different contract. What matters is publishing **which resource was created** and which states remain incomplete.
 
-## 4. Bốn lớp trạng thái phải được phân biệt
+## 4. Four State Layers That Must Be Distinguished
 
-### 4.1. Business resource state
+### 4.1. Business Resource State
 
-Đây là trạng thái của **đơn hàng**, ví dụ:
+This is the state of the **order**, for example:
 
 ~~~text
 order.status =
@@ -161,11 +161,11 @@ order.status =
   fulfilled | cancelled
 ~~~
 
-Trạng thái này trả lời: “Đơn hàng đang ở giai đoạn nghiệp vụ nào?”
+This state answers: "What business stage is the order in?"
 
-### 4.2. Operation state
+### 4.2. Operation State
 
-Đây là trạng thái **một yêu cầu thực hiện workflow**, ví dụ:
+This is the state of **a workflow execution request**, for example:
 
 ~~~text
 operation.state =
@@ -173,11 +173,11 @@ operation.state =
   compensating | succeeded | failed | cancelled
 ~~~
 
-Trạng thái này trả lời: “Yêu cầu đã gửi có còn đang chạy không, đã kết thúc chưa?”
+This state answers: "Is the submitted request still running, or has it finished?"
 
-### 4.3. Step state
+### 4.3. Step State
 
-Mỗi bước trong operation có thể có trạng thái riêng:
+Each step inside an operation can have its own state:
 
 ~~~text
 step.inventory = succeeded
@@ -185,11 +185,11 @@ step.payment = waiting_external
 step.fulfillment = not_started
 ~~~
 
-Trạng thái bước trả lời: “Đã vượt qua chặng nào, vướng ở đâu?”
+Step states answer: "Which stages passed, and where is it blocked?"
 
-### 4.4. Attempt state
+### 4.4. Attempt State
 
-Một step có thể có nhiều network attempts:
+One step may involve multiple network attempts:
 
 ~~~text
 payment step:
@@ -198,23 +198,23 @@ payment step:
   final step state: waiting_external
 ~~~
 
-**Attempt timeout không tự quyết định step thất bại** nếu provider có thể đã commit. Phải phân biệt tín hiệu kỹ thuật (timeout, 5xx) với kết quả nghiệp vụ (payment authorized/declined).
+**An attempt timeout does not automatically mark the step failed** if the provider may have committed. Distinguish technical signals (timeouts, 5xx) from business outcomes (payment authorized/declined).
 
-### 4.5. Bảng tóm tắt
+### 4.5. Summary Table
 
-| Lớp | Khóa định danh | Thời gian sống | Có nên là nguồn quyết định cuối? |
+| Layer | Identifier Key | Lifespan | Should It Be the Final Decision Source? |
 | --- | --- | --- | --- |
-| Business resource | `orderId` | Theo vòng đời Order | Có, cho trạng thái Order |
-| Operation | `operationId` | Theo retention workflow | Có, cho tiến độ/kết quả operation |
-| Step | `operationId + stepName` | Trong operation | Có, cho checkpoint bước |
-| Attempt | `stepId + attemptNumber` | Theo retry/audit policy | Không, cần reconcile |
-| Trace span | `traceId + spanId` | Theo telemetry retention | **Không** cho business commit |
+| Business resource | `orderId` | Order lifecycle | Yes, for Order status |
+| Operation | `operationId` | Workflow retention | Yes, for operation progress/outcome |
+| Step | `operationId + stepName` | Within operation | Yes, for step checkpoints |
+| Attempt | `stepId + attemptNumber` | Retry/audit policy | No, requires reconciliation |
+| Trace span | `traceId + spanId` | Telemetry retention | **No** for business commits |
 
-## 5. State machine của một workflow nhiều bước
+## 5. State Machine for a Multi-Step Workflow
 
-### 5.1. Chọn các trạng thái có ý nghĩa
+### 5.1. Choose Meaningful States
 
-Một workflow tạo đơn có thể:
+An order creation workflow might follow:
 
 ~~~mermaid
 stateDiagram-v2
@@ -236,41 +236,41 @@ stateDiagram-v2
     cancelled --> [*]
 ~~~
 
-Đây là **một state machine minh họa**, không phải hệ trạng thái bắt buộc. Trong mô hình này, `requires_attention` **chưa phải terminal** vì còn nghĩa vụ cleanup chưa xác minh; operator có thể cho phép workflow tiếp tục sang `compensating`. Nếu một thiết kế khác chọn kết thúc attempt ở trạng thái cần hỗ trợ, phải ghi rõ **recovery operation** và liên kết tra cứu, thay vì ngầm coi cleanup đã hoàn tất.
+This is an **illustrative state machine**, not a mandatory state set. In this model, `requires_attention` **is not terminal yet** because unverified cleanup obligations remain; an operator can let the workflow resume into `compensating`. If another design ends an attempt in a needs-assistance state, explicitly document the **recovery operation** and lookup links instead of silently treating cleanup as finished.
 
-### 5.2. Terminal không đồng nghĩa mọi hậu quả đã biến mất
+### 5.2. Terminal Does Not Mean Every Side Effect Vanished
 
-Một operation có thể kết thúc `failed` nhưng Inventory reservation vẫn tồn tại cho tới khi hết TTL; hoặc `cancelled` sau khi đã refund nhưng nhà cung cấp giao hàng chưa xác nhận hủy. Trạng thái terminal chỉ được gán khi **điều kiện terminal của hợp đồng đã thỏa**.
+An operation may finish `failed` while an Inventory reservation persists until its TTL expires; or `cancelled` after a refund while a carrier hasn't confirmed shipment cancellation. Assign terminal states only when **the contract's terminal criteria are satisfied**.
 
-Nếu còn các tác vụ cleanup chưa chắc chắn, nên hiển thị:
+If cleanup tasks remain uncertain, expose:
 
 ~~~text
 state = requires_attention
 reason = COMPENSATION_PENDING
 ~~~
 
-hoặc một trạng thái tương đương được tài liệu hóa, thay vì tuyên bố `cancelled` hoàn toàn khi không có bằng chứng.
+or an equivalent documented state, rather than declaring `cancelled` completely without proof.
 
-### 5.3. Đặt quy tắc transition
+### 5.3. Define Transition Rules
 
-Ví dụ:
+Example:
 
-| From | To | Điều kiện |
+| From | To | Condition |
 | --- | --- | --- |
-| queued | running | Worker claim hợp lệ |
-| running | waiting_external | Đã gửi yêu cầu, chưa xác minh outcome |
-| waiting_external | running | Nhận callback hợp lệ hoặc reconciliation xác nhận |
-| running | succeeded | Tất cả điều kiện thành công bắt buộc đã thỏa |
-| running | compensating | Failure không thể retry an toàn, phải bù trừ |
-| compensating | failed | Các cleanup bắt buộc đã xác nhận |
-| compensating | requires_attention | Bù trừ không hoàn tất, cần can thiệp |
-| queued | cancelled | Lệnh hủy được xác nhận trước side effect |
+| queued | running | Valid worker claim |
+| running | waiting_external | Request sent, outcome not yet verified |
+| waiting_external | running | Valid callback received or reconciliation confirmed |
+| running | succeeded | All required success conditions met |
+| running | compensating | Non-safely-retryable failure, compensation needed |
+| compensating | failed | Mandatory cleanups confirmed |
+| compensating | requires_attention | Compensation incomplete, intervention needed |
+| queued | cancelled | Cancellation confirmed prior to side effects |
 
-Một transition bất hợp lệ như `succeeded -> running` không nên xảy ra vì worker retry cũ chạy muộn. Có thể dùng version/CAS để ngăn.
+An invalid transition like `succeeded -> running` must never happen due to a delayed worker retry. Use versions/CAS to prevent it.
 
-## 6. Trạng thái tổng và trạng thái bước: không chỉ dùng phần trăm
+## 6. Overall State and Step States: Beyond Percentages
 
-### 6.1. Ví dụ operation snapshot
+### 6.1. Sample Operation Snapshot
 
 ~~~json
 {
@@ -292,23 +292,23 @@ Một transition bất hợp lệ như `succeeded -> running` không nên xảy 
 }
 ~~~
 
-Client biết Inventory đã qua, Payment còn chờ xác nhận, Fulfillment chưa chạy. Không nhất thiết phải cung cấp provider details hoặc internal stack traces.
+Clients see Inventory passed, Payment awaits confirmation, and Fulfillment hasn't started. There is no need to expose provider specifics or internal stack traces.
 
-### 6.2. Vì sao progress 67% có thể sai?
+### 6.2. Why 67% Progress Can Mislead
 
-Nếu hoàn tất hai trong ba bước nhưng bước thứ ba chờ manual approval ba ngày, `progress:67` không giúp dự báo thời gian.
+If two of three steps finish while the third awaits manual approval for three days, `progress:67` fails to predict remaining time.
 
-Không nên dùng:
+Do not use:
 
 ~~~text
 progress = completedSteps / totalSteps * 100
 ~~~
 
-để hứa “sắp xong” khi các bước không đồng đều hoặc có nhánh retry.
+to promise "almost done" when steps are uneven or branch into retries.
 
-### 6.3. Khi nào percent hữu ích?
+### 6.3. When Are Percentages Useful?
 
-Nếu công việc có **đơn vị đo lường ổn định** (ví dụ xử lý 800/1000 records) có thể trả:
+If work has a **consistent unit of measurement** (e.g., processing 800/1000 records), return:
 
 ~~~json
 {
@@ -321,11 +321,11 @@ Nếu công việc có **đơn vị đo lường ổn định** (ví dụ xử l
 }
 ~~~
 
-Nếu total có thể đổi, cần nói rõ. Không giả định 80% tiến độ tức còn 20% thời gian.
+If `total` can change, state so explicitly. Never assume 80% progress means 20% time left.
 
-### 6.4. State rõ hơn percent khi phụ thuộc bên ngoài
+### 6.4. Explicit States Beat Percentages When External Dependencies Exist
 
-Thay vì “72%”, có thể cung cấp:
+Instead of "72%," provide:
 
 ~~~json
 {
@@ -336,13 +336,13 @@ Thay vì “72%”, có thể cung cấp:
 }
 ~~~
 
-Nên dùng **code ổn định** để client điều khiển logic, không parse văn bản message được bản địa hóa.
+Use **stable codes** for client control flow rather than parsing localized prose messages.
 
-## 7. Đặt ranh giới dữ liệu công khai: internal state không phải API state
+## 7. Setting Public Data Boundaries: Internal Engine State Is Not API State
 
-### 7.1. Không trả raw workflow engine internals
+### 7.1. Do Not Return Raw Workflow Engine Internals
 
-Một engine có thể có hàng chục trạng thái:
+An engine may track dozens of internal states:
 
 ~~~text
 activity scheduled
@@ -353,19 +353,19 @@ provider poll timer fired
 retry backoff slot claimed
 ~~~
 
-Public API không nhất thiết cần phơi bày tất cả. Nếu người dùng thấy `lease_renewing`, họ khó biết có cần hành động gì.
+The Public API does not need to expose all of these. Users seeing `lease_renewing` will have no idea whether any action is required.
 
-### 7.2. Projection ba tầng
+### 7.2. Three-Audience Projection
 
-| Audience | Cần thấy | Không nên thấy |
+| Audience | Needs to See | Must Not See |
 | --- | --- | --- |
-| End user | Operation state, action required, kết quả | Secrets, stack traces |
+| End user | Operation state, action required, outcome | Secrets, stack traces |
 | Integration client | Machine-readable state, error code, retry guidance | Raw provider credentials |
-| On-call/operator | Step attempts, correlation IDs, safe diagnostics | Unredacted PII không cần thiết |
+| On-call/operator | Step attempts, correlation IDs, safe diagnostics | Unnecessary unredacted PII |
 
-### 7.3. Lựa chọn trạng thái công khai bền vững
+### 7.3. Choosing Sustainable Public States
 
-Một enum compact có thể là:
+A compact enum might be:
 
 ~~~text
 queued
@@ -378,11 +378,11 @@ failed
 cancelled
 ~~~
 
-Mỗi giá trị phải có **ý nghĩa và quy tắc**. Nếu thêm giá trị mới, client cũ có thể có closed enum và không parse được. Cần **compatibility policy** và safe handling cho unknown states.
+Each value needs an **explicit meaning and rules**. Adding new values later can break older clients with closed enums. Establish a **compatibility policy** and safe handling for unknown states.
 
-### 7.4. Cần hướng dẫn hành động tiếp theo
+### 7.4. Provide Clear Next-Action Guidance
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -394,22 +394,22 @@ Ví dụ:
 }
 ~~~
 
-Client phải biết liệu action link còn hợp lệ, có cần authentication và permissions gì, hạn xử lý ra sao. **Action URL không thay thế authorization**.
+Clients must know whether action links remain valid, what authentication and permissions apply, and expiration deadlines. **Action URLs never replace authorization.**
 
-## 8. Các bất biến trạng thái: điều nào tuyệt đối không được sai?
+## 8. State Invariants: What Must Never Go Wrong?
 
-State machine nên có **invariants** độc lập với các lần retry.
+State machines need **invariants** that hold regardless of retries.
 
-### 8.1. Bất biến tài chính
+### 8.1. Financial Invariant
 
 ~~~text
 For one order creation intent:
   at most one effective charge/capture under policy
 ~~~
 
-Một trace có hai Payment attempts không nhất thiết sai; điều sai là **hai khoản thu thực** nếu hợp đồng chỉ cho phép một.
+Seeing two Payment attempts in a trace is not necessarily wrong; what is wrong is **two actual charges** when the contract allows only one.
 
-### 8.2. Bất biến tồn kho
+### 8.2. Inventory Invariant
 
 ~~~text
 if order creation terminal failed:
@@ -417,9 +417,9 @@ if order creation terminal failed:
   OR an explicit cleanup/reconciliation state is retained
 ~~~
 
-Không tự nói đã release nếu request release timeout và chưa biết provider thực hiện hay chưa.
+Never claim released if a release request timed out and you do not know whether the provider executed it.
 
-### 8.3. Bất biến hoàn tất
+### 8.3. Completion Invariant
 
 ~~~text
 operation.state == succeeded
@@ -428,9 +428,9 @@ operation.state == succeeded
   AND fulfillment required outcome confirmed
 ~~~
 
-Đây là contract giả định; một hệ thống khác có thể định nghĩa Order success sớm hơn. Nhưng một khi đã công bố điều kiện, **client và server phải dùng cùng nghĩa**.
+This is a hypothetical contract; another system might define Order success earlier. Once published, however, **client and server must agree on the exact same meaning**.
 
-### 8.4. Bất biến tenant và quyền
+### 8.4. Tenant and Permission Invariant
 
 ~~~text
 All operation steps:
@@ -438,17 +438,17 @@ All operation steps:
   never trust a mutable tenantId supplied by later callbacks
 ~~~
 
-Mọi bước, kể cả worker/service account, phải được ràng buộc đúng tenant/resource. Workflow kéo dài không miễn trừ authorization.
+Every step, including background workers/service accounts, must remain bound to the right tenant/resource. Long-running workflows never exempt actions from authorization.
 
-### 8.5. Bất biến đơn điệu hợp lý
+### 8.5. Reasonable Monotonicity Invariant
 
-Một operation terminal không được trở lại running do event trễ. Tuy nhiên một số **step state** có thể chuyển từ `succeeded` sang `compensated` khi bù trừ, vì thế không áp quy tắc “mọi trạng thái chỉ tiến một chiều” lên toàn bộ mô hình một cách mù quáng.
+A terminal operation must never revert to running due to late events. However, certain **step states** can transition from `succeeded` to `compensated` during compensation, so never blindly force "every state moves strictly forward" onto the entire model.
 
-## 9. Operation như một tài nguyên API độc lập
+## 9. Operations as Independent API Resources
 
-### 9.1. URI có định danh bền vững
+### 9.1. URIs with Stable Identifiers
 
-Ví dụ:
+Example:
 
 ~~~text
 POST /v1/orders
@@ -456,9 +456,9 @@ GET  /v1/order-operations/{operationId}
 POST /v1/order-operations/{operationId}/cancel
 ~~~
 
-`operationId` định danh **yêu cầu workflow**, `orderId` định danh **đơn hàng**. Trước khi tạo xong đơn có thể chưa có `orderId`.
+`operationId` identifies the **workflow request**, while `orderId` identifies the **order**. Before creation finishes, `orderId` may not exist yet.
 
-### 9.2. Khởi tạo operation
+### 9.2. Initiating an Operation
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -480,9 +480,9 @@ Retry-After: 3
 }
 ~~~
 
-Ở đây server phải **lưu bền vững operation hoặc command intent** trước khi hứa đã accepted, theo reliability contract. Nếu chỉ đặt job vào RAM và trả 202 rồi process chết, client có thể mất khả năng theo dõi.
+Here the server must **durably persist the operation or command intent** before promising acceptance per the reliability contract. Putting a job only in RAM, returning 202, and crashing loses client visibility completely.
 
-### 9.3. Truy vấn status
+### 9.3. Querying Status
 
 ~~~http
 GET /v1/order-operations/OP-81 HTTP/1.1
@@ -503,9 +503,9 @@ ETag: "op-81-v7"
 }
 ~~~
 
-Status resource cũng cần **authentication, tenant/object authorization và cache policy**. `ETag` không phải quyền truy cập.
+Status resources also require **authentication, tenant/object authorization, and cache policies**. `ETag` is not an access credential.
 
-### 9.4. Kết quả cuối
+### 9.4. Final Outcome
 
 ~~~http
 HTTP/1.1 200 OK
@@ -524,9 +524,9 @@ Cache-Control: no-store
 }
 ~~~
 
-Một operation đã thành công có thể trả **link tới business resource** thay vì sao chép toàn bộ thông tin đơn. Client phải kiểm tra quyền khi GET resource đích, không dùng URL như bearer capability vô hạn.
+A succeeded operation can return a **link to the business resource** instead of duplicating all order fields. Clients still undergo permission checks when GETting the target resource; never treat the URL as an unlimited bearer capability.
 
-### 9.5. Failure state cần máy đọc được
+### 9.5. Machine-Readable Failure States
 
 ~~~json
 {
@@ -541,24 +541,24 @@ Một operation đã thành công có thể trả **link tới business resource
 }
 ~~~
 
-`retryable:false` chỉ hợp lệ nếu server có khả năng xác định theo contract. Một lỗi “provider outcome unknown” không nên bị gắn nhãn final failed rồi khuyên tạo request thanh toán mới.
+`retryable:false` is valid only when the server can determine it per contract. A "provider outcome unknown" error must not be labeled final failed with advice to start a fresh payment request.
 
-## 10. Polling status: client quan sát mà không gây thêm nghiệp vụ
+## 10. Status Polling: Clients Observe Without Triggering Business Work
 
-### 10.1. GET status phải là một thao tác đọc
+### 10.1. GET Status Must Be Read-Only
 
-Client có thể polling:
+Clients may poll:
 
 ~~~http
 GET /v1/order-operations/OP-81 HTTP/1.1
 Authorization: Bearer <redacted>
 ~~~
 
-Mỗi GET phải **không kích hoạt lại bước thanh toán, giữ hàng hoặc tạo shipment**. Polling nhiều lần là hành vi bình thường; server không được dùng việc đọc status như tín hiệu tạo side effect.
+Each GET must **never re-trigger payment, stock reservation, or shipment creation**. Repeated polling is normal behavior; servers must never use status reads as signals to execute side effects.
 
-### 10.2. Tần suất polling
+### 10.2. Polling Frequency
 
-Một thiết kế có thể đề nghị:
+A design might suggest:
 
 ~~~http
 HTTP/1.1 200 OK
@@ -568,9 +568,9 @@ Content-Type: application/json
 {"operationId":"OP-81","state":"running"}
 ~~~
 
-`Retry-After` ở ví dụ này là **gợi ý vận hành của API** cho lần truy vấn kế tiếp; không phải mọi 200 polling response đều bắt buộc có header ấy. Nếu cung cấp `nextPollAfterSeconds` trong body, cần nhất quán với header và giải thích cách ưu tiên khi chúng khác nhau.
+`Retry-After` in this example is an **operational hint from the API** for the next poll; not every 200 polling response needs this header. If returning `nextPollAfterSeconds` in the body as well, keep it consistent with headers and clarify precedence if they differ.
 
-### 10.3. Client có backoff, jitter và deadline của chính mình
+### 10.3. Clients Need Their Own Backoff, Jitter, and Deadlines
 
 ~~~text
 pollDelay = max(serverHint, clientMinimum)
@@ -583,9 +583,9 @@ repeat until:
   OR client observation deadline reached
 ~~~
 
-Đây là pseudocode. Dừng polling không đồng nghĩa server hủy operation; nếu cần hủy phải dùng **cancel command** rõ ràng.
+This is pseudocode. Stopping polling does not mean the server cancels the operation; cancellation requires an explicit **cancel command**.
 
-### 10.4. Thử conditional GET với ETag
+### 10.4. Conditional GET with ETag
 
 ~~~http
 GET /v1/order-operations/OP-81 HTTP/1.1
@@ -595,37 +595,37 @@ HTTP/1.1 304 Not Modified
 ETag: "op-81-v7"
 ~~~
 
-`304` không có response body; client dùng snapshot đã có nếu cache/revalidation policy cho phép. Nhưng operation status có thể nhạy cảm, nên phải **kiểm tra AuthZ trước khi trả 304**, không coi ETag là vé truy cập.
+`304` returns no response body; the client uses its prior snapshot if caching/revalidation policy permits. Since operation status may be sensitive, **enforce AuthZ before returning 304**, never treating ETag as an access pass.
 
-### 10.5. Đọc sau khi terminal
+### 10.5. Reading After Terminal Completion
 
-Operation đã terminal nên tiếp tục tra cứu được trong **thời hạn retention đã công bố**. Nếu status resource bị xóa sau retention, có thể trả `410 Gone` hoặc `404` tùy hợp đồng; client cần biết sẽ tìm business resource ở đâu nếu có.
+Terminal operations should remain queryable for a **published retention window**. Once purged after retention, return `410 Gone` or `404` per contract; clients should know where to look up the resulting business resource if created.
 
-### 10.6. Polling không được tạo thundering herd
+### 10.6. Polling Must Not Trigger a Thundering Herd
 
-Nếu một triệu clients polling mỗi giây, status endpoint có thể quá tải dù workflow thực tế chỉ thay state mỗi 30 giây. Cần:
+If one million clients poll every second, the status endpoint can overload even when workflows change state only every 30 seconds. Use:
 
-- Hints hợp lý.
+- Sensible polling hints.
 - Backoff + jitter.
-- Rate limit/throttle phù hợp.
-- Efficient read model/cache trong phạm vi quyền.
-- Push notification khi hữu ích.
+- Appropriate rate limits/throttling.
+- Efficient read models/caches within authorization scopes.
+- Push notifications where helpful.
 
-## 11. Webhook, SSE và polling: chọn cơ chế quan sát phù hợp
+## 11. Webhooks, SSE, and Polling: Choosing the Right Observation Mechanism
 
-### 11.1. So sánh
+### 11.1. Comparison
 
-| Cơ chế | Phù hợp | Điểm cần chú ý |
+| Mechanism | Best Fit | Watch Outs |
 | --- | --- | --- |
-| **Polling** | Client đơn giản, firewalls chặt, status ít đổi | Tải truy vấn, backoff, retention |
-| **Webhook** | Server-to-server, nhận sự kiện thay đổi | At-least-once, signature, retry, order |
-| **SSE** | Giao diện web cần cập nhật đơn hướng server → client | Reconnect, event IDs, auth, proxy timeout |
-| **WebSocket** | Giao tiếp hai chiều/real-time chuyên biệt | Connection management, backpressure |
-| **Message broker** | Consumers nội bộ/đối tác theo hợp đồng | Ack, dedup, schema evolution |
+| **Polling** | Simple clients, strict firewalls, infrequent state changes | Query load, backoff, retention |
+| **Webhook** | Server-to-server, change event delivery | At-least-once, signatures, retries, ordering |
+| **SSE** | Web UIs needing unidirectional server → client updates | Reconnects, event IDs, auth, proxy timeouts |
+| **WebSocket** | Specialized bidirectional/real-time communication | Connection management, backpressure |
+| **Message broker** | Internal/partner consumers under contract | Acks, dedup, schema evolution |
 
-Không có cơ chế nào thay thế việc có **durable operation state**. Push event có thể đến trễ, bị mất trong mạng hoặc ngoài thời gian client kết nối; client vẫn cần đường **GET status để đối soát**.
+No push mechanism eliminates the need for **durable operation state**. Push events can arrive late, drop on networks, or happen while clients are offline; clients still need **GET status for reconciliation**.
 
-### 11.2. Webhook là thông báo trạng thái, không phải nguồn sự thật duy nhất
+### 11.2. Webhooks Are State Notifications, Not the Sole Source of Truth
 
 ~~~json
 {
@@ -638,9 +638,9 @@ Không có cơ chế nào thay thế việc có **durable operation state**. Pus
 }
 ~~~
 
-Consumer nên dùng `eventId` để dedup theo policy, `version` để so thứ tự trên một operation, và khi cần gọi GET status để xác minh trạng thái mới nhất.
+Consumers should use `eventId` for deduplication per policy, `version` for per-operation ordering, and call GET status when verifying latest state.
 
-### 11.3. Thứ tự delivery có thể khác thứ tự thực
+### 11.3. Delivery Order Can Differ from Actual Order
 
 ~~~text
 Event v7: waiting_external (delivery delayed)
@@ -648,11 +648,11 @@ Event v8: succeeded (arrives first)
 Event v7: waiting_external (arrives later)
 ~~~
 
-Client không được quay UI từ `succeeded` về `waiting_external` chỉ vì event v7 đến muộn. Có thể dùng **monotonic operation version** và snapshot hiện hành.
+Clients must never flip UI from `succeeded` back to `waiting_external` just because event v7 arrived late. Use **monotonic operation versions** and current snapshots.
 
-### 11.4. SSE và reconnect
+### 11.4. SSE and Reconnection
 
-Với SSE, server có thể phát:
+With SSE, the server can stream:
 
 ~~~text
 id: 8
@@ -660,15 +660,15 @@ event: operation.updated
 data: {"operationId":"OP-81","version":8,"state":"succeeded"}
 ~~~
 
-Khi reconnect, `Last-Event-ID` chỉ hữu ích nếu server **thực sự hỗ trợ replay** theo contract và retention. Nếu không, client cần GET snapshot mới, không suy rằng mọi events đã được nhận.
+On reconnect, `Last-Event-ID` helps only if the server **genuinely supports replay** per contract and retention. Otherwise, clients must GET a fresh snapshot rather than assuming no events were missed.
 
-### 11.5. Webhook security
+### 11.5. Webhook Security
 
-Webhook payload/status của tenant nào chỉ được gửi tới subscription đã ủy quyền của tenant đó. Cần signature/authentication, replay protection theo contract, SSRF defenses khi nhận destination URL, retry handling và audit. **Sự kiện chứa operation ID không tự cấp quyền GET operation**.
+A tenant's webhook payloads/statuses must go only to that tenant's authorized subscriptions. Enforce signatures/authentication, replay protection per contract, SSRF defenses on destination URLs, retry handling, and audits. **An event carrying an operation ID does not grant GET access to that operation.**
 
-## 12. Thiết kế contract của một operation snapshot
+## 12. Designing the Contract of an Operation Snapshot
 
-### 12.1. Những trường tối thiểu
+### 12.1. Minimal Required Fields
 
 ~~~json
 {
@@ -682,25 +682,25 @@ Webhook payload/status của tenant nào chỉ được gửi tới subscription
 }
 ~~~
 
-Các trường này đủ để client theo dõi **resource tồn tại, trạng thái hiện tại và có update hay không**.
+These fields let clients track **whether the resource exists, its current state, and whether updates occurred**.
 
-### 12.2. Trường bổ sung khi có ích
+### 12.2. Useful Optional Fields
 
-| Field | Công dụng | Rủi ro cần kiểm soát |
+| Field | Purpose | Risk to Control |
 | --- | --- | --- |
-| `phase` | Bước có ý nghĩa cho người dùng | Không làm lộ workflow nội bộ |
-| `steps[]` | Biết bước nào xong/chờ | Không lộ provider, secrets |
-| `version` | Bỏ qua event/snapshot cũ | Phải tăng nhất quán |
-| `nextPollAfterSeconds` | Giảm tải polling | Không hứa thời gian hoàn tất |
-| `startedAt/finishedAt` | Timeline | Clock/semantics nhất quán |
-| `result` | Link/ID tài nguyên đã tạo | Kiểm soát quyền resource đích |
-| `failure.code` | Client xử lý lỗi có cấu trúc | Không lộ chi tiết nhạy cảm |
-| `actionRequired` | Hướng người dùng tới bước cần làm | Action endpoint cần AuthZ |
-| `correlationId` | Hỗ trợ điều tra | Không làm access token |
+| `phase` | User-meaningful step | Do not leak internal workflow details |
+| `steps[]` | Shows which steps finished/wait | Do not leak providers or secrets |
+| `version` | Ignore stale events/snapshots | Must increment monotonically |
+| `nextPollAfterSeconds` | Reduce polling load | Do not promise completion times |
+| `startedAt/finishedAt` | Timeline | Consistent clock/semantics |
+| `result` | Link/ID of created resource | Enforce permissions on target resource |
+| `failure.code` | Structured client error handling | Do not leak sensitive details |
+| `actionRequired` | Directs user to required action | Action endpoint needs AuthZ |
+| `correlationId` | Aids investigation | Never use as access token |
 
-### 12.3. Không nên bắt client giải mã internal error
+### 12.3. Do Not Force Clients to Decode Internal Errors
 
-Sai:
+Bad:
 
 ~~~json
 {
@@ -709,7 +709,7 @@ Sai:
 }
 ~~~
 
-Tốt hơn:
+Better:
 
 ~~~json
 {
@@ -722,23 +722,23 @@ Tốt hơn:
 }
 ~~~
 
-`retryPolicy` là **field tùy biến của API**, phải có enum/semantics được công bố nếu sử dụng. Không để client tự suy từ HTTP 5xx hoặc chuỗi lỗi tùy ý.
+`retryPolicy` is a **custom API field** requiring documented enums/semantics if used. Never force clients to guess retryability from HTTP 5xx or arbitrary error strings.
 
-### 12.4. Snapshot và history là hai giao diện khác nhau
+### 12.4. Snapshots and History Are Different Interfaces
 
-`GET /operations/{id}` thường trả **snapshot hiện hành**. Nếu cần audit từng transition có thể dùng:
+`GET /operations/{id}` usually returns the **current snapshot**. If auditing individual transitions is required, expose:
 
 ~~~text
 GET /v1/order-operations/{id}/history
 ~~~
 
-Chỉ cung cấp history nếu hệ thống lưu bền vững và kiểm soát quyền/retention. Một snapshot hiện tại **không tự là audit trail đầy đủ**.
+Provide history only if durably stored with access control and retention. A current snapshot **is not a complete audit trail by itself**.
 
-## 13. Chọn orchestration hay choreography cho workflow phân tán
+## 13. Choosing Orchestration vs. Choreography for Distributed Workflows
 
 ### 13.1. Orchestration
 
-Một **coordinator/orchestrator** điều khiển thứ tự bước:
+A **coordinator/orchestrator** directs step order:
 
 ~~~mermaid
 flowchart TD
@@ -750,21 +750,21 @@ flowchart TD
     I -->|"failure"| R
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Dễ nhìn **state machine trung tâm**.
-- Dễ expose operation status API.
-- Quản lý retry/cancel/compensation ở một nơi.
+- Easy to inspect the **central state machine**.
+- Straightforward to expose an operation status API.
+- Centralizes retry/cancel/compensation policies.
 
-Đổi lại:
+Trade-offs:
 
-- Coordinator phải có độ bền, HA và recovery.
-- Có nguy cơ trở thành thành phần quá tập trung.
-- Phải giữ workflow definitions và business responsibilities rõ.
+- Coordinator needs durability, high availability, and recovery.
+- Risk of becoming overly centralized.
+- Must keep workflow definitions and business responsibilities clear.
 
 ### 13.2. Choreography
 
-Các dịch vụ phản ứng với events:
+Services react to events:
 
 ~~~mermaid
 flowchart LR
@@ -776,21 +776,21 @@ flowchart LR
     F --> D["FulfillmentAccepted"]
 ~~~
 
-Ưu điểm:
+Pros:
 
-- Producer/consumer ít bị gắn chặt với coordinator duy nhất.
-- Phù hợp một số kiến trúc event-driven có ownership tách biệt.
+- Producers/consumers are less coupled to a single coordinator.
+- Fits certain event-driven architectures with clear domain ownership.
 
-Rủi ro:
+Risks:
 
-- Khó thấy toàn bộ thứ tự/bất biến.
-- Các dịch vụ có thể tạo **vòng sự kiện khó quản lý**.
-- Khó dựng progress nếu không có read model tổng hợp.
-- Compensation/recovery logic có thể bị phân tán.
+- Hard to see global ordering/invariants.
+- Services can form **hard-to-manage event cycles**.
+- Hard to build progress views without an aggregated read model.
+- Compensation/recovery logic scatters across services.
 
-### 13.3. Choreography vẫn cần status projection
+### 13.3. Choreography Still Needs a Status Projection
 
-Nếu muốn một API quan sát tiến độ, có thể xây **Workflow Status Projector**:
+To expose a progress API, build a **Workflow Status Projector**:
 
 ~~~text
 InventoryReserved event
@@ -804,36 +804,36 @@ Operation status projection
 GET /v1/order-operations/OP-81
 ~~~
 
-Projector phải xử lý duplicates, out-of-order events và retention. Trạng thái projection có thể trễ so với nguồn; cần ghi rõ **eventual consistency** và version.
+The projector must handle duplicates, out-of-order events, and retention. Projection states can lag behind sources; document **eventual consistency** and versions clearly.
 
-### 13.4. Không có lựa chọn đúng tuyệt đối
+### 13.4. No Absolute Right Choice
 
-| Tiêu chí | Orchestration | Choreography |
+| Criterion | Orchestration | Choreography |
 | --- | --- | --- |
-| Thứ tự và retry phức tạp | Dễ tập trung policy | Phải thống nhất qua events |
-| Trạng thái trung gian | Coordinator có thể ghi trực tiếp | Cần tổng hợp projection |
-| Tính độc lập dịch vụ | Coordinator tạo dependency | Sự kiện tạo coupling về semantics |
-| Debug workflow | Một nơi nhìn logic tổng | Cần tracing/event graph |
-| Bù trừ | Điều phối tập trung | Phân tán qua compensating events |
+| Complex ordering and retries | Easy to centralize policies | Must align across events |
+| Intermediate states | Coordinator records directly | Requires aggregated projection |
+| Service independence | Coordinator adds dependency | Events create semantic coupling |
+| Workflow debugging | Single place to view full logic | Requires tracing/event graphs |
+| Compensation | Coordinated centrally | Distributed via compensating events |
 
-Chọn dựa trên **ranh giới sở hữu, số bước, failure modes, latency và năng lực vận hành**, không chọn theo tên kiến trúc đang phổ biến.
+Choose based on **ownership boundaries, step count, failure modes, latency, and operational maturity**, not architectural buzzwords.
 
-## 14. Saga và giới hạn của distributed transactions
+## 14. Sagas and the Limits of Distributed Transactions
 
-### 14.1. Vì sao không thể dùng một transaction SQL bao hết?
+### 14.1. Why Can't One SQL Transaction Cover Everything?
 
-Inventory, Payment Provider và Fulfillment có thể:
+Inventory, Payment Provider, and Fulfillment may:
 
-- Nằm ở các công ty khác nhau.
-- Không hỗ trợ distributed commit.
-- Có cơ chế retry riêng.
-- Chấp nhận request rồi trả outcome sau.
+- Belong to different companies.
+- Lack distributed commit protocols.
+- Have independent retry mechanics.
+- Accept requests and return outcomes asynchronously.
 
-Không có một transaction ACID chung cho toàn bộ hệ thống.
+There is no shared ACID transaction across all systems.
 
-### 14.2. Saga ở mức khái niệm
+### 14.2. Sagas Conceptually
 
-Một **saga** là chuỗi local transactions, với các hành động bù trừ phù hợp khi bước sau thất bại.
+A **saga** is a sequence of local transactions paired with appropriate compensating actions when a later step fails.
 
 ~~~text
 T1: Reserve inventory   -> C1: Release reservation
@@ -841,11 +841,11 @@ T2: Authorize payment   -> C2: Void/refund under policy
 T3: Create shipment     -> C3: Cancel shipment if permitted
 ~~~
 
-**Compensation không phải rollback ACID.** Refund có thể mất phí, shipment có thể đã giao cho carrier, hoặc cancel không được chấp nhận.
+**Compensation is not an ACID rollback.** Refunds incur fees, shipments may already be with the carrier, or cancellations may be rejected.
 
-### 14.3. Thứ tự compensation
+### 14.3. Compensation Ordering
 
-Nếu T1 và T2 thành công nhưng T3 thất bại:
+If T1 and T2 succeed yet T3 fails:
 
 ~~~text
 T1 succeeded
@@ -860,9 +860,9 @@ C1 release inventory
 terminal failed only when required cleanup confirmed
 ~~~
 
-Thứ tự cụ thể phụ thuộc luật nghiệp vụ; có thể cần giữ reservation cho tới khi refund xác nhận hoặc xử lý song song có kiểm soát. Không mặc định đảo thứ tự là luôn an toàn.
+Exact ordering follows business rules; you may need to hold reservations until refunds confirm or coordinate parallel steps safely. Never assume reverse order is always safe by default.
 
-### 14.4. Compensation cũng có trạng thái
+### 14.4. Compensation Also Has States
 
 ~~~json
 {
@@ -877,11 +877,11 @@ Thứ tự cụ thể phụ thuộc luật nghiệp vụ; có thể cần giữ 
 }
 ~~~
 
-Nếu không expose `compensating`, client có thể tưởng workflow đã dừng khi thực tế hệ thống vẫn xử lý các hậu quả.
+Without exposing `compensating`, clients might assume the workflow stopped while the system is still resolving side effects.
 
-### 14.5. Bù trừ thất bại không được âm thầm ẩn
+### 14.5. Failed Compensation Must Not Be Silently Hidden
 
-Ví dụ refund timeout sau khi provider có thể đã nhận lệnh. Trạng thái có thể là:
+For instance, a refund times out after the provider may have received it. Expose:
 
 ~~~text
 state = requires_attention
@@ -889,13 +889,13 @@ reason = REVERSAL_OUTCOME_UNKNOWN
 reconciliation_required = true
 ~~~
 
-Đừng tạo refund mới với key khác cho tới khi xác định trạng thái giao dịch. Bù trừ trùng cũng có thể gây lỗi tài chính.
+Never issue a second refund with a new key until transaction status is determined. Duplicate compensation causes financial errors too.
 
-## 15. Bước nào phải được lưu bền vững để có thể khôi phục?
+## 15. What Must Be Durably Persisted to Recover?
 
-### 15.1. Operation record
+### 15.1. Operation Record
 
-Một record bền vững có thể lưu:
+A durable record may store:
 
 ~~~text
 operation_id
@@ -910,9 +910,9 @@ result_resource_id (when known)
 failure_code (when terminal)
 ~~~
 
-Trong operation store không nên lưu plaintext tokens/PII dư thừa chỉ để có status.
+Do not store surplus plaintext tokens/PII in the operation store just for status tracking.
 
-### 15.2. Step checkpoint
+### 15.2. Step Checkpoints
 
 ~~~text
 step_name
@@ -925,22 +925,22 @@ last_error_category
 transition_version
 ~~~
 
-Nên giữ **provider operation reference** hoặc idempotency correlation cần thiết để reconcile; nếu mất reference, sau restart worker có thể không xác định được bước cũ đã commit hay chưa.
+Keep **provider operation references** or required idempotency correlations for reconciliation; losing references leaves restarted workers unable to determine whether prior steps committed.
 
-### 15.3. Crash trước và sau side effect
+### 15.3. Crash Before vs. After Side Effects
 
-Hai tình huống:
+Two situations:
 
 ~~~text
-A. Worker ghi "about to call provider" rồi crash trước khi gọi
-B. Worker gọi provider thành công rồi crash trước khi lưu response
+A. Worker writes "about to call provider" then crashes before calling
+B. Worker calls provider successfully then crashes before saving response
 ~~~
 
-Sau restart, local DB có thể giống nhau nhưng thực tế khác. Không thể giải quyết hoàn toàn chỉ bằng tăng counter attempts. Phải có **provider idempotency key, query/reconciliation hoặc giao thức trao đổi phù hợp**.
+After restart, the local DB looks identical yet reality differs. Incrementing attempt counters cannot resolve this alone. You need **provider idempotency keys, query/reconciliation APIs, or appropriate exchange protocols**.
 
-### 15.4. Lease và worker claim
+### 15.4. Leases and Worker Claims
 
-Một coordinator có thể claim operation với:
+A coordinator can claim an operation using:
 
 ~~~text
 lease_owner = worker-1
@@ -948,32 +948,32 @@ lease_until = 08:03:00Z
 version = 7
 ~~~
 
-Khi worker chết, lease hết hạn và worker mới nhận lại. Nhưng **lease không tự chặn worker cũ** tiếp tục gửi side effect nếu nó tỉnh lại muộn. Cần fencing token/version checks ở những điểm thích hợp và idempotency ở downstream.
+When a worker dies, the lease expires and a new worker takes over. Yet **a lease alone does not stop an old worker** from waking up late and sending duplicate side effects. Pair fencing tokens/version checks at critical points with downstream idempotency.
 
-### 15.5. Operation status là dữ liệu bền vững, không phải memory progress bar
+### 15.5. Operation Status Is Durable Data, Not an In-Memory Progress Bar
 
-Nếu chỉ lưu:
+Storing only:
 
 ~~~text
 inMemoryMap[operationId] = "running"
 ~~~
 
-thì restart làm status biến mất. Một API tuyên bố nhận xử lý lâu dài phải có **recovery strategy**, với message store/operation DB/queue bền vững theo mức bảo đảm đã công bố.
+loses status on restart. An API claiming long-running execution must have a **recovery strategy** backed by durable message stores/operation DBs/queues matching published guarantees.
 
-## 16. Transactional outbox và event publishing sau thay đổi trạng thái
+## 16. Transactional Outbox and Event Publishing After State Changes
 
-### 16.1. Lỗi dual write phổ biến
+### 16.1. Common Dual-Write Bug
 
 ~~~text
 1. Save order in database          -> committed
 2. Publish OrderCreated to broker  -> failed
 ~~~
 
-Order tồn tại nhưng Fulfillment không bao giờ nhận event. Nếu đảo thứ tự, event có thể được phát nhưng database chưa commit.
+The order exists, yet Fulfillment never receives the event. Reversing the order risks emitting the event while the database rolls back.
 
-### 16.2. Outbox pattern
+### 16.2. Outbox Pattern
 
-Trong cùng local DB transaction:
+Within the same local DB transaction:
 
 ~~~sql
 BEGIN;
@@ -991,11 +991,11 @@ INSERT INTO outbox_events (
 COMMIT;
 ~~~
 
-Một outbox publisher sau đó đọc chưa gửi và publish lên broker.
+An outbox publisher then reads unsent rows and publishes them to the broker.
 
-### 16.3. Outbox không bảo đảm exactly-once consumer side effect
+### 16.3. Outbox Does Not Guarantee Exactly-Once Consumer Side Effects
 
-Publisher có thể:
+The publisher can:
 
 ~~~text
 publish event
@@ -1003,11 +1003,11 @@ crash before marking outbox sent
 restart and publish again
 ~~~
 
-Do đó consumer phải xử lý **duplicate delivery** theo event/operation identity và nghiệp vụ. Outbox giúp tránh mất event giữa local DB commit và publish, không tự làm toàn hệ thống exactly-once.
+Consumers must therefore handle **duplicate deliveries** using event/operation identities and business guards. Outbox closes the gap between local DB commits and event publishing; it does not make the whole system exactly-once.
 
-### 16.4. Trạng thái khi event đã commit nhưng chưa deliver
+### 16.4. State When an Event Committed Locally but Hasn't Delivered Yet
 
-Operation có thể ở:
+The operation can show:
 
 ~~~json
 {
@@ -1017,29 +1017,29 @@ Operation có thể ở:
 }
 ~~~
 
-Nếu broker chậm, cần metrics **outbox pending age** và queue backlog. Không tự tuyên bố downstream đã nhận event chỉ vì outbox row tồn tại.
+If the broker lags, monitor **outbox pending age** and queue backlogs. Never declare downstream received the event just because an outbox row exists.
 
-## 17. At-least-once delivery và idempotent step handlers
+## 17. At-Least-Once Delivery and Idempotent Step Handlers
 
-### 17.1. Message broker thường không cho giả định “chỉ một lần”
+### 17.1. Message Brokers Rarely Guarantee "Only Once"
 
-Một message có thể đến hai lần do:
+Messages can arrive twice due to:
 
-- Consumer xử lý xong nhưng ACK thất bại.
-- Lease/visibility timeout hết trước khi xử lý xong.
+- Consumer finishes processing yet ACK fails.
+- Lease/visibility timeout expires before completion.
 - Broker redelivery.
-- Producer retry.
+- Producer retries.
 
-Vì vậy:
+Therefore:
 
 ~~~text
 same event ID delivered twice
   -> business step must not apply forbidden duplicate effect
 ~~~
 
-### 17.2. Inbox/dedup record
+### 17.2. Inbox/Dedup Records
 
-Một consumer có thể ghi:
+A consumer can persist:
 
 ~~~sql
 BEGIN;
@@ -1053,15 +1053,15 @@ ON CONFLICT DO NOTHING;
 COMMIT;
 ~~~
 
-Đây là **pseudocode SQL minh họa**. Cần bảo đảm insert dedup và local side effect trong **cùng transaction phù hợp**, xử lý concurrent workers, lỗi transaction và retry. Không chỉ INSERT rồi luôn tiếp tục mutate như bình thường.
+This is **illustrative SQL pseudocode**. Ensure the dedup insert and local side effects share the **appropriate transaction**, handling concurrent workers, transaction errors, and retries. Never just INSERT and proceed to mutate unconditionally.
 
-### 17.3. Downstream provider cũng cần idempotency
+### 17.3. Downstream Providers Also Need Idempotency
 
-Nếu worker gọi Payment ngoài DB transaction, local dedup không thể bao trùm remote commit. Sử dụng **provider idempotency key / transaction reference** và khả năng query trạng thái, nếu provider hỗ trợ.
+When a worker calls Payment outside a DB transaction, local deduplication cannot cover remote commits. Use **provider idempotency keys / transaction references** and status queries when supported.
 
-### 17.4. Mỗi bước có idempotency scope
+### 17.4. Each Step Needs Its Own Idempotency Scope
 
-Một cách chọn:
+One approach:
 
 ~~~text
 Reserve inventory key = OP-81:inventory
@@ -1069,30 +1069,30 @@ Authorize payment key = OP-81:payment
 Create fulfillment key= OP-81:fulfillment
 ~~~
 
-Key cần scoped theo tenant/integration và operation theo provider contract. Không dùng cùng một key cho **hai logical actions khác nhau** hoặc tái sử dụng sau retention không hiểu hậu quả.
+Scope keys by tenant/integration and operation per provider contract. Never reuse one key across **two different logical actions**, or reuse keys past retention windows without understanding the risks.
 
-### 17.5. Exactly-once không nên được tuyên bố dễ dãi
+### 17.5. Do Not Promise "Exactly-Once" Casually
 
-Một hệ thống có thể đạt “effectively once” cho một business effect bằng dedup, idempotency và transactions có điều kiện, nhưng điều đó không có nghĩa **mạng không gửi trùng** hoặc mọi service tham gia cùng một atomic commit.
+A system can achieve "effectively once" business effects via deduplication, idempotency, and conditional transitions, yet that does not mean **the network never sends duplicates** or all services share one atomic commit.
 
-Hợp đồng nên mô tả **đảm bảo có thể kiểm chứng**, ví dụ “retry cùng key và cùng normalized intent trong retention window không tạo capture thứ hai”, thay vì khẩu hiệu “exactly-once” thiếu phạm vi.
+Contracts should state **verifiable guarantees**, such as "retrying with the same key and normalized intent within the retention window will not create a second capture," rather than vague "exactly-once" slogans.
 
-## 18. Retry, timeout và unknown outcome tại từng bước
+## 18. Retries, Timeouts, and Unknown Outcomes at Each Step
 
-### 18.1. Phân loại lỗi trước khi retry
+### 18.1. Classify Errors Before Retrying
 
-| Kết quả | Tình huống | Hướng xử lý |
+| Outcome | Situation | Handling |
 | --- | --- | --- |
-| Explicit validation reject | Input không hợp lệ | Không retry mù, sửa input |
-| AuthZ denied | Thiếu quyền | Không retry như lỗi mạng |
-| Provider unavailable trước khi gửi | Chưa thực hiện request | Retry theo budget/policy |
-| Timeout sau khi gửi request | Outcome không rõ | Query/reconcile, giữ idempotency key |
-| Provider confirmed decline | Thất bại nghiệp vụ | Chuyển failed hoặc compensation |
-| HTTP 429 | Quá tải/throttle | Retry-After, budget, backoff |
-| HTTP 5xx | Lỗi upstream, có thể sau commit | Không suy chắc chưa áp side effect |
-| Permanent policy conflict | Điều kiện không thể tiếp tục | Fail/compensate theo contract |
+| Explicit validation reject | Invalid input | Do not blind-retry; fix input |
+| AuthZ denied | Missing permission | Do not retry as a network error |
+| Provider unavailable before sending | Request not executed | Retry within budget/policy |
+| Timeout after sending request | Unknown outcome | Query/reconcile, retain idempotency key |
+| Provider confirmed decline | Business failure | Transition to failed or compensate |
+| HTTP 429 | Overload/throttling | Retry-After, budgets, backoff |
+| HTTP 5xx | Upstream error, possibly post-commit | Do not assume side effect didn't happen |
+| Permanent policy conflict | Conditions prevent continuing | Fail/compensate per contract |
 
-### 18.2. Unknown outcome là trạng thái cần được thể hiện
+### 18.2. Unknown Outcomes Must Be Explicitly Modeled
 
 ~~~json
 {
@@ -1108,11 +1108,11 @@ Hợp đồng nên mô tả **đảm bảo có thể kiểm chứng**, ví dụ 
 }
 ~~~
 
-Nếu không có `outcome_unknown` hoặc trạng thái tương đương, worker có thể xem timeout là failed và tạo payment request mới, gây thu tiền trùng.
+Without `outcome_unknown` or an equivalent state, workers treat timeouts as failures and create fresh payment requests, causing double charges.
 
-### 18.3. Retry budget và deadline
+### 18.3. Retry Budgets and Deadlines
 
-Một step có thể có policy:
+A step policy might define:
 
 ~~~text
 maxAttempts = 5
@@ -1122,11 +1122,11 @@ overallDeadline = 2 minutes
 onBudgetExhaustion = reconcile or require_attention
 ~~~
 
-Các giá trị là ví dụ; không phải tiêu chuẩn cho Payment hoặc Inventory. Khi hết budget, **không nhất thiết chuyển ngay sang failed** nếu remote outcome chưa biết.
+Values are illustrative, not universal standards for Payment or Inventory. Exhausting retries **does not automatically mean failing** if the remote outcome remains unknown.
 
-### 18.4. Circuit breaker không phải trạng thái nghiệp vụ
+### 18.4. Circuit Breakers Are Not Business States
 
-Nếu Payment circuit breaker mở, coordinator có thể ghi:
+If the Payment circuit breaker opens, the coordinator can record:
 
 ~~~text
 payment step = retry_scheduled
@@ -1134,36 +1134,36 @@ operation = waiting_dependency
 reasonCode = PAYMENT_DEPENDENCY_UNAVAILABLE
 ~~~
 
-Circuit breaker giúp bảo vệ dependency; operation vẫn cần trạng thái có thể quan sát và thời hạn.
+Circuit breakers shield dependencies; operations still need observable states and deadlines.
 
-### 18.5. Tránh retry amplification
+### 18.5. Avoid Retry Amplification
 
-Nếu gateway, Orders coordinator, Payment SDK cùng retry 3 lần, số network attempts có thể tăng nhanh. Phải có retry ownership, deadline propagation và giới hạn toàn chuỗi, không để mỗi tầng tăng attempts vô kiểm soát.
+If the gateway, Orders coordinator, and Payment SDK each retry 3 times, total network attempts escalate rapidly. Assign clear retry ownership, propagate deadlines, and cap total attempts instead of letting every layer multiply retries unchecked.
 
-## 19. Compensation là một workflow có thể thất bại, không phải nút Undo
+## 19. Compensation Is a Failable Workflow, Not an Undo Button
 
-### 19.1. Mỗi hành động bù trừ cần preconditions và kết quả
+### 19.1. Every Compensating Action Needs Preconditions and Outcomes
 
-Ví dụ:
+Example:
 
 ~~~text
 Inventory.reserve(orderId) -> reservationId=RSV-81
 Inventory.release(reservationId) -> release outcome
 ~~~
 
-Nếu reservation đã hết hạn, `release` có thể là no-op hợp lệ. Nếu inventory đã được xuất kho, `release` có thể không còn là thao tác đúng. Cần mô tả **điều kiện và invariant sau bù trừ**, không chỉ tên API.
+If the reservation already expired, `release` can be a valid no-op. If inventory has already shipped, `release` is no longer valid. Document **preconditions and post-compensation invariants**, not just API names.
 
-### 19.2. Không giả định compensation đảo ngược hoàn toàn
+### 19.2. Never Assume Compensation Reverses Everything Completely
 
-| Hành động gốc | Compensation có thể thực hiện | Giới hạn |
+| Original Action | Feasible Compensation | Limitation |
 | --- | --- | --- |
-| Giữ hàng | Release reservation | Hàng có thể đã được pick |
-| Authorize payment | Void authorization | Provider có cửa sổ thời gian |
-| Capture payment | Refund | Refund không đồng nghĩa undo capture |
-| Đặt vận chuyển | Cancel shipment | Carrier có thể đã nhận hàng |
-| Gửi email | Không có undo thực tế | Có thể gửi thông báo đính chính |
+| Reserve stock | Release reservation | Items may already be picked |
+| Authorize payment | Void authorization | Provider enforces time windows |
+| Capture payment | Refund | Refund is not an undo of capture |
+| Book shipment | Cancel shipment | Carrier may already have parcel |
+| Send email | No real undo | Can send follow-up correction |
 
-### 19.3. Công khai trạng thái đang khôi phục
+### 19.3. Expose Recovery States Publicly
 
 ~~~json
 {
@@ -1178,26 +1178,26 @@ Nếu reservation đã hết hạn, `release` có thể là no-op hợp lệ. N�
 }
 ~~~
 
-Khách hàng biết có vấn đề và hệ thống đang xử lý. Không cần hiện provider transaction reference, chi tiết nội bộ hay số tiền nếu caller không có quyền.
+Customers see an issue occurred and recovery is underway. Do not expose provider transaction references, internal details, or monetary figures to callers lacking permission.
 
-### 19.4. Compensation cần idempotency và reconciliation
+### 19.4. Compensation Requires Idempotency and Reconciliation
 
-Nếu refund request timeout, không tự gửi refund thứ hai với key khác. Cần provider-supported idempotency/reconciliation, transaction references và states cho outcome chưa biết.
+If a refund request times out, never issue a second refund with a new key. Rely on provider-supported idempotency/reconciliation, transaction references, and states for unknown outcomes.
 
-### 19.5. Quy tắc terminal khi compensation thất bại
+### 19.5. Terminal Rules When Compensation Fails
 
-Một contract có thể quy định:
+A contract can define:
 
 ~~~text
 failed = original intent not completed AND required compensations confirmed
 requires_attention = cleanup/refund uncertain or manual handling required
 ~~~
 
-Nếu chọn khác, phải định nghĩa rõ. **Không che còn nợ cleanup dưới nhãn `failed` chỉ để UI hết quay**.
+If you choose differently, state it clearly. **Never hide outstanding cleanup debt under a `failed` label just to stop a UI spinner.**
 
-## 20. Hủy quy trình là một command bất đồng bộ riêng
+## 20. Workflow Cancellation Is a Separate Asynchronous Command
 
-### 20.1. Cancel có thể không thể thực hiện ngay
+### 20.1. Cancellation May Not Happen Instantly
 
 Request:
 
@@ -1210,7 +1210,7 @@ Content-Type: application/json
 {"reasonCode":"CUSTOMER_REQUEST"}
 ~~~
 
-Response minh họa:
+Illustrative response:
 
 ~~~http
 HTTP/1.1 202 Accepted
@@ -1223,22 +1223,22 @@ Content-Type: application/json
 }
 ~~~
 
-Điều này có nghĩa lệnh hủy **đã được nhận**, không phải tất cả reservation/payment/shipment đã được bù trừ.
+This means the cancel request **was accepted**, not that all reservations, payments, and shipments have been reversed.
 
-### 20.2. Cần định nghĩa khi nào cho cancel
+### 20.2. Define When Cancellation Is Permitted
 
-| State hiện tại | Cancel command |
+| Current State | Cancel Command |
 | --- | --- |
-| queued | Có thể cancel ngay trước side effects |
-| running | Có thể chuyển cancelling theo policy |
-| waiting_external | Cần xác định remote outcome trước hoặc song song |
-| compensating | Không mặc định tạo compensation thứ hai |
-| succeeded | Thường yêu cầu workflow hậu mãi/return/refund riêng |
-| failed/cancelled | Có thể trả current terminal state, không lặp side effects |
+| queued | Can cancel immediately before side effects |
+| running | Can transition to cancelling per policy |
+| waiting_external | Must resolve remote outcome beforehand or concurrently |
+| compensating | Do not trigger a duplicate compensation |
+| succeeded | Usually requires separate post-sale/return/refund workflow |
+| failed/cancelled | Can return current terminal state without repeating side effects |
 
-Đây là policy minh họa. Một hệ thống có thể hỗ trợ cancel sau succeeded bằng nghiệp vụ khác, nhưng **không dùng cùng command như thể chưa từng giao hàng**.
+This is an illustrative policy. Systems may allow post-success cancellation via a separate business flow, but **never reuse the pre-completion cancel command as if nothing shipped**.
 
-### 20.3. Cancel và complete có thể race
+### 20.3. Cancel and Complete Can Race
 
 ~~~text
 T1: Fulfillment confirms accepted
@@ -1246,11 +1246,11 @@ T2: User requests cancel
 T3: Coordinator receives events in opposite order
 ~~~
 
-State machine phải xác định **winner/priority** theo version, transaction ordering và semantics. Một request cancel được accepted không nên tự đảm bảo shipment đã hủy khi provider vừa commit.
+The state machine must establish a **winner/priority** via versions, transactional ordering, and semantics. Accepting a cancel request cannot guarantee shipment cancellation if the provider already committed.
 
-### 20.4. Nên có trạng thái "cancellation requested"
+### 20.4. Provide a "Cancellation Requested" State
 
-Nếu không thể rollback ngay, có thể:
+When immediate rollback is impossible:
 
 ~~~json
 {
@@ -1260,17 +1260,17 @@ Nếu không thể rollback ngay, có thể:
 }
 ~~~
 
-Client không phải polling một endpoint riêng nếu operation resource đã đủ để thể hiện. Nếu có cancel operation riêng, phải document mối quan hệ giữa hai operations.
+Clients need not poll a separate endpoint if the main operation resource communicates this clearly. If a separate cancel operation exists, document how the two operations relate.
 
-### 20.5. Quyền hủy và audit
+### 20.5. Cancellation Permissions and Audits
 
-Người có `orders:read` không tự có `orders:cancel`. Cancel command cần **authorization theo tenant, owner, role và resource state**. Audit nên lưu actor/action/time/policy decision với dữ liệu tối thiểu và chống lộ secret.
+Having `orders:read` does not imply `orders:cancel`. Cancel commands need **tenant, owner, role, and resource-state authorization**. Audits should capture actor, action, timestamp, and policy decision with minimal data and zero secret leakage.
 
-## 21. Concurrency: operation state phải có version và conditional transition
+## 21. Concurrency: Operation States Require Versions and Conditional Transitions
 
-### 21.1. Hai workers cùng xử lý một operation
+### 21.1. Two Workers Processing One Operation
 
-Worker A và B có thể cùng nhận event:
+Workers A and B may both receive an event:
 
 ~~~text
 A reads state=running, version=7
@@ -1279,11 +1279,11 @@ A attempts payment
 B attempts payment
 ~~~
 
-Chỉ dùng status string trong memory không chặn duplicate side effects.
+In-memory status strings alone do not prevent duplicate side effects.
 
-### 21.2. Compare-and-swap trên state version
+### 21.2. Compare-and-Swap on State Version
 
-Ví dụ:
+Example:
 
 ~~~sql
 UPDATE order_operations
@@ -1295,18 +1295,18 @@ WHERE operation_id = :operation_id
   AND state = 'running';
 ~~~
 
-Ứng dụng phải kiểm tra số dòng cập nhật. Nếu bằng 0, transition **không được áp dụng** vì version/state đã đổi, không được tiếp tục xử lý như thể đã claim thành công.
+The application must verify affected row count. If 0, the transition **did not apply** because version/state changed; stop processing rather than acting as if the claim succeeded.
 
-### 21.3. CAS trên DB không đủ nếu remote side effect đã gửi
+### 21.3. DB CAS Alone Is Insufficient If Remote Side Effects Already Sent
 
-Nếu A và B gửi Payment trước khi CAS, cả hai có thể tạo side effect dù chỉ một DB transition thành công. Do đó:
+If A and B both call Payment before running CAS, both trigger side effects even though only one DB update wins. Therefore:
 
-- Claim/fence trước khi gửi.
-- Remote idempotency key theo **logical step**.
-- Reconcile outcome sau timeout.
-- Hạn chế concurrent dispatch.
+- Claim/fence before sending.
+- Use remote idempotency keys per **logical step**.
+- Reconcile outcomes after timeouts.
+- Bound concurrent dispatches.
 
-### 21.4. Callback out-of-order
+### 21.4. Out-of-Order Callbacks
 
 ~~~text
 Callback A: PaymentAuthorized(version 4)
@@ -1314,21 +1314,21 @@ Callback B: PaymentReversed(version 5)
 Network delivers B before A
 ~~~
 
-Không thể chỉ lấy “callback đến sau là mới nhất”. Dùng provider event sequence/version nếu có, các khóa business identity và reconciliation. Nếu provider không đảm bảo ordering, cần query authoritative provider state hoặc quy tắc hội tụ đã công bố.
+Never treat "last callback received is latest." Use provider event sequences/versions when available, business identity keys, and reconciliation. If the provider offers no ordering guarantees, query authoritative provider state or apply published convergence rules.
 
-### 21.5. ETag trên status resource
+### 21.5. ETags on Status Resources
 
-Nếu `GET /operations/OP-81` trả:
+If `GET /operations/OP-81` returns:
 
 ~~~http
 ETag: "op-81-v7"
 ~~~
 
-client có thể conditional GET, nhưng **không được** dùng ETag để tự gửi transition nghiệp vụ không được phép. Nếu API cho update trực tiếp operation resource (không thường được khuyến nghị cho workflow state), phải phân quyền và validate transition riêng.
+clients can perform conditional GETs, yet **must not** use ETags to push unauthorized state transitions. If an API permits direct updates to operation resources (rarely recommended for workflow state), enforce authorization and transition validation separately.
 
-## 22. Timeouts, deadlines và điểm chờ có thể quan sát
+## 22. Timeouts, Deadlines, and Observable Wait Points
 
-### 22.1. Deadline của HTTP khác deadline của workflow
+### 22.1. HTTP Deadlines Differ from Workflow Deadlines
 
 ~~~text
 HTTP gateway timeout = 10 seconds
@@ -1337,11 +1337,11 @@ Order operation deadline = 15 minutes
 Inventory reservation TTL = 20 minutes
 ~~~
 
-Tất cả là **giả định minh họa**. Chúng khác nhau về mục đích. Khi HTTP timeout, workflow có thể vẫn còn chạy nếu contract cho phép.
+All values are **illustrative assumptions**, serving distinct purposes. When an HTTP call times out, the workflow may legitimately continue running per contract.
 
-### 22.2. Điểm chờ phải có lý do
+### 22.2. Wait Points Need Reasons
 
-Ví dụ:
+Example:
 
 ~~~json
 {
@@ -1356,11 +1356,11 @@ Ví dụ:
 }
 ~~~
 
-Không ghi exact provider credential, raw exception hay internal network addresses.
+Never expose provider credentials, raw exceptions, or internal network addresses.
 
-### 22.3. Chờ không có nghĩa worker cần giữ thread
+### 22.3. Waiting Does Not Mean Holding Worker Threads
 
-Một long-running workflow nên có thể:
+A long-running workflow should be able to:
 
 ~~~text
 persist state = waiting_external
@@ -1369,11 +1369,11 @@ release worker resources
 resume later using durable operation ID
 ~~~
 
-Không nhất thiết giữ HTTP request hoặc một thread bị block hàng giờ. Thiết kế này giúp chịu tải và phục hồi sau restart.
+Avoid holding HTTP connections or blocking threads for hours. This design supports scaling and recovery across restarts.
 
-### 22.4. Timeouts có thể kích hoạt đối soát
+### 22.4. Timeouts Can Trigger Reconciliation
 
-Khi chờ Payment quá hạn:
+When Payment wait exceeds its threshold:
 
 ~~~text
 if provider outcome unknown:
@@ -1382,30 +1382,30 @@ if provider outcome unknown:
   do not create another payment intent with a new key
 ~~~
 
-Nếu provider không có query API, có thể cần manual reconciliation với trạng thái **requires_attention**, không tự tuyên bố "failed".
+If the provider lacks a query API, move to manual reconciliation with **`requires_attention`**, never auto-marking `"failed"`.
 
-### 22.5. Tránh deadline dài hơn reservation TTL một cách không chủ đích
+### 22.5. Avoid Deadlines Unintentionally Outliving Reservation TTLs
 
-Nếu Inventory reservation hết hạn sau 10 phút nhưng Payment có thể chờ 30 phút, workflow có thể nhận payment success khi hàng không còn được giữ. Cần **budget và compensation strategy** tương thích giữa các bước.
+If Inventory reservations expire after 10 minutes while Payment can wait 30 minutes, the workflow might receive payment success after stock is no longer reserved. Align **time budgets and compensation strategies** across steps.
 
-## 23. Dữ liệu nhất quán cuối và khả năng đọc qua nhiều hệ thống
+## 23. Eventual Consistency and Reading Across Multiple Systems
 
-### 23.1. Không hứa read-after-write mạnh nếu chưa có
+### 23.1. Do Not Promise Strong Read-After-Write If Unimplemented
 
-Operation store nói:
+The operation store reports:
 
 ~~~json
 {"state":"succeeded","result":{"orderId":"ORD-81"}}
 ~~~
 
-Nhưng search index/cached GET list có thể chưa thấy `ORD-81` ngay. Cần xác định:
+Yet search indexes or cached list GETs might not show `ORD-81` immediately. Clarify:
 
-- Order primary resource có được đọc ngay sau success không?
-- Collection index có thể trễ bao lâu?
-- Có consistency token/monotonic read guarantee không?
-- Client nên ưu tiên `GET /orders/ORD-81` hay đợi search index?
+- Is the primary order resource readable right after success?
+- How much lag can collection indexes exhibit?
+- Are consistency tokens or monotonic-read guarantees supported?
+- Should clients prefer `GET /orders/ORD-81` over polling the search index?
 
-### 23.2. Source-of-truth và read projection
+### 23.2. Sources of Truth and Read Projections
 
 ~~~mermaid
 flowchart LR
@@ -1415,18 +1415,18 @@ flowchart LR
     R --> B["GET orders collection"]
 ~~~
 
-Hai read paths có thể có **độ mới dữ liệu khác nhau**. Nếu `GET operation` là authoritative state và list là eventually consistent, phải tài liệu hóa.
+Two read paths can exhibit **different data freshness**. If `GET operation` reflects authoritative state while lists are eventually consistent, document it clearly.
 
-### 23.3. Dùng version để tránh lùi trạng thái
+### 23.3. Use Versions to Prevent State Regression
 
-Một projection có thể nhận events:
+A projection might receive events:
 
 ~~~text
 v9: succeeded
 v8: waiting_external (arrives late)
 ~~~
 
-Nếu projector ghi v8 đè v9, client thấy operation “quay ngược”. Dùng ordered sequence/version và idempotent update:
+If the projector lets v8 overwrite v9, clients see the operation "go backward." Use ordered sequences/versions and conditional idempotent updates:
 
 ~~~sql
 UPDATE operation_views
@@ -1436,15 +1436,15 @@ WHERE operation_id = :id
   AND version < :new_version;
 ~~~
 
-Quy tắc này phù hợp khi event version thực sự **đơn điệu và so sánh được** cho một operation. Nếu hệ thống có nhiều producer độc lập dùng clocks khác, cần cơ chế ordering/hội tụ khác.
+This works when event versions are genuinely **monotonic and comparable** for an operation. If independent producers use unsynchronized clocks, use a different ordering/convergence mechanism.
 
-### 23.4. Không dùng updatedAt thay version nếu clock không đáng tin
+### 23.4. Do Not Use `updatedAt` Instead of Version When Clocks Are Unreliable
 
-Hai service có thể lệch giờ. `updatedAt` hữu ích cho UI và vận hành, nhưng không nhất thiết đủ để xác định event nào mới. **Logical version/sequence** thường chính xác hơn khi state được kiểm soát bởi một owner/coordinator.
+Two services can suffer clock skew. `updatedAt` helps UI display and operations, yet is insufficient for determining event recency. **Logical versions/sequences** are far safer when a single owner/coordinator controls state.
 
-### 23.5. Một operation có thể hoàn tất mà notification vẫn pending
+### 23.5. An Operation Can Succeed While Notifications Remain Pending
 
-Nếu Notification là best-effort:
+When Notifications are best-effort:
 
 ~~~json
 {
@@ -1456,33 +1456,33 @@ Nếu Notification là best-effort:
 }
 ~~~
 
-Điều này đúng nếu hợp đồng định nghĩa notification **không thuộc điều kiện thành công bắt buộc**. Nếu không, nó phải nằm trong required steps. Tránh trộn các mục tiêu nghiệp vụ một cách mơ hồ.
+This is valid if the contract excludes notifications from **mandatory completion criteria**. Otherwise, keep them inside required steps. Avoid blurring business goals ambiguously.
 
-## 24. Bảo mật, privacy và cô lập tenant của operation status
+## 24. Security, Privacy, and Tenant Isolation for Operation Status
 
-### 24.1. Operation ID không phải access token
+### 24.1. An Operation ID Is Not an Access Token
 
-Một client biết `OP-81` không có nghĩa được:
+Knowing `OP-81` does not entitle a client to:
 
 ~~~http
 GET /v1/order-operations/OP-81 HTTP/1.1
 ~~~
 
-API phải xác minh principal và quyền theo **operation owner/tenant/resource**. ID khó đoán chỉ là biện pháp bổ trợ.
+The API must verify the principal and permissions against **operation owner/tenant/resource**. Hard-to-guess IDs are merely supplementary defense.
 
-### 24.2. Worker dùng trusted tenant context
+### 24.2. Workers Must Use Trusted Tenant Context
 
-Operation record nên có tenant identifier được xác minh lúc tạo, và worker khi chạy lại:
+The operation record should store the tenant identifier verified at creation, and workers resuming later must:
 
 ~~~text
 trusted operation tenant -> authorize local action/service call
 ~~~
 
-Không lấy tenant từ webhook body hoặc client header không đáng tin để ghi sang tenant khác.
+Never extract tenants from untrusted webhook bodies or client headers to write into another tenant's data.
 
-### 24.3. Step details có thể rò dữ liệu
+### 24.3. Step Details Can Leak Sensitive Data
 
-Sai:
+Bad:
 
 ~~~json
 {
@@ -1493,40 +1493,40 @@ Sai:
 }
 ~~~
 
-Status API chỉ nên công bố **code và thông tin phục vụ xử lý hợp lệ**. Debug data ở telemetry riêng, có redaction và quyền truy cập.
+Status APIs should return only **codes and information needed for legitimate client action**. Keep debug data in protected telemetry with redaction and access controls.
 
-### 24.4. Authorization có thể thay đổi khi operation còn chạy
+### 24.4. Authorization Can Change While an Operation Runs
 
-Giả sử user bị thu hồi quyền sau khi operation đã accepted:
+Suppose a user's permissions are revoked after an operation was accepted:
 
-- Có cho operation tiếp tục theo context ban đầu?
-- Có ngừng các side effects chưa thực hiện?
-- Có cho user đọc status nữa không?
-- Có cho admin/owner mới tiếp quản không?
+- Should the operation continue under the original context?
+- Should unexecuted side effects halt?
+- Should the user lose read access to status?
+- Can an admin/new owner take over?
 
-Không có câu trả lời chung; phải định nghĩa **revocation/delegation policy** và kiểm thử. Tránh biến token hết hạn thành lý do để **mất quyền quản trị hoặc cleanup operation**.
+There is no universal answer; define a **revocation/delegation policy** and test it. Never let an expired token prevent **administrative control or operation cleanup**.
 
-### 24.5. Status cache cũng cần tenant scope
+### 24.5. Status Caches Also Require Tenant Scoping
 
-Nếu `GET /operations/OP-81` là dữ liệu riêng tư, nên áp policy cache phù hợp (ví dụ `Cache-Control: no-store`). Redis/cache key phải scope theo trusted tenant và operation; **shared cache** không được trả status ACME cho BETA.
+If `GET /operations/OP-81` holds private data, set appropriate cache policies (e.g., `Cache-Control: no-store`). Redis/application cache keys must scope by verified tenant and operation; **shared caches** must never serve ACME's status to BETA.
 
-### 24.6. Webhook và callback authentication
+### 24.6. Webhook and Callback Authentication
 
-Provider callback có thể cập nhật operation state, nên phải:
+Provider callbacks mutate operation state, so:
 
-- Xác minh signature/mTLS/credential theo provider.
-- Ánh xạ provider reference tới operation có thật.
-- Chặn replay/tampering theo contract.
-- Không tin `tenantId` tự khai trong payload.
-- Xử lý duplicate/out-of-order callbacks an toàn.
+- Verify signatures/mTLS/credentials per provider.
+- Map provider references to genuine existing operations.
+- Block replays/tampering per contract.
+- Never trust self-declared `tenantId` in payloads.
+- Handle duplicate/out-of-order callbacks safely.
 
-Nếu một callback giả có thể chuyển operation sang `succeeded`, state machine dù đẹp vẫn sai.
+If a spoofed callback can flip an operation to `succeeded`, even the cleanest state machine is broken.
 
-## 25. Observability có hai tầng: customer-visible và operator-visible
+## 25. Two-Tier Observability: Customer-Visible vs. Operator-Visible
 
-### 25.1. Tầng công khai cho client
+### 25.1. Customer-Facing Layer
 
-Client có thể cần:
+Clients may need:
 
 ~~~json
 {
@@ -1539,26 +1539,26 @@ Client có thể cần:
 }
 ~~~
 
-Tập trung vào **kết quả, tiến độ, hành động cần làm**, không lộ secrets hay nội bộ.
+Focus on **outcome, progress, and required actions**, without leaking secrets or internals.
 
-### 25.2. Tầng vận hành cho on-call
+### 25.2. Operator-Facing Layer for On-Call
 
-Operator dashboard có thể cần:
+Operator dashboards may need:
 
-- Step name/state, attempt count, next retry.
-- Queue age và outbox backlog.
-- Provider error category, latency, rate limits.
-- Correlation ID, trace ID, operation ID.
-- Lịch sử transitions và lease owner.
-- Compensation/reconciliation age.
+- Step names/states, attempt counts, next retries.
+- Queue age and outbox backlogs.
+- Provider error categories, latencies, rate limits.
+- Correlation IDs, trace IDs, operation IDs.
+- Transition history and lease owners.
+- Compensation/reconciliation ages.
 
-Quyền xem dashboard cần riêng. **Không đưa toàn bộ dữ liệu operator vào JSON status công khai**.
+Dashboard access requires separate permissions. **Never dump full operator diagnostics into public status JSON.**
 
-### 25.3. Correlation ID không tự bảo đảm trạng thái chính xác
+### 25.3. Correlation IDs Do Not Guarantee Authoritative State
 
-Trace/logs có thể thiếu do sampling/export. **Operation DB** và event history đáng tin mới quyết định trạng thái workflow. Correlation ID chỉ giúp nối yêu cầu qua services.
+Traces/logs can drop records due to sampling or export failures. The **operation DB** and durable event history determine workflow state. Correlation IDs merely link requests across services.
 
-### 25.4. Structured log cho transitions
+### 25.4. Structured Logs for Transitions
 
 ~~~json
 {
@@ -1575,43 +1575,43 @@ Trace/logs có thể thiếu do sampling/export. **Operation DB** và event hist
 }
 ~~~
 
-Không log raw token/card/customer payload. Với multitenancy, log access phải có chính sách riêng, không tin tenant ID từ client-supplied baggage.
+Never log raw tokens, card numbers, or customer payloads. In multi-tenant setups, enforce log access policies and never trust tenant IDs from client-supplied trace baggage.
 
-### 25.5. Metrics thiết yếu
+### 25.5. Essential Metrics
 
-| Metric/SLI | Trả lời |
+| Metric/SLI | Question Answered |
 | --- | --- |
-| `workflow_started_total` | Có bao nhiêu yêu cầu hợp lệ được tiếp nhận? |
-| `workflow_terminal_total{state}` | Tỷ lệ succeeded/failed/cancelled? |
-| `workflow_duration_seconds` | End-to-end time từ accepted đến terminal? |
-| `workflow_state_age_seconds` | Operation nào mắc kẹt lâu ở một trạng thái? |
-| `workflow_step_attempts_total` | Có retry amplification? |
-| `workflow_compensation_pending` | Có cleanup tồn đọng? |
-| `outbox_oldest_event_age_seconds` | Event publishing đang trễ? |
-| `queue_message_age_seconds` | Broker/consumer đang lag? |
-| `reconciliation_backlog` | Bao nhiêu outcome chưa rõ? |
+| `workflow_started_total` | How many valid requests were accepted? |
+| `workflow_terminal_total{state}` | Ratio of succeeded/failed/cancelled? |
+| `workflow_duration_seconds` | End-to-end duration from accepted to terminal? |
+| `workflow_state_age_seconds` | Are operations stuck long in a state? |
+| `workflow_step_attempts_total` | Is retry amplification occurring? |
+| `workflow_compensation_pending` | Is cleanup work piling up? |
+| `outbox_oldest_event_age_seconds` | Is event publishing lagging? |
+| `queue_message_age_seconds` | Is the broker/consumer lagging? |
+| `reconciliation_backlog` | How many outcomes remain unknown? |
 
-Tránh dùng `operationId`, `orderId`, `traceId` làm **metric labels cardinality cao**. Những ID này phù hợp logs/traces/exemplars hoặc queries có quyền.
+Avoid `operationId`, `orderId`, or `traceId` as **high-cardinality metric labels**. Put those IDs in access-controlled logs, traces, or exemplars.
 
-## 26. Performance và capacity: workflow trạng thái nhiều không có nghĩa giữ tài nguyên lâu
+## 26. Performance and Capacity: Rich Workflow States Do Not Mean Holding Resources Long
 
-### 26.1. Bước chờ nên release worker
+### 26.1. Wait Steps Should Release Workers
 
-Không cần một thread chạy 30 phút chỉ để đợi Payment callback. Persist wait state và schedule wakeup giúp giảm CPU/memory.
+Never keep a thread running for 30 minutes just awaiting a Payment callback. Persist wait states and schedule wakeups to free CPU/memory.
 
-### 26.2. Status endpoint cần phục vụ được polling
+### 26.2. Status Endpoints Must Handle Polling Load
 
-Nên cân nhắc:
+Consider:
 
-- Efficient indexed lookup theo operation ID + tenant.
-- Bounded snapshot size; không trả toàn bộ attempt log mỗi lần.
-- Pagination cho history.
-- Conditional GET nếu cache policy cho phép.
-- Request rate limit, retry hint, jitter.
+- Efficient indexed lookups by operation ID + tenant.
+- Bounded snapshot sizes; do not return full attempt logs on every poll.
+- Pagination for history endpoints.
+- Conditional GETs where caching policies allow.
+- Request rate limits, retry hints, and jitter.
 
-### 26.3. Backpressure khi downstream chậm
+### 26.3. Backpressure When Downstream Slows Down
 
-Nếu Payment chậm:
+If Payment slows down:
 
 ~~~text
 inbound order rate > payment throughput
@@ -1619,11 +1619,11 @@ inbound order rate > payment throughput
        -> growing operation waiting time
 ~~~
 
-API không nên tiếp nhận vô hạn nếu không thể đảm bảo xử lý trong giới hạn đã công bố. Có thể dùng admission control, `429`/`503` và `Retry-After`, hoặc quota theo tenant.
+APIs must not accept unbounded requests if they cannot process them within published limits. Apply admission control, `429`/`503` with `Retry-After`, or per-tenant quotas.
 
-### 26.4. Thời gian nằm trong hàng đợi là một phần trải nghiệm
+### 26.4. Queue Dwell Time Is Part of User Experience
 
-Không đo chỉ CPU time của worker:
+Do not measure only worker CPU time:
 
 ~~~text
 workflow total latency =
@@ -1631,25 +1631,25 @@ workflow total latency =
   retries/backoff + compensation (if any)
 ~~~
 
-Nếu user chờ 10 phút nhưng services chỉ xử lý tích lũy 2 giây, nguyên nhân vẫn là latency end-to-end.
+If a user waits 10 minutes while services consume only 2 seconds of compute, end-to-end latency is still 10 minutes.
 
-### 26.5. Giới hạn trạng thái tồn đọng và cleanup
+### 26.5. Limiting Backlog Accumulation and Cleanup
 
-Một hệ thống lâu dài cần:
+Long-lived systems need:
 
-- Retention policy cho operation terminal/history.
-- Dead-letter/reconciliation queue rõ owner.
-- Alert cho state age quá hạn.
-- Khả năng retry/cancel/recover theo policy.
-- Cleanup của reservation/payment references có kiểm soát.
+- Retention policies for terminal operations/history.
+- Dead-letter/reconciliation queues with clear owners.
+- Alerts for overdue state age.
+- Policy-governed retry/cancel/recovery tools.
+- Controlled cleanup of reservation/payment references.
 
-Không xóa operation chưa terminal chỉ để giải phóng dung lượng mà không xử lý side effects.
+Never delete non-terminal operations solely to reclaim storage without resolving side effects.
 
-## 27. Ví dụ OpenAPI 3.1: khởi tạo, theo dõi và hủy workflow
+## 27. OpenAPI 3.1 Example: Starting, Monitoring, and Cancelling Workflows
 
-Đây là đặc tả minh họa cho **Orders API**. Trọng tâm là **operation status như một tài nguyên** và các trạng thái trung gian mà client hiểu được. Các quy tắc authorization, idempotency và transactional side effects vẫn phải được thực thi trong runtime.
+This is an illustrative specification for an **Orders API**. The focus is **operation status as a resource** and client-understandable intermediate states. Authorization, idempotency, and transactional side-effect controls must still be implemented at runtime.
 
-### 27.1. Hợp đồng mẫu
+### 27.1. Sample Contract
 
 ~~~yaml
 openapi: 3.1.0
@@ -1657,8 +1657,8 @@ info:
   title: Asynchronous Order Workflow API
   version: 1.0.0
   description: >
-    API chấp nhận yêu cầu tạo đơn và cung cấp operation
-    resource để xem trạng thái các bước xử lý liên hệ nhiều hệ thống.
+    Accepts order creation requests and provides an operation
+    resource to inspect multi-system processing step states.
 
 servers:
   - url: https://api.example.com
@@ -2042,54 +2042,54 @@ components:
             $ref: '#/components/schemas/Problem'
 ~~~
 
-### 27.2. Những gì đặc tả đã nói
+### 27.2. What the Specification Declares
 
-| Operation | Thông tin công bố |
+| Operation | Published Details |
 | --- | --- |
-| POST orders | JSON input, `Idempotency-Key`, 202 + Location, lỗi 4xx/503 |
-| GET operation | Snapshot hiện hành, ETag/304, authz và tenant |
-| POST cancel | Lệnh yêu cầu hủy, 202 khi chấp nhận, 409 khi conflict |
+| POST orders | JSON input, `Idempotency-Key`, 202 + Location, 4xx/503 errors |
+| GET operation | Current snapshot, ETag/304, authz and tenant scoping |
+| POST cancel | Cancel request command, 202 on accept, 409 on conflict |
 | Operation schema | State, phase, steps, version, timestamps, result/failure |
-| Security | Bearer authentication ở các operations |
+| Security | Bearer authentication across operations |
 
-### 27.3. Những gì đặc tả không tự đảm bảo
+### 27.3. What the Specification Does Not Automatically Guarantee
 
-- Payment provider có thực hiện idempotency không.
-- Workflow store có bền vững trước khi trả 202 không.
-- Step transitions có atomic CAS không.
-- Worker có làm sai tenant không.
-- Trạng thái `requires_attention` có cơ chế hỗ trợ vận hành không.
-- Webhook có bị trễ/trùng không.
+- Whether the payment provider actually enforces idempotency.
+- Whether the workflow store persists durably before returning 202.
+- Whether step transitions use atomic CAS.
+- Whether workers respect tenant boundaries.
+- Whether `requires_attention` has operational support processes.
+- Whether webhooks arrive late or duplicated.
 
-Các điều này cần **thiết kế runtime, bảo đảm của downstream và kiểm thử hành vi**. Đừng cho rằng code generator hoặc OpenAPI validator đã kiểm chứng hệ thống phân tán.
+These require **runtime design, downstream guarantees, and behavioral testing**. Never assume a code generator or OpenAPI validator has verified a distributed system.
 
-### 27.4. Error contract khác terminal failure
+### 27.4. Error Contracts Differ from Terminal Failures
 
-Một `POST /orders` có thể trả `422` vì JSON nghiệp vụ chưa hợp lệ **trước khi tạo operation**. Nhưng nếu đã chấp nhận workflow rồi Payment decline, `GET operation` có thể trả **HTTP 200 với `state:"failed"`** vì status resource đã được đọc thành công.
+`POST /orders` can return `422` for semantically invalid JSON **before creating an operation**. Once accepted, if Payment declines later, `GET operation` can return **HTTP 200 with `state:"failed"`** because reading the status resource itself succeeded.
 
-Không bắt GET status trả HTTP 500 mỗi khi **business operation** thất bại. HTTP 200 trả snapshot hợp lệ và body `failed` là hai tầng ý nghĩa khác nhau.
+Do not return HTTP 500 on status GETs simply because the **business operation** failed. HTTP 200 delivering a valid snapshot and a `failed` body belong to two different semantic layers.
 
-### 27.5. Quản lý enum tương thích
+### 27.5. Evolving Enums Compatibly
 
-Nếu thêm `waiting_partner_manual_review` vào trạng thái response, generated SDK cũ có thể gặp unknown enum. Có thể:
+Adding `waiting_partner_manual_review` to response statuses can trigger unknown-enum crashes in older generated SDKs. Options:
 
-- Định nghĩa enum extensibility/unknown handling từ đầu.
-- Dùng compatibility representation/version mới khi đổi nghĩa quan trọng.
-- Test với SDK versions còn hỗ trợ.
+- Design enum extensibility/unknown handling from day one.
+- Use compatibility representations/new versions when meanings shift significantly.
+- Test against supported SDK versions.
 
-Không tự đổi nghĩa `succeeded` từ “đã thanh toán và tạo shipment” sang “đã enqueue” trong cùng contract.
+Never silently change `succeeded` from "paid and shipment created" to "enqueued" within the same contract.
 
-## 28. Case study: một đơn hàng bị timeout ở Payment nhưng vẫn có thể hoàn thành
+## 28. Case Study: Order Times Out at Payment Yet Still Succeeds
 
-### 28.1. Bối cảnh
+### 28.1. Context
 
-Một shop B2B dùng Orders API. Business requirement:
+A B2B shop uses the Orders API. Business requirements:
 
-1. Mỗi yêu cầu tạo đơn chỉ tạo **một order** nếu idempotency key không đổi.
-2. Phải giữ hàng rồi xác nhận thanh toán trước khi yêu cầu giao vận.
-3. Nếu fulfillment không thể tạo, phải xử lý **compensation có thể kiểm chứng**.
-4. Client nhìn thấy trạng thái trung gian và biết khi nào nên kiểm tra lại.
-5. Không tiết lộ Payment provider secrets cho client.
+1. Each order creation intent creates at most **one order** when the idempotency key stays constant.
+2. Inventory must be reserved and payment confirmed before requesting fulfillment.
+3. If fulfillment fails, execute **verifiable compensation**.
+4. Clients observe intermediate states and know when to check again.
+5. Never disclose Payment provider secrets to clients.
 
 Request:
 
@@ -2127,16 +2127,16 @@ Content-Type: application/json
 }
 ~~~
 
-### 28.2. Bước 1 — Inventory giữ hàng
+### 28.2. Step 1 — Inventory Reserves Stock
 
-Coordinator claim operation:
+Coordinator claims the operation:
 
 ~~~text
 OP-81 queued (v1)
    -> running/inventory_reservation (v2)
 ~~~
 
-Inventory trả reservation ID:
+Inventory returns a reservation ID:
 
 ~~~json
 {
@@ -2146,7 +2146,7 @@ Inventory trả reservation ID:
 }
 ~~~
 
-Coordinator persist step checkpoint:
+Coordinator persists the step checkpoint:
 
 ~~~json
 {
@@ -2162,9 +2162,9 @@ Coordinator persist step checkpoint:
 }
 ~~~
 
-### 28.3. Bước 2 — Payment timeout, outcome chưa biết
+### 28.3. Step 2 — Payment Times Out with Unknown Outcome
 
-Payment Service đã gửi yêu cầu đến provider nhưng mất response:
+Payment Service sent the request to the provider but lost the response:
 
 ~~~text
 T+00s: Payment request sent with stable key OP-81:payment
@@ -2173,7 +2173,7 @@ T+04s: Provider may have committed authorization
 T+05s: Coordinator persists outcome_unknown
 ~~~
 
-**Không làm**:
+**Do not do this:**
 
 ~~~text
 payment request timed out
@@ -2181,7 +2181,7 @@ payment request timed out
   -> mark order failed immediately
 ~~~
 
-**Nên làm theo hợp đồng phù hợp**:
+**Do this per contract:**
 
 ~~~json
 {
@@ -2198,11 +2198,11 @@ payment request timed out
 }
 ~~~
 
-Client biết **không cần bấm mua lại**, mà tiếp tục poll operation.
+The client knows **not to click buy again**, and continues polling the operation.
 
-### 28.4. Bước 3 — Reconciliation xác nhận thanh toán
+### 28.4. Step 3 — Reconciliation Confirms Payment
 
-Coordinator dùng provider reference/query API:
+The coordinator calls the provider reference/query API:
 
 ~~~text
 Payment lookup by stable operation reference:
@@ -2210,7 +2210,7 @@ Payment lookup by stable operation reference:
   authorization_id = PAY-AUTH-81
 ~~~
 
-Ghi checkpoint:
+Checkpoint persisted:
 
 ~~~text
 OP-81 v4 -> v5
@@ -2218,9 +2218,9 @@ payment_authorization = succeeded
 phase = fulfillment_request
 ~~~
 
-Provider reference nên được lưu ở backend với controls; không bắt client phải biết nó.
+Provider references stay stored backend-side under access controls; clients never need to know them.
 
-### 28.5. Bước 4 — Fulfillment accept
+### 28.5. Step 4 — Fulfillment Accepts
 
 ~~~json
 {
@@ -2229,7 +2229,7 @@ Provider reference nên được lưu ở backend với controls; không bắt c
 }
 ~~~
 
-Coordinator chỉ set `succeeded` khi đã thỏa đúng **invariants**:
+The coordinator sets `succeeded` only once **invariants** are satisfied:
 
 ~~~json
 {
@@ -2258,11 +2258,11 @@ Coordinator chỉ set `succeeded` khi đã thỏa đúng **invariants**:
 }
 ~~~
 
-Không cần chờ Notification Service gửi email nếu đó là **best-effort** tách khỏi điều kiện hoàn tất.
+There is no need to wait on Notification Service sending an email if notifications are **best-effort** outside completion criteria.
 
-### 28.6. Nếu Fulfillment từ chối
+### 28.6. If Fulfillment Rejects
 
-Nhánh thay thế:
+Alternative branch:
 
 ~~~mermaid
 sequenceDiagram
@@ -2284,11 +2284,11 @@ sequenceDiagram
     Note over O: state=failed after required cleanup
 ~~~
 
-Nếu void timeout và không biết kết quả, state phải giữ `compensating` hoặc `requires_attention` theo policy. **Không trả final failed với ngụ ý mọi side effects đã hoàn tác** nếu chưa xác minh.
+If void times out with unknown outcome, state must stay `compensating` or `requires_attention` per policy. **Never return final `failed` implying all side effects were undone** without verification.
 
-### 28.7. Nếu client gửi POST lại
+### 28.7. If Client Resends POST
 
-Client không nhận response 202 đầu tiên do mất kết nối. Nó retry:
+The client missed the initial 202 due to a connection drop and retries:
 
 ~~~http
 POST /v1/orders HTTP/1.1
@@ -2299,11 +2299,11 @@ Content-Type: application/json
 {"customerId":"CUS-81","items":[{"sku":"BOOK-42","quantity":2}]}
 ~~~
 
-Server theo **policy idempotency** trả cùng operation hoặc kết quả tương ứng đã lưu. Không tạo order/payment intent mới. Nếu cùng key nhưng body mang ý định khác, có thể từ chối với 409 theo contract.
+Following **idempotency policy**, the server returns the same operation or stored outcome without creating a new order or payment intent. If the same key carries a different intent body, reject with 409 per contract.
 
-### 28.8. Quan sát mà không lộ dữ liệu
+### 28.8. Observability Without Leaking Data
 
-Public status không hiển thị:
+Public status omits:
 
 ~~~text
 payment provider access token
@@ -2313,7 +2313,7 @@ stack trace
 exact fraud/risk policy details
 ~~~
 
-Operator có thể truy vấn structured logs theo:
+Operators query structured logs via:
 
 ~~~text
 correlation_id=corr-order-81
@@ -2322,102 +2322,102 @@ trace_id=<current trace>
 event_id=<outbox event>
 ~~~
 
-Traces có thể thiếu do sampling. **Operation store** vẫn xác định kết quả nghiệp vụ.
+Traces may drop spans due to sampling. The **operation store** still determines authoritative business outcome.
 
-### 28.9. Phân biệt ba sự thật từ cùng một incident
+### 28.9. Distinguishing Three Truths from the Same Incident
 
-| Nguồn | Quan sát | Diễn giải |
+| Source | Observation | Interpretation |
 | --- | --- | --- |
-| HTTP attempt đầu | Timeout/504 | Client không nhận response kịp |
-| Trace span Payment | Timeout | Kết quả RPC không chắc chắn |
-| Operation store cuối | Succeeded | Workflow hoàn tất theo nguồn sự thật |
+| Initial HTTP attempt | Timeout/504 | Client didn't receive response in time |
+| Payment trace span | Timeout | Uncertain RPC outcome |
+| Final operation store | Succeeded | Workflow completed per source of truth |
 
-Từ HTTP 504 không thể kết luận “khách chưa đặt hàng”. Vì thế status API và idempotency là phần bắt buộc của **hợp đồng độ tin cậy**.
+From HTTP 504 alone, you cannot conclude "the customer did not place an order." That is why status APIs and idempotency are mandatory parts of the **reliability contract**.
 
-## 29. Ma trận contract tests cho workflow nhiều bước
+## 29. Contract Test Matrix for Multi-Step Workflows
 
-Test phải xác nhận **trạng thái, invariant, side effects và hành vi client**, không chỉ JSON khớp schema.
+Tests must verify **states, invariants, side effects, and client behavior**, not just JSON schema matching.
 
-### 29.1. Cases khởi tạo và status API
+### 29.1. Initiation and Status API Cases
 
-| Case | Tác động | Kỳ vọng |
+| Case | Stimulus | Expectation |
 | --- | --- | --- |
-| 1 | POST hợp lệ, worker chưa chạy | 202, operation tồn tại bền vững |
-| 2 | POST body invalid | 400/422 theo contract, không tạo operation sai |
-| 3 | Không token | 401 với challenge phù hợp |
-| 4 | User không có quyền tạo | 403/404 theo policy, không side effect |
-| 5 | Cùng key + cùng intent retry | Không tạo operation/order trùng |
-| 6 | Cùng key + khác intent | 409 hoặc lỗi tương ứng đã công bố |
-| 7 | GET operation queued | 200 với snapshot đúng |
-| 8 | GET operation running | Có phase/updatedAt/version phù hợp |
-| 9 | GET waiting_external | Không hiển thị final success/failure giả |
-| 10 | GET operation succeeded | Result link đúng, Order có thể tra cứu theo contract |
-| 11 | GET operation failed | Mã failure có cấu trúc, không lộ secret |
-| 12 | GET operation terminal cũ | Phù hợp retention/404/410 policy |
-| 13 | Conditional GET ETag khớp | 304 không body; vẫn AuthZ |
-| 14 | Quá tải khi POST | Admission response đúng, không silently drop |
+| 1 | Valid POST, worker hasn't run yet | 202, operation persisted durably |
+| 2 | Invalid POST body | 400/422 per contract, no invalid operation created |
+| 3 | Missing token | 401 with appropriate challenge |
+| 4 | User lacks create permission | 403/404 per policy, zero side effects |
+| 5 | Retry same key + same intent | No duplicate operation/order created |
+| 6 | Same key + different intent | 409 or published conflict error |
+| 7 | GET queued operation | 200 with accurate snapshot |
+| 8 | GET running operation | Accurate phase/updatedAt/version |
+| 9 | GET waiting_external | No fake final success/failure shown |
+| 10 | GET succeeded operation | Valid result link; Order queryable per contract |
+| 11 | GET failed operation | Structured failure code, zero leaked secrets |
+| 12 | GET expired terminal operation | Matches retention/404/410 policy |
+| 13 | Conditional GET matching ETag | 304 no body; AuthZ still enforced |
+| 14 | POST under overload | Proper admission response, never silently dropped |
 
-### 29.2. Cases state machine
+### 29.2. State Machine Cases
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| 15 | queued → running | Worker claim hợp lệ |
-| 16 | running → waiting_external | Persist pending outcome trước khi giải phóng worker |
-| 17 | waiting_external → running | Chỉ khi có callback/reconciliation hợp lệ |
-| 18 | running → succeeded | Mọi required-step invariants đã đúng |
-| 19 | failed provider step | Đúng compensation/retry branch |
-| 20 | compensation chưa xác nhận | Không tự tuyên bố cleanup xong |
-| 21 | succeeded nhận callback cũ | Không quay về running |
-| 22 | Event v8 đến trước v7 | Projection không lùi state/version |
-| 23 | Unknown/new step state | Fail-safe, không silently mark success |
-| 24 | Operation with manual action | Client có action code/link được phép |
-| 25 | Best-effort notification failed | Không phá order success nếu contract tách |
+| 15 | queued → running: valid worker claim |
+| 16 | running → waiting_external: pending outcome persisted before releasing worker |
+| 17 | waiting_external → running: only upon valid callback/reconciliation |
+| 18 | running → succeeded: all required-step invariants met |
+| 19 | Failed provider step: proper compensation/retry branch |
+| 20 | Unconfirmed compensation: never claims cleanup complete |
+| 21 | Succeeded receives stale callback: never reverts to running |
+| 22 | Event v8 arrives before v7: projection never regresses state/version |
+| 23 | Unknown/new step state: fail-safe, never silently marks success |
+| 24 | Operation requiring manual action: client receives permitted action code/link |
+| 25 | Best-effort notification fails: does not fail order if contract separates them |
 
-### 29.3. Cases retry, crash và duplicate
+### 29.3. Retry, Crash, and Duplicate Cases
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| 26 | Worker crash trước gửi provider | Resume an toàn |
-| 27 | Worker crash sau provider commit trước checkpoint | Reconcile/dedup, không duplicate charge |
-| 28 | Message redelivery | Local side effect không apply trái policy |
-| 29 | Publisher crash sau publish | Consumer xử lý duplicate event |
-| 30 | Payment HTTP timeout unknown | Không tạo charge mới bằng key mới |
-| 31 | Reconciliation provider success | Step tiến tới succeeded |
-| 32 | Reconciliation provider declined | Retry/compensate theo policy |
-| 33 | Retry budget hết nhưng outcome chưa biết | Giữ state unresolved, không fake failed |
-| 34 | Lease expires, 2 workers chạy | CAS/fencing + remote idempotency |
-| 35 | Queue delay vượt SLO | State/metrics/alert thể hiện |
+| 26 | Worker crashes before provider call: resumes safely |
+| 27 | Worker crashes after provider commit before checkpoint: reconciles/dedups, no duplicate charge |
+| 28 | Message redelivery: local side effects not re-applied illegally |
+| 29 | Publisher crashes after publish: consumer handles duplicate event |
+| 30 | Payment HTTP unknown timeout: never issues new charge with fresh key |
+| 31 | Reconciliation shows provider success: step advances to succeeded |
+| 32 | Reconciliation shows provider declined: retries/compensates per policy |
+| 33 | Retry budget exhausted while outcome unknown: stays unresolved, no fake failure |
+| 34 | Lease expires, 2 workers run: CAS/fencing + remote idempotency prevent duplicates |
+| 35 | Queue lag breaches SLO: surfaced in states/metrics/alerts |
 
-### 29.4. Cases cancellation và authorization
+### 29.4. Cancellation and Authorization Cases
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| 36 | Cancel queued | Ngăn side effects sau cancel nếu có thể |
-| 37 | Cancel đang chạy | State cancelling, cleanup được theo dõi |
-| 38 | Cancel race với success | Theo policy/consistency không mâu thuẫn |
-| 39 | Cancel operation terminal | Không tạo side effect trùng |
-| 40 | Caller khác tenant GET operation | Deny, không lộ trạng thái |
-| 41 | Caller thiếu cancel permission | Deny, operation giữ nguyên |
-| 42 | Webhook callback giả | Không làm state succeeded |
-| 43 | Callback duplicate/out-of-order | Không phá version/invariants |
-| 44 | Cached GET status xuyên user | Không lộ dữ liệu tenant khác |
+| 36 | Cancel queued: prevents side effects afterward where possible |
+| 37 | Cancel while running: state cancelling, cleanup tracked |
+| 38 | Cancel races with success: follows policy/consistency without contradiction |
+| 39 | Cancel terminal operation: no duplicate side effects |
+| 40 | Other-tenant caller GETs operation: denied without leaking state |
+| 41 | Caller lacks cancel permission: denied, operation untouched |
+| 42 | Forged webhook callback: never transitions state to succeeded |
+| 43 | Duplicate/out-of-order callbacks: versions/invariants intact |
+| 44 | Cached GET status across users: no cross-tenant data leakage |
 
-### 29.5. Cases observability và delivery
+### 29.5. Observability and Delivery Cases
 
-| Case | Kỳ vọng |
+| Case | Expectation |
 | --- | --- |
-| 45 | Transition sang waiting_external | Log/metric đủ điều tra |
-| 46 | Compensation kéo dài | Pending age alert |
-| 47 | Event v9 trước v8 | Webhook consumer giữ state mới nhất |
-| 48 | Webhook không nhận được | GET status vẫn cho trạng thái đúng |
-| 49 | Broker mất kết nối | Outbox giữ event và retry |
-| 50 | Tracing backend down | Business API không phụ thuộc telemetry đồng bộ |
-| 51 | Polling nhiều client | Rate limit/backoff/throttle đúng |
-| 52 | Operation success nhưng search index lag | Client có đường read đúng/consistency được công bố |
+| 45 | Transition to waiting_external: logs/metrics suffice for debugging |
+| 46 | Prolonged compensation: pending-age alert fires |
+| 47 | Event v9 arrives before v8: webhook consumer retains newest state |
+| 48 | Webhook lost: GET status still provides accurate state |
+| 49 | Broker disconnected: outbox retains event and retries |
+| 50 | Tracing backend down: business API does not block synchronously on telemetry |
+| 51 | High-volume client polling: rate limits/backoff/throttling work |
+| 52 | Operation succeeds while search index lags: client has documented read path/consistency |
 
-### 29.6. Phải có positive controls
+### 29.6. Include Positive Controls
 
-Nếu test chỉ kiểm tra "người không có quyền GET status bị 404", một server trả 404 cho **mọi caller** vẫn pass. Test phải chứng minh:
+If a test only checks "unauthorized GET status returns 404," a server returning 404 to **everyone** still passes. Tests must verify:
 
 ~~~text
 owner + own operation -> 200
@@ -2426,9 +2426,9 @@ other tenant + operation -> 403/404 according to contract
 anonymous + operation -> 401
 ~~~
 
-### 29.7. Kiểm thử state đúng sau mỗi lỗi
+### 29.7. Verify State Remains Untouched After Denials
 
-Một case denial phải assert **không có side effect**:
+A denial test must assert **zero side effects**:
 
 ~~~text
 before:
@@ -2445,13 +2445,13 @@ after:
   outboxOrderCreatedCount = 1
 ~~~
 
-Khi một request hợp lệ trả 202, chỉ assert response 202 chưa đủ. Phải kiểm tra **durable operation record** và recovery path.
+When a valid request returns 202, asserting the 202 response alone is insufficient. Verify the **durable operation record** and recovery path.
 
-## 30. Kiểm thử fault injection và race conditions
+## 30. Fault Injection and Race Condition Testing
 
-### 30.1. Chèn lỗi ở mỗi ranh giới
+### 30.1. Inject Faults at Every Boundary
 
-Một chuỗi workflow có các điểm đứt:
+A workflow chain has distinct break points:
 
 ~~~text
 HTTP ingress
@@ -2466,11 +2466,11 @@ status projection
 webhook delivery
 ~~~
 
-Mỗi vị trí có failure mode riêng. Test nên kích hoạt **crash/timeout** trước và sau commit ở những ranh giới quan trọng.
+Each boundary has its own failure modes. Tests should trigger **crashes/timeouts** both before and after commits at critical boundaries.
 
-### 30.2. Test sau commit nhưng trước response
+### 30.2. Post-Commit Before Response Test
 
-Kịch bản:
+Scenario:
 
 ~~~text
 1. Payment provider confirms charge
@@ -2481,9 +2481,9 @@ Kịch bản:
 6. Operation eventually reaches valid state
 ~~~
 
-Đây là kiểm thử đặc biệt quan trọng cho financial operations; không chỉ thử network fail **trước** khi gửi request.
+This test is crucial for financial operations; do not test network failures only **before** requests are sent.
 
-### 30.3. Test process restart
+### 30.3. Process Restart Test
 
 ~~~text
 1. POST returns 202 + OP-81
@@ -2494,33 +2494,33 @@ Kịch bản:
 6. GET /operations/OP-81 stays available
 ~~~
 
-Không mô phỏng bằng cách xóa toàn DB rồi gọi là recovery; test phải giữ **durable state** và cho process thực sự restart.
+Do not simulate recovery by wiping the DB; preserve **durable state** and actually restart the process.
 
-### 30.4. Test worker overlap
+### 30.4. Overlapping Workers Test
 
-Hai workers nhận cùng message:
+Two workers receive the same message:
 
 ~~~text
-Worker A claim v7 -> succeeds
-Worker B claim v7 -> CAS fails
+Worker A claims v7 -> succeeds
+Worker B claims v7 -> CAS fails
 Worker A provider step -> may continue
 Worker B must not dispatch duplicate side effect
 ~~~
 
-Nếu side effect được gửi trước CAS, test sẽ phát hiện vấn đề. Nhưng **remote idempotency** vẫn cần cho trường hợp worker A crash sau dispatch.
+If side effects happen before CAS, tests catch the flaw. Still, **remote idempotency** remains essential if Worker A crashes right after dispatching.
 
-### 30.5. Test cancel/complete concurrency
+### 30.5. Cancel/Complete Concurrency Test
 
-Cho hai luồng:
+Run two threads:
 
 ~~~text
 Thread 1: FulfillmentAccepted callback
 Thread 2: CancelOrder command
 ~~~
 
-Chạy nhiều thứ tự arrival/commit, assert terminal state phù hợp policy và **không có trạng thái impossible** như `cancelled` trong khi shipment đã được giao không thể hủy mà không được ghi nhận.
+Exercise various arrival/commit orderings and assert terminal states follow policy with **no impossible states**—such as `cancelled` while an un-cancellable shipment went out unrecorded.
 
-### 30.6. Test callback sai thứ tự
+### 30.6. Out-of-Order Callback Test
 
 ~~~text
 PaymentAuthorized(v5)
@@ -2528,24 +2528,24 @@ PaymentReversed(v6)
 Replay PaymentAuthorized(v5)
 ~~~
 
-Sau replay, state không được thành `payment_authorized` nếu nguồn đã xác nhận reversal theo sequence. Nếu provider không có version, test phải xác minh reconciliation logic lấy authoritative state.
+After replay, state must never revert to `payment_authorized` once the source confirmed reversal per sequence. If the provider lacks versions, test that reconciliation fetches authoritative state.
 
-### 30.7. Test retention
+### 30.7. Retention Test
 
-Sau thời hạn lưu operation:
+After operation retention expires:
 
-- Client có bị 404 hay 410?
-- `orderId` đã thành công còn tra cứu được không?
-- Idempotency key retention khác operation retention thế nào?
-- Có nguy cơ tạo side effect mới khi retry quá muộn?
+- Does the client get 404 or 410?
+- Is a succeeded `orderId` still queryable?
+- How does idempotency key retention differ from operation retention?
+- Could an overdue retry trigger a fresh charge?
 
-Hợp đồng cần phân biệt các thời hạn; đừng xóa cả operation và idempotency records tùy tiện khiến retry cũ trở thành charge mới.
+Contracts must separate these lifespans; never purge operations and idempotency records carelessly so old retries create new charges.
 
-## 31. Playbook vận hành khi workflow bị kẹt ở trạng thái trung gian
+## 31. Operational Playbook When Workflows Get Stuck in Intermediate States
 
-### 31.1. Dấu hiệu và ngưỡng cảnh báo
+### 31.1. Warning Signs and Alert Thresholds
 
-Ví dụ:
+Example:
 
 ~~~text
 workflow_state_age_seconds{state="waiting_external"} p99 > 20 minutes
@@ -2554,36 +2554,36 @@ payment_provider_timeouts increasing
 outbox_oldest_event_age_seconds increasing
 ~~~
 
-Không nên phát alarm dựa trên `state="waiting_external"` đơn thuần nếu chờ 15 phút là bình thường. Alert phải gắn với **expected duration và SLO của từng phase**.
+Do not alert on `state="waiting_external"` alone if a 15-minute wait is normal. Tie alerts to **expected durations and per-phase SLOs**.
 
-### 31.2. Thứ tự chẩn đoán
+### 31.2. Diagnostic Sequence
 
-1. Xác định `operationId`, tenant, phase, version, last update.
-2. Xem lịch sử transitions và step checkpoints từ nguồn bền vững.
-3. Tìm correlation ID/trace ID theo log; kiểm tra có spans thiếu do sampling không.
-4. Phân biệt **đang chờ đúng quy trình** với **mắc kẹt vì worker/queue**.
-5. Kiểm tra outbox backlog, broker lag, worker leases, DLQ.
-6. Với provider timeout, **đối soát authoritative provider outcome** trước khi retry.
-7. Kiểm tra reservation TTL, compensation deadlines và side effects còn tồn tại.
-8. Chọn recovery action đã hỗ trợ và có authorization/audit.
-9. Xác minh state sau recovery, không chỉ thấy command trả 200.
-10. Tạo regression test và cập nhật runbook.
+1. Identify `operationId`, tenant, phase, version, and last update.
+2. Inspect transition history and step checkpoints from durable storage.
+3. Look up correlation/trace IDs in logs; check if spans are missing due to sampling.
+4. Distinguish **normal waiting** from **stuck workers/queues**.
+5. Check outbox backlogs, broker lag, worker leases, and DLQs.
+6. For provider timeouts, **reconcile authoritative provider outcomes** before retrying.
+7. Check reservation TTLs, compensation deadlines, and lingering side effects.
+8. Execute an authorized, audited recovery action.
+9. Verify post-recovery state—do not stop just because a command returned 200.
+10. Add regression tests and update runbooks.
 
-### 31.3. Các nhóm nguyên nhân thường gặp
+### 31.3. Common Root-Cause Categories
 
-| Dấu hiệu | Nguyên nhân có thể | Hành động an toàn |
+| Symptom | Possible Cause | Safe Action |
 | --- | --- | --- |
-| queued quá lâu | Không có worker hoặc broker lag | Kiểm tra queue/leases; không enqueue trùng vô hạn |
-| running nhưng version không đổi | Worker crash hoặc deadlock | Kiểm tra lease, restart an toàn |
-| waiting_external quá lâu | Callback mất hoặc provider chậm | Query provider, reconcile |
-| compensating quá lâu | Void/refund/release chưa xác nhận | Theo dõi compensation reference, escalation |
-| requires_action lâu | Người dùng/đối tác chưa hoàn thành | Nhắc theo policy, deadline rõ |
-| succeeded nhưng list chưa có order | Read projection/search index lag | Kiểm tra consistency contract |
-| failed nhưng còn reservation | Compensation sai hoặc chưa xong | Không tuyên bố cleanup hoàn tất |
+| Queued too long | Missing workers or broker lag | Check queues/leases; do not enqueue duplicates blindly |
+| Running with unchanging version | Worker crash or deadlock | Inspect leases, restart safely |
+| Waiting_external too long | Lost callback or slow provider | Query provider, reconcile |
+| Compensating too long | Unconfirmed void/refund/release | Track compensation reference, escalate |
+| Requires_action stalled | User/partner hasn't acted | Send policy reminder, clear deadline |
+| Succeeded yet missing from list | Read projection/search index lag | Check consistency contract |
+| Failed yet reservation persists | Broken or unfinished compensation | Do not declare cleanup complete |
 
-### 31.4. Manual retry cần là command được kiểm soát
+### 31.4. Manual Retries Must Be Controlled Commands
 
-Không nên cho support sửa database trực tiếp:
+Never let support manually edit the database:
 
 ~~~sql
 UPDATE order_operations
@@ -2591,269 +2591,269 @@ SET state='succeeded'
 WHERE id='OP-81';
 ~~~
 
-vì có thể bypass invariants và không thực hiện side effects cần thiết. Tốt hơn có **recovery operation** được phân quyền và audit:
+as that bypasses invariants and skips required side effects. Provide an **authorized, audited recovery operation**:
 
 ~~~http
 POST /internal/operations/OP-81/reconcile HTTP/1.1
 Authorization: Bearer <authorized-operator-token>
 ~~~
 
-Đây chỉ là endpoint nội bộ giả định; khi recovery, cần verify actor, permission, current state/version và references. Không thêm endpoint này vào public API nếu không có nhu cầu và cơ chế an toàn.
+This is a hypothetical internal endpoint; during recovery, verify actor, permissions, current state/version, and references. Never expose such endpoints on the public API without strict justification and safeguards.
 
-### 31.5. Không dùng trace status làm quyết định cuối
+### 31.5. Do Not Use Trace Status for Final Decisions
 
-Traces có thể báo timeout/ERROR sau khi provider đã commit. **Operation store và authoritative provider state** quyết định workflow phải tiếp tục, bù trừ hay can thiệp.
+Traces may show timeout/ERROR even after a provider committed. The **operation store and authoritative provider state** decide whether a workflow continues, compensates, or needs intervention.
 
-### 31.6. SLO nên có nhiều chiều
+### 31.6. SLOs Must Cover Multiple Dimensions
 
-Một API có thể đáp ứng p99 **thời gian HTTP nhận request** nhưng tệ ở p99 **thời gian hoàn tất workflow**. Theo dõi tối thiểu:
+An API can hit p99 targets on **HTTP request admission** while performing poorly on p99 **workflow completion**. Track at minimum:
 
-- Thời gian accepted → terminal.
-- Tỷ lệ succeeded/failed/needs-attention.
-- Số operations quá hạn ở từng phase.
-- Tỷ lệ compensation thành công và thời gian cleanup.
-- Thời gian đối soát unknown outcomes.
-- Khả năng truy vấn status ngay cả khi worker/downstream lỗi.
+- Time from accepted → terminal.
+- Ratio of succeeded/failed/needs-attention.
+- Count of operations overdue per phase.
+- Compensation success rate and cleanup duration.
+- Time to reconcile unknown outcomes.
+- Status query availability even while workers/downstreams degrade.
 
-## 32. Những sai lầm thiết kế thường gặp
+## 32. Common Design Mistakes
 
-| Sai lầm | Hậu quả | Hướng khắc phục |
+| Mistake | Consequence | Fix |
 | --- | --- | --- |
-| Trả 202 nhưng không có status URL | Client không biết theo dõi | Operation resource + Location |
-| Trả 201 khi chỉ mới enqueue | Client tưởng Order đã tạo | Phân biệt resource created vs accepted command |
-| Chỉ có `processing` chung | Không biết chờ bước nào | Phase/step states có nghĩa |
-| Dùng percent hoàn tất theo số bước | Hiểu sai ETA và trạng thái chờ | Phase, wait reason, real units |
-| Xem HTTP timeout là business failed | Retry tạo side effect trùng | Outcome unknown + reconcile |
-| Dùng trace ID làm operation ID | Trace sampling/retention làm mất trạng thái | Durable operation ID |
-| Cùng retry key dùng cho nhiều hành động | Lẫn intended effects | Scope theo logical step |
-| Tuyên bố exactly-once khi broker redeliver | Duplicate consumer side effects | Dedup + local transaction + remote idempotency |
-| Ghi DB rồi publish event không có outbox | Lost event hoặc orphan side effect | Transactional outbox |
-| Chỉ lưu state trong RAM | Mất progress khi crash | Durable operation/checkpoints |
-| Worker lease nhưng không fence | Worker cũ vẫn ghi sau expiry | CAS/fencing + remote idempotency |
-| Callback đến sau được coi mới hơn | State quay ngược | Version/reconciliation |
-| Set `succeeded` trước khi required steps confirm | False success | Business invariants |
-| Compensation được coi như rollback tự động | Refund/cancel không thể đảo hoàn toàn | Compensation states, reconcile |
-| Mark failed khi cleanup còn unknown | Ẩn nghĩa vụ phục hồi | requires_attention/compensating |
-| Cancel response 202 được coi hủy xong | Shipment/payment vẫn chạy | Cancelling state và status |
-| Operation terminal quay lại running | Event trễ phá state | Versioned transition rules |
-| Polling GET kích hoạt lại payment | Đọc status tạo side effect | Read-only status endpoint |
-| Poll quá dày không jitter | Thundering herd | Retry hints, backoff, quota |
-| Webhook thay thế hoàn toàn status GET | Mất sự kiện không thể đối soát | Durable GET snapshot |
-| Event version v7 ghi đè v8 | UI lùi trạng thái | Monotonic version |
-| Notification best-effort làm hỏng order success | Trộn hai mục tiêu | Tách workflow phụ |
-| Chỉ đo worker CPU, bỏ queue dwell | Bỏ sót latency trải nghiệm | End-to-end metrics |
-| Đổi enum state không xem SDK cũ | Client parse sai | Compatibility testing |
-| Lộ raw provider error trong status | Lộ secrets/PII | Public error code và safe summary |
-| Operation ID đoán khó được coi là AuthZ | Cross-tenant status disclosure | Tenant/resource permission |
-| Background worker tin tenantId từ message body | Confused deputy | Trusted operation context |
-| Xóa trạng thái trước retention/cleanup | Retry không nhận ra intent cũ | Retention policy gắn idempotency |
-| Cố dùng distributed SQL transaction với provider ngoài | Giả định không thể đạt | Saga + local transactions |
-| Không test crash sau remote commit | Lỗi trùng tài chính trong production | Fault injection hai phía commit |
-| Manual SQL sửa thành succeeded | Bypass invariants/audit | Recovery command được kiểm soát |
+| Returning 202 without a status URL | Clients have no way to track | Operation resource + Location |
+| Returning 201 when merely enqueued | Clients assume Order is created | Distinguish created resource vs. accepted command |
+| Only a generic `processing` state | Cannot tell which step is blocked | Meaningful phase/step states |
+| Percent completion by step count | Misleading ETAs and wait expectations | Phases, wait reasons, real units |
+| Treating HTTP timeout as business failed | Retries duplicate side effects | Outcome unknown + reconcile |
+| Using trace ID as operation ID | Trace sampling/retention loses state | Durable operation ID |
+| Reusing one retry key across actions | Conflates distinct intended effects | Scope per logical step |
+| Claiming exactly-once on redelivering brokers | Duplicate consumer side effects | Dedup + local transactions + remote idempotency |
+| Writing DB then publishing without outbox | Lost events or orphaned side effects | Transactional outbox |
+| Storing state only in RAM | Progress vanishes on crash | Durable operations/checkpoints |
+| Worker leases without fencing | Stale worker writes after expiry | CAS/fencing + remote idempotency |
+| Last-arriving callback always wins | State regresses backward | Versioning/reconciliation |
+| Setting `succeeded` before required steps confirm | False success | Business invariants |
+| Treating compensation as auto-rollback | Refunds/cancels aren't clean undos | Compensation states, reconcile |
+| Marking failed while cleanup is unknown | Hides recovery debt | `requires_attention`/`compensating` |
+| Treating 202 cancel as already cancelled | Shipments/payments still execute | `cancelling` state and status tracking |
+| Terminal operation reverting to running | Late events corrupt state | Versioned transition rules |
+| Polling GET re-triggers payment | Reading status causes side effects | Read-only status endpoints |
+| Tight polling without jitter | Thundering herd | Retry hints, backoff, quotas |
+| Webhooks completely replace status GET | Lost events cannot reconcile | Durable GET snapshots |
+| Event v7 overwrites v8 | UI goes backward | Monotonic versioning |
+| Best-effort notification fails order success | Conflates separate goals | Isolate secondary workflows |
+| Measuring only worker CPU, skipping queue wait | Misses real user latency | End-to-end metrics |
+| Changing state enums without testing old SDKs | Client deserialization breaks | Compatibility testing |
+| Exposing raw provider errors in status | Leaks secrets/PII | Public error codes and safe summaries |
+| Treating hard-to-guess operation IDs as AuthZ | Cross-tenant status disclosure | Tenant/resource permissions |
+| Background worker trusts tenantId in message body | Confused deputy | Trusted operation context |
+| Deleting state before retention/cleanup | Retries fail to recognize prior intent | Retention aligned with idempotency |
+| Attempting distributed SQL across external providers | Unachievable assumptions | Sagas + local transactions |
+| Skipping crash-after-remote-commit tests | Financial duplicates in production | Dual-sided commit fault injection |
+| Manual SQL update to `succeeded` | Bypasses invariants/audits | Controlled recovery commands |
 
-## 33. Bài tập tình huống và gợi ý lời giải
+## 33. Scenario Exercises and Suggested Solutions
 
-### Bài 1 — 202 có nghĩa gì?
+### Exercise 1 — What Does 202 Mean?
 
-Client POST tạo đơn, server trả 202 và operation ID. Có thể hiện “Đơn hàng đã hoàn tất” không?
+Client POSTs an order, server returns 202 and an operation ID. Can the UI display "Order Completed"?
 
-**Gợi ý:** Không. 202 chỉ nói server đã tiếp nhận; client cần theo dõi operation tới trạng thái thành công theo contract.
+**Hint:** No. 202 only means the server accepted the request; the client must track the operation to a succeeded state per contract.
 
-### Bài 2 — Trạng thái tổng và trạng thái bước
+### Exercise 2 — Overall State vs. Step States
 
-Operation `waiting_external`, Inventory `succeeded`, Payment `outcome_unknown`. Đây có mâu thuẫn không?
+Operation is `waiting_external`, Inventory is `succeeded`, Payment is `outcome_unknown`. Is this contradictory?
 
-**Gợi ý:** Không. Operation chờ xác nhận Payment; step states giải thích vì sao.
+**Hint:** No. The operation is awaiting Payment verification; step states explain why.
 
-### Bài 3 — Phần trăm tiến độ
+### Exercise 3 — Progress Percentage
 
-Hai trong ba steps xong, step cuối chờ đối tác ba ngày. Có nên hiển thị 67% và hứa còn một phút?
+Two of three steps finished, while the final step awaits a partner for three days. Should you display 67% and promise one minute left?
 
-**Gợi ý:** Không. Dùng phase/wait reason và chỉ hiển thị ETA nếu có cơ sở.
+**Hint:** No. Show phase/wait reason and show an ETA only if grounded in data.
 
-### Bài 4 — Terminal state
+### Exercise 4 — Terminal States
 
-Fulfillment thất bại và refund chưa rõ kết quả. Có nên đặt `failed` cuối cùng và xóa operation?
+Fulfillment failed and the refund outcome is unknown. Should you mark final `failed` and delete the operation?
 
-**Gợi ý:** Không nếu contract yêu cầu cleanup xác nhận. Giữ `compensating`/`requires_attention` và reconciliation reference.
+**Hint:** No if the contract requires verified cleanup. Keep `compensating`/`requires_attention` and the reconciliation reference.
 
-### Bài 5 — Saga compensation
+### Exercise 5 — Saga Compensation
 
-Payment capture thành công, ship request bị từ chối. Refund có giống SQL rollback không?
+Payment capture succeeded, shipping request was rejected. Is refunding identical to SQL rollback?
 
-**Gợi ý:** Không. Refund là giao dịch khác, có phí/timeout/rủi ro thất bại, cần trạng thái riêng.
+**Hint:** No. Refunds are separate transactions with fees/timeouts/failure risks requiring dedicated states.
 
-### Bài 6 — Crash sau provider commit
+### Exercise 6 — Crash After Provider Commit
 
-Worker gửi Payment, provider thu tiền, worker crash trước khi ghi DB. Sau restart cần làm gì?
+Worker calls Payment, provider charges card, worker crashes before writing DB. What should happen after restart?
 
-**Gợi ý:** Dùng stable provider reference/idempotency key để query/reconcile, không gửi payment intent mới mù quáng.
+**Hint:** Query/reconcile using the stable provider reference/idempotency key; never blindly dispatch a new payment intent.
 
-### Bài 7 — Crash trước khi publish event
+### Exercise 7 — Crash Before Publishing Event
 
-Order DB commit nhưng message `OrderCreated` không được gửi. Pattern nào giúp giảm lost event?
+Order DB commits, yet `OrderCreated` never publishes. Which pattern reduces lost events?
 
-**Gợi ý:** Transactional outbox: cùng local transaction ghi state và outbox record; publisher đọc lại.
+**Hint:** Transactional outbox: persist state and outbox record in the same local transaction; a publisher reads and dispatches.
 
-### Bài 8 — Outbox redelivery
+### Exercise 8 — Outbox Redelivery
 
-Publisher gửi event rồi crash trước khi mark sent; event có thể gửi lại. Consumer phải làm gì?
+Publisher sends an event then crashes before marking it sent; the event redelivers. What must the consumer do?
 
-**Gợi ý:** Dedup/idempotent handler theo event ID và business invariants.
+**Hint:** Deduplicate/handle idempotently by event ID and business invariants.
 
-### Bài 9 — Retry sau timeout
+### Exercise 9 — Retrying After Timeout
 
-Client POST retry với cùng body nhưng idempotency key mới. Rủi ro?
+Client retries POST with the same body yet a fresh idempotency key. What is the risk?
 
-**Gợi ý:** Có thể tạo operation và side effect trùng; giữ cùng key cho cùng logical intent theo hợp đồng.
+**Hint:** Risks creating duplicate operations and side effects; reuse the same key for the same logical intent per contract.
 
-### Bài 10 — Polling có side effect
+### Exercise 10 — Polling with Side Effects
 
-GET operation status vô tình đánh thức worker và gọi lại Payment. Đây có nên không?
+GET operation status accidentally wakes a worker and re-calls Payment. Is this acceptable?
 
-**Gợi ý:** Không. GET status phải là truy vấn không tạo side effect nghiệp vụ.
+**Hint:** No. GET status must be a query producing zero business side effects.
 
-### Bài 11 — Event đến sai thứ tự
+### Exercise 11 — Out-of-Order Events
 
-Webhook `succeeded(v9)` đến trước `running(v8)`. Client nhận v8 sau đó nên làm gì?
+Webhook `succeeded(v9)` arrives before `running(v8)`. What should the client do upon receiving v8 later?
 
-**Gợi ý:** Bỏ snapshot cũ theo monotonic version; GET status nếu cần.
+**Hint:** Ignore stale snapshots via monotonic version; GET status if unsure.
 
-### Bài 12 — Operation vs Order
+### Exercise 12 — Operation vs. Order
 
-Một operation thất bại nhưng Order draft đã được tạo và còn phải cleanup. Có bắt buộc hai resource cùng một state không?
+An operation fails, yet a draft Order was created and awaits cleanup. Must both resources share the exact same state?
 
-**Gợi ý:** Không. Business resource và operation có vòng đời khác nhau, nhưng invariants phải nhất quán.
+**Hint:** No. Business resources and operations have separate lifecycles, though invariants must align.
 
-### Bài 13 — Webhook bị mất
+### Exercise 13 — Lost Webhook
 
-Client không nhận `operation.succeeded`. Có cách nào biết kết quả?
+Client never receives `operation.succeeded`. How can it discover the outcome?
 
-**Gợi ý:** GET durable operation status, không chỉ dựa vào push events.
+**Hint:** GET the durable operation status rather than relying solely on push events.
 
-### Bài 14 — Hủy giữa lúc chạy
+### Exercise 14 — Cancelling Mid-Flight
 
-Client POST cancel nhận 202, Payment reversal vẫn pending. Có thể hiển thị “đã hoàn tiền” không?
+Client POSTs cancel and gets 202 while Payment reversal is still pending. Can UI display "refunded"?
 
-**Gợi ý:** Không. `cancelling`/`compensating` cho tới khi outcome được xác minh.
+**Hint:** No. Stay in `cancelling`/`compensating` until the outcome is verified.
 
-### Bài 15 — ETag
+### Exercise 15 — ETag
 
-GET operation trả ETag v8. Client dùng `If-None-Match` để nhận 304. ETag có thay access token không?
+GET operation returns ETag v8. Client uses `If-None-Match` and gets 304. Does ETag replace an access token?
 
-**Gợi ý:** Không. Server vẫn AuthN/AuthZ trước khi conditional response.
+**Hint:** No. Server must enforce AuthN/AuthZ before serving conditional responses.
 
-### Bài 16 — Two workers
+### Exercise 16 — Two Workers
 
-Worker A và B cùng thấy operation version 7. Làm thế nào ngăn cả hai dispatch cùng step?
+Workers A and B both read operation version 7. How do you stop both from dispatching the same step?
 
-**Gợi ý:** Claim/CAS/fencing và remote idempotency. DB CAS sau khi đã gửi provider là quá muộn.
+**Hint:** Claim/CAS/fencing plus remote idempotency. Running DB CAS only after calling the provider is too late.
 
-### Bài 17 — Tenant isolation
+### Exercise 17 — Tenant Isolation
 
-Client ACME biết operation ID của BETA. Vì ID là UUID, có thể cho GET status không?
+Client ACME learns BETA's operation ID. Because IDs are UUIDs, may ACME GET the status?
 
-**Gợi ý:** Không. Authorization dựa tenant/resource relationship, không dựa độ khó đoán ID.
+**Hint:** No. Authorization depends on tenant/resource relationships, not ID unpredictability.
 
-### Bài 18 — Compensating state cho người dùng
+### Exercise 18 — Exposing `compensating` State to Users
 
-Vì sao công bố `compensating` có giá trị hơn `processing` chung?
+Why is exposing `compensating` better than a generic `processing`?
 
-**Gợi ý:** Giúp hiểu hệ thống đang xử lý hậu quả, không hứa hoàn tất, có thể chọn thông điệp/action phù hợp.
+**Hint:** It clarifies the system is undoing/resolving consequences rather than promising completion, enabling better UI messaging/actions.
 
-### Bài 19 — Choreography không coordinator
+### Exercise 19 — Choreography Without a Coordinator
 
-Hệ thống nhận InventoryReserved, PaymentAuthorized và FulfillmentAccepted ở các topics khác nhau. Làm sao cung cấp GET status nhất quán?
+Services emit InventoryReserved, PaymentAuthorized, and FulfillmentAccepted on separate topics. How do you serve consistent GET status?
 
-**Gợi ý:** Xây read projection từ events với dedup, ordering/version và consistency guarantees đã công bố.
+**Hint:** Build a read projection from events with dedup, ordering/versioning, and published consistency guarantees.
 
-### Bài 20 — 200 hay 500 khi đọc operation thất bại?
+### Exercise 20 — 200 or 500 When Reading a Failed Operation?
 
-Operation đã terminal failed; GET status thực hiện thành công. Có bắt buộc trả HTTP 500 không?
+An operation is terminally failed; GET status succeeds. Must GET return HTTP 500?
 
-**Gợi ý:** Không. 200 với snapshot `state:"failed"` là hợp lý; HTTP success của GET khác outcome nghiệp vụ.
+**Hint:** No. 200 with snapshot `state:"failed"` is proper; HTTP GET success differs from business operation outcome.
 
-### Bài 21 — Thời gian hoàn tất
+### Exercise 21 — Completion Time
 
-Worker chỉ dùng 1 giây CPU nhưng job chờ queue 9 phút. Workflow latency nên tính bao nhiêu?
+A worker uses 1 second of CPU while sitting in the queue for 9 minutes. What is the workflow latency?
 
-**Gợi ý:** End-to-end từ accepted tới terminal gồm queue, external waits, retries và CPU: gần 9 phút cộng xử lý.
+**Hint:** End-to-end from accepted to terminal includes queue wait, external waits, retries, and CPU: roughly 9 minutes plus processing.
 
-### Bài 22 — Manual recovery
+### Exercise 22 — Manual Recovery
 
-Support sửa trực tiếp DB state thành succeeded để thoát stuck queue. Có vấn đề gì?
+Support edits DB state straight to `succeeded` to clear a stuck queue. What goes wrong?
 
-**Gợi ý:** Bypass invariants, thiếu provider confirmation và audit. Dùng recovery/reconciliation command được phân quyền.
+**Hint:** Bypasses invariants, lacks provider proof, and skips audits. Use authorized recovery/reconciliation commands.
 
-### Bài 23 — Callback giả
+### Exercise 23 — Spoofed Callback
 
-Một webhook provider tự khai `paymentStatus:"approved"` và `tenantId:"ACME"` nhưng không có signature validation. Có thể cập nhật operation không?
+A webhook claiming `paymentStatus:"approved"` and `tenantId:"ACME"` arrives without signature validation. May it update the operation?
 
-**Gợi ý:** Không. Cần xác thực callback, map provider transaction reference, kiểm tra tenant context từ dữ liệu đáng tin.
+**Hint:** No. Authenticate callbacks, map provider transaction references, and verify tenant context from trusted records.
 
-### Bài 24 — Thêm enum
+### Exercise 24 — Adding an Enum
 
-Server phát thêm `requires_attention`. SDK cũ có enum đóng. Việc thêm này có luôn backward-compatible không?
+Server emits `requires_attention`. Older SDKs use closed enums. Is adding this always backward-compatible?
 
-**Gợi ý:** Không. Cần contract evolution, unknown handling hoặc version/capability.
+**Hint:** No. Requires contract evolution, unknown-value handling, or versioning/capabilities.
 
-### Bài 25 — Hạn lưu idempotency key
+### Exercise 25 — Idempotency Key Retention
 
-Operation record giữ 30 ngày nhưng idempotency record chỉ giữ 1 giờ. Client retry sau 2 giờ có thể gây gì?
+Operations persist 30 days while idempotency records expire in 1 hour. What happens if a client retries after 2 hours?
 
-**Gợi ý:** Nếu cùng logical intent được cho retry trong khoảng ấy, nguy cơ side effect trùng; phải công bố retention và có reconciliation/operation lookup.
+**Hint:** If the same logical intent retries past 1 hour, duplicates risk firing; document retention and support reconciliation/operation lookups.
 
-### Bài 26 — Best-effort bước phụ
+### Exercise 26 — Best-Effort Secondary Steps
 
-Email gửi thất bại nhưng các required steps đã thành công. Có nên chuyển Order operation sang failed?
+Email delivery fails while all required steps succeeded. Should the Order operation flip to failed?
 
-**Gợi ý:** Không nếu email được định nghĩa best-effort; theo dõi email như workflow phụ và xử lý độc lập.
+**Hint:** Not if email is defined as best-effort; track email in an independent secondary workflow.
 
-## 34. Checklist thiết kế workflow nhiều bước với trạng thái có thể quan sát
+## 34. Checklist for Designing Multi-Step Workflows with Observable States
 
-- [ ] Xác định **mục tiêu nghiệp vụ** và điều kiện hoàn tất trước khi đặt tên states.
-- [ ] Phân loại các bước **required** và **best-effort**.
-- [ ] Mỗi bước có owner system, preconditions, outputs và failure semantics.
-- [ ] Chọn sync hay async theo latency, failure/retry và nhu cầu quan sát.
-- [ ] Nếu trả 202, lưu durable operation/intent theo reliability contract.
-- [ ] Cung cấp `Location`/status URL và operation ID khi cần theo dõi.
-- [ ] Phân biệt **business resource state, operation state, step state, attempt state**.
-- [ ] State enum có nghĩa rõ, cả terminal và nonterminal, với compatibility policy.
-- [ ] Có state machine/transitions, guards và invariants được review.
-- [ ] Không dùng một `processing` chung che mất các điểm chờ quan trọng.
-- [ ] Không dùng percent/ETA không có cơ sở cho bước chờ bên ngoài.
-- [ ] Status snapshot có `state`, `version`, timestamps và result/failure khi phù hợp.
-- [ ] Có safe error codes, không công bố raw provider exceptions/secrets.
-- [ ] GET status là operation đọc, **không kích hoạt lại side effects**.
-- [ ] Polling có retry hints, backoff, jitter và limit hợp lý.
-- [ ] SSE/webhook có reconnect/retry/dedup/ordering; GET status là đường đối soát.
-- [ ] Event versions không để snapshot cũ ghi đè trạng thái mới.
-- [ ] Chọn orchestration/choreography có owner rõ và khả năng dựng status.
-- [ ] Saga compensation được thiết kế như một workflow, không giả định rollback ACID.
-- [ ] Có state `compensating`/`requires_attention` khi cleanup không chắc chắn.
-- [ ] Cancel là command có phân quyền; 202 cancel không hứa đã hoàn tác.
-- [ ] Operation state/step checkpoints/attempt references được lưu bền vững.
-- [ ] Worker claim, lease, CAS/fencing ngăn concurrent state corruption.
-- [ ] Remote side effects có stable idempotency keys và reconciliation.
-- [ ] Có transactional outbox hoặc cơ chế tương đương để nối local commit với publish.
-- [ ] Consumer chịu được duplicate delivery và out-of-order events.
-- [ ] Unknown provider outcome **không tự thành failed** và không tạo payment mới.
-- [ ] Retry budget, per-step timeout và overall deadline có chính sách rõ.
-- [ ] Reservation TTL/compensation deadlines phù hợp với workflow duration.
-- [ ] Thực thi tenant/resource authorization cho start, status, cancel, callbacks.
-- [ ] Background workers chỉ dùng trusted tenant/operation context.
-- [ ] Status cache không lộ data giữa principals/tenants.
-- [ ] Correlation/trace IDs dùng để điều tra, không thay operation store/audit.
-- [ ] Metrics có accepted→terminal latency, state age, queue lag, retry và compensation.
-- [ ] Tracing/logging không để lộ access tokens, PII và provider secrets.
-- [ ] Có playbook cho stuck queued/waiting_external/compensating.
-- [ ] Có recovery commands có quyền và audit, không sửa SQL state tùy ý.
-- [ ] OpenAPI mô tả 202/200/304/401/403/404/409/422 và request/response body đúng.
-- [ ] Test matrix gồm positive/negative, duplicate, crash, timeout-after-commit, cancel race.
-- [ ] Test xác minh **side effects và authoritative state**, không chỉ HTTP status.
-- [ ] Contract nêu retention operation/idempotency và consistency của read models.
-- [ ] Client cũ được kiểm tra khi thêm/đổi enum state hoặc đổi nghĩa `succeeded`.
+- [ ] Define the **business goal** and completion criteria before naming states.
+- [ ] Classify steps as **required** vs. **best-effort**.
+- [ ] Each step has an owner system, preconditions, outputs, and failure semantics.
+- [ ] Choose sync vs. async based on latency, failure/retry profiles, and observability needs.
+- [ ] When returning 202, persist durable operations/intents per the reliability contract.
+- [ ] Provide `Location`/status URL and operation ID where tracking is required.
+- [ ] Distinguish **business resource state, operation state, step state, and attempt state**.
+- [ ] State enums have clear meanings—both terminal and non-terminal—with compatibility policies.
+- [ ] State machines/transitions, guards, and invariants are reviewed.
+- [ ] Avoid a single vague `processing` hiding critical wait points.
+- [ ] Avoid unfounded percentages/ETAs during external wait steps.
+- [ ] Status snapshots include `state`, `version`, timestamps, and result/failure when relevant.
+- [ ] Expose safe error codes without raw provider exceptions/secrets.
+- [ ] GET status is strictly read-only, **never re-triggering side effects**.
+- [ ] Polling includes retry hints, backoff, jitter, and sensible limits.
+- [ ] SSE/webhooks handle reconnects/retries/dedup/ordering; GET status serves for reconciliation.
+- [ ] Event versions prevent stale snapshots from overwriting newer states.
+- [ ] Choose orchestration/choreography with clear ownership and status-projection capability.
+- [ ] Saga compensation is designed as a workflow without assuming ACID rollback.
+- [ ] Provide `compensating`/`requires_attention` states when cleanup is uncertain.
+- [ ] Cancellation is an authorized command; 202 cancel never promises reversal is already done.
+- [ ] Operation states, step checkpoints, and attempt references persist durably.
+- [ ] Worker claims, leases, and CAS/fencing prevent concurrent state corruption.
+- [ ] Remote side effects use stable idempotency keys and reconciliation.
+- [ ] Use transactional outboxes or equivalent to bridge local commits and event publishing.
+- [ ] Consumers tolerate duplicate deliveries and out-of-order events.
+- [ ] Unknown provider outcomes **never auto-become failed** or trigger fresh payments.
+- [ ] Retry budgets, per-step timeouts, and overall deadlines follow explicit policies.
+- [ ] Reservation TTLs and compensation deadlines align with workflow durations.
+- [ ] Enforce tenant/resource authorization on start, status, cancel, and callbacks.
+- [ ] Background workers act strictly within trusted tenant/operation contexts.
+- [ ] Status caches never leak data across principals/tenants.
+- [ ] Correlation/trace IDs support investigation without replacing operation stores/audits.
+- [ ] Metrics cover accepted→terminal latency, state age, queue lag, retries, and compensation.
+- [ ] Traces/logs never expose access tokens, PII, or provider secrets.
+- [ ] Playbooks exist for stuck queued/waiting_external/compensating operations.
+- [ ] Authorized, audited recovery commands exist instead of ad-hoc SQL edits.
+- [ ] OpenAPI accurately models 202/200/304/401/403/404/409/422 and request/response bodies.
+- [ ] Test matrix covers positive/negative, duplicates, crashes, post-commit timeouts, and cancel races.
+- [ ] Tests verify **side effects and authoritative states**, not merely HTTP status codes.
+- [ ] Contracts state operation/idempotency retention and read-model consistency.
+- [ ] Existing clients are tested before adding/changing state enums or altering `succeeded` semantics.
 
 ---
 
-**Ghi nhớ:** Với workflow qua nhiều hệ thống, **HTTP 202 là điểm bắt đầu quan sát, không phải bằng chứng công việc đã hoàn tất**. Hãy mô hình hóa một **operation resource bền vững** có state machine, trạng thái từng bước, version, thời điểm cập nhật, lỗi có cấu trúc và liên kết tới business resource. Sử dụng orchestration hoặc choreography theo ranh giới sở hữu, nhưng phải xử lý **retry, duplicate delivery, timeout không rõ kết quả, compensation và cancellation** như những tình huống bình thường của hệ thống phân tán. Client cần biết **đã hoàn tất bước nào, đang chờ điều gì, khi nào xem tiếp và khi nào cần hành động**, trong khi operator cần logs/metrics/traces để phục hồi. **Chỉ gán trạng thái terminal khi các bất biến nghiệp vụ và những nghĩa vụ cleanup đã được xác minh theo hợp đồng**, không phải chỉ vì một HTTP request kết thúc.
+**Remember:** For workflows spanning multiple systems, **HTTP 202 is the starting point for observation, not proof of completion**. Model a **durable operation resource** with a state machine, step states, versions, update timestamps, structured errors, and links to business resources. Choose orchestration or choreography based on ownership boundaries, yet treat **retries, duplicate deliveries, unknown-outcome timeouts, compensation, and cancellation** as normal distributed-systems realities. Clients need to know **which steps finished, what is waiting, when to check next, and when action is needed**, while operators need logs/metrics/traces to recover. **Assign terminal states only once business invariants and cleanup obligations are verified per contract**, never merely because an HTTP call returned.

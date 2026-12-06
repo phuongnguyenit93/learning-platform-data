@@ -1,39 +1,39 @@
-# Thực hành gửi dữ liệu cảm biến và xác minh việc tiếp nhận
+# Practice: Sending Sensor Data and Verifying Ingestion
 
-Fire-and-Forget (FNF) phù hợp khi một client cần gửi một sự kiện tới RSocket server mà không cần nhận response cho từng lần gửi. Ví dụ, thiết bị IoT gửi nhiệt độ, độ ẩm hoặc trạng thái pin định kỳ. Client gửi payload và tiếp tục công việc; server tiếp nhận sự kiện để ghi log, lưu trữ hoặc chuyển tới pipeline xử lý.
+Fire-and-Forget (FNF) fits when a client needs to send an event to an RSocket server without receiving a response for each send. For example, an IoT device periodically sends temperature, humidity, or battery status. The client sends the payload and continues its work; the server ingests the event to log, store, or forward it to a processing pipeline.
 
-Điểm cần hiểu rõ là FNF không cung cấp biên nhận nghiệp vụ. Việc thao tác gửi ở client hoàn tất không chứng minh server đã lưu dữ liệu hay xử lý xong. Bài thực hành này xây dựng luồng gửi sensor reading, kiểm tra ở phía server và bổ sung cách xác minh riêng khi nghiệp vụ cần biết sự kiện đã được tiếp nhận.
+What must be understood clearly is that FNF provides no business receipt. Completion of the send operation on the client does not prove the server persisted the data or finished processing. This hands-on lesson builds a sensor reading ingestion flow, verifies behavior on the server side, and adds a separate verification mechanism when the business needs to know an event was ingested.
 
-## 1. FNF hoạt động như thế nào?
+## 1. How Does FNF Work?
 
-Trong RSocket, requester gửi frame `REQUEST_FNF` chứa payload và không chờ response payload từ responder. Ở Spring RSocket, client thường gọi `RSocketRequester` với `.send()`, còn server dùng handler trả về `Mono<Void>`.
+In RSocket, the requester sends a `REQUEST_FNF` frame containing a payload and waits for no response payload from the responder. In Spring RSocket, the client typically invokes `RSocketRequester` with `.send()`, while the server uses a handler returning `Mono<Void>`.
 
 ```text
 Sensor device / Client                  RSocket Server
         |                                      |
         |------ REQUEST_FNF (sensor data) ---->|
-        |                                      |  nhận payload
-        |                                      |  xác thực dữ liệu
-        |                                      |  lưu / chuyển tiếp
+        |                                      |  receive payload
+        |                                      |  validate data
+        |                                      |  store / forward
         |                                      |
-        |     không có response nghiệp vụ      |
+        |         no business response         |
         |                                      |
-        |------ REQUEST_FNF (event tiếp) ----->|
+        |------ REQUEST_FNF (next event) ----->|
 ```
 
-FNF có các đặc điểm:
+FNF has these characteristics:
 
-- Một request mang một payload và không tạo response nghiệp vụ tương ứng.
-- Client không chờ kết quả xử lý ở server như request-response.
-- Server vẫn có thể thực hiện công việc bất đồng bộ sau khi nhận payload.
-- Lỗi trong quá trình xử lý ở server không được trả về dưới dạng response nghiệp vụ của FNF. Server cần ghi log, metric hoặc đưa sự kiện lỗi vào cơ chế xử lý nội bộ.
-- FNF không tự cung cấp xác nhận lưu bền, bảo đảm xử lý đúng một lần hay khả năng truy vấn trạng thái xử lý.
+- A request carries one payload and creates no corresponding business response.
+- The client does not wait for server processing outcomes like request-response.
+- The server can still perform asynchronous work after receiving the payload.
+- Errors during server processing are not returned as an FNF business response. The server must log, emit metrics, or route failed events into an internal handling mechanism.
+- FNF does not on its own provide durable storage confirmation, exactly-once guarantees, or processing status querying.
 
-Trong Spring, `Mono<Void>` từ `.send()` biểu diễn việc gửi hoàn tất hoặc thất bại ở phía client theo API và transport. Nó không phải ACK xác nhận server đã ghi dữ liệu vào cơ sở dữ liệu. Khi kết nối bị ngắt, client có thể không biết server đã nhận payload ngay trước thời điểm ngắt hay chưa.
+In Spring, `Mono<Void>` from `.send()` represents send completion or failure on the client according to the API and transport. It is not an ACK confirming the server wrote data to a database. When a connection drops, the client may not know whether the server received the payload right before the disconnect.
 
-## 2. Thiết kế payload cho dữ liệu cảm biến
+## 2. Designing the Payload for Sensor Data
 
-Một sensor reading nên có định danh sự kiện ổn định để có thể đối chiếu log, kiểm tra trạng thái và loại bỏ bản gửi trùng. Ví dụ:
+A sensor reading should carry a stable event identifier so logs can be correlated, status checked, and duplicate sends deduplicated. Example:
 
 ```java
 public record SensorReading(
@@ -46,18 +46,18 @@ public record SensorReading(
 ) {}
 ```
 
-Ý nghĩa các trường:
+Field meanings:
 
-| Trường | Mục đích |
+| Field | Purpose |
 | --- | --- |
-| `eventId` | ID duy nhất của reading, giữ nguyên khi gửi lại cùng một sự kiện |
-| `deviceId` | Định danh thiết bị phát dữ liệu |
-| `sequence` | Số thứ tự tăng dần theo thiết bị để phát hiện thiếu hoặc đảo thứ tự |
-| `measuredAtEpochMs` | Thời điểm thiết bị đo, tính bằng epoch milliseconds |
-| `temperatureC` | Nhiệt độ theo độ C |
-| `humidityPercent` | Độ ẩm tương đối, từ 0 đến 100 phần trăm |
+| `eventId` | Unique ID of the reading, kept unchanged when resending the same event |
+| `deviceId` | Identifier of the emitting device |
+| `sequence` | Monotonically increasing per-device sequence number to detect gaps or out-of-order arrival |
+| `measuredAtEpochMs` | Measurement timestamp at the device, in epoch milliseconds |
+| `temperatureC` | Temperature in degrees Celsius |
+| `humidityPercent` | Relative humidity, from 0 to 100 percent |
 
-Ví dụ một payload ở dạng JSON:
+Example payload in JSON:
 
 ```json
 {
@@ -70,11 +70,11 @@ Ví dụ một payload ở dạng JSON:
 }
 ```
 
-`eventId` nên được tạo một lần tại nguồn và được giữ nguyên khi retry. Nếu mỗi lần retry lại tạo ID mới, server không thể nhận ra hai payload là cùng một sự kiện. `sequence` giúp phát hiện khoảng trống dữ liệu theo thiết bị, nhưng không thay thế event ID vì một sequence có thể được tái sử dụng sau khi thiết bị reset hoặc đổi phiên.
+`eventId` should be generated once at the source and preserved across retries. If every retry generates a new ID, the server cannot recognize two payloads as the same event. `sequence` helps detect data gaps per device, yet does not replace event ID because a sequence may restart after a device reset or session change.
 
-## 3. Xây dựng handler nhận dữ liệu ở server
+## 3. Building the Server-Side Data Ingestion Handler
 
-Tạo một route để nhận sensor reading. Với Spring RSocket, phương thức `@MessageMapping` trả về `Mono<Void>` phù hợp với kiểu tương tác fire-and-forget:
+Create a route to receive sensor readings. With Spring RSocket, a `@MessageMapping` method returning `Mono<Void>` matches the fire-and-forget interaction model:
 
 ```java
 @Controller
@@ -99,15 +99,15 @@ public class SensorController {
 }
 ```
 
-`storeIfAbsent` là thao tác lưu có tính idempotent: nếu `eventId` đã tồn tại thì không tạo bản ghi thứ hai. Tùy hệ thống, có thể thực hiện bằng unique constraint trên `event_id`, lệnh insert-if-absent hoặc upsert có kiểm soát.
+`storeIfAbsent` is an idempotent persistence operation: if `eventId` already exists, no second record is created. Depending on the system, this can be implemented via a unique constraint on `event_id`, an insert-if-absent statement, or a controlled upsert.
 
-Handler nên hoàn tất `Mono<Void>` sau khi công việc cần thiết ở server kết thúc. Nếu chỉ ghi log rồi đẩy công việc vào một hàng đợi nội bộ, log đó chỉ xác nhận handler đã nhận và chuyển tiếp theo logic hiện tại; nó chưa chứng minh tác vụ cuối cùng đã hoàn tất. Hãy định nghĩa rõ mốc nào được gọi là “đã tiếp nhận”: nhận vào bộ nhớ, ghi vào database, hay ghi vào hàng đợi bền vững.
+The handler should complete `Mono<Void>` after the required server-side work finishes. If it merely logs and pushes work onto an internal queue, that log only confirms the handler received and forwarded under current logic; it does not prove the final task completed. Clearly define what milestone counts as "ingested": received in memory, written to the database, or written to a durable queue.
 
-Server cũng cần kiểm tra dữ liệu đầu vào. Ví dụ, từ chối `eventId` rỗng, `deviceId` không hợp lệ, `humidityPercent` nằm ngoài khoảng 0–100 hoặc giá trị số không hữu hạn. Định danh thiết bị trong payload không tự chứng minh quyền gửi; cần xác thực peer và kiểm tra thiết bị có thuộc tenant hoặc tài khoản đã xác thực hay không.
+The server must also validate input data. For example, reject an empty `eventId`, an invalid `deviceId`, `humidityPercent` outside 0–100, or non-finite numeric values. A device identifier inside the payload does not prove permission to send; authenticate the peer and verify the device belongs to the authenticated tenant or account.
 
-## 4. Gửi sensor reading từ client
+## 4. Sending Sensor Readings from the Client
 
-Client dùng route trùng với `@MessageMapping` ở server:
+The client uses a route matching `@MessageMapping` on the server:
 
 ```java
 public Mono<Void> sendReading(SensorReading reading) {
@@ -118,9 +118,9 @@ public Mono<Void> sendReading(SensorReading reading) {
 }
 ```
 
-`requester` là một `RSocketRequester` đã được cấu hình với data MIME type và codec tương thích với server. Ví dụ, nếu hai phía dùng JSON, cả hai cần hỗ trợ JSON cho kiểu `SensorReading`.
+`requester` is an `RSocketRequester` configured with a data MIME type and codec compatible with the server. For example, if both sides use JSON, both must support JSON for the `SensorReading` type.
 
-Không gọi `.block()` trong luồng xử lý reactive của ứng dụng. Hãy trả về `Mono<Void>` để tầng gọi quyết định cách subscribe, kết hợp timeout và xử lý lỗi gửi. Ví dụ một publisher phát nhiều reading có thể gửi tuần tự:
+Do not call `.block()` inside the application's reactive processing flow. Return `Mono<Void>` so the calling layer decides how to subscribe, apply timeouts, and handle send errors. For example, a publisher emitting multiple readings can send sequentially:
 
 ```java
 public Mono<Void> sendReadings(Flux<SensorReading> readings) {
@@ -130,29 +130,29 @@ public Mono<Void> sendReadings(Flux<SensorReading> readings) {
 }
 ```
 
-`concatMap` chờ thao tác gửi cục bộ của reading trước hoàn tất rồi mới gửi reading tiếp theo. Nó không chờ server xác nhận đã lưu reading. Nếu cần tăng throughput, có thể dùng `flatMap(this::sendReading, concurrency)` với giới hạn concurrency phù hợp. Không nên tạo concurrency hoặc hàng đợi không giới hạn khi thiết bị phát dữ liệu nhanh hơn khả năng gửi và xử lý của hệ thống.
+`concatMap` waits for the local send operation of the previous reading to finish before sending the next reading. It does not wait for the server to confirm the reading was stored. To increase throughput, you can use `flatMap(this::sendReading, concurrency)` with an appropriate concurrency limit. Avoid unbounded concurrency or unbounded queues when devices emit faster than the system can send and process.
 
-Với nguồn dữ liệu realtime, hãy định nghĩa chính sách khi quá tải: giữ hàng đợi có giới hạn, loại bỏ mẫu cũ, chỉ giữ mẫu mới nhất, giảm tần suất lấy mẫu hoặc chuyển sang một kênh có xác nhận. Lựa chọn phụ thuộc vào việc mất một số mẫu có chấp nhận được hay không.
+For realtime data sources, define an overload policy: keep a bounded queue, drop oldest samples, keep only the latest sample, reduce sampling frequency, or switch to a confirmed channel. The choice depends on whether losing some samples is acceptable.
 
-## 5. Xác minh việc tiếp nhận ở phía server
+## 5. Verifying Ingestion on the Server Side
 
-Vì FNF không trả response nghiệp vụ, việc xác minh phải dựa trên dấu hiệu ở phía nhận hoặc một kênh kiểm tra riêng. Có ba mức thường gặp:
+Because FNF returns no business response, verification must rely on receiver-side signals or a separate query channel. Three levels are common:
 
-| Mức xác minh | Bằng chứng | Có thể kết luận |
+| Verification level | Evidence | Can conclude |
 | --- | --- | --- |
-| Handler được gọi | Log hoặc counter tại handler | Server đã đi vào handler |
-| Đã lưu bền | Bản ghi có `eventId` trong database hoặc hàng đợi bền vững | Sự kiện đã được lưu tại mốc được định nghĩa |
-| Đã xử lý nghiệp vụ | Trạng thái xử lý hoặc kết quả downstream | Công việc nghiệp vụ đã đạt trạng thái tương ứng |
+| Handler invoked | Log or counter inside the handler | Server entered the handler |
+| Durably stored | Record with `eventId` in database or durable queue | Event was saved at the defined milestone |
+| Business processed | Processing state or downstream result | Business work reached the corresponding state |
 
-### 5.1. Ghi log và metric tại server
+### 5.1. Logging and Metrics on the Server
 
-Ghi `eventId`, `deviceId` và kết quả lưu giúp đối chiếu từng sự kiện. Metric có thể theo dõi số reading nhận được, số reading lưu thành công, số lỗi validation, số bản trùng và độ trễ xử lý.
+Logging `eventId`, `deviceId`, and storage outcome enables per-event reconciliation. Metrics can track readings received, readings stored successfully, validation errors, duplicates, and processing latency.
 
-Không nên chỉ đếm số lần client gọi `.send()` rồi xem đó là số sự kiện server đã nhận. Counter có ý nghĩa xác minh phải được đặt tại handler hoặc sau bước lưu bền tương ứng.
+Do not count only client `.send()` calls and treat that as the count of events received by the server. Verification counters must sit at the handler or after the corresponding durable storage step.
 
-### 5.2. Kiểm tra trạng thái bằng request-response riêng
+### 5.2. Checking Status via a Separate Request-Response
 
-Nếu client cần biết một event đã được lưu hay chưa, có thể cung cấp route tra cứu bằng `eventId`:
+If the client needs to know whether an event has been stored, expose a lookup route by `eventId`:
 
 ```java
 public record SensorReceipt(
@@ -167,7 +167,7 @@ public Mono<SensorReceipt> status(String eventId) {
 }
 ```
 
-Client gửi FNF trước, sau đó dùng request-response riêng để hỏi trạng thái:
+The client sends via FNF first, then uses a separate request-response to query status:
 
 ```java
 public Mono<SensorReceipt> sendAndVerify(SensorReading reading) {
@@ -179,68 +179,68 @@ public Mono<SensorReceipt> sendAndVerify(SensorReading reading) {
 }
 ```
 
-Đoạn mã trên minh họa một lần tra cứu ngay sau thao tác gửi. Trong hệ thống thực tế, việc lưu ở server có thể hoàn tất muộn hơn lần tra cứu đầu tiên. Hãy dùng retry có giới hạn và timeout cho trường hợp chưa tìm thấy receipt, hoặc cung cấp một luồng trạng thái riêng. Route status phải phân biệt rõ “chưa thấy”, “đã nhận”, “đã lưu” và “đã xử lý”; không trả `accepted` trước khi đạt mốc lưu bền mà hệ thống cam kết.
+The snippet above illustrates a single lookup immediately after sending. In real systems, server-side persistence may finish later than the first lookup. Use bounded retries and timeouts when the receipt is not yet found, or expose a dedicated status stream. The status route must clearly distinguish "not seen yet," "received," "stored," and "processed"; never return `accepted` before reaching the durable milestone the system promises.
 
-Kênh status là một request-response độc lập, không phải ACK được gửi ngược lại cho FNF. Nếu cần xác nhận ngay và chính xác cho từng lệnh, request-response thường đơn giản hơn.
+The status channel is an independent request-response, not an ACK sent back for the FNF interaction. If immediate, exact confirmation is required for every command, request-response is usually simpler.
 
-### 5.3. Xác minh bằng dữ liệu lưu trữ
+### 5.3. Verifying via Persisted Storage
 
-Trong integration test hoặc vận hành, có thể truy vấn database theo `eventId` sau khi gửi. Đây là cách kiểm chứng trực tiếp mốc lưu bền. Khi dữ liệu được xử lý bất đồng bộ, truy vấn cần chờ trong một deadline hữu hạn thay vì giả định bản ghi xuất hiện ngay khi `.send()` hoàn tất.
+In integration tests or operations, you can query the database by `eventId` after sending. This directly verifies the durable storage milestone. When data is processed asynchronously, the query should wait within a finite deadline rather than assuming the record appears the instant `.send()` completes.
 
-## 6. Những điều FNF không xác nhận
+## 6. What FNF Does Not Confirm
 
-Cần tách riêng ba sự kiện:
+Keep three events separate:
 
-1. **Client gửi xong:** publisher `.send()` hoàn tất ở phía client.
-2. **Server nhận request:** frame tới server và handler được gọi.
-3. **Server xử lý xong:** dữ liệu đã được lưu hoặc công việc nghiệp vụ đã hoàn tất.
+1. **Client send finished:** the `.send()` publisher completed on the client side.
+2. **Server received request:** the frame arrived at the server and the handler was invoked.
+3. **Server finished processing:** data was saved or business work completed.
 
-FNF không gửi response để xác nhận bước 2 hoặc bước 3 cho client. Nếu kết nối mất trong lúc gửi, client có thể không biết server đã nhận payload trước khi kết nối đứt hay chưa. Nếu client retry, server có thể nhìn thấy cùng một reading nhiều lần.
+FNF sends no response to confirm step 2 or step 3 to the client. If the connection drops during sending, the client may not know whether the server received the payload before the break. If the client retries, the server may see the same reading multiple times.
 
-Vì vậy:
+Therefore:
 
-- Không diễn giải `Mono<Void>` hoàn tất là server đã ghi database.
-- Không giả định FNF có exactly-once delivery.
-- Không retry một sự kiện bằng ID mới; giữ nguyên `eventId` để server deduplicate.
-- Không bỏ qua lỗi ở handler server; ghi log, metric và đưa lỗi vào cơ chế retry hoặc dead-letter phù hợp.
-- Không dùng FNF cho thao tác cần kết quả quyết định ngay như thanh toán, cập nhật trạng thái quan trọng hoặc lệnh điều khiển cần xác nhận.
+- Do not interpret `Mono<Void>` completion as the server writing to the database.
+- Do not assume FNF provides exactly-once delivery.
+- Do not retry an event with a new ID; preserve `eventId` so the server can deduplicate.
+- Do not ignore errors in the server handler; record logs, emit metrics, and route errors to an appropriate retry or dead-letter mechanism.
+- Do not use FNF for operations requiring an immediate decisive outcome, such as payments, critical state updates, or control commands needing confirmation.
 
-Nếu mất dữ liệu là không thể chấp nhận, hãy cân nhắc request-response với ACK sau khi lưu bền, request-channel có giao thức xác nhận riêng, hoặc một message broker có lưu trữ và cơ chế consumer acknowledgment. Lựa chọn phải phản ánh yêu cầu độ bền và khả năng phục hồi của nghiệp vụ.
+If data loss is unacceptable, consider request-response with an ACK after durable persistence, request-channel with a custom acknowledgment protocol, or a message broker with persistence and consumer acknowledgments. The choice must reflect business durability and recovery requirements.
 
-## 7. Retry, chống trùng và thứ tự dữ liệu
+## 7. Retries, Deduplication, and Data Ordering
 
-Một client có thể gặp lỗi gửi do kết nối đóng, timeout hoặc lỗi transport. Khi retry, không thể luôn biết lần gửi trước đã tới server hay chưa. Cách xử lý an toàn là thiết kế thao tác lưu idempotent.
+A client may encounter send errors due to closed connections, timeouts, or transport failures. When retrying, it cannot always know whether the previous attempt reached the server. The safe way to handle this is designing idempotent persistence.
 
-Ví dụ:
+For example:
 
-- `eventId` là khóa duy nhất của một reading và được giữ nguyên qua mọi lần gửi lại.
-- Database đặt unique constraint trên `event_id`.
-- Nếu nhận event đã tồn tại, server không tạo bản ghi mới và có thể cập nhật metric `duplicate_event`.
-- `sequence` tăng theo từng thiết bị để phát hiện mất mẫu hoặc dữ liệu tới sai thứ tự.
-- Nếu cần xử lý đúng thứ tự, server phải có chính sách buffer/reorder hoặc từ chối sequence cũ; không dựa vào thứ tự hoàn tất của nhiều request FNF song song.
+- `eventId` is the unique key of a reading and remains unchanged across all retries.
+- The database enforces a unique constraint on `event_id`.
+- If an existing event is received, the server does not create a new record and can increment a `duplicate_event` metric.
+- `sequence` increments per device to detect missing samples or out-of-order arrival.
+- If strict ordering is required, the server must implement a buffer/reorder policy or reject stale sequences; never rely on completion order of concurrent FNF requests.
 
-Retry nên có giới hạn, backoff và jitter. Không retry vô hạn với payload không hợp lệ hoặc lỗi xác thực. Với sự kiện quan trọng, lưu reading vào outbox hoặc local durable queue trước khi gửi để tiến trình có thể tiếp tục sau khi thiết bị khởi động lại.
+Retries should have bounds, backoff, and jitter. Do not retry invalid payloads or authentication errors indefinitely. For critical events, save the reading to an outbox or local durable queue before sending so processing can resume after a device restart.
 
-## 8. Điều tiết tốc độ và xử lý quá tải
+## 8. Rate Regulation and Overload Handling
 
-FNF không cung cấp demand từ server cho từng reading. Vì vậy client phải chủ động kiểm soát tốc độ gửi và server phải có giới hạn tài nguyên rõ ràng.
+FNF provides no server-side demand per reading. Therefore, the client must proactively pace its send rate and the server must enforce clear resource limits.
 
-Một số biện pháp:
+Measures include:
 
-- Dùng `concatMap` hoặc `flatMap` với concurrency hữu hạn để giới hạn số thao tác gửi đang chạy ở client.
-- Giới hạn kích thước queue và chọn chính sách overflow phù hợp với loại telemetry.
-- Đặt giới hạn payload và kiểm tra kích thước trước khi encode.
-- Dùng rate limit theo thiết bị hoặc tenant ở server.
-- Theo dõi latency lưu dữ liệu, queue depth, số lỗi và số sự kiện trùng.
-- Nếu kết nối bật RSocket leasing, requester phải tuân thủ TTL và request count được peer cấp; lease giới hạn số request được khởi tạo, không xác nhận việc xử lý payload.
+- Using `concatMap` or `flatMap` with bounded concurrency to cap in-flight sends on the client.
+- Bounding queue sizes and choosing an overflow policy suited to the telemetry type.
+- Setting payload limits and checking sizes before encoding.
+- Enforcing per-device or per-tenant rate limits on the server.
+- Monitoring persistence latency, queue depth, error counts, and duplicate events.
+- If RSocket leasing is enabled on the connection, the requester must honor the TTL and request count granted by the peer; leases cap initiated requests and do not confirm payload processing.
 
-Nếu server cần điều tiết tốc độ dựa trên tải hiện tại và client phải biết chính xác khi nào được tiếp tục, hãy thiết kế cơ chế phản hồi hoặc chuyển sang interaction model phù hợp. Đừng coi FNF là một stream có backpressure ở cấp ứng dụng.
+If the server must throttle rates based on current load and the client needs to know exactly when to proceed, design a feedback mechanism or switch to a suitable interaction model. Do not treat FNF as a stream with application-level backpressure.
 
-## 9. Kiểm thử luồng gửi dữ liệu cảm biến
+## 9. Testing the Sensor Data Ingestion Flow
 
-Kiểm thử cần phân biệt thao tác gửi của client với hành vi nhận và lưu của server.
+Tests must separate the client's send operation from the server's receive and storage behavior.
 
-### 9.1. Kiểm tra thao tác gửi ở client
+### 9.1. Testing the Client Send Operation
 
 ```java
 StepVerifier.create(
@@ -250,46 +250,46 @@ StepVerifier.create(
         .verifyComplete();
 ```
 
-Bài kiểm thử này chỉ xác nhận publisher gửi hoàn tất theo API. Nó không chứng minh handler đã chạy hoặc database đã có bản ghi.
+This test only verifies that the send publisher completes according to the API. It does not prove the handler ran or that the database holds the record.
 
-### 9.2. Kiểm tra service lưu dữ liệu
+### 9.2. Testing the Persistence Service
 
-Kiểm thử `SensorService` riêng để xác nhận reading hợp lệ được lưu, event trùng không tạo bản ghi thứ hai, dữ liệu sai bị từ chối và lỗi repository được ghi nhận đúng cách.
+Unit test `SensorService` separately to verify that valid readings are saved, duplicate events do not create a second record, invalid data is rejected, and repository errors are recorded properly.
 
-### 9.3. Kiểm tra tích hợp end-to-end
+### 9.3. End-to-End Integration Testing
 
-1. Khởi động RSocket server và kết nối client bằng transport thực tế.
-2. Tạo reading với `eventId` cố định.
-3. Gửi qua route `sensors.reading` bằng FNF.
-4. Chờ trong một deadline hữu hạn và truy vấn receipt hoặc database theo `eventId`.
-5. Xác nhận dữ liệu đã lưu có đúng `deviceId`, `sequence`, timestamp và giá trị đo.
-6. Gửi lại cùng `eventId` để xác nhận server không tạo bản ghi trùng.
-7. Gửi payload sai hoặc mô phỏng lỗi lưu để kiểm tra log, metric và cơ chế xử lý lỗi phía server.
+1. Start the RSocket server and connect the client over the actual transport.
+2. Create a reading with a fixed `eventId`.
+3. Send via the `sensors.reading` route using FNF.
+4. Wait within a finite deadline and query the receipt or database by `eventId`.
+5. Verify the saved data has the expected `deviceId`, `sequence`, timestamp, and measurement values.
+6. Resend the same `eventId` to confirm the server creates no duplicate record.
+7. Send an invalid payload or simulate a storage failure to verify server-side logs, metrics, and error handling.
 
-Một test end-to-end có thể chờ trạng thái bằng Awaitility hoặc cơ chế polling tương đương. Không dùng `Thread.sleep` cố định làm bằng chứng rằng server đã xử lý xong; điều đó khiến test chậm và dễ flaky.
+An end-to-end test can await state using Awaitility or an equivalent polling mechanism. Do not use a fixed `Thread.sleep` as proof that the server finished processing; that makes tests slow and prone to flakiness.
 
-## 10. Khi nào nên dùng Fire-and-Forget?
+## 10. When Should Fire-and-Forget Be Used?
 
-FNF phù hợp với dữ liệu telemetry, metric, sự kiện quan sát hoặc thông báo mà client không cần kết quả cho từng lần gửi và hệ thống có chính sách chấp nhận mất dữ liệu hoặc xác minh riêng.
+FNF fits telemetry, metrics, observability events, or notifications where the client needs no per-send result and the system has a policy accepting data loss or performing separate verification.
 
-Nên cân nhắc interaction model khác nếu:
+Consider another interaction model if:
 
-- Client phải biết server đã lưu thành công trước khi tiếp tục: dùng request-response với ACK sau lưu bền.
-- Client gửi một luồng dữ liệu liên tục và cần điều tiết theo nhu cầu: xem xét request-stream hoặc request-channel cùng giao thức flow control phù hợp.
-- Dữ liệu phải tồn tại qua mất kết nối và tiến trình khởi động lại: dùng durable queue/outbox hoặc broker có lưu trữ.
-- Mỗi lệnh cần kết quả nghiệp vụ hoặc lỗi cụ thể: dùng request-response.
+- The client must know the server persisted successfully before continuing: use request-response with an ACK after durable storage.
+- The client sends a continuous data stream and needs demand-based throttling: consider request-stream or request-channel with an appropriate flow-control protocol.
+- Data must survive connection losses and process restarts: use a durable queue/outbox or persistent broker.
+- Each command requires a specific business outcome or error: use request-response.
 
-## 11. Checklist thực hành
+## 11. Practice Checklist
 
-- [ ] Mỗi sensor reading có `eventId` ổn định và `sequence` theo thiết bị.
-- [ ] Client và server thống nhất route, data MIME type và codec.
-- [ ] Server validate payload và xác thực quyền gửi của thiết bị.
-- [ ] Handler FNF trả về `Mono<Void>` và hoàn tất sau mốc xử lý đã định nghĩa.
-- [ ] Server ghi log/metric tại nơi nhận và nơi lưu bền.
-- [ ] Client hiểu `.send()` chỉ xác nhận thao tác gửi phía client, không phải ACK nghiệp vụ.
-- [ ] Retry giữ nguyên `eventId`; server deduplicate bằng khóa duy nhất.
-- [ ] Queue, concurrency, payload size và rate limit có giới hạn.
-- [ ] Integration test xác minh dữ liệu ở phía server bằng receipt hoặc database.
-- [ ] Nếu cần bảo đảm tiếp nhận, đã chọn cơ chế ACK hoặc lưu trữ bền phù hợp.
+- [ ] Each sensor reading has a stable `eventId` and per-device `sequence`.
+- [ ] Client and server agree on route, data MIME type, and codec.
+- [ ] Server validates payloads and verifies the device's permission to send.
+- [ ] FNF handler returns `Mono<Void>` and completes after the defined processing milestone.
+- [ ] Server writes logs/metrics at ingestion and durable storage points.
+- [ ] Client understands `.send()` only confirms the client-side send, not a business ACK.
+- [ ] Retries preserve `eventId`; server deduplicates via a unique key.
+- [ ] Queues, concurrency, payload sizes, and rate limits are bounded.
+- [ ] Integration tests verify data on the server via receipt or database.
+- [ ] If ingestion guarantees are required, an appropriate ACK or durable storage mechanism is chosen.
 
-Khi thực hành gửi sensor reading, hãy xác định trước mốc nào được gọi là “đã tiếp nhận” và đặt bằng chứng xác minh tại đúng mốc đó. FNF giúp gửi sự kiện nhẹ và không phải chờ response cho từng payload; độ tin cậy của toàn bộ quy trình vẫn phụ thuộc vào cách server lưu dữ liệu, cách client retry và cách hệ thống phát hiện sự kiện bị thiếu hoặc gửi trùng.
+When implementing sensor reading ingestion, define upfront which milestone counts as "ingested" and place verification evidence at that exact milestone. FNF keeps event sending lightweight without waiting for a response per payload; the reliability of the overall workflow still depends on how the server stores data, how the client retries, and how the system detects missing or duplicate events.

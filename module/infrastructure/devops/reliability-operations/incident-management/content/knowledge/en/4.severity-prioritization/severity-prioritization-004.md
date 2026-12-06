@@ -1,270 +1,270 @@
-# Đánh giá mất dữ liệu, sai dữ liệu và nguy cơ lộ thông tin
+# Assessing Data Loss, Data Corruption, and Potential Information Exposure
 
-Trong quản lý sự cố dịch vụ, một giao dịch được trả về thành công chưa chắc đã đúng; một cụm máy chủ đã khỏe chưa chắc dữ liệu được khôi phục; một lỗi chỉ tác động đến một tenant chưa chắc ít nghiêm trọng nếu dữ liệu của tenant đó bị lộ ra ngoài. **Mất dữ liệu, sai dữ liệu và nguy cơ lộ thông tin** là ba loại tác động phải được đánh giá riêng vì có cách phát hiện, mức độ đảo ngược và hậu quả khác nhau.
+In service incident management, a transaction returning success is not necessarily accurate; a healthy server cluster does not mean data has been recovered; a bug affecting a single tenant is not necessarily minor if that tenant's data was exposed externally. **Data loss, data corruption, and potential information exposure** are three impact types that must be assessed separately because their detection methods, reversibility, and consequences differ.
 
-Bài học thuộc chương **Phân cấp và ưu tiên** của module **DEVOPS_INCIDENT_MANAGEMENT**. Mục tiêu là giúp người trực, Incident Commander (IC), chủ dữ liệu và nhóm an ninh phối hợp từ phát hiện, đánh giá severity, chặn tổn hại, điều tra, xác nhận phục hồi, truyền thông khẩn cấp đến postmortem không đổ lỗi và cải tiến runbook.
+This lesson belongs to the **Severity and Prioritization** chapter of the **DEVOPS_INCIDENT_MANAGEMENT** module. Its goal is to help on-call engineers, Incident Commanders (ICs), data owners, and security teams coordinate from detection, severity assessment, harm containment, investigation, recovery verification, and urgent communication through to blameless postmortems and runbook improvement.
 
-> **Quy tắc quyết định:** Đánh giá sự cố dữ liệu dựa trên **bản chất dữ liệu, phạm vi đối tượng bị ảnh hưởng, hậu quả thực tế hoặc có căn cứ, thời gian phơi nhiễm/sai lệch, khả năng khôi phục và độ chắc chắn của chứng cứ**. Không dùng tỷ lệ lỗi HTTP, phần trăm khách hàng hay số bản ghi như thước đo duy nhất.
+> **Decision Rule:** Evaluate data incidents based on **data nature, affected subject scope, actual or credible consequences, exposure/corruption duration, recoverability, and evidence certainty**. Never use HTTP error rates, customer percentages, or record counts as the sole yardstick.
 
-Các mức `SEV1–SEV4` được dùng dưới đây chỉ là **thang minh họa để học cách lập luận**, không phải chuẩn chung. Tổ chức phải dùng định nghĩa severity, cơ chế khai báo sự cố bảo mật, quyền truy cập chứng cứ, nghĩa vụ thông báo và quy trình khôi phục đã được phê duyệt của mình.
+The `SEV1–SEV4` levels used below are **an illustrative scale for learning how to reason**, not a universal standard. Organizations must apply their own approved severity definitions, security incident declaration mechanisms, evidence access controls, notification obligations, and recovery procedures.
 
-## 1. Phân biệt ba dạng tác động đến dữ liệu
+## 1. Distinguishing Three Types of Data Impact
 
-### 1.1. Mất dữ liệu (data loss)
+### 1.1. Data Loss
 
-**Mất dữ liệu** xảy ra khi nội dung lẽ ra phải được lưu giữ hoặc có thể truy xuất không còn sẵn có đúng như yêu cầu nghiệp vụ. Tác động có thể là vĩnh viễn hoặc tạm thời; hiện tượng “không đọc được” không tự động chứng minh dữ liệu đã bị xóa.
+**Data loss** occurs when content that should have been retained or retrievable is no longer available as required by the business. The impact may be permanent or temporary; "unreadable right now" does not automatically prove data was deleted.
 
-Ví dụ:
+Examples:
 
-- Người dùng cập nhật hồ sơ thành công nhưng bản ghi biến mất sau thao tác rollback hoặc failover.
-- Hệ thống lưu trữ xóa nhầm một tập đối tượng; backup chỉ chứa dữ liệu đến 30 phút trước.
-- Hàng đợi mất một số message chưa được xử lý; đơn hàng chưa bao giờ đến hệ thống downstream.
-- Partition không truy cập được khiến dữ liệu hiện không đọc được, nhưng dữ liệu vẫn tồn tại trên bản sao khỏe.
+- A user updates a profile successfully, yet the record disappears after a rollback or failover.
+- Storage accidentally deletes a set of objects; backups only cover up to 30 minutes earlier.
+- A queue drops unprocessed messages; orders never reach downstream systems.
+- An unreachable partition makes data currently unreadable, even though the data still exists on healthy replicas.
 
-Phải phân biệt **mất khả năng truy cập** với **mất nội dung thật**. Khi chưa có bằng chứng, ghi “không truy xuất được dữ liệu” thay vì khẳng định “dữ liệu đã bị xóa vĩnh viễn”. Dù vậy, nếu khả năng mất vĩnh viễn là đáng kể, không được trì hoãn escalation chỉ vì chưa thể chứng minh.
+Distinguish **loss of accessibility** from **loss of actual content**. Before proof exists, record "data inaccessible" rather than claiming "data permanently deleted". Even so, if the chance of permanent loss is significant, never delay escalation simply because proof is incomplete.
 
-### 1.2. Sai dữ liệu (data corruption / incorrect data)
+### 1.2. Data Corruption / Incorrect Data
 
-**Sai dữ liệu** là trạng thái dữ liệu hoặc kết quả nghiệp vụ không đáp ứng các bất biến đã thống nhất, dù bản ghi vẫn tồn tại và API có thể trả `200 OK`.
+**Data corruption** is a state where data or business outcomes violate agreed invariants, even though records still exist and APIs may return `200 OK`.
 
-Các hình thức thường gặp:
+Common forms:
 
-| Dạng sai lệch | Ví dụ | Hậu quả có thể xảy ra |
+| Discrepancy Type | Example | Potential Consequence |
 |---|---|---|
-| Sai giá trị | Giá bán, thuế, số dư, quyền lợi hoặc điểm thưởng sai | Tranh chấp giao dịch, thiệt hại tài chính, khó đối soát |
-| Sai quan hệ/trạng thái | Thanh toán đã ghi nhận nhưng đơn vẫn ở trạng thái chờ | Giao hàng sai, hoàn tiền nhầm, trải nghiệm khách hàng không nhất quán |
-| Ghi trùng | Một lần thanh toán tạo hai hiệu ứng ghi tiền | Thu phí trùng, dữ liệu kế toán không chính xác |
-| Ghi thiếu | Một phần batch không được cập nhật, trong khi job báo thành công | Báo cáo thiếu, hệ thống phụ thuộc đưa ra quyết định sai |
-| Dữ liệu cũ vượt ngưỡng | Màn hình tồn kho hiển thị dữ liệu từ nhiều giờ trước | Bán vượt tồn kho, quyết định trên dữ liệu lỗi thời |
-| Sai đối tượng/khóa | Gán tài liệu của khách hàng A cho đơn của B | Vừa sai dữ liệu vừa có thể tạo nguy cơ lộ thông tin |
+| Wrong value | Wrong price, tax, balance, entitlement, or reward points | Transaction disputes, financial loss, hard reconciliation |
+| Wrong relation/state | Payment recorded yet order remains pending | Wrong fulfillment, erroneous refunds, inconsistent user experience |
+| Duplicate writes | One payment generates two ledger credit effects | Duplicate billing, inaccurate accounting records |
+| Missing writes | Part of a batch was not updated while the job reported success | Incomplete reports, downstream systems making wrong decisions |
+| Data stale beyond threshold | Inventory screen shows data from hours ago | Overselling, decisions made on outdated data |
+| Wrong party/key | Attaching customer A's document to B's order | Both corrupt data and potential information exposure |
 
-Các hệ thống có **eventual consistency** có thể tạm thời khác trạng thái giữa các bản sao trong khoảng được thiết kế. Chỉ xem là incident khi độ lệch vượt hợp đồng nghiệp vụ, vi phạm bất biến, gây hại hoặc kéo dài quá ngưỡng cho phép; phải nêu ngưỡng và thời điểm so sánh.
+Systems using **eventual consistency** may temporarily show differences across replicas within their designed bounds. Treat it as an incident only when divergence exceeds business contracts, violates invariants, causes harm, or persists beyond permitted thresholds; specify the threshold and comparison timestamp.
 
-### 1.3. Nguy cơ lộ thông tin (potential information exposure)
+### 1.3. Potential Information Exposure
 
-**Lộ thông tin** liên quan đến tính bí mật: dữ liệu được hiển thị, truyền, lưu hoặc cho phép truy cập vượt quá phạm vi được ủy quyền. Một cấu hình sai tạo đường truy cập trái phép có thể là **nguy cơ lộ**, ngay cả khi chưa có bằng chứng ai đã xem; không được đồng nhất “chưa thấy log truy cập” với “không ai truy cập”.
+**Information exposure** concerns confidentiality: data is displayed, transmitted, stored, or accessible beyond authorized scope. A misconfiguration creating an unauthorized access path constitutes **potential exposure**, even without evidence that anyone viewed it; never equate "no access logs seen" with "nobody accessed it".
 
-Ví dụ:
+Examples:
 
-- API thiếu kiểm tra quyền đối tượng, khiến tenant A có thể đọc dữ liệu tenant B.
-- File xuất báo cáo chứa thông tin nhạy cảm được đặt ở đường dẫn công khai.
-- Token, thông tin xác thực hoặc dữ liệu người dùng xuất hiện trong log được chia sẻ rộng.
-- Snapshot/backup có thông tin nhạy cảm bị cấp quyền đọc không phù hợp.
-- Một email thông báo gửi nhầm tài liệu cho người nhận không được phép.
+- An API lacks object-level authorization checks, allowing Tenant A to read Tenant B's data.
+- An exported report file containing sensitive information is placed at a public URL.
+- Tokens, credentials, or user data appear in broadly shared logs.
+- Snapshots/backups containing sensitive information are granted improper read permissions.
+- A notification email sends a document to an unauthorized recipient.
 
-Cần phân biệt các trạng thái điều tra:
+Distinguish investigation states:
 
-| Trạng thái | Điều đã biết | Cách diễn đạt |
+| State | What Is Known | How to Phrase |
 |---|---|---|
-| **Phát hiện điểm yếu có thể dẫn đến lộ** | Có đường truy cập hoặc cấu hình đáng ngờ; chưa xác minh dữ liệu đã được tiếp cận | “Có khả năng truy cập ngoài phạm vi cho phép; đang xác minh” |
-| **Xác nhận có thể đọc được trái phép** | Đã chứng minh tài khoản không được ủy quyền có thể đọc nội dung | “Đã xác nhận đường truy cập trái phép; chưa xác minh có lượt truy cập thực tế” |
-| **Có bằng chứng đã được truy cập/chia sẻ** | Log, audit, báo cáo đối tác hoặc chứng cứ khác chứng minh hành vi | “Đã xác nhận truy cập/chia sẻ trái phép trong phạm vi được kiểm tra” |
-| **Chưa xác định đầy đủ** | Log thiếu, dữ liệu lưu nơi khác hoặc không biết bản sao đã được tạo chưa | “Phạm vi và mức tiếp cận chưa xác định đầy đủ” |
+| **Vulnerability/misconfiguration detected** | Suspicious access path or config exists; not yet verified if data is readable | "Potential access outside authorized scope; verifying" |
+| **Unauthorized readability confirmed** | Proven that an unauthorized account can read content | "Confirmed unauthorized access path; actual access events not yet verified" |
+| **Evidence of actual access/sharing** | Logs, audits, partner reports, or other proof confirm the event | "Confirmed unauthorized access/sharing within audited scope" |
+| **Not fully determined** | Missing logs, data stored elsewhere, or unknown if copies were made | "Scope and extent of access not yet fully determined" |
 
-Không tuyên bố “dữ liệu đã bị đánh cắp” chỉ từ một cấu hình sai. Đồng thời, **thiếu bằng chứng khai thác không có nghĩa an toàn**: thời gian mở quyền, loại dữ liệu và khả năng bị truy cập vẫn phải được đưa vào đánh giá và escalation.
+Do not declare "data was stolen" solely from a misconfiguration. At the same time, **lack of exploitation evidence does not mean safe**: exposure window, data type, and accessibility must still factor into assessment and escalation.
 
-### 1.4. Ba dạng có thể xảy ra đồng thời
+### 1.4. All Three Forms Can Occur Together
 
-Một thay đổi mã hóa sai có thể làm không đọc được dữ liệu, tạo bản ghi bị hỏng và vô tình ghi thông tin nhạy cảm ra log. Một lỗi ánh xạ tenant có thể làm kết quả sai cho cả người nhận lẫn người sở hữu dữ liệu, đồng thời tiết lộ thông tin.
+A flawed encryption change can make data unreadable, produce corrupted records, and accidentally write sensitive details into logs. A tenant-mapping bug can return wrong results to both the recipient and the data owner while disclosing information.
 
-Đừng ép incident vào đúng một nhãn. Trong hồ sơ, ghi **loại tác động đã xác nhận**, **loại tác động còn nghi ngờ** và **mức độ chắc chắn** cho từng loại. Severity cuối cùng phải phản ánh hậu quả đáng kể nhất có căn cứ và điều kiện ngoại lệ của tổ chức.
+Do not force an incident into a single label. In the record, document **confirmed impact types**, **suspected impact types**, and **confidence level** for each. Final severity must reflect the most significant substantiated consequence and organizational exception rules.
 
-## 2. Đánh giá phạm vi: dữ liệu nào, của ai và ở đâu?
+## 2. Assessing Scope: Which Data, Whose, and Where?
 
-### 2.1. Xác định tài sản và mức nhạy cảm
+### 2.1. Identify Assets and Sensitivity Levels
 
-Một bản ghi log vận hành không chứa thông tin nhạy cảm, bản ghi thanh toán, lịch sử bệnh án, khóa truy cập dịch vụ và tài liệu nội bộ không có cùng mức hậu quả khi mất hoặc lộ. Chủ dữ liệu cần xác định **mức phân loại** theo chính sách thực tế của tổ chức.
+Operational logs with no sensitive content, payment records, medical histories, service access keys, and internal documents do not carry the same consequence when lost or exposed. Data owners must identify **classification levels** per actual organizational policy.
 
-Các câu hỏi đầu tiên:
+First questions:
 
-1. **Loại dữ liệu:** nội dung người dùng tạo, đơn hàng, lịch sử giao dịch, thông tin tài khoản, dữ liệu cá nhân, bí mật xác thực, cấu hình, bản ghi audit?
-2. **Vai trò dữ liệu:** nguồn sự thật (system of record), bản sao cache, dữ liệu có thể tính lại hay thông tin chỉ tồn tại một lần?
-3. **Mức nhạy cảm:** công khai, nội bộ, mật, bị hạn chế theo chính sách; có dữ liệu định danh, tài chính, quyền truy cập hoặc an toàn không?
-4. **Quyền sở hữu và đối tượng:** bao nhiêu chủ thể dữ liệu, khách hàng/tenant, đối tác, người dùng ở mỗi nhóm?
-5. **Phụ thuộc:** dịch vụ hay hệ thống downstream nào đã nhận/sao chép/sử dụng dữ liệu bị ảnh hưởng?
-6. **Hạn sử dụng và lưu giữ:** dữ liệu có cần đáp ứng một hạn nghiệp vụ hoặc nghĩa vụ lưu trữ nào không?
+1. **Data type:** User-generated content, orders, transaction history, account info, personal data, auth secrets, configuration, audit records?
+2. **Data role:** System of record, cached copy, recomputable data, or once-only information?
+3. **Sensitivity level:** Public, internal, confidential, restricted per policy; does it include identifying, financial, access-control, or safety data?
+4. **Ownership and subjects:** How many data subjects, customers/tenants, partners, and users per group?
+5. **Dependencies:** Which downstream services or systems received, copied, or used the affected data?
+6. **Usage and retention deadlines:** Must the data meet any business cutoff or retention obligation?
 
-**Không áp các mức nhạy cảm từ ví dụ học thuật vào hệ thống thật.** Chỉ người được ủy quyền theo chính sách của tổ chức mới xác nhận phân loại chính thức và yêu cầu xử lý.
+**Never apply academic example sensitivity levels to real systems.** Only roles authorized by organizational policy confirm official classification and handling requirements.
 
-### 2.2. Phạm vi được xác nhận và phạm vi có khả năng bị ảnh hưởng
+### 2.2. Confirmed Scope vs. Potentially Affected Scope
 
-Nên lưu ít nhất ba tập:
+Track at least three sets:
 
-- **Confirmed affected:** các bản ghi/chủ thể đã chứng minh bị mất, sai hoặc lộ bằng chứng cụ thể.
-- **Potentially affected:** tập còn có khả năng ảnh hưởng do cùng đường ghi, quyền truy cập, thời gian lỗi hoặc nguồn dữ liệu nhưng chưa kiểm chứng.
-- **Verified unaffected:** tập đã được kiểm tra bằng phương pháp có độ bao phủ đủ tin cậy và kết luận không bị tác động.
+- **Confirmed affected:** Records/subjects proven lost, corrupt, or exposed via specific evidence.
+- **Potentially affected:** Set still at risk due to sharing the same write path, permissions, error window, or data source, not yet verified.
+- **Verified unaffected:** Set checked by a method with reliable coverage and concluded unimpacted.
 
-Ví dụ: xác minh 120 hóa đơn bị tính sai; thay đổi tính toán đã được triển khai cho 6.000 hóa đơn trong khoảng thời gian sự cố. Không ghi “chỉ 120 bị ảnh hưởng” khi mới kiểm tra một phần. Báo cáo phải nêu **120 hóa đơn sai đã xác nhận; tối đa 6.000 hóa đơn thuộc phạm vi cần đối soát**, rồi cập nhật khi xác minh xong.
+Example: 120 invoices confirmed miscalculated; the buggy calculation rolled out across 6,000 invoices during the incident window. Do not write "only 120 affected" after checking only a subset. Report **120 confirmed wrong invoices; up to 6,000 invoices in scope requiring reconciliation**, then update once verified.
 
-Với dữ liệu lộ, số tài khoản có thể truy cập một đối tượng **không đồng nghĩa số người đã thực sự truy cập**. Ghi riêng số tài khoản có khả năng tiếp cận, số lượt truy cập xác nhận và phạm vi mà log không đủ kết luận.
+For exposure, the number of accounts able to access an object **does not equal the number of people who actually accessed it**. Record separately the accounts with potential access, confirmed access events, and periods where logs are inconclusive.
 
-### 2.3. Các thước đo phù hợp từng dạng
+### 2.3. Appropriate Measures by Type
 
-| Loại tác động | Câu hỏi và thước đo | Cạm bẫy |
+| Impact Type | Questions and Measures | Pitfalls |
 |---|---|---|
-| Mất dữ liệu | Số đối tượng mất, khoảng thời gian ghi không phục hồi, transaction/event ID thiếu, RPO thực tế, tập người dùng không thể khôi phục | “Có backup” không có nghĩa backup đầy đủ và có thể restore an toàn |
-| Sai dữ liệu | Số đối tượng vi phạm bất biến, số giao dịch sai, giá trị/tiền ảnh hưởng, độ trễ phát hiện, mức lan sang downstream | Đếm record mà bỏ qua một record điều khiển hàng triệu giao dịch |
-| Nguy cơ lộ | Loại dữ liệu, số chủ thể/tập có thể bị tiếp cận, người/cơ chế truy cập, thời gian mở quyền, bằng chứng truy cập và bản sao | Đồng nhất “log không có truy cập” với “không có truy cập” khi log chưa đầy đủ |
-| Tác động hỗn hợp | Giao giữa ba tập, hệ thống phụ thuộc, mất khả năng phục vụ hoặc xác minh dữ liệu | Cộng các tập người dùng trùng lặp gây phóng đại hoặc đếm thiếu |
+| Data loss | Count of lost objects, unrecoverable write window, missing transaction/event IDs, actual RPO, unrecoverable user set | "We have backups" does not mean backups are complete and safely restorable |
+| Data corruption | Count of invariant-violating objects, wrong transactions, monetary amount affected, detection lag, downstream spread | Counting records while missing one record governing millions of transactions |
+| Potential exposure | Data types, count of potentially exposed subjects/records, who/how accessible, duration open, access evidence and copies | Equating "logs show no access" with "no access" when logs are incomplete |
+| Mixed impact | Intersection of sets, dependent systems, loss of service or verification capability | Summing overlapping user sets causes inflation or undercounting |
 
-Cần khử trùng theo **định danh phù hợp** (subject ID, transaction ID, order ID, object ID) và bảo vệ những định danh này trong bản ghi incident. Dashboard tổng hợp chỉ nên chứa số liệu cần thiết; danh sách dữ liệu nhạy cảm phải nằm trong hệ thống kiểm soát quyền phù hợp.
+Deduplicate by **appropriate identifiers** (subject ID, transaction ID, order ID, object ID) and protect those identifiers in incident records. Aggregate dashboards should contain only necessary counts; lists of sensitive data belong in properly access-controlled systems.
 
-## 3. Đánh giá khả năng khôi phục và mức độ không thể đảo ngược
+## 3. Assessing Recoverability and Irreversibility
 
-### 3.1. Có bản sao chưa đồng nghĩa có khả năng khôi phục
+### 3.1. Having a Copy Does Not Equal Recoverability
 
-Với sự cố mất hoặc sai dữ liệu, cần xác minh:
+For data loss or corruption, verify:
 
-- **Bản gốc hoặc nguồn sự thật nào** đang đáng tin? Có snapshot, backup, nhật ký thay đổi (WAL/binlog/event log) hay dữ liệu đối soát bên ngoài không?
-- **Thời điểm bản sao được tạo** so với thời điểm bắt đầu lỗi: backup sau khi dữ liệu đã sai có thể chứa chính lỗi đó.
-- **Tính độc lập:** bản sao có nằm ở cùng tài khoản, vùng, miền quyền hoặc tuyến replication đã bị ảnh hưởng không?
-- **Tính nhất quán:** snapshot có bảo toàn quan hệ giữa bảng, message offset và trạng thái giao dịch hay chỉ lưu từng phần?
-- **Thời gian restore:** khôi phục tới trạng thái dùng được cần bao lâu, có gây gián đoạn mới, mất thay đổi hợp lệ sau mốc khôi phục hay không?
-- **Khả năng kiểm chứng:** đã thực sự restore trong môi trường cô lập và đối soát kết quả chưa?
+- **Which origin or system of record** is trustworthy? Are there snapshots, backups, change logs (WAL/binlog/event logs), or external reconciliation records?
+- **When was the copy taken** relative to error start: a backup taken after data corrupted may contain the bug itself.
+- **Independence:** Does the copy sit in the same account, region, permission domain, or replication pipeline that was affected?
+- **Consistency:** Does the snapshot preserve cross-table relations, message offsets, and transaction states, or only partial slices?
+- **Restore duration:** How long to restore to a usable state, and will it cause new outages or lose valid changes after the restore point?
+- **Verifiability:** Has restore actually been tested in an isolated environment and reconciled?
 
-Một hệ thống có thể có backup “thành công” nhưng **không khôi phục được** vì khóa giải mã không còn, đối tượng không đầy đủ, bản sao nằm trong cùng vùng hỏng hoặc các bản ghi sau backup không thể replay an toàn.
+A system can have "successful" backups yet **be unrecoverable** because decryption keys are gone, objects are incomplete, copies sit in the same damaged zone, or post-backup records cannot be safely replayed.
 
-### 3.2. Phân biệt RPO, RTO và mất dữ liệu thực tế
+### 3.2. Distinguishing RPO, RTO, and Actual Data Loss
 
-- **RPO (Recovery Point Objective):** mức mất dữ liệu theo thời gian mà tổ chức đặt mục tiêu chịu được trong kịch bản khôi phục.
-- **RTO (Recovery Time Objective):** thời gian mục tiêu để khôi phục chức năng/dịch vụ theo định nghĩa đã thống nhất.
-- **Recovery point thực tế:** thời điểm dữ liệu cuối cùng có thể được khôi phục chính xác, đã xác minh.
-- **Mất dữ liệu thực tế:** những thay đổi/đối tượng hợp lệ không thể tái tạo hoặc truy xuất sau khi thực hiện kế hoạch khôi phục.
+- **RPO (Recovery Point Objective):** Time-based data loss tolerance targeted by the organization in a recovery scenario.
+- **RTO (Recovery Time Objective):** Target time to restore function/service per agreed definitions.
+- **Actual recovery point:** Latest timestamp to which data can be accurately restored, verified.
+- **Actual data loss:** Valid changes/objects that cannot be reconstructed or retrieved after executing the recovery plan.
 
-Ví dụ, backup gần nhất lúc 10:00; sự cố lúc 10:17; nhật ký giao dịch xác thực còn đủ để replay đến 10:15. **Không kết luận đã mất 17 phút dữ liệu**, vì có thể khôi phục đến 10:15; cũng không khẳng định chỉ mất 2 phút trước khi đối soát và xác minh nhật ký replay. RPO không phải số phút mất dữ liệu đo được.
+Example: latest backup at 10:00; incident at 10:17; verified transaction logs suffice to replay up to 10:15. **Do not conclude 17 minutes of data were lost**, since recovery can reach 10:15; nor claim only 2 minutes were lost before reconciling and verifying log replay. RPO is not measured data-loss minutes.
 
-Công thức ước lượng theo thời điểm (chỉ có ý nghĩa khi dữ liệu ghi tương đối liên tục và mốc đáng tin):
+Time-based estimation formula (meaningful only when writes are relatively continuous and timestamps are reliable):
 
 ```text
-Khoảng thiếu tiềm năng =
-  thời điểm ghi cuối cần được bảo toàn
-  - thời điểm dữ liệu cuối đã được xác minh khôi phục chính xác
+Potential gap =
+  timestamp of last valid write needing preservation
+  - timestamp of latest verified accurate recovery point
 
-Mất thực tế =
-  tập thao tác hợp lệ không khôi phục/không tái tạo được
-  (cần xác nhận bằng định danh và đối soát, không chỉ trừ thời gian)
+Actual loss =
+  valid operations unrecoverable / non-reconstructible
+  (must be confirmed via IDs and reconciliation, not mere time subtraction)
 ```
 
-### 3.3. Các nhóm khôi phục để dùng khi phân cấp
+### 3.3. Recovery Categories for Classification
 
-| Trạng thái khôi phục | Bằng chứng cần có | Ý nghĩa severity |
+| Recovery Status | Required Evidence | Severity Meaning |
 |---|---|---|
-| **Khôi phục đã kiểm chứng** | Restore cô lập, đối soát theo khóa và bất biến, dữ liệu đủ và an toàn | Có cơ sở giảm mức hậu quả dự kiến, nhưng vẫn ghi ảnh hưởng đã xảy ra |
-| **Có khả năng khôi phục, chưa kiểm chứng** | Tồn tại backup/log phù hợp nhưng chưa thử hoặc thiếu một số thành phần | Không tự hạ severity chỉ vì “có bản backup” |
-| **Khôi phục một phần** | Một tập khôi phục được; phần còn lại chưa xác định hoặc không thể phục hồi | Cần định lượng và công bố rõ phần dữ liệu chưa hoàn tất |
-| **Không thể khôi phục** | Đã xác minh thiếu mọi nguồn đáng tin hoặc đối soát thất bại không sửa được | Hậu quả có thể đặc biệt nghiêm trọng, tùy bản chất dữ liệu |
-| **Đang gây sai/mất mới** | Luồng ghi hoặc job lỗi còn hoạt động | Priority khống chế rất cao; severity đánh giá theo tác động thực và rủi ro có căn cứ |
+| **Verified recoverable** | Isolated restore, keyed and invariant reconciliation, data complete and safe | Basis to reduce expected consequence, while still recording impact that occurred |
+| **Potentially recoverable, unverified** | Suitable backups/logs exist but untested or missing some components | Do not auto-downgrade severity just because "backups exist" |
+| **Partially recoverable** | One subset recoverable; remainder unknown or unrecoverable | Quantify and transparently state incomplete portion |
+| **Unrecoverable** | Confirmed lack of any reliable source or irreconcilable verification failure | Consequences may be exceptionally severe depending on data nature |
+| **Actively corrupting/losing data** | Faulty write path or job still running | Containment priority very high; severity judged by real impact and credible risk |
 
-Với dữ liệu lộ, **thu hồi quyền truy cập không đảo ngược được kiến thức mà người nhận có thể đã thu được**. Vì vậy “đã đóng public bucket” là bằng chứng khống chế đường truy cập, chưa phải bằng chứng các bản sao được thu hồi hoặc không có truy cập trước đó.
+For exposed data, **revoking access does not undo knowledge recipients may have already obtained**. Therefore, "closed the public bucket" is evidence of access-path containment, not proof that copies were recalled or no prior access occurred.
 
-## 4. Định nghĩa severity theo hậu quả dữ liệu
+## 4. Defining Severity by Data Consequences
 
-### 4.1. Ma trận minh họa về mức tác động
+### 4.1. Illustrative Impact Matrix
 
-| Khung severity tham khảo | Mất dữ liệu | Sai dữ liệu | Lộ thông tin / nghi ngờ lộ |
+| Reference Severity Frame | Data Loss | Data Corruption | Exposure / Suspected Exposure |
 |---|---|---|---|
-| **SEV1 — Đặc biệt nghiêm trọng** | Mất không thể phục hồi dữ liệu thiết yếu ở phạm vi lớn hoặc gây hậu quả đặc biệt nghiêm trọng | Sai trạng thái cốt lõi gây tổn hại đáng kể, diện rộng hoặc khó đảo ngược | Xác nhận hoặc có căn cứ mạnh về phơi nhiễm dữ liệu rất nhạy cảm với hậu quả lớn theo chính sách |
-| **SEV2 — Nghiêm trọng** | Mất một tập dữ liệu quan trọng, khả năng khôi phục chưa chắc chắn hoặc gián đoạn nặng | Dữ liệu nghiệp vụ sai ảnh hưởng đáng kể, cần đối soát và sửa chữa | Đường truy cập trái phép đã xác minh hoặc rủi ro nghiêm trọng trên tập nhạy cảm, phạm vi đang điều tra |
-| **SEV3 — Trung bình** | Mất hẹp, dữ liệu có thể khôi phục đã được kiểm chứng, hậu quả giới hạn | Sai hẹp, phát hiện sớm, sửa được an toàn và chưa lan rộng | Sai cấu hình phạm vi giới hạn, không có bằng chứng phơi nhiễm nội dung nhạy cảm, sau khi đánh giá chuyên trách |
-| **SEV4 — Thấp** | Lỗi trên dữ liệu không quan trọng hoặc bản sao có thể tái tạo, không gây hại đáng kể | Sai hiển thị nhỏ, không ảnh hưởng kết quả nghiệp vụ và không tạo tồn dư | Sự kiện không tiếp cận dữ liệu nhạy cảm, tác động được xác nhận là nhỏ theo chính sách |
+| **SEV1 — Exceptionally Severe** | Irreversible loss of essential data at large scale or causing exceptionally severe harm | Core state corruption causing significant, widespread, or hard-to-reverse harm | Confirmed or strongly substantiated exposure of highly sensitive data with major consequences per policy |
+| **SEV2 — Severe** | Loss of an important dataset, uncertain recoverability, or severe disruption | Business data wrong causing significant impact, needing reconciliation and repair | Confirmed unauthorized access path or serious risk on sensitive set, scope under investigation |
+| **SEV3 — Moderate** | Narrow loss, verified recoverable data, limited consequences | Narrow error, caught early, safely fixable, and unspread | Limited-scope misconfiguration, no evidence of sensitive content exposure after specialist review |
+| **SEV4 — Low** | Error on non-critical data or regenerable copy causing no material harm | Minor display glitch, no business outcome impact and no residual effect | Event did not reach sensitive data, impact confirmed minor per policy |
 
-Bảng này là **khung suy nghĩ, không phải công cụ tự động chấm điểm**. Một bản ghi duy nhất có thể chứa bí mật truy cập quan trọng, nên số lượng nhỏ không đủ để hạ mức. Một sự cố không thể phục hồi dữ liệu của một khách hàng có nghĩa vụ quan trọng cũng có thể rất nặng. Ngược lại, mất một bản cache công khai có thể tái tạo nhanh không tương đương mất dữ liệu nguồn.
+This table is **a thinking framework, not an auto-scoring tool**. A single record can hold a critical access secret, so small count is insufficient to lower severity. An incident losing unrecoverable data for one customer with critical obligations can also be very severe. Conversely, losing a fast-regenerable public cache does not equal losing source data.
 
-Không đưa ra con số phổ quát như “hơn 100 khách hàng = SEV1”. Ngưỡng thực phải được xây dựng từ phân loại dữ liệu, hành trình người dùng, SLO/nghĩa vụ nghiệp vụ và được chủ dữ liệu cùng vai trò an ninh/pháp lý phù hợp phê duyệt.
+Do not state universal numbers like "over 100 customers = SEV1". Real thresholds must be built from data classification, user journeys, SLOs/business obligations, and approved by data owners alongside security/legal roles.
 
-### 4.2. Các tín hiệu buộc phải đánh giá khẩn
+### 4.2. Signals Requiring Urgent Assessment
 
-Không chờ ngưỡng phần trăm khi có:
+Do not wait for percentage thresholds when encountering:
 
-1. **Dữ liệu có thể bị hủy không thể phục hồi** hoặc job/replication tiếp tục phá hủy bản tốt.
-2. **Dữ liệu cá nhân/nhạy cảm hoặc bí mật xác thực** có thể đã được truy cập bởi chủ thể không được phép.
-3. **Sai tiền, sai quyền sở hữu hoặc sai đối tượng** có nguy cơ gây thiệt hại và lan đến nhiều hệ thống.
-4. **Bằng chứng bị mất hoặc audit không đầy đủ** trong sự cố tiềm tàng nghiêm trọng.
-5. **Tác động đến an toàn, nghĩa vụ hợp đồng hay quy trình cần tính toàn vẹn cao** theo phân loại của tổ chức.
+1. **Data may be irreversibly destroyed** or a job/replication keeps destroying good copies.
+2. **Personal/sensitive data or authentication secrets** may have been accessed by unauthorized parties.
+3. **Wrong money, wrong ownership, or wrong party mapping** risks harm and spread across systems.
+4. **Evidence is missing or audits are incomplete** during a potentially severe incident.
+5. **Impact on safety, contractual obligations, or high-integrity workflows** per organizational classification.
 
-Các tín hiệu này kích hoạt **triage thận trọng và escalation chuyên biệt**. Chúng không mặc định có cùng SEV trong mọi công ty. IC xác nhận mức tạm thời theo chính sách, giao chủ dữ liệu/nhóm bảo mật điều tra và cập nhật khi có thêm bằng chứng.
+These signals trigger **conservative triage and specialized escalation**. They do not default to the same SEV in every company. The IC confirms a provisional level per policy, assigns data/security owners to investigate, and updates as evidence arrives.
 
-### 4.3. Tách severity khỏi priority
+### 4.3. Separating Severity from Priority
 
-Severity là **mức nghiêm trọng của tác động**; priority xác định **hành động phải làm trước**. Ví dụ:
+Severity is **how serious the impact is**; priority determines **which action goes first**. Examples:
 
-- Mới xác nhận 4 bản ghi đang bị ghi sai trong một job; mức hậu quả hiện tại có thể được đánh giá tạm thời là SEV3. Nhưng job sắp chạy lại trên toàn bộ khách hàng: **dừng job an toàn ngay** có thể là P0.
-- Một sự cố đã làm mất nhiều dữ liệu trong quá khứ có severity đỉnh SEV1. Khi việc khôi phục được xác nhận và không còn nguy cơ mới, ưu tiên viết postmortem/sửa thiết kế có thể được lập lịch theo chính sách.
-- Một link báo cáo nhạy cảm đã mở công khai: hành động **thu hồi truy cập** có thể cần ưu tiên ngay trước khi kết luận có người tải dữ liệu hay chưa. Nhãn severity được điều chỉnh theo mức ảnh hưởng và bằng chứng.
+- Only 4 records confirmed miswritten by a job; current consequence may be provisionally assessed as SEV3. Yet the job is about to rerun across all customers: **safely halting the job immediately** may be P0.
+- A past incident lost substantial data with peak severity SEV1. Once recovery is verified and no new risk remains, writing the postmortem/design fix can be scheduled per policy.
+- A sensitive report link became public: **revoking access** may require immediate priority before concluding whether anyone downloaded the data. Severity adjusts per impact and evidence.
 
-Cần lưu riêng **severity hiện tại**, **severity đỉnh**, **priority cho hành động**, **độ tin cậy** và **trạng thái incident**; không hạ lịch sử tác động khi tình hình ổn định.
+Record **current severity**, **peak severity**, **action priority**, **confidence**, and **incident state** separately; never erase impact history once stabilized.
 
-## 5. Quy trình triage ban đầu: giữ bằng chứng và chặn thiệt hại
+## 5. Initial Triage Workflow: Preserve Evidence and Stop Harm
 
-### 5.1. Chu trình quyết định
+### 5.1. Decision Cycle
 
 ```mermaid
 flowchart TD
-    A["Nhận tín hiệu mất, sai hoặc nghi lộ dữ liệu"] --> B["Xác định nguồn dữ liệu, chủ sở hữu và tập có thể ảnh hưởng"]
-    B --> C["Đánh giá mức nhạy cảm, hậu quả và độ chắc chắn"]
-    C --> D{"Có nguy cơ tiếp tục hủy/sai dữ liệu hoặc lộ bí mật?"}
-    D -->|"Có/đáng ngờ"| E["IC điều phối khống chế an toàn và escalation chuyên biệt"]
-    D -->|"Chưa thấy"| F["Thu thập chứng cứ và phân cấp severity sơ bộ"]
+    A["Receive signal of data loss, corruption, or suspected exposure"] --> B["Identify data source, owner, and potentially affected set"]
+    B --> C["Assess sensitivity, consequences, and certainty"]
+    C --> D{"Risk of ongoing data destruction/corruption or secret exposure?"}
+    D -->|"Yes / suspected"| E["IC coordinates safe containment and specialist escalation"]
+    D -->|"Not observed"| F["Collect evidence and assign provisional severity"]
     E --> F
-    F --> G["Chứng minh phạm vi và khả năng khôi phục; ghi điều chưa biết"]
-    G --> H["Giảm thiểu, khôi phục thử trong môi trường an toàn"]
-    H --> I{"Đã xác nhận kết quả đúng và hết đường gây hại?"}
-    I -->|"Chưa"| G
-    I -->|"Đủ điều kiện theo runbook"| J["Cập nhật trạng thái, truyền thông và hậu kiểm"]
+    F --> G["Prove scope and recoverability; log unknowns"]
+    G --> H["Mitigate and test recovery in a safe environment"]
+    H --> I{"Verified accurate outcome and harm path closed?"}
+    I -->|"No"| G
+    I -->|"Meets runbook criteria"| J["Update status, communicate, and run postmortem"]
 ```
 
-Sơ đồ là mô hình phối hợp, **không áp một thủ tục khôi phục giống nhau cho mọi loại dữ liệu**. Nếu sự cố có dấu hiệu bảo mật, vai trò điều phối/ra quyết định thực tế có thể chuyển sang quy trình sự cố an ninh của tổ chức; IC kỹ thuật cần phối hợp nhưng không tự quyết những bước ngoài thẩm quyền.
+This diagram is a coordination model—**never apply the exact same recovery procedure to every data type**. If the incident shows security indicators, actual coordination/decision authority may shift to the organization's security incident workflow; technical ICs must collaborate and never act beyond their authority.
 
-### 5.2. Năm câu hỏi của 10 phút đầu
+### 5.2. Five Questions of the First 10 Minutes
 
-1. **Chuyện gì đã được xác nhận?** Bản ghi thiếu, bất biến bị vi phạm, đường truy cập sai quyền, hay mới chỉ là alert?
-2. **Đường gây hại còn hoạt động?** Job vẫn ghi, replication vẫn phát tán dữ liệu hỏng, token còn hiệu lực, link công khai còn truy cập được?
-3. **Dữ liệu liên quan là gì?** Mức nhạy cảm, nguồn sự thật, chủ dữ liệu, tenant, hệ thống phụ thuộc và nghiệp vụ bị ảnh hưởng?
-4. **Bằng chứng nào cần bảo toàn?** Timeline thay đổi, phiên bản triển khai, cấu hình quyền, audit logs, snapshot, transaction IDs, ảnh chụp cấu hình, kết quả đối soát?
-5. **Ai cần tham gia?** IC, người trực, chủ dữ liệu, bảo mật, nghiệp vụ, người phụ trách truyền thông/pháp lý theo chính sách?
+1. **What is confirmed?** Missing records, violated invariants, misconfigured access path, or just an alert so far?
+2. **Is the harm path still active?** Is the job still writing, replication propagating corrupt data, tokens still valid, or public links still accessible?
+3. **What data is involved?** Sensitivity level, system of record, data owner, tenants, dependent systems, and affected business flows?
+4. **What evidence must be preserved?** Change timeline, deployed versions, permission configs, audit logs, snapshots, transaction IDs, config captures, reconciliation results?
+5. **Who needs to participate?** IC, on-call, data owner, security, business, comms/legal leads per policy?
 
-Ghi câu trả lời cùng **nguồn và thời điểm**. Nếu chưa rõ số người dùng, ghi “chưa xác định” và giao người điều tra, không dùng số 0 để điền bảng.
+Record answers with **source and timestamp**. If user count is unclear, write "undetermined" and assign an investigator—never put `0` in the table.
 
-### 5.3. Các bước khống chế tùy loại sự cố
+### 5.3. Containment Steps by Incident Type
 
-| Loại | Biện pháp có thể cân nhắc theo runbook | Rủi ro khi làm vội |
+| Type | Measures to Consider per Runbook | Risk of Rushing |
 |---|---|---|
-| Mất dữ liệu đang tiếp diễn | Tạm dừng tiến trình xóa/ghi phá hủy, cô lập tài nguyên, bảo vệ bản sao chưa bị ảnh hưởng | Tiếp tục replication có thể đồng bộ trạng thái đã hỏng sang bản tốt |
-| Sai dữ liệu đang tiếp diễn | Ngừng feature/job gây sai, giới hạn thao tác ghi, rollback ứng dụng sau đánh giá | Rollback không tự sửa dữ liệu đã sai; replay thiếu idempotency có thể tạo trùng |
-| Nguy cơ lộ thông tin | Thu hẹp quyền truy cập, vô hiệu link công khai, thu hồi/luân chuyển bí mật theo kế hoạch an ninh | Xóa toàn bộ log hoặc thay cấu hình không ghi lại có thể làm mất chứng cứ |
-| Kết hợp nhiều dạng | IC lập thứ tự thao tác để tránh “sửa một lỗi, gây lỗi khác” | Restore trực tiếp vào production có thể ghi đè thay đổi hợp lệ mới |
+| Ongoing data loss | Pause destructive delete/write processes, isolate resources, protect intact copies | Ongoing replication can sync the damaged state onto healthy copies |
+| Ongoing data corruption | Halt buggy feature/job, restrict write operations, roll back app after evaluation | Rollback does not auto-fix already corrupt data; non-idempotent replay creates duplicates |
+| Potential exposure | Narrow access permissions, disable public links, revoke/rotate secrets per security plan | Deleting logs or overwriting config without recording loses evidence |
+| Mixed forms | IC sequences actions to avoid "fixing one bug, causing another" | Restoring straight into production can overwrite valid recent changes |
 
-**Bảo toàn chứng cứ không có nghĩa giữ đường gây hại mở.** Khi cần thu hồi quyền hoặc dừng ghi ngay, nhóm có trách nhiệm phải cân bằng khống chế khẩn cấp với việc ghi nhận các trạng thái/metadata cần thiết. Nếu chuyên gia bảo mật yêu cầu quy trình lưu giữ chứng cứ riêng, dùng quy trình đó.
+**Preserving evidence does not mean leaving the harm path open.** When permissions must be revoked or writes halted immediately, responsible parties must balance urgent containment with capturing necessary state/metadata. If security specialists require a dedicated evidence-preservation procedure, follow that procedure.
 
-### 5.4. Bảo vệ chứng cứ và thông tin người dùng
+### 5.4. Protecting Evidence and User Information
 
-Bằng chứng của incident dữ liệu thường là thông tin nhạy cảm. Không chép nguyên dữ liệu cá nhân, token sống, nội dung mật hoặc danh sách người dùng vào phòng chat đại trà hay trang trạng thái công khai. Nên:
+Data incident evidence is often sensitive. Never paste raw personal data, live tokens, confidential content, or user lists into general chat channels or public status pages. Instead:
 
-- Lưu chứng cứ trong nơi có kiểm soát quyền, mã hóa và chính sách lưu giữ phù hợp; ghi người thu thập, thời điểm, nguồn, phiên bản và phép biến đổi đã thực hiện.
-- Dùng mã định danh/đếm tổng hợp hoặc dữ liệu đã che khi chia sẻ rộng; chỉ cấp quyền xem nội dung thô cho người được phân công.
-- Tránh chỉnh sửa trực tiếp bản gốc trước khi chụp trạng thái theo quy trình; các bước phục hồi cần tách khỏi nguồn chứng cứ để có thể đối chiếu.
-- Ghi khi telemetry thiếu, bị cắt cụt hoặc không đáng tin; không suy “không có truy cập” từ những khoảng log không được thu thập.
-- Tuân thủ quy trình xử lý bảo mật, pháp lý và quyền riêng tư do tổ chức phê duyệt.
+- Store evidence in locations with proper access control, encryption, and retention policies; record collector, timestamp, source, version, and transformations applied.
+- Use identifiers/aggregate counts or masked data when sharing broadly; grant raw content access only to assigned personnel.
+- Avoid altering original copies directly before capturing state per procedure; separate recovery steps from evidence sources so cross-checking remains possible.
+- Note when telemetry is missing, truncated, or unreliable; never infer "no access" from unlogged gaps.
+- Follow security, legal, and privacy procedures approved by the organization.
 
-## 6. Điều tra mất dữ liệu: tìm khoảng thiếu và nguồn có thể phục hồi
+## 6. Investigating Data Loss: Finding Gaps and Recoverable Sources
 
-### 6.1. Lập timeline và xác định nguồn sự thật
+### 6.1. Build a Timeline and Identify the System of Record
 
-Ví dụ một hệ thống ghi nhận 8.000 đơn hàng từ 09:00 đến 10:00. Sau failover, cơ sở dữ liệu chính chỉ còn 7.820 đơn; một số đơn có thể đang chờ ở message broker và một số đã được ghi nhận ở cổng thanh toán.
+Suppose a system recorded 8,000 orders from 09:00 to 10:00. After failover, the primary database holds only 7,820 orders; some may still sit in the message broker and some are recorded at the payment gateway.
 
-Không lấy `8.000 - 7.820 = 180` rồi kết luận mất vĩnh viễn 180 đơn. Cần đối soát **mã nghiệp vụ duy nhất** giữa các nguồn:
+Do not take `8,000 - 7,820 = 180` and conclude 180 orders are permanently lost. Reconcile **unique business IDs** across sources:
 
-1. Tập đơn hợp lệ đã tiếp nhận theo nguồn tin cậy (ví dụ request/event log có ID).
-2. Tập đơn trong database sau failover.
-3. Tập event chưa xử lý, đã xử lý, có khả năng phát lại an toàn.
-4. Tập giao dịch thanh toán ở bên thứ ba, nếu có.
-5. Danh sách ID thiếu, trùng, trạng thái mâu thuẫn và nguồn chứng cứ của từng ID.
+1. Valid accepted orders per trusted source (e.g., request/event logs with IDs).
+2. Orders in the post-failover database.
+3. Unprocessed, processed, and safely replayable events.
+4. Third-party payment transactions, if applicable.
+5. List of missing IDs, duplicates, conflicting states, and evidence source for each ID.
 
-Phân loại kết quả thành **đã khôi phục**, **có thể tái tạo**, **chưa rõ**, **xác nhận mất**. Khi báo cáo tác động, dùng các nhóm này để tránh phóng đại hoặc che thiếu.
+Classify results into **recovered**, **reconstructible**, **unknown**, and **confirmed lost**. Use these categories when reporting impact to avoid exaggeration or hidden gaps.
 
-### 6.2. Phép đối soát minh họa bằng SQL
+### 6.2. Illustrative SQL Reconciliation
 
-Giả sử hai bảng đã được chuẩn hóa cùng chứa `order_id`, với `accepted_orders` là tập yêu cầu đã được tiếp nhận hợp lệ và `recovered_orders` là tập đã khôi phục. Truy vấn **chỉ đọc** tìm các mã đã tiếp nhận nhưng chưa có ở tập khôi phục:
+Suppose two normalized tables both contain `order_id`, where `accepted_orders` is the set of validly accepted requests and `recovered_orders` is the recovered set. A **read-only** query to find accepted IDs absent from the recovered set:
 
 ```sql
 SELECT a.order_id
@@ -274,164 +274,164 @@ LEFT JOIN recovered_orders AS r
 WHERE r.order_id IS NULL;
 ```
 
-Không dùng ngay trên production nếu không có quyền/chấp thuận phù hợp, khối lượng truy vấn có thể gây tải hoặc các bảng chưa đại diện nguồn sự thật. **Kết quả truy vấn chỉ là danh sách cần điều tra**, vì yêu cầu “accepted” có thể được hủy hợp lệ, lưu ở phân vùng khác hoặc chuyển trạng thái theo quy tắc nghiệp vụ. Xác nhận bất biến trước khi kết luận mất dữ liệu.
+Do not run directly on production without appropriate authority/approval, if query volume could cause load, or if tables do not yet represent the system of record. **Query output is only an investigation list**, because an "accepted" request might have been validly canceled, stored in another partition, or transitioned per business rules. Verify invariants before concluding data loss.
 
-### 6.3. Khi restore và replay
+### 6.3. Restoring and Replaying
 
-Một đường khôi phục an toàn thường bao gồm:
+A safe recovery path typically includes:
 
-- Chọn **restore point trước thời điểm sai/hủy** và kiểm tra backup ở môi trường cô lập.
-- Xác nhận schema, khóa giải mã, ràng buộc dữ liệu, khóa ngoại và dữ liệu tham chiếu.
-- So sánh ID, số lượng, checksum theo tập đối tượng và các bất biến nghiệp vụ; **checksum khớp không bảo đảm dữ liệu đúng ngữ nghĩa** nếu bản nguồn cũng sai.
-- Replay event/log có giới hạn phạm vi, có idempotency và khả năng xử lý message trùng hoặc sai thứ tự.
-- Thiết kế phương án hợp nhất các thay đổi hợp lệ sau restore point trước khi ghi lại vào hệ thống phục vụ.
-- Thử nghiệm, review thay đổi và xác nhận người có thẩm quyền trước khi chuyển vào production theo runbook.
+- Selecting a **restore point prior to the corruption/deletion timestamp** and testing the backup in an isolated environment.
+- Verifying schemas, decryption keys, data constraints, foreign keys, and reference data.
+- Comparing IDs, counts, object-set checksums, and business invariants; **matching checksums do not guarantee semantic accuracy** if the source itself was flawed.
+- Replaying bounded events/logs with idempotency and handling for duplicate or out-of-order messages.
+- Designing a merge plan for valid changes occurring after the restore point before writing back to serving systems.
+- Testing, reviewing changes, and obtaining authorized sign-off before promoting to production per runbook.
 
-**Không restore đè lên production chỉ vì tìm thấy snapshot.** Snapshot có thể thiếu giao dịch mới hoặc đã chứa corruption; thực hiện không kiểm soát có thể tạo mất dữ liệu lần hai.
+**Never overwrite production simply because you found a snapshot.** The snapshot may lack recent transactions or already contain corruption; uncontrolled execution can cause secondary data loss.
 
-## 7. Điều tra sai dữ liệu: xác định bất biến bị vi phạm
+## 7. Investigating Data Corruption: Identifying Violated Invariants
 
-### 7.1. Định nghĩa đúng/sai bằng kết quả nghiệp vụ
+### 7.1. Defining Correct/Incorrect via Business Outcomes
 
-Một số bất biến mẫu:
+Sample invariants:
 
-| Hành trình | Bất biến | Ví dụ dấu hiệu vi phạm |
+| Journey | Invariant | Violation Signal Example |
 |---|---|---|
-| Thanh toán | Một hiệu ứng thu tiền được gắn đúng đơn và đúng số tiền; retry không tạo thu trùng ngoài quy tắc | Một đơn có nhiều capture thành công trái chính sách |
-| Tồn kho | Tồn kho hiện hành khớp các sự kiện nhập, xuất, giữ chỗ và điều chỉnh hợp lệ | Tồn kho âm bất hợp lệ hoặc bán quá mức |
-| Tài khoản | Người dùng chỉ có quyền đối với bản ghi của mình | Dữ liệu tài khoản A được gắn cho tài khoản B |
-| Đối soát báo cáo | Số tổng hợp khớp nguồn ở cùng mốc thời gian và quy tắc lọc | Tổng báo cáo khác sổ cái hoặc bỏ sót nhóm giao dịch |
-| Xử lý event | Mọi event hợp lệ tạo hiệu ứng đúng theo chính sách và không tạo hiệu ứng trùng | Event đã ack nhưng projection thiếu dữ liệu |
+| Payment | One capture effect attaches to the right order and amount; retries do not create unauthorized duplicate captures | One order has multiple successful captures against policy |
+| Inventory | Current stock matches valid inbound, outbound, reservation, and adjustment events | Illegal negative stock or overselling |
+| Account | Users only hold permissions over their own records | Account A's data attached to Account B |
+| Report reconciliation | Aggregates match source at the same timestamp and filter rules | Report totals differ from ledger or omit transaction cohorts |
+| Event processing | Every valid event produces accurate effects per policy and no duplicate effects | Event acked yet projection missing data |
 
-Trước khi chạy đối soát, xác nhận **mốc thời gian, sự nhất quán giữa nguồn và đích, đơn vị tiền, timezone và các ngoại lệ hợp lệ**. Nếu không, khác biệt dự kiến do độ trễ đồng bộ có thể bị hiểu nhầm thành corruption.
+Before running reconciliation, verify **timestamps, source-target consistency, currency units, timezones, and valid exceptions**. Otherwise, expected differences from sync lag can be mistaken for corruption.
 
-### 7.2. Truy vết phạm vi của một thay đổi sai
+### 7.2. Tracing the Scope of a Corrupt Change
 
-Khi lỗi được tìm thấy tại một bảng hoặc API, hãy hỏi:
+When a bug is found in a table or API, ask:
 
-- Phiên bản code/config nào đã bắt đầu tạo dữ liệu sai? Từ lúc nào đến khi vô hiệu?
-- Lỗi chỉ ở **hiển thị** hay đã ghi vào system of record?
-- Có job, queue, cache hoặc bản xuất dữ liệu đã **lan truyền giá trị sai**?
-- Có những hành động của người dùng dựa trên dữ liệu sai mà không thể tự đảo ngược?
-- Cần đối soát toàn bộ tập hay có thể chứng minh một lát cắt không bị ảnh hưởng?
+- Which code/config version began producing wrong data? From when until disabled?
+- Is the bug only in **display** or written into the system of record?
+- Did any job, queue, cache, or data export **propagate wrong values**?
+- Did users take actions based on wrong data that cannot be automatically reversed?
+- Must the entire dataset be reconciled, or can a slice be proven unaffected?
 
-Ví dụ một bảng giá sai trong 7 phút nhưng được cache thêm 30 phút ở mobile: **cửa sổ ảnh hưởng** rộng hơn 7 phút, và số bản ghi bị ghi sai có thể thấp hơn số người dùng xem giá sai. Hai hậu quả phải được ghi riêng.
+For example, a pricing table was wrong for 7 minutes yet cached for another 30 minutes on mobile: **the impact window** is wider than 7 minutes, and the number of miswritten records may be smaller than the number of users who saw wrong prices. Both consequences must be recorded separately.
 
-### 7.3. Xác nhận đã khắc phục nguyên nhân và dữ liệu tồn dư
+### 7.3. Verifying Root Cause and Residual Data Repair
 
-Rollback chỉ chặn code xấu chạy tiếp. Để xác nhận correctness thực sự được khôi phục, cần:
+Rollback only stops bad code from running further. To verify correctness is truly restored:
 
-1. Giữ nguyên danh sách đối tượng có khả năng sai và truy vết cách sinh danh sách.
-2. Ngăn phát sinh sai lệch mới bằng biện pháp đã kiểm chứng.
-3. Xác định **nguồn đúng độc lập** và quy tắc sửa từng loại sai.
-4. Chạy thử phương án sửa trên mẫu hoặc môi trường an toàn; đánh giá tính idempotent và khả năng rollback thao tác sửa.
-5. Đối soát sau sửa, kiểm tra ảnh hưởng downstream và những hành động người dùng đã thực hiện từ kết quả sai.
-6. Ghi các trường hợp tồn dư, owner, thời hạn và quyết định truyền thông nếu không thể sửa ngay.
+1. Preserve the list of potentially corrupt objects and trace how the list was generated.
+2. Prevent new discrepancies via a verified measure.
+3. Identify an **independent trusted source** and repair rules per discrepancy type.
+4. Dry-run the repair on a sample or safe environment; assess idempotency and rollback feasibility for the repair itself.
+5. Reconcile post-repair, check downstream impact, and review user actions taken on bad outputs.
+6. Log residual cases, owners, due dates, and communication decisions if immediate repair is impossible.
 
-Nếu việc sửa dữ liệu cần duyệt bởi chủ nghiệp vụ hoặc đội an ninh, IC không được tự ý vượt quyền để đạt mục tiêu “incident resolved” nhanh.
+If data repair requires business owner or security approval, the IC must never bypass authority just to hit "incident resolved" faster.
 
-## 8. Điều tra nguy cơ lộ thông tin: khả năng truy cập và bằng chứng thực tế
+## 8. Investigating Potential Exposure: Accessibility vs. Actual Evidence
 
-### 8.1. Đánh giá theo bốn câu hỏi
+### 8.1. Assessing Four Questions
 
-**Ai có thể xem?** Người dùng khác tenant, tài khoản trong tổ chức, người không xác thực, bên thứ ba có link, dịch vụ với token bị lộ?
+**Who could view it?** Cross-tenant users, internal accounts, unauthenticated users, third parties with links, services holding exposed tokens?
 
-**Có thể xem gì?** Tên, email, dữ liệu định danh, nội dung hồ sơ, lịch sử giao dịch, bí mật xác thực, bản backup hay toàn bộ dataset? Có trường mã hóa, token hóa hoặc che dữ liệu không; **khả năng giải mã thực tế** là gì?
+**What could be viewed?** Names, emails, identity data, profile content, transaction history, auth secrets, backups, or entire datasets? Are fields encrypted, tokenized, or masked—and what is **the practical decryptability**?
 
-**Đường truy cập mở bao lâu và đến đâu?** Lỗi quyền tồn tại từ khi nào, qua vùng/API/object nào, có CDN/cache/log xuất bản sao không, đường truy cập đã thực sự đóng chưa?
+**How long and how far was the access path open?** Since when did the permission bug exist, across which regions/APIs/objects, are there CDN/cache/exported copies, and is the access path truly closed now?
 
-**Có bằng chứng đã truy cập hoặc sao chép không?** Audit log, object access log, truy vấn database, hoạt động export, chỉ dấu từ bên thứ ba. **Ghi rõ độ đầy đủ của log**: có logging ở thời gian lỗi không, có bị lấy mẫu hoặc thiếu đường truy cập không?
+**Is there evidence of access or copying?** Audit logs, object access logs, database queries, export activity, third-party indicators. **Record log completeness**: was logging active during the bug window, sampled, or missing certain access paths?
 
-### 8.2. Tách khả năng, xác nhận quyền truy cập và bằng chứng tiếp cận
+### 8.2. Separating Capability, Confirmed Readability, and Access Evidence
 
-Giả sử một đường dẫn tải tệp nhạy cảm tồn tại công khai trong 42 phút.
+Suppose a sensitive file download path was public for 42 minutes.
 
-- Nếu chỉ có cấu hình quyền sai, có thể nói **đường truy cập công khai đã tồn tại**.
-- Nếu một thử nghiệm có kiểm soát xác nhận tệp đọc được, có thể nói **khả năng đọc trái phép đã được xác nhận**.
-- Nếu audit cho thấy lượt tải không được ủy quyền và log đáng tin, có thể nói **đã có bằng chứng truy cập** trong phạm vi log.
-- Nếu log tắt 20 phút đầu, **không thể kết luận không có lượt tải** trong khoảng không được ghi nhận.
+- If only misconfigured permissions exist, you can state **a public access path existed**.
+- If a controlled test confirms the file is readable, you can state **unauthorized readability was confirmed**.
+- If audits show unauthorized downloads and logs are reliable, you can state **access evidence exists** within log scope.
+- If logging was off for the first 20 minutes, **you cannot conclude zero downloads occurred** during the unrecorded gap.
 
-Khóa quyền sau 42 phút là một bước **containment**, nhưng chưa chứng minh không có bản sao ở thiết bị tải, CDN, proxy hoặc kênh chuyển tiếp. Phạm vi thông báo và xử lý hậu quả được quyết định theo chính sách/chuyên gia bảo mật và pháp lý của tổ chức, không tự suy từ tỷ lệ người dùng.
+Closing permissions after 42 minutes is **containment**, yet does not prove no copies exist on downloader devices, CDNs, proxies, or forwarding channels. Notification scope and remediation are decided per organizational policy and security/legal specialists, never inferred from user percentages.
 
-### 8.3. Tình huống bí mật xác thực bị ghi vào log
+### 8.3. When Auth Secrets Appear in Logs
 
-Nếu token hoặc credential xuất hiện trong nơi không được phép truy cập, cần xem xét khả năng token **còn hiệu lực, phạm vi quyền, thời điểm phát hành/hết hạn, hệ thống từng đọc log, khả năng truy xuất từ bản sao và tác động nếu bị sử dụng**. Biện pháp khống chế có thể gồm thu hồi hoặc luân chuyển theo quy trình an ninh, rà soát truy cập và hạn chế quyền đọc log.
+If tokens or credentials appear in unauthorized locations, assess whether the token **is still active, its permission scope, issue/expiry times, systems that read the logs, retrievability from copies, and impact if used**. Containment may include revoking or rotating per security procedures, auditing access, and restricting log read permissions.
 
-Không dán token thật vào incident channel hoặc báo cáo học tập; sử dụng mã tham chiếu đã che. Không tự kết luận “token đã bị dùng” chỉ từ sự tồn tại trong log.
+Never paste real tokens into incident channels or study reports; use masked reference IDs. Never automatically conclude "the token was used" solely from appearing in logs.
 
-### 8.4. Phối hợp trách nhiệm bảo mật và quyền riêng tư
+### 8.4. Coordinating Security and Privacy Responsibilities
 
-Một incident nghi lộ dữ liệu có thể kích hoạt quy trình riêng về điều tra an ninh, thông báo khách hàng, đối tác hoặc cơ quan có thẩm quyền. **Nghĩa vụ và thời hạn cụ thể khác nhau theo loại dữ liệu, hợp đồng, khu vực pháp lý và chính sách**, nên người trực không tự áp một mốc thời gian chung hoặc công bố kết luận chưa được xác minh.
+A suspected data exposure incident may trigger dedicated procedures for security investigation and notifying customers, partners, or authorities. **Specific obligations and timelines vary by data type, contracts, jurisdictions, and policy**, so on-call responders must never impose a generic timeline or publish unverified conclusions.
 
-IC cần thiết lập điểm liên lạc rõ ràng với nhóm an ninh, pháp lý/quyền riêng tư và người phụ trách truyền thông. Bản ghi kỹ thuật có thể chứa chi tiết nhạy cảm hơn bản cập nhật chung; tách quyền xem và không chia sẻ chi tiết có thể làm tăng rủi ro.
+The IC must establish clear liaison points with security, legal/privacy, and communications leads. Technical records may contain more sensitive detail than general updates; separate viewing permissions and avoid sharing details that could increase risk.
 
-## 9. Các tình huống phân cấp có lời giải
+## 9. Worked Classification Scenarios
 
-### Tình huống A — Xóa nhầm dữ liệu và chưa biết backup có đầy đủ không
+### Scenario A — Accidental Deletion with Unknown Backup Completeness
 
-Một job dọn dẹp ngoài dự kiến xóa 28.000 bản ghi lịch sử đặt hàng thuộc 3 tenant. Backup tối hôm trước có tồn tại, nhưng chưa thử restore; một số giao dịch phát sinh sau thời điểm backup.
+An unexpected cleanup job deletes 28,000 order history records across 3 tenants. Last night's backup exists, yet restore has not been tested; some transactions occurred after the backup timestamp.
 
-- **Dạng tác động:** mất dữ liệu đã xác nhận trên bản hiện hành; khả năng mất vĩnh viễn chưa xác định.
-- **Phạm vi/hậu quả:** 28.000 bản ghi ở ba tenant, gồm dữ liệu lịch sử cần cho chăm sóc khách hàng và đối soát.
-- **Severity minh họa:** **SEV2 tạm thời**, có thể cao hơn khi phát hiện bản ghi không thể tái tạo hoặc nghĩa vụ trọng yếu bị vi phạm. Không hạ về SEV3 chỉ vì có backup.
-- **Priority:** dừng đường xóa, bảo vệ bản sao/nhật ký còn nguyên vẹn, kiểm thử restore trong môi trường cô lập.
-- **Xác nhận khôi phục:** kiểm tra tập ID, các cập nhật sau backup, bất biến đơn hàng và downstream; ghi rõ phần chưa khôi phục.
+- **Impact type:** Confirmed data loss in current store; permanent loss possibility undetermined.
+- **Scope / consequence:** 28,000 records across three tenants, including historical data needed for customer care and reconciliation.
+- **Illustrative severity:** **Provisional SEV2**, potentially higher if unrecoverable records or critical obligations are breached. Do not lower to SEV3 just because a backup exists.
+- **Priority:** Halt delete path, protect intact copies/logs, test restore in isolated environment.
+- **Recovery verification:** Check ID sets, post-backup updates, order invariants, and downstream; clearly record unrecovered portion.
 
-### Tình huống B — Chỉ một số giao dịch bị sai tiền
+### Scenario B — Only a Few Transactions Have Wrong Amounts
 
-Hệ thống phát hiện 18 giao dịch có số tiền ghi nhận khác số tiền khách hàng chấp nhận. Tổng tiền chênh lệch đáng kể; các bản ghi đã được gửi sang hệ thống đối soát.
+The system detects 18 transactions where recorded amounts differ from customer-approved amounts. Total discrepancy is significant; records were already sent to reconciliation.
 
-- **Dạng tác động:** correctness, có hậu quả tài chính và dữ liệu downstream.
-- **Phạm vi:** 18 giao dịch **đã xác nhận**, cần kiểm tra toàn bộ giao dịch chạy qua phiên bản lỗi.
-- **Severity minh họa:** có thể **SEV2 hoặc SEV1** theo giá trị, khả năng đảo ngược, mức thiệt hại và nghĩa vụ của tổ chức; không tự áp SEV3 chỉ vì số lượng ít.
-- **Priority:** chặn ghi sai và ngăn tiếp tục lan, đối soát độc lập, xử lý theo thẩm quyền người phụ trách thanh toán.
-- **Xác nhận khôi phục:** không còn sai lệch mới; giao dịch sai được sửa/hoàn tất theo quy trình; downstream đồng bộ và người dùng được xử lý tác động.
+- **Impact type:** Correctness, with financial and downstream data consequences.
+- **Scope:** 18 transactions **confirmed**; must inspect all transactions routed through the buggy version.
+- **Illustrative severity:** Could be **SEV2 or SEV1** depending on value, reversibility, harm, and organizational obligations; do not default to SEV3 just because count is low.
+- **Priority:** Block corrupt writes and further spread, reconcile independently, act per payment owner authority.
+- **Recovery verification:** No new discrepancies; wrong transactions fixed/completed per procedure; downstream synchronized and user impact addressed.
 
-### Tình huống C — Một tenant nhìn thấy tài liệu tenant khác
+### Scenario C — One Tenant Views Another Tenant's Documents
 
-Một thay đổi quyền khiến người dùng tenant A có thể xem một số tên tài liệu và đường dẫn tải xuống của tenant B. Log ứng dụng thiếu các trường để chứng minh có tải nội dung hay không.
+A permission change allows Tenant A users to see some document names and download paths belonging to Tenant B. Application logs lack fields to prove whether contents were downloaded.
 
-- **Dạng tác động:** nghi lộ thông tin; sai phân quyền đã xác nhận.
-- **Phạm vi:** tập tài liệu có thể truy cập theo quyền sai; số tài liệu thực sự được tải chưa xác định.
-- **Severity minh họa:** **SEV2 tạm thời hoặc cao hơn** theo loại dữ liệu, khả năng truy cập và chính sách bảo mật; cần escalation an ninh ngay.
-- **Priority:** đóng đường truy cập sai, bảo toàn chứng cứ, kiểm tra các đường dẫn và cache liên quan; tránh công bố rằng “chưa ai tải”.
-- **Xác nhận khống chế:** tài khoản trái quyền không thể đọc/nhận URL hữu hiệu nữa; phạm vi phơi nhiễm và hậu quả vẫn tiếp tục điều tra.
+- **Impact type:** Potential information exposure; confirmed authorization bug.
+- **Scope:** Set of documents accessible under faulty permissions; actual downloaded count undetermined.
+- **Illustrative severity:** **Provisional SEV2 or higher** depending on data type, accessibility, and security policy; immediate security escalation required.
+- **Priority:** Close wrong access path, preserve evidence, check related paths and caches; avoid announcing "nobody downloaded anything".
+- **Containment verification:** Unauthorized accounts can no longer read or obtain valid URLs; exposure scope and consequences continue under investigation.
 
-### Tình huống D — Cache đã hỏng, dữ liệu gốc còn nguyên
+### Scenario D — Cache Corrupted, Source Data Intact
 
-Một bug ghi cache tạo 5.000 kết quả đề xuất sai trong 4 phút. System of record không bị thay đổi; cache đã được vô hiệu và kiểm tra lại cho kết quả đúng, chưa tìm thấy hậu quả đối với giao dịch cốt lõi.
+A cache-write bug generates 5,000 wrong recommendation results over 4 minutes. The system of record is unchanged; cache was invalidated and re-checked with accurate results, and no impact on core transactions was found.
 
-- **Dạng tác động:** kết quả hiển thị sai, đã giới hạn ở cache.
-- **Phạm vi:** 5.000 lần trả kết quả, chưa tương đương 5.000 người dùng; cần đánh giá người bị ảnh hưởng.
-- **Severity minh họa:** **SEV3**, có thể thấp hơn nếu tác động được chứng minh rất nhỏ theo chính sách.
-- **Priority:** ngăn cache tái tạo dữ liệu sai, giám sát để phát hiện tái phát.
-- **Xác nhận khôi phục:** kiểm tra kết quả cho các nhóm người dùng, xác nhận không có dữ liệu nguồn hoặc giao dịch bị thay đổi.
+- **Impact type:** Incorrect display results, bounded to cache.
+- **Scope:** 5,000 returned responses, not equivalent to 5,000 users; assess affected users.
+- **Illustrative severity:** **SEV3**, potentially lower if impact is proven minimal per policy.
+- **Priority:** Prevent cache from regenerating wrong data; monitor for recurrence.
+- **Recovery verification:** Check results across user cohorts; confirm no source data or transactions were altered.
 
-### Tình huống E — Restore chưa chắc chắn và replication đang lan corruption
+### Scenario E — Uncertain Restore and Replication Propagating Corruption
 
-Một schema migration ghi sai khóa tham chiếu ở primary. Replica đang sao chép trạng thái hỏng; một snapshot mới được tạo sau khi lỗi bắt đầu, còn snapshot cũ trước đó chưa được thử.
+A schema migration writes wrong reference keys on primary. Replicas are copying the corrupt state; a new snapshot was taken after the bug started, while an earlier snapshot has not been tested.
 
-- **Dạng tác động:** sai dữ liệu có nguy cơ làm mất nguồn khôi phục tốt.
-- **Phạm vi:** chưa biết đầy đủ; thời gian và bảng bị tác động đang điều tra.
-- **Severity minh họa:** phân cấp **thận trọng ở mức cao phù hợp**, vì mất tính toàn vẹn có thể lan và khả năng đảo ngược chưa rõ.
-- **Priority:** IC phối hợp chủ DB đánh giá biện pháp cô lập/giữ bản tốt, dừng ghi sai và bảo vệ chứng cứ theo runbook.
-- **Xác nhận khôi phục:** thử snapshot trước lỗi trong môi trường cô lập, kiểm tra quan hệ dữ liệu, lập kế hoạch chuyển đổi an toàn và xác nhận bất biến.
+- **Impact type:** Data corruption risking loss of healthy recovery sources.
+- **Scope:** Not yet fully known; timeframe and affected tables under investigation.
+- **Illustrative severity:** Classify **conservatively at an appropriately high level**, as integrity loss can spread and reversibility is unclear.
+- **Priority:** IC coordinates with DB owner on isolation/preserving good copies, halting corrupt writes, and protecting evidence per runbook.
+- **Recovery verification:** Test pre-error snapshot in isolated environment, check data relations, plan safe cutover, and verify invariants.
 
-### Tình huống F — Quyền mở công khai nhưng chưa thấy lượt truy cập
+### Scenario F — Public Permissions Opened, No Accesses Seen Yet
 
-Một đối tượng chứa dữ liệu nhạy cảm bị cấp quyền công khai trong 12 phút. Audit log đầy đủ trong 8 phút cuối không cho thấy lượt tải, còn 4 phút đầu không được ghi nhận.
+An object containing sensitive data received public permissions for 12 minutes. Audit logs are complete for the last 8 minutes showing zero downloads, while the first 4 minutes were unlogged.
 
-- **Dạng tác động:** xác nhận có khả năng đọc công khai trong 12 phút; truy cập thực tế **chưa kết luận**.
-- **Phạm vi:** tập dữ liệu trong đối tượng, số chủ thể bên trong và mọi bản sao/phân phối liên quan.
-- **Severity minh họa:** không được hạ tự động vì “không thấy ai tải”; đánh giá tạm thời theo độ nhạy, khoảng trống log và chính sách bảo mật.
-- **Priority:** thu hồi quyền, kiểm tra các bản sao/cache, bảo quản log và phối hợp bộ phận chuyên trách xác định nghĩa vụ xử lý.
-- **Xác nhận khống chế:** đường truy cập đã đóng; hồ sơ vẫn ghi khoảng log thiếu và độ bất định của kết luận.
+- **Impact type:** Confirmed public readability for 12 minutes; actual access **inconclusive**.
+- **Scope:** Dataset within the object, subjects inside, and any related copies/distributions.
+- **Illustrative severity:** Must not be auto-lowered because "nobody downloaded"; provisionally assess per sensitivity, log gap, and security policy.
+- **Priority:** Revoke permissions, check copies/caches, preserve logs, and coordinate with specialized teams to determine handling obligations.
+- **Containment verification:** Access path closed; record still preserves the missing-log gap and conclusion uncertainty.
 
-## 10. Ghi nhận sự cố và truyền thông trung thực
+## 10. Incident Documentation and Honest Communication
 
-### 10.1. Mẫu bản ghi có cấu trúc
+### 10.1. Structured Record Template
 
-Mẫu dưới đây dành cho thảo luận và huấn luyện, không phải định dạng bắt buộc của công cụ incident:
+The template below is for discussion and training, not a mandatory format for an incident tool:
 
 ```yaml
 incident_id: INC-DATA-EXAMPLE
@@ -444,7 +444,7 @@ impact_types:
   suspected: [data_loss, information_exposure]
 assets:
   owner: "data-platform"
-  classification: "Theo chính sách nội bộ"
+  classification: "Per internal policy"
 scope:
   confirmed_affected_records: 120
   potentially_affected_records: 6000
@@ -452,98 +452,98 @@ scope:
   evidence_window: "09:00-09:25 ICT"
 recovery:
   verified: false
-  last_known_good: "Chưa xác nhận"
+  last_known_good: "Unverified"
 containment:
-  action: "Đã dừng job ghi sai"
+  action: "Halted corrupt write job"
   verified: true
 open_questions:
-  - "Bản sao nào có dữ liệu chính xác?"
-  - "Có bản xuất downstream hay sai quyền truy cập không?"
+  - "Which copy holds accurate data?"
+  - "Were there downstream exports or authorization errors?"
 owners:
-  incident_commander: "IC trực"
-  data_validation: "Chủ dữ liệu"
-  security_review: "Đầu mối an ninh"
-next_update: "Sau đối soát batch đầu tiên"
+  incident_commander: "On-call IC"
+  data_validation: "Data owner"
+  security_review: "Security lead"
+next_update: "After initial batch reconciliation"
 ```
 
-Các con số ở đây chỉ là ví dụ. Với báo cáo thật, thay giá trị `confirmed` hoặc `verified` **chỉ khi có bằng chứng**, ghi người xác nhận và liên kết tới nơi lưu bằng chứng được kiểm soát quyền. Không sao chép raw data hay token vào bản YAML được chia sẻ rộng.
+Figures here are examples only. In real reports, flip values to `confirmed` or `verified` **only with evidence**, record the verifier, and link to access-controlled evidence storage. Never copy raw data or tokens into broadly shared YAML.
 
-### 10.2. Cấu trúc một bản cập nhật nội bộ
+### 10.2. Structure of an Internal Update
 
-Một bản cập nhật hữu ích tách **đã xác nhận**, **còn nghi ngờ**, **hành động đang làm** và **mốc cập nhật tiếp theo**:
+A useful update separates **confirmed**, **suspected**, **actions underway**, and **next update time**:
 
-> **10:18 ICT — Sự cố dữ liệu đang điều tra**
+> **10:18 ICT — Data Incident Under Investigation**
 >
-> - **Đã xác nhận:** 120 hóa đơn có giá trị sai trong cửa sổ 09:00–09:25; job gây sai đã được dừng.
-> - **Phạm vi đang xác minh:** tối đa 6.000 hóa đơn từng qua phiên bản lỗi; chưa xác nhận số hóa đơn sai cuối cùng.
-> - **Nguy cơ khác:** khả năng ghi nhầm dữ liệu sang bản xuất downstream đang được kiểm tra; chưa có bằng chứng lộ thông tin.
-> - **Severity:** SEV2 tạm thời theo chính sách nội bộ giả định; IC sẽ đánh giá lại nếu phát hiện hậu quả không thể đảo ngược.
-> - **Hành động/owner:** Nhóm dữ liệu đối soát theo ID giao dịch; nhóm ứng dụng xác nhận đường ghi đúng; chủ nghiệp vụ đánh giá xử lý hóa đơn.
-> - **Cập nhật tiếp theo:** sau khi có kết quả đối soát tập 6.000 hóa đơn.
+> - **Confirmed:** 120 invoices had wrong values in the 09:00–09:25 window; faulty job has been halted.
+> - **Scope under verification:** Up to 6,000 invoices processed through the buggy version; final wrong invoice count not yet confirmed.
+> - **Other risks:** Checking potential miswrites to downstream exports; no evidence of information exposure so far.
+> - **Severity:** Provisional SEV2 per hypothetical internal policy; IC will re-evaluate if irreversible harm is discovered.
+> - **Actions / Owners:** Data team reconciling by transaction ID; app team verifying accurate write path; business owner evaluating invoice handling.
+> - **Next update:** After reconciliation results for the 6,000-invoice cohort.
 
-Đối với người dùng hoặc bên ngoài, ưu tiên câu **đã kiểm chứng** và không dự đoán kết quả điều tra như sự thật. Nếu có khả năng lộ thông tin, phối hợp quy trình bảo mật/pháp lý/phê duyệt truyền thông; người trực không tự ý công bố chi tiết giúp truy cập dữ liệu hoặc đưa cam kết sai.
+For users or external parties, prioritize **verified** statements and never present investigation guesses as fact. If exposure is possible, coordinate through security/legal/comms approval workflows; on-call staff must never publish details that aid data access or make unverified commitments.
 
-### 10.3. Nhịp cập nhật và điều chỉnh phân cấp
+### 10.3. Update Cadence and Adjusting Classification
 
-Severity có thể thay đổi khi chứng cứ làm rõ loại và quy mô hậu quả. Mỗi lần nâng/hạ mức nên ghi **lúc nào, từ dữ liệu nào, ai quyết định và thông báo cho ai**. Lưu mức đỉnh lịch sử để phục vụ thống kê và postmortem. Khi severity còn chưa chắc chắn, ghi nhãn tạm thời, chủ việc xác minh và mốc đánh giá lại theo nhịp IC quy định.
+Severity may change as evidence clarifies consequence type and scale. Each upgrade/downgrade should record **when, from what data, who decided, and who was notified**. Preserve the historical peak for statistics and postmortems. When severity remains uncertain, log the provisional label, verification owner, and re-evaluation checkpoint per IC cadence.
 
-Không cần đợi trả lời xong “SEV1 hay SEV2” mới thực hiện thao tác khống chế an toàn đã được ủy quyền khi dữ liệu đang tiếp tục mất hoặc lộ.
+Never wait to finish debating "SEV1 or SEV2" before executing an authorized safe containment step when data is actively being lost or exposed.
 
-## 11. Xác nhận khôi phục: dịch vụ khỏe chưa đủ
+## 11. Verifying Recovery: A Healthy Service Is Not Enough
 
-### 11.1. Các lớp xác minh phục hồi
+### 11.1. Recovery Verification Layers
 
-| Lớp | Câu hỏi xác nhận | Bằng chứng |
+| Layer | Verification Question | Evidence |
 |---|---|---|
-| **Nguồn gây hại** | Job/phiên bản/cấu hình sai đã dừng và không tái phát? | Kết quả thao tác, metric, audit, kiểm tra đường ghi/quyền |
-| **Dữ liệu nguồn** | Bản gốc đúng, đủ, nhất quán và có thể truy xuất? | ID reconciliation, kiểm thử khôi phục, bất biến nghiệp vụ |
-| **Hệ thống phụ thuộc** | Projection, cache, báo cáo, queue, bên thứ ba có cùng kết quả đúng? | Kết quả đối soát theo mốc và ID, backlog/replay verification |
-| **Người dùng** | Người bị ảnh hưởng có hoàn thành hành trình và nhận kết quả đúng? | Kiểm thử end-to-end, phản ánh/kiểm chứng từ nghiệp vụ |
-| **Bảo mật** | Đường truy cập ngoài quyền đã đóng; khả năng truy cập còn tồn tại ở bản sao? | Kiểm tra quyền, token/link, log và kết quả điều tra chuyên trách |
-| **Tồn dư** | Còn bản ghi chưa khôi phục, hậu quả phải khắc phục hoặc nghĩa vụ tiếp theo? | Danh sách tồn dư, owner, hạn hoàn tất, quyết định phê duyệt |
+| **Harm source** | Has the faulty job/version/config stopped and will it not recur? | Action output, metrics, audits, write-path/permission checks |
+| **Source data** | Is the origin accurate, complete, consistent, and retrievable? | ID reconciliation, recovery testing, business invariants |
+| **Dependent systems** | Do projections, caches, reports, queues, and third parties match accurate results? | Point-in-time and ID reconciliation, backlog/replay verification |
+| **Users** | Can affected users complete journeys and receive accurate outcomes? | End-to-end checks, business feedback/verification |
+| **Security** | Is the unauthorized access path closed; does access persist in copies? | Permission, token/link, log checks, and specialist investigation results |
+| **Residual** | Are there unrecovered records, consequences to remediate, or follow-up obligations? | Residual list, owners, deadlines, approval decisions |
 
-### 11.2. Phân biệt containment, recovery và resolution
+### 11.2. Distinguishing Containment, Recovery, and Resolution
 
-- **Containment:** chặn đường gây tổn hại tiếp diễn. Ví dụ dừng job ghi sai, đóng quyền truy cập công khai.
-- **Recovery:** đưa chức năng và dữ liệu về trạng thái chấp nhận được bằng biện pháp đã xác minh. Ví dụ restore, đối soát, sửa bản ghi và kiểm tra downstream.
-- **Resolution:** xác nhận tiêu chí đóng incident theo chính sách. Có tổ chức chỉ đóng khi không còn hậu quả dữ liệu tồn dư; có nơi cho phép chuyển remediation dài hạn thành đầu việc có owner và theo dõi riêng.
+- **Containment:** Blocking the ongoing harm path. Example: stopping a corrupt write job, closing public access.
+- **Recovery:** Returning functionality and data to an acceptable state via verified measures. Example: restoring, reconciling, fixing records, and verifying downstream.
+- **Resolution:** Confirming incident closure criteria per policy. Some organizations close only when zero residual data impact remains; others allow converting long-term remediation into owned, separately tracked work items.
 
-Một hệ thống trả HTTP 200 trở lại chỉ chứng minh **một phần availability**. Không thể từ đó kết luận dữ liệu đã đúng, không còn bản ghi mất hoặc người ngoài đã mất mọi bản sao thông tin.
+A system returning HTTP 200 again proves only **partial availability**. You cannot conclude from it that data is accurate, no records are missing, or external parties lost every copy of exposed information.
 
-## 12. Postmortem không đổ lỗi, runbook và diễn tập
+## 12. Blameless Postmortems, Runbooks, and Drills
 
-Trong postmortem, thay vì hỏi “Ai xóa nhầm?” hay “Ai quên kiểm tra quyền?”, hãy truy tìm điều kiện khiến lỗi có thể xảy ra và khó phát hiện:
+In a postmortem, rather than asking "Who deleted it by mistake?" or "Who forgot to check permissions?", trace the conditions that made the error possible and hard to detect:
 
-- Kiểm soát nào cho phép job ghi/xóa không có giới hạn phạm vi, phê duyệt hoặc dry run?
-- Backup có được **thử restore và đối soát định kỳ** hay chỉ báo backup job thành công?
-- Có chỉ số phát hiện correctness (thu trùng, sai số dư, thiếu event) trước khi khách hàng báo không?
-- Quyền truy cập có được kiểm tra cả mức tenant/đối tượng và rà soát khi thay đổi hệ thống không?
-- Log/audit có đủ để phân biệt “có thể lộ” với “đã truy cập” không, và có được bảo vệ khỏi sửa/xóa?
-- Tại sao timeline của phiên bản lỗi, data migration hoặc feature flag chưa được ghi đầy đủ?
-- Điều kiện “resolved” có yêu cầu đối soát hậu quả tồn dư, hay chỉ dựa health check?
+- Which controls allowed a write/delete job to run without scope limits, approval, or dry run?
+- Were backups **periodically restore-tested and reconciled**, or did monitoring only report backup job success?
+- Were correctness detection metrics (duplicate charges, wrong balances, missing events) in place before customers reported?
+- Were access permissions tested at tenant/object level and reviewed during system changes?
+- Were logs/audits sufficient to distinguish "potentially exposed" from "accessed", and protected against modification/deletion?
+- Why was the timeline of faulty versions, data migrations, or feature flags incompletely recorded?
+- Did the "resolved" condition require reconciling residual consequences, or rely solely on health checks?
 
-Chuyển phát hiện thành công việc có **owner, hạn, tiêu chí nghiệm thu**: giới hạn quyền ghi, kiểm tra khôi phục bản sao độc lập, đối soát theo ID, kiểm tra phân quyền tenant, cảnh báo thay đổi permission, bảo vệ log, cập nhật nhịp giao tiếp và diễn tập khẩn.
+Turn findings into work items with **owners, deadlines, and acceptance criteria**: write-permission guardrails, independent copy recovery tests, ID-based reconciliation, tenant authorization checks, permission-drift alerts, log protection, updated communication cadence, and emergency drills.
 
-Ba kịch bản tabletop hữu ích:
+Three useful tabletop scenarios:
 
-1. **Mất dữ liệu:** Backup tồn tại nhưng chưa rõ có thể restore; yêu cầu lập kế hoạch chứng minh recovery point và xử lý các ghi hợp lệ sau backup.
-2. **Sai dữ liệu:** API khỏe nhưng một batch sai tiền đã lan xuống ba hệ thống; yêu cầu chặn sai mới, xác định tập ảnh hưởng và kế hoạch đối soát.
-3. **Nguy cơ lộ:** File nhạy cảm bị public, audit thiếu 10 phút; yêu cầu phân biệt khả năng truy cập với chứng cứ truy cập và phối hợp truyền thông phù hợp.
+1. **Data loss:** Backups exist but restorability is unknown; require a plan to prove the recovery point and handle valid post-backup writes.
+2. **Data corruption:** API is healthy yet a wrong-amount batch propagated to three downstream systems; require stopping new errors, scoping affected records, and planning reconciliation.
+3. **Potential exposure:** Sensitive file went public with 10 minutes of missing audit logs; require separating accessibility from access evidence and coordinating appropriate communications.
 
-Mục tiêu diễn tập là kiểm tra **cách đội ứng phó đưa ra quyết định khi chứng cứ còn thiếu**, phân tách trách nhiệm IC, chủ dữ liệu, an ninh và nghiệp vụ; không đánh giá con người bằng thông tin chỉ xuất hiện sau sự cố.
+The drill goal is testing **how the response team decides when evidence is incomplete** and separating responsibilities among IC, data owner, security, and business—not judging people using information only revealed afterward.
 
-## 13. Checklist đánh giá severity cho incident dữ liệu
+## 13. Severity Assessment Checklist for Data Incidents
 
-- [ ] Đã phân biệt **mất dữ liệu, sai dữ liệu, nguy cơ lộ** và tình huống có nhiều loại tác động.
-- [ ] Đã xác định **loại dữ liệu, mức nhạy cảm theo chính sách, nguồn sự thật và chủ sở hữu**.
-- [ ] Ghi riêng **phạm vi đã xác nhận, phạm vi có thể ảnh hưởng và phạm vi đã kiểm chứng không ảnh hưởng**.
-- [ ] Đã đánh giá **mức độ tổn hại, tính đảo ngược, nghĩa vụ nghiệp vụ và hệ thống downstream**.
-- [ ] Không coi **có backup** đồng nghĩa có thể khôi phục; đã xác minh điểm phục hồi, bất biến và replay an toàn.
-- [ ] Với nguy cơ lộ, đã ghi **có thể truy cập, đã xác minh truy cập được hay đã có bằng chứng truy cập**, cùng giới hạn audit.
-- [ ] Đã ngăn **đường gây hại tiếp diễn** theo runbook và bảo toàn chứng cứ có kiểm soát quyền.
-- [ ] Severity tạm thời, độ tin cậy, **priority hành động**, chủ quyết định và mốc cập nhật được ghi rõ.
-- [ ] IC đã phối hợp **chủ dữ liệu, nghiệp vụ, an ninh và truyền thông/pháp lý** khi phù hợp.
-- [ ] Xác nhận phục hồi dựa trên **dữ liệu đúng và đủ, quyền truy cập đúng, hệ thống phụ thuộc và người dùng**, không chỉ dựa mã HTTP.
-- [ ] Postmortem có **cải tiến runbook/telemetry/phân quyền/backup** với owner và tiêu chí kiểm chứng.
+- [ ] Distinguished **data loss, data corruption, potential exposure**, and multi-type impact scenarios.
+- [ ] Identified **data type, sensitivity level per policy, system of record, and owners**.
+- [ ] Recorded separately **confirmed scope, potentially affected scope, and verified unaffected scope**.
+- [ ] Evaluated **degree of harm, reversibility, business obligations, and downstream systems**.
+- [ ] Did not equate **having a backup** with recoverability; verified recovery point, invariants, and safe replay.
+- [ ] For exposure, recorded **potentially accessible, confirmed readable, or access evidenced**, alongside audit limits.
+- [ ] Stopped **ongoing harm paths** per runbook and preserved evidence under access controls.
+- [ ] Provisional severity, confidence, **action priority**, decision owner, and update checkpoint are clearly logged.
+- [ ] IC coordinated **data owners, business, security, and comms/legal** where appropriate.
+- [ ] Recovery verification rests on **accurate/complete data, proper access controls, dependent systems, and users**, not HTTP codes alone.
+- [ ] Postmortem yields **runbook/telemetry/authorization/backup improvements** with owners and verification criteria.
 
-**Ghi nhớ:** Mất dữ liệu hỏi *còn giữ và khôi phục được gì*; sai dữ liệu hỏi *kết quả nào vi phạm bất biến và lan đến đâu*; nguy cơ lộ thông tin hỏi *ai có thể tiếp cận gì, trong bao lâu và bằng chứng nào cho thấy điều đó*. Phân cấp sự cố phải dựa vào hậu quả và mức chắc chắn, ưu tiên ngăn tổn hại tiếp tục, rồi xác minh tính toàn vẹn và bí mật của dữ liệu trước khi tuyên bố khôi phục.
+**Key takeaway:** Data loss asks *what remains and can be recovered*; data corruption asks *which outcomes violate invariants and how far they spread*; potential exposure asks *who could reach what, for how long, and what evidence shows it*. Incident classification must rest on consequences and certainty—prioritizing stopping ongoing harm, then verifying data integrity and confidentiality before declaring recovery.

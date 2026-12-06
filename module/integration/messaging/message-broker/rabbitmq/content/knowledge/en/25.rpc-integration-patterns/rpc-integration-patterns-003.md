@@ -1,24 +1,24 @@
-# Định tuyến có chọn lọc với direct, topic và headers exchange trong RabbitMQ
+# Selective routing with direct, topic, and headers exchanges in RabbitMQ
 
-Khi một ứng dụng gửi yêu cầu tính giá, xử lý thuế hoặc phát sự kiện đơn hàng, không phải consumer nào cũng nên nhận mọi message. **Selective routing** là cách để RabbitMQ phân phối message đến đúng queue dựa trên **routing key**, **mẫu binding key** hoặc **application headers**. Ba loại exchange phù hợp nhất cho mục tiêu này là `direct`, `topic` và `headers`.
+When an application sends requests for pricing, tax calculation, or publishes order events, not every consumer should receive every message. **Selective routing** is how RabbitMQ delivers messages to the right queues based on **routing keys**, **binding key patterns**, or **application headers**. The three exchange types best suited for this goal are `direct`, `topic`, and `headers`.
 
-Bài học thuộc chương **RPC và mẫu tích hợp** của module RabbitMQ. Ta sẽ dùng RabbitMQ Java Client (AMQP 0-9-1) để khai báo ba topology, gửi message minh họa và kiểm tra queue nhận. Sau đó kết nối kiến thức routing với mẫu **request/reply (RPC)** trong Java và Spring AMQP. Đây là bài về **định tuyến request/event**, không phải về đảm bảo exactly-once hay toàn bộ vòng đời một RPC client.
+This lesson belongs to the **RPC and integration patterns** chapter of the RabbitMQ module. We will use the RabbitMQ Java Client (AMQP 0-9-1) to declare three topologies, publish illustrative messages, and inspect receiving queues. We then connect routing concepts to the **request/reply (RPC)** pattern in Java and Spring AMQP. This lesson is about **request/event routing**, not about guaranteeing exactly-once delivery or the full lifecycle of an RPC client.
 
-## 1. Mục tiêu học tập
+## 1. Learning objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Phân biệt `direct` (khớp chính xác), `topic` (khớp pattern) và `headers` (khớp thuộc tính).
-- Chọn đúng exchange theo tiêu chí định tuyến của nghiệp vụ và mức linh hoạt mong muốn.
-- Viết binding với `routingKey`, wildcard `*`/`#` hoặc `x-match=all/any`.
-- Khai báo, publish và kiểm tra đường đi của message bằng RabbitMQ Java Client.
-- Hiểu tương quan giữa request exchange, request queue, `replyTo` và `correlationId` trong RPC.
-- Phát hiện message không route được và xử lý bằng `mandatory`/publisher returns hoặc alternate exchange.
-- Nhận diện giới hạn của header-based routing, version hóa routing key và bảo mật.
+- Distinguish `direct` (exact match), `topic` (pattern match), and `headers` (attribute match).
+- Choose the right exchange based on business routing criteria and desired flexibility.
+- Write bindings using `routingKey`, `*`/`#` wildcards, or `x-match=all/any`.
+- Declare, publish, and trace message paths using the RabbitMQ Java Client.
+- Understand the relationship between request exchanges, request queues, `replyTo`, and `correlationId` in RPC.
+- Detect unroutable messages and handle them with `mandatory`/publisher returns or alternate exchanges.
+- Recognize limitations of header-based routing, routing-key versioning, and security.
 
-## 2. Mô hình: exchange quyết định **đưa message vào queue nào**
+## 2. Model: the exchange decides **which queue receives the message**
 
-Một publisher gửi message đến **exchange** kèm routing key và các message properties. Exchange so sánh thông tin đó với những **binding** để đưa message vào **một hoặc nhiều queue**.
+A publisher sends a message to an **exchange** along with a routing key and message properties. The exchange evaluates that information against **bindings** to deliver the message to **one or more queues**.
 
 ```mermaid
 flowchart LR
@@ -29,29 +29,29 @@ flowchart LR
     QB --> CB["Consumer B"]
 ```
 
-Các thành phần rất dễ nhầm:
+Easily confused components:
 
-| Thành phần | Công dụng | Ví dụ |
+| Component | Purpose | Example |
 | --- | --- | --- |
-| **Exchange** | Điểm tiếp nhận và ra quyết định route | `rpc.requests`, `orders.events` |
-| **Queue** | Nơi chứa delivery để một hoặc nhiều consumer đọc | `rpc.pricing`, `orders.audit` |
-| **Binding** | Quy tắc nối exchange với queue | `pricing.quote`, `orders.*.paid` |
-| **Routing key** | Chuỗi publisher truyền khi publish; được direct/topic sử dụng | `orders.vn.paid` |
-| **Application headers** | Các cặp key/value do publisher gắn vào message; headers exchange sử dụng | `region=VN`, `format=pdf` |
-| **Message body** | Nội dung nghiệp vụ, JSON/binary/text | `{"orderId":"O-101"}` |
+| **Exchange** | Entry point that makes routing decisions | `rpc.requests`, `orders.events` |
+| **Queue** | Holds deliveries for one or more consumers to read | `rpc.pricing`, `orders.audit` |
+| **Binding** | Rule connecting an exchange to a queue | `pricing.quote`, `orders.*.paid` |
+| **Routing key** | String passed by the publisher at publish time; used by direct/topic | `orders.vn.paid` |
+| **Application headers** | Key/value pairs attached to the message by the publisher; used by headers exchanges | `region=VN`, `format=pdf` |
+| **Message body** | Business payload, JSON/binary/text | `{"orderId":"O-101"}` |
 
-**Lưu ý:** RabbitMQ không tự đọc `orderId` bên trong JSON body để chọn queue. Nếu muốn route theo `region` mà không dùng headers exchange, producer cần đưa thông tin ấy vào routing key hoặc xây thành phần xử lý trung gian.
+**Note:** RabbitMQ does not automatically inspect `orderId` inside a JSON body to select a queue. If you want to route by `region` without using a headers exchange, the producer needs to place that information in the routing key or build an intermediate processor.
 
-Một message có thể khớp nhiều queue và tạo ra một bản trong **mỗi queue đích**. Nếu cùng một queue khớp nhiều binding, RabbitMQ không tạo một bản sao cho mỗi binding trên cùng queue. Nhiều consumer cùng đọc **một** queue sẽ cạnh tranh nhận delivery, khác với việc mỗi nhóm consumer có queue riêng.
+A message can match multiple queues and produce a copy in **each target queue**. If the same queue matches multiple bindings, RabbitMQ does not create a duplicate copy per binding on that same queue. Multiple consumers reading **one** queue compete for deliveries, unlike separate consumer groups each having their own queue.
 
-## 3. `direct exchange` — khớp routing key chính xác
+## 3. `direct exchange` — exact routing key match
 
-Với exchange loại `direct`, message được route đến những queue có **binding key đúng bằng routing key** được publish. Không có wildcard hoặc so khớp tiền tố.
+With a `direct` exchange, a message is routed to queues whose **binding key exactly equals the routing key** published. There are no wildcards or prefix matching.
 
-**Trường hợp:** Một RPC gateway tiếp nhận yêu cầu:
+**Scenario:** An RPC gateway receives requests:
 
-- `pricing.quote` phải vào queue `rpc.pricing` để pricing service trả báo giá.
-- `tax.calculate` phải vào queue `rpc.tax` để tax service tính thuế.
+- `pricing.quote` must go to queue `rpc.pricing` so the pricing service can return a quote.
+- `tax.calculate` must go to queue `rpc.tax` so the tax service can compute taxes.
 
 ```mermaid
 flowchart LR
@@ -60,14 +60,14 @@ flowchart LR
     X -->|"binding=tax.calculate"| T["rpc.tax"]
 ```
 
-| Routing key khi publish | Queue `rpc.pricing` | Queue `rpc.tax` |
+| Routing key at publish | Queue `rpc.pricing` | Queue `rpc.tax` |
 | --- | :---: | :---: |
-| `pricing.quote` | Có | Không |
-| `tax.calculate` | Không | Có |
-| `pricing.quote.v2` | Không | Không |
-| `pricing.*` | Không | Không |
+| `pricing.quote` | Yes | No |
+| `tax.calculate` | No | Yes |
+| `pricing.quote.v2` | No | No |
+| `pricing.*` | No | No |
 
-`pricing.*` **không phải wildcard** trong direct exchange; nó chỉ là chuỗi literal. Nếu bạn bind queue với `pricing.quote` nhưng publisher gửi `pricing.quote.v2`, không có route nào khớp trừ khi có binding khác. Routing key **phân biệt hoa/thường**: `Pricing.Quote` khác `pricing.quote`.
+`pricing.*` **is not a wildcard** in a direct exchange; it is just a literal string. If you bind a queue with `pricing.quote` and the publisher sends `pricing.quote.v2`, no route matches unless another binding exists. Routing keys are **case-sensitive**: `Pricing.Quote` differs from `pricing.quote`.
 
 ### Java Client API
 
@@ -79,21 +79,21 @@ channel.queueBind("rpc.pricing", "rpc.requests", "pricing.quote");
 channel.queueBind("rpc.tax", "rpc.requests", "tax.calculate");
 ```
 
-Đây là mô hình tốt cho RPC có nhiều loại lệnh với **tên thao tác ổn định**, mỗi request chỉ nên đến một nhóm xử lý. Nếu nhiều replica cùng consume queue `rpc.pricing`, mỗi message được giao cho một consumer ở một thời điểm theo cơ chế phân phối queue; **direct exchange không chọn đích theo từng instance**.
+This is a good model for RPC with multiple command types having **stable operation names**, where each request should go to one processing group. If multiple replicas consume `rpc.pricing`, each message is delivered to one consumer at a time according to queue distribution; **a direct exchange does not target individual instances**.
 
-## 4. `topic exchange` — khớp mẫu theo từng từ
+## 4. `topic exchange` — word-based pattern matching
 
-Khi cần route theo **nhóm sự kiện**, topic exchange linh hoạt hơn direct. Routing key thường gồm các từ (word) phân cách bằng dấu chấm, ví dụ `orders.vn.paid`.
+When routing by **event groups**, a topic exchange is more flexible than direct. Routing keys typically consist of dot-delimited words, such as `orders.vn.paid`.
 
-Hai wildcard chỉ có ý nghĩa trong **binding key**:
+Two wildcards are meaningful only in **binding keys**:
 
-- `*` khớp **đúng một từ**, ví dụ `orders.*.paid` khớp `orders.vn.paid`.
-- `#` khớp **không hoặc nhiều từ**, ví dụ `orders.#` khớp `orders`, `orders.paid` và `orders.vn.paid`.
+- `*` matches **exactly one word**, e.g., `orders.*.paid` matches `orders.vn.paid`.
+- `#` matches **zero or more words**, e.g., `orders.#` matches `orders`, `orders.paid`, and `orders.vn.paid`.
 
-**Trường hợp:** Hệ thống sự kiện:
+**Scenario:** An event system:
 
-- Billing quan tâm mọi message `orders.<region>.paid`.
-- Audit quan tâm tất cả sự kiện thuộc miền `orders`.
+- Billing cares about all `orders.<region>.paid` messages.
+- Audit cares about all events in the `orders` domain.
 
 ```mermaid
 flowchart LR
@@ -102,16 +102,16 @@ flowchart LR
     X -->|"orders.#"| AUDIT["audit.orders"]
 ```
 
-| Routing key | `billing.paid` bind `orders.*.paid` | `audit.orders` bind `orders.#` |
+| Routing key | `billing.paid` bound `orders.*.paid` | `audit.orders` bound `orders.#` |
 | --- | :---: | :---: |
-| `orders.vn.paid` | Có | Có |
-| `orders.us.paid` | Có | Có |
-| `orders.vn.failed` | Không | Có |
-| `orders.paid` | Không | Có |
-| `orders` | Không | Có |
-| `payments.vn.paid` | Không | Không |
+| `orders.vn.paid` | Yes | Yes |
+| `orders.us.paid` | Yes | Yes |
+| `orders.vn.failed` | No | Yes |
+| `orders.paid` | No | Yes |
+| `orders` | No | Yes |
+| `payments.vn.paid` | No | No |
 
-Vì `*` chỉ thay **một thành phần**, `orders.*.paid` không khớp `orders.vn.mobile.paid`. Nếu cần bao quát nhiều tầng khác nhau, hãy thiết kế pattern rõ ràng và dùng test, thay vì mở rộng bằng một `#` không kiểm soát rồi vô tình nhận quá nhiều message.
+Because `*` replaces **only one segment**, `orders.*.paid` does not match `orders.vn.mobile.paid`. If you need to cover multiple levels, design clear patterns and write tests rather than carelessly broadening with `#` and accidentally receiving too many messages.
 
 ### Java Client API
 
@@ -123,11 +123,11 @@ channel.queueBind("billing.paid", "orders.events", "orders.*.paid");
 channel.queueBind("audit.orders", "orders.events", "orders.#");
 ```
 
-Nếu bind `#` đơn lẻ, queue có thể nhận mọi routing key, gần giống fanout theo cách sử dụng; nếu bind topic không có wildcard, cách khớp gần giống direct. Nhưng topic vẫn là **exchange khác loại**, không thể khai báo lại một exchange đã tồn tại từ direct sang topic bằng cùng tên.
+Binding `#` alone lets a queue receive every routing key, behaving similarly to fanout in usage; binding a topic without wildcards behaves similarly to direct. Still, topic is a **different exchange type**, and you cannot redeclare an existing direct exchange as topic under the same name.
 
-### Thiết kế routing-key contract
+### Designing a routing-key contract
 
-Nên có quy ước ổn định, ví dụ:
+Establish a stable convention, for example:
 
 ```text
 <domain>.<region>.<event>
@@ -137,25 +137,25 @@ orders.vn.paid
 orders.us.failed
 ```
 
-Không thay đổi ý nghĩa `region` hoặc vị trí từ giữa các service một cách tùy tiện. Việc bổ sung tầng mới như `orders.vn.mobile.paid` là một thay đổi **routing contract**: consumer bind `orders.*.paid` sẽ không còn nhận message tương ứng.
+Do not arbitrarily change the meaning of `region` or token positions across services. Adding a new segment like `orders.vn.mobile.paid` is a **routing contract** change: consumers bound to `orders.*.paid` will no longer receive those messages.
 
-## 5. `headers exchange` — so khớp application headers
+## 5. `headers exchange` — matching application headers
 
-Headers exchange không dựa vào routing key. Thay vào đó, nó so khớp những **cặp key/value trong message headers** với các điều kiện được khai báo trong **binding arguments**.
+A headers exchange does not rely on routing keys. Instead, it matches **key/value pairs in message headers** against conditions declared in **binding arguments**.
 
-Đây là lựa chọn phù hợp nếu tiêu chí định tuyến gồm nhiều thuộc tính khó thể hiện gọn bằng một routing key, chẳng hạn:
+This is suitable when routing criteria involve multiple attributes that are awkward to encode in a single routing key, such as:
 
-- `region=VN` và `format=pdf`.
-- `tier=premium` **hoặc** `region=SG`.
+- `region=VN` and `format=pdf`.
+- `tier=premium` **or** `region=SG`.
 
-Các điều kiện được xác định bằng `x-match`:
+Matching conditions are specified using `x-match`:
 
-| Binding arguments | Ý nghĩa | Ví dụ |
+| Binding arguments | Meaning | Example |
 | --- | --- | --- |
-| `x-match=all` | **Tất cả** các điều kiện còn lại phải khớp (AND) | `region=VN` **và** `format=pdf` |
-| `x-match=any` | **Ít nhất một** điều kiện khớp (OR) | `tier=premium` **hoặc** `region=SG` |
+| `x-match=all` | **All** remaining conditions must match (AND) | `region=VN` **and** `format=pdf` |
+| `x-match=any` | **At least one** condition matches (OR) | `tier=premium` **or** `region=SG` |
 
-Ví dụ khai báo hai queue:
+Example declaring two queues:
 
 ```java
 channel.exchangeDeclare("reports.headers", BuiltinExchangeType.HEADERS, true);
@@ -171,19 +171,19 @@ channel.queueBind(
         Map.of("x-match", "any", "tier", "premium", "region", "SG"));
 ```
 
-Tham số thứ ba của `queueBind` vẫn là chuỗi routing key vì chữ ký API yêu cầu, nhưng với headers exchange nó **không tham gia vào quyết định route**; ta thường truyền `""`.
+The third parameter of `queueBind` is still a routing key string because the API signature requires it, but for a headers exchange it **plays no part in routing decisions**; we typically pass `""`.
 
-### So khớp mẫu
+### Sample matching
 
-| Application headers của message | `reports.vn.pdf` (all) | `reports.special` (any) |
+| Message application headers | `reports.vn.pdf` (all) | `reports.special` (any) |
 | --- | :---: | :---: |
-| `region=VN, format=pdf, tier=standard` | Có | Không |
-| `region=VN, format=csv, tier=premium` | Không | Có |
-| `region=SG, format=pdf, tier=standard` | Không | Có |
-| `region=VN, format=pdf, tier=premium` | Có | Có |
-| `region=TH, format=csv, tier=standard` | Không | Không |
+| `region=VN, format=pdf, tier=standard` | Yes | No |
+| `region=VN, format=csv, tier=premium` | No | Yes |
+| `region=SG, format=pdf, tier=standard` | No | Yes |
+| `region=VN, format=pdf, tier=premium` | Yes | Yes |
+| `region=TH, format=csv, tier=standard` | No | No |
 
-Đặt message properties trong Java Client:
+Setting message properties in the Java Client:
 
 ```java
 AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
@@ -193,38 +193,38 @@ AMQP.BasicProperties props = new AMQP.BasicProperties.Builder()
 
 channel.basicPublish(
         "reports.headers",
-        "",                       // Routing key bị headers exchange bỏ qua.
+        "",                       // Routing key is ignored by headers exchanges.
         props,
         jsonBytes);
 ```
 
-**Các lưu ý kỹ thuật quan trọng:**
+**Important technical notes:**
 
-1. Headers exchange so khớp **`BasicProperties.headers`**, không tự dùng `BasicProperties.contentType`, `deliveryMode`, `correlationId` hoặc các field bên trong JSON body như một application header.
-2. Cần thống nhất **tên trường, kiểu và giá trị**. Chuỗi `"1"` có thể không tương đương số nguyên `1`, và `"VN"` khác `"vn"`.
-3. Trong AMQP table, tên field và một số kiểu dữ liệu có quy tắc biểu diễn riêng. Tránh dùng giá trị phức tạp hoặc ngầm chuyển kiểu giữa các thư viện khác ngôn ngữ mà chưa test.
-4. `x-match` là **binding argument**, không phải message header bắt buộc. Đừng nhầm giữa cấu hình điều kiện và dữ liệu do publisher gửi.
-5. Headers được producer tự điền có thể bị giả mạo. **Không dùng routing bằng headers như cơ chế xác thực hoặc phân quyền**; cần kiểm tra identity và quyền ở tầng bảo mật/nghiệp vụ.
+1. Headers exchanges match **`BasicProperties.headers`**, not `BasicProperties.contentType`, `deliveryMode`, `correlationId`, or fields inside a JSON body as application headers.
+2. You must agree on **field names, types, and values**. The string `"1"` may not equal the integer `1`, and `"VN"` differs from `"vn"`.
+3. In AMQP tables, field names and certain data types have specific encoding rules. Avoid complex types or implicit type conversions across different language libraries without testing.
+4. `x-match` is a **binding argument**, not a required message header. Do not confuse binding condition configuration with data sent by the publisher.
+5. Publisher-supplied headers can be spoofed. **Do not use header-based routing as an authentication or authorization mechanism**; verify identity and permissions at the security/business layer.
 
-## 6. So sánh ba kiểu để chọn đúng
+## 6. Comparing the three types to choose properly
 
-| Tiêu chí | Direct | Topic | Headers |
+| Criterion | Direct | Topic | Headers |
 | --- | --- | --- | --- |
-| Căn cứ route | Routing key khớp **chính xác** | Routing key khớp **pattern** | Application headers khớp binding arguments |
-| Toán tử | Không có wildcard | `*` = một từ; `#` = 0+ từ | `x-match=all/any` |
-| Độ dễ đọc binding | Rất rõ cho command cố định | Rõ khi naming convention ổn định | Phù hợp logic AND/OR của nhiều thuộc tính |
-| Ví dụ | `pricing.quote` → pricing handler | `orders.*.paid` → billing | `region=VN AND format=pdf` → PDF worker |
-| Đổi tiêu chí | Phải cập nhật binding key | Có thể mở rộng bằng wildcard | Thêm/thay điều kiện headers |
-| Lưu ý | Không khớp prefix hoặc wildcard | Dễ bind quá rộng, đổi token làm mất route | Type mismatch, thiếu header, điều kiện phức tạp khó theo dõi |
-| RPC request | Phù hợp với API command cố định | Phù hợp dispatch theo miền/phiên bản | Phù hợp route theo capabilities hoặc vùng/định dạng |
+| Routing basis | Routing key **exact** match | Routing key **pattern** match | Application headers match binding arguments |
+| Operators | No wildcards | `*` = one word; `#` = 0+ words | `x-match=all/any` |
+| Binding readability | Very clear for fixed commands | Clear with stable naming conventions | Suits multi-attribute AND/OR logic |
+| Example | `pricing.quote` → pricing handler | `orders.*.paid` → billing | `region=VN AND format=pdf` → PDF worker |
+| Changing criteria | Must update binding key | Extensible via wildcards | Add/change header conditions |
+| Caveats | No prefix or wildcard matching | Easy to over-broaden bindings; token changes break routes | Type mismatches, missing headers, complex conditions hard to trace |
+| RPC requests | Fits fixed API commands | Fits domain/version dispatch | Fits capability or region/format routing |
 
-**Fanout** là lựa chọn khác nếu muốn gửi tới *mọi* queue đã bind bất kể routing key/headers. Khi chỉ muốn chọn một số consumer dựa trên điều kiện, direct/topic/headers rõ nghĩa hơn.
+**Fanout** is another choice when you want to send to *every* bound queue regardless of routing keys or headers. When you only want to select certain consumers based on conditions, direct/topic/headers are clearer.
 
-## 7. Ví dụ Java đầy đủ: khai báo và publish thử cả ba exchange
+## 7. Complete Java example: declaring and test-publishing all three exchanges
 
-Ví dụ dưới đây chạy với dependency Maven `com.rabbitmq:amqp-client` và Java 11+ (sử dụng `Map.of`). Cần có RabbitMQ AMQP 0-9-1 chạy trên `localhost:5672` hoặc đặt biến môi trường `RABBITMQ_URI` tới một **vhost test**.
+The example below runs with Maven dependency `com.rabbitmq:amqp-client` and Java 11+ (using `Map.of`). You need RabbitMQ AMQP 0-9-1 running on `localhost:5672` or set the `RABBITMQ_URI` environment variable to a **test vhost**.
 
-Class `SelectiveRoutingDemo.java` tạo các exchange/queue/binding với tên `demo.*` để tránh nhầm với hệ thống thật. Chương trình chỉ publish, **không chạy consumer**, giúp bạn quan sát routing dễ hơn qua Management UI.
+`SelectiveRoutingDemo.java` creates exchanges/queues/bindings prefixed with `demo.*` to avoid colliding with real systems. The program only publishes and **runs no consumers**, making it easier to observe routing via the Management UI.
 
 ```java
 import com.rabbitmq.client.AMQP;
@@ -277,14 +277,14 @@ public final class SelectiveRoutingDemo {
         try (Connection connection = factory.newConnection();
              Channel channel = connection.createChannel()) {
 
-            // DIRECT: dispatch RPC request theo tên thao tác.
+            // DIRECT: dispatch RPC requests by operation name.
             channel.exchangeDeclare(RPC_DIRECT, BuiltinExchangeType.DIRECT, true);
             queue(channel, "demo.rpc.pricing");
             queue(channel, "demo.rpc.tax");
             channel.queueBind("demo.rpc.pricing", RPC_DIRECT, "pricing.quote");
             channel.queueBind("demo.rpc.tax", RPC_DIRECT, "tax.calculate");
 
-            // TOPIC: route sự kiện theo miền / vùng / trạng thái.
+            // TOPIC: route events by domain / region / status.
             channel.exchangeDeclare(ORDERS_TOPIC, BuiltinExchangeType.TOPIC, true);
             queue(channel, "demo.orders.billing");
             queue(channel, "demo.orders.audit");
@@ -293,7 +293,7 @@ public final class SelectiveRoutingDemo {
             channel.queueBind(
                     "demo.orders.audit", ORDERS_TOPIC, "orders.#");
 
-            // HEADERS: lọc theo nhiều thuộc tính độc lập với routing key.
+            // HEADERS: filter by multiple attributes independent of routing key.
             channel.exchangeDeclare(
                     REPORT_HEADERS, BuiltinExchangeType.HEADERS, true);
             queue(channel, "demo.reports.vn.pdf");
@@ -305,7 +305,7 @@ public final class SelectiveRoutingDemo {
                     "demo.reports.special", REPORT_HEADERS, "",
                     Map.of("x-match", "any", "tier", "premium", "region", "SG"));
 
-            // Xác nhận broker xử lý publish.
+            // Confirm broker processed publishes.
             channel.confirmSelect();
 
             publish(channel, RPC_DIRECT, "pricing.quote", Map.of(),
@@ -329,25 +329,25 @@ public final class SelectiveRoutingDemo {
 }
 ```
 
-**Kết quả mong đợi** nếu không có consumer đang chạy:
+**Expected results** if no consumers are running:
 
-| Queue | Số message mới dự kiến | Vì sao |
+| Queue | Expected new messages | Why |
 | --- | ---: | --- |
-| `demo.rpc.pricing` | 1 | `pricing.quote` khớp direct binding |
-| `demo.rpc.tax` | 0 | Không publish `tax.calculate` |
-| `demo.orders.billing` | 1 | `orders.vn.paid` khớp `orders.*.paid` |
-| `demo.orders.audit` | 1 | `orders.vn.paid` khớp `orders.#` |
-| `demo.reports.vn.pdf` | 1 | `rep-001` có `region=VN` và `format=pdf` |
-| `demo.reports.special` | 1 | `rep-002` có `tier=premium` |
+| `demo.rpc.pricing` | 1 | `pricing.quote` matches direct binding |
+| `demo.rpc.tax` | 0 | `tax.calculate` was not published |
+| `demo.orders.billing` | 1 | `orders.vn.paid` matches `orders.*.paid` |
+| `demo.orders.audit` | 1 | `orders.vn.paid` matches `orders.#` |
+| `demo.reports.vn.pdf` | 1 | `rep-001` has `region=VN` and `format=pdf` |
+| `demo.reports.special` | 1 | `rep-002` has `tier=premium` |
 
-Những con số này là **message mới của một lần chạy trong vhost test sạch**; chạy lại chương trình sẽ tích lũy message nếu không có consumer/TTL, nên số tổng ở Management UI có thể lớn hơn. Việc publisher nhận confirm không tự chứng minh một message đã route đến queue mong muốn.
+These counts reflect **new messages from one run in a clean test vhost**; rerunning the program accumulates messages if no consumer/TTL removes them, so totals in the Management UI may be higher. Receiving a publisher confirm does not by itself prove a message routed to the desired queue.
 
-## 8. Gắn selective routing với RPC request/reply
+## 8. Connecting selective routing to RPC request/reply
 
-Trong hệ thống RPC qua RabbitMQ, có **hai bài toán riêng biệt**:
+In RPC over RabbitMQ, there are **two separate problems**:
 
-1. Đưa **request** đến đúng service xử lý. Ví dụ, client gửi `pricing.quote` tới direct exchange `rpc.requests`, rồi exchange route vào queue `rpc.pricing`.
-2. Đưa **response** về đúng client và đúng request. Server không suy ra địa chỉ trả lời từ binding key; nó dựa vào hai thuộc tính `replyTo` và `correlationId`.
+1. Routing the **request** to the right processing service. For instance, the client sends `pricing.quote` to direct exchange `rpc.requests`, which routes it to queue `rpc.pricing`.
+2. Routing the **response** back to the right client and request. The server does not deduce the reply address from a binding key; it relies on two properties: `replyTo` and `correlationId`.
 
 ```mermaid
 sequenceDiagram
@@ -356,32 +356,32 @@ sequenceDiagram
     participant Q as rpc.pricing
     participant W as Pricing worker
     participant R as Callback queue
-    C->>R: Tạo queue reply / đăng ký consumer
+    C->>R: Create reply queue / register consumer
     C->>X: routingKey=pricing.quote<br/>replyTo=callbackQueue<br/>correlationId=req-123
-    X->>Q: Khớp binding pricing.quote
-    Q->>W: Delivery request
-    W->>R: Publish reply qua default exchange<br/>routingKey=replyTo<br/>correlationId=req-123
+    X->>Q: Matches binding pricing.quote
+    Q->>W: Deliver request
+    W->>R: Publish reply via default exchange<br/>routingKey=replyTo<br/>correlationId=req-123
     R->>C: Response req-123
 ```
 
-| Thành phần RPC | Mục đích | Ví dụ |
+| RPC component | Purpose | Example |
 | --- | --- | --- |
-| Request exchange và key | Chọn nhóm worker thực hiện lệnh | `rpc.requests` + `pricing.quote` |
-| Request queue | Chứa request cho worker có năng lực phù hợp | `rpc.pricing` |
-| `replyTo` | Địa chỉ queue/endpoint nhận response | `amq.gen-...` |
-| `correlationId` | Ghép response về request đang chờ | `req-123` |
-| Timeout/deadline | Tránh client chờ mãi khi worker hoặc reply bị lỗi | 3 giây |
-| Request ID nghiệp vụ | Giúp idempotency khi request bị phát lại | UUID ổn định |
+| Request exchange and key | Select the worker group executing the command | `rpc.requests` + `pricing.quote` |
+| Request queue | Hold requests for workers with matching capabilities | `rpc.pricing` |
+| `replyTo` | Queue/endpoint address receiving the response | `amq.gen-...` |
+| `correlationId` | Match response back to the waiting request | `req-123` |
+| Timeout/deadline | Prevent client from waiting forever if worker or reply fails | 3 seconds |
+| Business Request ID | Enable idempotency if request is redelivered | Stable UUID |
 
-### Ví dụ Java gửi request
+### Java example sending a request
 
-Đoạn sau giả định `channel` là channel đã mở, và direct exchange `rpc.requests`/queue `rpc.pricing` đã được khai báo. Đây là ví dụ minh họa địa chỉ request và reply, chưa phải RPC client production với pending futures và timeout.
+The following assumes `channel` is an open channel, and direct exchange `rpc.requests`/queue `rpc.pricing` are already declared. This illustrates request and reply addressing, not a production RPC client with pending futures and timeouts.
 
 ```java
 String callbackQueue = channel.queueDeclare().getQueue();
 String correlationId = UUID.randomUUID().toString();
 
-// Đăng ký consumer reply trước khi gửi request.
+// Register reply consumer before sending the request.
 channel.basicConsume(
         callbackQueue,
         true,
@@ -405,10 +405,10 @@ channel.basicPublish(
         "{\"sku\":\"BOOK-1\"}".getBytes(StandardCharsets.UTF_8));
 ```
 
-Khi worker nhận request, nó lấy `replyTo` và `correlationId` trong message properties rồi gửi kết quả:
+When the worker receives the request, it reads `replyTo` and `correlationId` from the message properties and sends the result:
 
 ```java
-// Giả sử delivery là request đã nhận tại pricing worker.
+// Assume delivery is the request received at the pricing worker.
 String replyQueue = delivery.getProperties().getReplyTo();
 String requestCorrelation = delivery.getProperties().getCorrelationId();
 
@@ -418,26 +418,26 @@ if (replyQueue != null && !replyQueue.isBlank()) {
             .correlationId(requestCorrelation)
             .build();
 
-    // Default exchange tự route bằng tên queue trong replyTo.
+    // Default exchange automatically routes by the queue name in replyTo.
     channel.basicPublish(
             "", replyQueue, responseProps,
             "{\"priceMinor\":129900}".getBytes(StandardCharsets.UTF_8));
 }
 ```
 
-Những lưu ý khi triển khai thật:
+Practical implementation notes:
 
-- Dùng **một callback queue trên một RPC client** cho nhiều request thường tốt hơn tạo queue cho mỗi request; dùng map `correlationId -> pending future` để quản lý response.
-- Client cần timeout, dọn trạng thái của request hết hạn và bỏ qua response đến muộn hoặc trùng.
-- Worker phải xử lý request **idempotent** vì broker có thể giao lại nếu lỗi trước khi ack. Cần xác nhận cách gửi reply trước khi ack request, tùy yêu cầu tin cậy.
-- Queue callback do `queueDeclare()` không tham số tạo là **exclusive, auto-delete, non-durable**; nó biến mất khi connection sở hữu đóng.
-- **Direct Reply-To** là một tính năng tối ưu đường reply của RabbitMQ (`amq.rabbitmq.reply-to`), **khác** với loại `direct exchange` dùng để route request.
+- Using **one callback queue per RPC client** across many requests is generally better than creating a queue per request; use a `correlationId -> pending future` map to track responses.
+- Clients need timeouts, cleanup of expired request state, and handling for late or duplicate responses.
+- Workers must process requests **idempotently** because the broker can redeliver on failures before ACK. Decide how to send the reply prior to ACKing the request based on reliability requirements.
+- The callback queue created by no-arg `queueDeclare()` is **exclusive, auto-delete, non-durable**; it disappears when the owning connection closes.
+- **Direct Reply-To** is a RabbitMQ reply-path optimization (`amq.rabbitmq.reply-to`), **different** from the `direct exchange` type used to route requests.
 
-RPC có coupling thời gian: client thường cần đợi worker trả lời. Nếu kết quả không cần ngay, pipeline sự kiện bất đồng bộ có thể phù hợp hơn việc giữ một request chờ lâu.
+RPC introduces temporal coupling: the client normally waits for the worker's answer. If results are not needed immediately, an asynchronous event pipeline may be preferable to keeping a request waiting long.
 
-## 9. Cấu hình tương đương với Spring AMQP
+## 9. Equivalent configuration with Spring AMQP
 
-Với Spring Boot `spring-boot-starter-amqp`, có thể khai báo ba loại exchange, queue và binding bằng bean; `RabbitAdmin` phụ trách auto-declare khi kết nối và cấu hình phù hợp.
+With Spring Boot `spring-boot-starter-amqp`, you can declare all three exchange types, queues, and bindings as beans; `RabbitAdmin` handles auto-declaration when connected and configured accordingly.
 
 ```java
 import java.util.Map;
@@ -507,9 +507,9 @@ public class SelectiveRoutingTopology {
 }
 ```
 
-Đây là một tập binding tối thiểu để thấy cú pháp cho từng loại, không phải toàn bộ topology của ví dụ Java Client ở phần 7. Các lần gọi method `@Bean` nội bộ hoạt động như truy cập bean khi giữ `@Configuration` mặc định (`proxyBeanMethods=true`); nếu tắt proxy, dùng dependency injection để tránh khởi tạo instance phụ.
+This is a minimal set of bindings showing the syntax for each type, not the entire topology from the Java Client example in section 7. Internal calls to `@Bean` methods act as bean lookups when default `@Configuration` (`proxyBeanMethods=true`) is kept; if you disable proxying, use dependency injection to avoid creating extra instances.
 
-Spring `RabbitTemplate` gửi message qua exchange/key. Với headers exchange, dùng message post-processor để gắn headers:
+Spring `RabbitTemplate` sends messages via exchange/key. For a headers exchange, use a message post-processor to attach headers:
 
 ```java
 rabbitTemplate.convertAndSend(
@@ -524,20 +524,20 @@ rabbitTemplate.convertAndSend(
         });
 ```
 
-Trong hệ thống thật, dùng `MessageConverter` JSON đã thống nhất, validation và schema version phù hợp. Với RPC Spring AMQP, `RabbitTemplate.convertSendAndReceive(...)` hỗ trợ request/reply; cấu hình timeout, cơ chế correlation và đường reply theo nhu cầu thay vì tự quản lý mọi callback queue khi không cần thiết.
+In real systems, use an agreed-upon JSON `MessageConverter`, validation, and proper schema versioning. For Spring AMQP RPC, `RabbitTemplate.convertSendAndReceive(...)` supports request/reply; configure timeouts, correlation, and reply paths as needed rather than manually managing every callback queue unnecessarily.
 
-## 10. Phát hiện message không route được
+## 10. Detecting unroutable messages
 
-Không có binding phù hợp là tình huống khác với broker mất kết nối. Nếu exchange tồn tại nhưng không route được message tới queue nào:
+Having no matching binding is a different situation from losing broker connectivity. If the exchange exists but cannot route a message to any queue:
 
-- `mandatory=false` (mặc định): broker có thể bỏ message; nếu có alternate exchange, message có thể được route theo đường đó.
-- `mandatory=true`: broker gửi `basic.return` cho publisher khi không có queue đích phù hợp; ứng dụng phải đăng ký returned-message callback.
-- Publisher confirm xác nhận broker đã xử lý publish, **không tự chứng minh message được route đến queue cần thiết**. Một message unroutable vẫn có thể được confirm.
+- `mandatory=false` (default): the broker may drop the message; if an alternate exchange is configured, the message can be routed there.
+- `mandatory=true`: the broker sends `basic.return` to the publisher when there is no matching destination queue; the application must register a returned-message callback.
+- Publisher confirms acknowledge that the broker processed the publish, **not that the message routed to the expected queue**. An unroutable message can still be confirmed.
 
-Ví dụ Java Client dùng returned-message listener:
+Java Client example with a returned-message listener:
 
 ```java
-// Thiết lập callback trước khi publish. Channel đang mở.
+// Set up the callback before publishing. Channel is open.
 channel.addReturnListener((
         int replyCode, String replyText,
         String exchange, String routingKey,
@@ -562,107 +562,107 @@ channel.basicPublish(
 channel.waitForConfirmsOrDie(5_000);
 ```
 
-Đăng ký listener trước khi gửi và dùng `messageId`/correlation ID để liên hệ kết quả. Trong production, cần lưu message không route vào luồng xử lý lỗi hoặc outbox/retry có kiểm soát, không chỉ log. Với Spring Boot, có thể bật `spring.rabbitmq.publisher-returns=true` và `spring.rabbitmq.template.mandatory=true` rồi cấu hình callback ở `RabbitTemplate`.
+Register the listener before sending and use `messageId`/correlation ID to correlate outcomes. In production, route unroutable messages to an error-handling flow or controlled outbox/retry rather than just logging. In Spring Boot, enable `spring.rabbitmq.publisher-returns=true` and `spring.rabbitmq.template.mandatory=true`, and configure the callback on `RabbitTemplate`.
 
-**Lưu ý:** Publish vào **exchange không tồn tại** gây lỗi AMQP ở cấp channel; đó không phải trường hợp `basic.return` của một exchange có tồn tại nhưng không có route. Sau lỗi channel, cần sửa topology và mở channel mới.
+**Note:** Publishing to a **nonexistent exchange** triggers a channel-level AMQP error; that is not the `basic.return` case of an existing exchange with no route. After a channel error, fix the topology and open a new channel.
 
-## 11. Thiết kế và vận hành an toàn
+## 11. Safe design and operations
 
-### Routing contract phải ổn định
+### The routing contract must be stable
 
-Mỗi nhóm service nên thống nhất tên exchange, **loại exchange**, cấu trúc routing key, danh mục header, giá trị cho phép, kiểu dữ liệu và ownership của queue/binding. Đổi `orders.vn.paid` thành `orders.vn.mobile.paid` mà không thay binding `orders.*.paid` sẽ làm consumer billing không còn nhận sự kiện tương ứng.
+Service teams should agree on exchange names, **exchange types**, routing key structure, header catalog, allowed values, data types, and queue/binding ownership. Changing `orders.vn.paid` to `orders.vn.mobile.paid` without updating the `orders.*.paid` binding will cause the billing consumer to miss those events.
 
-### Routing không phải phân quyền
+### Routing is not authorization
 
-Publisher có thể tự gắn header `region=VN` hay `tier=premium`. Headers exchange chỉ dùng chúng để định tuyến, **không chứng minh** client có quyền truy cập một tenant hay thao tác đặc quyền. Cần kiểm tra quyền vhost/exchange, TLS, identity, authorization và validation ở consumer.
+Publishers can attach headers like `region=VN` or `tier=premium` themselves. A headers exchange only uses them for routing, **it does not prove** the client has permission to access a tenant or privileged operation. Enforce vhost/exchange permissions, TLS, identity, authorization, and consumer-side validation.
 
-### Durability không tự bảo đảm xử lý thành công
+### Durability alone does not guarantee successful processing
 
-`durable=true` làm định nghĩa exchange/queue tồn tại qua broker restart, nhưng độ tin cậy message còn phụ thuộc message persistence, queue type, publisher confirms, acknowledgements và chính sách retry. Với sự kiện hoặc RPC request quan trọng, nên kết hợp:
+`durable=true` preserves exchange/queue definitions across broker restarts, but message reliability also depends on message persistence, queue type, publisher confirms, acknowledgements, and retry policies. For critical events or RPC requests, combine:
 
-1. Queue durable hoặc quorum queue nếu phù hợp đặc tính replication và vận hành.
-2. Persistent messages cùng publisher confirms.
-3. `mandatory`/return hoặc alternate exchange khi không được phép route rỗng.
-4. Manual ack hoặc container ack sau khi xử lý thành công.
-5. Idempotency, retry hữu hạn và DLQ để cách ly lỗi.
+1. Durable queues or quorum queues where replication and operational characteristics fit.
+2. Persistent messages with publisher confirms.
+3. `mandatory`/returns or alternate exchanges when silent drops are unacceptable.
+4. Manual ACK or container ACK after successful processing.
+5. Idempotency, bounded retries, and DLQs to isolate failures.
 
-Direct dễ quản lý cho thao tác cố định; topic phù hợp với routing-key convention; headers tiện cho điều kiện AND/OR nhưng dễ mismatch kiểu. Không nên mặc định headers luôn nhanh/chậm hơn các loại khác: benchmark dựa trên số binding, kiểu dữ liệu và tải thực.
+Direct is easy to manage for fixed operations; topic suits routing-key conventions; headers is handy for AND/OR conditions but prone to type mismatches. Never assume headers is always faster or slower than other types: benchmark based on binding count, data types, and actual load.
 
-## 12. Chẩn đoán lỗi định tuyến
+## 12. Diagnosing routing issues
 
-| Hiện tượng | Nguyên nhân khả dĩ | Cách kiểm tra |
+| Symptom | Possible cause | How to check |
 | --- | --- | --- |
-| Direct không route | Chuỗi khác chính tả/chữ hoa, tưởng có wildcard | So sánh đúng từng ký tự routing key và binding |
-| Topic không nhận `orders.vn.mobile.paid` | `orders.*.paid` chỉ khớp đúng một token | Đếm các từ tách bằng dấu chấm |
-| Topic nhận quá nhiều | Bind `#` hoặc `orders.#` quá rộng | Kiểm tra binding trên Management UI |
-| Headers không route | Thiếu header, `x-match` sai, loại/giá trị không khớp | Đối chiếu `headers` và binding arguments |
-| Publisher confirm nhưng queue rỗng | Có thể message không route hoặc consumer đã lấy ngay | Kiểm tra returns, binding, queue và consumer |
-| RPC timeout | Request không route, worker lỗi, `replyTo` sai hoặc reply trễ | Kiểm tra cả request và response path |
-| Hai nhóm cần bản độc lập nhưng không thấy | Cùng dùng một queue nên consumer cạnh tranh | Tạo queue riêng cho mỗi nhóm |
-| `406 PRECONDITION_FAILED` khi declare | Exchange cùng tên đã có loại/thuộc tính khác | Sửa hợp đồng topology, migration có kiểm soát |
-| `404 NOT_FOUND` và channel đóng | Exchange/queue không tồn tại | Xác minh vhost, bootstrap, tạo channel mới |
+| Direct does not route | Typo/case difference, assumed wildcard support | Compare routing key and binding character-by-character |
+| Topic misses `orders.vn.mobile.paid` | `orders.*.paid` matches exactly one token | Count dot-delimited words |
+| Topic receives too much | Overly broad `#` or `orders.#` binding | Inspect bindings in Management UI |
+| Headers does not route | Missing header, wrong `x-match`, type/value mismatch | Compare `headers` and binding arguments |
+| Publisher confirms, queue stays empty | Message unroutable or consumer drained it immediately | Check returns, bindings, queues, and consumers |
+| RPC timeout | Unrouted request, worker error, wrong `replyTo`, or late reply | Check both request and response paths |
+| Two groups need independent copies but miss messages | Sharing one queue causing competing consumers | Create separate queues per group |
+| `406 PRECONDITION_FAILED` on declare | Exchange with same name exists with different type/properties | Align topology contract, perform controlled migration |
+| `404 NOT_FOUND` and channel closes | Exchange/queue does not exist | Verify vhost, bootstrap, open a new channel |
 
-Thứ tự điều tra hiệu quả: **vhost → exchange name/type → bindings → routing key/headers thực tế → queue → consumer**.
+Effective investigation order: **vhost → exchange name/type → bindings → actual routing key/headers → queue → consumer**.
 
-## 13. Bài thực hành
+## 13. Hands-on exercises
 
-**Chuẩn bị:** RabbitMQ test, Java 11+ cùng `com.rabbitmq:amqp-client` hoặc Spring Boot `spring-boot-starter-amqp`, một vhost riêng và Management UI nếu có.
+**Preparation:** A test RabbitMQ broker, Java 11+ with `com.rabbitmq:amqp-client` or Spring Boot `spring-boot-starter-amqp`, a dedicated vhost, and the Management UI if available.
 
-### Thực hành A — Direct
+### Practice A — Direct
 
-1. Chạy `SelectiveRoutingDemo`; kiểm tra `demo.rpc.direct` loại direct.
-2. Gửi `pricing.quote`, `tax.calculate`, `pricing.quote.v2`.
-3. Ghi nhận queue nào nhận từng message, vì sao `pricing.quote.v2` không tự khớp `pricing.quote`.
-4. Bật mandatory và return listener cho key không tồn tại, kiểm tra returned message.
+1. Run `SelectiveRoutingDemo`; verify `demo.rpc.direct` has type direct.
+2. Publish `pricing.quote`, `tax.calculate`, `pricing.quote.v2`.
+3. Record which queue receives each message and why `pricing.quote.v2` does not automatically match `pricing.quote`.
+4. Enable mandatory and a return listener for a nonexistent key, then inspect the returned message.
 
-### Thực hành B — Topic
+### Practice B — Topic
 
-1. Gửi `orders.vn.paid`, `orders.us.failed`, `orders.paid`, `orders.vn.mobile.paid`.
-2. Dự đoán và đối chiếu kết quả theo `orders.*.paid` và `orders.#`.
-3. Thay một binding bằng `orders.#` trong vhost test, quan sát phạm vi message thay đổi.
+1. Publish `orders.vn.paid`, `orders.us.failed`, `orders.paid`, `orders.vn.mobile.paid`.
+2. Predict and verify the results against `orders.*.paid` and `orders.#`.
+3. Change one binding to `orders.#` in the test vhost and observe how the matched message scope changes.
 
-### Thực hành C — Headers
+### Practice C — Headers
 
-1. Gửi các trường hợp trong bảng so khớp phần 5.
-2. Với `x-match=all`, xác nhận thiếu `format` sẽ không route.
-3. Với `x-match=any`, xác nhận `tier=premium` hoặc `region=SG` đủ để route.
-4. Đổi `region=VN` thành `region=vn` hoặc đổi loại dữ liệu của header; kiểm tra kết quả khác nhau.
-5. Giữ nguyên JSON body nhưng thay headers để chứng minh broker route theo headers, **không parse body**.
+1. Publish the cases from the matching table in section 5.
+2. With `x-match=all`, confirm omitting `format` prevents routing.
+3. With `x-match=any`, confirm `tier=premium` or `region=SG` is sufficient to route.
+4. Change `region=VN` to `region=vn` or change a header's data type; verify the different result.
+5. Keep the JSON body unchanged while altering headers to prove the broker routes by headers and **does not parse the body**.
 
-### Thực hành D — Request/reply
+### Practice D — Request/reply
 
-1. Tạo worker giả lập ở `demo.rpc.pricing`.
-2. Tạo callback queue, gửi request với `replyTo` và `correlationId`.
-3. Worker publish reply qua default exchange đến queue được chỉ định trong `replyTo`.
-4. Client lọc theo correlation ID, bổ sung timeout và xử lý duplicate response.
-5. Mô phỏng worker ngừng trước reply và giải thích vì sao client phải có timeout.
+1. Create a mock worker on `demo.rpc.pricing`.
+2. Create a callback queue and send a request with `replyTo` and `correlationId`.
+3. Have the worker publish the reply through the default exchange to the queue named in `replyTo`.
+4. Have the client filter by correlation ID, add a timeout, and handle duplicate responses.
+5. Simulate the worker stopping before replying and explain why the client needs a timeout.
 
-**Tiêu chí đạt:** Bạn dự đoán đúng queue được chọn cho từng message, phân biệt direct/topic/headers, và giải thích được request routing khác reply routing.
+**Passing criteria:** You accurately predict which queues are selected for each message, distinguish direct/topic/headers, and explain how request routing differs from reply routing.
 
-## 14. Câu hỏi tự kiểm tra
+## 14. Self-check questions
 
-1. Vì sao direct không hiểu `pricing.*` như wildcard?
-2. `orders.*.paid` và `orders.#` khớp những key nào khác nhau?
-3. Trong topic exchange, `#` có thể khớp **0 từ** không?
-4. Headers exchange có dùng `contentType` hay nội dung JSON body để match `format=pdf` không?
-5. `x-match=all` và `x-match=any` khác nhau thế nào?
-6. Vì sao `"VN"` và `"vn"` không được coi là giống nhau?
-7. Một queue có hai binding cùng khớp một message thì có nhận hai bản không?
-8. Hai service muốn nhận bản độc lập nên chia sẻ một queue hay tạo queue riêng?
-9. Routing key request, `replyTo` và `correlationId` có trách nhiệm gì khác nhau?
-10. Vì sao publisher confirm thành công không chứng minh message tới đúng queue?
-11. Khi nào nên dùng `mandatory=true` và return handler?
-12. Vì sao routing bằng header không phải cơ chế phân quyền tenant?
+1. Why doesn't direct treat `pricing.*` as a wildcard?
+2. Which keys match `orders.*.paid` differently from `orders.#`?
+3. In a topic exchange, can `#` match **0 words**?
+4. Does a headers exchange use `contentType` or fields inside a JSON body to match `format=pdf`?
+5. How do `x-match=all` and `x-match=any` differ?
+6. Why are `"VN"` and `"vn"` not considered equal?
+7. If one queue has two bindings that both match a message, does it receive two copies?
+8. Should two services wanting independent copies share a queue or create separate queues?
+9. How do request routing key, `replyTo`, and `correlationId` differ in responsibility?
+10. Why does a successful publisher confirm not prove a message reached the intended queue?
+11. When should you use `mandatory=true` and a return handler?
+12. Why is header-based routing not a tenant authorization mechanism?
 
-## Tài liệu tham khảo
+## References
 
-- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): các loại exchange, bindings và default exchange.
-- [RabbitMQ — Routing tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-four-java): direct exchange và exact-match routing.
-- [RabbitMQ — Topics tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-five-java): wildcard `*` và `#`.
-- [AMQP 0-9-1 specification](https://www.rabbitmq.com/resources/specs/amqp0-9-1.pdf): headers exchange, `x-match=all/any` và bỏ qua routing key.
-- [RabbitMQ Java Client — Channel API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): `exchangeDeclare`, `queueBind`, `basicPublish` và returns.
-- [RabbitMQ — RPC tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-six-java): request/reply, `replyTo` và `correlationId`.
-- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): mandatory returns, publisher confirms và unroutable.
-- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): khai báo topology với Java beans và `RabbitAdmin`.
+- [RabbitMQ — Exchanges](https://www.rabbitmq.com/docs/exchanges): exchange types, bindings, and default exchange.
+- [RabbitMQ — Routing tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-four-java): direct exchanges and exact-match routing.
+- [RabbitMQ — Topics tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-five-java): `*` and `#` wildcards.
+- [AMQP 0-9-1 specification](https://www.rabbitmq.com/resources/specs/amqp0-9-1.pdf): headers exchanges, `x-match=all/any`, and ignoring routing keys.
+- [RabbitMQ Java Client — Channel API](https://rabbitmq.github.io/rabbitmq-java-client/api/current/com/rabbitmq/client/Channel.html): `exchangeDeclare`, `queueBind`, `basicPublish`, and returns.
+- [RabbitMQ — RPC tutorial (Java)](https://www.rabbitmq.com/tutorials/tutorial-six-java): request/reply, `replyTo`, and `correlationId`.
+- [RabbitMQ — Publishers](https://www.rabbitmq.com/docs/publishers): mandatory returns, publisher confirms, and unroutable messages.
+- [Spring AMQP — Configuring the Broker](https://docs.spring.io/spring-amqp/reference/amqp/broker-configuration.html): declaring topology with Java beans and `RabbitAdmin`.
 
-**Ghi nhớ:** **Direct** chọn queue theo routing key chính xác, **topic** dùng wildcard `*`/`#` trên các từ phân cách bằng dấu chấm, còn **headers** khớp thuộc tính theo `x-match=all/any`. Trong RPC, exchange giúp chọn **worker nhận request**, còn `replyTo` và `correlationId` xác định **đường reply và cách ghép kết quả**. Selective routing phải đi cùng kiểm soát unroutable, confirms, acknowledgements và idempotency để vận hành đáng tin cậy.
+**Remember:** **Direct** selects queues by exact routing key, **topic** uses `*`/`#` wildcards over dot-delimited words, and **headers** matches attributes via `x-match=all/any`. In RPC, exchanges select **which worker receives the request**, while `replyTo` and `correlationId` specify **the reply path and how results are correlated**. Selective routing must be paired with unroutable handling, confirms, acknowledgements, and idempotency to operate reliably.

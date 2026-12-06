@@ -1,148 +1,148 @@
-# Exchange federation và queue federation phục vụ nhu cầu nào
+# What Needs Do Exchange Federation and Queue Federation Serve?
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Trong module RabbitMQ, ta đã biết producer publish message vào **exchange**, exchange định tuyến qua **binding/routing key** đến queue, và consumer xử lý rồi ACK/NACK. Kiến trúc đó thường đủ trong một cụm (cluster) có mạng nội bộ ổn định. Nhưng khi một doanh nghiệp có nhiều trung tâm dữ liệu, region, môi trường quản trị độc lập hoặc cần di chuyển workload giữa hai cụm RabbitMQ, việc gộp tất cả broker vào **một cluster xuyên WAN** có thể gây độ trễ và nguy cơ network partition không mong muốn.
+In the RabbitMQ module, we have seen producers publish messages to an **exchange**, exchanges route via **bindings/routing keys** to queues, and consumers process and ACK/NACK them. That architecture is usually sufficient within a single cluster on a stable internal network. However, when an enterprise spans multiple data centers, regions, or independent administrative environments, or needs to migrate workloads between two RabbitMQ clusters, merging all brokers into **a single WAN-spanning cluster** can introduce unwanted latency and network partition risk.
 
-**RabbitMQ Federation plugin** kết nối các broker/cụm **độc lập** qua AMQP 0-9-1 và chuyển message bất đồng bộ. Federation có hai hình thức với mục tiêu khác nhau:
+The **RabbitMQ Federation plugin** connects **independent** brokers/clusters over AMQP 0-9-1 and forwards messages asynchronously. Federation has two forms serving different goals:
 
-- **Exchange federation:** chuyển tiếp/copy luồng message từ exchange nguồn đến exchange ở một hoặc nhiều khu vực đích, thường theo nhu cầu binding phía đích; thích hợp phân phối sự kiện (*publish/subscribe*).
-- **Queue federation:** di chuyển message giữa các queue cùng logic khi có consumer đang cần công việc ở khu vực khác; thích hợp chia tải/di chuyển backlog của một **work queue** mà không nhân bản một job để xử lý nhiều lần theo chủ đích.
+- **Exchange federation:** forwards/copies a message stream from a source exchange to an exchange in one or more target regions, typically driven by target binding demand; suitable for event distribution (*publish/subscribe*).
+- **Queue federation:** moves messages between logically paired queues when consumers need work in another region; suitable for load sharing/draining backlog of a **work queue** without intentionally duplicating a job to run multiple times.
 
-Sau bài học thuộc chương **Kết nối nhiều hệ thống**, bạn có thể:
+After this lesson in the **Multi-System Connectivity** chapter, you will be able to:
 
-1. Mô tả chính xác `upstream`, `downstream`, federation link, upstream parameter và federation policy.
-2. Chọn **exchange federation** hay **queue federation** dựa trên yêu cầu business: mỗi khu vực cần **bản sao event**, hay nhiều khu vực cùng **chia việc**.
-3. Phân biệt federation với RabbitMQ **clustering**, **quorum queues**, **Shovel**, và replication/replay của RabbitMQ Streams.
-4. Cấu hình hai loại federation bằng `rabbitmq-plugins`, `rabbitmqctl set_parameter` và `set_policy` trên broker lab.
-5. Dùng Java Client/Spring Boot publish và consume đúng exchange/queue, không nhầm configuration broker với configuration ứng dụng.
-6. Giải thích reconnect, xác nhận liên broker, duplicate, ordering, TTL, binding propagation, giới hạn tải và rủi ro kết hợp hai loại federation.
-7. Xây dựng lab hai cụm, ma trận kiểm thử sự cố và quy trình kiểm tra/rollback federation link.
+1. Accurately describe `upstream`, `downstream`, federation link, upstream parameter, and federation policy.
+2. Choose **exchange federation** or **queue federation** based on business needs: whether each region needs **event copies** or multiple regions **share work**.
+3. Distinguish federation from RabbitMQ **clustering**, **quorum queues**, **Shovel**, and RabbitMQ Streams replication/replay.
+4. Configure both types of federation using `rabbitmq-plugins`, `rabbitmqctl set_parameter`, and `set_policy` on lab brokers.
+5. Use Java Client/Spring Boot to publish and consume from the right exchanges/queues without confusing broker configuration with application configuration.
+6. Explain reconnects, cross-broker confirmations, duplicates, ordering, TTL, binding propagation, load limits, and risks of combining both federation types.
+7. Build a two-cluster lab, failure test matrix, and verification/rollback procedure for federation links.
 
-> **Phạm vi:** AMQP 0-9-1 với RabbitMQ Federation plugin. Các ví dụ dùng cú pháp RabbitMQ 4.x (đối chiếu tài liệu hiện hành); tính năng phụ thuộc phiên bản, plugin và loại queue. Federation **không tự tạo một distributed transaction hay exactly-once delivery**. Spring Boot 3.x/4.0–4.1 dùng `spring-boot-starter-amqp`; từ Spring Boot 4.2 dùng `spring-boot-starter-rabbitmq` cho Spring AMQP 0-9-1.
+> **Scope:** AMQP 0-9-1 with the RabbitMQ Federation plugin. Examples use RabbitMQ 4.x syntax (cross-checked against current documentation); features depend on version, plugin, and queue type. Federation **does not automatically create a distributed transaction or exactly-once delivery**. Spring Boot 3.x/4.0–4.1 uses `spring-boot-starter-amqp`; from Spring Boot 4.2+, use `spring-boot-starter-rabbitmq` for Spring AMQP 0-9-1.
 
-## 1. Hai yêu cầu nghiệp vụ rất khác nhau
+## 1. Two Very Different Business Requirements
 
-### Trường hợp A — Phân phối cùng một loại sự kiện đến nhiều hệ thống
+### Case A — Distributing the Same Event Type to Multiple Systems
 
-Order Service tại khu vực **A** phát `order.created.v1`. Billing tại A và Analytics tại B **đều** cần phản ứng với event này, mỗi dịch vụ có queue và trạng thái xử lý riêng.
+Order Service in region **A** emits `order.created.v1`. Billing in A and Analytics in B **both** need to react to this event, with each service maintaining its own queue and processing state.
 
 ```mermaid
 flowchart LR
     P["Order Service A"] -->|"order.created.v1"| EA{{"orders.events<br/>exchange A"}}
-    EA --> QA[("billing.events.q<br/>khu vực A")]
+    EA --> QA[("billing.events.q<br/>region A")]
     QA --> CA["Billing A"]
-    EA -. "Exchange Federation<br/>copy event phù hợp" .-> EB{{"orders.events<br/>exchange B"}}
-    EB --> QB[("analytics.events.q<br/>khu vực B")]
+    EA -. "Exchange Federation<br/>copies matching events" .-> EB{{"orders.events<br/>exchange B"}}
+    EB --> QB[("analytics.events.q<br/>region B")]
     QB --> CB["Analytics B"]
 ```
 
-Ở đây **một sự kiện logic** được phép tới **hai queue độc lập**. Mỗi consumer xử lý theo chức năng riêng, và một sự kiện có thể tạo hai delivery hợp lệ ở hai khu vực. Cần **exchange federation**.
+Here, **one logical event** is meant to reach **two independent queues**. Each consumer processes it according to its own domain logic, and one event legitimately yields two deliveries in two regions. You need **exchange federation**.
 
-### Trường hợp B — Hai khu vực cùng xử lý một danh sách công việc
+### Case B — Two Regions Processing a Shared Worklist
 
-Workload ảnh/video hoặc xuất báo cáo được đưa vào queue tại khu vực **A**. Khi A không có consumer rảnh nhưng khu vực **B** có worker, ta muốn chuyển **công việc còn chờ** sang B, **không** cố tình chạy cùng job ở A và B.
+Image/video processing or report generation workloads are placed into a queue in region **A**. When A has no idle consumers while region **B** has available workers, we want to move **pending work** to B, **not** intentionally execute the same job in both A and B.
 
 ```mermaid
 flowchart LR
-    PA["Producer A"] --> Q1[("image.jobs.q<br/>khu vực A")]
-    Q1 -->|"Queue Federation<br/>chỉ khi có nhu cầu/việc dư"| Q2[("image.jobs.q<br/>khu vực B")]
+    PA["Producer A"] --> Q1[("image.jobs.q<br/>region A")]
+    Q1 -->|"Queue Federation<br/>only when demand/spare work exists"| Q2[("image.jobs.q<br/>region B")]
     Q2 --> WB["Worker B"]
-    Q1 --> WA["Worker A<br/>được ưu tiên khi có mặt"]
+    Q1 --> WA["Worker A<br/>prioritized when present"]
 ```
 
-Queue federation hướng đến một **logical queue** trải trên các broker, trong đó message có thể **chuyển vị trí để đến với consumer**. Tính địa phương (*locality*) là ưu tiên. Cần **queue federation**, không phải exchange federation chỉ để nhân bản job.
+Queue federation models a **logical queue** spanning multiple brokers, where messages can **relocate to reach an active consumer**. *Locality* is prioritized. You need **queue federation**, not exchange federation that would duplicate jobs.
 
-### Câu hỏi chọn nhanh
+### Quick Selection Table
 
-| Bạn muốn gì? | Hướng phù hợp |
+| What Do You Want? | Right Approach |
 | --- | --- |
-| Hai site đều cần bản sao `OrderCreated` để xử lý mục đích khác nhau | **Exchange federation** |
-| Mỗi job chỉ nên có **một consumer nghiệp vụ** xử lý, có thể ở site khác | **Queue federation** + idempotency |
-| Chuyển backlog theo một tuyến định sẵn bất kể có consumer tại đích hay không | **Shovel** hoặc migration tool |
-| Một queue có replicated state và leader election trong **cùng cluster** | **Quorum queue**, không phải federation |
-| Lưu event log dài ngày, cần offset/replay | **RabbitMQ Streams** hoặc event log chuyên dụng |
-| Truyền event giữa cụm độc lập qua WAN, chấp nhận trễ và reconnect | **Federation** |
+| Both sites need copies of `OrderCreated` for different purposes | **Exchange federation** |
+| Each job should be processed by **one business consumer**, possibly at another site | **Queue federation** + idempotency |
+| Transfer backlog along a fixed path regardless of downstream consumer demand | **Shovel** or migration tool |
+| Single queue with replicated state and leader election within the **same cluster** | **Quorum queue**, not federation |
+| Long-term event log retention requiring offsets/replay | **RabbitMQ Streams** or dedicated event log |
+| Transmit events between independent clusters over WAN, tolerating lag and reconnects | **Federation** |
 
-## 2. Federation không biến hai broker thành một cluster
+## 2. Federation Does Not Turn Two Brokers into One Cluster
 
 ```text
-            Cụm A                        Cụm B
+            Cluster A                    Cluster B
     +-------------------+        +-------------------+
     | node A1, A2, A3   |        | node B1, B2, B3   |
     | vhost A           |        | vhost B           |
-    | metadata riêng    |        | metadata riêng    |
-    | queues riêng      |        | queues riêng      |
+    | separate metadata |        | separate metadata |
+    | separate queues   |        | separate queues   |
     +-------------------+        +-------------------+
               |                           ^
               +------ AMQP 0-9-1 ----------+
                      federation link
 ```
 
-Hai cụm có thể ở hai vùng địa lý khác nhau, dùng account/vhost/permissions riêng, số node khác nhau và thậm chí phiên bản RabbitMQ khác nhau nếu các phiên bản tương thích qua AMQP. Federation plugin chịu trách nhiệm **kết nối** và **chuyển message**, không thực hiện các chức năng sau:
+Two clusters can live in different geographic regions, use separate accounts/vhosts/permissions, have different node counts, and even run different RabbitMQ versions if AMQP-compatible. The Federation plugin **connects** and **transfers messages**, and does **not**:
 
-- Không gộp thành **một Raft quorum** xuyên hai cụm.
-- Không đồng bộ toàn bộ **users, vhosts, ACL, policies, exchanges, queues, binding** như một shared metadata store.
-- Không biến queue B thành một follower Raft của queue A.
-- Không bảo đảm toàn bộ lịch sử message đã tồn tại từ trước khi bật federation sẽ được replay.
-- Không tạo giao dịch nguyên tử giữa database, producer, upstream và downstream.
-- Không tự xử lý mọi schema evolution hoặc business idempotency.
+- Merge into a **single Raft quorum** across two clusters.
+- Synchronize all **users, vhosts, ACLs, policies, exchanges, queues, and bindings** like a shared metadata store.
+- Turn queue B into a Raft follower of queue A.
+- Guarantee replay of all historical messages published before federation was enabled.
+- Create atomic transactions across databases, producers, upstream, and downstream.
+- Automatically handle schema evolution or business idempotency.
 
-**Tại sao phù hợp WAN?** Federation dùng kết nối AMQP **bất đồng bộ**, tự thử kết nối lại khi link đứt và giảm sự phụ thuộc đồng bộ giữa hai cụm. Đổi lại, độ trễ sao chép/di chuyển, backlog ở hai phía và khả năng duplicate phải được quản lý. Nếu site A bị gián đoạn, site B có thể tiếp tục công việc **đã có dữ liệu tại B**, nhưng không được suy rằng mọi message mới ở A chắc chắn đã tới B.
+**Why is it WAN-friendly?** Federation uses **asynchronous** AMQP connections, automatically retries reconnecting on link drops, and reduces synchronous coupling between clusters. In return, replication/movement lag, backlogs on both sides, and potential duplicates must be managed. If site A goes down, site B can keep working on **data already in B**, but you cannot assume every new message in A has already reached B.
 
-## 3. Upstream, downstream và federation link
+## 3. Upstream, Downstream, and Federation Link
 
-Trong một **federation link**:
+In a **federation link**:
 
-- **Upstream:** broker hoặc cluster **nguồn** có exchange/queue mà link sẽ nhận message.
-- **Downstream:** broker hoặc cluster **đích** chạy federation link tới upstream.
-- **Upstream parameter:** cấu hình runtime lưu trên **downstream**, gồm URI kết nối upstream và tùy chọn link.
-- **Federation policy:** áp dụng upstream đó cho những exchange hoặc queue khớp regex **trên downstream**.
-- **Upstream set:** nhóm nhiều upstream. RabbitMQ có set ngầm định tên `all` chứa các upstream trong vhost.
+- **Upstream:** the **source** broker or cluster holding the exchange/queue from which the link receives messages.
+- **Downstream:** the **target** broker or cluster running the federation link to upstream.
+- **Upstream parameter:** runtime configuration stored on **downstream**, containing the upstream connection URI and link options.
+- **Federation policy:** binds that upstream to exchanges or queues matching a regex **on downstream**.
+- **Upstream set:** group of multiple upstreams. RabbitMQ provides an implicit set named `all` containing all upstreams in the vhost.
 
 ```mermaid
 flowchart LR
     A["Broker A<br/>upstream"] -->|"AMQP federation link"| B["Broker B<br/>downstream"]
-    C["set_parameter federation-upstream<br/>trên B"] -.-> B
-    D["set_policy ...<br/>trên B"] -.-> B
-    E["Ứng dụng publish/consume tại B"] --> B
+    C["set_parameter federation-upstream<br/>on B"] -.-> B
+    D["set_policy ...<br/>on B"] -.-> B
+    E["Apps publish/consume on B"] --> B
 ```
 
-**Điểm dễ sai:** muốn B nhận message từ A thì **khai báo federation upstream và policy trên B**, không phải đặt policy tùy ý trên A rồi mong A tự đẩy. Link ở B chủ động mở kết nối AMQP đến A. Trong ví dụ cơ bản, upstream exchange/queue trên A **không cần** tự là federated resource.
+**Common pitfall:** for B to receive messages from A, **declare the federation upstream and policy on B**, rather than putting an arbitrary policy on A expecting A to push. The link on B initiates the AMQP connection to A. In basic setups, the upstream exchange/queue on A **does not need** to be a federated resource itself.
 
-### Ba thành phần cấu hình
+### Three Configuration Components
 
-| Thành phần | Nằm ở đâu? | Ví dụ | Chức năng |
+| Component | Where It Lives | Example | Function |
 | --- | --- | --- | --- |
-| `federation-upstream` | Downstream B, theo vhost | `source-A` | URI/credential, reconnect, ACK mode |
-| `federation-upstream-set` | Downstream B, theo vhost | `region-sources` | Gom các upstream trong một tập |
-| Regular policy | Downstream B, theo vhost | `orders-exchange-link` | Gắn upstream với exchange/queue cụ thể |
+| `federation-upstream` | Downstream B, per vhost | `source-A` | URI/credentials, reconnect, ACK mode |
+| `federation-upstream-set` | Downstream B, per vhost | `region-sources` | Groups multiple upstreams into one set |
+| Regular policy | Downstream B, per vhost | `orders-exchange-link` | Attaches upstream to specific exchanges/queues |
 
-Một resource thường chỉ có **một regular policy hiệu lực** khi nhiều policy match: policy priority cao nhất thắng. Do đó khi cần giữ TTL/DLX/queue limits và federation trong **cùng queue policy**, phải quản lý việc **gộp các definition keys** phù hợp, không kỳ vọng hai regular policy tự cộng dồn.
+A resource generally has only **one effective regular policy** when multiple policies match: the highest-priority policy wins. Therefore, if you need TTL/DLX/queue limits and federation in the **same queue policy**, **merge the definition keys** appropriately rather than expecting two regular policies to stack automatically.
 
-### Luồng cấu hình tối thiểu
+### Minimal Configuration Flow
 
 ```text
-1. Enable federation plugin trên downstream cluster.
-2. Provision exchange/queue/binding ở từng broker theo contract.
-3. Trên downstream: set_parameter federation-upstream <name> <URI>.
-4. Trên downstream: set_policy <pattern> <federation-upstream>.
-5. Quan sát rabbitmqctl federation_status.
-6. Publish/consume qua application rồi kiểm tra dữ liệu thật.
+1. Enable the federation plugin on the downstream cluster.
+2. Provision exchanges/queues/bindings on each broker per contract.
+3. On downstream: set_parameter federation-upstream <name> <URI>.
+4. On downstream: set_policy <pattern> <federation-upstream>.
+5. Inspect rabbitmqctl federation_status.
+6. Publish/consume through the application and verify real data.
 ```
 
-## 4. Exchange federation: sao chép luồng sự kiện theo routing
+## 4. Exchange Federation: Copying Event Streams by Routing
 
-Một **federated exchange** trên B đăng ký với exchange trên A, nhận những message phù hợp rồi đưa chúng vào **exchange B** như thể chúng được publish cục bộ. Mỗi queue trên B áp dụng binding của chính nó.
+A **federated exchange** on B subscribes to an exchange on A, receives matching messages, and injects them into **exchange B** as if published locally. Each queue on B applies its own bindings.
 
-### Cơ chế hoạt động
+### How It Works
 
-1. Ở B có exchange `fed.orders.events` và queue `analytics.orders.q` bind key `order.created.v1`.
-2. B có policy federation cho exchange đó, tham chiếu upstream A.
-3. Federation link tạo một **internal upstream queue ở A**, với bindings được suy ra/tổng hợp từ phía B.
-4. Khi producer publish `order.created.v1` vào exchange A, bản sao phù hợp có thể đi vào internal queue.
-5. Link consume từ internal queue A, publish lại tới exchange B và downstream queue nhận.
-6. Với ACK mode thích hợp, link ACK message tại A sau khi nhận publisher confirm ở B.
+1. B has exchange `fed.orders.events` and queue `analytics.orders.q` bound with key `order.created.v1`.
+2. B has a federation policy on that exchange referencing upstream A.
+3. The federation link creates an **internal upstream queue on A**, with bindings derived/aggregated from B.
+4. When a producer publishes `order.created.v1` to exchange A, matching copies enter the internal queue.
+5. The link consumes from A's internal queue, republishes to exchange B, and downstream queues receive it.
+6. With an appropriate ACK mode, the link ACKs the message at A after receiving a publisher confirm from B.
 
 ```mermaid
 sequenceDiagram
@@ -154,42 +154,42 @@ sequenceDiagram
     participant EB as Exchange B
     participant QB as Analytics queue B
     P->>EA: order.created.v1
-    Note over EB,QB: Binding tại B: order.created.v1
-    EB-->>F: Nhu cầu binding được đồng bộ bất đồng bộ
-    F-->>UQ: Tạo/bổ sung binding upstream
-    EA->>UQ: Match và lưu message cho link
+    Note over EB,QB: Binding on B: order.created.v1
+    EB-->>F: Binding demand synchronized asynchronously
+    F-->>UQ: Create/update upstream binding
+    EA->>UQ: Match and buffer message for link
     UQ->>F: Deliver
     F->>EB: Republish order.created.v1
-    EB->>QB: Route theo binding tại B
-    EB-->>F: Downstream confirm theo cấu hình
-    F-->>UQ: ACK upstream theo ack-mode
+    EB->>QB: Route per binding on B
+    EB-->>F: Downstream confirm per config
+    F-->>UQ: Upstream ACK per ack-mode
 ```
 
-### Exchange federation phục vụ nhu cầu nào?
+### What Needs Does Exchange Federation Serve?
 
-**Một-to-nhiều khu vực:** event từ Order Service ở A cần tới Analytics B, Audit C, Customer Notification D. Mỗi destination có queue, retention, retry và consumer của mình. Một sự kiện có thể được xử lý **độc lập tại nhiều site** theo mục tiêu nghiệp vụ.
+**One-to-many regions:** events from Order Service in A need to reach Analytics B, Audit C, and Customer Notification D. Each destination has its own queue, retention, retries, and consumers. One event can be processed **independently at multiple sites** per business goals.
 
-**Selective routing:** exchange federation truyền những message có liên quan đến binding downstream (được đồng bộ bất đồng bộ). Nó không nhất thiết copy mọi event của upstream khi B không có consumer/queue quan tâm.
+**Selective routing:** exchange federation transmits messages relevant to downstream bindings (synced asynchronously). It does not necessarily copy every upstream event when B has no interested consumer/queue.
 
-**Warm standby:** có thể duy trì luồng một số sự kiện quan trọng tại site dự phòng. Tuy nhiên cần thiết kế **schema/data state synchronization** và retention phù hợp; federation **không tự nhân bản database** hoặc tạo RPO bằng 0.
+**Warm standby:** can sustain a stream of critical events at a standby site. However, proper **schema/data state synchronization** and retention must be designed; federation **does not replicate databases** or deliver RPO=0 on its own.
 
-### Các giới hạn cần biết
+### Key Limitations
 
-- **Không phải queue mirroring:** queue upstream và queue downstream vẫn độc lập. Event được **copy** tới downstream exchange; message ở queue A (nếu đã route vào đó) vẫn thuộc workflow A.
-- **Binding propagation là eventual:** khi bạn vừa thêm binding ở B và publish ngay ở A, chưa có bảo đảm binding đã tới internal queue ở A. Cần chờ link/policy/binding ổn định trước khi kết luận một event sẽ được chuyển.
-- **Không replay lịch sử mặc định:** một message đã được publish trước khi internal upstream queue/binding được tạo không tự hiện ra ở B.
-- **Exchange types:** nên dùng cùng loại exchange ở upstream/downstream; khác loại có thể cho kết quả định tuyến khó dự đoán.
-- **Default exchange** (tên rỗng) và exchange được khai báo `internal=true` không phải đối tượng exchange federation hợp lệ.
-- **Multi-hop/loop:** `max-hops` mặc định là `1`; tăng giá trị hoặc thêm nhiều đường có thể tạo các bản copy trùng ở downstream, dù federation có cơ chế hạn chế loop.
-- **Internal upstream queue:** mặc định cấu hình queue type là `classic`, có thể dùng `queue-type=quorum` nếu phiên bản hỗ trợ. Xóa/tái tạo resource của link hoặc thay type thiếu kế hoạch có nguy cơ bỏ backlog.
+- **Not queue mirroring:** upstream and downstream queues remain independent. Events are **copied** to the downstream exchange; messages in queue A (if routed there) still belong to workflow A.
+- **Binding propagation is eventual:** right after adding a binding on B and publishing immediately on A, there is no guarantee the binding has reached the internal queue on A. Wait for links/policies/bindings to stabilize before expecting events to transfer.
+- **No historical replay by default:** a message published before the internal upstream queue/binding existed will not magically appear on B.
+- **Exchange types:** use the same exchange type on upstream and downstream; mismatched types can yield unpredictable routing.
+- **Default exchange** (empty name) and exchanges declared with `internal=true` are not valid targets for exchange federation.
+- **Multi-hop/loops:** `max-hops` defaults to `1`; raising it or adding multiple paths can produce duplicate copies downstream, even though federation has loop-limiting controls.
+- **Internal upstream queue:** defaults to `classic` queue type, and can use `queue-type=quorum` if supported by the version. Deleting/recreating link resources or changing types without a plan risks losing backlog.
 
-## 5. Queue federation: di chuyển công việc theo consumer
+## 5. Queue Federation: Moving Work According to Consumers
 
-**Federated queues** là những queue ở các broker/cụm độc lập được liên kết thành **một logical work queue**. Khác với exchange federation, mục đích không phải copy toàn bộ luồng event đến từng site; mục đích là **đưa một công việc còn chờ đến site có sức tiêu thụ**.
+**Federated queues** are queues on independent brokers/clusters linked into **one logical work queue**. Unlike exchange federation, the goal is not to copy the entire event stream to every site; the goal is to **move pending work to a site with available processing capacity**.
 
-### Cơ chế hoạt động
+### How It Works
 
-Giả sử A có queue `fed.image.jobs.q` chứa E1/E2/E3. B có queue cùng tên và một worker đang consume. A không có consumer đang hoạt động.
+Suppose A has queue `fed.image.jobs.q` containing E1/E2/E3. B has a queue of the same name and an active consuming worker. A has no active consumer.
 
 ```mermaid
 sequenceDiagram
@@ -199,125 +199,125 @@ sequenceDiagram
     participant F as Federation link B
     participant QB as Queue B
     participant WB as Worker B
-    PA->>QA: Publish job E1,E2,E3
-    WB->>QB: basic.consume (chờ việc)
-    QB-->>F: Local consumer cần message
-    F->>QA: Consumer ưu tiên thấp, xin spare messages
-    QA->>F: Delivery của một job còn chờ
-    F->>QB: Republish job vào queue B
+    PA->>QA: Publish jobs E1,E2,E3
+    WB->>QB: basic.consume (waiting for work)
+    QB-->>F: Local consumer needs messages
+    F->>QA: Low-priority consumer requests spare messages
+    QA->>F: Delivery of a pending job
+    F->>QB: Republish job into queue B
     QB->>WB: Deliver
-    WB-->>QB: ACK sau xử lý
-    F-->>QA: ACK upstream theo ack-mode
+    WB-->>QB: ACK after processing
+    F-->>QA: Upstream ACK per ack-mode
 ```
 
-Federated queue chỉ kéo message khi **phía downstream có consumer cần message**, queue local đã hết message, và upstream có **spare messages** chưa được consumer địa phương lấy. Federation sử dụng **consumer priorities** để ưu tiên xử lý ngay ở site gốc. Trong cách diễn giải phổ thông, nếu upstream có consumer địa phương đang xử lý công việc, việc chuyển đi có thể không diễn ra hoặc giảm mạnh.
+A federated queue only pulls messages when **downstream has a consumer needing work**, the local queue is empty, and upstream has **spare messages** not being claimed by local consumers. Federation uses **consumer priorities** to favor processing at the origin site. In standard behavior, if upstream has local consumers actively handling work, forwarding may not occur or may drop sharply.
 
-### Queue federation phục vụ nhu cầu nào?
+### What Needs Does Queue Federation Serve?
 
-**Load sharing giữa site:** một hệ thống tạo job ở nhiều region, mỗi region có worker; khi region A thiếu worker, job dư có thể chuyển sang B.
+**Cross-site load sharing:** a system generates jobs across regions, each with workers; when region A lacks workers, excess jobs can move to B.
 
-**Blue–green migration:** tạo queue tương ứng trên cluster xanh, dùng federation để chuyển công việc còn chờ theo nhu cầu worker mới, rồi thay đổi luồng traffic từng giai đoạn. Đây không phải công cụ copy database hoặc bảo đảm RPO=0 khi hạ cluster cũ.
+**Blue–green migration:** create the corresponding queue on the green cluster, use federation to move pending work to match new worker demand, and shift traffic in phases. This is not a database copy tool or an RPO=0 guarantee when shutting down the old cluster.
 
-**Dịch vụ có tính địa phương:** ưu tiên worker xử lý gần nơi job xuất hiện để giảm WAN traffic; chỉ dùng liên vùng khi cần.
+**Locality-sensitive services:** prioritize workers processing near where jobs originate to save WAN traffic; cross regions only when needed.
 
-### Giới hạn quan trọng
+### Important Limitations
 
-1. Queue federation **không propagate bindings** từ B sang A. Producer tại A vẫn phải có exchange/binding dẫn vào queue A; queue B phải có topology hợp lệ cho publish local.
-2. `basic.get` polling ở B **không kích hoạt lấy message từ upstream** nếu queue B rỗng. Cần consumer đăng ký bằng `basic.consume` hoặc `@RabbitListener`.
-3. Message có thể bị **reorder** khi đi qua các tuyến khác nhau; không hứa global FIFO giữa các site.
-4. Queue arguments áp dụng **riêng trên từng queue**. `x-max-length`, DLX và TTL ở B không tự sửa cấu hình A.
-5. Khi message chuyển từ queue A sang queue B, **TTL per-queue/per-message có thể được tính lại/reset** theo cơ chế federation. Không dùng TTL gốc làm đồng hồ nghiệp vụ tuyệt đối xuyên site.
-6. Queue federation **không xử lý loop như exchange federation**; trong cấu hình nhiều chiều phức tạp, một message có thể di chuyển qua các queue nhiều lần.
-7. Thiết kế nhiều hop A↔B↔C **không tự kéo** message từ A đến C chỉ vì C có consumer; B cũng phải có điều kiện nhu cầu để lấy message từ A.
-8. Nếu consumer ở A và B cùng có năng lực, federation **không phải bộ scheduler phân phối công bằng 50/50**. Ưu tiên local và tình trạng upstream spare messages chi phối.
+1. Queue federation **does not propagate bindings** from B to A. Producers at A still need exchanges/bindings routing into queue A; queue B needs valid topology for local publishes.
+2. `basic.get` polling on B **does not trigger pulling messages from upstream** when queue B is empty. You need a long-lived registered consumer via `basic.consume` or `@RabbitListener`.
+3. Messages can be **reordered** across different paths; global FIFO across sites is not promised.
+4. Queue arguments apply **per queue**. `x-max-length`, DLX, and TTL on B do not alter A's configuration.
+5. When a message moves from queue A to queue B, **per-queue/per-message TTL may be recalculated/reset** per federation mechanics. Do not use broker TTL as an absolute cross-site business clock.
+6. Queue federation **does not handle loops the same way exchange federation does**; in complex multi-directional setups, a message can bounce across queues multiple times.
+7. A multi-hop A↔B↔C setup **does not automatically pull** messages from A to C just because C has a consumer; B must also satisfy demand conditions to fetch from A.
+8. When consumers in both A and B have capacity, federation is **not a 50/50 fair scheduler**. Local priority and upstream spare-message state govern distribution.
 
-**Cần nói rõ:** queue federation không sao chép một job cố định đến mọi site như exchange federation. Nhưng **message vật lý vẫn có thể xuất hiện trùng do retry/mất confirm**, vì vậy worker phải idempotent theo `jobId`.
+**To be clear:** queue federation does not deliberately duplicate a job to every site like exchange federation. However, **physical messages can still be duplicated due to retries/lost confirms**, so workers must be idempotent by `jobId`.
 
-## 6. Bảng so sánh exchange federation và queue federation
+## 6. Comparison Table: Exchange Federation vs. Queue Federation
 
-| Tiêu chí | Exchange federation | Queue federation |
+| Criterion | Exchange Federation | Queue Federation |
 | --- | --- | --- |
-| Đơn vị liên kết | Exchange A → exchange B | Queue A → queue B |
-| Ý nghĩa nghiệp vụ | **Copy luồng sự kiện** để nhiều hệ thống nhận | **Move công việc** đến nơi có consumer rảnh |
-| Mô hình xử lý | Pub/sub, các destination xử lý độc lập | Work queue / competing workers theo nhu cầu |
-| Khi nào message được chuyển? | Theo routing/bindings downstream và link hoạt động | Khi downstream có consumer cần việc và upstream có spare messages |
-| Nhu cầu bindings | Có **propagate bindings** bất đồng bộ về upstream | **Không propagate bindings** |
-| Bản sao dữ liệu giữa các site | Có thể có message ở queue của nhiều site | Không chủ đích nhân bản để hai worker chạy cùng job |
-| Upstream/downstream | Hướng luồng source → destination rõ | Có thể định nghĩa link hai chiều; logical peers |
-| Reordering | Có thể do nhiều link/route/retry | Đặc biệt có thể khi job đi các tuyến khác nhau |
-| Mất mạng | Link reconnect và có backlog theo cấu hình | Consumer B chờ hoặc dùng job local, không lấy thêm từ A |
-| Multi-hop/loop | Có `max-hops`; vẫn có thể duplicate theo nhiều đường | Không có giới hạn hop tương đương để chống vòng đi lại |
-| Use case điển hình | Events A cần Analytics/Audit ở B/C | Jobs dư ở A cần workers B |
-| Có thay thế quorum replication? | **Không** | **Không** |
+| Linked unit | Exchange A → exchange B | Queue A → queue B |
+| Business intent | **Copy event stream** so multiple systems receive it | **Move work** to where idle consumers exist |
+| Processing model | Pub/sub; destinations process independently | Work queue / competing workers on demand |
+| When are messages transferred? | Per downstream routing/bindings while link is active | When downstream has consumer demand and upstream has spare messages |
+| Binding demand | **Propagates bindings** asynchronously upstream | **Does not propagate bindings** |
+| Data copies across sites | Messages can appear in queues across multiple sites | Does not intentionally replicate for two workers to run the same job |
+| Upstream/downstream | Clear source → destination flow direction | Can define bidirectional links; logical peers |
+| Reordering | Possible across multiple links/routes/retries | Especially likely when jobs take different paths |
+| Network outage | Link reconnects; backlog follows config | Consumer B waits or takes local jobs, stops pulling from A |
+| Multi-hop/loop | Has `max-hops`; still can duplicate over multiple paths | No equivalent hop limit to prevent bouncing |
+| Typical use case | Events from A needed by Analytics/Audit at B/C | Excess jobs in A needed by workers in B |
+| Replaces quorum replication? | **No** | **No** |
 
-### Quy tắc nhớ nhanh
+### Quick Rule of Thumb
 
-> **Exchange federation:** “Nhiều nơi cần nhận **một sự kiện**.”
+> **Exchange federation:** "Multiple places need to receive **one event**."
 >
-> **Queue federation:** “Một công việc cần tìm **một nơi xử lý**.”
+> **Queue federation:** "One job needs to find **one place to run**."
 
-Hai quy tắc trên là hướng thiết kế nghiệp vụ, **không phải cam kết exactly-once** của giao thức.
+These two rules are business design guidelines, **not protocol-level exactly-once guarantees**.
 
-## 7. So sánh thêm với clustering, quorum queue và Shovel
+## 7. Additional Comparison with Clustering, Quorum Queues, and Shovel
 
-| Công nghệ | Tầng liên kết | Mô hình dữ liệu | Khi nào dùng? |
+| Technology | Link Layer | Data Model | When to Use? |
 | --- | --- | --- | --- |
-| RabbitMQ **clustering** | Nhiều node thành **một cluster** | Metadata chung, inter-node communication, queue leaders | Site có mạng đáng tin, RTT thấp |
-| **Quorum queue** | Replicas trong một cluster | Raft majority, dữ liệu queue được replicate | Cần data safety của queue khi node hỏng |
-| **Exchange federation** | Hai broker/cụm độc lập | Copy luồng exchange theo bindings | Phân phối sự kiện liên vùng |
-| **Queue federation** | Hai broker/cụm độc lập | Di chuyển job giữa queue khi có consumer cần | Chia tải workers liên vùng |
-| **Shovel** | Hai endpoints AMQP, cấu hình tường minh | Consume từ queue nguồn rồi publish sang exchange đích | Chuyển message có kiểm soát, backfill/migration, pipeline đơn hướng |
-| **RabbitMQ Streams** | Log append/offset và retention | Replay theo offset, cơ chế stream riêng | Event log có lịch sử và replay dài hạn |
+| RabbitMQ **clustering** | Multiple nodes into **one cluster** | Shared metadata, inter-node comms, queue leaders | Site with reliable network, low RTT |
+| **Quorum queue** | Replicas inside a cluster | Raft majority, queue data replicated | Need queue data safety across node failures |
+| **Exchange federation** | Two independent brokers/clusters | Copies exchange stream per bindings | Cross-region event distribution |
+| **Queue federation** | Two independent brokers/clusters | Moves jobs between queues on consumer demand | Cross-region worker load sharing |
+| **Shovel** | Two AMQP endpoints, explicit config | Consumes from source queue, republishes to dest exchange/queue | Controlled transfer, backfill/migration, unidirectional pipeline |
+| **RabbitMQ Streams** | Append/offset log and retention | Offset replay, dedicated stream protocol/mechanics | Long-retention event logs with replay |
 
-**Federation ≠ replication Raft.** Nếu cluster B cần chịu lỗi node trong chính B, hãy cấu hình quorum queue/replica placement cho queue B; federation chỉ xử lý truyền giữa A và B.
+**Federation ≠ Raft replication.** If cluster B needs node-failure tolerance inside B itself, configure quorum queues/replica placement for B's queues; federation only handles transfer between A and B.
 
-**Queue federation ≠ Shovel:** shovel di chuyển message theo pipeline đã cấu hình **không phụ thuộc nhu cầu consumer downstream**. Queue federation cân nhắc consumer locality và spare capacity, nên phù hợp hơn khi bạn muốn phân phối workload giữa nhiều site chứ không muốn drain toàn bộ queue A sang B bất kể nhu cầu.
+**Queue federation ≠ Shovel:** Shovel moves messages along a configured pipeline **regardless of downstream consumer demand**. Queue federation respects consumer locality and spare capacity, making it better suited when distributing workloads across sites rather than draining all of queue A into B unconditionally.
 
-## 8. Chuẩn bị hai broker lab và bật plugin
+## 8. Preparing Two Lab Brokers and Enabling the Plugin
 
-Lab này có **hai RabbitMQ broker độc lập**, gọi là:
+This lab uses **two independent RabbitMQ brokers**:
 
 ```text
 RabbitMQ A: rabbit-a  (upstream)
 RabbitMQ B: rabbit-b  (downstream)
-AMQP:      port 5672 nội bộ Docker network
-Vhost:     / (chỉ lab)
+AMQP:       port 5672 inside Docker network
+Vhost:      / (lab only)
 
-Exchange lab: fed.orders.events
-Queue tại B: analytics.orders.q
-Queue federation lab (cả A/B): fed.image.jobs.q
+Lab exchange: fed.orders.events
+Queue on B:   analytics.orders.q
+Queue federation lab (both A/B): fed.image.jobs.q
 ```
 
-Nếu chạy container Docker cùng network, tên `rabbit-a`/`rabbit-b` có thể phân giải qua Docker DNS. Nếu dùng Testcontainers, container ports trên host được map **động**: Java test phải dùng `getHost()`/`getAmqpPort()`, còn federation URI nội bộ có thể dùng DNS alias của Docker network. **Không hardcode host-mapped port vào kết nối container→container** nếu bạn đang sử dụng Docker network.
+If Docker containers share a network, `rabbit-a`/`rabbit-b` resolve via Docker DNS. With Testcontainers, host ports are mapped **dynamically**: Java tests must use `getHost()`/`getAmqpPort()`, while internal federation URIs can use Docker network DNS aliases. **Do not hardcode host-mapped ports into container→container connections** when using a Docker network.
 
-### Bật plugin ở downstream
+### Enable the Plugin on Downstream
 
-Trên RabbitMQ **B** (hoặc từng node của cluster B):
+On RabbitMQ **B** (or every node of cluster B):
 
 ```bash
 rabbitmq-plugins enable rabbitmq_federation
 rabbitmq-plugins enable rabbitmq_federation_management
 ```
 
-`rabbitmq_federation_management` chỉ cần nếu muốn dùng trang quản trị federation trong Management UI. Trong một cluster có nhiều node, plugin federation phải được bật phù hợp trên tất cả node. **Upstream A không cần federation policy** nếu A chỉ cung cấp exchange/queue nguồn cho link của B.
+`rabbitmq_federation_management` is only needed if you want the federation admin tab in the Management UI. In a multi-node cluster, the federation plugin must be enabled properly on all nodes. **Upstream A does not need a federation policy** if A only provides source exchanges/queues for B's link.
 
-### Chuẩn bị tài khoản và tài nguyên
+### Prepare Accounts and Resources
 
-- Tạo user federation **riêng cho link**, quyền AMQP tối thiểu trên exchange/queue mà link dùng.
-- Tạo exchange, queue và bindings theo contract trên từng broker; không dùng tài khoản quản trị làm runtime credential.
-- Trong production dùng **AMQPS/TLS**, xác minh certificate/hostname, giới hạn network source và quay vòng secret.
-- Vhost/queue/exchange của A và B có thể khác nhau, nhưng phải cấu hình **mapping chính xác**; không mong federation tự đồng bộ mọi resource.
-- Nếu đưa URI có mật khẩu vào runtime parameter, account quản trị có quyền xem parameter có thể thấy URI chứa secret. Không dán secret thật vào ví dụ, shell history, screenshot hoặc CI logs.
+- Create a **dedicated federation user** for the link with minimal AMQP permissions on the exchanges/queues used by the link.
+- Create exchanges, queues, and bindings per contract on each broker; do not use admin accounts as runtime credentials.
+- In production, use **AMQPS/TLS**, verify certificates/hostnames, restrict network sources, and rotate secrets.
+- A and B vhosts/queues/exchanges can differ in name, but **explicit mappings** must be configured; do not expect federation to auto-sync all resources.
+- If URIs with passwords are stored in runtime parameters, admin accounts able to read parameters can view URIs containing secrets. Never paste real secrets into examples, shell history, screenshots, or CI logs.
 
-**Ví dụ command sau sử dụng giá trị thay thế cho môi trường lab.** Trước khi chạy, thay `LAB_ONLY_PASSWORD` bằng credential lab do secret store cấp; không copy nguyên chuỗi vào production.
+**The following example commands use placeholder values for a lab environment.** Before running, replace `LAB_ONLY_PASSWORD` with a lab credential supplied by your secret store; never copy the string verbatim into production.
 
-## 9. Cấu hình exchange federation từng bước
+## 9. Step-by-Step Exchange Federation Setup
 
-### 9.1. Topology nguồn và đích
+### 9.1. Source and Destination Topology
 
-Trên **A**, provision exchange `fed.orders.events` kiểu `topic` (durable). Nếu Billing ở A cần event, bind thêm queue riêng của Billing tại A.
+On **A**, provision exchange `fed.orders.events` of type `topic` (durable). If Billing in A also needs the events, bind Billing's own queue on A.
 
-Trên **B**, tạo **exchange cùng tên** `fed.orders.events` kiểu `topic` và queue `analytics.orders.q`, binding key `order.created.v1`.
+On **B**, create a **same-named exchange** `fed.orders.events` of type `topic` and queue `analytics.orders.q` with binding key `order.created.v1`.
 
 ```text
   A: fed.orders.events(topic)
@@ -328,18 +328,18 @@ Trên **B**, tạo **exchange cùng tên** `fed.orders.events` kiểu `topic` v�
                               binding: order.created.v1
 ```
 
-### 9.2. Tạo upstream parameter trên **B**
+### 9.2. Create the Upstream Parameter on **B**
 
 ```bash
-# Chạy trong RabbitMQ B, vhost /.
-# Credential LAB_ONLY_PASSWORD chỉ dành cho môi trường thử nghiệm.
+# Run on RabbitMQ B, vhost /.
+# LAB_ONLY_PASSWORD credential is for test environments only.
 rabbitmqctl set_parameter -p / federation-upstream source-A \
   '{"uri":"amqp://fed_link_lab:LAB_ONLY_PASSWORD@rabbit-a:5672/%2F","ack-mode":"on-confirm","reconnect-delay":3}'
 ```
 
-`uri` chỉ đến **A**. `ack-mode=on-confirm` khiến link ACK message ở upstream sau khi nhận publisher confirm ở downstream; đây là chế độ mặc định và là lựa chọn thận trọng cho nhiều use case. `reconnect-delay` có đơn vị **giây**.
+`uri` points to **A**. `ack-mode=on-confirm` makes the link ACK messages upstream only after receiving publisher confirm downstream; this is the default and the conservative choice for most use cases. `reconnect-delay` is in **seconds**.
 
-### 9.3. Áp policy cho **exchange** phía B
+### 9.3. Apply the Policy to the **Exchange** on B
 
 ```bash
 rabbitmqctl set_policy -p / fed-orders-exchange \
@@ -347,52 +347,52 @@ rabbitmqctl set_policy -p / fed-orders-exchange \
   '{"federation-upstream":"source-A"}' \
   --apply-to exchanges --priority 10
 
-# Kiểm tra đã gắn policy và link hoạt động.
+# Verify the policy is attached and the link is active.
 rabbitmqctl list_policies -p /
 rabbitmqctl list_exchanges -p / name type policy
 rabbitmqctl federation_status
 ```
 
-**Không dùng `--apply-to queues`** cho exchange federation. Nếu pattern không khớp exchange B hoặc exchange chưa được tạo, **link tương ứng không xuất hiện**. Nếu chính sách khác match exchange B với priority cao hơn, federation policy có thể không là policy hiệu lực.
+**Do not use `--apply-to queues`** for exchange federation. If the pattern does not match exchange B or the exchange has not been created yet, **no corresponding link appears**. If another policy matches exchange B with higher priority, the federation policy may not be the effective one.
 
-### 9.4. Tạo binding trên B rồi mới publish
+### 9.4. Create the Binding on B Before Publishing
 
-Vì upstream link sẽ nhận nhu cầu routing từ bindings B **bất đồng bộ**, phải chờ binding `order.created.v1` được đồng bộ trước khi bắt đầu gửi event test. Gửi message ngay sau khi declare binding có thể tạo một race; không dùng kết quả của một message đầu tiên để suy ra toàn bộ link lỗi.
+Because the upstream link receives routing demand from B's bindings **asynchronously**, wait for binding `order.created.v1` to sync before sending test events. Publishing right after declaring a binding creates a race condition; do not conclude the whole link is broken from the outcome of a single early message.
 
-Test đề nghị:
+Recommended test sequence:
 
-1. Tạo/upsert exchange A, exchange B, queue B và binding B.
-2. Đợi `federation_status` báo link running và các chỉ báo routing/binding ổn định.
-3. Publish `OrderCreated(eventId=E1)` vào **exchange A** với routing `order.created.v1`.
-4. Kiểm tra **queue B** nhận E1 và consumer B xử lý.
-5. Publish `order.cancelled.v1` khi B **chỉ** có binding cho `order.created.v1`; không giả định B cần nhận event bị loại khỏi nhu cầu routing.
-6. Tạo thêm binding `order.cancelled.v1` ở B, chờ propagation, publish E2 và xác minh được chuyển.
+1. Create/upsert exchange A, exchange B, queue B, and binding B.
+2. Wait until `federation_status` reports the link running and routing/binding indicators stabilize.
+3. Publish `OrderCreated(eventId=E1)` to **exchange A** with routing key `order.created.v1`.
+4. Verify **queue B** receives E1 and consumer B processes it.
+5. Publish `order.cancelled.v1` while B **only** has a binding for `order.created.v1`; do not expect B to receive events outside its routing demand.
+6. Add binding `order.cancelled.v1` on B, wait for propagation, publish E2, and verify transfer.
 
-**Không mặc định replay:** E0 phát trước khi link/binding upstream sẵn sàng có thể không tới B. Nếu business cần backfill, phải có event store/outbox, stream retention hoặc pipeline replay riêng.
+**Do not assume replay:** E0 sent before the link/upstream binding was ready may never reach B. If the business requires backfill, maintain an event store/outbox, stream retention, or separate replay pipeline.
 
-## 10. Cấu hình queue federation từng bước
+## 10. Step-by-Step Queue Federation Setup
 
-Lab thứ hai **độc lập** với lab exchange federation. Chỉ liên kết hai queue `fed.image.jobs.q`, không áp exchange federation lên luồng job này để tránh nhân bản.
+This second lab is **independent** of the exchange federation lab. Only link the two `fed.image.jobs.q` queues; do not also apply exchange federation to this job stream, to avoid duplication.
 
-### 10.1. Tạo queue ở cả A và B
+### 10.1. Create Queues on Both A and B
 
 ```text
 A:
     queue fed.image.jobs.q
     publisher -> default exchange "" + routing key fed.image.jobs.q
-    CHƯA chạy consumer A
+    NO consumer A running yet
 
 B:
     queue fed.image.jobs.q
-    chạy consumer B bằng basic.consume hoặc @RabbitListener
+    run consumer B via basic.consume or @RabbitListener
 ```
 
-Queue federation sẽ **không tự propagate binding** từ B về A. Ví dụ sử dụng **default exchange cục bộ** với routing key là tên queue, nên mỗi broker phải có queue cùng tên để publish local.
+Queue federation **does not propagate bindings** from B to A. This example uses the **local default exchange** with the queue name as routing key, so each broker needs a same-named queue for local publishing.
 
-### 10.2. Tạo upstream parameter và policy trên **B**
+### 10.2. Create the Upstream Parameter and Policy on **B**
 
 ```bash
-# Chạy tại broker B.
+# Run on broker B.
 rabbitmqctl set_parameter -p / federation-upstream jobs-from-A \
   '{"uri":"amqp://fed_link_lab:LAB_ONLY_PASSWORD@rabbit-a:5672/%2F","queue":"fed.image.jobs.q","ack-mode":"on-confirm","reconnect-delay":3}'
 
@@ -406,21 +406,21 @@ rabbitmqctl list_queues -p / name consumers messages_ready policy
 rabbitmqctl federation_status
 ```
 
-Lệnh `--apply-to queues` làm **queue B** trở thành federated queue. Đích cần một consumer **đăng ký lâu dài** để kéo việc qua federation. Không dùng `basic.get` polling trên queue B đang trống rồi kết luận link không hoạt động: RabbitMQ **không kích hoạt remote pull từ queue federation** chỉ vì một lời gọi `basic.get`.
+`--apply-to queues` makes **queue B** a federated queue. The destination needs a **long-lived registered consumer** to pull work across federation. Do not use `basic.get` polling on an empty queue B and conclude the link is broken: RabbitMQ **does not trigger remote pulls on queue federation** from a `basic.get` call.
 
-### 10.3. Thử consumer locality
+### 10.3. Test Consumer Locality
 
-**Case A — không có local consumer ở A:** publish E1/E2/E3 vào queue A, chạy consumer B. Sau khi link sẵn sàng và B cần việc, message có thể được chuyển A → B để worker B xử lý.
+**Case A — no local consumer on A:** publish E1/E2/E3 to queue A, start consumer B. Once the link is ready and B needs work, messages can transfer A → B for worker B to process.
 
-**Case B — có consumer đang xử lý ở A:** bật consumer A trước khi publish E4/E5. Queue federation ưu tiên consumer địa phương ở A, nên không kỳ vọng message được chia đều theo tỷ lệ 50/50 cho B. Kết quả còn tùy backlog/spare capacity và thời điểm liên kết.
+**Case B — active consumer on A:** start consumer A before publishing E4/E5. Queue federation favors local consumers on A, so do not expect a 50/50 split with B. Results depend on backlog/spare capacity and link timing.
 
-**Case C — B dùng `basic.get`:** dừng consumer B, publish E6 chỉ ở A rồi gọi `basic.get` lên queue B. Kỳ vọng không tự sinh một remote fetch chỉ vì polling; điều đó là giới hạn cố ý của queue federation.
+**Case C — B uses `basic.get`:** stop consumer B, publish E6 only on A, then call `basic.get` on queue B. Expect no automatic remote fetch from polling; this is an intentional limitation of queue federation.
 
-**Case D — đổi chiều:** muốn A cũng có thể kéo việc từ B, phải cấu hình upstream/policy phù hợp **trên A** trỏ ngược tới B, sau đó kiểm thử loop/ordering/TTL/idempotency. Link một chiều B ← A không tự biến thành hai chiều.
+**Case D — reverse direction:** for A to pull work from B as well, configure an appropriate upstream/policy **on A** pointing to B, then test loops/ordering/TTL/idempotency. A unidirectional B ← A link does not automatically become bidirectional.
 
-## 11. Java Client: producer và consumer trong bài lab
+## 11. Java Client: Producers and Consumers in the Lab
 
-### 11.1. Publisher gửi vào exchange A
+### 11.1. Publisher Sending to Exchange A
 
 ```java
 package com.example.federation;
@@ -434,7 +434,7 @@ import java.nio.charset.StandardCharsets;
 public final class OrderEventPublisher {
     public static void main(String[] args) throws Exception {
         ConnectionFactory factory = new ConnectionFactory();
-        factory.setHost("rabbit-a");  // DNS của môi trường lab
+        factory.setHost("rabbit-a");  // Lab environment DNS
         factory.setPort(5672);
         factory.setVirtualHost("/");
         factory.setUsername("orders_pub");
@@ -465,11 +465,11 @@ public final class OrderEventPublisher {
 }
 ```
 
-**Quan trọng:** ACK của publisher **ở A** xác nhận broker A xử lý publish theo publisher-confirm semantics. Nó **không** đồng nghĩa event đã được chuyển tới exchange B hoặc consumer B đã xử lý. Với message bắt buộc đến B, cần theo dõi downstream delivery/processing và đối soát bằng `eventId`.
+**Important:** the publisher ACK **at A** confirms broker A processed the publish under publisher-confirm semantics. It **does not** mean the event has transferred to exchange B or been processed by consumer B. For events required to reach B, monitor downstream delivery/processing and reconcile by `eventId`.
 
-Ví dụ đặt `contentType=application/json`, `messageId=eventId` và `deliveryMode=2` (persistent). Consumer vẫn phải kiểm tra JSON schema và eventId; các thuộc tính này không tự bảo đảm downstream delivery hoặc nghiệp vụ exactly-once.
+The example sets `contentType=application/json`, `messageId=eventId`, and `deliveryMode=2` (persistent). Consumers must still validate JSON schema and eventId; these properties alone do not guarantee downstream delivery or business exactly-once behavior.
 
-### 11.2. Consumer nhận tại queue B
+### 11.2. Consumer Receiving at Queue B
 
 ```java
 package com.example.federation;
@@ -497,8 +497,8 @@ public final class AnalyticsConsumer {
             String event = new String(
                     delivery.getBody(), StandardCharsets.UTF_8);
             try {
-                // Lưu eventId và side effect trong cùng DB transaction
-                // để không xử lý lặp sau reconnect/federation retry.
+                // Persist eventId and side effect in the same DB transaction
+                // to avoid duplicate processing after reconnect/federation retries.
                 System.out.println("Received from B: " + event);
                 channel.basicAck(tag, false);
             }
@@ -511,20 +511,20 @@ public final class AnalyticsConsumer {
                 "analytics.orders.q", false, onDelivery,
                 consumerTag -> {});
         new CountDownLatch(1).await();
-        // Ứng dụng thật cần shutdown hook / đóng channel, connection.
+        // Real applications need shutdown hooks / closing channel and connection.
     }
 }
 ```
 
-Đây là **consumer minh họa**, không phải template triển khai production: code thực tế cần parser JSON/schema validation, inbox/idempotency, retry/DLX, log không lộ dữ liệu và graceful shutdown. Lệnh `basicAck` chỉ được gửi **sau khi nghiệp vụ đã commit**, còn `basicNack(requeue=false)` yêu cầu queue có DLX nếu muốn giữ message lỗi.
+This is an **illustrative consumer**, not a production template: real code needs JSON parsing/schema validation, inbox/idempotency, retry/DLX, non-leaky logging, and graceful shutdown. `basicAck` must only be sent **after business commit**, while `basicNack(requeue=false)` requires the queue to have a DLX if failed messages are to be retained.
 
-Nếu áp dụng cho **queue federation**, chỉ cần consumer đăng ký `basicConsume("fed.image.jobs.q", ...)` tại B. Nó khác với `basicGet` ở điểm broker biết **có consumer đang chờ** và queue federation có thể yêu cầu upstream chuyển việc.
+When applied to **queue federation**, the consumer simply registers `basicConsume("fed.image.jobs.q", ...)` on B. Unlike `basicGet`, this informs the broker **a consumer is waiting**, allowing queue federation to request work from upstream.
 
-## 12. Spring Boot / Spring AMQP: cấu hình ứng dụng đúng vai trò
+## 12. Spring Boot / Spring AMQP: Configuring the Application in Its Proper Role
 
-**Federation là cấu hình broker**, không phải feature mà một annotation `@RabbitListener` tự bật. Ứng dụng Java/Spring chỉ publish vào exchange hoặc consume từ queue **tại broker mà nó kết nối**; federation link riêng làm nhiệm vụ truyền giữa brokers.
+**Federation is a broker configuration**, not a feature automatically enabled by `@RabbitListener`. A Java/Spring application only publishes to exchanges or consumes from queues **on the broker it connects to**; separate federation links handle cross-broker transfer.
 
-### Dependency
+### Dependencies
 
 ```xml
 <!-- Spring Boot 3.x / 4.0 - 4.1 -->
@@ -542,9 +542,9 @@ Nếu áp dụng cho **queue federation**, chỉ cần consumer đăng ký `basi
 </dependency>
 ```
 
-Trong mỗi project chỉ chọn starter đúng theo nhánh Spring Boot đang dùng; để Spring Boot BOM quản lý phiên bản Spring AMQP/Java Client.
+In each project, select only the starter matching your Spring Boot branch; let the Spring Boot BOM manage Spring AMQP/Java Client versions.
 
-### Cấu hình Analytics consumer tại B
+### Analytics Consumer Configuration on B
 
 ```yaml
 spring:
@@ -560,9 +560,9 @@ spring:
         prefetch: 10
 ```
 
-Với `acknowledge-mode: auto`, Spring container ACK **sau khi listener chạy thành công**; không nhầm với broker `autoAck=true` của Java Client. Nếu listener lỗi, policy retry/requeue/DLX cần được đặt rõ, tránh poison loop.
+With `acknowledge-mode: auto`, the Spring container ACKs **after the listener returns cleanly**; do not confuse this with the Java Client's broker-side `autoAck=true`. If the listener throws, retry/requeue/DLX policies must be set explicitly to avoid poison loops.
 
-### Topology B thuộc quyền của downstream service
+### Topology B Owned by Downstream Service
 
 ```java
 package com.example.analytics;
@@ -598,7 +598,7 @@ public class AnalyticsTopology {
 }
 ```
 
-Spring `RabbitAdmin` có thể tự declare exchange/queue/binding khi service có quyền. Nếu platform/IaC quản lý exchange tập trung, cần tách shared exchange provisioning khỏi runtime hoặc cấp quyền đúng, tránh `ACCESS_REFUSED` lúc khởi động.
+Spring's `RabbitAdmin` can auto-declare exchanges/queues/bindings if the service has permissions. If platform/IaC manages exchanges centrally, separate shared exchange provisioning from runtime or grant exact permissions to avoid `ACCESS_REFUSED` at startup.
 
 ### Listener B
 
@@ -618,18 +618,18 @@ public class AnalyticsOrderListener {
 
     @RabbitListener(queues = "analytics.orders.q")
     public void onOrderCreated(String payload) {
-        // Parse/validate JSON và ghi idempotency theo eventId.
-        // Không ACK trước khi DB transaction thành công.
+        // Parse/validate JSON and record idempotency by eventId.
+        // Do not ACK before the DB transaction succeeds.
         service.handleOnce(payload);
     }
 }
 ```
 
-`AnalyticsOrderService` là bean nghiệp vụ cần triển khai. Vì exchange federation copy một event từ A sang nhiều site, **cùng `eventId` có thể xuất hiện ở nhiều queue hợp lệ**, và trong **một queue** còn có thể bị redeliver khi retry. Dùng inbox theo từng consumer/domain để tránh side effect trùng tại chính consumer đó.
+`AnalyticsOrderService` is a business bean you implement. Because exchange federation copies an event from A to multiple sites, **the same `eventId` can legitimately appear in multiple queues**, and within **one queue** can also be redelivered on retry. Use a per-consumer/per-domain inbox to prevent duplicate side effects within that consumer.
 
-### Spring Boot worker B cho queue federation
+### Spring Boot Worker B for Queue Federation
 
-Với queue federation, listener đăng ký trực tiếp vào **queue ở B**:
+For queue federation, the listener subscribes directly to the **queue on B**:
 
 ```java
 @RabbitListener(queues = "fed.image.jobs.q")
@@ -638,19 +638,19 @@ public void handleImageJob(String json) {
 }
 ```
 
-Không cần khai báo exchange federation để câu lệnh trên hoạt động. Phải provision queue B và **queue A** (cùng tên hoặc cấu hình `queue` upstream), áp policy queue federation ở B và bảo đảm link đã hoạt động. Queue federation chỉ giúp B nhận job khi có nhu cầu, không thay xử lý idempotent.
+You do not need to declare exchange federation for this listener to work. You must provision queue B and **queue A** (same name or matching upstream `queue` setting), apply the queue federation policy on B, and verify the link is running. Queue federation only lets B pull jobs on demand; it does not replace idempotent processing.
 
-## 13. Độ tin cậy của federation link: ACK mode, reconnect, duplicate
+## 13. Federation Link Reliability: ACK Mode, Reconnect, Duplicates
 
-Federation link cũng là một **AMQP client**: nó consume tại upstream rồi publish tới downstream. Mọi failure mode của consumer/producer đều có thể xuất hiện tại link.
+A federation link is itself an **AMQP client**: it consumes from upstream and publishes to downstream. Every consumer/producer failure mode can occur on the link.
 
-| `ack-mode` | Thời điểm ACK tại upstream | Đánh đổi |
+| `ack-mode` | When Upstream Is ACKed | Trade-off |
 | --- | --- | --- |
-| `on-confirm` (**mặc định**) | Chỉ ACK upstream **sau khi** downstream broker confirm publish | An toàn hơn khi link/network lỗi; chậm hơn, vẫn có thể duplicate nếu confirm bị mất |
-| `on-publish` | ACK upstream sau khi đã gửi publish tới downstream, không chờ confirm | Nhanh hơn nhưng có thể mất message khi broker/connection lỗi |
-| `no-ack` | Không dùng consumer acknowledgement upstream | Nhanh nhất nhưng có nguy cơ mất message cao hơn |
+| `on-confirm` (**default**) | Only ACKs upstream **after** the downstream broker confirms the publish | Safer under link/network failures; slower, still allows duplicates if confirm is lost |
+| `on-publish` | ACKs upstream after sending publish to downstream, without waiting for confirm | Faster, but can lose messages if broker/connection fails |
+| `no-ack` | Does not use upstream consumer acknowledgements | Fastest, but higher risk of message loss |
 
-### Vì sao on-confirm vẫn có duplicate?
+### Why Does `on-confirm` Still Produce Duplicates?
 
 ```mermaid
 sequenceDiagram
@@ -661,80 +661,80 @@ sequenceDiagram
     A->>F: Deliver E42
     F->>B: Publish E42
     B-->>F: Publisher confirm ACK
-    F--xA: ACK upstream bị mất do lỗi mạng
-    Note over A: E42 có thể được redeliver
-    A->>F: Deliver E42 lần nữa
+    F--xA: Upstream ACK lost due to network fault
+    Note over A: E42 may be redelivered
+    A->>F: Deliver E42 again
     F->>B: Republish E42
-    Note over B: Có thể có hai delivery vật lý
+    Note over B: Two physical deliveries may exist
 ```
 
-Do đó, `on-confirm` là lựa chọn hợp lý để giảm nguy cơ mất message trong lỗi liên broker nhưng **không phải exactly-once**. Các consumer và quá trình replay phải có **eventId/jobId** ổn định và idempotent.
+Hence, `on-confirm` is a sensible choice to reduce message loss during cross-broker failures, **not exactly-once**. Consumers and replay processes must maintain stable **`eventId`/`jobId`** values and be idempotent.
 
-### Reconnect và backlog
+### Reconnects and Backlogs
 
-- `reconnect-delay` điều khiển khoảng đợi giữa lần thử kết nối lại (giây), không phải một cam kết SLA của federation.
-- `prefetch-count` giới hạn số delivery chưa ACK trong link (mặc định theo Federation Reference là `1000`); quá cao có thể làm tăng memory và số message in-flight.
-- Với **exchange federation**, message đang đợi ở **internal upstream queue** có thể tồn tại khi link mất mạng theo queue type/TTL/expiry và resource lifecycle đã cấu hình.
-- Thay loại **internal upstream queue** từ classic sang quorum, thay `resource-cleanup-mode` hoặc xóa policy/link có thể ảnh hưởng tới backlog; đừng làm trong một đợt lỗi mạng khi chưa có kế hoạch.
-- Với **queue federation**, backlog ban đầu tồn tại trong queue A; B không thể lấy thêm khi đường kết nối A↔B lỗi. Consumer B vẫn có thể xử lý công việc đã chuyển tới B trước đó.
+- `reconnect-delay` controls the wait interval between reconnect attempts (seconds); it is not a federation SLA guarantee.
+- `prefetch-count` bounds unACKed deliveries in flight on the link (default per Federation Reference is `1000`); too high a value increases RAM usage and in-flight counts.
+- With **exchange federation**, messages waiting in the **internal upstream queue** can survive link outages according to configured queue type/TTL/expiry and resource lifecycle.
+- Changing the **internal upstream queue** type from classic to quorum, altering `resource-cleanup-mode`, or deleting a policy/link can impact backlog; do not perform those changes mid-outage without a plan.
+- With **queue federation**, initial backlog remains in queue A; B cannot fetch more while the A↔B link is down. Consumer B can still process work already transferred to B earlier.
 
-**Publisher A đã confirm chưa chắc B đã nhận**, vì các xác nhận ở từng hop là riêng biệt. Nếu nghiệp vụ đòi B bắt buộc nhận event cuối cùng, cần một **nguồn sự kiện bền vững** ở application (outbox/event log), phép đối soát theo event ID và runbook backfill.
+**Publisher A confirming does not ensure B has received the message**, because confirmations at each hop are independent. If the business requires B to eventually receive every event, maintain a **durable event source** in the application (outbox/event log), reconcile by event ID, and maintain a backfill runbook.
 
-## 14. Routing, ordering, TTL và giới hạn của federation
+## 14. Routing, Ordering, TTL, and Limitations of Federation
 
-### 14.1. Exchange federation không copy mọi event “vô điều kiện”
+### 14.1. Exchange Federation Does Not Copy Every Event "Unconditionally"
 
-Nếu exchange B chỉ bind `order.created.v1`, link có thể tối ưu để upstream chỉ lưu/chuyển những event theo nhu cầu này. Việc cập nhật binding là **eventually propagated**: không có cam kết mọi event được gửi ngay lúc policy vừa bật sẽ tới B.
+If exchange B only binds `order.created.v1`, the link can optimize upstream to store/forward only events matching that demand. Binding updates are **eventually propagated**: there is no guarantee every event published right when a policy is enabled will reach B.
 
-Nếu business cần bản sao **toàn bộ** sự kiện, hãy khai báo rõ binding phù hợp (ví dụ `#` cho topic exchange), chấp nhận chi phí băng thông, storage, ACL và kiểm thử dữ liệu nhạy cảm. Không mặc định chọn `#` chỉ để “dễ cấu hình” khi B chỉ cần một loại event.
+If the business needs copies of **all** events, explicitly declare the matching binding (e.g., `#` on a topic exchange) and accept the bandwidth, storage, ACL, and sensitive-data review costs. Never default to `#` just for "easy setup" when B only needs one event type.
 
-### 14.2. Queue federation có thể thay đổi thứ tự
+### 14.2. Queue Federation Can Reorder Messages
 
-Hai job E1 và E2 được publish liên tiếp ở A nhưng có thể đi qua đường khác nhau: E1 xử lý local A, E2 chuyển sang B. Không có thứ tự hoàn tất **toàn cục** giữa A/B. Nếu một business key yêu cầu tuần tự, hãy:
+Two jobs E1 and E2 published consecutively in A may take different paths: E1 runs locally in A while E2 moves to B. There is no **global** completion order across A/B. If a business key requires ordering:
 
-- Gắn `aggregateId` và `eventVersion` để consumer phát hiện thứ tự.
-- Phân vùng xử lý theo key hoặc buộc một nơi xử lý cho cùng aggregate.
-- Có logic kiểm tra/đệm/out-of-order khi cần, thay vì hy vọng federation bảo đảm FIFO cross-site.
+- Include `aggregateId` and `eventVersion` so consumers detect order.
+- Partition processing by key or pin processing of the same aggregate to one site.
+- Add checking/buffering/out-of-order handling when needed, rather than hoping federation ensures cross-site FIFO.
 
-### 14.3. TTL và các policy được áp theo từng queue
+### 14.3. TTL and Policies Apply Per Queue
 
-Queue A và queue B có thể có TTL, DLX, max-length và overflow khác nhau. Khi message **chuyển qua queue federation**, TTL per-message/per-queue có thể bị **reset**. Để enforce deadline nghiệp vụ xuyên site, chứa `expiresAtEpochMs` hoặc timestamp sự kiện được ký/validate trong payload và kiểm tra trong consumer, thay vì chỉ dùng queue TTL.
+Queue A and queue B can have distinct TTL, DLX, max-length, and overflow policies. When a message **moves via queue federation**, per-message/per-queue TTL may be **reset**. To enforce cross-site business deadlines, include `expiresAtEpochMs` or a validated event timestamp in the payload and check it in the consumer, rather than relying solely on queue TTL.
 
-### 14.4. Không tùy tiện kết hợp hai loại federation trên cùng luồng
+### 14.4. Do Not Arbitrarily Combine Both Federation Types on the Same Flow
 
-Giả sử exchange federation **copy** event từ A sang B, **đồng thời** queue federation **move** message giữa các queue nhận event. Một event có thể được copy tại hai site trước, rồi một bản lại được queue federation chuyển tiếp, dẫn tới **hai bản trên cùng site** ngoài mong muốn.
+Suppose exchange federation **copies** events from A to B **while** queue federation **moves** messages between receiving queues. An event could first be copied to both sites and then moved again by queue federation, yielding **two copies on the same site** unintentionally.
 
-Không chọn cùng lúc cả hai chỉ để “tăng độ tin cậy”. Phân biệt domain event cần fanout với work queue cần load sharing; nếu thật sự phối hợp, vẽ đầy đủ đồ thị, đo duplicates, áp routing/queue names độc lập và có idempotency.
+Do not enable both simultaneously just to "increase reliability." Separate domain events needing fan-out from work queues needing load sharing; if both are ever combined deliberately, draw the full graph, measure duplicates, isolate routing/queue names, and enforce idempotency.
 
-### 14.5. Multi-hop và topology vòng
+### 14.5. Multi-Hop and Cyclic Topologies
 
-Exchange federation giới hạn số hop thông qua `max-hops`, mặc định `1`, nhưng nhiều đường đến cùng downstream vẫn có thể tạo duplicate. Queue federation không có cơ chế loop/hop limit tương tự và không tự mang message qua nhiều hop nếu node trung gian không có consumer demand.
+Exchange federation limits hops via `max-hops` (default `1`), yet multiple paths to the same downstream can still cause duplicates. Queue federation has no equivalent loop/hop limit and does not automatically carry messages across multiple hops if intermediate nodes lack consumer demand.
 
-Thay vì federation graph nhiều tầng khó kiểm soát, ưu tiên topology **đơn giản**, mỗi link có owner, mục đích, data classification, giới hạn tải và runbook riêng.
+Instead of complex multi-tier federation graphs, prefer **simple** topologies where each link has an owner, purpose, data classification, load limit, and runbook.
 
-## 15. An toàn thông tin khi liên kết nhiều hệ thống
+## 15. Information Security When Linking Multiple Systems
 
-Federation nối các **miền tin cậy** khác nhau. Một user federation có thể đọc message ở upstream và publish vào downstream, vì vậy quyền của nó cần được review như một service account có khả năng di chuyển dữ liệu.
+Federation bridges distinct **trust domains**. A federation user can read messages from upstream and publish downstream, so its permissions must be reviewed like any data-moving service account.
 
-### Kiểm soát tối thiểu
+### Minimum Controls
 
-1. Mỗi upstream link có **credential riêng**, vhost và scope tài nguyên cụ thể, không dùng administrator/guest trong production.
-2. Dùng `amqps://` và certificate verification phù hợp, kiểm tra hostname và TLS version/cipher được tổ chức chấp thuận.
-3. Hạn chế `configure/write/read` cần thiết để federation tạo internal resources và consume/publish theo thiết kế. Kiểm tra broker logs nếu `ACCESS_REFUSED`.
-4. Chỉ federation những exchange/queue có dữ liệu được phép đi tới site B; data residency/PII có thể cấm replicate một số event.
-5. Không đặt full credential trong shell history, IaC plaintext, URLs hiển thị ở dashboards hoặc ticket.
-6. Lưu runtime parameters và policies bằng IaC/secrets pipeline có quyền hạn phù hợp.
-7. `trust-user-id` mặc định false giúp không tin user ID được upstream cung cấp; chỉ bật khi đã xác minh đầy đủ miền tin cậy của upstream và các nguồn của nó.
-8. Validate schema, size, event type, message ID ở consumer. Federation không tự kiểm tra body để bảo vệ ứng dụng khỏi dữ liệu không tin cậy.
+1. Each upstream link uses **dedicated credentials**, scoped to specific vhosts and resources—never administrator or `guest` in production.
+2. Use `amqps://` and proper certificate verification, checking approved hostnames and TLS versions/ciphers.
+3. Restrict `configure/write/read` strictly to what federation needs to create internal resources and consume/publish as designed. Inspect broker logs on `ACCESS_REFUSED`.
+4. Federate only exchanges/queues whose data is authorized to leave for site B; data residency/PII rules may forbid replicating certain events.
+5. Never place full credentials in shell history, plaintext IaC, dashboard URLs, or tickets.
+6. Store runtime parameters and policies via an appropriately restricted IaC/secrets pipeline.
+7. `trust-user-id` defaults to false so upstream-supplied user IDs are not blindly trusted; enable it only after verifying the entire upstream trust chain.
+8. Validate schema, size, event type, and message ID at consumers. Federation does not inspect bodies to protect apps from untrusted data.
 
-**Không cấp quyền topic `#`/`.*` quá rộng** chỉ vì link cần nhiều routing keys. Thiết kế allowlist theo danh sách event được phép truyền liên vùng, và bảo vệ queue downstream khỏi các bindings vô ý làm rò dữ liệu.
+**Do not grant broad `#`/`.*` topic permissions** just because a link carries multiple routing keys. Design an allowlist of events permitted to cross regions and protect downstream queues against accidental bindings leaking data.
 
-## 16. Theo dõi tình trạng link và chẩn đoán
+## 16. Monitoring Link Health and Diagnostics
 
-### CLI phía downstream
+### Downstream CLI
 
 ```bash
-# Plugin phải đang bật và user CLI có quyền truy vấn.
+# Plugin must be enabled and CLI user must have query permissions.
 rabbitmqctl federation_status
 rabbitmqctl list_parameters -p /
 rabbitmqctl list_policies -p /
@@ -746,201 +746,201 @@ rabbitmqctl list_exchanges -p / name type policy
 rabbitmqctl list_queues -p / name consumers messages_ready policy
 ```
 
-Trong Management UI có plugin federation management, xem **Admin → Federation Status → Running Links** và **Federation Upstreams**. Khi link không chạy, kiểm tra: upstream URI, DNS/port, TLS, vhost, quyền user, source exchange/queue có tồn tại không, policy có thực sự match resource downstream không và plugin trên node có bật không.
+In the Management UI with the federation management plugin enabled, inspect **Admin → Federation Status → Running Links** and **Federation Upstreams**. When a link is not running, check: upstream URI, DNS/port, TLS, vhost, user permissions, whether the source exchange/queue exists, whether the policy actually matches the downstream resource, and whether the plugin is enabled on the node.
 
-### Những metric nên quan sát
+### Metrics to Watch
 
-| Metric/tín hiệu | Câu hỏi cần trả lời |
+| Metric / Signal | Question to Answer |
 | --- | --- |
-| Link status / reconnect count | Đường AMQP liên cluster có kết nối ổn định không? |
-| Throughput và link latency | Lượng message truyền qua mỗi link và độ trễ bao nhiêu? |
-| Internal upstream queue depth (exchange federation) | Backlog phía nguồn đang tích lũy khi WAN lỗi không? |
-| Queue ready/unacked ở A/B | Công việc nằm ở đâu, có consumer nào đang xử lý không? |
-| Binding/routing changes | Downstream vừa thêm binding đã được propagate chưa? |
-| Publisher confirm/NACK/return | Broker có ghi nhận publish và route hợp lệ không? |
-| DLQ, expired, rejected messages | Có mất message do TTL, overflow, missing routing không? |
-| Duplicate eventId/jobId | Retry/federation transfer có làm phát sinh xử lý lặp không? |
-| Oldest pending event / outbox age | RPO/lag có vượt SLA khi link ngừng không? |
+| Link status / reconnect count | Is the inter-cluster AMQP path stable? |
+| Throughput and link latency | How many messages cross each link and at what delay? |
+| Internal upstream queue depth (exchange federation) | Is a backlog building at the source during a WAN fault? |
+| Queue ready/unacked on A/B | Where is the work sitting, and are consumers processing it? |
+| Binding/routing changes | Have newly added downstream bindings propagated yet? |
+| Publisher confirm/NACK/return | Are brokers accepting publishes and routing properly? |
+| DLQ, expired, rejected messages | Are messages being lost to TTL, overflow, or missing routes? |
+| Duplicate eventId/jobId | Are retries/federation transfers causing repeated processing? |
+| Oldest pending event / outbox age | Is RPO/lag exceeding SLA while the link is down? |
 
-**Không chỉ theo dõi “link green”.** Link chạy không bảo đảm exchange/queue đã có binding đúng, message trước khi bật federation được backfill hay consumer xử lý thành công. Cần một **canary event có eventId** được publish tại A rồi xác minh nhận/xử lý tại B theo routing contract.
+**Do not watch only "link green."** A running link does not prove exchanges/queues have right bindings, pre-federation messages were backfilled, or consumers processed them cleanly. Publish a **canary event with an eventId** at A and verify receipt/processing at B per the routing contract.
 
-### Những lỗi cấu hình điển hình
+### Typical Configuration Errors
 
-| Triệu chứng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Likely Cause | Remediation |
 | --- | --- | --- |
-| Không thấy federation link | Plugin chưa bật; policy không match; không có downstream resource | Kiểm tra plugin, `set_parameter`, `list_policies`, resource names |
-| Link không kết nối upstream | DNS, port, URI vhost, auth/TLS sai | Dùng kết nối AMQP từ môi trường B tới A; xem logs và permissions |
-| E1 có ở A nhưng B không nhận | Binding B chưa có hoặc chưa propagate; event gửi trước link ready | Kiểm tra binding và internal upstream queue, thử event mới sau ổn định |
-| Message xuất hiện tại B nhưng không ở queue mong đợi | Sai exchange type/key/binding B | Kiểm tra routing thật trên B, mandatory returns và queue binding |
-| Queue federation không kéo message | Consumer B không online, queue B còn việc, A có consumer local | Dùng `basic.consume`; kiểm tra spare demand; không dùng `basic.get` |
-| Job chuyển quá nhiều lần | Queue federation đồ thị nhiều chiều/consumer demand thay đổi | Đơn giản hóa topology, giám sát movement và duplicate |
-| Message bị duplicate | Confirm/ACK thất lạc, multi-path federation | Event ID + idempotent processing; không hứa exactly-once |
-| Khi WAN lỗi B vẫn xử lý event cũ nhưng không có event mới | Link ngắt, dữ liệu chưa đến B | Theo dõi backlog, reconnect, SLA và outbox |
-| Tăng `max-hops` gây duplicate | Nhiều route dẫn cùng một event tới B | Giới hạn graph, dedup theo event ID |
-| Queue B hết TTL sớm hoặc muộn khác A | Per-queue policies riêng, TTL reset khi move | Deadline trong payload, kiểm thử TTL thực tế |
-| Thay federation upstream policy làm backlog biến mất | Internal upstream queue bị cleanup/recreate | Review `resource-cleanup-mode`, retention và kế hoạch migration |
-| Startup Spring lỗi declare exchange | Runtime app không có `configure`, topology do platform sở hữu | Tách provisioning khỏi runtime application |
+| No federation link appears | Plugin disabled; policy mismatch; missing downstream resource | Check plugin, `set_parameter`, `list_policies`, resource names |
+| Link fails to connect upstream | Wrong DNS, port, vhost URI, auth/TLS | Test AMQP connectivity from B's environment to A; check logs and permissions |
+| E1 exists on A, B receives nothing | Binding missing or not yet propagated on B; sent before link ready | Check bindings and internal upstream queue; test new event once stable |
+| Message arrives at B but not in expected queue | Wrong exchange type/key/binding on B | Check real routing on B, mandatory returns, and queue bindings |
+| Queue federation not pulling messages | Consumer B offline, queue B still has work, A has local consumer | Use `basic.consume`; check spare demand; do not use `basic.get` |
+| Jobs move back and forth excessively | Multi-way queue federation graph / shifting consumer demand | Simplify topology, monitor movement and duplicates |
+| Duplicate messages | Lost confirm/ACK, multi-path federation | Event ID + idempotent processing; never promise exactly-once |
+| During WAN fault, B processes old events but gets no new ones | Link dropped, data hasn't reached B | Track backlog, reconnects, SLA, and outbox |
+| Increasing `max-hops` causes duplicates | Multiple routes deliver the same event to B | Constrain graph, deduplicate by event ID |
+| Queue B expires TTL sooner or later than A | Separate per-queue policies; TTL resets on move | Put deadline in payload, test actual TTL |
+| Changing federation upstream policy drops backlog | Internal upstream queue cleaned up/recreated | Review `resource-cleanup-mode`, retention, and migration plan |
+| Spring startup fails declaring exchange | Runtime app lacks `configure`; platform owns topology | Separate provisioning from runtime application |
 
-## 17. Runbook khi federation link bị gián đoạn
+## 17. Runbook When a Federation Link Is Interrupted
 
-### Bước 1 — Xác nhận phạm vi và tác động nghiệp vụ
+### Step 1 — Confirm Scope and Business Impact
 
-- Link A→B có đang down hay chỉ queue B không có consumer?
-- Exchange federation có backlog ở internal upstream queue A không?
-- Queue federation có jobs chưa được xử lý ở A, tại B hay cả hai?
-- Publisher A có outbox source of truth và confirmed messages không?
-- Event nào có thời hạn nghiệp vụ, loại nào được phép chậm?
+- Is link A→B down, or does queue B simply lack consumers?
+- For exchange federation, is there backlog in East's internal upstream queue A?
+- For queue federation, are unprocessed jobs sitting in A, B, or both?
+- Does producer A have an outbox source of truth and confirmed messages?
+- Which events have strict business deadlines, and which tolerate delay?
 
-### Bước 2 — Không phá hủy dữ liệu khi sửa
+### Step 2 — Do Not Destroy Data While Fixing
 
-- Không `clear_policy`/`clear_parameter` trong lúc chưa biết tác động với **internal upstream queue** và backlog.
-- Không xóa/redeclare queue chỉ để “reset federation”; có thể làm mất message chưa chuyển.
-- Không chuyển `ack-mode` sang `no-ack` để che giấu timeout trên link quan trọng.
-- Không bật thêm exchange federation vào job queues đang queue-federated vì có thể nhân bản công việc.
-- Không thay version/schema hai phía khi chưa kiểm tra consumer compatibility.
+- Do not run `clear_policy`/`clear_parameter` before understanding effects on the **internal upstream queue** and backlog.
+- Do not delete/redeclare queues just to "reset federation"; pending messages can be lost.
+- Do not switch `ack-mode` to `no-ack` to hide timeouts on critical links.
+- Do not layer exchange federation onto queues already using queue federation, as that can duplicate jobs.
+- Do not change schemas on either side without verifying consumer compatibility.
 
-### Bước 3 — Phục hồi kết nối
+### Step 3 — Restore Connectivity
 
-1. Kiểm tra DNS, firewall, TLS certificate, credential và upstream vhost.
-2. Kiểm tra plugin và policy trên **downstream**, account permission trên upstream.
-3. Cho federation tự reconnect theo `reconnect-delay`; theo dõi logs/metrics.
-4. Xác minh link running và thử canary message **mới** đúng routing key.
-5. Đo backlog drain và tránh flood retry khi WAN vừa trở lại.
+1. Check DNS, firewalls, TLS certificates, credentials, and upstream vhost.
+2. Check plugins and policies on **downstream**, and account permissions on upstream.
+3. Let federation reconnect automatically per `reconnect-delay`; monitor logs/metrics.
+4. Confirm the link is running and send a **new** canary message with the right routing key.
+5. Monitor backlog drain and prevent retry floods as the WAN comes back.
 
-### Bước 4 — Đối soát cuối cùng
+### Step 4 — Final Reconciliation
 
-- Đếm distinct `eventId` giữa source outbox và downstream inbox/store theo khoảng thời gian lỗi.
-- Nếu có gap, dùng replay/backfill từ nguồn dữ liệu bền vững sau khi xem contract và DLQ.
-- Nếu có duplicate, xác nhận idempotency tránh side effect trùng.
-- Cập nhật SLO/RPO thực tế, postmortem, runbook và capacity planning.
+- Compare distinct `eventId` counts between source outbox and downstream inbox/store across the fault window.
+- If gaps exist, replay/backfill from durable source storage after checking contracts and DLQs.
+- If duplicates exist, verify idempotency prevented duplicate side effects.
+- Update actual SLO/RPO metrics, postmortem, runbook, and capacity planning.
 
-**Không coi federation link reconnect thành công là bằng chứng không mất event** nếu dữ liệu nguồn đã từng bị drop, expired, không route vào internal queue hoặc cấu hình cleanup không giữ backlog.
+**Do not treat a successful federation link reconnect as proof no events were lost** if source messages were dropped, expired, unrouted into the internal queue, or deleted by cleanup settings.
 
-## 18. Bài thực hành so sánh hai phương án
+## 18. Hands-On Labs Comparing Both Modes
 
-### Bài 1 — Exchange federation: sự kiện đến cả hai site
+### Lab 1 — Exchange Federation: Events Reach Both Sites
 
-1. Dựng RabbitMQ A/B độc lập, không join cluster.
-2. Tạo topic exchange `fed.orders.events` tại cả A/B, queue Billing tại A và Analytics tại B.
-3. Bật plugin trên B, tạo upstream source-A và policy `--apply-to exchanges`.
-4. Bind `order.created.v1` ở B và đợi propagation.
-5. Publish một event có `eventId=E001` vào A, assert Billing A và Analytics B đều nhận đúng event.
+1. Set up independent RabbitMQ A and B without joining a cluster.
+2. Create topic exchange `fed.orders.events` on both A and B, queue Billing on A, and queue Analytics on B.
+3. Enable the plugin on B, create upstream `source-A`, and apply policy `--apply-to exchanges`.
+4. Bind `order.created.v1` on B and wait for propagation.
+5. Publish an event with `eventId=E001` to A; assert both Billing A and Analytics B receive it.
 
-**Kỳ vọng:** hai queue ứng dụng có bản copy của cùng business event. Đây là fanout theo business use case, không phải duplicate side effect trong cùng một consumer.
+**Expected:** both application queues receive copies of the same business event. This is intended business fan-out, not a duplicate side effect within one consumer.
 
-### Bài 2 — Exchange federation: selective binding
+### Lab 2 — Exchange Federation: Selective Binding
 
-1. B chỉ bind `order.created.v1`, chưa bind `order.cancelled.v1`.
-2. Publish event Cancelled ở A; kiểm tra B không có nhu cầu routing này.
-3. Thêm binding Cancelled tại B, đợi propagation rồi publish event mới.
-4. Chứng minh event mới có thể tới B; event cũ không tự replay vì thêm binding.
+1. Bind only `order.created.v1` on B, not `order.cancelled.v1`.
+2. Publish a Cancelled event in A; verify B has no demand for this route.
+3. Add the Cancelled binding on B, wait for propagation, then publish a new event.
+4. Prove the new event reaches B while the older event does not replay retroactively.
 
-### Bài 3 — Queue federation: worker B lấy việc từ A
+### Lab 3 — Queue Federation: Worker B Takes Work from A
 
-1. Tạo queue `fed.image.jobs.q` tại A/B.
-2. Set upstream/policy `--apply-to queues` tại B.
-3. Dừng consumer A, bật `basic.consume`/`@RabbitListener` tại B.
-4. Publish ba jobs ở A, chờ B xử lý.
-5. Xác minh business `jobId` xử lý một lần và backlog A giảm theo link.
+1. Create queue `fed.image.jobs.q` on both A and B.
+2. Set upstream and policy `--apply-to queues` on B.
+3. Stop consumer A and start `basic.consume`/`@RabbitListener` on B.
+4. Publish three jobs on A and wait for B to process them.
+5. Verify each business `jobId` runs once and backlog on A drains over the link.
 
-### Bài 4 — Queue federation: local consumers được ưu tiên
+### Lab 4 — Queue Federation: Local Consumers Prioritized
 
-1. Bật consumer tại A, không thay policy federation.
-2. Publish thêm job ở A.
-3. Quan sát job được xử lý tại A theo locality; không đặt assertion cứng là B phải nhận đúng 50%.
-4. Dừng consumer A và quan sát B có thể kéo spare messages khi cần.
+1. Start a consumer on A without changing the federation policy.
+2. Publish more jobs on A.
+3. Observe jobs being handled on A due to locality; do not hard-assert that B must get exactly 50%.
+4. Stop consumer A and observe B pulling spare messages when needed.
 
-### Bài 5 — Queue federation và basic.get
+### Lab 5 — Queue Federation and `basic.get`
 
-1. Dừng consumer B để queue B không có active consumer.
-2. Gửi job vào queue A nhưng không gửi local B.
-3. Dùng `basic.get` polling tại B.
-4. Giải thích tại sao kết quả có thể rỗng mà federation không bị lỗi.
+1. Stop consumer B so queue B has no active consumer.
+2. Send jobs to queue A without sending locally to B.
+3. Poll queue B with `basic.get`.
+4. Explain why returning empty does not mean federation is broken.
 
-### Bài 6 — Mất mạng A↔B rồi phục hồi
+### Lab 6 — A↔B Network Cut and Recovery
 
-1. Dùng Toxiproxy/firewall trong **lab** để ngắt liên lạc federation nhưng giữ hai broker đang hoạt động.
-2. Publish event mới ở A khi link down; theo dõi nguồn/outbox và internal upstream queue đối với exchange federation.
-3. Ở queue federation, kiểm tra B chỉ xử lý jobs đã có local trong thời gian ngắt.
-4. Khôi phục link, theo dõi reconnect và backlog drain; không assert một timing cố định.
+1. Use Toxiproxy/firewall rules in the **lab** to cut federation traffic while keeping both brokers alive.
+2. Publish new events on A while the link is down; watch source/outbox and internal upstream queue for exchange federation.
+3. For queue federation, verify B only handles jobs already stored locally during the cut.
+4. Restore the link, watch reconnect and backlog drain; do not assert a fixed timing.
 
-### Bài 7 — ACK bị mất và consumer idempotency
+### Lab 7 — Lost ACK and Consumer Idempotency
 
-1. Mô phỏng downstream publish đã confirm nhưng link mất kết nối trước khi upstream ACK.
-2. Quan sát message có thể được chuyển lại.
-3. Dùng unique `eventId` hoặc `jobId` để không tạo invoice/job side effect hai lần.
+1. Simulate downstream confirm succeeding while the link disconnects before upstream ACK.
+2. Observe the message being redelivered/forwarded again.
+3. Use unique `eventId` or `jobId` so no duplicate invoice/job side effect occurs.
 
-### Bài 8 — TTL, max-length và policy ưu tiên
+### Lab 8 — TTL, Max-Length, and Policy Priority
 
-1. Đặt TTL/limit khác nhau cho queue A và B trong lab.
-2. Với queue federation, di chuyển job và quan sát TTL bắt đầu theo cơ chế từng queue.
-3. Thử hai regular policies cùng match queue B, xác minh chỉ policy ưu tiên cao được áp dụng.
-4. Đề xuất policy tổng hợp và thời hạn nghiệp vụ bằng timestamp trong payload.
+1. Set different TTL/limits on queues A and B in the lab.
+2. With queue federation, move jobs and observe queue-specific TTL behavior.
+3. Create two regular policies matching queue B and verify only the highest-priority one applies.
+4. Propose a combined policy plus payload-based business deadlines.
 
-### Bài 9 — Không tùy tiện kết hợp hai federation
+### Lab 9 — Avoid Arbitrarily Combining Both Federations
 
-1. Trên broker lab, dựng một exchange federation và queue federation cùng miền message (chỉ nếu có dữ liệu thử nghiệm).
-2. Phân tích đường đi và nguy cơ event bị copy rồi lại move khiến một site thấy hai bản.
-3. Thiết kế lại thành hai luồng riêng: event fanout và jobs load-sharing.
+1. On lab brokers, configure exchange federation and queue federation over the same message domain (with test data only).
+2. Trace paths and the risk of an event being copied and then moved, giving one site two copies.
+3. Redesign into two separate streams: event fan-out and job load-sharing.
 
-### Bài 10 — Blue–green migration
+### Lab 10 — Blue–Green Migration
 
-1. Cụm A là “blue”, B là “green”, cùng tồn tại queue logical.
-2. Tạo queue federation theo hướng cần thiết và cân nhắc consumer locality.
-3. Di chuyển traffic/worker từng giai đoạn, quan sát lag/backlog và event IDs.
-4. Chỉ ngừng A sau khi đã đối soát; nếu cần copy tất cả backlog bất kể consumer demand, đánh giá Shovel thay vì queue federation.
+1. Cluster A is "blue," B is "green," both holding the logical queue.
+2. Configure queue federation in the desired direction while accounting for consumer locality.
+3. Shift traffic/workers in stages, monitoring lag/backlog and event IDs.
+4. Decommission A only after reconciliation; if all backlog must move regardless of consumer demand, evaluate Shovel instead of queue federation.
 
-### Ma trận kết quả
+### Outcome Matrix
 
-| Kịch bản | Exchange federation | Queue federation |
+| Scenario | Exchange Federation | Queue Federation |
 | --- | --- | --- |
-| B có queue/consumer cần loại sự kiện | Copy event phù hợp tới B | Chuyển job khi B có consumer cần và A còn spare |
-| B không có binding/nhu cầu routing | Có thể không forward event | Không liên quan binding propagation |
-| B dùng `basic.get` trên queue rỗng | Có thể đọc event đã đến queue B | Không kích hoạt kéo job từ A |
-| A có nhiều local consumers | Không ảnh hưởng mục tiêu copy event theo binding B | Ưu tiên consumers A; B có thể không được chia việc |
-| WAN mất kết nối | Link ngắt; backlog phụ thuộc internal queue và lifecycle | B xử lý local jobs, không kéo thêm từ A |
-| ACK liên broker thất lạc | Có thể resend bản copy | Có thể chuyển lại job |
-| Multi-hop và loop | `max-hops` giới hạn; multiple-path vẫn có thể duplicate | Không có loop-control tương đương; nên hạn chế graph |
+| B has a queue/consumer wanting the event type | Copies matching events to B | Moves jobs when B has waiting consumers and A has spare messages |
+| B has no binding/routing demand | May not forward events | Unrelated to binding propagation |
+| B calls `basic.get` on empty queue | Reads events already routed to queue B | Does not trigger pulling jobs from A |
+| A has many local consumers | Does not block copying events matching B's bindings | Favors A's consumers; B may get no work |
+| WAN disconnected | Link drops; backlog depends on internal queue and lifecycle | B processes local jobs, pulls no more from A |
+| Inter-broker ACK lost | May resend copy | May move job again |
+| Multi-hop and loops | `max-hops` limits; multi-path can still duplicate | No equivalent loop control; keep graph restricted |
 
-## 19. Checklist triển khai production
+## 19. Production Deployment Checklist
 
-- [ ] Đã xác định bài toán: **copy event** (exchange) hay **move job** (queue).
-- [ ] Không nhầm federation với clustering/quorum replication hoặc exactly-once.
-- [ ] Upstream URI, credential, TLS, vhost và quyền account được quản lý riêng từng link.
-- [ ] Plugin federation bật đúng ở mọi node downstream cần thiết; upstream parameters và policies đặt tại downstream.
-- [ ] `--apply-to exchanges` hay `--apply-to queues` đúng loại tài nguyên.
-- [ ] Regex policy hẹp, priority rõ ràng, không vô tình áp lên mọi exchange/queue.
-- [ ] Exchange types tương thích; internal upstream queue và binding propagation được kiểm tra.
-- [ ] Với queue federation, có **active consumer** downstream; không dùng `basic.get` để thử remote pull.
-- [ ] Không giả định global ordering giữa các site; có event ID và version khi cần.
-- [ ] Dùng `ack-mode=on-confirm` nếu cần giảm nguy cơ mất dữ liệu ở link, hiểu duplicate vẫn có thể xảy ra.
-- [ ] Có publisher confirms/returns tại producer, outbox/source replay và consumer inbox/idempotency.
-- [ ] Theo dõi link status, internal backlog, retry/reconnect, DLQ và age của event chưa nhận.
-- [ ] Kiểm tra queue TTL/limit/DLX ở từng site; có deadline nghiệp vụ riêng nếu cần.
-- [ ] Không xóa policy/link hoặc đổi queue-type của internal upstream queue khi chưa đánh giá backlog/cleanup.
-- [ ] Thử link outage, routing mới, duplicate và blue–green rollback trên **hai broker thật** ở lab.
-- [ ] Có kế hoạch đối soát sau WAN outage, audit và quyền xử lý dữ liệu xuyên khu vực.
+- [ ] Problem defined: **copy event** (exchange) or **move job** (queue).
+- [ ] Not confusing federation with clustering/quorum replication or exactly-once.
+- [ ] Upstream URIs, credentials, TLS, vhosts, and account permissions managed per link.
+- [ ] Federation plugin enabled on all required downstream nodes; upstream parameters and policies placed on downstream.
+- [ ] `--apply-to exchanges` or `--apply-to queues` matches resource type.
+- [ ] Narrow policy regexes and clear priorities; no accidental match across all exchanges/queues.
+- [ ] Compatible exchange types; internal upstream queue and binding propagation verified.
+- [ ] For queue federation, an **active consumer** exists downstream; never rely on `basic.get` to test remote pulls.
+- [ ] No global cross-site ordering assumed; event IDs and versions included when needed.
+- [ ] `ack-mode=on-confirm` used when minimizing data loss on links, while accounting for duplicates.
+- [ ] Producer publisher confirms/returns, outbox/source replay, and consumer inbox/idempotency implemented.
+- [ ] Link status, internal backlog, retries/reconnects, DLQ, and oldest unreceived event age monitored.
+- [ ] Per-site queue TTL/limits/DLX checked; explicit business deadlines added if needed.
+- [ ] Never delete policies/links or alter internal upstream queue types without assessing backlog/cleanup.
+- [ ] Link outages, new routing, duplicates, and blue–green rollback tested across **two real brokers** in a lab.
+- [ ] Post-WAN-outage reconciliation, auditing, and cross-region data governance plans established.
 
-## Câu hỏi tự kiểm tra
+## Self-Check Questions
 
-1. Exchange federation giải quyết nhu cầu nào khác với queue federation?
-2. Vì sao không thể dùng queue federation để bảo đảm hai site đều xử lý bản copy của một sự kiện?
-3. Upstream parameter và federation policy phải đặt trên broker nào để B nhận message từ A?
-4. Khi nào exchange federation tạo internal upstream queue, và binding B ảnh hưởng tới nó như thế nào?
-5. Thêm binding ở B rồi publish ngay ở A có chắc event đến B không? Vì sao?
-6. Vì sao default exchange không phải đối tượng exchange federation?
-7. Queue federation kéo message từ A sang B trong điều kiện nào? `basic.get` có kích hoạt quá trình này không?
-8. Khi A có consumer local, queue federation có tự chia 50/50 việc cho B không?
-9. Vì sao queue federation có thể làm message reorder hoặc reset TTL khi chuyển queue?
-10. `ack-mode=on-confirm` tốt hơn `on-publish` ở điểm nào, và tại sao vẫn có thể duplicate?
-11. Federation link bị đứt rồi reconnect có đồng nghĩa tất cả event đã tới B không?
-12. Exchange federation và queue federation cùng bật trên một luồng có thể gây tác động nào?
-13. `max-hops` của exchange federation khác gì xử lý loop của queue federation?
-14. Khi cần di chuyển toàn bộ backlog A sang B bất kể B có consumer không, vì sao có thể nên dùng Shovel?
-15. Một quorum queue trong A khác gì một federated queue nối A và B?
-16. Với dữ liệu quan trọng, những cơ chế nào bảo vệ khỏi mất event/duplicate ngoài federation?
+1. What problem does exchange federation solve differently from queue federation?
+2. Why can't queue federation guarantee both sites process a copy of the same event?
+3. On which broker must the upstream parameter and federation policy be placed so B receives messages from A?
+4. When does exchange federation create an internal upstream queue, and how do B's bindings affect it?
+5. If you add a binding on B and publish immediately on A, is the event guaranteed to arrive at B? Why?
+6. Why is the default exchange not a valid target for exchange federation?
+7. Under what conditions does queue federation pull messages from A to B? Does `basic.get` trigger it?
+8. When A has local consumers, does queue federation split work 50/50 with B?
+9. Why can queue federation reorder messages or reset TTL when moving them between queues?
+10. How is `ack-mode=on-confirm` safer than `on-publish`, and why can duplicates still happen?
+11. Does a federation link disconnecting and reconnecting guarantee all events reached B?
+12. What happens if exchange federation and queue federation are enabled together on the same stream?
+13. How does exchange federation's `max-hops` differ from queue federation's loop handling?
+14. When you must move all backlog from A to B regardless of whether B has consumers, why might Shovel be preferable?
+15. How does a quorum queue inside A differ from a federated queue linking A and B?
+16. For critical data, what mechanisms protect against event loss/duplicates beyond federation?
 
-## Tài liệu tham khảo
+## References
 
 - [RabbitMQ — Federation Plugin: Overview, Setup, Security, Monitoring](https://www.rabbitmq.com/docs/federation)
 - [RabbitMQ — Federated Exchanges: Routing, Use Cases, Limitations](https://www.rabbitmq.com/docs/federated-exchanges)

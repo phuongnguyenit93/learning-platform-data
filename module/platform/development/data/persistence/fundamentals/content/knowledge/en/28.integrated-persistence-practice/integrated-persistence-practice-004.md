@@ -1,80 +1,80 @@
-# Kiểm chứng ràng buộc duy nhất trước các yêu cầu đồng thời
+# Verifying Unique Constraints Under Concurrent Requests
 
-## 1. Bài toán thực hành: hai yêu cầu đăng ký cùng một email
+## 1. Practice Problem: Two Registration Requests with the Same Email
 
-Một hệ thống Java quản lý tài khoản của nhiều tổ chức (*tenant*). Quy tắc nghiệp vụ quy định **trong cùng một tenant, hai tài khoản không được sử dụng cùng địa chỉ email đã chuẩn hóa**. Hai tenant khác nhau vẫn được phép có cùng email vì danh tính được quản lý theo phạm vi tổ chức.
+A Java system manages accounts across multiple organizations (*tenants*). A business rule states that **within the same tenant, two accounts cannot share the same normalized email address**. Different tenants are still permitted to use the same email because identity is scoped per organization.
 
-Khi một người gửi biểu mẫu đăng ký, service thường thực hiện:
+When a user submits a registration form, the service typically executes:
 
-1. Kiểm tra email đã được sử dụng hay chưa.
-2. Nếu chưa có, tạo tài khoản mới.
-3. Trả kết quả thành công.
+1. Check whether the email is already in use.
+2. If not, create the new account.
+3. Return success.
 
-Thao tác đó có vẻ an toàn nếu thử tuần tự. Nhưng điều gì xảy ra khi **hai request đến đồng thời** và cùng đọc thấy email chưa tồn tại?
+That flow looks safe when tested sequentially. But what happens when **two requests arrive concurrently** and both read that the email does not exist yet?
 
 ```mermaid
 sequenceDiagram
     participant A as Request A
     participant B as Request B
     participant D as PostgreSQL
-    A->>D: SELECT email đã tồn tại?
-    D-->>A: Chưa
-    B->>D: SELECT email đã tồn tại?
-    D-->>B: Chưa
+    A->>D: SELECT email exists?
+    D-->>A: No
+    B->>D: SELECT email exists?
+    D-->>B: No
     A->>D: INSERT email
-    B->>D: INSERT cùng email
-    Note over A,B: Cả hai đều qua bước kiểm tra trước
+    B->>D: INSERT same email
+    Note over A,B: Both pass the pre-check
 ```
 
-Nếu chỉ dựa vào `SELECT` kiểm tra trước và validation phía Java, cả hai request đều có thể cho rằng mình được quyền tạo. **Quy tắc duy nhất phải được bảo vệ ở nơi thực hiện ghi có thẩm quyền**, thường là unique constraint/unique index của database, rồi ứng dụng xử lý xung đột như một kết quả nghiệp vụ được dự kiến.
+If you rely solely on a pre-check `SELECT` and Java-side validation, both requests can conclude they are allowed to create the account. **Uniqueness rules must be enforced at the authoritative write store**, typically via a database unique constraint or unique index, with the application handling conflicts as an expected business outcome.
 
-Bài này thuộc chương **Thực hành tổng hợp** của module **DATA_PERSISTENCE_FUNDAMENTALS**. Người học sẽ kết hợp thiết kế lược đồ, câu SQL, transaction, mức cô lập, JDBC/Spring, kiểm thử đồng thời, idempotency, bảo mật đa tenant, migration, quan sát và phục hồi. Mục tiêu không phải chỉ thấy PostgreSQL trả lỗi, mà là **chứng minh một bất biến còn đúng sau khi các request thực sự tranh chấp**.
+This lesson belongs to the **Integrated Persistence Practice** chapter of the **DATA_PERSISTENCE_FUNDAMENTALS** module. Learners combine schema design, SQL, transactions, isolation levels, JDBC/Spring, concurrency testing, idempotency, multi-tenant security, migrations, observability, and recovery. The goal is not just seeing PostgreSQL throw an error, but **proving an invariant holds after requests genuinely contend**.
 
-> **Bất biến cần kiểm chứng:** Với mỗi cặp `(tenant_id, normalized_email)`, tại mọi trạng thái database đã commit, có **không quá một tài khoản** tương ứng. Hai request cùng cố tạo cặp đó không được làm xuất hiện hai hàng hợp lệ.
+> **Invariant to verify:** For every `(tenant_id, normalized_email)` pair, in every committed database state, there is **at most one corresponding account**. Two requests attempting to create that pair concurrently must never produce two valid rows.
 
-## 2. Tiêu chí hoàn thành của bài thực hành
+## 2. Practice Completion Criteria
 
-Sau bài này, bạn phải tạo được một phép thử có thể lặp lại và giải thích rõ:
+After this lesson, you must be able to build a repeatable test and clearly explain:
 
-| Tiêu chí | Kết quả yêu cầu |
+| Criterion | Required Result |
 | --- | --- |
-| Quy tắc dữ liệu | Email được chuẩn hóa theo chính sách đã chọn; uniqueness có phạm vi tenant |
-| Lược đồ | Database có unique index/constraint thực sự bảo vệ khóa nghiệp vụ |
-| Cạnh tranh | Hai transaction độc lập đều thấy “chưa có” trước khi cố ghi |
-| Kết quả cạnh tranh | Chỉ **một** request tạo được tài khoản; request kia gặp conflict theo cơ chế đã chọn |
-| Trạng thái cuối | Query từ connection mới thấy đúng **một** hàng có khóa nghiệp vụ |
-| Tính cô lập tenant | Email giống nhau ở **hai tenant khác nhau** có thể tồn tại |
-| Transaction | Request bị lỗi rollback đúng, không để connection trong trạng thái transaction aborted |
-| Lỗi ứng dụng | Phân biệt `23505` với lỗi kết nối, lỗi dữ liệu hoặc serialization failure |
-| Xử lý retry | Tránh biến request lặp thành tài khoản trùng; phân biệt idempotency với uniqueness |
-| Khả năng tái chạy | Test độc lập dữ liệu cũ, có timeout và không treo vô hạn |
+| Data rules | Emails are normalized per chosen policy; uniqueness is tenant-scoped |
+| Schema | Database has an actual unique index/constraint protecting the business key |
+| Contention | Two independent transactions both observe “absent” before attempting to write |
+| Contention outcome | Only **one** request creates the account; the other encounters conflict per chosen mechanism |
+| Final state | Querying from a new connection finds exactly **one** row for the business key |
+| Tenant isolation | The same email in **two different tenants** can coexist |
+| Transactions | The failing request rolls back cleanly without leaving the connection in an aborted transaction state |
+| Application errors | Distinguish `23505` from connection errors, data errors, or serialization failures |
+| Retry handling | Prevent duplicate requests from becoming duplicate accounts; distinguish idempotency from uniqueness |
+| Repeatability | Tests are independent of prior data, enforce timeouts, and never hang indefinitely |
 
-**Phạm vi ví dụ:** PostgreSQL và Java 17+, JDBC với JUnit 5/Testcontainers. SQL và tính năng PostgreSQL có thể khác trên MySQL, SQL Server hay database embedded. Mọi thao tác tạo/xóa schema trong bài chỉ chạy trên **database thực hành cô lập**, không hướng tới production.
+**Example scope:** PostgreSQL and Java 17+, JDBC with JUnit 5/Testcontainers. SQL and PostgreSQL features may differ in MySQL, SQL Server, or embedded databases. All schema creation/deletion steps in this lesson run solely on an **isolated practice database**, never against production.
 
-## 3. Định nghĩa chính xác của “duy nhất”
+## 3. Exact Definition of “Unique”
 
-Trước khi viết SQL, cần trả lời những câu hỏi tưởng nhỏ nhưng quyết định **khóa nghiệp vụ thật**:
+Before writing SQL, answer seemingly small questions that define the **actual business key**:
 
-- Email `Alice@example.test` và `alice@example.test` có được coi là một không?
-- Có bỏ khoảng trắng đầu/cuối không?
-- Email rỗng hoặc `NULL` có được phép không?
-- Duy nhất trên toàn hệ thống hay trong từng tenant?
-- Tài khoản đã vô hiệu hóa có tiếp tục giữ email hay không?
-- Một người có nhiều tài khoản/alias email hay không?
-- Quy tắc Unicode, collation và quy tắc chuẩn hóa có ổn định giữa phiên bản phần mềm không?
+- Are `Alice@example.test` and `alice@example.test` considered the same?
+- Are leading and trailing spaces stripped?
+- Are empty strings or `NULL` emails allowed?
+- Is uniqueness global across the system or per tenant?
+- Does a deactivated account continue to hold its email?
+- Can one person have multiple accounts or email aliases?
+- Are Unicode, collation, and normalization rules stable across software versions?
 
-Trong thực hành này, ta **chọn rõ một chính sách đơn giản**:
+In this practice, we **explicitly choose a simple policy**:
 
-1. Mỗi bản ghi bắt buộc có `tenant_id` và `email` không null, không chỉ toàn khoảng trắng.
-2. Chuẩn hóa bằng `lower(btrim(email))` trên PostgreSQL.
-3. Unique trên `(tenant_id, lower(btrim(email)))`.
-4. Email đã gán vẫn chiếm khóa duy nhất dù tài khoản chưa kích hoạt; không có cơ chế tái sử dụng email của tài khoản đã xóa mềm trong ví dụ.
+1. Every record requires non-null, non-whitespace-only `tenant_id` and `email`.
+2. Normalize using `lower(btrim(email))` in PostgreSQL.
+3. Enforce uniqueness on `(tenant_id, lower(btrim(email)))`.
+4. Assigned emails remain reserved even if the account is not yet activated; there is no email-reuse mechanism for soft-deleted accounts in this example.
 
-Hàm `lower(btrim(...))` ở đây là **quy tắc thực hành đã chọn**, không phải chuẩn hóa email phổ quát. Chính sách thật cần xét Unicode, collation, kiểm chứng sở hữu email, quy định của nhà cung cấp và các trường hợp alias; không tự ý gộp tài khoản chỉ vì hai chuỗi chuẩn hóa giống nhau.
+Here `lower(btrim(...))` is the **chosen practice rule**, not universal email normalization. Real policies must consider Unicode, collations, email ownership verification, provider rules, and alias edge cases; never blindly merge accounts just because two normalized strings match.
 
-## 4. Thiết kế schema và unique index trên PostgreSQL
+## 4. Designing the Schema and Unique Index in PostgreSQL
 
-Trên một PostgreSQL **test instance riêng**, tạo bảng:
+On a **dedicated PostgreSQL test instance**, create the table:
 
 ```sql
 CREATE TABLE practice_accounts (
@@ -90,17 +90,17 @@ CREATE UNIQUE INDEX uq_practice_accounts_tenant_email_normalized
 ON practice_accounts (tenant_id, lower(btrim(email)));
 ```
 
-Ta dùng **unique expression index** vì khóa cần so sánh theo biểu thức `lower(btrim(email))`, không phải theo email thô. Unique index có khả năng thực thi bất biến trên mọi thao tác `INSERT` hoặc `UPDATE email`, kể cả ghi từ JDBC, ORM, job nhập dữ liệu hoặc phiên bản ứng dụng khác.
+We use a **unique expression index** because the key compares by `lower(btrim(email))` rather than raw `email`. A unique index enforces the invariant on every `INSERT` or `UPDATE email`, including writes from JDBC, ORMs, import jobs, or older application versions.
 
-Một số điều phải phân biệt:
+Key distinctions:
 
-- `PRIMARY KEY (tenant_id, account_id)` bảo vệ danh tính bản ghi, **khác** với khóa nghiệp vụ email.
-- `UNIQUE (tenant_id, email)` trên email thô sẽ có semantics khác nếu DB phân biệt chữ hoa/thường; nó không thay thế index biểu thức trên.
-- `CHECK (btrim(email) <> '')` từ chối chuỗi rỗng/toàn khoảng trắng; `NOT NULL` ngăn null. Chỉ `CHECK` không tự cấm null trong PostgreSQL vì biểu thức ra `UNKNOWN` không bị coi là vi phạm.
-- Hai tenant khác nhau được phép trùng normalized email vì `tenant_id` là thành phần của unique key.
-- Unique index biểu thức thực thi uniqueness nhưng **không mặc nhiên là một table-level UNIQUE constraint gắn được bằng `ADD CONSTRAINT ... USING INDEX`**. Khi tìm metadata, cần xem cả `pg_index` chứ không chỉ `pg_constraint`.
+- `PRIMARY KEY (tenant_id, account_id)` protects record identity, which is **different** from the email business key.
+- `UNIQUE (tenant_id, email)` on raw email has different semantics if the DB is case-sensitive; it does not replace the expression index above.
+- `CHECK (btrim(email) <> '')` rejects empty/whitespace-only strings; `NOT NULL` forbids null. `CHECK` alone does not reject null in PostgreSQL because an expression evaluating to `UNKNOWN` is not treated as a violation.
+- Different tenants are allowed to share a normalized email because `tenant_id` is part of the unique key.
+- An expression unique index enforces uniqueness, yet it is **not automatically a table-level `UNIQUE` constraint attachable via `ADD CONSTRAINT ... USING INDEX`**. When inspecting metadata, check `pg_index` as well as `pg_constraint`.
 
-### Kiểm tra index đã thực sự hợp lệ
+### Verifying the Index Is Actually Valid
 
 ```sql
 SELECT idx.indexrelid::regclass AS index_name,
@@ -113,14 +113,14 @@ WHERE idx.indrelid = 'practice_accounts'::regclass
 ORDER BY idx.indexrelid::regclass::text;
 ```
 
-Kết quả cần có index `uq_practice_accounts_tenant_email_normalized` với `indisunique = true`, `indisvalid = true` và trạng thái sẵn sàng tương ứng. Một index tạo `CONCURRENTLY` bị lỗi có thể để lại bản ghi catalog **invalid**; chỉ nhìn thấy tên index chưa đủ kết luận đang bảo vệ đúng.
+The output should list `uq_practice_accounts_tenant_email_normalized` with `indisunique = true`, `indisvalid = true`, and ready status. A failed `CONCURRENTLY` index build can leave an **invalid** catalog entry; merely seeing an index name does not prove it is enforcing uniqueness.
 
-## 5. Thử tuần tự để kiểm chứng cách chuẩn hóa và phạm vi
+## 5. Sequential Test to Verify Normalization and Scope
 
-Chạy các lệnh sau **chỉ trong DB thực hành**:
+Run the following commands **only in the practice DB**:
 
 ```sql
--- Tenant A đăng ký lần đầu: thành công.
+-- Tenant A first registration: succeeds.
 INSERT INTO practice_accounts
     (tenant_id, account_id, email, display_name)
 VALUES
@@ -128,7 +128,7 @@ VALUES
      'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaa1',
      ' Alice@Example.test ', 'Alice A');
 
--- Cùng tenant, email đã chuẩn hóa trùng: phải bị từ chối.
+-- Same tenant, duplicate normalized email: must be rejected.
 INSERT INTO practice_accounts
     (tenant_id, account_id, email, display_name)
 VALUES
@@ -137,9 +137,9 @@ VALUES
      'alice@example.test', 'Duplicate Alice');
 ```
 
-Lệnh thứ hai phải gây lỗi unique (`SQLSTATE 23505`). Nếu chạy trong transaction tường minh, transaction chứa lệnh lỗi của PostgreSQL sẽ bị đánh dấu aborted và cần `ROLLBACK`; trong chế độ auto-commit theo từng statement, xử lý transaction phụ thuộc client.
+The second statement must fail with a unique violation (`SQLSTATE 23505`). Inside an explicit transaction, the PostgreSQL transaction containing the failed statement is marked aborted and requires `ROLLBACK`; in per-statement auto-commit mode, transaction handling depends on the client.
 
-Lệnh cùng email ở tenant khác được phép:
+Inserting the same email in a different tenant is allowed:
 
 ```sql
 INSERT INTO practice_accounts
@@ -156,16 +156,16 @@ GROUP BY tenant_id, lower(btrim(email))
 ORDER BY tenant_id, normalized_email;
 ```
 
-Kết quả hợp lệ là mỗi cặp `tenant_id + normalized_email` có số lượng bằng 1, dù cùng email xuất hiện ở các tenant khác nhau.
+The valid result is a count of 1 for each `(tenant_id, normalized_email)` pair, even when the same email appears across different tenants.
 
-**Lưu ý vận hành:** Sau thử nghiệm tuần tự, dùng **database mới hoặc dữ liệu test riêng** cho thử nghiệm cạnh tranh; nếu email đã có từ trước thì cả hai request sẽ bị từ chối và không kiểm chứng được trạng thái “cùng thấy chưa có”.
+**Operational note:** After the sequential test, use a **fresh database or separate test keys** for the concurrency test; if the email already exists beforehand, both requests will fail and you will not observe the “both saw absent” state.
 
-## 6. Tại sao `SELECT rồi INSERT` không giữ được bất biến?
+## 6. Why `SELECT` Then `INSERT` Fails to Hold the Invariant
 
-Một implementation phổ biến:
+A common implementation:
 
 ```java
-// PSEUDOCODE — có race condition.
+// PSEUDOCODE — contains a race condition.
 if (!accountRepository.existsByTenantAndNormalizedEmail(
         tenantId, normalizedEmail)) {
     accountRepository.insert(tenantId, email);
@@ -174,39 +174,39 @@ if (!accountRepository.existsByTenantAndNormalizedEmail(
 return "ALREADY_EXISTS";
 ```
 
-Mỗi lời gọi riêng lẻ đúng về mặt logic, nhưng **khoảng giữa SELECT và INSERT** không được khóa bằng một bất biến nguyên tử. Hai transaction cùng quan sát không có hàng rồi đều cố ghi.
+Each individual call is logically sound, yet **the gap between `SELECT` and `INSERT`** is not locked by an atomic invariant. Two transactions can both observe no existing row and both proceed to write.
 
-Trên PostgreSQL `READ COMMITTED`, một lịch chạy điển hình:
+Under PostgreSQL `READ COMMITTED`, a typical schedule looks like:
 
-| Thời điểm | Transaction A | Transaction B | Trạng thái |
+| Time | Transaction A | Transaction B | State |
 | --- | --- | --- | --- |
-| T1 | `BEGIN` | `BEGIN` | Chưa có email |
-| T2 | `SELECT` → 0 | | A thấy trống |
-| T3 | | `SELECT` → 0 | B cũng thấy trống |
-| T4 | `INSERT` → tạo tuple chưa commit | | Unique index có khóa đang tranh chấp |
-| T5 | | `INSERT` cùng unique key → có thể **chờ** | B chờ kết quả A |
-| T6 | `COMMIT` | | Hàng A trở thành committed |
-| T7 | | `INSERT` bị từ chối `23505` | B phải rollback |
-| T8 | | `ROLLBACK` | Sau cùng chỉ còn một hàng |
+| T1 | `BEGIN` | `BEGIN` | Email absent |
+| T2 | `SELECT` → 0 | | A sees absent |
+| T3 | | `SELECT` → 0 | B also sees absent |
+| T4 | `INSERT` → creates uncommitted tuple | | Contended key in unique index |
+| T5 | | `INSERT` same unique key → may **wait** | B waits for A's outcome |
+| T6 | `COMMIT` | | A's row becomes committed |
+| T7 | | `INSERT` rejected with `23505` | B must roll back |
+| T8 | | `ROLLBACK` | Only one row remains |
 
-Nếu A **rollback** thay vì commit, B có thể tiếp tục và insert thành công. Đừng coi request nào thắng là xác định trước bởi thứ tự mở connection, thread ID hay thời điểm gọi Java.
+If A **rolls back** instead of committing, B can proceed and insert successfully. Never treat which request wins as predetermined by connection open order, thread ID, or Java call timing.
 
-**Điểm mấu chốt:** `SELECT` trước ghi có ích để trả thông báo sớm và kiểm tra quyền/luồng nghiệp vụ, nhưng **không phải cơ chế bảo vệ cuối cùng**. Unique index giải quyết tranh chấp ngay tại bước ghi có thẩm quyền.
+**Bottom line:** a pre-write `SELECT` is useful for early user-friendly messages and permission/workflow checks, but it is **never the final line of defense**. The unique index arbitrates contention at the authoritative write step.
 
-## 7. Thực hành thủ công: hai phiên kết nối và cùng một khóa
+## 7. Manual Practice: Two Sessions and the Same Key
 
-Chuẩn bị **hai cửa sổ psql/SQL client riêng**, cùng kết nối tới database test đã tạo bảng. Đảm bảo chưa có hàng nào cho tenant và email dùng trong kịch bản:
+Open **two separate `psql`/SQL client windows**, both connected to the test database with the table created. Ensure no row exists yet for the scenario's tenant and email:
 
 ```sql
--- Chạy kiểm tra trên một phiên riêng khi chưa bắt đầu hai transaction.
+-- Check in a separate session before starting the two transactions.
 SELECT COUNT(*)
 FROM practice_accounts
 WHERE tenant_id = '33333333-3333-4333-8333-333333333333'
   AND lower(btrim(email)) = 'race@example.test';
--- Kỳ vọng: 0.
+-- Expected: 0.
 ```
 
-### Phiên A
+### Session A
 
 ```sql
 BEGIN;
@@ -216,7 +216,7 @@ SELECT COUNT(*)
 FROM practice_accounts
 WHERE tenant_id = '33333333-3333-4333-8333-333333333333'
   AND lower(btrim(email)) = 'race@example.test';
--- Kỳ vọng: 0.
+-- Expected: 0.
 
 INSERT INTO practice_accounts
     (tenant_id, account_id, email, display_name)
@@ -225,10 +225,10 @@ VALUES
      'cccccccc-cccc-4ccc-8ccc-ccccccccccc1',
      'Race@Example.test', 'Request A');
 
--- CHƯA COMMIT cho đến khi phiên B đã thử INSERT.
+-- DO NOT COMMIT until Session B has attempted INSERT.
 ```
 
-### Phiên B
+### Session B
 
 ```sql
 BEGIN;
@@ -238,7 +238,7 @@ SELECT COUNT(*)
 FROM practice_accounts
 WHERE tenant_id = '33333333-3333-4333-8333-333333333333'
   AND lower(btrim(email)) = 'race@example.test';
--- Kỳ vọng: 0, vì A chưa commit.
+-- Expected: 0, because A has not committed yet.
 
 INSERT INTO practice_accounts
     (tenant_id, account_id, email, display_name)
@@ -246,63 +246,63 @@ VALUES
     ('33333333-3333-4333-8333-333333333333',
      'cccccccc-cccc-4ccc-8ccc-ccccccccccc2',
      ' race@example.test ', 'Request B');
--- Có thể bị CHẶN chờ A COMMIT hoặc ROLLBACK.
+-- May BLOCK waiting for A to COMMIT or ROLLBACK.
 ```
 
-### Trở lại phiên A rồi hoàn tất phiên B
+### Returning to Session A, Then Finishing Session B
 
-Khi `INSERT` ở B đang chờ, trong phiên A:
+While `INSERT` in B is waiting, run in Session A:
 
 ```sql
 COMMIT;
 ```
 
-Sau A commit, phiên B thông thường sẽ trả lỗi vi phạm unique index với SQLSTATE `23505`. Trên phiên B, chạy:
+After A commits, Session B will normally return a unique index violation with `SQLSTATE 23505`. In Session B, run:
 
 ```sql
 ROLLBACK;
 ```
 
-Đọc kết quả từ một connection mới:
+Read the final result from a new connection:
 
 ```sql
 SELECT account_id, tenant_id, email
 FROM practice_accounts
 WHERE tenant_id = '33333333-3333-4333-8333-333333333333'
   AND lower(btrim(email)) = 'race@example.test';
--- Kỳ vọng: đúng một hàng của A.
+-- Expected: exactly one row from A.
 ```
 
-**Không chạy thứ tự này trên bảng production:** phiên A cố tình giữ transaction mở và có thể làm phiên B chờ khóa. Trong sandbox, đặt timeout/giới hạn thời gian thao tác; nếu phiên B chờ quá lâu, hãy kiểm tra trạng thái giao dịch và rollback an toàn thay vì bỏ hai phiên treo.
+**Never run this sequence against production tables:** Session A deliberately holds an open transaction and can block Session B on locks. In a sandbox, set timeouts/time limits; if Session B waits too long, inspect transaction states and roll back cleanly rather than leaving hanging sessions.
 
-## 8. Vì sao cần kiểm thử đồng thời thực sự?
+## 8. Why Is Real Concurrency Testing Necessary?
 
-Một bài test tuần tự như sau **không đủ**:
+A sequential test like this **is not enough**:
 
 ```java
 register("alice@example.test"); // success
 register("alice@example.test"); // duplicate
 ```
 
-Nó chỉ kiểm tra rằng **khi hàng đã commit trước đó**, một insert mới bị từ chối. Nó không tái hiện tình huống hai request **cùng vượt qua bước kiểm tra trước**.
+It only checks that **once a row is already committed**, a subsequent insert is rejected. It does not reproduce the case where two requests **both pass the pre-check**.
 
-Một bài kiểm thử cạnh tranh đúng phải kiểm soát:
+A proper concurrency test must control:
 
-- **Hai kết nối/transaction độc lập**, không phải hai lệnh trong cùng transaction JUnit.
-- **Cùng tenant, cùng normalized email** nhưng ID bản ghi khác nhau.
-- **Điểm đồng bộ** để cả hai thấy “chưa tồn tại” trước khi insert.
-- **Timeout** để test không treo nếu một transaction chờ khóa.
-- **Kết quả đã commit**, không chỉ exception ném ra khi gọi repository.
-- **Query hậu kiểm bằng connection mới** để xác nhận duy nhất ở trạng thái quan sát được từ bên ngoài.
-- **Môi trường sạch** trước test, không phụ thuộc thứ tự/chạy lại.
+- **Two independent connections/transactions**, not two statements in a single JUnit transaction.
+- **Same tenant, same normalized email**, but distinct record IDs.
+- **A synchronization point** so both observe “not present” before inserting.
+- **Timeouts** so the test does not hang if a transaction waits on locks.
+- **Committed outcomes**, not just exceptions thrown during repository calls.
+- **Post-check queries via a fresh connection** to verify uniqueness in externally observable state.
+- **Clean environment** before each test, independent of execution order or reruns.
 
-`Thread.sleep(...)` không bảo đảm hai thread đi tới cùng một trạng thái. Dùng `CountDownLatch` hoặc `CyclicBarrier` để tạo lịch kiểm thử được kiểm soát. Trong test thật, vẫn phải cho database tự quyết định thứ tự giao dịch thắng; mục tiêu là bất biến, **không ép A phải thắng B**.
+`Thread.sleep(...)` does not guarantee two threads reach the same state. Use `CountDownLatch` or `CyclicBarrier` to create a controlled test schedule. In a real test, still allow the database to decide which transaction wins; the goal is the invariant, **not forcing A to beat B**.
 
-## 9. Integration test Java 17 + JUnit 5 + Testcontainers
+## 9. Java 17 + JUnit 5 + Testcontainers Integration Test
 
-Đây là bài test có thể ghép vào một dự án Java đã cấu hình **JUnit Jupiter, Testcontainers PostgreSQL và PostgreSQL JDBC driver**. Nó dùng PostgreSQL thật, không dựa vào H2 để suy ra hành vi unique index hoặc khóa.
+This test can be placed in a Java project configured with **JUnit Jupiter, Testcontainers PostgreSQL, and the PostgreSQL JDBC driver**. It uses real PostgreSQL rather than relying on H2 to infer unique index or locking behavior.
 
-### 9.1. Cấu hình test và lược đồ
+### 9.1. Test Setup and Schema
 
 ```java
 import java.sql.Connection;
@@ -368,15 +368,15 @@ class AccountUniqueConcurrencyIT {
     private record Attempt(
             boolean sawNoExisting, boolean committed, String sqlState) {}
 
-    // Phần còn lại nằm trong cùng class, xem mục 9.2 và 9.3.
+    // Remaining methods belong in the same class; see sections 9.2 and 9.3.
 }
 ```
 
-Container `static` được tạo cho lớp test theo vòng đời Testcontainers; ví dụ giả định lớp dùng **database test mới**, không bật reuse tới một database đã có bảng cùng tên. Nếu chạy các bài test khác trên cùng container/schema, cần reset có chủ đích hoặc dùng namespace riêng để tránh va chạm dữ liệu. Đây là ví dụ có một lớp test minh họa; không tạo hay xóa bảng trên database dùng chung.
+The `static` container is created for the test class per Testcontainers lifecycle; the example assumes a **fresh test database** without container reuse hitting an existing table of the same name. When running multiple tests against one container/schema, reset intentionally or isolate by namespace to avoid data collisions. This is a single illustrative test class; never create or drop tables on a shared database.
 
-### 9.2. Hai transaction cùng kiểm tra rồi cố insert
+### 9.2. Two Transactions Both Checking Then Attempting Insert
 
-Thêm các phương thức sau **bên trong lớp `AccountUniqueConcurrencyIT`**:
+Add the following methods **inside `AccountUniqueConcurrencyIT`**:
 
 ```java
 private static boolean accountAbsent(
@@ -440,18 +440,18 @@ private static Attempt tryCreate(
 }
 ```
 
-Những điều đáng chú ý:
+Key details:
 
-- Mỗi worker dùng `openConnection()`, nên có **transaction và connection riêng**.
-- `accountAbsent` thực hiện `SELECT NOT EXISTS` theo cùng cặp tenant/email chuẩn hóa.
-- `bothInspected` báo rằng **hai SELECT đã xong**, `startInsert` chỉ cho hai request đi tiếp sau mốc đó.
-- Hai `account_id` khác nhau để xung đột thực sự đến từ **unique index email**, không phải PK.
-- `commit()` chỉ được gọi sau khi `INSERT` thành công; giao dịch thua phải `rollback()` vì sau lỗi constraint PostgreSQL transaction đã bị abort.
-- `SQLSTATE 23505` được xem là **kết quả mong đợi của phép thử kiểm soát**, không phải kết luận mọi `SQLException` có thể bị nuốt trong production.
+- Each worker uses `openConnection()`, ensuring **separate transactions and connections**.
+- `accountAbsent` runs `SELECT NOT EXISTS` using the exact normalized tenant/email pair.
+- `bothInspected` signals that **both `SELECT`s have finished**, and `startInsert` releases both requests past that point.
+- Distinct `account_id`s ensure contention comes from the **email unique index**, not the primary key.
+- `commit()` runs only after `INSERT` succeeds; the losing transaction must `rollback()` because PostgreSQL marks the transaction aborted after a constraint failure.
+- `SQLSTATE 23505` is treated as an **expected outcome of this controlled test**, not a license to swallow all `SQLException`s in production.
 
-### 9.3. Assert kết quả cạnh tranh và hậu điều kiện
+### 9.3. Asserting Contention Outcomes and Postconditions
 
-Tiếp tục thêm phương thức vào cùng lớp:
+Continue adding this method to the same class:
 
 ```java
 @Test
@@ -501,39 +501,39 @@ void onlyOneSignupCommitsWhenRequestsRace() throws Exception {
             }
         }
     } finally {
-        startInsert.countDown(); // Tránh để worker chờ nếu assert lỗi sớm.
+        startInsert.countDown(); // Prevent workers from blocking if an assert fails early.
         workers.shutdownNow();
     }
 }
 ```
 
-**Điều bài test chứng minh:** ngay cả khi cả hai transaction **đã quan sát khóa chưa tồn tại**, database vẫn chỉ cho **một** transaction tạo bản ghi và commit; giao dịch còn lại nhận unique violation `23505` và rollback. Test không phụ thuộc request A hay B thắng.
+**What this test proves:** even when both transactions **observed the key was absent**, the database allows only **one** transaction to insert and commit; the other receives unique violation `23505` and rolls back. The test does not depend on whether A or B wins.
 
-**Giới hạn:** test này không tự chứng minh toàn bộ hành vi HTTP, ORM exception translation hay độ bền dữ liệu khi server crash. Nó kiểm chứng một bất biến trên PostgreSQL thật trong một lịch cạnh tranh được kiểm soát. Với network lỗi khi commit, kết quả có thể **chưa biết** từ phía caller; không tự xem mọi `SQLException` là transaction chắc chắn đã rollback ở server.
+**Limitations:** this test does not by itself prove full HTTP behavior, ORM exception translation, or server-crash durability. It verifies one invariant on real PostgreSQL under a controlled contention schedule. On network errors during commit, the outcome can be **unknown** to the caller; never assume every `SQLException` means the transaction rolled back on the server.
 
-## 10. Lập lịch kiểm thử sao cho không treo và không kết luận sai
+## 10. Scheduling Tests Without Hanging or False Conclusions
 
-Đồng bộ bằng latch có thể phát hiện race, nhưng vẫn cần kiểm soát các tình huống thất bại:
+Latch synchronization exposes races, yet you must still control failure modes:
 
-| Tình huống | Điều có thể xảy ra | Cách thiết kế test |
+| Situation | What Can Happen | How to Design the Test |
 | --- | --- | --- |
-| Worker chưa mở được connection | Một `SELECT` không hoàn thành; latch còn đợi | `await(timeout)` rồi fail có thông báo, dừng executor |
-| Hai request chờ nhau do lock | `INSERT` không trả kết quả | Timeout cho future/test, rollback/đóng connection |
-| Connection pool quá nhỏ | Hai worker không có hai connection thật | Dùng DriverManager riêng hoặc pool tối thiểu đủ số kết nối |
-| Email đã tồn tại từ fixture cũ | Cả hai precheck thấy có hàng | Database disposable hoặc tenant/khóa test mới |
-| Test phụ thuộc A phải thắng | Thỉnh thoảng fail do scheduler | Chỉ assert **một success + một conflict** |
-| Một worker ném lỗi không phải `23505` | Có thể mạng, permission, deadlock hoặc schema sai | Không nuốt lỗi; bài test fail vì outcome không đúng |
-| Exception bị ném tại `flush/commit` của ORM | Assert trước commit vô tình báo pass | Kiểm tra transaction đã commit và hậu điều kiện từ connection mới |
-| Test cleanup xóa sai hàng | Tác động tới bài test khác | Chỉ dùng DB/test tenant do bài sở hữu |
+| Worker fails to open connection | One `SELECT` never finishes; latch keeps waiting | `await(timeout)` then fail descriptively, shut down executor |
+| Two requests block on locks | `INSERT` never returns | Timeouts on futures/test, roll back/close connections |
+| Connection pool too small | Two workers cannot hold two real connections | Use dedicated `DriverManager` or pool sized at least for worker count |
+| Email left over from old fixture | Both pre-checks see an existing row | Disposable DB or fresh tenant/key per test |
+| Test assumes A must win | Flaky failures depending on scheduler | Assert only **one success + one conflict** |
+| Worker throws non-`23505` error | Possible network, permission, deadlock, or bad schema | Do not swallow errors; fail the test |
+| Exception thrown at ORM `flush/commit` | Pre-commit assertions falsely pass | Verify committed transaction and postcondition from a new connection |
+| Test cleanup deletes wrong rows | Affects other tests | Use only DBs/test tenants owned by the test |
 
-Để phân tích chi tiết, có thể ghi **mốc A/B đã qua precheck, bắt đầu INSERT, kết thúc commit/rollback** vào log test, nhưng không dùng thứ tự log của các thread như bằng chứng quyết định transaction nào sẽ thắng.
+For detailed analysis, test logs can record **timestamps when A/B passed precheck, started `INSERT`, and finished commit/rollback**, without relying on thread log order to determine which transaction wins.
 
-## 11. Cùng email nhưng khác tenant: không được chặn nhầm
+## 11. Same Email Across Different Tenants: Must Not Block Legitimate Inserts
 
-Một kiểm thử tốt không chỉ chứng minh duplicate bị chặn; nó còn chứng minh **những trường hợp hợp lệ không bị từ chối**.
+A good test suite proves not only that duplicates are blocked, but also that **valid cases are not rejected**.
 
 ```sql
--- Hai tenant, email giống nhau: cả hai INSERT phải thành công.
+-- Two tenants, same email: both INSERTs must succeed.
 INSERT INTO practice_accounts
     (tenant_id, account_id, email, display_name)
 VALUES
@@ -549,44 +549,44 @@ VALUES
      'SHARED@example.test', 'Tenant B');
 ```
 
-Nếu index chỉ là `UNIQUE (lower(btrim(email)))` mà thiếu tenant, request của tenant B sẽ bị từ chối dù hợp đồng cho phép. Ngược lại, nếu code chỉ kiểm tra email bằng `SELECT` **không lọc tenant**, có thể trả `409 Conflict` sai, đồng thời tiết lộ rằng một email tồn tại ở tổ chức khác.
+If the index were `UNIQUE (lower(btrim(email)))` without `tenant_id`, tenant B's request would be rejected even though the contract permits it. Conversely, if code checks email via a `SELECT` **without filtering by tenant**, it can falsely return `409 Conflict` while leaking that an email exists in another organization.
 
-**Bảo mật:** trong hệ đa tenant, không lấy `tenant_id` trực tiếp từ payload mà tin nó đã được phép. Tầng API lấy tenant từ danh tính/quyền đã xác thực; unique index bảo vệ bất biến dữ liệu, **không thay thế authorization hoặc Row-Level Security** nếu kiến trúc cần.
+**Security:** in multi-tenant systems, never accept `tenant_id` straight from the payload and trust it is authorized. The API layer resolves the tenant from verified identity/permissions; a unique index enforces data invariants and **does not replace authorization or Row-Level Security** where required by the architecture.
 
-## 12. `UNIQUE` trên INSERT và UPDATE: cả hai đều phải được kiểm chứng
+## 12. `UNIQUE` on `INSERT` and `UPDATE`: Both Must Be Verified
 
-Quy tắc không chỉ áp dụng cho đăng ký mới. Một người có thể sửa email sau khi tài khoản đã tồn tại:
+The rule applies not only to new signups. A user can edit their email after the account exists:
 
 ```sql
--- Trong DB thực hành, với hai account đã tồn tại cùng tenant.
--- Nếu normalized email mới đã thuộc account khác, UPDATE bị từ chối.
+-- In practice DB, with two existing accounts in the same tenant.
+-- If the new normalized email already belongs to another account, UPDATE is rejected.
 UPDATE practice_accounts
 SET email = 'occupied@example.test'
 WHERE tenant_id = :tenant_id
   AND account_id = :account_to_change;
 ```
 
-Trường hợp cạnh tranh:
+Contention scenario:
 
-1. Account A và B có hai email khác nhau.
-2. Hai request đồng thời đổi email của A và B thành cùng normalized email X.
-3. Có thể cả hai `SELECT` tiền kiểm thấy X còn trống.
-4. Unique index chỉ cho một giao dịch cập nhật thành công ở trạng thái đã commit.
+1. Accounts A and B currently have two distinct emails.
+2. Two concurrent requests change A's and B's emails to the same normalized email `X`.
+3. Both pre-check `SELECT`s may observe `X` is available.
+4. The unique index permits only one transaction to update successfully in the committed state.
 
-**Bài kiểm thử mở rộng:** tạo hai account cho cùng tenant, mở hai transaction khác nhau, đặt barrier sau precheck và chạy hai câu `UPDATE`. Assert một commit thành công, một conflict `23505`; kiểm tra row sau cùng và email ban đầu của account thua vẫn còn vì transaction rollback.
+**Extended test:** create two accounts in the same tenant, open two separate transactions, place a barrier after the pre-check, and run both `UPDATE` statements. Assert one commit succeeds and one fails with `23505`; check the final rows and confirm the losing account still keeps its original email due to transaction rollback.
 
-Một constraint có phạm vi **partial** như “email chỉ duy nhất ở account ACTIVE” sẽ có semantics khác: cần định nghĩa predicate và các chuyển trạng thái `INACTIVE → ACTIVE`, soft delete, khôi phục dữ liệu. Ví dụ bài này **không** dùng partial index vì muốn duy nhất bất kể trạng thái tài khoản.
+A **partial** constraint like “email unique only among `ACTIVE` accounts” has different semantics: you must define the predicate and handle `INACTIVE → ACTIVE` transitions, soft deletes, and restores. This lesson intentionally avoids a partial index because uniqueness is required regardless of account status.
 
-## 13. Không nhầm uniqueness, idempotency và “cùng một ý định”
+## 13. Do Not Confuse Uniqueness, Idempotency, and “Same Intent”
 
-Hai yêu cầu cùng email **có thể là hai trường hợp rất khác nhau**:
+Two requests with the same email **can represent two very different situations**:
 
-- Hai người hoặc hai browser cố đăng ký tài khoản giống nhau: một tạo thành công; yêu cầu kia phải nhận **conflict nghiệp vụ**.
-- Client gửi một request đã thành công, nhưng mất phản hồi rồi gửi lại **cùng ý định**: cần cơ chế trả lại kết quả tương ứng thay vì tạo thêm tài khoản hoặc báo lỗi khó hiểu.
+- Two people or two browsers attempt to register the same account: one succeeds; the other must receive a **business conflict**.
+- A client sends a request that succeeds, loses the response, and resends the **same intent**: the system should return the corresponding result instead of creating a second account or returning a confusing error.
 
-**Unique email** trả lời câu hỏi “có tối đa một account cho khóa này không?”. **Idempotency key** trả lời “đây có phải đúng một thao tác đã được xử lý trước đó không?”. Không dùng một khái niệm thay thế khái niệm kia.
+**Unique email** answers “is there at most one account for this key?” **Idempotency key** answers “was this exact operation already processed previously?” Never use one concept as a substitute for the other.
 
-Một schema bổ sung minh họa:
+An illustrative companion schema:
 
 ```sql
 CREATE TABLE practice_signup_requests (
@@ -601,20 +601,20 @@ CREATE TABLE practice_signup_requests (
 );
 ```
 
-Một thiết kế xử lý idempotency thực tế cần:
+A practical idempotency design must:
 
-1. Gắn `request_id` ổn định cho **cùng ý định**, không tạo key mới khi retry.
-2. So `payload_hash` để phát hiện việc tái sử dụng key với payload khác, thay vì coi mọi trùng key là thành công.
-3. Ghi record idempotency và account **trong cùng transaction** nếu muốn tránh tình huống account đã commit nhưng record kết quả chưa commit.
-4. Với trạng thái `PROCESSING`, có timeout/lease và quy trình quyết định request nào được tiếp tục, không chờ vô hạn.
-5. Khi kết nối đứt sau commit, tra cứu nguồn dữ liệu **có thẩm quyền**, không chỉ read replica còn lag, trước khi retry.
-6. Duy trì unique email ở database bất kể cơ chế idempotency có lỗi hay thiếu ở một đường ghi.
+1. Attach a stable `request_id` to the **same intent**, never generating a new key on retry.
+2. Compare `payload_hash` to catch reusing a key with a different payload rather than treating every duplicate key as a success.
+3. Write the idempotency record and the account **in the same transaction** to avoid committing an account without committing its result record.
+4. For `PROCESSING`, define a timeout/lease and recovery protocol deciding which request proceeds instead of waiting forever.
+5. When the connection drops around commit, query the **authoritative** data source rather than a lagging read replica before retrying.
+6. Maintain the database unique email index regardless of bugs or missing idempotency checks on any write path.
 
-Đoạn schema chỉ nêu thành phần, **không phải thuật toán exactly-once**. Nếu request gây side effect ngoài database (email, payment, message broker), cần thêm outbox/inbox hoặc cơ chế dedup ở bên nhận và thiết kế phục hồi theo ngữ nghĩa nghiệp vụ.
+This schema snippet only illustrates components, **not an exactly-once algorithm**. If a request triggers side effects outside the database (emails, payments, message brokers), you also need an outbox/inbox or downstream deduplication and recovery aligned with business semantics.
 
-## 14. Chuyển lỗi PostgreSQL thành kết quả HTTP hợp lý
+## 14. Translating PostgreSQL Errors into Sensible HTTP Responses
 
-Trong JDBC, khi `INSERT` vi phạm unique index của PostgreSQL, driver thường trả `SQLException` với `SQLSTATE = 23505`.
+In JDBC, when an `INSERT` violates a PostgreSQL unique index, the driver typically throws a `SQLException` with `SQLSTATE = 23505`.
 
 ```java
 try {
@@ -626,52 +626,52 @@ try {
 }
 ```
 
-Đoạn trên minh họa **boundary controller**, không phải lớp chạy độc lập; `ResponseEntity` và `Map` thuộc Spring/Java, `DuplicateAccountEmailException` là domain exception do ứng dụng định nghĩa. Logic ánh xạ chi tiết exception có thể nằm trong service/exception handler.
+The snippet above illustrates a **controller boundary**, not a standalone runnable class; `ResponseEntity` and `Map` come from Spring/Java, and `DuplicateAccountEmailException` is an application-defined domain exception. Detailed exception translation may live in a service or exception handler.
 
-Một bảng định hướng xử lý:
+A mapping guide:
 
-| Kết quả DB | Ý nghĩa thường gặp | Phản hồi/hành động phù hợp |
+| DB Outcome | Typical Meaning | Appropriate Response/Action |
 | --- | --- | --- |
-| Insert đã commit | Tài khoản được tạo | `201 Created` cùng ID/định danh an toàn |
-| `23505` do index email | Khóa email đã có trong tenant | `409 Conflict`, hoặc hợp đồng nghiệp vụ khác đã định nghĩa |
-| `23505` do PK/request ID | Có thể là duplicate thao tác/idempotency | Tra cứu kết quả và payload tương ứng, không gắn nhãn “email đã dùng” máy móc |
-| `23502` | Thiếu giá trị bắt buộc | Sửa validation/mapping; có thể phản hồi lỗi input hoặc lỗi nội bộ tùy nguồn |
-| `23514` | Vi phạm CHECK | Xác định constraint và invariant, không retry cùng payload mù |
-| `40001` | Serialization failure | Có thể retry **toàn transaction** với backoff và giới hạn |
-| `40P01` | Deadlock | Retry transaction bị rollback có kiểm soát |
-| SQLSTATE lớp `08` | Kết nối/transport lỗi | Kiểm tra kết quả commit có thể chưa rõ, route/failover/retry an toàn |
+| Insert committed | Account created | `201 Created` with safe ID/identifier |
+| `23505` from email index | Email key already taken in tenant | `409 Conflict`, or another defined business contract |
+| `23505` from PK/request ID | Possible duplicate operation/idempotency | Look up stored result and payload; do not blindly label “email in use” |
+| `23502` | Missing required value | Fix validation/mapping; return input or internal error depending on source |
+| `23514` | `CHECK` violation | Identify constraint and invariant; do not blindly retry same payload |
+| `40001` | Serialization failure | Can retry **entire transaction** with bounded backoff |
+| `40P01` | Deadlock | Controlled retry of the rolled-back transaction |
+| `SQLSTATE` class `08` | Connection/transport error | Commit outcome may be unknown; route/failover/retry safely |
 
-Đừng bắt **mọi** `DataIntegrityViolationException` rồi trả “email trùng”. Trong một service có nhiều constraint, lỗi có thể xuất phát từ khóa ngoại, PK hoặc CHECK. Cần truy ra **SQLSTATE và tên constraint/index nếu có**, cùng ranh giới bảo mật khi hiển thị lỗi cho client.
+Do not catch **every** `DataIntegrityViolationException` and return “duplicate email.” A service has multiple constraints—errors can come from foreign keys, PKs, or `CHECK`s. Inspect **`SQLSTATE` and constraint/index name when available**, respecting security boundaries on what is exposed to clients.
 
-**Không rò rỉ thông tin nhạy cảm:** với một số sản phẩm, thông báo “email này đã tồn tại” có thể cho phép dò danh sách tài khoản. Chính sách response có thể dùng thông báo trung tính hoặc quy trình xác minh email, nhưng **database vẫn phải thực thi uniqueness**.
+**Do not leak sensitive information:** for some products, a message saying “this email already exists” enables account enumeration. Response policies may use neutral messages or email-verification flows, while the **database still enforces uniqueness**.
 
-## 15. Trong Spring/JPA, exception có thể xuất hiện ở `flush()` hoặc `commit`
+## 15. In Spring/JPA, Exceptions Can Surface at `flush()` or `commit`
 
-Với JPA, `save(entity)` không nhất thiết phát SQL `INSERT` ngay. Hibernate có thể trì hoãn cho đến `flush` hoặc lúc commit transaction:
+With JPA, `save(entity)` does not necessarily issue SQL `INSERT` immediately. Hibernate can defer it until `flush` or transaction commit:
 
 ```java
 @org.springframework.transaction.annotation.Transactional
 public UUID registerAccount(RegisterAccountCommand command) {
     AccountEntity entity = mapper.toEntity(command);
     entityManager.persist(entity);
-    entityManager.flush(); // Có thể phát sinh unique violation tại đây.
+    entityManager.flush(); // Unique violation may be raised here.
     return entity.getId();
 }
 ```
 
-Đây là mã minh họa trong một Spring service. `flush` có thể giúp phát hiện lỗi sớm hơn **trong transaction**, nhưng **không đồng nghĩa transaction đã commit**. Khi transaction rollback, đối tượng đã được flush cũng không phải kết quả bền vững.
+This is illustrative code inside a Spring service. `flush` can surface errors earlier **within the transaction**, yet it **does not mean the transaction committed**. When the transaction rolls back, flushed objects are not durable results either.
 
-Nếu exception phát sinh tại `commit` ngoài thân phương thức, một `try/catch` chỉ bao quanh `persist` có thể không bắt được. Cần đặt mapping lỗi ở **ranh giới transaction và controller**, hiểu exception translation của Spring và không nuốt lỗi khiến Spring tiếp tục cố commit một transaction đã thất bại.
+If an exception happens at `commit` outside the method body, a `try/catch` wrapping only `persist` will miss it. Place error mapping at the **transaction and controller boundaries**, understand Spring's exception translation, and never swallow exceptions such that Spring attempts to commit a failed transaction.
 
-### Vì sao `@Transactional` không giải quyết race bằng phép màu?
+### Why Doesn't `@Transactional` Magically Solve Races?
 
-`@Transactional` xác định ranh giới transaction, không làm hai transaction có bước `SELECT trước INSERT` trở thành một thao tác nguyên tử. Ngay trong transaction `READ COMMITTED`, cả hai vẫn có thể thấy “chưa có”.
+`@Transactional` defines transaction boundaries; it does not turn two transactions executing `SELECT` before `INSERT` into a single atomic check-and-write. Under `READ COMMITTED`, both can still see “absent.”
 
-Thay mức cô lập lên `SERIALIZABLE` có thể phát hiện các lịch không tuần tự hóa được và yêu cầu retry toàn transaction, nhưng **không thay thế unique constraint cho một khóa nghiệp vụ**. PostgreSQL có thể vẫn báo `23505` trong một số lịch, nên ứng dụng phải xử lý xung đột dữ liệu được DB thực thi.
+Raising isolation to `SERIALIZABLE` detects non-serializable schedules and requires retrying the whole transaction, yet it **does not replace a unique constraint for a business key**. PostgreSQL can still raise `23505` in some schedules, so applications must handle database-enforced data conflicts.
 
-## 16. `ON CONFLICT`: biến cạnh tranh thành kết quả có chủ đích
+## 16. `ON CONFLICT`: Turning Contention into a Deliberate Outcome
 
-Trên PostgreSQL, một cách khác là để database **thử insert nguyên tử** rồi xử lý conflict ngay trong câu SQL.
+In PostgreSQL, an alternative is letting the database **attempt the insert atomically** and handle conflicts directly in SQL.
 
 ```sql
 INSERT INTO practice_accounts
@@ -682,13 +682,13 @@ ON CONFLICT DO NOTHING
 RETURNING account_id;
 ```
 
-- Có một hàng trong `RETURNING`: câu lệnh đã **insert** hàng đó (transaction vẫn phải commit thành công).
-- Không có hàng trong `RETURNING`: insert đã bị bỏ qua do một conflict được `DO NOTHING` xử lý.
-- Bản ghi khác có thể được tạo đồng thời; PostgreSQL điều phối việc phát hiện conflict ở database.
+- One row in `RETURNING`: the statement **inserted** that row (the transaction must still commit successfully).
+- Zero rows in `RETURNING`: the insert was skipped due to a conflict handled by `DO NOTHING`.
+- Another record may have been created concurrently; PostgreSQL coordinates conflict detection inside the database.
 
-**Cần cẩn thận:** `ON CONFLICT DO NOTHING` **không có conflict target** có thể bỏ qua xung đột trên **bất kỳ unique/exclusion constraint đủ điều kiện** nào, không chỉ email. Muốn ánh xạ thành `EMAIL_ALREADY_IN_USE`, phải xác minh conflict liên quan email hoặc dùng conflict target phù hợp.
+**Be careful:** `ON CONFLICT DO NOTHING` **without a conflict target** suppresses conflicts on **any eligible unique/exclusion constraint**, not just email. To map safely to `EMAIL_ALREADY_IN_USE`, verify the conflict pertains to email or specify an explicit conflict target.
 
-Với index biểu thức của ví dụ, PostgreSQL có thể suy ra arbiter từ biểu thức khóa khi conflict target được viết tương ứng:
+With the example's expression index, PostgreSQL can infer the arbiter from the key expression when the conflict target matches:
 
 ```sql
 INSERT INTO practice_accounts
@@ -700,13 +700,13 @@ DO NOTHING
 RETURNING account_id;
 ```
 
-Các placeholder `:...` là ký hiệu named binding của thư viện; với psql cần dùng giá trị literal cho demo hoặc dùng cơ chế biến của client; với JDBC dùng `?`. Conflict target phải khớp định nghĩa index, bao gồm biểu thức, collation/predicate liên quan nếu có. Kiểm thử SQL thực tế trên đúng phiên bản PostgreSQL thay vì suy từ câu ví dụ.
+`:...` placeholders denote library-style named bindings; in `psql` use literals for demos or client variables; in JDBC use `?`. The conflict target must match the index definition, including expressions, collations, and any partial predicates. Test the actual SQL on your target PostgreSQL version rather than guessing from an example.
 
-**Không mặc định dùng `DO UPDATE` để lấy lại ID của account đã tồn tại.** Việc update một account khác chỉ để tránh duplicate có thể kích hoạt audit/trigger, thay đổi dữ liệu hoặc trao quyền sai. Nếu muốn trả lại kết quả cũ của **cùng request**, dùng giao thức idempotency được kiểm chứng.
+**Do not use `DO UPDATE` by default just to fetch an existing account's ID.** Updating another account merely to avoid a duplicate error can fire audits/triggers, mutate fields, or grant wrong access. To return the prior result of the **same request**, use a verified idempotency protocol.
 
-## 17. Lock thủ công có thay thế unique index không?
+## 17. Does Manual Locking Replace a Unique Index?
 
-Một cách thử phổ biến là khóa một hàng email trước khi insert:
+A common attempt is locking the email row before inserting:
 
 ```sql
 SELECT account_id
@@ -716,39 +716,39 @@ WHERE tenant_id = :tenant_id
 FOR UPDATE;
 ```
 
-Nhưng khi **chưa có hàng nào**, câu `SELECT ... FOR UPDATE` không khóa được một hàng chưa tồn tại. Hai transaction vẫn có thể cùng thấy “không có kết quả” rồi cố INSERT. Tùy DBMS và mức cô lập, có các cơ chế khóa phạm vi/predicate khác, nhưng không nên tự thay unique index bằng một giả định khóa mơ hồ.
+However, when **no row exists yet**, `SELECT ... FOR UPDATE` cannot lock a nonexistent row. Two transactions can still both see “no rows” and attempt to `INSERT`. Depending on DBMS and isolation, range/predicate locks behave differently, but never replace a unique index with vague locking assumptions.
 
-Một số hệ dùng **advisory lock**, parent-row lock hoặc serialized command processor để điều phối workflow phức tạp. Những kỹ thuật đó có thể bổ sung điều kiện nghiệp vụ liên quan nhiều bảng, nhưng:
+Some systems use **advisory locks**, parent-row locks, or serialized command processors to coordinate complex workflows. Those techniques can guard multi-table business rules, yet:
 
-- Mọi writer phải tuân thủ cùng giao thức khóa; một writer bỏ qua khóa phá giả định.
-- Tăng lock contention, nguy cơ timeout/deadlock và độ phức tạp failover.
-- Không tự thay thế một ràng buộc duy nhất có thể khai báo rõ ràng trong DB.
+- Every writer must follow the exact same locking protocol; one uncoordinated writer breaks the assumption.
+- They increase lock contention, timeout/deadlock risks, and failover complexity.
+- They do not replace a constraint that can be declared cleanly in the DB.
 
-**Thứ tự ưu tiên:** biểu diễn bất biến bằng unique constraint/index; dùng cơ chế khóa bổ sung chỉ khi có một lý do giao dịch/kinh doanh cụ thể được kiểm chứng.
+**Priority order:** express the invariant via a unique constraint/index; add explicit locking only for specific, verified transactional or business needs.
 
-## 18. Những bẫy về `NULL`, collation và dữ liệu mềm
+## 18. Pitfalls with `NULL`, Collations, and Soft-Deleted Data
 
-### Nhiều giá trị NULL có thể cùng vượt qua UNIQUE
+### Multiple `NULL` Values Can Bypass `UNIQUE`
 
-Trong PostgreSQL theo semantics mặc định của unique index, nhiều hàng có giá trị `NULL` ở một khóa có thể cùng tồn tại vì `NULL` không được coi là bằng nhau trong uniqueness mặc định. Bảng thực hành đã khai báo `email NOT NULL` để tránh mơ hồ.
+In PostgreSQL under default unique index semantics, multiple rows with `NULL` in a key column can coexist because `NULL` values are not considered equal by default. The practice table declares `email NOT NULL` to avoid ambiguity.
 
-Với PostgreSQL 15 trở lên có cú pháp `NULLS NOT DISTINCT` cho một số ràng buộc/index unique, nhưng **đó là một lựa chọn chính sách khác**. Không dựa vào UNIQUE để ngăn null mà không định nghĩa rõ semantics.
+PostgreSQL 15+ supports `NULLS NOT DISTINCT` on certain unique constraints/indexes, which is a **different policy choice**. Never rely on `UNIQUE` to forbid nulls without defining semantics explicitly.
 
-### Email chuẩn hóa không nhất thiết đơn giản
+### Email Normalization Is Not Always Simple
 
-Index `lower(btrim(email))` phản ánh collation/biểu thức cụ thể của PostgreSQL. Nếu Java chuẩn hóa bằng thư viện khác trước khi `SELECT` mà DB dùng một cách chuẩn hóa khác khi `INSERT`, ứng dụng có thể trả “chưa có” rồi gặp unique violation. Điều đó vẫn an toàn về dữ liệu nhờ index, nhưng trải nghiệm và test phải bao phủ sự khác biệt.
+The `lower(btrim(email))` index reflects PostgreSQL's specific collation/expression rules. If Java normalizes with a different library before `SELECT` while the DB applies a different normalization on `INSERT`, the application may report “available” and then hit a unique violation. Data remains safe thanks to the index, yet UX and tests must account for the mismatch.
 
-Với Unicode, chuyển đổi chữ hoa/thường và locale, cần lựa chọn chuẩn hóa được phê duyệt và có migration nếu chính sách thay đổi. Không tự suy rằng mọi email khác hoa/thường phải được hợp nhất một cách không kiểm soát.
+For Unicode, case folding, and locales, choose an approved normalization rule and plan migrations if policies change. Never assume arbitrary case-folding merges across emails are always safe.
 
-### Soft delete thay đổi nghĩa của khóa
+### Soft Delete Changes Key Meaning
 
-Nếu business muốn email được tái sử dụng sau khi account chuyển `DELETED`, có thể cân nhắc **partial unique index** trên các account còn hiệu lực. Nhưng khi thay đổi trạng thái, `RESTORE` account cũ có thể lại xung đột với account mới. Phải kiểm thử đồng thời cho cả INSERT, UPDATE email và chuyển trạng thái; đây là **một bất biến khác** so với bài hiện tại.
+If the business wants emails reusable after an account transitions to `DELETED`, you might consider a **partial unique index** over active accounts. However, on state transitions, `RESTORE` of an old account can conflict with a newer account. You must test concurrency across `INSERT`, `UPDATE email`, and status transitions; that is a **different invariant** from the one in this lesson.
 
-## 19. Bổ sung unique index trên bảng đã có dữ liệu
+## 19. Adding a Unique Index to a Table with Existing Data
 
-Trong production, bảng có thể đã chứa email trùng trước khi chính sách mới ra đời. Không thể chỉ thêm index rồi coi mọi dữ liệu cũ được “tự làm sạch”.
+In production, a table may already contain duplicate emails before the new policy arrives. You cannot simply add an index and expect legacy data to “clean itself.”
 
-### 19.1. Kiểm kê dữ liệu trùng
+### 19.1. Auditing Duplicates
 
 ```sql
 SELECT tenant_id,
@@ -761,80 +761,80 @@ HAVING COUNT(*) > 1
 ORDER BY duplicates DESC, tenant_id, normalized_email;
 ```
 
-Nếu có kết quả, cần **xác minh danh tính và chính sách xử lý**, không tự xóa hoặc hợp nhất account để đạt unique index. Dữ liệu có thể liên quan quyền sở hữu, thanh toán, audit và lịch sử nghiệp vụ.
+If duplicates appear, **verify ownership and resolution policy**—never automatically delete or merge accounts just to make a unique index succeed. Records may tie to ownership, billing, audits, and business history.
 
-### 19.2. Không có cửa sổ an toàn chỉ vì scan trả về 0
+### 19.2. A Zero-Duplicate Scan Does Not Guarantee a Safe Window
 
-Sau scan, một writer cũ vẫn có thể tạo duplicate **trước khi index được xây xong**. Để rollout an toàn, cần có:
+After scanning, an old writer can still insert a duplicate **before the index finishes building**. A safe rollout requires:
 
-1. Quy tắc normalization và schema đã được kiểm chứng.
-2. Các đường ghi được chuyển sang hành vi tương thích.
-3. Dữ liệu trùng lịch sử được xử lý có đối soát.
-4. Bước tạo index ở thời điểm và chế độ phù hợp.
-5. Kiểm tra catalog và thử cạnh tranh sau khi index hợp lệ.
+1. Tested normalization rules and schema.
+2. Write paths migrated to compatible behavior.
+3. Historical duplicates resolved with reconciliation.
+4. Index creation at an appropriate time and mode.
+5. Catalog verification and concurrency testing after the index becomes valid.
 
-Trên bảng PostgreSQL lớn, có thể tạo:
+On large PostgreSQL tables, you can create it with:
 
 ```sql
--- Chạy riêng bên ngoài explicit transaction block tường minh.
+-- Run outside an explicit transaction block.
 CREATE UNIQUE INDEX CONCURRENTLY uq_practice_accounts_tenant_email_normalized
 ON practice_accounts(tenant_id, lower(btrim(email)));
 ```
 
-Lệnh trên **không chạy lại nếu index đã tồn tại**; đây là cú pháp minh họa dành cho môi trường đang bổ sung index lần đầu, không phải bước chạy tiếp sau `CREATE UNIQUE INDEX` ở phần 4.
+This command **cannot be re-run if the index already exists**; it illustrates adding the index for the first time in a live environment, not a follow-up step after the `CREATE UNIQUE INDEX` in section 4.
 
-`CREATE UNIQUE INDEX CONCURRENTLY` tránh giữ một số loại khóa chặn DML dài như index build thông thường, nhưng vẫn dùng I/O/CPU và có thể chờ transaction; nó **không** có nghĩa không ảnh hưởng hệ thống. Nếu có duplicate sẵn hoặc phát sinh trong lúc build, quá trình có thể thất bại và để lại **index invalid**. Không cho rollout tiếp mà chưa kiểm tra `indisvalid/indisready` và xử lý trạng thái index theo quy trình.
+`CREATE UNIQUE INDEX CONCURRENTLY` avoids holding long DML-blocking locks typical of standard index builds, yet it still consumes I/O/CPU and waits on transactions; it is **not** zero-impact. If duplicates already exist or arrive during the build, creation can fail and leave an **invalid index**. Never proceed with rollout without checking `indisvalid`/`indisready` and handling invalid indexes per runbook.
 
-**Không có cú pháp `UNIQUE NOT VALID` tương đương CHECK/FK NOT VALID** để tùy ý bỏ qua duplicate cũ rồi validate sau. Migration unique cần chiến lược xử lý dữ liệu riêng.
+**There is no `UNIQUE NOT VALID` syntax analogous to `CHECK`/`FK NOT VALID`** to skip old duplicates and validate later. Unique migrations require a dedicated data-cleanup strategy.
 
-## 20. Đo khả năng chịu tải và giới hạn transaction
+## 20. Measuring Load Tolerance and Transaction Bounds
 
-Khi số request cùng tranh một email tăng lên, unique index đảm bảo bất biến nhưng không đảm bảo mọi request đều nhanh. Nhiều transaction có thể chờ cùng một khóa, chiếm connection và làm API latency tăng.
+As concurrent requests contending on one email grow, a unique index preserves the invariant but does not keep every request fast. Many transactions can queue on the same lock, consume pool connections, and increase API latency.
 
-Một kịch bản tải trong sandbox:
+A sandbox load profile:
 
-| Thử nghiệm | Mục tiêu | Quan sát |
+| Test | Goal | Observation |
 | --- | --- | --- |
-| 2 requests cùng khóa | Chứng minh conflict | 1 commit, 1 conflict, 1 hàng cuối |
-| 20 requests cùng khóa | Chứng minh dưới tranh chấp mạnh | 1 commit; 19 conflict trong môi trường kiểm thử sạch nếu tất cả tới cùng khóa |
-| 20 requests khác email | Không tạo lock hotspot giả | 20 commits khi không có lỗi khác |
-| Cùng email, 10 tenant khác nhau | Chứng minh scope tenant | Mỗi tenant có tối đa 1 hàng, không chặn nhầm |
-| Cạnh tranh UPDATE email | Unique trên thay đổi, không chỉ INSERT | 1 đổi thành công, transaction thua rollback |
-| Crash/lỗi commit | Kiểm tra outcome chưa rõ | Có quy trình tra cứu trước retry, không đếm duplicate theo ý định |
+| 2 requests same key | Prove conflict handling | 1 commit, 1 conflict, 1 final row |
+| 20 requests same key | Prove under heavy contention | 1 commit; 19 conflicts in a clean test environment if all hit same key |
+| 20 requests different emails | Verify no false lock hotspot | 20 commits assuming no other errors |
+| Same email, 10 different tenants | Prove tenant scoping | At most 1 row per tenant, no false blocking |
+| Contending `UPDATE email` | Uniqueness on updates, not just `INSERT` | 1 update succeeds, losing transaction rolls back |
+| Crash/commit error | Check unknown outcome | Lookup workflow before retry, no duplicate business intent |
 
-**Không nhất thiết mọi request thua đều trả ngay `23505` trong mọi kịch bản.** Với `ON CONFLICT DO NOTHING`, request thua có thể trả 0 hàng; với timeout/deadlock/lỗi mạng, kết quả khác. Bảng trên mô tả kỳ vọng khi dùng **INSERT thông thường** và môi trường không có lỗi phụ.
+**Not every losing request necessarily returns `23505` immediately in every setup.** With `ON CONFLICT DO NOTHING`, losers may return 0 rows; with timeouts, deadlocks, or network errors, results vary. The table describes expectations for **standard `INSERT`** with no secondary errors.
 
-Các chỉ số nên đo: p95/p99 request, thời gian chờ connection, `pg_stat_activity`, SQLSTATE `23505` theo endpoint/constraint, pool active/pending, transaction age, deadlock, số hàng committed và số retry. Không đưa email thô làm metric label vì dữ liệu nhạy cảm và cardinality cao.
+Metrics to monitor: p95/p99 latency, connection wait time, `pg_stat_activity`, `SQLSTATE 23505` by endpoint/constraint, active/pending pool counts, transaction age, deadlocks, committed row counts, and retry counts. Never attach raw emails as metric labels due to PII sensitivity and high cardinality.
 
-### Không giữ transaction trong khi gọi hệ thống ngoài
+### Do Not Hold Transactions Open During External Calls
 
 ```java
-// ANTI-PATTERN: giữ transaction/connection khi chờ email/HTTP.
+// ANTI-PATTERN: holding transaction/connection while waiting on email/HTTP.
 beginTransaction();
 insertAccount();
-emailService.sendWelcomeEmail(); // Có thể chậm hoặc thất bại.
+emailService.sendWelcomeEmail(); // Can be slow or fail.
 commitTransaction();
 ```
 
-Hãy commit account và bản ghi outbox trong một transaction, sau đó worker gửi email **sau commit** với idempotency phù hợp. Khi hai request cạnh tranh, chỉ account được tạo thành công mới nên phát sinh sự kiện chào mừng có hiệu lực. Không gửi email trước rồi hy vọng rollback DB sẽ thu hồi email đã gửi.
+Commit the account and an outbox record in one transaction, then have a worker send the email **after commit** with appropriate idempotency. When two requests contend, only the successfully created account should emit a valid welcome event. Never send an email first and hope a DB rollback will unsend it.
 
-## 21. Kiểm chứng bằng hậu điều kiện, không chỉ số lỗi `23505`
+## 21. Verifying via Postconditions, Not Just `23505` Counts
 
-Một bộ test đầy đủ có thể lập bảng chứng minh:
+A comprehensive suite can document proof as follows:
 
-| Bất biến / hậu điều kiện | Cách đo |
+| Invariant / Postcondition | How to Measure |
 | --- | --- |
-| Không có khóa email trùng trong tenant | `GROUP BY tenant_id, lower(btrim(email)) HAVING COUNT(*) > 1` trả 0 |
-| Hai request race đều thấy key chưa tồn tại | Latch và kết quả precheck của từng worker |
-| Chỉ một transaction thành công | Kết quả commit từ hai worker, không chỉ kết quả `executeUpdate` |
-| Request thua được rollback | Connection mới thấy 1 hàng; không có outbox side effect cho request thua |
-| Tenant khác nhau độc lập | Cùng normalized email ở hai tenant được phép |
-| UPDATE email cũng được bảo vệ | Thử hai thay đổi thành cùng key |
-| Retry cùng operation không tạo account thứ hai | Unique key + idempotency record/flow tương ứng |
-| Lỗi không bị dịch sai | SQLSTATE/index cụ thể dẫn tới phản hồi nghiệp vụ đã định |
-| Lặp lại được | Chạy trên DB disposable hoặc namespace/test tenant mới |
+| No duplicate email keys per tenant | `GROUP BY tenant_id, lower(btrim(email)) HAVING COUNT(*) > 1` returns 0 |
+| Both racing requests saw key absent | Latch and each worker's pre-check result |
+| Exactly one transaction succeeds | Commit outcomes from both workers, not just `executeUpdate` counts |
+| Losing request rolled back | New connection sees 1 row; no outbox side effects from loser |
+| Different tenants stay independent | Same normalized email allowed across two tenants |
+| `UPDATE email` also protected | Two updates targeting the same key |
+| Retrying same operation creates no second account | Unique key + corresponding idempotency record/flow |
+| Errors are not mistranslated | Specific `SQLSTATE`/index maps to the defined business response |
+| Repeatable | Runs on disposable DB or fresh test tenant/namespace |
 
-Truy vấn hậu kiểm tổng quát:
+General post-check query:
 
 ```sql
 SELECT tenant_id,
@@ -843,119 +843,119 @@ SELECT tenant_id,
 FROM practice_accounts
 GROUP BY tenant_id, lower(btrim(email))
 HAVING COUNT(*) > 1;
--- Kỳ vọng: không có hàng.
+-- Expected: zero rows.
 ```
 
-Truy vấn trên một bảng nhiều triệu tài khoản có thể quét/tổng hợp dữ liệu rất lớn; dùng nó trong **sandbox, migration validation hoặc job audit được lập lịch**, không chạy liên tục trên primary production khi không cần. Với đường ghi mới, unique index đã bảo đảm kiểm tra nguyên tử trên khóa phù hợp.
+On a multi-million-row accounts table, this query scans/aggregates large volumes; run it in **sandboxes, migration validations, or scheduled audit jobs**, not continuously on a production primary without need. For new writes, the unique index enforces atomic per-key checks.
 
-### Kiểm tra những trường hợp có thể “pass giả”
+### Checking for “False Passes”
 
-- Hai worker **dùng chung connection/transaction**, nên test không chứng minh concurrency độc lập.
-- Hai worker dùng **email khác nhau sau chuẩn hóa**, nên không hề tranh cùng khóa.
-- Hàng đã có từ trước, khiến **cả hai request thất bại**, nhưng assert chỉ kiểm tra không có duplicate.
-- Không chờ `commit`; assert ngay khi insert thành công nhưng transaction sau đó rollback.
-- Chỉ đếm một dòng trong cache hoặc read replica có lag, không phải primary có thẩm quyền.
-- Test gọi service có mock repository, nên unique constraint DB không bao giờ được thực thi.
-- Bảng thiếu unique index do migration test không được áp, nhưng logic ứng dụng tuần tự khiến test xanh.
-- Lỗi `SQLException` bất kỳ được xem như `23505`, che lỗi mạng/permission/DDL.
+- Both workers **share a connection/transaction**, so the test never exercises independent concurrency.
+- Both workers use **different normalized emails**, so they never contend on the same key.
+- A row already existed beforehand, causing **both requests to fail**, while assertions only check for absence of duplicates.
+- Assertions run before `commit` when an insert succeeded locally but the transaction later rolls back.
+- Counting rows in a cache or lagging read replica rather than the authoritative primary.
+- Tests call a service backed by a mocked repository, so the DB unique constraint never executes.
+- The table lacks the unique index because test migrations were skipped, yet sequential app logic makes tests pass.
+- Any `SQLException` is treated as `23505`, masking network, permission, or DDL failures.
 
-## 22. Quy trình triển khai thực hành theo từng mốc
+## 22. Milestone-by-Milestone Practice Workflow
 
-### Mốc A — Xác nhận mô hình
+### Milestone A — Confirm the Model
 
-Viết rõ khóa nghiệp vụ `(tenant_id, lower(btrim(email)))` và quy định email không null/không blank. Chọn dữ liệu sandbox, PostgreSQL version và cách tạo schema bằng migration/test harness.
+Explicitly document the business key `(tenant_id, lower(btrim(email)))` and non-null/non-blank rules. Choose sandbox data, PostgreSQL version, and schema creation via migrations/test harness.
 
-### Mốc B — Viết test tuần tự
+### Milestone B — Write Sequential Tests
 
-Thử email khác hoa/thường/khoảng trắng ở một tenant, rồi cùng email ở hai tenant. Đảm bảo lỗi thứ hai đúng `23505` và index được thấy là valid trong catalog.
+Test varying case/whitespace within one tenant, then the same email across two tenants. Verify the second insert raises `23505` and the index shows valid in the catalog.
 
-### Mốc C — Chứng minh race có tồn tại
+### Milestone C — Prove the Race Exists
 
-Trước tiên chạy hai transaction chỉ với bước `SELECT NOT EXISTS` và latch; ghi nhận **cả hai thấy chưa có**. Kết quả này chứng minh precheck không phải cơ chế đồng bộ đủ.
+First run two transactions executing only `SELECT NOT EXISTS` with a latch; observe **both see absent**. This proves pre-checks are insufficient for synchronization.
 
-### Mốc D — Bật ghi dưới unique index
+### Milestone D — Enable Writes Under the Unique Index
 
-Cho cả hai chạy `INSERT` cùng normalized email. Assert một commit và một `23505`, query hậu kiểm trên connection mới chỉ có một hàng.
+Let both execute `INSERT` with the same normalized email. Assert one commit and one `23505`, and post-check from a new connection finds exactly one row.
 
-### Mốc E — Đưa vào service/HTTP
+### Milestone E — Integrate into Service/HTTP
 
-Chuyển `23505` của index email thành domain conflict/HTTP response; không gộp mọi lỗi integrity. Thử Spring `flush/commit` và xác minh transaction thua không phát outbox side effect.
+Translate `23505` from the email index into a domain conflict/HTTP response without lumping all integrity errors together. Test Spring `flush`/`commit` and confirm losing transactions emit no outbox side effects.
 
-### Mốc F — Thử retry, update và tenant
+### Milestone F — Test Retries, Updates, and Tenants
 
-Thử request ID ổn định, retry sau mất phản hồi trong sandbox, hai UPDATE email cạnh tranh, hai tenant dùng chung email và các điều kiện normalization.
+Test stable request IDs, retries after lost responses in the sandbox, two competing `UPDATE`s on email, two tenants sharing an email, and normalization edge cases.
 
-### Mốc G — Đo và tài liệu hóa
+### Milestone G — Measure and Document
 
-Ghi query count, thời gian chờ lock, SQLSTATE, số hàng cuối, timeout/test lifecycle. Ghi giới hạn và trường hợp đặc biệt, làm sạch môi trường sau buổi học.
+Record query counts, lock wait times, `SQLSTATE`, final row counts, timeouts, and test lifecycles. Document limitations and edge cases, and clean up the environment afterward.
 
-## 23. Bài tập tự kiểm tra
+## 23. Self-Check Questions
 
-**Câu 1.** Hai transaction đều `SELECT NOT EXISTS` và nhận true, nhưng cùng `INSERT` một email. Vì sao `SELECT` không chứng minh cả hai được quyền tạo?
+**Q1.** Two transactions both run `SELECT NOT EXISTS` and receive true, then both `INSERT` the same email. Why does `SELECT` not prove both have the right to create it?
 
-**Câu 2.** Unique index chỉ có `lower(btrim(email))`, không có tenant. Một người ở tenant B không đăng ký được email tenant A đã dùng. Lỗi thiết kế nằm ở đâu?
+**Q2.** A unique index covers only `lower(btrim(email))` without `tenant_id`. Someone in tenant B cannot register an email already used by tenant A. Where is the design flaw?
 
-**Câu 3.** PostgreSQL trả SQLSTATE `23505` khi hai request insert cùng khóa. Transaction thua có nên tiếp tục thực thi các câu SQL khác trong transaction đó không?
+**Q3.** PostgreSQL returns `SQLSTATE 23505` when two requests insert the same key. Should the losing transaction continue executing other SQL statements in that same transaction?
 
-**Câu 4.** Nếu transaction A insert cùng email nhưng sau đó rollback, transaction B đang chờ unique key có nhất thiết phải thất bại không?
+**Q4.** If transaction A inserts the same email and then rolls back, must transaction B—which was waiting on the unique key—necessarily fail?
 
-**Câu 5.** Test mở hai thread nhưng dùng cùng `EntityManager`/connection. Vì sao không chứng minh được hai transaction cạnh tranh thật?
+**Q5.** A test spawns two threads sharing the same `EntityManager`/connection. Why does it fail to prove two truly competing transactions?
 
-**Câu 6.** Hai request gửi `ALICE@example.test` và ` alice@example.test ` trong cùng tenant. Với index `lower(btrim(email))`, có được tạo hai account không?
+**Q6.** Two requests submit `ALICE@example.test` and ` alice@example.test ` in the same tenant. With `lower(btrim(email))`, can two accounts be created?
 
-**Câu 7.** Hai tenant khác nhau có email giống nhau. Bất biến của bài cho phép hay cấm, và vì sao?
+**Q7.** Two different tenants have the same email. Does the lesson's invariant allow or forbid this, and why?
 
-**Câu 8.** Test chỉ assert “database còn 1 account” sau hai request. Có đủ chứng minh hai request đã cùng đi qua precheck không?
+**Q8.** A test asserts only “the database still has 1 account” after two requests. Is that enough to prove both requests passed the pre-check simultaneously?
 
-**Câu 9.** Một service trả `201 Created` sau `entityManager.persist`, nhưng transaction commit sau đó gặp `23505`. Cần sửa ranh giới xử lý thế nào?
+**Q9.** A service returns `201 Created` after `entityManager.persist`, yet the transaction commit later hits `23505`. How should the boundary be fixed?
 
-**Câu 10.** Khi dùng `ON CONFLICT DO NOTHING RETURNING`, không có hàng trả về có luôn nghĩa là email trùng không?
+**Q10.** When using `ON CONFLICT DO NOTHING RETURNING`, does zero returned rows always mean duplicate email?
 
-**Câu 11.** Client gửi lại **cùng request** sau khi mất ACK commit. Unique email đủ để xác nhận request cũ đã thành công với cùng payload chưa?
+**Q11.** A client resends the **same request** after a lost commit ACK. Is a unique email constraint enough to confirm the earlier request succeeded with the same payload?
 
-**Câu 12.** Một tài khoản đang tồn tại đổi email để trùng với tài khoản khác. Unique index có áp dụng cho `UPDATE` không?
+**Q12.** An existing account updates its email to match another account. Does the unique index apply to `UPDATE`?
 
-**Câu 13.** `SELECT ... FOR UPDATE` trả không có hàng vì email chưa tồn tại. Nó có tự khóa được khóa email “trống” cho đến khi insert không?
+**Q13.** `SELECT ... FOR UPDATE` returns zero rows because the email does not exist yet. Does it lock the “empty” email key until insert?
 
-**Câu 14.** Trước khi build unique index trên bảng đang có dữ liệu, query kiểm kê trả không có duplicate. Vì sao index vẫn có thể tạo thất bại khi writer đang hoạt động?
+**Q14.** Before building a unique index on a table with existing data, an audit query finds zero duplicates. Why can index creation still fail when writers are active?
 
-**Câu 15.** `CREATE UNIQUE INDEX CONCURRENTLY` thất bại và catalog vẫn có index tên đúng. Có thể tuyên bố schema đã bảo vệ uniqueness không?
+**Q15.** `CREATE UNIQUE INDEX CONCURRENTLY` fails, yet the catalog still shows an index with the expected name. Can you claim the schema enforces uniqueness?
 
-**Câu 16.** Tăng mức cô lập lên `SERIALIZABLE` có làm unique index trở nên không cần thiết không?
+**Q16.** Does raising isolation to `SERIALIZABLE` make a unique index unnecessary?
 
-**Câu 17.** Một request thua vì unique email nhưng worker đã gửi email chào mừng trước commit. Có thể rollback email đã gửi bằng `ROLLBACK` PostgreSQL không?
+**Q17.** A request loses due to duplicate email, yet a worker already sent the welcome email before commit. Can PostgreSQL `ROLLBACK` unsend that email?
 
-**Câu 18.** Một integration test thỉnh thoảng treo khi hai transaction cạnh tranh. Những biện pháp đồng bộ, timeout và cleanup nào cần có?
+**Q18.** An integration test occasionally hangs when two transactions contend. What synchronization, timeout, and cleanup safeguards are needed?
 
-**Câu 19.** Tại sao không nên map mọi `23505` thành `EMAIL_ALREADY_IN_USE` khi bảng còn có PK và idempotency key?
+**Q19.** Why shouldn't every `23505` be mapped to `EMAIL_ALREADY_IN_USE` when the table also has a PK and idempotency keys?
 
-**Câu 20.** Hãy thiết kế ba hậu điều kiện đủ mạnh hơn “không có duplicate” để chứng minh bài test đồng thời đã thực sự kiểm chứng hành vi mong muốn.
+**Q20.** Design three postconditions stronger than “no duplicates” to prove a concurrency test genuinely exercised the intended behavior.
 
-**Gợi ý trả lời:**
+**Suggested Answers:**
 
-1. `SELECT` chỉ quan sát một snapshot; request khác có thể ghi giữa bước đọc và bước insert. Uniqueness cần được thực thi nguyên tử ở DB.
-2. Thiếu `tenant_id` trong khóa duy nhất; đang áp một chính sách toàn cục ngoài ý định.
-3. **Không.** Sau lỗi constraint, transaction PostgreSQL đã abort và phải rollback trước khi tiếp tục.
-4. **Không.** Nếu A rollback, B có thể insert/commit thành công vì khóa không còn bị A giữ.
-5. Transaction/session dùng chung không biểu diễn hai đơn vị cạnh tranh độc lập; cần hai connection/transaction.
-6. **Không.** Hai email chuẩn hóa thành cùng khóa nên chỉ một hàng được phép commit.
-7. **Cho phép.** Bất biến có scope theo tenant; cặp `tenant_id + email_key` là khác nhau.
-8. **Chưa đủ.** Có thể một request chạy sau khi hàng đã tồn tại; cần barrier chứng minh cả hai precheck trả “chưa có”.
-9. Chỉ trả success sau khi transaction thật sự commit; lỗi có thể xuất hiện ở `flush` hoặc `commit`, mapping cần đặt đúng boundary.
-10. **Không chắc.** Khi không có conflict target, `DO NOTHING` có thể xử lý conflict từ ràng buộc khác; cần xác minh nguyên nhân.
-11. **Chưa.** Cần operation/request ID ổn định, so payload và truy tìm kết quả giao dịch có thẩm quyền.
-12. **Có.** Unique index áp dụng cả `INSERT` lẫn `UPDATE` làm thay đổi khóa.
-13. **Không.** `FOR UPDATE` khóa hàng hiện hữu được chọn, không mặc nhiên khóa một hàng chưa tồn tại.
-14. Writer có thể tạo duplicate sau scan hoặc trong khi index đang được xây; cần kiểm soát đường ghi và kiểm tra build.
-15. **Không.** Phải kiểm tra `indisvalid`/`indisready` và xử lý invalid index theo quy trình.
-16. **Không.** Serializable có thể yêu cầu retry transaction, nhưng unique index vẫn diễn đạt bất biến nghiệp vụ.
-17. **Không.** Side effect ngoài database không được tự động rollback; nên dùng outbox và idempotency.
-18. Hai connection, latch/barrier trước insert, `Future.get(timeout)`, timeout tổng test, rollback/close và shutdown executor trong `finally`.
-19. `23505` có thể đến từ nhiều constraint/index; cần xác định ràng buộc vi phạm trước khi dịch sang lỗi domain.
-20. Ví dụ: **hai precheck đều thấy chưa có**, **đúng một commit + một lỗi `23505`**, **một hàng cuối được query bằng connection mới**, cộng kiểm tra outbox/tenant nếu có.
+1. `SELECT` only reads a snapshot; another request can write between the read and the insert. Uniqueness must be enforced atomically in the DB.
+2. `tenant_id` is missing from the unique key; an unintended global uniqueness policy is being applied.
+3. **No.** After a constraint error, a PostgreSQL transaction is aborted and must roll back before proceeding.
+4. **No.** If A rolls back, B can insert and commit successfully once A no longer holds the key.
+5. A shared transaction/session does not model two independent competing units; two connections/transactions are required.
+6. **No.** Both emails normalize to the same key, so only one row can commit.
+7. **Allowed.** The invariant is tenant-scoped; the `(tenant_id, email_key)` pairs differ.
+8. **Insufficient.** One request might have run after the row already existed; a barrier is needed to prove both pre-checks returned “absent.”
+9. Return success only after the transaction truly commits; errors can surface at `flush` or `commit`, so mapping must live at the proper boundary.
+10. **Not necessarily.** Without a conflict target, `DO NOTHING` can suppress conflicts on other constraints; inspect the cause.
+11. **Not yet.** You need a stable operation/request ID, payload comparison, and lookup against an authoritative transaction outcome.
+12. **Yes.** Unique indexes apply to both `INSERT` and `UPDATE` operations that modify the indexed key.
+13. **No.** `FOR UPDATE` locks existing selected rows; it does not lock nonexistent rows by default.
+14. Writers can introduce duplicates after the scan or during index build; write paths must be controlled and the build verified.
+15. **No.** Check `indisvalid`/`indisready` and resolve invalid indexes per runbook.
+16. **No.** Serializable may trigger transaction retries, yet a unique index still declaratively enforces the business invariant.
+17. **No.** External side effects are not rolled back automatically; use an outbox and idempotency.
+18. Two connections, a latch/barrier before insert, `Future.get(timeout)`, overall test timeout, rollback/close, and executor shutdown in `finally`.
+19. `23505` can stem from multiple constraints/indexes; identify which constraint failed before translating to a domain error.
+20. Example: **both pre-checks observed absent**, **exactly one commit + one `23505` error**, **one final row read from a new connection**, plus outbox/tenant checks where applicable.
 
-## Kết luận
+## Conclusion
 
-Ràng buộc duy nhất không được kiểm chứng đầy đủ bằng một bài test tuần tự. Khi hai yêu cầu đồng thời cùng kiểm tra “chưa tồn tại”, cả hai có thể vượt qua validation phía Java; **unique index/constraint ở database** mới là lớp bảo vệ nguyên tử cho khóa nghiệp vụ, còn ứng dụng phải coi conflict và rollback là các kết quả hợp lệ của môi trường cạnh tranh.
+Unique constraints are not adequately verified by sequential tests. When two concurrent requests both check “does not exist,” both can pass Java validation; **a database unique index/constraint** is the atomic safeguard for the business key, while the application treats conflicts and rollbacks as valid outcomes of contention.
 
-Trong **DATA_PERSISTENCE_FUNDAMENTALS**, bài thực hành này kết hợp **lược đồ đúng scope tenant, chuẩn hóa khóa, transaction độc lập, PostgreSQL `23505`, kiểm thử với latch và Testcontainers, mapping lỗi API, idempotency và hậu kiểm dữ liệu đã commit**. Khi triển khai, cần kiểm kê duplicate cũ, tạo unique index an toàn, quan sát lock/timeout và xác nhận mọi writer tuân theo bất biến. Chỉ khi **cùng một lịch cạnh tranh được tái hiện, đúng một thay đổi được commit và dữ liệu cuối vẫn hợp lệ**, chúng ta mới có bằng chứng kỹ thuật đáng tin rằng hệ thống giữ được uniqueness trước các yêu cầu đồng thời.
+Within **DATA_PERSISTENCE_FUNDAMENTALS**, this practice ties together **tenant-scoped schemas, key normalization, independent transactions, PostgreSQL `23505`, latch-based Testcontainers tests, API error mapping, idempotency, and post-commit verification**. When deploying, audit existing duplicates, build unique indexes safely, monitor locks/timeouts, and verify every writer respects the invariant. Only when **the contention schedule is reproduced, exactly one change commits, and final data remains valid** do we have reliable technical evidence that the system preserves uniqueness under concurrent requests.

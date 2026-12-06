@@ -1,89 +1,89 @@
-# Kiểm thử đối xứng ghi–đọc và trường hợp dữ liệu không hợp lệ
+# Testing Read–Write Symmetry and Invalid Data Cases
 
-Trong MYBATIS, ứng dụng chủ động viết SQL và khai báo cách chuyển tham số, kết quả về Java. TypeHandler là một phần của hợp đồng dữ liệu: nó quyết định một giá trị Java được lưu dưới dạng nào và dữ liệu trong cột được đọc lại thành đối tượng gì.
+In MYBATIS, the application proactively writes SQL and declares how parameters and results convert to Java. TypeHandler is part of the data contract: it decides how a Java value is stored and how column data is read back into an object.
 
-Một handler không ném lỗi chưa chắc đã đúng. Hai chiều ghi và đọc có thể cùng dùng một quy tắc sai nên test round-trip vẫn vượt qua; dữ liệu cũ hoặc dữ liệu do hệ thống khác ghi có thể bị hiểu sai. Vì vậy, cần kiểm tra cả tính đối xứng, biểu diễn lưu trữ độc lập và phản ứng khi dữ liệu không hợp lệ.
+A handler that throws no exceptions is not automatically correct. Both write and read directions may share the same wrong rule so a round-trip test still passes; legacy data or data written by another system may be misinterpreted. Therefore, you must test symmetry, independent storage representation, and behavior on invalid data.
 
-Bài học thuộc chương **TypeHandler**, tập trung vào cách thiết kế các lớp kiểm thử đó. Nội dung kết nối Mapper, resultMap, JDBC, null, đăng ký handler và vòng đời SqlSession/giao dịch, áp dụng cả trong ứng dụng Java trực tiếp lẫn Spring Boot.
+This lesson belongs to the **TypeHandler** chapter and focuses on designing those test layers. The content connects Mappers, `resultMap`, JDBC, null handling, handler registration, and `SqlSession`/transaction lifecycles, applying to both direct Java apps and Spring Boot.
 
-## 1. Mục tiêu
+## 1. Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Định nghĩa tính đối xứng theo giá trị nghiệp vụ, không theo tham chiếu Java.
-- Phân biệt test round-trip với test định dạng ghi và dữ liệu đọc có sẵn.
-- Kiểm tra SQL NULL và giá trị không nhận diện đúng chính sách.
-- Dùng Mapper thật để xác nhận cấu hình và driver, bên cạnh test đơn vị handler.
-- Tránh cache hoặc cách tạo fixture che việc chuyển đổi không được thực thi.
-- Chọn dữ liệu biên cho số, chuỗi, enum và thời gian theo hợp đồng lưu trữ.
+- Define symmetry by business value rather than Java object reference.
+- Distinguish round-trip tests from write-format tests and pre-existing read-data tests.
+- Test SQL NULL and unrecognized values under explicit policies.
+- Use real Mappers to verify configuration and driver alongside unit tests of the handler.
+- Prevent caching or fixture creation from masking conversion code not actually running.
+- Pick boundary values for numbers, strings, enums, and temporal types per storage contract.
 
-## 2. Tính đối xứng cần được định nghĩa theo hợp đồng
+## 2. Symmetry Must Be Defined by the Contract
 
-Gọi:
-
-```text
-encode: giá trị Java → biểu diễn lưu trữ
-decode: biểu diễn lưu trữ → giá trị Java
-```
-
-Với một giá trị Java hợp lệ x, kỳ vọng thường là:
+Let:
 
 ```text
-decode(encode(x)) tương đương x về ý nghĩa cần giữ.
+encode: Java value → storage representation
+decode: storage representation → Java value
 ```
 
-“Tương đương” có thể là:
+For a valid Java value `x`, the expectation is typically:
 
-| Loại dữ liệu | Đại lượng nên kiểm tra |
+```text
+decode(encode(x)) is equivalent to x in the meaning to preserve.
+```
+
+"Equivalent" can mean:
+
+| Data Kind | Quantity to Assert |
 | --- | --- |
-| Enum có mã cố định | Cùng hằng enum |
-| Value object | Cùng giá trị nghiệp vụ |
-| BigDecimal | Cùng giá trị số, scale nếu đó cũng là hợp đồng |
-| Thời điểm | Cùng instant nếu DB chỉ giữ instant |
-| LocalDate | Cùng ngày theo lịch |
-| Dữ liệu nhị phân | Cùng nội dung byte |
+| Fixed-code enum | Same enum constant |
+| Value object | Same business value |
+| `BigDecimal` | Same numeric value; scale too if part of the contract |
+| Instant | Same instant if DB only keeps instant |
+| `LocalDate` | Same calendar date |
+| Binary data | Same byte content |
 
-Không yêu cầu đối tượng đọc lại phải là cùng instance Java. Nó thường được dựng mới từ dữ liệu.
+It does not require the read-back object to be the exact same Java instance. It is usually constructed anew from the data.
 
-Chiều ngược lại cần một quyết định riêng:
+The reverse direction requires its own decision:
 
 ```text
-encode(decode(y)) có phải giống nguyên văn y không?
+must encode(decode(y)) match y verbatim?
 ```
 
-Nếu hợp đồng cho phép chuẩn hóa, đầu ra có thể là một dạng chuẩn thay vì giữ nguyên văn bản ban đầu. Nếu không cho phép mất thông tin, sự khác nhau đó là lỗi. Hãy xác định điều này trước khi viết assertion.
+If the contract permits normalization, output may be a canonical form instead of keeping the original raw text verbatim. If information loss is forbidden, any discrepancy is a bug. Decide this before writing assertions.
 
-## 3. Vì sao chỉ round-trip là chưa đủ?
+## 3. Why Is Round-Trip Alone Not Enough?
 
-Giả sử hợp đồng đúng là:
+Suppose the real contract is:
 
 ```text
 NORMAL ↔ N
 HIGH   ↔ H
 ```
 
-Nhưng cả hai chiều handler đều bị đảo:
+Yet both directions of the handler were swapped:
 
 ```text
-Ghi NORMAL → H.
-Đọc H → NORMAL.
+Write NORMAL → H.
+Read H → NORMAL.
 ```
 
-Một test ghi NORMAL rồi đọc lại vẫn nhận NORMAL. Tuy nhiên, DB đã chứa H, và một hệ thống khác theo hợp đồng đúng sẽ hiểu là HIGH.
+A test writing `NORMAL` and reading back still receives `NORMAL`. However, the DB now contains `H`, and another system following the true contract will interpret it as `HIGH`.
 
-Cần ba phép kiểm tra bổ sung:
+Three complementary checks are needed:
 
-| Phép kiểm tra | Lỗi chủ yếu có thể phát hiện |
+| Check | Primary Bug It Catches |
 | --- | --- |
-| Java → DB → Java | Hai chiều không khớp, lỗi JDBC/ánh xạ |
-| Java → biểu diễn DB kỳ vọng | Ghi sai mã nhưng đọc lại tự bù lỗi |
-| Fixture DB độc lập → Java | Đọc sai dữ liệu cũ/nguồn bên ngoài |
+| Java → DB → Java | Direction mismatch, JDBC/mapping error |
+| Java → expected DB representation | Wrong code written yet masked by matching bug on read |
+| Independent DB fixture → Java | Misreading legacy/external-writer data |
 
-Những kỳ vọng mã lưu cần được viết từ hợp đồng đã công bố, không lấy bằng chính phương thức encode đang được kiểm tra.
+Expected storage codes must be written directly from the published contract, not computed via the `encode` method under test.
 
-## 4. Ví dụ: enum có mã lưu ổn định
+## 4. Example: Enum with Stable Storage Codes
 
-### 4.1. Mô hình Java
+### 4.1. Java model
 
 ```java
 package com.example.shipping;
@@ -109,23 +109,23 @@ public enum DeliveryPriority {
         if ("H".equals(code)) {
             return HIGH;
         }
-        throw new IllegalArgumentException("Mã ưu tiên không nhận diện");
+        throw new IllegalArgumentException("Unrecognized priority code");
     }
 }
 ```
 
-Hợp đồng minh họa:
+Illustrative contract:
 
 ```text
-N và H được chấp nhận đúng theo chữ hoa.
-SQL NULL biểu diễn chưa chọn ưu tiên.
-Chuỗi rỗng, mã X, chữ thường hoặc chuỗi có khoảng trắng là không hợp lệ.
-Dữ liệu không hợp lệ phải báo lỗi, không tự đổi thành NORMAL.
+N and H are accepted strictly in uppercase.
+SQL NULL represents no priority selected yet.
+Empty string, code X, lowercase, or strings with whitespace are invalid.
+Invalid data must raise an error, never convert to NORMAL.
 ```
 
-Một hệ thống khác có thể chọn chuẩn hóa khoảng trắng/chữ hoa, nhưng phải công bố và kiểm tra chính sách đó. Ví dụ này cố ý chọn quy tắc chặt để phản ứng với dữ liệu sai được nhìn thấy rõ.
+Another system might choose to normalize whitespace/case, yet must publish and test that policy. This example intentionally picks strict rules so invalid-data behavior is clearly visible.
 
-### 4.2. Handler đầy đủ
+### 4.2. Complete handler
 
 ```java
 package com.example.shipping;
@@ -183,7 +183,7 @@ public class DeliveryPriorityTypeHandler
             return DeliveryPriority.fromDatabaseCode(code);
         } catch (IllegalArgumentException exception) {
             throw new SQLException(
-                "Dữ liệu priority_code không phù hợp hợp đồng",
+                "priority_code data does not conform to contract",
                 exception
             );
         }
@@ -191,13 +191,13 @@ public class DeliveryPriorityTypeHandler
 }
 ```
 
-Cả ba đường đọc dùng cùng quy tắc. Handler không giữ trạng thái request hoặc bộ đếm trong field; nó có thể được tái sử dụng bởi cấu hình.
+All three read paths follow the same rule. The handler keeps no request state or counters in fields; it can be reused by the configuration.
 
-Thông báo lỗi xác định trường hợp sai mà không nhất thiết đưa nguyên dữ liệu thô vào log. Với các kiểu chứa dữ liệu nhạy cảm, cách ghi thông báo cũng là một phần cần thiết kế.
+The error message identifies the invalid condition without necessarily logging the raw payload. For types containing sensitive data, message formatting is also part of the design.
 
-## 5. Mapper dùng để kiểm thử tích hợp
+## 5. Mapper Used for Integration Testing
 
-### 5.1. Schema fixture
+### 5.1. Fixture schema
 
 ```sql
 CREATE TABLE shipping_request (
@@ -206,17 +206,17 @@ CREATE TABLE shipping_request (
 );
 ```
 
-Schema minh họa không có CHECK để mô phỏng một nguồn dữ liệu cũ có thể chứa mã sai. Độ dài 8 cho phép tạo fixture có khoảng trắng hoặc mã không nhận diện, không biến mọi ca thành lỗi độ dài trước khi handler đọc.
+The illustrative schema omits `CHECK` to simulate a legacy data source that may contain bad codes. Length 8 allows creating fixtures with whitespace or unrecognized codes without turning every case into a length error before the handler reads it.
 
-Trong schema sản xuất, nếu yêu cầu chỉ cho phép N/H/null, có thể dùng CHECK phù hợp sau khi dữ liệu đã được kiểm kê/làm sạch:
+In a production schema, if only `N`/`H`/`null` are allowed, use a `CHECK` constraint after data has been inventoried/cleaned:
 
 ```sql
 CHECK (priority_code IS NULL OR priority_code IN ('N', 'H'))
 ```
 
-Nếu CHECK đã chặn một giá trị sai, đó là kiểm tra ràng buộc schema, chưa phải kiểm tra phản ứng của handler khi đọc dữ liệu sai. Không vô hiệu hóa ràng buộc ở hệ thống đang chạy chỉ để tạo test; hãy dùng fixture kiểm thử phù hợp hoặc kiểm tra trực tiếp đường decode ở cấp đơn vị.
+If `CHECK` already blocks an invalid value, that tests schema constraints rather than testing how the handler reacts when reading corrupt data. Never disable constraints in a live system just to write a test; use an appropriate test fixture or unit-test the `decode` path directly.
 
-### 5.2. JavaBean và interface
+### 5.2. JavaBean and interface
 
 ```java
 package com.example.shipping;
@@ -287,15 +287,15 @@ public interface ShippingMapper {
 </mapper>
 ```
 
-Handler được chỉ định cục bộ để đường kiểm thử rõ ràng, không phụ thuộc một đăng ký theo kiểu còn ở nơi khác. Nếu mục tiêu là kiểm tra registry, cần có những ca sử dụng đúng cách đăng ký của ứng dụng thay vì luôn chỉ định cục bộ.
+The handler is specified locally so the test path stays explicit without relying on a type-based registration elsewhere. When the goal is testing the registry, include cases using the application's actual registration path instead of always specifying locally.
 
-`useCache="false"` ở truy vấn minh họa tránh dùng cache cấp hai cho lần đọc xác minh. Dùng session mới cho từng bước đọc còn giúp không nhận lại kết quả từ cache cục bộ của một session trước đó.
+`useCache="false"` on the illustrative query avoids second-level cache hits on verification reads. Opening a fresh session for each read step also avoids receiving cached results from a prior session's local cache.
 
-## 6. Chuẩn bị vòng đời ghi–đọc có thể quan sát được
+## 6. Preparing an Observable Write–Read Lifecycle
 
-Các đoạn mã kiểm thử sau giả định JUnit Jupiter, schema cô lập, fixture được reset theo ca và một trường `sessionFactory` đã được khởi tạo với đúng Mapper/driver.
+The test snippets below assume JUnit Jupiter, an isolated schema, per-case reset fixtures, and a `sessionFactory` field initialized with the right Mapper/driver.
 
-Helper ghi qua Mapper và commit:
+Helper writing via Mapper and committing:
 
 ```java
 private void writeAndCommit(Long id, DeliveryPriority priority) {
@@ -317,7 +317,7 @@ private void writeAndCommit(Long id, DeliveryPriority priority) {
 }
 ```
 
-Helper đọc bằng session mới:
+Helper reading in a fresh session:
 
 ```java
 private ShippingRequestRow readMapped(Long id) {
@@ -328,13 +328,13 @@ private ShippingRequestRow readMapped(Long id) {
 }
 ```
 
-Id được phía gọi cung cấp, không liên quan cơ chế nhận khóa sinh. Mỗi ca cần dữ liệu/id riêng hoặc reset fixture có kiểm soát để tránh nhầm lỗi trùng khóa với lỗi TypeHandler.
+IDs are provided by the caller and do not involve key generation. Each test case needs distinct IDs/data or controlled fixture resets to avoid mistaking duplicate-key errors for TypeHandler errors.
 
-Trong kiểm thử dùng Spring quản lý giao dịch, không sao chép commit/rollback thủ công vào SqlSession do Spring quản lý. Thiết kế cách kết thúc giao dịch và phiên đọc xác minh theo cơ chế Spring thực tế, đặc biệt khi fixture thường tự rollback ở cuối ca.
+In tests using Spring-managed transactions, do not copy manual commit/rollback calls onto Spring-managed `SqlSession`s. Design transaction completion and verification read sessions according to Spring's actual mechanics, especially when test fixtures roll back automatically at test end.
 
-## 7. Kiểm tra biểu diễn thô độc lập với handler đọc
+## 7. Checking Raw Representation Independently of the Read Handler
 
-Helper đọc chuỗi bằng JDBC trực tiếp trên kết nối của một session mới:
+Helper reading the string via direct JDBC on a fresh session's connection:
 
 ```java
 private String readRawCode(Long id) throws java.sql.SQLException {
@@ -348,7 +348,7 @@ private String readRawCode(Long id) throws java.sql.SQLException {
 
         try (java.sql.ResultSet resultSet = statement.executeQuery()) {
             if (!resultSet.next()) {
-                throw new AssertionError("Không có dòng fixture cần kiểm tra");
+                throw new AssertionError("Missing fixture row to inspect");
             }
             return resultSet.getString("priority_code");
         }
@@ -356,13 +356,13 @@ private String readRawCode(Long id) throws java.sql.SQLException {
 }
 ```
 
-Helper này không đi qua `DeliveryPriorityTypeHandler` ở chiều đọc. Nó cho biết cột thật chứa chuỗi nào sau khi thao tác ghi đã commit.
+This helper does not pass through `DeliveryPriorityTypeHandler` on read. It reveals which string the column actually holds after the write commits.
 
-Khi mã là SQL NULL, `getString` trả null. Việc không có dòng được báo khác với “có dòng nhưng cột null”; nếu cả hai cùng trả null, một test null có thể che lỗi chưa chèn được dòng.
+When the code is SQL NULL, `getString` returns `null`. Missing rows are reported differently from "row exists with null column"; if both returned `null`, a null test could mask a failed insert.
 
-## 8. Parameterized test cho mã hợp lệ và tính đối xứng
+## 8. Parameterized Tests for Valid Codes and Symmetry
 
-Nguồn ca giữ kỳ vọng mã dưới dạng literal từ hợp đồng:
+The test source states code expectations as literals from the contract:
 
 ```java
 static java.util.stream.Stream<org.junit.jupiter.params.provider.Arguments>
@@ -378,7 +378,7 @@ validPriorities() {
 }
 ```
 
-Ca ghi–đọc và kiểm tra định dạng:
+Write–read and format check test:
 
 ```java
 @org.junit.jupiter.params.ParameterizedTest
@@ -401,15 +401,15 @@ void writesExpectedCodeAndReadsBack(
 }
 ```
 
-Không tính `expectedCode` bằng `input.getDatabaseCode()` trong chính ca này nếu mục tiêu là bảo vệ bảng mã đã công bố. Nếu getter và handler cùng bị sửa sai, một kỳ vọng sinh từ getter sẽ thay đổi theo lỗi.
+Do not compute `expectedCode` using `input.getDatabaseCode()` inside this case if the goal is guarding the published code table. If both the getter and handler were edited wrongly together, an expectation derived from the getter would shift along with the bug.
 
-Không dùng `.ordinal()` làm mã kỳ vọng cho ví dụ lưu N/H. Hai biểu diễn có hợp đồng hoàn toàn khác nhau.
+Do not use `.ordinal()` as the expected code for an example storing `N`/`H`. Those two representations have completely different contracts.
 
-## 9. Đọc fixture không được tạo bằng handler đang kiểm tra
+## 9. Reading Fixtures Not Created by the Handler Under Test
 
-Cần tạo dữ liệu thô để xác nhận decoder hiểu đúng nguồn bên ngoài.
+Raw data must be inserted to verify the decoder interprets external sources properly.
 
-Một helper minh họa ghi trực tiếp bằng JDBC trong một SqlSession tự quản lý:
+An illustrative helper writing directly via JDBC inside a self-managed `SqlSession`:
 
 ```java
 private void insertRawCode(Long id, String code) throws java.sql.SQLException {
@@ -435,9 +435,9 @@ private void insertRawCode(Long id, String code) throws java.sql.SQLException {
 }
 ```
 
-`commit(true)`/`rollback(true)` trong helper buộc xử lý giao dịch vì thao tác JDBC trực tiếp không nhất thiết được MyBatis theo dõi như một lần ghi đi qua executor. Đoạn mã dành cho session do test tự quản lý, không dành cho session do Spring quản lý.
+`commit(true)`/`rollback(true)` in the helper force transaction handling because direct JDBC operations are not necessarily tracked by MyBatis as executor-routed writes. This code is for test-managed sessions, not Spring-managed sessions.
 
-Ca đọc độc lập:
+Independent read test:
 
 ```java
 insertRawCode(200L, "N");
@@ -447,11 +447,11 @@ assertEquals(DeliveryPriority.NORMAL, readMapped(200L).getPriority());
 assertEquals(DeliveryPriority.HIGH, readMapped(201L).getPriority());
 ```
 
-Fixture N/H không gọi phương thức encode hoặc Mapper insert cần kiểm tra. Vì vậy, decoder bị đảo N/H sẽ bị phát hiện ngay cả khi encoder cũng bị đảo theo.
+The `N`/`H` fixtures do not call the `encode` method or Mapper insert under test. Thus, a decoder that swapped `N`/`H` will be caught even if the encoder also swapped them.
 
-## 10. Kiểm tra null như một giá trị hợp đồng riêng
+## 10. Testing Null as a Distinct Contract Value
 
-Với schema nullable của ví dụ:
+With the example's nullable schema:
 
 ```java
 writeAndCommit(102L, null);
@@ -463,26 +463,26 @@ assertNotNull(actual);
 assertNull(actual.getPriority());
 ```
 
-Có thể bổ sung fixture null qua `insertRawCode` để kiểm tra chiều đọc độc lập.
+You can add a null fixture via `insertRawCode` to test the read direction independently.
 
-Null cần được phân biệt với:
+Null must be distinguished from:
 
 ```text
-Chuỗi rỗng.
-Chuỗi chỉ khoảng trắng.
-Mã N đại diện NORMAL.
-Không có dòng nào với id đang tìm.
+Empty string.
+Whitespace-only string.
+Code N representing NORMAL.
+No row matching the queried id.
 ```
 
-Nếu schema hoặc nghiệp vụ cấm null, kỳ vọng sẽ khác: validation hoặc ràng buộc DB phải từ chối. Không viết test null round-trip thành công cho một hợp đồng thực sự NOT NULL rồi tắt ràng buộc chỉ để test vượt qua.
+If schema or business rules forbid null, expectations differ: validation or DB constraints must reject it. Do not write a passing null round-trip test for a genuinely `NOT NULL` contract by disabling constraints just to make the test green.
 
-Với các handler số dùng `getInt`, `getLong`, cần xét thêm `wasNull()` để không biến SQL NULL thành 0. Với String trong ví dụ, `getString` cung cấp null trực tiếp, nên helper decode có thể kiểm tra giá trị đó.
+For numeric handlers using `getInt` or `getLong`, also check `wasNull()` so SQL NULL does not become `0`. For `String` in this example, `getString` returns `null` directly, so `decode` can check that value directly.
 
-## 11. Dữ liệu không hợp lệ phải tạo phản ứng cụ thể
+## 11. Invalid Data Must Produce a Specific Response
 
-Theo hợp đồng đã chọn, những mã như X, chuỗi rỗng, chữ thường và chuỗi có khoảng trắng bị từ chối khi đọc.
+Under the chosen contract, codes such as `X`, empty strings, lowercase, and strings with whitespace are rejected on read.
 
-Ví dụ ca parameterized, giả định fixture id 300 được reset độc lập trước mỗi lần chạy:
+Parameterized test example, assuming fixture id 300 is reset independently before each run:
 
 ```java
 @org.junit.jupiter.params.ParameterizedTest
@@ -503,7 +503,7 @@ void rejectsUnsupportedDatabaseCodes(String invalidCode)
 }
 ```
 
-Một helper duyệt nguyên nhân:
+A cause-traversal helper:
 
 ```java
 private static boolean hasCause(
@@ -521,143 +521,143 @@ private static boolean hasCause(
 }
 ```
 
-Ví dụ dùng MyBatis trực tiếp qua SqlSessionFactory nên kỳ vọng exception theo lớp đó. Với tích hợp Spring có dịch exception, cần kiểm tra đúng họ exception ở ranh giới Spring mà ứng dụng sử dụng; không cố ép mọi cấu hình phải có cùng wrapper ngoài cùng.
+The example uses MyBatis directly through `SqlSessionFactory`, so it expects exceptions matching that layer. With Spring integration performing exception translation, assert the Spring exception family used at the application boundary; do not force every configuration to produce the exact same outermost wrapper.
 
-Chỉ assert exception bất kỳ có thể làm test vượt qua vì lỗi kết nối, bảng chưa tồn tại hoặc trùng khóa fixture. Nên xác nhận nguyên nhân và, khi cần, thông tin lỗi ổn định mà handler chủ động công bố.
+Merely asserting any `Exception` lets tests pass on connection errors, missing tables, or duplicate fixture keys. Verify the cause and, when needed, stable error info intentionally exposed by the handler.
 
-Không nhất thiết kiểm tra nguyên văn toàn bộ thông báo của driver hoặc mọi tầng wrapper, vì chúng có thể thay đổi theo môi trường mà không đổi hợp đồng xử lý dữ liệu.
+Do not insist on matching verbatim full driver messages or every wrapper layer, as they can vary across environments without changing the data-handling contract.
 
-## 12. Dữ liệu sai ở đầu vào Java khác dữ liệu sai khi đọc DB
+## 12. Invalid Java Inputs Differ from Invalid DB Reads
 
-Với enum trong ví dụ, một giá trị DeliveryPriority hợp lệ đã thuộc tập hằng Java. Một chuỗi API như `"RUSH"` không tự trở thành một hằng enum sai để truyền vào handler.
+With the enum in the example, any valid `DeliveryPriority` value already belongs to the Java constant set. An API string such as `"RUSH"` does not turn itself into a malformed enum constant to pass into the handler.
 
-Cần xác định tầng có trách nhiệm:
+Identify which layer is responsible:
 
-| Loại dữ liệu sai | Tầng thường cần kiểm tra |
+| Kind of Invalid Data | Layer Usually Tested |
 | --- | --- |
-| Chuỗi API không đổi được sang enum | Binding/validation ở ranh giới API |
-| Value object không thỏa invariant | Constructor/factory hoặc validation miền |
-| Giá trị vượt cột DB | Validation hợp đồng và ràng buộc schema |
-| Mã cũ/không nhận diện trong DB | Decoder/TypeHandler khi đọc |
-| Kiểu tham số không phù hợp | Chữ ký Mapper và cấu hình ánh xạ |
+| API string cannot map to enum | Binding/validation at API boundary |
+| Value object violates invariant | Constructor/factory or domain validation |
+| Value exceeds DB column | Contract validation and schema constraints |
+| Legacy/unrecognized code in DB | Decoder/TypeHandler when reading |
+| Incompatible parameter type | Mapper signature and mapping config |
 
-Đừng tạo một test đọc dữ liệu không hợp lệ bằng cách gọi Mapper insert với một enum hợp lệ rồi kỳ vọng tự sinh mã sai. Phải đưa fixture vào đúng lớp cần kiểm tra.
+Do not try to write a bad-data read test by calling Mapper insert with a valid enum and expecting it to produce a corrupt code. Inject fixtures at the exact layer under test.
 
-Tương tự, một handler nhận value object hợp lệ không nhất thiết chịu trách nhiệm thay mọi validation của ứng dụng. Nhưng nó phải có cách phản ứng rõ nếu dữ liệu DB không thể dựng lại value object đó.
+Likewise, a handler accepting a valid value object is not responsible for replacing all application validation. Still, it must react cleanly if DB data cannot reconstruct that value object.
 
-## 13. Test đơn vị và tích hợp có vai trò khác nhau
+## 13. Unit Tests and Integration Tests Have Different Roles
 
-### 13.1. Test đơn vị handler
+### 13.1. Handler unit tests
 
-Có thể dùng JDBC mock để xác nhận:
+You can use mock JDBC to verify:
 
-- Khi ghi NORMAL, gọi đúng setter với chuỗi N và đúng vị trí tham số.
-- Mỗi overload đọc trả cùng kết quả cho N/H/null.
-- Các mã không nhận diện tạo lỗi đúng chính sách.
-- Không giữ trạng thái làm ảnh hưởng lần chuyển đổi sau.
+- Writing `NORMAL` calls the right setter with string `N` and the right parameter index.
+- Every read overload returns the same result for `N`/`H`/null.
+- Unrecognized codes raise errors per policy.
+- No mutable state leaks into subsequent conversions.
 
-Khi kiểm tra null của `BaseTypeHandler`, cần đi qua API xử lý tham số phù hợp như `setParameter` với JdbcType cần thiết. Không truyền null trực tiếp vào `setNonNullParameter` rồi coi phản ứng đó là hợp đồng null của cả MyBatis.
+When unit-testing null handling on `BaseTypeHandler`, go through the appropriate parameter API such as `setParameter` with the required `JdbcType`. Do not pass `null` directly into `setNonNullParameter` and treat that reaction as MyBatis's null contract.
 
-### 13.2. Test tích hợp qua Mapper thật
+### 13.2. Integration tests through a real Mapper
 
-Cần để xác nhận:
+Necessary to confirm:
 
-- Placeholder và resultMap thực sự chọn handler.
-- JavaType/JdbcType và kiểu cột tương thích với driver.
-- Tham số null được gửi đúng.
-- Chuỗi được giữ nguyên theo hợp đồng, không bị quy tắc cột như padding làm đổi ngoài ý định.
-- Kết quả thật đi qua decoder.
-- Giao dịch và fixture cho phép quan sát trạng thái đúng thời điểm.
+- Placeholders and `resultMap` actually select the handler.
+- `JavaType`/`JdbcType` and column types are driver-compatible.
+- Null parameters are transmitted properly.
+- Strings remain verbatim per contract without column rules like padding changing them unexpectedly.
+- Real query results pass through the decoder.
+- Transactions and fixtures let you observe state at the right moment.
 
-Nếu ứng dụng dùng đăng ký theo package/annotation/registry, có ít nhất những ca dùng đúng con đường cấu hình đó. Chỉ định cục bộ handler trong mọi test có thể che một cấu hình quét bị thiếu ở ứng dụng.
+If the app uses package/annotation/registry registration, include tests exercising that exact configuration path. Specifying the handler locally in every test can hide missing scanner configuration in the app.
 
-Mock Mapper trả sẵn một ShippingRequestRow không kiểm tra bất kỳ đường chuyển đổi nào qua JDBC.
+Mocking a Mapper to return a canned `ShippingRequestRow` tests none of the JDBC conversion paths.
 
-## 14. Các nguyên nhân khiến round-trip cho kết quả gây hiểu nhầm
+## 14. Reasons Round-Trip Tests Can Mislead
 
-| Tình huống | Vấn đề |
+| Scenario | Problem |
 | --- | --- |
-| Chỉ so sánh đối tượng input sau insert | Đối tượng vẫn có dữ liệu mà chưa cần decoder chạy |
-| Đọc lại kết quả có sẵn trong cache | Có thể chưa đi qua JDBC/handler đọc như ca thử mong muốn |
-| Fixture sinh bằng chính encoder | Sai bảng mã ở cả hai chiều có thể tự che nhau |
-| Chỉ có một giá trị enum | Chưa xác nhận mọi mã và các trường hợp dễ đảo |
-| Chỉ kiểm tra không có exception | Sai giá trị vẫn có thể được đọc thành công |
-| So sánh tham chiếu Java | Không phản ánh đúng hợp đồng giá trị |
-| Chuẩn hóa mọi dữ liệu sai thành mặc định | Test có thể vượt qua nhưng thông tin bị mất |
-| Exception bất kỳ được chấp nhận | Lỗi thiết lập fixture có thể bị nhận nhầm là lỗi dữ liệu |
-| Đọc ở kết nối khác trước commit | Không thấy dòng chưa commit theo cơ chế giao dịch |
-| Test DB khác với môi trường triển khai | Kiểu, null và hành vi driver có thể khác |
+| Only comparing input object after insert | The object still holds its data without decoder running |
+| Reading cached results | May bypass JDBC/read handler unlike intended test |
+| Fixtures generated via encoder itself | Swapped code tables on both sides mask each other |
+| Testing only one enum value | Fails to verify all codes and easily swapped pairs |
+| Checking only that no exception occurred | Wrong values can still read back without error |
+| Comparing Java object references | Does not reflect the value contract |
+| Normalizing all invalid data to a default | Tests pass while information is silently lost |
+| Catching/accepting any exception | Fixture setup bugs get mistaken for data errors |
+| Reading on another connection before commit | Uncommitted rows invisible per transaction isolation |
+| Test DB differs from deployment DB | Types, nulls, and driver behavior may differ |
 
-Bắt đầu từ hợp đồng rồi kiểm soát đường thực thi, thay vì thêm các assertion cho đến khi test có vẻ nhiều.
+Start from the contract and control the execution path, rather than piling on assertions until tests merely look numerous.
 
-## 15. Mở rộng ma trận sang các kiểu khác
+## 15. Extending the Matrix to Other Types
 
-Một bộ kiểm thử đối xứng cần tính cả những mất mát thông tin được phép và không được phép:
+A symmetry test suite must account for both allowed and disallowed information loss:
 
-| Nhóm kiểu | Giá trị hợp lệ/biên | Trường hợp sai hoặc mất thông tin cần kiểm tra |
+| Type Group | Valid/Boundary Values | Invalid or Lossy Cases to Test |
 | --- | --- | --- |
-| BigDecimal | 0, âm nếu được phép, biên precision/scale | Làm tròn ngoài chính sách, vượt miền cột |
-| Chuỗi | Unicode, độ dài biên, rỗng nếu hợp lệ | Cắt dữ liệu, encoding, chuẩn hóa không công bố |
-| Enum mã số/chuỗi | Mọi mã công bố, fixture lịch sử | Mã không nhận diện, nhầm ordinal với mã ổn định |
-| Ngày giờ | Ngày nhuận, phần lẻ đúng precision, offset khác UTC | Mất precision, sai instant/local semantics |
-| Nhị phân | Rỗng, byte không phải văn bản | Chuyển qua charset hoặc cắt dữ liệu |
-| JSON/value object | Cấu trúc hợp lệ, trường tùy chọn | Nội dung không parse được, schema không phù hợp |
+| `BigDecimal` | `0`, negative if allowed, precision/scale limits | Uncontracted rounding, exceeding column range |
+| String | Unicode, boundary length, empty if valid | Truncation, encoding, undeclared normalization |
+| Numeric/string-code enum | All published codes, historical fixtures | Unrecognized code, confusing ordinal with stable code |
+| Date/time | Leap day, fractional digits at precision, non-UTC offset | Lost precision, wrong instant/local semantics |
+| Binary | Empty, non-text bytes | Charset conversion or truncation |
+| JSON/value object | Valid structure, optional fields | Unparseable content, incompatible schema |
 
-Với BigDecimal, `compareTo == 0` kiểm tra giá trị số; kiểm tra scale riêng khi đó là hợp đồng. Với thời điểm, so sánh cùng instant nếu DB không bảo toàn offset gốc. Không dùng cùng một kiểu assertion cho mọi loại dữ liệu.
+For `BigDecimal`, `compareTo == 0` checks numeric value; check scale separately when that is part of the contract. For instants, compare same instant if the DB does not keep the original offset. Do not apply the same assertion to every data type.
 
-Nếu hợp đồng chủ động chuẩn hóa, cần một test xác nhận dạng chuẩn và một test bảo vệ những phần không được mất. Không viết test chấp nhận mọi khác biệt chỉ vì “cơ sở dữ liệu có thể thay đổi”.
+If the contract intentionally normalizes, write one test confirming the canonical form and another protecting parts that must not be lost. Do not write tests tolerating arbitrary differences just because "the database might change it."
 
-## 16. Phản ứng với dữ liệu cũ sai và xử lý vận hành
+## 16. Handling Bad Legacy Data and Operations
 
-Một handler đọc mã không nhận diện có thể làm cả truy vấn thất bại nếu kết quả chứa dòng đó. Ứng dụng cần chọn chính sách theo nhu cầu:
+A handler encountering an unrecognized code can fail an entire query if results include that row. Applications must pick a policy based on need:
 
-- Báo lỗi và làm rõ dữ liệu cần sửa.
-- Có một mô hình giá trị không nhận diện được thiết kế rõ, giữ được thông tin cần thiết.
-- Dùng một luồng đọc thô/kiểm kê riêng để hỗ trợ sửa dữ liệu cũ.
+- Raise an error and flag data needing cleanup.
+- Use a well-designed unrecognized-value model that preserves necessary details.
+- Use a separate raw-read/inventory flow to assist cleaning legacy data.
 
-Không tự trả NORMAL hoặc null chỉ để mọi truy vấn tiếp tục chạy nếu điều đó che mất lỗi và làm thay đổi quyết định nghiệp vụ.
+Never return `NORMAL` or `null` just so queries keep running if doing so hides errors and alters business decisions.
 
-Nếu cần làm sạch dữ liệu, kiểm kê giá trị thô và bảng mã có bằng chứng trước khi chuyển đổi. Một handler không phải nơi nên bí mật UPDATE dữ liệu trong lúc đang đọc ResultSet.
+When cleaning data, inventory raw values and evidence-backed code tables before converting. A handler is never the place to secretly `UPDATE` rows while reading a `ResultSet`.
 
-Với dữ liệu nhạy cảm, log cần đủ xác định trường/định dạng lỗi mà không phát tán nguyên nội dung. Ca kiểm thử có thể xác nhận thông báo không chứa giá trị nhạy cảm nếu đó là yêu cầu của ứng dụng.
+For sensitive data, logs should identify the failing field/format without leaking raw content. Tests can verify error messages omit sensitive values if the application requires that.
 
-## 17. Quy trình xây một bộ kiểm thử cho TypeHandler
+## 17. Workflow for Building a TypeHandler Test Suite
 
-1. Viết bảng Java ↔ biểu diễn lưu trữ và chính sách null.
-2. Chọn đại lượng cần bảo toàn: giá trị, scale, instant, byte hoặc mã.
-3. Viết các ca ghi và đối chiếu dữ liệu DB thô với kỳ vọng độc lập.
-4. Tạo fixture DB không qua encoder để kiểm tra chiều đọc.
-5. Bổ sung round-trip qua Mapper thật.
-6. Tạo giá trị ngoài hợp đồng ở đúng tầng và xác nhận phản ứng cụ thể.
-7. Kiểm soát transaction, session/cache và reset fixture.
-8. Kiểm tra phạm vi đăng ký không làm những thuộc tính khác đổi hành vi.
+1. Write down the Java ↔ storage representation table and null policy.
+2. Identify the quantity to preserve: value, scale, instant, bytes, or code.
+3. Write write-side cases and compare raw DB data against independent expectations.
+4. Create DB fixtures without going through the encoder to test the read side.
+5. Add round-trip checks through real Mappers.
+6. Inject out-of-contract values at the right layer and verify concrete responses.
+7. Control transactions, session/cache lifecycles, and fixture resets.
+8. Verify registration scope does not alter behavior of unrelated properties.
 
-Các bước này tạo những bằng chứng khác nhau. Không cần biến mọi quy tắc nhỏ thành một fixture lớn, nhưng phải biết ca nào đang bảo vệ thuật toán, cấu hình, driver và tương thích dữ liệu cũ.
+Each step produces distinct evidence. You do not need to turn every tiny rule into one huge fixture, yet you must know which test protects the algorithm, configuration, driver, and legacy data compatibility.
 
-## 18. Bài tập thực hành
+## 18. Practice Exercises
 
-### Bài tập 1: phát hiện hai chiều cùng sai
+### Exercise 1: catch symmetric errors
 
-Cố ý đảo mã N/H ở cả chiều ghi và đọc trong một bản thực hành. Xác định test round-trip nào vẫn vượt qua và những ca biểu diễn thô/fixture độc lập nào sẽ phát hiện.
+Intentionally swap `N`/`H` codes on both write and read in a practice branch. Identify which round-trip test still passes and which raw-representation/independent-fixture tests catch it.
 
-### Bài tập 2: null không phải mặc định
+### Exercise 2: null is not a default
 
-Thiết kế một handler số hoặc enum có nullable. Viết những kỳ vọng phân biệt SQL NULL, số 0 hoặc mã đầu tiên và trường hợp không có dòng trong bảng.
+Design a nullable numeric or enum handler. Write assertions distinguishing SQL NULL, `0` or the first code, and a missing row in the table.
 
-### Bài tập 3: dữ liệu lỗi ở đúng tầng
+### Exercise 3: invalid data at the right layer
 
-Một cột sản xuất có CHECK chặn mã X. Đề xuất cách kiểm tra decoder với dữ liệu cũ không hợp lệ mà không vô hiệu hóa ràng buộc ở hệ thống đang chạy, đồng thời vẫn có một test riêng cho CHECK.
+A production column has a `CHECK` blocking code `X`. Propose how to test the decoder on invalid legacy data without disabling constraints in a running system, while still keeping a separate test for `CHECK`.
 
-### Bài tập 4: hợp đồng chuẩn hóa
+### Exercise 4: normalization contract
 
-Một handler cho phép chuỗi có khoảng trắng ngoài được chuẩn hóa. Viết quan hệ encode/decode mong muốn và dữ liệu giúp xác nhận chuẩn hóa có chủ đích, không làm mất nội dung bên trong.
+A handler allows strings with leading/trailing spaces to be normalized. Write the expected encode/decode relationship and test data confirming intentional normalization without altering inner content.
 
-### Bài tập 5: driver và phiên xác minh
+### Exercise 5: driver and verification session
 
-Lập một ca ghi qua Mapper, commit, đọc thô và đọc ánh xạ ở session mới. Chỉ ra vì sao đọc khác kết nối trước commit hoặc chỉ nhìn đối tượng input chưa chứng minh được TypeHandler đúng hai chiều.
+Set up a test writing via Mapper, committing, reading raw data, and reading mapped data in a new session. Explain why reading on another connection before commit or only inspecting the input object does not prove the TypeHandler works in both directions.
 
-## 19. Ghi nhớ
+## 19. Key Takeaways
 
-Kiểm thử TypeHandler cần xác nhận cả tính đối xứng và hợp đồng biểu diễn dữ liệu độc lập. Ghi–đọc cùng phiên bản có thể che một bảng mã sai ở cả hai chiều.
+TypeHandler testing must confirm both symmetry and the independent storage representation contract. Same-version write–read can mask a wrong code table on both sides.
 
-Dùng fixture thô, kiểm tra giá trị lưu thực tế, null và phản ứng với dữ liệu không hợp lệ. Kiểm soát session/giao dịch và đi qua đúng cấu hình Mapper để kết quả kiểm thử phản ánh toàn bộ đường chuyển đổi cần tin cậy.
+Use raw fixtures, check actual stored values, verify null, and test responses to invalid data. Control sessions/transactions and go through real Mapper configs so test results reflect the full conversion path you rely on.

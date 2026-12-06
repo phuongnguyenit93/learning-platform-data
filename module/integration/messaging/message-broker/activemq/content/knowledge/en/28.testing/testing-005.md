@@ -1,20 +1,20 @@
-# Kiểm thử commit, rollback, recover và phạm vi xác nhận
+# Testing Commit, Rollback, Recover, and Acknowledgment Scope
 
-> **Chương:** Kiểm thử  
-> **Phạm vi:** Kiểm chứng ranh giới giao dịch và acknowledgment của JMS trên ActiveMQ Classic/Artemis: message nào được commit, message nào bị rollback, `Session.recover()` redeliver những gì và một lời gọi `acknowledge()` xác nhận phạm vi nào. Ví dụ Java dùng **Jakarta Messaging** với Artemis client; hành vi JMS được áp dụng tương đương cho Classic khi chọn đúng namespace/API client của phiên bản đang chạy.
+> **Chapter:** Testing  
+> **Scope:** Verifying JMS transaction and acknowledgment boundaries on ActiveMQ Classic/Artemis: which messages get committed, which get rolled back, what `Session.recover()` redelivers, and what scope a single `acknowledge()` call confirms. Java examples use **Jakarta Messaging** with the Artemis client; the same JMS behaviors apply to Classic when choosing the client namespace/API matching the running version.
 
-## 1. Điều cần chứng minh trong một bài test giao dịch
+## 1. What Must Be Proved in a Transaction Test
 
-Một test “producer gửi được message” chưa chứng minh message được commit. Một test “consumer nhận được message” cũng chưa chứng minh ACK đúng thời điểm. Khi test giao dịch, phải xác định rõ:
+A test showing "the producer sent a message" does not prove the message was committed. A test showing "the consumer received a message" also does not prove ACK happened at the right time. When testing transactions, explicitly identify:
 
-- **Transaction owner:** `Session` nào đang giữ giao dịch?
-- **Operations in scope:** các lần send/receive nào thuộc transaction đó?
-- **Commit point:** thời điểm broker xác nhận kết quả?
-- **Rollback effect:** message đã nhận có được giao lại? Message đã gửi có bị loại khỏi transaction?
-- **Acknowledgment scope:** một message, tất cả message đã nhận trong session, hay tất cả operations trong transaction?
-- **Failure window:** lỗi xảy ra trước commit, trong lúc commit hay sau khi broker đã commit nhưng client chưa nhận được phản hồi?
+- **Transaction owner:** which `Session` holds the transaction?
+- **Operations in scope:** which send/receive calls belong to that transaction?
+- **Commit point:** when does the broker confirm the outcome?
+- **Rollback effect:** are received messages redelivered? Are sent messages excluded from the transaction?
+- **Acknowledgment scope:** one message, all received messages in the session, or all operations in the transaction?
+- **Failure window:** did the error occur before commit, during commit, or after the broker committed while the client missed the response?
 
-Với JMS local transaction, phạm vi là **một Session**. Một connection có thể có nhiều sessions, nhưng transaction của session A không tự bao gồm operations của session B.
+In a JMS local transaction, the scope is **a single Session**. A connection can have multiple sessions, but session A's transaction does not automatically encompass session B's operations.
 
 ```mermaid
 sequenceDiagram
@@ -35,111 +35,111 @@ sequenceDiagram
     end
 ```
 
-**Hai assertion cốt lõi:**
+**Two core assertions:**
 
-1. Nếu `commit()` trả về thành công, các send/receive thuộc transaction của session đã được commit theo semantics của provider.
-2. Nếu `rollback()` thành công, message đã nhận trong transaction chưa được xác nhận và có thể được redeliver; message được gửi trong transaction bị rollback không trở thành message đã commit ở broker.
+1. If `commit()` returns successfully, sends/receives belonging to the session's transaction have been committed per provider semantics.
+2. If `rollback()` succeeds, messages received in the transaction are unacknowledged and eligible for redelivery; messages sent in the rolled-back transaction do not become committed messages on the broker.
 
-Đây là bảo đảm ở **ranh giới JMS resource**. Nó không tự rollback database, HTTP call, file write hoặc side effect bên ngoài.
+These are guarantees at the **JMS resource boundary**. They do not automatically roll back databases, HTTP calls, file writes, or external side effects.
 
-## 2. Acknowledgment mode và phạm vi xác nhận
+## 2. Acknowledgment Modes and Confirmation Scope
 
-JMS có các acknowledgment modes phổ biến sau:
+JMS defines these common acknowledgment modes:
 
-| Mode | Thời điểm/phạm vi xác nhận | Điều cần test |
-| --- | --- | --- |
-| `AUTO_ACKNOWLEDGE` | Với synchronous receive, message được ACK khi lời gọi receive trả message thành công; với listener, ACK sau khi callback hoàn tất bình thường | Caller không thể coi việc nhận object là một transaction bao trùm business DB |
-| `CLIENT_ACKNOWLEDGE` | Gọi `Message.acknowledge()` sẽ ACK **tất cả messages đã được session đó nhận**, không chỉ message object đang gọi | ACK message thứ hai có thể xác nhận cả message thứ nhất |
-| `DUPS_OK_ACKNOWLEDGE` | Provider được phép lazy acknowledge; ứng dụng phải chấp nhận duplicate delivery | Không dùng khi cần xác nhận từng message chính xác |
-| `SESSION_TRANSACTED` | Không phải ack mode thông thường; commit/rollback của session xác nhận hoặc hoàn tác toàn bộ JMS operations trong transaction | Test cả send và receive trên cùng session |
+| Mode | Confirmation timing / scope | What to test |
+|---|---|---|
+| `AUTO_ACKNOWLEDGE` | With synchronous receive, the message is ACKed when receive returns the message; with a listener, ACK happens after the callback finishes normally | Callers cannot treat receiving the object as a transaction covering a business DB |
+| `CLIENT_ACKNOWLEDGE` | Calling `Message.acknowledge()` ACKs **all messages already received by that session**, not only the message object invoked | ACKing the second message also confirms the first message |
+| `DUPS_OK_ACKNOWLEDGE` | Provider is allowed lazy acknowledgment; application must tolerate duplicate delivery | Do not use when exact per-message confirmation is required |
+| `SESSION_TRANSACTED` | Not a standard ack mode; session commit/rollback confirms or undoes all JMS operations in the transaction | Test both send and receive on the same session |
 
 ### 2.1. AUTO_ACKNOWLEDGE
 
-Với `MessageConsumer.receive()`, khi method trả về message, chế độ auto-ack đồng bộ xác nhận message theo quy tắc JMS. Vì vậy đoạn code sau có failure window:
+With `MessageConsumer.receive()`, when the method returns a message, synchronous auto-ack confirms the message under JMS rules. Therefore, the following code has a failure window:
 
 ```java
 Message message = consumer.receive(2_000L);
 if (message != null) {
-    database.updateOrder(parse(message)); // Có thể ném exception.
+    database.updateOrder(parse(message)); // May throw an exception.
 }
 ```
 
-Nếu DB lỗi sau khi receive đã hoàn tất, ứng dụng **không được giả định** broker sẽ redeliver message. Muốn gắn ACK với kết quả xử lý, dùng transacted session hoặc listener container có transaction phù hợp.
+If the DB fails after receive has completed, the application **must not assume** the broker will redeliver the message. To tie ACK to processing outcome, use a transacted session or a listener container with matching transaction settings.
 
-Với `MessageListener`, callback trả về bình thường là ranh giới để auto-ack. Nếu callback ném exception, hành vi retry/redelivery phụ thuộc provider và cấu hình; test trực tiếp trên broker/version triển khai.
+With `MessageListener`, returning normally from the callback is the boundary for auto-ack. If the callback throws an exception, retry/redelivery behavior depends on the provider and configuration; test directly against your deployed broker/version.
 
-### 2.2. CLIENT_ACKNOWLEDGE là ACK tích lũy theo session
+### 2.2. CLIENT_ACKNOWLEDGE Is Cumulative per Session
 
-Đây là lỗi thường gặp khi lập trình viên tưởng `message.acknowledge()` chỉ xác nhận đúng một message:
+A common mistake is assuming `message.acknowledge()` confirms only that single message:
 
 ```java
 Message first = consumer.receive(1_000L);
 Message second = consumer.receive(1_000L);
 
-// Gọi trên second nhưng xác nhận tất cả messages đã nhận
-// trong cùng session kể từ lần acknowledge gần nhất.
+// Called on second, yet confirms all messages received
+// in the same session since the last acknowledge.
 second.acknowledge();
 ```
 
-Sau lệnh trên, cả `first` và `second` đều thuộc phạm vi đã ACK. Nếu muốn ACK riêng từng message, `CLIENT_ACKNOWLEDGE` chuẩn JMS không cung cấp semantics đó; hãy thiết kế transaction/batch phù hợp hoặc dùng extension riêng của provider khi chấp nhận phụ thuộc vendor.
+After that call, both `first` and `second` are within the ACKed scope. If you want per-message ACK, standard JMS `CLIENT_ACKNOWLEDGE` does not provide that semantic; design transactions/batches accordingly or use provider-specific extensions when vendor coupling is acceptable.
 
-### 2.3. SESSION_TRANSACTED không dùng acknowledge thủ công
+### 2.3. SESSION_TRANSACTED Does Not Use Manual Acknowledge
 
 ```java
 Session session = connection.createSession(
         true, Session.SESSION_TRANSACTED);
 
-// send/receive thuộc transaction của session này.
+// send/receive belong to this session's transaction.
 producer.send(message);
 Message received = consumer.receive(1_000L);
 
-session.commit();   // Chốt operations của session.
+session.commit();   // Commit session operations.
 ```
 
-Khi `transacted=true`, tham số acknowledgment mode không được dùng như một mode ACK độc lập. Không gọi `message.acknowledge()` để thay thế `commit()`. `commit()` và `rollback()` chỉ hợp lệ với transacted session; `recover()` không phải cách rollback transaction.
+When `transacted=true`, the acknowledgment mode parameter is not used as an independent ACK mode. Do not call `message.acknowledge()` in place of `commit()`. `commit()` and `rollback()` are valid only on transacted sessions; `recover()` is not how you roll back a transaction.
 
-## 3. Phân biệt commit(), rollback() và recover()
+## 3. Distinguishing commit(), rollback(), and recover()
 
-Ba thao tác có tên gần nhau nhưng ý nghĩa khác nhau:
+Three APIs with similar names have distinct meanings:
 
-| API | Dùng trên session | Tác động |
-| --- | --- | --- |
-| `Session.commit()` | Transacted session | Commit tất cả messages được gửi và xác nhận tất cả messages được nhận trong transaction hiện tại |
-| `Session.rollback()` | Transacted session | Rollback các sends/receives của transaction; consumed messages đủ điều kiện redelivery |
-| `Session.recover()` | Non-transacted session | Dừng delivery rồi khởi động lại từ message chưa ACK đầu tiên; các messages chưa ACK được redeliver |
-| `XAResource.recover()` | XA resource, do transaction manager điều phối | Liệt kê XIDs đang ở trạng thái in-doubt để transaction manager phục hồi |
+| API | Used on session | Effect |
+|---|---|---|
+| `Session.commit()` | Transacted session | Commits all sent messages and acknowledges all received messages in the current transaction |
+| `Session.rollback()` | Transacted session | Rolls back sends/receives in the transaction; consumed messages become eligible for redelivery |
+| `Session.recover()` | Non-transacted session | Stops delivery and restarts from the first unacknowledged message; unacked messages are redelivered |
+| `XAResource.recover()` | XA resource, coordinated by transaction manager | Lists in-doubt XIDs for the transaction manager to recover |
 
-### 3.1. Rollback trong transacted session
+### 3.1. Rollback in a Transacted Session
 
-- Message được **gửi** nhưng chưa commit sẽ không được coi là message đã commit.
-- Message được **nhận** nhưng transaction chưa commit sẽ không được xác nhận; rollback khiến message có thể được giao lại.
-- Nếu cùng một session vừa nhận request vừa gửi response, rollback có thể hoàn tác cả hai phía JMS trong cùng local transaction.
-- Những thao tác trên một session khác, dù cùng connection, không tự rollback theo.
+- Messages **sent** but uncommitted are not treated as committed messages.
+- Messages **received** while the transaction is uncommitted remain unacknowledged; rollback makes them eligible for redelivery.
+- If the same session both receives a request and sends a response, rollback can undo both JMS sides within the same local transaction.
+- Operations on another session, even on the same connection, do not automatically roll back with it.
 
-### 3.2. Recover trong non-transacted session
+### 3.2. Recover in a Non-Transacted Session
 
-`Session.recover()` không hoàn tác producer send và không phải broker restart. Nó yêu cầu provider redeliver những messages đã được giao nhưng chưa được acknowledge trong session đó.
+`Session.recover()` does not undo producer sends and is not a broker restart. It instructs the provider to redeliver messages that were delivered but not yet acknowledged in that session.
 
-- Dùng trong non-transacted session, điển hình với `CLIENT_ACKNOWLEDGE`.
-- Messages đã ACK trước đó không bị redeliver bởi lần recover sau.
-- Không gọi `recover()` trên transacted session; dùng `rollback()`.
-- Recover không thể “lấy lại” một message đã được auto-ack hoặc client-ack thành công.
+- Used in non-transacted sessions, typically with `CLIENT_ACKNOWLEDGE`.
+- Previously ACKed messages are not redelivered by a later recover call.
+- Do not call `recover()` on a transacted session; use `rollback()`.
+- Recover cannot "take back" a message that was already auto-acked or client-acked successfully.
 
-### 3.3. Broker recovery và XA recovery là chuyện khác
+### 3.3. Broker Recovery and XA Recovery Are Different Matters
 
-Từ “recover” có ít nhất ba ngữ cảnh:
+The word "recover" has at least three contexts:
 
-1. **JMS session recover:** yêu cầu redelivery của messages chưa ACK trong session non-transacted.
-2. **Broker restart recovery:** broker khôi phục journal/persistent state và transaction records sau khi process/storage khởi động lại.
-3. **XA transaction recovery:** transaction manager hỏi các XA resources về các XIDs đã prepare nhưng chưa hoàn tất, sau đó quyết định commit/rollback theo transaction log.
+1. **JMS session recover:** requests redelivery of unacknowledged messages in a non-transacted session.
+2. **Broker restart recovery:** the broker recovers its journal/persistent state and transaction records after process/storage restart.
+3. **XA transaction recovery:** the transaction manager queries XA resources for prepared-but-unfinished XIDs and decides commit/rollback from its transaction log.
 
-Một test gọi `session.recover()` không chứng minh broker restart recovery. Một broker restart thành công cũng không chứng minh XA in-doubt transactions được hoàn tất đúng.
+A test calling `session.recover()` does not prove broker restart recovery. Likewise, a successful broker restart does not prove XA in-doubt transactions finish properly.
 
-## 4. Dựng môi trường kiểm thử Artemis Jakarta JMS
+## 4. Setting Up an Artemis Jakarta JMS Test Environment
 
-Ví dụ code dưới đây dùng Java 17+, Jakarta Messaging và Artemis Jakarta client. Queue test phải được provision trước hoặc broker lab phải bật auto-create phù hợp. Không chạy test trên queue nghiệp vụ đang có consumer khác.
+The code examples below use Java 17+, Jakarta Messaging, and the Artemis Jakarta client. Test queues must be pre-provisioned, or the lab broker must have appropriate auto-create enabled. Never run tests against business queues that have other consumers.
 
-Maven dependency:
+Maven dependencies:
 
 ```xml
 <dependency>
@@ -155,7 +155,7 @@ Maven dependency:
 </dependency>
 ```
 
-Cấu hình test lấy URL/credentials từ môi trường:
+Test configuration reads URL/credentials from environment variables:
 
 ```text
 ARTEMIS_URL=tcp://127.0.0.1:61616
@@ -163,7 +163,7 @@ ARTEMIS_USER=test-user
 ARTEMIS_PASSWORD=<secret-from-test-environment>
 ```
 
-Ví dụ factory helper:
+Factory helper example:
 
 ```java
 import org.apache.activemq.artemis.jms.client.ActiveMQConnectionFactory;
@@ -194,16 +194,16 @@ final class TestConnections {
 }
 ```
 
-Artemis Jakarta client dùng package `jakarta.jms`. ActiveMQ Classic có các dòng client/major version với namespace khác nhau; nếu dùng Classic 5.x `javax.jms`, phải đổi imports và dependency tương ứng. **Không trộn `javax.jms` và `jakarta.jms` trong cùng một code path Spring Boot 3.x.** Các assertion về transaction scope dưới đây vẫn là những semantics JMS cần kiểm chứng trên client/broker thực tế.
+The Artemis Jakarta client uses the `jakarta.jms` package. ActiveMQ Classic has different client lines/major versions with different namespaces; if using Classic 5.x `javax.jms`, change imports and dependencies accordingly. **Do not mix `javax.jms` and `jakarta.jms` in the same Spring Boot 3.x code path.** The transaction-scope assertions below remain the JMS semantics to verify against the actual client/broker.
 
-## 5. Test rollback send và redelivery khi rollback receive
+## 5. Testing Send Rollback and Redelivery on Receive Rollback
 
-Test này chứng minh hai hướng riêng:
+This test proves two separate directions:
 
-- Producer gửi trong transacted session rồi rollback → message không được publish như một committed send.
-- Consumer nhận message rồi rollback → message được redeliver, với `JMSRedelivered=true`.
+- Producer sends in a transacted session and rolls back -> the message is not published as a committed send.
+- Consumer receives the message and rolls back -> the message is redelivered with `JMSRedelivered=true`.
 
-Ví dụ JUnit 5:
+JUnit 5 example:
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -250,7 +250,7 @@ class JmsCommitRollbackIT {
 
                     connection.start();
 
-                    // 1. Send rồi rollback: message không được commit.
+                    // 1. Send then roll back: message must not commit.
                     TextMessage discarded =
                             producerTx.createTextMessage("discard-me");
                     producer.send(discarded);
@@ -260,7 +260,7 @@ class JmsCommitRollbackIT {
                     assertNull(absent,
                             "Rolled-back send must not become visible");
 
-                    // 2. Send rồi commit: message trở nên có thể nhận.
+                    // 2. Send then commit: message becomes receivable.
                     TextMessage committed =
                             producerTx.createTextMessage("redeliver-me");
                     committed.setStringProperty("eventId", "evt-1001");
@@ -273,7 +273,7 @@ class JmsCommitRollbackIT {
                             firstDelivery.getStringProperty("eventId"));
                     assertFalse(firstDelivery.getJMSRedelivered());
 
-                    // 3. Consumer rollback: lần nhận này chưa được ACK.
+                    // 3. Consumer rollback: this receive is not ACKed.
                     consumerTx.rollback();
 
                     Message secondDelivery = consumer.receive(2_000L);
@@ -282,7 +282,7 @@ class JmsCommitRollbackIT {
                             secondDelivery.getStringProperty("eventId"));
                     assertTrue(secondDelivery.getJMSRedelivered());
 
-                    // Chốt lần nhận thứ hai để test không để lại inflight.
+                    // Commit second receive so test leaves no inflight.
                     consumerTx.commit();
                 }
             } finally {
@@ -296,19 +296,19 @@ class JmsCommitRollbackIT {
 }
 ```
 
-**Điều kiện để test có kết quả xác định:**
+**Conditions for deterministic test results:**
 
-- Queue name duy nhất cho từng test; queue đã tồn tại hoặc auto-create được bật.
-- Không có consumer thứ hai đọc cùng queue.
-- Broker dùng cùng protocol/client API với test; không đổi acknowledgment mode giữa các lần nhận.
-- Message persistent/durable nếu test cần kiểm chứng qua restart; test trên chỉ kiểm tra transaction trong phiên hoạt động.
-- `receive(300)` là timeout chờ trong test, không phải cơ chế xác nhận message đã bị xóa vĩnh viễn. Queue test phải cô lập để không có message cũ.
+- Unique queue name per test; queue pre-exists or auto-create is enabled.
+- No second consumer reading the same queue.
+- Broker uses the same protocol/client API as the test; do not change acknowledgment modes between receives.
+- Use persistent/durable messages if the test needs to verify across restarts; the test above only verifies transactions within an active session.
+- `receive(300)` is a wait timeout in the test, not proof that the message was permanently deleted. Test queues must be isolated so no stale messages exist.
 
-`JMSRedelivered` là cờ chuẩn để nhận biết lần giao lại. Có thể đọc thêm property `JMSXDeliveryCount` nếu provider hỗ trợ để quan sát số lần giao; không nên dùng con số delivery count làm business idempotency key.
+`JMSRedelivered` is the standard flag identifying a redelivery. You can also read the `JMSXDeliveryCount` property if the provider supports it to observe delivery counts; do not use the delivery count as a business idempotency key.
 
-## 6. Kiểm thử phạm vi CLIENT_ACKNOWLEDGE và recover()
+## 6. Testing CLIENT_ACKNOWLEDGE Scope and recover()
 
-Bài test sau gửi ba messages, nhận hai messages rồi gọi `acknowledge()` trên message thứ hai. Assertion cần chứng minh **cả hai message đầu đã được ACK**. Message thứ ba được nhận nhưng chưa ACK; gọi `recover()` rồi nhận lại.
+The following test sends three messages, receives two messages, and calls `acknowledge()` on the second message. Assertions must prove **both of the first two messages were ACKed**. The third message is received without ACK; `recover()` is called and it is received again.
 
 ```java
 import static org.junit.jupiter.api.Assertions.*;
@@ -365,14 +365,14 @@ class ClientAcknowledgeRecoverIT {
                     assertNotNull(one);
                     assertNotNull(two);
 
-                    // ACK tích lũy tất cả messages đã nhận trong session.
+                    // Cumulative ACK for all messages received in the session.
                     two.acknowledge();
 
                     Message three = consumer.receive(2_000L);
                     assertNotNull(three);
                     assertEquals("three", ((TextMessage) three).getText());
 
-                    // Chỉ message chưa ACK (three) được redeliver.
+                    // Only the unacked message (three) is redelivered.
                     clientAckSession.recover();
 
                     Message redelivered = consumer.receive(2_000L);
@@ -383,7 +383,7 @@ class ClientAcknowledgeRecoverIT {
 
                     redelivered.acknowledge();
 
-                    // one và two không được xuất hiện lại.
+                    // one and two must not reappear.
                     assertNull(consumer.receive(300L));
                 }
             } finally {
@@ -397,16 +397,16 @@ class ClientAcknowledgeRecoverIT {
 }
 ```
 
-Test này phân biệt hai assertion:
+This test distinguishes two assertions:
 
-- `two.acknowledge()` xác nhận **one và two**, vì cả hai được nhận bởi `clientAckSession` kể từ lần ACK trước.
-- `clientAckSession.recover()` chỉ làm redeliver **three**, vì message đó chưa được acknowledge.
+- `two.acknowledge()` confirms **one and two**, because both were received by `clientAckSession` since the previous ACK.
+- `clientAckSession.recover()` redelivers only **three**, because that message has not yet been acknowledged.
 
-Không gọi `recover()` trên `SESSION_TRANSACTED`. Nếu test dùng `AUTO_ACKNOWLEDGE`, các synchronous receives đã được ACK khi trả về, nên không còn ba messages chưa ACK để recover.
+Do not call `recover()` on `SESSION_TRANSACTED`. If a test uses `AUTO_ACKNOWLEDGE`, synchronous receives are already ACKed upon return, leaving no three unacked messages to recover.
 
-## 7. Kiểm thử atomicity của receive request + send reply trong một session
+## 7. Testing Atomicity of Receive Request + Send Reply in One Session
 
-Một mẫu tích hợp quan trọng là worker đọc request, gửi response rồi commit. Nếu reply send thất bại trước commit, rollback phải làm cho request đủ điều kiện redelivery và response chưa được commit.
+An important integration pattern is a worker that reads a request, sends a response, and then commits. If sending the reply fails before commit, rollback must make the request eligible for redelivery while leaving the response uncommitted.
 
 ```java
 import jakarta.jms.Connection;
@@ -448,7 +448,7 @@ public final class TransactionalReplyWorker {
                     response.setJMSCorrelationID(correlationId);
                     producer.send(response);
 
-                    // Cùng session: ACK request + commit reply.
+                    // Same session: ACK request + commit reply.
                     tx.commit();
                     return true;
                 } catch (Exception failure) {
@@ -463,11 +463,11 @@ public final class TransactionalReplyWorker {
 }
 ```
 
-**Giới hạn bảo đảm:** request receive và reply send nằm trong cùng một JMS session transaction nên broker có thể commit/rollback hai thao tác JMS cùng nhau. Nếu worker đồng thời cập nhật database bằng JDBC connection bình thường, database **không** tự tham gia transaction JMS. Muốn atomic giữa DB và broker cần XA/JTA hoặc thiết kế outbox/inbox.
+**Guarantee boundary:** receiving the request and sending the reply are in the same JMS session transaction, so the broker can commit/roll back both JMS operations together. If the worker also updates a database over a regular JDBC connection, the database does **not** automatically participate in the JMS transaction. Atomicity between a DB and broker requires XA/JTA or an outbox/inbox design.
 
-## 8. Spring JMS: cấu hình listener transacted và test exception
+## 8. Spring JMS: Configuring Transacted Listeners and Testing Exceptions
 
-Trong Spring, `DefaultMessageListenerContainer` có thể quản lý một transacted JMS session cho mỗi listener invoker. Cấu hình factory riêng giúp ý định rõ ràng:
+In Spring, `DefaultMessageListenerContainer` can manage a transacted JMS session per listener invoker. Configuring a dedicated factory makes the intent explicit:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -509,29 +509,29 @@ class PaymentCommandListener {
             throw new IllegalStateException("Simulated handler failure");
         }
 
-        // Khi handler hoàn tất bình thường, listener transaction commit.
-        // Khi exception thoát ra, listener container rollback session.
+        // When handler completes normally, listener transaction commits.
+        // When exception escapes, listener container rolls back session.
         applyBusinessOperation(body);
     }
 
     private void applyBusinessOperation(String body) {
-        // Ví dụ: validate và xử lý nghiệp vụ.
+        // Example: validate and run business logic.
     }
 }
 ```
 
-**Assertion cho integration test:**
+**Assertions for integration tests:**
 
-1. Gửi message `ok-1`; listener xử lý thành công, message được commit/ACK.
-2. Gửi message `force-failure-1`; handler ném exception, session rollback và message có thể redeliver.
-3. Quan sát `JMSRedelivered`/delivery count, redelivery delay và giới hạn retry của broker.
-4. Sau số lần thử được cấu hình, kiểm tra message được xử lý theo policy dead-letter/poison-message của broker.
+1. Send message `ok-1`; listener succeeds and message is committed/ACKed.
+2. Send message `force-failure-1`; handler throws an exception, session rolls back, and message can redeliver.
+3. Observe `JMSRedelivered`/delivery count, redelivery delay, and broker retry limit.
+4. After the configured attempt limit, verify the message is handled per the broker's dead-letter/poison-message policy.
 
-Exception không tự động bảo đảm retry vô hạn hay đưa message vào DLQ ngay lập tức. Số lần redelivery, delay và dead-letter address/queue do cấu hình broker/provider quyết định; test phải khớp policy đang dùng.
+Throwing an exception does not automatically guarantee infinite retries or immediate DLQ routing. Redelivery counts, delays, and dead-letter addresses/queues are governed by broker/provider configuration; tests must match the active policy.
 
-## 9. Spring JmsTransactionManager không phải XA
+## 9. Spring JmsTransactionManager Is Not XA
 
-Nếu chỉ cần transaction trong **một JMS ConnectionFactory**, Spring có `JmsTransactionManager`:
+If you only need transactions within **one JMS ConnectionFactory**, Spring provides `JmsTransactionManager`:
 
 ```java
 import jakarta.jms.ConnectionFactory;
@@ -552,7 +552,7 @@ class LocalJmsTransactionConfig {
 }
 ```
 
-Sử dụng:
+Usage:
 
 ```java
 import org.springframework.jms.core.JmsTemplate;
@@ -571,40 +571,40 @@ class EventPublisher {
     public void publish(String eventId) {
         jmsTemplate.convertAndSend("lab.events",
                 "event:" + eventId);
-        // RuntimeException thoát khỏi method sẽ rollback local JMS tx.
+        // RuntimeException escaping the method rolls back the local JMS tx.
     }
 }
 ```
 
-`JmsTransactionManager` ràng buộc một JMS connection/session vào thread hiện tại để `JmsTemplate` tham gia local JMS transaction. Nó **không** phối hợp atomic với một `DataSourceTransactionManager` riêng. Nếu method ghi database rồi gửi JMS, hai resource manager có thể commit ở các thời điểm khác nhau.
+`JmsTransactionManager` binds a JMS connection/session to the current thread so `JmsTemplate` participates in the local JMS transaction. It **does not** coordinate atomically with a separate `DataSourceTransactionManager`. If a method writes to a database and then sends JMS, the two resource managers can commit at different times.
 
-### 9.1. Khi nào cần XA/JTA?
+### 9.1. When Is XA/JTA Needed?
 
-Nếu yêu cầu một transaction atomic qua **JMS + XA-capable database**, cần:
+If a single atomic transaction across **JMS + an XA-capable database** is required, you need:
 
-- XA-capable JMS connection factory của provider.
-- XA datasource cho database.
-- JTA transaction manager (ví dụ transaction manager hỗ trợ XA) được cấu hình đúng.
-- Transaction log/object store bền vững để phục hồi giao dịch in-doubt.
-- Test crash ở các pha prepare/commit và kiểm tra recovery sau restart.
+- Provider's XA-capable JMS connection factory.
+- XA datasource for the database.
+- A properly configured JTA transaction manager (e.g., an XA-capable transaction manager).
+- Persistent transaction log/object store to recover in-doubt transactions.
+- Crash tests during prepare/commit phases and recovery verification after restart.
 
-Ở XA two-phase commit, transaction manager điều phối các XA resources qua `prepare` rồi `commit`/`rollback`. Nếu process chết sau prepare, resource có thể giữ transaction in-doubt cho đến khi transaction manager khởi động lại và chạy XA recovery.
+In XA two-phase commit, the transaction manager coordinates XA resources through `prepare` and then `commit`/`rollback`. If the process dies after prepare, resources can hold in-doubt transactions until the transaction manager restarts and runs XA recovery.
 
-**Không** gọi `XAResource.recover()` tùy tiện từ business code để “thử redelivery”. Đây là API phục hồi transaction dành cho transaction manager; nó xử lý XIDs, không phải JMS message delivery.
+**Never** call `XAResource.recover()` arbitrarily from business code to "retry redelivery." That is a transaction-recovery API for transaction managers; it handles XIDs, not JMS message delivery.
 
-Nếu không bắt buộc XA, transactional outbox thường đơn giản hơn: ghi business row và outbox row trong cùng DB transaction; publisher riêng chuyển outbox event sang broker, consumer idempotent theo event ID.
+If XA is not mandatory, a transactional outbox is usually simpler: write the business row and outbox row in the same DB transaction; a separate relay publishes outbox events to the broker, and consumers are idempotent by event ID.
 
-## 10. Kiểm thử failure window và commit outcome không rõ
+## 10. Testing Failure Windows and Unknown Commit Outcomes
 
-Có ba thời điểm phải phân biệt:
+Three points must be distinguished:
 
-| Điểm lỗi | Điều có thể kết luận | Cần kiểm thử |
-| --- | --- | --- |
-| Trước khi gọi commit | Transaction chưa được yêu cầu chốt; rollback/connection close có thể giải phóng state | Message không xuất hiện như committed send; consumed message đủ điều kiện redelivery |
-| Broker đã nhận commit và trả thành công | Transaction đã commit theo session/provider contract | Message đã gửi có thể được nhận; consumed message đã xác nhận |
-| Client mất kết nối trong lúc commit | **Outcome có thể không rõ với caller** | Đối chiếu eventId/transaction log; không retry mù bằng ID mới |
+| Failure point | What can be concluded | What to test |
+|---|---|---|
+| Before calling commit | Transaction has not yet been asked to commit; rollback/connection close can release state | Sent message does not appear as committed; consumed message is eligible for redelivery |
+| Broker received commit and returned success | Transaction committed per session/provider contract | Sent message can be received; consumed message is acknowledged |
+| Client loses connection during commit | **Outcome may be unknown to the caller** | Reconcile `eventId`/transaction log; never blind-retry with a new ID |
 
-Ví dụ failure window:
+Failure window example:
 
 ```mermaid
 sequenceDiagram
@@ -619,48 +619,48 @@ sequenceDiagram
     App->>Broker: reconnect and query/reconcile
 ```
 
-Nếu ứng dụng retry bằng event ID mới, có thể tạo business duplicate dù lần commit đầu đã thành công. Dùng **stable eventId**, inbox/deduplication ở consumer hoặc đối soát trạng thái trước khi retry. Không suy ra “commit thất bại” chỉ từ exception phía client khi mất mạng đúng lúc commit.
+If the application retries using a new event ID, it can create a business duplicate even though the first commit succeeded. Use a **stable eventId**, consumer inbox/deduplication, or state reconciliation before retrying. Do not conclude "commit failed" solely from a client exception when the network drops right during commit.
 
-## 11. Ma trận kiểm thử tối thiểu cho Classic và Artemis
+## 11. Minimum Test Matrix for Classic and Artemis
 
-| Ca kiểm thử | JMS setup | Assertion |
-| --- | --- | --- |
-| Commit producer send | Transacted producer session → send → commit | Consumer khác nhận được message |
-| Rollback producer send | Transacted producer session → send → rollback | Message không xuất hiện như committed send |
-| Commit consumer receive | Transacted consumer session → receive → commit | Message không bị redeliver |
-| Rollback consumer receive | Transacted consumer session → receive → rollback | Message được redeliver, `JMSRedelivered=true` |
-| Client ACK scope | Non-transacted `CLIENT_ACKNOWLEDGE`; nhận 2, ACK message 2 | Cả 2 message đã nhận đều được ACK |
-| Recover non-transacted | Nhận message chưa ACK → `recover()` | Message chưa ACK được redeliver |
-| Recover transacted | Gọi `recover()` trên transacted session | Bị từ chối; phải dùng `rollback()` |
-| Atomic request/reply | Cùng transacted session nhận request + gửi reply | Commit chốt cả hai; rollback hoàn tác cả hai |
-| Listener exception | Transacted listener ném exception | Rollback/redelivery theo broker policy |
-| Broker restart | Persistent message và transaction test | Xác minh journal recovery, inflight/redelivery |
-| XA in-doubt | XA/JTA, fault injection quanh prepare/commit | Transaction manager phục hồi XID đúng |
+| Test case | JMS setup | Assertion |
+|---|---|---|
+| Commit producer send | Transacted producer session -> send -> commit | Another consumer receives the message |
+| Rollback producer send | Transacted producer session -> send -> rollback | Message does not appear as a committed send |
+| Commit consumer receive | Transacted consumer session -> receive -> commit | Message is not redelivered |
+| Rollback consumer receive | Transacted consumer session -> receive -> rollback | Message is redelivered, `JMSRedelivered=true` |
+| Client ACK scope | Non-transacted `CLIENT_ACKNOWLEDGE`; receive 2, ACK message 2 | Both received messages are ACKed |
+| Recover non-transacted | Receive unacked message -> `recover()` | Unacked message is redelivered |
+| Recover transacted | Call `recover()` on transacted session | Rejected; must use `rollback()` |
+| Atomic request/reply | Same transacted session receives request + sends reply | Commit finalizes both; rollback undoes both |
+| Listener exception | Transacted listener throws exception | Rollback/redelivery per broker policy |
+| Broker restart | Persistent messages and transaction test | Verify journal recovery, inflight/redelivery |
+| XA in-doubt | XA/JTA, fault injection around prepare/commit | Transaction manager recovers XID properly |
 
-Chạy cùng assertion trên cả Classic và Artemis nhưng dùng **client artifacts/protocol tương thích** với từng broker. Không dùng một `javax.jms` binary rồi kết luận nó tương thích Jakarta chỉ vì tên class tương tự. Ghi lại broker version, client version, protocol, persistence mode và acknowledgment mode trong test report.
+Run the same assertions on both Classic and Artemis, using **client artifacts/protocols compatible** with each broker. Do not use a single `javax.jms` binary and claim Jakarta compatibility merely because class names look similar. Record broker version, client version, protocol, persistence mode, and acknowledgment mode in the test report.
 
-## 12. Checklist khi viết test commit/rollback/recover
+## 12. Checklist When Writing Commit/Rollback/Recover Tests
 
-- [ ] Mỗi test dùng queue riêng hoặc queue name duy nhất; không có competing consumer ngoài ý muốn.
-- [ ] Xác định rõ session nào sở hữu producer/consumer và transaction.
-- [ ] Không share một `Session` giữa nhiều threads.
-- [ ] Test `commit()` cho cả send và receive, không chỉ kiểm tra method không ném exception.
-- [ ] Test `rollback()` send và rollback receive bằng quan sát từ session/consumer khác.
-- [ ] Dùng `JMSRedelivered` để kiểm tra redelivery; delivery count chỉ là tín hiệu bổ sung.
-- [ ] Test `CLIENT_ACKNOWLEDGE` với hai message để chứng minh ACK tích lũy theo session.
-- [ ] Chỉ dùng `Session.recover()` với non-transacted session; transacted session dùng `rollback()`.
-- [ ] Phân biệt local JMS transaction với JDBC transaction và XA/JTA.
-- [ ] Kiểm thử exception trong listener và policy redelivery/DLQ đang chạy.
-- [ ] Có test crash/disconnect quanh commit để xử lý outcome không rõ và duplicate.
-- [ ] Không dùng session recover để thay broker restart recovery hoặc XA recovery.
-- [ ] Ghi rõ client namespace (`javax.jms` hay `jakarta.jms`) và protocol khi chạy trên Classic/Artemis.
+- [ ] Each test uses its own queue or unique queue name; no unintended competing consumers.
+- [ ] Explicitly identify which session owns producers/consumers and transactions.
+- [ ] Never share a `Session` across multiple threads.
+- [ ] Test `commit()` for both sends and receives, rather than just checking that the method throws no exception.
+- [ ] Test `rollback()` of sends and receives by observing from another session/consumer.
+- [ ] Use `JMSRedelivered` to verify redelivery; delivery count is only a supplementary signal.
+- [ ] Test `CLIENT_ACKNOWLEDGE` with two messages to prove cumulative session-scoped ACK.
+- [ ] Use `Session.recover()` only on non-transacted sessions; transacted sessions use `rollback()`.
+- [ ] Distinguish local JMS transactions from JDBC transactions and XA/JTA.
+- [ ] Test exceptions in listeners against active redelivery/DLQ policies.
+- [ ] Include crash/disconnect tests around commit to handle unknown outcomes and duplicates.
+- [ ] Never substitute session recover for broker restart recovery or XA recovery.
+- [ ] Record the client namespace (`javax.jms` or `jakarta.jms`) and protocol when running on Classic/Artemis.
 
-## Tài liệu tham khảo
+## References
 
-1. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): transaction, acknowledgment modes, `Session.recover()` và message redelivery.
+1. [Jakarta Messaging 3.1 Specification](https://jakarta.ee/specifications/messaging/3.1/jakarta-messaging-spec-3.1.html): transactions, acknowledgment modes, `Session.recover()`, and message redelivery.
 2. [Jakarta Messaging API — Session](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/session): `commit`, `rollback`, `recover`, transaction scope.
-3. [Jakarta Messaging API — Message](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message): `acknowledge`, `JMSRedelivered` và headers.
+3. [Jakarta Messaging API — Message](https://jakarta.ee/specifications/messaging/3.1/apidocs/jakarta.messaging/jakarta/jms/message): `acknowledge`, `JMSRedelivered`, and headers.
 4. [Spring Framework — JMS Transactions](https://docs.spring.io/spring-framework/reference/integration/jms/receiving.html): listener container transaction behavior.
 5. [Spring Framework — JmsTransactionManager API](https://docs.spring.io/spring-framework/docs/6.2.0/javadoc-api/org/springframework/jms/connection/JmsTransactionManager.html): local JMS transaction management.
-6. [Apache ActiveMQ Artemis — Transactions](https://artemis.apache.org/components/artemis/documentation/latest/transactions.html): transaction semantics và recovery.
-7. [Apache ActiveMQ Classic — Message Redelivery and DLQ](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): redelivery policy và poison ACK.
+6. [Apache ActiveMQ Artemis — Transactions](https://artemis.apache.org/components/artemis/documentation/latest/transactions.html): transaction semantics and recovery.
+7. [Apache ActiveMQ Classic — Message Redelivery and DLQ](https://activemq.apache.org/components/classic/documentation/message-redelivery-and-dlq-handling): redelivery policies and poison ACK.

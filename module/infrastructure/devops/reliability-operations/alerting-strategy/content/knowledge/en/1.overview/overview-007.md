@@ -1,174 +1,174 @@
-# Mối quan hệ giữa cảnh báo, SLI, SLO và ngân sách lỗi
+# The Relationship Between Alerting, SLIs, SLOs, and Error Budgets
 
-Một hệ thống cảnh báo vận hành tốt phải trả lời được ba câu hỏi: người dùng đang gặp vấn đề gì, vấn đề đó đe dọa mục tiêu độ tin cậy đến mức nào, và đội nào cần làm gì ngay bây giờ? SLI, SLO và ngân sách lỗi cung cấp cơ sở đo lường cho các câu hỏi ấy; cảnh báo biến kết quả đo lường thành tín hiệu để con người hành động.
+A good operational alerting system must answer three questions: what problem are users experiencing, how severely does that problem threaten reliability goals, and which team needs to do what right now? SLIs, SLOs, and error budgets provide the measurement foundation for those questions; alerts turn measurement results into signals for human action.
 
-Trong chiến lược cảnh báo vận hành, mục tiêu không phải là phát thông báo cho mọi biến động của hạ tầng. Mục tiêu là phát hiện sớm sự suy giảm có ý nghĩa đối với người dùng, định tuyến tín hiệu đến đúng đội trực, cung cấp runbook đủ rõ để xử lý và kiểm thử toàn bộ đường truyền cảnh báo.
+In an operational alerting strategy, the goal is not to send notifications for every infrastructure fluctuation. The goal is to detect meaningful user-facing degradation early, route signals to the right on-call team, provide runbooks clear enough to act on, and test the entire alerting pipeline.
 
-Bài học thuộc phạm vi `DEVOPS_ALERTING_STRATEGY`: thiết kế cảnh báo vận hành có thể hành động dựa trên tín hiệu sức khỏe dịch vụ, SLO và mức độ ảnh hưởng tới người dùng.
+This lesson falls within `DEVOPS_ALERTING_STRATEGY`: designing actionable operational alerts based on service health signals, SLOs, and user impact.
 
-Sau bài học này, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt SLI, SLO, ngân sách lỗi và cảnh báo.
-- Tính ngân sách lỗi và tốc độ tiêu thụ ngân sách từ dữ liệu SLI.
-- Giải thích vì sao cảnh báo theo tốc độ tiêu thụ ngân sách thường hữu ích hơn một ngưỡng CPU hoặc tỷ lệ lỗi cố định.
-- Chọn mức độ khẩn cấp, định tuyến và nội dung hành động cho cảnh báo.
-- Kiểm thử việc đo lường, phát cảnh báo, grouping, inhibition và chuyển cảnh báo đến đội trực.
+- Distinguish SLIs, SLOs, error budgets, and alerts.
+- Calculate error budgets and budget burn rates from SLI data.
+- Explain why alerting on budget burn rate is often more useful than static CPU or fixed error-rate thresholds.
+- Choose alert urgency, routing, and actionable content.
+- Test measurement, alert firing, grouping, inhibition, and alert delivery to the on-call team.
 
-## 1. Bức tranh tổng thể
+## 1. The Big Picture
 
-Hãy bắt đầu từ hành trình của người dùng. Một yêu cầu thanh toán thành công hay thất bại, một trang có tải đủ nhanh hay không, đều có thể được chuyển thành chỉ số đo lường. Chỉ số đó được đối chiếu với mục tiêu đã thống nhất. Phần sai lệch mà mục tiêu cho phép chính là ngân sách lỗi. Chính sách cảnh báo quan sát mức độ và tốc độ sử dụng ngân sách để quyết định khi nào cần gọi người trực.
+Start from the user journey. Whether a payment request succeeds or fails, or whether a page loads fast enough, can be turned into a measurable indicator. That indicator is compared against an agreed target. The deviation allowed by that target is the error budget. Alerting policy observes how much budget is used and how fast it is burning to decide when to page on-call.
 
 ```mermaid
 flowchart LR
-    U[Hành trình người dùng] --> I[SLI: đo chất lượng dịch vụ]
-    I --> O[SLO: mục tiêu trong một cửa sổ thời gian]
-    O --> B[Ngân sách lỗi: mức sai lệch được phép]
-    I --> A[Chính sách cảnh báo]
+    U[User journey] --> I[SLI: measure service quality]
+    I --> O[SLO: target over a time window]
+    O --> B[Error budget: allowed deviation]
+    I --> A[Alerting policy]
     B --> A
-    A --> R[Định tuyến đến đội sở hữu dịch vụ]
-    R --> P[Runbook và hành động xử lý]
-    P --> V[Kiểm tra lại trải nghiệm người dùng]
+    A --> R[Route to service-owning team]
+    R --> P[Runbook and remediation actions]
+    P --> V[Re-verify user experience]
     V --> I
 ```
 
-Các khái niệm này có vai trò khác nhau:
+These concepts serve distinct roles:
 
-| Khái niệm | Câu hỏi được trả lời | Ví dụ |
+| Concept | Question answered | Example |
 |---|---|---|
-| SLI (Service Level Indicator) | Ta đo chất lượng nào và đo bằng cách nào? | Tỷ lệ yêu cầu API thành công |
-| SLO (Service Level Objective) | Chất lượng cần đạt ở mức nào trong khoảng thời gian nào? | Ít nhất 99,9% yêu cầu hợp lệ thành công trong 30 ngày |
-| Ngân sách lỗi (Error Budget) | Mức không đạt mục tiêu được phép là bao nhiêu? | Tối đa 0,1% yêu cầu hợp lệ có thể thất bại |
-| Cảnh báo (Alert) | Khi nào cần một người hoặc một đội hành động? | Tốc độ tiêu thụ ngân sách lỗi tăng cao và kéo dài |
+| SLI (Service Level Indicator) | What quality do we measure and how? | Proportion of successful API requests |
+| SLO (Service Level Objective) | What quality must be met over what timeframe? | At least 99.9% of valid requests succeed over 30 days |
+| Error Budget | How much missed target is permitted? | Up to 0.1% of valid requests may fail |
+| Alert | When does a person or team need to act? | Error budget burn rate rises high and persists |
 
-Một metric riêng lẻ chưa phải là SLI. Một SLI chưa có mục tiêu chưa tạo thành SLO. Ngân sách lỗi không phải một loại cảnh báo. Cảnh báo là quyết định vận hành được xây dựng dựa trên SLI, SLO, ngân sách lỗi và mức độ ảnh hưởng.
+A single metric is not yet an SLI. An SLI without a target does not form an SLO. An error budget is not a type of alert. An alert is an operational decision built upon SLIs, SLOs, error budgets, and impact severity.
 
-## 2. SLI: đo điều người dùng thực sự cảm nhận
+## 2. SLI: Measuring What Users Actually Feel
 
-SLI là một phép đo định lượng cho một thuộc tính của dịch vụ mà người dùng quan tâm. SLI nên phản ánh hành vi quan sát được ở ranh giới phù hợp với trải nghiệm người dùng, chẳng hạn yêu cầu API từ gateway, giao dịch thanh toán hoàn tất hoặc trang được tải trong thời gian chấp nhận được.
+An SLI is a quantitative measurement of a service attribute that users care about. SLIs should reflect observable behavior at a boundary matching user experience, such as API requests at the gateway, completed payment transactions, or pages loaded within an acceptable time.
 
-Một SLI tốt có phạm vi đo rõ ràng:
+A good SLI has a clear measurement scope:
 
-1. **Đối tượng đo:** dịch vụ, endpoint, giao dịch hoặc hành trình nào?
-2. **Tập sự kiện hợp lệ:** yêu cầu nào được tính vào mẫu số?
-3. **Sự kiện tốt:** điều kiện nào được xem là thành công?
-4. **Nguồn dữ liệu:** metric, log, trace, sự kiện nghiệp vụ hay phép đo tổng hợp nào cung cấp dữ liệu?
-5. **Độ phân giải:** dữ liệu được tổng hợp theo phút, giờ hay cửa sổ dài hơn?
+1. **Measurement subject:** which service, endpoint, transaction, or journey?
+2. **Valid event set:** which requests count in the denominator?
+3. **Good events:** what condition counts as success?
+4. **Data source:** which metrics, logs, traces, business events, or synthetic measurements supply the data?
+5. **Resolution:** is data aggregated per minute, hour, or longer window?
 
-Ví dụ, với SLI về tính sẵn sàng của API, có thể dùng:
+For example, for an availability SLI of an API, you can use:
 
 \[
-SLI_{availability}=\frac{\text{số yêu cầu hợp lệ thành công}}{\text{tổng số yêu cầu hợp lệ}}\times 100\%
+SLI_{availability}=\frac{\text{valid successful requests}}{\text{total valid requests}}\times 100\%
 \]
 
-Với SLI về độ trễ, một cách định nghĩa là tỷ lệ yêu cầu hợp lệ hoàn tất dưới ngưỡng đã chọn:
+For a latency SLI, one definition is the proportion of valid requests completing under a chosen threshold:
 
 \[
-SLI_{latency}=\frac{\text{số yêu cầu hoàn tất dưới 300 ms}}{\text{tổng số yêu cầu hợp lệ}}\times 100\%
+SLI_{latency}=\frac{\text{requests completing under 300 ms}}{\text{total valid requests}}\times 100\%
 \]
 
-Định nghĩa mẫu số quan trọng không kém tử số. Nếu bỏ qua các lỗi thực sự ảnh hưởng người dùng, SLI sẽ đẹp giả tạo. Nếu tính một yêu cầu nhiều lần do retry ở nhiều tầng, SLI có thể phản ánh sai trải nghiệm. Cần quyết định rõ cách xử lý timeout, yêu cầu bị hủy, retry, health check nội bộ và lưu lượng bot. Mỗi ngoại lệ phải có lý do gắn với phạm vi SLI.
+Defining the denominator matters just as much as the numerator. Omitting errors that genuinely affect users makes an SLI look artificially good. Counting a single request multiple times due to multi-layer retries can distort user experience. Explicitly decide how to handle timeouts, canceled requests, retries, internal health checks, and bot traffic. Every exclusion must have a reason tied to SLI scope.
 
-Không phải mọi SLI đều là tỷ lệ. Độ trễ thường được phân tích bằng phân vị hoặc tỷ lệ yêu cầu nằm dưới một ngưỡng; tính đúng đắn có thể đo bằng tỷ lệ kết quả hợp lệ; độ bền của hàng đợi có thể đo bằng thời gian chờ hoặc tuổi của thông điệp lâu nhất. Chọn chỉ số phù hợp với điều người dùng cần, thay vì chọn metric dễ lấy nhất.
+Not all SLIs are ratios. Latency is often analyzed via percentiles or proportion of requests below a threshold; correctness can be measured by proportion of valid results; queue durability can be measured by wait time or age of the oldest message. Choose indicators matching what users need, rather than picking the easiest metric to collect.
 
-Nếu dịch vụ không có lưu lượng trong một cửa sổ, SLI dựa trên tỷ lệ yêu cầu có thể không xác định vì mẫu số bằng không. Không nên tự động xem trường hợp này là 100% thành công. Với dịch vụ cần luôn sẵn sàng, hãy bổ sung synthetic check hoặc tín hiệu không có lưu lượng để phát hiện tình huống đó.
+If a service receives zero traffic during a window, a request-ratio SLI may be undefined due to a zero denominator. Do not automatically treat this case as 100% success. For services needing constant availability, add synthetic checks or zero-traffic signals to detect that state.
 
-## 3. SLO: đặt mục tiêu có phạm vi và thời hạn
+## 3. SLO: Setting Scoped, Time-Bound Targets
 
-SLO là mục tiêu cho một SLI trong một cửa sổ thời gian cụ thể. Ví dụ: “Trong 30 ngày gần nhất, ít nhất 99,9% yêu cầu hợp lệ của API thanh toán phải thành công”. Câu này xác định cả phép đo, ngưỡng và thời gian đánh giá.
+An SLO is a target for an SLI over a specific time window. Example: "Over the last 30 days, at least 99.9% of valid payment API requests must succeed." This statement defines the measurement, threshold, and evaluation period.
 
-Một SLO có thể được viết thành ba phần:
+An SLO can be written in three parts:
 
-- **SLI:** tỷ lệ yêu cầu hợp lệ thành công.
-- **Mục tiêu:** ít nhất 99,9%.
-- **Cửa sổ đánh giá:** 30 ngày trượt.
+- **SLI:** proportion of valid requests succeeding.
+- **Target:** at least 99.9%.
+- **Evaluation window:** rolling 30 days.
 
-SLO cần phản ánh kỳ vọng người dùng và mức độ quan trọng của hành trình. Mục tiêu quá thấp có thể cho phép sự cố lặp lại; mục tiêu quá cao nhưng không có cơ sở có thể khiến đội ngũ phải chạy theo độ tin cậy tốn kém mà người dùng không cảm nhận được. SLO nên được thống nhất giữa đội sở hữu dịch vụ và các bên phụ thuộc vào dịch vụ.
+SLOs should reflect user expectations and journey criticality. A target set too low allows recurring incidents; an ungrounded target set too high forces teams to chase expensive reliability users cannot perceive. SLOs should be agreed upon between the service-owning team and downstream dependents.
 
-SLO cũng cần phân biệt với SLA (Service Level Agreement). SLO thường là mục tiêu vận hành nội bộ để điều hành độ tin cậy. SLA là cam kết với khách hàng hoặc đối tác, có thể kèm điều khoản và biện pháp khắc phục khi không đạt. Không nên mặc định mọi SLO đều là SLA.
+SLOs must also be distinguished from SLAs (Service Level Agreements). SLOs are usually internal operational targets for managing reliability. SLAs are commitments to customers or partners, potentially carrying contractual clauses and remedies when missed. Do not assume every SLO is an SLA.
 
-## 4. Ngân sách lỗi: lượng sai lệch được phép
+## 4. Error Budget: The Allowed Amount of Deviation
 
-Ngân sách lỗi là mức không đạt mục tiêu mà dịch vụ được phép tích lũy trong cửa sổ đánh giá; sau khi trừ các lỗi đã xảy ra, phần chưa dùng là ngân sách còn lại. Với SLO dạng tỷ lệ sự kiện tốt, tỷ lệ sự kiện lỗi được phép bằng:
+The error budget is the amount of target misses a service is allowed to accumulate within the evaluation window; after subtracting errors that have already occurred, the unused portion is the remaining budget. For a good-event-ratio SLO, the allowed error ratio equals:
 
 \[
-\text{Tỷ lệ lỗi cho phép}=1-\text{SLO}
+\text{Allowed error rate}=1-\text{SLO}
 \]
 
-Nếu SLO là 99,9%, tỷ lệ lỗi cho phép là 0,1%. Với 10.000.000 yêu cầu hợp lệ trong cửa sổ đánh giá, ngân sách là:
+If the SLO is 99.9%, the allowed error rate is 0.1%. With 10,000,000 valid requests in the evaluation window, the budget is:
 
 \[
-10.000.000\times(1-0,999)=10.000\text{ yêu cầu lỗi}
+10{,}000{,}000\times(1-0.999)=10{,}000\text{ failed requests}
 \]
 
-Các phép tính thường dùng:
+Common calculations:
 
 \[
-\text{Ngân sách lỗi cho phép}=N\times(1-SLO)
-\]
-
-\[
-\text{Tỷ lệ ngân sách đã dùng}=\frac{\text{số sự kiện lỗi thực tế}}{\text{số sự kiện lỗi cho phép}}
+\text{Allowed error budget}=N\times(1-SLO)
 \]
 
 \[
-\text{Ngân sách còn lại}=\max(0,1-\text{tỷ lệ ngân sách đã dùng})
+\text{Budget consumed ratio}=\frac{\text{actual failed events}}{\text{allowed failed events}}
 \]
-
-Trong đó, \(N\) là tổng số sự kiện hợp lệ trong cửa sổ và SLO được biểu diễn dưới dạng số thập phân. Nếu số lỗi thực tế vượt ngân sách, hãy báo cáo rõ mức vượt; giá trị ngân sách còn lại có thể được hiển thị là 0% để tránh diễn giải một số âm như ngân sách có thể sử dụng.
-
-Trong ví dụ trên, nếu đã có 4.000 yêu cầu lỗi thì đội ngũ đã dùng 40% ngân sách và còn 60%. Đây là thông tin hữu ích để đánh giá xu hướng độ tin cậy, ưu tiên sửa lỗi và quyết định mức độ rủi ro có thể chấp nhận cho các thay đổi tiếp theo.
-
-Ngân sách lỗi không phải lúc nào cũng quy đổi thành phút ngừng hoạt động. Với SLO dựa trên tỷ lệ yêu cầu, ngân sách được tính theo số yêu cầu hợp lệ. Chỉ với SLO dựa trên thời gian, chẳng hạn tỷ lệ phút dịch vụ sẵn sàng, mới có thể diễn giải trực tiếp ngân sách thành thời lượng. Luôn giữ đúng đơn vị của SLI.
-
-## 5. Tốc độ tiêu thụ ngân sách và ý nghĩa của cảnh báo
-
-Số ngân sách đã dùng cho biết điều gì đã xảy ra trong cửa sổ đánh giá. Tốc độ tiêu thụ ngân sách (error budget burn rate) cho biết tình trạng hiện tại đang làm ngân sách cạn nhanh đến đâu.
 
 \[
-\text{Burn rate}=\frac{\text{Tỷ lệ sự kiện lỗi quan sát được}}{1-\text{SLO}}
+\text{Remaining budget}=\max(0,1-\text{budget consumed ratio})
 \]
 
-Với SLO 99,9%, tỷ lệ lỗi cho phép là 0,1%:
+Where \(N\) is the total valid events in the window and SLO is expressed as a decimal. If actual errors exceed the budget, clearly report the overrun; remaining budget can be displayed as 0% to avoid misinterpreting a negative number as usable budget.
 
-- Burn rate 1x: đang tiêu thụ ngân sách đúng tốc độ tương ứng với việc dùng hết ngân sách trong toàn bộ cửa sổ.
-- Burn rate 2x: nếu kéo dài, ngân sách sẽ cạn nhanh gấp đôi tốc độ dự kiến.
-- Burn rate 14,4x: nếu kéo dài một giờ trong cửa sổ 30 ngày, dịch vụ tiêu thụ khoảng 2% ngân sách tháng trong giờ đó.
+In the example above, if 4,000 failed requests have occurred, the team has used 40% of the budget and has 60% remaining. This is useful information for assessing reliability trends, prioritizing bug fixes, and deciding how much risk to accept for upcoming changes.
 
-Ví dụ, trong một giờ có 100.000 yêu cầu hợp lệ và 1.440 yêu cầu thất bại. Tỷ lệ lỗi quan sát được là 1,44%. Với SLO 99,9%, burn rate là:
+Error budgets do not always translate to minutes of downtime. With request-ratio SLOs, budgets are counted in valid requests. Only with time-based SLOs, such as proportion of minutes a service is available, can the budget be directly interpreted as duration. Always preserve the SLI's units.
+
+## 5. Budget Burn Rate and Alert Meaning
+
+Consumed budget tells you what already happened in the evaluation window. Error budget burn rate tells you how rapidly current conditions are draining the budget.
 
 \[
-\frac{1,44\%}{0,1\%}=14,4x
+\text{Burn rate}=\frac{\text{Observed failed-event rate}}{1-\text{SLO}}
 \]
 
-Đây là tốc độ cao dù tổng ngân sách trong 30 ngày có thể vẫn còn. Nếu chờ đến khi ngân sách cạn mới phát cảnh báo, đội trực sẽ nhận tín hiệu quá muộn để ngăn mục tiêu bị vi phạm.
+With a 99.9% SLO, the allowed error rate is 0.1%:
 
-Vì vậy, cảnh báo nên quan tâm đồng thời đến mức ảnh hưởng và tốc độ tiêu thụ ngân sách. Một tỷ lệ lỗi tăng trong vài giây nhưng nhanh chóng tự phục hồi có thể không cần gọi người trực. Một mức lỗi thấp hơn nhưng kéo dài nhiều giờ có thể âm thầm tiêu thụ phần lớn ngân sách. Dùng các cửa sổ ngắn và dài kết hợp giúp nhận biết cả sự cố đột ngột lẫn suy giảm kéo dài.
+- 1x burn rate: consuming budget at the exact steady rate that uses up the entire budget over the full window.
+- 2x burn rate: if sustained, the budget will run out twice as fast as planned.
+- 14.4x burn rate: if sustained for one hour in a 30-day window, the service consumes about 2% of the monthly budget in that single hour.
 
-### Chọn mức cảnh báo
+For example, in one hour there are 100,000 valid requests and 1,440 failures. The observed error rate is 1.44%. With a 99.9% SLO, the burn rate is:
 
-| Loại tín hiệu | Hành động phù hợp | Ví dụ |
+\[
+\frac{1.44\%}{0.1\%}=14.4x
+\]
+
+This is a high rate even though the 30-day total budget may still have room left. Waiting until the budget runs empty to alert means on-call receives the signal too late to prevent an SLO breach.
+
+Alerts should therefore pay attention to both impact and budget burn rate. An error rate spiking for a few seconds and recovering quickly may not need to wake on-call. A lower error rate lasting many hours can quietly consume most of the budget. Combining short and long windows catches both sudden incidents and prolonged degradations.
+
+### Choosing Alert Severity
+
+| Signal type | Appropriate action | Example |
 |---|---|---|
-| Burn rate cao, có ảnh hưởng người dùng và duy trì qua các cửa sổ kiểm tra | Page đội trực | Burn rate vượt ngưỡng nhanh trong cả cửa sổ 1 giờ và 5 phút |
-| Burn rate thấp hơn nhưng kéo dài, ngân sách giảm đều | Ticket hoặc cảnh báo trong giờ làm việc | Xu hướng lỗi tiêu thụ ngân sách nhanh hơn kế hoạch trong nhiều ngày |
-| Chỉ số hạ tầng biến động nhưng SLI vẫn ổn định và chưa có nguy cơ gần hạn | Dashboard hoặc cảnh báo không đánh thức | CPU tăng ngắn hạn nhưng độ trễ và tỷ lệ thành công vẫn trong mục tiêu |
-| Tín hiệu cho thấy một thành phần sắp cạn tài nguyên và có đường dẫn rõ đến ảnh hưởng dịch vụ | Page hoặc cảnh báo theo mức độ khẩn cấp | Dung lượng hàng đợi tăng liên tục, thời gian xử lý sắp vượt giới hạn SLO |
+| High burn rate with user impact persisting across check windows | Page on-call team | Burn rate exceeds fast threshold in both 1-hour and 5-minute windows |
+| Lower but sustained burn rate, budget steadily declining | Ticket or business-hours alert | Error trend consuming budget faster than planned over multiple days |
+| Infrastructure metric fluctuates while SLIs stay stable with no imminent risk | Dashboard or non-waking alert | Short-term CPU spike while latency and success rate remain on target |
+| Signal showing a component nearing resource exhaustion with a clear path to service impact | Page or alert matching urgency | Queue depth rising continuously, processing time about to exceed SLO limit |
 
-Không có một ngưỡng burn rate dùng được cho mọi dịch vụ. Ngưỡng phải phù hợp với cửa sổ SLO, lưu lượng, mức độ ảnh hưởng và thời gian đội trực cần để khắc phục. Ví dụ 14,4x cho cửa sổ 30 ngày là một điểm khởi đầu phổ biến cho cảnh báo tiêu thụ nhanh, không phải giá trị mặc định bắt buộc.
+No single burn rate threshold fits every service. Thresholds must match the SLO window, traffic, impact, and time on-call needs to remediate. For instance, 14.4x for a 30-day window is a common starting point for fast-burn alerting, not a mandatory default.
 
-## 6. Từ SLO đến một cảnh báo có thể hành động
+## 6. From SLO to an Actionable Alert
 
-Một quy trình thiết kế thực tế có thể đi theo các bước sau:
+A practical design process can follow these steps:
 
-1. **Chọn hành trình người dùng quan trọng.** Ví dụ đăng nhập, tìm kiếm hoặc thanh toán.
-2. **Định nghĩa SLI.** Ghi rõ sự kiện hợp lệ, điều kiện thành công, nguồn dữ liệu và cách xử lý retry hoặc timeout.
-3. **Thống nhất SLO và cửa sổ đánh giá.** Mục tiêu phải có chủ sở hữu và có thể đo được.
-4. **Tính ngân sách lỗi.** Xác định số sự kiện lỗi cho phép trong cửa sổ.
-5. **Đặt điều kiện cảnh báo theo burn rate.** Kết hợp cửa sổ dài để xác nhận mức tiêu thụ và cửa sổ ngắn để xác nhận tình trạng vẫn đang diễn ra.
-6. **Gắn cảnh báo với người chịu trách nhiệm.** Xác định severity, service, team, môi trường, kênh nhận và thời gian phản hồi.
-7. **Viết runbook.** Nêu cách xác minh ảnh hưởng, nơi xem dashboard, các phụ thuộc cần kiểm tra, biện pháp giảm thiểu và cách xác nhận phục hồi.
-8. **Kiểm thử từ đầu đến cuối.** Tạo điều kiện thử có kiểm soát và xác minh cảnh báo đến đúng người với đủ ngữ cảnh.
+1. **Pick critical user journeys.** For example, login, search, or checkout.
+2. **Define the SLI.** Specify valid events, success conditions, data sources, and how retries or timeouts are handled.
+3. **Agree on SLO and evaluation window.** Targets must have owners and be measurable.
+4. **Calculate the error budget.** Determine the allowed failed events in the window.
+5. **Set burn-rate alert conditions.** Combine a long window to confirm consumption level and a short window to confirm the condition is still ongoing.
+6. **Attach the alert to owners.** Define severity, service, team, environment, receiving channel, and response SLA.
+7. **Write a runbook.** State how to verify impact, where to view dashboards, which dependencies to check, mitigations, and how to confirm recovery.
+8. **Test end-to-end.** Create controlled test conditions and verify alerts reach the right person with enough context.
 
-Ví dụ quy tắc Prometheus minh họa cho SLO 99,9% với cửa sổ đánh giá 30 ngày:
+Illustrative Prometheus rule example for a 99.9% SLO with a 30-day evaluation window:
 
 ```yaml
 groups:
@@ -190,82 +190,82 @@ groups:
           runbook: api-high-error-budget-burn
 ```
 
-Hai recording rule trong biểu thức phải tính burn rate từ cùng định nghĩa SLI và cùng tỷ lệ lỗi cho phép. Điều kiện trên yêu cầu cả cửa sổ 1 giờ và 5 phút vượt ngưỡng, sau đó duy trì thêm 2 phút trước khi phát cảnh báo. Các con số chỉ mang tính minh họa; cần hiệu chỉnh theo lưu lượng, thời gian phát hiện và thời gian khắc phục của dịch vụ.
+Both recording rules in the expression must compute burn rate from the exact same SLI definition and allowed error rate. The condition above requires both the 1-hour and 5-minute windows to exceed the threshold, then persist for an extra 2 minutes before firing. The numbers are illustrative only; tune them to each service's traffic, detection time, and remediation time.
 
-Một cảnh báo hữu ích phải có đủ ngữ cảnh để người trực bắt đầu xử lý: dịch vụ nào bị ảnh hưởng, SLI nào suy giảm, mức burn rate và cửa sổ đo, thời điểm bắt đầu, phạm vi endpoint hoặc khu vực bị ảnh hưởng, dashboard liên quan và đường dẫn runbook. Nếu người nhận phải tự tìm xem cảnh báo nói về hệ thống nào hoặc phải làm gì, cảnh báo chưa hoàn chỉnh.
+A useful alert must carry enough context for on-call to begin handling it: which service is affected, which SLI degraded, current burn rate and measurement windows, start time, affected endpoints or regions, relevant dashboards, and runbook path. If the recipient has to hunt down which system the alert refers to or what to do, the alert is incomplete.
 
-## 7. Giảm nhiễu bằng grouping, inhibition và định tuyến
+## 7. Reducing Noise with Grouping, Inhibition, and Routing
 
-Khi nhiều chuỗi metric cùng vi phạm điều kiện, hệ thống có thể tạo ra hàng chục hoặc hàng trăm thông báo cho một sự cố. Grouping gom các cảnh báo có cùng ngữ cảnh thành một nhóm thông báo. Các nhãn thường phù hợp để nhóm gồm `alertname`, `service`, `cluster` hoặc `environment`. Tránh nhóm theo nhãn có cardinality cao như `request_id`, `user_id` hoặc giá trị thay đổi liên tục, vì chúng làm nhóm bị chia nhỏ và tăng nhiễu.
+When multiple metric series violate a condition simultaneously, the system can emit dozens or hundreds of notifications for one incident. Grouping combines alerts sharing the same context into a single notification group. Suitable labels for grouping commonly include `alertname`, `service`, `cluster`, or `environment`. Avoid grouping by high-cardinality labels like `request_id`, `user_id`, or continuously changing values, as they fragment groups and increase noise.
 
-Inhibition tạm ngăn một cảnh báo cấp thấp được gửi khi đã có cảnh báo cấp cao hơn mô tả cùng nguyên nhân hoặc phạm vi ảnh hưởng. Ví dụ, khi toàn bộ dịch vụ trong một cluster đã được xác nhận ngừng hoạt động, có thể ức chế các cảnh báo warning của từng endpoint trong cùng cluster. Điều kiện inhibition phải có các nhãn tương đương như `service` và `cluster` để tránh vô tình che giấu cảnh báo của dịch vụ khác.
+Inhibition temporarily suppresses sending a lower-severity alert when a higher-severity alert already describes the same root cause or blast radius. For example, when an entire service in a cluster is confirmed down, per-endpoint warning alerts in the same cluster can be inhibited. Inhibition conditions must match equivalent labels like `service` and `cluster` to avoid accidentally hiding alerts from other services.
 
-Grouping và inhibition không được làm mất tín hiệu độc lập có ý nghĩa. Cần kiểm tra rằng cảnh báo gốc vẫn đến đúng đội, các sự cố ở cluster khác vẫn được gửi và cảnh báo con được phát trở lại khi điều kiện ức chế không còn đúng.
+Grouping and inhibition must not lose meaningful independent signals. Verify that the root alert still reaches the right team, incidents in other clusters are still delivered, and child alerts fire again once the inhibiting condition clears.
 
-Định tuyến nên dựa trên quyền sở hữu dịch vụ và mức độ khẩn cấp. Ví dụ, cảnh báo `severity=page` của API thanh toán đến đội trực thanh toán; cảnh báo `severity=ticket` có thể tạo công việc cho đội sở hữu trong giờ làm việc. Nhãn dùng để định tuyến cần được chuẩn hóa, có người chịu trách nhiệm và được kiểm tra khi đổi tên đội hoặc chuyển giao dịch vụ.
+Routing should be based on service ownership and urgency. For example, `severity=page` alerts for the payments API go to payments on-call; `severity=ticket` alerts can create work for the owning team during business hours. Labels used for routing must be standardized, owned, and validated whenever teams rename or hand off services.
 
-## 8. Runbook và vòng phản hồi sau cảnh báo
+## 8. Runbooks and Post-Alert Feedback Loops
 
-Runbook nối tín hiệu đo lường với hành động cụ thể. Với cảnh báo burn rate cao của API, người trực có thể thực hiện trình tự sau:
+Runbooks link measured signals to concrete actions. For an API high burn-rate alert, on-call might follow this sequence:
 
-1. Mở dashboard SLI và xác nhận tỷ lệ yêu cầu lỗi, burn rate, cửa sổ đo và thời điểm bắt đầu.
-2. Xác định endpoint, khu vực, phiên bản hoặc nhóm người dùng bị ảnh hưởng; kiểm tra xem dữ liệu có đủ lưu lượng và có thay đổi bất thường ở mẫu số hay không.
-3. Đối chiếu thời điểm sự cố với lần triển khai gần nhất, cấu hình, feature flag và tình trạng các dịch vụ phụ thuộc.
-4. Chọn biện pháp giảm thiểu phù hợp như rollback, tắt feature flag, chuyển lưu lượng hoặc khôi phục phụ thuộc.
-5. Xác nhận SLI phục hồi qua các cửa sổ ngắn và dài; kiểm tra cảnh báo đã được giải quyết và không còn nhóm cảnh báo liên quan.
-6. Ghi lại nguyên nhân, thời lượng ảnh hưởng, ngân sách đã tiêu thụ và hành động ngăn tái diễn.
+1. Open the SLI dashboard and confirm failed request rate, burn rate, measurement windows, and start time.
+2. Identify affected endpoints, regions, versions, or user groups; check whether data has sufficient traffic and whether the denominator shifted abnormally.
+3. Correlate incident start time with the latest deployment, config changes, feature flags, and dependent service health.
+4. Select an appropriate mitigation such as rolling back, disabling a feature flag, shifting traffic, or restoring a dependency.
+5. Verify SLI recovery across both short and long windows; confirm the alert resolved and no related alert groups remain active.
+6. Document the root cause, impact duration, budget consumed, and actions to prevent recurrence.
 
-Việc cảnh báo đã resolved không có nghĩa ngân sách lỗi được hoàn lại. Những sự kiện lỗi đã xảy ra vẫn nằm trong cửa sổ đánh giá cho đến khi chúng trượt ra khỏi cửa sổ đó. Sau sự cố, đội ngũ cần dùng dữ liệu ngân sách còn lại để cân nhắc rủi ro của các thay đổi tiếp theo và ưu tiên công việc cải thiện độ tin cậy.
+An alert resolving does not mean the error budget is refunded. Failed events that already happened remain inside the evaluation window until they slide out of it. After an incident, the team should use remaining budget data to weigh risks of upcoming changes and prioritize reliability work.
 
-## 9. Kiểm thử đường truyền cảnh báo
+## 9. Testing the Alerting Pipeline
 
-Một rule đúng cú pháp vẫn có thể thất bại trong vận hành nếu dữ liệu SLI sai, nhãn định tuyến thiếu, receiver không hoạt động hoặc runbook không truy cập được. Hãy kiểm thử cả chuỗi:
+A syntactically valid rule can still fail operationally if SLI data is wrong, routing labels are missing, receivers are down, or the runbook is inaccessible. Test the whole chain:
 
-| Điểm kiểm tra | Cách xác minh |
+| Checkpoint | How to verify |
 |---|---|
-| Thu thập SLI | Tạo một số yêu cầu thành công và thất bại có kiểm soát; kiểm tra tử số, mẫu số và tỷ lệ lỗi |
-| Tính burn rate | Đối chiếu kết quả recording rule với phép tính từ dữ liệu mẫu |
-| Kích hoạt rule | Tạo tình huống vượt ngưỡng trong môi trường thử nghiệm và xác nhận thời gian `for` hoạt động đúng |
-| Grouping | Tạo nhiều alert cùng dịch vụ và xác nhận chúng được gom theo nhãn dự kiến |
-| Inhibition | Kích hoạt alert cha và alert con; xác nhận chỉ tín hiệu phù hợp bị ức chế |
-| Routing | Xác nhận đúng receiver, đội trực, severity và kênh nhận |
-| Runbook | Mở được dashboard và hướng dẫn; các bước đầu tiên đủ để xác định ảnh hưởng |
-| Recovery | Khôi phục điều kiện thử và xác nhận alert resolved, thông báo kết thúc được xử lý đúng |
+| SLI collection | Generate controlled successful and failed requests; verify numerator, denominator, and error rate |
+| Burn rate calculation | Compare recording rule output against manual calculation from sample data |
+| Rule firing | Create an above-threshold scenario in staging and confirm `for` duration works as expected |
+| Grouping | Emit multiple alerts for the same service and verify they group by expected labels |
+| Inhibition | Trigger parent and child alerts; verify only appropriate signals are inhibited |
+| Routing | Confirm right receiver, on-call team, severity, and delivery channel |
+| Runbook | Confirm dashboards and instructions open; initial steps suffice to determine impact |
+| Recovery | Restore test condition and verify alert resolves and closure notifications are handled properly |
 
-Nên chạy thử định kỳ và sau khi thay đổi SLO, recording rule, nhãn, cấu hình Alertmanager hoặc lịch trực. Một bài kiểm thử chỉ xác nhận rule chuyển sang trạng thái firing là chưa đủ; phải xác nhận người chịu trách nhiệm nhận được thông báo và có thể thực hiện bước đầu tiên của runbook.
+Run tests periodically and after changing SLOs, recording rules, labels, Alertmanager configs, or on-call schedules. A test confirming only that a rule transitioned to firing is insufficient; verify the responsible person receives the notification and can execute the first step of the runbook.
 
-## 10. Những lỗi thiết kế thường gặp
+## 10. Common Design Mistakes
 
-- **Cảnh báo theo metric mà không gắn với tác động.** CPU hoặc bộ nhớ cao có thể là dấu hiệu hữu ích, nhưng cần hiểu nó đe dọa SLI nào và trong khoảng thời gian nào.
-- **Chọn SLI dễ đo nhưng không đại diện trải nghiệm.** Ví dụ kiểm tra tiến trình còn sống trong khi giao dịch thanh toán vẫn thất bại.
-- **Mẫu số không ổn định hoặc không được định nghĩa.** Thay đổi cách lọc lưu lượng có thể làm SLI cải thiện giả tạo.
-- **Chỉ cảnh báo khi ngân sách đã cạn.** Tín hiệu khi đó thường đến quá muộn; cần quan sát tốc độ tiêu thụ.
-- **Dùng một ngưỡng cho mọi dịch vụ.** Mỗi SLO, lưu lượng và thời gian khắc phục có đặc điểm riêng.
-- **Cửa sổ ngắn gây nhiễu hoặc cửa sổ dài phát hiện quá chậm.** Kết hợp nhiều cửa sổ và kiểm thử với dữ liệu thực tế.
-- **Grouping quá rộng hoặc inhibition sai nhãn.** Có thể che mất sự cố độc lập hoặc gộp những dịch vụ không liên quan.
-- **Cảnh báo không có người nhận và hành động.** Mỗi cảnh báo cần chủ sở hữu, mức độ khẩn cấp và runbook phù hợp.
-- **Không xử lý trường hợp không có dữ liệu.** Mẫu số bằng không, exporter ngừng hoạt động hoặc pipeline thu thập lỗi cần tín hiệu riêng.
+- **Alerting on metrics without tying to impact.** High CPU or memory can be a useful sign, but understand which SLI it threatens and over what timeframe.
+- **Choosing easy-to-measure SLIs that miss user experience.** For example, checking process liveness while payment transactions still fail.
+- **Unstable or undefined denominators.** Changing traffic filtering can artificially inflate SLIs.
+- **Alerting only when the budget is exhausted.** Signals arrive too late then; monitor burn rate instead.
+- **Using one threshold for all services.** Every SLO, traffic profile, and recovery time has unique characteristics.
+- **Short windows causing noise or long windows detecting too slowly.** Combine multiple windows and test against real data.
+- **Overly broad grouping or mislabeled inhibition.** Can hide independent incidents or merge unrelated services.
+- **Alerts without recipients or actions.** Every alert needs an owner, urgency level, and appropriate runbook.
+- **Failing to handle no-data cases.** Zero denominators, stopped exporters, or broken collection pipelines need dedicated signals.
 
-## 11. Tình huống áp dụng: API thanh toán
+## 11. Applied Scenario: Payment API
 
-Đội thanh toán đặt SLO: ít nhất 99,9% yêu cầu thanh toán hợp lệ thành công trong 30 ngày. SLI được tính từ các yêu cầu đi qua điểm đo đã thống nhất ở gateway; retry không được tính thành nhiều giao dịch người dùng độc lập.
+The payments team sets an SLO: at least 99.9% of valid payment requests succeed over 30 days. The SLI is measured from requests passing an agreed measurement point at the gateway; retries are not counted as multiple independent user transactions.
 
-Trong cửa sổ hiện tại có 10 triệu yêu cầu hợp lệ. Ngân sách lỗi là 10.000 yêu cầu. Đã ghi nhận 4.000 yêu cầu lỗi, tức 40% ngân sách đã dùng. Con số này cho biết đội còn khoảng 60% ngân sách, nhưng chưa cho biết có cần đánh thức người trực ngay lúc này hay không.
+In the current window there are 10 million valid requests. The error budget is 10,000 requests. 4,000 failed requests have been recorded, meaning 40% of the budget is spent. This tells the team roughly 60% of the budget remains, but does not say whether to wake on-call right now.
 
-Trong giờ vừa qua, 100.000 yêu cầu hợp lệ có 1.440 yêu cầu thất bại. Tỷ lệ lỗi là 1,44%, tương đương burn rate 14,4x. Nếu tỷ lệ này tiếp tục duy trì, dịch vụ sẽ tiêu thụ khoảng 2% ngân sách 30 ngày trong một giờ. Nếu điều kiện ở cửa sổ 1 giờ và 5 phút đều vượt ngưỡng trong thời gian xác nhận, cảnh báo page được gửi đến đội trực thanh toán.
+Over the past hour, 100,000 valid requests had 1,440 failures. The error rate is 1.44%, corresponding to a 14.4x burn rate. If this rate continues, the service will consume about 2% of its 30-day budget in one hour. Because both the 1-hour and 5-minute windows exceed thresholds for the confirmation duration, a page alert is sent to payments on-call.
 
-Người trực mở dashboard, xác định lỗi tập trung ở endpoint xác nhận thanh toán sau lần triển khai gần nhất, kiểm tra phụ thuộc xử lý giao dịch và thực hiện rollback nếu bằng chứng cho thấy phiên bản mới gây lỗi. Sau khi rollback, đội kiểm tra SLI và burn rate ở cả hai cửa sổ, xác nhận thông báo resolved, ghi nhận ngân sách đã tiêu thụ và tạo công việc khắc phục nguyên nhân gốc.
+The responder opens the dashboard, sees errors concentrated on the payment confirmation endpoint after the latest deployment, checks the transaction-processing dependency, and performs a rollback once evidence shows the new version caused the errors. After rolling back, the team verifies SLIs and burn rate across both windows, confirms the resolved notification, records consumed budget, and files root-cause remediation work.
 
-Tình huống này cho thấy hai câu hỏi cần được giữ riêng: “Ngân sách đã dùng bao nhiêu?” và “Tốc độ tiêu thụ hiện tại có cần hành động ngay không?”. Câu hỏi đầu hỗ trợ quản trị độ tin cậy trong cả cửa sổ; câu hỏi thứ hai quyết định chính sách cảnh báo và mức độ khẩn cấp.
+This scenario shows why two questions must be kept separate: "How much budget has been spent?" and "Does the current burn rate require immediate action?". The first supports reliability governance across the whole window; the second drives alerting policy and urgency levels.
 
-## 12. Tự kiểm tra
+## 12. Self-Check
 
-1. Một SLI về tỷ lệ yêu cầu thành công cần xác định rõ những thành phần nào ngoài tử số?
-2. Với SLO 99,95%, tỷ lệ lỗi cho phép là bao nhiêu?
-3. Vì sao burn rate 14,4x trong một giờ có thể cần page dù ngân sách 30 ngày chưa cạn?
-4. Khi nào nên dùng grouping và khi nào inhibition phù hợp?
-5. Cần xác minh những bước nào để chứng minh cảnh báo đã đến đúng đội và có thể hành động?
+1. For a request-success-rate SLI, what components must be clearly defined besides the numerator?
+2. With a 99.95% SLO, what is the allowed error rate?
+3. Why might a 14.4x burn rate over one hour require a page even if the 30-day budget is not yet exhausted?
+4. When should grouping be used and when is inhibition appropriate?
+5. What steps must be verified to prove an alert reaches the right team and is actionable?
 
-**Gợi ý trả lời:** Cần định nghĩa mẫu số và phạm vi sự kiện hợp lệ; tỷ lệ lỗi cho phép là 0,05%; burn rate cao có thể tiêu thụ nhanh một phần đáng kể ngân sách và báo hiệu nguy cơ vi phạm SLO; grouping gom các cảnh báo cùng ngữ cảnh còn inhibition giảm tín hiệu cấp thấp khi có cảnh báo cha phù hợp; kiểm thử phải đi từ dữ liệu SLI, rule, grouping/inhibition, routing đến receiver và runbook.
+**Suggested answers:** Define the denominator and scope of valid events; the allowed error rate is 0.05%; a high burn rate can rapidly consume a significant share of the budget and signal an imminent SLO breach; grouping combines alerts sharing context whereas inhibition suppresses lower-level signals when an appropriate parent alert fires; testing must cover SLI data, rules, grouping/inhibition, routing, receiver delivery, and the runbook.
 
-Khi SLI được định nghĩa đúng, SLO đặt kỳ vọng đo được và ngân sách lỗi thể hiện mức sai lệch có thể chấp nhận, cảnh báo có thể tập trung vào những thay đổi đòi hỏi hành động. Đó là nền tảng để xây dựng một chiến lược cảnh báo vận hành rõ ràng, ít nhiễu và gắn với trải nghiệm người dùng.
+When SLIs are defined accurately, SLOs set measurable expectations, and error budgets capture acceptable deviation, alerting can focus on changes requiring action. That is the foundation for building a clear, low-noise operational alerting strategy tied to user experience.

@@ -1,80 +1,80 @@
-# Kết hợp Rolling Update với cờ tính năng để tách rủi ro hạ tầng và hành vi
+# Combining Rolling Update with Feature Flags to Separate Infrastructure and Behavior Risk
 
-## 1. Vì sao cần tách triển khai hạ tầng khỏi việc bật hành vi mới?
+## 1. Why separate infrastructure deployment from enabling new behavior?
 
-Trong module **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY**, người học so sánh Recreate, Rolling Update, Blue-Green và Canary theo downtime, tài nguyên và mức rủi ro; thực hành chuyển traffic, kiểm tra sức khỏe, quan sát release, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+In the **DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY** module, learners compare Recreate, Rolling Update, Blue-Green, and Canary by downtime, resources, and risk level; practice traffic shifting, health checks, release observation, ensuring data compatibility, and rolling back on Kubernetes or cloud.
 
-Một bản phát hành ứng dụng thường chứa hai loại thay đổi:
+An application release typically contains two types of changes:
 
-- **Thay đổi hạ tầng/runtime:** image, binary, dependency, cấu hình process, resource request/limit, probe, network hoặc cách ứng dụng khởi động.
-- **Thay đổi hành vi sản phẩm:** thuật toán mới, luồng checkout, API behavior, UI, rule nghiệp vụ hoặc cách ghi/đọc dữ liệu.
+- **Infrastructure/runtime changes:** image, binary, dependencies, process configuration, resource requests/limits, probes, networking, or how the application starts.
+- **Product behavior changes:** new algorithms, checkout flows, API behavior, UI, business rules, or how data is read/written.
 
-Nếu triển khai code mới đồng thời bật ngay toàn bộ hành vi mới, khi có lỗi sẽ khó xác định nguyên nhân thuộc runtime, cấu hình, dependency hay logic sản phẩm. Rolling Update có thể thay Pod thành công nhưng feature mới vẫn gây lỗi nghiệp vụ. Ngược lại, feature flag có thể tắt hành vi mới nhưng không thể sửa một image bị lỗi khởi động hoặc một dependency bị thiếu.
+If new code is deployed and all new behavior is enabled immediately at the same time, when an error occurs it becomes difficult to determine whether the root cause lies in the runtime, configuration, dependencies, or product logic. Rolling Update may replace Pods successfully while the new feature still causes business errors. Conversely, a feature flag can turn off new behavior, but cannot fix an image that fails to start or a missing dependency.
 
-Kết hợp Rolling Update với feature flags giúp tách hai quyết định:
+Combining Rolling Update with feature flags separates two decisions:
 
-1. **Deploy:** đưa artifact mới lên cluster theo từng batch, kiểm tra Pod startup, readiness, resource và hạ tầng.
-2. **Expose:** quyết định ai được dùng hành vi mới, ở thời điểm nào và với tỷ lệ bao nhiêu.
+1. **Deploy:** roll the new artifact onto the cluster in batches, verifying Pod startup, readiness, resources, and infrastructure.
+2. **Expose:** decide who gets the new behavior, at what time, and at what percentage.
 
-Có thể triển khai code mới lên toàn bộ Pod trong khi feature mới vẫn tắt. Sau khi hạ tầng ổn định, bật hành vi cho nội bộ, sau đó mở dần theo cohort hoặc phần trăm traffic. Nếu hành vi mới lỗi nhưng runtime vẫn ổn, tắt flag để quay về behavior cũ mà không cần rollback image. Nếu image hoặc runtime lỗi, dùng Kubernetes rollback để khôi phục revision trước.
+You can deploy new code across all Pods while the new feature remains off. Once infrastructure is stable, enable the behavior internally, then gradually open it by cohort or traffic percentage. If the new behavior fails while the runtime remains healthy, turn off the flag to return to old behavior without rolling back the image. If the image or runtime fails, use Kubernetes rollback to restore the previous revision.
 
-Hai cơ chế bổ sung cho nhau nhưng không thay thế nhau. Rolling Update điều phối phiên bản Pod. Feature flag điều khiển code path hoặc exposure ở runtime. Flag không thể cứu một Pod không khởi động; rollback Deployment không tự hoàn tác dữ liệu hoặc side effect đã phát sinh.
+The two mechanisms complement each other but do not replace each other. Rolling Update orchestrates Pod versions. Feature flags control code paths or exposure at runtime. A flag cannot rescue a Pod that fails to start; rolling back a Deployment does not automatically undo data or side effects already produced.
 
-Sau bài học, người học có thể:
+After this lesson, learners can:
 
-1. Phân biệt deployment rollout và feature exposure.
-2. Giải thích cách Rolling Update thay Pod trong khi nhiều version cùng tồn tại.
-3. Thiết kế feature flag để bật/tắt behavior độc lập với image.
-4. Dùng flag targeting theo environment, tenant, user hoặc cohort.
-5. Bảo đảm code cũ và mới tương thích trong thời gian mixed-version.
-6. Thiết kế state machine từ deploy-disabled tới full rollout và cleanup.
-7. Đặt health gate, business gate và điều kiện rollback riêng.
-8. Quan sát runtime health cùng behavior metrics.
-9. Dùng kill switch đúng phạm vi và có audit.
-10. Quản lý vòng đời flag, tránh flag cũ tích tụ thành technical debt.
+1. Distinguish deployment rollout from feature exposure.
+2. Explain how Rolling Update replaces Pods while multiple versions coexist.
+3. Design feature flags to toggle behavior independently of the image.
+4. Use flag targeting by environment, tenant, user, or cohort.
+5. Ensure old and new code remain compatible during mixed-version periods.
+6. Design a state machine from deploy-disabled to full rollout and cleanup.
+7. Establish separate health gates, business gates, and rollback conditions.
+8. Observe runtime health alongside behavior metrics.
+9. Use kill switches with proper scope and auditing.
+10. Manage flag lifecycles to prevent old flags from accumulating as technical debt.
 
-## 2. Hai trục thay đổi độc lập
+## 2. Two independent axes of change
 
 ### 2.1. Deployment version
 
-Deployment version mô tả artifact/runtime đang chạy:
+Deployment version describes the running artifact/runtime:
 
 - Container image digest.
 - Application build ID.
 - Runtime/library version.
 - Kubernetes Deployment revision.
-- ConfigMap/Secret reference.
-- Resource và probe configuration.
+- ConfigMap/Secret references.
+- Resource and probe configuration.
 
-Kubernetes Deployment controller dùng ReplicaSet để thay dần Pod cũ bằng Pod mới. Trong giai đoạn chuyển tiếp, cả hai revision có thể cùng tồn tại.
+The Kubernetes Deployment controller uses ReplicaSets to gradually replace old Pods with new Pods. During the transition, both revisions can coexist.
 
 ### 2.2. Feature state
 
-Feature flag mô tả hành vi nào được bật:
+A feature flag describes which behavior is enabled:
 
-- Off: mọi request dùng behavior hiện tại.
-- Internal: chỉ user/service nội bộ được phép dùng behavior mới.
-- Cohort: một nhóm tester hoặc tenant được chọn.
-- Percentage: một tỷ lệ ổn định được gán vào behavior mới.
-- Full: tất cả request đủ điều kiện dùng behavior mới.
-- Archived: flag đã được gỡ khỏi code và hệ thống quản lý.
+- Off: all requests use the current behavior.
+- Internal: only internal users/services are allowed to use the new behavior.
+- Cohort: a selected group of testers or tenants.
+- Percentage: a deterministic share assigned to the new behavior.
+- Full: all eligible requests use the new behavior.
+- Archived: the flag has been removed from code and the management system.
 
-Một flag có thể có nhiều trạng thái hoặc rule targeting phức tạp hơn. Điều quan trọng là policy được định nghĩa rõ, có owner và có thể audit.
+A flag may have additional states or more complex targeting rules. What matters is that the policy is clearly defined, has an owner, and is auditable.
 
-### 2.3. Ma trận deployment và feature exposure
+### 2.3. Deployment and feature exposure matrix
 
-| Deployment | Feature flag | Kết quả |
+| Deployment | Feature flag | Outcome |
 |---|---|---|
-| V1 | Off | Phiên bản cũ, behavior cũ |
-| V2 | Off | Code mới đã deploy nhưng behavior mới chưa bật |
-| V2 | Internal | Chỉ nội bộ dùng behavior mới |
-| V2 | Cohort/Canary | Một nhóm được chọn dùng behavior mới |
-| V2 | Full | Behavior mới mở cho toàn bộ đối tượng đủ điều kiện |
-| V1 | On | Có thể lỗi nếu V1 không chứa code/contract của flag |
+| V1 | Off | Old version, old behavior |
+| V2 | Off | New code deployed, but new behavior not yet enabled |
+| V2 | Internal | Only internal users use new behavior |
+| V2 | Cohort/Canary | A selected group uses new behavior |
+| V2 | Full | New behavior open to all eligible targets |
+| V1 | On | May fail if V1 lacks the flag's code/contract |
 
-Trạng thái cuối cùng ở dòng V1 + On là một lý do phải quản lý compatibility. Nếu rollback image về V1 trong khi flag vẫn bật, flag evaluation có thể không có code path tương ứng hoặc V1 có thể không hiểu schema mới.
+The final row `V1 + On` is one reason compatibility must be managed. If the image is rolled back to V1 while the flag remains enabled, flag evaluation may lack a corresponding code path or V1 may not understand the new schema.
 
-### 2.4. Mô hình hai trục
+### 2.4. Dual-axis model
 
 ~~~mermaid
 flowchart TD
@@ -93,103 +93,103 @@ flowchart TD
     L --> M["Remove temporary flag after cleanup release"]
 ~~~
 
-Tách hai trục cho phép đội ngũ biết mình đang kiểm tra điều gì. Đầu tiên xác minh V2 có thể chạy ổn định với behavior cũ; sau đó mới kiểm tra behavior mới dưới traffic được kiểm soát.
+Separating the two axes lets the team know what they are testing. First verify V2 can run stably with the old behavior; only then test the new behavior under controlled traffic.
 
-## 3. Rolling Update hoạt động như thế nào?
+## 3. How does Rolling Update work?
 
-### 3.1. Deployment và ReplicaSet
+### 3.1. Deployment and ReplicaSet
 
-Khi image hoặc Pod template thay đổi, Kubernetes tạo ReplicaSet mới và điều chỉnh số replica giữa ReplicaSet cũ và mới theo RollingUpdate strategy.
+When the image or Pod template changes, Kubernetes creates a new ReplicaSet and adjusts replica counts between the old and new ReplicaSets according to the RollingUpdate strategy.
 
-Các trường quan trọng:
+Key fields:
 
-- replicas: số Pod mong muốn.
-- maxSurge: số Pod có thể vượt desired replicas trong quá trình rollout.
-- maxUnavailable: số Pod Available tối đa có thể thiếu so với desired replicas.
-- minReadySeconds: thời gian Pod phải Ready liên tục trước khi Deployment tính Available.
-- progressDeadlineSeconds: thời gian tối đa không có tiến triển trước khi Deployment báo rollout stalled.
+- `replicas`: desired number of Pods.
+- `maxSurge`: number of Pods allowed above desired replicas during rollout.
+- `maxUnavailable`: maximum number of Available Pods allowed to be missing below desired replicas.
+- `minReadySeconds`: duration a Pod must stay continuously Ready before the Deployment counts it as Available.
+- `progressDeadlineSeconds`: maximum time without progress before the Deployment reports rollout stalled.
 
-Readiness quyết định Pod có đủ điều kiện nhận traffic qua Service hay không. minReadySeconds ảnh hưởng Available accounting của Deployment; nó không giữ Pod ngoài Service sau khi Pod Ready.
+Readiness determines whether a Pod is eligible to receive traffic through a Service. `minReadySeconds` affects Deployment Available accounting; it does not keep a Pod out of Service endpoints once the Pod is Ready.
 
-### 3.2. Rolling Update không phải Canary behavior
+### 3.2. Rolling Update is not Canary behavior
 
-Rolling Update thay Pod theo batch. Khi Pod mới Ready, nó có thể nhận traffic thông qua Service. Nếu không có routing policy riêng, traffic có thể được phân phối tới cả Pod cũ và mới theo cách của Service/data plane.
+Rolling Update replaces Pods in batches. Once a new Pod is Ready, it can receive traffic via the Service. Without a separate routing policy, traffic can be distributed to both old and new Pods according to Service/data plane behavior.
 
-Canary behavior là giới hạn exposure tới một nhóm request hoặc user. Không nên giả định maxSurge 1 có nghĩa candidate chỉ nhận 1% traffic. Số Pod và tỷ lệ request là hai đại lượng khác nhau.
+Canary behavior restricts exposure to a specific subset of requests or users. Do not assume `maxSurge: 1` means the candidate only receives 1% of traffic. Pod count and request percentage are two distinct quantities.
 
-### 3.3. Vì sao feature flag hữu ích trong giai đoạn mixed-version?
+### 3.3. Why are feature flags useful during mixed-version periods?
 
-Trong khi Rolling Update diễn ra, request có thể được xử lý bởi Pod V1 hoặc V2. Nếu feature flag được đánh giá nhất quán và code hai version tương thích, team có thể:
+While Rolling Update is in progress, requests can be handled by either V1 or V2 Pods. If feature flags are evaluated consistently and both versions' code is compatible, the team can:
 
-- Deploy V2 nhưng giữ behavior mới Off.
-- Để V1 và V2 cùng xử lý behavior cũ.
-- Chờ mọi Pod chuyển sang V2.
-- Sau đó mới bật behavior mới theo cohort.
+- Deploy V2 while keeping the new behavior Off.
+- Let both V1 and V2 process the old behavior.
+- Wait for all Pods to move to V2.
+- Only then enable the new behavior by cohort.
 
-Điều này giảm nguy cơ request cùng một workflow đi vào hai code path khác nhau trong giai đoạn rollout.
+This reduces the risk of requests within the same workflow hitting two different code paths during the rollout.
 
-Tuy nhiên, nếu V1 không biết flag hoặc V1 và V2 xử lý flag khác nhau, mixed-version vẫn có thể gây kết quả không nhất quán. Cần có compatibility plan trước khi bật flag.
+However, if V1 is unaware of the flag or V1 and V2 handle the flag differently, mixed-version can still cause inconsistent results. A compatibility plan is needed before enabling the flag.
 
-## 4. Feature flag là gì và nên dùng loại nào?
+## 4. What are feature flags and which type should be used?
 
 ### 4.1. Release toggle
 
-Release toggle ẩn behavior chưa sẵn sàng. Nó giúp deploy code trước và bật sau khi kiểm tra.
+A release toggle hides behavior that is not yet ready. It allows deploying code first and turning it on after verification.
 
-Ví dụ:
+Examples:
 
-- Checkout V2 được deploy nhưng chưa bật.
-- API mới có handler mới nhưng route vẫn dùng behavior cũ.
-- Pricing engine mới được nạp nhưng chưa áp dụng vào giao dịch thật.
+- Checkout V2 is deployed but not yet turned on.
+- A new API has a new handler, but the route still uses the old behavior.
+- A new pricing engine is loaded, but not yet applied to real transactions.
 
-Release toggle thường có vòng đời ngắn và cần được gỡ sau khi rollout hoàn tất.
+Release toggles typically have a short lifespan and must be removed after rollout completes.
 
 ### 4.2. Experiment toggle
 
-Experiment toggle phân chia cohort để so sánh behavior hoặc kết quả sản phẩm. Cần assignment ổn định, metric rõ và tránh contamination giữa các nhóm.
+Experiment toggles split cohorts to compare product behavior or outcomes. They require deterministic assignment, clear metrics, and avoidance of cross-group contamination.
 
-Không dùng experiment assignment làm quyền truy cập. User thuộc experiment vẫn phải qua authorization cho resource.
+Do not use experiment assignment as access control. Users in an experiment must still pass authorization for resources.
 
 ### 4.3. Operational toggle / kill switch
 
-Operational toggle cho phép tắt một behavior khi có sự cố:
+Operational toggles allow turning off a behavior during an incident:
 
-- Tắt tính năng tạo thumbnail mới nếu worker quá tải.
-- Tắt recommendation engine nếu dependency lỗi.
-- Tắt một payment route khi provider gặp incident.
-- Tắt background processing có thể làm tăng queue lag.
+- Disable new thumbnail generation if workers are overloaded.
+- Disable the recommendation engine if a dependency fails.
+- Disable a payment route when a provider has an incident.
+- Disable background processing that could increase queue lag.
 
-Kill switch cần được thiết kế trước, có default an toàn và được kiểm thử. Không phải feature nào cũng có thể tắt mà không ảnh hưởng tính toàn vẹn dữ liệu.
+Kill switches must be designed upfront, have safe defaults, and be tested. Not every feature can be turned off without affecting data integrity.
 
-### 4.4. Permission toggle không thay authorization
+### 4.4. Permission toggles do not replace authorization
 
-Không dùng feature flag thay cho access control. Nếu user không được phép đọc order của tenant khác, tắt/mở flag không giải quyết quyền đó. Authorization cần được kiểm tra riêng ở application/data layer.
+Do not use feature flags instead of access control. If a user is not permitted to read another tenant's orders, toggling a flag does not solve that permission check. Authorization must be enforced separately at the application/data layer.
 
-### 4.5. Chọn loại flag phù hợp
+### 4.5. Choosing the right flag type
 
-| Loại flag | Mục đích | Vòng đời |
+| Flag type | Purpose | Lifecycle |
 |---|---|---|
-| Release toggle | Deploy code trước khi bật behavior | Ngắn, phải cleanup |
-| Experiment toggle | So sánh cohort và outcome | Theo experiment |
-| Operational toggle | Tắt behavior khi vận hành có sự cố | Có thể dài hơn, cần owner |
-| Permission toggle | Điều khiển quyền truy cập | Không nên dùng làm cơ chế authorization chính |
+| Release toggle | Deploy code before enabling behavior | Short, must be cleaned up |
+| Experiment toggle | Compare cohorts and outcomes | Tied to experiment |
+| Operational toggle | Disable behavior during operational incidents | Can be longer-lived, needs an owner |
+| Permission toggle | Control access permissions | Should not be used as primary authorization |
 
-## 5. Thiết kế state machine cho release kết hợp
+## 5. Designing a state machine for combined releases
 
-Một release có thể dùng các trạng thái:
+A release can use the following states:
 
-1. PREPARED: artifact, flag và policy đã được chuẩn bị.
-2. DEPLOYING_DISABLED: Rolling Update đưa V2 lên nhưng behavior mới Off.
-3. INFRA_VERIFIED: Pod V2 Ready/Available, smoke test và runtime gate đạt.
-4. INTERNAL_ENABLED: behavior mới chỉ mở cho nội bộ.
-5. CANARY: mở cho một cohort/tỷ lệ nhỏ.
-6. RAMPING: tăng exposure qua từng checkpoint.
-7. FULL_EXPOSURE: behavior mới mở cho toàn bộ đối tượng đủ điều kiện.
-8. STABILIZING: theo dõi stability window và business cycle.
-9. ACCEPTED: release được chấp nhận.
-10. CLEANUP: gỡ flag và code path cũ trong release sau.
+1. `PREPARED`: artifact, flag, and policy have been prepared.
+2. `DEPLOYING_DISABLED`: Rolling Update brings up V2 with new behavior Off.
+3. `INFRA_VERIFIED`: V2 Pods are Ready/Available, and smoke tests and runtime gates pass.
+4. `INTERNAL_ENABLED`: new behavior is open only to internal users.
+5. `CANARY`: open to a small cohort/percentage.
+6. `RAMPING`: exposure increased through checkpoints.
+7. `FULL_EXPOSURE`: new behavior open to all eligible targets.
+8. `STABILIZING`: observing the stability window and business cycles.
+9. `ACCEPTED`: release is accepted.
+10. `CLEANUP`: remove the flag and old code paths in a subsequent release.
 
-Các trạng thái thất bại có thể là PAUSED, ABORTED hoặc ROLLED_BACK. Mỗi transition cần có owner, metric, timeout và điều kiện rõ ràng.
+Failure states can be `PAUSED`, `ABORTED`, or `ROLLED_BACK`. Each transition requires a clear owner, metric, timeout, and condition.
 
 ### 5.1. State machine
 
@@ -216,79 +216,79 @@ stateDiagram-v2
     CLEANUP --> [*]
 ~~~
 
-### 5.2. Transition không được gộp
+### 5.2. Transitions must not be merged
 
-Không tự động chuyển từ DEPLOYING_DISABLED sang FULL_EXPOSURE chỉ vì Kubernetes Deployment Available. Hạ tầng khỏe là điều kiện cần nhưng chưa chứng minh behavior mới đúng.
+Do not automatically transition from `DEPLOYING_DISABLED` to `FULL_EXPOSURE` simply because the Kubernetes Deployment is Available. Healthy infrastructure is a necessary condition, but it does not prove the new behavior is correct.
 
-Tương tự, business metric tốt ở 1% traffic không tự động cho phép scale down Pod cũ nếu Rolling Update chưa hoàn tất hoặc mixed-version compatibility chưa được chứng minh.
+Similarly, good business metrics at 1% traffic do not automatically allow scaling down old Pods if the Rolling Update is incomplete or mixed-version compatibility has not been proven.
 
-## 6. Thứ tự triển khai an toàn
+## 6. Safe deployment sequence
 
-### 6.1. Chuẩn bị trước release
+### 6.1. Pre-release preparation
 
-- Xác định behavior mới và behavior fallback.
-- Xác định flag owner, key, default và expiration.
-- Xác định metric hạ tầng và business.
-- Xác định version cũ/mới có thể cùng chạy hay không.
-- Kiểm tra database schema và event contract.
-- Kiểm tra config/secret compatibility.
-- Chuẩn bị kill switch và rollback runbook.
-- Xác định nhóm nội bộ/cohort và cách assignment.
-- Xác định thời gian giữ flag và thời gian giữ ReplicaSet cũ.
+- Identify new behavior and fallback behavior.
+- Define flag owner, key, default, and expiration.
+- Define infrastructure and business metrics.
+- Determine whether old and new versions can run together.
+- Verify database schemas and event contracts.
+- Verify config/secret compatibility.
+- Prepare kill switch and rollback runbook.
+- Define internal groups/cohorts and assignment method.
+- Define retention time for the flag and old ReplicaSets.
 
-### 6.2. Deploy V2 với behavior Off
+### 6.2. Deploy V2 with behavior Off
 
-1. Build artifact bất biến.
-2. Verify image digest, scan và provenance.
-3. Deploy bằng Rolling Update.
-4. Giữ flag Off.
-5. Quan sát startup, readiness, restart, resource và Deployment Available.
-6. Chạy smoke test trên behavior cũ.
-7. Xác minh mọi Pod đã dùng V2 trước khi bật flag nếu policy yêu cầu.
+1. Build an immutable artifact.
+2. Verify image digest, scan, and provenance.
+3. Deploy using Rolling Update.
+4. Keep the flag Off.
+5. Observe startup, readiness, restarts, resources, and Deployment Available status.
+6. Run smoke tests on the old behavior.
+7. Verify all Pods are running V2 before turning on the flag if required by policy.
 
-Trong giai đoạn này, request vẫn chạy trên behavior cũ dù binary mới đã có code mới. Đây là cách kiểm tra runtime, dependency và cấu hình trước khi đưa logic mới vào production path.
+During this phase, requests still run on the old behavior even though the new binary already contains the new code. This validates runtime, dependencies, and configuration before putting new logic into the production path.
 
-### 6.3. Bật nội bộ trước
+### 6.3. Enable internally first
 
-Bật flag cho nhóm nội bộ đã xác minh:
+Enable the flag for verified internal groups:
 
 - QA.
-- Internal tenant.
-- Synthetic account.
-- Service test runner.
+- Internal tenants.
+- Synthetic accounts.
+- Service test runners.
 
-Không dùng header client tự khai làm bằng chứng nội bộ. Cohort assignment cần dựa trên identity đã xác minh và policy phía server.
+Do not trust self-declared client headers as proof of internal status. Cohort assignment must be based on verified identity and server-side policy.
 
-### 6.4. Mở Canary và tăng dần
+### 6.4. Open Canary and ramp gradually
 
-Ví dụ progression:
+Example progression:
 
-| Bước | Cohort/traffic candidate | Điều kiện |
+| Step | Candidate cohort/traffic | Condition |
 |---|---:|---|
-| Internal | Nhóm nội bộ | Smoke và functional test đạt |
-| Canary 1 | 1% | Error/latency không vượt hard gate |
-| Canary 2 | 5% | Đủ sample và dependency ổn định |
-| Canary 3 | 10% | Business outcome đạt |
-| Canary 4 | 25% | Không có regression theo segment |
-| Canary 5 | 50% | Capacity và downstream còn headroom |
-| Full | 100% | Tất cả gate và owner approval đạt |
+| Internal | Internal group | Smoke and functional tests pass |
+| Canary 1 | 1% | Errors/latency do not exceed hard gates |
+| Canary 2 | 5% | Sufficient samples and stable dependencies |
+| Canary 3 | 10% | Business outcomes pass |
+| Canary 4 | 25% | No regression by segment |
+| Canary 5 | 50% | Capacity and downstream still have headroom |
+| Full | 100% | All gates and owner approval pass |
 
-Tỷ lệ là ví dụ. Với service ít traffic, 1% có thể không đủ sample; với service critical, có thể cần cohort theo tenant hoặc region thay vì tỷ lệ ngẫu nhiên.
+Percentages are examples. For low-traffic services, 1% may not provide enough samples; for critical services, cohorts by tenant or region may be needed instead of random percentages.
 
-### 6.5. Đóng release
+### 6.5. Close the release
 
-Sau full exposure:
+After full exposure:
 
-- Chờ stability window.
-- Kiểm tra business cycle.
-- Xác nhận không còn mixed-version Pod nếu cần.
-- Đánh giá rollback window.
-- Giữ old image/revision và flag state phù hợp.
-- Chỉ cleanup flag sau khi behavior mới đã ổn định và code cũ không còn cần thiết.
+- Wait through the stability window.
+- Verify business cycles.
+- Confirm no mixed-version Pods remain if required.
+- Evaluate the rollback window.
+- Retain old images/revisions and appropriate flag state.
+- Clean up the flag only after the new behavior is stable and old code is no longer needed.
 
-## 7. Kubernetes Deployment mẫu
+## 7. Sample Kubernetes Deployment
 
-Ví dụ Deployment cho orders-api. Feature flag được cấu hình mặc định Off và được đọc từ một flag service hoặc cấu hình runtime an toàn. Ví dụ minh họa không bao gồm credential thật.
+Example Deployment for `orders-api`. The feature flag is configured Off by default and read from a flag service or secure runtime configuration. This illustrative example contains no real credentials.
 
 ~~~yaml
 apiVersion: apps/v1
@@ -359,9 +359,9 @@ spec:
               memory: 512Mi
 ~~~
 
-Các giá trị cần điều chỉnh theo workload. Biến default chỉ là fallback an toàn cho code khi flag service chưa trả policy; nó không nên là nơi duy nhất để quản lý cohort hoặc quyền.
+Adjust values to fit the workload. The default variable is only a safe fallback for code when the flag service has not returned a policy; it should not be the sole place to manage cohorts or permissions.
 
-### 7.1. Ví dụ flag evaluation
+### 7.1. Flag evaluation example
 
 ~~~python
 def checkout(request):
@@ -382,392 +382,392 @@ def checkout(request):
     return checkout_v1(request)
 ~~~
 
-Pseudocode cho thấy authentication và authorization chạy độc lập với flag. Flag chọn behavior sau khi caller đã được phép sử dụng checkout.
+The pseudocode shows authentication and authorization running independently of the flag. The flag selects behavior after the caller has already been permitted to use checkout.
 
-### 7.2. Flag service lỗi thì sao?
+### 7.2. What if the flag service fails?
 
-Cần quy định default theo từng flag:
+Define defaults per flag:
 
-- Release flag: thường fallback Off để giữ behavior đã biết.
-- Experiment flag: có thể fallback vào control behavior.
-- Operational kill switch: cần thiết kế để có thể tắt behavior khi flag service lỗi hoặc khi nhận lệnh khẩn cấp.
-- Permission-sensitive behavior: không dựa vào flag; authorization phải fail closed theo policy.
+- Release flags: typically fall back to Off to preserve known behavior.
+- Experiment flags: can fall back to the control behavior.
+- Operational kill switches: must be designed to turn off behavior if the flag service fails or on emergency command.
+- Permission-sensitive behavior: do not rely on flags; authorization must fail closed by policy.
 
-Không phải mọi flag đều có cùng default. Ghi rõ fail mode, cache TTL và cách xử lý khi flag service timeout.
+Not all flags share the same default. Document failure modes, cache TTLs, and handling for flag service timeouts.
 
-## 8. Compatibility khi Pod cũ và mới cùng tồn tại
+## 8. Compatibility while old and new Pods coexist
 
 ### 8.1. API contract
 
-Trong Rolling Update, V1 và V2 có thể nhận request đồng thời. Nếu V2 thay đổi response hoặc event theo cách V1 consumer không hiểu, mixed-version có thể gây lỗi.
+During a Rolling Update, V1 and V2 may receive requests concurrently. If V2 changes responses or events in a way V1 consumers do not understand, mixed-version can cause errors.
 
-Cần:
+You must:
 
-- Giữ backward compatibility cho API trong rollout window.
-- Thêm field mới theo cách consumer cũ bỏ qua được.
-- Không đổi semantics của field hiện có một cách âm thầm.
-- Version hóa event contract khi cần.
-- Kiểm tra mobile/client cũ nếu chúng tồn tại lâu hơn server release.
+- Maintain API backward compatibility during the rollout window.
+- Add new fields in a way old consumers can ignore.
+- Never silently change the semantics of existing fields.
+- Version event contracts when necessary.
+- Account for older mobile/clients if they outlive server releases.
 
 ### 8.2. Database schema
 
-Dùng expand-contract:
+Use expand-contract:
 
-1. Thêm schema mới tương thích với V1.
-2. Deploy V2 có thể đọc/ghi schema cũ và mới.
-3. Backfill dữ liệu.
-4. Verify và chuyển read path.
-5. Giữ schema cũ trong rollback window.
-6. Contract trong release riêng.
+1. Add new schema compatible with V1.
+2. Deploy V2 capable of reading/writing both old and new schemas.
+3. Backfill data.
+4. Verify and switch the read path.
+5. Keep the old schema during the rollback window.
+6. Contract in a separate release.
 
-Không bật flag để code V2 ghi schema mà V1 không đọc được khi V1 vẫn còn Pod hoặc cần rollback.
+Do not enable the flag so V2 writes a schema V1 cannot read while V1 Pods still exist or rollback may be needed.
 
-### 8.3. Dual-write và consistency
+### 8.3. Dual-write and consistency
 
-Nếu feature mới cần ghi cả trường cũ và mới, dual-write cần có transaction hoặc consistency mechanism rõ. Theo dõi mismatch. Backfill không được ghi đè update mới phát sinh trong lúc rollout.
+If the new feature must write both old and new fields, dual-write requires clear transaction or consistency mechanisms. Monitor mismatches. Backfills must not overwrite newer updates created during rollout.
 
-### 8.4. Cache và session
+### 8.4. Cache and session
 
-- Version hóa cache key nếu format thay đổi.
-- Giữ session tương thích giữa V1/V2.
-- Không để request cùng workflow chuyển qua hai version gây mất state.
-- Xác định cache invalidation khi flag thay đổi.
-- Không dùng local in-memory state làm source of truth cho flag hoặc business state.
+- Version cache keys if formats change.
+- Keep sessions compatible between V1/V2.
+- Prevent requests in the same workflow from crossing versions and losing state.
+- Define cache invalidation when flags change.
+- Do not use local in-memory state as the source of truth for flags or business state.
 
-### 8.5. Event và background worker
+### 8.5. Events and background workers
 
-Producer V2 có thể phát event mới trong khi consumer V1 vẫn chạy. Đảm bảo consumer cũ có thể bỏ qua field mới hoặc giữ schema cũ trong giai đoạn chuyển tiếp. Với event không tương thích, triển khai consumer hỗ trợ trước producer hoặc dùng versioned topic/adapter.
+A V2 producer may emit new events while V1 consumers are still running. Ensure old consumers can ignore new fields or preserve the old schema during the transition. For incompatible events, deploy supporting consumers before producers or use versioned topics/adapters.
 
-## 9. Flag targeting và assignment ổn định
+## 9. Flag targeting and deterministic assignment
 
-### 9.1. Target theo subject hoặc tenant
+### 9.1. Target by subject or tenant
 
-Flag có thể target theo:
+Flags can target by:
 
-- User ID/subject đã xác minh.
-- Tenant ID đã xác minh.
+- Verified user ID/subject.
+- Verified tenant ID.
 - Internal group.
 - Region.
 - Environment.
-- Request attribute đã được server xác minh.
+- Server-verified request attribute.
 - Release cohort.
 
-Không dùng giá trị client tự gửi nếu nó có thể được sửa để vào cohort.
+Do not use client-supplied values if they can be forged to enter a cohort.
 
 ### 9.2. Sticky assignment
 
-Một user nên giữ cùng behavior trong một workflow. Có thể dùng deterministic hashing theo release ID và subject:
+A user should experience consistent behavior throughout a workflow. Deterministic hashing using release ID and subject can be used:
 
 ~~~text
 bucket = hash(release_id + subject_id) mod 100
 candidate = bucket < rollout_percentage
 ~~~
 
-Cần bảo vệ subject ID, kiểm soát thay đổi salt/algorithm và bảo đảm assignment ổn định trong cửa sổ thử nghiệm. Nếu assignment theo tenant, toàn tenant có thể cùng behavior để tránh inconsistency giữa user trong cùng business workflow.
+Protect subject IDs, control salt/algorithm changes, and ensure assignment remains stable across the evaluation window. If assigning by tenant, the whole tenant shares the same behavior to avoid inconsistencies between users in the same business workflow.
 
 ### 9.3. Segment analysis
 
-Theo dõi kết quả theo route, tenant tier, region, client version và loại transaction. Không chỉ nhìn metric tổng. Một feature có thể chỉ lỗi với tenant có dữ liệu lớn hoặc một payment provider cụ thể.
+Track results by route, tenant tier, region, client version, and transaction type. Do not look only at overall metrics. A feature may fail only for tenants with large data volumes or a specific payment provider.
 
 ### 9.4. Flag cache
 
-Flag SDK thường cache policy để tránh gọi remote service trên mọi request. Cần xác định:
+Flag SDKs often cache policies to avoid calling a remote service on every request. Define:
 
 - TTL.
 - Refresh interval.
-- Behavior khi refresh lỗi.
-- Thời gian hội tụ giữa các Pod.
-- Cách force refresh/kill switch.
-- Metric stale policy.
-- Cách version hóa config.
+- Behavior when refresh fails.
+- Convergence time across Pods.
+- How to force refresh / trigger kill switch.
+- Stale metric policy.
+- Config versioning method.
 
-Nếu mỗi Pod cache flag khác nhau trong thời gian dài, user có thể thấy behavior không nhất quán. Dùng TTL và propagation strategy phù hợp với mức rủi ro.
+If Pods cache different flag states for too long, users may observe inconsistent behavior. Use TTLs and propagation strategies suited to the risk level.
 
-## 10. Tách health gate khỏi business gate
+## 10. Separating health gates from business gates
 
 ### 10.1. Infrastructure gate
 
-Trước khi bật behavior mới, kiểm tra:
+Before turning on new behavior, check:
 
-- Pod startup và readiness.
+- Pod startup and readiness.
 - Deployment updated/ready/available replicas.
 - Restart count.
-- CPU/memory và throttling.
+- CPU/memory and throttling.
 - Network connectivity.
 - Dependency health.
-- Error rate của behavior cũ trên V2.
-- Log/trace và security policy.
+- Error rate of the old behavior running on V2.
+- Logs/traces and security policies.
 
 ### 10.2. Behavior gate
 
-Sau khi bật flag, kiểm tra:
+After enabling the flag, check:
 
 - Business success rate.
 - Conversion/completion.
-- Duplicate transaction.
+- Duplicate transactions.
 - Data consistency.
-- p95/p99 latency của code path mới.
-- Error theo route/tenant.
+- p95/p99 latency of the new code path.
+- Errors by route/tenant.
 - Downstream call volume.
-- Feature-specific metric.
+- Feature-specific metrics.
 
-### 10.3. Không dùng một tín hiệu cho cả hai
+### 10.3. Do not use one signal for both
 
-Pod Ready chỉ chứng minh readiness contract của Pod đạt, không chứng minh checkout V2 đúng. Business metric tốt không chứng minh image an toàn hoặc không có memory leak.
+A Pod being Ready only proves the Pod's readiness contract passed; it does not prove checkout V2 is correct. Good business metrics do not prove an image is secure or free of memory leaks.
 
-Duy trì hai dashboard hoặc hai nhóm metric nhưng liên kết cùng release ID và flag state để có thể điều tra nguyên nhân.
+Maintain two dashboards or two metric groups, but link them with the same release ID and flag state so root causes can be investigated.
 
-## 11. Quan sát và điều kiện tự động
+## 11. Observability and automated conditions
 
-### 11.1. Metric theo deployment revision
+### 11.1. Metrics by deployment revision
 
-Theo dõi:
+Monitor:
 
-- Desired, updated, ready và available replicas.
+- Desired, updated, ready, and available replicas.
 - Pod Pending/CrashLoopBackOff.
-- Startup/readiness/liveness failure.
+- Startup/readiness/liveness failures.
 - Restart count.
-- Image digest và revision.
+- Image digest and revision.
 - Rollout duration.
 - Resource saturation.
 
-### 11.2. Metric theo flag variant
+### 11.2. Metrics by flag variant
 
-Theo dõi:
+Monitor:
 
-- Request count theo variant.
+- Request count by variant.
 - Error rate.
 - p95/p99 latency.
 - Business success/failure.
 - Cohort sample count.
-- Flag evaluation error.
+- Flag evaluation errors.
 - Stale configuration.
 - Downstream usage.
-- Data mismatch hoặc duplicate.
+- Data mismatches or duplicates.
 
 ### 11.3. Release gate
 
-Một gate có thể yêu cầu:
+A gate may require:
 
-- Infrastructure health đạt.
-- Minimum sample đạt.
-- Error và latency dưới threshold.
-- Business outcome không regression.
-- Không có critical security/data issue.
-- Stable/candidate compatibility còn nguyên.
-- Rollback path đã được xác minh.
+- Infrastructure health passes.
+- Minimum samples reached.
+- Errors and latency below threshold.
+- No business outcome regression.
+- No critical security/data issues.
+- Stable/candidate compatibility intact.
+- Rollback path verified.
 
-Nếu metric thiếu hoặc stale, gate nên WAIT/PAUSE thay vì tự xem là PASS.
+If metrics are missing or stale, the gate should WAIT/PAUSE rather than automatically treating it as PASS.
 
 ### 11.4. Correlation
 
-Log và trace nên có:
+Logs and traces should include:
 
 - Release ID.
-- Image digest hoặc deployment revision.
+- Image digest or deployment revision.
 - Feature flag key.
 - Variant.
 - Environment.
 - Route/region.
-- Cohort label có kiểm soát.
+- Controlled cohort labels.
 
-Không đưa user ID thô hoặc token vào metric label. Có thể dùng pseudonymous subject reference trong trace/audit với quyền truy cập giới hạn.
+Do not put raw user IDs or tokens into metric labels. Pseudonymous subject references can be used in traces/audits with restricted access.
 
-## 12. Kill switch và rollback hai lớp
+## 12. Kill switches and two-layer rollback
 
-### 12.1. Khi chỉ behavior mới lỗi
+### 12.1. When only the new behavior fails
 
-Nếu V2 runtime khỏe nhưng feature mới làm business metric xấu:
+If the V2 runtime is healthy but the new feature degrades business metrics:
 
-1. Dừng tăng exposure.
-2. Tắt flag hoặc đưa candidate cohort về control.
-3. Xác nhận flag propagation trên các Pod.
-4. Kiểm tra request mới đã dùng behavior cũ.
-5. Theo dõi metric phục hồi.
-6. Giữ V2 chạy với behavior cũ để điều tra.
-7. Không cần rollback Deployment nếu runtime vẫn ổn.
+1. Stop increasing exposure.
+2. Turn off the flag or return the candidate cohort to control.
+3. Confirm flag propagation across Pods.
+4. Verify new requests use the old behavior.
+5. Monitor metric recovery.
+6. Keep V2 running with old behavior for investigation.
+7. Do not roll back the Deployment if the runtime remains stable.
 
-Đây là rollback behavior. Nó thường nhanh hơn thay Pod, nhưng chỉ hiệu quả nếu behavior cũ còn tồn tại và dữ liệu vẫn tương thích.
+This is a behavior rollback. It is usually faster than replacing Pods, but only works if the old behavior still exists and data remains compatible.
 
-### 12.2. Khi runtime hoặc image lỗi
+### 12.2. When runtime or image fails
 
-Nếu Pod V2 crash, thiếu dependency, resource leak hoặc không Ready:
+If V2 Pods crash, lack dependencies, leak resources, or fail Readiness:
 
 1. Pause rollout.
-2. Dùng Deployment rollback về revision trước.
-3. Xác minh ReplicaSet cũ và Pod Ready.
-4. Giữ feature flag ở trạng thái an toàn.
-5. Kiểm tra config/schema tương thích.
-6. Xác nhận Service route đã ổn định.
+2. Use Deployment rollback to the previous revision.
+3. Verify the old ReplicaSet and Pod Ready state.
+4. Keep the feature flag in a safe state.
+5. Check config/schema compatibility.
+6. Confirm Service routes are stable.
 
-Không chờ flag tắt để chữa lỗi startup hoặc image.
+Do not wait for a flag toggle to fix startup or image errors.
 
-### 12.3. Khi cả hai cùng lỗi
+### 12.3. When both fail together
 
-Có thể cần:
+You may need to:
 
-- Tắt feature flag.
-- Rollback Deployment.
-- Route về stable backend.
-- Giới hạn traffic.
-- Dừng worker hoặc queue consumer.
-- Chạy forward-fix hoặc data repair.
+- Turn off the feature flag.
+- Roll back the Deployment.
+- Route back to the stable backend.
+- Throttle traffic.
+- Stop workers or queue consumers.
+- Run a forward-fix or data repair.
 
-Thứ tự phụ thuộc dependency và data compatibility. Không thực hiện rollback image nếu code cũ không đọc được dữ liệu mới đã ghi.
+Order depends on dependencies and data compatibility. Do not roll back the image if old code cannot read newly written data.
 
-### 12.4. Kill switch phải được kiểm thử
+### 12.4. Kill switches must be tested
 
-Trước release, diễn tập:
+Before release, rehearse:
 
-- Ai có quyền tắt?
-- Flag thay đổi mất bao lâu để tới mọi Pod?
-- Pod không liên lạc được flag service xử lý thế nào?
-- Cache cũ tồn tại bao lâu?
-- Background job có đọc cùng flag không?
-- Có side effect đang chạy dở không?
-- Có cần dừng consumer hoặc scheduler?
-- Có metric chứng minh behavior đã tắt không?
+- Who has permission to turn it off?
+- How long does a flag change take to reach all Pods?
+- How do Pods behave if they cannot reach the flag service?
+- How long does stale cache persist?
+- Do background jobs read the same flag?
+- Are there in-flight side effects running?
+- Do consumers or schedulers need to be stopped?
+- Is there a metric proving the behavior has turned off?
 
-Nút tắt chưa được thử không phải một recovery mechanism đã được xác minh.
+An untested kill switch is not a verified recovery mechanism.
 
-## 13. Tình huống phối hợp và quyết định
+## 13. Coordination scenarios and decisions
 
-| Tình huống | Hành động với Deployment | Hành động với flag |
+| Scenario | Deployment action | Flag action |
 |---|---|---|
-| Pod V2 không Ready | Pause/rollback Rolling Update | Giữ Off |
-| Pod V2 khỏe, smoke test pass | Tiếp tục rollout hoặc giữ V2 | Off hoặc Internal |
-| Feature V2 lỗi business | Giữ image V2 nếu runtime khỏe | Tắt flag |
-| Feature V2 tốt ở internal | Không cần thay image nếu đã ổn | Mở Canary |
-| Canary lỗi latency | Giữ Pod nếu không có infra issue | Giảm/tắt exposure |
-| Memory leak ở V2 | Rollback Deployment | Tắt flag trước hoặc đồng thời |
-| Schema mới không tương thích V1 | Dừng rollout/promotion theo plan | Giữ behavior không ghi schema mới |
-| Flag service unavailable | Pod vẫn chạy theo fail mode đã định | Fallback an toàn |
-| Cần sửa runtime dependency | Build artifact mới và Rolling Update | Giữ flag Off |
-| Full rollout ổn định | Giữ revision theo retention | Full exposure rồi cleanup |
+| V2 Pod not Ready | Pause/roll back Rolling Update | Keep Off |
+| V2 Pod healthy, smoke test passes | Continue rollout or keep V2 | Off or Internal |
+| V2 feature causes business errors | Keep V2 image if runtime is healthy | Turn flag Off |
+| V2 feature performs well internally | No image change needed if stable | Open Canary |
+| Canary latency regression | Keep Pods if no infra issue | Reduce/disable exposure |
+| Memory leak in V2 | Roll back Deployment | Turn flag Off before or simultaneously |
+| New schema incompatible with V1 | Stop rollout/promotion per plan | Keep behavior from writing new schema |
+| Flag service unavailable | Pods continue running per defined fail mode | Safe fallback |
+| Need runtime dependency fix | Build new artifact and Rolling Update | Keep flag Off |
+| Full rollout stable | Retain revision per retention policy | Full exposure then cleanup |
 
-## 14. Feature flag governance và technical debt
+## 14. Feature flag governance and technical debt
 
-### 14.1. Mỗi flag cần metadata
+### 14.1. Each flag needs metadata
 
 - Key/name.
-- Purpose và loại flag.
+- Purpose and flag type.
 - Owner.
 - Created date.
 - Expiration/removal target.
-- Default value theo environment.
-- Targeting rule.
-- Release ID liên quan.
+- Default value per environment.
+- Targeting rules.
+- Associated Release ID.
 - Kill switch behavior.
-- Metric/alert liên quan.
-- Dependency hoặc code path bị ảnh hưởng.
+- Associated metrics/alerts.
+- Affected dependencies or code paths.
 
 ### 14.2. Flag lifecycle
 
-Một release flag nên có vòng đời:
+A release flag should follow a lifecycle:
 
 1. Created.
-2. Used in code with safe default.
-3. Enabled for internal.
+2. Used in code with a safe default.
+3. Enabled internally.
 4. Canary/ramp.
 5. Fully enabled.
-6. Cleanup code path cũ.
-7. Deleted from flag service.
+6. Cleanup old code path.
+7. Deleted from the flag service.
 
-Không để flag đã full exposure tồn tại vô thời hạn. Nhiều flag cũ làm tăng số tổ hợp behavior cần test và gây nhầm lẫn khi incident.
+Do not let flags at full exposure persist indefinitely. Numerous stale flags multiply the combinations of behaviors needing testing and create confusion during incidents.
 
-### 14.3. Ownership và approval
+### 14.3. Ownership and approval
 
-Chỉ owner hoặc role được phép mới thay đổi flag production. Các thay đổi quan trọng cần audit:
+Only authorized owners or roles may change production flags. Important changes require auditing:
 
-- Ai thay đổi.
-- Flag nào.
-- Giá trị trước/sau.
+- Who changed it.
+- Which flag.
+- Before/after values.
 - Environment.
-- Targeting rule.
-- Lý do và release.
-- Thời điểm.
-- Approval hoặc incident reference.
+- Targeting rules.
+- Reason and release.
+- Timestamp.
+- Approval or incident reference.
 
-### 14.4. Không dùng flag để che một deployment không hoàn chỉnh
+### 14.4. Do not use flags to mask an incomplete deployment
 
-Nếu code mới thiếu dependency hoặc schema, giữ flag Off không làm cho image an toàn. V2 vẫn chạy startup path, module initialization, background scheduler hoặc migration hook. Các phần này phải được kiểm tra ngay cả khi behavior mới tắt.
+If new code lacks a dependency or schema, keeping the flag Off does not make the image safe. V2 still runs startup paths, module initialization, background schedulers, or migration hooks. These parts must be verified even when the new behavior is off.
 
-## 15. Bài thực hành: Rolling Update với checkout-v2 flag
+## 15. Lab exercise: Rolling Update with `checkout-v2` flag
 
-### Mục tiêu
+### Objectives
 
-Triển khai orders-api V2 bằng Rolling Update nhưng giữ checkout-v2 Off. Sau khi toàn bộ Pod V2 healthy, bật feature cho nhóm nội bộ, Canary theo tỷ lệ tăng dần và thực hành hai kiểu rollback: behavior rollback bằng flag và infrastructure rollback bằng Deployment revision.
+Deploy `orders-api` V2 using Rolling Update while keeping `checkout-v2` Off. Once all V2 Pods are healthy, enable the feature for internal users, Canary with increasing percentages, and practice two types of rollback: behavior rollback via flag and infrastructure rollback via Deployment revision.
 
-### Chuẩn bị
+### Prerequisites
 
-- Kubernetes cluster thử nghiệm.
-- orders-api V1 và V2 với image digest riêng.
-- Deployment 4 replica.
-- Service và Ingress.
-- Feature flag service hoặc mock có audit.
-- Dashboard deployment và business metrics.
-- Synthetic checkout test.
-- Database schema tương thích V1/V2.
-- Quyền rollback Deployment và quyền sửa flag được tách riêng.
+- Test Kubernetes cluster.
+- `orders-api` V1 and V2 with separate image digests.
+- 4-replica Deployment.
+- Service and Ingress.
+- Feature flag service or audited mock.
+- Deployment and business metrics dashboards.
+- Synthetic checkout tests.
+- V1/V2 compatible database schema.
+- Separate permissions for Deployment rollback and flag modification.
 
-### Kịch bản A — Deploy code nhưng behavior Off
+### Scenario A — Deploy code with behavior Off
 
-1. Xác nhận V1 đang phục vụ và metric baseline ổn.
-2. Build/publish V2 với checkout-v2 default Off.
-3. Cập nhật Deployment image digest.
-4. Dùng Rolling Update với maxSurge và maxUnavailable phù hợp.
-5. Quan sát Pod mới, readiness, restart và available replicas.
-6. Chạy smoke test behavior cũ trên V2.
-7. Xác nhận checkout-v2 vẫn Off ở tất cả cohort.
-8. Ghi nhận thời gian rollout và resource peak.
+1. Confirm V1 is serving and baseline metrics are stable.
+2. Build/publish V2 with `checkout-v2` defaulting to Off.
+3. Update the Deployment image digest.
+4. Use Rolling Update with appropriate `maxSurge` and `maxUnavailable`.
+5. Observe new Pods, readiness, restarts, and available replicas.
+6. Run smoke tests for old behavior on V2.
+7. Confirm `checkout-v2` remains Off across all cohorts.
+8. Record rollout duration and peak resource usage.
 
-Câu hỏi: Điều gì đã được kiểm tra khi V2 chạy với flag Off? Những rủi ro behavior nào chưa được kiểm tra?
+Question: What has been verified when V2 runs with the flag Off? Which behavior risks remain unverified?
 
-### Kịch bản B — Internal và Canary
+### Scenario B — Internal and Canary
 
-1. Bật flag cho QA/internal cohort.
-2. Chạy synthetic checkout và kiểm tra business outcome.
-3. Mở candidate cho 1% traffic hoặc cohort nhỏ.
-4. Đợi minimum sample và observation window.
-5. Kiểm tra error, latency, payment success và duplicate order.
-6. Tăng lên 5%, 10%, 25% theo gate.
-7. Giữ stable behavior làm control trong thời gian cần thiết.
-8. Chỉ mở 100% khi đủ bằng chứng.
+1. Enable the flag for the QA/internal cohort.
+2. Run synthetic checkout and verify business outcomes.
+3. Open candidate to 1% traffic or a small cohort.
+4. Wait for minimum samples and observation window.
+5. Check errors, latency, payment success, and duplicate orders.
+6. Increase to 5%, 10%, 25% per gates.
+7. Maintain stable behavior as control as long as needed.
+8. Open to 100% only with sufficient evidence.
 
-### Kịch bản C — Behavior rollback
+### Scenario C — Behavior rollback
 
-1. Mô phỏng checkout-v2 tạo business error.
-2. Dừng bước tăng exposure.
-3. Tắt checkout-v2.
-4. Xác nhận mọi Pod dùng behavior V1.
-5. Đo thời gian flag propagation.
-6. Theo dõi business metric phục hồi.
-7. Giữ Deployment V2 chạy để điều tra.
+1. Simulate `checkout-v2` producing business errors.
+2. Halt exposure increases.
+3. Turn off `checkout-v2`.
+4. Confirm all Pods use V1 behavior.
+5. Measure flag propagation time.
+6. Monitor business metric recovery.
+7. Keep Deployment V2 running for investigation.
 
-### Kịch bản D — Infrastructure rollback
+### Scenario D — Infrastructure rollback
 
-1. Mô phỏng V2 có memory leak hoặc readiness failure.
-2. Giữ feature flag Off.
+1. Simulate V2 having a memory leak or readiness failure.
+2. Keep the feature flag Off.
 3. Pause rollout.
-4. Rollback Deployment về revision V1.
-5. Xác nhận Pod V1 Ready và Service ổn định.
-6. Kiểm tra schema/config compatibility.
-7. Ghi thời gian rollback và nguyên nhân.
+4. Roll back Deployment to the V1 revision.
+5. Confirm V1 Pods are Ready and Service is stable.
+6. Check schema/config compatibility.
+7. Record rollback time and root cause.
 
-### Kịch bản E — Cleanup
+### Scenario E — Cleanup
 
-1. Khi V2 được chấp nhận, full enable flag.
-2. Chờ stability window và business cycle.
-3. Xác nhận không còn code path cũ cần rollback.
-4. Gỡ flag trong release tiếp theo.
-5. Xóa targeting rule cũ.
-6. Cập nhật tài liệu và audit record.
-7. Giữ image/revision theo retention policy.
+1. Once V2 is accepted, fully enable the flag.
+2. Wait through the stability window and business cycles.
+3. Confirm no old code paths require rollback.
+4. Remove the flag in the next release.
+5. Delete old targeting rules.
+6. Update documentation and audit records.
+7. Retain images/revisions per retention policy.
 
-### Bảng ghi kết quả
+### Result log table
 
-| Giai đoạn | Deployment version | Flag state | Candidate exposure | Pod Available | Error/business metric | Quyết định |
-|---|---|---|---:|---:|---|---|
+| Phase | Deployment version | Flag state | Candidate exposure | Pod Available | Error/business metric | Decision |
+|---|---|---|---|---:|---|---|
 | Baseline | V1 | Off | 0% |  |  |  |
 | Deploy disabled | V1/V2 | Off | 0% |  |  |  |
 | Infra verified | V2 | Off | 0% |  |  |  |
@@ -779,63 +779,62 @@ Câu hỏi: Điều gì đã được kiểm tra khi V2 chạy với flag Off? N
 | Behavior rollback | V2 | Off | 0% |  |  |  |
 | Infra rollback | V1 | Off | 0% |  |  |  |
 
-### Câu hỏi phân tích
+### Analysis questions
 
-- Vì sao deploy V2 với flag Off vẫn có thể phát sinh lỗi runtime?
-- Khi nào nên dùng flag rollback và khi nào phải rollback Deployment?
-- Vì sao maxSurge không đồng nghĩa Canary percentage?
-- Nếu V1 và V2 cùng chạy, flag evaluation phải ổn định như thế nào?
-- Nếu V2 đã ghi schema mới, V1 có thể rollback an toàn không?
-- Nếu flag service mất kết nối, behavior mặc định là gì?
-- Làm thế nào chứng minh kill switch đã tới mọi Pod?
-- Vì sao flag không thay thế authorization?
-- Khi nào được cleanup release flag?
-- Những metric nào thuộc infrastructure gate và metric nào thuộc business gate?
+- Why can deploying V2 with the flag Off still cause runtime errors?
+- When should a flag rollback be used, and when must a Deployment rollback be used?
+- Why does `maxSurge` not equal Canary percentage?
+- If V1 and V2 run concurrently, how consistent must flag evaluation be?
+- If V2 has written a new schema, can V1 safely roll back?
+- If the flag service loses connectivity, what is the default behavior?
+- How do you prove a kill switch has reached every Pod?
+- Why do flags not replace authorization?
+- When is it safe to clean up a release flag?
+- Which metrics belong to the infrastructure gate and which belong to the business gate?
 
-### Tiêu chí hoàn thành
+### Completion criteria
 
-- Deploy V2 bằng Rolling Update khi behavior mới vẫn Off.
-- Xác minh Pod readiness và smoke test độc lập với flag.
-- Bật flag cho internal/cohort theo policy.
-- Tăng exposure theo sample và guardrail.
-- Quan sát deployment metrics và behavior metrics riêng.
-- Thực hiện thành công behavior rollback bằng flag.
-- Thực hiện infrastructure rollback bằng Deployment.
-- Chứng minh data/API compatibility trong mixed-version.
-- Có flag owner, expiration và cleanup plan.
-- Có release evidence và audit cho thay đổi flag.
+- Deploy V2 via Rolling Update while new behavior remains Off.
+- Verify Pod readiness and smoke tests independently of the flag.
+- Enable the flag for internal/cohorts per policy.
+- Increase exposure based on samples and guardrails.
+- Observe deployment metrics and behavior metrics separately.
+- Successfully execute behavior rollback via flag.
+- Successfully execute infrastructure rollback via Deployment.
+- Demonstrate data/API compatibility during mixed-version.
+- Have flag owner, expiration, and cleanup plan.
+- Maintain release evidence and audit logs for flag changes.
 
-## 16. Checklist trước khi kết hợp Rolling Update và feature flags
+## 16. Checklist before combining Rolling Update and feature flags
 
-- [ ] Artifact V2 được build một lần và định danh bằng digest.
-- [ ] Behavior mới có safe default Off.
-- [ ] Flag có owner, purpose, type và expiration.
-- [ ] Flag targeting dựa trên identity/tenant đã xác minh.
-- [ ] Feature flag không thay thế authorization.
-- [ ] V1/V2 tương thích trong thời gian mixed-version.
-- [ ] Database schema dùng expand-contract nếu cần.
-- [ ] Event, cache và session tương thích.
-- [ ] Background worker và scheduler cũng tuân theo flag policy.
-- [ ] Flag service timeout/cache/fail mode đã được xác định.
-- [ ] RollingUpdate maxSurge/maxUnavailable phù hợp capacity.
-- [ ] Startup/readiness/liveness phản ánh health đúng.
-- [ ] V2 với flag Off đã qua smoke test.
-- [ ] Infrastructure gate và business gate tách biệt.
-- [ ] Cohort assignment ổn định.
-- [ ] Minimum sample và observation window được đặt.
-- [ ] Có metric theo deployment revision và flag variant.
-- [ ] Kill switch được diễn tập và đo propagation.
-- [ ] Có behavior rollback và infrastructure rollback runbook.
-- [ ] Data compatibility được kiểm tra trước rollback.
-- [ ] Old ReplicaSet/image được giữ theo retention.
-- [ ] Flag cleanup được lên lịch và có owner.
-- [ ] Thay đổi flag production có audit.
+- [ ] Artifact V2 is built once and identified by digest.
+- [ ] New behavior has a safe default of Off.
+- [ ] Flag has owner, purpose, type, and expiration.
+- [ ] Flag targeting is based on verified identity/tenant.
+- [ ] Feature flag does not replace authorization.
+- [ ] V1/V2 are compatible during mixed-version periods.
+- [ ] Database schema uses expand-contract if needed.
+- [ ] Events, caches, and sessions are compatible.
+- [ ] Background workers and schedulers also honor flag policy.
+- [ ] Flag service timeouts/caches/fail modes are defined.
+- [ ] RollingUpdate `maxSurge`/`maxUnavailable` fit capacity.
+- [ ] Startup/readiness/liveness probes accurately reflect health.
+- [ ] V2 with flag Off passes smoke tests.
+- [ ] Infrastructure gates and business gates are separated.
+- [ ] Cohort assignment is deterministic.
+- [ ] Minimum samples and observation windows are set.
+- [ ] Metrics are segmented by deployment revision and flag variant.
+- [ ] Kill switch is rehearsed and propagation measured.
+- [ ] Both behavior rollback and infrastructure rollback runbooks exist.
+- [ ] Data compatibility is checked prior to rollback.
+- [ ] Old ReplicaSets/images are retained per policy.
+- [ ] Flag cleanup is scheduled with an owner.
+- [ ] Production flag changes are audited.
 
-## 17. Tự đánh giá
+## 17. Self-assessment
 
-Người học hoàn thành bài khi có thể triển khai V2 lên cluster bằng Rolling Update trong khi behavior mới vẫn Off, chứng minh hạ tầng V2 hoạt động với behavior cũ, sau đó mở feature theo cohort và guardrail. Người học phải phân biệt được lúc nào chỉ cần tắt flag và lúc nào phải rollback image/Deployment.
+Learners complete this lesson when they can deploy V2 to a cluster via Rolling Update while new behavior remains Off, prove V2 infrastructure works with old behavior, and then open the feature by cohort and guardrails. Learners must distinguish when simply disabling a flag suffices versus when an image/Deployment rollback is required.
 
-**Sai lầm cần tránh:** bật flag trước khi Pod mới ổn định; coi Pod Ready là bằng chứng behavior mới đúng; coi maxSurge là traffic percentage; dùng flag để thay authorization; cho V1 đọc schema mới không tương thích; để các Pod cache flag khác nhau quá lâu; và giữ flag release cũ vô thời hạn.
+**Mistakes to avoid:** enabling a flag before new Pods are stable; treating Pod Ready as proof that new behavior is correct; treating `maxSurge` as traffic percentage; using flags to replace authorization; letting V1 read incompatible new schemas; letting Pods cache different flag values for too long; and leaving old release flags indefinitely.
 
-Kết quả cuối cùng là một quy trình phát hành tách bạch hai rủi ro: Rolling Update kiểm soát việc thay đổi runtime và Pod, còn feature flag kiểm soát thời điểm và phạm vi behavior mới được sử dụng. Nhờ đó, team có thể xác minh hạ tầng trước, mở hành vi theo bằng chứng, tắt behavior nhanh khi cần và rollback image khi runtime thực sự có vấn đề.
-
+The end result is a release process that separates two risks: Rolling Update controls runtime and Pod changes, while feature flags control when and to whom new behavior is exposed. As a result, teams can verify infrastructure first, roll out behavior on evidence, shut off bad behavior quickly when needed, and roll back images when the runtime truly has an issue.

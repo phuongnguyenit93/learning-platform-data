@@ -1,51 +1,51 @@
-# Truyền danh tính khi nhiều người dùng chung một kết nối dịch vụ
+# Propagating Identity When Multiple Users Share a Service Connection
 
-Trong kiến trúc microservice, một ứng dụng web hoặc API gateway có thể mở một kết nối RSocket duy nhất tới dịch vụ phía sau rồi dùng kết nối đó để phục vụ nhiều người dùng cuối. Kết nối được chia sẻ giúp giảm số socket và chi phí thiết lập phiên, nhưng tạo ra một yêu cầu bảo mật quan trọng: server phải biết request hiện tại được thực hiện thay mặt cho người dùng nào.
+In microservice architectures, a web application or API gateway can open a single RSocket connection to a backend service and reuse that connection to serve multiple end users. A shared connection reduces socket counts and session setup overhead, but introduces an important security requirement: the server must know which user a given request is being executed on behalf of.
 
-Không thể đặt danh tính của một người dùng vào frame SETUP rồi dùng danh tính đó cho mọi request nếu nhiều người cùng chia sẻ kết nối. SETUP thuộc phạm vi kết nối; danh tính người dùng phải được gửi và xác thực theo từng request. RSocket cho phép đưa token vào metadata của từng tương tác, và Spring Security có thể xác thực token đó để tạo Authentication riêng cho request.
+You cannot place a single user's identity in the `SETUP` frame and reuse that identity for all requests if multiple users share the connection. `SETUP` is connection-scoped; user identity must be sent and authenticated per request. RSocket allows carrying tokens in each interaction's metadata, and Spring Security can verify that token to build a dedicated `Authentication` for the request.
 
-Bài này xây dựng mô hình hai lớp: xác thực dịch vụ ở thời điểm mở kết nối nếu cần, sau đó truyền access token của từng người dùng trong metadata của mỗi request. Server dùng principal đã xác thực để áp dụng quyền và truy cập đúng dữ liệu của người dùng.
+This lesson builds a two-layer model: authenticating the service when opening the connection if needed, then passing each user's access token in the metadata of each request. The server uses the verified principal to enforce permissions and access the right user's data.
 
-## 1. Bài toán nhiều người dùng trên một kết nối
+## 1. The Multi-User Problem on a Shared Connection
 
-Giả sử một web application nhận request từ Alice và Bob. Thay vì mỗi người dùng mở một kết nối RSocket riêng tới Order Service, web application duy trì một RSocketRequester dùng chung. Các request từ Alice và Bob được multiplex qua cùng một phiên.
+Suppose a web application receives requests from Alice and Bob. Instead of each user opening a separate RSocket connection to the Order Service, the web application maintains a single shared `RSocketRequester`. Requests from Alice and Bob are multiplexed across that same session.
 
 ~~~mermaid
 flowchart TD
     A[Alice] --> GW[Web application / API gateway]
     B[Bob] --> GW
-    GW -->|Một kết nối RSocket dùng chung| RS[Order Service]
-    RS --> AUTH[Spring Security xác thực từng request]
+    GW -->|One shared RSocket connection| RS[Order Service]
+    RS --> AUTH[Spring Security authenticates each request]
     AUTH --> SVC[Business service]
-    SVC --> DA[Phạm vi dữ liệu Alice]
-    SVC --> DB[Phạm vi dữ liệu Bob]
+    SVC --> DA[Alice's data scope]
+    SVC --> DB[Bob's data scope]
 ~~~
 
-Nếu gateway gửi access token của Alice trong SETUP, kết nối sẽ mang danh tính Alice ở cấp phiên. Khi Bob gửi request qua cùng requester, server có thể tiếp tục nhìn thấy Alice là danh tính của kết nối. Đây là lỗi thiết kế có thể dẫn tới truy cập chéo dữ liệu.
+If the gateway sends Alice's access token in `SETUP`, the connection carries Alice's identity at the session level. When Bob sends a request over the same requester, the server may continue seeing Alice as the connection's identity. This is a design flaw that can lead to cross-user data leakage.
 
-Trong mô hình chia sẻ kết nối:
+In a shared-connection model:
 
-- Danh tính của ứng dụng/gateway có thể được xác thực một lần ở SETUP để giới hạn ai được phép mở phiên.
-- Danh tính người dùng cuối được gửi trong metadata của từng request.
-- Server xác thực token của request và dùng Authentication tương ứng khi kiểm tra quyền.
-- Không lưu một userId hoặc Principal duy nhất trong trạng thái kết nối rồi dùng lại cho mọi người dùng.
+- The application/gateway identity can be authenticated once at `SETUP` to restrict who may open a session.
+- End-user identity is sent in the metadata of each request.
+- The server authenticates the request token and uses the corresponding `Authentication` when checking permissions.
+- Never store a single `userId` or `Principal` in connection state and reuse it across all users.
 
-## 2. Phân biệt SETUP metadata và request metadata
+## 2. Distinguishing SETUP Metadata and Request Metadata
 
-RSocket có metadata ở hai phạm vi cần phân biệt:
+RSocket has metadata at two scopes that must be distinguished:
 
-| Vị trí metadata | Phạm vi | Dùng cho |
+| Metadata Location | Scope | Used For |
 |---|---|---|
-| SETUP metadata | Toàn bộ kết nối | Danh tính dịch vụ gọi, quyền mở phiên, thông tin client hoặc cấu hình kết nối |
-| Request metadata | Một tương tác/stream | Danh tính người dùng đang thực hiện request, route và dữ liệu bảo mật gắn với request |
+| `SETUP` metadata | Entire connection | Calling service identity, permission to open session, client info, or connection configuration |
+| Request metadata | Single interaction/stream | Identity of the user making the request, route, and security data tied to the request |
 
-SETUP được gửi khi thiết lập một phiên RSocket mới. Metadata trong frame này phù hợp với danh tính của thành phần sở hữu kết nối, chẳng hạn gateway hoặc service account.
+`SETUP` is sent when establishing a new RSocket session. Metadata in this frame fits the identity of the component owning the connection, such as a gateway or service account.
 
-Request metadata được gửi cùng frame khởi tạo từng tương tác như REQUEST_RESPONSE, REQUEST_STREAM, REQUEST_CHANNEL hoặc REQUEST_FNF. Một request có thể mang token của Alice, request tiếp theo trên cùng kết nối mang token của Bob. Hai request vẫn được xác thực độc lập.
+Request metadata is sent with the frame initiating each interaction, such as `REQUEST_RESPONSE`, `REQUEST_STREAM`, `REQUEST_CHANNEL`, or `REQUEST_FNF`. One request can carry Alice's token, and the next request on the same connection can carry Bob's token. Both requests are still authenticated independently.
 
-Với Spring, request metadata thường được mã hóa dưới dạng composite metadata để chứa nhiều entry, chẳng hạn route và thông tin xác thực. MIME type xác thực được dùng cho token phải khớp với extension mà Spring Security đang cấu hình.
+In Spring, request metadata is typically encoded as composite metadata containing multiple entries, such as route and authentication information. The authentication MIME type used for tokens must match the extension configured in Spring Security.
 
-## 3. Luồng xử lý danh tính theo từng request
+## 3. Per-Request Identity Processing Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -53,29 +53,29 @@ sequenceDiagram
     participant U2 as Bob
     participant G as Gateway
     participant S as RSocket service
-    U1->>G: HTTP request với access token Alice
-    U2->>G: HTTP request với access token Bob
-    Note over G,S: Gateway duy trì một RSocket connection
-    G->>S: SETUP metadata: service token (nếu cần)
-    G->>S: REQUEST profile.me + auth metadata Alice
-    S->>S: Xác thực token Alice
-    S-->>G: Response thuộc Alice
-    G->>S: REQUEST profile.me + auth metadata Bob
-    S->>S: Xác thực token Bob
-    S-->>G: Response thuộc Bob
+    U1->>G: HTTP request with Alice's access token
+    U2->>G: HTTP request with Bob's access token
+    Note over G,S: Gateway maintains one RSocket connection
+    G->>S: SETUP metadata: service token (if needed)
+    G->>S: REQUEST profile.me + Alice auth metadata
+    S->>S: Authenticate Alice's token
+    S-->>G: Alice's response
+    G->>S: REQUEST profile.me + Bob auth metadata
+    S->>S: Authenticate Bob's token
+    S-->>G: Bob's response
 ~~~
 
-Gateway lấy access token từ ngữ cảnh xác thực của từng request HTTP, rồi gắn token đó vào metadata của đúng tương tác RSocket. Token không được giữ trong một biến mutable dùng chung cho toàn bộ requester.
+The gateway obtains the access token from each HTTP request's authentication context, then attaches that token to the metadata of the exact RSocket interaction. Tokens must never be held in a mutable variable shared across the entire requester.
 
-Server kiểm tra chữ ký, issuer, audience, thời hạn và quyền của token. Khi request được xử lý, handler sử dụng principal đã xác thực để xác định dữ liệu cần truy cập. Giá trị userId trong payload có thể là tham số nghiệp vụ, nhưng không được dùng thay cho danh tính đã xác thực.
+The server checks signature, issuer, audience, expiration, and permissions of the token. When handling the request, the handler uses the authenticated principal to determine which data to access. A `userId` value inside the payload may serve as a business parameter, but must never replace the verified identity.
 
-## 4. Cấu hình Spring Security cho RSocket
+## 4. Configuring Spring Security for RSocket
 
-Spring Security hỗ trợ xác thực JWT trong RSocket thông qua Bearer Token Authentication Metadata Extension. Khi bật jwt trong RSocketSecurity, Spring cấu hình converter để đọc bearer token từ metadata và dùng ReactiveJwtDecoder xác thực token.
+Spring Security supports JWT authentication in RSocket via the Bearer Token Authentication Metadata Extension. When enabling `jwt` in `RSocketSecurity`, Spring configures converters to read bearer tokens from metadata and authenticate them with `ReactiveJwtDecoder`.
 
-Ví dụ cấu hình server:
+Server configuration example:
 
-Các dependency cần có gồm RSocket server, Spring Security và OAuth 2.0 Resource Server để xác thực JWT:
+Required dependencies include RSocket server, Spring Security, and OAuth 2.0 Resource Server for JWT verification:
 
 ~~~groovy
 dependencies {
@@ -124,20 +124,20 @@ public class RSocketSecurityConfig {
 }
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- Token dịch vụ gửi ở SETUP cần có authority SCOPE_rsocket.connect để được phép mở phiên.
-- Token người dùng gửi trong request tới profile.me cần có authority SCOPE_profile.read.
-- Các request khác yêu cầu người gọi đã được xác thực.
-- ReactiveJwtDecoder lấy cấu hình khóa và issuer từ Identity Provider; URL ví dụ cần được thay bằng issuer thực tế.
+- The service token sent in `SETUP` must hold authority `SCOPE_rsocket.connect` to be allowed to open a session.
+- The user token sent in requests to `profile.me` must hold authority `SCOPE_profile.read`.
+- Other requests require an authenticated caller.
+- `ReactiveJwtDecoder` fetches key and issuer metadata from the Identity Provider; replace the example URL with the real issuer.
 
-Các authority SCOPE_... được Spring ánh xạ mặc định từ claim scope hoặc scp trong JWT. Nếu hệ thống dùng claim hoặc quy tắc authority tùy chỉnh, cần cấu hình converter tương ứng. Phải kiểm tra dependency và API của phiên bản Spring Security trong dự án vì cách tổ chức DSL có thể thay đổi giữa các phiên bản.
+`SCOPE_...` authorities are mapped by Spring from JWT `scope` or `scp` claims by default. If your system uses custom claims or authority conventions, configure an appropriate converter. Verify dependencies and APIs for your project's Spring Security version, as DSL structure can change across releases.
 
-Với Spring Boot có cấu hình RSocket Security auto-configuration, interceptor bảo mật được tích hợp vào RSocket server khi các dependency phù hợp có mặt. Nếu tự tạo RSocket server ngoài auto-configuration, cần đăng ký SecuritySocketAcceptorInterceptor vào SocketAcceptor của server.
+With Spring Boot's RSocket Security auto-configuration, the security interceptor is integrated into the RSocket server when matching dependencies are present. If creating an RSocket server manually outside auto-configuration, register `SecuritySocketAcceptorInterceptor` with the server's `SocketAcceptor`.
 
-## 5. Gửi token của từng người dùng trong request metadata
+## 5. Sending Each User's Token in Request Metadata
 
-Client cần dùng MIME type xác thực của RSocket Bearer Token Authentication. Trong Spring Security, giá trị MIME type được lấy từ WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION.
+The client must use RSocket Bearer Token Authentication's MIME type. In Spring Security, the MIME type value comes from `WellKnownMimeType.MESSAGE_RSOCKET_AUTHENTICATION`.
 
 ~~~java
 import org.springframework.util.MimeType;
@@ -156,9 +156,9 @@ public final class RSocketAuthMetadata {
 }
 ~~~
 
-Các đoạn code tiếp theo giả định hằng số AUTHENTICATION_MIME_TYPE đã được import tĩnh từ lớp RSocketAuthMetadata.
+The following snippets assume the constant `AUTHENTICATION_MIME_TYPE` is statically imported from `RSocketAuthMetadata`.
 
-Giả sử sharedRequester là một RSocketRequester được tạo một lần và tái sử dụng cho các request tới dịch vụ. Mỗi lời gọi nhận token của người dùng hiện tại:
+Suppose `sharedRequester` is an `RSocketRequester` built once and reused for requests to the service. Each call receives the current user's token:
 
 ~~~java
 import org.springframework.messaging.rsocket.RSocketRequester;
@@ -181,18 +181,18 @@ public class ProfileClient {
 }
 ~~~
 
-Điểm quan trọng là metadata được gắn trên RequestSpec của từng lần gọi. RSocketRequester dùng chung không bị đổi danh tính khi Alice hoặc Bob gửi request. Hãy lấy userAccessToken từ security context của request hiện tại, sau khi gateway đã xác thực người dùng.
+The critical point is that metadata is attached to each call's `RequestSpec`. The shared `RSocketRequester` does not mutate its identity when Alice or Bob sends requests. Obtain `userAccessToken` from the current request's security context after the gateway has authenticated the user.
 
-Nếu dùng Spring Framework phiên bản mới, builder có thể cung cấp requester qua tcp(...) hoặc webSocket(...). Ở các phiên bản cũ hơn, API kết nối có thể là connectTcp(...) hoặc connectWebSocket(...) và trả về Mono<RSocketRequester>. Khác biệt đó không làm thay đổi nguyên tắc: token người dùng phải được đặt bằng metadata(...) trên từng request.
+In newer Spring Framework versions, the builder may provide the requester via `tcp(...)` or `webSocket(...)`. In older versions, connection methods may be `connectTcp(...)` or `connectWebSocket(...)` returning `Mono<RSocketRequester>`. That API difference does not alter the core principle: the user token must be set via `metadata(...)` on each individual request.
 
-## 6. Xác thực danh tính dịch vụ ở SETUP và người dùng ở từng request
+## 6. Authenticating Service Identity at SETUP and User Identity Per Request
 
-Một hệ thống có thể cần kiểm tra cả hai danh tính:
+A system may need to verify both identities:
 
-1. Dịch vụ gateway có được phép mở kết nối tới RSocket server hay không?
-2. Người dùng cuối nào đang yêu cầu thao tác cụ thể và họ có quyền gì?
+1. Is the gateway service permitted to open a connection to the RSocket server?
+2. Which end user is requesting the specific operation and what permissions do they have?
 
-Khi đó, gateway có thể gửi service token trong SETUP:
+In that case, the gateway can send a service token in `SETUP`:
 
 ~~~java
 RSocketRequester sharedRequester = RSocketRequester.builder()
@@ -203,7 +203,7 @@ RSocketRequester sharedRequester = RSocketRequester.builder()
     .tcp("rsocket.internal", 7000);
 ~~~
 
-Sau đó từng request vẫn mang token người dùng:
+Then each request still carries the user's token:
 
 ~~~java
 Mono<ProfileDto> aliceProfile =
@@ -217,13 +217,13 @@ Mono<ProfileDto> bobProfile =
         .retrieveMono(ProfileDto.class);
 ~~~
 
-Service token và user token có mục đích khác nhau. Service token chỉ chứng minh thành phần gateway được phép mở phiên. Nó không thay thế user token và không được dùng làm danh tính của Alice hoặc Bob khi truy cập dữ liệu người dùng.
+The service token and user token serve different purposes. The service token only proves the gateway component is allowed to open a session. It does not replace the user token and must not be used as Alice's or Bob's identity when accessing user data.
 
-Nếu kiến trúc không cần xác thực riêng ứng dụng mở kết nối, có thể bỏ setupMetadata(...) và chỉ yêu cầu xác thực ở từng request. Ngược lại, nếu kết nối chỉ phục vụ một người dùng duy nhất và không được chia sẻ, xác thực ở SETUP có thể phù hợp. Chọn phạm vi xác thực theo mô hình sở hữu kết nối thực tế.
+If the architecture does not need separate authentication of the connecting application, omit `setupMetadata(...)` and require authentication only per request. Conversely, if a connection serves only a single user and is never shared, `SETUP`-level authentication may fit. Choose authentication scope based on actual connection ownership.
 
-## 7. Lấy danh tính đã xác thực trong handler
+## 7. Retrieving the Authenticated Identity in Handlers
 
-Sau khi Spring Security xác thực request metadata, handler nên dựa vào principal đã được xác thực để xác định người dùng. Ví dụ:
+After Spring Security authenticates request metadata, the handler should rely on the verified principal to identify the user. For example:
 
 ~~~java
 import java.security.Principal;
@@ -247,37 +247,37 @@ public class ProfileController {
 }
 ~~~
 
-Principal ở đây là danh tính gắn với request đã được Spring Security xác thực. Handler không nhận userId do client tự khai báo rồi tin tưởng giá trị đó. Nếu API cần truy cập hồ sơ của người khác, phải có route và quy tắc authorization rõ ràng, chẳng hạn kiểm tra scope hoặc quan hệ quản trị.
+`Principal` here is the identity attached to the request as verified by Spring Security. The handler does not accept a client-declared `userId` and trust it blindly. If an API needs to read another user's profile, explicit routes and authorization rules—such as checking scopes or administrative relationships—must be enforced.
 
-Đối với hệ thống đa tenant, tenant cần được lấy từ claim đã được xác thực hoặc được kiểm tra bằng một chính sách server-side. Không cho phép client đổi tenant chỉ bằng cách gửi một trường tenantId trong payload.
+For multi-tenant systems, the tenant should be derived from verified claims or checked via server-side policy. Never allow clients to switch tenants simply by sending a `tenantId` field in the payload.
 
-## 8. Không để danh tính người dùng rò rỉ giữa các request
+## 8. Preventing User Identity Leakage Across Requests
 
-Một lỗi thường gặp là lưu người dùng hiện tại vào field của bean hoặc session object gắn với kết nối:
+A common bug is storing the current user in a field on a bean or session object bound to the connection:
 
 ~~~java
-// Không nên: một requester dùng chung nhưng userId bị ghi đè giữa các request.
+// Avoid: one shared requester, but currentUserId is overwritten across requests.
 class SharedConnectionState {
     private String currentUserId;
 }
 ~~~
 
-Khi Alice và Bob gửi request đồng thời, một request có thể ghi đè currentUserId trong lúc request kia đang xử lý. Kết quả là dữ liệu của người dùng này có thể được xử lý dưới danh tính người dùng khác.
+When Alice and Bob send concurrent requests, one request can overwrite `currentUserId` while the other is still executing. As a result, one user's data may be processed under another user's identity.
 
-Các nguyên tắc an toàn:
+Safe practices:
 
-- Không lưu userId, Authentication hoặc access token hiện tại vào field mutable dùng chung của requester, controller singleton hoặc connection registry.
-- Không gắn user token riêng vào SETUP metadata của một kết nối phục vụ nhiều người.
-- Gửi token trong metadata của từng request và để Spring Security tạo SecurityContext theo tương tác.
-- Dùng Principal/Authentication trong pipeline xử lý request thay vì ThreadLocal tự quản lý.
-- Nếu phải truyền ngữ cảnh qua tác vụ bất đồng bộ, dùng cơ chế Reactor Context/Spring Security hỗ trợ thay vì sao chép danh tính vào biến toàn cục.
-- Tách dữ liệu theo subject và tenant đã được xác thực ở tầng service/repository.
+- Never store `userId`, `Authentication`, or the current access token in shared mutable fields of a requester, singleton controller, or connection registry.
+- Never attach an individual user's token to `SETUP` metadata of a connection serving multiple users.
+- Send tokens in each request's metadata and let Spring Security create a per-interaction `SecurityContext`.
+- Use `Principal`/`Authentication` inside the request processing pipeline instead of self-managed `ThreadLocal` variables.
+- If passing context across asynchronous tasks, use Reactor Context / Spring Security-supported propagation rather than copying identity into global variables.
+- Isolate data by verified subject and tenant in the service/repository layer.
 
-RSocket multiplex nhiều stream trên một kết nối. Các request có thể chạy xen kẽ hoặc đồng thời, vì vậy mọi trạng thái gắn với người dùng phải thuộc phạm vi request hoặc reactive context tương ứng.
+RSocket multiplexes multiple streams over one connection. Requests can interleave or run concurrently, so any user-bound state must remain scoped to that request or reactive context.
 
-## 9. Xử lý token hết hạn và thay đổi danh tính
+## 9. Handling Token Expiration and Identity Changes
 
-Token có thể hết hạn trong khi kết nối RSocket vẫn còn hoạt động. Điều này không nhất thiết yêu cầu đóng kết nối hoặc tạo requester mới. Request tiếp theo có thể gửi token mới trong metadata:
+Tokens can expire while the RSocket connection remains active. This does not necessarily require closing the connection or recreating the requester. Subsequent requests can simply send a fresh token in metadata:
 
 ~~~java
 Mono<ProfileDto> refreshAndFindProfile(
@@ -293,30 +293,30 @@ Mono<ProfileDto> refreshAndFindProfile(
 }
 ~~~
 
-Nếu token hết hạn hoặc không hợp lệ, server từ chối request tương ứng. Gateway có thể yêu cầu refresh token hoặc thực hiện token exchange theo chính sách của Identity Provider rồi gửi request tiếp theo bằng token mới.
+If a token is expired or invalid, the server rejects that specific request. The gateway can request a refresh token or perform token exchange per Identity Provider policy, then send the next request with the new token.
 
-Không nên tự động retry một request bị 401/unauthorized bằng cùng token đã hết hạn. Cần phân biệt lỗi xác thực, lỗi phân quyền, lỗi mạng và lỗi nghiệp vụ. Khi người dùng đăng xuất hoặc phiên bị thu hồi, gateway phải ngừng gửi request thay mặt người đó và xóa token khỏi ngữ cảnh người dùng.
+Do not automatically retry a 401/unauthorized request using the same expired token. Distinguish authentication errors, authorization errors, network errors, and business errors. When a user logs out or a session is revoked, the gateway must stop sending requests on their behalf and clear the token from the user's context.
 
-Nếu gateway truyền token người dùng sang dịch vụ phía sau, token phải có audience phù hợp với dịch vụ nhận. Không chuyển tiếp một access token chỉ dành cho API khác. Trong một số hệ thống, token exchange hoặc on-behalf-of flow phù hợp hơn việc chuyển tiếp nguyên token từ client.
+If the gateway forwards user tokens to downstream services, the token must carry an audience valid for the receiving service. Never forward an access token scoped exclusively for another API. In some systems, token exchange or an on-behalf-of flow is more appropriate than forwarding the client's raw token directly.
 
-## 10. Bảo vệ metadata và dữ liệu định danh
+## 10. Protecting Metadata and Identity Data
 
-Bearer token là credential. Bất kỳ thành phần nào đọc được metadata trên đường truyền đều có thể có khả năng sử dụng token đó trong thời gian còn hiệu lực. Vì vậy:
+Bearer tokens are credentials. Any component able to read metadata on the wire may be able to use that token while it remains valid. Therefore:
 
-- Dùng TLS cho transport TCP hoặc WSS cho WebSocket khi đi qua mạng không tin cậy.
-- Không ghi access token, refresh token hoặc toàn bộ authentication metadata vào log.
-- Không đưa token vào route, query string hoặc phần data payload hiển thị cho handler nghiệp vụ.
-- Giới hạn quyền và audience của token theo đúng dịch vụ cần gọi.
-- Dùng token thời hạn ngắn và cơ chế thu hồi/refresh phù hợp.
-- Không coi service token là quyền thay mặt cho mọi người dùng nếu chưa có chính sách delegation rõ ràng.
+- Use TLS for TCP transport or WSS for WebSocket across untrusted networks.
+- Never log access tokens, refresh tokens, or full authentication metadata.
+- Never put tokens in routes, query strings, or data payloads exposed to business handlers.
+- Restrict token permissions and audience to the exact target services.
+- Use short-lived tokens with proper revocation/refresh mechanisms.
+- Never treat a service token as authority to impersonate any user unless an explicit delegation policy exists.
 
-Metadata xác thực phải được xử lý bởi tầng security interceptor. Không tự parse token trong controller rồi tự quyết định danh tính nếu ứng dụng đã dùng Spring Security; cách đó dễ tạo hai cơ chế xác thực không nhất quán.
+Authentication metadata must be processed by the security interceptor layer. Do not manually parse tokens inside controllers to determine identity when Spring Security is already used; doing so risks creating two inconsistent authentication paths.
 
-## 11. Kiểm thử không rò rỉ danh tính giữa các người dùng
+## 11. Testing Against Cross-User Identity Leakage
 
-Kiểm thử quan trọng nhất là gửi đồng thời request của hai người dùng qua cùng một RSocketRequester và xác nhận mỗi request nhận đúng dữ liệu của chủ thể tương ứng.
+The most important test is firing concurrent requests for two users over the exact same `RSocketRequester` and confirming each receives only their respective principal's data.
 
-Ví dụ ở mức client:
+Client-level example:
 
 ~~~java
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -334,43 +334,43 @@ StepVerifier.create(Mono.zip(alice, bob))
     .verifyComplete();
 ~~~
 
-Trong integration test, hãy tạo hai JWT khác subject và scope, rồi gửi request đồng thời qua cùng requester. Ngoài trường hợp thành công, cần kiểm tra:
+In integration tests, create two JWTs with different subjects and scopes, then send concurrent requests over the same requester. Beyond success paths, verify:
 
-1. Request không có authentication metadata bị từ chối.
-2. Token sai chữ ký, issuer hoặc audience bị từ chối.
-3. Token hết hạn không thể truy cập route yêu cầu xác thực.
-4. Token hợp lệ nhưng thiếu scope không được phép gọi route bị giới hạn.
-5. Alice không thể lấy dữ liệu Bob bằng cách sửa userId trong payload.
-6. Request của Alice và Bob chạy đồng thời nhưng không bị trộn principal hoặc tenant.
-7. Service token hợp lệ được phép mở SETUP, nhưng không thể thay thế token người dùng ở request.
-8. Token mới sau refresh có thể được dùng trên kết nối đang mở nếu phiên và chính sách bảo mật vẫn hợp lệ.
+1. Requests lacking authentication metadata are rejected.
+2. Tokens with bad signatures, issuers, or audiences are rejected.
+3. Expired tokens cannot call authenticated routes.
+4. Valid tokens missing required scopes are barred from restricted routes.
+5. Alice cannot read Bob's data by altering `userId` in the payload.
+6. Concurrent requests from Alice and Bob never mix up principals or tenants.
+7. A valid service token can open `SETUP`, yet cannot replace user tokens on requests.
+8. A refreshed token works on an already open connection if session and security policies allow.
 
-Nên ghi nhận subject đã được xác thực, route, kết quả authorization và correlation ID trong log bảo mật. Không ghi token thô. Các metric có thể đếm số request bị từ chối theo nguyên nhân mà không tiết lộ credential.
+Log the authenticated subject, route, authorization outcome, and correlation ID in security logs. Never log raw tokens. Metrics can count rejected requests by reason without exposing credentials.
 
-## 12. Những lỗi thiết kế thường gặp
+## 12. Common Design Mistakes
 
-| Lỗi | Hậu quả | Cách khắc phục |
+| Mistake | Consequence | Fix |
 |---|---|---|
-| Đặt user token vào SETUP cho requester dùng chung | Mọi request có thể mang danh tính người mở kết nối | Đưa user token vào metadata của từng request |
-| Tin userId trong payload | Người dùng có thể giả danh người khác | Dùng Principal/Authentication đã xác thực |
-| Lưu currentUserId trong field singleton | Request đồng thời có thể ghi đè danh tính | Giữ identity trong request security context |
-| Dùng chung service token cho mọi người dùng | Mất dấu người dùng cuối và quyền cá nhân | Dùng token delegation hoặc token người dùng per-request |
-| Gửi token không đúng audience | Dịch vụ nhận token không dành cho mình | Kiểm tra aud hoặc dùng token exchange |
-| Không kiểm tra scope ở route | Người dùng đã xác thực có thể gọi thao tác vượt quyền | Khai báo authorizePayload theo route/authority |
-| Log toàn bộ metadata | Credential có thể bị lộ qua log | Mask hoặc loại bỏ token khỏi log |
+| Putting a user token in `SETUP` on a shared requester | Every request may carry the opener's identity | Pass user tokens in per-request metadata |
+| Trusting `userId` in payloads | Users can impersonate others | Use verified `Principal`/`Authentication` |
+| Storing `currentUserId` in a singleton field | Concurrent requests overwrite identities | Keep identity in request security context |
+| Sharing a service token for all users | Loss of end-user attribution and individual permissions | Use token delegation or per-request user tokens |
+| Sending tokens with wrong audience | Service receives tokens not intended for it | Validate `aud` or use token exchange |
+| Skipping scope checks on routes | Authenticated users can invoke unauthorized actions | Declare `authorizePayload` rules by route/authority |
+| Logging full metadata | Credentials may leak into logs | Mask or exclude tokens from logs |
 
-## 13. Quy tắc chọn phạm vi danh tính
+## 13. Rules for Choosing Identity Scope
 
-Hãy bắt đầu bằng câu hỏi ai sở hữu kết nối RSocket:
+Start by asking who owns the RSocket connection:
 
-- Nếu mỗi kết nối chỉ thuộc về một người dùng, có thể xác thực người dùng tại SETUP và dùng danh tính đó trong phiên.
-- Nếu một service/gateway chia sẻ kết nối cho nhiều người dùng, xác thực service ở SETUP nếu cần và gửi danh tính người dùng ở từng request.
-- Nếu cần cả hai lớp, dùng service token có quyền mở kết nối và user token có quyền nghiệp vụ riêng; server phải kiểm tra cả điều kiện cấp kết nối lẫn điều kiện cấp request.
+- If each connection belongs to a single user, authenticate the user at `SETUP` and use that identity for the session.
+- If a service/gateway shares a connection across multiple users, authenticate the service at `SETUP` if needed and pass user identity on each request.
+- If both layers are required, use a service token with connection-opening permission and user tokens with separate business permissions; the server must check both connection rules and request rules.
 
-Không có một cách truyền danh tính phù hợp cho mọi mô hình. Ranh giới đúng là phạm vi mà credential đại diện: credential của chủ sở hữu kết nối thuộc SETUP, còn credential của người dùng thực hiện tương tác thuộc request metadata.
+No single identity-propagation model fits every architecture. The right boundary matches what the credential represents: connection-owner credentials belong in `SETUP`, while interacting-user credentials belong in request metadata.
 
-## 14. Kết luận
+## 14. Conclusion
 
-Khi nhiều người dùng chia sẻ một kết nối RSocket tới dịch vụ phía sau, không thể dùng một user principal cố định cho toàn bộ phiên. Hãy gửi token của từng người dùng trong authentication metadata của mỗi request, để Spring Security xác thực và tạo danh tính tương ứng cho tương tác đó.
+When multiple users share one RSocket connection to a backend service, a fixed user principal cannot be used for the entire session. Send each user's token in the authentication metadata of every request so Spring Security can authenticate and establish the right identity per interaction.
 
-Có thể bổ sung service token trong SETUP để kiểm soát thành phần được phép mở kết nối. Sau đó, handler dùng Principal đã xác thực để truy cập dữ liệu và áp dụng quyền theo subject/tenant. Tránh trạng thái người dùng mutable ở phạm vi kết nối, bảo vệ token bằng TLS và kiểm thử các request đồng thời để bảo đảm không xảy ra rò rỉ danh tính giữa người dùng.
+You can add a service token in `SETUP` to control which component may open the connection. Handlers then rely on the verified `Principal` to access data and enforce subject/tenant permissions. Avoid mutable user state at the connection level, protect tokens with TLS, and test concurrent requests to ensure zero identity leakage across users.

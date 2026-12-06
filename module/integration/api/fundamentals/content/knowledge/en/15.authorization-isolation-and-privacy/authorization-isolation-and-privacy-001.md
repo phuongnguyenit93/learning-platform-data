@@ -1,25 +1,25 @@
-# Thiết kế quyền theo vai trò, scope và ngữ cảnh truy cập
+# Designing Authorization by Role, Scope, and Access Context
 
-Một access token hợp lệ không đồng nghĩa người gọi được xem mọi đơn hàng. Một nhân viên có vai trò `sales-manager` không nhất thiết được sửa đơn của tất cả tổ chức. Và một ứng dụng đã được cấp scope `orders:read` có thể chỉ được đọc **một tập tài nguyên cụ thể** trong phạm vi đã ký kết.
+A valid access token does not mean the caller is allowed to view every order. An employee with the `sales-manager` role is not necessarily permitted to edit orders for every organization. And an application granted the `orders:read` scope may only be allowed to read **a specific set of resources** within the agreed boundary.
 
-Trong API tích hợp, quyết định cho phép truy cập thường phụ thuộc **đồng thời** vào nhiều yếu tố: chủ thể, ứng dụng, thao tác, tài nguyên, tenant, quan hệ sở hữu, trạng thái nghiệp vụ, thời điểm và nguồn ngữ cảnh đáng tin cậy. Nếu thiết kế chỉ dừng ở câu hỏi “token có đúng role hay scope không?”, hệ thống dễ mắc lỗi **truy cập chéo tenant**, **vượt quyền trên đối tượng** và **rò rỉ dữ liệu** qua danh sách, thống kê hoặc cache.
+In integration APIs, an access decision usually depends **simultaneously** on multiple factors: subject, application, operation, resource, tenant, ownership relationship, business state, timing, and trusted context sources. If a design stops at asking “does the token have the right role or scope?”, the system is prone to **cross-tenant access**, **broken object-level authorization**, and **data leakage** through lists, aggregations, or caches.
 
-Bài học **“Thiết kế quyền theo vai trò, scope và ngữ cảnh truy cập”** thuộc chương **Phân quyền, cô lập dữ liệu và quyền riêng tư** trong module `INTEGRATION_API_FUNDAMENTALS`. Mục tiêu là xem phân quyền như **một phần của hợp đồng giao tiếp API**, bên cạnh HTTP method, tài nguyên, status code, schema lỗi, hiệu năng và độ tin cậy.
+The lesson **“Designing Authorization by Role, Scope, and Access Context”** belongs to the **Authorization, Data Isolation, and Privacy** chapter of the `INTEGRATION_API_FUNDAMENTALS` module. The goal is to treat authorization as **part of the API communication contract**, alongside HTTP methods, resources, status codes, error schemas, performance, and reliability.
 
-Tình huống xuyên suốt: tổ chức `org_a` dùng Sales Portal để quản lý đơn hàng. Nhân viên `usr_17` có thể xem và xác nhận một số đơn; `usr_28` là kế toán, chỉ được xem dữ liệu liên quan đến thanh toán; dịch vụ `partner-erp` được phép đồng bộ dữ liệu do hợp đồng B2B cho phép. Dữ liệu của `org_b` phải được cô lập với `org_a`.
+Running scenario: organization `org_a` uses Sales Portal to manage orders. Employee `usr_17` can view and confirm certain orders; `usr_28` is an accountant and may only view payment-related data; the `partner-erp` service is allowed to synchronize data as permitted by the B2B contract. Data belonging to `org_b` must be isolated from `org_a`.
 
-Sau bài này, bạn sẽ biết cách:
+After this lesson, you will know how to:
 
-1. Phân biệt vai trò (RBAC), scope của token, thuộc tính/ngữ cảnh (ABAC) và quan hệ với tài nguyên (ReBAC).
-2. Xây dựng một quyết định quyền từ **chủ thể + hành động + tài nguyên + ngữ cảnh**, thay vì chỉ kiểm tra một chuỗi quyền.
-3. Thiết kế điểm kiểm tra quyền tại gateway, service và tầng truy cập dữ liệu.
-4. Áp dụng quyền nhất quán cho đọc một đối tượng, danh sách, tìm kiếm, export và thao tác ghi.
-5. Tránh rò dữ liệu qua body, header, error, cache, log hoặc số lượng bản ghi.
-6. Công bố, kiểm thử và thay đổi chính sách phân quyền mà không làm vỡ tích hợp.
+1. Distinguish roles (RBAC), token scopes, attributes/context (ABAC), and resource relationships (ReBAC).
+2. Build an authorization decision from **subject + action + resource + context**, instead of checking only a permission string.
+3. Design authorization enforcement points at the gateway, service, and data-access layer.
+4. Apply authorization consistently across single-object reads, lists, search, exports, and write operations.
+5. Avoid data leaks via response bodies, headers, errors, caches, logs, or record counts.
+6. Publish, test, and evolve authorization policies without breaking integrations.
 
-## 1. Một quyết định quyền cần trả lời nhiều câu hỏi
+## 1. An Authorization Decision Must Answer Multiple Questions
 
-Giả sử có request:
+Suppose we receive a request:
 
 ~~~http
 PATCH /v1/organizations/org_a/orders/ord_517 HTTP/1.1
@@ -29,96 +29,96 @@ Content-Type: application/merge-patch+json
 If-Match: "order-8"
 
 {
-  "deliveryNote": "Giao trước 17 giờ"
+  "deliveryNote": "Deliver before 5 PM"
 }
 ~~~
 
-Orders API cần phân tích ít nhất:
+The Orders API needs to evaluate at least:
 
-| Thành phần | Câu hỏi |
+| Component | Question |
 | --- | --- |
-| **Subject/principal** | Người dùng hay dịch vụ nào đã được xác thực? |
-| **Client** | Ứng dụng nào đang thực hiện lời gọi? |
-| **Action** | Cần quyền đọc, cập nhật ghi chú hay thay đổi trạng thái? |
-| **Resource** | Đơn `ord_517` thuộc ai và có các thuộc tính gì? |
-| **Tenant** | Caller có hoạt động hợp lệ trong `org_a` không? |
-| **Relationship** | Caller có phụ trách đơn hoặc thuộc nhóm được phép không? |
-| **State** | Đơn còn ở trạng thái cho sửa ghi chú không? |
-| **Context** | Có hạn chế về thời gian, phiên xác thực, mức bảo đảm, nguồn truy cập hoặc quy trình phê duyệt không? |
-| **Effect** | Nếu được phép, response được phép chứa những field nào? |
+| **Subject/principal** | Which user or service has been authenticated? |
+| **Client** | Which application is making the call? |
+| **Action** | Does this require read permission, updating the delivery note, or changing state? |
+| **Resource** | Who does order `ord_517` belong to, and what attributes does it have? |
+| **Tenant** | Is the caller validly active in `org_a`? |
+| **Relationship** | Is the caller assigned to the order or in an allowed team? |
+| **State** | Is the order still in a state that allows editing the delivery note? |
+| **Context** | Are there constraints on time, authentication session, assurance level, access source, or approval workflow? |
+| **Effect** | If permitted, which fields may the response contain? |
 
-Chỉ kiểm tra `scope=orders:write` là chưa đủ. Scope thường cho biết **phạm vi quyền đã được cấp cho token/client**, còn quyền thực tế đối với một đơn phụ thuộc vào tài nguyên và chính sách ở resource server.
+Checking `scope=orders:write` alone is not enough. Scope typically indicates **the range of access granted to the token/client**, while actual permission for a given order depends on the resource and policy at the resource server.
 
-### Tư duy theo bộ bốn
+### Thinking in a Four-Tuple
 
-Một cách mô hình hóa đơn giản:
+A simple way to model this:
 
 ~~~text
 Decision = authorize(subject, action, resource, context)
 ~~~
 
-Ví dụ:
+For example:
 
 ~~~text
 subject  = user usr_17, tenant org_a, client sales-portal
 action   = order.update_delivery_note
 resource = ord_517, ownerTenant org_a, assignedTeam sales-north
 context  = activeMembership, freshPolicy, orderStatus confirmed
-result   = PERMIT hoặc DENY
+result   = PERMIT or DENY
 ~~~
 
-Kết quả này là **quyết định phân quyền**, không phải HTTP response hoàn chỉnh. Sau khi đánh giá, API còn phải xử lý nghiệp vụ, ghi audit, quyết định status/header/body phù hợp và bảo vệ dữ liệu trả về.
+This result is the **authorization decision**, not the complete HTTP response. After evaluation, the API still must execute business logic, record audit entries, choose the appropriate status/headers/body, and protect returned data.
 
-## 2. Authentication, authorization, scope và role không giống nhau
+## 2. Authentication, Authorization, Scope, and Role Are Not the Same
 
-| Khái niệm | Ý nghĩa | Ví dụ |
+| Concept | Meaning | Example |
 | --- | --- | --- |
-| **Authentication (xác thực)** | Chứng minh danh tính hoặc credential theo cơ chế đã chọn | JWT access token hợp lệ, mTLS workload |
-| **Authorization (phân quyền)** | Quyết định chủ thể có được làm hành động trên tài nguyên không | `usr_17` được xem `ord_517` |
-| **Role (vai trò)** | Nhóm quyền theo chức năng/trách nhiệm, thường trong một phạm vi | `sales-operator` của `org_a` |
-| **Scope** | Phạm vi được cấp cho một token/client theo hợp đồng OAuth/API | `orders:read` |
-| **Relationship** | Quan hệ giữa subject và resource | Người xử lý đơn, người sở hữu hồ sơ |
-| **Context** | Điều kiện cụ thể khi request được đánh giá | Tenant đang chọn, trạng thái đơn, thời điểm |
-| **Privacy rule** | Giới hạn mục đích, trường dữ liệu và việc sử dụng thông tin | Kế toán chỉ thấy dữ liệu cần thiết |
+| **Authentication** | Proving identity or credentials under the chosen mechanism | Valid JWT access token, mTLS workload |
+| **Authorization** | Deciding whether a subject may perform an action on a resource | `usr_17` is allowed to view `ord_517` |
+| **Role** | A group of permissions by function/responsibility, usually within a scope | `sales-operator` of `org_a` |
+| **Scope** | The range of access granted to a token/client under the OAuth/API contract | `orders:read` |
+| **Relationship** | The link between a subject and a resource | Order handler, record owner |
+| **Context** | Specific conditions when the request is evaluated | Active tenant, order status, timestamp |
+| **Privacy rule** | Limits on purpose, data fields, and information usage | Accountants see only necessary data |
 
-**Xác thực là điều kiện quan trọng nhưng không bảo đảm phân quyền.** Token của `usr_17` có thể hoàn toàn hợp lệ, song truy cập `ord_901` thuộc `org_b` vẫn phải bị từ chối.
+**Authentication is an essential prerequisite, but it does not guarantee authorization.** A token for `usr_17` may be completely valid, yet accessing `ord_901` belonging to `org_b` must still be denied.
 
-Tương tự, role của một người trong `org_a` không nhất thiết áp dụng trong `org_b`. Một chuỗi `admin` không kèm phạm vi có thể gây hiểu nhầm: đây là quản trị toàn hệ thống, quản trị một tổ chức hay quản trị một nhóm?
+Similarly, a person's role in `org_a` does not necessarily apply in `org_b`. An unscoped string `"admin"` can be ambiguous: is this system-wide admin, organization admin, or team admin?
 
-## 3. RBAC: quyền dựa trên vai trò
+## 3. RBAC: Role-Based Access Control
 
-**Role-Based Access Control (RBAC)** nhóm các permission theo vai trò, sau đó gắn vai trò cho chủ thể trong phạm vi tương ứng.
+**Role-Based Access Control (RBAC)** groups permissions by role, then assigns roles to subjects within the corresponding scope.
 
 ~~~mermaid
 flowchart LR
-    U["User usr_17"] --> M["Membership trong org_a"]
+    U["User usr_17"] --> M["Membership in org_a"]
     M --> R["Role sales-operator"]
     R --> P1["orders.read"]
     R --> P2["orders.update_delivery_note"]
     R --> P3["orders.request_confirmation"]
 ~~~
 
-Thay vì cấp từng permission cho hàng nghìn nhân viên, hệ thống định nghĩa:
+Instead of assigning individual permissions to thousands of employees, the system defines:
 
-| Role minh họa | Quyền điển hình |
+| Illustrative Role | Typical Permissions |
 | --- | --- |
-| `sales-viewer` | Đọc đơn được phép xem |
-| `sales-operator` | Đọc đơn, chỉnh ghi chú thuộc phạm vi phụ trách |
-| `sales-manager` | Đọc đơn của đội, phân công nhân viên, duyệt thao tác theo hạn mức |
-| `finance-viewer` | Xem dữ liệu tài chính được cho phép |
-| `tenant-admin` | Quản lý thành viên và một số cấu hình của **tenant đó** |
+| `sales-viewer` | Read permitted orders |
+| `sales-operator` | Read orders, edit delivery notes within assigned scope |
+| `sales-manager` | Read team orders, assign staff, approve operations within limits |
+| `finance-viewer` | View permitted financial data |
+| `tenant-admin` | Manage members and certain settings of **that tenant** |
 
-Bảng chỉ là **role-to-permission mapping** khởi đầu. “Có permission” không chứng minh mọi tài nguyên cùng loại đều được phép: cần tiếp tục kiểm tra tổ chức, nhóm phụ trách, trạng thái và quan hệ với đối tượng.
+This table is only an initial **role-to-permission mapping**. “Having a permission” does not prove every resource of that type is allowed: you still must check organization, assigned team, state, and object relationship.
 
-### Vai trò phải có phạm vi
+### Roles Must Be Scoped
 
-Đừng chỉ lưu:
+Do not store only:
 
 ~~~json
 {"userId":"usr_17","roles":["admin"]}
 ~~~
 
-nếu hệ thống đa tenant. Một mô hình rõ hơn:
+in a multi-tenant system. A clearer model:
 
 ~~~json
 {
@@ -132,19 +132,19 @@ nếu hệ thống đa tenant. Một mô hình rõ hơn:
 }
 ~~~
 
-Ngay cả khi membership được lưu trong token, Orders API vẫn phải xác minh token và áp các quy tắc về hiệu lực, thu hồi, thời gian sống và dữ liệu hiện tại. Membership trong body do client tự gửi **không thể làm nguồn cấp quyền**.
+Even if memberships are stored in a token, the Orders API must still verify the token and enforce rules for validity, revocation, lifetime, and current state. A membership sent by the client in the request body **cannot serve as an authorization source**.
 
-### Ưu điểm và giới hạn RBAC
+### Strengths and Limits of RBAC
 
-**Ưu điểm:** dễ giải thích vai trò nghiệp vụ, hỗ trợ cấp phát/thu hồi theo nhóm, thuận tiện cho quản trị và kiểm toán.
+**Strengths:** easy to explain business roles, supports group provisioning/revocation, convenient for administration and auditing.
 
-**Giới hạn:** nếu chỉ dùng RBAC, hệ thống dễ sinh hàng trăm role như `sales-team-north-only-orders-under-50m` hoặc trao quyền quá rộng vì role chưa biểu đạt điều kiện theo tài nguyên.
+**Limits:** relying solely on RBAC tends to create hundreds of roles like `sales-team-north-only-orders-under-50m` or grant overly broad access because roles do not express per-resource conditions.
 
-Do đó RBAC thường là **một lớp đầu vào cho policy**, không phải toàn bộ quyết định.
+Therefore, RBAC is usually **one input layer to a policy**, not the entire decision.
 
-## 4. Scope: quyền được cấp cho token hoặc client
+## 4. Scope: Permissions Granted to a Token or Client
 
-Trong OAuth 2.0, scope là cách mô tả phạm vi truy cập được cấp theo hệ thống cấp quyền. Ví dụ:
+In OAuth 2.0, scopes describe the access boundaries granted by the authorization system. For example:
 
 ~~~text
 orders:read
@@ -154,9 +154,9 @@ inventory:reserve
 reports:export
 ~~~
 
-Những tên trên là **quy ước của API minh họa**, không phải tập scope chuẩn bắt buộc của OAuth.
+These names are **illustrative API conventions**, not a mandatory standard set of OAuth scopes.
 
-Ví dụ access token dành cho Orders API có thể chứa thông tin:
+For example, an access token for the Orders API might contain:
 
 ~~~json
 {
@@ -170,42 +170,42 @@ Ví dụ access token dành cho Orders API có thể chứa thông tin:
 }
 ~~~
 
-Đây chỉ là **payload minh họa**; access token không nhất thiết là JWT, các claim thực tế phụ thuộc issuer/profile và không được tin chỉ vì đã decode.
+This is only an **illustrative payload**; access tokens do not have to be JWTs, actual claims depend on the issuer/profile, and a token must not be trusted merely because it decoded cleanly.
 
-### Scope giới hạn, không tự trao mọi quyền nghiệp vụ
+### Scopes Constrain Access; They Do Not Automatically Grant All Business Permissions
 
-Hãy hình dung một chính sách giao nhau:
+Think of it as an intersection of policies:
 
 ~~~text
 Allowed operation ⊆
     token scopes
-    ∩ policy của ứng dụng/client
-    ∩ permission của chủ thể trong tenant
-    ∩ quyền trên tài nguyên cụ thể
-    ∩ điều kiện ngữ cảnh
+    ∩ application/client policy
+    ∩ subject permissions within tenant
+    ∩ permissions on the specific resource
+    ∩ contextual conditions
 ~~~
 
-Ký hiệu tập hợp trên chỉ để giải thích. Các policy có thể phức tạp hơn một phép giao tập đơn giản, đặc biệt khi có deny rule, delegation, trạng thái, quan hệ hoặc nghĩa vụ kiểm tra bổ sung.
+The set notation above is illustrative only. Policies can be more complex than a simple set intersection, especially when deny rules, delegation, state, relationships, or additional obligation checks apply.
 
-Ví dụ token có `orders:read` nhưng đơn thuộc tenant khác: **DENY**. User có role `sales-manager` nhưng token được cấp chỉ `orders:read`: không được dùng role để vượt scope đã cấp cho token.
+For example, a token has `orders:read` but the order belongs to another tenant: **DENY**. A user has the `sales-manager` role, but the issued token only has `orders:read`: the role cannot override the scope granted to the token.
 
-### Scope, role và action phải được ánh xạ rõ
+### Scope, Role, and Action Must Map Clearly
 
-| Request | Scope cần có theo ví dụ | Permission/ngữ cảnh bổ sung |
+| Request | Required Scope (Example) | Additional Permission / Context |
 | --- | --- | --- |
-| `GET /orders/{id}` | `orders:read` | Được xem ID này trong tenant |
-| `PATCH /orders/{id}` sửa ghi chú | `orders:write` | Được sửa trường và trạng thái phù hợp |
-| `POST /orders/{id}/confirmations` | `orders:confirm` | Quyền duyệt, trạng thái và hạn mức |
-| `POST /reports/export-jobs` | `reports:export` | Phạm vi dữ liệu và loại dữ liệu được xuất |
-| `POST /inventory-reservations` | `inventory:reserve` | Workload/user delegation hợp lệ và kho được phép |
+| `GET /orders/{id}` | `orders:read` | Allowed to view this ID in the tenant |
+| `PATCH /orders/{id}` editing note | `orders:write` | Allowed to edit the field and valid state |
+| `POST /orders/{id}/confirmations` | `orders:confirm` | Approval permission, state, and amount limit |
+| `POST /reports/export-jobs` | `reports:export` | Data scope and exportable data types |
+| `POST /inventory-reservations` | `inventory:reserve` | Valid workload/user delegation and permitted warehouse |
 
-**Client credentials token** trong luồng máy–máy có thể đại diện cho application/workload thay vì người dùng. Không được yêu cầu mọi token đều có end-user role; hãy xác định operation chấp nhận **delegated**, **application-only**, hay cả hai.
+A **client credentials token** in a machine-to-machine flow may represent an application/workload rather than a user. Do not require every token to carry an end-user role; specify whether each operation accepts **delegated**, **application-only**, or both.
 
-## 5. ABAC: quyền dựa trên thuộc tính và ngữ cảnh
+## 5. ABAC: Attribute- and Context-Based Access Control
 
-**Attribute-Based Access Control (ABAC)** đánh giá thuộc tính của chủ thể, tài nguyên, hành động và môi trường.
+**Attribute-Based Access Control (ABAC)** evaluates attributes of the subject, resource, action, and environment.
 
-Ví dụ:
+For example:
 
 ~~~text
 PERMIT update_delivery_note IF
@@ -216,34 +216,34 @@ PERMIT update_delivery_note IF
   AND order.assignedTeam in principal.allowedTeams
 ~~~
 
-Đây là mã giả chính sách, không phải cú pháp của một framework.
+This is policy pseudocode, not the syntax of a specific framework.
 
-Các thuộc tính thường gặp:
+Common attributes:
 
-| Nguồn | Thuộc tính có thể dùng | Nơi xác thực |
+| Source | Usable Attributes | Where Verified |
 | --- | --- | --- |
-| Subject | ID, membership, role, trạng thái nhân viên | Identity/membership service có thẩm quyền |
-| Client | Client ID, loại ứng dụng, grant | Issuer hoặc cấu hình client đáng tin |
-| Resource | Tenant, owner, assigned team, độ nhạy, trạng thái | Database hoặc service sở hữu tài nguyên |
-| Action | Read, update, approve, export | Định nghĩa operation tại resource server |
-| Environment | Thời gian, mức đảm bảo đăng nhập, phiên truy cập | Thành phần đáng tin theo thiết kế |
-| Workflow | Trạng thái phê duyệt, hạn mức, separation of duties | Hệ thống nghiệp vụ/policy engine |
+| Subject | ID, membership, role, employee status | Authoritative identity/membership service |
+| Client | Client ID, application type, grant | Issuer or trusted client configuration |
+| Resource | Tenant, owner, assigned team, sensitivity, status | Resource-owning database or service |
+| Action | Read, update, approve, export | Operation definition at the resource server |
+| Environment | Time, login assurance level, access session | Trusted component by design |
+| Workflow | Approval state, limits, separation of duties | Business system / policy engine |
 
-### Ngữ cảnh phải có nguồn tin cậy
+### Context Must Come from a Trusted Source
 
-Nếu policy yêu cầu `principal.allowedTeams`, giá trị phải đến từ nguồn đã xác minh. Không tin:
+If a policy requires `principal.allowedTeams`, that value must come from a verified source. Do not trust:
 
 ~~~http
 X-Allowed-Teams: sales-north,sales-all
 ~~~
 
-chỉ vì client gửi header đó. Tương tự, `order.tenantId` phải được lấy từ dữ liệu tài nguyên thực, không chỉ lấy `organizationId` trong path mà chưa kiểm tra mối liên hệ.
+simply because the client sent that header. Likewise, `order.tenantId` must come from the actual resource record, not just `organizationId` in the path without verifying the association.
 
-ABAC mạnh khi cần các điều kiện linh hoạt, nhưng **khó kiểm thử và audit** nếu có quá nhiều thuộc tính, nguồn dữ liệu không rõ hoặc chính sách được phân tán khắp mã nguồn.
+ABAC is powerful when flexible conditions are needed, but **hard to test and audit** if there are too many attributes, unclear data sources, or policies scattered throughout the codebase.
 
-## 6. ReBAC và quyền theo quan hệ với đối tượng
+## 6. ReBAC and Relationship-Based Resource Permissions
 
-**Relationship-Based Access Control (ReBAC)** diễn đạt quyền thông qua quan hệ giữa chủ thể và tài nguyên:
+**Relationship-Based Access Control (ReBAC)** expresses permissions through relationships between subjects and resources:
 
 ~~~text
 usr_17 --member_of--> org_a
@@ -252,9 +252,9 @@ team_sales_north --manages--> ord_517
 org_a --owns--> ord_517
 ~~~
 
-Ví dụ người có role `sales-operator` được sửa ghi chú đơn khi **được phân công xử lý đơn đó**. Nếu chỉ kiểm tra role, nhân viên có thể sửa đơn của nhóm khác trong cùng tenant.
+For example, a user with the `sales-operator` role may edit an order's delivery note when **assigned to handle that order**. Checking only the role would let the employee edit orders belonging to other teams in the same tenant.
 
-Một quy tắc minh họa:
+An illustrative rule:
 
 ~~~text
 CanEditDeliveryNote(user, order) =
@@ -267,49 +267,49 @@ CanEditDeliveryNote(user, order) =
     AND order.status in {"draft", "confirmed"}
 ~~~
 
-Quan hệ có thể được lưu trong DB nghiệp vụ, authorization graph hoặc một service chuyên trách. Điều cần bảo đảm là **quan hệ thực sự thuộc nguồn dữ liệu đáng tin và được kiểm tra tại thời điểm thích hợp**.
+Relationships can be stored in a business DB, an authorization graph, or a dedicated service. What matters is ensuring **relationships come from a trusted data source and are checked at the right time**.
 
-### Vai trò khác quan hệ
+### Roles Differ from Relationships
 
-- Vai trò: người dùng là `sales-operator` trong `org_a`.
-- Quan hệ: người dùng được phân công cho **đơn `ord_517`**.
-- Thuộc tính: đơn đang `confirmed` và chưa bị khóa.
+- Role: the user is a `sales-operator` in `org_a`.
+- Relationship: the user is assigned to **order `ord_517`**.
+- Attribute: the order is `confirmed` and not locked.
 
-Một request có thể cần **đủ cả ba**. ReBAC không tự thay thế RBAC hoặc ABAC; đây là những cách tổ chức thông tin quyền có thể kết hợp theo nhu cầu.
+A request may require **all three**. ReBAC does not automatically replace RBAC or ABAC; these are ways of structuring authorization data that can be combined as needed.
 
-## 7. Viết chính sách theo thứ tự có thể giải thích
+## 7. Writing Policies in an Explainable Order
 
-Một endpoint có thể đánh giá theo trình tự:
+An endpoint can evaluate requests in sequence:
 
-1. **Authenticate:** credential có hợp lệ không?
-2. **Select principal:** đây là user-delegated hay workload/application-only?
-3. **Validate token use:** issuer, audience, thời gian, scope/profile đã đúng chưa?
-4. **Resolve context:** tenant, membership và nguồn dữ liệu chính sách nào đang áp dụng?
-5. **Load resource safely:** tìm tài nguyên trong phạm vi được phép.
-6. **Evaluate policy:** chủ thể có quyền cho action này trên resource này không?
-7. **Enforce field/state rules:** trường nào được sửa, dữ liệu nào được trả?
-8. **Execute & audit:** thực hiện thao tác với kiểm tra cạnh tranh cần thiết; ghi quyết định và kết quả.
-9. **Respond safely:** dùng status, headers và body phù hợp, không rò dữ liệu.
+1. **Authenticate:** are the credentials valid?
+2. **Select principal:** is this user-delegated or workload/application-only?
+3. **Validate token use:** are issuer, audience, timestamps, and scope/profile valid?
+4. **Resolve context:** which tenant, membership, and policy data sources apply?
+5. **Load resource safely:** fetch the resource within the permitted boundary.
+6. **Evaluate policy:** is the subject allowed to perform this action on this resource?
+7. **Enforce field/state rules:** which fields may be updated, and what data may be returned?
+8. **Execute & audit:** perform the operation with necessary concurrency checks; record the decision and outcome.
+9. **Respond safely:** use appropriate status, headers, and body without leaking data.
 
 ~~~mermaid
 flowchart TD
-    A["HTTP request"] --> B{"Xác thực hợp lệ?"}
-    B -->|"Không"| C["401 + challenge phù hợp"]
-    B -->|"Có"| D{"Token được cấp cho API và operation?"}
-    D -->|"Không"| E["403 hoặc lỗi theo hợp đồng"]
-    D -->|"Có"| F["Tải resource trong phạm vi tenant"]
-    F --> G{"Có quyền trên đối tượng?"}
-    G -->|"Không"| H["403 hoặc 404 che giấu"]
-    G -->|"Có"| I{"Trạng thái/field cho phép?"}
-    I -->|"Không"| J["409 / 403 / 422 tùy nguyên nhân"]
-    I -->|"Có"| K["Thực thi, audit, response"]
+    A["HTTP request"] --> B{"Valid authentication?"}
+    B -->|"No"| C["401 + appropriate challenge"]
+    B -->|"Yes"| D{"Token issued for API and operation?"}
+    D -->|"No"| E["403 or contract error"]
+    D -->|"Yes"| F["Load resource within tenant scope"]
+    F --> G{"Authorized on the object?"}
+    G -->|"No"| H["403 or hiding 404"]
+    G -->|"Yes"| I{"State/fields allow it?"}
+    I -->|"No"| J["409 / 403 / 422 depending on cause"]
+    I -->|"Yes"| K["Execute, audit, respond"]
 ~~~
 
-Lưu đồ là **một cách tổ chức khái niệm**. HTTP status cụ thể phụ thuộc chính sách và nguyên nhân thất bại: `403` có thể liên quan scope hoặc object permission; `409` là xung đột nghiệp vụ, không phải tên gọi khác của thiếu quyền. Hệ thống cần tránh cung cấp thông tin về sự tồn tại tài nguyên trước khi xét chính sách che giấu.
+This flowchart is **a conceptual organization**. Specific HTTP status codes depend on policy and failure cause: `403` may relate to scope or object permission; `409` is a business conflict, not another name for missing permission. The system must avoid disclosing resource existence before applying concealment policy.
 
-## 8. Deny by default và thứ tự ưu tiên của quy tắc
+## 8. Deny by Default and Rule Precedence
 
-Một chính sách an toàn thường bắt đầu từ **DENY**, chỉ chuyển sang PERMIT khi điều kiện cho phép được chứng minh.
+A safe policy typically starts from **DENY** and switches to PERMIT only when all permitting conditions are proven.
 
 ~~~text
 DEFAULT = DENY
@@ -324,61 +324,61 @@ PERMIT IF
   AND state and field rules permit
 ~~~
 
-Không nên dùng quy tắc “nếu không gặp lỗi thì cho phép”. Khi thông tin cần thiết **không truy xuất được**, nên từ chối theo chính sách *fail closed* thay vì đoán caller có quyền.
+Never use a rule like “permit if no error occurred.” When required information **cannot be retrieved**, deny under a *fail-closed* policy instead of guessing the caller is authorized.
 
-### Quy tắc deny và kế thừa quyền
+### Deny Rules and Permission Inheritance
 
-Một số hệ thống hỗ trợ:
+Some systems support:
 
-- Role kế thừa: `manager` có thể bao gồm permission của `viewer`.
-- Allow rule: cho phép khi membership hợp lệ.
-- Explicit deny: cấm tạm thời với người bị đình chỉ.
-- Separation of duties: người tạo đơn không được tự duyệt đơn vượt hạn mức.
-- Điều kiện yêu cầu xác thực mạnh hơn cho hành động nhạy cảm.
+- Role inheritance: `manager` may include `viewer` permissions.
+- Allow rules: permit when membership is valid.
+- Explicit deny: temporary block on suspended users.
+- Separation of duties: the order creator cannot self-approve orders above a threshold.
+- Step-up conditions requiring stronger authentication for sensitive actions.
 
-Không có một thứ tự chung bắt buộc giữa allow và deny cho mọi policy engine. **Hợp đồng nội bộ phải xác định cách kết hợp quy tắc** để tránh hai thành phần đưa ra kết quả khác nhau.
+There is no single universal precedence order between allow and deny across all policy engines. **The internal contract must define how rules combine** so two components do not produce conflicting outcomes.
 
-Ví dụ, khi user bị đình chỉ, việc trước đây có role `tenant-admin` không được tự động vượt trạng thái đình chỉ nếu chính sách ưu tiên deny trong tình huống đó.
+For example, when a user is suspended, previously holding the `tenant-admin` role must not automatically override the suspension if policy prioritizes deny in that situation.
 
-## 9. Ai kiểm tra quyền? PEP và PDP
+## 9. Who Checks Permissions? PEP and PDP
 
-Hai vai trò kiến trúc thường được nhắc đến:
+Two architectural roles are commonly referenced:
 
-- **Policy Enforcement Point (PEP):** nơi chặn hoặc cho request đi tiếp theo quyết định quyền.
-- **Policy Decision Point (PDP):** nơi đánh giá policy và trả quyết định cho dữ kiện đầu vào.
+- **Policy Enforcement Point (PEP):** the component that blocks or allows a request to proceed based on the authorization decision.
+- **Policy Decision Point (PDP):** the component that evaluates policy and returns a decision for given inputs.
 
 ~~~mermaid
 flowchart LR
-    C["Client"] --> G["Gateway PEP<br/>kiểm tra token/scope thô"]
-    G --> A["Orders API PEP<br/>kiểm tra object/field"]
+    C["Client"] --> G["Gateway PEP<br/>coarse token/scope checks"]
+    G --> A["Orders API PEP<br/>object/field checks"]
     A --> D["Policy Decision<br/>role + scope + context"]
     D -->|"permit / deny"| A
     A --> R[("Orders DB")]
 ~~~
 
-Một hệ thống nhỏ có thể đưa logic quyền vào chính service thay vì một PDP tách biệt. Một hệ thống lớn có thể dùng policy service hoặc thư viện chung. Không cần “đúng một công nghệ” để thiết kế đúng.
+A small system may embed authorization logic directly inside the service rather than a separate PDP. A large system may use a policy service or shared library. You do not need “one specific technology” to design this properly.
 
-### Gateway có vai trò gì?
+### What Is the Gateway's Role?
 
-Gateway thuận tiện cho:
+A gateway is well suited for:
 
-- Xác thực token theo issuer/audience.
-- Kiểm tra một số scope và route.
-- Rate limit theo client/principal.
-- Chuẩn hóa metadata tin cậy và ghi log truy cập.
-- Từ chối request không hợp lệ trước khi vào backend.
+- Validating tokens by issuer/audience.
+- Checking coarse scopes and routes.
+- Rate limiting per client/principal.
+- Normalizing trusted metadata and writing access logs.
+- Rejecting invalid requests before they reach the backend.
 
-Nhưng gateway thường **không biết toàn bộ trạng thái của đơn hàng, nhóm phụ trách hay field nhạy cảm**. Phân quyền trên đối tượng phải được thực hiện bởi service sở hữu dữ liệu hoặc một policy engine có đủ ngữ cảnh đáng tin.
+However, a gateway usually **does not know full order state, assigned teams, or sensitive fields**. Object-level authorization must be enforced by the data-owning service or a policy engine with sufficient trusted context.
 
-### Không tạo lỗ hổng bypass PEP
+### Do Not Leave a PEP Bypass Gap
 
-Nếu backend dựa vào gateway để xác thực, phải ngăn gọi trực tiếp backend qua một endpoint nội bộ bị lộ. Đồng thời xóa/ghi đè những header như `X-User-Id`, `X-Roles`, `X-Tenant-Id` do client gửi nếu các header này được dùng làm context tin cậy.
+If the backend relies on the gateway for authentication, you must prevent direct calls to the backend via an exposed internal endpoint. Also strip or overwrite client-supplied headers such as `X-User-Id`, `X-Roles`, or `X-Tenant-Id` if those headers are used as trusted context.
 
-Một header tự khai báo không phải bằng chứng danh tính. Cần xác thực kết nối nội bộ, chữ ký context hoặc cơ chế đáng tin phù hợp kiến trúc.
+A self-declared header is not proof of identity. You need authenticated internal connections, signed context, or another trust mechanism suited to the architecture.
 
-## 10. Cô lập dữ liệu đa tenant ở mỗi thao tác
+## 10. Multi-Tenant Data Isolation on Every Operation
 
-Giả sử hai tổ chức:
+Suppose there are two organizations:
 
 ~~~text
 org_a:
@@ -392,26 +392,26 @@ org_b:
     ord_902
 ~~~
 
-Nếu `usr_17` gọi:
+If `usr_17` calls:
 
 ~~~http
 GET /v1/organizations/org_b/orders/ord_901 HTTP/1.1
-Authorization: Bearer <token-cho-org_a>
+Authorization: Bearer <token-for-org_a>
 ~~~
 
-API phải **từ chối** dù token hợp lệ và có scope `orders:read`.
+The API must **deny** the request even though the token is valid and has scope `orders:read`.
 
-### Ba nguồn thông tin phải nhất quán
+### Three Sources of Information Must Be Consistent
 
-1. **Principal:** caller được phép hoạt động trong những tenant nào?
-2. **URI/request:** caller đang yêu cầu tenant/tài nguyên nào?
-3. **Resource record:** bản ghi thực tế thuộc tenant nào?
+1. **Principal:** which tenants is the caller allowed to act in?
+2. **URI/request:** which tenant/resource is the caller requesting?
+3. **Resource record:** which tenant does the actual record belong to?
 
-Không tin riêng một nguồn do caller điều khiển. Tenant trong URL là **đầu vào cho việc lựa chọn**, không phải bằng chứng quyền. Resource ID cũng không phải credential.
+Do not trust a single caller-controlled source on its own. A tenant in the URL is **an input for selection**, not proof of authorization. Likewise, a resource ID is not a credential.
 
-### Truy vấn một đối tượng phải có điều kiện tenant
+### Single-Object Queries Must Include the Tenant Condition
 
-Ví dụ SQL minh họa:
+Illustrative SQL example:
 
 ~~~sql
 SELECT id, tenant_id, status, customer_id
@@ -420,65 +420,65 @@ WHERE id = :order_id
   AND tenant_id = :authorized_tenant_id;
 ~~~
 
-`authorized_tenant_id` phải đến từ context đã được xác minh và policy, không được lấy trực tiếp từ query parameter rồi coi là quyền.
+`authorized_tenant_id` must come from verified context and policy, never directly from a query parameter treated as authority.
 
-Nếu caller được hoạt động trong nhiều tenant, cần kiểm tra lựa chọn tenant cụ thể nằm trong tập được phép, sau đó tiếp tục đánh giá quyền trên resource.
+If a caller may operate across multiple tenants, verify the selected tenant is in the permitted set, then continue evaluating resource-level permissions.
 
-### Dùng unique ID toàn cục vẫn cần tenant check
+### Globally Unique IDs Still Require Tenant Checks
 
-Kể cả `orderId` là UUID đủ khó đoán và duy nhất toàn hệ thống, server vẫn phải kiểm tra object permission. **Không dựa vào sự khó đoán của ID làm cơ chế phân quyền.**
+Even if `orderId` is an unpredictable, globally unique UUID, the server must still check object permissions. **Do not rely on ID unpredictability as an authorization mechanism.**
 
-## 11. BOLA và BFLA: hai kiểu lỗi ở mức đối tượng và chức năng
+## 11. BOLA and BFLA: Object-Level vs. Function-Level Flaws
 
-Hai loại rủi ro có thể phân biệt:
+Two distinct risk categories:
 
-| Nhóm lỗi | Ví dụ | Kiểm tra cần có |
+| Flaw Category | Example | Required Check |
 | --- | --- | --- |
-| **Broken Object Level Authorization (BOLA)** | User được đọc đơn của mình nhưng đổi ID sang đơn của tenant khác | Kiểm tra quyền cho **từng tài nguyên cụ thể** |
-| **Broken Function Level Authorization (BFLA)** | User thường gọi được endpoint dành cho quản trị như export toàn hệ thống | Kiểm tra quyền cho **operation/chức năng** |
+| **Broken Object Level Authorization (BOLA)** | User can read their own order, swaps ID to another tenant's order | Check permission for **each specific resource** |
+| **Broken Function Level Authorization (BFLA)** | Regular user can invoke an admin endpoint such as system-wide export | Check permission for the **operation/function** |
 
-Một endpoint có thể bị cả hai:
+A single endpoint can suffer from both:
 
 ~~~http
 POST /v1/organizations/org_b/orders/ord_901/confirmations HTTP/1.1
 Authorization: Bearer <token-user-org_a>
 ~~~
 
-Ngay cả nếu caller có scope `orders:confirm`, server phải kiểm tra:
+Even if the caller has scope `orders:confirm`, the server must verify:
 
-- Function `confirm-order` có được phép cho loại principal đó không?
-- Caller có hoạt động hợp lệ trong `org_b` không?
-- Caller có quyền xác nhận `ord_901` không?
-- Đơn có ở trạng thái được phép xác nhận không?
+- Is the `confirm-order` function allowed for this principal type?
+- Is the caller validly active in `org_b`?
+- Does the caller have permission to confirm `ord_901`?
+- Is the order in a state that allows confirmation?
 
-**Không chỉ so HTTP method và route**. Hai request cùng `PATCH /orders/{id}` có thể sửa các field với mức nhạy cảm khác nhau.
+**Do not compare only HTTP method and route.** Two requests both calling `PATCH /orders/{id}` may modify fields with very different sensitivity levels.
 
-## 12. Phân quyền trên danh sách phải diễn ra trước pagination
+## 12. List Authorization Must Happen Before Pagination
 
-Một lỗi hay gặp:
+A common mistake:
 
 ~~~text
-1. SELECT 20 đơn bất kỳ
-2. LIMIT/OFFSET phân trang
-3. Lọc bỏ đơn không thuộc tenant ở lớp ứng dụng
-4. Trả response
+1. SELECT any 20 orders
+2. Apply LIMIT/OFFSET pagination
+3. Filter out orders not in the tenant at the application layer
+4. Return response
 ~~~
 
-Kết quả có thể trả ít bản ghi bất thường, bỏ sót các đơn hợp lệ, làm lộ thông tin qua tổng số hoặc tạo các cursor không nhất quán. Nếu lớp ứng dụng quên lọc, dữ liệu khác tenant có thể bị trả thẳng.
+This can return strangely few records, omit valid orders, leak information via totals, or produce inconsistent cursors. If the application layer forgets to filter, cross-tenant data is returned directly.
 
-Cách tư duy đúng:
+The right mental model:
 
 ~~~mermaid
 flowchart TD
-    A["Các bản ghi"] --> B["Bảo vệ phạm vi tenant/permission"]
-    B --> C["Áp filter nghiệp vụ"]
-    C --> D["Sort xác định"]
+    A["Records"] --> B["Enforce tenant/permission scope"]
+    B --> C["Apply business filters"]
+    C --> D["Deterministic sort"]
     D --> E["Pagination"]
-    E --> F["Projection field được phép"]
-    F --> G["Response và metadata"]
+    E --> F["Permitted field projection"]
+    F --> G["Response and metadata"]
 ~~~
 
-### Truy vấn tập hợp có kiểm soát quyền
+### Permission-Scoped Collection Queries
 
 ~~~sql
 SELECT
@@ -497,11 +497,11 @@ ORDER BY o.created_at DESC, o.id DESC
 LIMIT :limit;
 ~~~
 
-Đây là SQL minh họa; trong ứng dụng thật **không cho client tự cung cấp `can_view_all_orders`**. Giá trị đó phải được suy ra từ policy đáng tin. Nếu quyền phụ thuộc team/relationship phức tạp, có thể cần JOIN/subquery hoặc policy service phù hợp.
+This is illustrative SQL; in a real application **never let the client supply `can_view_all_orders`**. That value must be derived from a trusted policy. If permissions depend on complex teams/relationships, a JOIN/subquery or suitable policy service may be required.
 
-### Tổng số và dữ liệu tổng hợp cũng cần phân quyền
+### Totals and Aggregations Also Require Authorization
 
-Sai:
+Wrong:
 
 ~~~json
 {
@@ -512,68 +512,68 @@ Sai:
 }
 ~~~
 
-nếu `totalCount` đếm **mọi đơn của tenant hoặc toàn hệ thống** mà caller chỉ được xem một đơn. Client có thể suy ra quy mô hoặc hoạt động không được phép biết.
+if `totalCount` counts **every order in the tenant or entire system** while the caller can only see one order. The client can infer scale or activity it is not authorized to know.
 
-Hợp đồng cần nêu rõ:
+The contract must make clear:
 
-- `totalCount` đếm **tập bản ghi mà caller được phép truy cập** hay tập khác được công bố?
-- Tổng số có chính xác, ước lượng hoặc bị lược bỏ không?
-- Filter và quyền có áp dụng nhất quán cho count, facet, aggregation và autocomplete không?
-- Cursor và cache key có gắn với phạm vi quyền/tenant không?
+- Does `totalCount` count **the record set the caller is allowed to access** or another documented set?
+- Is the total exact, approximate, or omitted?
+- Are filters and permissions applied consistently to counts, facets, aggregations, and autocomplete?
+- Are cursors and cache keys bound to the permission/tenant scope?
 
-**Quyền trên danh sách không chỉ là quyền đọc từng bản ghi.** Những metadata như count, maximum, histogram và thứ tự sắp xếp cũng có thể tiết lộ dữ liệu.
+**List authorization is not just read permission on individual records.** Metadata such as counts, maximums, histograms, and sort orders can also disclose data.
 
-## 13. Phân quyền ở mức field và quyền riêng tư
+## 13. Field-Level Authorization and Privacy
 
-Một đơn hàng có thể chứa:
+An order record may contain:
 
 ~~~json
 {
   "id": "ord_517",
   "status": "confirmed",
-  "customerName": "Nguyễn An",
+  "customerName": "Nguyen An",
   "customerPhone": "+84...",
-  "deliveryAddress": "Địa chỉ giao hàng",
+  "deliveryAddress": "Delivery address",
   "totalAmountMinor": 350000,
   "internalMarginMinor": 42000,
   "fraudRiskScore": 0.81
 }
 ~~~
 
-Không phải caller nào được xem đơn cũng nên xem **tất cả trường**.
+Not every caller allowed to view an order should see **every field**.
 
-Ví dụ:
+For example:
 
-| Principal/ngữ cảnh | Trường được xem theo chính sách minh họa |
+| Principal / Context | Visible Fields Under Illustrative Policy |
 | --- | --- |
-| Sales operator được phân công | ID, trạng thái, thông tin giao hàng cần xử lý |
-| Finance viewer | ID, số tiền, dữ liệu thanh toán cần đối soát |
-| Warehouse service | SKU, số lượng, nơi giao theo nhu cầu fulfillment |
-| Partner ERP | Trường thuộc hợp đồng B2B, loại bỏ nội bộ và thông tin cá nhân không cần thiết |
-| Tenant admin | Theo quyền quản trị cụ thể, không mặc định mọi dữ liệu nhạy cảm |
+| Assigned sales operator | ID, status, delivery info needed to process |
+| Finance viewer | ID, amounts, payment data needed for reconciliation |
+| Warehouse service | SKU, quantity, destination needed for fulfillment |
+| Partner ERP | Fields covered by B2B contract, excluding internal and unnecessary personal data |
+| Tenant admin | Per specific admin permissions, not all sensitive data by default |
 
-**Quyền truy cập đối tượng và quyền xem field là hai quyết định khác nhau.**
+**Object access permission and field visibility permission are two separate decisions.**
 
-### Projection theo chính sách
+### Policy-Driven Projection
 
-API có thể có response schema khác nhau hoặc một superset có optional fields theo quyền. Dù chọn cách nào, hợp đồng cần nói rõ:
+An API may define distinct response schemas or a superset with permission-dependent optional fields. Either way, the contract must clarify:
 
-- Field bị lược bỏ hay trả `null` khi caller không có quyền?
-- Client có thể phân biệt `null` do dữ liệu trống với `null` do che giấu không?
-- Filter/sort trên field bị ẩn có được phép không?
-- Export, log và message nội bộ có cùng quy tắc tối thiểu hóa dữ liệu không?
+- Are unauthorized fields omitted or returned as `null`?
+- Can clients distinguish `null` meaning missing data from `null` meaning withheld?
+- Are filtering/sorting on hidden fields disallowed?
+- Do exports, logs, and internal messages follow the same data-minimization rules?
 
-Đừng trả field nhạy cảm rồi kỳ vọng frontend “ẩn nó bằng CSS”. **Quyết định quyền phải được áp ở server trước khi dữ liệu rời ranh giới đáng tin**.
+Do not return sensitive fields and expect the frontend to “hide them with CSS.” **Authorization decisions must be enforced on the server before data leaves the trust boundary.**
 
-### Quyền riêng tư rộng hơn quyền truy cập
+### Privacy Is Broader Than Access Control
 
-Một nhân viên có thể được phép xem số điện thoại để giao hàng, nhưng điều đó không có nghĩa được phép dùng số đó cho mục đích quảng cáo hoặc đưa vào log phân tích. Chính sách quyền riêng tư có thể xét **mục đích sử dụng, mức tối thiểu dữ liệu, thời hạn lưu, đồng ý/cơ sở xử lý và quyền của chủ thể dữ liệu**, tùy hệ thống và pháp luật áp dụng.
+An employee may be authorized to view a phone number for delivery, but that does not permit using the number for advertising or sending it into analytics logs. Privacy policy may govern **purpose of use, data minimization, retention periods, consent/legal basis for processing, and data subject rights**, depending on the system and applicable law.
 
-Không coi “đã được authorize GET” là bằng chứng mọi cách tái sử dụng thông tin đều hợp lệ.
+Do not treat “authorized for GET” as proof that every reuse of the information is valid.
 
-## 14. Hợp đồng cập nhật phải có quyền theo trường và chuyển trạng thái
+## 14. Update Contracts Must Enforce Field-Level and State-Transition Permissions
 
-Một endpoint:
+Consider an endpoint:
 
 ~~~http
 PATCH /v1/orders/ord_517 HTTP/1.1
@@ -581,40 +581,40 @@ Authorization: Bearer <access-token>
 Content-Type: application/merge-patch+json
 
 {
-  "deliveryNote": "Giao sau 17 giờ",
+  "deliveryNote": "Deliver after 5 PM",
   "totalAmountMinor": 1000
 }
 ~~~
 
-Nếu caller chỉ được sửa ghi chú giao hàng, server phải **từ chối hoặc xử lý theo hợp đồng đã công bố** khi body còn yêu cầu sửa tổng tiền. Không được áp mọi field chỉ vì endpoint chung có permission `orders:write`.
+If the caller is only allowed to edit the delivery note, the server must **reject or handle per the published contract** when the body also attempts to change the total amount. Do not apply every field simply because the general endpoint uses permission `orders:write`.
 
-Các cách thiết kế:
+Design options:
 
-- **Field-level permission:** kiểm tra tập trường thực sự thay đổi.
-- **Operation-specific endpoint:** tách cập nhật ghi chú, xác nhận đơn, điều chỉnh thanh toán nếu nghiệp vụ khác nhau.
-- **State transition policy:** chỉ cho phép một số chuyển trạng thái theo actor, điều kiện và quy trình phê duyệt.
-- **Schema allowlist:** không cho client ghi các field server quản lý như `tenantId`, `ownerId`, `approvedBy` nếu không có quy tắc được cấp.
+- **Field-level permission:** check the exact set of fields being modified.
+- **Operation-specific endpoint:** separate updating delivery notes, confirming orders, and adjusting payments when business semantics differ.
+- **State transition policy:** allow only specific state transitions per actor, condition, and approval workflow.
+- **Schema allowlist:** prevent clients from writing server-managed fields such as `tenantId`, `ownerId`, and `approvedBy` without explicit rules.
 
-### Tránh mass assignment
+### Preventing Mass Assignment
 
-Một request cập nhật có thể chứa:
+An update request might include:
 
 ~~~json
 {
-  "deliveryNote": "Đã liên hệ khách",
+  "deliveryNote": "Contacted customer",
   "tenantId": "org_b",
   "approved": true,
   "internalMarginMinor": 0
 }
 ~~~
 
-Nếu backend tự map toàn bộ JSON vào entity mà không kiểm tra, caller có thể sửa những thuộc tính không được phép. Nên parse thành **DTO/request schema dành cho operation**, xác định các field được phép theo policy và bỏ qua/từ chối dữ liệu ngoài hợp đồng một cách nhất quán.
+If the backend blindly maps the entire JSON payload onto an entity without checks, the caller can modify disallowed attributes. Parse into an **operation-specific DTO/request schema**, validate permitted fields against policy, and consistently ignore or reject out-of-contract data.
 
-Với tài nguyên nhạy cảm, **từ chối field không cho phép** thường dễ phát hiện lỗi tích hợp hơn im lặng bỏ qua rồi trả 200, nhưng lựa chọn phải được công bố.
+For sensitive resources, **rejecting disallowed fields** surfaces integration bugs much faster than silently ignoring them and returning 200, though the choice must be documented.
 
-## 15. Trạng thái tài nguyên và kiểm tra quyền phải nhất quán khi thực thi
+## 15. Resource State and Permission Checks Must Stay Consistent at Execution
 
-Giả sử người dùng được phép xác nhận đơn khi `status=ready` và số tiền dưới hạn mức duyệt. Từ lúc kiểm tra đến lúc ghi, một request khác có thể thay đổi đơn:
+Suppose a user is allowed to confirm an order when `status=ready` and the amount is below an approval limit. Between the check and the write, another request may modify the order:
 
 ~~~mermaid
 sequenceDiagram
@@ -622,24 +622,24 @@ sequenceDiagram
     participant S as Orders Service
     participant B as Request B
     participant D as Database
-    A->>S: Xác nhận ord_517
-    S->>D: Đọc status=ready, amount=300000
-    B->>D: Đổi status=cancelled
-    S->>D: Ghi confirmed nếu không kiểm tra lại
-    Note over D: Nguy cơ áp dụng quyết định trên trạng thái cũ
+    A->>S: Confirm ord_517
+    S->>D: Read status=ready, amount=300000
+    B->>D: Change status=cancelled
+    S->>D: Write confirmed if not rechecked
+    Note over D: Risk of applying decision on stale state
 ~~~
 
-Đây là lỗi **time-of-check/time-of-use (TOCTOU)**, không chỉ là lỗi “thiếu role”.
+This is a **time-of-check/time-of-use (TOCTOU)** bug, not merely a “missing role” bug.
 
-Biện pháp có thể gồm:
+Mitigations include:
 
-- Transaction và locking phù hợp.
-- Conditional update kiểm tra `tenant_id`, status và version ngay tại bước ghi.
-- Optimistic concurrency bằng `ETag`/`If-Match` khi API hỗ trợ.
-- Thực thi policy ở điểm thao tác mà điều kiện còn hiệu lực.
-- Hạn chế quyền và trạng thái có thể thay đổi giữa các bước, xử lý xung đột rõ.
+- Appropriate transactions and locking.
+- Conditional updates checking `tenant_id`, status, and version right at the write step.
+- Optimistic concurrency with `ETag`/`If-Match` when supported by the API.
+- Evaluating policy at the point of execution where conditions still hold.
+- Accounting for permissions and state changing between steps, with clear conflict handling.
 
-SQL minh họa cập nhật có điều kiện:
+Illustrative conditional update SQL:
 
 ~~~sql
 UPDATE orders
@@ -651,77 +651,77 @@ WHERE id = :order_id
   AND version = :expected_version;
 ~~~
 
-Nếu số dòng cập nhật là 0, server phải xác định nguyên nhân theo chính sách để trả status thích hợp (`404`, `403`, `409`, `412`...). **Không kết luận tự động đó là lỗi server `500` hoặc cố ép báo thành công.**
+If affected rows equals 0, the server must determine the cause per policy to return the right status (`404`, `403`, `409`, `412`, etc.). **Never automatically assume a `500` server error or force a success response.**
 
-Quyền theo vai trò/quan hệ cũng có thể được thu hồi giữa các bước. Với thao tác rủi ro cao, nên xét cách đồng bộ dữ liệu quyền cùng giao dịch hoặc cơ chế xác nhận lại trước commit.
+Role/relationship permissions can also be revoked mid-flight. For high-risk operations, consider synchronizing permission data within the transaction or revalidating before commit.
 
-## 16. Phân quyền theo ngữ cảnh không nên dựa trên tín hiệu có thể giả mạo
+## 16. Context-Based Authorization Must Not Rely on Spoofable Signals
 
-Một số hệ thống muốn hạn chế quyền theo IP, thời gian, thiết bị hoặc mức xác thực. Các điều kiện này có thể có ích, nhưng cần đánh giá nguồn dữ liệu.
+Some systems restrict access by IP, time, device, or authentication level. These conditions can be useful, but data sources must be vetted.
 
-| Điều kiện | Nguồn dữ liệu | Cẩn trọng |
+| Condition | Data Source | Caution |
 | --- | --- | --- |
-| Tenant hiện tại | Membership đã xác minh và lựa chọn tenant hợp lệ | Không tin chỉ `?tenant=...` |
-| Mức độ xác thực | Claim/phiên có profile phù hợp, được xác minh | Không tin field `mfa=true` từ body |
-| Thời gian | Đồng hồ server hoặc nguồn đáng tin | Độ lệch thời gian, timezone |
-| IP/khu vực | Network metadata từ proxy tin cậy | NAT/VPN, forwarded header giả mạo |
-| Thiết bị | Cơ chế attestation hoặc tín hiệu đã được xác minh | User-Agent không chứng minh danh tính |
-| Resource state | Dữ liệu nguồn tại service sở hữu | Cạnh tranh ghi, cache cũ |
-| Team ownership | Database/service phân công đáng tin | Thay đổi membership trong lúc xử lý |
+| Current tenant | Verified membership and valid tenant selection | Do not trust `?tenant=...` alone |
+| Authentication assurance | Verified claim/session with matching profile | Do not trust `mfa=true` in request body |
+| Time | Server clock or trusted source | Clock skew, timezones |
+| IP/region | Network metadata from trusted proxies | NAT/VPN, spoofed forwarded headers |
+| Device | Verified attestation or trusted device signals | `User-Agent` does not prove identity |
+| Resource state | Source of truth at owning service | Write races, stale caches |
+| Team ownership | Trusted assignment database/service | Membership changes mid-request |
 
-### `X-Forwarded-For` không phải bằng chứng quyền độc lập
+### `X-Forwarded-For` Is Not Independent Proof of Authorization
 
-Một client có thể tự gửi header `X-Forwarded-For`. Nếu backend dùng nó để quyết định “đến từ văn phòng công ty” mà không có mô hình trusted proxy, chính sách có thể bị thao túng.
+A client can send its own `X-Forwarded-For` header. If the backend uses it to decide “coming from the corporate office” without a trusted proxy model, the policy can be bypassed.
 
-Cần xác định **proxy nào được phép thêm/ghi đè header, thứ tự hop, cơ chế xác thực kết nối** và giới hạn dựa trên IP. Không biến một tín hiệu giám sát yếu thành yếu tố phân quyền duy nhất cho dữ liệu nhạy cảm.
+Define **which proxies may add/overwrite headers, hop ordering, connection authentication**, and IP-based limits. Never turn a weak monitoring signal into the sole authorization factor for sensitive data.
 
-### Phân quyền theo thời điểm và timezone
+### Time- and Timezone-Based Authorization
 
-Ví dụ “chỉ cho duyệt trước 18:00” cần xác định 18:00 theo timezone của tổ chức nào và lấy thời gian từ đâu. Không dùng giờ do browser gửi để cấp quyền. Nếu dữ liệu trải qua nhiều vùng, nên lưu thời điểm chuẩn và chuyển sang timezone nghiệp vụ trước khi xét điều kiện.
+For example, “only allow approvals before 18:00” requires specifying which organization's timezone 18:00 refers to and where the clock comes from. Never use browser-submitted time to grant access. If data spans regions, store canonical timestamps and convert to the business timezone before evaluating conditions.
 
-## 17. Delegated access, app-only và least privilege
+## 17. Delegated Access, App-Only, and Least Privilege
 
-Một endpoint có thể được gọi bởi người dùng hoặc ứng dụng máy–máy. Chính sách phải xác định kiểu principal được chấp nhận.
+An endpoint may be called by a user or a machine-to-machine application. Policy must specify which principal types are accepted.
 
-### User-delegated
+### User-Delegated
 
 ~~~text
 User usr_17
-   ↓ qua Sales Portal
-Access token dành cho Orders API
+   ↓ via Sales Portal
+Access token for Orders API
    ↓
-Orders API: xác thực + scope + role trong org_a
+Orders API: auth + scope + role in org_a
    ↓
-Kiểm tra quan hệ/điều kiện của ord_517
+Check relationship/conditions of ord_517
 ~~~
 
-Quyền cuối cùng không được lớn hơn quyền đã được cấp cho client và user theo contract.
+Effective permissions must not exceed what was granted to both the client and the user under the contract.
 
-### Application-only
+### Application-Only
 
 ~~~text
 Partner ERP workload
    ↓ client/workload authentication
-Token dành cho Orders API
+Token for Orders API
    ↓
-Orders API: app permission + phạm vi org_a
+Orders API: app permission + org_a scope
    ↓
-Chỉ dữ liệu thuộc hợp đồng đối tác
+Only data covered by partner contract
 ~~~
 
-Ở đây **không có end user**. Không nên tạo một user giả với role `admin` để đi qua các kiểm tra quyền dành cho người dùng.
+Here **there is no end user**. Do not fabricate a fake user with role `admin` just to pass user-oriented authorization checks.
 
-### Dịch vụ gọi dịch vụ
+### Service-to-Service Calls
 
-Orders Service gọi Inventory Service cần dùng credential/token phù hợp với **Inventory API**; không chuyển token chỉ dành cho Orders API và kỳ vọng Inventory bỏ qua `aud`.
+When Orders Service calls Inventory Service, it must use credentials/tokens issued for the **Inventory API**; do not forward a token meant only for Orders API and expect Inventory to ignore `aud`.
 
-Nếu Inventory cần xét quyền của người dùng ban đầu, cần cơ chế **ủy quyền thay mặt** phù hợp, chẳng hạn token exchange khi kiến trúc hỗ trợ. Nếu Inventory chỉ cần quyền workload, vẫn phải kiểm tra service permission, tenant và resource context.
+If Inventory needs the original user's permissions, use a proper **on-behalf-of delegation** mechanism, such as token exchange when supported by the architecture. If Inventory only needs workload permissions, it must still check service permissions, tenant, and resource context.
 
-**Nguyên tắc least privilege:** chỉ cấp đúng operation, dữ liệu, phạm vi tenant và thời hạn cần dùng, không sao chép toàn bộ quyền từ phía trước sang phía sau.
+**Principle of least privilege:** grant only the operations, data, tenant scope, and lifetime required—do not copy all upstream permissions downstream.
 
-## 18. Policy không chỉ bảo vệ đồng bộ HTTP: còn phải xét job và queue
+## 18. Policies Protect Async Jobs and Queues Too, Not Just Sync HTTP
 
-Một thao tác xuất dữ liệu có thể là:
+An export operation might look like:
 
 ~~~http
 POST /v1/export-jobs HTTP/1.1
@@ -747,39 +747,39 @@ Content-Type: application/json
 }
 ~~~
 
-Job có thể chạy sau 30 phút khi người khởi tạo đã đăng xuất hoặc bị thu hồi quyền.
+The job might run 30 minutes later after the initiator has logged out or had permissions revoked.
 
-Hợp đồng cần quyết định:
+The contract must decide:
 
-1. **Tại lúc tạo job:** user có quyền yêu cầu loại export/phạm vi đó không?
-2. **Tại lúc thực thi:** có phải kiểm tra lại permission hoặc trạng thái dữ liệu không?
-3. **Tại lúc tải kết quả:** ai được lấy file? Chỉ người tạo, người có role hiện tại hay một nhóm được phép?
-4. **Trong lúc lưu file:** tệp có được cô lập theo tenant, mã hóa/bảo vệ và có TTL không?
-5. **Audit:** ai yêu cầu, service nào thực hiện, dữ liệu thuộc phạm vi nào?
+1. **At job creation:** is the user allowed to request this export type/scope?
+2. **At execution:** must permissions or data state be rechecked?
+3. **At result download:** who may fetch the file? Only the creator, anyone with the current role, or a permitted group?
+4. **During file storage:** is the file tenant-isolated, encrypted/protected, and given a TTL?
+5. **Audit:** who requested it, which service ran it, and what data scope was accessed?
 
-Không nên lưu bearer token của user vào queue để worker sử dụng lại tùy tiện. Worker có thể dùng workload identity riêng, giữ **ngữ cảnh nghiệp vụ đã được kiểm chứng** và thực thi quy tắc kiểm tra quyền tại các mốc phù hợp.
+Do not store user bearer tokens in queues for workers to reuse arbitrarily. Workers can use their own workload identity, carry **verified business context**, and enforce authorization checks at the appropriate milestones.
 
-### Đừng cho rằng người tạo job tự động sở hữu mọi dữ liệu trong kết quả
+### Do Not Assume the Job Creator Owns All Data in the Output
 
-Một report có thể chứa dữ liệu nhiều khách hàng. Ngay cả nếu người dùng được tạo job, API tải kết quả vẫn cần **kiểm tra quyền và phạm vi**. Nếu xuất dữ liệu thành file trên object storage, URL tải xuống cần có thời hạn/điều kiện truy cập phù hợp; đường dẫn tệp không phải bảo đảm phân quyền.
+A report may span multiple customers. Even if a user was allowed to create the job, the download API must still **verify permissions and scope**. If exporting to a file on object storage, download URLs need appropriate expiration and access conditions; file paths are not authorization guarantees.
 
-## 19. Lỗi HTTP liên quan đến quyền phải được phân loại đúng
+## 19. HTTP Errors Related to Authorization Must Be Classified Properly
 
-Các nhóm kết quả thường gặp:
+Common outcome categories:
 
-| Tình huống | Status thường phù hợp | Lưu ý |
+| Scenario | Typically Appropriate Status | Notes |
 | --- | --- | --- |
-| Không có credential hợp lệ cho tài nguyên bảo vệ | `401 Unauthorized` | Phải có `WWW-Authenticate` challenge phù hợp |
-| Credential hợp lệ nhưng scope/permission không đủ | `403 Forbidden` | Không phải lỗi đăng nhập đơn thuần |
-| Tài nguyên bị che giấu theo policy | `404 Not Found` | Không rò sự tồn tại qua body hoặc count |
-| ID thực sự không tồn tại | `404 Not Found` | Có thể không phân biệt với trường hợp che giấu |
-| Trạng thái tài nguyên không cho operation | `409 Conflict` | Lỗi nghiệp vụ, không mặc nhiên thiếu quyền |
-| `If-Match` đã thất bại | `412 Precondition Failed` | Phân biệt với 409 |
-| Request sai field hoặc giá trị | `400`/`422` theo contract | Không dùng để cấp quyền |
-| Thao tác bất đồng bộ đã được nhận | `202 Accepted` | Không bảo đảm job hoàn tất |
-| Gateway/service tạm lỗi | `503`/`504` phù hợp | Không suy ra ghi nghiệp vụ chưa xảy ra |
+| No valid credentials for protected resource | `401 Unauthorized` | Must include appropriate `WWW-Authenticate` challenge |
+| Valid credentials, insufficient scope/permission | `403 Forbidden` | Not a plain login failure |
+| Resource hidden by policy | `404 Not Found` | Do not leak existence via body or count |
+| ID genuinely does not exist | `404 Not Found` | May be indistinguishable from hidden case |
+| Resource state disallows operation | `409 Conflict` | Business error, not automatically missing permission |
+| `If-Match` failed | `412 Precondition Failed` | Distinguish from 409 |
+| Invalid request fields or values | `400`/`422` per contract | Do not use to grant access |
+| Async operation accepted | `202 Accepted` | Does not guarantee job completion |
+| Temporary gateway/service error | `503`/`504` as appropriate | Do not infer business write did not occur |
 
-### Ví dụ `401`
+### Example `401`
 
 ~~~http
 HTTP/1.1 401 Unauthorized
@@ -788,12 +788,12 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/authentication-required",
-  "title": "Cần xác thực",
+  "title": "Authentication required",
   "status": 401
 }
 ~~~
 
-### Ví dụ `403`
+### Example `403`
 
 ~~~http
 HTTP/1.1 403 Forbidden
@@ -801,17 +801,17 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/access-denied",
-  "title": "Không có quyền thực hiện thao tác",
+  "title": "Not authorized to perform operation",
   "status": 403,
   "code": "INSUFFICIENT_PERMISSION"
 }
 ~~~
 
-Trong Problem Details, `code` là extension của ứng dụng. API có thể dùng `404` để che giấu sự tồn tại của tài nguyên khi cần; **không được trả `404` rồi lộ tên tenant hoặc chủ sở hữu tài nguyên trong `detail`**.
+In Problem Details, `code` is an application extension. An API may return `404` to conceal resource existence when required; **never return `404` and leak the tenant name or resource owner in `detail`**.
 
-### Không trả lỗi nội bộ quá chi tiết
+### Do Not Return Overly Detailed Internal Errors
 
-Sai:
+Wrong:
 
 ~~~json
 {
@@ -820,22 +820,22 @@ Sai:
 }
 ~~~
 
-Nếu caller không được biết `org_b` hoặc đơn `ord_901` tồn tại, thông tin trên làm rò dữ liệu. Response công khai nên cung cấp thông tin đủ cho client xử lý mà vẫn bảo vệ sự tồn tại của tài nguyên và dữ liệu nội bộ.
+If the caller is not allowed to know `org_b` or that `ord_901` exists, this information leaks data. Public responses should give clients enough information to act while protecting resource existence and internal details.
 
-## 20. Quyền riêng tư và giảm thiểu dữ liệu trong response
+## 20. Privacy and Data Minimization in Responses
 
-Phân quyền là **ai được làm gì**, còn quyền riêng tư còn là **dữ liệu nào cần xử lý, cho mục đích gì và trong bao lâu**.
+Authorization asks **who can do what**; privacy also asks **which data needs to be processed, for what purpose, and for how long**.
 
-Ví dụ Shipping Service cần địa chỉ giao hàng nhưng không cần `fraudRiskScore`. Finance Service cần số tiền nhưng không nhất thiết cần ghi chú riêng tư của khách hàng.
+For example, Shipping Service needs the delivery address but does not need `fraudRiskScore`. Finance Service needs the amount but does not necessarily need private customer notes.
 
-Một cách thiết kế schema theo nhu cầu:
+Purpose-built schema design:
 
 ~~~json
 {
   "orderId": "ord_517",
   "shipping": {
-    "recipientName": "Nguyễn An",
-    "address": "Địa chỉ giao hàng",
+    "recipientName": "Nguyen An",
+    "address": "Delivery address",
     "phone": "+84..."
   },
   "items": [
@@ -844,40 +844,40 @@ Một cách thiết kế schema theo nhu cầu:
 }
 ~~~
 
-Nếu đây là response dành cho fulfillment, không nên thêm `internalMarginMinor`, thông tin thẻ thanh toán, mã đánh giá gian lận hoặc dữ liệu khách không phục vụ giao hàng.
+If this response is for fulfillment, do not attach `internalMarginMinor`, payment card info, fraud flags, or customer data unrelated to delivery.
 
-### Data minimization cần áp dụng qua nhiều kênh
+### Data Minimization Must Apply Across All Channels
 
-- API response và export file.
-- Message queue, event và webhook.
-- Debug logs, tracing tags, analytics.
-- Cache/CDN và bản snapshot.
-- Backup hoặc hệ thống sao chép phục vụ vận hành.
+- API responses and export files.
+- Message queues, events, and webhooks.
+- Debug logs, tracing tags, and analytics.
+- Caches/CDNs and snapshots.
+- Backups or operational replicas.
 
-Đừng coi dữ liệu “chỉ nằm trong nội bộ” là lý do không cần phân quyền. Một event bus có nhiều subscriber cũng là **ranh giới phân phối dữ liệu** cần kiểm soát.
+Do not treat “internal-only” data as an excuse to skip authorization. An event bus with multiple subscribers is also a **data distribution boundary** that must be controlled.
 
-### Field redaction cần nhất quán
+### Field Redaction Must Be Consistent
 
-Nếu không được phép xem `customerPhone`, chọn một trong các cách được công bố:
+If viewing `customerPhone` is not permitted, choose one documented approach:
 
-- Bỏ trường khỏi response theo projection.
-- Dùng representation/schema riêng cho role.
-- Trả giá trị đã được che một phần nếu có lý do nghiệp vụ và chính sách rõ.
+- Omit the field via projection.
+- Use a separate representation/schema per role.
+- Return a partially masked value if there is a clear business reason and policy.
 
-Không dùng `null` vừa có nghĩa “khách không có số điện thoại” vừa có nghĩa “caller không được xem” mà không có quy tắc, vì client có thể diễn giải sai.
+Do not overload `null` to mean both “customer has no phone number” and “caller is not allowed to see it” without a rule, as clients can misinterpret it.
 
-## 21. Cache và phân quyền: dễ rò dữ liệu dù handler đúng
+## 21. Caching and Authorization: Easy to Leak Data Even When Handlers Are Right
 
-Một request:
+Consider a request:
 
 ~~~http
 GET /v1/orders/ord_517 HTTP/1.1
 Authorization: Bearer <token-usr_17>
 ~~~
 
-có thể trả dữ liệu riêng tư. Nếu CDN hoặc gateway cache response rồi dùng lại cho caller khác mà không tách theo phạm vi quyền, dữ liệu có thể bị lộ **sau khi backend đã kiểm tra quyền đúng**.
+It may return private data. If a CDN or gateway caches the response and serves it to another caller without separating by permission scope, data is leaked **after the backend enforced authorization properly**.
 
-### Chính sách cache cần cân nhắc
+### Cache Policies to Consider
 
 ~~~http
 HTTP/1.1 200 OK
@@ -890,28 +890,28 @@ Cache-Control: private, no-store
 }
 ~~~
 
-`no-store` được dùng trong ví dụ khi không muốn cache lưu response; `private` cho biết response dành cho cache riêng, không phải shared cache. Chọn header theo yêu cầu thực, không gắn cả hai một cách máy móc cho mọi endpoint.
+`no-store` is used here when responses must not be cached; `private` indicates the response is for a private cache, not a shared cache. Choose headers based on actual requirements rather than slapping both onto every endpoint mechanically.
 
-Nếu API sử dụng shared cache cho dữ liệu phân quyền, phải hiểu đầy đủ quy tắc HTTP cache với `Authorization`, các directive cache, key và variant. **Đừng tự cho phép cache chung chỉ vì các response đều có status `200`.**
+If an API uses shared caching for authorized data, you must understand HTTP caching rules for `Authorization`, cache directives, keys, and variants. **Do not allow shared caching merely because all responses return `200`.**
 
-### Cache key cần phản ánh phạm vi dữ liệu
+### Cache Keys Must Reflect Data Scope
 
-Các dữ kiện có thể ảnh hưởng nội dung:
+Factors that can affect content:
 
-- Tenant đang hoạt động.
-- Subject/role/permission hoặc chính sách đã được xác minh.
-- Query, sort, cursor, ngôn ngữ, content negotiation.
-- Phiên bản policy hoặc dữ liệu trong trường hợp cache cần invalidation.
+- Active tenant.
+- Subject/role/permission or verified policy.
+- Query, sort, cursor, language, content negotiation.
+- Policy or data version when invalidation is needed.
 
-Không phải đưa toàn bộ thông tin nhạy cảm vào URL/cache key dạng plaintext. Thay vào đó, thiết kế key/phạm vi và invalidation theo cơ chế đáng tin. Với dữ liệu nhạy cảm khó cache an toàn, **không cache** là lựa chọn hợp lý.
+Do not stuff raw sensitive info into plaintext URLs or cache keys. Instead, design keys/scopes and invalidation around trusted mechanisms. For sensitive data that is hard to cache safely, **not caching** is a reasonable choice.
 
-### Quyền bị thu hồi nhưng cache vẫn trả dữ liệu
+### Revoked Permissions vs. Cached Responses
 
-Nếu user bị thu hồi membership, bản cache private còn tồn tại trên thiết bị có thể vẫn chứa dữ liệu đã nhận trước đó. Server-side authorization không thể thu hồi mọi bản sao đã tải xuống. Vì vậy dữ liệu nhạy cảm cần chính sách lưu trữ, TTL, cache directives và kiểm soát vòng đời phù hợp; đừng coi revoke token là xóa dữ liệu khỏi mọi nơi.
+If a user's membership is revoked, private caches on the user's device may still hold previously received data. Server-side authorization cannot recall every downloaded copy. Sensitive data therefore needs appropriate retention, TTL, cache directives, and lifecycle controls; do not equate revoking a token with deleting data everywhere.
 
-## 22. Quyết định quyền có thể bị cũ: revocation và policy cache
+## 22. Stale Authorization Decisions: Revocation and Policy Caches
 
-Để giảm latency, API có thể cache:
+To reduce latency, an API might cache:
 
 ~~~text
 usr_17 memberOf org_a
@@ -919,49 +919,49 @@ usr_17 hasRole sales-operator
 ord_517 assignedTo usr_17
 ~~~
 
-Nhưng vai trò hoặc phân công có thể bị đổi trong lúc token và cache vẫn còn hiệu lực.
+However, roles or assignments may change while tokens and caches are still valid.
 
-Một hợp đồng vận hành cần trả lời:
+An operational contract must answer:
 
-- Quyền bị thu hồi sẽ có hiệu lực **sau bao lâu**?
-- Access token còn hạn có tiếp tục được chấp nhận không?
-- Membership/role được đọc từ token hay truy vấn nguồn hiện tại?
-- Policy cache có TTL/invalidation như thế nào?
-- Hành động nhạy cảm có cần dữ liệu quyền mới hơn hành động đọc không?
-- Khi nguồn quyền tạm không sẵn sàng, hệ thống chọn deny, trạng thái lỗi hay cơ chế dự phòng nào?
+- **How soon** must revoked permissions take effect?
+- Will unexpired access tokens continue to be accepted?
+- Are memberships/roles read from the token or queried from the live source?
+- What TTL/invalidation governs the policy cache?
+- Do sensitive actions require fresher permission data than reads?
+- When the authorization source is temporarily unavailable, does the system choose deny, error status, or a fallback?
 
-Không có một đáp án chung. Một trang danh sách không nhạy cảm có thể chấp nhận policy cache ngắn; thao tác phê duyệt số tiền lớn có thể cần kiểm tra mạnh hơn.
+There is no single universal answer. A low-sensitivity list page may tolerate a short policy cache; approving large amounts may require stronger checks.
 
-**Sự kiện “user bị xóa role” và “token bị thu hồi” là hai cơ chế khác nhau.** Không giả định cập nhật role tự động khiến mọi token JWT đã phát hành hết hạn ngay. Phải biết chính sách token, phiên và dữ liệu quyền thực tế.
+**“User lost a role” and “token was revoked” are two separate mechanisms.** Do not assume updating a role automatically expires every issued JWT immediately. Know your actual token, session, and permission data policies.
 
-## 23. Tối ưu hiệu năng mà không làm yếu authorization
+## 23. Optimizing Performance Without Weakening Authorization
 
-Kiểm tra từng bản ghi bằng một RPC riêng đến policy service có thể tạo hàng trăm lần gọi cho một trang 100 đơn, làm tăng latency và tải hệ thống. Nhưng bỏ kiểm tra quyền để nhanh hơn là sai.
+Checking each record via a separate RPC to a policy service can trigger hundreds of calls for a page of 100 orders, increasing latency and load. Still, skipping permission checks for speed is wrong.
 
-Các hướng cân nhắc:
+Approaches to consider:
 
-1. **Đẩy điều kiện quyền có thể biểu đạt an toàn xuống truy vấn DB**, ví dụ tenant/team/owner.
-2. **Batch policy evaluation** khi nhiều tài nguyên cần kiểm tra quan hệ phức tạp.
-3. **Cache quyết định quyền** trong phạm vi/TTL phù hợp, có invalidation và tenant isolation.
-4. **Materialize quan hệ được phép** khi có thiết kế dữ liệu và cơ chế cập nhật đúng.
-5. **Row-level security (RLS)** của database như defense in depth nếu nền tảng hỗ trợ và cấu hình an toàn.
-6. **Đo query plan và chỉ mục** cho tenant, principal, resource và relationship filters.
+1. **Push safely expressible permission predicates into DB queries**, e.g., tenant/team/owner.
+2. **Batch policy evaluation** when many resources need complex relationship checks.
+3. **Cache authorization decisions** with appropriate scope/TTL, invalidation, and tenant isolation.
+4. **Materialize permitted relationships** with proper data design and update mechanisms.
+5. **Database Row-Level Security (RLS)** as defense in depth if supported and safely configured.
+6. **Inspect query plans and indexes** for tenant, principal, resource, and relationship filters.
 
-### RLS không xóa trách nhiệm của ứng dụng
+### RLS Does Not Remove Application Responsibility
 
-Nếu database hỗ trợ Row-Level Security, nó có thể hạn chế tập hàng mà truy vấn nhìn thấy theo security context. Tuy nhiên ứng dụng vẫn cần:
+If the database supports Row-Level Security, it can restrict visible rows according to security context. Still, the application must:
 
-- Xác thực principal và đưa đúng context vào kết nối DB.
-- Đề phòng connection pooling giữ context của request trước.
-- Kiểm tra thao tác/field và quy tắc nghiệp vụ.
-- Bảo vệ các đường không đi qua database đó (cache, search, export, event).
-- Kiểm thử các role DB đặc quyền/bypass và migration.
+- Authenticate the principal and pass the right context into the DB connection.
+- Guard against connection pooling retaining the previous request's context.
+- Enforce operation/field checks and business rules.
+- Protect paths that bypass that database (cache, search, export, events).
+- Test privileged/bypass DB roles and migrations.
 
-RLS là **một lớp bảo vệ**, không phải lý do để ngừng phân quyền trong API.
+RLS is **one defense layer**, not an excuse to stop enforcing authorization in the API.
 
-## 24. Ví dụ Python: phân quyền theo subject, scope, tenant và relationship
+## 24. Python Example: Authorization by Subject, Scope, Tenant, and Relationship
 
-Một đoạn mã khái niệm:
+A conceptual snippet:
 
 ~~~python
 from dataclasses import dataclass
@@ -990,8 +990,8 @@ def can_update_delivery_note(
     principal: Principal,
     order: Order,
 ) -> Decision:
-    # Dữ liệu principal phải được tạo từ context đã xác thực.
-    # Dữ liệu order phải đến từ nguồn resource đáng tin.
+    # Principal data must be built from authenticated context.
+    # Order data must come from a trusted resource source.
     if not principal.active:
         return Decision.DENY
 
@@ -1016,19 +1016,19 @@ def can_update_delivery_note(
     return Decision.PERMIT
 ~~~
 
-Code trên **chỉ minh họa một chính sách đơn giản cho delegated user**. Nó không xác thực token, không đọc resource an toàn, không xử lý roles của manager, không bao quát concurrency, token app-only, policy version hoặc response HTTP. Không dùng trực tiếp làm authorization framework production.
+This code **only illustrates a simple policy for a delegated user**. It does not validate tokens, fetch resources safely, handle manager roles, cover concurrency, app-only tokens, policy versions, or HTTP responses. Do not use it directly as a production authorization framework.
 
-### Điểm quan trọng nằm ở nguồn dữ liệu
+### What Matters Is the Data Source
 
-Bảo mật không đến từ việc có nhiều câu `if`, mà đến từ:
+Security does not come from having many `if` statements; it comes from:
 
-- `principal` được tạo sau khi credential đã xác thực, không phải JSON client tự gửi.
-- `allowed_tenant_ids` và permissions từ nguồn có thẩm quyền.
-- `order` được lấy qua đường truy cập không rò dữ liệu.
-- `action` phải xác định rõ, không chỉ là “write”.
-- Policy được kiểm thử và thực thi lại đúng chỗ khi dữ liệu thay đổi.
+- `principal` built after credential verification, not client-submitted JSON.
+- `allowed_tenant_ids` and permissions from an authoritative source.
+- `order` retrieved via a non-leaking access path.
+- `action` explicitly defined, not just “write.”
+- Policies tested and re-enforced at the right point when data changes.
 
-Ví dụ test ý nghĩa:
+Meaningful test examples:
 
 ~~~python
 p = Principal(
@@ -1052,11 +1052,11 @@ assert can_update_delivery_note(p, other_owner) == Decision.DENY
 assert can_update_delivery_note(p, completed_order) == Decision.DENY
 ~~~
 
-Trong hệ thống thực cần thêm test quyền và scope bị thiếu, trạng thái user bị đình chỉ, role đã bị thu hồi, service token bị dùng nhầm trong user-only endpoint và các nhánh lỗi khác.
+In a real system, add tests for missing permissions and scopes, suspended users, revoked roles, service tokens misused on user-only endpoints, and other failure branches.
 
-## 25. OpenAPI và hợp đồng cần mô tả cả giới hạn quyền
+## 25. OpenAPI and Contracts Must Also Document Permission Boundaries
 
-OpenAPI có thể nêu security scheme và scope, nhưng **không tự mô tả đầy đủ object-level policies**. Ví dụ trích đoạn minh họa:
+OpenAPI can declare security schemes and scopes, but **does not automatically express full object-level policies**. Illustrative excerpt:
 
 ~~~yaml
 openapi: 3.0.3
@@ -1073,18 +1073,18 @@ components:
           authorizationUrl: https://identity.example.com/authorize
           tokenUrl: https://identity.example.com/token
           scopes:
-            orders:read: Đọc đơn trong phạm vi được phép
-            orders:write: Cập nhật đơn trong phạm vi được phép
+            orders:read: Read orders within permitted scope
+            orders:write: Update orders within permitted scope
 
 paths:
   /v1/orders/{orderId}:
     get:
-      summary: Đọc một đơn hàng
+      summary: Read a single order
       description: >
-        Yêu cầu token dành cho Orders API và scope orders:read.
-        Caller chỉ được xem đơn thuộc tenant/phạm vi quan hệ
-        mà principal được cấp quyền. Có thể trả 404 thay 403
-        khi cần che giấu sự tồn tại tài nguyên.
+        Requires a token for Orders API and scope orders:read.
+        Caller can only view orders within the tenant/relationship scope
+        granted to the principal. May return 404 instead of 403
+        when concealing resource existence is required.
       security:
         - OAuth2: [orders:read]
       parameters:
@@ -1095,117 +1095,117 @@ paths:
             type: string
       responses:
         '200':
-          description: Biểu diễn đơn hàng trong phạm vi được phép
+          description: Order representation within permitted scope
         '401':
-          description: Chưa có xác thực hợp lệ
+          description: Valid authentication required
         '403':
-          description: Không có quyền theo policy
+          description: Not authorized under policy
         '404':
-          description: Tài nguyên không tồn tại hoặc bị che giấu
+          description: Resource not found or concealed
 ~~~
 
-Trích đoạn này **chưa hoàn thiện**: còn thiếu schemas, Problem Details, tenant context, vòng đời permission, token audience profile và các hoạt động sửa/duyệt. Nó minh họa rằng `security: OAuth2[orders:read]` là **một điều kiện**, không thay thế mô tả quyền trên từng tài nguyên.
+This excerpt is **incomplete**: it omits schemas, Problem Details, tenant context, permission lifecycle, token audience profiles, and edit/approval operations. It illustrates that `security: OAuth2[orders:read]` is **one condition**, not a substitute for documenting per-resource rules.
 
-### Điều gì cần viết trong tài liệu ngoài OpenAPI?
+### What Should Be Documented Outside OpenAPI?
 
-- Operation chấp nhận user-delegated hay application-only.
-- Tenant context được xác định từ đâu; có được chỉ định tenant khác hay không.
-- Role/permission và relationship nào áp dụng.
-- Field nào được trả/ẩn theo loại principal.
-- Cách xử lý quyền hết hạn hoặc bị thu hồi.
-- `401`, `403`, `404` được dùng khi nào.
-- Scope nào là bắt buộc, scope nào chỉ gợi ý, và ai cấp nó.
-- Cách audit/quyền riêng tư hoạt động với export hoặc job bất đồng bộ.
-- Cách client phát hiện quyền không đủ mà không dựa vào thông điệp lỗi tự do.
+- Whether an operation accepts user-delegated or application-only access.
+- Where tenant context is derived from; whether another tenant may be specified.
+- Which roles/permissions and relationships apply.
+- Which fields are returned or hidden per principal type.
+- How expired or revoked permissions are handled.
+- When `401`, `403`, and `404` are used.
+- Which scopes are required vs. optional, and who grants them.
+- How auditing/privacy applies to exports or async jobs.
+- How clients detect insufficient permissions without relying on free-form error messages.
 
-## 26. Ma trận kiểm thử phân quyền toàn diện
+## 26. Comprehensive Authorization Test Matrix
 
-Một API bảo mật không thể chỉ có test “admin thấy 200”. Cần **test cả nhánh bị từ chối** và **các đường gián tiếp có thể làm rò dữ liệu**.
+A secure API cannot rely solely on tests where “admin gets 200.” You must **test denied paths** and **indirect channels that could leak data**.
 
-| Test case | Principal/context | Kỳ vọng |
+| Test Case | Principal / Context | Expected Outcome |
 | --- | --- | --- |
-| Đọc đơn hợp lệ | User `org_a` có role/scope và quan hệ | `200` đúng projection |
-| Thiếu token | Không có credential hợp lệ | `401` và challenge phù hợp |
-| Token sai audience | Token dành cho Inventory dùng vào Orders | Bị từ chối |
-| Scope thiếu | Token chỉ `orders:read` gọi PATCH | `403` theo contract |
-| Role thiếu | Có scope nhưng user không có permission | Bị từ chối |
-| Tenant khác | User `org_a` đọc đơn `org_b` | `403`/`404`, không lộ thông tin |
-| Quan hệ sai | Có role operator nhưng không được phân công đơn | Bị từ chối |
-| Role hết hiệu lực | User bị đình chỉ/thu hồi | Từ chối theo policy hiệu lực |
-| Đổi field nhạy cảm | Caller được sửa ghi chú nhưng gửi `internalMarginMinor` | Từ chối hoặc xử lý đúng field policy |
-| List nhiều tenant | GET danh sách có bộ lọc rộng | Chỉ trả bản ghi được phép |
-| `totalCount` | User chỉ xem một nhóm | Count không vượt phạm vi được phép |
-| Sort theo field ẩn | Caller không được biết `fraudRiskScore` | Không được sort để suy thông tin |
-| Search/autocomplete | Từ khóa phù hợp dữ liệu tenant khác | Không lộ bản ghi hoặc gợi ý |
-| Cursor bị đổi tenant | Cursor của `org_a` dùng trong `org_b` | Bị từ chối hoặc không truy xuất chéo |
-| Cache chéo người dùng | Hai caller cùng URI nhưng quyền khác | Không nhận response của nhau |
-| Gateway header spoof | Client tự gửi `X-User-Id: admin` | Không được cấp quyền |
-| Direct backend access | Bỏ qua gateway nếu backend có thể tiếp cận | Không bypass xác thực/policy |
-| App-only vào user-only endpoint | Token không có end user | Từ chối đúng |
-| Job export sau revoke | Quyền thay đổi giữa enqueue/execution/download | Theo chính sách thời điểm kiểm tra |
-| Request đồng thời | Quyền/trạng thái đổi trước commit | Không áp quyết định cũ trái policy |
-| Lỗi đối tượng bị che giấu | Caller đoán ID khác tenant | Body/header/metadata không rò dữ liệu |
-| Audit | Operation được phép hoặc bị từ chối | Actor, resource, decision được ghi phù hợp |
+| Valid order read | User `org_a` with role/scope and relationship | `200` with proper projection |
+| Missing token | No valid credentials | `401` with proper challenge |
+| Wrong token audience | Inventory token used on Orders | Rejected |
+| Insufficient scope | Token with only `orders:read` calls PATCH | `403` per contract |
+| Missing role | Has scope but user lacks permission | Rejected |
+| Cross-tenant | User `org_a` reads `org_b` order | `403`/`404`, no data leaked |
+| Wrong relationship | Has operator role but not assigned to order | Rejected |
+| Revoked role | User suspended/revoked | Denied per freshness policy |
+| Edit sensitive field | Caller may edit note, sends `internalMarginMinor` | Rejected or handled per field policy |
+| Multi-tenant list | GET list with broad filters | Returns only permitted records |
+| `totalCount` | User sees only one team | Count stays within permitted scope |
+| Sort by hidden field | Caller cannot view `fraudRiskScore` | Cannot sort to infer hidden info |
+| Search/autocomplete | Keyword matches another tenant's data | No leaked records or suggestions |
+| Cross-tenant cursor | Cursor from `org_a` used in `org_b` | Rejected or blocked from cross-access |
+| Cross-user cache | Two callers hit same URI with different permissions | Never receive each other's responses |
+| Gateway header spoof | Client sends `X-User-Id: admin` | Never grants permissions |
+| Direct backend access | Bypassing gateway if backend is reachable | Cannot bypass auth/policy |
+| App-only on user-only endpoint | Token has no end user | Rejected properly |
+| Export job after revocation | Permission changes between enqueue/execute/download | Follows check-time policy |
+| Concurrent requests | Permission/state changes before commit | Never applies stale decision |
+| Concealed object error | Caller guesses cross-tenant ID | Body/headers/metadata leak nothing |
+| Audit | Permitted or denied operation | Actor, resource, decision logged per privacy rules |
 
-### Kiểm thử trên tập dữ liệu cố ý có xung đột
+### Testing with Intentionally Conflicting Datasets
 
-Không chỉ dùng một tenant. Tạo hai tenant có ID, tên hoặc thứ tự đơn gần giống nhau, cùng một user có role khác nhau trong mỗi tenant; một số record thuộc đội khác nhưng cùng tenant. Điều này giúp phát hiện chỗ code chỉ kiểm tra tenant mà quên relationship, hoặc kiểm tra role nhưng quên tenant.
+Do not use just one tenant. Create two tenants with similar IDs, names, or order sequences, with the same user holding different roles in each tenant, and records belonging to different teams in the same tenant. This catches code that checks tenant but forgets relationship, or checks role but forgets tenant.
 
-Kiểm thử phải chạy qua **đường vào công khai** có gateway/cache thực tế, không chỉ gọi hàm `authorize()`. Chỉ unit test policy là chưa đủ để phát hiện lỗ hổng do query SQL, response projection hoặc cache.
+Tests must run through the **public entry path** with real gateway/cache layers, not only by calling `authorize()`. Unit testing the policy function alone cannot catch bugs in SQL queries, response projections, or caching.
 
-## 27. Thay đổi role, scope và policy là thay đổi hành vi API
+## 27. Role, Scope, and Policy Changes Are Behavioral API Changes
 
-Một API có thể giữ nguyên URL và JSON schema nhưng đổi quyền. Với client, đây vẫn có thể là thay đổi lớn:
+An API can keep the exact same URLs and JSON schemas while changing permissions. To clients, this can still be a major change:
 
-- Hôm qua `sales-viewer` được export báo cáo, hôm nay chỉ được xem trang danh sách.
-- Trước đây token `orders:write` được phép xác nhận, nay phải có `orders:confirm`.
-- Trước đây role `tenant-admin` xem số điện thoại, nay field bị hạn chế.
-- Trước đây `404` chỉ là không tồn tại, nay cũng dùng để che giấu tài nguyên.
-- Trước đây ứng dụng dùng app-only token, nay endpoint chỉ nhận user-delegated.
+- Yesterday `sales-viewer` could export reports; today they can only view the list page.
+- Previously an `orders:write` token could confirm orders; now `orders:confirm` is required.
+- Previously `tenant-admin` could view phone numbers; now the field is restricted.
+- Previously `404` only meant non-existent; now it also conceals unauthorized resources.
+- Previously an app used an app-only token; now the endpoint accepts only user-delegated tokens.
 
-Những thay đổi này có thể là **breaking change về khả năng thao tác**, ngay cả khi endpoint không thay đổi phiên bản.
+These changes can be **breaking behavioral changes**, even without bumping the endpoint version.
 
-### Chính sách chuyển đổi có trách nhiệm
+### Responsible Transition Policy
 
-1. Định nghĩa policy hiện tại, nguồn quyền và những client đang sử dụng.
-2. Đánh giá thay đổi theo **least privilege** và yêu cầu bảo mật mới.
-3. Tài liệu hóa scope/role mới, đường xin cấp quyền và cách phân biệt lỗi.
-4. Kiểm thử client cũ với quyền tối thiểu và dữ liệu nhiều tenant.
-5. Có giai đoạn thông báo/chuyển đổi khi an toàn và được phép.
-6. Theo dõi `401`/`403`/`404`, denied decisions và lỗi tích hợp sau triển khai.
-7. Có rollback hoặc quy trình hỗ trợ, nhưng không khôi phục quyền rộng nguy hiểm chỉ để giải quyết tiện lợi.
+1. Inventory current policies, permission sources, and active clients.
+2. Evaluate changes against **least privilege** and new security requirements.
+3. Document new scopes/roles, grant request paths, and error distinctions.
+4. Test legacy clients with minimal permissions and multi-tenant data.
+5. Provide a notice/migration window when safe and permitted.
+6. Monitor `401`/`403`/`404`, denied decisions, and integration errors post-rollout.
+7. Maintain rollback or support procedures—without restoring dangerously broad permissions purely for convenience.
 
-**Các thay đổi cần khắc phục lỗ hổng bảo mật nghiêm trọng có thể phải áp dụng ngay**; kế hoạch tương thích phải cân đối với rủi ro, không được hứa duy trì hành vi không an toàn.
+**Changes required to fix severe security vulnerabilities may need immediate rollout**; compatibility plans must be balanced against risk and never promise to preserve insecure behavior.
 
-## 28. Case study: quản lý đơn trong hệ thống đa tenant
+## 28. Case Study: Order Management in a Multi-Tenant System
 
-**Bối cảnh:** Sales Portal phục vụ `org_a` và `org_b`. Nhân viên `usr_17` là operator trong `org_a`, nhưng chỉ là viewer trong `org_b`. `ord_517` thuộc `org_a` và được phân công cho `usr_17`. `ord_901` thuộc `org_b` và do nhân viên khác phụ trách.
+**Scenario:** Sales Portal serves `org_a` and `org_b`. Employee `usr_17` is an operator in `org_a`, but only a viewer in `org_b`. `ord_517` belongs to `org_a` and is assigned to `usr_17`. `ord_901` belongs to `org_b` and is handled by another employee.
 
-### Hợp đồng được chọn
+### Chosen Contract
 
-- Access token phải hợp lệ cho Orders API; scope giới hạn action.
-- Membership/role được đánh giá **trong tenant được yêu cầu**.
-- `orders:read` cho phép đọc nếu user có relationship hoặc permission quản lý phù hợp.
-- `orders:write` chỉ cho cập nhật field được phép và trạng thái hợp lệ.
-- `orders:confirm` chỉ cho người có quyền duyệt theo hạn mức, có thể yêu cầu phê duyệt khác người tạo.
-- Danh sách lọc theo tenant và visibility trước sort/page/count.
-- Response có field projection theo vai trò/mục đích; không trả dữ liệu nội bộ cho đối tác.
-- Export job kiểm tra phạm vi dữ liệu khi tạo, thực thi/tải theo chính sách công bố.
-- Cache dữ liệu riêng tư không được phục vụ chéo principal.
-- Audit giữ user khởi tạo, client, workload thực thi và decision.
+- Access tokens must be valid for Orders API; scopes bound allowed actions.
+- Memberships/roles are evaluated **within the requested tenant**.
+- `orders:read` permits reads if the user has the appropriate relationship or management permission.
+- `orders:write` permits updates only to allowed fields and valid states.
+- `orders:confirm` is restricted to approvers within limits, potentially requiring separation from the creator.
+- Lists filter by tenant and visibility before sort/page/count.
+- Responses apply role/purpose field projection; internal data is never returned to partners.
+- Export jobs verify data scope at creation, execution, and download per published policy.
+- Private caches never serve responses across principals.
+- Audit records initiating user, client, executing workload, and decision.
 
-### Ví dụ quyết định quyền
+### Example Authorization Decisions
 
-| Principal | Action | Resource | Kết quả và lý do |
+| Principal | Action | Resource | Outcome and Reason |
 | --- | --- | --- | --- |
-| `usr_17`, operator `org_a` | Xem | `ord_517` | Cho phép theo tenant/relationship |
-| `usr_17`, operator `org_a` | Sửa ghi chú | `ord_517` đang confirmed | Cho phép nếu scope và field hợp lệ |
-| `usr_17`, viewer `org_b` | Xác nhận | `ord_901` | Từ chối vì thiếu permission |
-| `usr_17`, operator `org_a` | Xem | `ord_901` nếu không có quyền trong `org_b` | Từ chối theo tenant |
-| `partner-erp`, app-only `org_a` | Xuất trường nội bộ | `ord_517` | Từ chối field/dataset nhạy cảm |
-| `warehouse-service` | Đọc dữ liệu giao hàng cần xử lý | `ord_517` | Cho projection hẹp theo quyền workload |
+| `usr_17`, operator `org_a` | View | `ord_517` | Permitted by tenant/relationship |
+| `usr_17`, operator `org_a` | Edit note | `ord_517` (confirmed) | Permitted if scope and field valid |
+| `usr_17`, viewer `org_b` | Confirm | `ord_901` | Denied for missing permission |
+| `usr_17`, operator `org_a` | View | `ord_901` without `org_b` permission | Denied by tenant |
+| `partner-erp`, app-only `org_a` | Export internal fields | `ord_517` | Denied sensitive fields/dataset |
+| `warehouse-service` | Read delivery data needed for processing | `ord_517` | Narrow projection per workload permission |
 
-### Luồng một request được phép
+### Flow of a Permitted Request
 
 ~~~mermaid
 sequenceDiagram
@@ -1215,132 +1215,132 @@ sequenceDiagram
     participant D as Orders DB
     participant P as Policy evaluation
     U->>G: PATCH /org_a/orders/ord_517 + token
-    G->>G: Xác thực issuer/audience/scope
-    G->>O: Ngữ cảnh đã được bảo vệ
-    O->>D: Lấy ord_517 theo org_a
+    G->>G: Validate issuer/audience/scope
+    G->>O: Protected context
+    O->>D: Fetch ord_517 in org_a
     D-->>O: owner=org_a, assigned=usr_17
     O->>P: subject, action, resource, context
-    P-->>O: PERMIT (chỉ deliveryNote)
+    P-->>O: PERMIT (deliveryNote only)
     O->>D: Conditional update + tenant/version
-    D-->>O: Thành công
+    D-->>O: Success
     O-->>G: 204 No Content
     G-->>U: 204 No Content
 ~~~
 
-Điểm quan trọng: **gateway xác thực không thay Orders API kiểm tra tài nguyên**; decision về field chỉ được thực thi với body hợp lệ; cập nhật có điều kiện tránh áp vào trạng thái đã đổi; và audit không lấy role từ field do client khai báo.
+Key takeaways: **gateway authentication does not replace Orders API resource checks**; field decisions are enforced only against a valid body; conditional updates prevent acting on stale state; and audit never reads roles from client-declared fields.
 
-## 29. Những nhầm lẫn thường gặp
+## 29. Common Misconceptions
 
-| Nhầm lẫn | Vì sao sai | Cách sửa |
+| Misconception | Why It Is Wrong | How to Fix |
 | --- | --- | --- |
-| “Token hợp lệ là được xem dữ liệu” | Authentication không phải object authorization | Kiểm tra action/resource/context |
-| “Role admin không cần scope” | Role không tự mở rộng quyền token | Áp đúng các giới hạn được cấp |
-| “Scope orders:read cho phép đọc mọi đơn” | Scope không chứng minh tenant/ownership | Kiểm tra quan hệ và phạm vi |
-| “Role là toàn cục” | User có thể có vai trò khác giữa tenant | Scope role theo tổ chức |
-| “Tenant ID trong path chứng minh quyền” | Path là đầu vào do caller chọn | Đối chiếu membership và record |
-| “ID khó đoán thay cho authorization” | ID có thể bị lộ/đoán qua đường khác | Kiểm tra mỗi đối tượng |
-| “Gateway đã kiểm tra quyền đủ rồi” | Gateway thường không biết record/state | Bổ sung kiểm tra resource server |
-| “Header X-User-Id chắc do gateway thêm” | Client có thể tự gửi | Strip/overwrite và trust boundary |
-| “Chỉ lọc quyền sau LIMIT” | Làm sai trang và có thể rò count | Filter quyền trước pagination |
-| “Chỉ cần che field ở frontend” | Response vẫn chứa dữ liệu nhạy cảm | Projection phía server |
-| “Có thể sort theo field không thấy” | Thứ tự có thể làm lộ thông tin | Kiểm soát sort/filter permissions |
-| “Cache chung tất cả response 200” | Có thể phục vụ chéo tenant/user | Cache policy/key đúng hoặc no-store |
-| “Quyền bị thu hồi thì JWT tự mất hiệu lực” | Token có thời hạn và chiến lược riêng | Xác định revocation/cache policy |
-| “Job luôn giữ quyền người tạo” | Quyền có thể đổi theo thời gian | Quy định mốc kiểm tra quyền |
-| “401 và 403 giống nhau” | Client xử lý đăng nhập/quyền sai | Status đúng HTTP semantics |
-| “Có scope cho write là sửa mọi field” | Mass assignment và field-level privilege | DTO/field allowlist, per-action policy |
-| “RLS giải quyết toàn bộ bảo mật API” | Cache, export, field, workflow vẫn có rủi ro | Defense in depth |
-| “Quyền riêng tư chỉ là GET có được phép không” | Sử dụng dữ liệu còn liên quan mục đích/lưu trữ | Data minimization và lifecycle |
-| “Đổi role/scope không phải breaking change” | Client cũ có thể mất khả năng thao tác | Kế hoạch migration và test |
+| “A valid token means data can be read” | Authentication is not object authorization | Check action/resource/context |
+| “Admin role doesn't need scopes” | Roles do not expand token scopes | Enforce all granted constraints |
+| “Scope orders:read allows reading all orders” | Scopes do not prove tenant/ownership | Check relationships and boundaries |
+| “Roles are global” | A user may have different roles per tenant | Scope roles by organization |
+| “Tenant ID in path proves permission” | Path is caller-selected input | Cross-check membership and record |
+| “Unpredictable IDs replace authorization” | IDs can leak or be obtained elsewhere | Check every object |
+| “Gateway already checked permissions” | Gateways rarely know record/state details | Enforce checks at resource server |
+| “Header X-User-Id must be from gateway” | Clients can send it directly | Strip/overwrite and enforce trust boundaries |
+| “Filter permissions after LIMIT” | Breaks pagination and leaks counts | Filter permissions before pagination |
+| “Just hide fields in the frontend” | Response still carries sensitive data | Server-side projection |
+| “Sorting on hidden fields is fine” | Ordering can leak values | Control sort/filter permissions |
+| “Shared cache all 200 responses” | May serve across tenants/users | Proper cache policy/keys or no-store |
+| “Revoked role immediately invalidates JWTs” | Tokens have independent lifetime and strategy | Define revocation/cache policy |
+| “Jobs always keep creator's permissions” | Permissions can change over time | Specify check milestones |
+| “401 and 403 are the same” | Clients mishandle login vs. permission errors | Use proper HTTP semantics |
+| “Write scope allows editing all fields” | Mass assignment and field-level privilege flaws | DTO/field allowlist, per-action policy |
+| “RLS solves all API security” | Cache, exports, fields, workflows still carry risk | Defense in depth |
+| “Privacy is just whether GET is allowed” | Data use also covers purpose and retention | Data minimization and lifecycle |
+| “Changing role/scope isn't breaking” | Old clients may lose operational capability | Migration plan and testing |
 
-## 30. Checklist trước khi công bố API có phân quyền
+## 30. Checklist Before Publishing an Authorized API
 
-- [ ] Xác định các loại principal: user-delegated, app-only và workload.
-- [ ] Role được gắn với phạm vi tenant/organization rõ ràng.
-- [ ] Scope của token được kiểm tra theo **issuer, audience, expiry, profile và action**.
-- [ ] Permission cho operation không bị đồng nhất với quyền trên mọi tài nguyên.
-- [ ] Các quan hệ owner, assigned team, membership lấy từ nguồn dữ liệu đáng tin.
-- [ ] Có default deny khi thiếu dữ liệu/căn cứ cấp quyền.
-- [ ] PEP/PDP và ranh giới giữa gateway, backend, policy service được xác định.
-- [ ] Không tin user/role/tenant do client tự điền trong header/body.
-- [ ] Đọc một đối tượng có điều kiện tenant và object permission.
-- [ ] Danh sách/filter/sort/count/cursor/export có cùng phạm vi quyền.
-- [ ] Field-level read/write policy được thực thi ở server, không chỉ UI.
-- [ ] Có bảo vệ chống mass assignment và thay đổi field nội bộ.
-- [ ] Quyền theo resource state/hạn mức được kiểm tra nhất quán gần thời điểm commit.
-- [ ] Policy cache có TTL, invalidation, revocation và fail-closed phù hợp.
-- [ ] Cache HTTP không phục vụ dữ liệu riêng tư chéo user/tenant.
-- [ ] Công việc bất đồng bộ có chính sách quyền tại enqueue, execute và download.
-- [ ] API chỉ gửi dữ liệu cần thiết cho mục đích của caller và workload.
-- [ ] `401`/`403`/`404`, Problem Details và header không tiết lộ tài nguyên bị che giấu.
-- [ ] Audit ghi principal, client, tenant, resource, decision và correlation ID theo chính sách riêng tư.
-- [ ] Test cả positive, negative, cross-tenant, role changes, hidden fields, caching và gateway bypass.
-- [ ] Thay đổi role/scope/policy được quản lý như thay đổi hành vi hợp đồng API.
+- [ ] Principal types defined: user-delegated, app-only, and workload.
+- [ ] Roles explicitly scoped to tenant/organization.
+- [ ] Token scopes validated against **issuer, audience, expiry, profile, and action**.
+- [ ] Operation permissions are not conflated with permission on all resources.
+- [ ] Owner, assigned team, and membership relationships come from trusted sources.
+- [ ] Default deny when permission data/basis is missing.
+- [ ] PEP/PDP and boundaries between gateway, backend, and policy service are defined.
+- [ ] Client-supplied user/role/tenant in headers/body are never trusted.
+- [ ] Single-object reads enforce tenant and object permissions.
+- [ ] Lists/filters/sorts/counts/cursors/exports enforce the same permission scope.
+- [ ] Field-level read/write policies enforced on the server, not only UI.
+- [ ] Protection against mass assignment and internal field modification.
+- [ ] State- and limit-based permissions checked consistently near commit time.
+- [ ] Policy caches have appropriate TTL, invalidation, revocation, and fail-closed behavior.
+- [ ] HTTP caching never serves private data across users/tenants.
+- [ ] Async jobs define authorization policies at enqueue, execution, and download.
+- [ ] APIs send only data needed for the caller's and workload's purpose.
+- [ ] `401`/`403`/`404`, Problem Details, and headers do not disclose concealed resources.
+- [ ] Audit logs record principal, client, tenant, resource, decision, and correlation ID per privacy policy.
+- [ ] Tests cover positive, negative, cross-tenant, role changes, hidden fields, caching, and gateway bypass.
+- [ ] Role/scope/policy changes are managed as behavioral API contract changes.
 
-## 31. Tự luyện
+## 31. Practice Exercises
 
-**Tình huống A — token có scope nhưng sai tenant.**
+**Scenario A — token has scope but wrong tenant.**
 
-`usr_17` có token hợp lệ với `orders:read` dành cho Orders API. Caller yêu cầu `GET /organizations/org_b/orders/ord_901`, nhưng membership chỉ có trong `org_a`. Có thể trả 200 không?
+`usr_17` holds a valid token with `orders:read` for Orders API. The caller requests `GET /organizations/org_b/orders/ord_901`, but membership exists only in `org_a`. Can the API return 200?
 
-**Gợi ý:** Không. Scope không đủ chứng minh quyền trong `org_b`; cần kiểm tra membership và quan hệ resource. Từ chối theo chính sách `403`/`404` mà không lộ dữ liệu.
+**Hint:** No. Scope does not prove permission in `org_b`; membership and resource relationships must be checked. Deny with `403`/`404` per policy without leaking data.
 
-**Tình huống B — role có nhưng relationship sai.**
+**Scenario B — right role, wrong relationship.**
 
-`usr_17` là `sales-operator` của `org_a`, muốn sửa ghi chú của `ord_518` cùng tenant nhưng đang được giao cho người khác. Policy chỉ cho sửa đơn được phân công. Quyết định?
+`usr_17` is a `sales-operator` in `org_a` and tries to edit the note on `ord_518` in the same tenant, which is assigned to someone else. Policy allows editing only assigned orders. Decision?
 
-**Gợi ý:** DENY. RBAC cấp quyền thao tác theo vai trò, relationship quyết định đối tượng được phép thực hiện.
+**Hint:** DENY. RBAC grants role-based capability; relationships determine which objects are allowed.
 
-**Tình huống C — frontend ẩn field.**
+**Scenario C — frontend hides a field.**
 
-API trả `internalMarginMinor` cho mọi user, giao diện chỉ hiển thị field này với finance viewer. Có an toàn không?
+The API returns `internalMarginMinor` to every user, and the UI shows this field only to finance viewers. Is this safe?
 
-**Gợi ý:** Không. Bất cứ client nào nhận response cũng có dữ liệu. Phải kiểm tra field permission và projection tại server.
+**Hint:** No. Any client receiving the response gets the data. Field permissions and projection must be enforced on the server.
 
-**Tình huống D — phân trang lọc sai thứ tự.**
+**Scenario D — wrong pagination/filtering order.**
 
-Query lấy 20 đơn rồi bỏ những đơn của team khác, dẫn đến trang chỉ có 2 đơn và `totalCount` vẫn đếm toàn hệ thống. Vấn đề gì?
+A query fetches 20 orders and then drops orders from other teams, leaving 2 items on the page while `totalCount` still reflects the whole system. What is wrong?
 
-**Gợi ý:** Lọc quyền phải diễn ra trước sort/page/count; metadata cũng có thể rò thông tin ngoài phạm vi.
+**Hint:** Permission filtering must happen before sort/page/count; metadata can also leak out-of-scope information.
 
-**Tình huống E — gateway tạo header.**
+**Scenario E — gateway-injected headers.**
 
-Client tự gửi `X-Roles: tenant-admin`. Backend tin header sau gateway vì “nội bộ”. Làm sao sửa?
+A client sends `X-Roles: tenant-admin`. The backend trusts the header behind the gateway because it is “internal.” How do you fix this?
 
-**Gợi ý:** Thiết lập ranh giới tin cậy, strip/overwrite header ở gateway và chỉ nhận thông tin đã xác thực/được bảo vệ. Không dựa trên tên header.
+**Hint:** Establish a trust boundary, strip/overwrite headers at the gateway, and accept only authenticated/protected context. Never rely on header names.
 
-**Tình huống F — đổi quyền khi job chờ.**
+**Scenario F — permission change while job is queued.**
 
-User được tạo export job rồi bị thu hồi quyền trước khi job chạy. Có luôn phải hủy job không?
+A user creates an export job and then has their permissions revoked before the job runs. Must the job always be cancelled?
 
-**Gợi ý:** Không có câu trả lời chung; phải định nghĩa thời điểm quyền được đánh giá cho enqueue, execute và download dựa trên độ nhạy và nghiệp vụ. Không dùng token user cũ bừa bãi.
+**Hint:** There is no universal answer; you must define when permissions are evaluated for enqueue, execute, and download based on sensitivity and business rules. Do not blindly reuse stale user tokens.
 
-**Tình huống G — sai claim, đúng chữ ký.**
+**Scenario G — wrong claim, valid signature.**
 
-Token có chữ ký hợp lệ nhưng `aud=inventory-api`, được dùng truy cập Orders API. Có nên cho phép nếu có `scope=orders:read`?
+A token has a valid signature, `aud=inventory-api`, and is sent to Orders API. Should it be allowed if it has `scope=orders:read`?
 
-**Gợi ý:** Không. API phải kiểm tra audience/profile của mình; scope không sửa được sai audience.
+**Hint:** No. The API must validate its own audience/profile; scope cannot override a mismatched audience.
 
-**Tình huống H — cập nhật cạnh tranh.**
+**Scenario H — concurrent update.**
 
-API kiểm tra order đang `ready`, nhưng request khác đổi sang `cancelled` trước khi câu lệnh UPDATE chạy. Có đủ chỉ kiểm tra role không?
+The API checks that an order is `ready`, but another request changes it to `cancelled` before the `UPDATE` runs. Is checking the role enough?
 
-**Gợi ý:** Không. Cần kiểm tra trạng thái/version gần commit bằng transaction/conditional update hoặc cơ chế tương đương.
+**Hint:** No. Check state/version near commit using transactions, conditional updates, or equivalent concurrency controls.
 
-**Tình huống I — admin và dữ liệu riêng tư.**
+**Scenario I — admin and private data.**
 
-Tenant admin được phép quản lý user. Có nghĩa admin được tải toàn bộ dữ liệu cá nhân và fraud score của mọi user không?
+A tenant admin is allowed to manage users. Does that mean the admin can download personal data and fraud scores for every user?
 
-**Gợi ý:** Không mặc định. Permission quản trị và quyền xem dữ liệu nhạy cảm có thể tách; áp least privilege, purpose limitation và projection.
+**Hint:** Not by default. Administrative permissions and access to sensitive data can be separated; apply least privilege, purpose limitation, and projection.
 
-**Tình huống J — rate limit không phải phân quyền.**
+**Scenario J — rate limit is not authorization.**
 
-Một client bị `429 Too Many Requests`. Nếu đợi 30 giây rồi gửi lại, có bảo đảm request được phép không?
+A client receives `429 Too Many Requests`. If it waits 30 seconds and retries, is the request guaranteed to be permitted?
 
-**Gợi ý:** Không. Rate limit là kiểm soát lưu lượng; quyền trên tenant/resource vẫn phải được đánh giá. Retry chỉ khi an toàn cho thao tác ghi.
+**Hint:** No. Rate limiting controls traffic; tenant/resource permissions must still be evaluated. Retry only when safe for write operations.
 
-## Ghi nhớ
+## Summary
 
-**Role, scope và ngữ cảnh bổ sung cho nhau, không thay thế nhau.** RBAC giúp tổ chức permission theo chức năng; scope giới hạn quyền được cấp cho token/client; ABAC và ReBAC đưa thuộc tính, quan hệ và trạng thái cụ thể vào quyết định. Một request chỉ được phép khi **chủ thể đã được xác thực, operation được cấp, tài nguyên thuộc phạm vi cho phép và những điều kiện nghiệp vụ được thỏa mãn**.
+**Roles, scopes, and context complement each other; they do not replace one another.** RBAC structures permissions by function; scopes bound permissions granted to a token/client; ABAC and ReBAC bring concrete attributes, relationships, and state into the decision. A request is permitted only when **the subject is authenticated, the operation is granted, the resource falls within allowed scope, and business conditions are satisfied**.
 
-Phân quyền phải được thực thi ở **đúng ranh giới tin cậy và điểm truy cập dữ liệu**: không tin header/tenant do client tự khai báo; lọc danh sách trước phân trang; không làm rò field, count, cache hoặc export; không để job hay service trung gian dùng quyền vượt mức cần thiết. Khi chính sách được ghi trong hợp đồng API, có kiểm thử cross-tenant và được quản lý khi thay đổi, hệ thống mới vừa **an toàn**, vừa **dễ tích hợp và dễ giải thích**.
+Authorization must be enforced at **the right trust boundaries and data-access points**: never trust client-supplied headers or tenants; filter lists before pagination; never leak fields, counts, caches, or exports; and never let jobs or intermediary services exercise excessive privileges. When policies are documented in the API contract, verified with cross-tenant tests, and governed across changes, systems stay both **secure** and **easy to integrate and explain**.

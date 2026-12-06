@@ -1,45 +1,45 @@
-# Kiểm chứng Authentication, SecurityContext và đường truyền danh tính
+# Verifying Authentication, SecurityContext, and Identity Propagation
 
-> **Chương:** Tích hợp Spring Security  
-> **Module:** SPRING_WEB_SERVICES — phát triển dịch vụ SOAP theo hướng **contract-first** với Spring Web Services (Spring-WS): thiết kế XSD/WSDL, ánh xạ JAXB/OXM, xây dựng endpoint và SOAP client, xử lý SOAP Fault, interceptor, XML security, WS-Security và chứng chỉ, đồng thời kiểm thử tương thích hệ thống doanh nghiệp.
+> **Chapter:** Spring Security Integration  
+> **Module:** SPRING_WEB_SERVICES — **contract-first** SOAP service development with Spring Web Services (Spring-WS): designing XSD/WSDL, JAXB/OXM mapping, building endpoints and SOAP clients, handling SOAP Faults, interceptors, XML security, WS-Security, and certificates, along with enterprise interoperability testing.
 
-## 1. Bài toán: xác thực xong, danh tính có thật sự đến đúng nghiệp vụ?
+## 1. The Problem: Once Authenticated, Does the Identity Actually Reach Business Logic?
 
-Một hệ thống tích hợp SOAP có thể xác minh thành công chứng chỉ mTLS, UsernameToken hoặc chữ ký WS-Security, nhưng vẫn mắc lỗi bảo mật nếu **danh tính đã xác minh không được đưa đến đúng nơi kiểm tra quyền**. Chẳng hạn, SOAP endpoint gọi service hủy đơn hàng nhưng `SecurityContextHolder` không có `Authentication`, chứa danh tính từ request trước do thread reuse, hoặc mang danh tính do client tự ghi trong SOAP Header.
+A SOAP integration system can successfully verify an mTLS certificate, a UsernameToken, or a WS-Security signature, yet still suffer a security flaw if **the verified identity fails to reach the authorization check**. For example, a SOAP endpoint invokes an order-cancellation service, but `SecurityContextHolder` lacks an `Authentication`, holds an identity left over from an earlier request via thread reuse, or carries an identity self-declared by the client inside a SOAP Header.
 
-Chủ đề bài học không chỉ là “làm sao đăng nhập bằng Spring Security”, mà là **kiểm chứng toàn bộ đường truyền danh tính**:
+The topic of this lesson is not just "how to log in with Spring Security," but **verifying the entire identity propagation path**:
 
 ~~~text
-Nguồn danh tính được chứng thực
-    → Validation / authentication thực tế
-    → Authentication object đáng tin
-    → SecurityContext đúng request/thời điểm
-    → Method security và business authorization
-    → Cleanup / propagation đúng qua các thread boundaries
+Authenticated identity source
+    → Actual validation / authentication
+    → Trustworthy Authentication object
+    → SecurityContext for the right request and window
+    → Method security and business authorization
+    → Proper cleanup / propagation across thread boundaries
 ~~~
 
-Nếu một mũi tên bị đứt, có thể xuất hiện hai nhóm lỗi: request hợp lệ bị từ chối vì mất ngữ cảnh; hoặc nguy hiểm hơn, request không hợp lệ được thực thi dưới danh tính **sai hoặc còn sót**.
+If any link breaks, two classes of failures arise: valid requests get denied due to lost context; or worse, invalid requests execute under a **wrong or leftover** identity.
 
-### Mục tiêu học tập
+### Learning Objectives
 
-Sau bài, bạn có thể:
+After this lesson, you will be able to:
 
-1. Phân biệt `Authentication`, `principal`, `credentials`, `authorities` và `SecurityContext` trong Spring Security.
-2. Xác định khi nào HTTP/mTLS authentication **tự đi vào** `SecurityContextHolder` thông qua security filter chain, và khi nào WS-Security/WSS4J **không tự làm điều đó**.
-3. Giải thích cách ràng buộc danh tính từ certificate/UsernameToken đã được xác minh với đối tác, tenant, operation và tài nguyên.
-4. Thiết kế cơ chế tạo `Authentication` chỉ từ **trusted verification evidence**, không từ SOAP Body/Header tùy ý.
-5. Giữ `SecurityContext` đúng phạm vi và dọn sạch khi request hoàn tất, kể cả lỗi hoặc thread pool reuse.
-6. Xử lý việc chuyển danh tính sang `@Async`, executor, messaging/outbox mà không rò quyền.
-7. Phân biệt **authentication** với **authorization**, và cấu hình `@EnableMethodSecurity`/`@PreAuthorize` để kiểm tra quyền ở service layer.
-8. Kiểm thử từ SOAP/HTTP ingress đến business side effects bằng positive/negative tests, không chỉ kiểm tra field `isAuthenticated()`.
-9. Nhận biết giới hạn của `@WithMockUser` và `MockWebServiceClient` khi cần chứng minh chữ ký SOAP/mTLS thật.
-10. Phân tích sự cố “SecurityContext bị null”, “anonymous dù đã ký SOAP” và “danh tính request A lẫn vào request B”.
+1. Distinguish `Authentication`, `principal`, `credentials`, `authorities`, and `SecurityContext` in Spring Security.
+2. Identify when HTTP/mTLS authentication **flows automatically** into `SecurityContextHolder` via the security filter chain, and when WS-Security/WSS4J **does not do so automatically**.
+3. Explain how to bind a verified certificate/UsernameToken identity to a partner, tenant, operation, and resource.
+4. Design a mechanism that constructs `Authentication` solely from **trusted verification evidence**, never from arbitrary SOAP Body/Header elements.
+5. Keep `SecurityContext` properly scoped and clean it up upon request completion, including on errors or thread-pool reuse.
+6. Handle identity propagation across `@Async`, executors, and messaging/outbox boundaries without privilege leakage.
+7. Distinguish **authentication** from **authorization**, configuring `@EnableMethodSecurity`/`@PreAuthorize` to enforce permissions at the service layer.
+8. Test from SOAP/HTTP ingress through business side effects using positive and negative tests, rather than merely checking `isAuthenticated()`.
+9. Recognize the limitations of `@WithMockUser` and `MockWebServiceClient` when proving real SOAP signatures/mTLS.
+10. Diagnose "null SecurityContext," "anonymous despite signed SOAP," and "request A's identity leaking into request B."
 
-**Thông điệp chính:** `SecurityContextHolder` là **nơi lưu ngữ cảnh**, không phải engine xác thực WS-Security. Nó chỉ đáng tin khi quá trình tạo, thiết lập, sử dụng, truyền và dọn `Authentication` đã được kiểm chứng ở mọi đường vào.
+**Core message:** `SecurityContextHolder` is a **context holder**, not a WS-Security authentication engine. It is trustworthy only when creating, setting, using, propagating, and clearing `Authentication` has been verified across every entry path.
 
-## 2. Bản đồ các lớp bảo mật trong SOAP ứng dụng Spring
+## 2. Map of Security Layers in a Spring SOAP Application
 
-Một SOAP request có thể có nhiều “danh tính” ở các lớp khác nhau:
+A SOAP request can carry multiple "identities" across different layers:
 
 ~~~mermaid
 flowchart TB
@@ -57,95 +57,95 @@ flowchart TB
     S --> D["Database / event / business outcome"]
 ~~~
 
-Đây là **mô hình trách nhiệm**, không phải cam kết thứ tự cố định cho mọi Spring-WS version. Trong servlet stack, Spring Security filter chain thường bao quanh Spring-WS servlet. Tuy nhiên, WSS4J ở tầng SOAP có thể diễn ra sau HTTP filters; nếu yêu cầu danh tính WS-Security cho quyền ở tầng business, phải có cơ chế bridge được thiết kế rõ.
+This is a **responsibility model**, not a fixed ordering guarantee across every Spring-WS release. In a servlet stack, the Spring Security filter chain typically wraps the Spring-WS servlet. However, WSS4J at the SOAP layer executes after HTTP filters; if WS-Security identity is required for business-layer authorization, an explicit bridge must be designed.
 
-### 2.1. Bốn hệ thống kiểm soát có mục đích riêng
+### 2.1. Four Control Systems With Distinct Purposes
 
-| Lớp | Xác minh điều gì? | Không tự đảm bảo |
+| Layer | What Does It Verify? | What Does It Not Guarantee Automatically? |
 |---|---|---|
-| HTTPS/mTLS | Kênh mã hóa, certificate server; tùy cấu hình, danh tính certificate client | SOAP Body đã được ký và caller có quyền trên đơn hàng |
-| Spring Security HTTP | HTTP authentication/filter chain, URL-based authorization, `SecurityContext` | WSS4J xác minh Body signature nếu không cấu hình |
-| Spring-WS/WSS4J | WS-Security tokens, Signature/Encryption/Timestamp, required actions | `SecurityContextHolder` đã chứa principal đúng trong mọi cấu hình |
-| Business/method authorization | Principal có quyền thực hiện operation trên tenant/resource | Chữ ký/certificate/HTTP transport hợp lệ từ đầu |
+| HTTPS/mTLS | Encrypted channel, server cert; optionally client cert identity | That the SOAP Body was signed or the caller owns the order |
+| Spring Security HTTP | HTTP authentication/filter chain, URL-based authorization, `SecurityContext` | That WSS4J verified a Body signature unless configured |
+| Spring-WS/WSS4J | WS-Security tokens, Signature/Encryption/Timestamp, required actions | That `SecurityContextHolder` holds the right principal in every setup |
+| Business/method authorization | Whether principal may run operation on tenant/resource | That signatures/certificates/HTTP transport were valid initially |
 
-**Không đồng nhất mTLS với WS-Security X.509 signature.** Một certificate được dùng trong TLS handshake không nhất thiết trùng signer certificate ở SOAP Header. Nếu hai danh tính khác nhau, cần policy ràng buộc và xác định trường hợp được phép (gateway ký thay, delegated identity) thay vì dùng danh tính nào có sẵn một cách ngẫu nhiên.
+**Do not equate mTLS with a WS-Security X.509 signature.** A certificate presented during the TLS handshake need not match the signer certificate in the SOAP Header. When the two identities differ, enforce a binding policy defining allowed cases (gateway signing on behalf, delegated identity) rather than picking whichever identity happens to be present.
 
-### 2.2. Hai đường hình thành Authentication
+### 2.2. Two Paths for Forming Authentication
 
-**Đường A — HTTP authentication:** Spring Security filter xác thực HTTP Basic, mTLS/X.509 hoặc cơ chế HTTP đã cấu hình rồi thiết lập `Authentication` trong `SecurityContextHolder`. Khi Spring-WS endpoint chạy **trong cùng servlet request thread**, nó thường có thể nhìn thấy context này.
+**Path A — HTTP authentication:** Spring Security filters verify HTTP Basic, mTLS/X.509, or another configured HTTP mechanism and populate `Authentication` in `SecurityContextHolder`. When the Spring-WS endpoint runs **on that same servlet request thread**, it normally sees that context.
 
-**Đường B — SOAP message authentication:** WSS4J xử lý UsernameToken/chữ ký/Timestamp; kết quả xác minh ở tầng SOAP **không mặc nhiên tương đương một Spring Security Authentication trong SecurityContextHolder**. Cần sử dụng integration được phiên bản hỗ trợ hoặc adapter tin cậy chuyển kết quả đã xác minh thành Spring Security principal.
+**Path B — SOAP message authentication:** WSS4J processes UsernameTokens/signatures/Timestamps; a verification result at the SOAP layer **does not automatically become a Spring Security `Authentication` in `SecurityContextHolder`**. You must use a version-supported integration or a trusted adapter converting the verified result into a Spring Security principal.
 
-Không thể giải quyết đường B bằng cách chỉ thêm `@EnableWebSecurity` hoặc `@EnableMethodSecurity` rồi giả định WSS4J sẽ tự xuất hiện trong context. Ngược lại, chỉ thêm WSS4J interceptor cũng không làm `@PreAuthorize` tự biết authorities của signer.
+You cannot fix Path B merely by adding `@EnableWebSecurity` or `@EnableMethodSecurity` and expecting WSS4J to populate the context automatically. Conversely, adding a WSS4J interceptor alone does not automatically inform `@PreAuthorize` of the signer's authorities.
 
-## 3. Authentication là gì: phân biệt danh tính, bằng chứng và quyền
+## 3. What Is Authentication: Distinguishing Identity, Proof, and Permissions
 
-Spring Security sử dụng `org.springframework.security.core.Authentication` làm abstraction cho một yêu cầu xác thực hoặc một danh tính đã xác thực.
+Spring Security uses `org.springframework.security.core.Authentication` as its abstraction for either an authentication request or an authenticated identity.
 
-### 3.1. Các thuộc tính cần hiểu
+### 3.1. Properties to Understand
 
-| API | Ý nghĩa | Điều cần cảnh giác |
+| API | Meaning | Caution |
 |---|---|---|
-| `getPrincipal()` | Đại diện cho subject/principal; có thể là String, `UserDetails` hoặc object tùy ứng dụng | Không mặc định là partner ID hay tenant đáng tin |
-| `getCredentials()` | Bằng chứng như password/token; có thể đã bị xóa sau authentication | Không log, không dùng cho business |
-| `getAuthorities()` | Authorities do authentication/trust mapping cấp | Không lấy trực tiếp từ input SOAP |
-| `isAuthenticated()` | Cờ trạng thái của implementation | **Không tự chứng minh** signature/credential đã được kiểm tra |
-| `getDetails()` | Metadata tùy ý của authentication mechanism | Không tự có quyền hạn hay bảo đảm toàn vẹn |
-| `getName()` | Tên subject theo implementation | Không tự thay kiểm tra tenant/resource |
+| `getPrincipal()` | Subject/principal representation; may be a String, `UserDetails`, or custom object | Not automatically a trusted partner ID or tenant |
+| `getCredentials()` | Proof such as password/token; often erased after authentication | Never log or use in business logic |
+| `getAuthorities()` | Authorities granted by authentication/trust mapping | Never take directly from SOAP input |
+| `isAuthenticated()` | Status flag on the implementation | **Does not prove** signatures/credentials were verified |
+| `getDetails()` | Arbitrary authentication-mechanism metadata | Grants no permissions or integrity guarantees |
+| `getName()` | Subject name per implementation | Does not replace tenant/resource checks |
 
-`Authentication` có thể chứa **unauthenticated authentication request** khi trước validation. Một số implementations có constructor/factory tạo object được đánh dấu authenticated khi caller truyền authorities. Vì vậy lớp tạo `Authentication` phải nằm **sau trusted verifier**, không cho code xử lý raw SOAP input tự tạo authenticated token.
+`Authentication` can represent an **unauthenticated request** prior to validation. Some implementations expose constructors/factories that mark an instance authenticated whenever the caller passes authorities. Therefore, the layer constructing `Authentication` must sit **behind a trusted verifier**, never letting raw-SOAP-input code create authenticated tokens directly.
 
-### 3.2. AnonymousAuthenticationToken là bẫy phổ biến
+### 3.2. AnonymousAuthenticationToken Is a Common Trap
 
-Trong một số Spring Security configurations, khi chưa có authenticated user, framework có thể tạo `AnonymousAuthenticationToken`. Lưu ý:
+In certain Spring Security setups, when no user authenticated, the framework creates an `AnonymousAuthenticationToken`. Note:
 
-- `AnonymousAuthenticationToken#isAuthenticated()` có thể trả `true` theo semantics của class.
-- Điều đó **không chứng minh caller đã đăng nhập** hoặc đạt bảo mật WS-Security.
-- `AuthenticationTrustResolver`, biểu thức `isAuthenticated()` trong Spring Security authorization và policy hiện đại có thể phân biệt anonymous; không viết check bảo mật bằng cách chỉ gọi `auth != null && auth.isAuthenticated()`.
+- `AnonymousAuthenticationToken#isAuthenticated()` can return `true` per class semantics.
+- That **does not prove the caller logged in** or met WS-Security requirements.
+- `AuthenticationTrustResolver`, Spring Security's `isAuthenticated()` authorization expression, and modern policies distinguish anonymous tokens; never write security checks using only `auth != null && auth.isAuthenticated()`.
 
-**Phản ví dụ:**
+**Counter-example:**
 
 ~~~java
 Authentication auth =
         SecurityContextHolder.getContext().getAuthentication();
 
 if (auth != null && auth.isAuthenticated()) {
-    // SAI nếu đây là gate duy nhất; anonymous token có thể
-    // được đánh dấu authenticated ở mức Authentication.
+    // WRONG if this is the sole gate; an anonymous token can
+    // be marked authenticated at the Authentication level.
     orderService.cancelOrder();
 }
 ~~~
 
-Đúng hướng: cấu hình authorization ở Spring Security theo profile, kết hợp trust resolver/authorities, principal-to-tenant mapping và required WS-Security verification. Với operation có side effects, method-level authorization nên kiểm tra quyền cụ thể, không chỉ “authentication tồn tại”.
+Better approach: configure Spring Security authorization per profile, combine trust resolvers/authorities, principal-to-tenant mapping, and mandatory WS-Security verification. For operations with side effects, method-level authorization should check specific permissions rather than merely "an authentication exists."
 
-### 3.3. Authentication không thay business authorization
+### 3.3. Authentication Does Not Replace Business Authorization
 
-Giả sử signer đã được xác thực là đối tác `PARTNER_A`. Điều đó chưa đủ để:
+Suppose the signer was verified as partner `PARTNER_A`. That alone is not enough to:
 
-- Tải đơn hàng của `PARTNER_B`.
-- Hủy đơn đã thuộc tenant khác.
-- Đặt `ReplyTo` đến callback URL của đối tác khác.
-- Ký thay hoặc đọc tài liệu của người dùng khác.
+- Load `PARTNER_B`'s orders.
+- Cancel an order belonging to another tenant.
+- Point `ReplyTo` to another partner's callback URL.
+- Sign on behalf of or read another user's documents.
 
-Một authorization decision cần thông tin:
+An authorization decision requires:
 
 ~~~text
 Verified identity
-+ Partner / tenant mapping từ registry tin cậy
++ Partner / tenant mapping from a trusted registry
 + Required SOAP security policy pass
 + Operation authority
 + Ownership/resource policy
-+ Request context và business state
++ Request context and business state
 = Authorized operation
 ~~~
 
-Không đọc `tenantId` trong SOAP Body rồi đặt nó thành principal/role mà không kiểm tra với tenant assignments của signer. Một caller hợp lệ vẫn có thể gửi `orderId` không thuộc quyền.
+Never read `tenantId` from the SOAP Body and treat it as principal/role without checking the signer's tenant assignments. An otherwise valid caller can still submit an `orderId` they do not own.
 
-## 4. SecurityContextHolder: nơi lưu và giới hạn vòng đời
+## 4. SecurityContextHolder: Storage and Lifecycle Boundaries
 
-`org.springframework.security.core.context.SecurityContextHolder` cung cấp cách truy cập `SecurityContext` hiện hành. Trong ứng dụng servlet thread-based, mặc định thường dùng `ThreadLocal` theo `SecurityContextHolderStrategy`.
+`org.springframework.security.core.context.SecurityContextHolder` provides access to the current `SecurityContext`. In thread-based servlet apps, the default `SecurityContextHolderStrategy` uses `ThreadLocal`.
 
-### 4.1. Đọc context trong service
+### 4.1. Reading Context in a Service
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -160,11 +160,11 @@ public final class SecurityInspector {
 }
 ~~~
 
-Code trên chỉ **đọc** context, không tự thực hiện authentication. `Authentication` có thể null, anonymous hoặc không đủ quyền. Trong production, nên dùng method security và typed principal khi cần, thay vì rải các câu lệnh `SecurityContextHolder.getContext()` khắp nghiệp vụ.
+This code only **reads** the context; it performs no authentication. `Authentication` may be null, anonymous, or lack required permissions. In production, prefer method security and typed principals where appropriate rather than scattering `SecurityContextHolder.getContext()` calls throughout business logic.
 
-### 4.2. Không gán Authentication vào một shared context
+### 4.2. Never Mutate a Shared Context Directly
 
-Khi tạo context mới:
+When establishing a new context:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -177,19 +177,19 @@ next.setAuthentication(authenticatedFromTrustedSource);
 SecurityContextHolder.setContext(next);
 ~~~
 
-`authenticatedFromTrustedSource` là biến **giả định đã được tạo sau trusted verification**, không phải một object xây từ XML đầu vào. Cách tạo `SecurityContext` mới tránh sửa trực tiếp context đang được chia sẻ bởi một cơ chế persistence/session khác.
+`authenticatedFromTrustedSource` is assumed to be **created after trusted verification**, not constructed from raw XML input. Creating a fresh `SecurityContext` avoids mutating an existing context instance that might be shared across persistence/session mechanisms.
 
-**Không** làm:
+**Never** do:
 
 ~~~java
-// Rủi ro khi context có thể được chia sẻ/truyền từ nơi khác.
+// Risky when the context instance may be shared or propagated elsewhere.
 SecurityContextHolder.getContext()
         .setAuthentication(untrustedAuthentication);
 ~~~
 
-đặc biệt khi object được tạo từ `Username`/`Role` do caller tự cung cấp hoặc có context từ HTTP authentication trước đó.
+especially if the token was built from a caller-supplied `Username`/`Role` or mutates an earlier HTTP authentication context.
 
-### 4.3. ThreadLocal không tự đi qua mọi thread
+### 4.3. ThreadLocal Does Not Cross Arbitrary Threads Automatically
 
 ~~~mermaid
 sequenceDiagram
@@ -199,26 +199,26 @@ sequenceDiagram
     F->>T: Establish request SecurityContext
     T->>T: Invoke SOAP endpoint
     T->>X: Submit task
-    Note over X: ThreadLocal mặc định không tự theo task
+    Note over X: Default ThreadLocal does not follow the task
     X-->>T: Result or completion
     T->>F: Request completes
-    F->>F: Context cleanup theo filter lifecycle
+    F->>F: Context cleanup per filter lifecycle
 ~~~
 
-Nếu code gọi `CompletableFuture.supplyAsync(...)` hay `@Async` mà không thiết kế context propagation, worker thread có thể **không có danh tính**. Nếu tự dùng global static field hoặc `MODE_INHERITABLETHREADLOCAL` với thread pool, có thể dẫn tới **danh tính cũ bị giữ lại** hoặc lan ngoài phạm vi cần thiết.
+If code invokes `CompletableFuture.supplyAsync(...)` or `@Async` without explicit context propagation, the worker thread may **have no identity**. Using a global static field or `MODE_INHERITABLETHREADLOCAL` with a thread pool can cause **stale identities to linger** or leak beyond their intended scope.
 
-### 4.4. Gắn context mới phải có cleanup
+### 4.4. Setting a New Context Requires Cleanup
 
-Một đoạn code set context nhưng không restore/clear trong `finally` có thể khiến worker thread tái sử dụng mang danh tính của request trước:
+Code that sets a context without restoring/clearing it inside `finally` can leave a reused worker thread carrying the previous request's identity:
 
 ~~~java
-// PHẢN VÍ DỤ:
+// COUNTER-EXAMPLE:
 SecurityContextHolder.setContext(contextForPartnerA);
 performBusiness();
- // Thiếu finally restore / clearContext.
+// Missing finally restore / clearContext.
 ~~~
 
-Phương án cho **một phạm vi đồng bộ, giới hạn rõ**:
+Pattern for a **synchronous, clearly bounded scope**:
 
 ~~~java
 import org.springframework.security.core.Authentication;
@@ -256,15 +256,15 @@ public final class ScopedSecurityContext {
 }
 ~~~
 
-Đây là **helper giới hạn vòng đời context**, không phải verifier. Chỉ code trusted adapter sau authentication mới được gọi nó với một `Authentication` đáng tin. Restore context trước đó thay vì luôn `clearContext()` vì có thể tồn tại HTTP authentication đã hợp lệ của request đang bao quanh. Nếu scope bắt đầu từ background worker không có context, việc restore một empty context cũng cần được kiểm soát và executor phải có cleanup theo lifecycle.
+This is a **context-lifecycle helper**, not a verifier. Only trusted adapter code running after authentication should call it with a trusted `Authentication`. It restores the previous context rather than unconditionally calling `clearContext()` because an enclosing HTTP authentication may already exist for the request. If a scope starts on a background worker with no prior context, restoring an empty context must still be governed by executor lifecycle cleanup.
 
-**Cảnh báo:** nếu `action` kích hoạt công việc bất đồng bộ rồi trả về ngay, context trong task đó **không được bảo đảm** bởi helper này. Hãy dùng explicit propagation hoặc công việc tách biệt có danh tính/authorization của nó.
+**Warning:** if `action` launches asynchronous work and returns immediately, the context inside that background task **is not protected** by this helper. Use explicit propagation or separate jobs with their own identity and authorization.
 
-## 5. Nguồn danh tính: HTTP, mTLS, WS-Security và gateway
+## 5. Identity Sources: HTTP, mTLS, WS-Security, and Gateways
 
-### 5.1. Đường danh tính từ HTTP filters
+### 5.1. Identity Path From HTTP Filters
 
-Trong một ứng dụng Spring Boot servlet, chuỗi lọc do Spring Security quản lý thường chạy **trước** `MessageDispatcherServlet`. Nếu HTTP authentication đã được cấu hình:
+In a Spring Boot servlet app, the Spring Security filter chain normally runs **before** `MessageDispatcherServlet`. When HTTP authentication is configured:
 
 ~~~text
 POST /ws/orders
@@ -276,9 +276,9 @@ POST /ws/orders
     → Method security / business
 ~~~
 
-Đây là hình ảnh khái quát; Spring Security version mới có cơ chế `SecurityContextHolderFilter`, repository và authentication filters cụ thể. Không giả định context được tự lưu bền vững trong session nếu ứng dụng đã chọn stateless. **Dữ liệu nhận từ mTLS client cert** có thể được xác thực ở HTTP layer và ánh xạ thành principal nếu filter/config có thực, nhưng chỉ cấu hình TLS yêu cầu certificate tại web server chưa có nghĩa Spring Security đã xây được `Authentication`.
+This is a high-level view; newer Spring Security releases use `SecurityContextHolderFilter`, repositories, and specific authentication filters. Do not assume the context persists in an HTTP session when the app uses stateless mode. **mTLS client certificate data** can be verified at the HTTP layer and mapped to a principal when configured with a real filter/config, yet merely requiring client certs on the web server does not automatically construct a Spring Security `Authentication`.
 
-### 5.2. Đường danh tính từ WSS4J
+### 5.2. Identity Path From WSS4J
 
 ~~~text
 SOAP Envelope
@@ -291,34 +291,34 @@ SOAP Envelope
     → Method security + business
 ~~~
 
-Một `wsse:Security` tồn tại không tự tạo `Authentication`. Phải kiểm tra những hành động bắt buộc như Signature, UsernameToken, Timestamp có được xác minh thật, signer certificate có được trust, signed parts bao phủ đúng Body, và token/replay policy có đạt hay không. Một library có thể xác nhận chữ ký mật mã hợp lệ nhưng signer **không được cấp quyền** gọi operation.
+Merely having `wsse:Security` present does not create an `Authentication`. You must verify that mandatory actions like Signature, UsernameToken, and Timestamp actually succeeded, the signer certificate is trusted, signed parts cover the right Body, and token/replay policies hold. A library can confirm a cryptographically valid signature while the signer **lacks permission** to invoke the operation.
 
-### 5.3. Khi HTTP và SOAP cùng có danh tính
+### 5.3. When Both HTTP and SOAP Carry Identities
 
-Giả sử TLS kết thúc tại gateway được xác thực là `GATEWAY_1`, còn `wsse:Signature` đại diện cho `PARTNER_A`. Không thể tự coi hai danh tính “không khớp” là tấn công, vì đây có thể là mô hình delegation được thiết kế trước. Nhưng cũng không được để gateway hoặc client tự đổi principal mà không policy.
+Suppose TLS terminates at a gateway authenticated as `GATEWAY_1`, while `wsse:Signature` represents `PARTNER_A`. You cannot automatically dismiss mismatched names as an attack, because this may be an intentional delegation model. Nor can you let a gateway or client swap principals without policy.
 
-Cần chính sách binding:
+Define an explicit binding policy:
 
-| Vấn đề | Quyết định phải có |
+| Aspect | Decision Required |
 |---|---|
-| HTTP identity | Gateway/service principal hoặc direct client certificate? |
-| SOAP identity | Signer của Body/required Headers, UsernameToken subject? |
-| Identity authority | Ai được chứng thực business principal? |
-| Delegation | Gateway nào được phép chuyển lời cho partner/tenant nào? |
-| Mismatch | Khi nào reject, khi nào delegation hợp lệ? |
-| Audit | Ghi cả transport principal và business principal **sau verification**, không ghi secret |
-| Authorization | Dùng principal nào kiểm tra ownership/resource? |
-| Revocation | Certificate/partner entitlement thay đổi ảnh hưởng session/callback ra sao? |
+| HTTP identity | Gateway/service principal or direct client certificate? |
+| SOAP identity | Signer of Body/required Headers, UsernameToken subject? |
+| Identity authority | Who vouches for the business principal? |
+| Delegation | Which gateways may act on behalf of which partners/tenants? |
+| Mismatch | When to reject vs. when delegation is permitted? |
+| Audit | Log both transport principal and business principal **after verification**, never secrets |
+| Authorization | Which principal governs ownership/resource checks? |
+| Revocation | How do certificate/partner entitlement changes affect sessions/callbacks? |
 
-Bản thân HTTP Header `X-Partner-Id` hoặc SOAP Header `<PartnerId>` **không phải chứng cứ authentication**, trừ khi nó nằm trong cơ chế đã được bảo vệ, verified và mapped theo chính sách.
+HTTP header `X-Partner-Id` or SOAP header `<PartnerId>` **is not authentication proof by itself**, unless carried within a mechanism that is protected, verified, and mapped per policy.
 
-### 5.4. Không giả định HTTPS bảo vệ toàn bộ thông điệp qua trung gian
+### 5.4. Do Not Assume HTTPS Protects the Whole Message Across Intermediaries
 
-TLS bảo vệ từng kết nối, có thể terminate tại proxy. WS-Security có thể cung cấp integrity/confidentiality ở mức message qua trung gian theo policy, nên một hệ thống nhiều hop phải xác định rõ **ai là trusted transport peer** và **ai là signed message author**. Spring Security `Authentication` nên đại diện cho identity được chọn một cách **có chủ đích**, không phải trường XML dễ truy cập nhất.
+TLS protects individual connections and may terminate at a proxy. WS-Security can provide message-level integrity/confidentiality across intermediaries per policy, so a multi-hop system must distinguish **who the trusted transport peer is** from **who the signed message author is**. Spring Security's `Authentication` must represent the **deliberately chosen** identity, not whichever XML field is easiest to grab.
 
-## 6. Cấu hình SecurityFilterChain cho HTTP SOAP ingress
+## 6. Configuring SecurityFilterChain for HTTP SOAP Ingress
 
-Trong ứng dụng servlet, Spring Security filter chain thường xử lý HTTP authentication **trước** `MessageDispatcherServlet`. Ví dụ khi contract yêu cầu cả mTLS và WS-Security:
+In servlet apps, the Spring Security filter chain usually handles HTTP authentication **before** `MessageDispatcherServlet`. Example when the contract mandates both mTLS and WS-Security:
 
 ~~~java
 package com.example.orders.security;
@@ -357,51 +357,51 @@ public class SoapHttpSecurityConfiguration {
 }
 ~~~
 
-Đây là **khung cấu hình HTTP**, chưa đủ để chạy mTLS trong production. Còn phải cấu hình:
+This is an **HTTP configuration skeleton**, insufficient on its own for production mTLS. You still need:
 
-- HTTPS và yêu cầu client certificate tại container/TLS termination point.
-- Trust chain, certificate revocation policy (nếu bắt buộc), TLS SAN/hostname.
-- X.509 authentication provider/`UserDetailsService` ánh xạ certificate subject hoặc danh tính đã xác minh thành principal/authorities **do server quản lý**.
-- `securityMatcher("/ws/**")` bao phủ **mọi SOAP URL thực**; có chain an toàn cho các routes khác.
-- Chỉ loại trừ CSRF trên **SOAP stateless/machine-to-machine** paths khi đã phân tích client/authentication model; không tắt CSRF toàn web UI dùng session/cookies.
-- WSS4J interceptor riêng nếu SOAP message còn bắt buộc chữ ký/Timestamp/UsernameToken.
+- HTTPS with client certificates required at the container/TLS termination point.
+- Trust chains, certificate revocation policies (if mandated), and TLS SAN/hostname checks.
+- An X.509 authentication provider/`UserDetailsService` mapping the verified certificate subject/identity to **server-managed** principals/authorities.
+- `securityMatcher("/ws/**")` covering **all real SOAP URLs**, plus safe chains for other routes.
+- CSRF disabled strictly on **stateless/machine-to-machine SOAP** paths after analyzing clients/auth models; never disable CSRF for cookie/session web UIs.
+- A separate WSS4J interceptor when the SOAP message still requires signatures/Timestamps/UsernameTokens.
 
-`@EnableMethodSecurity` bật method authorization, không tự verify SOAP signature hoặc cấp authorities. `SessionCreationPolicy.STATELESS` không đồng nghĩa request tự có Authentication và không thay cleanup ThreadLocal.
+`@EnableMethodSecurity` turns on method authorization; it does not verify SOAP signatures or grant authorities. `SessionCreationPolicy.STATELESS` does not mean requests magically receive an `Authentication`, nor does it replace `ThreadLocal` cleanup.
 
-### 6.1. Nếu chỉ dùng WS-Security, không có HTTP authentication
+### 6.1. If Using Only WS-Security Without HTTP Authentication
 
-Với SOAP service mà **chỉ** WSS4J xác thực incoming message, cấu hình `anyRequest().authenticated()` ở HTTP filter chain có thể chặn request **trước khi WSS4J xử lý**. Khi ấy, đường vào HTTP cần được thiết kế để đưa request tới SOAP verifier, nhưng **mọi business operation được bảo vệ vẫn phải fail closed** khi thiếu/không đạt security policy.
+For SOAP services where **only** WSS4J authenticates incoming messages, `anyRequest().authenticated()` in the HTTP filter chain will block requests **before WSS4J runs**. In that setup, HTTP ingress must allow requests to reach the SOAP verifier, while **every protected business operation must still fail closed** on missing/invalid security policies.
 
-Một cấu hình HTTP `permitAll` riêng cho SOAP ingress **không tự bảo vệ service**. Chỉ nên áp dụng khi đội phát triển chứng minh bằng tests rằng:
+An HTTP `permitAll` rule on SOAP ingress **does not secure the service itself**. Apply it only when tests prove that:
 
-1. Mọi protected operation đều đi qua WSS4J gate bắt buộc.
-2. Request thiếu `wsse:Security`, signature sai, token hết hạn và wrong signer bị từ chối.
-3. Không có EndpointMapping, URL alias hoặc alternate transport bypass.
-4. Business services vẫn kiểm tra authorization và ownership.
-5. HTTP/TLS/gateway có limits, chống XXE và quy tắc egress phù hợp.
+1. Every protected operation passes through the mandatory WSS4J gate.
+2. Requests missing `wsse:Security` or carrying invalid signatures, expired tokens, or wrong signers are rejected.
+3. No `EndpointMapping`, URL alias, or alternate transport bypass exists.
+4. Business services still enforce authorization and ownership.
+5. HTTP/TLS/gateways enforce limits, XXE protections, and egress rules.
 
-Một design thường xuyên thay đổi giữa mTLS-only, WS-Security-only và kết hợp cần lập policy matrix rõ. Không “fix HTTP 401” bằng cách bỏ toàn bộ security filters hoặc vô hiệu hóa WSS4J.
+Designs switching between mTLS-only, WS-Security-only, and combined modes need a clear policy matrix. Never "fix HTTP 401" by stripping security filters or disabling WSS4J.
 
-### 6.2. HTTP route không phải SOAP operation
+### 6.2. An HTTP Route Is Not a SOAP Operation
 
-Hai requests cùng POST tới `/ws/orders` có thể chứa `GetOrder` và `CancelOrder`. HTTP `SecurityFilterChain` chọn theo URL/HTTP context, còn `EndpointMapping` chọn SOAP handler dựa trên PayloadRoot, SOAPAction hoặc WS-Addressing (tùy cấu hình). Vì vậy bảo vệ còn cần:
+Two POSTs to `/ws/orders` can carry `GetOrder` and `CancelOrder`. The HTTP `SecurityFilterChain` matches on URL/HTTP context, whereas `EndpointMapping` selects SOAP handlers by `PayloadRoot`, `SOAPAction`, or WS-Addressing (depending on configuration). Protection therefore still requires:
 
-- WS-Security required actions và signed coverage theo SOAP operation.
-- Business authorities riêng như `ORDER_READ`/`ORDER_WRITE`.
-- Authorization resource-level: cùng có `ORDER_WRITE` cũng không được hủy đơn tenant khác.
+- Per-operation WS-Security required actions and signed coverage.
+- Distinct business authorities such as `ORDER_READ`/`ORDER_WRITE`.
+- Resource-level authorization: holding `ORDER_WRITE` still does not permit canceling another tenant's order.
 
-Không lấy SOAPAction hoặc tên element do caller khai báo làm quyền cho phép bỏ authentication.
+Never treat a caller-supplied `SOAPAction` or element name as justification to skip authentication.
 
-## 7. Bridge kết quả WS-Security đã xác minh thành Authentication
+## 7. Bridging Verified WS-Security Results Into Authentication
 
-### 7.1. Dữ liệu đầu vào cho bridge phải có provenance tin cậy
+### 7.1. Bridge Inputs Must Have Trusted Provenance
 
-Giả sử WSS4J đã verify đủ: Signature/Timestamp hoặc UsernameToken, signed references bảo vệ **đúng SOAP Body**, signer/key trust hợp lệ, thời gian/replay đúng policy. Tầng tích hợp **sau verify** mới có thể tạo identity object.
+Suppose WSS4J has verified everything: Signature/Timestamp or UsernameToken, signed references protecting the **exact SOAP Body**, trusted signer/keys, and valid time/replay checks. Only the integration layer **running after verification** may construct the identity object.
 
 ~~~java
 package com.example.orders.security;
 
-// Đối tượng nội bộ đại diện kết quả xác minh, KHÔNG phải DTO JAXB.
+// Internal representation of a verification result, NOT a JAXB DTO.
 public record VerifiedSoapIdentity(
         String verifiedSignerId,
         String partnerId,
@@ -409,11 +409,11 @@ public record VerifiedSoapIdentity(
 }
 ~~~
 
-Một `record` public không tự chống giả mạo: code khác vẫn tạo được object. Production cần giới hạn API/constructor/factory hoặc module boundary để chỉ **trusted WSS4J integration** có thể cấp identity; không bao giờ deserialize `VerifiedSoapIdentity` trực tiếp từ SOAP Body/Header. Verification kết quả phải ràng buộc signer identity với partner/tenant authoritative registry.
+A public `record` does not prevent spoofing on its own: other code could instantiate it. Production code should restrict constructors/factories/module visibility so only the **trusted WSS4J integration** can issue it; never deserialize `VerifiedSoapIdentity` directly from the SOAP Body/Header. Verification results must bind the signer identity against an authoritative partner/tenant registry.
 
-### 7.2. AuthenticationManager và PreAuthenticatedAuthenticationToken
+### 7.2. AuthenticationManager and PreAuthenticatedAuthenticationToken
 
-Sau khi có trusted identity, Spring Security có `PreAuthenticatedAuthenticationToken` để biểu diễn credential đã được hệ thống khác verify, rồi map sang principal/authorities bằng provider tin cậy:
+Once a trusted identity is available, Spring Security offers `PreAuthenticatedAuthenticationToken` to represent credentials already verified by another layer, mapping them to a principal/authorities via a trusted provider:
 
 ~~~java
 package com.example.orders.security;
@@ -437,7 +437,7 @@ public final class VerifiedSoapAuthenticationAdapter {
                     "Verified SOAP identity required");
         }
 
-        // Token hai tham số chưa được đánh dấu authenticated.
+        // Two-arg token is not yet marked authenticated.
         var request = new PreAuthenticatedAuthenticationToken(
                 trustedIdentity, null);
 
@@ -455,9 +455,9 @@ public final class VerifiedSoapAuthenticationAdapter {
 }
 ~~~
 
-Đây là **mẫu bridge**, không phải cryptographic verifier. `AuthenticationManager` phải dùng provider xử lý `PreAuthenticatedAuthenticationToken`, xác thực ràng buộc signer/partner/tenant và cấp authorities từ registry của server. Một attacker **không được** có cách đưa input bất kỳ thành `VerifiedSoapIdentity` của adapter này.
+This is a **bridge pattern**, not a cryptographic verifier. `AuthenticationManager` must use a provider handling `PreAuthenticatedAuthenticationToken`, validating signer/partner/tenant bindings and granting authorities from the server's registry. Attackers **must have no way** to turn arbitrary input into a `VerifiedSoapIdentity` accepted by this adapter.
 
-### 7.3. Ví dụ pre-auth provider mapping
+### 7.3. Example Pre-Auth Provider Mapping
 
 ~~~java
 import java.util.List;
@@ -494,13 +494,13 @@ class SoapPreAuthConfig {
 }
 ~~~
 
-`PartnerUserDirectory` là **interface ứng dụng tự triển khai**, trả `UserDetails` sau khi kiểm tra trusted signer, partner active, tenant assignment, certificate/key revocation/entitlements. Đoạn code không tự lấy WSS4J result; integration đó phụ thuộc **Spring-WS/WSS4J version, token type và security profile thực**.
+`PartnerUserDirectory` is an **application-implemented interface** returning `UserDetails` after checking trusted signer, active partner status, tenant assignments, and certificate/key revocation/entitlements. This snippet does not extract the WSS4J result itself; that wiring depends on your **Spring-WS/WSS4J version, token type, and actual security profile**.
 
-Nếu có nhiều `AuthenticationManager`, dùng qualifier để không nhầm HTTP manager với SOAP pre-auth manager. Không để provider nhận `Username`/`Role`/`tenantId` trực tiếp từ Body mà không mapping.
+When multiple `AuthenticationManager` beans exist, use qualifiers so the HTTP manager and SOAP pre-auth manager are never confused. Never let the provider accept `Username`/`Role`/`tenantId` straight from the Body without mapping.
 
-### 7.4. Tạo context cho bounded business invocation
+### 7.4. Establishing Context for a Bounded Business Invocation
 
-Sau khi WSS4J verification đã hoàn thành:
+Once WSS4J verification completes:
 
 ~~~java
 Authentication authenticated =
@@ -513,23 +513,23 @@ SubmitOrderResponse response =
                 () -> orderService.submitOrder(request));
 ~~~
 
-`trustedIdentityFromWss4jResult` phải là evidence do trusted adapter tạo. `orderService` là Spring bean riêng có method-security proxy. Helper `ScopedSecurityContext` ở mục 4 chỉ bảo vệ **phạm vi đồng bộ**, restore context cũ trong `finally`; nó không tự chuyển sang `@Async` task hoặc hàng đợi.
+`trustedIdentityFromWss4jResult` must be evidence created by the trusted adapter. `orderService` is a separate Spring bean wrapped in a method-security proxy. `ScopedSecurityContext` from section 4 protects only the **synchronous scope**, restoring the previous context in `finally`; it does not propagate into `@Async` tasks or queues.
 
-### 7.5. Khi đã có Spring-WS/Spring Security integration sẵn
+### 7.5. When Built-In Spring-WS/Spring Security Integration Exists
 
-Một số Spring-WS/WSS4J configurations có integration callback handlers hỗ trợ Spring Security. Không tự tạo bridge trùng khi integration đã làm việc đó. Thay vào đó, cần xác minh:
+Some Spring-WS/WSS4J setups provide built-in callback handlers supporting Spring Security. Avoid building a duplicate bridge when the integration already handles it. Instead, verify that:
 
-- Authentication được tạo **sau credential/signature verification**.
-- Authorities đến từ registry, không phải SOAP claims tự khai.
-- Thread/request cleanup đúng, không rò sang HTTP request kế tiếp.
-- Missing Security Header và failed signature làm business service bị chặn.
-- Context dùng bởi endpoint và service là context **của cùng verified sender**.
+- `Authentication` is created **after credential/signature verification**.
+- Authorities come from the registry, not self-declared SOAP claims.
+- Thread/request cleanup works properly without leaking to the next HTTP request.
+- Missing Security Headers and failed signatures block the business service.
+- The context seen by the endpoint and service belongs to **the same verified sender**.
 
-Đừng suy từ tên class “Security” mà coi context đã đúng; phải test behavior end-to-end.
+Never assume the context is correct simply from a class name containing "Security"; verify behavior end-to-end.
 
-## 8. Method security và business authorization
+## 8. Method Security and Business Authorization
 
-### 8.1. Bật Spring Security method authorization
+### 8.1. Enabling Spring Security Method Authorization
 
 ~~~java
 import org.springframework.context.annotation.Configuration;
@@ -541,9 +541,9 @@ class MethodSecurityConfig {
 }
 ~~~
 
-`@EnableMethodSecurity` hoạt động qua Spring AOP/proxy. Khi method được gọi qua Spring-managed bean, `@PreAuthorize` có thể kiểm tra `Authentication` hiện hành. **Self-invocation** (`this.securedMethod(...)`) và đường gọi không đi qua proxy có thể bypass advice; vì vậy cần test chính cấu trúc dependency thực.
+`@EnableMethodSecurity` operates via Spring AOP proxies. When a method is invoked through a Spring-managed bean, `@PreAuthorize` checks the active `Authentication`. **Self-invocation** (`this.securedMethod(...)`) and calls bypassing the proxy skip advice; test the real dependency wiring.
 
-### 8.2. Quyền trên operation và tài nguyên
+### 8.2. Operation and Resource Permissions
 
 ~~~java
 package com.example.orders.service;
@@ -568,16 +568,16 @@ public class OrderService {
             @P("orderId") String orderId,
             SubmitOrderRequest request) {
 
-        // Re-check ownership/trạng thái dưới transaction nếu
-        // business operation có side effect và dễ bị race.
+        // Re-check ownership/state inside the transaction if
+        // the business operation has side effects and race risks.
         return orders.submit(orderId, request);
     }
 }
 ~~~
 
-`OrderRepository`, `SubmitOrderRequest`, `SubmitOrderResponse` là classes **giả định** của ứng dụng. `@P("orderId")` giúp biểu thức SpEL lấy tham số ổn định ngay cả khi không có metadata compiler parameter names.
+`OrderRepository`, `SubmitOrderRequest`, and `SubmitOrderResponse` are **assumed application classes**. `@P("orderId")` ensures SpEL resolves parameters reliably even without compiler parameter-name metadata.
 
-Bean authorization:
+Authorization bean:
 
 ~~~java
 package com.example.orders.service;
@@ -606,9 +606,9 @@ public class OrderAccess {
 }
 ~~~
 
-`PartnerOrderPolicyRegistry` là component giả định; phải dùng **authoritative principal/tenant-resource binding** từ server, không chỉ tìm `orderId` trong SOAP request rồi tin thuộc tính `tenantId` caller khai báo.
+`PartnerOrderPolicyRegistry` is an assumed component; it must consult **server-side authoritative principal/tenant-resource bindings**, rather than reading `orderId` from the SOAP request and trusting a caller-declared `tenantId` attribute.
 
-Lời gọi sau authentication:
+Call after authentication:
 
 ~~~java
 SubmitOrderResponse result =
@@ -616,29 +616,29 @@ SubmitOrderResponse result =
         orderService.submitOrder(request.getOrderId(), request));
 ~~~
 
-**Chú ý:** `Authentication#getName()` phải ánh xạ đến principal ID tin cậy. Với principal đa tenant, nên có `PartnerPrincipal` typed và policy dựa trên partner+tenant, không suy tenant từ một String ngẫu nhiên. Method security không thay việc kiểm tra business state trong transaction (TOCTOU).
+**Note:** `Authentication#getName()` must resolve to a trusted principal ID. For multi-tenant principals, prefer a typed `PartnerPrincipal` and evaluate policies using partner + tenant rather than guessing the tenant from an arbitrary String. Method security does not replace transactional business-state checks (TOCTOU).
 
-### 8.3. Check quyền nào ở đâu?
+### 8.3. Which Check Belongs Where?
 
-| Kiểm soát | Tầng phù hợp |
+| Control | Appropriate Layer |
 |---|---|
-| HTTPS/mTLS, HTTP auth | Security filter chain/transport |
-| WS-Security Signature, Timestamp | WSS4J/WS-Security |
-| Mapping signer → partner/tenant/authorities | Trusted authentication adapter/provider |
+| HTTPS/mTLS, HTTP auth | Security filter chain / transport |
+| WS-Security Signature, Timestamp | WSS4J / WS-Security |
+| Mapping signer → partner/tenant/authorities | Trusted authentication adapter / provider |
 | `ORDER_WRITE` authority | Spring method authorization |
-| Đơn hàng thuộc tenant/principal? | Authorization service/database |
-| Đơn đã được hủy hoặc xử lý? | Business state/transaction |
-| Retry/idempotency | Domain service/outbox policy |
+| Does order belong to tenant/principal? | Authorization service / database |
+| Already canceled or processed? | Business state / transaction |
+| Retry / idempotency | Domain service / outbox policy |
 
-**Đừng dùng `auth.isAuthenticated()` làm điều kiện duy nhất** cho thao tác có side effects, vì anonymous authentication implementations có thể báo authenticated ở mức object. Dùng authoritative principal mapping, roles/authorities và resource policy.
+**Never use `auth.isAuthenticated()` as the sole gate** for side-effecting operations, since anonymous authentication objects can report authenticated. Enforce authoritative principal mapping, roles/authorities, and resource policies.
 
-## 9. Vòng đời SecurityContext: request, exception và thread reuse
+## 9. SecurityContext Lifecycle: Requests, Exceptions, and Thread Reuse
 
-### 9.1. Phạm vi context phải được xác định rõ
+### 9.1. Context Scope Must Be Clearly Defined
 
-Trong servlet stack, Spring Security tạo/lấy context quanh HTTP request và dọn theo lifecycle của filter. Spring Security 6 có `SecurityContextHolderFilter` và `SecurityContextRepository` với semantics lưu context riêng; không suy rằng một lần `setContext` tự lưu vào HTTP session.
+In a servlet stack, Spring Security creates/retrieves the context around the HTTP request and cleans it up via the filter lifecycle. Spring Security 6 uses `SecurityContextHolderFilter` and `SecurityContextRepository` with explicit persistence semantics; do not assume calling `setContext` once saves it into an HTTP session.
 
-Khi SOAP identity được gắn bên trong endpoint, scope của nó có thể ngắn hơn HTTP request:
+When a SOAP identity is bound inside the endpoint, its scope may be narrower than the HTTP request:
 
 ~~~mermaid
 sequenceDiagram
@@ -658,9 +658,9 @@ sequenceDiagram
     F->>F: Request context cleanup
 ~~~
 
-Sơ đồ thể hiện thiết kế, **không phải luồng tự động** của mọi WSS4J integration. Tầng bridge phải chạy sau xác minh và trước method security.
+This diagram illustrates the design, **not an automatic flow** for every WSS4J integration. The bridge must execute after verification and before method security.
 
-### 9.2. try/finally cho cả lỗi nghiệp vụ
+### 9.2. try/finally Even on Business Exceptions
 
 ~~~java
 SecurityContext previous =
@@ -678,35 +678,35 @@ try {
 }
 ~~~
 
-Nếu service ném `AccessDeniedException`, `DataAccessException` hoặc lỗi nghiệp vụ, context vẫn được restore. Với nested HTTP principal + SOAP principal, **restore previous** giữ lại transport context; clear vô điều kiện có thể làm mất context hợp lệ của outer layer.
+If the service throws `AccessDeniedException`, `DataAccessException`, or a business error, the context is still restored. With nested HTTP principal + SOAP principal, **restoring `previous`** preserves the transport context; clearing unconditionally could wipe out a valid outer-layer context.
 
-### 9.3. afterCompletion không đủ cho mọi lỗi
+### 9.3. afterCompletion Is Not Enough for Every Failure
 
-`EndpointInterceptor#afterCompletion` có thể không được gọi trong mọi lỗi **trước dispatch**. Cần kiểm tra:
+`EndpointInterceptor#afterCompletion` may not run for every failure occurring **before dispatch**. Check:
 
-- Malformed XML bị từ chối ở SOAP message factory.
-- WSS4J validation thất bại.
-- Endpoint mapping không tìm thấy operation.
-- Interceptor chain dừng sớm hoặc ném exception.
-- Business method trả SOAP Fault.
-- Servlet async dispatch/timeout và executor thread reuse.
+- Malformed XML rejected at the SOAP message factory.
+- Failed WSS4J validation.
+- Endpoint mapping finding no matching operation.
+- Interceptor chain short-circuiting or throwing an exception.
+- Business methods returning a SOAP Fault.
+- Servlet async dispatch/timeouts and executor thread reuse.
 
-Không chỉ đặt cleanup trong `afterCompletion` rồi cho là an toàn. Dùng scope `finally` nơi tự set context, và dựa vào Spring Security filter lifecycle cho HTTP context.
+Never rely solely on cleanup inside `afterCompletion`. Use a `finally` block wherever you manually set the context, and rely on the Spring Security filter lifecycle for the HTTP context.
 
-### 9.4. Không thay ThreadLocal bằng global state
+### 9.4. Never Replace ThreadLocal With Global State
 
 ~~~java
-// PHẢN VÍ DỤ: shared identity giữa concurrent requests.
+// COUNTER-EXAMPLE: shared identity across concurrent requests.
 public final class UnsafeIdentity {
     public static String currentPartner;
 }
 ~~~
 
-`SecurityContextHolder.MODE_GLOBAL` có thể trộn user giữa threads. `MODE_INHERITABLETHREADLOCAL` không phù hợp để tự động xử lý thread pool reuse: thread tạo trước task có thể mang context cũ. Không dùng static mutable field hoặc thay strategy toàn JVM chỉ để chữa một lỗi `Authentication == null`.
+`SecurityContextHolder.MODE_GLOBAL` mixes users across threads. `MODE_INHERITABLETHREADLOCAL` is ill-suited for thread-pool reuse: threads created prior to a task can carry stale contexts. Never use static mutable fields or change the JVM-wide strategy just to patch an `Authentication == null` bug.
 
-## 10. @Async, executor và outbox: danh tính qua thread boundary
+## 10. @Async, Executors, and Outbox: Identity Across Thread Boundaries
 
-### 10.1. @Async không tự chuyển ThreadLocal
+### 10.1. @Async Does Not Propagate ThreadLocal Automatically
 
 ~~~java
 import java.util.concurrent.CompletableFuture;
@@ -728,9 +728,9 @@ public class OrderNotificationService {
 }
 ~~~
 
-Đây là snippet minh họa; class phải là Spring-managed bean và `@EnableAsync` được bật. Không suy rằng `auth` sẽ là SOAP signer của request gốc chỉ vì method được gọi trong endpoint.
+This is an illustrative snippet; the class must be a Spring-managed bean with `@EnableAsync` active. Never assume `auth` will be the original request's SOAP signer simply because the method was called from an endpoint.
 
-### 10.2. Executor wrapper cho task ngắn
+### 10.2. Executor Wrapper for Short-Lived Tasks
 
 ~~~java
 package com.example.orders.security;
@@ -762,24 +762,24 @@ public class SoapAsyncConfiguration {
 }
 ~~~
 
-`DelegatingSecurityContextAsyncTaskExecutor` có thể capture/apply context lúc submit task và dọn sau khi chạy. Nếu task được submit **trước WSS4J verification/bridge**, nó có thể nhận gateway identity hoặc anonymous thay SOAP signer. Nếu quyền bị revoke giữa submit và execute, còn cần kiểm tra policy lúc thực thi.
+`DelegatingSecurityContextAsyncTaskExecutor` captures and applies the context at task submission and cleans it up after execution. If a task is submitted **before WSS4J verification/bridging**, it may capture the gateway identity or anonymous instead of the SOAP signer. If permissions are revoked between submission and execution, re-check policy at execution time.
 
-**Wrapper truyền context không xác thực identity**, không tự bảo vệ SOAP Signature/MTOM/TLS và không cấp quyền. Nếu task chạy rất lâu, đừng xem context snapshot là authorization vĩnh viễn.
+**Context-propagating wrappers do not authenticate identities**, protect SOAP Signatures/MTOM/TLS, or grant permissions. For long-running tasks, never treat a captured context snapshot as permanent authorization.
 
-### 10.3. Bài test thread leak
+### 10.3. Thread-Leak Test
 
-Một regression test nên:
+A regression test should:
 
-1. Submit task trong context `PARTNER_A`; assert thấy đúng principal.
-2. Sau task, verify worker không còn context A khi idle/nhận task độc lập.
-3. Submit task B của `PARTNER_B` vào cùng pool; assert không thấy A.
-4. Submit task không có context; assert không tự mang A/B.
-5. Buộc task A ném exception; assert cleanup.
-6. Thử concurrent tasks để phát hiện race.
+1. Submit a task under `PARTNER_A`'s context; assert it sees the right principal.
+2. Afterward, verify the idle worker or a subsequent independent task sees no leftover context A.
+3. Submit task B for `PARTNER_B` to the same pool; assert it never sees A.
+4. Submit a task with no context; assert it inherits neither A nor B.
+5. Force task A to throw an exception; assert cleanup still happens.
+6. Run concurrent tasks to catch race conditions.
 
-Dùng futures/barriers và timeouts test, không lấy `Thread.sleep` làm bảo đảm duy nhất.
+Use futures, barriers, and timeouts in tests—never rely on `Thread.sleep` as the sole guarantee.
 
-### 10.4. Durable outbox không lưu Authentication object
+### 10.4. Durable Outboxes Should Not Serialize Authentication Objects
 
 ~~~text
 SOAP request verified
@@ -791,18 +791,18 @@ SOAP request verified
   → executes job with idempotency controls
 ~~~
 
-Không serialize `SecurityContext`, `Authentication`, UsernameToken, SOAP SignatureValue hoặc private key vào queue để phục hồi sau nhiều giờ. Lưu **IDs đã xác minh**, policy version, job/correlation ID và expiry trong message được bảo vệ integrity. Worker phải kiểm tra lại suspension/revocation/tenant ownership và dùng credentials riêng theo policy.
+Never serialize `SecurityContext`, `Authentication`, UsernameTokens, SOAP `SignatureValue`, or private keys into queues for replay hours later. Persist **verified IDs**, policy version, job/correlation ID, and expiry inside an integrity-protected message. The worker must re-check suspension/revocation/tenant ownership and use its own service credentials per policy.
 
-### 10.5. WebFlux/reactive là mô hình khác
+### 10.5. WebFlux/Reactive Is a Different Model
 
-Trong reactive pipelines, security context thường đi theo Reactor Context qua `ReactiveSecurityContextHolder`, không dựa hoàn toàn vào servlet ThreadLocal. Không sao chép `SecurityContextHolder.setContext` vào WebFlux rồi dùng global principal; phải có reactive-context propagation riêng và test qua asynchronous boundaries.
+In reactive pipelines, the security context flows via Reactor Context through `ReactiveSecurityContextHolder` rather than servlet `ThreadLocal`. Never copy `SecurityContextHolder.setContext` into WebFlux or use a global principal; use dedicated reactive-context propagation and test across asynchronous boundaries.
 
-## 11. Kiểm chứng provenance của Authentication và danh tính qua các hop
+## 11. Verifying Authentication Provenance Across Hops
 
-### 11.1. Một authenticated token sai nguồn là một security bypass
+### 11.1. An Authenticated Token From the Wrong Source Is a Security Bypass
 
 ~~~java
-// PHẢN VÍ DỤ: caller tự chọn identity qua SOAP Header.
+// COUNTER-EXAMPLE: caller picks identity via SOAP Header.
 String username = extractSoapHeader("Username");
 
 Authentication auth =
@@ -813,35 +813,35 @@ Authentication auth =
 SecurityContextHolder.getContext().setAuthentication(auth);
 ~~~
 
-Đoạn code trên **cố ý không an toàn**. Nó đánh dấu caller đã authenticated và được quyền admin mà **không** xác minh chữ ký, UsernameToken, mTLS hoặc registry. `Authentication` là một data structure, không tự kiểm mật mã khi khởi tạo.
+This code is **intentionally insecure**. It marks the caller authenticated with admin rights **without** verifying a signature, UsernameToken, mTLS cert, or registry. `Authentication` is just a data structure; constructing it performs no cryptography.
 
-Cũng không được tạo trusted principal từ:
+Never build a trusted principal from:
 
-- `<PartnerId>`, `<tenantId>` hay `<Role>` trong SOAP Body/Headers chưa verified.
-- Chỉ một `wsse:UsernameToken` có username mà validator chưa kiểm password/digest/replay.
-- `ds:KeyInfo` do client đưa lên nhưng chưa có cryptographic/reference validation.
-- HTTP `X-Partner-Id`, `X-Forwarded-User` hoặc `X-Client-Cert` không được proxy xác thực và bảo vệ khỏi spoofing.
-- `wsa:ReplyTo`, `MessageID` hoặc SOAPAction (routing metadata).
-- Một JSON/XML flag `authenticated=true` của caller.
+- Unverified `<PartnerId>`, `<tenantId>`, or `<Role>` inside the SOAP Body/Headers.
+- A `wsse:UsernameToken` whose password/digest/replay has not been verified by the validator.
+- Client-supplied `ds:KeyInfo` without cryptographic/reference validation.
+- HTTP `X-Partner-Id`, `X-Forwarded-User`, or `X-Client-Cert` not authenticated and anti-spoof-protected by the proxy.
+- `wsa:ReplyTo`, `MessageID`, or `SOAPAction` (routing metadata).
+- A caller-supplied JSON/XML flag `authenticated=true`.
 
-### 11.2. Bằng chứng phải thu được từ đúng nguồn
+### 11.2. Evidence Must Come From the Right Source
 
-| Nguồn | Bằng chứng trước khi tạo principal |
+| Source | Evidence Required Before Creating a Principal |
 |---|---|
-| HTTP Basic | `AuthenticationProvider` kiểm credential, TLS bảo vệ password transport |
-| Direct mTLS | TLS client certificate chain verified, client-auth enforced, certificate identity mapped to user |
-| Gateway mTLS | Gateway thực sự authenticate peer; backend xác thực gateway và tin headers qua kênh chống giả mạo |
-| WS-Security UsernameToken | WSS4J/token validator kiểm password/digest, nonce/timestamp theo policy |
-| SOAP X.509 Signature | Signature, references, signer certificate trust, signed Body/Headers, algorithms và freshness pass |
-| SAML/Kerberos/token khác | Issuer/audience/subject/time/signature verification theo profile |
-| Delegation | Actor được phép ủy quyền, subject+tenant scope và audit trail rõ |
-| Outbox worker | Worker identity riêng và dữ liệu identity reference có integrity, reauthorization theo policy |
+| HTTP Basic | `AuthenticationProvider` verifies credential; TLS protects password transport |
+| Direct mTLS | TLS client certificate chain verified, client-auth enforced, cert identity mapped to user |
+| Gateway mTLS | Gateway genuinely authenticates peer; backend authenticates gateway and trusts headers over an anti-spoof channel |
+| WS-Security UsernameToken | WSS4J/token validator verifies password/digest and nonce/timestamp per policy |
+| SOAP X.509 Signature | Signature, references, signer cert trust, signed Body/Headers, algorithms, and freshness all pass |
+| SAML/Kerberos/other tokens | Issuer/audience/subject/time/signature verification per profile |
+| Delegation | Authorized delegating actor, subject + tenant scope, and clear audit trail |
+| Outbox worker | Dedicated worker identity plus integrity-protected identity references, reauthorized per policy |
 
-**Authentication thành công và authorization thành công là hai bước riêng.** Khi `VerifiedSoapIdentity` cho thấy signer `PARTNER_A`, chưa thể kết luận partner A được truy cập `ORDER_123` của tenant B.
+**Authentication succeeding and authorization succeeding are two separate steps.** When `VerifiedSoapIdentity` identifies signer `PARTNER_A`, you still cannot assume partner A may access tenant B's `ORDER_123`.
 
-### 11.3. Một request có thể chứa ba danh tính khác nhau
+### 11.3. A Single Request Can Carry Three Distinct Identities
 
-Ví dụ:
+Example:
 
 ~~~text
 TLS peer / gateway = GATEWAY_1
@@ -849,74 +849,74 @@ WS-Security signer = PARTNER_A
 SOAP Body.partnerId = PARTNER_B
 ~~~
 
-Hành vi đúng:
+Correct behavior:
 
-1. Xác minh gateway certificate hoặc HTTP transport principal.
-2. Xác minh SOAP signer và required signed references.
-3. Kiểm tra gateway `GATEWAY_1` có được **ủy quyền chuyển lời** cho `PARTNER_A` không.
-4. Kiểm tra signer `PARTNER_A` có quyền thao tác tài nguyên của `PARTNER_B` không; mặc định không khi thiếu delegation contract.
-5. Tạo business principal từ trusted mapping, không từ Body.partnerId.
-6. Từ chối hoặc audit identity mismatch theo policy, **không tự fallback** sang danh tính “ít lỗi hơn”.
-7. Giữ evidence của transport signer và business signer **tách biệt** trong audit metadata đã chuẩn hóa.
+1. Verify the gateway certificate or HTTP transport principal.
+2. Verify the SOAP signer and required signed references.
+3. Verify whether `GATEWAY_1` is **authorized to relay** for `PARTNER_A`.
+4. Verify whether signer `PARTNER_A` may act on `PARTNER_B`'s resources; default to deny without an explicit delegation contract.
+5. Derive the business principal from trusted mapping, not `Body.partnerId`.
+6. Reject or audit identity mismatches per policy—**never silently fall back** to whichever identity errors less.
+7. Keep transport signer and business signer evidence **separate** in normalized audit metadata.
 
-### 11.4. Trust boundary ở gateway/load balancer
+### 11.4. Trust Boundaries at Gateways and Load Balancers
 
-Khi TLS terminate tại reverse proxy, application backend có thể không thấy trực tiếp client certificate. Nếu proxy chuyển identity bằng HTTP Header, phải bảo đảm:
+When TLS terminates at a reverse proxy, the backend app may not see the client certificate directly. If the proxy passes identity via HTTP headers, ensure:
 
-- Không có direct bypass tới backend từ Internet/untrusted networks.
-- Proxy xóa mọi client-supplied identity headers trước khi chèn headers đã xác thực.
-- Proxy ↔ backend dùng kênh được bảo vệ, auth gateway/ACL.
-- Các certificate attributes / principal IDs được validate và giới hạn format.
-- Backend vẫn thực hiện SOAP message signature validation nếu đó là contract.
-- Policy ràng buộc gateway identity ↔ SOAP signer ↔ tenant/operation.
+- No direct bypass to the backend from the Internet or untrusted networks.
+- The proxy strips all client-supplied identity headers before injecting verified ones.
+- Proxy ↔ backend communication uses a protected channel with gateway auth/ACLs.
+- Certificate attributes and principal IDs are validated and format-constrained.
+- The backend still validates SOAP message signatures if mandated by contract.
+- Policy binds gateway identity ↔ SOAP signer ↔ tenant/operation.
 
-Không xem một `X-Forwarded-User` có mặt là đủ để tạo `PreAuthenticatedAuthenticationToken`. Nó phải được tạo **bởi hệ thống đã được xác thực**, với trust boundary được review.
+Never treat the mere presence of `X-Forwarded-User` as enough to mint a `PreAuthenticatedAuthenticationToken`. It must be produced **by an authenticated system** across a reviewed trust boundary.
 
-### 11.5. Khi WSS4J không cấp principal tự động
+### 11.5. When WSS4J Does Not Provide a Principal Automatically
 
-Một Spring-WS `Wss4jSecurityInterceptor` có thể báo token/signature pass, nhưng `SecurityContextHolder` vẫn không chứa expected principal nếu không có bridge tích hợp. Đây là **mất ngữ cảnh**, không phải lý do bỏ qua method security.
+A Spring-WS `Wss4jSecurityInterceptor` may verify a token/signature while `SecurityContextHolder` still lacks the expected principal if no bridge is wired. That is a **missing context** bug, not an excuse to skip method security.
 
-Quy trình xử lý:
+Resolution steps:
 
-1. Xác minh `wsse:Security` hợp lệ và WSS4J validation thật chạy trên endpoint.
-2. Xác định API/result carrier mà version/framework hỗ trợ để đọc **validated principal** sau verification.
-3. Tạo adapter nội bộ chỉ cho phép kết quả đã verified đi vào `AuthenticationManager`.
-4. Mapping signer/UsernameToken subject tới partner/tenant/authorities qua authoritative registry.
-5. Scope `SecurityContext` trước lời gọi Spring-managed method-security service.
-6. Test với request valid, no-header, invalid signature, partner revoked và cross-tenant.
-7. Không tự đọc raw SOAP XML để dựng principal trong thời gian chờ tích hợp.
+1. Confirm `wsse:Security` is valid and WSS4J validation actually runs on the endpoint.
+2. Identify the API/result carrier supported by your framework version to read the **validated principal** post-verification.
+3. Build an internal adapter accepting only verified results into `AuthenticationManager`.
+4. Map the signer/UsernameToken subject to partner/tenant/authorities via an authoritative registry.
+5. Scope `SecurityContext` before invoking Spring-managed method-security services.
+6. Test valid requests, missing headers, invalid signatures, revoked partners, and cross-tenant attempts.
+7. Never parse raw SOAP XML to fabricate a principal as a stopgap.
 
-## 12. SOAP response, Fault và việc giữ đúng danh tính
+## 12. SOAP Responses, Faults, and Preserving the Right Identity
 
-### 12.1. Context trong response signing có thể khác context nghiệp vụ
+### 12.1. Context During Response Signing May Differ From Business Context
 
-Sau khi business method return, Spring-WS có thể thực hiện WS-Security securement trên **response**. Nếu scoped identity bridge đã restore context cũ, response interceptor không thể tự kỳ vọng `SecurityContextHolder` còn mang SOAP signer.
+Once the business method returns, Spring-WS may perform WS-Security securement on the **response**. If the scoped identity bridge already restored the outer context, the response interceptor cannot expect `SecurityContextHolder` to still hold the SOAP signer.
 
-Giải pháp là thiết kế **message-scoped trusted metadata**:
+The solution is **message-scoped trusted metadata**:
 
-- Verified signer ID / business principal từ kết quả security stack.
-- Correlation ID và policy version được server quản lý.
-- Key/certificate lựa chọn để server ký response theo **server security identity**, không dùng private key của client.
-- Storage theo message context/bounded request object được kiểm soát.
-- Cleanup ở cuối response/Fault path; không giữ static mutable fields.
+- Verified signer ID / business principal from the security stack result.
+- Server-managed correlation ID and policy version.
+- Key/certificate selection for signing the response using the **server's security identity**, never the client's private key.
+- Storage on a bounded request/message-context object.
+- Cleanup at the end of the response/Fault path; no static mutable fields.
 
-**Phân biệt:** danh tính của người gửi request và danh tính ký response là hai vai trò khác nhau. Không ghi đè principal chỉ để response interceptor nhìn thấy một String tiện lợi.
+**Distinction:** the request sender's identity and the response-signing identity are two different roles. Never overwrite the principal solely so a response interceptor sees a convenient String.
 
-### 12.2. Lỗi xảy ra trước authentication
+### 12.2. Errors Occurring Before Authentication
 
-Một XML request không well-formed hoặc SOAP Signature sai có thể chưa có business principal được xác minh. Error handler không nên:
+A malformed XML request or invalid SOAP Signature has no verified business principal yet. Error handlers must not:
 
-- Dùng `<Username>` từ raw SOAP Header làm audit principal đã xác thực.
-- Sinh `Authentication` với authorities mặc định để tạo Fault.
-- Gửi SOAP Fault tới `wsa:FaultTo` chưa được authorize (rủi ro SSRF/lộ dữ liệu).
-- Ký response bằng certificate/key tham chiếu từ untrusted `KeyInfo`.
-- Tiếp tục xử lý nghiệp vụ dưới guest account khi protected operation fail.
+- Use `<Username>` from the raw SOAP Header as an authenticated audit principal.
+- Mint an `Authentication` with default authorities just to construct a Fault.
+- Send SOAP Faults to an unauthorized `wsa:FaultTo` (SSRF / data-leak risk).
+- Sign responses with a certificate/key referenced from untrusted `KeyInfo`.
+- Fall back to a guest account to continue business processing when a protected operation fails.
 
-Fault nên phân biệt security denial, transport/parser errors và modeled business faults mà không log raw credentials/Body. Một số lỗi xảy ra trước `EndpointExceptionResolver`; không giả định mọi lỗi đều có SOAP Fault hoàn chỉnh.
+Faults should distinguish security denials, transport/parser errors, and modeled business faults without logging raw credentials or Bodies. Some failures occur before `EndpointExceptionResolver`; never assume every error yields a complete SOAP Fault.
 
-### 12.3. Outbound WebServiceTemplate và identity delegation
+### 12.3. Outbound WebServiceTemplate and Identity Delegation
 
-Một business service dùng `WebServiceTemplate` gọi SOAP đối tác:
+A business service using `WebServiceTemplate` to call a partner SOAP service:
 
 ~~~text
 Inbound verified SOAP signer: PARTNER_A
@@ -926,43 +926,43 @@ Inbound verified SOAP signer: PARTNER_A
     → response validation
 ~~~
 
-Không tự copy inbound `wsse:UsernameToken`, PasswordDigest, private key hoặc SOAP Signature vào outbound message. Outbound client phải dùng **credentials và signing keys được cấp riêng**, hoặc delegation token hợp lệ theo contract.
+Never copy inbound `wsse:UsernameToken`, PasswordDigest, private keys, or SOAP Signatures onto outbound messages. The outbound client must use its own **provisioned credentials and signing keys**, or a valid contract-compliant delegation token.
 
-`WebServiceMessageCallback` giúp chỉnh SOAPAction/custom Header, không thay WSS4J signing. Client interceptor và HTTP message sender cần cấu hình riêng cho WS-Security, mTLS/TLS và response validation. Nếu outbound call chạy qua `@Async`, còn phải xác minh context/metadata propagation như mục 10.
+`WebServiceMessageCallback` helps set SOAPAction/custom Headers, not WSS4J signing. Client interceptors and HTTP message senders must be configured separately for WS-Security, mTLS/TLS, and response validation. When outbound calls run via `@Async`, verify context/metadata propagation per section 10.
 
-### 12.4. Cẩn trọng với SOAP Fault đã ký và chưa ký
+### 12.4. Caution With Signed vs. Unsigned SOAP Faults
 
-Nếu contract yêu cầu signed normal response và modeled business Fault, client phải verify trước khi dùng details. Nhưng một security Fault sinh ra **trước** khi server có authenticated recipient hoặc signing context có thể theo profile khác. Không tự chấp nhận mọi unsigned Fault chứa dữ liệu nghiệp vụ; xác định policy riêng cho fault types và test tương thích.
+If the contract mandates signed normal responses and modeled business Faults, the client must verify signatures before trusting details. However, a security Fault generated **before** the server establishes an authenticated recipient or signing context may follow a different profile. Never blindly trust unsigned Faults carrying business data; define explicit policies per fault type and test interoperability.
 
-### 12.5. Observability không nên thành một identity source
+### 12.5. Observability Must Never Become an Identity Source
 
-Một hệ thống tracing có thể lưu `correlationId`, `MessageID`, remote IP, HTTP peer DN và signer fingerprint hash đã verify. Chúng có thể giúp điều tra, nhưng không dùng `traceId` hay `X-Request-Id` thay authentication.
+Tracing may record `correlationId`, `MessageID`, remote IP, HTTP peer DN, and a verified signer fingerprint hash. These aid investigation, yet never use `traceId` or `X-Request-Id` in place of authentication.
 
-Chỉ ghi **metadata đã được chuẩn hóa**, không nguyên SOAP Header/Body hoặc token. Khi một security check fail, ghi outcome `DENIED` thay vì gán principal theo tên tự khai của caller.
+Log only **normalized metadata**, never entire SOAP Headers/Bodies or tokens. When a security check fails, log `DENIED` rather than attributing the call to a caller-claimed name.
 
-## 13. Chiến lược kiểm thử: từ SecurityContext unit test đến SOAP thật
+## 13. Testing Strategy: From SecurityContext Unit Tests to Real SOAP
 
-Một bài kiểm thử tốt phải trả lời **ba câu hỏi độc lập**:
+A thorough test suite must answer **three independent questions**:
 
-1. **Authentication có được tạo đúng từ nguồn đáng tin không?** Không có cách giả lập dữ liệu SOAP chưa xác minh để lấy authorities.
-2. **SecurityContext có đúng trong phạm vi gọi business không?** Không bị mất khi thread chuyển hoặc rò vào request khác.
-3. **Business method có kiểm quyền cụ thể không?** Không chỉ đọc `isAuthenticated` rồi cho phép mọi resource.
+1. **Is `Authentication` created strictly from trusted sources?** There is no way to spoof unverified SOAP data to gain authorities.
+2. **Is `SecurityContext` accurate throughout the business invocation?** Never dropped across thread switches or leaked to other requests.
+3. **Do business methods enforce granular permissions?** Never relying solely on `isAuthenticated` to allow any resource.
 
-Không thể chứng minh cả ba bằng một `@WithMockUser` hay một Mockito mock của `Authentication`.
+You cannot prove all three with `@WithMockUser` or a Mockito mock of `Authentication`.
 
-### 13.1. Ma trận theo tầng
+### 13.1. Layer-by-Layer Matrix
 
-| Loại test | Kiểm được | Không tự chứng minh |
+| Test Type | What It Checks | What It Does Not Prove Alone |
 |---|---|---|
-| Unit test `ScopedSecurityContext` | Scope, restore trong `finally`, nested context | WS-Security signature, mTLS |
-| Unit test `AuthenticationManager`/provider | Mapping trusted identity tới user/authorities, deny revoked partner | Certificate đã verify trong WSS4J |
-| `@WithMockUser` method-security test | `@PreAuthorize`, authority/tenant policy khi đã có principal | XML Signature, UsernameToken, TLS, provenance |
-| `MockWebServiceClient` | Spring-WS endpoint dispatch, SOAP payload, một phần interceptor chain/context | Servlet HTTP filters và TLS/mTLS handshake thật |
-| MockMvc + Spring Security test support | HTTP filter-chain routing, CSRF/authentication rules và request matchers | Real TLS certificate validation nếu dùng request post-processor giả lập |
-| Spring Boot server thật + HTTPS SOAP client | Transport + servlet filters + Spring-WS + WSS4J + business | Mọi production topology nếu gateway/certs/regions khác |
-| End-to-end async/outbox test | Identity propagation, reauthorization và idempotency | Cryptographic trust nếu không đưa real signed SOAP vào đầu pipeline |
+| `ScopedSecurityContext` unit test | Scoping, `finally` restoration, nested contexts | WS-Security signature, mTLS |
+| `AuthenticationManager`/provider unit test | Mapping trusted identity to user/authorities, denying revoked partners | Certificate verified inside WSS4J |
+| `@WithMockUser` method-security test | `@PreAuthorize`, authority/tenant policy once a principal exists | XML Signature, UsernameToken, TLS, provenance |
+| `MockWebServiceClient` | Spring-WS endpoint dispatch, SOAP payloads, partial interceptor chain/context | Servlet HTTP filters and real TLS/mTLS handshake |
+| MockMvc + Spring Security test support | HTTP filter-chain routing, CSRF/auth rules, and request matchers | Real TLS certificate validation if using mocked post-processors |
+| Real Spring Boot server + HTTPS SOAP client | Transport + servlet filters + Spring-WS + WSS4J + business logic | Alternate production topologies if gateways/certs/regions differ |
+| End-to-end async/outbox test | Identity propagation, reauthorization, and idempotency | Cryptographic trust unless real signed SOAP enters the pipeline |
 
-### 13.2. Scope unit test: exception vẫn restore context cũ
+### 13.2. Scope Unit Test: Exceptions Still Restore the Prior Context
 
 ~~~java
 package com.example.orders.security;
@@ -1025,25 +1025,25 @@ class ScopedSecurityContextTest {
 }
 ~~~
 
-`TestingAuthenticationToken` chỉ dành cho **test**; unit test này không giả vờ kiểm chứng certificate hay WSS4J. Nó xác minh đúng một invariant: khi đổi context trong một phạm vi đồng bộ, exception không làm mất context trước đó.
+`TestingAuthenticationToken` is strictly for **tests**; this unit test does not pretend to verify certificates or WSS4J. It verifies one exact invariant: when swapping contexts in a synchronous scope, an exception never loses the prior context.
 
-### 13.3. Unit test authentication provider
+### 13.3. Authentication Provider Unit Tests
 
-Dùng một `PartnerUserDirectory` giả do test kiểm soát, chuẩn bị các ca:
+Using a test-controlled mock `PartnerUserDirectory`, cover:
 
-- Signer verified và active → principal đúng, authorities do registry cấp.
-- Signer unknown/revoked/suspended → AuthenticationManager từ chối.
-- Signer hợp lệ nhưng tenant không được phép → từ chối hoặc không cấp quyền tenant.
-- Principal type không phải `VerifiedSoapIdentity` → từ chối.
-- Authorities do SOAP Body gửi lên nhưng registry không cấp → không xuất hiện trong Authentication.
-- Identity bị thiếu hoặc không đủ trường → fail closed.
-- Không có provider phù hợp → không chuyển sang anonymous fallback.
+- Verified, active signer → expected principal and registry-issued authorities.
+- Unknown/revoked/suspended signer → `AuthenticationManager` rejects.
+- Valid signer but unauthorized tenant → rejected or tenant authority omitted.
+- Principal type other than `VerifiedSoapIdentity` → rejected.
+- Authorities sent inside the SOAP Body but absent from the registry → absent from `Authentication`.
+- Incomplete identity with missing fields → fail closed.
+- No matching provider → never falls back to anonymous.
 
-**Caveat:** unit test tự tạo `VerifiedSoapIdentity` không chứng minh một attacker SOAP client có thể hay không thể giả mạo object ở production. Điều đó phải được kiểm qua **integration boundary** nơi WSS4J result được chuyển cho adapter.
+**Caveat:** unit tests manually instantiating `VerifiedSoapIdentity` do not prove whether an attacker SOAP client could spoof that object in production. That must be verified at the **integration boundary** where WSS4J results feed the adapter.
 
-### 13.4. Test method security với @WithMockUser
+### 13.4. Testing Method Security With @WithMockUser
 
-Ví dụ:
+Example:
 
 ~~~java
 import org.junit.jupiter.api.Test;
@@ -1056,47 +1056,47 @@ class OrderAuthorizationTest {
         username = "partner-a",
         authorities = {"ORDER_WRITE"})
     void callerNeedsResourceOwnership() {
-        // Gọi OrderService thực qua Spring proxy.
-        // Kiểm tra cả case order thuộc partner-a
-        // và order thuộc partner-b bị AccessDeniedException.
-        // @WithMockUser KHÔNG xác minh SOAP Signature.
+        // Invoke real OrderService via Spring proxy.
+        // Verify both partner-a's own order
+        // and partner-b's order throwing AccessDeniedException.
+        // @WithMockUser DOES NOT verify SOAP Signatures.
     }
 }
 ~~~
 
-Test trên cần Spring Test context và `OrderService` bean thật (hoặc một test slice cấu hình method security). Không test self-invocation bằng cách gọi trực tiếp method trên object tạo bằng `new OrderService(...)`; như vậy proxy advice có thể không chạy.
+This test requires a Spring Test context and a real `OrderService` bean (or a test slice enabling method security). Never test by calling methods directly on `new OrderService(...)`, as proxy advice will not execute.
 
-### 13.5. Test context rò giữa các requests
+### 13.5. Testing Context Leakage Across Requests
 
-Nếu thread pool xử lý request A và B liên tiếp:
+When a thread pool handles requests A and B sequentially:
 
-1. Request A có verified signer `PARTNER_A`, được phép đọc đơn A.
-2. Request A kết thúc bằng cả success và exception trong hai kịch bản.
-3. Request B hoàn toàn thiếu security token/header.
-4. Request B phải bị từ chối và **không được thấy** Authentication `PARTNER_A`.
-5. Request C có verified signer `PARTNER_B`, chỉ có authorities của B.
-6. Chạy đồng thời A/C để phát hiện shared mutable fields hoặc race khi mapping tenant.
-7. Quan sát `SecurityContextHolder` trong service layer, không chỉ ở endpoint.
+1. Request A has verified signer `PARTNER_A`, authorized to read order A.
+2. Request A completes via both success and exception in separate scenarios.
+3. Request B omits security tokens/headers altogether.
+4. Request B must be rejected and **must never see** `PARTNER_A`'s `Authentication`.
+5. Request C has verified signer `PARTNER_B`, holding only B's authorities.
+6. Execute A/C concurrently to expose shared mutable fields or tenant-mapping races.
+7. Observe `SecurityContextHolder` inside the service layer, not just at the endpoint.
 
-**Expected invariant:** protected service không bao giờ thực thi dưới identity không thuộc request hiện tại.
+**Expected invariant:** protected services never execute under an identity not belonging to the current request.
 
-## 14. End-to-end tests: thực sự xác minh HTTP → WSS4J → business
+## 14. End-to-End Tests: Truly Verifying HTTP → WSS4J → Business Logic
 
-### 14.1. Vì sao MockWebServiceClient chưa đủ?
+### 14.1. Why MockWebServiceClient Alone Is Insufficient
 
-`MockWebServiceClient` tiện cho Spring-WS endpoint tests nhưng có thể bỏ qua **servlet filter chain và TLS handshake**. Một test mock có `Authentication` gán sẵn sẽ không chứng minh:
+`MockWebServiceClient` is convenient for Spring-WS endpoint tests, yet it can bypass the **servlet filter chain and TLS handshake**. A mock test with a pre-assigned `Authentication` fails to prove:
 
-- HTTP mTLS certificate có được verify không.
-- Spring Security X.509 filter có thực sự chọn `SecurityFilterChain` phù hợp không.
-- Incoming WS-Security Signature/required actions được WSS4J verify trước endpoint không.
-- Verified signer identity có tới `AuthenticationManager` và method-security service không.
-- Một URL alias/gateway path có vô tình bypass security không.
+- Whether HTTP mTLS certificates are verified.
+- Whether the Spring Security X.509 filter picks the right `SecurityFilterChain`.
+- Whether incoming WS-Security Signatures/required actions are verified by WSS4J before the endpoint.
+- Whether the verified signer identity reaches `AuthenticationManager` and method-security services.
+- Whether a URL alias or gateway path accidentally bypasses security.
 
-Cần ít nhất một integration test chạy **HTTP(S) server thật**, đúng servlet/filter/MessageDispatcherServlet và WSS4J configuration.
+Include at least one integration test running a **real HTTP(S) server** with the actual servlet/filters/`MessageDispatcherServlet` and WSS4J configuration.
 
-### 14.2. Test pipeline bằng SOAP payload hợp lệ
+### 14.2. Testing the Pipeline With Valid SOAP Payloads
 
-Một XSD contract-first có thể định nghĩa root:
+A contract-first XSD might define root element:
 
 ~~~xml
 <ord:CancelOrderRequest xmlns:ord="urn:example:orders:v1">
@@ -1104,13 +1104,13 @@ Một XSD contract-first có thể định nghĩa root:
 </ord:CancelOrderRequest>
 ~~~
 
-Để test missing authentication, hãy giữ **Body hợp lệ theo XSD** và chỉ bỏ WS-Security Header hoặc client certificate yêu cầu. Nếu Body cũng sai schema, request có thể bị chặn bởi XSD/parser trước authentication gate và test **không chứng minh** security đã bảo vệ đúng.
+To test missing authentication, keep the **Body valid against the XSD** and omit only the WS-Security Header or required client certificate. If the Body is also schema-invalid, the request may fail at XSD/parsing before the authentication gate, so the test **fails to prove** security protected it.
 
-Kỳ vọng:
+Expectations:
 
 ~~~text
 Valid SOAP + valid signer + authorized order
-    → authenticated principal đúng
+    → right authenticated principal
     → required authorities present
     → business call allowed exactly once
 
@@ -1132,112 +1132,112 @@ Request A valid, then B invalid on reused thread
     → no stale principal A
 ~~~
 
-### 14.3. Test mTLS và WS-Security là hai nhóm khác nhau
+### 14.3. Testing mTLS and WS-Security Separately
 
-Với HTTPS client-auth:
+For HTTPS client-auth:
 
-- Dùng server certificate test với SAN đúng và truststore CA phù hợp.
-- Thử **không có client certificate** khi container yêu cầu mTLS → TLS/HTTP denial trước SOAP (tùy handshake policy).
-- Thử client certificate trusted chain và signer mapping hợp lệ.
-- Thử client certificate sai CA hoặc không được authorization mapping → từ chối.
-- Thử WS-Security missing/invalid dù mTLS hợp lệ → từ chối nếu policy yêu cầu cả hai.
-- Thử WS-Security valid nhưng mTLS thiếu → vẫn từ chối nếu yêu cầu HTTP mTLS.
+- Use a test server certificate with valid SANs and a matching CA truststore.
+- Test **missing client certificate** when the container mandates mTLS → TLS/HTTP denial before SOAP (per handshake policy).
+- Test a client certificate with a trusted chain and valid signer mapping.
+- Test a client certificate from the wrong CA or missing authorization mapping → rejected.
+- Test missing/invalid WS-Security despite valid mTLS → rejected if policy requires both.
+- Test valid WS-Security without mTLS → still rejected if HTTP mTLS is required.
 
-Một Mockito fake `X509Certificate`, HTTP header `X-Client-Cert` hoặc MockMvc `x509()` request post-processor chỉ chứng minh filter behavior giả lập; **không** thay thế test TLS handshake thật.
+A Mockito-faked `X509Certificate`, an `X-Client-Cert` HTTP header, or MockMvc's `x509()` post-processor tests only mocked filter behavior; it **never** replaces a real TLS handshake test.
 
-### 14.4. Test chữ ký SOAP thật
+### 14.4. Testing Real SOAP Signatures
 
-Dùng WSS4J/WS-Security tooling với **test keys/certificates**, chuẩn bị:
+Using WSS4J/WS-Security tooling with **test keys/certificates**, cover:
 
-1. Signed SOAP Body + Timestamp hợp lệ.
-2. Header thiếu hoàn toàn.
-3. Header rỗng hoặc chỉ có Timestamp.
-4. Signature sai digest.
-5. Signature hợp lệ nhưng ký một optional Header, không phủ Body bắt buộc.
-6. Signer certificate không thuộc trust policy hoặc bị revoke.
-7. Timestamp hết hạn hoặc quá xa tương lai.
-8. Duplicate Id/signed-node confusion.
-9. SOAP 1.1/1.2 với actor/role đúng hoặc sai.
-10. WS-Addressing Headers bắt buộc ký nhưng bị thay sau signing.
+1. Valid signed SOAP Body + Timestamp.
+2. Completely missing Security Header.
+3. Empty Security Header or Timestamp only.
+4. Signature with wrong digest.
+5. Valid signature covering only an optional Header while leaving the mandatory Body unsigned.
+6. Signer certificate outside trust policy or revoked.
+7. Expired Timestamp or too far in the future.
+8. Duplicate IDs / signed-node confusion.
+9. SOAP 1.1/1.2 with valid or invalid actor/role.
+10. Mandatory signed WS-Addressing Headers altered after signing.
 
-Kiểm tra **Authentication không được tạo** khi policy không đạt; hoặc ít nhất không đi tới protected method. Dùng partner/tenant mapping thật trong test environment, không chỉ assert WSS4J không ném exception.
+Verify **no `Authentication` is created** when policy fails—or at minimum, execution never reaches protected methods. Use real partner/tenant mappings in the test environment rather than merely asserting WSS4J threw no exception.
 
-### 14.5. Ma trận principal và authorization
+### 14.5. Principal and Authorization Matrix
 
-| Transport identity | SOAP signer | Resource | Expected outcome |
+| Transport Identity | SOAP Signer | Resource | Expected Outcome |
 |---|---|---|---|
-| Gateway đã được trust | PARTNER_A đã verify | Order A được phép | Thành công theo delegation policy |
-| Gateway đã được trust | PARTNER_A đã verify | Order B không thuộc quyền | Denied bởi service authorization |
-| Gateway đã được trust | Không có signer (bắt buộc) | Order A | Denied trước business |
-| Gateway chưa được trust | PARTNER_A signed SOAP | Order A | Denied nếu HTTP gateway/mTLS bắt buộc |
-| Partner A mTLS trực tiếp | PARTNER_A signed SOAP | Order A | Thành công nếu hai policies pass |
-| Partner A mTLS | PARTNER_B signed SOAP | Order A | Reject trừ khi delegation explicit |
-| Partner A hợp lệ | PARTNER_A signer revoked | Order A | Denied |
-| Partner A hợp lệ | Signature pass nhưng Body unsigned | Order A | Denied required signed coverage |
+| Trusted gateway | Verified `PARTNER_A` | Authorized Order A | Succeeds per delegation policy |
+| Trusted gateway | Verified `PARTNER_A` | Unauthorized Order B | Denied by service authorization |
+| Trusted gateway | Missing signer (required) | Order A | Denied before business logic |
+| Untrusted gateway | `PARTNER_A` signed SOAP | Order A | Denied if HTTP gateway/mTLS is mandatory |
+| Direct Partner A mTLS | `PARTNER_A` signed SOAP | Order A | Succeeds if both policies pass |
+| Partner A mTLS | `PARTNER_B` signed SOAP | Order A | Rejected unless explicit delegation exists |
+| Valid Partner A | Revoked `PARTNER_A` signer | Order A | Denied |
+| Valid Partner A | Signature passes, Body unsigned | Order A | Denied for missing required signed coverage |
 
-Không hardcode các partner IDs hoặc vai trò trên trong test production; chúng là fixtures. Với hệ thống có signed SOAP proxy hợp pháp, policy có thể cho phép delegated identity mismatch, nhưng phải được mô tả và kiểm thử thay vì dùng điều kiện “lấy tên nào cũng được”.
+Never hard-code those partner IDs or roles into production tests; they are test fixtures. Where a legitimate signed SOAP proxy exists, policy may allow delegated identity mismatches, but it must be explicitly documented and tested rather than using a "pick whichever name" rule.
 
-### 14.6. Điều kiện nghiệm thu của pipeline
+### 14.6. Pipeline Acceptance Criteria
 
-Một integration test hoàn chỉnh cần assert:
+A complete integration test must assert:
 
-- `Authentication#getName()` hoặc typed principal trỏ đến **đúng verified partner/tenant**.
-- Authorities đến từ server registry.
-- `SecurityContextHolder` thấy đúng identity ở **method-security service**.
-- `@PreAuthorize` và resource ownership chặn cross-tenant access.
-- Business call count bằng 0 nếu verification hoặc authorization fail.
-- Context được restore/clear khi request hoàn tất, kể cả SOAP Fault.
-- Dữ liệu SOAP response/Fault không lộ authentication secrets.
-- Không có đường legacy/gateway/async bypass được kiểm thử.
-- Không cần disable WS-Security validation hoặc hostname verification để test pass.
+- `Authentication#getName()` or typed principal resolves to the **right verified partner/tenant**.
+- Authorities originate from the server registry.
+- `SecurityContextHolder` reflects the right identity inside the **method-security service**.
+- `@PreAuthorize` and resource ownership block cross-tenant access.
+- Business call count equals 0 whenever verification or authorization fails.
+- Context is restored/cleared on completion, including on SOAP Faults.
+- SOAP responses/Faults never expose authentication secrets.
+- Legacy/gateway/async paths are tested for bypasses.
+- Tests pass without disabling WS-Security validation or hostname verification.
 
-## 15. Bảng chẩn đoán Authentication và SecurityContext
+## 15. Authentication and SecurityContext Troubleshooting Table
 
-| Triệu chứng | Nguyên nhân khả dĩ | Hướng kiểm tra an toàn |
+| Symptom | Likely Cause | Safe Investigation Step |
 |---|---|---|
-| `Authentication == null` trong endpoint | HTTP filter không authenticate hoặc WS-Security result chưa được bridge | Xác định nguồn auth dự kiến, filter chain và WSS4J validated result |
-| Authentication là anonymous | HTTP policy cho anonymous hoặc bridge không thiết lập context | Kiểm tra trust resolver, token type và required SOAP policy |
-| `isAuthenticated() == true` nhưng không có danh tính thật | `AnonymousAuthenticationToken` hoặc token được đánh dấu authenticated sai | Dùng provider/provenance + authorities/resource policy |
-| WSS4J signature pass nhưng `@PreAuthorize` deny | Chưa map signer sang Spring authorities hoặc context không nằm trong service thread | AuthenticationManager/bridge/method proxy |
-| mTLS pass nhưng UsernameToken bị từ chối | Hai lớp auth khác nhau | Kiểm tra required WS-Security actions; không bỏ validate |
-| `SecurityContext` chứa gateway identity, không phải signer | Chưa bridge SOAP principal hoặc scope restore sớm | Policy transport vs SOAP identity |
-| `@PreAuthorize` không chạy | `@EnableMethodSecurity` thiếu, bean không proxied, self-invocation | Kiểm tra Spring-managed bean, invocation qua proxy và test access denied |
-| Request B thấy partner A | Static mutable state, ThreadLocal leak hoặc sai executor propagation | Cleanup/restore, không MODE_GLOBAL, test thread reuse |
-| `@Async` không có principal | ThreadLocal không chuyển theo executor | DelegatingSecurityContext executor hoặc explicit identity metadata |
-| `@Async` thấy principal request trước | InheritableThreadLocal/thread pool reuse hoặc không clear | Scoped context, executor wrapper và concurrent tests |
-| SOAP Body chứa tenant B nhưng Authentication là A | Body input chưa được authorize | So trusted partner/tenant/resource trong registry |
-| Một URL legacy cho phép unsigned SOAP | Security filter/WSS4J interceptor không bao phủ mapping | Inventory mọi entrypoint và no-header tests |
-| Test `@WithMockUser` pass, production deny | Test chỉ set context, không test SOAP/mTLS authentication | Real HTTP/SOAP integration test |
-| Response signing không có SOAP principal | Scoped bridge restore trước response interceptor | Message-scoped trusted metadata, response policy |
-| Sau TLS proxy, client certificate không đến backend | TLS termination và trusted proxy identity propagation chưa thiết kế | Mối tin cậy gateway→backend, chặn client-supplied spoofed headers |
-| Revoke partner nhưng worker vẫn gửi callback | Job giữ stale Authentication/authority snapshot | Reauthorize tại worker, policy version/TTL |
-| Spring Security filter gây HTTP 401 trước WSS4J | HTTP chain yêu cầu authenticated nhưng chỉ SOAP token được hỗ trợ | Thiết kế HTTP ingress cho SOAP verification, giữ fail-closed business |
-| SOAP Fault trả stack trace/UsernameToken | Error handler log/echo raw exception/message | Metadata-only logs, Fault mapping tối thiểu |
-| JWT/token identity sai issuer/audience | Provider chỉ parse claims, chưa verify | Dùng validator đúng profile và trust policy |
-| Multiple SecurityFilterChain chọn sai | Matcher/order không khớp URL thực | Inspect chain matchers/ordered routes, test từng URL |
+| `Authentication == null` in endpoint | HTTP filter didn't authenticate or WS-Security result wasn't bridged | Check intended auth source, filter chain, and WSS4J validated result |
+| `Authentication` is anonymous | HTTP policy allows anonymous or bridge didn't set context | Inspect trust resolver, token type, and required SOAP policy |
+| `isAuthenticated() == true` without real identity | `AnonymousAuthenticationToken` or token marked authenticated improperly | Check provider/provenance + authorities/resource policy |
+| WSS4J signature passes, `@PreAuthorize` denies | Signer not mapped to Spring authorities or context absent on service thread | Inspect `AuthenticationManager`/bridge/method proxy |
+| mTLS passes, UsernameToken rejected | Two distinct auth layers | Check required WS-Security actions; don't disable validation |
+| `SecurityContext` holds gateway identity instead of signer | Missing SOAP principal bridge or scope restored too early | Check transport vs. SOAP identity policy |
+| `@PreAuthorize` never runs | Missing `@EnableMethodSecurity`, unproxied bean, or self-invocation | Verify Spring-managed bean, proxy calls, and access-denied tests |
+| Request B sees partner A | Static mutable state, ThreadLocal leak, or bad executor propagation | Enforce cleanup/restore, ban `MODE_GLOBAL`, test thread reuse |
+| `@Async` has no principal | ThreadLocal didn't cross executor | Use `DelegatingSecurityContext` executor or explicit identity metadata |
+| `@Async` sees prior request's principal | `InheritableThreadLocal`/pool reuse or missing cleanup | Use scoped context, executor wrapper, and concurrent tests |
+| SOAP Body says tenant B, `Authentication` is A | Body input not authorized | Compare against trusted partner/tenant/resource in registry |
+| Legacy URL allows unsigned SOAP | Security filter/WSS4J interceptor misses that mapping | Inventory all entrypoints and run no-header tests |
+| `@WithMockUser` test passes, production denies | Test injects mock context instead of testing SOAP/mTLS auth | Write real HTTP/SOAP integration tests |
+| Response signing lacks SOAP principal | Scoped bridge restored before response interceptor | Use message-scoped trusted metadata and response policy |
+| Client cert lost behind TLS proxy | TLS termination and trusted proxy propagation missing | Establish gateway→backend trust and strip spoofed client headers |
+| Partner revoked yet worker sends callbacks | Job kept stale `Authentication`/authority snapshot | Reauthorize inside worker with policy version/TTL |
+| Spring Security filter returns HTTP 401 before WSS4J | HTTP chain requires authenticated while only SOAP token is sent | Design HTTP ingress for SOAP verification, keeping business fail-closed |
+| SOAP Fault leaks stack trace/UsernameToken | Error handler logs/echoes raw exception/message | Use metadata-only logs and minimal Fault mapping |
+| Wrong JWT/token issuer/audience | Provider only parses claims without verifying | Use profile-compliant validator and trust policy |
+| Wrong `SecurityFilterChain` selected | Matcher/order mismatches real URL | Inspect chain matchers/order and test every URL |
 
-### 15.1. Quy trình định vị lỗi theo tầng
+### 15.1. Layered Fault Localization Flow
 
 ~~~mermaid
 flowchart TD
-    A["SOAP request bị từ chối hoặc sai principal"] --> B{"HTTP layer có auth như policy?"}
-    B -->|Không| C["Filter chain, mTLS, token provider, proxy"]
-    B -->|Có| D{"WSS4J actions / signed coverage pass?"}
-    D -->|Không| E["Signature, Timestamp, UsernameToken, trust"]
-    D -->|Có| F{"Trusted signer identity mapped?"}
-    F -->|Không| G["Identity bridge, AuthenticationManager, registry"]
-    F -->|Có| H{"SecurityContext đúng trong service thread?"}
-    H -->|Không| I["Scope, filter lifecycle, async/executor"]
-    H -->|Có| J{"Authorities và ownership hợp lệ?"}
-    J -->|Không| K["@PreAuthorize, tenant/resource policy"]
-    J -->|Có| L["Business operation theo transaction/idempotency"]
+    A["SOAP request rejected or wrong principal"] --> B{"Did HTTP layer authenticate per policy?"}
+    B -->|No| C["Filter chain, mTLS, token provider, proxy"]
+    B -->|Yes| D{"Did WSS4J actions / signed coverage pass?"}
+    D -->|No| E["Signature, Timestamp, UsernameToken, trust"]
+    D -->|Yes| F{"Was trusted signer identity mapped?"}
+    F -->|No| G["Identity bridge, AuthenticationManager, registry"]
+    F -->|Yes| H{"Is SecurityContext right on service thread?"}
+    H -->|No| I["Scope, filter lifecycle, async/executor"]
+    H -->|Yes| J{"Are authorities and ownership valid?"}
+    J -->|No| K["@PreAuthorize, tenant/resource policy"]
+    J -->|Yes| L["Business operation per transaction/idempotency"]
 ~~~
 
-Không log toàn bộ SOAP hoặc password để “tìm principal”. Ghi operation code, route ID, security phase, principal ID **chỉ sau verification**, authorization reason và correlation ID có kiểm soát.
+Never log full SOAP messages or passwords to "find the principal." Record operation code, route ID, security phase, principal ID **only post-verification**, authorization reason, and a controlled correlation ID.
 
-### 15.2. Quy tắc quan sát context trong logs
+### 15.2. Rules for Observing Context in Logs
 
-Một log có thể dùng:
+A log entry may look like:
 
 ~~~text
 transport_auth=MTLS_VERIFIED
@@ -1249,48 +1249,48 @@ authorization=DENIED_RESOURCE_OWNERSHIP
 business_invoked=false
 ~~~
 
-Đây là metadata **do server thiết lập sau verified checks**. Không dùng raw values của `UsernameToken`, SOAP Body, certificate private key, `SignatureValue`, `KeyInfo` hoặc raw exception text làm labels; chúng có thể lộ dữ liệu hoặc tăng cardinality.
+This is **server-populated metadata emitted after verified checks**. Never use raw `UsernameToken`, SOAP Body, certificate private keys, `SignatureValue`, `KeyInfo`, or raw exception text as labels; they leak data or explode cardinality.
 
-## 16. Case study: mất danh tính khi chuyển SOAP request sang async worker
+## 16. Case Study: Lost Identity When Offloading a SOAP Request to an Async Worker
 
-### 16.1. Bối cảnh
+### 16.1. Context
 
-Một hệ thống tích hợp xác minh `wsse:Signature` cho lệnh `SubmitOrderRequest`. WSS4J kiểm tra chữ ký của đối tác `PARTNER_A`, bridge tạo `Authentication` có `ORDER_WRITE`, `@PreAuthorize` chấp nhận ghi một outbox job. Sau đó chương trình gọi `@Async` để gửi xác nhận sang đối tác.
+An integration verifies `wsse:Signature` on `SubmitOrderRequest`. WSS4J verifies `PARTNER_A`'s signature, the bridge creates an `Authentication` with `ORDER_WRITE`, and `@PreAuthorize` permits writing an outbox job. The app then invokes `@Async` to send a confirmation callback to the partner.
 
-Tại môi trường test đơn luồng, mọi thứ hoạt động. Khi production tải cao:
+In single-threaded tests, everything works. Under high production load:
 
-- Một số async callbacks fail vì `SecurityContextHolder.getContext().getAuthentication() == null`.
-- Một developer đổi chiến lược context sang `MODE_INHERITABLETHREADLOCAL` và vài test bắt đầu pass.
-- Nhưng dưới thread pool reuse, có lúc worker thấy danh tính từ một task khác, dẫn đến lỗi cross-tenant hoặc audit sai.
-- Nếu quyền đối tác bị revoke sau khi job vào queue, task vẫn có thể dựa vào authorities cũ mà không re-check.
+- Some async callbacks fail with `SecurityContextHolder.getContext().getAuthentication() == null`.
+- A developer switches the context strategy to `MODE_INHERITABLETHREADLOCAL` and a few tests start passing.
+- Yet under thread-pool reuse, workers occasionally see an identity from a different task, causing cross-tenant errors and corrupted audits.
+- If a partner's permissions are revoked after a job enters the queue, tasks still run using stale authorities without re-checking.
 
-Đây là ví dụ điển hình của **sai lầm coi request-local SecurityContext là kho danh tính dùng được vô thời hạn**.
+This is a classic example of **mistaking a request-local `SecurityContext` for a perpetual identity store**.
 
-### 16.2. Phân tích theo từng ranh giới
+### 16.2. Boundary-by-Boundary Analysis
 
-| Ranh giới | Điều cần bảo đảm |
+| Boundary | What Must Be Guaranteed |
 |---|---|
-| Inbound SOAP | WSS4J verify đúng Body/headers, trust signer và required actions |
-| Trusted bridge | Partner/tenant mapping từ registry, authorities không lấy từ SOAP input |
-| Business invocation | Spring Security context đúng scope, method security chạy |
-| Outbox commit | Job/identity references được ghi an toàn và idempotent |
-| Async task submit | Biết context được capture khi nào, hoặc không truyền context |
-| Worker execution | Reauthorize theo trạng thái partner/tenant/resource hiện tại |
-| Outbound SOAP | Service identity/delegated credentials riêng, TLS/WS-Security đúng |
-| Retry/Fault | Không reuse stale identity hoặc gửi dữ liệu sai tenant |
+| Inbound SOAP | WSS4J verifies the exact Body/headers, trusts the signer, and enforces required actions |
+| Trusted bridge | Partner/tenant mapped from registry; authorities never read from SOAP input |
+| Business invocation | Properly scoped Spring Security context; method security executes |
+| Outbox commit | Job and identity references persisted safely and idempotently |
+| Async task submit | Explicit understanding of when context is captured, or avoiding context transfer |
+| Worker execution | Reauthorize against current partner/tenant/resource state |
+| Outbound SOAP | Dedicated service identity/delegated credentials with proper TLS/WS-Security |
+| Retry/Fault | Never reuse stale identities or send data to the wrong tenant |
 
-### 16.3. Cách sửa theo hướng ổn định
+### 16.3. Stable Remediation Approach
 
-1. **Không dùng** `MODE_GLOBAL` hay `MODE_INHERITABLETHREADLOCAL` như cơ chế propagation cho thread pool.
-2. Với task ngắn trong cùng request, dùng `DelegatingSecurityContextAsyncTaskExecutor` hoặc wrapper tương đương đã kiểm thử.
-3. Chỉ submit task sau khi trusted bridge/method security đã thực hiện phần chính sách phù hợp.
-4. Với job kéo dài, chỉ lưu **verified identity references**, không serialize Authentication/credentials.
-5. Worker dùng service principal riêng cho downstream, đồng thời reauthorize delegated business operation theo registry hiện tại.
-6. Đặt TTL/idempotency/revocation controls, đặc biệt với callback chứa tài liệu nhạy cảm.
-7. Test request A/B liên tiếp trên reused worker threads, exception cleanup và revoked partner.
-8. Ghi audit rõ **source identity**, **effective business identity** và **worker service identity**.
+1. **Never use** `MODE_GLOBAL` or `MODE_INHERITABLETHREADLOCAL` as a propagation mechanism for thread pools.
+2. For short tasks within the same request, use `DelegatingSecurityContextAsyncTaskExecutor` or a tested equivalent wrapper.
+3. Submit tasks only after the trusted bridge and method security have enforced their policies.
+4. For long-lived jobs, store only **verified identity references**, never serialized `Authentication`/credentials.
+5. Have the worker authenticate with its own service principal downstream while reauthorizing the delegated business operation against the live registry.
+6. Set TTL/idempotency/revocation controls, especially for callbacks carrying sensitive documents.
+7. Test sequential A/B requests on reused worker threads, exception cleanup, and revoked partners.
+8. Audit **source identity**, **effective business identity**, and **worker service identity** explicitly.
 
-### 16.4. Một thiết kế sửa lỗi có thể kiểm thử
+### 16.4. A Testable Remediation Design
 
 ~~~mermaid
 flowchart TB
@@ -1304,210 +1304,210 @@ flowchart TB
     G -->|Denied/revoked| I["Stop / dead-letter / audit"]
 ~~~
 
-Nghiệm thu yêu cầu:
+Acceptance requirements:
 
-- Valid request chỉ gọi business một lần; invalid signature hoặc cross-tenant resource **không tạo job**.
-- Job xử lý sau khi partner bị suspend không thực hiện external callback trái policy.
-- Worker context không giữ request A sau khi task hoàn tất, kể cả exception.
-- Outbound callback đúng partner/tenant, TLS/WS-Security profile và `RelatesTo`/correlation.
-- Test dùng chính runtime/executor configuration thực, không chỉ gọi `@Async` method trực tiếp như hàm đồng bộ.
+- Valid requests invoke business logic once; invalid signatures or cross-tenant resources **create zero jobs**.
+- Jobs processed after a partner is suspended never fire unauthorized external callbacks.
+- Worker context never retains request A once the task finishes, even on exceptions.
+- Outbound callbacks match the partner/tenant, TLS/WS-Security profile, and `RelatesTo`/correlation.
+- Tests exercise the real runtime/executor configuration rather than calling `@Async` methods synchronously.
 
-### 16.5. Nếu còn một legacy route không đi qua WSS4J
+### 16.5. If a Legacy Route Still Bypasses WSS4J
 
-Đây là một rủi ro **khác** nhưng có thể cộng hưởng với stale context. Nếu legacy SOAP URL bỏ qua WSS4J, một caller chưa xác thực có thể vào business khi code kiểm `Authentication` cũ/có sẵn. Cần khóa route và kiểm thử toàn bộ ingress paths, không chỉ sửa async executor.
+This is a **separate** risk that compounds stale contexts. If a legacy SOAP URL bypasses WSS4J, an unauthenticated caller could enter business logic while code picks up an old/pre-existing `Authentication`. Lock down all routes and test every ingress path rather than only fixing the async executor.
 
-## 17. Bài tập tự luyện kèm đáp án
+## 17. Self-Study Exercises With Answers
 
-### Bài 1 — Authentication có khác SecurityContext không?
+### Exercise 1 — Are Authentication and SecurityContext the Same?
 
-Một developer nói “đã dùng `@EnableMethodSecurity` nên Spring tự xác thực mọi SOAP request”. Đúng không?
+A developer says "we enabled `@EnableMethodSecurity`, so Spring automatically authenticates every SOAP request." Is that true?
 
-**Đáp án:** Không. Method security chỉ áp dụng authorization theo context; HTTP/mTLS hoặc WSS4J phải authenticate trước, và identity bridge phải tạo `Authentication` đáng tin ở đúng scope.
+**Answer:** No. Method security only enforces authorization against an existing context; HTTP/mTLS or WSS4J must authenticate first, and an identity bridge must supply a trusted `Authentication` in the right scope.
 
-### Bài 2 — WSS4J verify thành công, Authentication lại null
+### Exercise 2 — WSS4J Verification Succeeds, Authentication Is Null
 
-SOAP request có chữ ký hợp lệ, nhưng service đọc `SecurityContextHolder.getContext().getAuthentication()` bằng null. Có được bỏ `@PreAuthorize` không?
+A SOAP request carries a valid signature, yet the service reads `SecurityContextHolder.getContext().getAuthentication()` as null. Can we remove `@PreAuthorize`?
 
-**Đáp án:** Không. Xác định WS-Security integration đã chuyển verified signer sang Spring Authentication chưa; thiết kế trusted bridge rồi test đến method security. Không lấy username từ raw SOAP Header để chữa tạm.
+**Answer:** No. Check whether the WS-Security integration bridges the verified signer into Spring `Authentication`; design a trusted bridge and test through method security. Never read a username from a raw SOAP Header as a workaround.
 
-### Bài 3 — isAuthenticated bằng true với anonymous
+### Exercise 3 — isAuthenticated Returns True for Anonymous
 
-Một `AnonymousAuthenticationToken` trả `isAuthenticated() == true`. Có thể cho `CancelOrder` chạy không?
+An `AnonymousAuthenticationToken` returns `isAuthenticated() == true`. Should `CancelOrder` be allowed to run?
 
-**Đáp án:** Không. Không coi cờ đó là business authentication proof. Cần authorization policy phân biệt anonymous, authorities và resource ownership, cùng required SOAP security actions.
+**Answer:** No. Never treat that boolean as business authentication proof. Enforce authorization policies distinguishing anonymous tokens, authorities, and resource ownership, alongside required SOAP security actions.
 
-### Bài 4 — TLS gateway khác SOAP signer
+### Exercise 4 — TLS Gateway Differs From SOAP Signer
 
-TLS peer là gateway G, SOAP signer là partner A. Có bắt buộc hai tên phải giống nhau không?
+The TLS peer is gateway G, while the SOAP signer is partner A. Must the two names be identical?
 
-**Đáp án:** Không nếu có delegation/trust model hợp lệ. Nhưng phải xác minh gateway, SOAP signer, quyền đại diện và tenant binding; không mặc định dùng danh tính bất kỳ hoặc bỏ kiểm soát.
+**Answer:** Not if a valid delegation/trust model exists. Still, you must verify the gateway, SOAP signer, delegation authority, and tenant binding—never blindly accept arbitrary identities or skip checks.
 
-### Bài 5 — Tạo PreAuthenticatedAuthenticationToken
+### Exercise 5 — Creating PreAuthenticatedAuthenticationToken
 
-Có thể tạo token 3 tham số với role Admin ngay từ SOAP field `<Role>ADMIN</Role>` rồi set vào context không?
+Can we create a 3-argument token with Admin role directly from SOAP field `<Role>ADMIN</Role>` and put it into the context?
 
-**Đáp án:** Không. Đó là identity spoofing. Pre-authentication chỉ hợp lệ khi caller đã được tầng tin cậy xác minh, và authorities phải đến từ registry/chính sách do server kiểm soát.
+**Answer:** No. That is identity spoofing. Pre-authentication is valid only once a trusted layer has verified the caller, and authorities must come from server-controlled registries/policies.
 
-### Bài 6 — @PreAuthorize không chạy
+### Exercise 6 — @PreAuthorize Does Not Run
 
-Method `submitOrder` có `@PreAuthorize` nhưng test gọi `new OrderService(...).submitOrder(...)` vẫn chạy. Vì sao?
+Method `submitOrder` has `@PreAuthorize`, yet a test calling `new OrderService(...).submitOrder(...)` executes unimpeded. Why?
 
-**Đáp án:** Test gọi object tạo trực tiếp, không qua Spring-managed proxy. Cần test đúng bean/proxy, `@EnableMethodSecurity` và tránh self-invocation bypass.
+**Answer:** The test called a directly instantiated object rather than the Spring-managed proxy. Test via the Spring bean/proxy with `@EnableMethodSecurity` and avoid self-invocation bypasses.
 
-### Bài 7 — Thread pool sau khi request kết thúc
+### Exercise 7 — Thread Pool After Request Ends
 
-Một worker thread còn mang `Authentication` từ request A; request B chạy trên cùng thread. Rủi ro?
+A worker thread still holds `Authentication` from request A when request B runs on that thread. What is the risk?
 
-**Đáp án:** Cross-request identity leak, nhầm authorization/audit và có thể cross-tenant side effect. Dùng scoped cleanup/restore, executor wrappers hoặc explicit identity context với tests concurrent.
+**Answer:** Cross-request identity leakage, wrong authorization/auditing, and potential cross-tenant side effects. Use scoped cleanup/restore, executor wrappers, or explicit identity contexts with concurrency tests.
 
-### Bài 8 — Dùng InheritableThreadLocal
+### Exercise 8 — Using InheritableThreadLocal
 
-Developer bật `MODE_INHERITABLETHREADLOCAL` vì `@Async` không thấy context. Có phải giải pháp tổng quát?
+A developer enables `MODE_INHERITABLETHREADLOCAL` because `@Async` loses context. Is this a general solution?
 
-**Đáp án:** Không. Thread pool reuse có thể giữ danh tính cũ hoặc không capture identity đúng task. Ưu tiên `DelegatingSecurityContextAsyncTaskExecutor` cho task ngắn hoặc identity references/re-auth ở durable jobs.
+**Answer:** No. Thread-pool reuse can retain stale identities or fail to capture the right task identity. Prefer `DelegatingSecurityContextAsyncTaskExecutor` for short tasks or identity references + reauthorization for durable jobs.
 
-### Bài 9 — Response signer không còn trong SecurityContext
+### Exercise 9 — Response Signer Missing From SecurityContext
 
-Sau khi endpoint return, bridge restore HTTP context và response interceptor không thấy SOAP signer. Có nên bỏ cleanup để giữ signer đến khi response gửi xong không?
+After the endpoint returns, the bridge restores the HTTP context and the response interceptor no longer sees the SOAP signer. Should we omit cleanup until the response finishes sending?
 
-**Đáp án:** Không mặc định. Dùng trusted message-scoped metadata cho response signing/correlation theo policy, tránh thread-local identity leak. Phân biệt signer request với server key dùng ký response.
+**Answer:** Not by default. Use trusted message-scoped metadata for response signing/correlation per policy to avoid thread-local identity leaks. Distinguish the request signer from the server key used to sign responses.
 
-### Bài 10 — @WithMockUser pass
+### Exercise 10 — @WithMockUser Passes
 
-Test với `@WithMockUser(username="partner-a", authorities="ORDER_WRITE")` thành công. Có chứng minh SOAP signature đã verify đúng không?
+A test with `@WithMockUser(username="partner-a", authorities="ORDER_WRITE")` passes. Does that prove SOAP signature verification works?
 
-**Đáp án:** Không. Test chỉ gán mock Authentication để thử authorization. Cần real HTTP/SOAP integration test với signed request và WSS4J, signer trust, Body coverage, gateway/mTLS nếu yêu cầu.
+**Answer:** No. That test injects a mock `Authentication` solely to exercise authorization. You need real HTTP/SOAP integration tests with signed requests, WSS4J, signer trust, Body coverage, and gateway/mTLS if required.
 
-### Bài 11 — SOAP payload chứa tenant khác
+### Exercise 11 — SOAP Payload Specifies Another Tenant
 
-Principal verified là A nhưng Body gửi `tenantId=B` và `orderId` thuộc B. Server nên làm gì?
+The verified principal is A, yet the Body contains `tenantId=B` and an `orderId` owned by B. What should the server do?
 
-**Đáp án:** Từ chối trừ khi có delegation/authorization rõ. Không tạo `Authentication` cho B từ field Body; so owner tại authoritative data store và business method security.
+**Answer:** Reject unless explicit delegation/authorization permits it. Never construct an `Authentication` for B from Body fields; check ownership in an authoritative data store and business method security.
 
-### Bài 12 — Token bị revoke sau khi job vào queue
+### Exercise 12 — Token Revoked After Job Enqueued
 
-Một worker dùng serialized Authentication được lưu hai giờ trước để gửi tài liệu cho đối tác vừa bị suspend. Có an toàn không?
+A worker uses a serialized `Authentication` saved two hours earlier to send documents for a recently suspended partner. Is that safe?
 
-**Đáp án:** Không. Outbox chỉ nên lưu verified identity references, expiry/policy version; worker xác thực service principal riêng và reauthorize partner/resource/destination tại lúc thực thi.
+**Answer:** No. Outboxes should store only verified identity references, expiry, and policy versions; workers authenticate with their own service principals and reauthorize the partner/resource/destination at execution time.
 
-### Bài 13 — mTLS pass nhưng thiếu WS-Security Header
+### Exercise 13 — mTLS Passes but WS-Security Header Is Missing
 
-HTTP security đã authenticated client, nhưng operation yêu cầu Signed Body và Timestamp. Server có thể xử lý Body không ký không?
+HTTP security authenticated the client, yet the operation requires a Signed Body and Timestamp. Can the server process an unsigned Body?
 
-**Đáp án:** Không. HTTP mTLS và WS-Security bảo vệ các khía cạnh khác nhau; required message-level security vẫn bắt buộc theo contract.
+**Answer:** No. HTTP mTLS and WS-Security protect different layers; required message-level security remains mandatory per contract.
 
-### Bài 14 — Authentication trong SOAP Fault
+### Exercise 14 — Authentication Inside a SOAP Fault
 
-Request signature không hợp lệ nhưng Fault handler gán principal theo UsernameToken để ghi audit. Có vấn đề gì?
+A request has an invalid signature, yet the Fault handler assigns a principal from UsernameToken for auditing. Is that problematic?
 
-**Đáp án:** Có. UsernameToken chưa verified không phải trusted principal. Ghi denied reason/correlation ID server-managed; không dùng untrusted identity cho authorization hoặc log như đã xác thực.
+**Answer:** Yes. An unverified UsernameToken is not a trusted principal. Log a server-managed denied reason and correlation ID; never use an untrusted identity for authorization or log it as authenticated.
 
-## 18. Checklist kiểm chứng Authentication, SecurityContext và đường truyền danh tính
+## 18. Checklist for Verifying Authentication, SecurityContext, and Identity Propagation
 
-### 18.1. Hợp đồng bảo mật và định nghĩa danh tính
+### 18.1. Security Contract and Identity Definition
 
-- [ ] Mỗi SOAP operation xác định rõ cơ chế authentication: HTTP Basic, direct mTLS, gateway mTLS, WS-Security UsernameToken, SOAP X.509 Signature hoặc kết hợp.
-- [ ] XSD/WSDL/WS-SecurityPolicy mô tả rõ required actions, signed parts, encrypted parts, timestamp/replay.
-- [ ] Có bản đồ **transport principal → message signer → effective business principal**.
-- [ ] Nếu gateway ký/chuyển tiếp thay client, delegation policy được phê duyệt và có audit.
-- [ ] Partner/tenant/resource mapping được tra từ registry/DB do server quản lý.
-- [ ] Không dùng `SOAPAction`, `MessageID`, `ReplyTo` hay `tenantId` tự khai làm bằng chứng authentication.
-- [ ] Quyền riêng cho đọc, ghi, hủy, tải tài liệu và callback đã được quy định.
-- [ ] Trạng thái revoked/suspended/expired của partner và keys được kiểm tra theo policy.
-- [ ] Không tự cấp role/authority từ SOAP Header hoặc unsigned JWT claims.
-- [ ] Một authenticated principal không tự được phép truy cập resource của tenant khác.
+- [ ] Every SOAP operation explicitly specifies its authentication mechanism: HTTP Basic, direct mTLS, gateway mTLS, WS-Security UsernameToken, SOAP X.509 Signature, or a combination.
+- [ ] XSD/WSDL/WS-SecurityPolicy clearly define required actions, signed parts, encrypted parts, and timestamp/replay rules.
+- [ ] A documented map exists for **transport principal → message signer → effective business principal**.
+- [ ] If a gateway signs or relays on behalf of clients, delegation policy is approved and audited.
+- [ ] Partner/tenant/resource mappings are resolved from a server-managed registry/DB.
+- [ ] Self-declared `SOAPAction`, `MessageID`, `ReplyTo`, or `tenantId` are never used as authentication proof.
+- [ ] Separate permissions are defined for read, write, cancel, document download, and callback actions.
+- [ ] Partner and key revoked/suspended/expired states are checked per policy.
+- [ ] Roles/authorities are never granted from SOAP Headers or unsigned JWT claims.
+- [ ] An authenticated principal cannot automatically access another tenant's resources.
 
-### 18.2. HTTP/TLS và Spring Security filter chain
+### 18.2. HTTP/TLS and Spring Security Filter Chain
 
-- [ ] Biết rõ `MessageDispatcherServlet` được map tới những HTTP paths nào.
-- [ ] `SecurityFilterChain` match đúng tất cả protected paths và aliases.
-- [ ] Nếu mTLS bắt buộc, container/gateway **thực sự yêu cầu client certificate**.
-- [ ] Certificate chain và trust/hostname policies được kiểm chứng, không dùng trust-all.
-- [ ] X.509/HTTP AuthenticationProvider map certificate/token tới chính xác principal.
-- [ ] Nếu proxy terminate mTLS, backend chặn direct bypass và chỉ nhận protected identity metadata.
-- [ ] HTTP `SecurityContext` tồn tại trong request thread khi phương thức HTTP authentication thành công.
-- [ ] Không để mặc định `permitAll` vô tình mở SOAP endpoints thiếu WSS4J enforcement.
-- [ ] Nếu WS-Security-only, HTTP policy cho phép đưa SOAP đến verifier nhưng không cho unverified business execution.
-- [ ] CSRF/session/`STATELESS` chính sách được thiết kế riêng cho SOAP M2M thay vì tắt bảo mật toàn hệ thống.
-- [ ] Hệ thống nhiều `SecurityFilterChain` có integration tests cho matcher order/coverage.
+- [ ] Exact HTTP paths mapped to `MessageDispatcherServlet` are documented.
+- [ ] `SecurityFilterChain` matches all protected paths and aliases accurately.
+- [ ] If mTLS is required, the container/gateway **actively enforces client certificates**.
+- [ ] Certificate chains and trust/hostname policies are verified; never use trust-all.
+- [ ] X.509/HTTP `AuthenticationProvider` maps certificates/tokens to the right principals.
+- [ ] If a proxy terminates mTLS, the backend blocks direct bypasses and accepts only protected identity metadata.
+- [ ] HTTP `SecurityContext` exists on the request thread when HTTP authentication succeeds.
+- [ ] No default `permitAll` accidentally leaves SOAP endpoints open without WSS4J enforcement.
+- [ ] If WS-Security-only, HTTP policy passes SOAP through to the verifier without allowing unverified business execution.
+- [ ] CSRF/session/`STATELESS` policies are tailored to M2M SOAP rather than disabling security globally.
+- [ ] Multi-`SecurityFilterChain` apps have integration tests verifying matcher precedence and coverage.
 
-### 18.3. WS-Security và trusted identity bridge
+### 18.3. WS-Security and Trusted Identity Bridge
 
-- [ ] WSS4J interceptor thực chạy trên **mọi protected SOAP operation**.
-- [ ] Request không có `wsse:Security` hoặc thiếu required actions bị từ chối.
-- [ ] Signature phải bao phủ **đúng SOAP Body và required Headers** mà business sử dụng.
-- [ ] Signature/reference IDs, signer certificate trust, Timestamp/nonce/replay được xác minh theo policy.
-- [ ] Không bị bypass do malformed XML, actor/role khác, SOAP 1.1/1.2 hay alternate endpoint mapping.
-- [ ] Verified identity được lấy từ **security stack result**, không từ raw XML.
-- [ ] Bridge chỉ nhận trusted evidence có provenance và không công khai factory tạo “verified” cho untrusted caller.
-- [ ] `AuthenticationManager`/pre-auth provider xác nhận signer/partner/tenant và trạng thái còn hiệu lực.
-- [ ] Authorities được cấp từ authoritative registry, không từ SOAP payload.
-- [ ] Thiếu verifier/Crypto/registry không chuyển sang guest/fallback; **fail closed**.
-- [ ] Nếu dùng Spring-WS/Spring Security integration sẵn, đã kiểm chứng nó tạo context sau successful verification, không chỉ header presence.
-- [ ] Không có hai bridge vô tình ghi đè một principal mạnh bằng principal yếu hơn.
+- [ ] WSS4J interceptor executes on **every protected SOAP operation**.
+- [ ] Requests missing `wsse:Security` or required actions are rejected.
+- [ ] Signatures cover the **exact SOAP Body and required Headers** consumed by business logic.
+- [ ] Signature/reference IDs, signer certificate trust, and Timestamp/nonce/replay checks conform to policy.
+- [ ] No bypasses via malformed XML, alternate actor/role, SOAP 1.1/1.2 variants, or alternate endpoint mappings.
+- [ ] Verified identity comes strictly from the **security stack result**, never raw XML.
+- [ ] The bridge accepts only trusted evidence with verified provenance and exposes no public factory allowing untrusted callers to forge "verified" identities.
+- [ ] `AuthenticationManager`/pre-auth provider validates active signer/partner/tenant state.
+- [ ] Authorities come from an authoritative registry, never from the SOAP payload.
+- [ ] Missing verifiers/Crypto/registries never degrade to guest/fallback—**fail closed**.
+- [ ] If using built-in Spring-WS/Spring Security integration, verified it creates the context only after successful verification rather than mere header presence.
+- [ ] Two bridges cannot inadvertently overwrite a stronger principal with a weaker one.
 
-### 18.4. SecurityContext và method authorization
+### 18.4. SecurityContext and Method Authorization
 
-- [ ] `Authentication#getPrincipal()` / `getName()` đại diện đúng effective business principal.
-- [ ] Không dùng `auth != null && auth.isAuthenticated()` làm gate duy nhất; nhận diện anonymous authentication.
-- [ ] `SecurityContextHolder` được đặt trong đúng request/thread sau verification.
-- [ ] Dùng `SecurityContextHolder.createEmptyContext()` thay vì sửa shared context tùy tiện.
-- [ ] Mọi custom scope setContext có `finally` restore/cleanup kể cả khi exception.
-- [ ] Không giữ principal trong singleton mutable field hoặc global static.
-- [ ] Có `@EnableMethodSecurity` và service được gọi qua Spring-managed proxy.
-- [ ] Không có self-invocation làm bỏ qua `@PreAuthorize`.
-- [ ] Authorities như `ORDER_WRITE` không thay resource ownership/tenant checks.
-- [ ] Authorization được kiểm sát transaction/business state đối với operations có side effects.
-- [ ] Không có request A lưu lại context cho request B sau khi response/Fault hoàn tất.
-- [ ] Không dùng `MODE_GLOBAL` hay `MODE_INHERITABLETHREADLOCAL` làm giải pháp propagation cho thread pool.
+- [ ] `Authentication#getPrincipal()` / `getName()` represents the exact effective business principal.
+- [ ] Never rely on `auth != null && auth.isAuthenticated()` alone; account for anonymous authentication.
+- [ ] `SecurityContextHolder` is populated on the right request/thread after verification.
+- [ ] Use `SecurityContextHolder.createEmptyContext()` rather than mutating potentially shared contexts.
+- [ ] Every custom scoped `setContext` uses `finally` restore/cleanup even on exceptions.
+- [ ] Never keep principals in singleton mutable fields or global statics.
+- [ ] `@EnableMethodSecurity` is enabled and services are invoked through Spring-managed proxies.
+- [ ] No self-invocation bypasses `@PreAuthorize`.
+- [ ] Authorities like `ORDER_WRITE` do not substitute for resource ownership/tenant checks.
+- [ ] Authorization aligns with transaction/business state for side-effecting operations.
+- [ ] Request A never leaves context behind for request B after response or Fault completion.
+- [ ] Never use `MODE_GLOBAL` or `MODE_INHERITABLETHREADLOCAL` as thread-pool propagation.
 
-### 18.5. Async, outbox và response
+### 18.5. Async, Outbox, and Responses
 
-- [ ] `@Async` tasks được submit đúng sau bridge/authorization khi cần danh tính hiện hành.
-- [ ] Executor propagation được cấu hình có kiểm thử cleanup và context isolation.
-- [ ] Task không có security context bị từ chối hoặc dùng identity riêng đúng policy; không lấy stale context.
-- [ ] Durable jobs lưu identity references/policy version/expiry, không serialize whole `SecurityContext`/credentials.
-- [ ] Worker reauthorize partner, tenant, resource và callback destination tại thời điểm chạy.
-- [ ] Có idempotency/retry/TTL/dead-letter rules cho asynchronous side effects.
-- [ ] Outbound SOAP client dùng service/delegated identity hợp lệ; không copy raw UsernameToken hoặc signature từ inbound.
-- [ ] Response signing và Fault handling dùng trusted message-scoped metadata đúng vòng đời.
-- [ ] Normal response/Modeled Fault được verify theo WS-SecurityPolicy khi client nhận.
-- [ ] Fault của request chưa xác thực không dùng `FaultTo` chưa được authorize làm outbound URL.
-- [ ] Không lấy raw SOAP Headers từ request thất bại để tạo principal/audit identity.
+- [ ] `@Async` tasks are submitted only after bridging/authorization when current identity is required.
+- [ ] Executor propagation is configured and tested for cleanup and context isolation.
+- [ ] Tasks lacking a security context fail or use a policy-defined dedicated identity—never a stale context.
+- [ ] Durable jobs persist identity references/policy version/expiry rather than serializing whole `SecurityContext`/credentials.
+- [ ] Workers reauthorize partner, tenant, resource, and callback destination at execution time.
+- [ ] Asynchronous side effects enforce idempotency/retry/TTL/dead-letter rules.
+- [ ] Outbound SOAP clients use valid service/delegated identities; never copy raw inbound UsernameTokens or signatures.
+- [ ] Response signing and Fault handling use properly scoped, trusted message-level metadata.
+- [ ] Normal responses and Modeled Faults are verified against WS-SecurityPolicy by clients.
+- [ ] Faults for unauthenticated requests never treat an unauthorized `FaultTo` as an outbound URL.
+- [ ] Never extract raw SOAP Headers from failed requests to synthesize principals or audit identities.
 
-### 18.6. Regression tests tối thiểu trước phát hành
+### 18.6. Minimum Pre-Release Regression Tests
 
-- [ ] Valid SOAP signature/mTLS theo policy → Authentication đúng, business authorized.
-- [ ] Body hợp lệ nhưng `wsse:Security` thiếu → deny, **business calls = 0**.
-- [ ] Signature sai, signer untrusted/revoked, Timestamp hết hạn → deny.
-- [ ] Signature hợp lệ nhưng Body chưa ký → deny required signed coverage.
-- [ ] Principal A yêu cầu tài nguyên tenant B → method security deny.
-- [ ] HTTP filter chooses đúng chain cho mọi SOAP URLs/gateway aliases.
-- [ ] Test `@WithMockUser` chỉ được ghi nhận là method authorization test, không giả làm WSS4J test.
-- [ ] `MockWebServiceClient` tests không được dùng để khẳng định mTLS handshake success.
-- [ ] Có real HTTPS/SOAP integration tests với certificate/key fixtures test.
-- [ ] Test A/B context isolation khi request concurrent/reused threads và khi exception xảy ra.
-- [ ] Test async executor context propagation và cleanup sau normal/exceptional completion.
-- [ ] Test partner bị revoke khi job đang chờ queue → không phát sinh callback trái policy.
-- [ ] Test signed SOAP response/Fault được client verify trước sử dụng dữ liệu.
-- [ ] Test logs, metrics và SOAP Fault không chứa raw token, private key, signature, PII.
-- [ ] Test lại khi nâng Spring Security, Spring-WS, WSS4J, servlet container, JDK hoặc thay gateway topology.
+- [ ] Valid SOAP signature/mTLS per policy → correct `Authentication`, business authorized.
+- [ ] Schema-valid Body missing `wsse:Security` → denied, **business calls = 0**.
+- [ ] Invalid signature, untrusted/revoked signer, expired Timestamp → denied.
+- [ ] Valid signature leaving Body unsigned → denied for missing signed coverage.
+- [ ] Principal A requesting tenant B's resource → method security denies.
+- [ ] HTTP filters select the expected chain across all SOAP URLs/gateway aliases.
+- [ ] `@WithMockUser` tests are tracked strictly as method-authorization tests, never as WSS4J proofs.
+- [ ] `MockWebServiceClient` tests are never cited as proof of mTLS handshake success.
+- [ ] Real HTTPS/SOAP integration tests run using test certificate/key fixtures.
+- [ ] A/B context isolation tested under concurrent/reused threads and exceptions.
+- [ ] Async executor context propagation and cleanup tested for normal and exceptional completion.
+- [ ] Partner revoked while job is queued → no unauthorized callback occurs.
+- [ ] Signed SOAP responses/Faults verified by the client before consuming data.
+- [ ] Logs, metrics, and SOAP Faults confirmed free of raw tokens, private keys, signatures, and PII.
+- [ ] Re-tested when upgrading Spring Security, Spring-WS, WSS4J, servlet containers, JDKs, or changing gateway topology.
 
-### 18.7. Bảng quyết định nhanh
+### 18.7. Quick Decision Table
 
-| Nhu cầu | Thành phần hoặc hướng xử lý |
+| Need | Component or Approach |
 |---|---|
-| Xác thực HTTP request | `SecurityFilterChain`, authentication filter/provider |
-| Xác minh TLS client certificate | Servlet container/gateway TLS policy + Spring Security X.509 mapping |
-| Xác minh UsernameToken/SOAP Signature | WSS4J/WS-Security policy |
-| Đưa verified SOAP signer vào Spring Security | Trusted identity bridge + `AuthenticationManager`/provider |
-| Lấy principal trong bounded service invocation | `SecurityContextHolder` với scoped set/restore |
-| Kiểm tra role/operation | `@EnableMethodSecurity` và `@PreAuthorize` |
-| Kiểm tra order thuộc tenant | Authorization service/DB, không chỉ granted authority |
-| Truyền context sang task ngắn | `DelegatingSecurityContextAsyncTaskExecutor` hoặc tương đương |
-| Xử lý background job nhiều giờ | Identity reference + worker authentication + reauthorization |
-| Tránh lẫn identity giữa requests | Thread-local scope, `finally` cleanup, tests concurrent |
-| Xác minh bảo mật SOAP đã thực thi | Signed message integration tests + business side-effect assertions |
-| Điều tra sai context | Quan sát auth source, verified principal, context scope, thread boundary |
+| Authenticate HTTP requests | `SecurityFilterChain`, authentication filter/provider |
+| Verify TLS client certificates | Servlet container/gateway TLS policy + Spring Security X.509 mapping |
+| Verify UsernameToken/SOAP Signature | WSS4J / WS-Security policy |
+| Bring verified SOAP signer into Spring Security | Trusted identity bridge + `AuthenticationManager`/provider |
+| Access principal inside bounded service call | `SecurityContextHolder` with scoped set/restore |
+| Check role/operation permissions | `@EnableMethodSecurity` and `@PreAuthorize` |
+| Verify order belongs to tenant | Authorization service/DB, not granted authorities alone |
+| Propagate context to short-lived tasks | `DelegatingSecurityContextAsyncTaskExecutor` or equivalent |
+| Handle multi-hour background jobs | Identity references + worker authentication + reauthorization |
+| Prevent cross-request identity leaks | Thread-local scoping, `finally` cleanup, concurrency tests |
+| Prove SOAP security actually executed | Signed-message integration tests + business side-effect assertions |
+| Diagnose wrong context | Inspect auth source, verified principal, context scope, thread boundaries |
 
-**Ghi nhớ:** Một `Authentication` có ý nghĩa bảo mật khi được tạo từ **bằng chứng đã xác thực**, ánh xạ vào **đúng business principal và authorities**, đặt trong **đúng SecurityContext của lời gọi** và được sử dụng để kiểm tra **quyền trên tài nguyên cụ thể**. Spring Security HTTP filters, Spring-WS/WSS4J và business authorization là các lớp bổ sung, không tự thay thế nhau. Đường truyền danh tính phải được kiểm chứng cả lúc nhận SOAP, chuyển thread, ghi outbox, gửi callback và xử lý SOAP Fault; kết quả cần được chứng minh bằng negative tests rằng **không request nào thiếu xác minh được dùng quyền hoặc dữ liệu của request khác**.
+**Remember:** An `Authentication` is security-meaningful only when built from **verified evidence**, mapped to the **right business principal and authorities**, placed in the **right invocation `SecurityContext`**, and used to enforce **per-resource authorization**. Spring Security HTTP filters, Spring-WS/WSS4J, and business authorization are complementary layers, never mutual substitutes. Identity propagation must be verified across SOAP ingress, thread hops, outbox persistence, outbound callbacks, and SOAP Fault handling—and proven with negative tests showing that **no unverified request can ever act with another request's permissions or data**.

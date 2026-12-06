@@ -1,40 +1,40 @@
-# Aggregate và ranh giới thao tác nhất quán
+# Aggregates and Consistency Operation Boundaries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong chương **Mô hình tài nguyên** của module **INTEGRATION_API_REST**, aggregate giúp trả lời một câu hỏi quan trọng khi thiết kế API: **những dữ liệu nào phải cùng hợp lệ sau mỗi thao tác thành công?** Câu trả lời quyết định nơi đặt quy tắc nghiệp vụ, phạm vi giao dịch và cách kiểm soát cập nhật đồng thời.
+In the **Resource Modeling** chapter of the **INTEGRATION_API_REST** module, aggregates help answer a crucial API design question: **which pieces of data must be valid together after every successful operation?** The answer determines where business rules live, transaction scope, and how concurrent updates are controlled.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt resource HTTP, entity, aggregate và aggregate root.
-- Xác định ranh giới nhất quán từ các bất biến nghiệp vụ.
-- Thiết kế URI, phương thức và phản hồi HTTP phù hợp với ranh giới đó.
-- Giải thích khi nào cần một giao dịch cục bộ, kiểm soát phiên bản hoặc một quy trình liên tài nguyên có bù trừ.
+- Distinguish HTTP resources, entities, aggregates, and aggregate roots.
+- Identify consistency boundaries from business invariants.
+- Design URIs, HTTP methods, and responses aligned with those boundaries.
+- Explain when a local transaction, version control, or a cross-resource workflow with compensation is needed.
 
-Ví dụ xuyên suốt là API quản lý đơn hàng bằng Java/Spring hoặc công nghệ tương đương. Các quy tắc trong ví dụ được công bố rõ để bạn có thể thay đổi chúng cho miền nghiệp vụ của mình.
+The running example is an order management API in Java/Spring or equivalent technologies. The rules in the example are explicitly stated so you can adapt them to your own domain.
 
-## 1. Aggregate là ranh giới bảo vệ bất biến
+## 1. An Aggregate Is a Boundary That Protects Invariants
 
-### 1.1. Bất biến là gì?
+### 1.1. What Is an Invariant?
 
-**Bất biến nghiệp vụ** là điều kiện phải đúng ở những thời điểm mà hệ thống cam kết dữ liệu đã hợp lệ, chẳng hạn ngay sau khi một giao dịch thay đổi đơn hàng được commit.
+A **business invariant** is a condition that must hold true at points where the system commits valid data—for example, immediately after a transaction modifying an order commits.
 
-Giả sử hệ thống có các quy tắc:
+Suppose the system has these rules:
 
-1. Số lượng của mỗi dòng hàng phải là số nguyên từ 1 đến 99.
-2. Một đơn chỉ sử dụng một loại tiền tệ.
-3. Tổng tiền hàng bằng tổng `unitPrice × quantity` của các dòng. Ví dụ này chưa có thuế, phí giao hàng hoặc chiết khấu.
-4. Chỉ được sửa dòng hàng khi đơn ở trạng thái `DRAFT`.
-5. Chỉ được xác nhận đơn có ít nhất một dòng hàng.
-6. Sau khi xác nhận, các dòng hàng và giá chốt của đơn không được sửa bằng API chỉnh sửa đơn nháp.
+1. Each line item's quantity must be an integer from 1 to 99.
+2. An order uses only a single currency.
+3. The order total equals the sum of `unitPrice × quantity` across its lines. This example omits taxes, shipping fees, and discounts.
+4. Line items may only be edited when the order is in the `DRAFT` state.
+5. An order may only be confirmed if it has at least one line item.
+6. After confirmation, order line items and locked prices cannot be edited via the draft-editing API.
 
-Đây là những quy tắc phải được kiểm tra ở phía máy chủ. Việc frontend vô hiệu hóa nút sửa chỉ cải thiện trải nghiệm; nó không bảo vệ dữ liệu khỏi client khác hoặc hai request chạy đồng thời.
+These rules must be enforced on the server side. Disabling an edit button in the frontend only improves UX; it does not protect data from another client or two concurrent requests.
 
-### 1.2. Entity, aggregate và aggregate root
+### 1.2. Entity, Aggregate, and Aggregate Root
 
-**Entity** là đối tượng có danh tính được duy trì qua thời gian. `Order` và `OrderLine` đều có thể là entity: dòng hàng vẫn là cùng một dòng khi số lượng thay đổi.
+An **Entity** is an object whose identity persists over time. Both `Order` and `OrderLine` can be entities: a line item remains the same line when its quantity changes.
 
-**Aggregate** là một cụm đối tượng có ranh giới nhất quán được bảo vệ qua một đầu mối. Trong ví dụ:
+An **Aggregate** is a cluster of objects with a consistency boundary protected through a single entry point. In the example:
 
 ```text
 Order aggregate
@@ -46,89 +46,89 @@ Order aggregate
 │       └── OrderLine L2
 ```
 
-**Aggregate root** là entity làm đầu mối cho những thay đổi có thể ảnh hưởng đến các bất biến của cụm. Thay vì để bất kỳ đoạn code nào gọi `line.setQuantity(...)`, ứng dụng yêu cầu đơn hàng thực hiện thao tác như `order.changeLineQuantity(...)`. Đơn hàng biết trạng thái hiện tại và có thể từ chối thay đổi không hợp lệ.
+The **Aggregate root** is the entity acting as the entry point for changes that may affect the cluster's invariants. Instead of letting any code call `line.setQuantity(...)`, the application asks the order to execute an operation like `order.changeLineQuantity(...)`. The order knows its current state and can reject invalid changes.
 
-Trong mô hình này, cập nhật một dòng và tính lại tổng tiền của đơn là một thao tác nghiệp vụ thống nhất. Nếu cập nhật dòng thành công nhưng tính tổng thất bại, toàn bộ thay đổi phải rollback.
+In this model, updating a line and recalculating the order total is one unified business operation. If updating the line succeeds while recalculating the total fails, the entire change must roll back.
 
-### 1.3. Resource HTTP không đồng nghĩa với aggregate
+### 1.3. HTTP Resource Does Not Equal Aggregate
 
-Resource là thứ API cung cấp danh tính và biểu diễn qua HTTP. Aggregate là khái niệm mô hình miền, phục vụ tính đúng đắn khi thay đổi dữ liệu. Hai khái niệm thường liên quan nhưng không ánh xạ một-một bắt buộc.
+A resource is what the API exposes with identity and representations over HTTP. An aggregate is a domain-modeling concept serving correctness during data changes. The two concepts are often related, yet have no mandatory one-to-one mapping.
 
-| Khái niệm | Ví dụ | Ý nghĩa thiết kế |
+| Concept | Example | Design meaning |
 |---|---|---|
-| Resource HTTP | `/orders/O123` | Client có thể truy cập biểu diễn của một đơn |
-| Resource con | `/orders/O123/lines/L1` | API có thể cung cấp địa chỉ riêng cho dòng hàng |
-| Entity | `OrderLine` có ID `L1` | Dòng có danh tính trong mô hình miền |
-| Aggregate root | `Order` | Đầu mối bảo vệ quy tắc sửa dòng, tổng tiền và trạng thái |
-| Projection phục vụ đọc | `/customers/C7/order-summary` | Có thể kết hợp dữ liệu từ nhiều aggregate |
+| HTTP resource | `/orders/O123` | Clients can access a representation of an order |
+| Sub-resource | `/orders/O123/lines/L1` | The API can provide a dedicated address for a line item |
+| Entity | `OrderLine` with ID `L1` | A line has identity in the domain model |
+| Aggregate root | `Order` | Entry point protecting line-editing, total, and status rules |
+| Read projection | `/customers/C7/order-summary` | May combine data from multiple aggregates |
 
-URI lồng nhau thể hiện quan hệ mà API muốn công bố, nhưng **không tự tạo giao dịch, khóa hay ranh giới aggregate**. Ngược lại, một endpoint trả về đơn, khách hàng và sản phẩm trong cùng JSON cũng không khiến ba đối tượng trở thành một aggregate.
+Nested URIs express relationships the API chooses to publish, but **do not automatically create transactions, locks, or aggregate boundaries**. Conversely, an endpoint returning order, customer, and product data in the same JSON does not merge those three objects into one aggregate.
 
-Có thể cho phép ghi vào resource con, miễn là phần xử lý vẫn đi qua cơ chế bảo vệ bất biến của root. Điều cần kiểm soát là đường ghi dữ liệu, không phải số lượng endpoint.
+Writes to sub-resources can be allowed as long as processing still passes through the root's invariant protection. What must be controlled is the write path, not the endpoint count.
 
-## 2. Tìm ranh giới bằng câu hỏi nghiệp vụ
+## 2. Finding Boundaries Through Business Questions
 
-### 2.1. Bắt đầu từ thao tác và điều kiện phải cùng đúng
+### 2.1. Start from Operations and Conditions That Must Hold Together
 
-Với thao tác “đổi số lượng dòng L1”, hãy lần lượt hỏi:
+For the operation "change quantity of line L1", ask sequentially:
 
-1. Ai được sửa đơn này?
-2. Trạng thái nào cho phép sửa?
-3. Những giá trị nào phải được kiểm tra cùng nhau?
-4. Nếu xử lý lỗi giữa chừng, phần nào phải quay về trạng thái cũ?
-5. Nếu request khác đang xác nhận đơn, kết quả nào được chấp nhận?
+1. Who is allowed to edit this order?
+2. Which states allow editing?
+3. Which values must be validated together?
+4. If processing fails mid-way, what must revert to its prior state?
+5. If another request is confirming the order, which outcome is acceptable?
 
-Câu trả lời dẫn đến phạm vi thao tác: kiểm tra quyền, đọc trạng thái đơn, thay đổi số lượng, tính tổng và tăng phiên bản phải được phối hợp để không commit một trạng thái sai.
+The answers establish the operation's scope: checking permissions, reading order state, changing quantity, recalculating the total, and incrementing the version must be coordinated so an invalid state is never committed.
 
-Không nên bắt đầu bằng quy tắc “mỗi bảng là một aggregate”. Một aggregate có thể dùng nhiều bảng. Một bảng cũng có thể chứa nhiều aggregate độc lập.
+Do not start with a rule like "every table is an aggregate." One aggregate can span multiple tables. One table can also hold multiple independent aggregates.
 
-### 2.2. Ranh giới đề xuất cho ví dụ đơn hàng
+### 2.2. Proposed Boundaries for the Order Example
 
-| Dữ liệu | Thuộc `Order` aggregate? | Lý do trong ví dụ |
+| Data | Belongs to `Order` aggregate? | Reason in the example |
 |---|---|---|
-| Trạng thái đơn | Có | Chi phối thao tác chỉnh sửa và xác nhận |
-| Dòng hàng và số lượng | Có | Phải nhất quán với trạng thái và tổng tiền |
-| Đơn giá được chốt cho dòng | Có | Đơn cần giữ lại giá đã áp dụng |
-| Tổng tiền hàng | Có | Phải khớp các dòng đã lưu |
-| Hồ sơ khách hàng hiện tại | Không | Có vòng đời và thao tác cập nhật riêng |
-| Danh mục sản phẩm hiện tại | Không | Sản phẩm có thể đổi tên hoặc đổi giá độc lập |
-| Tồn kho của sản phẩm | Không | Nhiều đơn cùng cạnh tranh một nguồn tồn kho |
-| Giao dịch thanh toán | Không | Có vòng đời, nhà cung cấp và lỗi riêng |
+| Order status | Yes | Governs editing and confirmation operations |
+| Line items and quantities | Yes | Must stay consistent with status and total amount |
+| Unit price locked for a line | Yes | The order must preserve the applied price |
+| Order total amount | Yes | Must match the persisted lines |
+| Current customer profile | No | Has its own lifecycle and update operations |
+| Current product catalog | No | Products can change names or prices independently |
+| Product inventory | No | Multiple orders compete for the same stock pool |
+| Payment transactions | No | Have their own lifecycle, providers, and errors |
 
-Đơn có thể giữ `customerId`, `productId` và các giá trị chụp tại thời điểm mua như tên hàng, đơn giá hoặc địa chỉ giao hàng. Tham chiếu theo ID không bắt buộc phải nạp toàn bộ aggregate khác mỗi lần sửa đơn.
+An order can hold `customerId`, `productId`, and snapshot values taken at purchase time such as item name, unit price, or shipping address. Referencing by ID avoids having to load entire other aggregates on every order edit.
 
-Trong ví dụ, máy chủ chọn đơn giá và lưu nó vào dòng hàng; client không được tự ghi đè `unitPrice` hay `total`. Nếu nghiệp vụ yêu cầu áp dụng bảng giá mới khi xác nhận đơn, việc định giá lại phải được mô tả thành quy tắc riêng. Không thể mặc nhiên cho rằng giá chốt luôn bằng giá hiện tại trong danh mục.
+In the example, the server selects the unit price and stores it on the line item; clients cannot overwrite `unitPrice` or `total`. If the domain requires applying a new price list upon confirmation, repricing must be documented as a separate rule. Never assume locked prices always equal live catalog prices.
 
-### 2.3. Aggregate nên vừa đủ để giữ đúng quy tắc
+### 2.3. An Aggregate Should Be Just Large Enough to Uphold Rules
 
-Aggregate quá lớn gây nhiều tranh chấp khóa, tải dữ liệu nặng và tăng số request thất bại do cạnh tranh phiên bản. Ví dụ, gom khách hàng và toàn bộ lịch sử mua hàng thành một aggregate có thể khiến sửa số điện thoại cạnh tranh với thao tác tạo đơn mới.
+Overly large aggregates cause heavy lock contention, large data loads, and high version-conflict failure rates. For example, bundling a customer and their entire purchase history into one aggregate could cause updating a phone number to conflict with placing a new order.
 
-Aggregate quá nhỏ lại đẩy quy tắc nhất quán ra nhiều nơi. Tách mỗi dòng thành một aggregate độc lập nhưng vẫn yêu cầu mọi lần sửa dòng phải đồng thời bảo đảm tổng tiền và trạng thái đơn sẽ tạo ra nhu cầu phối hợp phức tạp.
+Overly small aggregates scatter consistency rules across multiple places. Making each line item an independent aggregate while still requiring every line edit to guarantee order total and order status forces complex coordination.
 
-Hãy xem xét cả tần suất cập nhật, số lượng phần tử và mức cạnh tranh. Một đơn hàng giới hạn vài chục dòng có đặc điểm khác một danh sách có hàng triệu phần tử. Nếu mô hình tăng trưởng khiến việc kiểm tra bất biến quá đắt, cần xem lại cả ranh giới lẫn chính quy tắc nghiệp vụ, không chỉ đổi tên lớp.
+Consider update frequency, element count, and contention levels. An order limited to a few dozen lines behaves differently from a list of millions of items. If model growth makes invariant checks too expensive, revisit both the boundaries and the business rules themselves, not just class names.
 
-## 3. Chuyển ranh giới miền thành hợp đồng REST
+## 3. Translating Domain Boundaries into a REST Contract
 
-### 3.1. Endpoint phải làm rõ điều client được thay đổi
+### 3.1. Endpoints Must Clarify What Clients Can Change
 
-Một thiết kế có thể là:
+One design could be:
 
-| Thao tác | Endpoint | Hành vi và phản hồi minh họa |
+| Operation | Endpoint | Illustrative behavior and response |
 |---|---|---|
-| Đọc đơn | `GET /orders/{orderId}` | `200 OK`, biểu diễn đơn và `ETag` |
-| Tạo đơn nháp | `POST /orders` | `201 Created`, `Location` trỏ tới đơn mới |
-| Thêm dòng | `POST /orders/{orderId}/lines` | `201 Created`, `Location` trỏ tới dòng mới |
-| Sửa số lượng dòng | `PATCH /orders/{orderId}/lines/{lineId}` | `204 No Content` sau khi commit |
-| Xóa dòng | `DELETE /orders/{orderId}/lines/{lineId}` | `204 No Content` sau khi commit |
-| Tạo xác nhận đơn | `POST /orders/{orderId}/confirmations` | `201 Created` nếu tạo một resource xác nhận bền vững |
+| Read order | `GET /orders/{orderId}` | `200 OK`, order representation and `ETag` |
+| Create draft order | `POST /orders` | `201 Created`, `Location` pointing to the new order |
+| Add line item | `POST /orders/{orderId}/lines` | `201 Created`, `Location` pointing to the new line |
+| Update line quantity | `PATCH /orders/{orderId}/lines/{lineId}` | `204 No Content` after commit |
+| Delete line item | `DELETE /orders/{orderId}/lines/{lineId}` | `204 No Content` after commit |
+| Create order confirmation | `POST /orders/{orderId}/confirmations` | `201 Created` if creating a durable confirmation resource |
 
-Ở hàng cuối, `confirmation` phải thực sự có ý nghĩa trong hợp đồng: có danh tính, trạng thái hoặc thông tin xác nhận mà client có thể truy cập. Không nên thêm danh từ giả chỉ để che một lời gọi hàm.
+In the last row, `confirmation` must truly carry meaning in the contract: having an identity, status, or confirmation details accessible to the client. Do not invent fake nouns just to disguise an RPC call.
 
-Một API khác có thể biểu diễn chuyển trạng thái bằng cập nhật resource đơn. Khi đó cần định nghĩa rõ các chuyển trạng thái hợp lệ và trường nào client được gửi. Điều cốt lõi là chuyển trạng thái vẫn đi qua cùng cơ chế bảo vệ aggregate.
+Another API might represent state transitions by updating the order resource. In that case, clearly define valid transitions and which fields clients may submit. The core principle is that state transitions still go through the same aggregate protection mechanism.
 
-### 3.2. DTO ghi dữ liệu phải hẹp hơn biểu diễn đọc
+### 3.2. Write DTOs Must Be Narrower Than Read Representations
 
-Ví dụ hợp đồng cho thao tác sửa dòng:
+Example contract for editing a line item:
 
 ```http
 PATCH /orders/O123/lines/L1 HTTP/1.1
@@ -140,11 +140,11 @@ If-Match: "line-L1-v4"
 }
 ```
 
-Với JSON Merge Patch, thuộc tính không xuất hiện được giữ nguyên; giá trị `null` mang ý nghĩa loại bỏ thuộc tính. API này quy định `quantity` là thuộc tính bắt buộc của dòng, vì vậy gửi `"quantity": null` bị từ chối. `status`, `unitPrice`, `total` và thuộc tính không được hỗ trợ cũng bị từ chối; không ánh xạ toàn bộ JSON vào entity bằng cơ chế gán thuộc tính tự động.
+With JSON Merge Patch, omitted properties remain unchanged; `null` means removing the property. This API defines `quantity` as a required property on a line, so sending `"quantity": null` is rejected. `status`, `unitPrice`, `total`, and unsupported properties are also rejected; never bind arbitrary JSON straight into entities via automatic property assignment.
 
-Trong ví dụ này, `If-Match` trên URI dòng dùng validator của **resource dòng**. Phần sau sẽ giải thích cách gắn validator đó với phiên bản aggregate để đồng thời bảo vệ trạng thái đơn.
+In this example, `If-Match` on the line URI uses the **line resource's** validator. The next section explains how to tie that validator to the aggregate version to simultaneously protect order status.
 
-Ví dụ biểu diễn đọc của đơn:
+Example read representation of an order:
 
 ```json
 {
@@ -164,50 +164,50 @@ Ví dụ biểu diễn đọc của đơn:
 }
 ```
 
-Phản hồi này chưa có phân trang dòng hàng. Nếu API phân trang một tập con của dòng, `total` phải được định nghĩa là tổng toàn đơn; không để client hiểu đó là tổng các dòng đang xuất hiện trên trang.
+This response does not paginate line items. If an API paginates a subset of lines, `total` must be defined as the whole order's total; do not let clients mistake it for the sum of lines appearing on the current page.
 
-### 3.3. Ghi nhiều trường có quan hệ trong một thao tác
+### 3.3. Writing Related Fields Together in One Operation
 
-Nếu một quy tắc yêu cầu hai giá trị thay đổi đồng thời, hợp đồng phải có cách gửi chúng trong cùng thao tác nghiệp vụ. Ví dụ, thay đổi `shippingMethod` có thể yêu cầu tính lại phí và tổng thanh toán. Để client tự lần lượt ghi từng trường dễ tạo trạng thái trung gian không hợp lệ.
+If a rule requires two values to change simultaneously, the contract must provide a way to send them in the same business operation. For example, changing `shippingMethod` may require recalculating shipping fees and payment totals. Having clients update each field one by one easily creates invalid intermediate states.
 
-Một request có thể chứa nhiều thay đổi trong cùng aggregate và được xử lý nguyên tử. Tuy nhiên, một HTTP request chứa nhiều aggregate hoặc nhiều lệnh không tự bảo đảm nguyên tử; API phải công bố rõ phạm vi thành công hoặc thất bại.
+One request can hold multiple changes within the same aggregate and be processed atomically. However, an HTTP request spanning multiple aggregates or multiple commands does not automatically guarantee atomicity; the API must publish clear success or partial-failure semantics.
 
-## 4. Giao dịch cục bộ bảo vệ aggregate như thế nào?
+## 4. How Local Transactions Protect Aggregates
 
-### 4.1. Cùng một ranh giới commit
+### 4.1. Sharing a Single Commit Boundary
 
-Với cơ sở dữ liệu quan hệ và ví dụ đơn hàng, một giao dịch cục bộ có thể bao gồm:
+With a relational database and the order example, a local transaction might include:
 
 ```text
-Bắt đầu giao dịch
-  → Tìm đơn trong phạm vi mà người gọi được phép truy cập
-  → Khóa root hoặc thực hiện cơ chế kiểm tra phiên bản nguyên tử
-  → Đọc trạng thái và các dòng cần thiết trong giao dịch
-  → Kiểm tra tiền điều kiện và bất biến
-  → Thay đổi dòng hàng
-  → Tính lại tổng tiền
-  → Ghi dữ liệu và phiên bản aggregate mới
+Begin transaction
+  → Find the order within the scope the caller is permitted to access
+  → Lock the root or perform an atomic version check
+  → Read status and required lines inside the transaction
+  → Check preconditions and invariants
+  → Modify the line item
+  → Recalculate the total amount
+  → Write data and new aggregate version
 Commit
-  → Trả phản hồi thành công
+  → Return success response
 ```
 
-Nếu một bước thất bại trước commit, các thay đổi phải rollback. API không được trả thành công khi mới sửa xong dòng mà chưa bảo đảm tổng tiền đã được lưu.
+If any step fails before commit, changes must roll back. The API must never return success after updating the line without ensuring the updated total has been persisted.
 
-Giao dịch cũng cần một chiến lược xử lý cạnh tranh. Chỉ có `@Transactional` không đồng nghĩa hai request sẽ luôn được tuần tự hóa theo đúng quy tắc của miền; điều đó còn phụ thuộc vào cách đọc, khóa, kiểm tra phiên bản và mức cô lập.
+Transactions also need a concurrency strategy. Having `@Transactional` alone does not guarantee two requests will always serialize according to domain rules; that also depends on how reads, locks, version checks, and isolation levels are configured.
 
-### 4.2. Đặt quy tắc vào mô hình miền
+### 4.2. Placing Rules Inside the Domain Model
 
-Đoạn Java sau minh họa hành vi của root; các lớp lưu trữ, ngoại lệ và cấu hình tuần tự hóa được lược bỏ:
+The Java snippet below illustrates root behavior; persistence classes, exceptions, and serialization setup are omitted:
 
 ```java
-// Trích đoạn minh họa bên trong Order.
-// lines, status và total không có setter công khai cho tầng HTTP.
+// Illustrative excerpt inside Order.
+// lines, status, and total have no public setters for the HTTP layer.
 public void changeLineQuantity(String lineId, int quantity) {
     if (status != OrderStatus.DRAFT) {
-        throw new OrderStateConflict("Chỉ được sửa đơn nháp");
+        throw new OrderStateConflict("Only draft orders can be edited");
     }
     if (quantity < 1 || quantity > 99) {
-        throw new InvalidQuantity("Số lượng phải từ 1 đến 99");
+        throw new InvalidQuantity("Quantity must be between 1 and 99");
     }
 
     OrderLine line = requireLine(lineId);
@@ -221,22 +221,22 @@ public void changeLineQuantity(String lineId, int quantity) {
 
 public void confirm() {
     if (status != OrderStatus.DRAFT) {
-        throw new OrderStateConflict("Đơn không còn là đơn nháp");
+        throw new OrderStateConflict("Order is no longer a draft");
     }
     if (lines.isEmpty()) {
-        throw new OrderStateConflict("Không thể xác nhận đơn rỗng");
+        throw new OrderStateConflict("Cannot confirm an empty order");
     }
     status = OrderStatus.CONFIRMED;
 }
 ```
 
-Số tiền được tính bằng `BigDecimal`, với quy ước tiền tệ và làm tròn do miền quy định. Ví dụ dùng VND và các giá trị nguyên để tập trung vào ranh giới nhất quán. Với miền có thuế hoặc chiết khấu, cần quy tắc làm tròn rõ cho từng dòng và tổng đơn.
+Monetary amounts are computed using `BigDecimal` with currency and rounding conventions defined by the domain. The example uses VND and integer amounts to focus on consistency boundaries. Domains with taxes or discounts require explicit rounding rules for each line and the order total.
 
-Mô hình miền giúp tập trung các quy tắc, nhưng chưa tự giải quyết cạnh tranh trong cơ sở dữ liệu. Hai bản sao của cùng một `Order` trong hai request vẫn có thể cùng vượt qua kiểm tra `DRAFT` nếu không có phối hợp ở tầng giao dịch.
+The domain model centralizes rules, yet does not by itself solve database concurrency. Two in-memory copies of the same `Order` across two requests can still both pass the `DRAFT` check without coordination at the transaction layer.
 
-### 4.3. Một phương án triển khai dễ kiểm tra: khóa root
+### 4.3. A Testable Implementation Option: Locking the Root
 
-Mã giả ở tầng ứng dụng:
+Application-layer pseudocode:
 
 ```java
 @Transactional
@@ -247,16 +247,16 @@ public void changeQuantity(
         int quantity,
         Actor actor) {
 
-    // Khóa hàng root; tương đương SELECT ... FOR UPDATE.
-    // Repository đồng thời giới hạn truy cập theo actor.
+    // Lock the root row; equivalent to SELECT ... FOR UPDATE.
+    // The repository simultaneously restricts access by actor.
     Order order = orders.loadRootForUpdate(orderId, actor);
 
-    // Đọc trạng thái các dòng hiện tại sau khi đã lấy khóa root.
+    // Read current line states after acquiring the root lock.
     orders.loadLinesInto(order);
     OrderLine line = order.requireLine(lineId);
 
-    // So sánh strong ETag của chính resource dòng hiện tại.
-    // Ví dụ: "line-L1-v4", trong đó v4 là phiên bản của Order.
+    // Compare strong ETag of the current line resource itself.
+    // Example: "line-L1-v4", where v4 is the Order's version.
     preconditions.requireMatch(ifMatch, lineEtag(order, line));
 
     order.changeLineQuantity(lineId, quantity);
@@ -265,21 +265,21 @@ public void changeQuantity(
 }
 ```
 
-Đây là hợp đồng xử lý minh họa, không phải code Spring có thể chạy độc lập. `preconditions.requireMatch` cần thực hiện đúng ngữ nghĩa của header, không chỉ tách chuỗi rồi lấy số. Hợp đồng có thể yêu cầu một strong ETag cụ thể để bảo vệ cập nhật từ dữ liệu cũ và công bố rõ việc xử lý các dạng header khác.
+This is an illustrative processing contract, not standalone runnable Spring code. `preconditions.requireMatch` must implement proper HTTP header semantics, not merely split strings to extract numbers. The contract may require a specific strong ETag to guard against stale updates and document clearly how other header formats are handled.
 
-Để cách khóa này có tác dụng:
+For this locking approach to work:
 
-- Mọi đường ghi dòng hàng hoặc trạng thái đơn phải khóa cùng root trước khi sửa.
-- Các dòng cần dùng phải được đọc trong giao dịch theo trạng thái hiện tại, tránh dùng bản sao cũ đã lấy trước khi khóa.
-- Dữ liệu dòng, tổng tiền và phiên bản root phải được lưu trong cùng giao dịch.
-- Giao dịch phải bao phủ tới lúc commit; lỗi lưu hoặc lỗi commit phải làm thao tác thất bại.
-- Không giữ khóa trong lúc chờ người dùng hoặc gọi dịch vụ thanh toán qua mạng.
+- Every write path for line items or order status must lock the same root before editing.
+- Lines to be used must be read inside the transaction in their current state, avoiding stale copies fetched before locking.
+- Line data, total amount, and root version must be persisted in the same transaction.
+- The transaction must span through commit; save or commit failures must fail the operation.
+- Never hold locks while waiting on users or calling payment services over the network.
 
-Một script cập nhật trực tiếp bảng dòng hàng mà bỏ qua root có thể phá vỡ các bảo đảm này. Khóa root chỉ điều phối những đường ghi tuân theo cùng giao thức; các ràng buộc cơ sở dữ liệu vẫn cần được dùng khi phù hợp, như khóa ngoại và kiểm tra số lượng dương.
+A script directly updating the line-item table while bypassing the root can break these guarantees. Root locking coordinates only write paths following the same protocol; database constraints remain useful where appropriate, such as foreign keys and positive quantity checks.
 
-### 4.4. Phương án khác: kiểm tra phiên bản khi ghi
+### 4.4. Another Option: Version Check on Write
 
-Với khóa lạc quan, thao tác ghi root thường có điều kiện kiểu:
+With optimistic locking, writing the root typically includes a condition like:
 
 ```sql
 UPDATE orders
@@ -289,39 +289,39 @@ WHERE id = :orderId
   AND version = :expectedVersion;
 ```
 
-Nếu không cập nhật được hàng nào, không được tiếp tục coi thao tác là thành công. Các thay đổi dòng liên quan phải nằm trong cùng giao dịch để có thể rollback khi phát hiện xung đột.
+If zero rows are updated, do not treat the operation as successful. Related line changes must be in the same transaction so they roll back when a conflict is detected.
 
-Khi dùng JPA, `@Version` trên root là một công cụ hữu ích nhưng phải kiểm tra hành vi ánh xạ thực tế: sửa entity con không bảo đảm trong mọi mô hình rằng phiên bản root sẽ tự tăng. Cần bảo đảm mọi thay đổi ảnh hưởng đến bất biến được tham gia kiểm tra phiên bản root, chẳng hạn cập nhật root một cách rõ ràng hoặc dùng cơ chế tăng phiên bản cưỡng bức phù hợp. Không chỉ kiểm tra phiên bản riêng của từng dòng rồi kết luận trạng thái đơn đã được bảo vệ.
+When using JPA, `@Version` on the root is helpful, though actual mapping behavior must be tested: modifying a child entity does not guarantee in all models that the root version automatically increments. Ensure every change affecting invariants participates in root version checking—for example, explicitly updating the root or using an appropriate forced version increment. Never check only individual line versions and conclude order state is protected.
 
-Không trộn tùy tiện hai phương án. Nhóm phát triển nên chọn cơ chế nhất quán, biết thao tác nào lấy khóa hoặc kiểm tra phiên bản và kiểm chứng hành vi khi có hai giao dịch thật sự cạnh tranh.
+Do not mix the two strategies haphazardly. The team should pick a consistent mechanism, know which operations acquire locks or check versions, and verify behavior under truly concurrent transactions.
 
-## 5. Phiên bản aggregate, ETag và cập nhật đồng thời
+## 5. Aggregate Versions, ETags, and Concurrent Updates
 
-### 5.1. Lost update và xung đột nghiệp vụ là hai vấn đề liên quan
+### 5.1. Lost Updates and Business Conflicts Are Related Problems
 
-Giả sử đơn `O123` đang ở phiên bản 4:
-
-```text
-A đọc đơn và dòng L1 ở phiên bản 4
-B đọc đơn và dòng L1 ở phiên bản 4
-A đổi số lượng thành 3, commit phiên bản 5
-B đổi số lượng thành 8 từ dữ liệu đã đọc ở phiên bản 4
-```
-
-Nếu không kiểm tra phiên bản, thay đổi của A có thể bị B ghi đè mà B không nhận ra. Đó là một dạng lost update.
-
-Một cuộc cạnh tranh khác:
+Suppose order `O123` is at version 4:
 
 ```text
-A muốn sửa dòng khi đơn đang DRAFT
-B muốn xác nhận chính đơn đó
+A reads the order and line L1 at version 4
+B reads the order and line L1 at version 4
+A changes quantity to 3, commits version 5
+B changes quantity to 8 based on data read at version 4
 ```
 
-Dù A và B sửa các trường khác nhau, chúng vẫn cạnh tranh trên bất biến “không sửa dòng sau khi xác nhận”. Vì vậy chỉ khóa hoặc gắn phiên bản riêng cho dòng hàng là chưa đủ trong mô hình này.
+Without version checking, A's change can be overwritten by B without B noticing. That is a lost update.
 
-### 5.2. Validator phải thuộc đúng resource đích
+Another race:
 
-Ví dụ API cung cấp:
+```text
+A wants to edit a line while the order is DRAFT
+B wants to confirm that same order
+```
+
+Even though A and B modify different fields, they still compete over the invariant "never edit lines after confirmation." Hence locking or versioning only the line item is insufficient in this model.
+
+### 5.2. Validators Must Belong to the Exact Target Resource
+
+Suppose the API provides:
 
 ```http
 GET /orders/O123
@@ -337,54 +337,54 @@ HTTP/1.1 200 OK
 ETag: "line-L1-v4"
 ```
 
-Hai validator trên khác nhau. Trong thiết kế minh họa, chúng cùng phụ thuộc phiên bản 4 của aggregate. Khi một thay đổi quan trọng của đơn commit, phiên bản root tăng; validator của các resource được bảo vệ theo phiên bản đó cũng thay đổi.
+The two validators differ. In the illustrative design, both depend on version 4 of the aggregate. When a significant order change commits, the root version increments; validators of resources protected by that version also change.
 
-Client sửa dòng bằng `If-Match: "line-L1-v4"` trên URI dòng. Không lấy `ETag` của URI đơn rồi mặc nhiên gửi nó làm điều kiện cho URI dòng. Nếu chỉ muốn công bố validator của root, có thể thiết kế thao tác cập nhật vào chính resource đơn thay vì yêu cầu client đoán validator của resource con.
+Clients edit a line using `If-Match: "line-L1-v4"` on the line URI. Do not take the order URI's `ETag` and blindly send it as the precondition for the line URI. If you prefer exposing only the root's validator, design the update operation on the order resource itself instead of making clients guess sub-resource validators.
 
-API dùng **strong ETag** cho điều kiện `If-Match`. Chuỗi có tiền tố `W/` là weak ETag và không đáp ứng phép so sánh mạnh của điều kiện này. Giá trị ETag là token opaque đối với client: client lưu và gửi lại token nhận được, không tự tăng số phiên bản hay suy ra token mới.
+The API uses a **strong ETag** for `If-Match` preconditions. A string prefixed with `W/` is a weak ETag and does not satisfy strong comparison. ETag values are opaque tokens to clients: clients store and echo the received token, without incrementing version numbers or guessing new tokens.
 
-Việc lấy phiên bản cơ sở dữ liệu làm strong ETag chỉ đúng nếu thiết kế bảo đảm validator đổi khi biểu diễn tương ứng thay đổi, đồng thời xử lý thích hợp các biến thể biểu diễn. Nếu response nhúng tên khách hàng hoặc giá sản phẩm đang thay đổi độc lập, chỉ dùng phiên bản đơn có thể không đủ. Có thể giới hạn dữ liệu biểu diễn vào snapshot được quản lý theo phiên bản, hoặc dùng cách tạo validator bao phủ mọi dữ liệu có ảnh hưởng.
+Using a database version directly as a strong ETag is valid only if the design ensures the validator changes whenever the corresponding representation changes, while properly handling representation variants. If the response embeds customer names or product prices that change independently, relying solely on order version may be insufficient. Either restrict representation data to version-managed snapshots or compute a validator covering all contributing data.
 
-Một validator đổi dù JSON của dòng chưa đổi vẫn có thể hợp lệ. Đó là lựa chọn kiểm soát xung đột bảo thủ: sửa dòng L2 có thể làm request sửa L1 từ phiên bản cũ bị từ chối. Cần cân nhắc mức cạnh tranh này trước khi cố tối ưu phiên bản riêng cho từng dòng, vì tối ưu phải tiếp tục bảo vệ bất biến của cả đơn.
+Having a validator change even when a line's JSON did not change can still be valid. That is a conservative conflict-control choice: editing line L2 can cause an edit request for line L1 from an older version to be rejected. Weigh this contention level before optimizing per-line versioning, as any optimization must continue protecting whole-order invariants.
 
-### 5.3. Kiểm tra điều kiện và thay đổi phải gắn với nhau
+### 5.3. Precondition Checks and Changes Must Be Coupled
 
-Cách làm sai:
+Wrong approach:
 
 ```text
-Đọc phiên bản → so sánh trong controller → chờ → cập nhật không điều kiện
+Read version → compare in controller → wait → unconditional update
 ```
 
-Giữa lúc so sánh và cập nhật, request khác vẫn có thể commit. Kiểm tra phiên bản phải gắn với thao tác ghi nguyên tử, hoặc được thực hiện trong phạm vi khóa phù hợp như mã giả ở trên.
+Between comparison and update, another request can still commit. Version checking must be tied to an atomic write operation or executed within an appropriate lock scope as shown in the pseudocode above.
 
-Để minh họa hai thao tác có điều kiện, bảng sau dùng biến thể xác nhận bằng `PATCH /orders/O123`, với `If-Match` lấy từ `GET /orders/O123`. Nếu dùng `POST /orders/O123/confirmations`, không mặc nhiên áp dụng ETag của đơn lên URI đó; hợp đồng cần cơ chế kiểm soát tương ứng, trong khi khóa và bất biến của root vẫn phải được bảo vệ.
+To illustrate two conditional operations, the table below uses the variant that confirms via `PATCH /orders/O123` with `If-Match` obtained from `GET /orders/O123`. If using `POST /orders/O123/confirmations`, do not blindly apply the order's ETag to that URI; the contract needs a corresponding control mechanism, while root locking and invariants must still be protected.
 
-Một kết quả hợp lệ khi hai request cùng xuất phát từ phiên bản 4:
+Valid outcomes when two requests start from version 4:
 
-| Request thắng trước | Trạng thái sau commit | Request còn lại |
+| Request winning first | State after commit | Remaining request |
 |---|---|---|
-| Sửa dòng | Đơn vẫn `DRAFT`, phiên bản 5 | Xác nhận với validator cũ bị từ chối; client đọc lại rồi quyết định |
-| Xác nhận | Đơn `CONFIRMED`, phiên bản 5 | Sửa dòng với validator cũ bị từ chối; sau khi đọc lại vẫn không được sửa đơn đã xác nhận |
+| Edit line | Order still `DRAFT`, version 5 | Confirm with stale validator is rejected; client re-reads and decides |
+| Confirm | Order `CONFIRMED`, version 5 | Edit line with stale validator is rejected; even after re-reading, confirmed orders cannot be edited |
 
-Nếu lỗi `If-Match` được phát hiện, dùng `412 Precondition Failed`. Nếu client gửi điều kiện hiện tại nhưng thao tác vi phạm trạng thái nghiệp vụ, dùng `409 Conflict` theo hợp đồng của ví dụ. Những kiểm tra thông thường như xác thực, quyền truy cập và sự tồn tại của resource vẫn phải được áp dụng; không dùng bảng này để bỏ qua chúng.
+If an `If-Match` mismatch is detected, return `412 Precondition Failed`. If the client sends the current precondition yet the operation violates business state, return `409 Conflict` per the example contract. Standard checks such as authentication, authorization, and resource existence must still be applied; never use this table to skip them.
 
-### 5.4. Mã trạng thái và hợp đồng lỗi
+### 5.4. Status Codes and Error Contract
 
-| Tình huống | Phản hồi đề xuất |
+| Scenario | Recommended response |
 |---|---|
-| JSON hoặc cú pháp request không hợp lệ | `400 Bad Request` |
-| Media type của bản vá không được hỗ trợ | `415 Unsupported Media Type` |
-| Số lượng ngoài 1–99 hoặc yêu cầu bỏ thuộc tính bắt buộc | `422 Unprocessable Content` |
-| Thiếu điều kiện trong thao tác mà API bắt buộc `If-Match` | `428 Precondition Required` |
-| Điều kiện `If-Match` không khớp resource hiện tại | `412 Precondition Failed` |
-| Đơn đã xác nhận hoặc xác nhận một đơn rỗng | `409 Conflict` |
-| Chưa xác thực | `401 Unauthorized`, kèm challenge phù hợp |
-| Không được phép thao tác | `403 Forbidden`, hoặc `404` theo chính sách che giấu sự tồn tại |
-| Resource không tồn tại trong phạm vi truy cập | `404 Not Found` |
+| Invalid JSON or request syntax | `400 Bad Request` |
+| Unsupported patch media type | `415 Unsupported Media Type` |
+| Quantity outside 1–99 or attempting to remove required property | `422 Unprocessable Content` |
+| Missing precondition on an operation where the API mandates `If-Match` | `428 Precondition Required` |
+| `If-Match` precondition does not match current resource | `412 Precondition Failed` |
+| Order already confirmed or confirming an empty order | `409 Conflict` |
+| Unauthenticated | `401 Unauthorized`, with appropriate challenge |
+| Operation not permitted | `403 Forbidden`, or `404` per existence-hiding policy |
+| Resource does not exist in access scope | `404 Not Found` |
 
-Đây là một hợp đồng minh họa. API cần thống nhất chính sách lỗi và ghi nó trong OpenAPI; không để mỗi controller tự chọn mã khác nhau cho cùng tình huống.
+This is an illustrative contract. The API must standardize its error policy and document it in OpenAPI; do not let each controller pick different codes for the same situation.
 
-Ví dụ lỗi theo cấu trúc Problem Details:
+Example error using Problem Details:
 
 ```http
 HTTP/1.1 409 Conflict
@@ -392,67 +392,67 @@ Content-Type: application/problem+json
 
 {
   "type": "https://api.example.com/problems/order-not-editable",
-  "title": "Đơn hàng không cho phép chỉnh sửa",
+  "title": "Order does not allow editing",
   "status": 409,
-  "detail": "Đơn O123 đã được xác nhận.",
+  "detail": "Order O123 has already been confirmed.",
   "instance": "/orders/O123/lines/L1",
   "code": "ORDER_NOT_EDITABLE"
 }
 ```
 
-`code` là trường mở rộng để client xử lý ổn định. Thông báo lỗi không nên lộ thông tin đơn hàng trước khi người gọi được xác định là có quyền truy cập.
+`code` is an extension field for stable client handling. Error messages must not leak order details before the caller is verified to have access permission.
 
-### 5.5. ETag còn liên quan đến đọc và cache
+### 5.5. ETags Also Relate to Reads and Caching
 
-`If-Match` giúp bảo vệ thao tác ghi có điều kiện. Với thao tác đọc, client có thể dùng `If-None-Match` để xác thực bản cache; nếu biểu diễn chưa đổi, server có thể trả `304 Not Modified`.
+`If-Match` protects conditional writes. For reads, clients can send `If-None-Match` to validate cached responses; if the representation has not changed, the server can return `304 Not Modified`.
 
-Kiểm soát cạnh tranh không thay thế chính sách cache. API đơn hàng có dữ liệu riêng tư nên phải công bố `Cache-Control` phù hợp, chẳng hạn cho phép cache riêng với việc xác thực lại, hoặc `no-store` khi chính sách yêu cầu không lưu. Sau một thay đổi ở URI dòng, không được giả định mọi cache của URI đơn sẽ tự bị vô hiệu hóa; client và hạ tầng cần chính sách làm mới phù hợp. ETag giúp phát hiện dữ liệu cũ khi có lần xác thực lại, không chủ động đẩy dữ liệu mới đến mọi cache.
+Concurrency control does not replace caching policy. Order APIs handle private data and must publish appropriate `Cache-Control` headers, such as allowing private caching with revalidation, or `no-store` when policy prohibits storage. After a write to a line URI, do not assume caches for the order URI are automatically invalidated; clients and infrastructure need appropriate refresh policies. ETags detect stale data on revalidation, rather than actively pushing updates to caches.
 
-## 6. Khi thao tác vượt qua một aggregate
+## 6. When Operations Span Beyond One Aggregate
 
-### 6.1. Xác nhận đơn không tự bảo đảm tồn kho và thanh toán
+### 6.1. Order Confirmation Does Not Automatically Guarantee Inventory and Payment
 
-Trong các phần trước, `confirm()` chỉ bảo vệ quy tắc nội bộ của đơn: đơn phải còn là nháp và có dòng hàng. Nó chưa chứng minh tồn kho đã được giữ hoặc thanh toán đã thành công.
+In previous sections, `confirm()` only protected the order's internal rules: the order must still be a draft and have line items. It does not prove inventory has been reserved or payment has succeeded.
 
-Nếu nghiệp vụ yêu cầu cả hai điều kiện đó trước khi công bố đơn đã xác nhận, cần bổ sung quy trình rõ ràng. Không được trả `CONFIRMED` rồi ngầm hy vọng các bước còn lại sẽ thành công.
+If the business requires both conditions before declaring an order confirmed, add an explicit workflow. Never return `CONFIRMED` and silently hope remaining steps succeed.
 
-Một quy trình có thể là:
+A workflow might look like:
 
 ```text
 DRAFT
   → PENDING_CONFIRMATION
-      → Giữ hàng thành công
-      → Ủy quyền thanh toán thành công
+      → Inventory reservation succeeds
+      → Payment authorization succeeds
       → CONFIRMED
 
-Nếu một bước thất bại:
-  → Ghi nhận bước thất bại
-  → Bù trừ các bước đã thành công, nếu cần
-  → REJECTED hoặc trạng thái đang chờ xử lý bù trừ
+If a step fails:
+  → Record the failed step
+  → Compensate succeeded steps, if needed
+  → REJECTED or a compensation-pending state
 ```
 
-Trong thiết kế này, `PENDING_CONFIRMATION` cũng không cho sửa dòng. Giá và số lượng cần được cố định hoặc được quản lý bằng một quy tắc thay đổi riêng để các bước sau không thanh toán một phiên bản khác với phiên bản đã giữ hàng.
+In this design, `PENDING_CONFIRMATION` also forbids editing lines. Prices and quantities must stay fixed or be managed by a separate change rule so later steps do not charge a different version than the one whose inventory was reserved.
 
-### 6.2. Mỗi aggregate bảo vệ phần trách nhiệm của mình
+### 6.2. Each Aggregate Protects Its Own Responsibilities
 
-| Aggregate hoặc thành phần | Điều phải tự bảo vệ |
+| Aggregate or component | What it must protect on its own |
 |---|---|
-| Đơn hàng | Chuyển trạng thái hợp lệ; nội dung đơn không bị sửa ngoài quy tắc |
-| Tồn kho | Việc giữ hàng không vượt lượng khả dụng theo chính sách của hệ thống |
-| Thanh toán | Không tạo nhiều giao dịch ngoài ý muốn cho cùng yêu cầu nghiệp vụ |
-| Bộ điều phối | Theo dõi các bước, retry, timeout và bù trừ |
+| Order | Valid state transitions; order contents cannot be modified outside rules |
+| Inventory | Reservations never exceed available stock per system policy |
+| Payment | Avoid creating unintended duplicate transactions for the same business request |
+| Orchestrator | Track steps, retries, timeouts, and compensation |
 
-Đọc “còn 5 sản phẩm” rồi tạo đơn mua 5 sản phẩm không bảo đảm còn đủ hàng khi có đơn khác đồng thời. Chính thao tác giữ hàng ở phía quản lý tồn kho phải kiểm tra và cập nhật khả dụng một cách nguyên tử.
+Reading "5 items left" and then creating an order for 5 items does not guarantee enough stock remains under concurrent orders. The reservation operation on the inventory side must check and update availability atomically.
 
-Nếu tất cả dữ liệu nằm trong một cơ sở dữ liệu và yêu cầu thực sự là nguyên tử tức thời, một giao dịch cục bộ chạm nhiều aggregate có thể là lựa chọn có chủ đích. Nó tạo sự phụ thuộc và phạm vi tranh chấp lớn hơn, cần được cân nhắc. Ranh giới aggregate không phải một giới hạn kỹ thuật cấm mọi giao dịch qua nhiều root.
+If all data lives in a single database and the requirement is truly immediate atomicity, a local transaction touching multiple aggregates can be an intentional choice. It increases coupling and contention scope, which must be weighed. Aggregate boundaries are not a technical ban forbidding every multi-root transaction.
 
-Khi dữ liệu nằm ở các dịch vụ và kho lưu trữ độc lập, `@Transactional` trong dịch vụ đơn hàng không tự bao phủ lời gọi HTTP sang dịch vụ tồn kho hoặc nhà cung cấp thanh toán. Cần chọn cơ chế phối hợp phù hợp; một lựa chọn phổ biến là saga với các bước cục bộ và hành động bù trừ.
+When data lives in independent services and data stores, `@Transactional` in the order service does not cover HTTP calls to inventory or payment providers. Choose an appropriate coordination mechanism; a common choice is a saga with local steps and compensating actions.
 
-Bù trừ là một thao tác nghiệp vụ mới, chẳng hạn giải phóng một lần giữ hàng hoặc hoàn tiền. Nó có thể thất bại, cần retry và có thể không đảo ngược hoàn toàn tác động đã xảy ra. Không mô tả saga như một lệnh rollback cơ sở dữ liệu xuyên dịch vụ.
+Compensation is a new business operation, such as releasing a stock reservation or issuing a refund. It can fail, need retries, and may not completely reverse effects that already occurred. Never describe a saga as a cross-service database rollback.
 
-### 6.3. Công bố trạng thái trung gian qua API
+### 6.3. Exposing Intermediate States via the API
 
-Nếu xác nhận cần xử lý bất đồng bộ, API có thể trả:
+If confirmation requires asynchronous processing, the API can return:
 
 ```http
 HTTP/1.1 202 Accepted
@@ -466,38 +466,38 @@ Content-Type: application/json
 }
 ```
 
-`202 Accepted` cho biết yêu cầu đã được tiếp nhận, chưa phải cam kết rằng đơn đã được xác nhận. Client đọc resource thao tác hoặc đơn hàng để biết kết quả cuối cùng.
+`202 Accepted` indicates the request was accepted, not a promise that the order is confirmed. Clients read the operation resource or the order to learn the final outcome.
 
-Hợp đồng phải nêu trạng thái trung gian, thời gian hết hạn giữ hàng, cách theo dõi lỗi và việc client có thể thử lại hay hủy yêu cầu. Quy trình cuối cùng dùng `201` cho một xác nhận đã tạo xong hay `202` cho xử lý đang chờ phải được công bố rõ; đây là hai biến thể xử lý khác nhau.
+The contract must document intermediate states, reservation timeouts, failure tracking, and whether clients can retry or cancel the request. Whether the final flow returns `201` for an already-created confirmation or `202` for pending processing must be stated clearly; these are two distinct processing variants.
 
-### 6.4. Ghi trạng thái và phát sự kiện không được tạo khoảng trống
+### 6.4. Recording State and Publishing Events Must Not Leave Gaps
 
-Một lỗi thường gặp:
+A common bug:
 
 ```text
-Commit đơn sang PENDING_CONFIRMATION
-→ Tiến trình chết trước khi gửi sự kiện giữ hàng
-→ Đơn bị mắc kẹt vì không có sự kiện để xử lý tiếp
+Commit order to PENDING_CONFIRMATION
+→ Process crashes before sending inventory-reservation event
+→ Order gets stuck because no event triggers further processing
 ```
 
-Với transactional outbox, dịch vụ ghi trạng thái đơn và bản ghi sự kiện vào cùng giao dịch cục bộ. Một tiến trình khác đọc outbox và phát sự kiện.
+With a transactional outbox, the service writes the order state and an event record in the same local transaction. Another process reads the outbox and publishes events.
 
-Outbox giảm nguy cơ mất sự kiện do ghi hai nơi riêng rẽ, nhưng sự kiện vẫn có thể được gửi lặp. Consumer cần cơ chế khử trùng lặp hoặc xử lý idempotent. Việc đánh dấu đã xử lý sự kiện và tác động dữ liệu cục bộ cũng cần được phối hợp để một lần crash không làm tác động bị áp dụng hai lần.
+An outbox reduces the risk of losing events across two separate writes, yet events can still be delivered multiple times. Consumers need deduplication or idempotent processing. Marking an event processed and applying local data effects must also be coordinated so a crash does not cause effects to apply twice.
 
-## 7. Retry và idempotency thuộc hợp đồng thao tác
+## 7. Retries and Idempotency Belong to the Operation Contract
 
-Client có thể bị timeout sau khi server đã commit. Khi đó client không biết thao tác thất bại hay chỉ mất phản hồi.
+A client may time out after the server has already committed. The client then cannot tell whether the operation failed or only the response was lost.
 
-Hai cơ chế giải quyết hai câu hỏi khác nhau:
+Two mechanisms answer two different questions:
 
-| Cơ chế | Câu hỏi được giải quyết |
+| Mechanism | Question answered |
 |---|---|
-| Phiên bản hoặc `If-Match` | Tôi có đang sửa từ trạng thái đã cũ không? |
-| Idempotency của yêu cầu | Yêu cầu nghiệp vụ này đã được tiếp nhận hoặc thực hiện chưa? |
+| Version or `If-Match` | Am I editing from stale state? |
+| Request idempotency | Has this business request already been accepted or executed? |
 
-Đặt số lượng thành 3 có thể cho cùng kết quả nghiệp vụ khi lặp lại, nhưng phương thức `PATCH` nói chung không mặc nhiên idempotent; bản vá “tăng thêm 1” có đặc điểm khác. Thêm dòng bằng `POST` hoặc tạo yêu cầu thanh toán cần được thiết kế rõ cho tình huống retry.
+Setting quantity to 3 can yield the same business outcome when repeated, yet `PATCH` in general is not inherently idempotent; an "increment by 1" patch behaves differently. Adding lines with `POST` or creating payment requests must be explicitly designed for retries.
 
-Ví dụ một quy ước của API:
+Example API convention:
 
 ```http
 POST /orders/O123/confirmations HTTP/1.1
@@ -507,31 +507,31 @@ Content-Type: application/json
 {}
 ```
 
-Để quy ước này có tác dụng, server cần:
+For this convention to work, the server must:
 
-1. Xác định phạm vi khóa, chẳng hạn tenant hoặc người dùng, loại thao tác và đơn hàng.
-2. Lưu dấu vân tay nội dung yêu cầu cùng trạng thái xử lý và kết quả hoặc ID resource thao tác.
-3. Chặn hai request cùng khóa đồng thời cùng tạo hai quy trình; có thể dùng ràng buộc duy nhất và bản ghi tiếp nhận trong giao dịch cục bộ.
-4. Khi khóa được gửi lại với cùng nội dung, trả kết quả đã lưu hoặc cùng resource đang xử lý theo hợp đồng.
-5. Khi cùng khóa đi kèm nội dung khác, từ chối bằng lỗi đã công bố, chẳng hạn `409 Conflict`.
-6. Công bố thời hạn giữ khóa và hành vi sau khi khóa hết hạn.
+1. Scope the key, such as by tenant or user, operation type, and order.
+2. Store a fingerprint of the request payload along with processing status and the result or operation resource ID.
+3. Prevent two concurrent requests with the same key from spawning two workflows; a uniqueness constraint and intake record in a local transaction can enforce this.
+4. When the key is resent with the same content, return the stored result or the same in-progress resource per contract.
+5. When the same key arrives with different content, reject with a published error such as `409 Conflict`.
+6. Publish the key retention period and behavior after expiration.
 
-`Idempotency-Key` ở đây là quy ước hợp đồng được API hỗ trợ; client không thể chỉ tự thêm header rồi giả định mọi server sẽ khử trùng lặp. Khóa này không thay thế xác thực, phân quyền hoặc kiểm tra trạng thái đơn.
+`Idempotency-Key` here is a contract convention supported by the API; clients cannot merely attach a header and assume every server deduplicates. This key does not replace authentication, authorization, or order state checks.
 
-Nếu thao tác có tác động bên ngoài, chỉ lưu kết quả trong cơ sở dữ liệu đơn hàng chưa đủ bảo đảm không thanh toán hai lần. Cần truyền một định danh ổn định sang nhà cung cấp hỗ trợ idempotency, đồng thời có cơ chế đối soát và xử lý kết quả chưa rõ. Không hứa bảo đảm “thực thi đúng một lần” chỉ vì đã có outbox hoặc một header.
+If the operation causes external side effects, storing results only in the order database is insufficient to prevent double-charging. Pass a stable identifier to providers supporting idempotency, alongside reconciliation and handling for unknown outcomes. Never promise "exactly-once execution" solely because an outbox or header is present.
 
-## 8. Ghi ranh giới thao tác trong OpenAPI
+## 8. Documenting Operation Boundaries in OpenAPI
 
-OpenAPI cần mô tả dữ liệu được phép ghi, điều kiện bắt buộc và các lỗi mà client có thể xử lý. Đoạn trích sau minh họa thao tác sửa dòng; đây là một phần hợp đồng, chưa phải tài liệu OpenAPI đầy đủ:
+OpenAPI must document writable data, required preconditions, and errors clients can handle. The excerpt below illustrates editing a line item; it is a partial contract, not a complete OpenAPI document:
 
 ```yaml
 paths:
   /orders/{orderId}/lines/{lineId}:
     patch:
-      summary: Sửa số lượng một dòng của đơn nháp
+      summary: Update quantity of a draft order line
       description: >-
-        Thay đổi dòng, tổng tiền và phiên bản đơn trong một giao dịch.
-        If-Match phải dùng strong ETag lấy từ resource dòng.
+        Updates line, order total, and order version in a single transaction.
+        If-Match must use the strong ETag obtained from the line resource.
       parameters:
         - in: path
           name: orderId
@@ -563,66 +563,66 @@ paths:
                   maximum: 99
       responses:
         '204':
-          description: Đã commit thay đổi; không có nội dung phản hồi
+          description: Change committed; no response content
         '409':
-          description: Trạng thái đơn không cho phép thay đổi
+          description: Order state does not allow changes
         '412':
-          description: If-Match không khớp resource hiện tại
+          description: If-Match does not match current resource
         '422':
-          description: Nội dung bản vá vi phạm ràng buộc dữ liệu
+          description: Patch content violates data constraints
         '428':
-          description: Thiếu If-Match theo yêu cầu của API
+          description: Missing required If-Match precondition per API contract
 ```
 
-Schema không bắt buộc `quantity` xuất hiện, phù hợp ngữ nghĩa bản vá: `{}` không yêu cầu thay đổi thuộc tính nào. `null` không thuộc kiểu `integer` nên bị từ chối. Trước khi xử lý cả bản vá rỗng, server vẫn áp dụng xác thực, phân quyền và tiền điều kiện được yêu cầu. Hợp đồng cũng cần nói rõ chính sách thao tác trên đơn đã xác nhận.
+The schema does not mark `quantity` required, matching patch semantics: `{}` requests changing no properties. `null` is not of type `integer` and is therefore rejected. Even before processing an empty patch, the server still applies required authentication, authorization, and preconditions. The contract must also specify behavior for operations on confirmed orders.
 
-Bản OpenAPI hoàn chỉnh cần bổ sung security scheme, các phản hồi còn lại trong bảng lỗi, schema Problem Details và endpoint đọc trả ETag. Mô tả “trong một giao dịch” là cam kết hành vi cần được triển khai và kiểm chứng; riêng tài liệu OpenAPI không tạo ra giao dịch.
+A complete OpenAPI document needs security schemes, remaining responses from the error table, the Problem Details schema, and the read endpoint returning ETags. A description saying "in a single transaction" is a behavioral commitment to implement and test; OpenAPI documentation alone does not create transactions.
 
-## 9. Kiểm thử theo bất biến và tình huống cạnh tranh
+## 9. Testing Invariants and Contention Scenarios
 
-Những trường hợp sau là tiêu chí thiết kế kiểm thử cho API, không chỉ là kiểm tra controller có trả đúng mã HTTP hay không:
+The following cases serve as test design criteria for the API, beyond merely checking whether controllers return expected HTTP codes:
 
-| Tình huống | Điều cần quan sát |
+| Scenario | What to observe |
 |---|---|
-| Đổi số lượng hợp lệ | Dòng và tổng tiền cùng đổi; phiên bản tăng theo chính sách |
-| Số lượng bằng 0 hoặc 100 | Request bị từ chối; dữ liệu không thay đổi |
-| Sửa dòng của đơn đã xác nhận | Không thay đổi dòng hoặc tổng tiền |
-| Lỗi sau khi ghi dòng nhưng trước khi lưu tổng | Giao dịch rollback toàn bộ |
-| Hai request dùng cùng validator cũ | Trong tình huống cùng sửa từ một phiên bản, chỉ một thao tác commit; request còn lại nhận lỗi tiền điều kiện hoặc xung đột đã được ánh xạ đúng |
-| Một request sửa dòng, một request xác nhận | Không có kết quả đã commit mà đơn xác nhận lại chứa thay đổi được áp dụng trái quy tắc |
-| Người dùng thay `orderId` hoặc `lineId` | Không đọc hoặc sửa được đơn của người khác; dòng phải thực sự thuộc đơn trên URI |
-| Retry sau khi mất phản hồi xác nhận | Không tạo thêm quy trình cho cùng idempotency key hợp lệ |
-| Consumer nhận lại cùng sự kiện giữ hàng | Không tạo thêm tác động giữ hàng ngoài ý muốn |
-| Một bước bên ngoài thất bại | Trạng thái thao tác thể hiện lỗi hoặc đang bù trừ; không báo xác nhận thành công sai |
+| Valid quantity change | Line and total change together; version increments per policy |
+| Quantity of 0 or 100 | Request rejected; data unchanged |
+| Edit line of confirmed order | Neither line nor total changes |
+| Failure after writing line before saving total | Entire transaction rolls back |
+| Two requests using the same stale validator | When editing from the same version, only one operation commits; the other receives the properly mapped precondition or conflict error |
+| One request edits line, one confirms | Never commit a confirmed order containing disallowed edits |
+| User alters `orderId` or `lineId` | Cannot read or edit another user's order; line must genuinely belong to the URI's order |
+| Retry after lost confirmation response | No duplicate workflow created for the same valid idempotency key |
+| Consumer receives the same stock-reservation event twice | No unintended duplicate stock deductions |
+| An external step fails | Operation status shows failure or compensating; does not falsely report confirmed |
 
-Kiểm thử cạnh tranh cần cho hai giao dịch thực sự chồng lấp, có điểm đồng bộ để điều khiển thứ tự. Chạy lần lượt hai request không chứng minh cơ chế xử lý cạnh tranh hoạt động. Với Java/Spring, kiểm thử tích hợp nên dùng hệ cơ sở dữ liệu có hành vi khóa và cô lập tương thích môi trường chạy thực tế; mock repository không kiểm chứng được điều này.
+Concurrency tests must make two transactions truly overlap, using synchronization barriers to control ordering. Running two requests sequentially does not prove concurrency controls work. In Java/Spring, integration tests should use a database with locking and isolation semantics compatible with production; mocked repositories cannot verify this.
 
-Với lỗi rollback, hãy chủ động tạo lỗi sau một bước ghi để kiểm tra trạng thái cuối cùng của cả root và dòng. Với outbox và idempotency, cần mô phỏng mất phản hồi hoặc tiến trình dừng ở ranh giới quan trọng, vì đường thành công thông thường không bộc lộ lỗi ghi hai nơi.
+For rollback tests, deliberately inject a failure after one write step to inspect the final state of both root and line items. For outbox and idempotency, simulate lost responses or process crashes at critical boundaries, because happy-path runs never expose dual-write bugs.
 
-## 10. Những nhầm lẫn cần tránh
+## 10. Pitfalls to Avoid
 
-| Nhầm lẫn | Cách sửa thiết kế |
+| Pitfall | Design fix |
 |---|---|
-| Mỗi entity hoặc mỗi bảng phải có một API CRUD độc lập | Chọn thao tác từ nghiệp vụ; mọi đường ghi phải bảo vệ bất biến |
-| URI nằm dưới đơn hàng nghĩa là tự có giao dịch chung | Triển khai giao dịch và cơ chế cạnh tranh rõ ràng ở máy chủ |
-| Có `@Transactional` là đủ chống mọi race condition | Kiểm chứng khóa, phiên bản, mức cô lập và tất cả đường ghi |
-| `@Version` ở dòng đủ bảo vệ trạng thái đơn | Phối hợp cả bất biến phụ thuộc root |
-| Dùng ETag của đơn cho mọi URI con | Dùng validator của resource đích hoặc chuyển thao tác về đúng resource có validator |
-| Cho client gửi `total` để đỡ tính ở server | Máy chủ tính các giá trị dẫn xuất theo quy tắc miền |
-| Đã đọc tồn kho nên chắc chắn mua được hàng | Phải có thao tác giữ hàng nguyên tử tại nơi quản lý tồn kho |
-| Có một request HTTP thì mọi tác động đều rollback cùng nhau | Công bố ranh giới giao dịch và quy trình phối hợp giữa các thành phần |
-| Sự kiện rồi sẽ đến nên không cần trạng thái trung gian | Biểu diễn đang xử lý, thất bại, timeout và bù trừ trong hợp đồng |
+| Every entity or table must have an independent CRUD API | Choose operations from the domain; every write path must protect invariants |
+| URI nested under order implies automatic shared transaction | Explicitly implement transactions and concurrency controls on the server |
+| Adding `@Transactional` alone stops all race conditions | Verify locks, versioning, isolation levels, and all write paths |
+| `@Version` on line items protects order status | Coordinate all invariants that depend on the root |
+| Reusing order ETag for every sub-URI | Use the target resource's validator or move updates to the resource holding the validator |
+| Letting clients send `total` to skip server computation | Server computes derived values per domain rules |
+| Reading stock availability guarantees ability to buy | Perform atomic reservation at the inventory authority |
+| One HTTP request rolls back all cross-service effects together | Publish transaction boundaries and cross-component coordination workflows |
+| Events will arrive eventually so intermediate states are unnecessary | Model processing, failure, timeout, and compensation in the contract |
 
-## 11. Bài tập vận dụng
+## 11. Practice Exercise
 
-Một API đặt lịch có `Appointment`, các `Participant`, tài nguyên phòng họp và yêu cầu thanh toán phí đặt phòng. Hãy xác định:
+A scheduling API has `Appointment`, `Participant`s, meeting room resources, and booking fee payment requests. Determine:
 
-1. Quy tắc nào phải đúng ngay khi chỉnh danh sách người tham dự thành công?
-2. Có nên đưa phòng họp, mọi lịch đặt phòng và thanh toán vào cùng aggregate không?
-3. Hai request đồng thời đổi giờ và xác nhận lịch cần được điều phối thế nào?
-4. Khi giữ được phòng nhưng thanh toán thất bại, client quan sát trạng thái gì và hệ thống bù trừ ra sao?
-5. Retry sau timeout có thể tạo lịch hoặc thanh toán trùng ở đâu?
+1. Which rules must hold true immediately when editing the participant list succeeds?
+2. Should the meeting room, all room bookings, and payments be placed inside a single aggregate?
+3. How should two concurrent requests—one changing time, one confirming the appointment—be coordinated?
+4. When the room is reserved yet payment fails, what status does the client observe and how does the system compensate?
+5. Where can retries after timeout create duplicate bookings or payments?
 
-Gợi ý: có thể để lịch hẹn bảo vệ trạng thái và danh sách người tham dự, còn nơi quản lý lịch phòng bảo vệ việc không đặt trùng khung giờ. Một kiểm tra số người so với sức chứa phòng chỉ đủ chắc chắn nếu dữ liệu sức chứa và quy tắc thay đổi phòng đã được xác định rõ. Việc giữ phòng phải nguyên tử tại thành phần quản lý tài nguyên; đọc thấy phòng trống không phải một cam kết giữ chỗ.
+Hint: the appointment can protect its status and participant list, while the room-schedule authority prevents double-booking time slots. Checking participant count against room capacity is only reliable if capacity data and room-change rules are clearly defined. Room reservation must be atomic at the resource authority; reading that a room is free is not a reservation commitment.
 
-Khi giải bài tập, hãy viết ít nhất một bất biến, một endpoint thay đổi dữ liệu, một tình huống cạnh tranh và một trạng thái thất bại mà client có thể hiểu. Mỗi lựa chọn ranh giới phải giải thích được dữ liệu nào cùng commit và dữ liệu nào cần phối hợp qua quy trình.
+When solving the exercise, write down at least one invariant, one data-modifying endpoint, one concurrency scenario, and one failure state understandable by clients. Every boundary choice must explain which data commits together and which data requires workflow coordination.

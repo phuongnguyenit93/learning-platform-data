@@ -1,112 +1,112 @@
-# Thực hành healthcheck, phụ thuộc và dừng mềm
+# Practicing Healthchecks, Dependencies, and Graceful Shutdown
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài thực hành này, bạn có thể:
+After completing this lab, you will be able to:
 
-- Giải thích và trực tiếp quan sát ba trạng thái sức khỏe `starting`, `healthy`, `unhealthy` của Docker container, phân biệt với trạng thái tiến trình `created`/`running`/`exited`.
-- Viết một HTTP healthcheck **nhẹ, không ghi dữ liệu, có timeout**, sử dụng Python standard library thay vì giả định image đã cài `curl` hay `wget`.
-- Thiết kế các endpoint `/health/live` và `/health/ready`, xác định khi nào readiness cần xem xét dependency và khi nào **không nên** gọi tất cả dependencies ở mỗi probe.
-- Dùng `healthcheck.test`, `interval`, `timeout`, `retries`, `start_period` trong Compose; giải thích chính xác **start period không làm lệnh kiểm tra ngừng chạy**.
-- Dùng `depends_on: condition: service_healthy` để đợi một dịch vụ phụ thuộc khỏe **khi khởi động bằng Compose**, đồng thời nhận ra giới hạn: đây **không phải** giám sát phụ thuộc liên tục hay cơ chế tự restart dây chuyền.
-- Đối chiếu `restart` policy, health status và process exit; tránh nhầm “unhealthy” với “Docker tự restart container”.
-- Viết `ENTRYPOINT`/`CMD` dạng exec phù hợp để ứng dụng nhận `SIGTERM`, cho request đang chạy hoàn tất và đóng server trước timeout.
-- Sử dụng `stop_grace_period` và các lệnh `docker stop`, `docker compose stop`, `docker compose down` có kiểm soát.
-- Tạo một lab Docker Compose hai dịch vụ `backend` và `api`, trong đó backend có **delayed readiness**, api chờ backend healthy, và request `/work?seconds=6` giúp quan sát graceful drain.
-- Mô phỏng dependency dừng rồi phục hồi; xem `docker inspect .State.Health`, `docker compose ps`, `docker compose logs` và HTTP status để nhận diện hành vi thật.
-- Đề xuất kiểm tra production có bounded startup, readiness/traffic SLO, log/metrics, retry/backoff, cancellation, capacity và shutdown budgets.
-- Dọn đúng tài nguyên lab, không dùng các lệnh prune/xóa volumes không liên quan; phân biệt kết quả **kỳ vọng** với kết quả thực nghiệm chưa chạy.
+- Explain and directly observe the three Docker container health states — `starting`, `healthy`, and `unhealthy` — distinguishing them from process lifecycle states (`created`/`running`/`exited`).
+- Author a **lightweight, read-only, timeout-bounded** HTTP healthcheck using the Python standard library rather than assuming `curl` or `wget` is installed in the image.
+- Design `/health/live` and `/health/ready` endpoints, deciding when readiness should check dependencies and when you **should not** call every downstream dependency on every probe.
+- Configure `healthcheck.test`, `interval`, `timeout`, `retries`, and `start_period` in Compose, accurately explaining why **`start_period` does not stop probes from running**.
+- Use `depends_on: condition: service_healthy` to wait for a dependency to become healthy **during Compose startup**, while recognizing its limits: it is **not** continuous runtime dependency monitoring or cascading restart automation.
+- Cross-check `restart` policies, health status, and process exits, avoiding confusing "unhealthy" with "Docker automatically restarts the container."
+- Write exec-form `ENTRYPOINT`/`CMD` so the application receives `SIGTERM`, finishes in-flight requests, and closes the server before the timeout.
+- Apply `stop_grace_period` alongside `docker stop`, `docker compose stop`, and `docker compose down` in a controlled manner.
+- Build a two-service Docker Compose lab (`backend` and `api`) where `backend` has **delayed readiness**, `api` waits for `backend` health, and `/work?seconds=6` demonstrates graceful draining.
+- Simulate stopping and recovering a dependency; inspect `docker inspect .State.Health`, `docker compose ps`, `docker compose logs`, and HTTP codes to verify actual behavior.
+- Propose production readiness checks covering bounded startup, readiness/traffic SLOs, logs/metrics, retry/backoff, cancellation, capacity, and shutdown budgets.
+- Clean up only lab resources without Engine-wide prunes or wiping unrelated volumes; distinguish **expected** behavior from unexecuted experimental claims.
 
-## 1. Tình huống triển khai: process đã chạy nhưng ứng dụng chưa sẵn sàng
+## 1. Deployment Scenario: Process Running Yet Application Not Ready
 
-Một hệ thống có hai dịch vụ:
-
-~~~text
-backend: khởi động, làm nóng dữ liệu trong 10 giây
-api:     cần backend sẵn sàng để xử lý yêu cầu khách hàng
-~~~
-
-Nếu chỉ nhìn container `running`:
+Consider a two-service system:
 
 ~~~text
-T0: Docker khởi động backend process.
-T1: Backend đang warm up, chưa trả dữ liệu.
-T2: Docker khởi động api process.
-T3: Api gọi backend, gặp 503/timeout.
-T4: Backend hoàn tất warm up.
+backend: starts up and warms up data for 10 seconds
+api:     needs backend ready to serve client requests
 ~~~
 
-Ứng dụng có thể “chạy” nhưng vẫn trả lỗi vì phụ thuộc chưa sẵn sàng. Khởi động theo **thứ tự container** không đồng nghĩa khởi động theo **điều kiện sẵn sàng**.
+If you look only at whether containers are `running`:
 
-### Hai kỹ thuật trong bài
+~~~text
+T0: Docker starts backend process.
+T1: Backend is still warming up, not yet serving data.
+T2: Docker starts api process.
+T3: Api calls backend and hits 503/timeout.
+T4: Backend finishes warming up.
+~~~
 
-1. **Healthcheck** cung cấp tín hiệu Docker có thể quan sát về sức khỏe container.
-2. **Compose depends_on condition: service_healthy** dùng tín hiệu của dependency để chặn việc bắt đầu service phụ thuộc trong một số thao tác Compose.
+An application can be "running" while still returning errors because its dependency is not ready. Starting in **container order** does not equal starting by **readiness condition**.
 
-### Kỹ thuật thứ ba
+### Two Techniques Covered Here
 
-Khi deploy phiên bản mới hoặc stop một container, ứng dụng cần **dừng mềm**: ngừng nhận công việc mới và cho công việc đang chạy hoàn tất trong một thời hạn hữu hạn. Healthcheck, dependency gating và graceful shutdown là **ba cơ chế bổ sung**, không thay thế nhau.
+1. **Healthcheck** provides Docker with an observable signal of container health.
+2. **Compose `depends_on` `condition: service_healthy`** uses a dependency's health signal to gate starting dependent services during specific Compose operations.
 
-## 2. Sơ đồ hệ thống thực hành
+### Third Technique
+
+When deploying a new version or stopping a container, the application must **shut down gracefully**: stop accepting new work while letting in-flight work complete within a bounded budget. Healthchecks, dependency gating, and graceful shutdown are **three complementary mechanisms**, none replacing the others.
+
+## 2. Practice System Diagram
 
 ~~~mermaid
 flowchart TD
-    CLIENT["curl trên host lab<br/>127.0.0.1:18011"] --> API["api<br/>:8080 trong Compose network"]
-    API -->|"HTTP /health/ready hoặc /data"| BACKEND["backend<br/>:8080 nội bộ"]
-    PH1["Compose healthcheck backend<br/>python /app/probe.py"] --> BACKEND
-    PH2["Compose healthcheck api<br/>python /app/probe.py"] --> API
-    DC["Compose depends_on<br/>service_healthy"] -.->|"gate lúc start"| API
+    CLIENT["curl on lab host<br/>127.0.0.1:18011"] --> API["api<br/>:8080 inside Compose network"]
+    API -->|"HTTP /health/ready or /data"| BACKEND["backend<br/>:8080 internal"]
+    PH1["Compose backend healthcheck<br/>python /app/probe.py"] --> BACKEND
+    PH2["Compose api healthcheck<br/>python /app/probe.py"] --> API
+    DC["Compose depends_on<br/>service_healthy"] -.->|"gate on start"| API
     DC -.-> BACKEND
     STOP["docker compose stop api<br/>SIGTERM"] --> API
-    API -->|"đợi in-flight /work"| DRAIN["graceful drain + exit"]
+    API -->|"wait in-flight /work"| DRAIN["graceful drain + exit"]
 ~~~
 
-Lab chỉ publish **api** lên **host loopback**. Backend không mở cổng ra host, chỉ được các services trong Compose network truy cập qua hostname `backend`.
+The lab publishes only **api** on **host loopback**. Backend publishes no host port and is reachable strictly by services on the Compose network via hostname `backend`.
 
-**Không sử dụng database thật, queue, secrets, host volumes hay Docker socket.** Backend đóng vai trò dịch vụ nội bộ có delayed readiness để quan sát orchestration; nó **không giả làm một cơ chế HA/database production**.
+**No real database, queue, secrets, host volumes, or Docker socket are used.** Backend plays the role of an internal service with delayed readiness to observe orchestration; it **does not act as a production HA mechanism or database**.
 
-## 3. Health của container khác lifecycle của process
+## 3. Container Health Differs From Process Lifecycle
 
 ~~~text
 Container lifecycle:
   created -> running -> exited / restarting / dead ...
 
-Health status (khi có HEALTHCHECK):
+Health status (when HEALTHCHECK is defined):
   starting -> healthy -> unhealthy -> healthy ...
 ~~~
 
-Hai hệ trạng thái trả lời những câu hỏi khác nhau:
+These two state machines answer different questions:
 
-| Trường kiểm tra | Ví dụ | Câu hỏi trả lời |
+| Field inspected | Example | Question answered |
 | --- | --- | --- |
-| `.State.Status` | `running` | Process chính/container vẫn đang chạy không? |
-| `.State.Health.Status` | `starting` | Docker chưa xác nhận healthy hoặc chưa qua kiểm tra. |
-| `.State.Health.Status` | `healthy` | Health probe gần đây đáp ứng ngưỡng kiểm tra. |
-| `.State.Health.Status` | `unhealthy` | Docker ghi nhận đủ các lần check thất bại theo policy. |
-| `.State.ExitCode` | `0`/`1`/`137` | Process chính đã thoát với mã gì? |
+| `.State.Status` | `running` | Is the primary process/container currently running? |
+| `.State.Health.Status` | `starting` | Docker has not yet confirmed healthy or completed checks. |
+| `.State.Health.Status` | `healthy` | Recent health probes met the check threshold. |
+| `.State.Health.Status` | `unhealthy` | Docker recorded enough consecutive failed checks per policy. |
+| `.State.ExitCode` | `0`/`1`/`137` | What code did the primary process exit with? |
 
-Container có thể **`running` + `unhealthy`**. Đây là lý do không được dùng một cột `docker ps` duy nhất để kết luận container luôn phục vụ request tốt.
+A container can be **`running` + `unhealthy`**. That is why you must never rely on a single `docker ps` column to conclude requests are healthy.
 
-### Khi chưa có healthcheck
+### When No Healthcheck Exists
 
-Image/container không có `HEALTHCHECK` hoặc Compose `healthcheck` có thể **không có `.State.Health`**. Đừng suy rằng thiếu trường Health là “healthy”; đó là **không có phép kiểm**.
+An image/container lacking `HEALTHCHECK` or Compose `healthcheck` may **have no `.State.Health`**. Never interpret a missing Health field as "healthy"; it means **unchecked**.
 
-## 4. Một healthcheck thực sự là gì?
+## 4. What Is a Healthcheck Under the Hood?
 
-Docker Engine chạy một lệnh được cấu hình trong container theo chu kỳ và dùng **exit status** để diễn giải:
+Docker Engine periodically executes a configured command inside the container and interprets its **exit status**:
 
-- Exit code `0`: kiểm tra thành công.
-- Exit code `1`: kiểm tra thất bại.
-- Exit code `2`: reserved theo Dockerfile reference; không dùng để tự biểu diễn trạng thái riêng.
+- Exit code `0`: check succeeded.
+- Exit code `1`: check failed.
+- Exit code `2`: reserved per Dockerfile reference; do not assign custom meanings to it.
 
-Ví dụ dùng Python đã có sẵn trong image:
+Example using Python already present in the image:
 
 ~~~dockerfile
 HEALTHCHECK --interval=5s --timeout=2s --retries=3 \
   CMD ["python", "/app/probe.py"]
 ~~~
 
-Trong Compose, healthcheck có thể khai báo tại service:
+In Compose, `healthcheck` can be declared per service:
 
 ~~~yaml
 healthcheck:
@@ -117,75 +117,75 @@ healthcheck:
   start_period: 15s
 ~~~
 
-**Điều cần chú ý:** Lệnh healthcheck không phải `CMD` của ứng dụng. Nó là **process kiểm tra riêng** mà Engine chạy định kỳ; một image chỉ có healthcheck mà không có application process phù hợp vẫn không hoạt động.
+**Important:** The healthcheck command is not the application's `CMD`. It is a **separate check process** run periodically by the Engine; an image with a healthcheck yet missing a proper app process still won't work.
 
-## 5. Liveness, readiness và startup: ba câu hỏi khác nhau
+## 5. Liveness, Readiness, and Startup: Three Different Questions
 
-| Loại tín hiệu | Câu hỏi | Endpoint minh họa |
+| Signal type | Question | Illustrative endpoint |
 | --- | --- | --- |
-| **Liveness** | Tiến trình có còn hoạt động đủ để tiếp tục không? | `GET /health/live` |
-| **Readiness** | Instance này đã có thể nhận request nghiệp vụ chưa? | `GET /health/ready` |
-| **Startup progress** | Instance còn trong giai đoạn khởi tạo hợp lệ không? | Dùng startup timeout, grace period và log; không nhất thiết endpoint riêng. |
+| **Liveness** | Is the process alive enough to stay running? | `GET /health/live` |
+| **Readiness** | Can this instance accept business traffic right now? | `GET /health/ready` |
+| **Startup progress** | Is this instance still in valid initialization? | Startup timeout, grace period, and logs; doesn't always need a separate endpoint. |
 
-Ví dụ:
+Example:
 
 ~~~text
 Backend process running = true
 Backend /health/live     = 200
-Backend /health/ready    = 503 trong 10 giây đầu
-Backend /health/ready    = 200 sau khi warm up
+Backend /health/ready    = 503 during first 10 seconds
+Backend /health/ready    = 200 after warm-up
 ~~~
 
-Trong Docker Compose/Engine, bạn chọn **một command healthcheck** để xác định trạng thái Health. Nó không cung cấp tự động hai loại probe riêng biệt giống toàn bộ cơ chế orchestration ở một số nền tảng khác.
+In Docker Compose/Engine, you pick **one healthcheck command** to drive container Health status. It does not natively separate two independent probe types like some full-featured orchestrators.
 
-### Điều gì cần kiểm tra khi chọn probe?
+### What to Weigh When Picking the Probe
 
-- Nếu chọn **`/live`**, healthcheck có thể thành công ngay cả khi app chưa đọc được dependency.
-- Nếu chọn **`/ready`**, dependency outage có thể khiến nhiều services cùng `unhealthy` dù process vẫn sống, gây alarm/cascade nếu chính sách restart ngoài Docker dùng health làm liveness.
-- Do đó hãy **chọn theo mục đích orchestration**, phân biệt liveness/restart với readiness/routing bên ngoài.
+- If using **`/live`**, healthchecks can pass even before the app can reach dependencies.
+- If using **`/ready`**, a dependency outage can mark many services `unhealthy` simultaneously while processes stay alive, triggering alerts or cascades if an external watchdog restarts containers based on Health.
+- Therefore **match the probe to your orchestration goal**, separating restart-oriented liveness from routing-oriented readiness.
 
-Lab cố ý dùng `/health/ready` làm Compose healthcheck để thấy startup gating và phản ứng trước backend outage. **Đây là lựa chọn minh họa, không phải chính sách bắt buộc cho mọi production workload.**
+This lab deliberately uses `/health/ready` as its Compose healthcheck to showcase startup gating and outage reactions. **This is an educational choice, not a blanket mandate for every production workload.**
 
-## 6. Healthcheck cần an toàn, nhanh và không làm thay đổi dữ liệu
+## 6. Healthchecks Must Be Safe, Fast, and Non-Mutating
 
-Một healthcheck tốt thường:
+A sound healthcheck typically:
 
-- Chạy trong container, dùng `127.0.0.1` để gọi app process nội bộ.
-- Đọc một trạng thái nhỏ, có bounded timeout và output ngắn.
-- Không ghi business data; không tạo order, payment, account hoặc job để thử.
-- Không chạy migration/cài dependencies/`docker build`.
-- Không query database toàn bảng hoặc fan-out sang nhiều downstream services trên mỗi probe.
-- Không retry vô hạn và không in token/credential ra stdout/stderr.
-- Có failure mode rõ khi network/socket/app không phản hồi.
+- Runs inside the container targeting `127.0.0.1` to reach the local app process.
+- Reads minimal state with a bounded timeout and minimal output.
+- Writes no business data; never creates orders, payments, accounts, or jobs as a test.
+- Never runs migrations, installs packages, or executes `docker build`.
+- Avoids full-table DB queries or fanning out across many downstream services on every probe.
+- Avoids infinite retries and never prints tokens/credentials to stdout/stderr.
+- Fails cleanly when sockets, networks, or the app are unresponsive.
 
-**Lỗi nguy hiểm:**
+**Dangerous anti-pattern:**
 
 ~~~yaml
 healthcheck:
   test: ["CMD-SHELL", "curl -f http://127.0.0.1:8080/health || true"]
 ~~~
 
-`|| true` biến nhiều lỗi thành exit code 0, khiến health status **healthy giả**. Đừng thêm chỉ để “không bị unhealthy”.
+`|| true` masks failures into exit code 0, producing a **false `healthy` status**. Never add it just to keep containers from turning `unhealthy`.
 
-Một lỗi khác:
+Another common mistake:
 
 ~~~yaml
 test: ["CMD", "curl", "-f", "http://127.0.0.1:8080/health"]
 ~~~
 
-nếu image tối giản không có binary `curl`. Lab sử dụng **Python standard library** đã nằm trong base image, không phải cài công cụ kiểm tra vào mỗi lần healthcheck.
+when a minimal image lacks the `curl` binary. Our lab uses the **Python standard library** already in the base image instead of installing extra tools per check.
 
-## 7. Ý nghĩa của `interval`, `timeout`, `retries` và `start_period`
+## 7. Meaning of `interval`, `timeout`, `retries`, and `start_period`
 
-| Thuộc tính | Tác dụng | Lưu ý |
+| Property | Effect | Note |
 | --- | --- | --- |
-| `interval` | Khoảng giữa các lần kiểm tra theo lịch Engine. | Interval quá ngắn gây tải; phụ thuộc thời gian chạy probe. |
-| `timeout` | Giới hạn thời gian của **mỗi lần** health command. | Nên lớn hơn timeout HTTP client nội bộ một chút. |
-| `retries` | Số failure liên tiếp để chuyển `unhealthy`. | Không phải retry của từng HTTP request. |
-| `start_period` | Giai đoạn grace cho một container đang khởi động. | Checks **vẫn chạy**; failures được bỏ qua trong grace theo semantics, trừ khi đã healthy sớm. |
-| `start_interval` | Khoảng kiểm tra riêng trong startup grace trên các Engine hỗ trợ. | Không giả định Engine/Compose plugin cũ đều hỗ trợ; lab không cần. |
+| `interval` | Time between scheduled Engine checks. | Too short adds load; depends on probe duration. |
+| `timeout` | Max duration for **each** health command run. | Slightly higher than the probe's internal HTTP timeout. |
+| `retries` | Consecutive failures to transition `unhealthy`. | Not retries inside a single HTTP probe. |
+| `start_period` | Startup grace window for initializing containers. | Checks **still run**; failures are discounted during grace per semantics unless already healthy early. |
+| `start_interval` | Custom check cadence during startup grace on supporting Engines. | Don't assume older Engines/Compose plugins support it; unnecessary here. |
 
-### Ví dụ cấu hình
+### Sample Configuration
 
 ~~~yaml
 healthcheck:
@@ -196,7 +196,7 @@ healthcheck:
   start_period: 15s
 ~~~
 
-Với backend cần khoảng 10 giây warm up, trong giai đoạn đầu bạn có thể thấy:
+For a backend needing ~10 seconds to warm up, initially you may observe:
 
 ~~~text
 Container: running
@@ -204,38 +204,38 @@ Health:    starting
 GET /health/live  -> 200
 GET /health/ready -> 503
 
-Sau khi khởi tạo xong:
+Once initialization finishes:
 Container: running
 Health:    healthy
 GET /health/ready -> 200
 ~~~
 
-Đây là **chuỗi trạng thái kỳ vọng**; thời gian chính xác phụ thuộc scheduler, timeouts và thời điểm probe.
+This is the **expected state progression**; exact timings depend on scheduler cadence, timeouts, and probe alignment.
 
-### Cạm bẫy `start_period`
+### The `start_period` Pitfall
 
-`start_period: 15s` **không bảo Docker ngủ 15 giây trước khi kiểm tra**. Một check thành công trong grace sẽ chuyển healthy và **các thất bại tiếp theo có thể bị tính**, dù chưa hết start period. Không dùng grace để che một ứng dụng thỉnh thoảng ready rồi lại fail.
+`start_period: 15s` **does not tell Docker to sleep 15 seconds before probing**. A probe succeeding early during grace flips the state to `healthy`, after which **subsequent failures count immediately**, even before `start_period` expires. Do not rely on grace windows to hide flaky startup failures.
 
-## 8. Ước lượng thời gian phát hiện mất sức khỏe
+## 8. Estimating Time to Detect Unhealthy State
 
-Nếu `interval=4s` và `retries=3`, một instance sẵn healthy có thể cần nhiều lần probe lỗi liên tiếp trước khi chuyển `unhealthy`. Thời gian phát hiện phụ thuộc thời điểm failure, probe duration, timeout và lịch Engine, **không nhất thiết chính xác 12 giây**.
+With `interval=4s` and `retries=3`, an already healthy instance requires multiple consecutive failed probes before turning `unhealthy`. Actual detection time depends on when failure begins, probe latency, timeout duration, and Engine scheduling — **not rigidly 12 seconds**.
 
-Trong production cần cân bằng:
+Production must balance:
 
-- **Lỗi thật được phát hiện đủ nhanh** để đáp ứng SLO.
-- **Glitch ngắn** không kích hoạt cascade quá nhạy.
-- **Tải healthchecks** trên backend không quá lớn.
-- Startup grace đủ dài cho cold start đã được đo, không che failure lâu dài.
+- **Detecting real failures fast enough** to protect SLOs.
+- **Tolerating brief glitches** without overly sensitive cascades.
+- **Keeping probe load** modest on backends.
+- Sizing startup grace to measured cold starts without masking prolonged failures.
 
-Nếu có `R` replicas, mỗi replica probe `D` downstream calls mỗi `I` giây, tải phụ thêm xấp xỉ:
+With `R` replicas each making `D` downstream calls per `I` seconds, extra dependency probe load averages roughly:
 
 \[
 \text{dependency probes / second} \approx \frac{R \times D}{I}
 \]
 
-Ví dụ 100 replicas, mỗi probe gọi 2 downstream services, interval 5s tạo trung bình khoảng **40 downstream checks/s** (chưa kể clustering/jitter/bursts). **Đừng triển khai fan-out healthcheck nặng** lên hàng trăm replicas mà không tính tải.
+For instance, 100 replicas each probing 2 downstream services every 5s generate ~**40 downstream checks/s** on average (excluding synchronization jitter and bursts). **Never deploy heavy fan-out healthchecks** across hundreds of replicas without calculating load.
 
-## 9. `depends_on` short form không tương đương readiness
+## 9. Short-Form `depends_on` Does Not Mean Readiness
 
 Compose short syntax:
 
@@ -246,11 +246,11 @@ services:
       - backend
 ~~~
 
-Điều này thể hiện quan hệ phụ thuộc về thứ tự **start/stop**. Compose khởi động dependency trước dependent, nhưng **không nhất thiết chờ backend báo healthy** chỉ nhờ short form.
+specifies **start/stop ordering**. Compose launches the dependency before the dependent, yet **does not wait for `backend` to report healthy** from short form alone.
 
-Nếu backend process bắt đầu nhưng còn warm up, api có thể start trong khi backend chưa sẵn sàng.
+While `backend`'s process is up and warming up, `api` can start while `backend` isn't ready yet.
 
-### Long syntax cần healthcheck
+### Long Syntax Requires Healthchecks
 
 ~~~yaml
 services:
@@ -260,27 +260,27 @@ services:
         condition: service_healthy
 ~~~
 
-Compose đợi `backend` đạt health status healthy trước khi bắt đầu `api` trong quá trình Compose quản lý dependency startup.
+Compose waits until `backend` reaches `healthy` before starting `api` during Compose-managed dependency startup.
 
-**Giới hạn quan trọng:** Service name trong `depends_on` là **tên Compose service**, không phải arbitrary hostname. Backend cần có healthcheck hoạt động phù hợp thì `service_healthy` mới có căn cứ.
+**Key constraint:** The name under `depends_on` is a **Compose service name**, not an arbitrary hostname. `backend` must also define a valid healthcheck for `service_healthy` to have meaning.
 
-## 10. `depends_on` không phải dependency monitor liên tục
+## 10. `depends_on` Is Not Continuous Dependency Monitoring
 
-Sau khi cả hai services đã chạy:
+Once both services are running:
 
 ~~~text
-T0: backend = healthy  -> Compose bắt đầu api
+T0: backend = healthy  -> Compose starts api
 T1: api = healthy
-T2: backend stop/crash -> backend unavailable
-T3: api vẫn có thể running, /health/live 200
-T4: api /health/ready 503, Docker có thể báo unhealthy
+T2: backend stops/crashes -> backend unavailable
+T3: api may remain running, /health/live 200
+T4: api /health/ready 503, Docker may report unhealthy
 ~~~
 
-Compose **không tự dừng và tái khởi động api** chỉ vì backend chuyển unhealthy sau startup. Cơ chế `depends_on` không phải một background control loop theo dõi backend mãi mãi.
+Compose **does not stop and restart `api`** simply because `backend` turned unhealthy post-startup. `depends_on` is not a background control loop watching `backend` forever.
 
-### Phân biệt `depends_on.restart: true`
+### Distinguishing `depends_on.restart: true`
 
-Một số Compose versions cho phép:
+Some Compose versions support:
 
 ~~~yaml
 depends_on:
@@ -289,81 +289,81 @@ depends_on:
     restart: true
 ~~~
 
-`restart: true` **trong quan hệ depends_on** chỉ liên quan đến một số **thao tác Compose chủ động cập nhật/restart dependency**; nó **không đồng nghĩa** tự động restart api mỗi khi backend process chết và được Engine restart.
+`restart: true` **inside a `depends_on` edge** applies only to specific **Compose-driven update/restart operations on the dependency**; it **does not** mean Compose continuously restarts `api` whenever the `backend` process crashes and Engine restarts it.
 
-Lab **không bật tùy chọn này** để người học tự quan sát API tồn tại khi backend outage.
+The lab **leaves this option off** so learners observe `api` staying alive during a `backend` outage.
 
-## 11. `restart` policy khác healthcheck
+## 11. `restart` Policy Differs From Healthcheck
 
-Ví dụ ở cấp service:
+Service-level examples:
 
 ~~~yaml
 restart: "no"
 ~~~
 
-Hoặc:
+Or:
 
 ~~~yaml
 restart: unless-stopped
 ~~~
 
-Đây là chính sách restart container **theo lifecycle/exit events** do Docker Engine hỗ trợ. Nó **không tự nói rằng container `unhealthy` sẽ restart**.
+This governs container restarts **on process lifecycle/exit events** handled by Docker Engine. It **never implies an `unhealthy` container restarts automatically**.
 
-| Tình huống | Có thể xảy ra với Engine/Compose |
+| Scenario | Behavior with Engine / Compose |
 | --- | --- |
-| Process exit mã 1 và policy `on-failure` | Có thể được Engine restart theo policy. |
-| Process exit và policy `unless-stopped` | Engine có thể restart theo semantics/điều kiện của policy. |
-| Process vẫn chạy, healthcheck báo `unhealthy` | Container **không tự restart chỉ vì healthcheck fail** trên standalone Docker Engine. |
-| Backend stop sau khi api đã start | Compose `depends_on` không tự tái tạo api liên tục. |
-| Orchestrator bên ngoài có watchdog dựa trên health | Có thể có hành vi khác nếu bạn **cấu hình rõ**; cần kiểm tra hệ thống thật. |
+| Process exits 1 with `on-failure` | Engine may restart per policy. |
+| Process exits with `unless-stopped` | Engine may restart per policy conditions. |
+| Process stays up while healthcheck reports `unhealthy` | Container **does not auto-restart merely from healthcheck failure** on standalone Docker Engine. |
+| Backend stops after api started | Compose `depends_on` does not continuously recreate api. |
+| External orchestrator with health watchdog | May behave differently if **explicitly configured**; check the actual platform. |
 
-Lab đặt `restart: "no"` để giữ hành vi dễ dự đoán. Trong production, lựa chọn restart policy cần đi kèm **liveness design, alerting, backoff và khả năng phục hồi dependency**; đừng bật restart loop chỉ để che lỗi readiness.
+The lab sets `restart: "no"` to keep behavior predictable. In production, choosing a restart policy pairs with **liveness design, alerting, backoff, and dependency recovery** — never turn on restart loops to mask readiness bugs.
 
-## 12. Khởi động lại backend không bảo API tự động gọi lại một request lỗi
+## 12. Restarting Backend Does Not Make API Replay Failed Requests
 
-Khi backend đang unavailable, `GET /data` từ api có thể trả `503 Service Unavailable`. Sau khi backend khôi phục, request **mới** có thể thành công, nhưng request đã thất bại trước đó **không tự được Docker replay**.
+While `backend` is down, `GET /data` on `api` returns `503 Service Unavailable`. Once `backend` recovers, **subsequent** requests succeed, while earlier failed requests **are not automatically replayed by Docker**.
 
-Đối với ứng dụng thực:
+For real applications:
 
-- Client có thể retry một số yêu cầu **idempotent** với bounded exponential backoff/jitter.
-- Các thao tác ghi/payment/job cần idempotency keys và business-specific retry policy.
-- Worker nên có timeout/circuit breaker và queue semantics phù hợp.
-- Không làm healthcheck tự retry vô hạn hoặc thực hiện ghi nghiệp vụ.
+- Clients can retry **idempotent** requests using bounded exponential backoff with jitter.
+- Writes, payments, and jobs need idempotency keys and business-specific retry policies.
+- Workers need timeouts, circuit breakers, and sound queue semantics.
+- Healthchecks must never retry infinitely or perform business writes.
 
-Lab dùng một thao tác GET không ghi dữ liệu để thử outage/recovery; không mô phỏng transaction processing.
+This lab uses a read-only GET route to observe outage/recovery and does not model transaction processing.
 
-## 13. Dockerfile `STOPSIGNAL` và PID 1
+## 13. Dockerfile `STOPSIGNAL` and PID 1
 
-Docker thường gửi `SIGTERM` tới process chính khi stop Linux container, sau đó đợi một khoảng thời gian hữu hạn trước khi force-kill nếu cần.
+Docker normally sends `SIGTERM` to the primary process when stopping a Linux container, then waits for a bounded grace period before force-killing if needed.
 
 ~~~dockerfile
 STOPSIGNAL SIGTERM
 CMD ["python", "-u", "/app/service.py"]
 ~~~
 
-**Exec form** chọn process Python làm PID 1 của container; Python handler có thể nhận `SIGTERM`.
+**Exec form** makes the Python process PID 1 inside the container so its Python signal handler receives `SIGTERM` directly.
 
-Phản ví dụ:
+Counter-example:
 
 ~~~dockerfile
 CMD python -u /app/service.py
 ~~~
 
-Shell-form CMD thường qua `/bin/sh -c`, khiến shell có thể là PID 1 và không forward signals đúng mong đợi. Khi ứng dụng cần dừng mềm, nên dùng exec form hoặc wrapper shell với `exec "$@"` có hiểu biết.
+Shell-form `CMD` wraps the command in `/bin/sh -c`, often leaving the shell as PID 1 without forwarding signals cleanly. When graceful shutdown is needed, use exec form or a wrapper script ending with `exec "$@"`.
 
-### Cơ chế không tự đủ
+### Mechanism Alone Is Not Enough
 
-Đổi sang exec form **không biến một ứng dụng bất kỳ thành graceful**. Process phải:
+Switching to exec form **does not magically make an application graceful**. The process must:
 
-1. Nhận tín hiệu.
-2. Không tiếp nhận công việc mới.
-3. Chờ công việc đang xử lý theo budget.
-4. Flush/commit/ack đúng semantics.
-5. Đóng listener/resources rồi thoát.
+1. Catch the signal.
+2. Stop accepting new work.
+3. Let in-flight work finish within a bounded deadline.
+4. Flush/commit/ack cleanly.
+5. Close listeners and resources before exiting.
 
-Lab sẽ tạo những bước này một cách quan sát được.
+The lab implements all of these steps visibly.
 
-## 14. `stop_grace_period` và ngân sách dừng
+## 14. `stop_grace_period` and Shutdown Budgets
 
 Compose:
 
@@ -372,22 +372,22 @@ stop_grace_period: 15s
 stop_signal: SIGTERM
 ~~~
 
-Theo cấu hình đó, Compose/Docker có thể cho app **khoảng 15 giây để dừng** trước khi force stop. Với một request xử lý 6 giây, budget 15 giây **có khoảng đệm**, giả sử quá trình drain/cleanup không bị kẹt.
+Compose/Docker gives the app **up to ~15 seconds to exit** before force-stopping. Against a 6-second request, a 15-second budget **provides headroom** assuming draining and cleanup don't stall.
 
-### Bốn loại thời gian
+### Four Timeouts to Align
 
-| Thành phần | Ví dụ | Ý nghĩa |
+| Component | Example | Meaning |
 | --- | --- | --- |
-| Healthcheck client timeout | 0,8 giây | Giới hạn HTTP call của probe. |
-| Engine healthcheck timeout | 2 giây | Giới hạn process healthcheck. |
-| Application request deadline | Tối đa 8 giây trong lab | Hạn chế công việc đang chạy. |
-| Stop grace period | 15 giây | Cho phép cleanup và hoàn tất request trước force-kill. |
+| Healthcheck client timeout | 0.8 seconds | Bounds the probe's HTTP call. |
+| Engine healthcheck timeout | 2 seconds | Bounds the healthcheck subprocess itself. |
+| Application request deadline | Max 8 seconds in lab | Bounds in-flight work duration. |
+| Stop grace period | 15 seconds | Allows request completion and cleanup before SIGKILL. |
 
-**Không chọn grace period nhỏ hơn những tác vụ hợp lệ cần hoàn tất** rồi mong không mất request. Nhưng cũng không đặt vô hạn: production cần deadline, cancellation và recovery cho công việc quá lâu.
+**Never set a grace period shorter than legitimate tasks require** and still expect zero dropped requests. Yet never make it infinite either: production needs deadlines, cancellation, and recovery for stuck tasks.
 
-## 15. Dừng mềm không chỉ là `sleep` trước khi exit
+## 15. Graceful Shutdown Is Not Just `sleep` Before Exiting
 
-Một pattern xấu:
+Bad pattern:
 
 ~~~python
 def on_sigterm(signum, frame):
@@ -395,88 +395,88 @@ def on_sigterm(signum, frame):
     raise SystemExit(0)
 ~~~
 
-Chỉ ngủ 10 giây **không chứng minh** công việc đang chạy đã hoàn tất, cũng không ngăn request mới đi vào. Nếu signal handler thực hiện blocking I/O/sleep phức tạp có thể tạo deadlock hoặc làm deadline khó kiểm soát.
+Blindly sleeping 10 seconds **neither proves** in-flight tasks finished nor rejects new work arriving in the meantime. Blocking I/O or sleeps inside a signal handler can also deadlock or confuse deadlines.
 
-### Pattern lab sử dụng
+### Pattern Used in This Lab
 
-- Signal handler chỉ **đặt một sự kiện dừng**.
-- Request handler từ chối công việc mới sau khi draining bắt đầu.
-- Công việc `/work` đang xử lý được phép hoàn tất trong giới hạn 8 giây.
-- Main thread gọi `HTTPServer.shutdown()` từ **thread khác với server loop**, đóng listener rồi đợi worker threads.
-- In các log rõ: `signal_received`, `drain_start`, `work_done`, `shutdown_complete`.
+- The signal handler merely **sets a stop event**.
+- Request handlers reject new work once draining begins.
+- In-flight `/work` tasks are allowed to finish within an 8-second cap.
+- The main thread invokes `HTTPServer.shutdown()` from a **different thread than the server loop**, closing the listener and waiting for worker threads.
+- Explicit logs print: `signal_received`, `drain_start`, `work_done`, `shutdown_complete`.
 
-**Lưu ý Python:** `BaseServer.shutdown()` phải được gọi khi `serve_forever()` đang chạy **ở thread khác** để tránh deadlock. Code lab bên dưới chủ động tách server thread và main thread vì lý do này.
+**Python note:** `BaseServer.shutdown()` must be called while `serve_forever()` runs **in a separate thread** to avoid deadlocking. The lab code deliberately splits the server thread and main thread for this reason.
 
-## 16. Khi nào healthcheck nên kiểm tra phụ thuộc?
+## 16. When Should Healthchecks Query Dependencies?
 
-Xem hai dịch vụ:
+Consider two services:
 
 ~~~text
-api /health/live  -> kiểm tra api process có phản hồi
-api /health/ready -> kiểm tra api không draining và backend sẵn sàng
+api /health/live  -> checks whether api process responds
+api /health/ready -> checks api is not draining and backend is ready
 ~~~
 
-Thiết kế này hợp lý để **minh họa** readiness, nhưng không nên sao chép nguyên xi cho hệ thống có hàng trăm services:
+This design works well to **demonstrate** readiness, yet should not be copied blindly into systems with hundreds of services:
 
-- Nếu api probe đi qua 5 dependencies, một outage nhỏ có thể khiến nhiều APIs cùng unhealthy.
-- Nếu policy restart unhealthy do hệ thống bên ngoài kích hoạt, có thể xảy ra restart cascade.
-- Nếu backend health phải thực hiện một DB query nặng, hàng trăm replicas tạo thêm tải đúng lúc DB gặp sự cố.
+- If an API probe fans out to 5 dependencies, one minor outage can flip many APIs unhealthy together.
+- If an external controller restarts unhealthy instances, restart cascades can follow.
+- If backend health runs a heavy DB query, hundreds of replicas pile load onto an already struggling DB.
 
-### Phân biệt thiết kế
+### Design Distinction
 
-| Loại dependency | Đưa vào readiness? | Cân nhắc |
+| Dependency type | Include in readiness? | Consideration |
 | --- | --- | --- |
-| Dependency bắt buộc cho mọi request | Có thể cần tín hiệu readiness. | Cache trạng thái/bounded probe, tránh N+1 checks. |
-| Dịch vụ tùy chọn | Thường không nên fail toàn API. | Degraded mode/feature-level health. |
-| Database có query nặng | Không query toàn bảng mỗi 5s. | Probe nhẹ, metrics/connection state. |
-| Service bên ngoài không kiểm soát | Có thể quan sát riêng. | Không tạo global unhealthy cascade. |
+| Critical dependency required for all requests | Often needed for readiness signaling. | Cache state / use bounded probes, avoid N+1 load. |
+| Optional service | Usually shouldn't fail the entire API. | Degraded mode / feature-level health. |
+| Database with expensive queries | Never scan full tables every 5s. | Lightweight ping, metrics, connection-pool health. |
+| Uncontrolled external service | Observe separately. | Avoid triggering global unhealthy cascades. |
 
-Lab chỉ có một backend giả với endpoint nhẹ, timeout 0,8 giây và không ghi dữ liệu.
+Our lab uses one mock backend with a lightweight endpoint, a 0.8s timeout, and zero writes.
 
-## 17. Dừng backend trước API: tại sao thứ tự quan trọng?
+## 17. Stopping Backend Before API: Why Order Matters
 
-Nếu API vẫn nhận traffic trong khi backend đã dừng, request có thể fail 503. Một hệ thống có dependency chain thường muốn **dừng dependent services trước dependencies**.
+If the API still takes traffic after the backend has stopped, client requests fail with 503. Systems with dependency chains normally want to **stop dependent services before dependencies**.
 
-Compose biết quan hệ `depends_on`, và trong các hoạt động lifecycle do Compose thực hiện có thể dừng theo thứ tự phụ thuộc phù hợp, nhưng:
+Compose respects `depends_on` during Compose-managed lifecycle stops, yet:
 
-- Một `docker stop BACKEND_CONTAINER` trực tiếp **không tự dừng API**.
-- Backend có thể crash/network partition bất ngờ.
-- Infrastructure shutdown/hard kill có thể phá trình tự.
-- Không có bảo đảm mọi client session hoặc DB transaction tự hoàn tất.
+- Direct `docker stop BACKEND_CONTAINER` **does not stop the API**.
+- A backend can crash or partition unexpectedly.
+- Infrastructure crashes or hard kills can bypass ordering.
+- Open client sessions or DB transactions are never guaranteed to finish automatically.
 
-Vì vậy app phải **chịu lỗi dependency ở runtime** ngay cả khi startup gating đã đúng.
+Apps must therefore **tolerate runtime dependency outages** even when startup gating is spotless.
 
-## 18. Các bằng chứng cần thu khi thực hành
+## 18. Evidence to Capture During Practice
 
-| Hiện tượng | Lệnh/bằng chứng |
+| Observation | Command / evidence |
 | --- | --- |
-| Backend process running nhưng đang khởi động | `docker compose ps` và `/health/live`/`/health/ready`. |
-| Backend trở thành healthy | `docker inspect .State.Health` và backend logs. |
-| API chờ backend | `depends_on.service_healthy`, timestamps trong logs và service create/start. |
-| Cả hai đã healthy | `docker compose ps`, `docker inspect`, `GET /data`. |
-| Backend outage | `docker compose stop backend`, HTTP 503 từ API, Health API có thể unhealthy. |
-| Process API vẫn sống | `docker inspect .State.Status=running`, `GET /health/live=200`. |
-| Dependency phục hồi | `docker compose start backend`, API readiness từ 503 về 200. |
-| Dừng mềm | `docker compose stop api`, logs có signal/drain/work done/shutdown. |
-| Cleanup đúng project | `docker compose down`, service containers/network bị dọn, image có thể còn. |
+| Backend process running while warming up | `docker compose ps` and `/health/live` / `/health/ready`. |
+| Backend transitions to healthy | `docker inspect .State.Health` and backend logs. |
+| API waits for backend | `depends_on.service_healthy`, timestamps in logs and service creation/start. |
+| Both healthy | `docker compose ps`, `docker inspect`, `GET /data`. |
+| Backend outage | `docker compose stop backend`, HTTP 503 from API, API Health may go unhealthy. |
+| API process still alive | `docker inspect .State.Status=running`, `GET /health/live=200`. |
+| Dependency recovery | `docker compose start backend`, API readiness returns 503 → 200. |
+| Graceful shutdown | `docker compose stop api`, logs showing signal/drain/work_done/shutdown. |
+| Scoped project cleanup | `docker compose down`, service containers/network removed, image inspect optional. |
 
-**Không dùng các output kỳ vọng trong bài làm bằng chứng lab đã chạy.** Khi tự thực hành, ghi lại kết quả thật từ Engine/version của bạn.
+**Never submit expected sample outputs from this guide as proof you ran the lab.** Always capture real results from your own Engine and version.
 
-## 19. Điều kiện an toàn và preflight
+## 19. Safety Conditions and Preflight
 
-Lab chỉ chạy trên **Docker Engine/Desktop mà học viên có quyền quản lý**, không chạy trên Docker context production/shared hoặc daemon của đồng nghiệp.
+Run the lab strictly on a **Docker Engine/Desktop you are authorized to manage**, never on production, shared contexts, or someone else's daemon.
 
-### Yêu cầu
+### Requirements
 
-- Docker Engine và Docker Compose plugin hỗ trợ `depends_on.condition: service_healthy`.
-- Linux container mode và quyền kéo `python:3.12-alpine` hoặc base image này đã được cache.
-- Một host port **18011** còn trống trên địa chỉ loopback `127.0.0.1`; nếu bị chiếm, đổi sang port khác trong toàn bài.
-- Tên Compose project `hc011demo`, image `hc011demo:lab` chưa thuộc công việc khác.
-- Thư mục lab riêng, không có dữ liệu sản xuất, credentials hoặc file bí mật.
-- Có khoảng trống disk cho Python Alpine image và container logs nhỏ.
-- Dùng Bash/Zsh/WSL cho các lệnh nhiều dòng; với Windows PowerShell, chạy từng Docker CLI command một dòng hoặc chỉnh cú pháp nối dòng.
+- Docker Engine and Docker Compose plugin supporting `depends_on.condition: service_healthy`.
+- Linux container mode and ability to pull `python:3.12-alpine` (or pre-cached locally).
+- Host port **18011** free on loopback `127.0.0.1`; if occupied, pick another port consistently throughout.
+- Compose project name `hc011demo` and image `hc011demo:lab` unused by other workloads.
+- Dedicated lab directory free of production data, credentials, or secrets.
+- Disk space for the Python Alpine image and small container logs.
+- Bash/Zsh/WSL for multi-line commands; on Windows PowerShell, run single-line Docker CLI commands or adapt line continuations.
 
-### Lệnh chỉ đọc
+### Read-Only Preflight Commands
 
 ~~~bash
 docker context show
@@ -487,15 +487,15 @@ docker image ls hc011demo
 docker ps -a --filter name=hc011demo
 ~~~
 
-Nếu Engine không đúng, tên project/image đã bị người khác dùng hoặc port host có xung đột, **không xóa tài nguyên để lấy tên**. Hãy dùng một VM/Engine test khác hoặc thay prefix/port một cách nhất quán.
+If the context points to the wrong Engine, names collide with someone else's project/image, or the host port conflicts, **never delete external resources to claim the names**. Switch to a clean test VM/Engine or change prefixes/ports consistently.
 
-### Quy ước
+### Convention
 
-Các output sau lệnh như `starting`, `healthy`, `503` và `shutdown_complete` là **kỳ vọng có căn cứ từ code/cấu hình**, không phải kết quả bài học đã được chạy trên máy người dùng.
+Outputs mentioned below (`starting`, `healthy`, `503`, `shutdown_complete`) are **grounded expectations from code and config**, not logs from an already executed run on your host.
 
-## 20. Cấu trúc project
+## 20. Project Layout
 
-Tạo thư mục riêng, ví dụ `hc011-lab/`:
+Create a dedicated directory such as `hc011-lab/`:
 
 ~~~text
 hc011-lab/
@@ -506,21 +506,21 @@ hc011-lab/
 └── .dockerignore
 ~~~
 
-Người học tạo các file trên trong thư mục thực hành của mình. Quá trình biên soạn nội dung bài học **không tạo thêm files ngoài Markdown/YAML được giao**.
+Learners create these files inside their own practice directory. Authoring this guide **did not create extra files outside the assigned Markdown/YAML docs**.
 
-### Tại sao chỉ một image?
+### Why Build Only One Image?
 
-Hai Compose services `backend` và `api` dùng **cùng image Python** nhưng cấu hình `ROLE` khác nhau. Điều này giảm số Dockerfiles và cho thấy sự khác nhau giữa:
+Both Compose services `backend` and `api` use the **same Python image** driven by different `ROLE` values. That reduces Dockerfiles and highlights the difference between:
 
-- **Image:** packaged filesystem và process defaults.
-- **Service:** runtime environment, dependency policy, healthcheck, host port.
-- **Container:** process thực thi theo service.
+- **Image:** packaged filesystem and process defaults.
+- **Service:** runtime env, dependency policy, healthcheck, host port.
+- **Container:** running process instance for a service.
 
-Trên production, backend và API có thể là hai images/services độc lập; lab không yêu cầu sao chép cấu trúc đó.
+In production, backend and API are usually separate images/services; the lab avoids duplicating boilerplate unnecessarily.
 
-## 21. Viết `service.py` — import, cấu hình và trạng thái dùng chung
+## 21. Writing `service.py` — Imports, Config, and Shared State
 
-Nội dung `service.py` dưới đây là **một file đầy đủ**; các phần quan trọng sẽ được phân tích ở mục sau.
+Below is the **complete `service.py` file**; key parts are analyzed afterward.
 
 ~~~python
 import json
@@ -687,43 +687,43 @@ finally:
     print("shutdown_complete", flush=True)
 ~~~
 
-### Tính chất an toàn của chương trình
+### Safety Properties of the Program
 
-- Chỉ xử lý các GET routes nhỏ, **không ghi database hay filesystem**.
-- `/work` bị giới hạn tối đa **8 giây**, không tạo tác vụ vô hạn.
-- `dependency_ok` sử dụng HTTP timeout 0,8 giây, chỉ đọc tối đa 256 bytes.
-- `/health/ready` đọc trạng thái và dependency nhỏ; không chạy migration, không viết dữ liệu.
-- `log_message` tránh ghi access log cho mỗi health probe.
-- Server thread được tách khỏi main thread để `server.shutdown()` không deadlock.
-- `daemon_threads=False` và `block_on_close=True` cho phép main chờ handler threads hoàn tất khi shutdown.
-- Process handler không dùng database hoặc distributed locks; đây là một lab về lifecycle, không phải thiết kế web server production.
+- Handles only small GET routes, **performing zero database or filesystem writes**.
+- `/work` caps duration at **8 seconds**, preventing unbounded tasks.
+- `dependency_ok` enforces a 0.8-second HTTP timeout and reads at most 256 bytes.
+- `/health/ready` checks local state and a tiny dependency probe; runs no migrations and mutates no data.
+- `log_message` suppresses noisy access logs for `/health/` probes.
+- Server thread runs separately from the main thread so `server.shutdown()` cannot deadlock.
+- `daemon_threads=False` and `block_on_close=True` force main to wait for worker threads during shutdown.
+- Process handlers use no databases or distributed locks; this is a lifecycle lab, not a production web server design.
 
-**Không dùng trực tiếp `http.server` làm public production HTTP server**: nó không cung cấp đầy đủ các tính năng TLS/security/hardening, admission control và connection management của production ASGI/WSGI/server stacks.
+**Never expose `http.server` directly as a public production HTTP server**: it lacks TLS/hardening, admission control, and production connection management found in production ASGI/WSGI servers.
 
-## 22. Đọc cấu trúc `service.py` theo các giai đoạn
+## 22. Reading `service.py` by Lifecycle Phase
 
 ### Startup
 
 ~~~text
 Start process
-  -> đọc ROLE, PORT và STARTUP_DELAY
-  -> tạo HTTP server port 8080
-  -> chạy serve_forever trong server thread
-  -> main chờ stop_requested
+  -> read ROLE, PORT, and STARTUP_DELAY
+  -> bind HTTP server on port 8080
+  -> run serve_forever inside server thread
+  -> main thread waits on stop_requested
 ~~~
 
-Nếu `ROLE=backend`, `/health/ready` trả 503 cho đến khi qua thời gian warm up. Nếu `ROLE=api`, readiness phụ thuộc vào request HTTP nhỏ tới `http://backend:8080/health/ready` qua Compose network.
+When `ROLE=backend`, `/health/ready` returns 503 until the warm-up period elapses. When `ROLE=api`, readiness depends on a lightweight HTTP check to `http://backend:8080/health/ready` across the Compose network.
 
-### Phục vụ request
+### Request Handling
 
 ~~~text
-GET /health/live  -> 200 nếu process còn phản hồi
-GET /health/ready -> 200 hoặc 503 theo readiness
-GET /data         -> backend data hoặc 503 khi phụ thuộc lỗi
-GET /work         -> api chỉ làm một công việc giả 0-8 giây
+GET /health/live  -> 200 while process responds
+GET /health/ready -> 200 or 503 based on readiness
+GET /data         -> backend data or 503 if dependency unavailable
+GET /work         -> api simulates 0-8s of work
 ~~~
 
-`/work` **không gọi backend** để lab tập trung quan sát in-flight work khi dừng API. Ứng dụng thật có thể có request đang chờ DB, transaction hoặc queue; nó cần cancellation/commit/rollback semantics riêng.
+`/work` **does not call backend** so the lab focuses cleanly on draining in-flight API work during stop. Real applications may have requests mid-DB transaction or queue interaction requiring dedicated cancellation/commit/rollback semantics.
 
 ### Shutdown
 
@@ -739,13 +739,13 @@ main: drain_start
       process exits
 ~~~
 
-### Vì sao signal handler không gọi `server.shutdown()` trực tiếp?
+### Why Doesn't the Signal Handler Call `server.shutdown()` Directly?
 
-Một handler phải thật ngắn; nó chỉ set event. Main thread sẽ làm cleanup sau khi event được đặt. Theo Python standard library, `BaseServer.shutdown()` đòi hỏi `serve_forever()` đang chạy ở thread khác; mẫu này đáp ứng điều kiện đó.
+Signal handlers must stay tiny; ours only sets an event. The main thread executes cleanup once woken. Per Python standard library rules, `BaseServer.shutdown()` requires `serve_forever()` to run in a separate thread to prevent deadlock; this design satisfies that requirement.
 
-## 23. Viết `probe.py` — health command tối giản
+## 23. Writing `probe.py` — Minimal Health Command
 
-Tạo `probe.py`:
+Create `probe.py`:
 
 ~~~python
 import sys
@@ -769,19 +769,19 @@ if __name__ == "__main__":
     sys.exit(main())
 ~~~
 
-### Mỗi phần có mục đích gì?
+### Purpose of Each Line
 
-- `127.0.0.1:8080` là **loopback bên trong container được kiểm tra**, không phải Docker host.
-- Path `/health/ready` là một HTTP GET không làm thay đổi business state.
-- HTTP client timeout **0,8 giây**, nhỏ hơn Docker healthcheck timeout **2 giây**.
-- Exit `0` nghĩa là probe thành công, `1` nghĩa là failed.
-- Không print response body, credentials hoặc logs vô hạn.
+- `127.0.0.1:8080` targets **loopback inside the inspected container**, not the Docker host.
+- Path `/health/ready` is a read-only HTTP GET causing no business state mutation.
+- HTTP client timeout **0.8 seconds** stays comfortably under Docker's **2-second** healthcheck timeout.
+- Exits `0` on healthy and `1` on failure.
+- Prints no response bodies, credentials, or noisy output.
 
-### Vì sao không kiểm tra toàn bộ hệ thống?
+### Why Avoid Checking the Entire System?
 
-Trong lab, api readiness gọi backend và backend readiness chỉ kiểm tra thời gian warm up. Mỗi API replica có một dependency call ngắn mỗi lần probe. Production cần thiết kế **tải, circuit breaking, read-only checks và alert riêng**; không sao chép health dependency fan-out nếu backend không chịu nổi.
+Here `api` readiness probes `backend`, and `backend` checks only warm-up elapsed time. Each API replica emits one brief dependency call per probe. Production designs need **probe load budgeting, circuit breaking, read-only probes, and targeted alerts** rather than fan-out probes that overload an unhealthy backend.
 
-## 24. Viết `Dockerfile` dùng chung cho hai services
+## 24. Shared `Dockerfile` for Both Services
 
 ~~~dockerfile
 # syntax=docker/dockerfile:1
@@ -801,23 +801,23 @@ STOPSIGNAL SIGTERM
 CMD ["python", "-u", "/app/service.py"]
 ~~~
 
-### Giải thích
+### Explanation
 
-- Base image có Python standard library và `/bin/sh` nhưng lab không cần shell để start app.
-- `COPY` chỉ đưa hai scripts vào image; không copy toàn bộ thư mục.
-- `PYTHONDONTWRITEBYTECODE=1` tránh tạo `__pycache__` không cần thiết.
-- Numeric UID 10001 không cần quyền root để bind port 8080.
-- `EXPOSE` là **metadata**, không tự publish 8080 ra host.
-- `STOPSIGNAL SIGTERM` ghi stop signal mong đợi.
-- `CMD` là **exec form**: Python process là main/PID 1 của container.
+- The base image includes the Python standard library and `/bin/sh`, yet the lab needs no shell to start the app.
+- `COPY` pulls only the two scripts rather than copying the whole folder.
+- `PYTHONDONTWRITEBYTECODE=1` avoids unnecessary `__pycache__` writes.
+- Numeric UID 10001 needs no root privileges to bind port 8080.
+- `EXPOSE` is **metadata** only; it does not publish 8080 to the host.
+- `STOPSIGNAL SIGTERM` documents the expected shutdown signal.
+- `CMD` uses **exec form**: the Python process runs directly as PID 1.
 
-### Không có HEALTHCHECK trong Dockerfile?
+### Why Omit `HEALTHCHECK` From the Dockerfile?
 
-Lab khai báo healthcheck **ở Compose service** để trực quan hóa chính sách và dễ thay đổi interval/start period mà không rebuild image. Có thể cấu hình `HEALTHCHECK` trong Dockerfile khi muốn image tự mang probe, nhưng Compose healthcheck có thể **override** cấu hình image.
+The lab declares healthchecks **on the Compose services** so intervals and start periods are visible and easily tweaked without rebuilding the image. You can embed `HEALTHCHECK` in a Dockerfile when images should carry default probes, noting Compose `healthcheck` can **override** image defaults.
 
-**Một image có thể tái sử dụng cho cả backend và api** vì `ROLE` là biến runtime, không phải `ARG` hoặc source code được build riêng.
+**One image serves both `backend` and `api`** because `ROLE` is runtime configuration rather than a build-time `ARG` or split codebase.
 
-## 25. Viết `.dockerignore`
+## 25. Writing `.dockerignore`
 
 ~~~dockerignore
 .git
@@ -833,11 +833,11 @@ secrets/
 output/
 ~~~
 
-Chỉ đưa vào image `service.py` và `probe.py`. Không nhúng API token, private key hoặc host database trong build context. Nếu cần build secrets trong bài khác, dùng BuildKit secret mounts thay vì `ARG` hoặc `ENV` chứa secrets.
+Only `service.py` and `probe.py` enter the image. Never embed API tokens, private keys, or host databases in the build context. In other labs needing build-time secrets, use BuildKit secret mounts rather than `ARG` or `ENV`.
 
-**Lưu ý:** Ignore file không phải giải pháp bảo mật đầy đủ nếu Dockerfile có thể đọc secret từ vị trí khác hoặc CI builder có quyền mạnh; cần xem nguồn image, build inputs và permissions.
+**Note:** Ignore files do not guarantee complete security if a Dockerfile fetches secrets elsewhere or a CI builder runs with elevated permissions; always audit image sources, build inputs, and permissions.
 
-## 26. Viết `compose.yaml`: healthcheck, phụ thuộc và shutdown
+## 26. Writing `compose.yaml`: Healthchecks, Dependencies, and Shutdown
 
 ~~~yaml
 name: hc011demo
@@ -886,27 +886,27 @@ services:
     read_only: true
 ~~~
 
-### Điểm quan trọng về image
+### Key Image Note
 
-`backend` có `build` và `image: hc011demo:lab`, còn `api` chỉ tham chiếu **cùng local image**. Vì thế phải **build backend image trước** bằng `docker compose build backend`; không giả định Compose tự build image cho api nếu nó chỉ có `image`.
+`backend` defines `build` and `image: hc011demo:lab`, whereas `api` references **the same local image**. Therefore **build `backend` first** with `docker compose build backend`; never assume Compose builds an image for `api` when only `image:` is declared.
 
-### Điểm quan trọng về network
+### Key Network Note
 
-Compose tạo network project mặc định. Trong network này, hostname `backend` được giải quyết tới backend service, nhưng **không dùng `localhost` trong api để gọi backend**: `127.0.0.1` của api là **chính container api**, không phải container backend.
+Compose creates a default project network. Hostname `backend` resolves to the backend service on that network, so **never use `localhost` inside `api` to reach `backend`**: `127.0.0.1` inside `api` is **the `api` container itself**, not `backend`.
 
-Healthcheck chạy bên trong container và dùng `127.0.0.1` là đúng cho việc kiểm tra **process của container đó**. Đây là hai network contexts khác nhau nhưng không mâu thuẫn.
+Meanwhile, each container's healthcheck calls `127.0.0.1` because it probes **the process inside that exact container**. Those two contexts differ without contradiction.
 
-### Điểm quan trọng về mounts
+### Key Mount Note
 
-Lab **không dùng volume hay bind mount** và đặt root filesystem `read_only: true`. Tất cả dữ liệu đều giả và có thể tạo lại. Việc này giảm nguy cơ xóa nhầm user data khi cleanup.
+The lab uses **no volumes or bind mounts** and sets `read_only: true` on root filesystems. All state is ephemeral and reproducible, eliminating risk of deleting user data during cleanup.
 
-### Điểm quan trọng về health
+### Key Health Note
 
-Healthcheck của cả backend và api chọn `/health/ready`. Khi backend dừng, api có thể chuyển `unhealthy` sau một số lần probe, dù app process vẫn running. Điều này **cố ý để quan sát**, không phải chỉ dẫn cấu hình liveness cho mọi production app.
+Both `backend` and `api` probe `/health/ready`. When `backend` stops, `api` can transition to `unhealthy` after repeated failed checks while its process remains running. This is **deliberate for observation**, not a prescription for production liveness probes.
 
-## 27. Đọc cấu hình Compose trước khi thay đổi môi trường
+## 27. Validate the Compose Config Before Changing the Environment
 
-Tại thư mục `hc011-lab`:
+Inside `hc011-lab`:
 
 ~~~bash
 docker context show
@@ -914,19 +914,19 @@ docker compose config
 docker compose config --services
 ~~~
 
-Xác minh:
+Verify:
 
-- Compose project name là `hc011demo`.
-- Có đúng hai services `backend` và `api`.
-- `api.depends_on.backend.condition` là `service_healthy`.
-- API chỉ publish host loopback `127.0.0.1:18011`.
-- Không có `volumes`/bind mounts/secrets/privileged mode.
-- `stop_grace_period` đã đặt 15 giây.
-- `restart: "no"` được giữ nguyên; không có policy restart phụ thuộc vào health.
+- Compose project name is `hc011demo`.
+- Exactly two services exist: `backend` and `api`.
+- `api.depends_on.backend.condition` equals `service_healthy`.
+- API publishes solely on loopback `127.0.0.1:18011`.
+- No `volumes`, bind mounts, secrets, or privileged flags exist.
+- `stop_grace_period` is 15 seconds.
+- `restart: "no"` is intact, with no health-triggered restart policies.
 
-Nếu cấu hình hiệu lực không giống dự kiến do override files, profiles hoặc environment, **dừng trước khi `up`**. Không sửa Compose production file để thực hiện lab này.
+If the effective model differs unexpectedly due to override files, profiles, or env vars, **stop before `up`**. Never alter a production Compose file to run this lab.
 
-## 28. Build image một lần
+## 28. Build the Image Once
 
 ~~~bash
 docker compose build backend
@@ -936,20 +936,20 @@ docker image inspect \
   hc011demo:lab
 ~~~
 
-### Kỳ vọng
+### Expectations
 
-- Image tag `hc011demo:lab` tồn tại local trên **Engine lab**.
-- `CMD` là `["python","-u","/app/service.py"]`.
-- `User` là `10001:10001`.
-- `StopSignal` là `SIGTERM`.
+- Tag `hc011demo:lab` exists locally on the **lab Engine**.
+- `CMD` is `["python","-u","/app/service.py"]`.
+- `User` is `10001:10001`.
+- `StopSignal` is `SIGTERM`.
 
-**Không dùng `docker image prune -a` để giải phóng dung lượng nếu build lỗi.** Xem error của Dockerfile/context/network trước; chỉ cleanup đúng tài nguyên test mà bạn sở hữu.
+**Never run `docker image prune -a` to reclaim space if a build fails.** Debug Dockerfile/context/network errors first; clean up only test artifacts you own.
 
-### Vì sao build trước khi `up`?
+### Why Build Before `up`?
 
-Vì api dùng `image: hc011demo:lab` mà không có `build`, explicit build ngăn tình huống Compose tìm/pull một image cùng tên từ registry ngoài dự kiến. Production nên dùng **fully-qualified repository và pinned digest**; lab dùng local tag có chủ đích để đơn giản.
+Because `api` specifies `image: hc011demo:lab` without `build:`, an explicit build prevents Compose from searching or pulling an unexpected remote image of that name. Production should use **fully qualified repositories and pinned digests**; the lab uses a local tag for simplicity.
 
-## 29. Start backend riêng và quan sát delayed readiness
+## 29. Start Backend Alone and Observe Delayed Readiness
 
 ~~~bash
 docker compose up -d backend
@@ -957,30 +957,30 @@ docker compose ps
 docker compose logs --tail 20 backend
 ~~~
 
-Ngay sau start, Docker có thể báo:
+Immediately after starting, Docker may show:
 
 ~~~text
 backend   Up ... (health: starting)
 ~~~
 
-Đây là output minh họa; format tùy Compose version. Backend đã có HTTP listener nhưng readiness vẫn 503 khi chưa qua 10 giây.
+This is illustrative output; exact formatting varies by Compose version. Backend already has an HTTP listener up, yet readiness still returns 503 for the first 10 seconds.
 
-### Kiểm tra trực tiếp từ bên trong backend container
+### Inspect Directly Inside the Backend Container
 
 ~~~bash
 docker compose exec -T backend \
   python -c 'import urllib.request; print(urllib.request.urlopen("http://127.0.0.1:8080/health/live", timeout=1).status)'
 ~~~
 
-Kỳ vọng `200`. Để kiểm `/health/ready`, có thể chạy:
+Expect `200`. To test `/health/ready`, run:
 
 ~~~bash
 docker compose exec -T backend python /app/probe.py
 ~~~
 
-Exit code `1` khi chưa ready, `0` sau khi ready; **không phải lỗi lab** nếu probe ban đầu trả 1.
+Exits `1` before ready and `0` once ready; **an initial exit `1` is expected**, not a lab error.
 
-### Đọc health status từ Engine
+### Read Health Status From the Engine
 
 ~~~bash
 cid=$(docker compose ps -q backend)
@@ -988,7 +988,7 @@ docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' "$cid"
 docker inspect --format '{{json .State.Health.Log}}' "$cid"
 ~~~
 
-Lệnh trên dành cho Bash/Zsh/WSL. Trên PowerShell có thể gán:
+The commands above target Bash/Zsh/WSL. On PowerShell, assign:
 
 ~~~powershell
 $cid = docker compose ps -q backend
@@ -996,13 +996,13 @@ docker inspect --format '{{.State.Status}} {{.State.Health.Status}}' $cid
 docker inspect --format '{{json .State.Health.Log}}' $cid
 ~~~
 
-### Sau khi backend warm up
+### After Backend Warms Up
 
-Backend chuyển `healthy` khi probe thành công. Đừng cố đo chính xác 10 giây từ `docker compose up` đến healthy: Docker Engine health schedule và container startup có độ trễ riêng.
+Backend flips to `healthy` once the probe succeeds. Avoid timing an exact 10-second mark from `docker compose up` to `healthy`: Docker Engine healthcheck scheduling and container startup add their own latency.
 
-## 30. Khởi động API theo dependency health
+## 30. Start API Gated by Dependency Health
 
-Khi backend vẫn còn `starting`, chạy:
+While `backend` is still `starting`, run:
 
 ~~~bash
 docker compose up -d api
@@ -1010,34 +1010,34 @@ docker compose ps
 docker compose logs --tail 20 api backend
 ~~~
 
-Compose sẽ dùng `depends_on.condition: service_healthy` để **chờ backend healthy trước khi tạo/bắt đầu API**, trong phạm vi thao tác Compose đó.
+Compose honors `depends_on.condition: service_healthy` by **waiting until `backend` turns healthy before creating/starting `api`** during that Compose operation.
 
-### Nếu backend đã healthy trước khi bạn chạy
+### If Backend Was Already Healthy When You Ran `up`
 
-API có thể bắt đầu ngay; đó **không phải** bằng chứng `depends_on` bị bỏ qua. Muốn thấy giai đoạn chờ một cách dễ lặp lại, chỉ trên Engine lab, có thể recreate backend sau khi đã dừng đúng services hoặc tăng `STARTUP_DELAY_SECONDS` thành một giá trị bounded, rồi lặp thao tác.
+`api` starts immediately; that **does not** mean `depends_on` was ignored. To watch the waiting phase reliably on the lab Engine, stop and recreate both lab services (or raise `STARTUP_DELAY_SECONDS` to a bounded value) and repeat.
 
-**Không tăng delay vô hạn** và không làm điều đó trên production.
+**Never set an excessively large delay** and never run delay experiments on production.
 
-### Bằng chứng nên ghi
+### Evidence to Record
 
-- Compose model có long-form `depends_on`.
-- Backend health chuyển từ starting sang healthy.
-- Log `service_started role=backend` xuất hiện trước `service_started role=api`.
-- API bắt đầu sau dependency ready trong một lần cold start đã được quan sát.
+- Compose model specifies long-form `depends_on`.
+- Backend health transitions from `starting` to `healthy`.
+- Log `service_started role=backend` appears before `service_started role=api`.
+- API started after dependency readiness in an observed cold start.
 
-**Lưu ý:** Logs timestamps giúp diễn giải thứ tự, nhưng không thay việc kiểm trạng thái Health của Docker Engine và request thực.
+**Note:** Log timestamps clarify ordering, yet never replace checking Docker Engine Health state and real requests.
 
-## 31. Kiểm tra các endpoint API từ host
+## 31. Test API Endpoints From the Host
 
-Lab publish:
+Lab publishing:
 
 ~~~text
 Host loopback: 127.0.0.1:18011
 API container: 8080
-Backend container: 8080 (không publish)
+Backend container: 8080 (unpublished)
 ~~~
 
-Trên Bash/Zsh có `curl`:
+On Bash/Zsh with `curl`:
 
 ~~~bash
 curl --fail-with-body --max-time 3 \
@@ -1050,9 +1050,9 @@ curl --fail-with-body --max-time 3 \
   http://127.0.0.1:18011/data
 ~~~
 
-Với Windows PowerShell có thể dùng `curl.exe` hoặc `Invoke-WebRequest` tùy môi trường; tránh nhầm alias `curl` của Windows PowerShell 5.1.
+On Windows PowerShell, use `curl.exe` or `Invoke-WebRequest` as appropriate; avoid mistaking PowerShell 5.1's `curl` alias for GNU curl.
 
-### Response kỳ vọng
+### Expected Responses
 
 ~~~json
 {"role": "api", "live": true}
@@ -1066,21 +1066,21 @@ Với Windows PowerShell có thể dùng `curl.exe` hoặc `Invoke-WebRequest` t
 {"source": "api", "value": "demo"}
 ~~~
 
-API `/data` gọi backend `/data` với timeout 0,8 giây và trả trạng thái mô phỏng, **không tạo hoặc sửa dữ liệu thật**.
+API `/data` calls backend `/data` with a 0.8-second timeout and returns mock JSON **without creating or modifying real data**.
 
-### Nếu `curl --fail-with-body` không được hỗ trợ
+### If `curl --fail-with-body` Is Unsupported
 
-`--fail-with-body` cần phiên bản curl tương thích; có thể dùng:
+`--fail-with-body` requires a recent curl build; alternatively run:
 
 ~~~bash
 curl -i --max-time 3 http://127.0.0.1:18011/data
 ~~~
 
-`-i` in HTTP status headers; cần tự nhìn mã `200`/`503`. Một số image/host không có curl, nên không coi việc thiếu curl host là lỗi của backend healthcheck — lệnh probe chính vẫn dùng Python bên trong container.
+`-i` prints HTTP headers so you read `200`/`503` directly. Missing host `curl` is a workstation tooling gap, not a backend healthcheck failure — container probes run Python internally.
 
-## 32. Quan sát `State.Health` và process state cùng lúc
+## 32. Observe `State.Health` and Process State Side by Side
 
-Khi cả hai services đang chạy:
+With both services running:
 
 ~~~bash
 docker compose ps -a
@@ -1097,7 +1097,7 @@ docker inspect \
   "$backend_id"
 ~~~
 
-Thực hành trên PowerShell:
+On PowerShell:
 
 ~~~powershell
 $apiId = docker compose ps -q api
@@ -1106,16 +1106,16 @@ docker inspect --format 'API process={{.State.Status}} health={{.State.Health.St
 docker inspect --format 'BACKEND process={{.State.Status}} health={{.State.Health.Status}}' $backendId
 ~~~
 
-### Đọc health logs mà không suy đoán lỗi
+### Inspect Health Logs Without Guessing
 
 ~~~bash
 docker inspect --format '{{json .State.Health.Log}}' "$api_id"
 docker inspect --format '{{json .State.Health.Log}}' "$backend_id"
 ~~~
 
-`Health.Log` thường chứa số lượng bản ghi kiểm tra gần đây có `Start`, `End`, `ExitCode`, `Output`. Output có thể rỗng vì `probe.py` **không in ra log**, đây là thiết kế có chủ ý để tránh log spam/secrets.
+`Health.Log` keeps recent check entries showing `Start`, `End`, `ExitCode`, and `Output`. Output is empty because `probe.py` **stays silent**, intentionally avoiding log spam or leaking info.
 
-### Kiểm tra nguồn cấu hình
+### Inspect Configuration Sources
 
 ~~~bash
 docker inspect --format '{{json .Config.Healthcheck}}' "$api_id"
@@ -1123,18 +1123,18 @@ docker inspect --format '{{json .HostConfig.RestartPolicy}}' "$api_id"
 docker inspect --format '{{.Config.StopSignal}}' "$api_id"
 ~~~
 
-Đối chiếu với Compose model. **Không nhầm `.Config.Healthcheck` (policy) với `.State.Health` (kết quả thực thi)**.
+Cross-check against your Compose model. **Never confuse `.Config.Healthcheck` (policy) with `.State.Health` (execution result).**
 
-## 33. Mô phỏng backend outage sau khi hệ thống đã healthy
+## 33. Simulate a Backend Outage After the Stack Is Healthy
 
-Chỉ trên **project lab**, dừng backend có chủ đích:
+Strictly on the **lab project**, stop backend intentionally:
 
 ~~~bash
 docker compose stop backend
 docker compose ps -a
 ~~~
 
-API vẫn có thể chạy:
+The API keeps running:
 
 ~~~bash
 curl -i --max-time 3 http://127.0.0.1:18011/health/live
@@ -1142,19 +1142,19 @@ curl -i --max-time 3 http://127.0.0.1:18011/health/ready
 curl -i --max-time 3 http://127.0.0.1:18011/data
 ~~~
 
-### Kết quả kỳ vọng
+### Expected Outcomes
 
-| API endpoint | Trạng thái mong đợi | Vì sao |
+| API endpoint | Expected status | Reason |
 | --- | --- | --- |
-| `/health/live` | HTTP 200 | API process và HTTP server vẫn còn chạy. |
-| `/health/ready` | HTTP 503 | Backend không có sẵn cho request readiness. |
-| `/data` | HTTP 503 | Backend `/data` không phản hồi. |
+| `/health/live` | HTTP 200 | API process and HTTP server remain alive. |
+| `/health/ready` | HTTP 503 | Backend is unavailable to readiness probe. |
+| `/data` | HTTP 503 | Backend `/data` fails to respond. |
 
-**Điều cần nhận xét:** API process **còn Running** ngay cả khi readiness fail. Trên standalone Engine/Compose, backend outage **không tự khiến API container bị stop/recreated** chỉ vì `depends_on` ban đầu.
+**Key takeaway:** The API process **remains `running`** even as readiness fails. On standalone Engine/Compose, a backend outage **does not automatically stop or recreate the API container** simply because `depends_on` governed startup.
 
-### Chờ healthcheck phản ánh đúng trạng thái
+### Wait for Healthcheck to Reflect the Outage
 
-Sau vài chu kỳ healthcheck:
+After a few healthcheck intervals:
 
 ~~~bash
 docker compose ps -a
@@ -1164,11 +1164,11 @@ docker inspect --format \
   "$api_id"
 ~~~
 
-Health của api có thể chuyển `unhealthy` sau số failures cần thiết; thời điểm không chính xác bằng một hằng số vì health scheduling.
+API health transitions to `unhealthy` after the configured consecutive failures; exact timing varies with healthcheck scheduling.
 
-**Không dùng `docker kill` hoặc xóa backend container để mô phỏng outage**. `docker compose stop backend` là đủ cho lab, dễ phục hồi và không xóa data.
+**Never use `docker kill` or delete the backend container to simulate an outage.** `docker compose stop backend` is clean, easily reversible, and preserves state.
 
-## 34. Phục hồi backend và quan sát API tự healthy trở lại
+## 34. Recover Backend and Watch API Self-Heal to Healthy
 
 ~~~bash
 docker compose start backend
@@ -1176,9 +1176,9 @@ docker compose ps -a
 docker compose logs --tail 20 backend
 ~~~
 
-Khi backend process **mới** start lại, bộ đếm `STARTUP_DELAY_SECONDS=10` bắt đầu từ thời điểm khởi động process mới; trong thời gian đó readiness có thể vẫn 503.
+When the **new** backend process starts, `STARTUP_DELAY_SECONDS=10` starts fresh from process launch; readiness remains 503 during that warm-up window.
 
-Theo dõi API:
+Monitor API:
 
 ~~~bash
 curl -i --max-time 3 http://127.0.0.1:18011/health/ready
@@ -1188,22 +1188,22 @@ api_id=$(docker compose ps -q api)
 docker inspect --format '{{.State.Health.Status}}' "$api_id"
 ~~~
 
-Sau khi backend healthy và đủ healthcheck cycles, API readiness và API health có thể trở lại 200/`healthy` **mà không cần recreate API container**.
+Once backend turns healthy and enough API probes pass, API readiness returns 200 and Docker Health flips back to `healthy` **without recreating the API container**.
 
-### Những gì bài test chứng minh
+### What This Proves
 
-- `depends_on.service_healthy` là **startup gating**, không phải cơ chế shutdown cascade.
-- API có thể chịu dependency unavailable bằng HTTP 503 có kiểm soát thay vì crash loop.
-- Khi dependency phục hồi, **request mới** có thể thành công mà không bắt buộc restart API.
-- Không có business operation nào bị ghi/thao tác lặp lại vì lab chỉ dùng GET.
+- `depends_on.service_healthy` is **startup gating**, not a cascading shutdown trigger.
+- API handles dependency unavailability cleanly with HTTP 503 instead of crashing in loops.
+- Once the dependency recovers, **new requests** succeed without forcing an API restart.
+- No business state was duplicated or corrupted because only GETs ran.
 
-### Giới hạn
+### Limitation
 
-Ứng dụng production có thể giữ connection pool hỏng, circuit breaker, stale DNS hoặc transactions dở dang; nó cần reconnect/backoff logic thật. **Không suy mọi ứng dụng tự phục hồi chỉ vì Python demo tự gọi lại urllib mỗi request**.
+Real production apps can hold broken connection pools, tripped circuit breakers, stale DNS caches, or half-finished transactions; they need genuine reconnect/backoff logic. **Never assume every app recovers automatically just because our Python demo opens a fresh `urllib` call per request.**
 
-## 35. Thực hành dừng mềm khi không có request đang xử lý
+## 35. Practicing Graceful Shutdown With No In-Flight Requests
 
-Khi backend đã phục hồi và API healthy, dừng API:
+With backend recovered and API healthy, stop the API:
 
 ~~~bash
 docker compose stop api
@@ -1211,7 +1211,7 @@ docker compose ps -a
 docker compose logs --tail 30 api
 ~~~
 
-Kỳ vọng logs có các sự kiện:
+Expect logs containing events:
 
 ~~~text
 service_started role=api port=8080 pid=1
@@ -1220,9 +1220,9 @@ drain_start in_flight=0
 shutdown_complete
 ~~~
 
-Docker gửi SIGTERM tới process chính, Python signal handler set event, main thread shutdown HTTP server rồi thoát.
+Docker delivers SIGTERM to PID 1, the Python handler sets the event, and the main thread shuts down the HTTP server cleanly before exiting.
 
-### Kiểm tra exit status
+### Verify Exit Status
 
 ~~~bash
 api_id=$(docker compose ps -aq api)
@@ -1231,65 +1231,65 @@ docker inspect \
   "$api_id"
 ~~~
 
-Lưu ý sử dụng `-a` trong `docker compose ps -aq api` để lấy cả container đã stop. Với implementation trong lab, exit code thường `0` khi cleanup bình thường.
+Notice `-a` in `docker compose ps -aq api` so stopped containers are included. Under this lab implementation, exit code is `0` on clean shutdown.
 
-### Restart API
+### Start API Back Up
 
 ~~~bash
 docker compose start api
 docker compose ps -a
 ~~~
 
-Chỉ start API sau khi backend đã healthy; nếu backend vừa mới restarts và đang warming, API readiness có thể tạm thời 503. **Không giả định mọi `docker compose start` đều áp cùng gating như một lần `docker compose up` tạo service mới**.
+Start API only after backend is healthy; if backend recently restarted and is still warming, API readiness temporarily reports 503. **Never assume every `docker compose start` enforces identical dependency gating as a fresh `docker compose up` creation.**
 
-## 36. Thực hành dừng mềm khi có một request `/work` đang chạy
+## 36. Practicing Graceful Shutdown During an In-Flight `/work` Request
 
-Phép thử này cần **hai terminal** cùng trỏ tới Docker Engine lab. API phải đang chạy, backend đã phục hồi, và host port `18011` hoạt động.
+This test requires **two terminals** targeting the same lab Docker Engine. API must be running, backend recovered, and host port `18011` reachable.
 
-### Terminal A — gửi một request kéo dài 6 giây
+### Terminal A — Send a 6-Second Request
 
 ~~~bash
 curl -i --max-time 12 \
   'http://127.0.0.1:18011/work?seconds=6'
 ~~~
 
-Nếu bạn muốn dễ quan sát log hơn:
+If you want to watch logs live:
 
 ~~~bash
 docker compose logs --follow api
 ~~~
 
-Lệnh `logs --follow` chạy ở một terminal khác hoặc dừng sau khi đã thấy các dòng cần thiết; không để nhiều tiến trình theo dõi log chạy mãi.
+Run `logs --follow` in a separate window or stop it once you observe the needed lines; avoid leaving log followers hanging indefinitely.
 
-### Terminal B — xác nhận request đã bắt đầu
+### Terminal B — Confirm the Request Started
 
 ~~~bash
 docker compose logs --tail 20 api
 ~~~
 
-Chỉ khi thấy:
+Only once you see:
 
 ~~~text
 work_started seconds=6.0
 ~~~
 
-thì dừng API trong lúc request còn đang thực hiện:
+stop the API while the request is still executing:
 
 ~~~bash
 docker compose stop api
 ~~~
 
-**Timing quan trọng:** Nếu chờ quá 6 giây thì request đã hoàn tất trước khi stop; phép thử **không còn chứng minh graceful drain với in-flight work**. Lặp lại đúng lab nếu cần.
+**Timing matters:** Waiting longer than 6 seconds lets the request finish before stop arrives, **failing to prove in-flight request draining**. Repeat cleanly if needed.
 
-### Terminal A và logs cần cho thấy gì?
+### What Terminal A and Logs Should Show
 
-Kỳ vọng Terminal A nhận HTTP 200 với:
+Terminal A should receive HTTP 200 with:
 
 ~~~json
 {"work": "completed", "seconds": 6.0}
 ~~~
 
-Kỳ vọng logs API:
+API logs should show:
 
 ~~~text
 work_started seconds=6.0
@@ -1299,117 +1299,117 @@ work_done
 shutdown_complete
 ~~~
 
-**Output này là minh họa cho stop trong lúc request đang chạy.** Thứ tự giữa các access-log lines và signal event lines có thể khác đôi chút do threads, nhưng nếu `work_done` xuất hiện trước `shutdown_complete` thì request thread đã được cho hoàn tất.
+**This output illustrates stopping mid-request.** Interleaving between HTTP access log lines and signal event lines can vary slightly across threads, yet seeing `work_done` before `shutdown_complete` proves the worker thread was allowed to finish.
 
-### Vì sao container không bị kill ngay?
+### Why Wasn't the Container Force-Killed Immediately?
 
-`stop_grace_period: 15s` cho phép process dừng trong một khoảng thời gian; chương trình đợi worker thread tối đa 8 giây (lab bound) rồi mới exit. Nếu deadline hết, runtime có thể force kill và client thấy request fail.
+`stop_grace_period: 15s` grants the process a bounded shutdown window; the program joins worker threads (capped at 8 seconds in the lab) before exiting. Exceeding the deadline lets the runtime force-kill it and fail the client request.
 
-**Không cố tình giảm grace period xuống 1 giây trên production** để xem ứng dụng có chịu được không. Trên lab disposable, bạn có thể thử biến thể, nhưng cần hiểu đây là phép thử gián đoạn có chủ đích.
+**Never drop `stop_grace_period` to 1 second in production** just to see if an app survives. On a disposable lab, you can experiment with shorter timeouts while recognizing it as an intentional negative test.
 
-## 37. Dừng mềm theo cấp container so với cấp Compose service
+## 37. Graceful Shutdown at Container Level vs Compose Service Level
 
-Nếu cần kiểm một container cụ thể:
+When checking a specific container:
 
 ~~~bash
-# Đọc ID của API đang chạy, không dùng tên đoán.
+# Read the running API container ID; do not guess names.
 api_id=$(docker compose ps -q api)
 docker inspect --format '{{.Config.StopSignal}}' "$api_id"
 docker inspect --format '{{json .Config.Cmd}}' "$api_id"
 ~~~
 
-Với container đã xác minh đúng:
+For that verified container:
 
 ~~~bash
 docker stop --timeout 15 "$api_id"
 ~~~
 
-Lệnh này **stop container cụ thể**. Nó không phải thao tác orchestration của Compose để sắp xếp dependency lifecycle.
+This stops **that specific container** without invoking Compose's dependency lifecycle orchestration.
 
-### So sánh
+### Comparison
 
-| Lệnh | Phạm vi |
+| Command | Scope |
 | --- | --- |
-| `docker stop CONTAINER` | Một container ID/name cụ thể. |
-| `docker compose stop api` | Service API trong project hiện tại, stop containers theo Compose. |
-| `docker compose down` | Dừng và remove containers/network do project quản lý; không mặc định xóa named volumes nếu không có `-v`. |
-| `docker kill CONTAINER` | Gửi signal cưỡng bức theo lệnh; không phải graceful stop mặc định. |
+| `docker stop CONTAINER` | Single container ID/name. |
+| `docker compose stop api` | The `api` service inside the current Compose project. |
+| `docker compose down` | Stops and removes Compose-managed containers/network; keeps named volumes unless `-v` is passed. |
+| `docker kill CONTAINER` | Sends a forced signal immediately; not a default graceful stop. |
 
-Trong bài thực hành này **ưu tiên `docker compose stop api`**. Chỉ dùng `docker stop` để hiểu ranh giới container-level sau khi xác minh ID.
+In this lab, **prefer `docker compose stop api`**. Use `docker stop` only after verifying IDs to understand the container-level boundary.
 
-## 38. Phép thử đối chứng: application chưa có SIGTERM handler
+## 38. Control Thought Experiment: App Without a SIGTERM Handler
 
-Nếu app không xử lý SIGTERM hoặc wrapper shell giữ PID 1 mà không chuyển tín hiệu, kết quả có thể:
+If an app ignores SIGTERM or a shell wrapper sits at PID 1 without forwarding signals, the flow looks like:
 
 ~~~text
 docker stop API
-  -> SIGTERM tới shell PID 1
-  -> child app tiếp tục xử lý hoặc bị orphaned
-  -> hết grace
-  -> SIGKILL / exit code khác kỳ vọng
+  -> SIGTERM hits shell PID 1
+  -> child app keeps running or gets orphaned
+  -> grace period expires
+  -> SIGKILL / unexpected exit code
 ~~~
 
-Đây là **một tình huống lý thuyết để so sánh**, không yêu cầu bạn sửa lab thành app treo rồi force-kill.
+This is a **conceptual comparison**; do not break the lab app to hang and force-kill it.
 
-### Những nguyên nhân thực tế
+### Real-World Causes
 
-- Dockerfile dùng `CMD python app.py` thay vì exec-form.
-- EntryPoint script thiếu `exec "$@"`.
-- App bắt tín hiệu nhưng không stop listener hoặc không flush task.
-- App đang kẹt ở transaction/lock/network request dài hơn grace.
-- Có process con không được shutdown/reaped đúng.
-- Có orchestrator external gửi SIGTERM cùng lúc với lifecycle khác.
+- Dockerfile uses `CMD python app.py` instead of exec form.
+- Entrypoint script omits `exec "$@"`.
+- App catches the signal yet fails to close listeners or drain tasks.
+- App hangs inside a transaction, lock, or network call outlasting grace.
+- Child processes are not properly shut down and reaped.
+- An external orchestrator sends SIGTERM concurrently with other lifecycle events.
 
-**Không kết luận cứ exit code `137` là lỗi shell form**; nó còn có thể liên quan OOM kill, admin kill hoặc runtime timeout. Phải xem `docker inspect .State.OOMKilled`, logs và sự kiện thật.
+**Never conclude every exit code `137` comes from shell-form CMD**; it can also stem from OOM kills, manual `docker kill`, or runtime timeouts. Check `docker inspect .State.OOMKilled`, logs, and host events.
 
-## 39. Cách đọc logs để không lẫn healthcheck với request nghiệp vụ
+## 39. Reading Logs Without Burying Business Requests Under Healthchecks
 
 ~~~bash
 docker compose logs --tail 50 api backend
 docker compose ps -a
 ~~~
 
-Khi probes mỗi 4 giây, nếu log mỗi lần `/health/ready` có thể gây nhiễu. Code lab cố ý **không log health requests**, nhưng `docker inspect .State.Health.Log` vẫn lưu status gần đây.
+With probes running every 4 seconds, logging every `/health/ready` call creates noise. The lab deliberately **omits health requests from access logs**, while `docker inspect .State.Health.Log` still preserves recent probe outcomes.
 
-### Phân loại signals
+### Signal Classification
 
-| Log hoặc metric | Diễn giải |
+| Log line or field | Interpretation |
 | --- | --- |
-| `service_started role=backend` | Process backend đã listen; chưa chắc ready. |
-| `service_started role=api` | Process API đã khởi động. |
-| `State.Health.Status=healthy` | Healthcheck của container đạt. |
-| `work_started` | Một request công việc đã bắt đầu. |
-| `signal_received name=SIGTERM` | Process chính đã nhận tín hiệu. |
-| `drain_start in_flight=1` | Main bắt đầu shutdown khi một request còn chạy. |
-| `work_done` | Request handler hoàn tất phần công việc mô phỏng. |
-| `shutdown_complete` | HTTP server/worker threads đóng trước khi process exit. |
+| `service_started role=backend` | Backend process is listening; not necessarily ready yet. |
+| `service_started role=api` | API process started. |
+| `State.Health.Status=healthy` | Container healthcheck passing. |
+| `work_started` | A simulated work request began. |
+| `signal_received name=SIGTERM` | Primary process caught shutdown signal. |
+| `drain_start in_flight=1` | Main thread began shutdown with one active request. |
+| `work_done` | Handler finished simulated work. |
+| `shutdown_complete` | HTTP server and worker threads closed cleanly before exit. |
 
-Không in access tokens, request bodies nhạy cảm hoặc raw auth headers khi triển khai logging tương tự ở production.
+Never log access tokens, sensitive request bodies, or raw auth headers when implementing similar logging in production.
 
-## 40. Phân biệt `docker compose up --wait` với `depends_on`
+## 40. Distinguishing `docker compose up --wait` From `depends_on`
 
-Trên Compose plugin có hỗ trợ `--wait`:
+On Compose plugins supporting `--wait`:
 
 ~~~bash
-# Tùy chọn khi muốn CLI chờ services đạt trạng thái running/healthy:
+# Optional when wanting the CLI to block until services are running/healthy:
 docker compose up -d --wait
 ~~~
 
-`--wait` là một **tùy chọn của thao tác Compose CLI** để đợi services đạt trạng thái running/healthy phù hợp, không phải một watchdog tiếp tục chạy sau khi lệnh thoát.
+`--wait` is a **CLI operation flag** that blocks until target services reach running/healthy conditions; it is not a persistent watchdog after the command returns.
 
-| Cơ chế | Nó chờ cái gì? | Phạm vi |
+| Mechanism | What does it wait for? | Scope |
 | --- | --- | --- |
-| `depends_on: service_started`/short form | Dependency đã start. | Quan hệ giữa services lúc Compose startup. |
-| `depends_on: service_healthy` | Dependency có health status healthy. | Gating trước dependent start. |
-| `docker compose up --wait` | Những services liên quan đạt running/healthy trong thời hạn/conditions CLI. | Bản thân thao tác CLI. |
-| Healthcheck của Docker Engine | Probe theo chu kỳ, ghi Health status. | Trạng thái container. |
-| External monitoring | SLO, latency, business correctness và dependency health. | Sau deploy và liên tục. |
+| `depends_on: service_started` / short form | Dependency started. | Service relationship during Compose startup. |
+| `depends_on: service_healthy` | Dependency reports healthy status. | Gates dependent service launch. |
+| `docker compose up --wait` | Included services become running/healthy within CLI timeout. | The CLI invocation itself. |
+| Docker Engine healthcheck | Periodic probes updating Health status. | Individual container state. |
+| External monitoring | SLOs, latency, correctness, and dependency health. | Ongoing post-deploy operations. |
 
-**Dù CLI báo thành công, chưa chứng minh giao dịch thật của người dùng đã ổn định.** Release gate nên kiểm cả HTTP traffic, dữ liệu, metrics và stop/restart behavior.
+**CLI exit 0 still does not prove live user transactions succeed.** Release gates should test HTTP traffic, data integrity, metrics, and stop/restart behavior.
 
-## 41. `start_period` khác restart policy và stop grace period
+## 41. `start_period` vs Restart Policy vs `stop_grace_period`
 
-Ba thuộc tính có “period” hoặc “restart” thường bị nhầm:
+Three fields sharing "period" or "restart" are often mixed up:
 
 ~~~yaml
 healthcheck:
@@ -1419,39 +1419,39 @@ restart: "no"
 stop_grace_period: 15s
 ~~~
 
-**Diễn giải:**
+**Breakdown:**
 
-- `healthcheck.start_period`: grace cho thất bại health checks khi **container đang khởi động**.
-- `restart`: policy của Engine khi container **exit**.
-- `stop_grace_period`: khoảng thời gian cho process dừng khi **stop**.
+- `healthcheck.start_period`: failure grace period while the **container is starting**.
+- `restart`: Engine restart rule when a container **exits**.
+- `stop_grace_period`: window granted for graceful shutdown on **stop**.
 
-Chúng điều khiển **ba giai đoạn khác nhau**. Tăng `start_period` không khiến Docker cho phép request `/work` hoàn tất khi stop; tăng `stop_grace_period` không làm backend ready nhanh hơn; `restart: always` không tự sửa dependency unavailable.
+They govern **three completely different phases**. Raising `start_period` will not give `/work` more time during stop; raising `stop_grace_period` will not make `backend` warm up faster; setting `restart: always` will not repair an unavailable dependency.
 
-## 42. Nhiều replicas và tránh thundering herd
+## 42. Multiple Replicas and Avoiding Thundering Herds
 
-Nếu chạy nhiều API instances, mỗi probe `/health/ready` đều có thể gọi backend. Khi 100 API containers được deploy cùng lúc:
+With multiple API replicas, every `/health/ready` probe calls `backend`. Deploying 100 API containers at once yields:
 
 ~~~text
-100 API probes -> cùng một backend
+100 API probes -> single backend
                 -> request bursts / timeouts
-                -> nhiều API báo unhealthy
-                -> external watchdog có thể restart thêm
+                -> many APIs report unhealthy
+                -> external watchdog restarts more containers
 ~~~
 
-Trong lab chỉ có **một API và một backend**. Ở production nên:
+The lab runs only **one API and one backend**. In production:
 
-- Đo probe cost trên mỗi replica và tổng tải.
-- Dùng cached/local readiness state khi phù hợp, có bounded re-evaluation.
-- Không fan-out health probes tới mọi downstream hoặc chạy DB heavy queries.
-- Tách liveness khỏi critical dependency readiness khi policy restart có thể gây cascade.
-- Dùng jitter/backoff cho retries của các client/app, không dồn retries đồng bộ.
-- Thiết kế external LB readiness routing và SLO monitoring độc lập.
+- Measure per-replica probe cost and aggregate load.
+- Cache readiness state locally with bounded re-evaluation where appropriate.
+- Avoid fanning out health probes across every downstream service or running expensive DB queries.
+- Decouple liveness from critical dependency readiness whenever restart policies risk cascading restarts.
+- Add jitter and backoff to app retries rather than synchronized retry bursts.
+- Rely on external LB readiness checks and dedicated SLO monitoring.
 
-**Tùy biến probe có thể thay đổi behavior của toàn cluster**, không chỉ một endpoint nhỏ. Cần rollout thử trên staging và xác minh failure modes.
+**Probe tweaks can reshape cluster-wide behavior**, not just one endpoint. Test changes in staging and verify failure modes.
 
-## 43. Cleanup lab theo phạm vi rõ ràng
+## 43. Strictly Scoped Lab Cleanup
 
-### Bước 1 — kiểm tra đúng project
+### Step 1 — Verify the Exact Project
 
 ~~~bash
 docker context show
@@ -1460,46 +1460,46 @@ docker compose ps -a
 docker image ls hc011demo
 ~~~
 
-Kiểm tra chỉ có `backend` và `api` đúng project lab và image `hc011demo:lab` do chính mình tạo.
+Confirm only your lab `backend` and `api` services and `hc011demo:lab` image appear.
 
-### Bước 2 — dừng và xóa containers/network của project
+### Step 2 — Stop and Remove Project Containers/Network
 
 ~~~bash
 docker compose down
 docker compose ps -a
 ~~~
 
-`docker compose down` thông thường dừng/remove service containers và network do Compose quản lý. Lab không tạo volumes, không dùng bind mount. **Không thêm `-v`** vì không cần xóa dữ liệu nào.
+`docker compose down` normally stops and removes Compose-managed containers and networks. This lab created no volumes or bind mounts. **Never add `-v`** needlessly.
 
-### Bước 3 — image local
+### Step 3 — Local Image
 
-Nếu chắc chắn `hc011demo:lab` chỉ do bạn tạo cho bài và không có container nào đang dùng:
+Once certain `hc011demo:lab` was created strictly for this lab and no containers reference it:
 
 ~~~bash
 docker image inspect hc011demo:lab
 docker image rm hc011demo:lab
 ~~~
 
-Nếu xóa bị từ chối vì image còn được tham chiếu, hãy kiểm tra containers/services đang dùng; **không ép `docker image rm -f`**, không dùng `docker image prune -a` hoặc `docker system prune --volumes`.
+If removal fails because a container still references it, check running/stopped containers cleanly; **never force with `docker image rm -f`**, and never run `docker image prune -a` or `docker system prune --volumes`.
 
-### Bước 4 — các files lab trên host
+### Step 4 — Host Lab Files
 
-Các file `Dockerfile`, `service.py`, `probe.py`, `compose.yaml` và `.dockerignore` chỉ nằm trong **thư mục người học tạo**; không được xóa host folders khác. Nếu còn muốn giữ evidence, lưu kết quả lệnh và các logs đã ẩn thông tin nhạy cảm vào vị trí theo policy.
+`Dockerfile`, `service.py`, `probe.py`, `compose.yaml`, and `.dockerignore` live strictly inside **your dedicated lab directory**; never delete other host folders. Save redacted command logs and evidence per policy if desired.
 
-### Bước 5 — trạng thái cuối
+### Step 5 — Final Check
 
 ~~~bash
 docker compose ps -a
 docker image ls hc011demo
 ~~~
 
-**Không tự xóa base image `python:3.12-alpine`**, vì các project khác có thể dùng chung.
+**Do not delete the `python:3.12-alpine` base image**, as other projects may share it.
 
-## 44. Case study: database process chạy nhưng ứng dụng kết nối thất bại
+## 44. Case Study: Database Process Running Yet Application Connections Fail
 
-### Bối cảnh
+### Context
 
-Một Compose project có service `db` chạy PostgreSQL và service `api` chạy ứng dụng. File Compose cũ:
+A Compose project runs PostgreSQL (`db`) and an app (`api`). Legacy config:
 
 ~~~yaml
 services:
@@ -1508,48 +1508,48 @@ services:
       - db
 ~~~
 
-Database process container đã `running`, nhưng database còn replay recovery, chạy init scripts hoặc chưa accept connections. API start ngay, connection attempt fail và process exit.
+The DB container enters `running`, yet PostgreSQL is still replaying recovery logs, executing init scripts, or not yet accepting sockets. `api` starts immediately, fails to connect, and exits.
 
-### Phân tích
+### Analysis
 
-`depends_on` dạng short syntax chỉ mô tả **thứ tự start** chứ không cung cấp readiness gate cho DB. Hơn nữa, một DB container có thể báo `running` trước khi service thật ready.
+Short-syntax `depends_on` dictates **start order** rather than a DB readiness gate. A DB container shows `running` well before its database engine is ready for connections.
 
-### Phương án
+### Solution
 
-1. DB có healthcheck **đúng engine** và không gây tải, ví dụ `pg_isready` theo ngữ cảnh PostgreSQL.
-2. API dùng `depends_on: {db: {condition: service_healthy}}` nếu startup do Compose quản lý.
-3. API vẫn cần bounded reconnect/backoff khi DB mất kết nối **sau startup**.
-4. Không dùng healthcheck để thử bằng cách insert/delete business rows.
-5. Giám sát thực tế về query errors và latency, không chỉ health state.
+1. Give the DB an **engine-appropriate**, lightweight healthcheck such as `pg_isready` for PostgreSQL.
+2. Have `api` declare `depends_on: {db: {condition: service_healthy}}` when Compose orchestrates startup.
+3. Still implement bounded reconnect/backoff in `api` if the DB drops **after startup**.
+4. Never test DB health by inserting/deleting business rows.
+5. Monitor actual query errors and latency, not merely container Health state.
 
-**Đừng gắn một câu lệnh `pg_isready` vào image không có công cụ đó** hoặc coi kết nối TCP mở là bằng chứng schema/migrations đã sẵn sàng.
+**Never put `pg_isready` in an image lacking that binary**, nor mistake an open TCP socket for proof that schema migrations finished.
 
-## 45. Case study: healthcheck luôn healthy vì che lỗi
+## 45. Case Study: Healthcheck Always Healthy Because It Hides Failures
 
-### Bối cảnh
+### Context
 
 ~~~yaml
 healthcheck:
   test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:8080/ready || true"]
 ~~~
 
-API trả 503 nhưng Docker health vẫn có thể `healthy` vì shell command kết thúc 0 sau `|| true`.
+The API returns 503, yet Docker Health stays `healthy` because the shell line exits 0 via `|| true`.
 
-### Cách sửa
+### Fix
 
-- Probe cần thoát nonzero khi điều kiện không đạt.
-- Dùng `curl -f`/`wget` chỉ nếu binary có thật trong image, và đặt HTTP timeout rõ.
-- Với Python stdlib, dùng một script probe nhỏ như `probe.py` của lab.
-- Kiểm tra bằng cách chủ động làm dependency unavailable trong **staging/lab**.
-- Xem `.State.Health.Log[].ExitCode` và thực tế HTTP response; đừng chỉ đọc `docker ps`.
+- Probes must exit non-zero whenever health criteria fail.
+- Use `curl -f`/`wget` only when present in the image, and always configure an explicit HTTP timeout.
+- With Python stdlib, use a minimal probe script like our `probe.py`.
+- Test by intentionally taking a dependency offline in **staging/lab**.
+- Inspect `.State.Health.Log[].ExitCode` alongside actual HTTP codes rather than reading `docker ps` alone.
 
-**Không chỉnh healthcheck chỉ để dashboard xanh**. Điều cần sửa là định nghĩa health chính xác và hệ thống phía sau, không phải che exit code.
+**Never tweak a healthcheck just to turn dashboards green.** Fix the health definition and underlying service instead of swallowing exit codes.
 
-## 46. Case study: Docker không restart container đang unhealthy
+## 46. Case Study: Docker Does Not Restart an Unhealthy Container
 
-### Bối cảnh
+### Context
 
-Operator đặt:
+An operator sets:
 
 ~~~yaml
 healthcheck:
@@ -1557,64 +1557,64 @@ healthcheck:
 restart: unless-stopped
 ~~~
 
-Container vẫn chạy, probe luôn fail, health là `unhealthy` trong thời gian dài. Operator tưởng `restart: unless-stopped` sẽ tự tạo container mới khi health fail.
+The container stays running while probes fail continuously, showing `unhealthy`. The operator assumed `restart: unless-stopped` would recreate it automatically when Health failed.
 
-### Nguyên nhân
+### Cause
 
-Restart policy của standalone Docker Engine xử lý **container exit** theo semantics policy. **Unhealthy không phải exit**. Nếu main process vẫn chạy, Engine **không mặc định** restart container chỉ vì health status unhealthy.
+Standalone Docker Engine restart policies respond to **container exits** per policy semantics. **Unhealthy is not an exit.** While the primary process stays alive, the Engine **does not restart containers by default** simply for turning unhealthy.
 
-### Hướng khắc phục
+### Remediation
 
-- Sửa/readiness cause: dependency, ports, process state, credentials, config.
-- Thiết kế app có self-recovery khi dependency tạm mất.
-- Thiết kế monitoring/alert hoặc orchestrator recovery policy **rõ ràng** nếu thực sự muốn thay task theo health.
-- Tránh external watchdog restart liên tục tất cả services cùng lúc khi một dependency tập trung gặp sự cố.
+- Fix the underlying readiness cause: dependencies, ports, process health, credentials, config.
+- Design the app to recover cleanly once transient dependency outages clear.
+- Add explicit monitoring/alerting or an orchestrator policy if task replacement on health failure is genuinely desired.
+- Avoid external watchdogs restarting entire fleets simultaneously during a central dependency blip.
 
-**Điều kiện nhận biết:** `.State.Status=running` và `.State.Health.Status=unhealthy` có thể đồng thời đúng.
+**Diagnostic rule:** `.State.Status=running` and `.State.Health.Status=unhealthy` frequently hold simultaneously.
 
-## 47. Case study: mọi replica trở thành unhealthy khi Redis gặp sự cố
+## 47. Case Study: Every Replica Turns Unhealthy During a Redis Slowdown
 
-### Bối cảnh
+### Context
 
-Một API có 200 replicas. Mỗi healthcheck gọi Redis 3 lần và kiểm tra thêm database 2 lần. Redis chậm khiến toàn bộ probes timeout; một external restart controller bắt đầu restart nhiều API containers.
+An API runs 200 replicas. Every healthcheck calls Redis 3 times and checks the DB twice. A slow Redis causes probes to time out; an external restart controller starts restarting API containers en masse.
 
-### Hệ quả
+### Consequences
 
-- Redis vốn đang chậm lại nhận thêm hàng trăm requests/s từ probes.
-- Nhiều API instances đồng loạt `unhealthy` dù vẫn có thể phục vụ chức năng không cần Redis.
-- Restart liên tiếp phá connection caches và tăng áp lực khởi động.
-- Khách hàng chịu downtime lớn hơn chính outage ban đầu.
+- An already overloaded Redis absorbs hundreds more probe requests/s.
+- Many API replicas mark `unhealthy` despite still being able to serve non-Redis endpoints.
+- Mass restarts flush local caches and spike startup CPU load.
+- Users experience a broader outage than the original Redis slowdown.
 
-### Thiết kế lại
+### Redesign
 
-1. Tách liveness (process health) khỏi readiness cho các chức năng phụ thuộc.
-2. Phân loại **critical vs optional dependencies** theo business route.
-3. Cache health state hoặc dùng probe tối thiểu, bounded timeouts và metrics riêng.
-4. Không bật automatic restart do readiness fail nếu có nguy cơ cascading failure.
-5. Tính tải probe theo replicas × calls / interval và kiểm tra peak bursts.
-6. Dùng circuit breaker/degraded mode và bounded retry/backoff cho request thật.
+1. Separate liveness (process alive) from feature-level dependency readiness.
+2. Classify **critical vs optional dependencies** per route.
+3. Cache readiness state or use minimal probes with tight timeouts and dedicated metrics.
+4. Disable automatic restarts triggered by readiness failures when cascades are possible.
+5. Calculate probe load (`replicas × calls / interval`) including burst peaks.
+6. Use circuit breakers, degraded responses, and bounded jittered retries on real traffic.
 
-**Bài học:** Healthcheck cũng tạo tải, cần có budget và failure-domain design.
+**Lesson:** Healthchecks generate real load and require budgets plus failure-domain isolation.
 
-## 48. Case study: rolling update cắt request vì process không dừng mềm
+## 48. Case Study: Rolling Update Drops Requests Because Shutdown Isn't Graceful
 
-### Bối cảnh
+### Context
 
-Service chạy công việc HTTP có thể kéo dài 20 giây. Deploy cấu hình:
+A service handles HTTP jobs lasting up to 20 seconds. Deployment config:
 
 ~~~dockerfile
 CMD sh -c "python app.py"
 ~~~
 
-và:
+and:
 
 ~~~yaml
 stop_grace_period: 5s
 ~~~
 
-Khi container cũ bị stop, app chưa hoàn tất request, có thể không nhận được SIGTERM đúng cách hoặc bị force-kill sau 5 giây.
+When old containers stop, in-flight requests get severed because the app misses SIGTERM or gets SIGKILLed after 5 seconds.
 
-### Chẩn đoán
+### Diagnosis
 
 ~~~bash
 docker inspect --format '{{json .Config.Cmd}}' CONTAINER_NAME
@@ -1623,66 +1623,66 @@ docker top CONTAINER_NAME
 docker logs --tail 100 CONTAINER_NAME
 ~~~
 
-Đây là các lệnh **đọc** khi container còn tồn tại và được phép truy cập. Kiểm tra thêm `.State.OOMKilled`, stop timestamps và application timeouts.
+These are **read-only** commands run while inspecting existing authorized containers. Also check `.State.OOMKilled`, stop timestamps, and app timeouts.
 
-### Khắc phục
+### Remediation
 
-- Dùng exec form để main app nhận tín hiệu phù hợp.
-- Implement drain: dừng nhận việc mới, hoàn tất/ghi checkpoint việc cũ và thoát trong budget.
-- Sizing `stop_grace_period` theo request deadline và shutdown overhead đã đo.
-- Với long-running jobs, dùng idempotency/cancellation/requeue semantics thay vì chờ vô hạn.
-- Thử nghiệm từ client side để xác minh request đang chạy hoàn tất, không chỉ đọc log `SIGTERM`.
+- Use exec form so the main app process receives signals directly.
+- Implement draining: stop taking new work, complete or checkpoint active work, exit within budget.
+- Size `stop_grace_period` to measured request deadlines plus shutdown overhead.
+- For long jobs, design idempotency, cancellation, and requeuing instead of waiting forever.
+- Test from the client side to verify active requests complete rather than trusting a `SIGTERM` log line alone.
 
-**Stop grace period không tự gia hạn một request vô hạn**. Nếu công việc không thể dừng trong ngân sách, ứng dụng cần protocol checkpoint/retry, không chỉ tăng timeout.
+**`stop_grace_period` cannot extend a boundless task forever.** Tasks exceeding reasonable budgets require checkpoint/retry protocols rather than endlessly inflating timeouts.
 
-## 49. Bảng troubleshooting theo triệu chứng
+## 49. Symptom-Based Troubleshooting Table
 
-| Triệu chứng | Giả thuyết ưu tiên | Kiểm tra/hướng giải quyết |
+| Symptom | First hypothesis | Check / remediation |
 | --- | --- | --- |
-| `api` start trước backend ready | Dùng short `depends_on` hoặc backend thiếu healthcheck. | `docker compose config`, thêm `service_healthy` phù hợp. |
-| `up -d api` cứ chờ | Backend mãi unhealthy/starting, probe lỗi. | `docker compose ps`, `logs`, `inspect .State.Health`. |
-| Backend healthy quá sớm | Probe chỉ kiểm port/process, không kiểm warm up. | So `/health/live` và `/health/ready`. |
-| Health luôn healthy dù HTTP 503 | Probe shell có `|| true` hoặc không kiểm exit/status. | Chạy probe thủ công, xem `ExitCode`. |
-| Health luôn unhealthy | Thiếu binary, sai URL/port/path, quá timeout. | `.Config.Healthcheck` và `.State.Health.Log`. |
-| Health mất thời gian lâu mới unhealthy | Interval/retries/start period/timeout. | Inspect policy, tính detection window. |
-| Health ban đầu báo `starting` | Startup grace/first checks chưa success. | Quan sát readiness thực, không vội restart. |
-| Health chuyển unhealthy nhưng container vẫn Up | Main process vẫn sống; restart policy không trigger bởi unhealthy. | `.State.Status` vs `.State.Health.Status`. |
-| API healthy khi backend down | API probe chỉ kiểm liveness, không dependency. | Đánh giá readiness design và SLO, không chỉ health. |
-| API `/live` 200, `/ready` 503 | Dependency chưa sẵn hoặc app draining. | Backend health, network, logs. |
-| API không truy cập `backend` | Compose service DNS sai, backend network khác. | Đúng service name, network, endpoint. |
-| API gọi backend bằng `localhost` thất bại | `localhost` của API container không phải backend. | Dùng `http://backend:8080` qua Compose network. |
-| Host không truy cập backend:8080 | Backend không publish host port. | Đây là chủ đích của lab; dùng internal network. |
-| Host port `18011` bị chiếm | Port conflict hoặc Docker context khác. | Chọn loopback port lab khác, kiểm `docker compose config`. |
-| `curl` host không tồn tại | Tool host thiếu. | Dùng `curl.exe`/PowerShell hoặc Python client phù hợp. |
-| Python probe không chạy | Source không COPY, path sai, permission. | Build logs, `docker exec` đọc file, image config. |
-| API process exits ngay | Config ROLE/PORT invalid hoặc app exception. | `docker compose logs api`, `docker compose ps -a`. |
-| Backend restarted nhưng API không restart | Depends_on không phải continuous restart mechanism. | Xem runtime policy và app reconnect behavior. |
-| API vẫn 503 ngay sau backend start | Backend lại cần warm up 10s. | Đợi backend healthy, xem API readiness. |
-| API vẫn 503 sau khi backend healthy | API DNS/network/config, timeout hoặc backend /data lỗi. | `BACKEND_URL`, container logs, internal probes. |
-| `stop` không in `signal_received` | PID 1 là shell, tín hiệu khác hoặc process chết sớm. | Inspect image CMD/ENTRYPOINT, `docker top`. |
-| `shutdown_complete` nhưng client lỗi | Handler đã lỗi/disconnected, timeout của client quá thấp. | Xem client HTTP result và server logs. |
-| `docker stop` dẫn tới exit 137 | Force-kill timeout, OOM hoặc kill khác. | `.State.OOMKilled`, logs, stop timing, host events. |
-| Graceful drain không thấy in_flight=1 | Request đã hoàn tất trước stop hoặc chưa bắt đầu. | Xem `work_started` rồi stop khi vẫn còn chạy. |
-| Dừng API làm backend bị dừng | Bạn đã chạy `down`/`stop` toàn project thay vì `stop api`. | Đối chiếu command và Compose service states. |
-| Có 2 instance cùng xử lý job | Rolling overlap, app không có idempotency. | Leader election/ACK/checkpoint và rollout policy. |
-| Compose health policy khác file mong đợi | Có override/merge/env interpolation. | `docker compose config` với đúng project/`-f`. |
-| `docker compose up --wait` không thoát | Service không đạt running/healthy hoặc CLI incompatibility. | Compose version, health logs và readiness. |
-| Xóa lab ảnh hưởng project khác | Project/image name trùng, dùng prune/force rm. | Verify ownership, cleanup đúng tên/Engine. |
+| `api` starts before `backend` is ready | Short `depends_on` or missing backend healthcheck. | `docker compose config`, add `service_healthy`. |
+| `up -d api` hangs waiting | Backend stuck `starting`/`unhealthy`, probe failing. | `docker compose ps`, `logs`, `inspect .State.Health`. |
+| Backend healthy too soon | Probe only checks open port/process, skipping warm-up. | Compare `/health/live` vs `/health/ready`. |
+| Always healthy despite HTTP 503 | Probe command ends with `|| true` or ignores HTTP status. | Run probe manually, check `ExitCode`. |
+| Always unhealthy | Missing binary, wrong URL/port/path, timeout exceeded. | `.Config.Healthcheck` and `.State.Health.Log`. |
+| Slow transition to unhealthy | Interval, retries, start period, timeout math. | Inspect policy and compute detection window. |
+| Health initially reports `starting` | Within startup grace or awaiting first pass. | Wait/inspect readiness before restarting prematurely. |
+| Turns unhealthy yet container stays `Up` | Main process alive; restart policy ignores `unhealthy`. | Compare `.State.Status` vs `.State.Health.Status`. |
+| API stays healthy when backend dies | API probe checks liveness only, ignoring dependency. | Re-evaluate readiness vs SLO design. |
+| API `/live` 200, `/ready` 503 | Dependency down or app is draining. | Backend health, network, logs. |
+| API cannot reach `backend` | Wrong Compose service DNS or mismatched network. | Verify service name, network, endpoint. |
+| API fails calling backend via `localhost` | `localhost` is the API container itself. | Call `http://backend:8080` across Compose network. |
+| Host cannot reach `backend:8080` | Backend publishes no host port. | Intentional in this lab; use internal network. |
+| Host port `18011` busy | Port conflict or different Docker context. | Pick free loopback port, verify `docker compose config`. |
+| Host lacks `curl` | Workstation tool missing. | Use `curl.exe`, PowerShell, or Python client. |
+| Python probe fails to execute | Script missing from `COPY`, bad path, permissions. | Build logs, `docker exec` check, image inspect. |
+| API exits immediately | Invalid `ROLE`/`PORT` env or Python exception. | `docker compose logs api`, `docker compose ps -a`. |
+| Backend restarted yet API stayed put | `depends_on` is not continuous restart automation. | Check runtime policy and app reconnect logic. |
+| API stays 503 right after backend starts | Backend needs 10s warm-up again. | Wait for backend healthy, check API readiness. |
+| API stays 503 after backend is healthy | `BACKEND_URL`/DNS/network/timeout or backend `/data` failing. | Check `BACKEND_URL`, logs, internal probes. |
+| `stop` prints no `signal_received` | Shell sits at PID 1, wrong signal, or process exited early. | Inspect image `CMD`/`ENTRYPOINT`, `docker top`. |
+| `shutdown_complete` logged yet client errored | Handler failed/disconnected or client timeout too low. | Compare client timeout, HTTP output, and server logs. |
+| `docker stop` exits 137 | Grace timeout hit, OOM, or manual kill. | `.State.OOMKilled`, logs, stop duration, host events. |
+| Drain didn't show `in_flight=1` | Request finished early or hadn't arrived yet. | Wait for `work_started` then stop before `work_done`. |
+| Stopping API also stopped backend | Ran `down`/`stop` on whole project instead of `stop api`. | Check exact command and Compose service status. |
+| Two instances ran the same job | Rolling overlap without idempotency. | Add leader election/ACK/checkpoint and rollout controls. |
+| Active Compose health differs from file | Override file, merge, or env interpolation. | Run `docker compose config` with exact project/`-f`. |
+| `docker compose up --wait` blocks or errors | Service never reached running/healthy, or CLI version mismatch. | Check Compose version, health logs, readiness. |
+| Lab cleanup hit another project | Name collision, `prune`, or `rm -f`. | Verify ownership, scope strictly by name/Engine. |
 
-### Quy trình đọc evidence
+### Evidence Inspection Flow
 
-1. **Đúng Engine/project?** `docker context show` và `docker compose config`.
-2. **Process sống?** `docker compose ps -a` và `.State.Status`.
+1. **Right Engine/project?** `docker context show` and `docker compose config`.
+2. **Process alive?** `docker compose ps -a` and `.State.Status`.
 3. **Health policy?** `.Config.Healthcheck`.
-4. **Health thực?** `.State.Health.Status` và `Health.Log[].ExitCode`.
-5. **Network/dependency?** `backend` DNS, backend readiness, api readiness, TCP/HTTP timeout.
-6. **Stop behavior?** PID 1, SIGTERM log, active requests, grace period, exit code.
-7. **Ảnh hưởng nghiệp vụ?** Synthetic requests, error rates, latency và data integrity.
-8. **Quyết định?** Fix app/health policy, tăng capacity, redesign readiness hoặc rollout/rollback theo runbook.
+4. **Actual health?** `.State.Health.Status` and `Health.Log[].ExitCode`.
+5. **Network/dependency?** `backend` DNS, backend readiness, api readiness, TCP/HTTP timeouts.
+6. **Stop behavior?** PID 1, `SIGTERM` log, active requests, grace window, exit code.
+7. **Business impact?** Synthetic requests, error rate, latency, data integrity.
+8. **Decision?** Fix app/health policy, scale capacity, redesign readiness, or roll forward/back per runbook.
 
-## 50. Quy trình CI/staging xác minh trước khi production rollout
+## 50. CI/Staging Verification Flow Before Production Rollout
 
-Một pipeline không nên chỉ gọi `docker compose up -d` rồi báo deploy thành công.
+A pipeline must never just run `docker compose up -d` and declare success.
 
 ~~~text
 Build pinned image artifact
@@ -1706,57 +1706,57 @@ Simulate dependency outage and recovery
 Simulate SIGTERM with in-flight request
    |
    v
-Verify logs, SLO and no data loss
+Verify logs, SLOs, and zero data loss
    |
    v
 Approve progressive production rollout
 ~~~
 
-### Bộ tiêu chí PASS đề xuất
+### Recommended PASS Criteria
 
-| Kiểm tra | Tiêu chí |
+| Check | Criterion |
 | --- | --- |
-| Build/start | Image build thành công, process chạy non-root nếu phù hợp. |
-| Healthcheck | Probe exit 0 khi ready, exit 1 khi thật sự unavailable. |
-| Startup gating | Dependent không bắt đầu trước healthy dependency trong Compose flow. |
-| Readiness | `/health/ready` phản ánh đúng trạng thái startup/outage. |
-| Liveness | `/health/live` không bị đánh đồng với dependency readiness. |
-| Runtime outage | API báo 503 có kiểm soát, không rơi vào crash/restart cascade. |
-| Recovery | Backend ready trở lại, API xử lý request mới thành công. |
-| Graceful stop | SIGTERM tới main process, request in-flight hoàn tất nếu trong budget. |
-| Bounded behavior | Health client timeout, request deadline, stop grace rõ ràng. |
-| Observability | Có status/exit/logs/metrics đủ tìm nguyên nhân. |
-| Cleanup | Không xóa volumes/images ngoài project lab. |
+| Build/start | Image builds cleanly; process runs non-root where applicable. |
+| Healthcheck | Probe exits 0 when ready, exits 1 when genuinely unavailable. |
+| Startup gating | Dependent waits for healthy dependency during Compose launch. |
+| Readiness | `/health/ready` accurately reflects startup and outage states. |
+| Liveness | `/health/live` is not conflated with dependency readiness. |
+| Runtime outage | API returns 503 cleanly rather than crash-looping. |
+| Recovery | Once backend recovers, new API requests succeed. |
+| Graceful stop | `SIGTERM` reaches main process; in-flight work finishes inside budget. |
+| Bounded behavior | Clear HTTP client timeouts, work deadlines, and stop grace. |
+| Observability | Status, exit codes, logs, and metrics explain failures clearly. |
+| Cleanup | No volumes or images outside the lab project deleted. |
 
-**Không dùng kết quả của một HTTP GET đơn lẻ để chứng minh tất cả business transactions đã an toàn.** Production cần test API thực, error budgets, load và data consistency phù hợp.
+**Never take a single HTTP GET passing as proof that all business transactions are safe.** Production needs realistic API tests, error-budget checks, load tests, and data-consistency validation.
 
-## 51. Bài tập mở rộng có kiểm soát
+## 51. Controlled Extension Exercises
 
-### Bài tập 1 — tăng startup delay
+### Exercise 1 — Increase Startup Delay
 
-Trong `compose.yaml` của **lab riêng**, đổi:
+In your **isolated lab's `compose.yaml`**, change:
 
 ~~~yaml
 STARTUP_DELAY_SECONDS: "18"
 ~~~
 
-và quan sát `backend` bắt đầu với `starting` rồi có thể trải qua những failure checks tùy timing/policy. Giải thích vì sao `start_period: 15s` **không làm backend tự healthy sau 15 giây**.
+Observe `backend` starting in `starting` and potentially failing checks depending on timing/policy. Explain why `start_period: 15s` **does not automatically make backend healthy at 15 seconds**.
 
-Không thay biến thành một giá trị quá lớn, vì code giới hạn tối đa 120 giây; không chạy thử quá nhiều lần nếu dùng Engine chia sẻ.
+Do not set excessively huge values (code caps it at 120s); avoid excessive repeats on shared Engines.
 
-### Bài tập 2 — đổi healthcheck sang liveness
+### Exercise 2 — Switch Healthcheck to Liveness
 
-Trong service `api`, nếu đổi probe path từ `/health/ready` sang `/health/live` bằng một script hoặc service-specific command, hãy dự đoán:
+In `api`, if you switch the probe target from `/health/ready` to `/health/live` via a script or service command override, predict:
 
-- Health API khi backend dừng sẽ thế nào?
-- HTTP `/data` của API vẫn có thể fail không?
-- Vì sao cần readiness routing/metrics riêng?
+- What happens to API Docker Health when `backend` stops?
+- Can API `GET /data` still fail?
+- Why do external readiness routing and metrics still matter?
 
-**Không thay lab chính trước khi hoàn thành phép thử outage ở mục 33–34.**
+**Do not modify the main lab before completing the outage/recovery steps in Sections 33–34.**
 
-### Bài tập 3 — so sánh `service_started` và `service_healthy`
+### Exercise 3 — Compare `service_started` vs `service_healthy`
 
-Chỉ trên project test, đổi:
+On the test project only, change:
 
 ~~~yaml
 depends_on:
@@ -1764,205 +1764,205 @@ depends_on:
     condition: service_started
 ~~~
 
-Sau khi recreate đúng lab services, đối chiếu timestamps của backend starting, api service_started và backend healthy.
+After recreating the lab services, compare timestamps for backend starting, api `service_started`, and backend turning `healthy`.
 
-**Chú ý:** `service_started` chỉ phản ánh start order, không bảo đảm ready. Tránh sao chép cấu hình này vào production nếu dependency startup cần healthy.
+**Note:** `service_started` only enforces launch order, not readiness. Avoid copying it to production when dependencies require readiness.
 
-### Bài tập 4 — đổi stop budget
+### Exercise 4 — Lower the Stop Budget
 
-Giữ `/work?seconds=6`; xem vì sao `stop_grace_period: 15s` tạo khoảng đệm. Chỉ trên lab disposable, có thể hạ timeout xuống **3 giây**, lặp request và quan sát khả năng bị force-kill.
+Keep `/work?seconds=6`; observe why `stop_grace_period: 15s` gives comfortable headroom. Strictly on a disposable lab, drop the timeout to **3 seconds**, repeat the request, and observe the forced kill.
 
-Đây là **negative test có chủ đích**; client request có thể fail, không nên thực hiện trong service có dữ liệu/traffic thật.
+This is an **intentional negative test**: client requests will fail, so never try it against live data or traffic.
 
-### Bài tập 5 — kiểm soát số lượng probes
+### Exercise 5 — Budget Probe Counts
 
-Tính:
+Compute:
 
 \[
 \frac{40\text{ replicas} \times 1\text{ dependency check}}{10\text{ seconds}}
 =4\text{ checks/s}
 \]
 
-Sau đó giả sử readiness probe phải gọi 5 dependencies; tính lại tải và đề xuất cách giảm fan-out/cascade. Không cần chạy 40 containers để làm bài này.
+Now assume the readiness probe queries 5 dependencies; recalculate total rate and propose ways to prevent fan-out and cascades. No need to launch 40 containers for this calculation.
 
-## 52. Câu hỏi tự kiểm tra
+## 52. Self-Check Questions
 
-**Câu 1.** Container `running` có luôn `healthy` không?
+**Q1.** Is a `running` container always `healthy`?
 
-*Gợi ý:* Không; process state và Health status là hai trường khác nhau.
+*Hint:* No; process state and Health status are distinct fields.
 
-**Câu 2.** Healthcheck trả exit 0 nghĩa là gì?
+**Q2.** What does a healthcheck exiting 0 mean?
 
-*Gợi ý:* Probe đạt tiêu chí mà script đã định nghĩa, không tự chứng minh toàn bộ nghiệp vụ đúng.
+*Hint:* The probe met whatever condition the script checks; it doesn't prove all business flows work.
 
-**Câu 3.** `start_period` có làm Docker không chạy check trong thời gian grace không?
+**Q3.** Does `start_period` stop Docker from running probes during startup grace?
 
-*Gợi ý:* Không. Checks vẫn được thực hiện; failure counting có grace semantics.
+*Hint:* No. Probes still run; failure counting applies grace semantics.
 
-**Câu 4.** Nếu probe thành công sớm trong start period, failures sau có thể được tính không?
+**Q4.** If a probe passes early inside `start_period`, do later failures count?
 
-*Gợi ý:* Có.
+*Hint:* Yes.
 
-**Câu 5.** Vì sao timeout HTTP client nên nhỏ hơn timeout của Docker healthcheck?
+**Q5.** Why should the HTTP client timeout inside a probe be shorter than Docker's healthcheck timeout?
 
-*Gợi ý:* Probe có cơ hội tự kết thúc rõ ràng trước khi Engine kill process.
+*Hint:* So the probe can exit cleanly with status 1 before the Engine kills it.
 
-**Câu 6.** Dùng `|| true` ở cuối health command có nguy cơ gì?
+**Q6.** What risk comes from appending `|| true` to a healthcheck command?
 
-*Gợi ý:* Che exit code thất bại, tạo trạng thái healthy giả.
+*Hint:* It masks failed exit codes into 0, creating false `healthy` state.
 
-**Câu 7.** `/health/live` khác `/health/ready` như thế nào?
+**Q7.** How does `/health/live` differ from `/health/ready`?
 
-*Gợi ý:* Process liveness khác readiness phục vụ request.
+*Hint:* Process liveness differs from readiness to serve requests.
 
-**Câu 8.** `depends_on: [backend]` có đợi backend healthy không?
+**Q8.** Does `depends_on: [backend]` wait for `backend` to be `healthy`?
 
-*Gợi ý:* Không; short form chủ yếu điều phối start order.
+*Hint:* No; short form mainly coordinates launch order.
 
-**Câu 9.** Cú pháp nào của Compose đợi dependency healthy trước dependent startup?
+**Q9.** Which Compose syntax waits for a dependency to turn `healthy` before starting the dependent?
 
-*Gợi ý:* Long syntax `depends_on.backend.condition: service_healthy`.
+*Hint:* Long syntax `depends_on.backend.condition: service_healthy`.
 
-**Câu 10.** Khi backend chuyển unhealthy sau startup, Compose có tự restart API không?
+**Q10.** When `backend` becomes `unhealthy` after startup, does Compose restart `api` automatically?
 
-*Gợi ý:* Không chỉ do `depends_on`.
+*Hint:* Not from `depends_on` alone.
 
-**Câu 11.** `restart: unless-stopped` có tự restart container chỉ vì Health unhealthy không?
+**Q11.** Does `restart: unless-stopped` restart a container simply for being `unhealthy`?
 
-*Gợi ý:* Không trên standalone Engine; restart policy liên quan process lifecycle/exit.
+*Hint:* Not on standalone Docker Engine; restart policies watch process exits.
 
-**Câu 12.** Khi API ở trạng thái running mà `/data` trả 503 vì backend dừng, có nhất thiết là lỗi Docker network không?
+**Q12.** When `api` stays `running` while `/data` returns 503 because `backend` stopped, must the Docker network be broken?
 
-*Gợi ý:* Không; dependency có thể thật sự unavailable.
+*Hint:* No; the dependency may genuinely be down.
 
-**Câu 13.** Trong container API, `127.0.0.1` có trỏ tới backend container không?
+**Q13.** Inside `api`, does `127.0.0.1` reach `backend`?
 
-*Gợi ý:* Không, đó là loopback của chính API container.
+*Hint:* No, it refers to `api`'s own loopback.
 
-**Câu 14.** Vì sao `probe.py` gọi `127.0.0.1` lại đúng?
+**Q14.** Why is `probe.py` calling `127.0.0.1` correct?
 
-*Gợi ý:* Probe muốn kiểm tra HTTP process trong **chính container đang được healthcheck**.
+*Hint:* The probe checks the HTTP server inside **that same container**.
 
-**Câu 15.** `stop_grace_period` điều chỉnh gì?
+**Q15.** What does `stop_grace_period` control?
 
-*Gợi ý:* Thời gian runtime chờ process shutdown trước force stop, không phải health startup grace.
+*Hint:* How long runtime waits for shutdown after stop signal before force-killing — not startup grace.
 
-**Câu 16.** Vì sao exec-form `CMD ["python", ...]` thường tốt cho signals?
+**Q16.** Why does exec-form `CMD ["python", ...]` handle signals better?
 
-*Gợi ý:* Main app có thể trực tiếp là PID 1, không bị shell wrapper nuốt signal.
+*Hint:* The app runs directly as PID 1 without a shell swallowing signals.
 
-**Câu 17.** Python `server.shutdown()` nên được gọi từ cùng thread với `serve_forever()` không?
+**Q17.** Should Python's `server.shutdown()` be called from the same thread running `serve_forever()`?
 
-*Gợi ý:* Không, theo Python server API nó cần thread khác để tránh deadlock.
+*Hint:* No; per Python docs it must run from a different thread to avoid deadlock.
 
-**Câu 18.** Trong lab, tại sao `server.daemon_threads=False` quan trọng?
+**Q18.** Why is `server.daemon_threads=False` important in this lab?
 
-*Gợi ý:* HTTP request threads không bị bỏ qua khi server đóng; main có thể chờ in-flight.
+*Hint:* Ensures request worker threads aren't abandoned on close so main waits for in-flight work.
 
-**Câu 19.** Làm sao chứng minh stop mềm đã đợi request 6 giây?
+**Q19.** How do you prove graceful stop waited for a 6-second request?
 
-*Gợi ý:* Client nhận HTTP 200, log `work_done` trước `shutdown_complete` và process exit 0.
+*Hint:* Client gets HTTP 200, logs show `work_done` before `shutdown_complete`, and process exits 0.
 
-**Câu 20.** Nếu request đã hoàn tất trước khi gửi SIGTERM, phép thử có chứng minh in-flight drain không?
+**Q20.** If the request already finished before `SIGTERM` arrived, did the test prove in-flight draining?
 
-*Gợi ý:* Không; cần thấy `work_started` rồi stop trước `work_done`.
+*Hint:* No; you must see `work_started`, stop before `work_done`, and see completion cleanly.
 
-**Câu 21.** API có thể khỏe lại mà không recreate sau khi backend phục hồi không?
+**Q21.** Can `api` recover health without being recreated after `backend` comes back?
 
-*Gợi ý:* Có với ứng dụng có reconnect/probe phù hợp như lab.
+*Hint:* Yes, for apps opening fresh connections/probes like this lab.
 
-**Câu 22.** Docker Compose `up --wait` có phải monitor liên tục không?
+**Q22.** Is `docker compose up --wait` a continuous monitor?
 
-*Gợi ý:* Không, nó là một tùy chọn chờ của thao tác CLI.
+*Hint:* No, it's a CLI wait option for that command invocation.
 
-**Câu 23.** Một healthcheck kiểm tra 4 dependencies trên 100 replicas mỗi 5 giây tạo trung bình bao nhiêu dependency calls/s?
+**Q23.** How many dependency calls/s on average does a healthcheck making 4 dependency calls across 100 replicas every 5s create?
 
-*Gợi ý:* Khoảng 80 calls/s, chưa tính burst/retry.
+*Hint:* About 80 calls/s before accounting for bursts or retries.
 
-**Câu 24.** Vì sao không nên chạy healthcheck ghi một đơn hàng thử trong production?
+**Q24.** Why shouldn't production healthchecks place dummy test orders?
 
-*Gợi ý:* Side effects, tải, duplicate data và cleanup/retry khó kiểm soát.
+*Hint:* Side effects, write load, duplicate records, and risky cleanup/retries.
 
-**Câu 25.** Lệnh Docker nào cho biết `.State.Health.Log` và `.State.Status`?
+**Q25.** Which Docker command shows `.State.Health.Log` and `.State.Status`?
 
-*Gợi ý:* `docker inspect` trên đúng container ID.
+*Hint:* `docker inspect` against the exact container ID.
 
-**Câu 26.** `docker compose down` có đồng nghĩa xóa image và tất cả volumes mặc định?
+**Q26.** Does `docker compose down` delete images and all volumes by default?
 
-*Gợi ý:* Không; tùy options/resources, đừng tự thêm `-v` hoặc prune.
+*Hint:* No; depends on flags/resources — never pass `-v` or `prune` carelessly.
 
-## 53. Checklist thực hành và triển khai an toàn
+## 53. Safe Practice and Deployment Checklist
 
-- [ ] Đã xác định Docker context/Engine lab được phép.
-- [ ] Project `hc011demo` và image tag `hc011demo:lab` không trùng tài nguyên người khác.
-- [ ] File `service.py`, `probe.py`, `Dockerfile`, `compose.yaml` và `.dockerignore` được tạo đúng thư mục lab.
-- [ ] Image build thành công trước khi service `api` tham chiếu image local.
-- [ ] Process chạy bằng UID không đặc quyền và root filesystem read-only trong lab.
-- [ ] Không publish backend port, không có host volumes/secrets/Docker socket mounts.
-- [ ] API host port chỉ bind `127.0.0.1`.
-- [ ] Healthcheck command có binary thực tồn tại trong image.
-- [ ] Probe là read-only, không ghi dữ liệu nghiệp vụ hoặc chạy migration.
-- [ ] Probe có bounded HTTP timeout nhỏ hơn Docker health timeout.
-- [ ] Probe trả exit code 0/1 theo HTTP/readiness thực; không dùng `|| true`.
-- [ ] Đã phân biệt `running` và `starting`/`healthy`/`unhealthy`.
-- [ ] `start_period` được hiểu đúng là failure grace, không phải delay probes.
-- [ ] `interval`, `timeout`, `retries` có lý do theo startup/SLO.
-- [ ] Backend delayed readiness được quan sát bằng HTTP và Docker Health.
-- [ ] Compose long-form `depends_on.service_healthy` đã được kiểm tra qua `docker compose config`.
-- [ ] API khởi động sau backend healthy khi Compose gate được áp dụng.
-- [ ] Hiểu dependency gating không xử lý runtime outages liên tục.
-- [ ] Khi backend dừng, API `/live` vẫn có thể 200 còn `/ready`/`/data` là 503.
-- [ ] Đã quan sát API còn `running` nhưng có thể `unhealthy`.
-- [ ] Không nhầm `restart` policy với restart khi healthy/unhealthy.
-- [ ] Backend phục hồi, API xử lý request mới thành công.
-- [ ] Có bounded retry/backoff/circuit breaker design cho production dependencies.
-- [ ] Biết `localhost` khác nhau theo network namespace/container.
-- [ ] Exec-form CMD/ENTRYPOINT giúp main app nhận stop signal.
-- [ ] App có handler SIGTERM ngắn, đặt drain flag và cleanup ngoài handler.
-- [ ] Đã phân biệt `stop_grace_period` với `start_period`.
-- [ ] Có stop budget đủ cho request/job deadline và cleanup.
-- [ ] Test stop in-flight thực sự chồng lên một request chưa hoàn tất.
-- [ ] Log `work_done` xuất hiện trước `shutdown_complete` khi graceful drain đạt.
-- [ ] Có client-side confirmation, không chỉ dựa vào logs.
-- [ ] Không mặc định healthcheck success = business SLO success.
-- [ ] Có external monitoring/error budget và phương án alerting phù hợp.
-- [ ] Đã đánh giá probe load/fan-out khi tăng số replicas.
-- [ ] Không thiết kế external watchdog gây restart cascade.
-- [ ] Không dùng healthcheck gửi data writes, emails hoặc payments.
-- [ ] Không dùng `docker kill`/`down -v`/`prune` tùy tiện khi thử nghiệm.
-- [ ] Chỉ dọn đúng containers/network và image lab do chính mình tạo.
-- [ ] Có ghi kết quả lab thực tế hoặc đánh dấu rõ các output chỉ là dự kiến.
-- [ ] Khi đưa vào CI, có test dependency outage, recovery và graceful SIGTERM.
-- [ ] Khi đưa vào production, xét thêm load balancer drain, DB/queue semantics, worker idempotency và rollout rollback.
+- [ ] Identified an authorized lab Docker context/Engine.
+- [ ] Confirmed project `hc011demo` and image tag `hc011demo:lab` do not collide with others' resources.
+- [ ] Created `service.py`, `probe.py`, `Dockerfile`, `compose.yaml`, and `.dockerignore` inside a dedicated lab folder.
+- [ ] Built the image before `api` references the local tag.
+- [ ] Containers run under a non-privileged UID with read-only root filesystems in the lab.
+- [ ] Backend port unpublished; no host volumes, secrets, or Docker socket mounts.
+- [ ] API host port bound strictly to `127.0.0.1`.
+- [ ] Healthcheck command invokes binaries verified to exist in the image.
+- [ ] Probe is read-only, writing no business rows and running no migrations.
+- [ ] Probe HTTP timeout stays shorter than Docker's healthcheck timeout.
+- [ ] Probe exits 0/1 strictly per HTTP/readiness result; no `|| true`.
+- [ ] Distinguished `running` from `starting`/`healthy`/`unhealthy`.
+- [ ] Understood `start_period` as failure grace rather than delayed probing.
+- [ ] Selected `interval`, `timeout`, and `retries` aligned with startup and SLOs.
+- [ ] Observed backend delayed readiness via both HTTP and Docker Health.
+- [ ] Validated Compose long-form `depends_on.service_healthy` via `docker compose config`.
+- [ ] Confirmed API starts after backend turns healthy under Compose gating.
+- [ ] Understood startup gating does not govern ongoing runtime outages.
+- [ ] Verified `/live` stays 200 while `/ready` and `/data` return 503 when backend stops.
+- [ ] Observed API can stay `running` while reporting `unhealthy`.
+- [ ] Distinguished exit-based `restart` policies from health status transitions.
+- [ ] Verified API recovers on new requests once backend returns.
+- [ ] Planned bounded retries, backoff, and circuit breakers for production dependencies.
+- [ ] Distinguished `localhost` across container network namespaces.
+- [ ] Used exec-form `CMD`/`ENTRYPOINT` so the app catches stop signals.
+- [ ] Kept the `SIGTERM` handler tiny (setting drain flag) and performed cleanup outside it.
+- [ ] Distinguished `stop_grace_period` from `start_period`.
+- [ ] Budgeted stop grace above request deadlines plus cleanup overhead.
+- [ ] Verified in-flight graceful shutdown overlapping an active request.
+- [ ] Observed `work_done` before `shutdown_complete` during graceful draining.
+- [ ] Confirmed HTTP 200 on the client side rather than trusting logs alone.
+- [ ] Recognized healthcheck pass ≠ business SLO pass.
+- [ ] Planned external monitoring, error budgets, and alerting.
+- [ ] Budgeted probe fan-out load at higher replica counts.
+- [ ] Avoided external watchdogs capable of restart cascades.
+- [ ] Kept business writes, emails, and payments out of healthchecks.
+- [ ] Avoided reckless `docker kill`, `down -v`, or `prune` commands.
+- [ ] Cleaned up solely lab containers, networks, and images created by yourself.
+- [ ] Recorded real observed outputs or clearly marked illustrative expectations.
+- [ ] Added dependency outage/recovery and `SIGTERM` drain tests to CI plans.
+- [ ] Accounted for LB draining, DB/queue semantics, worker idempotency, and rollback in production plans.
 
-## 54. Tổng kết
+## 54. Summary
 
-**Healthcheck, điều phối phụ thuộc và dừng mềm giải quyết ba thời điểm khác nhau trong vòng đời ứng dụng Docker.** Healthcheck cho biết một phép kiểm bên trong container có thành công không; `depends_on.condition: service_healthy` giúp Compose **đợi dependency ready lúc khởi động**; còn `SIGTERM` cùng `stop_grace_period` và ứng dụng graceful shutdown giúp container **dừng khi không làm mất công việc đang xử lý trong ngân sách cho phép**.
+**Healthchecks, dependency orchestration, and graceful shutdown govern three distinct phases of a Docker application's lifecycle.** Healthchecks report whether an internal probe passes; `depends_on.condition: service_healthy` lets Compose **wait for dependency readiness at startup**; and `SIGTERM` paired with `stop_grace_period` and application draining lets containers **shut down without dropping active work within a bounded budget**.
 
-Một container có thể `running` và `unhealthy`. Một backend outage sau startup không tự làm Compose restart tất cả dependents. Một app có healthcheck 200 cũng có thể vẫn trả lỗi nghiệp vụ. Vì thế việc thiết kế health cần tách **liveness, readiness, startup**, đo tải probes và dùng quan sát traffic/SLO bên ngoài.
+A container can be `running` and `unhealthy`. A post-startup backend outage does not trigger Compose to restart all dependents. An app passing healthcheck 200 can still fail business logic. Sound health design therefore separates **liveness, readiness, and startup**, budgets probe fan-out load, and tracks real traffic and SLOs externally.
 
-Lab với hai services Python giúp kiểm chứng cụ thể: backend delayed readiness 10 giây; api chỉ bắt đầu sau `service_healthy`; backend outage khiến api `/ready`/`/data` trả 503 trong khi process còn chạy; backend phục hồi cho phép API healthy trở lại; và in-flight request được xử lý xong khi app nhận SIGTERM nhờ exec-form CMD, drain flag, `ThreadingHTTPServer` đóng có kiểm soát cùng grace period 15 giây.
+Our two-service Python lab demonstrates each piece concretely: backend 10-second delayed readiness, API gated on `service_healthy`, backend outage flipping API `/ready`/`/data` to 503 while the process keeps running, backend recovery restoring API health without recreate, and an in-flight request completing across `SIGTERM` thanks to exec-form `CMD`, a drain flag, clean `ThreadingHTTPServer` shutdown, and a 15-second grace window.
 
-**Quy trình cần nhớ:** **build image → kiểm Compose model → start backend → theo dõi Health → start API theo điều kiện → thử traffic → mô phỏng dependency outage/recovery → dừng API với request đang chạy → kiểm logs/exit code → cleanup đúng scope**.
+**Workflow to remember:** **build image → inspect Compose model → start backend → observe Health → start API conditionally → test traffic → simulate dependency outage/recovery → stop API mid-request → inspect logs/exit code → clean up within scope**.
 
-## Tài liệu tham khảo chính thức
+## Official References
 
-- [Docker Docs — Dockerfile HEALTHCHECK reference](https://docs.docker.com/reference/dockerfile/#healthcheck): exit codes, `start_period`, `interval`, `timeout`, `retries` và trạng thái healthy/unhealthy.
-- [Docker Docs — Compose Specification services: healthcheck](https://docs.docker.com/reference/compose-file/services/#healthcheck): `healthcheck.test`, `interval`, `timeout`, `retries`, `start_period` và overrides.
-- [Docker Docs — Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on`, `service_started`, `service_healthy` và giới hạn start order.
-- [Docker Docs — Compose Specification services: depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on): short/long syntax, `restart` trong quan hệ dependency.
-- [Docker Docs — Compose Specification services: stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period): grace period khi stop container.
-- [Docker Docs — Compose Specification services: stop_signal](https://docs.docker.com/reference/compose-file/services/#stop_signal): stop signal do Compose xác định.
-- [Docker Docs — Docker container restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/): restart theo process lifecycle và policy.
-- [Docker Docs — Docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signal, timeout và force stop sau grace.
-- [Docker Docs — Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): `State`, `Health`, `HostConfig.RestartPolicy` và metadata.
-- [Docker Docs — Docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): quan sát stdout/stderr của ứng dụng.
-- [Docker Docs — Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): `--wait` và tạo/chạy services.
-- [Docker Docs — Docker Compose stop](https://docs.docker.com/reference/cli/docker/compose/stop/): stop services mà không remove containers.
-- [Docker Docs — Docker Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): stop/remove project resources và tùy chọn volumes.
-- [Docker Docs — Container networking](https://docs.docker.com/engine/network/): loopback, bridge networks, DNS service discovery.
-- [Docker Docs — Dockerfile ENTRYPOINT/CMD](https://docs.docker.com/reference/dockerfile/#entrypoint): exec/shell form, PID 1 và signal forwarding.
-- [Docker Build Check — JSONArgsRecommended](https://docs.docker.com/reference/build-checks/json-args-recommended/): rủi ro shell-form process signals.
-- [Python — http.server documentation](https://docs.python.org/3/library/http.server.html): `BaseHTTPRequestHandler` và `ThreadingHTTPServer`; cảnh báo không dùng trực tiếp public production.
-- [Python — socketserver documentation](https://docs.python.org/3/library/socketserver.html): `BaseServer.shutdown()`, `serve_forever()`, `ThreadingMixIn.daemon_threads` và `block_on_close`.
-- [Python — signal documentation](https://docs.python.org/3/library/signal.html): xử lý `SIGTERM`, handlers và main thread.
+- [Docker Docs — Dockerfile HEALTHCHECK reference](https://docs.docker.com/reference/dockerfile/#healthcheck): exit codes, `start_period`, `interval`, `timeout`, `retries`, and healthy/unhealthy transitions.
+- [Docker Docs — Compose Specification services: healthcheck](https://docs.docker.com/reference/compose-file/services/#healthcheck): `healthcheck.test`, `interval`, `timeout`, `retries`, `start_period`, and overrides.
+- [Docker Docs — Compose startup order](https://docs.docker.com/compose/how-tos/startup-order/): `depends_on`, `service_started`, `service_healthy`, and startup limits.
+- [Docker Docs — Compose Specification services: depends_on](https://docs.docker.com/reference/compose-file/services/#depends_on): short/long syntax and dependency `restart`.
+- [Docker Docs — Compose Specification services: stop_grace_period](https://docs.docker.com/reference/compose-file/services/#stop_grace_period): container stop grace periods.
+- [Docker Docs — Compose Specification services: stop_signal](https://docs.docker.com/reference/compose-file/services/#stop_signal): Compose-specified stop signals.
+- [Docker Docs — Docker container restart policies](https://docs.docker.com/engine/containers/start-containers-automatically/): exit-driven restarts and policy semantics.
+- [Docker Docs — Docker container stop](https://docs.docker.com/reference/cli/docker/container/stop/): stop signal, timeout, and forced kill after grace.
+- [Docker Docs — Docker container inspect](https://docs.docker.com/reference/cli/docker/container/inspect/): `State`, `Health`, `HostConfig.RestartPolicy`, and metadata.
+- [Docker Docs — Docker container logs](https://docs.docker.com/reference/cli/docker/container/logs/): viewing stdout/stderr.
+- [Docker Docs — Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/): `--wait` and creating/starting services.
+- [Docker Docs — Docker Compose stop](https://docs.docker.com/reference/cli/docker/compose/stop/): stopping services without removing containers.
+- [Docker Docs — Docker Compose down](https://docs.docker.com/reference/cli/docker/compose/down/): stopping/removing project resources and volume options.
+- [Docker Docs — Container networking](https://docs.docker.com/engine/network/): loopback, bridge networks, and DNS service discovery.
+- [Docker Docs — Dockerfile ENTRYPOINT/CMD](https://docs.docker.com/reference/dockerfile/#entrypoint): exec vs shell form, PID 1, and signal forwarding.
+- [Docker Build Check — JSONArgsRecommended](https://docs.docker.com/reference/build-checks/json-args-recommended/): signal pitfalls of shell-form args.
+- [Python — http.server documentation](https://docs.python.org/3/library/http.server.html): `BaseHTTPRequestHandler` and `ThreadingHTTPServer`, including warnings against public production exposure.
+- [Python — socketserver documentation](https://docs.python.org/3/library/socketserver.html): `BaseServer.shutdown()`, `serve_forever()`, `ThreadingMixIn.daemon_threads`, and `block_on_close`.
+- [Python — signal documentation](https://docs.python.org/3/library/signal.html): handling `SIGTERM`, signal handlers, and the main thread.

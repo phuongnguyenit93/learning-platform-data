@@ -1,78 +1,78 @@
-# NodeSelector và cách dùng label node có kiểm soát
+# NodeSelector and Controlled Node Labeling Practices
 
-> **Chương:** Lập lịch Pod  
-> **Mô-đun:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
-> **Trọng tâm:** Dùng `nodeSelector` để chọn nhóm node bằng label, quản trị label node an toàn, đọc dấu hiệu `FailedScheduling` và hiểu giới hạn của ràng buộc lập lịch.
+> **Chapter:** Pod Scheduling  
+> **Module:** `DEVOPS_RUNTIME_DELIVERY_ORCHESTRATION_KUBERNETES`  
+> **Focus:** Using `nodeSelector` to target node groups via labels, managing node labels safely, reading `FailedScheduling` signals, and understanding the limits of scheduling constraints.
 
-Kubernetes cố đưa **trạng thái thực tế** về **trạng thái mong muốn** cho Pod, Deployment, Service và các workload khác. Một phần thiết yếu là **scheduling**: quyết định Pod mới được đặt lên node nào. Khi một ứng dụng chỉ được phép chạy trên nhóm node có CPU architecture, hệ điều hành, phần cứng hoặc chính sách vận hành phù hợp, ta có thể gắn **label** cho node và viết **`spec.nodeSelector`** trong Pod template. Đây là cách đơn giản, dễ kiểm tra để diễn đạt một **điều kiện bắt buộc ở thời điểm lập lịch**.
+Kubernetes continuously works to reconcile **actual state** toward **desired state** for Pods, Deployments, Services, and other workloads. An essential part of this is **scheduling**: deciding which node a new Pod will run on. When an application may only run on a group of nodes with compatible CPU architecture, operating system, hardware, or operational policy, you can attach **labels** to nodes and specify **`spec.nodeSelector`** in the Pod template. This is a simple, auditable way to express a **mandatory condition at scheduling time**.
 
-Nhưng `nodeSelector` **không phải** lệnh "chạy ngay trên node này", cũng không phải cơ chế bảo mật tuyệt đối. Nó phối hợp với CPU/memory requests, taints/tolerations, node affinity, topology, volume và chính sách cluster. Thêm hoặc gỡ label là thay đổi ở **tài nguyên node cấp cluster**, có thể ảnh hưởng nhiều workload. Bài học vì vậy luôn đặt **quản lý label có kiểm soát** song song với cách viết YAML.
+However, `nodeSelector` is **not** a "run on this node immediately" command, nor is it an absolute security boundary. It works alongside CPU/memory requests, taints/tolerations, node affinity, topology, volumes, and cluster policies. Adding or removing a label modifies a **cluster-scoped Node resource** and can affect multiple workloads. Therefore, this lesson pairs **controlled label management** directly with YAML syntax.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Mô tả vòng đời lập lịch: Pod chưa có node → scheduler lọc và xếp hạng node → Pod được gán node → kubelet khởi chạy container.
-2. Giải thích label node là metadata dạng **key–value**, có phạm vi cấp cluster, và cách viết selector chỉ khớp **đồng thời** các cặp key–value.
-3. Viết `nodeSelector` trong Pod và `Deployment.spec.template.spec`; sử dụng nhãn chuẩn `kubernetes.io/os`, `kubernetes.io/arch` và nhãn tùy chỉnh có prefix tổ chức.
-4. Hiểu điều gì xảy ra khi **không node nào khớp**, khi node thiếu tài nguyên, khi node có taint hoặc khi Pod còn các ràng buộc khác.
-5. Phân biệt `nodeSelector`, node affinity bắt buộc/ưu tiên, taints/tolerations, topology spread và `nodeName`.
-6. Gắn, sửa và gỡ nhãn node theo quy trình thay đổi được phê duyệt; biết vì sao **đổi label không tự di dời Pod đang chạy**.
-7. Dùng `kubectl get nodes -L`, `--show-labels`, `get pods -o wide`, `describe pod` và Events để tìm đúng nút thắt scheduling.
-8. Thực hành tạo Deployment chỉ chạy trên **node lab có label riêng**, tái hiện tình huống Pod Pending, phục hồi label và kiểm tra Pod thực sự được schedule.
-9. Nhận diện rủi ro gắn label sai, giả mạo label, selector quá hẹp hoặc quá rộng và tác động với autoscaling/rollout.
+1. Describe the scheduling lifecycle: unassigned Pod → scheduler filters and scores nodes → Pod is bound to a node → kubelet starts containers.
+2. Explain node labels as cluster-scoped **key–value** metadata, and how a selector matches **all** specified key–value pairs simultaneously.
+3. Write `nodeSelector` in Pods and `Deployment.spec.template.spec`; use standard labels `kubernetes.io/os`, `kubernetes.io/arch`, and organization-prefixed custom labels.
+4. Understand what happens when **no node matches**, when nodes lack resources, when nodes are tainted, or when a Pod has other constraints.
+5. Distinguish `nodeSelector`, required/preferred node affinity, taints/tolerations, topology spread, and `nodeName`.
+6. Add, update, and remove node labels under an approved change process; understand why **changing a label does not automatically relocate running Pods**.
+7. Use `kubectl get nodes -L`, `--show-labels`, `get pods -o wide`, `describe pod`, and Events to pinpoint scheduling bottlenecks.
+8. Practice creating a Deployment restricted to a **specifically labeled lab node**, reproduce a Pod Pending state, restore the label, and verify the Pod actually schedules.
+9. Identify risks of mislabeling, label spoofing, overly narrow or overly broad selectors, and interactions with autoscaling/rollouts.
 
-## 1. Pod được đặt lên node như thế nào?
+## 1. How Is a Pod Placed on a Node?
 
-Một Pod mới thông thường chưa có `spec.nodeName`. **Scheduler** quan sát Pod chưa được gán node, xem tập node và thực hiện quá trình lựa chọn. Ở mức khái niệm:
+A newly created Pod normally has no `spec.nodeName`. The **Scheduler** watches unassigned Pods, inspects the node pool, and performs selection. Conceptually:
 
-1. **Filtering:** loại các node không đáp ứng điều kiện bắt buộc như `nodeSelector`, tài nguyên có thể cấp cho requests, taints không được toleration, một số ràng buộc affinity, volume hoặc topology.
-2. **Scoring:** xếp hạng các node **còn hợp lệ** theo plugin/chính sách scheduler, ví dụ phân bố tài nguyên hoặc một số ưu tiên.
-3. **Binding:** gán Pod cho node đã chọn thông qua Kubernetes API.
-4. **Kubelet:** trên node đó chuẩn bị container runtime, image, network, volumes và khởi chạy container; readiness/liveness và trạng thái ứng dụng được báo lại.
+1. **Filtering:** eliminates nodes that fail mandatory requirements such as `nodeSelector`, allocatable resources available for requests, untolerated taints, and certain affinity, volume, or topology constraints.
+2. **Scoring:** ranks **remaining eligible** nodes using scheduler plugins/policies, such as resource distribution or preferences.
+3. **Binding:** assigns the Pod to the selected node via the Kubernetes API.
+4. **Kubelet:** on that node, prepares the container runtime, images, networking, and volumes, then starts containers; readiness/liveness and application status are reported back.
 
 ~~~mermaid
 flowchart TD
-    A["Deployment/Job/Pod tạo Pod chưa có node"] --> B["Scheduler xem Pod + Node"]
-    B --> C{"Node có khớp nodeSelector?"}
-    C -->|Không| D["Loại node khỏi ứng viên"]
-    C -->|Có| E{"Đủ resources và các điều kiện scheduling khác?"}
-    E -->|Không| D
-    E -->|Có| F["Node ứng viên"]
-    F --> G["Scoring / chọn node"]
+    A["Deployment/Job/Pod creates Pod without node"] --> B["Scheduler inspects Pod + Nodes"]
+    B --> C{"Does node match nodeSelector?"}
+    C -->|No| D["Eliminate node from candidates"]
+    C -->|Yes| E{"Sufficient resources and other scheduling conditions?"}
+    E -->|No| D
+    E -->|Yes| F["Candidate node"]
+    F --> G["Scoring / select node"]
     G --> H["Binding: Pod.spec.nodeName"]
-    H --> I["Kubelet kéo image, mount volume, chạy container"]
-    I --> J["Pod Running / Ready nếu ứng dụng khỏe"]
-    D --> K{"Còn node ứng viên?"}
-    K -->|Không| L["Pod Pending, Events FailedScheduling"]
+    H --> I["Kubelet pulls image, mounts volumes, runs containers"]
+    I --> J["Pod Running / Ready if application is healthy"]
+    D --> K{"Any candidate nodes left?"}
+    K -->|No| L["Pod Pending, Events FailedScheduling"]
 ~~~
 
-**Cần phân biệt:** scheduler chọn **node**, nhưng không bảo đảm ứng dụng **Ready**. Pod có thể được gán node xong rồi gặp `ImagePullBackOff`, `FailedMount`, `CrashLoopBackOff` hoặc readiness fail; đó là các lớp sự cố khác.
+**Important distinction:** the scheduler picks the **node**, but it does not guarantee the application becomes **Ready**. A Pod can be bound to a node and then hit `ImagePullBackOff`, `FailedMount`, `CrashLoopBackOff`, or failing readiness probes; those belong to different failure classes.
 
-### 1.1. Ba tình huống giống chữ "Pending", khác nguyên nhân
+### 1.1. Three Situations That All Show "Pending" With Different Causes
 
-| Quan sát | Giai đoạn | Hướng điều tra |
+| Observation | Stage | Investigation Path |
 | --- | --- | --- |
-| Pod `Pending`, `NODE=<none>`, Events có `FailedScheduling` | Chưa tìm được node hợp lệ | Node labels, selector, requests, taints, affinity, PVC/topology |
-| Pod `Pending` nhưng đã có `spec.nodeName` | Đã chọn node, đang chuẩn bị runtime/volume/network | `describe pod`, Events `FailedMount`, image pull, CNI, kubelet |
-| Pod `Running`, `READY=0/1` | Container đã chạy nhưng chưa sẵn sàng | Readiness/startup, logs, port, dependency, ứng dụng |
+| Pod `Pending`, `NODE=<none>`, Events show `FailedScheduling` | No eligible node found yet | Node labels, selector, requests, taints, affinity, PVC/topology |
+| Pod `Pending` but already has `spec.nodeName` | Node selected; preparing runtime/volume/network | `describe pod`, `FailedMount` Events, image pull, CNI, kubelet |
+| Pod `Running`, `READY=0/1` | Container started but not yet ready | Readiness/startup probes, logs, ports, dependencies, app logic |
 
-Không sửa `nodeSelector` ngay chỉ vì nhìn thấy chữ `Pending`; trước tiên phải biết Pod đang kẹt **trước hay sau binding**.
+Do not edit `nodeSelector` right away simply because you see `Pending`; first determine whether the Pod is stuck **before or after binding**.
 
-### 1.2. Ai giữ trạng thái mong muốn?
+### 1.2. Who Maintains Desired State?
 
-Một Deployment có `replicas: 3` có thể tạo ba Pod, mỗi Pod đều mang cùng `nodeSelector` từ Pod template. ReplicaSet duy trì số Pod; scheduler cố đặt từng Pod lên các node hợp lệ. Nếu chỉ một node hợp lệ và đủ tài nguyên, **cả ba Pod có thể cùng nằm trên node đó**.
+A Deployment with `replicas: 3` can create three Pods, each carrying the same `nodeSelector` from the Pod template. The ReplicaSet maintains the Pod count; the scheduler attempts to place each Pod onto eligible nodes. If only one node is eligible and has enough resources, **all three Pods may land on that same node**.
 
-Do vậy:
+Thus:
 
-- `replicas` quyết định **số Pod mong muốn**, không quyết định một Pod trên mỗi node.
-- `nodeSelector` quyết định **tập node được phép lựa chọn**, không cam kết phân tán.
-- `topologySpreadConstraints` hoặc affinity/anti-affinity mới giải quyết mục tiêu phân bố, theo các điều kiện và giới hạn tương ứng.
-- **DaemonSet** được dùng khi mục tiêu thật là "một agent trên mỗi node phù hợp", không phải Deployment + `nodeSelector`.
+- `replicas` determines the **desired Pod count**, not one Pod per node.
+- `nodeSelector` defines the **allowed node set**, without guaranteeing distribution.
+- `topologySpreadConstraints` or affinity/anti-affinity address distribution goals under their respective rules and limits.
+- **DaemonSet** is used when the true goal is "one agent per matching node," rather than Deployment + `nodeSelector`.
 
-## 2. Label node: metadata dùng để biểu đạt khả năng hoặc chính sách
+## 2. Node Labels: Metadata Expressing Capabilities or Policy
 
-**Node label** là cặp `key=value` gắn lên đối tượng Node trong Kubernetes API. Ví dụ:
+A **Node label** is a `key=value` pair attached to a Node object in the Kubernetes API. For example:
 
 ~~~text
 kubernetes.io/os=linux
@@ -81,89 +81,89 @@ topology.kubernetes.io/zone=zone-a
 training.example.com/pool=app-lab
 ~~~
 
-Các nhãn này mang ý nghĩa khác nhau:
+These labels serve different purposes:
 
-| Nhãn | Mục đích thường gặp | Thận trọng |
+| Label | Common Purpose | Caution |
 | --- | --- | --- |
-| `kubernetes.io/os` | Hệ điều hành node, ví dụ `linux`/`windows` | Do hệ thống/node cung cấp; không tự sửa để "giả vờ" đổi OS |
-| `kubernetes.io/arch` | Kiến trúc CPU, ví dụ `amd64`/`arm64` | Image phải hỗ trợ architecture thực; sửa nhãn sai không đổi CPU |
-| `topology.kubernetes.io/zone` | Miền topology/zone | Cần dựa trên metadata đáng tin từ provider |
-| `node.kubernetes.io/instance-type` | Kiểu máy của node theo provider | Chỉ phản ánh metadata có sẵn; không tự cấp máy mới |
-| `node-role.kubernetes.io/control-plane` | Nhận diện vai trò trong một số cluster | Node role label có thể không có value; không nhầm label với taint |
-| `training.example.com/pool` | Nhãn **tùy chỉnh** do nhóm quản lý | Chỉ gắn trên node lab được phép |
+| `kubernetes.io/os` | Node operating system, e.g., `linux`/`windows` | System/node-supplied; do not manually edit to "pretend" to change OS |
+| `kubernetes.io/arch` | CPU architecture, e.g., `amd64`/`arm64` | Image must support the actual architecture; wrong labels do not change the CPU |
+| `topology.kubernetes.io/zone` | Topology zone | Must come from trustworthy provider metadata |
+| `node.kubernetes.io/instance-type` | Node machine type from provider | Reflects existing metadata only; does not provision new hardware |
+| `node-role.kubernetes.io/control-plane` | Identifies role in some clusters | Node role labels may have an empty value; do not confuse labels with taints |
+| `training.example.com/pool` | **Custom** team-managed label | Apply only on permitted lab nodes |
 
-Một label **không biến đổi phần cứng**. Gắn `kubernetes.io/arch=amd64` lên node arm64 không làm image amd64 chạy được; đây là khai báo sai có thể khiến Pod bị xếp lịch tới nơi không phù hợp.
+A label **does not transform hardware**. Putting `kubernetes.io/arch=amd64` on an arm64 node will not make an amd64 image run; that is a misconfiguration that causes Pods to be scheduled onto incompatible hosts.
 
-### 2.1. Cấu trúc và quy tắc đặt tên label
+### 2.1. Label Structure and Naming Rules
 
-Label key có dạng:
+A label key has the form:
 
 ~~~text
 [optional-dns-prefix/]name
 ~~~
 
-Trong Kubernetes:
+In Kubernetes:
 
-- **Name** dài tối đa **63 ký tự**; thường gồm chữ/số, dấu `-`, `_`, `.` với ký tự đầu/cuối phù hợp quy tắc hợp lệ.
-- **Prefix**, nếu dùng, là DNS subdomain dài tối đa khoảng **253 ký tự**, theo các quy tắc đặt tên DNS; nó đứng trước dấu `/`.
-- **Value** dài tối đa **63 ký tự**, có thể rỗng; nếu không rỗng cần tuân quy tắc ký tự/đầu-cuối.
-- Các prefix `kubernetes.io/`, `k8s.io/` và các dạng reserved liên quan dành cho các thành phần Kubernetes. **Không đặt nhãn tùy ý trong prefix dành riêng**.
-- Với nhãn do nhóm tự quản lý, nên dùng **DNS domain thuộc quyền quản lý của tổ chức** hoặc prefix đã được quản trị thống nhất, chẳng hạn `scheduling.example.com/pool`.
+- **Name** is up to **63 characters**; typically alphanumeric plus `-`, `_`, `.`, with valid start/end characters.
+- **Prefix**, if used, is a DNS subdomain up to **253 characters** following DNS naming rules, placed before `/`.
+- **Value** is up to **63 characters**, can be empty; if non-empty, must follow valid character and boundary rules.
+- Prefixes such as `kubernetes.io/`, `k8s.io/`, and related reserved forms are reserved for Kubernetes components. **Do not place arbitrary custom labels under reserved prefixes.**
+- For team-managed labels, use a **DNS domain owned by your organization** or an agreed governance prefix, such as `scheduling.example.com/pool`.
 
-Trong bài, `training.example.com/pool` là **tên mẫu**. Ở cluster thật, chọn prefix đã được quản trị viên phê duyệt; không nhất thiết dùng domain ví dụ này.
+In this lesson, `training.example.com/pool` is a **sample name**. On a real cluster, choose an admin-approved prefix; you do not have to use this example domain.
 
-### 2.2. Label khác annotation, taint và node role
+### 2.2. How Labels Differ From Annotations, Taints, and Node Roles
 
-| Thuộc tính | Vai trò | `nodeSelector` có sử dụng trực tiếp? |
+| Attribute | Role | Used Directly by `nodeSelector`? |
 | --- | --- | --- |
-| **Label** | Phân loại tài nguyên, lọc/select | **Có** |
-| **Annotation** | Metadata phụ trợ thường không dùng để select | **Không** |
-| **Taint** | Ngăn/giới hạn một số Pod được lập lịch hoặc tiếp tục ở node tùy effect | **Không**; đánh giá qua tolerations |
-| **Node role** | Nhãn/quy ước và đôi khi đi kèm taint | Chỉ khi selector có key/value phù hợp |
-| **Node condition** | `Ready`, pressure và tình trạng node | Không phải label; scheduler/kubelet có cơ chế riêng |
+| **Label** | Resource classification, filtering/selection | **Yes** |
+| **Annotation** | Auxiliary metadata generally not used for selection | **No** |
+| **Taint** | Repels/restricts certain Pods from scheduling onto or staying on a node depending on effect | **No**; evaluated via tolerations |
+| **Node role** | Label/convention sometimes paired with a taint | Only if the selector specifies matching key/value |
+| **Node condition** | `Ready`, pressure, and node health states | Not a label; handled by scheduler/kubelet mechanisms |
 
-Ví dụ: một node có label `training.example.com/pool=app-lab` và taint `dedicated=team-a:NoSchedule`. Pod khớp `nodeSelector` nhưng **không toleration taint** vẫn có thể Pending. Label là **điều kiện cần**, không phải mọi điều kiện đủ.
+For example, a node has label `training.example.com/pool=app-lab` and taint `dedicated=team-a:NoSchedule`. A Pod matching `nodeSelector` **without tolerating the taint** can still stay Pending. Labels are a **necessary condition**, not the entire set of sufficient conditions.
 
-### 2.3. Label nên mô tả điều gì?
+### 2.3. What Should Labels Describe?
 
-Nhãn do nhóm quản lý có thể mô tả:
+Team-managed labels can describe:
 
 1. **Node pool/workload class:** `pool=api`, `pool=batch`, `pool=observability`.
-2. **Phần cứng/driver được xác minh:** nhóm GPU, accelerator hoặc ổ đĩa đặc thù.
-3. **Yêu cầu vận hành:** node đã qua xác nhận compliance hoặc có cơ chế runtime phù hợp.
-4. **Phân loại môi trường có chính sách rõ:** lab, staging, production trong phạm vi cluster tương ứng.
+2. **Verified hardware/drivers:** GPU class, accelerator, or specialized disk tiers.
+3. **Operational requirements:** nodes verified for compliance or equipped with an appropriate runtime.
+4. **Environment classification with clear policy:** lab, staging, or production within the respective cluster scope.
 
-Không nên nhúng **mật khẩu, token, thông tin cá nhân, tên khách hàng nhạy cảm** vào label. Node labels thường bị đọc rộng rãi qua API, audit, dashboard và `kubectl describe node`.
+Do not embed **passwords, tokens, personal data, or sensitive customer names** in labels. Node labels are widely readable via APIs, audits, dashboards, and `kubectl describe node`.
 
-### 2.4. Cách xem label node an toàn
+### 2.4. Safely Inspecting Node Labels
 
 ~~~bash
-# Node là tài nguyên cluster-scoped, không có -n namespace.
+# Nodes are cluster-scoped resources; there is no -n namespace flag.
 kubectl config current-context
 kubectl get nodes -o wide
 
-# Xem toàn bộ label (dài; không cần gửi nguyên output nếu có metadata hạn chế).
+# View all labels (verbose; avoid sharing raw output if metadata is restricted).
 kubectl get nodes --show-labels
 
-# Xem riêng vài label theo cột.
+# View specific labels as columns.
 kubectl get nodes -L kubernetes.io/os,kubernetes.io/arch,training.example.com/pool
 
-# Lọc các node có đúng label/value.
+# Filter nodes with an exact label/value.
 kubectl get nodes -l training.example.com/pool=app-lab -o wide
 
-# Lọc các node có key (bất kỳ value).
+# Filter nodes that have the key (any value).
 kubectl get nodes -l 'training.example.com/pool' -o wide
 ~~~
 
-Ký tự quote trong ví dụ theo **Bash/POSIX shell**; PowerShell có cách quote tương thích ở nhiều trường hợp nhưng quy tắc xuống dòng và biến shell có thể khác.
+Quoting in these examples follows **Bash/POSIX shell** syntax; PowerShell supports compatible quoting in many cases, though line continuation and shell variable rules differ.
 
-**Đừng dựa vào cột STATUS=Ready để suy luận node có nhãn đúng**. Đó là hai tín hiệu riêng.
+**Do not assume `STATUS=Ready` implies the node has the right labels.** Those are two separate signals.
 
-## 3. `nodeSelector`: yêu cầu bắt buộc dựa trên cặp key–value
+## 3. `nodeSelector`: Mandatory Exact Key–Value Matching
 
-`nodeSelector` là một map nằm tại `Pod.spec.nodeSelector`. Mỗi entry yêu cầu node có **đúng key và value** tương ứng.
+`nodeSelector` is a map located at `Pod.spec.nodeSelector`. Every entry requires the node to have the **exact matching key and value**.
 
-### 3.1. Một điều kiện đơn giản
+### 3.1. A Single Condition
 
 ~~~yaml
 apiVersion: v1
@@ -181,15 +181,15 @@ spec:
       args: ["echo running; exec sleep 3600"]
 ~~~
 
-Pod này chỉ là **ví dụ minh họa**, không yêu cầu chạy ở production. Scheduler chỉ được cân nhắc các node có:
+This Pod is purely an **illustrative example**, not intended for production. The scheduler may only consider nodes with:
 
 ~~~text
 training.example.com/pool=app-lab
 ~~~
 
-Nếu cluster không có node nào mang nhãn đó, Pod có thể **Pending** và có Event `FailedScheduling`. Kubernetes **không tự gắn nhãn node** hoặc tạo node mới theo ý muốn của Pod.
+If no node in the cluster carries that label, the Pod will stay **Pending** with a `FailedScheduling` Event. Kubernetes **does not automatically label nodes** or create new nodes to satisfy a Pod.
 
-### 3.2. Nhiều điều kiện = phép AND
+### 3.2. Multiple Conditions = AND Logic
 
 ~~~yaml
 nodeSelector:
@@ -198,7 +198,7 @@ nodeSelector:
   training.example.com/pool: app-lab
 ~~~
 
-Node phải thỏa **đồng thời tất cả**:
+A node must satisfy **all of them simultaneously**:
 
 ~~~text
 OS = linux
@@ -206,32 +206,32 @@ AND architecture = amd64
 AND pool = app-lab
 ~~~
 
-| Node | `os` | `arch` | `pool` | Khớp selector? |
+| Node | `os` | `arch` | `pool` | Matches Selector? |
 | --- | --- | --- | --- | --- |
-| node-a | linux | amd64 | app-lab | **Có** |
-| node-b | linux | arm64 | app-lab | Không |
-| node-c | windows | amd64 | app-lab | Không |
-| node-d | linux | amd64 | batch | Không |
-| node-e | linux | amd64 | *(thiếu key)* | Không |
+| node-a | linux | amd64 | app-lab | **Yes** |
+| node-b | linux | arm64 | app-lab | No |
+| node-c | windows | amd64 | app-lab | No |
+| node-d | linux | amd64 | batch | No |
+| node-e | linux | amd64 | *(missing key)* | No |
 
-Không có phép OR trong map `nodeSelector`. Nếu yêu cầu "pool=a **hoặc** pool=b", cần thiết kế node affinity với `In` hoặc nhiều `nodeSelectorTerms` phù hợp; tránh viết hai lần cùng key trong YAML vì key bị trùng là không hợp lệ/khó dự đoán theo công cụ parse.
+There is no OR operator in the `nodeSelector` map. If you need "pool=a **or** pool=b," use node affinity with `In` or multiple `nodeSelectorTerms`; avoid duplicating the same key twice in YAML, as duplicate keys are invalid or unpredictable depending on the parser.
 
-### 3.3. Selector khớp label không có nghĩa Pod chắc chắn chạy được
+### 3.3. Matching a Selector Label Does Not Guarantee the Pod Will Run
 
-Một node được chọn qua label vẫn có thể bị loại vì:
+A node selected by label can still be eliminated due to:
 
-- Thiếu CPU/memory **allocatable còn khả dụng cho requests**.
-- Taint `NoSchedule` hoặc `NoExecute` không được toleration.
-- Điều kiện node/`Unschedulable`.
-- Ràng buộc `nodeAffinity`, `podAffinity`/`podAntiAffinity` hoặc topology spread.
-- PV/PVC với zone/node affinity không khớp node.
-- Giới hạn host port, volume hoặc chính sách admission/scheduler.
+- Insufficient **available allocatable CPU/memory for requests**.
+- Untolerated `NoSchedule` or `NoExecute` taints.
+- Node conditions / `Unschedulable` status.
+- `nodeAffinity`, `podAffinity`/`podAntiAffinity`, or topology spread constraints.
+- PV/PVC zone/node affinity mismatching the node.
+- Host port limits, volume limits, or admission/scheduler policies.
 
-Vì vậy, khi có `FailedScheduling`, đọc **toàn bộ message** của scheduler; không gắn thêm nhãn để "chữa" thiếu CPU hoặc volume.
+Therefore, when `FailedScheduling` occurs, read the **entire scheduler message**; do not add labels to "fix" CPU or volume shortages.
 
-### 3.4. Đặt `nodeSelector` ở đâu trong controller?
+### 3.4. Where Does `nodeSelector` Go in a Controller?
 
-Với Deployment, trường nằm trong **`spec.template.spec`**:
+For a Deployment, the field goes inside **`spec.template.spec`**:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -258,62 +258,62 @@ spec:
           args: ["echo started; exec sleep 3600"]
 ~~~
 
-Phân biệt hai selector dễ nhầm:
+Distinguish between these easily confused selectors:
 
-| Trường | Đối tượng được chọn | Ví dụ |
+| Field | Target Object Selected | Example |
 | --- | --- | --- |
-| `Deployment.spec.selector.matchLabels` | **Pod** mà Deployment/ReplicaSet quản lý | `app: catalog-api` |
-| `Deployment.spec.template.spec.nodeSelector` | **Node** scheduler được phép chọn cho Pod mới | `training.example.com/pool: app-lab` |
-| `Service.spec.selector` | **Pod** làm backend Service | `app: catalog-api` |
+| `Deployment.spec.selector.matchLabels` | **Pods** managed by the Deployment/ReplicaSet | `app: catalog-api` |
+| `Deployment.spec.template.spec.nodeSelector` | **Nodes** the scheduler may choose for new Pods | `training.example.com/pool: app-lab` |
+| `Service.spec.selector` | **Pods** acting as Service backends | `app: catalog-api` |
 
-**Node label không phải Pod label.** Gắn `app=catalog-api` lên Node không giúp `Deployment.spec.selector` nhận diện Pod. Ngược lại, gắn `training.example.com/pool=app-lab` lên Pod không làm node khớp `nodeSelector`.
+**A Node label is not a Pod label.** Adding `app=catalog-api` to a Node does not help `Deployment.spec.selector` recognize Pods. Conversely, putting `training.example.com/pool=app-lab` on a Pod does not make a node match `nodeSelector`.
 
-### 3.5. Những nơi khác có Pod template
+### 3.5. Other Resources With Pod Templates
 
-`nodeSelector` cũng có thể được đặt trong:
+`nodeSelector` can also be placed in:
 
-- `StatefulSet.spec.template.spec.nodeSelector`;
-- `DaemonSet.spec.template.spec.nodeSelector`;
-- `Job.spec.template.spec.nodeSelector`;
-- Pod được tạo trực tiếp ở `Pod.spec.nodeSelector`.
+- `StatefulSet.spec.template.spec.nodeSelector`
+- `DaemonSet.spec.template.spec.nodeSelector`
+- `Job.spec.template.spec.nodeSelector`
+- Standalone Pods at `Pod.spec.nodeSelector`
 
-Với DaemonSet, chọn node là một phần cốt lõi của mô hình "một Pod trên mỗi node phù hợp"; cần xét thêm tolerations đặc biệt của DaemonSet và lịch cập nhật node pool. Với StatefulSet và PVC, hãy cân nhắc **zone/node affinity của volume**, không ép Pod sang node khác zone chỉ vì label.
+For DaemonSets, node selection is core to the "one Pod per eligible node" model; also consider DaemonSet-specific tolerations and node pool upgrade schedules. For StatefulSets and PVCs, account for **volume zone/node affinity**, and do not force Pods into a different zone via labels alone.
 
-## 4. Cách quản trị node label có kiểm soát
+## 4. Controlled Node Label Governance
 
-Thêm label node là thao tác **ghi vào tài nguyên cấp cluster**. Người được phép thao tác cần hiểu blast radius: thay label có thể làm **Pod mới của nhiều Deployment/Job/DaemonSet** được phép hoặc không được phép schedule. Trên cluster shared hoặc production, thao tác phải đi qua runbook/change review hoặc hệ thống quản lý node pool của tổ chức.
+Adding a node label is a **write operation on a cluster-scoped resource**. Anyone permitted to perform it must understand the blast radius: changing labels can allow or block scheduling for **new Pods across multiple Deployments, Jobs, and DaemonSets**. On shared or production clusters, changes must go through runbooks, change reviews, or the organization's node pool management system.
 
-### 4.1. Quy tắc quản trị nhãn
+### 4.1. Label Governance Rules
 
-1. **Chủ sở hữu rõ ràng:** platform team, infra-as-code hay node autoscaler/provider? Ai được ghi và ai phải được thông báo?
-2. **Tên được chuẩn hóa:** ví dụ `training.example.com/pool` thay vì tạo nhiều nhãn gần giống nhau như `pool`, `nodePool`, `node-pool`.
-3. **Giá trị ít và ổn định:** `app-lab`, `batch`, `observability`; tránh tạo label mới theo từng deploy nếu không cần.
-4. **Không ghi đè nhãn hệ thống/provider:** những nhãn `kubernetes.io/*`, topology và metadata instance type không phải nơi diễn đạt sở thích của ứng dụng.
-5. **Xác minh trước khi sửa:** đọc nhãn hiện tại, owner, workloads liên quan và số Pod dùng selector đó.
-6. **Có kế hoạch rollback:** nếu key chưa từng có trên node lab, có thể gỡ đúng key; nếu key đã có, phải biết **giá trị gốc** và quy trình restore.
-7. **Không đưa Secret vào label:** labels thường được export rộng.
-8. **Không dùng node label làm ranh giới an ninh duy nhất:** cần RBAC, admission, taints/tolerations, identity và policy tương ứng.
+1. **Clear ownership:** platform team, infra-as-code, or node autoscaler/provider? Who has write access, and who must be notified?
+2. **Standardized naming:** e.g., `training.example.com/pool` instead of creating inconsistent variants like `pool`, `nodePool`, `node-pool`.
+3. **Few, stable values:** `app-lab`, `batch`, `observability`; avoid creating new labels per release unless necessary.
+4. **Never overwrite system/provider labels:** `kubernetes.io/*`, topology, and instance-type metadata are not the place to express application preferences.
+5. **Verify before modifying:** read existing labels, owner, dependent workloads, and Pod counts using that selector.
+6. **Have a rollback plan:** if the key did not exist on the lab node before, you can remove that exact key; if it already existed, record the **original value** and restore procedure.
+7. **Never put Secrets in labels:** labels are broadly exported.
+8. **Never use node labels as a sole security boundary:** enforce RBAC, admission, taints/tolerations, identity, and policy accordingly.
 
-### 4.2. Đọc trạng thái node trước khi thay đổi
+### 4.2. Read Node State Before Making Changes
 
 ~~~bash
-# Chỉ quan sát.
+# Read-only inspection.
 kubectl config current-context
 kubectl get nodes -o wide
 kubectl get nodes -L training.example.com/pool
 
-# Thay LAB_NODE bằng tên node lab thực được cho phép chỉnh sửa.
+# Replace LAB_NODE with the actual lab node name you are permitted to edit.
 LAB_NODE="worker-lab-1"
 kubectl get node "$LAB_NODE" --show-labels
 kubectl describe node "$LAB_NODE"
 ~~~
 
-Với từng node chuẩn bị thay:
+For each node you plan to modify:
 
-- Xác nhận **node thuộc cluster lab đúng context**, không phải node hệ thống/production.
-- Xem label `training.example.com/pool` đã tồn tại chưa.
-- Xem taints/conditions và Pod đang chạy trên node nếu có quyền quan sát.
-- Xác minh bạn có quyền API:
+- Confirm the **node belongs to the right lab cluster context**, not a system/production node.
+- Check whether `training.example.com/pool` already exists.
+- Inspect taints/conditions and currently running Pods on the node if you have read access.
+- Verify your API permissions:
 
 ~~~bash
 kubectl auth can-i get nodes
@@ -321,113 +321,113 @@ kubectl auth can-i patch nodes
 kubectl auth can-i update nodes
 ~~~
 
-Node là **cluster-scoped**: không dùng `--namespace` như quyền giới hạn theo namespace. Có quyền sửa node là quyền mạnh, nên người học không nhất thiết được cấp; nếu không có, **chuyển sang bài thực hành chỉ đọc**.
+Nodes are **cluster-scoped**: do not pass `--namespace` as if permissions were namespace-limited. Write permission on nodes is powerful and learners are not always granted it; if you do not have it, **switch to the read-only exercise**.
 
-### 4.3. Gắn label trên đúng node được sở hữu
+### 4.3. Apply the Label Only on an Owned Node
 
 ~~~bash
-# CHỈ trên node lab không có nhãn này từ trước và được phép thay metadata.
+# ONLY on a lab node that did not already have this label and is approved for metadata changes.
 kubectl label node "$LAB_NODE" training.example.com/pool=app-lab
 
-# Xác minh nhãn đã vào Node API.
+# Verify the label is present in the Node API.
 kubectl get node "$LAB_NODE" -L training.example.com/pool
 kubectl get nodes -l training.example.com/pool=app-lab -o wide
 ~~~
 
-Nếu key đã tồn tại với giá trị khác, lệnh `kubectl label` có thể từ chối ghi đè. **Đừng thêm `--overwrite` cho tiện** khi chưa biết nhãn gốc có đang được Deployment/DaemonSet/automation khác dùng không.
+If the key already exists with another value, `kubectl label` refuses to overwrite it. **Do not add `--overwrite` for convenience** without knowing whether another Deployment, DaemonSet, or automation relies on the original value.
 
-### 4.4. Thay giá trị và gỡ label
+### 4.4. Updating Values and Removing Labels
 
-Chỉ khi **cùng chủ sở hữu đã phê duyệt** việc thay đổi:
+Only when **approved alongside the owner**:
 
 ~~~bash
-# Minh họa thay đổi có chủ đích; KHÔNG phải bước mặc định của lab.
+# Illustrates an intentional update; NOT a default lab step.
 # kubectl label node "$LAB_NODE" training.example.com/pool=app-lab --overwrite
 
-# Gỡ nhãn được chính bạn tạo nếu key này không còn được workload dùng.
+# Remove the label you created if no workload still depends on this key.
 kubectl label node "$LAB_NODE" training.example.com/pool-
 ~~~
 
-Cú pháp hậu tố `-` trong lệnh thứ hai có nghĩa **xóa key label**, không đặt value là dấu trừ. Nếu nhãn tồn tại từ trước, **không gỡ**; phải khôi phục đúng giá trị gốc theo runbook hoặc để hệ thống quản lý node pool reconcile.
+The trailing `-` syntax in the second command **deletes the label key**, rather than setting its value to a hyphen. If the label existed beforehand, **do not delete it**; restore the original value per runbook or let the node pool manager reconcile it.
 
-### 4.5. Vì sao không nên chỉnh nhãn thủ công trên node do autoscaler/provider quản lý?
+### 4.5. Why Avoid Manually Editing Labels on Autoscaler/Provider-Managed Nodes?
 
-Với managed Kubernetes/Cluster Autoscaler/Karpenter hoặc cơ chế node provisioning khác, nhiều node là **ephemeral**. Nhãn gắn thủ công vào một node đang sống có thể:
+With managed Kubernetes, Cluster Autoscaler, Karpenter, or other node provisioners, many nodes are **ephemeral**. A label applied manually to a live node may:
 
-- Mất khi node bị thay.
-- Không được kế thừa bởi node mới sau scale-out.
-- Bị controller/provisioner hoàn tác.
-- Không giúp autoscaler quyết định thêm node thuộc nhóm đúng.
+- Be lost when the node is replaced.
+- Not be inherited by new nodes after scale-out.
+- Be reverted by the controller/provisioner.
+- Fail to inform the autoscaler to provision nodes of the right pool.
 
-Đối với node pool production, định nghĩa label ở **node group template, machine template, NodePool hoặc IaC nguồn sự thật** phù hợp với provider. Trước khi rollout, kiểm tra nhãn được áp dụng **cho cả node hiện tại lẫn node được tạo về sau**.
+For production node pools, define labels in the **node group template, machine template, NodePool, or IaC source of truth** appropriate for your provider. Before rollout, verify that labels apply to **both existing nodes and future provisioned nodes**.
 
-### 4.6. Nhãn phục vụ bảo mật cần nguồn đáng tin cậy
+### 4.6. Security-Sensitive Labels Require Trusted Sources
 
-Một số workload chỉ được chạy trên node đã xác thực compliance, ví dụ FIPS hoặc PCI. Chỉ dựa vào label tùy chỉnh do mọi actor có quyền sửa node đặt có thể bị **giả mạo**.
+Some workloads must run only on compliance-verified nodes, such as FIPS or PCI nodes. Relying purely on custom labels set by any actor with node-edit rights risks **spoofing**.
 
-Kubernetes hỗ trợ mô hình **Node authorizer + NodeRestriction admission plugin** nhằm giới hạn một số hành động/label mà kubelet có thể tự thay. Khi tính năng được cấu hình đúng, nhóm có thể dùng **prefix label được bảo vệ theo quy ước `node-restriction.kubernetes.io`** cho các yêu cầu isolation, ví dụ nhãn có DNS prefix chứa `node-restriction.kubernetes.io` do platform team kiểm soát.
+Kubernetes provides the **Node authorizer + NodeRestriction admission plugin** model to restrict certain node actions and labels a kubelet can modify on itself. When configured properly, teams can use **protected label prefixes following the `node-restriction.kubernetes.io` convention** for isolation requirements, such as DNS-prefixed labels containing `node-restriction.kubernetes.io` controlled by the platform team.
 
-**Không mặc định cluster đã bật NodeRestriction hoặc mọi label có prefix trông giống tên này đều đáng tin.** Cần xác nhận cấu hình thực, quyền quản trị node, admission và nguồn cấp nhãn. Labels giúp scheduling, nhưng không thay thế sandboxing, image policy, RBAC, NetworkPolicy và kiểm soát truy cập dữ liệu.
+**Never assume NodeRestriction is enabled or that every label looking like this prefix is trustworthy.** Confirm the actual cluster configuration, node RBAC, admission, and label provenance. Labels assist scheduling, but they do not replace sandboxing, image policies, RBAC, NetworkPolicy, or data access controls.
 
-## 5. Đổi label node không tự di chuyển Pod đang chạy
+## 5. Changing a Node Label Does Not Automatically Move Running Pods
 
-Đây là ranh giới rất dễ bị hiểu sai. `nodeSelector` là **ràng buộc khi scheduler lựa chọn node cho Pod**; thay đổi nhãn node sau khi Pod đã được gán node **không tự kích hoạt eviction hoặc reschedule Pod đang chạy**.
+This boundary is frequently misunderstood. `nodeSelector` is a **constraint applied when the scheduler selects a node for a Pod**; changing node labels after a Pod has already been bound **does not automatically evict or reschedule running Pods**.
 
-### 5.1. Ví dụ theo dòng thời gian
+### 5.1. Timeline Example
 
 ~~~text
-09:00 worker-a có label training.example.com/pool=app-lab
-09:01 Pod api-1 cần pool=app-lab → scheduler gán worker-a
-09:02 Pod api-1 Running và Ready
+09:00 worker-a has label training.example.com/pool=app-lab
+09:01 Pod api-1 requires pool=app-lab → scheduler binds to worker-a
+09:02 Pod api-1 is Running and Ready
 
-09:10 quản trị viên gỡ label pool=app-lab khỏi worker-a
-09:11 Pod api-1 có thể vẫn Running trên worker-a
+09:10 admin removes label pool=app-lab from worker-a
+09:11 Pod api-1 can remain Running on worker-a
 
-09:12 Deployment tạo thêm Pod api-2 cần pool=app-lab
-09:13 nếu không còn node khác khớp → api-2 Pending/FailedScheduling
+09:12 Deployment creates Pod api-2 requiring current pool=app-lab
+09:13 if no other node matches → api-2 stays Pending/FailedScheduling
 ~~~
 
-Đây là hành vi mong đợi của **scheduling constraint**. Kubernetes không chủ động di chuyển tiến trình đang sống như máy ảo chỉ vì điều kiện node không còn đúng.
+This is the expected behavior of a **scheduling constraint**. Kubernetes does not live-migrate running processes like virtual machines simply because a node condition changed.
 
-### 5.2. Điều gì khiến Pod được chọn node lại?
+### 5.2. What Triggers Re-Selecting a Node for a Pod?
 
-Pod mới hoặc Pod thay thế cần đi qua scheduler khi:
+New or replacement Pods go through the scheduler when:
 
-- Controller tạo replica mới.
-- Pod cũ bị xóa/evicted và ReplicaSet/StatefulSet/Job tạo Pod mới theo semantics của controller.
-- Deployment Pod template thay đổi, tạo rollout với Pod mới.
-- Node lỗi và controller sau quá trình phát hiện/thu hồi tạo Pod thay thế nếu cần.
+- A controller creates a new replica.
+- An old Pod is deleted/evicted and the ReplicaSet/StatefulSet/Job creates a replacement Pod per controller semantics.
+- The Deployment Pod template changes, triggering a rollout of new Pods.
+- A node fails and controllers—after detection and cleanup—create replacement Pods if needed.
 
-Không có thao tác chung "tái schedule Pod hiện tại sang node khác" mà vẫn giữ nguyên Pod UID, network/socket và bộ nhớ. Thường Kubernetes **tạo đối tượng Pod mới**, và dữ liệu tạm/địa chỉ cũ không được bảo đảm giữ.
+There is no generic "reschedule existing Pod onto another node" operation that preserves Pod UID, network sockets, and memory. Kubernetes normally **creates a new Pod object**, and ephemeral data or old IPs are not preserved.
 
-### 5.3. Đổi `nodeSelector` trong Deployment có tác động khác đổi label Node
+### 5.3. Changing `nodeSelector` in a Deployment Behaves Differently From Changing a Node Label
 
-| Thao tác | Tác động thường gặp |
+| Action | Typical Impact |
 | --- | --- |
-| **Đổi label Node** | Thay tập node hợp lệ cho **Pod mới**; Pod đã chạy thường không tự bị di dời |
-| **Đổi `Deployment.spec.template.spec.nodeSelector`** | Thay **Pod template** → có thể tạo ReplicaSet/revision mới và rollout các Pod theo constraint mới |
-| **Scale Deployment từ 2 lên 3** | Pod thêm được tạo với selector hiện tại; thường không tạo template revision chỉ vì scale |
-| **Gỡ nodeSelector khỏi Deployment template** | Pod mới có phạm vi scheduling rộng hơn, nhưng vẫn chịu các ràng buộc khác |
-| **Đặt `spec.nodeName` trong Pod** | Chỉ đích danh node và bỏ qua bước chọn node thông thường của scheduler; không phải thay thế an toàn cho selector |
+| **Change Node label** | Changes the eligible node set for **new Pods**; already-running Pods are not automatically relocated |
+| **Change `Deployment.spec.template.spec.nodeSelector`** | Updates the **Pod template** → can create a new ReplicaSet/revision and roll out Pods with the new constraint |
+| **Scale Deployment from 2 to 3** | Additional Pod is created with the current selector; scaling alone does not create a new template revision |
+| **Remove `nodeSelector` from Deployment template** | New Pods have a broader scheduling scope, while still subject to other constraints |
+| **Set `spec.nodeName` in Pod** | Pins a specific node and bypasses normal scheduler selection; not a safe replacement for selectors |
 
-**Không sửa `nodeSelector` trực tiếp trên Pod đã được gán node rồi trông chờ nó di chuyển**. Phần lớn các trường của Pod spec không thể cập nhật tự do sau khi tạo. Với workload controller, phải sửa **Pod template trong nguồn quản lý** và rollout đúng cách.
+**Do not edit `nodeSelector` directly on an already-bound Pod expecting it to move.** Most fields in a Pod spec cannot be freely updated after creation. For workload controllers, edit the **Pod template in the managed source** and roll out properly.
 
-### 5.4. Có thể dùng taint để "đuổi" Pod không?
+### 5.4. Can Taints Be Used to "Evict" Pods?
 
-Taint `NoSchedule` chủ yếu ngăn **Pod mới** không toleration vào node; nó không tự đuổi mọi Pod đã chạy. Taint `NoExecute` có thể khiến Pod không toleration bị **evict** theo semantics tương ứng.
+A `NoSchedule` taint primarily blocks **new Pods** without a matching toleration from entering the node; it does not automatically evict running Pods. A `NoExecute` taint can cause non-tolerating Pods to be **evicted** per its semantics.
 
-**Cảnh báo:** gắn `NoExecute` là một thao tác mạnh có thể ảnh hưởng mọi workload trên node. Không dùng nó làm cách thử nodeSelector trong cluster chia sẻ hoặc production. Sự khác biệt giữa sửa nhãn và eviction phải được hiểu và đánh giá tác động riêng.
+**Warning:** applying `NoExecute` is a powerful action that can disrupt all workloads on a node. Do not use it to test `nodeSelector` on shared or production clusters. Label edits and eviction must be evaluated separately for impact.
 
-## 6. So sánh nodeSelector với các cơ chế scheduling liên quan
+## 6. Comparing nodeSelector With Related Scheduling Mechanisms
 
-### 6.1. Node affinity: biểu thức linh hoạt hơn
+### 6.1. Node Affinity: More Expressive Conditions
 
-`nodeSelector` hỗ trợ các phép **đúng key–value** kết hợp AND. Node affinity có thể hỗ trợ:
+`nodeSelector` supports **exact key–value** pairs combined with AND. Node affinity additionally supports:
 
-- `requiredDuringSchedulingIgnoredDuringExecution`: điều kiện **bắt buộc** khi scheduling, ví dụ `In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`.
-- `preferredDuringSchedulingIgnoredDuringExecution`: **ưu tiên mềm**; scheduler cố chọn node thỏa khi có thể, nhưng vẫn có thể chọn node khác.
+- `requiredDuringSchedulingIgnoredDuringExecution`: **mandatory** condition during scheduling, with operators like `In`, `NotIn`, `Exists`, `DoesNotExist`, `Gt`, `Lt`.
+- `preferredDuringSchedulingIgnoredDuringExecution`: **soft preference**; the scheduler tries to choose matching nodes when possible, but can fall back to others.
 
-Ví dụ chọn pool `app-lab` **hoặc** `batch-lab`:
+Example choosing pool `app-lab` **or** `batch-lab`:
 
 ~~~yaml
 affinity:
@@ -442,9 +442,9 @@ affinity:
                 - batch-lab
 ~~~
 
-Biểu thức này linh hoạt hơn map `nodeSelector`. Với `nodeSelectorTerms`, những term độc lập được OR, còn nhiều yêu cầu trong cùng một term được AND theo semantics affinity.
+This expression is more flexible than the `nodeSelector` map. In `nodeSelectorTerms`, separate terms are ORed, while multiple requirements inside a single term are ANDed per affinity semantics.
 
-Ví dụ **ưu tiên** một zone khi có thể:
+Example **preferring** a zone when possible:
 
 ~~~yaml
 affinity:
@@ -458,9 +458,9 @@ affinity:
               values: [zone-a]
 ~~~
 
-Ưu tiên không phải yêu cầu bắt buộc; nếu node `zone-a` không hợp lệ vì các ràng buộc cứng khác, scheduler có thể chọn zone khác.
+Preference is not a hard requirement; if `zone-a` nodes are ineligible due to other hard constraints, the scheduler can choose another zone.
 
-### 6.2. `nodeSelector` và node affinity cùng tồn tại
+### 6.2. Combining `nodeSelector` and Node Affinity
 
 ~~~yaml
 nodeSelector:
@@ -475,13 +475,13 @@ affinity:
               values: [app-lab, batch-lab]
 ~~~
 
-Các điều kiện được kết hợp: node phải là `linux` **và** pool thuộc `app-lab` hoặc `batch-lab`. Không có chuyện node affinity tự động override nodeSelector.
+Both conditions combine: the node must be `linux` **and** belong to `app-lab` or `batch-lab`. Node affinity does not automatically override `nodeSelector`.
 
-Một số cluster còn có **scheduler profile `addedAffinity`**, admission policy hoặc defaulting cơ chế riêng. Nếu Pod dường như thỏa selector nhưng vẫn Pending, cần xem toàn bộ policy và Events; những ràng buộc ngầm theo profile có thể ảnh hưởng kết quả.
+Some clusters also use **scheduler profile `addedAffinity`**, admission policies, or defaulting mechanisms. If a Pod appears to match its selector yet stays Pending, review all active policies and Events; implicit profile constraints may affect the outcome.
 
-### 6.3. Taints/tolerations: cơ chế bổ sung, không thay thế selector
+### 6.3. Taints/Tolerations: Complementary, Not a Replacement for Selectors
 
-Giả sử một node pool được dành cho ứng dụng phân tích:
+Suppose a node pool is reserved for analytics applications:
 
 ~~~text
 Node label:
@@ -491,7 +491,7 @@ Node taint:
   dedicated=analytics:NoSchedule
 ~~~
 
-Pod phù hợp có thể khai báo:
+An eligible Pod can declare:
 
 ~~~yaml
 nodeSelector:
@@ -503,38 +503,38 @@ tolerations:
     effect: NoSchedule
 ~~~
 
-- `nodeSelector` **kéo** Pod vào phạm vi những node mang nhãn.
-- Taint `NoSchedule` **đẩy ra** các Pod không có toleration phù hợp.
-- Toleration chỉ **cho phép** đi qua rào taint, **không ép** Pod chọn node đó.
+- `nodeSelector` **attracts/restricts** the Pod to nodes carrying the label.
+- The `NoSchedule` taint **repels** Pods lacking a matching toleration.
+- A toleration only **permits** passing the taint barrier; it **does not force** the Pod onto that node.
 
-**Dùng cả hai khi muốn pool dedicated có kiểm soát**. Nhưng đây vẫn là scheduling policy, chưa phải security isolation hoàn chỉnh; cần admission/RBAC và các control khác để ngăn workload không đáng tin tự thêm toleration hoặc đổi selector.
+**Use both when you want a controlled dedicated pool.** However, this remains a scheduling policy, not complete security isolation; admission/RBAC and additional controls are still needed to prevent untrusted workloads from adding tolerations or changing selectors.
 
-### 6.4. Pod affinity và topology spread
+### 6.4. Pod Affinity and Topology Spread
 
-| Cơ chế | Hỏi câu gì? | Ví dụ |
+| Mechanism | Question Asked | Example |
 | --- | --- | --- |
-| **nodeSelector** | Node có đúng label này không? | Chỉ Linux node pool app |
-| **required nodeAffinity** | Node có thỏa biểu thức hard constraint không? | Pool thuộc `In(app,batch)` |
-| **preferred nodeAffinity** | Nên ưu tiên node nào? | Ưu tiên zone-a |
-| **podAffinity** | Nên/phải đặt gần Pod có nhãn nào? | Gần cache tier khi phù hợp |
-| **podAntiAffinity** | Tránh đặt cùng domain với Pod có nhãn nào? | Tránh hai replica cùng node |
-| **topologySpreadConstraints** | Phân bố replica giữa node/zone có cân bằng không? | Giữ số replica tương đối đều theo zone |
-| **taints/tolerations** | Pod có được phép vượt hạn chế đặt trên node không? | Dedicated GPU pool |
-| **`spec.nodeName`** | Bind trực tiếp vào node cụ thể? | Thao tác đặc biệt, thường không nên cho workload quản lý |
+| **nodeSelector** | Does the node have these exact labels? | Linux app pool nodes only |
+| **required nodeAffinity** | Does the node satisfy this hard expression? | Pool in `In(app,batch)` |
+| **preferred nodeAffinity** | Which nodes should be preferred? | Prefer zone-a |
+| **podAffinity** | Should/must this run near Pods with which labels? | Close to cache tier when appropriate |
+| **podAntiAffinity** | Avoid sharing a domain with Pods having which labels? | Avoid placing two replicas on the same node |
+| **topologySpreadConstraints** | Are replicas balanced across nodes/zones? | Keep replica counts relatively even across zones |
+| **taints/tolerations** | Is the Pod allowed past node placement restrictions? | Dedicated GPU pool |
+| **`spec.nodeName`** | Bind directly to a specific node? | Special operations; generally avoided for managed workloads |
 
-Với Deployment `replicas: 3` và nodeSelector chọn hai node, **có thể cả ba Pod vào một node** nếu policy không yêu cầu phân bố. Nếu SLO yêu cầu chịu lỗi node, cân nhắc topology spread hoặc anti-affinity; cần kiểm tra cluster đủ node/zone để không làm Pod Pending vì ràng buộc quá chặt.
+For a Deployment with `replicas: 3` and a `nodeSelector` matching two nodes, **all three Pods could land on one node** unless a distribution policy says otherwise. If your SLO requires node fault tolerance, consider topology spread or anti-affinity, while ensuring enough nodes/zones exist so overly strict constraints do not leave Pods Pending.
 
-### 6.5. `nodeName` có khác gì `nodeSelector`?
+### 6.5. How Does `nodeName` Differ From `nodeSelector`?
 
-`spec.nodeName` là tên **một node cụ thể** được gán cho Pod. Nếu đặt trực tiếp, Pod có thể bỏ qua bước lựa chọn node thông thường của scheduler; các ràng buộc scheduling như `nodeSelector` và taint `NoSchedule` có thể **không được scheduler đánh giá theo cách thông thường**.
+`spec.nodeName` specifies the name of **one particular node** assigned to the Pod. When set directly, the Pod can bypass the scheduler's normal node-selection process; scheduling constraints like `nodeSelector` and `NoSchedule` taints may **not be evaluated by the scheduler in the normal way**.
 
-Điều đó **không làm đảm bảo Pod chạy**: kubelet vẫn cần node tồn tại/khỏe, image/volume/CNI và các điều kiện runtime khác. Với workloads cần tự phục hồi và autoscaling, **không hard-code `nodeName`**. Dùng nodeSelector hoặc node affinity để mô tả ý định, để scheduler và controller xử lý node biến động.
+That **does not guarantee the Pod will run**: kubelet still requires the node to exist and be healthy, plus valid images, volumes, CNI, and runtime conditions. For workloads needing self-healing and autoscaling, **do not hardcode `nodeName`**. Use `nodeSelector` or node affinity to declare intent so the scheduler and controllers can handle dynamic node changes.
 
-## 7. Tương tác với tài nguyên, volume, autoscaling và rollout
+## 7. Interactions With Resources, Volumes, Autoscaling, and Rollouts
 
-### 7.1. Node hợp nhãn nhưng không đủ CPU/memory
+### 7.1. A Node Matches Labels, Yet Lacks CPU/Memory
 
-Scheduler xét **resource requests** của các container, kết hợp Pod overhead/Pod-level semantics phù hợp và tình trạng allocatable đã được phân bổ, không chỉ CPU thực đang nhàn rỗi.
+The scheduler evaluates container **resource requests**, along with Pod overhead/Pod-level semantics where applicable and existing allocated capacity, not merely idle real-time CPU.
 
 ~~~yaml
 resources:
@@ -546,80 +546,80 @@ resources:
     memory: 1Gi
 ~~~
 
-Nếu node pool app-lab còn rất ít allocatable cho requests, Pod có thể Pending với `Insufficient cpu` hoặc `Insufficient memory` dù label khớp. **Thay label không tạo thêm capacity**. Cân nhắc tối ưu requests, thêm node phù hợp hoặc chỉnh cấu hình node pool/Cluster Autoscaler theo quyền.
+If the `app-lab` pool has very little allocatable headroom left for requests, the Pod can stay Pending with `Insufficient cpu` or `Insufficient memory` even though labels match. **Editing labels does not create capacity.** Optimize requests, add matching nodes, or adjust node pool / Cluster Autoscaler settings if authorized.
 
-### 7.2. Volume cũng có topology
+### 7.2. Volumes Also Have Topology
 
-Với Pod dùng PVC:
+For Pods using PVCs:
 
-- PV có thể có node affinity/zone constraints.
-- StorageClass `WaitForFirstConsumer` có thể phối hợp provisioning với scheduling.
-- Local PV hoặc cloud block storage có thể chỉ gắn trên node/zone nhất định.
+- A PV can have node affinity or zone constraints.
+- A `WaitForFirstConsumer` StorageClass coordinates provisioning with scheduling.
+- Local PVs or cloud block storage may only attach in a specific node or zone.
 
-Một `nodeSelector` buộc Pod vào zone-b trong khi PV chỉ phù hợp zone-a có thể khiến Pod Pending hoặc mount thất bại. Khi xem Events, cần đối chiếu **nodeSelector + PVC/PV topology**, không "sửa" bằng cách xóa PVC đang chứa dữ liệu.
+A `nodeSelector` forcing a Pod into `zone-b` when its PV is only usable in `zone-a` can leave the Pod Pending or failing to mount. When reading Events, cross-check **`nodeSelector` + PVC/PV topology** instead of "fixing" it by deleting a PVC holding data.
 
-### 7.3. Cluster Autoscaler có tự thêm node đúng label không?
+### 7.3. Does Cluster Autoscaler Automatically Add Nodes With the Right Label?
 
-Không nên giả định. Autoscaler/provisioner thường dựa vào **node group template, labels, taints, capacity và cấu hình riêng** để quyết định có thể tạo node đáp ứng Pod Pending hay không.
+Do not assume so. Autoscalers/provisioners typically rely on **node group templates, labels, taints, capacity, and their own configuration** to decide whether they can provision a node that satisfies a Pending Pod.
 
-Nếu người vận hành chỉ **gắn thủ công label** lên một node hiện có, node group template có thể **không mang nhãn đó**; khi cần scale-out, autoscaler có thể không biết cách tạo thêm node phù hợp. Một Pod Pending với nodeSelector quá hẹp có thể nằm Pending lâu dù cluster đang bật autoscaling.
+If an operator only **manually labels** an existing node, the node group template may **lack that label**; during scale-out, the autoscaler may not know how to add more matching nodes. A Pending Pod with a narrow `nodeSelector` can sit Pending indefinitely even with autoscaling enabled.
 
-Vì vậy các label quan trọng phải được quản lý ở **nguồn định nghĩa node pool** và được kiểm tra trong kịch bản node mới tham gia.
+Therefore, critical labels must be managed in the **node pool definition source** and verified in scale-up scenarios.
 
-### 7.4. HPA không làm selector biến mất
+### 7.4. HPA Does Not Remove Selectors
 
-Horizontal Pod Autoscaler tăng số replica của Deployment nhưng **Pod mới vẫn mang nodeSelector hiện hành**. Nếu từ 2 lên 10 replica trong khi node pool chỉ có capacity cho 4, sáu Pod còn lại có thể Pending.
+Horizontal Pod Autoscaler increases a Deployment's replica count, and **new Pods still carry the active `nodeSelector`**. Scaling from 2 to 10 replicas when the node pool only holds 4 leaves six Pods Pending.
 
-Phối hợp HPA với Cluster Autoscaler hoặc node provisioning:
+Coordinating HPA with Cluster Autoscaler or node provisioning:
 
-1. Xác định node pool có thể mở rộng theo nhãn.
-2. Đặt requests phản ánh tải thực, giới hạn tài nguyên phù hợp.
-3. Dự phòng capacity cho rollout surge.
-4. Theo dõi Pod Pending, scheduled/unscheduled, node pool scale-up failures và SLO.
+1. Ensure the target node pool can scale with the required labels.
+2. Set requests reflecting actual load and appropriate resource limits.
+3. Reserve capacity headroom for rollout surges.
+4. Monitor Pending Pods, scheduled/unscheduled counts, node pool scale-up failures, and SLOs.
 
-### 7.5. Đổi Pod template là một rollout
+### 7.5. Changing the Pod Template Triggers a Rollout
 
-Trong Deployment, sửa `spec.template.spec.nodeSelector` thay đổi **Pod template**. Deployment controller có thể tạo ReplicaSet mới và bắt đầu RollingUpdate:
+In a Deployment, modifying `spec.template.spec.nodeSelector` updates the **Pod template**. The Deployment controller can create a new ReplicaSet and start a RollingUpdate:
 
 ~~~text
 Deployment v1: selector pool=old
      ↓
-Thay Pod template: selector pool=app-lab
+Pod template changed: selector pool=app-lab
      ↓
-ReplicaSet v2 tạo Pod mới
+ReplicaSet v2 creates new Pods
      ↓
-Scheduler chỉ chọn node pool=app-lab
+Scheduler picks only pool=app-lab nodes
      ↓
-Pod v2 Ready/Available → controller giảm Pod v1 theo strategy
+Pod v2 Ready/Available → controller scales down Pod v1 per strategy
 ~~~
 
-Nếu không có node/capacity ở pool mới, rollout có thể kẹt. Với `maxUnavailable: 0`, controller thường cố giữ replica cũ Available trong quá trình cập nhật, nhưng **không bảo đảm tuyệt đối không downtime** trước các sự cố node/ứng dụng độc lập. Cần theo dõi `rollout status` và Deployment conditions.
+If the new pool lacks nodes or capacity, the rollout can stall. With `maxUnavailable: 0`, the controller tries to keep old replicas Available during the update, though it **does not guarantee zero downtime** against independent node or application failures. Monitor `rollout status` and Deployment conditions.
 
-### 7.6. Dự phòng thay node
+### 7.6. Planning for Node Replacement
 
-Một node đang chạy Pod có thể bị nâng cấp, drain hoặc lỗi. Nếu cluster chỉ có một node khớp `nodeSelector`, Pod thay thế có thể không chạy ở đâu khác. Để tránh single point of failure:
+A node running Pods can be upgraded, drained, or fail. If only one node in the cluster matches `nodeSelector`, replacement Pods have nowhere else to run. To avoid a single point of failure:
 
-- Có đủ node đáp ứng selector ở các failure domains.
-- Áp dụng topology spread/anti-affinity khi phù hợp.
-- Quản lý labels trên node mới, không chỉ node hiện hữu.
-- Có PodDisruptionBudget phù hợp với voluntary disruptions, **không nhầm PDB với cơ chế pin node**.
-- Kiểm thử failover và capacity trong maintenance window.
+- Maintain enough matching nodes across failure domains.
+- Apply topology spread or anti-affinity where appropriate.
+- Ensure labels are applied to newly provisioned nodes, not just existing ones.
+- Configure a PodDisruptionBudget appropriate for voluntary disruptions, **without confusing PDBs with node pinning**.
+- Test failover and capacity during maintenance windows.
 
-## 8. Bài lab có kiểm soát: chọn node bằng label, quan sát Pending và phục hồi
+## 8. Controlled Lab: Selecting Nodes With Labels, Observing Pending, and Recovering
 
-**Phạm vi:** chỉ trên **cluster lab** và **node lab do bạn có quyền quản lý**. Bài này cố tình tạo Pod Pending trước khi node được gắn nhãn, nhưng **không cordon, drain, taint hoặc xóa node**, không tác động đến daemon hệ thống.
+**Scope:** only on a **lab cluster** and a **lab node you are authorized to manage**. This exercise intentionally creates a Pending Pod before labeling the node, while **never cordoning, draining, tainting, or deleting nodes** and never affecting system daemons.
 
-### 8.1. Chuẩn bị và kiểm tra rủi ro
+### 8.1. Preparation and Risk Checks
 
-Giả sử:
+Assumptions:
 
-- Namespace dành riêng cho bài là `sched-lab`; nếu namespace đã tồn tại và có tài nguyên của người khác, hãy dùng namespace khác được cấp phép và cập nhật manifest.
-- Chỉ một Node được cấp phép chỉnh nhãn, tên minh họa là `worker-lab-1`; bạn phải thay bằng **tên node thực tế**.
-- Label dùng riêng cho lab là `training.example.com/pool=app-lab`.
-- Cluster có image `busybox:1.36` từ registry được phép, có khả năng chạy container non-root và cấp CPU/RAM nhỏ.
-- Không có Deployment `selector-demo` hoặc node label đó đã được người khác sử dụng; nếu có, **không ghi đè**.
+- Dedicated lab namespace is `sched-lab`; if it already exists with someone else's resources, use another authorized namespace and update the manifests.
+- Only one Node is authorized for label changes, illustrated as `worker-lab-1`; you must substitute your **actual node name**.
+- Dedicated lab label is `training.example.com/pool=app-lab`.
+- Cluster can pull `busybox:1.36` from an allowed registry, run non-root containers, and allocate small CPU/RAM requests.
+- No existing `selector-demo` Deployment or conflicting node label belongs to someone else; if present, **do not overwrite**.
 
-Các thao tác **chỉ đọc** trước khi tạo:
+**Read-only** checks before creating anything:
 
 ~~~bash
 kubectl config get-contexts
@@ -629,7 +629,7 @@ kubectl get nodes -o wide
 kubectl get nodes -L training.example.com/pool
 kubectl get nodes -l training.example.com/pool=app-lab
 
-# Thay bằng một node riêng của lab.
+# Replace with a dedicated lab node.
 LAB_NODE="worker-lab-1"
 kubectl get node "$LAB_NODE" --show-labels
 kubectl describe node "$LAB_NODE"
@@ -638,13 +638,13 @@ kubectl auth can-i create deployments -n sched-lab
 kubectl auth can-i patch nodes
 ~~~
 
-Nếu bạn **không có quyền cập nhật node** hoặc cluster không có node lab riêng, **không xin cấp quyền rộng chỉ để làm bài**. Chuyển sang bài tập chỉ đọc ở Mục 9 và phân tích Events của một Pod test đã có.
+If you **do not have permission to update nodes** or the cluster lacks a dedicated lab node, **do not request broad privileges just for this exercise**. Switch to the read-only practice in Section 9 and analyze Events on an existing test Pod.
 
-**Đối với node có key `training.example.com/pool` sẵn**, hãy dừng phần thay đổi label và chọn node lab khác hoặc thống nhất phương án với owner. Không dùng `--overwrite` khi chưa hiểu tác động.
+**If a node already has the `training.example.com/pool` key**, stop the label modification step and choose another lab node or coordinate with the owner. Do not use `--overwrite` without understanding its impact.
 
-### 8.2. Manifest đầy đủ: Deployment hai Pod yêu cầu cùng node pool
+### 8.2. Complete Manifest: Two-Pod Deployment Requiring the Same Node Pool
 
-Lưu thành `selector-demo.yaml` trên máy của bạn:
+Save locally as `selector-demo.yaml`:
 
 ~~~yaml
 apiVersion: apps/v1
@@ -723,33 +723,33 @@ spec:
           emptyDir: {}
 ~~~
 
-**Manifest minh họa vận hành an toàn:** không `privileged`, không `hostNetwork`/`hostPath`, không mount token ServiceAccount. `emptyDir` chỉ dùng làm nơi tạo file readiness không quan trọng. Dùng Downward API lấy `POD_NAME` và `NODE_NAME` để quan sát node được scheduler chọn, **không cần truy vấn Kubernetes API từ container**.
+**Safe operational manifest:** no `privileged`, no `hostNetwork`/`hostPath`, and no mounted ServiceAccount token. `emptyDir` is used solely for an ephemeral readiness marker file. Downward API exposes `POD_NAME` and `NODE_NAME` to observe the scheduled node **without querying the Kubernetes API from inside the container**.
 
-### 8.3. Tại sao các trường trong manifest quan trọng?
+### 8.3. Why Each Field in the Manifest Matters
 
-| Trường | Mục tiêu |
+| Field | Purpose |
 | --- | --- |
-| `spec.replicas: 2` | Tạo hai Pod để thấy rằng nodeSelector **không bắt buộc một Pod mỗi node** |
-| `selector.matchLabels: app=selector-demo` | Deployment chọn Pod; **không phải chọn Node** |
-| `template.spec.nodeSelector` | Scheduler chỉ xem node có `training.example.com/pool=app-lab` |
-| `automountServiceAccountToken: false` | Lab không cần token API trong container |
-| `fieldRef.spec.nodeName` | In tên node nơi container đang chạy, không ghi cứng node |
-| `resources.requests` | Scheduler kiểm tra tài nguyên trước binding |
-| `readinessProbe` | Quan sát sự khác biệt giữa có Pod và Pod Ready |
-| `emptyDir` | Không phụ thuộc PVC/CSI để tập trung vào scheduling |
-| `runAsNonRoot` + `capabilities.drop` | Giảm quyền container theo yêu cầu lab |
+| `spec.replicas: 2` | Creates two Pods to demonstrate `nodeSelector` **does not enforce one Pod per node** |
+| `selector.matchLabels: app=selector-demo` | Deployment selects Pods; **it does not select Nodes** |
+| `template.spec.nodeSelector` | Scheduler considers only nodes with `training.example.com/pool=app-lab` |
+| `automountServiceAccountToken: false` | Lab requires no API token inside the container |
+| `fieldRef.spec.nodeName` | Logs the node where the container runs without hardcoding a node |
+| `resources.requests` | Scheduler validates resource headroom before binding |
+| `readinessProbe` | Observes the distinction between a created Pod and a Ready Pod |
+| `emptyDir` | Avoids PVC/CSI dependencies so focus stays on scheduling |
+| `runAsNonRoot` + `capabilities.drop` | Minimizes container privileges per lab standards |
 
-Trong cluster có Pod Security/registry policies khác nhau, image hoặc security context có thể cần điều chỉnh theo quy định. **Không tắt admission bảo mật hoặc sửa cấu hình hệ thống** chỉ để chạy ví dụ.
+In clusters with distinct Pod Security or registry policies, the image or securityContext may need adjustment per policy. **Do not disable security admission or alter system config** just to run an example.
 
-### 8.4. Bước A — Tạo Deployment khi chưa có node khớp
+### 8.4. Step A — Create the Deployment Before Any Node Matches
 
-Nếu chắc chắn **không node nào** có label `training.example.com/pool=app-lab`:
+Confirm **no node** currently has `training.example.com/pool=app-lab`:
 
 ~~~bash
-# Chỉ tạo namespace lab khi chưa tồn tại và bạn có quyền.
+# Create the lab namespace only if it does not exist and you have permission.
 kubectl create namespace sched-lab
 
-# Tạo Deployment từ manifest riêng, không sửa node ở bước này.
+# Create the Deployment from your manifest without modifying nodes yet.
 kubectl apply -f selector-demo.yaml
 
 kubectl -n sched-lab get deployment selector-demo
@@ -757,15 +757,15 @@ kubectl -n sched-lab get pods -l app=selector-demo -o wide
 kubectl -n sched-lab get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Để xem một Pod cụ thể:
+To inspect a specific Pod:
 
 ~~~bash
-# Chọn TEN_POD từ kết quả get thực tế.
-kubectl -n sched-lab describe pod TEN_POD
-kubectl -n sched-lab get pod TEN_POD -o yaml
+# Pick POD_NAME from the actual get output.
+kubectl -n sched-lab describe pod POD_NAME
+kubectl -n sched-lab get pod POD_NAME -o yaml
 ~~~
 
-**Kết quả kỳ vọng trong tình huống không node khớp:**
+**Expected result when no node matches:**
 
 ~~~text
 POD           READY   STATUS    NODE
@@ -777,31 +777,31 @@ Event=FailedScheduling
 ... node(s) didn't match Pod's node affinity/selector
 ~~~
 
-Đây là **đầu ra minh họa**, không phải số lượng node/Events cố định. Scheduler có thể báo nhiều lý do song song; nếu không có node nào khớp selector và vẫn còn ràng buộc tài nguyên/taint, message có thể liệt kê nhiều nhóm node.
+This is **illustrative output**, not a fixed node count or Event wording. The scheduler can report multiple reasons in parallel; if no node matches the selector and other resource/taint constraints apply, the message may list multiple node groups.
 
-Nếu Pod đã Running dù chưa chủ động label node, hãy kiểm tra có node nào **đã mang nhãn sẵn** hoặc Pod template hiện tại khác với manifest bạn tưởng. Không gỡ label của node không thuộc sở hữu chỉ để ép Pending.
+If the Pods become Running even though you haven't labeled any node, check whether a node **already carried that label** or the live Pod template differs from what you expected. Do not strip labels from unowned nodes just to force Pending.
 
-### 8.5. Bước B — Gắn nhãn đúng node lab và chờ scheduler hội tụ
+### 8.5. Step B — Label the Correct Lab Node and Wait for Scheduler Convergence
 
-Chỉ sau khi xác minh `LAB_NODE` là node riêng được phép sửa:
+Only after verifying `LAB_NODE` is a dedicated node you are authorized to edit:
 
 ~~~bash
 LAB_NODE="worker-lab-1"
 
-# Đọc lại nhãn trước khi sửa.
+# Read labels again before editing.
 kubectl get node "$LAB_NODE" -L training.example.com/pool
 
-# THAO TÁC GHI: gắn nhãn duy nhất trên node lab.
+# WRITE OPERATION: add the label solely to the lab node.
 kubectl label node "$LAB_NODE" training.example.com/pool=app-lab
 
-# Xác minh tập node bắt đầu khớp.
+# Verify the matching node set.
 kubectl get nodes -l training.example.com/pool=app-lab -o wide
 
-# Quan sát Pod được chọn node; Ctrl+C để dừng watch.
+# Watch Pods get assigned; Ctrl+C to stop watching.
 kubectl -n sched-lab get pods -l app=selector-demo -o wide -w
 ~~~
 
-Khi scheduler xử lý lại Pod, Pod có thể được gán vào node mang label nếu không còn ràng buộc khác cản trở. Sau khi container khởi động và readiness thành công:
+When the scheduler re-evaluates the Pods, they can be bound to the labeled node if no other constraint blocks them. Once containers start and pass readiness:
 
 ~~~bash
 kubectl -n sched-lab rollout status deployment/selector-demo --timeout=180s
@@ -810,133 +810,133 @@ kubectl -n sched-lab get pods -l app=selector-demo -o wide
 kubectl -n sched-lab logs deployment/selector-demo -c observer --tail=10
 ~~~
 
-Đầu ra log minh họa:
+Illustrative log output:
 
 ~~~text
 Starting pod=selector-demo-... on node=worker-lab-1
 ~~~
 
-**Điểm quan sát:** cả hai Pod **có thể cùng chạy trên một node** nếu node đó có đủ capacity và không có anti-affinity/topology spread cứng. `nodeSelector` xác định **pool được phép**, không phân bố replica.
+**Observation:** both Pods **can run on the same node** if that node has enough capacity and no hard anti-affinity or topology spread constraint forbids it. `nodeSelector` defines the **eligible pool**, not replica spreading.
 
-### 8.6. Bước C — So sánh Pod spec với Node labels
+### 8.6. Step C — Compare Pod Spec Against Node Labels
 
 ~~~bash
-# Thấy node được chọn thực tế.
+# See the actual selected node.
 kubectl -n sched-lab get pods -l app=selector-demo \
   -o custom-columns=POD:.metadata.name,NODE:.spec.nodeName,PHASE:.status.phase
 
-# Thấy nodeSelector mà Deployment đang yêu cầu.
+# See the nodeSelector requested by the Deployment.
 kubectl -n sched-lab get deployment selector-demo \
   -o jsonpath='{.spec.template.spec.nodeSelector}'
 
-# Thấy nhãn Node.
+# See the Node label.
 kubectl get node "$LAB_NODE" -L training.example.com/pool
 ~~~
 
-Phải đối chiếu **ba thứ khác nhau**: `template.spec.nodeSelector`, `metadata.labels` của Node và `spec.nodeName` của Pod đã được gán.
+Always cross-check **three distinct items**: `template.spec.nodeSelector`, the Node's `metadata.labels`, and the bound Pod's `spec.nodeName`.
 
-### 8.7. Bước D — Tùy chọn: chứng minh gỡ nhãn không đuổi Pod đang chạy
+### 8.7. Step D — Optional: Prove Removing the Label Does Not Evict Running Pods
 
-**Chỉ trên node lab và khi bạn là chủ sở hữu label**, không làm trên node shared hoặc nơi có agent sản xuất. Bước này đổi node label trong thời gian ngắn; phải có kế hoạch khôi phục trước.
+**Only on a lab node where you own the label**, never on a shared node or one hosting production agents. This step briefly changes a node label; have a restore plan ready beforehand.
 
 ~~~bash
-# Gỡ label LAB do bạn vừa tạo.
+# Remove the LAB label you just added.
 kubectl label node "$LAB_NODE" training.example.com/pool-
 
-# Pod cũ có thể vẫn Running/Ready trên node này.
+# Existing Pods can remain Running/Ready on this node.
 kubectl -n sched-lab get pods -l app=selector-demo -o wide
 
-# Tạo thêm một Pod cần nodeSelector hiện tại.
+# Create an additional Pod requiring the current nodeSelector.
 kubectl -n sched-lab scale deployment/selector-demo --replicas=3
 kubectl -n sched-lab get pods -l app=selector-demo -o wide
 ~~~
 
-Nếu trong cluster không có node nào khác mang label, Pod mới thường **Pending**, trong khi các Pod cũ vẫn có thể **Running** trên node đã mất label. Nếu Pod mới đã chạy ở node khác, điều đó có thể hoàn toàn đúng vì node khác vẫn khớp.
+If no other node in the cluster carries the label, the new Pod typically stays **Pending**, while the old Pods remain **Running** on the unlabeled node. If the new Pod runs on another node, that may be completely expected because that other node still matches.
 
-**Phục hồi ngay phạm vi lab:**
+**Immediately restore lab scope:**
 
 ~~~bash
-# Trả lại nhãn ban đầu do bạn tạo.
+# Restore the label you originally created.
 kubectl label node "$LAB_NODE" training.example.com/pool=app-lab
 
-# Quan sát hội tụ, sau đó trả số replica về 2.
+# Observe convergence, then scale replicas back to 2.
 kubectl -n sched-lab rollout status deployment/selector-demo --timeout=180s
 kubectl -n sched-lab scale deployment/selector-demo --replicas=2
 kubectl -n sched-lab get pods -l app=selector-demo -o wide
 ~~~
 
-Đối với **label vốn tồn tại từ trước**, bạn không được tự gỡ rồi gắn lại như trên; trong trường hợp đó **bỏ qua bước tùy chọn**.
+For **pre-existing labels**, do not remove and re-add them like this; in that case, **skip this optional step**.
 
-### 8.8. Bước E — Dọn đúng tài nguyên đã tạo
+### 8.8. Step E — Clean Up Only the Resources You Created
 
 ~~~bash
-# Xóa Deployment thuộc bài lab; chỉ khi đã xác minh đúng context/namespace.
+# Delete the lab Deployment only after verifying context/namespace.
 kubectl -n sched-lab delete deployment selector-demo --ignore-not-found
 
-# Kiểm tra Pod lab đã được thu hồi.
+# Confirm lab Pods are removed.
 kubectl -n sched-lab get pods -l app=selector-demo
 
-# Nếu bạn đã tạo nhãn trên node lab và không có workload khác dùng nhãn:
+# If you created the label on the lab node and no other workload uses it:
 kubectl label node "$LAB_NODE" training.example.com/pool-
 
-# Xác minh nhãn không còn trên node này.
+# Verify the label is gone from this node.
 kubectl get node "$LAB_NODE" -L training.example.com/pool
 ~~~
 
-Namespace `sched-lab` chỉ nên được xóa nếu **bạn tạo riêng và đã kiểm kê không còn tài nguyên của người khác**. Không dùng `kubectl delete pods --all -A`, không gỡ các nhãn do cloud provider/platform team đặt và không gắn nhãn control-plane node để "hoàn thành" số Pod mong muốn.
+Delete namespace `sched-lab` only if **you created it exclusively and verified no other user's resources remain**. Never run `kubectl delete pods --all -A`, never strip labels managed by a cloud provider/platform team, and never label a control-plane node just to "meet" a replica count.
 
-### 8.9. Biến thể chỉ đọc khi không có quyền sửa node
+### 8.9. Read-Only Variant When You Lack Node Edit Permissions
 
-Bạn vẫn có thể học và báo cáo mà không thay Node/Pod:
+You can still learn and report findings without modifying Nodes or Pods:
 
 ~~~bash
 kubectl config current-context
 kubectl get nodes -L kubernetes.io/os,kubernetes.io/arch
 kubectl get nodes --show-labels
 
-# Thay NS/WORKLOAD bằng namespace/Deployment đã được cho phép xem.
+# Replace NS/WORKLOAD with a namespace/Deployment you are permitted to view.
 kubectl -n NS get deployment WORKLOAD -o yaml
 kubectl -n NS get pods -o wide
 kubectl -n NS get events --sort-by=.metadata.creationTimestamp
 ~~~
 
-Chọn một Pod đang Pending (nếu có), xem `describe pod` và lập bảng **node nào khớp/không khớp selector**, sau đó liệt kê các điều kiện khác cản scheduling. Không sửa manifest hay node thật chỉ để chứng minh lý thuyết.
+Pick a Pending Pod (if one exists), run `describe pod`, tabulate **which nodes match or do not match the selector**, and list any other conditions blocking scheduling. Do not modify real manifests or nodes purely to demonstrate theory.
 
-## 9. Runbook chẩn đoán Pod Pending vì nodeSelector
+## 9. Runbook: Diagnosing a Pod Pending Due to nodeSelector
 
-### 9.1. Chuỗi kiểm tra theo bằng chứng
+### 9.1. Evidence-Based Investigation Flow
 
 ~~~mermaid
 flowchart TD
-    A["Pod Pending"] --> B{"Pod đã có spec.nodeName?"}
-    B -->|Rồi| C["Điều tra kubelet, image, CNI, CSI/volume, init"]
-    B -->|Chưa| D["Đọc PodScheduled condition + FailedScheduling Events"]
-    D --> E{"Không node nào khớp nodeSelector?"}
-    E -->|Có| F["So sánh template selector với Node labels + owner"]
-    F --> G["Sửa label ở nguồn quản lý node pool HOẶC sửa template đúng quy trình"]
-    E -->|Không| H{"Có node khớp nhưng còn lý do scheduling khác?"}
-    H -->|Có| I["Requests, taints/tolerations, affinity, PVC topology, quota"]
-    H -->|Không rõ| J["Kiểm tra generation, scheduling gates, scheduler profile/events"]
-    G --> K["Đợi controller/scheduler hội tụ, xác minh Pod NODE và Ready"]
+    A["Pod Pending"] --> B{"Does Pod have spec.nodeName?"}
+    B -->|Yes| C["Investigate kubelet, image, CNI, CSI/volume, init"]
+    B -->|No| D["Read PodScheduled condition + FailedScheduling Events"]
+    D --> E{"No nodes match nodeSelector?"}
+    E -->|Yes| F["Compare template selector with Node labels + owner"]
+    F --> G["Fix label in node pool source OR update template via process"]
+    E -->|No| H{"Nodes match, but other scheduling reasons remain?"}
+    H -->|Yes| I["Requests, taints/tolerations, affinity, PVC topology, quota"]
+    H -->|Unclear| J["Check generation, scheduling gates, scheduler profile/events"]
+    G --> K["Wait for controller/scheduler convergence, verify Pod NODE and Ready"]
     I --> K
     J --> K
 ~~~
 
-**Không bắt đầu bằng lệnh xóa Pod.** Nếu Deployment template vẫn yêu cầu label không có trên Node, Pod mới thay thế sẽ lại Pending.
+**Do not start by deleting the Pod.** If the Deployment template still requests a label missing from Nodes, the replacement Pod will just go Pending again.
 
-### 9.2. Bước 1 — Xác nhận Pod thật sự chưa được schedule
+### 9.2. Step 1 — Confirm the Pod Is Truly Unscheduled
 
 ~~~bash
 kubectl config current-context
 kubectl -n sched-lab get pods -o wide
-kubectl -n sched-lab describe pod TEN_POD
-kubectl -n sched-lab get pod TEN_POD -o yaml
+kubectl -n sched-lab describe pod POD_NAME
+kubectl -n sched-lab get pod POD_NAME -o yaml
 ~~~
 
-Trong `status.conditions[]` tìm:
+Look inside `status.conditions[]`:
 
 ~~~yaml
-# Trích đoạn status minh họa, không phải manifest để apply.
+# Illustrative status snippet, not a manifest to apply.
 status:
   phase: Pending
   conditions:
@@ -946,22 +946,22 @@ status:
       message: "0/3 nodes are available: 3 node(s) didn't match Pod's node affinity/selector"
 ~~~
 
-**Không coi chuỗi message trên là cố định**. Các phiên bản scheduler, cấu hình plugin và tổng số node khác nhau sẽ tạo lý do/từ ngữ khác nhau; quan trọng là nhóm nguyên nhân `node affinity/selector`.
+**Do not treat the exact message string above as fixed.** Different scheduler versions, plugin configurations, and node counts produce different wording; focus on the `node affinity/selector` cause category.
 
-Nếu `spec.nodeName` đã có giá trị, Pod đã được gán node và cần điều tra runtime; lỗi `ImagePullBackOff` không thể chữa bằng cách thay node label khi container đã kéo image trên node được chỉ định.
+If `spec.nodeName` is already populated, the Pod is bound and you must investigate runtime; an `ImagePullBackOff` error cannot be cured by changing node labels while the container is pulling on the assigned node.
 
-### 9.3. Bước 2 — Xem nodeSelector và các hard constraints khác
+### 9.3. Step 2 — Inspect nodeSelector and Other Hard Constraints
 
 ~~~bash
-kubectl -n sched-lab get pod TEN_POD -o yaml
+kubectl -n sched-lab get pod POD_NAME -o yaml
 kubectl -n sched-lab get deployment selector-demo -o yaml
 
-# Xem nhãn và taints của node nghi vấn.
+# Check labels and taints on suspect nodes.
 kubectl get nodes -L training.example.com/pool,kubernetes.io/os
-kubectl describe node TEN_NODE
+kubectl describe node NODE_NAME
 ~~~
 
-Trong Pod spec, xét:
+In the Pod spec, review:
 
 ~~~text
 spec.nodeSelector
@@ -975,11 +975,11 @@ spec.volumes / PVC references
 spec.containers[].resources.requests
 ~~~
 
-Không chỉ xem Deployment mới nhất: nếu Pod thuộc một ReplicaSet cũ giữa rollout, **Pod spec thực** có thể khác template hiện tại. Ghi Pod UID, ownerReferences và thời điểm tạo nếu cần.
+Do not inspect only the latest Deployment template: if a Pod belongs to an older ReplicaSet mid-rollout, the **live Pod spec** may differ from the current template. Record Pod UID, `ownerReferences`, and creation timestamp if needed.
 
-### 9.4. Bước 3 — Tách loại lý do FailedScheduling
+### 9.4. Step 3 — Separate FailedScheduling Reasons
 
-Ví dụ message **giả lập**:
+**Simulated** message example:
 
 ~~~text
 0/6 nodes are available:
@@ -988,20 +988,20 @@ Ví dụ message **giả lập**:
   2 node(s) had untolerated taint.
 ~~~
 
-Phân tích:
+Analysis:
 
-| Nhóm bị loại | Giải nghĩa | Hướng sửa hợp lý |
+| Eliminated Group | Meaning | Reasonable Fix Direction |
 | --- | --- | --- |
-| Không khớp affinity/selector | Nhãn node hoặc biểu thức Pod không khớp | Xác minh tên key/value, nguồn quản lý label, policy lựa chọn pool |
-| `Insufficient cpu/memory` | Requests của Pod không đủ chỗ trên node theo scheduler | Xem allocatable/requests, node capacity, scale node pool |
-| Untolerated taint | Pod không có toleration phù hợp cho taint bắt buộc | Xác nhận có được phép dùng pool/node đó không trước khi thêm toleration |
-| Volume node affinity conflict | PV/CSI topology không phù hợp với node có thể chọn | Xem PVC/PV/storage class/zone, không xóa PVC tùy tiện |
-| Pod affinity/anti-affinity | Yêu cầu về vị trí Pod khác không thỏa | Xem nhãn Pod đối chiếu và topology domain |
-| Scheduling gates | Pod bị tạm giữ chưa được đưa ra scheduling thông thường | Xem `spec.schedulingGates` và controller sở hữu gate |
+| Affinity/selector mismatch | Node labels or Pod expression do not match | Verify key/value spelling, label management source, pool selection policy |
+| `Insufficient cpu/memory` | Pod requests exceed remaining scheduler headroom on nodes | Check allocatable/requests, node capacity, scale node pool |
+| Untolerated taint | Pod lacks a matching toleration for a mandatory taint | Confirm whether the Pod is allowed on that pool/node before adding a toleration |
+| Volume node affinity conflict | PV/CSI topology conflicts with candidate nodes | Inspect PVC/PV/StorageClass/zone; never delete PVCs recklessly |
+| Pod affinity/anti-affinity | Inter-Pod placement requirement not satisfied | Check referenced Pod labels and topology domains |
+| Scheduling gates | Pod is held back from normal scheduling | Inspect `spec.schedulingGates` and the gate-owning controller |
 
-**Về preemption:** việc evict Pod ưu tiên thấp có thể giải phóng CPU/RAM trong trường hợp phù hợp, nhưng **không thể biến một node không có label thành node khớp nodeSelector**. Đừng tăng PriorityClass hoặc ép preemption chỉ để vượt sai selector.
+**Regarding preemption:** evicting lower-priority Pods can free CPU/RAM in applicable cases, yet it **cannot turn an unlabeled node into a node matching `nodeSelector`**. Do not raise `PriorityClass` or force preemption to work around a selector mismatch.
 
-### 9.5. Bước 4 — Kiểm tra Node labels và khả năng tạo node mới
+### 9.5. Step 4 — Check Node Labels and New Node Provisioning Capability
 
 ~~~bash
 kubectl get nodes -l training.example.com/pool=app-lab -o wide
@@ -1009,16 +1009,16 @@ kubectl get nodes -L training.example.com/pool,kubernetes.io/os,kubernetes.io/ar
 kubectl get nodes --show-labels
 ~~~
 
-Đối với cluster có autoscaler:
+For clusters with an autoscaler:
 
-- Node group/NodePool có khai báo label mới không?
-- Node được scale-out gần nhất có label giống node hiện hữu không?
-- Scale-up có bị giới hạn bởi quota, instance availability hoặc node group max size không?
-- Pod có yêu cầu quá nhiều CPU/RAM hoặc volume/zone không thể đáp ứng ở pool đó không?
+- Does the node group/NodePool declare the new label?
+- Do recently scaled-out nodes carry the same labels as existing nodes?
+- Is scale-up blocked by quotas, instance availability, or node group max size?
+- Is the Pod requesting too much CPU/RAM or a volume/zone unavailable in that pool?
 
-Tránh "chữa" bằng cách gắn nhãn lên bất kỳ node còn rảnh CPU, vì có thể phá chính sách OS, phần cứng, bảo mật hoặc workload placement.
+Avoid "fixing" the problem by slapping the label onto any node with spare CPU, as that can break OS, hardware, security, or workload placement policies.
 
-### 9.6. Bước 5 — Xác minh kết quả sau sửa
+### 9.6. Step 5 — Verify Results After Remediation
 
 ~~~bash
 kubectl -n sched-lab get pods -l app=selector-demo -o wide
@@ -1027,55 +1027,55 @@ kubectl -n sched-lab rollout status deployment/selector-demo --timeout=180s
 kubectl get nodes -l training.example.com/pool=app-lab -o wide
 ~~~
 
-Cần xác nhận **hai điều kiện độc lập**:
+Verify **two independent conditions**:
 
-1. Pod mới đã được gán node thực sự thỏa selector và các policy.
-2. Container và ứng dụng đã Ready/Available, không bị lỗi khi chạy.
+1. New Pods are bound to nodes that actually satisfy the selector and policies.
+2. Containers and the application are Ready/Available without runtime errors.
 
-**`rollout status` thành công** không tự chứng minh khả năng chịu lỗi node, đúng phiên bản cấu hình hoặc SLO của ứng dụng; cần theo dõi thêm request error rate, latency và phân bố replica.
+**A successful `rollout status`** does not automatically prove node fault tolerance, configuration accuracy, or application SLOs; also monitor request error rates, latency, and replica distribution.
 
-## 10. Các tình huống lỗi thường gặp
+## 10. Common Failure Scenarios
 
-| Triệu chứng | Nguyên nhân gợi ý | Điều tra trước khi thay đổi |
+| Symptom | Suggested Cause | Check Before Making Changes |
 | --- | --- | --- |
-| `0/3 nodes didn't match selector` | Key/value sai hoặc node pool chưa được label | So sánh Pod `spec.nodeSelector` và Node `metadata.labels` |
-| Pod Pending dù node có label | Thiếu resource, taint, affinity, PVC constraint | `describe pod` và Events đầy đủ |
-| Deployment `0/2 Ready` sau đổi selector | ReplicaSet mới cần pool không có node/capacity | `get rs/pods`, rollout conditions, node labels |
-| Hai Pod cùng node dù replicas=2 | `nodeSelector` chỉ lọc pool, không spread | `get pods -o wide`, topology spread/anti-affinity |
-| Node vừa mất label nhưng Pod vẫn Running | Ràng buộc được áp dụng khi scheduling | Pod UID/node, lịch thay label; không coi là bug |
-| Node mới scale-out nhưng không có label | Node group template/provisioner thiếu label | Kiểm tra nguồn định nghĩa node pool |
-| Pod bị `ImagePullBackOff` trên node khớp | Registry/image architecture/credentials | Image, Events, `kubernetes.io/arch`, registry |
-| Node pool có taint `NoSchedule` | Pod chưa toleration | Node taints, Pod tolerations, owner policy |
-| Pod dùng PVC Pending | PV/CSI/zone không khớp hoặc chưa provision | PVC/PV/StorageClass, volume binding mode |
-| Pool chỉ có một node, rollout kẹt | Không đủ surge capacity hoặc PDB/affinity khác | Requests, strategy, capacity, topology |
-| HPA tăng Pod nhưng Pod Pending | Capacity/node group không mở rộng theo selector | HPA, Cluster Autoscaler, requests, node labels |
-| `nodeSelector` chứa `kubernetes.io/arch=amd64` nhưng image không chạy | Node thực không phù hợp hoặc image không hỗ trợ kiến trúc | Image manifest, node thật, runtime errors |
-| Pod trên node label không còn đúng | Label thay đổi **sau** khi binding | Pod tuổi/UID, Node label history, rollout |
-| Các namespace được phép dùng một pool được cho là "dedicated" | Label không là rào bảo mật; Pod khác có thể tự chọn | Admission/RBAC, taints, service accounts, policy |
-| Gỡ nhãn thủ công rồi nó tự xuất hiện lại | Controller/GitOps/provider quản lý node metadata | Source of truth, node provisioning config |
-| `kubectl label` báo đã tồn tại | Key đã có value và cần overwrite | Kiểm tra owner/value gốc; không tự thêm `--overwrite` |
-| Pod yêu cầu pool không tồn tại nhưng autoscaler không thêm node | Provisioner không có node template phù hợp | NodePool/node group constraints, scale-up events |
+| `0/3 nodes didn't match selector` | Typo in key/value or node pool is unlabeled | Compare Pod `spec.nodeSelector` with Node `metadata.labels` |
+| Pod Pending even though a node has the label | Insufficient resources, taint, affinity, PVC constraint | Full `describe pod` and Events |
+| Deployment `0/2 Ready` after selector change | New ReplicaSet targets a pool lacking nodes/capacity | `get rs/pods`, rollout conditions, node labels |
+| Both Pods on the same node despite `replicas=2` | `nodeSelector` only filters the pool, does not spread | `get pods -o wide`, topology spread/anti-affinity |
+| Node lost label yet Pod stays Running | Constraint applies at scheduling time | Pod UID/node, label change history; not a bug |
+| Newly scaled-out node lacks the label | Node group template/provisioner missing the label | Inspect node pool definition source |
+| Pod hits `ImagePullBackOff` on matching node | Registry, image architecture, or credentials | Image, Events, `kubernetes.io/arch`, registry |
+| Node pool has `NoSchedule` taint | Pod lacks toleration | Node taints, Pod tolerations, owner policy |
+| Pod with PVC is Pending | PV/CSI/zone mismatch or unprovisioned | PVC/PV/StorageClass, volume binding mode |
+| Pool has only one node, rollout stuck | Insufficient surge capacity or PDB/affinity conflict | Requests, strategy, capacity, topology |
+| HPA scales Pods up but new Pods stay Pending | Node group capacity cannot scale for selector | HPA, Cluster Autoscaler, requests, node labels |
+| `nodeSelector` has `kubernetes.io/arch=amd64` yet image fails | Mislabelled hardware or incompatible image architecture | Image manifest, actual node, runtime errors |
+| Pod running on a node whose label no longer matches | Label changed **after** binding | Pod age/UID, Node label history, rollout |
+| Unauthorized namespaces use a "dedicated" pool | Labels are not a security barrier; other Pods can match them | Admission/RBAC, taints, service accounts, policy |
+| Manually removed label reappears on its own | Controller/GitOps/provider manages node metadata | Source of truth, node provisioning config |
+| `kubectl label` says label already exists | Key already has a value and needs overwrite | Check original owner/value; do not blindly pass `--overwrite` |
+| Pod targets a missing pool and autoscaler adds no nodes | Provisioner lacks a matching node template | NodePool/node group constraints, scale-up events |
 
-### 10.1. Tình huống A — Sai chữ hoa/chữ thường
+### 10.1. Scenario A — Case Sensitivity Mismatch
 
-Deployment yêu cầu:
+Deployment requests:
 
 ~~~yaml
 nodeSelector:
   training.example.com/pool: App-Lab
 ~~~
 
-nhưng Node có:
+while the Node has:
 
 ~~~text
 training.example.com/pool=app-lab
 ~~~
 
-**Không khớp**. Label values và keys phân biệt chính xác ký tự; `App-Lab` khác `app-lab`. Chuẩn hóa naming và dùng lệnh `get nodes -L` để đối chiếu, không dự đoán tên.
+**No match.** Label keys and values are strictly case-sensitive; `App-Lab` differs from `app-lab`. Standardize naming and use `get nodes -L` to verify instead of guessing.
 
-### 10.2. Tình huống B — Chọn Linux AMD64 nhưng pool chỉ có ARM64
+### 10.2. Scenario B — Selecting Linux AMD64 When the Pool Only Has ARM64
 
-Pod yêu cầu:
+Pod requires:
 
 ~~~yaml
 nodeSelector:
@@ -1084,60 +1084,60 @@ nodeSelector:
   training.example.com/pool: app-lab
 ~~~
 
-Node pool mang `linux/arm64`. Không có ứng viên khớp. Giải pháp có thể là:
+The node pool runs `linux/arm64`. No candidates match. Options include:
 
-- Build/publish image **multi-architecture** rồi xem xét thay constraint phù hợp.
-- Bổ sung node AMD64 ở node pool được phép.
-- Chuyển workload sang node group phù hợp với ABI/SDK.
+- Build and publish a **multi-architecture** image and update constraints accordingly.
+- Add AMD64 nodes in an authorized node pool.
+- Move the workload to a node group compatible with its ABI/SDK.
 
-**Không đổi nhãn hệ thống ARM64 thành AMD64** để ép scheduler; hardware không thay đổi theo nhãn.
+**Never change an ARM64 system label to AMD64** to trick the scheduler; hardware does not change with a label.
 
-### 10.3. Tình huống C — Chỉ có một node khớp, node đó quá tải
+### 10.3. Scenario C — Only One Matching Node Exists, and It Is Full
 
-Trong cluster ba node, chỉ `worker-a` có `pool=app-lab`, nhưng đã dùng gần hết allocatable cho requests. Pod mới Pending với `Insufficient cpu`. Thêm `pool=app-lab` vào node database khác để tạo chỗ có thể phá sự cô lập tài nguyên.
+In a three-node cluster, only `worker-a` has `pool=app-lab`, and its allocatable request budget is nearly full. A new Pod stays Pending with `Insufficient cpu`. Adding `pool=app-lab` to a dedicated database node just to create room breaks resource isolation.
 
-Hướng đúng là xem **node pool policy**, scale thêm node cùng pool/cấu hình, điều chỉnh requests khi có bằng chứng hoặc chọn kế hoạch capacity khác.
+The right path is reviewing **node pool policy**, scaling out nodes within the same pool/configuration, right-sizing requests with evidence, or revising capacity plans.
 
-### 10.4. Tình huống D — "Đã gắn label mà Pod vẫn Pending"
+### 10.4. Scenario D — "I Added the Label, Yet the Pod Is Still Pending"
 
-Sau khi gắn label:
+After adding the label:
 
 ~~~bash
 kubectl get nodes -l training.example.com/pool=app-lab
-kubectl -n sched-lab describe pod TEN_POD
+kubectl -n sched-lab describe pod POD_NAME
 ~~~
 
-nếu message chuyển từ `node affinity/selector` sang `untolerated taint`, điều đó cho thấy **một ràng buộc đã được giải quyết, còn ràng buộc khác**. Đừng tiếp tục gắn thêm nhãn; xem taint và quyền sử dụng pool.
+If the message shifts from `node affinity/selector` to `untolerated taint`, **one constraint was resolved, revealing another**. Do not keep adding labels; inspect the taint and whether the workload is authorized for that pool.
 
-### 10.5. Tình huống E — Gỡ label không làm Pod rời node
+### 10.5. Scenario E — Removing a Label Does Not Move Pods Off Old Nodes
 
-Một nhóm muốn chuyển API từ node pool cũ sang node pool mới và chỉ xóa nhãn trên node cũ. Pod cũ vẫn chạy, vì thay label không tự evict. Để chuyển có kiểm soát, nhóm cần:
+A team wants to migrate an API from an old node pool to a new one and only removes the label on the old nodes. Old Pods keep running because label removal does not trigger eviction. To migrate cleanly, the team needs to:
 
-1. Bảo đảm node pool mới sẵn sàng/có capacity.
-2. Đổi **Pod template nodeSelector** trong source GitOps/Deployment sang pool mới.
-3. Theo dõi RollingUpdate, readiness, Service và phiên bản đang phục vụ.
-4. Xử lý graceful shutdown và PodDisruptionBudget phù hợp.
-5. Chỉ gỡ nhãn pool cũ khi các workload liên quan đã được xử lý.
+1. Ensure the new node pool is ready with sufficient capacity.
+2. Update **`nodeSelector` in the Pod template** inside the GitOps/Deployment source to point to the new pool.
+3. Monitor RollingUpdate, readiness, Service endpoints, and serving versions.
+4. Handle graceful shutdown and PodDisruptionBudgets appropriately.
+5. Remove the old pool label only after dependent workloads have migrated.
 
-**Không xóa tất cả Pod production cùng lúc** để cưỡng ép "reschedule"; việc tạo Pod mới có thể bị kẹt và gây downtime.
+**Do not delete all production Pods simultaneously** to force a "reschedule"; replacement Pods could fail to schedule and cause downtime.
 
-### 10.6. Tình huống F — Pod mới được tạo nhưng không ở node mong muốn
+### 10.6. Scenario F — A New Pod Scheduled Onto an Unexpected Node
 
-Nếu Pod mới đã được schedule lên node mà bạn tin là không khớp selector, kiểm tra:
+If a new Pod scheduled onto a node you believe does not match the selector, verify:
 
-- Pod thuộc ReplicaSet/template nào, có đúng `nodeSelector` không?
-- Node label tại **thời điểm scheduling** là gì; label đã thay đổi sau đó chưa?
-- Có dùng `spec.nodeName` hoặc scheduler tùy chỉnh không?
-- Bạn có đang nhìn nhầm Pod/namespace/context không?
-- Node labels của cluster có bị tự động quản lý hoặc bị thay ngay không?
+- Which ReplicaSet/template owns the Pod, and does it have the expected `nodeSelector`?
+- What were the node labels at **scheduling time**; did labels change afterward?
+- Was `spec.nodeName` or a custom scheduler used?
+- Are you looking at the wrong Pod, namespace, or context?
+- Are cluster node labels managed or overwritten automatically?
 
-**Không kết luận scheduler lỗi chỉ từ ảnh chụp node label hiện tại** mà chưa đối chiếu thời gian tạo Pod và thay đổi metadata.
+**Do not conclude the scheduler has a bug from a current snapshot of node labels** without comparing Pod creation timestamps and metadata change history.
 
-## 11. Sử dụng nodeSelector cho thiết kế production
+## 11. Using nodeSelector in Production Design
 
-### 11.1. Thiết kế nhãn theo nhóm khả năng, không theo Pod name
+### 11.1. Design Labels Around Capability Pools, Not Pod Names
 
-Thiết kế tốt:
+Good design:
 
 ~~~text
 scheduling.example.com/pool=general
@@ -1145,103 +1145,103 @@ scheduling.example.com/pool=memory-optimized
 scheduling.example.com/pool=accelerated
 ~~~
 
-Không nên tạo label như:
+Avoid creating labels like:
 
 ~~~text
 node-for-orders-pod-7=true
 node-for-release-2026-11-29=true
 ~~~
 
-Label quá gắn với instance/release làm hạ tầng khó tự phục hồi và autoscale. Node pool là khái niệm vận hành lâu dài; Pod/Deployment thay đổi theo release.
+Labels tied closely to individual instances or releases undermine self-healing and autoscaling. Node pools are long-lived operational tiers; Pods and Deployments change across releases.
 
-### 11.2. Hạn chế giá trị nhãn theo taxonomy
+### 11.2. Constrain Label Values With a Taxonomy
 
-Ví dụ bảng quy ước:
+Sample governance table:
 
-| Key | Values được phép | Owner | Ý nghĩa |
+| Key | Allowed Values | Owner | Meaning |
 | --- | --- | --- | --- |
-| `scheduling.example.com/pool` | `general`, `batch`, `gpu` | Platform team | Nhóm tài nguyên được phân phối |
-| `scheduling.example.com/storage-class` | `local-ssd`, `network` | Storage team | Khả năng node/thiết kế storage, cần kiểm chứng |
-| `scheduling.example.com/lifecycle` | `on-demand`, `spot` | Infra team | Rủi ro node bị thu hồi |
-| `scheduling.example.com/compliance` | `restricted`, `general` | Security + platform | Chỉ dùng khi nhãn có nguồn tin cậy và policy bổ sung |
+| `scheduling.example.com/pool` | `general`, `batch`, `gpu` | Platform team | Provisioned resource pool |
+| `scheduling.example.com/storage-class` | `local-ssd`, `network` | Storage team | Verified node/storage design capability |
+| `scheduling.example.com/lifecycle` | `on-demand`, `spot` | Infra team | Node preemption/reclaim risk |
+| `scheduling.example.com/compliance` | `restricted`, `general` | Security + platform | Use only when labels come from trusted sources with additional policy |
 
-Ở production, dùng prefix domain tổ chức thực và quy trình version hóa chính sách; bảng này chỉ là **ví dụ taxonomy**.
+In production, use your organization's real domain prefix and policy versioning; this table is only a **sample taxonomy**.
 
-### 11.3. Taints cho dedicated pool
+### 11.3. Taints for Dedicated Pools
 
-Nếu pool `gpu` phải hạn chế app thường:
+If the `gpu` pool must exclude regular apps:
 
-1. Label `scheduling.example.com/pool=gpu` để workload GPU **chọn đúng node**.
-2. Taint `dedicated=gpu:NoSchedule` để Pod thông thường **không tự đặt vào** nếu không toleration.
-3. RBAC/admission kiểm soát **ai được khai báo toleration hoặc sử dụng pool**.
-4. Resource quotas, RuntimeClass/driver checks và monitoring được vận hành riêng.
+1. Label `scheduling.example.com/pool=gpu` so GPU workloads **target the right nodes**.
+2. Taint `dedicated=gpu:NoSchedule` so regular Pods **do not land there** without a toleration.
+3. RBAC/admission controls **who may declare the toleration or use the pool**.
+4. Resource quotas, RuntimeClass/driver checks, and monitoring are operated separately.
 
-Taints/tolerations + labels hỗ trợ cách ly scheduling, nhưng **không biến node thành môi trường cô lập bảo mật hoàn chỉnh**.
+Taints/tolerations + labels assist scheduling isolation, yet **they do not turn a node into a complete security sandbox**.
 
-### 11.4. Node labels và bảo mật chuỗi cung ứng
+### 11.4. Node Labels and Supply-Chain Security
 
-Node selector có thể được dùng để chạy workload có yêu cầu crypto/compliance trên một nhóm node được xác minh. Tuy nhiên:
+A `nodeSelector` can steer workloads with crypto/compliance requirements toward a verified set of nodes. However:
 
-- Nhãn không chứng minh node chạy đúng phần cứng/firmware hoặc đã đáp ứng tiêu chuẩn.
-- Kubelet/node bị chiếm quyền có thể ảnh hưởng tính tin cậy metadata nếu admission/authorizer không đủ.
-- Cần xác minh provenance của label, cấp quyền sửa node, NodeRestriction và policy chứng thực/attestation khi có yêu cầu cao.
-- Không log thông tin định danh nội bộ hoặc thông tin nhạy cảm trong labels/annotations.
+- A label alone does not prove the node runs verified hardware/firmware or meets standards.
+- A compromised kubelet/node can undermine metadata trust if admission/authorizers are insufficient.
+- Verify label provenance, restrict node-edit permissions, enforce `NodeRestriction`, and apply attestation policies when assurance requirements are high.
+- Do not log internal identifiers or sensitive data inside labels or annotations.
 
-Node placement là **một thành phần** của chính sách an ninh, không phải bằng chứng compliance duy nhất.
+Node placement is **one component** of a security posture, not sole compliance proof.
 
-### 11.5. Kế hoạch thay đổi nhãn node trong môi trường nhiều workload
+### 11.5. Planning Node Label Changes in Multi-Workload Environments
 
-Trước thay đổi:
+Before the change:
 
-- Kiểm kê Deployment/StatefulSet/DaemonSet/Job có `nodeSelector` hoặc affinity phụ thuộc key đó.
-- Xem số Pod hiện có trên node và mức sử dụng requests/limits.
-- Xem autoscaler, taints, labels do provider quản lý, topology/volume constraints.
-- Dự đoán **Pod mới Pending** nếu key/value thay đổi.
-- Kiểm tra change window, owner, approver, rollback plan.
+- Inventory Deployments, StatefulSets, DaemonSets, and Jobs whose `nodeSelector` or affinity depends on that key.
+- Inspect current Pod counts on the nodes and request/limit utilization.
+- Check autoscalers, taints, provider-managed labels, and topology/volume constraints.
+- Predict **new Pending Pods** if the key/value changes.
+- Verify the change window, owner, approver, and rollback plan.
 
-Trong thay đổi:
+During the change:
 
-- Thay **một nhóm node/pool nhỏ có kiểm soát** nếu phù hợp.
-- Theo dõi Node labels, Pending Pods, `FailedScheduling`, workload Available/Ready.
-- Tránh xóa/evict Pod đang chạy nếu không có kế hoạch capacity.
+- Roll out on a **small, controlled node/pool batch** where appropriate.
+- Watch Node labels, Pending Pods, `FailedScheduling`, and workload Available/Ready status.
+- Avoid deleting/evicting running Pods without a capacity plan.
 
-Sau thay đổi:
+After the change:
 
-- Xác minh node mới scale-out mang label đúng.
-- Kiểm tra rollout ở các workload dùng Pod template liên quan.
-- Theo dõi Service error rate, latency, Pod scheduling delay và capacity.
-- Cập nhật inventory/runbook/sơ đồ owner và rollback khi có bất thường.
+- Verify newly scaled-out nodes receive the right labels.
+- Check rollouts on workloads using related Pod templates.
+- Monitor Service error rates, latency, Pod scheduling latency, and capacity.
+- Update inventories, runbooks, and ownership diagrams; roll back if anomalies appear.
 
-## 12. Case study: chuyển HTTP API từ pool chung sang pool hiệu năng cao
+## 12. Case Study: Migrating an HTTP API From a General Pool to a High-Performance Pool
 
-Một API `orders-api` hiện có ba replica tại pool `general`. Nhóm muốn chuyển sang node pool `performance` để giảm độ trễ xử lý. Cả hai pool đều ở cùng cluster; có HPA và một Service làm điểm truy cập.
+An API `orders-api` currently runs three replicas in the `general` pool. The team wants to move it to the `performance` node pool to lower request latency. Both pools are in the same cluster, with HPA and a Service serving traffic.
 
-### 12.1. Phương án tưởng đúng nhưng có lỗi
+### 12.1. An Approach That Looks Right Yet Fails
 
-Nhóm **gỡ** nhãn `pool=general` ở node cũ và **thêm** `pool=performance` ở vài node mới, nhưng giữ nguyên Deployment template `nodeSelector: general`.
+The team **removes** `pool=general` from old nodes and **adds** `pool=performance` on some new nodes, while leaving `nodeSelector: general` unchanged in the Deployment template.
 
-Hậu quả có thể:
+Likely consequences:
 
-- Ba Pod cũ vẫn chạy trên node đã gỡ label.
-- Khi Pod cũ bị xóa/scale, Pod mới vẫn yêu cầu `general` và có thể Pending.
-- HPA tăng replica không giúp ích vì các Pod mới vẫn mang selector cũ.
-- Service có thể suy giảm backend khi Pod cũ mất, bất chấp node performance còn rảnh.
+- The three old Pods keep running on the unlabeled nodes.
+- When an old Pod is deleted or scaled, new Pods still require `general` and stay Pending.
+- HPA scaling up replicas does not help because new Pods still carry the old selector.
+- The Service can lose backends as old Pods disappear, even though `performance` nodes sit idle.
 
-**Lỗi gốc:** nhóm chỉ thay **Node labels**, chưa cập nhật **trạng thái mong muốn của Pod template**.
+**Root error:** the team changed **Node labels** without updating the **desired state of the Pod template**.
 
-### 12.2. Quy trình có kiểm soát hơn
+### 12.2. A Controlled Migration Process
 
-1. Xác minh node pool `performance` có labels, image architecture, taints, requests capacity, volume/network khả dụng.
-2. Kiểm tra Deployment strategy như `maxSurge`/`maxUnavailable`, readiness/startup, thời gian warm-up, pod topology và SLO.
-3. Trong source of truth, đổi `spec.template.spec.nodeSelector` sang `pool=performance` theo prefix thực tế.
-4. Triển khai canary/rolling update khi được phép, quan sát Pod mới được gán đúng node, Ready/Available và ứng dụng còn phục vụ tốt.
-5. Theo dõi HPA, cluster autoscaler và bổ sung capacity nếu Pod mới Pending vì requests.
-6. Chỉ sau khi workload đã được chuyển thành công mới xem xét thay đổi labels/node pool cũ theo runbook.
+1. Verify the `performance` pool has the required labels, image architecture, taints, request capacity, and volume/network access.
+2. Review Deployment strategy (`maxSurge`/`maxUnavailable`), readiness/startup probes, warm-up time, Pod topology, and SLOs.
+3. In the source of truth, update `spec.template.spec.nodeSelector` to `pool=performance` using the actual prefix.
+4. Roll out via canary/rolling update when authorized, watching new Pods bind to the right nodes, become Ready/Available, and serve cleanly.
+5. Monitor HPA and Cluster Autoscaler, adding capacity if new Pods go Pending due to requests.
+6. Only after the workload has migrated successfully should you modify labels or decommission the old node pool per runbook.
 
-### 12.3. Ví dụ trích đoạn Pod template
+### 12.3. Sample Pod Template Snippet
 
 ~~~yaml
-# Chỉ là trích đoạn bên trong Deployment.spec.template.spec
+# Snippet inside Deployment.spec.template.spec only
 nodeSelector:
   scheduling.example.com/pool: performance
 containers:
@@ -1253,60 +1253,60 @@ containers:
         memory: 256Mi
 ~~~
 
-Image `example.invalid/orders-api:v2` **không phải image thật**, không áp dụng trực tiếp. Bài toán là **đổi selector cùng kế hoạch capacity**, không phải tăng replicas hoặc ép Pod vào một node cố định.
+Image `example.invalid/orders-api:v2` is **not a real image**; do not apply directly. The task is **updating the selector alongside a capacity plan**, not blindly increasing replicas or pinning Pods to one fixed node.
 
-### 12.4. Kiểm chứng sau rollout
+### 12.4. Post-Rollout Verification
 
 ~~~bash
-# Ví dụ lệnh quan sát, thay namespace/names theo cluster được cấp quyền.
+# Sample inspection commands; substitute authorized namespaces/names.
 kubectl -n demo get deployment orders-api -o yaml
 kubectl -n demo get pods -l app=orders-api -o wide
 kubectl -n demo describe deployment orders-api
 kubectl get nodes -L scheduling.example.com/pool
 ~~~
 
-Điều kiện thành công phải bao gồm:
+Success criteria must include:
 
-- Pod mới thuộc template/revision đúng.
-- `spec.nodeName` của Pod trỏ đến node thuộc `performance` theo label/policy đáng tin.
-- Số Pod Ready/Available đạt yêu cầu.
-- Service/backend sẵn sàng; HTTP error rate/latency phù hợp.
-- Node pool có khả năng mở rộng khi HPA tăng replica.
-- Có phương án quay lại khi pool performance không đủ capacity.
+- New Pods belong to the right template/revision.
+- Each Pod's `spec.nodeName` points to a node verified to belong to `performance`.
+- Ready/Available Pod count meets targets.
+- Service/backends are healthy; HTTP error rates and latency meet expectations.
+- The node pool can scale out when HPA increases replicas.
+- A rollback plan exists if the `performance` pool lacks capacity.
 
-## 13. Những ngộ nhận cần sửa
+## 13. Common Misconceptions to Correct
 
-**"`nodeSelector` chạy trực tiếp Pod vào node."** Không. Nó **lọc** các node đủ điều kiện; scheduler và kubelet vẫn phải xử lý các bước khác.
+**"`nodeSelector` directly launches Pods onto a node."** No. It **filters** eligible nodes; the scheduler and kubelet still handle all remaining steps.
 
-**"Mỗi node khớp selector chỉ chạy một Pod của Deployment."** Không. Nhiều Pod có thể nằm trên cùng node; muốn một Pod mỗi node thường nghĩ đến DaemonSet.
+**"Every node matching the selector runs at most one Pod of a Deployment."** No. Multiple Pods can run on the same node; use DaemonSet when you want one Pod per node.
 
-**"Hai cặp key trong nodeSelector là phép OR."** Không. Chúng là **AND**; mọi cặp phải khớp.
+**"Two keys in `nodeSelector` use OR logic."** No. They use **AND**; every key–value pair must match.
 
-**"Nếu node có label đúng thì Pod chắc chắn Running."** Không. Taints, requests, volume, admission và runtime vẫn có thể cản.
+**"If a node has the right label, the Pod is guaranteed to run."** No. Taints, requests, volumes, admission, and runtime can still block it.
 
-**"Gỡ label khỏi node tự đưa Pod cũ sang node khác."** Không. Pod đã schedule thường tiếp tục chạy; Pod mới mới bị ảnh hưởng.
+**"Removing a label from a node automatically moves old Pods elsewhere."** No. Already-scheduled Pods generally keep running; new Pods are affected.
 
-**"Đổi `nodeSelector` trong Pod đang chạy sẽ reschedule nó."** Không. Hãy quản lý Pod template/controller và vòng đời tạo Pod mới.
+**"Editing `nodeSelector` on a running Pod reschedules it."** No. Manage Pod templates/controllers and new Pod lifecycles instead.
 
-**"Thay label node thành amd64 sẽ biến máy arm64 thành amd64."** Sai. Metadata không thay đổi kiến trúc CPU.
+**"Changing a node label to `amd64` turns an `arm64` machine into `amd64`."** False. Metadata does not alter CPU architecture.
 
-**"nodeSelector và node affinity ghi cùng lúc thì cái sau override cái trước."** Không. Các điều kiện cứng được kết hợp; chúng phải cùng thỏa.
+**"If `nodeSelector` and node affinity are both set, the latter overrides the former."** No. Hard constraints combine; both must be satisfied.
 
-**"Toleration buộc Pod phải chạy trên node có taint tương ứng."** Không. Toleration chỉ cho phép vượt một rào taint; dùng selector/affinity để thu hẹp nơi chạy.
+**"A toleration forces a Pod to run on the tainted node."** No. A toleration merely permits passing a taint gate; use selectors/affinity to narrow placement.
 
-**"Mọi node không mang label là lỗi."** Không. Node control-plane, Windows hoặc pool khác có thể **cố ý** không thuộc tập mục tiêu.
+**"Any node missing the label is broken."** No. Control-plane, Windows, or other pools may **intentionally** sit outside the target group.
 
-**"Node label là ranh giới bảo mật đáng tin tuyệt đối."** Không. Tính tin cậy phụ thuộc quyền sửa node, authorizer/admission và các control khác.
+**"Node labels are an infallible security boundary."** No. Trust depends on node-write permissions, authorizer/admission, and layered controls.
 
-**"Cluster Autoscaler sẽ luôn tạo node đúng nhãn theo Pod Pending."** Không. Cần node group/NodePool template và khả năng cấp phát phù hợp.
+**"Cluster Autoscaler will always provision nodes matching a Pending Pod's label."** No. You need matching node group/NodePool templates and provisioning capacity.
 
-**"Pod đã Running nghĩa là scheduling đã chọn đúng pool theo policy hiện hành."** Chưa đủ. Node label có thể đổi sau scheduling; cần đối chiếu thời điểm/template và trạng thái node.
+**"A Running Pod means scheduling picked the right pool under current policy."** Not necessarily. Node labels might have changed after scheduling; compare timestamps, templates, and node state.
 
-## 14. Bài tập tự kiểm tra
+## 14. Self-Check Exercises
 
-### Bài tập 1 — AND hay OR?
+### Exercise 1 — AND or OR?
 
-Pod có:
+A Pod specifies:
 
 ~~~yaml
 nodeSelector:
@@ -1314,147 +1314,146 @@ nodeSelector:
   training.example.com/pool: app-lab
 ~~~
 
-Node A chỉ có `os=linux`; Node B chỉ có `pool=app-lab`; Node C có cả hai. Node nào khớp?
+Node A has only `os=linux`; Node B has only `pool=app-lab`; Node C has both. Which node matches?
 
-**Gợi ý đáp án:** Chỉ **Node C**. `nodeSelector` kết hợp các cặp key–value theo **AND**.
+**Answer Hint:** Only **Node C**. `nodeSelector` combines key–value pairs with **AND**.
 
-### Bài tập 2 — Thiếu key
+### Exercise 2 — Missing Key
 
-Một node có `training.example.com/pool=app-lab` nhưng thiếu `kubernetes.io/arch`. Pod yêu cầu cả `pool=app-lab` và `arch=amd64`. Nó có hợp lệ không?
+A node has `training.example.com/pool=app-lab` but lacks `kubernetes.io/arch`. A Pod requires both `pool=app-lab` and `arch=amd64`. Is the node eligible?
 
-**Gợi ý đáp án:** **Không khớp nodeSelector** vì key `kubernetes.io/arch` bắt buộc không xuất hiện. Không tự gắn nhãn kiến trúc nếu chưa xác nhận phần cứng/nguồn quản lý.
+**Answer Hint:** **Does not match `nodeSelector`** because the required `kubernetes.io/arch` key is absent. Do not manually attach an architecture label without verifying hardware and management source.
 
-### Bài tập 3 — Đặt selector ở đâu?
+### Exercise 3 — Where to Put the Selector?
 
-Trong Deployment, bạn đặt `nodeSelector` dưới `spec.selector.matchLabels` và thêm `training.example.com/pool=app-lab` ở đó. Đúng không?
+In a Deployment, you place `nodeSelector` under `spec.selector.matchLabels` and add `training.example.com/pool=app-lab` there. Is that correct?
 
-**Gợi ý đáp án:** Sai mục tiêu. `spec.selector.matchLabels` chọn **Pod** của Deployment; nodeSelector phải nằm ở `spec.template.spec.nodeSelector`.
+**Answer Hint:** Wrong target. `spec.selector.matchLabels` selects the Deployment's **Pods**; `nodeSelector` belongs at `spec.template.spec.nodeSelector`.
 
-### Bài tập 4 — Một node, ba Pod
+### Exercise 4 — One Node, Three Pods
 
-Deployment có `replicas: 3`, chỉ một node khớp selector và đủ tài nguyên. Có thể thấy cả ba Pod trên node đó không?
+A Deployment has `replicas: 3`, and only one node matches the selector with enough resources. Could all three Pods run on that node?
 
-**Gợi ý đáp án:** **Có**. NodeSelector không quy định một Pod trên mỗi node hoặc buộc trải đều. Dùng topology spread/anti-affinity nếu muốn phân bố; DaemonSet cho bài toán per-node agent.
+**Answer Hint:** **Yes.** `nodeSelector` does not enforce one Pod per node or spreading. Use topology spread or anti-affinity to distribute; use DaemonSet for per-node agents.
 
-### Bài tập 5 — Pending nhưng node có nhãn
+### Exercise 5 — Pending Yet Node Is Labeled
 
-Pod chưa có `spec.nodeName`. Events: `2 nodes match selector, 2 Insufficient cpu`. Có cần thêm nhãn cho node khác không?
+A Pod lacks `spec.nodeName`. Events say: `2 nodes match selector, 2 Insufficient cpu`. Should you label another node?
 
-**Gợi ý đáp án:** Không tự quyết định như vậy. Scheduler đã tìm node khớp nhưng thiếu requests capacity. Cần kiểm tra allocatable, Pod requests và node pool capacity/scale-out theo chính sách.
+**Answer Hint:** Do not jump to that conclusion. The scheduler already found matching nodes, which lack request capacity. Inspect allocatable capacity, Pod requests, and node pool capacity/scale-out policy.
 
-### Bài tập 6 — Taint chặn Pod
+### Exercise 6 — Taint Blocks Pod
 
-Node có label `pool=gpu` và taint `dedicated=gpu:NoSchedule`. Pod có nodeSelector `pool=gpu` nhưng không có toleration. Có được schedule không?
+A node has label `pool=gpu` and taint `dedicated=gpu:NoSchedule`. A Pod has `nodeSelector: pool=gpu` without a toleration. Will it be scheduled?
 
-**Gợi ý đáp án:** Thông thường **không**. Selector khớp nhưng taint chưa được toleration. Chỉ thêm toleration khi workload được phép dùng pool GPU.
+**Answer Hint:** Normally **no**. The selector matches, but the taint is untolerated. Add the toleration only if the workload is authorized to use the GPU pool.
 
-### Bài tập 7 — Toleration có đủ?
+### Exercise 7 — Is Toleration Enough?
 
-Pod có toleration `dedicated=gpu:NoSchedule` nhưng không có nodeSelector/affinity. Nó có chắc vào GPU node không?
+A Pod has toleration `dedicated=gpu:NoSchedule` but no `nodeSelector`/affinity. Will it definitely land on a GPU node?
 
-**Gợi ý đáp án:** Không. Toleration chỉ làm node có taint trở thành ứng viên nếu các điều kiện khác phù hợp; Pod vẫn có thể vào node thường.
+**Answer Hint:** No. A toleration merely makes the tainted node a candidate if other conditions pass; the Pod can still land on regular nodes.
 
-### Bài tập 8 — Label thay sau scheduling
+### Exercise 8 — Label Changed After Scheduling
 
-Pod A đã Ready trên node có `pool=app-lab`. Quản trị viên gỡ nhãn. Pod A có bắt buộc bị evict ngay không?
+Pod A is Ready on a node with `pool=app-lab`. An admin removes the label. Is Pod A immediately evicted?
 
-**Gợi ý đáp án:** **Không**. Label/nodeSelector là ràng buộc lúc schedule; Pod hiện hữu thường tiếp tục chạy. Pod **mới** cần selector sẽ không được chọn node đó nếu nhãn không còn.
+**Answer Hint:** **No.** Labels/`nodeSelector` are scheduling-time constraints; existing Pods normally keep running. **New** Pods requiring that selector will not pick that node once the label is gone.
 
-### Bài tập 9 — HPA tăng nhưng Pending
+### Exercise 9 — HPA Scales Up but Pods Stay Pending
 
-HPA tăng Deployment từ 2 lên 8 replica. Pool khớp `nodeSelector` chỉ có capacity cho 3 replica; các Pod còn lại Pending. Điều gì cần xem?
+HPA scales a Deployment from 2 to 8 replicas. The pool matching `nodeSelector` has capacity for only 3 replicas; the rest remain Pending. What should you inspect?
 
-**Gợi ý đáp án:** Resource requests, node pool templates, cluster autoscaler/node provisioning, taints và quota. HPA không tự thay Pod selector hoặc bảo đảm node mới được tạo đúng label.
+**Answer Hint:** Resource requests, node pool templates, Cluster Autoscaler/node provisioning, taints, and quotas. HPA does not change Pod selectors or guarantee new nodes are provisioned with the right labels.
 
-### Bài tập 10 — Node mới không có label
+### Exercise 10 — New Nodes Lack the Label
 
-Nhóm đã gắn nhãn thủ công cho ba node cũ; node autoscaler tạo thêm hai node không có nhãn. Vì sao Pod không chạy trên node mới?
+The team manually labeled three existing nodes; the node autoscaler added two new nodes without the label. Why don't Pods schedule onto the new nodes?
 
-**Gợi ý đáp án:** Nhãn không được cấu hình trong nguồn tạo node mới. Cần quản lý qua NodePool/node group/IaC thay vì chỉ sửa metadata các node hiện hữu.
+**Answer Hint:** The label was not configured in the provisioning source for new nodes. Manage labels in the NodePool/node group/IaC rather than patching live nodes manually.
 
-### Bài tập 11 — Affinity thay thế cách chọn OR
+### Exercise 11 — Using Affinity for OR Logic
 
-Bạn muốn Pod vào node có `pool=app-lab` **hoặc** `pool=batch-lab`. `nodeSelector` với một cặp key có diễn đạt được không?
+You want a Pod to land on a node with `pool=app-lab` **or** `pool=batch-lab`. Can a single key in `nodeSelector` express this?
 
-**Gợi ý đáp án:** Không. Dùng `nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution` với `operator: In` và values `[app-lab, batch-lab]` hoặc biểu thức/term phù hợp.
+**Answer Hint:** No. Use `nodeAffinity.requiredDuringSchedulingIgnoredDuringExecution` with `operator: In` and values `[app-lab, batch-lab]` or appropriate terms.
 
-### Bài tập 12 — Selector với PVC
+### Exercise 12 — Selector With a PVC
 
-Pod yêu cầu `zone-b` qua nodeSelector nhưng PVC đã bind PV chỉ dùng ở `zone-a`. Có thể giải quyết bằng cách tăng CPU limit không?
+A Pod requests `zone-b` via `nodeSelector`, while its PVC is bound to a PV usable only in `zone-a`. Can raising CPU limits fix this?
 
-**Gợi ý đáp án:** Không. Đây là mâu thuẫn về **topology/scheduling-storage**. Xem PV node affinity, StorageClass, binding mode và lựa chọn node/volume phù hợp; không xóa PVC nếu chưa hiểu dữ liệu.
+**Answer Hint:** No. This is a **topology/scheduling-storage** conflict. Check PV node affinity, StorageClass, binding mode, and compatible node/volume placement; never delete a PVC without understanding its data.
 
-### Bài tập 13 — Gắn nhãn node sản xuất
+### Exercise 13 — Labeling a Production Node
 
-Bạn có quyền `kubectl label node` nhưng nhãn `scheduling.example.com/pool` trên node production đang có giá trị `database`. Có nên dùng `--overwrite` đổi thành `app` để thử Deployment không?
+You have `kubectl label node` access, and `scheduling.example.com/pool` on a production node currently has value `database`. Should you pass `--overwrite` to change it to `app` to test a Deployment?
 
-**Gợi ý đáp án:** Không. Nhãn có thể do platform team quản lý và nhiều workload phụ thuộc. Cần ownership/change request, đánh giá blast radius và node lab riêng.
+**Answer Hint:** No. The label is likely managed by the platform team and relied upon by other workloads. Use proper ownership/change requests, blast-radius evaluation, and a dedicated lab node.
 
-### Bài tập 14 — Workload cần compliance
+### Exercise 14 — Compliance Workload
 
-Một Pod có nodeSelector `compliance=restricted`. Có thể coi đó là đủ để bảo đảm dữ liệu chỉ chạy trên node đạt chuẩn không?
+A Pod specifies `nodeSelector: compliance=restricted`. Is that alone enough to guarantee sensitive data runs only on compliant nodes?
 
-**Gợi ý đáp án:** Không. Phải xác minh nguồn tin cậy của label, NodeRestriction/authorizer, admission/RBAC, runtime/hardware policy và kiểm soát dữ liệu phù hợp.
+**Answer Hint:** No. You must verify label provenance, `NodeRestriction`/authorizer, admission/RBAC, runtime/hardware policies, and appropriate data controls.
 
-### Bài tập 15 — Phân biệt hai trạng thái Pending
+### Exercise 15 — Distinguishing Two Pending States
 
-Pod X: `Pending` và `NODE=<none>`, Event `FailedScheduling`. Pod Y: `Pending` nhưng đã có node, Event `FailedMount`. Bạn xử lý giống nhau không?
+Pod X: `Pending` and `NODE=<none>`, Event `FailedScheduling`. Pod Y: `Pending` with a node assigned, Event `FailedMount`. Do you handle them the same way?
 
-**Gợi ý đáp án:** Không. Pod X kiểm tra scheduling constraints; Pod Y đã schedule, cần điều tra volume/CSI/kubelet. Sửa nodeSelector của Y chưa chắc liên quan lỗi.
+**Answer Hint:** No. For Pod X, inspect scheduling constraints; Pod Y is already scheduled and requires volume/CSI/kubelet debugging. Changing Y's `nodeSelector` likely won't help.
 
-### Bài tập 16 — Thay pool đúng quy trình
+### Exercise 16 — Migrating Pools Properly
 
-Deployment đang ở pool `general`, muốn chuyển sang `performance`. Chỉ gỡ label `general` khỏi node cũ có đủ không?
+A Deployment runs in pool `general` and needs to move to `performance`. Is removing the `general` label from old nodes sufficient?
 
-**Gợi ý đáp án:** Không. Pod cũ không tự di chuyển, Pod mới vẫn có thể yêu cầu `general`. Cần chuẩn bị pool mới, cập nhật **Pod template nodeSelector** ở nguồn quản lý, rollout, xác minh Ready/traffic rồi mới dọn nhãn cũ.
+**Answer Hint:** No. Old Pods do not relocate automatically, and new Pods will still request `general`. Prepare the new pool, update **`nodeSelector` in the Pod template** at the source of truth, roll out, verify readiness/traffic, and only then clean up old labels.
 
-## 15. Checklist vận hành và tổng kết
+## 15. Operational Checklists and Summary
 
-### 15.1. Checklist trước khi khai báo `nodeSelector`
+### 15.1. Checklist Before Adding `nodeSelector`
 
-- [ ] Đã xác định **vì sao workload cần pool/node loại này**: OS, architecture, accelerator, capacity, topology hay compliance.
-- [ ] Đã kiểm tra tên label key/value đúng chuẩn và có owner; không dùng prefix hệ thống cho nhãn tự quản.
-- [ ] Đã đọc labels thực tế bằng `kubectl get nodes -L` hoặc `--show-labels`.
-- [ ] Biết số node có thể thỏa selector **và capacity cho requests**.
-- [ ] Biết các taints/tolerations, affinity, PV topology và admission policies còn áp dụng.
-- [ ] Với Deployment, đặt `nodeSelector` ở `spec.template.spec`, không nhầm với Pod/Service selector.
-- [ ] Đã tính tới số replica, rollout surge, failure domain và khả năng node pool autoscale.
-- [ ] Node pool template/IaC sẽ cấp **cùng labels cho node mới**.
-- [ ] Không dùng label chưa xác minh làm ranh giới bảo mật duy nhất.
+- [ ] Identified **why the workload needs this node/pool type**: OS, architecture, accelerator, capacity, topology, or compliance.
+- [ ] Verified label key/value format and ownership; avoided system prefixes for self-managed labels.
+- [ ] Inspected actual labels using `kubectl get nodes -L` or `--show-labels`.
+- [ ] Confirmed how many nodes satisfy both the selector **and request capacity**.
+- [ ] Accounted for active taints/tolerations, affinity, PV topology, and admission policies.
+- [ ] For Deployments, placed `nodeSelector` under `spec.template.spec`, without confusing it with Pod/Service selectors.
+- [ ] Accounted for replica count, rollout surge, failure domains, and node pool autoscaling.
+- [ ] Confirmed node pool templates/IaC assign **the same labels to newly created nodes**.
+- [ ] Avoided relying on unverified labels as a sole security boundary.
 
-### 15.2. Checklist trước khi đổi node label
+### 15.2. Checklist Before Modifying Node Labels
 
-- [ ] Context/cluster đúng; Node là tài nguyên **cluster-scoped**.
-- [ ] Có quyền và phê duyệt, biết owner của nhãn hiện tại.
-- [ ] Đã kiểm kê workload đang dùng key/value sẽ thay đổi.
-- [ ] Đã đọc label gốc, node taints/conditions và Pod đang chạy.
-- [ ] Không dùng `--overwrite` hoặc gỡ nhãn hệ thống khi không có runbook.
-- [ ] Có kế hoạch phục hồi nhãn và đánh giá Pod **mới** sẽ Pending nếu nhãn biến mất.
-- [ ] Có metrics theo dõi scheduling delay, Pending Pod, Ready replicas và node pool capacity.
-- [ ] Nhãn được cập nhật tại **source of truth** để không mất sau thay node.
+- [ ] Confirmed right context/cluster; Nodes are **cluster-scoped** resources.
+- [ ] Have authorization and approval, and know the owner of existing labels.
+- [ ] Inventoried workloads whose `nodeSelector` or affinity depends on the key/value changing.
+- [ ] Recorded original labels, node taints/conditions, and currently running Pods.
+- [ ] Avoided `--overwrite` or removing system labels without a runbook.
+- [ ] Prepared a label rollback plan and assessed which **new** Pods will go Pending if the label disappears.
+- [ ] Have metrics tracking scheduling latency, Pending Pods, Ready replicas, and node pool capacity.
+- [ ] Updated labels in the **source of truth** so changes survive node replacement.
 
-### 15.3. Checklist khi Pod Pending
+### 15.3. Checklist When a Pod Is Pending
 
-- [ ] Xem `spec.nodeName` và `PodScheduled`: đã binding hay chưa?
-- [ ] Xem `kubectl describe pod`/Events `FailedScheduling`, không suy luận từ STATUS một mình.
-- [ ] So sánh `spec.nodeSelector` với label của node hiện tại, phân biệt chữ hoa/thường.
-- [ ] Xem hard node affinity, taints/tolerations, requests, pod affinity, volume topology.
-- [ ] Xác định node pool có node hợp lệ/capacity hoặc được autoscaler tạo thêm hay không.
-- [ ] Sửa ở **đúng lớp nguyên nhân**, không xóa Pod hoặc gắn nhãn bừa lên node bất kỳ.
-- [ ] Sau sửa, kiểm tra node thực được chọn, Pod Ready/Available và ứng dụng phục vụ đúng.
+- [ ] Checked `spec.nodeName` and `PodScheduled`: is the Pod bound yet?
+- [ ] Read `kubectl describe pod` and `FailedScheduling` Events rather than guessing from `STATUS` alone.
+- [ ] Compared `spec.nodeSelector` against current node labels, checking case sensitivity.
+- [ ] Checked hard node affinity, taints/tolerations, requests, Pod affinity, and volume topology.
+- [ ] Verified whether the node pool has eligible capacity or can be scaled by the autoscaler.
+- [ ] Fixed the **true root cause** rather than deleting Pods or randomly labeling arbitrary nodes.
+- [ ] Verified after remediation that the selected node, Pod Ready/Available status, and application behavior are healthy.
 
-### 15.4. Bảng ghi nhớ nhanh
+### 15.4. Quick Reference Table
 
-| Thành phần | Một câu giải thích |
+| Component | One-Sentence Summary |
 | --- | --- |
-| **Node label** | Metadata `key=value` mô tả hoặc phân loại node; cần owner và nguồn tin cậy |
-| **`nodeSelector`** | Map **AND** các key–value bắt buộc khi scheduler chọn node cho Pod |
-| **Node affinity** | Biểu thức chọn node linh hoạt hơn: **required** hoặc **preferred** |
-| **Taints/tolerations** | Cơ chế chặn/cho phép Pod sử dụng node theo taint effect |
-| **`spec.nodeName`** | Gán trực tiếp một node, thường không phù hợp để quản lý workload tự phục hồi |
-| **Thay label Node** | Ảnh hưởng **lập lịch Pod mới**, không tự di chuyển Pod đang chạy |
-| **Đổi Pod template selector** | Thay yêu cầu của **Pod mới**; với Deployment thường kích hoạt rollout |
-| **Pod Pending** | Cần phân biệt chưa được schedule với đã gán node nhưng container/volume chưa sẵn sàng |
+| **Node label** | `key=value` metadata describing or classifying nodes; requires ownership and a trusted source |
+| **`nodeSelector`** | **AND** map of mandatory key–value pairs checked when the scheduler picks a node |
+| **Node affinity** | More flexible node selection expressions: **required** or **preferred** |
+| **Taints/tolerations** | Mechanism blocking or permitting Pods on nodes according to taint effects |
+| **`spec.nodeName`** | Pins a specific node directly; usually unsuitable for self-healing managed workloads |
+| **Changing a Node label** | Affects **scheduling of new Pods**; does not relocate already-running Pods |
+| **Changing Pod template selector** | Changes requirements for **new Pods**; in Deployments, usually triggers a rollout |
+| **Pending Pod** | Must distinguish unscheduled Pods from bound Pods waiting on containers/volumes |
 
-**Kết luận:** `nodeSelector` là công cụ mạnh vì **đơn giản và bắt buộc**: Pod chỉ được scheduler xét trên các node có những label phù hợp. Nhưng nó chỉ giải quyết **một phần của scheduling**, không tự tạo capacity, không vượt taint, không bảo đảm Pod Ready và không tự di dời Pod khi nhãn node thay đổi. Dùng label node có kiểm soát nghĩa là xác định owner, chuẩn hóa key/value, bảo vệ quyền sửa node, giữ nguồn cấu hình node pool nhất quán với autoscaler và quan sát kết quả thật qua **PodScheduled, nodeName, Events, Pod readiness và trạng thái ứng dụng**. Kết hợp đúng với Deployment/StatefulSet, Service, network, storage, RBAC và autoscaling sẽ giúp cluster Kubernetes hội tụ về trạng thái mong muốn mà vẫn vận hành an toàn.
-
+**Conclusion:** `nodeSelector` is powerful because it is **simple and mandatory**: the scheduler considers a Pod only on nodes carrying all matching labels. However, it solves **only one piece of scheduling**—it does not create capacity, bypass taints, guarantee Pod readiness, or relocate running Pods when labels change. Controlled node labeling means defining ownership, standardizing keys/values, restricting node-edit rights, keeping node pool templates aligned with autoscalers, and verifying real outcomes via **`PodScheduled`, `nodeName`, Events, Pod readiness, and application health**. Combined properly with Deployments/StatefulSets, Services, networking, storage, RBAC, and autoscaling, it helps Kubernetes clusters converge safely toward desired state.

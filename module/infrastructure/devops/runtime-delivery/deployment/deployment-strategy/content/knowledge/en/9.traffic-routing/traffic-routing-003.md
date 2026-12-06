@@ -1,17 +1,17 @@
-# Thiết lập tính nhất quán phiên bản bằng cookie, header hoặc định danh phù hợp
+# Establishing Version Consistency Using Cookies, Headers, or Appropriate Identifiers
 
-Trong quá trình Rolling Update, Blue-Green hoặc Canary, một người dùng có thể gửi nhiều request trong cùng một hành trình. Nếu bộ định tuyến chọn phiên bản độc lập cho từng request, người dùng có thể vào `v1` ở bước đầu rồi sang `v2` ở bước tiếp theo. Điều này gây lỗi khi hai phiên bản lưu session khác nhau, xử lý một quy trình theo trạng thái khác nhau hoặc chưa tương thích hoàn toàn.
+During Rolling Update, Blue-Green, or Canary rollouts, a single user may send multiple requests within one journey. If the router picks a version independently for each request, the user may hit `v1` on the first step and switch to `v2` on the next. This causes failures when the two versions store sessions differently, process stateful workflows differently, or are not yet fully compatible.
 
-Để giữ hành trình nhất quán, hệ thống có thể gắn một định danh ổn định với người dùng hoặc phiên làm việc, sau đó dùng cookie, header tin cậy hoặc khóa định danh để chọn cùng một nhóm phiên bản qua nhiều request. Bài học này thuộc chương **Điều phối lưu lượng** của `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY`, tập trung vào cách chọn khóa affinity, bảo vệ dữ liệu định tuyến, cấu hình cookie/header và kiểm soát các giới hạn của session stickiness trên Kubernetes hoặc cloud.
+To keep the journey consistent, the system can bind a stable identifier to a user or session and then use a cookie, trusted header, or identity key to select the same version group across multiple requests. This lesson belongs to the **Traffic Routing** chapter of `DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY` and focuses on selecting affinity keys, protecting routing metadata, configuring cookies/headers, and managing the limits of session stickiness on Kubernetes or cloud platforms.
 
-## 1. Tính nhất quán phiên bản là gì?
+## 1. What Is Version Consistency?
 
-Giả sử một người dùng bắt đầu tạo đơn hàng trên `checkout-api:v1`. Request đầu tiên tạo một trạng thái tạm, request tiếp theo xác nhận địa chỉ và request cuối cùng thanh toán. Nếu request thứ hai được định tuyến tới `v2` nhưng `v2` chưa hiểu session hoặc trạng thái do `v1` tạo, hành trình có thể thất bại.
+Suppose a user starts creating an order on `checkout-api:v1`. The first request creates temporary state, the next confirms the address, and the final request completes payment. If the second request is routed to `v2` and `v2` does not understand the session or state created by `v1`, the journey can fail.
 
-**Version affinity** (gắn người dùng/phiên với phiên bản) là quy tắc để những request có cùng khóa định danh được đưa tới cùng một phiên bản hoặc cùng một cohort trong một khoảng thời gian xác định. Khóa có thể là cookie, header được tin cậy, user ID, tenant ID hoặc một định danh phiên đã được xác thực.
+**Version affinity** (binding a user/session to a version) is a rule ensuring requests sharing the same identifier key are sent to the same version or cohort for a defined duration. The key can be a cookie, a trusted header, a user ID, a tenant ID, or an authenticated session identifier.
 
 ```text
-Người dùng / Client
+User / Client
        |
        | Cookie / identity / trusted header
        v
@@ -22,82 +22,82 @@ Gateway / Router
        +---- cohort=canary ----> Service canary ----> Pods v2
 ```
 
-Ví dụ, gateway gán một browser session vào cohort `canary-v2`. Các request tiếp theo có cùng cookie định tuyến vẫn vào cohort đó, kể cả khi tỷ lệ traffic tổng thay đổi từ 5% lên 10%. Khi cần dừng Canary, gateway có thể chuyển cohort này về stable theo chính sách đã thiết kế.
+For example, a gateway assigns a browser session to the `canary-v2` cohort. Subsequent requests carrying the same routing cookie remain in that cohort, even if overall traffic weight increases from 5% to 10%. When Canary needs to stop, the gateway can shift this cohort back to stable according to the designed policy.
 
-Affinity giúp giữ tuyến nhất quán. Nó không tự đồng bộ session, database, cache hoặc message giữa các phiên bản; cũng không bảo đảm một người dùng luôn tới cùng một Pod cụ thể. Cần phân biệt rõ **gắn vào phiên bản** với **gắn vào instance**.
+Affinity keeps routing paths consistent. It does not automatically synchronize sessions, databases, caches, or messages between versions; nor does it guarantee a user always hits the exact same Pod. Clearly distinguish **version affinity** from **instance affinity**.
 
-## 2. Phân biệt version affinity, session affinity và load balancing
+## 2. Comparing Version Affinity, Session Affinity, and Load Balancing
 
-Các khái niệm liên quan nhưng giải quyết những vấn đề khác nhau:
+These concepts are related but solve different problems:
 
-| Khái niệm | Khóa thường dùng | Mục đích | Ví dụ |
+| Concept | Typical Key | Purpose | Example |
 | --- | --- | --- | --- |
-| Load balancing | Thuật toán round-robin, least connections, hash hoặc weight | Phân phối tải giữa các backend | Chia request tới nhiều Pod healthy |
-| Session affinity / sticky session | Cookie của load balancer, source IP hoặc session key | Giữ client gắn với một backend/instance | Browser tiếp tục tới cùng một target |
-| Version affinity | Cookie cohort, user/tenant ID hoặc release key | Giữ hành trình gắn với một phiên bản/nhóm phiên bản | Người dùng Canary tiếp tục vào `v2` |
-| Session store | Session ID và kho lưu trữ dùng chung | Lưu trạng thái phiên để nhiều instance có thể đọc | Redis hoặc database lưu giỏ hàng |
+| Load balancing | Round-robin, least connections, hash, or weight algorithm | Distribute load across backends | Spread requests across multiple healthy Pods |
+| Session affinity / sticky session | Load balancer cookie, source IP, or session key | Keep a client attached to one backend/instance | Browser keeps hitting the same target |
+| Version affinity | Cohort cookie, user/tenant ID, or release key | Keep a journey attached to one version/version group | Canary user stays on `v2` |
+| Session store | Session ID and shared storage | Persist session state so any instance can read it | Redis or database storing the shopping cart |
 
-Sticky session ở load balancer thường chọn cùng một target instance. Nếu target instance bị loại khỏi pool hoặc không healthy, load balancer có thể chọn target khác. Điều đó không đồng nghĩa người dùng sẽ luôn ở cùng release. Ngược lại, version affinity có thể chọn cohort `v2`, sau đó load balancer vẫn cân bằng request giữa nhiều Pod `v2`.
+Load balancer sticky sessions typically select the same target instance. If that target instance is removed from the pool or becomes unhealthy, the load balancer may pick another target. That does not mean the user stays on the same release. Conversely, version affinity selects the `v2` cohort, and the load balancer can still distribute requests across multiple `v2` Pods.
 
-Một thiết kế tốt thường dùng version affinity để chọn nhóm phiên bản, sau đó dùng load balancing thông thường bên trong nhóm. Session state nên được lưu ở nơi dùng chung hoặc có cơ chế tương thích giữa các phiên bản, để một Pod hỏng không làm mất toàn bộ hành trình.
+A sound design typically uses version affinity to select the version group, then applies normal load balancing inside that group. Session state should be stored in shared storage or made compatible across versions so a single Pod failure does not break the entire journey.
 
-## 3. Chọn khóa định danh phù hợp
+## 3. Choosing the Right Identifier Key
 
-Khóa affinity cần ổn định trong thời gian hành trình, có phạm vi phù hợp và không dễ bị giả mạo. Không có một loại khóa phù hợp cho mọi client.
+An affinity key must stay stable throughout the journey, have an appropriate scope, and resist spoofing. No single key fits every client.
 
-| Khóa | Phù hợp khi | Ưu điểm | Rủi ro / giới hạn |
+| Key | Best Used When | Pros | Risks / Limitations |
 | --- | --- | --- | --- |
-| Cookie phiên/cohort | Browser hoặc web app | Tồn tại qua nhiều request; có thể giới hạn theo domain/path | Bị xóa, hết hạn, không tự dùng chung giữa domain khác; cần bảo vệ cookie |
-| User ID đã xác thực | Người dùng đã đăng nhập | Ổn định qua thiết bị nếu identity dùng chung | Cần tránh lộ ID; một user có thể có nhiều phiên hoặc tenant |
-| Tenant/organization ID | SaaS có dữ liệu và chính sách theo tenant | Giữ toàn bộ người trong tenant ở cùng cohort nếu cần | Một tenant lớn có thể tạo tải không cân bằng; cần kiểm tra tác động nhiều người dùng |
-| Header nội bộ tin cậy | API gateway hoặc service-to-service | Dễ truyền cohort qua nhiều service | Client có thể giả mạo nếu gateway không xóa và ghi đè header đầu vào |
-| Token claim đã ký | API dùng JWT/OIDC hoặc token tương tự | Có thể mang cohort trong claim được xác thực | Thay đổi cohort có thể cần cấp token mới; không đưa dữ liệu nhạy cảm vào claim |
-| Hash định danh ổn định | Cần phân nhóm có tính lặp lại | Cùng khóa thường vào cùng cohort mà không cần lưu mapping từng user | Thay đổi salt/thuật toán có thể làm người dùng đổi nhóm |
-| Source IP | Một số client không có identity khác | Dễ lấy ở tầng mạng | NAT, proxy, mạng di động và IP thay đổi làm khóa không ổn định; có thể gom nhiều người dùng |
+| Session/cohort cookie | Browsers or web apps | Persists across requests; scopeable by domain/path | Can be cleared or expire; not automatically shared across domains; cookie must be protected |
+| Authenticated User ID | Logged-in users | Consistent across devices if identity is shared | Avoid exposing raw IDs; one user may have multiple sessions or tenants |
+| Tenant/organization ID | SaaS with per-tenant data and policies | Keeps everyone in a tenant on the same cohort if needed | One large tenant can skew load; check multi-user impact |
+| Trusted internal header | API gateway or service-to-service | Easy to propagate cohort across services | Clients can spoof it if the gateway does not strip and overwrite inbound headers |
+| Signed token claim | APIs using JWT/OIDC or similar tokens | Carries cohort inside a verified claim | Changing cohorts may require reissuing tokens; never put sensitive data in claims |
+| Hash of stable identifier | Repeatable bucketing is needed | Same key consistently enters the same cohort without storing per-user mappings | Changing salt/algorithm shifts users across groups |
+| Source IP | Clients without any other identity | Easy to read at network layer | NAT, proxies, mobile networks, and IP changes make it unstable; may group many users |
 
-Không nên dùng request ID, timestamp hoặc số ngẫu nhiên mới cho mỗi request làm khóa affinity; chúng khiến mỗi request có thể rơi vào nhóm khác. Địa chỉ IP cũng không nên là lựa chọn mặc định cho người dùng cuối vì nhiều người có thể chia sẻ một IP qua NAT và một người dùng có thể đổi IP khi chuyển mạng.
+Avoid using request IDs, timestamps, or a fresh random number per request as an affinity key; each request could land in a different group. IP address should not be the default choice for end users because many users can share an IP behind NAT and a single user can change IPs across networks.
 
-### Chọn theo loại ứng dụng
+### Choosing by Application Type
 
-- **Browser chưa đăng nhập:** dùng cookie cohort ngẫu nhiên, có thời hạn phù hợp và được gateway hoặc ứng dụng tin cậy phát hành.
-- **Browser đã đăng nhập:** có thể dùng user ID hoặc session ID đã xác thực; cookie có thể chứa một mã cohort thay vì thông tin tài khoản.
-- **API client:** dùng tenant ID hoặc claim trong access token nếu quy tắc phân nhóm gắn với tài khoản/tenant.
-- **Service-to-service:** truyền release cohort qua header nội bộ do gateway hoặc service có thẩm quyền thiết lập.
-- **Ứng dụng đa tenant:** chọn tenant affinity khi cần tránh một tenant bị chuyển qua nhiều phiên bản trong cùng quy trình; đánh giá riêng tenant lớn và tenant có yêu cầu cách ly.
+- **Unauthenticated browser:** use a random cohort cookie with an appropriate lifetime, issued by a trusted gateway or application.
+- **Authenticated browser:** use an authenticated user ID or session ID; the cookie can hold a cohort code rather than account details.
+- **API client:** use a tenant ID or a claim in the access token if grouping rules tie to accounts/tenants.
+- **Service-to-service:** propagate the release cohort via an internal header set by the gateway or authoritative service.
+- **Multi-tenant application:** choose tenant affinity when you must avoid splitting one tenant across multiple versions within the same workflow; evaluate large tenants and isolated tenants separately.
 
-Khóa nên được chọn theo đơn vị cần giữ nhất quán: một browser session, một người dùng, một tenant hay một quy trình nghiệp vụ. Gắn cả tenant vào cùng phiên bản có thể hữu ích cho dữ liệu dùng chung, nhưng có thể làm một tenant lớn chiếm tỷ lệ Canary vượt dự kiến.
+Choose the key according to the unit that requires consistency: a browser session, a user, a tenant, or a business workflow. Pinning an entire tenant to the same version helps protect shared data, but a large tenant could push Canary exposure past planned limits.
 
-## 4. Định tuyến bằng cookie
+## 4. Cookie-Based Routing
 
-Cookie phù hợp với browser vì client tự gửi lại cookie trong các request tiếp theo tới domain/path phù hợp. Cookie affinity có thể do load balancer, gateway hoặc ứng dụng phát hành.
+Cookies work well for browsers because the client automatically sends them on subsequent requests matching the domain and path. Affinity cookies can be issued by a load balancer, gateway, or application.
 
-Một cookie chỉ nên chứa mã cohort hoặc token ngắn, ví dụ `release_cohort=canary-v2`. Tránh nhúng email, tên, user ID dạng rõ, quyền truy cập hoặc dữ liệu nghiệp vụ vào cookie định tuyến. Nếu giá trị cookie ảnh hưởng đến quyết định bảo mật hoặc phân quyền, cần xác thực tính toàn vẹn bằng chữ ký hoặc token có xác thực.
+A cookie should carry only a cohort code or short token, such as `release_cohort=canary-v2`. Avoid embedding emails, names, plaintext user IDs, permissions, or business data inside a routing cookie. If the cookie value influences security or authorization decisions, verify integrity using a signature or authenticated token.
 
-Các thuộc tính bảo vệ thường cần xem xét:
+Protective attributes to consider:
 
-- `Secure`: chỉ gửi cookie qua HTTPS.
-- `HttpOnly`: ngăn JavaScript phía client đọc cookie nếu không cần truy cập từ script.
-- `SameSite`: kiểm soát cookie được gửi trong các ngữ cảnh cross-site; chọn `Lax`, `Strict` hoặc `None` theo luồng đăng nhập và tích hợp thực tế. `SameSite=None` cần `Secure` trên các trình duyệt hiện đại.
-- `Path` và `Domain`: giới hạn nơi cookie được gửi; tránh mở rộng phạm vi không cần thiết.
-- `Max-Age` hoặc `Expires`: xác định thời hạn gắn cohort; không để cookie tồn tại lâu hơn chính sách phát hành.
+- `Secure`: transmit the cookie only over HTTPS.
+- `HttpOnly`: prevent client-side JavaScript from reading the cookie if script access is unnecessary.
+- `SameSite`: control whether the cookie is sent in cross-site contexts; choose `Lax`, `Strict`, or `None` based on actual login and integration flows. `SameSite=None` requires `Secure` in modern browsers.
+- `Path` and `Domain`: restrict where the cookie is sent; avoid overly broad scopes.
+- `Max-Age` or `Expires`: define how long cohort affinity lasts; do not let cookies outlive the release policy.
 
-Ví dụ response đặt cookie cohort:
+Example response setting a cohort cookie:
 
 ```http
 Set-Cookie: release_cohort=canary-v2; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Lax
 ```
 
-Đây là ví dụ cho một browser app chạy HTTPS và không cần gửi cookie trong ngữ cảnh cross-site. Thời hạn 24 giờ chỉ minh họa; chọn thời hạn theo vòng đời session và rollback window. Nếu người dùng cần duy trì hành trình dài hơn, phải thiết kế gia hạn và thu hồi cookie có kiểm soát.
+This example fits an HTTPS browser app that does not require cross-site cookie delivery. The 24-hour lifetime is illustrative; choose a lifetime matching session lifecycles and rollback windows. If users need longer-running journeys, design controlled renewal and revocation.
 
-### Gán cohort ở request đầu tiên
+### Assigning a Cohort on the First Request
 
-Khi request đầu tiên chưa có cookie, gateway hoặc ứng dụng cần quyết định nhóm mặc định. Có thể chọn stable, chọn cohort bằng hash của định danh sẵn có hoặc cấp mã ngẫu nhiên rồi lưu mapping. Sau đó phản hồi `Set-Cookie` để request tiếp theo dùng lại quyết định.
+When the first request arrives without a cookie, the gateway or application must choose a default group. It can select stable, pick a cohort by hashing an available identifier, or issue a random code and store a mapping. It then responds with `Set-Cookie` so subsequent requests reuse that decision.
 
-Nếu gateway phải quyết định backend trước khi request tới ứng dụng, việc cấp cookie trong response đầu tiên có thể khiến request đầu tiên đi vào stable còn các request sau đi vào Canary. Nếu điều đó không phù hợp, hãy dùng cơ chế gán cohort ngay tại gateway, identity service hoặc edge worker trước bước chọn upstream.
+If the gateway must pick a backend before the request reaches the application, issuing the cookie in the first response could cause the first request to hit stable while later requests hit Canary. If that is unacceptable, assign the cohort directly at the gateway, identity service, or edge worker prior to upstream selection.
 
-### Ví dụ NGINX định tuyến theo cookie
+### NGINX Cookie-Based Routing Example
 
-Đoạn cấu hình minh họa dưới đây dùng cookie `release_cohort` để chọn upstream. `map` và các khối `upstream` được đặt trong ngữ cảnh `http` của NGINX:
+The illustrative configuration below uses the `release_cohort` cookie to pick an upstream. The `map` and `upstream` blocks belong inside NGINX's `http` context:
 
 ```nginx
 map $cookie_release_cohort $checkout_backend {
@@ -125,26 +125,26 @@ server {
 }
 ```
 
-Trong ví dụ này, cookie không có hoặc có giá trị không nhận diện sẽ vào stable. Chỉ giá trị `canary-v2` mới chọn upstream Canary. Cấu hình thật cần có TLS, timeout, logging, health monitoring và chính sách phát hành cookie phù hợp. Kiểm tra cấu hình bằng `nginx -t` trước khi reload và xác minh request thực tới đúng upstream.
+In this example, a missing or unrecognized cookie goes to stable. Only `canary-v2` selects the Canary upstream. A production config also requires TLS, timeouts, logging, health monitoring, and a proper cookie issuance policy. Validate with `nginx -t` before reloading and verify actual requests reach the intended upstream.
 
-Không tin cookie do client tự sửa nếu giá trị đó cho phép truy cập tính năng chưa được phép. Nếu cohort chỉ phục vụ mục tiêu định tuyến, vẫn cần giới hạn cohort được cấp bởi hệ thống và có cơ chế kiểm tra chữ ký hoặc mapping phía server khi cần.
+Never trust a client-modified cookie if its value grants access to unauthorized features. Even when a cohort only guides routing, restrict valid system-issued cohorts and validate signatures or server-side mappings where needed.
 
-## 5. Định tuyến bằng header
+## 5. Header-Based Routing
 
-Header hữu ích cho API và service-to-service vì có thể truyền thông tin cohort qua nhiều lớp. Ví dụ, gateway xác định user thuộc Canary rồi thêm header nội bộ `X-Release-Cohort: canary-v2` trước khi chuyển request tới backend.
+Headers work well for APIs and service-to-service calls because cohort information can propagate across multiple layers. For instance, the gateway determines a user belongs to Canary and adds an internal header `X-Release-Cohort: canary-v2` before forwarding to the backend.
 
-Điểm quan trọng là header dùng cho affinity phải được tạo bởi thành phần đáng tin cậy. Nếu client có thể tự gửi `X-Release-Cohort: canary-v2` và gateway giữ nguyên, người dùng có thể tự đưa request vào Canary hoặc ép hệ thống chọn một backend không được phép.
+Crucially, affinity headers must be generated by a trusted component. If a client can send `X-Release-Cohort: canary-v2` directly and the gateway preserves it, users can opt themselves into Canary or force selection of an unauthorized backend.
 
-Quy trình ở edge nên là:
+The edge workflow should be:
 
-1. Xóa header định tuyến do client gửi từ Internet, ví dụ `X-Release-Cohort`.
-2. Xác thực người dùng/tenant hoặc đọc cookie đã được kiểm chứng.
-3. Áp dụng chính sách cohort ở gateway hoặc identity layer.
-4. Ghi đè header bằng giá trị nội bộ đã được cho phép.
-5. Chỉ cho phép backend nhận header từ gateway/service đáng tin cậy qua network policy hoặc mTLS.
-6. Ghi log cohort/release nhưng không ghi token, cookie hoặc thông tin xác thực thô.
+1. Strip client-sent routing headers coming from the Internet, such as `X-Release-Cohort`.
+2. Authenticate the user/tenant or inspect a verified cookie.
+3. Evaluate the cohort policy at the gateway or identity layer.
+4. Overwrite the header with an authorized internal value.
+5. Restrict backends via network policy or mTLS to accept headers only from trusted gateways/services.
+6. Log the cohort/release without logging raw tokens, cookies, or credentials.
 
-Ví dụ Gateway API `HTTPRoute` định tuyến một header đã được gateway tin cậy gắn vào request:
+Example Gateway API `HTTPRoute` routing on a header attached by a trusted gateway:
 
 ```yaml
 apiVersion: gateway.networking.k8s.io/v1
@@ -171,15 +171,15 @@ spec:
           port: 80
 ```
 
-Ví dụ giả định Gateway API controller hỗ trợ `HTTPRoute` header match và hai Service đã tồn tại. Rule đầu chọn Canary khi header chính xác là `canary-v2`; rule tiếp theo là tuyến mặc định tới stable. Phải cấu hình gateway để xóa/ghi đè header đầu vào trước khi đánh giá route. Nếu controller có thứ tự ưu tiên hoặc tính năng bổ sung riêng, kiểm tra tài liệu implementation và trạng thái route.
+This example assumes the Gateway API controller supports `HTTPRoute` header matching and both Services exist. The first rule picks Canary when the header is exactly `canary-v2`; the fallback rule routes to stable. The gateway must strip/overwrite incoming headers before route evaluation. If the controller has specific precedence rules or extensions, check its implementation docs and route status.
 
-Không truyền header định tuyến qua mạng công cộng mà không có xác thực. Với nhiều service nội bộ, cần quy định service nào được phép đặt hoặc thay đổi cohort header và cách xử lý khi header thiếu, sai định dạng hoặc không còn hợp lệ.
+Do not pass routing headers over public networks without authentication. Across multiple internal services, define which services may set or modify cohort headers and how to handle missing, malformed, or expired headers.
 
-## 6. Định tuyến bằng user ID, tenant ID hoặc hash ổn định
+## 6. Routing by User ID, Tenant ID, or Stable Hash
 
-Nếu người dùng đã đăng nhập, router có thể dùng định danh đã xác thực để gán cohort nhất quán. Một cách phổ biến là hash một khóa ổn định cùng salt/seed và ánh xạ kết quả vào bucket.
+If users are logged in, the router can use an authenticated identifier for consistent cohorting. A common pattern hashes a stable key with a salt/seed and maps the result to a bucket.
 
-Ví dụ logic:
+Example logic:
 
 ```text
 identity = authenticated_user_id
@@ -191,153 +191,153 @@ else:
     cohort = "stable"
 ```
 
-Với cùng `identity` và `rollout_seed`, kết quả sẽ ổn định qua các request. `rollout_seed` cần được quản lý như một phần cấu hình release; thay đổi seed giữa chừng có thể làm người dùng đổi cohort. Nếu cần tăng tỷ lệ từ 5% lên 10% mà giữ nhóm cũ trong Canary, thiết kế bucket cần bảo đảm nhóm mới là phần bổ sung, không xáo trộn toàn bộ mapping.
+With the same `identity` and `rollout_seed`, the outcome stays consistent across requests. `rollout_seed` should be managed as release config; changing the seed mid-rollout shifts users between cohorts. If you need to scale from 5% to 10% while keeping existing Canary users in Canary, bucket design must ensure new users are added incrementally without reshuffling the full mapping.
 
-Không dùng hash không khóa để bảo vệ dữ liệu nhạy cảm. Nếu ID có thể đoán được, hash thường vẫn có thể bị dò ngược bằng cách thử các ID khả dĩ. Dùng HMAC với secret được quản lý an toàn hoặc một cohort mapping ngẫu nhiên phía server nếu cần tránh suy đoán. Không đưa secret vào client.
+Do not use an unkeyed hash to protect sensitive data. If IDs are predictable, a plain hash can be reversed by guessing candidate IDs. Use HMAC with a securely managed secret or a randomized server-side cohort mapping if guessing must be prevented. Never ship the secret to clients.
 
-### Ví dụ phân nhóm tăng dần
+### Incremental Bucketing Example
 
-Giả sử hash trả về bucket từ 0 tới 99:
+Suppose a hash produces buckets from 0 to 99:
 
-| Bucket | Cohort ở tỷ lệ 5% | Cohort khi tăng lên 10% |
+| Bucket | Cohort at 5% | Cohort when expanded to 10% |
 | --- | --- | --- |
 | 0–4 | Canary | Canary |
 | 5–9 | Stable | Canary |
 | 10–99 | Stable | Stable |
 
-Cách chia này giữ nguyên cohort cũ khi tăng tỷ lệ. Khi giảm từ 10% về 5%, người dùng ở bucket 5–9 quay về stable; cần xác minh session và dữ liệu của họ tương thích với phiên bản stable.
+This partition keeps the existing cohort unchanged during expansion. When scaling down from 10% to 5%, users in buckets 5–9 return to stable; verify their sessions and data remain compatible with stable.
 
-Với tenant, dùng `tenant_id` có thể giữ tất cả người trong một tổ chức ở cùng release. Tuy nhiên, phân nhóm theo tenant có thể tạo phân phối lệch nếu có một vài tenant chiếm phần lớn lưu lượng. Hãy đo request và tải theo tenant trước khi chọn khóa này.
+For tenants, using `tenant_id` keeps everyone in an organization on the same release. However, tenant bucketing can create skewed distributions if a few tenants account for most traffic. Measure per-tenant requests and load before choosing this key.
 
-## 7. Giữ cohort nhất quán qua nhiều service
+## 7. Maintaining Cohort Consistency Across Services
 
-Trong kiến trúc microservice, một request tới `checkout-api` có thể gọi `pricing-service`, `inventory-service` và `promotion-service`. Nếu mỗi service tự chọn phiên bản dựa trên một thuật toán hoặc cookie khác nhau, một hành trình có thể đi qua tổ hợp phiên bản không được kiểm thử.
+In a microservice architecture, a request to `checkout-api` might call `pricing-service`, `inventory-service`, and `promotion-service`. If each service picks a version independently using different algorithms or cookies, a journey could traverse an untested combination of versions.
 
-Khi cần version affinity xuyên service:
+When cross-service version affinity is needed:
 
-- Xác định một thành phần có thẩm quyền để gán cohort, thường là edge gateway hoặc release router.
-- Truyền cohort qua header nội bộ hoặc metadata RPC đã được xác thực.
-- Định nghĩa service nào phải tuân theo cohort và service nào có thể dùng stable chung.
-- Giữ API/event contract tương thích giữa các phiên bản; affinity không thay thế contract compatibility.
-- Gắn `trace_id`, `release_id` và `cohort` vào trace/log để theo dõi toàn bộ request chain.
-- Xử lý callback, webhook và message queue vì chúng có thể không mang cookie của browser.
+- Designate a single authoritative component to assign the cohort, usually the edge gateway or release router.
+- Propagate the cohort via internal headers or authenticated RPC metadata.
+- Define which services must honor the cohort and which can use the shared stable version.
+- Maintain API/event contract compatibility between versions; affinity does not replace contract compatibility.
+- Include `trace_id`, `release_id`, and `cohort` in traces/logs to follow the entire request chain.
+- Handle callbacks, webhooks, and message queues, since they may not carry browser cookies.
 
-Không nhất thiết mọi microservice đều cần chạy cùng một phiên bản. Có thể chỉ pin những service có thay đổi hành vi hoặc dữ liệu phụ thuộc lẫn nhau; các service không đổi vẫn dùng phiên bản stable chung. Phạm vi pinning quá rộng làm tăng số tổ hợp cần vận hành và có thể gây mất cân bằng tải.
+Not every microservice needs to run the same release version. You can pin only services with interdependent behavior or data changes while unchanged services remain on shared stable. Overly broad pinning increases the number of version combinations to operate and can cause load imbalances.
 
-Với event-driven workflow, message cần mang version/schema metadata phù hợp. Consumer phải hiểu được message đang tồn tại trong queue; việc truyền cohort header trong HTTP không tự chuyển được message đã phát trước đó.
+For event-driven workflows, messages must carry appropriate version/schema metadata. Consumers must understand messages already sitting in the queue; passing a cohort header in HTTP does not retroactively alter previously published messages.
 
-## 8. Cookie/header affinity và session state
+## 8. Cookie/Header Affinity and Session State
 
-Một lỗi thiết kế thường gặp là dùng cookie affinity như thể nó là nơi lưu session. Cookie cohort chỉ trả lời “request này nên tới nhóm phiên bản nào”; nó không chứa hoặc đồng bộ giỏ hàng, trạng thái thanh toán hay dữ liệu người dùng.
+A common design mistake is treating an affinity cookie as session storage. A cohort cookie only answers "which version group should this request go to?"; it does not store or synchronize carts, checkout state, or user data.
 
-Nếu session state nằm trong memory của Pod, sticky routing có thể giữ request tới cùng Pod trong điều kiện bình thường, nhưng Pod có thể restart, bị reschedule hoặc bị loại khỏi pool. Người dùng khi đó có thể mất session. Các giải pháp bền vững hơn gồm:
+If session state lives in a Pod's memory, sticky routing keeps requests hitting that Pod under normal conditions, yet Pods can restart, reschedule, or leave the pool—losing the user's session. More durable approaches include:
 
-- Lưu session ở kho dùng chung như Redis hoặc database với TTL và kiểm soát truy cập phù hợp.
-- Dùng token stateless có chữ ký và thời hạn ngắn khi dữ liệu phù hợp để đưa vào token.
-- Bảo đảm cả phiên bản cũ và mới đọc được session format trong cửa sổ rollout/rollback.
-- Thiết kế session migration hoặc fallback khi schema session thay đổi.
-- Dùng idempotency key cho thao tác ghi để request retry sau reconnect không tạo giao dịch trùng.
+- Storing sessions in a shared store like Redis or a database with proper TTLs and access controls.
+- Using short-lived signed stateless tokens when data is suitable for inclusion in a token.
+- Ensuring both old and new versions can read the session format during the rollout/rollback window.
+- Designing session migration or fallback when the session schema changes.
+- Using idempotency keys on writes so retries after reconnects do not duplicate transactions.
 
-Không nhúng dữ liệu nhạy cảm vào cookie chỉ vì cookie được gửi lại tự động. `HttpOnly` ngăn JavaScript đọc cookie nhưng không tự mã hóa cookie; `Secure` bảo vệ đường truyền qua HTTPS nhưng không xác thực nội dung. Dữ liệu cần tính toàn vẹn phải được ký hoặc dùng token có xác thực; dữ liệu cần bí mật phải được mã hóa phù hợp.
+Do not embed sensitive data in a cookie just because browsers resend cookies automatically. `HttpOnly` blocks JavaScript access but does not encrypt the cookie; `Secure` protects transport over HTTPS without validating integrity. Data requiring integrity must be signed or placed in an authenticated token; data requiring confidentiality must be properly encrypted.
 
-## 9. Giới hạn và trường hợp affinity bị mất
+## 9. Limitations and Cases Where Affinity Is Lost
 
-Affinity không phải cam kết vĩnh viễn. Các tình huống sau có thể làm request chuyển nhóm:
+Affinity is not a permanent guarantee. The following events can cause a request to switch groups:
 
-- Người dùng xóa cookie, dùng cửa sổ riêng tư hoặc đổi trình duyệt/thiết bị.
-- Cookie hết hạn, đổi domain/path hoặc bị chặn bởi chính sách trình duyệt.
-- User đăng xuất/đăng nhập tài khoản khác hoặc chuyển tenant.
-- Header nội bộ bị thiếu do một proxy không truyền tiếp.
-- Token hết hạn hoặc được cấp lại với claim cohort mới.
-- Backend được đánh dấu unhealthy, bị xóa hoặc không còn đủ capacity.
-- Router đổi seed, thuật toán hash hoặc bảng mapping.
-- Canary bị dừng và chính sách chủ động chuyển cohort về stable.
+- The user clears cookies, uses private browsing, or switches browsers/devices.
+- Cookies expire, domain/path changes, or browser policies block them.
+- The user logs out, logs into another account, or switches tenants.
+- An internal header is dropped because an intermediate proxy fails to forward it.
+- A token expires or is reissued with a different cohort claim.
+- A backend is marked unhealthy, removed, or runs out of capacity.
+- The router changes its seed, hash algorithm, or mapping table.
+- Canary is halted and policy actively returns the cohort to stable.
 
-Phải định nghĩa hành vi fallback khi khóa không có hoặc không hợp lệ. Thông thường, request chưa có cohort nên được đưa tới stable theo mặc định; không nên chọn Canary chỉ vì không đọc được cookie/header. Nếu một cohort đã bị thu hồi, router cần chuyển sang release đang được hỗ trợ và ghi nhận quyết định đó.
+Define fallback behavior when a key is missing or invalid. Typically, requests without a cohort should default to stable; never send a request to Canary just because a cookie/header could not be read. If a cohort has been revoked, the router should fall back to a supported release and log that decision.
 
-Affinity cũng có thể làm mất cân bằng tải. Nếu một tenant lớn hoặc một nhóm người dùng hoạt động mạnh bị gắn vào một Pod, backend đó có thể quá tải dù tỷ lệ người dùng nhìn chung nhỏ. Dùng affinity ở cấp phiên bản rồi cân bằng giữa nhiều Pod trong phiên bản đó thường giảm rủi ro hơn pin tới một instance cụ thể.
+Affinity can also skew load. If a heavy tenant or high-activity group gets pinned to one Pod, that backend can overload even when overall user share is small. Applying affinity at the version level and load-balancing across multiple Pods within that version reduces the risk compared to pinning to a single instance.
 
-## 10. Thu hồi hoặc thay đổi cohort khi rollback
+## 10. Revoking or Shifting Cohorts on Rollback
 
-Khi Canary có lỗi, đội vận hành cần có cách chuyển cohort Canary về stable. Chỉ thay đổi weight chung có thể không đủ nếu cookie hoặc header đang ép người dùng vào Canary.
+When Canary fails, operations need a way to move the Canary cohort back to stable. Changing global weights alone may be insufficient if cookies or headers continue forcing users into Canary.
 
-Một chính sách thu hồi nên xác định:
+A revocation policy should define:
 
-1. Danh sách cohort/release đang được hỗ trợ và trạng thái của chúng.
-2. Cách đánh dấu `canary-v2` không còn hợp lệ.
-3. Router xử lý cookie/header cũ bằng cách nào: ghi đè sang stable, xóa cookie hoặc đổi mapping phía server.
-4. Thời gian cần để các gateway/proxy nhận chính sách mới.
-5. Cách xử lý kết nối dài và request đã vào Canary trước khi thu hồi.
-6. Cách kiểm tra session và dữ liệu do Canary đã ghi.
+1. The list of currently supported cohorts/releases and their states.
+2. How `canary-v2` is marked invalid.
+3. How routers handle old cookies/headers: override to stable, delete cookies, or update server-side mappings.
+4. How long gateways/proxies take to pick up the new policy.
+5. How long-lived connections and in-flight requests already on Canary are handled.
+6. How sessions and data written by Canary are inspected.
 
-Ví dụ, nếu gateway nhận cookie `release_cohort=canary-v2` nhưng release đó đã bị thu hồi, gateway có thể chọn stable và trả cookie mới:
+For example, if the gateway receives `release_cohort=canary-v2` after that release has been revoked, it can pick stable and issue an updated cookie:
 
 ```http
 Set-Cookie: release_cohort=stable; Path=/; Max-Age=86400; Secure; HttpOnly; SameSite=Lax
 ```
 
-Nếu dùng user/tenant hash, có thể cập nhật rollout policy để cohort Canary trở về 0%. Nếu dùng mapping lưu ở server, cập nhật mapping hoặc trạng thái release. Cần bảo đảm tất cả router dùng cùng một policy version và ghi log thay đổi.
+If using user/tenant hashing, update the rollout policy so the Canary cohort drops to 0%. If using server-side mappings, update the mapping or release status. Ensure all routers share the same policy version and log the change.
 
-Chuyển người dùng về stable chỉ an toàn khi stable có thể đọc dữ liệu/session hiện tại. Nếu Canary đã ghi schema hoặc trạng thái không tương thích, cần roll forward hoặc migration sửa dữ liệu trước khi ép toàn bộ người dùng về phiên bản cũ.
+Returning users to stable is safe only when stable can read current data and sessions. If Canary wrote incompatible schemas or states, roll forward or migrate/repair data before forcing all users back to the old version.
 
-## 11. Thực hành trên Kubernetes: giữ một cohort vào Canary
+## 11. Kubernetes Lab: Keeping a Cohort on Canary
 
-**Bối cảnh:** `checkout-api:v1` là stable, `checkout-api:v2` là Canary. Hệ thống có Gateway API controller hỗ trợ header match, hai Service riêng và một edge gateway có thể xác thực user rồi ghi header `X-Release-Cohort`.
+**Context:** `checkout-api:v1` is stable and `checkout-api:v2` is Canary. The system has a Gateway API controller supporting header matching, two separate Services, and an edge gateway that authenticates users and sets `X-Release-Cohort`.
 
-### Phần A — Chuẩn bị hai backend
+### Part A — Prepare Two Backends
 
-1. Tạo Deployment và Service riêng cho stable và Canary.
-2. Gắn label/release ID khác nhau để quan sát metric và log.
-3. Xác nhận hai phiên bản có đủ capacity, readiness đạt và dữ liệu tương thích.
-4. Kiểm tra trực tiếp từng Service trong môi trường thử nghiệm.
+1. Create separate Deployments and Services for stable and Canary.
+2. Attach distinct labels/release IDs to observe metrics and logs.
+3. Confirm both versions have sufficient capacity, passing readiness, and compatible data.
+4. Test each Service directly in a test environment.
 
-### Phần B — Gán cohort
+### Part B — Assign the Cohort
 
-1. Ở edge gateway, xóa header `X-Release-Cohort` do client gửi.
-2. Xác thực user hoặc tenant và áp dụng rollout policy.
-3. Ghi header `X-Release-Cohort: canary-v2` cho cohort được chọn; các request còn lại nhận `stable` hoặc không có header.
-4. Cấu hình HTTPRoute để header `canary-v2` tới Service Canary và tuyến mặc định tới Service stable.
-5. Kiểm tra request của cùng user/tenant qua nhiều lần gọi vẫn nhận cùng cohort.
+1. At the edge gateway, strip any client-sent `X-Release-Cohort` header.
+2. Authenticate the user or tenant and apply the rollout policy.
+3. Set `X-Release-Cohort: canary-v2` for the chosen cohort; all other requests receive `stable` or no header.
+4. Configure an HTTPRoute sending `canary-v2` to the Canary Service and the default route to the stable Service.
+5. Verify repeated calls from the same user/tenant consistently stay in the same cohort.
 
-### Phần C — Kiểm tra giới hạn
+### Part C — Test Boundaries
 
-1. Gửi request với header giả từ client và xác minh gateway ghi đè header.
-2. Xóa cookie hoặc đăng nhập user khác; xác minh hành vi fallback đúng.
-3. Thử gọi một service nội bộ và xác minh cohort được truyền qua metadata tin cậy.
-4. Tắt một Pod Canary; kiểm tra load balancer chọn Pod khác trong cùng cohort mà không làm đổi phiên bản.
-5. Kiểm tra session có thể đọc được sau khi request được chuyển sang Pod khác.
+1. Send a request with a spoofed client header and verify the gateway overwrites it.
+2. Clear cookies or log in as a different user; verify proper fallback behavior.
+3. Call an internal downstream service and confirm the cohort propagates via trusted metadata.
+4. Terminate one Canary Pod; verify the load balancer picks another Pod in the same cohort without changing versions.
+5. Verify the session remains readable after requests move to a different Pod.
 
-### Phần D — Thu hồi cohort Canary
+### Part D — Revoke the Canary Cohort
 
-1. Đánh dấu `canary-v2` không còn được hỗ trợ trong rollout policy.
-2. Chuyển cohort đó về stable và ghi cookie/header mới nếu cần.
-3. Xác minh request mới không còn tới Canary, kể cả client giữ cookie cũ.
-4. Drain request đang mở và đối soát các giao dịch đã được Canary xử lý.
+1. Mark `canary-v2` as unsupported in the rollout policy.
+2. Route that cohort to stable and issue updated cookies/headers if needed.
+3. Verify new requests no longer hit Canary, even when clients send old cookies.
+4. Drain open requests and reconcile transactions processed by Canary.
 
-### Phiếu ghi kết quả
+### Verification Log
 
-| Phép kiểm | Bằng chứng cần lưu |
+| Check | Evidence to Record |
 | --- | --- |
-| Khóa affinity | Cookie, user ID, tenant ID, token claim hay header nội bộ; lý do chọn |
-| Phạm vi pinning | Session, user, tenant hay toàn bộ workflow |
-| Quy tắc gán | Hash/seed, mapping hoặc chính sách gateway và giá trị mặc định |
-| Bảo vệ đầu vào | Header/cookie client có bị giả mạo được không; cách xác thực/ghi đè |
-| Tính nhất quán | Cùng định danh có vào cùng cohort qua nhiều request/service không |
-| Session state | Nơi lưu session, TTL, khả năng đọc giữa các phiên bản/Pod |
-| Fallback | Hành vi khi cookie/header thiếu, hết hạn hoặc cohort bị thu hồi |
-| Rollback | Thời gian chuyển cohort về stable, kết nối còn lại và đối soát dữ liệu |
+| Affinity key | Cookie, user ID, tenant ID, token claim, or internal header; rationale |
+| Pinning scope | Session, user, tenant, or entire workflow |
+| Assignment rule | Hash/seed, mapping, or gateway policy and default value |
+| Input protection | Can clients spoof headers/cookies; how validation/overwriting works |
+| Consistency | Does the same identifier stay in the same cohort across requests/services |
+| Session state | Where sessions live, TTL, cross-version/cross-Pod readability |
+| Fallback | Behavior on missing, expired, or revoked cohort cookies/headers |
+| Rollback | Time to return cohort to stable, remaining connections, and data reconciliation |
 
-## 12. Tiêu chí hoàn thành bài thực hành
+## 12. Lab Completion Criteria
 
-Người học hoàn thành bài khi có thể:
+Learners complete the lesson when they can:
 
-1. Giải thích version affinity và phân biệt nó với load balancing, sticky session và session store.
-2. Chọn được khóa định danh phù hợp với browser, API, user hoặc tenant.
-3. Thiết kế cookie có thời hạn và thuộc tính bảo vệ phù hợp; không nhúng dữ liệu nhạy cảm không cần thiết.
-4. Định tuyến theo header chỉ sau khi gateway xóa và ghi lại header từ client bằng chính sách tin cậy.
-5. Dùng user/tenant ID hoặc hash ổn định để giữ cohort qua nhiều request.
-6. Truyền cohort qua service-to-service và kiểm tra các luồng callback/queue liên quan.
-7. Giải thích vì sao affinity không thay thế session store hoặc tương thích dữ liệu.
-8. Xử lý cookie/header cũ khi Canary bị thu hồi và xác minh request quay về stable.
+1. Explain version affinity and distinguish it from load balancing, sticky sessions, and session stores.
+2. Select an appropriate identifier key for browsers, APIs, users, or tenants.
+3. Design cookies with appropriate lifetimes and protective flags without embedding unnecessary sensitive data.
+4. Route by header only after the gateway strips client headers and re-sets them using a trusted policy.
+5. Use user/tenant IDs or stable hashing to keep cohorts consistent across requests.
+6. Propagate cohorts service-to-service and account for related callbacks and queues.
+7. Explain why affinity does not replace a session store or data compatibility.
+8. Handle stale cookies/headers when Canary is revoked and verify requests return to stable.
 
-Cookie, header và định danh chỉ là các cách mang khóa định tuyến. Để hành trình người dùng nhất quán, khóa phải ổn định và đáng tin cậy, router phải áp dụng cùng một chính sách, còn session và dữ liệu nghiệp vụ phải được thiết kế để tồn tại qua thay đổi phiên bản hoặc sự cố backend.
+Cookies, headers, and identifiers are merely carriers for routing keys. For a consistent user journey, keys must be stable and trustworthy, routers must enforce a unified policy, and sessions and business data must be engineered to survive version changes and backend failures.

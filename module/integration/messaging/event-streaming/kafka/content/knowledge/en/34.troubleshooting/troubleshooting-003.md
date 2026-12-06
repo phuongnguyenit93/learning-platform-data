@@ -1,61 +1,61 @@
-# Topic không tồn tại, metadata cũ và leader chưa sẵn sàng
+# Missing topics, stale metadata, and unavailable leaders
 
-Khi producer không gửi được record hoặc consumer không đọc được dữ liệu, một nhóm nguyên nhân thường gặp là topic chưa tồn tại, client đang dùng metadata cũ hoặc partition chưa có leader sẵn sàng. Ba tình huống này có biểu hiện gần giống nhau nhưng cách xử lý khác nhau. Tạo lại topic hoặc restart broker ngay khi thấy lỗi có thể che mất nguyên nhân thật, thậm chí làm tình hình xấu hơn.
+When a producer fails to send records or a consumer fails to read data, a common set of causes is that the topic does not exist yet, the client is using stale metadata, or the partition does not yet have an available leader. These three situations have similar symptoms but different fixes. Recreating the topic or restarting brokers immediately upon seeing an error can mask the true root cause, or even make the situation worse.
 
-Quy trình chẩn đoán nên đi theo thứ tự: **xác nhận đúng cluster và tên topic → xác nhận topic/partition tồn tại → kiểm tra leader và replica state → kiểm tra metadata/địa chỉ broker mà client đang dùng → kiểm tra quyền truy cập và cấu hình retry**.
+The diagnostic workflow should follow this order: **confirm the right cluster and topic name → confirm the topic/partition exists → check leader and replica state → check metadata and the broker addresses the client is using → check permissions and retry configuration**.
 
-## 1. Phân biệt ba nhóm sự cố
+## 1. Distinguishing the three issue categories
 
-| Nhóm sự cố | Dấu hiệu thường gặp | Câu hỏi đầu tiên |
+| Issue category | Common symptoms | First question |
 |---|---|---|
-| Topic/partition không tồn tại | `UNKNOWN_TOPIC_OR_PARTITION`, `UnknownTopicOrPartitionException`, topic không xuất hiện trong danh sách | Topic có được tạo trên đúng cluster và đúng tên không? |
-| Metadata cũ hoặc không nhất quán | `NOT_LEADER_OR_FOLLOWER`, client tiếp tục gửi đến broker cũ, lỗi xuất hiện sau reassignment/restart | Client đã nhận metadata mới và kết nối được broker được quảng bá chưa? |
-| Leader chưa sẵn sàng | `LEADER_NOT_AVAILABLE`, partition unavailable, leader là `-1`/không có | Controller có thể bầu leader từ replica hợp lệ không? |
+| Missing topic/partition | `UNKNOWN_TOPIC_OR_PARTITION`, `UnknownTopicOrPartitionException`, topic does not appear in list | Was the topic created on the right cluster with the exact name? |
+| Stale or inconsistent metadata | `NOT_LEADER_OR_FOLLOWER`, client keeps sending to old broker, error appears after reassignment/restart | Has the client received fresh metadata and can it connect to the advertised broker? |
+| Unavailable leader | `LEADER_NOT_AVAILABLE`, partition unavailable, leader is `-1`/none | Can the controller elect a leader from an eligible replica? |
 
-Một số lỗi có thể xuất hiện trong giai đoạn chuyển tiếp. Ví dụ, ngay sau khi tạo topic, metadata chưa lan đến mọi broker hoặc leader election chưa hoàn tất; `UNKNOWN_TOPIC_OR_PARTITION` hay `LEADER_NOT_AVAILABLE` có thể chỉ là tạm thời. Nếu lỗi kéo dài, phải xác minh trạng thái cluster thay vì tăng retry vô hạn.
+Some errors can appear during transitions. For example, right after topic creation, metadata may not have propagated to every broker or leader election may not have completed; `UNKNOWN_TOPIC_OR_PARTITION` or `LEADER_NOT_AVAILABLE` may only be transient. If the error persists, verify cluster state instead of increasing retries indefinitely.
 
-## 2. Hiểu các error code quan trọng
+## 2. Understanding key error codes
 
-| Kafka error | Ý nghĩa | Hướng xử lý |
+| Kafka error | Meaning | Resolution approach |
 |---|---|---|
-| `UNKNOWN_TOPIC_OR_PARTITION` | Broker không nhận diện topic/partition trong request | Kiểm tra tên, cluster, topic creation, deletion/recreation và metadata |
-| `LEADER_NOT_AVAILABLE` | Partition hiện chưa có leader có thể phục vụ request | Kiểm tra leader election, controller, replica và broker availability |
-| `NOT_LEADER_OR_FOLLOWER` | Broker nhận request không còn là leader/follower hợp lệ cho partition đó | Client cần metadata mới; kiểm tra leader movement và advertised listener |
-| `BROKER_NOT_AVAILABLE` | Broker được tham chiếu không sẵn sàng | Kiểm tra process, network, listener và broker registration |
-| `TOPIC_AUTHORIZATION_FAILED` | Principal không có quyền thao tác topic | Kiểm tra ACL/principal; không xử lý như topic missing |
-| `INVALID_TOPIC_EXCEPTION` | Tên topic hoặc request topic không hợp lệ | Kiểm tra ký tự, độ dài và quy ước đặt tên |
-| `NOT_ENOUGH_REPLICAS` | ISR thấp hơn ngưỡng `min.insync.replicas` với write yêu cầu durability tương ứng | Khôi phục replica/ISR; không nhầm với thiếu leader |
-| `NOT_ENOUGH_REPLICAS_AFTER_APPEND` | Replica không đáp ứng điều kiện sau khi append | Kiểm tra ISR, replication và durability policy |
-| `REQUEST_TIMED_OUT` / network timeout | Request không hoàn tất trong thời gian chờ | Kiểm tra broker load, network, request latency và timeout |
+| `UNKNOWN_TOPIC_OR_PARTITION` | Broker does not recognize the topic/partition in the request | Check name, cluster, topic creation, deletion/recreation, and metadata |
+| `LEADER_NOT_AVAILABLE` | Partition currently has no leader to serve requests | Check leader election, controller, replicas, and broker availability |
+| `NOT_LEADER_OR_FOLLOWER` | Receiving broker is no longer a valid leader/follower for that partition | Client needs fresh metadata; check leader movement and advertised listener |
+| `BROKER_NOT_AVAILABLE` | Referenced broker is unavailable | Check process, network, listener, and broker registration |
+| `TOPIC_AUTHORIZATION_FAILED` | Principal lacks permission to operate on the topic | Check ACL/principal; do not treat as a missing topic |
+| `INVALID_TOPIC_EXCEPTION` | Topic name or topic request is invalid | Check characters, length, and naming conventions |
+| `NOT_ENOUGH_REPLICAS` | ISR is below `min.insync.replicas` threshold for writes requiring that durability | Restore replicas/ISR; do not confuse with missing leader |
+| `NOT_ENOUGH_REPLICAS_AFTER_APPEND` | Replicas failed to meet condition after append | Check ISR, replication, and durability policy |
+| `REQUEST_TIMED_OUT` / network timeout | Request did not complete within the wait window | Check broker load, network, request latency, and timeouts |
 
-`TOPIC_AUTHORIZATION_FAILED` khác `UNKNOWN_TOPIC_OR_PARTITION`. Nếu principal thiếu quyền, cần sửa ACL hoặc identity. Đừng tạo một topic khác cùng tên chỉ để né lỗi authorization.
+`TOPIC_AUTHORIZATION_FAILED` differs from `UNKNOWN_TOPIC_OR_PARTITION`. If the principal lacks permissions, fix the ACL or identity. Do not create another topic with the same name just to work around an authorization error.
 
-`NOT_ENOUGH_REPLICAS` cũng khác `LEADER_NOT_AVAILABLE`: partition có thể vẫn có leader nhưng số replica trong ISR không đủ để chấp nhận write `acks=all` theo `min.insync.replicas`.
+`NOT_ENOUGH_REPLICAS` also differs from `LEADER_NOT_AVAILABLE`: the partition may still have a leader, but the number of replicas in the ISR is insufficient to accept `acks=all` writes according to `min.insync.replicas`.
 
-## 3. Xác nhận client đang kết nối đúng cluster
+## 3. Confirming the client is connecting to the right cluster
 
-Một lỗi rất dễ bỏ qua là producer, consumer hoặc CLI đang dùng nhầm `bootstrap.servers`. Hai cluster có thể cùng có topic `orders` nhưng dữ liệu, partition count và ACL hoàn toàn khác nhau.
+An easily overlooked mistake is that the producer, consumer, or CLI is pointing to the wrong `bootstrap.servers`. Two clusters can both have a topic named `orders` while having completely different data, partition counts, and ACLs.
 
-Kiểm tra:
+Check:
 
-- Giá trị `bootstrap.servers` mà ứng dụng thực sự nạp sau khi resolve environment/profile/secret.
-- Cấu hình TLS/SASL và principal đang dùng.
-- DNS/IP của bootstrap broker và `advertised.listeners` mà broker trả về trong metadata.
-- Cluster ID để phân biệt môi trường nếu có quyền truy vấn.
-- Topic được tạo trên đúng môi trường: local, dev, staging, production hay DR.
+- The `bootstrap.servers` value actually loaded by the application after resolving environments, profiles, and secrets.
+- The TLS/SASL configuration and principal being used.
+- DNS/IP of the bootstrap brokers and the `advertised.listeners` returned by brokers in metadata.
+- The Cluster ID to distinguish environments if you have permission to query it.
+- That the topic was created in the right environment: local, dev, staging, production, or DR.
 
-Ví dụ kiểm tra cluster ID:
+Example checking the cluster ID:
 
 ```bash
 bin/kafka-cluster.sh cluster-id \
   --bootstrap-server broker-1.internal:9092
 ```
 
-Nếu lệnh CLI dùng endpoint khác với ứng dụng, kết quả CLI không chứng minh ứng dụng đang nhìn thấy cùng cluster. Đối chiếu cấu hình runtime của process, không chỉ file properties trên disk.
+If the CLI command uses a different endpoint than the application, CLI results do not prove the application sees the same cluster. Compare the runtime configuration of the process, not just properties files on disk.
 
-## 4. Xác minh topic có thực sự tồn tại
+## 4. Verifying the topic actually exists
 
-Liệt kê topic trên đúng cluster:
+List topics on the right cluster:
 
 ```bash
 bin/kafka-topics.sh \
@@ -63,7 +63,7 @@ bin/kafka-topics.sh \
   --list
 ```
 
-Describe topic cụ thể:
+Describe a specific topic:
 
 ```bash
 bin/kafka-topics.sh \
@@ -72,7 +72,7 @@ bin/kafka-topics.sh \
   --topic orders
 ```
 
-Kiểm tra unavailable partitions và under-replicated partitions:
+Check unavailable partitions and under-replicated partitions:
 
 ```bash
 bin/kafka-topics.sh \
@@ -84,21 +84,21 @@ bin/kafka-topics.sh \
   --describe --under-replicated-partitions
 ```
 
-Nếu topic không có trong `--list`:
+If the topic is missing from `--list`:
 
-1. Kiểm tra chính tả, dấu chấm/gạch ngang, chữ hoa/thường và suffix môi trường.
-2. Kiểm tra lệnh có trỏ đúng cluster không.
-3. Kiểm tra topic đã được tạo thành công chưa và có bị xóa gần đây không.
-4. Kiểm tra principal có quyền `DESCRIBE`/`CREATE` cần thiết không.
-5. Kiểm tra auto topic creation có được bật hay không; không dựa vào nó như cơ chế provision production.
+1. Check spelling, dots/hyphens, letter case, and environment suffixes.
+2. Check that the command points to the right cluster.
+3. Check whether the topic was created successfully and whether it was deleted recently.
+4. Check whether the principal has the required `DESCRIBE`/`CREATE` permissions.
+5. Check whether auto topic creation is enabled; do not rely on it as a production provisioning mechanism.
 
-Lưu ý: khả năng liệt kê/describe topic phụ thuộc ACL và cấu hình authorizer. Khi kết quả CLI không rõ ràng, dùng principal vận hành có quyền phù hợp để xác minh và xem log authorization. Không kết luận topic chắc chắn không tồn tại chỉ từ một truy vấn bị từ chối.
+Note: the ability to list/describe topics depends on ACLs and authorizer configuration. When CLI output is unclear, use an operations principal with appropriate permissions to verify and inspect authorization logs. Do not conclude a topic definitely does not exist solely from a denied query.
 
-## 5. Tạo topic tường minh thay vì trông chờ auto-create
+## 5. Creating topics explicitly instead of relying on auto-create
 
-Trong production, nên quản lý topic qua provisioning hoặc AdminClient với partition count, replication factor và config đã được duyệt. Auto topic creation có thể tạo topic sai partition/RF/config do broker defaults; tên gõ sai cũng có thể vô tình tạo một topic rác.
+In production, topics should be managed via provisioning or `AdminClient` with approved partition counts, replication factors, and configs. Auto topic creation can create topics with the wrong partitions/RF/configs based on broker defaults; a typo in a topic name can also accidentally create a junk topic.
 
-Ví dụ tạo topic bằng CLI:
+Example creating a topic via CLI:
 
 ```bash
 bin/kafka-topics.sh \
@@ -111,9 +111,9 @@ bin/kafka-topics.sh \
   --config cleanup.policy=delete
 ```
 
-Chỉ chạy lệnh create sau khi xác nhận topic chưa tồn tại và cấu hình trên phù hợp với policy môi trường. Nếu broker có ít hơn ba broker khả dụng, replication factor 3 không thể được đáp ứng.
+Only run the create command after confirming the topic does not exist and the configuration above matches environment policy. If fewer than three brokers are available, a replication factor of 3 cannot be satisfied.
 
-Trong ứng dụng Java, có thể tạo topic qua AdminClient:
+In a Java application, topics can be created via `AdminClient`:
 
 ```java
 Properties adminProps = new Properties();
@@ -131,27 +131,27 @@ try (AdminClient admin = AdminClient.create(adminProps)) {
 }
 ```
 
-Nếu topic đã tồn tại, `createTopics` có thể trả `TopicExistsException`. Đây là trạng thái cần xử lý có chủ đích: describe và xác nhận partition/config hiện tại có đúng không. Không bắt mọi exception rồi bỏ qua.
+If the topic already exists, `createTopics` may return `TopicExistsException`. This is a state that should be handled intentionally: describe the topic and confirm the current partition count and configs are right. Do not catch all exceptions and ignore them.
 
-Với consumer, `allow.auto.create.topics` và broker `auto.create.topics.enable` có thể ảnh hưởng việc topic chưa tồn tại có được tự tạo khi metadata request hay không. Hãy kiểm soát rõ trong môi trường production; topic provisioning nên là trách nhiệm có chủ sở hữu.
+For consumers, `allow.auto.create.topics` and broker `auto.create.topics.enable` can affect whether a non-existent topic is auto-created during metadata requests. Control this explicitly in production; topic provisioning should have a clear owner.
 
-## 6. Phân biệt topic missing với topic vừa tạo nhưng chưa sẵn sàng
+## 6. Distinguishing a missing topic from a newly created but not-yet-ready topic
 
-Sau khi `CreateTopics` trả thành công, các thao tác metadata, assignment và leader election vẫn có thể cần thời gian hoàn tất. Producer/consumer khởi động ngay lập tức có thể gặp lỗi tạm thời.
+After `CreateTopics` returns success, metadata propagation, assignment, and leader election may still take time to complete. Producers/consumers starting immediately may encounter transient errors.
 
-Một topic được xem là sẵn sàng cho workload khi:
+A topic is considered ready for workload when:
 
-- Topic xuất hiện trong metadata trên đúng cluster.
-- Số partition đúng như dự kiến.
-- Mỗi partition có leader hợp lệ.
-- Replica assignment và ISR đáp ứng yêu cầu của workload.
-- Client kết nối được các broker được quảng bá trong metadata.
+- The topic appears in metadata on the right cluster.
+- The partition count matches expectations.
+- Every partition has a valid leader.
+- Replica assignment and ISR meet the workload's requirements.
+- Clients can connect to the brokers advertised in metadata.
 
-Không chỉ kiểm tra topic tồn tại. Một topic có thể tồn tại nhưng một hoặc nhiều partition chưa có leader; producer chỉ ghi được vào partition có leader sẵn sàng.
+Do not only check whether the topic exists. A topic can exist while one or more partitions have no leader yet; producers can only write to partitions with an available leader.
 
-### Chờ leader bằng AdminClient
+### Waiting for leaders with AdminClient
 
-Ví dụ helper polling có deadline. Nó chỉ coi lỗi `UNKNOWN_TOPIC_OR_PARTITION` là tạm thời trong cửa sổ chờ; các lỗi authorization hoặc cấu hình khác phải được ném ra để điều tra.
+Example of a polling helper with a deadline. It only treats `UNKNOWN_TOPIC_OR_PARTITION` as transient during the wait window; other authorization or configuration errors must be thrown for investigation.
 
 ```java
 static TopicDescription awaitTopicLeaders(
@@ -189,20 +189,20 @@ static TopicDescription awaitTopicLeaders(
 }
 ```
 
-Đây là ví dụ Java minh họa; cần import các class Kafka và Java tương ứng. Trong môi trường có request timeout ngắn, điều chỉnh thời gian chờ của từng `get()` để không vượt deadline tổng quá nhiều. Nếu topic không xuất hiện trước deadline, kiểm tra lại provision và cluster thay vì tăng timeout liên tục.
+This is an illustrative Java example; import the corresponding Kafka and Java classes. In environments with short request timeouts, adjust each `get()` wait duration so it does not overshoot the overall deadline too much. If the topic does not appear before the deadline, inspect provisioning and the cluster instead of continuously increasing the timeout.
 
-## 7. Chẩn đoán `LEADER_NOT_AVAILABLE`
+## 7. Diagnosing `LEADER_NOT_AVAILABLE`
 
-`LEADER_NOT_AVAILABLE` cho biết partition chưa có leader có thể nhận request. Nó thường xuất hiện trong các tình huống:
+`LEADER_NOT_AVAILABLE` indicates that a partition does not currently have a leader capable of serving requests. It commonly appears in these situations:
 
-- Topic/partition vừa được tạo và leader election chưa hoàn tất.
-- Broker đang restart hoặc vừa rời cluster.
-- Controller đang bầu leader hoặc cập nhật metadata.
-- Không còn replica hợp lệ trong ISR để bầu leader theo policy hiện tại.
-- Partition offline do disk/log directory lỗi hoặc replica không thể khởi động.
-- KRaft controller quorum mất majority hoặc metadata propagation bị gián đoạn.
+- The topic/partition was just created and leader election has not completed yet.
+- A broker is restarting or has just left the cluster.
+- The controller is electing a leader or updating metadata.
+- No eligible replica remains in the ISR to elect a leader under the current policy.
+- The partition is offline due to a disk/log directory error or a replica failing to start.
+- The KRaft controller quorum lost majority or metadata propagation is disrupted.
 
-Kiểm tra partition cụ thể:
+Inspect the specific partition:
 
 ```bash
 bin/kafka-topics.sh \
@@ -210,19 +210,19 @@ bin/kafka-topics.sh \
   --describe --topic orders
 ```
 
-Output có các trường `Leader`, `Replicas`, `Isr`. Nếu `Leader: -1`, partition chưa có leader. So sánh replicas và ISR:
+The output contains `Leader`, `Replicas`, and `Isr` fields. If `Leader: -1`, the partition has no leader. Compare replicas and ISR:
 
-- Replica có trong ISR và broker đang online: điều tra controller election/metadata update.
-- Replica được assign nhưng không nằm trong ISR: điều tra replica fetch, disk, network và broker log.
-- Không có replica khả dụng: partition có thể offline; cần khôi phục broker/replica hoặc làm theo recovery procedure đã phê duyệt.
+- Replica is in ISR and broker is online: investigate controller election/metadata updates.
+- Replica is assigned but not in ISR: investigate replica fetch, disk, network, and broker logs.
+- No available replica: the partition may be offline; restore the broker/replica or follow an approved recovery procedure.
 
-Một partition under-replicated vẫn có thể có leader và phục vụ read/write. `UnderReplicatedPartitions > 0` không đồng nghĩa `Leader: -1`. Ngược lại, partition offline là vấn đề availability nghiêm trọng hơn.
+An under-replicated partition can still have a leader and serve reads/writes. `UnderReplicatedPartitions > 0` does not mean `Leader: -1`. Conversely, an offline partition is a much more severe availability issue.
 
-## 8. Kiểm tra controller và metadata quorum
+## 8. Checking the controller and metadata quorum
 
-### Cluster KRaft
+### KRaft cluster
 
-Với KRaft, kiểm tra controller quorum:
+With KRaft, inspect the controller quorum:
 
 ```bash
 bin/kafka-metadata-quorum.sh \
@@ -234,81 +234,81 @@ bin/kafka-metadata-quorum.sh \
   describe --replication
 ```
 
-Xem xét:
+Check:
 
-- Có controller leader hợp lệ không?
-- Voter hiện tại có đủ majority không?
-- High watermark có tiến triển không?
-- Follower metadata log có lag lớn không?
-- Controller log có lỗi election, storage hoặc network không?
+- Is there a valid controller leader?
+- Do current voters have a majority?
+- Is the high watermark advancing?
+- Is there significant lag in the follower metadata log?
+- Do controller logs show election, storage, or network errors?
 
-Nếu quorum mất majority, metadata operation và leader coordination có thể bị ảnh hưởng. Khôi phục controller voter/quorum trước khi cố gắng tạo topic hoặc ép leader election.
+If the quorum loses majority, metadata operations and leader coordination can be impacted. Restore controller voters/quorum before attempting to create topics or force leader elections.
 
-### Cluster ZooKeeper mode
+### ZooKeeper mode cluster
 
-Với Kafka cũ còn dùng ZooKeeper, kiểm tra broker controller đang active, kết nối ZooKeeper ensemble và log election/controller. Dùng quy trình phù hợp với phiên bản; không chạy `kafka-metadata-quorum.sh` trên cluster ZooKeeper mode.
+With older Kafka still using ZooKeeper, check the active controller broker, ZooKeeper ensemble connectivity, and election/controller logs. Use the procedure appropriate for that version; do not run `kafka-metadata-quorum.sh` against a ZooKeeper mode cluster.
 
-## 9. Chẩn đoán `NOT_LEADER_OR_FOLLOWER` và metadata cũ
+## 9. Diagnosing `NOT_LEADER_OR_FOLLOWER` and stale metadata
 
-Lỗi này thường xuất hiện khi client gửi request tới broker dựa trên metadata cũ trong khi leadership hoặc replica assignment đã thay đổi.
+This error usually appears when a client sends a request to a broker based on stale metadata after leadership or replica assignment has changed.
 
-Các tình huống thường gặp:
+Common situations:
 
-- Partition leader vừa chuyển do broker restart hoặc failure.
-- Partition reassignment vừa hoàn tất hoặc đang diễn ra.
-- Controller đã cập nhật metadata nhưng client chưa refresh.
-- Client kết nối được bootstrap broker nhưng không kết nối được địa chỉ broker leader trong metadata.
-- `advertised.listeners` trả hostname/IP/port không thể truy cập từ mạng client.
-- DNS, load balancer hoặc firewall đưa client đến endpoint không đúng.
+- The partition leader recently moved due to a broker restart or failure.
+- Partition reassignment recently completed or is in progress.
+- The controller updated metadata, but the client has not refreshed yet.
+- The client can reach the bootstrap broker, but cannot reach the leader broker address in metadata.
+- `advertised.listeners` returns a hostname/IP/port unreachable from the client network.
+- DNS, a load balancer, or a firewall routes the client to the wrong endpoint.
 
-Kafka producer và consumer chuẩn có cơ chế metadata refresh và retry cho nhiều lỗi transient. Nếu lỗi xuất hiện ngắn sau leader movement rồi biến mất, có thể đó là quá trình bình thường. Nếu lặp lại kéo dài:
+Standard Kafka producers and consumers have metadata refresh and retry mechanisms for many transient errors. If the error appears briefly after leader movement and disappears, that may be normal behavior. If it repeats persistently:
 
-1. Kiểm tra leader hiện tại bằng `kafka-topics --describe`.
-2. Xác định broker client đang kết nối và broker leader mà metadata quảng bá.
-3. Kiểm tra `advertised.listeners` trên broker leader.
-4. Từ chính host/container chạy client, kiểm tra DNS, TCP và TLS tới advertised endpoint.
-5. Kiểm tra log broker/controller và trạng thái reassignment.
-6. Chỉ sau đó mới xem xét metadata refresh/reconnect hoặc restart client.
+1. Check the current leader with `kafka-topics --describe`.
+2. Identify the broker the client is connecting to and the leader broker advertised in metadata.
+3. Check `advertised.listeners` on the leader broker.
+4. From the exact host/container running the client, test DNS, TCP, and TLS to the advertised endpoint.
+5. Check broker/controller logs and reassignment status.
+6. Only then consider metadata refresh/reconnect or restarting the client.
 
-Bootstrap server chỉ là điểm vào để client lấy metadata. Client sau đó kết nối trực tiếp tới broker được quảng bá trong metadata. Vì vậy, bootstrap port hoạt động không chứng minh mọi broker endpoint đều truy cập được.
+Bootstrap servers are only an entry point for the client to fetch metadata. The client then connects directly to the brokers advertised in metadata. Therefore, a working bootstrap port does not prove all broker endpoints are reachable.
 
-## 10. Producer biểu hiện lỗi như thế nào?
+## 10. How producers manifest these errors
 
-Producer cần metadata để biết partition leader trước khi gửi record. Khi topic hoặc leader chưa sẵn sàng, ứng dụng có thể gặp:
+A producer needs metadata to know the partition leader before sending records. When a topic or leader is not ready, the application may encounter:
 
-- `send()` chờ metadata hoặc buffer trong thời gian giới hạn bởi `max.block.ms`.
-- Future/callback hoàn tất với lỗi retriable như leader unavailable hoặc not leader.
-- Request timeout/network exception nếu broker không phản hồi.
-- Callback thành công sau khi client refresh metadata và retry thành công.
+- `send()` waiting for metadata or buffer space up to `max.block.ms`.
+- Future/callback completing with retriable errors such as leader unavailable or not leader.
+- Request timeout/network exception if the broker does not respond.
+- Callback succeeding after the client refreshes metadata and retries successfully.
 
-Producer cần phân biệt lỗi transient với lỗi cấu hình vĩnh viễn. Không retry vô hạn với topic sai tên, authorization failure hoặc invalid topic.
+Producers must distinguish transient errors from permanent configuration errors. Do not retry indefinitely on a misspelled topic name, authorization failure, or invalid topic.
 
-### Cấu hình producer cần xem
+### Producer configs to review
 
-| Cấu hình | Tác động |
+| Config | Impact |
 |---|---|
-| `bootstrap.servers` | Endpoint ban đầu để lấy metadata |
-| `max.block.ms` | Thời gian tối đa `send()`/`partitionsFor()` có thể chờ metadata hoặc buffer |
-| `request.timeout.ms` | Thời gian chờ phản hồi request |
-| `delivery.timeout.ms` | Giới hạn tổng thời gian delivery, bao gồm retry và chờ acknowledgement |
-| `retry.backoff.ms` / `retry.backoff.max.ms` | Khoảng nghỉ giữa các lần retry |
-| `metadata.max.age.ms` | Chu kỳ tối đa trước khi client chủ động refresh metadata định kỳ |
-| `acks` | Điều kiện acknowledgement của broker |
+| `bootstrap.servers` | Initial endpoints for fetching metadata |
+| `max.block.ms` | Maximum time `send()`/`partitionsFor()` can wait for metadata or buffer space |
+| `request.timeout.ms` | Time to wait for a request response |
+| `delivery.timeout.ms` | Total delivery time limit, including retries and awaiting acknowledgement |
+| `retry.backoff.ms` / `retry.backoff.max.ms` | Pause interval between retries |
+| `metadata.max.age.ms` | Maximum interval before the client proactively refreshes metadata periodically |
+| `acks` | Broker acknowledgement condition |
 
-Không tăng tất cả timeout lên rất lớn để che một partition không có leader. Trước hết phải tìm nguyên nhân leader unavailable. Với producer idempotent, giữ cấu hình tương thích và không tự viết vòng lặp gửi lại một event như một record mới nếu chưa có event ID/deduplication.
+Do not increase all timeouts to huge values to hide a partition without a leader. First find the cause of the unavailable leader. With an idempotent producer, keep compatible settings and do not write your own loop resending an event as a new record if you lack an event ID/deduplication.
 
-## 11. Consumer biểu hiện lỗi như thế nào?
+## 11. How consumers manifest these errors
 
-Consumer có thể subscribe thành công nhưng không nhận record vì:
+A consumer may subscribe successfully yet receive no records because:
 
-- Topic chưa tồn tại hoặc subscription pattern chưa match.
-- Partition chưa có leader hoặc broker leader không truy cập được.
-- Consumer group chưa hoàn tất join/rebalance.
-- Consumer được assign partition nhưng offset đang ở cuối log (`latest`).
-- Group có committed offset cũ nên `auto.offset.reset` không được áp dụng.
-- ACL không cho phép `DESCRIBE` hoặc `READ`.
+- The topic does not exist yet or the subscription pattern does not match.
+- The partition has no leader or the leader broker is unreachable.
+- The consumer group has not finished joining/rebalancing.
+- The consumer is assigned partitions, but the offset is at the end of the log (`latest`).
+- The group already has committed offsets, so `auto.offset.reset` does not apply.
+- ACLs do not allow `DESCRIBE` or `READ`.
 
-Kiểm tra group:
+Inspect the group:
 
 ```bash
 bin/kafka-consumer-groups.sh \
@@ -316,15 +316,15 @@ bin/kafka-consumer-groups.sh \
   --describe --group order-service
 ```
 
-Đối chiếu `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG` và partition assignment. Nếu topic vừa được tạo, xác minh partition đã có leader trước khi kết luận consumer bị treo.
+Compare `CURRENT-OFFSET`, `LOG-END-OFFSET`, `LAG`, and partition assignment. If the topic was just created, verify that partitions have leaders before concluding the consumer is stuck.
 
-Với `auto.offset.reset=earliest`, consumer chỉ bắt đầu từ earliest khi group chưa có committed offset hợp lệ. Đổi từ `latest` sang `earliest` không làm group đã có offset tự quay về đầu. Để test/replay, dùng group ID riêng hoặc reset offset theo quy trình có kiểm soát.
+With `auto.offset.reset=earliest`, a consumer only starts from earliest when the group has no valid committed offset. Changing from `latest` to `earliest` does not automatically rewind a group that already has offsets. For testing/replay, use a separate group ID or reset offsets via a controlled procedure.
 
-## 12. Kiểm tra advertised listener từ mạng client
+## 12. Checking advertised listeners from the client network
 
-Một nguyên nhân phổ biến của metadata stale-like errors là broker trả địa chỉ leader không thể truy cập từ client. Ví dụ broker quảng bá `broker-2.internal:9092` nhưng container ứng dụng chỉ phân giải được tên DNS khác.
+A common cause of stale-metadata-like errors is that the broker returns a leader address unreachable from the client. For example, the broker advertises `broker-2.internal:9092`, but the application container can only resolve a different DNS name.
 
-Kiểm tra cấu hình broker:
+Check broker config:
 
 ```properties
 listeners=INTERNAL://0.0.0.0:9092
@@ -333,55 +333,55 @@ listener.security.protocol.map=INTERNAL:SASL_SSL
 inter.broker.listener.name=INTERNAL
 ```
 
-Từ host/container ứng dụng, kiểm tra:
+From the application host/container, check:
 
 ```bash
 getent hosts broker-2.internal
 nc -vz broker-2.internal 9092
 ```
 
-Trên Windows có thể dùng:
+On Windows you can use:
 
 ```powershell
 Resolve-DnsName broker-2.internal
 Test-NetConnection broker-2.internal -Port 9092
 ```
 
-Nếu DNS/TCP không thông, kiểm tra routing, firewall, service discovery, NAT và listener mapping. Với TLS, xác minh certificate SAN khớp hostname advertised và truststore của client. Không sửa `advertised.listeners` thành `localhost` nếu client chạy ở host/container khác.
+If DNS/TCP fails, check routing, firewalls, service discovery, NAT, and listener mapping. For TLS, verify the certificate SAN matches the advertised hostname and check the client's truststore. Do not change `advertised.listeners` to `localhost` if clients run on a different host/container.
 
-## 13. Xử lý topic vừa bị xóa rồi tạo lại
+## 13. Handling a topic that was recently deleted and recreated
 
-Xóa và tạo lại topic cùng tên có thể gây nhầm lẫn:
+Deleting and recreating a topic with the same name can cause confusion:
 
-- Topic mới có topic ID khác topic cũ.
-- Partition count, replica assignment hoặc config có thể khác.
-- Client còn metadata cache của topic/partition cũ trong một khoảng thời gian.
-- Consumer group vẫn có committed offset theo topic-partition identity/name semantics; việc tái sử dụng tên có thể làm test/ứng dụng hiểu sai vị trí đọc.
+- The new topic has a different topic ID than the old topic.
+- Partition count, replica assignment, or configs may differ.
+- Clients may still hold cached metadata for the old topic/partitions for a period of time.
+- Consumer groups still have committed offsets tied to topic-partition identity/name semantics; reusing a name can cause tests/applications to misread the starting position.
 
-Nếu topic vừa được recreate:
+If a topic was recently recreated:
 
-1. Xác nhận topic mới đã được tạo trên đúng cluster.
-2. Describe partition count, leader, replicas và config.
-3. Đợi metadata và leader ổn định.
-4. Kiểm tra group offset có cần reset hay phải dùng group mới.
-5. Xác minh producer/consumer đang truy cập đúng topic mới.
+1. Confirm the new topic was created on the right cluster.
+2. Describe partition count, leader, replicas, and configs.
+3. Wait for metadata and leaders to stabilize.
+4. Check whether group offsets need resetting or whether a new group must be used.
+5. Verify producers/consumers are accessing the new topic properly.
 
-Trong test, ưu tiên tên topic duy nhất cho mỗi run thay vì liên tục xóa rồi tạo lại cùng tên. Trong production, không xóa/recreate topic để “refresh metadata” khi chưa đánh giá tác động retention, offsets và consumer state.
+In tests, prefer unique topic names per run instead of repeatedly deleting and recreating the same name. In production, do not delete/recreate a topic to "refresh metadata" without evaluating the impact on retention, offsets, and consumer state.
 
-## 14. Retry có giới hạn và backoff
+## 14. Bounded retries and backoff
 
-Lỗi leader election ngay sau broker restart có thể transient. Client Kafka chuẩn tự refresh metadata và retry nhiều lỗi retriable. Ứng dụng chỉ nên thêm retry ở tầng business khi cần xử lý thao tác cấp cao, với giới hạn rõ ràng.
+Leader election errors right after a broker restart can be transient. Standard Kafka clients automatically refresh metadata and retry many retriable errors. Applications should only add business-layer retries when needed for higher-level operations, with clear bounds.
 
-Một policy retry an toàn thường có:
+A safe retry policy typically includes:
 
-- Chỉ retry lỗi transient/retriable.
-- Exponential backoff có jitter để tránh nhiều client retry đồng thời.
-- Deadline tổng và số lần thử tối đa.
-- Không retry authorization, invalid topic hoặc lỗi cấu hình vĩnh viễn.
-- Log topic, partition, broker, error code và attempt number.
-- Sau khi hết retry, đưa lỗi vào luồng xử lý/alert phù hợp thay vì bỏ qua.
+- Only retrying transient/retriable errors.
+- Exponential backoff with jitter to avoid many clients retrying simultaneously.
+- An overall deadline and maximum attempt count.
+- Never retrying authorization, invalid topic, or permanent configuration errors.
+- Logging topic, partition, broker, error code, and attempt number.
+- Routing failures to an appropriate handling/alerting flow after exhausting retries rather than ignoring them.
 
-Ví dụ pseudocode:
+Pseudocode example:
 
 ```java
 for (int attempt = 1; attempt <= maxAttempts; attempt++) {
@@ -397,52 +397,52 @@ for (int attempt = 1; attempt <= maxAttempts; attempt++) {
 }
 ```
 
-Đây là pseudocode cho thao tác cấp ứng dụng; không bọc mọi `KafkaException` vào cùng một retry loop. Nếu producer đã gửi nhưng client timeout trước khi nhận acknowledgement, gửi lại như event mới có thể tạo duplicate. Dùng idempotent producer cho retry protocol và event ID/idempotent consumer cho retry ở business layer.
+This is pseudocode for application-level operations; do not wrap every `KafkaException` in the same retry loop. If a producer already sent a record and the client timed out before receiving the acknowledgement, resending it as a new event can create duplicates. Use an idempotent producer for protocol retries and an event ID/idempotent consumer for business-layer retries.
 
-## 15. Quy trình chẩn đoán theo triệu chứng
+## 15. Symptom-driven diagnostic workflow
 
-| Triệu chứng | Kiểm tra đầu tiên | Bước tiếp theo |
+| Symptom | First check | Next step |
 |---|---|---|
-| `UnknownTopicOrPartitionException` ngay khi startup | Cluster endpoint và tên topic | Provision topic, kiểm tra ACL, chờ metadata nếu topic vừa tạo |
-| `LEADER_NOT_AVAILABLE` kéo dài | `Leader: -1`, unavailable partitions | Kiểm tra controller, broker, ISR và log election |
-| `NOT_LEADER_OR_FOLLOWER` sau restart | Leader hiện tại và client metadata | Kiểm tra advertised listener/DNS/network, để client refresh metadata |
-| Producer `send()` timeout | `max.block.ms`, callback error, broker request latency | Kiểm tra metadata, buffer pressure và leader endpoint |
-| Consumer subscribe nhưng không có record | Topic/partition, group assignment, offset | Kiểm tra `earliest/latest`, committed offset, ACL và lag |
-| `NOT_ENOUGH_REPLICAS` | ISR count và `min.insync.replicas` | Khôi phục follower replication, không ép leader mới tùy tiện |
-| Topic có leader nhưng một broker không truy cập được | Advertised endpoint từ client network | Sửa DNS, listener, firewall hoặc TLS |
-| Chỉ một số partition lỗi | Partition-specific leader/replica state | So sánh log directory và broker đang giữ replica đó |
+| `UnknownTopicOrPartitionException` at startup | Cluster endpoint and topic name | Provision topic, check ACLs, wait for metadata if topic was just created |
+| Persistent `LEADER_NOT_AVAILABLE` | `Leader: -1`, unavailable partitions | Check controller, brokers, ISR, and election logs |
+| `NOT_LEADER_OR_FOLLOWER` after restart | Current leader and client metadata | Check advertised listener/DNS/network, allow client to refresh metadata |
+| Producer `send()` timeout | `max.block.ms`, callback error, broker request latency | Check metadata, buffer pressure, and leader endpoint |
+| Consumer subscribed but gets no records | Topic/partition, group assignment, offsets | Check `earliest/latest`, committed offset, ACLs, and lag |
+| `NOT_ENOUGH_REPLICAS` | ISR count and `min.insync.replicas` | Restore follower replication, do not arbitrarily force a new leader |
+| Topic has leader, but one broker is unreachable | Advertised endpoint from client network | Fix DNS, listener, firewall, or TLS |
+| Only some partitions fail | Partition-specific leader/replica state | Compare log directories and the broker holding that replica |
 
-## 16. Những thao tác không nên dùng để chữa cháy
+## 16. Firefighting actions to avoid
 
-- Không tạo topic mới với tên gần giống chỉ để né `UNKNOWN_TOPIC_OR_PARTITION` trước khi xác nhận typo/cluster.
-- Không bật auto topic creation trên production để che lỗi provisioning.
-- Không restart toàn bộ broker khi chỉ một partition đang chuyển leader.
-- Không bật `unclean.leader.election.enable` chỉ để làm partition có leader mà chưa chấp nhận nguy cơ mất dữ liệu.
-- Không xóa log directory hoặc format storage để xử lý metadata stale.
-- Không reset consumer group offset nếu chưa xác định chính xác group, topic và partition cần reset.
-- Không retry vô hạn với authorization hoặc invalid topic.
-- Không tăng timeout đến hàng phút/hàng giờ mà không có deadline và alert.
-- Không coi under-replicated partition là offline partition; phân biệt replica lag với không có leader.
+- Do not create a new topic with a similar name just to bypass `UNKNOWN_TOPIC_OR_PARTITION` before confirming typos/cluster.
+- Do not enable auto topic creation in production to mask provisioning gaps.
+- Do not restart all brokers when only one partition is moving leadership.
+- Do not enable `unclean.leader.election.enable` just to give a partition a leader without accepting the risk of data loss.
+- Do not delete log directories or format storage to fix stale metadata.
+- Do not reset consumer group offsets without identifying the exact group, topic, and partitions to reset.
+- Do not retry indefinitely on authorization or invalid topic errors.
+- Do not raise timeouts to minutes/hours without deadlines and alerts.
+- Do not treat an under-replicated partition as an offline partition; distinguish replica lag from having no leader.
 
-Unclean leader election có thể chọn replica ngoài ISR và làm mất các record đã được leader cũ xác nhận nhưng chưa replicate. Đây là quyết định availability so với durability, chỉ thực hiện theo recovery plan đã phê duyệt.
+Unclean leader election can pick an out-of-ISR replica and lose records previously acknowledged by the old leader that were not yet replicated. This is an availability-versus-durability tradeoff and must only be performed under an approved recovery plan.
 
-## 17. Checklist xử lý sự cố
+## 17. Incident handling checklist
 
-- [ ] Xác nhận `bootstrap.servers`, cluster ID và principal của ứng dụng.
-- [ ] Xác minh tên topic và partition trên đúng cluster.
-- [ ] Kiểm tra ACL/authorization trước khi kết luận topic missing.
-- [ ] Describe topic, leader, replicas và ISR.
-- [ ] Phân biệt unavailable partition với under-replicated partition.
-- [ ] Với KRaft, kiểm tra controller quorum leader, majority và metadata replication.
-- [ ] Với ZooKeeper mode, kiểm tra active controller và ZooKeeper connectivity.
-- [ ] Kiểm tra advertised listener, DNS, TCP, TLS từ chính client host/container.
-- [ ] Xem log broker/controller tại thời điểm lỗi.
-- [ ] Kiểm tra consumer group assignment và committed offset nếu consumer không đọc.
-- [ ] Chỉ retry lỗi transient với backoff và deadline.
-- [ ] Không reset offset, xóa topic hoặc bật unclean election khi chưa có đánh giá dữ liệu.
-- [ ] Sau khi phục hồi, xác minh producer ack, consumer progress, ISR và error rate trở lại baseline.
+- [ ] Confirm `bootstrap.servers`, cluster ID, and application principal.
+- [ ] Verify topic name and partitions on the right cluster.
+- [ ] Check ACLs/authorization before concluding a topic is missing.
+- [ ] Describe topic, leader, replicas, and ISR.
+- [ ] Distinguish unavailable partitions from under-replicated partitions.
+- [ ] For KRaft, check controller quorum leader, majority, and metadata replication.
+- [ ] For ZooKeeper mode, check active controller and ZooKeeper connectivity.
+- [ ] Test advertised listeners, DNS, TCP, and TLS from the actual client host/container.
+- [ ] Inspect broker/controller logs at the time of the error.
+- [ ] Check consumer group assignment and committed offsets if the consumer is not reading.
+- [ ] Only retry transient errors with backoff and a deadline.
+- [ ] Do not reset offsets, delete topics, or enable unclean election without a data impact assessment.
+- [ ] After recovery, verify producer acks, consumer progress, ISR, and error rates return to baseline.
 
-## Tài liệu tham khảo
+## References
 
 - [Apache Kafka Protocol — Error Codes](https://kafka.apache.org/protocol)
 - [Apache Kafka Admin API](https://kafka.apache.org/documentation/#adminapi)
@@ -451,4 +451,4 @@ Unclean leader election có thể chọn replica ngoài ISR và làm mất các 
 - [Apache Kafka Operations — Basic Kafka Operations](https://kafka.apache.org/documentation/#basic_ops)
 - [Apache Kafka KRaft Operations](https://kafka.apache.org/documentation/#kraft)
 
-Khi gặp topic missing, metadata stale hoặc leader chưa sẵn sàng, hãy xác minh theo lớp: cluster và tên topic, topic/partition metadata, leader/ISR/controller, rồi mới đến client cache và network endpoint. `UNKNOWN_TOPIC_OR_PARTITION`, `NOT_LEADER_OR_FOLLOWER` và `LEADER_NOT_AVAILABLE` có thể xuất hiện trong giai đoạn chuyển tiếp nhưng không có cùng cách khắc phục. Tạo topic tường minh, chờ leader bằng deadline, kiểm tra advertised listeners và chỉ retry lỗi transient sẽ giúp khôi phục đúng nguyên nhân mà không làm mất dữ liệu hoặc che giấu lỗi cấu hình.
+When encountering missing topics, stale metadata, or unavailable leaders, verify layer by layer: cluster and topic name, topic/partition metadata, leader/ISR/controller, and then client cache and network endpoints. `UNKNOWN_TOPIC_OR_PARTITION`, `NOT_LEADER_OR_FOLLOWER`, and `LEADER_NOT_AVAILABLE` can appear during transitions, but they do not share the same fix. Provisioning topics explicitly, waiting for leaders with a deadline, checking advertised listeners, and retrying only transient errors will help recover the root cause without losing data or masking configuration bugs.

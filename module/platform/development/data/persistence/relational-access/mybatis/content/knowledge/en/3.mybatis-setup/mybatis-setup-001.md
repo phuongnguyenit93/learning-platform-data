@@ -1,130 +1,130 @@
-# Lựa chọn MyBatis, JDBC driver và thư viện kết nối tương thích
+# Choosing Compatible MyBatis, JDBC Driver, and Connection Libraries
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Để dùng MyBatis, chỉ thêm một dependency vào dự án là chưa đủ. Ứng dụng còn cần JDBC driver phù hợp với hệ quản trị, một nguồn cấp connection và, nếu sử dụng Spring, lớp tích hợp tương thích với nền tảng đang chạy.
+To use MyBatis, simply adding one dependency to a project is not enough. The application also needs a JDBC driver matching the database management system, a source of connections, and, if Spring is used, an integration layer compatible with the running platform.
 
-Bài thuộc chương **Thiết lập** của module **MYBATIS**. Việc chọn đúng bộ thư viện tạo nền tảng cho quá trình chủ động viết SQL, gắn tham số, ánh xạ kết quả, quản lý giao dịch và học tiếp Mapper, `SqlSession`, `resultMap`, SQL động, `TypeHandler`, cache, batch và Spring Boot.
+This lesson belongs to the **Setup** chapter of the **MYBATIS** module. Selecting the right set of libraries establishes the foundation for actively writing SQL, binding parameters, mapping results, managing transactions, and continuing with Mappers, `SqlSession`, `resultMap`, dynamic SQL, `TypeHandler`, caching, batching, and Spring Boot.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-- Phân biệt MyBatis core, JDBC driver, connection pool và thư viện tích hợp Spring.
-- Lập bảng tương thích dựa trên JDK chạy thực tế, framework và phiên bản máy chủ cơ sở dữ liệu.
-- Chọn dependency theo hai hướng: Java thuần hoặc Spring Boot.
-- Nhận biết phạm vi dependency cần có khi biên dịch và khi chạy.
-- Xác minh kết nối theo từng lớp thay vì thay phiên bản thư viện theo phỏng đoán.
+- Distinguish between MyBatis core, JDBC drivers, connection pools, and Spring integration libraries.
+- Build a compatibility table based on the actual runtime JDK, framework, and database server version.
+- Choose dependencies using two approaches: plain Java or Spring Boot.
+- Identify the dependency scopes required at compile time and runtime.
+- Verify connectivity layer by layer instead of guessing and swapping library versions.
 
-## 1. Mỗi thư viện giải quyết một công việc riêng
+## 1. Each Library Solves a Distinct Job
 
 ```mermaid
 flowchart TD
-    A[Ứng dụng Java và Mapper] --> B[MyBatis core]
-    S[Tích hợp MyBatis với Spring nếu sử dụng] --> B
+    A[Java Application and Mappers] --> B[MyBatis core]
+    S[MyBatis Spring Integration if used] --> B
     B --> C[DataSource / Connection pool]
     C --> D[JDBC driver]
-    D --> E[Máy chủ cơ sở dữ liệu]
+    D --> E[Database server]
 ```
 
-Trong luồng JDBC, MyBatis lấy `Connection` từ nguồn dữ liệu rồi chuẩn bị và thực thi câu lệnh. Connection pool quản lý việc cấp phát và tái sử dụng connection. Driver thực hiện giao tiếp với hệ quản trị.
+In the JDBC flow, MyBatis obtains a `Connection` from the data source, then prepares and executes statements. The connection pool manages allocation and reuse of connections. The driver handles communication with the database management system.
 
-| Thành phần | Vai trò | Có thay thế thành phần còn lại không? |
+| Component | Role | Does it replace the other components? |
 |---|---|---|
-| MyBatis core | Mapper, SQL động, ánh xạ tham số/kết quả, session và các cơ chế thực thi | Không chứa driver cho mọi hệ quản trị |
-| JDBC driver | Triển khai JDBC cho một hệ quản trị hoặc họ sản phẩm được hỗ trợ | Không tự cung cấp Mapper và quy tắc ánh xạ MyBatis |
-| Connection pool | Quản lý connection, giới hạn số connection và tái sử dụng tài nguyên | Không thay thế giao thức của driver |
-| MyBatis–Spring | Phối hợp MyBatis với vòng đời tài nguyên và giao dịch Spring | Không phải một hệ quản trị hoặc driver |
-| MyBatis Spring Boot Starter | Đóng gói tích hợp và tự cấu hình phù hợp với Spring Boot | Không tự bảo đảm tương thích với mọi major version của Boot |
-| Hệ quản trị | Lưu trữ, thực thi SQL, ràng buộc và giao dịch | Không quyết định phiên bản thư viện Java cho ứng dụng |
+| MyBatis core | Mappers, dynamic SQL, parameter/result mapping, sessions, and execution mechanisms | Does not bundle drivers for every DBMS |
+| JDBC driver | Implements JDBC for a specific DBMS or supported product family | Does not automatically provide MyBatis Mappers and mapping rules |
+| Connection pool | Manages connections, limits connection counts, and reuses resources | Does not replace the driver's protocol |
+| MyBatis–Spring | Coordinates MyBatis with Spring resource lifecycles and transactions | Is not a DBMS or a driver |
+| MyBatis Spring Boot Starter | Packages integration and auto-configuration tailored to Spring Boot | Does not guarantee compatibility with every major Boot version |
+| DBMS | Storage, SQL execution, constraints, and transactions | Does not determine Java library versions for the application |
 
-Ở môi trường máy chủ ứng dụng, `DataSource` có thể được cung cấp sẵn qua hạ tầng thay vì do ứng dụng tự tạo. Khi đó cần hiểu ai quản lý pool và giao dịch trước khi thêm một pool khác.
+In application server environments, a `DataSource` may be provided by the infrastructure rather than created by the application itself. In that case, you need to understand who manages the pool and transactions before adding another pool.
 
-## 2. Tương thích là một chuỗi điều kiện
+## 2. Compatibility Is a Chain of Conditions
 
-Một bộ dependency phù hợp phải thỏa đồng thời nhiều điều kiện:
+A suitable set of dependencies must satisfy multiple conditions simultaneously:
 
 ```text
-JDK chạy ứng dụng
+Application runtime JDK
     ↕
-MyBatis + thư viện phụ thuộc
+MyBatis + dependent libraries
     ↕
-Spring / Spring Boot / lớp tích hợp nếu có
+Spring / Spring Boot / integration layer if any
     ↕
 Connection pool + JDBC driver
     ↕
-Phiên bản máy chủ + TLS + xác thực + tính năng JDBC cần dùng
+Server version + TLS + authentication + required JDBC features
 ```
 
-Không thể suy ra toàn bộ chuỗi chỉ từ việc “dự án biên dịch được”. Một driver có thể có mặt lúc compile nhưng không nằm trong gói chạy; hoặc chạy được trên JDK hiện tại nhưng không hỗ trợ cấu hình xác thực của máy chủ mục tiêu.
+You cannot infer the entire chain solely from "the project compiles." A driver might be present at compile time but missing from the runtime package; or it might run on the current JDK yet fail to support the authentication configuration of the target server.
 
-### 2.1. JDK biên dịch và JDK chạy có thể khác nhau
+### 2.1. Compile JDK and Runtime JDK May Differ
 
-Cần ghi nhận ít nhất:
+At minimum, record:
 
-- JDK dùng để biên dịch.
-- Mức Java mục tiêu của mã ứng dụng.
-- JDK thực sự khởi chạy ứng dụng trong IDE, container hoặc máy chủ.
-- Mức Java tối thiểu của từng thư viện và các dependency bắc cầu.
+- The JDK used to compile.
+- The target Java level of the application code.
+- The JDK that actually launches the application in the IDE, container, or server.
+- The minimum Java level required by each library and its transitive dependencies.
 
-Ví dụ, cấu hình compiler tạo bytecode Java 17 không làm cho một thư viện vốn được biên dịch cho Java 21 chạy được trên Java 17. Compiler không tự biên dịch lại toàn bộ JAR phụ thuộc xuống phiên bản thấp hơn.
+For example, configuring the compiler to emit Java 17 bytecode does not make a library compiled for Java 21 run on Java 17. The compiler does not automatically recompile all dependent JARs down to a lower version.
 
-Một số phiên bản class file thường gặp:
+Some common class file versions:
 
-| Phiên bản Java | Major version của class file |
+| Java Version | Class file major version |
 |---|---|
 | Java 8 | 52 |
 | Java 11 | 55 |
 | Java 17 | 61 |
 | Java 21 | 65 |
 
-Nếu gặp `UnsupportedClassVersionError`, hãy kiểm tra cả JDK runtime và thư viện được nêu trong lỗi. Chỉ nâng cấu hình compiler của dự án có thể không giải quyết được nguyên nhân.
+If you encounter `UnsupportedClassVersionError`, check both the runtime JDK and the library named in the error. Raising only the project's compiler configuration may not resolve the root cause.
 
-### 2.2. Khả năng hỗ trợ của driver với máy chủ
+### 2.2. Driver Support for the Server
 
-Driver và server không nhất thiết có số phiên bản giống nhau. Cần đối chiếu tài liệu hỗ trợ của chính driver với:
+Driver and server do not necessarily share the same version numbers. Check the driver's own support documentation against:
 
-- Sản phẩm và phiên bản máy chủ.
-- JDK được hỗ trợ.
-- Phương thức xác thực.
-- Yêu cầu TLS, chứng chỉ và tên máy chủ.
-- Các kiểu dữ liệu và tính năng JDBC sẽ sử dụng.
+- Server product and version.
+- Supported JDKs.
+- Authentication methods.
+- TLS, certificate, and hostname requirements.
+- Data types and JDBC features to be used.
 
-Hai hệ quản trị có cú pháp SQL giống nhau không đồng nghĩa dùng chung driver được. Tương tự, một dịch vụ được mô tả là tương thích giao thức cần được kiểm chứng với đúng driver và chức năng mà ứng dụng dùng.
+Two DBMSs having similar SQL syntax does not mean they can share the same driver. Likewise, a service described as protocol-compatible must be verified with the exact driver and features the application uses.
 
-### 2.3. Tương thích khởi động chưa đủ
+### 2.3. Startup Compatibility Is Not Enough
 
-Kết nối và chạy `SELECT 1` chỉ xác nhận một phần rất nhỏ. Ứng dụng MyBatis có thể cần thêm:
+Connecting and running `SELECT 1` only verifies a very small part. A MyBatis application may also need:
 
-- Khóa sinh tự động sau `INSERT`.
-- Bind giá trị `null` với kiểu JDBC thích hợp.
-- Kiểu thời gian, múi giờ và độ chính xác phần thập phân.
-- Batch và cách trả kết quả cập nhật.
-- Commit, rollback, mức cô lập và timeout.
-- Kiểu dữ liệu đặc thù cần `TypeHandler`.
+- Auto-generated keys after `INSERT`.
+- Binding `null` values with the appropriate JDBC type.
+- Date/time types, time zones, and decimal precision.
+- Batch execution and how update counts are returned.
+- Commit, rollback, isolation levels, and timeouts.
+- Specialized data types requiring a `TypeHandler`.
 
-Bộ thư viện cần được xác nhận với những tính năng thực sự được sử dụng, không chỉ với một kết nối mở thành công.
+The library stack must be verified against the features actually used, not just a connection that opens successfully.
 
-## 3. Bắt đầu từ thông tin nào?
+## 3. What Information Do You Start With?
 
-Trước khi chọn số phiên bản, lập một bảng đầu vào:
+Before choosing version numbers, build an input table:
 
-| Thông tin | Ví dụ ghi nhận | Ảnh hưởng đến lựa chọn |
+| Information | Example Note | Impact on Choice |
 |---|---|---|
-| Kiểu ứng dụng | Java thuần hoặc Spring Boot | Có cần starter và transaction manager tích hợp không |
-| JDK runtime | Một phiên bản Java được tổ chức sử dụng | Giới hạn mức Java tối thiểu của thư viện |
-| Nền tảng framework | Phiên bản Spring/Boot cụ thể nếu có | Xác định dòng MyBatis–Spring/starter tương thích |
-| Hệ quản trị | PostgreSQL, MySQL hoặc sản phẩm khác | Chọn đúng driver và URL JDBC |
-| Phiên bản server | Phiên bản thực tế của môi trường đích | Đối chiếu phạm vi hỗ trợ của driver |
-| Hạ tầng kết nối | Pool trong ứng dụng hoặc DataSource do máy chủ cấp | Tránh tạo thêm nguồn connection không cần thiết |
-| Cơ chế bảo mật | TLS, chứng chỉ, phương thức xác thực | Chọn driver và cấu hình kết nối đáp ứng yêu cầu |
-| Chức năng dữ liệu | Batch, generated keys, kiểu đặc thù | Xây dựng kiểm thử tích hợp cần thiết |
+| Application type | Plain Java or Spring Boot | Whether a starter and integrated transaction manager are needed |
+| Runtime JDK | A Java version standardized by the organization | Constrains the minimum Java level of libraries |
+| Framework platform | Specific Spring/Boot version if applicable | Determines compatible MyBatis–Spring/starter lines |
+| DBMS | PostgreSQL, MySQL, or another product | Selects the right driver and JDBC URL |
+| Server version | Actual version of the target environment | Cross-checks the driver's support range |
+| Connection infrastructure | In-app pool or server-provided DataSource | Avoids creating unnecessary connection sources |
+| Security mechanisms | TLS, certificates, authentication method | Chooses driver and connection settings that meet requirements |
+| Data features | Batch, generated keys, specialized types | Guides the necessary integration tests |
 
-Trong dự án đã có Spring Boot, phiên bản nền tảng thường là điểm xuất phát. Trong ứng dụng Java thuần, có thể bắt đầu từ JDK runtime và hệ quản trị rồi chọn MyBatis, driver, pool phù hợp.
+In a project already using Spring Boot, the platform version is usually the starting point. In a plain Java application, you can start from the runtime JDK and DBMS, then pick compatible MyBatis, driver, and pool versions.
 
-Không nên chọn từng JAR độc lập theo tiêu chí “số phiên bản lớn nhất”, sau đó mới cố ghép chúng lại.
+Do not pick individual JARs independently using a "highest version number" rule and try to assemble them afterward.
 
-## 4. Lựa chọn MyBatis core
+## 4. Choosing MyBatis Core
 
-Dependency Maven của MyBatis core:
+Maven dependency for MyBatis core:
 
 ```xml
 <dependency>
@@ -134,51 +134,51 @@ Dependency Maven của MyBatis core:
 </dependency>
 ```
 
-`${mybatis.version}` là thuộc tính Maven phải được khai báo với phiên bản đã chọn. Các placeholder phiên bản trong bài là mẫu cấu hình cần điền, không phải một dự án có thể chạy ngay khi chưa chọn phiên bản.
+`${mybatis.version}` is a Maven property that must be declared with the chosen version. Version placeholders in this lesson are configuration templates to be filled in, not a project ready to run before selecting versions.
 
-Khi chọn phiên bản MyBatis:
+When selecting a MyBatis version:
 
-1. Kiểm tra mức Java tối thiểu và các thay đổi tương thích của bản phát hành.
-2. Nếu dùng Spring, chọn trong phạm vi mà thư viện tích hợp hỗ trợ.
-3. Xem những sửa lỗi có liên quan đến Mapper, SQL động, cache, batch hoặc kiểu dữ liệu của ứng dụng.
-4. Cố định một phiên bản cụ thể để build có thể lặp lại.
-5. Kiểm tra phiên bản thực sự được giải quyết trong dependency graph.
+1. Check the minimum Java level and compatibility changes in the release.
+2. If using Spring, choose within the range supported by the integration library.
+3. Review bug fixes related to Mappers, dynamic SQL, caching, batching, or your application's data types.
+4. Pin a specific version so builds are reproducible.
+5. Check the version actually resolved in the dependency graph.
 
-MyBatis không tự sinh một mô hình ORM đầy đủ để thay thế thiết kế SQL. Chọn đúng phiên bản core không làm SQL viết cho một hệ quản trị tự chuyển đổi sang mọi hệ quản trị khác.
+MyBatis does not generate a full ORM model to replace SQL design. Picking the right core version does not automatically translate SQL written for one DBMS into every other DBMS.
 
-### Không kéo hai phiên bản MyBatis vào classpath bằng cách thủ công
+### Do Not Manually Add Two MyBatis Versions to the Classpath
 
-Thêm một JAR vào thư mục thư viện của IDE trong khi Maven quản lý một phiên bản khác khiến kết quả chạy khó tái hiện. Trong ứng dụng thông thường, cần một phiên bản MyBatis hiệu lực được xác định rõ bằng hệ thống build và cách đóng gói.
+Adding a JAR to the IDE's library folder while Maven manages another version makes runtime behavior hard to reproduce. In a standard application, there should be a single effective MyBatis version clearly determined by the build system and packaging method.
 
-Nếu một thư viện khác kéo MyBatis bắc cầu, hãy phân tích đường phụ thuộc trước khi ghi đè hoặc loại bỏ. Việc loại bỏ chỉ để dependency tree ngắn hơn có thể làm mất thành phần mà tích hợp cần.
+If another library pulls in MyBatis transitively, inspect the dependency path before overriding or excluding it. Excluding it merely to shorten the dependency tree can remove a component that the integration needs.
 
-## 5. Chọn đúng JDBC driver
+## 5. Choosing the Right JDBC Driver
 
-### 5.1. Tọa độ và URL phải thuộc cùng hệ quản trị
+### 5.1. Coordinates and URL Must Belong to the Same DBMS
 
-Một số ví dụ tọa độ driver và URL phổ biến:
+Some common driver coordinates and URL examples:
 
-| Hệ quản trị | Tọa độ Maven | Mẫu URL JDBC | Lớp driver thường gặp |
+| DBMS | Maven Coordinates | JDBC URL Pattern | Common Driver Class |
 |---|---|---|---|
 | PostgreSQL | `org.postgresql:postgresql` | `jdbc:postgresql://host:5432/app` | `org.postgresql.Driver` |
 | MySQL | `com.mysql:mysql-connector-j` | `jdbc:mysql://host:3306/app` | `com.mysql.cj.jdbc.Driver` |
 | MariaDB | `org.mariadb.jdbc:mariadb-java-client` | `jdbc:mariadb://host:3306/app` | `org.mariadb.jdbc.Driver` |
 
-Bảng định danh sản phẩm và hình thức URL cơ bản, không thay thế ma trận hỗ trợ của từng phiên bản driver. Cổng và tên cơ sở dữ liệu thực tế có thể khác ví dụ.
+This table identifies products and basic URL forms; it does not replace each driver version's support matrix. Actual ports and database names may differ from the examples.
 
-Với Oracle, SQL Server hoặc sản phẩm khác, cần chọn đúng artifact và biến thể driver theo JDK, cách phân phối và phiên bản server đang sử dụng.
+For Oracle, SQL Server, or other products, select the exact artifact and driver variant matching your JDK, distribution method, and server version.
 
-### 5.2. Tự đăng ký driver và driverClassName
+### 5.2. Automatic Driver Registration and driverClassName
 
-Các driver hiện đại hỗ trợ cơ chế đăng ký JDBC qua service provider. Trong nhiều cấu hình, chỉ cần driver có trên runtime classpath và URL JDBC đúng; không phải luôn gọi `Class.forName(...)` bằng tay.
+Modern drivers support JDBC registration via the service provider mechanism. In many setups, having the driver on the runtime classpath with a valid JDBC URL is sufficient; calling `Class.forName(...)` manually is not always necessary.
 
-Một pool hoặc framework cũng có thể suy ra driver từ URL. Chỉ khai báo `driverClassName` khi cách tích hợp hoặc driver yêu cầu, hoặc khi cần làm rõ lựa chọn. Khai báo tên lớp không bù được việc thiếu JAR.
+A pool or framework can also infer the driver from the URL. Only declare `driverClassName` when the integration or driver requires it, or when you need to make the choice explicit. Specifying the class name does not compensate for a missing JAR.
 
-Nếu ghi `org.postgresql.Driver` nhưng gói chạy chỉ có MySQL Connector/J, ứng dụng vẫn không có một bộ kết nối hợp lệ.
+If you write `org.postgresql.Driver` while the runtime package only contains MySQL Connector/J, the application still does not have a valid connection setup.
 
-### 5.3. Phạm vi dependency của driver
+### 5.3. Driver Dependency Scope
 
-Nếu mã ứng dụng chỉ sử dụng `java.sql`, `javax.sql` và cấu hình bằng URL, driver thường có thể đặt ở phạm vi `runtime` trong ứng dụng tự đóng gói:
+If application code only uses `java.sql`, `javax.sql`, and URL-based configuration, the driver can usually be placed in `runtime` scope in a self-contained application:
 
 ```xml
 <dependency>
@@ -189,39 +189,39 @@ Nếu mã ứng dụng chỉ sử dụng `java.sql`, `javax.sql` và cấu hình
 </dependency>
 ```
 
-Nếu mã nguồn import trực tiếp một lớp riêng của nhà cung cấp driver, dependency đó còn cần có khi compile. Nếu container cung cấp driver, phạm vi và cách đóng gói phải theo hợp đồng triển khai của container; không áp dụng máy móc mẫu runtime của ứng dụng độc lập.
+If source code directly imports a vendor-specific driver class, that dependency is also needed at compile time. If a container provides the driver, the scope and packaging must follow the container's deployment contract; do not mechanically apply the standalone runtime pattern.
 
-Việc test có driver không bảo đảm artifact production có driver. Dependency chỉ nằm ở phạm vi `test` sẽ không đáp ứng runtime của ứng dụng thông thường.
+Having the driver in tests does not guarantee the production artifact has the driver. A dependency only in `test` scope will not satisfy the runtime of a normal application.
 
-### 5.4. URL JDBC không nên trở thành chỗ giấu mọi cấu hình
+### 5.4. JDBC URLs Should Not Become a Hiding Place for All Settings
 
-Các tùy chọn URL thường dành riêng cho driver. Không sao chép tùy chọn của MySQL sang PostgreSQL hoặc ngược lại. Một tùy chọn không được hỗ trợ có thể bị bỏ qua hoặc gây lỗi tùy triển khai.
+URL options are typically driver-specific. Do not copy MySQL options to PostgreSQL or vice versa. An unsupported option may be ignored or cause an error depending on the implementation.
 
-Với TLS, cần hiểu cách driver kiểm tra chứng chỉ và tên máy chủ. Lỗi chứng chỉ nên được xử lý theo chuỗi tin cậy và cấu hình kết nối, không bằng cách mặc định tắt xác minh cho mọi môi trường.
+For TLS, understand how the driver verifies certificates and hostnames. Certificate errors should be resolved through the trust chain and connection configuration, not by disabling verification by default for every environment.
 
-Tên người dùng và mật khẩu nên được cấp qua cơ chế cấu hình của môi trường; tránh đưa mật khẩu vào mã nguồn hoặc log nguyên URL nếu URL chứa thông tin xác thực.
+Usernames and passwords should be supplied via the environment's configuration mechanism; avoid putting passwords in source code or logging the raw URL if the URL contains credentials.
 
-## 6. Chọn DataSource và connection pool
+## 6. Choosing a DataSource and Connection Pool
 
-`DataSource` là giao diện cung cấp connection. Nó không mặc nhiên đồng nghĩa một pool: có triển khai tạo connection mới, có triển khai dùng pool và có nguồn dữ liệu do hạ tầng quản lý.
+`DataSource` is the interface that supplies connections. It does not automatically imply a pool: some implementations create new connections, some use a pool, and some are data sources managed by infrastructure.
 
-### 6.1. MyBatis có thể làm việc với nhiều nguồn connection
+### 6.1. MyBatis Can Work with Multiple Connection Sources
 
-Trong MyBatis thuần, có thể cấu hình các nguồn dữ liệu tích hợp như `UNPOOLED`, `POOLED` hoặc dùng nguồn dữ liệu do môi trường cung cấp. Với nhu cầu vận hành riêng, ứng dụng có thể dùng một pool bên ngoài như HikariCP rồi truyền `DataSource` cho MyBatis.
+In plain MyBatis, you can configure built-in data sources such as `UNPOOLED`, `POOLED`, or use a data source provided by the environment. For specific operational needs, the application can use an external pool such as HikariCP and pass that `DataSource` to MyBatis.
 
-Lựa chọn nên dựa trên:
+The choice should be based on:
 
-- Có bao nhiêu yêu cầu đồng thời và mức sử dụng connection.
-- Giới hạn connection của máy chủ cơ sở dữ liệu.
-- Nhu cầu timeout, giám sát và phát hiện tài nguyên bị giữ lâu.
-- Ai chịu trách nhiệm khởi tạo và đóng pool.
-- Cách transaction manager lấy connection.
+- Concurrent request volume and connection usage patterns.
+- Connection limits of the database server.
+- Needs for timeouts, monitoring, and detecting long-held resources.
+- Who is responsible for initializing and closing the pool.
+- How the transaction manager obtains connections.
 
-Pool lớn hơn không mặc nhiên làm hệ thống nhanh hơn. Nếu mọi instance cùng tăng pool, tổng connection có thể vượt khả năng máy chủ.
+A larger pool does not automatically make the system faster. If every instance increases its pool size, total connections can exceed server capacity.
 
-### 6.2. Chọn phiên bản pool theo JDK và nền tảng
+### 6.2. Choosing a Pool Version by JDK and Platform
 
-Artifact HikariCP thường dùng:
+Commonly used HikariCP artifact:
 
 ```xml
 <dependency>
@@ -231,21 +231,21 @@ Artifact HikariCP thường dùng:
 </dependency>
 ```
 
-Không suy ra mọi dòng HikariCP đều có cùng mức Java tối thiểu. Cần đối chiếu dòng phát hành với JDK runtime của dự án. Khi dùng Spring Boot, ưu tiên phiên bản được nền tảng quản lý nếu nó đáp ứng yêu cầu.
+Do not assume every HikariCP line shares the same minimum Java requirement. Cross-check the release line with the project's runtime JDK. When using Spring Boot, prefer the platform-managed version if it meets your requirements.
 
-### 6.3. Tránh hai pool lồng nhau
+### 6.3. Avoid Nested Pools
 
-Nếu đã tạo `HikariDataSource`, truyền chính đối tượng đó cho MyBatis. Không bọc nó bằng một pool khác hoặc đồng thời để hai phần cấu hình tự tạo hai nguồn dữ liệu cho cùng một mục đích.
+If you have created a `HikariDataSource`, pass that exact object to MyBatis. Do not wrap it in another pool or let two configuration parts simultaneously create two separate data sources for the same purpose.
 
-Tương tự, nếu Spring Boot đã tạo `DataSource`, một file cấu hình MyBatis có phần environment tự tạo nguồn dữ liệu khác có thể khiến các thao tác đi qua những connection không như dự kiến.
+Similarly, if Spring Boot has already created a `DataSource`, a MyBatis config file with an `<environment>` section that creates another data source can cause operations to go through unintended connections.
 
-Hệ quả có thể là tăng số connection, khác schema hoặc các Mapper không tham gia giao dịch mà ứng dụng đang quản lý.
+The consequences can include increased connection counts, different schemas, or Mappers failing to participate in the transactions managed by the application.
 
-## 7. Hai cách ghép dependency phổ biến
+## 7. Two Common Ways to Assemble Dependencies
 
-### 7.1. Hướng A: Java thuần
+### 7.1. Approach A: Plain Java
 
-Với ứng dụng Java thuần, bộ tối thiểu theo lựa chọn dùng HikariCP gồm MyBatis core, pool và một driver:
+For a plain Java application, a minimal stack using HikariCP includes MyBatis core, the pool, and a driver:
 
 ```xml
 <dependencies>
@@ -270,13 +270,13 @@ Với ứng dụng Java thuần, bộ tối thiểu theo lựa chọn dùng Hika
 </dependencies>
 ```
 
-Đây là phần dependency trong POM, chưa bao gồm toàn bộ cấu hình build, logging hoặc đóng gói. Ba thuộc tính phiên bản phải được điền từ bộ lựa chọn đã kiểm tra tương thích.
+This is only the dependency section in the POM and does not include the full build, logging, or packaging configuration. The three version properties must be filled from a set verified for compatibility.
 
-Ở hướng này, ứng dụng sở hữu việc tạo `DataSource`, tạo `SqlSessionFactory`, mở/đóng session và điều phối giao dịch. Không cần thêm Spring chỉ để sử dụng MyBatis core.
+In this approach, the application owns creating the `DataSource`, creating the `SqlSessionFactory`, opening/closing sessions, and coordinating transactions. You do not need to add Spring just to use MyBatis core.
 
-### 7.2. Hướng B: Spring Boot
+### 7.2. Approach B: Spring Boot
 
-Với ứng dụng đã dùng Spring Boot, thường chọn starter MyBatis tương thích với dòng Boot đang chạy:
+For an application already using Spring Boot, you typically choose a MyBatis starter compatible with the running Boot line:
 
 ```xml
 <dependency>
@@ -292,23 +292,23 @@ Với ứng dụng đã dùng Spring Boot, thường chọn starter MyBatis tư�
 </dependency>
 ```
 
-Ví dụ giả định dự án đã sử dụng parent hoặc BOM Spring Boot quản lý phiên bản driver PostgreSQL. Nếu chưa có quản lý phiên bản đó, phải khai báo phiên bản driver một cách rõ ràng. Không thể bỏ version ở mọi dependency chỉ vì dự án có tên Spring Boot.
+This example assumes the project already uses a Spring Boot parent or BOM that manages the PostgreSQL driver version. Without that version management, you must declare the driver version explicitly. You cannot omit versions on every dependency just because a project has Spring Boot in its name.
 
-Phiên bản MyBatis starter phải được chọn theo phạm vi hỗ trợ của starter. Không mặc định BOM Boot quản lý phiên bản của mọi starter bên thứ ba.
+The MyBatis starter version must be chosen according to the starter's support range. Do not assume the Boot BOM manages the version of every third-party starter.
 
-Starter đưa vào lớp tích hợp và các dependency cần thiết theo phiên bản của nó. Trước khi thêm trực tiếp MyBatis core, MyBatis–Spring, Spring JDBC hoặc HikariCP với một version khác, cần xem dependency graph hiệu lực. Ghi đè riêng lẻ có thể phá bộ thư viện mà starter và nền tảng dự kiến phối hợp.
+The starter brings in the integration layer and required dependencies according to its version. Before directly adding MyBatis core, MyBatis–Spring, Spring JDBC, or HikariCP with a different version, inspect the effective dependency graph. Individual overrides can break the library set the starter and platform expect to coordinate.
 
-### 7.3. Đừng chỉ so tên artifact
+### 7.3. Do Not Compare Artifact Names Alone
 
-Tương thích Spring còn phụ thuộc API, mức Java tối thiểu và các thay đổi giữa những dòng framework. Một starter có thể được tải xuống bình thường nhưng vẫn không khởi động được với major version Boot khác.
+Spring compatibility also depends on APIs, minimum Java level, and changes across framework lines. A starter might download without issue yet fail to start on a different major Boot version.
 
-Cần đối chiếu ma trận hỗ trợ của MyBatis Spring Boot Starter, MyBatis–Spring và tài liệu phát hành của Spring Boot, thay vì giả định các số major phải trùng nhau.
+Check the support matrix of MyBatis Spring Boot Starter, MyBatis–Spring, and the Spring Boot release documentation instead of assuming major version numbers must match.
 
-Việc chuyển nhiều API Java EE sang Jakarta trong một số nền tảng không có nghĩa đổi `javax.sql.DataSource` thành `jakarta.sql.DataSource`. `java.sql` và `javax.sql` vẫn là các API JDBC thuộc Java SE.
+Migrating many Java EE APIs to Jakarta in some platforms does not mean changing `javax.sql.DataSource` to `jakarta.sql.DataSource`. `java.sql` and `javax.sql` remain JDBC APIs belonging to Java SE.
 
-## 8. Mẫu cấu hình kết nối trong Spring Boot
+## 8. Connection Configuration Pattern in Spring Boot
 
-Ví dụ thuộc tính cho PostgreSQL:
+Example properties for PostgreSQL:
 
 ```properties
 spring.datasource.url=${DB_URL}
@@ -316,23 +316,23 @@ spring.datasource.username=${DB_USERNAME}
 spring.datasource.password=${DB_PASSWORD}
 ```
 
-Môi trường có thể cấp:
+The environment might provide:
 
 ```text
 DB_URL=jdbc:postgresql://localhost:5432/mybatis_lab
 DB_USERNAME=mybatis_app
-DB_PASSWORD=<giá trị được cấp bởi môi trường>
+DB_PASSWORD=<value provided by environment>
 ```
 
-Các giá trị trên chỉ mô tả hình thức cấu hình. Cơ sở dữ liệu, tài khoản và quyền truy cập phải được tạo phù hợp trong môi trường thử nghiệm; không coi tên tài khoản ví dụ là tài khoản đã tồn tại.
+These values only illustrate the configuration format. The database, account, and access permissions must be created appropriately in the test environment; do not treat example account names as already existing.
 
-Nếu Boot chọn HikariCP làm pool, các thuộc tính riêng của Hikari phải nằm trong namespace cấu hình đúng của tích hợp. Nếu sử dụng pool khác hoặc `DataSource` do ứng dụng tự khai báo, cơ chế áp dụng thuộc tính có thể khác.
+If Boot selects HikariCP as the pool, Hikari-specific properties must reside in the proper configuration namespace of the integration. If using another pool or an application-declared `DataSource`, the property binding mechanism may differ.
 
-Không cấu hình mật khẩu vào Mapper XML. Mapper mô tả thao tác SQL và ánh xạ, còn cấu hình kết nối thuộc nguồn dữ liệu và môi trường triển khai.
+Do not put passwords into Mapper XML files. Mappers describe SQL operations and mappings, whereas connection configuration belongs to the data source and deployment environment.
 
-## 9. Ví dụ kiểm tra bộ thư viện trong Java thuần
+## 9. Example Library Stack Verification in Plain Java
 
-Ví dụ dưới đây chọn PostgreSQL, HikariCP và MyBatis core. Nó kiểm tra lần lượt kết nối JDBC, rồi một Mapper tối giản. Tất cả dependency phải được chọn tương thích và có trên classpath trước khi chạy ví dụ.
+The example below uses PostgreSQL, HikariCP, and MyBatis core. It checks the JDBC connection first, then a minimal Mapper. All dependencies must be chosen compatibly and present on the classpath before running the example.
 
 ```java
 package example;
@@ -361,7 +361,7 @@ public class MyBatisConnectionCheck {
     private static String requiredEnv(String name) {
         String value = System.getenv(name);
         if (value == null || value.trim().isEmpty()) {
-            throw new IllegalStateException("Thiếu biến môi trường: " + name);
+            throw new IllegalStateException("Missing environment variable: " + name);
         }
         return value;
     }
@@ -399,7 +399,7 @@ public class MyBatisConnectionCheck {
             try (SqlSession session = factory.openSession()) {
                 Integer result = session.getMapper(ProbeMapper.class).ping();
                 if (!Objects.equals(result, 1)) {
-                    throw new IllegalStateException("Kết quả kiểm tra không đúng");
+                    throw new IllegalStateException("Unexpected verification result");
                 }
                 System.out.println("MyBatis Mapper: PASS");
             }
@@ -408,153 +408,153 @@ public class MyBatisConnectionCheck {
 }
 ```
 
-`SELECT 1` ở đây phù hợp với lựa chọn PostgreSQL của ví dụ. Khi chuyển hệ quản trị, cần dùng câu kiểm tra được hệ quản trị đó hỗ trợ.
+`SELECT 1` here fits the PostgreSQL choice in this example. When switching DBMSs, use a check query supported by that DBMS.
 
-### Cách đọc kết quả
+### How to Read the Results
 
-1. Nếu tạo pool hoặc lấy connection thất bại, chưa cần phân tích `resultMap`; hãy kiểm tra driver, URL, mạng, TLS và tài khoản trước.
-2. Nếu JDBC kết nối được nhưng Mapper thất bại, kiểm tra cấu hình MyBatis, đăng ký Mapper, statement và xung đột thư viện.
-3. Nếu Mapper trả `1`, đã xác nhận một luồng truy vấn cơ bản đi qua bộ thư viện.
-4. Sau đó mới kiểm tra các câu SQL và ánh xạ thuộc nghiệp vụ thật.
+1. If creating the pool or obtaining a connection fails, do not analyze `resultMap` yet; check the driver, URL, network, TLS, and credentials first.
+2. If JDBC connects successfully but the Mapper fails, check MyBatis configuration, Mapper registration, statements, and library conflicts.
+3. If the Mapper returns `1`, a basic query flow through the library stack is confirmed.
+4. Only after that should you test real business SQL and mappings.
 
-Ví dụ đóng connection sau bước kiểm tra JDBC, đóng session sau truy vấn và đóng pool cuối chương trình. Trong ứng dụng máy chủ, pool thường tồn tại theo vòng đời ứng dụng; không tạo một pool mới cho mỗi request hoặc mỗi lần gọi Mapper.
+The example closes the connection after the JDBC check, closes the session after the query, and closes the pool at the end of the program. In a server application, the pool usually lives for the application's lifetime; do not create a new pool per request or per Mapper call.
 
-Chương trình chỉ đọc dữ liệu, không minh họa commit cho thao tác ghi. Muốn xác nhận giao dịch, cần một phép thử ghi/rollback riêng trên dữ liệu thử nghiệm.
+The program only reads data and does not demonstrate committing writes. To verify transactions, run a separate write/rollback test on test data.
 
-## 10. Kiểm tra dependency thực tế, không chỉ file khai báo
+## 10. Check Resolved Dependencies, Not Just Declaration Files
 
-Một POM có thể trông đúng nhưng dependency bắc cầu, dependency management hoặc profile làm thay đổi phiên bản hiệu lực.
+A POM may look right while transitive dependencies, dependency management, or profiles change the effective versions.
 
-Trong dự án Maven, các lệnh sau là công cụ để người học kiểm tra cấu hình của mình:
+In a Maven project, the following commands are tools for learners to inspect their configuration:
 
 ```text
 mvn dependency:tree
 mvn help:effective-pom
 ```
 
-Khi đọc kết quả, chú ý:
+When reading the output, pay attention to:
 
-- Phiên bản MyBatis core thực sự được chọn.
-- Phiên bản MyBatis–Spring và starter nếu có.
-- Driver nào có trên runtime classpath.
-- Pool nào được đưa vào và pool nào thực sự được tạo.
-- Dependency bị thay thế do quy tắc giải quyết xung đột.
-- Những version override trong parent, BOM hoặc profile.
+- The MyBatis core version actually selected.
+- The MyBatis–Spring and starter versions, if any.
+- Which driver is on the runtime classpath.
+- Which pool is brought in and which pool is actually instantiated.
+- Dependencies replaced by conflict resolution rules.
+- Version overrides in parent POMs, BOMs, or profiles.
 
-Không xử lý mọi xung đột bằng `exclusion`. Trước tiên cần biết thư viện bị loại bỏ có còn được thành phần khác yêu cầu hay không. Nếu bắt buộc override, phải xác nhận bộ kết quả sau override bằng kiểm thử phù hợp.
+Do not resolve every conflict with `exclusion`. First verify whether the excluded library is still required by another component. If an override is unavoidable, verify the post-override set with appropriate tests.
 
-### Artifact triển khai cũng cần được kiểm tra
+### Deployment Artifacts Must Also Be Checked
 
-Chạy được trong IDE chưa chứng minh file JAR, WAR hoặc container image chứa đủ thư viện. Cần kiểm tra hình thức đóng gói và cách khởi chạy thực tế.
+Running inside an IDE does not prove the JAR, WAR, or container image contains all required libraries. Inspect the packaging format and actual launch command.
 
-Các trường hợp thường gặp gồm driver chỉ có trong test, dependency được đánh dấu `provided` nhưng hạ tầng không cung cấp, hoặc cấu hình đóng gói bỏ sót JAR phụ thuộc.
+Common cases include a driver present only in test scope, a dependency marked `provided` that the infrastructure does not supply, or packaging rules omitting dependent JARs.
 
-## 11. Chẩn đoán lỗi theo đúng lớp
+## 11. Diagnosing Errors by Layer
 
-| Lỗi hoặc hiện tượng | Khả năng cần kiểm tra | Hướng xử lý đầu tiên |
+| Error or Symptom | Potential Cause to Check | First Step |
 |---|---|---|
-| `UnsupportedClassVersionError` | Thư viện yêu cầu Java cao hơn runtime | Đối chiếu JDK chạy và baseline của dependency |
-| `ClassNotFoundException` với tên driver | Thiếu driver, sai tên lớp hoặc sai phạm vi dependency | Kiểm tra runtime classpath và tọa độ artifact |
-| `No suitable driver` | Driver không có, không được nạp hoặc không nhận URL | Đối chiếu driver với tiền tố URL JDBC |
-| `NoSuchMethodError` | API giữa các JAR không khớp phiên bản | Xem dependency tree và các override |
-| `AbstractMethodError` | Thành phần triển khai không khớp API đang dùng | Kiểm tra bộ phiên bản và nguồn JAR thực tế |
-| Connection refused hoặc timeout kết nối | Sai host/cổng, server chưa sẵn sàng, mạng hoặc chính sách truy cập | Xác minh endpoint và đường kết nối |
-| Lỗi xác thực | Sai thông tin đăng nhập hoặc phương thức xác thực không phù hợp | Kiểm tra tài khoản, server và hỗ trợ driver |
-| Lỗi chứng chỉ TLS | Chuỗi tin cậy, tên máy chủ hoặc chế độ TLS không phù hợp | Kiểm tra chứng chỉ và cấu hình driver |
-| Hết thời gian chờ lấy connection | Pool cạn, giao dịch giữ connection lâu hoặc server chậm | Xem số connection đang dùng, thời gian giữ và truy vấn chờ |
-| JDBC hoạt động nhưng MyBatis báo binding lỗi | Mapper, namespace, tham số hoặc statement sai | Kiểm tra cấu hình MyBatis thay vì thay driver ngẫu nhiên |
+| `UnsupportedClassVersionError` | Library requires a newer Java version than runtime | Compare runtime JDK and dependency baseline |
+| `ClassNotFoundException` with driver name | Missing driver, wrong class name, or wrong dependency scope | Check runtime classpath and artifact coordinates |
+| `No suitable driver` | Driver missing, not loaded, or does not accept the URL | Match driver against the JDBC URL prefix |
+| `NoSuchMethodError` | APIs across JARs do not match versions | Inspect dependency tree and overrides |
+| `AbstractMethodError` | Implementation component mismatches the API in use | Check version set and actual JAR source |
+| Connection refused or connection timeout | Wrong host/port, server not ready, network, or access policy | Verify endpoint and network path |
+| Authentication error | Wrong credentials or unsuitable authentication method | Check account, server, and driver support |
+| TLS certificate error | Trust chain, hostname, or TLS mode mismatch | Check certificates and driver configuration |
+| Timeout waiting for connection | Pool exhausted, transactions holding connections long, or slow server | Inspect active connections, hold times, and waiting queries |
+| JDBC works but MyBatis reports binding error | Wrong Mapper, namespace, parameters, or statement | Check MyBatis config instead of randomly swapping drivers |
 
-Thông báo cụ thể phụ thuộc driver và framework. Cần đọc chuỗi nguyên nhân của ngoại lệ; lớp bọc ngoài có thể chỉ báo rằng không lấy được connection, trong khi nguyên nhân sâu hơn là xác thực hoặc TLS.
+Exact messages depend on the driver and framework. Read the exception's cause chain; the outer wrapper may only say a connection could not be obtained, while the deeper cause is authentication or TLS.
 
-Một lỗi timeout không đủ để kết luận pool quá nhỏ. Tăng pool trước khi xác định nguyên nhân có thể làm tăng tải lên cơ sở dữ liệu đang bị nghẽn.
+A timeout error alone is not enough to conclude the pool is too small. Increasing the pool before identifying the cause can increase load on an already congested database.
 
-## 12. Quy trình chọn và xác nhận bộ thư viện
+## 12. Process for Selecting and Verifying the Library Stack
 
-### Bước 1: cố định các ràng buộc môi trường
+### Step 1: Fix Environmental Constraints
 
-Ghi JDK runtime, loại ứng dụng, nền tảng Spring nếu có, hệ quản trị và phiên bản server. Xác định môi trường cung cấp `DataSource` hay ứng dụng tự tạo.
+Record the runtime JDK, application type, Spring platform if any, DBMS, and server version. Determine whether the environment provides the `DataSource` or the application creates it.
 
-### Bước 2: chọn một đường tích hợp
+### Step 2: Choose One Integration Path
 
-- Java thuần: MyBatis core, driver và nguồn dữ liệu phù hợp.
-- Spring Boot: starter tương thích, driver và cơ chế DataSource do cấu hình Boot quản lý.
-- Hạ tầng quản lý sẵn: dùng đúng hợp đồng DataSource và giao dịch của hạ tầng.
+- Plain Java: MyBatis core, driver, and suitable data source.
+- Spring Boot: compatible starter, driver, and DataSource mechanism managed by Boot configuration.
+- Infrastructure-managed: follow the infrastructure's DataSource and transaction contract.
 
-### Bước 3: đối chiếu ma trận hỗ trợ
+### Step 3: Cross-Check Support Matrices
 
-Kiểm tra yêu cầu JDK và phạm vi hỗ trợ của MyBatis, driver, pool và lớp tích hợp. Với driver, kiểm tra thêm server, TLS và xác thực.
+Verify JDK requirements and support ranges for MyBatis, driver, pool, and integration layer. For the driver, also verify server, TLS, and authentication support.
 
-Các thông tin này cần được xác nhận từ tài liệu chính thức của phiên bản định sử dụng. Không lấy bài hướng dẫn cũ làm bằng chứng duy nhất cho tính tương thích của một bộ phiên bản khác.
+Confirm this information from the official documentation of the versions you intend to use. Do not rely on old tutorials as sole proof of compatibility for a different version set.
 
-### Bước 4: cố định và giải quyết dependency
+### Step 4: Pin and Resolve Dependencies
 
-Điền version hoặc sử dụng dependency management đã xác định. Kiểm tra phiên bản hiệu lực và phạm vi compile/runtime, bao gồm những dependency bắc cầu.
+Fill in versions or use established dependency management. Check effective versions and compile/runtime scopes, including transitive dependencies.
 
-### Bước 5: xác minh từ kết nối tới Mapper
+### Step 5: Verify from Connection to Mapper
 
-Lấy connection, đọc metadata ở môi trường thử nghiệm, chạy Mapper đơn giản, sau đó chạy các truy vấn nghiệp vụ đại diện. Ghi nhận đúng phiên bản đã thử.
+Obtain a connection, read metadata in a test environment, run a simple Mapper, then run representative business queries. Record the exact versions tested.
 
-### Bước 6: kiểm tra những tính năng quan trọng
+### Step 6: Check Critical Features
 
-| Tính năng cần dùng | Điều nên xác nhận |
+| Feature Needed | What Should Be Confirmed |
 |---|---|
-| Khóa sinh tự động | ID được trả về đúng kiểu và gán đúng thuộc tính |
-| Trường nullable | Giá trị null được bind/đọc đúng, không bị hiểu thành giá trị mặc định sai |
-| Kiểu thời gian | Múi giờ, độ chính xác và ý nghĩa thời điểm đúng với hợp đồng |
-| Giao dịch | Nhiều thay đổi cùng commit hoặc cùng rollback theo thiết kế |
-| Batch | Kết quả cập nhật, lỗi từng giai đoạn và hành vi driver phù hợp |
-| Kiểu đặc thù | `TypeHandler` chuyển đổi đúng và không mất dữ liệu |
-| Đóng gói | Runtime thực tế có đủ driver, pool và cấu hình |
+| Generated keys | ID is returned with the right type and assigned to the right property |
+| Nullable fields | Null values are bound/read properly without being misinterpreted as wrong defaults |
+| Time types | Time zone, precision, and instant semantics match the contract |
+| Transactions | Multiple changes commit together or roll back together as designed |
+| Batch | Update counts, per-step errors, and driver behavior fit expectations |
+| Specialized types | `TypeHandler` converts accurately without data loss |
+| Packaging | Actual runtime has driver, pool, and configuration |
 
-### Bước 7: lưu bộ phiên bản đã xác nhận
+### Step 7: Record the Verified Version Set
 
-Có thể dùng bảng ghi nhận:
+You can use a tracking table:
 
-| Thành phần | Phiên bản đã chọn | Căn cứ tương thích | Bằng chứng xác nhận |
+| Component | Chosen Version | Compatibility Basis | Verification Evidence |
 |---|---|---|---|
-| JDK runtime | Điền phiên bản | Nền tảng triển khai | Kiểm tra tiến trình chạy |
-| Spring Boot nếu có | Điền phiên bản | Ràng buộc nền tảng | Khởi động và kiểm tra tích hợp |
-| MyBatis/starter | Điền phiên bản | Tài liệu hỗ trợ của dòng phát hành | Mapper và giao dịch |
-| JDBC driver | Điền phiên bản | JDK, server, TLS và xác thực | Metadata và các thao tác JDBC |
-| Connection pool | Điền phiên bản | JDK và nền tảng quản lý | Cấp/thu hồi connection |
-| Máy chủ cơ sở dữ liệu | Điền phiên bản | Môi trường đích | Truy vấn và kiểm thử nghiệp vụ |
+| Runtime JDK | Fill version | Deployment platform | Running process check |
+| Spring Boot if any | Fill version | Platform constraints | Startup and integration checks |
+| MyBatis/starter | Fill version | Release line support docs | Mappers and transactions |
+| JDBC driver | Fill version | JDK, server, TLS, and auth | Metadata and JDBC operations |
+| Connection pool | Fill version | JDK and management platform | Connection acquisition/release |
+| Database server | Fill version | Target environment | Queries and business tests |
 
-Bảng này giúp lần nâng cấp tiếp theo có điểm so sánh. Nó cũng tách rõ “đã chọn” với “đã được kiểm tra trong môi trường của ứng dụng”.
+This table gives a baseline comparison for the next upgrade. It also separates "chosen" from "tested in the application's environment."
 
-## 13. Những lựa chọn dễ gây lỗi
+## 13. Choices That Commonly Cause Errors
 
-**Thêm nhiều driver để thử vận may.** Nếu ứng dụng chỉ dùng một hệ quản trị, hãy chọn driver tương ứng. Nếu thực sự dùng nhiều nguồn dữ liệu, cấu hình rõ URL và DataSource cho từng nguồn.
+**Adding multiple drivers to try your luck.** If the application uses one DBMS, pick the corresponding driver. If it genuinely uses multiple data sources, configure distinct URLs and DataSources for each.
 
-**Đổi MyBatis core riêng trong dự án starter.** Một bản core mới có thể làm thay đổi bộ dependency đã được tích hợp kiểm tra. Cần kiểm tra phạm vi hỗ trợ và chạy kiểm thử trước khi giữ override.
+**Swapping MyBatis core alone in a starter project.** A newer core version can alter the dependency set tested by the integration. Check support ranges and run tests before keeping an override.
 
-**Dùng lại pool dành cho JDK khác.** Tên artifact giống nhau không chứng minh mọi phiên bản chạy được trên cùng JDK.
+**Reusing a pool built for a different JDK.** Identical artifact names do not prove all versions run on the same JDK.
 
-**Giả định JDBC làm SQL trở nên độc lập hệ quản trị.** JDBC chuẩn hóa giao diện Java; câu SQL, generated keys và kiểu dữ liệu vẫn có khác biệt.
+**Assuming JDBC makes SQL DBMS-independent.** JDBC standardizes the Java interface; SQL dialects, generated keys, and data types still differ.
 
-**Tự tạo session ngoài cơ chế Spring đang quản lý.** Có thể làm thao tác đi qua tài nguyên hoặc giao dịch khác với phần còn lại của ứng dụng. Cần xác định một cơ chế sở hữu session và giao dịch rõ ràng.
+**Creating sessions manually outside Spring's management.** This can route operations through different resources or transactions than the rest of the application. Establish a clear owner for sessions and transactions.
 
-**Coi log cảnh báo thiếu binding logging là lỗi driver.** Cấu hình logging là một phần khác của runtime. Hãy đọc nguyên nhân lỗi kết nối hoặc lỗi classpath cụ thể thay vì gộp mọi thông báo khởi động thành một vấn đề.
+**Treating a missing logging binding warning as a driver error.** Logging configuration is a separate part of the runtime. Read the specific connection or classpath failure instead of lumping all startup messages into one issue.
 
-**Nâng mọi thư viện cùng lúc rồi kiểm tra bằng một truy vấn.** Khi phải nâng nhiều thành phần, cần lưu bộ phiên bản trước/sau và kiểm tra những chức năng nhạy cảm với thay đổi, đặc biệt giao dịch và kiểu dữ liệu.
+**Upgrading all libraries at once and testing with a single query.** When multiple components must be upgraded, record before/after version sets and test change-sensitive features, especially transactions and data types.
 
-## 14. Tự kiểm tra
+## 14. Self-Check
 
-1. Vì sao chỉ có `org.mybatis:mybatis` chưa đủ để kết nối PostgreSQL?
-2. Một ứng dụng chạy bằng Java 17 có thể dùng thư viện được biên dịch riêng cho Java 21 chỉ nhờ đặt compiler release bằng 17 không?
-3. Driver đặt ở scope `test` có đủ cho artifact production thông thường không?
-4. Vì sao không nên tự thêm một HikariCP version khác vào mọi dự án Spring Boot?
-5. Kết nối JDBC thành công nhưng Mapper báo không tìm thấy statement thì nên kiểm tra lớp nào trước?
-6. Chạy `SELECT 1` thành công đã chứng minh generated keys và rollback đúng chưa?
-7. Vì sao `javax.sql.DataSource` vẫn là tên hợp lệ trong ứng dụng dùng các nền tảng Jakarta?
+1. Why is `org.mybatis:mybatis` alone not enough to connect to PostgreSQL?
+2. Can an application running on Java 17 use a library compiled specifically for Java 21 just by setting compiler release to 17?
+3. Is a driver placed in `test` scope sufficient for a normal production artifact?
+4. Why should you not manually add a different HikariCP version to every Spring Boot project?
+5. If JDBC connects successfully but the Mapper reports a missing statement, which layer should you inspect first?
+6. Does running `SELECT 1` successfully prove generated keys and rollback work correctly?
+7. Why does `javax.sql.DataSource` remain a valid name in applications using Jakarta-based platforms?
 
-### Gợi ý trả lời
+### Answer Key
 
-1. MyBatis cần một nguồn connection và driver hiểu giao thức PostgreSQL. Core không chứa sẵn mọi driver.
-2. Không. Mức bytecode của dependency không bị hạ xuống bởi cấu hình compiler của mã ứng dụng.
-3. Không. Driver cần có ở runtime hoặc được hạ tầng cung cấp đúng theo hợp đồng triển khai.
-4. Nền tảng có thể đang quản lý một bộ dependency tương thích; override cần lý do và bằng chứng kiểm thử.
-5. Kiểm tra đăng ký Mapper, namespace, statement id và tài nguyên cấu hình MyBatis trước.
-6. Chưa. Cần kiểm thử tích hợp riêng cho thao tác ghi, lấy khóa và ranh giới giao dịch.
-7. Vì `javax.sql` là API JDBC thuộc Java SE; không phải mọi package có tiền tố `javax` đều chuyển sang `jakarta`.
+1. MyBatis needs a connection source and a driver that understands the PostgreSQL protocol. Core does not bundle every driver.
+2. No. Dependency bytecode level is not downgraded by the application code's compiler configuration.
+3. No. The driver must be available at runtime or supplied by the infrastructure per the deployment contract.
+4. The platform may already manage a compatible dependency set; overrides require justification and test evidence.
+5. Check Mapper registration, namespace, statement ID, and MyBatis configuration resources first.
+6. Not yet. Separate integration tests are needed for writes, key retrieval, and transaction boundaries.
+7. Because `javax.sql` is a JDBC API belonging to Java SE; not every package prefixed with `javax` moved to `jakarta`.
 
-Một bộ thư viện được lựa chọn có căn cứ phải phù hợp với JDK runtime, framework, driver, nguồn connection và máy chủ đích. Sau khi đã cố định bộ đó và xác minh các thao tác đại diện, việc học Mapper, SQL động, ánh xạ và tối ưu truy vấn mới có một nền tảng ổn định để dựa vào.
+A well-grounded library stack must align with the runtime JDK, framework, driver, connection source, and target server. Once that stack is pinned and representative operations are verified, learning Mappers, dynamic SQL, mapping, and query optimization rests on a stable foundation.

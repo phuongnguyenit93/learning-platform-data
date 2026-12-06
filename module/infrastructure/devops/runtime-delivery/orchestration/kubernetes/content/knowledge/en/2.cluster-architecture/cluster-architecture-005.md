@@ -1,57 +1,57 @@
-# kubelet và việc duy trì container trên từng node
+# kubelet and Maintaining Containers on Each Node
 
-## Mục tiêu bài học
+## Lesson Objectives
 
-Trong một cụm Kubernetes, control plane nhận yêu cầu triển khai, scheduler chọn nơi đặt Pod, nhưng **kubelet trên từng Node** mới là thành phần theo dõi Pod đã được gán và phối hợp với container runtime để chạy workload. Hiểu kubelet giúp giải thích tại sao container bị khởi động lại, Pod vẫn `Running` dù ứng dụng chưa sẵn sàng, Node chuyển `NotReady` hoặc Pod không thể khởi động do image, volume và tài nguyên.
+In a Kubernetes cluster, the control plane accepts deployment requests and the scheduler chooses where to place Pods, but the **kubelet on each Node** is the component that watches assigned Pods and coordinates with the container runtime to run workloads. Understanding kubelet explains why containers restart, why a Pod stays `Running` even when the app is not ready, why a Node turns `NotReady`, or why a Pod fails to start due to image, volume, or resource issues.
 
-Sau bài này, bạn có thể:
+After this lesson, you can:
 
-- Mô tả vị trí của kubelet trong kiến trúc cụm và phân biệt kubelet với scheduler, controller, container runtime và kube-proxy.
-- Giải thích cách kubelet nhận PodSpec, thực hiện vòng đồng bộ Pod, yêu cầu tạo Pod sandbox/container qua CRI, theo dõi và báo cáo trạng thái về Kubernetes API.
-- Phân biệt **restart container trong cùng Pod** với **tạo Pod mới do controller**, cũng như hiểu giới hạn tự phục hồi khi Node mất kết nối.
-- Đọc `restartPolicy`, `containerStatuses`, `restartCount`, probe, các phase và condition liên quan đến sức khỏe Pod.
-- Giải thích tác động của CPU/memory requests và limits, lỗi image, volume, CNI/CSI, áp lực tài nguyên và việc kết thúc container.
-- Thực hành quan sát kubelet duy trì container và sử dụng `kubectl` để chẩn đoán từ Pod đến Node theo nguyên tắc trạng thái mong muốn.
+- Describe kubelet's position in cluster architecture and distinguish kubelet from the scheduler, controllers, container runtime, and kube-proxy.
+- Explain how kubelet receives a PodSpec, runs the Pod sync loop, requests Pod sandbox/container creation via CRI, monitors execution, and reports status back to the Kubernetes API.
+- Distinguish **container restarts within the same Pod** from **creating a new Pod via a controller**, as well as understand self-healing boundaries when a Node loses connectivity.
+- Read `restartPolicy`, `containerStatuses`, `restartCount`, probes, and Pod phases and conditions related to Pod health.
+- Explain the impact of CPU/memory requests and limits, image errors, volumes, CNI/CSI, resource pressure, and container termination.
+- Practice observing kubelet maintaining containers and using `kubectl` to diagnose from Pod to Node under desired-state principles.
 
-**Phạm vi:** Bài thuộc chương *Kiến trúc cụm* của module Kubernetes, gắn với vận hành Pod, Deployment, Service, networking, lưu trữ, scheduling, RBAC và autoscaling. Nội dung tập trung vào kubelet và các tương tác sát Node; những controller khác được giới thiệu để làm rõ ranh giới trách nhiệm. Phần thực hành sử dụng cluster lab đã được cấp quyền, không yêu cầu sửa cấu hình kubelet thật.
+**Scope:** This lesson belongs to the *Cluster Architecture* chapter of the Kubernetes module, connecting with Pod, Deployment, Service operations, networking, storage, scheduling, RBAC, and autoscaling. It focuses on kubelet and Node-level interactions; other controllers are introduced to clarify responsibility boundaries. The hands-on section uses an authorized lab cluster and does not require modifying real kubelet configuration.
 
-## 1. Kubelet là gì và chạy ở đâu?
+## 1. What is kubelet and where does it run?
 
-**Kubelet** là một agent của Kubernetes chạy trên mỗi Node được quản lý, chịu trách nhiệm bảo đảm những container thuộc **Pod được giao cho Node đó** được thiết lập và vận hành theo PodSpec, trong phạm vi điều kiện của máy. Kubelet giao tiếp với Kubernetes API, container runtime và các thành phần cung cấp mạng, lưu trữ; nó cũng báo cáo trạng thái Pod và Node cho control plane.
+**Kubelet** is a Kubernetes agent running on each managed Node, responsible for ensuring that containers belonging to **Pods assigned to that Node** are set up and operating according to the PodSpec, within the machine's capabilities. Kubelet communicates with the Kubernetes API, container runtime, and networking/storage components; it also reports Pod and Node status to the control plane.
 
-Một Node thường có các thành phần sau:
+A Node typically contains the following components:
 
 ```mermaid
 flowchart TB
-    API["kube-apiserver<br/>Lưu PodSpec, tiếp nhận status"] <-->|"Watch Pod, cập nhật Pod/Node status"| K["kubelet trên Worker Node"]
+    API["kube-apiserver<br/>Stores PodSpec, receives status"] <-->|"Watch Pods, update Pod/Node status"| K["kubelet on Worker Node"]
     K -->|"CRI"| R["Container runtime<br/>containerd / CRI-O"]
-    R --> P["Pod sandbox và các container"]
-    R -.-> N["CNI plugin<br/>Cấu hình mạng Pod"]
-    K --> V["Volume manager / CSI<br/>Gắn và mount volume"]
+    R --> P["Pod sandbox and containers"]
+    R -.-> N["CNI plugin<br/>Configure Pod networking"]
+    K --> V["Volume manager / CSI<br/>Attach and mount volumes"]
     K --> Probe["Probe manager<br/>Readiness, liveness, startup"]
-    K --> NM["Theo dõi Node<br/>Tài nguyên, trạng thái, áp lực"]
+    K --> NM["Node monitoring<br/>Resources, conditions, pressure"]
     Probe -.-> P
     V -.-> P
     NM -.-> K
 ```
 
-Sơ đồ biểu diễn **quan hệ khái niệm**. Từng runtime, CNI hoặc CSI có thể bố trí tiến trình khác nhau tùy bản phân phối Kubernetes; chẳng hạn việc gọi CNI thường diễn ra qua container runtime hoặc thành phần mạng tương ứng. Kubelet không trực tiếp thực hiện mọi thao tác ở mức kernel.
+The diagram shows **conceptual relationships**. Specific runtimes, CNIs, or CSIs may organize processes differently depending on the Kubernetes distribution; for instance, CNI invocation often goes through the container runtime or corresponding network component. Kubelet does not directly execute every kernel-level operation.
 
-| Thành phần | Quyết định/thực hiện điều gì? | Điều không nên nhầm lẫn |
+| Component | What does it decide/execute? | What not to confuse it with |
 |---|---|---|
-| **kube-apiserver** | Cổng API lưu/đọc đối tượng và nhận cập nhật trạng thái | Không phải agent khởi chạy container trên Node |
-| **kube-scheduler** | Chọn Node cho Pod chưa được gán, theo tài nguyên và ràng buộc | Không tự chạy container hoặc sửa lỗi image |
-| **Deployment/ReplicaSet controller** | Duy trì số bản sao, mẫu Pod và rollout ở cấp workload | Không restart trực tiếp tiến trình trong container |
-| **kubelet** | Thực thi và theo dõi Pod đã được gán cho Node; vận hành vòng đồng bộ cục bộ | Không tự quyết định số replica Deployment hay Node đặt Pod |
-| **Container runtime** | Tải image, tạo/dừng container và Pod sandbox qua giao diện CRI | Không quản lý trực tiếp mong muốn của Deployment |
-| **CNI / CSI** | Hỗ trợ kết nối mạng và lưu trữ Pod theo khả năng cluster | Không thay thế cơ chế lập lịch hoặc controller |
-| **kube-proxy / triển khai Service dataplane** | Tham gia chuyển tiếp lưu lượng Service, tùy giải pháp mạng | Không kiểm tra liveness để restart container |
+| **kube-apiserver** | API gateway storing/reading objects and receiving status updates | Not the agent launching containers on a Node |
+| **kube-scheduler** | Picks a Node for unassigned Pods based on resources and constraints | Does not run containers itself or fix image errors |
+| **Deployment/ReplicaSet controller** | Maintains replica counts, Pod templates, and rollouts at the workload level | Does not directly restart processes inside containers |
+| **kubelet** | Executes and monitors Pods assigned to its Node; runs the local sync loop | Does not decide Deployment replica counts or which Node gets a Pod |
+| **Container runtime** | Pulls images and creates/stops containers and Pod sandboxes via the CRI interface | Does not directly manage Deployment desired state |
+| **CNI / CSI** | Provides Pod networking and storage per cluster capabilities | Does not replace scheduling mechanisms or controllers |
+| **kube-proxy / Service dataplane implementation** | Participates in Service traffic forwarding, depending on network solution | Does not check liveness to restart containers |
 
-Một câu ghi nhớ: **scheduler chọn nơi Pod sẽ chạy; kubelet vận hành Pod trên Node đã chọn; controller quyết định cần bao nhiêu Pod; runtime tạo và quản lý container theo yêu cầu.**
+A rule of thumb to remember: **the scheduler chooses where a Pod runs; kubelet operates the Pod on the chosen Node; controllers decide how many Pods are needed; the runtime creates and manages containers on request.**
 
-## 2. Từ Deployment đến container: kubelet nhận việc ở bước nào?
+## 2. From Deployment to container: where does kubelet take over?
 
-Giả sử bạn áp dụng một Deployment:
+Suppose you apply a Deployment:
 
 ```yaml
 apiVersion: apps/v1
@@ -73,167 +73,167 @@ spec:
           image: example.invalid/orders-api:2.0
 ```
 
-Đoạn trên minh họa cấu trúc, **image không tồn tại để chạy thật**. Trong một cluster hoạt động bình thường, luồng tổng quát:
+This snippet illustrates structure; **the image does not exist to run for real**. In a healthy cluster, the general flow is:
 
-1. `kubectl` gửi Deployment đến Kubernetes API.
-2. Deployment controller tạo/điều chỉnh ReplicaSet; ReplicaSet controller tạo các đối tượng Pod từ mẫu.
-3. Scheduler xem xét các Pod chưa gán Node và chọn Node phù hợp theo `requests` cùng các ràng buộc khác. Kết quả gán được lưu qua API, thể hiện ở `Pod.spec.nodeName`.
-4. **Kubelet trên Node được chọn** nhận ra Pod thuộc trách nhiệm của mình thông qua việc theo dõi API và đưa Pod vào quy trình đồng bộ.
-5. Kubelet phối hợp chuẩn bị volume và yêu cầu container runtime thiết lập môi trường chạy, bao gồm Pod sandbox, image, container và mạng theo cấu hình.
-6. Kubelet theo dõi tiến trình, thực hiện các probe đã khai báo, quản lý việc khởi động lại khi cần và cập nhật trạng thái Pod về API.
-7. Các controller và thành phần liên quan đọc trạng thái mới; Service có thể sử dụng các endpoint sẵn sàng để phân phối lưu lượng.
+1. `kubectl` submits the Deployment to the Kubernetes API.
+2. The Deployment controller creates/adjusts a ReplicaSet; the ReplicaSet controller creates Pod objects from the template.
+3. The scheduler examines unassigned Pods and picks an eligible Node based on `requests` and other constraints. The assignment is persisted via the API, shown in `Pod.spec.nodeName`.
+4. **Kubelet on the chosen Node** detects that the Pod belongs to it by watching the API and queues the Pod into its sync workflow.
+5. Kubelet coordinates volume preparation and instructs the container runtime to set up the execution environment, including the Pod sandbox, images, containers, and networking per configuration.
+6. Kubelet monitors processes, executes declared probes, manages restarts when needed, and updates Pod status back to the API.
+7. Controllers and related components read the updated status; Services can use ready endpoints to distribute traffic.
 
 ```mermaid
 sequenceDiagram
-    participant U as kubectl / hệ thống CD
+    participant U as kubectl / CD system
     participant A as kube-apiserver
     participant C as Deployment / ReplicaSet controllers
     participant S as Scheduler
-    participant K as kubelet tại Node
+    participant K as kubelet on Node
     participant R as Container runtime
-    U->>A: Ghi Deployment spec
+    U->>A: Write Deployment spec
     A-->>C: Deployment / Pod events
-    C->>A: Tạo ReplicaSet và Pod
-    A-->>S: Pod chưa có Node
-    S->>A: Gán Pod cho Node
-    A-->>K: PodSpec được gán
-    K->>R: Tạo Pod sandbox, container qua CRI
-    R-->>K: Container đang chạy / trạng thái
-    K->>A: Pod status, readiness, sự kiện
-    A-->>C: Thông tin quan sát mới
+    C->>A: Create ReplicaSet and Pods
+    A-->>S: Unassigned Pod
+    S->>A: Bind Pod to Node
+    A-->>K: Assigned PodSpec
+    K->>R: Create Pod sandbox, containers via CRI
+    R-->>K: Container running / status
+    K->>A: Pod status, readiness, events
+    A-->>C: New observed state
 ```
 
-Luồng này **bất đồng bộ**, các hành động có thể chậm, retry hoặc lỗi. Một lệnh `kubectl apply` thành công chứng minh API đã chấp nhận thay đổi, chưa chứng minh kubelet đã tạo và khởi chạy container.
+This flow is **asynchronous**; actions can be delayed, retried, or fail. A successful `kubectl apply` proves the API accepted the change, not that kubelet has created and started the containers.
 
-### `spec.nodeName` không phải là quyết định của kubelet
+### `spec.nodeName` is not kubelet's decision
 
-Khi Pod có `spec.nodeName: worker-2`, kubelet của `worker-2` có trách nhiệm xử lý Pod đó. Kubelet không tự chuyển Pod sang máy khác nếu Node quá tải, mất mạng hoặc hỏng đĩa. Nếu cần một Pod thay thế trên Node khác, thường phải có quá trình điều khiển từ các thành phần cấp cluster và một Pod mới được scheduler gán lại.
+When a Pod has `spec.nodeName: worker-2`, `worker-2`'s kubelet is responsible for handling that Pod. Kubelet does not move a Pod to another machine on its own if the Node becomes overloaded, loses network connectivity, or suffers disk failure. Getting a replacement Pod onto another Node generally requires cluster-level control loops and a new Pod being scheduled.
 
-Vì vậy, khi Pod `Pending`, hãy phân biệt:
+Therefore, when a Pod is `Pending`, distinguish:
 
-- **Chưa có `spec.nodeName`:** thường cần điều tra scheduling, tài nguyên hoặc các ràng buộc của Pod.
-- **Đã có `spec.nodeName` nhưng chưa chạy:** cần xem kubelet/Node, khả năng kéo image, runtime, CNI, CSI, volume, secret hoặc cấu hình Pod.
+- **No `spec.nodeName` yet:** usually investigate scheduling, resources, or Pod constraints.
+- **`spec.nodeName` already set, but not running:** inspect kubelet/Node, image pulling, runtime, CNI, CSI, volumes, secrets, or Pod configuration.
 
-Đây là cách chia bước chẩn đoán rất hữu ích: **vướng trước khi kubelet nhận Pod** hay **vướng trong lúc kubelet thực thi Pod**.
+This is a very useful diagnostic split: **stuck before kubelet receives the Pod** vs. **stuck while kubelet executes the Pod**.
 
-## 3. Vòng đồng bộ Pod của kubelet
+## 3. kubelet's Pod sync loop
 
-Kubelet không chỉ chạy một lần khi Pod xuất hiện. Nó liên tục theo dõi Pod được giao, trạng thái runtime và thay đổi liên quan, sau đó đối chiếu và thực hiện hành động cần thiết. Ta có thể diễn giải vòng đồng bộ cục bộ (*Pod sync/reconciliation*) như sau:
+Kubelet does not run just once when a Pod appears. It continuously watches assigned Pods, runtime state, and relevant changes, then reconciles and performs needed actions. Local synchronization (*Pod sync/reconciliation*) can be illustrated as:
 
 ```mermaid
 flowchart TD
-    W["PodSpec / thay đổi từ API<br/>và thông tin trạng thái runtime"] --> L["kubelet xử lý Pod cần đồng bộ"]
-    L --> V{"Volume, image,<br/>sandbox và điều kiện đã phù hợp?"}
-    V -->|Chưa| Setup["Chuẩn bị volume / image / sandbox<br/>theo thứ tự phù hợp"]
-    Setup --> B["Đồng bộ container<br/>qua CRI"]
-    V -->|Rồi| B
-    B --> C{"Container cần được<br/>tạo, khởi động lại hay kết thúc?"}
-    C -->|Có| Act["Yêu cầu runtime hành động<br/>theo PodSpec / restartPolicy"]
-    C -->|Không| Check["Kiểm tra probe, trạng thái"]
+    W["PodSpec / API changes<br/>and runtime state info"] --> L["kubelet processes Pod needing sync"]
+    L --> V{"Volumes, images,<br/>sandbox, and prerequisites ready?"}
+    V -->|No| Setup["Prepare volumes / images / sandbox<br/>in appropriate order"]
+    Setup --> B["Sync containers<br/>via CRI"]
+    V -->|Yes| B
+    B --> C{"Need to create, restart,<br/>or terminate container?"}
+    C -->|Yes| Act["Instruct runtime to act<br/>per PodSpec / restartPolicy"]
+    C -->|No| Check["Check probes, status"]
     Act --> Check
-    Check --> Report["Báo Pod status và sự kiện<br/>về API khi cần"]
-    Report --> Retry["Tiếp tục quan sát, xử lý sự kiện<br/>hoặc đồng bộ lại"]
+    Check --> Report["Report Pod status and events<br/>to API as needed"]
+    Report --> Retry["Continue watching, handling events,<br/>or resyncing"]
     Retry --> L
 ```
 
-Đây là mô hình để học, **không phải mã nguồn hay thứ tự nội bộ chính xác của mọi phiên bản kubelet**. Kubelet sử dụng nhiều thành phần/manager và cơ chế thông báo sự kiện khác nhau để đồng bộ Pod; không có một vòng lặp duy nhất phải làm mọi bước tuần tự như sơ đồ.
+This is a learning model, **not the exact source code or internal order of every kubelet version**. Kubelet uses multiple internal managers and event-notification mechanisms to sync Pods; there is no single monolithic loop forced to execute every step strictly sequentially as shown.
 
-### 3.1. “Duy trì container” nghĩa là duy trì những gì?
+### 3.1. What does "maintaining containers" include?
 
-Đối với Pod được giao, kubelet cố gắng thực hiện các yêu cầu liên quan:
+For an assigned Pod, kubelet attempts to carry out the relevant requirements:
 
-1. Xác nhận Pod còn thuộc Node và có cần được tạo/chạy/đóng theo PodSpec không.
-2. Chuẩn bị thư mục, tài nguyên và volume cần thiết.
-3. Phối hợp runtime thiết lập Pod sandbox và mạng tương ứng.
-4. Kéo image nếu chưa có hoặc theo `imagePullPolicy`, rồi tạo container với lệnh, biến môi trường, mounts, ports, security context phù hợp.
-5. Khởi động init container theo quy tắc của loại container đó trước các container ứng dụng; quản lý các container hỗ trợ nếu có.
-6. Theo dõi trạng thái container và thực hiện khởi động lại theo `restartPolicy` khi điều kiện áp dụng.
-7. Thực hiện startup/readiness/liveness probe và cập nhật trạng thái có liên quan.
-8. Khi Pod cần kết thúc, điều phối quá trình dừng container, tháo gắn tài nguyên và báo trạng thái theo khả năng của Node.
+1. Verify the Pod still belongs to the Node and whether it needs to be created, run, or stopped per PodSpec.
+2. Prepare required directories, resources, and volumes.
+3. Coordinate with the runtime to set up the Pod sandbox and corresponding networking.
+4. Pull images if absent or per `imagePullPolicy`, then create containers with the specified command, environment variables, mounts, ports, and security context.
+5. Start init containers before application containers according to their rules; manage sidecar/support containers if configured.
+6. Monitor container state and perform restarts per `restartPolicy` when applicable.
+7. Execute startup/readiness/liveness probes and update related status.
+8. When the Pod needs to terminate, orchestrate stopping containers, unmounting resources, and reporting status as Node state permits.
 
-Kubelet quản lý các container của **Pod mà nó có trách nhiệm**, không tự động nhận mọi container bất kỳ do người vận hành chạy trực tiếp bằng container runtime trên máy.
+Kubelet manages containers of **Pods it is responsible for**, and does not automatically adopt arbitrary containers launched directly by an operator using the container runtime on the host.
 
-### 3.2. “Giữ đúng PodSpec” khác với “ứng dụng hoạt động tốt”
+### 3.2. "Matching the PodSpec" differs from "healthy application behavior"
 
-Kubelet có thể kiểm tra container đang chạy và liveness probe thành công, nhưng không tự biết các giao dịch đơn hàng có được lưu đúng vào database hay không. Nếu probe chỉ trả HTTP 200 trong khi ứng dụng xử lý đơn hàng lỗi, Pod vẫn có thể được báo Ready.
+Kubelet can verify that a container is running and its liveness probe passes, yet cannot tell on its own whether order transactions are being saved properly in a database. If a probe simply returns HTTP 200 while order processing fails, the Pod may still be reported Ready.
 
-Muốn hệ thống tự phản ứng tốt, ứng dụng phải có:
+For a system to react well, the application must have:
 
-- Probe phản ánh đúng khả năng khởi động, sống và sẵn sàng phục vụ.
-- Log/metric/tracing có ý nghĩa để điều tra lỗi nghiệp vụ.
-- Cách xử lý tín hiệu dừng, đóng kết nối và khôi phục dữ liệu an toàn.
+- Probes that genuinely reflect startup, liveness, and readiness to serve.
+- Meaningful logs, metrics, and tracing to investigate business-logic failures.
+- Safe signal handling, connection draining, and data recovery on shutdown.
 
-Kubelet cung cấp cơ chế thực thi và tín hiệu ở tầng Node/Pod; tính đúng đắn nghiệp vụ vẫn thuộc về ứng dụng và kiến trúc hệ thống.
+Kubelet provides execution mechanisms and signals at the Node/Pod layer; business correctness remains the responsibility of the application and system architecture.
 
-## 4. Kubelet giao tiếp với container runtime qua CRI
+## 4. kubelet communicates with the container runtime via CRI
 
-Kubernetes sử dụng **Container Runtime Interface (CRI)** để kubelet làm việc với runtime tương thích, ví dụ containerd hoặc CRI-O. CRI cho phép kubelet yêu cầu các thao tác như tạo/dừng Pod sandbox, tải image, tạo/khởi chạy/dừng container, lấy trạng thái và danh sách container.
+Kubernetes uses the **Container Runtime Interface (CRI)** so kubelet works with compatible runtimes such as containerd or CRI-O. CRI lets kubelet invoke operations such as creating/stopping Pod sandboxes, pulling images, creating/starting/stopping containers, and querying status and container lists.
 
-### 4.1. Pod sandbox là gì?
+### 4.1. What is a Pod sandbox?
 
-Trước khi tạo các container ứng dụng, runtime thường chuẩn bị **Pod sandbox**: môi trường dùng để gắn kết những tài nguyên được chia sẻ ở cấp Pod, đặc biệt là network namespace. Một số runtime dùng container hạ tầng thường được gọi là *pause container* để giữ namespace mạng của Pod. Những container ứng dụng trong cùng Pod có thể dùng chung địa chỉ IP Pod và giao tiếp qua `localhost`; chúng có filesystem riêng ngoại trừ những volume được mount chung.
+Before creating application containers, the runtime typically prepares a **Pod sandbox**: an environment used to bind Pod-level shared resources, especially the network namespace. Some runtimes use a lightweight infrastructure container often called the *pause container* to hold the Pod's network namespace. Application containers in the same Pod can share the Pod IP address and communicate over `localhost`; they have separate filesystems except where volumes are mounted into multiple containers.
 
-Một Pod có hai container web và sidecar:
+A Pod with two containers, web and sidecar:
 
 ```mermaid
 flowchart TB
-    P["Pod: IP 10.244.x.y<br/>Network namespace chung"] --> C1["Container web<br/>cổng 8080"]
-    P --> C2["Container sidecar<br/>cổng 9090"]
-    P --> Vol["Volume được khai báo dùng chung"]
+    P["Pod: IP 10.244.x.y<br/>Shared network namespace"] --> C1["Container web<br/>port 8080"]
+    P --> C2["Container sidecar<br/>port 9090"]
+    P --> Vol["Shared declared volume"]
     C1 -. "localhost:9090" .-> C2
     C1 --> Vol
     C2 --> Vol
 ```
 
-Điều này cũng giải thích tại sao **hai container trong cùng Pod không thể cùng lắng nghe một cổng TCP trên cùng địa chỉ IP**, trừ khi chúng dùng địa chỉ/thiết lập phù hợp để tránh xung đột.
+This also explains why **two containers in the same Pod cannot bind the same TCP port on the same IP address**, unless configured with distinct addresses/settings to avoid conflict.
 
-### 4.2. Mạng và lưu trữ liên quan đến kubelet
+### 4.2. Networking and storage involving kubelet
 
-Kubelet không tự đảm nhận toàn bộ gói mạng. Việc thiết lập mạng Pod thường cần runtime và plugin tuân theo CNI hoặc giải pháp tích hợp mạng tương đương. Khi CNI lỗi, Pod có thể không tạo được sandbox dù image và spec đều hợp lệ.
+Kubelet does not handle the entire network stack itself. Setting up Pod networking typically involves the runtime and a CNI-compliant plugin or equivalent network integration. When CNI fails, a Pod can fail to create its sandbox even if the image and spec are completely valid.
 
-Với lưu trữ, kubelet phối hợp các thành phần quản lý volume trên Node. Tùy loại volume và driver CSI, các bước có thể bao gồm attach ở cấp điều khiển và stage/publish/mount ở cấp Node. Một PVC chưa được bind hoặc volume không mount được có thể khiến container chưa khởi chạy. **Kubelet không thể tự sửa backend lưu trữ bị mất dữ liệu hay tạo volume ngoài khả năng của storage class/driver.**
+For storage, kubelet coordinates Node-level volume managers. Depending on the volume type and CSI driver, steps may include attach at the control layer and stage/publish/mount at the Node layer. An unbound PVC or unmountable volume can block containers from starting. **Kubelet cannot repair lost storage backends or provision volumes beyond the storage class/driver's capabilities.**
 
-### 4.3. Khi nào kubelet kéo image?
+### 4.3. When does kubelet pull an image?
 
-Kubelet yêu cầu runtime bảo đảm image cần thiết hiện diện. Hành vi phụ thuộc `imagePullPolicy` và tình trạng image trên Node. Ví dụ:
+Kubelet asks the runtime to ensure required images are present. Behavior depends on `imagePullPolicy` and local image availability on the Node. For example:
 
-| Chính sách | Ý nghĩa |
+| Policy | Meaning |
 |---|---|
-| `Always` | Kubelet yêu cầu runtime kiểm tra/kéo image theo cơ chế registry/cache thích hợp trước khi chạy; layer đã có có thể được tái sử dụng |
-| `IfNotPresent` | Dùng image cục bộ nếu đã hiện diện, nếu chưa thì kéo |
-| `Never` | Chỉ dùng image sẵn trên Node; không tự kéo từ registry |
+| `Always` | Kubelet asks the runtime to check/pull the image via appropriate registry/cache mechanisms before running; existing layers may be reused |
+| `IfNotPresent` | Use the local image if already present; otherwise pull |
+| `Never` | Use only images already present on the Node; do not pull from a registry |
 
-Image tag `:latest` thường làm mặc định của `imagePullPolicy` thành `Always` khi đối tượng được tạo; các giá trị mặc định có thể được xác định tại thời điểm tạo và không nhất thiết tự đổi khi tag image thay đổi về sau. Để triển khai có thể lặp lại, nên dùng tag phiên bản rõ ràng và cân nhắc pin digest.
+Using the `:latest` image tag typically defaults `imagePullPolicy` to `Always` at object creation; defaulted fields can be resolved when the object is created and do not necessarily update automatically if an image tag is changed later. For reproducible deployments, use explicit version tags and consider digest pinning.
 
-Nếu image không tồn tại, thông tin đăng nhập registry sai hoặc đường mạng tới registry không hoạt động, Pod có thể báo `ErrImagePull` hoặc `ImagePullBackOff`. Kubelet có thể thử lại, nhưng không thể “sửa” tên image sai.
+If an image does not exist, registry credentials are wrong, or network connectivity to the registry fails, the Pod can report `ErrImagePull` or `ImagePullBackOff`. Kubelet may retry, but it cannot "fix" an invalid image name.
 
-## 5. Pod phase, trạng thái container và lý do chờ
+## 5. Pod phase, container states, and waiting reasons
 
-Đọc trạng thái chính xác là kỹ năng quan trọng khi chẩn đoán kubelet.
+Reading status accurately is an essential skill when diagnosing kubelet issues.
 
-### 5.1. Pod phase không phải sức khỏe ứng dụng
+### 5.1. Pod phase is not application health
 
-Các phase chính trong `Pod.status.phase`:
+The main phases in `Pod.status.phase`:
 
-| Pod phase | Diễn giải thực dụng |
+| Pod phase | Practical interpretation |
 |---|---|
-| `Pending` | Pod đã được Kubernetes chấp nhận nhưng một hoặc nhiều container chưa sẵn sàng để chạy; có thể đang scheduling, chuẩn bị volume hoặc kéo image |
-| `Running` | Pod đã được gán vào Node, các container đã được tạo và ít nhất một container đang chạy hoặc trong quá trình khởi động/khởi động lại |
-| `Succeeded` | Mọi container trong Pod đã kết thúc thành công và sẽ không khởi động lại |
-| `Failed` | Mọi container đã kết thúc và ít nhất một container kết thúc lỗi, hoặc Pod thất bại theo điều kiện tương ứng |
-| `Unknown` | Không xác định được trạng thái Pod, thường do sự cố liên lạc với Node |
+| `Pending` | The Pod has been accepted by Kubernetes, but one or more containers are not yet ready to run; may be scheduling, preparing volumes, or pulling images |
+| `Running` | The Pod has been bound to a Node, all containers have been created, and at least one container is running or in the process of starting/restarting |
+| `Succeeded` | All containers in the Pod have terminated successfully and will not be restarted |
+| `Failed` | All containers have terminated and at least one terminated in failure, or the Pod failed per applicable conditions |
+| `Unknown` | Pod state cannot be determined, usually due to communication failure with the Node |
 
-**`CrashLoopBackOff` không phải Pod phase.** Đây là thông tin thường được `kubectl get pods` hiển thị ở cột `STATUS`, phản ánh lý do container đang chờ restart theo backoff. Vì cột `STATUS` trình bày một trạng thái thuận tiện cho người dùng, nó không nhất thiết trùng với giá trị chính xác trong `Pod.status.phase`.
+**`CrashLoopBackOff` is not a Pod phase.** It is a value often shown by `kubectl get pods` in the `STATUS` column, reflecting why a container is waiting to restart under backoff. Because the `STATUS` column displays a user-friendly summary, it does not necessarily match the exact value of `Pod.status.phase`.
 
-### 5.2. Trạng thái của từng container
+### 5.2. Individual container states
 
-Một container thường được biểu diễn bằng một trong ba trạng thái:
+A container is typically represented by one of three states:
 
-- `Waiting`: chưa chạy, có thể kèm lý do như `ContainerCreating`, `ImagePullBackOff` hoặc `CrashLoopBackOff`.
-- `Running`: tiến trình container đang chạy.
-- `Terminated`: container đã kết thúc, thường có `exitCode`, `reason`, thời điểm bắt đầu/kết thúc.
+- `Waiting`: not yet running, often accompanied by a reason like `ContainerCreating`, `ImagePullBackOff`, or `CrashLoopBackOff`.
+- `Running`: the container process is currently executing.
+- `Terminated`: the container has exited, typically including `exitCode`, `reason`, and start/finish timestamps.
 
-Khi kiểm tra `kubectl get pod <pod> -o yaml`, các thông tin trong `status.containerStatuses[]` giúp hiểu:
+When inspecting `kubectl get pod <pod> -o yaml`, fields inside `status.containerStatuses[]` help clarify:
 
 ```yaml
 status:
@@ -250,71 +250,71 @@ status:
           reason: Error
 ```
 
-Đây chỉ là trích đoạn minh họa. `restartCount` đếm số lần container được khởi động lại đã ghi nhận; `lastState` lưu thông tin trạng thái trước đó khi có. Chú ý `state.waiting.reason` và `lastState.terminated.exitCode` để phân biệt chờ image, chờ container hay lỗi tiến trình.
+This is an illustrative excerpt. `restartCount` counts recorded container restarts; `lastState` holds previous state details when available. Pay attention to `state.waiting.reason` and `lastState.terminated.exitCode` to distinguish image waiting, container waiting, and process exit errors.
 
-### 5.3. Pod `Running` vẫn có thể `READY 0/1`
+### 5.3. A `Running` Pod can still be `READY 0/1`
 
-`Running` có thể cho biết tiến trình đã được tạo, nhưng **Ready** cho biết Pod đã đạt các điều kiện để được xem là sẵn sàng. Kubelet và các probe tham gia cập nhật `ContainersReady` và `Ready`. Một Pod có container chạy nhưng readiness probe thất bại sẽ thường có `READY 0/1`, và không được đưa vào danh sách endpoint **sẵn sàng** của Service thông thường.
+`Running` indicates processes have been created, whereas **Ready** indicates the Pod has met the conditions to be considered ready. Kubelet and probes update `ContainersReady` and `Ready`. A Pod with a running container whose readiness probe fails will typically show `READY 0/1` and will be excluded from normal Service **ready** endpoints.
 
-Không nên đánh giá tình trạng thực tế chỉ bằng cột `STATUS`. Hãy xem `READY`, số lần restart, condition, event và thời gian của các chuyển trạng thái.
+Do not judge actual health solely by the `STATUS` column. Inspect `READY`, restart counts, conditions, events, and the timing of state transitions.
 
-## 6. Khởi động lại container: vai trò của restartPolicy
+## 6. Restarting containers: the role of restartPolicy
 
-Mỗi Pod có chính sách `spec.restartPolicy`. Ba giá trị:
+Every Pod has `spec.restartPolicy`. Three values exist:
 
-| `restartPolicy` | Hành vi chính đối với container ứng dụng kết thúc |
+| `restartPolicy` | Main behavior when an application container exits |
 |---|---|
-| `Always` | Kubelet tìm cách khởi động lại khi container kết thúc, dù mã thoát là 0 hay khác 0 |
-| `OnFailure` | Kubelet tìm cách khởi động lại khi container kết thúc không thành công |
-| `Never` | Không tự khởi động lại container đã kết thúc |
+| `Always` | Kubelet attempts to restart when a container terminates, regardless of exit code 0 or non-zero |
+| `OnFailure` | Kubelet attempts to restart when a container terminates unsuccessfully |
+| `Never` | Does not automatically restart terminated containers |
 
-Nếu không khai báo, Pod thường mặc định `Always`. Pod do **Deployment** quản lý phải dùng `restartPolicy: Always` cho các container ứng dụng theo mô hình Deployment. Các loại Job thường dùng `Never` hoặc `OnFailure`, tùy chiến lược xử lý công việc.
+If omitted, a Pod typically defaults to `Always`. Pods managed by a **Deployment** must use `restartPolicy: Always` for application containers under the Deployment model. Jobs commonly use `Never` or `OnFailure`, depending on the task-handling strategy.
 
-Chi tiết cho init container và sidecar kiểu mới có khác biệt về restart behavior; khi dùng các loại container đó, cần hiểu quy tắc riêng thay vì suy rộng từ một bảng đơn giản dành cho container ứng dụng.
+Details for init containers and newer native sidecar containers differ in restart behavior; when using them, check their specific rules rather than generalizing from a simple table for application containers.
 
-### 6.1. Restart xảy ra trong cùng Pod
+### 6.1. Restarts happen inside the same Pod
 
-Ví dụ một container khởi động, chạy 10 giây và thoát với exit code 1 trong Pod có `restartPolicy: Always`:
+For example, a container starts, runs for 10 seconds, and exits with exit code 1 in a Pod with `restartPolicy: Always`:
 
 ```text
-Pod UID = abcd...  (không đổi)
+Pod UID = abcd...  (unchanged)
   container instance #1 -> exit 1
-  kubelet thấy kết thúc -> chờ theo restart backoff
+  kubelet sees termination -> waits per restart backoff
   container instance #2 -> exit 1
-  kubelet thấy kết thúc -> chờ lâu hơn
+  kubelet sees termination -> waits longer
   container instance #3 -> ...
 
-Pod object vẫn là cùng một Pod; container instance/container ID thay đổi.
+The Pod object remains the same Pod; the container instance/container ID changes.
 ```
 
-Kubelet dùng cơ chế backoff để tránh khởi động lại liên tục với tần suất quá cao; khoảng chờ có thể tăng dần khi container lỗi liên tiếp và được reset theo điều kiện/triển khai kubelet. Đừng mong giá trị `restartCount` tăng tức thì ngay sau khi container crash.
+Kubelet uses backoff to avoid tight restart loops; wait intervals increase across consecutive failures and reset according to kubelet conditions/implementation. Do not expect `restartCount` to increment instantaneously the moment a container crashes.
 
-### 6.2. Khi nào tạo Pod mới?
+### 6.2. When is a new Pod created?
 
-| Tình huống | Chủ thể chính | Kết quả thường gặp |
+| Scenario | Primary actor | Typical outcome |
 |---|---|---|
-| Tiến trình container trong Pod chết | kubelet + container runtime | Khởi động lại container theo `restartPolicy` **trong cùng Pod** |
-| Liveness probe thất bại đủ ngưỡng | kubelet | Kết thúc và khởi động lại container liên quan theo cơ chế probe/restart |
-| Người vận hành xóa một Pod của Deployment | ReplicaSet controller + scheduler + kubelet | Pod mới để duy trì số replica, có **UID mới** |
-| Thay đổi Pod template của Deployment | Deployment controller + ReplicaSet + kubelet | Rollout các Pod mới theo chiến lược |
-| Node mất kết nối kéo dài | Node lifecycle controllers, controller workload, scheduler | Có thể bị đánh dấu không sẵn sàng và sinh Pod thay thế theo cơ chế, thời gian và điều kiện cụ thể |
-| Pod độc lập bị xóa | Không có replica controller quản lý | Không tự xuất hiện Pod thay thế chỉ vì trước đó có một Pod |
+| Container process inside a Pod dies | kubelet + container runtime | Container restarted per `restartPolicy` **inside the same Pod** |
+| Liveness probe fails past threshold | kubelet | Terminates and restarts the relevant container per probe/restart policy |
+| Operator deletes a Deployment's Pod | ReplicaSet controller + scheduler + kubelet | New Pod created to maintain replica count, with a **new UID** |
+| Deployment Pod template changes | Deployment controller + ReplicaSet + kubelet | New Pods rolled out according to strategy |
+| Node stays disconnected for an extended period | Node lifecycle controllers, workload controllers, scheduler | Node may be marked unready and replacement Pods created per specific timing and conditions |
+| Standalone Pod is deleted | No replica controller managing it | No replacement Pod automatically appears just because one existed before |
 
-Kubelet **không thể tự di chuyển live container giữa các Node**. Trong Kubernetes thông thường, khả năng phục hồi workload đa Node đến từ sự phối hợp giữa controller tạo Pod thay thế, scheduler chọn Node mới và kubelet trên Node đó chạy Pod mới.
+Kubelet **cannot live-migrate a container across Nodes**. In standard Kubernetes, multi-Node workload recovery comes from controllers creating replacement Pods, the scheduler picking a new Node, and kubelet on that Node starting the new Pod.
 
-## 7. Health probes: khi nào đánh dấu Ready, khi nào restart?
+## 7. Health probes: when to mark Ready, when to restart?
 
-Kubelet chạy các probe khai báo trong PodSpec và dùng kết quả cho sức khỏe container.
+Kubelet executes probes declared in the PodSpec and uses their results for container health tracking.
 
-| Probe | Mục đích | Khi thất bại vượt ngưỡng |
+| Probe | Purpose | When failures exceed threshold |
 |---|---|---|
-| **Startup probe** | Cho ứng dụng có thời gian khởi động dài trước khi các probe khác được xét | Kubelet có thể restart container theo chính sách |
-| **Liveness probe** | Phát hiện container bị kẹt và cần khởi động lại | Kubelet restart container liên quan |
-| **Readiness probe** | Xác định container có nên nhận lưu lượng mới hay không | Đánh dấu container chưa Ready; **không restart chỉ vì readiness thất bại** |
+| **Startup probe** | Gives slow-starting apps time before other probes are evaluated | Kubelet may restart the container per policy |
+| **Liveness probe** | Detects a deadlocked container that needs a restart | Kubelet restarts the relevant container |
+| **Readiness probe** | Determines whether the container should receive new traffic | Marks the container unready; **does not restart solely for readiness failure** |
 
-Nếu có startup probe, kubelet trì hoãn đánh giá readiness và liveness cho đến khi startup probe thành công. Probe có thể là HTTP GET, TCP socket, exec command hoặc gRPC, tùy phiên bản và khả năng được hỗ trợ.
+If a startup probe is configured, kubelet delays readiness and liveness evaluation until the startup probe succeeds. Probes can use HTTP GET, TCP socket, exec commands, or gRPC, depending on version and support.
 
-Ví dụ cho ứng dụng HTTP lắng nghe cổng 8080:
+Example for an HTTP app listening on port 8080:
 
 ```yaml
 containers:
@@ -342,27 +342,27 @@ containers:
       failureThreshold: 2
 ```
 
-**Đây là đoạn cấu hình minh họa:** các đường dẫn chỉ có tác dụng nếu ứng dụng thực sự triển khai endpoint tương ứng. Với `periodSeconds: 5` và `failureThreshold: 24`, startup probe cho phép nhiều lần kiểm tra khởi động trước khi xem là thất bại; thời gian thực tế còn tùy timeout và thời điểm probe bắt đầu.
+**This is an illustrative snippet:** the paths only work if the application actually exposes those endpoints. With `periodSeconds: 5` and `failureThreshold: 24`, the startup probe allows many startup attempts before failing; actual elapsed time also depends on timeouts and when probing starts.
 
-### 7.1. Thiết kế probe hợp lý
+### 7.1. Designing sensible probes
 
-- **Liveness** nên đo tình trạng ứng dụng không thể tự phục hồi. Nếu phụ thuộc database tạm thời mất kết nối nhưng tiến trình vẫn khỏe, liveness không nhất thiết phải thất bại; restart hàng loạt có thể làm tình hình xấu hơn.
-- **Readiness** nên phản ánh khả năng xử lý request mới. Có thể trả false trong lúc khởi tạo cache, kết nối phụ thuộc quan trọng hoặc khi ứng dụng đang chuẩn bị dừng.
-- **Startup** giúp tránh liveness giết container trong giai đoạn khởi động hợp lệ.
-- Cần chọn `timeoutSeconds`, `periodSeconds`, `failureThreshold` theo đặc điểm thực tế; probe quá gắt gây restart/loại endpoint không cần thiết, quá lỏng làm chậm phát hiện lỗi.
-- Probe chạy tại Node (ví dụ kubelet gửi HTTP tới container), nên **kết quả probe không thay thế kiểm tra end-to-end qua Service, Ingress, Gateway hoặc mạng bên ngoài**.
+- **Liveness** should measure unrecoverable application deadlock. If a database dependency temporarily drops while the process remains healthy, liveness does not necessarily need to fail; mass restarts can worsen the outage.
+- **Readiness** should reflect ability to handle new requests. It can return false while warming caches, connecting critical dependencies, or draining during shutdown.
+- **Startup** prevents liveness from killing a container during valid slow startup.
+- Choose `timeoutSeconds`, `periodSeconds`, and `failureThreshold` based on real behavior; overly aggressive probes cause unnecessary restarts/endpoint removal, while overly loose probes delay detection.
+- Probes run from the Node (e.g., kubelet sending HTTP requests to the container), so **passing probes do not replace end-to-end checks through Service, Ingress, Gateway, or external networks**.
 
-### 7.2. Readiness ảnh hưởng Service như thế nào?
+### 7.2. How does readiness affect a Service?
 
-Khi Pod được đánh dấu NotReady, Kubernetes thường cập nhật EndpointSlice để endpoint không được xem là sẵn sàng nhận lưu lượng, và Service dataplane áp dụng thay đổi đó. Các bước này diễn ra bất đồng bộ; kết nối đã thiết lập và hành vi của proxy/ứng dụng vẫn cần được xem xét.
+When a Pod is marked NotReady, Kubernetes typically updates EndpointSlice so that the endpoint is no longer considered ready for new traffic, and the Service dataplane applies that change. These steps happen asynchronously; existing connections and proxy/application behavior still require consideration.
 
-Vì thế, đặt readiness probe phù hợp hỗ trợ rolling update và graceful shutdown, nhưng không tự cam kết **zero downtime**.
+Thus, well-configured readiness probes assist rolling updates and graceful shutdown, without guaranteeing **zero downtime** by themselves.
 
-## 8. Kubelet báo cáo trạng thái Node và nhận diện tài nguyên
+## 8. kubelet reports Node status and tracks resources
 
-Ngoài Pod, kubelet còn đăng ký/cập nhật thông tin Node (tùy cách cấu hình cluster), báo cáo capacity, allocatable, condition và dữ liệu vận hành cần thiết. Kubelet cũng làm mới **Node Lease** trong namespace hệ thống để cung cấp tín hiệu heartbeat nhẹ; Node controller ở control plane sử dụng các tín hiệu để đánh giá Node còn đáp ứng hay không.
+Beyond Pods, kubelet registers/updates Node information (depending on cluster configuration), reporting capacity, allocatable resources, conditions, and operational metadata. Kubelet also renews a **Node Lease** in the system namespace as a lightweight heartbeat; the Node controller in the control plane uses these signals to evaluate whether the Node remains responsive.
 
-### 8.1. Các thông tin cần đọc trên Node
+### 8.1. Information to read on a Node
 
 ```bash
 kubectl get nodes -o wide
@@ -370,22 +370,22 @@ kubectl describe node <ten-node>
 kubectl get node <ten-node> -o yaml
 ```
 
-| Thành phần Node status | Giúp trả lời câu hỏi |
+| Node status field | Question it helps answer |
 |---|---|
-| `Ready` condition | Kubelet/Node có đủ điều kiện báo sẵn sàng phục vụ Pod theo cơ chế Kubernetes hay không? |
-| `MemoryPressure` | Node có đang gặp áp lực bộ nhớ không? |
-| `DiskPressure` | Node có đang thiếu không gian đĩa/inode theo ngưỡng không? |
-| `PIDPressure` | Node có đang gần giới hạn số tiến trình không? |
-| `NetworkUnavailable` (nếu áp dụng) | Mạng Node có đang được báo chưa cấu hình/sẵn sàng không? |
-| `Capacity` và `Allocatable` | Tổng tài nguyên Node và phần Kubernetes có thể phân bổ cho Pod |
-| `Allocated resources` trong `describe node` | Tổng requests/limits được thể hiện cho những Pod trên Node |
-| Events, taints | Có cảnh báo, lỗi hoặc điều kiện ngăn xếp Pod lên Node không? |
+| `Ready` condition | Is kubelet/Node reporting eligible to serve Pods per Kubernetes checks? |
+| `MemoryPressure` | Is the Node experiencing memory pressure? |
+| `DiskPressure` | Is the Node running low on disk space/inodes against thresholds? |
+| `PIDPressure` | Is the Node approaching process count limits? |
+| `NetworkUnavailable` (if applicable) | Is Node networking reported as unconfigured/not ready? |
+| `Capacity` and `Allocatable` | Total Node resources vs. the portion Kubernetes can allocate to Pods |
+| `Allocated resources` in `describe node` | Sum of requests/limits accounted for Pods on the Node |
+| Events, taints | Are there warnings, errors, or conditions blocking Pod placement? |
 
-**Capacity khác Allocatable.** Scheduler xem xét phần tài nguyên có thể phân bổ và requests của Pod, không chỉ tổng RAM/CPU vật lý. Kubelet và hệ thống cần có tài nguyên dành cho tiến trình hạ tầng; tùy cấu hình, Node allocatable có thể thấp hơn capacity.
+**Capacity differs from Allocatable.** The scheduler considers allocatable resources and Pod requests, not raw physical RAM/CPU. Kubelet and OS daemons reserve resources for infrastructure processes; depending on configuration, Node allocatable can be lower than capacity.
 
-### 8.2. Kubelet thực thi giới hạn tài nguyên ra sao?
+### 8.2. How does kubelet enforce resource limits?
 
-Kubernetes hỗ trợ khai báo:
+Kubernetes supports declaring:
 
 ```yaml
 resources:
@@ -397,18 +397,18 @@ resources:
     memory: 128Mi
 ```
 
-- `requests` góp phần giúp **scheduler** xác định Pod có thể xếp ở Node hay không. Kubelet/runtime trên Node thực hiện cấu hình tài nguyên tương ứng theo khả năng của hệ thống.
-- Giới hạn CPU có thể gây **CPU throttling** khi vượt mức cho phép, làm ứng dụng chậm dù container không chết.
-- Giới hạn memory có thể dẫn đến container bị **OOMKilled** nếu tiến trình dùng vượt khả năng cho phép; tùy trạng thái và restartPolicy, kubelet có thể restart nó.
-- Thiếu memory/đĩa ở **mức Node** có thể kích hoạt cơ chế eviction theo ngưỡng và chính sách kubelet. Eviction Pod khác với OOM kill của riêng một container.
+- `requests` help the **scheduler** determine whether a Pod fits on a Node. Kubelet/runtime configures corresponding resource settings per system capabilities.
+- CPU limits can cause **CPU throttling** when exceeded, slowing the app down without killing the container.
+- Memory limits can result in a container being **OOMKilled** if processes exceed allowed memory; depending on state and `restartPolicy`, kubelet may restart it.
+- **Node-level** memory or disk shortages can trigger eviction according to kubelet thresholds and policies. Pod eviction differs from an individual container's OOM kill.
 
-Giá trị `100m` nghĩa là 0,1 CPU; `64Mi` là 64 mebibyte. Không nên đặt requests/limits theo cảm tính: chúng ảnh hưởng scheduling, độ ổn định và khả năng phục hồi khi lượng tải thay đổi.
+`100m` means 0.1 CPU; `64Mi` means 64 mebibytes. Never guess requests/limits arbitrarily: they affect scheduling, stability, and resilience under changing load.
 
-### 8.3. Eviction do áp lực tài nguyên
+### 8.3. Eviction under resource pressure
 
-Kubelet có thể thực hiện **node-pressure eviction** để bảo vệ Node trước ngưỡng thiếu tài nguyên, theo thứ tự ưu tiên dựa trên nhiều yếu tố như requests, mức dùng thực tế và Priority của Pod. Cách chọn Pod bị eviction phức tạp hơn quy tắc “Pod dùng nhiều RAM nhất sẽ bị xóa trước”.
+Kubelet can perform **node-pressure eviction** to protect a Node when resources cross shortage thresholds, ordering victims based on factors such as requests, actual usage, and Pod Priority. Selection is more nuanced than simply "the Pod using the most RAM is deleted first."
 
-Khi một Pod do Deployment quản lý bị eviction và không còn đáp ứng số replica, controller có thể tạo Pod thay thế. Tuy nhiên, nếu cluster tiếp tục thiếu tài nguyên, Pod mới vẫn có thể `Pending` hoặc gặp eviction tiếp. Để chẩn đoán:
+When a Deployment-managed Pod is evicted and replica count drops below desired, the controller can create a replacement Pod. However, if the cluster remains starved of resources, the new Pod may stay `Pending` or face eviction again. To diagnose:
 
 ```bash
 kubectl describe node <ten-node>
@@ -417,57 +417,57 @@ kubectl describe pod <ten-pod> -n <namespace>
 kubectl get events -A --sort-by=.metadata.creationTimestamp
 ```
 
-Chỉ dùng các placeholder `<...>` khi giải thích; khi chạy thật cần thay bằng tên Node, Pod và namespace cụ thể. Không xóa Pod trên production để “lấy lại tài nguyên” khi chưa biết nguyên nhân áp lực.
+Use `<...>` placeholders only in explanations; replace them with real Node, Pod, and namespace names when running commands. Do not delete Pods in production to "reclaim resources" before identifying the cause of pressure.
 
-## 9. Node lỗi và ranh giới tự phục hồi
+## 9. Failed Nodes and self-healing boundaries
 
-Kubelet trên một Node **chỉ hoạt động khi Node và kubelet còn đủ khả năng hoạt động**. Nếu máy mất điện hoặc mất kết nối mạng hoàn toàn, kubelet không thể gửi Pod status mới hay tự tái lập container trên máy khác.
+Kubelet on a Node **only works while the Node and kubelet remain operational**. If a machine loses power or network connectivity completely, kubelet cannot send updated Pod status or recreate containers on another machine.
 
-Diễn biến tổng quát:
+Typical progression:
 
-1. Node ngừng gửi heartbeat/Lease hoặc điều kiện Node bị cập nhật thành không sẵn sàng.
-2. Các thành phần quản lý vòng đời Node trong control plane phát hiện và đánh dấu tình trạng tương ứng, có thể áp dụng taint như `node.kubernetes.io/not-ready` hoặc `node.kubernetes.io/unreachable`.
-3. Những Pod bị ảnh hưởng có thể trải qua cơ chế toleration/eviction; thời điểm phụ thuộc chính sách và loại Pod, kể cả toleration mặc định của Kubernetes.
-4. Nếu Pod bị coi là cần thay thế và được một controller quản lý, controller có thể tạo Pod mới; scheduler đặt Pod mới lên Node đủ điều kiện; kubelet của Node đó chạy container.
-5. Nếu thiếu tài nguyên hoặc volume không thể chuyển sang Node mới, việc phục hồi có thể vẫn bị chặn.
+1. The Node stops sending heartbeats/Leases or Node conditions update to unready.
+2. Node lifecycle controllers in the control plane detect this and update status, potentially applying taints such as `node.kubernetes.io/not-ready` or `node.kubernetes.io/unreachable`.
+3. Affected Pods may undergo toleration/eviction handling; timing depends on policies and Pod configuration, including default Kubernetes tolerations.
+4. If a Pod is marked for replacement and managed by a controller, the controller creates a new Pod; the scheduler places it on an eligible Node; kubelet on that Node runs the container.
+5. If capacity is lacking or volumes cannot move to the new Node, recovery can still remain blocked.
 
-**Không có live migration Pod mặc định.** Pod thay thế thường có UID mới, IP có thể khác, dữ liệu trên filesystem tạm của container cũ không mặc nhiên chuyển theo.
+**There is no default live migration of Pods.** A replacement Pod usually gets a new UID, may receive a different IP, and data on the old container's ephemeral filesystem does not automatically carry over.
 
-### 9.1. PodDisruptionBudget có giúp trong trường hợp này?
+### 9.1. Does PodDisruptionBudget help here?
 
-PodDisruptionBudget (PDB) có thể giới hạn một số **gián đoạn tự nguyện** đi qua Eviction API, chẳng hạn khi drain Node theo quy trình hỗ trợ PDB. PDB không ngăn được mọi lỗi bất ngờ như mất điện Node hoặc kernel crash. Kubelet cũng không thể trì hoãn mãi việc khởi động lại tiến trình vừa chết chỉ để bảo đảm ứng dụng không gián đoạn.
+A PodDisruptionBudget (PDB) limits certain **voluntary disruptions** going through the Eviction API, such as draining a Node with PDB-aware tooling. PDB cannot prevent sudden involuntary failures like Node power loss or kernel panics. Nor can kubelet indefinitely delay restarting a dead process just to keep the application uninterrupted.
 
-### 9.2. Stateful workload cần thêm gì?
+### 9.2. What else do stateful workloads need?
 
-Database và dịch vụ lưu dữ liệu cần xem xét PVC, storage backend, khả năng attach/mount giữa Node, replication, backup và tính nhất quán. Pod có thể được tạo lại nhưng dữ liệu vẫn không sẵn sàng vì volume chưa được giải phóng hoặc storage class không hỗ trợ di chuyển kiểu đó. Kubernetes không tự biến một database đơn lẻ thành hệ thống chịu lỗi.
+Databases and persistent services require considering PVCs, storage backends, cross-Node attach/mount capabilities, replication, backups, and consistency. A Pod may be recreated while data remains unavailable because the volume has not detached or the storage class does not support moving across nodes/zones. Kubernetes does not automatically turn a single-instance database into a fault-tolerant system.
 
-## 10. Static Pod: trường hợp kubelet nhận cấu hình tại Node
+## 10. Static Pods: when kubelet reads manifests on the Node
 
-Ngoài Pod nhận qua Kubernetes API, kubelet có thể được cấu hình để theo dõi **static Pod manifest** trên chính Node (thường qua đường dẫn cấu hình như `staticPodPath`). Kubelet trực tiếp duy trì những Pod này từ cấu hình cục bộ.
+Besides Pods received via the Kubernetes API, kubelet can be configured to watch **static Pod manifests** directly on the Node (typically via a configuration setting like `staticPodPath`). Kubelet directly maintains these Pods from local files.
 
-Static Pod thường được sử dụng cho một số thành phần control plane trong cluster tự quản lý. Kubelet có thể tạo **mirror Pod** trên API để người dùng quan sát, nhưng việc sửa/xóa mirror Pod trên API không thay thế cách quản lý nguồn manifest cục bộ.
+Static Pods are commonly used for certain control plane components in self-managed clusters. Kubelet can create a **mirror Pod** in the API for visibility, but editing or deleting the mirror Pod via the API does not replace managing the local manifest file.
 
-| Pod thông thường | Static Pod |
+| Regular Pod | Static Pod |
 |---|---|
-| Nguồn PodSpec thường nằm trên Kubernetes API | Nguồn PodSpec được kubelet đọc từ manifest cục bộ đã cấu hình |
-| Scheduler có thể gán Node cho Pod chưa được gán | Pod gắn với Node chạy kubelet đọc manifest |
-| Có thể được quản lý bởi Deployment, DaemonSet, Job, StatefulSet… | Kubelet quản lý cục bộ; không trực tiếp thuộc cơ chế quản lý ReplicaSet/Deployment |
-| Quản lý chủ yếu qua Kubernetes API | Cần quản lý đúng cấu hình/static manifest trên Node |
+| PodSpec source normally lives in the Kubernetes API | PodSpec source is read by kubelet from configured local manifests |
+| Scheduler can assign an unassigned Pod to a Node | Pod is tied to the Node whose kubelet reads the manifest |
+| Can be managed by Deployment, DaemonSet, Job, StatefulSet… | Managed locally by kubelet; not directly managed by ReplicaSet/Deployment |
+| Managed primarily via Kubernetes API | Requires proper management of local configuration/static manifests on the Node |
 
-Static Pod là một ngoại lệ hữu ích để hiểu kubelet có thể chạy ngay cả khi một số thành phần API chưa sẵn sàng, nhưng **không phải lựa chọn mặc định để triển khai ứng dụng thông thường**. Không tự sửa manifest control plane trên Node nếu chưa có quy trình vận hành được phê duyệt.
+Static Pods are a useful exception illustrating how kubelet can run even when some API components are unavailable, but **they are not the default choice for deploying ordinary applications**. Never modify control plane manifests on a Node without an approved operational procedure.
 
-## 11. Thực hành: quan sát kubelet duy trì container trong cùng Pod
+## 11. Hands-on: observing kubelet maintain containers inside the same Pod
 
-### 11.1. Môi trường và yêu cầu
+### 11.1. Environment and requirements
 
-Sử dụng một cluster **lab** có quyền tạo Namespace/Pod/Deployment, Node đủ tài nguyên và kết nối đến registry chứa image `busybox:1.36`, `nginx:1.28-alpine`. Không cần quyền SSH vào Node hay thay đổi kubelet service.
+Use a **lab** cluster with permissions to create Namespaces/Pods/Deployments, Nodes with sufficient resources, and registry access for `busybox:1.36` and `nginx:1.28-alpine`. No SSH access to Nodes or changes to the kubelet service are required.
 
-Thí nghiệm gồm hai phần:
+The experiment has two parts:
 
-1. Tạo **Pod độc lập** có container chủ động thoát lỗi để quan sát kubelet restart trong **cùng một Pod**.
-2. Tạo **Deployment** rồi xóa một Pod để phân biệt **controller tạo Pod mới** với kubelet khởi động lại container.
+1. Create a **standalone Pod** whose container intentionally exits with an error to observe kubelet restarting it **within the same Pod**.
+2. Create a **Deployment**, then delete one Pod to distinguish **controller creating a new Pod** from kubelet restarting a container.
 
-Tất cả tài nguyên ở Namespace `kubelet-lab`. Kiểm tra context trước khi chạy:
+All resources live in Namespace `kubelet-lab`. Check context before running:
 
 ```bash
 kubectl config current-context
@@ -475,9 +475,9 @@ kubectl cluster-info
 kubectl get nodes -o wide
 ```
 
-Nếu context trỏ đến môi trường production hoặc cluster dùng chung không dành cho thí nghiệm, hãy chuyển sang cluster lab được cho phép.
+If the context points to production or a shared cluster not meant for experiments, switch to an authorized lab cluster.
 
-### 11.2. Lưu file `kubelet-lab.yaml`
+### 11.2. Save file `kubelet-lab.yaml`
 
 ```yaml
 apiVersion: v1
@@ -546,111 +546,111 @@ spec:
               memory: 128Mi
 ```
 
-**Điểm cốt lõi:** `restart-demo` là Pod độc lập có `restartPolicy: Always`; tiến trình thực hiện `exit 1` sau 8 giây. Deployment `web` có hai Pod do ReplicaSet quản lý. Mục tiêu không phải tạo ứng dụng thực, mà là quan sát hai cơ chế sửa sai khác nhau.
+**Core idea:** `restart-demo` is a standalone Pod with `restartPolicy: Always`; its process executes `exit 1` after 8 seconds. Deployment `web` has two Pods managed by a ReplicaSet. The goal is not to build a real app, but to observe two different remediation mechanisms.
 
-Áp dụng:
+Apply:
 
 ```bash
-# Kiểm tra phía client trước khi Namespace tồn tại
+# Client-side check before the Namespace exists
 kubectl apply --dry-run=client -f kubelet-lab.yaml
 
-# Tạo các đối tượng lab
+# Create lab objects
 kubectl apply -f kubelet-lab.yaml
 
-# Xem Pod được scheduler đặt ở Node nào
+# See which Node the scheduler placed Pods on
 kubectl -n kubelet-lab get pods -o wide
 
-# Đợi Deployment sẵn sàng; Pod restart-demo cố tình không ổn định
+# Wait for Deployment readiness; Pod restart-demo is intentionally unstable
 kubectl -n kubelet-lab rollout status deployment/web --timeout=180s
 ```
 
-Vì Namespace chưa tồn tại trước lần áp dụng đầu tiên, `--dry-run=server` cho toàn bộ tập manifest có thể không vượt qua kiểm tra đối tượng nằm trong Namespace mới. Sau khi Namespace được tạo, server-side dry-run có thể dùng để kiểm tra admission đối với những thay đổi tiếp theo. Thí nghiệm cần registry truy cập được; nếu kéo image thất bại, hãy xử lý lỗi registry/credentials trước khi kết luận về kubelet.
+Because the Namespace does not exist before the first apply, `--dry-run=server` for the whole manifest set may fail validation for objects inside the new Namespace. Once the Namespace exists, server-side dry-run can validate admission for subsequent changes. The lab requires reachable registries; if image pulls fail, resolve registry/credential issues before drawing conclusions about kubelet.
 
-### 11.3. Quan sát kubelet restart một container
+### 11.3. Observe kubelet restarting a container
 
-Trong terminal thứ nhất:
+In the first terminal:
 
 ```bash
 kubectl -n kubelet-lab get pod restart-demo -w
 ```
 
-Trong terminal thứ hai:
+In the second terminal:
 
 ```bash
-# Tìm Node, trạng thái container và số lần restart
+# Find Node, container status, and restart count
 kubectl -n kubelet-lab get pod restart-demo -o wide
 kubectl -n kubelet-lab describe pod restart-demo
 
-# Xem log ở lần container hiện tại
+# View logs of the current container instance
 kubectl -n kubelet-lab logs restart-demo -c worker --tail=50
 
-# Xem log của lần container đã kết thúc trước đó (nếu đã restart)
+# View logs of the previously terminated container instance (if already restarted)
 kubectl -n kubelet-lab logs restart-demo -c worker --previous --tail=50
 ```
 
-Đọc trực tiếp Pod status:
+Read Pod status directly:
 
 ```bash
 kubectl -n kubelet-lab get pod restart-demo \
   -o jsonpath='{.metadata.uid}{"\n"}{.spec.nodeName}{"\n"}{.status.phase}{"\n"}{.status.containerStatuses[0].restartCount}{"\n"}'
 ```
 
-Lặp lại lệnh jsonpath sau khi container đã chạy lỗi vài lần. **Pod UID và Node được gán thường không đổi; `restartCount` tăng.** Trong `describe pod`, bạn có thể thấy `Last State: Terminated`, `Exit Code: 1` và sự kiện `BackOff`. `CrashLoopBackOff` có thể xuất hiện ở cột STATUS, trong khi phase Pod không nhất thiết là `Failed`.
+Repeat the jsonpath command after the container has failed a few times. **The Pod UID and assigned Node normally stay unchanged; `restartCount` increases.** In `describe pod`, you can see `Last State: Terminated`, `Exit Code: 1`, and `BackOff` events. `CrashLoopBackOff` may appear in the STATUS column, while the Pod phase is not necessarily `Failed`.
 
-Kết luận cần rút ra: kubelet và runtime restart container theo `restartPolicy` **mà không cần một Deployment tạo lại Pod**. Việc thử lại có backoff, nên không phải cứ đúng 8 giây là restart ngay.
+Conclusion to take away: kubelet and the runtime restart the container per `restartPolicy` **without needing a Deployment to recreate the Pod**. Retries use backoff, so restarts do not occur strictly every 8 seconds.
 
-Nếu lệnh `logs --previous` trả về “previous terminated container not found”, có thể lần restart đầu tiên chưa xảy ra. Kiểm tra `restartCount` và đọc lại sau; không xóa Pod để tạo giả lần restart.
+If `logs --previous` returns "previous terminated container not found", the first restart may not have occurred yet. Check `restartCount` and read again later; do not delete the Pod to fake a restart.
 
-### 11.4. Phân biệt với việc controller tạo Pod khác
+### 11.4. Distinguish from a controller creating another Pod
 
-Đọc tên và UID các Pod do Deployment quản lý:
+List names and UIDs of Pods managed by the Deployment:
 
 ```bash
 kubectl -n kubelet-lab get pods -l app=web-demo \
   -o custom-columns=NAME:.metadata.name,UID:.metadata.uid,NODE:.spec.nodeName,RESTARTS:.status.containerStatuses[0].restartCount
 ```
 
-Chọn **một tên Pod thật** thuộc `web` trong output rồi xóa:
+Pick **an actual Pod name** belonging to `web` from the output and delete it:
 
 ```bash
 kubectl -n kubelet-lab delete pod <ten-pod-web-trong-lab>
 kubectl -n kubelet-lab get pods -l app=web-demo -w
 ```
 
-Trong các dòng lệnh trên, `<ten-pod-web-trong-lab>` là placeholder; phải thay bằng tên thực tế, không sao chép dấu `<` và `>` vào lệnh.
+In the commands above, `<ten-pod-web-trong-lab>` is a placeholder; replace it with the real name without copying `<` and `>`.
 
-Quan sát: controller tiếp tục muốn hai Pod, nên một Pod **mới** được tạo để thay thế; Pod mới có tên/UID khác. Có thể có khoảng chờ cho đến khi Pod mới được scheduler gán và kubelet trên Node phù hợp chạy container NGINX.
+Observe: the controller still desires two Pods, so a **new** Pod is created as a replacement; the new Pod has a different name and UID. There may be a brief wait while the new Pod is scheduled and kubelet on the chosen Node starts the NGINX container.
 
-So sánh:
+Comparison:
 
-| Điều bạn làm | Đối tượng đổi | Thành phần chính phản ứng | Bằng chứng |
+| Action taken | What object changes | Primary reacting component | Evidence |
 |---|---|---|---|
-| Container `restart-demo` tự `exit 1` | Container kết thúc trong Pod còn tồn tại | kubelet restart theo policy | Pod UID giữ nguyên, `restartCount` tăng |
-| Xóa một Pod thuộc Deployment `web` | Pod object bị xóa | ReplicaSet controller tạo Pod mới; scheduler/kubelet vận hành Pod mới | Tên/UID Pod mới, số Pod mong muốn vẫn là 2 |
+| Container `restart-demo` executes `exit 1` | Container exits inside existing Pod | kubelet restarts per policy | Pod UID stays identical, `restartCount` increases |
+| Delete one Pod belonging to Deployment `web` | Pod object is deleted | ReplicaSet controller creates a new Pod; scheduler/kubelet run it | New Pod name/UID, desired Pod count stays 2 |
 
-### 11.5. Kiểm tra thông tin Node tương ứng
+### 11.5. Inspect the corresponding Node details
 
-Lấy tên Node từ cột `NODE` của `kubectl -n kubelet-lab get pods -o wide`, rồi:
+Get the Node name from the `NODE` column of `kubectl -n kubelet-lab get pods -o wide`, then:
 
 ```bash
 kubectl get node <ten-node>
 kubectl describe node <ten-node>
 ```
 
-Trong kết quả, tìm `Ready`, `Capacity`, `Allocatable`, `Allocated resources` và Events. Với tài nguyên lab nhỏ, thông thường Node vẫn Ready. Nếu Node có `MemoryPressure` hoặc `DiskPressure`, đây là tín hiệu cần điều tra trước khi tăng thêm số Pod.
+In the output, locate `Ready`, `Capacity`, `Allocatable`, `Allocated resources`, and Events. With small lab resource requests, the Node normally remains Ready. If the Node shows `MemoryPressure` or `DiskPressure`, that is a signal to investigate before adding more Pods.
 
-Nếu cluster có Metrics Server và bạn được cấp quyền, có thể xem:
+If the cluster runs Metrics Server and you have permissions, you can check:
 
 ```bash
 kubectl top nodes
 kubectl -n kubelet-lab top pods
 ```
 
-**`kubectl top` yêu cầu Metrics Server hoặc API metrics tương thích**, nên lỗi “Metrics API not available” không tự chứng minh kubelet ngừng chạy. Công cụ này hiển thị metric sử dụng gần đây, còn scheduler xét requests và khả năng phân bổ.
+**`kubectl top` requires Metrics Server or a compatible metrics API**, so a "Metrics API not available" error does not prove kubelet stopped running. This tool shows recent measured usage, whereas the scheduler evaluates requests and allocatable capacity.
 
-### 11.6. Dọn dẹp an toàn
+### 11.6. Safe cleanup
 
-Ngừng các lệnh có `-w` bằng `Ctrl+C`. Chỉ xóa Namespace nếu chắc chắn `kubelet-lab` do bạn tạo riêng cho bài lab và không có tài nguyên người khác:
+Stop `-w` commands with `Ctrl+C`. Only delete the Namespace if you are sure `kubelet-lab` was created strictly for your lab and holds no one else's resources:
 
 ```bash
 kubectl config current-context
@@ -658,147 +658,147 @@ kubectl -n kubelet-lab get pods,deployments
 kubectl delete namespace kubelet-lab
 ```
 
-Xóa Namespace sẽ bắt đầu xóa **tất cả** tài nguyên thuộc namespace. Nếu đây là môi trường dùng chung, chỉ xóa đúng những đối tượng bạn được phép quản lý theo quy trình của đội.
+Deleting a Namespace initiates deletion of **all** resources inside it. If this is a shared environment, only delete the specific objects you are authorized to manage per team process.
 
-## 12. Chẩn đoán lỗi kubelet theo bằng chứng
+## 12. Diagnosing kubelet errors from evidence
 
-Khi Pod không chạy, đi theo luồng **PodSpec → Node assignment → image/volume/sandbox → container → probe → status**.
+When a Pod is not running, follow **PodSpec → Node assignment → image/volume/sandbox → container → probe → status**.
 
-### 12.1. Quy trình kiểm tra bằng `kubectl`
+### 12.1. Inspection workflow with `kubectl`
 
 ```bash
-# 1. Kiểm tra Pod đang nằm trên Node nào
+# 1. Check which Node the Pod is on
 kubectl -n <namespace> get pod <ten-pod> -o wide
 
-# 2. Xem chi tiết điều kiện, container, lỗi pull image và Events
+# 2. View detailed conditions, containers, image pull errors, and Events
 kubectl -n <namespace> describe pod <ten-pod>
 
-# 3. Xem Node liên quan
+# 3. Inspect the relevant Node
 kubectl get node <ten-node>
 kubectl describe node <ten-node>
 
-# 4. Xem các sự kiện gần đây trong namespace
+# 4. View recent Events in the namespace
 kubectl -n <namespace> get events \
   --sort-by=.metadata.creationTimestamp
 
-# 5. Nếu container đã khởi chạy, đọc log
+# 5. If the container has started, read logs
 kubectl -n <namespace> logs <ten-pod> -c <ten-container> --tail=100
 
-# 6. Nếu container đã restart, thử lấy log lần chạy trước
+# 6. If the container restarted, try reading logs from the prior run
 kubectl -n <namespace> logs <ten-pod> -c <ten-container> --previous --tail=100
 ```
 
-Các placeholder trong ví dụ phải được thay bằng tên cụ thể; đây là mẫu chẩn đoán, không chạy nguyên văn. `kubectl logs` có thể thất bại nếu container chưa từng khởi chạy, runtime/Node không đáp ứng hoặc quyền không đủ. Trường hợp đó, `describe pod` và Events thường là điểm bắt đầu phù hợp.
+Placeholders in the examples must be replaced with real names; these are diagnostic templates, not literal copy-paste commands. `kubectl logs` can fail if the container never started, the runtime/Node is unreachable, or permissions are insufficient. In those cases, `describe pod` and Events are the right starting points.
 
-### 12.2. Bảng triệu chứng và hướng xử lý
+### 12.2. Symptom and remediation table
 
-| Triệu chứng | Tầng cần xem | Tín hiệu có thể tìm thấy | Hướng khắc phục dựa trên nguyên nhân |
+| Symptom | Layer to inspect | Signals you may find | Root-cause-based remediation |
 |---|---|---|---|
-| Pod `Pending`, chưa có Node | Scheduler | `FailedScheduling`, requests, taint, affinity, PVC | Cân đối requests, xử lý ràng buộc hoặc bổ sung capacity phù hợp |
-| Pod đã gán Node nhưng `ContainerCreating` kéo dài | kubelet, runtime, CNI, CSI | `describe pod`, `FailedCreatePodSandBox`, `FailedMount` | Kiểm tra plugin mạng, volume, secrets, Node |
-| `ErrImagePull` / `ImagePullBackOff` | kubelet/runtime, registry | Tag image, registry auth, DNS/kết nối, Events | Sửa image, credential hoặc khả năng truy cập registry |
-| `CrashLoopBackOff` | Container và restart của kubelet | `lastState`, `exitCode`, `restartCount`, log trước | Sửa lỗi ứng dụng/cấu hình; kiểm tra OOM và probe |
-| `OOMKilled` | Runtime/kernel và memory limit | `lastState.terminated.reason`, memory usage/limit | Phân tích memory leak, điều chỉnh resources và giới hạn hợp lý |
-| Pod `Running` nhưng `READY 0/1` | Readiness probe | Probe failures, endpoint/cổng sai | Sửa probe hoặc điều kiện khởi động/sẵn sàng ứng dụng |
-| Pod bị eviction | Kubelet/Node pressure | `Evicted`, `MemoryPressure`, `DiskPressure` | Xác định tài nguyên thiếu, ưu tiên, requests/limits và capacity |
-| Node `NotReady` / `Unknown` | Kubelet/Node network/control plane | Conditions, Lease/heartbeat, Node Events | Điều tra kết nối, runtime, kubelet và sức khỏe hạ tầng |
-| Deployment thiếu replica nhưng Pod mới `Pending` | Controller + scheduler | Số desired/ready, `FailedScheduling` | Xử lý capacity/ràng buộc, không chỉ tăng `replicas` |
+| Pod `Pending`, no Node assigned | Scheduler | `FailedScheduling`, requests, taints, affinity, PVC | Right-size requests, resolve constraints, or add eligible capacity |
+| Pod assigned a Node, stuck `ContainerCreating` | kubelet, runtime, CNI, CSI | `describe pod`, `FailedCreatePodSandBox`, `FailedMount` | Check network plugin, volumes, secrets, Node |
+| `ErrImagePull` / `ImagePullBackOff` | kubelet/runtime, registry | Image tag, registry auth, DNS/connectivity, Events | Fix image, credentials, or registry accessibility |
+| `CrashLoopBackOff` | Container and kubelet restarts | `lastState`, `exitCode`, `restartCount`, previous logs | Fix app/config error; check OOM and probes |
+| `OOMKilled` | Runtime/kernel and memory limit | `lastState.terminated.reason`, memory usage/limit | Investigate memory leaks, tune resources and sensible limits |
+| Pod `Running` yet `READY 0/1` | Readiness probe | Probe failures, wrong endpoint/port | Fix probe or app startup/readiness conditions |
+| Pod evicted | Kubelet/Node pressure | `Evicted`, `MemoryPressure`, `DiskPressure` | Identify scarce resource, priorities, requests/limits, and capacity |
+| Node `NotReady` / `Unknown` | Kubelet/Node network/control plane | Conditions, Lease/heartbeat, Node Events | Investigate connectivity, runtime, kubelet, and infrastructure health |
+| Deployment short on replicas with new Pods `Pending` | Controller + scheduler | Desired/ready counts, `FailedScheduling` | Address capacity/constraints rather than merely bumping `replicas` |
 
-### 12.3. Khi có quyền quản trị Node
+### 12.3. When you have Node administrative access
 
-Trong cluster tự quản lý trên Linux dùng systemd, người quản trị Node có thể xem dịch vụ và nhật ký kubelet:
+In a self-managed Linux cluster using systemd, a Node administrator can inspect the kubelet service and logs:
 
 ```bash
 sudo systemctl status kubelet
 sudo journalctl -u kubelet --since "15 minutes ago" --no-pager
 ```
 
-Hai lệnh này chạy **trên Node**, không phải trên máy bất kỳ có `kubectl`. Chúng chỉ áp dụng khi Node dùng systemd và dịch vụ có tên phù hợp. Với managed Kubernetes, quyền truy cập Node có thể bị giới hạn; khi đó dùng công cụ quan sát/log của nhà cung cấp và Kubernetes API theo quyền được cấp.
+These two commands run **on the Node**, not from an arbitrary workstation with `kubectl`. They apply only when the Node uses systemd and the service name matches. With managed Kubernetes, Node access may be restricted; use the provider's observability/logging tools and the Kubernetes API according to granted permissions.
 
-Không tự khởi động lại kubelet trên cluster đang phục vụ người dùng chỉ vì Pod lỗi: sự cố có thể nằm ở image, probe, registry hoặc ứng dụng. Khởi động lại kubelet chỉ nên thực hiện sau khi đã xác định nguyên nhân và theo runbook phù hợp.
+Never restart kubelet on a cluster serving users just because a Pod is failing: the issue may be in the image, probe, registry, or application. Restart kubelet only after identifying the cause and following an approved runbook.
 
-### 12.4. Nhìn đúng loại lỗi
+### 12.4. Identifying the right error category
 
-**Tình huống A:** `kubectl apply` trả thành công nhưng Pod vẫn `Pending`. Hãy kiểm tra Pod có `nodeName` hay chưa. Nếu chưa, đây có thể là vấn đề scheduling, không phải kubelet từ chối chạy container.
+**Scenario A:** `kubectl apply` returns success, yet the Pod remains `Pending`. Check whether the Pod has `nodeName`. If not, it may be a scheduling problem, not kubelet refusing to run the container.
 
-**Tình huống B:** Pod đã có `nodeName`, Events báo `FailedMount`. Kubelet đã nhận việc nhưng chưa có volume cần thiết; khắc phục CSI/storage/credential theo evidence, không dùng xóa Pod lặp lại để “sửa” lỗi mount.
+**Scenario B:** Pod already has `nodeName`, and Events report `FailedMount`. Kubelet picked up the Pod, but the required volume is unavailable; fix CSI/storage/credentials based on evidence rather than repeatedly deleting the Pod to "fix" mount errors.
 
-**Tình huống C:** Pod vẫn `Running`, `restartCount` tăng và log trước có `exit 1`. Khả năng cao kubelet đang restart **container trong cùng Pod**. Hãy xem lỗi tiến trình, cấu hình và liveness/OOM.
+**Scenario C:** Pod stays `Running`, `restartCount` rises, and previous logs show `exit 1`. Kubelet is most likely restarting **the container inside the same Pod**. Check process errors, configuration, and liveness/OOM.
 
-**Tình huống D:** Node mất mạng. Không thể chờ kubelet của máy đó tự chuyển Pod sang máy khác. Cần theo dõi Node condition, eviction/toleration, các Pod mới và lưu trữ trên Node thay thế.
+**Scenario D:** A Node loses network connectivity. You cannot wait for that machine's kubelet to move Pods elsewhere. Monitor Node conditions, eviction/tolerations, newly scheduled Pods, and storage on replacement Nodes.
 
-## 13. Bảo mật và vận hành kubelet an toàn
+## 13. Security and safe kubelet operations
 
-Kubelet có quyền đáng kể trên Node vì nó yêu cầu runtime tạo tiến trình, mount volume và xử lý container. Do đó:
+Kubelet wields substantial authority on a Node because it instructs the runtime to spawn processes, mount volumes, and manage containers. Therefore:
 
-1. **Bảo vệ giao diện quản trị kubelet.** Kubelet API phải có xác thực/ủy quyền và bảo vệ kết nối theo cấu hình cluster; không công bố cổng quản trị cho mạng không tin cậy. Ví dụ, HTTPS kubelet API thường dùng cổng 10250, nhưng giá trị và khả năng truy cập phụ thuộc cấu hình.
-2. **Áp dụng Node authorizer và NodeRestriction khi phù hợp.** Các cơ chế này giúp hạn chế Node/kubelet được đọc/sửa những tài nguyên Kubernetes nào, nhưng hiệu quả phụ thuộc cấu hình API server và admission.
-3. **Không cho container đặc quyền nếu không cần.** Pod privileged, hostPath và host namespace có thể làm tăng mức tác động nếu workload bị xâm nhập; cần cơ chế Pod Security phù hợp.
-4. **Quản lý quyền đọc log/exec/debug.** Các API cho phép xem log, exec hoặc gắn phiên debug cần RBAC chính xác; log có thể chứa thông tin nhạy cảm.
-5. **Theo dõi tài nguyên hệ thống.** Dành đủ tài nguyên cho OS và thành phần Node, quan sát DiskPressure/MemoryPressure, xử lý image/log/volume theo chính sách; tránh sửa/xóa trực tiếp file runtime khi chưa hiểu hậu quả.
-6. **Chuẩn bị graceful termination.** Ứng dụng nên xử lý SIGTERM, dùng `terminationGracePeriodSeconds` phù hợp, readiness và có thể `preStop` khi cần; nếu hết thời gian ân hạn, kubelet/runtime có thể buộc container dừng. Việc thay đổi endpoint theo readiness có độ trễ nên cần thiết kế tránh gián đoạn request đang xử lý.
-7. **Phân biệt restart cục bộ với tính sẵn sàng đa Node.** Một Node duy nhất restart container không loại bỏ rủi ro Node chết. Cần cấu hình nhiều replica, điều kiện scheduling phân tán và giải pháp lưu trữ/backup phù hợp với hệ thống.
-8. **Giám sát đúng tầng.** Kubelet/Node health, container restarts, readiness, rollout, Service endpoint và metric nghiệp vụ bổ trợ nhau; không nên chỉ đặt cảnh báo khi Node chuyển `NotReady`.
+1. **Protect kubelet management interfaces.** The kubelet API must enforce authentication/authorization and connection security per cluster configuration; never expose management ports to untrusted networks. For example, the HTTPS kubelet API commonly uses port 10250, though exact ports and reachability depend on configuration.
+2. **Apply Node authorizer and NodeRestriction where appropriate.** These mechanisms restrict which Kubernetes resources a Node/kubelet can read or modify, though effectiveness depends on API server and admission configuration.
+3. **Avoid privileged containers unless strictly required.** Privileged Pods, `hostPath`, and host namespaces expand blast radius if a workload is compromised; enforce appropriate Pod Security controls.
+4. **Control permissions for logs/exec/debug.** APIs allowing reading logs, exec, or attaching debug sessions require strict RBAC; logs may contain sensitive data.
+5. **Monitor system resources.** Reserve sufficient resources for the OS and Node components, watch `DiskPressure`/`MemoryPressure`, and manage image/log/volume lifecycle by policy; avoid manually editing/deleting runtime files without understanding consequences.
+6. **Prepare graceful termination.** Applications should handle SIGTERM, use suitable `terminationGracePeriodSeconds`, readiness probes, and `preStop` hooks where needed; once the grace period expires, kubelet/runtime may force-kill containers. Because readiness propagation to endpoints has latency, design shutdown to avoid dropping in-flight requests.
+7. **Distinguish local restarts from multi-Node availability.** A single Node restarting a container does not eliminate single-Node failure risk. Configure multiple replicas, spread scheduling rules, and appropriate storage/backup strategies.
+8. **Monitor at the right layer.** Kubelet/Node health, container restarts, readiness, rollouts, Service endpoints, and business metrics complement one another; do not alert only when a Node turns `NotReady`.
 
-### Kubelet không phải một hệ thống tự chữa mọi lỗi
+### kubelet is not a universal self-healing engine
 
-Một vòng restart có thể duy trì quá trình chạy khi container gặp sự cố ngắn, nhưng có thể che dấu lỗi nghiêm trọng nếu số lần restart ngày càng tăng. Ngược lại, một ứng dụng còn sống nhưng trả kết quả sai có thể không bị kubelet restart. Chính sách tốt là dùng cơ chế kubelet đúng mục đích, đo lường hiệu quả với người dùng và xử lý nguyên nhân gốc.
+A restart loop can keep a process running through brief glitches, yet mask severe bugs while restart counts climb. Conversely, an application that stays alive while returning wrong responses may not trigger a kubelet restart. Good practice is using kubelet mechanisms for their intended purpose, measuring user-facing outcomes, and fixing root causes.
 
-## 14. Tình huống tổng hợp: API bị lỗi trong lần phát hành mới
+## 14. Capstone scenario: API failing during a new release
 
-Giả sử bạn có Deployment `payments-api` với 4 replica ở hai Node. Sau khi cập nhật image:
+Suppose you have a Deployment `payments-api` with 4 replicas across two Nodes. After updating the image:
 
-- Một Pod mới khởi động nhưng tiến trình thoát vì thiếu biến môi trường.
-- Một Pod khác `Running` nhưng readiness không vượt qua do thiếu kết nối database.
-- Hai Pod phiên bản cũ vẫn Ready.
+- One new Pod starts, then its process exits due to a missing environment variable.
+- Another Pod is `Running`, yet readiness fails due to a missing database connection.
+- Two old-version Pods remain Ready.
 
-Phân tích theo trách nhiệm:
+Responsibility breakdown:
 
-1. **Deployment controller** đã tạo ReplicaSet cho mẫu mới và điều khiển rollout theo chiến lược. Nếu Pod mới không Ready, rollout có thể thiếu tiến triển.
-2. **Scheduler** gán Pod mới vào Node thỏa yêu cầu.
-3. **Kubelet** của Node đã nhận Pod, tạo container qua runtime. Với tiến trình thoát lỗi, kubelet restart container theo `restartPolicy` và ghi số lần restart/trạng thái liên quan.
-4. Với Pod `Running` nhưng readiness fail, **kubelet đánh dấu chưa Ready**. Đây không phải tín hiệu tự động restart container nếu chỉ readiness thất bại.
-5. **Service/EndpointSlice** thường chỉ xem các Pod đủ sẵn sàng là backend có thể nhận lưu lượng mới.
-6. **Người vận hành** kiểm tra logs/Events/probe, cấu hình image và phụ thuộc database; sau đó sửa bản phát hành hoặc rollback nếu phù hợp. Kubernetes không tự tạo biến môi trường đúng và không khôi phục dữ liệu database.
+1. **Deployment controller** created a ReplicaSet for the new template and is driving the rollout per strategy. Because new Pods are not Ready, the rollout may lack progress.
+2. **Scheduler** assigned the new Pods to eligible Nodes.
+3. **Kubelet** on the Nodes picked up the Pods and created containers via the runtime. For the crashing process, kubelet restarts the container per `restartPolicy` and updates restart counts/status.
+4. For the Pod that is `Running` with failing readiness, **kubelet marks it unready**. Readiness failure alone is not a signal to automatically restart the container.
+5. **Service/EndpointSlice** generally includes only ready Pods as backends eligible for new traffic.
+6. **Operators** check logs/Events/probes, image configuration, and database dependencies; then fix the release or roll back if appropriate. Kubernetes does not invent missing environment variables or restore database data on its own.
 
-Đây là ví dụ cho thấy một bản phát hành thành công cần nhiều điều kiện cùng đúng: desired state được áp dụng, scheduler tìm được Node, kubelet chạy container, probes đạt, Service có endpoint và ứng dụng xử lý nghiệp vụ chính xác.
+This scenario illustrates that a successful release requires multiple layers aligning: desired state applied, scheduler finds a Node, kubelet runs containers, probes pass, Service has endpoints, and the application handles business logic properly.
 
-## 15. Tự kiểm tra và bài tập suy luận
+## 15. Self-check and reasoning exercises
 
-### Câu hỏi trọng tâm
+### Core questions
 
-1. Nếu Deployment yêu cầu 5 replica nhưng cluster chỉ có 3 Pod, thành phần nào quyết định **cần tạo thêm Pod**? Thành phần nào chọn Node và thành phần nào chạy container?
-2. Một Pod `restart-demo` có `UID` không đổi nhưng `restartCount` tăng từ 1 lên 5. Từ dữ kiện đó, có thể kết luận ReplicaSet đã tạo 4 Pod mới hay không? Vì sao?
-3. `CrashLoopBackOff` khác `Pod.status.phase=Failed` ở điểm nào? Bạn sẽ xem trường nào để tìm exit code lần chạy trước?
-4. Vì sao container có `state.running` vẫn có thể làm Pod `Ready=False`?
-5. Tại sao readiness probe thất bại không được mặc định restart container, còn liveness probe thất bại có thể dẫn đến restart?
-6. Nếu Pod chưa có `spec.nodeName`, bạn nên kiểm tra scheduler hay kubelet trước? Nếu đã có `nodeName` và báo `FailedCreatePodSandBox` thì sao?
-7. Phân biệt memory limit gây `OOMKilled` và tình huống Node bị `MemoryPressure` dẫn đến eviction.
-8. Kubelet có thể tự chuyển một Pod đang chạy trên Node chết sang Node khác không? Các thành phần nào phối hợp tạo Pod thay thế?
-9. Vì sao mở rộng HPA từ 3 lên 10 replica không giúp gì khi Node hiện tại hết tài nguyên và cluster không có năng lực mở rộng Node?
-10. Static Pod khác Pod do Deployment quản lý ở nguồn PodSpec và cách quản lý như thế nào?
+1. If a Deployment requests 5 replicas while the cluster only has 3 Pods, which component decides **more Pods must be created**? Which selects the Node, and which runs the containers?
+2. A Pod `restart-demo` has an unchanged `UID`, while `restartCount` increases from 1 to 5. From those facts, can you conclude the ReplicaSet created 4 new Pods? Why or why not?
+3. How does `CrashLoopBackOff` differ from `Pod.status.phase=Failed`? Which field would you inspect for the previous run's exit code?
+4. Why can a container with `state.running` still cause the Pod to show `Ready=False`?
+5. Why should a failing readiness probe not restart a container by default, whereas a failing liveness probe can trigger a restart?
+6. If a Pod has no `spec.nodeName`, should you inspect the scheduler or kubelet first? What if it already has `nodeName` and reports `FailedCreatePodSandBox`?
+7. Distinguish a memory limit causing `OOMKilled` from a Node experiencing `MemoryPressure` leading to eviction.
+8. Can kubelet independently move a Pod running on a dead Node to another Node? Which components coordinate to create a replacement Pod?
+9. Why does scaling HPA from 3 to 10 replicas not help when existing Nodes are out of resources and the cluster cannot scale out Nodes?
+10. How does a static Pod differ from a Deployment-managed Pod in PodSpec source and management?
 
-### Bài tập: chọn bước kiểm tra đầu tiên
+### Exercise: choose the first inspection step
 
-| Thông tin ban đầu | Bước kiểm tra hợp lý |
+| Initial observation | Logical first step |
 |---|---|
-| Pod `Pending`, `NODE=<none>` | `kubectl describe pod` và Events để xem scheduling, requests, taint/affinity/PVC |
-| Pod có Node, `ImagePullBackOff` | Events, image/tag, registry auth và khả năng truy cập registry |
-| Pod vẫn `Running`, `READY 0/1` | Readiness probe, cổng ứng dụng, Pod conditions và EndpointSlice |
-| Pod `CrashLoopBackOff`, restart nhiều lần | `logs --previous`, lastState, exitCode, OOM, liveness và biến môi trường |
-| Node `NotReady`, nhiều Pod ảnh hưởng | Node conditions, Events, heartbeat, runtime/kubelet và hạ tầng Node |
-| Deployment tạo Pod mới trên Node khác sau khi xóa Pod | So sánh UID Pod cũ/mới, ownerReferences, ReplicaSet và Node |
+| Pod `Pending`, `NODE=<none>` | `kubectl describe pod` and Events to examine scheduling, requests, taints/affinity/PVC |
+| Pod has a Node, `ImagePullBackOff` | Events, image/tag, registry auth, and registry reachability |
+| Pod still `Running`, `READY 0/1` | Readiness probe, application port, Pod conditions, and EndpointSlice |
+| Pod `CrashLoopBackOff`, many restarts | `logs --previous`, lastState, exitCode, OOM, liveness, and env vars |
+| Node `NotReady`, multiple Pods impacted | Node conditions, Events, heartbeats, runtime/kubelet, and Node infrastructure |
+| Deployment created a new Pod on another Node after Pod deletion | Compare old/new Pod UIDs, ownerReferences, ReplicaSet, and Node |
 
-Hãy thực hành mô tả bằng lời hai tình huống “restart container trong cùng Pod” và “tạo Pod thay thế” trước khi đọc tiếp chủ đề Pod lifecycle hoặc scheduling. Nếu bạn còn dùng hai khái niệm như một, việc chẩn đoán `CrashLoopBackOff` và `FailedScheduling` sẽ rất dễ đi sai hướng.
+Practice explaining aloud the two scenarios "restarting a container inside the same Pod" and "creating a replacement Pod" before moving on to Pod lifecycle or scheduling topics. If you still treat the two concepts as identical, troubleshooting `CrashLoopBackOff` and `FailedScheduling` will easily go astray.
 
-## 16. Tổng kết
+## 16. Summary
 
-**Kubelet là tác nhân thực thi trạng thái mong muốn ở cấp Node.** Nó theo dõi các Pod được giao, phối hợp container runtime qua CRI để chuẩn bị sandbox và chạy container, tham gia quản lý volume/network, thực hiện probe, áp dụng chính sách restart và báo trạng thái Pod/Node về Kubernetes API.
+**Kubelet is the Node-level executor of desired state.** It watches assigned Pods, coordinates with the container runtime via CRI to prepare sandboxes and run containers, participates in volume/network setup, executes probes, applies restart policies, and reports Pod/Node status back to the Kubernetes API.
 
-Hãy ghi nhớ ba ranh giới trách nhiệm:
+Remember three boundaries of responsibility:
 
-- **Pod cần được đặt ở đâu?** Scheduler chịu trách nhiệm chọn Node; kubelet không tự điều phối Pod sang máy khác.
-- **Trong Pod đã được gán, container có được duy trì không?** Kubelet cùng runtime xử lý theo PodSpec, restartPolicy và probe; container có thể restart **trong cùng một Pod**.
-- **Nếu cả Pod bị xóa hoặc Node hỏng, ai giữ số bản sao?** Controller workload tạo Pod thay thế theo desired state; scheduler và kubelet trên Node mới tiếp tục thực thi nếu đủ điều kiện.
+- **Where should a Pod be placed?** The scheduler is responsible for picking a Node; kubelet does not migrate Pods to other machines on its own.
+- **Inside an assigned Pod, are containers kept running?** Kubelet and the runtime manage them per PodSpec, `restartPolicy`, and probes; containers can restart **inside the same Pod**.
+- **If an entire Pod is deleted or a Node fails, who maintains replica counts?** Workload controllers create replacement Pods per desired state; the scheduler and kubelet on a new Node carry out execution if conditions permit.
 
-Hiểu kubelet giúp bạn phân tích sự cố theo đúng tầng, thay vì xem mọi lỗi Pod đều là lỗi scheduler hay mọi lần restart đều là một Pod mới. Đây là nền tảng để triển khai, cập nhật, giám sát, dùng RBAC, quản lý tài nguyên và khắc phục sự cố workload Kubernetes an toàn hơn.
+Understanding kubelet lets you analyze incidents at the right layer instead of treating every Pod failure as a scheduler bug or every restart as a brand-new Pod. This is foundational for safely deploying, updating, monitoring, applying RBAC, managing resources, and troubleshooting Kubernetes workloads.

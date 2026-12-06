@@ -1,239 +1,239 @@
-# Xác minh giới hạn nền tảng trước khi áp dụng cùng chiến lược cho mọi dịch vụ
+# Verifying Platform Limits Before Applying the Same Strategy to Every Service
 
-> **Chương:** Triển khai Serverless  
-> **Học phần:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — so sánh các chiến lược triển khai Recreate, Rolling Update, Blue-Green và Canary theo yêu cầu về downtime, tài nguyên và mức rủi ro. Người học thực hành chuyển lưu lượng, kiểm tra sức khỏe, quan sát bản phát hành, bảo đảm tương thích dữ liệu và rollback trên Kubernetes hoặc cloud.
+> **Chapter:** Serverless Deployment  
+> **Module:** DEVOPS_RUNTIME_DELIVERY_DEPLOYMENT_DEPLOYMENT_STRATEGY — comparing Recreate, Rolling Update, Blue-Green, and Canary deployment strategies by downtime, resources, and risk level. Learners practice shifting traffic, health checking, observing releases, ensuring data compatibility, and rolling back on Kubernetes or the cloud.
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners can:
 
-1. Giải thích vì sao không thể áp dụng cùng một chiến lược Recreate, Rolling Update, Blue-Green hoặc Canary cho mọi dịch vụ serverless.
-2. Phân biệt version, revision, alias, deployment slot, route và trigger trong các mô hình serverless.
-3. Kiểm tra nền tảng có hỗ trợ traffic splitting, warm-up, health gate, rollback và promotion theo đúng loại workload hay không.
-4. Đánh giá quota, concurrency, timeout, memory, CPU, storage, payload, network và scaling trước release.
-5. Phân biệt HTTP request traffic với event/message traffic, batch invocation và scheduled execution.
-6. Thiết kế rollout cho function HTTP, worker bất đồng bộ, scheduled job và service chạy container serverless.
-7. Nhận diện cold start, scale-to-zero, connection storm, retry, duplicate delivery và state compatibility.
-8. Xác minh hành vi traffic split thực tế thay vì suy ra từ cấu hình weight.
-9. Lập kế hoạch rollback có xét tới dữ liệu, side effect, event đã phát và credential.
-10. Xây dựng platform capability matrix, preflight checklist và runbook theo từng service.
+1. Explain why you cannot apply the exact same Recreate, Rolling Update, Blue-Green, or Canary strategy to every serverless service.
+2. Distinguish versions, revisions, aliases, deployment slots, routes, and triggers across serverless models.
+3. Verify whether a platform supports traffic splitting, warm-up, health gates, rollback, and promotion for a given workload type.
+4. Assess quotas, concurrency, timeouts, memory, CPU, storage, payloads, networking, and scaling before release.
+5. Distinguish HTTP request traffic from event/message traffic, batch invocations, and scheduled executions.
+6. Design rollouts for HTTP functions, asynchronous workers, scheduled jobs, and serverless container services.
+7. Recognize cold starts, scale-to-zero, connection storms, retries, duplicate delivery, and state compatibility issues.
+8. Verify actual traffic-splitting behavior rather than inferring from configured weights.
+9. Plan rollbacks accounting for data, side effects, emitted events, and credentials.
+10. Build a platform capability matrix, preflight checklist, and per-service runbook.
 
-## 1. Vì sao không thể dùng một chiến lược triển khai cho mọi serverless service?
+## 1. Why Can't One Deployment Strategy Fit Every Serverless Service?
 
-Serverless không phải một loại runtime duy nhất. Một ứng dụng có thể chạy dưới dạng function được gọi bằng HTTP, event consumer, scheduled function, container serverless hoặc edge worker. Các nền tảng cung cấp những primitive khác nhau để phát hành và chuyển traffic.
+Serverless is not a single runtime model. An application can run as an HTTP-triggered function, an event consumer, a scheduled function, a serverless container, or an edge worker. Platforms expose different primitives for releasing and shifting traffic.
 
-Một số nền tảng tạo version bất biến rồi cho phép chuyển alias hoặc route. Một số nền tảng tạo revision mới và hỗ trợ chia traffic giữa các revision. Một số nền tảng có deployment slot để swap môi trường. Một số loại function chỉ được gọi qua event source, không có HTTP endpoint để chia phần trăm request.
+Some platforms build immutable versions and let you switch aliases or routes. Some create new revisions and support traffic splitting across revisions. Some offer deployment slots for environment swaps. Some functions are triggered solely via event sources and have no HTTP endpoint for percentage request splitting.
 
-Vì vậy, cùng gọi là Canary nhưng cách thực hiện có thể khác nhau:
+Thus, even though all are called Canary, execution differs:
 
-- Với HTTP service, có thể chia request tới revision mới.
-- Với function được gọi qua alias, có thể chuyển một phần invocation tới version mới nếu loại invocation và routing primitive hỗ trợ.
-- Với queue consumer, cần điều phối consumer version, subscription, concurrency, offset/checkpoint và retry.
-- Với scheduled job, có thể chạy song song một bản thử trên input riêng hoặc chuyển lịch chạy; không có request traffic để chia 5%.
-- Với edge worker, giới hạn CPU, thời gian thực thi, streaming và propagation có thể khác với function chạy trong region.
+- For an HTTP service, requests can be split toward a new revision.
+- For a function invoked via an alias, a share of invocations can shift to the new version if the invocation type and routing primitive support it.
+- For a queue consumer, you must coordinate consumer versions, subscriptions, concurrency, offsets/checkpoints, and retries.
+- For a scheduled job, you can run a parallel test against isolated inputs or switch schedule ownership; there is no request traffic to split 5%.
+- For an edge worker, limits on CPU, execution time, streaming, and propagation may differ from regional functions.
 
-**Chiến lược triển khai phải dựa trên khả năng thực tế của nền tảng và semantics của workload.** Một cấu hình traffic weight có thể tồn tại ở một sản phẩm nhưng không áp dụng cho trigger khác, region khác hoặc generation khác.
+**Deployment strategies must rest on actual platform capabilities and workload semantics.** A traffic-weight feature may exist in one product yet not apply to a different trigger, region, or generation.
 
-## 2. Phân biệt chiến lược triển khai với primitive của nền tảng
+## 2. Distinguishing Deployment Strategies from Platform Primitives
 
 ### 2.1. Recreate
 
-Recreate nghĩa là dừng phiên bản đang hoạt động rồi đưa phiên bản mới vào. Trong serverless, việc này không nhất thiết là xóa instance và tạo instance theo cách người vận hành kiểm soát; nền tảng có thể quản lý instance lifecycle.
+Recreate stops the active version and introduces the new version. In serverless, this does not necessarily mean operators manually terminate and recreate instances; the platform may manage instance lifecycles.
 
-Recreate có thể phù hợp khi:
-- Một scheduled task hoặc singleton consumer cần bảo đảm chỉ có một owner.
-- Không thể chạy đồng thời hai version do side effect hoặc protocol.
-- Có maintenance window và downtime được chấp thuận.
-- Có checkpoint và quy trình dừng/khởi động an toàn.
+Recreate can suit cases where:
+- A scheduled task or singleton consumer must guarantee a single owner.
+- Two versions cannot run concurrently due to side effects or protocols.
+- A maintenance window and downtime are acceptable.
+- Checkpoints and safe stop/start procedures exist.
 
-Rủi ro:
-- Có khoảng trống xử lý event/request.
-- Event có thể tích lũy trong queue.
-- Job đang chạy có thể bị dừng giữa chừng.
-- Retry có thể tạo side effect trùng lặp.
-- Không có rollback dữ liệu chỉ bằng cách chạy lại version cũ.
+Risks:
+- Processing gaps for events/requests.
+- Events accumulating in queues.
+- In-flight jobs interrupted mid-execution.
+- Retries producing duplicate side effects.
+- No data rollback simply by running the old version again.
 
 ### 2.2. Rolling Update
 
-Rolling Update nghĩa là thay dần instance hoặc phần workload cũ bằng mới. Nhiều serverless platform ẩn việc thay instance sau một revision mới; người dùng không được điều khiển trực tiếp maxSurge/maxUnavailable như Kubernetes Deployment.
+Rolling Update gradually replaces old instances or workload slices with new ones. Many serverless platforms hide instance replacement behind a new revision; users cannot directly tune `maxSurge`/`maxUnavailable` as in a Kubernetes Deployment.
 
-Một số nền tảng chỉ đảm bảo revision mới được triển khai rồi chuyển traffic theo cơ chế của nền tảng. Vì vậy cần phân biệt:
-- Platform instance rollout: nền tảng thay instance của cùng revision.
-- Application revision rollout: chuyển traffic giữa hai revision/version.
-- Consumer rollout: thay nhóm worker đang đọc queue hoặc stream.
+Some platforms simply ensure a new revision is deployed and shift traffic via platform mechanics. Therefore, distinguish:
+- Platform instance rollout: platform replaces instances of the same revision.
+- Application revision rollout: shifting traffic between two revisions/versions.
+- Consumer rollout: replacing worker pools reading queues or streams.
 
-Không coi "deploy thành công" là bằng chứng đã có rolling rollout theo tỷ lệ mà người dùng mong muốn.
+Do not equate "deploy succeeded" with achieving a percentage-based rolling rollout as intended.
 
 ### 2.3. Blue-Green
 
-Blue-Green giữ hai môi trường hoặc hai version riêng:
-- Blue tiếp tục phục vụ.
-- Green được triển khai, kiểm tra và warm-up.
-- Traffic hoặc trigger được chuyển sang Green.
-- Blue được giữ lại trong khoảng thời gian rollback.
+Blue-Green maintains two separate environments or versions:
+- Blue continues serving.
+- Green is deployed, verified, and warmed up.
+- Traffic or triggers cut over to Green.
+- Blue is retained during the rollback window.
 
-Trong serverless, Blue và Green có thể là:
-- Hai function version.
-- Hai alias hoặc route target.
-- Hai service revision.
-- Hai deployment slot.
-- Hai worker deployment/subscription.
-- Hai bộ lịch hoặc job runner.
+In serverless, Blue and Green may be:
+- Two function versions.
+- Two aliases or route targets.
+- Two service revisions.
+- Two deployment slots.
+- Two worker deployments/subscriptions.
+- Two schedules or job runners.
 
-Điều kiện quan trọng là dữ liệu và side effect phải tương thích. Nếu cả hai cùng ghi một database hoặc xử lý cùng một message, cần có single-writer, deduplication hoặc replication strategy.
+A critical prerequisite is data and side-effect compatibility. If both write to the same database or process the same messages, a single-writer, deduplication, or replication strategy is required.
 
 ### 2.4. Canary
 
-Canary đưa một phần workload vào version mới, quan sát rồi tăng dần exposure. Canary chỉ khả thi khi có cách xác định và kiểm soát phần workload đó.
+Canary directs a portion of workload to the new version, observes it, and gradually increases exposure. Canary is viable only when a mechanism exists to isolate and control that workload slice.
 
-Các hình thức:
-- Tỷ lệ HTTP request.
-- Tỷ lệ invocation qua alias.
-- Routing theo header/cookie/tenant.
-- Nhóm event/partition/consumer.
-- Nhóm user hoặc account.
-- Một phần batch input.
-- Một nhóm region hoặc edge location.
+Forms include:
+- Percentage of HTTP requests.
+- Percentage of invocations via an alias.
+- Routing by header/cookie/tenant.
+- Subsets of events/partitions/consumers.
+- Subsets of users or accounts.
+- A slice of batch inputs.
+- A group of regions or edge locations.
 
-Không phải trigger nào cũng có thể chia theo phần trăm. Với queue consumer, số message được xử lý bởi từng version phụ thuộc subscription, consumer group, partition assignment, visibility timeout và retry semantics.
+Not every trigger supports percentage splitting. For queue consumers, the message share processed by each version depends on subscriptions, consumer groups, partition assignments, visibility timeouts, and retry semantics.
 
-## 3. Platform capability matrix trước khi thiết kế rollout
+## 3. Platform Capability Matrix Before Designing a Rollout
 
-Trước khi chọn chiến lược, lập một ma trận capability theo đúng sản phẩm, generation, region và trigger.
+Before picking a strategy, build a capability matrix for the exact product, generation, region, and trigger.
 
-| Capability | Câu hỏi cần xác minh | Tác động tới chiến lược |
+| Capability | Verification Question | Impact on Strategy |
 |---|---|---|
-| Immutable version/revision | Có thể tạo version mới mà không thay version đang chạy? | Cần cho Blue-Green/Canary dễ rollback |
-| Traffic splitting | Có thể chia request giữa version/revision? | Điều kiện cho HTTP Canary |
-| Split granularity | Weight áp dụng theo request, connection, session hay instance? | Quyết định độ chính xác của exposure |
-| Trigger support | Alias/route có hỗ trợ HTTP, queue, stream, schedule như nhau? | Không giả định cùng behavior |
-| Warm-up | Có thể khởi tạo candidate trước khi nhận traffic? | Giảm cold-start risk |
-| Health gate | Có readiness/startup/health check và deployment gate? | Quyết định khi nào được promotion |
-| Rollback | Có thể trỏ lại version/revision trước? | Cần cho Blue-Green và Canary |
-| Scale limits | Min/max instances, concurrency và burst quota? | Capacity của candidate |
-| Execution limits | Timeout, CPU, memory, payload, storage? | Tính khả thi của workload |
-| Network | VPC, egress, private endpoint, IP allowlist? | Candidate có thể truy cập dependency |
-| Observability | Có metric/log/trace theo version/revision? | Có thể đánh giá Canary |
-| State | Local disk, memory, session và checkpoint tồn tại bao lâu? | Quyết định compatibility/rollback |
-| Event retry | At-least-once, retry, DLQ, ordering? | Ngăn duplicate và mất event |
-| Cost | Có tính phí cho idle/min instances hoặc duplicate environment? | Chi phí Blue-Green |
-| Region availability | Capability/quotas có giống giữa region? | Multi-region promotion |
+| Immutable version/revision | Can a new version be created without altering the running one? | Needed for clean Blue-Green/Canary rollbacks |
+| Traffic splitting | Can requests be split across versions/revisions? | Prerequisite for HTTP Canary |
+| Split granularity | Do weights apply per request, connection, session, or instance? | Determines precision of exposure |
+| Trigger support | Do aliases/routes support HTTP, queues, streams, and schedules equally? | Prevents assuming uniform behavior |
+| Warm-up | Can candidate initialize before receiving traffic? | Lowers cold-start risk |
+| Health gate | Are readiness/startup/health checks and deployment gates available? | Determines promotion eligibility |
+| Rollback | Can traffic point back to the previous version/revision? | Required for Blue-Green and Canary |
+| Scale limits | Min/max instances, concurrency, and burst quotas? | Candidate capacity |
+| Execution limits | Timeout, CPU, memory, payload, storage? | Workload feasibility |
+| Network | VPC, egress, private endpoints, IP allowlists? | Whether candidate reaches dependencies |
+| Observability | Are metrics/logs/traces tagged by version/revision? | Ability to evaluate Canary |
+| State | How long do local disk, memory, sessions, and checkpoints last? | Determines compatibility/rollback |
+| Event retry | At-least-once, retries, DLQ, ordering? | Prevents duplicates and dropped events |
+| Cost | Are idle/min instances or duplicate environments billed? | Blue-Green cost |
+| Region availability | Are capabilities/quotas identical across regions? | Multi-region promotion |
 
-Ma trận phải được điền bằng tài liệu hiện hành và kiểm thử trong account/region thực tế. Một feature có trong tài liệu không có nghĩa đã bật trong subscription, plan, runtime version hoặc region của hệ thống.
+The matrix must be populated from current documentation and verified in the actual account/region. A documented feature may not be enabled for your subscription, plan, runtime version, or region.
 
-## 4. Phân biệt các loại giới hạn nền tảng
+## 4. Distinguishing Types of Platform Limits
 
-### 4.1. Hard limit, quota và configured limit
+### 4.1. Hard Limits, Quotas, and Configured Limits
 
-Ba khái niệm thường bị nhầm:
+Three commonly confused concepts:
 
-- **Hard/service limit:** giới hạn do sản phẩm hoặc runtime áp đặt.
-- **Quota:** hạn mức được cấp cho account, project, subscription hoặc region; đôi khi có thể yêu cầu tăng.
-- **Configured limit:** giới hạn do người vận hành đặt, ví dụ max instances, concurrency hoặc timeout thấp hơn mức nền tảng cho phép.
+- **Hard/service limits:** limits enforced by the product or runtime.
+- **Quotas:** allowances granted per account, project, subscription, or region; sometimes increasable upon request.
+- **Configured limits:** limits set by operators, such as max instances, concurrency, or timeouts lower than platform maximums.
 
-Cần ghi lại cả ba. Nếu service có thể scale tới 1.000 instance theo cấu hình nhưng quota account chỉ cho phép 100 concurrent execution, rollout vẫn có thể throttling.
+Record all three. Even if a service is configured to scale to 1,000 instances, if the account quota permits only 100 concurrent executions, a rollout can still throttle.
 
-### 4.2. Giới hạn theo region và account
+### 4.2. Limits by Region and Account
 
-Quota có thể được tính theo:
+Quotas can be scoped by:
 - Account/project/subscription.
 - Region.
 - Function/service.
-- Runtime hoặc SKU/plan.
-- Concurrent execution.
+- Runtime or SKU/plan.
+- Concurrent executions.
 - Requests per second.
 - Provisioned/reserved capacity.
-- Network, IP, storage hoặc API resource.
+- Network, IP, storage, or API resources.
 
-Không dùng số liệu quota của một môi trường staging để kết luận production có cùng capacity. Xác minh quota tại đúng account, region, plan và workload.
+Never extrapolate staging quotas to conclude production has matching capacity. Verify quotas in the exact target account, region, plan, and workload.
 
-### 4.3. Giới hạn thay đổi theo thời gian
+### 4.3. Limits Change Over Time
 
-Quota, SKU, runtime generation và tính năng routing có thể thay đổi. Tài liệu học tập nên dạy quy trình xác minh thay vì ghi một con số cố định mà không có product/version context.
+Quotas, SKUs, runtime generations, and routing features evolve. Learning materials should teach the verification process rather than hardcoding static numbers without product/version context.
 
-Khi cần con số cụ thể, ghi:
-- Product và generation.
+When exact numbers are needed, document:
+- Product and generation.
 - Region.
 - Plan/SKU.
-- Ngày xác minh.
-- Limit hiện tại và quota được cấp.
-- Link tài liệu chính thức hoặc màn hình quota.
-- Người xác nhận và kết quả load test.
+- Verification date.
+- Current hard limit and granted quota.
+- Official doc link or quota console reference.
+- Approver and load-test results.
 
-## 5. Traffic splitting: cần biết weight áp dụng ở đâu
+## 5. Traffic Splitting: Knowing Where Weights Apply
 
-### 5.1. Request weight không nhất thiết là user weight
+### 5.1. Request Weight Is Not Necessarily User Weight
 
-Một gateway có thể chia request theo weight. Nếu cùng một user gửi nhiều request, họ có thể được route sang cả hai version trừ khi có affinity hoặc stable assignment.
+A gateway may split requests by weight. If the same user sends multiple requests, they may hit both versions unless affinity or stable assignment exists.
 
-Nếu cần trải nghiệm nhất quán:
-- Chọn unit assignment: user, tenant, session hoặc request.
-- Dùng deterministic hash/consistent assignment nếu nền tảng hỗ trợ.
-- Ghi nhận cohort để so sánh.
-- Không đưa token/PII thô vào routing key.
-- Xác định behavior khi user reconnect hoặc đổi region.
+When a consistent experience is required:
+- Choose the assignment unit: user, tenant, session, or request.
+- Use deterministic hashing/consistent assignment if supported.
+- Record cohorts for comparison.
+- Never put raw tokens/PII into routing keys.
+- Define behavior when users reconnect or switch regions.
 
-### 5.2. Connection và streaming
+### 5.2. Connections and Streaming
 
-Với HTTP keep-alive, HTTP/2, WebSocket hoặc gRPC stream, gateway có thể chọn backend khi thiết lập connection. Nhiều request/message sau đó tiếp tục dùng cùng backend.
+With HTTP keep-alive, HTTP/2, WebSockets, or gRPC streams, gateways may choose a backend upon establishing the connection. Subsequent requests/messages reuse that backend.
 
-Cần xác minh weight áp dụng theo:
-- Mỗi request.
-- Mỗi connection.
-- Mỗi session.
-- Mỗi client/user.
-- Mỗi instance.
+Verify whether weights apply per:
+- Request.
+- Connection.
+- Session.
+- Client/user.
+- Instance.
 
-Không suy ra 10% request từ 10% connection hoặc 10% instance. Đo actual request/message share theo version.
+Do not equate 10% of connections or 10% of instances with 10% of requests. Measure actual request/message shares per version.
 
-### 5.3. Traffic propagation
+### 5.3. Traffic Propagation
 
-Khi cập nhật weight:
-1. Ghi nhận route/revision hiện tại.
-2. Cập nhật weight theo release ID.
-3. Chờ control plane và data plane áp dụng.
-4. Kiểm tra trạng thái accepted/ready/programmed nếu có.
-5. Đo request thực tế theo version.
-6. Chỉ tiếp tục khi route hội tụ và telemetry đủ.
+When updating weights:
+1. Record the current route/revision.
+2. Update weights with the release ID.
+3. Wait for control plane and data plane convergence.
+4. Check accepted/ready/programmed status if exposed.
+5. Measure actual requests by version.
+6. Proceed only once routes converge and telemetry suffices.
 
-Nếu route update có propagation delay, không phát hành liên tiếp nhiều thay đổi weight trước khi biết thay đổi trước đã có hiệu lực.
+If route updates have propagation delays, never push consecutive weight changes before confirming the previous update took effect.
 
-## 6. HTTP function và serverless container
+## 6. HTTP Functions and Serverless Containers
 
-### 6.1. HTTP function
+### 6.1. HTTP Functions
 
-HTTP function thường được gọi qua URL hoặc gateway. Cần kiểm tra:
-- Có version/alias/revision endpoint riêng không?
-- Có thể route theo weight tới từng version không?
-- Có thể giữ candidate không nhận public traffic nhưng vẫn test nội bộ không?
-- Timeout và response streaming giới hạn ra sao?
-- Có giới hạn request/response body không?
-- Có cold start khi scale from zero không?
-- Có concurrency limit per instance không?
-- Có min instance hoặc provisioned capacity không?
-- Có startup/health check để loại instance lỗi không?
+HTTP functions are typically invoked via URLs or gateways. Check:
+- Are separate version/alias/revision endpoints available?
+- Can traffic route by weight to each version?
+- Can candidate stay off public traffic while allowing internal tests?
+- What are timeout and response streaming limits?
+- Are there request/response body size limits?
+- Do cold starts occur on scale-from-zero?
+- Is there a per-instance concurrency limit?
+- Are minimum instances or provisioned capacity available?
+- Are startup/health checks available to drop unhealthy instances?
 
-Nếu không có traffic split native, có thể dùng gateway hoặc router phía trước, nhưng thêm một lớp routing cũng thêm failure mode và latency.
+Without native traffic splitting, an upstream gateway or router can be added, though adding a routing tier introduces extra failure modes and latency.
 
-### 6.2. Serverless container
+### 6.2. Serverless Containers
 
-Một nền tảng container serverless có thể tạo revision mới mỗi khi cấu hình hoặc image thay đổi. Revision thường bất biến sau khi tạo; traffic có thể được chuyển giữa revisions nếu sản phẩm hỗ trợ.
+A serverless container platform may create a new revision whenever configuration or images change. Revisions are typically immutable once created; traffic can shift between revisions if supported.
 
-Cần kiểm tra:
-- Revision có nhận traffic bằng URL/tag riêng không?
-- Có thể chia weight giữa nhiều revision?
-- Có thể giữ revision cũ không nhận traffic?
-- Min instances có áp dụng theo service hay revision?
-- Concurrency per instance có cấu hình được không?
-- Startup probe và request timeout có phù hợp không?
-- Revision có thể scale về zero khi không nhận traffic?
-- Traffic split có giữ session affinity không?
+Check:
+- Can a revision receive traffic via a dedicated URL/tag?
+- Can weights split across multiple revisions?
+- Can an old revision remain deployed with zero traffic?
+- Do minimum instances apply per service or per revision?
+- Is per-instance concurrency configurable?
+- Are startup probes and request timeouts appropriate?
+- Can revisions scale to zero when receiving no traffic?
+- Does traffic splitting preserve session affinity?
 
-Không nhầm revision traffic split với instance-level rolling update. Người dùng có thể kiểm soát phần trăm traffic giữa revisions nhưng không kiểm soát chính xác số instance cũ/mới đang tồn tại.
+Do not confuse revision traffic splitting with instance-level rolling updates. Users can control traffic percentages across revisions without controlling exact old/new instance counts.
 
-### 6.3. Ví dụ Cloud Run-style revision routing
+### 6.3. Cloud Run-Style Revision Routing Example
 
-Mô hình khái niệm:
+Conceptual model:
 
 ```yaml
 service: catalog-api
@@ -251,28 +251,28 @@ promotion:
     - dependency_capacity_ok
 ```
 
-Đây là pseudoconfiguration minh họa, không phải manifest chuẩn của một nhà cung cấp. Cú pháp và semantics cần lấy từ tài liệu sản phẩm đang sử dụng.
+This is illustrative pseudoconfiguration, not a standard manifest for any specific provider. Syntax and semantics must be pulled from documentation for the product in use.
 
-### 6.4. Function version và alias
+### 6.4. Function Versions and Aliases
 
-Một số function platform hỗ trợ publish version bất biến và alias trỏ tới version. Weighted alias routing có thể hỗ trợ chuyển một phần invocation sang version khác.
+Some function platforms support publishing immutable versions and pointing aliases to versions. Weighted alias routing can shift a fraction of invocations to another version.
 
-Cần xác minh:
-- Weighted routing hỗ trợ loại invocation nào?
-- Trigger gọi function version, alias hay ARN/resource identifier nào?
-- Có hỗ trợ thêm một hay nhiều candidate version?
-- Weight được áp dụng cho mỗi invocation hay theo cách khác?
-- Provisioned concurrency có gắn alias/version không?
-- Event source mapping có thể trỏ alias không và có giới hạn gì?
-- Rollback alias có ảnh hưởng invocation đang chạy không?
+Verify:
+- Which invocation types support weighted routing?
+- Do triggers call a function version, alias, or specific ARN/resource ID?
+- Can one or multiple candidate versions be added?
+- Do weights apply per invocation or differently?
+- Does provisioned concurrency bind to aliases or versions?
+- Can event source mappings point to aliases, and with what restrictions?
+- Does rolling back an alias affect running invocations?
 
-Không giả định mọi trigger tự động đi theo alias. HTTP API, event source mapping, schedule và direct invocation có thể có cấu hình target riêng.
+Never assume every trigger follows aliases automatically. HTTP APIs, event source mappings, schedules, and direct invocations can maintain independent targets.
 
-## 7. Event-driven function và queue consumer
+## 7. Event-Driven Functions and Queue Consumers
 
-### 7.1. Event traffic khác HTTP traffic
+### 7.1. Event Traffic Differs from HTTP Traffic
 
-Queue hoặc stream thường không có request router có thể đặt weight 95/5. Event source có thể phân phối theo:
+Queues or streams usually lack a request router where you can set a 95/5 weight. Event sources distribute by:
 - Consumer group.
 - Partition assignment.
 - Batch size.
@@ -282,552 +282,551 @@ Queue hoặc stream thường không có request router có thể đặt weight 
 - Offset/checkpoint.
 - Retry/DLQ.
 
-Chia số consumer hoặc số instance không đảm bảo chia chính xác tỷ lệ message. Một partition nóng có thể chiếm phần lớn workload.
+Splitting consumer or instance counts does not guarantee exact message ratios. A hot partition can dominate the workload.
 
-### 7.2. Hai consumer version cùng đọc một queue
+### 7.2. Two Consumer Versions Reading the Same Queue
 
-Nếu stable và candidate cùng đọc queue mà không có cơ chế partition/consumer group rõ:
-- Message có thể được xử lý bởi version bất kỳ.
-- Cả hai có thể xử lý cùng một logical event nếu nguồn cho phép redelivery.
-- Ordering có thể thay đổi.
-- Candidate có thể tạo side effect không tương thích.
-- Rollback code không thể thu hồi event đã xử lý.
+If stable and candidate read the same queue without explicit partitioning/consumer groups:
+- Messages may be processed by either version arbitrarily.
+- Both may process the same logical event if the source permits redelivery.
+- Ordering can break.
+- Candidate may produce incompatible side effects.
+- Code rollback cannot recall processed events.
 
-Cần thiết kế consumer ownership, idempotency key, deduplication và output versioning.
+Design consumer ownership, idempotency keys, deduplication, and output versioning.
 
-### 7.3. Canary cho queue worker
+### 7.3. Canary for Queue Workers
 
-Một số lựa chọn:
+Options include:
 
-**Shadow processing:** candidate nhận bản sao event và chỉ tạo kết quả so sánh ở nơi riêng; không ghi side effect production.
+**Shadow processing:** candidate receives copies of events and writes comparison outputs in isolation; never produces production side effects.
 
-**Dedicated canary subscription:** một nhóm event được route/copy tới subscription riêng. Cần bảo đảm không vô tình tiêu thụ hoặc acknowledge message production trước stable.
+**Dedicated canary subscription:** a subset of events routes/copies to a dedicated subscription. Ensure it does not inadvertently consume or acknowledge production messages ahead of stable.
 
-**Partition canary:** chọn partition hoặc shard dành cho candidate nếu hệ thống hỗ trợ assignment rõ.
+**Partition canary:** dedicate specific partitions or shards to the candidate if the system supports explicit assignment.
 
-**Controlled consumer rollout:** tăng candidate concurrency hoặc consumer share theo bước khi protocol và ordering cho phép.
+**Controlled consumer rollout:** step up candidate concurrency or consumer share when protocols and ordering permit.
 
-Chọn phương án theo semantics của broker và event source. Không giả định một queue hỗ trợ routing theo phần trăm giống HTTP gateway.
+Select an approach matching the broker's and event source's semantics. Never assume a queue supports percentage routing like an HTTP gateway.
 
-### 7.4. Retry, duplicate và dead-letter
+### 7.4. Retries, Duplicates, and Dead-Letters
 
-Event-driven rollout phải kiểm tra:
-- Delivery semantics: at-most-once, at-least-once hoặc semantics khác của nguồn.
-- Retry policy và maximum attempts.
-- Visibility timeout/ack deadline.
-- DLQ routing và redrive.
-- Ordering guarantee.
+Event-driven rollouts must verify:
+- Delivery semantics: at-most-once, at-least-once, or source-specific guarantees.
+- Retry policies and maximum attempts.
+- Visibility timeouts/ack deadlines.
+- DLQ routing and redrives.
+- Ordering guarantees.
 - Batch failure behavior.
-- Partial batch response.
+- Partial batch responses.
 - Idempotency/deduplication.
 - Poison message handling.
 
-Candidate lỗi có thể làm message retry nhiều lần, tăng queue age và gây tải lên downstream. Canary cần guardrail cho queue lag, retry count, DLQ growth và processing duration, không chỉ error rate của function.
+A failing candidate can trigger repeated retries, inflate queue age, and overload downstream dependencies. Canaries need guardrails on queue lag, retry counts, DLQ growth, and processing duration—not solely function error rates.
 
-## 8. Scheduled function và batch workload
+## 8. Scheduled Functions and Batch Workloads
 
-### 8.1. Không có traffic percentage để chia
+### 8.1. No Traffic Percentage to Split
 
-Một cron job chạy mỗi giờ không có 5% request để route. Có thể triển khai theo cách khác:
-- Chạy candidate trên input sample.
-- Chạy dry-run và so sánh output.
-- Tạo lịch candidate riêng nhưng không publish side effect.
-- Dùng feature gate cho một phần tenant/data partition.
-- Chuyển schedule owner tại một thời điểm có kiểm soát.
+An hourly cron job has no 5% of requests to route. Alternatives include:
+- Running the candidate against sample inputs.
+- Running dry-runs and comparing outputs.
+- Creating a separate candidate schedule that emits no side effects.
+- Using feature gates for a subset of tenants/data partitions.
+- Switching schedule ownership at a controlled boundary.
 
-### 8.2. Tránh chạy trùng
+### 8.2. Avoiding Duplicate Runs
 
-Nếu cả stable và candidate cùng nhận lịch, chúng có thể cùng:
-- Gửi invoice.
-- Tính lương.
-- Phát thông báo.
-- Xóa dữ liệu.
-- Chốt settlement.
-- Tạo report hoặc export.
+If both stable and candidate run on the same schedule, both could simultaneously:
+- Send invoices.
+- Compute payroll.
+- Send notifications.
+- Delete data.
+- Finalize settlements.
+- Generate reports or exports.
 
-Cần single-run lock, run ID, idempotency key và output publish gate. Một lịch chạy chỉ nên có owner rõ ràng cho cùng business window.
+Require single-run locks, run IDs, idempotency keys, and output publishing gates. A scheduled run must have a clear single owner per business window.
 
-### 8.3. Batch canary
+### 8.3. Batch Canary
 
-Ví dụ candidate xử lý 1% input hoặc một partition:
-1. Chụp input manifest bất biến.
-2. Chọn sample đại diện.
-3. Chạy candidate với output staging riêng.
-4. So sánh row count, checksum và business invariant.
-5. Kiểm tra thời gian, memory, retry và dependency load.
-6. Chỉ publish sau khi validation đạt.
-7. Mở rộng input theo từng batch.
-8. Lưu run ID và checkpoint để có thể resume.
+Example: candidate processes 1% of inputs or a single partition:
+1. Snapshot an immutable input manifest.
+2. Pick a representative sample.
+3. Run candidate writing to isolated staging output.
+4. Compare row counts, checksums, and business invariants.
+5. Verify runtime, memory, retries, and dependency load.
+6. Publish only after validation passes.
+7. Expand input batch by batch.
+8. Store run IDs and checkpoints for resumability.
 
-Không chạy hai version cùng ghi output chính thức cho một input nếu không có cơ chế deduplication và ownership.
+Never let two versions write official output for the same inputs without deduplication and ownership controls.
 
-## 9. Cold start, warm-up và capacity
+## 9. Cold Starts, Warm-Up, and Capacity
 
-### 9.1. Cold start là một phần của rollout risk
+### 9.1. Cold Starts Are Part of Rollout Risk
 
-Một candidate mới có thể chưa có instance warm. Lần gọi đầu tiên có thể phải:
-- Tải package/image.
-- Khởi tạo runtime.
-- Nạp dependency.
-- Thiết lập network.
-- Tạo connection pool.
-- Nạp model/cache.
-- Chạy initialization code.
+A new candidate may lack warm instances. First invocations may need to:
+- Download packages/images.
+- Initialize runtimes.
+- Load dependencies.
+- Set up networking.
+- Build connection pools.
+- Load models/caches.
+- Execute initialization code.
 
-Canary traffic nhỏ có thể chỉ chạm một vài instance lạnh, khiến latency cao hơn baseline. Nếu min instances/provisioned capacity được hỗ trợ, có thể warm candidate trước khi tăng traffic.
+Light canary traffic may hit mostly cold instances, yielding higher latency than baseline. If min instances/provisioned capacity are supported, warm the candidate before ramping traffic.
 
-### 9.2. Warm-up không được gây side effect
+### 9.2. Warm-Up Must Not Cause Side Effects
 
-Warm-up endpoint hoặc initialization invocation phải:
-- Không tạo order/payment.
-- Không gửi event thật.
-- Không ghi dữ liệu production ngoài ý muốn.
-- Không kích hoạt scheduled job.
-- Không tiêu thụ message thật nếu không có kế hoạch.
-- Không bypass authorization.
+Warm-up endpoints or initialization invocations must:
+- Never create orders/payments.
+- Never emit real events.
+- Never write unintended production data.
+- Never trigger scheduled jobs.
+- Never consume real messages without a plan.
+- Never bypass authorization.
 
-Dùng health/readiness path an toàn hoặc test event được đánh dấu riêng.
+Use safe health/readiness paths or explicitly tagged test events.
 
-### 9.3. Concurrency và scale-out
+### 9.3. Concurrency and Scale-Out
 
-Concurrency per instance ảnh hưởng số instance cần thiết và mức tải trên mỗi instance.
+Per-instance concurrency affects required instance counts and per-instance load.
 
-Ví dụ:
-- Concurrency quá cao có thể gây memory pressure, connection pool contention hoặc latency.
-- Concurrency quá thấp có thể tạo nhiều instance và tăng cold start/cost.
-- Max instances quá thấp có thể throttling.
-- Max instances quá cao có thể làm database connection storm.
-- Scale-to-zero có thể giảm cost nhưng tăng cold-start latency.
+Examples:
+- Excessive concurrency causes memory pressure, connection pool contention, or high latency.
+- Insufficient concurrency spawns many instances and raises cold starts/costs.
+- Max instances set too low causes throttling.
+- Max instances set too high risks database connection storms.
+- Scale-to-zero lowers costs yet increases cold-start latency.
 
-Capacity planning phải xem cả function concurrency và capacity của dependency như database, cache, API downstream, NAT, connection limit và message broker.
+Capacity planning must evaluate both function concurrency and downstream limits—databases, caches, APIs, NAT gateways, connection caps, and message brokers.
 
-### 9.4. Candidate capacity riêng
+### 9.4. Dedicated Candidate Capacity
 
-Blue-Green thường cần capacity cho cả hai môi trường trong thời gian overlap. Canary cần đủ capacity cho candidate ở tỷ lệ traffic dự kiến và đủ stable capacity khi rollback.
+Blue-Green typically requires capacity for both environments during overlap. Canary requires sufficient capacity for the candidate at target traffic shares plus sufficient stable capacity if rolling back.
 
-Tính toán:
+Calculate:
 - Baseline peak RPS/invocations.
 - Candidate traffic share.
-- Concurrency và duration.
+- Concurrency and duration.
 - Instance CPU/memory.
-- Connection pool per instance.
-- Dependency request rate.
-- Burst/scale-up rate.
-- Min/max instance và quota.
-- Capacity cần cho rollback khi candidate bị loại.
+- Connection pools per instance.
+- Dependency request rates.
+- Burst/scale-up rates.
+- Min/max instances and quotas.
+- Capacity needed for rollback if candidate fails.
 
-Không chỉ nhân traffic percentage với số instance. Thời lượng execution và concurrency có thể làm nhu cầu tài nguyên thay đổi phi tuyến.
+Do not simply multiply traffic percentage by instance counts. Execution duration and concurrency can shift resource requirements nonlinearly.
 
-## 10. Giới hạn thời gian, tài nguyên và payload
+## 10. Time, Resource, and Payload Limits
 
-### 10.1. Execution timeout
+### 10.1. Execution Timeouts
 
-Một số serverless runtime có execution timeout cố định hoặc cấu hình được trong giới hạn plan. Nếu workload chạy lâu hơn:
-- Request có thể bị terminate.
-- Event có thể retry.
-- Job có thể cần checkpoint/resume.
-- Client có thể timeout trước runtime.
-- Side effect có thể đã commit dù response bị mất.
+Some serverless runtimes have fixed or plan-bounded execution timeouts. If workloads run longer:
+- Requests may be terminated.
+- Events may retry.
+- Jobs may require checkpoint/resume.
+- Clients may time out before the runtime.
+- Side effects may commit even though responses are lost.
 
-Xác minh timeout của function, gateway, client, event source và downstream. End-to-end deadline phải tính toàn chuỗi, không chỉ runtime timeout.
+Check timeouts across function, gateway, client, event source, and downstream dependencies. End-to-end deadlines must span the entire chain, not just runtime limits.
 
-### 10.2. CPU và memory
+### 10.2. CPU and Memory
 
-CPU có thể được cấp theo memory hoặc theo cấu hình plan. Một số runtime giới hạn CPU burst hoặc thời gian CPU riêng với wall-clock time.
+CPU may scale with memory or plan settings. Some runtimes throttle CPU bursts or account CPU time separately from wall-clock time.
 
-Kiểm tra:
-- Memory limit và behavior khi OOM.
+Check:
+- Memory limits and OOM behavior.
 - CPU allocation.
-- CPU throttling/burst.
+- CPU throttling/bursts.
 - Initialization time.
 - Local ephemeral storage.
-- Temporary file limit.
+- Temporary file limits.
 - File descriptor/process/thread limits.
-- Package/image size.
+- Package/image sizes.
 - Architecture/runtime compatibility.
 
-### 10.3. Payload và streaming
+### 10.3. Payloads and Streaming
 
-Serverless endpoint có thể có giới hạn:
-- Request body.
-- Response body.
-- Event payload.
-- Header size.
-- Batch size.
-- Streaming duration.
-- WebSocket/session lifetime.
-- Message size.
+Serverless endpoints may cap:
+- Request bodies.
+- Response bodies.
+- Event payloads.
+- Header sizes.
+- Batch sizes.
+- Streaming durations.
+- WebSocket/session lifetimes.
+- Message sizes.
 
-Nếu một release tăng payload hoặc bật streaming, cần xác minh mọi lớp trung gian: gateway, function runtime, event source, proxy, client và downstream.
+If a release enlarges payloads or enables streaming, verify every intermediary: gateway, function runtime, event source, proxies, clients, and downstream services.
 
-### 10.4. Local filesystem và memory không phải durable state
+### 10.4. Local Filesystems and Memory Are Not Durable State
 
-Instance có thể bị terminate hoặc scale về zero. Local filesystem thường là ephemeral hoặc có giới hạn; memory chỉ tồn tại trong vòng đời instance.
+Instances can be terminated or scaled to zero. Local filesystems are usually ephemeral and bounded; memory lasts only for the instance's lifetime.
 
-Không lưu:
-- Session state duy nhất.
-- Checkpoint duy nhất.
-- Durable queue offset.
-- File cần tồn tại sau invocation.
-- Lock quan trọng không có external coordinator.
+Never store:
+- Sole copies of session state.
+- Sole copies of checkpoints.
+- Durable queue offsets.
+- Files needed after an invocation completes.
+- Critical locks lacking an external coordinator.
 
-Đưa state cần tồn tại lâu vào database, object storage, queue hoặc managed state store phù hợp. Nếu local cache được dùng, có fallback và cache invalidation rõ ràng.
+Move durable state into databases, object storage, queues, or managed state stores. If using local caches, provide clear fallbacks and invalidation.
 
-## 11. Network, identity và security constraints
+## 11. Network, Identity, and Security Constraints
 
-Một revision mới có thể chạy nhưng không truy cập được dependency vì network/identity khác.
+A new revision may run yet fail to reach dependencies due to differing network/identity configuration.
 
-Preflight cần kiểm tra:
-- VPC/VNet attachment và subnet.
+Preflight checks must cover:
+- VPC/VNet attachments and subnets.
 - NAT/egress capacity.
 - Private endpoint/DNS resolution.
-- Security group/firewall/network policy.
-- Static egress IP nếu downstream allowlist.
-- Managed identity/service account.
-- IAM permission cho secret, database, queue và object storage.
-- TLS trust store và certificate.
-- Region và data residency.
-- Secret version và rotation.
+- Security groups/firewalls/network policies.
+- Static egress IPs if downstream services use allowlists.
+- Managed identities/service accounts.
+- IAM permissions for secrets, databases, queues, and object storage.
+- TLS trust stores and certificates.
+- Regions and data residency.
+- Secret versions and rotation.
 - Cross-account/project access.
 
-Một candidate có thể Ready ở staging nhưng lỗi production do IAM role, private DNS hoặc quota network khác. Health gate phải kiểm tra dependency thật trong đúng environment.
+A candidate can be Ready in staging yet fail in production due to differing IAM roles, private DNS, or network quotas. Health gates must verify real dependencies in the target environment.
 
-## 12. Rollback semantics: đổi route không đảo ngược state
+## 12. Rollback Semantics: Changing Routes Does Not Reverse State
 
-### 12.1. Rollback code/revision
+### 12.1. Code/Revision Rollback
 
-Nếu nền tảng giữ version/revision bất biến, rollback có thể là:
-- Chuyển alias về version trước.
-- Đưa traffic weight candidate về 0.
-- Chuyển service traffic về revision trước.
-- Swap slot trở lại.
-- Re-enable consumer version cũ.
-- Khôi phục schedule owner.
+When platforms keep immutable versions/revisions, rollback can be:
+- Pointing an alias back to the previous version.
+- Setting candidate traffic weight to 0.
+- Switching service traffic back to the previous revision.
+- Swapping slots back.
+- Re-enabling the old consumer version.
+- Restoring schedule ownership.
 
-Các thao tác này chỉ chuyển hướng workload mới. Invocation đang chạy, event đã acknowledge, stream đang mở hoặc side effect đã commit có thể không bị đảo ngược.
+These actions only redirect new workloads. Running invocations, acknowledged events, open streams, or committed side effects are not reversed.
 
-### 12.2. Rollback state
+### 12.2. State Rollback
 
-Cần đánh giá:
-- Schema database có backward-compatible?
-- Candidate đã ghi dữ liệu format mới?
-- Event đã phát có consumer cũ đọc được?
-- Message đã acknowledge có thể replay?
-- Job đã publish output chưa?
-- Cache key/serialization có thay đổi?
-- Feature flag đã bật workflow không thể đảo?
-- Credential cũ còn hiệu lực?
-- Có cần compensation hoặc forward fix?
+Assess:
+- Are database schemas backward-compatible?
+- Did the candidate write data in a new format?
+- Can the old consumer read emitted events?
+- Can acknowledged messages be replayed?
+- Did a job already publish outputs?
+- Did cache keys/serialization change?
+- Did a feature flag trigger an irreversible workflow?
+- Are old credentials still valid?
+- Are compensations or forward fixes needed?
 
-### 12.3. Rollback window
+### 12.3. Rollback Windows
 
-Giữ version cũ, config cũ và quyền truy cập cần thiết trong thời gian rollback hợp lý. Nhưng không giữ secret cũ vô thời hạn hoặc duy trì tài nguyên không cần thiết.
+Keep old versions, configs, and required permissions available for a reasonable rollback window. However, do not retain expired secrets indefinitely or maintain unnecessary resources.
 
-Định nghĩa:
-- Thời gian giữ version.
-- Điều kiện xóa revision cũ.
-- Thời gian giữ output/checkpoint.
-- Khi nào contract schema.
-- Khi nào revoke credential.
-- Ai quyết định đóng rollback window.
+Define:
+- Version retention periods.
+- Criteria for deleting old revisions.
+- Retention for outputs/checkpoints.
+- When to contract schemas.
+- When to revoke credentials.
+- Who approves closing the rollback window.
 
-## 13. Ví dụ capability theo nhóm nền tảng
+## 13. Platform Group Capability Examples
 
-Bảng dưới đây dùng để định hướng câu hỏi preflight, không phải tuyên bố mọi sản phẩm hoặc plan có cùng tính năng.
+The following table guides preflight questions rather than claiming all products or plans share identical capabilities.
 
-| Nhóm nền tảng | Primitive thường gặp | Điều phải xác minh |
+| Platform Group | Common Primitives | What Must Be Verified |
 |---|---|---|
-| Function platform có version/alias | Publish version, alias, weighted routing | Trigger nào hỗ trợ alias/weight, provisioned capacity, concurrency và rollback |
-| Container serverless có revision | Revision bất biến, traffic allocation, min/max instances | Route semantics, session affinity, startup/readiness, request timeout |
-| Platform có deployment slots | Slot riêng và swap | Slot availability theo plan, warm-up, swap behavior, sticky settings và external state |
-| Event-driven functions | Event source mapping, consumer/subscription, retry | Concurrency, partitioning, ordering, batch retry, DLQ và duplicate |
-| Edge/serverless worker | Version/route propagation, isolate runtime | CPU/time limit, global propagation, storage, streaming và region behavior |
-| Scheduled/batch service | Job version, schedule, run ID | Concurrency policy, overlap, checkpoint, retry và output promotion |
+| Function platform with versions/aliases | Published versions, aliases, weighted routing | Which triggers support aliases/weights, provisioned capacity, concurrency, and rollback |
+| Serverless containers with revisions | Immutable revisions, traffic allocation, min/max instances | Route semantics, session affinity, startup/readiness, request timeouts |
+| Platforms with deployment slots | Dedicated slots and swaps | Slot availability per plan, warm-up, swap behavior, sticky settings, and external state |
+| Event-driven functions | Event source mappings, consumers/subscriptions, retries | Concurrency, partitioning, ordering, batch retries, DLQ, and duplicates |
+| Edge/serverless workers | Version/route propagation, isolate runtimes | CPU/time limits, global propagation, storage, streaming, and regional behavior |
+| Scheduled/batch services | Job versions, schedules, run IDs | Concurrency policies, overlaps, checkpoints, retries, and output promotion |
 
-### 13.1. AWS Lambda-style version và alias
+### 13.1. AWS Lambda-Style Versions and Aliases
 
-Một số function platform cung cấp version bất biến và alias trỏ tới version. Cần kiểm tra routing configuration, invocation type, event source mapping, concurrency và provisioned capacity theo đúng cách trigger gọi function.
+Some function platforms provide immutable versions and aliases pointing to versions. Verify routing configurations, invocation types, event source mappings, concurrency, and provisioned capacity for the exact way triggers call the function.
 
-Không mặc định mọi event source hoặc schedule đều dùng weighted alias routing giống HTTP/API Gateway. Kiểm tra resource target thực tế và hành vi khi version lỗi.
+Do not assume every event source or schedule uses weighted alias routing like HTTP/API Gateway. Inspect actual resource targets and failure behavior.
 
-### 13.2. Azure Functions-style deployment slots/plans
+### 13.2. Azure Functions-Style Deployment Slots and Plans
 
-Một số Azure Functions hosting plan hỗ trợ deployment slots; khả năng, số lượng slot và semantics có thể khác theo plan/runtime/generation. Cần xác minh slot có sẵn, setting nào sticky theo slot, connection/secret có được swap không và trigger listener hoạt động thế nào khi swap.
+Some Azure Functions hosting plans support deployment slots; capabilities, slot counts, and semantics can vary by plan/runtime/generation. Verify available slots, which settings are slot-sticky, whether connections/secrets swap, and how trigger listeners behave during swaps.
 
-Không coi slot swap là transaction bao trùm database, queue hoặc external side effect.
+Do not treat a slot swap as a transaction spanning databases, queues, or external side effects.
 
-### 13.3. Google Cloud Run-style revisions và function generations
+### 13.3. Google Cloud Run-Style Revisions and Function Generations
 
-Cloud Run service có mô hình revision và traffic allocation. Tuy nhiên, function product/generation, trigger và cách expose service có thể khác. Xác minh revision traffic split, tagged URL, min instances, concurrency, timeout, startup behavior và event integration cho sản phẩm cụ thể.
+Cloud Run services use a revision and traffic-allocation model. However, function products/generations, triggers, and service exposure methods can differ. Verify revision traffic splitting, tagged URLs, min instances, concurrency, timeouts, startup behavior, and event integrations for your exact product.
 
-Không suy luận rằng mọi function trigger có thể nhận traffic percentage chỉ vì nền tảng container hỗ trợ chia traffic giữa revision.
+Do not infer that every function trigger accepts percentage traffic splitting merely because the underlying container platform supports splitting traffic across revisions.
 
-### 13.4. Edge runtime
+### 13.4. Edge Runtimes
 
-Edge runtime thường ưu tiên latency và phân phối code rộng, nhưng có thể có giới hạn khác về CPU time, memory, local storage, network API, streaming và rollout propagation.
+Edge runtimes typically prioritize latency and broad code distribution, yet impose different constraints on CPU time, memory, local storage, network APIs, streaming, and rollout propagation.
 
-Cần kiểm tra:
-- Version propagation tới edge location.
-- Có traffic split theo region/cohort không.
-- Có thể rollback toàn cầu nhanh tới mức nào.
-- Có eventual propagation window không.
-- Log/trace có đủ phân giải theo version và location không.
-- Có thể giữ candidate ở một tập location không.
+Check:
+- Version propagation to edge locations.
+- Whether region/cohort traffic splitting exists.
+- How quickly global rollbacks propagate.
+- Whether an eventual propagation window exists.
+- Whether logs/traces resolve by version and location.
+- Whether candidates can stay confined to a subset of locations.
 
-## 14. Decision matrix chọn chiến lược serverless
+## 14. Decision Matrix for Selecting a Serverless Strategy
 
-| Điều kiện | Recreate | Rolling/gradual instance update | Blue-Green | Canary |
+| Condition | Recreate | Rolling / Gradual Instance Update | Blue-Green | Canary |
 |---|---|---|---|---|
-| HTTP stateless, có revision routing | Ít ưu tiên | Platform có thể tự quản lý instance | Phù hợp | Rất phù hợp nếu có weight |
-| Function có alias/version | Có thể chuyển alias trực tiếp nhưng cần downtime plan | Tùy nền tảng | Phù hợp | Phù hợp nếu trigger hỗ trợ weighted routing |
-| Queue consumer | Chỉ khi dừng/khởi động có kiểm soát | Thay consumer theo group/partition | Hai consumer group có isolation | Canary theo partition/subscription |
-| Scheduled job | Có thể đổi owner tại boundary | Thay run version | Hai run/output staging | Canary input/sample |
-| Stateful workflow | Rủi ro cao nếu không checkpoint | Chỉ khi mixed version tương thích | Cần state replication/ownership | Theo cohort hoặc workflow stage |
-| Edge worker | Tùy khả năng route/version | Platform-managed propagation | Có thể giữ version cũ | Cần rollout scope/traffic split hỗ trợ |
+| Stateless HTTP with revision routing | Less preferred | Platform may manage instances automatically | Appropriate | Ideal when weights exist |
+| Function with aliases/versions | Direct alias switch possible if downtime planned | Platform-dependent | Appropriate | Appropriate when triggers support weighted routing |
+| Queue consumer | Only with controlled stop/start | Replace consumers by group/partition | Two isolated consumer groups | Canary by partition/subscription |
+| Scheduled job | Switch owner at boundary | Replace run version | Two runs/staging outputs | Input/sample canary |
+| Stateful workflow | High risk without checkpoints | Only if mixed-version compatible | Requires state replication/ownership | By cohort or workflow stage |
+| Edge worker | Depends on route/version support | Platform-managed propagation | Can retain old version | Needs rollout scope/traffic split support |
 
-### 14.1. Chọn Recreate khi
+### 14.1. Choose Recreate When
 
-- Workload không thể chạy song song hai version.
-- Có boundary dừng/chạy rõ như lịch batch.
-- Có thể chấp nhận downtime hoặc backlog.
-- Có checkpoint, retry và idempotency.
-- Side effect đã được kiểm soát.
+- Workloads cannot run two versions concurrently.
+- Clean stop/run boundaries exist, such as batch schedules.
+- Downtime or backlogs are acceptable.
+- Checkpoints, retries, and idempotency exist.
+- Side effects are controlled.
 
-### 14.2. Chọn gradual/rolling khi
+### 14.2. Choose Gradual/Rolling When
 
-- Nền tảng quản lý instance replacement và health.
-- Ứng dụng tương thích mixed version.
-- Có thể theo dõi revision/instance rollout.
-- Không cần điều khiển traffic share theo request.
-- Runtime cung cấp semantics rollout phù hợp.
+- The platform manages instance replacement and health.
+- The application is mixed-version compatible.
+- Revision/instance rollouts are observable.
+- Per-request traffic shares do not require explicit control.
+- The runtime exposes suitable rollout semantics.
 
-### 14.3. Chọn Blue-Green khi
+### 14.3. Choose Blue-Green When
 
-- Có revision/slot/version riêng.
-- Candidate có thể warm và test độc lập.
-- Có route/alias/trigger cutover rõ.
-- Capacity đủ để duy trì hai môi trường.
-- State/data có compatibility hoặc replication.
-- Cần rollback route nhanh.
+- Separate revisions/slots/versions exist.
+- Candidate can warm up and test independently.
+- Clean route/alias/trigger cutovers exist.
+- Capacity suffices for two environments.
+- State/data are compatible or replicated.
+- Fast route rollback is required.
 
-### 14.4. Chọn Canary khi
+### 14.4. Choose Canary When
 
-- Có thể kiểm soát cohort hoặc traffic share.
-- Có metrics theo version.
-- Sample đủ để phát hiện regression.
-- Có guardrail và promotion step.
-- Candidate có capacity tương ứng.
-- Rollback có thể giảm exposure mà không làm hỏng state.
+- Cohorts or traffic shares can be controlled.
+- Per-version metrics exist.
+- Samples suffice to detect regressions.
+- Guardrails and promotion steps are defined.
+- Candidate has matching capacity.
+- Rollback can cut exposure without corrupting state.
 
-Nếu không có native traffic split, có thể xây routing layer, nhưng phải tính thêm latency, availability, security, propagation và vận hành. Nếu không có routing cho event trigger, thiết kế canary theo partition/subscription hoặc sample thay vì giả lập một tỷ lệ HTTP.
+If native traffic splitting does not exist, a routing layer can be built, though added latency, availability, security, propagation, and operational overhead must be factored in. When event triggers lack routing splits, design canaries around partitions/subscriptions or samples instead of simulating HTTP percentages.
 
-## 15. Ví dụ thực hành: ba service, ba cách triển khai khác nhau
+## 15. Practical Examples: Three Services, Three Deployment Approaches
 
-### 15.1. Service A — HTTP image metadata function
+### 15.1. Service A — HTTP Image Metadata Function
 
-Đặc điểm:
-- Nhận HTTP request ngắn.
-- Không lưu state trong instance.
-- Có revision/version riêng.
-- Gateway hỗ trợ weighted routing.
-- Metrics có label version.
+Characteristics:
+- Handles short HTTP requests.
+- Holds no per-instance state.
+- Has dedicated revisions/versions.
+- Gateway supports weighted routing.
+- Metrics carry version labels.
 
-Cách triển khai:
+Deployment approach:
 1. Publish candidate revision.
-2. Warm candidate bằng health/test request an toàn.
-3. Xác minh quota và min/max capacity.
-4. Chuyển 1% traffic.
-5. Quan sát error, p95/p99, CPU/memory và dependency.
-6. Tăng 5%, 10%, 25%, 50% theo gate.
-7. Đưa lên 100% khi đạt.
-8. Giữ revision cũ trong rollback window.
+2. Warm candidate with safe health/test requests.
+3. Verify quotas and min/max capacity.
+4. Shift 1% traffic.
+5. Monitor errors, p95/p99, CPU/memory, and dependencies.
+6. Ramp 5%, 10%, 25%, 50% per gates.
+7. Reach 100% when passing.
+8. Retain old revision through rollback window.
 
-### 15.2. Service B — queue-based invoice worker
+### 15.2. Service B — Queue-Based Invoice Worker
 
-Đặc điểm:
-- Nhận message từ queue.
-- Có side effect ghi invoice.
-- Message có thể redeliver.
-- Ordering theo account/partition quan trọng.
+Characteristics:
+- Consumes queue messages.
+- Has invoice-writing side effects.
+- Messages can redeliver.
+- Ordering per account/partition matters.
 
-Không chia đơn giản 95/5 bằng HTTP weight. Cách triển khai:
-1. Kiểm tra idempotency và invoice uniqueness.
-2. Tạo candidate consumer group/subscription riêng hoặc partition canary nếu broker hỗ trợ.
-3. Shadow một sample nếu có thể không publish invoice.
-4. So kết quả tính toán và business invariant.
-5. Chuyển một partition/cohort có giới hạn sang candidate.
-6. Theo dõi queue age, retry, DLQ, duplicate và processing duration.
-7. Mở rộng theo partition sau khi đạt.
-8. Rollback consumer ownership; xử lý message đã acknowledge/side effect bằng compensation nếu cần.
+Do not naively split 95/5 via HTTP weights. Deployment approach:
+1. Verify idempotency and invoice uniqueness.
+2. Create a separate candidate consumer group/subscription or partition canary if broker supports it.
+3. Shadow a sample if possible without publishing invoices.
+4. Compare computed results and business invariants.
+5. Shift a bounded partition/cohort to the candidate.
+6. Monitor queue age, retries, DLQ, duplicates, and processing duration.
+7. Expand across partitions once gates pass.
+8. Roll back consumer ownership; resolve already-acked messages/side effects via compensation if needed.
 
-### 15.3. Service C — daily settlement job
+### 15.3. Service C — Daily Settlement Job
 
-Đặc điểm:
-- Chạy một lần mỗi ngày.
-- Đọc input lớn và ghi output tài chính.
-- Không có HTTP request traffic.
-- Chạy lâu, cần checkpoint.
+Characteristics:
+- Runs once per day.
+- Reads large inputs and writes financial outputs.
+- No HTTP request traffic.
+- Long-running, requiring checkpoints.
 
-Cách triển khai:
-1. Pin input manifest và run ID.
-2. Chạy candidate trên sample hoặc một partition riêng.
-3. Ghi output staging.
-4. So checksum, row count và business totals với baseline.
-5. Kiểm tra runtime, memory, retry và dependency quota.
-6. Mở rộng từng partition.
-7. Publish output chỉ sau validation và approval.
-8. Nếu lỗi, dừng publish, giữ checkpoint và chạy compensation/forward recovery.
+Deployment approach:
+1. Pin input manifest and run ID.
+2. Run candidate on a sample or isolated partition.
+3. Write staging output.
+4. Compare checksums, row counts, and business totals against baseline.
+5. Verify runtime, memory, retries, and dependency quotas.
+6. Expand partition by partition.
+7. Publish outputs only after validation and approval.
+8. On failure, halt publishing, preserve checkpoints, and execute compensation/forward recovery.
 
-### 15.4. Bài học từ ba service
+### 15.4. Lessons from the Three Services
 
-Cùng một module có thể chứa HTTP function, queue consumer và scheduled job. Cả ba đều là serverless nhưng primitive rollout khác nhau. Chọn chiến lược theo loại trigger, state, side effect và khả năng đo lường.
+One module can contain an HTTP function, a queue consumer, and a scheduled job. All three are serverless yet use distinct rollout primitives. Choose strategies based on trigger type, state, side effects, and measurability.
 
-## 16. Preflight checklist trước mỗi serverless release
+## 16. Preflight Checklist Before Every Serverless Release
 
-| Nhóm | Câu hỏi xác minh | Bằng chứng cần lưu |
+| Category | Verification Question | Evidence to Save |
 |---|---|---|
-| Product identity | Đúng product, generation, runtime, plan/SKU? | Platform inventory |
-| Region/account | Đúng region và account/project/subscription? | Deployment target |
-| Versioning | Có version/revision/slot bất biến? | Release metadata |
-| Routing | Trigger có hỗ trợ traffic split? | Capability test |
-| Split semantics | Weight theo request, connection, session hay event? | Routing test |
-| Health | Có startup/readiness/health gate? | Health report |
-| Warm-up | Có thể warm candidate an toàn? | Warm-up result |
-| Quota | Concurrency, instance, request quota đủ? | Quota snapshot |
-| Scaling | Min/max instance và scale-to-zero phù hợp? | Capacity plan |
-| Runtime | Timeout, CPU, memory, storage đủ? | Load test |
-| Payload | Body/event/batch/streaming limit đáp ứng? | Contract test |
-| Network | VPC, DNS, egress, NAT và private endpoint hoạt động? | Connectivity test |
-| Identity | IAM/service account đúng scope? | Permission test |
-| Secrets | Version và rotation tương thích? | Secret reference/audit |
-| State | Session, local disk, cache, checkpoint được xử lý? | State design |
-| Events | Retry, ordering, DLQ, duplicate và replay? | Event contract |
-| Observability | Metric/log/trace có version label? | Dashboard |
-| Sample | Có đủ traffic/event để đánh giá? | Observation plan |
-| Rollback | Có thể route về version cũ? State có tương thích? | Rollback rehearsal |
-| Cost | Overlap/min instance/egress có nằm trong budget? | Cost estimate |
-| Compliance | Region/data residency và retention đúng? | Compliance check |
-| Concurrency | Có lock/owner cho trigger/job có side effect? | Coordination policy |
-| Audit | Ai promote, khi nào, dựa trên evidence nào? | Release record |
+| Product identity | Right product, generation, runtime, plan/SKU? | Platform inventory |
+| Region/account | Right region and account/project/subscription? | Deployment target |
+| Versioning | Immutable versions/revisions/slots available? | Release metadata |
+| Routing | Does trigger support traffic splitting? | Capability test |
+| Split semantics | Weight by request, connection, session, or event? | Routing test |
+| Health | Startup/readiness/health gates present? | Health report |
+| Warm-up | Can candidate warm safely? | Warm-up result |
+| Quotas | Concurrency, instance, and request quotas sufficient? | Quota snapshot |
+| Scaling | Min/max instances and scale-to-zero appropriate? | Capacity plan |
+| Runtime | Timeout, CPU, memory, and storage sufficient? | Load test |
+| Payload | Body/event/batch/streaming limits met? | Contract test |
+| Network | VPC, DNS, egress, NAT, and private endpoints work? | Connectivity test |
+| Identity | IAM/service accounts scoped properly? | Permission test |
+| Secrets | Versions and rotation compatible? | Secret reference/audit |
+| State | Sessions, local disk, caches, and checkpoints handled? | State design |
+| Events | Retries, ordering, DLQ, duplicates, and replays handled? | Event contract |
+| Observability | Metrics/logs/traces tagged with version labels? | Dashboard |
+| Sample | Enough traffic/events to evaluate? | Observation plan |
+| Rollback | Can traffic route back? Is state compatible? | Rollback rehearsal |
+| Cost | Overlap/min instances/egress within budget? | Cost estimate |
+| Compliance | Regions/data residency and retention accurate? | Compliance check |
+| Concurrency | Locks/owners exist for side-effecting triggers/jobs? | Coordination policy |
+| Audit | Who promoted, when, and on what evidence? | Release record |
 
-## 17. Runbook: xác minh capability rồi mới chọn rollout
+## 17. Runbook: Verify Capabilities Before Picking a Rollout
 
-### Bước 1 — Mô tả workload
+### Step 1 — Characterize the Workload
 
-Ghi rõ:
-- HTTP, event, queue, stream, schedule hay batch.
+Document:
+- HTTP, event, queue, stream, schedule, or batch.
 - Request/message duration.
-- State và side effect.
-- Ordering/deduplication requirement.
-- Peak rate và concurrency.
-- Dependency và data sensitivity.
+- State and side effects.
+- Ordering/deduplication requirements.
+- Peak rates and concurrency.
+- Dependencies and data sensitivity.
 
-### Bước 2 — Xác minh platform
+### Step 2 — Verify the Platform
 
-Trong đúng account/region/plan:
-- Tạo một revision/version candidate.
-- Kiểm tra routing primitive và trigger target.
-- Kiểm tra quota/concurrency.
-- Kiểm tra timeout, payload, memory và storage.
-- Kiểm tra warm-up và health gate.
-- Kiểm tra rollback route/version.
-- Kiểm tra event retry/ordering nếu có.
+Within the actual account/region/plan:
+- Create a candidate revision/version.
+- Check routing primitives and trigger targets.
+- Check quotas/concurrency.
+- Check timeouts, payloads, memory, and storage.
+- Check warm-up and health gates.
+- Check route/version rollback.
+- Check event retries/ordering if applicable.
 
-### Bước 3 — Thử nghiệm failure mode
+### Step 3 — Test Failure Modes
 
-- Candidate cold start.
+- Candidate cold starts.
 - Candidate scale-out.
-- Quota exhausted/throttling.
-- Dependency unavailable.
-- Route propagation delay.
+- Quota exhaustion/throttling.
+- Unavailable dependencies.
+- Route propagation delays.
 - Event redelivery.
-- Function timeout.
-- Rollback khi invocation đang chạy.
-- Secret/config revision mismatch.
+- Function timeouts.
+- Rollback during in-flight invocations.
+- Secret/config revision mismatches.
 
-### Bước 4 — Chọn chiến lược
+### Step 4 — Select Strategy
 
-Viết rõ:
-- Strategy và lý do.
+Document clearly:
+- Strategy and rationale.
 - Scope.
 - Promotion steps.
-- Sample/window.
+- Samples/windows.
 - Capacity headroom.
 - Guardrails.
-- Rollback trigger.
+- Rollback triggers.
 - Data/side-effect recovery.
 
-### Bước 5 — Release và lưu evidence
+### Step 5 — Release and Record Evidence
 
-- Pin artifact digest/version.
-- Ghi config/secret reference revision.
-- Lưu quota snapshot và test result.
-- Ghi traffic/event share thực tế.
-- Ghi quyết định promote/pause/rollback.
-- Giữ release lineage và audit.
+- Pin artifact digests/versions.
+- Record config/secret reference revisions.
+- Save quota snapshots and test results.
+- Record actual traffic/event shares.
+- Record promote/pause/rollback decisions.
+- Retain release lineage and audits.
 
-## 18. Những sai lầm thường gặp
+## 18. Common Mistakes
 
-1. **Cho rằng mọi serverless service đều hỗ trợ Canary theo phần trăm.** Event trigger hoặc scheduled job có thể không có request router; dùng partition, subscription hoặc sample.
-2. **Nhầm version/revision với traffic split.** Có version bất biến chưa chắc có routing weight; xác minh primitive riêng.
-3. **Cho rằng alias routing áp dụng cho mọi trigger.** HTTP và event source có thể trỏ resource khác nhau; kiểm tra target thực tế.
-4. **Coi platform-managed instance rollout là RollingUpdate do mình kiểm soát.** Nền tảng có thể ẩn maxSurge/maxUnavailable; chỉ tuyên bố mức kiểm soát được expose.
-5. **Không xác minh quota production.** Staging chạy được nhưng production throttling; kiểm tra account, region và plan.
-6. **Tăng candidate traffic nhưng không có capacity.** Candidate bị throttle hoặc tạo dependency overload; load test và đặt max instance hợp lý.
-7. **Bỏ qua cold start.** Candidate nhận request đầu tiên với latency cao; warm-up và đo cold-start distribution.
-8. **Để min instances tạo chi phí ngoài dự kiến.** Blue-Green giữ hai revision warm; tính chi phí overlap.
-9. **Nhầm instance share với request share.** Connection reuse và session affinity làm lệch tỷ lệ; đo request theo version.
-10. **Cho stable và candidate cùng consume queue mà không có ownership.** Duplicate hoặc ordering sai; dùng consumer group/partition và idempotency.
-11. **Dùng shadow processing nhưng vẫn phát side effect.** Tạo invoice/event thật hai lần; cô lập output và disable publish.
-12. **Retry event mà không idempotency.** Side effect lặp; dùng key và deduplication.
-13. **Chỉ rollback route mà không kiểm tra state.** Dữ liệu candidate tạo có thể không tương thích; kiểm tra schema/event/output.
-14. **Không kiểm tra network/IAM của revision mới.** Candidate chạy nhưng không truy cập private dependency; chạy connectivity và permission test.
-15. **Để config/secret không đồng bộ giữa revisions.** Version mới khởi động bằng secret/config khác kỳ vọng; pin revision và kiểm tra applied state.
-16. **Coi warm-up invocation là request vô hại.** Có thể tạo dữ liệu thật; dùng health path/test event an toàn.
-17. **Dùng scheduled candidate chạy trùng lịch production.** Side effect kép; dùng run lock và output staging.
-18. **Không tính payload/timeout/streaming limit.** Release chỉ lỗi với input lớn hoặc request dài; test boundary.
-19. **Không có metric theo version hoặc revision.** Không thể đánh giá Canary; gắn version vào logs, traces và metrics.
-20. **Promotion liên tục trước khi route hội tụ.** Không biết weight nào đang hoạt động; chờ propagation và xác nhận actual share.
-21. **Giữ version cũ quá lâu hoặc xóa quá sớm.** Một bên tốn cost, bên kia mất rollback; đặt retention và rollback window.
-22. **Dùng một runbook cho function, worker và batch.** Khác semantics trigger/state; tạo runbook theo workload class.
+1. **Assuming every serverless service supports percentage Canary.** Event triggers or scheduled jobs may lack request routers; use partitions, subscriptions, or samples.
+2. **Confusing version/revision with traffic splitting.** Having immutable versions does not guarantee routing weights; verify primitives separately.
+3. **Assuming alias routing covers all triggers.** HTTP and event sources may point to different resources; inspect actual targets.
+4. **Treating platform-managed instance rollouts as user-controlled RollingUpdates.** Platforms may hide `maxSurge`/`maxUnavailable`; claim only the control actually exposed.
+5. **Failing to verify production quotas.** Staging works yet production throttles; check account, region, and plan.
+6. **Ramping candidate traffic without capacity.** Candidate throttles or overloads dependencies; load test and set appropriate max instances.
+7. **Ignoring cold starts.** Candidate hits high latency on initial requests; warm up and measure cold-start distributions.
+8. **Letting min instances cause unexpected costs.** Blue-Green keeps two revisions warm; calculate overlap costs.
+9. **Confusing instance share with request share.** Connection reuse and session affinity skew ratios; measure requests by version.
+10. **Letting stable and candidate consume the same queue without ownership.** Duplicates or broken ordering; use consumer groups/partitions and idempotency.
+11. **Using shadow processing that still emits side effects.** Duplicate invoices/events; isolate outputs and disable publishing.
+12. **Retrying events without idempotency.** Repeated side effects; enforce keys and deduplication.
+13. **Rolling back routes without checking state.** Candidate-written data may be incompatible; verify schemas/events/outputs.
+14. **Skipping network/IAM checks on new revisions.** Candidate starts yet cannot reach private dependencies; run connectivity and permission tests.
+15. **Leaving config/secrets out of sync across revisions.** New version boots with unexpected config/secrets; pin revisions and check applied state.
+16. **Treating warm-up invocations as harmless requests.** They can mutate production data; use safe health paths/test events.
+17. **Running a scheduled candidate on the same production schedule.** Duplicate side effects; enforce run locks and staging outputs.
+18. **Ignoring payload/timeout/streaming limits.** Releases fail only on large inputs or long requests; test boundaries.
+19. **Lacking metrics by version or revision.** Cannot evaluate Canary; attach versions to logs, traces, and metrics.
+20. **Promoting repeatedly before routes converge.** Unclear which weights are active; wait for propagation and confirm actual shares.
+21. **Keeping old versions too long or deleting too early.** One wastes money, the other loses rollback; define retention and rollback windows.
+22. **Using one runbook across functions, workers, and batches.** Differing trigger/state semantics; create runbooks per workload class.
 
-## 19. Câu hỏi tự kiểm tra
+## 19. Self-Check Questions
 
-**Câu 1.** Vì sao có version/revision chưa đủ để kết luận nền tảng hỗ trợ Canary?
+**Question 1.** Why is having versions/revisions insufficient to conclude a platform supports Canary?
 
-*Gợi ý trả lời:* Version chỉ tạo artifact/revision bất biến. Canary còn cần primitive route/alias/trigger có thể phân phối một phần workload tới candidate và quan sát kết quả.
+*Answer hint:* Versions only create immutable artifacts/revisions. Canary also requires route/alias/trigger primitives capable of distributing a portion of the workload to the candidate and observing outcomes.
 
-**Câu 2.** Vì sao không thể mặc định chia 5% message giống chia 5% HTTP request?
+**Question 2.** Why can't you assume splitting 5% of messages works like splitting 5% of HTTP requests?
 
-*Gợi ý trả lời:* Queue/stream dùng consumer group, partition, offset, batch và retry. Message distribution phụ thuộc assignment và semantics của broker, không nhất thiết có weighted router.
+*Answer hint:* Queues/streams use consumer groups, partitions, offsets, batching, and retries. Message distribution depends on broker assignments and semantics rather than necessarily having a weighted router.
 
-**Câu 3.** Quota khác configured limit thế nào?
+**Question 3.** How does a quota differ from a configured limit?
 
-*Gợi ý trả lời:* Quota là hạn mức được cấp ở account/project/region/plan; configured limit là giới hạn người vận hành đặt. Hard limit là giới hạn của sản phẩm/runtime.
+*Answer hint:* A quota is the allowance granted to an account/project/region/plan; a configured limit is a cap set by operators. A hard limit is an upper bound imposed by the product/runtime.
 
-**Câu 4.** Vì sao candidate cần được warm-up trước khi tăng traffic?
+**Question 4.** Why must a candidate warm up before traffic increases?
 
-*Gợi ý trả lời:* Instance mới có thể cần tải code/image, khởi tạo runtime và kết nối dependency. Warm-up giúp đo cold start và tránh để request người dùng đầu tiên chịu toàn bộ chi phí khởi tạo.
+*Answer hint:* Fresh instances may need to download code/images, initialize runtimes, and connect to dependencies. Warm-up measures cold starts and prevents initial user requests from bearing the full initialization cost.
 
-**Câu 5.** Khi nào Blue-Green có thể gây connection storm?
+**Question 5.** When can Blue-Green trigger a connection storm?
 
-*Gợi ý trả lời:* Khi cả hai revision có capacity warm và cùng tạo connection pool tới database hoặc downstream. Cần tính tổng instance và connection của cả hai môi trường.
+*Answer hint:* When both revisions maintain warm capacity and simultaneously open connection pools to databases or downstream services. Calculate total instances and connections across both environments.
 
-**Câu 6.** Vì sao rollback route không đủ cho event-driven function?
+**Question 6.** Why is rolling back routes insufficient for event-driven functions?
 
-*Gợi ý trả lời:* Event đã acknowledge hoặc side effect đã commit không tự quay lại. Cần replay/compensation, idempotency và compatibility của event/data.
+*Answer hint:* Already-acknowledged events or committed side effects do not automatically revert. Replay/compensation, idempotency, and event/data compatibility are required.
 
-**Câu 7.** Scheduled job nên Canary bằng cách nào khi không có request traffic?
+**Question 7.** How should a scheduled job perform Canary without request traffic?
 
-*Gợi ý trả lời:* Chạy sample/partition hoặc dry-run với output staging, so sánh invariant rồi mở rộng input và publish theo gate.
+*Answer hint:* Run against samples/partitions or dry-runs writing staging outputs, compare invariants, then expand inputs and publish per gates.
 
-**Câu 8.** Cần xác minh những gì trước khi dùng weighted routing?
+**Question 8.** What must be verified before using weighted routing?
 
-*Gợi ý trả lời:* Trigger có hỗ trợ weight, weight áp dụng theo request/connection/session, route propagation, sticky behavior, retry, health, capacity và metrics theo version.
+*Answer hint:* Whether triggers support weights, whether weights apply per request/connection/session, route propagation, sticky behavior, retries, health, capacity, and per-version metrics.
 
-## Kết luận
+## Conclusion
 
-Serverless không loại bỏ giới hạn triển khai; nó chuyển một phần quyền điều khiển instance và routing sang nền tảng. Trước khi chọn Recreate, Rolling Update, Blue-Green hoặc Canary, hãy xác minh product/generation, trigger, versioning, traffic split, health gate, quota, concurrency, timeout, resource, network, state và rollback semantics trong đúng account, region và plan.
+Serverless does not eliminate deployment constraints; it shifts part of instance and routing control to the platform. Before selecting Recreate, Rolling Update, Blue-Green, or Canary, verify product/generation, triggers, versioning, traffic splitting, health gates, quotas, concurrency, timeouts, resources, networking, state, and rollback semantics in your exact account, region, and plan.
 
-HTTP service có thể dùng weighted revision routing, trong khi queue worker cần consumer/partition strategy và scheduled job cần input sample, checkpoint cùng output staging. Tách capacity khỏi exposure, đo actual workload theo version và kiểm tra side effect trước khi promotion. Một chiến lược chỉ phù hợp khi primitive nền tảng hỗ trợ, workload tương thích và đội vận hành có đủ evidence để dừng hoặc rollback an toàn.
-
+HTTP services can use weighted revision routing, whereas queue workers require consumer/partition strategies and scheduled jobs require input samples, checkpoints, and output staging. Separate capacity from exposure, measure actual workload per version, and inspect side effects before promoting. A strategy is valid only when platform primitives support it, the workload is compatible, and operators have sufficient evidence to halt or roll back safely.

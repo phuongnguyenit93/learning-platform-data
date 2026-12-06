@@ -1,16 +1,16 @@
-# conversationScope và dữ liệu dùng chung giữa flow cha–con
+# `conversationScope` and Shared Data Between Parent and Child Flows
 
-Trong một quy trình nhiều bước, flow cha có thể gọi một hoặc nhiều subflow để xử lý phần việc chuyên biệt: thêm khách vào đơn đặt chỗ, xác minh địa chỉ, chọn phương thức thanh toán hoặc xác nhận thông tin giao hàng. Những flow này có thể cần đọc và cập nhật một số dữ liệu chung trong cùng một hành trình.
+In a multi-step process, a parent flow can invoke one or more subflows to handle specialized tasks: adding a guest to a booking, verifying an address, selecting a payment method, or confirming shipping details. These flows may need to read and update shared data within the same journey.
 
-Spring Web Flow cung cấp **conversationScope** cho trường hợp đó. Scope này được tạo khi một **top-level flow** bắt đầu, được chia sẻ giữa flow cấp cao nhất và tất cả subflow thuộc conversation ấy, rồi bị hủy khi top-level flow kết thúc. Nhờ vậy, flow cha và flow con có thể dùng chung một ngữ cảnh hành trình mà không cần đưa mọi biến vào từng input/output mapping.
+Spring Web Flow provides **`conversationScope`** for that scenario. This scope is created when a **top-level flow** starts, shared across the top-level flow and all subflows belonging to that conversation, and destroyed when the top-level flow ends. Thus parent and child flows can share a journey context without passing every variable through every input/output mapping.
 
-Tuy nhiên, conversationScope không phải kho dữ liệu dùng chung cho mọi flow trong cùng HTTP session. Mỗi top-level flow có conversation riêng; các flow con thuộc cùng cây hành trình mới chia sẻ conversation đó. Bài học này giải thích vòng đời, phạm vi nhìn thấy, cách phối hợp conversationScope với input/output mapping, và cách kiểm thử để dữ liệu không rò sang hành trình khác.
+However, `conversationScope` is not shared storage across all flows in the same HTTP session. Each top-level flow has its own conversation; only child flows within that same journey tree share that conversation. This lesson explains its lifecycle, visibility, how to combine `conversationScope` with input/output mappings, and how to test so data never leaks into another journey.
 
-Bài thuộc chương **Dữ liệu và scope** của module **SPRING_WEB_FLOW**. Module giúp mô hình hóa hành trình web qua state, event, transition và subflow, đồng thời thực hành form binding, validation, quản lý scope/phiên, tích hợp Spring MVC và phục hồi lỗi. conversationScope là một phần trong thiết kế dữ liệu của hành trình: chọn đúng scope giúp flow cha–con phối hợp mà vẫn giữ ranh giới giữa những lần chạy độc lập.
+This lesson belongs to the **Data and Scopes** chapter of the **SPRING_WEB_FLOW** module. The module teaches how to model web journeys using states, events, transitions, and subflows, alongside form binding, validation, scope/session management, Spring MVC integration, and error recovery. `conversationScope` is part of journey data design: picking the right scope lets parent–child flows coordinate while preserving boundaries between independent runs.
 
-## 1. Tình huống: flow cha gọi subflow để thêm khách
+## 1. Scenario: Parent Flow Invokes a Subflow to Add a Guest
 
-Giả sử người dùng tạo một booking. Flow cha quản lý toàn bộ hành trình:
+Suppose a user creates a booking. The parent flow manages the overall journey:
 
 ~~~text
 booking
@@ -25,61 +25,61 @@ booking
   confirmation
 ~~~
 
-Flow cha sở hữu booking draft và quyết định khi nào hoàn tất. Subflow createGuest chỉ phụ trách nhập, xác thực và tạo một khách mới. Trong lúc thực hiện, cả hai flow có thể cần biết một số thông tin chung như:
+The parent flow owns the booking draft and decides when to finalize. The `createGuest` subflow only collects, validates, and creates a new guest. Along the way, both flows may need certain shared context such as:
 
-- Mã hành trình đang xử lý.
-- Locale đã chọn cho toàn bộ quy trình.
-- Một mã correlation để ghi log các bước liên quan.
-- Các bước con đã hoàn tất.
-- Một số lựa chọn điều phối mà flow cha và flow con cùng sử dụng.
+- The active journey identifier.
+- The locale selected for the whole process.
+- A correlation ID for logging related steps.
+- Which subtasks have already completed.
+- Coordination choices used by both parent and child flows.
 
-Nếu mỗi subflow phải nhận và trả lại tất cả thông tin điều phối, input/output mapping sẽ dài và khó duy trì. Nếu đưa tất cả vào một khóa HTTP session dùng chung, những hành trình độc lập của cùng người dùng có thể ghi đè dữ liệu của nhau.
+If every subflow had to accept and return every orchestration detail, input/output mappings would grow long and hard to maintain. If you put everything into a shared HTTP session key, independent journeys belonging to the same user could overwrite each other.
 
-conversationScope giải quyết đúng phạm vi ở giữa: **dùng chung trong một conversation top-level và các subflow của nó**.
+`conversationScope` addresses the exact middle ground: **shared across one top-level conversation and its subflows**.
 
 ~~~mermaid
 flowchart TD
     S["HTTP session"] --> A["Top-level conversation A"]
     S --> B["Top-level conversation B"]
-    A --> PA["Flow cha: booking A"]
+    A --> PA["Parent flow: booking A"]
     A --> CA["Subflow createGuest A"]
     A --> VA["Subflow verifyAddress A"]
-    B --> PB["Flow cha: booking B"]
+    B --> PB["Parent flow: booking B"]
     B --> CB["Subflow createGuest B"]
     PA --- CA
     PA --- VA
     PB --- CB
-    CA -. "cùng conversation A" .- VA
+    CA -. "same conversation A" .- VA
 ~~~
 
-Flow A và B có thể chạy trong cùng HTTP session, nhưng mỗi top-level flow có conversation riêng. Subflow của A chia sẻ dữ liệu với A; subflow của B chia sẻ dữ liệu với B.
+Flow A and Flow B can run within the same HTTP session, yet each top-level flow has its own conversation. Subflows of A share data with A; subflows of B share data with B.
 
-## 2. conversationScope là gì?
+## 2. What Is `conversationScope`?
 
-**conversationScope** là một trong các scope dữ liệu do Spring Web Flow quản lý. Theo reference guide:
+**`conversationScope`** is one of the data scopes managed by Spring Web Flow. Per the reference guide:
 
-- Scope được cấp phát khi một **top-level flow** bắt đầu.
-- Scope được chia sẻ bởi top-level flow và tất cả subflow thuộc conversation đó.
-- Scope bị hủy khi top-level flow kết thúc.
-- Với implementation mặc định, dữ liệu conversation được lưu trong HTTP session; object lưu ở đây nên thường implement Serializable để hỗ trợ session replication.
+- The scope is allocated when a **top-level flow** starts.
+- The scope is shared by the top-level flow and all subflows belonging to that conversation.
+- The scope is destroyed when the top-level flow ends.
+- With the default implementation, conversation data is stored in the HTTP session; objects stored here should typically implement `Serializable` to support session replication.
 
-Một biến có thể được đọc/ghi qua EL bằng cách chỉ rõ scope:
+A variable can be read/written via EL by specifying the scope explicitly:
 
 ~~~xml
 <set name="conversationScope.workflowId"
      value="'booking-journey-001'"/>
 ~~~
 
-Hoặc lưu kết quả của expression:
+Or by storing the result of an expression:
 
 ~~~xml
 <evaluate expression="journeyContextFactory.create()"
           result="conversationScope.journeyContext"/>
 ~~~
 
-Tên thuộc tính sau dấu chấm là do ứng dụng đặt. Trong ví dụ, workflowId và journeyContext là dữ liệu của ứng dụng, còn conversationScope là scope của SWF.
+The property name after the dot is chosen by your application. In these examples, `workflowId` and `journeyContext` are application data, while `conversationScope` is SWF's scope.
 
-### 2.1. Vòng đời theo top-level flow
+### 2.1. Lifecycle Tied to the Top-Level Flow
 
 ~~~mermaid
 sequenceDiagram
@@ -104,73 +104,73 @@ sequenceDiagram
     P->>S: Conversation is destroyed
 ~~~
 
-Khi một subflow kết thúc, conversationScope **không bị hủy** nếu flow cha vẫn đang chạy. Flow cha có thể tiếp tục đọc dữ liệu mà subflow vừa cập nhật, rồi gọi một subflow khác trong cùng conversation.
+When a subflow ends, `conversationScope` **is not destroyed** as long as the parent flow is still running. The parent flow can continue reading data the subflow just updated and then invoke another subflow in the same conversation.
 
-Khi top-level flow kết thúc, conversationScope kết thúc theo. Không nên dựa vào nó để lưu thông tin cần tồn tại sau khi quy trình đã hoàn tất.
+When the top-level flow ends, `conversationScope` ends with it. Do not rely on it to store information needed after the workflow finishes.
 
-## 3. Phân biệt conversationScope với các scope còn lại
+## 3. Distinguishing `conversationScope` from Other Scopes
 
-Mỗi scope có vòng đời và mục đích khác nhau. Chọn scope dựa trên câu hỏi: **dữ liệu cần tồn tại trong bao lâu và được những flow nào chia sẻ?**
+Each scope has a distinct lifecycle and purpose. Pick a scope by asking: **how long must this data exist, and which flows share it?**
 
-| Scope | Vòng đời | Phạm vi sử dụng | Ví dụ |
+| Scope | Lifecycle | Usage scope | Example |
 |---|---|---|---|
-| flowScope | Từ lúc một flow instance bắt đầu đến khi flow đó kết thúc | Một flow cụ thể | Draft riêng của flow cha hoặc subflow |
-| viewScope | Từ khi vào một view-state đến khi rời state đó | Một view-state | Dữ liệu phụ trợ của một màn hình |
-| requestScope | Trong lần flow invocation/request tương ứng | Xử lý tạm thời | Giá trị lấy từ request để dùng trong xử lý hiện tại |
-| flashScope | Tạm thời qua một lần render; được làm sạch sau view render | Thông báo/ngữ cảnh ngắn hạn | Message sau một thao tác |
-| conversationScope | Từ lúc top-level flow bắt đầu đến khi top-level flow kết thúc | Top-level flow và mọi subflow của nó | Journey context dùng chung cha–con |
-| HTTP session attributes | Theo vòng đời HTTP session | Các request/flow dùng cùng session theo cơ chế ứng dụng | Tùy chọn giao diện hoặc thông tin phiên |
+| `flowScope` | From when a flow instance starts until that flow ends | One specific flow | Draft owned by parent flow or subflow |
+| `viewScope` | From entering a view-state until leaving that state | One view-state | Supporting data for a single screen |
+| `requestScope` | Within the corresponding flow invocation/request | Temporary processing | Value taken from request for current processing |
+| `flashScope` | Temporary across a render; cleared after view render | Short-term message/context | Post-action message |
+| `conversationScope` | From when top-level flow starts until top-level flow ends | Top-level flow and all its subflows | Parent–child shared journey context |
+| HTTP session attributes | Across HTTP session lifecycle | Requests/flows sharing the session per app logic | UI preferences or session metadata |
 
-Điểm quan trọng là **flowScope của flow con không phải flowScope của flow cha**. Mỗi flow có phạm vi riêng. Nếu child flow cần nhận bookingId, hãy truyền input. Nếu cần trả Guest vừa tạo, hãy khai báo output. Nếu cả cây flow cần đọc/ghi một ngữ cảnh điều phối chung, conversationScope là lựa chọn phù hợp.
+Crucially, **a child flow's `flowScope` is not the parent flow's `flowScope`**. Each flow has its own scope. If a child flow needs `bookingId`, pass an input. If it needs to return a newly created `Guest`, declare an output. If the whole flow tree needs to read/write a shared orchestration context, `conversationScope` is the right fit.
 
-### 3.1. conversationScope không phải toàn bộ HTTP session
+### 3.1. `conversationScope` Is Not the Entire HTTP Session
 
-Với implementation mặc định, conversation-scoped objects được lưu trong HTTP session, nhưng điều đó không làm chúng trở thành dữ liệu session-wide. SWF vẫn gắn chúng với lifecycle của một conversation.
+In the default implementation, conversation-scoped objects reside in the HTTP session, but that does not make them session-wide data. SWF still binds them to the lifecycle of a single conversation.
 
-Ví dụ cùng một người dùng mở hai hành trình booking trong hai tab:
+For example, the same user opens two booking journeys in two tabs:
 
-- Booking A có conversationScope A.
-- Booking B có conversationScope B.
-- Subflow createGuest A dùng conversationScope A.
-- Subflow createGuest B dùng conversationScope B.
+- Booking A has `conversationScope` A.
+- Booking B has `conversationScope` B.
+- Subflow `createGuest` A uses `conversationScope` A.
+- Subflow `createGuest` B uses `conversationScope` B.
 
-Không đặt một khóa như currentBookingDraft vào conversationScope với giả định mọi tab đều thấy cùng một giá trị. Hai top-level flows độc lập có conversation riêng.
+Never place a key like `currentBookingDraft` into `conversationScope` assuming every tab sees the same value. Two independent top-level flows have separate conversations.
 
-### 3.2. Không nhầm với biến toàn cục
+### 3.2. Do Not Confuse It with Global Variables
 
-conversationScope cũng không phải static field, singleton bean hoặc cache toàn ứng dụng. Một singleton service được gọi từ nhiều request có thể phục vụ nhiều conversation, nhưng trạng thái mutable đặt trong field của singleton sẽ bị chia sẻ ngoài ý muốn.
+`conversationScope` is also not a static field, a singleton bean, or an application-wide cache. A singleton service invoked by multiple requests may serve multiple conversations, but mutable state stored on singleton fields will be shared unintentionally.
 
-Hãy đặt dữ liệu hành trình vào scope do SWF quản lý hoặc kho lưu trữ nghiệp vụ có khóa rõ ràng; service singleton nên nhận dữ liệu qua tham số.
+Keep journey state in SWF-managed scopes or keyed business storage; singleton services should receive data via method parameters.
 
-## 4. Dữ liệu nào nên chia sẻ giữa flow cha và flow con?
+## 4. Which Data Should Be Shared Between Parent and Child Flows?
 
-Dữ liệu phù hợp với conversationScope thường có đặc điểm:
+Data suitable for `conversationScope` typically has these traits:
 
-- Nhiều flow trong cùng một hành trình cần đọc hoặc cập nhật.
-- Có vòng đời kết thúc khi top-level flow kết thúc.
-- Không cần trở thành dữ liệu bền vững của nghiệp vụ.
-- Không chứa resource runtime khó serialize.
-- Có thể chia sẻ an toàn trong toàn bộ cây subflow.
+- Multiple flows in the same journey need to read or update it.
+- Its lifecycle ends when the top-level flow finishes.
+- It does not need to become durable business data.
+- It contains no hard-to-serialize runtime resources.
+- It is safe to share across the entire subflow tree.
 
-Ví dụ:
+Examples:
 
-| Dữ liệu | Nơi lưu phù hợp | Lý do |
+| Data | Suitable storage | Reason |
 |---|---|---|
-| Correlation ID của hành trình | conversationScope | Cha và các subflow dùng chung khi ghi log |
-| Locale được chọn cho toàn hành trình | conversationScope hoặc context phù hợp | Nhiều subflow cần cùng locale |
-| Danh sách bước đã hoàn thành | conversationScope | Cha đọc tiến độ sau khi child kết thúc |
-| Booking draft riêng của flow cha | flowScope của cha | Subflow không cần sở hữu toàn bộ draft |
-| Form nhập Guest riêng của subflow | flowScope của child | Chỉ child quản lý form này |
-| Lỗi hiển thị trong một view | viewScope hoặc message context | Chỉ phục vụ màn hình hiện tại |
-| Message sau redirect | flashScope | Chỉ cần tồn tại ngắn hạn |
-| Booking đã xác nhận | Database/service | Cần tồn tại sau khi conversation kết thúc |
-| Entity manager, request/response, service bean | Không lưu trong conversationScope | Resource/runtime object không phù hợp với trạng thái flow được lưu |
+| Journey correlation ID | `conversationScope` | Parent and subflows share it when logging |
+| Locale chosen for the entire journey | `conversationScope` or appropriate context | Multiple subflows need the same locale |
+| List of completed tasks | `conversationScope` | Parent reads progress after child finishes |
+| Booking draft owned by parent flow | Parent's `flowScope` | Subflow does not need to own the whole draft |
+| Guest input form owned by subflow | Child's `flowScope` | Only the child manages this form |
+| Errors displayed in a view | `viewScope` or message context | Serves only the current screen |
+| Post-redirect message | `flashScope` | Needed only short-term |
+| Confirmed booking | Database/service | Must outlive the conversation |
+| `EntityManager`, request/response, service beans | Do not store in `conversationScope` | Runtime resources unsuitable for saved flow state |
 
-Một quy tắc hữu ích: nếu dữ liệu cần tồn tại sau khi người dùng đóng tab, session hết hạn hoặc ứng dụng khởi động lại, hãy lưu vào database hoặc kho bền vững. conversationScope chỉ quản lý dữ liệu của hành trình đang chạy.
+A practical rule: if data must survive after the user closes the tab, the session expires, or the app restarts, persist it in a database or durable store. `conversationScope` manages data only for the currently running journey.
 
-## 5. Khởi tạo context trong flow cha
+## 5. Initializing Context in the Parent Flow
 
-Giả sử ứng dụng có DTO dùng chung:
+Suppose the application defines a shared DTO:
 
 ~~~java
 import java.io.Serializable;
@@ -211,7 +211,7 @@ public class BookingJourneyContext implements Serializable {
 }
 ~~~
 
-Flow cha có thể tạo context khi bắt đầu:
+The parent flow can create the context at startup:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -238,18 +238,18 @@ Flow cha có thể tạo context khi bắt đầu:
         <transition on="confirm" to="confirmation"/>
     </view-state>
 
-    <!-- subflow-state được khai báo ở phần tiếp theo -->
+    <!-- subflow-state declared in the next section -->
 
 </flow>
 ~~~
 
-Ví dụ giả định các bean bookingService và journeyContextFactory đã được đăng ký. Context được tạo một lần khi top-level flow khởi động; các subflow được gọi sau đó có thể đọc cùng đối tượng qua conversationScope.
+This example assumes `bookingService` and `journeyContextFactory` beans are registered. The context is created once when the top-level flow starts; subflows invoked later can read the same object via `conversationScope`.
 
-Không khởi tạo lại journeyContext trong mỗi subflow nếu mục tiêu là giữ tiến độ chung. Nếu child tự thay toàn bộ context bằng một object mới, flow cha sẽ nhìn thấy giá trị mới đó; cần xác định rõ flow nào được phép tạo hoặc thay thế context.
+Do not re-initialize `journeyContext` in every subflow if the goal is preserving shared progress. If a child replaces the entire context with a new object, the parent will see that replacement; clearly define which flow is allowed to create or replace the context.
 
-### 5.1. Dùng một object có namespace
+### 5.1. Using a Single Namespaced Object
 
-Thay vì đặt hàng chục key rời rạc:
+Instead of placing a dozen scattered keys:
 
 ~~~text
 conversationScope.locale
@@ -260,19 +260,19 @@ conversationScope.currentBooking
 conversationScope.currentPayment
 ~~~
 
-có thể gom dữ liệu điều phối vào một object có ý nghĩa:
+group orchestration data into one meaningful object:
 
 ~~~text
 conversationScope.journeyContext
 ~~~
 
-Cách này giúp tránh va chạm tên giữa các subflow, dễ kiểm tra kiểu dữ liệu và làm rõ phần nào thực sự là context chung.
+This avoids naming collisions across subflows, simplifies type checking, and clarifies what truly forms the shared context.
 
-## 6. Subflow đọc và cập nhật conversationScope
+## 6. Subflow Reading and Updating `conversationScope`
 
-Flow cha gọi subflow createGuest. Nó truyền bookingId qua input mapping, trong khi context điều phối được chia sẻ trực tiếp bằng conversationScope.
+The parent flow calls the `createGuest` subflow. It passes `bookingId` through input mapping, while the orchestration context is shared directly via `conversationScope`.
 
-Flow cha:
+Parent flow:
 
 ~~~xml
 <subflow-state id="addGuest"
@@ -290,7 +290,7 @@ Flow cha:
 </subflow-state>
 ~~~
 
-Flow con:
+Child flow:
 
 ~~~xml
 <flow xmlns="http://www.springframework.org/schema/webflow"
@@ -333,9 +333,9 @@ Flow con:
 </flow>
 ~~~
 
-Đoạn XML minh họa input/output mapping và việc child có thể truy cập conversationScope. Ví dụ giả định guestService trả về Guest, journeyProgressAction cập nhật context và các bean đã được đăng ký trong Spring context. Chữ ký phương thức và cách đánh giá expression cần khớp với cấu hình SWF của dự án.
+These XML snippets demonstrate input/output mapping and child access to `conversationScope`. The example assumes `guestService` returns a `Guest`, `journeyProgressAction` updates the context, and the beans are registered in the Spring context. Method signatures and expression evaluation must match your project's SWF configuration.
 
-Action helper có thể được viết như sau:
+The helper action can be written as:
 
 ~~~java
 public class JourneyProgressAction {
@@ -351,7 +351,7 @@ public class JourneyProgressAction {
 }
 ~~~
 
-Sau khi subflow trả outcome guestCreated, flow cha có thể đọc:
+Once the subflow returns the `guestCreated` outcome, the parent flow can read:
 
 ~~~xml
 <transition on="guestCreated" to="review">
@@ -360,48 +360,48 @@ Sau khi subflow trả outcome guestCreated, flow cha có thể đọc:
 </transition>
 ~~~
 
-Điểm cần phân biệt:
+Key distinctions:
 
-- bookingId được truyền qua input contract và trở thành input của flow con.
-- Guest được trả qua output attribute của end-state.
-- journeyContext được đọc/ghi qua conversationScope vì nó thuộc phạm vi chia sẻ của cả conversation.
-- guest draft và savedGuest thuộc flowScope của child, không tự động trở thành flowScope của parent.
+- `bookingId` is passed via the input contract and becomes an input of the child flow.
+- `Guest` is returned through the end-state's output attribute.
+- `journeyContext` is read/written via `conversationScope` because it belongs to the shared scope of the entire conversation.
+- The `guest` draft and `savedGuest` live in the child's `flowScope` and do not automatically enter the parent's `flowScope`.
 
-## 7. conversationScope và input/output mapping: chọn cách nào?
+## 7. `conversationScope` vs. Input/Output Mapping: Which to Choose?
 
-Hai cơ chế có thể cùng xuất hiện trong một thiết kế nhưng giải quyết hai nhu cầu khác nhau.
+Both mechanisms can coexist in one design, solving different needs.
 
-**Input/output mapping** thể hiện contract giữa caller và callee. Flow cha nói rõ child cần dữ liệu gì và trả kết quả gì.
+**Input/output mapping** expresses the contract between caller and callee. The parent flow states explicitly what data the child needs and what result it returns.
 
-**conversationScope** cung cấp ngữ cảnh chung cho toàn bộ cây flow trong cùng top-level conversation. Nó phù hợp với dữ liệu điều phối được nhiều subflow dùng mà không cần lặp mapping ở mỗi lời gọi.
+**`conversationScope`** provides shared context for the entire flow tree inside one top-level conversation. It suits orchestration metadata used by many subflows without repeating mappings at every call site.
 
-| Tiêu chí | Input/output mapping | conversationScope |
+| Criterion | Input/output mapping | `conversationScope` |
 |---|---|---|
-| Mục tiêu | Contract rõ giữa hai flow | Context chung trong một conversation |
-| Dữ liệu vào child | Khai báo input | Child đọc shared context |
-| Dữ liệu trả về | Output của end-state | Child cập nhật context chung |
-| Phạm vi | Cặp caller/callee | Top-level flow và mọi subflow |
-| Khả năng đọc code | Rõ ràng, dễ thấy phụ thuộc | Cần biết key nào đang dùng chung |
-| Coupling | Contract tường minh | Các flow phụ thuộc cấu trúc context |
-| Thích hợp | bookingId, Guest, kết quả xác minh | correlationId, locale, tiến độ chung |
+| Goal | Explicit contract between two flows | Shared context within one conversation |
+| Data entering child | Declared `input` | Child reads shared context |
+| Data returned | `end-state` `output` | Child updates shared context |
+| Scope | Caller/callee pair | Top-level flow and all subflows |
+| Readability | Explicit, easy to see dependencies | Must know which keys are shared |
+| Coupling | Explicit contract | Flows depend on context structure |
+| Best suited for | `bookingId`, `Guest`, verification result | `correlationId`, `locale`, overall progress |
 
-### 7.1. Ưu tiên contract tường minh cho dữ liệu nghiệp vụ
+### 7.1. Prefer Explicit Contracts for Business Data
 
-Nếu child cần một bookingId, hãy truyền bookingId qua input thay vì buộc child biết cấu trúc của một object context lớn.
+If a child needs a `bookingId`, pass `bookingId` via `input` instead of forcing the child to know the structure of a large context object.
 
-Nếu child tạo một Guest, hãy trả Guest qua output thay vì để parent đọc một key chung không rõ ai sở hữu.
+If a child creates a `Guest`, return `Guest` via `output` instead of having the parent read an ambiguously owned shared key.
 
-conversationScope nên giữ dữ liệu thực sự cần được chia sẻ rộng trong cây flow, ví dụ correlation ID hoặc tiến độ. Đừng biến nó thành túi chứa tất cả biến vì như vậy mọi flow con sẽ phụ thuộc lẫn nhau.
+Keep `conversationScope` for data that genuinely needs broad sharing across the flow tree, such as a correlation ID or progress tracking. Do not turn it into a grab bag of every variable, as that couples every child flow to every other.
 
-### 7.2. Không truyền cả entity nếu chỉ cần một ID
+### 7.2. Do Not Pass an Entire Entity When an ID Suffices
 
-Một child flow chỉ cần tra cứu booking có thể nhận bookingId thay vì nhận toàn bộ entity. Service sẽ tải lại bản ghi và kiểm tra quyền. Điều này giảm coupling và tránh giữ object lớn trong flow state.
+A child flow that only needs to look up a booking can accept `bookingId` instead of receiving the whole entity. The service reloads the record and checks permissions. This reduces coupling and avoids keeping large objects in flow state.
 
-Nếu dùng conversationScope để chia sẻ object mutable, mọi flow con có thể thay đổi object đó. Hãy giới hạn quyền sửa bằng API/service rõ ràng và tránh để nhiều subflow cùng cập nhật các phần dữ liệu chồng lấn.
+When using `conversationScope` to share a mutable object, any child flow can modify that object. Restrict mutations via clear APIs/services and avoid having multiple subflows edit overlapping data simultaneously.
 
-## 8. Nhiều cấp subflow vẫn dùng cùng conversation
+## 8. Nested Subflow Levels Still Share the Same Conversation
 
-Một flow cha có thể gọi child, child lại gọi grandchild:
+A parent flow can invoke a child, which in turn invokes a grandchild:
 
 ~~~text
 booking (top-level)
@@ -409,42 +409,42 @@ booking (top-level)
         └── verifyGuestIdentity (subflow)
 ~~~
 
-Cả ba flow thuộc cùng một conversation. Do đó:
+All three flows belong to the same conversation. Therefore:
 
-- booking có flowScope riêng.
-- addGuest có flowScope riêng.
-- verifyGuestIdentity có flowScope riêng.
-- Cả ba cùng nhìn thấy conversationScope của top-level booking.
+- `booking` has its own `flowScope`.
+- `addGuest` has its own `flowScope`.
+- `verifyGuestIdentity` has its own `flowScope`.
+- All three see the `conversationScope` of the top-level `booking` flow.
 
 ~~~mermaid
 flowchart TD
-    C["conversationScope của booking"] --> P["Flow booking"]
+    C["booking's conversationScope"] --> P["Flow booking"]
     C --> A["Subflow addGuest"]
     C --> V["Subflow verifyGuestIdentity"]
-    P --> PF["flowScope booking"]
-    A --> AF["flowScope addGuest"]
-    V --> VF["flowScope verifyGuestIdentity"]
+    P --> PF["booking flowScope"]
+    A --> AF["addGuest flowScope"]
+    V --> VF["verifyGuestIdentity flowScope"]
 ~~~
 
-Nếu verifyGuestIdentity cập nhật một trường chung trong journeyContext, addGuest và booking có thể đọc giá trị mới sau khi flow con trả về. Nhưng flowScope của verifyGuestIdentity vẫn kết thúc theo lifecycle của child; biến cục bộ của child không tự động được copy vào flowScope của cha.
+If `verifyGuestIdentity` updates a shared field in `journeyContext`, `addGuest` and `booking` can read the new value once the child flow returns. Still, `verifyGuestIdentity`'s `flowScope` ends with the child's lifecycle; local child variables are not copied automatically into the parent's `flowScope`.
 
-### 8.1. Kết thúc child không kết thúc conversation
+### 8.1. Ending a Child Does Not End the Conversation
 
-End-state của child trả outcome cho parent. Parent tiếp tục tại transition tương ứng. conversationScope vẫn tồn tại cho đến khi top-level flow đi tới end-state.
+The child's end-state returns an outcome to the parent. The parent continues along the matching transition. `conversationScope` stays alive until the top-level flow reaches an end-state.
 
-Đây là lý do không nên xóa toàn bộ journeyContext trong on-end của mỗi child. Nếu child dọn context chung khi kết thúc, các subflow tiếp theo hoặc flow cha có thể mất dữ liệu.
+That is why you should not wipe the entire `journeyContext` in every child's `on-end`. If a child clears shared context upon finishing, subsequent subflows or the parent flow can lose data.
 
-### 8.2. Khi child bị hủy
+### 8.2. When a Child Is Cancelled
 
-Nếu child kết thúc bằng outcome cancelled, parent nhận event đó và quyết định tiếp tục, cho sửa lại hoặc hủy toàn bộ hành trình. conversationScope vẫn thuộc parent. Nếu cần đánh dấu một tác vụ bị hủy, hãy cập nhật trạng thái cụ thể thay vì xóa context chung.
+If a child ends with a `cancelled` outcome, the parent receives that event and decides whether to continue, allow edits, or cancel the whole journey. `conversationScope` still belongs to the parent. To mark a task as cancelled, update a specific status field rather than deleting the shared context.
 
-## 9. Nhiều top-level flow trong cùng HTTP session
+## 9. Multiple Top-Level Flows in the Same HTTP Session
 
-Giả sử người dùng mở hai tab và bắt đầu hai booking mới. Cả hai request dùng cùng cookie HTTP session, nhưng mỗi lần launch top-level flow tạo một conversation riêng.
+Suppose a user opens two tabs and starts two new bookings. Both requests share the same HTTP session cookie, yet each top-level flow launch creates its own conversation.
 
 ~~~mermaid
 flowchart TD
-    H["HTTP session của người dùng"] --> A["Conversation A"]
+    H["User's HTTP session"] --> A["Conversation A"]
     H --> B["Conversation B"]
     A --> A1["booking A flowScope"]
     A --> A2["createGuest A"]
@@ -454,30 +454,30 @@ flowchart TD
     B --> BC["conversationScope B"]
 ~~~
 
-Không có quan hệ chia sẻ giữa conversationScope A và B. Child của A không thể dùng conversationScope để đọc context của B.
+There is no sharing between `conversationScope` A and B. A child of A cannot use `conversationScope` to read B's context.
 
-Đây là điểm khác biệt với một attribute lưu trực tiếp trong HTTP session: session attribute có thể được nhiều conversation cùng đọc/ghi nếu ứng dụng dùng chung key. conversationScope được SWF quản lý theo từng conversation.
+This distinguishes it from an attribute stored directly in the HTTP session: a plain session attribute can be read/written by multiple conversations if the app uses a shared key. `conversationScope` is managed by SWF per conversation.
 
-### 9.1. Đừng dùng conversationScope làm bộ nhớ giỏ hàng toàn tài khoản
+### 9.1. Do Not Use `conversationScope` as an Account-Wide Shopping Cart
 
-Nếu yêu cầu nghiệp vụ là người dùng có một giỏ hàng duy nhất xuyên nhiều tab, nhiều phiên hoặc nhiều thiết bị, đó là dữ liệu bền vững của ứng dụng. Hãy lưu giỏ hàng trong database/cache có định danh người dùng và quyền truy cập phù hợp.
+If the business requirement is a single shopping cart shared across tabs, sessions, or devices, that is durable application data. Store the cart in a database/cache keyed by user identity with proper access control.
 
-conversationScope chỉ tồn tại trong một hành trình top-level flow đang chạy; nó không đáp ứng yêu cầu chia sẻ toàn tài khoản.
+`conversationScope` lives only for one active top-level flow journey; it cannot satisfy account-wide sharing requirements.
 
-## 10. Serialization, session replication và dữ liệu lớn
+## 10. Serialization, Session Replication, and Large Data
 
-Theo implementation mặc định, conversation-scoped objects được lưu trong HTTP session. SWF cần lưu trạng thái execution giữa các request; môi trường có session replication hoặc distributed session thường cần các object tương thích serialization.
+Under the default implementation, conversation-scoped objects are stored in the HTTP session. SWF must persist execution state between requests; environments with session replication or distributed sessions typically require objects compatible with serialization.
 
-Một DTO dùng trong conversation nên:
+A DTO used in a conversation should:
 
-- Implement Serializable.
-- Chứa kiểu dữ liệu đơn giản hoặc object cũng serialize được.
-- Tránh giữ reference tới ServletRequest/Response, stream, connection, EntityManager hoặc resource mở.
-- Tránh giữ toàn bộ entity graph lớn.
-- Tránh lưu dữ liệu nhạy cảm không cần thiết.
-- Có kích thước nhỏ và vòng đời ngắn.
+- Implement `Serializable`.
+- Contain simple data types or objects that are also serializable.
+- Avoid holding references to `ServletRequest`/`Response`, streams, connections, `EntityManager`, or open resources.
+- Avoid holding entire large entity graphs.
+- Avoid storing unnecessary sensitive data.
+- Stay small and short-lived.
 
-Ví dụ không nên lưu:
+Example of what not to store:
 
 ~~~java
 public class BadJourneyContext implements Serializable {
@@ -487,64 +487,64 @@ public class BadJourneyContext implements Serializable {
 }
 ~~~
 
-Các field này là resource runtime, không phù hợp để lưu vào conversation state. Hãy lưu một correlation ID, booking ID hoặc DTO nhỏ, rồi service lấy lại resource khi cần.
+These fields are runtime resources unfit for conversation state. Store a correlation ID, booking ID, or small DTO instead, and let services acquire resources when needed.
 
-### 10.1. Entity có Serializable vẫn chưa chắc phù hợp
+### 10.1. Even a `Serializable` Entity May Still Be Unsuitable
 
-Một entity implement Serializable không có nghĩa nên đưa cả entity graph vào conversationScope. Entity có thể kéo theo lazy proxy, collection lớn, quan hệ vòng hoặc dữ liệu thay đổi ngoài execution. Khi resume, object có thể stale hoặc khó tương thích với phiên bản ứng dụng mới.
+An entity implementing `Serializable` does not mean you should put the entire entity graph into `conversationScope`. Entities can drag along lazy proxies, large collections, cyclic relationships, or data mutated outside the execution. Upon resume, the object may be stale or incompatible with a newly deployed application version.
 
-Thông thường nên lưu **ID và dữ liệu form cần thiết** trong flow state, còn service tải entity mới trong transaction và kiểm tra quyền trước khi thao tác.
+Usually you should keep **IDs and needed form data** in flow state, while the service loads fresh entities inside a transaction and checks authorization before acting.
 
-### 10.2. Session replication và rolling deployment
+### 10.2. Session Replication and Rolling Deployments
 
-Nếu session được replicate giữa các node, object conversation phải serialize được trên node nguồn và deserialize được trên node đích. Khi deploy phiên bản mới, thay đổi class DTO có thể làm session cũ không còn tương thích.
+If sessions replicate across nodes, conversation objects must serialize on the source node and deserialize on the target node. When deploying a new release, changes to DTO classes can render older sessions incompatible.
 
-Cần cân nhắc:
+Consider:
 
-- Versioning DTO và serialVersionUID.
-- Thời gian sống tối đa của flow/conversation.
-- Chiến lược invalidate session hoặc xử lý execution cũ khi deploy.
-- Kích thước dữ liệu session.
-- Sticky session hoặc distributed session repository theo kiến trúc triển khai.
+- DTO versioning and `serialVersionUID`.
+- Maximum lifetime of flows/conversations.
+- Strategy for invalidating sessions or handling old executions on deploy.
+- Session payload size.
+- Sticky sessions or distributed session repositories matching your deployment architecture.
 
-Không coi conversationScope là kho lưu trữ lâu dài qua mọi lần deploy.
+Never treat `conversationScope` as long-term storage across deployments.
 
-## 11. Mutable shared context và request đồng thời
+## 11. Mutable Shared Context and Concurrent Requests
 
-Vì flow cha và các subflow cùng truy cập một conversationScope, một object mutable trong đó có thể được nhiều flow sửa. Điều này hữu ích nhưng cũng tạo coupling và rủi ro race condition nếu có request đồng thời.
+Because the parent flow and subflows access the same `conversationScope`, a mutable object inside it can be modified by multiple flows. This is convenient, but also introduces coupling and race-condition risks if concurrent requests arrive.
 
-Ví dụ:
+Example:
 
 ~~~java
 context.getCompletedTasks().add("createGuest");
 context.getCompletedTasks().add("verifyAddress");
 ~~~
 
-Nếu hai thao tác cập nhật cùng diễn ra đồng thời, collection không thread-safe có thể gặp lost update hoặc lỗi dữ liệu tùy cách repository/ứng dụng xử lý request.
+If two updates happen concurrently, a non-thread-safe collection can suffer lost updates or data corruption depending on how the repository/application handles requests.
 
-Các nguyên tắc:
+Guidelines:
 
-1. Ưu tiên cập nhật conversation theo từng bước tuần tự của flow.
-2. Dùng action/service helper thay vì cho mọi view tự sửa context.
-3. Tránh hai subflow cùng sửa một cấu trúc mutable trong cùng thời điểm.
-4. Nếu có xử lý bất đồng bộ, dùng cơ chế đồng bộ hoặc persistence có transaction phù hợp.
-5. Không giả định flow execution repository và conversation object tự cung cấp mọi bảo đảm concurrency mà ứng dụng cần.
+1. Prefer updating conversation state sequentially step by step through the flow.
+2. Use action/service helpers rather than letting every view mutate the context directly.
+3. Avoid having two subflows mutate the same mutable structure concurrently.
+4. If asynchronous processing exists, use proper synchronization or transactional persistence.
+5. Never assume the flow execution repository and conversation object automatically provide all concurrency guarantees your application needs.
 
-### 11.1. Nhân bản tab không tạo conversation mới nếu resume cùng execution
+### 11.1. Duplicating a Tab Does Not Create a New Conversation If Resuming the Same Execution
 
-Nếu người dùng nhân bản URL chứa execution key của cùng một flow, hai tab có thể cùng tiếp tục một execution/conversation hoặc các snapshot liên quan. Chúng không tự có conversationScope độc lập chỉ vì là hai tab.
+If a user duplicates a URL containing the same flow's execution key, both tabs may resume the same execution/conversation or related snapshots. They do not automatically receive independent `conversationScope`s just by being two browser tabs.
 
-Muốn có hành trình độc lập, hãy launch top-level flow mới. Khi đó SWF tạo conversation mới theo lifecycle của flow.
+To start an independent journey, launch a new top-level flow. SWF then creates a fresh conversation matching that flow's lifecycle.
 
-### 11.2. Đừng lưu trạng thái authorization vào context như bằng chứng lâu dài
+### 11.2. Do Not Store Authorization State in Context as Long-Term Proof
 
-Có thể lưu role snapshot hoặc kết quả kiểm tra quyền để hiển thị UI, nhưng service phải kiểm tra lại quyền trước side effect. Quyền có thể bị thu hồi, booking có thể đổi owner hoặc tenant. conversationScope không phải ranh giới bảo mật.
+You may store a role snapshot or permission-check result for UI display, but services must re-check authorization before side effects. Permissions can be revoked, and bookings can change owner or tenant. `conversationScope` is not a security boundary.
 
-## 12. Kết hợp conversationScope với lifecycle hooks
+## 12. Combining `conversationScope` with Lifecycle Hooks
 
-Flow definition có thể khởi tạo context ở on-start và cập nhật/đóng gói dữ liệu khi hoàn tất.
+A flow definition can initialize the context in `on-start` and update/summarize data on completion.
 
-Ví dụ:
+Example:
 
 ~~~xml
 <on-start>
@@ -553,7 +553,7 @@ Ví dụ:
 </on-start>
 ~~~
 
-Subflow cập nhật tiến độ:
+Subflow updates progress:
 
 ~~~xml
 <action-state id="recordCompletion">
@@ -562,7 +562,7 @@ Subflow cập nhật tiến độ:
 </action-state>
 ~~~
 
-Top-level flow có thể ghi kết quả tổng kết trước khi kết thúc:
+Top-level flow can record a summary before ending:
 
 ~~~xml
 <end-state id="completed">
@@ -572,209 +572,208 @@ Top-level flow có thể ghi kết quả tổng kết trước khi kết thúc:
 </end-state>
 ~~~
 
-Ví dụ end-state chỉ minh họa vị trí gọi audit. Nếu cần bảo đảm audit và dữ liệu nghiệp vụ cùng commit, hãy đặt chúng trong transaction service phù hợp; không dựa vào lifecycle hook để thay thế transaction coordination.
+The `end-state` snippet only illustrates where an audit call can sit. When business data and audit logs must commit together, place them inside an appropriate transactional service; do not rely on lifecycle hooks to replace transaction coordination.
 
-### 12.1. Dọn dữ liệu ở đúng cấp
+### 12.1. Cleaning Up at the Right Level
 
-Nếu child chỉ hoàn thành một phần công việc, không xóa conversationScope. Nếu top-level flow kết thúc, SWF quản lý lifecycle và hủy conversation. Không cần tự xóa từng key chỉ để giải phóng scope, trừ khi ứng dụng có lý do cụ thể cần loại bỏ dữ liệu nhạy cảm sớm hơn.
+If a child finishes only one part of the work, do not clear `conversationScope`. When the top-level flow ends, SWF manages the lifecycle and destroys the conversation. There is no need to manually delete every key just to free the scope, unless the application has a specific reason to purge sensitive data earlier.
 
-Nếu cần xóa một phần context trước khi kết thúc, hãy thực hiện qua service/action có chủ đích và test các nhánh cancel/error.
+If part of the context must be cleared before completion, do so intentionally via a service/action and test cancel/error branches.
 
-## 13. Kiểm thử chia sẻ dữ liệu cha–con
+## 13. Testing Parent–Child Data Sharing
 
-Một test chỉ gọi method service và xác nhận object thay đổi chưa chứng minh conversationScope hoạt động. Cần chạy flow cha, gọi subflow và quan sát dữ liệu ở cả hai phía.
+A test that merely calls a service method and asserts object mutation does not prove `conversationScope` works. You must run the parent flow, invoke the subflow, and observe data on both sides.
 
-### 13.1. Kịch bản cơ bản
+### 13.1. Core Scenario
 
-| Bước | Thao tác | Kỳ vọng |
+| Step | Action | Expected result |
 |---|---|---|
-| 1 | Start top-level booking | Tạo conversationScope A |
-| 2 | Flow cha đặt journeyContext | Parent đọc được context |
-| 3 | Parent gọi createGuest | Child bắt đầu trong conversation A |
-| 4 | Child đọc journeyContext | Nhận đúng context do parent tạo |
-| 5 | Child cập nhật completedTasks | Context chung phản ánh tác vụ |
-| 6 | Child trả guestCreated và output guest | Parent nhận event và output |
-| 7 | Parent đọc journeyContext | Thấy cập nhật từ child |
-| 8 | Parent gọi verifyAddress | Subflow thứ hai đọc cùng context |
-| 9 | Parent kết thúc | Conversation A bị hủy theo lifecycle |
+| 1 | Start top-level `booking` | Creates `conversationScope` A |
+| 2 | Parent flow sets `journeyContext` | Parent can read context |
+| 3 | Parent invokes `createGuest` | Child starts inside conversation A |
+| 4 | Child reads `journeyContext` | Sees the exact context created by parent |
+| 5 | Child updates `completedTasks` | Shared context reflects the task |
+| 6 | Child returns `guestCreated` and `guest` output | Parent receives event and output |
+| 7 | Parent reads `journeyContext` | Sees updates written by child |
+| 8 | Parent invokes `verifyAddress` | Second subflow reads the same context |
+| 9 | Parent finishes | Conversation A is destroyed per lifecycle |
 
-### 13.2. Flow execution test
+### 13.2. Flow Execution Tests
 
-Dùng flow execution test support của phiên bản SWF đang dùng để nạp flow cha và subflow thực tế. Không chỉ gọi setter của DTO rồi kết luận scope đã chia sẻ đúng.
+Use the flow execution test support for your SWF version to load the real parent flow and subflows. Do not just call DTO setters and conclude scope sharing works.
 
-Test nên xác minh:
+Tests should verify:
 
-- Parent tạo context trước khi gọi child.
-- Child đọc đúng context do parent tạo.
-- Child cập nhật context và parent thấy thay đổi sau outcome.
-- Child flowScope vẫn độc lập với parent flowScope.
-- Output của child xuất hiện trong current event của transition bên cha.
-- Kết thúc child không kết thúc conversation.
-- Kết thúc top-level flow mới kết thúc conversation.
+- Parent creates context before invoking child.
+- Child reads the exact context created by parent.
+- Child updates context and parent sees the change after the outcome.
+- Child `flowScope` stays isolated from parent `flowScope`.
+- Child output appears in the current event on the parent's transition.
+- Ending the child does not end the conversation.
+- Ending the top-level flow ends the conversation.
 
-Tên helper và API truy cập FlowSession phụ thuộc test support của phiên bản; dùng harness như AbstractXmlFlowExecutionTests hoặc integration test phù hợp với cấu hình thật thay vì dựa vào một MockFlowSession giả định.
+Helper names and APIs to access `FlowSession` depend on your version's test support; use harnesses such as `AbstractXmlFlowExecutionTests` or integration tests matching your real configuration instead of relying on a hypothetical `MockFlowSession`.
 
-### 13.3. Test hai conversation độc lập trong cùng session
+### 13.3. Testing Two Independent Conversations in the Same Session
 
-Một test quan trọng khác:
+Another critical test:
 
-1. Tạo một HTTP session.
+1. Create one HTTP session.
 2. Start top-level flow A.
-3. Start top-level flow B từ entry URL mới, vẫn dùng cùng session.
-4. Đặt context A là journey-A, context B là journey-B.
-5. Gọi child của A và child của B.
-6. Xác nhận child A đọc journey-A, child B đọc journey-B.
-7. Cập nhật context trong A; xác nhận B không thay đổi.
-8. Kết thúc A; xác nhận B vẫn tiếp tục nếu execution/session của B còn hợp lệ.
+3. Start top-level flow B from a fresh entry URL using the same session.
+4. Set context A to `journey-A` and context B to `journey-B`.
+5. Invoke A's child and B's child.
+6. Assert A's child reads `journey-A` and B's child reads `journey-B`.
+7. Update context in A; assert B does not change.
+8. End A; assert B can still proceed if B's execution/session remains valid.
 
-Không dùng hai MockHttpSession khác nhau cho test này; cần cùng session để chứng minh conversation isolation.
+Do not use two separate `MockHttpSession` instances for this test; you need the same session to prove conversation isolation.
 
-### 13.4. Test serialization
+### 13.4. Testing Serialization
 
-Nếu môi trường production replicate session:
+If production replicates sessions:
 
-- Serialize context DTO và deserialize lại.
-- Kiểm tra collection, nested DTO và custom type.
-- Kiểm tra dữ liệu không giữ reference tới resource runtime.
-- Thử khôi phục session trên node khác nếu deployment hỗ trợ.
-- Kiểm tra session cũ khi rolling deployment nếu có yêu cầu tương thích.
+- Serialize the context DTO and deserialize it back.
+- Check collections, nested DTOs, and custom types.
+- Verify no references to runtime resources remain.
+- Test restoring the session on another node if your deployment supports it.
+- Check old sessions during rolling deployments if compatibility is required.
 
-## 14. Lỗi thường gặp và cách xử lý
+## 14. Common Mistakes and Troubleshooting
 
-### 14.1. Child không nhìn thấy dữ liệu cha đã đặt trong flowScope
+### 14.1. Child Cannot See Data Parent Placed in `flowScope`
 
-**Nguyên nhân:** flowScope là phạm vi riêng của mỗi flow. Child không tự động kế thừa flowScope của parent.
+**Cause:** `flowScope` is private to each flow. Children do not automatically inherit parent `flowScope`.
 
-**Cách xử lý:** truyền dữ liệu cần thiết qua input hoặc đặt context chung vào conversationScope nếu nhiều subflow thật sự cần dùng.
+**Fix:** pass needed data via `input`, or place shared context in `conversationScope` if multiple subflows genuinely need it.
 
-### 14.2. Parent không thấy biến local của child sau khi child kết thúc
+### 14.2. Parent Cannot See Child's Local Variable After Child Ends
 
-**Nguyên nhân:** child flowScope kết thúc cùng child. Biến local không tự động được chuyển vào parent.
+**Cause:** child `flowScope` ends with the child. Local variables are not automatically promoted into the parent.
 
-**Cách xử lý:** khai báo output trong end-state của child và đọc qua currentEvent.attributes, hoặc cập nhật conversationScope nếu đó là dữ liệu chung.
+**Fix:** declare `output` on the child's `end-state` and read via `currentEvent.attributes`, or update `conversationScope` if it is shared context.
 
-### 14.3. Child thay đổi conversationScope nhưng parent không thấy
+### 14.3. Child Modifies `conversationScope` but Parent Does Not See It
 
-Kiểm tra:
+Check:
 
-- Parent và child có thật sự thuộc cùng top-level conversation không?
-- Child có ghi đúng key conversationScope không?
-- Code có tạo một context mới ở child thay vì sửa context hiện tại không?
-- Child có đang chạy như top-level flow độc lập thay vì subflow không?
-- Thay đổi có được ghi trước khi child trả outcome không?
+- Do parent and child truly belong to the same top-level conversation?
+- Did the child write to the right `conversationScope` key?
+- Did code create a brand-new context object in the child instead of mutating the existing one?
+- Is the child running as an independent top-level flow rather than a subflow?
+- Was the change written before the child returned its outcome?
 
-### 14.4. Dữ liệu bị mất sau khi child kết thúc
+### 14.4. Data Disappears After Child Ends
 
-Có thể ứng dụng đang lưu dữ liệu ở child flowScope hoặc viewScope rồi mong nó sống sau end-state. Hãy chuyển dữ liệu cần dùng tiếp sang output hoặc conversationScope trước khi child kết thúc.
+The application may have stored data in child `flowScope` or `viewScope` and expected it to survive past `end-state`. Move continuing data to `output` or `conversationScope` before the child finishes.
 
-### 14.5. Dữ liệu bị chia sẻ giữa hai tab ngoài ý muốn
+### 14.5. Data Leaks Unintentionally Between Two Tabs
 
-Có thể code đã dùng HTTP session attribute hoặc singleton mutable field thay vì conversationScope, hoặc hai tab thực tế resume cùng execution key.
+Code may have used an HTTP session attribute or a mutable singleton field instead of `conversationScope`, or both tabs actually resumed the same execution key.
 
-Kiểm tra cách launch flow, execution URL, nơi đọc/ghi context và bean singleton. Hai top-level flows được launch riêng phải có conversation riêng.
+Inspect flow launch logic, execution URLs, where context is read/written, and singleton beans. Two separately launched top-level flows must have separate conversations.
 
-### 14.6. Session serialization thất bại
+### 14.6. Session Serialization Fails
 
-Nguyên nhân thường là context chứa object không serializable hoặc giữ resource runtime. Dùng DTO nhỏ, ID và kiểu dữ liệu đơn giản; không lưu request, response, connection hay entity manager.
+Usually caused by storing non-serializable objects or runtime resources in context. Use small DTOs, IDs, and simple types; never store requests, responses, connections, or entity managers.
 
-### 14.7. Context tăng kích thước qua mỗi subflow
+### 14.7. Context Grows Larger with Every Subflow
 
-Nếu mỗi child thêm toàn bộ request, entity hoặc lịch sử vào conversationScope, session có thể phình lớn. Chỉ giữ dữ liệu điều phối cần thiết; lưu lịch sử nghiệp vụ ở database.
+If every child appends full requests, entities, or histories into `conversationScope`, the session can bloat. Keep only essential orchestration data; store business history in the database.
 
-### 14.8. Subflow ghi đè key chung
+### 14.8. Subflows Overwrite Shared Keys
 
-Nhiều child có thể cùng dùng tên như status, result hoặc currentItem. Dùng một DTO có namespace rõ ràng và đặt tên thuộc tính theo ý nghĩa, ví dụ journeyContext.addressVerificationStatus.
+Multiple children may use generic names like `status`, `result`, or `currentItem`. Use a clearly namespaced DTO and meaningful property names, such as `journeyContext.addressVerificationStatus`.
 
-## 15. Bài tập thực hành: dùng chung context trong quy trình đặt lịch
+## 15. Hands-On Exercise: Sharing Context in a Booking Workflow
 
-Tạo top-level flow booking và hai subflow createGuest, verifyAddress.
+Create a top-level `booking` flow and two subflows `createGuest` and `verifyAddress`.
 
-**Flow cha cần:**
+**Parent flow needs to:**
 
-- Tạo booking draft trong flowScope.
-- Tạo journeyContext trong conversationScope.
-- Gọi createGuest và truyền bookingId qua input.
-- Nhận Guest qua output của end-state.
-- Đọc tiến độ mà child đã ghi vào journeyContext.
-- Gọi verifyAddress trong cùng conversation.
-- Kết thúc top-level flow sau khi xác nhận.
+- Create the booking draft in `flowScope`.
+- Create `journeyContext` in `conversationScope`.
+- Invoke `createGuest` passing `bookingId` via `input`.
+- Receive `Guest` via the end-state's `output`.
+- Read the progress recorded by the child in `journeyContext`.
+- Invoke `verifyAddress` within the same conversation.
+- End the top-level flow after confirmation.
 
-**Subflow createGuest cần:**
+**Subflow `createGuest` needs to:**
 
-- Nhận bookingId bằng input.
-- Giữ guest form trong flowScope riêng.
-- Tạo Guest qua service.
-- Cập nhật completedTasks trong conversationScope.
-- Trả Guest bằng output attribute.
-- Không xóa conversation context khi child kết thúc.
+- Receive `bookingId` via `input`.
+- Keep the guest form in its own `flowScope`.
+- Create the `Guest` via service.
+- Update `completedTasks` in `conversationScope`.
+- Return `Guest` via an `output` attribute.
+- Avoid clearing conversation context when the child ends.
 
-**Subflow verifyAddress cần:**
+**Subflow `verifyAddress` needs to:**
 
-- Đọc correlationId và locale từ conversationScope.
-- Nhận address hoặc bookingId qua input theo contract rõ ràng.
-- Trả outcome verified hoặc rejected.
-- Cập nhật trạng thái xác minh trong journeyContext.
+- Read `correlationId` and `locale` from `conversationScope`.
+- Accept address or `bookingId` via `input` under an explicit contract.
+- Return `verified` or `rejected` outcome.
+- Update verification status in `journeyContext`.
 
-**Bài kiểm thử:**
+**Tests:**
 
-1. Xác nhận parent và child đọc cùng journeyContext.
-2. Xác nhận flowScope của child không chứa booking draft của parent nếu không truyền input.
-3. Xác nhận parent nhận Guest qua output.
-4. Xác nhận child kết thúc nhưng conversation vẫn tồn tại.
-5. Xác nhận hai top-level flows cùng HTTP session không chia sẻ context.
-6. Xác nhận kết thúc top-level flow làm conversation kết thúc.
-7. Kiểm tra serialization của context.
-8. Thử child bị cancel và xác nhận parent vẫn có thể tiếp tục theo outcome.
-9. Thử session timeout và xác nhận không coi conversation là dữ liệu bền vững.
-10. Xác nhận service vẫn kiểm tra quyền và trạng thái booking trước khi ghi.
+1. Verify parent and child read the same `journeyContext`.
+2. Verify child `flowScope` does not contain parent's booking draft unless passed as input.
+3. Verify parent receives `Guest` via output.
+4. Verify ending the child leaves the conversation intact.
+5. Verify two top-level flows in the same HTTP session do not share context.
+6. Verify ending the top-level flow ends the conversation.
+7. Test context serialization.
+8. Test child cancellation and verify parent can still proceed according to outcome.
+9. Test session timeout and verify conversation is not treated as durable data.
+10. Verify the service still checks permissions and booking state before writing.
 
-### Câu hỏi tự kiểm tra
+### Self-Check Questions
 
-**1. conversationScope được tạo và hủy khi nào?** Được tạo khi top-level flow bắt đầu và bị hủy khi top-level flow kết thúc.
+**1. When is `conversationScope` created and destroyed?** Created when a top-level flow starts and destroyed when that top-level flow ends.
 
-**2. Những flow nào chia sẻ conversationScope?** Top-level flow và tất cả subflow thuộc conversation của nó, kể cả subflow lồng nhau.
+**2. Which flows share `conversationScope`?** The top-level flow and all subflows within its conversation, including nested subflows.
 
-**3. Hai top-level flows trong cùng HTTP session có cùng conversationScope không?** Không. Mỗi top-level flow có conversation riêng.
+**3. Do two top-level flows in the same HTTP session share `conversationScope`?** No. Each top-level flow has its own conversation.
 
-**4. flowScope của child có phải flowScope của parent không?** Không. Mỗi flow instance có flowScope riêng.
+**4. Is a child's `flowScope` the same as the parent's `flowScope`?** No. Each flow instance has its own `flowScope`.
 
-**5. Khi nào nên dùng input/output mapping thay vì conversationScope?** Khi dữ liệu là đầu vào hoặc kết quả cụ thể của một lời gọi flow; contract tường minh giúp giảm coupling.
+**5. When should you use input/output mapping instead of `conversationScope`?** When data is a specific input or result of a flow invocation; explicit contracts reduce coupling.
 
-**6. Vì sao không nên lưu toàn bộ entity graph trong conversationScope?** Vì dữ liệu flow có thể được lưu qua session/repository, object lớn hoặc proxy khó serialize và có thể stale.
+**6. Why avoid storing a full entity graph in `conversationScope`?** Because flow data may be stored in sessions/repositories; large objects or proxies serialize poorly and can go stale.
 
-**7. Child kết thúc có làm conversation kết thúc không?** Không, nếu parent còn chạy. Conversation chỉ kết thúc khi top-level flow kết thúc.
+**7. Does ending a child end the conversation?** No, as long as the parent keeps running. The conversation ends only when the top-level flow ends.
 
-**8. conversationScope có phải kho lưu dữ liệu bền vững không?** Không. Nó phục vụ hành trình đang chạy; dữ liệu cần tồn tại lâu dài phải được lưu ở tầng nghiệp vụ.
+**8. Is `conversationScope` durable storage?** No. It serves an active journey; long-lived data must be saved in the business persistence layer.
 
-**9. Vì sao cần kiểm tra hai conversation trong cùng HTTP session?** Để chứng minh phạm vi conversation tách biệt ngay cả khi cookie/session được chia sẻ.
+**9. Why test two conversations in the same HTTP session?** To prove conversation scopes stay isolated even when the session cookie is shared.
 
-## 16. Checklist trước khi triển khai
+## 16. Pre-Deployment Checklist
 
-- [ ] Đã xác định top-level flow tạo conversation.
-- [ ] Đã xác định subflow nào thuộc cùng conversation.
-- [ ] Dữ liệu cần chia sẻ thực sự nằm trong conversationScope.
-- [ ] Draft riêng của từng flow vẫn nằm trong flowScope phù hợp.
-- [ ] Dữ liệu vào child được truyền qua input mapping.
-- [ ] Kết quả child được trả qua output/end-state.
-- [ ] Không dùng conversationScope làm túi chứa mọi biến của ứng dụng.
-- [ ] Context có namespace và kiểu dữ liệu rõ ràng.
-- [ ] DTO lưu trong conversation tương thích serialization theo repository/session deployment.
-- [ ] Không lưu servlet request/response, connection, EntityManager hoặc resource runtime.
-- [ ] Không lưu entity graph lớn hoặc dữ liệu nhạy cảm không cần thiết.
-- [ ] Không nhầm conversationScope với HTTP session attribute.
-- [ ] Không dùng conversationScope để chia sẻ dữ liệu giữa các top-level flows độc lập.
-- [ ] Không dùng scope làm bằng chứng authorization.
-- [ ] Cập nhật mutable context theo cách có kiểm soát; xem xét request đồng thời.
-- [ ] Child cancel/end không xóa context chung khi parent còn chạy.
-- [ ] Có test parent-child sharing, flowScope isolation và hai conversations trong cùng session.
-- [ ] Có test serialization/session replication nếu môi trường yêu cầu.
-- [ ] Dữ liệu cần tồn tại sau top-level flow được lưu vào persistence layer.
+- [ ] Identified the top-level flow creating the conversation.
+- [ ] Identified which subflows belong to the same conversation.
+- [ ] Only genuinely shared data resides in `conversationScope`.
+- [ ] Per-flow drafts remain in their appropriate `flowScope`.
+- [ ] Data passed into children uses `input` mapping.
+- [ ] Child results return via `output`/`end-state`.
+- [ ] `conversationScope` is not used as a catch-all bag for every app variable.
+- [ ] Context has clear namespacing and strong data types.
+- [ ] Conversation DTOs support serialization required by repository/session deployment.
+- [ ] No servlet requests/responses, connections, `EntityManager`s, or runtime resources stored.
+- [ ] No large entity graphs or unnecessary sensitive data stored.
+- [ ] `conversationScope` is not confused with HTTP session attributes.
+- [ ] `conversationScope` is not used to share data across independent top-level flows.
+- [ ] Scopes are not treated as proof of authorization.
+- [ ] Mutable context updates are controlled; concurrent requests considered.
+- [ ] Child cancel/end does not wipe shared context while parent runs.
+- [ ] Tests cover parent-child sharing, `flowScope` isolation, and two conversations in one session.
+- [ ] Serialization/session replication tested if required by the environment.
+- [ ] Data needed after the top-level flow is persisted in the persistence layer.
 
-**Ghi nhớ:** conversationScope được tạo theo **top-level flow**, chia sẻ cho flow cha và toàn bộ subflow, rồi kết thúc cùng top-level flow. flowScope vẫn riêng cho từng flow instance; input/output mapping là contract rõ ràng để truyền dữ liệu giữa caller và child. Hãy dùng conversationScope cho context điều phối chung, giữ draft riêng trong flowScope, và lưu dữ liệu nghiệp vụ dài hạn ở service/database. Như vậy, các flow con có thể phối hợp mà không làm lẫn những hành trình độc lập của cùng người dùng.
+**Takeaway:** `conversationScope` is created per **top-level flow**, shared with the parent flow and all its subflows, and ends alongside the top-level flow. `flowScope` stays private to each flow instance; input/output mapping forms the explicit contract for passing data between caller and child. Use `conversationScope` for shared orchestration context, keep per-flow drafts in `flowScope`, and persist long-term business data in services/databases. That way, child flows coordinate cleanly without mixing independent journeys of the same user.
 
-### Tài liệu tham khảo
+### References
 
 - [Spring Web Flow 2.5.1 Reference — Variable Scopes and Calling Subflows](https://docs.spring.io/spring-webflow/docs/2.5.1.RELEASE/reference/html/defining-flows.html)
 - [Spring Web Flow 2.5.x Reference — Defining Flows](https://docs.spring.io/spring-webflow/docs/2.5.x/reference/html/defining-flows.html)
 - [Spring Web Flow 3.0 Reference — Defining Flows](https://docs.spring.io/spring-webflow/docs/3.0.x/reference/)
-

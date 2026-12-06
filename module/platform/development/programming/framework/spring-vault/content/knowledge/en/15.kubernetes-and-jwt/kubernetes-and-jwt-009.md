@@ -1,29 +1,29 @@
-# JWKS, khóa công khai và nguồn xác minh danh tính ở phía Vault
+# JWKS, Public Keys, and Identity Verification Sources on the Vault Side
 
-Một JWT có thể ghi rằng nó thuộc về ServiceAccount `apps/orders-api`, có audience `vault` và chưa hết hạn. Nhưng **ai chứng minh nội dung JWT thực sự do Kubernetes phát hành và chưa bị sửa?** Với **Vault JWT/OIDC auth method**, câu trả lời nằm ở **chữ ký số**, **khóa công khai được lấy từ nguồn tin cậy**, **issuer** và **các ràng buộc claim của role**. Vault không thể chỉ giải mã JWT rồi tin vào trường `sub`.
+A JWT can claim that it belongs to ServiceAccount `apps/orders-api`, carries audience `vault`, and is not expired. Yet **who proves the JWT contents were genuinely issued by Kubernetes and have not been tampered with?** With the **Vault JWT/OIDC auth method**, the answer lies in the **digital signature**, **public keys fetched from a trusted source**, the **issuer**, and **role claim constraints**. Vault cannot simply decode a JWT and trust the `sub` field.
 
-Trong chương **Kubernetes và JWT** của mô-đun **SPRING_VAULT**, bài này đi sâu vào **JWKS (JSON Web Key Set)**, cách Vault tìm public key để xác minh JWT và cách lựa chọn nguồn tin cậy. Sau khi xác thực, Spring Vault nhận **Vault token** để `VaultTemplate` truy cập KV secrets, Transit encryption và PKI theo policy. Vòng đời JWT đầu vào, Vault token và secret lease vẫn là ba cơ chế riêng biệt.
+In the **Kubernetes and JWT** chapter of the **SPRING_VAULT** module, this lesson dives into **JWKS (JSON Web Key Set)**, how Vault locates public keys to verify JWTs, and how to select a trust source. After authentication, Spring Vault receives a **Vault token** so `VaultTemplate` can access KV secrets, Transit encryption, and PKI according to policy. The lifecycles of the input JWT, Vault token, and secret lease remain three separate mechanisms.
 
-Sau bài học, bạn có thể:
+After this lesson, you will be able to:
 
-1. Giải thích vai trò của chữ ký JWT, `kid`, `alg`, JWK và JWKS; phân biệt public key với private signing key.
-2. Mô tả đường đi từ Kubernetes **ServiceAccount issuer** đến OIDC discovery, `jwks_uri` và bộ kiểm tra chữ ký trong Vault.
-3. Phân biệt bốn lựa chọn cấu hình xác minh ở Vault JWT auth: **OIDC discovery**, **JWKS URL**, **static public keys** và **JWKS pairs**.
-4. Cấu hình `bound_issuer`, `bound_audiences`, `bound_subject`, `jwt_supported_algs` và hiểu ranh giới tin cậy nhiều cluster.
-5. Kết nối Spring Vault `JwtAuthentication` bằng supplier đọc JWT mới, sau đó sử dụng `VaultTemplate` với policy tối thiểu.
-6. Lập kế hoạch xoay vòng signing key, chẩn đoán lỗi khóa/issuer/audience và thiết kế kiểm thử tích hợp.
+1. Explain the roles of the JWT signature, `kid`, `alg`, JWK, and JWKS; distinguish public keys from private signing keys.
+2. Trace the path from the Kubernetes **ServiceAccount issuer** to OIDC discovery, `jwks_uri`, and Vault's signature verifier.
+3. Distinguish four verification configuration options in Vault JWT auth: **OIDC discovery**, **JWKS URL**, **static public keys**, and **JWKS pairs**.
+4. Configure `bound_issuer`, `bound_audiences`, `bound_subject`, and `jwt_supported_algs`, and understand multi-cluster trust boundaries.
+5. Connect Spring Vault `JwtAuthentication` using a supplier that reads fresh JWTs, then use `VaultTemplate` with a least-privilege policy.
+6. Plan signing key rotation, diagnose key/issuer/audience failures, and design integration tests.
 
-## 1. JWT được ký và xác minh như thế nào?
+## 1. How Is a JWT Signed and Verified?
 
-Một **JSON Web Token** dạng JWS thường có ba phần ngăn cách bằng dấu chấm:
+A JWS-formatted **JSON Web Token** usually has three dot-separated parts:
 
 ```text
 BASE64URL(header).BASE64URL(payload).BASE64URL(signature)
 ```
 
-Header xác định thuật toán ký và có thể chứa `kid` (key ID). Payload chứa các claim như `iss`, `sub`, `aud`, `iat`, `nbf`, `exp`. Với thuật toán bất đối xứng, chữ ký do **private key của issuer** tạo; Vault dùng **public key tin cậy** để kiểm tra chữ ký tương ứng với hai phần đầu.
+The header specifies the signing algorithm and may contain `kid` (key ID). The payload holds claims such as `iss`, `sub`, `aud`, `iat`, `nbf`, and `exp`. With asymmetric algorithms, the signature is created using the **issuer's private key**; Vault uses a **trusted public key** to verify the signature over the first two parts.
 
-Ví dụ minh họa (không phải JWT thật, các timestamp chỉ là dữ liệu mẫu):
+Illustrative example (not a real JWT; timestamps are sample data only):
 
 ```json
 {
@@ -43,36 +43,36 @@ Ví dụ minh họa (không phải JWT thật, các timestamp chỉ là dữ li�
 }
 ```
 
-| Trường | Dùng để làm gì? | Không được suy luận |
+| Field | What is it for? | What must not be inferred |
 | --- | --- | --- |
-| `alg` | Mô tả thuật toán chữ ký, ví dụ `RS256` hoặc `ES256`. | Không được chấp nhận mọi thuật toán chỉ vì JWT tự khai. |
-| `kid` | Gợi ý chọn public key trong JWKS. | Không chứng minh danh tính, không phải secret, không tự chứng minh chữ ký. |
-| `iss` | Issuer khai báo phát hành token. | Chuỗi `iss` trông đúng chưa đủ nếu chữ ký và nguồn key chưa được kiểm tra. |
-| `sub` | Chủ thể token, ví dụ ServiceAccount. | Không tự cấp quyền Vault KV hoặc PKI. |
-| `aud` | Bên nhận dự kiến, ví dụ `vault`. | Chữ ký đúng không có nghĩa JWT được cấp để dùng tại Vault. |
-| `exp`, `nbf` | Khoảng thời gian token có hiệu lực. | Token còn hạn vẫn có thể bị từ chối vì issuer, audience hoặc role. |
+| `alg` | Describes the signature algorithm, e.g., `RS256` or `ES256`. | Never accept arbitrary algorithms just because the JWT declares them. |
+| `kid` | Hint for selecting a public key in a JWKS. | Does not prove identity, is not a secret, and does not prove the signature on its own. |
+| `iss` | Issuer claiming to have issued the token. | A matching-looking `iss` string is insufficient if signature and key source have not been verified. |
+| `sub` | Token subject, e.g., a ServiceAccount. | Does not automatically grant Vault KV or PKI permissions. |
+| `aud` | Intended recipient, e.g., `vault`. | A valid signature does not mean the JWT was issued for use at Vault. |
+| `exp`, `nbf` | Time window during which the token is valid. | An unexpired token can still be rejected due to issuer, audience, or role. |
 
-Với RSA/ECDSA, issuer **giữ kín private key** và có thể công bố **public key** mà không làm lộ quyền ký JWT. Vault phải lấy public key từ nguồn **do operator cấu hình** và xác minh kết nối tới nguồn đó bằng TLS/CA phù hợp; tuyệt đối không dùng URL tùy ý do JWT của người gửi chỉ định.
+With RSA/ECDSA, the issuer **keeps the private key secret** and can publish the **public key** without exposing JWT signing authority. Vault must fetch public keys from a source **configured by an operator** and verify the connection to that source with proper TLS/CA; never use arbitrary URLs specified inside a sender's JWT.
 
 ```mermaid
 flowchart LR
-    A["Kubernetes giữ private signing key"] --> B["Ký ServiceAccount JWT"]
-    A --> C["Xuất bản public key qua JWKS"]
-    B --> D["JWT có header kid/alg và claims"]
-    D --> E["Spring Vault gửi JWT tới auth/jwt/login"]
-    C --> F["Vault lấy JWKS từ nguồn tin cậy"]
-    E --> G["Vault xác minh chữ ký"]
+    A["Kubernetes holds private signing key"] --> B["Signs ServiceAccount JWT"]
+    A --> C["Publishes public key via JWKS"]
+    B --> D["JWT has kid/alg header and claims"]
+    D --> E["Spring Vault sends JWT to auth/jwt/login"]
+    C --> F["Vault fetches JWKS from trusted source"]
+    E --> G["Vault verifies signature"]
     F --> G
-    G --> H{"Issuer, audience, subject, TTL, role khớp?"}
-    H -->|Có| I["Cấp Vault token gắn policy"]
-    H -->|Không| J["Từ chối đăng nhập"]
+    G --> H{"Issuer, audience, subject, TTL, role match?"}
+    H -->|Yes| I["Issue Vault token with policy"]
+    H -->|No| J["Reject login"]
 ```
 
-**Giải mã không phải xác minh.** Bất kỳ ai cũng có thể tạo payload giống định dạng JWT chứa `sub=system:serviceaccount:apps:orders-api`. Chỉ khi chữ ký được kiểm tra bằng key tin cậy và các claim thỏa ràng buộc role, Vault mới có cơ sở cấp Vault token.
+**Decoding is not verification.** Anyone can craft a JWT-shaped payload containing `sub=system:serviceaccount:apps:orders-api`. Only when the signature is checked with a trusted key and claims satisfy role constraints does Vault have grounds to issue a Vault token.
 
-## 2. JWK, JWKS và ý nghĩa của kid
+## 2. JWK, JWKS, and the Meaning of `kid`
 
-**JWK (JSON Web Key)** là biểu diễn khóa ở dạng JSON. **JWKS (JSON Web Key Set)** là một object JSON có mảng `keys`, chứa một hoặc nhiều JWK. Public JWK của RSA thường có cấu trúc:
+A **JWK (JSON Web Key)** is a JSON representation of a key. A **JWKS (JSON Web Key Set)** is a JSON object with a `keys` array containing one or more JWKs. An RSA public JWK typically has this structure:
 
 ```json
 {
@@ -89,40 +89,40 @@ flowchart LR
 }
 ```
 
-Đây là **schema minh họa**: trường `n` không phải modulus hợp lệ để xác minh chữ ký.
+This is an **illustrative schema**: the `n` field is not a valid modulus for signature verification.
 
-| Field JWK | Diễn giải |
+| JWK Field | Interpretation |
 | --- | --- |
-| `kty` | Loại key, ví dụ `RSA` hoặc `EC`. |
-| `kid` | Tên nhận diện khóa trong bộ key; JWT header có thể mang cùng `kid`. |
-| `use` | Mục đích sử dụng, ví dụ `sig` cho xác minh chữ ký. |
-| `alg` | Thuật toán liên quan nếu được công bố. |
-| `n`, `e` | Modulus và exponent công khai của RSA dưới dạng Base64URL. |
-| `crv`, `x`, `y` | Các tham số public key của EC, tùy thuật toán. |
+| `kty` | Key type, e.g., `RSA` or `EC`. |
+| `kid` | Key identifier within the key set; the JWT header may carry the same `kid`. |
+| `use` | Intended usage, e.g., `sig` for signature verification. |
+| `alg` | Associated algorithm if advertised. |
+| `n`, `e` | RSA public modulus and exponent encoded as Base64URL. |
+| `crv`, `x`, `y` | EC public key parameters, depending on the algorithm. |
 
-**`kid` chỉ giúp tìm ứng viên khóa.** Kể cả `kid` khớp, Vault vẫn phải kiểm tra chữ ký mật mã thật sự. Việc chọn khóa khi một set có nhiều key, thiếu `kid` hoặc key trùng ID phụ thuộc thư viện xác minh; không thiết kế một quy tắc bảo mật dựa duy nhất vào `kid`.
+**`kid` only helps locate candidate keys.** Even if `kid` matches, Vault still must perform real cryptographic signature verification. Key selection when a set has multiple keys, lacks `kid`, or has duplicate IDs depends on the verification library; never base a security rule solely on `kid`.
 
-JWKS có thể công khai vì chứa **public keys**, nhưng **tính toàn vẹn của nguồn JWKS** là vấn đề bảo mật. Nếu kẻ tấn công kiểm soát endpoint JWKS mà Vault tin tưởng, họ có thể thay key và ký JWT giả bằng private key của họ. Bảo vệ TLS, DNS, CA và quyền quản trị issuer quan trọng không kém việc kiểm tra `sub`/`aud`.
+A JWKS can be public because it holds **public keys**, yet **the integrity of the JWKS source** is a security boundary. If an attacker controls the JWKS endpoint Vault trusts, they can swap in their own key and sign forged JWTs with their private key. Protecting TLS, DNS, CA, and issuer admin privileges is just as critical as checking `sub`/`aud`.
 
-Không lấy `jku`, `x5u` hoặc một URL bất kỳ trong JWT header làm JWKS URL động. Vault phải xác minh bằng **endpoint hoặc public keys do operator cấu hình**, tách biệt dữ liệu do người gửi JWT kiểm soát.
+Never use `jku`, `x5u`, or an arbitrary URL inside a JWT header as a dynamic JWKS URL. Vault must verify using **operator-configured endpoints or public keys**, isolated from data controlled by the JWT sender.
 
-## 3. Kubernetes công bố issuer và JWKS ở đâu?
+## 3. Where Does Kubernetes Publish Issuer and JWKS?
 
-Kubernetes API server phát hành ServiceAccount JWT dựa trên thiết lập **`--service-account-issuer`** và signing key của cluster. Khi issuer phù hợp OIDC discovery, Kubernetes công bố metadata và public keys tại các endpoint thường gặp:
+The Kubernetes API server issues ServiceAccount JWTs based on `--service-account-issuer` and the cluster's signing key. When the issuer supports OIDC discovery, Kubernetes publishes metadata and public keys at common endpoints:
 
 ```text
 GET /.well-known/openid-configuration
 GET /openid/v1/jwks
 ```
 
-Trong một cluster có quyền truy cập API discovery, có thể xem **metadata công khai**, không cần đọc JWT của Pod:
+In a cluster where you have permission to access the discovery API, you can inspect **public metadata** without reading any Pod JWT:
 
 ```bash
 kubectl get --raw /.well-known/openid-configuration
 kubectl get --raw /openid/v1/jwks
 ```
 
-Ví dụ discovery document đã rút gọn:
+Example trimmed discovery document:
 
 ```json
 {
@@ -131,34 +131,34 @@ Ví dụ discovery document đã rút gọn:
 }
 ```
 
-Các URL trên **chỉ là ví dụ**, issuer, đường dẫn JWKS, thuật toán và khả năng truy cập thay đổi theo cấu hình cluster. Kubernetes mô tả các endpoint như **OIDC compatible**, không bảo đảm đủ mọi chức năng của một OIDC provider chung.
+The URLs above are **examples only**; issuer, JWKS path, algorithms, and reachability vary by cluster configuration. Kubernetes describes these endpoints as **OIDC compatible**, without guaranteeing every feature of a general-purpose OIDC provider.
 
-Điểm cần phân biệt:
+Terms to distinguish:
 
-- **Claim `iss`** trong JWT: định danh issuer Kubernetes khai báo.
-- **Trường `issuer`** trong discovery metadata: định danh bên phát hành mà cơ chế OIDC kiểm tra.
-- **`jwks_uri`**: địa chỉ cung cấp public keys của issuer.
-- **`--service-account-jwks-uri`**: cờ Kubernetes có thể thay URI JWKS quảng bá trong discovery.
-- **Kubernetes API host**: có thể khác hostname issuer/JWKS mà Vault truy cập.
+- **`iss` claim** in the JWT: issuer identifier asserted by Kubernetes.
+- **`issuer` field** in discovery metadata: issuer identifier checked by the OIDC mechanism.
+- **`jwks_uri`**: address serving the issuer's public keys.
+- **`--service-account-jwks-uri`**: Kubernetes flag that can override the JWKS URI advertised in discovery.
+- **Kubernetes API host**: may differ from the issuer/JWKS hostname accessed by Vault.
 
-`https://kubernetes.default.svc` có thể truy cập từ **bên trong** cluster, nhưng URL issuer/JWKS có thể chỉ phục vụ **ngoài** cluster hoặc ngược lại. Việc `kubectl get --raw` thành công trên máy quản trị không chứng minh Vault cũng truy cập được URL đó; phải kiểm tra mạng **từ nơi Vault chạy**.
+`https://kubernetes.default.svc` may be reachable from **inside** the cluster, while the issuer/JWKS URL may only be served **outside** the cluster or vice versa. That `kubectl get --raw` works on an admin laptop does not prove Vault can reach that URL too; check networking **from where Vault runs**.
 
-## 4. Bốn nguồn xác minh chữ ký trong Vault JWT auth
+## 4. Four Signature Verification Sources in Vault JWT Auth
 
-Vault có **JWT/OIDC auth method** dùng JWT do client cung cấp. Operator chọn nguồn khóa/metadata ở **`auth/jwt/config`**; ứng dụng Spring Vault không tự chọn public key hoặc thay cấu hình server.
+Vault has a **JWT/OIDC auth method** accepting client-supplied JWTs. Operators choose the key/metadata source in **`auth/jwt/config`**; the Spring Vault application does not pick public keys itself or alter server configuration.
 
-| Phương án | Trường cấu hình | Ưu điểm | Trách nhiệm / giới hạn |
+| Option | Configuration fields | Strengths | Responsibilities / limits |
 | --- | --- | --- | --- |
-| **OIDC discovery** | `oidc_discovery_url`, tùy chọn `oidc_discovery_ca_pem` | Vault tìm issuer metadata và JWKS theo discovery, áp các điều kiện OIDC liên quan. | Discovery URL/TLS phải đúng và truy cập được. |
-| **JWKS URL** | `jwks_url`, tùy chọn `jwks_ca_pem` | Chỉ định trực tiếp nguồn public keys. | Tự ràng buộc issuer/claims thích hợp và giám sát fetch/rotation. |
-| **Static public keys** | `jwt_validation_pubkeys` | Không cần tải JWKS trong lúc xác thực. | Operator phải cập nhật key khi signing key xoay vòng. |
-| **JWKS pairs** | `jwks_pairs` nếu phiên bản hỗ trợ | Có thể thử nhiều nguồn JWKS/CA đã định cấu hình. | Mở rộng trust domain; không dùng chung với `bound_issuer`. |
+| **OIDC discovery** | `oidc_discovery_url`, optional `oidc_discovery_ca_pem` | Vault discovers issuer metadata and JWKS automatically and enforces related OIDC checks. | Discovery URL/TLS must be accurate and reachable. |
+| **JWKS URL** | `jwks_url`, optional `jwks_ca_pem` | Points directly to the public key source. | Must bind issuer/claims explicitly and monitor fetches/rotation. |
+| **Static public keys** | `jwt_validation_pubkeys` | No need to fetch JWKS during authentication. | Operators must update keys whenever signing keys rotate. |
+| **JWKS pairs** | `jwks_pairs` where supported | Can try multiple configured JWKS/CA sources. | Expands trust domain; cannot be combined with `bound_issuer`. |
 
-**Không trộn các phương án tùy tiện.** Tài liệu Vault yêu cầu một phương pháp xác minh nhất quán cho một auth mount: `oidc_discovery_url`, `jwks_url` và `jwt_validation_pubkeys` loại trừ lẫn nhau. `jwks_pairs` là lựa chọn riêng có những ràng buộc tương thích của API. Nếu hai issuer cần policy khác nhau, việc tách auth mount thường dễ kiểm soát hơn.
+**Do not mix options arbitrarily.** Vault documentation requires one consistent verification method per auth mount: `oidc_discovery_url`, `jwks_url`, and `jwt_validation_pubkeys` are mutually exclusive. `jwks_pairs` is a separate option with API compatibility constraints. If two issuers need different policies, separating auth mounts is usually easier to control.
 
-### Phương án A — OIDC discovery
+### Option A — OIDC Discovery
 
-Giả sử cluster có issuer `https://issuer.k8s.example.internal` và Vault truy cập được discovery/JWKS qua TLS hợp lệ. Trong sandbox chưa bật JWT auth:
+Suppose the cluster has issuer `https://issuer.k8s.example.internal` and Vault can reach discovery/JWKS over valid TLS. In a sandbox where JWT auth is not yet enabled:
 
 ```bash
 vault auth enable -path=jwt jwt
@@ -168,69 +168,69 @@ vault write auth/jwt/config \
   jwt_supported_algs="RS256"
 ```
 
-`oidc_discovery_url` là **base URL**, không thêm thủ công `/.well-known/openid-configuration` vào giá trị. Vault lấy metadata, bao gồm issuer và `jwks_uri`. `RS256` chỉ là ví dụ nếu issuer thực tế dùng thuật toán đó; kiểm tra thuật toán ký của cluster trước khi đặt allowlist. Với CA nội bộ, cấu hình `oidc_discovery_ca_pem` phù hợp thay vì vô hiệu hóa TLS verification.
+`oidc_discovery_url` is the **base URL**; do not manually append `/.well-known/openid-configuration` to the value. Vault retrieves metadata including the issuer and `jwks_uri`. `RS256` is only an example if the real issuer uses that algorithm; check your cluster's signing algorithm before setting an allowlist. With an internal CA, configure `oidc_discovery_ca_pem` appropriately instead of disabling TLS verification.
 
-### Phương án B — JWKS URL trực tiếp
+### Option B — Direct JWKS URL
 
-Nếu biết endpoint public keys tin cậy và muốn dùng nó:
+If you know the trusted public keys endpoint and want to use it directly:
 
 ```bash
-# Phương án THAY THẾ cho cùng auth mount.
-# Không chạy cùng cấu hình discovery phía trên mà không chủ động chuyển nguồn.
+# ALTERNATIVE option for the same auth mount.
+# Do not run alongside the discovery configuration above without deliberately switching sources.
 vault write auth/jwt/config \
   jwks_url="https://issuer.k8s.example.internal/openid/v1/jwks" \
   bound_issuer="https://issuer.k8s.example.internal" \
   jwt_supported_algs="RS256"
 ```
 
-Vault kiểm tra chữ ký bằng keys tải từ URL này. `bound_issuer` ràng buộc claim `iss` khi không dùng OIDC discovery tự cung cấp ngữ cảnh issuer; hạn chế chỉ JWT đến từ issuer dự kiến. Phải khớp **chính xác** giá trị `iss`, kể cả scheme, hostname và dấu phân cách URL. Nếu JWKS dùng CA nội bộ, operator cấu hình `jwks_ca_pem`.
+Vault verifies signatures using keys downloaded from this URL. `bound_issuer` constrains the `iss` claim when OIDC discovery is not providing issuer context automatically; it restricts acceptance to JWTs from the expected issuer. It must match the `iss` value **exactly**, including scheme, hostname, and URL trailing characters. If JWKS uses an internal CA, operators configure `jwks_ca_pem`.
 
-CA tin cậy cho kết nối **Spring → Vault** và CA cho **Vault → JWKS** là hai cấu hình khác nhau. Không thay CA của Vault HTTPS để sửa lỗi JWKS TLS ở phía server.
+The trusted CA for the **Spring → Vault** connection and the CA for **Vault → JWKS** are two separate configurations. Do not alter Vault's HTTPS CA to fix a server-side JWKS TLS error.
 
-### Phương án C — Public key tĩnh
+### Option C — Static Public Keys
 
-Nếu Vault không thể tải JWKS lúc vận hành, operator có thể cung cấp public keys hợp lệ dưới dạng PEM. Ví dụ **mang tính minh họa**:
+If Vault cannot fetch JWKS at runtime, operators can supply valid public keys in PEM format. **Illustrative** example:
 
 ```bash
-# File PEM giả định do quy trình quản trị key tạo và xác minh
-# từ JWKS/issuer tin cậy trước khi dùng.
+# Hypothetical PEM file produced by key governance and verified
+# from a trusted JWKS/issuer before use.
 vault write auth/jwt/config \
   jwt_validation_pubkeys=@issuer-public-keys.pem \
   bound_issuer="https://issuer.k8s.example.internal" \
   jwt_supported_algs="RS256"
 ```
 
-`issuer-public-keys.pem` là **placeholder cho public key PEM thật**, không phải file đã được tạo trong bài. Với nhiều key, cấu hình danh sách `jwt_validation_pubkeys` theo API Vault. Không đưa **private signing key** của Kubernetes vào Vault hoặc JAR ứng dụng; Vault chỉ cần public key.
+`issuer-public-keys.pem` is a **placeholder for a real public key PEM**, not a file created in this lesson. For multiple keys, configure a list in `jwt_validation_pubkeys` per the Vault API. Never put Kubernetes' **private signing key** into Vault or the application JAR; Vault only needs the public key.
 
-Public keys tĩnh phải được cập nhật **trước** khi issuer bắt đầu ký bằng key mới. Nếu gỡ key cũ quá sớm, JWT cũ chưa hết hạn vẫn có thể bị từ chối. JWKS/OIDC có thể giảm thao tác cập nhật thủ công nhưng vẫn cần giám sát cache và kết nối.
+Static public keys must be updated **before** the issuer starts signing with a new key. If you remove the old key too early, older unexpired JWTs can be rejected. JWKS/OIDC reduces manual key updates, yet still requires monitoring caching and connectivity.
 
-### Phương án D — JWKS pairs và nhiều cluster
+### Option D — JWKS Pairs and Multiple Clusters
 
-`jwks_pairs` cho phép danh sách JWKS URL kèm CA (với phiên bản/plugin hỗ trợ). Tài liệu API Vault quy định **`bound_issuer` không được dùng chung với `jwks_pairs`**; `jwks_pairs` cũng không dùng chung với `jwks_url`/`jwks_ca_pem`. Khi dùng nhiều issuer, nếu hai cluster có cùng subject, cấu hình chung dễ mở rộng phạm vi tin cậy ngoài dự kiến.
+`jwks_pairs` accepts a list of JWKS URLs with optional CAs (on supported versions/plugins). Vault API documentation specifies that **`bound_issuer` cannot be used together with `jwks_pairs`**; `jwks_pairs` also cannot be combined with `jwks_url`/`jwks_ca_pem`. When trusting multiple issuers, if two clusters share the same subject, a shared config can easily expand the trust scope unexpectedly.
 
-Ví dụ tổ chức có hai cluster với ServiceAccount trùng tên `apps/orders-api`:
+Example of an organization with two clusters sharing the `apps/orders-api` ServiceAccount name:
 
 ```text
-auth/jwt-prod/     -> issuer / signing keys của Kubernetes production
-auth/jwt-staging/  -> issuer / signing keys của Kubernetes staging
+auth/jwt-prod/     -> issuer / signing keys of production Kubernetes
+auth/jwt-staging/  -> issuer / signing keys of staging Kubernetes
 ```
 
-Mỗi auth mount có role, policy và audit riêng, Java dùng `JwtAuthenticationOptions.path(...)` đúng mount. Nếu sử dụng `jwks_pairs` thật sự, cần xây các ràng buộc bổ sung và kiểm tra rủi ro từ việc chấp nhận nhiều signing authorities.
+Each auth mount has its own roles, policies, and audit logs, and Java sets `JwtAuthenticationOptions.path(...)` to the right mount. If `jwks_pairs` is genuinely used, build additional claim constraints and assess the risk of trusting multiple signing authorities.
 
-## 5. Public key đúng chưa đủ: Vault phải kiểm tra role và claims
+## 5. A Valid Public Key Is Not Enough: Vault Must Check Role and Claims
 
-Xác minh chữ ký chứng minh JWT được ký bởi private key tương ứng với tập public keys tin cậy và phần header/payload chưa bị sửa. Nó **không tự quyết định** token được phép nhận Vault policy nào.
+Signature verification proves the JWT was signed by the private key matching the trusted public key set and that header/payload were not altered. It **does not decide on its own** which Vault policies a token may receive.
 
-Giả sử JWT do Kubernetes cấp:
+Suppose Kubernetes issues a JWT:
 
 ```text
 iss = https://issuer.k8s.example.internal
 sub = system:serviceaccount:apps:orders-api
 aud = ["vault"]
-exp = thời điểm trong tương lai
+exp = timestamp in the future
 ```
 
-Operator tạo role:
+An operator creates the role:
 
 ```bash
 vault write auth/jwt/role/orders-jwt-read \
@@ -245,25 +245,25 @@ vault write auth/jwt/role/orders-jwt-read \
 vault read auth/jwt/role/orders-jwt-read
 ```
 
-| Kiểm tra | Nằm ở đâu? | Hệ quả |
+| Check | Where does it happen? | Consequence |
 | --- | --- | --- |
-| **Chữ ký** | Vault JWT auth với keys của `auth/jwt/config`. | JWT giả hoặc key không tin cậy bị từ chối. |
-| **Issuer** | OIDC discovery hoặc `bound_issuer` tùy nguồn key. | Không nhận JWT từ issuer ngoài phạm vi. |
-| **Algorithm** | JWT `alg` và `jwt_supported_algs`. | Chỉ chấp nhận thuật toán được operator cho phép. |
-| **Audience** | `bound_audiences` của role. | JWT cấp cho dịch vụ khác không được dùng để login Vault. |
-| **Subject** | `bound_subject`/`bound_claims` của role. | Chỉ workload phù hợp mới dùng được role. |
-| **Thời gian** | `exp`, `nbf` của JWT. | JWT quá hạn hoặc chưa hiệu lực bị từ chối. |
-| **Vault policy** | `token_policies` của role. | Token được cấp chỉ có quyền theo cấu hình Vault. |
+| **Signature** | Vault JWT auth with keys from `auth/jwt/config`. | Forged JWTs or untrusted keys are rejected. |
+| **Issuer** | OIDC discovery or `bound_issuer` depending on key source. | Rejects JWTs from out-of-scope issuers. |
+| **Algorithm** | JWT `alg` and `jwt_supported_algs`. | Only operator-allowed algorithms are accepted. |
+| **Audience** | Role's `bound_audiences`. | JWTs issued for other services cannot log in to Vault. |
+| **Subject** | Role's `bound_subject`/`bound_claims`. | Only matching workloads can use the role. |
+| **Time window** | JWT `exp` and `nbf`. | Expired or not-yet-valid JWTs are rejected. |
+| **Vault policy** | Role's `token_policies`. | Issued tokens carry only Vault-configured permissions. |
 
-Từ **Vault 1.17**, khi JWT có claim `aud`, role kiểu `jwt` phải có `bound_audiences` khớp **ít nhất một** giá trị `aud`. Đây là trường hợp thông thường với ServiceAccount projected token. `aud=["vault"]` không khớp `bound_audiences=["kubernetes"]`; so khớp là so chuỗi cụ thể.
+Starting in **Vault 1.17**, whenever a JWT carries an `aud` claim, a `jwt`-type role must have `bound_audiences` matching **at least one** `aud` value. This is the normal case for projected ServiceAccount tokens. `aud=["vault"]` does not match `bound_audiences=["kubernetes"]`; matching uses exact string comparison.
 
-`user_claim="sub"` quyết định Vault Identity alias. Nó không thay thế `bound_subject` hay bound claims để xác định người được phép đăng nhập. Nếu nhiều cluster có cùng `sub`, bảo đảm issuer, signing keys và auth mount tương ứng với đúng trust domain.
+`user_claim="sub"` determines the Vault Identity alias. It does not replace `bound_subject` or bound claims for deciding who may log in. If multiple clusters share the same `sub`, ensure issuers, signing keys, and auth mounts map to the proper trust domains.
 
-## 6. Ví dụ từ Kubernetes Pod tới VaultTemplate
+## 6. Example from Kubernetes Pod to VaultTemplate
 
-### 6.1. Pod với ServiceAccount JWT dành riêng cho Vault
+### 6.1. Pod with a ServiceAccount JWT Dedicated to Vault
 
-Namespace `apps` phải tồn tại và image ứng dụng là placeholder:
+The `apps` namespace must exist, and the application image is a placeholder:
 
 ```yaml
 apiVersion: v1
@@ -314,16 +314,16 @@ spec:
                   expirationSeconds: 3600
 ```
 
-Kubelet xin JWT qua TokenRequest API, mount tại `/var/run/secrets/vault/jwt` và làm mới trước khi hết hạn. `expirationSeconds: 3600` chỉ là **TTL yêu cầu**, thực tế tùy API server. Mount **cả thư mục**, tránh `subPath` vì mount đó không nhận cập nhật projected token.
+The kubelet requests a JWT via the TokenRequest API, mounts it at `/var/run/secrets/vault/jwt`, and refreshes it before expiration. `expirationSeconds: 3600` is only the **requested TTL**; actual lifetime depends on the API server. Mount the **entire directory**, avoiding `subPath` because that mount does not receive projected token updates.
 
-JWT có issuer của **cluster đang chạy Pod**; Vault phải tin cậy nguồn key và issuer đó. `audience: vault` cần khớp `bound_audiences="vault"` nhưng không đủ nếu chữ ký, issuer hoặc subject sai.
+The JWT carries the issuer of the **cluster running the Pod**; Vault must trust that key source and issuer. `audience: vault` must match `bound_audiences="vault"`, yet is not enough if signature, issuer, or subject is wrong.
 
-### 6.2. Tạo secret và Vault policy ít quyền nhất
+### 6.2. Create a Secret and Least-Privilege Vault Policy
 
-Giả sử Vault có mount KV v2 là `kv`:
+Assume Vault has a KV v2 mount named `kv`:
 
 ```bash
-# Chỉ chạy enable khi chưa có mount kv/ trong sandbox.
+# Only run enable when no kv/ mount exists yet in the sandbox.
 vault secrets enable -path=kv kv-v2
 
 vault kv put -mount=kv apps/orders/config \
@@ -338,17 +338,17 @@ path "kv/data/apps/orders/config" {
 }
 ```
 
-Nạp policy:
+Load the policy:
 
 ```bash
 vault policy write orders-read orders-read.hcl
 ```
 
-`kv/data/apps/orders/config` là API path KV v2. Mã Java dùng đường dẫn tương đối `apps/orders/config` tại mount `kv`. Nếu cần Transit hoặc PKI, operator cấp policy tương ứng; xác thực đúng danh tính không tự cấp quyền mã hóa hay phát hành certificate.
+`kv/data/apps/orders/config` is the KV v2 API path. Java code uses the relative path `apps/orders/config` on mount `kv`. If Transit or PKI is needed, operators grant corresponding policies; proper identity authentication does not automatically grant encryption or certificate-issuance permissions.
 
-### 6.3. Kết nối Spring Vault bằng JWT supplier
+### 6.3. Connect Spring Vault Using a JWT Supplier
 
-Ví dụ Spring Vault **4.1.x** với dependency `org.springframework.vault:spring-vault-core` do BOM/dependency management quản lý:
+Spring Vault **4.1.x** example with dependency `org.springframework.vault:spring-vault-core` managed by a BOM/dependency management:
 
 ```java
 import java.net.URI;
@@ -391,9 +391,9 @@ public class VaultJwtConfiguration extends AbstractVaultConfiguration {
 }
 ```
 
-`path("jwt")` là **tên Vault auth mount**, không phải file JWT. `KubernetesServiceAccountTokenFile(jwtFile)` cung cấp giá trị hiện tại khi Spring Vault cần đăng nhập mới. Không dùng `jwt(jwtAtBoot)` với JWT chỉ được đọc một lần cho workload chạy lâu. `vaultClient()` trong constructor này áp dụng cho Spring Vault 4.1.x; kiểm tra API theo phiên bản nếu dự án sử dụng 3.x hoặc 4.0.
+`path("jwt")` is the **Vault auth mount name**, not the JWT file. `KubernetesServiceAccountTokenFile(jwtFile)` provides the current value when Spring Vault needs a new login. Do not use `jwt(jwtAtBoot)` with a once-read JWT for long-running workloads. `vaultClient()` in this constructor applies to Spring Vault 4.1.x; check the version-specific API if the project uses 3.x or 4.0.
 
-Đọc KV v2:
+Reading KV v2:
 
 ```java
 import java.util.Map;
@@ -424,11 +424,11 @@ public class OrderSettings {
 }
 ```
 
-`JwtAuthentication` gửi JWT đến Vault rồi nhận **Vault client token**. Session manager dùng Vault token này cho `VaultTemplate`; không đưa Kubernetes JWT trực tiếp vào header `X-Vault-Token`. Với token và lease: kubelet thay JWT của Kubernetes, Spring Vault session manager quản lý Vault token, và lease manager/engine quản lý secret lease nếu có dynamic secrets.
+`JwtAuthentication` sends the JWT to Vault and receives a **Vault client token**. The session manager uses this Vault token for `VaultTemplate`; never place the Kubernetes JWT directly in the `X-Vault-Token` header. Regarding tokens and leases: the kubelet replaces Kubernetes' JWT, Spring Vault's session manager manages the Vault token, and the lease manager/engine manages secret leases if dynamic secrets are used.
 
-## 7. Signing key rotation: hệ thống đang chạy có thể lỗi login ra sao?
+## 7. Signing Key Rotation: How Can a Running System Fail Login?
 
-Khi Kubernetes thay **signing key**, JWT mới có thể được ký bằng private key B thay vì A. JWKS nên công bố cả public key A và B trong giai đoạn chuyển tiếp nếu cần tiếp tục xác minh cả JWT cũ và mới.
+When Kubernetes rotates its **signing key**, new JWTs may be signed with private key B instead of A. The JWKS should publish both public keys A and B during the transition window if both old and new JWTs must continue verifying.
 
 ```mermaid
 sequenceDiagram
@@ -436,142 +436,142 @@ sequenceDiagram
     participant API as Kubernetes issuer / JWKS
     participant Vault as Vault JWT auth
     participant App as Spring Vault / Pod
-    Admin->>API: Công bố public key B, giữ A
-    Vault->>API: Refresh JWKS khi cần
-    API-->>Vault: JWKS chứa public A + B
-    Admin->>API: Bắt đầu ký JWT mới bằng private B
-    API-->>App: JWT mới ký bằng B
-    App->>Vault: Login với JWT mới
-    Vault->>Vault: Kiểm chữ ký bằng public B
+    Admin->>API: Publish public key B, keep A
+    Vault->>API: Refresh JWKS when needed
+    API-->>Vault: JWKS contains public A + B
+    Admin->>API: Start signing new JWTs with private B
+    API-->>App: New JWT signed with B
+    App->>Vault: Login with new JWT
+    Vault->>Vault: Verify signature with public B
     Vault-->>App: Vault token
-    Note over Admin,Vault: Đợi JWT do A ký hết hạn và qua thời gian đệm
-    Admin->>API: Gỡ public A khỏi trust set
+    Note over Admin,Vault: Wait for A-signed JWTs to expire plus buffer
+    Admin->>API: Remove public A from trust set
 ```
 
-Thứ tự vận hành mong muốn:
+Desired operational sequence:
 
-1. Công bố public key B **trước** khi dùng private B để ký JWT.
-2. Đảm bảo Vault fetch/refresh được JWKS và nhận B; kiểm thử JWT do B ký.
-3. Chuyển signing key cho JWT mới sang B.
-4. Giữ public key A đủ lâu cho JWT cũ chưa hết `exp` còn xác minh được, trừ trường hợp phải thu hồi khẩn vì lộ khóa.
-5. Gỡ A theo kế hoạch và quan sát login failures.
+1. Publish public key B **before** using private key B to sign JWTs.
+2. Confirm Vault fetches/refreshes the JWKS and picks up B; test a JWT signed with B.
+3. Switch signing of new JWTs to B.
+4. Keep public key A long enough for existing unexpired JWTs to still verify, unless emergency key-compromise revocation is required.
+5. Remove A on schedule and monitor login failures.
 
-Với **static public keys**, operator phải cập nhật khóa thủ công. Với **JWKS URL/OIDC discovery**, Vault có cơ chế lấy khóa nhưng thời điểm refresh phụ thuộc cache, mạng và phiên bản; không giả định mọi Vault instance nhìn thấy key mới ngay tức thì.
+With **static public keys**, operators must update keys manually. With **JWKS URL/OIDC discovery**, Vault has a key-fetching mechanism, yet refresh timing depends on caching, networking, and Vault version; never assume all Vault instances see a new key instantaneously.
 
-**Key rotation khác token revocation.** Nếu dùng JWT auth, một JWT ký bằng key còn tin cậy có thể được chấp nhận đến `exp` dù Pod đã bị xóa: Vault **không gọi Kubernetes TokenReview**. Nếu private key bị lộ, quy trình ứng cứu có thể cần loại bỏ key khỏi trust set và revoke Vault tokens liên quan.
+**Key rotation is not token revocation.** With JWT auth, a JWT signed by a still-trusted key can be accepted until `exp` even if the Pod was deleted: Vault **does not call Kubernetes TokenReview**. If a private key is compromised, incident response may require removing the key from the trust set and revoking associated Vault tokens.
 
-## 8. TLS, JWKS và issuer: ba ranh giới tin cậy
+## 8. TLS, JWKS, and Issuer: Three Trust Boundaries
 
-| Đường kết nối | Ai gọi ai? | Kiểm tra |
+| Connection path | Who calls whom? | Checks |
 | --- | --- | --- |
-| **Java → Vault HTTPS** | Spring Vault gọi Vault API. | TLS certificate/hostname/CA của Vault, network policy, auth mount. |
-| **Vault → JWKS/OIDC HTTPS** | Vault tải public keys/metadata. | Endpoint tin cậy, DNS, TLS/CA, tính sẵn sàng và rotation. |
-| **Issuer ký JWT → Vault xác minh** | Kubernetes/IdP phát JWT. | Chữ ký, `alg`, `iss`, `aud`, `sub`, `exp` và role. |
+| **Java → Vault HTTPS** | Spring Vault calls Vault API. | Vault TLS certificate/hostname/CA, network policy, auth mount. |
+| **Vault → JWKS/OIDC HTTPS** | Vault fetches public keys/metadata. | Trusted endpoint, DNS, TLS/CA, availability, and rotation. |
+| **Issuer signs JWT → Vault verifies** | Kubernetes/IdP issues JWT. | Signature, `alg`, `iss`, `aud`, `sub`, `exp`, and role. |
 
-Một lỗi `x509: certificate signed by unknown authority` khi Vault tải JWKS **không** chữa bằng cách sửa `bound_subject` hoặc tắt xác minh issuer. Cần sửa CA/TLS ở đường **Vault → JWKS**. Tương tự, cấu hình Java tin cậy CA của Vault chỉ giải quyết kết nối **Java → Vault**, không xác minh JWT của Kubernetes.
+An `x509: certificate signed by unknown authority` error when Vault fetches JWKS is **not** fixed by changing `bound_subject` or disabling issuer verification. Fix the CA/TLS on the **Vault → JWKS** path. Likewise, configuring Java to trust Vault's CA only solves the **Java → Vault** connection, not verification of Kubernetes JWTs.
 
-Không dùng `jwks_url` từ giá trị do JWT hoặc người dùng gửi; không tải signing key từ repository không đáng tin. Giới hạn `jwt_supported_algs` theo thuật toán thực tế của issuer; API Vault cho phép thuật toán mặc định của JWT roles rộng hơn OIDC roles, nên cấu hình allowlist khi có thể.
+Never use `jwks_url` from a value supplied by a JWT or user input; never download signing keys from an untrusted repository. Restrict `jwt_supported_algs` to the issuer's actual algorithms; the Vault API permits a broader default algorithm set on JWT roles than OIDC roles, so configure an allowlist whenever possible.
 
-**Đối với nhiều cluster**, một JWT của cluster A và B có thể có cùng `sub=system:serviceaccount:apps:orders-api`. `jwks_pairs` chấp nhận nhiều nguồn khóa nhưng không đi cùng `bound_issuer`; nếu mức tin cậy khác nhau, tách auth mounts, roles và nguồn public keys.
+**For multiple clusters**, a JWT from cluster A and cluster B can carry the same `sub=system:serviceaccount:apps:orders-api`. `jwks_pairs` accepts multiple key sources but cannot be paired with `bound_issuer`; where trust levels differ, separate auth mounts, roles, and public key sources.
 
-## 9. Phân biệt JWKS/JWT auth với Kubernetes TokenReview auth
+## 9. Distinguishing JWKS/JWT Auth from Kubernetes TokenReview Auth
 
-| Thuộc tính | Vault JWT auth với JWKS/public keys | Vault Kubernetes auth |
+| Attribute | Vault JWT auth with JWKS/public keys | Vault Kubernetes auth |
 | --- | --- | --- |
 | Login API | `auth/jwt/login` | `auth/kubernetes/login` |
 | Spring Vault client | `JwtAuthentication` | `KubernetesAuthentication` |
-| Kiểm JWT | Chữ ký/issuer/claims từ khóa và role. | Vault gọi Kubernetes `TokenReview`. |
-| Nguồn tin cậy | OIDC discovery, JWKS, static public keys. | Kubernetes API host, TLS CA và reviewer credential. |
-| Audience | `bound_audiences` của JWT role. | `audience` của Kubernetes role. |
-| Danh tính | `bound_subject`/`bound_claims`. | `bound_service_account_names` và namespace. |
-| Pod/SA còn tồn tại khi login | Không có TokenReview; JWT có thể hợp lệ đến `exp`. | TokenReview có thể từ chối token bound-to-Pod đã bị thu hồi. |
-| Phụ thuộc mạng | Có thể cần fetch/refresh JWKS, không gọi TokenReview. | Phải gọi được Kubernetes API để TokenReview. |
+| JWT verification | Signature/issuer/claims from keys and role. | Vault calls Kubernetes `TokenReview`. |
+| Trust source | OIDC discovery, JWKS, static public keys. | Kubernetes API host, TLS CA, and reviewer credential. |
+| Audience | `bound_audiences` on JWT role. | `audience` on Kubernetes role. |
+| Identity | `bound_subject`/`bound_claims`. | `bound_service_account_names` and namespace. |
+| Pod/SA still exists at login | No TokenReview; JWT may remain valid until `exp`. | TokenReview can reject a revoked Pod-bound token. |
+| Network dependency | May need to fetch/refresh JWKS; no TokenReview call. | Must reach Kubernetes API for TokenReview. |
 
-Kubernetes auth có thể có cấu hình public keys ở phía server nhưng cơ chế cốt lõi vẫn là **TokenReview**; không nhầm public key cấu hình trong Kubernetes auth với việc bật một JWT auth method. Nếu yêu cầu xác nhận trạng thái Pod/SA ở từng lần login, JWT auth xác minh chữ ký **không thay thế** được TokenReview.
+Kubernetes auth can have server-side public key configuration options, yet its core mechanism remains **TokenReview**; do not confuse public key settings in Kubernetes auth with enabling a JWT auth method. If confirming live Pod/SA state on each login is required, signature-verifying JWT auth **cannot replace** TokenReview.
 
-## 10. Ma trận kiểm thử JWKS và role
+## 10. JWKS and Role Test Matrix
 
-Kiểm thử trên sandbox có **issuer thực**, JWKS và role đúng. JWT có payload tự dựng nhưng không ký bằng private key tin cậy sẽ thất bại ngay bước chữ ký; không dùng kết quả đó để suy ra role bound audience đã hoạt động.
+Test in a sandbox with a **real issuer**, JWKS, and proper roles. A JWT with a hand-crafted payload not signed by a trusted private key fails immediately at signature verification; do not use that outcome to conclude that role bound-audience checks work.
 
-| Tình huống | Kết quả mong đợi | Tầng |
+| Scenario | Expected result | Layer |
 | --- | --- | --- |
-| JWT của issuer tin cậy, key có trong JWKS, `aud=vault`, `sub` đúng, còn hạn. | Login thành công, nhận Vault token. | Chữ ký, claim, JWT role. |
-| JWT có `kid` mới nhưng Vault chưa tải key tương ứng. | Login mới có thể lỗi tới khi JWKS được cập nhật/refresh. | JWKS fetch/cache. |
-| JWT bị sửa payload sau khi ký. | Từ chối. | Chữ ký. |
-| JWT do private key ngoài trust set ký. | Từ chối. | Chữ ký/key source. |
-| Chữ ký hợp lệ nhưng `iss` khác issuer đã ràng buộc. | Từ chối. | Issuer validation. |
-| Chữ ký hợp lệ nhưng `aud=["other-service"]`. | Từ chối role yêu cầu `vault`. | `bound_audiences`. |
-| Chữ ký hợp lệ nhưng `sub` khác SA. | Từ chối. | `bound_subject`. |
-| JWT quá `exp` hoặc chưa đến `nbf`. | Từ chối. | TTL. |
-| JWKS endpoint lỗi TLS hoặc mất mạng lúc cần tải khóa. | Login có thể lỗi tùy trạng thái cache. | Vault → JWKS. |
-| Login thành công nhưng KV path ngoài policy. | Vault API trả permission denied. | Vault policy. |
-| JWT bound-to-Pod chưa hết `exp`, Pod đã bị xóa. | JWT auth vẫn có thể chấp nhận, không có TokenReview. | Giới hạn revocation. |
+| JWT from trusted issuer, key in JWKS, `aud=vault`, right `sub`, unexpired. | Login succeeds, receives Vault token. | Signature, claims, JWT role. |
+| JWT has new `kid`, but Vault has not fetched the corresponding key yet. | New logins may fail until JWKS updates/refreshes. | JWKS fetch/cache. |
+| JWT payload modified after signing. | Rejected. | Signature. |
+| JWT signed by a private key outside the trust set. | Rejected. | Signature/key source. |
+| Valid signature, but `iss` differs from bound issuer. | Rejected. | Issuer validation. |
+| Valid signature, but `aud=["other-service"]`. | Rejected by role requiring `vault`. | `bound_audiences`. |
+| Valid signature, but `sub` belongs to another SA. | Rejected. | `bound_subject`. |
+| JWT past `exp` or before `nbf`. | Rejected. | TTL. |
+| JWKS endpoint has TLS error or network outage when key fetch is needed. | Login may fail depending on cache state. | Vault → JWKS. |
+| Login succeeds, KV path outside policy. | Vault API returns permission denied. | Vault policy. |
+| Pod-bound JWT not past `exp`, Pod deleted. | JWT auth may still accept it; no TokenReview. | Revocation boundary. |
 
-### Bài kiểm thử signing key rotation
+### Signing Key Rotation Test Lab
 
-1. Cấp JWT thực từ issuer A, đảm bảo JWKS công bố public A và login thành công.
-2. Công bố public B, chuyển việc ký JWT trong sandbox sang private B sau khi Vault đã nhận B.
-3. Kiểm tra login bằng JWT mới do B ký.
-4. Kiểm tra JWT do A ký nhưng chưa hết hạn vẫn có thể login trong giai đoạn cùng tin cậy A và B.
-5. Gỡ A sau khi thời gian chuyển tiếp hoàn tất, kiểm tra hành vi token cũ theo chính sách.
-6. Mô phỏng JWKS URL/CA lỗi rồi phục hồi, quan sát tác động tới các lần login cần fetch khóa.
+1. Issue a real JWT from issuer A, verify JWKS publishes public A, and confirm login succeeds.
+2. Publish public B, then switch JWT signing in the sandbox to private B after Vault has received B.
+3. Verify login with a new JWT signed by B.
+4. Verify an unexpired JWT signed by A can still log in during the overlap window trusting both A and B.
+5. Remove A after the transition window finishes and verify old-token behavior per policy.
+6. Simulate a JWKS URL/CA failure and then recover, observing the impact on logins requiring a key fetch.
 
-Không dùng private key production hoặc JWT thật làm test fixture. Chỉ log **loại lỗi**, request ID, auth mount, key ID sau khi xác định phù hợp về bảo mật và các chỉ số thành công/thất bại; không log toàn bộ JWT, Vault token hoặc nội dung KV.
+Never use production private keys or real JWTs as test fixtures. Log only **error type**, request ID, auth mount, key ID (where security-appropriate), and success/failure counters; never log full JWTs, Vault tokens, or KV contents.
 
-## 11. Chẩn đoán lỗi theo dấu hiệu
+## 11. Diagnosing Errors by Symptom
 
-| Dấu hiệu | Nguyên nhân thường gặp | Hướng xử lý |
+| Symptom | Common cause | Resolution |
 | --- | --- | --- |
-| `failed to verify signature`, không tìm thấy key hoặc `kid` không khớp (thông báo tùy phiên bản) | JWKS chưa có key phù hợp, key mới chưa refresh, sai URL hoặc key cluster khác. | Kiểm tra endpoint tin cậy, key rotation, kết nối. |
-| Lỗi TLS/x509 khi Vault fetch JWKS | `jwks_ca_pem`/`oidc_discovery_ca_pem` sai hoặc chứng chỉ endpoint lỗi. | Cấu hình CA/TLS đúng cho Vault → JWKS. |
-| Issuer mismatch | `iss` khác discovery issuer hoặc `bound_issuer`. | Đối chiếu metadata issuer và config. |
-| Audience mismatch | Projected audience khác `bound_audiences`. | Đối chiếu Pod JWT projection và role, lưu ý Vault 1.17+. |
-| Chữ ký hợp lệ nhưng không dùng được role | `bound_subject`/`bound_claims` sai hoặc role thuộc mount khác. | Kiểm tra `auth/jwt/role/...` và `path` của client. |
-| Login mới lỗi sau signing key rotation | Key mới chưa vào JWKS hoặc static keys của Vault. | Công bố/refresh key trước khi thay signing key. |
-| Login tốt nhưng sau một giờ bị từ chối | JWT Java cache cũ, projected volume qua `subPath`, token hết `exp`. | Dùng supplier đọc file và mount cả thư mục. |
-| Login thành công, KV đọc nhận 403 | Vault token thiếu policy ở `kv/data/...`. | Đối chiếu Vault policy, không sửa issuer/JWKS vô cớ. |
+| `failed to verify signature`, key not found, or `kid` mismatch (message varies by version) | JWKS lacks the matching key, new key not refreshed yet, wrong URL, or key from another cluster. | Check trusted endpoint, key rotation, and connectivity. |
+| TLS/x509 error when Vault fetches JWKS | Wrong `jwks_ca_pem`/`oidc_discovery_ca_pem` or invalid endpoint certificate. | Configure proper CA/TLS for Vault → JWKS. |
+| Issuer mismatch | `iss` differs from discovery issuer or `bound_issuer`. | Compare issuer metadata and config. |
+| Audience mismatch | Projected audience differs from `bound_audiences`. | Compare Pod JWT projection and role; note Vault 1.17+. |
+| Signature valid, yet role cannot be used | Wrong `bound_subject`/`bound_claims` or role lives on another mount. | Check `auth/jwt/role/...` and client `path`. |
+| New logins fail after signing key rotation | New key not yet in JWKS or Vault's static keys. | Publish/refresh the key before rotating the signing key. |
+| Login works initially, rejected after one hour | Java cached stale JWT, projected volume via `subPath`, token past `exp`. | Use a file-reading supplier and mount the entire directory. |
+| Login succeeds, KV read receives 403 | Vault token lacks policy on `kv/data/...`. | Check Vault policy; do not change issuer/JWKS needlessly. |
 
-Lệnh quan sát **không in JWT**:
+Inspection commands **that do not print JWTs**:
 
 ```bash
-# Issuer metadata và public keys Kubernetes công bố.
+# Issuer metadata and public keys published by Kubernetes.
 kubectl get --raw /.well-known/openid-configuration
 kubectl get --raw /openid/v1/jwks
 
-# Cấu hình Vault, cần quyền đọc tương ứng.
+# Vault configuration; requires corresponding read permissions.
 vault auth list
 vault read auth/jwt/config
 vault read auth/jwt/role/orders-jwt-read
 vault policy read orders-read
 
-# Pod đang chạy bằng SA nào, không đọc credential.
+# Which SA the Pod runs with, without reading credentials.
 kubectl -n apps get pod -l app=orders-api \
   -o custom-columns=NAME:.metadata.name,SA:.spec.serviceAccountName
 ```
 
-JWKS gồm **public keys** nên có thể công bố, nhưng phải bảo vệ tính toàn vẹn nguồn và giới hạn metadata nội bộ không cần thiết. JWT của Pod là **credential nhạy cảm**: không đưa lên website decode JWT, log, ticket hoặc CI. Nếu cần kiểm tra JWT có tồn tại trong Pod, dùng phép kiểm tra file có quyền đọc mà không in nội dung.
+A JWKS contains **public keys** and can be published, yet source integrity must be protected and unnecessary internal metadata minimized. A Pod's JWT is a **sensitive credential**: never paste it into JWT decoder websites, logs, tickets, or CI. To check whether a JWT exists inside a Pod, test file readability without printing its contents.
 
-## 12. Câu hỏi tự kiểm tra
+## 12. Self-Check Questions
 
-1. Vì sao Vault không thể tin một JWT chỉ vì `sub` đúng SA và `exp` còn hạn?
-2. JWKS công bố public key có đồng nghĩa ai cũng ký JWT hợp lệ được không?
-3. `kid` có vai trò gì và vì sao `kid` khớp vẫn chưa đủ để cấp quyền?
-4. Khác gì giữa `oidc_discovery_url` và `jwks_url`? Khi nào cần `bound_issuer`?
-5. Vì sao `jwks_pairs` có thể mở rộng trust domain và đôi khi cần tách mounts?
-6. Thứ tự công bố public B, dùng private B và gỡ public A nên như thế nào?
-7. Sau login JWT thành công nhưng `VaultTemplate` đọc KV 403, nên kiểm tra policy hay JWKS trước?
-8. Vì sao JWT auth không biết Pod bị xóa như Kubernetes auth qua TokenReview?
-9. Trên Vault 1.17+, JWT có `aud=["vault"]` nhưng role thiếu `bound_audiences` thì sao?
-10. Tại sao dùng `jwtSupplier(...)` phù hợp hơn một chuỗi JWT đọc một lần ở startup?
+1. Why can Vault not trust a JWT simply because `sub` matches the right SA and `exp` is valid?
+2. Does a JWKS publishing public keys mean anyone can sign a valid JWT?
+3. What role does `kid` play, and why is a matching `kid` still not enough to grant access?
+4. What is the difference between `oidc_discovery_url` and `jwks_url`? When is `bound_issuer` needed?
+5. Why can `jwks_pairs` widen the trust domain and sometimes require separate mounts?
+6. In what order should publishing public B, signing with private B, and removing public A occur?
+7. After a successful JWT login, `VaultTemplate` gets 403 reading KV: should you check policy or JWKS first?
+8. Why does JWT auth not know a Pod was deleted the way Kubernetes auth does via TokenReview?
+9. On Vault 1.17+, what happens if a JWT has `aud=["vault"]` while the role omits `bound_audiences`?
+10. Why is `jwtSupplier(...)` better suited than a JWT string read once at startup?
 
-## 13. Tài liệu chính thức
+## 13. Official Documentation
 
-- [HashiCorp Vault — JWT/OIDC auth method](https://developer.hashicorp.com/vault/docs/auth/jwt): static keys, JWKS, JWKS pairs, OIDC discovery; issuer/algorithm/audience và vận hành.
-- [HashiCorp Vault — JWT auth API](https://developer.hashicorp.com/vault/api-docs/auth/jwt): `oidc_discovery_url`, `jwks_url`, `jwks_pairs`, `jwt_validation_pubkeys`, `bound_issuer`, `jwt_supported_algs`, role.
-- [HashiCorp Vault — Kubernetes as OIDC provider](https://developer.hashicorp.com/vault/docs/auth/jwt/oidc-providers/kubernetes): discovery/JWKS Kubernetes và xác minh ServiceAccount JWT.
-- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): khác biệt TokenReview và giới hạn revocation của JWT auth.
-- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): issuer discovery, JWKS, TokenRequest và projected token.
-- [Kubernetes — Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/): các cờ `--service-account-issuer`, `--service-account-jwks-uri`, `--api-audiences`.
-- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `JwtAuthentication`, `ClientAuthentication` và `SessionManager`.
+- [HashiCorp Vault — JWT/OIDC auth method](https://developer.hashicorp.com/vault/docs/auth/jwt): static keys, JWKS, JWKS pairs, OIDC discovery; issuer/algorithm/audience and operations.
+- [HashiCorp Vault — JWT auth API](https://developer.hashicorp.com/vault/api-docs/auth/jwt): `oidc_discovery_url`, `jwks_url`, `jwks_pairs`, `jwt_validation_pubkeys`, `bound_issuer`, `jwt_supported_algs`, roles.
+- [HashiCorp Vault — Kubernetes as OIDC provider](https://developer.hashicorp.com/vault/docs/auth/jwt/oidc-providers/kubernetes): Kubernetes discovery/JWKS and verifying ServiceAccount JWTs.
+- [HashiCorp Vault — Kubernetes auth method](https://developer.hashicorp.com/vault/docs/auth/kubernetes): TokenReview differences and JWT auth revocation limitations.
+- [Kubernetes — Configure Service Accounts for Pods](https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/): issuer discovery, JWKS, TokenRequest, and projected tokens.
+- [Kubernetes — Authenticating](https://kubernetes.io/docs/reference/access-authn-authz/authentication/): `--service-account-issuer`, `--service-account-jwks-uri`, and `--api-audiences` flags.
+- [Spring Vault — Authentication Methods](https://docs.spring.io/spring-vault/reference/vault/authentication.html): `JwtAuthentication`, `ClientAuthentication`, and `SessionManager`.
 - [Spring Vault — JwtAuthenticationOptions Builder](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/JwtAuthenticationOptions.JwtAuthenticationOptionsBuilder.html): `role`, `path`, `jwtSupplier`.
-- [Spring Vault — JwtAuthentication](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/JwtAuthentication.html): login và constructor theo phiên bản.
+- [Spring Vault — JwtAuthentication](https://docs.spring.io/spring-vault/reference/api/java/org/springframework/vault/authentication/JwtAuthentication.html): login and version-specific constructors.

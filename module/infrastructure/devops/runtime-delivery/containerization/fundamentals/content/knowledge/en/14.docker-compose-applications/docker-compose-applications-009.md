@@ -1,21 +1,21 @@
-# Kết hợp nhiều tệp cấu hình và sử dụng profiles cho tác vụ tùy chọn
+# Combining Multiple Configuration Files and Using Profiles for Optional Tasks
 
-Một ứng dụng nhiều container thường cần cấu hình khác nhau giữa môi trường phát triển, kiểm thử và production. Docker Compose cho phép ghép nhiều tệp Compose theo thứ tự để tạo ra một mô hình triển khai cuối cùng, đồng thời dùng profiles để bật các service chỉ cần trong một số tình huống như migration, seed dữ liệu, debug hoặc kiểm thử. Hiểu đúng thứ tự merge, quy tắc ghi đè, đường dẫn và cách kích hoạt profile giúp cấu hình có thể tái sử dụng mà vẫn dễ kiểm tra.
+A multi-container application often needs different configurations across development, testing, and production environments. Docker Compose allows combining multiple Compose files in order to produce a final deployment model, while using profiles to enable services needed only in certain situations such as migrations, data seeding, debugging, or testing. Understanding merge order, override rules, path resolution, and profile activation keeps configuration reusable yet easy to verify.
 
-Trong module **DEVOPS_CONTAINERIZATION_FUNDAMENTALS**, người học tìm hiểu cách container đóng gói và cô lập ứng dụng qua image, layers, runtime, namespaces và cgroups, đồng thời thực hành xây dựng, phân phối và chạy image, quản lý mạng, lưu trữ, tài nguyên, bảo mật và vòng đời triển khai. Bài này tập trung vào cách Compose hợp nhất nhiều tệp cấu hình và quản lý service tùy chọn bằng profiles trong quy trình phát triển, kiểm thử và vận hành.
+In the **DEVOPS_CONTAINERIZATION_FUNDAMENTALS** module, learners explore how containers package and isolate applications through images, layers, runtimes, namespaces, and cgroups, while practicing building, distributing, and running images, and managing networking, storage, resources, security, and the deployment lifecycle. This lesson focuses on how Compose merges multiple configuration files and manages optional services with profiles across development, testing, and operations.
 
-## 1. Vì sao cần nhiều tệp Compose?
+## 1. Why Are Multiple Compose Files Needed?
 
-Một file Compose duy nhất có thể mô tả toàn bộ ứng dụng, nhưng theo thời gian các môi trường thường có yêu cầu khác nhau:
+A single Compose file can describe an entire application, but over time environments develop distinct requirements:
 
-- **Phát triển:** mount source code, bật hot reload, mở cổng debug và tăng mức log.
-- **Kiểm thử:** chạy test runner, mock service, coverage hoặc database riêng.
-- **Production:** dùng image đã build, policy restart, resource limit, secret và cấu hình mạng phù hợp.
-- **Tác vụ vận hành:** chạy migration, seed dữ liệu, backup, kiểm tra hoặc công cụ debug theo yêu cầu.
+- **Development:** mount source code, enable hot reload, open debug ports, and increase log verbosity.
+- **Testing:** run test runners, mock services, coverage tools, or an isolated database.
+- **Production:** use prebuilt images, restart policies, resource limits, secrets, and appropriate network settings.
+- **Operational tasks:** run migrations, seed data, backups, inspections, or ad-hoc debugging tools.
 
-Nếu sao chép toàn bộ file Compose cho từng môi trường, các cấu hình chung dễ bị lệch nhau. Khi sửa port, health check hoặc volume, người vận hành phải cập nhật nhiều bản sao.
+If you duplicate the entire Compose file for every environment, shared settings easily drift out of sync. When changing a port, health check, or volume, operators must update multiple copies.
 
-Compose hỗ trợ ghép một file nền với các file override:
+Compose supports layering a base file with override files:
 
 ~~~text
 compose.yaml
@@ -27,7 +27,7 @@ compose.yaml
     +---- compose.prod.yaml
     |
     v
-Mô hình Compose cuối cùng
+Final Compose model
     |
     +---- services
     +---- networks
@@ -35,17 +35,17 @@ Mô hình Compose cuối cùng
     +---- configs / secrets
 ~~~
 
-File nền giữ cấu hình dùng chung. File override chỉ mô tả những khác biệt của môi trường hoặc mục đích chạy cụ thể. Khi gọi Compose, thứ tự các file quyết định file nào được áp dụng trước và file nào có quyền ghi đè sau.
+The base file holds shared configuration. Override files describe only the differences for a specific environment or execution purpose. When invoking Compose, file order determines which file is applied first and which overrides later.
 
-## 2. Ghép nhiều file bằng tùy chọn -f
+## 2. Combining Multiple Files with the `-f` Option
 
-Dùng nhiều tùy chọn **-f** để chỉ định các file theo thứ tự:
+Use multiple **-f** options to specify files in order:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml up -d
 ~~~
 
-Compose đọc file đầu tiên làm cấu hình nền, sau đó áp dụng file tiếp theo lên mô hình đã có. Có thể thêm nhiều file:
+Compose reads the first file as the base configuration and then applies subsequent files on top of the existing model. Additional files can be layered:
 
 ~~~bash
 docker compose \
@@ -55,20 +55,20 @@ docker compose \
   up -d
 ~~~
 
-Thứ tự ở đây có ý nghĩa:
+Order matters here:
 
-1. Đọc compose.yaml.
-2. Merge compose.dev.yaml vào mô hình.
-3. Merge compose.local.yaml lên kết quả trước đó.
-4. Thực thi lệnh up với mô hình cuối cùng.
+1. Read `compose.yaml`.
+2. Merge `compose.dev.yaml` into the model.
+3. Merge `compose.local.yaml` on top of the previous result.
+4. Execute `up` with the final model.
 
-File được chỉ định sau có thể thay thế một số giá trị của file trước, bổ sung cấu hình hoặc thêm service mới. Nếu đảo thứ tự file, kết quả có thể khác.
+Later files can replace certain values from earlier files, supplement settings, or add new services. Reversing the file order can produce a different result.
 
-Nên ghi thứ tự file rõ ràng trong script, Makefile hoặc tài liệu triển khai. Tránh để mỗi thành viên tự ghép file theo cách khác nhau vì có thể tạo ra môi trường chạy không giống nhau.
+Codify the exact file order in scripts, a Makefile, or deployment docs. Avoid letting team members assemble files manually in ad-hoc ways that produce inconsistent runtime environments.
 
-## 3. Ví dụ cấu trúc file nền và file override
+## 3. Example Base and Override File Structure
 
-Giả sử ứng dụng có API và PostgreSQL. File nền khai báo cấu hình chung:
+Suppose an application has an API and PostgreSQL. The base file declares shared settings:
 
 ~~~yaml
 services:
@@ -110,7 +110,7 @@ volumes:
   db-data:
 ~~~
 
-File phát triển có thể thay image/build target, mount source và bật log chi tiết:
+The development file can switch the image/build target, mount source code, and enable verbose logging:
 
 ~~~yaml
 services:
@@ -125,7 +125,7 @@ services:
     command: ["./scripts/dev-server"]
 ~~~
 
-Chạy môi trường phát triển:
+Run the development environment:
 
 ~~~bash
 docker compose \
@@ -134,21 +134,21 @@ docker compose \
   up --build
 ~~~
 
-File nền vẫn mô tả các service và phụ thuộc chung. File dev chỉ thay đổi phần cần thiết cho workflow phát triển.
+The base file continues to define shared services and dependencies. The dev file changes only what is needed for the development workflow.
 
-## 4. Quy tắc merge của Compose
+## 4. Compose Merge Rules
 
-Compose không đơn giản thay toàn bộ service bằng nội dung của file sau. Cách merge phụ thuộc kiểu dữ liệu:
+Compose does not simply replace an entire service with the contents of a later file. Merge behavior depends on the data type:
 
-| Kiểu cấu hình | Hành vi thường gặp |
+| Configuration Type | Typical Behavior |
 |---|---|
-| Mapping như environment, labels, deploy.resources | Merge theo key; key ở file sau có thể ghi đè giá trị cùng key |
-| Scalar như image, command, working_dir | Giá trị file sau thay giá trị trước |
-| Sequence như một số danh sách command/entrypoint hoặc danh sách cấu hình | Thường nối thêm phần tử theo quy tắc của Compose |
-| Các phần tử có khóa duy nhất như volumes, secrets, configs và ports | Có quy tắc merge theo thuộc tính định danh của từng phần tử |
-| Service mới | Được bổ sung vào mô hình cuối cùng |
+| Mappings such as `environment`, `labels`, `deploy.resources` | Merged by key; keys in later files can override matching keys |
+| Scalars such as `image`, `command`, `working_dir` | Value in later file replaces earlier value |
+| Sequences such as certain `command`/`entrypoint` lists or config lists | Typically append items per Compose rules |
+| Keyed items such as `volumes`, `secrets`, `configs`, and `ports` | Merged according to each item's identifying attribute |
+| New service | Added to the final model |
 
-Ví dụ file nền:
+Example base file:
 
 ~~~yaml
 services:
@@ -159,7 +159,7 @@ services:
     command: ["./server"]
 ~~~
 
-File override:
+Override file:
 
 ~~~yaml
 services:
@@ -170,18 +170,18 @@ services:
     command: ["./server", "--dev"]
 ~~~
 
-Environment được merge theo key: LOG_LEVEL thành debug, FEATURE_A vẫn còn và FEATURE_B được thêm. Command là thuộc tính được thay theo quy tắc của Compose, nên cần kiểm tra mô hình kết quả thay vì đoán.
+`environment` merges by key: `LOG_LEVEL` becomes `debug`, `FEATURE_A` remains, and `FEATURE_B` is added. `command` is replaced according to Compose's rules, so always inspect the rendered model rather than guessing.
 
-Với ports, volumes và các mục có khóa định danh, hành vi merge có thể không giống cách nối list thông thường. Ví dụ hai port có cùng thuộc tính định danh có thể được merge/ghi đè theo quy tắc riêng. Nếu mục tiêu là thay hoàn toàn danh sách, hãy dùng cơ chế reset/override được phiên bản Compose hỗ trợ hoặc thiết kế file nền để không khai báo giá trị cần thay thế.
+For `ports`, `volumes`, and keyed elements, merge behavior may not match simple list concatenation. For instance, two ports sharing the same identifying attributes can be merged or overridden under specific rules. When the goal is to replace a list outright, use the reset/override mechanism supported by your Compose version or omit the value from the base file.
 
-## 5. Dùng !reset và !override khi cần thay thế rõ ràng
+## 5. Using `!reset` and `!override` for Explicit Replacement
 
-Một số phiên bản Docker Compose hỗ trợ YAML tags **!reset** và **!override** để điều khiển merge:
+Some Docker Compose versions support the YAML tags **!reset** and **!override** to control merging:
 
-- **!reset:** đặt thuộc tính về giá trị rỗng/mặc định của nó.
-- **!override:** thay thế hoàn toàn giá trị từ file trước bằng giá trị mới, thay vì áp dụng quy tắc merge thông thường.
+- **!reset:** resets the attribute to its empty/default value.
+- **!override:** completely replaces the value from earlier files with the new value instead of applying normal merge rules.
 
-Ví dụ muốn bỏ danh sách port được khai báo trong file nền:
+Example removing a port list declared in the base file:
 
 ~~~yaml
 services:
@@ -189,7 +189,7 @@ services:
     ports: !reset []
 ~~~
 
-Ví dụ muốn thay toàn bộ danh sách port:
+Example replacing an entire port list:
 
 ~~~yaml
 services:
@@ -198,15 +198,15 @@ services:
       - "127.0.0.1:8081:8080"
 ~~~
 
-Các tag này cần phiên bản Docker Compose hỗ trợ; kiểm tra phiên bản trước khi dùng trong pipeline hoặc môi trường của nhóm. Nếu cần tương thích rộng với nhiều phiên bản, cân nhắc tổ chức cấu hình nền/override để tránh phụ thuộc tag mới.
+These tags require a supporting Docker Compose version; check your version before using them in pipelines or shared team environments. If broad compatibility across versions is needed, consider structuring base/override files to avoid relying on newer tags.
 
-Không dùng !reset hoặc !override chỉ để làm file override ngắn hơn. Hãy dùng khi thật sự muốn loại bỏ hoặc thay thế toàn bộ giá trị đã kế thừa.
+Do not use `!reset` or `!override` merely to shorten an override file. Use them when you genuinely need to discard or completely replace inherited values.
 
-## 6. Đường dẫn được phân giải theo file Compose gốc
+## 6. Paths Are Resolved Relative to the Base Compose File
 
-Khi ghép nhiều file, đường dẫn tương đối thường được phân giải theo thư mục gốc của file Compose đầu tiên được chỉ định, không phải theo vị trí của từng file override.
+When combining multiple files, relative paths are typically resolved against the directory of the first specified Compose file, not the location of each override file.
 
-Ví dụ:
+Example:
 
 ~~~text
 project/
@@ -216,7 +216,7 @@ project/
   data/
 ~~~
 
-Trong compose.dev.yaml:
+In `compose.dev.yaml`:
 
 ~~~yaml
 services:
@@ -226,15 +226,15 @@ services:
       - ./data:/app/data
 ~~~
 
-Khi chạy:
+When running:
 
 ~~~bash
 docker compose -f project/compose.yaml -f project/compose.dev.yaml up
 ~~~
 
-Các đường dẫn ./config và ./data được tính theo project base path của file Compose đầu tiên, tức thư mục project trong ví dụ. Không mặc định rằng đường dẫn trong file override luôn tương đối với thư mục chứa file override.
+`./config` and `./data` are resolved relative to the project base path of the first Compose file—namely the `project` directory in this example. Never assume paths inside an override file are always relative to that override file's own directory.
 
-Có thể dùng **--project-directory** để chỉ định thư mục project base khi cần:
+You can pass **--project-directory** to specify the project base directory explicitly when needed:
 
 ~~~bash
 docker compose \
@@ -244,23 +244,23 @@ docker compose \
   config
 ~~~
 
-Kiểm tra đường dẫn sau khi Compose render cấu hình, đặc biệt với bind mount, env_file, build context và Dockerfile.
+Inspect paths after Compose renders the configuration, especially for bind mounts, `env_file`, build contexts, and Dockerfiles.
 
-## 7. Biến môi trường cho nội suy và env_file của service
+## 7. Environment Variables for Interpolation vs. Service `env_file`
 
-Compose có hai khái niệm thường bị nhầm:
+Compose has two frequently confused concepts:
 
-- **File .env hoặc --env-file:** cung cấp biến để Compose nội suy giá trị trong file Compose.
-- **Thuộc tính env_file của service:** đưa các biến từ file vào môi trường của container.
+- **`.env` file or `--env-file`:** provides variables for Compose to interpolate values within Compose files.
+- **Service `env_file` attribute:** injects variables from files into the container's environment.
 
-Ví dụ file .env:
+Example `.env` file:
 
 ~~~dotenv
 IMAGE_TAG=1.4.2
 HOST_PORT=8080
 ~~~
 
-File Compose:
+Compose file:
 
 ~~~yaml
 services:
@@ -270,9 +270,9 @@ services:
       - "$HOST_PORT:8080"
 ~~~
 
-Các giá trị được dùng khi Compose nội suy mô hình. Không nên mặc định rằng mọi biến trong .env sẽ tự động xuất hiện trong environment của container.
+These values are used when Compose interpolates the model. Do not assume variables in `.env` automatically appear inside the container's environment.
 
-Muốn đưa biến vào container, khai báo:
+To pass variables into a container, declare:
 
 ~~~yaml
 services:
@@ -282,9 +282,9 @@ services:
       - ./env/api.env
 ~~~
 
-Nếu một biến được khai báo trong nhiều file env_file, giá trị ở file được liệt kê sau có thể ghi đè giá trị trước theo quy tắc của Compose. Giá trị khai báo trực tiếp trong environment có độ ưu tiên cao hơn env_file.
+If a variable is declared in multiple `env_file` entries, values in later files can override earlier ones per Compose rules. Values declared directly in `environment` take precedence over `env_file`.
 
-Shell environment của tiến trình gọi Compose cũng có thể ảnh hưởng nội suy. Khi cần kết quả tái lập, kiểm soát biến môi trường đầu vào và chỉ định file env rõ ràng:
+The shell environment of the process invoking Compose can also affect interpolation. For reproducible results, control input environment variables and specify env files explicitly:
 
 ~~~bash
 docker compose \
@@ -294,11 +294,11 @@ docker compose \
   config
 ~~~
 
-Không đưa mật khẩu, token hoặc private key vào file .env được commit. Dùng secret mechanism phù hợp cho dữ liệu nhạy cảm.
+Do not store passwords, tokens, or private keys in committed `.env` files. Use an appropriate secret mechanism for sensitive data.
 
-## 8. Xem mô hình cuối cùng bằng docker compose config
+## 8. Viewing the Final Model with `docker compose config`
 
-Trước khi chạy stack, hãy render mô hình cuối cùng:
+Before starting the stack, render the final model:
 
 ~~~bash
 docker compose \
@@ -307,15 +307,15 @@ docker compose \
   config
 ~~~
 
-Lệnh này giúp kiểm tra:
+This helps verify:
 
-- File YAML có hợp lệ và các trường có đúng cấu trúc không.
-- Các file đã được merge theo đúng thứ tự chưa.
-- Biến nội suy có được thay bằng giá trị mong muốn không.
-- Đường dẫn build context, env_file và bind mount đã được phân giải ra sao.
-- Port, volume, network, dependency và profile có đúng không.
+- Whether YAML is valid and fields are properly structured.
+- Whether files merged in the intended order.
+- Whether interpolated variables resolved to expected values.
+- How build context, `env_file`, and bind mount paths resolved.
+- Whether ports, volumes, networks, dependencies, and profiles are correct.
 
-Các tùy chọn hữu ích:
+Useful flags:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.dev.yaml config -q
@@ -323,26 +323,26 @@ docker compose -f compose.yaml -f compose.dev.yaml config --services
 docker compose -f compose.yaml -f compose.dev.yaml config --profiles
 ~~~
 
-Tùy chọn -q kiểm tra cấu hình mà không in toàn bộ mô hình. --services liệt kê service; --profiles liệt kê profile được khai báo. Cấu hình render có thể chứa giá trị đã nội suy, kể cả dữ liệu nhạy cảm nếu người vận hành đưa secret vào biến; không chia sẻ output nguyên vẹn lên log hoặc ticket công khai.
+`-q` validates configuration without printing the entire model. `--services` lists services; `--profiles` lists declared profiles. Rendered configurations can contain interpolated values, including sensitive data if operators placed secrets in variables; never share raw output in public logs or tickets.
 
-## 9. Profiles giải quyết vấn đề gì?
+## 9. What Problems Do Profiles Solve?
 
-Profiles cho phép đánh dấu một số service là tùy chọn. Service không khai báo profiles luôn được đưa vào mô hình chạy mặc định. Service có profiles chỉ được bật khi profile tương ứng được kích hoạt hoặc khi được nhắm mục tiêu trực tiếp theo quy tắc của lệnh Compose.
+Profiles allow marking certain services as optional. Services without `profiles` are always included in the default runtime model. Services with `profiles` are enabled only when a matching profile is activated or when targeted directly according to Compose command rules.
 
-Các tác vụ phù hợp với profiles:
+Tasks suited for profiles:
 
-- Migration database.
-- Seed dữ liệu thử nghiệm.
-- Debugger hoặc admin UI.
-- Test runner và công cụ kiểm thử tích hợp.
-- Công cụ backup, kiểm tra hoặc maintenance.
-- Monitoring phụ trợ chỉ dùng ở một số môi trường.
+- Database migrations.
+- Test data seeding.
+- Debuggers or admin UIs.
+- Test runners and integration test tools.
+- Backup, inspection, or maintenance utilities.
+- Auxiliary monitoring used only in specific environments.
 
-Profiles không phải cách thay thế file override. Override thay đổi cấu hình của service hoặc project theo môi trường; profiles điều khiển service tùy chọn nào được tham gia một lần chạy.
+Profiles do not replace override files. Overrides adjust service or project configuration by environment; profiles control which optional services participate in a given run.
 
-## 10. Khai báo profile cho service tùy chọn
+## 10. Declaring a Profile for an Optional Service
 
-Ví dụ service migration:
+Example migration service:
 
 ~~~yaml
 services:
@@ -370,69 +370,69 @@ services:
         condition: service_healthy
 ~~~
 
-Khi chạy stack bình thường:
+When starting the stack normally:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Các service api và db được khởi chạy; migrate không tự chạy vì profile maintenance chưa được kích hoạt.
+`api` and `db` are started; `migrate` does not run automatically because the `maintenance` profile is not active.
 
-Khi cần migration:
+When a migration is needed:
 
 ~~~bash
 docker compose --profile maintenance run --rm migrate
 ~~~
 
-Lệnh này chạy tác vụ migration theo profile maintenance. Sau khi hoàn tất, container one-off được xóa nhờ --rm; các service dependency cần thiết có thể được khởi chạy theo mô hình Compose.
+This runs the migration task under the `maintenance` profile. Once finished, the one-off container is removed by `--rm`; required dependent services can be started according to the Compose model.
 
-Tách migration thành service tùy chọn giúp tránh chạy migration ngoài ý muốn mỗi lần khởi động toàn bộ ứng dụng. Tuy nhiên, quy trình release cần quy định rõ khi nào migration được chạy, ai chịu trách nhiệm và cách xử lý khi migration thất bại.
+Separating migrations into an optional service prevents running migrations accidentally every time the whole application starts. Still, release procedures must clearly govern when migrations run, who owns them, and how failures are handled.
 
-## 11. Kích hoạt profiles bằng CLI và environment
+## 11. Activating Profiles via CLI and Environment
 
-Có thể bật một hoặc nhiều profile:
+You can enable one or multiple profiles:
 
 ~~~bash
 docker compose --profile debug up -d
 docker compose --profile debug --profile maintenance up
 ~~~
 
-Hoặc dùng biến môi trường **COMPOSE_PROFILES**:
+Or use the **COMPOSE_PROFILES** environment variable:
 
 ~~~bash
 COMPOSE_PROFILES=debug,maintenance docker compose up
 ~~~
 
-Trên PowerShell:
+In PowerShell:
 
 ~~~powershell
 $env:COMPOSE_PROFILES = "debug,maintenance"
 docker compose up
 ~~~
 
-Profile được kích hoạt ở cấp lệnh Compose. Nếu dùng nhiều terminal hoặc script, hãy kiểm tra biến COMPOSE_PROFILES để tránh vô tình bật thêm service.
+Profiles are activated at the Compose command level. When working across multiple terminals or scripts, check `COMPOSE_PROFILES` to avoid inadvertently enabling extra services.
 
-Có thể dùng wildcard để kích hoạt mọi profile:
+You can use a wildcard to activate all profiles:
 
 ~~~bash
 docker compose --profile "*" config
 ~~~
 
-Kích hoạt tất cả profile hữu ích khi kiểm tra mô hình đầy đủ, nhưng không nên dùng mặc định trong production vì có thể bật debugger, test runner hoặc công cụ maintenance không cần thiết.
+Enabling all profiles is helpful when inspecting the complete model, but should not be used by default in production because it could start debuggers, test runners, or unnecessary maintenance tools.
 
-## 12. Service không có profile và service có profile
+## 12. Services Without Profiles vs. Services with Profiles
 
-Quy tắc tổng quát:
+General rules:
 
-| Cấu hình service | Hành vi mặc định |
+| Service Configuration | Default Behavior |
 |---|---|
-| Không khai báo profiles | Được bật khi chạy project |
-| Có profiles: [debug] | Chỉ được bật khi profile debug được kích hoạt hoặc service được nhắm mục tiêu trực tiếp theo lệnh phù hợp |
-| Có nhiều profile | Được bật khi ít nhất một profile trong danh sách được kích hoạt |
-| Service dependency không có profile | Có thể được khởi chạy khi service tùy chọn cần nó |
-| Service dependency có profile riêng chưa bật | Cần kích hoạt profile tương ứng hoặc thiết kế lại dependency để mô hình hợp lệ |
+| No `profiles` declared | Enabled when running the project |
+| Has `profiles: [debug]` | Enabled only when profile `debug` is active or the service is directly targeted by an eligible command |
+| Has multiple profiles | Enabled when at least one listed profile is active |
+| Dependent service has no profile | Can be started when an optional service needs it |
+| Dependency service has an inactive profile | Must activate the matching profile or redesign the dependency for the model to be valid |
 
-Ví dụ service debug:
+Example debug service:
 
 ~~~yaml
 services:
@@ -447,23 +447,23 @@ services:
       - "127.0.0.1:8081:8080"
 ~~~
 
-Chạy mặc định không bật adminer:
+Default startup leaves `adminer` off:
 
 ~~~bash
 docker compose up -d
 ~~~
 
-Bật công cụ debug khi cần:
+Enable the debug tool when needed:
 
 ~~~bash
 docker compose --profile debug up -d
 ~~~
 
-Nên giới hạn cổng debug vào loopback khi chỉ dùng trên máy local. Không bật service quản trị hoặc debug công khai trên production nếu không có kiểm soát truy cập phù hợp.
+Restrict debug ports to loopback when used only on a local machine. Never expose admin or debug services publicly in production without proper access controls.
 
-## 13. Kết hợp nhiều file với profiles
+## 13. Combining Multiple Files with Profiles
 
-Hai cơ chế có thể dùng cùng lúc:
+Both mechanisms can be used together:
 
 ~~~bash
 docker compose \
@@ -473,19 +473,19 @@ docker compose \
   up -d
 ~~~
 
-Trong ví dụ:
+In this example:
 
-- compose.yaml cung cấp service và cấu hình nền.
-- compose.dev.yaml thay đổi cấu hình cho phát triển.
-- profile debug bật service debug đã được khai báo trong mô hình hợp nhất.
+- `compose.yaml` provides base services and settings.
+- `compose.dev.yaml` overrides configuration for development.
+- The `debug` profile enables the debug service declared in the merged model.
 
-Profile không phải một file cấu hình độc lập. Một service có thể được khai báo trong file nền rồi được bổ sung hoặc điều chỉnh trong override file; cuối cùng profile của service quyết định điều kiện bật service đó.
+A profile is not a standalone configuration file. A service can be declared in the base file and extended or adjusted in an override file; ultimately the service's `profiles` list determines when it is enabled.
 
-Nếu file override thêm một service mới có profile, service đó không tự chạy trong lần up thông thường. Ngược lại, nếu file override thay đổi một service không có profile thành có profile, hành vi mặc định của stack có thể thay đổi đáng kể. Hãy kiểm tra mô hình cuối cùng bằng config.
+If an override file adds a new service with a profile, that service does not start during a normal `up`. Conversely, if an override changes a profile-less service to have a profile, default stack behavior can change substantially. Always check the final model with `config`.
 
-## 14. Tổ chức file cho môi trường phát triển và production
+## 14. Organizing Files for Development and Production
 
-Một cấu trúc dự án có thể như sau:
+A project structure might look like:
 
 ~~~text
 project/
@@ -502,35 +502,35 @@ project/
     seed.sh
 ~~~
 
-Vai trò gợi ý:
+Suggested roles:
 
-| File | Nội dung |
+| File | Contents |
 |---|---|
-| compose.yaml | Service cốt lõi, network, volume và health check dùng chung |
-| compose.dev.yaml | Bind mount source, build target dev, port debug, log chi tiết |
-| compose.test.yaml | Test runner, dependency giả lập và cấu hình test |
-| compose.prod.yaml | Image release, restart policy, resource và cấu hình production |
-| compose.tools.yaml | Service công cụ tùy chọn, thường kết hợp profiles |
-| env/*.env.example | Mẫu biến không nhạy cảm cho từng môi trường |
+| `compose.yaml` | Core services, networks, volumes, and shared health checks |
+| `compose.dev.yaml` | Source bind mounts, dev build targets, debug ports, verbose logs |
+| `compose.test.yaml` | Test runners, mock dependencies, and test settings |
+| `compose.prod.yaml` | Release images, restart policies, resource limits, and production settings |
+| `compose.tools.yaml` | Optional utility services, usually paired with profiles |
+| `env/*.env.example` | Non-sensitive variable templates per environment |
 
-Không cần tạo một file cho mọi biến thể nhỏ. Quá nhiều override làm khó hiểu thứ tự merge và tăng khả năng cấu hình bị trôi. Chỉ tách file khi có ranh giới môi trường hoặc mục đích sử dụng rõ ràng.
+Do not create a file for every minor variation. Too many overrides obscure merge order and increase configuration drift. Split files only along clear environmental or operational boundaries.
 
-## 15. Chọn tên project và quản lý tài nguyên theo môi trường
+## 15. Choosing Project Names and Managing Resources by Environment
 
-Compose dùng project name để nhóm container, network và volume. Khi chạy cùng file ở nhiều môi trường, project name khác nhau giúp tránh xung đột tài nguyên:
+Compose uses the project name to group containers, networks, and volumes. When running the same files across environments, distinct project names avoid resource conflicts:
 
 ~~~bash
 docker compose -p app-dev -f compose.yaml -f compose.dev.yaml up -d
 docker compose -p app-test -f compose.yaml -f compose.test.yaml up -d
 ~~~
 
-Có thể chọn project name bằng tùy chọn -p, biến COMPOSE_PROJECT_NAME hoặc cấu hình name trong project theo quy tắc Compose. Thứ tự ưu tiên cụ thể phụ thuộc cách đặt tên và CLI; dùng -p rõ ràng trong script thường dễ kiểm soát.
+You can set the project name with `-p`, `COMPOSE_PROJECT_NAME`, or the project's `name` attribute per Compose rules. Exact precedence depends on naming source and CLI; passing `-p` explicitly in scripts is typically easiest to control.
 
-Khi project name khác nhau, tên resource do Compose tạo có thể được prefix khác nhau. Named volume và network dùng chung external resource cần được khai báo có chủ đích, tránh vô tình tạo bản sao riêng hoặc xóa nhầm tài nguyên đang dùng.
+When project names differ, Compose-created resource names receive different prefixes. Named volumes and networks referencing shared external resources must be declared deliberately to avoid accidentally creating separate copies or deleting active resources.
 
-## 16. Chạy tác vụ migration, seed và test theo nhu cầu
+## 16. Running Migrations, Seeds, and Tests on Demand
 
-Profiles đặc biệt hữu ích cho tác vụ không nên chạy mỗi lần up:
+Profiles are especially suited for tasks that should not run on every `up`:
 
 ~~~yaml
 services:
@@ -559,29 +559,29 @@ services:
       - db
 ~~~
 
-Chạy migration:
+Run migration:
 
 ~~~bash
 docker compose --profile maintenance run --rm migrate
 ~~~
 
-Chạy seed:
+Run seed:
 
 ~~~bash
 docker compose --profile maintenance run --rm seed
 ~~~
 
-Chạy integration test:
+Run integration tests:
 
 ~~~bash
 docker compose --profile test run --rm integration-test
 ~~~
 
-Nếu service migration và seed cùng profile maintenance, lệnh bật profile rồi up toàn bộ có thể khởi chạy cả hai service. Khi chỉ muốn một tác vụ, nhắm trực tiếp service bằng run hoặc dùng một profile riêng cho mỗi nhóm tác vụ. Cân nhắc idempotency để chạy lại không tạo dữ liệu trùng hoặc làm hỏng trạng thái.
+If `migrate` and `seed` share the `maintenance` profile, enabling that profile and running `up` for the whole stack can start both services. When only one task is desired, target the service directly with `run` or assign separate profiles per task group. Design for idempotency so rerunning does not create duplicate data or corrupt state.
 
-## 17. Quy trình kiểm tra trước khi triển khai
+## 17. Pre-Deployment Verification Workflow
 
-Một quy trình an toàn nên render cấu hình trước:
+A safe workflow renders configuration first:
 
 ~~~bash
 docker compose \
@@ -592,7 +592,7 @@ docker compose \
   config -q
 ~~~
 
-Liệt kê service và profile:
+List services and profiles:
 
 ~~~bash
 docker compose \
@@ -606,7 +606,7 @@ docker compose \
   config --profiles
 ~~~
 
-Sau khi xác nhận cấu hình:
+After confirming configuration:
 
 ~~~bash
 docker compose \
@@ -617,7 +617,7 @@ docker compose \
   up -d
 ~~~
 
-Khi cần chạy maintenance:
+When maintenance is needed:
 
 ~~~bash
 docker compose \
@@ -629,82 +629,82 @@ docker compose \
   run --rm migrate
 ~~~
 
-Giữ nhất quán project name, file list và env file giữa các lệnh. Nếu chạy migration bằng một project name khác, service có thể kết nối vào database hoặc volume khác ngoài dự kiến.
+Keep the project name, file list, and env file consistent across commands. Running a migration with a different project name may connect the task to an unexpected database or volume.
 
-## 18. Kiểm tra trạng thái sau khi chạy
+## 18. Checking Status After Running
 
-Xem service:
+List services:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.prod.yaml ps
 ~~~
 
-Xem log:
+View logs:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.prod.yaml logs --tail=100 api
 ~~~
 
-Xem các service được cấu hình:
+List configured services:
 
 ~~~bash
 docker compose -f compose.yaml -f compose.prod.yaml config --services
 ~~~
 
-Nếu một service profile không xuất hiện trong lần chạy mặc định, đó có thể là hành vi đúng. Khi service cần thiết không được tạo, kiểm tra profile đã bật chưa, service có được khai báo trong file đang dùng không và dependency có profile riêng hay không.
+If a profiled service does not appear in a default run, that may be the expected behavior. When an expected service was not created, check whether its profile is active, whether the service is declared in the active files, and whether its dependencies carry separate profiles.
 
-Service chạy một lần như migration có thể kết thúc với trạng thái exited sau khi hoàn thành thành công. Đây không nhất thiết là lỗi; kiểm tra exit code và log của tác vụ.
+One-off services like migrations can finish in an exited state after succeeding. That is not necessarily an error; inspect the exit code and task logs.
 
-## 19. Lỗi thường gặp khi merge file và dùng profiles
+## 19. Common Pitfalls When Merging Files and Using Profiles
 
-| Hiện tượng | Nguyên nhân có thể | Hướng xử lý |
+| Symptom | Possible Cause | Resolution |
 |---|---|---|
-| Giá trị override không như mong đợi | Thứ tự -f bị đảo hoặc quy tắc merge không phải thay toàn bộ | Kiểm tra lệnh và output của compose config |
-| Port bị giữ thêm thay vì thay thế | Danh sách ports được merge theo quy tắc phần tử có khóa | Dùng !override nếu phiên bản hỗ trợ hoặc điều chỉnh file nền |
-| Bind mount trỏ sai thư mục | Đường dẫn tương đối được tính theo file Compose gốc | Kiểm tra config đã render và project directory |
-| Biến nội suy rỗng | Thiếu biến shell/.env hoặc chọn sai --env-file | Kiểm tra đầu vào nội suy và dùng config |
-| Biến có trong .env nhưng container không thấy | Nhầm file nội suy với env_file của service | Khai báo environment/env_file rõ ràng |
-| Service tùy chọn không chạy | Profile chưa được kích hoạt | Thêm --profile hoặc COMPOSE_PROFILES |
-| Debug tool vô tình chạy trên production | Profile bị bật trong environment/script dùng chung | Kiểm tra COMPOSE_PROFILES và giới hạn file triển khai |
-| Dependency không khởi động | Dependency có profile riêng chưa được kích hoạt hoặc điều kiện health chưa đạt | Kiểm tra graph dependency và profile |
-| Migration chạy nhiều lần | Tác vụ nằm trong profile được bật cùng toàn bộ service | Dùng run nhắm service, bảo đảm idempotency |
-| Hai môi trường dùng chung volume ngoài ý muốn | Project name hoặc external volume cấu hình sai | Kiểm tra project name và volume inspect |
-| Compose version không nhận !override | CLI plugin cũ | Nâng cấp Compose hoặc dùng cấu trúc tương thích |
+| Override value not as expected | `-f` order was swapped or merge rules do not replace outright | Inspect the command and `compose config` output |
+| Port added instead of replaced | `ports` list merges according to keyed item rules | Use `!override` if supported or adjust the base file |
+| Bind mount points to wrong directory | Relative paths resolve from the base Compose file | Check rendered `config` and `--project-directory` |
+| Interpolated variable is empty | Missing shell/`.env` variable or wrong `--env-file` | Check interpolation inputs and run `config` |
+| Variable in `.env` missing in container | Confused interpolation file with service `env_file` | Declare `environment`/`env_file` explicitly |
+| Optional service does not start | Profile not activated | Pass `--profile` or set `COMPOSE_PROFILES` |
+| Debug tool runs accidentally in production | Profile enabled in shared environment/script | Check `COMPOSE_PROFILES` and restrict deployment files |
+| Dependency fails to start | Dependency has its own inactive profile or unmet health condition | Inspect dependency graph and profiles |
+| Migration runs multiple times | Task belongs to a profile enabled alongside all services | Use `run` targeting the service; ensure idempotency |
+| Two environments share a volume unintentionally | Misconfigured project name or external volume | Check project name and `volume inspect` |
+| Compose version rejects `!override` | Older CLI plugin | Upgrade Compose or use a compatible structure |
 
-## 20. Bảo vệ dữ liệu nhạy cảm trong nhiều file cấu hình
+## 20. Protecting Sensitive Data Across Multiple Config Files
 
-Nhiều file Compose không phải cơ chế bảo vệ secret. Nếu file override chứa password hoặc token, người có quyền đọc file vẫn có thể lấy được dữ liệu đó.
+Having multiple Compose files is not a secret protection mechanism. If an override file contains passwords or tokens, anyone with read access to the file can retrieve them.
 
-Nên:
+Best practices:
 
-- Commit file Compose và file env mẫu không chứa bí mật.
-- Đưa file env thật vào .gitignore và giới hạn quyền đọc.
-- Không đưa secret vào image build, ARG hoặc layer.
-- Dùng Compose secrets hoặc secret manager phù hợp với nền tảng.
-- Tránh in output config đã nội suy vào log công khai.
-- Không dùng profile như ranh giới bảo mật; profile chỉ điều khiển service được bật.
-- Giới hạn port của công cụ debug và admin vào loopback hoặc mạng quản trị.
-- Kiểm tra cấu hình cuối cùng trước khi chạy trên production.
+- Commit Compose files and example env templates without secrets.
+- Add real env files to `.gitignore` and restrict read permissions.
+- Never bake secrets into image builds, `ARG`, or layers.
+- Use Compose secrets or a platform-appropriate secret manager.
+- Avoid printing interpolated `config` output into public logs.
+- Do not treat profiles as a security boundary; profiles only control which services are enabled.
+- Restrict debug and admin tool ports to loopback or administrative networks.
+- Validate the final configuration before running in production.
 
-## 21. Checklist thiết kế nhiều file và profiles
+## 21. Checklist for Designing Multiple Files and Profiles
 
-Trước khi chia sẻ hoặc triển khai Compose project, hãy xác nhận:
+Before sharing or deploying a Compose project, confirm:
 
-- File nền chứa service và tài nguyên cốt lõi dùng chung.
-- Mỗi override có mục đích rõ ràng: dev, test, production hoặc local.
-- Thứ tự file -f được ghi cố định trong script/runbook.
-- Quy tắc merge của scalar, mapping và sequence đã được kiểm tra.
-- Đường dẫn tương đối được phân giải đúng theo project base.
-- Biến nội suy và environment của container được phân biệt rõ.
-- File env chứa secret không bị commit hoặc in ra log.
-- Service không có profile chỉ gồm workload cần chạy mặc định.
-- Migration, seed, debug và test runner được gắn profile phù hợp.
-- Dependency của service profile được khai báo và kích hoạt đúng.
-- Profile debug/maintenance không bị bật ngoài ý muốn trên production.
-- Project name và external volume/network được kiểm soát giữa môi trường.
-- docker compose config -q và config output đã được kiểm tra.
-- Quy trình chạy tác vụ một lần có kiểm tra exit code và idempotency.
+- The base file holds shared core services and resources.
+- Each override has a clear purpose: dev, test, production, or local.
+- `-f` file order is codified in scripts/runbooks.
+- Merge rules for scalars, mappings, and sequences have been verified.
+- Relative paths resolve accurately against the project base.
+- Interpolation variables and container environment variables are clearly separated.
+- Env files containing secrets are never committed or logged.
+- Services without profiles comprise only workloads meant to run by default.
+- Migrations, seeds, debuggers, and test runners carry appropriate profiles.
+- Dependencies of profiled services are declared and activated properly.
+- Debug/maintenance profiles are not accidentally enabled in production.
+- Project names and external volumes/networks are controlled across environments.
+- `docker compose config -q` and `config` output have been verified.
+- One-off task workflows check exit codes and idempotency.
 
-## Kết luận
+## Conclusion
 
-Compose hỗ trợ kết hợp nhiều file bằng các tùy chọn -f theo thứ tự từ cấu hình nền đến override. Quy tắc merge phụ thuộc kiểu thuộc tính, vì vậy cần render mô hình cuối cùng bằng docker compose config để xác nhận giá trị, đường dẫn và biến nội suy. Profiles cho phép giữ các service như migration, seed, debug và test ở trạng thái tùy chọn cho đến khi được kích hoạt. Dùng file nền cho cấu hình chung, override cho khác biệt môi trường và profiles cho service theo nhu cầu giúp Compose project dễ tái sử dụng, kiểm tra và vận hành hơn.
+Compose supports combining multiple files with `-f` options ordered from base configuration to overrides. Merge behavior depends on attribute type, so always render the final model with `docker compose config` to confirm values, paths, and interpolated variables. Profiles allow keeping services such as migrations, seeds, debug tools, and test runners optional until activated. Using a base file for shared config, overrides for environment differences, and profiles for on-demand services makes Compose projects easier to reuse, verify, and operate.

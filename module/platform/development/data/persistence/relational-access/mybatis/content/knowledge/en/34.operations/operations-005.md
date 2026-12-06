@@ -1,68 +1,68 @@
-# Theo dõi batch thất bại và các tác vụ cần đối soát
+# Tracking Failed Batches and Tasks Requiring Reconciliation
 
-Một tác vụ batch có thể gọi mapper thành công hàng nghìn lần rồi mới báo lỗi khi flush hoặc commit. Khi kết nối bị mất, ứng dụng còn có thể không biết giao dịch đã được database commit hay chưa. Nếu chỉ ghi “batch failed” rồi chạy lại toàn bộ, tác vụ có nguy cơ bỏ sót hoặc lặp tác dụng phụ.
+A batch job can call a mapper successfully thousands of times and only report an error upon flush or commit. When a connection drops, the application may not even know whether the database committed the transaction. Simply logging "batch failed" and re-running everything risks skipping records or duplicating side effects.
 
-Bài học thuộc chương **Vận hành** của module **MYBATIS**. Mục tiêu là theo dõi batch theo đúng nhóm thực thi và giao dịch, phân biệt thất bại đã xác nhận với kết quả chưa xác định, đồng thời thiết kế đối soát để quyết định xử lý lại bằng bằng chứng.
+This lesson belongs to the **Operations** chapter of the **MYBATIS** module. The goal is to track batches by their exact execution and transaction groups, distinguish confirmed failures from undetermined outcomes, and design reconciliation to make evidence-based retry decisions.
 
-## 1. Ba mức tiến độ khác nhau
+## 1. Three Distinct Levels of Progress
 
-Với `ExecutorType.BATCH`, cần tách:
+With `ExecutorType.BATCH`, separate:
 
-| Mức | Điều đã biết | Điều chưa được bảo đảm |
+| Level | What Is Known | What Is Not Guaranteed |
 | --- | --- | --- |
-| Đã gọi mapper | Tham số được xử lý/đưa vào batch theo đường thực thi | SQL đã chạy thành công |
-| Đã flush | Driver đã được yêu cầu thực thi batch và có kết quả tương ứng | Giao dịch đã commit |
-| Đã commit được xác nhận | Ứng dụng nhận kết quả commit thành công | Tác dụng phụ ngoài giao dịch đã hoàn tất |
+| Mapper called | Parameters processed/queued into batch along execution path | SQL executed successfully |
+| Flushed | Driver was instructed to execute the batch and returned corresponding results | Transaction committed |
+| Commit confirmed | Application received a successful commit result | Side effects outside the transaction completed |
 
-Flush không phải commit. Một giao dịch có thể chứa nhiều lần flush; nếu sau đó rollback thành công, những thay đổi thuộc giao dịch đó vẫn bị hủy theo cơ chế database.
+Flushing is not committing. One transaction can contain multiple flushes; if it subsequently rolls back cleanly, changes within that transaction are undone per the database mechanism.
 
-Ngược lại, một tác vụ có thể chia nhiều chunk thành nhiều giao dịch. Nếu chunk đầu đã commit rồi chunk sau lỗi, rollback của chunk sau không hủy chunk đầu.
+Conversely, a job may split multiple chunks into multiple transactions. If an earlier chunk commits and a later chunk fails, rolling back the later chunk does not undo the earlier chunk.
 
-Mọi báo cáo tiến độ phải nói rõ đang đếm ở mức nào. “Đã xử lý 10.000 bản ghi” quá mơ hồ nếu đó chỉ là số lần gọi `mapper.update()`.
+Every progress report must state which level it counts. "Processed 10,000 records" is too ambiguous if it only counts calls to `mapper.update()`.
 
-## 2. Không suy ra kết quả cuối từ một ngoại lệ
+## 2. Do Not Deduce the Final Outcome from One Exception
 
-Một lỗi có thể xảy ra ở các điểm:
+An error can occur at several points:
 
 ```text
-đọc đầu vào
+read input
   -> bind/enqueue
   -> flush batch
   -> commit
-  -> ghi nhận thành công ở hệ điều phối
-  -> gửi thông báo hoặc cập nhật hệ thống ngoài
+  -> record success in orchestrator
+  -> send notifications or update external systems
 ```
 
-Ví dụ:
+For example:
 
-- Lỗi binding trước flush có thể khiến một phần công việc chưa được gửi.
-- Lỗi JDBC trong flush có thể cho biết một số phần tử đã thực thi, nhưng chưa commit.
-- Mất kết nối trong lúc commit có thể khiến client chưa biết kết quả thật.
-- Commit thành công nhưng ghi trạng thái tác vụ thất bại có thể làm scheduler chạy lại công việc đã có tác dụng.
+- A binding error before flush can leave part of the work unsent.
+- A JDBC error during flush may show some elements executed, but not yet committed.
+- Dropping the connection during commit can leave the client unaware of the true outcome.
+- A successful commit followed by failure to record task state can make the scheduler re-run work that already took effect.
 
-Thông điệp vận hành phải phân biệt **lỗi thực thi**, **kết quả giao dịch** và **trạng thái điều phối tác vụ**. Ba thông tin này không luôn giống nhau.
+Operational messages must distinguish **execution error**, **transaction outcome**, and **task orchestration state**. These three pieces of information are not always identical.
 
-## 3. Đơn vị theo dõi: job, chunk, attempt và item
+## 3. Units of Tracking: Job, Chunk, Attempt, and Item
 
-Một mô hình định danh hữu ích:
+A useful identification model:
 
-| Định danh | Ý nghĩa |
+| Identifier | Meaning |
 | --- | --- |
-| Job/batch id | Công việc logic cần thực hiện |
-| Chunk id/index | Phần công việc có ranh giới ổn định |
-| Attempt id | Một lần thử cụ thể của chunk |
-| Item/source id | Phần tử nghiệp vụ hoặc sự kiện nguồn |
-| Statement id | Mapped statement thực thi một loại thao tác |
+| Job/batch id | Logical work to perform |
+| Chunk id/index | Piece of work with stable boundaries |
+| Attempt id | One specific trial of a chunk |
+| Item/source id | Business element or source event |
+| Statement id | Mapped statement executing one kind of operation |
 
-Không dùng attempt id thay cho khóa idempotency. Mỗi retry có attempt mới nhưng vẫn phải đại diện cùng công việc logic để có thể phát hiện đã áp dụng trước đó.
+Do not use `attempt id` as an idempotency key. Each retry gets a new attempt, yet must still represent the same logical work so prior application can be detected.
 
-Cần giữ cách chia chunk ổn định khi dùng khóa `(jobId, chunkIndex)` để chống lặp. Nếu retry chia lại cùng dữ liệu thành chunk khác, khóa chunk cũ có thể không còn bảo vệ tác dụng phụ. Với nguồn có thể chia lại, idempotency theo từng source item hoặc khóa nghiệp vụ có thể phù hợp hơn.
+Keep chunk splitting stable when using a `(jobId, chunkIndex)` key to prevent duplicates. If a retry splits the same data into different chunks, old chunk keys may no longer guard against side effects. For sources that can be re-split, idempotency per source item or business key may be more appropriate.
 
-Thông tin nên lưu cho chunk gồm phạm vi nguồn, số phần tử, phiên bản payload hoặc hash đã chuẩn hóa, thời điểm bắt đầu, lần thử và trạng thái. Hash giúp phát hiện cùng một khóa logic bị dùng cho nội dung khác; nó không thay thế việc lưu đủ dữ liệu nguồn để tái dựng công việc khi cần.
+Stored chunk info should include source range, item count, payload version or normalized hash, start time, attempt count, and status. Hashes help detect when the same logical key is reused for different content; they do not replace keeping enough source data to reconstruct work when needed.
 
-## 4. Trạng thái phải phản ánh mức chắc chắn
+## 4. Statuses Must Reflect Level of Certainty
 
-Một bộ trạng thái minh họa:
+An illustrative state set:
 
 ```text
 PENDING
@@ -72,32 +72,32 @@ PENDING
      -> UNKNOWN
 ```
 
-Ý nghĩa:
+Meaning:
 
-- `PENDING`: công việc chưa được thực hiện theo hệ điều phối.
-- `RUNNING`: một attempt đang sở hữu hoặc xử lý.
-- `COMMITTED`: có bằng chứng phù hợp rằng thay đổi đã commit.
-- `ROLLED_BACK`: biết giao dịch không còn áp dụng thay đổi của attempt đó.
-- `UNKNOWN`: chưa xác định được kết quả, cần đối soát.
+- `PENDING`: work has not been executed according to the orchestrator.
+- `RUNNING`: an attempt currently owns or is processing it.
+- `COMMITTED`: appropriate evidence confirms changes committed.
+- `ROLLED_BACK`: known that the transaction no longer applies that attempt's changes.
+- `UNKNOWN`: outcome undetermined; reconciliation required.
 
-Một worker chết để lại `RUNNING` không tự có nghĩa là rollback. Nó có thể chết sau khi commit nhưng trước khi cập nhật trạng thái điều phối.
+A worker dying and leaving `RUNNING` does not automatically mean rollback. It may have crashed after commit but before updating orchestration state.
 
-Lease hết hạn giúp phát hiện owner không còn hoạt động theo cơ chế điều phối, nhưng không tự chứng minh giao dịch database cũ đã kết thúc hoặc tác dụng phụ chưa xảy ra. Quyết định lấy lại công việc phải đi cùng idempotency và đối soát.
+An expired lease detects that the owner is no longer active per the coordination mechanism, but does not prove the old database transaction ended or side effects did not occur. Reclaiming work must be paired with idempotency and reconciliation.
 
-Trạng thái tên gì tùy hệ thống; điều quan trọng là không gộp `UNKNOWN` vào “thất bại có thể retry ngay”.
+Exact status names depend on the system; the key is not lumping `UNKNOWN` into "failed and safe to retry immediately."
 
-## 5. Đọc thông tin batch thất bại của MyBatis và JDBC
+## 5. Reading MyBatis and JDBC Batch Failure Details
 
-Các đối tượng thường liên quan:
+Commonly involved objects:
 
 - `org.apache.ibatis.executor.BatchExecutorException`.
 - `java.sql.BatchUpdateException`.
 - `org.apache.ibatis.executor.BatchResult`.
-- Các `SQLException` trong cause và `getNextException()`.
+- `SQLException` instances in causes and `getNextException()`.
 
-`BatchExecutorException` có thể cung cấp thông tin nhóm statement thất bại, SQL liên quan và các nhóm đã thực thi thành công trước đó. “Thành công trước đó” trong ngữ cảnh này không đồng nghĩa các nhóm đã commit.
+`BatchExecutorException` can provide the failed statement group, related SQL, and previously succeeded groups. "Previously succeeded" in this context does not mean those groups committed.
 
-Với `BatchUpdateException`, xem:
+With `BatchUpdateException`, inspect:
 
 ```java
 int[] counts = batchException.getUpdateCounts();
@@ -106,42 +106,42 @@ int vendorCode = batchException.getErrorCode();
 SQLException next = batchException.getNextException();
 ```
 
-Các count có thể là:
+Counts may be:
 
-| Giá trị | Ý nghĩa |
+| Value | Meaning |
 | --- | --- |
-| Không âm | Số hàng theo thông tin driver trả về |
-| `Statement.SUCCESS_NO_INFO` | Thành công nhưng không biết số hàng chính xác |
-| `Statement.EXECUTE_FAILED` | Phần tử thất bại theo cách driver báo cáo |
+| Non-negative | Row count as returned by the driver |
+| `Statement.SUCCESS_NO_INFO` | Succeeded, exact row count unknown |
+| `Statement.EXECUTE_FAILED` | Element failed as reported by the driver |
 
-Driver có thể dừng tại phần tử lỗi hoặc tiếp tục một số phần tử khác; độ dài mảng và thông tin trả về phụ thuộc driver/cơ chế thực thi. Không mặc định luôn có một count cho mọi item đầu vào.
+The driver may stop at the failing element or continue processing some remaining elements; array length and returned details depend on the driver/execution mechanism. Do not assume there is always one count for every input item.
 
-Nếu cần số lượng lớn vượt miền `int` và đường JDBC tương ứng hỗ trợ, có API update count dạng lớn; nhưng phải kiểm tra cả MyBatis/driver và cách ứng dụng đang dùng, không trộn hai loại count mà không hiểu nguồn dữ liệu.
+If large counts exceeding the `int` range are needed and the JDBC path supports them, large update-count APIs exist; however, check both MyBatis/driver and application usage, and do not mix the two count types without understanding the data source.
 
-## 6. Chỉ số lỗi phải gắn đúng nhóm tham số
+## 6. Failure Indexes Must Map to the Right Parameter Group
 
-MyBatis có thể gom các thao tác liên tiếp thành các nhóm batch theo SQL và mapped statement phù hợp. Một chunk nghiệp vụ có thể tạo nhiều nhóm do:
+MyBatis may group consecutive operations into batch groups by matching SQL and mapped statements. A single business chunk can produce multiple groups due to:
 
-- Xen kẽ mapper khác nhau.
-- SQL động tạo hình dạng khác nhau.
-- Query xen giữa làm phát sinh flush trên đường thực thi cần đọc database.
-- Ứng dụng chủ động flush nhiều lần trong một chunk.
+- Interleaving different mappers.
+- Dynamic SQL producing different shapes.
+- Interleaved queries triggering flushes along paths that must read the database.
+- The application explicitly flushing multiple times within a chunk.
 
-Vì vậy, chỉ số 7 trong update counts của một nhóm không nhất thiết là item 7 của toàn job, thậm chí chưa chắc là item 7 của chunk.
+Therefore, index 7 in a group's update counts is not necessarily item 7 of the entire job, nor even item 7 of the chunk.
 
-Cần duy trì quan hệ có kiểm soát giữa:
+Maintain a controlled relationship across:
 
 ```text
-chunk -> lần flush -> nhóm statement -> thứ tự tham số -> source item
+chunk -> flush -> statement group -> parameter order -> source item
 ```
 
-Không cần log toàn bộ đối tượng tham số. Có thể giữ manifest/phạm vi đầu vào ổn định và ghi khóa tham chiếu đã được phép sử dụng. Khi điều tra, truy xuất dữ liệu theo cơ chế có phân quyền.
+There is no need to log full parameter objects. You can maintain a stable manifest/input range and record permitted reference keys. During investigation, retrieve data through an access-controlled mechanism.
 
-Nếu không đủ thông tin để quy chính xác item lỗi, báo giới hạn đó và đối soát theo chunk. Đừng tạo một danh sách “item chắc chắn thất bại” từ một giả định chỉ số chưa được xác nhận.
+If there is insufficient information to pinpoint the exact failing item, report that limitation and reconcile at the chunk level. Do not produce a list of "confirmed failed items" from an unverified index assumption.
 
-## 7. Sự kiện và metric nên thu thập
+## 7. Events and Metrics to Collect
 
-Một sự kiện lỗi minh họa:
+An illustrative error event:
 
 ```json
 {
@@ -159,26 +159,26 @@ Một sự kiện lỗi minh họa:
 }
 ```
 
-Các giá trị chỉ minh họa. Không điền `transactionOutcome=rolled_back` chỉ vì đã gọi `rollback()`; cần xác nhận hành vi/kết quả phù hợp của phạm vi giao dịch. Khi mất kết nối, nên giữ trạng thái chưa xác định cho đến khi có bằng chứng.
+Values are illustrative only. Do not fill `transactionOutcome=rolled_back` just because `rollback()` was called; confirm appropriate behavior/outcomes of the transaction scope. When connections drop, keep the outcome undetermined until evidence is obtained.
 
-Metric khởi điểm:
+Starting metrics:
 
-- Số chunk/attempt theo trạng thái và pha lỗi.
-- Thời gian enqueue, flush, commit và tổng chunk.
-- Kích thước nhóm batch, số nhóm và số item đầu vào.
-- Số retry và số chunk cần đối soát.
-- Tuổi của chunk UNKNOWN/RUNNING quá hạn.
-- Số item lỗi dữ liệu bị cách ly và số xung đột idempotency.
+- Chunk/attempt counts by status and failure phase.
+- Enqueue, flush, commit, and total chunk durations.
+- Batch group sizes, group counts, and input item counts.
+- Retry counts and chunks requiring reconciliation.
+- Age of overdue `UNKNOWN`/`RUNNING` chunks.
+- Count of quarantined data-error items and idempotency conflicts.
 
-Job id, attempt id và source id không nên trở thành nhãn metric vô hạn. Dùng chúng trong log/trace hoặc kho theo dõi công việc; metric dùng các nhóm ổn định như loại job, datasource, pha và nhóm lỗi.
+Job ID, attempt ID, and source ID should not become unbounded metric labels. Use them in logs/traces or job-tracking stores; metrics should use stable dimensions like job type, datasource, phase, and error category.
 
-Không cộng mọi giá trị `int` trả từ mapper batch để báo số hàng thành công. Đó có thể là giá trị đánh dấu của executor, chưa phải update count.
+Do not sum every `int` returned by batch mappers to report successful rows. Those can be executor marker values rather than update counts.
 
-## 8. Biên nhận giao dịch giúp đối soát kết quả chưa xác định
+## 8. Transaction Receipts Help Reconcile Undetermined Outcomes
 
-Một mẫu hữu ích khi dữ liệu nghiệp vụ và biên nhận cùng nằm trong một database giao dịch là ghi receipt trong **cùng giao dịch** với thay đổi nghiệp vụ.
+A useful pattern when business data and receipts reside in the same transactional database is writing a receipt in the **same transaction** as the business changes.
 
-Bảng minh họa theo PostgreSQL:
+Illustrative PostgreSQL table:
 
 ```sql
 CREATE TABLE batch_receipt (
@@ -191,31 +191,31 @@ CREATE TABLE batch_receipt (
 );
 ```
 
-`recorded_at` là thời điểm database ghi nhận theo semantics của biểu thức thời gian, không phải bằng chứng timestamp commit chính xác.
+`recorded_at` is the time recorded by the database per the time expression's semantics, not proof of the exact commit timestamp.
 
-Luồng giao dịch:
+Transaction flow:
 
 ```text
-bắt đầu giao dịch
-  -> đăng ký receipt có khóa logic duy nhất
-  -> áp dụng mọi thay đổi của chunk
-  -> flush và xác minh điều kiện cần thiết
+begin transaction
+  -> register receipt with unique logical key
+  -> apply all chunk changes
+  -> flush and verify required conditions
   -> commit
 ```
 
-Receipt chỉ có giá trị chứng minh khi ứng dụng bảo đảm nó và toàn bộ thay đổi cần xác nhận cùng commit hoặc cùng rollback. Không ghi receipt bằng một giao dịch riêng rồi dùng nó để kết luận dữ liệu nghiệp vụ đã commit.
+A receipt serves as proof only when the application guarantees it and all changes being verified commit or roll back together. Do not write the receipt in a separate transaction and use it to conclude that business data committed.
 
-Nếu mất phản hồi commit, hệ đối soát có thể đọc receipt từ nguồn có tính nhất quán phù hợp, thường là primary, rồi so payload hash và item count theo hợp đồng.
+If the commit response is lost, the reconciler can read the receipt from a source with appropriate consistency—typically the primary—and compare the payload hash and item count against the contract.
 
-- Có receipt hợp lệ: có bằng chứng chunk đã commit theo thiết kế giao dịch đó.
-- Có cùng khóa nhưng payload khác: xung đột dữ liệu, không coi là đã xử lý đúng.
-- Chưa thấy receipt: chưa đủ để kết luận rollback nếu giao dịch cũ có thể vẫn đang chạy hoặc nguồn đọc đang trễ.
+- Valid receipt present: evidence that the chunk committed under that transaction design.
+- Same key but different payload: data conflict; do not treat as properly processed.
+- Receipt not yet seen: not enough to conclude rollback if the old transaction might still be running or the read source is lagging.
 
-Chỉ sau khi xác định attempt cũ không còn có thể commit và việc đọc đủ tin cậy, sự vắng mặt mới có thể hỗ trợ kết luận chưa áp dụng theo mẫu này. Quy trình phải phản ánh kiến trúc failover/replication thực tế.
+Only after confirming the old attempt can no longer commit and reads are sufficiently reliable can absence support concluding the chunk was not applied under this pattern. The procedure must reflect actual failover/replication architecture.
 
-## 9. Idempotency bảo vệ khi xử lý lại
+## 9. Idempotency Protects Against Reprocessing
 
-Một thao tác như:
+An operation like:
 
 ```sql
 UPDATE inventory
@@ -223,95 +223,95 @@ SET available = available + ?
 WHERE tenant_id = ? AND product_id = ?;
 ```
 
-không tự idempotent. Chạy lại cùng delta hai lần sẽ áp dụng hai lần nếu không có cơ chế bảo vệ.
+is not inherently idempotent. Re-running the same delta twice will apply it twice unless guarded.
 
-Với receipt duy nhất cùng giao dịch, một lần thử lại có thể phát hiện chunk đã áp dụng. Nếu hai attempt cạnh tranh, ràng buộc duy nhất và luồng xử lý phải bảo đảm không có cả hai cùng commit tác dụng cho cùng công việc logic.
+With a unique receipt in the same transaction, a retry can detect that the chunk was already applied. If two attempts race, the unique constraint and processing flow must ensure both cannot commit effects for the same logical work.
 
-Điểm cần thiết kế rõ:
+Points requiring clear design:
 
-- Khóa logic ổn định qua retry.
-- Payload tương ứng khóa không bị thay đổi âm thầm.
-- Receipt và tác dụng nghiệp vụ cùng giao dịch.
-- Khi gặp xung đột receipt, xác nhận nội dung và kết quả trước khi báo thành công.
-- Không nuốt lỗi unique của một constraint khác rồi coi đó là duplicate job.
+- Logical keys remain stable across retries.
+- Payloads corresponding to a key do not change silently.
+- Receipt and business effect share the same transaction.
+- On receipt conflict, verify content and outcome before reporting success.
+- Do not swallow a unique error from another constraint and treat it as a duplicate job.
 
-Không phải mọi use case cần receipt theo chunk. Một nguồn sự kiện có id duy nhất có thể cần bảng dedup theo từng event; một cập nhật trạng thái có version có thể dùng điều kiện optimistic locking. Chọn đơn vị idempotency theo tác dụng nghiệp vụ, không chỉ theo tiện ích của vòng lặp batch.
+Not every use case needs chunk-level receipts. An event source with unique IDs may need per-event deduplication; a versioned state update may use optimistic locking conditions. Choose the idempotency unit by business effect, not merely by batch-loop convenience.
 
-Nếu tác vụ còn gọi hệ thống ngoài, receipt database không chứng minh hệ ngoài đã hoàn tất. Cần cơ chế như outbox và consumer idempotent hoặc quy trình phối hợp phù hợp. Không gán nhãn “exactly once” cho toàn bộ luồng chỉ vì một bảng có unique key.
+If the job also calls external systems, a database receipt does not prove external systems finished. Patterns like outbox and idempotent consumers or suitable coordination workflows are needed. Do not label an entire flow "exactly once" merely because one table has a unique key.
 
-## 10. Quy trình đối soát một chunk UNKNOWN
+## 10. Workflow to Reconcile an UNKNOWN Chunk
 
-1. Xác định job/chunk/attempt, payload và ranh giới giao dịch dự kiến.
-2. Ngăn hai tác vụ đối soát/xử lý lại cùng sở hữu công việc bằng cơ chế điều phối phù hợp.
-3. Xác minh attempt cũ còn hoạt động hoặc giao dịch cũ còn có thể hoàn tất không.
-4. Đọc biên nhận và dữ liệu cần thiết từ nguồn có mức nhất quán phù hợp.
-5. Đối chiếu khóa logic, payload, số lượng và điều kiện nghiệp vụ.
-6. Phân loại: đã áp dụng, chưa áp dụng, xung đột hoặc vẫn chưa đủ bằng chứng.
-7. Chỉ retry/repair khi quyết định dựa trên hợp đồng idempotency và bằng chứng.
-8. Ghi lại quyết định, người/cơ chế thực hiện và liên kết bằng chứng.
+1. Identify job/chunk/attempt, payload, and expected transaction boundaries.
+2. Prevent two reconciliation/reprocessing tasks from owning the work concurrently via proper coordination.
+3. Verify whether the old attempt is still active or the old transaction can still complete.
+4. Read receipts and needed data from a source with appropriate consistency.
+5. Cross-check logical key, payload, counts, and business conditions.
+6. Classify: already applied, not applied, conflicted, or still insufficient evidence.
+7. Only retry/repair when the decision rests on the idempotency contract and evidence.
+8. Record the decision, actor/mechanism, and links to evidence.
 
-Không chỉ COUNT số hàng rồi kết luận đúng. Một tác vụ cập nhật 500 hàng có thể vẫn có 500 hàng trước và sau; cần kiểm tra version, dấu vết áp dụng, giá trị kỳ vọng hoặc invariant phù hợp.
+Do not merely COUNT rows and conclude correctness. A job updating 500 rows can still have 500 rows before and after; verify versions, application markers, expected values, or appropriate invariants.
 
-Đối soát cũng cần quan sát được: số công việc còn tồn, tuổi công việc, số lần không kết luận được và thời gian hoàn tất. Một bảng UNKNOWN không được theo dõi chỉ chuyển sự cố sang nơi ít nhìn thấy hơn.
+Reconciliation itself must also be observable: backlog count, task age, inconclusive count, and completion time. An unmonitored `UNKNOWN` table merely moves the incident somewhere less visible.
 
-## 11. Chọn retry theo nhóm lỗi
+## 11. Choosing Retries by Error Category
 
-| Tình huống | Cách xem xét |
+| Situation | How to Consider |
 | --- | --- |
-| Lỗi binding/mapping hoặc SQL sai | Sửa code/cấu hình; retry cùng đầu vào thường không giúp |
-| Dữ liệu vi phạm constraint nghiệp vụ | Phân loại item, kiểm tra quy tắc và dữ liệu nguồn |
-| Deadlock/serialization được xác định phù hợp | Có thể retry toàn phạm vi giao dịch với giới hạn/backoff |
-| Timeout hoặc mất kết nối trong commit | Đối soát kết quả/idempotency trước khi áp dụng lại |
-| Quá tải pool/database | Giảm tốc/giới hạn đồng thời; retry dồn dập có thể làm nặng hơn |
-| Hệ ngoài thành công nhưng ghi trạng thái lỗi | Đối soát theo khóa idempotency của hệ ngoài và quy trình phối hợp |
+| Binding/mapping error or invalid SQL | Fix code/configuration; retrying the same input usually will not help |
+| Data violating business constraints | Classify items, inspect rules and source data |
+| Properly identified deadlock/serialization error | Can retry the entire transaction scope with bounds/backoff |
+| Timeout or connection drop during commit | Reconcile outcome/idempotency before reapplying |
+| Pool/database overload | Throttle/limit concurrency; aggressive retries can worsen load |
+| External system succeeded but state recording failed | Reconcile via external system's idempotency key and coordination flow |
 
-Không retry riêng một câu trong giao dịch đã bị database đánh dấu lỗi rồi giả định giao dịch vẫn tiếp tục bình thường. Cần xử lý lại ở ranh giới phù hợp với database và transaction manager.
+Do not retry a single statement inside a transaction already marked failed by the database and assume the transaction continues normally. Reprocess at a boundary aligned with the database and transaction manager.
 
-Số lần thử, backoff và deadline cần được giới hạn. Retry không giới hạn có thể chiếm tài nguyên và che một lỗi dữ liệu cố định.
+Attempt counts, backoff, and deadlines must be bounded. Unbounded retries can consume resources and mask a persistent data error.
 
-## 12. Cách ly item lỗi mà giữ đúng hợp đồng
+## 12. Isolating Failing Items While Preserving the Contract
 
-Khi một batch chứa item lỗi dữ liệu, có thể muốn tách nhỏ để tìm item gây lỗi. Việc đó chỉ an toàn nếu đã hiểu:
+When a batch contains data-error items, you may want to split it smaller to locate the offending item. Doing so is safe only when you understand:
 
-- Giao dịch vừa thất bại đã kết thúc với kết quả nào.
-- Những chunk nào trước đó đã commit.
-- Việc chia lại có còn giữ idempotency không.
-- Item có phụ thuộc thứ tự hoặc toàn bộ tập cần nguyên tử không.
-- Có được phép áp dụng item hợp lệ và bỏ qua item lỗi không.
+- How the just-failed transaction ended.
+- Which earlier chunks already committed.
+- Whether re-splitting still preserves idempotency.
+- Whether items have ordering dependencies or the whole set requires atomicity.
+- Whether applying valid items and skipping failing ones is permitted.
 
-Nếu hợp đồng yêu cầu “tất cả hoặc không có gì”, bỏ riêng item lỗi làm thay đổi nghiệp vụ. Nếu hợp đồng cho phép thành công một phần, cần báo rõ item được áp dụng, bị cách ly và cần xử lý tiếp.
+If the contract requires "all or nothing," skipping individual failing items alters business semantics. If the contract permits partial success, clearly report which items were applied, quarantined, and require follow-up.
 
-Không log toàn bộ payload của item bị cách ly vào log vận hành. Lưu ở kho phù hợp với chính sách dữ liệu, kèm tham chiếu trong sự kiện lỗi.
+Do not log full payloads of quarantined items into operational logs. Store them in a location compliant with data policies, with a reference in the error event.
 
-## 13. Kiểm thử tình huống lỗi tại các ranh giới
+## 13. Testing Failure Scenarios at Boundaries
 
-Một bộ kiểm thử/diễn tập cần bao phủ:
+A test/drill suite should cover:
 
-| Điểm gây lỗi | Điều phải kiểm chứng |
+| Fault Injection Point | What Must Be Verified |
 | --- | --- |
-| Trước flush | Tiến độ không bị báo là đã commit |
-| Giữa batch | Cause, nhóm lỗi và quan hệ item được giữ đúng |
-| Sau vài lần flush, trước commit | Rollback hủy toàn bộ giao dịch đó theo hợp đồng |
-| Chunk sau lỗi khi chunk trước đã commit | Không báo toàn job rollback |
-| Mất phản hồi commit | Trạng thái UNKNOWN và quy trình đối soát hoạt động |
-| Commit xong, worker chết trước báo thành công | Retry không lặp tác dụng phụ |
-| Hai attempt cùng chunk | Khóa idempotency và điều phối ngăn áp dụng hai lần |
-| Payload đổi nhưng dùng lại khóa | Phát hiện xung đột, không báo thành công giả |
-| Đọc từ replica trễ | Không kết luận chưa áp dụng chỉ vì chưa thấy receipt |
+| Before flush | Progress is not reported as committed |
+| Mid-batch | Cause, error group, and item mapping are preserved accurately |
+| After several flushes, before commit | Rollback undoes that entire transaction per contract |
+| Later chunk fails after earlier chunk committed | Does not report the entire job rolled back |
+| Lost commit response | `UNKNOWN` status and reconciliation workflow operate |
+| Committed, worker crashes before reporting success | Retry does not duplicate side effects |
+| Two attempts for the same chunk | Idempotency key and coordination prevent double application |
+| Payload changed while reusing key | Conflict detected; no false success reported |
+| Reading from lagging replica | Does not conclude unapplied merely because receipt is not yet visible |
 
-Kết quả kiểm thử cần kiểm tra dữ liệu/invariant, trạng thái job và sự kiện quan sát. Chỉ khẳng định “có exception” chưa chứng minh luồng phục hồi đúng.
+Tests must verify data/invariants, job states, and observability events. Asserting only "an exception occurred" does not prove the recovery flow is correct.
 
-Với Spring, giữ cấu hình transaction manager và ranh giới proxy giống đường chạy dự kiến. Một test luôn được rollback bởi giao dịch ngoài của framework có thể che khác biệt giữa nhiều chunk commit riêng.
+With Spring, keep transaction manager configuration and proxy boundaries identical to the intended execution path. A test that always rolls back due to an outer framework transaction can hide differences across separately committed chunks.
 
-## 14. Checklist vận hành
+## 14. Operational Checklist
 
-1. Định danh ổn định cho job, chunk, attempt và nguồn item.
-2. Ghi rõ ranh giới flush và ranh giới commit.
-3. Thu lỗi MyBatis/JDBC cùng phase, không chỉ thông báo ngoài cùng.
-4. Không đồng nhất update count với kết quả commit.
-5. Có trạng thái riêng cho kết quả chưa xác định.
-6. Thiết kế receipt/idempotency theo tác dụng nghiệp vụ và giao dịch thực tế.
-7. Theo dõi tuổi công việc cần đối soát và quyết định xử lý lại.
-8. Kiểm thử crash, timeout, commit mất phản hồi và retry cạnh tranh.
+1. Stable identifiers for job, chunk, attempt, and source item.
+2. Explicitly log flush boundaries and commit boundaries.
+3. Capture MyBatis/JDBC errors with phase, not just the outermost message.
+4. Do not equate update counts with commit outcomes.
+5. Maintain a separate status for undetermined outcomes.
+6. Design receipts/idempotency around actual business effects and transactions.
+7. Monitor the age of tasks needing reconciliation and reprocessing decisions.
+8. Test crashes, timeouts, lost commit responses, and concurrent retries.
 
-Theo dõi batch tốt là biết công việc nào đã được áp dụng, công việc nào chắc chắn chưa áp dụng và công việc nào chưa đủ bằng chứng. Khi các trạng thái đó được giữ rõ, MyBatis batch có thể được vận hành và phục hồi mà không phải đánh cược bằng cách chạy lại toàn bộ dữ liệu.
+Good batch tracking means knowing which work is applied, which work is definitely unapplied, and which work lacks sufficient evidence. When those states are kept distinct, MyBatis batches can be operated and recovered without gambling on blindly re-running all data.

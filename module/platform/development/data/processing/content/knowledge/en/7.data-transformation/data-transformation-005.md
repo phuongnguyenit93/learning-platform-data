@@ -1,154 +1,154 @@
-# Tách hoặc ghép chuỗi theo quy tắc có kiểm chứng
+# Splitting and Joining Strings by Verifiable Rules
 
-> **Chương:** Biến đổi dữ liệu  
-> **Module:** `DATA_PROCESSING` — Thiết kế pipeline xử lý dữ liệu bằng chuẩn hóa, lọc, biến đổi, gom nhóm, join và tổng hợp, kết hợp Java Collections và Stream API; phân biệt batch, streaming, xử lý phân tán và quản lý trạng thái, cửa sổ thời gian, điều tiết tải, lỗi, kiểm chứng kết quả.
+> **Chapter:** Data Transformation  
+> **Module:** `DATA_PROCESSING` — Design data processing pipelines using normalization, filtering, transformation, grouping, joining, and aggregation, combining Java Collections and the Stream API; distinguish batch, streaming, and distributed processing and manage state, time windows, backpressure, errors, and output verification.
 
-## 1. Mục tiêu học tập
+## 1. Learning Objectives
 
-Sau bài này, người học có thể:
+After this lesson, learners will be able to:
 
-1. Xác định rõ **định dạng đầu vào, cấu trúc trường và quy tắc tách/ghép** trước khi dùng `split`, `join` hay biểu thức chính quy.
-2. Giải thích sự khác nhau giữa dấu phân cách **ký tự literal** và **biểu thức chính quy**, nhất là trường rỗng ở đầu/cuối và dấu phân cách xuất hiện bên trong dữ liệu.
-3. Viết công đoạn Java 17 chuyển bản ghi chuỗi thành bản ghi có kiểu, kiểm tra số cột, giá trị, thứ tự, khoảng trắng và mã lỗi.
-4. Ghép các trường mà không mất dữ liệu bằng định dạng có quy tắc escape/quote hoặc mã hóa độ dài; phân biệt phép nối chuỗi với phép **join hai tập dữ liệu theo khóa**.
-5. Kiểm chứng các tính chất như `decode(encode(fields)) == fields`, `parse(serialize(record)) == record` và đối soát số bản ghi.
-6. Đưa phép tách/ghép vào pipeline sử dụng Java Collections và Stream API mà vẫn kiểm soát bộ nhớ, lỗi, tính nhất quán khi chạy batch, streaming và phân tán.
+1. Clearly specify **input formats, field structures, and split/join rules** before using `split`, `join`, or regular expressions.
+2. Explain the difference between **literal character** delimiters and **regular expressions**, especially trailing empty fields and delimiters appearing inside field values.
+3. Write a Java 17 stage that converts string records into typed records while checking column count, values, order, whitespace, and error codes.
+4. Combine fields losslessly using quote/escape formats or length-prefix encoding; distinguish string joining from **key-based dataset joins**.
+5. Verify properties such as `decode(encode(fields)) == fields`, `parse(serialize(record)) == record`, and record count reconciliation.
+6. Integrate splitting and joining into pipelines using Java Collections and the Stream API while controlling memory, errors, and consistency across batch, streaming, and distributed execution.
 
-## 2. Tách và ghép chuỗi là một phần của hợp đồng dữ liệu
+## 2. String Splitting and Joining Are Part of the Data Contract
 
-Một nguồn phát ra dòng:
+A source emits a line:
 
 ```text
 evt-01|c-01|PAID|120000
 ```
 
-Ta có thể suy đoán bốn trường là `eventId`, `customerId`, `status` và `amountVnd`. Nhưng nếu không có hợp đồng, các câu hỏi sau vẫn chưa được trả lời: `|` là dấu phân cách literal hay ký tự của regex? Có cho phép `|` trong mã khách hàng không? Có giữ cột rỗng ở cuối không? Trạng thái `paid` và `PAID` có tương đương không? Khi có năm cột thì bỏ cột thừa hay coi là lỗi?
+We might guess the four fields are `eventId`, `customerId`, `status`, and `amountVnd`. Without a contract, however, several questions remain unanswered: is `|` a literal delimiter or a regex character? Can `|` appear inside `customerId`? Are trailing empty fields preserved? Are `paid` and `PAID` equivalent? If five columns appear, should the extra column be dropped or treated as an error?
 
-Đối với `DATA_PROCESSING`, phép tách/ghép cần tạo **bản ghi có thể tin cậy** để các bước lọc, biến đổi, gom nhóm, join và tổng hợp không phải tự suy đoán cấu trúc chuỗi.
+For `DATA_PROCESSING`, splitting and joining must produce **trustworthy records** so downstream filtering, transformation, grouping, joining, and aggregation steps do not have to guess string structure.
 
 ```mermaid
 flowchart LR
-    A[(Nguồn: dòng / message)] --> B["Tách trường theo định dạng"]
-    B --> C{"Kiểm tra cấu trúc"}
-    C -->|Hợp lệ| D["Chuẩn hóa và đổi kiểu"]
+    A[(Source: line / message)] --> B["Split fields by format"]
+    B --> C{"Validate structure"}
+    C -->|Valid| D["Normalize and convert types"]
     D --> E["Filter / map / group / join / aggregate"]
-    E --> F["Ghép / serialize theo chuẩn đầu ra"]
-    F --> G[(Sink kết quả)]
-    C -->|Sai| X[(Quarantine + mã lỗi)]
-    D -->|Sai| X
+    E --> F["Join / serialize per output standard"]
+    F --> G[(Result sink)]
+    C -->|Invalid| X[(Quarantine + error code)]
+    D -->|Invalid| X
 ```
 
-Ba khái niệm cần phân biệt:
+Three concepts must be distinguished:
 
-| Thao tác | Input → output | Ví dụ |
+| Operation | Input → Output | Example |
 |---|---|---|
-| **Split / tokenize** | Một chuỗi → nhiều trường | `"a|b|c"` → `["a","b","c"]` |
-| **Join / serialize chuỗi** | Nhiều trường → một chuỗi | `["a","b","c"]` → `"a|b|c"` |
-| **Data join (theo khóa)** | Hai tập bản ghi → bản ghi kết hợp | `orders` kết hợp `customers` qua `customerId` |
+| **Split / tokenize** | One string → multiple fields | `"a|b|c"` → `["a","b","c"]` |
+| **String join / serialize** | Multiple fields → one string | `["a","b","c"]` → `"a|b|c"` |
+| **Data join (by key)** | Two record sets → combined records | `orders` combined with `customers` via `customerId` |
 
-`String.join` không tự làm phép join quan hệ, cũng như `String.split` không phải parser CSV/JSON tổng quát.
+`String.join` does not perform a relational join, just as `String.split` is not a general CSV/JSON parser.
 
-## 3. Khai báo hợp đồng tách/ghép trước khi code
+## 3. Declare the Split/Join Contract Before Coding
 
-Một hợp đồng có thể mô tả ở mức trường và ở mức toàn bản ghi:
+A contract can be described at both the field level and the whole-record level:
 
-| Hạng mục | Quy tắc trong ví dụ đơn hàng |
+| Item | Rule in the Order Example |
 |---|---|
-| Encoding | UTF-8 khi đọc/ghi file |
-| Một bản ghi | Một dòng vật lý, không cho xuống dòng trong trường |
-| Delimiter | Ký tự `|` literal |
-| Số cột và thứ tự | Chính xác 4: `eventId`, `customerId`, `status`, `amountVnd` |
-| Delimiter trong trường | Không cho phép trong định dạng đơn giản này |
-| Trường rỗng | Không chấp nhận đối với cả 4 cột |
-| `eventId` | Mẫu `evt-[0-9]{2}`; giữ nguyên như định danh văn bản |
-| `customerId` | Cho phép khoảng trắng ở hai đầu và bỏ bằng `strip()`; sau đó phải khớp `c-[0-9]{2}` |
-| `status` | Bỏ khoảng trắng hai đầu, chuyển chữ hoa theo `Locale.ROOT` rồi chỉ chấp nhận `PAID`, `PENDING`, `FAILED` |
-| `amountVnd` | Chỉ chữ số ASCII, không có dấu phân nhóm hoặc thập phân; tối đa 18 chữ số, không cho số 0 ở đầu trừ giá trị 0 |
-| Lỗi cấu trúc và lỗi giá trị | Ghi mã lỗi cùng vị trí dòng; không bỏ cột thừa hoặc thay giá trị mặc định |
-| Đầu ra | Giá trị đã chuẩn hóa, các cột theo đúng thứ tự ban đầu |
+| Encoding | UTF-8 when reading/writing files |
+| One record | One physical line; newlines inside fields are disallowed |
+| Delimiter | Literal `|` character |
+| Column count and order | Exactly 4: `eventId`, `customerId`, `status`, `amountVnd` |
+| Delimiter inside fields | Disallowed in this simple format |
+| Empty fields | Rejected for all 4 columns |
+| `eventId` | Pattern `evt-[0-9]{2}`; preserved as text identifier |
+| `customerId` | Leading/trailing whitespace permitted and stripped with `strip()`; must then match `c-[0-9]{2}` |
+| `status` | Strip outer whitespace, uppercase with `Locale.ROOT`, accept only `PAID`, `PENDING`, `FAILED` |
+| `amountVnd` | ASCII digits only, no grouping separators or decimals; up to 18 digits, no leading zeros except `0` |
+| Structural and value errors | Record error code and line position; never drop extra columns or substitute default values |
+| Output | Normalized values in original column order |
 
-Các mẫu và giới hạn trên là **quy ước của bài học**, không phải quy tắc mặc định cho mọi dữ liệu. Nếu đơn hàng thật có nhiều chữ số hơn, tiền âm cho hoàn trả hoặc trường cho phép ký tự `|`, cần một hợp đồng khác.
+The patterns and limits above are **conventions of this lesson**, not defaults for all datasets. Real orders with more digits, negative amounts for refunds, or fields containing `|` require a different contract.
 
-**Điểm cần nhớ:** tách chuỗi là thao tác cú pháp. Kiểm tra cấu trúc và ý nghĩa là công việc tiếp theo. `"evt-01|c-01|PAID|abc"` vẫn có bốn cột, nhưng số tiền không hợp lệ.
+**Key point:** splitting strings is a syntactic step. Validating structure and semantics comes next. `"evt-01|c-01|PAID|abc"` still has four columns, yet the amount is invalid.
 
-## 4. Dùng `String.split` đúng: regex, limit và trường rỗng
+## 4. Using `String.split` Correctly: Regex, Limit, and Empty Fields
 
-Trong Java, `String.split(String regex)` nhận **biểu thức chính quy**. Vì vậy `"|"` không được hiểu như dấu `|` literal trong regex: nó là toán tử lựa chọn. Dấu chấm `.` cũng là ký tự đặc biệt, có nghĩa khớp nhiều ký tự bất kỳ.
+In Java, `String.split(String regex)` accepts a **regular expression**. Thus `"|"` is not interpreted as a literal `|` in regex: it is the alternation operator. Likewise, `.` is a special metacharacter matching almost any character.
 
-Hai cách tách theo ký tự `|` literal:
+Two ways to split by a literal `|` character:
 
 ```java
 String line = "evt-01|c-01|PAID|120000";
 
-// Escape dấu | trong regex, rồi escape dấu \ trong chuỗi Java.
+// Escape | in regex, then escape \ in the Java string literal.
 String[] a = line.split("\\|", -1);
 
-// Có thể dùng Pattern.quote khi delimiter được lưu trong biến.
+// Or use Pattern.quote when the delimiter is held in a variable.
 String delimiter = "|";
 String[] b = line.split(Pattern.quote(delimiter), -1);
 ```
 
-Đoạn mã cần `import java.util.regex.Pattern;` khi dùng `Pattern.quote`. Không nên nối thẳng delimiter lấy từ cấu hình vào biểu thức regex nếu hợp đồng yêu cầu **ký tự literal**.
+This snippet requires `import java.util.regex.Pattern;` when using `Pattern.quote`. Never concatenate a delimiter from configuration directly into a regex if the contract requires a **literal character**.
 
-### Vai trò của `limit`
+### Role of `limit`
 
 ```java
 String raw = "a|b|";
 
 System.out.println(Arrays.toString(raw.split("\\|")));
-// [a, b]             (limit mặc định 0: bỏ cột rỗng ở cuối)
+// [a, b]             (default limit 0: drops trailing empty fields)
 
 System.out.println(Arrays.toString(raw.split("\\|", -1)));
-// [a, b, ]           (giữ cột rỗng ở cuối)
+// [a, b, ]           (keeps trailing empty fields)
 
 System.out.println(Arrays.toString("a|b|c|d".split("\\|", 3)));
-// [a, b, c|d]        (tối đa 3 phần; phần cuối giữ nguyên chuỗi còn lại)
+// [a, b, c|d]        (at most 3 parts; the last retains the remainder)
 ```
 
-Đoạn mã này cần `import java.util.Arrays;`. Khi muốn kiểm tra **số cột chính xác**, `split(regex, -1)` thường là lựa chọn phù hợp vì không làm mất cột rỗng cuối.
+This snippet requires `import java.util.Arrays;`. When checking **exact column count**, `split(regex, -1)` is usually the right choice because it does not discard trailing empty columns.
 
-| Input | `split("\\|", -1)` | Hệ quả nếu yêu cầu đúng 4 cột |
+| Input | `split("\\|", -1)` | Consequence if Exactly 4 Columns Are Required |
 |---|---|---|
-| `evt-01|c-01|PAID|120000` | 4 phần | Đúng về cấu trúc |
-| `evt-01|c-01|PAID|` | 4 phần, phần cuối rỗng | Số cột đúng nhưng `amountVnd` sai |
-| `evt-01|c-01|PAID` | 3 phần | Thiếu cột |
-| `evt-01|c-01|PAID|120000|extra` | 5 phần | Thừa cột |
-| `|c-01|PAID|120000` | 4 phần, phần đầu rỗng | `eventId` sai |
+| `evt-01|c-01|PAID|120000` | 4 parts | Structurally valid |
+| `evt-01|c-01|PAID|` | 4 parts, last is empty | Column count valid, but `amountVnd` fails |
+| `evt-01|c-01|PAID` | 3 parts | Missing column |
+| `evt-01|c-01|PAID|120000|extra` | 5 parts | Extra column |
+| `|c-01|PAID|120000` | 4 parts, first is empty | `eventId` fails |
 
-Số cột đúng **không có nghĩa** toàn bộ giá trị hợp lệ. Ngược lại, tách với `limit = 4` không phù hợp để phát hiện cột thứ năm vì phần dư sẽ bị dồn vào cột cuối. Chỉ dùng kiểu giới hạn đó khi hợp đồng thật sự cho phép “phần còn lại” là một trường tự do.
+Correct column count **does not mean** all values are valid. Conversely, splitting with `limit = 4` fails to detect a fifth column because the remainder gets folded into the last field. Use a positive limit only when the contract genuinely defines "the rest of the line" as a free-form trailing field.
 
-### Dấu phân cách nhiều ký tự và khoảng trắng
+### Multi-Character Delimiters and Whitespace
 
-Với dấu phân cách literal `"||"`, dùng `Pattern.quote("||")`. Nếu dữ liệu phân cách bằng khoảng trắng theo quy tắc “một hoặc nhiều whitespace”, có thể dùng regex `"\\s+"`, nhưng nó là một **hợp đồng khác**: không giữ chính xác số khoảng trắng hay trường rỗng. Đối với dữ liệu đầu vào không chắc chắn, đừng tự thay `split("\\|",-1)` bằng `split("\\s+")` chỉ để tránh lỗi parse.
+For a literal multi-character delimiter `"||"`, use `Pattern.quote("||")`. If data is separated by whitespace under a rule of "one or more whitespace characters," regex `"\\s+"` works, but that is a **different contract**: it preserves neither exact whitespace counts nor empty fields. For uncertain input formats, never replace `split("\\|", -1)` with `split("\\s+")` merely to avoid parse errors.
 
-## 5. `String.join`: nối đúng thứ tự nhưng chưa đủ để bảo đảm có thể tách lại
+## 5. `String.join`: Preserves Order, Not Enough to Guarantee Safe Re-Splitting
 
-Để xuất một bản ghi chuẩn hóa khi mọi trường đều bị cấm chứa dấu phân cách:
+To emit a normalized record when all fields are forbidden from containing the delimiter:
 
 ```java
 String encoded = String.join("|", "evt-01", "c-01", "PAID", "120000");
 // evt-01|c-01|PAID|120000
 ```
 
-Tuy nhiên `String.join` không tự kiểm tra số cột, enum, số tiền hoặc dấu phân cách nằm trong trường. Đặc biệt, nó **không tạo cơ chế escape**.
+However, `String.join` does not validate column counts, enums, amounts, or delimiters inside fields. Specifically, it **provides no escaping mechanism**.
 
 ```java
 String left  = String.join("|", "A|B", "C");
 String right = String.join("|", "A", "B|C");
 
-System.out.println(left.equals(right)); // true: cả hai là "A|B|C"
+System.out.println(left.equals(right)); // true: both are "A|B|C"
 ```
 
-Hai bộ trường khác nhau tạo cùng chuỗi đầu ra. Nếu dùng chuỗi đó làm khóa tổng hợp, định danh bản ghi hay khóa join, có thể xuất hiện **va chạm khóa** và kết quả sai. Cần:
+Two distinct field tuples produce the exact same output string. If that string is used as an aggregation key, record identifier, or join key, **key collisions** and corrupt results can occur. You must either:
 
-- Cấm delimiter trong trường và kiểm tra điều kiện này trước khi ghép; **hoặc**
-- Dùng định dạng có quy tắc quote/escape, độ dài trường hay cấu trúc như JSON/Avro/Protobuf theo hợp đồng hệ thống.
+- Forbid delimiters inside fields and validate that invariant before joining; **or**
+- Use a format with explicit quote/escape rules, length prefixes, or structured serialization such as JSON/Avro/Protobuf per system contract.
 
-Mỗi giải pháp có tính tương thích khác nhau. Không tự phát minh quy tắc “thay `|` bằng khoảng trắng” vì như vậy làm mất dữ liệu gốc. Với mã định danh, những biến đổi mất thông tin thường gây lỗi truy vết rất khó phát hiện.
+Each option has different compatibility tradeoffs. Never invent ad-hoc rules like "replace `|` with space" because that destroys original data. For identifiers, lossy transformations introduce subtle lineage bugs.
 
-## 6. Ví dụ hoàn chỉnh Java 17: tách, kiểm tra, chuẩn hóa rồi ghép lại
+## 6. Complete Java 17 Example: Split, Validate, Normalize, and Re-Join
 
-Dữ liệu mẫu:
+Sample data:
 
 ```text
 evt-01| c-01 |PAID|120000
@@ -158,9 +158,9 @@ evt-04|c-04|PAID|
 evt-05|c-05|PAID|100|EXTRA
 ```
 
-Theo hợp đồng ở mục 3, ba dòng đầu hợp lệ; dòng thứ tư có `amountVnd` rỗng, dòng thứ năm thừa cột. Dòng hợp lệ đầu tiên có `customerId` được chuẩn hóa từ `" c-01 "` thành `"c-01"`.
+Under the contract in Section 3, the first three lines are valid; line 4 has an empty `amountVnd`, and line 5 has an extra column. Line 1 normalizes `customerId` from `" c-01 "` to `"c-01"`.
 
-Chương trình dưới đây có thể lưu thành `StringTransformExample.java` và chạy trên Java 17. Để minh họa, dữ liệu nằm trong `List` nhỏ; pipeline lớn nên đọc theo dòng/lô từ nguồn thực tế và ghi bản ghi hợp lệ/lỗi vào sink phù hợp.
+The program below can be saved as `StringTransformExample.java` and run on Java 17. For illustration, inputs sit in a small `List`; large pipelines should stream lines/chunks from the actual source and write accepted/rejected records to appropriate sinks.
 
 ```java
 import java.math.BigDecimal;
@@ -204,7 +204,7 @@ public class StringTransformExample {
             throw new BadRow("EVENT_ID_FORMAT");
         }
 
-        // Hợp đồng chỉ cho phép strip() cho customerId.
+        // Contract allows strip() only on customerId.
         String customerId = columns[1].strip();
         if (!customerId.matches("c-[0-9]{2}")) {
             throw new BadRow("CUSTOMER_ID_FORMAT");
@@ -220,7 +220,7 @@ public class StringTransformExample {
         }
 
         String amountText = columns[3];
-        // 0 hoặc số dương <= 18 chữ số, không được có số 0 ở đầu.
+        // 0 or positive integer <= 18 digits, no leading zeros.
         if (!amountText.matches("(?:0|[1-9][0-9]{0,17})")) {
             throw new BadRow("AMOUNT_FORMAT");
         }
@@ -237,7 +237,7 @@ public class StringTransformExample {
             Objects.requireNonNull(event.amountVnd()).toPlainString()
         );
 
-        // Không chấp nhận Event tự tạo nằm ngoài hợp đồng.
+        // Reject manually constructed Event values outside the contract.
         if (!parse(encoded).equals(event)) {
             throw new IllegalArgumentException("NOT_CANONICAL_EVENT");
         }
@@ -268,7 +268,7 @@ public class StringTransformExample {
             .map(Event::amountVnd)
             .reduce(BigDecimal.ZERO, BigDecimal::add);
 
-        // Chỉ serialize bản ghi đã được chuẩn hóa đúng hợp đồng.
+        // Serialize only records already normalized per contract.
         List<String> canonicalLines = accepted.stream()
             .map(StringTransformExample::serialize)
             .toList();
@@ -289,7 +289,7 @@ public class StringTransformExample {
 }
 ```
 
-Đầu ra dự kiến:
+Expected output:
 
 ```text
 Accepted=3
@@ -300,29 +300,29 @@ row=4 reason=AMOUNT_FORMAT
 row=5 reason=COLUMN_COUNT
 ```
 
-Ví dụ chủ ý phân biệt **kiểm tra cấu trúc** (`COLUMN_COUNT`), **kiểm tra từng trường** (`AMOUNT_FORMAT`, `STATUS_VALUE`) và **lọc nghiệp vụ** (`status == PAID`). Dòng `PENDING` hợp lệ, chỉ không góp vào tổng doanh thu.
+The example intentionally distinguishes **structural validation** (`COLUMN_COUNT`), **field-level validation** (`AMOUNT_FORMAT`, `STATUS_VALUE`), and **business filtering** (`status == PAID`). The `PENDING` row is valid; it simply does not contribute to paid revenue.
 
-Trong ví dụ, `parse(serialize(event))` phải trả lại đúng `event`; riêng `serialize(parse(raw))` có thể khác `raw` vì quy tắc chuẩn hóa cho phép bỏ khoảng trắng trong `customerId`. Hai chiều của phép biến đổi cần được xét riêng.
+In the example, `parse(serialize(event))` must return the exact `event`; meanwhile, `serialize(parse(raw))` may differ from `raw` because normalization strips whitespace around `customerId`. Both directions must be evaluated independently.
 
-## 7. Nếu trường có thể chứa delimiter: thiết kế giao thức không nhập nhằng
+## 7. When Fields Can Contain the Delimiter: Designing an Unambiguous Protocol
 
-Giả sử tên khách hàng có dấu `|`: `"An|Bình"`. Khi đó một dòng được nối đơn giản không đủ thông tin để biết ký tự `|` nào phân cột, ký tự nào thuộc nội dung. Có ba hướng thông dụng:
+Suppose a customer name contains `|`: `"An|Bình"`. A simply joined line lacks enough information to distinguish column delimiters from field content. Three common approaches exist:
 
-1. **Quote/escape** với một chuẩn có quy tắc đầy đủ. Ví dụ định dạng kiểu CSV có cách quote dấu phẩy, dấu ngoặc kép và xuống dòng; cả bên ghi và đọc phải thực thi cùng một quy ước.
-2. **Length prefix:** ghi độ dài của mỗi trường trước nội dung, để bên đọc biết phải lấy chính xác bao nhiêu ký tự.
-3. **Định dạng cấu trúc:** truyền trường bằng JSON, Avro, Protobuf hoặc định dạng được quản trị schema phù hợp.
+1. **Quote/escape** using a fully specified standard. For example, CSV formatting defines how commas, double quotes, and newlines are quoted; both writer and reader must implement the exact same convention.
+2. **Length prefix:** write each field's length before its content so the reader knows precisely how many characters/bytes to consume.
+3. **Structured formats:** serialize fields with JSON, Avro, Protobuf, or another schema-managed format.
 
-### Ví dụ mã hóa có độ dài trường
+### Length-Prefixed Encoding Example
 
-Để minh họa cách tránh nhập nhằng mà không phải xây parser CSV, quy ước sau mã hóa **một danh sách có số trường đã biết**:
+To demonstrate avoiding ambiguity without building a CSV parser, the following convention encodes **a list with a known field count**:
 
 ```text
 <length>:<field><length>:<field>...
 ```
 
-`length` ở đây là số **đơn vị UTF-16 của Java String**, tức `String.length()`, không phải byte UTF-8 hay số ký tự hiển thị. Giao thức này phù hợp cho ví dụ Java ↔ Java cùng cách tính. Nếu dùng để trao đổi với hệ thống khác hoặc qua byte stream, phải thống nhất cách đếm byte và encoding, rồi xây decoder theo byte một cách tường minh.
+`length` here counts **Java String UTF-16 code units**, i.e., `String.length()`, rather than UTF-8 bytes or visible grapheme clusters. This protocol works for Java ↔ Java exchanges using the same unit convention. When exchanging with other systems or over byte streams, agree on byte counting and encoding, and build an explicit byte-level decoder.
 
-Ví dụ ba trường `["a|b", "", "x:y"]` sẽ mã hóa thành `"3:a|b0:3:x:y"`. Dấu `|` và dấu `:` nằm bên trong nội dung vẫn được khôi phục đúng.
+For example, three fields `["a|b", "", "x:y"]` encode as `"3:a|b0:3:x:y"`. Embedded `|` and `:` characters inside values are recovered intact.
 
 ```java
 import java.util.ArrayList;
@@ -386,87 +386,87 @@ public class LengthPrefixCodec {
 }
 ```
 
-Decoder từ chối độ dài sai, vượt miền `int`, trường bị cắt và dữ liệu thừa. Nó yêu cầu `expectedFields` từ schema, không tự đoán số trường; giới hạn ở 100 trường để minh họa kiểm soát input. Trong hệ thống thực cần bổ sung giới hạn **tổng kích thước message**, giới hạn độ dài từng trường, version giao thức và cách xử lý Unicode xuyên các nền tảng.
+The decoder rejects malformed lengths, `int` overflow, truncated fields, and trailing data. It takes `expectedFields` from the schema rather than guessing field counts; the limit of 100 illustrates input bounding. Production codecs should add **total message size** limits, per-field length caps, protocol versioning, and cross-platform Unicode rules.
 
-Định dạng độ dài này chỉ là **bài tập thiết kế codec**. Nếu hệ thống đã dùng CSV, JSON hoặc một giao thức tiêu chuẩn, nên dùng thư viện parser/serializer phù hợp và kiểm thử tương thích với phía phát dữ liệu.
+This length-prefixed format is purely a **codec design exercise**. When systems already speak CSV, JSON, or standard wire formats, use compliant parser/serializer libraries and test compatibility with the producer.
 
-## 8. Vì sao `split(",")` không phải parser CSV?
+## 8. Why `split(",")` Is Not a CSV Parser
 
-Xét dòng CSV:
+Consider this CSV row:
 
 ```text
 orderId,customerName,note
-o-01,"An, Bình","Giao trước 9:00"
+o-01,"An, Bình","Deliver before 9:00"
 ```
 
-Nếu gọi `split(",", -1)`, chuỗi `"An, Bình"` bị tách thành hai cột vì dấu phẩy bên trong dấu ngoặc kép là nội dung trường. Với CSV có quote, một trường còn có thể chứa dấu xuống dòng; vì vậy “một dòng vật lý = một bản ghi” cũng không luôn đúng.
+Calling `split(",", -1)` breaks `"An, Bình"` into two columns because the comma inside quotes is field data. In quoted CSV, a field can even contain newlines; therefore "one physical line = one record" does not always hold either.
 
-Một parser CSV tuân thủ quy ước nguồn phải biết:
+A CSV parser adhering to source conventions must handle:
 
-- Dấu phân cột và ký tự quote.
-- Cách escape quote bên trong trường, ví dụ hai dấu ngoặc kép liên tiếp trong định dạng CSV thông dụng.
-- Cách xử lý newline bên trong trường được quote.
-- Encoding, BOM, header, số cột và chính sách dòng lỗi.
-- Quy tắc giữ nguyên hay chuẩn hóa khoảng trắng.
+- Column delimiter and quote character.
+- Escaping quotes inside fields, such as doubled quotes (`""`) in standard CSV.
+- Embedded newlines inside quoted fields.
+- Encoding, BOM, headers, column count, and malformed-row policy.
+- Rules on preserving versus normalizing whitespace.
 
-Đối với dữ liệu CSV đầy đủ, dùng parser CSV có cấu hình cụ thể và schema validation; `String.split` chỉ phù hợp khi hợp đồng bảo đảm định dạng phẳng không có escape/quote. Với JSON, không tách bằng dấu phẩy hay dấu hai chấm vì giá trị có thể lồng nhau và chứa ký tự escape; dùng JSON parser theo cấu trúc.
+For full CSV files, use a configured CSV parser with schema validation; `String.split` applies only when the contract guarantees flat unescaped/unquoted text. For JSON, never split on commas or colons because values can nest and contain escaped characters; use a structural JSON parser.
 
-## 9. Khoảng trắng, Unicode và thay đổi không thể đảo ngược
+## 9. Whitespace, Unicode, and Irreversible Changes
 
-Chuẩn hóa chuỗi ảnh hưởng trực tiếp tới khả năng khôi phục dữ liệu:
+String normalization directly impacts data recoverability:
 
-| Phép biến đổi | Tính chất | Lưu ý |
+| Transformation | Property | Note |
 |---|---|---|
-| `strip()` | Loại bỏ khoảng trắng đầu/cuối theo quy tắc Java | Không thể khôi phục số khoảng trắng gốc nếu không lưu |
-| `trim()` | Loại bỏ các ký tự ở đầu/cuối theo ngưỡng mã cũ của Java | Khác `strip()` ở một số ký tự Unicode |
-| `toUpperCase(Locale.ROOT)` | Chuẩn hóa chữ hoa không phụ thuộc locale máy | Không phải một phép đổi một-một trong mọi ngôn ngữ |
-| `Normalizer.normalize(text, Form.NFC)` | Chuẩn hóa dạng Unicode | Cần được quy định nếu so khóa từ nguồn khác nhau |
-| `replaceAll(regex, replacement)` | Thay theo biểu thức chính quy | Có thể thay nhiều vị trí ngoài ý muốn |
-| `replace(old, new)` | Thay chuỗi literal | Không tự bảo đảm có thể khôi phục dữ liệu gốc |
+| `strip()` | Removes leading/trailing whitespace per Java rules | Original whitespace count cannot be recovered unless stored |
+| `trim()` | Removes leading/trailing characters using Java's legacy code threshold | Differs from `strip()` on some Unicode whitespace characters |
+| `toUpperCase(Locale.ROOT)` | Locale-independent uppercasing | Not always a 1-to-1 reversible mapping in all languages |
+| `Normalizer.normalize(text, Form.NFC)` | Canonical Unicode normalization | Must be specified when matching keys across heterogeneous sources |
+| `replaceAll(regex, replacement)` | Regex replacement | May unintentionally modify multiple substrings |
+| `replace(old, new)` | Literal substring replacement | Does not automatically guarantee reversibility |
 
-Nếu mã khách hàng là định danh, hãy xác định rõ có cho phép bỏ khoảng trắng, đổi chữ hoa/thường hoặc chuẩn hóa Unicode không. Chẳng hạn `"abc"` và `"ABC"` có thể là hai mã khác nhau trong một hệ thống và là một mã trong hệ thống khác. Thay đổi khóa vô tình sẽ ảnh hưởng join và đối soát.
+When a customer code is an identifier, specify explicitly whether stripping whitespace, changing case, or Unicode normalization is allowed. For example, `"abc"` and `"ABC"` may denote two distinct entities in one system and the same entity in another. Accidental key normalization breaks joins and reconciliation.
 
-Java `String.length()` đo số đơn vị UTF-16, không phải số ký tự người dùng nhìn thấy. Một emoji có thể chiếm hai đơn vị UTF-16; chuỗi có dấu Unicode ở dạng tổ hợp có thể có nhiều code point cho một chữ hiển thị. Do đó không nên `substring` dựa vào “số ký tự nhìn thấy” nếu giao thức không định nghĩa chính xác cách đếm.
+Java's `String.length()` measures UTF-16 code units, not user-perceived characters. One emoji can occupy two UTF-16 code units; a character with combining diacritics can span multiple code points. Never `substring` based on "visible character count" unless the protocol explicitly defines counting semantics.
 
-## 10. Quy tắc kiểm chứng: từ ví dụ đến bất biến
+## 10. Verification Rules: From Examples to Invariants
 
-Chỉ kiểm tra vài dòng mẫu là chưa đủ. Có thể viết những **bất biến** (properties) cần luôn đúng trong tập dữ liệu hợp lệ.
+Testing a few sample rows is not enough. Define **invariants** (properties) that must always hold across valid datasets.
 
-| Bất biến | Ý nghĩa | Cách thử |
+| Invariant | Meaning | How to Test |
 |---|---|---|
-| `decode(encode(fields)) = fields` | Ghép rồi tách không mất dữ liệu | Trường rỗng, chứa delimiter, Unicode, quote |
-| `parse(serialize(event)) = event` | Bản ghi chuẩn hóa chuyển đi rồi đọc về không thay nghĩa | Mọi trạng thái, số tiền 0 và cực đại |
-| `recordsRead = accepted + rejected` | Không có bản ghi bị bỏ im lặng ở bước parse | Trường thiếu, thừa, null, dữ liệu sai |
-| Cùng đầu vào + cùng rule version → cùng đầu ra | Chuyển đổi xác định | Chạy lại nhiều lần, đổi thứ tự bản ghi |
-| Không chấp nhận dữ liệu thừa | Không bỏ qua cột hoặc byte cuối | Thêm cột thứ năm, thêm hậu tố |
-| Canonical output có một cách viết | Bản ghi đã chuẩn hóa có biểu diễn ổn định | Khoảng trắng, chữ hoa/thường, số 0 đầu |
+| `decode(encode(fields)) = fields` | Joining then splitting is lossless | Empty fields, fields containing delimiters, Unicode, quotes |
+| `parse(serialize(event)) = event` | Canonical record round-trips without changing meaning | All statuses, zero and boundary amounts |
+| `recordsRead = accepted + rejected` | No record is silently dropped during parsing | Missing, extra, null, or malformed fields |
+| Same input + same rule version → same output | Deterministic conversion | Multiple reruns, reordered record batches |
+| Trailing/extra data rejected | No silently ignored trailing columns or bytes | Append a 5th column, append trailing bytes |
+| Single canonical output representation | Normalized records serialize deterministically | Whitespace, letter case, leading zeros |
 
-**Một chiều không suy ra chiều ngược.** `parse(serialize(record)) = record` có thể đúng trong khi `serialize(parse(raw)) != raw` vì `strip()` hoặc chuyển chữ hoa đã loại bỏ biểu diễn ban đầu. Với codec độ dài có một biểu diễn chuẩn, có thể yêu cầu thêm `encode(decode(canonical)) = canonical`. Nếu cần giữ nguyên byte nguồn để kiểm toán, lưu bản gốc hoặc tham chiếu bất biến riêng.
+**One direction does not imply the reverse.** `parse(serialize(record)) = record` can hold while `serialize(parse(raw)) != raw` because `strip()` or uppercasing removed raw formatting. For a length-prefixed codec with a single canonical form, you can also assert `encode(decode(canonical)) = canonical`. When exact raw bytes are needed for auditing, retain the raw record or an immutable reference separately.
 
-### Một ma trận kiểm thử tối thiểu
+### Minimal Test Matrix
 
-| Trường hợp | Dữ liệu | Kỳ vọng |
+| Case | Data | Expectation |
 |---|---|---|
-| Đúng bốn cột | `evt-01|c-01|PAID|120000` | Parse thành công |
-| Cột cuối rỗng | `evt-01|c-01|PAID|` | `AMOUNT_FORMAT` |
-| Thiếu một cột | `evt-01|PAID|120000` | `COLUMN_COUNT` |
-| Thừa một cột | `evt-01|c-01|PAID|120000|x` | `COLUMN_COUNT` |
-| Trạng thái lạ | `evt-01|c-01|UNKNOWN|120000` | `STATUS_VALUE` |
-| Tiền có dấu phân nhóm | `evt-01|c-01|PAID|1.000` | `AMOUNT_FORMAT` theo hợp đồng |
-| Mã khách rỗng | `evt-01||PAID|120000` | `CUSTOMER_ID_FORMAT` |
-| Chuỗi có delimiter trong field | `["A|B","C"]` | Codec độ dài khôi phục đúng; join thường không dùng |
-| Chuỗi Unicode | `["cà phê","😀",""]` | Codec độ dài round-trip nếu cùng ngữ nghĩa UTF-16 |
-| Đổi thứ tự hai trường | Hoán đổi `status` và `amountVnd` | Từ chối hoặc phát hiện theo validate |
-| Một field rất lớn | Chuỗi vượt giới hạn cho phép | Từ chối sớm; không gây tăng bộ nhớ không kiểm soát |
+| Exact four columns | `evt-01|c-01|PAID|120000` | Parses successfully |
+| Empty trailing column | `evt-01|c-01|PAID|` | `AMOUNT_FORMAT` |
+| Missing column | `evt-01|PAID|120000` | `COLUMN_COUNT` |
+| Extra column | `evt-01|c-01|PAID|120000|x` | `COLUMN_COUNT` |
+| Unknown status | `evt-01|c-01|UNKNOWN|120000` | `STATUS_VALUE` |
+| Grouped amount | `evt-01|c-01|PAID|1.000` | `AMOUNT_FORMAT` per contract |
+| Empty customer ID | `evt-01||PAID|120000` | `CUSTOMER_ID_FORMAT` |
+| Field containing delimiter | `["A|B","C"]` | Length-prefix codec recovers cleanly; naive join fails |
+| Unicode strings | `["cà phê","😀",""]` | Length-prefix codec round-trips under UTF-16 semantics |
+| Swapped fields | Swap `status` and `amountVnd` | Rejected or caught by validation |
+| Oversized field | String exceeding allowed bound | Rejected early; prevents unbounded memory growth |
 
-Để viết kiểm thử có hệ thống, sinh các bộ trường hợp lệ có độ dài khác nhau và ký tự đặc biệt rồi kiểm tra round-trip. Sau đó làm **mutation testing dữ liệu**: xóa dấu phân cách, thêm dấu phân cách, thay độ dài, cắt chuỗi và thay enum; bộ kiểm tra phải phát hiện vi phạm theo hợp đồng.
+For systematic testing, generate valid tuples of varied lengths and special characters to verify round-trips. Then perform **data mutation testing**: delete delimiters, insert delimiters, alter lengths, truncate strings, and mutate enums; tests must catch every contract violation.
 
-## 11. Đặt phép tách/ghép trong pipeline Java Collections và Stream API
+## 11. Placing String Split/Join in Java Collections and Stream API Pipelines
 
-Trong pipeline dữ liệu, `split` là một phần của `map` từ bản ghi thô sang bản ghi có kiểu. Sau khi có đối tượng hợp lệ, xử lý nghiệp vụ có thể dùng `filter`, `map`, `groupingBy` hoặc `reduce`:
+In a data pipeline, `split` belongs inside the `map` step from raw records to typed records. Once valid objects exist, downstream business logic can use `filter`, `map`, `groupingBy`, or `reduce`:
 
 ```java
-// accepted là List<Event> đã qua parse/validate của ví dụ trên.
+// accepted is List<Event> after parse/validate from the previous example.
 Map<String, BigDecimal> paidByCustomer = accepted.stream()
     .filter(event -> event.status() == Status.PAID)
     .collect(Collectors.groupingBy(
@@ -479,79 +479,79 @@ Map<String, BigDecimal> paidByCustomer = accepted.stream()
     ));
 ```
 
-Đoạn mã cần `import java.util.Map;` và `import java.util.stream.Collectors;`, đồng thời đặt trong phạm vi có `Event` và `Status` của ví dụ.
+This snippet requires `import java.util.Map;` and `import java.util.stream.Collectors;`, within scope of the example's `Event` and `Status` types.
 
-**Chỉ ghép chuỗi ở ranh giới cần serialize hoặc hiển thị.** Ví dụ để tính doanh thu theo `customerId`, dùng khóa chuỗi `customerId` đã được chuẩn hóa thay vì tạo mã tổng hợp `customerId + "|" + day` khi chưa có hợp đồng escape. Nếu khóa gồm nhiều phần, một `record` mang các trường riêng sẽ rõ hơn:
+**Only serialize/join strings at serialization or presentation boundaries.** For instance, to compute revenue by `customerId`, use the normalized `customerId` string key rather than building a composite string `customerId + "|" + day` without an escaping contract. For multi-part keys, a `record` holding typed fields is much clearer:
 
 ```java
 record RevenueKey(String customerId, LocalDate businessDate) {}
-// Map<RevenueKey, BigDecimal> giữ hai thành phần khóa có kiểu.
+// Map<RevenueKey, BigDecimal> keeps both key parts strongly typed.
 ```
 
-Việc nối khóa thủ công thành một `String` vừa có nguy cơ va chạm delimiter, vừa làm mất kiểu ngày; chỉ dùng ở định dạng xuất khi sink yêu cầu và đã có codec nhất quán.
+Manually concatenating keys into a `String` risks delimiter collisions and loses the date type; restrict string serialization to sink boundaries where a consistent codec is established.
 
-**Chuẩn hóa trước khi join hai bảng:** nếu `orders.customerId` là `" C-01 "` và `customers.id` là `"c-01"`, cần hợp đồng thống nhất giá trị khóa trước khi join. Đừng sửa khóa chỉ ở một phía hoặc áp dụng `toLowerCase` tùy tiện vì có thể làm gộp hai định danh khác nhau.
+**Normalize before joining two tables:** if `orders.customerId` is `" C-01 "` and `customers.id` is `"c-01"`, establish a contract to unify key representation before joining. Never normalize only one side or apply `toLowerCase` arbitrarily, which can merge distinct identifiers.
 
-## 12. Batch, streaming và xử lý phân tán: cùng quy tắc, khác cách chạy
+## 12. Batch, Streaming, and Distributed Processing: Same Rules, Different Execution
 
-| Môi trường | Cách áp dụng tách/ghép | Điều cần quản lý |
+| Environment | How Split/Join Applies | What Must Be Managed |
 |---|---|---|
-| **Batch** | Đọc file hữu hạn theo dòng/lô, parse từng record, ghi output | Schema version, số lỗi theo job, replay file/partition, xử lý lỗi cuối lô |
-| **Streaming** | Parse từng event hoặc micro-batch, ghi sink liên tục | Dữ liệu sai không chặn partition vô hạn; checkpoint, backpressure, độ trễ |
-| **Phân tán** | Mỗi worker parse trên partition riêng, serialize qua các bước | Cùng charset, cùng hợp đồng, cùng rule version; khóa phân vùng không va chạm |
+| **Batch** | Read bounded files line-by-line/chunk-by-chunk, parse records, write output | Schema version, per-job error counts, file/partition replay, end-of-batch error handling |
+| **Streaming** | Parse each event or micro-batch, write continuously to sink | Bad data must not stall a partition indefinitely; checkpoints, backpressure, latency |
+| **Distributed** | Workers parse independent partitions, serialize across stages | Identical charset, contract, and rule version; collision-free partition keys |
 
-Với dữ liệu lớn, không giữ tất cả dòng nguồn chỉ để gọi `split`. Có thể đọc theo dòng bằng `BufferedReader` hoặc `Files.lines` trong `try-with-resources`, chuyển một dòng thành một kết quả hợp lệ/lỗi, rồi chuyển tiếp đến sink. Tuy nhiên `collect(toList())` hoặc `groupingBy` vẫn có thể làm tăng bộ nhớ theo số bản ghi/khóa. Chiến lược đọc không quyết định hoàn toàn dung lượng state.
+At scale, do not buffer all raw lines in memory just to call `split`. Stream lines via `BufferedReader` or `Files.lines` in `try-with-resources`, turn each line into a valid/error result, and forward downstream. Note that `collect(toList())` or `groupingBy` can still grow memory with record/key counts; streaming the reader alone does not bound downstream state size.
 
-Trường hợp stream vô hạn, nên giới hạn dung lượng queue, batch ghi và số bản ghi lỗi đang chờ. Khi sink chậm, áp dụng **backpressure** hoặc giới hạn tốc độ đọc. Nếu mọi bản ghi lỗi đều giữ trong `List`, bộ nhớ vẫn tăng dù parser chỉ xử lý một dòng mỗi lần.
+In unbounded streams, bound queue capacity, write batch sizes, and pending error buffers. When the sink slows down, apply **backpressure** or throttle reading. Storing every error record in an in-memory `List` still leaks memory even if the parser processes one line at a time.
 
-**Trạng thái và cửa sổ thời gian:** thao tác split/join chuỗi bản thân thường không cần trạng thái; nhưng dữ liệu nó tạo ra có thể là khóa cho cửa sổ tổng hợp. Parse ngày giờ và timezone trước khi tạo khóa cửa sổ. Trường `eventTime` sai định dạng cần chính sách lỗi riêng, tránh tự gán `now()` vì làm sai vị trí sự kiện trong cửa sổ.
+**State and time windows:** string split/join itself is typically stateless, yet the fields it produces often key windowed aggregations. Parse timestamps and time zones before building window keys. Malformed `eventTime` values need an explicit error policy—never fall back to `now()`, which places events into the wrong window.
 
-**Khôi phục:** nếu job chết sau khi ghi sink nhưng trước checkpoint, cùng dòng có thể được parse và serialize lại. Đầu ra cần ổn định, khóa ghi/idempotency cần nhất quán; không thể suy ra đảm bảo exactly-once chỉ từ việc `split` và `join` là các hàm xác định.
+**Recovery:** if a job crashes after writing to the sink but before committing a checkpoint, the same line may be parsed and serialized again. Outputs must be deterministic and sink writes/idempotency keys consistent; exactly-once semantics cannot be inferred solely because `split` and `join` are deterministic functions.
 
-## 13. Quan sát, xử lý lỗi và an toàn dữ liệu
+## 13. Observability, Error Handling, and Data Safety
 
-Nên đo ít nhất các chỉ số theo source, schema version và thời gian chạy:
+Track metrics broken down by source, schema version, and runtime:
 
-| Chỉ số | Ý nghĩa |
+| Metric | Meaning |
 |---|---|
-| `records_read` | Số bản ghi đi vào stage tách |
-| `records_accepted` / `records_rejected` | Số bản ghi theo hợp đồng hợp lệ hoặc bị từ chối |
-| `column_count_errors` | Số bản ghi thiếu/thừa cột |
-| `invalid_field_errors` | Số bản ghi sai giá trị hoặc miền dữ liệu |
-| `serialization_failures` | Bản ghi kiểu mạnh không thể ghép về chuẩn đầu ra |
-| `record_size_bytes` và độ dài trường | Phát hiện payload quá lớn |
-| `stage_latency`, `queue_depth`, `retry_count` | Theo dõi hiệu suất và nghẽn tải |
+| `records_read` | Records entering the split stage |
+| `records_accepted` / `records_rejected` | Records passing or failing contract validation |
+| `column_count_errors` | Records with missing or extra columns |
+| `invalid_field_errors` | Records with invalid values or out-of-domain fields |
+| `serialization_failures` | Typed records that fail serialization to the output contract |
+| `record_size_bytes` and field lengths | Detects oversized payloads |
+| `stage_latency`, `queue_depth`, `retry_count` | Tracks throughput and congestion |
 
-Một bản ghi lỗi nên có `sourceId`, vị trí file/dòng hoặc partition/offset, `schemaVersion`, `errorCode` và tham chiếu an toàn đến nội dung nguồn. Không ghi thẳng toàn bộ dữ liệu cá nhân vào log; nếu cần lưu bản gốc phục vụ replay, áp dụng quyền truy cập và chính sách lưu giữ thích hợp.
+Error records should include `sourceId`, file/line position or partition/offset, `schemaVersion`, `errorCode`, and a safe reference to the source input. Never log raw personal data directly; if raw inputs must be retained for replay, enforce proper access controls and retention policies.
 
-**Giới hạn dữ liệu không tin cậy:** trước khi tách/parse, nên giới hạn kích thước message, số cột, độ dài trường và các mẫu regex được dùng. Không ghép regex động từ input chưa kiểm soát. Với định dạng cần parser, dùng parser có thể báo lỗi chính xác và cho phép ngắt khi vượt giới hạn.
+**Bound untrusted inputs:** before splitting or parsing, cap message size, column count, field length, and regex complexity. Never construct dynamic regexes from untrusted input. For complex formats, use parsers that report precise errors and support early abort on resource limits.
 
-Khi xử lý nhiều nguồn, không âm thầm áp dụng cùng quy tắc cho tất cả. Một nguồn dùng CSV có quote và nguồn khác dùng `|` không escape sẽ cần hai adapter riêng, nhưng nên cùng tạo ra một kiểu `Event` chuẩn hóa cho các bước nghiệp vụ tiếp theo.
+When ingesting multiple sources, do not silently share one rule across incompatible formats. A source sending quoted CSV and another sending unescaped `|` need separate adapters, both mapping into a unified normalized `Event` type for downstream business stages.
 
-## 14. Quy trình thiết kế một phép tách hoặc ghép chuỗi mới
+## 14. Process for Designing a New Split or Join Step
 
-1. **Xác định mục đích:** tách record đầu vào, trích thuộc tính, tạo khóa hay serialize cho sink.
-2. **Ghi hợp đồng định dạng:** encoding, số cột, thứ tự, delimiter literal hay regex, quote/escape, trường rỗng, giới hạn độ dài.
-3. **Quyết định mức chuẩn hóa:** có `strip`, Unicode normalization, đổi chữ hoa/thường hay không; bảo vệ khóa và giá trị có ý nghĩa.
-4. **Chọn parser/serializer:** `split` cho hợp đồng đơn giản; parser theo chuẩn khi có quote, escape, trường lồng nhau hoặc newline nội bộ.
-5. **Tách kiểm tra cấu trúc khỏi nghiệp vụ:** số cột, kiểu, miền giá trị, enum; bản ghi lỗi có mã rõ ràng.
-6. **Kiểm chứng hai chiều:** ghép → tách giữ nguyên các trường trong miền hợp lệ; parse → serialize tạo biểu diễn chuẩn; kiểm thử ký tự đặc biệt, rỗng, độ dài lớn và dữ liệu thừa.
-7. **Gắn vào pipeline:** xác định sink hợp lệ/lỗi, kiểm soát memory/backpressure, điểm checkpoint và tính idempotent khi chạy lại.
+1. **Define the goal:** parse input records, extract fields, build keys, or serialize for a sink.
+2. **Document the format contract:** encoding, column count, order, literal vs. regex delimiter, quote/escape, empty fields, length limits.
+3. **Decide normalization depth:** whether to `strip`, Unicode-normalize, or change case; protect keys and meaningful values.
+4. **Choose parser/serializer:** `split` for strict simple contracts; compliant parsers when quotes, escapes, nested fields, or embedded newlines exist.
+5. **Separate structural checks from business rules:** column count, types, value domains, enums; invalid records receive clear error codes.
+6. **Verify round-trip properties:** encode → decode preserves valid fields; parse → serialize yields canonical form; test special characters, empties, large lengths, and trailing data.
+7. **Integrate into the pipeline:** configure valid/error sinks, bound memory/backpressure, coordinate checkpoints, and ensure idempotency on rerun.
 
-Đầu ra thiết kế tối thiểu gồm một bảng schema, ví dụ bản ghi đúng/sai, mã lỗi, bộ quy tắc chuẩn hóa và các kiểm thử round-trip. Đối với dữ liệu dùng làm khóa hoặc doanh thu, cần có thêm kiểm tra đối soát sau các phép join và tổng hợp.
+Minimum design deliverables include a schema table, valid/invalid record examples, error codes, normalization rules, and round-trip tests. For keys or revenue data, add post-join and post-aggregation reconciliation checks.
 
-## 15. Bài tập vận dụng
+## 15. Practice Exercises
 
-**Bài 1 — Phân tích `split`.** Dự đoán số phần tử và giá trị cuối cùng khi áp dụng `"a|b|"` với `split("\\|")`, `split("\\|", -1)` và `split("\\|", 2)`. Giải thích lựa chọn nào phù hợp để kiểm tra bản ghi có đúng ba cột.
+**Exercise 1 — Analyzing `split`.** Predict the array length and final element when applying `split("\\|")`, `split("\\|", -1)`, and `split("\\|", 2)` to `"a|b|"`. Explain which choice is appropriate for checking that a record has exactly three columns.
 
-**Bài 2 — Chống va chạm khóa.** Chứng minh hai bộ trường `["A|B", "C"]` và `["A", "B|C"]` tạo cùng chuỗi khi nối bằng `String.join("|", ...)`. Viết một `record` có hai thành phần khóa hoặc dùng `LengthPrefixCodec` để lưu và khôi phục chúng không nhập nhằng.
+**Exercise 2 — Preventing key collisions.** Prove that `["A|B", "C"]` and `["A", "B|C"]` yield the exact same string under `String.join("|", ...)`. Write a two-field `record` key or use `LengthPrefixCodec` to store and recover both unambiguously.
 
-**Bài 3 — Thiết kế hợp đồng CSV.** Một trường `customerName` có thể chứa dấu phẩy, dấu ngoặc kép và xuống dòng. Hãy liệt kê các quy tắc quote/escape, kiểm tra cột bắt buộc, encoding và cách xử lý bản ghi lỗi mà một parser CSV cần hỗ trợ. Giải thích vì sao không thể dùng `String.split(",")`.
+**Exercise 3 — Designing a CSV contract.** A `customerName` field may contain commas, double quotes, and newlines. List the quote/escape rules, required-column checks, encoding, and malformed-record handling that a CSV parser must support. Explain why `String.split(",")` cannot work.
 
-**Bài 4 — Mở rộng pipeline Java.** Từ `StringTransformExample`, thêm trường `eventTime` theo định dạng ISO 8601 có offset, parse thành `Instant`, nhóm doanh thu theo ngày `Asia/Ho_Chi_Minh` và xử lý sự kiện đến muộn theo một chính sách đã khai báo. Kiểm chứng rằng mọi worker dùng cùng timezone và phiên bản parser.
+**Exercise 4 — Extending the Java pipeline.** Starting from `StringTransformExample`, add an ISO-8601 `eventTime` field with offset, parse it into `Instant`, group revenue by date in `Asia/Ho_Chi_Minh`, and handle late-arriving events under a declared policy. Verify all workers use the same time zone and parser version.
 
-**Bài 5 — Kiểm tra tính toàn vẹn.** Tạo tập trường chứa chuỗi rỗng, dấu `|`, dấu `:`, emoji, dấu tiếng Việt và chuỗi dài. Đảm bảo `decode(encode(fields))` bằng `fields`. Sau đó thay một chữ số độ dài trong chuỗi mã hóa và xác nhận decoder phát hiện lỗi thay vì trả dữ liệu cắt cụt.
+**Exercise 5 — Integrity testing.** Construct a field list containing empty strings, `|`, `:`, emojis, Vietnamese diacritics, and long strings. Verify `decode(encode(fields))` equals `fields`. Then alter a length digit in the encoded string and confirm the decoder raises an error instead of returning truncated data.
 
-### Ghi nhớ
+### Key Takeaway
 
-Tách/ghép chuỗi an toàn bắt đầu từ **hợp đồng định dạng**, tiếp theo là **kiểm tra cấu trúc và giá trị**, rồi **kiểm chứng khả năng tái tạo dữ liệu**. `String.split` và `String.join` hữu ích cho định dạng đơn giản có giới hạn rõ; khi trường có thể chứa delimiter, cần codec hoặc định dạng tiêu chuẩn. Những quy tắc này giúp bản ghi giữ nguyên ý nghĩa qua các công đoạn Java Collections/Stream API, batch, streaming và xử lý phân tán.
+Safe string splitting and joining start with a **format contract**, followed by **structural and value validation**, and then **round-trip verification**. `String.split` and `String.join` suit simple, tightly bounded formats; whenever fields may contain delimiters, use an explicit codec or standard structured format. These practices preserve record semantics across Java Collections/Stream API stages, batch, streaming, and distributed execution.

@@ -1,95 +1,95 @@
-# Sử dụng rate limit, load shedding và backpressure khi phù hợp
+# Using Rate Limiting, Load Shedding, and Backpressure Appropriately
 
-Khi số yêu cầu gửi đến vượt khả năng xử lý của một dịch vụ hoặc phụ thuộc, hệ thống có thể chậm dần, tích tụ hàng đợi, tăng timeout rồi rơi vào vòng lặp retry làm tải còn lớn hơn. Một trong những quyết định quan trọng trong ứng cứu sự cố là **chọn cách kiểm soát lượng công việc đi vào hệ thống** để giữ được chức năng thiết yếu và ngăn lỗi lan rộng.
+When incoming requests exceed a service's or dependency's processing capacity, the system can slow down, accumulate queues, experience rising timeouts, and fall into retry loops that push load even higher. One of the key decisions in incident response is **choosing how to control incoming work** so essential functions stay alive and failures do not spread.
 
-Ba công cụ thường được nhắc đến là **rate limiting** (giới hạn tốc độ), **load shedding** (chủ động từ chối bớt tải) và **backpressure** (truyền tín hiệu giảm nhịp về phía nguồn tạo tải). Chúng liên quan chặt chẽ nhưng không thay thế nhau: rate limit đặt ngân sách nhận yêu cầu, load shedding bảo vệ hệ thống khi năng lực thực tế không đủ, còn backpressure khiến phía gửi điều chỉnh tốc độ theo khả năng tiêu thụ.
+Three commonly cited tools are **rate limiting**, **load shedding** (proactively rejecting excess load), and **backpressure** (signaling load producers to slow down). They are closely related yet not interchangeable: rate limiting sets a request intake budget, load shedding protects the system when actual capacity is insufficient, and backpressure makes senders adjust pace to match consumption capacity.
 
-Bài học thuộc chương **Giảm thiểu tác động** của module `DEVOPS_INCIDENT_MANAGEMENT`. Mục tiêu quản lý sự cố là phát hiện và phân cấp ảnh hưởng, phối hợp Incident Command, chọn biện pháp an toàn, kiểm chứng khôi phục và truyền thông chính xác. Sau đó, postmortem không đổ lỗi, runbook và diễn tập giúp biến quyết định khẩn cấp thành năng lực vận hành có thể lặp lại.
+This lesson belongs to the **Impact Mitigation** chapter of the `DEVOPS_INCIDENT_MANAGEMENT` module. Incident management spans detecting and classifying impact, coordinating Incident Command, selecting safe measures, verifying recovery, and communicating accurately. Afterward, blameless postmortems, runbooks, and drills turn emergency decisions into repeatable operational capability.
 
-**Sau bài học, người học có thể:**
+**After this lesson, learners will be able to:**
 
-1. Phân biệt mục đích, tín hiệu kích hoạt, điểm áp dụng và hạn chế của rate limit, load shedding, backpressure.
-2. Chọn giới hạn phù hợp với tải, phụ thuộc, lớp ưu tiên và đặc tính dữ liệu thay vì dùng một ngưỡng cho mọi luồng.
-3. Kiểm soát retry, timeout, concurrency và hàng đợi để không gây *retry storm* hay mất/nhân đôi công việc.
-4. Áp dụng cơ chế từ chối hoặc trì hoãn có thông báo rõ, đo đúng tỷ lệ thành công nghiệp vụ và tác động khách hàng.
-5. Điều phối thay đổi bằng Incident Command, đặt tiêu chí dừng/hoàn tác và khôi phục năng lực theo từng bước.
+1. Distinguish the purpose, trigger signals, enforcement points, and limits of rate limiting, load shedding, and backpressure.
+2. Choose limits tailored to load, dependencies, priority classes, and data traits rather than applying one threshold to every flow.
+3. Control retries, timeouts, concurrency, and queues to prevent *retry storms* or dropped/duplicated work.
+4. Apply rejection or deferral mechanisms with clear notices, measuring true business success rates and customer impact.
+5. Coordinate changes through Incident Command, set stop/rollback criteria, and restore capacity step by step.
 
-## 1. Vì sao càng quá tải, hệ thống có thể càng xử lý ít?
+## 1. Why Higher Overload Can Make a System Process Less
 
-Giả sử API có khả năng phục vụ ổn định khoảng 900 yêu cầu mỗi giây với tải đại diện đã đo, nhưng lưu lượng đến tăng lên 1.200 yêu cầu mỗi giây. Nếu mọi request được nhận vào một hàng đợi mà năng lực xử lý không đổi, backlog lý thuyết tăng khoảng:
+Suppose an API stably serves around 900 requests per second under measured representative load, yet incoming traffic rises to 1,200 requests per second. If every request enters a queue while processing capacity stays constant, theoretical backlog grows roughly by:
 
 \[
 \Delta Q \approx (\lambda-\mu)\times t
 \]
 
-Trong đó:
+Where:
 
-- \(\lambda\): số yêu cầu mới đến trong một giây;
-- \(\mu\): số yêu cầu hoàn tất trong một giây;
-- \(t\): thời gian tính bằng giây;
-- \(\Delta Q\): số yêu cầu tích thêm, giả sử không bị loại bỏ và tốc độ gần như không đổi.
+- \(\lambda\): new requests arriving per second;
+- \(\mu\): requests completed per second;
+- \(t\): time in seconds;
+- \(\Delta Q\): additional queued requests, assuming none are dropped and rates stay roughly constant.
 
-Với ví dụ \(\lambda=1.200\), \(\mu=900\), sau hai phút backlog tăng xấp xỉ \((1.200-900)\times120=36.000\) yêu cầu. Đây là **mô hình minh họa**: hệ thống thật có tải biến thiên, lỗi, retry, giới hạn queue và chi phí xử lý khác nhau.
+In the example \(\lambda=1{,}200\), \(\mu=900\), after two minutes backlog grows by approximately \((1{,}200-900)\times120=36{,}000\) requests. This is an **illustrative model**: real systems have variable traffic, errors, retries, queue limits, and differing processing costs.
 
-Hàng đợi càng dài khiến độ trễ tăng. Client timeout và thử lại; bản thân retry có thể đến khi yêu cầu gốc **vẫn đang chạy**. Khi CPU, thread pool, connection pool hoặc database bão hòa, thông lượng có thể còn **giảm xuống**, kéo backlog lớn hơn nữa.
+Longer queues drive up latency. Clients time out and retry; retries can arrive while original requests are **still running**. Once CPU, thread pools, connection pools, or the database saturate, throughput can actually **drop**, making the backlog grow even faster.
 
 ```mermaid
 flowchart LR
-    A["Lưu lượng đến tăng"] --> B["Queue / in-flight tăng"]
-    B --> C["Độ trễ và timeout tăng"]
-    C --> D["Client retry"]
+    A["Incoming traffic increases"] --> B["Queue / in-flight increases"]
+    B --> C["Latency and timeouts rise"]
+    C --> D["Client retries"]
     D --> A
-    B --> E["Tài nguyên/DB bão hòa"]
-    E --> F["Thông lượng xử lý giảm"]
+    B --> E["Resources / DB saturate"]
+    E --> F["Processing throughput drops"]
     F --> B
-    R["Rate limit"] -. "Giới hạn tốc độ vào" .-> A
-    S["Load shedding"] -. "Từ chối sớm khi quá tải" .-> B
-    P["Backpressure"] -. "Giảm tốc độ producer" .-> A
+    R["Rate limit"] -. "Cap intake rate" .-> A
+    S["Load shedding"] -. "Reject early on overload" .-> B
+    P["Backpressure"] -. "Slow down producer" .-> A
 ```
 
-**Mục tiêu không phải nhận nhiều request nhất trong một giây**, mà là hoàn tất được nhiều giao dịch có giá trị một cách chính xác, trong thời gian chấp nhận được, với rủi ro dữ liệu được kiểm soát. Chủ động từ chối một phần lưu lượng có thể tăng **thông lượng hữu ích** và giảm tổn hại tổng thể.
+**The goal is not accepting the most requests per second**, but completing as many valuable transactions accurately as possible, within acceptable time, with controlled data risk. Proactively rejecting part of the traffic can raise **useful throughput** and reduce overall harm.
 
-## 2. Phân biệt ba cơ chế
+## 2. Distinguishing the Three Mechanisms
 
-| Cơ chế | Câu hỏi chính | Vị trí thường áp dụng | Khi nào kích hoạt | Hệ quả có chủ đích |
+| Mechanism | Primary Question | Typical Enforcement Point | When Activated | Intentional Consequence |
 |---|---|---|---|---|
-| **Rate limiting** | “Ai được gửi tối đa bao nhiêu công việc trong một khoảng thời gian?” | API gateway, ingress, edge, service, quota theo tenant/user/API | Chính sách cố định hoặc điều chỉnh khi sự cố | Một phần request bị chậm/từ chối khi vượt ngân sách |
-| **Load shedding** | “Khi hệ thống quá tải, loại bớt phần nào để phần ưu tiên sống sót?” | Ingress, admission controller, service, worker pool | Tài nguyên bão hòa, độ trễ/queue tăng, mất headroom | Từ chối sớm hoặc bỏ tải ưu tiên thấp để bảo vệ luồng chính |
-| **Backpressure** | “Bên tiêu thụ có thể yêu cầu bên tạo tải chậm lại thế nào?” | Producer–consumer, message broker, stream, queue, service RPC | Consumer xử lý chậm hơn producer, queue gần giới hạn | Nguồn gửi giảm tốc, chờ có giới hạn hoặc ngừng gửi tạm thời |
+| **Rate limiting** | "Who may send at most how much work within a time window?" | API gateway, ingress, edge, service, per-tenant/user/API quota | Static policy or adjusted during incidents | Excess requests are delayed or rejected once budget is exceeded |
+| **Load shedding** | "When overloaded, what do we drop so high-priority work survives?" | Ingress, admission controller, service, worker pool | Saturated resources, rising latency/queues, lost headroom | Early rejection or dropping low-priority load to protect core flows |
+| **Backpressure** | "How can the consumer tell the producer to slow down?" | Producer–consumer, message broker, stream, queue, RPC service | Consumer slower than producer, queue near limit | Sender slows down, performs bounded wait, or pauses temporarily |
 
-### Rate limit là ngân sách, không nhất thiết là phản ứng tức thời
+### Rate Limit Is a Budget, Not Necessarily an Immediate Reaction
 
-Ví dụ gateway chỉ cho một tenant tối đa 100 request/giây theo một policy. Khi lưu lượng đến đạt 150 request/giây, phần vượt sẽ được từ chối hoặc trì hoãn theo thuật toán và hợp đồng API. Giới hạn này có thể luôn tồn tại, kể cả lúc hệ thống còn khỏe.
+For instance, a gateway caps a tenant at 100 requests/second by policy. When traffic hits 150 requests/second, the excess is rejected or delayed depending on the algorithm and API contract. This limit can stay active even when the system is healthy.
 
-### Load shedding dựa trên năng lực còn lại
+### Load Shedding Relies on Remaining Capacity
 
-Ví dụ API vẫn còn dưới giới hạn số request ở gateway nhưng database đột nhiên chậm: queue đang tăng và nhóm checkout có nguy cơ timeout. Dịch vụ cần **từ chối sớm các công việc ít ưu tiên** hoặc giới hạn số request đồng thời để giữ tài nguyên cho checkout. Rate limit tĩnh ở gateway có thể không biết năng lực database vừa giảm.
+For instance, the API stays below the gateway's request limit yet the database suddenly slows down: queues grow and checkout risks timing out. The service must **reject low-priority work early** or cap concurrent requests to preserve resources for checkout. A static gateway rate limit may not know database capacity just shrank.
 
-### Backpressure nối tốc độ producer với consumer
+### Backpressure Couples Producer Pace to Consumer Capacity
 
-Ví dụ worker xử lý 500 sự kiện/giây nhưng producer phát 900 sự kiện/giây. Nếu broker và producer hỗ trợ tín hiệu “không nhận thêm”, producer có thể giảm nhịp hoặc ngừng đọc nguồn mới, tránh queue tăng vô hạn. **Backpressure chỉ phát huy tác dụng nếu phía phát có khả năng và nghĩa vụ tuân theo tín hiệu.** Với traffic Internet không kiểm soát được client, vẫn cần admission control/rate limiting hoặc load shedding tại ranh giới vào.
+For example, workers process 500 events/second while the producer emits 900 events/second. If the broker and producer support "stop sending more" signals, the producer can slow down or stop reading new inputs, avoiding unbounded queue growth. **Backpressure works only if senders are able and obligated to obey the signal.** For uncontrolled Internet traffic, you still need admission control/rate limiting or load shedding at the ingress boundary.
 
-Ba cơ chế thường phải dùng **cùng nhau**: policy rate limit bảo vệ trước tải bất thường; load shedding bảo vệ khi năng lực thực sự suy giảm; backpressure giúp các tầng bên trong tự điều chỉnh thay vì đẩy ùn tắc sang nhau.
+All three mechanisms often work **together**: rate-limit policies guard against abnormal traffic; load shedding protects when real capacity drops; backpressure lets internal layers self-regulate instead of pushing congestion onto each other.
 
-## 3. Rate limiting: đặt ngân sách cho lưu lượng
+## 3. Rate Limiting: Setting a Traffic Budget
 
-Rate limit có thể áp dụng theo **request/giây, byte/giây, chi phí xử lý, số tác vụ đồng thời** hoặc hạn ngạch theo khoảng thời gian. Một request tải báo cáo nặng có thể tiêu thụ hàng trăm lần chi phí một request kiểm tra trạng thái, vì vậy giới hạn số request đơn thuần có thể chưa đủ để bảo vệ bottleneck.
+Rate limits can be applied by **requests/second, bytes/second, processing cost, concurrent tasks**, or windowed quotas. A heavy report-download request can consume hundreds of times the resources of a status check, so simple request counts alone may not protect the bottleneck.
 
-### Các thuật toán phổ biến
+### Common Algorithms
 
-| Thuật toán | Nguyên lý | Điểm mạnh | Lưu ý vận hành |
+| Algorithm | Principle | Strengths | Operational Notes |
 |---|---|---|---|
-| **Fixed window** | Đếm request trong từng khoảng cố định | Đơn giản, chi phí thấp | Có thể cho phép bùng nổ ở ranh giới hai cửa sổ |
-| **Sliding window** | Đếm/ước lượng số request trong cửa sổ trượt | Làm mượt giới hạn ở ranh giới | Cần lưu/truy vấn trạng thái; sai số tùy cách triển khai |
-| **Token bucket** | Token được cấp lại theo tốc độ \(r\); request dùng token, bucket chứa tối đa \(B\) | Cho phép burst ngắn trong ngân sách đã định | Burst có thể vượt năng lực phụ thuộc nếu \(B\) quá lớn |
-| **Leaky bucket / pacing** | Đẩy việc ra theo tốc độ tương đối đều | Giảm tải dồn vào downstream | Có thể làm tăng độ trễ hoặc yêu cầu có hàng đợi giới hạn |
-| **Concurrency limiter** | Giới hạn số request/job **đang xử lý đồng thời** | Bảo vệ thread/connection/CPU ở điểm nghẽn | Cần tính timeout, thời gian giữ slot và loại workload |
+| **Fixed window** | Counts requests in fixed intervals | Simple, low overhead | Can allow bursts across two window boundaries |
+| **Sliding window** | Counts/estimates requests in a rolling window | Smooths boundary spikes | Requires storing/querying state; precision varies by implementation |
+| **Token bucket** | Tokens refill at rate \(r\); requests spend tokens, bucket holds max \(B\) | Allows short bursts within budget | Burst can overwhelm dependencies if \(B\) is too large |
+| **Leaky bucket / pacing** | Dispatches work at a relatively steady rate | Smooths downstream load | Can raise latency or require a bounded queue |
+| **Concurrency limiter** | Caps **simultaneously active** requests/jobs | Protects threads/connections/CPU at bottlenecks | Must account for timeouts, slot hold duration, and workload types |
 
-Với token bucket, nếu tốc độ bổ sung là \(r\) token/giây và sức chứa là \(B\), hệ thống có thể cho phép một burst ban đầu tối đa \(B\) token khi bucket đầy, sau đó trung bình lâu dài xấp xỉ \(r\) token/giây, tùy chính sách và số token mỗi request. **Sức chứa burst và tốc độ nạp cần được kiểm thử với downstream**, không chọn theo tiện lợi của giao diện cấu hình.
+With a token bucket refilling at \(r\) tokens/second and capacity \(B\), the system can permit an initial burst up to \(B\) tokens when full, then average roughly \(r\) tokens/second long-term depending on policy and per-request cost. **Burst capacity and refill rate must be tested against downstream**, not picked for UI convenience.
 
-### Mã giả token bucket dành cho một tiến trình
+### Single-Process Token Bucket Pseudocode
 
-Đoạn Python sau minh họa nguyên tắc; không phải limiter phân tán hay mã an toàn cho đa luồng trong production. Thời gian sử dụng đồng hồ đơn điệu để tránh thay đổi đồng hồ hệ thống.
+The Python snippet below illustrates the principle; it is not a distributed limiter or thread-safe production code. Time uses a monotonic clock to avoid system-clock jumps.
 
 ```python
 class TokenBucket:
@@ -113,404 +113,404 @@ class TokenBucket:
         return True
 ```
 
-Trong hệ thống nhiều instance, nếu mỗi instance có bucket riêng chứa cùng quota, tổng lưu lượng được nhận có thể vượt giới hạn mong muốn. Cần quyết định sử dụng **quota phân bổ theo instance, bộ đếm tập trung hoặc thuật toán phân tán**; mỗi cách có đánh đổi về độ trễ, tính sẵn sàng và mức sai lệch nhất thời. Hành vi khi nơi lưu trạng thái limiter bị lỗi cũng phải được thiết kế riêng cho từng tuyến nghiệp vụ.
+In multi-instance systems, if every instance holds a local bucket with the full quota, total admitted traffic can exceed the intended cap. Decide between **per-instance allocated quotas, centralized counters, or distributed algorithms**; each trades off latency, availability, and transient skew. Failure behavior when the limiter state store is unavailable must also be designed per business path.
 
-### Chọn khóa giới hạn có ý nghĩa
+### Choosing Meaningful Limit Keys
 
-Có thể áp dụng rate limit theo **tenant, tài khoản, API key, phiên đăng nhập, endpoint, lớp công việc, vùng** hoặc kết hợp chúng. Giới hạn chỉ theo IP có thể làm nhiều người dùng hợp lệ dùng chung NAT bị ảnh hưởng; chỉ theo user có thể không ngăn được một tenant tạo hàng nghìn user. Dùng định danh được xác thực ở phía máy chủ để tránh khách hàng tự thay khóa quota.
+Rate limits can key off **tenant, account, API key, login session, endpoint, work class, region**, or combinations. Limiting strictly by IP can penalize many legitimate users behind shared NAT; limiting only by user may not stop one tenant from spawning thousands of users. Use server-authenticated identifiers so clients cannot spoof quota keys.
 
-Trong sự cố, ưu tiên bảo vệ chức năng chính nhưng tránh bất công: một tenant ồn ào không được chiếm toàn bộ connection pool; đồng thời quota quá thấp với tenant lớn có thể làm gián đoạn giao dịch hợp lệ. Chính sách ưu tiên nên có **ngân sách tối thiểu hoặc cơ chế công bằng** phù hợp cam kết dịch vụ.
+During incidents, prioritize core functions while avoiding unfairness: one noisy tenant must not monopolize the whole connection pool, yet setting quotas too low for large tenants can disrupt valid transactions. Priority policies should provide **minimum guarantees or fairness mechanisms** aligned with service commitments.
 
-## 4. Load shedding: từ chối sớm để giảm thiệt hại lớn hơn
+## 4. Load Shedding: Rejecting Early to Prevent Larger Harm
 
-Load shedding cần được thiết kế như **cơ chế tiếp nhận công việc có giới hạn** (*admission control*). Khi tín hiệu quá tải xuất hiện, dịch vụ tránh nhận thêm việc không thể hoàn tất đúng hạn. Từ chối ngay thường tiết kiệm CPU, memory và connection hơn việc chờ đến timeout sau nhiều giây.
+Load shedding should be designed as **bounded admission control**. When overload signals appear, the service avoids accepting more work than it can finish on time. Immediate rejection usually saves far more CPU, memory, and connections than letting requests hang until timing out seconds later.
 
-### Các tín hiệu quá tải nên cân nhắc
+### Overload Signals to Consider
 
-- Số request đang xử lý, mức sử dụng thread/connection pool hoặc số slot concurrency gần giới hạn an toàn.
-- Độ trễ tail (p95/p99) tăng, số request timeout và hàng đợi chờ tăng.
-- CPU, bộ nhớ, I/O, quota downstream hoặc độ bão hòa database tăng trên nhiều cửa sổ.
-- Tỷ lệ retry hoặc lượng request vô ích tăng nhanh, trong khi số giao dịch thành công giảm.
-- Tuổi công việc trong queue tiến gần hạn thực hiện, khiến xử lý muộn không còn giá trị.
+- In-flight requests, thread/connection pool utilization, or concurrency slots near safe limits.
+- Rising tail latency (p95/p99), timeouts, and waiting queues.
+- CPU, memory, I/O, downstream quotas, or database saturation elevated across multiple windows.
+- Rapidly climbing retry ratios or wasted requests while completed transactions fall.
+- Queued work age approaching execution deadlines, making late completion worthless.
 
-Chỉ số “CPU cao” đơn lẻ có thể gây hiểu sai: CPU 90% ở dịch vụ xử lý tính toán ổn định chưa chắc là sự cố, còn một dịch vụ chờ database có thể ngừng hoạt động khi CPU chỉ 20%. **Đặt ngưỡng theo điểm nghẽn và SLO đã đo**, tránh ngưỡng tùy tiện áp dụng mọi hệ thống.
+A single "high CPU" metric can mislead: 90% CPU on a steady compute service may not be an incident, while a DB-bound service can stall at 20% CPU. **Set thresholds around measured bottlenecks and SLOs**, avoiding arbitrary rules applied across all services.
 
-### Lựa chọn đối tượng được ưu tiên
+### Choosing What Gets Prioritized
 
-| Lớp công việc minh họa | Hành vi khi suy giảm | Điều kiện bảo vệ |
+| Illustrative Work Class | Behavior Under Degradation | Protection Conditions |
 |---|---|---|
-| **An toàn và tính đúng đắn**: xác thực, phân quyền, ghi giao dịch hợp lệ | Không bỏ qua kiểm tra; có thể tạm từ chối giao dịch mới nếu không thể thực hiện an toàn | Không xác nhận thành công giả, không tạo giao dịch trùng hoặc thiếu |
-| **Luồng chính**: checkout, tạo đơn, truy vấn trạng thái thiết yếu | Giữ một phần năng lực xử lý, giới hạn tốc độ công bằng | Đo tỷ lệ hoàn tất đầu cuối và độ trễ thực |
-| **Trải nghiệm bổ sung**: gợi ý, nội dung tùy chọn, analytics không thiết yếu | Tắt nhánh gọi, phục vụ fallback đã thử nghiệm hoặc từ chối nhẹ | Không để nhánh OFF tiếp tục chiếm tải backend |
-| **Tác vụ nền không gấp**: báo cáo định kỳ, email marketing | Giảm concurrency hoặc hoãn vào queue bền vững | Giữ sự kiện nguồn, giới hạn backlog/TTL, xử lý lại an toàn |
+| **Safety and correctness**: authentication, authorization, valid transaction writes | Do not bypass checks; may temporarily reject new transactions if unsafe to execute | No fake success confirmations, no duplicate or lost transactions |
+| **Core flows**: checkout, order creation, essential status lookups | Reserve a share of capacity, fair rate limits | Measure end-to-end completion rate and real latency |
+| **Enhanced experience**: recommendations, optional content, non-essential analytics | Disable branch, serve tested fallback, or reject lightly | Ensure OFF branch stops consuming backend load |
+| **Non-urgent background**: periodic reports, marketing emails | Reduce concurrency or defer to durable queue | Preserve source events, bound backlog/TTL, safe replay |
 
-**Ưu tiên không đồng nghĩa bỏ hẳn người dùng ít quan trọng.** Hệ thống có thể dùng quota riêng, weighted fair queueing hoặc giới hạn tối thiểu theo tenant để bảo vệ công bằng, nhất là dịch vụ có cam kết đa khách hàng.
+**Prioritizing does not mean starving lower-priority users completely.** Systems can use dedicated quotas, weighted fair queueing, or per-tenant floors to protect fairness, especially in multi-tenant SLA services.
 
-### Tránh “shed” rồi tăng tải hơn trước
+### Avoiding "Shedding" That Increases Load
 
-Nếu một API trả lỗi cho client nhưng client lập tức retry không giới hạn, tổng request đến có thể tăng. Với các hệ thống nội bộ, kết hợp **retry budget, exponential backoff có jitter, deadline, circuit breaker** và số lần thử tối đa. Với client bên ngoài, dùng phản hồi/thông điệp phù hợp và thiết kế máy chủ chịu được việc có client không tuân thủ Retry-After.
+If an API returns an error and clients immediately retry without limits, total incoming requests can surge. Internally, combine **retry budgets, exponential backoff with jitter, deadlines, circuit breakers**, and max attempt caps. For external clients, return proper responses/headers and harden servers against clients that ignore `Retry-After`.
 
-Tránh mở và đóng chế độ shedding liên tục theo từng giây. Có thể dùng ngưỡng vào/ra khác nhau (*hysteresis*) và thời gian quan sát ổn định; song khi phát hiện ghi sai dữ liệu, cần ngăn nguồn gây hại tức thời, không trì hoãn chỉ vì cơ chế chống dao động.
+Avoid flapping shedding mode on and off every second. Use asymmetric entry/exit thresholds (*hysteresis*) and stability windows; however, when corrupted data writes are detected, block the harm source immediately without waiting for anti-flapping timers.
 
-## 5. Backpressure: buộc tốc độ tạo công việc phù hợp sức tiêu thụ
+## 5. Backpressure: Forcing Work Creation to Match Consumption
 
-Trong hệ thống bất đồng bộ, backlog tăng có thể là **tín hiệu producer phát nhanh hơn consumer xử lý**. Nếu cứ nhận vô hạn, queue sẽ đầy, hết thời hạn lưu giữ hoặc tốn tài nguyên đến mức làm hỏng cả luồng chính.
+In asynchronous systems, growing backlog can signal **producers emitting faster than consumers process**. Unbounded intake causes full queues, expired retention, or resource exhaustion that breaks core flows too.
 
-Các cơ chế backpressure thường gặp:
+Common backpressure mechanisms:
 
-1. **Bounded queue:** giới hạn số phần tử/byte chờ; khi đầy, producer phải chờ có giới hạn hoặc nhận tín hiệu từ chối.
-2. **Credit/window:** consumer cấp số “suất” công việc còn có thể nhận; producer chỉ gửi trong ngân sách.
-3. **Pause/resume:** producer hoặc consumer tạm ngừng đọc/gửi khi downstream chạm ngưỡng, tiếp tục khi có đủ headroom.
-4. **Concurrency điều chỉnh:** giảm số việc xử lý song song khi downstream chậm, tránh tăng số request đang chờ.
-5. **Tín hiệu tốc độ:** trả thông tin về khả năng xử lý để upstream giảm nhịp, kèm backoff khi thích hợp.
+1. **Bounded queues:** cap queued items/bytes; when full, producers do bounded waits or receive rejections.
+2. **Credits/windows:** consumers grant work "permits"; producers send only within budget.
+3. **Pause/resume:** producers or consumers pause reading/sending when downstream crosses thresholds, resuming when headroom returns.
+4. **Adaptive concurrency:** reduce parallel tasks when downstream slows, avoiding piling up waiting requests.
+5. **Rate signals:** return capacity feedback so upstream slows down with backoff as needed.
 
-Điều quan trọng là **nghĩa của việc đã nhận công việc**. Nếu một API trả `202 Accepted`, yêu cầu cần được lưu bền vững và có cách truy vết trạng thái theo hợp đồng; nó **không đồng nghĩa** công việc nghiệp vụ đã hoàn tất. Nếu queue đầy hoặc không có khả năng lưu tin cậy, trả lời từ chối rõ ràng an toàn hơn nhận việc rồi làm mất.
+Crucially, understand **what accepting work means**. If an API returns `202 Accepted`, the request must be durably stored with contractually trackable status; it **does not mean** the business work finished. If the queue is full or cannot store reliably, returning a clear rejection is safer than accepting work and dropping it.
 
-### Mẫu vòng đời công việc khi có backpressure
+### Job Lifecycle Pattern with Backpressure
 
 ```mermaid
 flowchart TD
-    A["Producer tạo công việc"] --> B{"Queue còn chỗ và có thể lưu bền vững?"}
-    B -->|Có| C["Ghi công việc + định danh theo dõi"]
-    B -->|Không| D["Giảm tốc/tạm dừng hoặc phản hồi từ chối"]
-    D --> E["Backoff và thử lại có giới hạn nếu an toàn"]
+    A["Producer creates work"] --> B{"Does queue have space and durable storage?"}
+    B -->|Yes| C["Write job + tracking ID"]
+    B -->|No| D["Slow down/pause or return rejection"]
+    D --> E["Backoff and bounded retry if safe"]
     E --> B
-    C --> F["Consumer nhận trong giới hạn concurrency"]
-    F --> G{"Kết quả nghiệp vụ chắc chắn?"}
-    G -->|Thành công| H["Ghi trạng thái hoàn tất và ACK đúng lúc"]
-    G -->|Lỗi tạm thời| I["Retry có giới hạn hoặc đưa vào DLQ"]
-    G -->|Không rõ| J["Tra cứu/đối soát trước khi retry tác dụng phụ"]
+    C --> F["Consumer pulls within concurrency limit"]
+    F --> G{"Is business outcome certain?"}
+    G -->|Success| H["Record completed state and ACK appropriately"]
+    G -->|Transient error| I["Bounded retry or route to DLQ"]
+    G -->|Unknown| J["Lookup/reconcile before retrying side effects"]
 ```
 
-Với delivery *at least once*, cùng message có thể được xử lý nhiều lần. Cần **idempotency key, ranh giới transaction, cơ chế deduplication hoặc xử lý bù phù hợp**. Không xóa queue hoặc chuyển hàng loạt sang DLQ chỉ để đồ thị backlog giảm; phải đối soát lượng công việc hợp lệ, tuổi message và khả năng replay.
+With *at-least-once* delivery, the same message may be processed multiple times. Require **idempotency keys, transaction boundaries, deduplication, or compensation**. Never purge queues or bulk-move to a DLQ just to shrink backlog charts; reconcile valid work counts, message age, and replayability.
 
-### Nếu producer không thể chậm lại
+### When Producers Cannot Slow Down
 
-Một số luồng như webhook bên ngoài hoặc telemetry tốc độ cao có thể không kiểm soát được producer. Khi đó hệ thống cần **giới hạn tiếp nhận ngay ở biên**, đưa vào hàng đợi có quota và chính sách từ chối/giảm mẫu minh bạch theo đặc tính dữ liệu. Không dùng cơ chế mất mẫu cho giao dịch tài chính hoặc sự kiện nghiệp vụ bắt buộc khi hợp đồng không cho phép.
+Some flows like external webhooks or high-rate telemetry have uncontrollable producers. In those cases, **enforce intake limits right at the edge**, route into quota-bounded queues, and apply transparent rejection or sampling policies matching data rules. Never use lossy sampling for financial transactions or mandatory business events when contracts forbid loss.
 
-## 6. Phối hợp với timeout, retry và circuit breaker
+## 6. Coordinating with Timeouts, Retries, and Circuit Breakers
 
-Rate limit, shedding và backpressure có thể thất bại nếu các thành phần xung quanh giữ retry không giới hạn hoặc request chờ vô thời hạn.
+Rate limiting, shedding, and backpressure can fail if surrounding layers keep unbounded retries or infinite waits.
 
-| Cơ chế phụ trợ | Tác dụng | Nguy cơ nếu cấu hình sai |
+| Supporting Mechanism | Benefit | Risk If Misconfigured |
 |---|---|---|
-| **Deadline end-to-end** | Giới hạn tổng thời gian một giao dịch còn giá trị | Deadline quá ngắn tạo thất bại giả; phía server có thể đã hoàn tất ghi |
-| **Timeout từng hop** | Không giữ thread/connection vô hạn khi phụ thuộc chậm | Timeout của client không bảo đảm tác vụ server đã hủy |
-| **Retry budget** | Giới hạn tổng lần thử lại trong một đơn vị thời gian hoặc theo request | Retry nhiều tầng có thể nhân số request lên rất lớn |
-| **Exponential backoff + jitter** | Tránh mọi client thử lại cùng lúc | Nếu không giới hạn lần thử, vẫn có thể tạo tải lớn |
-| **Circuit breaker** | Ngừng gọi phụ thuộc liên tục thất bại, trả fallback/từ chối sớm | Mở/đóng dao động hoặc fallback không an toàn |
-| **Bulkhead** | Giới hạn tài nguyên một luồng/tenant dùng | Pool riêng không giúp nếu mọi luồng vẫn chung DB bị bão hòa |
+| **End-to-end deadline** | Caps total time a transaction remains meaningful | Too-short deadline causes false failures; server may have committed writes |
+| **Per-hop timeout** | Stops holding threads/connections endlessly when dependencies stall | Client timeout does not guarantee server canceled the task |
+| **Retry budget** | Caps total retry work per unit time or per request | Multi-layer retries can multiply request counts dramatically |
+| **Exponential backoff + jitter** | Prevents all clients from retrying simultaneously | Without max attempts, can still sustain heavy load |
+| **Circuit breaker** | Stops calling consistently failing dependencies; fails fast/falls back | Flapping open/closed or unsafe fallback |
+| **Bulkhead** | Caps resources used by one flow/tenant | Separate pools fail if all flows still share a saturated DB |
 
-Một request đến hệ thống nhiều tầng có thể bị retry ở SDK, API gateway, service và database driver. Ví dụ mỗi trong ba tầng thử tối đa ba lần có thể dẫn đến **tối đa 27 lời gọi ở tầng cuối** trong tình huống xấu, tùy cách triển khai. Đội ứng trực cần tìm **nơi retry thật sự đang xảy ra** và đặt ngân sách toàn tuyến để ngăn bùng nổ.
+A single request traversing multiple layers can be retried by the SDK, API gateway, service, and database driver. For example, three layers each retrying up to three times can produce **up to 27 calls at the bottom layer** in worst cases, depending on implementation. On-call engineers must locate **where retries actually happen** and set an end-to-end budget to prevent amplification.
 
-Riêng thao tác có tác dụng phụ, **timeout không chứng minh thất bại nghiệp vụ**. Gọi lại lệnh thu tiền, tạo đơn hoặc xóa dữ liệu mà không kiểm tra trạng thái có thể gây kết quả trùng. Đừng dùng retry để “giải phóng backlog” nếu chưa có cơ chế idempotency và đối soát.
+For side-effecting operations, **timeouts do not prove business failure**. Retrying charges, order creation, or deletions without checking status can cause duplicate outcomes. Never use retries to "clear backlog" without idempotency and reconciliation.
 
-## 7. Phản hồi API khi hạn chế hoặc từ chối tải
+## 7. API Responses When Limiting or Shedding Load
 
-Trả phản hồi **đúng ngữ nghĩa và có thể hành động được** giúp client xử lý hợp lý, người dùng biết trạng thái và đội trực đo được mức độ suy giảm.
+Returning **semantically accurate, actionable responses** helps clients behave well, informs users, and lets on-call measure degradation.
 
-| Phản hồi | Khi thường phù hợp | Lưu ý |
+| Response | When Typically Appropriate | Notes |
 |---|---|---|
-| **429 Too Many Requests** | Client hoặc tenant vượt giới hạn tốc độ/chính sách quota | Cân nhắc `Retry-After` nếu có thể chỉ ra thời gian thử lại phù hợp; tránh tiết lộ quota nhạy cảm |
-| **503 Service Unavailable** | Dịch vụ tạm không có năng lực tiếp nhận hoặc đang bảo vệ quá tải | Có thể dùng `Retry-After` khi có cơ sở; cần phân biệt với lỗi 503 do hạ tầng khác |
-| **202 Accepted** | Công việc đã được tiếp nhận bền vững và sẽ xử lý bất đồng bộ theo hợp đồng | Cần định danh/trạng thái theo dõi; không báo đã hoàn tất nghiệp vụ |
-| **200/2xx với fallback** | Chức năng cốt lõi thật sự đã hoàn tất và phần tùy chọn được suy giảm đúng hợp đồng | Không dùng kết quả thành công giả cho thanh toán, dữ liệu sai hoặc quyền truy cập |
+| **429 Too Many Requests** | Client or tenant exceeds rate limits/quota policy | Consider `Retry-After` if a suitable wait interval is known; avoid leaking sensitive quota details |
+| **503 Service Unavailable** | Service temporarily lacks capacity or is shedding overload | Can include `Retry-After` when justified; distinguish from other infrastructure 503s |
+| **202 Accepted** | Work durably accepted for async processing per contract | Needs tracking ID/status lookup; do not claim business completion |
+| **200/2xx with fallback** | Core function truly succeeded and optional part degraded per contract | Never return fake success for payments, wrong data, or access control |
 
-`Retry-After` có thể mang số giây hoặc ngày HTTP theo chuẩn. Không đưa một giá trị ước đoán quá lạc quan khiến hàng loạt client thức dậy cùng lúc; client nên có backoff và jitter. Khi từ chối request, ghi rõ trong API contract liệu **request đã được thực hiện hay chưa**; với lỗi ở đường ghi, có thể cần status lookup theo idempotency key thay vì retry mù quáng.
+`Retry-After` can carry seconds or an HTTP date per standard. Do not send overly optimistic guesses that wake thousands of clients simultaneously; clients should apply backoff and jitter. When rejecting requests, document in API contracts whether **the request may have executed**; for write errors, support status lookup via idempotency keys rather than blind retries.
 
-Ví dụ phản hồi minh họa khi quota bị vượt:
+Illustrative response when quota is exceeded:
 
 ```http
 HTTP/1.1 429 Too Many Requests
 Content-Type: application/json
 Retry-After: 5
 
-{"error":"rate_limited","message":"Hãy thử lại sau."}
+{"error":"rate_limited","message":"Please try again later."}
 ```
 
-Chọn `429` hay `503` theo **nguyên nhân và hợp đồng thực tế**, không dùng mã trạng thái làm cách “làm xanh” dashboard. SLI cần theo dõi cả tỷ lệ request bị từ chối có chủ đích, không loại toàn bộ khỏi mẫu rồi tuyên bố người dùng đã phục hồi.
+Choose `429` or `503` based on **actual cause and contract**, never to "keep dashboards green." SLIs must still track intentional rejection rates rather than filtering them out and claiming users recovered.
 
-## 8. Chọn cơ chế nào trong từng dạng sự cố?
+## 8. Which Mechanism Fits Each Incident Pattern?
 
-| Dấu hiệu chính | Hướng ưu tiên cân nhắc | Cần xác nhận trước | Nếu làm sai có thể |
+| Primary Symptom | Priority Options to Consider | Must Confirm First | If Done Wrong |
 |---|---|---|---|
-| Một tenant phát nhiều request vượt cam kết | Rate limit theo tenant, quota/concurrency riêng | Định danh đáng tin, công bằng, headroom của dịch vụ | Chặn nhầm khách hàng hợp lệ, quota chia theo IP thiếu chính xác |
-| Traffic đột biến, hệ thống bắt đầu timeout | Admission control và load shedding theo ưu tiên | Lớp giao dịch phải giữ, SLI đầu cuối, retry từ client | Retry storm hoặc từ chối cả luồng cốt lõi |
-| DB chậm, pool gần cạn dù RPS không tăng | Giới hạn concurrency, circuit breaker, shedding ở điểm gọi DB | Timeout, in-flight, điểm chia sẻ connection | Chuyển lỗi sang tầng khác, tăng queue/timeout |
-| Producer phát nhanh hơn consumer, backlog tăng | Backpressure, giảm tốc producer/consumer, queue giới hạn | TTL, lưu bền vững, khả năng producer tuân theo | Mất message, hết hạn job, tăng backlog vô hạn |
-| Một loại job nền chiếm tài nguyên của checkout | Quota/bulkhead; giảm concurrency hoặc tạm hoãn job | Sự kiện nguồn đã lưu, thời hạn nghiệp vụ, cách replay | Mất quyền lợi khách hàng hoặc làm dữ liệu không nhất quán |
-| Dịch vụ phụ tùy chọn lỗi và bị retry dồn dập | Circuit breaker, tắt feature flag, retry budget | Nhánh fallback độc lập và an toàn | Luồng chính vẫn gọi phụ thuộc lỗi hoặc trả dữ liệu sai |
-| Có dấu hiệu ghi trùng hoặc sai dữ liệu | Chặn nguồn ghi/rate limit nghiêm ngặt, điều tra và đối soát | Tính đúng đắn, idempotency, trạng thái giao dịch, quyền quyết định | Tiếp tục thực hiện lệnh không thể đảo ngược |
+| One tenant sends requests far beyond commitment | Per-tenant rate limit, dedicated quota/concurrency | Reliable identity, fairness, service headroom | Blocking valid customers, inaccurate IP-based sharing |
+| Traffic spike, system starts timing out | Priority-based admission control and load shedding | Which classes must stay, end-to-end SLIs, client retries | Retry storm or shedding core flows too |
+| DB slow, pool near limit even though RPS is flat | Concurrency limits, circuit breaker, shedding at DB call site | Timeouts, in-flight requests, shared connection points | Shifting errors to another layer, rising queues/timeouts |
+| Producer outpaces consumer, backlog grows | Backpressure, slow producer/consumer, bounded queues | TTL, durable storage, whether producer obeys signals | Dropped messages, expired jobs, unbounded backlog |
+| Background job class steals checkout resources | Quota/bulkhead; lower concurrency or pause jobs | Source events stored, business deadlines, replay path | Lost customer entitlements or inconsistent data |
+| Optional auxiliary service fails under heavy retries | Circuit breaker, disable feature flag, retry budget | Independent and safe fallback branch | Core flow keeps calling failing dependency or serves wrong data |
+| Signs of duplicate writes or corrupted data | Strict write-source blocking/rate limiting, investigate & reconcile | Correctness, idempotency, transaction state, decision authority | Continuing irreversible erroneous operations |
 
-**Một loại sự cố có thể cần nhiều cơ chế theo thứ tự:** tạm giảm request đến, rồi giới hạn số request đồng thời và làm producer giảm tốc để hệ thống đủ thời gian tiêu backlog. Sau khi ổn định mới tăng dần quota về mức bình thường.
+**One incident may need multiple mechanisms in sequence:** curb incoming requests first, then cap concurrency and slow producers so the system can drain backlog. Only raise quotas back toward normal after stabilizing.
 
-## 9. Quy trình Incident Command khi hệ thống quá tải
+## 9. Incident Command Workflow Under Overload
 
 ```mermaid
 flowchart TD
-    A["Phát hiện tải/lỗi và phân cấp tác động"] --> B["Đo điểm nghẽn, retry, queue và luồng nghiệp vụ"]
-    B --> C["Chọn rate limit, shedding, backpressure hoặc phối hợp"]
-    C --> D{"Hành động có an toàn cho giao dịch và dữ liệu?"}
-    D -->|Không rõ| E["Tham vấn nghiệp vụ/dữ liệu, cô lập an toàn hơn"]
+    A["Detect load/errors and classify impact"] --> B["Measure bottleneck, retries, queues, business flows"]
+    B --> C["Choose rate limit, shedding, backpressure, or combination"]
+    C --> D{"Is action safe for transactions and data?"}
+    D -->|Unclear| E["Consult business/data leads, isolate more safely"]
     E --> C
-    D -->|Có| F["IC chốt phạm vi, owner, ngưỡng dừng và rollback"]
-    F --> G["Triển khai có kiểm soát, ghi nhật ký"]
-    G --> H["Đo tải thực, từ chối, thông lượng hữu ích và tính đúng đắn"]
-    H --> I{"Luồng chính phục hồi, hậu quả còn trong giới hạn?"}
-    I -->|Chưa| J["Dừng, điều chỉnh hoặc chuyển phương án an toàn"]
+    D -->|Yes| F["IC locks scope, owner, stop thresholds, rollback"]
+    F --> G["Deploy under control with logging"]
+    G --> H["Measure actual load, rejections, useful throughput, correctness"]
+    H --> I{"Core flow recovered, consequences within bounds?"}
+    I -->|Not yet| J["Stop, adjust, or switch to safe option"]
     J --> C
-    I -->|Có| K["Truyền thông mức suy giảm, theo dõi backlog"]
-    K --> L["Sửa nguyên nhân, mở tải từng bước và cập nhật runbook"]
+    I -->|Yes| K["Communicate degradation level, monitor backlog"]
+    K --> L["Fix root cause, reopen load gradually, update runbook"]
 ```
 
-### Bước 1 — Xác minh tác động và điểm nghẽn
+### Step 1 — Verify Impact and Bottleneck
 
-IC xác nhận người dùng, tenant, vùng, endpoint, chức năng nghiệp vụ nào bị ảnh hưởng, mức nghiêm trọng theo thang SEV của tổ chức và xu hướng lan rộng. *Technical lead* kiểm tra biểu đồ **RPS đến, RPS hoàn tất, error rate, p95/p99, in-flight, queue depth/age, retry rate, pool saturation**, theo từng nhóm có ý nghĩa.
+The IC confirms affected users, tenants, regions, endpoints, business functions, severity per organizational SEV scale, and spread trend. The *Technical lead* reviews **incoming RPS, completed RPS, error rate, p95/p99, in-flight, queue depth/age, retry rate, and pool saturation** across meaningful slices.
 
-Không suy từ “CPU cao” rằng phải tăng replica; bottleneck thực có thể là database, quota API bên thứ ba hoặc worker giữ khóa. Nếu tăng số replica vô điều kiện, có thể khiến số connection đến DB càng vượt giới hạn.
+Never infer from "high CPU" that adding replicas is needed; the real bottleneck may be the database, a third-party API quota, or a lock-holding worker. Unconditional scale-out can push DB connections even further past limits.
 
-### Bước 2 — Đặt mục tiêu và chọn chính sách
+### Step 2 — Set Objective and Choose Policy
 
-Mục tiêu ví dụ: “Ngăn checkout timeout và đảm bảo không phát sinh giao dịch trùng; có thể hoãn báo cáo nội bộ và giảm gợi ý.” Đặt câu hỏi:
+Example objective: "Prevent checkout timeouts and ensure zero duplicate transactions; internal reports can be deferred and recommendations reduced." Ask:
 
-- Lớp request nào **bắt buộc** và lớp nào có thể trì hoãn, từ chối hoặc suy giảm?
-- Điểm đặt giới hạn nào cắt được tải **trước khi** chiếm tài nguyên khan hiếm?
-- Nếu từ chối/tạm hoãn, khách hàng có được phản hồi đúng và công việc có được giữ bền vững không?
-- Chính sách theo tenant/nhóm có tạo bất công hoặc gây rủi ro bảo mật không?
-- Có thể đo hiệu quả trên kết quả nghiệp vụ, không chỉ trên lỗi HTTP hay CPU không?
+- Which request classes are **mandatory**, and which can be delayed, rejected, or degraded?
+- Where can limits cut load **before** consuming scarce resources?
+- When rejecting/deferring, do clients get accurate responses and is work stored durably?
+- Does a per-tenant/group policy create unfairness or security risk?
+- Can effectiveness be measured on business outcomes, not just HTTP errors or CPU?
 
-Tài liệu runbook nên có **giới hạn khởi điểm đã được thử nghiệm**, không lấy một con số ngẫu nhiên trong sự cố. Nếu cần thay đổi vượt phạm vi đã thử, IC phải ghi giả định và mốc kiểm chứng.
+Runbooks should carry **pre-tested starting limits**, not random guesses made mid-incident. If adjustments must exceed tested ranges, the IC must log assumptions and verification checkpoints.
 
-### Bước 3 — Phân vai và bảo đảm khả năng hoàn tác
+### Step 3 — Assign Roles and Ensure Reversibility
 
-- **Incident Commander:** chốt ưu tiên, chế độ giảm tải, phạm vi, mốc cập nhật và quyết định nếu biện pháp không hiệu quả.
-- **Technical lead/on-call:** kiểm tra vị trí đặt limiter, downstream, giới hạn queue, triển khai và đo trước/sau.
-- **Communications lead:** thông báo mức từ chối/trì hoãn cho hỗ trợ và bên liên quan; công bố phần chức năng chưa khả dụng.
-- **Chuyên gia dữ liệu/nghiệp vụ/bảo mật:** tham gia khi liên quan thanh toán, quyền truy cập, dữ liệu hoặc xử lý bù.
+- **Incident Commander:** locks priorities, shedding modes, scope, update checkpoints, and decisions if measures underperform.
+- **Technical lead/on-call:** verifies limiter placement, downstream, queue limits, executes, and measures before/after.
+- **Communications lead:** notifies support and stakeholders of rejection/deferral rates; states unavailable functions.
+- **Data/business/security leads:** join for payments, access rights, data, or compensation handling.
 
-Ghi các giá trị **trước thay đổi**: quota, burst, concurrency, deadline, retry policy, ưu tiên và quy tắc queue. Xác định thao tác hoàn tác có làm traffic dồn trở lại không. Không để nhiều người cùng chỉnh quota ở gateway, service và broker mà thiếu điều phối.
+Record **pre-change values**: quotas, bursts, concurrency, deadlines, retry policies, priorities, and queue rules. Assess whether reverting will unleash a traffic surge back onto the system. Do not let multiple people edit quotas simultaneously across gateway, service, and broker without coordination.
 
-### Bước 4 — Áp dụng và theo dõi theo bước
+### Step 4 — Apply and Monitor in Steps
 
-Khi dữ liệu an toàn, có thể áp dụng giới hạn tại phạm vi vừa đủ, quan sát phản ứng rồi điều chỉnh. Trong tình huống ghi sai dữ liệu đang diễn ra, cần **ngăn nguồn gây hại ngay** thay vì giữ một phần traffic nguy hiểm để canary.
+When data is safe, apply limits at a sufficient initial scope, observe reactions, then adjust. When corrupted writes are ongoing, **block the harm source immediately** instead of canarying dangerous traffic.
 
-Ở mỗi mốc đo:
+At each checkpoint:
 
-1. Xác minh policy thực sự có hiệu lực: số request được nhận, bị từ chối, bị trì hoãn theo endpoint/tenant.
-2. Đo thông lượng **hoàn tất nghiệp vụ**, độ trễ và số request đang chạy; phát hiện retry tăng.
-3. Kiểm tra tài nguyên downstream, queue depth/age, DLQ và thời hạn lưu giữ công việc.
-4. Đối soát giao dịch chưa rõ, bản ghi trùng/thiếu và tác dụng phụ của việc thay đổi.
-5. So sánh với tiêu chí dừng; giữ, nới hoặc siết tiếp khi có bằng chứng.
+1. Verify the policy actually took effect: admitted, rejected, and delayed requests by endpoint/tenant.
+2. Measure **business completion** throughput, latency, and in-flight counts; watch for rising retries.
+3. Check downstream resources, queue depth/age, DLQ, and work retention limits.
+4. Reconcile indeterminate transactions, duplicate/missing records, and side effects of the change.
+5. Compare against stop criteria; hold, relax, or tighten based on evidence.
 
-Nếu quota siết quá mạnh khiến đơn hợp lệ bị từ chối hàng loạt mà bottleneck không cải thiện, đó là **thất bại của phương án**, không nên tiếp tục chỉ vì tài nguyên hiển thị đẹp hơn.
+If tight quotas reject valid orders en masse without relieving the bottleneck, that is a **failed option**—do not keep it simply because resource graphs look prettier.
 
-### Bước 5 — Truyền thông và xác nhận phục hồi
+### Step 5 — Communicate and Confirm Recovery
 
-Trạng thái có thể là “đã giảm tải, checkout hoạt động ổn định nhưng báo cáo và chức năng phụ còn hạn chế”. Không nói “dịch vụ hoàn toàn bình thường” khi một phần người dùng nhận 429/503 hoặc công việc tồn chưa được xử lý.
+Status can read: "load reduced, checkout operating stably while reporting and secondary features remain limited." Do not say "service completely normal" when users still receive 429/503 or queued work remains unprocessed.
 
-Để xác nhận phục hồi cần kiểm tra **SLI luồng người dùng chính, tính đúng đắn dữ liệu, phạm vi request bị từ chối, tuổi backlog và độ ổn định qua cửa sổ đủ đại diện**. Khi nguyên nhân được khắc phục, nới quota và tăng concurrency **từng bước**, tránh làn sóng request/retry được giải phóng cùng lúc.
+Confirming recovery requires checking **core user-flow SLIs, data correctness, rejected request scope, backlog age, and stability over a representative window**. Once the cause is fixed, relax quotas and raise concurrency **step by step**, preventing a released wave of requests/retries from hitting all at once.
 
-## 10. Tình huống xuyên suốt: checkout quá tải vì job phân tích
+## 10. End-to-End Scenario: Checkout Overloaded by Analytics Jobs
 
-**Bối cảnh giả định:** Hệ thống bán hàng dùng chung database cho checkout và một số job báo cáo. Khi chương trình khuyến mãi bắt đầu, lưu lượng mua hàng tăng. Đồng thời các worker phân tích khởi chạy nhiều truy vấn nặng và SDK có retry sau timeout. DB connection pool gần đầy, độ trễ checkout tăng mạnh.
+**Hypothetical context:** An e-commerce platform shares a database between checkout and reporting jobs. As a promotion starts, purchase traffic climbs. Simultaneously, analytics workers run heavy queries and SDKs retry on timeout. The DB connection pool nears exhaustion and checkout latency spikes.
 
-Các số liệu sau **chỉ là ví dụ học tập**, không phải ngưỡng SLO/SEV chuẩn:
+Metrics below are **learning examples only**, not standard SLO/SEV thresholds:
 
-| Mốc giả định | Quan sát | Quyết định và kỳ vọng |
+| Hypothetical Time | Observation | Decision and Expectation |
 |---|---|---|
-| 20:01 | Checkout 5xx tăng từ dưới 0,5% lên 8%, p95 từ 500 ms lên 5 giây | Mở sự cố, xác minh tác động giao dịch |
-| 20:04 | DB connection chạm giới hạn; report worker có nhiều query chờ và retry | Giả thuyết tranh chấp tài nguyên, kiểm tra trace/job |
-| 20:07 | Giảm concurrency job báo cáo từ mức hiện tại về quota an toàn đã thử nghiệm | **Backpressure/giới hạn concurrency:** giảm tốc consumer gây tải DB |
-| 20:09 | Hạn chế tạo job báo cáo mới, đưa yêu cầu vào queue bền vững có giới hạn | **Rate limit/admission control:** tránh tiếp nhận việc không thể hoàn tất |
-| 20:12 | Nếu DB vẫn sát trần, ưu tiên từ chối sớm request báo cáo và gợi ý ít quan trọng | **Load shedding:** bảo vệ ngân sách cho checkout |
-| 20:18 | Checkout 5xx giảm về gần mức nền, p95 giảm; DB pool ổn định; job báo cáo tồn chờ | Chỉ kết luận **luồng chính đang phục hồi**, báo rõ báo cáo bị chậm |
-| Sau ổn định | Đối soát đơn, đo backlog và thời gian xử lý bù, sửa retry và tách ngân sách DB | Hoàn tất giảm thiểu, chuẩn bị khôi phục đầy đủ |
-| Trước mở lại | Tăng concurrency từng mức, theo dõi kết nối/queue tuổi lớn và giao dịch | Tránh đợt tải mới làm sập lại DB |
+| 20:01 | Checkout 5xx jumps from <0.5% to 8%, p95 from 500 ms to 5s | Open incident, verify transaction impact |
+| 20:04 | DB connections hit limit; report workers show many queued queries and retries | Resource contention hypothesis, inspect traces/jobs |
+| 20:07 | Lower report job concurrency from current level to a pre-tested safe quota | **Backpressure/concurrency limit:** slows DB-loading consumers |
+| 20:09 | Limit new report job intake, buffer requests in bounded durable queue | **Rate limit/admission control:** avoids admitting uncompletable work |
+| 20:12 | If DB remains near ceiling, prioritize early rejection of low-priority report/recommendation requests | **Load shedding:** preserves budget for checkout |
+| 20:18 | Checkout 5xx drops near baseline, p95 falls; DB pool stabilizes; report jobs queued | Conclude only **core flow recovering**; report delayed reporting |
+| Post-stabilization | Reconcile orders, measure backlog and catch-up duration, fix retries and separate DB budgets | Complete mitigation, prepare full restoration |
+| Before reopening | Raise concurrency in steps, monitor aged connections/queues and transactions | Avoid a fresh load wave crashing DB again |
 
-### Tại sao không chỉ tăng connection pool?
+### Why Not Just Increase the Connection Pool?
 
-Nếu giới hạn kết nối của database đã gần mức tối đa, tăng pool ở mỗi instance có thể làm database cạn tài nguyên nhanh hơn. Hạn chế job phân tích tại nơi phát sinh tải giúp bảo vệ bottleneck trực tiếp hơn. **Tuy nhiên** nếu các giao dịch checkout cũng gây khóa dài hoặc truy vấn bất thường, vẫn cần điều tra đường checkout; việc giảm tải báo cáo chỉ là biện pháp tình thế.
+If the database's total connection limit is already near maximum, raising per-instance pools can exhaust the database faster. Throttling analytics jobs where load originates protects the bottleneck directly. **However**, if checkout transactions themselves hold long locks or run abnormal queries, still investigate checkout; throttling reports is only temporary mitigation.
 
-### Lưu ý về việc hoãn báo cáo
+### Note on Deferring Reports
 
-Không tự động xác nhận “báo cáo đã hoàn tất” khi mới nhận công việc. Nếu báo cáo có nghĩa vụ thời hạn cụ thể, đội ứng trực phải kiểm tra **tuổi backlog**, dự báo khả năng tiêu hết trong thời hạn và phối hợp với nhóm nghiệp vụ về cách thông báo chậm. Không xóa job hoặc làm mất yêu cầu để biểu đồ queue giảm.
+Never auto-confirm "report complete" upon intake. If reports carry strict SLAs, on-call must track **backlog age**, project whether it drains within deadline, and coordinate delay notices with business owners. Never delete jobs or drop requests just to make queue graphs shrink.
 
-## 11. Tình huống khác: API công khai bị retry storm
+## 11. Another Scenario: Public API Hit by a Retry Storm
 
-Một nhà cung cấp bên ngoài chậm, ứng dụng di động timeout rồi retry lập tức. Gateway giới hạn theo IP nhưng hàng nghìn người dùng qua mạng di động dùng IP chia sẻ, khiến người dùng hợp lệ bị chặn trong khi traffic độc hại vẫn lọt qua các IP khác.
+An external provider slows down; mobile apps time out and retry immediately. The gateway rate-limits by IP, yet thousands of mobile users share carrier NAT IPs—blocking valid users while abusive traffic slips past on other IPs.
 
-Các bước cân nhắc:
+Steps to consider:
 
-1. Kiểm tra nơi tạo retry: SDK, gateway, service hay chính upstream; phân biệt retry từ client với yêu cầu mới.
-2. Dùng định danh khách hàng/tenant được xác thực và lớp endpoint để áp quota công bằng; không chỉ dựa trên IP nếu đã có bằng chứng gây chặn nhầm.
-3. Giới hạn concurrency tại điểm gọi phụ thuộc, có timeout và circuit breaker để cắt yêu cầu khi downstream thất bại.
-4. Trả 429/503 và thông tin thử lại phù hợp; kiểm tra client thực tế có tuân thủ backoff/jitter không.
-5. Đo **tỷ lệ hành động hoàn thành** trên từng nhóm client, không chỉ tỷ lệ lỗi ở gateway; nếu vẫn không có năng lực, cân nhắc suy giảm tính năng phụ.
+1. Locate where retries happen: SDK, gateway, service, or upstream; separate client retries from fresh requests.
+2. Key quotas off authenticated customer/tenant IDs and endpoint classes for fairness; stop relying solely on IP once false-blocking is proven.
+3. Cap concurrency at the dependency call site with timeouts and a circuit breaker to cut calls when downstream fails.
+4. Return 429/503 with appropriate retry guidance; verify real clients honor backoff/jitter.
+5. Measure **action completion rate** per client cohort, not just gateway error rate; if capacity stays insufficient, degrade secondary features.
 
-Nếu API xử lý **thao tác ghi**, client không được retry không giới hạn khi chưa biết request trước đã hoàn tất hay chưa. Nên dùng idempotency key và tra cứu trạng thái theo hợp đồng đã thiết kế. Kết quả cần đối soát, nhất là khi thanh toán hoặc tạo đơn.
+If the API handles **write operations**, clients must not retry blindly without knowing whether the earlier request succeeded. Use idempotency keys and status lookups per designed contracts. Reconcile outcomes, especially for payments or order creation.
 
-## 12. Mẫu runbook điều phối giảm tải
+## 12. Sample Load-Control Coordination Runbook
 
-Đây là **mẫu nhật ký quyết định để học tập**, không phải cấu hình tự áp dụng trên một nền tảng. Mỗi giới hạn, thuật toán và khóa quota phải được kiểm thử trên workload thực trước khi sử dụng trong production.
+This is an **illustrative decision-log template for study**, not auto-applied platform configuration. Every limit, algorithm, and quota key must be tested on real workloads before production use.
 
 ```yaml
 incident_id: "INC-EXAMPLE-507"
 service: "checkout-and-reporting"
 phase: "impact_mitigation"
-incident_commander: "IC ca trực"
+incident_commander: "On-duty IC"
 technical_owner: "On-call backend"
 communications_owner: "Communications lead"
 impact:
-  observed: "Checkout 5xx/p95 tăng, database connection gần giới hạn"
-  affected_journeys: "Tạo đơn và thanh toán; báo cáo chạy chậm"
-  data_integrity: "Đang kiểm tra giao dịch trạng thái chưa rõ"
-hypothesis: "Report worker tranh DB connection, retry gây tăng tải"
+  observed: "Checkout 5xx/p95 rising, database connections near limit"
+  affected_journeys: "Order creation and payment; reporting running slow"
+  data_integrity: "Checking transactions in unknown states"
+hypothesis: "Report workers contend for DB connections, retries amplify load"
 priority:
-  preserve: "Checkout hợp lệ, xác thực và dữ liệu giao dịch"
-  reduce: "Report job và chức năng phân tích không khẩn cấp"
+  preserve: "Valid checkout, authentication, and transaction data"
+  reduce: "Report jobs and non-urgent analytics features"
 changes:
   - action: "limit_report_job_concurrency"
-    scope: "Report workers production"
-    before: "Ghi quota/concurrency hiện tại"
-    after: "Giới hạn an toàn đã kiểm thử cho DB"
+    scope: "Production report workers"
+    before: "Record current quota/concurrency"
+    after: "Safe limit tested against DB"
   - action: "limit_report_admission"
-    scope: "Report API; phân biệt theo tenant/độ ưu tiên"
-    behavior: "Nhận vào queue bền vững có giới hạn hoặc từ chối rõ"
+    scope: "Report API; differentiated by tenant/priority"
+    behavior: "Accept into bounded durable queue or reject clearly"
   - action: "shed_optional_load_if_needed"
-    scope: "Chức năng tùy chọn, theo ngưỡng overload thực tế"
-    behavior: "Từ chối sớm hoặc fallback đã kiểm thử"
+    scope: "Optional features, based on real overload thresholds"
+    behavior: "Reject early or use tested fallback"
 preconditions:
-  - "Sự kiện/job được lưu bền vững và có định danh"
-  - "Biết TTL/backlog và cách xử lý lại an toàn"
-  - "Không bỏ qua kiểm tra giao dịch và phân quyền"
+  - "Events/jobs are durably stored with IDs"
+  - "TTL/backlog and safe replay path are known"
+  - "Transaction checks and authorization are not skipped"
 expected_effect:
-  - "Số connection/in-flight và retry vào DB giảm"
-  - "Checkout hoàn tất đúng, 5xx/p95 giảm"
+  - "DB connections, in-flight, and retries decrease"
+  - "Checkout completes accurately; 5xx/p95 drop"
 verification:
-  - "Request đến/được nhận/bị từ chối theo API và tenant"
-  - "Checkout success rate, p95, 5xx, DB pool và retry rate"
-  - "Backlog depth/age, DLQ, số job hoàn tất/thiếu/trùng"
-  - "Đối soát các giao dịch trạng thái chưa xác định"
+  - "Incoming/admitted/rejected requests by API and tenant"
+  - "Checkout success rate, p95, 5xx, DB pool, and retry rate"
+  - "Backlog depth/age, DLQ, completed/missing/duplicate jobs"
+  - "Reconcile transactions in indeterminate states"
 stop_conditions:
-  - "Checkout tiếp tục xấu đi hoặc xuất hiện sai lệch dữ liệu"
-  - "Backlog gần vượt giới hạn lưu giữ/thời hạn cam kết"
-  - "Rate limit làm mất khả năng tiếp cận của nhóm khách hàng hợp lệ"
-failure_response: "Dừng điều chỉnh; đánh giá quota, thứ tự ưu tiên hoặc cô lập sâu hơn"
+  - "Checkout worsens further or data discrepancies appear"
+  - "Backlog nears retention limits or SLA deadlines"
+  - "Rate limiting locks out valid customer cohorts"
+failure_response: "Halt adjustments; re-evaluate quotas, priorities, or deeper isolation"
 remaining_impact:
-  - "Báo cáo có thể chậm hoặc bị từ chối có chủ đích"
-  - "Cần kiểm tra lượng công việc tồn trước khi nới quota"
-review: "Theo mốc IC và tại bàn giao ca"
-restoration: "Nới giới hạn từng bước khi có headroom, xử lý backlog an toàn"
+  - "Reports may run slowly or be intentionally rejected"
+  - "Check backlog before relaxing quotas"
+review: "At IC checkpoints and shift handoff"
+restoration: "Relax limits gradually with headroom, drain backlog safely"
 follow_up:
-  - "Sửa cơ chế retry/timeout, thêm bulkhead/quota riêng"
-  - "Kiểm thử overload, cảnh báo backlog và SLI nghiệp vụ"
-  - "Cập nhật runbook, postmortem không đổ lỗi và diễn tập"
+  - "Fix retry/timeout logic, add separate bulkheads/quotas"
+  - "Test overload handling, backlog alerts, and business SLIs"
+  - "Update runbook, blameless postmortem, and drills"
 ```
 
-Trong runbook thực tế nên bổ sung **đường dẫn hệ thống điều khiển, dashboard, người có quyền thay đổi, cách kiểm tra limiter phân tán, quy trình hoàn tác và thời gian cấu hình lan truyền**. Không lưu khóa truy cập, token hoặc dữ liệu cá nhân trong tài liệu.
+Real runbooks should add **control-plane paths, dashboards, authorized operators, distributed-limiter verification, rollback procedures, and config propagation times**. Never store access keys, tokens, or personal data in documentation.
 
-## 13. Kiểm chứng hiệu quả: đo thông lượng hữu ích, không chỉ số bị từ chối
+## 13. Verifying Effectiveness: Measure Useful Throughput, Not Just Rejections
 
-Điều cần biết sau thay đổi là **có nhiều giao dịch chính hoàn tất đúng hơn không**, chứ không phải “queue trống” hoặc “CPU giảm”.
+What matters post-change is **whether more core transactions finish accurately**, not "empty queues" or "lower CPU."
 
-| Nhóm bằng chứng | Cần quan sát | Dấu hiệu phương án chưa đạt |
+| Evidence Group | What to Observe | Signs the Option Falls Short |
 |---|---|---|
-| **Nhu cầu đến** | Request đến từ khách hàng thật, retry tách riêng, lưu lượng theo tenant/API | Traffic giảm vì client không kết nối được hoặc đang timeout |
-| **Tiếp nhận và từ chối** | Accepted rate, 429/503, tỷ lệ load shed và lớp ưu tiên | Hầu hết khách hàng bị chặn dù bottleneck chưa bớt |
-| **Hoàn tất nghiệp vụ** | Checkout success, đơn đúng trạng thái, p95/p99 đầu cuối | HTTP 200 tăng nhưng giao dịch thực chưa hoàn tất |
-| **Điểm nghẽn** | Concurrency, DB pool, CPU, memory, I/O, downstream quota | Tài nguyên hạ nguồn vẫn sát giới hạn hoặc retry tiếp tục tăng |
-| **Công việc tồn** | Queue depth, tuổi message, TTL, DLQ, tốc độ xử lý bù | Backlog tăng vô hạn, message hết hạn hoặc biến mất |
-| **Tính đúng đắn** | Giao dịch trùng/thiếu, đối soát, idempotency, thao tác retry | Sai dữ liệu hoặc công việc bị xác nhận thành công giả |
-| **Độ công bằng** | Tỷ lệ bị từ chối của các nhóm khách hàng, tác động SLA | Một tenant/nhóm bị khóa ngoài do quota hoặc khóa limit sai |
+| **Incoming demand** | Genuine customer requests, retries separated, traffic by tenant/API | Traffic drops because clients cannot connect or time out |
+| **Admission & rejection** | Accepted rate, 429/503, load-shed rate, priority classes | Most customers blocked while bottleneck barely improves |
+| **Business completion** | Checkout success, accurate order states, end-to-end p95/p99 | HTTP 200 rises while real transactions never complete |
+| **Bottleneck** | Concurrency, DB pool, CPU, memory, I/O, downstream quotas | Downstream stays near ceiling or retries keep climbing |
+| **Backlog** | Queue depth, message age, TTL, DLQ, catch-up rate | Backlog grows unbounded, messages expire or vanish |
+| **Correctness** | Duplicate/missing transactions, reconciliation, idempotency, retries | Corrupted data or jobs falsely confirmed successful |
+| **Fairness** | Rejection rates across customer segments, SLA impact | One tenant/group locked out by bad quota or limit key |
 
-Nên phân tách **lỗi chủ động từ chối** và **lỗi ngoài ý muốn** để điều tra nguyên nhân, nhưng vẫn tính cả hai khi đánh giá trải nghiệm và tác động thực tế. Tránh chỉ tính thành công trên tập request đã lọt qua limiter; làm vậy có thể che tỷ lệ người dùng không đạt mục tiêu.
+Separate **intentional rejections** from **unintended errors** for root-cause debugging, yet include both when assessing real user experience and impact. Avoid measuring success solely on requests that passed the limiter; that hides the share of users failing their goal.
 
-### Những giới hạn đo lường cần ghi rõ
+### Measurement Caveats to State Explicitly
 
-- Chỉ số của gateway có thể không bao gồm request không tới được edge.
-- Queue length giảm có thể do xóa/drop/DLQ, không chứng minh đã xử lý xong.
-- Tốc độ request thành công có thể cao nhưng nhiều giao dịch bị nhân đôi tác dụng phụ.
-- Mốc 5 phút ổn định chưa đủ với lỗi tích tụ kết nối, backlog hoặc đỉnh tải theo giờ.
-- Một nhóm người dùng có thể bị giới hạn quá mức dù metric toàn hệ thống cải thiện.
+- Gateway metrics may exclude requests that never reached the edge.
+- Shrinking queue length can reflect deletion/drops/DLQ, not completed processing.
+- High request success rates can hide duplicated side effects across transactions.
+- Five green minutes are insufficient for slow connection leaks, backlog buildup, or hourly peaks.
+- One user cohort can be over-throttled even while global metrics improve.
 
-Khi thiếu dữ kiện, ghi “đang xác minh” và bổ sung tín hiệu phù hợp thay vì tuyên bố sự cố đã hết.
+When facts are missing, mark "verifying" and add proper signals instead of declaring the incident over.
 
-## 14. Nới giới hạn và xử lý backlog sau sự cố
+## 14. Relaxing Limits and Draining Backlog Post-Incident
 
-Khôi phục năng lực thường có rủi ro **tái tạo một đợt quá tải**: khi mở lại quota, khách hàng retry và các job chờ có thể chạy đồng loạt. Do đó, không tự động tăng mọi giới hạn lên mức cũ chỉ vì biểu đồ CPU trở lại bình thường.
+Restoring capacity carries the risk of **re-triggering overload**: once quotas reopen, retrying clients and waiting jobs can execute all at once. Never automatically restore old limits just because CPU graphs look normal.
 
-Quy trình gợi ý:
+Suggested process:
 
-1. **Xác minh nguyên nhân được kiểm soát:** phụ thuộc đã phục hồi, query/timeout/retry được sửa hoặc tài nguyên có headroom đã kiểm chứng.
-2. **Ước lượng công việc tồn:** backlog, tuổi job, hạn lưu giữ, nhóm ưu tiên và nhu cầu mới tiếp tục đến.
-3. **Chọn tốc độ giải phóng an toàn:** tăng concurrency/consumer từng bước theo năng lực database, network và dịch vụ downstream.
-4. **Giữ ngưỡng dừng:** nếu p95/5xx, tài nguyên hoặc lỗi giao dịch xấu đi, giảm tốc hoặc quay lại chế độ bảo vệ.
-5. **Đối soát:** xác nhận công việc đã được xử lý đúng, không thiếu/trùng, người dùng nhận trạng thái chính xác.
-6. **Truyền thông và đóng vòng lặp:** công bố phần chức năng còn suy giảm, thời điểm khôi phục thực tế, giao action item để cập nhật thiết kế và diễn tập.
+1. **Verify root cause is controlled:** dependencies recovered, queries/timeouts/retries fixed, or resources have verified headroom.
+2. **Inventory pending work:** backlog count, job age, retention deadlines, priority groups, and continuing fresh demand.
+3. **Pick a safe drain pace:** raise concurrency/consumers step by step within database, network, and downstream capacity.
+4. **Maintain stop thresholds:** if p95/5xx, resources, or transaction errors worsen, slow down or return to protective mode.
+5. **Reconcile:** verify jobs finished accurately without drops/duplicates, and users see accurate statuses.
+6. **Communicate and close loop:** announce remaining degraded features, actual restoration time, and assign action items for design updates and drills.
 
-Một action item tốt sau postmortem có tiêu chí nghiệm thu cụ thể: “Kiểm thử tải khi reporting worker sinh 3 lần lưu lượng bình thường; xác nhận quota checkout được giữ, queue không quá giới hạn lưu giữ, retry hữu hạn và không có duplicate effect.” Các giá trị thử nghiệm cần lựa chọn theo năng lực/cam kết thật.
+A good postmortem action item has concrete acceptance criteria: "Load-test reporting workers at 3x normal traffic; verify checkout quota holds, queues stay within retention bounds, retries remain bounded, and zero duplicate effects occur." Test targets must reflect real capacity and commitments.
 
-## 15. Sai lầm thường gặp
+## 15. Common Mistakes
 
-| Nhận định sai | Vì sao nguy hiểm | Cách phù hợp |
+| Misconception | Why Dangerous | Right Approach |
 |---|---|---|
-| “Giảm RPS là đã hết sự cố.” | Người dùng có thể bị từ chối hàng loạt; giao dịch vẫn lỗi | Đo thông lượng hoàn tất nghiệp vụ, tỷ lệ từ chối và SLI đầu cuối |
-| “Rate limit theo IP luôn công bằng.” | NAT, proxy và mạng di động làm nhiều user chung IP | Ưu tiên khóa xác thực phù hợp, kiểm tra tác động theo tenant |
-| “Càng tăng giới hạn queue càng an toàn.” | Độ trễ, RAM và tuổi message tích tụ, hết TTL | Queue có giới hạn, backpressure và chính sách từ chối rõ |
-| “Retry giúp phục hồi nhanh.” | Retry nhiều tầng tăng tải và trùng tác dụng phụ | Retry budget, backoff/jitter, deadline và idempotency |
-| “Load shedding nghĩa là drop bất kỳ request nào.” | Có thể từ chối công việc quan trọng hơn, mất dữ liệu | Ưu tiên nghiệp vụ, từ chối trước khi nhận, quan sát tác động |
-| “Thêm pod là khỏi cần giới hạn concurrency.” | Nhiều pod có thể làm DB hay API ngoài quá tải | Đo điểm nghẽn, budget downstream, quota theo luồng |
-| “Tạm dừng consumer là xong.” | Producer vẫn đẩy, backlog hết thời hạn lưu giữ | Giám sát queue depth/age, backpressure tận nguồn |
-| “HTTP 202 nghĩa là tác vụ đã hoàn tất.” | Hứa thành công khi chưa xử lý hoặc chưa lưu bền vững | Có trạng thái pending/complete minh bạch và mã định danh theo dõi |
-| “Nới quota ngay khi thấy xanh.” | Burst và backlog làm quá tải tái phát | Tăng dần với tiêu chí dừng, theo dõi dài đủ đại diện |
+| "Lower RPS means the incident is over." | Users may be rejected en masse; transactions still fail | Measure business completion throughput, rejection rates, and end-to-end SLIs |
+| "Rate limiting by IP is always fair." | NAT, proxies, and mobile networks share IPs across users | Prefer authenticated keys, check per-tenant impact |
+| "Raising queue limits is always safer." | Latency, RAM, and message age pile up until TTL expires | Bounded queues, backpressure, and clear rejection policies |
+| "Retries speed up recovery." | Multi-layer retries amplify load and duplicate side effects | Retry budgets, backoff/jitter, deadlines, and idempotency |
+| "Load shedding means dropping any random request." | Can drop high-priority work and lose data | Prioritize by business class, reject before admitting, watch impact |
+| "More pods eliminate concurrency limits." | More pods can overload DBs or external APIs | Measure bottlenecks, downstream budgets, per-flow quotas |
+| "Pausing consumers solves everything." | Producers keep pushing; backlog expires retention | Monitor queue depth/age, apply backpressure at source |
+| "HTTP 202 means the task is done." | Promises success before execution or durable storage | Clear pending/complete states and tracking IDs |
+| "Reopen quotas immediately once green." | Bursts and backlogs trigger repeat overload | Ramp gradually with stop criteria, observe long enough |
 
-## 16. Bài tập tình huống
+## 16. Scenario Exercises
 
-**Tình huống A — Giới hạn tại đâu?** API có 1.000 RPS nhưng cơ sở dữ liệu chỉ đủ sức chịu khoảng 80 truy vấn đồng thời. Các request nặng có thời gian truy vấn rất khác nhau; gateway đang đặt ngưỡng 1.500 RPS.
+**Scenario A — Where to limit?** An API receives 1,000 RPS, yet the database handles only ~80 concurrent queries. Heavy requests vary wildly in query duration; the gateway currently caps at 1,500 RPS.
 
-*Gợi ý:* Giới hạn RPS tổng có thể chưa bảo vệ pool. Cần cân nhắc giới hạn concurrency/admission tại nơi gọi DB, phân lớp request theo chi phí, timeout và đo headroom thực; kết hợp rate limit ở ingress để tránh burst lớn.
+*Hint:* Total RPS limits may not protect the pool. Consider concurrency/admission limits at DB call sites, classify requests by cost, apply timeouts, and measure true headroom; combine ingress rate limits to block large bursts.
 
-**Tình huống B — Chặn nhầm do NAT.** Nhiều khách hàng dùng chung IP, nhận 429 trong khi một số tenant khác vẫn chiếm nhiều tài nguyên. Một thành viên đề nghị tăng quota cho toàn bộ IP.
+**Scenario B — False blocking from NAT.** Many customers share an IP and hit 429 while other tenants still consume heavy resources. Someone suggests raising the quota for all IPs.
 
-*Gợi ý:* Cần xem chính sách định danh và công bằng; tăng quota IP toàn cục có thể làm tăng quá tải. Ưu tiên rate limit theo tenant/account đã xác thực hoặc phân lớp giao dịch, giữ giới hạn tổng theo năng lực hạ nguồn.
+*Hint:* Review identity and fairness policies; raising global IP quotas can worsen overload. Prefer authenticated tenant/account rate limits or transaction classes, keeping total limits within downstream capacity.
 
-**Tình huống C — Queue tăng nhưng CPU giảm.** Đội tạm dừng consumer để tránh quá tải DB. Một giờ sau CPU worker giảm, queue tăng liên tục và nhiều message sắp hết TTL.
+**Scenario C — Queue grows while CPU drops.** The team paused consumers to spare the DB. An hour later worker CPU is low, queues keep growing, and many messages near TTL expiration.
 
-*Gợi ý:* Đây chưa phải phục hồi. Cần tính tốc độ enqueue/dequeue, tuổi backlog, khả năng producer giảm tốc, xử lý ưu tiên hoặc mở consumer trong giới hạn an toàn. Không xóa queue để làm biểu đồ đẹp; đánh giá nguy cơ vi phạm thời hạn và thông báo.
+*Hint:* Not recovery yet. Calculate enqueue/dequeue rates, backlog age, producer throttling options, priority processing, or safe consumer resumption. Do not purge queues for prettier charts; assess deadline risks and communicate.
 
-**Tình huống D — Thanh toán bị timeout.** Gateway thanh toán chậm, client timeout và retry. Mỗi retry có thể tạo lệnh thu tiền mới nếu không có idempotency.
+**Scenario D — Payment timeouts.** Payment gateway slows down; clients time out and retry. Every retry can issue a new charge without idempotency.
 
-*Gợi ý:* Không chỉ tăng retry hoặc trả 200 khi chưa rõ kết quả. Phải giảm nhịp, kiểm tra trạng thái phía nhà cung cấp, dùng idempotency key/đối soát, giới hạn concurrency và bảo vệ người dùng khỏi thu tiền trùng. Nếu không thể bảo đảm, tạm từ chối giao dịch mới với thông báo đúng.
+*Hint:* Never just raise retries or return 200 on unknown outcomes. Slow down intake, query provider status, enforce idempotency keys/reconciliation, cap concurrency, and protect users from double charges. If guarantees cannot hold, temporarily reject new transactions with accurate messaging.
 
-**Tình huống E — Nới quota khi hồi phục.** Sau khi giảm tải, p95 checkout ổn định nhưng còn 200.000 job báo cáo tồn. Một kỹ sư muốn bật toàn bộ worker và bỏ rate limit để xử lý hết trong vài phút.
+**Scenario E — Relaxing quotas during recovery.** Post-mitigation, checkout p95 stabilizes while 200,000 report jobs sit queued. One engineer wants to start all workers and drop rate limits to clear it in minutes.
 
-*Gợi ý:* Cần tăng concurrency theo bậc, theo dõi DB headroom, queue age, retry và tỷ lệ giao dịch chính; giữ ngưỡng dừng. Nếu có thể, ưu tiên job sắp hết hạn và có kế hoạch đối soát kết quả.
+*Hint:* Ramp concurrency in stages while monitoring DB headroom, queue age, retries, and core transaction rate; keep stop thresholds. Prioritize near-expiry jobs if possible and plan outcome reconciliation.
 
-## 17. Checklist thực hành trong ca trực
+## 17. On-Call Shift Practice Checklist
 
-**Trước khi bật giới hạn hoặc shed tải:**
+**Before enabling limits or shedding load:**
 
-- [ ] Xác định tác động người dùng, luồng chính, chức năng có thể giảm và rủi ro dữ liệu.
-- [ ] Đo request đến, request hoàn tất, retry, in-flight, queue depth/age và bottleneck.
-- [ ] Chọn rate limit, load shedding, backpressure phù hợp; xác định khóa quota, phạm vi và cách phản hồi.
-- [ ] Kiểm tra đường từ chối/hoãn không làm mất, sai hoặc trùng tác dụng nghiệp vụ.
-- [ ] Ghi giá trị ban đầu, quyền thao tác, owner, ngưỡng dừng và đường khôi phục.
+- [ ] Identify user impact, core flows, reducible features, and data risks.
+- [ ] Measure incoming requests, completed requests, retries, in-flight, queue depth/age, and bottlenecks.
+- [ ] Pick appropriate rate limiting, load shedding, and backpressure; define quota keys, scope, and responses.
+- [ ] Verify rejection/deferral paths do not drop, corrupt, or duplicate business effects.
+- [ ] Record initial values, execution permissions, owner, stop thresholds, and restoration path.
 
-**Sau khi thay đổi:**
+**After changing:**
 
-- [ ] Xác minh policy thực sự có hiệu lực ở gateway, service, worker và downstream liên quan.
-- [ ] Đo cả request bị từ chối lẫn tỷ lệ hoàn tất giao dịch, không chỉ 5xx hoặc CPU.
-- [ ] Kiểm tra retry storm, DB/connection pool, quota bên ngoài và tải lan sang vùng khác.
-- [ ] Theo dõi queue depth/age, DLQ, trạng thái giao dịch chưa rõ và khả năng xử lý bù.
-- [ ] Truyền thông mức suy giảm cùng mốc cập nhật, ghi nhật ký quyết định và owner.
-- [ ] Khi ổn định, tăng năng lực dần, kiểm tra backlog/dữ liệu rồi đóng việc cải tiến runbook.
+- [ ] Verify policy actually takes effect across gateways, services, workers, and relevant downstreams.
+- [ ] Measure both rejected requests and transaction completion rates, not just 5xx or CPU.
+- [ ] Check for retry storms, DB/connection pools, external quotas, and load shifting to other regions.
+- [ ] Watch queue depth/age, DLQs, indeterminate transactions, and catch-up capacity.
+- [ ] Communicate degradation level with update checkpoints; log decisions and owners.
+- [ ] Once stable, ramp capacity gradually, verify backlog/data, then close runbook improvements.
 
-## Ghi nhớ
+## Takeaways
 
-- **Rate limiting** đặt ngân sách cho tốc độ/yêu cầu hoặc chi phí được tiếp nhận.
-- **Load shedding** chủ động từ chối phần việc khi năng lực thực tế không đủ, nhằm bảo vệ phần quan trọng.
-- **Backpressure** truyền tín hiệu để producer giảm nhịp theo sức tiêu thụ và giới hạn backlog.
-- **Từ chối sớm có kiểm soát** thường tốt hơn nhận quá nhiều rồi để tất cả timeout, nhưng phải trung thực về phần người dùng bị từ chối.
-- **Tính đúng đắn, idempotency, dữ liệu bền vững, giới hạn retry và khả năng quan sát** là điều kiện an toàn, đặc biệt với giao dịch ghi và hệ thống hàng đợi.
+- **Rate limiting** sets a budget on accepted request rates or costs.
+- **Load shedding** proactively rejects excess work when real capacity falls short, protecting critical functions.
+- **Backpressure** signals producers to pace output to consumption capacity and bound backlogs.
+- **Controlled early rejection** beats accepting too much and letting everything time out, provided rejected users get honest responses.
+- **Correctness, idempotency, durable storage, bounded retries, and observability** are mandatory safety conditions, especially for writes and queued systems.
 
-Trong Incident Command, lựa chọn đúng dựa trên **tác động nghiệp vụ, điểm nghẽn thực và năng lực còn lại**, không dựa riêng vào một đồ thị RPS. Sau khi giảm tác động, cần xác minh luồng chính phục hồi, xử lý công việc còn tồn, nới giới hạn theo từng bước và chuyển những bài học về quota, retry, queue, runbook và diễn tập vào postmortem không đổ lỗi.
+In Incident Command, sound choices rest on **business impact, real bottlenecks, and remaining capacity**—not a single RPS chart. After cutting impact, verify core flows recovered, drain backlog, step limits back up gradually, and fold lessons on quotas, retries, queues, runbooks, and drills into blameless postmortems.

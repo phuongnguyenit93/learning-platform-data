@@ -1,99 +1,99 @@
-# Phân biệt hệ thống frontend hoặc backend hiện hành với kiến trúc cũ trong Backstage
+# Distinguishing the Current Frontend/Backend Systems from Legacy Architectures in Backstage
 
-## Mục tiêu học tập
+## Learning Objectives
 
-Sau bài này, bạn có thể:
+After this lesson, you will be able to:
 
-- Giải thích **frontend** và **backend** trong Backstage đảm nhiệm những trách nhiệm khác nhau, đồng thời mỗi phía có cách tổ chức **legacy** và **new system**.
-- Nhận diện một ứng dụng Backstage đang dùng kiểu kiến trúc nào qua tệp khởi tạo, package và cách đăng ký plugin.
-- So sánh cơ chế cấu hình giao diện, trang, API và extension của **new frontend system** với cách ghép React component và route trong frontend cũ.
-- So sánh cơ chế plugin, module, service và dependency injection của **new backend system** với cách tự lắp Express router và truyền môi trường trong backend cũ.
-- Lựa chọn lộ trình cập nhật phù hợp khi phát triển portal kết hợp **Software Catalog**, metadata sở hữu, **Software Templates**, **TechDocs**, plugin DevOps và quản lý danh tính.
+- Explain how Backstage's **frontend** and **backend** carry distinct responsibilities, while each side has both **legacy** and **new system** organizational models.
+- Identify which architectural style a Backstage application uses by inspecting its entrypoints, packages, and plugin registration.
+- Compare how the **new frontend system** configures UI, pages, APIs, and extensions against assembling React components and routes in the legacy frontend.
+- Compare how the **new backend system** handles plugins, modules, services, and dependency injection against manually wiring Express routers and passing environments in the legacy backend.
+- Choose a sensible upgrade path when developing a portal combining the **Software Catalog**, ownership metadata, **Software Templates**, **TechDocs**, DevOps plugins, and identity management.
 
-## 1. Vì sao phải phân biệt hai thế hệ kiến trúc?
+## 1. Why Distinguish the Two Architectural Generations?
 
-Backstage là nền tảng xây dựng *internal developer portal*: ứng dụng cho phép lập trình viên tìm dịch vụ, xem quyền sở hữu, truy cập tài liệu, tạo dự án theo mẫu và tiếp cận công cụ DevOps trong một trải nghiệm thống nhất. Trong module `DEVOPS_BACKSTAGE`, chúng ta quan tâm cả việc **sử dụng tính năng có sẵn** lẫn **phát triển và tích hợp plugin** vào portal an toàn.
+Backstage is a platform for building an *internal developer portal*: an application allowing developers to find services, inspect ownership, access documentation, scaffold projects from templates, and reach DevOps tools in a unified experience. In the `DEVOPS_BACKSTAGE` module, we care about both **using built-in capabilities** and **developing and integrating plugins** securely into the portal.
 
-Khi đọc hướng dẫn, ví dụ mã nguồn hoặc một repository Backstage đang vận hành, bạn có thể gặp hai cách tổ chức:
+When reading guides, code samples, or a running Backstage repository, you may encounter two ways of organizing the app:
 
-1. **Kiến trúc cũ (legacy):** ứng dụng tự ghép nhiều thành phần theo cách tường minh. Frontend tự khai báo phần lớn route, layout và API provider trong React app; backend tự tạo môi trường cho plugin và gắn các router vào Express.
-2. **Hệ thống mới (new frontend system / new backend system):** các plugin và module công bố khả năng của mình thông qua giao diện mở rộng của framework. Ứng dụng lắp ghép chúng theo cơ chế đăng ký feature, extension, service và dependency injection.
+1. **Legacy architecture:** the application explicitly wires many components itself. The frontend declares most routes, layouts, and API providers inside the React app; the backend constructs plugin environments and mounts routers onto Express.
+2. **New systems (new frontend system / new backend system):** plugins and modules expose their capabilities through framework extension interfaces. The application assembles them via feature registration, extensions, services, and dependency injection.
 
-Hai tên gọi này mô tả **cách tổ chức và API kiến trúc**, không phải chỉ “giao diện cũ/trông mới” hay “phiên bản thư viện cũ/mới”. Một ứng dụng có thể đã chuyển backend sang hệ thống mới nhưng vẫn dùng frontend legacy, hoặc ngược lại trong một giai đoạn nâng cấp.
+These two labels describe **architectural organization and APIs**, not merely "old/new-looking UI" or "older/newer library versions." One application may have already migrated its backend to the new system while still running a legacy frontend, or vice versa during an upgrade phase.
 
-> **Quy tắc nhận diện:** hãy đọc *cách ứng dụng khởi tạo và đăng ký plugin*. Tên một plugin như Catalog, Scaffolder hay TechDocs không đủ để kết luận nó đang chạy theo kiến trúc nào.
+> **Identification rule:** inspect *how the application initializes and registers plugins*. The name of a plugin such as Catalog, Scaffolder, or TechDocs is not enough to determine which architecture it uses.
 
-## 2. Hai trục độc lập: frontend, backend và ranh giới giữa chúng
+## 2. Two Independent Axes: Frontend, Backend, and the Boundary Between Them
 
-**Frontend** là ứng dụng web hiển thị trang catalog, biểu mẫu template, tài liệu, điều hướng và kết quả tích hợp. Nó thường là ứng dụng React, truy cập các API qua HTTP.
+The **Frontend** is the web application displaying catalog pages, template forms, documentation, navigation, and integration outputs. It is typically a React application accessing APIs over HTTP.
 
-**Backend** cung cấp các endpoint, xử lý nghiệp vụ và tích hợp với dịch vụ như Git provider, hệ thống CI/CD, cơ sở dữ liệu, nguồn catalog hoặc hệ thống xuất bản tài liệu. Nó cũng giải quyết các vấn đề hạ tầng như logging, xác thực, phân quyền, cấu hình và vòng đời khởi chạy.
+The **Backend** provides endpoints, business logic, and integrations with services such as Git providers, CI/CD systems, databases, catalog sources, or documentation publishers. It also addresses infrastructure concerns like logging, authentication, authorization, configuration, and startup lifecycle.
 
 ```mermaid
 flowchart TB
-    Person[Người dùng portal] --> UI[Frontend Backstage]
-    UI -->|HTTP / API| BE[Backend Backstage]
-    UI -->|Điều hướng theo quyền| Links[Liên kết tới công cụ DevOps]
-    BE --> CatalogDB[(Nguồn metadata / database)]
+    Person[Portal user] --> UI[Backstage Frontend]
+    UI -->|HTTP / API| BE[Backstage Backend]
+    UI -->|Permission-aware navigation| Links[Links to DevOps tools]
+    BE --> CatalogDB[(Metadata sources / database)]
     BE --> Git[Git / SCM]
-    BE --> CICD[CI/CD, triển khai]
+    BE --> CICD[CI/CD, deployments]
     BE --> Docs[TechDocs / object storage]
-    BE --> IAM[Danh tính và chính sách]
-    BE --> Obs[Quan sát / monitoring]
+    BE --> IAM[Identity and policies]
+    BE --> Obs[Observability / monitoring]
 ```
 
-Sơ đồ cho thấy các vai trò điển hình; từng tích hợp có thể nằm ở frontend, backend hoặc được cung cấp qua một dịch vụ riêng, tùy thiết kế. **Frontend mới không đồng nghĩa với backend mới**: hai hướng chuyển đổi có API và tác động khác nhau.
+The diagram shows typical roles; individual integrations may live on the frontend, backend, or a separate service depending on design. **New frontend does not imply new backend**: the two migration tracks have different APIs and impacts.
 
-| Câu hỏi | Trục frontend | Trục backend |
+| Question | Frontend axis | Backend axis |
 | --- | --- | --- |
-| Người dùng thấy gì? | Trang, navigation, component, biểu mẫu, thẻ thông tin | Dữ liệu và kết quả nghiệp vụ trả về cho giao diện |
-| Khả năng mở rộng là gì? | Frontend plugin, frontend module, extension, extension blueprint | Backend plugin, backend module, extension point, service |
-| Cách lắp ghép legacy | Route, React component, API và layout cấu hình trong app | Tự tạo router, khởi tạo plugin, gắn Express middleware |
-| Cách lắp ghép mới | Đăng ký feature và extension để ứng dụng tổng hợp | Đăng ký backend feature, inject service và chạy lifecycle |
-| Bảo mật quan trọng ở đâu? | Đăng nhập, hiển thị dữ liệu theo quyền, kiểm soát hành động UI | Xác minh danh tính, kiểm tra quyền tại API và bảo vệ thông tin bí mật |
+| What does the user see? | Pages, navigation, components, forms, info cards | Data and business outcomes returned to the UI |
+| What are the extension mechanisms? | Frontend plugins, frontend modules, extensions, extension blueprints | Backend plugins, backend modules, extension points, services |
+| Legacy assembly | Routes, React components, APIs, and layouts configured in the app | Manually creating routers, initializing plugins, attaching Express middleware |
+| New assembly | Registering features and extensions for the app to compose | Registering backend features, injecting services, and running the lifecycle |
+| Where does security matter? | Sign-in, permission-aware display, UI action controls | Identity verification, API permission checks, and secret protection |
 
-Đừng dùng việc ẩn một nút ở frontend làm biện pháp phân quyền duy nhất. Các API và thao tác nguy hiểm phải được bảo vệ tại backend hoặc hệ thống đích.
+Never use hiding a button in the frontend as the sole authorization control. Dangerous APIs and operations must be protected in the backend or target system.
 
-## 3. Nhận diện nhanh trong một repository Backstage
+## 3. Quick Identification in a Backstage Repository
 
-Ở một repository tự quản lý theo cấu trúc phổ biến, điểm bắt đầu thường nằm tại `packages/app` và `packages/backend`. Đây là quy ước thường gặp, không phải đường dẫn cố định cho mọi tổ chức.
+In a self-managed repository following the common layout, starting points are typically `packages/app` and `packages/backend`. This is a common convention, not a mandatory path for every organization.
 
-| Dấu hiệu | Legacy frontend | New frontend system |
+| Indicator | Legacy frontend | New frontend system |
 | --- | --- | --- |
-| Khởi tạo app | Thường dùng `createApp` từ `@backstage/app-defaults` | Thường dùng `createApp` từ `@backstage/frontend-defaults` |
-| Cấu hình trang | `<FlatRoutes>`, `<Route>`, thành phần page ghép trong app | Trang được công bố qua extension, ví dụ dùng Page blueprint |
-| Đăng ký API | `ApiRegistry` / `apis` và cấu hình app kiểu cũ | API được đưa vào hệ thống extension/feature hoặc cơ chế cấu hình phù hợp |
-| Plugin UI | `createPlugin`, `createRoutableExtension` trong các plugin legacy | `createFrontendPlugin`, `createFrontendModule`, extension và blueprint |
-| Cách bổ sung trang | Sửa route/layout trong app | Thêm, cấu hình, thay thế extension qua feature/app config theo khả năng từng phiên bản |
+| App initialization | Often uses `createApp` from `@backstage/app-defaults` | Often uses `createApp` from `@backstage/frontend-defaults` |
+| Page configuration | `<FlatRoutes>`, `<Route>`, page components wired in app | Pages declared via extensions, e.g., using a Page blueprint |
+| API registration | `ApiRegistry` / `apis` and legacy app config | APIs supplied via extension/feature system or matching config mechanism |
+| UI plugins | `createPlugin`, `createRoutableExtension` in legacy plugins | `createFrontendPlugin`, `createFrontendModule`, extensions, and blueprints |
+| Adding pages | Edit routes/layouts in the app | Add, configure, or replace extensions via features/app config per version support |
 
-| Dấu hiệu | Legacy backend | New backend system |
+| Indicator | Legacy backend | New backend system |
 | --- | --- | --- |
-| Entry point | Tự tạo Express app/router, gọi `createRouter(...)` cho từng plugin | `createBackend()`, `backend.add(...)`, `backend.start()` |
-| Plugin backend | Hàm khởi tạo, môi trường plugin do ứng dụng tự truyền | `createBackendPlugin(...)` và `registerInit(...)` |
-| Mở rộng plugin | Thường sửa code khởi tạo plugin hoặc truyền option | `createBackendModule(...)`, đăng ký qua extension point |
-| Dependency | Truyền `PluginEnvironment` hoặc tham số thủ công | Khai báo `deps` tới `coreServices` / service reference |
-| Package đặc trưng | `@backstage/backend-common` trong nhiều dự án cũ | `@backstage/backend-defaults`, `@backstage/backend-plugin-api` |
+| Entry point | Manually creates Express app/router, calls `createRouter(...)` per plugin | `createBackend()`, `backend.add(...)`, `backend.start()` |
+| Backend plugin | Init function, plugin environment manually passed by the app | `createBackendPlugin(...)` and `registerInit(...)` |
+| Extending plugins | Often edits plugin initialization code or passes options | `createBackendModule(...)`, registered via extension points |
+| Dependencies | Passes `PluginEnvironment` or manual parameters | Declares `deps` referencing `coreServices` / service references |
+| Characteristic packages | `@backstage/backend-common` in many older projects | `@backstage/backend-defaults`, `@backstage/backend-plugin-api` |
 
-**Đọc điểm vào ứng dụng trước.** Một repository có thể đồng thời chứa API legacy và mới vì đang chuyển đổi, do dependency hoặc vì một plugin sử dụng lớp tương thích. Việc có mặt một package trong lockfile **không chứng minh** cả ứng dụng đang dùng kiến trúc đó.
+**Inspect application entrypoints first.** A repository can contain both legacy and new APIs simultaneously during migration, through dependencies, or because a plugin uses compatibility adapters. The mere presence of a package in the lockfile **does not prove** the entire application uses that architecture.
 
-Có thể tìm các dấu hiệu bằng lệnh tra cứu đọc mã nguồn:
+You can check for indicators with source search commands:
 
 ```bash
-# Chạy tại thư mục repository (ví dụ khi có ripgrep)
+# Run at repository root (e.g., when ripgrep is available)
 rg -n "createBackend\(|backend\.add\(|createBackendPlugin\(" packages/backend
 rg -n "FlatRoutes|createFrontendPlugin|frontend-defaults|createApp\(" packages/app plugins
 ```
 
-Kết quả tìm kiếm chỉ là tín hiệu ban đầu. Tiếp tục xem **import**, nơi hàm được gọi và đối tượng nào thực sự được khởi chạy.
+Search matches are only initial signals. Continue by checking **imports**, call sites, and what actually executes at startup.
 
-## 4. Frontend legacy: ứng dụng tự ghép phần lớn trang và điều hướng
+## 4. Legacy Frontend: The App Manually Wires Most Pages and Navigation
 
-Ở frontend legacy, ứng dụng Backstage thường định nghĩa một cây thành phần React và các route. Trang Catalog, Scaffolder, TechDocs hoặc trang plugin tự phát triển được thêm vào cây này theo cách tương đối trực tiếp.
+In the legacy frontend, a Backstage application typically defines a React component tree and routes. Catalog, Scaffolder, TechDocs, or custom plugin pages are added to that tree relatively directly.
 
-Ví dụ **minh họa rút gọn**, thể hiện mô hình ghép route; đây không phải tệp `App.tsx` hoàn chỉnh để chạy độc lập:
+A **condensed illustrative** example demonstrating route wiring; this is not a complete standalone `App.tsx`:
 
 ```tsx
-// Dạng frontend legacy: các route được lắp ghép trong ứng dụng
+// Legacy frontend style: routes assembled inside the app
 import { createApp } from '@backstage/app-defaults';
 import { FlatRoutes } from '@backstage/core-app-api';
 import { Route } from 'react-router-dom';
@@ -109,51 +109,51 @@ const routes = (
   </FlatRoutes>
 );
 
-// Trong app thực tế, routes được bọc trong AppRouter/Root/layout
-// cùng các provider và thành phần shell cần thiết.
+// In a real app, routes are wrapped in AppRouter/Root/layout
+// along with required providers and shell components.
 ```
 
-Ở những app kiểu cũ, việc bổ sung một trang thường đi qua các công việc:
+In legacy apps, adding a page typically involves:
 
-1. Import component hoặc extension do plugin cung cấp.
-2. Thêm `<Route>` tại nơi định nghĩa các đường dẫn.
-3. Nếu cần, bổ sung mục menu vào sidebar hoặc điều chỉnh layout.
-4. Cấu hình API client, route binding, quyền hiển thị và các provider liên quan.
+1. Importing the component or extension exported by the plugin.
+2. Adding a `<Route>` where routes are defined.
+3. Adding a sidebar item or adjusting layout if needed.
+4. Configuring API clients, route bindings, visibility permissions, and related providers.
 
-Cách này dễ đọc khi ứng dụng nhỏ: bạn mở `App.tsx` và thấy nhiều route được khai báo cùng một nơi. Tuy nhiên, khi portal có nhiều plugin và nhóm phụ trách, ứng dụng trung tâm có thể phải thay đổi mỗi khi một plugin bổ sung trang, navigation hay API. Điều đó làm tăng số điểm ghép nối, khiến khả năng tái sử dụng và nâng cấp độc lập trở nên khó khăn hơn.
+This style is easy to read when the app is small: you open `App.tsx` and see many routes in one place. However, as a portal grows to many plugins and owning teams, the central app may need edits whenever any plugin adds a page, navigation item, or API. That increases coupling, making independent reuse and upgrades harder.
 
-**Legacy không đồng nghĩa với vô dụng.** Một portal đã hoạt động ổn định với frontend legacy vẫn có thể đáp ứng các hành trình Catalog, Templates và TechDocs. Lý do chuyển đổi cần gắn với khả năng mở rộng, bảo trì, tương thích plugin và lộ trình công nghệ thực tế.
+**Legacy does not mean useless.** A portal running stably on the legacy frontend can still deliver Catalog, Templates, and TechDocs journeys. Reasons to migrate should tie to extensibility, maintainability, plugin compatibility, and a realistic technical roadmap.
 
-## 5. New frontend system: plugin công bố extension để app tổng hợp
+## 5. New Frontend System: Plugins Declare Extensions for the App to Compose
 
-New frontend system chuyển trọng tâm từ “ứng dụng tự ghép từng React route” sang “plugin/module **công bố các extension**; ứng dụng tổng hợp và cấu hình chúng”.
+The new frontend system shifts focus from "the app manually wires every React route" to "plugins/modules **expose extensions**; the app composes and configures them."
 
-Các khái niệm chính:
+Key concepts:
 
-| Khái niệm | Trách nhiệm |
+| Concept | Responsibility |
 | --- | --- |
-| **Frontend app** | Tập hợp các feature, khởi tạo runtime frontend và tạo giao diện gốc |
-| **Frontend plugin** | Đơn vị đóng gói một nhóm khả năng của plugin, có định danh plugin và các extension |
-| **Frontend module** | Bổ sung khả năng, extension hoặc cấu hình liên quan tới một plugin mà không cần sửa trực tiếp nội bộ plugin đó |
-| **Extension** | Một nút có danh tính, dữ liệu đầu ra và các điểm nhận đầu vào trong đồ thị giao diện |
-| **Extension blueprint** | Cách tạo extension theo mẫu có sẵn cho những trường hợp phổ biến như trang, navigation hay API |
-| **Extension input / data** | Hợp đồng cho biết một extension nhận dữ liệu gì và công bố gì để runtime kết nối |
+| **Frontend app** | Collects features, initializes the frontend runtime, and creates the root UI |
+| **Frontend plugin** | Packaging unit for a group of plugin capabilities, with a plugin ID and extensions |
+| **Frontend module** | Adds capabilities, extensions, or config associated with a plugin without editing that plugin directly |
+| **Extension** | A node with an identity, output data, and input slots in the UI extension tree |
+| **Extension blueprint** | Standardized factory pattern for common extension types like pages, navigation, or APIs |
+| **Extension input / data** | Contract specifying what data an extension accepts and outputs for runtime wiring |
 
-Hình dung luồng cấu thành một trang:
+Visualizing how a page is assembled:
 
 ```mermaid
 flowchart TD
     App[Frontend app] --> Features[Frontend plugin / module]
-    Features --> Graph[Đồ thị extension]
+    Features --> Graph[Extension tree]
     Graph --> Pages[Page extensions]
     Graph --> Nav[Navigation extensions]
     Graph --> API[API extensions]
-    Pages --> Render[React UI hiển thị]
+    Pages --> Render[Rendered React UI]
     Nav --> Render
     API --> Render
 ```
 
-Trong ứng dụng sử dụng hệ thống mới, điểm vào thường có dạng:
+In an app using the new system, the entrypoint often looks like:
 
 ```tsx
 import { createApp } from '@backstage/frontend-defaults';
@@ -166,44 +166,44 @@ const app = createApp({
 export default app.createRoot();
 ```
 
-Đây là **ví dụ tối giản theo mẫu API** để thấy cách lắp feature; việc import một plugin cụ thể, cơ chế tự khám phá feature và cấu hình mặc định có thể khác giữa các phiên bản Backstage. Một portal dùng thực tế còn cần những feature cho ứng dụng nền, đăng nhập, điều hướng, lỗi và các trang khác theo cấu hình của nó.
+This is a **minimal API-pattern example** showing how features are wired; exact imports for a specific plugin, automatic feature discovery, and default configuration may differ across Backstage versions. A real portal also needs features for the core app shell, sign-in, navigation, error pages, and other routes per its configuration.
 
-### 5.1. Vì sao extension khác với React component thông thường?
+### 5.1. Why Does an Extension Differ from a Regular React Component?
 
-Một React component là phần tử giao diện có thể render. Một *extension* còn mô tả **cách phần tử hoặc khả năng đó tham gia vào ứng dụng Backstage**: định danh, vị trí lắp ghép, dữ liệu cung cấp, tham số cấu hình và kết nối với extension khác.
+A React component is a UI element that can render. An *extension* also describes **how that element or capability participates in the Backstage app**: its identity, attachment point, provided data, configuration parameters, and connections to other extensions.
 
-Chẳng hạn, trang thông tin Catalog có thể cần đóng góp:
+For instance, a Catalog details page might need to contribute:
 
-- Một trang được truy cập theo route dành cho Catalog.
-- Mục điều hướng đến trang đó.
-- Các card hoặc nội dung hiển thị bổ sung tại những vị trí mở rộng được hỗ trợ.
-- API frontend để lấy thông tin liên quan từ backend.
+- A page accessible under Catalog's route.
+- A navigation item pointing to that page.
+- Additional cards or content displayed in supported extension slots.
+- A frontend API fetching related info from the backend.
 
-Thay vì chỉnh thủ công nhiều chỗ trong `App.tsx`, một plugin hoặc module có thể công bố các khả năng này cho runtime. Cơ chế cụ thể cần dựa trên những *extension point* và *blueprint* mà phiên bản plugin đang dùng hỗ trợ.
+Rather than editing multiple sections of `App.tsx` manually, a plugin or module exposes these capabilities to the runtime. Exact mechanisms depend on the *extension points* and *blueprints* supported by your plugin version.
 
-### 5.2. Plugin, module và cấu hình không đồng nghĩa với nhau
+### 5.2. Plugins, Modules, and Configuration Are Not Synonyms
 
-- **Frontend plugin** là đơn vị tính năng có danh tính; thường gắn với một lĩnh vực như Catalog hoặc Search.
-- **Frontend module** thêm khả năng cho plugin hoặc ứng dụng theo giao diện công bố; không nhất thiết trở thành một trang độc lập.
-- **Extension** là một phần cụ thể trong đồ thị giao diện; một plugin có thể khai báo nhiều extension.
-- **Cấu hình ứng dụng** chọn, bật/tắt hoặc thay đổi tham số của extension theo khả năng hỗ trợ, nhưng không thể thay thế mọi loại thay đổi mã tùy ý.
+- A **Frontend plugin** is a feature unit with an identity, typically tied to a domain like Catalog or Search.
+- A **Frontend module** adds capabilities to a plugin or app via exposed interfaces; it does not necessarily become a standalone page.
+- An **Extension** is a concrete node in the UI extension tree; one plugin can declare many extensions.
+- **App configuration** selects, enables/disables, or customizes extension parameters where supported, yet cannot replace every arbitrary code change.
 
-Điểm đáng chú ý: **frontend module và backend module là hai cơ chế khác nhau**, dù cùng mang từ “module”. Không thể lấy `createFrontendModule` và dùng thay `createBackendModule`.
+Notable detail: **frontend modules and backend modules are two distinct mechanisms**, even though both use the word "module." You cannot take `createFrontendModule` and use it in place of `createBackendModule`.
 
-### 5.3. Khi nào new frontend phát huy giá trị?
+### 5.3. When Does the New Frontend Shine?
 
-New frontend đặc biệt hữu ích khi portal có nhiều nhóm cùng phát triển plugin, cần đóng gói khả năng mở rộng rõ ràng hoặc muốn cấu hình, thay thế một số thành phần mà không sửa nhiều mã nguồn app trung tâm. Tuy nhiên, cần kiểm tra mức hỗ trợ thực tế của từng plugin: có plugin đã xuất bản entrypoint theo hệ thống mới; có plugin còn dựa vào API legacy hoặc lớp tương thích.
+The new frontend is particularly valuable when multiple teams co-develop plugins for a portal, need clear extension packaging, or want to configure and override parts without editing the central app codebase extensively. However, verify actual support per plugin: some plugins publish new-system entrypoints, while others still rely on legacy APIs or compatibility layers.
 
-Không nên suy ra rằng cứ import được plugin React cũ thì nó tự trở thành một frontend plugin mới đầy đủ chức năng.
+Do not assume that because an old React plugin can be imported, it automatically behaves as a full-featured new frontend plugin.
 
-## 6. Backend legacy: ứng dụng tự khởi tạo và lắp các router
+## 6. Legacy Backend: The App Manually Initializes and Mounts Routers
 
-Ở backend legacy, ứng dụng thường chịu trách nhiệm tạo đối tượng môi trường cho từng plugin và lắp các router vào một Express API router. Phần khởi tạo plugin có thể nhận logger, database, config, discovery, token manager hoặc các dependency đã được dựng sẵn.
+In the legacy backend, the application typically constructs an environment object for each plugin and mounts plugin routers onto an Express API router. Plugin initialization receives a logger, database, config, discovery, token manager, or other pre-built dependencies.
 
-Mô hình minh họa bằng **mã giả gần với cấu trúc legacy**:
+Illustrative pattern using **pseudocode close to legacy structure**:
 
 ```ts
-// Mã giả: minh họa cách backend legacy tự ghép plugin router.
+// Pseudocode: illustrates how a legacy backend manually wires plugin routers.
 const catalogEnv = createEnv('catalog');
 const scaffolderEnv = createEnv('scaffolder');
 
@@ -214,23 +214,23 @@ apiRouter.use('/scaffolder', await createScaffolderRouter(scaffolderEnv));
 app.use('/api', apiRouter);
 ```
 
-Tên hàm `createCatalogRouter` và `createScaffolderRouter` trong đoạn trên chỉ là tên **minh họa**, không phải lời khẳng định về export của một package Backstage cụ thể. Dự án thực tế có thể sử dụng `createRouter` hoặc adapter có tên khác, tùy plugin và phiên bản.
+Function names `createCatalogRouter` and `createScaffolderRouter` above are **illustrative only**, not assertions about specific Backstage package exports. Real projects may use `createRouter` or differently named adapters depending on plugin and version.
 
-Cách này mang lại quyền kiểm soát khá trực tiếp ở entrypoint backend, nhưng có các chi phí khi mở rộng:
+This approach grants direct control in the backend entrypoint, at a scaling cost:
 
-- App trung tâm phải biết cách khởi tạo và nối nhiều plugin.
-- Cần tự tạo và truyền môi trường, hoặc lặp cấu hình hạ tầng.
-- Những điểm mở rộng của plugin có thể phụ thuộc vào hàm tạo hay thay đổi mã nguồn khởi tạo.
-- Thứ tự khởi tạo và vòng đời dependency dễ bị gắn chặt vào code của app.
+- The central app must know how to initialize and connect many plugins.
+- It must manually build and pass environments or repeat infrastructure setup.
+- Plugin extension hooks often depend on constructor options or editing startup code.
+- Startup order and dependency lifecycles easily become tightly coupled to app code.
 
-Những backend legacy vẫn có thể vận hành ổn định. Sự khác biệt cần chú ý là **cơ chế tích hợp và quản lý dependency**, không phải API nghiệp vụ Catalog hay TechDocs bỗng có nghĩa khác hoàn toàn.
+Legacy backends can still operate reliably. The key difference is **integration and dependency management mechanics**, not that Catalog or TechDocs domain APIs suddenly mean something completely different.
 
-## 7. New backend system: backend feature, service và dependency injection
+## 7. New Backend System: Backend Features, Services, and Dependency Injection
 
-New backend system đưa việc lắp plugin về giao diện của framework. Entry point thường ngắn hơn và khai báo các backend feature cần sử dụng:
+The new backend system delegates plugin assembly to framework interfaces. The entrypoint is usually shorter and declares which backend features to run:
 
 ```ts
-// Ví dụ khung khởi tạo new backend system
+// New backend system initialization skeleton
 import { createBackend } from '@backstage/backend-defaults';
 
 const backend = createBackend();
@@ -242,11 +242,11 @@ backend.add(import('@backstage/plugin-techdocs-backend'));
 backend.start();
 ```
 
-Đoạn ví dụ minh họa **cách đăng ký backend feature**. Trong ứng dụng thực, cần đáp ứng yêu cầu dependency, cấu hình, dịch vụ hạ tầng, tích hợp plugin và điều kiện runtime theo bộ phiên bản được sử dụng. Việc thêm package không tự động cấu hình xong tích hợp Git, storage, TechDocs hoặc quyền truy cập.
+This snippet illustrates **how backend features are registered**. In a real application, you must satisfy dependency requirements, configuration, infrastructure services, plugin integrations, and runtime prerequisites for your version set. Adding a package does not automatically finish configuring Git integrations, storage, TechDocs, or access permissions.
 
-### 7.1. Backend plugin là đơn vị tính năng được framework khởi tạo
+### 7.1. A Backend Plugin Is a Framework-Initialized Feature Unit
 
-Plugin mới thường khai báo định danh và bước khởi tạo qua `createBackendPlugin`. Những dịch vụ framework cần thiết được chỉ định trong `deps`.
+New plugins normally declare an identifier and initialization step via `createBackendPlugin`. Required framework services are listed in `deps`.
 
 ```ts
 import {
@@ -273,38 +273,38 @@ export const examplePlugin = createBackendPlugin({
 });
 ```
 
-Ý nghĩa của ví dụ:
+Meaning of this example:
 
-1. `pluginId: 'example'` xác định phạm vi plugin.
-2. `registerInit` mô tả bước khởi tạo cần runtime gọi.
-3. `deps` yêu cầu `logger` và `httpRouter` thông qua service reference do framework cung cấp.
-4. `init` được gọi khi các dependency thích hợp đã sẵn sàng; plugin đăng ký endpoint với router thuộc phạm vi của mình.
+1. `pluginId: 'example'` defines the plugin scope.
+2. `registerInit` declares the initialization callback for the runtime to execute.
+3. `deps` requests `logger` and `httpRouter` via framework-provided service references.
+4. `init` runs once matching dependencies are ready; the plugin registers endpoints on its scoped router.
 
-Đây là ví dụ tập trung vào hình thức API mới, **không phải endpoint health hoàn chỉnh cho production**. Endpoint thực tế cần chính sách truy cập, hành vi lỗi, quan sát, kiểm thử và phương án health check phù hợp. Ngoài ra, không nên nhầm endpoint minh họa này với cơ chế health của toàn bộ backend.
+This example focuses on the new API shape and **is not a production-complete health endpoint**. A real endpoint requires access policies, error handling, observability, tests, and a proper health-check strategy. Also, do not confuse this illustrative endpoint with the entire backend's health check mechanism.
 
-### 7.2. Backend service giải quyết nhu cầu hạ tầng chung
+### 7.2. Backend Services Solve Shared Infrastructure Needs
 
-Thay vì từng plugin tự tạo một logger hoặc kết nối database, framework cung cấp các **service** và cơ chế thay thế cài đặt khi cần.
+Instead of each plugin instantiating its own logger or database connection, the framework supplies **services** and mechanisms to swap implementations when needed.
 
-Một số vai trò điển hình:
+Typical roles:
 
-| Service / nhóm dịch vụ | Trách nhiệm |
+| Service / service group | Responsibility |
 | --- | --- |
-| `coreServices.logger` | Ghi log có ngữ cảnh phục vụ vận hành và phân tích lỗi |
-| `coreServices.config` | Truy cập cấu hình ứng dụng được quản lý |
-| `coreServices.database` | Hỗ trợ truy cập database theo phạm vi và quy tắc của framework |
-| `coreServices.httpRouter` | Đăng ký route HTTP cho plugin |
-| Discovery | Xác định địa chỉ endpoint của những plugin/service khác |
-| Authentication / authorization integration | Xác thực caller, kiểm soát hành động, phối hợp với chính sách và identity |
-| Scheduler / cache / lifecycle | Công việc định kỳ, lưu đệm và quản lý vòng đời |
+| `coreServices.logger` | Context-aware logging for operations and troubleshooting |
+| `coreServices.config` | Accessing managed application configuration |
+| `coreServices.database` | Accessing databases according to framework scope and rules |
+| `coreServices.httpRouter` | Registering HTTP routes for the plugin |
+| `Discovery` | Resolving endpoint addresses of other plugins/services |
+| Authentication / authorization integration | Authenticating callers, controlling actions, integrating with policies and identity |
+| Scheduler / cache / lifecycle | Scheduled tasks, caching, and lifecycle management |
 
-Tên service reference và hợp đồng có thể phát triển theo phiên bản Backstage. Điều cần ghi nhớ là plugin **khai báo phụ thuộc vào hợp đồng service**, còn backend runtime quyết định cài đặt và cung cấp dependency phù hợp. Không tự động cấp quyền quản trị chỉ vì plugin đã inject được một service.
+Exact service reference names and contracts can evolve across Backstage versions. Remember that a plugin **declares dependencies on service contracts**, while the backend runtime determines implementations and supplies matching dependencies. Injecting a service never automatically grants administrative privileges to a plugin.
 
-### 7.3. Backend module bổ sung khả năng vào backend plugin
+### 7.3. Backend Modules Add Capabilities to Backend Plugins
 
-Một backend plugin có thể công bố **extension point** để các module khác đăng ký nguồn dữ liệu, processor, action, endpoint hoặc logic tích hợp. Backend module dùng `createBackendModule` và khai báo **`pluginId` của plugin mà nó mở rộng** cùng `moduleId` của chính mình.
+A backend plugin can publish **extension points** so other modules can register data sources, processors, actions, endpoints, or integration logic. A backend module uses `createBackendModule` and declares **`pluginId` of the plugin it extends** along with its own `moduleId`.
 
-Ví dụ: một đơn vị trong tổ chức muốn bổ sung nguồn entity vào Software Catalog. Thay vì fork Catalog backend, nhóm có thể phát triển một module đăng ký **entity provider** thông qua extension point của Catalog khi giao diện và phiên bản có hỗ trợ.
+Example: a team wants to add an entity source to the Software Catalog. Instead of forking the Catalog backend, the team develops a module registering an **entity provider** through Catalog's extension point where supported by the interface and version.
 
 ```mermaid
 flowchart LR
@@ -313,29 +313,29 @@ flowchart LR
     Module --> EP[Catalog extension point]
     EP --> Catalog
     Module --> Provider[Entity provider]
-    Provider --> Source[Nguồn metadata dịch vụ]
+    Provider --> Source[Service metadata source]
 ```
 
-Sơ đồ mô tả quan hệ khái niệm. Module phải dùng đúng extension point được package plugin công bố; không phải module nào cũng có quyền thay đổi mọi thành phần nội bộ của plugin khác.
+The diagram shows the conceptual relationship. Modules must use the exact extension points published by the plugin package; not every module has permission to alter every internal component of another plugin.
 
-### 7.4. Plugin, module, service và extension point khác nhau thế nào?
+### 7.4. How Do Plugins, Modules, Services, and Extension Points Differ?
 
-| Khái niệm | Câu hỏi trả lời | Ví dụ |
+| Concept | Question answered | Example |
 | --- | --- | --- |
-| **Backend plugin** | Tính năng backend độc lập nào được chạy? | Catalog backend, Scaffolder backend, TechDocs backend |
-| **Backend module** | Phần tích hợp nào bổ sung cho một plugin? | Module tích hợp một nguồn entity hoặc action |
-| **Backend service** | Plugin cần khả năng hạ tầng nào để chạy? | Logger, config, database, HTTP router |
-| **Extension point** | Plugin cho phép module bổ sung điều gì? | Đăng ký nguồn entity hoặc processor ở nơi được hỗ trợ |
-| **Backend feature** | Đơn vị nào được đăng ký vào backend runtime? | Plugin/module hoặc tập feature mà `backend.add` chấp nhận |
+| **Backend plugin** | Which standalone backend capability runs? | Catalog backend, Scaffolder backend, TechDocs backend |
+| **Backend module** | Which integration extends a plugin? | Module adding an entity source or action |
+| **Backend service** | Which infrastructure capabilities does the plugin need to run? | Logger, config, database, HTTP router |
+| **Extension point** | What does a plugin allow modules to contribute? | Registering an entity source or processor where supported |
+| **Backend feature** | Which unit is registered with the backend runtime? | A plugin/module or feature set accepted by `backend.add` |
 
-Điểm khác biệt quan trọng: **service là dependency do framework cung cấp**, còn **extension point là hợp đồng mà một plugin mở cho module đóng góp**. Chúng phục vụ hai mục đích khác nhau.
+Key distinction: **a service is a framework-supplied dependency**, whereas **an extension point is a contract a plugin opens for modules to contribute to**. They serve two different purposes.
 
-## 8. So sánh song song toàn bộ cách lắp ghép
+## 8. Side-by-Side Comparison of the Complete Assembly Models
 
 ```mermaid
 flowchart TB
-    subgraph Legacy["Kiến trúc legacy"]
-      LA[App.tsx] --> LR[React routes và layout]
+    subgraph Legacy["Legacy architecture"]
+      LA[App.tsx] --> LR[React routes and layout]
       LA --> LAPI[API/provider setup]
       LB[Backend entrypoint] --> LEnv[Plugin environments]
       LEnv --> LRouter[Plugin routers]
@@ -349,212 +349,212 @@ flowchart TB
     end
 ```
 
-| Khía cạnh | Cách cũ | Hệ thống mới | Tác động thực tế |
+| Aspect | Legacy style | New systems | Practical impact |
 | --- | --- | --- | --- |
-| Tích hợp frontend | App tự ghép route và component | Plugin/module công bố extension | Giảm nhu cầu sửa app trung tâm khi khả năng mở rộng được hỗ trợ |
-| Đăng ký backend | App tự khởi tạo router | `backend.add` với backend feature | Entry point tập trung hơn vào chọn feature |
-| Dependency backend | Truyền qua env/tham số | Khai báo service reference | Dễ thay thế và kiểm thử dependency có hợp đồng rõ ràng |
-| Mở rộng Catalog | Thường sửa chỗ khởi tạo hoặc truyền option | Module dùng extension point tương ứng | Có ranh giới tích hợp ổn định hơn khi API hỗ trợ |
-| Cấu hình portal | Có nhiều cấu hình nằm trực tiếp trong code app | Nhiều lựa chọn được mô hình hóa qua feature/extension và config | Có thể tùy biến theo cơ chế công bố của plugin |
-| Trách nhiệm vận hành | Chủ yếu do nhóm dựng app tự ghép | Vẫn cần nhóm vận hành, nay có thêm hợp đồng feature/service | Không loại bỏ nhu cầu bảo trì, bảo mật, kiểm thử |
+| Frontend integration | App wires routes and components manually | Plugins/modules expose extensions | Reduces central app edits where extensibility is supported |
+| Backend registration | App instantiates routers manually | `backend.add` with backend features | Entrypoint focuses on selecting features |
+| Backend dependencies | Passed via env/parameters | Declared via service references | Easier to swap and test dependencies with explicit contracts |
+| Extending Catalog | Often edits init code or passes options | Module using matching extension point | Cleaner, more stable integration boundary where APIs support it |
+| Portal configuration | Much configuration lives directly in app code | Many choices modeled via features/extensions and config | Customizable via plugin-exposed mechanisms |
+| Operational responsibility | Mostly handled by the team assembling the app | Still requires an operating team, now with feature/service contracts | Does not eliminate maintenance, security, or testing needs |
 
-Không nên kết luận mọi feature cũ đều có một đối ứng mới với cùng tên và cùng hành vi. Nhiều API đã được tái thiết kế; plugin và phụ thuộc được phát hành độc lập. **Hãy đọc hướng dẫn migration cho đúng phiên bản thư viện** trước khi chuyển một component hoặc router.
+Do not assume every legacy feature has a 1-to-1 new counterpart with the same name and behavior. Many APIs were redesigned, and plugins/dependencies release independently. **Read the migration guide for your exact library versions** before converting a component or router.
 
-## 9. Áp dụng vào Catalog, Templates, TechDocs và plugin DevOps
+## 9. Applying This to Catalog, Templates, TechDocs, and DevOps Plugins
 
-Việc đổi kiến trúc là thay đổi cách **lắp ghép và mở rộng**, trong khi mục tiêu người dùng vẫn là trải nghiệm tự phục vụ có dữ liệu đáng tin cậy.
+Changing architecture changes how features are **assembled and extended**, while user goals remain a reliable self-service experience.
 
-### 9.1. Software Catalog và metadata sở hữu
+### 9.1. Software Catalog and Ownership Metadata
 
-Về nghiệp vụ, người dùng vẫn cần trang Catalog, tìm entity theo tên, tra cứu `spec.owner`, quan hệ với System, API và Resource. Khác biệt nằm ở nơi đăng ký và mở rộng:
+Functionally, users still need Catalog pages, searching entities by name, inspecting `spec.owner`, and tracing relations to Systems, APIs, and Resources. The difference lies in where registration and extension happen:
 
-- **Frontend legacy:** thêm trang catalog vào route React, bổ sung tab/card bằng các API và điểm mở rộng kiểu cũ.
-- **New frontend:** đưa frontend feature của Catalog vào app; trang, navigation và nội dung có thể được cấu hình qua extension nếu phiên bản hỗ trợ.
-- **Backend legacy:** khởi tạo Catalog router và khai báo nguồn/processor trong logic backend theo API cũ.
-- **New backend:** đăng ký Catalog backend plugin; dùng module và extension point phù hợp để bổ sung entity provider, processor hoặc nguồn metadata.
+- **Legacy frontend:** add Catalog pages to React routes, attach tabs/cards using legacy APIs and extension mechanisms.
+- **New frontend:** include Catalog frontend features in the app; pages, navigation, and content can be configured via extensions if the version supports it.
+- **Legacy backend:** initialize the Catalog router and register sources/processors in backend logic using legacy APIs.
+- **New backend:** register the Catalog backend plugin; use modules and appropriate extension points to add entity providers, processors, or metadata sources.
 
-`spec.owner` là **metadata quan hệ sở hữu**, không phải bằng chứng người dùng có quyền đọc hoặc sửa dịch vụ. Việc quản lý User/Group và các quy tắc phân quyền phải được xem xét ở cả hai thế hệ kiến trúc.
+`spec.owner` is **ownership relation metadata**, not proof that a user has permission to read or modify a service. User/Group management and authorization rules must be addressed in both architectural generations.
 
-### 9.2. Software Templates và Scaffolder
+### 9.2. Software Templates and Scaffolder
 
-Trải nghiệm tạo dự án vẫn gồm lựa chọn template, điền tham số, chạy các bước dựng dự án và theo dõi kết quả. Các thành phần liên quan có thể nằm ở cả frontend và backend:
+The project creation experience still involves choosing a template, entering parameters, executing scaffolding steps, and viewing results. Related components can span frontend and backend:
 
-- Giao diện Scaffolder đưa người dùng qua biểu mẫu tạo dự án.
-- Backend thực thi các action và workflow theo cấu hình, kiểm soát điều kiện và quyền thao tác.
-- Ở backend mới, những khả năng mở rộng như custom action có thể được cung cấp qua backend module và extension point thích hợp.
+- Scaffolder UI guides users through the project creation form.
+- Backend executes actions and workflows per configuration, enforcing preconditions and action permissions.
+- In the new backend, extensions such as custom actions can be supplied via backend modules and appropriate extension points.
 
-Điểm cần kiểm tra khi nâng cấp không chỉ là trang biểu mẫu còn hiển thị hay không, mà còn là **custom action, schema, quyền thực thi, tích hợp SCM và cách lưu thông tin nhạy cảm** có tiếp tục hoạt động đúng không.
+When upgrading, verify not only whether the form still renders, but also that **custom actions, schemas, execution permissions, SCM integrations, and secret handling** continue working properly.
 
 ### 9.3. TechDocs
 
-TechDocs có phần frontend để đọc tài liệu và phần backend/phương thức xây dựng, phân phối nội dung. Khi chuyển kiến trúc cần rà soát:
+TechDocs has a frontend for reading documentation and a backend/pipeline for building and distributing content. When migrating architectures, review:
 
-- Cách trang TechDocs và liên kết từ entity được đưa vào frontend.
-- Cách TechDocs backend được đăng ký.
-- Quy trình xây dựng, lưu trữ và phân phối tài liệu hiện hữu.
-- Quyền truy cập nội dung tài liệu, nhất là tài liệu nội bộ có dữ liệu nhạy cảm.
+- How TechDocs pages and entity links are wired into the frontend.
+- How the TechDocs backend is registered.
+- Existing documentation build, storage, and distribution pipelines.
+- Access permissions for documentation content, especially internal docs containing sensitive info.
 
-Thay đổi cách đăng ký plugin không đồng nghĩa tự động chuyển được toàn bộ cấu hình generator, publisher hoặc storage.
+Changing plugin registration style does not automatically migrate generator, publisher, or storage configuration.
 
-### 9.4. Plugin DevOps tự phát triển
+### 9.4. Internally Built DevOps Plugins
 
-Giả sử nhóm nền tảng xây trang “Trạng thái triển khai” kết hợp thông tin từ CI/CD:
+Suppose the platform team builds a "Deployment Status" page combining CI/CD info:
 
-1. Phía frontend cần extension/trang hiển thị trạng thái và điều hướng đến công cụ phù hợp.
-2. Phía backend cần đường gọi API an toàn, xử lý thông tin xác thực tới CI/CD, lỗi, timeout và giới hạn truy cập.
-3. Trong hệ thống mới, UI có thể được đóng gói thành frontend plugin/module; API backend có thể là backend plugin cùng các service.
-4. Nếu hỗ trợ một plugin cũ, phải xác định cơ chế tương thích trước khi cố đưa component hoặc router vào runtime mới.
+1. The frontend needs an extension/page displaying status and navigating to relevant tools.
+2. The backend needs a secure API path handling CI/CD credentials, errors, timeouts, and access controls.
+3. In the new systems, the UI can be packaged as a frontend plugin/module; the backend API can be a backend plugin with core services.
+4. When supporting a legacy plugin, verify compatibility mechanisms before trying to drop components or routers into the new runtime.
 
-Không đưa token CI/CD vào bundle trình duyệt. Việc chuyển sang kiến trúc mới không tự giải quyết xác thực, phân quyền hoặc an toàn khi gọi hệ thống đích.
+Never put CI/CD tokens in the browser bundle. Moving to the new architecture does not automatically solve authentication, authorization, or safe calls to target systems.
 
-## 10. Những tổ hợp kiến trúc có thể gặp khi nâng cấp
+## 10. Architectural Combinations Encountered During Upgrades
 
-Frontend và backend có ranh giới giao tiếp qua API nên có thể được **đánh giá và chuyển đổi theo từng phía**. Tuy nhiên, từng tổ hợp vẫn phải kiểm chứng giao thức, khả năng tương thích plugin, authentication và yêu cầu phiên bản.
+Because frontend and backend communicate across an API boundary, **each side can be evaluated and migrated separately**. Nevertheless, every combination must still verify protocol compatibility, plugin support, authentication, and version constraints.
 
-| Frontend | Backend | Cách hiểu |
+| Frontend | Backend | Interpretation |
 | --- | --- | --- |
-| Legacy | Legacy | Ứng dụng ghép React routes và backend routers theo các mẫu cũ |
-| Legacy | New | Backend đã dùng `createBackend` nhưng giao diện vẫn được dựng theo legacy |
-| New | Legacy | Giao diện dùng feature/extension mới, backend API còn ở mô hình cũ; cần xác thực tương thích |
-| New | New | Cả hai phía dùng hệ thống mới, nhưng vẫn có thể chứa thành phần legacy qua adapter được hỗ trợ |
+| Legacy | Legacy | App wires React routes and backend routers using legacy patterns |
+| Legacy | New | Backend uses `createBackend`, while UI still follows legacy patterns |
+| New | Legacy | UI uses new features/extensions while backend API remains on legacy model; verify compatibility |
+| New | New | Both sides use new systems, though legacy pieces may still run via supported adapters |
 
-**Không có bảo đảm tương thích tự động** chỉ vì hai phía đều mang nhãn “Backstage”. Một frontend plugin cần contract API cụ thể, backend phải đáp ứng contract đó, và cơ chế đăng nhập/cấp quyền phải hoạt động xuyên suốt.
+**There is no automatic compatibility guarantee** simply because both sides carry the "Backstage" label. A frontend plugin expects a specific API contract, the backend must fulfill that contract, and sign-in/authorization must work end-to-end.
 
-### 10.1. Phân biệt thay đổi code với thay đổi giao thức
+### 10.1. Distinguishing Code Changes from Protocol Changes
 
-- Đổi cách đăng ký trang ở frontend thường ảnh hưởng tới route, navigation và vị trí các thành phần.
-- Đổi cách đăng ký backend plugin thường ảnh hưởng tới entrypoint, dependency, module và lifecycle.
-- Nếu đường dẫn endpoint hoặc cách xác thực thay đổi, cần đánh giá **hợp đồng HTTP** giữa hai bên.
-- Nếu chỉ thay đổi cơ chế lắp ghép nội bộ mà giữ API tương thích, các hành trình người dùng có thể ít thay đổi hơn.
+- Changing page registration on the frontend mainly affects routes, navigation, and component placement.
+- Changing backend plugin registration mainly affects entrypoints, dependencies, modules, and lifecycles.
+- If endpoint paths or authentication schemes change, evaluate the **HTTP contract** between both sides.
+- If only internal assembly mechanisms change while preserving compatible APIs, user journeys see fewer disruptions.
 
-### 10.2. Legacy compatibility cần được xác minh
+### 10.2. Legacy Compatibility Must Be Verified
 
-Backstage có các cơ chế và tiện ích tương thích dành cho những giai đoạn chuyển đổi nhất định. Song không phải mọi plugin legacy, API provider, component hoặc router đều có thể được bọc lại mà giữ nguyên mọi tính năng. Mỗi quyết định cần dựa vào package và phiên bản đang dùng, tài liệu migration tương ứng và kiểm thử chức năng thực tế.
+Backstage provides compatibility mechanisms and utilities for certain migration stages. However, not every legacy plugin, API provider, component, or router can be wrapped while retaining every feature. Base each decision on the exact packages and versions in use, matching migration docs, and real functional testing.
 
-## 11. Lộ trình chuyển đổi có kiểm soát
+## 11. Controlled Migration Roadmap
 
-Một portal đã hoạt động với Catalog, Templates, TechDocs và plugin DevOps tự phát triển nên chuyển đổi theo giá trị và rủi ro, thay vì thay toàn bộ cùng lúc.
+A working portal with Catalog, Templates, TechDocs, and custom DevOps plugins should migrate based on value and risk rather than rewriting everything at once.
 
-### Bước 1 — Kiểm kê cấu trúc hiện tại
+### Step 1 — Inventory the Current Structure
 
-Liệt kê cách khởi tạo hai ứng dụng, phiên bản Backstage, plugin đang dùng và plugin do tổ chức tự viết. Phân biệt:
+Catalog how both apps initialize, Backstage versions, installed plugins, and internally authored plugins. Identify:
 
-- Tệp entrypoint frontend và backend.
-- Các frontend route, extension, API, sidebar và route binding tùy chỉnh.
-- Các backend router, service, tích hợp, scheduler và extension point.
-- Những thành phần phụ thuộc vào internals của plugin hoặc package đã cũ.
+- Frontend and backend entrypoint files.
+- Custom frontend routes, extensions, APIs, sidebars, and route bindings.
+- Backend routers, services, integrations, schedulers, and extension points.
+- Components relying on plugin internals or deprecated packages.
 
-**Đầu ra mong muốn:** bảng ánh xạ “thành phần hiện tại → API/hình thức mới tương ứng → mức hỗ trợ → điểm cần kiểm chứng”.
+**Desired output:** a mapping table of "current component → corresponding new API/form → support level → verification points."
 
-### Bước 2 — Xác định hợp đồng và hành trình quan trọng
+### Step 2 — Identify Contracts and Critical Journeys
 
-Chọn các tác vụ nghiệp vụ làm mốc kiểm thử:
+Select key business tasks as test benchmarks:
 
-1. Tìm `Component` trong Catalog và xác định đúng owner.
-2. Mở entity, TechDocs và liên kết repository.
-3. Tạo dịch vụ mới từ một template, kiểm tra repository và metadata được sinh.
-4. Đăng nhập bằng danh tính tổ chức, kiểm tra quyền đối với API và thao tác.
-5. Mở plugin DevOps, xem trạng thái và xử lý trường hợp hệ thống ngoài lỗi hoặc timeout.
+1. Find a `Component` in the Catalog and identify the right owner.
+2. Open an entity, TechDocs, and repository links.
+3. Scaffold a new service from a template, verifying the generated repository and metadata.
+4. Sign in with organizational identity and verify API and action permissions.
+5. Open a DevOps plugin, view status, and verify handling of external system errors or timeouts.
 
-Mục tiêu là biết sau chuyển đổi người dùng có tiếp tục hoàn thành công việc hay không.
+The goal is ensuring users can continue completing their work after migration.
 
-### Bước 3 — Chọn phía chuyển đổi và giới hạn phạm vi
+### Step 3 — Choose Which Side to Migrate and Scope the Work
 
-Chọn một hướng theo trở ngại thực tế. Ví dụ, nếu backend entrypoint khó bảo trì do phải ghép nhiều router và cấu hình, có thể đánh giá chuyển sang `createBackend` trước. Nếu vấn đề chính là bổ sung UI plugin tốn nhiều sửa đổi `App.tsx`, đánh giá new frontend system và mức sẵn sàng của plugin tương ứng.
+Pick a direction based on real pain points. For example, if the backend entrypoint is hard to maintain due to wiring many routers and configs, evaluate moving to `createBackend` first. If the primary pain is needing heavy `App.tsx` edits to add UI plugins, evaluate the new frontend system and readiness of relevant plugins.
 
-**Không cần giả định phải chuyển cả frontend và backend trong một commit.** Mỗi nhánh chuyển đổi phải có kiểm tra tương thích và khả năng quay lại đã được chuẩn bị.
+**Never assume both frontend and backend must migrate in a single commit.** Each migration branch must include compatibility tests and a prepared rollback plan.
 
-### Bước 4 — Chuyển plugin và tích hợp theo hợp đồng
+### Step 4 — Migrate Plugins and Integrations by Contract
 
-Với backend:
+For the backend:
 
-- Thay luồng dựng router thủ công bằng backend feature có hỗ trợ.
-- Kiểm tra `coreServices`, cấu hình, lifecycle và các dependency được inject.
-- Chuyển phần mở rộng sang backend module/extension point nếu thích hợp.
-- Giữ nguyên chính sách xác thực, phân quyền, audit và quản lý secret; rà soát từng khác biệt về mặc định.
+- Replace manual router wiring with supported backend features.
+- Inspect `coreServices`, configuration, lifecycle, and injected dependencies.
+- Move extensions to backend modules/extension points where appropriate.
+- Preserve authentication, authorization, auditing, and secret management policies; review any changes in defaults.
 
-Với frontend:
+For the frontend:
 
-- Đưa plugin có entrypoint mới vào tập feature theo cơ chế phiên bản đang dùng.
-- Tái cấu hình route, navigation, API và các thành phần tùy biến bằng extension/blueprint tương ứng.
-- Xác định rõ các thành phần chỉ có API legacy; dùng adapter được hỗ trợ hoặc viết lại phần cần thiết.
-- Kiểm tra định tuyến sâu (*deep link*), quyền hiển thị, trạng thái loading/error và khả năng điều hướng.
+- Add plugins with new entrypoints into the feature set per your version's mechanism.
+- Reconfigure routes, navigation, APIs, and customizations using matching extensions/blueprints.
+- Clearly isolate components that only offer legacy APIs; use supported adapters or rewrite where needed.
+- Verify deep links, visibility permissions, loading/error states, and navigation.
 
-### Bước 5 — Kiểm thử và triển khai từng giai đoạn
+### Step 5 — Test and Roll Out in Stages
 
-| Nhóm kiểm chứng | Điều cần quan sát |
+| Verification area | What to observe |
 | --- | --- |
-| Khởi động | Plugin/service khởi tạo thành công, không lỗi phụ thuộc hoặc extension |
-| Chức năng | Catalog, Templates, TechDocs và plugin tự phát triển thực hiện được tác vụ cốt lõi |
-| Hợp đồng API | Endpoint, payload và quyền truy cập tương thích với client đang sử dụng |
-| Danh tính và bảo mật | Đăng nhập, kiểm tra token/identity, quyền thao tác, secret và log phù hợp |
-| Vận hành | Health, log, tracing, metric, tác vụ nền và xử lý lỗi hạ tầng không suy giảm |
-| Trải nghiệm | Route, navigation, deep link, trang lỗi, trạng thái rỗng và hiệu năng chấp nhận được |
+| Startup | Plugins/services initialize cleanly without missing dependencies or extension errors |
+| Functionality | Catalog, Templates, TechDocs, and custom plugins complete core tasks |
+| API contract | Endpoints, payloads, and access controls remain compatible with active clients |
+| Identity and security | Sign-in, token/identity checks, action permissions, secrets, and logs are sound |
+| Operations | Health, logs, tracing, metrics, background jobs, and infra error handling do not regress |
+| Experience | Routes, navigation, deep links, error pages, empty states, and performance are acceptable |
 
-Chỉ số thành công nên bám theo hành trình người dùng, chẳng hạn thời gian tìm đúng owner, tỷ lệ tạo dịch vụ thành công hoặc thời gian truy cập runbook. Số lượng plugin đã “nâng cấp” chỉ đo tiến độ kỹ thuật, không thay cho giá trị của portal.
+Success metrics should track user journeys—such as time to find an owner, service creation success rate, or time to reach a runbook. The count of "upgraded" plugins measures technical progress only, not portal value.
 
-## 12. Các lỗi suy luận phổ biến
+## 12. Common Reasoning Errors
 
-| Nhận định dễ nhầm | Cách kiểm tra đúng |
+| Misleading assumption | Proper verification check |
 | --- | --- |
-| “Có `createApp` là frontend mới.” | Đọc package import: `@backstage/app-defaults` và `@backstage/frontend-defaults` thể hiện hai cách khởi tạo khác nhau. |
-| “Có `@backstage/plugin-catalog-backend` nghĩa là backend mới.” | Xem plugin được khởi tạo bởi `createBackend`/`backend.add` hay cách dựng router legacy. |
-| “Frontend và backend bắt buộc cùng một thế hệ.” | Đánh giá từng phía và tương thích giao tiếp; không suy luận qua tên nhánh hoặc phiên bản UI. |
-| “Frontend extension chính là backend extension point.” | Frontend extension tổ chức giao diện/feature; backend extension point cho module đóng góp vào plugin backend. |
-| “Backend service và backend module là một.” | Service cung cấp dependency hạ tầng; module mở rộng khả năng của plugin. |
-| “New frontend chỉ là thay `<Route>` bằng tên package khác.” | Cần hiểu đồ thị extension, feature registration, route/navigation và cấu hình tương ứng. |
-| “Dùng backend mới thì quyền truy cập tự an toàn.” | Chính sách authn/authz, credential và endpoint cần được kiểm tra độc lập. |
-| “Chuyển sang API mới là xong migration.” | Cần kiểm tra dữ liệu Catalog, template action, TechDocs publishing và các plugin tích hợp thực tế. |
+| "It has `createApp`, so it's the new frontend." | Check package imports: `@backstage/app-defaults` vs. `@backstage/frontend-defaults` indicate two different initialization systems. |
+| "It has `@backstage/plugin-catalog-backend`, so it's the new backend." | Inspect whether the plugin is loaded via `createBackend`/`backend.add` or legacy router creation. |
+| "Frontend and backend must be on the same generation." | Assess each side and protocol compatibility independently; do not guess from branch names or UI appearance. |
+| "A frontend extension is the same as a backend extension point." | Frontend extensions organize UI/features; backend extension points let modules contribute to backend plugins. |
+| "A backend service and a backend module are the same." | Services provide infrastructure dependencies; modules extend plugin capabilities. |
+| "New frontend just means swapping `<Route>` for another package name." | You must understand the extension tree, feature registration, routes/navigation, and corresponding config. |
+| "Using the new backend makes access control automatically secure." | Authn/authz policies, credentials, and endpoints must still be audited independently. |
+| "Switching to the new API finishes the migration." | Verify real Catalog data, template actions, TechDocs publishing, and live integration plugins. |
 
-## 13. Bài tập nhận diện và thiết kế chuyển đổi
+## 13. Identification and Migration Design Exercises
 
-### Bài tập A — Nhận diện kiến trúc từ entrypoint
+### Exercise A — Identifying Architecture from Entrypoints
 
-Xem hai đoạn mã giả sau:
+Consider two pseudocode snippets:
 
-**Ứng dụng A**
+**Application A**
 
 ```ts
-// backend/index.ts - trích đoạn minh họa
+// backend/index.ts - illustrative excerpt
 const catalogEnv = createEnv('catalog');
 apiRouter.use('/catalog', await createCatalogRouter(catalogEnv));
 app.use('/api', apiRouter);
 ```
 
-**Ứng dụng B**
+**Application B**
 
 ```ts
-// backend/index.ts - trích đoạn minh họa
+// backend/index.ts - illustrative excerpt
 const backend = createBackend();
 backend.add(import('@backstage/plugin-catalog-backend'));
 backend.start();
 ```
 
-Yêu cầu:
+Tasks:
 
-1. Cho biết ứng dụng nào sử dụng mẫu backend legacy và ứng dụng nào thể hiện new backend system.
-2. Với ứng dụng A, nêu những trách nhiệm mà entrypoint đang tự xử lý.
-3. Với ứng dụng B, xác định framework cần giải quyết những phần nào khi khởi tạo plugin.
-4. Bạn có đủ thông tin để kết luận frontend của hai ứng dụng đang dùng thế hệ nào không? Vì sao?
+1. Identify which application uses the legacy backend pattern and which shows the new backend system.
+2. For Application A, list the responsibilities the entrypoint handles directly.
+3. For Application B, identify what the framework resolves when initializing the plugin.
+4. Do you have enough information to determine which generation the frontend of each app uses? Why?
 
-**Gợi ý tự kiểm tra:** A mang mẫu legacy và B mang mẫu mới. B phụ thuộc vào cơ chế feature/service/lifecycle. Chỉ thấy mã backend thì chưa thể kết luận kiến trúc frontend.
+**Self-check hint:** A follows the legacy pattern and B follows the new system. B relies on feature/service/lifecycle mechanisms. Inspecting backend code alone cannot tell you the frontend architecture.
 
-### Bài tập B — Vạch kế hoạch cho portal `DEVOPS_BACKSTAGE`
+### Exercise B — Planning for the `DEVOPS_BACKSTAGE` Portal
 
-Giả sử portal có:
+Suppose a portal has:
 
-- Trang Catalog với thông tin owner của 40 dịch vụ.
-- Scaffolder với hai template tạo backend service và thư viện.
-- TechDocs có hướng dẫn vận hành.
-- Plugin tùy chỉnh hiển thị trạng thái pipeline.
-- Hệ thống đăng nhập bằng danh tính tổ chức.
+- A Catalog page with ownership metadata for 40 services.
+- Scaffolder with two templates creating backend services and libraries.
+- TechDocs containing operational runbooks.
+- A custom plugin showing pipeline status.
+- Sign-in integrated with organizational identity.
 
-Bạn phát hiện frontend đang ghép route trong `App.tsx` và backend khởi tạo plugin router thủ công. Hãy lập một bảng chuyển đổi có các cột: **thành phần**, **kiến trúc hiện tại**, **hướng chuyển đổi**, **dependency cần kiểm tra**, **kiểm thử chấp nhận**. Ưu tiên ba thành phần có tác động lớn nhất tới trải nghiệm người dùng.
+You find the frontend wires routes in `App.tsx` and the backend manually initializes plugin routers. Create a migration table with columns: **component**, **current architecture**, **migration direction**, **dependencies to check**, **acceptance tests**. Prioritize the three components with the greatest impact on user experience.
 
-Với mỗi hướng, hãy chỉ ra rủi ro về owner, quyền truy cập, template action và liên kết tài liệu. Một thiết kế tốt phải giữ những hành trình tự phục vụ hoạt động ổn định trong khi cách tổ chức plugin thay đổi.
+For each track, identify risks around owners, access permissions, template actions, and documentation links. A sound design keeps self-service journeys working smoothly while plugin organization evolves.
 
-## 14. Ghi nhớ
+## 14. Key Takeaways
 
-Hai thế hệ kiến trúc Backstage khác nhau chủ yếu ở **cách đóng gói, khởi tạo, nối và mở rộng tính năng**. Frontend legacy ghép nhiều route và component tại ứng dụng; new frontend system tổ chức chúng bằng frontend feature và extension. Backend legacy tự dựng môi trường và router; new backend system lắp backend plugin/module qua runtime, service reference và dependency injection.
+The two Backstage architectural generations differ primarily in **how features are packaged, initialized, wired, and extended**. Legacy frontends wire many routes and components in the app; the new frontend system organizes them through frontend features and extensions. Legacy backends manually build environments and routers; the new backend system assembles backend plugins/modules through the runtime, service references, and dependency injection.
 
-Khi xây portal với **Software Catalog, metadata sở hữu, Software Templates, TechDocs và plugin tích hợp DevOps**, hãy xác định thế hệ của **mỗi phía** trước khi áp dụng hướng dẫn hoặc viết mã. Luôn phân biệt API kiến trúc với yêu cầu nghiệp vụ, kiểm chứng hợp đồng giữa frontend/backend, và giữ quản lý danh tính, phân quyền cùng quy trình vận hành an toàn xuyên suốt quá trình nâng cấp.
+When building a portal with **Software Catalog, ownership metadata, Software Templates, TechDocs, and DevOps integration plugins**, identify the generation of **each side** before applying guides or writing code. Always separate architectural APIs from business requirements, verify frontend/backend contracts, and maintain identity management, authorization, and secure operations throughout upgrades.

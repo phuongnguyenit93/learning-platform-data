@@ -1,12 +1,12 @@
-# Sử dụng khối terraform để khai báo yêu cầu công cụ và provider
+# Using the terraform Block to Declare Tooling and Provider Requirements
 
-## Vai trò của khối terraform
+## Role of the terraform block
 
-Trong một cấu hình Terraform, khối `terraform` khai báo những yêu cầu và thiết lập ở cấp module mà Terraform cần biết trước khi xử lý tài nguyên. Hai nội dung thường gặp nhất trong khối này là phiên bản Terraform CLI được hỗ trợ và các provider mà cấu hình phụ thuộc vào.
+In a Terraform configuration, the `terraform` block declares module-level requirements and settings that Terraform needs to know before processing resources. The two most common settings in this block are the supported Terraform CLI version and the providers that the configuration depends on.
 
-Với module **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM**, việc khai báo rõ yêu cầu công cụ và provider là nền tảng để quản lý hạ tầng bằng HCL một cách có thể lặp lại. Provider cung cấp kết nối đến API của nền tảng; resource mô tả tài nguyên cần quản lý; module tổ chức các cấu hình có thể tái sử dụng. Khi yêu cầu phiên bản và nguồn provider được khai báo minh bạch, nhóm có thể khởi tạo môi trường nhất quán, xem xét thay đổi qua `plan` và kiểm soát việc nâng cấp trong CI/CD.
+For the **DEVOPS_INFRASTRUCTURE_MANAGEMENT_INFRASTRUCTURE_AS_CODE_TERRAFORM** module, explicitly declaring tooling and provider requirements is the foundation for managing infrastructure repeatably with HCL. Providers connect to platform APIs; resources describe managed infrastructure; modules organize reusable configurations. When version requirements and provider sources are declared transparently, teams can initialize environments consistently, review changes through `plan`, and control upgrades in CI/CD.
 
-Một khối `terraform` cơ bản có thể viết như sau:
+A basic `terraform` block can be written as follows:
 
 ```hcl
 terraform {
@@ -26,13 +26,13 @@ terraform {
 }
 ```
 
-Trong ví dụ này, `required_version` đặt giới hạn phiên bản Terraform CLI có thể chạy cấu hình. `required_providers` liệt kê các provider mà module cần, cùng địa chỉ nguồn và giới hạn phiên bản tương ứng. Hai khai báo này có mục đích khác nhau: Terraform CLI là công cụ thực thi, còn provider là plugin giúp Terraform làm việc với một nền tảng hoặc dịch vụ.
+In this example, `required_version` sets the bounds on which Terraform CLI versions can run the configuration. `required_providers` lists the providers the module requires, along with their source addresses and corresponding version constraints. These two declarations serve different purposes: Terraform CLI is the execution engine, whereas providers are plugins that enable Terraform to work with a platform or service.
 
-## Khai báo phiên bản Terraform CLI bằng required_version
+## Declaring the Terraform CLI version with required_version
 
-`required_version` là một version constraint áp dụng cho phiên bản Terraform CLI. Terraform kiểm tra ràng buộc này khi khởi tạo hoặc thực thi cấu hình. Nếu phiên bản đang chạy không thỏa mãn, Terraform dừng và báo lỗi để người vận hành chọn phiên bản tương thích.
+`required_version` is a version constraint applied to the Terraform CLI version. Terraform checks this constraint when initializing or executing the configuration. If the running version does not satisfy it, Terraform halts and reports an error so the operator can switch to a compatible version.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -40,30 +40,30 @@ terraform {
 }
 ```
 
-Ràng buộc trên cho phép các phiên bản từ `1.6.0` trở lên nhưng thấp hơn `2.0.0`. Dấu phẩy kết hợp các điều kiện theo phép giao: phiên bản phải thỏa mãn tất cả điều kiện. Có thể dùng các toán tử phổ biến như:
+The constraint above allows versions from `1.6.0` upward while staying below `2.0.0`. A comma combines conditions using logical intersection: the version must satisfy all conditions. Common operators include:
 
-| Toán tử | Ý nghĩa | Ví dụ |
+| Operator | Meaning | Example |
 |---|---|---|
-| `=` | Bằng đúng phiên bản | `= 1.8.5` |
-| `!=` | Loại trừ một phiên bản | `!= 1.8.2` |
-| `>` | Lớn hơn | `> 1.6.0` |
-| `>=` | Lớn hơn hoặc bằng | `>= 1.6.0` |
-| `<` | Nhỏ hơn | `< 2.0.0` |
-| `<=` | Nhỏ hơn hoặc bằng | `<= 1.9.0` |
-| `~>` | Cho phép nâng cấp trong phạm vi tương thích được chỉ định | `~> 1.6.0` |
+| `=` | Exact version match | `= 1.8.5` |
+| `!=` | Exclude a specific version | `!= 1.8.2` |
+| `>` | Greater than | `> 1.6.0` |
+| `>=` | Greater than or equal to | `>= 1.6.0` |
+| `<` | Less than | `< 2.0.0` |
+| `<=` | Less than or equal to | `<= 1.9.0` |
+| `~>` | Allow upgrades within the specified compatibility range | `~> 1.6.0` |
 
-Toán tử `~>` (pessimistic constraint) giới hạn phần phiên bản được phép thay đổi theo số thành phần được ghi. Chẳng hạn, `~> 1.6.0` chấp nhận các bản vá từ `1.6.0` đến trước `1.7.0`; `~> 1.6` chấp nhận các phiên bản từ `1.6.0` đến trước `2.0.0`. Cần chú ý số thành phần trong ràng buộc vì `~> 1.6` rộng hơn `~> 1.6.0`.
+The `~>` (pessimistic constraint) operator restricts which version segment is allowed to increment based on the number of components written. For instance, `~> 1.6.0` accepts patch releases from `1.6.0` up to before `1.7.0`; `~> 1.6` accepts versions from `1.6.0` up to before `2.0.0`. Pay attention to the number of components in the constraint because `~> 1.6` is broader than `~> 1.6.0`.
 
-Không nên nhầm `required_version` với phiên bản provider. Việc nâng cấp AWS provider không thay đổi phiên bản Terraform CLI, và việc cài Terraform CLI mới cũng không tự động nâng cấp provider. Trong nhóm phát triển, có thể đồng bộ phiên bản CLI bằng công cụ quản lý phiên bản hoặc cấu hình môi trường CI; `required_version` đóng vai trò kiểm tra tương thích ở cấp cấu hình.
+Do not confuse `required_version` with provider versions. Upgrading the AWS provider does not change the Terraform CLI version, and installing a newer Terraform CLI does not automatically upgrade providers. Within a development team, CLI versions can be aligned using version managers or CI environment configuration; `required_version` serves as the configuration-level compatibility check.
 
-## Khai báo provider bằng required_providers
+## Declaring providers with required_providers
 
-Khối con `required_providers` khai báo các provider mà module sử dụng. Mỗi mục gồm tên cục bộ (local name) và một đối tượng mô tả provider. Hai thuộc tính thường dùng là:
+The `required_providers` nested block declares the providers used by a module. Each entry consists of a local name and an object describing the provider. Two commonly used attributes are:
 
-- `source`: địa chỉ nguồn xác định provider cần tải.
-- `version`: ràng buộc các phiên bản provider mà module chấp nhận.
+- `source`: the source address identifying the provider to download.
+- `version`: the constraint specifying which provider versions the module accepts.
 
-Ví dụ:
+Example:
 
 ```hcl
 terraform {
@@ -76,11 +76,11 @@ terraform {
 }
 ```
 
-Ở đây, `aws` là tên cục bộ được dùng trong cấu hình, còn `hashicorp/aws` là địa chỉ nguồn provider. Địa chỉ nguồn đầy đủ có dạng `hostname/namespace/type`; khi bỏ hostname, Terraform mặc định dùng Terraform Registry công khai (`registry.terraform.io`). Vì vậy, `hashicorp/aws` tương ứng với provider có namespace `hashicorp` và type `aws` trên registry đó.
+Here, `aws` is the local name used within the configuration, while `hashicorp/aws` is the provider source address. A full source address has the form `hostname/namespace/type`; when the hostname is omitted, Terraform defaults to the public Terraform Registry (`registry.terraform.io`). Thus, `hashicorp/aws` corresponds to the provider with namespace `hashicorp` and type `aws` on that registry.
 
-Tên cục bộ và địa chỉ nguồn không phải cùng một khái niệm. Tên cục bộ là tên module dùng để tham chiếu provider trong các khối `provider`, `resource` và `module`. Địa chỉ nguồn cho Terraform biết phải tải plugin nào. Nếu dùng provider của tổ chức hoặc provider tùy chỉnh, cần khai báo đúng hostname và namespace, ví dụ `registry.example.com/platform/internal-cloud`.
+The local name and the source address are not the same concept. The local name is the identifier the module uses to refer to the provider in `provider`, `resource`, and `module` blocks. The source address tells Terraform which plugin to download. If using an internal organizational provider or a custom provider, specify the proper hostname and namespace, such as `registry.example.com/platform/internal-cloud`.
 
-Một module có thể phụ thuộc nhiều provider:
+A module can depend on multiple providers:
 
 ```hcl
 terraform {
@@ -103,30 +103,30 @@ terraform {
 }
 ```
 
-Terraform dùng các khai báo này để tìm và cài đúng plugin khi chạy `terraform init`. Khai báo provider không tự tạo tài nguyên và cũng chưa cấu hình vùng triển khai hay thông tin xác thực. Những việc đó thuộc về các khối `provider` riêng.
+Terraform uses these declarations to locate and install the right plugins when running `terraform init`. Declaring a provider does not create resources on its own, nor does it configure deployment regions or credentials. Those responsibilities belong to separate `provider` blocks.
 
-## Chọn version constraint cho provider
+## Choosing version constraints for providers
 
-Ràng buộc phiên bản provider xác định tập phiên bản có thể được Terraform lựa chọn. Ví dụ `version = "~> 5.0"` chấp nhận các bản phát hành thuộc nhánh 5.x và không chấp nhận 6.0 trở lên. Ràng buộc `version = ">= 5.0, < 6.0"` biểu đạt một khoảng tương tự.
+A provider version constraint defines the set of versions Terraform may select. For example, `version = "~> 5.0"` accepts releases in the 5.x series and rejects 6.0 and above. The constraint `version = ">= 5.0, < 6.0"` expresses a similar range.
 
-Một số cách khai báo thường gặp:
+Common constraint patterns:
 
-| Ràng buộc | Phạm vi được chấp nhận | Khi nào cân nhắc |
+| Constraint | Accepted range | When to consider |
 |---|---|---|
-| `= 5.42.0` | Chỉ phiên bản `5.42.0` | Khi cần cố định chính xác một bản đã kiểm thử |
-| `>= 5.0, < 6.0` | Các phiên bản từ 5.0 đến trước 6.0 | Khi muốn thể hiện rõ giới hạn major |
-| `~> 5.0` | Các phiên bản 5.x | Khi chấp nhận cập nhật minor và patch trong major 5 |
-| `~> 5.42.0` | Các phiên bản từ 5.42.0 đến trước 5.43.0 | Khi chỉ muốn nhận cập nhật patch trong nhánh 5.42 |
+| `= 5.42.0` | Only version `5.42.0` | When you need to pin an exact tested release |
+| `>= 5.0, < 6.0` | Versions from 5.0 up to before 6.0 | When you want to state the major version boundary explicitly |
+| `~> 5.0` | 5.x versions | When accepting minor and patch updates within major version 5 |
+| `~> 5.42.0` | Versions from 5.42.0 up to before 5.43.0 | When you only want patch updates within the 5.42 branch |
 
-Ràng buộc quá rộng có thể khiến lần khởi tạo ở hai thời điểm khác nhau chọn các phiên bản provider khác nhau. Ràng buộc quá chặt có thể làm nhóm bỏ lỡ bản sửa lỗi hoặc cập nhật cần thiết. Thực tế thường chọn một khoảng tương thích có chủ đích, sau đó để dependency lock file ghi nhận phiên bản cụ thể đã được chọn và kiểm thử.
+Overly broad constraints can cause initializations at different times to select different provider versions. Overly tight constraints can cause teams to miss bug fixes or necessary updates. In practice, teams usually choose a deliberate compatibility range and let the dependency lock file record the exact selected and tested version.
 
-Các module con cũng cần khai báo `required_providers` cho những provider mà chính chúng sử dụng. Terraform kết hợp các yêu cầu từ root module và các child module để xác định tập phiên bản tương thích. Vì vậy, một module con có thể yêu cầu `>= 5.0`, trong khi root module giới hạn `< 6.0`; phiên bản được chọn phải thỏa mãn cả hai điều kiện.
+Child modules should also declare `required_providers` for the providers they directly use. Terraform combines requirements from the root module and child modules to determine a compatible set of versions. Thus, a child module might require `>= 5.0` while the root module constrains `< 6.0`; the selected version must satisfy both conditions.
 
-## Phân biệt yêu cầu provider với cấu hình provider
+## Distinguishing provider requirements from provider configuration
 
-`required_providers` trả lời câu hỏi **cần plugin provider nào và chấp nhận phiên bản nào**. Khối `provider` trả lời câu hỏi **plugin đó được cấu hình để kết nối và thao tác với môi trường nào**. Hai phần có liên quan nhưng không thay thế cho nhau.
+`required_providers` answers the question: **which provider plugin is needed and which versions are accepted?** The `provider` block answers the question: **how is that plugin configured to connect to and operate against an environment?** These two parts are related but do not replace each other.
 
-Ví dụ cấu hình provider AWS:
+Example AWS provider configuration:
 
 ```hcl
 terraform {
@@ -147,11 +147,11 @@ provider "aws" {
 }
 ```
 
-`required_providers` bảo đảm Terraform biết phải cài AWS provider. Khối `provider "aws"` cấu hình provider đó sử dụng vùng AWS được truyền qua biến `aws_region`. Thông tin xác thực thường được cung cấp qua môi trường chạy, hồ sơ xác thực hoặc cơ chế danh tính của nền tảng. Không nên ghi khóa truy cập bí mật trực tiếp vào mã HCL hoặc kho mã nguồn.
+`required_providers` ensures Terraform knows to install the AWS provider. The `provider "aws"` block configures that provider to use the AWS region passed through `var.aws_region`. Credentials are typically supplied via the runtime environment, authentication profiles, or platform identity mechanisms. Never write secret access keys directly in HCL code or commit them to a source repository.
 
-### Dùng alias khi cần nhiều cấu hình của cùng provider
+### Using aliases when multiple configurations of the same provider are needed
 
-Một module có thể cần thao tác trên nhiều vùng hoặc nhiều tài khoản. Khi đó, khai báo nhiều khối `provider` cùng loại và đặt `alias` cho các cấu hình bổ sung:
+A module may need to operate across multiple regions or accounts. In that case, declare multiple `provider` blocks of the same type and assign an `alias` to additional configurations:
 
 ```hcl
 terraform {
@@ -182,13 +182,13 @@ resource "aws_s3_bucket" "replica" {
 }
 ```
 
-Khối `provider "aws"` không có alias là cấu hình mặc định. Resource thường sử dụng cấu hình mặc định tương ứng với provider type. Thuộc tính `provider = aws.replica` chọn cấu hình có alias `replica`. Alias là tên cấu hình trong module; nó không phải tên provider mới và cũng không làm thay đổi địa chỉ nguồn `hashicorp/aws`.
+The `provider "aws"` block without an alias is the default configuration. Resources normally use the default configuration matching their provider type. The `provider = aws.replica` attribute selects the configuration with the `replica` alias. An alias is a configuration name within the module; it is not a new provider name and does not change the `hashicorp/aws` source address.
 
-### Truyền provider vào child module
+### Passing providers into child modules
 
-Child module có thể kế thừa cấu hình provider mặc định từ module gọi. Khi child module cần một cấu hình có alias, nó phải khai báo alias đó trong yêu cầu provider bằng `configuration_aliases`, sau đó root module truyền cấu hình phù hợp qua đối số `providers` của khối `module`.
+A child module can inherit the default provider configuration from its calling module. When a child module needs an aliased configuration, it must declare that alias in its provider requirements using `configuration_aliases`, and then the root module passes the appropriate configurations via the `providers` argument in the `module` block.
 
-Ví dụ trong child module:
+Example in a child module:
 
 ```hcl
 terraform {
@@ -211,7 +211,7 @@ resource "aws_s3_bucket" "replica" {
 }
 ```
 
-Root module truyền các cấu hình tương ứng:
+The root module passes the corresponding configurations:
 
 ```hcl
 provider "aws" {
@@ -237,53 +237,53 @@ module "storage" {
 }
 ```
 
-Ví dụ này minh họa nguyên tắc truyền provider giữa các module. Trong dự án thực tế, cần khai báo đầy đủ biến đầu vào và ràng buộc phiên bản của child module. Khi thêm hoặc đổi alias, phải kiểm tra cả `configuration_aliases` ở module con và ánh xạ `providers` ở module gọi; thiếu một trong hai có thể khiến Terraform báo không tìm thấy cấu hình provider phù hợp.
+This example illustrates the principle of passing providers between modules. In a real project, you also need to declare full input variables and version constraints in the child module. When adding or renaming an alias, check both `configuration_aliases` in the child module and the `providers` mapping in the calling module; omitting either can cause Terraform to report that no matching provider configuration was found.
 
-## Dependency lock file và tính nhất quán của provider
+## Dependency lock file and provider consistency
 
-Sau khi chạy `terraform init`, Terraform tạo hoặc cập nhật file `.terraform.lock.hcl` ở root module. File này ghi lại phiên bản provider cụ thể đã được chọn và các checksum dùng để xác minh gói provider. Có thể hiểu hai lớp kiểm soát như sau:
+After running `terraform init`, Terraform creates or updates the `.terraform.lock.hcl` file in the root module. This file records the exact provider versions selected and the checksums used to verify provider packages. You can think of these two layers of control as follows:
 
-- `required_providers` và thuộc tính `version` mô tả **những phiên bản được phép**.
-- `.terraform.lock.hcl` ghi nhận **phiên bản cụ thể đã chọn** cho lần làm việc của root module, cùng thông tin kiểm tra tính toàn vẹn.
+- `required_providers` and its `version` attribute describe **which versions are allowed**.
+- `.terraform.lock.hcl` records **the specific selected version** for the root module's working environment, along with integrity verification details.
 
-Ví dụ, cấu hình có thể cho phép AWS provider ở nhánh 5.x, trong khi lock file ghi phiên bản 5.x cụ thể đã được chọn. Khi một thành viên khác hoặc pipeline chạy `terraform init` mà không yêu cầu nâng cấp, Terraform ưu tiên phiên bản trong lock file nếu phiên bản đó vẫn thỏa mãn các ràng buộc. Nhờ vậy, các môi trường có thể cài cùng phiên bản provider thay vì tự chọn phiên bản mới nhất mỗi lần.
+For example, the configuration might allow the AWS provider in the 5.x branch, while the lock file records the specific 5.x version that was selected. When another team member or pipeline runs `terraform init` without requesting an upgrade, Terraform prioritizes the version in the lock file if it still satisfies the constraints. This ensures environments install the same provider version rather than automatically picking the latest release each time.
 
-Với root module được quản lý trong Git, thông thường nên commit `.terraform.lock.hcl` để chia sẻ lựa chọn phiên bản và checksum giữa các máy phát triển và pipeline. File này không chứa cấu hình tài nguyên; nó quản lý lựa chọn dependency của provider. Thư mục làm việc `.terraform/` chứa dữ liệu cài đặt cục bộ và thường không được commit.
+For a root module managed in Git, `.terraform.lock.hcl` should normally be committed so version selections and checksums are shared between developer machines and pipelines. This file does not contain resource configurations; it manages provider dependency selection. The `.terraform/` working directory contains local installation data and is usually not committed.
 
-Khi chủ động cập nhật provider trong phạm vi ràng buộc, dùng:
+When intentionally updating providers within allowed constraints, run:
 
 ```bash
 terraform init -upgrade
 ```
 
-Lệnh này yêu cầu Terraform tìm các phiên bản provider mới hơn nhưng vẫn thỏa mãn version constraints, sau đó cập nhật lock file. Nhóm nên xem xét diff của `.terraform.lock.hcl`, chạy kiểm tra cấu hình và đánh giá kế hoạch thay đổi trước khi đưa bản nâng cấp vào nhánh chính. Nếu muốn thay đổi major version, trước tiên cần điều chỉnh constraint và kiểm tra hướng dẫn nâng cấp cũng như các thay đổi tương thích của provider.
+This command tells Terraform to look for newer provider versions that still satisfy version constraints, then update the lock file. The team should review the `.terraform.lock.hcl` diff, run configuration checks, and inspect the change plan before merging the upgrade into the main branch. To change major versions, first adjust the constraint and review upgrade guides as well as breaking compatibility changes in the provider.
 
-## Quy trình khai báo và kiểm tra yêu cầu công cụ, provider
+## Workflow for declaring and verifying tooling and provider requirements
 
-Một quy trình thực tế có thể triển khai theo các bước sau:
+A practical workflow can be carried out in the following steps:
 
-1. **Xác định phiên bản Terraform CLI:** chọn phiên bản đã được nhóm hỗ trợ, khai báo trong `required_version` và đồng bộ môi trường phát triển với CI.
-2. **Xác định provider cần dùng:** liệt kê các dịch vụ mà cấu hình quản lý, tra cứu đúng địa chỉ nguồn và đặt tên cục bộ dễ hiểu.
-3. **Chọn version constraints:** đặt khoảng phiên bản phù hợp với khả năng tương thích và chính sách cập nhật của dự án.
-4. **Cấu hình provider:** khai báo vùng, endpoint hoặc các tham số cần thiết trong khối `provider`; đưa thông tin xác thực vào cơ chế quản lý bí mật của môi trường.
-5. **Khởi tạo dependency:** chạy `terraform init` để tải provider và tạo hoặc kiểm tra lock file.
-6. **Kiểm tra cấu hình:** chạy `terraform validate`, sau đó dùng `terraform providers` để xem các provider mà cấu hình và module phụ thuộc đang yêu cầu.
-7. **Kiểm soát nâng cấp:** khi cần nâng phiên bản, chạy `terraform init -upgrade` trong một thay đổi riêng, xem xét lock file và thực hiện kiểm thử trước khi `plan` và `apply`.
+1. **Determine the Terraform CLI version:** choose a version supported by the team, declare it in `required_version`, and align local development environments with CI.
+2. **Identify required providers:** list the services the configuration manages, look up the exact source addresses, and choose clear local names.
+3. **Choose version constraints:** set version ranges aligned with compatibility and the project's update policy.
+4. **Configure providers:** declare regions, endpoints, or required parameters in `provider` blocks; supply credentials through the environment's secret management mechanism.
+5. **Initialize dependencies:** run `terraform init` to download providers and generate or verify the lock file.
+6. **Verify configuration:** run `terraform validate`, then run `terraform providers` to inspect the providers required by the configuration and dependent modules.
+7. **Control upgrades:** when an upgrade is needed, run `terraform init -upgrade` in a dedicated change, review the lock file, and run tests before `plan` and `apply`.
 
-Trong CI/CD, các bước `init`, `validate` và kiểm tra định dạng có thể chạy tự động ở giai đoạn kiểm tra. Việc nâng cấp provider và áp dụng hạ tầng nên đi qua quy trình review phù hợp, vì thay đổi phiên bản provider có thể ảnh hưởng đến schema, hành vi đọc dữ liệu, kế hoạch cập nhật hoặc cách Terraform tương tác với API nền tảng.
+In CI/CD, `init`, `validate`, and format checks can run automatically during the verification stage. Provider upgrades and infrastructure applies should go through an appropriate review process, because changing a provider version can affect schemas, data source behavior, update plans, or how Terraform interacts with platform APIs.
 
-## Lỗi thường gặp và cách xử lý
+## Common errors and troubleshooting
 
-**Thiếu hoặc khai báo sai `source`.** Terraform có thể tìm provider không đúng namespace hoặc không tìm thấy provider. Kiểm tra địa chỉ `hostname/namespace/type`, tên cục bộ và nguồn provider trong tài liệu của nhà cung cấp.
+**Missing or incorrect `source`.** Terraform may look up a provider in the wrong namespace or fail to find it. Verify the `hostname/namespace/type` address, local name, and provider source in the vendor's documentation.
 
-**Nhầm `required_version` với `version` của provider.** Nếu thông báo lỗi đề cập phiên bản Terraform CLI, kiểm tra `required_version` và phiên bản executable đang chạy. Nếu lỗi liên quan đến provider package, kiểm tra `required_providers`, registry và lock file.
+**Confusing `required_version` with provider `version`.** If the error message mentions the Terraform CLI version, check `required_version` and the running executable version. If the error involves a provider package, inspect `required_providers`, the registry, and the lock file.
 
-**Version constraints giữa các module không tương thích.** Một module có thể yêu cầu provider phiên bản mới hơn trong khi module khác giới hạn phiên bản cũ. Dùng `terraform providers` để xem nguồn yêu cầu, sau đó điều chỉnh các module về một khoảng phiên bản giao nhau đã được kiểm thử.
+**Incompatible version constraints across modules.** One module may require a newer provider version while another caps it at an older version. Use `terraform providers` to trace where requirements originate, then align modules to an intersecting version range that has been tested.
 
-**Lock file không nhất quán với cấu hình.** Khi constraint thay đổi hoặc lock file thiếu lựa chọn phù hợp, chạy `terraform init` để khởi tạo lại dependency. Chỉ dùng `terraform init -upgrade` khi chủ động muốn cập nhật phiên bản trong phạm vi cho phép; không xóa lock file một cách tùy tiện để xử lý lỗi.
+**Lock file inconsistent with configuration.** When constraints change or the lock file lacks a compatible selection, run `terraform init` to re-initialize dependencies. Only use `terraform init -upgrade` when intentionally updating versions within allowed bounds; do not arbitrarily delete the lock file to work around errors.
 
-**Không tìm thấy provider alias trong child module.** Kiểm tra module con đã khai báo `configuration_aliases` chưa và module gọi đã truyền đúng ánh xạ qua `providers` chưa. Đồng thời kiểm tra resource trong module con tham chiếu đúng alias.
+**Provider alias not found in child module.** Check whether the child module declares `configuration_aliases` and whether the calling module passes the right mapping via `providers`. Also verify that resources in the child module reference the right alias.
 
-## Kết luận
+## Conclusion
 
-Khối `terraform` giúp mô tả những yêu cầu nền tảng mà một module cần để hoạt động. `required_version` kiểm soát phiên bản Terraform CLI; `required_providers` xác định nguồn và phạm vi phiên bản của plugin; khối `provider` cấu hình cách plugin kết nối đến môi trường thực tế. Alias và cơ chế truyền provider giúp một module làm việc với nhiều cấu hình hoặc nhiều vùng, còn `.terraform.lock.hcl` giúp các lần khởi tạo dùng lựa chọn provider nhất quán. Khi quản lý các khai báo này bằng kiểm soát phiên bản và CI/CD, nhóm có thể nâng cấp dependency có chủ đích và triển khai hạ tầng dễ kiểm tra hơn.
+The `terraform` block describes the foundational requirements a module needs to operate. `required_version` controls the Terraform CLI version; `required_providers` specifies plugin sources and version ranges; `provider` blocks configure how plugins connect to real environments. Aliases and provider passing enable a module to work across multiple configurations or regions, while `.terraform.lock.hcl` keeps provider selections consistent across initializations. Managing these declarations with version control and CI/CD lets teams upgrade dependencies deliberately and deploy infrastructure more predictably.

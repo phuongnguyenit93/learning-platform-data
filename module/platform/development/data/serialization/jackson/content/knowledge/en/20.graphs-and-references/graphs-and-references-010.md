@@ -1,14 +1,14 @@
-# Tránh để cấu trúc lưu trữ nội bộ quyết định toàn bộ JSON công khai
+# Avoiding Letting Internal Storage Structure Dictate the Entire Public JSON
 
-Một hệ thống Java thường lưu dữ liệu dưới dạng một đồ thị đối tượng có nhiều quan hệ. Ví dụ, `Order` tham chiếu tới `Customer`, chứa nhiều `OrderLine`; mỗi `OrderLine` lại tham chiếu tới `Product`, còn `Product` có thể tham chiếu ngược tới các đơn hàng hoặc danh mục. Đồ thị này phản ánh cách ứng dụng quản lý dữ liệu và quan hệ trong bộ nhớ hoặc cơ sở dữ liệu.
+A Java system typically stores data as an object graph with many relationships. For example, `Order` references `Customer` and contains multiple `OrderLine` objects; each `OrderLine` references `Product`, while `Product` may reference back to orders or categories. This graph reflects how the application manages data and relationships in memory or the database.
 
-JSON công khai phục vụ một mục đích khác: cung cấp đúng thông tin mà một client hoặc hệ thống tích hợp cần để thực hiện một use case. Nếu trả trực tiếp entity hoặc serialize toàn bộ object graph bằng Jackson, cấu trúc lưu trữ nội bộ có thể vô tình trở thành hợp đồng API. Kết quả thường là JSON quá sâu, lặp dữ liệu, vòng tham chiếu, tải quan hệ lazy ngoài ý muốn, lộ field nội bộ và thay đổi API mỗi khi schema persistence thay đổi.
+Public JSON serves a different purpose: supplying the exact information a client or integrating system needs to perform a use case. If you return entities directly or serialize the entire object graph with Jackson, internal storage structure can inadvertently become the API contract. The result is often overly deep JSON, duplicated data, circular references, unintended lazy relationship loading, exposure of internal fields, and API changes whenever the persistence schema changes.
 
-Nguyên tắc thiết kế quan trọng là **xác định ranh giới của JSON theo nhu cầu sử dụng, rồi ánh xạ từ đồ thị domain/persistence sang một cấu trúc đầu ra có chủ đích**. Jackson có các annotation để xử lý quan hệ hai chiều và object identity, nhưng chúng là công cụ định dạng/ánh xạ. Chúng không thay thế việc thiết kế hợp đồng công khai độc lập với mô hình lưu trữ.
+A key design principle is to **define JSON boundaries by usage needs, then map from the domain/persistence graph to an intentional output structure**. Jackson provides annotations to handle bidirectional relationships and object identity, but they are formatting/mapping tools. They do not replace designing a public contract independent of the storage model.
 
-## 1. Object graph trong Java không giống một JSON document
+## 1. Java object graphs do not resemble a JSON document
 
-Một object graph có thể chứa tham chiếu lặp lại và chu trình. Ví dụ:
+An object graph can contain repeated references and cycles. For example:
 
 ```text
 Customer
@@ -22,21 +22,21 @@ Order ---------> OrderLine ---------> Product
                                       Category
 ```
 
-Trong mô hình trên:
+In the model above:
 
-- `Order` tham chiếu tới `Customer`.
-- `Order` chứa nhiều `OrderLine`.
-- Mỗi `OrderLine` tham chiếu ngược về `Order`.
-- Mỗi dòng đơn hàng tham chiếu tới `Product`.
-- `Product` có thể tham chiếu tới `Category`, còn category có thể giữ danh sách product.
+- `Order` references `Customer`.
+- `Order` contains many `OrderLine` instances.
+- Each `OrderLine` references back to `Order`.
+- Each order line references `Product`.
+- `Product` may reference `Category`, and category may hold a list of products.
 
-JSON biểu diễn dữ liệu dạng cây: một object chứa property, property có thể chứa object hoặc array, và các node cuối cùng là giá trị scalar/null. JSON không có cú pháp tham chiếu bộ nhớ chung để biểu diễn trực tiếp một chu trình object như `Order -> OrderLine -> Order`.
+JSON represents data as a tree: an object contains properties, properties can contain objects or arrays, and leaf nodes are scalar/null values. JSON has no shared-memory reference syntax to directly represent an object cycle such as `Order -> OrderLine -> Order`.
 
-Nếu serializer đi theo mọi getter mà không có chính sách tham chiếu, nó có thể lặp vô hạn qua quan hệ hai chiều hoặc phát sinh lỗi về độ sâu lồng nhau. Ngay cả khi không có chu trình, việc mở rộng mọi quan hệ có thể tạo một document khổng lồ, lặp lại cùng một customer/product nhiều lần.
+If the serializer follows every getter without a reference policy, it can loop indefinitely through bidirectional relationships or hit nesting depth errors. Even without cycles, expanding every relationship can produce a massive document repeating the same customer/product multiple times.
 
-## 2. Ví dụ entity có quan hệ hai chiều
+## 2. Example of entities with bidirectional relationships
 
-Một mô hình persistence dùng JPA có thể khai báo quan hệ như sau:
+A persistence model using JPA might declare relationships as follows:
 
 ```java
 import jakarta.persistence.*;
@@ -62,7 +62,7 @@ public class OrderEntity {
     @OneToMany(mappedBy = "order", cascade = CascadeType.ALL)
     private List<OrderLineEntity> lines = new ArrayList<>();
 
-    // Getter/setter và helper methods.
+    // Getters/setters and helper methods.
 }
 
 @Entity
@@ -80,54 +80,54 @@ public class OrderLineEntity {
     private int quantity;
     private BigDecimal unitPrice;
 
-    // Getter/setter.
+    // Getters/setters.
 }
 ```
 
-Quan hệ `OrderEntity.lines` và `OrderLineEntity.order` là hai phía của cùng một quan hệ. Khi Java object được nối đầy đủ, mỗi line giữ tham chiếu tới order chứa nó.
+`OrderEntity.lines` and `OrderLineEntity.order` are two sides of the same relationship. When Java objects are fully wired, each line holds a reference to its containing order.
 
-Nếu trả `OrderEntity` trực tiếp từ controller, Jackson có thể duyệt `order.getLines()`, sau đó `line.getOrder()`, rồi lại duyệt `order.getLines()`... Tùy cấu hình và module, kết quả có thể là lỗi vòng lặp/độ sâu, dữ liệu lặp hoặc một biểu diễn không phù hợp với client.
+If `OrderEntity` is returned directly from a controller, Jackson may traverse `order.getLines()`, then `line.getOrder()`, then `order.getLines()` again... Depending on configuration and modules, the result can be a loop/depth error, duplicated data, or a representation unsuited to clients.
 
-Ngoài ra, entity có thể chứa field phục vụ lưu trữ như ID kỹ thuật, trạng thái nội bộ, audit metadata, thông tin phân quyền, ghi chú vận hành hoặc quan hệ không cần công bố. Getter công khai khiến những field đó có thể trở thành property mà Jackson nhận diện.
+Additionally, entities may contain storage-oriented fields such as technical IDs, internal statuses, audit metadata, authorization info, operational notes, or relationships not meant to be published. Public getters expose those fields as properties Jackson discovers.
 
-## 3. Vì sao serialize trực tiếp entity thường tạo hợp đồng kém ổn định?
+## 3. Why does serializing entities directly often create unstable contracts?
 
-Khi JSON được tạo trực tiếp từ entity, thay đổi trong mô hình lưu trữ có thể làm thay đổi response dù use case công khai không đổi.
+When JSON is generated directly from entities, changes in the storage model can alter responses even when the public use case has not changed.
 
-### 3.1. Vòng tham chiếu và cấu trúc lặp
+### 3.1. Reference cycles and repeated structures
 
-Quan hệ hai chiều thường tạo chu trình. Một `Order` chứa `OrderLine`, mỗi `OrderLine` lại tham chiếu về `Order`. JSON không thể biểu diễn chu trình đó như một đồ thị tham chiếu bộ nhớ thông thường.
+Bidirectional relationships often create cycles. An `Order` contains `OrderLine`, and each `OrderLine` references back to `Order`. JSON cannot represent that cycle as an ordinary in-memory reference graph.
 
-### 3.2. Mở rộng quan hệ ngoài nhu cầu
+### 3.2. Expanding relationships beyond need
 
-Một response chỉ cần tên khách hàng và tổng tiền có thể kéo theo địa chỉ, danh sách đơn hàng cũ, lịch sử thanh toán, danh mục sản phẩm và nhiều quan hệ khác nếu serializer đi theo toàn bộ getter.
+A response needing only customer name and total amount can pull in addresses, past order lists, payment history, product categories, and many other relationships if the serializer follows all getters.
 
-### 3.3. Lặp dữ liệu
+### 3.3. Data duplication
 
-Nếu nhiều order cùng tham chiếu một customer, serialize từng entity có thể lặp lại toàn bộ customer ở nhiều vị trí. Document lớn hơn và client phải tự suy luận rằng các bản sao đó cùng đại diện một thực thể.
+If multiple orders reference one customer, serializing each entity can repeat the entire customer in multiple places. The document grows larger and clients must infer that those copies represent the same entity.
 
-### 3.4. Lazy loading và truy vấn ngoài dự kiến
+### 3.4. Lazy loading and unexpected queries
 
-Các quan hệ JPA thường dùng `FetchType.LAZY`. Khi serializer gọi getter của một quan hệ chưa được tải, ORM có thể chạy thêm truy vấn. Điều này có thể gây N+1 query, độ trễ khó dự đoán hoặc `LazyInitializationException` nếu persistence context đã đóng. Kết quả còn phụ thuộc trạng thái session, cách fetch, proxy và module Jackson/Hibernate được đăng ký.
+JPA relationships often use `FetchType.LAZY`. When the serializer calls a getter for an unloaded relationship, the ORM can run extra queries. This can cause N+1 queries, unpredictable latency, or `LazyInitializationException` if the persistence context has closed. Results also depend on session state, fetch strategy, proxies, and registered Jackson/Hibernate modules.
 
-### 3.5. Lộ dữ liệu nội bộ
+### 3.5. Exposing internal data
 
-Entity có thể có getter cho password hash, internal note, moderation status, tenant ID hoặc các thuộc tính chỉ dành cho service. Một thay đổi entity vô tình có thể mở rộng JSON công khai nếu endpoint serialize trực tiếp object đó.
+Entities may have getters for password hashes, internal notes, moderation statuses, tenant IDs, or service-only attributes. An accidental entity change can expand public JSON if the endpoint serializes that object directly.
 
-### 3.6. API phụ thuộc vào database schema
+### 3.6. Coupling the API to the database schema
 
-Đổi tên cột, tách bảng hoặc thay quan hệ entity không nên buộc client API thay đổi. Nếu JSON phản chiếu trực tiếp persistence model, việc tái cấu trúc database có thể trở thành breaking change ở tầng công khai.
+Renaming columns, splitting tables, or changing entity relationships should not force client APIs to change. If JSON directly mirrors the persistence model, database refactoring can become a breaking change at the public layer.
 
-## 4. Thiết kế response theo use case thay vì theo toàn bộ đồ thị lưu trữ
+## 4. Designing responses by use case instead of the entire storage graph
 
-Giả sử màn hình chi tiết đơn hàng chỉ cần:
+Suppose an order detail screen needs only:
 
-- Mã đơn hàng và trạng thái công khai.
-- Tên khách hàng.
-- Danh sách sản phẩm, số lượng và đơn giá tại thời điểm mua.
-- Tổng tiền và thời điểm tạo.
+- Order number and public status.
+- Customer name.
+- List of products, quantities, and unit prices at purchase time.
+- Total amount and creation timestamp.
 
-Client không cần toàn bộ `CustomerEntity`, `ProductEntity` hay tham chiếu ngược về `OrderEntity`. Hãy tạo DTO phản ánh đúng nhu cầu:
+Clients do not need the entire `CustomerEntity`, `ProductEntity`, or back references to `OrderEntity`. Create DTOs reflecting the exact requirements:
 
 ```java
 import java.math.BigDecimal;
@@ -153,7 +153,7 @@ public record OrderLineResponse(
 }
 ```
 
-JSON công khai chỉ chứa dữ liệu đã chọn:
+Public JSON contains only the selected data:
 
 ```json
 {
@@ -179,9 +179,9 @@ JSON công khai chỉ chứa dữ liệu đã chọn:
 }
 ```
 
-DTO không có tham chiếu `line.order`, không có toàn bộ customer, không có quan hệ product ngược và không có field nội bộ. Cấu trúc JSON được quyết định bởi use case chi tiết đơn hàng.
+The DTO has no `line.order` reference, no full customer, no reverse product relationships, and no internal fields. The JSON structure is driven by the order detail use case.
 
-### 4.1. Ánh xạ entity sang DTO một cách tường minh
+### 4.1. Mapping entities to DTOs explicitly
 
 ```java
 import java.util.List;
@@ -212,13 +212,13 @@ public final class OrderResponseMapper {
 }
 ```
 
-Mapping tường minh cho thấy chính xác quan hệ nào được đọc và field nào được đưa ra. Trong ví dụ, `getLines()`, `getProduct()` và `getCustomer()` có thể truy cập quan hệ lazy. Vì vậy, cần bảo đảm dữ liệu cần thiết đã được tải bằng query/fetch plan phù hợp trước khi mapper chạy, thường trong phạm vi transaction/service. Không nên để Jackson tự kích hoạt việc tải cả đồ thị khi serialize response.
+Explicit mapping shows precisely which relationships are read and which fields are emitted. In this example, `getLines()`, `getProduct()`, and `getCustomer()` may access lazy relationships. Therefore, ensure required data has been loaded via an appropriate query/fetch plan before the mapper runs, usually within the transaction/service scope. Do not let Jackson trigger loading the whole graph while serializing the response.
 
-### 4.2. DTO có thể phẳng hơn hoặc lồng nhau hơn entity
+### 4.2. DTOs can be flatter or deeper than entities
 
-Không cần giữ nguyên cấu trúc quan hệ JPA trong DTO. Một màn hình có thể cần `customerName` phẳng; màn hình khác có thể cần object `customer` gồm `displayName` và `loyaltyTier`; một export có thể chỉ cần `customerCode`.
+There is no need to mirror the JPA relationship structure in DTOs. One screen might need a flat `customerName`; another screen might need a `customer` object containing `displayName` and `loyaltyTier`; an export might only need `customerCode`.
 
-Các hình dạng sau đều có thể hợp lý cho những use case khác nhau:
+All of the following shapes can be reasonable for different use cases:
 
 ```json
 {
@@ -244,15 +244,15 @@ Các hình dạng sau đều có thể hợp lý cho những use case khác nhau
 }
 ```
 
-Chọn cấu trúc dựa trên cách consumer dùng dữ liệu, mức độ ổn định của hợp đồng và lượng thông tin cần truyền. Không để quan hệ entity tự quyết định nested JSON.
+Choose the structure based on how consumers use the data, contract stability, and the amount of information to transfer. Do not let entity relationships dictate nested JSON.
 
-## 5. Chọn giữa embed object, tham chiếu ID và link tài nguyên
+## 5. Choosing between embedded objects, ID references, and resource links
 
-Khi một object có quan hệ tới object khác, JSON công khai có thể biểu diễn theo nhiều cách.
+When an object relates to another object, public JSON can represent it in several ways.
 
-### 5.1. Embed một phần dữ liệu liên quan
+### 5.1. Embedding partial related data
 
-Phù hợp khi client luôn cần một phần nhỏ thông tin và dữ liệu đó có ý nghĩa trong ngữ cảnh hiện tại:
+Suitable when clients always need a small piece of information that is meaningful in the current context:
 
 ```json
 {
@@ -263,11 +263,11 @@ Phù hợp khi client luôn cần một phần nhỏ thông tin và dữ liệu 
 }
 ```
 
-Chỉ embed các field cần thiết. Không đưa toàn bộ customer graph vào order response.
+Embed only the needed fields. Do not put the entire customer graph into the order response.
 
-### 5.2. Chỉ công bố ID hoặc business key
+### 5.2. Publishing only an ID or business key
 
-Phù hợp khi client đã có thể truy vấn tài nguyên riêng hoặc không cần nội dung liên quan ngay:
+Suitable when clients can query the resource separately or do not need related content immediately:
 
 ```json
 {
@@ -276,11 +276,11 @@ Phù hợp khi client đã có thể truy vấn tài nguyên riêng hoặc khôn
 }
 ```
 
-ID công khai nên được chọn có chủ đích. Không nhất thiết phải lộ primary key số nguyên của database nếu API có mã định danh công khai/opaque ID riêng. Nếu công bố ID, hãy định nghĩa tính ổn định và quyền truy cập khi client dùng ID đó để gọi endpoint khác.
+Public IDs should be chosen intentionally. You do not necessarily have to expose integer database primary keys if the API has dedicated public/opaque identifiers. When publishing IDs, define stability guarantees and access control when clients use those IDs to call other endpoints.
 
-### 5.3. Công bố link hoặc URI
+### 5.3. Publishing links or URIs
 
-Một số API dùng link để chỉ tài nguyên liên quan:
+Some APIs use links to point to related resources:
 
 ```json
 {
@@ -291,15 +291,15 @@ Một số API dùng link để chỉ tài nguyên liên quan:
 }
 ```
 
-Link giúp tách representation khỏi cấu trúc nội bộ, nhưng phải ổn định và có chính sách authorization phù hợp. Không đưa URL nội bộ, tên host riêng hoặc đường dẫn database vào response.
+Links decouple representation from internal structure, though they must be stable and enforce proper authorization policies. Never emit internal URLs, private hostnames, or database paths in responses.
 
-### 5.4. Tránh embed vô hạn
+### 5.4. Avoiding unbounded embedding
 
-Nếu order embed customer, customer không cần embed lại tất cả orders của mình. Nếu product xuất hiện trong line, product không cần embed danh sách mọi order đã mua nó. Xác định chiều dữ liệu và giới hạn độ sâu theo use case.
+If `order` embeds `customer`, `customer` does not need to embed all of its `orders` back. If `product` appears in a line, `product` does not need to embed a list of every order that purchased it. Define data direction and limit depth by use case.
 
-## 6. DTO giúp tránh chu trình, nhưng không phải mọi DTO đều tự động an toàn
+## 6. DTOs help prevent cycles, though not every DTO is automatically safe
 
-DTO cũng có thể tạo vòng tham chiếu nếu thiết kế hai chiều:
+DTOs can still create reference cycles if designed bidirectionally:
 
 ```java
 class ParentResponse {
@@ -311,7 +311,7 @@ class ChildResponse {
 }
 ```
 
-Nếu không có lý do rõ ràng, hãy tránh đưa tham chiếu ngược vào response. Child thường chỉ cần `parentId`, `parentCode` hoặc không cần thông tin parent vì parent đã là ngữ cảnh của array.
+Without a clear reason, avoid putting back references in responses. A child typically needs only `parentId`, `parentCode`, or no parent info at all because the parent is already the enclosing array's context.
 
 ```java
 public record ParentResponse(
@@ -327,15 +327,15 @@ public record ChildResponse(
 }
 ```
 
-Trong JSON, parent chứa children; child không lặp lại toàn bộ parent. Đây là cấu trúc cây dễ hiểu và không có chu trình.
+In JSON, parent contains children; child does not repeat the whole parent. This is an easy-to-understand tree structure without cycles.
 
-## 7. Jackson có công cụ xử lý quan hệ hai chiều
+## 7. Jackson tools for handling bidirectional relationships
 
-Khi một hệ thống có lý do chính đáng để serialize entity hoặc một graph đã được giới hạn, Jackson cung cấp một số annotation để kiểm soát tham chiếu. Các annotation này hữu ích cho những trường hợp cụ thể, nhưng cần hiểu chính xác JSON mà chúng tạo ra.
+When a system has a valid reason to serialize an entity or a bounded graph, Jackson provides several annotations to control references. These annotations are useful for specific cases, though you must understand the exact JSON they produce.
 
-### 7.1. `@JsonManagedReference` và `@JsonBackReference`
+### 7.1. `@JsonManagedReference` and `@JsonBackReference`
 
-Hai annotation này thường dùng cho quan hệ parent-child hai chiều. Phía parent được đánh dấu `@JsonManagedReference`; phía child trỏ ngược lại được đánh dấu `@JsonBackReference`.
+These two annotations are commonly used for bidirectional parent-child relationships. The parent side is marked with `@JsonManagedReference`; the reverse-pointing child side is marked with `@JsonBackReference`.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonBackReference;
@@ -347,7 +347,7 @@ public class Parent {
     @JsonManagedReference
     private List<Child> children = new ArrayList<>();
 
-    // Getter/setter.
+    // Getters/setters.
 }
 
 public class Child {
@@ -356,11 +356,11 @@ public class Child {
     @JsonBackReference
     private Parent parent;
 
-    // Getter/setter.
+    // Getters/setters.
 }
 ```
 
-Khi serialize parent, Jackson ghi `children` nhưng không ghi property `parent` ở mỗi child. JSON có dạng cây:
+When serializing `Parent`, Jackson writes `children` while omitting the `parent` property on each child. The JSON is tree-shaped:
 
 ```json
 {
@@ -372,15 +372,15 @@ Khi serialize parent, Jackson ghi `children` nhưng không ghi property `parent`
 }
 ```
 
-Trong quá trình deserialization, Jackson có thể thiết lập tham chiếu ngược tương ứng cho child khi đọc thông qua managed reference. Cơ chế này được thiết kế cho cặp quan hệ có chiều rõ ràng; back reference thường là một property đơn ở phía child, không phải collection/map/array.
+During deserialization, Jackson can set the corresponding back reference on children when reading through the managed reference. This mechanism is designed for directional relationship pairs; the back reference is typically a single property on the child side, not a collection/map/array.
 
-Nếu một lớp có nhiều quan hệ parent-child, hãy đặt tên reference riêng bằng thuộc tính `value`, ví dụ `@JsonManagedReference("order-lines")` và `@JsonBackReference("order-lines")`, để Jackson ghép đúng cặp.
+If a class has multiple parent-child relationships, assign distinct reference names using the `value` attribute—for instance `@JsonManagedReference("order-lines")` and `@JsonBackReference("order-lines")`—so Jackson matches the right pair.
 
-**Giới hạn:** cơ chế này phù hợp với quan hệ hai chiều đơn giản. Nó không phải giải pháp tổng quát cho mọi object graph có nhiều đường tham chiếu, nhiều parent hoặc yêu cầu chia sẻ cùng một object ở nhiều nhánh. Nó cũng không quyết định field nào được phép công khai ngoài việc bỏ chiều back reference.
+**Limitations:** this mechanism fits simple bidirectional relationships. It is not a general solution for arbitrary object graphs with multiple reference paths, multiple parents, or requirements to share the same object across branches. Nor does it decide which fields are allowed to be public beyond omitting the back-reference direction.
 
 ### 7.2. `@JsonIdentityInfo`
 
-Khi cần biểu diễn object identity và các tham chiếu lặp lại, có thể dùng `@JsonIdentityInfo`. Jackson ghi một object đầy đủ ở lần xuất hiện đầu tiên và dùng ID cho những lần tham chiếu sau.
+When object identity and repeated references need to be represented, `@JsonIdentityInfo` can be used. Jackson writes an object in full on its first appearance and uses an ID for subsequent references.
 
 ```java
 import com.fasterxml.jackson.annotation.JsonIdentityInfo;
@@ -396,11 +396,11 @@ public class GraphNode {
     private GraphNode parent;
     private List<GraphNode> children = new ArrayList<>();
 
-    // Getter/setter.
+    // Getters/setters.
 }
 ```
 
-Một biểu diễn có thể chứa object đầy đủ ở lần đầu và ID ở các lần tham chiếu tiếp theo:
+A representation can contain the full object first and IDs for subsequent references:
 
 ```json
 {
@@ -417,48 +417,48 @@ Một biểu diễn có thể chứa object đầy đủ ở lần đầu và ID
 }
 ```
 
-Hình thức cụ thể phụ thuộc hướng duyệt và thứ tự serializer gặp object. Khi object đã được định danh, các tham chiếu tiếp theo có thể được ghi bằng giá trị ID thay vì lặp lại object.
+The exact shape depends on traversal direction and the order the serializer encounters objects. Once an object has been identified, subsequent references can be written as ID values instead of repeating the object.
 
-`@JsonIdentityInfo` có thể giúp round-trip graph có chia sẻ tham chiếu hoặc chu trình, nhưng JSON lúc này chứa semantics object identity riêng của Jackson. Consumer không biết Jackson có thể không hiểu tại sao một property vốn là object lại đôi khi là ID scalar. Vì vậy, chỉ dùng nếu hợp đồng JSON công khai chấp nhận rõ quy ước tham chiếu bằng ID.
+`@JsonIdentityInfo` can help round-trip graphs with shared references or cycles, but the JSON now carries Jackson-specific object identity semantics. Consumers unfamiliar with Jackson may not understand why a property that is normally an object is sometimes a scalar ID. Thus, use it only if the public JSON contract explicitly accepts ID-based reference conventions.
 
 ### 7.3. `@JsonIdentityReference(alwaysAsId = true)`
 
-Nếu một property tham chiếu luôn nên được xuất thành ID, có thể kết hợp `@JsonIdentityReference(alwaysAsId = true)` với cơ chế identity đã cấu hình:
+If a reference property should always be emitted as an ID, you can combine `@JsonIdentityReference(alwaysAsId = true)` with a configured identity mechanism:
 
 ```java
 @JsonIdentityReference(alwaysAsId = true)
 private Customer customer;
 ```
 
-Khi đó, property có thể được ghi dưới dạng ID thay vì embed customer object. Cần bảo đảm kiểu được tham chiếu có identity metadata phù hợp và consumer hiểu ID đó. Không dùng annotation này như một thay thế cho việc chọn public identifier và thiết kế endpoint tài nguyên.
+Then the property can be written as an ID rather than embedding the customer object. Ensure the referenced type has suitable identity metadata and consumers understand that ID. Do not use this annotation as a substitute for choosing public identifiers and designing resource endpoints.
 
 ### 7.4. `@JsonIgnore`
 
-Nếu một chiều tham chiếu không cần xuất ra JSON, có thể đánh dấu:
+If one direction of a reference does not need to be emitted to JSON, you can mark it:
 
 ```java
 @JsonIgnore
 private OrderEntity order;
 ```
 
-Điều này loại property khỏi ánh xạ JSON theo quy tắc annotation. Cách làm đơn giản cho một số model, nhưng có thể ảnh hưởng cả chiều serialization/deserialization tùy cách áp dụng. Nếu client cần parent ID, hãy tạo field DTO rõ ràng thay vì bỏ quan hệ rồi hy vọng client suy ra được.
+This excludes the property from JSON mapping per annotation rules. It is simple for some models, though it can affect both serialization and deserialization depending on application. If clients need the parent ID, create an explicit DTO field instead of ignoring the relationship and hoping clients infer it.
 
-## 8. So sánh các annotation tham chiếu
+## 8. Comparing reference annotations
 
-| Cơ chế | Cách biểu diễn | Phù hợp khi | Hạn chế chính |
+| Mechanism | Representation | Suitable when | Main limitation |
 |---|---|---|---|
-| DTO riêng | Chỉ đưa field được chọn vào cây JSON | Hầu hết API công khai | Cần viết mapping. |
-| `@JsonManagedReference` / `@JsonBackReference` | Ghi phía forward, bỏ chiều back | Quan hệ parent-child hai chiều đơn giản | Không xử lý mọi graph tùy ý. |
-| `@JsonIdentityInfo` | Object đầy đủ lần đầu, ID ở tham chiếu sau | Cần giữ object identity trong graph | Consumer phải hiểu reference semantics. |
-| `@JsonIdentityReference(alwaysAsId = true)` | Luôn ghi reference dưới dạng ID | Property liên quan nên chỉ là ID | Cần identity metadata và ID ổn định. |
-| `@JsonIgnore` | Không ghi property bị bỏ qua | Quan hệ không thuộc JSON contract | Có thể làm mất dữ liệu ở chiều đọc hoặc tạo hợp đồng thiếu field. |
-| `@JsonIgnoreProperties` | Bỏ qua một nhóm property | Kiểu có một số property kỹ thuật cần loại | Không định nghĩa cấu trúc response theo use case. |
+| Dedicated DTO | Includes only selected fields in JSON tree | Most public APIs | Requires writing mapping. |
+| `@JsonManagedReference` / `@JsonBackReference` | Writes forward side, omits back side | Simple bidirectional parent-child relationships | Does not handle arbitrary graphs. |
+| `@JsonIdentityInfo` | Full object first time, ID on later references | Need to preserve object identity in graph | Consumers must understand reference semantics. |
+| `@JsonIdentityReference(alwaysAsId = true)` | Always writes reference as ID | Related property should be ID-only | Requires identity metadata and stable IDs. |
+| `@JsonIgnore` | Does not write ignored property | Relationship not part of JSON contract | Can lose data on read or create contracts missing fields. |
+| `@JsonIgnoreProperties` | Ignores a group of properties | Type has some technical properties to exclude | Does not define response structure by use case. |
 
-Đối với API public, DTO riêng thường tạo ranh giới rõ nhất. Annotation tham chiếu phù hợp khi một kiểu Java thực sự cần được tuần tự hóa theo graph và quy ước JSON identity đã được chấp nhận.
+For public APIs, dedicated DTOs usually establish the cleanest boundary. Reference annotations fit when a Java type genuinely needs graph serialization and JSON identity conventions are accepted.
 
-## 9. Lazy loading: đừng để serializer quyết định query database
+## 9. Lazy loading: do not let the serializer drive database queries
 
-Giả sử controller trả entity:
+Suppose a controller returns an entity:
 
 ```java
 @GetMapping("/{id}")
@@ -467,20 +467,20 @@ public OrderEntity getOrder(@PathVariable Long id) {
 }
 ```
 
-Jackson có thể gọi getter cho `customer`, `lines`, `product` và các quan hệ khác trong lúc ghi response. Nếu quan hệ lazy chưa được tải, ORM có thể chạy truy vấn mới. Khi lặp qua nhiều order, mỗi lần truy cập một quan hệ có thể tạo thêm truy vấn, dẫn đến N+1.
+Jackson can call getters for `customer`, `lines`, `product`, and other relationships while writing the response. If lazy relationships are unloaded, the ORM may run new queries. When iterating over many orders, accessing a relationship each time can fire extra queries, leading to N+1.
 
-Tác động phụ thuộc transaction/session, query plan, Hibernate proxy, module Jackson Hibernate và cách framework serialize response. Một số cấu hình có thể bỏ qua lazy property; cấu hình khác có thể cố tải nó hoặc phát sinh lỗi khi session đã đóng. Không nên để chính sách fetch database phụ thuộc ngẫu nhiên vào getter mà Jackson gọi.
+The impact depends on transaction/session state, query plans, Hibernate proxies, Jackson Hibernate modules, and how the framework serializes responses. Some configurations skip lazy properties; others attempt to load them or throw errors when the session closes. Database fetch policies should never depend accidentally on which getters Jackson invokes.
 
-### 9.1. Tải đúng dữ liệu cần cho DTO
+### 9.1. Fetching exact data needed for DTOs
 
-Service/query nên lấy đúng các field cần cho response. Có thể dùng:
+Services/queries should retrieve only the fields needed for the response. You can use:
 
-- JPQL projection hoặc constructor expression để lấy trực tiếp DTO.
-- Spring Data projection interface/record phù hợp với truy vấn.
-- `join fetch` hoặc `EntityGraph` để tải một tập quan hệ đã xác định.
-- Query riêng cho summary thay vì tải toàn bộ entity graph.
+- JPQL projections or constructor expressions to fetch DTOs directly.
+- Spring Data projection interfaces/records tailored to queries.
+- `join fetch` or `EntityGraph` to load a defined set of relationships.
+- Dedicated summary queries instead of loading the entire entity graph.
 
-Ví dụ JPQL projection:
+JPQL projection example:
 
 ```java
 public record OrderSummaryRow(
@@ -505,39 +505,39 @@ public record OrderSummaryRow(
 Optional<OrderSummaryRow> findSummaryById(@Param("id") Long id);
 ```
 
-Projection chỉ lấy dữ liệu cần thiết cho summary. Jackson serialize DTO/record mà không cần đi qua toàn bộ entity graph.
+The projection fetches only the data needed for the summary. Jackson serializes the DTO/record without traversing the entire entity graph.
 
-### 9.2. Map trong ranh giới service phù hợp
+### 9.2. Map within the right service boundary
 
-Nếu mapper DTO đọc quan hệ entity, hãy thực hiện mapping khi dữ liệu cần thiết còn sẵn trong persistence context hoặc dùng projection không cần lazy traversal. Đừng chuyển entity ra khỏi transaction rồi để Jackson gọi getter sau đó.
+If a DTO mapper reads entity relationships, perform mapping while needed data is available in the persistence context, or use projections that require no lazy traversal. Do not pass entities outside the transaction and let Jackson invoke getters afterward.
 
-Một nguyên tắc hữu ích là: **service quyết định dữ liệu cần truy xuất; mapper quyết định field nào vào DTO; Jackson chỉ serialize DTO đã hoàn chỉnh**.
+A helpful rule is: **the service decides what data to retrieve; the mapper decides which fields go into the DTO; Jackson only serializes the finished DTO**.
 
-## 10. Không dùng Hibernate proxy như một phần của public JSON contract
+## 10. Do not treat Hibernate proxies as part of the public JSON contract
 
-Proxy ORM là chi tiết triển khai phục vụ lazy loading. Các property kỹ thuật như `hibernateLazyInitializer` hoặc `handler` không phải dữ liệu công khai. Một số dự án dùng:
+ORM proxies are an implementation detail for lazy loading. Technical properties like `hibernateLazyInitializer` or `handler` are not public data. Some projects use:
 
 ```java
 @JsonIgnoreProperties({"hibernateLazyInitializer", "handler"})
 ```
 
-để tránh một số property kỹ thuật của proxy xuất hiện. Tuy nhiên, annotation này không giải quyết:
+to prevent technical proxy properties from appearing. However, this annotation does not solve:
 
-- Quan hệ hai chiều và chu trình object.
-- N+1 query hoặc việc truy cập lazy ngoài session.
-- Field nhạy cảm trong entity.
-- JSON quá sâu hoặc lặp dữ liệu.
-- Sự phụ thuộc giữa public API và persistence schema.
+- Bidirectional relationships and object cycles.
+- N+1 queries or lazy access outside the session.
+- Sensitive fields in entities.
+- Overly deep JSON or duplicated data.
+- Coupling between public APIs and persistence schemas.
 
-Jackson Hibernate module có thể cung cấp serializer/deserializer chuyên biệt cho proxy và collection lazy, nhưng đó là lựa chọn tích hợp ORM. Nó không thay thế DTO hoặc query projection cho API công khai.
+The Jackson Hibernate module can supply specialized serializers/deserializers for proxies and lazy collections, but that is an ORM integration option. It does not replace DTOs or query projections for public APIs.
 
-## 11. Đồ thị lưu trữ và đồ thị JSON có thể có hình dạng khác nhau
+## 11. Storage graphs and JSON graphs can have different shapes
 
-Một đồ thị entity được tối ưu cho thao tác nghiệp vụ và lưu trữ có thể có nhiều quan hệ hai chiều. JSON cho từng use case có thể chọn một lát cắt khác nhau của đồ thị.
+An entity graph optimized for business operations and persistence may contain many bidirectional relationships. JSON for each use case can select a different slice of the graph.
 
-Ví dụ cùng một `OrderEntity`:
+For example, the same `OrderEntity`:
 
-### Màn hình danh sách đơn hàng
+### Order list screen
 
 ```json
 {
@@ -548,7 +548,7 @@ Ví dụ cùng một `OrderEntity`:
 }
 ```
 
-### Màn hình chi tiết đơn hàng
+### Order detail screen
 
 ```json
 {
@@ -567,7 +567,7 @@ Ví dụ cùng một `OrderEntity`:
 }
 ```
 
-### Message event
+### Event message
 
 ```json
 {
@@ -579,7 +579,7 @@ Ví dụ cùng một `OrderEntity`:
 }
 ```
 
-### Export báo cáo
+### Report export
 
 ```json
 {
@@ -591,13 +591,13 @@ Ví dụ cùng một `OrderEntity`:
 }
 ```
 
-Mỗi representation phục vụ một consumer. Không cần tạo một JSON graph duy nhất rồi dùng annotation để cắt bớt theo từng nơi; DTO riêng thường rõ ràng hơn và giúp hợp đồng không phụ thuộc cấu trúc persistence.
+Each representation serves a consumer. There is no need to create a single JSON graph and trim it with annotations in each place; separate DTOs are usually clearer and keep contracts independent of persistence structure.
 
-## 12. Chọn ranh giới aggregate và giới hạn độ sâu
+## 12. Choosing aggregate boundaries and limiting depth
 
-Khi thiết kế response, hãy quyết định object nào là root của use case và những dữ liệu liên quan nào cần được embed.
+When designing responses, decide which object is the root of the use case and which related data should be embedded.
 
-Ví dụ, `OrderResponse` có thể embed `OrderLineResponse`, nhưng mỗi line chỉ embed một `ProductSummary`, không embed toàn bộ product cùng danh sách category, inventory, suppliers và các order khác.
+For example, `OrderResponse` can embed `OrderLineResponse`, while each line embeds only a `ProductSummary` rather than the entire product along with its categories, inventory, suppliers, and other orders.
 
 ```java
 public record ProductSummary(
@@ -614,7 +614,7 @@ public record OrderLineResponse(
 }
 ```
 
-Hãy giữ chiều biểu diễn có chủ đích:
+Keep representation direction intentional:
 
 ```text
 OrderResponse
@@ -623,25 +623,25 @@ OrderResponse
          └── ProductSummary
 ```
 
-Không cần có đường tham chiếu ngược từ `ProductSummary` về `OrderResponse`. Nếu client cần dữ liệu product đầy đủ, cung cấp endpoint riêng hoặc một use case khác với DTO riêng.
+There is no need for a back-reference path from `ProductSummary` to `OrderResponse`. If clients need full product data, provide a separate endpoint or another use case with its own DTO.
 
-## 13. Public identifier và database identifier
+## 13. Public identifiers and database identifiers
 
-Entity thường có primary key phục vụ join và quản lý nội bộ. Public JSON không nhất thiết phải công bố trực tiếp primary key đó.
+Entities often have primary keys for joins and internal management. Public JSON does not necessarily need to expose those primary keys directly.
 
-Có thể dùng:
+You can use:
 
-- Business key như `orderNumber` nếu nó ổn định và không tiết lộ thông tin không mong muốn.
-- Opaque ID được sinh riêng cho API.
-- URI/resource link nếu hợp đồng định hướng tài nguyên.
+- A business key such as `orderNumber` if it is stable and does not leak unwanted info.
+- An opaque ID generated specifically for the API.
+- A URI/resource link if the contract is resource-oriented.
 
-Nếu dùng `@JsonIdentityInfo(generator = PropertyGenerator.class, property = "id")`, hãy cân nhắc rằng ID đó trở thành một phần của JSON reference semantics. Chọn ID duy nhất trong phạm vi identity resolver và có ý nghĩa ổn định đối với consumer. Không dùng ID tuần tự dễ đoán như cơ chế kiểm soát quyền; authorization phải được kiểm tra độc lập mỗi lần truy cập tài nguyên.
+If using `@JsonIdentityInfo(generator = PropertyGenerator.class, property = "id")`, keep in mind that the ID becomes part of JSON reference semantics. Choose an ID that is unique within the identity resolver's scope and has stable meaning to consumers. Do not use predictable sequential IDs as an access-control mechanism; authorization must be checked independently on every resource access.
 
-## 14. Tách request DTO khỏi entity khi ghi dữ liệu
+## 14. Separating request DTOs from entities on write
 
-Vấn đề object graph không chỉ xuất hiện ở chiều response. Nếu nhận JSON trực tiếp thành entity, client có thể gửi các property liên quan hoặc field nội bộ mà ứng dụng không muốn cho phép cập nhật.
+Object graph issues do not occur only on responses. If receiving JSON directly into an entity, clients can supply related properties or internal fields the application does not intend to allow updating.
 
-Ví dụ, không nên nhận trực tiếp một `OrderEntity` có `customer`, `lines`, `status`, `createdBy` và các quan hệ nội bộ rồi merge toàn bộ object graph từ JSON. Hãy dùng request DTO chỉ chứa các lựa chọn mà client được phép cung cấp:
+For instance, do not accept an `OrderEntity` containing `customer`, `lines`, `status`, `createdBy`, and internal relationships directly and merge the entire object graph from JSON. Use a request DTO containing only the choices clients are allowed to provide:
 
 ```java
 public record CreateOrderRequest(
@@ -657,29 +657,29 @@ public record CreateOrderLineRequest(
 }
 ```
 
-Service xác thực customer/product, tính giá, tạo quan hệ entity và thiết lập trạng thái theo quy tắc nghiệp vụ. Client không được quyết định `createdBy`, `total`, trạng thái thanh toán hoặc các quan hệ persistence chỉ bằng cách gửi thêm property JSON.
+The service validates customer/product, computes prices, establishes entity relationships, and sets status per business rules. Clients must not dictate `createdBy`, `total`, payment status, or persistence relationships simply by sending extra JSON properties.
 
-## 15. Vai trò của các annotation khác
+## 15. Role of other annotations
 
-Một số annotation có thể giúp điều chỉnh JSON ở cấp property, nhưng nên dùng đúng mục đích:
+Several annotations can help adjust JSON at the property level, though they should be used for the right purpose:
 
-| Annotation | Tác dụng | Có thay DTO riêng không? |
+| Annotation | Effect | Replaces dedicated DTOs? |
 |---|---|---|
-| `@JsonIgnore` | Bỏ qua property cụ thể | Không; chỉ loại một property. |
-| `@JsonIgnoreProperties` | Bỏ qua danh sách property | Không; không xác định toàn bộ public projection. |
-| `@JsonManagedReference` / `@JsonBackReference` | Điều khiển cặp tham chiếu parent-child | Không; chỉ xử lý một dạng quan hệ hai chiều. |
-| `@JsonIdentityInfo` | Dùng object ID cho tham chiếu lặp | Không; làm thay đổi representation theo identity semantics. |
-| `@JsonView` | Chọn nhóm property theo view | Không; view vẫn dựa trên một lớp có nhiều field. |
-| `@JsonFilter` | Lọc property động | Không; filter cần được kiểm soát và không tự xác định authorization. |
-| `@JsonProperty` | Đổi tên hoặc định nghĩa property | Không; chỉ điều chỉnh property. |
+| `@JsonIgnore` | Ignores a specific property | No; only removes one property. |
+| `@JsonIgnoreProperties` | Ignores a list of properties | No; does not define full public projection. |
+| `@JsonManagedReference` / `@JsonBackReference` | Controls parent-child reference pair | No; handles only one kind of bidirectional relationship. |
+| `@JsonIdentityInfo` | Uses object IDs for repeated references | No; alters representation with identity semantics. |
+| `@JsonView` | Selects property groups by view | No; views still rest on one multi-field class. |
+| `@JsonFilter` | Dynamically filters properties | No; filters must be controlled and do not define authorization. |
+| `@JsonProperty` | Renames or defines property | No; only adjusts individual properties. |
 
-Các annotation rất hữu ích cho một kiểu JSON có chủ đích. Chúng trở nên khó kiểm soát nếu được dùng để biến một entity lớn thành nhiều API khác nhau bằng cách bật/tắt field tùy request.
+Annotations are very useful for an intentional JSON type. They become hard to manage if used to turn a single large entity into many different APIs by toggling fields per request.
 
-## 16. Kiểm thử hợp đồng JSON và giới hạn graph
+## 16. Testing JSON contracts and graph boundaries
 
-DTO giúp kiểm soát đầu ra, nhưng cần kiểm thử để bảo đảm thay đổi entity không làm lộ field hoặc mở rộng response ngoài dự kiến.
+DTOs help control output, yet tests are needed to verify that entity changes do not leak fields or expand responses unexpectedly.
 
-Ví dụ kiểm thử response:
+Response testing example:
 
 ```java
 import com.fasterxml.jackson.databind.JsonNode;
@@ -725,43 +725,43 @@ class OrderResponseTest {
 }
 ```
 
-Với endpoint lấy danh sách, nên kiểm thử cả kích thước response và số truy vấn trong tình huống có nhiều bản ghi. Một test chỉ xác nhận JSON parse được sẽ không phát hiện N+1 query hoặc response vô tình embed hàng nghìn object.
+For list endpoints, test both response size and query counts under multi-record scenarios. A test that merely confirms JSON parses will not detect N+1 queries or responses accidentally embedding thousands of objects.
 
-Các kiểm thử hữu ích khác:
+Other useful checks:
 
-- Response không chứa field nội bộ hoặc secret.
-- Quan hệ không cần thiết không xuất hiện.
-- Một parent có nhiều child không tạo vòng lặp.
-- JSON có giới hạn độ sâu và số phần tử theo hợp đồng.
-- DTO vẫn giữ cấu trúc ổn định khi entity thêm field hoặc quan hệ mới.
-- Query/fetch plan lấy đúng dữ liệu cần và không gây N+1 ngoài dự kiến.
-- Authorization quyết định đúng DTO/field được phép xuất.
+- Response contains no internal fields or secrets.
+- Unneeded relationships do not appear.
+- A parent with many children does not create loops.
+- JSON obeys depth and element-count limits per contract.
+- DTO maintains stable structure when entities add new fields or relationships.
+- Query/fetch plan retrieves only needed data and causes no unexpected N+1 queries.
+- Authorization accurately governs which DTOs/fields are permitted for emission.
 
-## 17. Quy trình thiết kế JSON từ một object graph
+## 17. Workflow for designing JSON from an object graph
 
-Khi một entity có nhiều quan hệ, có thể thiết kế response theo trình tự:
+When an entity has many relationships, design responses in sequence:
 
-1. **Xác định use case và consumer:** màn hình danh sách, chi tiết, event, export hay audit?
-2. **Chọn root của response:** object nào là trung tâm của tài liệu JSON?
-3. **Liệt kê dữ liệu thật sự cần:** mỗi field phục vụ quyết định hoặc thao tác nào?
-4. **Chọn cách biểu diễn quan hệ:** embed summary, ID, link hay bỏ qua?
-5. **Giới hạn chiều sâu:** tránh tham chiếu ngược và lặp toàn bộ graph.
-6. **Tạo DTO allowlist:** chỉ chứa field được phép công bố.
-7. **Thiết kế query/fetch plan:** tải đúng dữ liệu để map DTO, tránh lazy loading trong serializer.
-8. **Chọn annotation Jackson nếu cần:** chỉ dùng reference/identity annotation khi representation yêu cầu rõ semantics đó.
-9. **Kiểm tra bảo mật và hiệu năng:** field nhạy cảm, số query, kích thước payload và authorization.
-10. **Kiểm thử hợp đồng:** xác nhận JSON đầu ra độc lập với thay đổi persistence.
+1. **Identify use case and consumer:** list screen, detail screen, event, export, or audit?
+2. **Choose response root:** which object is the centerpiece of the JSON document?
+3. **List genuinely needed data:** which decision or action does each field serve?
+4. **Choose how to represent relationships:** embed summary, ID, link, or omit?
+5. **Limit depth:** avoid back references and repeating the entire graph.
+6. **Create allowlist DTO:** include only fields allowed to be published.
+7. **Design query/fetch plan:** load the exact data needed for DTO mapping, avoiding lazy loading in the serializer.
+8. **Choose Jackson annotations if needed:** use reference/identity annotations only when the representation explicitly requires those semantics.
+9. **Verify security and performance:** sensitive fields, query count, payload size, and authorization.
+10. **Test the contract:** verify output JSON is independent of persistence changes.
 
-## 18. Chọn kỹ thuật theo tình huống
+## 18. Choosing a technique by situation
 
-| Tình huống | Cách tiếp cận nên ưu tiên | Lý do |
+| Situation | Preferred approach | Reason |
 |---|---|---|
-| REST API công khai trả dữ liệu từ entity có nhiều quan hệ | DTO riêng theo use case | Kiểm soát field và hình dạng JSON. |
-| Quan hệ parent-child hai chiều đơn giản trong một model cần serialize | `@JsonManagedReference` / `@JsonBackReference` | Loại chiều tham chiếu ngược. |
-| Cần giữ identity và tham chiếu lặp trong graph JSON | `@JsonIdentityInfo` | Biểu diễn object đầy đủ và ID tham chiếu. |
-| Một quan hệ chỉ cần ID công khai | DTO chứa ID hoặc link; cân nhắc identity reference khi hợp đồng yêu cầu | Không embed toàn bộ object liên quan. |
-| Chỉ cần summary hoặc một số cột từ nhiều bảng | Query projection/DTO projection | Tránh tải entity graph không cần thiết. |
-| Entity có proxy và quan hệ lazy | Fetch plan rõ ràng, map DTO trong service | Không để Jackson quyết định truy vấn. |
-| JSON đầu vào có thể thay đổi entity graph | Request DTO và mapping/validation | Không cho client điều khiển quan hệ persistence tùy ý. |
+| Public REST API returning data from entities with many relationships | Dedicated DTO per use case | Controls fields and JSON shape. |
+| Simple bidirectional parent-child relationship in a model requiring serialization | `@JsonManagedReference` / `@JsonBackReference` | Eliminates back-reference direction. |
+| Need to preserve identity and repeated references in JSON graph | `@JsonIdentityInfo` | Represents full objects and ID references. |
+| A relationship needs only a public ID | DTO containing ID or link; consider identity reference if contract requires | Avoids embedding entire related object. |
+| Need only a summary or selected columns from multiple tables | Query projection/DTO projection | Avoids loading unnecessary entity graphs. |
+| Entity has proxies and lazy relationships | Explicit fetch plan, map DTO in service | Keeps Jackson from driving queries. |
+| Input JSON could mutate entity graph | Request DTO and mapping/validation | Prevents clients from controlling persistence relationships arbitrarily. |
 
-Đồ thị đối tượng nội bộ được thiết kế để lưu trữ và thực hiện nghiệp vụ; JSON công khai được thiết kế để phục vụ consumer. Hai cấu trúc không cần giống nhau. Hãy tạo DTO theo use case, chọn rõ dữ liệu liên quan nào được embed hoặc chỉ tham chiếu bằng ID/link, và giới hạn chiều sâu để tránh vòng lặp, dữ liệu lặp hoặc response quá lớn. `@JsonManagedReference`, `@JsonBackReference` và `@JsonIdentityInfo` có thể giải quyết một số trường hợp graph cụ thể, nhưng DTO allowlist cùng query/fetch plan rõ ràng thường tạo ranh giới ổn định hơn. Khi Jackson chỉ serialize một representation đã được chuẩn bị có chủ đích, thay đổi entity và database ít có khả năng làm thay đổi hợp đồng JSON hoặc gây truy vấn ngoài ý muốn.
+Internal object graphs are designed for storage and business execution; public JSON is designed to serve consumers. The two structures do not need to match. Create DTOs per use case, explicitly choose which related data is embedded or referenced only by ID/link, and limit depth to prevent loops, duplicated data, or oversized responses. `@JsonManagedReference`, `@JsonBackReference`, and `@JsonIdentityInfo` can solve specific graph cases, yet allowlist DTOs paired with explicit query/fetch plans generally establish a more stable boundary. When Jackson only serializes an intentionally prepared representation, entity and database changes are far less likely to break JSON contracts or trigger unintended queries.

@@ -1,43 +1,43 @@
-# Đọc changelog, porting guide và vòng đời hỗ trợ trước nâng cấp
+# Reading changelogs, porting guides, and support lifecycles before upgrading
 
-Nâng cấp Ansible không đơn thuần là chạy `pip install --upgrade ansible-core` hoặc cập nhật image trong AWX/Automation Controller. Một phiên bản mới có thể sửa lỗ hổng bảo mật, bổ sung module và cải thiện hiệu năng, nhưng cũng có thể **đổi cách diễn giải kết quả task, loại bỏ tham số đã deprecated, nâng yêu cầu Python hoặc thay đổi phiên bản collection**. Nếu nâng cấp mà chưa hiểu thay đổi, playbook vẫn đúng YAML nhưng cấu hình hạ tầng không còn hội tụ như trước.
+Upgrading Ansible is not simply running `pip install --upgrade ansible-core` or updating an image in AWX/Automation Controller. A new version can fix security vulnerabilities, add modules, and improve performance, but it can also **change how task results are interpreted, remove deprecated parameters, raise Python requirements, or alter collection versions**. Upgrading without understanding these changes can leave playbooks valid in YAML while infrastructure configurations no longer converge as before.
 
-Ba nguồn tài liệu cần đọc trước khi chấp thuận nâng cấp là:
+The three documentation sources to read before approving an upgrade are:
 
-1. **Changelog / release notes:** ghi những sửa lỗi, tính năng, thay đổi và deprecation xuất hiện trong từng bản phát hành.
-2. **Porting guide:** chỉ ra thay đổi hành vi, breaking changes, tham số hoặc API phải sửa khi chuyển từ một phiên bản sang phiên bản khác.
-3. **Vòng đời hỗ trợ (*release and maintenance lifecycle*):** cho biết phiên bản đang ở giai đoạn nhận bản vá thông thường, critical/security, hay đã hết hỗ trợ; đồng thời nêu dải Python, PowerShell và platform có thể dùng.
+1. **Changelog / release notes:** record bug fixes, features, changes, and deprecations introduced in each release.
+2. **Porting guide:** identifies behavior changes, breaking changes, parameters, or APIs that must be updated when moving from one version to another.
+3. **Support lifecycle (*release and maintenance lifecycle*):** indicates whether a version receives regular patches, critical/security fixes, or has reached end of life; it also states supported Python, PowerShell, and platform ranges.
 
-Bài thuộc chương **Nâng cấp** của lộ trình tự động hóa cấu hình hạ tầng bằng Ansible. Nội dung hướng dẫn phân tích cả `ansible-core`, gói cộng đồng `ansible`, collections/roles, runtime Python, execution environment (EE) và hệ thống mục tiêu; sau đó biến thông tin tài liệu thành **danh sách thay đổi, ma trận tương thích, bài kiểm thử, kế hoạch rollout và rollback**.
+This lesson belongs to the **Upgrades** chapter of the Ansible infrastructure configuration automation track. It explains how to analyze `ansible-core`, the community `ansible` package, collections/roles, Python runtimes, execution environments (EE), and target systems, then turn documentation into **a change list, compatibility matrix, tests, rollout plan, and rollback plan**.
 
-> **Mốc tham chiếu:** các ví dụ phiên bản/lifecycle trong bài được đối chiếu với tài liệu chính thức vào **01/12/2026**. Lịch phát hành có thể được điều chỉnh; luôn kiểm tra lại link chính thức ngay trước mỗi đợt nâng cấp. Không suy luận tình trạng hỗ trợ chỉ từ số phiên bản.
+> **Reference point:** version/lifecycle examples in this lesson were cross-checked against official documentation on **01/12/2026**. Release schedules may be adjusted; always recheck official links immediately before each upgrade. Never infer support status from version numbers alone.
 
-## 1. Trước tiên phải biết đang nâng cấp thành phần nào
+## 1. First, know which component you are upgrading
 
-Ansible ngày nay không phải một package duy nhất. Một hệ thống triển khai có thể kết hợp nhiều thành phần với lịch phát hành riêng.
+Modern Ansible is not a single package. A deployment system may combine multiple components with separate release schedules.
 
-| Thành phần | Ví dụ | Tại sao đọc tài liệu riêng? |
+| Component | Example | Why read separate documentation? |
 | --- | --- | --- |
-| **`ansible-core`** | `2.21.x` → `2.22.x` | Engine, builtin modules/plugins, Python support, cách xử lý task và callback. |
-| **Gói cộng đồng `ansible`** | `14.x` → `15.x` | Bao gồm `ansible-core` cùng bộ collection được chọn; mỗi major có thể nâng collection. |
-| **Collections** | `community.general`, `ansible.posix`, `cisco.ios` | Module/plugin, schema, FQCN, phụ thuộc Python, `requires_ansible` và deprecations theo collection. |
-| **Roles** | Role nội bộ hoặc lấy từ Galaxy/Git | Variables, defaults, handlers, điều kiện OS, nhiệm vụ cấu hình và hợp đồng của role. |
-| **Execution Environment** | Image trong registry theo digest | Python, `ansible-core`, collections, thư viện OS và SSH client được đóng gói vào image. |
-| **Phụ thuộc controller** | Python, `jinja2`, `cryptography`, `pywinrm` | Cách kết xuất template, kết nối, plugin và API phía máy điều khiển. |
-| **Managed nodes** | Ubuntu/Debian, Rocky, Windows, router | Python/PowerShell, API, package manager, service, privilege escalation và compatibility của module. |
+| **`ansible-core`** | `2.21.x` → `2.22.x` | Engine, builtin modules/plugins, Python support, task and callback handling. |
+| **Community `ansible` package** | `14.x` → `15.x` | Includes `ansible-core` plus curated collections; each major release can bump collections. |
+| **Collections** | `community.general`, `ansible.posix`, `cisco.ios` | Modules/plugins, schemas, FQCNs, Python dependencies, `requires_ansible`, and per-collection deprecations. |
+| **Roles** | Internal roles or from Galaxy/Git | Variables, defaults, handlers, OS conditions, configuration tasks, and role contract. |
+| **Execution Environment** | Registry image by digest | Python, `ansible-core`, collections, OS libraries, and SSH client packaged into the image. |
+| **Controller dependencies** | Python, `jinja2`, `cryptography`, `pywinrm` | Template rendering, connections, plugins, and controller-side APIs. |
+| **Managed nodes** | Ubuntu/Debian, Rocky, Windows, routers | Python/PowerShell, APIs, package managers, services, privilege escalation, and module compatibility. |
 
-Ví dụ một job có thể dùng **AWX** với EE chứa `ansible-core` 2.21, collection `cisco.ios` do dự án cài riêng và kết nối tới router bằng `network_cli`. Nâng core lên 2.22 **không tự nâng collection được cài độc lập**, và cũng **không cài Python mới trên router hoặc máy Linux đích**.
+For example, a job might use **AWX** with an EE containing `ansible-core` 2.21, a project-installed `cisco.ios` collection, and connect to routers via `network_cli`. Upgrading core to 2.22 **does not automatically upgrade independently installed collections**, nor does it **install a new Python on the router or target Linux machines**.
 
-### `ansible` khác `ansible-core` như thế nào?
+### How does `ansible` differ from `ansible-core`?
 
-- `ansible-core` chứa bộ máy thực thi, ngôn ngữ playbook, builtin modules và plugin nền tảng; người dùng chọn và cài các collection bổ sung.
-- Gói `ansible` của cộng đồng kết hợp `ansible-core` với một bộ collections được chọn. Nó sử dụng **hệ phiên bản khác** so với `ansible-core`.
+- `ansible-core` contains the execution engine, playbook language, builtin modules, and foundational plugins; users select and install additional collections.
+- The community `ansible` package bundles `ansible-core` with a curated set of collections. It uses a **different versioning scheme** from `ansible-core`.
 
-Ví dụ tại mốc tham chiếu, **Ansible 15** là gói cộng đồng dựa trên **ansible-core 2.22**. Không được nhầm “Ansible 15” với “ansible-core 2.15”; chúng không phải cùng một nhánh hoặc phép viết tắt của nhau.
+For example, at the reference point, **Ansible 15** is the community package based on **ansible-core 2.22**. Do not confuse "Ansible 15" with "ansible-core 2.15"; they are not the same branch or shorthand for each other.
 
 ```mermaid
 flowchart TD
-    A["Đề xuất nâng cấp Ansible"] --> B{"Đang thay thành phần nào?"}
+    A["Ansible upgrade proposal"] --> B{"Which component is changing?"}
     B --> C["ansible-core / engine"]
     B --> D["ansible community package"]
     B --> E["Collection / role"]
@@ -46,228 +46,228 @@ flowchart TD
     D --> H["Community changelog + package porting guide"]
     E --> I["Collection changelog + requires_ansible"]
     F --> J["Image manifest + OS/Python support"]
-    G --> K["Ma trận tương thích và regression tests"]
+    G --> K["Compatibility matrix and regression tests"]
     H --> K
     I --> K
     J --> K
-    K --> L["Staging, canary, kiểm chứng, rollout"]
+    K --> L["Staging, canary, verification, rollout"]
 ```
 
-## 2. Ba nguồn thông tin trả lời ba câu hỏi khác nhau
+## 2. Three information sources answer three different questions
 
-| Nguồn | Câu hỏi cần trả lời | Kết quả phải ghi nhận |
+| Source | Question to answer | Output to record |
 | --- | --- | --- |
-| **Changelog** | Có những tính năng, bugfix, thay đổi hành vi và deprecation gì giữa hai phiên bản? | Danh sách thay đổi ảnh hưởng đến playbook/module/plugin đang dùng. |
-| **Porting guide** | Muốn tương thích phiên bản mới thì phải sửa mã, tham số, biến hoặc quy trình nào? | Các tác vụ có owner, bằng chứng test và mức ưu tiên sửa. |
-| **Release/maintenance lifecycle** | Phiên bản cũ/mới còn được hỗ trợ không? Python và platform có hợp lệ không? | Quyết định về deadline nâng cấp và những tổ hợp được phép chạy. |
+| **Changelog** | What features, bugfixes, behavior changes, and deprecations occurred between two versions? | List of changes affecting playbooks/modules/plugins in use. |
+| **Porting guide** | What code, parameters, variables, or workflows must change for compatibility with the new version? | Action items with owners, test evidence, and fix priority. |
+| **Release/maintenance lifecycle** | Are the old/new versions still supported? Are Python and platforms valid? | Decisions on upgrade deadlines and permitted combinations. |
 
-Không nguồn nào thay thế hoàn toàn nguồn còn lại.
+No single source fully replaces the others.
 
-- **Đọc changelog mà bỏ qua porting guide:** có thể bỏ lỡ một thay đổi cần sửa code được giải thích đầy đủ trong hướng dẫn chuyển phiên bản.
-- **Đọc porting guide mà không xem changelog:** có thể không biết một lỗi/module/plugin quan trọng đã được sửa ở bản patch sau.
-- **Chỉ xem phiên bản “mới nhất”:** có thể chọn bản không tương thích với Python của control node hoặc collection được dùng.
-- **Chỉ chạy syntax check:** không chứng minh module đã triển khai đúng tài nguyên, dịch vụ khỏe mạnh hoặc callback không làm lộ dữ liệu.
+- **Reading only the changelog and skipping the porting guide:** you may miss a required code change fully explained in the version transition guide.
+- **Reading only the porting guide without the changelog:** you may not know an important bug/module/plugin issue was fixed in a later patch release.
+- **Checking only the "latest" version:** you may pick a version incompatible with the control node's Python or collections in use.
+- **Running only syntax check:** does not prove modules deploy resources properly, services stay healthy, or callbacks avoid leaking data.
 
-**Một thay đổi được đọc không đồng nghĩa đã được xử lý.** Hãy ghi lại thành một mục trong bảng tác động và một bài test cụ thể cho dự án.
+**Reading about a change does not mean it has been handled.** Record it as an item in an impact table and a concrete test for the project.
 
-## 3. Hiểu vòng đời hỗ trợ của Ansible
+## 3. Understanding Ansible's support lifecycle
 
-### 3.1. Các giai đoạn bảo trì của `ansible-core`
+### 3.1. `ansible-core` maintenance phases
 
-Theo chính sách cộng đồng, `ansible-core` duy trì mô hình hỗ trợ theo **ba nhánh phát hành** với mức độ sửa lỗi giảm dần:
+Per community policy, `ansible-core` maintains a support model across **three release branches** with decreasing levels of bug fixing:
 
-1. **Giai đoạn mới nhất:** nhận sửa lỗi thông thường, sửa lỗi nghiêm trọng và bản vá bảo mật theo chính sách.
-2. **Giai đoạn kế tiếp:** tập trung vào sửa lỗi nghiêm trọng và bảo mật.
-3. **Giai đoạn cuối:** tập trung vào bản vá bảo mật.
-4. **EOL (*end of life*):** không còn nhận bảo trì từ dự án cho nhánh đó.
+1. **Latest phase:** receives general bug fixes, critical fixes, and security patches per policy.
+2. **Next phase:** focuses on critical and security fixes.
+3. **Final phase:** focuses on security patches.
+4. **EOL (*end of life*):** no longer receives maintenance from the project for that branch.
 
-Cần phân biệt:
+Distinguish between:
 
-- **General availability (GA):** bản chính thức đã được phát hành.
-- **Critical fixes:** giai đoạn bảo trì có phạm vi giới hạn so với nhánh mới nhất.
-- **Security-only:** chỉ còn sửa bảo mật theo chính sách công bố.
-- **EOL:** bản cũ vẫn có thể chạy, nhưng không còn cam kết nhận bản vá; rủi ro CVE tăng.
+- **General availability (GA):** officially released version.
+- **Critical fixes:** maintenance phase with narrower scope compared to the latest branch.
+- **Security-only:** security fixes only per published policy.
+- **EOL:** old versions can still run, but there is no commitment to receive patches; CVE risk increases.
 
-Các tên giai đoạn trong bảng hỗ trợ đại diện cho **mốc chuyển trạng thái**, không phải lời hứa rằng mỗi vấn đề cụ thể đều có bản vá.
+Phase names in the support table represent **state transition milestones**, not a promise that every specific issue will receive a patch.
 
-### 3.2. Ví dụ vòng đời tại 01/12/2026
+### 3.2. Lifecycle example as of 01/12/2026
 
-Theo bảng chính thức **Releases and maintenance**:
+According to the official **Releases and maintenance** table:
 
-| `ansible-core` | Giai đoạn tại mốc ví dụ | Mốc EOL công bố | Python control node |
+| `ansible-core` | Phase at reference date | Published EOL | Control node Python |
 | --- | --- | --- | --- |
-| **2.22** | Nhánh GA mới (ra mắt 11/2026). | **05/2028** | **3.13–3.15** |
-| **2.21** | Đã bước sang giai đoạn bảo trì critical từ 11/2026. | **11/2027** | **3.12–3.14** |
-| **2.20** | Giai đoạn security từ 11/2026. | **05/2027** | **3.12–3.14** |
-| **2.19** | EOL vào 11/2026. | **11/2026** | **3.11–3.13** |
+| **2.22** | New GA branch (released 11/2026). | **05/2028** | **3.13–3.15** |
+| **2.21** | Entered critical maintenance phase as of 11/2026. | **11/2027** | **3.12–3.14** |
+| **2.20** | Security phase as of 11/2026. | **05/2027** | **3.12–3.14** |
+| **2.19** | EOL in 11/2026. | **11/2026** | **3.11–3.13** |
 
-Đây là **snapshot có ngày** chứ không phải bảng để dùng mãi về sau. Trước khi nâng cấp, phải xác nhận các mốc mới nhất trong [bảng vòng đời chính thức](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html).
+This is a **dated snapshot**, not a table to rely on indefinitely. Before upgrading, confirm the latest dates in the [official lifecycle table](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html).
 
-**Hai kết luận quan trọng:**
+**Two key conclusions:**
 
-- “2.19 vẫn thực thi được” **không có nghĩa** “2.19 tiếp tục được duy trì và nhận bản vá”.
-- “2.22 mới hơn 2.21” **không có nghĩa** có thể dùng nguyên Python **3.12** trên controller. Bảng cho thấy core 2.22 **không hỗ trợ Python 3.12 trên control node**. Phải nâng runtime controller/EE hoặc chọn kế hoạch khác trước khi đổi core.
+- "2.19 still executes" **does not mean** "2.19 continues to be maintained and receive patches."
+- "2.22 is newer than 2.21" **does not mean** you can keep Python **3.12** on the controller. The table shows core 2.22 **does not support Python 3.12 on the control node**. You must upgrade the controller/EE runtime or choose another plan before changing core.
 
-### 3.3. Python ở máy điều khiển khác Python ở máy đích
+### 3.3. Control node Python differs from target node Python
 
-Đọc riêng hai cột support:
+Read the two support columns separately:
 
-| Mặt kiểm tra | `ansible-core` 2.21 | `ansible-core` 2.22 |
+| Check item | `ansible-core` 2.21 | `ansible-core` 2.22 |
 | --- | --- | --- |
-| **Python của control node** | 3.12–3.14 | 3.13–3.15 |
-| **Python trên managed Linux target** | 3.9–3.14 | 3.9–3.15 |
+| **Control node Python** | 3.12–3.14 | 3.13–3.15 |
+| **Managed Linux target Python** | 3.9–3.14 | 3.9–3.15 |
 
-Ví dụ **Python 3.13** trên control node là điểm chung để thử hai phiên bản core trong lab. Nhưng một managed node có Python **3.8** không được cả 2.21 lẫn 2.22 hỗ trợ theo bảng trên. Đừng khắc phục thiếu Python trên target bằng cách chỉ nâng Python bên trong EE: module Python trên Linux đích vẫn cần interpreter hợp lệ **trên đích**.
+For example, **Python 3.13** on the control node is a common intersection to test both core versions in a lab. However, a managed node running Python **3.8** is unsupported by both 2.21 and 2.22 according to the table above. Do not try to fix missing Python on a target merely by upgrading Python inside the EE: Python modules on target Linux still require a valid interpreter **on the target**.
 
-Với Windows, phải kiểm tra phiên bản Windows Server/PowerShell, connection plugin và tình trạng hỗ trợ chính thức của hệ điều hành. Với router/switch, phải kiểm tra collection và network OS; không giả định thiết bị mạng có Python giống Linux.
+For Windows, check Windows Server/PowerShell versions, connection plugins, and official OS support status. For routers/switches, check the collection and network OS; do not assume network devices have Linux-like Python.
 
-### 3.4. Gói cộng đồng có vòng đời riêng
+### 3.4. Community package has its own lifecycle
 
-Gói `ansible` cộng đồng **không theo cùng chu kỳ bảo trì ba nhánh** của core. Tại mốc ví dụ, tài liệu ghi:
+The community `ansible` package **does not follow the exact same three-branch maintenance cycle** as core. At the example date, documentation states:
 
-- **Ansible 15.x:** nhánh cộng đồng hiện hành, dựa trên core **2.22**.
-- **Ansible 14.x:** dựa trên core **2.21**, công bố mốc EOL **12/2026**.
-- Các nhánh gói cộng đồng cũ hơn có thể đã hết hỗ trợ.
+- **Ansible 15.x:** current community branch, based on core **2.22**.
+- **Ansible 14.x:** based on core **2.21**, published EOL **12/2026**.
+- Older community package branches may already be unsupported.
 
-Khi nâng từ gói `ansible` 14 lên 15, cần đọc **cả package porting guide** lẫn **core 2.22 porting guide** và thay đổi trong **các collections** được cập nhật. Kế hoạch chỉ nâng core khác kế hoạch thay cả community package.
+When upgrading from community package `ansible` 14 to 15, read **both the package porting guide** and the **core 2.22 porting guide**, plus changes in **updated collections**. A plan to upgrade core alone differs from replacing the entire community package.
 
-## 4. Cách đọc changelog có hệ thống
+## 4. How to read changelogs systematically
 
-Changelog thường dài và chứa nhiều dòng không liên quan đến dự án. Thay vì đọc tuần tự rồi quên, hãy lọc theo **đường nâng cấp** và **thành phần đang dùng**.
+Changelogs are often long and contain many lines irrelevant to your project. Instead of reading sequentially and forgetting details, filter by **upgrade path** and **components in use**.
 
-### 4.1. Xác định dải phiên bản thật
+### 4.1. Define the exact version span
 
-Ví dụ:
+Example:
 
 ```text
-Hiện trạng: ansible-core 2.21.x
-Dự kiến:   ansible-core 2.22.x
-Không dùng: ansible community package, chỉ cài collections được chọn
-Python controller: 3.13
-EE: image có tag/digest đã lưu
-Targets: Ubuntu 22.04/24.04 và một số network devices
+Current state: ansible-core 2.21.x
+Planned:       ansible-core 2.22.x
+Not used:      ansible community package, only selected collections installed
+Controller Python: 3.13
+EE:            image with recorded tag/digest
+Targets:       Ubuntu 22.04/24.04 and selected network devices
 ```
 
-Không đủ nếu chỉ viết “nâng Ansible”. Phải biết bản patch đang chạy, bản patch định dùng, nền tảng controller và các collections. Khi nâng qua nhiều nhánh (ví dụ 2.19 → 2.22), cần đọc **porting guide/changelog của từng bước trung gian**, không chỉ tài liệu bản cuối cùng.
+Writing "upgrade Ansible" is insufficient. You must know the running patch version, target patch version, controller platform, and collections. When upgrading across multiple branches (e.g., 2.19 → 2.22), read the **porting guides/changelogs of every intermediate step**, not just the final version's docs.
 
-### 4.2. Tìm các mục tác động cao
+### 4.2. Find high-impact items
 
-Ưu tiên đọc theo thứ tự:
+Prioritize reading in this order:
 
-1. **Breaking changes/behavior changes:** logic có thể cho kết quả khác dù syntax vẫn hợp lệ.
-2. **Removed/deprecated APIs:** module, tham số, callback, filter hoặc connection settings bị đổi/loại bỏ.
-3. **Security fixes:** thay đổi liên quan quyền, secret masking, logging, TLS hoặc kết nối.
-4. **Requirements:** Python controller/target, PowerShell, Galaxy collections và thư viện hệ thống.
-5. **Bug fixes:** sửa lỗi trùng với workaround dự án đang dùng; workaround cũ có thể không còn cần.
-6. **New features:** tính năng mới hữu ích nhưng không bắt buộc phải dùng ngay.
+1. **Breaking changes/behavior changes:** logic may yield different results even though syntax remains valid.
+2. **Removed/deprecated APIs:** modules, parameters, callbacks, filters, or connection settings changed/removed.
+3. **Security fixes:** changes related to permissions, secret masking, logging, TLS, or connections.
+4. **Requirements:** controller/target Python, PowerShell, Galaxy collections, and system libraries.
+5. **Bug fixes:** fixes matching a workaround your project uses; old workarounds may no longer be needed.
+6. **New features:** helpful new capabilities that do not have to be adopted immediately.
 
-Tập trung vào đúng module/FQCN và tính năng dự án sử dụng: `ansible.builtin.template`, `ansible.builtin.copy`, `community.general.*`, `cisco.ios.*`, `network_cli`, `Vault`, callbacks, Jinja2 hoặc plugin tùy chỉnh.
+Focus on the exact modules/FQCNs and features your project uses: `ansible.builtin.template`, `ansible.builtin.copy`, `community.general.*`, `cisco.ios.*`, `network_cli`, `Vault`, callbacks, Jinja2, or custom plugins.
 
-### 4.3. Ghi một bảng tác động thay vì ghi chú chung
+### 4.3. Keep an impact table instead of general notes
 
-| Mục phát hành | Đường mã bị ảnh hưởng | Rủi ro | Test/việc cần làm |
+| Release item | Affected code path | Risk | Test/action needed |
 | --- | --- | --- | --- |
-| Thay cách che secret trong callback. | Plugin xuất JSON log từ kết quả task. | Parser cũ đọc placeholder sai; log lọt dữ liệu nhạy cảm. | Test callback với token giả, schema dữ liệu và kết quả masked. |
-| Tăng Python tối thiểu của control node. | EE/venv chạy Python 3.12. | Không cài/chạy được phiên bản mới. | Chuẩn bị EE Python 3.13 và thử mọi plugin. |
-| Thay đổi collection resource module. | Role quản lý interface/router. | `merged`/`replaced` có thể tạo diff khác. | `rendered`, `gathered` và lab network riêng. |
-| Thay đổi module/parameter deprecated. | Task gọi option cũ. | Warning hoặc thất bại khi nâng tiếp. | Tìm FQCN/parameter, sửa code, lint và integration test. |
+| Secret masking behavior changed in callbacks. | Plugin exporting JSON logs from task results. | Old parser misreads placeholders; logs leak sensitive data. | Test callback with dummy tokens, data schema, and masked results. |
+| Control node minimum Python raised. | EE/venv running Python 3.12. | Cannot install/run new version. | Prepare Python 3.13 EE and test all plugins. |
+| Collection resource module changed. | Interface/router management role. | `merged`/`replaced` may produce different diffs. | `rendered`, `gathered`, and isolated network lab. |
+| Deprecated module/parameter changed. | Tasks calling old options. | Warnings or failure on future upgrades. | Locate FQCN/parameter, update code, lint, and integration test. |
 
-Bảng trên là **phương pháp phân tích**, không khẳng định mọi dòng là thay đổi đã xảy ra ở core 2.22. Chỉ đưa một dòng thành **sự thật của release** sau khi đối chiếu nguồn phát hành tương ứng.
+The table above is an **analysis method**, not an assertion that every row occurred in core 2.22. Only record a row as a **fact of a release** after verifying the corresponding release source.
 
-### 4.4. Đừng bỏ qua patch release
+### 4.4. Do not skip patch releases
 
-Porting guide thường nêu thay đổi khi chuyển **nhánh**; changelog từng bản patch ghi thêm lỗi được sửa, hồi quy, thay đổi ở plugin cụ thể và đôi khi các cảnh báo bổ sung. Nếu dùng `2.22.0` để test nhưng production định chạy một bản `2.22.z` mới hơn, cần đọc changelog trong khoảng đó và chạy regression trên **đúng patch sẽ deploy**.
+Porting guides typically describe changes across **branches**; individual patch changelogs add bug fixes, regressions, plugin-specific changes, and sometimes extra notices. If you test with `2.22.0` but plan to deploy a newer `2.22.z` to production, read the changelog across that span and run regression tests on the **exact patch to be deployed**.
 
-Ví dụ thực tế: changelog của `ansible-core 2.22.1` ghi **ngày phát hành 30/11/2026**, và có bản sửa bảo mật liên quan việc xác thực tên collection trước khi sử dụng làm đường dẫn cài đặt trong `ansible-galaxy collection install` (CVE-2026-130644). Đây là loại thông tin **porting guide cấp nhánh không thay thế được**. Chi tiết và phạm vi bản vá phải được xem trong [changelog 2.22 chính thức](https://github.com/ansible/ansible/blob/stable-2.22/changelogs/CHANGELOG-v2.22.rst), không suy diễn rằng mọi bản 2.22 đều đã chứa fix.
+Real-world example: the `ansible-core 2.22.1` changelog records a **release date of 30/11/2026**, and includes a security fix validating collection names before using them as installation paths in `ansible-galaxy collection install` (CVE-2026-130644). This is the kind of information **branch-level porting guides cannot replace**. Details and patch scope must be checked in the [official 2.22 changelog](https://github.com/ansible/ansible/blob/stable-2.22/changelogs/CHANGELOG-v2.22.rst), without assuming every 2.22 release includes the fix.
 
-Ngoài ra, version range như `ansible-core>=2.22,<2.23` có thể tự chọn patch mới khi tạo EE, khiến hai build từ cùng source ra môi trường khác nhau. Nếu yêu cầu tái lập, pin bản patch và image digest trong quy trình phát hành.
+Additionally, version ranges like `ansible-core>=2.22,<2.23` can pull a newer patch during EE creation, making two builds from the same source yield different environments. If reproducibility is required, pin the patch version and image digest in the release pipeline.
 
-## 5. Cách đọc porting guide: từ “cảnh báo” thành thay đổi có thể kiểm chứng
+## 5. How to read a porting guide: from "warning" to verifiable change
 
-Porting guide giúp trả lời: **“Tôi phải sửa gì nếu muốn cùng playbook chạy với bản mới?”**
+Porting guides help answer: **"What must I change to make the same playbook run with the new version?"**
 
-### 5.1. Kiểm tra đúng loại guide
+### 5.1. Check the right guide type
 
-- **Core Porting Guides:** dành cho `ansible-core`, runtime, builtins, callbacks, plugin API, connection.
-- **Ansible Community Package Porting Guides:** dành cho gói cộng đồng, gồm các collection được đóng gói và core tương ứng.
-- **Collection release notes/CHANGELOG:** dành cho `cisco.ios`, `community.general`, `ansible.posix`, `ansible.windows`, v.v.
-- **Vendor/product guides:** dành cho AWX, Automation Controller, Galaxy, Automation Hub, EE builder và sản phẩm chạy job nếu chính chúng được nâng.
+- **Core Porting Guides:** for `ansible-core`, runtime, builtins, callbacks, plugin APIs, connections.
+- **Ansible Community Package Porting Guides:** for the community package, covering bundled collections and the corresponding core.
+- **Collection release notes/CHANGELOG:** for `cisco.ios`, `community.general`, `ansible.posix`, `ansible.windows`, etc.
+- **Vendor/product guides:** for AWX, Automation Controller, Galaxy, Automation Hub, EE builder, and job-execution products if those themselves are upgraded.
 
-Không coi guide của core là đủ để bảo đảm collection bên ngoài tương thích.
+Do not assume the core guide is enough to guarantee compatibility of external collections.
 
-### 5.2. Ví dụ thực tế: core 2.21 → 2.22 thay cơ chế masking
+### 5.2. Real-world example: core 2.21 → 2.22 changes masking behavior
 
-Porting guide của **ansible-core 2.22** mô tả cơ chế che các secret đã đăng ký trong output của Ansible. Ví dụ dữ liệu được giải mã từ Vault và các option nhạy cảm có thể hiển thị dưới dạng:
+The **ansible-core 2.22** porting guide describes redacting registered secrets in Ansible output. For example, data decrypted from Vault and sensitive options may display as:
 
 ```text
 $REDACTED$
 ```
 
-Đây là thay đổi đáng chú ý vì:
+This is a notable change because:
 
-- Giá trị thật vẫn được task sử dụng; **che output không mã hóa biến runtime**.
-- Custom callback hoặc script từng chờ chuỗi `VALUE_SPECIFIED_IN_NO_LOG_PARAMETER` cần được xem lại.
-- Trường kết quả trước đây là số có thể thành **chuỗi** trong output khi trùng một secret đã đăng ký, ảnh hưởng chương trình phân tích JSON hoặc log.
-- Callback tự viết chuyển dữ liệu ra file/HTTP phải kiểm soát thêm những trường **ngoài `result.result`** khi ghi qua kênh không đi qua `Display`.
-- `ANSIBLE_DEBUG=1` hoặc persistent connection logging của network devices vẫn có thể lộ dữ liệu; masking không phải đảm bảo mọi log đều an toàn.
+- Real values are still used by tasks; **masking output does not encrypt runtime variables**.
+- Custom callbacks or scripts expecting the string `VALUE_SPECIFIED_IN_NO_LOG_PARAMETER` must be reviewed.
+- Result fields that were previously numeric can become **strings** in output when matching a registered secret, affecting JSON or log parsers.
+- Custom callbacks forwarding data to files/HTTP must additionally sanitize fields **outside `result.result`** when writing through channels that bypass `Display`.
+- `ANSIBLE_DEBUG=1` or persistent connection logging on network devices can still expose data; masking does not guarantee all logs are safe.
 
-**Cách chuyển thông tin guide thành test:**
+**Turning guide details into tests:**
 
-1. Xác định các callback, log forwarder và job wrapper đang đọc Ansible task result.
-2. Chạy core cũ và core mới với **secret giả**, không dùng credential production.
-3. So sánh schema và giá trị của các trường đã được masking; không so raw JSON toàn bộ vì thời gian/task IDs có thể khác.
-4. Đảm bảo callback không lỗi kiểu dữ liệu và không tự viết lại token rõ ra file.
-5. Giữ `no_log: true` và `diff: false` trên task nhạy cảm, ngay cả khi core mới che thêm secret.
+1. Identify callbacks, log forwarders, and job wrappers reading Ansible task results.
+2. Run old core and new core with **dummy secrets**, never production credentials.
+3. Compare schemas and values of masked fields; do not diff raw JSON wholesale since timestamps/task IDs vary.
+4. Ensure callbacks do not suffer type errors and do not write plaintext tokens back to files.
+5. Keep `no_log: true` and `diff: false` on sensitive tasks, even when the new core masks additional secrets.
 
-Một guide như vậy cho thấy **bản nâng cấp có thể tác động hệ thống quan sát/logging**, dù task cấu hình file vẫn chạy thành công.
+Such a guide shows **an upgrade can affect observability/logging systems**, even while file-configuration tasks continue to succeed.
 
-### 5.3. Phân biệt deprecated, removed và behavior changed
+### 5.3. Distinguishing deprecated, removed, and behavior changed
 
-| Thuật ngữ | Ý nghĩa | Đối sách |
+| Term | Meaning | Action |
 | --- | --- | --- |
-| **Deprecated** | Tính năng vẫn có thể hoạt động nhưng được lên kế hoạch bỏ/đổi ở bản sau. | Ghi deadline, sửa sớm, test trước khi bản bị loại bỏ. |
-| **Removed** | Tên API/module/parameter không còn được hỗ trợ. | Tìm phương án thay thế và sửa trước khi chạy bản mới. |
-| **Behavior changed** | Cú pháp vẫn đúng nhưng cách tính hoặc kết quả có thể khác. | Regression test dựa trên **hậu điều kiện**, không chỉ syntax. |
-| **New requirement** | Tăng Python, collection, backend hoặc system dependency. | Xác nhận compatibility matrix, chuẩn bị runtime và target. |
-| **Bug fix** | Sửa cách hoạt động trước đây bị xem là lỗi. | Xem workaround cũ có cần gỡ hay không; chạy test tránh double-fix. |
+| **Deprecated** | Feature still works but is scheduled for removal/change in a later release. | Record deadline, fix early, test before removal release. |
+| **Removed** | API/module/parameter name is no longer supported. | Find replacement and update before running the new version. |
+| **Behavior changed** | Syntax remains valid but calculation or output may differ. | Regression test based on **post-conditions**, not just syntax. |
+| **New requirement** | Raised Python, collection, backend, or system dependency. | Confirm compatibility matrix, prepare runtime and targets. |
+| **Bug fix** | Fixes previously buggy behavior. | Check if old workarounds need removal; test to avoid double-fixes. |
 
-**Không tự cho rằng deprecation warning là “vô hại”.** Nó thường là khoảng thời gian quý giá để cập nhật playbook trước bản phá tương thích. Đồng thời, **không tùy tiện thay đổi logic chỉ để tắt warning** khi chưa hiểu hành vi mới.
+**Never assume a deprecation warning is "harmless".** It is usually a valuable window to update playbooks before a breaking release. At the same time, **do not arbitrarily change logic merely to silence a warning** before understanding the new behavior.
 
-## 6. Lập ma trận tương thích trước khi nâng cấp
+## 6. Building a pre-upgrade compatibility matrix
 
-Ma trận tối thiểu nên bao phủ:
+A minimum matrix should cover:
 
-| Trục | Câu hỏi |
+| Axis | Question |
 | --- | --- |
-| **`ansible-core`** | Phiên bản cũ/mới có chính thức hỗ trợ và còn bảo trì không? |
-| **Python trên controller/EE** | Interpreter có thuộc dải được hỗ trợ của bản core mới? |
-| **Python trên Linux target** | Module Python có chạy được trên các máy Debian/Ubuntu/RHEL hiện có? |
-| **Collection** | `requires_ansible`, changelog, phiên bản module, dependency Python có phù hợp không? |
-| **Network OS/Windows** | Plugin và PowerShell, firmware/API được collection hỗ trợ? |
-| **Custom plugins** | Callback, lookup/filter, action, inventory plugin có phụ thuộc API bị đổi? |
-| **Credential/Vault** | Cách nạp secret, callback, masking và Vault ID hoạt động như kỳ vọng? |
-| **AWX/Controller & EE** | Platform hỗ trợ image mới? Runtime có đủ interpreter, collections và credential mounts? |
-| **Inventory và scope** | `--limit`, group/host vars và dynamic inventory có còn kết quả như cũ? |
+| **`ansible-core`** | Are the old/new versions officially supported and maintained? |
+| **Python on controller/EE** | Does the interpreter fall within the new core's supported range? |
+| **Python on Linux target** | Do Python modules run on existing Debian/Ubuntu/RHEL hosts? |
+| **Collection** | Do `requires_ansible`, changelog, module versions, and Python deps fit? |
+| **Network OS/Windows** | Are plugins and PowerShell, firmware/APIs supported by the collection? |
+| **Custom plugins** | Do callbacks, lookups/filters, actions, or inventory plugins rely on changed APIs? |
+| **Credential/Vault** | Do secret loading, callbacks, masking, and Vault IDs work as expected? |
+| **AWX/Controller & EE** | Does the platform support the new image? Does the runtime have all interpreters, collections, and credential mounts? |
+| **Inventory and scope** | Do `--limit`, group/host vars, and dynamic inventory yield the same results? |
 
-### 6.1. Ví dụ ma trận cho core 2.21 → 2.22
+### 6.1. Example matrix for core 2.21 → 2.22
 
-| Test cell | Core | Python controller | Target | Mục đích |
+| Test cell | Core | Controller Python | Target | Purpose |
 | --- | --- | --- | --- | --- |
-| B1 — baseline | 2.21.x | 3.13 | Ubuntu lab với Python hỗ trợ | Đo hành vi đã đạt. |
-| C1 — candidate | 2.22.x | 3.13 | Cùng snapshot Ubuntu lab | So thay đổi core. |
-| B2 — baseline | 2.21.x | 3.13 | Network lab + collection đã pin | So cấu hình `rendered`/`gathered` và kết nối. |
-| C2 — candidate | 2.22.x | 3.13 | Cùng network lab, cùng collection | Phát hiện plugin/module regression. |
-| C3 — callback | 2.22.x | 3.13 | Host lab có secret giả | Kiểm tra masking, callback và logging. |
+| B1 — baseline | 2.21.x | 3.13 | Ubuntu lab with supported Python | Measure established behavior. |
+| C1 — candidate | 2.22.x | 3.13 | Same Ubuntu lab snapshot | Compare core changes. |
+| B2 — baseline | 2.21.x | 3.13 | Network lab + pinned collection | Compare `rendered`/`gathered` configs and connectivity. |
+| C2 — candidate | 2.22.x | 3.13 | Same network lab, same collection | Detect plugin/module regressions. |
+| C3 — callback | 2.22.x | 3.13 | Lab host with dummy secrets | Check masking, callbacks, and logging. |
 
-Đây là **kế hoạch test**, không phải kết quả test đã chạy. Cần bổ sung các tổ hợp OS/collection thực tế mà dự án cam kết hỗ trợ.
+This is a **test plan**, not executed test results. Add the real OS/collection combinations your project commits to supporting.
 
-**Điểm quan trọng:** tăng số lượng matrix cells không có ích nếu chúng dùng cùng image/host nhưng chỉ đổi nhãn. Mỗi ô phải xác nhận **phiên bản thật** của Ansible, Python, collection và OS.
+**Key point:** increasing matrix cells adds no value if they use the same image/host and only change labels. Each cell must verify the **real versions** of Ansible, Python, collections, and OS.
 
-### 6.2. Phụ thuộc collection không tự nâng theo core
+### 6.2. Collection dependencies do not auto-upgrade with core
 
-Một collection cài thủ công bằng `ansible-galaxy collection install` **không tự được nâng** chỉ vì `ansible-core` được nâng. Tùy cách cài đặt, nó còn có thể nằm ở path khác giữa venv, EE và tài khoản chạy CI.
+A collection installed manually via `ansible-galaxy collection install` **is not automatically upgraded** merely because `ansible-core` was upgraded. Depending on installation method, it may also sit at a different path across venvs, EEs, and CI accounts.
 
-Ví dụ file pin cho dự án:
+Example project pin file:
 
 ```yaml
 ---
@@ -276,7 +276,7 @@ collections:
     version: "2.1.0"
 ```
 
-Phiên bản trong ví dụ chỉ là một cách mô tả pin; **phải kiểm tra bản đó tồn tại, còn được hỗ trợ và có `requires_ansible` phù hợp** trước khi dùng. Khi chuyển sang collection phiên bản mới, đọc **changelog của chính collection**, không gộp thay đổi vào “nâng core” rồi bỏ qua.
+The version in the example only illustrates how to pin; **verify that version exists, is supported, and has a matching `requires_ansible`** before using it. When moving to a new collection version, read the **collection's own changelog**, rather than lumping changes into "core upgrade" and ignoring them.
 
 ```bash
 ansible-galaxy collection list
@@ -284,13 +284,13 @@ ansible-doc ansible.posix.sysctl
 ansible-galaxy collection install -r requirements.yml
 ```
 
-Trong môi trường CI/EE, pin trong một source of truth và xây lại image từ cấu hình đã review. Lưu image digest sau build; một tag mutable như `latest` không đủ để truy vết kết quả.
+In CI/EE environments, pin in a single source of truth and rebuild images from reviewed configuration. Record the image digest after build; a mutable tag like `latest` is insufficient for traceability.
 
-## 7. Thực hành lab: so sánh hai nhánh `ansible-core` mà không ghi đè môi trường
+## 7. Lab practice: comparing two `ansible-core` branches without overwriting the environment
 
-Để kiểm tra khả năng nạp playbook và hành vi với **core 2.21** và **2.22**, dùng hai virtual environment riêng trên Linux/WSL có **Python 3.13**. Bài lab chỉ dùng `ansible.builtin` và tạo một file trong `/tmp` trên **localhost của lab**, không yêu cầu credential production.
+To test playbook loading and behavior with **core 2.21** and **2.22**, use two separate virtual environments on Linux/WSL with **Python 3.13**. The lab uses only `ansible.builtin` and creates a file in `/tmp` on the **lab localhost**, requiring no production credentials.
 
-Cấu trúc:
+Structure:
 
 ```text
 ansible-upgrade-lab/
@@ -301,9 +301,9 @@ ansible-upgrade-lab/
 └── .venv-core-222/
 ```
 
-Các thư mục `.venv-*` là môi trường tạo cục bộ, **không commit vào Git**. Giữ file playbook và inventory giống hệt giữa hai lượt thử; dùng đường lệnh tuyệt đối/tương đối tới binary của từng venv thay vì để `PATH` chọn nhầm Ansible.
+The `.venv-*` directories are locally created environments; **do not commit them to Git**. Keep the playbook and inventory files identical across both runs; call the explicit relative/absolute path to each venv's binary instead of letting `PATH` pick the wrong Ansible.
 
-### 7.1. Tạo hai runtime riêng
+### 7.1. Create two separate runtimes
 
 ```bash
 python3.13 -m venv .venv-core-221
@@ -316,11 +316,11 @@ python3.13 -m venv .venv-core-222
 .venv-core-222/bin/ansible --version
 ```
 
-Đây là ví dụ chọn bản `.0` để người học thấy khác biệt giữa **hai nhánh**. Trong thực tế, nên dùng **patch cụ thể đã được đánh giá và công bố trong kế hoạch nâng cấp**, không mặc định bản `.0` là phiên bản đáng triển khai nhất. Nếu kho package nội bộ không có phiên bản được chọn, chọn bản patch đã được xác minh và ghi lại trong test matrix.
+This example picks `.0` releases so learners can see differences between **two branches**. In practice, use the **specific patch evaluated and published in the upgrade plan**, without assuming `.0` is the best release to deploy. If an internal package repository lacks the chosen version, select a verified patch and record it in the test matrix.
 
-**Không cài đè core 2.22 lên venv đang dùng production**. Hai venv riêng tránh kết quả bị nhiễm do nâng/hạ trực tiếp dependency giữa hai lần chạy. Nếu dùng EE, nên có **hai image có digest riêng** thay vì hai venv.
+**Do not overwrite core 2.22 onto a venv used for production.** Two separate venvs prevent cross-contamination from upgrading/downgrading dependencies in-place between runs. When using EEs, keep **two images with distinct digests** instead of two venvs.
 
-### 7.2. Inventory lab cục bộ
+### 7.2. Local lab inventory
 
 **`inventory.ini`**:
 
@@ -329,15 +329,15 @@ python3.13 -m venv .venv-core-222
 localhost ansible_connection=local
 ```
 
-Bằng `connection=local`, task chạy trên chính máy lab nơi gọi Ansible. Nếu gọi từ container EE, localhost nằm **trong container**, không phải host chạy Docker/Podman. Ví dụ này nhằm kiểm tra engine và builtin module trên môi trường dễ tái lập; không thay thế việc thử SSH, `become` hay collection trong một môi trường gần production.
+With `connection=local`, tasks run on the lab machine invoking Ansible. If invoked from an EE container, localhost is **inside the container**, not the host running Docker/Podman. This example tests the engine and builtin modules in a reproducible environment; it does not replace testing SSH, `become`, or collections in a production-like environment.
 
-### 7.3. Playbook cấu hình một tài nguyên đơn giản
+### 7.3. Playbook configuring a simple resource
 
 **`configure.yml`**:
 
 ```yaml
 ---
-- name: Kiểm tra hành vi core khi quản lý file lab
+- name: Test core behavior when managing a lab file
   hosts: lab
   gather_facts: false
 
@@ -346,51 +346,51 @@ Bằng `connection=local`, task chạy trên chính máy lab nơi gọi Ansible.
     banner_text: "Managed by Ansible upgrade lab"
 
   tasks:
-    - name: Tạo file banner và quyền truy cập khai báo
+    - name: Create banner file and declared permissions
       ansible.builtin.copy:
         dest: "{{ banner_path }}"
         content: "{{ banner_text }}\n"
         mode: "0644"
 ```
 
-Nếu host đã có banner đúng nội dung, lần chạy sau phải không có thay đổi cần thiết; nếu file bị sửa thủ công, Ansible sẽ hội tụ lại. Đây là hành vi phải xác minh, không chỉ tin vào `changed` của lượt đầu.
+If the host already has the banner with exact content, subsequent runs must report no changes needed; if the file is modified manually, Ansible will re-converge it. This behavior must be verified, rather than trusting `changed` on the first run alone.
 
-### 7.4. Playbook verify độc lập với implementation
+### 7.4. Independent verification playbook
 
 **`verify.yml`**:
 
 ```yaml
 ---
-- name: Kiểm chứng đầu ra của cả hai nhánh core
+- name: Verify output of both core branches
   hosts: lab
   gather_facts: false
 
   tasks:
-    - name: Đọc metadata banner
+    - name: Read banner metadata
       ansible.builtin.stat:
         path: /tmp/ansible-upgrade-banner.txt
       register: banner_stat
 
-    - name: Xác nhận banner là file thường với mode 0644
+    - name: Confirm banner is a regular file with mode 0644
       ansible.builtin.assert:
         that:
           - banner_stat.stat.exists | default(false)
           - banner_stat.stat.isreg | default(false)
           - banner_stat.stat.mode | default('') == '0644'
-        fail_msg: "Banner không tồn tại hoặc sai loại/mode"
+        fail_msg: "Banner does not exist or has wrong type/mode"
 
-    - name: Đọc nội dung banner tại nơi thực thi
+    - name: Read banner content at execution target
       ansible.builtin.slurp:
         src: /tmp/ansible-upgrade-banner.txt
       register: banner_content
 
-    - name: Kiểm tra nội dung đúng hợp đồng
+    - name: Check content matches contract
       ansible.builtin.assert:
         that:
           - (banner_content.content | b64decode) == 'Managed by Ansible upgrade lab\n'
-        fail_msg: "Nội dung file không đạt yêu cầu"
+        fail_msg: "File content does not meet requirements"
 
-    - name: Dự báo lần chạy lặp lại
+    - name: Predict repeated run
       ansible.builtin.copy:
         dest: /tmp/ansible-upgrade-banner.txt
         content: "Managed by Ansible upgrade lab\n"
@@ -398,30 +398,30 @@ Nếu host đã có banner đúng nội dung, lần chạy sau phải không có
       check_mode: true
       register: banner_idempotence
 
-    - name: Không có thay đổi không cần thiết khi chạy lại
+    - name: No unnecessary changes on rerun
       ansible.builtin.assert:
         that:
           - not banner_idempotence.changed
-        fail_msg: "File chưa hội tụ hoàn toàn"
+        fail_msg: "File has not fully converged"
 ```
 
-`stat`/`slurp` đọc file thật; `assert` xác nhận các điều kiện nghiệm thu đã định nghĩa. Dữ liệu kiểm tra ở `verify.yml` được viết độc lập với biến `banner_text` của `configure.yml`, giảm nguy cơ cả deploy và verify cùng đọc một giá trị sai rồi vẫn báo pass.
+`stat`/`slurp` read the real file; `assert` confirms defined acceptance conditions. Expected test data in `verify.yml` is written independently from the `banner_text` variable of `configure.yml`, reducing the risk of both deploy and verify reading the same wrong value and still passing.
 
-### 7.5. Thực hiện baseline rồi candidate
+### 7.5. Run baseline then candidate
 
 ```bash
-# Nhánh cũ - syntax
+# Old branch - syntax
 .venv-core-221/bin/ansible-playbook -i inventory.ini configure.yml --syntax-check
 .venv-core-221/bin/ansible-playbook -i inventory.ini verify.yml --syntax-check
 
-# Xác nhận phạm vi host, không suy luận từ tên playbook
+# Confirm host scope, do not infer from playbook name
 .venv-core-221/bin/ansible-playbook -i inventory.ini configure.yml --list-hosts
 
-# Nhánh cũ - chạy thật và xác nhận
+# Old branch - actual run and verification
 .venv-core-221/bin/ansible-playbook -i inventory.ini configure.yml
 .venv-core-221/bin/ansible-playbook -i inventory.ini verify.yml
 
-# Nhánh mới - syntax và chạy thật
+# New branch - syntax and actual run
 .venv-core-222/bin/ansible-playbook -i inventory.ini configure.yml --syntax-check
 .venv-core-222/bin/ansible-playbook -i inventory.ini verify.yml --syntax-check
 .venv-core-222/bin/ansible-playbook -i inventory.ini configure.yml --list-hosts
@@ -429,55 +429,55 @@ Nếu host đã có banner đúng nội dung, lần chạy sau phải không có
 .venv-core-222/bin/ansible-playbook -i inventory.ini configure.yml
 .venv-core-222/bin/ansible-playbook -i inventory.ini verify.yml
 
-# Lặp lại bằng nhánh mới, kiểm tra không phát sinh thay đổi ngoài dự kiến
+# Repeat with new branch, verify no unexpected changes
 .venv-core-222/bin/ansible-playbook -i inventory.ini configure.yml
 .venv-core-222/bin/ansible-playbook -i inventory.ini verify.yml
 ```
 
-**Giới hạn quan trọng của lab:** lượt baseline có thể tạo file, còn candidate chỉ thấy file đã đúng; vì vậy các lệnh này chủ yếu kiểm tra **compatibility và idempotency của trạng thái đã hội tụ**, **không phải phép đo benchmark tốc độ triển khai công bằng** và không so được đường “fresh install” của hai core.
+**Important lab limitation:** the baseline run may create the file while the candidate only sees the file already in the right state; therefore these commands mainly verify **compatibility and idempotency of an already-converged state**, **not a fair deployment speed benchmark**, nor do they compare the "fresh install" path of the two cores.
 
-Nếu muốn kiểm thử hai nhánh cùng **trạng thái ban đầu**, hãy tạo hai VM/container lab độc lập hoặc khôi phục **cùng snapshot** trước mỗi lượt. Khi đánh giá upgrade thật, cần chạy role/collection cùng inventory staging và kiểm tra đủ hậu điều kiện chứ không chỉ một file mẫu.
+If you want to test both branches from the **same initial state**, create two independent lab VMs/containers or restore the **same snapshot** before each run. When evaluating a real upgrade, run roles/collections against a staging inventory and check all post-conditions rather than just one sample file.
 
-### 7.6. So sánh kết quả hợp lý
+### 7.6. Meaningful result comparison
 
-| Điều cần so | Được coi là đạt khi… |
+| Aspect to compare | Considered passing when… |
 | --- | --- |
-| Syntax | Cả hai runtime nạp được playbook/collections cần thiết. |
-| Host selection | Cùng số host, cùng inventory, không lọt production. |
-| Correctness | Sau deploy, file/module/service đạt điều kiện nghiệm thu. |
-| Idempotency | Lần chạy tiếp theo không có thay đổi không cần thiết. |
-| Secrets | Chỉ dùng dữ liệu giả trong lab; callbacks/logs không lộ dữ liệu nhạy cảm. |
-| Warnings | Mọi deprecation mới được phân loại; có owner và deadline sửa. |
-| Stability | Không tăng `failed`/`unreachable`/timeout trong môi trường tương đương. |
+| Syntax | Both runtimes load required playbooks/collections. |
+| Host selection | Same host count, same inventory, no leakage into production. |
+| Correctness | After deploy, files/modules/services satisfy acceptance criteria. |
+| Idempotency | Subsequent run produces no unnecessary changes. |
+| Secrets | Only dummy data used in lab; callbacks/logs do not leak sensitive data. |
+| Warnings | Every new deprecation is triaged; has an owner and fix deadline. |
+| Stability | No increase in `failed`/`unreachable`/timeouts in equivalent environments. |
 
-Với playbook thực, nên thêm `ansible-lint` và Molecule/`ansible-test` phù hợp; kiểm tra nhiều OS, package, service, API và network devices. `--check --diff` hữu ích để dự báo thay đổi nhưng **không mô phỏng toàn bộ tác động**, đặc biệt khi có migration, handler, API hay job bất đồng bộ.
+For real playbooks, add `ansible-lint` and appropriate Molecule/`ansible-test` suites; test multiple OSes, packages, services, APIs, and network devices. `--check --diff` helps predict changes, yet **cannot simulate all effects**, especially with migrations, handlers, APIs, or async jobs.
 
-## 8. Quy trình nâng cấp thực tế theo từng chặng
+## 8. Phased real-world upgrade workflow
 
-Một quy trình an toàn nên tách rõ **chuẩn bị**, **kiểm chứng**, **thay runtime** và **rollback**:
+A safe workflow clearly separates **preparation**, **verification**, **runtime swap**, and **rollback**:
 
 ```mermaid
 flowchart TD
-    A["Kiểm kê version / host / collections / EE"] --> B["Đọc lifecycle + changelog + porting guide"]
-    B --> C{"Compatibility matrix đạt?"}
-    C -->|Không| D["Giải quyết Python / collection / OS trước"]
+    A["Inventory versions / hosts / collections / EE"] --> B["Read lifecycle + changelog + porting guide"]
+    B --> C{"Compatibility matrix satisfied?"}
+    C -->|No| D["Resolve Python / collection / OS first"]
     D --> C
-    C -->|Có| E["Build candidate trong venv/EE riêng"]
+    C -->|Yes| E["Build candidate in separate venv/EE"]
     E --> F["Syntax, lint, unit, integration, security tests"]
-    F --> G{"Hậu điều kiện và idempotency đạt?"}
-    G -->|Không| H["Sửa / giữ baseline"]
-    G -->|Có| I["Staging: full inventory, health và rollback rehearsal"]
-    I --> J{"Staging đạt tiêu chí?"}
-    J -->|Không| H
-    J -->|Có| K["Canary / batch production có phê duyệt"]
-    K --> L{"Health và drift đạt?"}
-    L -->|Không| M["Dừng rollout, khôi phục runtime đã duyệt"]
-    L -->|Có| N["Ghi nhận version, digest, kết quả và lịch bảo trì"]
+    F --> G{"Post-conditions and idempotency satisfied?"}
+    G -->|No| H["Fix / keep baseline"]
+    G -->|Yes| I["Staging: full inventory, health and rollback rehearsal"]
+    I --> J{"Staging meets criteria?"}
+    J -->|No| H
+    J -->|Yes| K["Approved production canary / batches"]
+    K --> L{"Health and drift acceptable?"}
+    L -->|No| M["Stop rollout, restore approved runtime"]
+    L -->|Yes| N["Record versions, digest, results, and maintenance schedule"]
 ```
 
-### Bước 1 — Chụp hiện trạng
+### Step 1 — Capture current state
 
-Trên **control node hoặc trong EE đang chạy thật**:
+On the **control node or inside the actual running EE**:
 
 ```bash
 ansible --version
@@ -486,9 +486,9 @@ ansible-galaxy collection list
 ansible-config dump --only-changed
 ```
 
-Các lệnh trên giúp biết runtime, nhưng chỉ chính xác khi chạy trong **đúng môi trường của job**. Nếu AWX chạy trong EE, `ansible --version` trên laptop không chứng minh phiên bản job AWX sử dụng. Với EE, lưu image digest; với Python venv, lưu package inventory, pin và nền tảng OS.
+These commands show the runtime, but are accurate only when executed in the **job's exact environment**. If AWX runs inside an EE, `ansible --version` on a laptop does not prove which version AWX jobs use. For EEs, record the image digest; for Python venvs, record package inventory, pins, and OS platform.
 
-Có thể ghi thông tin trong hồ sơ nâng cấp:
+Record details in an upgrade plan:
 
 ```yaml
 ---
@@ -503,131 +503,131 @@ upgrade_plan:
   rollback_asset: "baseline EE image retained in registry"
 ```
 
-Đây là **mẫu hồ sơ kế hoạch**, không phải Ansible config hoặc image có thật. Giữ thông tin này trong hệ thống change management/CI phù hợp; không đưa credential vào hồ sơ.
+This is a **plan record template**, not a real Ansible config or image. Keep this record in an appropriate change management/CI system; never put credentials in the record.
 
-### Bước 2 — Ghi bảng tương thích trước khi build
+### Step 2 — Document compatibility matrix before building
 
-Kiểm tra dải Python của core, dependencies Python/OS của collections, runtime trên managed nodes, đường SSH/WinRM/network_cli, API/hệ thống phụ thuộc và policy Controller. **Không cố “cho qua” một tổ hợp unsupported bằng cách tắt warning**.
+Check core's Python range, Python/OS dependencies of collections, runtimes on managed nodes, SSH/WinRM/network_cli paths, dependent APIs/systems, and Controller policies. **Do not try to "force through" an unsupported combination by suppressing warnings.**
 
-### Bước 3 — Xây runtime riêng và giữ baseline
+### Step 3 — Build a separate runtime and keep baseline
 
-- Với venv: tạo venv mới theo Python và bản core đã pin; không sửa venv production tại chỗ.
-- Với EE: build image candidate mới, lưu SBOM/manifest và image digest; không ghi đè tag mà job đang chạy nếu chưa kiểm tra.
-- Với community package: ghi cả phiên bản `ansible` lẫn core/collection thực tế.
-- Với Galaxy collection: ghi `requirements.yml` và xác minh `requires_ansible` của các collection đã chọn.
+- For venv: create a new venv with pinned Python and core; do not modify the production venv in-place.
+- For EE: build a new candidate image, save the SBOM/manifest and image digest; do not overwrite a tag currently used by running jobs before testing.
+- For community package: record both the `ansible` version and actual core/collection versions.
+- For Galaxy collections: record `requirements.yml` and verify `requires_ansible` for selected collections.
 
-### Bước 4 — Test chức năng và hành vi
+### Step 4 — Functional and behavioral testing
 
-Thực hiện ít nhất:
+Execute at minimum:
 
-1. `--syntax-check` trên các playbook dùng trong production.
-2. `ansible-lint` theo rule/profile đã được duyệt.
-3. Unit/integration tests cho custom plugins và roles.
-4. Converge trên staging, kiểm chứng file/package/service/API sau chạy.
-5. Idempotency khi chạy lại cùng input.
-6. Test mật khẩu Vault, callback logs, secret masking và `no_log` với dữ liệu giả.
-7. Kết nối SSH/WinRM/network_cli, quyền `become`, dynamic inventory và các host yếu/khác OS.
-8. Kiểm tra failure/rollback: một host unreachable, một task lỗi, một phiên bản collection không tương thích.
+1. `--syntax-check` on playbooks used in production.
+2. `ansible-lint` under an approved rules/profile.
+3. Unit/integration tests for custom plugins and roles.
+4. Converge on staging; verify files/packages/services/APIs after the run.
+5. Idempotency upon rerunning with identical inputs.
+6. Test Vault passwords, callback logs, secret masking, and `no_log` with dummy data.
+7. Test SSH/WinRM/network_cli connections, `become` privileges, dynamic inventory, and older/different OS hosts.
+8. Test failure/rollback: an unreachable host, a failed task, an incompatible collection version.
 
-**Không dùng exit code 0 làm bằng chứng duy nhất.** Job có thể chạy thành công nhưng config sai hoặc task cần thiết bị skip. Bài verify phải kiểm tra độc lập trạng thái thực.
+**Never use exit code 0 as the sole proof.** A job can succeed while configuring the wrong thing or skipping essential tasks. Verification tests must independently inspect real state.
 
-### Bước 5 — Rollout theo phạm vi
+### Step 5 — Scoped rollout
 
-Trong staging, chạy inventory tương đương production, dùng `--limit`/`serial` và số fork có kiểm soát, đo memory/CPU của EE và thông lượng. Ở production, bắt đầu từ canary và tiếp tục sau khi health/SLO đạt trong thời gian quan sát đã định.
+In staging, run against an inventory equivalent to production using controlled `--limit`/`serial` and forks, measuring EE memory/CPU and throughput. In production, start with a canary and proceed only after health/SLOs hold during a defined observation window.
 
-Không thay đồng thời core, toàn bộ collections, base OS và playbook lớn khi có thể tách từng bước. Nếu bắt buộc nâng đồng thời do support constraints, tăng phạm vi test và giữ bản phát hành đồng bộ có thể phục hồi.
+Avoid changing core, all collections, base OS, and major playbooks simultaneously when steps can be separated. If support constraints force upgrading multiple pieces together, expand test coverage and retain a synchronized, recoverable release.
 
-### Bước 6 — Rollback có điều kiện
+### Step 6 — Conditional rollback
 
-Rollback Ansible runtime có thể là trỏ job về **EE digest cũ**, chọn lại venv/automation worker cũ, hoặc khôi phục package versions đã pin. Tuy nhiên:
+Rolling back the Ansible runtime can mean pointing jobs back to the **old EE digest**, reselecting the old venv/automation worker, or restoring pinned package versions. However:
 
-- **Chuyển về engine cũ không tự hoàn tác** cấu hình mà engine mới đã thay đổi trên managed nodes.
-- Collection mới có thể đã tạo dữ liệu/schema/resource mà collection cũ không còn hiểu.
-- Secrets, API token, fact cache, host inventory và config đã đổi không tự quay về.
-- Một nâng cấp có migration của AWX/Controller hoặc database có thể không tương thích ngược; phải theo tài liệu sản phẩm và backup/restore riêng.
+- **Reverting to the old engine does not automatically undo** configuration changes applied by the new engine to managed nodes.
+- New collections may have created data/schemas/resources the old collection no longer understands.
+- Altered secrets, API tokens, fact caches, host inventories, and configs do not revert automatically.
+- Upgrades involving AWX/Controller or database migrations may not be backward compatible; follow product documentation and separate backup/restore procedures.
 
-Vì vậy, cần hai đường: **runtime rollback** (đưa Ansible controller về bản cũ) và **configuration/service recovery** (khôi phục trạng thái target hoặc ứng dụng) nếu playbook đã thay đổi hạ tầng thật.
+Therefore, prepare two paths: **runtime rollback** (returning the Ansible controller to the old version) and **configuration/service recovery** (restoring target or application state) if playbooks already changed real infrastructure.
 
-## 9. Đọc vòng đời theo hướng quản trị rủi ro bảo mật
+## 9. Reading lifecycles through a security risk management lens
 
-Số phiên bản không chỉ nói về tính năng. Một nhánh đã EOL có thể chứa lỗ hổng chưa được sửa; với Ansible, hậu quả ảnh hưởng tới việc lưu credential, kết nối SSH, WinRM/API và cấu hình hàng loạt máy.
+Version numbers do not just reflect features. An EOL branch can contain unpatched vulnerabilities; with Ansible, consequences affect credential storage, SSH connections, WinRM/API access, and mass host configuration.
 
-Dùng bảng theo dõi:
+Use a tracking table:
 
-| Hạng mục | Ví dụ cần ghi | Người chịu trách nhiệm |
+| Item | Example to record | Owner |
 | --- | --- | --- |
-| Mốc EOL của core/community | Phiên bản và tháng/ngày công bố trong support matrix. | Platform/DevOps. |
-| Rủi ro CVE | Bản vá có trong patch mới hay không? | Security + Platform. |
-| Phạm vi bị ảnh hưởng | EE nào, project nào, job template nào, bao nhiêu target. | Automation owner. |
-| Trở ngại tương thích | Python, collection, host OS, callback, custom plugin. | Owners của dependency. |
-| Ngày thử nghiệm | Kết quả syntax/integration/idempotency/security. | QA/DevOps. |
-| Kế hoạch triển khai | Staging, canary, maintenance window, approval. | Operations. |
-| Phục hồi | EE image cũ, snapshot và phương án kiểm chứng. | Incident/Operations. |
+| Core/community EOL milestone | Version and published month/date in support matrix. | Platform/DevOps. |
+| CVE exposure | Is the patch available in a newer release? | Security + Platform. |
+| Affected scope | Which EEs, projects, job templates, and how many targets. | Automation owner. |
+| Compatibility blockers | Python, collections, host OS, callbacks, custom plugins. | Dependency owners. |
+| Test date | Syntax/integration/idempotency/security results. | QA/DevOps. |
+| Deployment plan | Staging, canary, maintenance window, approval. | Operations. |
+| Recovery | Old EE image, snapshots, and verification method. | Incident/Operations. |
 
-**Không trì hoãn vô hạn** nâng cấp chỉ vì bản cũ vẫn chạy. Đồng thời, cũng **không nâng vội** một nhánh mới nếu controller Python, collections và quyền truy cập chưa đáp ứng yêu cầu. Chọn phiên bản được hỗ trợ **và** phù hợp thực tế, có thời hạn xử lý phần không tương thích.
+**Do not delay upgrades indefinitely** just because the old version still runs. At the same time, **do not rush to upgrade** to a new branch if controller Python, collections, and permissions do not yet meet requirements. Pick a supported version **that** fits reality, with a deadline to resolve incompatibilities.
 
-Một đợt nâng patch nhằm sửa CVE cũng cần đọc changelog patch, xác nhận dependencies, chạy regression và có đường rollback. Với sự cố bảo mật nghiêm trọng, thời gian kiểm thử có thể được điều chỉnh theo chính sách ứng cứu; không bỏ qua kiểm soát credential và tác động lên nhiều host.
+A patch upgrade aimed at fixing a CVE still requires reading the patch changelog, confirming dependencies, running regression tests, and preparing a rollback path. During critical security incidents, testing timelines may be adjusted per incident response policy; never bypass credential controls or multi-host blast-radius checks.
 
-## 10. Các tình huống lỗi nâng cấp thường gặp
+## 10. Common upgrade failure scenarios
 
-| Triệu chứng | Nơi xem đầu tiên | Hướng xử lý |
+| Symptom | Where to look first | How to handle |
 | --- | --- | --- |
-| Không cài được core mới bằng pip | Python controller ngoài dải hỗ trợ hoặc dependency conflict. | Đọc support matrix và yêu cầu Python; tạo venv/EE hợp lệ. |
-| `couldn't resolve module/action` | Collection bị thiếu, FQCN đổi, path khác. | `ansible-galaxy collection list`, changelog/porting guide của collection. |
-| Syntax pass nhưng task trả kết quả khác | Behavior change, module arg hoặc collection phiên bản mới. | So `before`/`after`, hậu điều kiện, module docs và changelog. |
-| Callback JSON parser lỗi khi nâng core 2.22 | Giá trị được masking đổi sang `$REDACTED$` hoặc schema do callback thay đổi. | Đọc porting guide, sửa callback/parser, test bằng secret giả. |
-| Controller chạy được nhưng module remote lỗi | Python target, `become`, package hoặc OS chưa hỗ trợ. | Đọc controller-vs-target support, kiểm tra interpreter trên managed node. |
-| Network playbook thay diff/lệnh | Collection/network OS hoặc resource model thay đổi. | `rendered`/`gathered`, backup và thử trên lab tương ứng. |
-| CI pass nhưng AWX job lỗi | EE image, mount, credentials hoặc phiên bản runtime khác. | So đúng image digest, inventory, project revision và job logs. |
-| Cùng version label nhưng hành vi khác | Tag EE được ghi đè, dependency version range hoặc Galaxy path khác. | Ghi image digest và dependencies thực tế; build reproducible. |
-| Warning deprecation kéo dài | Không có owner hoặc deadline trước phiên bản loại bỏ. | Chuyển warning thành backlog/test và chặn release gần removal. |
-| Rollback engine xong nhưng service vẫn lỗi | Config/data trên target đã bị sửa bởi version mới. | Điều tra thay đổi hạ tầng, dùng playbook khôi phục/snapshot theo chính sách. |
+| Cannot pip-install new core | Controller Python outside supported range or dependency conflict. | Check support matrix and Python requirements; build valid venv/EE. |
+| `couldn't resolve module/action` | Missing collection, changed FQCN, different path. | `ansible-galaxy collection list`, collection changelog/porting guide. |
+| Syntax passes yet task returns different result | Behavior change, module arg, or new collection version. | Compare `before`/`after`, post-conditions, module docs, and changelog. |
+| Callback JSON parser breaks on core 2.22 | Masked values changed to `$REDACTED$` or callback schema changed. | Read porting guide, fix callback/parser, test with dummy secrets. |
+| Controller runs yet remote module fails | Target Python, `become`, package, or unsupported OS. | Check controller-vs-target support, inspect interpreter on managed node. |
+| Network playbook changes diff/commands | Collection/network OS or resource model changed. | `rendered`/`gathered`, backup, and test in matching lab. |
+| CI passes yet AWX job fails | Different EE image, mounts, credentials, or runtime version. | Compare exact image digest, inventory, project revision, and job logs. |
+| Same version label yet different behavior | Overwritten EE tag, dependency version range, or different Galaxy path. | Record image digest and actual dependencies; build reproducibly. |
+| Lingering deprecation warnings | No owner or deadline before removal release. | Turn warnings into backlog/tests and block releases near removal. |
+| Engine rolled back yet service still broken | Target config/data already altered by new version. | Inspect infrastructure changes, run recovery playbook/snapshot per policy. |
 
-## 11. Những nhầm lẫn cần tránh
+## 11. Misconceptions to avoid
 
-**“Changelog chỉ có tính năng mới, không cần đọc nếu playbook cũ vẫn chạy.”** Không đúng. Changelog còn ghi bugfix, security fix, deprecation, thay đổi API và điều kiện phụ thuộc.
+**"Changelogs only list new features; no need to read if old playbooks still run."** False. Changelogs also document bug fixes, security fixes, deprecations, API changes, and dependency requirements.
 
-**“Porting guide của core đã bao phủ mọi collection.”** Không đúng. Collections có vòng đời, changelog và `requires_ansible` riêng; package cộng đồng còn kết hợp nhiều collection.
+**"The core porting guide covers every collection."** False. Collections have separate lifecycles, changelogs, and `requires_ansible`; the community package bundles many collections.
 
-**“Cài gói `ansible` 15 tương đương cài `ansible-core` 15.”** Không đúng. Ansible 15 dựa trên core 2.22 ở thời điểm tham chiếu.
+**"Installing package `ansible` 15 is the same as installing `ansible-core` 15."** False. Ansible 15 is based on core 2.22 at the reference date.
 
-**“Python trong EE mới là đủ, managed nodes không cần kiểm tra.”** Không đúng. Module chạy qua SSH trên Linux target thường cần Python tương thích ở target.
+**"Upgrading Python in the new EE is enough; managed nodes don't need checking."** False. Modules running over SSH on Linux targets usually require compatible Python on the target.
 
-**“Bản cũ còn chạy thì chắc chắn còn nhận bản vá.”** Không đúng. Sau EOL, phần mềm có thể chạy nhưng không được cộng đồng bảo trì.
+**"If an old version still runs, it still receives patches."** False. After EOL, software may keep running without community maintenance.
 
-**“Nâng core tự nâng collection đã cài thủ công.”** Không đúng. Cần quản lý Galaxy requirements và kiểm tra phiên bản thực trong đúng runtime.
+**"Upgrading core automatically upgrades manually installed collections."** False. Manage Galaxy requirements and verify actual versions in the exact runtime.
 
-**“Chỉ cần `--syntax-check` là có thể rollout.”** Không đúng. Syntax không kiểm chứng kết nối, idempotency, hậu điều kiện, health dịch vụ hay callback.
+**"Only `--syntax-check` is needed before rollout."** False. Syntax checking does not verify connectivity, idempotency, post-conditions, service health, or callbacks.
 
-**“Rollback EE image sẽ hoàn tác mọi thay đổi trên host.”** Không đúng. Đó là rollback môi trường điều khiển, không phải phục hồi dữ liệu/cấu hình đã ghi.
+**"Rolling back the EE image reverts all changes on hosts."** False. That rolls back the control environment, not data/configurations already written.
 
-**“Bản mới luôn an toàn hơn chỉ vì mới nhất.”** Không đủ cơ sở. Phải xét security maintenance và compatibility của toàn stack; khi bản mới cần nâng Python/OS, có thể phải làm từng chặng.
+**"The newest version is always safer just because it is newest."** Insufficient basis. Consider security maintenance and full-stack compatibility; when a new release requires Python/OS upgrades, phased transitions may be needed.
 
-## 12. Checklist trước khi phê duyệt nâng cấp
+## 12. Checklist before approving an upgrade
 
-- [ ] Biết rõ nâng **`ansible-core`**, gói `ansible`, collection, role, Python, EE hay platform nào.
-- [ ] Ghi chính xác phiên bản baseline và candidate, gồm patch, Git revision và EE image digest.
-- [ ] Đọc changelog trong **toàn bộ khoảng phiên bản** sẽ đi qua, không chỉ bản cuối.
-- [ ] Đọc đúng core/package/collection **porting guide** và liệt kê breaking changes.
-- [ ] Kiểm tra deprecations, ngày removal, thay đổi FQCN/module/parameter và custom plugin API.
-- [ ] Xem vòng đời **GA/critical/security/EOL** của các nhánh trước khi quyết định.
-- [ ] Xác minh Python **control node** và Python **managed node** là hai yêu cầu khác nhau.
-- [ ] Kiểm tra collection `requires_ansible`, system libs, network OS/PowerShell và phụ thuộc target.
-- [ ] Không dùng version ranges/tag mutable không kiểm soát nếu cần reproducibility.
-- [ ] Có test syntax, lint, integration, converge, verify, idempotency và failure/rollback.
-- [ ] Với core 2.22+, test callback/log/parser/secret masking bằng dữ liệu giả.
-- [ ] Inventory, Vault IDs, credentials, permission và network routes được giữ đúng phạm vi.
-- [ ] Có môi trường staging và canary đại diện, bao gồm các OS/host quan trọng.
-- [ ] Có baseline runtime còn được lưu, cùng quy trình khôi phục **trạng thái target** nếu cần.
-- [ ] Có owner xử lý từng điểm không tương thích và quyết định GO/HOLD/REJECT rõ ràng.
-- [ ] Ghi lại kết quả test, artifacts đã che secret và thông tin phiên bản triển khai thực tế.
+- [ ] Clearly know whether you are upgrading **`ansible-core`**, the `ansible` package, a collection, role, Python, EE, or platform.
+- [ ] Recorded exact baseline and candidate versions, including patch, Git revision, and EE image digest.
+- [ ] Read changelogs across the **entire version span** traversed, not only the final release.
+- [ ] Read the right core/package/collection **porting guide** and listed breaking changes.
+- [ ] Checked deprecations, removal dates, FQCN/module/parameter changes, and custom plugin APIs.
+- [ ] Reviewed **GA/critical/security/EOL** lifecycle phases of branches before deciding.
+- [ ] Verified that **control node** Python and **managed node** Python are separate requirements.
+- [ ] Checked collection `requires_ansible`, system libs, network OS/PowerShell, and target dependencies.
+- [ ] Avoided uncontrolled version ranges/mutable tags where reproducibility is required.
+- [ ] Prepared syntax, lint, integration, converge, verify, idempotency, and failure/rollback tests.
+- [ ] For core 2.22+, tested callbacks/logs/parsers/secret masking with dummy data.
+- [ ] Kept inventory, Vault IDs, credentials, permissions, and network routes properly scoped.
+- [ ] Maintained representative staging and canary environments, including key OSes/hosts.
+- [ ] Retained the baseline runtime along with a target-state recovery procedure if needed.
+- [ ] Assigned owners for incompatibilities and clear GO/HOLD/REJECT criteria.
+- [ ] Recorded test results, secret-redacted artifacts, and actual deployed version info.
 
-**Kết luận:** nâng cấp Ansible an toàn bắt đầu bằng **đọc đúng tài liệu cho đúng thành phần**. Changelog cho biết điều gì đã thay đổi; porting guide chỉ ra điều gì cần sửa; vòng đời hỗ trợ cho biết khi nào phải nâng và những môi trường nào còn được bảo trì. Khi những nguồn này được chuyển thành **ma trận tương thích, bài kiểm chứng hành vi, kế hoạch triển khai theo đợt và phương án khôi phục**, đội DevOps mới có cơ sở nâng cấp engine, collections và execution environments mà không làm giảm độ nhất quán của hạ tầng.
+**Conclusion:** safe Ansible upgrades begin with **reading the right documentation for the right component**. The changelog tells you what changed; the porting guide shows what must be fixed; the support lifecycle tells you when you must upgrade and which environments remain maintained. When these sources are translated into a **compatibility matrix, behavioral verification tests, phased rollout plan, and recovery procedure**, the DevOps team has a solid foundation to upgrade the engine, collections, and execution environments without compromising infrastructure consistency.
 
-### Tài liệu chính thức
+### Official documentation
 
 - [Ansible — Releases and maintenance: core/community lifecycle, support matrix](https://docs.ansible.com/projects/ansible/latest/reference_appendices/release_and_maintenance.html)
-- [Ansible — ansible-core 2.22 changelog, gồm các bản patch](https://github.com/ansible/ansible/blob/stable-2.22/changelogs/CHANGELOG-v2.22.rst)
+- [Ansible — ansible-core 2.22 changelog, including patch releases](https://github.com/ansible/ansible/blob/stable-2.22/changelogs/CHANGELOG-v2.22.rst)
 - [Ansible — Community Ansible 15 changelog](https://github.com/ansible-community/ansible-build-data/blob/main/15/CHANGELOG-v15.md)
 - [Ansible — Ansible Core Porting Guides](https://docs.ansible.com/projects/ansible/latest/porting_guides/core_porting_guides.html)
 - [Ansible — ansible-core 2.22 Porting Guide](https://docs.ansible.com/projects/ansible-core/2.22/porting_guides/porting_guide_core_2.22.html)

@@ -1,37 +1,37 @@
-# Tổ chức dự án Java, cấu hình kết nối và dữ liệu thực hành
+# Organizing the Java Project, Connection Configuration, and Practice Data
 
-Một bài thực hành Kafka cần có môi trường broker chạy ổn định, một ứng dụng Java kết nối được đến broker, cấu hình producer/consumer nhất quán và dữ liệu mẫu đủ rõ để quan sát luồng sự kiện. Bài này dựng môi trường Kafka cục bộ bằng Docker Compose ở chế độ KRaft một node, tổ chức một dự án Spring Boot, cấu hình kết nối và tạo topic `orders.created` để gửi, nhận sự kiện đơn hàng.
+A Kafka lab requires a stably running broker environment, a Java application that can connect to the broker, consistent producer/consumer configuration, and clear sample data to observe the event flow. This lesson sets up a local Kafka environment with Docker Compose in single-node KRaft mode, organizes a Spring Boot project, configures connectivity, and creates the `orders.created` topic to produce and consume order events.
 
-Môi trường một node phù hợp cho học tập và phát triển trên máy cá nhân. Nó giúp người học thử producer, consumer, partition, consumer group và offset mà không cần dựng nhiều máy chủ. Cấu hình này không đại diện cho cụm production có replication và khả năng chịu lỗi.
+A single-node environment is suitable for learning and development on a personal machine. It lets learners test producers, consumers, partitions, consumer groups, and offsets without provisioning multiple servers. This configuration does not represent a production cluster with replication and fault tolerance.
 
-Sau khi hoàn thành, người học có thể:
+After completing this lesson, learners will be able to:
 
-- Khởi động và kiểm tra broker Kafka cục bộ.
-- Phân biệt địa chỉ kết nối từ ứng dụng chạy trên máy host và ứng dụng chạy trong Docker network.
-- Tổ chức mã nguồn Java/Spring Kafka theo vai trò cấu hình, event, producer, consumer và API.
-- Khai báo topic với số partition và replication factor phù hợp môi trường lab.
-- Gửi dữ liệu JSON mẫu và xác nhận consumer nhận đúng key, payload, partition và offset.
-- Dọn môi trường thực hành mà hiểu rõ dữ liệu nào sẽ bị xóa.
+- Start and verify a local Kafka broker.
+- Distinguish connection addresses used from host-machine applications versus applications inside a Docker network.
+- Organize Java/Spring Kafka source code by configuration, event, producer, consumer, and API roles.
+- Declare a topic with a partition count and replication factor suited to a lab environment.
+- Send sample JSON payloads and confirm the consumer receives the right key, payload, partition, and offset.
+- Clean up the practice environment while understanding which data will be deleted.
 
-## 1. Chuẩn bị công cụ
+## 1. Preparing Tools
 
-Chuẩn bị các thành phần sau:
+Prepare the following components:
 
-| Công cụ | Mục đích | Kiểm tra |
+| Tool | Purpose | Verification |
 |---|---|---|
-| JDK 17 trở lên | Biên dịch và chạy ứng dụng Spring Boot 3 | `java -version` |
-| Maven hoặc Maven Wrapper | Quản lý dependency và chạy ứng dụng | `mvn -version` hoặc kiểm tra `mvnw.cmd` |
-| Docker Desktop có Docker Compose | Chạy broker Kafka trong container | `docker version` và `docker compose version` |
-| IDE hỗ trợ Java | Viết, chạy và debug ứng dụng | Mở được project Maven |
-| Terminal | Chạy lệnh Docker và Kafka CLI | PowerShell, Windows Terminal hoặc shell tương đương |
+| JDK 17 or higher | Compile and run the Spring Boot 3 application | `java -version` |
+| Maven or Maven Wrapper | Manage dependencies and run the application | `mvn -version` or check `mvnw.cmd` |
+| Docker Desktop with Docker Compose | Run the Kafka broker in a container | `docker version` and `docker compose version` |
+| Java-capable IDE | Write, run, and debug the application | Opens the Maven project |
+| Terminal | Run Docker and Kafka CLI commands | PowerShell, Windows Terminal, or an equivalent shell |
 
-Đảm bảo cổng `9092` trên máy host chưa bị một dịch vụ khác chiếm. Cổng `9093` được dùng cho controller KRaft bên trong container; ứng dụng Java không kết nối trực tiếp vào cổng controller này. Nếu máy đã có Kafka chạy trên `9092`, hãy dừng dịch vụ đó hoặc điều chỉnh đồng bộ cổng host trong Compose và địa chỉ bootstrap của ứng dụng.
+Ensure port `9092` on the host machine is not occupied by another service. Port `9093` is used for the KRaft controller inside the container; Java applications do not connect directly to this controller port. If the machine already has Kafka running on `9092`, stop that service or update both the Compose host port and the application bootstrap address consistently.
 
-Trong bài, các lệnh Docker được viết theo cú pháp dùng được trong PowerShell hiện đại. Nếu dùng Linux hoặc macOS, lệnh Maven Wrapper tương ứng là `./mvnw` thay cho `mvnw.cmd`.
+In this lesson, Docker commands are written in syntax compatible with modern PowerShell. On Linux or macOS, the corresponding Maven Wrapper command is `./mvnw` instead of `mvnw.cmd`.
 
-## 2. Khởi động Kafka cục bộ bằng Docker Compose
+## 2. Starting Local Kafka with Docker Compose
 
-Tạo thư mục làm việc, ví dụ `kafka-lab`, rồi tạo file `compose.yaml` ở thư mục gốc. Cấu hình sử dụng Kafka ở chế độ KRaft kết hợp broker và controller trên một node. Hai listener phục vụ hai kiểu client: ứng dụng chạy trên máy host dùng `localhost:9092`; ứng dụng chạy trong cùng Docker network dùng `kafka:29092`.
+Create a working directory, such as `kafka-lab`, then create `compose.yaml` at the root. The configuration runs Kafka in KRaft mode combining broker and controller on one node. Two listeners serve two client types: host applications use `localhost:9092`; applications on the same Docker network use `kafka:29092`.
 
 ```yaml
 services:
@@ -63,39 +63,39 @@ volumes:
   kafka_data:
 ```
 
-Các thiết lập đáng chú ý:
+Notable settings:
 
-- `KAFKA_PROCESS_ROLES=broker,controller` chạy cả hai vai trò trên cùng một node theo KRaft.
-- `KAFKA_LISTENERS` khai báo các địa chỉ mà tiến trình Kafka lắng nghe. `PLAINTEXT` dành cho ứng dụng chạy trên host, `DOCKER` dành cho container khác trong cùng network, còn `CONTROLLER` phục vụ điều phối metadata của KRaft.
-- `KAFKA_ADVERTISED_LISTENERS` là địa chỉ broker công bố cho client sau khi kết nối bootstrap. Địa chỉ này phải truy cập được từ chính môi trường chạy client.
-- `KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR` và các thiết lập transaction được đặt bằng `1` vì lab chỉ có một broker.
-- Volume `kafka_data` giữ dữ liệu Kafka qua lần dừng và khởi động lại container.
-- Tắt tự tạo topic để bài thực hành tạo topic có chủ đích và kiểm tra cấu hình trước khi gửi dữ liệu.
+- `KAFKA_PROCESS_ROLES=broker,controller` runs both roles on the same node under KRaft.
+- `KAFKA_LISTENERS` declares the addresses the Kafka process listens on. `PLAINTEXT` serves host applications, `DOCKER` serves other containers on the same network, and `CONTROLLER` handles KRaft metadata coordination.
+- `KAFKA_ADVERTISED_LISTENERS` specifies the addresses the broker publishes to clients after bootstrap connection. These addresses must be reachable from the client's actual runtime environment.
+- `KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR` and transaction settings are set to `1` because the lab has only one broker.
+- Volume `kafka_data` preserves Kafka data across container stops and restarts.
+- Automatic topic creation is disabled so the lab creates topics explicitly and verifies configurations before sending data.
 
-Khởi động dịch vụ tại thư mục chứa `compose.yaml`:
+Start the service from the directory containing `compose.yaml`:
 
 ```powershell
 docker compose up -d
 docker compose ps
 ```
 
-Xem log khởi động khi cần:
+Inspect startup logs if needed:
 
 ```powershell
 docker compose logs -f kafka
 ```
 
-Khi broker đã sẵn sàng, lệnh `docker compose ps` cho thấy container đang chạy. Có thể kiểm tra broker trả lời metadata request bằng Kafka CLI:
+Once the broker is ready, `docker compose ps` shows the container running. You can test that the broker responds to metadata requests using the Kafka CLI:
 
 ```powershell
 docker exec kafka-lab /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092
 ```
 
-Nếu lệnh chưa kết nối được ngay sau khi `up -d`, xem log và đợi broker hoàn tất khởi động rồi thử lại. Trạng thái container `running` chỉ cho biết tiến trình còn chạy, chưa luôn đồng nghĩa broker đã sẵn sàng nhận request.
+If the command fails right after `up -d`, check the logs, wait for the broker to finish starting, and try again. A container state of `running` only indicates the process is alive, not necessarily that the broker is ready to handle requests.
 
-## 3. Tổ chức dự án Java
+## 3. Organizing the Java Project
 
-Tách phần kết nối và cấu hình Kafka khỏi mã xử lý nghiệp vụ giúp ứng dụng dễ đọc, kiểm thử và mở rộng. Một cấu trúc Maven đơn giản cho bài lab:
+Separating Kafka connection and configuration from business processing makes the application easier to read, test, and extend. A simple Maven layout for the lab:
 
 ```text
 kafka-lab/
@@ -122,19 +122,19 @@ kafka-lab/
         └── java/com/example/kafkalab/
 ```
 
-Vai trò của từng phần:
+Role of each part:
 
-| Thành phần | Trách nhiệm |
+| Component | Responsibility |
 |---|---|
-| `config` | Khai báo topic và các cấu hình dùng chung |
-| `event` | Định nghĩa cấu trúc sự kiện trao đổi qua Kafka |
-| `producer` | Đóng gói thao tác gửi sự kiện |
-| `consumer` | Nhận và xử lý sự kiện từ topic |
-| `api` | Cung cấp điểm gọi thử từ HTTP để phát sự kiện |
-| `application.yml` | Cấu hình kết nối, serializer và consumer group |
-| `compose.yaml` | Khởi động broker dùng trong môi trường lab |
+| `config` | Declares topics and shared configuration |
+| `event` | Defines event structures exchanged over Kafka |
+| `producer` | Encapsulates event publishing logic |
+| `consumer` | Receives and processes events from topics |
+| `api` | Exposes an HTTP test endpoint to trigger events |
+| `application.yml` | Configures connectivity, serializers, and consumer group |
+| `compose.yaml` | Starts the broker used in the lab environment |
 
-Lớp khởi động đặt ở package gốc để Spring component scan nhận được các package con:
+Place the startup class in the root package so Spring component scanning picks up subpackages:
 
 `KafkaLabApplication.java`:
 
@@ -152,7 +152,7 @@ public class KafkaLabApplication {
 }
 ```
 
-Tạo project Spring Boot với phiên bản Spring Boot 3.x và JDK 17 trở lên. Dùng dependency management do Spring Boot cung cấp để các thư viện Spring Kafka và Kafka client có phiên bản tương thích. Các dependency cần có trong `pom.xml`:
+Create a Spring Boot project with Spring Boot 3.x and JDK 17 or higher. Use Spring Boot's dependency management so Spring Kafka and Kafka client libraries have compatible versions. Required dependencies in `pom.xml`:
 
 ```xml
 <dependencies>
@@ -181,11 +181,11 @@ Tạo project Spring Boot với phiên bản Spring Boot 3.x và JDK 17 trở l�
 </dependencies>
 ```
 
-Nếu project đã có parent hoặc BOM Spring Boot, không cần tự đặt version riêng cho từng dependency được quản lý. Tránh nâng riêng `kafka-clients` hoặc `spring-kafka` khi chưa kiểm tra ma trận tương thích của phiên bản Spring Boot đang dùng.
+If the project uses the Spring Boot parent or BOM, do not declare explicit versions on managed dependencies. Avoid upgrading `kafka-clients` or `spring-kafka` independently without checking the compatibility matrix for your Spring Boot version.
 
-## 4. Cấu hình địa chỉ kết nối và serializer
+## 4. Configuring Connection Addresses and Serializers
 
-Tạo `src/main/resources/application.yml`:
+Create `src/main/resources/application.yml`:
 
 ```yaml
 server:
@@ -210,17 +210,17 @@ spring:
         spring.json.use.type.headers: false
 ```
 
-`bootstrap-servers` là địa chỉ dùng để khởi đầu kết nối và lấy metadata của cluster. Giá trị mặc định `localhost:9092` phù hợp khi Spring Boot chạy trực tiếp trên máy host. Có thể thay bằng biến môi trường `KAFKA_BOOTSTRAP_SERVERS` khi chạy ở môi trường khác.
+`bootstrap-servers` is the address used to initiate connections and fetch cluster metadata. The default `localhost:9092` works when Spring Boot runs directly on the host machine. It can be overridden via the `KAFKA_BOOTSTRAP_SERVERS` environment variable in other environments.
 
-Nếu Spring Boot cũng chạy trong Docker Compose cùng network với broker, đặt biến môi trường thành `kafka:29092`. Không đặt `localhost:9092` cho ứng dụng nằm trong container: `localhost` khi đó trỏ về chính container ứng dụng, không phải container Kafka. Tương tự, broker không nên quảng bá địa chỉ chỉ có thể truy cập từ một môi trường khác với client.
+If Spring Boot also runs inside Docker Compose on the same network as the broker, set the environment variable to `kafka:29092`. Never configure `localhost:9092` for an application inside a container: `localhost` points to the application container itself, not the Kafka container. Likewise, the broker should not advertise an address reachable only from a different environment than the client.
 
-Producer dùng `StringSerializer` cho key để mã đơn hàng được dùng làm partition key, và `JsonSerializer` cho event. Consumer dùng `JsonDeserializer` với kiểu mặc định là `OrderCreatedEvent`; `trusted.packages` giới hạn package được phép deserialize. Cấu hình `use.type.headers: false` giúp consumer dựa vào kiểu mặc định đã khai báo thay vì yêu cầu type header trong record. Trong hệ thống nhiều loại event, cần thiết kế type mapping hoặc schema rõ ràng thay vì ép mọi payload về một lớp.
+The producer uses `StringSerializer` for keys so the order ID serves as the partition key, and `JsonSerializer` for events. The consumer uses `JsonDeserializer` with default type `OrderCreatedEvent`; `trusted.packages` restricts packages allowed for deserialization. Setting `use.type.headers: false` makes the consumer rely on the declared default type rather than requiring type headers in records. In systems with multiple event types, design explicit type mappings or schemas instead of forcing every payload into one class.
 
-`auto-offset-reset: earliest` chỉ có hiệu lực khi group chưa có committed offset hợp lệ hoặc offset đã lưu không còn trong log. Nó không tự reset một group đã chạy về đầu topic.
+`auto-offset-reset: earliest` only takes effect when the group has no valid committed offset or the saved offset is no longer in the log. It does not reset an active group back to the beginning of the topic.
 
-## 5. Khai báo topic và mô hình dữ liệu
+## 5. Declaring the Topic and Data Model
 
-Tạo package `event` và định nghĩa một sự kiện đơn hàng. Một event nên có định danh riêng để consumer có thể phát hiện xử lý trùng, mã thực thể nghiệp vụ làm key, dữ liệu cần thiết cho bên nhận và thời điểm phát sinh.
+Create the `event` package and define an order event. An event should have its own unique ID so consumers can detect duplicate processing, a business entity ID as the key, necessary payload fields for downstream consumers, and an occurrence timestamp.
 
 `OrderCreatedEvent.java`:
 
@@ -240,7 +240,7 @@ public record OrderCreatedEvent(
 }
 ```
 
-Tạo topic `orders.created` có ba partition và replication factor bằng một cho môi trường một broker. Đặt retention bảy ngày để có đủ thời gian thực hành đọc lại dữ liệu:
+Create the `orders.created` topic with three partitions and a replication factor of one for a single-broker environment. Set a seven-day retention to leave plenty of time to practice replaying data:
 
 `KafkaTopicConfig.java`:
 
@@ -267,11 +267,11 @@ public class KafkaTopicConfig {
 }
 ```
 
-Spring Boot tự cấu hình Kafka admin từ `spring.kafka.bootstrap-servers` và dùng bean `NewTopic` để tạo topic khi ứng dụng khởi động. Nếu topic đã tồn tại, Kafka admin không tự ý thay đổi mọi cấu hình hiện hữu chỉ vì bean khai báo khác; hãy kiểm tra topic bằng CLI và chủ động alter khi cần. Với môi trường nhiều broker, replication factor phải nhỏ hơn hoặc bằng số broker khả dụng và được thiết kế theo yêu cầu chịu lỗi. Không dùng replication factor `1` của bài lab làm cấu hình production.
+Spring Boot auto-configures KafkaAdmin from `spring.kafka.bootstrap-servers` and uses `NewTopic` beans to create topics at startup. If the topic already exists, KafkaAdmin will not arbitrarily alter all existing settings just because the bean declaration changed; inspect the topic via CLI and alter explicitly when needed. In multi-broker environments, the replication factor must be less than or equal to the available brokers and designed for fault tolerance. Do not use the lab's replication factor of `1` in production.
 
-## 6. Viết producer và consumer
+## 6. Writing the Producer and Consumer
 
-Producer gửi event vào topic `orders.created`, dùng `orderId` làm key. Các sự kiện của cùng một đơn hàng vì thế được định tuyến theo cùng key trong điều kiện partitioner và số partition không thay đổi.
+The producer sends events to topic `orders.created`, using `orderId` as the key. Events for the same order are therefore routed consistently by key as long as the partitioner and partition count remain unchanged.
 
 `OrderEventPublisher.java`:
 
@@ -302,7 +302,7 @@ public class OrderEventPublisher {
 }
 ```
 
-Consumer lắng nghe cùng topic. Log key, partition và offset để quan sát cách Kafka phân phối record:
+The consumer listens to the same topic. Log the key, partition, and offset to observe how Kafka distributes records:
 
 `OrderCreatedListener.java`:
 
@@ -334,11 +334,11 @@ public class OrderCreatedListener {
 }
 ```
 
-Group ID `orders-lab` được lấy từ cấu hình consumer. Nếu chạy hai instance của ứng dụng với cùng group ID, Kafka chia các partition giữa hai instance. Nếu muốn một ứng dụng phân tích đọc độc lập toàn bộ sự kiện, ứng dụng đó cần một group ID riêng.
+Group ID `orders-lab` comes from consumer configuration. If you run two application instances with the same group ID, Kafka divides partitions between the two instances. If you want an analytics application to independently read all events, that application needs its own group ID.
 
-## 7. Tạo endpoint gửi dữ liệu mẫu
+## 7. Creating an Endpoint to Send Sample Data
 
-Để phát event mà không phải viết một chương trình producer riêng, tạo request nhận thông tin đơn hàng qua HTTP.
+To emit events without writing a standalone producer program, create an HTTP endpoint accepting order requests.
 
 `CreateOrderRequest.java`:
 
@@ -404,41 +404,41 @@ public class OrderEventController {
 }
 ```
 
-Endpoint trả HTTP `202 Accepted` sau khi future gửi Kafka hoàn tất thành công. Nếu gửi thất bại, future hoàn tất exceptional và Spring MVC trả lỗi thay vì báo đã nhận thành công. Ở ứng dụng nghiệp vụ, cần chuẩn hóa cách ánh xạ lỗi, timeout và correlation ID theo API contract.
+The endpoint returns HTTP `202 Accepted` once the Kafka send future completes successfully. If sending fails, the future completes exceptionally and Spring MVC returns an error instead of reporting acceptance. In business applications, standardize error mapping, timeouts, and correlation IDs according to your API contract.
 
-## 8. Tạo topic và kiểm tra bằng Kafka CLI
+## 8. Creating and Inspecting the Topic via Kafka CLI
 
-Có thể để Spring Kafka tạo topic từ bean `NewTopic` khi ứng dụng khởi động. Để luyện thao tác quản trị độc lập, hãy tạo topic bằng CLI trước khi chạy ứng dụng. Nếu topic đã được Spring tạo, dùng lệnh `--describe` để kiểm tra thay vì tạo lại.
+You can let Spring Kafka create the topic from the `NewTopic` bean at application startup. To practice administrative operations independently, create the topic via CLI before starting the application. If Spring already created the topic, use `--describe` to inspect it rather than recreating it.
 
 ```powershell
 docker exec kafka-lab /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --create --if-not-exists --topic orders.created --partitions 3 --replication-factor 1
 ```
 
-Xem số partition, leader và replica:
+Inspect partition count, leader, and replicas:
 
 ```powershell
 docker exec kafka-lab /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe --topic orders.created
 ```
 
-Kết quả cần thể hiện topic `orders.created` có ba partition. Vì cluster chỉ có một broker nên replica của mỗi partition đều nằm trên broker đó. Điều này giúp kiểm tra luồng dữ liệu nhưng không chứng minh khả năng chịu lỗi khi broker dừng.
+The output should show that topic `orders.created` has three partitions. Because the cluster has only one broker, every partition's replica resides on that broker. This validates the data flow but does not demonstrate fault tolerance when a broker stops.
 
-Để quan sát record bằng console consumer, mở một terminal riêng:
+To observe records with the console consumer, open a separate terminal:
 
 ```powershell
 docker exec -it kafka-lab /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 --topic orders.created --from-beginning --property print.key=true --property print.partition=true --property print.offset=true
 ```
 
-Console consumer hiển thị value cùng key, partition và offset. Vì nó đọc raw JSON, có thể dùng để kiểm tra payload ngay cả khi ứng dụng Spring Boot không chạy.
+The console consumer displays the value along with the key, partition, and offset. Because it reads raw JSON, it can inspect payloads even when the Spring Boot application is stopped.
 
-## 9. Gửi dữ liệu thực hành
+## 9. Sending Practice Data
 
-Khởi động Spring Boot từ thư mục dự án:
+Start Spring Boot from the project directory:
 
 ```powershell
 .\mvnw.cmd spring-boot:run
 ```
 
-Khi ứng dụng đã khởi động, gửi request tạo đơn hàng bằng PowerShell:
+Once the application has started, send an order creation request with PowerShell:
 
 ```powershell
 $body = @{
@@ -454,91 +454,91 @@ Invoke-RestMethod `
     -Body $body
 ```
 
-Consumer trong ứng dụng sẽ ghi log tương tự:
+The consumer in the application will log a line similar to:
 
 ```text
 Received eventId=..., orderId=ORD-1001, key=ORD-1001, partition=1, offset=0
 ```
 
-Partition và offset cụ thể phụ thuộc trạng thái topic tại thời điểm gửi. Khi gửi thêm các event có cùng `orderId`, chúng sẽ được định tuyến đến cùng partition trong cấu hình hiện tại. Thử gửi các đơn hàng khác nhau để quan sát chúng có thể nằm ở partition khác.
+Exact partition and offset depend on topic state at send time. When sending additional events with the same `orderId`, they will be routed to the same partition under the current configuration. Try sending different order IDs to observe them landing on different partitions.
 
-Có thể gửi trực tiếp JSON bằng console producer để kiểm tra broker mà không cần chạy REST API. Mở terminal:
+You can also send JSON directly using the console producer to test the broker without running the REST API. Open a terminal:
 
 ```powershell
 docker exec -it kafka-lab /opt/kafka/bin/kafka-console-producer.sh --bootstrap-server localhost:9092 --topic orders.created --property parse.key=true --property key.separator=:
 ```
 
-Nhập mỗi record trên một dòng theo định dạng `key:value`:
+Enter each record on one line in `key:value` format:
 
 ```text
 ORD-2001:{"eventId":"evt-2001","orderId":"ORD-2001","customerId":"CUS-02","amount":89000.00,"occurredAt":"2026-11-20T09:00:00Z"}
 ORD-2002:{"eventId":"evt-2002","orderId":"ORD-2002","customerId":"CUS-03","amount":215000.00,"occurredAt":"2026-11-20T09:01:00Z"}
 ```
 
-Console producer gửi value dưới dạng chuỗi JSON và không tự thêm type header của Spring Kafka. Cấu hình consumer trong bài đặt `spring.json.use.type.headers: false` và kiểu mặc định là `OrderCreatedEvent`, nên các record này vẫn có thể được deserialize thành event. Dừng console producer bằng `Ctrl+C` sau khi nhập xong.
+The console producer sends values as JSON strings without adding Spring Kafka type headers. Because our consumer configuration sets `spring.json.use.type.headers: false` and defaults to `OrderCreatedEvent`, these records can still be deserialized into events. Stop the console producer with `Ctrl+C` when done.
 
-## 10. Kiểm tra consumer group và dữ liệu
+## 10. Inspecting the Consumer Group and Data
 
-Xem tiến độ của group `orders-lab`:
+Check the progress of group `orders-lab`:
 
 ```powershell
 docker exec kafka-lab /opt/kafka/bin/kafka-consumer-groups.sh --bootstrap-server localhost:9092 --describe --group orders-lab
 ```
 
-Quan sát các cột `CURRENT-OFFSET`, `LOG-END-OFFSET` và `LAG`. Consumer đã xử lý và commit đến đâu sẽ thể hiện trong offset của group; log end offset cho biết vị trí cuối log của partition. Lag lớn kéo dài có thể cho thấy consumer chưa theo kịp tốc độ ghi.
+Observe the `CURRENT-OFFSET`, `LOG-END-OFFSET`, and `LAG` columns. How far the consumer has processed and committed appears in the group's offset; the log end offset shows the end of the partition's log. Persistent high lag can indicate the consumer is not keeping up with the write rate.
 
-Nếu group chưa xuất hiện, hãy xác nhận ứng dụng consumer đã kết nối, listener đã subscribe topic và không có lỗi deserialize. Consumer group thường được broker ghi nhận khi consumer tham gia và bắt đầu sử dụng group.
+If the group does not appear yet, verify the consumer application has connected, the listener is subscribed to the topic, and there are no deserialization errors. Consumer groups are typically recorded by the broker once a consumer joins and begins using the group.
 
-Các câu hỏi tự kiểm tra:
+Self-check questions:
 
-1. Vì sao Spring Boot chạy trên host dùng `localhost:9092`, còn ứng dụng chạy trong Docker network dùng `kafka:29092`?
-2. Nếu tạo topic với một partition, điều gì giới hạn khả năng xử lý song song của một consumer group?
-3. Vì sao các event có cùng `orderId` được dùng làm key?
-4. Nếu đổi `auto-offset-reset` từ `latest` sang `earliest` sau khi group đã có committed offset, consumer có tự đọc lại từ đầu không?
-5. Vì sao replication factor bằng một chỉ phù hợp với broker lab một node?
+1. Why does Spring Boot running on the host use `localhost:9092`, while an application running inside the Docker network uses `kafka:29092`?
+2. If a topic is created with one partition, what limits the parallel processing capacity of a single consumer group?
+3. Why is `orderId` used as the key for events belonging to the same order?
+4. If you change `auto-offset-reset` from `latest` to `earliest` after a group already has committed offsets, will the consumer automatically replay from the beginning?
+5. Why is a replication factor of one appropriate only for a single-node lab broker?
 
-## 11. Sự cố thường gặp và cách xử lý
+## 11. Common Issues and Troubleshooting
 
-| Hiện tượng | Nguyên nhân thường gặp | Cách kiểm tra hoặc xử lý |
+| Symptom | Common Cause | How to Check or Fix |
 |---|---|---|
-| `Connection to node ... could not be established` | Broker chưa sẵn sàng, sai cổng hoặc advertised listener không truy cập được | Xem `docker compose logs kafka`; xác nhận client dùng đúng `localhost:9092` hoặc `kafka:29092` |
-| Container chạy nhưng app không kết nối | App trong container đang dùng `localhost` | Đổi bootstrap server thành `kafka:29092` |
-| `Topic ... does not exist` | Topic chưa được tạo và auto-create đang tắt | Chạy `kafka-topics.sh --create` hoặc khởi động app có bean `NewTopic` |
-| Consumer báo lỗi deserialize | JSON sai cấu trúc, sai kiểu mặc định hoặc package chưa được tin cậy | Kiểm tra payload, `spring.json.value.default.type` và `spring.json.trusted.packages` |
-| HTTP trả lỗi khi gửi event | Producer chưa kết nối broker hoặc Kafka từ chối record | Xem nguyên nhân trong log ứng dụng và log broker |
-| Consumer không thấy record cũ | Group có committed offset ở cuối log hoặc record đã hết retention | Kiểm tra group offset; dùng group mới hoặc reset offset khi có chủ đích |
-| Không tạo được topic với replication factor 3 | Cluster lab chỉ có một broker | Dùng replication factor 1 trong lab; cần nhiều broker để thực hành replication |
-| Cổng 9092 đã được sử dụng | Một dịch vụ khác chiếm cổng host | Dừng dịch vụ đó hoặc đổi port mapping và advertised listener tương ứng |
+| `Connection to node ... could not be established` | Broker not ready, wrong port, or unreachable advertised listener | Check `docker compose logs kafka`; verify the client uses `localhost:9092` or `kafka:29092` appropriately |
+| Container runs but app fails to connect | App inside a container is using `localhost` | Change bootstrap servers to `kafka:29092` |
+| `Topic ... does not exist` | Topic not created and auto-create is disabled | Run `kafka-topics.sh --create` or start the app with the `NewTopic` bean |
+| Consumer reports deserialization error | Malformed JSON, wrong default type, or untrusted package | Check payload, `spring.json.value.default.type`, and `spring.json.trusted.packages` |
+| HTTP returns error when publishing event | Producer not connected to broker or Kafka rejected the record | Check root cause in application logs and broker logs |
+| Consumer does not see old records | Group has committed offsets at the end of the log or records expired past retention | Inspect group offsets; use a new group or intentionally reset offsets |
+| Cannot create topic with replication factor 3 | Lab cluster has only one broker | Use replication factor 1 in the lab; multiple brokers are required to practice replication |
+| Port 9092 already in use | Another service occupies the host port | Stop that service or update both the port mapping and advertised listener consistently |
 
-Khi kiểm tra kết nối, hãy phân biệt lỗi bootstrap và lỗi advertised listener. Client có thể kết nối được bootstrap address ban đầu nhưng sau đó thất bại nếu broker trả về địa chỉ quảng bá không thể truy cập từ client. Đây là lý do cấu hình riêng listener cho host và Docker network trong file Compose.
+When diagnosing connection issues, distinguish bootstrap errors from advertised listener errors. A client may connect to the initial bootstrap address and subsequently fail if the broker returns an advertised address unreachable from the client. This is why separate listeners are configured for the host and Docker network in the Compose file.
 
-## 12. Dừng và đặt lại môi trường
+## 12. Stopping and Resetting the Environment
 
-Dừng container nhưng giữ volume dữ liệu:
+Stop containers while preserving the data volume:
 
 ```powershell
 docker compose down
 ```
 
-Khởi động lại bằng `docker compose up -d`; topic, record và offset đã lưu trong volume vẫn còn. Điều này hữu ích khi tạm dừng bài học.
+Restart with `docker compose up -d`; topics, records, and offsets saved in the volume remain intact. This is useful when pausing your study session.
 
-Nếu muốn xóa toàn bộ dữ liệu lab và tạo cluster sạch, chạy:
+To wipe all lab data and start with a clean cluster, run:
 
 ```powershell
 docker compose down -v
 ```
 
-Tùy chọn `-v` xóa named volume `kafka_data`, do đó xóa cả topic, record và metadata lưu trong volume của lab. Chỉ dùng khi chủ động muốn làm lại từ đầu. Không dùng lệnh này với volume đang chứa dữ liệu cần giữ.
+The `-v` option deletes the `kafka_data` named volume, removing all topics, records, and metadata stored in the lab volume. Use it only when you intentionally want to start from scratch. Never run this command against a volume holding data you need to keep.
 
-## 13. Kết quả cần đạt
+## 13. Expected Outcomes
 
-Môi trường được xem là sẵn sàng khi:
+The environment is ready when:
 
-- Docker Compose khởi động được broker KRaft và Kafka CLI truy vấn được broker.
-- Topic `orders.created` tồn tại với ba partition và replication factor một.
-- Ứng dụng Spring Boot kết nối qua `localhost:9092` khi chạy trên host.
-- REST API gửi được event có key là `orderId` và consumer nhận được event.
-- Console consumer quan sát được payload, key, partition và offset.
-- Lệnh `kafka-consumer-groups.sh --describe` hiển thị group `orders-lab` cùng tiến độ đọc.
+- Docker Compose starts the KRaft broker and the Kafka CLI can query the broker.
+- Topic `orders.created` exists with three partitions and a replication factor of one.
+- The Spring Boot application connects via `localhost:9092` when running on the host.
+- The REST API publishes events keyed by `orderId` and the consumer receives them.
+- The console consumer displays payload, key, partition, and offset.
+- `kafka-consumer-groups.sh --describe` shows the `orders-lab` group and its consumption progress.
 
-Ở các bài tiếp theo, có thể mở rộng lab này thành nhiều broker để thực hành replication và phục hồi, thêm nhiều consumer instance để quan sát rebalance, rồi cấu hình retry, dead-letter topic và transaction. Giữ file Compose, cấu trúc project và dữ liệu mẫu nhất quán sẽ giúp các bài thực hành sau tập trung vào hành vi Kafka cần học.
+In subsequent lessons, you can expand this lab to multiple brokers to practice replication and recovery, add multiple consumer instances to observe rebalances, and configure retries, dead-letter topics, and transactions. Keeping the Compose file, project structure, and sample data consistent will help later exercises focus on the Kafka behaviors being studied.
